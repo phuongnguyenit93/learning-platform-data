@@ -1,78 +1,78 @@
-# JSR 269 và sinh, kiểm tra mã ở thời điểm biên dịch
+# JSR 269 and Compile-Time Code Generation and Validation
 
-## 1. JSR 269 là gì và giải quyết bài toán nào?
+## 1. What Is JSR 269 and What Problem Does It Solve?
 
-**JSR 269 (Pluggable Annotation Processing API)** là cơ chế chuẩn của Java SE cho phép công cụ biên dịch gọi các **annotation processor** để xem mô hình mã nguồn, kiểm tra quy tắc và tạo thêm source/class/resource ngay trong quá trình biên dịch. API này tiếp tục được dùng trong Java hiện đại, kể cả khi nhãn chủ đề trong lộ trình là Java 6.
+**JSR 269 (Pluggable Annotation Processing API)** is the standard Java SE mechanism that enables compiler tools to invoke **annotation processors** to inspect a source code model, validate rules, and generate additional source, class, or resource files directly during compilation. This API continues to be used in modern Java, even when the topic label in the learning path is Java 6.
 
-Hai trường hợp sử dụng cốt lõi:
+Two core use cases:
 
-- **Code generation:** Từ một class có `@GenerateGreeting("Xin chao")`, processor tạo `GreeterGenerated.java` có phương thức `message()`. Java compiler tiếp tục biên dịch file mới thành `GreeterGenerated.class` trong cùng compilation invocation.
-- **Compile-time validation:** Nếu giá trị annotation trống, processor gửi `Diagnostic.Kind.ERROR`, khiến compilation thất bại với thông báo gắn vào khai báo sai. Lỗi được phát hiện ở build thay vì đợi chương trình chạy.
+- **Code generation:** From a class annotated with `@GenerateGreeting("Xin chao")`, a processor generates `GreeterGenerated.java` containing a `message()` method. The Java compiler proceeds to compile the new file into `GreeterGenerated.class` in the same compilation invocation.
+- **Compile-time validation:** If an annotation value is blank, the processor emits `Diagnostic.Kind.ERROR`, causing compilation to fail with a message attached to the invalid declaration. Errors are caught during the build instead of waiting until runtime.
 
-Các API chính vẫn nằm trong namespace `javax` được Java SE hỗ trợ:
+The primary APIs remain in the Java SE–supported `javax` namespace:
 
-| Package | Công cụ chính | Vai trò |
+| Package | Key Types | Role |
 | --- | --- | --- |
-| `javax.annotation.processing` | `Processor`, `AbstractProcessor`, `ProcessingEnvironment`, `RoundEnvironment`, `Filer`, `Messager` | Giao thức processor, nhiều vòng xử lý, sinh tệp và thông báo lỗi. |
-| `javax.lang.model.element` | `Element`, `TypeElement`, `ExecutableElement`, `VariableElement`, `ElementKind` | Đại diện các khai báo class, method, field trong mã nguồn. |
-| `javax.lang.model.type` | `TypeMirror` | Đại diện kiểu Java, kể cả các class đang được biên dịch. |
-| `javax.lang.model.util` | `Elements`, `Types` | Tra cứu phần tử, so sánh và kiểm tra quan hệ kiểu. |
-| `javax.tools` | `JavaFileObject`, `Diagnostic`, `JavaCompiler` | Đối tượng file và tích hợp với compiler. |
+| `javax.annotation.processing` | `Processor`, `AbstractProcessor`, `ProcessingEnvironment`, `RoundEnvironment`, `Filer`, `Messager` | Processor protocol, multiple processing rounds, file generation, and diagnostic reporting. |
+| `javax.lang.model.element` | `Element`, `TypeElement`, `ExecutableElement`, `VariableElement`, `ElementKind` | Represent class, method, and field declarations in source code. |
+| `javax.lang.model.type` | `TypeMirror` | Represent Java types, including classes currently being compiled. |
+| `javax.lang.model.util` | `Elements`, `Types` | Look up elements, compare types, and check type relationships. |
+| `javax.tools` | `JavaFileObject`, `Diagnostic`, `JavaCompiler` | File abstractions and compiler integration. |
 
-**Lưu ý:** Java SE dùng `javax.annotation.processing`, không phải `jakarta.annotation.processing`. Đừng tự đổi namespace JSR 269 chỉ vì một số thư viện Jakarta EE đổi sang `jakarta.*`.
+**Note:** Java SE uses `javax.annotation.processing`, not `jakarta.annotation.processing`. Do not rename the JSR 269 namespace simply because some Jakarta EE libraries migrated to `jakarta.*`.
 
-Bài học này dùng **Java 17+**, có chương trình chạy được, giải thích các vòng xử lý, cách triển khai processor, sinh file và báo lỗi, cùng cấu hình phù hợp với thay đổi của `javac` từ JDK 23.
+This lesson uses **Java 17+**, provides a runnable program, explains processing rounds, processor implementation, file generation, and error reporting, along with configuration matching `javac` changes introduced in JDK 23.
 
-## 2. Annotation processing nằm ở bước nào?
+## 2. Where Does Annotation Processing Fit in Compilation?
 
 ```text
-.java ban đầu
+Initial .java
  └─ Greeter.java: @GenerateGreeting("Xin chao")
              │
              ▼
         javac / compiler
              │
-             ├─ phân tích khai báo, xây Element / TypeMirror
-             └─ chọn và gọi GreetingProcessor.process(...)
+             ├─ parse declarations, build Element / TypeMirror
+             └─ select and invoke GreetingProcessor.process(...)
                     │
-                    ├─ kiểm tra dữ liệu annotation
-                    │     └─ sai -> Messager ERROR -> compile thất bại
+                    ├─ validate annotation data
+                    │     └─ invalid -> Messager ERROR -> compilation fails
                     │
-                    └─ hợp lệ -> Filer.createSourceFile(...)
+                    └─ valid -> Filer.createSourceFile(...)
                                    └─ GreeterGenerated.java
                                          │
                                          ▼
-                                  vòng xử lý kế tiếp
+                                  next processing round
                                          │
                                          ▼
-                                 biên dịch source gốc
-                                 và source được sinh
+                                 compile original source
+                                 and generated source
                                          │
                                          ▼
                                       .class
 ```
 
-Processor không cần khởi động ứng dụng, không thực thi `main()` và không dùng runtime reflection để đọc những class chưa được biên dịch. Nó đọc **compile-time model** do compiler cung cấp.
+A processor does not need to launch the application, does not execute `main()`, and does not use runtime reflection to inspect uncompiled classes. It reads the **compile-time model** provided by the compiler.
 
-### Phân biệt bốn hoạt động dễ nhầm
+### Distinguishing Four Commonly Confused Activities
 
-1. **Annotation metadata:** `@interface` định nghĩa dữ liệu gắn lên code; bản thân annotation không tự sinh file hoặc báo lỗi.
-2. **JSR 269 processor:** Java code được công cụ biên dịch lựa chọn và chạy lúc compile; có thể sinh *file mới* và diagnostic.
-3. **Runtime reflection:** Đọc annotation sau khi class đã được load, chỉ có thể thấy annotation với retention thích hợp như `RUNTIME`.
-4. **AST/bytecode rewriting:** Chỉnh cấu trúc source/bytecode hiện có bằng compiler extension hoặc bytecode tool; đây không phải chức năng chuẩn của `Filer`/JSR 269.
+1. **Annotation metadata:** `@interface` defines data attached to code; an annotation itself does not generate files or report errors.
+2. **JSR 269 processor:** Java code selected and executed by the compiler tool during compilation; it can generate *new files* and emit diagnostics.
+3. **Runtime reflection:** Reads annotations after a class has been loaded, and can only see annotations with an appropriate retention such as `RUNTIME`.
+4. **AST/bytecode rewriting:** Modifies the structure of existing source or bytecode using compiler extensions or bytecode tools; this is not a standard capability of `Filer`/JSR 269.
 
-JSR 269 **không cho phép processor tùy tiện sửa file nguồn hiện có** theo hợp đồng công khai. Một bộ code generator portable nên sinh lớp mới, adapter, mapper, validator hoặc resource thông qua `Filer`.
+Under its public contract, JSR 269 **does not allow a processor to arbitrarily modify existing source files**. A portable code generator should generate new classes, adapters, mappers, validators, or resources through `Filer`.
 
-## 3. Chính sách JDK hiện hành: phải cấu hình annotation processing rõ ràng
+## 3. Current JDK Policy: Annotation Processing Must Be Configured Explicitly
 
-Từ **JDK 23**, `javac` không còn mặc định chạy mọi processor chỉ vì chúng xuất hiện trên classpath mà không có cấu hình xử lý annotation. Cơ chế này giúp giảm các processor vô tình chạy trong build. Các cách cấu hình rõ ràng gồm:
+Starting in **JDK 23**, `javac` no longer runs all processors on the classpath by default just because they happen to be present without explicit annotation processing configuration. This mechanism helps reduce accidental processor execution during builds. Explicit configuration options include:
 
-- `-processor demo.processor.GreetingProcessor`: chỉ định processor class cụ thể.
-- `--processor-path path` (hoặc `-processorpath path`): nơi tìm processor.
-- `--processor-module-path path`: nơi tìm processor triển khai dưới dạng module JPMS.
-- `-proc:full`: yêu cầu annotation processing rồi compile; `-proc:only`: chỉ processing; `-proc:none`: tắt processing.
+- `-processor demo.processor.GreetingProcessor`: specifies a concrete processor class.
+- `--processor-path path` (or `-processorpath path`): specifies where to locate processors.
+- `--processor-module-path path`: specifies where to locate processors deployed as JPMS modules.
+- `-proc:full`: requires annotation processing followed by compilation; `-proc:only`: runs processing only; `-proc:none`: disables processing.
 
-Ví dụ đáng tin cậy và tương thích JDK 17+:
+Reliable example compatible with JDK 17+:
 
 ```bash
 javac --release 17 -cp build/processor \
@@ -82,15 +82,15 @@ javac --release 17 -cp build/processor \
   app/demo/app/Greeter.java app/demo/app/Main.java
 ```
 
-`-processor` loại bỏ sự phụ thuộc vào thứ tự/quy tắc tự động khám phá. `--processor-path` chứa class processor và dependency của nó. `-cp` cho source ứng dụng thấy annotation API. `-s` chỉ đường dẫn source được sinh, `-d` chỉ đường dẫn compiled class.
+`-processor` eliminates reliance on auto-discovery ordering and rules. `--processor-path` holds the processor classes and their dependencies. `-cp` lets application sources see the annotation API. `-s` specifies the output directory for generated sources, and `-d` specifies the output directory for compiled classes.
 
-Đối với build tool như Gradle hay Maven, phải cấu hình processor dependency/path và processor selection có chủ đích. Không dựa vào implicit classpath scanning từ các workflow cũ trước JDK 23.
+For build tools such as Gradle or Maven, you must intentionally configure the processor dependency/path and processor selection. Do not rely on implicit classpath scanning from legacy workflows prior to JDK 23.
 
-## 4. Những thành phần quan trọng của API
+## 4. Key Components of the API
 
-### 4.1. `Processor` và `AbstractProcessor`
+### 4.1. `Processor` and `AbstractProcessor`
 
-`Processor` là interface xác định vòng đời: framework khởi tạo processor, gọi `init(ProcessingEnvironment)`, xem metadata mà processor hỗ trợ rồi gọi `process(Set<? extends TypeElement>, RoundEnvironment)`. `AbstractProcessor` là lớp nền tiện ích nên dùng cho processor thông thường.
+`Processor` is the interface defining the lifecycle: the framework instantiates the processor, calls `init(ProcessingEnvironment)`, inspects the metadata supported by the processor, and calls `process(Set<? extends TypeElement>, RoundEnvironment)`. `AbstractProcessor` is the convenience base class that should be used for typical processors.
 
 ```java
 @SupportedAnnotationTypes("demo.api.GenerateGreeting")
@@ -100,40 +100,40 @@ public final class GreetingProcessor extends AbstractProcessor {
     public boolean process(
             Set<? extends TypeElement> annotations,
             RoundEnvironment roundEnv) {
-        // Duyệt các phần tử được annotate, kiểm tra, sinh file.
+        // Inspect annotated elements, validate, and generate files.
         return true;
     }
 }
 ```
 
-Đoạn này là **khung processor**; ví dụ phần 6 có đầy đủ imports và implementation.
+This snippet is a **processor skeleton**; the example in Section 6 provides full imports and implementation.
 
-`@SupportedAnnotationTypes` khai báo **tên đầy đủ** của annotation được xử lý. `@SupportedSourceVersion(RELEASE_17)` phù hợp với compilation target `--release 17` của ví dụ. Nếu dự án hỗ trợ ngôn ngữ Java phiên bản khác, phải xem xét source version mà processor công bố; không vô tình dùng cú pháp mới hơn target.
+`@SupportedAnnotationTypes` declares the **fully qualified name** of the annotation to be processed. `@SupportedSourceVersion(RELEASE_17)` matches the example's `--release 17` compilation target. If a project supports other Java language versions, you must review the source version declared by the processor; do not inadvertently use syntax newer than the target.
 
-`process(...)` trả `true` nghĩa là processor **claim** những annotation types được yêu cầu xử lý để những processor khác không tiếp tục được hỏi về cùng types ấy trong quá trình tìm processor. `true` **không có nghĩa toàn bộ compilation thành công**; một lỗi `Messager.ERROR` vẫn khiến compiler thất bại.
+Returning `true` from `process(...)` means the processor **claims** the requested annotation types so that other processors are not subsequently asked to process those same types during processor discovery. `true` **does not mean the overall compilation succeeded**; a `Messager.ERROR` diagnostic will still fail the compilation.
 
 ### 4.2. `ProcessingEnvironment`
 
-`AbstractProcessor` giữ `protected processingEnv` sau `init(...)`. Từ đó gọi:
+`AbstractProcessor` holds `protected processingEnv` after `init(...)`. From it you invoke:
 
-| API | Công việc |
+| API | Purpose |
 | --- | --- |
-| `processingEnv.getFiler()` | Tạo source/class/resource file mới. |
-| `processingEnv.getMessager()` | Gửi error/warning/note gắn với source. |
-| `processingEnv.getElementUtils()` | Tra package, type, symbol và metadata của các elements. |
-| `processingEnv.getTypeUtils()` | So sánh, xét assignability/erasure của `TypeMirror`. |
-| `processingEnv.getOptions()` | Đọc options được truyền qua `-Akey=value`. |
-| `processingEnv.getSourceVersion()` | Xem source version của môi trường xử lý. |
+| `processingEnv.getFiler()` | Create new source, class, or resource files. |
+| `processingEnv.getMessager()` | Emit errors, warnings, or notes attached to source elements. |
+| `processingEnv.getElementUtils()` | Look up packages, types, symbols, and element metadata. |
+| `processingEnv.getTypeUtils()` | Compare types, check assignability, and compute erasure on `TypeMirror`. |
+| `processingEnv.getOptions()` | Read options passed via `-Akey=value`. |
+| `processingEnv.getSourceVersion()` | Inspect the source version of the processing environment. |
 
 ### 4.3. `RoundEnvironment`
 
-`roundEnv.getElementsAnnotatedWith(GenerateGreeting.class)` cung cấp những elements có annotation mục tiêu trong vòng hiện tại. `roundEnv.getRootElements()` là các phần tử gốc được đưa vào vòng đó. `processingOver()` báo **vòng cuối**; `errorRaised()` phản ánh lỗi ở vòng trước theo hợp đồng API.
+`roundEnv.getElementsAnnotatedWith(GenerateGreeting.class)` returns the elements bearing the target annotation in the current round. `roundEnv.getRootElements()` returns the root elements included in that round. `processingOver()` signals the **final round**; `errorRaised()` indicates an error raised in the previous round according to the API contract.
 
-Processor có thể được gọi **nhiều lần trong một invocation javac**; vì vậy code không nên giả định `process` chỉ chạy một lần.
+A processor may be invoked **multiple times in a single `javac` invocation**; therefore, code must not assume `process` runs only once.
 
-### 4.4. `Element` và `TypeMirror` thay cho reflection
+### 4.4. `Element` and `TypeMirror` Instead of Reflection
 
-Ví dụ:
+Example:
 
 ```java
 if (element.getKind() == ElementKind.CLASS) {
@@ -144,21 +144,21 @@ if (element.getKind() == ElementKind.CLASS) {
 }
 ```
 
-Đây là **đoạn minh họa trong processor**; `element` đã được cung cấp từ `RoundEnvironment`. `TypeElement` không phải `Class<?>`, vì class đang compile có thể chưa có bytecode để load.
+This is an **illustrative snippet inside a processor**; `element` is already obtained from `RoundEnvironment`. `TypeElement` is not `Class<?>`, because a class currently being compiled may not yet have bytecode to load.
 
-Để kiểm tra field/method, duyệt `type.getEnclosedElements()`, phân loại bằng `ElementKind` rồi cast sang `VariableElement` hoặc `ExecutableElement`. Với kiểu Java và generics, sử dụng `TypeMirror` và `Types`. Tránh so sánh kiểu bằng `toString()` hoặc gọi `Class.forName` trên source của người dùng.
+To inspect fields or methods, iterate over `type.getEnclosedElements()`, classify by `ElementKind`, and cast to `VariableElement` or `ExecutableElement`. For Java types and generics, use `TypeMirror` and `Types`. Avoid comparing types via `toString()` or calling `Class.forName` on user source classes.
 
-## 5. Processing rounds và quy tắc sinh file
+## 5. Processing Rounds and File Generation Rules
 
-Annotation processing chạy qua các **vòng**:
+Annotation processing executes in **rounds**:
 
-1. **Vòng đầu:** compiler phân tích nguồn đầu vào, tìm annotation, gọi processor phù hợp.
-2. **Processor sinh source:** ví dụ `Filer.createSourceFile("demo.app.GreeterGenerated", origin)`; processor ghi nội dung và đóng `Writer`.
-3. **Vòng tiếp theo:** source được sinh tham gia phân tích tiếp; processor có thể được gọi lại. Các annotation mới trong generated source có thể được xử lý trong vòng sau.
-4. **Vòng kết thúc:** `roundEnv.processingOver() == true`; processor có thể tổng kết nhưng không nên sinh file mới.
-5. **Biên dịch:** nếu không chọn `-proc:only` và không có lỗi, compiler tạo class files từ nguồn ban đầu và nguồn đã sinh.
+1. **Initial round:** the compiler analyzes the input sources, finds annotations, and invokes matching processors.
+2. **Processor generates source:** for example, `Filer.createSourceFile("demo.app.GreeterGenerated", origin)`; the processor writes the content and closes the `Writer`.
+3. **Subsequent round:** generated sources participate in further analysis; processors may be invoked again. New annotations in generated sources can be processed in later rounds.
+4. **Final round:** `roundEnv.processingOver() == true`; the processor may summarize or finalize diagnostics, but should not generate new files.
+5. **Compilation:** unless `-proc:only` is specified and no errors occurred, the compiler produces class files from both original and generated sources.
 
-Code ứng xử với vòng cuối:
+Handling the final round in code:
 
 ```java
 @Override
@@ -171,34 +171,34 @@ public boolean process(
     }
     for (Element e :
             roundEnv.getElementsAnnotatedWith(GenerateGreeting.class)) {
-        // Tạo source mới từ element thực sự trong vòng hiện tại.
+        // Generate new source from actual elements in the current round.
     }
     return true;
 }
 ```
 
-Đừng gọi `createSourceFile` vô điều kiện mỗi vòng. `Filer` sẽ phát hiện cố tạo **cùng đường dẫn/tên output** nhiều lần trong một compilation invocation và có thể ném `FilerException`.
+Do not call `createSourceFile` unconditionally in every round. `Filer` detects attempts to create the **same output path/name** multiple times within a single compilation invocation and may throw `FilerException`.
 
-### Vì sao phải dùng `Filer` và đóng `Writer`?
+### Why Must You Use `Filer` and Close the `Writer`?
 
-`Filer` đăng ký output với compiler để generated sources được xử lý ở vòng tiếp theo. Nếu code processor tự ghi file vào `src/main/java` bằng `Files.writeString`, compiler/build tool không nhất thiết quản lý file đó như generated source hợp lệ, còn dễ vô tình sửa mã developer.
+`Filer` registers outputs with the compiler so generated sources can be processed in the next round. If processor code writes files directly into `src/main/java` using `Files.writeString`, the compiler and build tools will not necessarily track those files as valid generated sources, and you risk accidentally modifying developer-authored code.
 
-`Filer` hỗ trợ:
+`Filer` supports:
 
-- `createSourceFile(name, originatingElements...)`: file nguồn Java mới.
-- `createClassFile(name, originatingElements...)`: class file mới.
-- `createResource(location, pkg, relativeName, originatingElements...)`: resource khác.
-- `getResource(location, pkg, relativeName)`: đọc resource trong location thích hợp.
+- `createSourceFile(name, originatingElements...)`: a new Java source file.
+- `createClassFile(name, originatingElements...)`: a new class file.
+- `createResource(location, pkg, relativeName, originatingElements...)`: other resource files.
+- `getResource(location, pkg, relativeName)`: read a resource from an appropriate location.
 
-**Originating elements** giúp thể hiện quan hệ giữa source ban đầu và output, hữu ích cho build tools/incremental compilation. `createSourceFile` cần **fully qualified name**, ví dụ `demo.app.GreeterGenerated`, không phải đường dẫn `demo/app/GreeterGenerated.java`.
+**Originating elements** record the relationship between original sources and outputs, which helps build tools and incremental compilation. `createSourceFile` takes a **fully qualified name**, such as `demo.app.GreeterGenerated`, not a file path like `demo/app/GreeterGenerated.java`.
 
-`Filer` không được thiết kế để ghi đè tệp source ban đầu hay cùng một generated file nhiều lần. Nếu có hai annotation yêu cầu tạo cùng binary name, hãy báo lỗi hoặc đặt tên không xung đột, đừng nuốt `FilerException`.
+`Filer` is not designed to overwrite original source files or recreate the same generated file multiple times. If two annotations require generating the same binary name, report an error or use non-colliding names rather than swallowing `FilerException`.
 
-## 6. Ví dụ chạy được: sinh source và kiểm tra annotation trong JDK 17+
+## 6. Runnable Example: Generating Source and Validating Annotations in JDK 17+
 
-Ví dụ có bốn file Java ban đầu: annotation, processor, class được gắn annotation và main. Nó sinh thêm `GreeterGenerated.java`, biên dịch class đó và chạy `message()`. Processor cũng kiểm tra dữ liệu sai.
+The example consists of four initial Java files: an annotation, a processor, an annotated class, and a main class. It generates `GreeterGenerated.java`, compiles that class, and runs `message()`. The processor also validates invalid input.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 jsr269-demo/
@@ -218,9 +218,9 @@ jsr269-demo/
 │       └── app/
 │           └── Bad.java
 └── build/
-    ├── processor/       # classes của annotation/processor
-    ├── classes/         # class files ứng dụng
-    └── generated/       # Java source do Filer tạo
+    ├── processor/       # annotation and processor classes
+    ├── classes/         # application class files
+    └── generated/       # Java sources created by Filer
 ```
 
 ### 6.2. `src/demo/api/GenerateGreeting.java`
@@ -240,7 +240,7 @@ public @interface GenerateGreeting {
 }
 ```
 
-`@Target(TYPE)` cho phép annotation trên các khai báo kiểu tương ứng; processor sẽ kiểm tra thêm yêu cầu **phải là class**. `@Retention(SOURCE)` phù hợp vì annotation chỉ cần được đọc khi compile, không cần reflection runtime. `value()` cho phép cú pháp `@GenerateGreeting("Xin chao")`.
+`@Target(TYPE)` allows the annotation on corresponding type declarations; the processor adds a further check requiring it **to be a class**. `@Retention(SOURCE)` is appropriate because the annotation only needs to be read at compile time, with no runtime reflection required. `value()` enables the syntax `@GenerateGreeting("Xin chao")`.
 
 ### 6.3. `src/demo/processor/GreetingProcessor.java`
 
@@ -327,19 +327,19 @@ public final class GreetingProcessor extends AbstractProcessor {
 }
 ```
 
-**Phân tích luồng xử lý:**
+**Processing flow breakdown:**
 
-1. `@SupportedAnnotationTypes` đăng ký đúng tên đầy đủ của annotation; `@SupportedSourceVersion(RELEASE_17)` nhất quán với `--release 17`.
-2. `getElementsAnnotatedWith` tìm các phần tử được gắn annotation trong mỗi vòng.
-3. `ElementKind.CLASS` từ chối interface/loại khai báo không hợp lệ; `value.isBlank()` từ chối chuỗi rỗng hoặc toàn khoảng trắng.
-4. `Messager.printMessage(ERROR, ..., element)` tạo compiler diagnostic tại vị trí người dùng có thể sửa.
-5. `getPackageOf` và `getSimpleName` tạo tên `demo.app.GreeterGenerated`; `Filer.createSourceFile` tạo file mới gắn với originating element `type`.
-6. `try (Writer ...)` đảm bảo đóng file đã sinh để compiler có thể xử lý ở các vòng tiếp theo.
-7. `return true` claim annotation type; việc báo `ERROR` vẫn khiến toàn bộ compilation thất bại.
+1. `@SupportedAnnotationTypes` registers the exact fully qualified annotation name; `@SupportedSourceVersion(RELEASE_17)` is consistent with `--release 17`.
+2. `getElementsAnnotatedWith` finds annotated elements in each round.
+3. `ElementKind.CLASS` rejects interfaces and invalid declaration kinds; `value.isBlank()` rejects empty or whitespace-only strings.
+4. `Messager.printMessage(ERROR, ..., element)` emits a compiler diagnostic at the location the user can fix.
+5. `getPackageOf` and `getSimpleName` construct `demo.app.GreeterGenerated`; `Filer.createSourceFile` creates the new file linked to originating element `type`.
+6. `try (Writer ...)` ensures the generated file is closed so the compiler can process it in subsequent rounds.
+7. `return true` claims the annotation type; emitting `ERROR` still causes the entire compilation to fail.
 
-`escape` trong ví dụ xử lý backslash, dấu nháy, newline, carriage return và tab. Với code generator production chấp nhận dữ liệu tùy ý, cần encoder Java string literal tổng quát hơn (bao gồm mọi control character và các trường hợp Unicode đặc biệt), đồng thời test riêng.
+`escape` in this example handles backslashes, quotes, newlines, carriage returns, and tabs. For a production code generator accepting arbitrary input, a more general Java string literal encoder (covering all control characters and special Unicode cases) should be used and tested separately.
 
-Quy tắc đặt tên của demo dành cho **top-level class names không va chạm**. Với nested classes, overload names và output dùng chung, cần chính sách đặt tên unique; processor hiện tại sẽ báo error nếu `Filer` từ chối output trùng.
+The demo's naming rule targets **non-colliding top-level class names**. For nested classes, overloaded names, and shared outputs, a unique naming policy is needed; the current processor will report an error if `Filer` rejects duplicate output.
 
 ### 6.4. `app/demo/app/Greeter.java`
 
@@ -363,11 +363,11 @@ public final class Main {
 }
 ```
 
-Dù lúc đầu chưa có `GreeterGenerated.java`, javac có thể biên dịch `Main` trong cùng lần xử lý: processor tạo source ở một round, rồi compiler phân tích/biên dịch source đã sinh.
+Even though `GreeterGenerated.java` does not exist initially, `javac` can compile `Main` within the same invocation: the processor generates the source in one round, and then the compiler analyzes and compiles the generated source.
 
-### 6.6. Biên dịch và chạy trên Linux/macOS
+### 6.6. Compiling and Running on Linux/macOS
 
-Chạy tại thư mục `jsr269-demo`:
+Run from the `jsr269-demo` directory:
 
 ```bash
 mkdir -p build/processor build/classes build/generated
@@ -388,9 +388,9 @@ javac --release 17 \
 java -cp build/classes demo.app.Main
 ```
 
-### 6.7. Biên dịch và chạy trên Windows PowerShell
+### 6.7. Compiling and Running on Windows PowerShell
 
-Không cần dùng cú pháp nối dòng; nhập các lệnh sau riêng rẽ:
+Line-continuation syntax is not needed; enter the following commands separately:
 
 ```powershell
 New-Item -ItemType Directory -Force build/processor,build/classes,build/generated | Out-Null
@@ -399,13 +399,13 @@ javac --release 17 -cp build/processor --processor-path build/processor -process
 java -cp build/classes demo.app.Main
 ```
 
-**Stdout từ ứng dụng:**
+**Stdout from the application:**
 
 ```text
 Xin chao
 ```
 
-Sau khi biên dịch thành công, bạn có những file:
+After successful compilation, you will have these files:
 
 ```text
 build/generated/demo/app/GreeterGenerated.java
@@ -414,7 +414,7 @@ build/classes/demo/app/GreeterGenerated.class
 build/classes/demo/app/Main.class
 ```
 
-**Nội dung generated source tương ứng:**
+**Corresponding generated source content:**
 
 ```java
 package demo.app;
@@ -426,13 +426,13 @@ public final class GreeterGenerated {
 }
 ```
 
-`-s build/generated` là nơi `Filer` ghi **generated Java source**, còn `-d build/classes` là nơi compiler ghi **class files**. Không cần gọi javac lần thứ ba để compile `GreeterGenerated.java`; compiler đưa generated source vào những bước xử lý tiếp theo của invocation thứ hai.
+`-s build/generated` is where `Filer` writes **generated Java source**, while `-d build/classes` is where the compiler writes **class files**. There is no need to invoke `javac` a third time to compile `GreeterGenerated.java`; the compiler feeds the generated source into subsequent steps of the second invocation.
 
-Tách bước build processor và bước build application giúp bảo đảm implementation processor đã tồn tại khi javac cần load và chạy nó. Dùng `-processor` và `--processor-path` làm hành vi ổn định trên JDK 17, 21, 23 và các bản mới hơn.
+Separating the processor build step from the application build step ensures the processor implementation already exists when `javac` needs to load and execute it. Using `-processor` and `--processor-path` ensures consistent behavior across JDK 17, 21, 23, and newer releases.
 
-## 7. Kiểm thử negative case: annotation sai phải làm build thất bại
+## 7. Negative Test Case: Invalid Annotations Must Fail the Build
 
-Tạo `bad/demo/app/Bad.java`:
+Create `bad/demo/app/Bad.java`:
 
 ```java
 package demo.app;
@@ -442,7 +442,7 @@ import demo.api.GenerateGreeting;
 public final class Bad {}
 ```
 
-Sau khi đã build processor ở phần 6, chạy:
+After building the processor in Section 6, run:
 
 ```bash
 mkdir -p build/bad build/bad-generated
@@ -454,21 +454,21 @@ javac --release 17 \
   bad/demo/app/Bad.java
 ```
 
-Trên PowerShell, tạo thư mục tương ứng và chạy lệnh javac này **trên một dòng**, giữ nguyên các tham số.
+On PowerShell, create the corresponding directories and run this `javac` command **on a single line**, keeping all arguments unchanged.
 
-**Kết quả:** javac kết thúc khác 0 và ghi diagnostic chứa:
+**Result:** `javac` exits with a non-zero status and outputs a diagnostic containing:
 
 ```text
 error: Greeting text must not be blank
 ```
 
-Với fixture đã kiểm thử trên OpenJDK 24, compiler báo `1 error`, exit code `1`. Đường dẫn, dòng/cột in ra còn phụ thuộc nơi đặt file; không lấy toàn bộ stderr làm expected output cố định. Test nên kiểm tra build fail và thông báo hoặc `Diagnostic.Kind.ERROR`.
+With the fixture tested on OpenJDK 24, the compiler reported `1 error` and exit code `1`. Printed paths and line/column numbers also depend on file locations; do not treat the entire stderr text as a fixed expected output. Tests should verify build failure and the message or `Diagnostic.Kind.ERROR`.
 
-Nếu annotation được đặt trên interface, processor cũng sẽ báo lỗi với nội dung `@GenerateGreeting requires a class`. Cơ chế này giúp xác định lỗi ngay trong IDE/CI thay vì đợi khi class chạy.
+If the annotation is placed on an interface, the processor will also report an error reading `@GenerateGreeting requires a class`. This mechanism helps catch violations directly in the IDE or CI rather than waiting until the class runs.
 
-## 8. `Messager` và cách thiết kế validation
+## 8. `Messager` and Validation Design
 
-`Messager` là đường báo diagnostic đúng của JSR 269:
+`Messager` is the proper JSR 269 channel for reporting diagnostics:
 
 ```java
 processingEnv.getMessager().printMessage(
@@ -477,22 +477,22 @@ processingEnv.getMessager().printMessage(
         element);
 ```
 
-Khác biệt giữa các mức:
+Differences among severity levels:
 
-| Kind | Cách dùng |
+| Kind | Usage |
 | --- | --- |
-| `ERROR` | Vi phạm điều kiện bắt buộc, compilation thất bại. |
-| `WARNING` | Cảnh báo mà compilation vẫn có thể thành công. |
-| `MANDATORY_WARNING` | Cảnh báo bắt buộc theo công cụ. |
-| `NOTE` | Ghi chú hỗ trợ debug/build logs. |
+| `ERROR` | Mandatory constraint violation; compilation fails. |
+| `WARNING` | Warning where compilation can still succeed. |
+| `MANDATORY_WARNING` | Mandatory warning as required by the tool. |
+| `NOTE` | Informational note supporting debugging/build logs. |
 
-Ưu tiên overload nhận `Element` để compiler gắn vị trí lỗi vào source. Khi cần vị trí cụ thể trong annotation, có những overload gắn `AnnotationMirror` và `AnnotationValue`.
+Prefer the overload accepting an `Element` so the compiler attaches the error location to the source. When a specific position inside an annotation is needed, overloads accepting `AnnotationMirror` and `AnnotationValue` are available.
 
-Dùng `System.out.println` để báo lỗi chỉ in chữ và **không thay đổi kết quả build**. Dùng `Messager.ERROR` nếu muốn chặn mã sai.
+Using `System.out.println` to report errors only prints text and **does not alter the build outcome**. Use `Messager.ERROR` when you want to reject invalid code.
 
-### Kiểm tra kiểu, modifier và phần tử lồng nhau
+### Inspecting Types, Modifiers, and Enclosed Elements
 
-`Element` có `getKind()` và `getModifiers()`. Với method:
+`Element` provides `getKind()` and `getModifiers()`. For a method:
 
 ```java
 if (element.getKind() == ElementKind.METHOD) {
@@ -503,61 +503,61 @@ if (element.getKind() == ElementKind.METHOD) {
 }
 ```
 
-Đây là **đoạn minh họa**, cần import `ExecutableElement` và `Modifier`; không phải một file độc lập. `TypeElement.getEnclosedElements()` cho phép duyệt field/method/nested type. Khi cần kiểm tra subtype, dùng `Types.isAssignable(...)` hoặc `Types.isSubtype(...)` trên `TypeMirror`, không so sánh tên kiểu như chuỗi.
+This is an **illustrative snippet** requiring imports for `ExecutableElement` and `Modifier`; it is not a standalone file. `TypeElement.getEnclosedElements()` lets you iterate over fields, methods, and nested types. When checking subtypes, use `Types.isAssignable(...)` or `Types.isSubtype(...)` on `TypeMirror` instead of comparing type names as strings.
 
-Một annotation có thành viên kiểu `Class<?>` có thể được đọc qua `AnnotationMirror` và `TypeMirror`. Cố lấy giá trị class bằng proxy reflection có thể ném `MirroredTypeException` vì class đích chưa được load; đó là lý do API mô hình kiểu của compiler hữu ích.
+An annotation with a `Class<?>` member can be read via `AnnotationMirror` and `TypeMirror`. Attempting to retrieve the class value via reflection proxy can throw `MirroredTypeException` because the target class is not yet loaded; this is why the compiler's type model API is useful.
 
-## 9. Filer, source output và lỗi trùng
+## 9. `Filer`, Source Output, and Collision Errors
 
-`Filer.createSourceFile(binaryName, originatingElements...)` là điểm tạo Java source mới. Với `demo.app.GreeterGenerated`, Filer ghi file theo cấu hình `-s`; đóng writer thì source mới được đưa vào round sau.
+`Filer.createSourceFile(binaryName, originatingElements...)` is the entry point for creating new Java sources. For `demo.app.GreeterGenerated`, `Filer` writes the file according to `-s`; closing the writer submits the new source to the next round.
 
-Các lỗi quan trọng:
+Key pitfalls:
 
-- **Trùng output name:** Hai annotated types cùng yêu cầu một binary name, hoặc code tạo lại file trong hai rounds, có thể gây `FilerException`.
-- **Trùng file với input source:** `Filer` có giới hạn không ghi đè file source/class đầu vào.
-- **Thiếu đóng writer:** source có thể chưa được coi là tạo xong, dẫn đến xử lý vòng sau không đúng.
-- **Ghi trực tiếp vào cây source của user:** gây mất ownership, làm build khó tái lập và có thể làm hỏng file developer.
-- **Source không đúng cú pháp:** file generated vẫn phải tuân theo source version đang được compiler sử dụng; processor không miễn trừ lỗi Java syntax.
-- **Generated Java string chưa escape:** dấu nháy, backslash và ký tự điều khiển có thể khiến file generated không compile được.
+- **Duplicate output name:** Two annotated types requesting the same binary name, or code recreating a file across two rounds, can cause `FilerException`.
+- **Collision with input source:** `Filer` enforces restrictions against overwriting input source or class files.
+- **Forgetting to close the writer:** the source may not be considered complete, leading to improper processing in the next round.
+- **Writing directly into the user's source tree:** breaks ownership, makes builds non-reproducible, and risks corrupting developer files.
+- **Syntactically invalid source:** generated files must still comply with the source version used by the compiler; processors are not exempt from Java syntax errors.
+- **Unescaped generated Java strings:** quotes, backslashes, and control characters can prevent the generated file from compiling.
 
-Đối với processor sinh một file từ nhiều annotated elements, hãy tập hợp và sắp xếp dữ liệu theo khóa ổn định rồi **tạo file đúng một lần**. Đừng phụ thuộc thứ tự iteration của Set/HashMap.
+For a processor that generates a single file from multiple annotated elements, collect and sort the data by a stable key and then **create the file exactly once**. Do not rely on the iteration order of a `Set` or `HashMap`.
 
-## 10. Tùy chọn `-proc`, processor path và service registration
+## 10. `-proc` Options, Processor Path, and Service Registration
 
-### Các option nên biết
+### Options to Know
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `-processor a.b.MyProcessor` | Chọn processor implementation cụ thể. |
-| `--processor-path path` | Cung cấp classpath dùng để load processors. |
-| `--processor-module-path path` | Cung cấp processor module path trong mô hình JPMS. |
-| `-proc:none` | Không chạy annotation processors. |
-| `-proc:only` | Xử lý annotations nhưng không làm bước compile class bình thường. |
-| `-proc:full` | Annotation processing rồi compile. |
-| `-s dir` | Output cho generated Java source. |
-| `-d dir` | Output cho class files. |
-| `--release 17` | Mức nguồn/API/bytecode mục tiêu của compiler. |
-| `-Akey=value` | Processor-specific options đọc từ `processingEnv.getOptions()`. |
+| `-processor a.b.MyProcessor` | Select specific processor implementations. |
+| `--processor-path path` | Provide the classpath used to load processors. |
+| `--processor-module-path path` | Provide the processor module path in the JPMS model. |
+| `-proc:none` | Do not run annotation processors. |
+| `-proc:only` | Process annotations without performing normal class compilation. |
+| `-proc:full` | Run annotation processing followed by compilation. |
+| `-s dir` | Output directory for generated Java sources. |
+| `-d dir` | Output directory for class files. |
+| `--release 17` | Target source, API, and bytecode level for the compiler. |
+| `-Akey=value` | Processor-specific options read via `processingEnv.getOptions()`. |
 
-Nếu muốn cung cấp processor trong JAR và để build tool tìm qua `ServiceLoader`, thêm resource:
+If you want to distribute a processor in a JAR and allow build tools to discover it via `ServiceLoader`, add the resource:
 
 ```text
 META-INF/services/javax.annotation.processing.Processor
 ```
 
-Với nội dung:
+With the content:
 
 ```text
 demo.processor.GreetingProcessor
 ```
 
-File này phải được package cùng processor implementation. Nhưng **khả năng tìm thấy processor không đồng nghĩa compiler sẽ tự động chạy nó**: từ JDK 23 cần yêu cầu processing rõ ràng. Demo dùng `-processor` nên không cần file service.
+This file must be packaged alongside the processor implementation. However, **discoverability of a processor does not mean the compiler will automatically run it**: starting in JDK 23, processing must be requested explicitly. The demo uses `-processor`, so it does not require a service file.
 
-Khi package processor thành JPMS module, có thể khai báo service provider bằng `provides javax.annotation.processing.Processor with ...` và cấu hình `--processor-module-path`. Đừng đánh đồng processor module path với application module path.
+When packaging a processor as a JPMS module, you can declare the service provider using `provides javax.annotation.processing.Processor with ...` and configure `--processor-module-path`. Do not conflate the processor module path with the application module path.
 
-### Gradle và Maven
+### Gradle and Maven
 
-Trong Gradle, thường tách module chứa annotation API khỏi module triển khai processor:
+In Gradle, the module containing the annotation API is typically separated from the module implementing the processor:
 
 ```groovy
 dependencies {
@@ -566,47 +566,47 @@ dependencies {
 }
 ```
 
-Đây chỉ là **ý tưởng cấu hình dependencies**; project thật cần khai báo các subprojects, dependencies của processor, service registration hoặc compiler arguments để chỉ định processor. Maven có thể cấu hình processor paths/dependencies và tên processors qua compiler plugin. Điểm cần duy trì là **processor được chọn tường minh** và version của nó được quản lý như dependency build.
+This is only a **dependency configuration sketch**; a real project needs to declare subprojects, processor dependencies, service registration, or compiler arguments to specify the processor. Maven can configure processor paths/dependencies and processor names through its compiler plugin. The essential principle to maintain is that **the processor is selected explicitly** and its version is managed as a build dependency.
 
-## 11. Source version, vòng đời và reproducibility
+## 11. Source Version, Lifecycle, and Reproducibility
 
-`@SupportedSourceVersion(SourceVersion.RELEASE_17)` thông báo processor hỗ trợ source 17; ví dụ dùng `--release 17` để đồng nhất. Nếu build thực tế dùng source 21 hoặc 25 nhưng processor vẫn khai báo chỉ hỗ trợ 17, javac có thể cảnh báo supported source version thấp hơn target. Khi thiết kế processor đa phiên bản, cân nhắc override `getSupportedSourceVersion()` và kiểm thử trên các target được công bố; không tự khẳng định code generated hợp lệ cho mọi Java release.
+`@SupportedSourceVersion(SourceVersion.RELEASE_17)` informs the compiler that the processor supports Java 17 source; the example uses `--release 17` for consistency. If a real build uses source 21 or 25 while the processor still declares support only for 17, `javac` may warn that the supported source version is lower than the target. When designing a multi-version processor, consider overriding `getSupportedSourceVersion()` and testing across all declared targets; do not assume generated code is valid for every Java release.
 
-Một instance processor thông thường được dùng xuyên các rounds trong **một compilation run**. Không mặc định một processor object mới được tạo mỗi round. Nếu duy trì trạng thái để tạo index/registry, cần biết vòng nào có dữ liệu và vòng nào kết thúc. Khi build lại nhiều lần, đừng đặt kết quả trong biến `static` rồi coi đó là nguồn dữ liệu chuẩn.
+A single processor instance is typically reused across rounds within **one compilation run**. Do not assume a new processor object is instantiated per round. If maintaining state to build an index or registry, track which round supplies data and which round is final. Across multiple builds, never store results in `static` fields and treat them as a canonical source of truth.
 
-**Khả năng build lặp lại** yêu cầu:
+**Reproducible builds** require:
 
-- Cùng source/annotation/options → cùng generated files.
-- Thứ tự sinh ổn định, không phụ thuộc iteration ngẫu nhiên.
-- Tên output có quy tắc tránh va chạm.
-- Chỉ một owner cho mỗi output file.
-- Generated sources nằm trong output directory do build tool quản lý.
-- Có test khi source thay đổi hoặc annotation bị xóa để bảo đảm build không dùng stale generated artifacts.
+- Same sources/annotations/options → same generated files.
+- Deterministic generation order, independent of arbitrary iteration order.
+- Collision-free naming conventions for outputs.
+- A single owner for each output file.
+- Generated sources placed in an output directory managed by the build tool.
+- Tests verifying behavior when sources change or annotations are removed so builds do not use stale generated artifacts.
 
-`Filer` theo dõi file của compilation hiện tại, nhưng không thay thế toàn bộ hệ thống incremental build. Maven/Gradle quyết định caching, incremental recompilation và cleanup theo plugin/task semantics.
+`Filer` tracks files within the current compilation, but does not replace a full incremental build system. Maven and Gradle determine caching, incremental recompilation, and cleanup according to plugin/task semantics.
 
-## 12. Bảo mật và quyền thực thi của processor
+## 12. Security and Execution Privileges of Processors
 
-Annotation processor **là mã Java được thực thi trong build process**, có thể đọc tài nguyên, truy cập mạng hoặc thực hiện hoạt động tương ứng quyền của JVM/compiler. `-proc:none` hoặc chính sách JDK 23 giảm **chạy vô tình**, nhưng không phải sandbox cho processor được chọn.
+An annotation processor **is Java code executed inside the build process**, capable of reading resources, accessing the network, or performing operations allowed to the JVM/compiler process. `-proc:none` or the JDK 23 policy reduces **accidental execution**, but it is not a sandbox for a selected processor.
 
-Chỉ thêm processor đáng tin; pin version; review dependency và quyền của build agent; tránh chạy processor không rõ nguồn trên source/project bí mật. Không giả định annotation source do người dùng nhập là dữ liệu an toàn để chèn thẳng vào Java source do processor tạo.
+Only include trusted processors; pin versions; review dependencies and build agent permissions; and avoid running untrusted processors on confidential sources or projects. Do not assume user-provided annotation input is safe to interpolate verbatim into Java source generated by a processor.
 
-## 13. Kiểm thử đầy đủ trong CI
+## 13. Comprehensive Testing in CI
 
-| Test | Kỳ vọng |
+| Test | Expected Behavior |
 | --- | --- |
-| `@GenerateGreeting("Xin chao")` | Generated `GreeterGenerated.java` tồn tại, compiled class tồn tại, `message()` trả đúng text. |
-| `@GenerateGreeting("   ")` | Javac thất bại, có `Diagnostic.Kind.ERROR`. |
-| Gắn annotation trên interface | Có error `requires a class`. |
-| Nhiều annotated classes | Sinh đúng một output duy nhất cho mỗi class, không có tên trùng. |
-| Generated file tạo lại trong cùng invocation | Processor phải tránh trùng, không bỏ qua `FilerException`. |
-| Annotation String có `"`, `\`, tab, newline | Generated source vẫn là Java hợp lệ sau escaping. |
-| Thay đổi processor path | Chỉ processor đã cấu hình được thực thi. |
-| Build trên JDK 23+ | Không phụ thuộc annotation processing mặc định từ classpath. |
-| Nhiều rounds | File generated được compiler nhận và biên dịch đúng. |
-| Class sai kiểu hoặc thiếu dependency | Diagnostic rõ nguyên nhân, build thất bại. |
+| `@GenerateGreeting("Xin chao")` | Generated `GreeterGenerated.java` exists, compiled class exists, `message()` returns the exact text. |
+| `@GenerateGreeting("   ")` | `javac` fails with `Diagnostic.Kind.ERROR`. |
+| Annotation placed on an interface | Error `requires a class` is emitted. |
+| Multiple annotated classes | Generates exactly one unique output per class without name collisions. |
+| Generated file recreated in same invocation | Processor must prevent duplication and must not ignore `FilerException`. |
+| Annotation `String` containing `"`, `\`, tab, newline | Generated source remains valid Java after escaping. |
+| Changing processor path | Only the configured processor is executed. |
+| Building on JDK 23+ | Does not rely on default classpath annotation processing. |
+| Multiple rounds | Generated file is recognized and compiled properly by the compiler. |
+| Wrong class type or missing dependency | Clear diagnostic explaining the cause; build fails. |
 
-Với test programmatic qua `JavaCompiler` và `DiagnosticCollector`, có thể kiểm tra:
+For programmatic testing via `JavaCompiler` and `DiagnosticCollector`, you can check:
 
 ```java
 boolean success = Boolean.TRUE.equals(task.call());
@@ -614,69 +614,69 @@ boolean hasError = diagnostics.getDiagnostics().stream()
         .anyMatch(d -> d.getKind() == Diagnostic.Kind.ERROR);
 ```
 
-Đây là **đoạn minh họa** dùng `task` và `diagnostics` đã được khởi tạo, không phải chương trình độc lập. Dự án nên assert `success` cho positive case và `!success && hasError` cho negative case; không cố định toàn bộ văn bản diagnostic vì phiên bản JDK/locale/path có thể làm nó khác nhau.
+This is an **illustrative snippet** using pre-initialized `task` and `diagnostics`, not a standalone program. Projects should assert `success` for positive cases and `!success && hasError` for negative cases; do not hardcode the full diagnostic text since JDK versions, locales, or file paths may vary.
 
-Để quan sát rounds khi debug, `javac` có `-XprintRounds` và `-XprintProcessorInfo`. Không nên lấy log debug từ các option này làm hợp đồng ổn định giữa các bản JDK.
+To observe rounds while debugging, `javac` provides `-XprintRounds` and `-XprintProcessorInfo`. Do not rely on debug logs from these options as a stable contract across JDK versions.
 
-## 14. Các lỗi thường gặp cần tránh
+## 14. Common Mistakes to Avoid
 
-1. **Chỉ định nghĩa `@interface` rồi chờ code được sinh.** Annotation cần processor được load và chạy mới có tác dụng.
-2. **Quên cấu hình processing trên JDK 23+.** Dùng `-processor`, processor path hoặc `-proc` theo thiết kế.
-3. **Biên dịch processor cùng lúc với nguồn cần xử lý nó.** Hãy build processor artifact trước khi compile ứng dụng.
-4. **Dùng runtime reflection cho source đang compile.** Đọc `Element`, `TypeMirror` thay vì cố `Class.forName`.
-5. **Quên `processingOver()`.** Không tạo file ở final round; chú ý processor có thể chạy nhiều rounds.
-6. **Trả `true` và tưởng mọi thứ hợp lệ.** `true` chỉ claim annotation; diagnostic ERROR vẫn làm build fail.
-7. **Nuốt lỗi `IOException`/`FilerException`.** Báo lỗi gắn vào originating element; tránh tạo artifact thiếu dữ liệu.
-8. **Ghi source trực tiếp vào `src/main/java`.** Dùng `Filer` để tool biết về generated sources.
-9. **Không đóng writer.** Dùng `try-with-resources`, bảo đảm generated file hoàn tất.
-10. **Đặt output name theo simple name mà không xử lý collision.** Với nested class hoặc nhiều origin, nên có naming policy rõ.
-11. **Nhầm `@Retention(SOURCE)` với annotation không thể xử lý.** Processor hoạt động ở compile-time nên SOURCE vẫn được nhận diện.
-12. **Dùng `TypeMirror.toString()` như phép so sánh kiểu.** Sử dụng `Types.isSameType`, `isAssignable` hoặc API tương ứng.
-13. **Sinh code thiếu escaping.** Kiểm thử các ký tự đặc biệt trước khi ghi literal vào file Java.
-14. **Giả định generated class sẽ tồn tại ngay trước khi javac chạy.** Nó được tạo trong rounds, phải cấu hình processor để compiler nhận.
-15. **Bỏ qua nguồn gốc và tính xác định của generated files.** Passing originating elements, sắp xếp ổn định và tests giúp build dễ bảo trì.
-16. **Cho rằng processor được sandbox bởi compiler.** Processor có khả năng chạy code trong build, cần quản lý trust và dependencies.
+1. **Defining only `@interface` and expecting code generation.** Annotations require a loaded and executed processor to take effect.
+2. **Forgetting to configure processing on JDK 23+.** Use `-processor`, processor path, or `-proc` as designed.
+3. **Compiling the processor alongside sources that require it.** Build the processor artifact before compiling the application.
+4. **Using runtime reflection for sources currently being compiled.** Read `Element` and `TypeMirror` instead of calling `Class.forName`.
+5. **Forgetting `processingOver()`.** Do not generate files in the final round; remember a processor can run across multiple rounds.
+6. **Returning `true` and assuming everything is valid.** `true` only claims annotations; an `ERROR` diagnostic still fails the build.
+7. **Swallowing `IOException`/`FilerException`.** Report errors attached to the originating element; avoid producing incomplete artifacts.
+8. **Writing source directly into `src/main/java`.** Use `Filer` so build tools track generated sources.
+9. **Failing to close the writer.** Use `try-with-resources` to ensure the generated file is finalized.
+10. **Naming outputs by simple name without collision handling.** For nested classes or multiple origins, use a clear naming policy.
+11. **Confusing `@Retention(SOURCE)` with unprocessable annotations.** Processors run at compile time, so `SOURCE` annotations are still visible.
+12. **Using `TypeMirror.toString()` for type comparisons.** Use `Types.isSameType`, `isAssignable`, or the appropriate API.
+13. **Generating code without escaping.** Test special characters before writing string literals into Java files.
+14. **Assuming generated classes exist before `javac` runs.** They are created during rounds, so the processor must be configured for the compiler to see them.
+15. **Ignoring origins and determinism of generated files.** Passing originating elements, stable sorting, and tests keep builds maintainable.
+16. **Assuming processors are sandboxed by the compiler.** Processors execute arbitrary code during the build, so trust and dependencies must be managed.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1. Annotation processing chạy khi nào?**  
-Trong lúc biên dịch. Không cần khởi chạy `main` và không dùng runtime reflection trên bytecode đã tải.
+**1. When does annotation processing run?**  
+During compilation. It does not need to launch `main` and does not use runtime reflection on loaded bytecode.
 
-**2. `Filer.createSourceFile` có sửa file gốc được không?**  
-Không. Nó tạo file nguồn **mới** được compiler đăng ký, có quy tắc chống trùng.
+**2. Can `Filer.createSourceFile` modify original source files?**  
+No. It creates **new** source files registered with the compiler, enforcing rules against collisions.
 
-**3. Source generated ở một round có được biên dịch trong cùng invocation javac không?**  
-Có, nếu task được cấu hình processing và compilation bình thường, không dùng `-proc:only`.
+**3. Are sources generated in one round compiled within the same `javac` invocation?**  
+Yes, provided the task is configured for normal processing and compilation rather than `-proc:only`.
 
-**4. `roundEnv.processingOver()` giúp gì?**  
-Nhận biết vòng cuối, tránh tạo source/class mới ở giai đoạn không còn round xử lý kế tiếp.
+**4. What does `roundEnv.processingOver()` help with?**  
+Identifying the final round so you avoid creating new source or class files when no subsequent processing round remains.
 
-**5. `process(...)` trả `true` và gửi `ERROR` thì build thế nào?**  
-Build thất bại. `true` chỉ nghĩa claim các annotation types.
+**5. If `process(...)` returns `true` and emits an `ERROR`, what happens to the build?**  
+The build fails. Returning `true` only means the annotation types are claimed.
 
-**6. `@Retention(SOURCE)` có đủ cho processor không?**  
-Có. Annotation được compiler xử lý trong source, không cần giữ ở runtime.
+**6. Is `@Retention(SOURCE)` sufficient for a processor?**  
+Yes. Annotations are processed by the compiler from source and do not need to be retained at runtime.
 
-**7. Vì sao dùng `TypeElement` thay vì `Class<?>`?**  
-Class đang compile có thể chưa load được; `TypeElement` là mô hình mã nguồn/kiểu phù hợp tại compile-time.
+**7. Why use `TypeElement` instead of `Class<?>`?**  
+A class being compiled may not yet be loadable; `TypeElement` provides the appropriate compile-time source and type model.
 
-**8. Trên JDK 23+, chỉ để processor JAR trên classpath có bảo đảm nó chạy không?**  
-Không. Cần processor configuration rõ ràng.
+**8. On JDK 23+, does merely placing a processor JAR on the classpath guarantee it will run?**  
+No. Explicit processor configuration is required.
 
-**9. Vì sao truyền `type` vào `createSourceFile(binaryName, type)`?**  
-Để ghi nhận originating element, hữu ích cho quản lý output và incremental build.
+**9. Why pass `type` into `createSourceFile(binaryName, type)`?**  
+To record the originating element, which aids output management and incremental builds.
 
-**10. Từ source hợp lệ, ai tạo `GreeterGenerated.class`?**  
-Processor tạo `GreeterGenerated.java`, còn **Java compiler** biên dịch source ấy thành `.class`.
+**10. Given valid sources, who produces `GreeterGenerated.class`?**  
+The processor generates `GreeterGenerated.java`, and the **Java compiler** compiles that source into `.class`.
 
-## Tài liệu API chính thức còn hiệu lực
+## Currently Applicable Official API References
 
 - [Java SE 26 — `javax.annotation.processing`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/package-summary.html).
 - [Java SE 26 — `Processor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Processor.html), [`AbstractProcessor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html).
 - [Java SE 26 — `ProcessingEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html), [`RoundEnvironment`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html).
 - [Java SE 26 — `Filer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Filer.html), [`Messager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/Messager.html).
 - [Java SE 26 — `Element`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/Element.html), [`TypeMirror`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/type/TypeMirror.html).
-- [Java SE 26 — lệnh `javac`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html), gồm `-processor`, `--processor-path`, `-proc`, `-s` và `-d`.
-- [Oracle JDK 23 Release Notes — annotation processing disabled by default](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html), xác nhận việc yêu cầu cấu hình tường minh từ JDK 23.
+- [Java SE 26 — `javac` command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html), including `-processor`, `--processor-path`, `-proc`, `-s`, and `-d`.
+- [Oracle JDK 23 Release Notes — annotation processing disabled by default](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html), confirming the requirement for explicit configuration starting in JDK 23.
 
-JSR 269 vẫn là con đường tiêu chuẩn để **sinh các Java source mới và phát hiện lỗi hợp đồng ngay tại compile-time**. Một processor tốt sử dụng mô hình `Element`/`TypeMirror`, tạo output qua `Filer`, báo lỗi qua `Messager`, xử lý rounds đúng cách và được cấu hình minh bạch để hoạt động ổn định trên những JDK đang được hỗ trợ.
+JSR 269 remains the standard path for **generating new Java sources and catching contract violations at compile time**. A well-built processor uses the `Element`/`TypeMirror` model, creates outputs via `Filer`, reports errors via `Messager`, handles rounds properly, and is configured explicitly to work reliably across supported JDK releases.

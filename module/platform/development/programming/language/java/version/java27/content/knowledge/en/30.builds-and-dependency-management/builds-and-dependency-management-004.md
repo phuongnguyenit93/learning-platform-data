@@ -1,21 +1,21 @@
-# Dependency scope, dependency graph và xử lý xung đột phiên bản
+# Dependency Scopes, Dependency Graphs, and Version Conflict Resolution
 
-Một ứng dụng **Java 27** có thể biên dịch thành công nhưng không chạy được khi triển khai nếu thiếu thư viện ở runtime, có nhiều phiên bản của cùng thư viện hoặc một dependency gián tiếp đã thay đổi API. Vì vậy, việc khai báo “ứng dụng cần thư viện X” chưa đủ: cần biết **X nằm trên classpath nào**, **X kéo theo những gì** và **trình quản lý phụ thuộc thật sự chọn phiên bản nào**.
+A **Java 27** application may compile cleanly yet fail upon deployment if a library is missing at runtime, multiple versions of the same library exist, or a transitive dependency has changed its API. Therefore, simply declaring "the app needs library X" is not enough: you need to know **which classpath X belongs to**, **what X pulls in**, and **which version the dependency manager actually selects**.
 
-Bài này thuộc chương **Build và quản lý phụ thuộc** của module **Java 27 và các kiến thức liên quan**. Nội dung tập trung vào mô hình hiện hành của **Apache Maven** và **Gradle**, không hướng dẫn các cấu hình Gradle `compile`/`testCompile` đã lỗi thời hoặc sử dụng một tùy chọn ép phiên bản chỉ để che lỗi. Mã và tình huống được diễn giải theo Java 27 nhưng các quy tắc quản lý phụ thuộc còn áp dụng cho nhiều phiên bản Java hiện đại khác.
+This lesson belongs to the **Builds and Dependency Management** chapter of the **Java 27 and Related Knowledge** module. The content focuses on the current models of **Apache Maven** and **Gradle**, without teaching deprecated Gradle `compile`/`testCompile` configurations or using version-forcing flags merely to mask errors. Code and scenarios are presented for Java 27, though dependency management rules apply across many modern Java versions.
 
-Sau bài học, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Phân biệt dependency cho **biên dịch**, **chạy**, **kiểm thử** và **API công khai**.
-- Đọc đồ thị phụ thuộc trực tiếp/gián tiếp và xác định **version đã resolve** thay vì đoán từ file khai báo.
-- Giải thích sự khác biệt giữa Maven **nearest definition** và Gradle **conflict resolution**.
-- Dùng `dependencyManagement`, Maven BOM, Gradle `api`/`implementation`, constraints và platforms đúng mục đích.
-- Chẩn đoán xung đột phiên bản, thiếu dependency ở runtime, trùng class và các lỗi binary compatibility.
-- Thiết lập quy trình review, khóa phiên bản, kiểm tra artifact và xác minh bản đã đóng gói.
+- Distinguish dependencies for **compilation**, **runtime**, **testing**, and **public API**.
+- Read direct/transitive dependency graphs and identify the **resolved version** rather than guessing from declaration files.
+- Explain the difference between Maven **nearest definition** and Gradle **conflict resolution**.
+- Use `dependencyManagement`, Maven BOMs, Gradle `api`/`implementation`, constraints, and platforms appropriately.
+- Diagnose version conflicts, missing runtime dependencies, duplicate classes, and binary compatibility errors.
+- Establish workflows for reviewing, locking versions, verifying artifacts, and checking packaged outputs.
 
-## 1. Mental model: từ khai báo tới classpath thực tế
+## 1. Mental Model: From Declaration to Actual Classpath
 
-Hãy coi dependency management là quá trình biến một tập **yêu cầu** thành một tập **artifact được lựa chọn** cho từng mục đích.
+Think of dependency management as turning a set of **requirements** into a set of **selected artifacts** for each purpose.
 
 ```mermaid
 flowchart LR
@@ -29,37 +29,37 @@ flowchart LR
     G --> I["JAR / distribution / container"]
 ```
 
-Các khái niệm cần tách bạch:
+Concepts to keep separate:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| **Dependency declaration** | Mong muốn sử dụng một module/artifact, có thể kèm version/scope |
-| **Direct dependency** | Được dự án khai báo trực tiếp |
-| **Transitive dependency** | Do một dependency khác yêu cầu; có thể sâu nhiều cấp |
-| **Dependency graph** | Đồ thị các yêu cầu và cạnh quan hệ phụ thuộc |
-| **Resolution** | Xử lý metadata, scope, variant, conflict, constraint để chọn artifact thực tế |
-| **Classpath** | Tập class/module phục vụ biên dịch, chạy hay test; không phải mọi tập đều giống nhau |
-| **Resolved version** | Phiên bản cuối được công cụ build chọn cho một dependency trong cấu hình nhất định |
-| **Artifact** | File JAR/POM hoặc một thành phần tải được từ repository hay được tạo bởi project |
-| **Lock state** | Trạng thái resolution ghi lại để kiểm soát thay đổi bất ngờ |
-| **Dependency verification** | Xác minh byte/chữ ký artifact theo thông tin được tin cậy, khác với khóa version |
+| **Dependency declaration** | Intent to use a module/artifact, optionally with version/scope |
+| **Direct dependency** | Directly declared by the project |
+| **Transitive dependency** | Required by another dependency; can be multiple levels deep |
+| **Dependency graph** | Graph of requirements and dependency relationship edges |
+| **Resolution** | Processing metadata, scopes, variants, conflicts, and constraints to select actual artifacts |
+| **Classpath** | Set of classes/modules for compiling, running, or testing; not all sets are identical |
+| **Resolved version** | Final version chosen by the build tool for a dependency in a given configuration |
+| **Artifact** | JAR/POM file or component downloaded from a repository or produced by a project |
+| **Lock state** | Recorded resolution state to guard against unexpected changes |
+| **Dependency verification** | Verifying artifact bytes/signatures against trusted data, distinct from version locking |
 
-Một file build có thể khai báo `library-a:2.0`, nhưng runtime thực tế sử dụng `library-c:3.1` do `library-a` và một nhánh khác của đồ thị cùng yêu cầu `library-c` với nhiều phiên bản. Đọc đúng dependency graph quan trọng hơn nhìn từng dòng `dependencies` riêng lẻ.
+A build file might declare `library-a:2.0`, while actual runtime uses `library-c:3.1` because `library-a` and another branch of the graph both request `library-c` at different versions. Reading the actual dependency graph is more important than inspecting individual `dependencies` lines in isolation.
 
-### Tách dependency management khỏi hỗ trợ Java 27
+### Separating Dependency Management from Java 27 Support
 
-`javac --release 27` hoặc Gradle Java toolchain `languageVersion=27` chọn ngôn ngữ/API/bytecode mục tiêu; chúng **không** kiểm soát việc thư viện có được chọn đúng phiên bản hay có mặt ở runtime. Ngược lại, một JAR đã được resolve cũng có thể biên dịch với bytecode yêu cầu JDK cao hơn phiên bản ứng dụng sử dụng.
+`javac --release 27` or Gradle Java toolchain `languageVersion=27` chooses the target language/API/bytecode; they **do not** control whether libraries are resolved at the right versions or present at runtime. Conversely, a resolved JAR might also be compiled with bytecode requiring a higher JDK than the application uses.
 
-Với **Gradle**, bản công cụ có thể **chạy trên** một JDK khác với JDK dùng để **compile**. Tại ngày 27/11/2026, Gradle Compatibility Matrix liệt kê **Gradle 9.8.0 trở lên** hỗ trợ chạy bằng Java 27. Khi chọn wrapper/toolchain cho dự án thực tế, cần tra bảng tương thích của đúng Gradle version đang sử dụng, không suy từ số `27` trong build file.
+With **Gradle**, the tool can **run on** a different JDK than the one used to **compile**. As of November 27, 2026, the Gradle Compatibility Matrix lists **Gradle 9.8.0 and later** as supporting running on Java 27. When selecting a wrapper/toolchain for a real project, consult the compatibility table for the exact Gradle version in use rather than inferring from `27` in the build file.
 
-## 2. “Scope” trả lời hai câu hỏi khác nhau
+## 2. "Scope" Answers Two Different Questions
 
-Khi thêm một thư viện, hãy hỏi:
+When adding a library, ask:
 
-1. **Thư viện được cần ở giai đoạn nào?** Compile source, thực thi chương trình, compile test hay chạy test?
-2. **Thư viện có nằm trong API công khai của thư viện mình xuất bản không?** Một type xuất hiện trong signature public có thể là dependency cần thiết để consumer biên dịch; implementation nội bộ không nhất thiết phải xuất hiện trên compile classpath của consumer.
+1. **In which phase is the library needed?** Compiling source, running the program, compiling tests, or running tests?
+2. **Is the library part of the public API of the library you publish?** A type appearing in a public signature can be a dependency consumers need to compile against; internal implementation details do not necessarily need to appear on the consumer's compile classpath.
 
-Ví dụ:
+Example:
 
 ```java
 package com.example.catalog;
@@ -69,9 +69,9 @@ public interface CatalogService {
 }
 ```
 
-Nếu chữ ký public **chỉ dùng các type của JDK**, các thư viện JSON/HTTP riêng mà `CatalogServiceImpl` dùng để thực hiện có thể là **implementation dependency**.
+If the public signature **uses only JDK types**, the internal JSON/HTTP libraries used by `CatalogServiceImpl` can be **implementation dependencies**.
 
-Ngược lại:
+Conversely:
 
 ```java
 package com.example.catalog;
@@ -83,47 +83,47 @@ public interface CatalogService {
 }
 ```
 
-Nếu `ResultPage` thuộc artifact `com.example:catalog-contract`, các dự án tiêu thụ `CatalogService` cần type đó để compile. Trong **Gradle `java-library`**, dependency này thường thuộc `api` thay vì `implementation`. Maven không có cùng cơ chế `api`/`implementation` theo nghĩa Gradle; cần hiểu cách scope và metadata của thư viện Maven được truyền cho consumer.
+If `ResultPage` belongs to artifact `com.example:catalog-contract`, projects consuming `CatalogService` need that type to compile. In **Gradle `java-library`**, this dependency typically belongs in `api` rather than `implementation`. Maven does not have the same `api`/`implementation` mechanism in the Gradle sense; you must understand how Maven library scopes and metadata propagate to consumers.
 
-### Không nhầm source set, artifact và classpath
+### Do Not Confuse Source Sets, Artifacts, and Classpaths
 
-- `src/main/java` thường là source production; `src/test/java` là source test.
-- **Compile classpath** cho main khác **test compile classpath**.
-- **Runtime classpath** cho main có thể chứa thêm logging provider, JDBC driver và dependency runtime-only.
-- **Published metadata** có thể khiến người tiêu thụ thư viện nhận một tập dependency khác với người chạy ứng dụng.
-- **JAR thường** không tự nhét mọi dependency vào bên trong. Fat JAR, shaded JAR, Spring Boot executable JAR hoặc container image có cơ chế đóng gói riêng.
+- `src/main/java` is normally production source; `src/test/java` is test source.
+- **Main compile classpath** differs from **test compile classpath**.
+- **Main runtime classpath** may include additional logging providers, JDBC drivers, and runtime-only dependencies.
+- **Published metadata** can cause library consumers to receive a different dependency set than the application runner.
+- **A standard JAR** does not automatically bundle all dependencies inside it. Fat JARs, shaded JARs, Spring Boot executable JARs, or container images each have their own packaging mechanisms.
 
-## 3. Maven dependency scopes vẫn hiện hành
+## 3. Current Maven Dependency Scopes
 
-Maven quản lý `scope` trên từng dependency trong `pom.xml`. Bốn scope thường sử dụng trong ứng dụng Java mới:
+Maven manages `scope` per dependency in `pom.xml`. Four scopes commonly used in modern Java applications:
 
-| Maven scope | Main compile classpath | Main runtime classpath | Test compile/runtime | Ý nghĩa |
+| Maven Scope | Main Compile Classpath | Main Runtime Classpath | Test Compile/Runtime | Meaning |
 |---|---|---|---|---|
-| `compile` (mặc định) | Có | Có | Có | Dependency cần để compile và chạy |
-| `provided` | Có | Không | Có | Runtime/container dự kiến cung cấp sẵn |
-| `runtime` | Không | Có | Có | Chỉ cần khi chạy, không cần để compile source main |
-| `test` | Không | Không | Có | Chỉ dùng cho test |
+| `compile` (default) | Yes | Yes | Yes | Dependency needed to compile and run |
+| `provided` | Yes | No | Yes | Runtime/container expected to provide it |
+| `runtime` | No | Yes | Yes | Needed only at runtime, not to compile main sources |
+| `test` | No | No | Yes | Used only for tests |
 
-**Lưu ý về transitivity:** `compile` và `runtime` có thể ảnh hưởng dependency của project tiêu thụ; `provided` và `test` trong Maven không truyền đi như các dependency compile thông thường. Scope thực tế của dependency gián tiếp còn phụ thuộc scope trên từng cạnh, không chỉ scope ở root.
+**Note on transitivity:** `compile` and `runtime` can affect a consuming project's dependencies; `provided` and `test` in Maven do not propagate like ordinary compile dependencies. The effective scope of a transitive dependency also depends on scopes along each edge, not only at the root.
 
-Hai scope khác cần biết **để đọc dự án**, nhưng không nên là lựa chọn mới mặc định:
+Two other scopes to know **for reading projects**, though they should not be default choices for new setups:
 
-- `system`: chỉ tới JAR ở đường dẫn local bằng `systemPath`. Đây là cách làm giảm tính di động, không tận dụng repository và quản lý transitive tốt; ưu tiên công bố artifact vào repository đã quản trị.
-- `import`: **chỉ hợp lệ** với dependency loại `pom` bên trong `<dependencyManagement>`, dùng để nhập danh sách version do BOM quản lý. Nó **không** phải scope classpath thông thường.
+- `system`: points to a JAR at a local path via `systemPath`. This reduces portability, bypasses repository resolution, and handles transitives poorly; prefer publishing artifacts to a managed repository.
+- `import`: **valid only** on `pom`-type dependencies inside `<dependencyManagement>`, used to import a BOM's managed version list. It is **not** a normal classpath scope.
 
-### `provided` có nghĩa là một cam kết về runtime
+### `provided` Is a Contract About the Runtime
 
-Ví dụ API do application server cung cấp, như Jakarta Servlet API, có thể được khai báo `provided` khi **đúng môi trường triển khai thật sự cung cấp implementation/API tương ứng**. Nếu ứng dụng chạy bằng `java -jar` độc lập mà không có các class đó, khai báo `provided` sẽ dẫn tới lỗi runtime.
+For instance, APIs supplied by an application server, such as the Jakarta Servlet API, can be declared `provided` when **the actual deployment environment genuinely provides the matching implementation/API**. If the app runs via standalone `java -jar` without those classes, declaring `provided` will cause runtime failures.
 
-`provided` không có nghĩa thư viện “miễn phí” hay “không cần kiểm tra lỗ hổng”. Bạn vẫn phải kiểm kê phiên bản mà container hoặc runtime thực sự cung cấp.
+`provided` does not mean a library is "free" or "exempt from vulnerability checks." You still must inventory the version the container or runtime actually supplies.
 
-### `runtime` không phải giải pháp cho code đang import type lúc compile
+### `runtime` Is Not for Code Importing Types at Compile Time
 
-Nếu `src/main/java` import trực tiếp một type của thư viện, thư viện đó thường phải có mặt trên **compile classpath**. Scope `runtime` chỉ đúng nếu source main biên dịch không cần các type đó, ví dụ một implementation được nạp gián tiếp qua `ServiceLoader` hoặc provider logging/JDBC phù hợp với hợp đồng ứng dụng.
+If `src/main/java` directly imports a type from a library, that library normally must be on the **compile classpath**. Scope `runtime` is only right if main sources compile without those types—such as an implementation loaded indirectly via `ServiceLoader` or a logging/JDBC provider matching the application contract.
 
-## 4. Ví dụ Maven với compile, runtime và test
+## 4. Maven Example with compile, runtime, and test
 
-Đoạn `pom.xml` sau là **mẫu tối thiểu về scope**, sử dụng những tọa độ thư viện có thật. Các version ở đây là **dữ liệu thực hành minh họa**, không phải tuyên bố về phiên bản mới nhất hay bản vá an toàn nhất ở ngày bạn đọc; dự án production cần chọn phiên bản đã kiểm tra theo chính sách bảo mật.
+The following `pom.xml` snippet is a **minimal scope example** using real library coordinates. Versions here are **illustrative practice values**, not claims about the latest or safest patched versions on the day you read this; production projects must pick verified versions per security policy.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -143,14 +143,14 @@ Nếu `src/main/java` import trực tiếp một type của thư viện, thư vi
   </properties>
 
   <dependencies>
-    <!-- API dùng trong main source: compile + runtime -->
+    <!-- API used in main source: compile + runtime -->
     <dependency>
       <groupId>org.slf4j</groupId>
       <artifactId>slf4j-api</artifactId>
       <version>${slf4j.version}</version>
     </dependency>
 
-    <!-- Provider logging chỉ cần khi chạy -->
+    <!-- Logging provider needed only at runtime -->
     <dependency>
       <groupId>org.slf4j</groupId>
       <artifactId>slf4j-simple</artifactId>
@@ -158,7 +158,7 @@ Nếu `src/main/java` import trực tiếp một type của thư viện, thư vi
       <scope>runtime</scope>
     </dependency>
 
-    <!-- Phụ thuộc chỉ cho test: version cần chọn theo policy dự án -->
+    <!-- Test-only dependency: choose version per project policy -->
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
@@ -169,11 +169,11 @@ Nếu `src/main/java` import trực tiếp một type của thư viện, thư vi
 </project>
 ```
 
-Trong ví dụ, `org.slf4j:slf4j-api` nằm trên main compile/runtime; `slf4j-simple` cung cấp implementation ở runtime nhưng không cần main compile; `junit-jupiter` chỉ dành cho test.
+In this example, `org.slf4j:slf4j-api` is on main compile/runtime; `slf4j-simple` provides the runtime implementation without being needed for main compilation; `junit-jupiter` is for tests only.
 
-**Để chạy test JUnit 5/JUnit Platform**, dự án còn cần phiên bản Maven Surefire/Failsafe tương thích và cấu hình test theo mục tiêu. Không nên coi POM giản lược ở đây là mô hình build production đầy đủ; nó nhằm minh họa scope. Việc `maven.compiler.release=27` cũng đòi `javac` của JDK thích hợp và phiên bản compiler plugin hỗ trợ tham số `--release`.
+**To run JUnit 5/JUnit Platform tests**, the project also needs a compatible Maven Surefire/Failsafe version and target test configuration. Do not treat this simplified POM as a full production build model; it exists to illustrate scopes. `maven.compiler.release=27` also requires an appropriate JDK's `javac` and a compiler plugin version supporting `--release`.
 
-Các lệnh quan sát khi project và Maven Wrapper đã được chuẩn bị:
+Inspection commands once the project and Maven Wrapper are set up:
 
 ```bash
 ./mvnw dependency:tree
@@ -181,11 +181,11 @@ Các lệnh quan sát khi project và Maven Wrapper đã được chuẩn bị:
 ./mvnw dependency:tree -Dscope=test
 ```
 
-Trong PowerShell/Windows dùng `mvnw.cmd` thay cho `./mvnw`. Cần hiểu `-Dscope=...` lọc dependency graph do plugin báo cáo; muốn biết chính xác tập classpath cho từng nhiệm vụ có thể kết hợp với cấu hình plugin/packaging của dự án.
+On PowerShell/Windows, use `mvnw.cmd` instead of `./mvnw`. Note that `-Dscope=...` filters the dependency graph reported by the plugin; to know the exact classpath per task, also inspect the project's plugin/packaging configuration.
 
-## 5. Transitive dependencies: cạnh trong graph không chỉ là dòng trong POM
+## 5. Transitive Dependencies: Graph Edges Are More Than POM Lines
 
-Giả sử:
+Suppose:
 
 ```text
 app
@@ -195,32 +195,32 @@ app
     └── parser-core:2.2
 ```
 
-Đây là **đồ thị giả lập**, không yêu cầu các tọa độ trên tồn tại ở Maven Central. Một project có thể không khai báo `parser-core`, nhưng vẫn cần một phiên bản của nó vì hai thư viện trực tiếp cùng sử dụng.
+This is a **simulated graph** and does not require those coordinates to exist on Maven Central. A project might not declare `parser-core` itself, yet still require a version of it because two direct libraries use it.
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-1. Có bao nhiêu đường dẫn từ ứng dụng tới `parser-core`?
-2. Những version được **yêu cầu** là bao nhiêu?
-3. Một project đang dùng Maven hay Gradle, và **quy tắc resolve** là gì?
-4. Có `dependencyManagement`/constraint/BOM/force/exclusion nào can thiệp không?
-5. Sau resolution, **classpath đang chạy** chứa JAR nào?
-6. Phiên bản được chọn có tương thích về API/binary với cả `report-core` và `analytics-core` không?
+1. How many paths lead from the application to `parser-core`?
+2. Which versions are **requested**?
+3. Does the project use Maven or Gradle, and what is the **resolution rule**?
+4. Are any `dependencyManagement`/constraints/BOMs/force/exclusions involved?
+5. After resolution, which JAR is on the **running classpath**?
+6. Is the selected version API/binary-compatible with both `report-core` and `analytics-core`?
 
-Graph khai báo là các **yêu cầu**; graph đã resolve là kết quả áp dụng các quy tắc của công cụ build. Cả hai đều đáng kiểm tra, nhất là khi một nhánh bị bỏ qua hoặc một version bị thay bằng version khác.
+The declared graph is the set of **requests**; the resolved graph is the result of applying the build tool's rules. Both are worth inspecting, especially when a branch is dropped or one version is substituted for another.
 
-### Cẩn thận với scope ở dependency gián tiếp
+### Beware of Scopes on Transitive Dependencies
 
-Maven không đơn giản sao chép nguyên `scope` ở POM của tất cả dependency cấp dưới lên root. Ví dụ:
+Maven does not simply copy every downstream POM's `scope` verbatim up to the root. For example:
 
-- Nếu app phụ thuộc A `compile` và A phụ thuộc B `runtime`, B thường xuất hiện trong runtime classpath của app.
-- Nếu A phụ thuộc B `test`, B **không tự xuất hiện** trong runtime graph của app.
-- Một dependency B `provided` của A không mặc nhiên truyền sang consumer, vì A đã cam kết B được môi trường chạy của A cung cấp.
+- If `app` depends on A with `compile` and A depends on B with `runtime`, B normally appears in `app`'s runtime classpath.
+- If A depends on B with `test`, B **does not automatically appear** in `app`'s runtime graph.
+- A `provided` dependency B of A does not automatically propagate to consumers, because A contracted that B is supplied by A's running environment.
 
-Gradle cũng có metadata/variants quyết định dependency nào đi vào `compileClasspath` hoặc `runtimeClasspath`. Do đó câu hỏi “thư viện này có ở runtime không?” phải được trả lời bằng **runtime graph đã resolve**, không chỉ bằng một dòng declaration.
+Gradle likewise has metadata/variants deciding which dependencies enter `compileClasspath` or `runtimeClasspath`. Hence the question "is this library present at runtime?" must be answered from the **resolved runtime graph**, not a single declaration line.
 
-## 6. Maven conflict mediation: “nearest definition”, không phải tự chọn mới nhất
+## 6. Maven Conflict Mediation: "Nearest Definition," Not Automatically Newest
 
-Maven mặc định giải quyết xung đột phiên bản của một artifact bằng quy tắc **nearest definition**: định nghĩa gần project root nhất trong dependency tree được ưu tiên.
+By default, Maven resolves version conflicts for an artifact using the **nearest definition** rule: the definition closest to the project root in the dependency tree wins.
 
 ```text
 app
@@ -230,35 +230,35 @@ app
     └── core:2.2  (depth = 2)
 ```
 
-Nếu hai yêu cầu `core` nằm **cùng độ sâu**, nhánh được khai báo **trước** trong thứ tự phụ thuộc hiệu lực sẽ thắng theo quy tắc Maven. Vì vậy ở đồ thị giả lập trên, nếu A được khai báo trước B và không có quản lý phiên bản can thiệp, có thể chọn `core:1.4` — **không phải `2.2`**.
+If two requests for `core` are at the **same depth**, the branch declared **first** in effective dependency order wins per Maven rules. Thus in the simulated graph above, if A is declared before B with no version management intervening, Maven can pick `core:1.4` — **not `2.2`**.
 
-Nếu thêm dependency trực tiếp vào root:
+If you add a direct dependency at the root:
 
 ```text
 app
-├── core:2.2  (depth = 1)  <-- gần root hơn
+├── core:2.2  (depth = 1)  <-- closer to root
 ├── A:1.0
 │   └── core:1.4
 └── B:2.0
     └── core:2.2
 ```
 
-thì dependency trực tiếp ở depth 1 thường là khai báo gần nhất. Tuy nhiên, cần kiểm tra **effective POM**, dependency management và các exclusions trước khi dự đoán kết quả cuối.
+then the direct dependency at depth 1 is typically the nearest declaration. However, always inspect the **effective POM**, dependency management, and exclusions before predicting the final result.
 
-### Các hệ quả thực tế
+### Practical Consequences
 
-- Đổi thứ tự direct dependencies trong một số POM có thể đổi kết quả khi conflict **cùng độ sâu**. Đây không phải cách quản lý phiên bản chủ động đáng tin cậy.
-- Thêm hoặc thay một dependency trực tiếp có thể đổi graph ngầm, dù không chỉnh version của thư viện xung đột.
-- Một release mới của A có thể thêm/bỏ dependency C, thay đường đi ngắn nhất tới C.
-- Nếu có `<dependencyManagement>` quản lý C, version được quản lý có thể chi phối version transitive, không thể chỉ dùng “gần nhất” để kết luận.
+- Changing the order of direct dependencies in some POMs can alter outcomes during **equal-depth** conflicts. This is not a reliable proactive version-management strategy.
+- Adding or replacing a direct dependency can implicitly alter the graph, even without editing the conflicting library's version.
+- A new release of A may add/remove dependency C, changing the shortest path to C.
+- If `<dependencyManagement>` manages C, the managed version can govern transitive versions, so you cannot conclude solely from "nearest."
 
-**Không nên coi việc Maven tự hòa giải conflict là kiểm chứng binary compatibility.** Nếu A được biên dịch với một API chỉ có trong C:2.2 nhưng Maven chọn C:1.4, chương trình có thể ném `NoSuchMethodError` sau khi compile thành công.
+**Do not treat Maven's automatic conflict mediation as proof of binary compatibility.** If A was compiled against an API present only in C:2.2 while Maven selects C:1.4, the program can throw `NoSuchMethodError` after compiling cleanly.
 
-## 7. Maven `dependencyManagement`: đặt quy tắc version tập trung
+## 7. Maven `dependencyManagement`: Centralizing Version Rules
 
-`<dependencyManagement>` khai báo **thông tin phiên bản và cấu hình mặc định có quản lý** cho các dependency được sử dụng; nó **không tự thêm mọi artifact vào classpath**.
+`<dependencyManagement>` declares **managed version and default configuration info** for dependencies when used; it **does not automatically add every artifact to the classpath**.
 
-Ví dụ POM ở root hoặc parent có:
+Example root or parent POM containing:
 
 ```xml
 <dependencyManagement>
@@ -272,30 +272,30 @@ Ví dụ POM ở root hoặc parent có:
 </dependencyManagement>
 ```
 
-Nếu root/module có dependency trực tiếp:
+If the root/module has a direct dependency:
 
 ```xml
 <dependencies>
   <dependency>
     <groupId>com.example</groupId>
     <artifactId>parser-core</artifactId>
-    <!-- version lấy từ dependencyManagement -->
+    <!-- version comes from dependencyManagement -->
   </dependency>
 </dependencies>
 ```
 
-thì version `2.2` được dùng theo khai báo management. Đồng thời Maven có thể dùng version đã quản lý cho **transitive dependency** tương ứng thay vì version được yêu cầu bởi A hoặc B.
+then version `2.2` is used per the management declaration. At the same time, Maven can apply the managed version to corresponding **transitive dependencies** rather than the versions requested by A or B.
 
-Những điểm cần phân biệt:
+Points to distinguish:
 
-- Nếu không có dependency nào thực sự yêu cầu `parser-core`, một entry `dependencyManagement` **không tự tạo dependency mới**.
-- Một direct dependency **khai báo version tường minh** trong `<dependencies>` giữ quyền chủ động của declaration đó; không giả định management luôn ghi đè nó.
-- Khi dùng parent POM, module con kế thừa dependency management theo quy tắc Maven.
-- Version management không đảm bảo C:2.2 tương thích với các dependency khác. Cần kiểm thử và xem release notes.
+- If no dependency actually requests `parser-core`, a `dependencyManagement` entry **does not create a new dependency**.
+- A direct dependency **explicitly declaring a version** in `<dependencies>` retains control for that declaration; do not assume management always overrides it.
+- With a parent POM, child modules inherit dependency management per Maven rules.
+- Version management does not guarantee C:2.2 is compatible with other dependencies. Testing and reviewing release notes remain required.
 
-### Maven BOM với `scope=import`
+### Maven BOM with `scope=import`
 
-Một **Bill of Materials (BOM)** trong Maven là một POM chứa tập dependency management được tác giả BOM đề xuất/điều phối.
+A **Bill of Materials (BOM)** in Maven is a POM containing a curated set of dependency management entries recommended/coordinated by the BOM author.
 
 ```xml
 <dependencyManagement>
@@ -311,15 +311,15 @@ Một **Bill of Materials (BOM)** trong Maven là một POM chứa tập depende
 </dependencyManagement>
 ```
 
-`com.example.platform:product-bom:1.5.0` trong ví dụ là tọa độ **giả lập**, để minh họa cú pháp. Sau import, dự án có thể khai báo những dependency được BOM quản lý **mà không viết version** ở từng module con.
+`com.example.platform:product-bom:1.5.0` in this example is **simulated** to demonstrate syntax. After importing, the project can declare BOM-managed dependencies **without repeating versions** in child modules.
 
-**Quan trọng:** import BOM chỉ nhập các version/dependency management phù hợp; **không tải và đưa mọi artifact trong BOM vào classpath**. Đây cũng **không phải SBOM** dùng để kiểm kê thành phần bảo mật của sản phẩm.
+**Important:** importing a BOM only imports the corresponding versions/dependency management; **it does not download and place every artifact in the BOM onto the classpath**. It is also **not an SBOM** used for security component inventory of the product.
 
-Khi dự án import nhiều BOM có entries trùng nhau, kết quả còn phụ thuộc thứ tự và các quy tắc ưu tiên của Maven. Không để hành vi này “tình cờ” quyết định version quan trọng: hãy kiểm tra effective POM và đặt quản lý version rõ ràng ở chỗ có chủ đích.
+When a project imports multiple BOMs with overlapping entries, results depend on order and Maven precedence rules. Do not let this behavior "accidentally" choose critical versions: inspect the effective POM and place explicit version management intentionally.
 
-## 8. Maven exclusions và optional dependencies: cắt đúng nhánh
+## 8. Maven Exclusions and Optional Dependencies: Pruning the Right Branch
 
-Thỉnh thoảng một thư viện khai báo dependency không phù hợp môi trường, có một alternative provider hoặc kéo theo library đã bị thay thế. Maven hỗ trợ `<exclusions>` để chặn một transitive dependency trên **cạnh cụ thể**:
+Occasionally a library declares a dependency unsuitable for your environment, has an alternative provider, or pulls in a superseded library. Maven supports `<exclusions>` to block a transitive dependency along a **specific edge**:
 
 ```xml
 <dependency>
@@ -335,13 +335,13 @@ Thỉnh thoảng một thư viện khai báo dependency không phù hợp môi t
 </dependency>
 ```
 
-Đây là tọa độ minh họa. Exclusion trên cạnh `app → report-core` **không tự cấm** `old-xml-parser` nếu một dependency khác vẫn kéo nó vào. Cần xem graph đã resolve để xác nhận.
+These are illustrative coordinates. An exclusion on the `app → report-core` edge **does not ban** `old-xml-parser` if another dependency still pulls it in. Inspect the resolved graph to confirm.
 
-**Chỉ loại dependency khi đã hiểu lý do**: nếu `report-core` thật sự gọi class từ `old-xml-parser` mà bạn loại đi, kết quả có thể là `NoClassDefFoundError` hoặc tính năng bị lỗi. Nếu muốn thay bằng version đã sửa, nên nâng dependency upstream hoặc quản lý version rõ ràng thay vì dùng exclusion như “công cụ vá” tùy tiện.
+**Exclude a dependency only when you understand why**: if `report-core` actually calls classes from `old-xml-parser` and you exclude it, the result can be `NoClassDefFoundError` or broken features. If you want to swap in a patched version, prefer upgrading upstream dependencies or explicit version management rather than using exclusions as an ad-hoc "patching tool."
 
-### Maven `optional=true` là hợp đồng dành cho consumer
+### Maven `optional=true` Is a Contract for Consumers
 
-Một thư viện có thể khai báo:
+A library may declare:
 
 ```xml
 <dependency>
@@ -352,31 +352,31 @@ Một thư viện có thể khai báo:
 </dependency>
 ```
 
-`optional` có nghĩa dependency đó **không tự truyền sang project tiêu thụ** qua quan hệ phụ thuộc vào thư viện; consumer nào cần tính năng liên quan phải tự khai báo module đó.
+`optional` means that dependency **does not automatically propagate to consuming projects** through a dependency on the library; any consumer needing the related feature must declare that module itself.
 
-Đây là kỹ thuật vẫn được Maven hỗ trợ, nhưng không nên coi optional dependency là một tính năng được bảo đảm **có sẵn** ở runtime. Thư viện cần kiểm tra capability/đưa ra thông báo rõ khi thiếu implementation tùy chọn.
+This technique is still supported in Maven, though an optional dependency should not be assumed to be **guaranteed present** at runtime. The library must check capabilities or give a clear error when the optional implementation is absent.
 
-## 9. Công cụ Maven để đọc graph và giải thích version
+## 9. Maven Tools to Read the Graph and Explain Versions
 
-Trong dự án có Maven Wrapper và plugin đã được quản trị, dùng các lệnh:
+In a project with Maven Wrapper and managed plugins, run:
 
 ```bash
-# Các dependency được resolve, bao gồm transitive.
+# Resolved dependencies, including transitives.
 ./mvnw dependency:tree
 
-# Chỉ tập dependency phù hợp runtime khi chẩn đoán deployment.
+# Only the runtime-relevant dependency set when diagnosing deployment.
 ./mvnw dependency:tree -Dscope=runtime
 
-# Lọc một module cụ thể, thay groupId/artifactId theo thực tế.
+# Filter a specific module, replacing groupId/artifactId as needed.
 ./mvnw dependency:tree -Dincludes=com.example:parser-core
 
-# Xem POM sau inheritance/profiles/management.
+# View the POM after inheritance/profiles/management.
 ./mvnw help:effective-pom
 ```
 
-Nếu dự án nhiều Maven modules, có thể chọn module cụ thể bằng `-pl` rồi chẩn đoán trong đúng module. Tập dependency ở scope test và runtime có thể khác nhau; việc chạy `dependency:tree` trong module sai dễ dẫn đến kết luận nhầm.
+In a multi-module Maven project, select a specific module with `-pl` and diagnose within the right module. Dependencies in test and runtime scopes can differ; running `dependency:tree` in the wrong module easily leads to wrong conclusions.
 
-Một bản báo cáo dạng cây có thể biểu thị:
+A tree report might look like:
 
 ```text
 [INFO] com.example:catalog-app:jar:1.0.0
@@ -385,23 +385,23 @@ Một bản báo cáo dạng cây có thể biểu thị:
 [INFO] \- com.example:analytics-core:jar:3.0:compile
 ```
 
-Đây là **output mô phỏng**, không phải kết quả chạy build của bài. Không nhất thiết mọi nhánh bị xung đột đều được hiển thị như một artifact đã chọn. Muốn giải thích chính xác “vì sao version bị loại/được chọn”, kết hợp thông tin plugin, dependency management/effective POM và các tiêu chí mediation.
+This is **simulated output**, not the result of running a build in this lesson. Conflicting omitted branches are not necessarily displayed as selected artifacts. To accurately explain "why was a version omitted/selected," combine plugin output, dependency management/effective POM, and mediation rules.
 
-### Maven Enforcer: phát hiện thay vì im lặng chịu conflict
+### Maven Enforcer: Detect Conflicts Rather Than Silently Accepting Them
 
-Có thể cấu hình Maven Enforcer để dùng các rule:
+Maven Enforcer can be configured with rules:
 
-- `dependencyConvergence`: tìm trường hợp các nhánh yêu cầu cùng một dependency với version không thống nhất.
-- `requireUpperBoundDeps`: so version được resolve với yêu cầu phiên bản ở graph và báo khi bản được chọn thấp hơn những yêu cầu liên quan theo luật của rule.
-- `requirePluginVersions`: tránh plugin build bị lấy phiên bản không được khai báo rõ.
+- `dependencyConvergence`: finds cases where branches request the same dependency at inconsistent versions.
+- `requireUpperBoundDeps`: compares the resolved version against graph requests and reports when the chosen version is lower than related requirements per the rule.
+- `requirePluginVersions`: prevents build plugins from picking undeclared versions.
 
-**`dependencyConvergence` không giống `requireUpperBoundDeps`.** Ví dụ hai nhánh cần C:1.4 và C:2.2 có thể bị `dependencyConvergence` cảnh báo dù kết quả resolve là C:2.2. `requireUpperBoundDeps` tập trung vào việc selected version đủ cao theo các yêu cầu đã quan sát; nó không thay thế kiểm thử tương thích thực tế.
+**`dependencyConvergence` is not the same as `requireUpperBoundDeps`.** For example, two branches needing C:1.4 and C:2.2 may trigger `dependencyConvergence` even if resolution picks C:2.2. `requireUpperBoundDeps` focuses on ensuring the selected version is high enough for observed requests; it does not replace real compatibility testing.
 
-Rule của Enforcer cần được bật và cấu hình trong build lifecycle, với **version plugin đã pin**. Một lệnh `mvn verify` đơn thuần không bảo đảm bạn đang chạy các rule nếu POM chưa cấu hình.
+Enforcer rules must be enabled and configured in the build lifecycle, with **pinned plugin versions**. Simply running `mvn verify` does not guarantee these rules run if the POM has not configured them.
 
-## 10. Dependency graph cần được nhìn theo **ngữ cảnh**
+## 10. Dependency Graphs Must Be Viewed in **Context**
 
-Cùng một artifact có thể được chọn trong `runtimeClasspath` nhưng không ở `compileClasspath`, hoặc một test dependency làm graph test thay đổi:
+The same artifact can appear in `runtimeClasspath` yet not in `compileClasspath`, or a test dependency can alter the test graph:
 
 ```text
 main compile graph
@@ -417,52 +417,52 @@ test runtime graph
       -> test-engine:1.0
 ```
 
-Sơ đồ trên chỉ là ví dụ kiến trúc. Trong build thực tế, loại cạnh/đường graph cụ thể do Maven scopes hoặc Gradle configurations và metadata quyết định, không phải cứ API sẽ tự kéo provider theo đúng mũi tên trong sơ đồ.
+The diagram above is only an architectural example. In real builds, exact edge/path types are governed by Maven scopes or Gradle configurations and metadata; an API does not automatically pull a provider just because an arrow is drawn here.
 
-Khi gặp lỗi **chỉ xảy ra ở production**:
+When facing an error **that only occurs in production**:
 
-1. Kiểm tra `runtime` graph, không chỉ compile graph.
-2. Xác nhận artifact đang triển khai thực sự chứa/tham chiếu JAR đó.
-3. Kiểm tra application server/container có tự cung cấp version khác không.
-4. Kiểm tra JPMS module path và service providers nếu ứng dụng chạy modular.
-5. Nếu dùng fat JAR/shading, kiểm tra các class trùng hoặc bản sao dependency đã được biến đổi.
+1. Inspect the `runtime` graph, not only the compile graph.
+2. Verify the deployed artifact actually contains/references that JAR.
+3. Check whether the application server/container supplies a different version itself.
+4. Check the JPMS module path and service providers if the app runs modularly.
+5. If using a fat JAR/shading, check for duplicate classes or transformed copies of dependencies.
 
-Ngược lại, lỗi chỉ trong test có thể do test framework kéo thêm transitive library, dependency test scope hoặc cấu hình classloader khác với ứng dụng.
+Conversely, test-only failures can stem from transitive libraries pulled by test frameworks, test-scope dependencies, or a classloader setup that differs from the application.
 
-## 11. Gradle: dùng configuration thay cho Maven scope
+## 11. Gradle: Using Configurations Instead of Maven Scopes
 
-Gradle không áp dụng trực tiếp mô hình `<scope>` của Maven. Mỗi dependency được đặt trong một **configuration** do plugin và build model cung cấp; Gradle phân biệt **khai báo** dependency, **resolve** artifact và **công bố variant cho consumer**.
+Gradle does not directly apply Maven's `<scope>` model. Each dependency is placed in a **configuration** provided by plugins and the build model; Gradle separates **declaring** dependencies, **resolving** artifacts, and **publishing variants for consumers**.
 
-Khi áp dụng `java-library`, các configuration phổ biến là:
+When `java-library` is applied, common configurations are:
 
-| Gradle configuration | Dùng tại project hiện tại | Ảnh hưởng khi xuất bản thư viện |
+| Gradle Configuration | Used in Current Project | Impact When Publishing Library |
 |---|---|---|
-| `api` | Main compile/runtime | Được đưa vào compile/runtime graph của consumer |
-| `implementation` | Main compile/runtime | Chi tiết triển khai: không nằm trong **compile** API graph của consumer, nhưng cần có ở runtime |
-| `compileOnly` | Chỉ main compile | Không tự đi vào runtime của project hoặc metadata runtime cho consumer |
-| `compileOnlyApi` | Main compile | Được công bố cho consumer ở **compile** API, không phải runtime |
-| `runtimeOnly` | Main runtime | Được công bố cho consumer ở runtime, không phải compile API |
-| `testImplementation` | Test compile/runtime | Không đưa vào production runtime của consumer |
-| `testCompileOnly` | Test compile | Không đưa vào production runtime |
-| `testRuntimeOnly` | Test runtime | Không đưa vào production runtime |
+| `api` | Main compile/runtime | Included in consumer's compile/runtime graph |
+| `implementation` | Main compile/runtime | Implementation detail: excluded from consumer's **compile** API graph, yet needed at runtime |
+| `compileOnly` | Main compile only | Does not enter project runtime or consumer runtime metadata |
+| `compileOnlyApi` | Main compile | Published to consumers at **compile** API, not runtime |
+| `runtimeOnly` | Main runtime | Published to consumers at runtime, not compile API |
+| `testImplementation` | Test compile/runtime | Excluded from consumer's production runtime |
+| `testCompileOnly` | Test compile | Excluded from production runtime |
+| `testRuntimeOnly` | Test runtime | Excluded from production runtime |
 
-**`api` và `compileOnlyApi` chỉ xuất hiện khi dùng `java-library`**, không phải mọi project chỉ áp dụng `java` đều có chúng.
+**`api` and `compileOnlyApi` only exist when using `java-library`**, not every project applying only `java` has them.
 
-### Phân biệt ba loại configuration
+### Distinguishing Three Roles of Configurations
 
-Trong Gradle hiện đại, một configuration có thể có vai trò:
+In modern Gradle, a configuration can serve one of three roles:
 
-1. **Declarable** (*dependency scope/bucket*): nơi khai báo `api`, `implementation`, `compileOnly`, `runtimeOnly`...
-2. **Resolvable**: nơi Gradle thực sự giải quyết graph thành file/classpath, như `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, `testRuntimeClasspath`.
-3. **Consumable**: nơi project công bố variant/metadata cho project khác, như `apiElements` và `runtimeElements`.
+1. **Declarable** (*dependency scope/bucket*): where you declare `api`, `implementation`, `compileOnly`, `runtimeOnly`...
+2. **Resolvable**: where Gradle actually resolves the graph into files/classpaths, such as `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, `testRuntimeClasspath`.
+3. **Consumable**: where a project exposes variants/metadata to other projects, such as `apiElements` and `runtimeElements`.
 
-`implementation` là chỗ **khai báo**; `runtimeClasspath` là chỗ **quan sát dependency được resolve**. Đừng cố thay đổi version conflict bằng cách khai báo thêm dependency trực tiếp vào một configuration vốn được plugin dành cho resolution.
+`implementation` is for **declaring**; `runtimeClasspath` is for **observing resolved dependencies**. Do not try to fix version conflicts by adding dependencies directly to a configuration meant by plugins for resolution.
 
-Các configuration khác có thể được plugin Android/Kotlin, annotation processor hoặc custom plugins tạo thêm; chỉ đối chiếu trong phạm vi ứng dụng Java/Gradle `java` và `java-library` đang học.
+Other configurations may be created by Android/Kotlin plugins, annotation processors, or custom plugins; stick to the scope of Java/Gradle `java` and `java-library` applications studied here.
 
-## 12. Ví dụ Gradle Kotlin DSL cho thư viện Java 27
+## 12. Gradle Kotlin DSL Example for a Java 27 Library
 
-File `build.gradle.kts` ví dụ:
+Example `build.gradle.kts` file:
 
 ```kotlin
 plugins {
@@ -480,16 +480,16 @@ repositories {
 }
 
 dependencies {
-    // Chỉ dùng api khi public API lộ type thuộc thư viện này.
+    // Only use api when public API exposes types from this library.
     api("org.slf4j:slf4j-api:2.0.17")
 
-    // Dùng trong nội bộ triển khai.
+    // Used internally in implementation.
     implementation("com.fasterxml.jackson.core:jackson-databind:2.18.4")
 
-    // Logging provider, chỉ cần lúc chạy.
+    // Logging provider, needed only at runtime.
     runtimeOnly("org.slf4j:slf4j-simple:2.0.17")
 
-    // BOM của test chỉ căn chỉnh version JUnit.
+    // Test BOM aligns JUnit versions only.
     testImplementation(platform("org.junit:junit-bom:5.12.2"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -500,13 +500,13 @@ tasks.test {
 }
 ```
 
-Các version thư viện nêu trên là **giá trị minh họa có cấu trúc hợp lệ**, không có ý nghĩa “đây là version mới nhất hoặc an toàn nhất”. Các mục plugin/wrapper/toolchain thực tế phải tương thích với JDK 27, và repository cần được tổ chức phê duyệt.
+Library versions above are **structurally valid illustrative values**, not claims of being "latest or safest versions." Actual plugin/wrapper/toolchain settings must be compatible with JDK 27, and repositories must be approved by your organization.
 
-Nếu package public của thư viện **không** lộ type của SLF4J, `implementation("org.slf4j:slf4j-api:...")` có thể phù hợp hơn `api`; ví dụ dùng `api` để làm rõ semantics khi consumer biên dịch.
+If the library's public packages **do not** expose SLF4J types, `implementation("org.slf4j:slf4j-api:...")` may be more appropriate than `api`; the example uses `api` to clarify consumer compilation semantics.
 
-### `api` khác `implementation` ở **consumer compile graph**
+### `api` Differs from `implementation` in the **Consumer Compile Graph**
 
-Giả sử thư viện `catalog-lib` có class public:
+Suppose library `catalog-lib` has a public class:
 
 ```java
 package com.example.catalog;
@@ -518,92 +518,92 @@ public interface LoggerAwareCatalog {
 }
 ```
 
-Nếu kiểu trả về `Logger` là một phần API, consumer cần `org.slf4j:slf4j-api` khi compile. Với `java-library`, việc khai báo `api` giúp công bố dependency phù hợp với API.
+If the `Logger` return type is part of the API, consumers need `org.slf4j:slf4j-api` at compile time. With `java-library`, declaring `api` publishes the dependency appropriately for the API.
 
-Ngược lại, nếu SLF4J chỉ được class `CatalogImpl` import và không xuất hiện ở bất cứ public API cần thiết nào, giữ nó trong `implementation` tránh làm compile graph của consumer rộng lên không cần thiết.
+Conversely, if SLF4J is only imported by `CatalogImpl` and does not appear in any required public API, keeping it in `implementation` avoids unnecessarily widening the consumer's compile graph.
 
-**`implementation` không có nghĩa dependency không bao giờ đến consumer.** Nó thường vẫn được đưa vào **runtime graph** khi consumer chạy thư viện. Điều được che chủ yếu là **compile API dependency**.
+**`implementation` does not mean the dependency never reaches the consumer.** It is normally still included in the **runtime graph** when the consumer runs the library. What is hidden is primarily the **compile API dependency**.
 
-## 13. Gradle mặc định xử lý version conflict thế nào?
+## 13. How Does Gradle Handle Version Conflicts by Default?
 
-Gradle có mô hình resolution khác Maven. Với yêu cầu thông thường và không có constraint đặc biệt, Gradle xét các version được yêu cầu cho **cùng một module** và thường **chọn version cao nhất** có thể chấp nhận.
+Gradle has a different resolution model than Maven. Given ordinary requirements and no special constraints, Gradle inspects the requested versions for **the same module** and typically **selects the highest acceptable version**.
 
 ```text
 :app
 ├── lib-a:1.0 ──► core:1.4
 └── lib-b:2.0 ──► core:2.2
 
-Gradle (version requirements thông thường):
+Gradle (ordinary version requirements):
 core:1.4  ──► core:2.2
-Chọn core:2.2 cho graph phù hợp.
+Selects core:2.2 for the relevant graph.
 ```
 
-Điều này khác Maven, nơi nhánh gần nhất/tie-break theo khai báo có thể chọn `core:1.4`. **Không phải lúc nào Gradle chọn “mới nhất trên repository”**: nó chọn dựa trên các **yêu cầu phiên bản đã có**, metadata, version ranges, constraints, selection rules và những điều kiện khác.
+This differs from Maven, where nearest/declaration-order tie-breaking might pick `core:1.4`. **Gradle does not always pick "newest on the repository"**: it selects based on **present version requirements**, metadata, version ranges, constraints, selection rules, and other conditions.
 
-### Các ngoại lệ quan trọng
+### Important Exceptions
 
-- `strictly` có thể buộc version nằm trong tập cho phép hoặc làm resolution thất bại.
-- `reject` loại những version bị cấm.
-- `platform` và `enforcedPlatform` có thể đưa constraints vào graph.
-- `resolutionStrategy`, capability rules hoặc component metadata có thể thay kết quả.
-- Một yêu cầu version range/dynamic version có thể khiến Gradle hỏi repository về thêm phiên bản, khác với dependency có version cụ thể.
-- **Variant/capability conflict** có thể khiến resolution thất bại dù không có hai version của cùng tọa độ.
+- `strictly` can constrain versions to an allowed set or fail resolution.
+- `reject` excludes forbidden versions.
+- `platform` and `enforcedPlatform` introduce constraints into the graph.
+- `resolutionStrategy`, capability rules, or component metadata can alter results.
+- A version range/dynamic version request can cause Gradle to query repositories for more versions, unlike fixed-version dependencies.
+- **Variant/capability conflicts** can fail resolution even without two versions of the same coordinates.
 
-Vì vậy, câu mô tả chính xác là: **mặc định Gradle chọn version cao hơn khi nhiều yêu cầu thông thường đối với cùng một module xung đột**, chứ không phải “Gradle luôn lấy bản mới nhất”.
+Thus, the accurate statement is: **by default Gradle selects the higher version when multiple ordinary requests for the same module conflict**, not "Gradle always fetches the latest version."
 
-### Maven so với Gradle trong cùng một tình huống
+### Maven vs. Gradle in the Same Scenario
 
-| Điều kiện | Maven (mặc định) | Gradle (mặc định) |
+| Condition | Maven (Default) | Gradle (Default) |
 |---|---|---|
-| A cần C:1.4; B cần C:2.2 ở cùng độ sâu | Nhánh khai báo trước có thể thắng | Thường chọn C:2.2 |
-| C:2.2 được khai báo trực tiếp ở root | Direct dependency gần hơn thường thắng | C:2.2 tham gia resolution; thường thắng yêu cầu thấp hơn |
-| C được quản lý bằng BOM/constraint | Quản lý version Maven ảnh hưởng lựa chọn | Gradle platform/constraint ảnh hưởng lựa chọn |
-| Hai version có API không tương thích | Maven không tự phát hiện mọi lỗi Java binary compatibility | Gradle không tự phát hiện mọi lỗi Java binary compatibility |
-| Muốn giải thích selected version | `dependency:tree` + effective POM + management | `dependencies` + `dependencyInsight` |
+| A needs C:1.4; B needs C:2.2 at the same depth | First-declared branch may win | Usually selects C:2.2 |
+| C:2.2 declared directly at root | Closer direct dependency usually wins | C:2.2 participates in resolution; typically beats lower request |
+| C managed by BOM/constraint | Maven version management influences selection | Gradle platform/constraint influences selection |
+| Two versions have incompatible APIs | Maven does not auto-detect all Java binary compatibility errors | Gradle does not auto-detect all Java binary compatibility errors |
+| Explaining the selected version | `dependency:tree` + effective POM + management | `dependencies` + `dependencyInsight` |
 
-Cả hai công cụ giúp chọn **một phiên bản theo graph**, không tự viết lại bytecode của thư viện để khắc phục việc gọi API không còn tồn tại.
+Both tools select **a single version per graph**; neither rewrites library bytecode to fix calls to removed APIs.
 
-## 14. Gradle `dependencyInsight`: “vì sao version này được chọn?”
+## 14. Gradle `dependencyInsight`: "Why Was This Version Chosen?"
 
-Trong project Gradle có wrapper:
+In a Gradle project with the wrapper:
 
 ```bash
-# Xem toàn bộ dependency graph runtime.
+# View the entire runtime dependency graph.
 ./gradlew dependencies --configuration runtimeClasspath
 
-# Xem compile graph của main.
+# View main compile graph.
 ./gradlew dependencies --configuration compileClasspath
 
-# Truy ra lý do chọn một module ở runtime.
+# Trace why a module was selected at runtime.
 ./gradlew dependencyInsight --dependency com.example:core --configuration runtimeClasspath
 
-# Xem graph test khi lỗi chỉ xảy ra trong test.
+# View test graph when errors only occur in tests.
 ./gradlew dependencies --configuration testRuntimeClasspath
 ```
 
-Trong multi-project build, chọn đúng subproject, ví dụ:
+In a multi-project build, specify the subproject, e.g.:
 
 ```bash
 ./gradlew :app:dependencyInsight --dependency com.example:core --configuration runtimeClasspath
 ```
 
-`dependencyInsight` thường cung cấp **selection reasons** như:
+`dependencyInsight` typically provides **selection reasons** such as:
 
-- `By conflict resolution`: có nhiều phiên bản được yêu cầu.
-- `By constraint`: một constraint/platform tham gia quyết định.
-- `Forced`: một quy tắc `force` hoặc enforced platform ép kết quả.
-- `Selected by rule`: component selection/dependency resolve rule can thiệp.
-- `Was requested` hoặc các reason liên quan rich versions/`reject`.
+- `By conflict resolution`: multiple versions were requested.
+- `By constraint`: a constraint/platform participated in the decision.
+- `Forced`: a `force` rule or enforced platform forced the result.
+- `Selected by rule`: a component selection/dependency resolve rule intervened.
+- `Was requested` or reasons related to rich versions/`reject`.
 
-Trong báo cáo `dependencies`, ký hiệu như `1.4 -> 2.2` biểu diễn version yêu cầu đã bị thay bằng version được chọn. Ký hiệu `(*)` hoặc `(c)` có ý nghĩa riêng trong report; cần đọc chú giải của Gradle thay vì coi mọi dòng là một JAR tải thêm.
+In the `dependencies` report, notation like `1.4 -> 2.2` indicates a requested version was replaced by the selected version. Symbols like `(*)` or `(c)` have specific meanings in the report; read Gradle's legend rather than assuming every line is an extra downloaded JAR.
 
-**Không chạy `dependencyInsight` chỉ trên `compileClasspath` rồi kết luận production sẽ dùng cùng phiên bản.** Cần so sánh với `runtimeClasspath` và artifact đã đóng gói.
+**Do not run `dependencyInsight` solely on `compileClasspath` and conclude production uses the same version.** Compare with `runtimeClasspath` and the packaged artifact.
 
-## 15. Gradle dependency constraints: ghi rõ yêu cầu phiên bản
+## 15. Gradle Dependency Constraints: Making Version Requirements Explicit
 
-Một **constraint** cho Gradle biết phiên bản cần chấp nhận/ưu tiên cho module khi module đó xuất hiện trong graph. Đây là cách bày tỏ ý định rõ hơn so với việc thêm “dummy dependency” chỉ để đẩy version.
+A **constraint** tells Gradle which versions to accept/prefer for a module when that module appears in the graph. This expresses intent much more cleanly than adding a "dummy dependency" just to bump a version.
 
-Ví dụ trong `build.gradle.kts` của project đã áp dụng plugin Java:
+Example in `build.gradle.kts` of a project with the Java plugin applied:
 
 ```kotlin
 dependencies {
@@ -611,15 +611,15 @@ dependencies {
 
     constraints {
         implementation("com.example:parser-core:2.2") {
-            because("Đã xác minh tính tương thích với parser-core 2.2")
+            because("Verified compatibility with parser-core 2.2")
         }
     }
 }
 ```
 
-Các tọa độ `com.example` trong đoạn này là **minh họa**. Một constraint **không thêm module nếu module đó không được yêu cầu** ở một đường graph tương ứng. Ở đây nó có tác dụng khi `report-core` hoặc dependency khác kéo `parser-core` vào configuration cần resolve.
+The `com.example` coordinates here are **illustrative**. A constraint **does not add a module if it is not requested** along a corresponding graph path. Here it takes effect when `report-core` or another dependency pulls `parser-core` into the resolved configuration.
 
-Nếu cần chặn bản ngoài một phạm vi:
+If you need to block versions outside a range:
 
 ```kotlin
 dependencies {
@@ -629,40 +629,40 @@ dependencies {
                 strictly("[2.2, 3.0[")
                 prefer("2.2")
             }
-            because("Chỉ hỗ trợ API parser-core nhánh 2.x đã kiểm thử")
+            because("Only tested 2.x branch APIs of parser-core are supported")
         }
     }
 }
 ```
 
-Gradle có mô hình rich versions:
+Gradle has a rich version model:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 |---|---|
-| `require` | Khai báo phiên bản tối thiểu được chấp nhận theo ngữ nghĩa Gradle, vẫn có thể được nâng bởi conflict resolution |
-| `strictly` | Ràng buộc tập phiên bản được phép; ngoài khoảng cho phép thì resolution có thể thất bại |
-| `prefer` | Gợi ý mềm khi không có yêu cầu mạnh hơn |
-| `reject` | Từ chối các version bị nêu rõ |
+| `require` | Declares the minimum acceptable version per Gradle semantics; can still be upgraded by conflict resolution |
+| `strictly` | Restricts the set of permitted versions; resolution can fail outside the allowed range |
+| `prefer` | Soft hint when no stronger requirement applies |
+| `reject` | Rejects explicitly named versions |
 
-`strictly` không phải phương pháp chữa mọi xung đột. Với một thư viện dùng chung, constraint quá chặt có thể làm consumer không resolve được graph. Khi cần thay một version có CVE, ưu tiên cập nhật upstream/constraint phù hợp và kiểm thử binary compatibility trước khi ép một bản cũ hơn.
+`strictly` is not a cure for every conflict. For a shared library, overly tight constraints can make consumers unable to resolve their graphs. When replacing a version with a CVE, prefer upgrading upstream/constraints appropriately and testing binary compatibility before forcing an older release.
 
-### `force` là lựa chọn cuối, không phải mặc định
+### `force` Is a Last Resort, Not the Default
 
-Gradle vẫn hỗ trợ `resolutionStrategy.force`, nhưng nó có thể can thiệp mạnh vào kết quả và làm khó việc giải thích metadata/rich versions. Khi có thể, hãy diễn đạt version policy bằng constraints, platforms hoặc metadata rule có lý do và kiểm thử.
+Gradle still supports `resolutionStrategy.force`, but it can aggressively override outcomes and make metadata/rich versions harder to reason about. Whenever possible, express version policy using documented, tested constraints, platforms, or metadata rules.
 
-Đặc biệt tránh `force("core:1.4")` chỉ vì app biên dịch được, trong khi một dependency khác thật sự yêu cầu method chỉ có ở `core:2.2`.
+In particular, avoid `force("core:1.4")` merely because the app compiles, while another dependency actually requires a method only present in `core:2.2`.
 
-## 16. BOM, platform và version catalog trong Gradle
+## 16. BOM, Platform, and Version Catalog in Gradle
 
-Cùng mang ý tưởng “tập trung hóa phiên bản”, nhưng ba cơ chế có vai trò khác nhau:
+While sharing the idea of "centralizing versions," these three mechanisms play different roles:
 
-| Cơ chế | Trả lời câu hỏi | Có tham gia resolution? |
+| Mechanism | Question Answered | Participates in Resolution? |
 |---|---|---|
-| Maven BOM nhập vào Gradle bằng `platform(...)` | Bộ version constraints thống nhất cho một họ thư viện | **Có**, thông qua dependency constraints |
-| Gradle `java-platform` project | Những constraints nào được công bố/áp dụng giữa nhiều project? | **Có** |
-| Gradle Version Catalog (`libs.versions.toml`) | Dependency được đặt alias nào và khai báo version nào? | Catalog **không tự khóa** selected version; các declaration của nó vẫn tham gia graph |
+| Maven BOM imported into Gradle via `platform(...)` | Unified set of version constraints for a family of libraries | **Yes**, via dependency constraints |
+| Gradle `java-platform` project | Which constraints are published/applied across multiple projects? | **Yes** |
+| Gradle Version Catalog (`libs.versions.toml`) | Which aliases and declared versions do dependencies use? | Catalog **does not lock** selected versions; its declarations still participate in graph resolution |
 
-Ví dụ import BOM JUnit cho test:
+Example importing the JUnit BOM for tests:
 
 ```kotlin
 dependencies {
@@ -672,19 +672,19 @@ dependencies {
 }
 ```
 
-Version `5.12.2` mang tính minh họa. BOM cung cấp version constraints cho các module tương ứng, không tự đưa tất cả module JUnit vào test classpath. Nếu dependency không được yêu cầu, một BOM không “tự tải hết thư viện”.
+Version `5.12.2` is illustrative. A BOM supplies version constraints for matching modules; it does not automatically add all JUnit modules to the test classpath. If a dependency is not requested, a BOM does not "download all libraries automatically."
 
-### `enforcedPlatform` cần thận trọng
+### `enforcedPlatform` Requires Caution
 
-`enforcedPlatform` có thể áp những version cưỡng chế mạnh hơn `platform` thông thường. Khi **thư viện** xuất bản constraint cưỡng chế, nó có thể gây xung đột hoặc truyền chính sách quá mạnh sang consumer. Vì thế, Gradle khuyến nghị **thận trọng khi dùng enforced platform trong library**; nếu chỉ cần alignment, ưu tiên platform/constraints phù hợp.
+`enforcedPlatform` applies forced versions much more strongly than regular `platform`. When a **library** publishes enforced constraints, it can cause conflicts or impose overly rigid policies on consumers. Therefore, Gradle recommends **caution when using enforced platforms in libraries**; if you only need alignment, prefer regular platforms/constraints.
 
-### Version Catalog không phải lockfile
+### A Version Catalog Is Not a Lockfile
 
-Một alias `libs.parserCore` trỏ tới version `2.2` không đảm bảo selected version luôn là `2.2`: transitive dependencies, platforms hoặc rich versions có thể làm kết quả thay đổi. **Catalog giúp tập trung khai báo; dependency locking ghi lại kết quả resolution.**
+An alias `libs.parserCore` pointing to version `2.2` does not guarantee the selected version is always `2.2`: transitive dependencies, platforms, or rich versions can change the outcome. **A catalog centralizes declarations; dependency locking records resolution results.**
 
-## 17. Gradle: fail fast khi conflict không được chấp nhận
+## 17. Gradle: Failing Fast When Conflicts Are Unacceptable
 
-Nếu tổ chức muốn phát hiện mọi conflict thay vì tự chọn một version theo mặc định, có thể bật rule:
+If an organization wants to catch every conflict rather than letting default selection pick one version, you can enable the rule:
 
 ```kotlin
 configurations.configureEach {
@@ -694,44 +694,44 @@ configurations.configureEach {
 }
 ```
 
-Khi cùng module được yêu cầu bằng nhiều version trong configuration đang resolve, Gradle có thể từ chối build và buộc bạn giải quyết có chủ đích.
+When the same module is requested with multiple versions in a resolved configuration, Gradle can reject the build and force an intentional resolution.
 
-Đây là **quyết định chính sách**, không nên bật chỉ vì tưởng nó tương đương việc nâng bản vá. Nhiều project lớn có conflicts hợp lệ do tương thích ngược; việc cấm mọi conflict có thể cần exceptions và quy trình cập nhật được giám sát.
+This is a **policy decision** and should not be enabled assuming it is equivalent to patching vulnerabilities. Many large projects have valid backward-compatible conflicts; banning all conflicts may require exceptions and monitored upgrade workflows.
 
-Ngoài ra Gradle còn các tùy chọn phát hiện resolution không tái hiện được, dynamic versions hoặc changing versions theo tài liệu. Dùng chúng đúng mục đích khi muốn build release ổn định, nhưng không thay thế SCA hoặc kiểm thử.
+Gradle also has options to detect non-reproducible resolution, dynamic versions, or changing versions per documentation. Use them appropriately for stable release builds, though they do not replace SCA or testing.
 
-## 18. Không phải mọi “dependency conflict” đều là conflict version
+## 18. Not Every "Dependency Conflict" Is a Version Conflict
 
-Khi nói một ứng dụng có lỗi dependency, cần phân biệt **đúng loại xung đột** trước khi sửa:
+When saying an application has a dependency error, identify the **exact type of conflict** before fixing:
 
-| Vấn đề | Ví dụ | Dấu hiệu |
+| Issue | Example | Symptoms |
 |---|---|---|
-| **Version conflict cùng module** | A yêu cầu `parser-core:1.4`, B yêu cầu `parser-core:2.2` | Công cụ chọn một version hoặc từ chối resolve |
-| **Binary compatibility conflict** | App biên dịch với method chỉ có ở 2.2, runtime tải 1.4 | `NoSuchMethodError`, `NoSuchFieldError`, `AbstractMethodError`... |
-| **Thiếu runtime dependency** | App compile với API nhưng driver/provider không được đóng gói/cung cấp | `ClassNotFoundException`, `NoClassDefFoundError`, service lookup rỗng |
-| **Duplicate classes ở artifact khác nhau** | Hai JAR mang cùng class `com.example.Util` nhưng khác tọa độ | Thứ tự nạp class/đóng gói có thể quyết định implementation được dùng |
-| **Capability/provider conflict** | Nhiều module cung cấp cùng một capability hoặc logging binding không phù hợp | Gradle có thể từ chối graph; runtime có thể báo nhiều provider |
-| **JPMS module/package conflict** | Hai named modules chứa cùng package xuất ra consumer | Lỗi compile/module resolution hoặc accessibility theo quy tắc JPMS |
-| **Incompatible bytecode level** | JAR được biên dịch cho feature Java mới hơn JDK đang chạy | `UnsupportedClassVersionError` |
-| **Dependency metadata sai** | POM thiếu transitive dependency, Gradle Module Metadata lệch | Graph trông hợp lệ nhưng runtime thiếu class hoặc chọn variant không đúng |
+| **Same-module version conflict** | A requires `parser-core:1.4`, B requires `parser-core:2.2` | Tool selects one version or rejects resolution |
+| **Binary compatibility conflict** | App compiles against method only in 2.2, runtime loads 1.4 | `NoSuchMethodError`, `NoSuchFieldError`, `AbstractMethodError`... |
+| **Missing runtime dependency** | App compiles against API, but driver/provider is not packaged/provided | `ClassNotFoundException`, `NoClassDefFoundError`, empty service lookup |
+| **Duplicate classes in different artifacts** | Two JARs carry the same `com.example.Util` class with different coordinates | Class loading/packaging order may dictate which implementation runs |
+| **Capability/provider conflict** | Multiple modules provide the same capability or mismatched logging bindings | Gradle may reject the graph; runtime may warn about multiple providers |
+| **JPMS module/package conflict** | Two named modules export the same package to consumers | Compile/module resolution error or accessibility error per JPMS rules |
+| **Incompatible bytecode level** | JAR compiled for newer Java features than the running JDK | `UnsupportedClassVersionError` |
+| **Broken dependency metadata** | POM missing transitive dependency, mismatched Gradle Module Metadata | Graph looks valid, yet runtime misses classes or selects wrong variant |
 
-**Không dùng cùng một cách chữa cho mọi trường hợp.** Nâng một version không sửa được ngay lỗi thiếu runtime provider; dùng `exclude` không giải quyết được hai JAR khác tọa độ cùng định nghĩa class; đổi `requires` trong `module-info.java` không giúp một API đã bị xóa quay trở lại.
+**Do not use the same fix for every case.** Upgrading a version will not immediately fix a missing runtime provider; using `exclude` will not solve two different-coordinate JARs defining the same class; changing `requires` in `module-info.java` will not bring back a removed API.
 
-### Dấu hiệu lỗi Java cần đọc đúng
+### Java Error Symptoms to Read Accurately
 
-- `NoClassDefFoundError`: JVM không tìm được định nghĩa class cần thiết trong lúc linking/execution, hoặc không thể khởi tạo class theo bối cảnh.
-- `ClassNotFoundException`: thao tác tải class được yêu cầu, thường qua API như `Class.forName`, không tìm được class.
-- `NoSuchMethodError`: bytecode tham chiếu method không có trên class được liên kết ở runtime.
-- `NoSuchFieldError`: tương tự nhưng với field.
-- `UnsupportedClassVersionError`: format/class file yêu cầu runtime không hỗ trợ.
+- `NoClassDefFoundError`: the JVM cannot find the required class definition during linking/execution, or cannot initialize the class in context.
+- `ClassNotFoundException`: a requested class-loading operation, often via APIs like `Class.forName`, could not find the class.
+- `NoSuchMethodError`: bytecode references a method missing from the class linked at runtime.
+- `NoSuchFieldError`: same, but for a field.
+- `UnsupportedClassVersionError`: class-file format requires a runtime version higher than supported.
 
-Những lỗi này có thể xuất hiện **sau khi build thành công** và thường phụ thuộc đúng classpath/module path của môi trường chạy.
+These errors can appear **after a successful build** and often depend on the exact classpath/module path of the running environment.
 
-## 19. Thí nghiệm Java 27: `NoSuchMethodError` do lệch version
+## 19. Java 27 Experiment: `NoSuchMethodError` from Version Mismatch
 
-Phần này **cố tình tạo lỗi trên dữ liệu mẫu**, không dùng thư viện độc hại hay đụng tới hệ thống thực. Nó cho thấy Maven/Gradle version resolution có thể dẫn tới hậu quả gì nếu app chạy với bản API quá cũ.
+This section **intentionally creates a failure on sample data** without using malicious libraries or touching live systems. It demonstrates what Maven/Gradle version resolution can cause if an app runs with an overly old API version.
 
-Tạo ba file nguồn độc lập:
+Create three independent source files:
 
 ```text
 v1/demo/lib/Formatter.java
@@ -739,7 +739,7 @@ v2/demo/lib/Formatter.java
 app/demo/app/Main.java
 ```
 
-File `v1/demo/lib/Formatter.java`, bản cũ:
+File `v1/demo/lib/Formatter.java`, old version:
 
 ```java
 package demo.lib;
@@ -754,7 +754,7 @@ public final class Formatter {
 }
 ```
 
-File `v2/demo/lib/Formatter.java`, bản mới có method nhận tham số:
+File `v2/demo/lib/Formatter.java`, new version adding an overloaded method with a parameter:
 
 ```java
 package demo.lib;
@@ -787,9 +787,9 @@ public class Main {
 }
 ```
 
-### Biên dịch với v2, chạy với v1
+### Compile Against v2, Run Against v1
 
-Ví dụ lệnh trong shell có `mkdir -p` (Linux/macOS/Git Bash):
+Example commands in a shell with `mkdir -p` (Linux/macOS/Git Bash):
 
 ```bash
 mkdir -p out/v1 out/v2 out/app
@@ -802,44 +802,44 @@ jar --create --file out/lib-v2.jar -C out/v2 .
 
 javac --release 27 -cp out/lib-v2.jar -d out/app app/demo/app/Main.java
 
-# Đúng phiên bản lúc chạy:
+# Right version at runtime:
 java -cp "out/app:out/lib-v2.jar" demo.app.Main
 
-# Cố tình thay bằng bản cũ ở runtime:
+# Intentionally swap in the old version at runtime:
 java -cp "out/app:out/lib-v1.jar" demo.app.Main
 ```
 
-Dòng chạy đầu tiên in:
+The first run prints:
 
 ```text
 v2: Java 27
 ```
 
-Dòng chạy thứ hai **dự kiến** ném `java.lang.NoSuchMethodError` vì v1 không có method `Formatter.format(String)` mà bytecode của Main đã tham chiếu.
+The second run is **expected** to throw `java.lang.NoSuchMethodError` because v1 lacks the `Formatter.format(String)` method referenced by `Main`'s bytecode.
 
-Trong **Windows PowerShell**, tạo các thư mục bằng `New-Item -ItemType Directory -Force` tương ứng; khi chạy `java -cp`, **dùng dấu chấm phẩy `;`** phân tách các entry classpath:
+In **Windows PowerShell**, create directories with `New-Item -ItemType Directory -Force` accordingly; when running `java -cp`, **use a semicolon `;`** to separate classpath entries:
 
 ```powershell
 java -cp "out/app;out/lib-v1.jar" demo.app.Main
 ```
 
-Đây là một ví dụ **có thể biên dịch/chạy độc lập** nếu tạo đúng các file theo đường dẫn. Trong bước viết bài này **không chạy lệnh**, và lỗi `NoSuchMethodError` là kết quả chủ đích của thí nghiệm.
+This is a **self-contained compilable/runnable example** if the files are created at those paths. No commands were executed while writing this article, and the `NoSuchMethodError` is the intentional outcome of the experiment.
 
-### Bài học rút ra
+### Lesson Learned
 
-Khi một thư viện A được biên dịch với parser API v2 nhưng graph runtime chọn parser v1, build của **ứng dụng** vẫn có thể thành công do bytecode của A đã được tạo từ trước. JVM chỉ phát hiện thiếu method trong quá trình linking/execution ở đường code tương ứng.
+When library A was compiled against parser API v2 while the runtime graph selects parser v1, the **application** build can still succeed because A's bytecode was already compiled beforehand. The JVM only detects the missing method during linking/execution along the corresponding code path.
 
-Muốn sửa, không chỉ “thêm một JAR mới” vào cuối classpath: hãy chỉnh graph/metadata/packaging để runtime dùng **đúng một tập API tương thích**, rồi chạy kiểm thử tích hợp mô phỏng classpath thật.
+To fix it, do not merely "append a new JAR" to the end of the classpath: adjust the graph/metadata/packaging so runtime uses **one consistent compatible API set**, then run integration tests simulating the real runtime classpath.
 
-## 20. Scope, packaging và JPMS là các lớp trách nhiệm khác nhau
+## 20. Scope, Packaging, and JPMS Are Separate Layers of Responsibility
 
-Một build Java 27 có thể dùng Maven/Gradle để resolve thư viện rồi chạy trên **classpath** hoặc **module path**. Cần tách ba câu hỏi:
+A Java 27 build may use Maven/Gradle to resolve libraries and then run on the **classpath** or **module path**. Separate three questions:
 
-1. **Dependency được resolve?** — Maven/Gradle quyết định version, variant, scope/configuration.
-2. **Dependency được đóng gói/cung cấp lúc chạy?** — JAR thường, application distribution, fat JAR, container, runtime image hoặc container/server platform.
-3. **JVM có quyền truy cập type/module không?** — classloader, classpath, `module-info.java`, `requires`/`exports` và module resolution.
+1. **Is the dependency resolved?** — Maven/Gradle decides version, variant, scope/configuration.
+2. **Is the dependency packaged/provided at runtime?** — Regular JAR, application distribution, fat JAR, container, runtime image, or container/server platform.
+3. **Does the JVM have access to the type/module?** — Classloader, classpath, `module-info.java`, `requires`/`exports`, and module resolution.
 
-Ví dụ một named module khai báo:
+Example of a named module declaring:
 
 ```java
 module com.example.catalog {
@@ -847,42 +847,42 @@ module com.example.catalog {
 }
 ```
 
-Đoạn mã này chỉ mang tính minh họa và giả định tên module đúng với artifact ở runtime. Một `requires` trong `module-info.java` **không tự tải artifact từ Maven Central**, cũng không tự pin version transitive. Ngược lại, khai báo `implementation("...")` trong Gradle **không tự viết `requires`** vào module descriptor.
+This code is illustrative and assumes the module name matches the artifact at runtime. A `requires` in `module-info.java` **does not auto-download artifacts from Maven Central**, nor pin transitive versions. Conversely, declaring `implementation("...")` in Gradle **does not write `requires`** into the module descriptor.
 
-### Chú ý về tên automatic module
+### Note on Automatic Module Names
 
-Không phải mọi JAR đều có `module-info.class`. Khi đặt JAR không modular trên module path, nó có thể được xem là **automatic module** với tên được suy hoặc từ metadata. Tên module cần kiểm tra theo JAR cụ thể, không tự đoán từ `groupId:artifactId`.
+Not every JAR has a `module-info.class`. When placing a non-modular JAR on the module path, it may be treated as an **automatic module** with a name derived from manifest metadata or naming rules. Verify module names on the actual JAR rather than guessing from `groupId:artifactId`.
 
-Các lỗi JPMS có thể giống “thiếu dependency”, nhưng nguyên nhân là module không được resolve/không đọc được type/không được export, khác với conflict về phiên bản. Dùng module resolution diagnostics và thông tin từ `jar --describe-module`, `jdeps` khi cần.
+JPMS errors can resemble "missing dependencies," yet the cause is an unresolved module, unreadable type, or unexported package—distinct from a version conflict. Use module resolution diagnostics and info from `jar --describe-module` and `jdeps` when needed.
 
-## 21. Phụ thuộc cho annotation processing, tests và runtime providers
+## 21. Dependencies for Annotation Processing, Tests, and Runtime Providers
 
-Một số thư viện chỉ tham gia vào **build-time** hoặc **service discovery**, nên scope cần được chỉ định có chủ đích:
+Some libraries only participate at **build-time** or during **service discovery**, so scopes should be chosen deliberately:
 
-| Thành phần | Maven | Gradle (Java) | Lý do |
+| Component | Maven | Gradle (Java) | Reason |
 |---|---|---|---|
-| API dùng trong source main | `compile` | `implementation` hoặc `api` | Cần compile và chạy; `api` nếu type lộ ở public API |
-| Servlet API do container cấp | `provided` khi đúng runtime | `compileOnly`, cân nhắc contract/public API | Tránh đưa bản riêng xung đột với container |
-| Logging provider | `runtime` | `runtimeOnly` | Không cần compile source main |
-| JUnit/test frameworks | `test` | `testImplementation` và `testRuntimeOnly` phù hợp | Không vào main runtime |
-| Annotation processor | Cấu hình processor path của Maven Compiler Plugin | `annotationProcessor` | Processor chạy trong compiler, không mặc định là runtime library |
-| Annotation types cần source compile | Có thể cần dependency compile/provided phù hợp | `compileOnly` hoặc `implementation` tùy runtime | Không đồng nhất với processor implementation |
+| API used in main source | `compile` | `implementation` or `api` | Needed for compile and run; `api` if types exposed in public API |
+| Servlet API provided by container | `provided` when matching runtime | `compileOnly`, consider contract/public API | Avoid bundling a separate copy conflicting with container |
+| Logging provider | `runtime` | `runtimeOnly` | Not needed to compile main source |
+| JUnit/test frameworks | `test` | `testImplementation` and appropriate `testRuntimeOnly` | Excluded from main runtime |
+| Annotation processor | Maven Compiler Plugin processor path config | `annotationProcessor` | Processor runs inside compiler, not a default runtime library |
+| Annotation types needed at source compile | May need compile/provided dependency | `compileOnly` or `implementation` per runtime | Distinct from the processor implementation |
 
-Trong Gradle Java plugin, annotation processor dependency được tách riêng bằng `annotationProcessor` (và `testAnnotationProcessor` cho test). **Không nhét processor JAR vào `implementation` chỉ để compiler tình cờ tìm thấy nó**, vì điều đó có thể đưa code build-time không cần thiết vào runtime.
+In the Gradle Java plugin, annotation processor dependencies are isolated via `annotationProcessor` (and `testAnnotationProcessor` for tests). **Do not put processor JARs in `implementation` just so the compiler happens to find them**, as that can leak unnecessary build-time code into runtime.
 
-Maven Compiler Plugin cũng có cơ chế cấu hình annotation processor/processor path tùy phiên bản plugin và bản JDK; với Java hiện đại cần khai báo rõ processor theo chính sách build, không dựa vào classpath scanning vô điều kiện.
+Maven Compiler Plugin also provides mechanisms to configure annotation processors/processor paths depending on plugin and JDK versions; in modern Java, declare processors explicitly per build policy rather than relying on unconditional classpath scanning.
 
-### Logging là ví dụ điển hình của lỗi scope/runtime
+### Logging Is a Classic Example of Scope/Runtime Errors
 
-Ứng dụng compile với `slf4j-api` nhưng quên một logging provider ở runtime có thể chỉ còn logging thay thế hoặc cảnh báo tùy phiên bản SLF4J; nếu mang nhiều provider không tương thích, có thể tạo chẩn đoán khó hiểu. Tập provider đúng ở runtime phải dựa trên cấu hình đã thử nghiệm và yêu cầu production.
+An application compiling against `slf4j-api` yet forgetting a logging provider at runtime may fall back to a no-op logger or emit warnings depending on SLF4J version; carrying multiple incompatible providers can produce confusing diagnostics. The exact runtime provider set should come from tested configuration and production requirements.
 
-Tương tự với JDBC, code compile với `java.sql` của JDK không nhất thiết yêu cầu tham chiếu trực tiếp driver class, nhưng **driver provider tương ứng vẫn phải tồn tại lúc chạy**. Một API được JDK cung cấp không tự mang theo mọi implementation của bên thứ ba.
+Similarly with JDBC, code compiling against JDK's `java.sql` does not necessarily reference driver classes directly, yet **the corresponding driver provider must still exist at runtime**. An API provided by the JDK does not automatically bundle third-party implementations.
 
-## 22. Loại trừ transitive dependency: một quyết định về tính đúng đắn
+## 22. Excluding Transitive Dependencies: A Correctness Decision
 
-Vì graph có nhiều nhánh, exclusion hoặc `transitive = false` có thể làm dependency “biến mất” khỏi report, nhưng điều đó không đồng nghĩa ứng dụng được sửa.
+Because graphs have multiple branches, exclusions or `transitive = false` can make a dependency "disappear" from reports without actually fixing the application.
 
-Ví dụ Gradle Kotlin DSL:
+Gradle Kotlin DSL example:
 
 ```kotlin
 dependencies {
@@ -892,25 +892,25 @@ dependencies {
 }
 ```
 
-Đây là tọa độ giả lập. Exclusion này áp dụng cho **đường dependency đã chỉ định**; nếu một nhánh khác kéo `old-xml-parser` vào, nó vẫn có thể xuất hiện.
+These are simulated coordinates. This exclusion applies only to the **specified dependency path**; if another branch pulls in `old-xml-parser`, it can still appear.
 
-Nếu thư viện chỉ tương thích với phiên bản mới của parser, hướng tốt hơn thường là:
+If a library only works with a newer version of the parser, better approaches are usually:
 
-1. Nâng `report-core` lên bản upstream đã cập nhật parser.
-2. Hoặc đặt **constraint/version management** minh bạch cho parser.
-3. Chạy test nơi code thật sự dùng parser.
-4. Dùng exclusion **chỉ khi** thư viện phụ không cần thiết hoặc đã có replacement tương thích.
-5. Quan sát runtime graph và artifact cuối để xác nhận không có bản copy khác.
+1. Upgrade `report-core` to an upstream release with the updated parser.
+2. Or set a transparent **constraint/version management** entry for the parser.
+3. Run tests exercising the code that actually uses the parser.
+4. Use an exclusion **only when** the secondary library is unnecessary or a compatible replacement is provided.
+5. Inspect the runtime graph and final artifact to confirm no other copy remains.
 
-Không tùy tiện đặt `transitive = false` trên tất cả dependency của dự án. Làm vậy khiến việc quản lý mọi dependency gián tiếp chuyển hết sang ứng dụng, dễ phát sinh `ClassNotFoundException` hoặc mất security fixes.
+Do not arbitrarily set `transitive = false` on all project dependencies. Doing so shifts management of all transitive dependencies onto the application, easily causing `ClassNotFoundException` or missing security fixes.
 
-## 23. Dependency locking: ổn định **kết quả**, không chỉ khai báo
+## 23. Dependency Locking: Stabilizing **Results**, Not Just Declarations
 
-Một dự án có thể dùng version range hoặc một dependency thay đổi graph theo thời gian. Nếu muốn có thể tái tạo một bản release, cần kiểm soát **resolved graph**.
+A project may use version ranges or dependencies whose graphs evolve over time. To reproduce a release, you must control the **resolved graph**.
 
-### Gradle dependency locking
+### Gradle Dependency Locking
 
-Gradle hỗ trợ dependency locking và ghi lock state để lần build tiếp theo kiểm tra kết quả resolution phù hợp với trạng thái đã duyệt. Ví dụ trong `build.gradle.kts`:
+Gradle supports dependency locking and writes lock state so subsequent builds verify resolution outcomes match the approved state. Example in `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -922,233 +922,233 @@ dependencyLocking {
 }
 ```
 
-Sau khi cấu hình, trong môi trường được kiểm soát có thể tạo/cập nhật lock state:
+Once configured, in a controlled environment you can generate/update lock state:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-Gradle có thể tạo `gradle.lockfile` cho project cùng dữ liệu liên quan. Hãy **review diff và commit lockfile** để CI dùng kết quả đã được phê duyệt. Khi thay đổi dependency có chủ đích, dùng quy trình `--update-locks` hoặc `--write-locks` theo phạm vi tài liệu Gradle, không tự tạo lockfile mới ở mỗi build CI.
+Gradle can generate `gradle.lockfile` for the project along with associated data. **Review the diff and commit the lockfile** so CI uses the approved result. When intentionally changing dependencies, use `--update-locks` or `--write-locks` per Gradle documentation, rather than regenerating lockfiles on every CI build.
 
-Các lưu ý:
+Notes:
 
-- `lockAllConfigurations()` dùng cho các configurations thuộc project phù hợp; **không tự khóa toàn bộ buildscript, settings plugins, included builds và mọi tool tải bằng script riêng**.
-- Lock chỉ ghi **phiên bản đã resolve**, không xác minh bytes artifact hay bảo đảm version không có CVE.
-- Dynamic/changing versions (ví dụ `1.+` hoặc `SNAPSHOT`) làm tăng rủi ro kết quả thay đổi. Release build cần chính sách hạn chế, kể cả khi đã lock.
-- Một build có thể có nhiều configurations và **các tập dependency khác nhau**; phải lock/kiểm tra những graph thực sự tham gia build và runtime.
+- `lockAllConfigurations()` applies to suitable project configurations; **it does not automatically lock buildscript, settings plugins, included builds, or tools downloaded by custom scripts**.
+- Locking records **resolved versions**, not artifact bytes, nor does it guarantee versions are free of CVEs.
+- Dynamic/changing versions (e.g., `1.+` or `SNAPSHOT`) increase the risk of shifting results. Release builds need policies restricting them, even when locking is enabled.
+- A build can have many configurations with **different dependency sets**; lock and check the graphs that actually participate in build and runtime.
 
-### Maven không có một lockfile chuẩn tương đương Gradle
+### Maven Does Not Have a Standard Lockfile Equivalent to Gradle
 
-Maven thường quản lý version bằng explicit dependencies, parent POM, BOM, `dependencyManagement`, Maven Enforcer và repository policies. Đừng giả định Maven mặc định có `gradle.lockfile` tương đương chỉ vì cả hai là công cụ quản lý dependency.
+Maven typically manages versions via explicit dependencies, parent POMs, BOMs, `dependencyManagement`, Maven Enforcer, and repository policies. Do not assume Maven has a built-in equivalent to `gradle.lockfile` simply because both are dependency managers.
 
-Một tổ chức có thể dùng plugin hoặc tooling bổ sung để tạo dependency inventory và pin version cho Maven; cần đánh giá mức độ hỗ trợ, khả năng tái hiện và chính sách cập nhật của công cụ cụ thể.
+An organization can use supplementary plugins or tooling to create a dependency inventory and pin versions for Maven; evaluate the specific tool's support level, reproducibility, and update workflow.
 
-## 24. Khóa version khác xác minh integrity và kiểm tra lỗ hổng
+## 24. Locking Versions Differs from Integrity Verification and Vulnerability Scanning
 
-Ba việc thường bị nhầm:
+Three activities are often confused:
 
-| Cơ chế | Câu hỏi trả lời | Chưa trả lời |
+| Mechanism | Question Answered | Does Not Answer |
 |---|---|---|
-| Version management/locking | Khi resolve, sử dụng **phiên bản nào**? | Byte tải về có bị thay đổi? |
-| Checksum/signature verification | File JAR/POM có khớp **digest/key tin cậy** không? | Phiên bản gốc có CVE? |
-| Software Composition Analysis (SCA) | Component có lỗ hổng **đã biết** trong dữ liệu advisory không? | Có mã độc chưa công bố hoặc binary bị thay? |
+| Version management/locking | When resolving, **which version** is used? | Were the downloaded bytes altered? |
+| Checksum/signature verification | Does the JAR/POM match a **trusted digest/key**? | Does the original version have a CVE? |
+| Software Composition Analysis (SCA) | Does the component have **known vulnerabilities** in advisory databases? | Is there undisclosed malware or a tampered binary? |
 
-Gradle có **dependency verification** bằng checksums/chữ ký. Ví dụ lệnh bootstrap metadata trong dự án đã được phê duyệt:
+Gradle supports **dependency verification** via checksums/signatures. Example command to bootstrap metadata in an approved project:
 
 ```bash
 ./gradlew --write-verification-metadata sha256
 ```
 
-Nó có thể tạo `gradle/verification-metadata.xml`. Đây là **thao tác tạo metadata tin cậy ban đầu**, không nên chạy rồi tự động chấp nhận mọi hash từ một repository hoặc cache chưa được kiểm tra. Review key/checksum, commit metadata đã phê duyệt, và để CI xác minh những thay đổi thực tế.
+This generates `gradle/verification-metadata.xml`. This is an **initial trusted metadata creation step**—do not run it and blindly accept every hash from an unverified repository or cache. Review keys/checksums, commit approved metadata, and let CI verify real changes.
 
-Với Maven, có thể dùng quy trình kiểm tra repository/artifact integrity, signature và công cụ supply-chain phù hợp. Maven `dependency:tree` **không phải** công cụ kiểm tra CVE; Enforcer `dependencyConvergence` cũng không chứng minh artifact an toàn.
+With Maven, use repository/artifact integrity checks, signature verification, and appropriate supply-chain tools. Maven `dependency:tree` **is not** a CVE checker; Enforcer `dependencyConvergence` also does not prove artifacts are safe.
 
-### Vì sao “mới nhất” chưa chắc an toàn hoặc tương thích?
+### Why Is "Latest" Not Necessarily Safe or Compatible?
 
-- Bản mới có thể đổi tên package, thay signatures hoặc tăng yêu cầu phiên bản Java.
-- Bản cũ có thể chứa lỗi đã được vá trong bản mới.
-- Bản mới của một nhánh có thể xung đột với một thư viện khác.
-- Một version hoàn toàn mới trên repository chưa chắc đã được review/provenance xác thực.
-- Đôi khi cần backport/security patch trong cùng nhánh thay vì nhảy major.
+- A newer release can rename packages, change signatures, or bump minimum Java version requirements.
+- An older release can contain bugs patched in a newer release.
+- A newer version on one branch can conflict with another library.
+- A brand-new version on a repository may not yet have verified review/provenance.
+- Sometimes a backport/security patch within the same branch is needed rather than a major jump.
 
-Quyết định xử lý conflict phải dựa trên **compatibility, security advisory, release notes, test thực tế và artifact identity**, không chỉ so sánh số version.
+Conflict resolution decisions should rely on **compatibility, security advisories, release notes, real tests, and artifact identity**, not just comparing version numbers.
 
-## 25. Quy trình xử lý conflict có thể tái hiện và review
+## 25. A Repeatable, Reviewable Conflict Resolution Workflow
 
-Khi build Java 27 gặp lỗi “tại sao lại dùng `core:1.4`?”, quy trình sau giúp điều tra mà không tự ý áp version mới:
-
-```mermaid
-flowchart TD
-    A["Lỗi compile/runtime/test"] --> B["Xác nhận môi trường và module"]
-    B --> C["Xem graph đúng configuration/scope"]
-    C --> D["Truy nguồn các nhánh yêu cầu version"]
-    D --> E["Kiểm tra management/BOM/constraints/exclusions"]
-    E --> F["Chọn hướng xử lý: upgrade upstream / align versions / change scope"]
-    F --> G["Review diff graph + compatibility/security"]
-    G --> H["Build/test tích hợp + artifact runtime"]
-    H --> I{"Kết quả đúng và policy PASS?"}
-    I -- "Không" --> D
-    I -- "Có" --> J["Ghi lock/metadata, tạo release và theo dõi"]
-```
-
-**Bước 1 — Xác định lỗi ở pha nào.** Compile, test, startup hay chỉ một endpoint mới phát sinh lỗi? Ghi lại stack trace đầy đủ, JDK runtime version và class/module liên quan.
-
-**Bước 2 — Chọn graph tương ứng.** Với Maven xem `dependency:tree` trong module/scope phù hợp; với Gradle xem `compileClasspath`, `runtimeClasspath` hoặc test configurations.
-
-**Bước 3 — Truy từng nhánh.** Ai yêu cầu `parser-core:1.4` và ai yêu cầu `2.2`? Có dependency trực tiếp, parent BOM, Maven management, Gradle platform, constraint hoặc resolution rule nào tham gia?
-
-**Bước 4 — Xác minh artifact thực sự chạy.** Fat JAR có nested JAR nào? Container/app server cung cấp module khác? Có duplicate class ở classpath? JPMS có resolve module đúng không?
-
-**Bước 5 — Đọc release notes và advisory.** Tìm bản tương thích với cả các thư viện phụ thuộc và chính sách JDK 27. Kiểm tra API/binary changes, CVE và trạng thái hỗ trợ.
-
-**Bước 6 — Chọn thay đổi nhỏ, rõ lý do.** Ưu tiên nâng upstream library, đồng bộ version bằng BOM/constraint/dependencyManagement; chỉ exclude khi dependency không cần hoặc có replacement phù hợp.
-
-**Bước 7 — Kiểm thử ở đúng nơi lỗi xảy ra.** Test main compile chưa đủ nếu lỗi là `NoSuchMethodError` ở runtime; cần integration test với runtime classpath thật và các code path sử dụng method liên quan.
-
-**Bước 8 — Lưu bằng chứng.** Diff của dependency graph/lockfile, kết quả test, scanner, checksum và manifest/deployed artifact. Nếu conflict chưa thể giải quyết ngay, ghi quyết định rủi ro có owner và thời hạn.
-
-### Lựa chọn xử lý theo nguyên nhân
-
-| Nguyên nhân | Thay đổi nên cân nhắc trước | Không nên làm vội |
-|---|---|---|
-| Maven chọn bản cũ do nearest definition | Nâng trực tiếp hoặc `dependencyManagement` có review | Đổi thứ tự khai báo để “may mắn” chọn bản đúng |
-| Gradle nâng bản ngoài mong muốn | Kiểm tra `dependencyInsight`, constraint/compatibility | `force` hạ version mù quáng |
-| Một container tự cung cấp API | Chọn `provided`/`compileOnly` theo runtime thật | Đóng gói hai bản API xung đột |
-| Thiếu provider lúc chạy | Thêm `runtime`/`runtimeOnly` hoặc điều chỉnh packaging | Đẩy cả provider vào `api` không cần thiết |
-| Duplicate classes trong hai JAR | Tìm nguồn, version/capability/module conflict | Chỉ xóa một JAR khỏi local cache |
-| Lỗi `NoSuchMethodError` | Đồng bộ runtime version với API đã compile và dependencies khác | Bắt exception để bỏ qua hoặc tự “đổi jar” bằng tay |
-| Dependency bị CVE | Nâng bản đã sửa, test, SCA và verify artifact | Exclude bừa toàn bộ transitive graph |
-| Test chỉ fail ở CI | Kiểm tra test runtime graph, JDK/toolchain, cache/repository | Tắt test hoặc đổi profile tùy tiện |
-
-## 26. Ma trận kiểm thử graph và scope
-
-| Kịch bản | Thiết lập kiểm thử | Điều cần xác minh |
-|---|---|---|
-| Maven `compile` | Main source import type trong dependency | Biên dịch và chạy có type |
-| Maven `runtime` | Runtime provider không được source import trực tiếp | Main compile không cần provider; runtime cần provider |
-| Maven `test` | Thêm JUnit trong test source | Main runtime không bị kéo thêm test engine |
-| Maven `provided` | Test trong container có API được cấp sẵn | Không thiếu class ở môi trường đích |
-| Maven conflict cùng độ sâu | A cần C:1.4, B cần C:2.2 | Kết quả theo thứ tự tie-break khi không có management |
-| Maven dependency management | Ghim version C ở parent/BOM | Effective POM/runtime graph phản ánh quản lý mong muốn |
-| Gradle `api` vs `implementation` | Library public signature tham chiếu type của A | Consumer compile graph có A khi cần, không lộ implementation nội bộ |
-| Gradle `runtimeOnly` | Provider/logging implementation | Có mặt khi chạy nhưng không phải compile API |
-| Gradle conflict | Hai nhánh cùng cần module version khác nhau | Kết quả `dependencyInsight` và lý do chọn |
-| Gradle `strictly` | Đặt giới hạn incompatibility có chủ đích | Resolve đúng version cho phép hoặc fail rõ |
-| Gradle locking | Thay version ngoài lock state | CI fail/policy phát hiện thay đổi khi lock được áp dụng |
-| Maven/Gradle exclusions | Loại một transitive cạnh | Kiểm tra không thiếu class và không còn nhánh khác kéo module |
-| Binary mismatch | Demo `Formatter` v2 compile/v1 runtime | `NoSuchMethodError` có thể xuất hiện dù compile PASS |
-| Runtime artifact | Đóng gói fat JAR/container | Xác nhận đúng những JAR/version thực sự được ship |
-| Security verification | Thay byte một artifact thử | Checksum/signature verification từ chối |
-
-Trong các bài kiểm thử conflict, dùng **repository và artifact thử nghiệm**. Đừng thay đổi JAR trong local cache production hoặc sửa một shared dependency repository chỉ để xem hiệu ứng; cách đó có thể ảnh hưởng nhiều developer và làm hỏng khả năng truy xuất.
-
-## 27. Bài tập thực hành
-
-**Bài 1 — Classpath Maven.** Với một project có `slf4j-api`, `slf4j-simple` và JUnit, khai báo lần lượt `compile`, `runtime` và `test`. Dùng `dependency:tree` với các scope khác nhau để giải thích tại sao source production có thể import `org.slf4j.Logger` nhưng không cần biết class của provider tại compile time.
-
-**Bài 2 — Maven nearest definition.** Tạo một đồ thị giả lập trong đó A → C:1.4 và B → C:2.2. Khi A/B có cùng depth, dự đoán ảnh hưởng của thứ tự khai báo. Thêm C:2.2 trực tiếp và một entry `dependencyManagement`; giải thích sự khác biệt giữa hai cách.
-
-**Bài 3 — Maven BOM.** Tạo BOM giả lập quản lý version C và D, import trong `dependencyManagement`. Khai báo chỉ C trong `dependencies`. Giải thích tại sao D không tự động xuất hiện trên classpath.
-
-**Bài 4 — Maven exclusion.** Giả sử A và B đều kéo dependency X. Exclude X ở cạnh A, rồi vẽ lại graph. X còn xuất hiện không? Hãy chỉ ra vì sao loại tất cả transitive dependencies không phải là phương án an toàn mặc định.
-
-**Bài 5 — Gradle `api` vs `implementation`.** Tạo hai project `:catalog-lib` và `:app` với `java-library`. Công khai type `ResultPage` trong public API của thư viện, sau đó chuyển dependency chứa `ResultPage` giữa `implementation` và `api`. Quan sát `compileClasspath` của `:app` và giải thích sự khác biệt.
-
-**Bài 6 — Gradle `dependencyInsight`.** Tạo yêu cầu giả lập A → C:1.4 và B → C:2.2, xem `runtimeClasspath` và `dependencyInsight --dependency C`. Ghi lại selected version, requested versions và selection reason. So sánh với thuật toán Maven.
-
-**Bài 7 — Constraints/rich versions.** Viết một constraint `strictly("[2.2, 3.0[")` cho C. Giải thích chuyện gì xảy ra nếu một dependency yêu cầu C:3.1 và metadata/constraints không thể đồng thời thỏa mãn. Không dùng `force` trước khi hiểu nguyên nhân.
-
-**Bài 8 — Version Catalog vs lockfile.** Tạo alias cho C:2.2 trong `libs.versions.toml`; thêm dependency khác yêu cầu C:2.3. Quan sát version thật. Bật locking rồi phân tích lý do catalog và lockfile không thay thế nhau.
-
-**Bài 9 — Lỗi binary compatibility.** Tạo ba file `Formatter` v1, `Formatter` v2 và `Main` theo phần 19. Biên dịch Main với v2, chạy với v1. Giải thích `NoSuchMethodError` và cách sửa dependency graph/runtime packaging thay vì bắt lỗi ở application code.
-
-**Bài 10 — Dependency scope và JPMS.** Lấy một thư viện có `module-info.java`, phân biệt `requires` với Maven `compile`/Gradle `implementation`. Mô tả trường hợp build resolve JAR thành công nhưng module chưa được đưa vào graph khi chạy.
-
-**Bài 11 — Supply-chain safety.** Cho một resolved graph không đổi version nhưng artifact checksum thay đổi. Xác định công cụ cần báo lỗi và giải thích tại sao dependency locking, checksum verification và SCA là ba cơ chế khác nhau.
-
-**Bài 12 — Review PR nâng phiên bản.** Viết checklist cho một PR chỉ đổi C:2.2 → C:2.3: kiểm tra transitive graph, classpath, khả năng tương thích, release notes, vulnerability report, lockfile, runtime image và integration tests.
-
-## 28. Checklist code review và quyết định nhanh
-
-### Scope và API
-
-- [ ] Đã phân loại compile/runtime/test cho mỗi direct dependency chưa?
-- [ ] Maven `provided` có đúng container/runtime thực sự cung cấp class không?
-- [ ] Gradle `api` chỉ dùng khi public API cần type của dependency đó?
-- [ ] `implementation` có thực sự che compile dependency của consumer mà vẫn giữ runtime khi cần?
-- [ ] Dependency chỉ dành cho test/annotation processing có nằm đúng configuration?
-- [ ] Có tránh các cấu hình Gradle `compile`/`testCompile` đã bị loại bỏ không?
-- [ ] Có hiểu JAR thường và JPMS `requires` không tự động nhét/tải mọi dependency không?
-
-### Graph và conflict
-
-- [ ] Đã xem **resolved graph** ở đúng module và đúng runtime/test configuration?
-- [ ] Đã biết tất cả các nhánh yêu cầu module bị conflict?
-- [ ] Có hiểu Maven nearest definition/tie-break và Gradle default conflict resolution?
-- [ ] `dependencyManagement`, BOM, constraints, platforms hoặc rules có được review?
-- [ ] Khi có `strictly`/`force`, lý do tương thích được ghi rõ và có test?
-- [ ] Nếu exclude một transitive dependency, đã xác minh không còn code cần nó?
-- [ ] Có phân biệt conflict version với duplicate class, thiếu provider, JPMS hoặc lỗi bytecode?
-- [ ] Đã kiểm thử `NoSuchMethodError`/`NoClassDefFoundError` ở runtime classpath đúng sản phẩm?
-
-### Tính tái hiện và an toàn
-
-- [ ] Version và build tool/JDK 27 compatibility được xác nhận trên môi trường thực tế?
-- [ ] Có dùng lock state hoặc management phù hợp để tránh resolution thay đổi không kiểm soát?
-- [ ] Checksum/signature có được xác minh từ nguồn tin cậy, không chỉ tự ghi hash mới?
-- [ ] Scanner/advisory có cập nhật và finding được phân loại theo ảnh hưởng ứng dụng?
-- [ ] Artifact cuối/manifest/runtime image có đúng version đã kiểm tra?
-- [ ] Có lưu diff dependency graph, test results và quyết định nâng/loại dependency?
-- [ ] Không tắt test hoặc disable transitive resolution chỉ để “làm xanh” build?
-
-### Câu hỏi giúp chọn scope nhanh
+When a Java 27 build hits "why is `core:1.4` being used?", the following process helps investigate without arbitrarily forcing newer versions:
 
 ```mermaid
 flowchart TD
-    A["Thành phần cần ở đâu?"] --> B{"Chỉ kiểm thử?"}
-    B -- "Có" --> T["Maven test / Gradle testImplementation"]
-    B -- "Không" --> C{"Chỉ lúc chạy?"}
-    C -- "Có" --> R["Maven runtime / Gradle runtimeOnly"]
-    C -- "Không" --> D{"Cần ở main compile?"}
-    D -- "Không" --> X["Xem lại có thật sự cần dependency?"]
-    D -- "Có" --> E{"Runtime/container cung cấp sẵn?"}
-    E -- "Có" --> P["Maven provided / Gradle compileOnly"]
-    E -- "Không" --> F{"Public API Gradle library lộ type?"}
-    F -- "Có" --> API["Gradle api"]
-    F -- "Không" --> IMPL["Maven compile / Gradle implementation"]
+    A["Compile/runtime/test error"] --> B["Confirm environment and module"]
+    B --> C["Inspect graph for right configuration/scope"]
+    C --> D["Trace branches requesting versions"]
+    D --> E["Check management/BOM/constraints/exclusions"]
+    E --> F["Pick resolution: upgrade upstream / align versions / change scope"]
+    F --> G["Review graph diff + compatibility/security"]
+    G --> H["Build/integration test + runtime artifact"]
+    H --> I{"Results right and policy PASS?"}
+    I -- "No" --> D
+    I -- "Yes" --> J["Record lock/metadata, build release, and monitor"]
 ```
 
-Sơ đồ là hướng dẫn quyết định **bước đầu**. Các trường hợp đặc biệt như `compileOnlyApi`, annotation processing, JPMS, conditional plugin hoặc runtime environment phức tạp cần được đánh giá theo hợp đồng thực tế thay vì áp máy móc.
+**Step 1 — Identify which phase failed.** Compile, test, startup, or only a specific endpoint? Capture the full stack trace, runtime JDK version, and involved classes/modules.
 
-## 29. Tài liệu tham khảo chính thức
+**Step 2 — Select the matching graph.** In Maven check `dependency:tree` in the right module/scope; in Gradle inspect `compileClasspath`, `runtimeClasspath`, or test configurations.
+
+**Step 3 — Trace each branch.** Who requests `parser-core:1.4` and who requests `2.2`? Are direct dependencies, parent BOMs, Maven management, Gradle platforms, constraints, or resolution rules involved?
+
+**Step 4 — Verify the artifact that actually runs.** Does a fat JAR contain nested JARs? Does the container/app server provide another module? Are there duplicate classes on the classpath? Does JPMS resolve modules properly?
+
+**Step 5 — Read release notes and advisories.** Find a version compatible with all dependent libraries and Java 27 policy. Check API/binary changes, CVEs, and support status.
+
+**Step 6 — Choose a small, well-justified change.** Prefer upgrading upstream libraries or aligning versions via BOM/constraints/dependencyManagement; only exclude when a dependency is unneeded or has a suitable replacement.
+
+**Step 7 — Test where the error actually happens.** Main compile tests are not enough if the error is a runtime `NoSuchMethodError`; write integration tests with the real runtime classpath exercising the relevant code paths.
+
+**Step 8 — Save evidence.** Dependency graph/lockfile diffs, test results, scanner reports, checksums, and manifest/deployed artifact details. If a conflict cannot be resolved immediately, document a risk decision with an owner and deadline.
+
+### Choosing Fixes by Cause
+
+| Cause | Change to Consider First | What Not to Do Hastily |
+|---|---|---|
+| Maven picks old version via nearest definition | Direct bump or reviewed `dependencyManagement` | Reorder declarations to "luckily" pick the right version |
+| Gradle upgrades version unexpectedly | Inspect `dependencyInsight`, constraints/compatibility | Blindly `force` a downgrade |
+| Container supplies the API itself | Choose `provided`/`compileOnly` matching real runtime | Bundle two conflicting copies of the API |
+| Missing provider at runtime | Add `runtime`/`runtimeOnly` or adjust packaging | Unnecessarily push the provider into `api` |
+| Duplicate classes in two JARs | Find source, version/capability/module conflict | Simply delete one JAR from local cache |
+| `NoSuchMethodError` | Align runtime version with compiled API and other dependencies | Catch and ignore the exception or manually "swap JARs" |
+| Dependency has CVE | Upgrade to patched version, test, SCA, and verify artifact | Blindly exclude the entire transitive graph |
+| Tests only fail on CI | Check test runtime graph, JDK/toolchain, cache/repository | Disable tests or arbitrarily switch profiles |
+
+## 26. Graph and Scope Testing Matrix
+
+| Scenario | Test Setup | What to Verify |
+|---|---|---|
+| Maven `compile` | Main source imports type from dependency | Compiles and runs with the type |
+| Maven `runtime` | Runtime provider not directly imported by source | Main compiles without provider; runtime needs provider |
+| Maven `test` | Add JUnit in test source | Main runtime does not pull in test engine |
+| Maven `provided` | Test inside container supplying API | No missing classes in target environment |
+| Maven equal-depth conflict | A needs C:1.4, B needs C:2.2 | Result follows tie-break order when unmanaged |
+| Maven dependency management | Pin C version in parent/BOM | Effective POM/runtime graph reflects intended management |
+| Gradle `api` vs `implementation` | Library public signature references type from A | Consumer compile graph has A when needed, hides internal implementation |
+| Gradle `runtimeOnly` | Provider/logging implementation | Present at runtime, absent from compile API |
+| Gradle conflict | Two branches need different versions of module | `dependencyInsight` result and selection reason |
+| Gradle `strictly` | Set intentional incompatibility bound | Resolves allowed version or fails clearly |
+| Gradle locking | Change version outside lock state | CI fails/policy detects change when lock is enforced |
+| Maven/Gradle exclusions | Exclude a transitive edge | Verify no missing classes and no other branch pulls module |
+| Binary mismatch | Demo `Formatter` v2 compile / v1 runtime | `NoSuchMethodError` can occur despite compile PASS |
+| Runtime artifact | Package fat JAR/container | Confirm exact JARs/versions actually shipped |
+| Security verification | Alter bytes of a test artifact | Checksum/signature verification rejects it |
+
+In conflict tests, use **test repositories and test artifacts**. Never modify JARs in a production local cache or alter a shared dependency repository just to observe effects; doing so affects multiple developers and corrupts traceability.
+
+## 27. Practice Exercises
+
+**Exercise 1 — Maven Classpath.** In a project with `slf4j-api`, `slf4j-simple`, and JUnit, declare `compile`, `runtime`, and `test` respectively. Use `dependency:tree` with different scopes to explain why production source can import `org.slf4j.Logger` without knowing the provider class at compile time.
+
+**Exercise 2 — Maven Nearest Definition.** Create a simulated graph where A → C:1.4 and B → C:2.2. When A and B are at the same depth, predict the effect of declaration order. Add C:2.2 directly and then as a `dependencyManagement` entry; explain the difference between the two approaches.
+
+**Exercise 3 — Maven BOM.** Create a simulated BOM managing versions C and D, and import it in `dependencyManagement`. Declare only C in `dependencies`. Explain why D does not automatically appear on the classpath.
+
+**Exercise 4 — Maven Exclusion.** Suppose both A and B pull dependency X. Exclude X on A's edge, then redraw the graph. Does X still appear? Explain why disabling all transitive dependencies is not a safe default.
+
+**Exercise 5 — Gradle `api` vs `implementation`.** Create two projects `:catalog-lib` and `:app` with `java-library`. Expose type `ResultPage` in the library's public API, then switch the dependency containing `ResultPage` between `implementation` and `api`. Observe `:app`'s `compileClasspath` and explain the difference.
+
+**Exercise 6 — Gradle `dependencyInsight`.** Create simulated requirements A → C:1.4 and B → C:2.2, inspect `runtimeClasspath` and `dependencyInsight --dependency C`. Record the selected version, requested versions, and selection reason. Compare with Maven's algorithm.
+
+**Exercise 7 — Constraints/Rich Versions.** Write a constraint `strictly("[2.2, 3.0[")` for C. Explain what happens if another dependency requires C:3.1 and metadata/constraints cannot both be satisfied. Do not use `force` before understanding the cause.
+
+**Exercise 8 — Version Catalog vs Lockfile.** Create an alias for C:2.2 in `libs.versions.toml`; add another dependency requiring C:2.3. Observe the resolved version. Enable locking and analyze why a catalog and a lockfile do not replace each other.
+
+**Exercise 9 — Binary Compatibility Error.** Create the three files `Formatter` v1, `Formatter` v2, and `Main` per section 19. Compile `Main` against v2, run against v1. Explain `NoSuchMethodError` and how to fix the dependency graph/runtime packaging instead of catching errors in application code.
+
+**Exercise 10 — Dependency Scope and JPMS.** Take a library with `module-info.java`, distinguish `requires` from Maven `compile`/Gradle `implementation`. Describe a scenario where the build resolves the JAR successfully yet the module is missing from the runtime graph.
+
+**Exercise 11 — Supply-Chain Safety.** Given a resolved graph where versions did not change yet the artifact checksum changed. Identify which tool should fail and explain why dependency locking, checksum verification, and SCA are three distinct mechanisms.
+
+**Exercise 12 — Reviewing a Version-Bump PR.** Write a checklist for a PR that only changes C:2.2 → C:2.3: inspecting transitive graph, classpath, compatibility, release notes, vulnerability reports, lockfile, runtime image, and integration tests.
+
+## 28. Code Review and Quick-Decision Checklist
+
+### Scope and API
+
+- [ ] Categorized compile/runtime/test for every direct dependency?
+- [ ] Does Maven `provided` match classes actually supplied by the container/runtime?
+- [ ] Is Gradle `api` only used when the public API needs types from that dependency?
+- [ ] Does `implementation` properly hide compile dependencies from consumers while keeping them at runtime when needed?
+- [ ] Are test-only and annotation-processing dependencies placed in the right configurations?
+- [ ] Avoided deprecated Gradle `compile`/`testCompile` configurations?
+- [ ] Understood that regular JARs and JPMS `requires` do not automatically bundle/download dependencies?
+
+### Graph and Conflicts
+
+- [ ] Inspected the **resolved graph** in the right module and right runtime/test configuration?
+- [ ] Identified all branches requesting a conflicting module?
+- [ ] Understood Maven nearest definition/tie-break vs. Gradle default conflict resolution?
+- [ ] Reviewed `dependencyManagement`, BOMs, constraints, platforms, or rules?
+- [ ] When `strictly`/`force` appears, is the compatibility reason documented and tested?
+- [ ] When excluding a transitive dependency, verified no code still needs it?
+- [ ] Distinguished version conflicts from duplicate classes, missing providers, JPMS, or bytecode errors?
+- [ ] Tested for `NoSuchMethodError`/`NoClassDefFoundError` on the product's real runtime classpath?
+
+### Reproducibility and Safety
+
+- [ ] Confirmed build tool/JDK 27 version compatibility in the actual environment?
+- [ ] Using lock state or appropriate management to prevent uncontrolled resolution changes?
+- [ ] Checksums/signatures verified from trusted sources rather than blindly recording new hashes?
+- [ ] Scanners/advisories updated and findings triaged by application impact?
+- [ ] Final artifact/manifest/runtime image contains exact tested versions?
+- [ ] Recorded dependency graph diffs, test results, and upgrade/exclusion decisions?
+- [ ] Never disabled tests or transitive resolution merely to "turn the build green"?
+
+### Quick Scope Selection Flowchart
+
+```mermaid
+flowchart TD
+    A["Where is the component needed?"] --> B{"Tests only?"}
+    B -- "Yes" --> T["Maven test / Gradle testImplementation"]
+    B -- "No" --> C{"Runtime only?"}
+    C -- "Yes" --> R["Maven runtime / Gradle runtimeOnly"]
+    C -- "No" --> D{"Needed at main compile?"}
+    D -- "No" --> X["Re-evaluate if dependency is truly needed?"]
+    D -- "Yes" --> E{"Provided by runtime/container?"}
+    E -- "Yes" --> P["Maven provided / Gradle compileOnly"]
+    E -- "No" --> F{"Gradle library public API exposes type?"}
+    F -- "Yes" --> API["Gradle api"]
+    F -- "No" --> IMPL["Maven compile / Gradle implementation"]
+```
+
+This diagram is an **initial** decision guide. Special cases like `compileOnlyApi`, annotation processing, JPMS, conditional plugins, or complex runtime environments should be evaluated against the actual contract rather than applied mechanically.
+
+## 29. Official References
 
 ### Apache Maven
 
-- [Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scopes, transitive dependencies, nearest definition, dependency management và BOM import.
-- [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): hiển thị resolved dependency graph và tùy chọn lọc.
-- [Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): xem effective POM.
-- [Maven Enforcer — dependencyConvergence](https://maven.apache.org/enforcer/enforcer-rules/dependencyConvergence.html): cảnh báo xung đột version trong dependency tree.
-- [Maven Enforcer — requireUpperBoundDeps](https://maven.apache.org/enforcer/enforcer-rules/requireUpperBoundDeps.html): kiểm tra selected version so với yêu cầu transitive.
-- [Maven Compiler Plugin — compile](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): biên dịch Java và cấu hình `--release`/compiler options.
+- [Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scopes, transitive dependencies, nearest definition, dependency management, and BOM import.
+- [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html): displaying the resolved dependency graph and filter options.
+- [Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html): viewing the effective POM.
+- [Maven Enforcer — dependencyConvergence](https://maven.apache.org/enforcer/enforcer-rules/dependencyConvergence.html): alerting on version conflicts in the dependency tree.
+- [Maven Enforcer — requireUpperBoundDeps](https://maven.apache.org/enforcer/enforcer-rules/requireUpperBoundDeps.html): checking selected versions against transitive requirements.
+- [Maven Compiler Plugin — compile](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): compiling Java and configuring `--release`/compiler options.
 
 ### Gradle
 
-- [Gradle — Dependency Configurations](https://docs.gradle.org/current/userguide/dependency_configurations.html): `api`, `implementation`, `compileOnly`, `runtimeOnly` và test configurations.
-- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): declarable, resolvable và consumable configurations.
-- [Gradle — Dependency Constraints and Conflict Resolution](https://docs.gradle.org/current/userguide/dependency_constraints_conflicts.html): default version/capability conflict và constraints.
-- [Gradle — Declaring Versions and Ranges](https://docs.gradle.org/current/userguide/dependency_versions.html): `strictly`, `require`, `prefer`, `reject` và version selection.
-- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies` và `dependencyInsight`.
-- [Gradle — Platforms](https://docs.gradle.org/current/userguide/platforms.html): BOM, `platform`, `java-platform` và `enforcedPlatform`.
-- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): aliases và tập trung declarations.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): lưu trạng thái resolved graph.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): checksum/chữ ký artifacts.
-- [Gradle — Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): kiểm tra phiên bản Gradle dùng được với Java 27 và toolchains.
+- [Gradle — Dependency Configurations](https://docs.gradle.org/current/userguide/dependency_configurations.html): `api`, `implementation`, `compileOnly`, `runtimeOnly`, and test configurations.
+- [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): declarable, resolvable, and consumable configurations.
+- [Gradle — Dependency Constraints and Conflict Resolution](https://docs.gradle.org/current/userguide/dependency_constraints_conflicts.html): default version/capability conflicts and constraints.
+- [Gradle — Declaring Versions and Ranges](https://docs.gradle.org/current/userguide/dependency_versions.html): `strictly`, `require`, `prefer`, `reject`, and version selection.
+- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencies` and `dependencyInsight`.
+- [Gradle — Platforms](https://docs.gradle.org/current/userguide/platforms.html): BOM, `platform`, `java-platform`, and `enforcedPlatform`.
+- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): aliases and centralizing declarations.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): saving resolved graph state.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): artifact checksums/signatures.
+- [Gradle — Java Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html): checking Gradle versions usable with Java 27 and toolchains.
 
 ### Java SE
 
-- [Java SE 27 — `NoSuchMethodError`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/NoSuchMethodError.html): lỗi khi bytecode tham chiếu method không tồn tại ở runtime.
-- [Java SE 27 — `NoClassDefFoundError`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/NoClassDefFoundError.html): lỗi định nghĩa class trong linking/execution.
-- [Java SE 27 — `UnsupportedClassVersionError`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/UnsupportedClassVersionError.html): bytecode/class file không được runtime hỗ trợ.
-- [Java SE 27 — `Module`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Module.html): quan hệ readability giữa named modules.
+- [Java SE 27 — `NoSuchMethodError`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/NoSuchMethodError.html): error when bytecode references a method absent at runtime.
+- [Java SE 27 — `NoClassDefFoundError`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/NoClassDefFoundError.html): class definition error during linking/execution.
+- [Java SE 27 — `UnsupportedClassVersionError`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/UnsupportedClassVersionError.html): bytecode/class file unsupported by the runtime.
+- [Java SE 27 — `Module`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Module.html): readability relationships between named modules.
 
-**Kết luận:** Dependency management trong Java 27 không chỉ là ghi version trong build file. **Scope/configuration quyết định classpath**, **dependency graph cho thấy các yêu cầu gián tiếp**, còn **resolution quyết định artifact cuối được chọn**. Maven thường ưu tiên định nghĩa gần root; Gradle mặc định thường ưu tiên version cao hơn trong conflict thông thường. Cả hai vẫn cần management/constraints/BOM có chủ đích, kiểm tra runtime graph và integration tests để tránh sai lệch API/binary. Với release quan trọng, hãy kết hợp **quản lý version**, **dependency locking**, **artifact verification** và **kiểm tra lỗ hổng** để bản build có thể giải thích, tái hiện và vận hành an toàn.
+**Conclusion:** Dependency management in Java 27 is not just writing version numbers in a build file. **Scopes/configurations determine classpaths**, **the dependency graph reveals transitive requests**, and **resolution determines the final artifact selected**. Maven typically favors the definition nearest the root; Gradle by default favors higher versions in ordinary conflicts. Both still require intentional management/constraints/BOMs, runtime graph inspection, and integration tests to avoid API/binary mismatches. For critical releases, combine **version management**, **dependency locking**, **artifact verification**, and **vulnerability scanning** so builds are explainable, reproducible, and safe to operate.

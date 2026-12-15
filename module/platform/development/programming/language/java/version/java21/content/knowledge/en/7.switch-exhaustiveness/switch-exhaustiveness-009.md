@@ -1,40 +1,40 @@
-# MatchException khi hierarchy thay đổi nhưng mã sử dụng chưa được biên dịch lại
+# MatchException when a hierarchy changes but consumer code has not been recompiled
 
-Trong Java 21, pattern switch có thể được kiểm tra tính đầy đủ dựa trên sealed class hoặc sealed interface. Trình biên dịch xác nhận rằng các kiểu con được phép đã được xử lý tại thời điểm biên dịch. Tuy nhiên, một ứng dụng có thể vẫn chạy bytecode được biên dịch từ phiên bản hierarchy cũ trong khi thư viện cung cấp hierarchy đã được cập nhật. Nếu một đối tượng thuộc kiểu con mới đi vào switch cũ và không nhãn nào khớp, Java có thể ném `MatchException` lúc chạy.
+In Java 21, a pattern `switch` can have its exhaustiveness checked against a sealed class or sealed interface. The compiler confirms that the permitted subtypes are handled at compile time. However, an application may still run bytecode compiled against an older version of the hierarchy while the library providing the hierarchy has been updated. If an object of a new subtype enters the old `switch` and no label matches, Java can throw `MatchException` at runtime.
 
-Trong phạm vi `JAVA_VERSION_JAVA21` (Java 21), cần hiểu đây là vấn đề lệch phiên bản giữa mã sử dụng và thư viện kiểu dữ liệu. `MatchException` không có nghĩa compiler đã bỏ sót lỗi trong lần biên dịch ban đầu; nó báo rằng giả định về tập hợp kiểu đã thay đổi sau khi bytecode của switch được tạo ra.
+Within the scope of `JAVA_VERSION_JAVA21` (Java 21), this should be understood as a version-skew issue between consumer code and the data-type library. `MatchException` does not mean the compiler missed an error during the initial build; it signals that the assumption about the set of types changed after the `switch` bytecode was generated.
 
-## Vì sao sealed hierarchy có thể thay đổi sau khi biên dịch?
+## Why can a sealed hierarchy change after compilation?
 
-Sealed type giới hạn các kiểu con trực tiếp được phép bằng `permits`. Khi biên dịch một switch trên sealed type, compiler biết tập hợp kiểu con được khai báo tại thời điểm đó và có thể xác nhận các nhánh đã bao phủ những trường hợp hợp lệ.
+A sealed type restricts its direct permitted subtypes using `permits`. When compiling a `switch` over a sealed type, the compiler knows the set of subtypes declared at that time and can confirm that the branches cover the valid cases.
 
-Ví dụ, phiên bản đầu của thư viện thanh toán khai báo hai kết quả:
+For example, version 1 of a payment library declares two results:
 
 ```java
-// File: PaymentResult.java — API phiên bản 1
+// File: PaymentResult.java — API version 1
 package example.payment;
 
 public sealed interface PaymentResult permits Paid, Rejected {}
 ```
 
 ```java
-// File: Paid.java — API phiên bản 1
+// File: Paid.java — API version 1
 package example.payment;
 
 public record Paid(String transactionId) implements PaymentResult {}
 ```
 
 ```java
-// File: Rejected.java — API phiên bản 1
+// File: Rejected.java — API version 1
 package example.payment;
 
 public record Rejected(String reason) implements PaymentResult {}
 ```
 
-Ứng dụng biên dịch một switch expression dựa trên phiên bản API này:
+An application compiles a switch expression against this API version:
 
 ```java
-// Ứng dụng được biên dịch với API phiên bản 1
+// Application compiled against API version 1
 package example.app;
 
 import example.payment.Paid;
@@ -44,21 +44,21 @@ import example.payment.Rejected;
 public final class PaymentMessages {
     public static String describe(PaymentResult result) {
         return switch (result) {
-            case Paid(var transactionId) -> "Đã thanh toán: " + transactionId;
-            case Rejected(var reason) -> "Bị từ chối: " + reason;
+            case Paid(var transactionId) -> "Paid: " + transactionId;
+            case Rejected(var reason) -> "Rejected: " + reason;
         };
     }
 }
 ```
 
-Switch expression không cần `default`, vì `PaymentResult` chỉ cho phép `Paid` và `Rejected` tại thời điểm biên dịch. Compiler đã kiểm tra cả hai kiểu con được bao phủ.
+The switch expression does not need `default` because `PaymentResult` permitted only `Paid` and `Rejected` at compile time. The compiler verified that both subtypes were covered.
 
-## Điều gì xảy ra khi thư viện thêm kiểu con mới?
+## What happens when the library adds a new subtype?
 
-Sau đó, thư viện phát hành phiên bản 2 và bổ sung kết quả cần kiểm tra thủ công:
+Later, the library releases version 2 and adds a result requiring manual review:
 
 ```java
-// File: PaymentResult.java — API phiên bản 2
+// File: PaymentResult.java — API version 2
 package example.payment;
 
 public sealed interface PaymentResult
@@ -66,156 +66,156 @@ public sealed interface PaymentResult
 ```
 
 ```java
-// File: Paid.java — API phiên bản 2
+// File: Paid.java — API version 2
 package example.payment;
 
 public record Paid(String transactionId) implements PaymentResult {}
 ```
 
 ```java
-// File: Rejected.java — API phiên bản 2
+// File: Rejected.java — API version 2
 package example.payment;
 
 public record Rejected(String reason) implements PaymentResult {}
 ```
 
 ```java
-// File: NeedsReview.java — API phiên bản 2
+// File: NeedsReview.java — API version 2
 package example.payment;
 
 public record NeedsReview(String caseId) implements PaymentResult {}
 ```
 
-Giả sử ứng dụng vẫn dùng class `PaymentMessages` đã biên dịch với API phiên bản 1, nhưng runtime đã nạp API phiên bản 2. Khi một phần khác của ứng dụng tạo `new NeedsReview("CASE-42")` rồi truyền vào `PaymentMessages.describe(...)`, bytecode cũ không có nhánh dành cho `NeedsReview`.
+Suppose the application still uses the `PaymentMessages` class compiled against API version 1, while the runtime loads API version 2. When another part of the application creates `new NeedsReview("CASE-42")` and passes it into `PaymentMessages.describe(...)`, the old bytecode has no branch for `NeedsReview`.
 
-Compiler đã biết switch là exhaustive với tập kiểu ở phiên bản 1. Để xử lý tình huống tập hợp kiểu thay đổi sau biên dịch, bytecode của switch exhaustive có nhánh dự phòng do compiler sinh ra. Nếu lúc chạy không nhãn nào khớp và nhánh dự phòng này được kích hoạt, Java ném `java.lang.MatchException`.
+The compiler knew the `switch` was exhaustive for the type set in version 1. To handle the case where the type set changes after compilation, the bytecode of an exhaustive `switch` includes a compiler-generated fallback branch. If no label matches at runtime and this fallback branch is reached, Java throws `java.lang.MatchException`.
 
-**Trình tự dẫn đến MatchException:**
+**Sequence leading to MatchException:**
 
-1. API phiên bản 1 chỉ cho phép `Paid` và `Rejected`.
-2. Ứng dụng biên dịch switch và compiler xác nhận hai trường hợp đã đầy đủ.
-3. API phiên bản 2 bổ sung `NeedsReview` vào `permits`.
-4. Ứng dụng cũ vẫn chạy cùng bytecode đã biên dịch từ phiên bản 1.
-5. Đối tượng `NeedsReview` đi vào switch cũ nhưng không nhãn nào khớp.
-6. Nhánh dự phòng do compiler tạo ra ném `MatchException`.
+1. API version 1 permits only `Paid` and `Rejected`.
+2. The application compiles the `switch`, and the compiler confirms the two cases are exhaustive.
+3. API version 2 adds `NeedsReview` to `permits`.
+4. The old application still runs with bytecode compiled against version 1.
+5. A `NeedsReview` instance enters the old `switch`, and no label matches.
+6. The compiler-generated fallback branch throws `MatchException`.
 
-Điểm quan trọng là compiler không thể cập nhật bytecode của ứng dụng chỉ vì thư viện đã được thay thế. Muốn switch nhận biết `NeedsReview`, mã sử dụng phải được biên dịch lại với API mới và bổ sung nhánh tương ứng.
+The key point is that the compiler cannot update the application's bytecode simply because the library was swapped. For the `switch` to recognize `NeedsReview`, the consumer code must be recompiled against the new API with a corresponding branch added.
 
-## MatchException là gì?
+## What is MatchException?
 
-`MatchException` là exception thuộc package `java.lang`, được bổ sung trong Java 21. Nó kế thừa `RuntimeException` và biểu thị rằng một cấu trúc pattern matching, chẳng hạn switch expression, không khớp với giá trị selector như giả định tại thời điểm biên dịch.
+`MatchException` is an exception in package `java.lang`, added in Java 21. It extends `RuntimeException` and indicates that a pattern-matching construct, such as a switch expression, did not match the selector value as assumed at compile time.
 
-Trong tình huống sealed hierarchy thay đổi:
+In the scenario where a sealed hierarchy changes:
 
-- Lỗi xuất hiện lúc chạy khi giá trị mới đi vào switch cũ.
-- Mã nguồn cũ có thể đã biên dịch thành công và không có `default`.
-- Nhánh dự phòng do compiler sinh ra bảo đảm switch expression không âm thầm thiếu kết quả.
-- Biên dịch lại mã sử dụng với hierarchy mới sẽ khiến compiler yêu cầu xử lý kiểu con mới nếu switch vẫn cần exhaustive.
+- The error occurs at runtime when a new value enters an old `switch`.
+- The old source code could have compiled cleanly without `default`.
+- The compiler-generated fallback branch ensures the switch expression does not silently lack a result.
+- Recompiling the consumer code against the new hierarchy will cause the compiler to require handling the new subtype if the `switch` must remain exhaustive.
 
-Đây là lỗi về sự không đồng bộ giữa phiên bản API và bytecode consumer. Nó khác với lỗi biên dịch do thiếu nhánh: lỗi biên dịch xuất hiện khi compiler nhìn thấy hierarchy mới, còn `MatchException` có thể xuất hiện khi runtime đã có hierarchy mới nhưng consumer vẫn là binary cũ.
+This is an error caused by a mismatch between the API version and consumer bytecode. It differs from a compile error for a missing branch: a compile error appears when the compiler sees the new hierarchy, whereas `MatchException` can appear when the runtime has the new hierarchy while the consumer is still an old binary.
 
-## Vì sao compiler không tự chọn một kết quả mặc định?
+## Why does the compiler not choose a default result automatically?
 
-Switch expression phải tạo ra một giá trị. Nếu một kiểu mới không khớp nhánh nào, tự chọn một kết quả mặc định có thể che giấu việc nghiệp vụ chưa định nghĩa cách xử lý kiểu mới. Ví dụ, coi `NeedsReview` là `Rejected` có thể làm sai trạng thái đơn hàng hoặc gửi thông báo không phù hợp.
+A switch expression must produce a value. If a new type matches no branch, automatically picking some default result could conceal the fact that business logic has not defined how to handle the new type. For example, treating `NeedsReview` as `Rejected` could corrupt order state or send inappropriate notifications.
 
-Vì vậy, nhánh dự phòng do compiler sinh ra ném exception để lỗi được nhìn thấy tại điểm xử lý. Đây là cơ chế an toàn khi giả định exhaustiveness không còn đúng trong môi trường chạy.
+Therefore, the compiler-generated fallback branch throws an exception so the failure is visible at the point of handling. This is a safety mechanism when the exhaustiveness assumption no longer holds in the runtime environment.
 
-Không nhầm nhánh dự phòng này với `default` do lập trình viên viết trong mã nguồn. `default` là quyết định nghiệp vụ rõ ràng của ứng dụng; nhánh dự phòng do compiler tạo ra là bảo vệ cho trường hợp bytecode cũ gặp một giá trị không được dự kiến.
+Do not confuse this generated fallback branch with a `default` written by a developer in source code. `default` is an explicit business decision of the application; the compiler-generated fallback branch is a safeguard for when old bytecode encounters an unexpected value.
 
-## Cách xử lý khi hierarchy được mở rộng
+## How to handle an extended hierarchy
 
-### Biên dịch lại consumer với API mới
+### Recompile consumers against the new API
 
-Đây là cách phù hợp khi ứng dụng cần xử lý đầy đủ các biến thể của sealed hierarchy. Sau khi nâng cấp thư viện, biên dịch lại mã sử dụng. Compiler sẽ phát hiện switch cũ chưa bao phủ `NeedsReview`:
+This is the appropriate approach when the application needs to handle all variants of the sealed hierarchy. After upgrading the library, recompile the consumer code. The compiler will detect that the old `switch` does not cover `NeedsReview`:
 
 ```java
 public static String describe(PaymentResult result) {
     return switch (result) {
-        case Paid(var transactionId) -> "Đã thanh toán: " + transactionId;
-        case Rejected(var reason) -> "Bị từ chối: " + reason;
-        case NeedsReview(var caseId) -> "Đang chờ kiểm tra: " + caseId;
+        case Paid(var transactionId) -> "Paid: " + transactionId;
+        case Rejected(var reason) -> "Rejected: " + reason;
+        case NeedsReview(var caseId) -> "Pending review: " + caseId;
     };
 }
 ```
 
-Khi đã bổ sung nhánh mới và biên dịch thành công, ứng dụng có thể xử lý biến thể mới theo đúng quy tắc nghiệp vụ. Cần triển khai đồng bộ artifact thư viện và artifact ứng dụng đã được biên dịch lại.
+Once the new branch is added and compilation succeeds, the application can handle the new variant according to proper business rules. Deploy the library artifact and the recompiled application artifact together in sync.
 
-### Dùng default khi cần chấp nhận biến thể chưa biết
+### Use default when unknown variants must be accepted
 
-Nếu ứng dụng là consumer của một API có chủ đích mở rộng theo thời gian và có thể xử lý an toàn những biến thể chưa biết, có thể thêm `default`:
+If the application consumes an API intentionally designed to expand over time and can safely handle unknown variants, you can add `default`:
 
 ```java
 static String describe(PaymentResult result) {
     return switch (result) {
-        case Paid(var transactionId) -> "Đã thanh toán: " + transactionId;
-        case Rejected(var reason) -> "Bị từ chối: " + reason;
-        default -> "Kết quả thanh toán chưa được hỗ trợ";
+        case Paid(var transactionId) -> "Paid: " + transactionId;
+        case Rejected(var reason) -> "Rejected: " + reason;
+        default -> "Unsupported payment result";
     };
 }
 ```
 
-`default` làm switch bao phủ các kiểu không được liệt kê, do đó giá trị thuộc kiểu con mới không kích hoạt nhánh dự phòng của compiler. Ứng dụng có thể tiếp tục chạy và trả về kết quả dự phòng đã định nghĩa.
+`default` makes the `switch` cover unlisted types, so values of a new subtype do not trigger the compiler's fallback branch. The application can continue running and return the defined fallback result.
 
-Tuy nhiên, `default` cũng làm mất một phần lợi ích của exhaustiveness theo từng kiểu con: khi thêm `NeedsReview`, compiler không bắt buộc consumer phải bổ sung nhánh riêng. Chỉ dùng cách này khi fallback thực sự đúng với hợp đồng sản phẩm, chẳng hạn ghi nhận một sự kiện chưa hỗ trợ hoặc đưa nó vào luồng xử lý chung. Không dùng một thông báo chung để giả vờ rằng nghiệp vụ đã được xử lý.
+However, `default` also gives up part of per-subtype exhaustiveness: when `NeedsReview` is added, the compiler does not force consumers to add a dedicated branch. Use this approach only when a fallback truly aligns with the product contract, such as recording an unsupported event or routing it into a generic handling flow. Do not use a generic message to pretend the business case has been handled.
 
-### Đồng bộ phiên bản khi triển khai
+### Synchronize versions on deployment
 
-Trong hệ thống nhiều module hoặc dịch vụ, việc nâng cấp thư viện và consumer có thể diễn ra ở các thời điểm khác nhau. Cần quản lý tương thích phiên bản trong quá trình phát hành:
+In multi-module or multi-service systems, library upgrades and consumer upgrades can happen at different times. Version compatibility must be managed during release:
 
-- Xác định các module và ứng dụng biên dịch dựa trên sealed API.
-- Khi thay đổi `permits`, biên dịch lại các consumer cần xử lý đầy đủ kiểu con.
-- Kiểm soát dependency version để tránh runtime nạp thư viện mới cùng consumer binary cũ ngoài dự kiến.
-- Với triển khai rolling hoặc nhiều instance, xác định rõ khoảng thời gian các phiên bản cùng tồn tại và hành vi khi dữ liệu mới tới instance cũ.
-- Chỉ phát hành kiểu con mới khi các consumer bắt buộc đã sẵn sàng hoặc có fallback tương thích được thiết kế trước.
+- Identify modules and applications compiled against a sealed API.
+- When changing `permits`, recompile consumers that must handle all subtypes.
+- Control dependency versions so the runtime does not unexpectedly load a new library alongside an old consumer binary.
+- For rolling or multi-instance deployments, clarify the window during which versions coexist and the behavior when new data arrives at an old instance.
+- Release new subtypes only once required consumers are ready or a compatible fallback has been designed up front.
 
-Nếu các thành phần không thể nâng cấp cùng lúc, hãy thiết kế hợp đồng mở rộng và chiến lược fallback ngay từ đầu thay vì giả định mọi instance đều chạy cùng một binary.
+If components cannot be upgraded simultaneously, design the extension contract and fallback strategy from the beginning rather than assuming every instance runs the same binary.
 
-## Có nên bắt MatchException để tiếp tục chạy?
+## Should MatchException be caught to keep running?
 
-`MatchException` là runtime exception. Có thể bắt nó ở một ranh giới xử lý lỗi nếu ứng dụng có chính sách phục hồi cụ thể, nhưng không nên bắt rồi bỏ qua hoặc chuyển mọi trường hợp thành kết quả thành công.
+`MatchException` is a runtime exception. It can be caught at an error-handling boundary if the application has a specific recovery policy, but it should not be caught and ignored or turned into a generic success result.
 
-Ví dụ, ở ranh giới tiếp nhận một sự kiện, ứng dụng có thể ghi log đầy đủ và đưa thông điệp vào dead-letter queue để điều tra sau:
+For example, at an event-ingestion boundary, the application can log thoroughly and send the message to a dead-letter queue for later investigation:
 
 ```java
 try {
     String message = PaymentMessages.describe(result);
     publisher.publish(message);
 } catch (MatchException exception) {
-    logger.error("Consumer chưa xử lý được biến thể PaymentResult: {}",
+    logger.error("Consumer has not handled PaymentResult variant: {}",
             result.getClass().getName(), exception);
     deadLetterQueue.enqueue(result);
 }
 ```
 
-Đây chỉ là ví dụ về vị trí có thể áp dụng chính sách lỗi; `logger`, `publisher` và `deadLetterQueue` là các thành phần do ứng dụng cung cấp. Trong hệ thống thực tế, cần xem xét khả năng tuần tự hóa sự kiện, retry, giới hạn retry và cảnh báo vận hành. Nếu không có phương án phục hồi an toàn, hãy để lỗi được truyền lên cơ chế xử lý lỗi chung thay vì che giấu.
+This is only an example of where an error policy might be applied; `logger`, `publisher`, and `deadLetterQueue` are components provided by the application. In a real system, consider event serialization, retries, retry limits, and operational alerting. If there is no safe recovery plan, let the error propagate to the general error-handling mechanism instead of hiding it.
 
-## Kiểm thử và phòng ngừa version skew
+## Testing and preventing version skew
 
-Để tránh phát hiện vấn đề lần đầu ở production, quy trình CI/CD nên kiểm tra cả mã nguồn và cách các artifact phối hợp:
+To avoid discovering issues for the first time in production, CI/CD pipelines should verify both source code and how artifacts fit together:
 
-1. **Biên dịch consumer với phiên bản API được hỗ trợ.** Việc này phát hiện switch không exhaustive khi hierarchy đã được cập nhật.
-2. **Chạy kiểm thử tích hợp với đúng dependency runtime.** Đảm bảo ứng dụng thực tế nạp đúng phiên bản thư viện mà nó đã được kiểm tra.
-3. **Kiểm tra các thay đổi sealed hierarchy trong review.** Thêm hoặc bỏ kiểu con được phép có thể ảnh hưởng tới mọi consumer dùng exhaustive switch.
-4. **Kiểm thử triển khai nhiều phiên bản nếu có rolling deployment.** Xác nhận instance cũ không nhận dữ liệu chứa biến thể mà nó không thể xử lý, hoặc có fallback tương thích.
-5. **Theo dõi MatchException.** Log stack trace, loại runtime của selector và phiên bản artifact giúp xác định nhanh consumer nào chưa được cập nhật.
+1. **Compile consumers against supported API versions.** This catches non-exhaustive switches when a hierarchy has been updated.
+2. **Run integration tests with the exact runtime dependencies.** Ensure the application actually loads the library version it was tested against.
+3. **Inspect sealed hierarchy changes during review.** Adding or removing a permitted subtype can affect every consumer using an exhaustive `switch`.
+4. **Test multi-version deployments if using rolling deployments.** Confirm old instances do not receive data containing variants they cannot process, or have a compatible fallback.
+5. **Monitor MatchException.** Logging the stack trace, selector runtime type, and artifact version helps quickly identify which consumer has not been updated.
 
-## Phân biệt các tình huống lỗi thường gặp
+## Distinguishing common error scenarios
 
-| Tình huống | Thời điểm | Kết quả thường thấy |
-| --- | --- | --- |
-| Biên dịch switch với hierarchy mới nhưng thiếu nhánh | Compile time | Compiler báo switch không exhaustive |
-| Consumer cũ gặp kiểu con mới ở runtime | Runtime | `MatchException` từ nhánh dự phòng của switch exhaustive |
-| Selector là `null` và switch không có `case null` | Runtime | `NullPointerException` |
-| Có `default` xử lý kiểu con mới | Runtime | Chạy nhánh `default` theo logic ứng dụng |
-| Consumer được biên dịch lại và bổ sung nhánh mới | Runtime | Kiểu con mới được xử lý bởi nhánh đã khai báo |
+| Scenario | Timing | Typical outcome |
+|---|---|---|
+| Compiling a switch against a new hierarchy with a missing branch | Compile time | Compiler reports the switch is not exhaustive |
+| Old consumer encounters a new subtype at runtime | Runtime | `MatchException` from the exhaustive switch's fallback branch |
+| Selector is `null` and the switch has no `case null` | Runtime | `NullPointerException` |
+| `default` is present to handle new subtypes | Runtime | Executes the `default` branch per application logic |
+| Consumer is recompiled with a new branch added | Runtime | New subtype is handled by its declared branch |
 
-## Quy trình khi thay đổi sealed hierarchy
+## Workflow when modifying a sealed hierarchy
 
-1. **Xem thay đổi kiểu con là thay đổi hợp đồng.** Kiểm tra danh sách `permits` và xác định các consumer có switch dựa trên hierarchy này.
-2. **Quyết định mức tương thích mong muốn.** Nếu cần xử lý từng biến thể rõ ràng, giữ exhaustive switch không có `default`; nếu cần chấp nhận kiểu mới, định nghĩa fallback có ý nghĩa.
-3. **Cập nhật mã nguồn consumer.** Thêm nhánh xử lý cho kiểu con mới hoặc fallback đã thống nhất.
-4. **Biên dịch lại và kiểm thử với API mới.** Không chỉ thay thư viện trong runtime mà bỏ qua bytecode consumer cũ.
-5. **Triển khai theo kế hoạch tương thích.** Đồng bộ các artifact hoặc bảo đảm dữ liệu mới không đi tới instance cũ chưa sẵn sàng.
-6. **Theo dõi lỗi lúc chạy.** Dùng `MatchException` như tín hiệu cho thấy giả định về hierarchy và phiên bản binary không còn đồng bộ.
+1. **Treat subtype changes as contract changes.** Inspect the `permits` list and identify consumers with switches over that hierarchy.
+2. **Decide the desired compatibility level.** If every variant must be handled explicitly, keep an exhaustive `switch` without `default`; if new types must be accepted, define a meaningful fallback.
+3. **Update consumer source code.** Add a branch for the new subtype or the agreed fallback.
+4. **Recompile and test against the new API.** Do not simply swap the library at runtime while leaving old consumer bytecode untouched.
+5. **Deploy according to a compatibility plan.** Synchronize artifacts or ensure new data does not reach unready old instances.
+6. **Monitor runtime errors.** Treat `MatchException` as a signal that assumptions about the hierarchy and binary versions are out of sync.
 
-`MatchException` giúp Java phát hiện một switch exhaustive đã gặp giá trị nằm ngoài tập hợp kiểu mà consumer từng biết. Khi sealed hierarchy thay đổi, hãy biên dịch lại consumer và cập nhật logic theo biến thể mới. Chỉ dùng `default` khi fallback là một phần có chủ đích của hợp đồng; việc đồng bộ phiên bản và kiểm thử tích hợp sẽ giúp tránh lỗi này khi triển khai.
+`MatchException` helps Java detect when an exhaustive `switch` encounters a value outside the type set known to the consumer. When a sealed hierarchy changes, recompile consumers and update logic for the new variant. Use `default` only when fallback is an intentional part of the contract; synchronizing versions and running integration tests prevents this issue at deployment time.

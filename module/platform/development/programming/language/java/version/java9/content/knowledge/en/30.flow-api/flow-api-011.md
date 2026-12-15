@@ -1,21 +1,21 @@
-# Kiểm chứng giao thức khi lỗi, hủy hoặc bên nhận chậm
+# Validating Protocol Under Error, Cancellation, or Slow Consumer
 
-Flow trong Java 9 cung cấp các giao diện Reactive Streams trong `java.util.concurrent.Flow`. Một Publisher phát dữ liệu đến Subscriber thông qua Subscription. Để pipeline đáng tin cậy, cần kiểm tra cả đường đi bình thường lẫn ba tình huống khó: Publisher gặp lỗi, Subscriber hủy đăng ký và Subscriber tiêu thụ chậm hơn tốc độ phát.
+Flow in Java 9 provides the Reactive Streams interfaces in `java.util.concurrent.Flow`. A Publisher emits data to a Subscriber via a Subscription. For a reliable pipeline, both the happy path and three challenging scenarios must be tested: Publisher encountering an error, Subscriber canceling its subscription, and Subscriber consuming slower than emission speed.
 
-Kiểm chứng giao thức không chỉ là xác nhận có nhận được dữ liệu. Cần bảo đảm đúng thứ tự tín hiệu, không phát vượt demand, không gửi tín hiệu sau khi kết thúc, tôn trọng hủy đăng ký và giữ bộ nhớ đệm trong giới hạn khi bên nhận chậm.
+Validating the protocol is not just checking whether data arrives. You must ensure proper signal ordering, no emission beyond demand, no signals sent after termination, respect for unsubscription, and bounded buffering when the consumer is slow.
 
-## 1. Các thành phần và hợp đồng tín hiệu
+## 1. Components and Signal Contract
 
-Flow định nghĩa bốn interface:
+Flow defines four interfaces:
 
-| Interface | Vai trò |
+| Interface | Role |
 |---|---|
-| `Flow.Publisher<T>` | Nguồn phát phần tử kiểu T |
-| `Flow.Subscriber<T>` | Nhận subscription, phần tử và tín hiệu kết thúc |
-| `Flow.Subscription` | Cho phép yêu cầu thêm dữ liệu hoặc hủy đăng ký |
-| `Flow.Processor<T,R>` | Vừa nhận dữ liệu như Subscriber vừa phát dữ liệu như Publisher |
+| `Flow.Publisher<T>` | Source emitting items of type T |
+| `Flow.Subscriber<T>` | Receives subscription, items, and terminal signals |
+| `Flow.Subscription` | Allows requesting more data or canceling subscription |
+| `Flow.Processor<T,R>` | Both receives data as a Subscriber and emits data as a Publisher |
 
-Subscriber nhận bốn callback:
+Subscriber receives four callbacks:
 
 ~~~java
 void onSubscribe(Flow.Subscription subscription);
@@ -24,32 +24,32 @@ void onError(Throwable error);
 void onComplete();
 ~~~
 
-Subscription có hai thao tác:
+Subscription has two operations:
 
 ~~~java
 void request(long n);
 void cancel();
 ~~~
 
-Với một subscription, trình tự hợp lệ bắt đầu bằng `onSubscribe`, có thể tiếp tục với 0 hoặc nhiều `onNext`, rồi kết thúc bằng tối đa một trong hai tín hiệu `onError` hoặc `onComplete`.
+For a subscription, a valid sequence starts with `onSubscribe`, may continue with 0 or more `onNext` calls, and terminates with at most one of `onError` or `onComplete`.
 
-Các quy tắc quan trọng để kiểm chứng:
+Key rules to verify:
 
-- `onSubscribe` phải đến trước mọi callback khác của subscription.
-- Publisher chỉ phát số phần tử phù hợp với demand chưa được đáp ứng.
-- Các tín hiệu của cùng một subscription phải được tuần tự hóa, không gọi chồng lấn callback.
-- `onError` và `onComplete` là terminal signal và loại trừ nhau.
-- Sau terminal signal, không được phát thêm `onNext` hoặc terminal signal khác.
-- `request(n)` yêu cầu n phải dương; request bằng 0 hoặc số âm là vi phạm giao thức.
-- `cancel()` yêu cầu Publisher ngừng phát dữ liệu cho subscription đó.
+- `onSubscribe` must arrive before any other callback of the subscription.
+- Publisher only emits items matching unfulfilled demand.
+- Signals of the same subscription must be serialized, with no overlapping callback invocations.
+- `onError` and `onComplete` are terminal signals and mutually exclusive.
+- After a terminal signal, no further `onNext` or other terminal signals may be emitted.
+- `request(n)` requires n to be positive; requesting 0 or a negative number is a protocol violation.
+- `cancel()` asks the Publisher to stop emitting data for that subscription.
 
-Flow đảm bảo thứ tự tín hiệu, nhưng không bắt buộc mọi callback chạy trên cùng một thread. Publisher có thể đổi thread giữa các lần gọi nếu vẫn giữ đúng thứ tự và tuần tự hóa.
+Flow guarantees signal ordering, but does not require all callbacks to run on the same thread. Publisher can switch threads between calls as long as ordering and serialization are preserved.
 
-## 2. Kiểm chứng đường đi lỗi bằng onError
+## 2. Validating the Error Path via onError
 
-`onError(Throwable)` báo rằng Publisher hoặc Subscription gặp lỗi không thể tiếp tục phát dữ liệu bình thường. Đây là tín hiệu terminal.
+`onError(Throwable)` reports that the Publisher or Subscription encountered an error and cannot continue normal data emission. This is a terminal signal.
 
-Ví dụ, `SubmissionPublisher` có thể kết thúc bất thường bằng:
+For instance, `SubmissionPublisher` can terminate abnormally via:
 
 ~~~java
 publisher.closeExceptionally(
@@ -57,33 +57,33 @@ publisher.closeExceptionally(
 );
 ~~~
 
-Subscriber nhận `onError` sau những phần tử đã được phát theo thứ tự trước đó. Sau khi nhận `onError`, Subscriber không được nhận thêm `onNext` hoặc `onComplete` từ subscription đó.
+Subscriber receives `onError` following items previously emitted in order. After receiving `onError`, Subscriber must not receive additional `onNext` or `onComplete` from that subscription.
 
-Cần kiểm tra ít nhất các trường hợp:
+At minimum, test these cases:
 
-1. Publisher lỗi trước khi phát phần tử nào.
-2. Publisher phát một số phần tử rồi mới lỗi.
-3. Publisher lỗi khi Subscriber đang xử lý hoặc đang có dữ liệu chờ.
-4. Lỗi chỉ kết thúc subscription bị ảnh hưởng; các subscription độc lập khác phải tuân theo trạng thái riêng của chúng.
+1. Publisher errors before emitting any item.
+2. Publisher emits some items and then errors.
+3. Publisher errors while Subscriber is processing or has pending data.
+4. Error terminates only the affected subscription; other independent subscriptions must follow their own state.
 
-Không coi `onError` là một callback thông báo thông thường có thể tiếp tục phát dữ liệu sau đó. Nếu cần retry, ứng dụng thường tạo subscription hoặc pipeline mới theo chính sách retry.
+Do not treat `onError` as an ordinary notification callback where data emission can resume afterward. If retry is needed, applications typically create a new subscription or pipeline per retry policy.
 
-### Request không hợp lệ cũng là lỗi giao thức
+### Invalid Requests Are Also Protocol Errors
 
-Flow quy định `request(n)` phải nhận giá trị dương. Với `n <= 0`, Subscriber sẽ nhận `onError` với `IllegalArgumentException`.
+Flow specifies `request(n)` must take a positive value. With `n <= 0`, Subscriber will receive `onError` with `IllegalArgumentException`.
 
 ~~~java
 @Override
 public void onSubscribe(Flow.Subscription subscription) {
-    subscription.request(0); // vi phạm: demand phải dương
+    subscription.request(0); // violation: demand must be positive
 }
 ~~~
 
-Đây là tình huống hữu ích để kiểm thử Publisher có tuân thủ hợp đồng Flow hay không. Trong ứng dụng thực tế, không gửi request không hợp lệ; ví dụ trên chỉ dành cho kiểm thử đường đi lỗi.
+This is a useful scenario to test whether a Publisher adheres to the Flow contract. In real applications, do not send invalid requests; the example above is solely for testing the error path.
 
-## 3. Kiểm chứng hủy bằng cancel
+## 3. Validating Cancellation via cancel
 
-Subscriber gọi `Subscription.cancel()` khi không còn muốn nhận dữ liệu:
+Subscriber calls `Subscription.cancel()` when it no longer wants to receive data:
 
 ~~~java
 @Override
@@ -93,33 +93,33 @@ public void onNext(Integer item) {
 }
 ~~~
 
-Hủy là yêu cầu Publisher dừng phát tín hiệu. Nó không phải terminal signal và không có nghĩa Publisher phải gọi `onComplete` để xác nhận hủy.
+Cancellation is a request for the Publisher to stop emitting signals. It is not a terminal signal and does not mean the Publisher must call `onComplete` to confirm cancellation.
 
-Cancellation có tính bất đồng bộ. Publisher có thể đang xử lý hoặc đã đưa tín hiệu vào hàng đợi khi Subscriber gọi cancel. Vì vậy Subscriber cần thiết kế để xử lý an toàn một tín hiệu đã ở trạng thái in-flight theo hợp đồng của Publisher, đồng thời không tiếp tục yêu cầu dữ liệu sau khi đã hủy.
+Cancellation is asynchronous. Publisher may already be processing or have queued a signal when Subscriber calls `cancel`. Therefore, Subscriber must be designed to safely handle an in-flight signal per the Publisher's contract, while refraining from requesting more data after canceling.
 
-Các kiểm tra hữu ích:
+Useful checks:
 
-- Hủy ngay trong `onSubscribe`, trước khi yêu cầu dữ liệu.
-- Hủy trong `onNext` sau khi nhận một phần tử.
-- Hủy khi có dữ liệu đang chờ trong buffer.
-- Sau khi hủy, xác nhận Publisher ngừng phát các phần tử tiếp theo trong điều kiện kiểm thử đã đồng bộ.
-- Không đòi hỏi `onComplete` hoặc `onError` như một xác nhận bắt buộc sau cancel.
+- Cancel immediately in `onSubscribe`, before requesting data.
+- Cancel in `onNext` after receiving one item.
+- Cancel while data is pending in buffers.
+- After canceling, verify Publisher stops emitting subsequent items under synchronized test conditions.
+- Do not require `onComplete` or `onError` as a mandatory confirmation after `cancel`.
 
-Nếu Subscriber không còn cần dữ liệu, hãy hủy sớm để tránh tiếp tục tiêu thụ tài nguyên. Nếu ứng dụng cần một tín hiệu hoàn tất nghiệp vụ riêng, hãy quản lý tín hiệu đó ở tầng ứng dụng; đừng nhầm nó với terminal callback của Flow.
+If Subscriber no longer needs data, cancel early to avoid continuing to consume resources. If the application needs a separate business completion signal, manage that signal at the application layer; do not confuse it with Flow's terminal callbacks.
 
-## 4. Bên nhận chậm và backpressure
+## 4. Slow Consumer and Backpressure
 
-Backpressure là cơ chế để Subscriber kiểm soát tốc độ phát thông qua demand:
+Backpressure is the mechanism for Subscriber to control emission speed via demand:
 
 ~~~java
 subscription.request(5);
 ~~~
 
-Publisher có thể phát tối đa năm phần tử theo demand đó. Khi Subscriber xử lý chậm, demand chưa được bổ sung sẽ khiến Publisher không thể tiếp tục gửi `onNext` vượt số lượng đã yêu cầu.
+Publisher can emit up to five items under that demand. When Subscriber processes slowly, unreplenished demand prevents Publisher from continuing to send `onNext` beyond the requested amount.
 
-Điều này giúp kiểm soát tốc độ ở ranh giới Publisher/Subscriber, nhưng không tự động bảo vệ mọi queue do ứng dụng tạo ra. Nếu Subscriber request không giới hạn rồi đẩy toàn bộ dữ liệu vào một queue không giới hạn, bộ nhớ vẫn có thể tăng không kiểm soát.
+This controls speed at the Publisher/Subscriber boundary, but does not automatically protect every application-created queue. If Subscriber requests unboundedly and pushes all data into an unbounded queue, memory can still grow without bound.
 
-Một Subscriber xử lý theo từng phần có thể request thêm sau khi đã xử lý xong:
+A Subscriber processing incrementally can request more after finishing processing:
 
 ~~~java
 @Override
@@ -129,71 +129,71 @@ public void onNext(Item item) {
 }
 ~~~
 
-Mô hình này duy trì lượng công việc đang được yêu cầu ở mức nhỏ. Nếu việc xử lý được chuyển sang executor khác, chỉ request thêm khi queue nội bộ còn khả năng tiếp nhận.
+This pattern keeps requested in-flight work small. If processing is offloaded to another executor, request more only when the internal queue still has capacity to accept.
 
-## 5. SubmissionPublisher: buffer, submit và offer
+## 5. SubmissionPublisher: Buffering, submit, and offer
 
-Java 9 cung cấp `SubmissionPublisher<T>`, một triển khai Publisher có buffer cho từng Subscriber và hỗ trợ phát bất đồng bộ.
+Java 9 provides `SubmissionPublisher<T>`, a Publisher implementation with per-Subscriber buffers and asynchronous emission support.
 
 ~~~java
 SubmissionPublisher<Integer> publisher =
         new SubmissionPublisher<>(executor, 16);
 ~~~
 
-Tham số thứ hai là dung lượng buffer tối đa cho mỗi Subscriber. Implementation có thể làm tròn dung lượng thực tế theo yêu cầu nội bộ; không nên xem nó là số phần tử chính xác sẽ luôn được cấp phát.
+The second parameter is the maximum buffer capacity per Subscriber. The implementation may round actual capacity according to internal requirements; do not treat it as the exact number of items guaranteed to be allocated.
 
-Hai cách phát dữ liệu có hành vi khác nhau:
+Two ways of emitting data behave differently:
 
-| API | Khi buffer của Subscriber đầy |
+| API | When Subscriber's Buffer Is Full |
 |---|---|
-| `submit(item)` | Có thể chặn thread gọi cho đến khi có chỗ |
-| `offer(item, onDrop)` | Không chờ vô hạn; gọi drop handler khi không thể xếp hàng |
+| `submit(item)` | May block the calling thread until space is available |
+| `offer(item, onDrop)` | Does not wait indefinitely; invokes drop handler when unable to queue |
 
-`submit` phù hợp khi ứng dụng chấp nhận backpressure bằng cách làm chậm thread phát. Nếu thread gọi là UI thread hoặc thread phục vụ request quan trọng, việc bị chặn có thể gây vấn đề về độ trễ.
+`submit` is appropriate when the application accepts backpressure by slowing down the emitting thread. If the calling thread is a UI thread or critical request-serving thread, blocking can cause latency issues.
 
-`offer` trả về ước lượng độ trễ tối đa của các Subscriber. Giá trị âm cho biết item đã bị bỏ cho ít nhất một Subscriber. Drop handler quyết định có thử lại hay bỏ item:
+`offer` returns an estimate of maximum lag across Subscribers. A negative value indicates the item was dropped for at least one Subscriber. The drop handler decides whether to retry or drop the item:
 
 ~~~java
 int lag = publisher.offer(item, (subscriber, droppedItem) -> {
     recordDrop(droppedItem);
-    return false; // bỏ item cho Subscriber đang đầy buffer
+    return false; // drop item for the Subscriber whose buffer is full
 });
 ~~~
 
-Nếu handler trả về `true`, SubmissionPublisher thử lại việc offer cho Subscriber bị đầy; nếu trả về `false`, item bị bỏ cho Subscriber đó. Cần chọn chính sách rõ ràng: bỏ dữ liệu, thử lại có giới hạn hoặc chuyển sang một cơ chế lưu trữ khác.
+If the handler returns `true`, `SubmissionPublisher` retries offering for the full Subscriber; if it returns `false`, the item is dropped for that Subscriber. Choose a clear policy: drop data, bounded retry, or move to another storage mechanism.
 
-Không dùng `offer` rồi bỏ qua kết quả trả về. Nếu dữ liệu không được phép mất, phải phát hiện tình huống drop và xử lý theo yêu cầu nghiệp vụ.
+Do not use `offer` and ignore the return value. If data must not be lost, detect drop situations and handle them according to business requirements.
 
-## 6. Kiểm thử Subscriber chậm có kiểm soát
+## 6. Testing a Slow Subscriber in a Controlled Way
 
-Một kịch bản kiểm thử có thể tạo Subscriber chỉ request một phần tử:
+A test scenario can create a Subscriber that requests only one item:
 
-1. Subscriber request đúng một item trong `onSubscribe`.
-2. Publisher phát item đầu tiên; Subscriber nhận và không request thêm.
-3. Publisher đưa item tiếp theo vào buffer.
-4. Publisher offer thêm item khi buffer đầy; drop handler được gọi.
-5. Subscriber request thêm một item và nhận phần tử còn chờ.
+1. Subscriber requests exactly one item in `onSubscribe`.
+2. Publisher emits the first item; Subscriber receives it and requests no more.
+3. Publisher places the next item into the buffer.
+4. Publisher offers another item when the buffer is full; drop handler is invoked.
+5. Subscriber requests one more item and receives the waiting item.
 
-Kịch bản này kiểm tra được backpressure và chính sách overflow mà không cần giả định tốc độ CPU hay dùng `Thread.sleep`.
+This scenario tests backpressure and overflow policies without assuming CPU speeds or using `Thread.sleep`.
 
-Với `SubmissionPublisher`, nên dùng latch để chờ sự kiện thực tế như `onNext` hoặc terminal callback. Tránh dùng sleep cố định để đoán callback đã chạy, vì timing phụ thuộc scheduler và tải hệ thống.
+With `SubmissionPublisher`, use latches to await real events such as `onNext` or terminal callbacks. Avoid fixed sleeps to guess whether callbacks have run, because timing depends on the scheduler and system load.
 
-## 7. Kiểm tra các bất biến của protocol
+## 7. Checking Protocol Invariants
 
-Khi viết test cho Publisher hoặc Subscriber, nên ghi lại trace các tín hiệu và kiểm tra các bất biến:
+When writing tests for a Publisher or Subscriber, record a trace of signals and verify invariants:
 
-| Bất biến | Cách kiểm tra |
+| Invariant | How to Check |
 |---|---|
-| onSubscribe đến trước | Không có onNext/onError/onComplete trước onSubscribe |
-| Không vượt demand | Số onNext không vượt tổng request chưa tiêu thụ |
-| Tín hiệu tuần tự | Không có hai callback của cùng subscription chạy chồng lấn |
-| Chỉ một terminal signal | Không nhận cả onError và onComplete |
-| Terminal là cuối cùng | Không có onNext sau terminal |
-| Hủy có hiệu lực | Publisher ngừng phát sau khi xử lý yêu cầu cancel |
-| Buffer có giới hạn | Subscriber chậm không làm queue tăng vô hạn |
-| Drop được quan sát | Mọi lần offer bị drop đều được ghi nhận hoặc xử lý |
+| `onSubscribe` comes first | No `onNext`/`onError`/`onComplete` before `onSubscribe` |
+| Do not exceed demand | Count of `onNext` does not exceed total unconsumed requests |
+| Signals are serialized | No two callbacks of the same subscription run concurrently |
+| Only one terminal signal | Never receive both `onError` and `onComplete` |
+| Terminal is final | No `onNext` after terminal |
+| Cancellation takes effect | Publisher stops emitting after processing `cancel` request |
+| Bounded buffer | Slow Subscriber does not cause queue to grow infinitely |
+| Drops are observed | Every dropped `offer` is recorded or handled |
 
-Một trace đơn giản có thể là:
+A simple valid trace might be:
 
 ~~~text
 onSubscribe
@@ -202,9 +202,9 @@ onNext(20)
 onError(source failed)
 ~~~
 
-Trace này hợp lệ vì `onSubscribe` xuất hiện trước, các phần tử nằm trong demand, và `onError` là tín hiệu terminal duy nhất.
+This trace is valid because `onSubscribe` appears first, items are within demand, and `onError` is the sole terminal signal.
 
-Trace sau không hợp lệ:
+The following trace is invalid:
 
 ~~~text
 onSubscribe
@@ -212,15 +212,15 @@ onComplete
 onNext(30)
 ~~~
 
-Không được phát dữ liệu sau khi subscription đã hoàn tất.
+Data must not be emitted after the subscription has completed.
 
-## 8. Xử lý exception bên trong Subscriber
+## 8. Handling Exceptions Inside Subscriber
 
-`onError` là tín hiệu lỗi do Publisher gửi. Nó không phải cơ chế tự động bắt mọi exception phát sinh trong code của Subscriber.
+`onError` is an error signal sent by the Publisher. It is not a mechanism that automatically catches every exception thrown inside Subscriber code.
 
-Nếu `onNext` ném exception, không nên kỳ vọng Publisher luôn chuyển exception đó thành `onError` cho chính Subscriber. Hành vi khi Subscriber ném exception từ callback không được bảo đảm như một đường xử lý lỗi thông thường.
+If `onNext` throws an exception, do not expect the Publisher to always convert that exception into `onError` for the same Subscriber. Behavior when a Subscriber throws an exception from a callback is not guaranteed as a standard error-handling path.
 
-Subscriber nên tự xử lý lỗi nghiệp vụ trong callback:
+Subscriber should handle business errors itself inside callbacks:
 
 ~~~java
 @Override
@@ -234,11 +234,11 @@ public void onNext(Item item) {
 }
 ~~~
 
-Nếu lỗi xử lý cần được truyền đến một tầng khác, hãy gửi nó qua cơ chế lỗi của ứng dụng. Hủy subscription khi không thể tiếp tục tiêu thụ dữ liệu.
+If a processing error must be propagated to another layer, deliver it through the application's error mechanism. Cancel the subscription when unable to continue consuming data.
 
-## 9. Ví dụ chạy được với Java 17+
+## 9. Runnable Example with Java 17+
 
-Tạo file **FlowProtocolValidationDemo.java**:
+Create file **FlowProtocolValidationDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -429,14 +429,14 @@ public class FlowProtocolValidationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac FlowProtocolValidationDemo.java
 java FlowProtocolValidationDemo
 ~~~
 
-Kết quả stdout:
+Stdout result:
 
 ~~~text
 error signals: [onSubscribe, onNext: 7, onError: source failed]
@@ -448,49 +448,49 @@ slow second: 20
 slow terminal: complete
 ~~~
 
-Giải thích:
+Explanation:
 
-- Đường lỗi phát một item rồi kết thúc bằng `onError`; không có `onComplete`.
-- Request bằng 0 tạo `onError(IllegalArgumentException)`.
-- Subscriber hủy ngay sau item đầu tiên nên không nhận item thứ hai hoặc terminal callback.
-- Subscriber chậm chỉ request một item. Item 20 nằm trong buffer, item 30 bị drop khi buffer đầy. Sau khi request thêm, item 20 được giao và Publisher hoàn tất.
+- The error path emits one item and then terminates with `onError`; there is no `onComplete`.
+- Requesting 0 produces `onError(IllegalArgumentException)`.
+- Subscriber cancels right after the first item so it does not receive the second item or terminal callback.
+- The slow Subscriber requests only one item. Item 20 stays in the buffer, and item 30 is dropped when the buffer is full. After requesting more, item 20 is delivered and Publisher completes.
 
-Ví dụ dùng executor trực tiếp cho các trường hợp lỗi và hủy để trace callback dễ quan sát. Kịch bản Subscriber chậm dùng executor riêng và latch để đồng bộ với callback thật, không dựa vào thời gian ngủ cố định.
+The example uses a direct executor for the error and cancellation cases so callback traces are easy to observe. The slow Subscriber scenario uses a separate executor and latches to synchronize on real callbacks rather than relying on fixed sleep durations.
 
-## 10. Lỗi thường gặp khi kiểm chứng
+## 10. Common Pitfalls When Validating
 
-**Chỉ kiểm tra dữ liệu mà không kiểm tra thứ tự:** cần xác nhận onSubscribe đầu tiên và terminal signal là cuối cùng.
+**Checking only data without checking order:** verify `onSubscribe` is first and the terminal signal is last.
 
-**Cho rằng onError có thể theo sau bởi onComplete:** hai terminal signal loại trừ nhau trên cùng subscription.
+**Assuming onError can be followed by onComplete:** the two terminal signals are mutually exclusive on the same subscription.
 
-**Coi cancel là onComplete:** cancel là yêu cầu dừng, không phải tín hiệu hoàn tất bình thường.
+**Treating cancel as onComplete:** `cancel` is a stop request, not a normal completion signal.
 
-**Request không giới hạn cho Subscriber chậm:** điều này có thể khiến dữ liệu tích tụ trong queue nội bộ của ứng dụng. Điều chỉnh demand theo năng lực tiêu thụ.
+**Requesting unboundedly for a slow Subscriber:** this can cause data to pile up in the application's internal queues. Adjust demand to consumption capacity.
 
-**Dùng submit trên thread không được phép chặn:** submit có thể chờ khi buffer đầy. Chọn offer hoặc kiến trúc phát phù hợp nếu thread gọi cần tiếp tục đáp ứng công việc khác.
+**Using submit on a thread not allowed to block:** `submit` can wait when the buffer is full. Choose `offer` or a suitable emission architecture if the calling thread must stay responsive to other work.
 
-**Dùng offer nhưng bỏ qua giá trị âm:** giá trị âm báo đã có item bị drop cho ít nhất một Subscriber. Ghi nhận và áp dụng chính sách mất dữ liệu rõ ràng.
+**Using offer while ignoring negative return values:** a negative value reports an item was dropped for at least one Subscriber. Record and apply an explicit data-loss policy.
 
-**Giả định cancel dừng mọi callback tức thời:** cancellation có thể cạnh tranh với tín hiệu đang được gửi. Thiết kế callback an toàn với trạng thái hủy.
+**Assuming cancel stops all callbacks instantaneously:** cancellation can race with signals already being dispatched. Design callbacks to be safe with cancellation state.
 
-**Dùng Thread.sleep để chờ callback trong test:** dùng CountDownLatch, CompletableFuture hoặc cơ chế đồng bộ hóa xác định để test ổn định.
+**Using Thread.sleep to wait for callbacks in tests:** use `CountDownLatch`, `CompletableFuture`, or deterministic synchronization mechanisms for stable tests.
 
-**Để exception thoát khỏi onNext:** Subscriber phải tự xử lý lỗi trong callback và cancel hoặc báo lỗi ở tầng ứng dụng nếu không thể tiếp tục.
+**Letting exceptions escape from onNext:** Subscriber must handle errors inside the callback and cancel or report the error at the application layer if unable to continue.
 
-## 11. Checklist kiểm chứng
+## 11. Validation Checklist
 
-- Ghi trace tất cả callback theo từng subscription.
-- Xác nhận onSubscribe đến trước onNext và terminal signal.
-- Kiểm tra số onNext không vượt demand.
-- Kiểm tra request bằng 0 hoặc số âm dẫn đến onError.
-- Kiểm tra onError và onComplete loại trừ nhau.
-- Kiểm tra không có tín hiệu sau terminal signal.
-- Kiểm tra cancel khi chưa nhận dữ liệu và cancel trong onNext.
-- Kiểm tra Publisher ngừng phát sau khi xử lý cancel.
-- Kiểm tra Subscriber chậm với buffer có giới hạn.
-- Kiểm tra submit có thể chặn và offer có thể drop.
-- Kiểm tra drop handler và giá trị trả về âm của offer.
-- Dùng latch hoặc future để đồng bộ test thay cho sleep.
-- Xử lý exception phát sinh trong callback của Subscriber.
+- Record traces of all callbacks per subscription.
+- Verify `onSubscribe` precedes `onNext` and terminal signals.
+- Check that `onNext` count does not exceed demand.
+- Check that requesting 0 or a negative number leads to `onError`.
+- Check that `onError` and `onComplete` are mutually exclusive.
+- Check that there are no signals after a terminal signal.
+- Test canceling before receiving any data and canceling inside `onNext`.
+- Verify Publisher stops emitting after processing `cancel`.
+- Test slow Subscribers with bounded buffers.
+- Verify `submit` can block and `offer` can drop.
+- Check drop handlers and negative return values from `offer`.
+- Use latches or futures for test synchronization instead of sleep.
+- Handle exceptions thrown inside Subscriber callbacks.
 
-Flow yêu cầu một giao thức rõ ràng: Subscriber đăng ký, yêu cầu dữ liệu, nhận các phần tử trong phạm vi demand và kết thúc bằng một terminal signal. Kiểm thử lỗi, hủy và bên nhận chậm giúp xác nhận Publisher tuân thủ giao thức, giới hạn bộ nhớ đệm và xử lý đúng các tình huống bất thường.
+Flow requires a clear protocol: Subscriber registers, requests data, receives items within demand limits, and ends with a single terminal signal. Testing errors, cancellation, and slow consumers helps verify that the Publisher obeys the protocol, bounds buffering, and handles abnormal situations properly.

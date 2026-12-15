@@ -1,24 +1,24 @@
-# Kiểm thử dữ liệu rỗng, dữ liệu lớn và lỗi giữa chừng
+# Testing Empty Data, Large Data, and Mid-Operation Errors
 
-Khi làm việc với luồng vào/ra (I/O), một chương trình chạy đúng với tệp nhỏ và đầy đủ chưa chắc xử lý đúng dữ liệu rỗng, nguồn rất lớn hoặc lỗi xuất hiện sau khi đã đọc/ghi một phần. Các tình huống này cần được kiểm thử có chủ đích vì chúng ảnh hưởng đến tính đúng đắn của dữ liệu, bộ nhớ và việc giải phóng tài nguyên.
+When working with I/O streams, a program that works on small, complete files may not handle empty data, very large sources, or errors occurring after partial reading/writing properly. These scenarios must be tested deliberately because they affect data correctness, memory usage, and resource cleanup.
 
-Bài này tập trung vào `InputStream` và `OutputStream`, với các API hiện hành từ Java 9 như `readAllBytes()` và `transferTo()`. Ví dụ kiểm thử chạy độc lập bằng JDK 17, không cần thư viện bên ngoài; các API được dùng cũng có từ Java 9.
+This lesson focuses on `InputStream` and `OutputStream`, using current APIs since Java 9 such as `readAllBytes()` and `transferTo()`. The test example runs standalone on JDK 17 without external libraries; the APIs used have also been available since Java 9.
 
-## 1. Ba nhóm tình huống phải kiểm thử
+## 1. Three Categories of Scenarios to Test
 
-| Tình huống | Điều cần xác nhận | Lỗi thường bị bỏ sót |
-| --- | --- | --- |
-| Dữ liệu rỗng | Kết quả rỗng hợp lệ, không truy cập phần tử hoặc tạo dữ liệu giả | Nhầm EOF với lỗi; trả `null` thay vì mảng rỗng |
-| Dữ liệu lớn | Xử lý đủ dữ liệu với bộ nhớ có giới hạn và bộ đếm đủ lớn | Đọc toàn bộ vào RAM, tràn bộ đếm `int`, bỏ sót phần cuối |
-| Lỗi giữa chừng | Exception được truyền đúng, tài nguyên được đóng và trạng thái đầu ra được hiểu rõ | Giả định dữ liệu chưa được ghi; rò rỉ stream; tiếp tục từ vị trí không còn đồng bộ |
+| Scenario | What to verify | Commonly missed bugs |
+|---|---|---|
+| Empty data | Valid empty result, no element access or fabricated data | Confusing EOF with an error; returning `null` instead of an empty array |
+| Large data | Processes all data within bounded memory and large enough counters | Loading everything into RAM, `int` counter overflow, missing the trailing tail |
+| Mid-operation error | Exception propagates properly, resources are closed, and output state is understood | Assuming no data was written; leaking streams; resuming from an out-of-sync position |
 
-Không nên chỉ kiểm thử trường hợp thành công. Với I/O, cần xác minh cả số byte, nội dung, trạng thái tài nguyên và hành vi khi thao tác dừng giữa chừng.
+Do not test only the happy path. For I/O, verify byte counts, contents, resource states, and behavior when the operation stops midway.
 
-## 2. Dữ liệu rỗng và dấu hiệu EOF
+## 2. Empty Data and the EOF Signal
 
-Với `InputStream`, `read()` trả `-1` khi đã đến cuối luồng. Nếu gọi `read(byte[], offset, length)` với `length` lớn hơn `0`, phương thức có thể trả về ít byte hơn số lượng yêu cầu; nếu không còn byte nào để đọc, nó trả `-1`. Yêu cầu đọc có độ dài `0` trả `0`, vì vậy không được nhầm `0` trong trường hợp đó với EOF.
+With `InputStream`, `read()` returns `-1` at the end of the stream. When calling `read(byte[], offset, length)` with `length` greater than `0`, the method may return fewer bytes than requested; if no bytes remain to read, it returns `-1`. A read request of length `0` returns `0`, so do not confuse `0` in that case with EOF.
 
-Java 9 bổ sung `InputStream.readAllBytes()`. Với một stream rỗng, phương thức trả về `byte[]` có độ dài `0`:
+Java 9 added `InputStream.readAllBytes()`. For an empty stream, the method returns a `byte[]` of length `0`:
 
 ```java
 try (InputStream input = new ByteArrayInputStream(new byte[0])) {
@@ -27,13 +27,13 @@ try (InputStream input = new ByteArrayInputStream(new byte[0])) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 0
 ```
 
-Với `transferTo`, stream rỗng không ghi byte nào và số byte trả về là `0`:
+With `transferTo`, an empty stream writes zero bytes and the returned byte count is `0`:
 
 ```java
 try (InputStream input = new ByteArrayInputStream(new byte[0]);
@@ -44,35 +44,35 @@ try (InputStream input = new ByteArrayInputStream(new byte[0]);
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 0
 0
 ```
 
-Phân biệt các trạng thái sau:
+Distinguish the following states:
 
-- **Stream rỗng:** nguồn hợp lệ nhưng không có byte nào; kết quả đọc là dữ liệu rỗng.
-- **EOF:** đã đọc hết dữ liệu; `read()` trả `-1` khi không còn byte.
-- **Tham chiếu null:** không có đối tượng stream; đây là lỗi đầu vào riêng, thường được xác thực bằng `Objects.requireNonNull`.
-- **I/O failure:** thao tác đọc không hoàn tất do `IOException`; không được chuyển lỗi này thành dữ liệu rỗng nếu nghiệp vụ không quy định rõ.
+- **Empty stream:** valid source with zero bytes; the read result is empty data.
+- **EOF:** all data has been read; `read()` returns `-1` when no bytes remain.
+- **Null reference:** no stream object exists; this is a separate input error, typically validated with `Objects.requireNonNull`.
+- **I/O failure:** the read operation failed to complete due to `IOException`; do not turn this error into empty data unless business rules explicitly dictate it.
 
-Một tệp có kích thước `0` khác với đường dẫn không tồn tại hoặc không có quyền đọc. Hãy tạo kiểm thử riêng cho các trường hợp đó khi API của ứng dụng xử lý đường dẫn.
+A file of size `0` differs from a nonexistent path or lacking read permission. Write separate tests for those cases when your application API handles paths.
 
-## 3. Đừng giả định một lần đọc sẽ lấy đủ dữ liệu
+## 3. Do Not Assume One Read Fetches All Data
 
-`InputStream.read(byte[], offset, length)` được phép trả về ít byte hơn `length`, dù stream chưa đến EOF. Điều này thường xảy ra với luồng mạng, pipe, stream được bọc hoặc nguồn dữ liệu chia thành nhiều khối.
+`InputStream.read(byte[], offset, length)` is allowed to return fewer bytes than `length`, even before the stream reaches EOF. This commonly happens with network streams, pipes, wrapped streams, or sources delivering data in chunks.
 
-Vì vậy, không viết logic dựa trên giả định rằng một lần `read` sẽ lấp đầy toàn bộ buffer:
+Therefore, do not write logic assuming a single `read` fills the entire buffer:
 
 ```java
 byte[] buffer = new byte[8192];
 int count = input.read(buffer);
-// count có thể nhỏ hơn buffer.length mà chưa phải EOF.
+// count can be less than buffer.length without being EOF.
 ```
 
-Với `readAllBytes()` hoặc `transferTo()`, việc lặp đọc được API xử lý. Nếu tự viết vòng lặp, phải tiếp tục đọc cho đến khi gặp `-1` và xử lý mọi `IOException`:
+With `readAllBytes()` or `transferTo()`, the read loop is handled by the API. If writing your own loop, keep reading until encountering `-1` and handle any `IOException`:
 
 ```java
 byte[] buffer = new byte[8192];
@@ -82,15 +82,15 @@ while ((count = input.read(buffer)) != -1) {
 }
 ```
 
-Không dùng `count == buffer.length` làm điều kiện kết thúc. Một lần đọc ngắn không có nghĩa là đã hết dữ liệu.
+Do not use `count == buffer.length` as a termination condition. A short read does not mean there is no more data.
 
-Để kiểm thử trường hợp này một cách ổn định, tạo một `InputStream` giả chỉ trả tối đa vài byte trong mỗi lần gọi. Không cần dựa vào mạng hoặc thiết bị thật để tạo ra short read.
+To test this scenario deterministically, create a fake `InputStream` that returns at most a few bytes per call. You do not need to rely on real networks or hardware to trigger short reads.
 
-## 4. Dữ liệu lớn: giới hạn bộ nhớ và dùng bộ đếm `long`
+## 4. Large Data: Memory Limits and `long` Counters
 
-`readAllBytes()` tiện lợi khi dữ liệu có kích thước vừa phải và có thể giữ toàn bộ trong bộ nhớ. Với dữ liệu lớn hoặc không biết trước kích thước, việc tạo một `byte[]` chứa toàn bộ nội dung có thể làm tăng áp lực heap và dẫn đến `OutOfMemoryError`.
+`readAllBytes()` is convenient when data is moderate in size and can be held entirely in memory. For large or unknown-size data, allocating a `byte[]` holding the entire content can increase heap pressure and lead to `OutOfMemoryError`.
 
-Để sao chép hoặc xử lý dữ liệu lớn, hãy dùng luồng và buffer có kích thước cố định. Java 9 bổ sung `InputStream.transferTo(OutputStream)`, phương thức này chuyển dữ liệu đến output stream và trả về tổng số byte đã truyền dưới dạng `long`:
+To copy or process large data, use streams and fixed-size buffers. Java 9 added `InputStream.transferTo(OutputStream)`, which transfers data to the output stream and returns the total bytes transferred as a `long`:
 
 ```java
 try (InputStream input = Files.newInputStream(sourcePath);
@@ -100,9 +100,9 @@ try (InputStream input = Files.newInputStream(sourcePath);
 }
 ```
 
-`transferTo` không đóng input hoặc output stream. `try-with-resources` ở ví dụ trên chịu trách nhiệm đóng cả hai khi hoàn tất hoặc khi có exception.
+`transferTo` does not close the input or output stream. `try-with-resources` in the example above is responsible for closing both on completion or exception.
 
-Khi tự viết vòng lặp, dùng `long` cho tổng số byte vì dữ liệu có thể vượt giới hạn của `int`:
+When writing a manual loop, use `long` for the total byte count because data can exceed the limit of `int`:
 
 ```java
 byte[] buffer = new byte[8192];
@@ -115,60 +115,60 @@ while ((count = input.read(buffer)) != -1) {
 }
 ```
 
-Buffer có kích thước cố định giúp lượng bộ nhớ do vòng lặp sử dụng không tăng theo tổng kích thước nguồn. Tuy nhiên, bộ nhớ thực tế còn phụ thuộc vào output stream và các lớp bọc bên dưới; chẳng hạn `ByteArrayOutputStream` vẫn tích lũy toàn bộ dữ liệu trong RAM.
+A fixed-size buffer keeps the memory used by the loop from growing with total source size. However, actual memory usage still depends on the output stream and underlying wrappers; for instance, `ByteArrayOutputStream` still accumulates all data in RAM.
 
-### Kiểm thử dữ liệu lớn mà không tạo một mảng khổng lồ
+### Testing Large Data Without Allocating a Huge Array
 
-Không cần cấp phát trước một mảng 32 MiB hoặc vài GB chỉ để kiểm thử đường truyền. Có thể tạo một `InputStream` sinh byte theo yêu cầu và một `OutputStream` chỉ đếm, kiểm tra byte rồi bỏ đi. Cách này kiểm tra được số byte và nội dung mà không lưu toàn bộ đầu ra.
+You do not need to pre-allocate a 32 MiB or multi-GB array just to test the pipeline. You can build an `InputStream` that generates bytes on demand and an `OutputStream` that only counts, verifies bytes, and discards them. This verifies byte count and content without storing the entire output.
 
-Trong ví dụ hoàn chỉnh ở phần sau, stream giả sinh 32 MiB byte `0x5A`. Output stream kiểm tra mọi byte nhận được và đếm bằng `long`. Nếu thiếu byte hoặc sai nội dung, kiểm thử sẽ thất bại.
+In the complete example later, a fake stream generates 32 MiB of `0x5A` bytes. The output stream verifies every received byte and counts with `long`. If bytes are missing or corrupted, the test fails.
 
-### Các kích thước biên nên có
+### Boundary Sizes to Include
 
-- `0` byte: xác nhận xử lý dữ liệu rỗng.
-- `1` byte: xác nhận trường hợp nhỏ nhất có dữ liệu.
-- Nhỏ hơn buffer một byte, đúng bằng buffer và lớn hơn buffer một byte.
-- Nhiều buffer liên tiếp, có phần dư ở buffer cuối.
-- Kích thước lớn hơn giới hạn `int` khi hệ thống hỗ trợ kiểm thử stream sinh dữ liệu và bộ đếm `long`.
+- `0` bytes: verifies empty data handling.
+- `1` byte: verifies the smallest non-empty case.
+- One byte smaller than the buffer, equal to the buffer, and one byte larger than the buffer.
+- Multiple consecutive buffers, with a remainder in the final buffer.
+- Sizes exceeding the `int` limit when the test suite supports generated streams and `long` counters.
 
-Kiểm thử các kích thước sát biên giúp phát hiện lỗi chỉ xuất hiện khi vòng lặp xử lý buffer cuối hoặc khi phép đếm vượt giới hạn kiểu số.
+Testing boundary sizes catches bugs that only surface when the loop handles the final buffer or when counts exceed numeric limits.
 
-## 5. Lỗi giữa chừng khi đọc
+## 5. Mid-Operation Error While Reading
 
-Một stream có thể đọc được một số byte rồi ném `IOException`. Đây là tình huống cần kiểm thử riêng vì chương trình đã có dữ liệu một phần trước khi thao tác thất bại.
+A stream may read several bytes and then throw `IOException`. This scenario needs dedicated testing because the program already has partial data before the operation fails.
 
-Ví dụ, nguồn có tám byte nhưng được cấu hình để ném lỗi sau khi phát ra năm byte. Khi dùng `transferTo`, năm byte đầu có thể đã được ghi sang output trước khi lần đọc tiếp theo thất bại.
+For example, a source has eight bytes but is configured to throw an error after emitting five bytes. When using `transferTo`, the first five bytes may already be written to the output before the next read fails.
 
-Những điều cần xác nhận:
+Things to verify:
 
-1. `IOException` được truyền ra hoặc được xử lý theo hợp đồng của phương thức.
-2. Không biến lỗi đọc thành EOF hoặc kết quả thành công giả.
-3. Những byte đã chuyển trước lỗi được xem là dữ liệu một phần.
-4. Các stream được đóng trong `finally` hoặc `try-with-resources`.
-5. Nếu cần thử lại, phải có chiến lược xác định vị trí đọc lại; không giả định mọi stream đều hỗ trợ `mark/reset` hoặc seek.
+1. `IOException` is propagated or handled according to the method contract.
+2. Read errors are not turned into EOF or false success.
+3. Bytes transferred before the error are treated as partial data.
+4. Streams are closed in `finally` or `try-with-resources`.
+5. If retry is needed, a strategy exists to determine where to resume reading; do not assume all streams support `mark/reset` or seeking.
 
-Không nên phụ thuộc vào lỗi I/O thật để kiểm thử. Một `InputStream` giả có thể phát ra đúng N byte rồi ném một `IOException` có thông điệp xác định, giúp bài kiểm thử lặp lại ổn định.
+Do not rely on real I/O failures for unit testing. A fake `InputStream` can emit exactly N bytes and then throw an `IOException` with a deterministic message, making the test repeatable and stable.
 
-## 6. Lỗi giữa chừng khi ghi
+## 6. Mid-Operation Error While Writing
 
-Output stream cũng có thể ném `IOException` sau khi đã nhận một phần dữ liệu. Khi đó, đích có thể đã chứa một phần nội dung.
+An output stream can also throw `IOException` after accepting partial data. In that case, the destination may already hold partial content.
 
-Ví dụ, một output stream giả nhận năm byte rồi ném lỗi ở lần ghi tiếp theo. `transferTo` truyền exception ra ngoài; phương thức không hoàn tác năm byte đã ghi và cũng không trả về số byte hoàn tất vì lời gọi kết thúc bằng exception.
+For example, a fake output stream accepts five bytes and throws an error on the next write. `transferTo` propagates the exception outward; the method does not roll back the five written bytes and does not return a completed byte count because the call exits via exception.
 
-Điều này có ý nghĩa quan trọng với việc ghi tệp hoặc gửi dữ liệu qua mạng:
+This matters when writing files or sending data over the network:
 
-- Không giả định thao tác thất bại đồng nghĩa với đích vẫn rỗng.
-- Không tự động ghi tiếp vào cùng đích nếu chưa xác định trạng thái hiện tại và giao thức cho phép tiếp tục.
-- Với tệp cần công bố toàn bộ hoặc không công bố, hãy ghi vào tệp tạm; chỉ chuyển tệp tạm thành tệp đích sau khi ghi và đóng thành công.
-- Với giao thức mạng, cần định danh yêu cầu, offset hoặc cơ chế xác nhận để tránh gửi lặp hoặc thiếu dữ liệu khi thử lại.
+- Do not assume a failed operation means the destination is still empty.
+- Do not blindly append to the same destination without knowing its current state and whether the protocol allows resuming.
+- For files that must be published atomically (all or nothing), write to a temporary file; move the temporary file to the target only after writing and closing succeed.
+- For network protocols, use request IDs, offsets, or acknowledgments to avoid duplicate or missing data when retrying.
 
-Trong ví dụ kiểm thử, output stream giả giữ lại số byte đã nhận trước exception. Kiểm thử xác nhận chính xác năm byte được ghi và lỗi không bị nuốt.
+In the test example, the fake output stream tracks how many bytes it accepted before the exception. The test verifies that exactly five bytes were written and the error was not swallowed.
 
-## 7. Quản lý tài nguyên khi có lỗi
+## 7. Resource Management on Failure
 
-`InputStream.readAllBytes()` và `InputStream.transferTo()` không tự đóng stream. Người gọi vẫn phải chịu trách nhiệm quản lý vòng đời của input và output.
+`InputStream.readAllBytes()` and `InputStream.transferTo()` do not close streams themselves. The caller remains responsible for managing the lifecycles of input and output.
 
-`try-with-resources` bảo đảm các tài nguyên được đóng khi khối lệnh kết thúc bình thường hoặc bằng exception:
+`try-with-resources` guarantees resources are closed when the block exits normally or via exception:
 
 ```java
 try (InputStream input = Files.newInputStream(sourcePath);
@@ -177,13 +177,13 @@ try (InputStream input = Files.newInputStream(sourcePath);
 }
 ```
 
-Nếu thao tác đọc hoặc ghi ném exception, Java vẫn gọi `close()` cho các tài nguyên đã mở. Nếu việc đóng cũng ném exception trong lúc một exception chính đang được truyền ra, lỗi đóng được ghi nhận dưới dạng suppressed exception.
+If reading or writing throws an exception, Java still calls `close()` on opened resources. If closing also throws an exception while a primary exception is propagating, the closing error is recorded as a suppressed exception.
 
-Kiểm thử lỗi giữa chừng nên dùng stream giả có cờ `closed` để xác nhận `close()` đã được gọi. Chỉ kiểm tra exception xuất hiện là chưa đủ; cần xác nhận tài nguyên không bị rò rỉ.
+Mid-operation error tests should use fake streams with a `closed` flag to verify `close()` was called. Checking only that an exception was thrown is not enough; verify that resources do not leak.
 
-## 8. Chương trình kiểm thử hoàn chỉnh với Java 17
+## 8. Complete Test Program with Java 17
 
-Chương trình sau không cần JUnit hoặc thư viện ngoài. Nó kiểm thử stream rỗng, short read, truyền 32 MiB với bộ nhớ giới hạn, lỗi khi đọc và lỗi khi ghi. Các stream giả được tạo ngay trong chương trình để lỗi luôn xuất hiện tại đúng vị trí.
+The following program requires no JUnit or external libraries. It tests an empty stream, short reads, transferring 32 MiB with bounded memory, read failure, and write failure. Fake streams are constructed inline so failures occur at exact positions.
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -460,14 +460,14 @@ public class Main {
 }
 ```
 
-Lưu mã thành `Main.java`, biên dịch và chạy:
+Save the code as `Main.java`, compile, and run:
 
 ```bash
 javac --release 17 -Xlint:all Main.java
 java Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 empty input: 0 bytes
@@ -477,65 +477,65 @@ read failure: propagated after 5 bytes; partial output retained; resources close
 write failure: propagated after 5 bytes; partial output retained; resources closed
 ```
 
-Chương trình không lưu 32 MiB vào một mảng hoặc `ByteArrayOutputStream`. `GeneratedInputStream` tạo từng buffer khi được đọc, còn `CountingOutputStream` kiểm tra byte và chỉ giữ bộ đếm `long`.
+The program does not store 32 MiB in a single array or `ByteArrayOutputStream`. `GeneratedInputStream` generates one buffer at a time as read, while `CountingOutputStream` verifies bytes and keeps only a `long` counter.
 
-## 9. Kiểm thử tệp thật và nội dung văn bản
+## 9. Testing Real Files and Text Content
 
-Stream giả giúp kiểm soát chính xác thời điểm short read hoặc exception xảy ra. Sau đó, nên có thêm kiểm thử tích hợp với tệp tạm để xác nhận cách ứng dụng mở, đọc, ghi và dọn dẹp tệp.
+Fake streams give exact control over when a short read or exception happens. Afterward, add integration tests with temporary files to verify how the application opens, reads, writes, and cleans up files.
 
-Với tệp đầu ra quan trọng, một quy trình an toàn thường là:
+For important output files, a safe workflow is typically:
 
-1. Tạo tệp tạm trong cùng filesystem với tệp đích.
-2. Stream dữ liệu vào tệp tạm và kiểm tra số byte hoặc checksum nếu hợp đồng yêu cầu.
-3. Đóng thành công output stream.
-4. Chỉ sau khi toàn bộ thao tác thành công mới chuyển tệp tạm sang tên đích.
-5. Nếu có lỗi, xóa tệp tạm và giữ trạng thái tệp đích theo chính sách của ứng dụng.
+1. Create a temporary file on the same filesystem as the target file.
+2. Stream data into the temporary file and verify the byte count or checksum if the contract requires it.
+3. Close the output stream successfully.
+4. Only after the entire operation succeeds, move the temporary file to the target name.
+5. If an error occurs, delete the temporary file and maintain the target file's state according to application policy.
 
-`Files.move` với `StandardCopyOption.ATOMIC_MOVE` có thể dùng khi filesystem hỗ trợ thao tác di chuyển nguyên tử; ứng dụng cần xác định cách xử lý nếu filesystem không hỗ trợ. Không nên tuyên bố một lần ghi trực tiếp vào tệp đích là giao dịch nguyên tử.
+`Files.move` with `StandardCopyOption.ATOMIC_MOVE` can be used when the filesystem supports atomic moves; the application must define how to handle filesystems that do not support it. Never claim a direct write to a target file is an atomic transaction.
 
-Với dữ liệu văn bản, hãy phân biệt byte và ký tự. UTF-8 có thể dùng nhiều byte cho một ký tự; số byte đọc không bằng số ký tự. Dùng `InputStreamReader`/`OutputStreamWriter` với `StandardCharsets.UTF_8` hoặc charset được giao thức quy định, không dựa vào charset mặc định của máy.
+For text data, distinguish bytes from characters. UTF-8 can use multiple bytes for a single character; byte count read does not equal character count. Use `InputStreamReader`/`OutputStreamWriter` with `StandardCharsets.UTF_8` or the protocol-defined charset, not the machine's default charset.
 
-Kiểm thử văn bản nên có ký tự ASCII, ký tự nhiều byte, ký tự ở cuối buffer và dữ liệu rỗng. Nếu một luồng byte bị ngắt giữa một chuỗi mã hóa, decoder có thể báo lỗi hoặc xử lý theo `CodingErrorAction`; hành vi này cần phù hợp với hợp đồng dữ liệu.
+Text tests should include ASCII characters, multi-byte characters, characters at buffer boundaries, and empty data. If a byte stream is cut in the middle of an encoded sequence, the decoder may report an error or handle it according to `CodingErrorAction`; this behavior must match the data contract.
 
-## 10. Cách tổ chức bộ kiểm thử
+## 10. Structuring the Test Suite
 
-Một bộ kiểm thử I/O thực tế nên chia rõ các nhóm:
+A practical I/O test suite should separate groups clearly:
 
-| Nhóm | Dữ liệu/điều kiện | Kỳ vọng |
-| --- | --- | --- |
-| Empty | 0 byte, tệp rỗng | Kết quả rỗng, không phát sinh dữ liệu giả |
-| Small | 1 byte và vài byte | Nội dung khớp tuyệt đối |
-| Short read | Mỗi lần trả tối đa 1–3 byte | Vòng lặp vẫn đọc đủ đến EOF |
-| Buffer boundary | `bufferSize - 1`, `bufferSize`, `bufferSize + 1` | Không mất hoặc lặp byte ở ranh giới buffer |
-| Large | Nhiều buffer, bộ đếm `long` | Đủ số byte, bộ nhớ không tăng theo toàn bộ nguồn |
-| Read failure | Ném `IOException` sau N byte | Exception được truyền; đầu ra một phần được nhận diện |
-| Write failure | Từ chối ghi sau N byte | Exception được truyền; không giả định đích rỗng |
-| Resource | Thành công và thất bại | Tất cả tài nguyên được đóng |
-| Text encoding | ASCII và ký tự UTF-8 nhiều byte | Nội dung sau giải mã đúng theo charset |
+| Group | Data/condition | Expectation |
+|---|---|---|
+| Empty | 0 bytes, empty file | Empty result, no fabricated data |
+| Small | 1 byte and a few bytes | Exact content match |
+| Short read | Returns at most 1–3 bytes per call | Loop still reads completely until EOF |
+| Buffer boundary | `bufferSize - 1`, `bufferSize`, `bufferSize + 1` | No lost or duplicated bytes at buffer boundaries |
+| Large | Multiple buffers, `long` counter | Full byte count, memory does not grow with total source |
+| Read failure | Throws `IOException` after N bytes | Exception propagated; partial output recognized |
+| Write failure | Rejects writes after N bytes | Exception propagated; destination not assumed empty |
+| Resource | Success and failure | All resources closed |
+| Text encoding | ASCII and multi-byte UTF-8 characters | Decoded content matches charset |
 
-Đối với dữ liệu lớn, nên xác minh cả số byte và tính toàn vẹn nội dung. Bộ đếm chỉ phát hiện thiếu/thừa byte; checksum hoặc so sánh nội dung mẫu còn giúp phát hiện dữ liệu sai thứ tự hoặc bị thay đổi.
+For large data, verify both byte count and content integrity. Counters only catch missing/extra bytes; checksums or sample content comparisons also catch out-of-order or altered data.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-1. **Coi stream rỗng là lỗi.** Stream rỗng hợp lệ và thường trả về mảng rỗng hoặc số byte truyền bằng `0`.
-2. **Coi một lần đọc ngắn là EOF.** Chỉ `-1` mới biểu thị EOF cho một lần đọc có độ dài yêu cầu lớn hơn `0`.
-3. **Dùng `readAllBytes()` cho dữ liệu không giới hạn.** Phương thức giữ toàn bộ kết quả trong bộ nhớ; dùng cách xử lý theo buffer hoặc `transferTo` với đích phù hợp.
-4. **Dùng `int` cho tổng byte.** Luồng lớn có thể vượt giới hạn `int`; dùng `long` cho tổng số byte.
-5. **Nuốt `IOException` rồi trả kết quả thành công.** Nếu lỗi ảnh hưởng đến dữ liệu, phải truyền lỗi hoặc biểu diễn trạng thái thất bại theo hợp đồng.
-6. **Cho rằng lỗi ghi sẽ hoàn tác dữ liệu đã ghi.** Output có thể đã nhận một phần nội dung trước khi exception xảy ra.
-7. **Cho rằng `transferTo` tự đóng stream.** Người gọi phải quản lý vòng đời bằng `try-with-resources` hoặc cơ chế tương đương.
-8. **Thử lỗi bằng cách ngắt mạng hoặc rút thiết bị trong kiểm thử tự động.** Dùng stream giả để tạo lỗi xác định; kiểm thử thiết bị thật là một lớp tích hợp riêng.
-9. **Chỉ kiểm tra số byte.** Dữ liệu đủ độ dài vẫn có thể sai nội dung; hãy so sánh byte hoặc kiểm tra checksum.
-10. **So sánh số byte với số ký tự.** Với UTF-8, một ký tự có thể chiếm nhiều byte; kiểm tra theo đúng đơn vị của API.
-11. **Tiếp tục ghi vào tệp đích sau lỗi mà không xác minh trạng thái.** Dùng tệp tạm và chỉ công bố sau khi ghi hoàn tất nếu cần kết quả toàn vẹn.
+1. **Treating an empty stream as an error.** An empty stream is valid and typically returns an empty array or a transferred byte count of `0`.
+2. **Treating a short read as EOF.** Only `-1` indicates EOF for a read requesting a length greater than `0`.
+3. **Using `readAllBytes()` for unbounded data.** The method holds the entire result in memory; use buffered processing or `transferTo` with a suitable destination.
+4. **Using `int` for total bytes.** Large streams can exceed `int` limits; use `long` for total byte counts.
+5. **Swallowing `IOException` and returning success.** If the error affects data, propagate the error or represent failure according to the contract.
+6. **Assuming a write error rolls back written data.** The output may have already received partial content before the exception occurred.
+7. **Assuming `transferTo` closes streams automatically.** The caller must manage lifecycles with `try-with-resources` or an equivalent mechanism.
+8. **Testing failures by disconnecting the network or unplugging devices in automated tests.** Use fake streams to trigger deterministic errors; real device testing belongs to a separate integration layer.
+9. **Checking only the byte count.** Data of the right length can still have wrong contents; compare bytes or verify checksums.
+10. **Comparing byte count with character count.** With UTF-8, one character can occupy multiple bytes; test using the API's actual unit.
+11. **Resuming writes into a target file after a failure without verifying state.** Use a temporary file and publish only after writing completes if integrity is required.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-1. Stream rỗng là dữ liệu hợp lệ; `readAllBytes()` trả mảng rỗng và `transferTo()` trả `0`.
-2. Một lần đọc có thể trả ít byte hơn buffer; chỉ `-1` biểu thị EOF.
-3. Dữ liệu lớn nên được xử lý theo buffer, dùng `long` để đếm và tránh giữ toàn bộ nguồn trong RAM.
-4. Java 9 cung cấp `readAllBytes()` và `transferTo()`; các phương thức này không tự đóng stream.
-5. Lỗi giữa chừng có thể để lại dữ liệu đầu ra một phần; exception không tự hoàn tác các byte đã ghi.
-6. Dùng stream giả để kiểm thử short read, read failure và write failure tại vị trí xác định.
-7. Dùng `try-with-resources` để đóng tài nguyên ngay cả khi có exception.
-8. Kiểm tra cả nội dung, số byte, trạng thái đóng tài nguyên và dọn dẹp tệp tạm.
+1. An empty stream is valid data; `readAllBytes()` returns an empty array and `transferTo()` returns `0`.
+2. A single read can return fewer bytes than the buffer; only `-1` signals EOF.
+3. Large data should be processed using buffers, counted with `long`, and kept out of RAM as a whole.
+4. Java 9 provides `readAllBytes()` and `transferTo()`; these methods do not close streams themselves.
+5. Mid-operation errors can leave partial output data; exceptions do not undo already-written bytes.
+6. Use fake streams to test short reads, read failures, and write failures at deterministic positions.
+7. Use `try-with-resources` to close resources even when exceptions occur.
+8. Verify content, byte counts, resource close states, and temporary file cleanup.

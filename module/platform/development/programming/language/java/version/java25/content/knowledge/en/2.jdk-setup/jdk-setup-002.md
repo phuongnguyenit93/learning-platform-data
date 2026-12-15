@@ -1,77 +1,77 @@
-# Cài đặt JDK, cấu hình JAVA_HOME và xác minh phiên bản java cùng javac
+# Installing the JDK, Configuring JAVA_HOME, and Verifying java and javac Versions
 
-> **Chương:** Thiết lập JDK 25  
-> **Phạm vi:** Java 25 (JDK 25, bản hỗ trợ dài hạn/LTS) trên Windows, macOS và Linux.  
-> **Kết quả cuối:** Máy có JDK 25 hợp lệ; `JAVA_HOME` trỏ đúng thư mục JDK; lệnh `java` và `javac` được gọi từ bản JDK mong muốn và đều báo phiên bản 25.
+> **Chapter:** JDK 25 Setup  
+> **Scope:** Java 25 (JDK 25, Long-Term Support/LTS release) on Windows, macOS, and Linux.  
+> **Final Outcome:** The machine has a valid JDK 25; `JAVA_HOME` points to the JDK root directory; both `java` and `javac` resolve to the intended JDK and report version 25.
 
-## 1. Vì sao cần kiểm tra cả Java và javac?
+## 1. Why Check Both java and javac?
 
-Để học và sử dụng Java 25, cần **Java Development Kit (JDK)**. JDK chứa JVM/runtime để chạy chương trình, compiler `javac` để biên dịch mã nguồn, cùng các công cụ phát triển như `jar`, `javadoc`, `jshell` và `jfr`.
+To learn and use Java 25, you need a **Java Development Kit (JDK)**. The JDK contains the JVM/runtime to run programs, the `javac` compiler to compile source code, and development tools such as `jar`, `javadoc`, `jshell`, and `jfr`.
 
-Trên máy đã cài nhiều JDK, việc mở terminal rồi thấy `java --version` trả về 25 **chưa đủ**: `javac` có thể đang trỏ đến JDK khác. Maven, Gradle, IDE hoặc một terminal cũ cũng có thể dùng phiên bản riêng. Vì vậy bài này xác minh **bốn điều độc lập**:
+On a machine with multiple JDKs installed, opening a terminal and seeing `java --version` return 25 is **not enough**: `javac` may still point to a different JDK. Maven, Gradle, an IDE, or an existing terminal window may also use a different version. Therefore, this lesson verifies **four independent items**:
 
-| Thành phần | Chức năng | Điều cần đạt |
+| Component | Purpose | Expected State |
 |---|---|---|
-| `JAVA_HOME` | Đường dẫn thư mục **gốc** của JDK | Trỏ vào JDK 25, bên trong có `bin/java` và `bin/javac` |
-| `PATH` | Thứ tự thư mục hệ điều hành tìm chương trình | Tìm thấy `$JAVA_HOME/bin` (Unix) hoặc `%JAVA_HOME%\bin` (Windows) trước JDK không mong muốn |
-| `java` | Chạy ứng dụng / báo runtime | `java --version` hiển thị feature release **25** |
-| `javac` | Biên dịch mã nguồn | `javac --version` hiển thị feature release **25** |
+| `JAVA_HOME` | Path to the **root** directory of the JDK | Points to JDK 25, containing `bin/java` and `bin/javac` |
+| `PATH` | Directory search order for executables | Finds `$JAVA_HOME/bin` (Unix) or `%JAVA_HOME%\bin` (Windows) ahead of unwanted JDKs |
+| `java` | Runs applications / reports runtime | `java --version` shows feature release **25** |
+| `javac` | Compiles source code | `javac --version` shows feature release **25** |
 
-**Phân biệt:** `JAVA_HOME` không phải tên lệnh Java. Khi gõ `java`, shell tra cứu trong `PATH`. Các công cụ build thường cũng đọc `JAVA_HOME`. Nếu hai giá trị không thống nhất, project có thể chạy bằng một JDK và biên dịch bằng JDK khác.
+**Key distinction:** `JAVA_HOME` is not the name of the Java command. When you type `java`, the shell searches `PATH`. Build tools often also read `JAVA_HOME`. If the two diverge, a project may run on one JDK while compiling with another.
 
-Ví dụ hình dung:
+Conceptual diagram:
 
 ~~~mermaid
 flowchart TD
-    A["JAVA_HOME = thư mục gốc JDK 25"]
+    A["JAVA_HOME = JDK 25 root directory"]
     A --> B["bin/java\nJava runtime"]
     A --> C["bin/javac\nJava compiler"]
-    D["PATH chứa JAVA_HOME/bin ở vị trí ưu tiên"] --> B
+    D["PATH prioritizes JAVA_HOME/bin"] --> B
     D --> C
-    E["Maven / Gradle / IDE"] -. "Có thể có cấu hình JDK riêng" .-> A
+    E["Maven / Gradle / IDE"] -. "May have separate JDK settings" .-> A
 ~~~
 
-Java 25 là nhánh LTS vẫn phù hợp cho phát triển Java hiện đại. Chọn **bản cập nhật bảo mật mới nhất của dòng 25** tại thời điểm cài, thay vì cố định vào bản 25.0.0 ban đầu hoặc một đường dẫn mang số patch đã lỗi thời.
+Java 25 is an LTS branch well suited for modern Java development. Choose the **latest security update of the 25 line** at installation time rather than pinning the initial 25.0.0 release or an outdated patch URL.
 
-## 2. Chọn bản phân phối và đúng kiến trúc CPU
+## 2. Choosing a Distribution and the Right CPU Architecture
 
-Có nhiều nhà cung cấp JDK tuân theo đặc tả Java SE. Hai nguồn chính thống, dễ dùng:
+Many JDK vendors implement the Java SE specification. Two straightforward, official sources are:
 
-- **Eclipse Temurin 25 (OpenJDK)**: [adoptium.net/temurin/releases](https://adoptium.net/temurin/releases/) — cung cấp bộ cài cho các nền tảng được hỗ trợ.
-- **Oracle JDK 25**: [oracle.com/java/technologies/downloads](https://www.oracle.com/java/technologies/downloads/) — có hướng dẫn riêng cho [Windows/macOS/Linux](https://docs.oracle.com/en/java/javase/25/install/). Khi chọn Oracle JDK, đọc điều khoản sử dụng áp dụng cho phiên bản và mục đích triển khai.
+- **Eclipse Temurin 25 (OpenJDK)**: [adoptium.net/temurin/releases](https://adoptium.net/temurin/releases/) — provides installers for supported platforms.
+- **Oracle JDK 25**: [oracle.com/java/technologies/downloads](https://www.oracle.com/java/technologies/downloads/) — includes guides for [Windows/macOS/Linux](https://docs.oracle.com/en/java/javase/25/install/). When choosing Oracle JDK, review the license terms applicable to your version and deployment purpose.
 
-Trong toàn bộ bài, phần lệnh cài đặt lấy **Eclipse Temurin 25** làm ví dụ chính. Có thể dùng Oracle JDK 25 nếu dự án yêu cầu; nguyên tắc đặt `JAVA_HOME` và kiểm tra `java`/`javac` vẫn giống nhau.
+Throughout this lesson, installation commands use **Eclipse Temurin 25** as the primary example. You may use Oracle JDK 25 if your project requires it; the principles for setting `JAVA_HOME` and verifying `java`/`javac` remain identical.
 
-Chọn đúng bộ cài theo hệ điều hành và kiến trúc:
+Select the installer matching your operating system and CPU architecture:
 
-| Hệ điều hành | Kiểm tra kiến trúc | Ví dụ phân loại |
+| Operating System | Check Architecture | Example Classification |
 |---|---|---|
-| Windows | `$env:PROCESSOR_ARCHITECTURE` trong PowerShell, hoặc System Information | Windows x64 → bộ cài x64 |
-| macOS | `uname -m` | Apple Silicon thường là `arm64`; Intel là `x86_64` |
-| Linux | `uname -m` | `x86_64` thường tương ứng x64; `aarch64` tương ứng ARM64 |
+| Windows | `$env:PROCESSOR_ARCHITECTURE` in PowerShell, or System Information | Windows x64 → x64 installer |
+| macOS | `uname -m` | Apple Silicon is typically `arm64`; Intel is `x86_64` |
+| Linux | `uname -m` | `x86_64` typically corresponds to x64; `aarch64` corresponds to ARM64 |
 
-Chọn **JDK**, không chọn gói chỉ có runtime nếu mục tiêu cần `javac`. Với các máy dùng Apple Silicon hoặc ARM64, không mặc định tải gói x64 nếu đã có bản native ARM64. Nếu nền tảng đang dùng không nằm trong danh sách được hỗ trợ của nhà phát hành, kiểm tra mục Supported Platforms thay vì đoán rằng mọi gói Java đều chạy được.
+Choose a **JDK**, not a runtime-only package, when you need `javac`. On Apple Silicon or ARM64 machines, do not default to an x64 package when a native ARM64 build is available. If your platform is not listed as supported by the vendor, check the Supported Platforms page instead of assuming every Java package will run.
 
-**Xác thực tệp cài:** tải từ website chính thức, kiểm tra tên bản phát hành, kiến trúc và mã SHA-256 nếu nhà cung cấp công bố checksum. Ví dụ sau khi đã tải file vào thư mục hiện tại:
+**Verifying the installer file:** download from the official website, check the release name, architecture, and SHA-256 hash if the vendor publishes checksums. Example once downloaded into the current directory:
 
 ~~~powershell
-# Windows PowerShell; thay ten-file.msi bằng tên thực tế.
-Get-FileHash -Algorithm SHA256 .\ten-file.msi
+# Windows PowerShell; replace file-name.msi with the actual filename.
+Get-FileHash -Algorithm SHA256 .\file-name.msi
 ~~~
 
 ~~~bash
-# Linux: thay ten-file.tar.gz bằng tên thực tế.
-sha256sum ten-file.tar.gz
+# Linux: replace file-name.tar.gz with the actual filename.
+sha256sum file-name.tar.gz
 
 # macOS:
-shasum -a 256 ten-file.pkg
+shasum -a 256 file-name.pkg
 ~~~
 
-So sánh giá trị trả về với checksum **của đúng bản và kiến trúc** trên trang tải về. Tên tệp trong các lệnh là chỗ điền mẫu, không phải file đã tồn tại trên máy.
+Compare the output against the checksum **for that exact version and architecture** on the download page. The filenames above are placeholders, not files already on your machine.
 
-## 3. Trước khi cài: ghi nhận JDK đang sử dụng
+## 3. Before Installing: Recording Existing JDKs
 
-Nếu máy chưa có Java, các lệnh dưới đây có thể báo `command not found` hoặc không tìm thấy lệnh; đó là trạng thái đầu vào hợp lệ.
+If Java is not installed yet, the commands below may report `command not found` or fail to find the command; that is a valid starting state.
 
 ### Windows PowerShell
 
@@ -95,37 +95,37 @@ command -v java
 command -v javac
 ~~~
 
-Ghi lại vị trí của các executable hiện có. Không gỡ JDK cũ nếu dự án khác đang cần nó; các major release có thể cùng tồn tại. Sau khi cài Java 25, ta chỉ cần **chọn rõ phiên bản** cho terminal và công cụ build của bài này.
+Record the locations of any existing executables. Do not uninstall older JDKs if other projects still depend on them; multiple major releases can coexist. After installing Java 25, simply **select the desired version explicitly** for your terminal and build tools.
 
-## 4. Cài JDK 25 trên Windows
+## 4. Installing JDK 25 on Windows
 
-### 4.1. Cách 1 — WinGet (PowerShell)
+### 4.1. Option 1 — WinGet (PowerShell)
 
-Nếu máy đã có Windows Package Manager (WinGet), mở PowerShell rồi chạy:
+If Windows Package Manager (WinGet) is available, open PowerShell and run:
 
 ~~~powershell
 winget install --id EclipseAdoptium.Temurin.25.JDK --exact
 ~~~
 
-Xem thông tin gói trước khi cài nếu cần:
+Inspect package details before installing if needed:
 
 ~~~powershell
 winget show --id EclipseAdoptium.Temurin.25.JDK --exact
 ~~~
 
-Lệnh WinGet trên được công bố ở [hướng dẫn cài Temurin](https://adoptium.net/installation). Trong quá trình cài, Windows có thể yêu cầu xác nhận quyền cài đặt. Khi hoàn thành, **đóng cửa sổ terminal cũ và mở PowerShell mới** để nạp lại biến môi trường.
+This WinGet command is documented in the [Temurin installation guide](https://adoptium.net/installation). Windows may prompt for elevation during installation. Once complete, **close the old terminal window and open a new PowerShell session** to reload environment variables.
 
-### 4.2. Cách 2 — MSI từ Adoptium
+### 4.2. Option 2 — MSI from Adoptium
 
-Tải gói **JDK 25, Windows x64, MSI** tại [trang tải Temurin](https://adoptium.net/temurin/releases/) nếu nền tảng của bạn được hỗ trợ.
+Download the **JDK 25, Windows x64, MSI** package from the [Temurin download page](https://adoptium.net/temurin/releases/) if your platform is supported.
 
-Khi chạy MSI, ở màn hình cấu hình thành phần:
+When running the MSI, on the component selection screen:
 
-1. Giữ tính năng cài JDK và thêm `bin` vào `PATH`.
-2. Bật thêm tùy chọn **Update JAVA_HOME variable** (`FeatureJavaHome`) nếu muốn installer thiết lập giúp.
-3. Hoàn tất cài đặt, mở PowerShell mới để kiểm tra.
+1. Keep the JDK installation and adding `bin` to `PATH`.
+2. Enable **Update JAVA_HOME variable** (`FeatureJavaHome`) if you want the installer to set it for you.
+3. Complete the setup and open a new PowerShell window to verify.
 
-Theo tài liệu [Adoptium Windows MSI](https://adoptium.net/installation/windows), việc cập nhật `JAVA_HOME` là **tính năng tùy chọn**, không nên mặc định nó đã được bật. Thư mục cài thường có dạng:
+Per the [Adoptium Windows MSI documentation](https://adoptium.net/installation/windows), updating `JAVA_HOME` is an **optional feature**, so do not assume it is enabled by default. The installation directory typically looks like:
 
 ~~~text
 C:\Program Files\Eclipse Adoptium\jdk-25...-hotspot\
@@ -134,36 +134,36 @@ C:\Program Files\Eclipse Adoptium\jdk-25...-hotspot\
         javac.exe
 ~~~
 
-Đoạn `jdk-25...-hotspot` chỉ biểu diễn kiểu tên thư mục; **không dán nguyên văn** vào `JAVA_HOME`. Hãy lấy đúng đường dẫn thực tế xuất hiện trong File Explorer hoặc lệnh sau:
+The `jdk-25...-hotspot` segment only illustrates the folder naming pattern; **do not paste it verbatim** into `JAVA_HOME`. Retrieve the actual path from File Explorer or the following command:
 
 ~~~powershell
 Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory
 ~~~
 
-Nếu cài Oracle JDK, thư mục thường thuộc `C:\Program Files\Java\...`, không dùng đường dẫn Temurin ở trên.
+If you install Oracle JDK, the folder is typically under `C:\Program Files\Java\...`, not the Temurin path above.
 
-### 4.3. Cấu hình JAVA_HOME vĩnh viễn bằng Windows UI
+### 4.3. Permanently Configuring JAVA_HOME via Windows UI
 
-Nếu MSI chưa tạo biến hoặc bạn muốn tự quản lý phiên bản:
+If the MSI did not set the variable or you prefer managing versions manually:
 
-1. Mở **Start → Edit the system environment variables → Environment Variables**.
-2. Trong **User variables** (chỉ người dùng hiện tại) hoặc **System variables** (toàn hệ thống, cần quyền phù hợp), tạo hoặc sửa `JAVA_HOME`.
-3. Gán **giá trị thư mục gốc JDK 25**, ví dụ một đường dẫn thật dạng `C:\Program Files\Eclipse Adoptium\jdk-25.0.x.y-hotspot`. Không thêm `\bin` vào `JAVA_HOME`.
-4. Sửa biến `Path` ở cùng phạm vi, thêm dòng `%JAVA_HOME%\bin` và ưu tiên nó trước các đường dẫn Java cũ nếu muốn Java 25 là bản mặc định.
-5. Xác nhận các hộp thoại, **mở PowerShell mới** rồi kiểm tra.
+1. Open **Start → Edit the system environment variables → Environment Variables**.
+2. Under **User variables** (current user only) or **System variables** (system-wide, requires appropriate privileges), create or edit `JAVA_HOME`.
+3. Set its value to the **JDK 25 root directory**, such as an actual path like `C:\Program Files\Eclipse Adoptium\jdk-25.0.x.y-hotspot`. Do not append `\bin` to `JAVA_HOME`.
+4. Edit the `Path` variable in the same scope, add `%JAVA_HOME%\bin`, and move it ahead of older Java paths if you want Java 25 to be the default.
+5. Confirm all dialogs, **open a new PowerShell session**, and verify.
 
-**Quan trọng:** Máy có thể có cả User Path và System Path cùng nhiều Java executable. Nếu `where.exe java` liệt kê bản Java cũ ở vị trí ưu tiên, hãy kiểm tra các mục Path liên quan và cách Windows kết hợp chúng. Không cần xóa các JDK cũ nếu vẫn có dự án sử dụng.
+**Important:** A machine can have both User Path and System Path with multiple Java executables. If `where.exe java` lists an older Java binary first, inspect the relevant Path entries and how Windows merges them. You do not need to remove older JDKs if other projects still use them.
 
-### 4.4. Thiết lập riêng cho phiên PowerShell hiện tại
+### 4.4. Setting JDK 25 for the Current PowerShell Session Only
 
-Nếu chỉ muốn thử mà chưa sửa biến vĩnh viễn:
+If you want to test without modifying permanent settings:
 
 ~~~powershell
-# THAY đường dẫn ví dụ bằng thư mục JDK 25 thật trên máy.
+# REPLACE the example path with the real JDK 25 folder on your machine.
 $jdkHome = 'C:\Program Files\Eclipse Adoptium\jdk-25.0.x.y-hotspot'
 
 if (-not (Test-Path (Join-Path $jdkHome 'bin\javac.exe'))) {
-    throw 'Khong tim thay javac.exe; hay kiem tra duong dan JDK.'
+    throw 'javac.exe not found; check the JDK path.'
 }
 
 $env:JAVA_HOME = $jdkHome
@@ -173,9 +173,9 @@ java --version
 javac --version
 ~~~
 
-Các lệnh này chỉ thay đổi **process environment** của phiên PowerShell hiện tại và các tiến trình con; khi mở terminal mới, hãy dùng cấu hình vĩnh viễn nếu muốn giữ nguyên.
+These commands only modify the **process environment** of the current PowerShell session and its child processes; use permanent configuration if you want the setting to persist in new terminals.
 
-### 4.5. Xác minh trên Windows
+### 4.5. Verification on Windows
 
 ~~~powershell
 $env:JAVA_HOME
@@ -188,43 +188,43 @@ javac --version
 where.exe java
 where.exe javac
 
-# Gọi trực tiếp Java/Javac theo JAVA_HOME, không phụ thuộc PATH.
+# Invoke Java/Javac directly via JAVA_HOME, independent of PATH.
 & (Join-Path $env:JAVA_HOME 'bin\java.exe') --version
 & (Join-Path $env:JAVA_HOME 'bin\javac.exe') --version
 ~~~
 
-Hai lệnh `Test-Path` phải trả `True`. Nếu lệnh gọi trực tiếp hiển thị 25 nhưng `java` hoặc `javac` không phải 25, lỗi nằm ở `PATH` hoặc cách shell tìm executable.
+Both `Test-Path` checks must return `True`. If direct invocation shows 25 while `java` or `javac` does not, the issue is in `PATH` or shell executable resolution.
 
-## 5. Cài JDK 25 trên macOS
+## 5. Installing JDK 25 on macOS
 
-### 5.1. Cài bộ PKG phù hợp
+### 5.1. Installing the Right PKG
 
-Tải **Eclipse Temurin JDK 25** cho `aarch64/ARM64` hoặc `x64` tùy `uname -m`, chọn gói `.pkg` từ [Adoptium](https://adoptium.net/temurin/releases/). Mở installer và làm theo hướng dẫn. Gói PKG có thể cài vào một thư mục dưới:
+Download **Eclipse Temurin JDK 25** for `aarch64/ARM64` or `x64` depending on `uname -m`, choosing the `.pkg` installer from [Adoptium](https://adoptium.net/temurin/releases/). Open the installer and follow the prompts. The PKG installs under a directory in:
 
 ~~~text
 /Library/Java/JavaVirtualMachines/
 ~~~
 
-Nếu dùng Oracle JDK, có thể chọn gói DMG theo [hướng dẫn macOS của Oracle JDK 25](https://docs.oracle.com/en/java/javase/25/install/installation-jdk-macos.html). Đừng tự gán đường dẫn macOS giống Windows hoặc Linux.
+If using Oracle JDK, you can use the DMG installer per [Oracle's JDK 25 macOS guide](https://docs.oracle.com/en/java/javase/25/install/installation-jdk-macos.html). Do not apply Windows or Linux paths to macOS.
 
-### 5.2. Tìm đúng JDK 25 bằng công cụ hệ thống
+### 5.2. Finding JDK 25 with the System Tool
 
-macOS cung cấp `/usr/libexec/java_home` để chọn đường dẫn theo phiên bản. Mở Terminal:
+macOS provides `/usr/libexec/java_home` to select a JDK path by version. Open Terminal:
 
 ~~~bash
 /usr/libexec/java_home -V
 /usr/libexec/java_home -v 25
 ~~~
 
-Lệnh `-V` liệt kê các JDK mà macOS nhận diện; `-v 25` chọn thư mục `Home` của JDK thuộc dòng 25. Với JDK cài bằng PKG, đường dẫn thường có dạng:
+`-V` lists JDKs recognized by macOS; `-v 25` returns the `Home` directory of a Java 25 JDK. For PKG-installed JDKs, the path usually looks like:
 
 ~~~text
 /Library/Java/JavaVirtualMachines/temurin-25.jdk/Contents/Home
 ~~~
 
-Đây là ví dụ cấu trúc; **dùng output của `java_home` làm giá trị chính xác** vì tên thư mục có thể khác theo nhà cung cấp.
+This is an example layout; **use the output of `java_home` as the authoritative value**, since folder names vary by vendor.
 
-### 5.3. Thiết lập biến cho Terminal hiện tại
+### 5.3. Configuring Variables for the Current Terminal
 
 ~~~bash
 export JAVA_HOME="$(/usr/libexec/java_home -v 25)"
@@ -235,9 +235,9 @@ java --version
 javac --version
 ~~~
 
-Để duy trì với terminal dùng **zsh** (shell mặc định trên macOS hiện đại), thêm hai dòng `export` trên vào `~/.zshrc`, sau đó mở Terminal mới hoặc chạy `source ~/.zshrc`. Với bash, thêm vào file cấu hình tương ứng của shell đang dùng. Tránh khai báo lặp nhiều lần dẫn đến `PATH` có nhiều mục JDK trùng nhau.
+To persist this for **zsh** (the default shell on modern macOS), add those two `export` lines to `~/.zshrc`, then open a new Terminal or run `source ~/.zshrc`. For bash, add them to your shell's corresponding startup file. Avoid duplicating entries repeatedly, which clutters `PATH` with redundant JDK paths.
 
-### 5.4. Kiểm tra macOS
+### 5.4. Verification on macOS
 
 ~~~bash
 printf '%s\n' "$JAVA_HOME"
@@ -253,15 +253,15 @@ command -v java
 command -v javac
 ~~~
 
-**Lưu ý:** `command -v java` có thể trả `/usr/bin/java`, là launcher của macOS. Để biết JDK thật đang được chọn, so thêm `/usr/libexec/java_home -v 25`, `JAVA_HOME` và kết quả version. Nếu đang dùng IDE, kiểm tra **Project SDK/Gradle JVM** riêng; IDE có thể không kế thừa environment của Terminal.
+**Note:** `command -v java` may print `/usr/bin/java`, which is the macOS stub launcher. To verify which real JDK is active, compare `/usr/libexec/java_home -v 25`, `JAVA_HOME`, and the `--version` output. If using an IDE, check its **Project SDK/Gradle JVM** separately; IDEs may not inherit Terminal environment variables.
 
-## 6. Cài JDK 25 trên Linux
+## 6. Installing JDK 25 on Linux
 
-Có thể dùng gói DEB/RPM từ nhà cung cấp, repository của Adoptium hoặc bản archive đúng nền tảng. Với Ubuntu/Debian có repository hỗ trợ, gói Temurin mang tên **`temurin-25-jdk`**; không mặc định gói đó đã tồn tại trong repository mặc định của hệ điều hành.
+You can install a vendor DEB/RPM package, use the Adoptium repository, or extract a platform-appropriate archive. On Ubuntu/Debian with the repository configured, the Temurin package is named **`temurin-25-jdk`**; do not assume that package exists in the OS default repositories.
 
-### 6.1. Ubuntu/Debian — cài qua Adoptium APT
+### 6.1. Ubuntu/Debian — Installing via Adoptium APT
 
-Các lệnh sau dành cho Ubuntu/Debian **được Adoptium hỗ trợ**, chạy với tài khoản có quyền `sudo`. Ví dụ sử dụng keyring riêng và `signed-by` cho APT:
+The following commands apply to Ubuntu/Debian releases **supported by Adoptium**, run under an account with `sudo` privileges. Example using a dedicated keyring and `signed-by` for APT:
 
 ~~~bash
 sudo apt update
@@ -279,9 +279,9 @@ sudo apt update
 sudo apt install -y temurin-25-jdk
 ~~~
 
-Nếu máy đã có file keyring, `gpg` có thể hỏi xác nhận trước khi ghi đè; kiểm tra trạng thái thay vì tự động xóa key hiện hữu. Với distro dẫn xuất như Linux Mint, codename repository có thể cần dùng `UBUNTU_CODENAME` thay cho `VERSION_CODENAME`. Đối chiếu danh sách distro và đường dẫn package trong [hướng dẫn Linux của Adoptium](https://adoptium.net/installation/linux/).
+If the keyring file already exists, `gpg` may prompt before overwriting; inspect the existing state rather than blindly deleting keys. For derivative distros like Linux Mint, the repository codename may require `UBUNTU_CODENAME` instead of `VERSION_CODENAME`. Cross-check supported distros and package paths in [Adoptium's Linux installation guide](https://adoptium.net/installation/linux/).
 
-Sau cài đặt:
+After installation:
 
 ~~~bash
 java --version
@@ -289,66 +289,66 @@ javac --version
 ls -d /usr/lib/jvm/temurin-25-*
 ~~~
 
-Không mặc định apt sẽ tự chọn JDK 25 làm Java mặc định nếu máy đã có JDK khác.
+Do not assume `apt` automatically sets JDK 25 as the system default if another JDK is already installed.
 
-### 6.2. Linux khác — dùng gói phù hợp hoặc bản archive
+### 6.2. Other Linux Distros — Native Packages or Archives
 
-Với Fedora/RHEL, openSUSE/SLES hoặc Alpine, xem chính xác gói và cách cấu hình repository ở [Adoptium Linux Installation](https://adoptium.net/installation/linux/). Không dùng lệnh APT trên những hệ điều hành có package manager khác.
+For Fedora/RHEL, openSUSE/SLES, or Alpine, check the exact package names and repository setup in [Adoptium Linux Installation](https://adoptium.net/installation/linux/). Do not run APT commands on distributions with different package managers.
 
-Nếu tải archive `.tar.gz` từ nguồn chính thức, giải nén vào thư mục do người dùng kiểm soát hoặc thư mục quản trị, ví dụ:
+If downloading a `.tar.gz` archive from an official source, extract it into a user-managed or administrative directory, for example:
 
 ~~~bash
-# Ví dụ: file archive đã được tải từ nhà cung cấp, checksum đã đối chiếu.
+# Example: archive downloaded from vendor with checksum already verified.
 mkdir -p "$HOME/jdks"
 tar -xzf temurin-25-linux-archive.tar.gz -C "$HOME/jdks"
 ~~~
 
-Tên `temurin-25-linux-archive.tar.gz` chỉ là **placeholder**; đổi thành tên archive thực tế trước khi chạy. Sau giải nén, mở thư mục và xác định **thư mục gốc chứa `bin/java` và `bin/javac`**, không lấy chính `$HOME/jdks` làm `JAVA_HOME` nếu bên trong còn thư mục con.
+The filename `temurin-25-linux-archive.tar.gz` is a **placeholder**; replace it with the actual archive name before running. After extraction, inspect the directory and locate the **root folder containing `bin/java` and `bin/javac`**, rather than setting `$HOME/jdks` itself as `JAVA_HOME` if there is a nested subdirectory.
 
-Đối với bản Oracle JDK, tham khảo [hướng dẫn JDK 25 trên Linux](https://docs.oracle.com/en/java/javase/25/install/installation-jdk-linux-platforms.html). Các gói khác nhau có thể đặt JDK ở những đường dẫn và symlink khác nhau.
+For Oracle JDK, refer to the [JDK 25 Linux installation guide](https://docs.oracle.com/en/java/javase/25/install/installation-jdk-linux-platforms.html). Different packages may install the JDK into different paths and symlinks.
 
-### 6.3. Cấu hình JAVA_HOME trên Linux
+### 6.3. Configuring JAVA_HOME on Linux
 
-Đầu tiên tìm đường dẫn JDK 25 đang cài. Nếu cài `temurin-25-jdk` qua APT trên Linux x64, một ví dụ đường dẫn là:
+First find the installed JDK 25 path. When installing `temurin-25-jdk` via APT on Linux x64, an example path is:
 
 ~~~text
 /usr/lib/jvm/temurin-25-jdk-amd64
 ~~~
 
-**Không chắc chắn đó là đường dẫn trên máy bạn**: tên có thể khác tùy kiến trúc và bản cài. Hãy kiểm tra `ls -d /usr/lib/jvm/temurin-25-*` rồi chọn đường dẫn có `bin/javac`.
+**Do not assume this exact path on your machine**: the name varies by architecture and package version. Run `ls -d /usr/lib/jvm/temurin-25-*` and choose the path containing `bin/javac`.
 
-Thiết lập trong phiên Bash hiện tại, thay bằng đường dẫn thật:
+Set it in the current Bash session, substituting the actual path:
 
 ~~~bash
 export JAVA_HOME="/usr/lib/jvm/temurin-25-jdk-amd64"
 export PATH="$JAVA_HOME/bin:$PATH"
 
-test -x "$JAVA_HOME/bin/javac" || echo "JAVA_HOME chua tro den JDK co javac"
+test -x "$JAVA_HOME/bin/javac" || echo "JAVA_HOME does not point to a JDK with javac"
 java --version
 javac --version
 ~~~
 
-Để duy trì qua các phiên terminal, thêm hai dòng `export` vào `~/.bashrc` nếu dùng Bash tương tác; dùng `~/.zshrc` nếu dùng zsh. Mở shell mới hoặc chạy `source ~/.bashrc`. Nếu chạy bằng systemd, container, IDE hoặc CI, cấu hình environment của **tiến trình đó** có thể khác với shell tương tác.
+To persist across terminal sessions, add those two `export` lines to `~/.bashrc` for interactive Bash, or `~/.zshrc` for zsh. Open a new shell or run `source ~/.bashrc`. When running under systemd, containers, an IDE, or CI, **that process's environment** may differ from your interactive shell.
 
-### 6.4. Nhiều bản Java và update-alternatives
+### 6.4. Multiple Java Installations and update-alternatives
 
-Trên Debian/Ubuntu, kiểm tra các lựa chọn mặc định:
+On Debian/Ubuntu, list the default alternatives:
 
 ~~~bash
 update-alternatives --list java
 update-alternatives --list javac
 ~~~
 
-Nếu muốn Java 25 là mặc định toàn hệ thống, có thể chọn từng chương trình bằng:
+To make Java 25 the system-wide default, select each command via:
 
 ~~~bash
 sudo update-alternatives --config java
 sudo update-alternatives --config javac
 ~~~
 
-Chọn các mục trỏ vào **cùng một JDK 25**. Đây là thao tác ảnh hưởng tới mặc định của hệ thống, nên nếu nhiều dự án yêu cầu các JDK khác nhau, ưu tiên cấu hình `JAVA_HOME` và `PATH` theo từng project/shell thay vì thay lựa chọn của toàn máy.
+Choose entries pointing to **the same JDK 25**. Since this changes system-wide defaults, if multiple projects require different JDKs, prefer configuring `JAVA_HOME` and `PATH` per project/shell rather than changing the machine-wide alternative.
 
-Để kiểm tra đường dẫn thực sự sau symlink trên Linux:
+To trace the real target behind symlinks on Linux:
 
 ~~~bash
 command -v java
@@ -357,18 +357,18 @@ readlink -f "$(command -v java)"
 readlink -f "$(command -v javac)"
 ~~~
 
-`readlink -f` ở đây áp dụng cho Linux, không giả định tùy chọn này có cùng hành vi trên macOS.
+`readlink -f` as shown applies to Linux; do not assume the flag behaves identically on macOS.
 
-## 7. Xác minh đầy đủ Java 25 và compiler
+## 7. Thoroughly Verifying Java 25 and the Compiler
 
-Sau khi cài xong, mở một terminal mới và chạy:
+After installation, open a new terminal and run:
 
 ~~~text
 java --version
 javac --version
 ~~~
 
-Một kết quả hợp lệ sẽ có dạng sau (chỉ minh họa, chuỗi vendor/build/ngày phát hành thay đổi theo bản cập nhật):
+Valid output looks similar to (illustrative only—vendor/build/release date vary by update):
 
 ~~~text
 openjdk 25.0.x ...
@@ -378,9 +378,9 @@ OpenJDK 64-Bit Server VM ...
 javac 25.0.x
 ~~~
 
-**Tiêu chí:** cả `java` và `javac` báo feature release **25**. Bản cập nhật (phần `.0.x`) có thể khác tùy thời điểm cài; tốt nhất runtime và compiler cùng đến từ một bộ JDK nhất quán.
+**Criteria:** both `java` and `javac` report feature release **25**. The patch component (`.0.x`) varies depending on when you install; ideally runtime and compiler come from the same consistent JDK.
 
-Ngoài version, gọi trực tiếp binary từ `JAVA_HOME` để loại trừ lỗi `PATH`:
+Beyond versions, invoke binaries directly via `JAVA_HOME` to rule out `PATH` issues:
 
 ~~~bash
 # macOS / Linux
@@ -396,17 +396,17 @@ $env:JAVA_HOME
 & (Join-Path $env:JAVA_HOME 'bin\javac.exe') --version
 ~~~
 
-Có thể kiểm tra `java.home` do runtime thực sự dùng:
+You can also inspect the `java.home` property used by the runtime:
 
 ~~~bash
 java -XshowSettings:properties -version
 ~~~
 
-Trong output, tìm thuộc tính `java.home`. Nếu nó chỉ đến JDK khác, shell đang gọi runtime khác với mong đợi. `java.home` là thuộc tính của runtime đang chạy và không nhất thiết có chuỗi ký tự giống tuyệt đối với biến `JAVA_HOME` (do canonical path/symlink), nhưng cả hai cần quy về đúng JDK 25.
+Look for `java.home` in the output. If it points to another JDK, the shell is invoking a different runtime than expected. `java.home` is reported by the running JVM and may not match the `JAVA_HOME` string character-for-character (due to canonical paths/symlinks), but both should resolve to the same JDK 25.
 
-### 7.1. Thử biên dịch và chạy chương trình Java tiêu chuẩn
+### 7.1. Compiling and Running a Standard Java Test Program
 
-Tạo file `VerifyJdk.java` trong một thư mục thử nghiệm riêng:
+Create `VerifyJdk.java` in a dedicated test directory:
 
 ~~~java
 public class VerifyJdk {
@@ -416,52 +416,52 @@ public class VerifyJdk {
 }
 ~~~
 
-Trong terminal đang đứng tại thư mục chứa file:
+In a terminal inside the directory containing the file:
 
 ~~~bash
 javac VerifyJdk.java
 java VerifyJdk
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 JDK feature = 25
 ~~~
 
-Bước này chứng minh `javac` **thực sự biên dịch được**, còn `java` chạy được class vừa tạo. Nếu muốn thêm kiểm tra Java 25 mới mà không phụ thuộc preview, có thể thử **compact source file và instance main** (đã là tính năng chính thức của Java 25):
+This confirms `javac` **can actually compile** and `java` executes the generated class. If you also want a Java 25 check without preview flags, try a **compact source file and instance main** (finalized in Java 25):
 
 ~~~java
-// Lưu thành Hello25.java
+// Save as Hello25.java
 void main() {
     IO.println("Hello from Java " + Runtime.version().feature());
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java Hello25.java
 ~~~
 
-Dự kiến:
+Expected output:
 
 ~~~text
 Hello from Java 25
 ~~~
 
-Ví dụ này sử dụng `IO.println` và cách viết chương trình nguồn gọn thuộc Java 25; **không cần `--enable-preview`**. Nếu không chạy được, hãy đối chiếu `java --version` và xác nhận file đang được mở bởi Java 25 thật. Những chủ đề khác của Java 25 như module import, flexible constructor bodies, `ScopedValue`, key derivation API, AOT cache và JFR sẽ được học riêng sau khi nền tảng JDK đã được kiểm tra.
+This example uses `IO.println` and Java 25's compact source syntax; **`--enable-preview` is not required**. If it fails to run, re-check `java --version` and confirm the file is actually being run by Java 25. Other Java 25 topics such as module imports, flexible constructor bodies, `ScopedValue`, the Key Derivation Function API, AOT cache, and JFR are covered separately once the JDK baseline is verified.
 
-## 8. IDE, Maven, Gradle và CI phải cùng chọn JDK
+## 8. Aligning IDE, Maven, Gradle, and CI on the Same JDK
 
-Lệnh `java` trong terminal đúng chưa đồng nghĩa mọi công cụ đang dùng Java 25:
+Having `java` work in the terminal does not mean every tool is using Java 25:
 
-- **IntelliJ IDEA / Eclipse / VS Code Java:** kiểm tra JDK/SDK được cấu hình cho workspace và cho project; có thể phải chọn lại đường dẫn sau khi cài.
-- **Maven:** kiểm tra runtime Maven bằng `mvn -version`. Nếu build dùng compiler khác, xem thêm Maven Toolchains và cấu hình compiler.
-- **Gradle:** kiểm tra `./gradlew --version` (Unix/macOS) hoặc `.\gradlew.bat --version` (Windows) khi project có Gradle Wrapper. Gradle daemon và Java toolchain có thể dùng JDK khác nhau.
-- **CI/CD:** cấu hình JDK 25 tường minh trong job hoặc toolchain; không dựa vào `java` mặc định của runner.
+- **IntelliJ IDEA / Eclipse / VS Code Java:** check the JDK/SDK configured at both workspace and project level; you may need to re-select the path after installation.
+- **Maven:** check Maven's runtime with `mvn -version`. If builds use another compiler, inspect Maven Toolchains and compiler settings.
+- **Gradle:** run `./gradlew --version` (Unix/macOS) or `.\gradlew.bat --version` (Windows) when the project uses the Gradle Wrapper. The Gradle daemon and Java toolchain can use different JDKs.
+- **CI/CD:** configure JDK 25 explicitly in the job or toolchain; do not rely on a runner's default `java`.
 
-Ví dụ đặt mục tiêu Java 25 cho build Maven (khi Maven compiler plugin và các tool đang dùng hỗ trợ):
+Example setting the Java 25 target for a Maven build (when supported by the Maven Compiler Plugin and tools in use):
 
 ~~~xml
 <properties>
@@ -469,7 +469,7 @@ Ví dụ đặt mục tiêu Java 25 cho build Maven (khi Maven compiler plugin v
 </properties>
 ~~~
 
-Với Gradle Groovy DSL và bản Gradle có hỗ trợ toolchain Java 25:
+With Gradle Groovy DSL and a Gradle version supporting Java 25 toolchains:
 
 ~~~groovy
 java {
@@ -479,67 +479,67 @@ java {
 }
 ~~~
 
-Toolchain giúp build chọn Java 25 có chủ đích. Nhưng một dự án đang chạy trên runtime thấp hơn Java 25 có thể yêu cầu `--release` khác để bảo đảm tương thích ngược; **không tự tăng release mục tiêu chỉ vì vừa cài thêm JDK 25**. Khi nâng cấp, kiểm tra framework, plugin build, test, thư viện và môi trường triển khai trước khi đổi target bytecode.
+Toolchains let builds intentionally select Java 25. However, a project deployed on an older runtime may require a different `--release` to maintain backward compatibility; **never raise the target release simply because you installed JDK 25**. Before upgrading, verify frameworks, build plugins, tests, libraries, and deployment environments before changing the bytecode target.
 
-## 9. Chẩn đoán lỗi thường gặp
+## 9. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân hay gặp | Cách xác minh và khắc phục |
+| Symptom | Common Cause | Verification and Fix |
 |---|---|---|
-| `java` không được nhận diện | Không có `bin` trong `PATH` hoặc terminal chưa nạp environment mới | Kiểm tra `JAVA_HOME`, cập nhật `PATH` rồi mở terminal mới |
-| `java --version` là 25, `javac --version` là 21 | `PATH` có nhiều JDK, mỗi lệnh được tìm từ vị trí khác | Dùng `where.exe` (Windows) hoặc `command -v`/`readlink -f` (Linux) và gọi binary trực tiếp trong `JAVA_HOME` |
-| `JAVA_HOME` trỏ vào `.../bin` | Đặt sai mức thư mục | Đổi sang thư mục **gốc** chứa `bin` |
-| Biến `JAVA_HOME` đúng nhưng lệnh `java` vẫn cũ | Java cũ xuất hiện trước trong `PATH`; terminal chưa mở lại | Kiểm tra thứ tự PATH và khởi động terminal/IDE mới |
-| `JAVA_HOME` trống, nhưng `java` vẫn chạy | Java được tìm từ PATH, chưa thiết lập biến cho công cụ build | Thiết lập `JAVA_HOME` theo JDK đã kiểm chứng |
-| Không thấy `javac` | Chỉ có runtime hoặc đường dẫn bộ compiler không có trong PATH | Cài gói **JDK**, kiểm tra `bin/javac` |
-| `/usr/libexec/java_home -v 25` thất bại trên macOS | JDK chưa cài hoặc chưa được macOS nhận diện | Kiểm tra gói PKG/DMG, `java_home -V` và đúng kiến trúc |
-| `sudo apt install temurin-25-jdk` không tìm thấy gói | Chưa thêm Adoptium APT repository hoặc distro/codename không được hỗ trợ | Kiểm tra keyring, source list và repo trong hướng dẫn Adoptium |
-| Maven/Gradle vẫn dùng Java cũ | Tool hoặc daemon chọn JDK riêng | Xem `mvn -version`, `gradlew --version`, cấu hình toolchain và khởi động lại daemon/IDE |
-| `UnsupportedClassVersionError` khi chạy class build bằng JDK 25 | Runtime quá cũ để đọc class file của Java 25 (major version 69) | Nâng runtime mục tiêu hoặc build với `--release` phù hợp |
-| `error: release version 25 not supported` | Compiler `javac` thực sự thuộc JDK thấp hơn 25 | Kiểm tra `javac --version` và build toolchain |
-| Java chạy trên container nhưng khác host | Container mang JDK riêng, không kế thừa `JAVA_HOME` của host | Kiểm tra trực tiếp trong container và chỉnh base image/toolchain |
-| Cài đúng nhưng lệnh kết quả không nhất quán theo shell | PowerShell, CMD, zsh, bash hoặc IDE khởi tạo môi trường riêng | Kiểm tra trong **đúng process/shell** chạy build hoặc test |
+| `java` is not recognized | `bin` missing from `PATH` or terminal has not reloaded environment | Check `JAVA_HOME`, update `PATH`, and open a new terminal |
+| `java --version` is 25, `javac --version` is 21 | Multiple JDKs in `PATH`, resolving to different locations | Use `where.exe` (Windows) or `command -v`/`readlink -f` (Linux) and test direct binaries under `JAVA_HOME` |
+| `JAVA_HOME` points to `.../bin` | Wrong directory level | Change to the **root** directory containing `bin` |
+| `JAVA_HOME` is right but `java` stays on old version | Older Java appears earlier in `PATH`; terminal not restarted | Check `PATH` ordering and restart terminal/IDE |
+| `JAVA_HOME` is empty, yet `java` runs | `java` resolved via `PATH`, variable not set for build tools | Set `JAVA_HOME` to the verified JDK |
+| `javac` missing | Runtime-only package installed or compiler path absent from `PATH` | Install a **JDK** package and verify `bin/javac` |
+| `/usr/libexec/java_home -v 25` fails on macOS | JDK not installed or not registered with macOS | Check PKG/DMG install, `java_home -V`, and architecture |
+| `sudo apt install temurin-25-jdk` cannot find package | Adoptium APT repo not added or distro/codename unsupported | Verify keyring, sources list, and supported distros in Adoptium docs |
+| Maven/Gradle still uses older Java | Tool or daemon selected a different JDK | Check `mvn -version`, `gradlew --version`, toolchain config, and restart daemon/IDE |
+| `UnsupportedClassVersionError` running JDK 25-built classes | Runtime too old for Java 25 class files (major version 69) | Upgrade target runtime or compile with an appropriate `--release` |
+| `error: release version 25 not supported` | Active `javac` belongs to a JDK older than 25 | Check `javac --version` and build toolchain |
+| Java works in container differently from host | Container uses its own JDK and does not inherit host `JAVA_HOME` | Inspect inside the container and adjust base image/toolchain |
+| Installed correctly, yet output differs by shell | PowerShell, CMD, zsh, bash, or IDE initializes its own environment | Verify inside the **exact process/shell** running builds or tests |
 
-### Cách khoanh vùng không làm hỏng cấu hình cũ
+### Isolating Issues Without Breaking Existing Setups
 
-Với mọi hệ điều hành, ưu tiên trình tự:
+On any operating system, follow this order:
 
-1. Xác minh tồn tại của `bin/java` và `bin/javac` **ngay trong thư mục JDK 25 thật**.
-2. Gọi hai binary bằng **đường dẫn tuyệt đối** để xem version của chính bộ JDK đó.
-3. Chỉnh `JAVA_HOME` trỏ về thư mục gốc và bảo đảm `PATH` ưu tiên thư mục `bin` tương ứng.
-4. Mở terminal mới, xác minh lại `java` và `javac`, sau đó kiểm tra Maven/Gradle/IDE.
-5. Khi môi trường ổn định, mới chạy thử compile/execute hoặc bài thực hành Java 25.
+1. Verify `bin/java` and `bin/javac` exist **inside the real JDK 25 directory**.
+2. Invoke both binaries via **absolute paths** to confirm that exact JDK's version.
+3. Point `JAVA_HOME` to the root directory and ensure `PATH` prioritizes its `bin` folder.
+4. Open a new terminal, re-verify `java` and `javac`, then check Maven/Gradle/IDE.
+5. Once the environment is stable, compile/run tests or Java 25 exercises.
 
-Cách này cũng hữu ích khi machine đang cần đồng thời Java 21 và Java 25. Không cần xóa Java 21 để dùng Java 25: hãy chọn phiên bản theo công việc và giữ cấu hình build có thể tái hiện.
+This approach also helps when a machine needs Java 21 and Java 25 side by side. You do not have to remove Java 21 to use Java 25: select versions per task and keep build configurations reproducible.
 
-## 10. Tiêu chí hoàn thành và câu hỏi tự kiểm tra
+## 10. Completion Criteria and Self-Check Questions
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Đã tải JDK 25 từ nguồn chính thống, đúng OS/CPU; đã kiểm tra file cài và checksum khi có.
-- [ ] Thư mục JDK có cả `bin/java` và `bin/javac`.
-- [ ] `JAVA_HOME` trỏ vào **thư mục gốc** của JDK 25.
-- [ ] `PATH` cho phép gọi đúng binary JDK 25 đang chọn.
-- [ ] `java --version` và `javac --version` cùng hiển thị feature release **25**.
-- [ ] Gọi trực tiếp executable qua `JAVA_HOME` cũng trả bản 25.
-- [ ] File `VerifyJdk.java` biên dịch và chạy, in `JDK feature = 25`.
-- [ ] IDE/build tool đang dùng chọn đúng JDK hoặc toolchain theo mục tiêu project.
-- [ ] Có thể giải thích khác biệt giữa `JAVA_HOME`, `PATH`, `java` và `javac`.
+- [ ] Downloaded JDK 25 from an official source matching OS/CPU; verified installer and checksum where published.
+- [ ] JDK directory contains both `bin/java` and `bin/javac`.
+- [ ] `JAVA_HOME` points to the **root directory** of JDK 25.
+- [ ] `PATH` resolves to the selected JDK 25 binaries.
+- [ ] Both `java --version` and `javac --version` report feature release **25**.
+- [ ] Direct execution via `JAVA_HOME` also reports version 25.
+- [ ] `VerifyJdk.java` compiles and runs, printing `JDK feature = 25`.
+- [ ] Active IDE and build tools use the right JDK or toolchain for the project target.
+- [ ] Can explain the difference between `JAVA_HOME`, `PATH`, `java`, and `javac`.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao nhìn thấy `java --version = 25` **chưa đủ** để kết luận máy đã cấu hình JDK 25 đúng?
-2. Nếu `JAVA_HOME` trỏ vào `.../bin`, điều gì sẽ xảy ra khi công cụ build ghép thêm `/bin/javac`?
-3. Vì sao macOS có thể trả `command -v java = /usr/bin/java` dù đang chạy JDK 25?
-4. Trên máy có Java 21 và 25, nên kiểm tra gì trước khi thay đổi `update-alternatives` hoặc thứ tự PATH?
-5. Khi Maven báo target 25 không được hỗ trợ nhưng `java --version` đã là 25, bạn sẽ kiểm tra lệnh và cấu hình nào?
+1. Why is seeing `java --version = 25` **insufficient** to conclude the machine has JDK 25 configured properly?
+2. If `JAVA_HOME` points to `.../bin`, what happens when a build tool appends `/bin/javac`?
+3. Why can macOS report `command -v java = /usr/bin/java` even when running JDK 25?
+4. On a machine with both Java 21 and 25, what should you check before modifying `update-alternatives` or `PATH` order?
+5. When Maven reports target 25 is unsupported even though `java --version` is 25, which commands and settings should you inspect?
 
-## 11. Tài liệu chính thức
+## 11. Official References
 
-- [Eclipse Adoptium — Install Eclipse Temurin](https://adoptium.net/installation): đường tải JDK, WinGet và lựa chọn cài đặt đa nền tảng.
-- [Eclipse Adoptium — Windows MSI](https://adoptium.net/installation/windows): tính năng PATH và JAVA_HOME của MSI installer.
-- [Eclipse Adoptium — macOS PKG](https://adoptium.net/installation/macOS): cài JDK qua gói PKG trên macOS.
-- [Eclipse Adoptium — Linux packages](https://adoptium.net/installation/linux/): repository và tên gói `temurin-25-jdk`.
-- [Oracle — JDK 25 Installation Guide](https://docs.oracle.com/en/java/javase/25/install/): cài và xác minh Oracle JDK 25 trên Windows, macOS và Linux.
-- [Oracle — Java SE 25 Language Changes](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): các thay đổi ngôn ngữ đã có hiệu lực trong Java 25, gồm compact source files và instance main methods.
+- [Eclipse Adoptium — Install Eclipse Temurin](https://adoptium.net/installation): JDK downloads, WinGet, and cross-platform installation options.
+- [Eclipse Adoptium — Windows MSI](https://adoptium.net/installation/windows): PATH and JAVA_HOME features in the MSI installer.
+- [Eclipse Adoptium — macOS PKG](https://adoptium.net/installation/macOS): installing JDK via PKG on macOS.
+- [Eclipse Adoptium — Linux packages](https://adoptium.net/installation/linux/): repositories and the `temurin-25-jdk` package name.
+- [Oracle — JDK 25 Installation Guide](https://docs.oracle.com/en/java/javase/25/install/): installing and verifying Oracle JDK 25 on Windows, macOS, and Linux.
+- [Oracle — Java SE 25 Language Changes](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): finalized language changes in Java 25, including compact source files and instance main methods.
 
-> **Ghi nhớ:** Điều quan trọng không chỉ là “đã cài Java 25”, mà là **đường dẫn JDK đúng, runtime và compiler cùng phiên bản, công cụ build dùng đúng toolchain**. Đây là nền tảng để thực hành các tính năng Java 25 hiện hành và đánh giá an toàn tác động nâng cấp JDK.
+> **Takeaway:** What matters is not merely “Java 25 is installed,” but **a valid JDK path, matching runtime and compiler versions, and build tools using the right toolchain**. That forms the baseline for practicing current Java 25 features and safely evaluating JDK upgrade impact.

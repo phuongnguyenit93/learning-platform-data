@@ -1,10 +1,10 @@
-# Khớp với class, interface, subtype và array reference
+# Matching classes, interfaces, subtypes, and array references
 
-## 1. Cách `instanceof` xác định một kiểu có khớp hay không
+## 1. How `instanceof` determines whether a type matches
 
-Type pattern của `instanceof` kiểm tra kiểu tham chiếu thực tế của đối tượng tại thời điểm chạy. Kiểu được ghi trong pattern có thể là một lớp, giao diện hoặc kiểu mảng. Nếu đối tượng khớp, pattern variable được ràng buộc với chính đối tượng đó dưới kiểu tĩnh đã khai báo.
+The `instanceof` type pattern checks the actual runtime reference type of the object. The type written in the pattern can be a class, an interface, or an array type. If the object matches, the pattern variable is bound to that same object under the declared static type.
 
-Ví dụ:
+Example:
 
 ~~~java
 Object candidate = "Java";
@@ -14,15 +14,15 @@ if (candidate instanceof String text) {
 }
 ~~~
 
-`candidate` có kiểu tĩnh `Object`, còn đối tượng thực tế là `String`. Phép kiểm tra khớp và biến `text` có kiểu tĩnh `String`.
+`candidate` has static type `Object`, while the actual object is a `String`. The check matches and the variable `text` has static type `String`.
 
-Tính năng pattern matching for `instanceof` là cú pháp chính thức từ Java 16 (JEP 394). Các quy tắc khớp theo lớp, giao diện và mảng dưới đây là quy tắc kiểu tham chiếu của Java, tiếp tục được áp dụng trong các phiên bản hiện đại.
+Pattern matching for `instanceof` is an official syntax introduced in Java 16 (JEP 394). The matching rules for classes, interfaces, and arrays below are Java's reference-type rules, which continue to apply in modern versions.
 
-## 2. Khớp với class và các lớp con
+## 2. Matching classes and subclasses
 
-### 2.1. Pattern kiểu lớp cha nhận cả đối tượng của lớp con
+### 2.1. A superclass-type pattern accepts subclass objects as well
 
-Giả sử có một hệ thống tài liệu:
+Suppose there is a document hierarchy:
 
 ~~~java
 abstract class Document {
@@ -34,19 +34,19 @@ final class Invoice extends Document {
 }
 ~~~
 
-Một đối tượng `Invoice` cũng là một `Document`, vì `Invoice` kế thừa `Document`:
+An `Invoice` object is also a `Document`, because `Invoice` extends `Document`:
 
 ~~~java
 Object candidate = new Invoice();
 
 if (candidate instanceof Document document) {
-    System.out.println("Đây là tài liệu");
+    System.out.println("This is a document");
 }
 ~~~
 
-Pattern `Document document` khớp với đối tượng `Invoice`. Biến `document` có kiểu tĩnh `Document`, không tự động mang kiểu `Invoice` chỉ vì lớp thực tế của đối tượng là `Invoice`.
+The pattern `Document document` matches the `Invoice` object. The variable `document` has static type `Document`; it does not automatically take on the type `Invoice` just because the object's runtime class is `Invoice`.
 
-Nếu cần thành viên riêng của lớp con, kiểm tra bằng pattern cụ thể hơn:
+If you need members specific to the subclass, check with a more specific pattern:
 
 ~~~java
 if (candidate instanceof Invoice invoice) {
@@ -54,47 +54,47 @@ if (candidate instanceof Invoice invoice) {
 }
 ~~~
 
-Như vậy, một pattern kiểu lớp cha thường dùng để xử lý hành vi chung; pattern kiểu lớp con dùng khi thật sự cần hành vi riêng của lớp đó.
+Thus, a superclass pattern is typically used to handle shared behavior; a subclass pattern is used when you genuinely need behavior specific to that class.
 
-### 2.2. Phân nhánh theo các subtype
+### 2.2. Branching across subtypes
 
-Khi cần xử lý một số subtype theo cách khác nhau, có thể đặt các pattern cụ thể trước pattern tổng quát:
+When you need to handle certain subtypes differently, place more specific patterns before more general ones:
 
 ~~~java
 static String describe(Object candidate) {
     if (candidate instanceof Invoice invoice) {
-        return "Hóa đơn số " + invoice.invoiceNumber;
+        return "Invoice number " + invoice.invoiceNumber;
     }
     if (candidate instanceof Document document) {
-        return "Tài liệu: " + document.title;
+        return "Document: " + document.title;
     }
-    return "Đối tượng khác";
+    return "Other object";
 }
 ~~~
 
-Nếu đặt nhánh `Document` trước, một `Invoice` cũng khớp ngay với nhánh đó và không đi đến nhánh `Invoice`. Vì vậy, khi phân nhánh theo cây kế thừa, hãy xử lý subtype cụ thể trước, rồi mới đến kiểu cha tổng quát.
+If you place the `Document` branch first, an `Invoice` matches that branch immediately and never reaches the `Invoice` branch. Therefore, when branching down an inheritance tree, handle specific subtypes first, then the general parent type.
 
-### 2.3. `instanceof` không yêu cầu lớp thực tế trùng khít
+### 2.3. `instanceof` does not require an exact runtime class match
 
-`candidate instanceof Document document` có nghĩa là đối tượng có thể gán cho kiểu `Document`, bao gồm cả instance của lớp con. Nó không phải phép so sánh lớp thực tế để đòi hỏi đối tượng có đúng class `Document`.
+`candidate instanceof Document document` means the object is assignable to type `Document`, including instances of subclasses. It is not an exact runtime class comparison requiring the object to have class `Document` itself.
 
-Nếu nghiệp vụ thật sự yêu cầu đúng lớp runtime, có thể so sánh `getClass()` sau khi đã xử lý `null`:
+If business logic genuinely requires an exact runtime class, you can compare `getClass()` after handling `null`:
 
 ~~~java
 Object candidate = new Invoice();
 
 if (candidate != null && candidate.getClass() == Invoice.class) {
-    System.out.println("Đúng chính xác lớp Invoice");
+    System.out.println("Exactly class Invoice");
 }
 ~~~
 
-So sánh `getClass()` là một yêu cầu khác với kiểm tra subtype. Trong thiết kế hướng đối tượng, nên ưu tiên `instanceof` khi muốn chấp nhận các lớp con và tận dụng đa hình.
+Comparing `getClass()` is a different requirement from checking a subtype. In object-oriented design, prefer `instanceof` when you want to accept subclasses and leverage polymorphism.
 
-## 3. Khớp với interface và các lớp triển khai
+## 3. Matching interfaces and implementing classes
 
-### 3.1. Đối tượng khớp với interface mà lớp triển khai
+### 3.1. An object matches an interface implemented by its class
 
-Một pattern có thể khai báo kiểu là giao diện. Đối tượng khớp nếu lớp thực tế triển khai giao diện đó, trực tiếp hoặc thông qua lớp cha:
+A pattern can declare an interface type. An object matches if its actual class implements that interface, either directly or through a superclass:
 
 ~~~java
 interface Exportable {
@@ -112,7 +112,7 @@ class ArchivedReport extends Report {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Object candidate = new ArchivedReport();
@@ -122,11 +122,11 @@ if (candidate instanceof Exportable exportable) {
 }
 ~~~
 
-`ArchivedReport` kế thừa `Report`, còn `Report` triển khai `Exportable`. Do đó, đối tượng `ArchivedReport` cũng khớp với pattern `Exportable exportable`. Biến `exportable` có kiểu tĩnh là `Exportable`, nên chỉ gọi được các thành viên được khai báo trong giao diện.
+`ArchivedReport` extends `Report`, and `Report` implements `Exportable`. Consequently, an `ArchivedReport` object also matches the pattern `Exportable exportable`. The variable `exportable` has static type `Exportable`, so only members declared in the interface can be called.
 
-### 3.2. Khớp với giao diện cha của một giao diện con
+### 3.2. Matching a superinterface of a subinterface
 
-Giao diện cũng có quan hệ kế thừa:
+Interfaces also have inheritance relationships:
 
 ~~~java
 interface Resource {
@@ -139,18 +139,18 @@ interface ReadableResource extends Resource {
 class FileResource implements ReadableResource {
     @Override
     public String read() {
-        return "Nội dung tệp";
+        return "File content";
     }
 }
 ~~~
 
-Một `FileResource` có thể khớp với cả hai pattern:
+A `FileResource` can match both patterns:
 
 ~~~java
 Object candidate = new FileResource();
 
 if (candidate instanceof Resource resource) {
-    System.out.println("Là một resource");
+    System.out.println("Is a resource");
 }
 
 if (candidate instanceof ReadableResource readable) {
@@ -158,11 +158,11 @@ if (candidate instanceof ReadableResource readable) {
 }
 ~~~
 
-`ReadableResource` là subtype của `Resource`, nên một đối tượng triển khai `ReadableResource` cũng có thể được xem là `Resource`. Kiểu tĩnh của mỗi pattern variable vẫn là kiểu được ghi trong pattern tương ứng.
+`ReadableResource` is a subtype of `Resource`, so an object implementing `ReadableResource` can also be viewed as a `Resource`. The static type of each pattern variable remains the type written in its corresponding pattern.
 
-### 3.3. Một lớp có thể triển khai nhiều interface
+### 3.3. A class can implement multiple interfaces
 
-Các interface không có quan hệ kế thừa trực tiếp vẫn có thể cùng khớp với một đối tượng nếu lớp của đối tượng triển khai cả hai:
+Interfaces without a direct inheritance relationship can still both match the same object if the object's class implements both:
 
 ~~~java
 interface Printable {
@@ -184,7 +184,7 @@ class ReportDocument implements Printable, Auditable {
 Object candidate = new ReportDocument();
 
 if (candidate instanceof Printable printable) {
-    System.out.println("Có thể in");
+    System.out.println("Printable");
 }
 
 if (candidate instanceof Auditable auditable) {
@@ -192,11 +192,11 @@ if (candidate instanceof Auditable auditable) {
 }
 ~~~
 
-Đừng kết luận hai interface không thể khớp chỉ vì chúng không kế thừa lẫn nhau. Một lớp có thể triển khai đồng thời nhiều giao diện, nên cùng một đối tượng có thể thỏa mãn nhiều type pattern.
+Do not conclude that two interfaces cannot match simply because they do not extend each other. A class can implement multiple interfaces simultaneously, so the same object can satisfy multiple type patterns.
 
-### 3.4. Khi nào kiểu class và interface không thể khớp?
+### 3.4. When can a class and interface type not match?
 
-Khả năng khớp còn phụ thuộc vào kiểu tĩnh của biểu thức nguồn và quan hệ kiểu hợp lệ. Nếu kiểu nguồn là một lớp `final` không triển khai một interface nào đó, không thể có lớp con nào mở rộng lớp đó để bổ sung interface:
+Whether a match is possible also depends on the static type of the source expression and valid type relationships. If the source type is a `final` class that does not implement a given interface, no subclass can extend that class to add the interface:
 
 ~~~java
 final class FixedValue {
@@ -207,17 +207,17 @@ interface RunnableTask {
 
 FixedValue candidate = new FixedValue();
 
-// Không hợp lệ: FixedValue là final và không triển khai RunnableTask.
+// Invalid: FixedValue is final and does not implement RunnableTask.
 // if (candidate instanceof RunnableTask task) {
 //     ...
 // }
 ~~~
 
-Ngược lại, nếu kiểu nguồn là một lớp không `final`, một lớp con có thể triển khai thêm interface; phép kiểm tra có thể hợp lệ nếu các quy tắc chuyển đổi kiểu của Java cho phép khả năng đó. Vì vậy, cần xem xét cả kiểu tĩnh, quan hệ kế thừa và việc lớp có thể được mở rộng hay không.
+Conversely, if the source type is a non-`final` class, a subclass could additionally implement the interface; the check may be valid if Java's type conversion rules permit that possibility. Therefore, consider the static type, inheritance relationships, and whether the class can be extended.
 
-## 4. Khớp với array reference
+## 4. Matching array references
 
-Mảng trong Java là đối tượng. Vì vậy, một biểu thức kiểu `Object` có thể được kiểm tra bằng pattern mang kiểu mảng:
+Arrays in Java are objects. Therefore, an expression of type `Object` can be tested with a pattern bearing an array type:
 
 ~~~java
 Object candidate = new String[] { "Java", "16" };
@@ -228,11 +228,11 @@ if (candidate instanceof String[] words) {
 }
 ~~~
 
-Biến `words` có kiểu tĩnh `String[]`. Sau khi khớp, có thể truy cập độ dài, phần tử và các thao tác dành cho mảng chuỗi.
+The variable `words` has static type `String[]`. After matching, you can access its length, elements, and operations for string arrays.
 
-### 4.1. Mảng tham chiếu có tính đồng biến (*array covariance*)
+### 4.1. Reference arrays are covariant (*array covariance*)
 
-Java cho phép mảng của kiểu tham chiếu có thể gán cho mảng của kiểu cha tương ứng. Chẳng hạn, `String[]` là subtype của `Object[]`:
+Java allows an array of a reference type to be assigned to an array of the corresponding supertype. For instance, `String[]` is a subtype of `Object[]`:
 
 ~~~java
 Object candidate = new String[] { "A", "B" };
@@ -242,24 +242,24 @@ if (candidate instanceof Object[] elements) {
 }
 ~~~
 
-Pattern `Object[] elements` khớp với một đối tượng `String[]`, vì mọi phần tử `String` cũng là `Object`. Biến `elements` có kiểu tĩnh `Object[]`, dù kiểu runtime của mảng vẫn là `String[]`.
+The pattern `Object[] elements` matches a `String[]` object, because every `String` element is also an `Object`. The variable `elements` has static type `Object[]`, even though the runtime type of the array remains `String[]`.
 
-Tính đồng biến của mảng có một hệ quả cần chú ý:
+Array covariance has a consequence worth noting:
 
 ~~~java
 Object candidate = new String[] { "A", "B" };
 
 if (candidate instanceof Object[] elements) {
-    elements[0] = "Java"; // Hợp lệ
-    // elements[1] = 16;  // Biên dịch được nhưng ném ArrayStoreException
+    elements[0] = "Java"; // Valid
+    // elements[1] = 16;  // Compiles but throws ArrayStoreException
 }
 ~~~
 
-Phép kiểm tra pattern xác nhận đối tượng là một `Object[]` theo quan hệ subtype, nhưng không biến mảng `String[]` thực tế thành mảng có thể chứa mọi loại `Object`. JVM vẫn kiểm tra kiểu phần tử lúc ghi; nếu ghi một `Integer` vào mảng `String[]`, thao tác ném `ArrayStoreException`.
+The pattern check confirms that the object is an `Object[]` by subtype relationship, but it does not turn the actual `String[]` array into an array that can hold arbitrary `Object` instances. The JVM still checks the element type on writes; writing an `Integer` into a `String[]` array throws `ArrayStoreException`.
 
-### 4.2. Mảng kiểu nguyên thủy không phải `Object[]`
+### 4.2. Primitive arrays are not `Object[]`
 
-Mảng có phần tử kiểu nguyên thủy vẫn là đối tượng, nhưng `int[]` không phải subtype của `Object[]`:
+Arrays with primitive elements are still objects, but `int[]` is not a subtype of `Object[]`:
 
 ~~~java
 Object candidate = new int[] { 10, 20, 30 };
@@ -268,19 +268,19 @@ if (candidate instanceof int[] numbers) {
     System.out.println(numbers[0]);
 }
 
-// Không khớp: int[] không phải Object[].
+// Does not match: int[] is not Object[].
 if (candidate instanceof Object[] objects) {
-    // Không được thực thi.
+    // Not executed.
 }
 ~~~
 
-`int` là kiểu nguyên thủy, không phải kiểu tham chiếu con của `Object`. Vì vậy, mảng `int[]` không thể được xem là `Object[]`. Đây là điểm khác với `String[]`, vì `String` là kiểu tham chiếu.
+`int` is a primitive type, not a reference subtype of `Object`. Therefore, an `int[]` array cannot be treated as an `Object[]`. This differs from `String[]`, because `String` is a reference type.
 
-Nếu cần xử lý chung một mảng bất kỳ, có thể kiểm tra kiểu `Object` hoặc các interface mà mọi mảng triển khai, thay vì giả định mọi mảng đều là `Object[]`.
+If you need to handle an arbitrary array generically, you can check `Object` or the interfaces implemented by all arrays, rather than assuming every array is an `Object[]`.
 
-### 4.3. Mảng nhiều chiều là mảng của các mảng
+### 4.3. Multidimensional arrays are arrays of arrays
 
-Mảng nhiều chiều trong Java thực chất là mảng mà mỗi phần tử có thể là một mảng khác:
+Multidimensional arrays in Java are actually arrays whose elements can each be another array:
 
 ~~~java
 Object matrix = new int[][] {
@@ -296,9 +296,9 @@ if (matrix instanceof Object[] rows) {
 }
 ~~~
 
-`int[][]` là một mảng có phần tử kiểu `int[]`. Mỗi `int[]` là một đối tượng, nên `int[][]` có thể khớp với `Object[]`. Tuy nhiên, `int[][]` không phải `Object[][]`, bởi `int[]` không phải subtype của `Object[]`.
+`int[][]` is an array whose elements have type `int[]`. Each `int[]` is an object, so `int[][]` can match `Object[]`. However, `int[][]` is not `Object[][]`, because `int[]` is not a subtype of `Object[]`.
 
-Với mảng chuỗi hai chiều, quan hệ khác đi:
+With a two-dimensional string array, the relationship is different:
 
 ~~~java
 Object matrix = new String[][] {
@@ -311,47 +311,47 @@ if (matrix instanceof Object[][] rows) {
 }
 ~~~
 
-`String[][]` có thể khớp với `Object[][]`, vì `String[]` là subtype của `Object[]`.
+`String[][]` can match `Object[][]`, because `String[]` is a subtype of `Object[]`.
 
-### 4.4. Mọi array đều là Object và triển khai Cloneable, Serializable
+### 4.4. Every array is an Object and implements Cloneable and Serializable
 
-Trong Java, tất cả kiểu mảng đều là kiểu tham chiếu con của `Object` và triển khai hai interface đánh dấu `Cloneable` và `java.io.Serializable`. Điều này đúng cả với mảng kiểu nguyên thủy:
+In Java, all array types are reference subtypes of `Object` and implement the two marker interfaces `Cloneable` and `java.io.Serializable`. This is true even for primitive arrays:
 
 ~~~java
 Object candidate = new int[] { 1, 2, 3 };
 
 if (candidate instanceof Cloneable cloneable) {
-    System.out.println("Mảng hỗ trợ clone");
+    System.out.println("Array supports cloning");
 }
 
 if (candidate instanceof java.io.Serializable serializable) {
-    System.out.println("Mảng có thể được serialize theo cơ chế Java");
+    System.out.println("Array can be serialized by Java's mechanism");
 }
 ~~~
 
-Các pattern trên kiểm tra interface mà đối tượng mảng triển khai. Chúng không có nghĩa là `int[]` có thể khớp với `Object[]`; hai quan hệ kiểu này khác nhau.
+The patterns above check the interfaces implemented by the array object. They do not mean `int[]` can match `Object[]`; those two type relationships are distinct.
 
-## 5. Tổng hợp quan hệ khớp
+## 5. Summary of matching relationships
 
-| Kiểu đối tượng thực tế | Pattern | Kết quả |
+| Actual object type | Pattern | Result |
 | --- | --- | --- |
-| `Invoice` kế thừa `Document` | `Document document` | Khớp |
-| `ArchivedReport` kế thừa lớp triển khai `Exportable` | `Exportable exportable` | Khớp |
-| `FileResource` triển khai `ReadableResource`, giao diện này mở rộng `Resource` | `Resource resource` | Khớp |
-| `ReportDocument` triển khai hai interface | `Printable printable` hoặc `Auditable auditable` | Cả hai đều khớp |
-| `String[]` | `Object[] elements` | Khớp nhờ array covariance |
-| `int[]` | `Object[] elements` | Không khớp |
-| `int[][]` | `Object[] rows` | Khớp |
-| `int[][]` | `Object[][] rows` | Không khớp |
-| Bất kỳ mảng nào | `Cloneable value` | Khớp |
+| `Invoice` extending `Document` | `Document document` | Matches |
+| `ArchivedReport` extending a class implementing `Exportable` | `Exportable exportable` | Matches |
+| `FileResource` implementing `ReadableResource`, which extends `Resource` | `Resource resource` | Matches |
+| `ReportDocument` implementing two interfaces | `Printable printable` or `Auditable auditable` | Both match |
+| `String[]` | `Object[] elements` | Matches due to array covariance |
+| `int[]` | `Object[] elements` | Does not match |
+| `int[][]` | `Object[] rows` | Matches |
+| `int[][]` | `Object[][] rows` | Does not match |
+| Any array | `Cloneable value` | Matches |
 
-## 6. Cách chọn pattern phù hợp
+## 6. How to choose the right pattern
 
-- Dùng pattern lớp cha khi muốn xử lý mọi subtype theo hành vi chung.
-- Dùng pattern lớp con khi cần thành viên hoặc hành vi riêng của subtype đó; đặt nhánh cụ thể trước nhánh tổng quát.
-- Dùng pattern interface khi chỉ quan tâm đến khả năng/hợp đồng mà đối tượng cung cấp, kể cả khi nhiều lớp không cùng một nhánh kế thừa.
-- Dùng pattern mảng cụ thể như `String[]` hoặc `int[]` khi cần làm việc với phần tử theo đúng kiểu.
-- Chỉ dùng `Object[]` khi chấp nhận mọi mảng có phần tử là kiểu tham chiếu; mảng kiểu nguyên thủy một chiều như `int[]` không khớp.
-- Nhớ rằng array covariance có thể dẫn đến `ArrayStoreException` khi ghi phần tử sai kiểu runtime.
+- Use a superclass pattern when you want to handle all subtypes via shared behavior.
+- Use a subclass pattern when you need members or behavior specific to that subtype; place specific branches before general ones.
+- Use an interface pattern when you only care about the capability/contract the object provides, even when multiple classes are not in the same inheritance branch.
+- Use a concrete array pattern such as `String[]` or `int[]` when you need to work with elements in their exact type.
+- Use `Object[]` only when accepting any array whose elements are reference types; one-dimensional primitive arrays such as `int[]` do not match.
+- Remember that array covariance can lead to `ArrayStoreException` when writing an element of the wrong runtime type.
 
-**Ghi nhớ:** type pattern khớp theo quan hệ kiểu của đối tượng, không đòi hỏi tên lớp runtime phải trùng với kiểu pattern. Quan hệ kế thừa, triển khai interface và quy tắc subtype của mảng quyết định phép khớp; kiểu được khai báo trong pattern quyết định các thành viên mà pattern variable có thể sử dụng.
+**Remember:** a type pattern matches according to the object's type relationships and does not require the runtime class name to match the pattern type. Inheritance, interface implementation, and array subtyping rules govern the match; the type declared in the pattern determines which members the pattern variable can use.

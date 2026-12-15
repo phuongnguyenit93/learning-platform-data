@@ -1,10 +1,10 @@
-# Chẩn đoán dấu mở, dấu đóng hoặc xuống dòng sai trong Java text block (Java 15+)
+# Diagnosing Invalid Opening, Closing, or Newline Behavior in Java Text Blocks (Java 15+)
 
-Text block là một biểu thức tạo `String` nhiều dòng, viết giữa hai dấu phân cách gồm **ba dấu nháy kép liên tiếp** (`"""`). Khi gặp lỗi, cần phân biệt hai nhóm: **lỗi cú pháp khiến `javac` không biên dịch** và **chuỗi biên dịch được nhưng chứa dấu xuống dòng/khoảng trắng khác dự kiến**. Tính năng này là cú pháp Java chính thức từ Java 15 và vẫn áp dụng trong các JDK hiện hành.
+A text block is an expression that produces a multi-line `String`, written between two delimiters of **three consecutive double quotes** (`"""`). When diagnosing issues, distinguish between two categories: **syntax errors that prevent `javac` from compiling** and **strings that compile cleanly yet contain unexpected newlines or whitespace**. This feature has been official Java syntax since Java 15 and continues to apply in current JDKs.
 
-## 1. Nhận diện đúng hai dấu phân cách
+## 1. Identifying the Two Delimiters Correctly
 
-Một text block hợp lệ có dạng:
+A valid text block has the form:
 
 ```java
 String message = """
@@ -13,47 +13,47 @@ String message = """
         """;
 ```
 
-- **Dấu mở**: đúng ba dấu `"`, có thể theo sau bởi khoảng trắng ngang, nhưng **bắt buộc phải có ký tự kết thúc dòng ngay sau đó**. Nội dung không được viết trên cùng dòng với dấu mở. Ký tự kết thúc dòng sau dấu mở là thành phần cú pháp, **không tự tạo một `\n` ở đầu chuỗi**.
-- **Dấu đóng**: đúng ba dấu `"`; có thể ở một dòng riêng hoặc ở cuối dòng nội dung. Không cần xuống dòng sau dấu đóng. Dấu `;` kết thúc câu lệnh gán, không thuộc chuỗi.
-- Dấu `"` đơn hoặc cặp `""` **được phép xuất hiện bên trong** text block. Một chuỗi ba dấu nháy kép liên tiếp trong nội dung cần được escape để không bị hiểu là dấu đóng.
+- **Opening delimiter**: exactly three `"` characters, optionally followed by horizontal whitespace, but **mandatorily followed immediately by a line terminator**. Content must not be written on the same line as the opening delimiter. The line terminator after the opening delimiter is a syntactic component and **does not automatically produce a leading `\n` in the string**.
+- **Closing delimiter**: exactly three `"` characters; it may be on its own line or at the end of a content line. No newline is required after the closing delimiter. The `;` ends the assignment statement and is not part of the string.
+- Single `"` or pairs `""` **are permitted inside** a text block. A sequence of three consecutive double quotes in the content must be escaped so it is not parsed as the closing delimiter.
 
-Ví dụ trên tạo chuỗi tương đương `"Xin chào\nJava\n"`: có ký tự LF (`\n`) **sau** `Java` vì dấu đóng ở dòng kế tiếp.
+The example above produces a string equivalent to `"Xin chào\nJava\n"`: there is an LF (`\n`) **after** `Java` because the closing delimiter is on the next line.
 
-## 2. Lỗi dấu mở: thiếu xuống dòng sau ba dấu nháy
+## 2. Opening Delimiter Error: Missing Newline After Triple Quotes
 
-**Sai – không biên dịch:**
+**Invalid – does not compile:**
 
 ```java
 String title = """Xin chào""";
 ```
 
-`"""` ngay trước `Xin` chưa tạo dấu mở hợp lệ: trình biên dịch yêu cầu một **line terminator thật** sau dấu mở. Viết `\n` bằng hai ký tự backslash và `n` trên chính dòng mở cũng không đáp ứng quy tắc này; escape chỉ được xử lý khi text block đã hợp lệ.
+`"""` immediately before `Xin` does not form a valid opening delimiter: the compiler requires an **actual line terminator** after the opening delimiter. Writing `\n` as the two characters backslash and `n` on the opening line does not satisfy this rule either; escapes are processed only once the text block itself is syntactically valid.
 
-**Đúng:**
+**Valid:**
 
 ```java
 String title = """
         Xin chào""";
 ```
 
-Giá trị là `"Xin chào"` (không có LF cuối). Nếu chuỗi chỉ có một dòng đơn giản, `String title = "Xin chào";` cũng phù hợp và dễ đọc.
+The value is `"Xin chào"` (no trailing LF). If the string is just a simple single line, `String title = "Xin chào";` is also appropriate and readable.
 
-**Cách nhận diện:** Khi `javac` báo lỗi gần `"""` ở dòng khai báo, trước tiên xem giữa ba dấu mở và nội dung có **xuống dòng vật lý** hay không. Đừng sửa dấu đóng trước khi sửa dấu mở.
+**How to spot it:** When `javac` reports an error near `"""` on the declaration line, first check whether there is a **physical newline** between the opening triple quotes and the content. Do not edit the closing delimiter before fixing the opening delimiter.
 
-## 3. Lỗi dấu đóng: thiếu, thừa hoặc bị đóng quá sớm
+## 3. Closing Delimiter Errors: Missing, Extra, or Closed Too Early
 
-**Sai – không có dấu đóng ba nháy kép:**
+**Invalid – missing triple double-quote closing delimiter:**
 
 ```java
 String data = """
         first
         second
-        ""; // chỉ hai dấu nháy kép
+        ""; // only two double quotes
 ```
 
-Hai dấu `""` cuối chưa đóng text block. Trình biên dịch có thể tiếp tục đọc các dòng kế tiếp như nội dung cho đến khi gặp ba dấu nháy kép hoặc hết tệp rồi báo lỗi. Hãy xác định cặp dấu phân cách thực tế, không chỉ nhìn vị trí dòng được trình biên dịch gạch chân.
+The final two quotes `""` do not close the text block. The compiler may keep reading subsequent lines as content until it encounters three double quotes or reaches end-of-file and reports an error. Trace the actual delimiter pairs rather than looking solely at the line underlined by the compiler.
 
-**Đúng:**
+**Valid:**
 
 ```java
 String data = """
@@ -62,7 +62,7 @@ String data = """
         """;
 ```
 
-Vấn đề ngược lại là **ba dấu nháy kép nằm ngay trong nội dung**: chúng có thể bị coi là dấu đóng sớm, khiến phần mã theo sau không còn nằm trong chuỗi. Với một hoặc hai dấu nháy kép, không cần escape:
+The opposite issue is **three consecutive double quotes appearing inside the content**: they can be treated as an early closing delimiter, leaving the code that follows outside the string. For one or two double quotes, no escaping is needed:
 
 ```java
 String quote = """
@@ -70,7 +70,7 @@ String quote = """
         """;
 ```
 
-Nếu muốn tạo **chính ba ký tự `"""`** trong giá trị chuỗi, escape **ít nhất một** dấu nháy kép của dãy đó:
+If you want to produce **the exact three characters `"""`** in the string value, escape **at least one** double quote in that sequence:
 
 ```java
 String marker = """
@@ -78,11 +78,11 @@ String marker = """
         """;
 ```
 
-Giá trị tương đương `"Dấu phân cách là \"\"\"\n"`. Đừng thêm `\` tùy tiện trước dấu đóng thực sự: nó có thể biến một phần dấu đóng thành nội dung và làm text block không kết thúc.
+The value is equivalent to `"Dấu phân cách là \"\"\"\n"`. Do not carelessly place `\` before the actual closing delimiter: it can turn part of the closing delimiter into content and leave the text block unclosed.
 
-## 4. Lỗi xuống dòng: biên dịch được nhưng chuỗi khác mong đợi
+## 4. Newline Errors: Compiles Cleanly but Produces an Unexpected String
 
-### 4.1. LF cuối chuỗi phụ thuộc vị trí dấu đóng
+### 4.1. Trailing LF Depends on Closing Delimiter Position
 
 ```java
 String withLf = """
@@ -95,12 +95,12 @@ String withoutLf = """
         B""";
 ```
 
-- `withLf` bằng `"A\nB\n"`: xuống dòng ở cuối `B` nằm **trong** text block vì dấu đóng ở dòng sau.
-- `withoutLf` bằng `"A\nB"`: dấu đóng nằm ngay sau `B`, vì vậy **không có LF cuối**.
+- `withLf` equals `"A\nB\n"`: the newline at the end of `B` is **inside** the text block because the closing delimiter is on the next line.
+- `withoutLf` equals `"A\nB"`: the closing delimiter sits immediately after `B`, so there is **no trailing LF**.
 
-Đây là nguyên nhân thường gặp khi kiểm tra `equals`, so sánh JSON/text, đọc snapshot hoặc ghi nội dung ra tệp. `println` còn tự in thêm xuống dòng, nên chỉ nhìn kết quả in có thể gây nhầm lẫn.
+This is a frequent cause of failures when checking `equals`, comparing JSON/text, reading snapshots, or writing content to files. `println` also appends its own newline, so visually inspecting printed output alone can mislead you.
 
-### 4.2. Dòng trống sau dấu mở là nội dung thật
+### 4.2. A Blank Line After the Opening Delimiter Is Real Content
 
 ```java
 String value = """
@@ -109,13 +109,13 @@ String value = """
         """;
 ```
 
-Giá trị là `"\nA\n"`. Dấu xuống dòng bắt buộc **ngay sau** `"""` mở không nằm trong giá trị; **dòng trống tiếp theo** mới tạo LF ở đầu. Nếu xuất hiện LF thừa, hãy kiểm tra có dòng trống thực sự ngay sau dấu mở hay không.
+The value is `"\nA\n"`. The mandatory newline **immediately after** opening `"""` is not in the value; the **following blank line** creates the leading LF. If an extra leading LF appears, check whether there is an actual blank line right after the opening delimiter.
 
-### 4.3. Kết thúc dòng trong mã nguồn được chuẩn hóa thành LF
+### 4.3. Source Line Endings Are Normalized to LF
 
-Bất kể tệp `.java` dùng CRLF (Windows), CR hay LF, ký tự kết thúc dòng **của nội dung text block** được chuẩn hóa thành `\n` (LF). Đừng mặc định text block dùng `System.lineSeparator()`. Nếu một API thực sự cần kết thúc dòng theo hệ điều hành, chuyển đổi có chủ đích ở ranh giới xuất dữ liệu, chẳng hạn `value.replace("\n", System.lineSeparator())` khi nội dung không chứa LF có ý nghĩa khác.
+Regardless of whether the `.java` file uses CRLF (Windows), CR, or LF, line endings **in text block content** are normalized to `\n` (LF). Do not assume a text block uses `System.lineSeparator()`. If an API truly requires OS-specific line endings, convert intentionally at the output boundary, such as `value.replace("\n", System.lineSeparator())` when content does not contain LF with another meaning.
 
-### 4.4. Backslash ngay trước xuống dòng sẽ nối hai dòng
+### 4.4. A Backslash Immediately Before a Newline Joins Two Lines
 
 ```java
 String joined = """
@@ -123,16 +123,16 @@ String joined = """
         Beta""";
 ```
 
-Giá trị là `"AlphaBeta"`. Dấu `\` ngay trước **line terminator** là cú pháp tiếp dòng, làm mất ký tự xuống dòng đó. Phân biệt rõ:
+The value is `"AlphaBeta"`. A `\` immediately before a **line terminator** is line continuation syntax, removing that newline. Distinguish clearly:
 
-- Ký tự xuống dòng thật trong nội dung: thường tạo `\n`.
-- Escape `\n` (backslash + chữ `n` trong mã nguồn): tạo một LF trong giá trị, sau bước xử lý escape.
-- Backslash `\` ngay trước xuống dòng thật: **loại bỏ** xuống dòng tại vị trí đó.
-- `\s`: tạo một dấu cách và hữu ích nếu cần giữ dấu cách ở cuối dòng.
+- Actual newline in content: normally produces `\n`.
+- Escape `\n` (backslash + letter `n` in source): produces an LF in the value during escape processing.
+- Backslash `\` immediately before an actual newline: **removes** the newline at that position.
+- `\s`: produces a space and is useful when you need to preserve a trailing space on a line.
 
-### 4.5. Thụt lề và dấu cách cuối dòng bị xử lý
+### 4.5. Indentation and Trailing Spaces Are Stripped
 
-Java loại bỏ **incidental indentation** (phần thụt lề chung) và các khoảng trắng thừa ở cuối dòng trong text block. Khi dấu đóng ở dòng riêng, độ thụt lề của dòng dấu đóng cũng tham gia xác định lề chung.
+Java strips **incidental indentation** (common indentation) and excess trailing whitespace on lines in a text block. When the closing delimiter is on its own line, its indentation also participates in determining the common indentation.
 
 ```java
 String plain = """
@@ -144,7 +144,7 @@ String fourSpaces = """
         """;
 ```
 
-`plain` là `"text\n"`; `fourSpaces` là `"    text\n"` (bốn dấu cách đầu nội dung vẫn còn). Nếu copy code làm đổi khoảng trắng bên trái hoặc lẫn tab với space, chuỗi có thể đổi dù dấu phân cách vẫn hợp lệ. Khi cần giữ dấu cách cuối dòng, viết `\s` tại vị trí cần giữ thay vì dựa vào dấu cách vô hình trong trình soạn thảo:
+`plain` is `"text\n"`; `fourSpaces` is `"    text\n"` (the four leading spaces of the content remain). If copying code alters leading whitespace or mixes tabs with spaces, the string value can change even though the delimiters remain valid. When you need to preserve a trailing space, write `\s` at the desired position instead of relying on invisible spaces in an editor:
 
 ```java
 String trailingSpace = """
@@ -152,26 +152,26 @@ String trailingSpace = """
         """;
 ```
 
-Giá trị là `"A \n"`: có một dấu cách sau `A`, rồi LF.
+The value is `"A \n"`: one space after `A`, followed by LF.
 
-## 5. Bảng chẩn đoán nhanh
+## 5. Quick Diagnostic Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh và sửa |
+| Symptom | Common Cause | How to Verify and Fix |
 |---|---|---|
-| Lỗi biên dịch ngay tại `"""` mở | Nội dung đặt cùng dòng với dấu mở; thiếu xuống dòng vật lý | Đưa nội dung xuống dòng tiếp theo; giữ đúng ba dấu nháy kép |
-| Lỗi chuỗi chưa kết thúc, thông báo ở cuối tệp | Chưa có dấu đóng `"""`, hoặc đã escape nhầm dấu đóng | Tìm cặp ba dấu nháy kép theo thứ tự từ dấu mở |
-| Các dòng Java sau chuỗi báo lỗi cú pháp | Dãy `"""` trong nội dung đóng chuỗi sớm | Escape một dấu trong dãy ba nháy kép cần giữ |
-| `equals(...)` trả `false` dù chữ trông giống nhau | Thừa/thiếu LF cuối, LF đầu hoặc khoảng trắng | So sánh `length()`, `endsWith("\n")` và in ký tự điều khiển dạng nhìn thấy |
-| Text block có LF dù mã nguồn là CRLF | Java chuẩn hóa line terminator thành LF | So sánh với `"\n"`, chỉ chuyển sang line separator hệ điều hành khi cần |
-| Hai dòng bị ghép thành một | Có backslash ngay trước xuống dòng | Xóa dấu tiếp dòng `\` nếu muốn giữ LF |
-| Mất dấu cách cuối dòng | Java xóa trailing whitespace | Dùng `\s` khi dấu cách là dữ liệu có ý nghĩa |
-| Còn hoặc mất dấu cách đầu dòng | Lề chung và vị trí dấu đóng quyết định thụt lề | Căn chỉnh nội dung/dấu đóng, kiểm tra tab/space; bật `-Xlint:text-blocks` khi phù hợp |
+| Compile error right at opening `"""` | Content placed on the same line as opening delimiter; missing physical newline | Move content to the next line; keep exactly three double quotes |
+| Unclosed string error reported near end of file | Missing closing `"""`, or closing delimiter was accidentally escaped | Match triple double-quote pairs sequentially from the opening delimiter |
+| Java lines after the string report syntax errors | A `"""` sequence in content closed the string early | Escape one quote in the triple-quote sequence you want to keep |
+| `equals(...)` returns `false` even though text looks identical | Extra/missing trailing LF, leading LF, or whitespace | Check `length()`, `endsWith("\n")`, and print control characters visibly |
+| Text block has LF even though source file uses CRLF | Java normalizes line terminators to LF | Compare against `"\n"`, and convert to OS line separator only when needed |
+| Two lines are merged into one | Backslash immediately precedes the newline | Remove the `\` line-continuation marker if you want to keep LF |
+| Trailing space on a line disappears | Java strips trailing whitespace | Use `\s` when trailing space is meaningful data |
+| Leading spaces remain or disappear unexpectedly | Common indentation and closing delimiter position determine stripping | Align content/closing delimiter, check tabs vs. spaces; enable `-Xlint:text-blocks` when helpful |
 
-Thông báo của `javac` có thể khác giữa các phiên bản hoặc do lỗi thứ cấp; **vị trí lỗi đầu tiên và cặp dấu phân cách thực tế** đáng tin cậy hơn việc đoán từ một thông báo đơn lẻ.
+`javac` error messages can differ across versions or reflect secondary errors; **the first error location and actual delimiter pairs** are more reliable than guessing from a single diagnostic message.
 
-## 6. Chương trình kiểm chứng tự chạy (Java 17+)
+## 6. Self-Contained Verification Program (Java 17+)
 
-Lưu **đúng tên tệp** `TextBlockCheck.java`. Đây là chương trình độc lập; các đoạn đánh dấu *Sai* phía trên chỉ dùng để nhận diện lỗi và **không** được ghép vào tệp này.
+Save with the **exact filename** `TextBlockCheck.java`. This is a standalone program; the snippets marked *Invalid* above are only for recognizing errors and must **not** be placed in this file.
 
 ```java
 public class TextBlockCheck {
@@ -210,14 +210,14 @@ public class TextBlockCheck {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa tệp bằng JDK 17 trở lên:
+Compile and run in the directory containing the file using JDK 17 or later:
 
 ```bash
 javac TextBlockCheck.java
 java TextBlockCheck
 ```
 
-**stdout chính xác:**
+**Exact stdout:**
 
 ```text
 withLf=Alpha\nBeta\n
@@ -228,18 +228,18 @@ withLf.endsWithLF=true
 withoutLf.endsWithLF=false
 ```
 
-Hàm `visible` chuyển backslash, CR, LF, TAB thành dạng có thể nhìn thấy. Nhờ đó `"A\n"` khác rõ `"A"`; việc `println` tự thêm xuống dòng không còn che lấp ký tự cuối thực sự của chuỗi. Với lỗi thụt lề, có thể kiểm tra thêm `value.length()` hoặc `value.codePoints().toArray()` để thấy các ký tự khoảng trắng.
+The `visible` method converts backslashes, CR, LF, and TAB into visible representations. This makes `"A\n"` clearly distinct from `"A"`; `println`'s own appended newline no longer obscures the string's true final character. For indentation issues, you can also inspect `value.length()` or `value.codePoints().toArray()` to observe whitespace characters.
 
-## 7. Quy trình sửa lỗi trong dự án
+## 7. Project Troubleshooting Workflow
 
-1. **Biên dịch trước**: `javac TextBlockCheck.java` hoặc lệnh build của dự án; ưu tiên sửa lỗi cú pháp đầu tiên. Không xử lý lỗi so sánh chuỗi trước khi mã biên dịch.
-2. **Rà dấu mở**: đủ ba nháy kép, sau đó là xuống dòng thật; không đặt ký tự nội dung cùng dòng.
-3. **Rà dấu đóng**: đủ ba nháy kép, đúng vị trí mong muốn; tìm dãy ba nháy kép trong nội dung và escape nếu cần.
-4. **Xác định LF cuối/đầu**: đóng ở dòng riêng hay ngay sau ký tự cuối; có dòng trống sau dấu mở không.
-5. **Tìm escape và khoảng trắng**: kiểm tra `\` ở cuối dòng, `\n`, `\s`, thụt lề của dấu đóng, tab lẫn space. Có thể dùng `javac -Xlint:text-blocks TextBlockCheck.java` để nhận cảnh báo liên quan đến khoảng trắng khi trình biên dịch phát hiện.
-6. **So sánh giá trị thật**: dùng `visible`, `endsWith("\n")`, `equals` hoặc kiểm thử cụ thể; không đánh giá qua ảnh chụp hoặc mắt thường.
-7. **Kiểm tra lại tác động**: nếu chuỗi là JSON, SQL, HTML hoặc nội dung tệp, xác nhận định dạng đích có yêu cầu LF cuối và thụt lề nào. Sửa tại text block theo hợp đồng dữ liệu mong muốn.
+1. **Compile first**: run `javac TextBlockCheck.java` or your project's build command; fix syntax errors first. Do not debug string comparison failures before the code compiles.
+2. **Check the opening delimiter**: three double quotes, followed by a real newline; no content characters on the same line.
+3. **Check the closing delimiter**: three double quotes in the intended position; scan content for any triple double-quote sequences and escape if needed.
+4. **Determine trailing/leading LF**: closing on its own line vs. right after the last character; check whether there is a blank line after the opening delimiter.
+5. **Check escapes and whitespace**: inspect `\` at line ends, `\n`, `\s`, closing delimiter indentation, and mixed tabs/spaces. You can run `javac -Xlint:text-blocks TextBlockCheck.java` to receive whitespace-related compiler warnings when detected.
+6. **Compare actual values**: use `visible`, `endsWith("\n")`, `equals`, or targeted tests; do not judge from screenshots or visual inspection.
+7. **Re-verify downstream impact**: if the string is JSON, SQL, HTML, or file content, confirm what trailing LF and indentation the target format expects. Adjust the text block according to the expected data contract.
 
-**Ghi nhớ:** Dấu mở phải xuống dòng; dấu đóng quyết định LF cuối; ba nháy kép trong nội dung cần escape; và thụt lề/escape có thể làm giá trị thực khác với những gì thấy trên màn hình. Đây là các quy tắc text block vẫn được sử dụng trong Java hiện hành.
+**Key takeaway:** The opening delimiter must be followed by a newline; the closing delimiter governs the trailing LF; triple double quotes in content must be escaped; and indentation/escapes can make the actual value differ from what appears on screen. These are the text block rules still used in current Java.
 
-Tham khảo chính thức: [Oracle — Text Blocks (Java 25)](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html) và [Java Language Specification §3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6).
+Official references: [Oracle — Text Blocks (Java 25)](https://docs.oracle.com/en/java/javase/25/language/text-blocks.html) and [Java Language Specification §3.10.6 — Text Blocks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6).

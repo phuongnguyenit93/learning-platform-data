@@ -1,161 +1,161 @@
-# Chọn phiên bản class file đích tương thích môi trường chạy
+# Choosing a Target Class File Version Compatible with the Runtime Environment
 
-Một ứng dụng Java có thể được biên dịch bằng JDK mới nhưng vẫn phải chạy trên JDK cũ hơn. Để làm được điều đó, cần chọn **mức Java thấp nhất mà hệ thống triển khai phải hỗ trợ** và biên dịch toàn bộ mã nguồn theo mức đó. Phiên bản class file quyết định JVM có đọc được bytecode hay không; API được dùng trong lúc biên dịch quyết định chương trình có gọi được các lớp và phương thức tồn tại trên runtime mục tiêu hay không.
+A Java application can be compiled with a newer JDK while still needing to run on an older JDK. To achieve this, you must select the **lowest Java version that the deployment environment must support** and compile all source code against that level. The class file version determines whether the JVM can read the bytecode; the APIs used at compile time determine whether the program can invoke classes and methods that exist on the target runtime.
 
-Trong môi trường hiện tại, JDK 27 là bản GA mới nhất; JDK 28 đang ở giai đoạn Early Access. Java 23 tương ứng class-file major version 67, Java 27 là 71. Khi dùng compiler mới để phát hành cho Java 23, lựa chọn thông thường là `javac --release 23`.
+Currently, JDK 27 is the latest GA release; JDK 28 is in Early Access. Java 23 corresponds to class-file major version 67, and Java 27 is 71. When using a newer compiler to release for Java 23, the standard option is `javac --release 23`.
 
-## 1. Phiên bản class file là gì?
+## 1. What Is a Class File Version?
 
-Mỗi file `.class` có header nhận diện định dạng và hai trường version:
+Every `.class` file has a header identifying the format and two version fields:
 
-- `magic`: giá trị `0xCAFEBABE`, xác nhận đây là Java class file.
-- `minor_version`: phiên bản phụ, trong đó có giá trị đặc biệt dành cho preview.
-- `major_version`: phiên bản chính của định dạng class file.
+- `magic`: the value `0xCAFEBABE`, confirming this is a Java class file.
+- `minor_version`: the minor version, including a special value reserved for preview features.
+- `major_version`: the major version of the class file format.
 
-JVM kiểm tra các trường này khi nạp class. Một runtime thường đọc được class file của các phiên bản Java cũ hơn mà nó hỗ trợ, nhưng không thể nạp định dạng class file được tạo cho một phiên bản mới hơn nó chưa hỗ trợ.
+The JVM checks these fields when loading a class. A runtime can typically read class files from older Java versions that it supports, but cannot load a class file format generated for a newer version that it does not yet support.
 
-Ví dụ, JDK 23 hỗ trợ class file major version 67. Nếu một thư viện được biên dịch mặc định bằng JDK 27, class của nó thường có major version 71. Khi ứng dụng chạy trên JDK 23, JVM có thể dừng lúc nạp class và báo `UnsupportedClassVersionError`.
+For example, JDK 23 supports class file major version 67. If a library is compiled by default with JDK 27, its classes normally have major version 71. When the application runs on JDK 23, the JVM may fail while loading the class and throw `UnsupportedClassVersionError`.
 
-## 2. Bảng major version thường gặp
+## 2. Common Major Versions Table
 
-| Java release | Class-file major version | Trạng thái |
+| Java release | Class-file major version | Status |
 | --- | ---: | --- |
-| Java 8 | 52 | Ổn định |
-| Java 11 | 55 | Ổn định |
-| Java 17 | 61 | Ổn định |
-| Java 21 | 65 | Ổn định |
-| Java 22 | 66 | Ổn định |
-| Java 23 | 67 | Ổn định |
-| Java 24 | 68 | Ổn định |
-| Java 25 | 69 | Ổn định |
-| Java 26 | 70 | Ổn định |
-| Java 27 | 71 | Bản GA mới nhất tại thời điểm biên soạn |
-| Java 28 | 72 | JDK Early Access; chưa phải baseline production GA |
+| Java 8 | 52 | Stable |
+| Java 11 | 55 | Stable |
+| Java 17 | 61 | Stable |
+| Java 21 | 65 | Stable |
+| Java 22 | 66 | Stable |
+| Java 23 | 67 | Stable |
+| Java 24 | 68 | Stable |
+| Java 25 | 69 | Stable |
+| Java 26 | 70 | Stable |
+| Java 27 | 71 | Latest GA release at time of writing |
+| Java 28 | 72 | JDK Early Access; not yet a production GA baseline |
 
-Từ Java 9 trở đi, major version tăng một đơn vị theo mỗi Java feature release. JDK 27 hỗ trợ các major version từ 45 đến 71; JDK 28 Early Access đã định nghĩa major version 72. Bảng này giúp đọc lỗi và kiểm tra artifact, nhưng không nên tự đặt major version bằng cách sửa byte trong file `.class`.
+From Java 9 onward, the major version increments by one with each Java feature release. JDK 27 supports major versions 45 through 71; JDK 28 Early Access already defines major version 72. This table helps you read errors and inspect artifacts, though you should never set the major version by manually editing bytes inside a `.class` file.
 
-## 3. Chọn runtime thấp nhất cần hỗ trợ
+## 3. Choosing the Lowest Supported Runtime
 
-Phiên bản đích nên xuất phát từ runtime thực tế trong môi trường triển khai, ví dụ:
+The target version should come from the actual runtimes in your deployment environment, for example:
 
-| Môi trường triển khai | Mức biên dịch đề xuất | Major version mong đợi |
+| Deployment Environment | Recommended Compilation Level | Expected Major Version |
 | --- | --- | ---: |
-| Tất cả máy chủ chạy JDK 17 | `--release 17` | 61 |
-| Một số máy chủ còn chạy JDK 21 | `--release 21` | 65 |
-| Hệ thống đã chuẩn hóa JDK 23 | `--release 23` | 67 |
-| Chỉ chạy JDK 27 | `--release 27` | 71 |
+| All servers running JDK 17 | `--release 17` | 61 |
+| Some servers still running JDK 21 | `--release 21` | 65 |
+| Systems standardized on JDK 23 | `--release 23` | 67 |
+| Running only JDK 27 | `--release 27` | 71 |
 
-Không nên đặt target bằng phiên bản JDK đang cài trên máy build nếu máy chủ production dùng phiên bản thấp hơn. Ví dụ, build bằng JDK 27 nhưng ứng dụng phải chạy trên JDK 21 thì hãy biên dịch theo Java 21.
+Do not set the target to the JDK version installed on the build machine if production servers run a lower version. For example, if building on JDK 27 while the application must run on JDK 21, compile targeting Java 21.
 
-Việc chọn mức thấp hơn giúp mở rộng phạm vi runtime có thể chạy ứng dụng, nhưng cần cân nhắc các tính năng ngôn ngữ và API cần dùng. Nếu mã nguồn cần một API chỉ có từ JDK 25, không thể chỉ hạ major version xuống 65 rồi kỳ vọng API đó tồn tại trên JDK 21. Khi đó phải chọn một API thay thế, hoặc nâng runtime tối thiểu của sản phẩm.
+Choosing a lower level broadens the range of runtimes that can execute the application, but you must weigh the language features and APIs you need. If the source code requires an API introduced in JDK 25, you cannot simply lower the major version to 65 and expect that API to exist on JDK 21. In that case, you must either pick an alternative API or raise the product's minimum runtime.
 
-## 4. Dùng `javac --release` để chọn đúng baseline
+## 4. Using `javac --release` to Select the Right Baseline
 
-`--release N` là cách nên ưu tiên khi dùng một JDK mới để biên dịch cho Java release cũ hơn. Tùy chọn này đồng thời:
+`--release N` is the preferred approach when using a newer JDK to compile for an older Java release. This option simultaneously:
 
-1. Áp dụng quy tắc ngôn ngữ của release `N`.
-2. Sinh class file tương thích với release `N`.
-3. Giới hạn chương trình vào các API Java SE và JDK được cung cấp ở release `N`.
+1. Applies the language rules of release `N`.
+2. Generates class files compatible with release `N`.
+3. Restricts the program to the Java SE and JDK APIs provided in release `N`.
 
-Ví dụ, biên dịch ứng dụng cho Java 23 bằng JDK 27:
+For example, compiling an application for Java 23 using JDK 27:
 
 ```bash
 javac --release 23 -d out src/com/example/Main.java
 ```
 
-Kết quả class thông thường sẽ có major version 67 và minor version 0. Chương trình cũng không thể vô tình gọi một phương thức JDK chỉ xuất hiện từ Java 24, 25 hoặc các bản mới hơn.
+Normal output classes will have major version 67 and minor version 0. The program also cannot accidentally invoke a JDK method introduced only in Java 24, 25, or later.
 
-Nếu baseline là Java 21:
+If the baseline is Java 21:
 
 ```bash
 javac --release 21 -d out src/com/example/Main.java
 ```
 
-Nếu baseline là Java 17:
+If the baseline is Java 17:
 
 ```bash
 javac --release 17 -d out src/com/example/Main.java
 ```
 
-Không kết hợp `--release` với `--source` hoặc `--target`; `--release` đã bao gồm các lựa chọn đó cùng API tương ứng. Giá trị release mà compiler hỗ trợ phụ thuộc phiên bản `javac`; có thể kiểm tra bằng `javac --help`.
+Do not combine `--release` with `--source` or `--target`; `--release` already encompasses those options along with the corresponding APIs. Which release values a compiler supports depends on the `javac` version; you can check with `javac --help`.
 
-## 5. Vì sao chỉ dùng `-source` và `-target` là chưa đủ?
+## 5. Why Using Only `-source` and `-target` Is Not Enough
 
-Hai tùy chọn cũ vẫn có ý nghĩa riêng:
+The two older options still have distinct meanings:
 
-- `--source N` chọn cú pháp và quy tắc ngôn ngữ của Java `N`.
-- `--target N` chọn định dạng class file đầu ra tương thích với Java `N`.
+- `--source N` selects the syntax and language rules of Java `N`.
+- `--target N` selects the output class file format compatible with Java `N`.
 
-Nhưng `--target` không giới hạn API mà compiler nhìn thấy. Nếu dùng JDK 27 và chỉ đặt `--source 21 --target 21`, mã nguồn vẫn có thể tham chiếu một phương thức chỉ tồn tại trong JDK 27. Class file có thể mang major version 65, nhưng khi chạy trên JDK 21, JVM vẫn có thể gặp `NoSuchMethodError` hoặc `NoClassDefFoundError` khi đường chạy đó được thực thi.
+However, `--target` does not restrict the APIs visible to the compiler. If you use JDK 27 and pass only `--source 21 --target 21`, the source code can still reference a method that exists only in JDK 27. The class file may carry major version 65, yet when running on JDK 21, the JVM can still encounter `NoSuchMethodError` or `NoClassDefFoundError` when that code path executes.
 
 ```bash
-# Chỉ chọn cú pháp và class format; không tự giới hạn API JDK 21.
+# Selects only syntax and class format; does not restrict JDK 21 APIs.
 javac --source 21 --target 21 -d out src/com/example/Main.java
 
-# Chọn cả cú pháp, class format và API của Java 21.
+# Selects syntax, class format, and APIs of Java 21.
 javac --release 21 -d out src/com/example/Main.java
 ```
 
-Nếu buộc phải dùng `--source` và `--target`, cần cung cấp đúng platform classes của runtime mục tiêu. Với JDK 9 trở lên, `javac` có tùy chọn `--system` để trỏ đến JDK tương ứng; với JDK 8 trở xuống, cách cấu hình platform classes khác. Cấu hình thủ công này dễ sai hơn `--release`, vì vậy chỉ dùng khi có yêu cầu đặc biệt mà `--release` không đáp ứng.
+If you are forced to use `--source` and `--target`, you must supply the exact platform classes of the target runtime. On JDK 9 and later, `javac` provides the `--system` option to point to the corresponding JDK; on JDK 8 and earlier, platform classes are configured differently. This manual configuration is more error-prone than `--release`, so use it only for special requirements that `--release` cannot satisfy.
 
-## 6. Preview feature làm thay đổi minor version
+## 6. Preview Features Change the Minor Version
 
-Từ Java 12, class file dùng preview feature có minor version đặc biệt là `65535`. Ví dụ:
+Since Java 12, class files using preview features carry a special minor version of `65535`. For example:
 
-| Class-file version | Ý nghĩa |
+| Class-file version | Meaning |
 | --- | --- |
-| `67.0` | Class file Java 23 thông thường |
-| `67.65535` | Class file phụ thuộc preview feature của Java 23 |
-| `71.0` | Class file Java 27 thông thường |
-| `71.65535` | Class file phụ thuộc preview feature của Java 27 |
+| `67.0` | Regular Java 23 class file |
+| `67.65535` | Class file depending on Java 23 preview features |
+| `71.0` | Regular Java 27 class file |
+| `71.65535` | Class file depending on Java 27 preview features |
 
-Class file có minor version `65535` chỉ được nạp bởi đúng Java release đã tạo nó và khi runtime bật preview. Vì thế, class file `67.65535` của Java 23 không thể chạy trên JDK 27, kể cả khi JDK 27 được khởi chạy với `--enable-preview`. Preview feature có thể thay đổi hoặc bị loại bỏ giữa các release, nên class file preview bị ràng buộc với đúng release.
+A class file with minor version `65535` can only be loaded by the exact Java release that produced it and only when preview features are enabled on the runtime. Therefore, a Java 23 `67.65535` class file cannot run on JDK 27, even when JDK 27 is launched with `--enable-preview`. Preview features may change or be removed between releases, so preview class files are tied to an exact release.
 
-Ví dụ biên dịch và chạy mã dùng preview feature của JDK 27:
+Example compiling and running code using JDK 27 preview features:
 
 ```bash
 javac --enable-preview --release 27 -d out src/com/example/Main.java
 java --enable-preview -cp out com.example.Main
 ```
 
-Không thể dùng `--enable-preview` để yêu cầu compiler JDK 27 tạo class file phụ thuộc preview của Java 23. Preview chỉ được bật cho release của chính compiler đang dùng. Với thư viện hoặc ứng dụng cần triển khai dài hạn trên nhiều runtime, nên tránh phụ thuộc preview feature.
+You cannot pass `--enable-preview` to ask a JDK 27 compiler to emit class files depending on Java 23 preview features. Preview can only be enabled for the release of the compiler itself. For libraries or applications meant for long-term deployment across multiple runtimes, avoid depending on preview features.
 
-## 7. Class-file version không đảm bảo toàn bộ dependency tương thích
+## 7. Class-File Version Does Not Guarantee All Dependencies Are Compatible
 
-`--release` chỉ kiểm soát việc biên dịch các source file trong lần gọi compiler đó. Nó không tự biên dịch lại hoặc hạ phiên bản class file của thư viện bên thứ ba.
+`--release` controls only the compilation of source files in that compiler invocation. It does not recompile or downgrade class files of third-party libraries.
 
-Một ứng dụng có thể có class chính major 61 nhưng vẫn không chạy trên JDK 17 nếu một dependency chứa class major 69. Tất cả class được nạp trong quá trình chạy đều phải có định dạng mà runtime mục tiêu hỗ trợ. Cần kiểm tra:
+An application may have main classes at major version 61 and still fail to run on JDK 17 if a dependency contains classes at major version 69. Every class loaded at runtime must have a format supported by the target runtime. You should verify:
 
-- Framework, thư viện và plugin đã chọn có hỗ trợ runtime tối thiểu không.
-- Các dependency bắc cầu có class file mới hơn baseline không.
-- Annotation processor, bytecode enhancer, agent và công cụ đóng gói có tạo class file theo phiên bản JDK đang chạy hay không.
-- Các API JDK được gọi có tồn tại trên runtime tối thiểu không.
-- Các nhánh code được tải động, reflection, service provider và native integration có được kiểm tra trên runtime đích không.
+- Whether chosen frameworks, libraries, and plugins support the minimum runtime.
+- Whether transitive dependencies contain class files newer than the baseline.
+- Whether annotation processors, bytecode enhancers, agents, and packaging tools generate class files matching the running JDK version.
+- Whether invoked JDK APIs exist on the minimum runtime.
+- Whether dynamically loaded code paths, reflection, service providers, and native integrations are tested on the target runtime.
 
-Đặc biệt, một thư viện bytecode generator có thể phát class file mới hơn JDK chạy ứng dụng nếu nó mặc định chọn class format theo JDK build hoặc theo cấu hình riêng. Hãy kiểm tra cấu hình target của từng công cụ tạo bytecode, không chỉ cấu hình `javac`.
+In particular, a bytecode generator library may emit class files newer than the JDK running the application if it defaults to the build JDK's class format or uses its own configuration. Check the target configuration of every bytecode-generating tool, not just `javac`.
 
-## 8. Kiểm tra class file đã sinh
+## 8. Inspecting Generated Class Files
 
-### Dùng `javap`
+### Using `javap`
 
-`javap -verbose` hiển thị cả minor và major version:
+`javap -verbose` displays both the minor and major versions:
 
 ```bash
 javap -verbose -classpath out com.example.Main
 ```
 
-Trong kết quả, tìm hai dòng tương tự:
+In the output, look for two lines similar to:
 
 ```text
 minor version: 0
 major version: 67
 ```
 
-Nếu kết quả là `67.0`, class file dùng định dạng thông thường của Java 23. Nếu minor là `65535`, class file phụ thuộc preview feature của release tương ứng.
+If the result is `67.0`, the class file uses the standard Java 23 format. If the minor version is `65535`, the class file depends on preview features of the corresponding release.
 
-### Kiểm tra bằng Class-File API
+### Inspecting with the Class-File API
 
-Class-File API là API chuẩn để đọc, tạo và biến đổi class file. API này từng là preview trong JDK 22 (JEP 457), preview lần hai trong JDK 23 (JEP 466), và ổn định từ **JDK 24** theo JEP 484. Trên JDK 24 trở lên, có thể đọc version của class file bằng `ClassModel`:
+The Class-File API is the standard API for reading, generating, and transforming class files. It was a preview feature in JDK 22 (JEP 457), a second preview in JDK 23 (JEP 466), and became stable in **JDK 24** via JEP 484. On JDK 24 and later, you can read a class file's version using `ClassModel`:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -176,19 +176,19 @@ public class InspectClassVersion {
 }
 ```
 
-Class-File API cũng cung cấp `ClassFile.latestMajorVersion()` để biết major version mới nhất mà runtime hiện tại hỗ trợ. API phù hợp cho công cụ phân tích hoặc biến đổi bytecode. Tuy nhiên, việc parse và transform class file không tự biến một class được viết cho JDK mới thành class tương thích với JDK cũ.
+The Class-File API also provides `ClassFile.latestMajorVersion()` to report the latest major version supported by the current runtime. The API is well suited for bytecode analysis or transformation tools. However, parsing and transforming a class file does not automatically turn a class written for a newer JDK into one compatible with an older JDK.
 
-## 9. Không hạ version bằng cách sửa header
+## 9. Do Not Downgrade Versions by Editing the Header
 
-Không sửa trực tiếp hai byte `major_version` trong header để làm cho JVM cũ chấp nhận class file mới. Việc đổi số version không loại bỏ các cấu trúc constant-pool, bytecode instruction, attribute hoặc quy tắc xác minh chỉ được runtime mới hỗ trợ.
+Do not edit the two `major_version` bytes in the header directly to make an older JVM accept a newer class file. Changing the version number does not remove constant-pool structures, bytecode instructions, attributes, or verification rules supported only by newer runtimes.
 
-Ví dụ, class file có thể dùng một bytecode instruction hoặc attribute được giới thiệu sau Java 17. Nếu chỉ sửa major version từ 69 xuống 61, JDK 17 vẫn không hiểu cấu trúc mới và có thể báo lỗi khi đọc hoặc verify class. Class-File API có thể biến đổi các thành phần bytecode, nhưng một phép chuyển đổi tương thích ngược phải thay thế hoặc loại bỏ mọi cấu trúc mới bằng dạng cũ tương đương, đồng thời kiểm tra lại bytecode và API được sử dụng. Đây là công việc backport thực sự, không phải thao tác đổi header.
+For example, a class file might use a bytecode instruction or attribute introduced after Java 17. If you merely change the major version from 69 down to 61, JDK 17 still will not understand the new construct and may report an error when reading or verifying the class. The Class-File API can transform bytecode elements, but a backward-compatibility transformation must replace or remove every new construct with an older equivalent while revalidating the bytecode and APIs used. That is real backporting work, not a header edit.
 
-Nếu có source code, hãy biên dịch lại bằng `--release` phù hợp. Nếu chỉ có bytecode, cần một quy trình backport có hiểu biết về ngữ nghĩa bytecode, dependency và class format; phải kiểm thử trên JVM mục tiêu.
+If you have the source code, recompile with the appropriate `--release`. If you have only bytecode, you need a backporting pipeline that understands bytecode semantics, dependencies, and class format; and it must be tested on the target JVM.
 
-## 10. Cấu hình target trong build tool
+## 10. Configuring the Target in Build Tools
 
-Với Maven Compiler Plugin hiện đại, cấu hình release bằng thuộc tính `maven.compiler.release`:
+With modern Maven Compiler Plugin, configure the release using the `maven.compiler.release` property:
 
 ```xml
 <properties>
@@ -196,7 +196,7 @@ Với Maven Compiler Plugin hiện đại, cấu hình release bằng thuộc t�
 </properties>
 ```
 
-Với Gradle Java plugin, đặt `options.release` cho task biên dịch:
+With the Gradle Java plugin, set `options.release` on compilation tasks:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -204,27 +204,27 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Toolchain và release có hai nhiệm vụ khác nhau. Toolchain chọn JDK được dùng để chạy compiler và các công cụ liên quan; `release` chọn ngôn ngữ, API và class-file target của sản phẩm. Có thể build bằng JDK 27 toolchain nhưng vẫn phát hành class file cho Java 21 bằng `--release 21` hoặc cấu hình tương ứng trong build tool.
+Toolchains and releases serve two different purposes. A toolchain selects the JDK used to run the compiler and related tools; `release` selects the language level, APIs, and class-file target of the artifact. You can build with a JDK 27 toolchain while still emitting class files for Java 21 using `--release 21` or the equivalent build tool setting.
 
-## 11. Quy trình chọn và xác minh phiên bản đích
+## 11. Workflow for Choosing and Verifying the Target Version
 
-1. Xác định JDK thấp nhất có mặt trong production, container, máy người dùng và môi trường CI cần hỗ trợ.
-2. Kiểm tra framework, dependency và công cụ bytecode có hỗ trợ runtime đó không.
-3. Chọn `--release` bằng đúng Java feature version của runtime thấp nhất.
-4. Tránh preview feature nếu artifact cần chạy trên các release khác nhau hoặc có vòng đời dài.
-5. Kiểm tra major/minor version bằng `javap -verbose` hoặc Class-File API.
-6. Kiểm tra tất cả class trong artifact và dependency, không chỉ class entry point.
-7. Chạy test tích hợp trên đúng JDK thấp nhất được hỗ trợ.
-8. Kiểm tra thêm trên JDK mới hơn để phát hiện cảnh báo, thay đổi hành vi hoặc vấn đề tương thích trong tương lai.
+1. Identify the lowest JDK present in production, containers, user machines, and CI environments that must be supported.
+2. Verify that frameworks, dependencies, and bytecode tools support that runtime.
+3. Set `--release` to the exact Java feature version of the lowest runtime.
+4. Avoid preview features if the artifact needs to run across different releases or have a long lifecycle.
+5. Inspect major/minor versions using `javap -verbose` or the Class-File API.
+6. Check every class in the artifact and its dependencies, not just the entry-point class.
+7. Run integration tests on the exact lowest supported JDK.
+8. Test additionally on newer JDKs to catch warnings, behavioral changes, or future compatibility issues.
 
-Ví dụ, nếu ứng dụng được build bằng JDK 27 nhưng cần chạy trên Java 23, cấu hình `--release 23`, kiểm tra class file có version `67.0`, xác minh các dependency hỗ trợ Java 23 và chạy test bằng chính JDK 23. Chỉ khi tất cả các bước này phù hợp mới có thể kết luận artifact tương thích với runtime mục tiêu.
+For instance, if an application is built on JDK 27 but must run on Java 23, configure `--release 23`, verify that class files have version `67.0`, confirm dependencies support Java 23, and run tests using JDK 23 itself. Only when all of these steps align can you conclude the artifact is compatible with the target runtime.
 
-## Tài liệu tham khảo
+## References
 
-- [The `javac` Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--release`, `--source`, `--target` và biên dịch cho release cũ.
-- [The Java Virtual Machine Specification, §4.1 — Java SE 27](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.1) — cấu trúc class file, major/minor version và preview minor version.
-- [ClassFile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — major version constants, parse, transform và verify.
-- [ClassModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html) — `majorVersion()` và `minorVersion()`.
-- [ClassFileVersion — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFileVersion.html) — mô hình version class file và ý nghĩa minor version `65535`.
-- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — Class-File API trở thành API chuẩn từ JDK 24.
-- [ClassFile — Java SE 28 Early Access API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/lang/classfile/ClassFile.html) — version constants của JDK 28 Early Access; tài liệu còn có thể thay đổi.
+- [The `javac` Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html) — `--release`, `--source`, `--target`, and compiling for older releases.
+- [The Java Virtual Machine Specification, §4.1 — Java SE 27](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html#jvms-4.1) — class file structure, major/minor versions, and preview minor versions.
+- [ClassFile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html) — major version constants, parse, transform, and verify.
+- [ClassModel — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassModel.html) — `majorVersion()` and `minorVersion()`.
+- [ClassFileVersion — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFileVersion.html) — modeling class file versions and the meaning of minor version `65535`.
+- [JEP 484: Class-File API](https://openjdk.org/jeps/484) — Class-File API standardized in JDK 24.
+- [ClassFile — Java SE 28 Early Access API](https://download.java.net/java/early_access/jdk28/docs/api/java.base/java/lang/classfile/ClassFile.html) — version constants in JDK 28 Early Access; documentation subject to change.

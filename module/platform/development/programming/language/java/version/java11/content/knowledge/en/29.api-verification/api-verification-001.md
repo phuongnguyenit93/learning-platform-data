@@ -1,18 +1,18 @@
-# Biên dịch với mức nguồn, API và bytecode được xác định (Java 11+)
+# Compiling with Defined Source, API, and Bytecode Levels (Java 11+)
 
-**Chủ đề cha: Kiểm chứng API.** Một chương trình được viết trên JDK mới có thể biên dịch thành class file mà JVM Java 11 đọc được, nhưng vẫn vô tình gọi **API chỉ có ở Java 12/17/21**. Đến lúc chạy thật trên Java 11, chương trình mới thất bại với `NoSuchMethodError` hoặc lỗi liên kết khác. Muốn phát hành thư viện, dịch vụ hoặc CLI tương thích Java 11, phải kiểm chứng **ba mức tương thích riêng biệt**:
+**Parent topic: API Verification.** A program written on a newer JDK can compile into a class file that the Java 11 JVM can read, yet still accidentally call an **API that only exists in Java 12/17/21**. Only when actually running on Java 11 does the program fail with `NoSuchMethodError` or another linkage error. To release a Java 11-compatible library, service, or CLI, you must verify **three separate compatibility levels**:
 
-1. **Ngôn ngữ nguồn (source level):** được dùng cú pháp Java của phiên bản nào?
-2. **API của nền tảng (platform API level):** được tham chiếu đến lớp, phương thức, trường và module nào của Java/JDK?
-3. **Định dạng class file/bytecode (target level):** JVM phiên bản tối thiểu nào có thể nạp class?
+1. **Source language (source level):** which Java version's syntax is allowed?
+2. **Platform API (platform API level):** which Java/JDK classes, methods, fields, and modules may be referenced?
+3. **Class file/bytecode format (target level):** what is the minimum JVM version that can load the class?
 
-Trong hệ sinh thái Java hiện đại, lựa chọn mặc định là **`javac --release 11`** (hoặc cấu hình tương đương trong Maven/Gradle). Một option thống nhất cả ba mức: **cú pháp Java 11, các API platform được hỗ trợ ở Java 11, và class file version 55**. Tuy nhiên, `--release` chỉ là **một lớp của hợp đồng tương thích**; vẫn cần kiểm tra dependencies, plugin, reflection và chạy test trên JVM Java 11 thật.
+In the modern Java ecosystem, the default choice is **`javac --release 11`** (or the equivalent configuration in Maven/Gradle). A single option unifies all three levels: **Java 11 syntax, platform APIs supported in Java 11, and class file version 55**. However, `--release` is only **one layer of the compatibility contract**; you still need to check dependencies, plugins, reflection, and run tests on a real Java 11 JVM.
 
-Bài này chỉ sử dụng kiến thức **vẫn còn áp dụng hiện nay**, không khuyến nghị hack `bootclasspath`/các gói JDK nội bộ hoặc cấu hình đã lỗi thời. Ví dụ dùng JDK 17 làm **build JDK** và JDK 11 làm **runtime tối thiểu**, nhưng có thể thay build JDK bằng một bản mới hơn nếu `javac --help` của bản đó còn hỗ trợ `--release 11`.
+This lesson uses only knowledge that **still applies today**, and does not recommend `bootclasspath`/internal JDK package hacks or deprecated configurations. Examples use JDK 17 as the **build JDK** and JDK 11 as the **minimum runtime**, though you can replace the build JDK with a newer version if its `javac --help` still supports `--release 11`.
 
-## 1. Tại sao phải tách ba mức?
+## 1. Why separate the three levels?
 
-Ví dụ một nhóm phát triển viết phần mềm trên JDK 17, muốn khách hàng dùng JVM 11.
+For example, suppose a development team writes software on JDK 17 and wants customers to run it on JVM 11.
 
 ```text
 Build machine                     Production
@@ -24,67 +24,67 @@ JDK 17 javac                      Java 11 runtime
    v                                   v
 .class / .jar  ------------------> Load/link/execute
                      |
-                     +--> còn cần dependencies tương thích
-                     +--> còn cần integration/runtime tests
+                     +--> also need compatible dependencies
+                     +--> also need integration/runtime tests
 ```
 
-Nếu chỉ giới hạn source:
+If you only restrict the source:
 
-- Người viết không dùng được cú pháp `record` của Java 16, nhưng vẫn có thể gọi phương thức thư viện chuẩn mới của JDK 17.
-- Class file có thể mang phiên bản mặc định mới nếu chưa chọn target.
+- Authors cannot use Java 16 `record` syntax, yet can still call new standard library methods from JDK 17.
+- Class files may carry the newer default version if the target has not been set.
 
-Nếu chỉ giới hạn target:
+If you only restrict the target:
 
-- Compiler phải tuân ràng buộc kết hợp source/target, nhưng chỉ một mức bytecode **không** chọn API Java 11.
-- Một class có major version 55 vẫn có thể chứa tham chiếu phương thức mới, dẫn đến lỗi khi JVM 11 resolve method.
+- The compiler must obey source/target combination constraints, but a bytecode level alone does **not** select Java 11 APIs.
+- A class with major version 55 can still contain references to newer methods, causing errors when JVM 11 resolves the method.
 
-Nếu đã dùng `--release 11`:
+If you use `--release 11`:
 
-- `javac` kiểm tra cú pháp theo Java 11.
-- Các API Java/JDK được compiler công bố cho release 11 là tập API có thể sử dụng.
-- Generated bytecode nhắm Java 11.
+- `javac` checks syntax according to Java 11.
+- The Java/JDK APIs published by the compiler for release 11 are the set of APIs that can be used.
+- Generated bytecode targets Java 11.
 
-**Đừng đồng nhất ba khái niệm:** “classfile 55” không tự có nghĩa “chỉ dùng API Java 11”; “không dùng cú pháp mới” không tự có nghĩa “chạy trên Java 11”.
+**Do not equate the three concepts:** "classfile 55" does not automatically mean "uses only Java 11 APIs"; "does not use new syntax" does not automatically mean "runs on Java 11".
 
-## 2. Bảng so sánh option javac
+## 2. Comparison table of javac options
 
-| Lựa chọn | Hạn chế cú pháp nguồn | Hạn chế API Java/JDK tương ứng | Hạn chế class file |
+| Option | Restricts source syntax | Restricts corresponding Java/JDK APIs | Restricts class file |
 | --- | --- | --- | --- |
-| `javac --release 11` | **Có, Java 11** | **Có, API được hỗ trợ của Java 11** | **Có, major 55** |
-| `javac -source 11` | Có | **Không tự bảo đảm** | Không đặt target độc lập |
-| `javac -target 11` | Không đặt source độc lập | **Không tự bảo đảm** | Có, major 55 |
-| `javac -source 11 -target 11` | Có | **Không tự bảo đảm** khi dùng system modules mới hơn | Có, major 55 |
-| `javac` không option | Theo version của compiler | Theo JDK compiler đang dùng | Theo mặc định JDK compiler |
+| `javac --release 11` | **Yes, Java 11** | **Yes, supported APIs of Java 11** | **Yes, major 55** |
+| `javac -source 11` | Yes | **Not guaranteed** | Does not set target independently |
+| `javac -target 11` | Does not set source independently | **Not guaranteed** | Yes, major 55 |
+| `javac -source 11 -target 11` | Yes | **Not guaranteed** when using newer system modules | Yes, major 55 |
+| `javac` without options | According to compiler version | According to the JDK compiler in use | According to JDK compiler default |
 
-**Cú pháp thường dùng:**
+**Commonly used syntax:**
 
 ```bash
 javac --release 11 -encoding UTF-8 -d out Compat11.java
 ```
 
-`-encoding UTF-8` giúp source tiếng Việt/Unicode được diễn giải rõ ràng, giảm khác biệt máy build; `-d out` đưa class files vào thư mục output. Thư mục `out` được tạo nếu chưa có khi `javac` có thể tạo đường dẫn, nhưng để quy trình rõ ràng có thể tạo trước.
+`-encoding UTF-8` ensures Unicode/Vietnamese source text is interpreted consistently, reducing differences across build machines; `-d out` places class files into the output directory. The `out` directory is created if it does not exist when `javac` can create the path, though creating it beforehand keeps the workflow clear.
 
-### --release hoạt động ở mức nào?
+### At what level does --release operate?
 
-Theo tài liệu Oracle `javac`, `--release N` kết hợp các giới hạn:
+According to the Oracle `javac` documentation, `--release N` combines the following constraints:
 
-- Java Language Specification của release N;
-- Java SE/JDK API được hỗ trợ, xuất bản cho release N;
-- Class-file target của release N.
+- The Java Language Specification of release N;
+- The supported, documented Java SE/JDK APIs for release N;
+- The class-file target of release N.
 
-API được chọn **không chỉ là danh sách các package bắt đầu bằng `java.*`**: với mỗi JDK release, một số exported documented JDK APIs cũng thuộc phạm vi có thể tham chiếu. Nhưng **không được dùng `--add-exports` để mở rộng tập gói nội bộ của system modules** khi `--release` chọn một release có module system.
+The selected APIs **are not just the list of packages starting with `java.*`**: for each JDK release, certain exported documented JDK APIs are also within the allowed reference scope. However, **`--add-exports` must not be used to expand internal packages of system modules** when `--release` selects a release with the module system.
 
-**Không trộn option:** `--release` **không kết hợp** với `-source` hoặc `-target` cho cùng lần biên dịch. Ví dụ dưới đây phải bị từ chối:
+**Do not mix options:** `--release` **cannot be combined** with `-source` or `-target` in the same compilation. The example below must be rejected:
 
 ```bash
 javac --release 11 -source 11 -target 11 Compat11.java
 ```
 
-Điều này khác với việc dùng `-encoding`, `-d`, `-classpath` hoặc module path phù hợp: những option đó vẫn phục vụ compiler; chúng không thay vai trò của `--release`.
+This differs from using `-encoding`, `-d`, `-classpath`, or an appropriate module path: those options still serve the compiler; they do not replace the role of `--release`.
 
-### --release không đồng nghĩa “chọn JDK chạy javac”
+### --release does not mean "select which JDK runs javac"
 
-`javac --release 11` **không tải xuống hoặc đổi JDK hiện tại thành JDK 11**. Nếu terminal đang dùng JDK 17, javac vẫn là **javac 17** đang thực hiện cross-compilation. Phân biệt:
+`javac --release 11` **does not download or switch the current JDK to JDK 11**. If the terminal is using JDK 17, `javac` is still **javac 17** performing cross-compilation. Distinguish:
 
 ```bash
 java -version
@@ -92,22 +92,22 @@ javac -version
 javac --help
 ```
 
-- `java -version`: phiên bản runtime trong PATH.
-- `javac -version`: phiên bản compiler trong PATH.
-- `javac --help`: xem phiên bản `--release` mà compiler đó hỗ trợ.
+- `java -version`: runtime version in PATH.
+- `javac -version`: compiler version in PATH.
+- `javac --help`: inspect the `--release` versions supported by that compiler.
 
-Các bản JDK hiện đại chỉ hỗ trợ một **tập hữu hạn** các target cũ; không giả định mọi javac ở tương lai đều còn hỗ trợ mọi release trước đó. Khi compiler báo “release version 11 not supported”, cần chọn toolchain có hỗ trợ, không tự hạ xuống source/target như một cách sửa tương đương.
+Modern JDK releases only support a **finite set** of older targets; do not assume every future `javac` will still support every previous release. When the compiler reports "release version 11 not supported", you must choose a toolchain that supports it rather than falling back to `-source`/`-target` as an equivalent fix.
 
-## 3. Bài chạy được: chỉ sử dụng ngôn ngữ và API Java 11
+## 3. Runnable example: using only Java 11 language features and APIs
 
-Đoạn dưới dùng các API đã có tới Java 11:
+The snippet below uses APIs available up through Java 11:
 
-- `var` cho local variable, từ Java 10;
-- `String.strip()`, từ Java 11;
-- `Files.writeString()` và `Files.readString()`, từ Java 11;
-- `List.of()`, từ Java 9.
+- `var` for local variables, from Java 10;
+- `String.strip()`, from Java 11;
+- `Files.writeString()` and `Files.readString()`, from Java 11;
+- `List.of()`, from Java 9.
 
-### Tệp `Compat11.java`
+### File `Compat11.java`
 
 ```java
 import java.nio.file.Files;
@@ -130,7 +130,7 @@ public final class Compat11 {
 }
 ```
 
-Biên dịch với **JDK 17** (hoặc JDK mới hỗ trợ `--release 11`):
+Compile with **JDK 17** (or a newer JDK that supports `--release 11`):
 
 ```bash
 mkdir -p out
@@ -138,32 +138,32 @@ javac --release 11 -encoding UTF-8 -d out Compat11.java
 java -cp out Compat11
 ```
 
-Output cố định của chương trình khi thư mục tạm writable:
+Deterministic output of the program when the temp directory is writable:
 
 ```text
 java11:ready
 ```
 
-**Vì sao output giống nhau trên JDK 11 và JDK 17?** Các APIs trên đã tồn tại trong Java 11. `String.strip()` bỏ các ký tự trắng ở hai đầu; `List.of()` tạo hai phần tử; `String.join(":", items)` tạo `java11:ready`; file tạm được xóa trong `finally`. Mục đích của demo là kiểm chứng build API + bytecode chứ không chạy benchmark.
+**Why is the output identical on JDK 11 and JDK 17?** The APIs above already existed in Java 11. `String.strip()` removes leading and trailing whitespace; `List.of()` creates two elements; `String.join(":", items)` produces `java11:ready`; the temporary file is deleted in `finally`. The purpose of the demo is to verify build API + bytecode compatibility, not to run a benchmark.
 
-**Kiểm chứng bắt buộc:** đổi sang terminal dùng **JDK 11 thật** và chạy:
+**Mandatory verification:** switch to a terminal using a **real JDK 11** and run:
 
 ```bash
 java -version
 java -cp out Compat11
 ```
 
-Khi `java -version` xác nhận major **11**, câu lệnh thứ hai cũng phải in `java11:ready`. Nếu bạn chỉ chạy trên JDK 17, bạn mới chứng minh **compiler chấp nhận mã**, chưa chứng minh deployment Java 11 hoạt động trong môi trường của bạn.
+When `java -version` confirms major **11**, the second command must also print `java11:ready`. If you only run on JDK 17, you have only proven that **the compiler accepts the code**, not that your Java 11 deployment works in your environment.
 
-## 4. Class file version: kiểm chứng bằng javap
+## 4. Class file version: verifying with javap
 
-JVM không thực thi trực tiếp các tệp `.java` đã biên dịch. Nó đọc class file có header:
+The JVM does not directly execute compiled `.java` files. It reads class files with the header:
 
 ```text
 CAFEBABE | minor_version | major_version | constant_pool | ...
 ```
 
-Class-file major version theo các bản phổ biến:
+Class-file major versions across common releases:
 
 | Java SE | Major version |
 | --- | ---: |
@@ -176,32 +176,32 @@ Class-file major version theo các bản phổ biến:
 | Java 25 | 69 |
 | Java 26 | 70 |
 
-Đừng lấy công thức “major = version + 44” làm bộ kiểm tra cho **mọi** JDK trong lịch sử; dùng bảng phiên bản theo JVMS. Với Java 11, giá trị mong đợi là **55**.
+Do not treat the formula "major = version + 44" as a universal check for **every** JDK in history; consult the version table from the JVMS. For Java 11, the expected value is **55**.
 
 ```bash
 javap -verbose -classpath out Compat11
 ```
 
-Trong output rất dài, tìm:
+In the very long output, look for:
 
 ```text
 minor version: 0
 major version: 55
 ```
 
-**Lưu ý:** `javap -v` là công cụ đọc class file, **không tự kiểm tra** mọi lời gọi API sẽ tồn tại khi chạy. Hai class cùng có major 55 vẫn có thể khác nhau ở method references, dependencies và lỗi runtime.
+**Note:** `javap -v` is a class file inspection tool; it **does not automatically verify** that every API call will exist at runtime. Two classes that both have major 55 can still differ in method references, dependencies, and runtime errors.
 
-### Vì sao classfile 61 không chạy trên Java 11?
+### Why doesn't classfile 61 run on Java 11?
 
-Khi class được tạo bởi javac 17 mà không giới hạn target, nó thường có major **61**. Java 11 chỉ hỗ trợ tới major **55**. Nếu nạp class 61 trên Java 11, JVM có thể ném `UnsupportedClassVersionError`. Thông báo đầy đủ phụ thuộc runtime, nhưng nguyên nhân là **định dạng class mới hơn JVM hỗ trợ**.
+When a class is produced by javac 17 without a target restriction, it usually has major **61**. Java 11 only supports up to major **55**. If you load a class 61 on Java 11, the JVM may throw `UnsupportedClassVersionError`. The exact message depends on the runtime, but the cause is **a class format newer than what the JVM supports**.
 
-**Mặt ngược lại:** có classfile major 55 chỉ giải quyết **điều kiện định dạng**. Nó chưa khẳng định mọi method, field và dependency có thật trên Java 11. Phải kết hợp API check với runtime tests.
+**Conversely:** having a major 55 classfile only satisfies the **format condition**. It does not guarantee that every method, field, and dependency actually exists on Java 11. You must combine API checks with runtime tests.
 
-## 5. Tự đọc header class file bằng Java 11
+## 5. Reading the class file header yourself with Java 11
 
-Nếu viết CI tooling muốn kiểm tra nhanh major/minor mà không parse toàn bộ class file, có thể dùng Java SE APIs chuẩn.
+If you write CI tooling to quickly check major/minor without parsing the entire class file, you can use standard Java SE APIs.
 
-### Tệp `ClassFileHeaderCheck.java`
+### File `ClassFileHeaderCheck.java`
 
 ```java
 import java.io.DataInputStream;
@@ -240,7 +240,7 @@ javac --release 11 -encoding UTF-8 -d out ClassFileHeaderCheck.java
 java -cp out ClassFileHeaderCheck out/Compat11.class
 ```
 
-Stdout mong đợi:
+Expected stdout:
 
 ```text
 major: 55
@@ -248,15 +248,15 @@ minor: 0
 is Java 11 class format: true
 ```
 
-**Giới hạn:** chương trình chỉ đọc **8 byte đầu** để kiểm tra magic và version. Nó không xác nhận mọi section trong class file hợp lệ, không xác nhận API references và không kiểm tra dependencies. Với release 11 bình thường, `javac --release 11` tạo major 55, minor 0. Một class file giả/sai định dạng vẫn có thể vượt qua bộ kiểm tra 8 byte này; JVM verifier và runtime tests là các bước khác.
+**Limitations:** the program only reads the **first 8 bytes** to check the magic number and version. It does not validate all sections in the class file, does not validate API references, and does not check dependencies. Under a normal release 11 build, `javac --release 11` produces major 55, minor 0. A forged/malformed class file can still pass this 8-byte check; the JVM verifier and runtime tests are separate steps.
 
-## 6. Lỗ hổng của -source 11 -target 11 khi build trên JDK mới
+## 6. The `-source 11 -target 11` loophole when building on a newer JDK
 
-Ví dụ thực tế rất dễ mắc: mã nguồn dùng **cú pháp Java 11 hợp lệ**, nhưng gọi API **được bổ sung ở Java 12**.
+A very common real-world pitfall: source code uses **valid Java 11 syntax**, yet calls an API **added in Java 12**.
 
-`String.indent(int)` được thêm từ Java 12, không có trong Java 11.
+`String.indent(int)` was added in Java 12 and does not exist in Java 11.
 
-### Tệp `ApiTooNew.java`
+### File `ApiTooNew.java`
 
 ```java
 public final class ApiTooNew {
@@ -267,20 +267,20 @@ public final class ApiTooNew {
 }
 ```
 
-#### Phép thử 1: dùng --release 11
+#### Test 1: using --release 11
 
-Trên JDK **17 hoặc mới hơn** còn hỗ trợ target 11:
+On JDK **17 or newer** that still supports target 11:
 
 ```bash
 mkdir -p safe-out
 javac --release 11 -encoding UTF-8 -d safe-out ApiTooNew.java
 ```
 
-**Kết quả mong đợi:** compile **FAILED** vì `String.indent(int)` không thuộc Java 11 API. Diagnostic cụ thể khác nhau giữa các bản javac, thường chứa `cannot find symbol` / `method indent(int)`. Đây là **thất bại đúng** của kiểm chứng API, không phải lý do để bỏ `--release`.
+**Expected result:** compilation **FAILED** because `String.indent(int)` is not part of the Java 11 API. Specific diagnostics vary between `javac` versions, typically containing `cannot find symbol` / `method indent(int)`. This is the **correct failure** of API verification, not a reason to drop `--release`.
 
-#### Phép thử 2: chỉ dùng -source/-target
+#### Test 2: using only -source/-target
 
-Trên JDK **17**:
+On JDK **17**:
 
 ```bash
 mkdir -p unsafe-out
@@ -289,44 +289,44 @@ javac -source 11 -target 11 -encoding UTF-8 \
 java -cp unsafe-out ApiTooNew
 ```
 
-Dùng JDK17 như trên, compile có thể **thành công**, do compiler thấy API `String.indent` từ platform JDK17. Chạy trên JDK17 in:
+Using JDK 17 as above, compilation may **succeed**, because the compiler sees the `String.indent` API from the JDK 17 platform. Running on JDK 17 prints:
 
 ```text
 7
 ```
 
-Giải thích: `"core".indent(2)` tạo chuỗi gồm hai dấu cách, `core` và newline, tổng **7 ký tự**. Javac có thể cảnh báo về system modules path khi chọn source/target cũ; cảnh báo **không biến build thành API-safe**.
+Explanation: `"core".indent(2)` produces a string consisting of two spaces, `core`, and a newline, totaling **7 characters**. `javac` may warn about the system modules path when selecting an older source/target; a warning **does not make the build API-safe**.
 
-Tiếp theo, lấy **Java 11 runtime thật** và chạy:
+Next, take a **real Java 11 runtime** and run:
 
 ```bash
 java -version
 java -cp unsafe-out ApiTooNew
 ```
 
-Khi `java -version` là **11**, JVM nạp được classfile **major 55** nhưng không tìm thấy phương thức `java.lang.String.indent(int)`. **Kết quả mong đợi:** `NoSuchMethodError`; văn bản/stack trace thay đổi tùy VM.
+When `java -version` is **11**, the JVM loads the **major 55** classfile but cannot find the method `java.lang.String.indent(int)`. **Expected result:** `NoSuchMethodError`; exact wording/stack trace varies by VM.
 
-**Đây là ví dụ trung tâm của bài:**
+**This is the central example of the lesson:**
 
 ```text
--source 11       -> cú pháp đúng Java 11
--target 11       -> classfile major 55
-JDK 17 libraries -> compiler vẫn cho gọi String.indent
-Java 11 runtime -> NoSuchMethodError
+-source 11       -> valid Java 11 syntax
+-target 11       -> major 55 classfile
+JDK 17 libraries -> compiler still allows calling String.indent
+Java 11 runtime  -> NoSuchMethodError
 
---release 11     -> chặn String.indent ngay ở compile time
+--release 11     -> blocks String.indent right at compile time
 ```
 
-Tài liệu Oracle giải thích khi dùng `-source/-target` cho JDK 9+ mà cần target platform API thật, có thể cấu hình `--system` trỏ tới JDK tương ứng; **nhưng `--release` là phương pháp trực tiếp và dễ kiểm tra hơn** cho Java 11 trong các công trình thông thường. Không đề xuất bootclasspath hack cho module system Java 11.
+Oracle documentation explains that when using `-source/-target` for JDK 9+ and needing the real target platform APIs, you can configure `--system` pointing to the corresponding JDK; **however, `--release` is the more direct and easier-to-verify method** for Java 11 in typical projects. Bootclasspath hacks are not recommended for the Java 11 module system.
 
-## 7. Phân biệt lỗi cú pháp mới và API mới
+## 7. Distinguishing new-syntax errors from new-API errors
 
-Hai thử nghiệm khác nhau:
+Two different experiments:
 
-### Ngôn ngữ quá mới
+### Language too new
 
 ```java
-// Tệp NewSyntax.java
+// File NewSyntax.java
 record Point(int x, int y) {}
 ```
 
@@ -334,44 +334,44 @@ record Point(int x, int y) {}
 javac --release 11 NewSyntax.java
 ```
 
-**Kỳ vọng:** bị từ chối vì `record` là cú pháp được chuẩn hóa từ Java 16. `-source 11` cũng từ chối. Vì thế demo này **không chứng minh** lợi thế API của `--release`; nó chỉ chứng minh giới hạn source level.
+**Expectation:** rejected because `record` is syntax standardized in Java 16. `-source 11` also rejects it. Therefore this demo **does not demonstrate** the API advantage of `--release`; it only demonstrates the source-level restriction.
 
-### Cú pháp cũ nhưng API mới
+### Old syntax but new API
 
 ```java
-// Tệp ApiTooNew.java, đã giới thiệu đầy đủ ở mục 6.
+// File ApiTooNew.java, introduced in full in section 6.
 String value = "core".indent(2);
 ```
 
-Đoạn này dùng cú pháp hoàn toàn hợp lệ trong Java 11, nhưng API quá mới. **`--release 11` từ chối, trong khi `-source 11 -target 11` trên JDK17 có thể chấp nhận.**
+This snippet uses completely valid Java 11 syntax, but the API is too new. **`--release 11` rejects it, whereas `-source 11 -target 11` on JDK 17 may accept it.**
 
-**Điểm cần nhớ:** đừng kiểm tra khả năng chạy trên Java 11 chỉ bằng việc biên dịch một class dùng `var` hoặc nhìn thấy classfile major 55. Phải kiểm tra **API surface**.
+**Key takeaway:** do not verify Java 11 compatibility merely by compiling a class that uses `var` or seeing classfile major 55. You must verify the **API surface**.
 
-## 8. Các giới hạn của --release: vẫn cần test runtime
+## 8. Limitations of --release: runtime tests are still required
 
-`--release 11` giúp ngăn vô tình gọi **platform API Java 12+** trong source được compile. Nhưng nó **không** tự đảm bảo mọi thứ bên ngoài source module của bạn tương thích:
+`--release 11` prevents accidentally calling **Java 12+ platform APIs** in compiled source. However, it does **not** automatically guarantee that everything outside your module's source is compatible:
 
-| Tình huống | --release 11 xử lý được? | Kiểm chứng bổ sung |
+| Scenario | Handled by --release 11? | Additional verification |
 | --- | --- | --- |
-| Cú pháp Java 17 trong source của bạn | **Có, chặn** | Test build phải fail |
-| Gọi `String.indent` Java 12 từ source của bạn | **Có, chặn** | Dùng source API regression |
-| Classfile của bạn có major 61 | **Có, tránh** bằng target 55 | `javap -v` / class audit |
-| Một dependency JAR chứa class major 61 | **Không tự hạ cấp** | Quét dependencies, chạy trên JDK11 |
-| Thư viện third-party dùng API mới bên trong | **Không kiểm tra trọn** | Chạy integration test với libs trên Java11 |
-| Reflection truy cập class/method theo tên string | **Không thể xét tĩnh đầy đủ** | Test thực tế, runtime logs |
-| JNI/native library không tương thích OS/ABI | **Không** | Test trên OS/architecture production |
-| ServiceLoader/plugin tải implementation muộn | **Không tự đảm bảo** | Integration tests trên JVM tối thiểu |
-| Resource, config, TLS/protocol khác giữa JVMs | **Không** | Smoke và hệ thống test |
-| Module exports/strong encapsulation | **Không đảm bảo mọi runtime scenario** | Module/test trên JDK11 thật |
-| Chạy trên Java 17/21+ thay vì 11 | API target hợp lệ nhưng runtime behavior vẫn có thể khác | CI matrix đa JVM |
+| Java 17 syntax in your source | **Yes, blocked** | Build test must fail |
+| Calling Java 12 `String.indent` from your source | **Yes, blocked** | Use source API regression checks |
+| Your classfile has major 61 | **Yes, avoided** via target 55 | `javap -v` / class audit |
+| A dependency JAR contains major 61 classes | **Does not downgrade automatically** | Scan dependencies, run on JDK 11 |
+| Third-party library uses newer APIs internally | **Not fully checked** | Run integration tests with libs on Java 11 |
+| Reflection accessing class/method by string name | **Cannot be fully analyzed statically** | Real tests, runtime logs |
+| JNI/native library incompatible with OS/ABI | **No** | Test on production OS/architecture |
+| ServiceLoader/plugin loading implementations lazily | **Not automatically guaranteed** | Integration tests on minimum JVM |
+| Resources, config, TLS/protocols differing across JVMs | **No** | Smoke and system tests |
+| Module exports/strong encapsulation | **Does not guarantee all runtime scenarios** | Modules/tests on real JDK 11 |
+| Running on Java 17/21+ instead of 11 | Valid API target but runtime behavior may still differ | Multi-JVM CI matrix |
 
-**Hợp đồng tương thích thật là “compile + dependency closure + runtime”.** Khi một thư viện công bố “supports Java 11”, đó là lời hứa về **artifact và các dependencies cần thiết**, không chỉ flag javac của source chính.
+**The real compatibility contract is "compile + dependency closure + runtime".** When a library advertises "supports Java 11", that is a promise about the **artifact and its required dependencies**, not just a `javac` flag on the main source.
 
-## 9. Ví dụ: dependency build bằng JDK 17 vẫn có thể làm app Java 11 thất bại
+## 9. Example: a dependency built with JDK 17 can still break a Java 11 app
 
-Đây là rủi ro tinh vi. Hãy tạo hai lớp Java rất đơn giản, không dùng API mới.
+This is a subtle risk. Let's create two very simple Java classes that use no new APIs.
 
-### Tệp `FutureLibrary.java`
+### File `FutureLibrary.java`
 
 ```java
 public final class FutureLibrary {
@@ -381,7 +381,7 @@ public final class FutureLibrary {
 }
 ```
 
-### Tệp `UsesLibrary.java`
+### File `UsesLibrary.java`
 
 ```java
 public final class UsesLibrary {
@@ -391,32 +391,32 @@ public final class UsesLibrary {
 }
 ```
 
-Trên **JDK 17**, lần lượt thực hiện:
+On **JDK 17**, run in sequence:
 
 ```bash
 mkdir -p lib17 app11
 
-# Thư viện được build mặc định bởi javac 17 -> major 61.
+# Library built by default with javac 17 -> major 61.
 javac -d lib17 FutureLibrary.java
 
-# Ứng dụng nhắm release 11 nhưng nhìn thấy thư viện vừa build.
+# Application targets release 11 but sees the freshly built library.
 javac --release 11 -cp lib17 -d app11 UsesLibrary.java
 
-# Kiểm tra classfile.
+# Inspect classfiles.
 javap -verbose -classpath lib17 FutureLibrary
 javap -verbose -classpath app11 UsesLibrary
 ```
 
-Tìm hai dòng:
+Look for the two lines:
 
 ```text
 FutureLibrary: major version: 61
 UsesLibrary:   major version: 55
 ```
 
-Đây là **tóm lược hai output**, không phải output nguyên văn của một lần `javap`.
+This is a **summary of two outputs**, not verbatim output from a single `javap` invocation.
 
-Chạy trên JDK 17, lệnh sau thành công:
+Running on JDK 17, the following command succeeds:
 
 ```bash
 java -cp app11:lib17 UsesLibrary
@@ -426,23 +426,23 @@ java -cp app11:lib17 UsesLibrary
 future-lib
 ```
 
-**Trên Java 11**, cùng classpath có thể nạp `UsesLibrary` (major 55) nhưng **không nạp được `FutureLibrary` (major 61)**. Kết quả là `UnsupportedClassVersionError`. Tên file class và thông báo lỗi tùy runtime, nhưng nguyên nhân rõ ràng: dependency mới hơn JVM target.
+**On Java 11**, the same classpath can load `UsesLibrary` (major 55) but **cannot load `FutureLibrary` (major 61)**. The result is `UnsupportedClassVersionError`. The class filename and error message depend on the runtime, but the cause is clear: the dependency is newer than the target JVM.
 
-**Cú pháp shell:** Dấu `:` ngăn cách classpath ở Linux/macOS. Trên Windows, dùng `;` trong classpath. Ví dụ:
+**Shell syntax:** `:` separates classpath entries on Linux/macOS. On Windows, use `;` in the classpath. For example:
 
 ```powershell
 java -cp 'app11;lib17' UsesLibrary
 ```
 
-Nếu dùng Java 11 compiler trực tiếp để biên dịch app và trỏ đến thư viện major61, compiler sẽ có thể từ chối ngay vì không đọc được classfile quá mới. Dùng Java17 compiler cùng `--release 11` **không tự thực hiện kiểm tra tương thích bytecode cho mọi dependency như một policy**.
+If you use the Java 11 compiler directly to compile the app and point to the major 61 library, the compiler will reject it immediately because it cannot read the overly new classfile. Using the Java 17 compiler with `--release 11` **does not automatically enforce bytecode compatibility for every dependency as a policy**.
 
-**Hướng xử lý:** dùng dependency release tương thích Java 11, hoặc rebuild thư viện bằng release 11 nếu source/API của thư viện thực sự hỗ trợ. Không dùng công cụ “đổi số major 61 thành 55” để giả tương thích: các bytecode constructs, API references và verification rules khác có thể khiến file hỏng hoặc thất bại lúc chạy.
+**Remediation:** use a Java 11-compatible dependency release, or rebuild the library with release 11 if the library's source/APIs actually support it. Do not use tools that "rewrite major 61 to 55" to fake compatibility: different bytecode constructs, API references, and verification rules can leave the file broken or cause runtime failures.
 
-## 10. Third-party API không nằm trong --release của Java Platform
+## 10. Third-party APIs are not covered by Java Platform --release
 
-`--release 11` kiểm soát tập API **của Java SE/JDK** được javac công bố cho release 11. Nó **không tự cấm** source code bạn gọi API mới của một thư viện ứng dụng (ví dụ một bản logging/client/database library chỉ chạy trên Java 17).
+`--release 11` controls the set of **Java SE/JDK** APIs published by `javac` for release 11. It **does not automatically prevent** your source code from calling a newer API of an application library (for example, a logging/client/database library release that only runs on Java 17).
 
-Mô hình cần kiểm tra:
+Model to verify:
 
 ```text
 Application (compile --release 11)
@@ -457,44 +457,44 @@ Application (compile --release 11)
   +-- Native binding (OS and architecture)
 ```
 
-Các bước thực tế:
+Practical steps:
 
-1. Đọc **minimum Java version** trong tài liệu phát hành của tất cả dependency chính.
-2. Dùng dependency management/lockfile để cố định phiên bản.
-3. Kiểm tra bytecode major của JARs, đặc biệt những thư viện thay bản trong update.
-4. Với multi-release JAR, cần hiểu những classes nằm dưới `META-INF/versions/N` và phiên bản runtime sẽ chọn.
-5. Dùng `jdeps` tìm dependencies tĩnh và những API nội bộ, nhưng **không xem jdeps là bằng chứng đầy đủ**.
-6. Chạy test/integration trên **JVM 11 thật**, với toàn bộ runtime classpath/module path.
-7. Kiểm tra tình huống tải class muộn, reflection, SPI và JNI/native.
+1. Read the **minimum Java version** in the release documentation of all primary dependencies.
+2. Use dependency management/lockfiles to pin versions.
+3. Check the bytecode major version of JARs, especially libraries changed during updates.
+4. For multi-release JARs, understand which classes reside under `META-INF/versions/N` and which version the runtime will select.
+5. Use `jdeps` to inspect static dependencies and internal APIs, but **do not treat jdeps as sufficient proof**.
+6. Run tests/integration on a **real JVM 11**, with the full runtime classpath/module path.
+7. Check lazy class loading, reflection, SPI, and JNI/native scenarios.
 
-Một JAR có classes major >55 **không nhất thiết** luôn không dùng được trên Java 11 nếu đó là **multi-release JAR hợp lệ** chứa code base tương thích và version-specific classes chỉ được VM mới chọn. Vì vậy công cụ kiểm tra phải hiểu cấu trúc JAR; không chỉ tìm một byte sequence major 61 trong mọi entry rồi kết luận build fail.
+A JAR containing classes with major >55 **is not necessarily** unusable on Java 11 if it is a **valid multi-release JAR** containing compatible base code and version-specific classes only selected by newer VMs. Therefore, auditing tools must understand JAR structure; do not simply scan every entry for major 61 bytes and fail the build.
 
-## 11. jdeps, javap và giới hạn phân tích tĩnh
+## 11. jdeps, javap, and the limits of static analysis
 
-**`javap`** kiểm tra class file ở mức bytecode:
+**`javap`** inspects class files at the bytecode level:
 
 ```bash
 javap -verbose -classpath out Compat11
 javap -c -p -classpath out Compat11
 ```
 
-- `-verbose`: xem major/minor, constant pool, method references.
-- `-c`: xem bytecode instructions.
-- Không thực thi code và không mô phỏng đầy đủ API resolution.
+- `-verbose`: view major/minor, constant pool, method references.
+- `-c`: view bytecode instructions.
+- Does not execute code and does not fully simulate API resolution.
 
-**`jdeps`** là công cụ phân tích dependencies. Một lệnh hữu ích:
+**`jdeps`** is a dependency analysis tool. One useful command:
 
 ```bash
 jdeps --jdk-internals --recursive app.jar
 ```
 
-Đây là **lệnh minh họa** chỉ chạy nếu `app.jar` tồn tại. `--jdk-internals` tìm việc dùng các JDK internal APIs được công cụ phát hiện qua dependencies; `jdeps` có thể không thấy reflection hoặc những class names xây dựng động từ string.
+This is an **illustrative command** that only runs if `app.jar` exists. `--jdk-internals` finds usage of JDK internal APIs detectable through dependencies; `jdeps` may miss reflection or class names constructed dynamically from strings.
 
-Với **multi-release JAR**, dùng option `--multi-release 11` **khi phân tích multi-release artifact**. Option này chọn cách nhìn vào entries phù hợp với target release; nó **không** biên dịch hoặc tự chuyển API source sang Java 11.
+For a **multi-release JAR**, use the `--multi-release 11` option **when analyzing the multi-release artifact**. This option selects the view of entries matching the target release; it **does not** compile or automatically convert source APIs to Java 11.
 
-**Đừng dùng `jdeps --jdk-internals` như kiểm thử duy nhất:** nó tập trung tìm internal APIs, không có nghĩa đã chứng minh không có mọi `NoSuchMethodError` khi chạy trên JDK11. Kết hợp `--release`, API/docs verification, bytecode audit và runtime integration tests.
+**Do not use `jdeps --jdk-internals` as the sole check:** it focuses on finding internal APIs and does not prove there will be no `NoSuchMethodError` when running on JDK 11. Combine `--release`, API/docs verification, bytecode audit, and runtime integration tests.
 
-### Trình tự ngắn trước khi phát hành
+### Short pre-release sequence
 
 ```text
 1. javac --release 11
@@ -502,13 +502,13 @@ Với **multi-release JAR**, dùng option `--multi-release 11` **khi phân tích
 3. dependency tree + classfile compatibility
 4. jdeps -> inspect static dependencies/internals
 5. Java 11 smoke/integration tests
-6. Java 17/21/25 tests nếu muốn hỗ trợ ngược chiều
-7. release artifact kèm min-Java-version
+6. Java 17/21/25 tests if forward compatibility is supported
+7. release artifact accompanied by min-Java-version
 ```
 
-## 12. Maven: xác định release thay vì chỉ source/target
+## 12. Maven: specifying release instead of only source/target
 
-Trong dự án Maven hiện đại, **Maven Compiler Plugin** hỗ trợ property:
+In a modern Maven project, the **Maven Compiler Plugin** supports the property:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -537,29 +537,29 @@ Trong dự án Maven hiện đại, **Maven Compiler Plugin** hỗ trợ propert
 </project>
 ```
 
-Đây là **file POM độc lập**, đặt tại `pom.xml`. Với mã ở `src/main/java/Compat11.java`, build bằng một Maven/JDK có hỗ trợ plugin và release:
+This is a **standalone POM file**, placed at `pom.xml`. With code at `src/main/java/Compat11.java`, build using a Maven/JDK that supports the plugin and release:
 
 ```bash
 mvn -B clean package
 javap -verbose -classpath target/classes Compat11
 ```
 
-Trong output `javap`, kiểm tra major 55. Không cần song song đặt `maven.compiler.source` và `maven.compiler.target` khi đã dùng `maven.compiler.release=11`.
+In the `javap` output, verify major 55. There is no need to also set `maven.compiler.source` and `maven.compiler.target` when `maven.compiler.release=11` is already used.
 
-### Maven toolchain và compiler release không phải cùng thứ
+### Maven toolchains and compiler release are not the same thing
 
-- **Compiler release:** policy cho source/API/bytecode output.
-- **Maven toolchains:** chọn compiler JDK cụ thể để build nhất quán giữa CI/dev.
-- **JDK chạy Maven:** môi trường JVM của Maven/build plugins, không nhất thiết là JVM mà bạn phân phối phần mềm cho khách hàng.
-- **JDK chạy tests:** phải kiểm tra riêng, vì test trên build JDK17 không thay thế test thực trên Java11.
+- **Compiler release:** policy for source/API/bytecode output.
+- **Maven toolchains:** selects a specific compiler JDK for consistent builds across CI/dev.
+- **JDK running Maven:** the JVM environment of Maven and build plugins, not necessarily the JVM you distribute to customers.
+- **JDK running tests:** must be checked separately, because testing on build JDK 17 does not replace real testing on Java 11.
 
-Có thể sử dụng toolchain pin JDK17 để biên dịch `--release11`, nhưng vẫn cần test với Java11. Không hứa rằng việc cài property release sẽ tự động làm các plugin kiểm thử hoặc container chạy bằng Java11.
+You can use a toolchain pinned to JDK 17 to compile `--release 11`, while still needing to test with Java 11. Do not assume that setting the release property automatically causes test plugins or containers to run on Java 11.
 
-**Chú ý phiên bản compiler plugin:** config ở trên là một ví dụ theo tài liệu Maven Compiler Plugin hiện hành. Trong dự án thật, dùng phiên bản plugin được tổ chức kiểm thử/phê duyệt, không tự nâng mọi plugin chỉ vì bài học minh họa một version.
+**Note on compiler plugin version:** the configuration above is an example per current Maven Compiler Plugin documentation. In real projects, use the plugin version tested/approved by your organization rather than upgrading every plugin merely because a lesson illustrates one version.
 
-## 13. Gradle: kết hợp toolchain và options.release
+## 13. Gradle: combining toolchain and options.release
 
-Trong `build.gradle.kts` dùng Kotlin DSL:
+In `build.gradle.kts` using Kotlin DSL:
 
 ```kotlin
 plugins {
@@ -578,15 +578,15 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Gradle **toolchain 17** xác định JDK dùng để biên dịch, giúp reproducible builds. Nó không tự buộc generated bytecode target Java11.
-- `options.release.set(11)` buộc `javac` kiểm tra **Java 11 source + API + classfile**.
-- `options.encoding` cố định source encoding.
-- Khi muốn test thực trên JVM11, cấu hình **test launcher/toolchain** riêng hoặc chạy test job bằng JDK11. Đừng suy rằng Gradle daemon chạy trên JVM17 sẽ tự chạy tests trên JVM11.
-- Gradle có thể cần JDK để chạy daemon phù hợp phiên bản Gradle; JDK chạy Gradle và JDK toolchain có thể khác.
+- Gradle **toolchain 17** specifies the JDK used for compilation, enabling reproducible builds. It does not automatically force generated bytecode to target Java 11.
+- `options.release.set(11)` forces `javac` to enforce **Java 11 source + API + classfile**.
+- `options.encoding` fixes the source encoding.
+- To actually test on JVM 11, configure a separate **test launcher/toolchain** or run the test job with JDK 11. Do not assume a Gradle daemon running on JVM 17 will automatically run tests on JVM 11.
+- Gradle may require a JDK to run its daemon matching the Gradle version; the JDK running Gradle and the toolchain JDK can differ.
 
-Với Gradle Groovy DSL:
+With Gradle Groovy DSL:
 
 ```groovy
 plugins {
@@ -605,22 +605,22 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Gradle docs khuyến nghị **toolchains** để chọn compiler/runtime tools và **release** để ràng buộc API của target. Chỉ đặt `sourceCompatibility = 11` và `targetCompatibility = 11` không có cùng bảo đảm API.
+Gradle docs recommend **toolchains** for selecting compiler/runtime tools and **release** for constraining the target API. Setting only `sourceCompatibility = 11` and `targetCompatibility = 11` does not provide the same API guarantee.
 
-### Dependency resolution của build tool
+### Build tool dependency resolution
 
-Maven/Gradle có thể kéo một phiên bản JAR **khác** giữa local và CI do dependency ranges, transitive upgrades hoặc dynamic versions. Nếu cần hỗ trợ Java11 dài hạn:
+Maven/Gradle may pull a **different** JAR version between local and CI due to dependency ranges, transitive upgrades, or dynamic versions. For long-term Java 11 support:
 
 - Pin/lock versions.
-- Chặn dependency mới đòi JVM >11 bằng metadata rules/CI checks khi phù hợp.
-- Kiểm tra generated artifact sau mọi lần nâng dependency.
-- Đừng chỉ xem tên `targetCompatibility` hoặc `release` rồi cho rằng dependency đã tương thích.
+- Block new dependencies requiring JVM >11 via metadata rules/CI checks where appropriate.
+- Inspect the generated artifact after every dependency upgrade.
+- Do not merely look at `targetCompatibility` or `release` and assume dependencies are compatible.
 
-## 14. API ở module path và classpath
+## 14. APIs on the module path and classpath
 
-Java 11 có Java Platform Module System (JPMS). Khi biên dịch modular app, mã có thể cần `module-info.java` với `requires` module hợp lệ.
+Java 11 includes the Java Platform Module System (JPMS). When compiling a modular app, code may need `module-info.java` with valid module `requires`.
 
-Ví dụ một module dùng HTTP Client (có từ Java 11):
+Example of a module using HTTP Client (available since Java 11):
 
 ```java
 module com.example.httpdemo {
@@ -628,78 +628,78 @@ module com.example.httpdemo {
 }
 ```
 
-Đoạn này là nội dung **`module-info.java`**, cần file source khác trong module để thành project runnable. `java.net.http` là Java 11 API và module hợp lệ khi biên dịch với `--release 11`.
+This snippet is the contents of **`module-info.java`** and needs other source files in the module to form a runnable project. `java.net.http` is a Java 11 API and a valid module when compiling with `--release 11`.
 
-Ngược lại, cố gọi module/API được thêm sau Java 11 sẽ bị compiler chặn theo API platform của release. `--release` ngăn việc dùng các API JDK nội bộ không được export cho target, thay vì dựa vào cấu hình phá encapsulation.
+Conversely, attempting to call modules/APIs added after Java 11 will be blocked by the compiler according to the release's platform APIs. `--release` prevents using unexported internal JDK APIs for the target rather than relying on flags that break encapsulation.
 
-**Classpath khác module path:**
+**Classpath differs from module path:**
 
-- `-classpath`/`-cp` dùng cho thư viện không module hoặc ứng dụng classpath truyền thống.
-- `--module-path` dùng để phân giải các module.
-- `requires`, exports/opens của JPMS là **ràng buộc truy cập** riêng, không bị vô hiệu hóa bởi classfile major 55.
-- Khi chạy modular app trên JDK11, phải bảo đảm toàn bộ required modules hiện diện và exports phù hợp.
+- `-classpath`/`-cp` is used for non-modular libraries or traditional classpath applications.
+- `--module-path` is used to resolve modules.
+- JPMS `requires`, exports/opens are **separate access constraints** and are not bypassed by classfile major 55.
+- When running a modular app on JDK 11, you must ensure all required modules are present and exports are appropriate.
 
-Có những lỗi chỉ xuất hiện khi chạy trên runtime thật, như thiếu module, reflection bị ngăn bởi encapsulation hoặc dependency chưa được resolved. **Không bypass bằng cách thêm hàng loạt `--add-opens`/`--add-exports` mà không hiểu module boundary**.
+Some errors only appear when running on a real runtime, such as missing modules, reflection blocked by encapsulation, or unresolved dependencies. **Do not bypass them by adding blanket `--add-opens`/`--add-exports` without understanding module boundaries.**
 
-## 15. Preview features không thuộc hợp đồng ổn định Java 11
+## 15. Preview features are not part of the stable Java 11 contract
 
-Một compiler mới có thể hỗ trợ **preview features** của chính release đó. Nhưng preview không phải cách để viết mã Java 17 rồi phát hành một classfile Java 11.
+A newer compiler may support **preview features** of its own release. However, preview features are not a way to write Java 17 code and ship a Java 11 classfile.
 
-- `--release 11` không cho cú pháp/feature chỉ có sau Java11.
-- Không phối hợp `--enable-preview` của compiler Java17 với `--release 11` để lách version.
-- Bytecode preview của release mới có quy tắc version/minor riêng; không phải classfile 55 thông thường.
-- Một thư viện hứa Java11 support nên kiểm thử trên **JDK11 GA/stable**, không dựa vào phiên bản preview đã hết vòng đời.
+- `--release 11` does not allow syntax/features introduced after Java 11.
+- Do not combine `--enable-preview` on a Java 17 compiler with `--release 11` to bypass versions.
+- Preview bytecode of a newer release has its own version/minor rules; it is not a normal classfile 55.
+- A library promising Java 11 support should test on **JDK 11 GA/stable**, not rely on expired preview releases.
 
-Với thư viện lâu dài, ưu tiên supported language/API của minimum runtime. Nếu thật sự muốn version-specific implementation, cân nhắc modular design/multi-release JAR có kiểm thử ở từng runtime; đừng đưa preview feature vào baseline không tương thích.
+For long-lived libraries, prefer supported language/APIs of the minimum runtime. If you truly want version-specific implementations, consider modular design/multi-release JARs tested on each runtime; do not put preview features into an incompatible baseline.
 
-## 16. Kiểm tra một JAR có chứa nhiều classfile versions
+## 16. Checking a JAR that contains multiple classfile versions
 
-JAR là container của nhiều class files và resources. Đừng chỉ chạy `javap` trên class `Main` rồi tin mọi class đã nhắm major55.
+A JAR is a container of many class files and resources. Do not just run `javap` on `Main` and trust that every class targets major 55.
 
-Cần xem:
+Check:
 
-1. Classfiles trong code chính.
-2. Classfiles được tạo bởi annotation processors/code generation.
-3. JARs trong runtime dependency graph.
-4. ServiceLoader providers, driver và plugin classes chỉ được load trên path đặc biệt.
-5. Multi-release JAR entries trong `META-INF/versions/<N>`, nơi các JVM mới có thể chọn class mới hơn thay vì baseline.
+1. Classfiles in main code.
+2. Classfiles generated by annotation processors/code generation.
+3. JARs in the runtime dependency graph.
+4. ServiceLoader providers, drivers, and plugin classes loaded only on special paths.
+5. Multi-release JAR entries in `META-INF/versions/<N>`, where newer JVMs may pick newer classes instead of the baseline.
 
-**Đặc biệt với multi-release JAR**: version-specific classes major61 bên trong `META-INF/versions/17` không tự là lỗi cho Java11, **nếu base entries tương thích Java11** và packaging đúng. Java11 sẽ chọn base hoặc version-specific entry có version không vượt quá 11 khi manifest/structure hợp lệ. Do đó chính sách audit cần hiểu MRJAR, không từ chối vô điều kiện mọi classfile major >55 trong tất cả entries.
+**Especially for multi-release JARs:** major 61 version-specific classes inside `META-INF/versions/17` are not automatically an error for Java 11 **if the base entries are Java 11-compatible** and packaging is valid. Java 11 selects the base or version-specific entry whose version does not exceed 11 when the manifest/structure is valid. Therefore, audit policies must understand MRJARs rather than unconditionally rejecting any major >55 classfile in all entries.
 
-Lệnh xem nội dung JAR:
+Command to inspect JAR contents:
 
 ```bash
 jar tf target/java11-compat-1.0.0.jar
 ```
 
-Lệnh này chỉ hoạt động nếu JAR từ ví dụ Maven đã được tạo. Để kiểm tra từng class, có thể viết script phù hợp CI hoặc dùng công cụ class-file analysis đáng tin, rồi xác minh kết quả bằng `javap` trên những classes quan trọng. Không sửa trực tiếp byte major của dependency để “ép hỗ trợ Java 11”.
+This command only works if the JAR from the Maven example has been built. To check each class, write a CI-appropriate script or use a reliable class-file analysis tool, then verify results with `javap` on important classes. Do not directly patch a dependency's major byte to "force Java 11 support".
 
-## 17. Trường hợp khó: reflection, code generation và annotation processing
+## 17. Hard cases: reflection, code generation, and annotation processing
 
-**Reflection** có thể chuyển tên API thành chuỗi:
+**Reflection** can turn API names into strings:
 
 ```java
 String typeName = "some.runtime.ClassName";
 Class<?> dynamicType = Class.forName(typeName);
 ```
 
-Đây là đoạn **minh họa**, tên class cần tồn tại khi chạy nếu muốn thành công. Compiler không xác minh sự tồn tại của target class từ string và không thể biết mọi control flow sẽ tạo tên nào.
+This is an **illustrative snippet**; the class name must exist at runtime to succeed. The compiler does not verify the existence of the target class from a string and cannot know every name produced by control flow.
 
-Cũng tương tự:
+Similarly:
 
-- `MethodHandles.Lookup` tạo method handles theo tên/type tại runtime.
-- `ServiceLoader` tải providers trong classpath/module path.
-- Framework DI/ORM/serialization dùng reflection, proxies hoặc generated bytecode.
-- Annotation processor có thể phát sinh classes/resources sau khi compile.
-- JNI/native libraries có yêu cầu ABI, CPU architecture và OS riêng.
+- `MethodHandles.Lookup` creates method handles by name/type at runtime.
+- `ServiceLoader` loads providers on the classpath/module path.
+- DI/ORM/serialization frameworks use reflection, proxies, or generated bytecode.
+- Annotation processors may generate classes/resources after compilation.
+- JNI/native libraries have specific ABI, CPU architecture, and OS requirements.
 
-**`--release 11` không tự kiểm tra tất cả các runtime-generated classes**. Khi có bytecode generators, hãy đặt target major55 trong generator configuration, kiểm tra artifact cuối và chạy smoke test Java11.
+**`--release 11` does not automatically check all runtime-generated classes**. When bytecode generators are present, configure target major 55 in the generator configuration, inspect the final artifact, and run Java 11 smoke tests.
 
-Một source class được compiler kiểm tra chặt vẫn có thể fail khi framework sinh class major61 lúc runtime rồi load trên Java11. Đây là lý do CI cần **end-to-end tests**, không chỉ unit test các methods không động đến phần tích hợp.
+A source class strictly checked by the compiler can still fail if a framework generates a major 61 class at runtime and loads it on Java 11. This is why CI needs **end-to-end tests**, not just unit tests of methods that never touch integration layers.
 
-## 18. CI matrix: compile một lần, chạy trên minimum JVM
+## 18. CI matrix: compile once, run on the minimum JVM
 
-Một pipeline đơn giản có thể làm:
+A simple pipeline can do:
 
 ```text
 BUILD (JDK17, javac --release 11)
@@ -714,118 +714,118 @@ BUILD (JDK17, javac --release 11)
        +-- Test job B: Java 17
        |       forward compatibility
        |
-       +-- Test job C: Java 21/25 (nếu hỗ trợ)
+       +-- Test job C: Java 21/25 (if supported)
                module/security/behavior compatibility
 ```
 
-**Bắt buộc đặc biệt:** job chạy Java11 thật phải dùng **đúng runtime11** khi gọi `java -version`, không chỉ dùng `--release11` trong javac của job build. Nếu test runner, CI action hoặc Docker image chọn JVM17 ngầm, kiểm tra cấu hình lại.
+**Special requirement:** the job running real Java 11 must use an **actual Java 11 runtime** when invoking `java -version`, not just `--release 11` in the build job's `javac`. If the test runner, CI action, or Docker image silently selects JVM 17, fix the configuration.
 
-Một quy trình POSIX minh họa khi đã có JDK11 và JDK17:
+An illustrative POSIX workflow when JDK 11 and JDK 17 are available:
 
 ```bash
-# Build sử dụng javac 17 với API/bytecode 11.
+# Build using javac 17 with API/bytecode 11.
 "$JDK17_HOME/bin/javac" --release 11 -encoding UTF-8 \
   -d out Compat11.java
 
-# Audit class file với javap 17.
+# Audit class file with javap 17.
 "$JDK17_HOME/bin/javap" -verbose -classpath out Compat11
 
-# Kiểm tra trên runtime tối thiểu, không chạy bằng JDK17.
+# Verify on minimum runtime, do not run with JDK 17.
 "$JDK11_HOME/bin/java" -version
 "$JDK11_HOME/bin/java" -cp out Compat11
 ```
 
-**Điều kiện:** hai biến môi trường `JDK17_HOME` và `JDK11_HOME` phải trỏ đến các thư mục JDK đã cài sẵn; file `Compat11.java` đã được tạo từ mục 3. Không dùng placeholder làm đường dẫn shell thật mà không cấu hình.
+**Condition:** the two environment variables `JDK17_HOME` and `JDK11_HOME` must point to preinstalled JDK directories; `Compat11.java` must already be created from section 3. Do not use placeholders as real shell paths without configuring them.
 
-### Khi nào chạy cùng một binary trên nhiều runtimes?
+### When running the same binary across multiple runtimes
 
-Khi hỗ trợ Java 11 là **minimum**, mã đã compile thành major55 thường có thể load trên JVM mới hơn, nhưng vẫn có thể có thay đổi trong behavior, security, dependencies hoặc removed components. Test Java17/21/25 giúp phát hiện regressions. **Compile target thấp không miễn trách nhiệm xác minh chạy tốt trên JVM mới.**
+When Java 11 is the **minimum** supported version, code compiled to major 55 can generally load on newer JVMs, yet there can still be changes in behavior, security, dependencies, or removed components. Testing on Java 17/21/25 helps catch regressions. **Compiling with a low target does not absolve you from verifying execution on newer JVMs.**
 
-## 19. Chẩn đoán lỗi theo giai đoạn
+## 19. Diagnosing errors by phase
 
-| Triệu chứng | Giai đoạn | Khả năng cao | Kiểm tra |
+| Symptom | Phase | Likely cause | Check |
 | --- | --- | --- | --- |
-| `release version 11 not supported` | javac startup | Build JDK không còn hỗ trợ target hoặc compiler không phù hợp | `javac --help` / version |
-| `records not supported in -source 11` | Compile source | Dùng cú pháp mới | Dùng Java11 syntax hoặc đổi minimum |
-| `cannot find symbol: indent(int)` khi `--release11` | Compile API | Dùng Java12 API | Thay API tương đương Java11 |
-| `UnsupportedClassVersionError` | JVM load class | Classfile major > runtime hỗ trợ | `javap -v` app **và deps** |
-| `NoSuchMethodError` | JVM resolve/link/invoke | Có class nhưng thiếu signature method ở runtime | API version, dependency conflict |
-| `NoSuchFieldError` | JVM resolve field | Field không tồn tại/khác kiểu | Linkage/dependency version |
-| `NoClassDefFoundError` | Load/link | Class phụ thuộc thiếu hoặc init thất bại trước đó | Runtime classpath/module path |
-| `ClassNotFoundException` | Reflection/class loading | Tên class không có trên path hoặc loader sai | Provider/loader/runtime classpath |
-| `IllegalAccessError` / `InaccessibleObjectException` | Link/reflection | Encapsulation/access khác runtime | JPMS exports/opens, library compat |
-| `NoSuchModuleException` | Module resolution | Required module không hiện diện | Module path/JDK version |
-| Tests pass trên JDK17, fail JDK11 | Deployment | Chỉ test build-JDK, deps/API mới hoặc behavior khác | Chạy test matrix với JDK11 |
+| `release version 11 not supported` | javac startup | Build JDK no longer supports target or wrong compiler | `javac --help` / version |
+| `records not supported in -source 11` | Compile source | Newer syntax used | Use Java 11 syntax or raise minimum |
+| `cannot find symbol: indent(int)` with `--release 11` | Compile API | Java 12 API used | Replace with Java 11 equivalent API |
+| `UnsupportedClassVersionError` | JVM class load | Classfile major > supported runtime | `javap -v` app **and deps** |
+| `NoSuchMethodError` | JVM resolve/link/invoke | Class exists but method signature missing at runtime | API version, dependency conflict |
+| `NoSuchFieldError` | JVM resolve field | Field missing/different type | Linkage/dependency version |
+| `NoClassDefFoundError` | Load/link | Dependent class missing or earlier init failed | Runtime classpath/module path |
+| `ClassNotFoundException` | Reflection/class loading | Class name absent on path or wrong loader | Provider/loader/runtime classpath |
+| `IllegalAccessError` / `InaccessibleObjectException` | Link/reflection | Different runtime encapsulation/access | JPMS exports/opens, library compat |
+| `NoSuchModuleException` | Module resolution | Required module not present | Module path/JDK version |
+| Tests pass on JDK 17, fail JDK 11 | Deployment | Tested only on build JDK, newer deps/API or different behavior | Run test matrix with JDK 11 |
 
-Một lỗi liên kết có thể xuất hiện **muộn**, khi JVM lần đầu nạp class/method ở nhánh logic hiếm. Vì thế cần test coverage của paths quan trọng, không chỉ chạy `main()` in startup message.
+A linkage error may appear **late**, when the JVM first loads a class/method in a rare logic branch. Therefore, test coverage of important paths is needed, not just running `main()` to print a startup message.
 
-### Phân biệt hai lỗi nổi bật
+### Distinguishing two prominent errors
 
-**`UnsupportedClassVersionError`:** format bytecode không được JVM target hỗ trợ. Ví dụ major61 gặp JVM11.
+**`UnsupportedClassVersionError`:** the bytecode format is not supported by the target JVM. For example, major 61 on JVM 11.
 
-**`NoSuchMethodError`:** class có thể đã load thành công, nhưng method được tham chiếu trong bytecode không tồn tại với signature mong đợi khi link/invoke. Ví dụ class major55 gọi `String.indent` trên JVM11.
+**`NoSuchMethodError`:** the class may have loaded successfully, yet a method referenced in bytecode does not exist with the expected signature during linking/invocation. For example, a major 55 class calling `String.indent` on JVM 11.
 
-Hai lỗi có nguyên nhân **khác nhau**, và xử lý chỉ bằng “hạ target bytecode” không giải quyết lỗi API.
+The two errors have **different causes**, and fixing only by "lowering the bytecode target" does not solve API errors.
 
-## 20. Checklist kiểm chứng Java 11
+## 20. Java 11 verification checklist
 
-- [ ] Xác định minimum runtime chính xác: **Java 11**, gồm vendor/JDK build nếu phụ thuộc đặc tính cụ thể.
-- [ ] Dùng `javac --release 11` thay vì chỉ `-source11 -target11`.
-- [ ] Cố định encoding và vị trí output để build có thể lặp lại.
-- [ ] Kiểm tra `javac -version` và `javac --help` có hỗ trợ release 11.
-- [ ] Chặn cú pháp sau Java11 và API sau Java11 ngay compile-time.
-- [ ] Kiểm tra classfile major55 của app, các generated classes và dependencies có yêu cầu Java version.
-- [ ] Hiểu trường hợp multi-release JAR, không audit các entries một cách ngây thơ.
-- [ ] Đánh giá mọi library, framework, driver và transitive dependency.
-- [ ] Kiểm tra `jdeps --jdk-internals` khi thích hợp, nhưng không coi đó là chứng chỉ runtime.
-- [ ] Biết runtime classpath và module path, không dựa vào workaround nội bộ.
-- [ ] Có job chạy **tests trên Java 11 thật**, không chỉ compile release11.
-- [ ] Chạy smoke/integration với reflection, ServiceLoader, JNI và framework integration.
-- [ ] Nếu cần hỗ trợ JVM mới hơn, chạy thêm test matrix trên 17/21/25.
-- [ ] Tài liệu hóa minimum Java version và build/toolchain đã dùng.
+- [ ] Specify the exact minimum runtime: **Java 11**, including vendor/JDK build if relying on specific traits.
+- [ ] Use `javac --release 11` instead of only `-source 11 -target 11`.
+- [ ] Fix encoding and output location for reproducible builds.
+- [ ] Verify `javac -version` and `javac --help` support release 11.
+- [ ] Reject post-Java 11 syntax and post-Java 11 APIs at compile time.
+- [ ] Verify major 55 classfiles for the app, generated classes, and dependencies' Java version requirements.
+- [ ] Understand multi-release JARs rather than auditing entries naively.
+- [ ] Evaluate every library, framework, driver, and transitive dependency.
+- [ ] Run `jdeps --jdk-internals` when appropriate, but do not treat it as a runtime certificate.
+- [ ] Know the runtime classpath and module path without relying on internal workarounds.
+- [ ] Have a job running **tests on a real Java 11**, not just compiling with release 11.
+- [ ] Run smoke/integration tests covering reflection, ServiceLoader, JNI, and framework integration.
+- [ ] If newer JVMs must be supported, also run a test matrix on 17/21/25.
+- [ ] Document the minimum Java version and the build/toolchain used.
 
-## 21. Câu hỏi tự luyện
+## 21. Self-practice questions
 
-**1.** `--release 11` có kiểm tra cả cú pháp, API platform và bytecode không?
+**1.** Does `--release 11` check syntax, platform APIs, and bytecode together?
 
-**2.** Classfile major55 có chứng minh ứng dụng không gọi API mới từ Java12 không?
+**2.** Does a major 55 classfile prove the application does not call new APIs from Java 12?
 
-**3.** Vì sao `-source 11 -target 11` với compiler JDK17 vẫn có thể cho phép `String.indent()`?
+**3.** Why can `-source 11 -target 11` with a JDK 17 compiler still allow `String.indent()`?
 
-**4.** Record là ngôn ngữ Java16. Nếu viết `record Point(int x, int y){}` rồi compile release11, phải pass hay fail?
+**4.** Record is Java 16 language syntax. If you write `record Point(int x, int y){}` and compile with release 11, should it pass or fail?
 
-**5.** Class của app major55, dependency class major61, chạy trên JVM11 có thể gặp lỗi gì?
+**5.** App class is major 55, dependency class is major 61; what error can occur when running on JVM 11?
 
-**6.** Maven property nào nên dùng cho compiler release? Gradle Kotlin DSL dùng thuộc tính nào?
+**6.** Which Maven property should be used for compiler release? Which property does Gradle Kotlin DSL use?
 
-**7.** Dùng `--release 11` trên JDK17 có nghĩa lệnh `java` đang dùng tự chuyển thành JDK11 không?
+**7.** Does using `--release 11` on JDK 17 mean the `java` command automatically switches to JDK 11?
 
-**8.** JAR chứa `META-INF/versions/17/Foo.class` major61 có nhất thiết không chạy được trên Java11 không?
+**8.** Does a JAR containing `META-INF/versions/17/Foo.class` with major 61 necessarily fail to run on Java 11?
 
-**9.** `jdeps --jdk-internals` có thể tìm mọi tên lớp được tạo trong `Class.forName(userInput)` không?
+**9.** Can `jdeps --jdk-internals` find every class name constructed inside `Class.forName(userInput)`?
 
-**10.** Vì sao phải chạy test Java11 dù compile bằng `--release11` đã thành công?
+**10.** Why must Java 11 tests still be run even when compilation with `--release 11` succeeds?
 
-**Đáp án:**
+**Answers:**
 
-1. **Có**: language/source, documented supported platform APIs của Java11, classfile target11.
-2. **Không**: chỉ chứng minh format, không chứng minh API.
-3. `-source` kiểm cú pháp, `-target` kiểm bytecode, nhưng JDK17 platform APIs vẫn được nhìn thấy nếu không chọn target API thích hợp.
-4. **Fail**: records chưa thuộc Java11 syntax.
-5. `UnsupportedClassVersionError` khi JVM11 phải nạp dependency major61.
+1. **Yes**: Java 11 language/source, documented supported platform APIs, and target 11 classfiles.
+2. **No**: it only proves format, not APIs.
+3. `-source` checks syntax, `-target` checks bytecode, but JDK 17 platform APIs remain visible unless an appropriate API target is selected.
+4. **Fail**: records are not part of Java 11 syntax.
+5. `UnsupportedClassVersionError` when JVM 11 attempts to load the major 61 dependency.
 6. Maven: `maven.compiler.release=11`; Gradle: `JavaCompile.options.release=11`.
-7. **Không**: chỉ thay chính sách compiler; runtime là command/env khác.
-8. **Không nhất thiết**: multi-release JAR hợp lệ có base/versioned entries phù hợp JVM11.
-9. **Không**: reflection/dynamic loading không được static analyzer nhìn đầy đủ.
-10. Cần kiểm tra dependencies, SPI/reflective paths, runtime config, native code và integration thực trên minimum JVM.
+7. **No**: it only changes compiler policy; the runtime is a separate command/environment.
+8. **Not necessarily**: a valid multi-release JAR has base/versioned entries suitable for JVM 11.
+9. **No**: reflection/dynamic loading is not fully visible to static analyzers.
+10. You must verify dependencies, SPI/reflective paths, runtime config, native code, and real integration on the minimum JVM.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Để hỗ trợ **Java 11** khi build bằng JDK mới, **`--release 11` là chuẩn mặc định**: nó ràng buộc **cú pháp Java 11**, **API Java/JDK có ở release 11**, và **class file major55**. Không dùng `-source11 -target11` một mình như bằng chứng đủ về API compatibility. Đừng quên **dependencies có thể là bytecode mới hơn**, hoặc framework có thể dùng reflection/bytecode generation ngoài phạm vi kiểm tra compiler.
+To support **Java 11** when building with a newer JDK, **`--release 11` is the default standard**: it constrains **Java 11 syntax**, **Java/JDK APIs present in release 11**, and **major 55 class files**. Do not use `-source 11 -target 11` alone as sufficient proof of API compatibility. Do not forget that **dependencies may have newer bytecode**, or frameworks may use reflection/bytecode generation outside the compiler's scope.
 
-Một quy trình đáng tin cậy là: **xác nhận compiler → compile `--release11` → kiểm classfiles/dependencies → chạy tests trên JDK11 thật → CI matrix các runtime được hỗ trợ**. Kết quả “build thành công trên JDK17” là điều kiện cần, không phải giấy chứng nhận hoàn chỉnh cho sản phẩm Java11.
+A reliable workflow is: **verify compiler → compile `--release 11` → inspect classfiles/dependencies → run tests on real JDK 11 → CI matrix across supported runtimes**. A "build succeeded on JDK 17" result is a necessary condition, not a complete certificate for a Java 11 product.
 
-## Tài liệu tham khảo chính thức và còn áp dụng
+## Official and currently applicable references
 
 - [Oracle Java SE 11 — javac tool](https://docs.oracle.com/en/java/javase/11/tools/javac.html).
 - [Oracle Java SE 25 — javac: --release, -source, -target, platform API](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).

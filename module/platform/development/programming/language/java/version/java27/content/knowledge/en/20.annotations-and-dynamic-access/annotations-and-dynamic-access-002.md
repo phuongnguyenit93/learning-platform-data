@@ -1,34 +1,34 @@
-# Khai báo annotation tùy chỉnh và kiểm tra metadata
+# Declaring custom annotations and inspecting metadata
 
-Trong Java 27, **annotation** là một cách gắn **metadata có cấu trúc** lên khai báo hoặc một vị trí sử dụng kiểu dữ liệu. Metadata có thể mô tả tên nghiệp vụ, cấu hình xử lý, vai trò, quy tắc kiểm tra hoặc thông tin dành cho công cụ tạo mã. Một annotation không tự chạy logic: **compiler, annotation processor, framework hoặc chính chương trình** phải đọc và diễn giải dữ liệu đó.
+In Java 27, **annotations** are a way to attach **structured metadata** to a declaration or a type-use position. Metadata can describe business names, processing configuration, roles, validation rules, or information for code generation tools. An annotation does not execute logic on its own: **the compiler, an annotation processor, a framework, or the program itself** must read and interpret that data.
 
-Ví dụ, thay vì duy trì một bảng ánh xạ riêng giữa tên thao tác và method, ta có thể gắn thông tin ngay trên method:
+For example, instead of maintaining a separate mapping table between operation names and methods, we can attach the information directly to the method:
 
 ```java
 @Operation(name = "create-order", priority = 10)
 public void createOrder() {
-    // Logic nghiệp vụ
+    // Business logic
 }
 ```
 
-`@Operation` ở đây là annotation do ứng dụng tự định nghĩa, không phải một annotation có sẵn trong Java. Để đoạn mã có ý nghĩa, ta phải **khai báo annotation**, xác định **nơi được gắn**, **thời gian giữ metadata**, rồi xây dựng phần **đọc và xử lý** nó.
+`@Operation` here is an application-defined annotation, not a built-in Java annotation. For this code to have meaning, we must **declare the annotation**, specify **where it can be placed**, **how long the metadata is retained**, and then build the part that **reads and processes** it.
 
-Bài học thuộc chương **Annotation và truy cập động**, module **JAVA_VERSION_JAVA27 – Java 27 và các kiến thức liên quan**. Nội dung sử dụng các cơ chế đang được hỗ trợ trong Java SE 27: khai báo `@interface`, các meta-annotations, reflection qua `AnnotatedElement`, repeatable annotations, metadata trên record components và phân biệt đọc lúc biên dịch với đọc lúc chạy. Không dựa vào cơ chế phản chiếu truy cập trái phép hoặc công cụ cũ để xây dựng giải pháp mới.
+This lesson belongs to the **Annotations and dynamic access** chapter of module **JAVA_VERSION_JAVA27 – Java 27 and related topics**. The content uses mechanisms supported in Java SE 27: `@interface` declarations, meta-annotations, reflection via `AnnotatedElement`, repeatable annotations, metadata on record components, and distinguishing compile-time reading from runtime reading. Do not rely on unauthorized reflective access or legacy tools when building new solutions.
 
-## 1. Annotation là metadata, không phải câu lệnh thực thi
+## 1. Annotations are metadata, not executable statements
 
-Một annotation mô tả thông tin về chương trình. Nó **không phải** một lệnh gọi method:
+An annotation describes information about a program. It is **not** a method call:
 
 ```java
 @Deprecated
 public void oldEntryPoint() {
-    // Một method của ứng dụng
+    // An application method
 }
 ```
 
-`@Deprecated` có ý nghĩa đặc biệt vì các công cụ Java nhận biết nó và có thể cảnh báo khi sử dụng API. Tương tự, `@Override` được compiler kiểm tra. Ngược lại, **annotation tùy chỉnh không tự động tạo ra hành vi** nếu không có thành phần đọc và áp dụng.
+`@Deprecated` has special meaning because Java tools recognize it and can warn when the API is used. Similarly, `@Override` is checked by the compiler. Conversely, **custom annotations do not automatically produce behavior** without a component reading and applying them.
 
-Chẳng hạn:
+For instance:
 
 ```java
 @interface RequiresPermission {
@@ -37,33 +37,33 @@ Chẳng hạn:
 
 @RequiresPermission("orders:write")
 void deleteOrder() {
-    // Chưa có hệ thống nào kiểm tra quyền ở đây.
+    // No system is checking permissions here yet.
 }
 ```
 
-Việc gắn `@RequiresPermission` **không tự bảo vệ** `deleteOrder()`. Muốn kiểm soát truy cập, ứng dụng/framework phải kiểm tra quyền ở đúng ranh giới thực thi; trong hệ thống an toàn, không được dùng sự hiện diện của metadata để thay thế cơ chế xác thực và ủy quyền thực tế.
+Attaching `@RequiresPermission` **does not automatically protect** `deleteOrder()`. To enforce access control, the application/framework must check permissions at the proper execution boundary; in secure systems, the presence of metadata must never replace actual authentication and authorization mechanisms.
 
-### 1.1. Ba giai đoạn thường gặp
+### 1.1. Three common stages
 
 ```text
-Khai báo annotation
+Declare the annotation
         |
         v
-Gắn annotation vào class / method / field / ...
+Attach annotation to class / method / field / ...
         |
-        +---- Công cụ lúc biên dịch ----> Sinh mã / cảnh báo / kiểm tra
+        +---- Compile-time tools ----> Code generation / warnings / checks
         |
-        +---- Reflection lúc chạy -----> Đọc metadata / cấu hình hành vi
+        +---- Runtime reflection ----> Read metadata / configure behavior
         |
         v
-Ứng dụng quyết định ý nghĩa và trách nhiệm thực thi
+Application decides meaning and enforcement responsibility
 ```
 
-Annotation nên làm rõ **hợp đồng metadata**, còn code tiêu thụ annotation chịu trách nhiệm xác thực giá trị, xử lý lỗi và thực hiện hành vi.
+An annotation should clarify the **metadata contract**, while the consuming code is responsible for validating values, handling errors, and executing behavior.
 
-## 2. Khai báo annotation tùy chỉnh bằng `@interface`
+## 2. Declaring custom annotations with `@interface`
 
-Trong Java, một **annotation interface** được khai báo bằng từ khóa `@interface`:
+In Java, an **annotation interface** is declared using the `@interface` keyword:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -79,15 +79,15 @@ public @interface Operation {
 }
 ```
 
-Đặt khai báo `public @interface Operation` vào file `Operation.java` nếu dùng nó như một top-level public annotation. Những phần chính:
+Place the `public @interface Operation` declaration in `Operation.java` if using it as a top-level public annotation. Key parts:
 
-- `@interface Operation` định nghĩa một loại annotation mới.
-- `String name();` định nghĩa **annotation element** tên `name` có kiểu `String`, **bắt buộc cung cấp** khi gắn annotation.
-- `int priority() default 0;` định nghĩa element có **giá trị mặc định**; người dùng có thể bỏ qua.
-- `@Target(ElementType.METHOD)` hạn chế annotation chỉ được đặt ở khai báo method.
-- `@Retention(RetentionPolicy.RUNTIME)` yêu cầu metadata được lưu để có thể đọc bằng reflection lúc chạy.
+- `@interface Operation` defines a new annotation type.
+- `String name();` defines an **annotation element** named `name` of type `String`, **required** when attaching the annotation.
+- `int priority() default 0;` defines an element with a **default value**; callers may omit it.
+- `@Target(ElementType.METHOD)` restricts the annotation so it can only be placed on method declarations.
+- `@Retention(RetentionPolicy.RUNTIME)` asks for metadata to be stored so it can be read via reflection at runtime.
 
-Sử dụng:
+Usage:
 
 ```java
 @Operation(name = "create-order", priority = 10)
@@ -99,24 +99,24 @@ public void listOrders() {
 }
 ```
 
-Trong trường hợp thứ hai, `priority()` nhận giá trị mặc định `0`. Giá trị mặc định được khai báo trong **annotation interface**, không phải tại vị trí dùng.
+In the second case, `priority()` receives the default value `0`. Default values are declared inside the **annotation interface**, not at the use site.
 
-Một annotation interface khác với functional interface: các khai báo `name()` và `priority()` là **elements mô tả metadata**, không phải callback methods mà ta triển khai bằng lambda. Annotation interface cũng không được khai báo generic hoặc tự chọn superinterface bằng `extends`.
+An annotation interface differs from a functional interface: declarations like `name()` and `priority()` are **elements describing metadata**, not callback methods implemented via lambdas. Annotation interfaces also cannot be generic or specify superinterfaces with `extends`.
 
-## 3. Annotation elements: kiểu dữ liệu và giới hạn
+## 3. Annotation elements: data types and restrictions
 
-Không thể đặt bất kỳ object Java nào vào một annotation. Theo Java Language Specification, kiểu của một annotation element chỉ có thể thuộc các nhóm sau:
+You cannot place arbitrary Java objects inside an annotation. According to the Java Language Specification, an annotation element's type may only belong to the following groups:
 
-| Nhóm hợp lệ | Ví dụ khai báo element |
+| Valid category | Example element declarations |
 | --- | --- |
-| Primitive, trừ `void` | `int retries();`, `boolean enabled();` |
+| Primitive, except `void` | `int retries();`, `boolean enabled();` |
 | `String` | `String description();` |
-| `Class` hoặc dạng tham số hóa phù hợp | `Class<?> handler();` |
+| `Class` or an eligible parameterized form | `Class<?> handler();` |
 | Enum | `Severity level();` |
-| Một annotation interface khác | `Constraint rule();` |
-| Mảng **một chiều** của những kiểu trên | `String[] tags();`, `int[] codes();` |
+| Another annotation interface | `Constraint rule();` |
+| **One-dimensional** array of the types above | `String[] tags();`, `int[] codes();` |
 
-Ví dụ một loại annotation dùng đa dạng các kiểu hợp lệ:
+Example of an annotation type using a variety of valid types:
 
 ```java
 enum Severity {
@@ -136,7 +136,7 @@ enum Severity {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 @PropertyInfo(
@@ -148,11 +148,11 @@ Sử dụng:
 String customerId;
 ```
 
-Các kiểu **không hợp lệ** khi làm annotation element gồm `List<String>`, `Map`, object nghiệp vụ tùy ý, mảng hai chiều như `String[][]`, và phương thức nhận tham số như `String name(int index);`. Không thể khai báo một element với `throws` clause.
+**Invalid** types for annotation elements include `List<String>`, `Map`, arbitrary business objects, two-dimensional arrays such as `String[][]`, and methods taking parameters like `String name(int index);`. You cannot declare an element with a `throws` clause.
 
-### 3.1. Giá trị annotation phải biểu diễn được tại thời điểm biên dịch
+### 3.1. Annotation values must be representable at compile time
 
-Annotation values không phải kết quả được tính tùy ý lúc runtime. Ví dụ:
+Annotation values are not results computed arbitrarily at runtime. Example:
 
 ```java
 static final String PREFIX = "order";
@@ -162,18 +162,18 @@ static final String ROUTE = PREFIX + "-create";
 void create() {}
 ```
 
-Đây là giá trị hằng kiểu `String` hợp lệ. Trái lại, không thể truyền kết quả gọi method runtime:
+This is a valid constant `String` value. Conversely, you cannot pass the result of a runtime method call:
 
 ```java
 // @Operation(name = System.getenv("OPERATION_NAME"))
-// void create() {} // Không hợp lệ: expression không phải giá trị annotation cho phép
+// void create() {} // Invalid: expression is not a permitted annotation value
 ```
 
-Với kiểu `Class`, dùng **class literal** như `String.class`. Với enum, dùng **enum constant**. Với annotation lồng nhau, dùng một annotation value như `@Constraint(minimum = 2)`. Với mảng, cung cấp các giá trị hợp lệ theo cú pháp mảng dành cho annotation.
+For `Class`, use a **class literal** like `String.class`. For enums, use an **enum constant**. For nested annotations, use an annotation value like `@Constraint(minimum = 2)`. For arrays, supply valid values using annotation array syntax.
 
-### 3.2. Annotation elements không nhận `null`
+### 3.2. Annotation elements do not accept `null`
 
-Không có giá trị annotation kiểu `null`. Nếu cần biểu diễn “không cấu hình”, hãy thiết kế một giá trị mặc định rõ nghĩa, ví dụ mảng rỗng, một enum constant `UNSPECIFIED` hoặc một sentinel kiểu `Class<?>` phù hợp:
+There is no `null` annotation value. If you need to represent “unconfigured”, design a clear default value, such as an empty array, an `UNSPECIFIED` enum constant, or a suitable `Class<?>` sentinel:
 
 ```java
 @interface OptionalHandler {
@@ -181,13 +181,13 @@ Không có giá trị annotation kiểu `null`. Nếu cần biểu diễn “kh�
 }
 ```
 
-Nếu sử dụng sentinel, cần giải thích cách diễn giải nó trong tài liệu API. Không suy diễn rằng mọi tên `Void.class` có nghĩa “không có” trong những annotation khác.
+If using a sentinel, explain how it is interpreted in the API documentation. Do not infer that every `Void.class` means “none” in other annotations.
 
-## 4. Ba cách viết annotation tại nơi sử dụng
+## 4. Three ways to write annotations at use sites
 
-Java có ba hình thức cú pháp thông dụng:
+Java has three common syntactic forms:
 
-### 4.1. Marker annotation: không có element
+### 4.1. Marker annotation: no elements
 
 ```java
 @interface Auditable {}
@@ -196,9 +196,9 @@ Java có ba hình thức cú pháp thông dụng:
 class InvoiceService {}
 ```
 
-`@Auditable` là marker annotation: chỉ sự hiện diện của nó đã mang thông tin.
+`@Auditable` is a marker annotation: its mere presence conveys information.
 
-### 4.2. Single-element annotation: element `value()`
+### 4.2. Single-element annotation: `value()` element
 
 ```java
 @interface Label {
@@ -209,9 +209,9 @@ class InvoiceService {}
 class BackendService {}
 ```
 
-Khi element duy nhất được truyền có tên `value`, Java cho phép viết `@Label("backend")` thay cho `@Label(value = "backend")`.
+When the only element passed is named `value`, Java lets you write `@Label("backend")` instead of `@Label(value = "backend")`.
 
-### 4.3. Normal annotation: các cặp tên–giá trị
+### 4.3. Normal annotation: name–value pairs
 
 ```java
 @interface RetryPolicy {
@@ -223,9 +223,9 @@ Khi element duy nhất được truyền có tên `value`, Java cho phép viết
 class JobWorker {}
 ```
 
-**Lưu ý:** `@RetryPolicy` chỉ lưu metadata. Chính công cụ/ứng dụng tiêu thụ mới quyết định có retry thật không, retry những exception nào, có backoff/jitter hay không và có bảo đảm thao tác idempotent hay không.
+**Note:** `@RetryPolicy` only stores metadata. It is the consuming tool/application that decides whether to actually retry, which exceptions to retry, whether to apply backoff/jitter, and whether the operation is guaranteed idempotent.
 
-### 4.4. Với mảng, một phần tử có thể viết ngắn gọn
+### 4.4. For arrays, a single element can be written concisely
 
 ```java
 @interface Tags {
@@ -239,11 +239,11 @@ class MetadataTopic {}
 class OneTagTopic {}
 ```
 
-Hai dạng đều hợp lệ: annotation element có kiểu mảng có thể dùng một giá trị đơn lẻ thay cho phần khởi tạo mảng một phần tử theo cú pháp annotation.
+Both forms are valid: an array-typed annotation element can use a single value in place of a single-element array initializer in annotation syntax.
 
-## 5. `@Target`: annotation được gắn vào đâu?
+## 5. `@Target`: where can an annotation be attached?
 
-Meta-annotation `@Target` dùng enum `ElementType` để kiểm soát **vị trí cú pháp** mà một annotation được phép xuất hiện.
+The `@Target` meta-annotation uses the `ElementType` enum to control **syntactic locations** where an annotation is allowed to appear.
 
 ```java
 import java.lang.annotation.ElementType;
@@ -255,28 +255,28 @@ import java.lang.annotation.Target;
 }
 ```
 
-Annotation `@Feature` ở trên có thể gắn lên khai báo class/interface/record/enum hoặc method, nhưng không được tự ý gắn vào tham số method nếu không thêm `ElementType.PARAMETER`.
+The `@Feature` annotation above can be attached to class/interface/record/enum or method declarations, but cannot arbitrarily be placed on method parameters without adding `ElementType.PARAMETER`.
 
-| `ElementType` | Vị trí áp dụng |
+| `ElementType` | Applicable location |
 | --- | --- |
-| `TYPE` | Khai báo class, interface, enum, record và annotation interface |
-| `METHOD` | Khai báo method |
-| `FIELD` | Khai báo field, bao gồm enum constant |
-| `CONSTRUCTOR` | Khai báo constructor |
-| `PARAMETER` | Khai báo tham số hình thức |
-| `LOCAL_VARIABLE` | Khai báo biến cục bộ |
-| `ANNOTATION_TYPE` | Khai báo annotation interface |
-| `PACKAGE` | Khai báo package |
-| `MODULE` | Khai báo module |
-| `TYPE_PARAMETER` | Khai báo type parameter như `<T>` |
-| `TYPE_USE` | Vị trí sử dụng kiểu, gồm các type arguments |
-| `RECORD_COMPONENT` | Một component trong record header |
+| `TYPE` | Class, interface, enum, record, and annotation interface declarations |
+| `METHOD` | Method declarations |
+| `FIELD` | Field declarations, including enum constants |
+| `CONSTRUCTOR` | Constructor declarations |
+| `PARAMETER` | Formal parameter declarations |
+| `LOCAL_VARIABLE` | Local variable declarations |
+| `ANNOTATION_TYPE` | Annotation interface declarations |
+| `PACKAGE` | Package declarations |
+| `MODULE` | Module declarations |
+| `TYPE_PARAMETER` | Type parameter declarations such as `<T>` |
+| `TYPE_USE` | Type-use positions, including type arguments |
+| `RECORD_COMPONENT` | A component in a record header |
 
-Nếu **không** có `@Target`, annotation có thể dùng tại các **declaration contexts** mà JLS cho phép, nhưng **không mặc nhiên** được dùng ở mọi `TYPE_USE` context. Đối với thư viện, nên khai báo `@Target` rõ ràng để tránh vô tình cho phép annotation xuất hiện ở nơi công cụ xử lý không hỗ trợ.
+If `@Target` is **omitted**, the annotation can be used in the **declaration contexts** permitted by the JLS, but is **not implicitly** usable in all `TYPE_USE` contexts. For libraries, declare `@Target` explicitly to avoid accidentally allowing annotations in places processing tools do not support.
 
-### 5.1. Phân biệt `TYPE` với `TYPE_USE`
+### 5.1. Distinguishing `TYPE` from `TYPE_USE`
 
-`TYPE` mô tả **khai báo một loại kiểu**:
+`TYPE` describes **the declaration of a type**:
 
 ```java
 @Target(ElementType.TYPE)
@@ -286,7 +286,7 @@ Nếu **không** có `@Target`, annotation có thể dùng tại các **declarat
 class OrderController {}
 ```
 
-`TYPE_USE` mô tả **vị trí sử dụng một kiểu**:
+`TYPE_USE` describes **the position where a type is used**:
 
 ```java
 @Target(ElementType.TYPE_USE)
@@ -295,19 +295,19 @@ class OrderController {}
 List<@NonBlankText String> names;
 ```
 
-`@NonBlankText` **không tự thực hiện** kiểm tra giá trị `String` có trống hay không. Nó chỉ cung cấp metadata cho static analyzer hoặc một chương trình thực thi có chủ đích diễn giải nó.
+`@NonBlankText` **does not automatically verify** whether `String` values are blank. It only provides metadata for a static analyzer or an execution program purposefully interpreting it.
 
-## 6. `@Retention`: metadata tồn tại đến giai đoạn nào?
+## 6. `@Retention`: until which stage does metadata persist?
 
-`@Retention` chọn một trong ba chính sách của `RetentionPolicy`:
+`@Retention` selects one of the three policies of `RetentionPolicy`:
 
-| Chính sách | Trong source | Trong file `.class` | Đọc qua core reflection lúc chạy |
+| Policy | In source | In `.class` file | Readable via core reflection at runtime |
 | --- | --- | --- | --- |
-| `SOURCE` | Có | Không được giữ | Không |
-| `CLASS` | Có | Có theo quy tắc class-file | Không |
-| `RUNTIME` | Có | Có theo quy tắc class-file | **Có** |
+| `SOURCE` | Yes | Not retained | No |
+| `CLASS` | Yes | Present per class-file rules | No |
+| `RUNTIME` | Yes | Present per class-file rules | **Yes** |
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.annotation.Retention;
@@ -317,12 +317,12 @@ import java.lang.annotation.RetentionPolicy;
 @interface RuntimeMarker {}
 ```
 
-Với annotation để **runtime reflection** đọc, cần khai báo `RUNTIME`. Nếu không khai báo `@Retention`, chính sách mặc định là **`CLASS`**, không phải `RUNTIME`.
+For annotations meant to be read by **runtime reflection**, declare `RUNTIME`. If `@Retention` is omitted, the default policy is **`CLASS`**, not `RUNTIME`.
 
-Điều đó giải thích lỗi rất phổ biến:
+This explains a very common bug:
 
 ```java
-@interface MyTag {} // Mặc định retention CLASS
+@interface MyTag {} // Default retention is CLASS
 
 @MyTag
 class TaggedClass {}
@@ -332,17 +332,17 @@ System.out.println(
 // false
 ```
 
-Kết quả `false` không nói rằng annotation chưa từng xuất hiện trong source; nó cho biết metadata đó **không có sẵn để tra cứu qua reflection lúc chạy**.
+The `false` result does not mean the annotation was never in source; it indicates that the metadata **is not available for lookup via runtime reflection**.
 
-**Ghi chú kỹ thuật:** Chính sách `RUNTIME` không phải bảo đảm mọi annotation trên mọi vị trí cú pháp đều đọc được thông qua cùng một API. Ví dụ, annotation trên khai báo biến cục bộ hoặc tham số lambda không có hợp đồng được lưu vào class file giống khai báo method/field theo JLS. Cần chọn đúng nguồn metadata và API cho **vị trí** được annotate.
+**Technical note:** `RUNTIME` policy does not guarantee that annotations in every syntactic position can be read via the same API. For instance, annotations on local variable declarations or lambda parameters do not have a contract for storage in class files like method/field declarations under the JLS. Choose the right metadata source and API for the annotated **location**.
 
-## 7. Các meta-annotations hữu ích khác
+## 7. Other useful meta-annotations
 
-Meta-annotation là annotation được gắn lên **khai báo một annotation interface** để mô tả chính annotation đó.
+A meta-annotation is an annotation attached to an **annotation interface declaration** to describe that annotation itself.
 
 ### 7.1. `@Documented`
 
-`@Documented` đề nghị công cụ tạo tài liệu, đặc biệt là Javadoc, đưa annotation vào tài liệu của phần tử được annotate. Nó không làm annotation được thực thi hoặc cưỡng chế quy tắc nghiệp vụ.
+`@Documented` advises documentation tools, particularly Javadoc, to include the annotation in the documentation of annotated elements. It does not cause the annotation to be executed or enforce business rules.
 
 ```java
 import java.lang.annotation.Documented;
@@ -355,33 +355,33 @@ import java.lang.annotation.Documented;
 
 ### 7.2. `@Inherited`
 
-`@Inherited` cho phép **annotation trên khai báo class** được tìm thấy khi tra trên subclass trong một số phương thức reflection, nếu subclass không khai báo giá trị riêng. Nó **không** tự lan annotation từ interface sang implementing class và không làm annotation trên method được tự động kế thừa khi override.
+`@Inherited` allows an **annotation on a class declaration** to be found when queried on a subclass in certain reflection methods, if the subclass has no declaration of its own. It **does not** automatically propagate annotations from an interface to an implementing class and does not cause method annotations to be automatically inherited upon overriding.
 
-Chi tiết và ví dụ ở mục 11.
+Details and examples are in section 11.
 
 ### 7.3. `@Repeatable`
 
-`@Repeatable` cho phép gắn nhiều annotation cùng một loại ở một vị trí, bằng cách định nghĩa **container annotation**. Khi đọc qua reflection, ưu tiên phương thức `getAnnotationsByType(...)` hoặc `getDeclaredAnnotationsByType(...)` để có đủ các phần tử. Ví dụ ở mục 10.
+`@Repeatable` allows attaching multiple annotations of the same type at one position by defining a **container annotation**. When reading via reflection, prefer `getAnnotationsByType(...)` or `getDeclaredAnnotationsByType(...)` to obtain all elements. See section 10 for an example.
 
-## 8. Đọc annotation qua reflection: `AnnotatedElement`
+## 8. Reading annotations via reflection: `AnnotatedElement`
 
-`java.lang.reflect.AnnotatedElement` là giao diện chung cho nhiều đối tượng reflection, gồm `Class`, `Method`, `Field`, `Constructor`, `Parameter` và `RecordComponent`.
+`java.lang.reflect.AnnotatedElement` is the common interface for many reflection objects, including `Class`, `Method`, `Field`, `Constructor`, `Parameter`, and `RecordComponent`.
 
-Những method quan trọng:
+Important methods:
 
-| API | Cách hiểu |
+| API | Interpretation |
 | --- | --- |
-| `getAnnotation(A.class)` | Lấy một annotation kiểu `A` nếu **present**; nếu không có, trả `null` |
-| `isAnnotationPresent(A.class)` | Kiểm tra xem annotation kiểu `A` có **present** hay không |
-| `getDeclaredAnnotation(A.class)` | Chỉ lấy annotation **được khai báo trực tiếp** trên phần tử |
-| `getAnnotations()` | Trả tất cả annotations **present** theo hợp đồng reflection |
-| `getDeclaredAnnotations()` | Trả các annotations được khai báo trực tiếp |
-| `getAnnotationsByType(A.class)` | Lấy các annotation kiểu `A`, hỗ trợ **repeatable container** và kế thừa có điều kiện |
-| `getDeclaredAnnotationsByType(A.class)` | Lấy các annotation kiểu `A` trực tiếp hoặc qua container trên chính phần tử đó; **không** tìm ở superclass |
+| `getAnnotation(A.class)` | Retrieves one annotation of type `A` if **present**; otherwise returns `null` |
+| `isAnnotationPresent(A.class)` | Checks whether an annotation of type `A` is **present** |
+| `getDeclaredAnnotation(A.class)` | Retrieves only an annotation **directly declared** on the element |
+| `getAnnotations()` | Returns all annotations **present** per reflection contract |
+| `getDeclaredAnnotations()` | Returns directly declared annotations |
+| `getAnnotationsByType(A.class)` | Retrieves annotations of type `A`, supporting **repeatable containers** and conditional inheritance |
+| `getDeclaredAnnotationsByType(A.class)` | Retrieves annotations of type `A` directly or via container on that element itself; **does not** look up superclasses |
 
-Các từ **directly present**, **indirectly present**, **present** và **associated** có định nghĩa kỹ thuật riêng trong `AnnotatedElement`. Đặc biệt, một annotation repeatable có thể nằm trong **container** thay vì xuất hiện trực tiếp; vì thế `getAnnotation(...)` không phải lời giải tổng quát cho mọi repeatable annotation.
+The terms **directly present**, **indirectly present**, **present**, and **associated** have specific technical definitions in `AnnotatedElement`. In particular, a repeatable annotation may reside in a **container** instead of appearing directly; therefore `getAnnotation(...)` is not a general solution for all repeatable annotations.
 
-### 8.1. Ví dụ đọc metadata của method
+### 8.1. Example: reading method metadata
 
 ```java
 import java.lang.annotation.ElementType;
@@ -411,21 +411,21 @@ if (action != null) {
 }
 ```
 
-Đây là một **đoạn minh họa**: các câu lệnh bắt đầu từ `Method method = ...` cần nằm trong method có xử lý hoặc khai báo `NoSuchMethodException`. Ở mục 16 có chương trình `Demo.java` độc lập, có thể chạy trực tiếp.
+This is an **illustrative snippet**: statements starting from `Method method = ...` must be placed inside a method that handles or declares `NoSuchMethodException`. Section 16 contains a standalone, directly runnable `Demo.java` program.
 
-`getDeclaredMethod("approve")` tìm method **khai báo ngay trong `Service`** với tên và danh sách tham số phù hợp. Nếu method bị overload, cần truyền thêm các kiểu tham số, ví dụ `getDeclaredMethod("submit", String.class, int.class)`.
+`getDeclaredMethod("approve")` searches for a method **declared directly in `Service`** matching the name and parameter list. If the method is overloaded, parameter types must be passed, such as `getDeclaredMethod("submit", String.class, int.class)`.
 
-### 8.2. `getMethod` khác `getDeclaredMethod`
+### 8.2. `getMethod` differs from `getDeclaredMethod`
 
-- `getMethod(...)` tìm **public method** tương ứng, bao gồm những public methods được kế thừa theo quy tắc Java reflection.
-- `getDeclaredMethod(...)` tìm method **khai báo tại class đang xét**, bất kể access modifier, nhưng không tìm method được kế thừa.
-- `getMethods()` và `getDeclaredMethods()` trả arrays, **không hứa một thứ tự cố định**. Khi in báo cáo hoặc sinh metadata cần deterministic output, hãy sắp xếp theo tiêu chí của ứng dụng.
+- `getMethod(...)` looks for matching **public methods**, including inherited public methods per Java reflection rules.
+- `getDeclaredMethod(...)` looks for methods **declared in the examined class**, regardless of access modifier, but does not search inherited methods.
+- `getMethods()` and `getDeclaredMethods()` return arrays with **no guaranteed fixed order**. When printing reports or generating metadata requiring deterministic output, sort them according to application criteria.
 
-**Quan trọng:** Tìm được `Method` và đọc annotation **không đồng nghĩa** đã có quyền gọi method đó, nhất là private member trong ứng dụng dùng Java Platform Module System (JPMS).
+**Important:** Finding a `Method` and reading its annotation **does not mean** you have permission to invoke that method, especially for private members in applications using the Java Platform Module System (JPMS).
 
-## 9. Element mặc định và kiểm tra khai báo metadata
+## 9. Default elements and inspecting metadata declarations
 
-Một annotation element có thể có default value:
+An annotation element can have a default value:
 
 ```java
 @interface ExportSettings {
@@ -437,14 +437,14 @@ Một annotation element có thể có default value:
 class DefaultExport {}
 ```
 
-Khi đọc annotation instance:
+When reading the annotation instance:
 
 ```java
 ExportSettings settings =
         DefaultExport.class.getAnnotation(ExportSettings.class);
 ```
 
-Nếu `@Retention(RUNTIME)` **không** được khai báo trên `ExportSettings`, `settings` là `null` tại runtime. Với mục tiêu đọc reflection, cần định nghĩa lại annotation như sau:
+If `@Retention(RUNTIME)` is **not** declared on `ExportSettings`, `settings` is `null` at runtime. For reflection reading goals, redefine the annotation as follows:
 
 ```java
 @java.lang.annotation.Retention(
@@ -455,11 +455,11 @@ Nếu `@Retention(RUNTIME)` **không** được khai báo trên `ExportSettings`
 }
 ```
 
-Hai khai báo `ExportSettings` phía trên là **hai phiên bản để so sánh**, không đặt cả hai trong cùng chương trình. Khi dùng phiên bản `RUNTIME`, các lời gọi `settings.format()` và `settings.version()` trả `"json"` và `1`.
+The two `ExportSettings` declarations above are **two versions for comparison**; do not put both in the same program. With the `RUNTIME` version, calling `settings.format()` and `settings.version()` returns `"json"` and `1`.
 
-### 9.1. Đọc default value ngay trên annotation interface
+### 9.1. Reading default values directly on the annotation interface
 
-`Method.getDefaultValue()` trả default value của **annotation element declaration**, hoặc `null` nếu element không có default.
+`Method.getDefaultValue()` returns the default value of an **annotation element declaration**, or `null` if the element has no default.
 
 ```java
 import java.lang.reflect.Method;
@@ -473,17 +473,17 @@ System.out.println(formatElement.getDefaultValue());  // json
 System.out.println(versionElement.getDefaultValue()); // 1
 ```
 
-Phần khai báo default là **một phần của hợp đồng annotation interface**. Thay giá trị default trong bản phát hành sau có thể thay đổi cách đọc metadata của những nơi đã dùng annotation mà không truyền element đó. Cần quản lý thay đổi tương thích khi công bố annotation như một API.
+Default declarations are **part of the annotation interface contract**. Changing a default value in a later release can change how metadata is read for sites that used the annotation without passing that element. Manage compatibility changes carefully when publishing annotations as APIs.
 
-### 9.2. Không chủ quan khi đọc metadata từ thư viện khác phiên bản
+### 9.2. Do not make assumptions when reading metadata from different library versions
 
-Nếu annotation interface thay đổi nhưng bytecode nơi sử dụng chưa được biên dịch lại, có thể phát sinh các lỗi liên quan đến metadata không đầy đủ hoặc kiểu element không phù hợp, ví dụ `IncompleteAnnotationException` khi truy cập một element mới bắt buộc nhưng thiếu trong dữ liệu cũ.
+If an annotation interface changes while the bytecode at use sites has not been recompiled, errors related to incomplete metadata or mismatched element types can occur, such as `IncompleteAnnotationException` when accessing a newly added required element missing in older data.
 
-Với thư viện dùng chung, cân nhắc cung cấp default hợp lý cho element mới và có kiểm thử tương thích đa phiên bản. Không dùng default bừa bãi để che thiếu metadata thật sự bắt buộc.
+For shared libraries, consider providing sensible defaults for new elements and testing multi-version compatibility. Do not use defaults indiscriminately to mask genuinely required metadata.
 
-## 10. Repeatable annotations: khai báo và đọc nhiều giá trị
+## 10. Repeatable annotations: declaring and reading multiple values
 
-Một method/class đôi khi cần nhiều metadata cùng loại. Ví dụ, một API có thể mang nhiều nhãn phân loại.
+A method or class sometimes needs multiple metadata items of the same type. For example, an API may carry multiple classification labels.
 
 ```java
 import java.lang.annotation.ElementType;
@@ -510,14 +510,14 @@ import java.lang.annotation.Target;
 class InvoiceHandler {}
 ```
 
-Trong ví dụ:
+In the example:
 
-- `@Repeatable(Labels.class)` chỉ định `Labels` làm **container annotation**.
-- Container bắt buộc có element `value()` trả kiểu `Label[]`.
-- Retention và target của container phải thỏa các ràng buộc tương thích với annotation lặp; ở đây cả hai đều là `RUNTIME` và `TYPE`.
-- Java có thể biểu diễn hai `@Label` thành metadata container trong class file.
+- `@Repeatable(Labels.class)` designates `Labels` as the **container annotation**.
+- The container must have a `value()` element returning type `Label[]`.
+- Retention and target of the container must satisfy compatibility constraints with the repeatable annotation; here both are `RUNTIME` and `TYPE`.
+- Java can represent the two `@Label` annotations as container metadata in the class file.
 
-Đọc đúng:
+Reading properly:
 
 ```java
 Label[] labels =
@@ -530,17 +530,17 @@ for (Label label : labels) {
 // internal
 ```
 
-Không nên giả định `getAnnotation(Label.class)` luôn trả annotation đầu tiên khi khai báo lặp nhiều lần. Nó có thể trả `null` nếu chỉ có container `Labels` được trực tiếp lưu trong metadata. `getAnnotationsByType` được thiết kế để **mở container** và trả về các giá trị lặp.
+Do not assume `getAnnotation(Label.class)` always returns the first annotation when repeated multiple times. It may return `null` if only the container `Labels` is directly stored in metadata. `getAnnotationsByType` is designed to **unpack the container** and return the repeated values.
 
-### 10.1. `getDeclaredAnnotationsByType` khác `getAnnotationsByType`
+### 10.1. `getDeclaredAnnotationsByType` differs from `getAnnotationsByType`
 
-`getDeclaredAnnotationsByType(Label.class)` chỉ kiểm tra metadata trên **phần tử hiện tại**, vẫn hỗ trợ mở container. `getAnnotationsByType(Label.class)` còn có quy tắc hỗ trợ kế thừa trên class nếu annotation type có `@Inherited` và không có annotation liên quan được khai báo trực tiếp.
+`getDeclaredAnnotationsByType(Label.class)` checks metadata only on the **current element**, still supporting container unpacking. `getAnnotationsByType(Label.class)` also has rules supporting class-level inheritance if the annotation type has `@Inherited` and no associated annotation is directly declared.
 
-Với mục tiêu đọc metadata **không cho phép kế thừa**, hãy ưu tiên biến thể `Declared...` để tránh vô tình lấy cấu hình từ superclass.
+When intending to read metadata **without allowing inheritance**, prefer the `Declared...` variant to avoid accidentally picking up configuration from a superclass.
 
-## 11. `@Inherited`: kế thừa annotation ở mức class
+## 11. `@Inherited`: class-level annotation inheritance
 
-Ví dụ:
+Example:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -562,7 +562,7 @@ class BaseService {}
 class ReportService extends BaseService {}
 ```
 
-Nếu đọc reflection:
+Reading via reflection:
 
 ```java
 Environment inherited =
@@ -574,21 +574,21 @@ System.out.println(inherited.value()); // production
 System.out.println(declared);          // null
 ```
 
-`ReportService` không khai báo `@Environment` trực tiếp, nhưng `getAnnotation` thấy giá trị từ superclass bởi `@Inherited`.
+`ReportService` does not declare `@Environment` directly, yet `getAnnotation` sees the value from the superclass due to `@Inherited`.
 
-**Các giới hạn bắt buộc nhớ:**
+**Mandatory limitations to remember:**
 
-1. `@Inherited` tác động đến việc tra cứu annotation trên **khai báo class**, không làm annotation “được copy vào source” của subclass.
-2. Annotation trên **interface** không tự được kế thừa sang implementing class nhờ `@Inherited`.
-3. Annotation trên **method** không tự được kế thừa sang overriding method qua `@Inherited`.
-4. `getDeclaredAnnotation` và `getDeclaredAnnotationsByType` không đi tìm metadata trong superclass.
-5. Nếu subclass tự khai báo annotation tương ứng, các quy tắc tra cứu có thể ưu tiên metadata tại subclass.
+1. `@Inherited` affects annotation lookup on **class declarations**; it does not “copy” the annotation into the subclass source.
+2. Annotations on **interfaces** are not automatically inherited by implementing classes via `@Inherited`.
+3. Annotations on **methods** are not automatically inherited by overriding methods via `@Inherited`.
+4. `getDeclaredAnnotation` and `getDeclaredAnnotationsByType` do not search superclasses for metadata.
+5. If a subclass declares a corresponding annotation itself, lookup rules can prioritize the subclass metadata.
 
-Một framework muốn tự kế thừa metadata method hoặc interface có thể xây dựng thuật toán tra cứu riêng, nhưng đó là **quy tắc framework**, không phải hành vi mặc định của `@Inherited` trong Java reflection.
+A framework wishing to inherit method or interface metadata can build its own lookup algorithm, but that is a **framework rule**, not the default behavior of `@Inherited` in Java reflection.
 
-## 12. Annotation trên record components
+## 12. Annotations on record components
 
-Java 27 hỗ trợ `ElementType.RECORD_COMPONENT` và API `Class.getRecordComponents()`. Đây là nơi đọc metadata đúng nghĩa gắn trực tiếp lên component của một record.
+Java 27 supports `ElementType.RECORD_COMPONENT` and the `Class.getRecordComponents()` API. This is the proper place to read metadata attached directly to a record's components.
 
 ```java
 import java.lang.annotation.ElementType;
@@ -607,7 +607,7 @@ record Customer(
         @ColumnName("full_name") String name) {}
 ```
 
-Đọc metadata:
+Reading metadata:
 
 ```java
 import java.lang.reflect.RecordComponent;
@@ -621,13 +621,13 @@ for (RecordComponent component :
 // name -> full_name
 ```
 
-`RecordComponent` là một `AnnotatedElement`, vì vậy có các API đọc annotation tương tự như `Method`/`Field`.
+`RecordComponent` is an `AnnotatedElement`, so it has annotation-reading APIs similar to `Method`/`Field`.
 
-Không nên mặc định rằng annotation gắn trên record component sẽ xuất hiện ở mọi nơi khác, như field, accessor và constructor parameter. Sự lan truyền annotation tới các thành phần được sinh phụ thuộc **target applicability** và quy tắc của record. Với mục tiêu đọc metadata record component, hãy truy vấn **chính `RecordComponent`** thay vì suy đoán từ các thành phần được sinh.
+Do not assume that an annotation placed on a record component will appear everywhere else, such as on fields, accessors, and constructor parameters. Propagation of annotations to generated members depends on **target applicability** and record rules. When aiming to read record component metadata, query **`RecordComponent` itself** rather than guessing from generated members.
 
-## 13. TYPE_USE annotations: metadata trên chính vị trí sử dụng kiểu
+## 13. TYPE_USE annotations: metadata at the exact type-use position
 
-Annotation trên **declaration** khác với annotation trên **type use**. Java cho phép gắn annotation vào generic type argument và những vị trí dùng kiểu khác khi `@Target(TYPE_USE)` cho phép.
+An annotation on a **declaration** differs from an annotation on a **type use**. Java allows attaching annotations to generic type arguments and other type-use positions when `@Target(TYPE_USE)` permits.
 
 ```java
 import java.lang.annotation.ElementType;
@@ -645,9 +645,9 @@ class MessageBatch {
 }
 ```
 
-`@ReviewedText` trong ví dụ gắn lên **kiểu phần tử `String`**, không phải annotation declaration thông thường của field `messages`. Vì thế, chỉ gọi `Field.getAnnotation(ReviewedText.class)` là **không đúng vị trí metadata cần đọc**.
+`@ReviewedText` in the example is attached to the **element type `String`**, not an ordinary declaration annotation on the field `messages`. Therefore, simply calling `Field.getAnnotation(ReviewedText.class)` targets the **wrong metadata location**.
 
-Có thể đi qua `AnnotatedType`:
+You can navigate via `AnnotatedType`:
 
 ```java
 import java.lang.reflect.AnnotatedParameterizedType;
@@ -666,52 +666,52 @@ System.out.println(
 // true
 ```
 
-Đoạn đọc reflection cần được đặt trong method khai báo/xử lý `NoSuchFieldException`. Với generic type phức tạp, hãy kiểm tra loại `AnnotatedType` trước khi ép về `AnnotatedParameterizedType`.
+This reflection snippet needs to be placed inside a method declaring/handling `NoSuchFieldException`. For complex generic types, check the `AnnotatedType` kind before casting to `AnnotatedParameterizedType`.
 
-**Cần phân biệt:** Dù có `@Target(TYPE_USE)` và `@Retention(RUNTIME)`, annotation tùy chỉnh này **không tự khiến Java compiler kiểm tra** nội dung chuỗi. Chỉ static analyzer, type checker hoặc logic runtime được thiết kế riêng mới có thể thực thi quy tắc cụ thể.
+**Distinction needed:** Even with `@Target(TYPE_USE)` and `@Retention(RUNTIME)`, this custom annotation **does not automatically make the Java compiler validate** string contents. Only a dedicated static analyzer, type checker, or runtime logic can enforce specific rules.
 
-## 14. Compile-time annotation processing khác runtime reflection
+## 14. Compile-time annotation processing vs. runtime reflection
 
-Có hai con đường xử lý metadata khác nhau trong hệ sinh thái Java:
+There are two distinct metadata processing paths in the Java ecosystem:
 
-| Khía cạnh | Annotation processing khi biên dịch | Reflection khi chạy |
+| Aspect | Compile-time annotation processing | Runtime reflection |
 | --- | --- | --- |
-| Thời điểm | Compiler/build | JVM đang chạy |
-| API tiêu biểu | `javax.annotation.processing`, `javax.lang.model` | `java.lang.reflect` |
-| Đầu vào | Source/element model của quá trình biên dịch | Class và metadata có sẵn lúc chạy |
-| Chính sách retention | Không bắt buộc `RUNTIME` | Cần `RUNTIME` để đọc annotation hiện diện qua reflection |
-| Ứng dụng | Kiểm tra hợp đồng, báo lỗi build, sinh source/resource | Đăng ký handler, đọc cấu hình, dựng schema, xử lý metadata |
-| Giới hạn | Không tự thực thi nghiệp vụ khi chương trình chạy | Không tự thay đổi bytecode hoặc bỏ qua access control |
+| Timing | Compiler/build | Running JVM |
+| Typical APIs | `javax.annotation.processing`, `javax.lang.model` | `java.lang.reflect` |
+| Input | Source/element model of compilation | Classes and metadata available at runtime |
+| Retention policy | `RUNTIME` not required | Requires `RUNTIME` to read present annotations via reflection |
+| Uses | Contract checks, build errors, generating source/resources | Registering handlers, reading config, building schemas, processing metadata |
+| Limits | Does not directly execute runtime business logic | Does not modify bytecode or bypass access control |
 
-### 14.1. Annotation processor
+### 14.1. Annotation processors
 
-Annotation processor triển khai API của module `java.compiler`, thường dựa trên `AbstractProcessor` và làm việc với `RoundEnvironment`, `Element`, `TypeElement`, `Messager` và `Filer`. Nó có thể phát hiện annotation, kiểm tra khai báo và sinh source/resource hợp lệ trong quá trình compile.
+Annotation processors implement the API of the `java.compiler` module, typically extending `AbstractProcessor` and working with `RoundEnvironment`, `Element`, `TypeElement`, `Messager`, and `Filer`. They can discover annotations, check declarations, and generate valid sources/resources during compilation.
 
-Ý tưởng kiểm tra:
+Checking idea:
 
 ```java
-// Trong một processor phù hợp:
+// Inside an appropriate processor:
 for (Element element :
         roundEnv.getElementsAnnotatedWith(Operation.class)) {
-    // Kiểm tra các giá trị/kiểu hoặc phát thông báo lỗi bằng Messager.
+    // Check values/types or emit error messages using Messager.
 }
 ```
 
-Đây là **mảnh minh họa**, không phải processor hoàn chỉnh. Trong dự án thực tế cần cài đặt đúng `Processor`, khai báo các annotation được hỗ trợ, phiên bản nguồn, cách đăng ký processor với công cụ build, và chỉ sử dụng các API được cho phép trong các processing rounds.
+This is an **illustrative fragment**, not a complete processor. In a real project, you must properly implement `Processor`, declare supported annotations, source version, processor registration with the build tool, and use only APIs allowed during processing rounds.
 
 ### 14.2. Runtime reflection
 
-Với `@Retention(RUNTIME)`, ứng dụng có thể tra metadata của class/method/field có sẵn và quyết định xử lý. Việc tra cứu **không** đồng nghĩa mọi khai báo đều được phép truy cập hoặc gọi động.
+With `@Retention(RUNTIME)`, an application can query metadata on available classes/methods/fields and decide how to handle them. Lookup **does not** mean every declaration is permitted to be accessed or invoked dynamically.
 
-Không dùng reflection để thay thế mọi đường gọi tĩnh: nếu một API có thể dùng interface hoặc method reference với kiểu rõ ràng, cách đó thường dễ bảo trì hơn. Reflection hợp lý khi metadata thật sự quyết định lựa chọn hành vi trong framework, plugin registry, mapper hoặc hệ thống tương tự.
+Do not use reflection to replace every static call path: if an API can use an interface or method reference with clear types, that approach is usually easier to maintain. Reflection is justified when metadata genuinely drives behavior selection in frameworks, plugin registries, mappers, or similar systems.
 
-## 15. Reflection, quyền truy cập và Java Platform Module System
+## 15. Reflection, access permissions, and the Java Platform Module System
 
-Metadata `@Retention(RUNTIME)` có thể hiện diện trong class file, nhưng **việc đọc metadata** và **quyền truy cập thành viên** là hai vấn đề khác nhau.
+`@Retention(RUNTIME)` metadata can be present in a class file, yet **reading metadata** and **member access permissions** are two different issues.
 
-`Class.getDeclaredMethods()` có thể mô tả cả method private được khai báo, nhưng không có nghĩa có thể gọi method private đó từ mọi module. Java 27 duy trì strong encapsulation trong Java Platform Module System (JPMS).
+`Class.getDeclaredMethods()` can describe even declared private methods, but that does not mean those private methods can be invoked from any module. Java 27 enforces strong encapsulation in the Java Platform Module System (JPMS).
 
-Ví dụ về cấu hình module:
+Example module configuration:
 
 ```java
 module com.example.orders {
@@ -720,18 +720,18 @@ module com.example.orders {
 }
 ```
 
-- `exports` cung cấp quyền truy cập thông thường tới các public types của package được xuất, với điều kiện các quy tắc access khác cũng thỏa.
-- `opens` cho phép **deep reflection** tới package được mở ở runtime; ở đây chỉ cho module `com.example.framework`.
-- `getDeclaredMethod(...)` lấy mô tả method; `Method.invoke(...)` là hành động khác và vẫn chịu kiểm tra access.
-- `trySetAccessible()` có thể không thành công; `setAccessible(true)` có thể ném `InaccessibleObjectException` khi bị chặn.
+- `exports` grants ordinary access to public types of the exported package, provided other access rules are also satisfied.
+- `opens` permits **deep reflection** into the opened package at runtime; here only for the `com.example.framework` module.
+- `getDeclaredMethod(...)` retrieves the method descriptor; `Method.invoke(...)` is a separate action and remains subject to access checks.
+- `trySetAccessible()` can fail; `setAccessible(true)` can throw `InaccessibleObjectException` when blocked.
 
-**Khuyến nghị Java 27:** thiết kế public API hoặc cấu hình `opens` có giới hạn cho framework đáng tin cậy nếu deep reflection thực sự cần. Không dùng các thủ thuật mở mọi package hay thay đổi khả năng truy cập vô điều kiện chỉ để tránh thiết kế interface/module rõ ràng.
+**Java 27 recommendation:** design public APIs or configure limited `opens` for trusted frameworks if deep reflection is genuinely needed. Do not use tricks to open all packages or unconditionally alter accessibility just to avoid clean interface/module design.
 
-Nếu ứng dụng chỉ cần đọc annotation trên public method đã được phép truy cập, thường không cần deep reflection. Với class hoặc method riêng tư nằm trong package không mở, phải tôn trọng ranh giới truy cập đó thay vì coi annotation là “vé vượt quyền”.
+If an application only needs to read annotations on public methods that are already accessible, deep reflection is usually unnecessary. For private classes or methods in unopened packages, respect those access boundaries rather than treating annotations as an “access pass”.
 
-## 16. Ví dụ độc lập: khai báo annotation và quét metadata method
+## 16. Standalone example: declaring annotations and scanning method metadata
 
-Đặt toàn bộ mã sau vào file `Demo.java`. Chương trình khai báo annotation có metadata bắt buộc và tùy chọn, gắn nó lên hai public methods, rồi dùng reflection để quét kết quả. Việc sắp xếp methods làm đầu ra ổn định, không phụ thuộc thứ tự `getDeclaredMethods()`.
+Put all the following code into `Demo.java`. The program declares an annotation with required and optional metadata, attaches it to two public methods, and uses reflection to scan the results. Sorting methods ensures stable output independent of `getDeclaredMethods()` order.
 
 ```java
 import java.lang.annotation.Documented;
@@ -770,7 +770,7 @@ public class Demo {
         }
 
         public void health() {
-            // Không có annotation Command.
+            // No Command annotation.
         }
     }
 
@@ -800,14 +800,14 @@ public class Demo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac Demo.java
 java Demo
 ```
 
-Kết quả:
+Output:
 
 ```text
 create: WRITE /orders tags=[sales, create]
@@ -815,77 +815,77 @@ list: READ /orders tags=[]
 default verb: READ
 ```
 
-Điểm cần quan sát:
+Points to observe:
 
-1. `@Command` có `RUNTIME` retention nên reflection đọc được.
-2. `@Target(METHOD)` giới hạn annotation chỉ đặt ở method declarations.
-3. `Command.value()` là element bắt buộc, nhưng có cú pháp rút gọn `@Command("/orders")` khi chỉ truyền `value`.
-4. `verb()` và `tags()` có default values; không khai báo trong `list()` thì reflection trả về các giá trị mặc định.
-5. `health()` bị bỏ qua vì không có `@Command`.
-6. `Method.getDefaultValue()` đọc default khai báo tại annotation interface, không cần có một method được gắn annotation.
-7. Ví dụ chỉ **đọc và in metadata**; nó không gọi `OrderService.create()` hoặc thực thi quyền nào chỉ vì có `@Command`.
+1. `@Command` has `RUNTIME` retention so reflection can read it.
+2. `@Target(METHOD)` restricts the annotation to method declarations.
+3. `Command.value()` is a required element, with the `@Command("/orders")` shorthand when only passing `value`.
+4. `verb()` and `tags()` have default values; when omitted on `list()`, reflection returns the defaults.
+5. `health()` is skipped because it lacks `@Command`.
+6. `Method.getDefaultValue()` reads the default declared on the annotation interface without needing an annotated method.
+7. The example only **reads and prints metadata**; it does not call `OrderService.create()` or enforce any permission merely because `@Command` is present.
 
-Toàn bộ cú pháp trên thuộc Java SE 27 ổn định, không cần `--enable-preview` hay thư viện bên ngoài.
+All syntax above belongs to stable Java SE 27 and requires no `--enable-preview` or external libraries.
 
-## 17. Những sai lầm phổ biến
+## 17. Common mistakes
 
-| Tình huống | Vì sao sai hoặc rủi ro | Hướng xử lý |
+| Situation | Why it is wrong or risky | Resolution |
 | --- | --- | --- |
-| Khai báo `@interface Tag` mà quên `@Retention(RUNTIME)`, sau đó dùng reflection | Mặc định retention là `CLASS` | Thêm `@Retention(RUNTIME)` khi API cần runtime metadata |
-| Tin rằng gắn custom annotation tự gọi logic | Metadata không phải lệnh thực thi | Viết rõ processor/framework/consumer |
-| Khai báo `List<String> values();` trong annotation | Annotation element không nhận object generic tùy ý | Dùng element type hợp lệ như `String[]` |
-| Truyền `null` cho element | `null` không phải annotation value hợp lệ | Thiết kế default hoặc sentinel có ngữ nghĩa rõ |
-| Dùng giá trị trả về từ `System.getenv()` ngay trong annotation | Không phải giá trị annotation hợp lệ khi compile | Đưa cấu hình runtime vào ứng dụng thay vì metadata tĩnh |
-| Khai báo `@Target(METHOD)` rồi gắn lên field | Sai vị trí cú pháp | Chọn `ElementType` đúng |
-| Dùng `Field.getAnnotation` để đọc annotation trên generic type argument | Declaration metadata khác type-use metadata | Dùng `getAnnotatedType()` và API `AnnotatedType` phù hợp |
-| Dùng `getAnnotation(A.class)` để đọc nhiều `@A` repeatable | Có thể chỉ thấy container, không thấy từng annotation | Dùng `getAnnotationsByType(A.class)` |
-| Dùng `@Inherited` và mong method override kế thừa annotation | `@Inherited` chỉ áp dụng class lookup | Định nghĩa rõ chiến lược kế thừa method của framework |
-| Dùng `@Inherited` để lấy annotation từ interface | Không tự kế thừa qua interface | Duyệt interface/supertype có chủ đích khi cần |
-| Quên phân biệt `getAnnotation` và `getDeclaredAnnotation` | Có thể vô tình dùng metadata từ superclass | Chọn đúng inherited/declared semantics |
-| Giả định `getDeclaredMethods()` có thứ tự ổn định | API không bảo đảm | Sắp xếp nếu kết quả cần deterministic |
-| Tìm thấy method bằng reflection rồi mặc định gọi được private method | JPMS/access checks vẫn áp dụng | Dùng public API hoặc mở package có kiểm soát |
-| Dùng annotation làm bằng chứng phân quyền | Annotation không tự thực thi authorization | Kiểm tra quyền thật tại điểm thực thi |
-| Thêm annotation element mới không default vào thư viện đang có bytecode cũ | Có thể gây lỗi đọc metadata ở runtime | Đánh giá tương thích và cung cấp default nếu phù hợp |
-| Dùng reflection mọi nơi thay vì interface/kiểu tĩnh | Coupling động, khó phát hiện lỗi và bảo trì | Dùng reflection ở ranh giới thực sự cần metadata |
+| Declaring `@interface Tag` without `@Retention(RUNTIME)`, then using reflection | Default retention is `CLASS` | Add `@Retention(RUNTIME)` when the API needs runtime metadata |
+| Believing attaching a custom annotation invokes logic automatically | Metadata is not an executable instruction | Explicitly write the processor/framework/consumer |
+| Declaring `List<String> values();` in an annotation | Annotation elements do not accept arbitrary generic objects | Use valid element types such as `String[]` |
+| Passing `null` to an element | `null` is not a valid annotation value | Design a clear default or meaningful sentinel |
+| Using `System.getenv()` return value directly in an annotation | Not a valid compile-time annotation value | Put runtime configuration in the application instead of static metadata |
+| Declaring `@Target(METHOD)` and placing it on a field | Invalid syntactic location | Choose the correct `ElementType` |
+| Using `Field.getAnnotation` to read an annotation on a generic type argument | Declaration metadata differs from type-use metadata | Use `getAnnotatedType()` and appropriate `AnnotatedType` APIs |
+| Using `getAnnotation(A.class)` to read multiple repeatable `@A`s | May only see the container, not individual annotations | Use `getAnnotationsByType(A.class)` |
+| Using `@Inherited` expecting overriding methods to inherit annotations | `@Inherited` applies only to class lookup | Define an explicit method-inheritance strategy in the framework |
+| Using `@Inherited` to retrieve annotations from interfaces | Not automatically inherited via interfaces | Explicitly traverse interfaces/supertypes when needed |
+| Forgetting to distinguish `getAnnotation` and `getDeclaredAnnotation` | Can inadvertently pick up metadata from superclasses | Choose the right inherited/declared semantics |
+| Assuming `getDeclaredMethods()` has a stable order | API gives no guarantee | Sort if deterministic output is required |
+| Finding a method with reflection and assuming a private method can be invoked | JPMS/access checks still apply | Use public APIs or open packages in a controlled manner |
+| Using annotations as proof of authorization | Annotations do not enforce authorization | Perform real permission checks at execution boundaries |
+| Adding a new non-default annotation element to a library with older bytecode | Can cause runtime metadata reading errors | Assess compatibility and provide defaults if appropriate |
+| Using reflection everywhere instead of interfaces/static types | Dynamic coupling, harder to catch errors and maintain | Use reflection at boundaries that genuinely need metadata |
 
-## 18. Checklist thiết kế và kiểm thử
+## 18. Design and testing checklist
 
-1. **Annotation mô tả điều gì?** Metadata có ý nghĩa nghiệp vụ/kiến trúc rõ ràng hay chỉ là nhãn trang trí?
-2. **Ai tiêu thụ annotation?** Compiler, annotation processor, framework hay mã reflection tự viết?
-3. **Đã chọn `@Retention` đúng chưa?** `RUNTIME` chỉ khi thực sự cần kiểm tra runtime; `SOURCE` hoặc `CLASS` phù hợp với những nhu cầu khác.
-4. **`@Target` có giới hạn đúng chỗ cần dùng không?** Xét riêng method, field, type, record component, parameter và type use.
-5. **Các annotation elements có kiểu hợp lệ không?** Tránh arbitrary object, generic collection và multidimensional array.
-6. **Element nào thực sự bắt buộc?** Cân nhắc default rõ nghĩa cho các tùy chọn.
-7. **Nếu metadata có thể lặp, đã khai báo container và `@Repeatable` đúng chưa?** Đọc bằng `getAnnotationsByType`.
-8. **Có kỳ vọng kế thừa không?** Hiểu rõ giới hạn `@Inherited` trên class và sự khác nhau giữa declared/present.
-9. **Với record component và TYPE_USE, có đọc đúng đối tượng phản chiếu không?** Đừng nhầm annotation declaration với type-use metadata.
-10. **Các element mặc định được thay đổi qua phiên bản ra sao?** Kiểm tra tương thích với bytecode cũ.
-11. **Có phụ thuộc thứ tự của reflection arrays không?** Sắp xếp để bảo đảm output ổn định khi cần.
-12. **Có cần truy cập private member qua module khác không?** Thiết kế `exports`/`opens` rõ, không lạm dụng `setAccessible`.
-13. **Annotation có bị nhầm với thực thi quy tắc bảo mật/validation không?** Tách metadata khỏi code enforcement.
-14. **Đã kiểm thử trường hợp không có annotation chưa?** `getAnnotation` có thể trả `null`; `getAnnotationsByType` có thể trả mảng rỗng.
-15. **Có kiểm thử runtime với class file/phiên bản dependency thực tế không?** Đặc biệt khi metadata là public contract giữa các module.
+1. **What does the annotation describe?** Does the metadata have clear business/architectural meaning or is it just a decorative label?
+2. **Who consumes the annotation?** The compiler, an annotation processor, a framework, or custom reflection code?
+3. **Is `@Retention` chosen properly?** `RUNTIME` only when runtime inspection is truly needed; `SOURCE` or `CLASS` suits other needs.
+4. **Does `@Target` restrict to the right locations?** Consider methods, fields, types, record components, parameters, and type uses separately.
+5. **Do annotation elements have valid types?** Avoid arbitrary objects, generic collections, and multidimensional arrays.
+6. **Which elements are truly required?** Consider meaningful defaults for optional ones.
+7. **If metadata can repeat, are the container and `@Repeatable` declared properly?** Read with `getAnnotationsByType`.
+8. **Is inheritance expected?** Understand the limits of `@Inherited` on classes and the difference between declared/present.
+9. **For record components and TYPE_USE, are you querying the right reflective object?** Do not confuse declaration annotations with type-use metadata.
+10. **How do default elements evolve across versions?** Test compatibility with older bytecode.
+11. **Do you depend on reflection array ordering?** Sort to guarantee stable output when needed.
+12. **Do you need to access private members across another module?** Design `exports`/`opens` clearly; do not abuse `setAccessible`.
+13. **Are annotations being confused with enforcing security/validation rules?** Separate metadata from code enforcement.
+14. **Have you tested the case where annotations are absent?** `getAnnotation` may return `null`; `getAnnotationsByType` may return an empty array.
+15. **Have you tested runtime behavior with real class files and dependency versions?** Especially when metadata is a public contract across modules.
 
-## 19. Tổng kết
+## 19. Summary
 
-Để khai báo annotation tùy chỉnh trong Java 27, dùng `@interface` với các **annotation elements** có kiểu được JLS cho phép. `@Target` quyết định nơi annotation được viết; `@Retention` quyết định metadata tồn tại tới giai đoạn nào. Nếu cần đọc bằng runtime reflection, phải có `RetentionPolicy.RUNTIME` và dùng đúng API của `AnnotatedElement`, `Method`, `Field`, `Class`, `RecordComponent` hoặc `AnnotatedType` theo vị trí annotation.
+To declare custom annotations in Java 27, use `@interface` with **annotation elements** of JLS-permitted types. `@Target` decides where the annotation can be written; `@Retention` decides until which stage metadata persists. If it must be read via runtime reflection, `RetentionPolicy.RUNTIME` is required, along with the appropriate API from `AnnotatedElement`, `Method`, `Field`, `Class`, `RecordComponent`, or `AnnotatedType` depending on annotation placement.
 
-`getAnnotation(...)` phù hợp với metadata không lặp; `getAnnotationsByType(...)` phù hợp khi annotation `@Repeatable`. Phân biệt `getDeclared...` và `get...` để tránh hiểu sai kế thừa; `@Inherited` chỉ có ảnh hưởng phù hợp trên **class annotations**, không tự lan truyền tới interface hay overriding methods.
+`getAnnotation(...)` fits non-repeatable metadata; `getAnnotationsByType(...)` fits `@Repeatable` annotations. Distinguish `getDeclared...` and `get...` to avoid misinterpreting inheritance; `@Inherited` has its effect only on **class annotations**, and does not automatically propagate to interfaces or overriding methods.
 
-Cuối cùng, annotation chỉ là **mô tả**, không phải cơ chế tự chạy logic, tự xác thực dữ liệu hoặc tự mở quyền truy cập. Annotation processors có thể kiểm tra/generate khi biên dịch; reflection có thể đọc metadata lúc chạy; cả hai đều phải tuân thủ hợp đồng API và ranh giới bảo mật của Java 27.
+Finally, annotations are **descriptions**, not mechanisms that automatically execute logic, validate data, or open access permissions. Annotation processors can validate/generate at compile time; reflection can read metadata at runtime; both must respect Java 27 API contracts and security boundaries.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 27 — JLS 9.6 Annotation Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6) — khai báo annotation interface và đặc điểm cấu trúc.
-- [Java Language Specification, Java SE 27 — JLS 9.6.1 Annotation Interface Elements](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.1) — kiểu element hợp lệ và ràng buộc khai báo.
+- [Java Language Specification, Java SE 27 — JLS 9.6 Annotation Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6) — annotation interface declarations and structural characteristics.
+- [Java Language Specification, Java SE 27 — JLS 9.6.1 Annotation Interface Elements](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.1) — valid element types and declaration constraints.
 - [Java Language Specification, Java SE 27 — JLS 9.6.2 Defaults for Annotation Interface Elements](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.2) — default values.
-- [Java Language Specification, Java SE 27 — JLS 9.6.3 Repeatable Annotation Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.3) — điều kiện container và repeatable.
+- [Java Language Specification, Java SE 27 — JLS 9.6.3 Repeatable Annotation Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.3) — container and repeatable requirements.
 - [Java Language Specification, Java SE 27 — JLS 9.6.4 Predefined Annotation Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.4) — `@Target`, `@Retention`, `@Inherited`, `@Repeatable`.
-- [Java Language Specification, Java SE 27 — JLS 9.7 Annotations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.7) — marker, single-element, normal annotations và nơi được sử dụng.
-- [AnnotatedElement (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AnnotatedElement.html) — get/declared/getByType và semantics kế thừa, repeatable.
-- [ElementType (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/annotation/ElementType.html) — danh sách declaration/type-use contexts và `RECORD_COMPONENT`.
+- [Java Language Specification, Java SE 27 — JLS 9.7 Annotations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.7) — marker, single-element, normal annotations, and where they may be used.
+- [AnnotatedElement (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AnnotatedElement.html) — get/declared/getByType and inheritance/repeatable semantics.
+- [ElementType (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/annotation/ElementType.html) — list of declaration/type-use contexts and `RECORD_COMPONENT`.
 - [RetentionPolicy (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/annotation/RetentionPolicy.html) — `SOURCE`, `CLASS`, `RUNTIME`.
-- [Repeatable (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/annotation/Repeatable.html) — container annotation.
-- [RecordComponent (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/RecordComponent.html) — truy vấn component metadata của record.
-- [Method (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html) — `getDefaultValue` và metadata method.
-- [Annotation Processing (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/package-summary.html) — API annotation processing tại compile time.
+- [Repeatable (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/annotation/Repeatable.html) — container annotations.
+- [RecordComponent (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/RecordComponent.html) — querying record component metadata.
+- [Method (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Method.html) — `getDefaultValue` and method metadata.
+- [Annotation Processing (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/annotation/processing/package-summary.html) — compile-time annotation processing API.

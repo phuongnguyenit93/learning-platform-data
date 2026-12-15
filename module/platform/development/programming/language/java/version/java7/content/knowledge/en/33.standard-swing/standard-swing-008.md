@@ -1,54 +1,54 @@
-# Giữ thao tác giao diện trên luồng sự kiện trong Java Swing
+# Keeping UI Operations on the Event Dispatch Thread in Java Swing
 
-## 1. Vấn đề: tại sao giao diện Swing cần một luồng riêng?
+## 1. The Problem: Why Does a Swing UI Need a Dedicated Thread?
 
-Trong Swing, khi người dùng nhấn nút, gõ phím, kéo cửa sổ hoặc khi hệ thống yêu cầu vẽ lại, các sự kiện được xử lý trên **Event Dispatch Thread (EDT)** — luồng điều phối sự kiện của giao diện. Phần lớn component Swing như `JFrame`, `JButton`, `JLabel`, `JTextField`, `JTable` và các model liên quan **không được thiết kế để thao tác đồng thời tùy ý từ nhiều luồng**.
+In Swing, when a user clicks a button, types a key, drags a window, or when the system requests a repaint, events are processed on the **Event Dispatch Thread (EDT)** — the UI's event dispatch thread. Most Swing components such as `JFrame`, `JButton`, `JLabel`, `JTextField`, `JTable`, and their associated models **are not designed for arbitrary concurrent access from multiple threads**.
 
-Vì vậy, hai nguyên tắc cần giữ cùng lúc:
+Therefore, two rules must be upheld simultaneously:
 
-1. **Tạo và cập nhật trạng thái giao diện Swing trên EDT** (trừ những thao tác được tài liệu API công bố rõ là an toàn từ luồng khác).
-2. **Không đặt công việc chậm lên EDT**: mạng, truy vấn cơ sở dữ liệu, xử lý file lớn, vòng lặp tính toán dài, `Thread.sleep`, đợi khóa hay chờ một tác vụ nền hoàn thành phải được đưa ra khỏi EDT.
+1. **Create and update Swing UI state on the EDT** (except for operations explicitly documented in the API as thread-safe from other threads).
+2. **Never place slow work on the EDT**: networking, database queries, large file processing, long computational loops, `Thread.sleep`, waiting on locks, or blocking for a background task to finish must be moved off the EDT.
 
-Nếu bỏ nguyên tắc thứ nhất, chương trình có thể có data race, hiển thị bất nhất hoặc lỗi khó tái hiện. Nếu bỏ nguyên tắc thứ hai, EDT bận và không kịp xử lý sự kiện tiếp theo: cửa sổ ngừng phản hồi, repaint chậm và nút bấm không hoạt động như mong đợi.
+If you violate the first rule, the program can suffer data races, inconsistent rendering, or hard-to-reproduce bugs. If you violate the second rule, the EDT becomes busy and cannot process subsequent events in time: the window stops responding, repaints lag, and buttons fail to respond as expected.
 
-Đây là kiến thức **vẫn áp dụng trên Java 17+ và các bản Java hiện đại**. Bài dùng các API Swing chính thức đang được hỗ trợ: `SwingUtilities`, `EventQueue`, `SwingWorker`, `javax.swing.Timer` và try-with-resources khi công việc nền mở tài nguyên. Không sử dụng các cách quản lý giao diện lỗi thời hoặc API nội bộ.
+This knowledge **still applies on Java 17+ and modern Java releases**. This lesson uses officially supported Swing APIs: `SwingUtilities`, `EventQueue`, `SwingWorker`, `javax.swing.Timer`, and try-with-resources when background work opens resources. It does not use obsolete UI patterns or internal APIs.
 
-## 2. Mô hình luồng hoạt động
+## 2. Threading Execution Model
 
-Một chương trình Swing điển hình có ít nhất hai nhóm công việc:
+A typical Swing program has at least two groups of work:
 
-- **EDT**: tạo/đặt component, nhận `ActionEvent`, cập nhật label, model, thanh tiến độ, điều khiển trạng thái nút, vẽ lại và xử lý các tương tác nhỏ.
-- **Luồng nền**: tải dữ liệu từ mạng, đọc file, xử lý ảnh, tính toán hoặc tác vụ khác có thể kéo dài. Khi có kết quả, luồng nền **gửi công việc cập nhật UI trở lại EDT**.
+- **EDT**: creates/configures components, receives `ActionEvent`, updates labels, models, progress bars, controls button states, repaints, and handles brief interactions.
+- **Background threads**: fetch data over the network, read files, process images, run computations, or perform other tasks that may take time. Once results are ready, the background thread **posts UI updates back to the EDT**.
 
-Sơ đồ:
+Diagram:
 
 ```text
 main()
   |
   | SwingUtilities.invokeLater(...)
   v
-EDT: tạo và hiển thị JFrame
+EDT: create and display JFrame
   |
-  | người dùng click "Bắt đầu"
+  | user clicks "Start"
   v
-EDT: actionPerformed -> kiểm tra input, đổi nút, gọi worker.execute()
+EDT: actionPerformed -> validate input, update buttons, call worker.execute()
   |                                             |
-  | trả về ngay                                 v
+  | returns immediately                         v
   |                                   Worker: doInBackground()
-  |                                   (I/O hoặc tính toán)
+  |                                   (I/O or computation)
   |                                             |
-  |                      publish(...) / kết quả hoàn thành
+  |                      publish(...) / final result
   |                         |                   |
   v                         v                   v
-EDT vẫn nhận click       EDT: process(...)   EDT: done(...)
-và vẽ giao diện          cập nhật progress   nhận kết quả, bật lại nút
+EDT still handles clicks EDT: process(...)   EDT: done(...)
+and paints UI            updates progress    gets result, re-enables button
 ```
 
-Điểm quan trọng: `ActionListener.actionPerformed(...)` chạy trên EDT đối với sự kiện nút Swing thông thường, nhưng nó **không được tự thực hiện tác vụ dài**. Việc một callback chạy đúng EDT không có nghĩa mọi thứ trong callback đều phù hợp để chạy ở đó.
+Key point: `ActionListener.actionPerformed(...)` runs on the EDT for standard Swing button events, but it **must not perform long tasks itself**. Just because a callback runs on the right thread (the EDT) does not mean everything inside that callback belongs on that thread.
 
-## 3. Khởi tạo giao diện đúng trên EDT
+## 3. Initializing the UI Properly on the EDT
 
-`main` không tự động là EDT. Để xây dựng và hiển thị cửa sổ một cách nhất quán, chuyển việc khởi tạo Swing sang EDT:
+`main` is not automatically the EDT. To build and display a window consistently, schedule Swing initialization onto the EDT:
 
 ```java
 import javax.swing.JFrame;
@@ -67,37 +67,37 @@ public final class StartSwing {
 }
 ```
 
-Ví dụ này độc lập; lưu `StartSwing.java` và chạy:
+This example is standalone; save `StartSwing.java` and run:
 
 ```bash
 javac -encoding UTF-8 StartSwing.java
 java StartSwing
 ```
 
-**Kết quả:** một cửa sổ tiêu đề “Swing on EDT” xuất hiện; chương trình không in dòng nào ra stdout. Ví dụ cần môi trường máy tính có hệ thống cửa sổ; trên server *headless*, `JFrame` sẽ không tạo được giao diện.
+**Result:** a window titled “Swing on EDT” appears; the program prints nothing to stdout. The example requires a desktop environment with a windowing system; on a *headless* server, `JFrame` cannot create a GUI.
 
-- `SwingUtilities.invokeLater(Runnable)` **xếp công việc vào hàng đợi sự kiện** và trả về ngay cho luồng gọi. Công việc được thực thi trên EDT sau khi EDT xử lý các sự kiện đang chờ trước nó. Nó không bảo đảm thời điểm tuyệt đối và không làm cho công việc chậm trở nên nhanh.
-- Nếu gọi `invokeLater` ngay khi đang ở EDT, runnable vẫn được xếp hàng để chạy **sau**, không chạy đồng bộ ngay tại chỗ.
-- `EventQueue.invokeLater(...)` ở `java.awt` cũng dùng để gửi việc tới hàng đợi của EDT; `SwingUtilities.invokeLater(...)` là cách viết quen thuộc khi làm việc với Swing.
+- `SwingUtilities.invokeLater(Runnable)` **enqueues work onto the event queue** and returns immediately to the caller thread. The task executes on the EDT after previously queued events have been processed. It guarantees no absolute timing and does not make slow work fast.
+- If `invokeLater` is called while already on the EDT, the runnable is still queued to run **later**, not executed synchronously in place.
+- `EventQueue.invokeLater(...)` in `java.awt` also posts tasks to the EDT's event queue; `SwingUtilities.invokeLater(...)` is the idiomatic call when working with Swing.
 
-Khi chương trình không có giao diện đang hoạt động hoặc chạy trong môi trường headless, không nên mặc định ép khởi tạo `JFrame`.
+When a program has no active GUI or runs in a headless environment, do not unconditionally force `JFrame` creation.
 
-## 4. Kiểm tra luồng đang chạy và điều hướng cập nhật UI
+## 4. Checking the Current Thread and Routing UI Updates
 
-Dùng `SwingUtilities.isEventDispatchThread()` để biết code hiện chạy trên EDT hay không:
+Use `SwingUtilities.isEventDispatchThread()` to check whether code is currently running on the EDT:
 
 ```java
-// Mảnh mã: statusLabel là JLabel đã được khởi tạo trên EDT.
+// Snippet: statusLabel is a JLabel already initialized on the EDT.
 if (SwingUtilities.isEventDispatchThread()) {
-    statusLabel.setText("Sẵn sàng");
+    statusLabel.setText("Ready");
 } else {
-    SwingUtilities.invokeLater(() -> statusLabel.setText("Sẵn sàng"));
+    SwingUtilities.invokeLater(() -> statusLabel.setText("Ready"));
 }
 ```
 
-Đây là **đoạn minh họa**, không phải lớp Java độc lập. Mẫu trên hữu ích ở điểm giao giữa luồng nền và UI. Tuy nhiên, thiết kế tốt thường đã biết mình đang ở EDT hay không: handler giao diện cập nhật trực tiếp, còn worker thì gửi sự kiện hoặc kết quả về EDT.
+This is an **illustrative snippet**, not a standalone Java class. This pattern is useful at boundaries between background threads and the UI. However, a clean design usually already knows whether it is on the EDT: UI handlers update directly, while workers deliver events or results back to the EDT.
 
-Một guard để phát hiện dùng nhầm luồng trong quá trình phát triển:
+A guard to catch wrong-thread usage during development:
 
 ```java
 private static void requireEdt() {
@@ -107,71 +107,71 @@ private static void requireEdt() {
 }
 ```
 
-Dùng guard ở những hàm tạo hoặc sửa nhiều component, đặc biệt khi API có thể được gọi từ nhiều nơi. Guard là cách phát hiện lỗi sớm; nó không tự chuyển công việc sang EDT.
+Use guards in functions that construct or mutate multiple components, especially when APIs can be called from multiple places. A guard catches bugs early; it does not automatically move work onto the EDT.
 
-### `invokeLater` và `invokeAndWait` có khác nhau gì?
+### How Do `invokeLater` and `invokeAndWait` Differ?
 
-| API | Luồng gọi | Cách hoạt động | Dùng khi nào |
+| API | Calling Thread | How It Works | When to Use |
 | --- | --- | --- | --- |
-| `SwingUtilities.invokeLater(task)` | EDT hoặc luồng khác | Đưa `task` vào hàng đợi, trả về mà không đợi task kết thúc | Cập nhật UI bất đồng bộ, dựng cửa sổ từ `main` |
-| `SwingUtilities.invokeAndWait(task)` | **Chỉ luồng không phải EDT** | Đợi EDT chạy `task` xong; có thể ném `InterruptedException` hoặc `InvocationTargetException` | Trường hợp hiếm khi caller thực sự cần đợi một thay đổi nhỏ trên EDT |
-| `SwingUtilities.isEventDispatchThread()` | Bất kỳ luồng | Trả về boolean cho luồng gọi hiện tại | Kiểm tra bất biến luồng khi debug/test |
+| `SwingUtilities.invokeLater(task)` | EDT or another thread | Enqueues `task` and returns without waiting for completion | Asynchronous UI updates, building windows from `main` |
+| `SwingUtilities.invokeAndWait(task)` | **Non-EDT threads only** | Waits until the EDT finishes running `task`; may throw `InterruptedException` or `InvocationTargetException` | Rare cases where caller genuinely must wait for a small EDT change |
+| `SwingUtilities.isEventDispatchThread()` | Any thread | Returns boolean for the current calling thread | Checking threading invariants in debugging/tests |
 
-Không gọi `invokeAndWait` **từ EDT**: lệnh chờ chính EDT thực hiện việc trong hàng đợi là không hợp lệ và có thể gây treo nếu áp dụng sai cách. Dù gọi từ luồng nền, `invokeAndWait` vẫn có nguy cơ deadlock nếu luồng gọi đang giữ khóa mà EDT cần lấy. Trong luồng ứng dụng thông thường, **ưu tiên `invokeLater` hoặc `SwingWorker`** hơn đợi đồng bộ.
+Never call `invokeAndWait` **from the EDT**: waiting for the EDT itself to drain queued work is invalid and can hang if misused. Even when called from a background thread, `invokeAndWait` risks deadlock if the caller holds a lock that the EDT needs to acquire. In normal application flows, **prefer `invokeLater` or `SwingWorker`** over synchronous waiting.
 
-Một lỗi kín đáo là đặt tính toán nặng bên trong `invokeLater`:
+A subtle mistake is placing heavy computation inside `invokeLater`:
 
 ```java
-// Sai về độ phản hồi: toàn bộ công việc chậm vẫn chạy trên EDT.
+// Wrong for responsiveness: all slow work still runs on the EDT.
 SwingUtilities.invokeLater(() -> {
     verySlowOperation();
-    statusLabel.setText("Xong");
+    statusLabel.setText("Done");
 });
 ```
 
-`invokeLater` chỉ **thay đổi luồng thực thi**, không biến `verySlowOperation()` thành tác vụ nền. Cần thực hiện tính toán ở worker rồi chỉ cập nhật `statusLabel` trên EDT.
+`invokeLater` only **switches the execution thread**; it does not turn `verySlowOperation()` into a background task. Perform computation in a worker and update only `statusLabel` on the EDT.
 
-## 5. Đưa tác vụ chậm sang `SwingWorker`
+## 5. Moving Slow Tasks to `SwingWorker`
 
-`SwingWorker<T, V>` là lựa chọn chuẩn, vẫn được hỗ trợ, khi có một tác vụ nền gắn với giao diện Swing:
+`SwingWorker<T, V>` is the standard, still-supported choice when a background task is tied to a Swing UI:
 
-- `T`: kiểu dữ liệu trả về cuối cùng của `doInBackground()`.
-- `V`: kiểu dữ liệu trung gian gửi qua `publish(...)` để `process(List<V>)` xử lý trên EDT.
-- `doInBackground()` chạy trên **worker thread**, thích hợp cho tác vụ chậm; không truy cập hoặc sửa component Swing ở đây.
-- `process(...)` chạy trên **EDT**, dùng để cập nhật dần trạng thái, danh sách hoặc tiến độ.
-- `done()` chạy trên **EDT** khi worker hoàn tất, thất bại hoặc được hủy; cập nhật trạng thái cuối và nhận kết quả bằng `get()`.
-- `execute()` kích hoạt tác vụ một lần; **một instance `SwingWorker` chỉ được thực thi một lần**. Muốn làm lại, tạo instance mới.
+- `T`: final return type of `doInBackground()`.
+- `V`: intermediate data type sent via `publish(...)` for `process(List<V>)` to handle on the EDT.
+- `doInBackground()` runs on a **worker thread**, suitable for slow tasks; do not access or mutate Swing components here.
+- `process(...)` runs on the **EDT**, used for incrementally updating status, lists, or progress.
+- `done()` runs on the **EDT** when the worker completes, fails, or is canceled; update final status and retrieve the result with `get()`.
+- `execute()` starts the task once; **a `SwingWorker` instance can only be executed once**. To run again, create a new instance.
 
-Không gọi `worker.get()` từ EDT trong lúc worker còn chạy: `get()` sẽ **chặn EDT**. Gọi `get()` trong `done()` để nhận kết quả là mẫu hợp lý vì khi `done` được gọi worker đã kết thúc; vẫn phải xử lý `ExecutionException`, `InterruptedException` và `CancellationException`.
+Do not call `worker.get()` from the EDT while the worker is still running: `get()` will **block the EDT**. Calling `get()` inside `done()` to obtain the result is a sound pattern because the worker has already finished when `done` runs; still handle `ExecutionException`, `InterruptedException`, and `CancellationException`.
 
-`publish(...)`/`process(...)` có thể **gộp nhiều lần publish thành một lần gọi process**: `process` nhận một `List<V>` và không được giả định cứ một bước tính toán thì có chính xác một callback. Khi chỉ hiển thị tiến độ gần nhất, dùng phần tử cuối của danh sách; khi cần hiển thị đầy đủ mọi bản ghi, xử lý cả danh sách theo thứ tự.
+`publish(...)`/`process(...)` can **coalesce multiple publish calls into one process call**: `process` receives a `List<V>`, so never assume a strict 1-to-1 callback per computation step. When displaying only the latest progress, use the last element in the list; when displaying every record, iterate the entire list in order.
 
-Ngoài `publish`, `SwingWorker.setProgress(int)` (giá trị 0–100) gửi sự kiện property change `"progress"`; listener thường được thông báo trên EDT. Các sự kiện tiến độ cũng có thể được gộp. Không dựa vào từng số phần trăm để thực hiện nghiệp vụ quan trọng.
+In addition to `publish`, `SwingWorker.setProgress(int)` (values 0–100) fires a `"progress"` property change event; listeners are typically notified on the EDT. Progress events may also be coalesced. Do not rely on every individual percentage tick to trigger critical business logic.
 
-### Chụp đầu vào trước khi chạy nền
+### Snapshotting Input Before Running in the Background
 
-Handler trên EDT nên đọc thông tin cần thiết từ component **trước khi** khởi chạy worker:
+An EDT handler should read required information from components **before** launching the worker:
 
 ```java
-// Đoạn minh họa trong ActionListener (đang chạy trên EDT).
+// Illustrative snippet inside an ActionListener (running on the EDT).
 String keyword = searchField.getText();
 searchButton.setEnabled(false);
-// Sau đó truyền "keyword" (snapshot String) cho tác vụ nền.
+// Then pass "keyword" (a String snapshot) to the background task.
 ```
 
-Worker dùng `keyword` thay vì liên tục gọi `searchField.getText()` ngoài EDT. Nếu dữ liệu đầu vào là một danh sách/model có thể thay đổi, tạo bản sao không thay đổi hoặc hợp đồng đồng bộ phù hợp rồi mới giao cho worker. Khi worker hoàn thành, xác minh kết quả còn thuộc yêu cầu hiện tại nếu người dùng đã đổi lựa chọn, chuyển màn hình hoặc đóng cửa sổ.
+The worker uses `keyword` instead of repeatedly calling `searchField.getText()` off the EDT. If the input data is a mutable list/model, create an immutable copy or appropriate synchronization contract before handing it to the worker. When the worker finishes, verify the result still belongs to the active request if the user has already changed selection, switched screens, or closed the window.
 
-## 6. Ví dụ độc lập Java 17+: giao diện vẫn phản hồi trong lúc xử lý
+## 6. Standalone Java 17+ Example: Keeping the UI Responsive During Work
 
-Ví dụ sau hiển thị:
+The following example demonstrates:
 
-- **Bắt đầu:** thực hiện tác vụ 5 bước trên `SwingWorker`, mỗi bước mất khoảng 300 ms; trong `doInBackground` không cập nhật Swing.
-- **Bấm thử:** tăng bộ đếm click trên EDT, để kiểm tra cửa sổ có còn phản hồi khi tác vụ nền đang chạy.
-- **Hủy:** gửi yêu cầu hủy bằng `cancel(true)`; worker hợp tác dừng khi được ngắt và `done` phục hồi trạng thái nút.
-- Thanh tiến độ: `publish(...)` gửi số phần trăm; `process(...)` cập nhật `JProgressBar` trên EDT.
-- Khi xong: `done()` gọi `get()`, hiển thị kết quả hoặc lỗi và cho phép bắt đầu lượt mới.
+- **Start:** executes a 5-step task on `SwingWorker`, each step taking ~300 ms; `doInBackground` never touches Swing.
+- **Test click:** increments a click counter on the EDT to verify the window stays responsive while the background task runs.
+- **Cancel:** requests cancellation via `cancel(true)`; the worker cooperates by stopping when interrupted, and `done` restores button states.
+- Progress bar: `publish(...)` sends percentage values; `process(...)` updates `JProgressBar` on the EDT.
+- On completion: `done()` calls `get()`, displays the result or error, and allows starting another run.
 
-Lưu thành **`SwingEdtDemo.java`**:
+Save as **`SwingEdtDemo.java`**:
 
 ```java
 import java.awt.BorderLayout;
@@ -192,11 +192,11 @@ import javax.swing.SwingWorker;
 
 public final class SwingEdtDemo {
     private final JFrame frame = new JFrame("Swing EDT demo");
-    private final JLabel status = new JLabel("Sẵn sàng");
+    private final JLabel status = new JLabel("Ready");
     private final JLabel counter = new JLabel("Clicks: 0");
-    private final JButton start = new JButton("Bắt đầu");
-    private final JButton cancel = new JButton("Hủy");
-    private final JButton click = new JButton("Bấm thử");
+    private final JButton start = new JButton("Start");
+    private final JButton cancel = new JButton("Cancel");
+    private final JButton click = new JButton("Test click");
     private final JProgressBar progress = new JProgressBar(0, 100);
 
     private SwingWorker<Integer, Integer> current;
@@ -260,7 +260,7 @@ public final class SwingEdtDemo {
         start.setEnabled(false);
         cancel.setEnabled(true);
         progress.setValue(0);
-        status.setText("Đang xử lý...");
+        status.setText("Processing...");
 
         current = new SwingWorker<>() {
             @Override
@@ -270,7 +270,7 @@ public final class SwingEdtDemo {
                     if (isCancelled()) {
                         return sum;
                     }
-                    Thread.sleep(300); // Giả lập I/O chậm, CHỈ ở worker thread.
+                    Thread.sleep(300); // Simulate slow I/O, ONLY on worker thread.
                     sum += step;
                     publish(step * 20);
                 }
@@ -292,17 +292,17 @@ public final class SwingEdtDemo {
                 cancel.setEnabled(false);
 
                 try {
-                    // done() chỉ chạy sau khi worker kết thúc, không đợi dài.
+                    // done() only runs after the worker finishes; does not block long.
                     int result = get();
                     progress.setValue(100);
-                    status.setText("Hoàn tất, tổng = " + result);
+                    status.setText("Completed, sum = " + result);
                 } catch (CancellationException ex) {
-                    status.setText("Đã hủy");
+                    status.setText("Canceled");
                 } catch (InterruptedException ex) {
                     Thread.currentThread().interrupt();
-                    status.setText("Gián đoạn khi nhận kết quả");
+                    status.setText("Interrupted while getting result");
                 } catch (ExecutionException ex) {
-                    status.setText("Lỗi: "
+                    status.setText("Error: "
                             + ex.getCause().getClass().getSimpleName());
                 }
             }
@@ -316,64 +316,64 @@ public final class SwingEdtDemo {
 }
 ```
 
-Biên dịch và chạy bằng **Java 17 trở lên**, trên máy có giao diện đồ họa:
+Compile and run with **Java 17 or later**, on a machine with a graphical interface:
 
 ```bash
 javac -encoding UTF-8 SwingEdtDemo.java
 java SwingEdtDemo
 ```
 
-**Quan sát trực tiếp:** cửa sổ ban đầu có “Sẵn sàng”, thanh tiến độ 0% và nút “Hủy” bị vô hiệu hóa. Khi bấm “Bắt đầu”, nhãn hiển thị “Đang xử lý...”, thanh tiến độ tăng và nút “Bấm thử” vẫn cho phép tăng `Clicks`. Nếu không hủy và không có lỗi, sau khoảng 1,5 giây nhãn sẽ là **“Hoàn tất, tổng = 15”**, thanh tiến độ 100%; “Bắt đầu” được bật lại. Nếu bấm “Hủy”, nhãn chuyển sang **“Đã hủy”** khi `done` chạy. Chương trình không chủ động ghi gì ra stdout.
+**Direct observation:** the window initially shows “Ready”, a 0% progress bar, and a disabled “Cancel” button. When clicking “Start”, the label shows “Processing...”, the progress bar advances, and clicking “Test click” still increments `Clicks`. Without cancellation or error, after roughly 1.5 seconds the label shows **“Completed, sum = 15”**, the progress bar reaches 100%, and “Start” is re-enabled. If “Cancel” is clicked, the label switches to **“Canceled”** when `done` runs. The program does not intentionally write anything to stdout.
 
-Mã có thể biên dịch với API Swing công khai; điều kiện chạy là JDK 17+ và môi trường desktop không headless. Khoảng thời gian chỉ là ước lượng: thread scheduling và tải hệ thống khiến thời điểm cập nhật UI không bảo đảm chính xác.
+The code compiles with public Swing APIs; runtime requirements are JDK 17+ and a non-headless desktop environment. Durations are approximate: thread scheduling and system load mean exact UI update timestamps are not guaranteed.
 
-### Vì sao ví dụ giữ đúng luồng?
+### Why Does the Example Maintain Proper Threading?
 
-1. `main` chỉ đặt một runnable trên EDT; toàn bộ `JFrame` và component được tạo trong `showWindow()` trên EDT.
-2. Các listener của Swing thực hiện rất ít việc: đổi trạng thái nút, tăng bộ đếm, tạo worker hoặc yêu cầu hủy.
-3. `Thread.sleep(300)` nằm trong `doInBackground()`, **không chạy trên EDT**.
-4. `publish(...)` chỉ gửi dữ liệu trung gian; `process(...)` mới sửa `JProgressBar` trên EDT.
-5. `done()` chạy trên EDT và phục hồi điều khiển kể cả khi tác vụ lỗi/hủy; `get()` ở đây lấy kết quả đã hoàn tất.
-6. Nhấn “Bắt đầu” lần nữa tạo một `SwingWorker` **mới**, vì worker cũ không được `execute()` lại.
-7. Khi cửa sổ đóng, `cancel(true)` là yêu cầu hủy để worker có cơ hội dừng; trong ví dụ `Thread.sleep` phản ứng với interruption. Một tác vụ I/O thực có thể cần timeout hoặc cơ chế đóng socket/stream riêng.
+1. `main` only schedules a runnable on the EDT; the entire `JFrame` and its components are created in `showWindow()` on the EDT.
+2. Swing listeners do very little work: toggling button states, incrementing a counter, launching a worker, or requesting cancellation.
+3. `Thread.sleep(300)` lives inside `doInBackground()`, **not on the EDT**.
+4. `publish(...)` only sends intermediate data; `process(...)` updates `JProgressBar` on the EDT.
+5. `done()` runs on the EDT and restores controls even on error/cancellation; `get()` here retrieves an already-completed result.
+6. Clicking “Start” again creates a **new** `SwingWorker`, because an old worker cannot be `execute()`d again.
+7. When the window closes, `cancel(true)` requests cancellation so the worker can stop; here `Thread.sleep` responds to interruption. Real I/O tasks may need timeouts or closing sockets/streams explicitly.
 
-### Cảnh báo thực tế về `cancel(true)`
+### Practical Warning About `cancel(true)`
 
-`cancel(true)` đánh dấu tác vụ là canceled và **yêu cầu interrupt** luồng nếu tác vụ đang chạy; nó không bảo đảm lập tức chấm dứt mọi lời gọi I/O hay mọi phép tính. Công việc nền cần hợp tác: kiểm tra `isCancelled()`, chú ý `InterruptedException`, giới hạn timeout và đóng tài nguyên thích hợp. `done()` vẫn chạy và `get()` sẽ ném `CancellationException` đối với worker đã được hủy. Không dùng `Thread.stop()` để buộc dừng tác vụ.
+`cancel(true)` marks the task as canceled and **requests an interrupt** on the thread if running; it does not guarantee immediate termination of arbitrary I/O calls or computations. Background work must cooperate: check `isCancelled()`, respect `InterruptedException`, enforce timeouts, and close resources properly. `done()` still runs, and `get()` throws `CancellationException` for a canceled worker. Never use `Thread.stop()` to force-stop tasks.
 
-## 7. Ví dụ đối chiếu: code khiến giao diện bị treo
+## 7. Counter-Examples: Code That Freezes the UI
 
-Trong một handler nút, đây là hai lỗi điển hình:
+Inside a button handler, here are two classic mistakes:
 
 ```java
-// Sai: listener thông thường chạy trên EDT.
+// Wrong: regular listeners run on the EDT.
 button.addActionListener(event -> {
-    Thread.sleep(2000); // Chưa xử lý checked exception; vừa sai luồng.
-    label.setText("Xong");
+    Thread.sleep(2000); // Checked exception unhandled; also wrong thread.
+    label.setText("Done");
 });
 ```
 
-Đây là **mảnh mã cố ý sai** để minh họa lỗi; lời gọi `sleep` còn cần xử lý `InterruptedException` để biên dịch. Kể cả khi bọc try/catch, tác vụ vẫn khóa EDT suốt khoảng 2 giây.
+This is an **intentionally broken snippet** illustrating the bug; `sleep` would also require handling `InterruptedException` to compile. Even with a try/catch wrapper, the task blocks the EDT for roughly 2 seconds.
 
 ```java
-// Sai dù worker có thực thi nền: get() ở EDT đợi cho đến khi xong.
+// Wrong even though worker runs in background: get() on EDT waits until completion.
 button.addActionListener(event -> {
     SwingWorker<String, Void> worker = makeWorker();
     worker.execute();
-    String result = worker.get(); // Checked exceptions + khóa EDT.
+    String result = worker.get(); // Checked exceptions + blocks EDT.
     label.setText(result);
 });
 ```
 
-Đây cũng là **mảnh mã minh họa lỗi**; `makeWorker` và biến UI giả định có sẵn, `get` phải xử lý ngoại lệ. Sửa đúng bằng cách nhận kết quả ở `done()` hoặc callback được chuyển về EDT.
+This is also an **illustrative error snippet**; `makeWorker` and UI fields are assumed to exist, and `get` must handle exceptions. Fix it properly by retrieving the result in `done()` or a callback dispatched back to the EDT.
 
-Một lỗi khác là tự tạo `new Thread(() -> label.setText("Xong")).start()`. Cách này đưa việc sửa component lên luồng nền, vi phạm nguyên tắc luồng Swing. Nếu cần thread nền ngoài `SwingWorker`, hãy làm việc nặng ở đó rồi dùng `SwingUtilities.invokeLater(() -> label.setText(...))` cho phần UI.
+Another mistake is manually spawning `new Thread(() -> label.setText("Done")).start()`. This moves component mutation onto a background thread, violating Swing's threading rule. If you need a background thread outside `SwingWorker`, do the heavy work there and then use `SwingUtilities.invokeLater(() -> label.setText(...))` for the UI portion.
 
-## 8. `javax.swing.Timer` có thay được `SwingWorker` không?
+## 8. Can `javax.swing.Timer` Replace `SwingWorker`?
 
-`javax.swing.Timer` là API đang được hỗ trợ để phát sự kiện theo lịch. `ActionListener` của Swing Timer chạy trên **EDT**, phù hợp với tác vụ giao diện rất ngắn như cập nhật đồng hồ, nhấp nháy con trỏ hoặc kiểm tra thời điểm cần vẽ lại. Nó **không phải luồng xử lý nặng**.
+`javax.swing.Timer` is a still-supported API for firing scheduled events. A Swing Timer's `ActionListener` runs on the **EDT**, making it suitable for very short UI tasks such as updating a clock, blinking a caret, or checking when a repaint is needed. It is **not a heavy-work thread**.
 
-Ví dụ minh họa trong một đối tượng UI được tạo trên EDT:
+Illustrative example inside a UI object created on the EDT:
 
 ```java
 javax.swing.Timer timer = new javax.swing.Timer(1000, event -> {
@@ -382,102 +382,102 @@ javax.swing.Timer timer = new javax.swing.Timer(1000, event -> {
 timer.start();
 ```
 
-Đây là **mảnh mã**, giả định `clockLabel` đã tồn tại trên EDT. Callback cập nhật label rất nhanh nên phù hợp; nếu thay bằng truy vấn mạng hoặc `Thread.sleep`, Timer sẽ làm EDT đứng hình tương tự listener của nút.
+This is a **code snippet**, assuming `clockLabel` already exists on the EDT. The callback updates the label very quickly and is appropriate here; replacing it with a network query or `Thread.sleep` would freeze the EDT just like a blocking button listener.
 
-Phân biệt `javax.swing.Timer` và `java.util.Timer`: callback `java.util.Timer` chạy trên luồng Timer, **không mặc nhiên là EDT**, nên không được sửa trực tiếp component Swing ở đó. Trong bài toán chỉ cập nhật UI theo thời gian, Swing Timer thường đơn giản hơn.
+Distinguish `javax.swing.Timer` from `java.util.Timer`: `java.util.Timer` callbacks run on a Timer thread, **not the EDT**, so Swing components must not be mutated directly there. For periodic UI-only updates, Swing Timer is usually simpler.
 
-| Nhu cầu | Giải pháp thường dùng |
+| Need | Common Solution |
 | --- | --- |
-| Phản hồi click, thay đổi label hoặc model ngay | Thực hiện ngắn gọn trên EDT |
-| Mở cửa sổ từ `main`/luồng khác | `SwingUtilities.invokeLater` |
-| Tải file / I/O / tính toán dài, rồi cập nhật UI | `SwingWorker`, trả kết quả qua `process`/`done` |
-| Công việc nền do `ExecutorService` quản lý | Làm việc trong executor, gửi kết quả UI qua `invokeLater` |
-| Cập nhật đồng hồ UI định kỳ, callback rất ngắn | `javax.swing.Timer` |
-| Bắt buộc đồng bộ với một công việc rất ngắn trên EDT từ luồng khác | Cân nhắc `invokeAndWait`, kiểm tra deadlock và tuyệt đối không gọi trên EDT |
+| Respond to a click, update a label or model immediately | Do brief work directly on the EDT |
+| Open a window from `main`/another thread | `SwingUtilities.invokeLater` |
+| File load / I/O / long computation, then update UI | `SwingWorker`, returning results via `process`/`done` |
+| Background work managed by an `ExecutorService` | Run work in the executor, post UI results via `invokeLater` |
+| Periodic UI clock update with a very short callback | `javax.swing.Timer` |
+| Must synchronize with a very short EDT task from another thread | Consider `invokeAndWait`, check for deadlocks, and never call on the EDT |
 
-## 9. Đồng bộ dữ liệu giữa worker và giao diện
+## 9. Synchronizing Data Between Workers and the UI
 
-Việc “chỉ sửa component trên EDT” còn liên quan tới **dữ liệu mà component hiển thị**:
+“Only mutate components on the EDT” also applies to **the data displayed by components**:
 
-- Không chia sẻ một `ArrayList` hoặc object mutable cho EDT và worker cùng cập nhật mà thiếu giao thức đồng bộ. Ưu tiên dữ liệu bất biến hoặc bản sao chuyển giao theo từng lần cập nhật.
-- Khi hiển thị kết quả truy vấn, worker có thể trả dữ liệu dạng immutable `List.copyOf(...)`; `done()` trên EDT quyết định cách thêm vào `DefaultListModel` hoặc `DefaultTableModel`. Thông thường hãy sửa các Swing model được UI sử dụng trên EDT.
-- Giữ thao tác EDT đủ ngắn: ngay cả khi cập nhật UI “đúng luồng”, thêm hàng trăm nghìn bản ghi vào `JTable` trong một callback vẫn có thể khiến giao diện tạm treo. Cân nhắc phân trang, cập nhật theo lô có kiểm soát hoặc mô hình dữ liệu hiệu quả.
-- Nếu người dùng bắt đầu yêu cầu A rồi B, kết quả A có thể tới muộn hơn B. Dùng mã yêu cầu/generation id, cancellation hoặc điều kiện xác nhận kết quả còn phù hợp trước khi hiển thị. Không để kết quả cũ âm thầm ghi đè màn hình mới.
-- `SwingWorker` có cơ chế trao đổi kết quả đã hoàn thành, nhưng điều đó **không làm cho mọi object dùng chung tự nhiên trở nên thread-safe**. Không truyền reference tới component để worker tự sửa nó.
+- Do not share a mutable `ArrayList` or object between the EDT and a worker without a synchronization protocol. Prefer immutable data or hand-off copies per update.
+- When displaying query results, a worker can return an immutable `List.copyOf(...)`; `done()` on the EDT decides how to add items to `DefaultListModel` or `DefaultTableModel`. In general, mutate Swing models bound to the UI on the EDT.
+- Keep EDT work short: even on the "right thread," adding hundreds of thousands of rows to a `JTable` in a single callback can temporarily freeze the UI. Consider pagination, controlled batching, or an efficient table model.
+- If the user starts request A then request B, A's result may arrive after B's. Use request IDs/generation IDs, cancellation, or validation conditions before displaying results. Never let stale results silently overwrite newer screens.
+- `SwingWorker` safely publishes completed results, but that **does not automatically make arbitrary shared objects thread-safe**. Never pass component references to a worker for it to mutate directly.
 
-Một mẫu thiết kế dễ bảo trì là phân biệt rõ ba bước: **đọc input trên EDT → tính toán/I/O bằng dữ liệu đã chụp ở worker → áp dụng kết quả trên EDT**. Các thành phần giao diện có thể còn sống hoặc đã đóng khi kết quả về; kiểm tra vòng đời cửa sổ nếu kết quả được giao từ một executor dài hạn.
+A maintainable pattern cleanly separates three steps: **read inputs on the EDT → compute/I/O with captured data in the worker → apply results on the EDT**. UI components may still be alive or already closed when results arrive; check window lifecycle if results come from a long-lived executor.
 
-## 10. Xử lý lỗi, đóng cửa sổ và giữ UX ổn định
+## 10. Error Handling, Window Closing, and Stable UX
 
-Tác vụ nền có thể thất bại do lỗi mạng, file không tồn tại, timeout hoặc dữ liệu sai. Nếu chỉ bật lại nút trong nhánh thành công, UI sẽ kẹt ở trạng thái “Đang xử lý”. Vì vậy, đặt phần **khôi phục trạng thái điều khiển** vào `done()` hoặc khối hoàn tất tương đương.
+Background tasks can fail due to network errors, missing files, timeouts, or bad data. If controls are re-enabled only in the success branch, the UI gets stuck in a “Processing” state. Therefore, place **control state restoration** inside `done()` or an equivalent completion block.
 
-- `ExecutionException` từ `get()` bao lấy lỗi do `doInBackground` ném ra. Dùng `getCause()` để xem nguyên nhân; không hiển thị stack trace hoặc dữ liệu nhạy cảm cho người dùng cuối.
-- `CancellationException` là nhánh bình thường khi người dùng hủy; không nhầm với lỗi máy chủ.
-- `InterruptedException` trong worker nên được tôn trọng: truyền lên, đặt lại trạng thái interrupt khi thích hợp, dừng việc còn lại và dọn tài nguyên.
-- `done()` chạy trên EDT nên tránh thực hiện logging nặng, tải dữ liệu bổ sung, gửi request hoặc gọi phương thức có thể chặn.
-- Khi đóng cửa sổ, dừng các Timer liên quan, yêu cầu hủy worker hoặc giải phóng các subscription/callback còn giữ tham chiếu UI. Với công việc được chia sẻ giữa nhiều màn hình, chỉ hủy nếu màn hình thực sự sở hữu tác vụ.
-- Không dùng `System.exit(...)` như cách mặc định giải quyết một worker còn chạy. Thiết kế quyền sở hữu và vòng đời của task rõ ràng sẽ dễ xử lý hơn.
+- `ExecutionException` from `get()` wraps the exception thrown by `doInBackground`. Use `getCause()` to inspect the root cause; do not expose raw stack traces or sensitive data to end users.
+- `CancellationException` is a normal branch when the user cancels; do not confuse it with server errors.
+- `InterruptedException` in a worker should be respected: propagate it, restore interrupt status when appropriate, stop remaining work, and clean up resources.
+- `done()` runs on the EDT, so avoid heavy logging, extra data loading, network requests, or blocking calls inside it.
+- When closing a window, stop associated Timers, request cancellation of workers, or release subscriptions/callbacks retaining UI references. For tasks shared across screens, cancel only if the closing screen truly owns the task.
+- Do not use `System.exit(...)` as a default way to deal with a running worker. Explicit task ownership and lifecycle design is far easier to manage.
 
-### Giữ ngắn các callback của Swing
+### Keep Swing Callbacks Short
 
-Ngay cả khi thuật toán tính toán chạy trong `doInBackground`, các callback `process` và `done` có thể gây nghẽn nếu thao tác quá nhiều component hoặc thực hiện vòng lặp lớn. Hãy chuyển những phần có thể tính trước ra worker; trên EDT chỉ áp dụng kết quả đã sẵn sàng, số lượng thay đổi vừa đủ.
+Even when heavy algorithms run in `doInBackground`, `process` and `done` callbacks can bottleneck if they manipulate too many components or run large loops. Precompute as much as possible in the worker; on the EDT, apply only ready-to-use results with minimal updates.
 
-Thành phần dài hạn như `ExecutorService` do ứng dụng sở hữu nên được shutdown theo vòng đời ứng dụng. Không tạo một executor mới không giới hạn cho mỗi lần bấm nút rồi bỏ quên; nếu dùng `SwingWorker`, cũng không tạo vô hạn worker đồng thời theo cùng một sự kiện.
+Long-lived resources such as application-owned `ExecutorService`s should be shut down with the application lifecycle. Do not allocate a new unbounded executor on every button click and forget it; when using `SwingWorker`, likewise avoid spawning unbounded concurrent workers for the same event.
 
-## 11. Cách kiểm thử đúng EDT và tính phản hồi
+## 11. How to Test EDT Usage and Responsiveness Properly
 
-### Kiểm thử hành vi
+### Behavioral Testing
 
-1. Mở ứng dụng và bấm “Bắt đầu”; trong lúc tiến độ tăng, liên tục bấm “Bấm thử”. **Bộ đếm vẫn tăng** chứng tỏ EDT đang nhận sự kiện.
-2. Bấm “Hủy”; kiểm tra UI phục hồi nút và có trạng thái hủy. Bấm “Bắt đầu” lại để chắc chắn tạo worker mới.
-3. Thử tác vụ nền gây `IOException` hoặc lỗi có kiểm soát; xác minh `done` phục hồi UI, hiển thị lỗi an toàn và không để nút bị khóa.
-4. Thử xử lý công việc chậm hơn bình thường, network timeout, cửa sổ bị đóng sớm, click liên tục nhiều lần.
-5. Dùng log có tên luồng hoặc `SwingUtilities.isEventDispatchThread()` tại các điểm quan trọng để xác nhận `doInBackground` không chạy trên EDT và `process`/`done` có chạy trên EDT.
+1. Launch the app and click “Start”; while progress advances, repeatedly click “Test click”. **The counter continuing to increment** proves the EDT is still processing events.
+2. Click “Cancel”; verify the UI restores buttons and shows canceled status. Click “Start” again to confirm a fresh worker is created.
+3. Test a background task that throws `IOException` or a controlled error; verify `done` restores the UI, shows a safe error message, and does not leave buttons locked.
+4. Test slower-than-normal tasks, network timeouts, closing the window early, and rapid repeated clicks.
+5. Use logging with thread names or `SwingUtilities.isEventDispatchThread()` at key checkpoints to confirm `doInBackground` does not run on the EDT and `process`/`done` do run on the EDT.
 
-### Kiểm thử kỹ thuật
+### Technical Testing
 
-- Với test trên môi trường có GUI, có thể tạo và đọc trạng thái Swing trong `SwingUtilities.invokeAndWait(...)` **từ test thread khác EDT**, nhưng cần bảo đảm test không chờ worker bằng cách chặn EDT.
-- Trên CI headless, có thể kiểm thử phần nghiệp vụ của worker tách khỏi UI. Test hiển thị Swing cần môi trường đồ họa hoặc giải pháp kiểm thử UI phù hợp.
-- Không dùng giả định thời gian cố định để chứng minh EDT đúng. Máy chậm/nhanh khác nhau; nên đồng bộ test theo sự kiện hoặc trạng thái hoàn tất và timeout hợp lý.
-- Khi debug, kiểm tra thread dump nếu ứng dụng treo: EDT có thể đang chờ `Future.get()`, khóa đồng bộ, I/O hoặc công việc tính toán dài. Xử lý nguồn chặn thay vì chỉ thêm `repaint()`.
+- For tests in a GUI environment, you can create and read Swing state inside `SwingUtilities.invokeAndWait(...)` **from a non-EDT test thread**, ensuring the test does not wait on a worker by blocking the EDT.
+- On headless CI, test worker business logic decoupled from the UI. Visual Swing tests require a graphical environment or an appropriate UI testing setup.
+- Do not rely on fixed sleep timings to prove EDT correctness. Machines differ in speed; synchronize tests on events or completion state with reasonable timeouts.
+- When debugging a frozen app, inspect a thread dump: the EDT may be blocked waiting on `Future.get()`, a synchronized lock, I/O, or long computation. Fix the blocking source instead of adding `repaint()`.
 
-## 12. Các lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Lỗi | Biểu hiện | Cách xử lý |
+| Error | Symptom | Fix |
 | --- | --- | --- |
-| Tạo `JFrame` và thao tác component tùy ý trong `main` | Có thể xảy ra sai luồng | Khởi tạo Swing qua `invokeLater` |
-| Gọi I/O, `Thread.sleep` hoặc tính toán nặng trong `actionPerformed` | UI đứng hình, chậm repaint | Chuyển sang `SwingWorker.doInBackground` |
-| Dùng `invokeLater` để chạy vòng lặp chậm | Vẫn khóa EDT | Chỉ gửi phần cập nhật UI, giữ tính toán ở worker |
-| Chỉnh `JLabel`/`JTable` từ thread nền | Race, hiện thị không nhất quán | Dùng `process`/`done` hoặc `invokeLater` |
-| `worker.get()` khi worker đang chạy trên EDT | Khóa giao diện | Nhận kết quả trong `done` |
-| Tái sử dụng một `SwingWorker` cho nhiều lần click | Không chạy lại theo kỳ vọng | Tạo worker mới mỗi lượt |
-| Xử lý mỗi `publish` như sự kiện UI riêng lẻ | Thiếu hoặc gộp lần cập nhật | Xử lý toàn bộ `List<V>` nhận ở `process` |
-| Sửa Swing model đồng thời từ worker | Data race giữa model/UI | Chụp dữ liệu và cập nhật model trên EDT |
-| Dùng `javax.swing.Timer` cho xử lý nặng | Timer callback làm treo EDT | Timer chỉ xử lý ngắn; chuyển việc chậm sang worker |
-| Dùng `invokeAndWait` khi đang ở EDT | Gọi bất hợp lệ, có nguy cơ khóa | Gọi trực tiếp nếu đã ở EDT; async thì `invokeLater` |
-| Hủy task nhưng không xử lý `CancellationException` | UI báo lỗi sai hoặc không phục hồi | Xử lý hủy trong `done`, worker hợp tác với interrupt |
-| Kết quả yêu cầu cũ về sau yêu cầu mới | Màn hình hiển thị dữ liệu lỗi thời | Gắn generation id, kiểm tra trạng thái trước áp dụng |
+| Creating `JFrame` and mutating components directly in `main` | Possible wrong-thread access | Initialize Swing via `invokeLater` |
+| Calling I/O, `Thread.sleep`, or heavy computation in `actionPerformed` | UI freezes, slow repaints | Move to `SwingWorker.doInBackground` |
+| Using `invokeLater` to run a slow loop | Still blocks the EDT | Post only UI updates, keep computation in a worker |
+| Updating `JLabel`/`JTable` from a background thread | Races, inconsistent rendering | Use `process`/`done` or `invokeLater` |
+| Calling `worker.get()` while worker runs on the EDT | Freezes UI | Retrieve result in `done` |
+| Reusing a single `SwingWorker` across multiple clicks | Does not rerun as expected | Create a new worker per run |
+| Treating each `publish` as a one-to-one UI event | Missing or coalesced updates | Process the entire `List<V>` received in `process` |
+| Mutating a Swing model concurrently from a worker | Data race between model and UI | Snapshot data and update models on the EDT |
+| Using `javax.swing.Timer` for heavy processing | Timer callback freezes EDT | Keep Timer short; move slow work to a worker |
+| Calling `invokeAndWait` while on the EDT | Invalid call, deadlock risk | Call directly if already on EDT; use `invokeLater` for async |
+| Canceling task without handling `CancellationException` | UI reports bogus error or fails to recover | Handle cancellation in `done`; cooperate with interrupts in worker |
+| Stale request result arrives after newer request | Screen displays outdated data | Attach generation IDs, check state before applying |
 
-## 13. Tự kiểm tra nhanh
+## 13. Quick Self-Check Scenarios
 
-**Tình huống A.** Một nút “Tải báo cáo” gọi HTTP mất 4 giây. Nút phải đổi trạng thái và ứng dụng vẫn cho người dùng tương tác.  
-**Cách làm:** đọc tham số trên EDT; vô hiệu hóa nút “Tải” trên EDT; chạy HTTP trong `doInBackground` với timeout; hiển thị tiến độ nếu có; dùng `done` để cập nhật UI, bật lại nút và xử lý lỗi.
+**Scenario A.** A “Load report” button makes a 4-second HTTP call. The button must update its state while the app stays interactive.  
+**Approach:** read parameters on the EDT; disable the “Load” button on the EDT; execute HTTP inside `doInBackground` with a timeout; publish progress if available; use `done` to update the UI, re-enable the button, and handle errors.
 
-**Tình huống B.** Luồng nền vừa phân tích ảnh xong và muốn đưa kết quả lên `JLabel`.  
-**Cách làm:** xử lý pixel ở worker; chuyển đối tượng kết quả qua `done` hoặc `SwingUtilities.invokeLater`; sửa `JLabel` trên EDT. Không gọi `label.setIcon(...)` trực tiếp trong luồng nền.
+**Scenario B.** A background thread finishes analyzing an image and wants to display the result on a `JLabel`.  
+**Approach:** process pixels in the worker; deliver the result object via `done` or `SwingUtilities.invokeLater`; update `JLabel` on the EDT. Never call `label.setIcon(...)` directly from the background thread.
 
-**Tình huống C.** Mỗi giây cập nhật nhãn đồng hồ trên cửa sổ, không có việc chậm.  
-**Cách làm:** `javax.swing.Timer` với listener ngắn chạy trên EDT. Dừng Timer khi màn hình không còn dùng nó.
+**Scenario C.** Update a clock label on a window every second, with no slow work involved.  
+**Approach:** `javax.swing.Timer` with a short listener running on the EDT. Stop the Timer when the screen no longer uses it.
 
-**Tình huống D.** Từ một luồng nền, cần chắc chắn EDT đã thực hiện một cập nhật rất nhỏ trước khi tiếp tục.  
-**Cách làm:** có thể dùng `invokeAndWait` nếu thật sự cần đồng bộ, luồng gọi không phải EDT và không giữ khóa gây deadlock; còn nếu chỉ muốn thông báo kết quả, `invokeLater` thuận tiện hơn.
+**Scenario D.** From a background thread, ensure the EDT has completed a tiny update before proceeding.  
+**Approach:** `invokeAndWait` can be used if synchronization is truly needed, the caller is not the EDT, and it holds no locks that could deadlock; if you only want to notify results, `invokeLater` is more convenient.
 
-## 14. Tài liệu API chính thức
+## 14. Official API Documentation
 
 - [`SwingUtilities` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/SwingUtilities.html): `invokeLater`, `invokeAndWait`, `isEventDispatchThread`.
 - [`SwingWorker` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/SwingWorker.html): `doInBackground`, `publish`/`process`, `done`, `setProgress`, `cancel`, `get`.
-- [`EventQueue` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/EventQueue.html): event queue và điều phối sự kiện AWT/Swing.
-- [`javax.swing.Timer` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/Timer.html): callback định kỳ trên EDT.
-- [`JComponent` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/JComponent.html): quy tắc sử dụng và các ngoại lệ thread-safe được tài liệu hóa.
+- [`EventQueue` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/java/awt/EventQueue.html): event queue and AWT/Swing event dispatch.
+- [`javax.swing.Timer` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/Timer.html): periodic callbacks on the EDT.
+- [`JComponent` — Java SE](https://docs.oracle.com/en/java/javase/25/docs/api/java.desktop/javax/swing/JComponent.html): usage rules and documented thread-safe exceptions.
 
-**Nguyên tắc áp dụng:** *UI trên EDT, việc nặng ở nền, kết quả quay về EDT*. Bất cứ khi nào viết handler Swing, hãy tự hỏi: “Code này sẽ chạy bao lâu, có đang đợi I/O hoặc khóa không, và mọi thay đổi component có nằm trên EDT không?”
+**Guiding rule:** *UI on the EDT, heavy work in the background, results back on the EDT*. Whenever you write a Swing handler, ask yourself: “How long will this code run, does it wait on I/O or locks, and are all component mutations happening on the EDT?”

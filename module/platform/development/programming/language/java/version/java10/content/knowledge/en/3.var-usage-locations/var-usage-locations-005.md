@@ -1,74 +1,74 @@
-# Giới hạn dùng `var` cho trường dữ liệu trong Java
+# Restriction on Using `var` for Fields in Java
 
-*Ngữ cảnh Java 10 — “Vị trí dùng var”. Nội dung tập trung vào quy tắc vẫn áp dụng trong các phiên bản Java hiện đại (Java 17+ và mới hơn).*
+*Java 10 Context — "Where `var` Can Be Used". This content focuses on rules that remain applicable in modern Java versions (Java 17+ and newer).*
 
-## 1. Kết luận cần nắm
+## 1. Key Conclusion
 
-**Không thể dùng `var` làm kiểu của một trường dữ liệu (field) trong Java**, dù đó là trường đối tượng (instance field), trường `static`, trường `private`, `public` hay `final`. Quy tắc này có từ khi suy luận kiểu biến cục bộ ra đời ở Java 10 (JEP 286) và vẫn có hiệu lực.
+**You cannot use `var` as the type of a field in Java**, whether it is an instance field, a `static` field, `private`, `public`, or `final`. This rule has existed since local-variable type inference was introduced in Java 10 (JEP 286) and remains in effect.
 
-`var` là **tên kiểu có ý nghĩa đặc biệt trong một số ngữ cảnh khai báo**, cho phép trình biên dịch suy luận kiểu **tĩnh** của biến cục bộ từ biểu thức khởi tạo. Nó không đại diện cho kiểu dữ liệu “tự thay đổi” lúc chương trình chạy, không phải kiểu mà JVM lưu trong trường dữ liệu, và cũng không phải một lối viết tắt có thể đặt ở mọi nơi thường ghi tên kiểu.
+`var` is a **type name with special meaning in certain declaration contexts**, enabling the compiler to infer the **static** type of a local variable from its initializer expression. It does not represent a data type that "changes on its own" at runtime, is not a type stored by the JVM in a field, and is not a shorthand you can place wherever a type name normally goes.
 
-Ví dụ phân biệt:
+Distinguishing example:
 
 ~~~java
 class Example {
-    private String name = "Java"; // Hợp lệ: instance field có kiểu String
-    private static final int LEVEL = 10; // Hợp lệ: static field có kiểu int
+    private String name = "Java"; // Valid: instance field of type String
+    private static final int LEVEL = 10; // Valid: static field of type int
 
     void print() {
-        var message = name + " " + LEVEL; // Hợp lệ: biến cục bộ của phương thức
+        var message = name + " " + LEVEL; // Valid: local variable of the method
         System.out.println(message);
     }
 }
 ~~~
 
-Trong ví dụ trên, `message` được suy luận là `String` tại thời điểm biên dịch. Hai trường `name` và `LEVEL` bắt buộc viết kiểu tường minh.
+In the example above, `message` is inferred as `String` at compile time. Both `name` and `LEVEL` fields must have explicit types.
 
-## 2. Field khác local variable ở chỗ nào?
+## 2. How Does a Field Differ from a Local Variable?
 
-**Field (trường dữ liệu)** là biến được khai báo trực tiếp trong thân một lớp hoặc giao diện; trường đối tượng gắn với từng instance, còn trường `static` thuộc về lớp. Khai báo field là một phần mô tả cấu trúc kiểu của lớp. Kiểu của field được ghi trong class file và tham gia hợp đồng liên kết khi code khác truy cập field.
+A **field** is a variable declared directly inside the body of a class or interface; instance fields belong to individual instances, while `static` fields belong to the class. Field declarations are part of the structural type description of the class. A field's type is recorded in the class file and participates in the linkage contract when other code accesses the field.
 
-**Local variable (biến cục bộ)** được khai báo trong khối lệnh, chẳng hạn thân phương thức, constructor hoặc khối khởi tạo `static`/instance. Biến cục bộ có phạm vi giới hạn trong đoạn mã đó và có thể để trình biên dịch xác định kiểu thông qua `var` khi cú pháp cho phép.
+A **local variable** is declared inside a block of statements, such as a method body, constructor, or `static`/instance initializer block. Local variables have scope limited to that code block and can let the compiler determine their type via `var` where syntax permits.
 
-| Vị trí | Ví dụ | `var` làm kiểu khai báo được không? |
+| Location | Example | Can `var` Be Used as the Declared Type? |
 | --- | --- | --- |
-| Field đối tượng, kể cả `private` | `private var title = "A";` | **Không** |
-| Field `static` | `static var counter = 0;` | **Không** |
-| Field `final` | `private final var id = 1;` | **Không** |
-| Field trong interface, hằng số của interface | `var LIMIT = 3;` | **Không** |
-| Thành phần khai báo của `record` | `record Person(var name) {}` | **Không** |
-| Biến cục bộ trong phương thức | `var count = 3;` | **Có** |
-| Biến cục bộ trong constructor | `var normalized = input.trim();` | **Có** |
-| Biến cục bộ trong khối `static { ... }` hoặc `{ ... }` | `var limit = 3;` | **Có** |
-| Biến điều khiển vòng lặp | `for (var i = 0; i < 3; i++)` | **Có** |
-| Biến phần tử của enhanced `for` | `for (var item : items)` | **Có** |
+| Instance field, even `private` | `private var title = "A";` | **No** |
+| `static` field | `static var counter = 0;` | **No** |
+| `final` field | `private final var id = 1;` | **No** |
+| Field in an interface, interface constant | `var LIMIT = 3;` | **No** |
+| `record` component declaration | `record Person(var name) {}` | **No** |
+| Local variable in a method | `var count = 3;` | **Yes** |
+| Local variable in a constructor | `var normalized = input.trim();` | **Yes** |
+| Local variable in a `static { ... }` or `{ ... }` block | `var limit = 3;` | **Yes** |
+| Loop control variable | `for (var i = 0; i < 3; i++)` | **Yes** |
+| Element variable of enhanced `for` | `for (var item : items)` | **Yes** |
 
-Lưu ý về chữ “tham số”: `var` **không** được dùng để khai báo tham số của phương thức hoặc constructor. Từ Java 11, cú pháp `var` được hỗ trợ riêng cho tham số của biểu thức lambda suy luận kiểu, ví dụ `(var s) -> s.trim()`. Ngoại lệ này **không** mở rộng `var` sang field hay tham số của phương thức thông thường.
+Note on the word "parameter": `var` **cannot** be used to declare method or constructor parameters. Starting in Java 11, the `var` syntax is supported specifically for inferred-type lambda parameters, such as `(var s) -> s.trim()`. This exception does **not** extend `var` to fields or regular method parameters.
 
-## 3. Vì sao Java không suy luận kiểu của field?
+## 3. Why Doesn't Java Infer Field Types?
 
-JEP 286 thiết kế suy luận kiểu để giúp mã nguồn cục bộ ngắn hơn mà vẫn giữ hệ kiểu tĩnh. Loại bỏ kiểu viết tường minh khỏi field sẽ ảnh hưởng tới **hợp đồng của lớp**, không chỉ một dòng triển khai:
+JEP 286 designed type inference to make local source code shorter while preserving the static type system. Removing explicit types from fields would affect the **class's contract**, not just a single implementation line:
 
-1. **Mô tả class file:** field có tên và kiểu cụ thể được ghi vào class file. Bytecode truy cập field liên kết dựa trên các mô tả kiểu đó.
-2. **Tính ổn định của hợp đồng:** nếu kiểu field tự suy ra từ biểu thức khởi tạo, sửa một chi tiết bên phải có thể vô tình thay đổi kiểu field, làm ảnh hưởng mã gọi hoặc khả năng tương thích nhị phân.
-3. **Dễ đọc và bảo trì:** khi đọc định nghĩa một lớp, kiểu của trạng thái được biểu thị rõ ràng mà không cần lần theo biểu thức khởi tạo. Điều này đặc biệt hữu ích với field `public`/`protected` hoặc cấu trúc dữ liệu dùng lâu dài.
-4. **Quy tắc thống nhất:** ngay cả field `private` cũng phải viết kiểu tường minh; Java không đặt hai bộ quy tắc riêng cho field công khai và field riêng tư.
+1. **Class file descriptor:** a field has a specific name and type recorded in the class file. Bytecode accessing the field links based on those type descriptors.
+2. **Contract stability:** if a field's type were inferred from its initializer, changing a detail on the right-hand side could accidentally change the field's type, breaking calling code or binary compatibility.
+3. **Readability and maintainability:** when reading a class definition, the state's types are explicitly stated without needing to trace initializer expressions. This is especially helpful for `public`/`protected` fields or long-lived data structures.
+4. **Uniform rule:** even `private` fields must state explicit types; Java does not maintain two separate rule sets for public and private fields.
 
-Ví dụ thiết kế API:
+API design example:
 
 ~~~java
 class Store {
-    // Kiểu công khai của trạng thái là List<String>;
-    // người cài đặt có thể thay ArrayList bằng lớp khác phù hợp.
+    // Publicly declared contract of the state is List<String>;
+    // the implementer can swap ArrayList for another suitable class.
     private final java.util.List<String> items = new java.util.ArrayList<>();
 }
 ~~~
 
-Đổi `new ArrayList<>()` thành một triển khai phù hợp khác vẫn giữ được kiểu khai báo `List<String>`. Nếu cho phép suy luận kiểu field từ biểu thức khởi tạo thì sự ổn định đó không còn rõ ràng tại nơi khai báo. Vì vậy, với field, hãy chủ động chọn kiểu biểu đạt hợp đồng mong muốn.
+Changing `new ArrayList<>()` to another suitable implementation still preserves the declared `List<String>` type. If field types were inferred from initializers, that stability would no longer be explicit at the declaration site. Thus, for fields, proactively choose the type that expresses the intended contract.
 
-## 4. Ví dụ hoàn chỉnh: field viết rõ kiểu, local variable dùng `var`
+## 4. Complete Example: Explicitly Typed Fields, Local Variables Using `var`
 
-Chương trình sau là Java hợp lệ từ Java 10 và chạy được trên Java 17+. Có đủ field đối tượng, field `static final`, biến cục bộ trong `static` initializer, constructor, method và `main`.
+The following program is valid Java from Java 10 onward and runs on Java 17+. It includes instance fields, a `static final` field, and local variables inside a `static` initializer, constructor, method, and `main`.
 
 ~~~java
 // File: VarFieldDemo.java
@@ -81,72 +81,72 @@ public class VarFieldDemo {
     private final String owner;
 
     static {
-        var configuredLimit = 3;  // Local variable trong static initializer: hợp lệ
-        MAX_NOTES = configuredLimit; // Gán giá trị cho static field kiểu int
+        var configuredLimit = 3;  // Local variable in static initializer: valid
+        MAX_NOTES = configuredLimit; // Assign value to static field of type int
     }
 
     public VarFieldDemo(String owner) {
-        this.owner = owner; // Gán cho field đã khai báo kiểu String
-        var initialNotes = List.of("Java", "SE"); // Local variable: hợp lệ
+        this.owner = owner; // Assign to field already declared with type String
+        var initialNotes = List.of("Java", "SE"); // Local variable: valid
         notes.addAll(initialNotes);
     }
 
     public void addNote(String note) {
-        var cleaned = note.trim(); // Local variable kiểu String
+        var cleaned = note.trim(); // Local variable of type String
         if (notes.size() < MAX_NOTES) {
             notes.add(cleaned);
         }
     }
 
     public String summary() {
-        var count = notes.size(); // Local variable kiểu int
+        var count = notes.size(); // Local variable of type int
         return owner + " (" + count + "): " + notes;
     }
 
     public static void main(String[] args) {
-        var demo = new VarFieldDemo("team"); // Local variable kiểu VarFieldDemo
+        var demo = new VarFieldDemo("team"); // Local variable of type VarFieldDemo
         demo.addNote("  var  ");
         System.out.println(demo.summary());
     }
 }
 ~~~
 
-Biên dịch và chạy từ thư mục chứa `VarFieldDemo.java`:
+Compile and run from the directory containing `VarFieldDemo.java`:
 
 ~~~bash
 javac VarFieldDemo.java
 java VarFieldDemo
 ~~~
 
-Đầu ra chuẩn xác:
+Exact output:
 
 ~~~text
 team (3): [Java, SE, var]
 ~~~
 
-Điểm cần quan sát:
+Points to observe:
 
-- `MAX_NOTES` là **field** có kiểu khai báo `int`; `configuredLimit` chỉ là **biến cục bộ** trong khối `static`, dù cả hai nằm gần nhau.
-- `notes` là **field** có kiểu `List<String>`. Biểu thức `new ArrayList<>()` được gán hợp lệ nhờ kiểu đích tường minh; không có `var` ở khai báo field.
-- `owner` là **field** kiểu `String`, còn `owner` trong chữ ký constructor là **tham số** kiểu `String`. Không vị trí nào được thay kiểu bằng `var`.
-- `initialNotes`, `cleaned`, `count` và `demo` là các **biến cục bộ** hợp lệ với `var`. Trình biên dịch suy ra kiểu của từng biến từ biểu thức khởi tạo.
-- Dù khai báo `var demo` nằm trong phương thức `static main`, biến `demo` **không trở thành field static**. Vị trí khai báo trong khối lệnh mới quyết định tính “cục bộ”.
+- `MAX_NOTES` is a **field** with declared type `int`; `configuredLimit` is only a **local variable** inside the `static` block, even though both sit close together.
+- `notes` is a **field** of type `List<String>`. The expression `new ArrayList<>()` is validly assigned thanks to the explicit target type; there is no `var` in the field declaration.
+- `owner` is a **field** of type `String`, and `owner` in the constructor signature is a **parameter** of type `String`. Neither location can have its type replaced by `var`.
+- `initialNotes`, `cleaned`, `count`, and `demo` are valid **local variables** using `var`. The compiler infers each variable's type from its initializer expression.
+- Even though `var demo` is declared inside the `static` method `main`, `demo` **does not become a `static` field**. Being declared inside a statement block determines that it is "local".
 
-## 5. Các khai báo sai và cách sửa
+## 5. Invalid Declarations and How to Fix Them
 
-Ví dụ **cố ý không biên dịch**, chỉ dùng để nhận diện lỗi:
+Example that **intentionally does not compile**, used solely for error recognition:
 
 ~~~java
-// Các dòng khai báo sau đều KHÔNG hợp lệ.
+// All declaration lines below are INVALID.
 class InvalidFields {
-    var title = "Java";              // Sai: instance field
-    private var owner = "team";       // Sai: private field
-    static var release = 10;         // Sai: static field
-    private final var enabled = true; // Sai: final instance field
+    var title = "Java";              // Wrong: instance field
+    private var owner = "team";       // Wrong: private field
+    static var release = 10;         // Wrong: static field
+    private final var enabled = true; // Wrong: final instance field
 }
 ~~~
 
-Cách sửa là viết **tên kiểu cụ thể**, không cần thay đổi ý nghĩa của field:
+The fix is to write **explicit type names**, without needing to change the field's meaning:
 
 ~~~java
 class ValidFields {
@@ -157,15 +157,15 @@ class ValidFields {
 }
 ~~~
 
-Chạy `javac` với `InvalidFields` sẽ báo lỗi biên dịch vì `var` không được dùng trong khai báo field. Không nên phụ thuộc vào nguyên văn thông báo lỗi; câu chữ và vị trí chỉ lỗi có thể khác giữa các phiên bản trình biên dịch.
+Running `javac` on `InvalidFields` reports a compile-time error because `var` cannot be used in field declarations. Do not rely on the exact wording of the error message; phrasing and pointer locations may vary across compiler versions.
 
-**Sai lầm cần tránh:** thấy khai báo có giá trị khởi tạo `= ...` rồi kết luận `var` luôn hợp lệ. Điều kiện có initializer chỉ là **một điều kiện cần của một số khai báo local variable**; nó không làm cho field có thể dùng `var`.
+**Mistake to avoid:** seeing a declaration with an initializer `= ...` and concluding `var` is always valid. Having an initializer is only **a requirement for certain local variable declarations**; it does not enable fields to use `var`.
 
-## 6. Những ngữ cảnh dễ nhầm lẫn
+## 6. Contexts That Are Easy to Confuse
 
-### 6.1. Field được gán từ biến cục bộ dùng `var`
+### 6.1. A Field Assigned from a Local Variable Using `var`
 
-Hoàn toàn được phép:
+Completely allowed:
 
 ~~~java
 class Configuration {
@@ -178,9 +178,9 @@ class Configuration {
 }
 ~~~
 
-`normalized` dùng `var` vì nó là biến cục bộ trong constructor; `key` vẫn khai báo kiểu `String`. Cú pháp `this.key = normalized;` là **phép gán vào field đã có**, không phải khai báo field mới.
+`normalized` uses `var` because it is a local variable inside the constructor; `key` still declares type `String`. The statement `this.key = normalized;` is an **assignment to an existing field**, not a new field declaration.
 
-### 6.2. Khối `static` và instance initializer không biến biến cục bộ thành field
+### 6.2. `static` and Instance Initializer Blocks Do Not Turn Local Variables into Fields
 
 ~~~java
 class Defaults {
@@ -188,78 +188,78 @@ class Defaults {
     private final String label;
 
     static {
-        var base = 2; // Local variable, tồn tại trong khối static
+        var base = 2; // Local variable, exists inside the static block
         MAX = base + 1;
     }
 
     {
-        var prefix = "Java"; // Local variable, tồn tại trong instance initializer
+        var prefix = "Java"; // Local variable, exists inside the instance initializer
         label = prefix + " SE";
     }
 }
 ~~~
 
-Biến `base` và `prefix` được phép dùng `var`. Trường `MAX` và `label` phải có kiểu tường minh. Chỉ vì mã nằm trong thân lớp hoặc khối khởi tạo field mà biến đó không tự động thành field.
+`base` and `prefix` are allowed to use `var`. The fields `MAX` and `label` must have explicit types. Just because code appears inside the class body or an initializer block does not automatically make a variable into a field.
 
-### 6.3. `final var` vẫn chỉ hợp lệ với biến cục bộ
+### 6.3. `final var` Is Still Valid Only for Local Variables
 
 ~~~java
 void demo() {
-    final var message = "Java"; // Hợp lệ: local variable suy luận String
-    // message = "Other";      // Sai nếu bỏ chú thích: không thể gán lại final
+    final var message = "Java"; // Valid: local variable inferred as String
+    // message = "Other";      // Wrong if uncommented: cannot reassign final
 }
 ~~~
 
-`final` hạn chế việc **gán lại biến**; nó không thay đổi vị trí mà `var` được phép xuất hiện. Vì vậy `private final var message = "Java";` ở cấp field vẫn sai. Đồng thời, `final` trên biến tham chiếu không tự động làm đối tượng mà nó trỏ tới trở thành bất biến.
+`final` restricts **reassigning the variable**; it does not alter where `var` is allowed to appear. Hence `private final var message = "Java";` at the field level remains invalid. Also, `final` on a reference variable does not automatically make the object it points to immutable.
 
-### 6.4. Biến cục bộ nhận giá trị của field vẫn có kiểu tĩnh
+### 6.4. A Local Variable Receiving a Field's Value Remains Statically Typed
 
 ~~~java
 class Service {
     private final java.util.List<String> data = new java.util.ArrayList<>();
 
     void inspect() {
-        var alias = this.data; // Suy luận List<String>, theo kiểu khai báo field
+        var alias = this.data; // Infers List<String>, matching the field's declared type
         System.out.println(alias.size());
     }
 }
 ~~~
 
-`alias` lấy kiểu tĩnh `List<String>` của biểu thức `this.data`. Nó không tự động trở thành `ArrayList<String>` chỉ vì đối tượng thực tế được tạo bằng `new ArrayList<>()`. Lựa chọn kiểu khai báo field ảnh hưởng tới kiểu mà mã gọi nhìn thấy.
+`alias` takes the static type `List<String>` of the expression `this.data`. It does not automatically become `ArrayList<String>` just because the runtime object was created with `new ArrayList<>()`. The choice of field type affects the type seen by calling code.
 
-Nếu dùng `var local = new ArrayList<String>();`, kiểu cục bộ sẽ được suy luận thành `ArrayList<String>`. Đó là hành vi suy luận kiểu tĩnh của local variable, **không phải** suy luận kiểu cho field.
+If you write `var local = new ArrayList<String>();`, the local type will be inferred as `ArrayList<String>`. That is static type inference of a local variable, **not** type inference for a field.
 
-### 6.5. Tên biến `var` và từ `var` làm kiểu là hai chuyện khác nhau
+### 6.5. Variable Name `var` vs. `var` as a Type Are Two Different Things
 
-`var` là *restricted type identifier* trong ngữ cảnh cú pháp liên quan; Java không cấm dùng chữ `var` làm tên một biến thông thường:
+`var` is a *restricted type identifier* in the relevant syntactic contexts; Java does not prohibit using the word `var` as the name of a normal variable:
 
 ~~~java
 class Naming {
-    private String var = "field name"; // Hợp lệ nhưng dễ gây hiểu nhầm
+    private String var = "field name"; // Valid, though confusing
 
     void print() {
-        var text = var; // var đầu chỉ kiểu suy luận của local; var sau là tên field
+        var text = var; // First var specifies local type inference; second var is the field name
         System.out.println(text);
     }
 }
 ~~~
 
-Tuy hợp lệ, nên đặt tên có ý nghĩa hơn `var` để tránh nhầm với cú pháp suy luận kiểu. Quy tắc này không mở đường cho việc dùng `var` như một **kiểu field**.
+Although valid, you should choose a more meaningful name than `var` to avoid confusion with type inference syntax. This rule does not open the door to using `var` as a **field type**.
 
-## 7. Nên thiết kế field như thế nào?
+## 7. How Should You Design Fields?
 
-Khi thấy muốn viết `private var field = expression;`, hãy xác định kiểu dữ liệu thể hiện rõ ý nghĩa và ràng buộc của field. Sau đó giữ `var` ở những biến cục bộ mà kiểu đã hiển nhiên:
+When you find yourself wanting to write `private var field = expression;`, identify the data type that clearly expresses the field's meaning and constraints. Then keep `var` for local variables whose type is already obvious:
 
 ~~~java
 import java.util.ArrayList;
 import java.util.List;
 
 class TaskBoard {
-    // Field: công bố kiểu trừu tượng List<String> trong nội bộ lớp.
+    // Field: declares the abstract List<String> type internally for the class.
     private final List<String> tasks = new ArrayList<>();
 
     void add(String raw) {
-        var normalized = raw.strip(); // Local: kiểu String rất rõ
+        var normalized = raw.strip(); // Local: String type is very clear
         tasks.add(normalized);
     }
 
@@ -269,32 +269,32 @@ class TaskBoard {
 }
 ~~~
 
-Mã trên biên dịch được trên Java 17+. `tasks` được khai báo qua interface `List<String>`, giảm phụ thuộc vào chi tiết `ArrayList`. `normalized` dùng `var` vì kiểu `String` dễ suy ra từ `strip()`; `snapshot()` công khai kiểu trả về tường minh. `List.copyOf` trả về danh sách không thể sửa chứa các phần tử ở thời điểm gọi (các phần tử bên trong vẫn có thể tự thay đổi nếu thuộc kiểu mutable).
+The code above compiles on Java 17+. `tasks` is declared via the `List<String>` interface, reducing coupling to the `ArrayList` detail. `normalized` uses `var` because `String` is easily inferred from `strip()`; `snapshot()` exposes an explicit return type. `List.copyOf` returns an unmodifiable list containing the elements at the time of the call (elements inside can still mutate themselves if they are mutable types).
 
-**Khi chọn kiểu field, cân nhắc:**
+**When choosing a field type, consider:**
 
-- Ưu tiên kiểu tường minh diễn tả hợp đồng: `List<String>`, `Map<String, Integer>`, `Duration`, `String`, `long`, v.v.
-- Nếu cần khả năng gọi API riêng của một lớp cụ thể, có thể chọn kiểu lớp cụ thể có chủ đích; `var` không phải công cụ quyết định thay bạn.
-- Dùng `final` khi tham chiếu hoặc giá trị field không cần được gán lại sau khởi tạo; đừng hiểu `final` là sự bất biến sâu của đối tượng.
-- Không dùng `Object` hoặc một kiểu quá rộng chỉ để mô phỏng ý tưởng “field linh hoạt” của `var`; Java vẫn kiểm tra kiểu tĩnh, và cách đó thường làm mất an toàn kiểu.
-- Với field cần thay đổi trong môi trường đa luồng, `var` không liên quan đến visibility hay synchronization. Chọn đúng cơ chế Java Memory Model, `volatile`, khóa hoặc cấu trúc thread-safe theo yêu cầu thực tế.
+- Prefer explicit types that express the contract: `List<String>`, `Map<String, Integer>`, `Duration`, `String`, `long`, etc.
+- If you need to call APIs specific to a concrete class, you may deliberately choose that concrete class type; `var` is not a tool to decide this for you.
+- Use `final` when the field's reference or value should not be reassigned after initialization; do not mistake `final` for deep object immutability.
+- Do not use `Object` or an overly broad type just to mimic the "flexible field" idea of `var`; Java remains statically type-checked, and doing so usually sacrifices type safety.
+- For fields mutated in multithreaded environments, `var` has nothing to do with visibility or synchronization. Choose the right Java Memory Model mechanisms, `volatile`, locks, or thread-safe structures based on actual requirements.
 
-## 8. Lỗi thường gặp khi học `var`
+## 8. Common Misconceptions When Learning `var`
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Đã có initializer thì field dùng `var` được.” | **Sai:** field luôn cần kiểu tường minh. |
-| “`private` field không xuất hiện trong API public nên dùng `var` được.” | **Sai:** quy tắc cấm áp dụng cả cho field `private`. |
-| “`static` initializer nằm trong lớp nên mọi biến trong đó là field.” | **Sai:** khai báo `var` bên trong khối lệnh `static { ... }` vẫn là local variable. |
-| “`final var` là cách khai báo hằng số field.” | **Sai:** `final var` chỉ hợp lệ ở ngữ cảnh `var` được phép, ví dụ local variable. |
-| “`var` là dynamic typing nên kiểu đổi theo phép gán sau.” | **Sai:** trình biên dịch xác định một kiểu tĩnh từ initializer. |
-| “Java 11 cho phép `var` ở lambda, vậy method parameter hoặc field cũng được.” | **Sai:** đây là quy tắc riêng của tham số lambda; phạm vi field không thay đổi. |
-| “`var` là thay thế chung cho mọi tên kiểu.” | **Sai:** nó chỉ được nhận ở những vị trí cú pháp đã quy định. |
-| “Tất cả khai báo dùng `var` đều phải có initializer dạng `= ...`.” | Đối với local declaration thông thường, cần biểu thức suy luận kiểu; riêng enhanced `for`/lambda có cú pháp và nguồn suy luận riêng. |
+| "Since there is an initializer, a field can use `var`." | **False:** fields always require an explicit type. |
+| "A `private` field isn't in the public API, so it can use `var`." | **False:** the prohibition applies to `private` fields too. |
+| "A `static` initializer sits in the class, so variables inside it are fields." | **False:** `var` declarations inside `static { ... }` are still local variables. |
+| "`final var` is how you declare constant fields." | **False:** `final var` is only valid in contexts where `var` is allowed, such as local variables. |
+| "`var` is dynamic typing, so the type changes on later assignments." | **False:** the compiler determines one static type from the initializer. |
+| "Java 11 allows `var` in lambdas, so method parameters or fields work too." | **False:** that is a rule specific to lambda parameters; field restrictions are unchanged. |
+| "`var` is a universal replacement for any type name." | **False:** it is recognized only in designated syntactic positions. |
+| "Every declaration using `var` must have an `= ...` initializer." | For standard local declarations, a type-inferable expression is required; enhanced `for` and lambdas have their own syntax and inference sources. |
 
-## 9. Bài tự kiểm tra
+## 9. Self-Check Exercises
 
-**Câu 1.** Đoạn nào khai báo field hợp lệ?
+**Question 1.** Which snippet declares a valid field?
 
 ~~~java
 class A {
@@ -303,9 +303,9 @@ class A {
 }
 ~~~
 
-**Đáp án:** (b) là khai báo field hợp lệ; (a) sai. Đây là hai phương án cần xem **riêng rẽ**, không đặt chung vào một lớp khi biên dịch vì trùng tên field `id`.
+**Answer:** (b) is a valid field declaration; (a) is invalid. Treat these as two **separate** options—do not put both in the same class when compiling because of the duplicate field name `id`.
 
-**Câu 2.** Trong đoạn sau, biến nào được phép dùng `var`?
+**Question 2.** In the following snippet, which variable is allowed to use `var`?
 
 ~~~java
 class B {
@@ -318,26 +318,26 @@ class B {
 }
 ~~~
 
-**Đáp án:** `copied` được phép vì là local variable trong constructor. `total` là field và `initial` là tham số constructor, cả hai đều khai báo kiểu tường minh.
+**Answer:** `copied` is allowed because it is a local variable in the constructor. `total` is a field and `initial` is a constructor parameter; both require explicit type declarations.
 
-**Câu 3.** Chuyển `private final List<String> values = new ArrayList<>();` thành `private final var values = new ArrayList<String>();` có hợp lệ không?
+**Question 3.** Is changing `private final List<String> values = new ArrayList<>();` to `private final var values = new ArrayList<String>();` valid?
 
-**Đáp án:** Không. Việc thay `<>` bằng `<String>` không giải quyết hạn chế vị trí: `values` vẫn là field.
+**Answer:** No. Replacing `<>` with `<String>` does not overcome the location restriction: `values` is still a field.
 
-**Câu 4.** Trong `static { var x = 5; }`, `x` có phải field `static` không?
+**Question 4.** In `static { var x = 5; }`, is `x` a `static` field?
 
-**Đáp án:** Không. `x` là local variable sống trong khối `static`; một field `static` phải được khai báo ở cấp thành viên lớp với kiểu tường minh.
+**Answer:** No. `x` is a local variable living inside the `static` block; a `static` field must be declared at the class member level with an explicit type.
 
-**Câu 5.** Tại sao nên dùng `List<String>` thay vì `ArrayList<String>` cho một field?
+**Question 5.** Why should you prefer `List<String>` over `ArrayList<String>` for a field?
 
-**Đáp án:** Khi chỉ cần hợp đồng `List`, kiểu interface giúp mô tả mức trừu tượng phù hợp và cho phép thay đổi lớp triển khai mà không đổi kiểu khai báo. Đây là lựa chọn thiết kế có chủ ý; không phải yêu cầu bắt buộc trong mọi tình huống.
+**Answer:** When only the `List` contract is needed, the interface type expresses the appropriate level of abstraction and allows swapping the implementation class without changing the declared type. This is a deliberate design choice, not a mandatory rule in every situation.
 
-## 10. Tài liệu đối chiếu
+## 10. Reference Documentation
 
-- [dev.java — Using the Var Type Identifier](https://dev.java/learn/language-basics/using-var/): xác nhận chỉ sử dụng `var` cho local variable ở các vị trí cho phép, **không dùng cho field**.
-- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): phạm vi tính năng được đưa vào Java 10 và lý do giới hạn ở biến cục bộ.
-- [OpenJDK — Local Variable Type Inference FAQ](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md): giải thích trường dữ liệu và method return type là một phần hợp đồng kiểu; phân biệt suy luận kiểu tĩnh với dynamic typing.
-- [Java Language Specification — Field Declarations (`8.3)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.3): cú pháp và ý nghĩa của field.
-- [Java Language Specification — Local Variable Declarations (`14.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): cú pháp và giới hạn của local variable với `var`.
+- [dev.java — Using the Var Type Identifier](https://dev.java/learn/language-basics/using-var/): confirms using `var` only for local variables in allowed locations, **never for fields**.
+- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): scope of the feature introduced in Java 10 and why it is restricted to local variables.
+- [OpenJDK — Local Variable Type Inference FAQ](https://github.com/openjdk/amber-docs/blob/master/site/guides/lvti-faq.md): explains that fields and method return types are part of the type contract, and distinguishes static type inference from dynamic typing.
+- [Java Language Specification — Field Declarations (§8.3)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.3): syntax and semantics of fields.
+- [Java Language Specification — Local Variable Declarations (§14.4)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): syntax and restrictions of local variables with `var`.
 
-**Ghi nhớ:** “Ở cấp thành viên lớp → khai báo field bằng **kiểu tường minh**. Ở trong khối lệnh → có thể cân nhắc `var` cho **local variable** khi trình biên dịch suy luận được kiểu và mã vẫn dễ đọc.”
+**Remember:** "At the class member level → declare fields with **explicit types**. Inside statement blocks → consider `var` for **local variables** when the compiler can infer the type and code stays readable."

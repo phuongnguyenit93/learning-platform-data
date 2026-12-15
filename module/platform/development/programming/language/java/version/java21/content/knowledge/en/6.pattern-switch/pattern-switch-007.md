@@ -1,25 +1,25 @@
-# Thứ tự đánh giá pattern và guard
+# Evaluation Order of Patterns and Guards
 
-Trong Java 21, pattern matching for `switch` cho phép một nhánh kiểm tra kiểu, cấu trúc record và điều kiện bổ sung. Khi nhiều nhánh có thể phù hợp với cùng một giá trị, thứ tự khai báo và kết quả của guard quyết định nhánh nào được chọn.
+In Java 21, pattern matching for `switch` allows a branch to check a type, a record structure, and additional conditions. When multiple branches could apply to the same value, declaration order and guard outcomes determine which branch is selected.
 
-Hiểu đúng thứ tự đánh giá giúp tránh nhánh tổng quát che mất nhánh cụ thể, biết khi nào guard được chạy và dự đoán chính xác hành vi khi một pattern hoặc guard không khớp. Nội dung dưới đây dùng cú pháp đã hoàn thiện trong Java 21 (JEP 441), không yêu cầu bật Preview.
+Understanding evaluation order helps prevent general branches from shadowing specific branches, clarifies when guards run, and accurately predicts behavior when a pattern or guard does not match. The content below uses syntax finalized in Java 21 (JEP 441), without requiring Preview to be enabled.
 
-## 1. Trình tự tổng quát của một switch pattern
+## 1. General sequence of a pattern switch
 
-Với switch expression hoặc switch statement dùng arrow rules (`case ... ->`), có thể hình dung trình tự như sau:
+For a switch expression or switch statement using arrow rules (`case ... ->`), the sequence can be understood as follows:
 
-1. Java đánh giá biểu thức selector đúng một lần để lấy giá trị cần phân loại.
-2. Nếu giá trị là `null`, Java xử lý nhãn `case null` theo quy tắc riêng. Nếu không có nhãn này, switch ném `NullPointerException`, kể cả khi có `default`.
-3. Với giá trị không null, các nhãn `case` được xét theo thứ tự xuất hiện trong switch block.
-4. Với nhãn có pattern, Java kiểm tra giá trị có khớp pattern hay không. Nếu không khớp, chuyển sang nhãn tiếp theo.
-5. Nếu pattern khớp và nhãn có guard `when`, Java đánh giá guard. Guard trả về `true` thì chọn nhánh; trả về `false` thì tiếp tục xét nhãn tiếp theo.
-6. Khi tìm được nhãn phù hợp, Java thực hiện nhánh đó. Với arrow rules, switch không tự rơi tiếp xuống nhánh kế tiếp.
+1. Java evaluates the selector expression exactly once to obtain the value to classify.
+2. If the value is `null`, Java processes the `case null` label according to its dedicated rules. If this label is absent, the switch throws `NullPointerException`, even when `default` is present.
+3. For a non-null value, `case` labels are evaluated in the order they appear in the switch block.
+4. For a label with a pattern, Java checks whether the value matches the pattern. If it does not match, evaluation moves to the next label.
+5. If the pattern matches and the label has a `when` guard, Java evaluates the guard. If the guard returns `true`, the branch is selected; if it returns `false`, evaluation continues with the next label.
+6. Once a matching label is found, Java executes that branch. With arrow rules, the switch does not automatically fall through to the next branch.
 
-Đây là thứ tự xét ở runtime. Compiler còn kiểm tra các quy tắc như dominance để phát hiện một số nhãn chắc chắn không thể được chọn.
+This is the runtime evaluation order. The compiler also checks rules such as dominance to detect certain labels that definitely can never be selected.
 
-## 2. Selector được đánh giá một lần
+## 2. The selector is evaluated once
 
-Biểu thức đặt trong `switch (...)` được đánh giá một lần trước khi xét các nhãn. Việc chuyển từ nhãn này sang nhãn khác không gọi lại biểu thức selector.
+The expression placed inside `switch (...)` is evaluated once before checking the labels. Moving from one label to the next does not re-evaluate the selector expression.
 
 ```java
 static Object readNextValue() {
@@ -36,11 +36,11 @@ static String describeNextValue() {
 }
 ```
 
-Khi gọi `describeNextValue()`, dòng `read selector` chỉ được in một lần. Vì vậy, nên tránh đặt trong selector một biểu thức có tác dụng phụ khó dự đoán; nếu cần, hãy tính giá trị trước rồi truyền biến vào `switch`.
+When `describeNextValue()` is called, the line `read selector` is printed only once. Therefore, avoid placing an expression with unpredictable side effects inside the selector; if needed, compute the value beforehand and pass the variable into `switch`.
 
-## 3. Các nhãn được xét theo thứ tự từ trên xuống
+## 3. Labels are evaluated from top to bottom
 
-Khi một giá trị khớp một nhãn, các nhãn phía sau không được xét nữa. Vì vậy, hãy đặt nhánh cụ thể trước nhánh tổng quát.
+Once a value matches a label, subsequent labels are no longer evaluated. Therefore, place specific branches before general branches.
 
 ```java
 static String classify(Object value) {
@@ -52,20 +52,20 @@ static String classify(Object value) {
 }
 ```
 
-Ví dụ, nếu đặt `case Object object` trước `case String text`, nhánh `Object` sẽ bao phủ mọi giá trị không null và nhãn `String` phía sau bị compiler báo lỗi vì đã bị nhãn trước chi phối (dominated).
+For example, if `case Object object` is placed before `case String text`, the `Object` branch covers all non-null values and the subsequent `String` label is rejected by the compiler because it is dominated by the earlier label.
 
 ```java
-// Không hợp lệ: case Object bao phủ mọi String không null.
+// Invalid: case Object covers every non-null String.
 static String invalidOrder(Object value) {
     return switch (value) {
         case null -> "null";
         case Object object -> "object";
-        // case String text -> "text"; // bị dominated
+        // case String text -> "text"; // dominated
     };
 }
 ```
 
-Thứ tự cũng quan trọng giữa các kiểu trong cùng một hierarchy. Với `Number` và `Integer`, đặt `Integer` trước `Number` để giá trị nguyên được xử lý bởi nhánh chuyên biệt.
+Ordering also matters among types within the same hierarchy. With `Number` and `Integer`, place `Integer` before `Number` so integer values are handled by the specialized branch.
 
 ```java
 static String describeNumber(Number value) {
@@ -77,11 +77,11 @@ static String describeNumber(Number value) {
 }
 ```
 
-Ví dụ trên đã xử lý `null` bằng `case null`. Nhánh `Number` là nhánh tổng quát cho các giá trị `Number` còn lại sau khi `Integer` đã được xét.
+The example above handles `null` with `case null`. The `Number` branch acts as the general branch for remaining `Number` values after `Integer` has been checked.
 
-## 4. Guard `when` chỉ được đánh giá sau khi pattern khớp
+## 4. A `when` guard is evaluated only after the pattern matches
 
-Guard là biểu thức boolean đặt sau pattern bằng từ khóa `when`. Java chỉ đánh giá guard khi giá trị đã khớp pattern của nhãn đó. Nếu guard trả về `false`, switch tiếp tục xét nhãn kế tiếp.
+A guard is a boolean expression placed after a pattern using the `when` keyword. Java evaluates the guard only when the value has matched that label's pattern. If the guard returns `false`, the switch continues evaluating the next label.
 
 ```java
 static String classifyText(String text) {
@@ -94,15 +94,15 @@ static String classifyText(String text) {
 }
 ```
 
-Với chuỗi rỗng hoặc chỉ có khoảng trắng, nhánh `blank` được chọn. Với chuỗi không trống có ít hơn 8 ký tự, guard đầu tiên sai, guard thứ hai đúng và nhánh `short` được chọn. Các chuỗi còn lại đi đến nhánh `long`.
+For an empty or whitespace-only string, the `blank` branch is selected. For a non-blank string with fewer than 8 characters, the first guard is false, the second guard is true, and the `short` branch is selected. Remaining strings reach the `long` branch.
 
-Thứ tự hai nhánh có guard làm thay đổi kết quả. Nếu đặt nhánh `length() < 8` lên trước nhánh `isBlank()`, chuỗi trắng ngắn cũng được phân loại là `short`; nhánh `blank` phía sau sẽ không bao giờ được chọn cho giá trị đó.
+The order of two guarded branches changes the outcome. If the `length() < 8` branch is placed before the `isBlank()` branch, a short blank string is also classified as `short`; the subsequent `blank` branch will never be selected for that value.
 
-Guard có thể dùng biến pattern đã được tạo bởi pattern. Ví dụ `value` trong `case String value when value.length() < 8` có kiểu `String` và chỉ có phạm vi sử dụng trong nhãn/nhánh tương ứng.
+A guard can use the pattern variable created by the pattern. For example, `value` in `case String value when value.length() < 8` has type `String` and is scoped only to the corresponding label/branch.
 
-## 5. Guard sai thì switch tiếp tục, guard ném lỗi thì lỗi được truyền ra
+## 5. A false guard continues the switch; a throwing guard propagates the error
 
-Guard trả về `false` không kết thúc switch. Java tiếp tục xét các nhãn sau theo thứ tự nguồn. Ngược lại, nếu việc đánh giá guard ném exception, exception được truyền ra ngoài; switch không coi exception như kết quả `false` để thử nhánh tiếp theo.
+A guard returning `false` does not terminate the switch. Java continues evaluating subsequent labels in source order. Conversely, if evaluating a guard throws an exception, that exception propagates outward; the switch does not treat an exception as a `false` result to try the next branch.
 
 ```java
 static boolean isApproved(String value) {
@@ -118,20 +118,20 @@ static String route(Object input) {
 }
 ```
 
-Với chuỗi bắt đầu bằng `approved:`, guard trả về `true` và nhánh đầu được chọn. Với chuỗi khác, guard trả về `false`, sau đó nhánh `String` thứ hai xử lý giá trị. Giá trị không phải chuỗi đi đến `default`.
+For a string starting with `approved:`, the guard returns `true` and the first branch is selected. For other strings, the guard returns `false`, and then the second `String` branch handles the value. Non-string values go to `default`.
 
-Có thể dùng toán tử boolean thông thường trong guard. Ví dụ `when value != null && value.length() > 5` đánh giá vế trái trước; nếu vế trái sai thì vế phải không được đánh giá theo quy tắc short-circuit của `&&`. Tuy nhiên, với pattern `String value`, bản thân pattern đã không khớp `null`, nên kiểm tra `value != null` thường là dư thừa.
+Standard boolean operators can be used in guards. For example, `when value != null && value.length() > 5` evaluates the left-hand side first; if it is false, the right-hand side is not evaluated due to short-circuiting of `&&`. However, with the pattern `String value`, the pattern itself does not match `null`, so checking `value != null` is usually redundant.
 
-## 6. Quy tắc dominance được kiểm tra lúc biên dịch
+## 6. Dominance rules are checked at compile time
 
-Dominance là quy tắc compiler dùng để phát hiện nhãn phía sau không thể được chọn vì nhãn trước đã bao phủ toàn bộ giá trị mà nhãn sau có thể khớp. Đây là lỗi cấu trúc được phát hiện khi biên dịch, khác với việc một guard tình cờ trả về `true` trong một lần chạy.
+Dominance is the compiler rule used to detect a later label that can never be selected because an earlier label already covers every value the later label could match. This is a structural error detected at compile time, distinct from a guard happening to return `true` on a given run.
 
-- Pattern không có guard có thể chi phối pattern tương thích hẹp hơn xuất hiện phía sau. Ví dụ `case String s` chi phối một `case String s when ...` phía sau.
-- Pattern cụ thể cần đặt trước pattern tổng quát. Ví dụ `case Integer i` trước `case Number n`.
-- Guard không phải biểu thức hằng `true` có thể trả về `false`, nên một guarded pattern thường không chi phối pattern rộng hơn phía sau.
-- Guard là biểu thức hằng có giá trị `true` có thể khiến pattern đó chi phối các pattern tương thích phía sau.
+- An unguarded pattern can dominate a compatible narrower pattern appearing later. For example, `case String s` dominates a subsequent `case String s when ...`.
+- Specific patterns should be placed before general patterns. For example, `case Integer i` before `case Number n`.
+- A guard that is not a constant expression `true` can return `false`, so a guarded pattern typically does not dominate a broader pattern after it.
+- A guard that is a constant expression with value `true` can cause that pattern to dominate compatible patterns after it.
 
-Ví dụ hợp lệ: nhánh có guard thử điều kiện trước, nhánh không guard xử lý phần còn lại:
+Valid example: the guarded branch tests the condition first, and the unguarded branch handles the rest:
 
 ```java
 static String check(Object value) {
@@ -143,10 +143,10 @@ static String check(Object value) {
 }
 ```
 
-Ví dụ không hợp lệ: nhánh không guard đã nhận mọi `String`, do đó nhánh guarded phía sau không thể được chọn:
+Invalid example: the unguarded branch already accepts every `String`, so the subsequent guarded branch can never be selected:
 
 ```java
-// Không hợp lệ vì nhãn String đầu tiên chi phối nhãn thứ hai.
+// Invalid because the first String label dominates the second label.
 static String invalidGuardOrder(Object value) {
     return switch (value) {
         case String text -> "text";
@@ -156,11 +156,11 @@ static String invalidGuardOrder(Object value) {
 }
 ```
 
-Compiler cũng kiểm tra tính bao phủ (exhaustiveness) của switch expression. Với sealed hierarchy hoặc enum, các nhánh có thể bao phủ hết kiểu đầu vào mà không cần `default`. Không nên thêm `default` một cách máy móc nếu muốn compiler giúp phát hiện kiểu con mới được bổ sung sau này.
+The compiler also checks exhaustiveness of switch expressions. With a sealed hierarchy or enum, branches can cover the entire input type without needing `default`. Do not mechanically add `default` if you want the compiler to help detect new subtypes added later.
 
-## 7. Record pattern kiểm tra component theo thứ tự
+## 7. Record patterns check components in order
 
-Khi một record pattern có nhiều component pattern, Java kiểm tra các component theo thứ tự từ trái sang phải. Nếu một component không khớp, record pattern đó thất bại và các component phía sau không cần được kiểm tra. Guard của nhãn chỉ được đánh giá sau khi toàn bộ record pattern khớp.
+When a record pattern has multiple component patterns, Java checks components from left to right. If a component fails to match, that record pattern fails and later components do not need to be checked. A label's guard is evaluated only after the entire record pattern matches.
 
 ```java
 record Pair(Object first, Object second) {}
@@ -176,13 +176,13 @@ static String describePair(Object input) {
 }
 ```
 
-Java trước tiên xác định giá trị có phải `Pair` hay không, rồi kiểm tra component `first` và `second` theo thứ tự. Nếu cả hai component đều là `String`, guard mới được chạy. Nếu guard sai, nhãn `Pair(String first, String second)` kế tiếp có thể nhận cùng giá trị và trả về `two strings`.
+Java first determines whether the value is a `Pair`, then checks the `first` and `second` components in order. Only if both components are `String` does the guard run. If the guard is false, the next `Pair(String first, String second)` label can accept the same value and return `two strings`.
 
-Không nên dựa vào tác dụng phụ của accessor record hoặc guard để điều khiển nghiệp vụ. Record accessor nên trả về component một cách ổn định; guard nên là điều kiện kiểm tra dễ hiểu và ít tác dụng phụ. Điều này làm cho thứ tự đánh giá rõ ràng và tránh hành vi khó dự đoán khi pattern được thử.
+Do not rely on side effects in record accessors or guards to drive business logic. Record accessors should return components reliably; guards should be easy-to-understand checks with minimal side effects. This keeps evaluation order clear and avoids unpredictable behavior while patterns are tested.
 
-## 8. Xử lý null là quy tắc riêng của switch
+## 8. Null handling is a dedicated rule of switch
 
-Pattern kiểu tham chiếu như `String text` không khớp với `null`. Trong Java 21, selector `null` làm switch ném `NullPointerException` nếu switch block không có nhãn `case null`. `default` đơn lẻ không nhận giá trị null.
+Reference-type patterns such as `String text` do not match `null`. In Java 21, a `null` selector causes a switch to throw `NullPointerException` if the switch block lacks a `case null` label. A standalone `default` does not accept null.
 
 ```java
 static String safeDescribe(Object value) {
@@ -194,38 +194,38 @@ static String safeDescribe(Object value) {
 }
 ```
 
-Có thể viết `case null, default -> ...` khi cùng một nhánh cần xử lý cả null và mọi giá trị không được các nhánh khác nhận. Nếu cần phân biệt null với giá trị còn lại, hãy dùng hai nhánh riêng như ví dụ trên.
+You can write `case null, default -> ...` when the same branch needs to handle both null and any value not accepted by other branches. If you need to distinguish null from remaining values, use two separate branches as in the example above.
 
-## 9. Cách thiết kế thứ tự pattern và guard
+## 9. How to design pattern and guard ordering
 
-Khi xây dựng một pattern switch, có thể áp dụng trình tự thiết kế sau:
+When constructing a pattern switch, you can apply the following design sequence:
 
-1. Xử lý `null` rõ ràng nếu selector có thể null.
-2. Đặt các giá trị hoặc kiểu đặc biệt trước kiểu tổng quát, chẳng hạn constant label trước pattern `String`, `Integer` trước `Number`.
-3. Với cùng một kiểu, đặt guarded pattern cụ thể trước guarded pattern rộng hơn.
-4. Đặt pattern không guard làm nhánh dự phòng sau các guard cần thiết.
-5. Kiểm tra compiler diagnostics về dominance và exhaustiveness; không cố lách bằng cách đổi thứ tự một cách tùy tiện.
-6. Giữ guard ngắn, dễ đọc và tránh side effect. Nếu điều kiện phức tạp, tách thành phương thức có tên mô tả rõ ý nghĩa.
+1. Handle `null` explicitly if the selector can be null.
+2. Place special values or types before general types, such as constant labels before a `String` pattern, or `Integer` before `Number`.
+3. For the same type, place specific guarded patterns before broader guarded patterns.
+4. Place an unguarded pattern as a fallback branch after the necessary guards.
+5. Check compiler diagnostics for dominance and exhaustiveness; do not work around them by arbitrarily reordering branches.
+6. Keep guards short, readable, and free of side effects. If a condition is complex, extract it into a method whose name clearly describes its meaning.
 
-| Mục tiêu | Thứ tự gợi ý |
+| Goal | Suggested order |
 |---|---|
-| Phân loại chuỗi rỗng trước mọi chuỗi | `String` với guard `isBlank()` → `String` không guard |
-| Phân loại số nguyên riêng trước mọi số | `Integer` → `Number` |
-| Phân loại kiểu con của sealed hierarchy | Các kiểu con cụ thể → nhánh tổng quát nếu cần |
-| Xử lý null | `case null` → các pattern khác → `default` |
+| Classify blank strings before all strings | `String` with `isBlank()` guard → unguarded `String` |
+| Classify integers separately before all numbers | `Integer` → `Number` |
+| Classify subtypes of a sealed hierarchy | Specific subtypes → general branch if needed |
+| Handle null | `case null` → other patterns → `default` |
 
-## 10. Biên dịch với Java 21
+## 10. Compiling with Java 21
 
-Pattern Matching for `switch` được hoàn thiện trong Java 21 qua JEP 441. Guard dùng từ khóa `when`; không cần bật Preview để biên dịch các ví dụ trong bài.
+Pattern Matching for `switch` was finalized in Java 21 via JEP 441. Guards use the `when` keyword; Preview does not need to be enabled to compile the examples in this lesson.
 
 ```bash
 javac --release 21 -d out src/PatternSwitchOrderDemo.java
 java -cp out PatternSwitchOrderDemo
 ```
 
-Đảm bảo compiler và runtime tương ứng Java 21. Với Maven hoặc Gradle, đặt compiler release/toolchain là 21 và không thêm `--enable-preview` cho các tính năng đã final này.
+Ensure both compiler and runtime match Java 21. With Maven or Gradle, set the compiler release/toolchain to 21 and do not pass `--enable-preview` for these finalized features.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
 - [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441)
 - [Java Language Specification, Java SE 21 — Switch Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28)

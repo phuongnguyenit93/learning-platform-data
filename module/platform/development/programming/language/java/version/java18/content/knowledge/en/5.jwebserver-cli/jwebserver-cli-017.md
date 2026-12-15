@@ -1,29 +1,29 @@
-# Dùng trình duyệt, curl hoặc curl.exe để kiểm tra 200, 404, HEAD và tên tệp có ký tự Unicode
+# Using a Browser, curl, or curl.exe to Check 200, 404, HEAD, and Filenames with Unicode Characters
 
-## 1. Mục tiêu của bài thực hành
+## 1. Practice Objectives
 
-Từ **Java 18**, JDK cung cấp **Simple Web Server** qua lệnh `jwebserver` để phục vụ một cây thư mục tĩnh trong quá trình phát triển, thử nghiệm và gỡ lỗi. Công cụ vẫn có trên JDK hiện đại, bao gồm JDK 27.
+Starting from **Java 18**, the JDK provides **Simple Web Server** via the `jwebserver` command to serve a static directory tree during development, testing, and debugging. The tool remains present on modern JDKs, including JDK 27.
 
-Bài này hướng dẫn kiểm tra một tài nguyên tĩnh bằng ba cách:
+This lesson guides you in checking a static resource in three ways:
 
-- **Trình duyệt:** mở URL và quan sát status trong Network panel.
-- **curl trên Linux/macOS:** gửi GET, HEAD và xem response headers.
-- **curl.exe trên Windows:** thực hiện các phép thử tương tự trong PowerShell hoặc Command Prompt.
+- **Browser:** open the URL and observe statuses in the Network panel.
+- **curl on Linux/macOS:** send GET, HEAD, and inspect response headers.
+- **curl.exe on Windows:** perform equivalent tests in PowerShell or Command Prompt.
 
-Bạn sẽ kiểm tra bốn tình huống:
+You will test four scenarios:
 
-1. Tệp tồn tại trả `200 OK`.
-2. Tệp không tồn tại trả `404 Not Found`.
-3. HEAD trả status và headers nhưng không có response body.
-4. Tên tệp có dấu tiếng Việt và khoảng trắng được biểu diễn đúng trong URL bằng percent-encoding UTF-8.
+1. An existing file returns `200 OK`.
+2. A non-existent file returns `404 Not Found`.
+3. HEAD returns status and headers without a response body.
+4. Filenames with Vietnamese diacritics and spaces are properly represented in URLs via UTF-8 percent-encoding.
 
-> **Phạm vi:** `jwebserver` chỉ phục vụ tệp tĩnh qua HTTP/1.1 và hỗ trợ GET/HEAD. Công cụ được thiết kế cho phát triển, thử nghiệm và gỡ lỗi; không phải máy chủ production.
+> **Scope:** `jwebserver` only serves static files over HTTP/1.1 and supports GET/HEAD. The tool is designed for development, testing, and debugging; it is not a production server.
 
-## 2. Hiểu các status cần kiểm tra
+## 2. Understanding the Statuses to Check
 
 ### 2.1. 200 OK
 
-`200 OK` cho biết server đã xử lý request thành công. Khi GET một tệp tồn tại trong document root, response thường có dạng:
+`200 OK` indicates the server processed the request successfully. When GETting an existing file inside the document root, the response typically looks like:
 
 ```http
 HTTP/1.1 200 OK
@@ -33,40 +33,40 @@ Content-length: 28
 Tệp mẫu đang được phục vụ.
 ```
 
-Header và body thực tế phụ thuộc tệp, MIME mapping và JDK. Điểm cần kiểm tra là status 200 và nội dung có đúng với tệp đã tạo hay không.
+Actual headers and body depend on the file, MIME mapping, and JDK. What to verify is status 200 and whether the content matches the file created.
 
 ### 2.2. 404 Not Found
 
-`404 Not Found` cho biết server không tìm thấy tài nguyên tương ứng với URL hoặc không phục vụ tài nguyên đó.
+`404 Not Found` indicates the server did not find a resource matching the URL or does not serve that resource.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 404 Not Found
 ```
 
-Với GET, response có thể có phần body mô tả lỗi. Không nên phụ thuộc vào nội dung body lỗi vì mục tiêu kiểm tra chính là status code.
+With GET, the response may contain an error description body. Do not rely on the error body text since the primary check target is the status code.
 
-Một số nguyên nhân thường gặp:
+Some common causes:
 
-- Tên tệp bị gõ sai.
-- Tệp không nằm dưới document root.
-- Sai chữ hoa/chữ thường trên file system phân biệt hoa thường.
-- URL chứa khoảng trắng hoặc ký tự Unicode được mã hóa sai.
-- Đường dẫn trỏ tới hidden file hoặc symbolic link bị Simple Web Server loại khỏi phạm vi phục vụ.
+- Filename mistyped.
+- File not located under the document root.
+- Wrong uppercase/lowercase on a case-sensitive filesystem.
+- URL contains spaces or improperly encoded Unicode characters.
+- Path points to a hidden file or symbolic link excluded from serving scope by Simple Web Server.
 
 ### 2.3. HEAD
 
-HEAD yêu cầu metadata của tài nguyên tương tự GET nhưng server không gửi response body.
+HEAD requests the resource metadata similarly to GET, except the server does not send a response body.
 
-Ví dụ:
+Example:
 
 ```http
 HEAD /sample.txt HTTP/1.1
 Host: 127.0.0.1:8000
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -74,13 +74,13 @@ Content-type: text/plain
 Content-length: 28
 ```
 
-Với cùng tài nguyên và điều kiện request, HEAD thường trả status tương ứng với GET. Nếu tệp không tồn tại, HEAD cũng thường trả 404 nhưng không có response body.
+For the same resource and request conditions, HEAD typically returns the status corresponding to GET. If the file does not exist, HEAD also typically returns 404, with no response body.
 
-**HEAD không phải GET bị ẩn phần body trên terminal.** HEAD là một HTTP method riêng. Client gửi HEAD và server không gửi nội dung response.
+**HEAD is not GET with the body hidden in the terminal.** HEAD is a distinct HTTP method. The client sends HEAD and the server does not send response content.
 
-## 3. Chuẩn bị document root
+## 3. Preparing the Document Root
 
-Tạo một thư mục thử nghiệm:
+Create a test directory:
 
 ```text
 jwebserver-demo/
@@ -90,61 +90,61 @@ jwebserver-demo/
     └── tai-lieu.txt
 ```
 
-Tệp `index.html`:
+File `index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Kiểm tra jwebserver</title>
+  <title>Test jwebserver</title>
 </head>
 <body>
   <h1>Simple Web Server</h1>
-  <p>Trang này dùng để kiểm tra GET, HEAD và status HTTP.</p>
-  <a href="/sample.txt">Mở tệp mẫu</a>
+  <p>This page is used to test GET, HEAD, and HTTP statuses.</p>
+  <a href="/sample.txt">Open sample file</a>
 </body>
 </html>
 ```
 
-Tệp `sample.txt`:
+File `sample.txt`:
 
 ```text
 Tệp mẫu đang được phục vụ.
 ```
 
-Tệp `tai-lieu.txt`:
+File `tai-lieu.txt`:
 
 ```text
 Tai lieu khong dau de kiem tra duong dan co ban.
 ```
 
-Bạn có thể tạo các tệp bằng editor hoặc terminal. Điều quan trọng là giữ đúng tên tệp và lưu chúng dưới thư mục `public`.
+You can create the files using an editor or terminal. What matters is keeping the exact filenames and saving them under the `public` directory.
 
-### 3.1. Tạo tệp trên Linux/macOS
+### 3.1. Creating files on Linux/macOS
 
-Từ thư mục `jwebserver-demo`:
+From the `jwebserver-demo` directory:
 
 ```sh
 mkdir -p public
-printf '%s\n' '<!doctype html><html lang="vi"><head><meta charset="UTF-8"><title>jwebserver</title></head><body><h1>Simple Web Server</h1></body></html>' > public/index.html
+printf '%s\n' '<!doctype html><html lang="en"><head><meta charset="UTF-8"><title>jwebserver</title></head><body><h1>Simple Web Server</h1></body></html>' > public/index.html
 printf '%s\n' 'Tệp mẫu đang được phục vụ.' > public/sample.txt
 printf '%s\n' 'Tai lieu khong dau de kiem tra duong dan co ban.' > public/tai-lieu.txt
 ```
 
-### 3.2. Tạo tệp trên Windows PowerShell
+### 3.2. Creating files on Windows PowerShell
 
-Từ thư mục `jwebserver-demo`:
+From the `jwebserver-demo` directory:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path '.\public' | Out-Null
 
 $html = @'
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Kiểm tra jwebserver</title>
+  <title>Test jwebserver</title>
 </head>
 <body>
   <h1>Simple Web Server</h1>
@@ -165,270 +165,270 @@ $html = @'
 )
 ```
 
-Đoạn PowerShell dùng `UTF8Encoding($false)` để ghi UTF-8 không có BOM. Điều này giúp nội dung thử nghiệm dễ dự đoán hơn.
+The PowerShell snippet uses `UTF8Encoding($false)` to write UTF-8 without a BOM. This makes the test content more predictable.
 
-## 4. Khởi động jwebserver
+## 4. Starting `jwebserver`
 
-Từ thư mục cha chứa `public`, chạy:
+From the parent directory containing `public`, run:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8000 -d ./public -o info
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `-b 127.0.0.1` | Chỉ lắng nghe trên loopback của máy hiện tại. |
-| `-p 8000` | Lắng nghe cổng 8000. |
-| `-d ./public` | Chọn document root. |
-| `-o info` | Ghi request và status ra terminal. |
+| `-b 127.0.0.1` | Listen only on loopback of the current machine. |
+| `-p 8000` | Listen on port 8000. |
+| `-d ./public` | Select the document root. |
+| `-o info` | Print requests and statuses to the terminal. |
 
-Nếu khởi động thành công, server in địa chỉ và thư mục đang phục vụ. URL cơ bản:
+Upon successful startup, the server prints the address and served directory. Base URL:
 
 ```text
 http://127.0.0.1:8000/
 ```
 
-Giữ terminal server mở. Mở terminal thứ hai hoặc trình duyệt để gửi request.
+Keep the server terminal open. Open a second terminal or a browser to send requests.
 
-Nếu lệnh `jwebserver` không được nhận diện, kiểm tra JDK đang dùng và PATH:
+If the `jwebserver` command is not recognized, check your active JDK and PATH:
 
 ```sh
 java -version
 jwebserver -version
 ```
 
-Không nhầm lỗi không kết nối được với HTTP 404. Nếu server chưa chạy hoặc sai cổng, client không nhận được HTTP response status.
+Do not confuse failure to connect with HTTP 404. If the server is not running or the port is wrong, the client does not receive an HTTP response status.
 
-## 5. Kiểm tra bằng trình duyệt
+## 5. Checking with a Browser
 
-### 5.1. Mở tệp tồn tại
+### 5.1. Open an existing file
 
-Mở:
+Open:
 
 ```text
 http://127.0.0.1:8000/
 ```
 
-Trang `index.html` được phục vụ. Tiếp theo mở trực tiếp:
+The `index.html` page is served. Next, open directly:
 
 ```text
 http://127.0.0.1:8000/sample.txt
 ```
 
-Bạn sẽ thấy nội dung của tệp văn bản.
+You will see the text file's content.
 
-### 5.2. Mở tệp không tồn tại
+### 5.2. Open a non-existent file
 
-Mở URL:
+Open the URL:
 
 ```text
 http://127.0.0.1:8000/not-found.txt
 ```
 
-Server trả `404 Not Found`. Trình duyệt có thể hiển thị một trang lỗi hoặc body lỗi do server gửi; giao diện hiển thị không phải cách duy nhất để xác nhận status.
+The server returns `404 Not Found`. The browser may display an error page or error body sent by the server; visual rendering is not the sole way to confirm status.
 
-### 5.3. Xem status trong Network panel
+### 5.3. View status in the Network panel
 
-Trong Chrome hoặc Edge:
+In Chrome or Edge:
 
-1. Mở Developer Tools bằng `F12` hoặc `Ctrl+Shift+I`.
-2. Chọn tab **Network**.
-3. Bật **Disable cache** khi DevTools đang mở để tránh dùng response cache cũ.
-4. Tải lại trang hoặc nhập URL cần kiểm tra.
-5. Chọn request tương ứng trong danh sách.
-6. Xem cột **Status** hoặc phần **Headers → General → Status Code**.
+1. Open Developer Tools with `F12` or `Ctrl+Shift+I`.
+2. Select the **Network** tab.
+3. Enable **Disable cache** while DevTools is open to avoid using cached old responses.
+4. Reload the page or enter the URL to test.
+5. Select the corresponding request in the list.
+6. Check the **Status** column or **Headers → General → Status Code**.
 
-Network panel cho biết request URL, method, status code và response headers. Với request GET, chọn tab **Response** để xem nội dung server trả về.
+The Network panel shows request URL, method, status code, and response headers. For GET requests, select the **Response** tab to see the content returned by the server.
 
-### 5.4. Phân biệt HTTP 404 và lỗi kết nối
+### 5.4. Distinguishing HTTP 404 from connection errors
 
-Hai tình huống có biểu hiện khác nhau:
+The two situations exhibit different signs:
 
-| Hiện tượng trong trình duyệt | Ý nghĩa |
+| Symptom in browser | Meaning |
 | --- | --- |
-| Request có status `404` | Đã kết nối tới server và server trả HTTP response 404. |
-| Request có status `200` | Server trả response thành công. |
-| `(failed)`, `ERR_CONNECTION_REFUSED` | Không thiết lập được kết nối tới server; chưa có HTTP status từ server. |
-| Request chuyển hướng rồi thành công | Có response redirect, sau đó trình duyệt gửi request tiếp theo. |
+| Request has status `404` | Connected to the server and the server returned HTTP response 404. |
+| Request has status `200` | Server returned a successful response. |
+| `(failed)`, `ERR_CONNECTION_REFUSED` | Could not establish a connection to the server; no HTTP status from server. |
+| Request redirects then succeeds | Received a redirect response, after which the browser sent a follow-up request. |
 
-Không kết luận server trả 404 chỉ vì trình duyệt hiện trang “This site can’t be reached”. Lỗi kết nối không phải HTTP response 404.
-## 6. Kiểm tra bằng curl trên Linux/macOS
+Do not conclude the server returned 404 simply because the browser shows a "This site can't be reached" page. A connection error is not an HTTP 404 response.
+## 6. Checking with curl on Linux/macOS
 
-### 6.1. GET tệp tồn tại và xem cả headers/body
+### 6.1. GET an existing file and view both headers/body
 
 ```sh
 curl -i http://127.0.0.1:8000/sample.txt
 ```
 
-Tùy chọn `-i` hiển thị response headers cùng response body.
+The `-i` option shows response headers along with the response body.
 
-Kết quả mong đợi:
+Expected result:
 
 - Status `200 OK`.
-- Header `Content-Type` mô tả kiểu dữ liệu.
-- Body chứa nội dung `Tệp mẫu đang được phục vụ.`.
+- `Content-Type` header describing data type.
+- Body containing `Tệp mẫu đang được phục vụ.`.
 
-### 6.2. GET tệp không tồn tại
+### 6.2. GET a non-existent file
 
 ```sh
 curl -i http://127.0.0.1:8000/not-found.txt
 ```
 
-Kết quả mong đợi là `404 Not Found`. Nếu có body lỗi, curl sẽ hiển thị sau phần headers.
+Expected result is `404 Not Found`. If there is an error body, curl prints it after the headers.
 
-### 6.3. Gửi HEAD
+### 6.3. Send HEAD
 
 ```sh
 curl -I http://127.0.0.1:8000/sample.txt
 ```
 
-`-I` (hoặc `--head`) khiến curl gửi HTTP HEAD. Kết quả có status và headers nhưng không có response body.
+`-I` (or `--head`) causes curl to send HTTP HEAD. The output contains status and headers, with no response body.
 
-Kiểm tra HEAD tới tệp không tồn tại:
+Check HEAD on a non-existent file:
 
 ```sh
 curl -I http://127.0.0.1:8000/not-found.txt
 ```
 
-Kết quả mong đợi là status `404`, không có body.
+Expected result is status `404`, with no body.
 
-### 6.4. Chỉ in status code
+### 6.4. Print only the status code
 
-Khi viết script kiểm tra nhiều URL, có thể chỉ lấy status:
+When scripting checks across many URLs, you can extract just the status:
 
 ```sh
 curl -sS -o /dev/null -w 'HTTP %{http_code}\n' http://127.0.0.1:8000/sample.txt
 curl -sS -o /dev/null -w 'HTTP %{http_code}\n' http://127.0.0.1:8000/not-found.txt
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `-sS` tắt progress meter nhưng vẫn hiển thị thông báo lỗi của curl.
-- `-o /dev/null` bỏ body ở phía client.
-- `-w` in mã HTTP sau khi request hoàn tất.
+- `-sS` hides the progress meter while still showing curl error messages.
+- `-o /dev/null` discards the body client-side.
+- `-w` prints the HTTP code after the request completes.
 
-Lệnh trên vẫn gửi GET. Việc bỏ body bằng `-o` không biến request thành HEAD.
+The command above still sends GET. Discarding the body via `-o` does not turn the request into HEAD.
 
-### 6.5. Dùng verbose để xem request line
+### 6.5. Use verbose mode to see the request line
 
 ```sh
 curl -v http://127.0.0.1:8000/sample.txt
 ```
 
-Trong output verbose:
+In verbose output:
 
-- Dòng bắt đầu bằng `&gt;` là dữ liệu request curl gửi đi.
-- Dòng bắt đầu bằng `&lt;` là status line và headers server gửi về.
+- Lines beginning with `&gt;` are request data curl sends out.
+- Lines beginning with `&lt;` are the status line and headers the server sends back.
 
-Bạn có thể xác nhận request line là GET và response line là `HTTP/1.1 200 OK`.
+You can confirm the request line is GET and the response line is `HTTP/1.1 200 OK`.
 
-## 7. Kiểm tra bằng curl.exe trên Windows
+## 7. Checking with curl.exe on Windows
 
-### 7.1. Vì sao nên gọi curl.exe?
+### 7.1. Why invoke curl.exe?
 
-Windows PowerShell 5.1 có alias tên `curl` trỏ tới `Invoke-WebRequest`. Alias này có cú pháp tham số khác với curl thật.
+Windows PowerShell 5.1 defines an alias named `curl` pointing to `Invoke-WebRequest`. That alias has different parameter syntax from real curl.
 
-Để dùng đúng curl, gọi:
+To use the actual curl, invoke:
 
 ```powershell
 curl.exe -i http://127.0.0.1:8000/sample.txt
 ```
 
-Có thể kiểm tra cách PowerShell phân giải tên lệnh:
+You can inspect how PowerShell resolves the command name:
 
 ```powershell
 Get-Command curl -All
 Get-Command curl.exe
 ```
 
-PowerShell 7+ không định nghĩa alias `curl` mặc định, nhưng gọi rõ `curl.exe` vẫn giúp ví dụ nhất quán giữa các phiên bản.
+PowerShell 7+ does not define a default `curl` alias, yet calling `curl.exe` explicitly keeps examples consistent across versions.
 
-### 7.2. GET tệp tồn tại
+### 7.2. GET an existing file
 
 ```powershell
 curl.exe -i http://127.0.0.1:8000/sample.txt
 ```
 
-Xác nhận status `200 OK` và nội dung body.
+Confirm status `200 OK` and body content.
 
-### 7.3. GET tệp không tồn tại
+### 7.3. GET a non-existent file
 
 ```powershell
 curl.exe -i http://127.0.0.1:8000/not-found.txt
 ```
 
-Xác nhận status `404 Not Found`.
+Confirm status `404 Not Found`.
 
-### 7.4. HEAD tệp tồn tại
+### 7.4. HEAD an existing file
 
 ```powershell
 curl.exe -I http://127.0.0.1:8000/sample.txt
 ```
 
-Xác nhận status và headers được trả về, không có nội dung tệp.
+Confirm status and headers are returned, without file content.
 
-### 7.5. HEAD tệp không tồn tại
+### 7.5. HEAD a non-existent file
 
 ```powershell
 curl.exe -I http://127.0.0.1:8000/not-found.txt
 ```
 
-Xác nhận status `404`. Không có response body.
+Confirm status `404`. No response body.
 
-### 7.6. Chỉ in status code trong PowerShell
+### 7.6. Print only the status code in PowerShell
 
 ```powershell
 curl.exe -sS -o NUL -w "HTTP %{http_code}\n" http://127.0.0.1:8000/sample.txt
 curl.exe -sS -o NUL -w "HTTP %{http_code}\n" http://127.0.0.1:8000/not-found.txt
 ```
 
-Trên Windows, `NUL` là thiết bị bỏ dữ liệu tương tự `/dev/null` trên Unix-like systems.
+On Windows, `NUL` is the null device for discarding output, similar to `/dev/null` on Unix-like systems.
 
-## 8. Hiểu chính xác GET, HEAD và các tùy chọn curl
+## 8. Accurately Understanding GET, HEAD, and curl Options
 
-Các tùy chọn dễ nhầm:
+Options often confused:
 
-| Lệnh | HTTP method | Kết quả ở phía curl |
+| Command | HTTP method | Result on curl's side |
 | --- | --- | --- |
-| `curl -i URL` | GET | In headers và body. |
-| `curl -I URL` | HEAD | In headers, không nhận body. |
-| `curl -v URL` | GET | In thông tin request/response phục vụ gỡ lỗi; body vẫn được in nếu không chuyển hướng output. |
-| `curl -sS -o /dev/null URL` | GET | Gửi GET nhưng bỏ body ở phía client. |
-| `curl -X HEAD URL` | Custom method string HEAD | Chỉ thay method string; không tương đương đầy đủ với tùy chọn HEAD chuyên dụng của curl. |
+| `curl -i URL` | GET | Prints headers and body. |
+| `curl -I URL` | HEAD | Prints headers, receives no body. |
+| `curl -v URL` | GET | Prints request/response info for debugging; body is still printed unless output is redirected. |
+| `curl -sS -o /dev/null URL` | GET | Sends GET but discards body on the client side. |
+| `curl -X HEAD URL` | Custom method string HEAD | Only changes the method string; not fully equivalent to curl's dedicated HEAD option. |
 
-Dùng `-I` khi muốn kiểm tra HEAD. Không cần kết hợp `-X HEAD` với `-I`.
+Use `-I` when you want to test HEAD. There is no need to combine `-X HEAD` with `-I`.
 
-HEAD không gửi body nhưng vẫn có thể có `Content-Length`. Nếu header này xuất hiện, nó mô tả độ dài body mà GET tương ứng sẽ gửi, không phải độ dài body HEAD.
-## 9. Kiểm tra tên tệp có dấu tiếng Việt và khoảng trắng
+HEAD sends no body yet may still include `Content-Length`. If this header appears, it describes the body length that the corresponding GET would send, not a HEAD body length.
+## 9. Checking Filenames with Vietnamese Diacritics and Spaces
 
-Tên tệp có thể chứa Unicode. Ví dụ:
+Filenames can contain Unicode. Example:
 
 ```text
 public/
 └── tài liệu.txt
 ```
 
-Nội dung tệp:
+File content:
 
 ```text
 Nội dung tiếng Việt trong tệp có tên Unicode.
 ```
 
-Khi tạo URL cho tài nguyên này, cần biểu diễn các byte UTF-8 của tên tệp bằng percent-encoding.
+When constructing a URL for this resource, the UTF-8 bytes of the filename must be represented using percent-encoding.
 
-### 9.1. Tạo tệp Unicode trên Linux/macOS
+### 9.1. Creating a Unicode file on Linux/macOS
 
-Từ thư mục `jwebserver-demo`:
+From the `jwebserver-demo` directory:
 
 ```sh
 printf '%s\n' 'Nội dung tiếng Việt trong tệp có tên Unicode.' > 'public/tài liệu.txt'
 ```
 
-Dấu nháy giúp shell xem toàn bộ tên tệp có khoảng trắng là một đối số duy nhất.
+Quotes make the shell treat the entire filename containing spaces as a single argument.
 
-### 9.2. Tạo tệp Unicode trên Windows PowerShell
+### 9.2. Creating a Unicode file on Windows PowerShell
 
 ```powershell
 [System.IO.File]::WriteAllText(
@@ -438,88 +438,88 @@ Dấu nháy giúp shell xem toàn bộ tên tệp có khoảng trắng là một
 )
 ```
 
-Xác nhận tên tệp:
+Verify the filename:
 
 ```powershell
 Get-ChildItem -LiteralPath '.\public' | Select-Object Name
 ```
 
-Trên Windows, dùng `-LiteralPath` khi kiểm tra đường dẫn có ký tự đặc biệt để tránh wildcard parsing ngoài ý muốn.
+On Windows, use `-LiteralPath` when inspecting paths with special characters to avoid unintended wildcard parsing.
 
-### 9.3. Vì sao URL không giữ nguyên khoảng trắng và Unicode?
+### 9.3. Why don't URLs preserve spaces and Unicode literally?
 
-URI sử dụng một tập ký tự có quy tắc. Ký tự không được phép xuất hiện trực tiếp trong URI cần được biểu diễn bằng percent-encoding.
+URIs use a constrained character set. Characters not allowed to appear directly in a URI must be represented using percent-encoding.
 
-Đối với tên Unicode, cách interoperable là:
+For Unicode names, the interoperable approach is:
 
-1. Mã hóa ký tự thành byte UTF-8.
-2. Với từng byte cần escape, ghi dấu phần trăm `%` theo sau hai chữ số hexadecimal.
+1. Encode characters into UTF-8 bytes.
+2. For each byte needing escaping, write a percent sign `%` followed by two hexadecimal digits.
 
-Tên:
+The name:
 
 ```text
 tài liệu.txt
 ```
 
-được biểu diễn trong URL path thành:
+becomes represented in the URL path as:
 
 ```text
 t%C3%A0i%20li%E1%BB%87u.txt
 ```
 
-Trong đó:
+Where:
 
-- `%C3%A0` biểu diễn ký tự `à` trong UTF-8.
-- `%20` biểu diễn khoảng trắng.
-- `%E1%BB%87` biểu diễn ký tự `ệ` trong UTF-8.
+- `%C3%A0` represents the character `à` in UTF-8.
+- `%20` represents a space.
+- `%E1%BB%87` represents the character `ệ` in UTF-8.
 
-Vì vậy URL đầy đủ là:
+Thus the full URL is:
 
 ```text
 http://127.0.0.1:8000/t%C3%A0i%20li%E1%BB%87u.txt
 ```
 
-Trình duyệt có thể hiển thị tên Unicode dễ đọc trên thanh địa chỉ, nhưng request URL được gửi qua HTTP dùng biểu diễn đã percent-encode.
+Browsers may display the readable Unicode name in the address bar, while the actual request URL sent over HTTP uses the percent-encoded representation.
 
-### 9.4. Kiểm tra Unicode bằng trình duyệt
+### 9.4. Testing Unicode in a browser
 
-Nhập URL sau vào thanh địa chỉ:
+Type the following URL into the address bar:
 
 ```text
 http://127.0.0.1:8000/tài%20liệu.txt
 ```
 
-Trình duyệt chuẩn hóa ký tự Unicode trong URL. Mở Network panel và chọn request để xem Request URL, status và response.
+The browser normalizes Unicode characters in the URL. Open the Network panel and select the request to view Request URL, status, and response.
 
-Kết quả mong đợi:
+Expected results:
 
 - Status `200 OK`.
-- Nội dung response là văn bản trong tệp.
-- Request URL biểu diễn các byte Unicode bằng percent-encoding.
+- Response content is the text inside the file.
+- Request URL represents Unicode bytes using percent-encoding.
 
-Nếu nhận 404, kiểm tra tên tệp trên file system và bảo đảm URL được tạo từ đúng tên đó.
+If you get 404, check the filename on the filesystem and ensure the URL is constructed from that exact name.
 
-### 9.5. Kiểm tra Unicode bằng curl trên Linux/macOS
+### 9.5. Testing Unicode with curl on Linux/macOS
 
-Dùng URL đã percent-encode:
+Use the percent-encoded URL:
 
 ```sh
 curl -i 'http://127.0.0.1:8000/t%C3%A0i%20li%E1%BB%87u.txt'
 ```
 
-Kiểm tra HEAD:
+Test HEAD:
 
 ```sh
 curl -I 'http://127.0.0.1:8000/t%C3%A0i%20li%E1%BB%87u.txt'
 ```
 
-Kết quả mong đợi lần lượt là GET 200 với body và HEAD 200 không body.
+Expected results are GET 200 with body and HEAD 200 without body, respectively.
 
-curl có thể tự percent-encode byte ngoài ASCII trong URL được cung cấp. Tuy nhiên, khoảng trắng vẫn phải được URL-encode. Dùng URL percent-encoded tường minh giúp tránh phụ thuộc vào encoding của terminal hoặc shell.
+curl can automatically percent-encode non-ASCII bytes in a provided URL. However, spaces still must be URL-encoded. Using an explicit percent-encoded URL avoids depending on terminal or shell encoding.
 
-### 9.6. Kiểm tra Unicode bằng curl.exe trong PowerShell
+### 9.6. Testing Unicode with curl.exe in PowerShell
 
-PowerShell có thể tạo path segment đã mã hóa bằng `Uri.EscapeDataString`:
+PowerShell can generate an encoded path segment using `Uri.EscapeDataString`:
 
 ```powershell
 $segment = [Uri]::EscapeDataString('tài liệu.txt')
@@ -530,108 +530,108 @@ curl.exe -i $url
 curl.exe -I $url
 ```
 
-Giá trị của `$segment` mong đợi:
+Expected value of `$segment`:
 
 ```text
 t%C3%A0i%20li%E1%BB%87u.txt
 ```
 
-`EscapeDataString` phù hợp để mã hóa một path segment. Không dùng `URLEncoder` để mã hóa path segment: `URLEncoder` dành cho HTML form encoding và biểu diễn khoảng trắng bằng dấu `+`, trong khi trong URI path, khoảng trắng được biểu diễn bằng `%20`.
+`EscapeDataString` is suitable for encoding a single path segment. Do not use `URLEncoder` to encode path segments: `URLEncoder` is meant for HTML form encoding and represents spaces with `+`, whereas in a URI path spaces are represented by `%20`.
 
-### 9.7. Tránh percent-encode hai lần
+### 9.7. Avoiding double percent-encoding
 
-Nếu tên đã được mã hóa:
+If the name is already encoded:
 
 ```text
 t%C3%A0i%20li%E1%BB%87u.txt
 ```
 
-không đưa nguyên chuỗi đó vào `EscapeDataString` lần nữa. Ký tự `%` sẽ được mã hóa thành `%25`, dẫn tới URL dạng:
+do not pass that same string into `EscapeDataString` a second time. Each `%` character will be encoded as `%25`, leading to a URL like:
 
 ```text
 t%25C3%25A0i%2520li%25E1%25BB%2587u.txt
 ```
 
-Server khi giải mã một lần sẽ nhận chuỗi chứa các ký tự `%C3` thay vì tên Unicode ban đầu, dẫn đến 404.
+When decoded once by the server, it receives a string containing literal `%C3` characters instead of the original Unicode name, causing a 404.
 
-Quy tắc thực hành:
+Practical rules:
 
-- Nếu đầu vào là tên tệp Unicode chưa encode, encode đúng một lần.
-- Nếu đầu vào đã là URL path percent-encoded, giữ nguyên nó.
-- Không trộn lẫn chuỗi đã encode và chuỗi Unicode chưa encode trong cùng một bước.
-## 10. Những ký tự đặc biệt khác trong tên tệp
+- If the input is an unencoded Unicode filename, encode it exactly once.
+- If the input is already a percent-encoded URL path, keep it as is.
+- Do not mix encoded strings and unencoded Unicode strings in the same step.
+## 10. Other Special Characters in Filenames
 
-Ngoài dấu tiếng Việt và khoảng trắng, một số ký tự có ý nghĩa đặc biệt trong URI:
+Besides Vietnamese diacritics and spaces, several characters carry special meaning in URIs:
 
-| Ký tự | Ý nghĩa trong URI | Cách xử lý khi là dữ liệu của tên tệp |
+| Character | Meaning in URI | How to handle when part of filename data |
 | --- | --- | --- |
-| Khoảng trắng | Không được dùng trực tiếp trong URL curl. | Mã hóa thành `%20`. |
-| `#` | Bắt đầu fragment; fragment không được gửi như path tới server. | Mã hóa thành `%23`. |
-| `?` | Bắt đầu query string. | Mã hóa thành `%3F`. |
-| `%` | Bắt đầu percent-encoding. | Mã hóa thành `%25` nếu là ký tự literal. |
-| `+` | Là ký tự hợp lệ trong path; không tự động có nghĩa là khoảng trắng. | Giữ nguyên hoặc percent-encode theo cách tạo URL nhất quán. |
+| Space | Cannot be used literally in a curl URL. | Encode as `%20`. |
+| `#` | Starts fragment; fragments are not sent as paths to the server. | Encode as `%23`. |
+| `?` | Starts query string. | Encode as `%3F`. |
+| `%` | Starts percent-encoding. | Encode as `%25` if literal character. |
+| `+` | Valid character in path; does not automatically mean space. | Keep literal or percent-encode consistently with URL generation. |
 
-Nếu một tệp có tên `report#1.txt` mà URL được gửi là:
+If a file is named `report#1.txt` and the sent URL is:
 
 ```text
 http://127.0.0.1:8000/report#1.txt
 ```
 
-thì phần `#1.txt` là fragment và không được gửi trong request path. Cần dùng:
+then `#1.txt` is a fragment and is not sent in the request path. You must use:
 
 ```text
 http://127.0.0.1:8000/report%231.txt
 ```
 
-Tương tự, tên có dấu hỏi literal cần mã hóa `?` thành `%3F` để server không hiểu nhầm là query delimiter.
+Similarly, a name with a literal question mark needs `?` encoded as `%3F` so the server does not mistake it for a query delimiter.
 
-## 11. Unicode filename và khác biệt file system
+## 11. Unicode Filenames and Filesystem Differences
 
-Một URL Unicode chỉ truy cập thành công khi tên được giải mã khớp với tên trên file system mà server đang dùng.
+A Unicode URL succeeds only when the decoded name matches the name on the filesystem used by the server.
 
-Những nguyên nhân có thể khiến tên nhìn giống nhau nhưng không khớp:
+Reasons names may look alike yet fail to match:
 
-- Chữ hoa/chữ thường khác nhau trên file system phân biệt case.
-- Tên chứa dấu cách thường nhưng URL lại dùng ký tự khoảng trắng khác.
-- Dấu tiếng Việt ở dạng Unicode composed hoặc decomposed.
-- Shell hoặc terminal truyền chuỗi không đúng encoding.
-- Tên tệp có ký tự đặc biệt chưa được percent-encode hoặc đã bị encode hai lần.
+- Different uppercase/lowercase on a case-sensitive filesystem.
+- Filename contains a regular space while URL uses another whitespace character.
+- Vietnamese diacritics in composed vs. decomposed Unicode form.
+- Shell or terminal passes the string in the wrong encoding.
+- Filename contains special characters not percent-encoded or double-encoded.
 
-Một số file system có quy tắc chuẩn hóa Unicode riêng. Nếu tên hiển thị giống nhau nhưng request vẫn 404, hãy copy đúng tên từ file system hoặc tạo URL bằng cách encode chính chuỗi tên vừa đọc được, thay vì tự gõ lại.
+Some filesystems have their own Unicode normalization rules. If names look identical yet requests return 404, copy the exact name from the filesystem or generate the URL by encoding the exact string read back from disk rather than retyping it manually.
 
-Không nên giả định mọi file system sẽ coi hai chuỗi Unicode tương đương về mặt hiển thị là cùng một tên.
+Do not assume every filesystem treats two visually equivalent Unicode strings as the same name.
 
-## 12. Kiểm tra nhanh bằng bảng test
+## 12. Quick Testing with a Test Matrix
 
-Giả sử các tệp `index.html`, `sample.txt` và `tài liệu.txt` đều nằm dưới document root.
+Suppose `index.html`, `sample.txt`, and `tài liệu.txt` all reside under the document root.
 
-| Request | Method | Kết quả mong đợi | Body |
+| Request | Method | Expected result | Body |
 | --- | --- | --- | --- |
-| `/` | GET | `200` | Nội dung index. |
-| `/sample.txt` | GET | `200` | Nội dung tệp. |
-| `/not-found.txt` | GET | `404` | Có thể có body lỗi. |
-| `/sample.txt` | HEAD | `200` | Không có body. |
-| `/not-found.txt` | HEAD | `404` | Không có body. |
-| `/t%C3%A0i%20li%E1%BB%87u.txt` | GET | `200` | Nội dung tệp Unicode. |
-| `/t%C3%A0i%20li%E1%BB%87u.txt` | HEAD | `200` | Không có body. |
-| `/wrong-name.txt` | GET | `404` | Có thể có body lỗi. |
+| `/` | GET | `200` | Index content. |
+| `/sample.txt` | GET | `200` | File content. |
+| `/not-found.txt` | GET | `404` | May have error body. |
+| `/sample.txt` | HEAD | `200` | No body. |
+| `/not-found.txt` | HEAD | `404` | No body. |
+| `/t%C3%A0i%20li%E1%BB%87u.txt` | GET | `200` | Unicode file content. |
+| `/t%C3%A0i%20li%E1%BB%87u.txt` | HEAD | `200` | No body. |
+| `/wrong-name.txt` | GET | `404` | May have error body. |
 
-Status thực tế cần được xác nhận trên server đang chạy. Nếu một URL thư mục thiếu dấu `/` cuối, server có thể trả `301` để chuẩn hóa URL trước khi xử lý index hoặc directory listing.
+Actual statuses must be verified on the running server. If a directory URL lacks a trailing `/`, the server may return `301` to normalize the URL before handling index or directory listing.
 
-## 13. Đối chiếu ba cách kiểm thử
+## 13. Comparing the Three Testing Methods
 
-| Nhu cầu | Trình duyệt | curl / curl.exe |
+| Need | Browser | curl / curl.exe |
 | --- | --- | --- |
-| Xem nội dung HTML/txt | Mở URL. | GET với `-i`. |
-| Kiểm tra 200/404 | Network panel. | `-i` hoặc `-w "%{http_code}"`. |
-| Kiểm tra HEAD | Dùng Console fetch cùng origin hoặc công cụ gửi request. | `-I`. |
-| Xem response headers | Network → Headers. | `-i`, `-I` hoặc `-v`. |
-| Kiểm tra Unicode URL | Nhập tên Unicode vào thanh địa chỉ và xem Request URL. | Percent-encode UTF-8 hoặc tạo segment bằng `Uri.EscapeDataString`. |
-| Lặp lại kiểm thử trong script | Khó tự động hóa bằng thao tác tay. | Dễ viết lệnh và kiểm tra status. |
+| View HTML/txt content | Open URL. | GET with `-i`. |
+| Check 200/404 | Network panel. | `-i` or `-w "%{http_code}"`. |
+| Check HEAD | Use same-origin Console fetch or request tool. | `-I`. |
+| View response headers | Network → Headers. | `-i`, `-I`, or `-v`. |
+| Check Unicode URL | Enter Unicode name in address bar and inspect Request URL. | UTF-8 percent-encode or generate segment via `Uri.EscapeDataString`. |
+| Repeat tests in scripts | Hard to automate via manual interaction. | Easy to script commands and assert statuses. |
 
-### 13.1. Gửi HEAD bằng Console trong trình duyệt
+### 13.1. Sending HEAD via Browser Console
 
-Nếu trang đang mở từ cùng origin `http://127.0.0.1:8000`, có thể mở DevTools → Console và chạy:
+If the page is open on the same origin `http://127.0.0.1:8000`, you can open DevTools → Console and run:
 
 ```javascript
 fetch("/sample.txt", { method: "HEAD" })
@@ -642,20 +642,20 @@ fetch("/sample.txt", { method: "HEAD" })
   });
 ```
 
-Kết quả cho biết status và một số response headers. HEAD không cung cấp nội dung để đọc trong response body.
+The output displays status and certain response headers. HEAD provides no content to read from the response body.
 
-Để thử một URL không tồn tại:
+To test a non-existent URL:
 
 ```javascript
 fetch("/not-found.txt", { method: "HEAD" })
   .then(response => console.log("status:", response.status));
 ```
 
-Kết quả mong đợi là 404.
+Expected result is 404.
 
-## 14. Đọc request log của jwebserver
+## 14. Reading `jwebserver` Request Logs
 
-Với mức log mặc định `info`, terminal server ghi method, request path và status. Ví dụ minh họa:
+With the default `info` log level, the server terminal records method, request path, and status. Illustrative example:
 
 ```text
 127.0.0.1 - - [27/Nov/2026:05:00:00 +0000] "GET /sample.txt HTTP/1.1" 200 -
@@ -664,61 +664,61 @@ Với mức log mặc định `info`, terminal server ghi method, request path v
 127.0.0.1 - - [27/Nov/2026:05:00:03 +0000] "GET /t%C3%A0i%20li%E1%BB%87u.txt HTTP/1.1" 200 -
 ```
 
-Đây là ví dụ minh họa định dạng log; thời gian, path và status phụ thuộc request thực tế. Dùng log để đối chiếu method và status mà trình duyệt hoặc curl quan sát được.
+This is an illustrative log format example; timestamps, paths, and statuses depend on actual requests. Use logs to cross-check the method and status observed by the browser or curl.
 
-Nếu cần thêm headers và đường dẫn tuyệt đối của tài nguyên, khởi động với:
+If you also need headers and the resource's absolute path, start with:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8000 -d ./public -o verbose
 ```
 
-Mức `verbose` hữu ích khi gỡ lỗi nhưng có thể in thêm thông tin request. Rà soát log trước khi chia sẻ.
+The `verbose` level is helpful when debugging, though it prints extra request info. Review logs before sharing.
 
-## 15. Chẩn đoán lỗi thường gặp
+## 15. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Trình duyệt báo không kết nối được | Server chưa chạy hoặc sai cổng/bind address. | Kiểm tra startup banner và URL loopback. |
-| URL tệp tồn tại nhưng trả 404 | Tệp nằm ngoài document root hoặc tên path sai. | Kiểm tra cây thư mục và request path. |
-| GET trả 200 nhưng body không như mong đợi | Đang truy cập nhầm tệp hoặc nội dung tệp chưa được cập nhật. | Xem Response tab hoặc output của `curl -i`. |
-| HEAD trả 200 nhưng không có body | Đây là hành vi đúng của HEAD. | Dùng GET nếu cần đọc nội dung. |
-| HEAD trả 404 | Tài nguyên không được tìm thấy hoặc không được phục vụ. | Kiểm tra cùng URL bằng GET và xem document root. |
-| curl báo URL có khoảng trắng không hợp lệ | Khoảng trắng chưa được percent-encode. | Dùng `%20` hoặc `Uri.EscapeDataString`. |
-| Tệp Unicode trả 404 | Tên file hoặc percent-encoding không khớp. | Encode UTF-8 đúng một lần và kiểm tra tên trên file system. |
-| URL Unicode bị biến thành chuỗi `%25C3...` | Percent-encoding đã bị thực hiện hai lần. | Dùng chuỗi tên gốc hoặc URL đã encode, không encode lặp. |
-| URL có dấu `#` không tìm thấy tệp | Phần sau dấu # là fragment và không được gửi trong path. | Encode ký tự literal thành `%23`. |
-| URL có dấu `?` bị xử lý sai | Dấu hỏi mở đầu query string. | Encode ký tự literal thành `%3F`. |
-| PowerShell gọi `curl` cho kết quả khác | Windows PowerShell 5.1 có alias `curl`. | Gọi `curl.exe`. |
-| DevTools không hiện request mới | Cache hoặc Network panel được mở sau khi request hoàn tất. | Mở DevTools trước, bật Disable cache và reload. |
-| Request thư mục trả 301 | URL thư mục thiếu dấu `/` cuối. | Theo redirect hoặc dùng URL có dấu `/`. |
-| Log không thấy request | Chọn mức log none hoặc request không tới server này. | Dùng `-o info`, kiểm tra port và URL. |
+| Browser reports unable to connect | Server not running or wrong port/bind address. | Check startup banner and loopback URL. |
+| Existing file URL returns 404 | File is outside document root or path name is wrong. | Check directory tree and request path. |
+| GET returns 200 but body is unexpected | Accessing the wrong file or file content was not saved/updated. | View Response tab or `curl -i` output. |
+| HEAD returns 200 with no body | Expected HEAD behavior. | Use GET if you need to read content. |
+| HEAD returns 404 | Resource not found or not served. | Test the same URL with GET and inspect the document root. |
+| curl reports invalid URL with spaces | Spaces were not percent-encoded. | Use `%20` or `Uri.EscapeDataString`. |
+| Unicode file returns 404 | Filename or percent-encoding mismatch. | UTF-8 encode once and verify filename on filesystem. |
+| Unicode URL turns into `%25C3...` | Percent-encoding was applied twice. | Use the original name string or already-encoded URL; do not re-encode. |
+| URL with `#` fails to find file | Everything after `#` is a fragment and not sent in path. | Encode the literal character as `%23`. |
+| URL with `?` is handled wrongly | Question mark starts a query string. | Encode the literal character as `%3F`. |
+| PowerShell `curl` gives different results | Windows PowerShell 5.1 has a `curl` alias. | Invoke `curl.exe`. |
+| DevTools does not show new requests | Cache or Network panel opened after request finished. | Open DevTools first, enable Disable cache, and reload. |
+| Directory request returns 301 | Directory URL lacks trailing `/`. | Follow redirect or use URL with trailing `/`. |
+| Logs show no requests | `none` log level selected or requests did not reach this server. | Use `-o info`, check port and URL. |
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. Mở `http://127.0.0.1:8000/` trong trình duyệt. Tìm status của document trong Network panel.
-2. Mở một tệp tồn tại và ghi lại status, Content-Type và nội dung body.
-3. Mở một URL không tồn tại. Xác nhận Network panel hiển thị 404.
-4. Dùng `curl -i` để gửi GET tới tệp tồn tại và tệp không tồn tại. So sánh response.
-5. Dùng `curl -I` để gửi HEAD tới cùng hai URL. Xác nhận status và việc không có response body.
-6. Dùng `curl -v` để xác định request line và response status line.
-7. Tạo tệp `tài liệu.txt` và truy cập từ trình duyệt.
-8. Dùng URL `/t%C3%A0i%20li%E1%BB%87u.txt` để GET và HEAD tệp Unicode.
-9. Trong PowerShell, dùng `Uri.EscapeDataString` tạo path segment và gửi request bằng `curl.exe`.
-10. Tạo tên tệp có ký tự `#`. Truy cập bằng URL đã encode `%23` và giải thích vì sao URL chưa encode không hoạt động.
-11. Tạo URL percent-encoded hai lần và quan sát vì sao server không tìm thấy tệp.
-12. Đọc request log và đối chiếu method, path, status với kết quả curl.
+1. Open `http://127.0.0.1:8000/` in a browser. Find the document status in the Network panel.
+2. Open an existing file and record status, Content-Type, and body content.
+3. Open a non-existent URL. Confirm the Network panel shows 404.
+4. Use `curl -i` to send GET to an existing file and a non-existent file. Compare responses.
+5. Use `curl -I` to send HEAD to the same two URLs. Confirm status and absence of response body.
+6. Use `curl -v` to identify the request line and response status line.
+7. Create `tài liệu.txt` and access it from a browser.
+8. Use `/t%C3%A0i%20li%E1%BB%87u.txt` to GET and HEAD the Unicode file.
+9. In PowerShell, use `Uri.EscapeDataString` to create a path segment and send requests with `curl.exe`.
+10. Create a filename containing `#`. Access it using a `%23`-encoded URL and explain why the unencoded URL fails.
+11. Construct a double percent-encoded URL and observe why the server fails to find the file.
+12. Read the request log and match method, path, and status with curl output.
 
-**Tiêu chí hoàn thành:** bạn dùng được trình duyệt, curl và curl.exe để kiểm tra 200/404; phân biệt GET với HEAD; biết xem status, headers và body; tạo URL đúng cho tên tệp Unicode bằng UTF-8 percent-encoding; xử lý được khoảng trắng và ký tự đặc biệt; và nhận ra lỗi kết nối khác với HTTP 404.
+**Completion criteria:** you can use a browser, curl, and curl.exe to check 200/404; distinguish GET from HEAD; inspect status, headers, and body; construct proper URLs for Unicode filenames via UTF-8 percent-encoding; handle spaces and special characters; and recognize that connection errors differ from HTTP 404.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): phạm vi phục vụ tệp tĩnh, HTTP/1.1, GET/HEAD, document root và request logging.
-- [RFC 9110 — HTTP Semantics, Section 9.3.2 HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2): semantics của HEAD và quy tắc không gửi response content.
-- [RFC 9110 — Section 15.3.1 200 OK](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.1): ý nghĩa status 200.
-- [RFC 9110 — Section 15.5.5 404 Not Found](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5): ý nghĩa status 404.
-- [RFC 3986 — URI Generic Syntax, Sections 2.1, 2.4 and 2.5](https://www.rfc-editor.org/rfc/rfc3986.html): percent-encoding, thời điểm encode/decode và biểu diễn dữ liệu Unicode bằng UTF-8.
-- [curl URL syntax](https://curl.se/docs/url-syntax.html): quy tắc URL của curl, khoảng trắng cần encode và byte ngoài ASCII được percent-encode.
-- [curl man page](https://curl.se/docs/manpage.html): các tùy chọn `-i`, `-I`, `-v`, `-o` và `-w`.
-- [Microsoft Learn — curl on Windows](https://learn.microsoft.com/en-us/windows/curl/): sử dụng curl trên Windows và lưu ý alias `curl` trong Windows PowerShell 5.1.
-- [Chrome DevTools — Network features reference](https://developer.chrome.com/docs/devtools/network/reference): xem status, request URL, method và request/response headers trong Network panel.
-- [WHATWG URL Standard](https://url.spec.whatwg.org/): quy tắc percent-encoding và xử lý ký tự đặc biệt trong URL.
+- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): static file serving scope, HTTP/1.1, GET/HEAD, document root, and request logging.
+- [RFC 9110 — HTTP Semantics, Section 9.3.2 HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2): HEAD semantics and the rule against sending response content.
+- [RFC 9110 — Section 15.3.1 200 OK](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.1): meaning of status 200.
+- [RFC 9110 — Section 15.5.5 404 Not Found](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5): meaning of status 404.
+- [RFC 3986 — URI Generic Syntax, Sections 2.1, 2.4 and 2.5](https://www.rfc-editor.org/rfc/rfc3986.html): percent-encoding, when to encode/decode, and representing Unicode data in UTF-8.
+- [curl URL syntax](https://curl.se/docs/url-syntax.html): curl URL rules, spaces requiring encoding, and non-ASCII bytes being percent-encoded.
+- [curl man page](https://curl.se/docs/manpage.html): `-i`, `-I`, `-v`, `-o`, and `-w` options.
+- [Microsoft Learn — curl on Windows](https://learn.microsoft.com/en-us/windows/curl/): using curl on Windows and note on the `curl` alias in Windows PowerShell 5.1.
+- [Chrome DevTools — Network features reference](https://developer.chrome.com/docs/devtools/network/reference): viewing status, request URL, method, and request/response headers in the Network panel.
+- [WHATWG URL Standard](https://url.spec.whatwg.org/): percent-encoding rules and special character handling in URLs.

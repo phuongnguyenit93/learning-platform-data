@@ -1,18 +1,18 @@
-# Initializer, integrator, combiner và finisher trong vòng đời xử lý
+# Initializer, Integrator, Combiner, and Finisher in the Processing Lifecycle
 
-`Gatherer` là intermediate operation của Stream API, cho phép xây dựng phép biến đổi luồng dữ liệu có trạng thái và có thể phát ra nhiều kết quả cho mỗi phần tử đầu vào. Một Gatherer tùy biến thường được mô tả bằng bốn hàm: `initializer`, `integrator`, `combiner` và `finisher`. Bốn hàm này phối hợp để tạo trạng thái, xử lý phần tử, kết hợp trạng thái khi chạy song song và hoàn tất kết quả.
+`Gatherer` is an intermediate operation of the Stream API that enables building stateful stream transformations capable of emitting multiple results per input element. A custom Gatherer is typically described by four functions: `initializer`, `integrator`, `combiner`, and `finisher`. These four functions work together to create state, process elements, combine states during parallel execution, and finalize results.
 
-Gatherers xuất hiện lần đầu dưới dạng preview trong Java 22 qua JEP 461, tiếp tục preview trong Java 23 qua JEP 473 và trở thành API chính thức từ Java 24 qua JEP 485. Bài này dùng API ổn định từ Java 24 trở lên, phù hợp với Java hiện đại; các ví dụ không yêu cầu `--enable-preview`.
+Gatherers first appeared as a preview feature in Java 22 via JEP 461, continued in preview in Java 23 via JEP 473, and became an official API starting in Java 24 via JEP 485. This article uses the stable API from Java 24 onward, suited for modern Java; the examples do not require `--enable-preview`.
 
-## 1. Vòng đời của một Gatherer
+## 1. Lifecycle of a Gatherer
 
-Một Gatherer biến đổi các phần tử kiểu `T` của luồng đầu vào thành các phần tử kiểu `R` của luồng đầu ra. Nếu phép biến đổi cần nhớ dữ liệu giữa các lần xử lý, nó sử dụng trạng thái trung gian kiểu `A`.
+A Gatherer transforms elements of type `T` from an input stream into elements of type `R` in an output stream. If the transformation needs to remember data between processing steps, it uses intermediate state of type `A`.
 
 ```text
                  initializer()
                        |
                        v
-                state kiểu A
+                state of type A
                        |
                        v
  input T ---> integrator(state, T, downstream)
@@ -23,34 +23,34 @@ Một Gatherer biến đổi các phần tử kiểu `T` của luồng đầu v�
                |               |
                +-------<-------+
                        |
-              hết input / dừng sớm
+          end of input / early stop
                        |
              combiner(state, state)
-                 (nếu parallel)
+                 (if parallel)
                        |
                        v
               finisher(state, downstream)
                        |
                        v
-                 output kiểu R
+                output of type R
 ```
 
-Trong xử lý tuần tự, có thể hình dung một trạng thái được khởi tạo, nhận lần lượt các phần tử qua integrator rồi được chuyển cho finisher. Khi xử lý song song, thư viện có thể chia input thành các partition độc lập. Mỗi partition có trạng thái riêng; sau khi tích hợp xong, các trạng thái được gộp bằng combiner rồi mới hoàn tất bằng finisher.
+In sequential processing, you can picture one state being initialized, receiving elements one by one via the integrator, and then being passed to the finisher. During parallel processing, the library may split the input into independent partitions. Each partition has its own state; after integration completes, the states are merged using the combiner before being finalized by the finisher.
 
-| Thành phần | Nhiệm vụ | Thời điểm sử dụng |
+| Component | Responsibility | When it is used |
 | --- | --- | --- |
-| `initializer()` | Tạo trạng thái trung gian mới kiểu `A`. | Khi bắt đầu một lần xử lý hoặc một partition cần state. |
-| `integrator()` | Nhận state và một input `T`, cập nhật state hoặc gửi output `R` xuống downstream. | Với từng phần tử đầu vào cho đến khi hết input hoặc integrator yêu cầu dừng. |
-| `combiner()` | Gộp hai state của hai partition thành một state. | Khi Gatherer được đánh giá song song. |
-| `finisher()` | Thực hiện công việc cuối cùng, có thể phát ra thêm output từ state. | Sau khi upstream hoàn tất; trong parallel, sau khi các state đã được kết hợp. |
+| `initializer()` | Creates a new intermediate state of type `A`. | When starting an evaluation or a partition that needs state. |
+| `integrator()` | Receives state and an input `T`, updates state or sends output `R` downstream. | For each input element until input runs out or the integrator requests to stop. |
+| `combiner()` | Merges two states from two partitions into one state. | When the Gatherer is evaluated in parallel. |
+| `finisher()` | Performs final work, optionally emitting additional output from state. | After upstream completes; in parallel, after states have been combined. |
 
-Các hàm này có thể được cung cấp thông qua factory `Gatherer.of(...)` hoặc `Gatherer.ofSequential(...)`. Không phải Gatherer nào cũng cần cả bốn hàm tùy biến: các hàm mặc định thể hiện rằng phép biến đổi không cần state, không hỗ trợ parallel hoặc không có bước hoàn tất riêng.
+These functions can be supplied through the `Gatherer.of(...)` or `Gatherer.ofSequential(...)` factories. Not every Gatherer needs all four custom functions: the default functions express that the transformation needs no state, does not support parallelism, or has no separate finishing step.
 
-## 2. Initializer: tạo trạng thái cho một lần xử lý
+## 2. Initializer: creating state for an evaluation
 
-`initializer()` trả về `Supplier<A>`, dùng để tạo state mà integrator sẽ đọc và cập nhật. State có thể là một đối tượng mutable như `ArrayList`, bộ đếm, bộ tổng hợp thống kê hoặc cấu trúc dữ liệu chuyên biệt.
+`initializer()` returns a `Supplier<A>`, used to create the state that the integrator will read and update. State can be a mutable object such as an `ArrayList`, a counter, a statistical accumulator, or a specialized data structure.
 
-Ví dụ, một Gatherer tính tổng và số lượng phần tử có thể dùng một state đơn giản:
+For example, a Gatherer that computes the sum and count of elements can use a simple state:
 
 ```java
 static final class AverageState {
@@ -80,23 +80,23 @@ static Gatherer<Integer, AverageState, Double> average() {
 }
 ```
 
-Trong ví dụ này, `AverageState::new` tạo một state mới. Với stream tuần tự, Gatherer cần một state cho lần xử lý. Với stream song song, mỗi partition được xử lý độc lập và cần state riêng để các integrator không cùng cập nhật một đối tượng mutable.
+In this example, `AverageState::new` creates a new state. For a sequential stream, the Gatherer needs one state for the evaluation. For a parallel stream, each partition is processed independently and needs its own state so that integrators do not concurrently mutate the same mutable object.
 
-Không tạo state một lần ở bên ngoài rồi trả về cùng một đối tượng cho mọi lần gọi initializer:
+Do not create the state once outside and return the same object on every initializer call:
 
 ```java
 import java.util.function.Supplier;
 
-// Không nên: mọi lần gọi đều trả về cùng một đối tượng mutable.
+// Avoid: every call returns the same mutable object.
 AverageState shared = new AverageState();
 Supplier<AverageState> unsafeInitializer = () -> shared;
 ```
 
-Hãy tạo state mới trong initializer. Không lưu state vào field dùng chung của Gatherer, không để state thoát khỏi vòng đời callback và không chia sẻ state giữa các partition.
+Always create a new state inside the initializer. Do not store state in a shared field of the Gatherer, do not let state escape the callback lifecycle, and do not share state across partitions.
 
-### 2.1. Khi không cần state
+### 2.1. When state is not needed
 
-Nếu mỗi phần tử có thể được xử lý độc lập mà không cần ghi nhớ dữ liệu trước đó, dùng dạng stateless. Có thể tạo Gatherer chỉ từ integrator:
+If each element can be processed independently without remembering prior data, use the stateless form. You can create a Gatherer from just an integrator:
 
 ```java
 import java.util.Locale;
@@ -108,25 +108,25 @@ static Gatherer<String, ?, String> uppercase() {
 }
 ```
 
-Factory này dùng state kiểu `Void` và initializer mặc định. Không cần tự tạo một đối tượng state rỗng. Đây là dạng phù hợp cho phép biến đổi stateless; nếu phép biến đổi chỉ cần ánh xạ một-một, `Stream.map(...)` thường đơn giản hơn.
+This factory uses state type `Void` and the default initializer. There is no need to create an empty state object yourself. This is the appropriate form for stateless transformations; if the transformation is simply a one-to-one mapping, `Stream.map(...)` is usually simpler.
 
-## 3. Integrator: xử lý từng phần tử và điều khiển luồng
+## 3. Integrator: processing each element and controlling flow
 
-`integrator()` trả về một `Gatherer.Integrator<A,T,R>`. Hàm `integrate` nhận ba đối số:
+`integrator()` returns a `Gatherer.Integrator<A,T,R>`. The `integrate` method takes three arguments:
 
-- `state`: state hiện tại do initializer hoặc combiner tạo ra.
-- `element`: phần tử `T` tiếp theo từ upstream.
-- `downstream`: đối tượng đại diện cho bước tiếp theo trong pipeline, nhận các output kiểu `R`.
+- `state`: the current state created by the initializer or combiner.
+- `element`: the next `T` element from upstream.
+- `downstream`: the object representing the next stage in the pipeline, receiving outputs of type `R`.
 
-Integrator có thể cập nhật state, phát ra không kết quả, một kết quả hoặc nhiều kết quả cho một input. Vì vậy, Gatherer có thể thực hiện những phép biến đổi khó biểu diễn bằng `map`, `filter` hoặc `flatMap` đơn giản.
+An integrator can update state, emit zero results, one result, or multiple results for a single input. Therefore, a Gatherer can perform transformations that are difficult to express with simple `map`, `filter`, or `flatMap`.
 
-Ví dụ dưới đây chỉ phát ra số chẵn:
+The example below emits only even numbers:
 
 ```java
 static Gatherer<Integer, ?, Integer> evenNumbers() {
     return Gatherer.of((state, value, downstream) -> {
         if (value % 2 != 0) {
-            return true; // Bỏ qua phần tử này, tiếp tục đọc input.
+            return true; // Skip this element, continue reading input.
         }
 
         return downstream.push(value);
@@ -134,18 +134,18 @@ static Gatherer<Integer, ?, Integer> evenNumbers() {
 }
 ```
 
-Giá trị trả về của integrator là `boolean`:
+The return value of the integrator is `boolean`:
 
-- `true`: Gatherer có thể tiếp tục nhận phần tử tiếp theo.
-- `false`: integrator không muốn nhận thêm phần tử; thư viện xử lý như thể không còn phần tử nào để chuyển cho integrator.
+- `true`: the Gatherer can continue receiving the next element.
+- `false`: the integrator does not want to receive any more elements; the library treats it as if there are no more elements to pass to the integrator.
 
-`downstream.push(output)` cũng trả về `boolean`. `true` cho biết downstream vẫn có thể nhận output tiếp theo; `false` cho biết downstream không nhận thêm phần tử. Nếu integrator không thể tiếp tục khi downstream từ chối output, hãy truyền trạng thái đó bằng cách trả về `false`, như ví dụ trên.
+`downstream.push(output)` also returns a `boolean`. `true` indicates that downstream can still accept further output; `false` indicates that downstream will accept no more elements. If the integrator cannot continue when downstream rejects output, propagate that status by returning `false`, as in the example above.
 
-`downstream.isRejecting()` cho biết theo cách best-effort rằng downstream đã biết chắc nó không muốn nhận thêm phần tử. Với cùng một Downstream instance, sau khi phương thức trả về `true`, nó không nên trả về `false` ở lần gọi sau. Đây là tín hiệu để tránh thực hiện công việc không cần thiết, không phải lời hứa rằng downstream luôn có thể dự đoán trước việc từ chối.
+`downstream.isRejecting()` indicates on a best-effort basis that downstream already knows for certain it does not want more elements. For the same `Downstream` instance, once this method returns `true`, it should not return `false` on subsequent calls. This is a signal to avoid performing unnecessary work, not a guarantee that downstream can always predict rejection in advance.
 
-### 3.1. Một input có thể tạo nhiều output
+### 3.1. One input can produce multiple outputs
 
-Integrator không bị giới hạn ở một lần `push` cho mỗi input. Ví dụ, mỗi số nguyên có thể tạo ra cả dạng gốc và dạng bình phương:
+An integrator is not limited to a single `push` call per input. For example, each integer can produce both its original value and its square:
 
 ```java
 static Gatherer<Integer, ?, Integer> originalAndSquare() {
@@ -156,11 +156,11 @@ static Gatherer<Integer, ?, Integer> originalAndSquare() {
 }
 ```
 
-Nếu downstream từ chối output đầu tiên, biểu thức `&&` dừng và integrator trả về `false`. Nếu downstream nhận output đầu tiên nhưng từ chối output thứ hai, integrator cũng trả về `false`. Cách này truyền tín hiệu dừng về phía upstream.
+If downstream rejects the first output, the `&&` expression short-circuits and the integrator returns `false`. If downstream accepts the first output but rejects the second, the integrator also returns `false`. This propagates the stop signal upstream.
 
-### 3.2. Khi nào dùng `Integrator.Greedy`?
+### 3.2. When to use `Integrator.Greedy`?
 
-Nếu integrator không tự quyết định dừng sớm mà luôn tiêu thụ input cho đến khi downstream từ chối, có thể biểu diễn hợp đồng đó bằng `Gatherer.Integrator.Greedy`. Thông tin này giúp thư viện tối ưu vì nó biết integrator không tự short-circuit.
+If an integrator never decides to stop early on its own and always consumes input until downstream rejects, that contract can be expressed with `Gatherer.Integrator.Greedy`. This information helps the library optimize because it knows the integrator does not short-circuit on its own.
 
 ```java
 static Gatherer<Integer, ?, Integer> increment() {
@@ -173,15 +173,15 @@ static Gatherer<Integer, ?, Integer> increment() {
 }
 ```
 
-Chỉ khai báo integrator là greedy khi nó thực sự tiêu thụ toàn bộ input được chuyển đến nó, ngoại trừ trường hợp downstream không muốn nhận thêm output. Nếu integrator có điều kiện dừng riêng, hãy dùng `Integrator` thông thường và trả về `false` đúng thời điểm.
+Declare an integrator as greedy only when it truly consumes all input passed to it, except when downstream does not want any more output. If the integrator has its own stopping condition, use a regular `Integrator` and return `false` at the right time.
 
-## 4. Combiner: gộp state khi xử lý song song
+## 4. Combiner: merging state during parallel processing
 
-`combiner()` trả về `BinaryOperator<A>`, nhận hai state và tạo ra một state kết hợp. Đây là phần quyết định một Gatherer có thể được đánh giá song song hay chỉ tuần tự.
+`combiner()` returns a `BinaryOperator<A>`, taking two states and producing one combined state. This is the part that determines whether a Gatherer can be evaluated in parallel or only sequentially.
 
-Khi stream chạy song song, thư viện có thể chia input thành các partition. Mỗi partition có state riêng, và integrator xử lý phần tử trong partition đó. Khi hai partition hoàn tất, combiner nhận hai state tương ứng và gộp chúng. Các lần gộp tiếp theo có thể kết hợp nhiều partition thành một state cuối.
+When a stream runs in parallel, the library can split the input into partitions. Each partition has its own state, and the integrator processes elements within that partition. When two partitions finish, the combiner receives the two corresponding states and merges them. Subsequent merges can combine multiple partitions into a final state.
 
-Ví dụ trong phần initializer dùng `AverageState`. Combiner cộng `count` và `sum` của state bên phải vào state bên trái rồi trả về state đã gộp:
+The example in the initializer section uses `AverageState`. The combiner adds `count` and `sum` from the right state into the left state and returns the merged state:
 
 ```java
 (left, right) -> {
@@ -191,21 +191,21 @@ Ví dụ trong phần initializer dùng `AverageState`. Combiner cộng `count` 
 }
 ```
 
-Sau khi hai state được đưa vào combiner, chúng không được chuyển trở lại integrator. State được combiner trả về có thể tiếp tục được gộp với state khác hoặc được chuyển đến finisher.
+Once two states have been passed to the combiner, they are never passed back to the integrator. The state returned by the combiner may be merged further with another state or passed to the finisher.
 
-### 4.1. Điều kiện để combiner đúng
+### 4.1. Conditions for a correct combiner
 
-Combiner phải bảo toàn ý nghĩa của phép biến đổi khi kết hợp kết quả của các partition. Nếu phép toán phụ thuộc thứ tự encounter, cần gộp state theo cách bảo toàn thứ tự đó. Không thể chỉ nối hoặc cộng hai state tùy ý nếu kết quả sẽ khác với xử lý tuần tự.
+The combiner must preserve the semantics of the transformation when combining results from partitions. If the operation depends on encounter order, the states must be merged in a way that preserves that order. You cannot arbitrarily concatenate or add two states if doing so would produce a different result from sequential processing.
 
-Đối với phép tổng hợp số lượng và tổng như `AverageState`, phép gộp có tính kết hợp nên có thể kết hợp state của các partition. Với phép biến đổi cần nhớ ranh giới giữa các phần tử kề nhau, cần thiết kế state và combiner cẩn thận hơn.
+For aggregating counts and sums like `AverageState`, merging is associative, so partition states can be combined. For transformations that need to remember boundaries between adjacent elements, state and combiner must be designed more carefully.
 
-Không nên dùng biến mutable dùng chung trong integrator để thay cho combiner. Cách đó tạo tranh chấp dữ liệu giữa các thread và phá vỡ tính độc lập của partition.
+Do not use a shared mutable variable inside the integrator as a substitute for a combiner. Doing so creates data races between threads and breaks partition independence.
 
-### 4.2. Không có combiner nghĩa là chỉ xử lý tuần tự
+### 4.2. No combiner means sequential-only processing
 
-Nếu Gatherer không cung cấp combiner tùy biến, mặc định nó dùng `Gatherer.defaultCombiner()`. Combiner mặc định đánh dấu rằng Gatherer chỉ được đánh giá tuần tự.
+If a Gatherer does not provide a custom combiner, it uses `Gatherer.defaultCombiner()` by default. The default combiner marks the Gatherer as sequential-only.
 
-Khi biết trước phép biến đổi không thể kết hợp state đúng cách, hãy khai báo rõ ý định bằng `Gatherer.ofSequential(...)`:
+When you know upfront that a transformation cannot combine states properly, declare that intent explicitly with `Gatherer.ofSequential(...)`:
 
 ```java
 static Gatherer<Integer, List<Integer>, List<Integer>> fixedWindows(int size) {
@@ -235,22 +235,22 @@ static Gatherer<Integer, List<Integer>, List<Integer>> fixedWindows(int size) {
 }
 ```
 
-Gatherer trên giữ các phần tử đang tạo thành một cửa sổ trong `buffer`. Khi đủ `size` phần tử, integrator gửi một bản sao bất biến xuống downstream rồi xóa buffer. Nếu stream kết thúc khi buffer chưa đủ kích thước, finisher gửi cửa sổ cuối cùng có ít phần tử hơn.
+The Gatherer above holds elements forming a window in `buffer`. Once `size` elements are collected, the integrator sends an immutable copy downstream and clears the buffer. If the stream ends while the buffer is not yet full, the finisher sends the last window with fewer elements.
 
-Phép chia cửa sổ phụ thuộc thứ tự phần tử và ranh giới nhóm. Không có combiner được thiết kế để gộp các buffer của partition mà vẫn bảo toàn chính xác cửa sổ tuần tự, vì vậy ví dụ chọn `ofSequential`. Gọi Gatherer này trên một stream song song không biến nó thành phép xử lý song song.
+Windowing depends on element order and group boundaries. There is no combiner designed to merge partition buffers while preserving exact sequential windows, so the example chooses `ofSequential`. Calling this Gatherer on a parallel stream does not turn it into parallel processing.
 
-## 5. Finisher: hoàn tất state và phát ra kết quả cuối
+## 5. Finisher: finalizing state and emitting final results
 
-`finisher()` nhận state cuối cùng và downstream. Finisher chạy sau khi Gatherer đã xử lý hết input; trong xử lý song song, finisher nhận state sau khi các partition được kết hợp.
+`finisher()` receives the final state and downstream. The finisher runs after the Gatherer has processed all input; in parallel processing, the finisher receives the state after partitions have been combined.
 
-Finisher thường dùng để:
+The finisher is commonly used to:
 
-- Phát ra phần dữ liệu còn đệm nhưng chưa đủ điều kiện phát ra trong integrator.
-- Tạo kết quả tổng hợp cuối từ state, chẳng hạn tổng, trung bình, min/max hoặc báo cáo.
-- Đóng gói state thành một hoặc nhiều output cuối cùng.
-- Thực hiện bước hoàn tất mà chỉ có thể thực hiện khi đã biết không còn input.
+- Emit buffered data that has not yet met the condition to be emitted in the integrator.
+- Produce a final aggregate result from state, such as sum, average, min/max, or a report.
+- Package state into one or more final outputs.
+- Perform a finishing step that can only be done once it is known no more input will arrive.
 
-Ví dụ trong Gatherer `average()` chỉ phát ra trung bình sau khi đã đọc hết input:
+For example, in the `average()` Gatherer, the average is emitted only after all input has been read:
 
 ```java
 (state, downstream) -> {
@@ -260,15 +260,15 @@ Ví dụ trong Gatherer `average()` chỉ phát ra trung bình sau khi đã đ�
 }
 ```
 
-Nếu input rỗng, state có `count == 0`, do đó không phát ra kết quả. Việc chọn phát ra giá trị mặc định, `OptionalDouble` hay không phát output là quyết định của thiết kế Gatherer.
+If the input is empty, the state has `count == 0`, so no result is emitted. Choosing whether to emit a default value, `OptionalDouble`, or no output is a Gatherer design decision.
 
-Finisher có kiểu `BiConsumer<A, Downstream<? super R>>`, nên không trả trực tiếp kết quả qua `return`. Nó phát ra kết quả bằng `downstream.push(...)`. Finisher không được giữ lại state hoặc downstream để dùng sau khi callback kết thúc.
+The finisher has type `BiConsumer<A, Downstream<? super R>>`, so it does not return a result directly via `return`. It emits results using `downstream.push(...)`. The finisher must not retain the state or downstream for use after the callback finishes.
 
-Nếu không cần hành động cuối, Gatherer dùng `Gatherer.defaultFinisher()`. Finisher mặc định thể hiện rằng Gatherer không có end-of-stream hook; thư viện có thể bỏ qua việc gọi nó.
+If no final action is needed, the Gatherer uses `Gatherer.defaultFinisher()`. The default finisher indicates that the Gatherer has no end-of-stream hook; the library may skip calling it.
 
-## 6. Ví dụ đầy đủ: tổng hợp thống kê với cả bốn thành phần
+## 6. Complete example: statistical summary with all four components
 
-Ví dụ dưới đây tạo một Gatherer nhận `Double`, tính số lượng, tổng, nhỏ nhất, lớn nhất và trung bình. Kết quả được phát ra đúng một lần ở finisher. Vì có combiner gộp được các thống kê từng partition, Gatherer có thể chạy trên parallel stream.
+The example below creates a Gatherer that accepts `Double` values and computes count, sum, minimum, maximum, and average. The result is emitted exactly once in the finisher. Because it has a combiner that can merge per-partition statistics, the Gatherer can run on a parallel stream.
 
 ```java
 import java.util.DoubleSummaryStatistics;
@@ -280,22 +280,22 @@ record Summary(long count, double sum, double min,
 
 static Gatherer<Double, DoubleSummaryStatistics, Summary> summarize() {
     return Gatherer.of(
-            // 1. Initializer: tạo state riêng cho mỗi lần xử lý/partition.
+            // 1. Initializer: create separate state for each evaluation/partition.
             DoubleSummaryStatistics::new,
 
-            // 2. Integrator: đưa từng input vào state.
+            // 2. Integrator: feed each input into the state.
             (stats, value, downstream) -> {
                 stats.accept(value);
                 return true;
             },
 
-            // 3. Combiner: gộp thống kê của hai partition.
+            // 3. Combiner: merge statistics from two partitions.
             (left, right) -> {
                 left.combine(right);
                 return left;
             },
 
-            // 4. Finisher: phát ra kết quả tổng hợp cuối cùng.
+            // 4. Finisher: emit the final aggregated result.
             (stats, downstream) -> {
                 if (stats.getCount() > 0) {
                     downstream.push(new Summary(
@@ -321,59 +321,59 @@ public static void main(String[] args) {
 }
 ```
 
-Kết quả là một danh sách có một `Summary` với `count = 4`, `sum = 20`, `min = 2`, `max = 8` và `average = 5`. Stream được phép xử lý các partition độc lập, sau đó kết hợp các `DoubleSummaryStatistics` trước khi finisher tạo `Summary`.
+The result is a list containing one `Summary` with `count = 4`, `sum = 20`, `min = 2`, `max = 8`, and `average = 5`. The stream is allowed to process partitions independently, then combine the `DoubleSummaryStatistics` instances before the finisher creates `Summary`.
 
-`parallelStream()` chỉ cho phép pipeline được đánh giá song song; nó không bảo đảm rằng mọi Gatherer sẽ chạy song song hoặc nhanh hơn. Với tập dữ liệu nhỏ hay combiner tốn kém, xử lý tuần tự có thể hiệu quả hơn.
+`parallelStream()` only allows the pipeline to be evaluated in parallel; it does not guarantee that every Gatherer will run in parallel or run faster. For small datasets or expensive combiners, sequential processing may be more efficient.
 
-## 7. Các quy tắc vòng đời cần tuân thủ
+## 7. Lifecycle rules to follow
 
-### 7.1. State thuộc về một lần xử lý
+### 7.1. State belongs to a single evaluation
 
-State được tạo từ initializer hoặc combiner. Không tự tạo state rồi đưa vào integrator, combiner hoặc finisher từ một nguồn khác. Thư viện chuyển state qua các callback theo hợp đồng của Gatherer.
+State is created by the initializer or combiner. Do not create state yourself and inject it into the integrator, combiner, or finisher from another source. The library passes state through callbacks according to the Gatherer contract.
 
-Khi một state đã được chuyển cho combiner hoặc finisher, state đó sẽ không được chuyển lại cho integrator. Vì vậy, không tiếp tục cập nhật state cũ sau khi đã kết hợp hoặc hoàn tất.
+Once a state has been passed to the combiner or finisher, that state will not be passed back to the integrator. Therefore, do not continue updating an old state after it has been combined or finished.
 
-### 7.2. Không giữ reference đến state hoặc downstream
+### 7.2. Do not retain references to state or downstream
 
-Không capture, giữ lại hoặc công khai reference đến state hay `Gatherer.Downstream` lâu hơn thời gian callback nhận chúng. Không chuyển các reference này sang thread khác. Nếu cần giữ dữ liệu để dùng sau, hãy sao chép giá trị cần thiết sang cấu trúc do ứng dụng sở hữu, tuân thủ quy tắc an toàn bộ nhớ và đồng bộ của ứng dụng.
+Do not capture, retain, or expose references to state or `Gatherer.Downstream` beyond the duration of the callback that receives them. Do not pass these references to another thread. If you need to keep data for later use, copy the necessary values into an application-owned structure, adhering to your application's memory safety and synchronization rules.
 
-### 7.3. Short-circuit có thể ảnh hưởng partition khác
+### 7.3. Short-circuiting may affect other partitions
 
-Khi integrator trả `false`, thư viện xem như không còn input nào cần chuyển cho integrator đó. Trong đánh giá song song, một số partition phía sau có thể đã được xử lý trước khi phát hiện điều kiện dừng ở partition trước. Output và state của phần dữ liệu nằm sau điểm dừng có thể bị loại bỏ.
+When an integrator returns `false`, the library considers that no more input needs to be passed to that integrator. In parallel evaluation, some later partitions may already have been processed before the stopping condition is detected in an earlier partition. Output and state from data after the stopping point may be discarded.
 
-Vì vậy, tránh đặt tác dụng phụ không thể hoàn tác vào integrator của Gatherer song song, chẳng hạn ghi file hoặc gửi giao dịch ra hệ thống bên ngoài. Ưu tiên xử lý dữ liệu trong state và phát output qua downstream.
+Therefore, avoid placing irreversible side effects inside the integrator of a parallel Gatherer, such as writing files or sending transactions to an external system. Prefer processing data in state and emitting output via downstream.
 
-### 7.4. Chỉ dùng Greedy khi không tự short-circuit
+### 7.4. Use Greedy only when not self-short-circuiting
 
-`Gatherer.Integrator.Greedy` cho biết integrator không tự khởi tạo short-circuit; nó chỉ có thể truyền tiếp tín hiệu rằng downstream không nhận thêm phần tử. Khi integrator có điều kiện dừng dựa trên state hoặc input, hãy dùng `Integrator` thông thường.
+`Gatherer.Integrator.Greedy` indicates that the integrator never initiates short-circuiting itself; it can only relay the signal that downstream will accept no more elements. When an integrator has a stopping condition based on state or input, use a regular `Integrator`.
 
-### 7.5. Các hàm accessor phải ổn định về ngữ nghĩa
+### 7.5. Accessor functions must be semantically stable
 
-Các lần gọi `initializer()`, `integrator()`, `combiner()` và `finisher()` phải cung cấp những hàm có ngữ nghĩa tương đương. Không để kết quả phụ thuộc vào việc accessor được gọi bao nhiêu lần hoặc theo thứ tự nào.
+Calls to `initializer()`, `integrator()`, `combiner()`, and `finisher()` must provide semantically equivalent functions. Do not let results depend on how many times or in what order the accessors are called.
 
-## 8. Chọn factory phù hợp
+## 8. Choosing the right factory
 
-| Factory | Khi dùng | Khả năng xử lý |
+| Factory | When to use | Execution capability |
 | --- | --- | --- |
-| `Gatherer.of(initializer, integrator, combiner, finisher)` | Gatherer có state và có thể gộp state đúng cách. | Có thể parallelize. |
-| `Gatherer.of(integrator)` | Gatherer stateless, không cần finisher riêng. | Có thể parallelize. |
-| `Gatherer.of(integrator, finisher)` | Gatherer stateless nhưng cần hành động cuối. | Có thể parallelize. |
-| `Gatherer.ofSequential(initializer, integrator)` | Gatherer có state nhưng không có cách gộp state đúng. | Chỉ tuần tự. |
-| `Gatherer.ofSequential(initializer, integrator, finisher)` | Gatherer có state, cần finisher và chỉ xử lý tuần tự. | Chỉ tuần tự. |
+| `Gatherer.of(initializer, integrator, combiner, finisher)` | Stateful Gatherer that can combine state properly. | Parallelizable. |
+| `Gatherer.of(integrator)` | Stateless Gatherer, no separate finisher needed. | Parallelizable. |
+| `Gatherer.of(integrator, finisher)` | Stateless Gatherer that needs a final action. | Parallelizable. |
+| `Gatherer.ofSequential(initializer, integrator)` | Stateful Gatherer with no valid way to combine state. | Sequential only. |
+| `Gatherer.ofSequential(initializer, integrator, finisher)` | Stateful Gatherer that needs a finisher and runs only sequentially. | Sequential only. |
 
-Nếu phép biến đổi đã có trong Stream API, hãy ưu tiên các operation tiêu chuẩn như `map`, `filter`, `flatMap`, `mapMulti`, `distinct` hoặc `sorted`. Nếu cần windowing hoặc scan phổ biến, kiểm tra các factory có sẵn trong `Gatherers` trước khi tự viết. Custom Gatherer phù hợp khi phép biến đổi cần trạng thái hoặc quy tắc phát output riêng mà các operation có sẵn không biểu đạt tốt.
+If a transformation already exists in the Stream API, prefer standard operations such as `map`, `filter`, `flatMap`, `mapMulti`, `distinct`, or `sorted`. If you need common windowing or scanning, check the built-in factories in `Gatherers` before writing your own. A custom Gatherer is appropriate when a transformation needs custom state or output-emission rules that built-in operations do not express well.
 
-## Ghi nhớ
+## Key Takeaways
 
-- `initializer` tạo state mới; trong parallel, mỗi partition được xử lý độc lập với state riêng.
-- `integrator` nhận state và input, cập nhật state hoặc gửi output bằng `downstream.push`; trả `false` để dừng nhận input.
-- `combiner` gộp hai state. Nếu không cung cấp combiner tùy biến, Gatherer mặc định chỉ xử lý tuần tự.
-- `finisher` nhận state cuối và có thể gửi thêm output sau khi upstream kết thúc.
-- `downstream.push` trả `false` khi downstream không nhận thêm output; integrator nên truyền tín hiệu dừng về upstream.
-- State và downstream không được giữ lại sau callback hoặc chia sẻ tùy tiện giữa các thread.
-- Stream Gatherers là preview trong Java 22 và 23, đã trở thành API chính thức từ Java 24. Code hiện đại dùng API stable, không bật preview.
+- `initializer` creates a new state; in parallel execution, each partition is processed independently with its own state.
+- `integrator` receives state and input, updates state or sends output via `downstream.push`; returns `false` to stop receiving input.
+- `combiner` merges two states. If no custom combiner is provided, the Gatherer defaults to sequential-only processing.
+- `finisher` receives the final state and can send additional output after upstream ends.
+- `downstream.push` returns `false` when downstream accepts no more output; the integrator should propagate the stop signal upstream.
+- State and downstream must not be retained after the callback or shared arbitrarily across threads.
+- Stream Gatherers were previewed in Java 22 and 23 and became an official API starting in Java 24. Modern code uses the stable API without enabling preview.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 461: Stream Gatherers (Preview, JDK 22)](https://openjdk.org/jeps/461)
 - [JEP 473: Stream Gatherers (Second Preview, JDK 23)](https://openjdk.org/jeps/473)

@@ -1,17 +1,17 @@
-# Thiết kế API nhận SequencedSet khi thứ tự là một phần của hợp đồng
+# Designing APIs Accepting SequencedSet When Order Is Part of the Contract
 
-Khi một phương thức cần xử lý các phần tử theo đúng encounter order và đồng thời không muốn phần tử trùng lặp, kiểu tham số **SequencedSet<E>** diễn đạt hợp đồng rõ hơn **Set<E>**. Từ Java 21, SequencedSet là interface chuẩn của Java Collections Framework, cung cấp thứ tự duyệt xác định cùng các thao tác ở hai đầu.
+When a method needs to process elements in their exact encounter order while disallowing duplicate elements, the parameter type **SequencedSet<E>** expresses the contract more clearly than **Set<E>**. Starting in Java 21, SequencedSet is a standard interface of the Java Collections Framework, providing a defined iteration order along with two-ended operations.
 
-Chọn đúng kiểu tham số giúp người gọi hiểu dữ liệu cần có đặc tính gì, còn người viết API biết mình được phép dựa vào những bảo đảm nào. Tuy vậy, SequencedSet chỉ bảo đảm có encounter order; nó không tự bảo đảm thứ tự đó là thứ tự chèn, thứ tự tăng dần hay collection có thể thay đổi. Những điều này cần được xác định riêng trong hợp đồng của API.
+Choosing the right parameter type helps callers understand what properties the data must have, while API authors know which guarantees they can rely on. However, SequencedSet only guarantees that an encounter order exists; it does not by itself guarantee that the order is insertion order, ascending order, or that the collection is mutable. Those details must be specified separately in the API contract.
 
-## 1. Khi nào nên nhận SequencedSet?
+## 1. When Should You Accept SequencedSet?
 
-Hãy chọn SequencedSet khi cả hai điều sau đều là một phần của yêu cầu:
+Choose SequencedSet when both of the following are part of the requirements:
 
-- Phần tử phải duy nhất theo quy tắc của Set.
-- Thứ tự gặp phần tử phải được giữ lại và có ý nghĩa đối với kết quả hoặc hành vi của phương thức.
+- Elements must be unique according to Set rules.
+- Encounter order must be preserved and is meaningful to the method's result or behavior.
 
-Ví dụ, một API tạo breadcrumb, chuỗi bước xử lý, danh sách nhãn duy nhất theo thứ tự hiển thị hoặc các ưu tiên đã được xếp thứ tự có thể cần SequencedSet.
+For example, an API generating breadcrumbs, a sequence of processing stages, a list of unique tags in display order, or ordered priorities may need SequencedSet.
 
 ~~~java
 import java.util.SequencedSet;
@@ -25,28 +25,28 @@ class PipelineView {
 }
 ~~~
 
-Vòng lặp duyệt theo encounter order của collection. Nếu caller truyền một SequencedSet có thứ tự A, B, C thì API nhận và xử lý theo A, B, C.
+The loop iterates according to the collection's encounter order. If a caller passes a SequencedSet ordered A, B, C, the API receives and processes it in order A, B, C.
 
-Không nên chọn SequencedSet chỉ vì muốn có một collection hiện đại. Nếu phương thức không quan tâm đến thứ tự, Set là hợp đồng phù hợp hơn. Nếu thứ tự quan trọng nhưng phần tử trùng lặp được phép, hãy cân nhắc SequencedCollection hoặc List.
+Do not choose SequencedSet merely because you want a modern collection. If a method does not care about order, Set is the more appropriate contract. If order matters but duplicate elements are allowed, consider SequencedCollection or List.
 
-## 2. Chọn kiểu tham số theo đúng hợp đồng
+## 2. Choosing the Parameter Type to Match the Contract
 
-Các interface trong Java Collections Framework biểu đạt những yêu cầu khác nhau:
+Interfaces in the Java Collections Framework express different requirements:
 
-| Kiểu tham số | Bảo đảm chính | Dùng khi |
+| Parameter Type | Main Guarantee | Use When |
 |---|---|---|
-| **Collection<E>** | Tập hợp phần tử, không cam kết encounter order hay tính duy nhất | Chỉ cần duyệt hoặc xử lý các phần tử |
-| **Set<E>** | Phần tử duy nhất, không cam kết encounter order | Cần loại trùng nhưng thứ tự không có ý nghĩa |
-| **SequencedCollection<E>** | Có encounter order, cho phép phần tử trùng | Thứ tự quan trọng nhưng trùng lặp vẫn hợp lệ |
-| **SequencedSet<E>** | Có encounter order và phần tử duy nhất | Cần cả thứ tự lẫn tính duy nhất |
-| **List<E>** | Có thứ tự, cho phép trùng và truy cập theo vị trí | Chỉ số, vị trí hoặc thao tác theo index là một phần hợp đồng |
-| **SortedSet<E>** | Set có thứ tự theo natural ordering hoặc Comparator | Thứ tự sắp xếp là một phần hợp đồng |
+| **Collection<E>** | Group of elements, no guarantee of encounter order or uniqueness | Only need to iterate over or process elements |
+| **Set<E>** | Unique elements, no guarantee of encounter order | Need deduplication, and order has no meaning |
+| **SequencedCollection<E>** | Has encounter order, allows duplicate elements | Order matters, and duplicates are valid |
+| **SequencedSet<E>** | Has encounter order and unique elements | Need both order and uniqueness |
+| **List<E>** | Ordered, allows duplicates, and supports positional access | Index, position, or index-based operations are part of the contract |
+| **SortedSet<E>** | Set ordered by natural ordering or Comparator | Sorted order is part of the contract |
 
-**SequencedSet** là lựa chọn phù hợp khi API cần một tập hợp có thứ tự nhưng không cần truy cập theo index. Nó không thay thế List trong trường hợp vị trí số học, phần tử trùng lặp hoặc cập nhật tại index là quan trọng.
+**SequencedSet** is the right choice when an API needs an ordered set without needing index-based access. It does not replace List when numeric positions, duplicate elements, or updates by index are important.
 
-### Đừng nhận Set rồi giả định có thứ tự
+### Do Not Accept Set and Assume Order
 
-Một phương thức nhận Set không được phép giả định thứ tự duyệt ổn định. HashSet không cam kết encounter order. Nếu thứ tự là yêu cầu bắt buộc, hãy nhận SequencedSet ngay tại ranh giới API:
+A method accepting Set is not allowed to assume a stable iteration order. HashSet does not commit to an encounter order. If order is a mandatory requirement, accept SequencedSet directly at the API boundary:
 
 ~~~java
 import java.util.SequencedSet;
@@ -54,18 +54,18 @@ import java.util.SequencedSet;
 class NavigationApi {
     static String firstAndLast(SequencedSet<String> items) {
         if (items.isEmpty()) {
-            return "Danh sách rỗng";
+            return "Empty list";
         }
         return items.getFirst() + " -> " + items.getLast();
     }
 }
 ~~~
 
-Chuyển một HashSet sang LinkedHashSet không thể khôi phục thứ tự ban đầu vì HashSet vốn không cung cấp thứ tự đó. Nếu API phải nhận đầu vào chưa có thứ tự, cần quy định cách sắp xếp hoặc cách tạo thứ tự trước khi gọi phương thức.
+Converting a HashSet to a LinkedHashSet cannot recover the original order because HashSet did not preserve that order in the first place. If an API must accept unordered input, it must specify how to sort or establish an order before calling the method.
 
-## 3. Encounter order không đồng nghĩa với insertion order
+## 3. Encounter Order Does Not Mean Insertion Order
 
-SequencedSet cam kết một encounter order, nhưng interface không quy định nguồn gốc của thứ tự đó. Implementation có thể duy trì thứ tự chèn hoặc thứ tự sắp xếp:
+SequencedSet commits to an encounter order, but the interface does not prescribe the source of that order. Implementations may maintain insertion order or sorted order:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -90,13 +90,13 @@ class OrderSources {
 }
 ~~~
 
-Nếu API chỉ yêu cầu giữ nguyên thứ tự mà caller cung cấp, SequencedSet là đủ. Nếu API yêu cầu thứ tự chèn, hãy ghi rõ điều đó trong tài liệu phương thức và yêu cầu caller cung cấp encounter order tương ứng. Nếu API yêu cầu thứ tự tăng dần theo một Comparator, hãy cân nhắc nhận **SortedSet<E>** để thể hiện rõ hợp đồng sắp xếp.
+If the API only requires preserving whatever order the caller supplies, SequencedSet is sufficient. If the API requires insertion order, document that clearly on the method and require callers to supply the corresponding encounter order. If the API requires ascending order by a Comparator, consider accepting **SortedSet<E>** to express the sorting contract explicitly.
 
-Không nên mô tả một tham số SequencedSet chung chung là "theo thứ tự thêm vào" nếu phương thức vẫn chấp nhận TreeSet. Kiểu interface không thể xác nhận thứ tự đó bắt nguồn từ thao tác thêm phần tử.
+Do not describe a generic SequencedSet parameter as "in the order added" if the method still accepts a TreeSet. The interface type cannot verify that the order originated from insertion operations.
 
-## 4. Dùng wildcard khi API chỉ đọc phần tử
+## 4. Using Wildcards When the API Only Reads Elements
 
-Nếu phương thức chỉ duyệt và đọc dữ liệu, tham số **SequencedSet<? extends E>** cho phép caller truyền một set của E hoặc một kiểu con của E. Đây là cách khai báo linh hoạt cho API chỉ tiêu thụ phần tử:
+If a method only iterates and reads data, the parameter **SequencedSet<? extends E>** allows callers to pass a set of E or a subtype of E. This is a flexible declaration for read-only consumer APIs:
 
 ~~~java
 import java.util.SequencedSet;
@@ -114,7 +114,7 @@ class SequenceReader {
 }
 ~~~
 
-Với tham số này, phương thức có thể đọc từng phần tử như một E và chuyển nó cho Consumer<? super E>. Ví dụ, một SequencedSet<Integer> có thể được truyền vào phương thức xử lý Number.
+With this parameter, the method can read each element as an E and pass it to Consumer<? super E>. For example, a SequencedSet<Integer> can be passed to a method processing Number.
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -132,43 +132,43 @@ class SequenceReaderExample {
 }
 ~~~
 
-Wildcard giúp API không đòi hỏi caller phải dùng đúng một type argument E. Tuy nhiên, **? extends E không biến collection thành immutable hoặc read-only ở cấp runtime**. Phương thức vẫn có thể gọi remove(Object) hoặc clear(); cam kết không thay đổi đầu vào vẫn phải được nêu và tuân thủ trong thiết kế.
+Wildcards keep the API from forcing callers to match an exact type argument E. However, **? extends E does not make the collection immutable or read-only at runtime**. The method could still call remove(Object) or clear(); the commitment not to mutate the input must still be stated and upheld in the design.
 
-## 5. Quy định rõ API có được thay đổi đầu vào không
+## 5. Clearly Specify Whether the API May Mutate Its Input
 
-SequencedSet không phải interface chỉ đọc. Nó có các phương thức thêm, xóa và lấy phần tử ở hai đầu. Nhưng không phải implementation nào cũng hỗ trợ thay đổi; ví dụ một wrapper unmodifiable có thể ném UnsupportedOperationException.
+SequencedSet is not a read-only interface. It has methods to add, remove, and retrieve elements at both ends. Yet not every implementation supports modification; for example, an unmodifiable wrapper may throw UnsupportedOperationException.
 
-Nếu phương thức có chủ đích lấy bỏ phần tử đầu, hãy thể hiện hành vi đó rõ trong tên, tài liệu và kiểu tham số:
+If a method intentionally removes the first element, express that behavior clearly in its name, documentation, and parameter type:
 
 ~~~java
 import java.util.NoSuchElementException;
 import java.util.SequencedSet;
 
 class WorkQueueApi {
-    // Yêu cầu: caller truyền một SequencedSet có thể thay đổi.
+    // Requirement: caller passes a modifiable SequencedSet.
     static <E> E takeNext(SequencedSet<E> queue) {
         if (queue.isEmpty()) {
-            throw new NoSuchElementException("Không còn phần tử");
+            throw new NoSuchElementException("No elements remaining");
         }
         return queue.removeFirst();
     }
 }
 ~~~
 
-Phương thức này làm thay đổi collection do caller sở hữu. Tài liệu API cần nói rõ phần tử đầu sẽ bị xóa, set rỗng dẫn đến exception nào và đầu vào phải hỗ trợ mutation. Nếu caller truyền một set không sửa đổi được, thao tác xóa sẽ thất bại bằng UnsupportedOperationException.
+This method mutates the collection owned by the caller. The API documentation must state clearly that the first element will be removed, which exception an empty set triggers, and that the input must support mutation. If the caller passes an unmodifiable set, the removal will fail with UnsupportedOperationException.
 
-Nếu API không có lý do nghiệp vụ để thay đổi collection của caller, hãy giữ hợp đồng chỉ đọc và tránh gọi các phương thức mutation. Không nên xóa phần tử chỉ để thuận tiện cho thuật toán nội bộ rồi để caller bất ngờ nhận collection đã thay đổi.
+If the API has no business reason to mutate the caller's collection, maintain a read-only contract and avoid calling mutating methods. Do not remove elements merely for internal algorithm convenience and leave the caller surprised by a modified collection.
 
-## 6. Trả về SequencedSet và quyết định quyền sở hữu dữ liệu
+## 6. Returning SequencedSet and Deciding Data Ownership
 
-Khi phương thức trả về SequencedSet, tài liệu API cần xác định:
+When a method returns a SequencedSet, the API documentation needs to specify:
 
-- Thứ tự kết quả được tạo ra như thế nào.
-- Kết quả có thể thay đổi hay không.
-- Caller có thể thay đổi dữ liệu nội bộ của đối tượng cung cấp kết quả hay không.
-- Kết quả có phải view gắn với collection khác hay một bản sao độc lập.
+- How the result's order is produced.
+- Whether the result is mutable.
+- Whether the caller can alter the internal data of the object providing the result.
+- Whether the result is a view attached to another collection or an independent copy.
 
-Nếu muốn trả về snapshot không cho caller sửa đổi, có thể sao chép dữ liệu rồi bọc bằng **Collections.unmodifiableSequencedSet**:
+If you want to return a snapshot that callers cannot modify, copy the data and wrap it with **Collections.unmodifiableSequencedSet**:
 
 ~~~java
 import java.util.Collections;
@@ -185,25 +185,25 @@ class SequenceSnapshots {
 }
 ~~~
 
-Bản sao LinkedHashSet giữ encounter order của source tại thời điểm sao chép. Wrapper unmodifiable ngăn caller thay đổi set qua tham chiếu được trả về. Vì bản sao không còn chia sẻ cấu trúc với source, thay đổi source sau đó không làm thay đổi snapshot.
+The LinkedHashSet copy preserves the source's encounter order at the time of copying. The unmodifiable wrapper prevents callers from modifying the set through the returned reference. Because the copy no longer shares structure with source, subsequent changes to source do not alter the snapshot.
 
-Ngược lại, chỉ gọi **Collections.unmodifiableSequencedSet(source)** tạo một view không sửa đổi trên chính source. Nếu code khác vẫn sửa source, view sẽ quan sát được những thay đổi đó. View unmodifiable không đồng nghĩa với snapshot độc lập.
+Conversely, calling only **Collections.unmodifiableSequencedSet(source)** creates an unmodifiable view over source itself. If other code still modifies source, the view will observe those changes. An unmodifiable view is not synonymous with an independent snapshot.
 
-## 7. Không nhầm SequencedSet với SortedSet
+## 7. Do Not Confuse SequencedSet with SortedSet
 
-SequencedSet chỉ yêu cầu encounter order xác định. Nó không yêu cầu các phần tử phải được sắp xếp theo Comparable hoặc Comparator.
+SequencedSet only requires a defined encounter order. It does not require elements to be sorted according to Comparable or a Comparator.
 
-Nếu API cần các thao tác theo thứ tự sắp xếp, chẳng hạn lấy phần tử nhỏ nhất/lớn nhất theo comparator hoặc truy vấn một khoảng, hãy cân nhắc **SortedSet<E>** hoặc **NavigableSet<E>**:
+If the API needs operations based on sorted order, such as getting the smallest/largest element by comparator or querying a range, consider **SortedSet<E>** or **NavigableSet<E>**:
 
-- SortedSet biểu đạt thứ tự sắp xếp và cung cấp comparator cùng các thao tác đầu/cuối.
-- NavigableSet bổ sung truy vấn phần tử gần nhất, ceiling/floor và các view theo khoảng.
-- SequencedSet phù hợp khi cần encounter order nhưng không yêu cầu quan hệ sắp xếp.
+- SortedSet expresses sorted order and provides the comparator along with first/last operations.
+- NavigableSet adds nearest-element queries, ceiling/floor, and range views.
+- SequencedSet fits when encounter order is needed without requiring a sorting relationship.
 
-Từ Java 21, SortedSet mở rộng SequencedSet. Vì vậy, một SortedSet có thể được truyền cho API nhận SequencedSet. Điều ngược lại không đúng: không thể giả định mọi SequencedSet đều là SortedSet.
+Starting in Java 21, SortedSet extends SequencedSet. Therefore, a SortedSet can be passed to an API accepting SequencedSet. The reverse is not true: you cannot assume every SequencedSet is a SortedSet.
 
-## 8. Ví dụ thiết kế một API theo thứ tự hiển thị
+## 8. Example of Designing an API by Display Order
 
-Giả sử ứng dụng cần render các bước duy nhất theo đúng thứ tự caller đã chọn. API chỉ đọc đầu vào và giữ nguyên thứ tự:
+Suppose an application needs to render unique stages in the exact order chosen by the caller. The API only reads the input and preserves its order:
 
 ~~~java
 import java.util.SequencedSet;
@@ -224,7 +224,7 @@ class WorkflowRenderer {
 }
 ~~~
 
-Caller có thể truyền LinkedHashSet nếu thứ tự thêm vào chính là thứ tự hiển thị:
+Callers can pass a LinkedHashSet if insertion order is the desired display order:
 
 ~~~java
 import java.util.LinkedHashSet;
@@ -242,23 +242,23 @@ class WorkflowExample {
 }
 ~~~
 
-Nếu caller truyền TreeSet, renderer sẽ nhận thứ tự sắp xếp của TreeSet. Điều này đúng với hợp đồng "giữ encounter order của đầu vào". Nếu sản phẩm yêu cầu riêng thứ tự Draft, Review, Publish, API cần nêu rõ nguồn thứ tự và caller cần chọn implementation phù hợp.
+If the caller passes a TreeSet, the renderer will receive TreeSet's sorted order. This matches the contract "preserve the input's encounter order". If the product specifically requires the order Draft, Review, Publish, the API must clarify the source of ordering and the caller must choose the appropriate implementation.
 
-## 9. Checklist thiết kế API với SequencedSet
+## 9. Checklist for Designing APIs with SequencedSet
 
-- [ ] Thứ tự gặp phần tử thực sự là một phần của kết quả hoặc hành vi API.
-- [ ] Tính duy nhất của Set cũng là yêu cầu của dữ liệu.
-- [ ] Dùng SequencedCollection hoặc List nếu phần tử trùng lặp được phép.
-- [ ] Dùng Set nếu thứ tự không quan trọng.
-- [ ] Phân biệt encounter order với thứ tự chèn và thứ tự sắp xếp.
-- [ ] Ghi rõ phương thức chỉ đọc hay có thay đổi collection đầu vào.
-- [ ] Không giả định mọi SequencedSet đều mutable.
-- [ ] Dùng wildcard extends cho API chỉ tiêu thụ kiểu E khi phù hợp.
-- [ ] Nếu trả về dữ liệu, xác định rõ kết quả là view, snapshot hay collection có thể thay đổi.
-- [ ] Dùng SortedSet hoặc NavigableSet khi thứ tự comparator và truy vấn theo khoảng là hợp đồng.
-- [ ] Không chuyển một Set không có thứ tự thành SequencedSet rồi tuyên bố đã giữ được thứ tự ban đầu.
+- [ ] Encounter order is genuinely part of the API's result or behavior.
+- [ ] Set uniqueness is also a requirement of the data.
+- [ ] Use SequencedCollection or List if duplicate elements are allowed.
+- [ ] Use Set if order does not matter.
+- [ ] Distinguish encounter order from insertion order and sorted order.
+- [ ] Document clearly whether the method is read-only or mutates the input collection.
+- [ ] Do not assume every SequencedSet is mutable.
+- [ ] Use extends wildcards for APIs that only consume type E when appropriate.
+- [ ] When returning data, specify clearly whether the result is a view, a snapshot, or a mutable collection.
+- [ ] Use SortedSet or NavigableSet when comparator order and range queries are part of the contract.
+- [ ] Do not convert an unordered Set into a SequencedSet and claim the original order was preserved.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API: SequencedSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html)
 - [Java SE 21 API: SequencedCollection](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html)

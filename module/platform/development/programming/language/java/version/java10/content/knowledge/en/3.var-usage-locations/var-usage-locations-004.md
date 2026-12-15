@@ -1,21 +1,21 @@
-# `var` trong khai báo tài nguyên của `try-with-resources` (Java 10+)
+# `var` in Resource Declarations of `try-with-resources` (Java 10+)
 
-## 1. Hiểu đúng mục đích của bài
+## 1. Understanding the Purpose of This Lesson
 
-Từ Java 10, bạn có thể dùng `var` khi **khai báo tài nguyên trực tiếp trong dấu ngoặc của `try-with-resources`**. Trình biên dịch suy ra kiểu tĩnh của biến tài nguyên từ biểu thức khởi tạo; cơ chế đóng tài nguyên tự động vẫn là cơ chế `try-with-resources` vốn có của Java.
+Starting in Java 10, you can use `var` when **declaring a resource directly inside the parentheses of `try-with-resources`**. The compiler infers the static type of the resource variable from its initializer expression; the automatic closing mechanism remains Java's existing `try-with-resources` behavior.
 
-Bài này giúp bạn:
-- Viết đúng cú pháp `try (var resource = ...)` và biết khi nào `var` được chấp nhận.
-- Giải thích kiểu tài nguyên suy ra tại compile time và điều kiện phải tương thích `AutoCloseable`.
-- Hiểu thời điểm đóng, thứ tự đóng nhiều tài nguyên và xử lý ngoại lệ khi đóng.
-- Phân biệt khai báo `var` ngay trong `try` với việc sử dụng biến đã có từ bên ngoài.
-- Áp dụng cho đọc tệp và `Files.lines(...)` theo cách còn phù hợp với Java hiện đại.
+This lesson helps you:
+- Write the `try (var resource = ...)` syntax properly and know when `var` is accepted.
+- Explain the resource type inferred at compile time and the `AutoCloseable` compatibility requirement.
+- Understand when resources close, the closing order for multiple resources, and exception handling during close.
+- Distinguish declaring `var` directly inside `try` from reusing an already declared external variable.
+- Apply it to file reading and `Files.lines(...)` in ways suited to modern Java.
 
-**Phạm vi phiên bản:** `try-with-resources` có từ Java 7; Java 9 cho phép dùng một biến tài nguyên đã có nếu biến đó `final` hoặc *effectively final*; **Java 10** bổ sung suy luận kiểu `var` cho khai báo biến cục bộ, bao gồm khai báo tài nguyên trong `try`. Tất cả ví dụ chạy độc lập ở đây dùng cú pháp phù hợp JDK 17+.
+**Version scope:** `try-with-resources` dates back to Java 7; Java 9 allowed reusing an existing resource variable if it is `final` or *effectively final*; **Java 10** added `var` type inference for local variable declarations, including resource declarations in `try`. All standalone runnable examples here use syntax compatible with JDK 17+.
 
-## 2. Cú pháp và quy tắc suy luận kiểu
+## 2. Syntax and Type Inference Rules
 
-Khai báo kiểu tường minh:
+Explicit type declaration:
 
 ~~~java
 try (java.io.BufferedReader reader = java.nio.file.Files.newBufferedReader(path)) {
@@ -23,7 +23,7 @@ try (java.io.BufferedReader reader = java.nio.file.Files.newBufferedReader(path)
 }
 ~~~
 
-Viết tương đương với `var`:
+Equivalent written with `var`:
 
 ~~~java
 try (var reader = java.nio.file.Files.newBufferedReader(path)) {
@@ -31,23 +31,23 @@ try (var reader = java.nio.file.Files.newBufferedReader(path)) {
 }
 ~~~
 
-*Hai đoạn trên là ví dụ ở bên trong phương thức đã có biến `path` kiểu `Path`; phần 3 có chương trình chạy độc lập.*
+*Both snippets above are examples inside a method that already has a `Path` variable `path`; section 3 provides a standalone runnable program.*
 
-Ở đoạn thứ hai:
-1. `Files.newBufferedReader(path)` được khai báo trả về `BufferedReader`.
-2. Trình biên dịch suy ra kiểu **`BufferedReader`** cho `reader`.
-3. `BufferedReader` triển khai `Closeable`, mà `Closeable` mở rộng `AutoCloseable`; do đó đây là kiểu tài nguyên hợp lệ.
-4. Sau khi khối `try` kết thúc theo luồng thực thi thông thường (kể cả ném ngoại lệ), Java tự gọi `close()` cho tài nguyên đã khởi tạo thành công.
+In the second snippet:
+1. `Files.newBufferedReader(path)` is declared to return `BufferedReader`.
+2. The compiler infers the type **`BufferedReader`** for `reader`.
+3. `BufferedReader` implements `Closeable`, and `Closeable` extends `AutoCloseable`; hence this is a valid resource type.
+4. Once the `try` block finishes via normal execution flow (including throwing an exception), Java automatically invokes `close()` on every successfully initialized resource.
 
-`var` là cú pháp **suy luận kiểu tĩnh**, không phải kiểu động, không bỏ qua trình kiểm tra kiểu và không thay thế điều kiện `AutoCloseable`.
+`var` is a **static type inference** syntax, not dynamic typing; it does not bypass type checking and does not replace the `AutoCloseable` requirement.
 
-Ví dụ `try (var reader = ...)` tương ứng với khai báo `BufferedReader reader` trong phạm vi tài nguyên. Bạn có thể gọi `reader.readLine()` vì phương thức đó thuộc kiểu tĩnh được suy ra.
+For example, `try (var reader = ...)` corresponds to declaring `BufferedReader reader` in the resource scope. You can call `reader.readLine()` because that method belongs to the inferred static type.
 
-**Quy tắc cần nhớ:** mỗi khai báo `var` cần một biểu thức khởi tạo phù hợp; kiểu được suy ra từ **kiểu biểu thức khi biên dịch**, không dựa vào lớp của đối tượng lúc chạy.
+**Rule to remember:** every `var` declaration requires a suitable initializer expression; the type is inferred from the **compile-time type of the expression**, not from the object's runtime class.
 
-## 3. Ví dụ hoàn chỉnh: đọc tệp UTF-8 với `var`
+## 3. Complete Example: Reading a UTF-8 File with `var`
 
-Tạo tệp **VarTryWithResourcesDemo.java**:
+Create a file named **VarTryWithResourcesDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -75,7 +75,7 @@ public class VarTryWithResourcesDemo {
                 }
             }
 
-            System.out.println("Da dong reader tu dong");
+            System.out.println("Reader closed automatically");
         } finally {
             Files.deleteIfExists(path);
         }
@@ -83,47 +83,47 @@ public class VarTryWithResourcesDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac VarTryWithResourcesDemo.java
 java VarTryWithResourcesDemo
 ~~~
 
-**Đầu ra khi đọc/ghi tệp thành công:**
+**Output when reading/writing succeeds:**
 
 ~~~text
 Java 10
 Java 17
-Da dong reader tu dong
+Reader closed automatically
 ~~~
 
-Giải thích từng bước:
-- `Files.createTempFile(...)` tạo một tệp tạm để ví dụ không phụ thuộc vào tệp có sẵn trên máy. `Files.writeString(..., UTF_8)` ghi hai dòng.
-- `Files.newBufferedReader(path, UTF_8)` mở tài nguyên đọc và trả về `BufferedReader`; `var reader` được suy ra đúng kiểu này.
-- Vòng `while` đọc đến khi `readLine()` trả về `null`; điều đó biểu thị hết dữ liệu, **không** có nghĩa trình đọc đã đóng.
-- Ngay khi thoát khỏi khối `try (var reader = ...)`, Java tự đóng `reader` trước khi in thông báo kế tiếp. Không cần `reader.close()` thủ công trong khối.
-- Khối `finally` bên ngoài dùng để xóa **tệp tạm** do ví dụ tạo ra; đây là một việc khác với đóng `BufferedReader`.
-- `throws IOException` ở `main` cho phép ví dụ tập trung vào `try-with-resources`; trong ứng dụng thực tế, cân nhắc `catch`, ghi log hoặc trả lỗi phù hợp.
+Step-by-step explanation:
+- `Files.createTempFile(...)` creates a temporary file so the example does not depend on any existing file on your machine. `Files.writeString(..., UTF_8)` writes two lines.
+- `Files.newBufferedReader(path, UTF_8)` opens the read resource and returns `BufferedReader`; `var reader` is inferred with this exact type.
+- The `while` loop reads until `readLine()` returns `null`; that indicates end of data, **not** that the reader has already closed.
+- Immediately upon exiting the `try (var reader = ...)` block, Java closes `reader` automatically before printing the next message. No manual `reader.close()` inside the block is needed.
+- The outer `finally` block deletes the **temporary file** created by the example; that is separate from closing `BufferedReader`.
+- `throws IOException` on `main` keeps the example focused on `try-with-resources`; in real applications, consider `catch`, logging, or returning an appropriate error.
 
-Cả việc mở, đọc và đóng reader đều có thể phát sinh `IOException`; **dùng `var` không làm mất yêu cầu xử lý checked exception**.
+Opening, reading, and closing the reader can all throw `IOException`; **using `var` does not waive checked exception handling requirements**.
 
-## 4. Tài nguyên nào dùng được và tài nguyên nào không?
+## 4. Which Resources Work and Which Do Not?
 
-Điều kiện của khai báo tài nguyên trong `try-with-resources`: **kiểu tĩnh được khai báo hoặc được suy ra phải là kiểu con của `AutoCloseable`**.
+The requirement for a resource declaration in `try-with-resources`: **the declared or inferred static type must be a subtype of `AutoCloseable`**.
 
-Những dạng thường gặp:
+Common cases:
 
-| Biểu thức khởi tạo | Kiểu suy ra bằng `var` | Hợp lệ trong `try-with-resources`? | Lý do |
+| Initializer Expression | Type Inferred by `var` | Valid in `try-with-resources`? | Reason |
 | --- | --- | --- | --- |
-| `Files.newBufferedReader(path)` | `BufferedReader` | Có | Implements `Closeable` |
-| `Files.newInputStream(path)` | `InputStream` | Có | `InputStream` implements `Closeable` |
-| `Files.lines(path)` | `Stream<String>` | Có | `Stream` kế thừa `BaseStream`, có `close()` thông qua `AutoCloseable` |
-| `new StringBuilder()` | `StringBuilder` | Không | Không implements `AutoCloseable` |
-| `"hello"` | `String` | Không | `String` không implements `AutoCloseable` |
-| `null` | Không suy ra được kiểu | Không | `var` không suy ra kiểu chỉ từ `null` |
+| `Files.newBufferedReader(path)` | `BufferedReader` | Yes | Implements `Closeable` |
+| `Files.newInputStream(path)` | `InputStream` | Yes | `InputStream` implements `Closeable` |
+| `Files.lines(path)` | `Stream<String>` | Yes | `Stream` extends `BaseStream`, which has `close()` via `AutoCloseable` |
+| `new StringBuilder()` | `StringBuilder` | No | Does not implement `AutoCloseable` |
+| `"hello"` | `String` | No | `String` does not implement `AutoCloseable` |
+| `null` | Cannot infer type | No | `var` cannot infer a type from `null` alone |
 
-Ví dụ **cố ý không biên dịch**:
+Example that **intentionally does not compile**:
 
 ~~~java
 try (var text = "hello") {
@@ -132,7 +132,7 @@ try (var text = "hello") {
 // error: String is not a subtype of AutoCloseable
 ~~~
 
-Ví dụ khác (**cố ý không biên dịch**):
+Another example (**intentionally does not compile**):
 
 ~~~java
 try (var reader = null) {
@@ -141,15 +141,15 @@ try (var reader = null) {
 // error: cannot infer type for local variable reader
 ~~~
 
-Vì điều kiện `AutoCloseable` được kiểm tra bằng kiểu tĩnh, kiểu **trả về được khai báo** của factory method rất quan trọng. Chẳng hạn, nếu `open()` được khai báo trả về `AutoCloseable` thì `var resource = open()` suy ra `AutoCloseable`, ngay cả khi đối tượng thực tế là `BufferedReader`. Bạn sẽ không gọi trực tiếp được `resource.readLine()` bởi `AutoCloseable` không có phương thức đó.
+Because the `AutoCloseable` requirement is checked via the static type, the **declared return type** of a factory method matters greatly. For instance, if `open()` is declared to return `AutoCloseable`, then `var resource = open()` infers `AutoCloseable`, even if the runtime object is a `BufferedReader`. You would not be able to call `resource.readLine()` directly because `AutoCloseable` has no such method.
 
-`AutoCloseable.close()` khai báo `throws Exception`; các kiểu cụ thể như `Closeable` giới hạn ngoại lệ ở mức `IOException`. Nếu biến suy ra là `AutoCloseable`, việc xử lý checked exception lúc đóng có thể rộng hơn so với kiểu `BufferedReader`.
+`AutoCloseable.close()` declares `throws Exception`; more specific types like `Closeable` narrow the exception to `IOException`. If the inferred variable has type `AutoCloseable`, checked exception handling on close can be broader than with `BufferedReader`.
 
-## 5. Cơ chế tự đóng và thứ tự đóng nhiều tài nguyên
+## 5. Auto-Closing Mechanism and Closing Order for Multiple Resources
 
-Khi có nhiều tài nguyên, ngăn cách **các khai báo trong ngoặc `try` bằng dấu chấm phẩy**. Java khởi tạo từ trái sang phải và tự đóng theo **thứ tự ngược lại**.
+When there are multiple resources, separate **the declarations inside `try(...)` with semicolons**. Java initializes them from left to right and automatically closes them in **reverse order**.
 
-Tạo tệp **VarCloseOrderDemo.java**:
+Create a file named **VarCloseOrderDemo.java**:
 
 ~~~java
 public class VarCloseOrderDemo {
@@ -176,14 +176,14 @@ public class VarCloseOrderDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac VarCloseOrderDemo.java
 java VarCloseOrderDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 open A
@@ -193,20 +193,20 @@ close B
 close A
 ~~~
 
-Điều này còn đúng khi:
-- Khối `try` kết thúc bằng `return`, `break` hoặc `continue` (trong ngữ cảnh tương ứng).
-- Khối `try` ném ngoại lệ: các tài nguyên đã mở vẫn được đóng theo thứ tự ngược.
-- Tài nguyên thứ hai không khởi tạo thành công: tài nguyên thứ nhất đã mở trước đó vẫn được đóng; tài nguyên thứ hai chưa được khởi tạo thành công thì không có giá trị để đóng.
+This also holds when:
+- The `try` block exits via `return`, `break`, or `continue` (in their respective contexts).
+- The `try` block throws an exception: already-opened resources are still closed in reverse order.
+- The second resource fails to initialize: the first resource already opened is still closed; the second resource was not successfully initialized so there is no value to close.
 
-Nếu tài nguyên khởi tạo trả về `null`, cơ chế đóng tự động bỏ qua giá trị `null`; tuy nhiên truy cập tài nguyên đó trong thân `try` vẫn có thể gây `NullPointerException`. Thiết kế factory để trả về tài nguyên hợp lệ hoặc thất bại rõ ràng thường dễ kiểm soát hơn.
+If a resource initializer evaluates to `null`, the auto-closing mechanism skips the `null` value; however, accessing that resource inside the `try` body can still trigger a `NullPointerException`. Designing factories to return a valid resource or fail explicitly is generally easier to reason about.
 
-**Lưu ý phạm vi:** các biến `first`, `second` của khai báo trong ngoặc `try` chỉ tồn tại trong phạm vi của câu lệnh `try-with-resources`. Chúng không dùng được sau câu lệnh `try`.
+**Scope note:** the variables `first` and `second` declared in the `try` parentheses exist only within the scope of the `try-with-resources` statement. They cannot be used after the `try` statement.
 
-## 6. Ngoại lệ khi đóng tài nguyên: suppressed exceptions
+## 6. Exceptions While Closing Resources: Suppressed Exceptions
 
-Giả sử thân `try` ném một ngoại lệ, rồi `close()` cũng ném ngoại lệ. Java giữ ngoại lệ từ thân `try` làm **ngoại lệ chính**; ngoại lệ từ `close()` được đính kèm vào danh sách **suppressed**. Bạn truy xuất bằng `Throwable.getSuppressed()`.
+Suppose the `try` body throws an exception, and then `close()` also throws an exception. Java preserves the exception from the `try` body as the **primary exception**; the exception from `close()` is attached to the **suppressed** list. You retrieve it via `Throwable.getSuppressed()`.
 
-Tạo tệp **VarSuppressedDemo.java**:
+Create a file named **VarSuppressedDemo.java**:
 
 ~~~java
 public class VarSuppressedDemo {
@@ -230,58 +230,58 @@ public class VarSuppressedDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac VarSuppressedDemo.java
 java VarSuppressedDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 primary: body failed
 suppressed: close failed
 ~~~
 
-Trong tình huống **thân `try` không ném ngoại lệ**, nếu `close()` ném ngoại lệ thì ngoại lệ đóng có thể trở thành ngoại lệ được truyền ra. Nếu nhiều `close()` cùng thất bại, cách lưu các lỗi đóng phụ thuộc vào thứ tự đóng và ngoại lệ chính tại thời điểm đó; khi điều tra sự cố I/O, cần kiểm tra cả `getSuppressed()`.
+In a scenario where **the `try` body does not throw an exception**, if `close()` throws an exception, that closing exception can become the propagated exception. If multiple `close()` calls fail together, how closing errors are recorded depends on the closing order and the primary exception at that moment; when investigating I/O failures, always inspect `getSuppressed()` as well.
 
-Đây là cơ chế của `try-with-resources` nói chung; **`var` không thay đổi cách xử lý ngoại lệ**. Với `Files.newBufferedReader(...)`, chỉ cần xử lý `IOException` theo đúng hợp đồng API; không thêm `catch` rộng chỉ vì chọn `var`.
+This is the general `try-with-resources` mechanism; **`var` does not alter exception handling**. With `Files.newBufferedReader(...)`, handle `IOException` per the API contract; do not add an overly broad `catch` merely because you chose `var`.
 
-## 7. Phân biệt hai cách dùng `var` với tài nguyên
+## 7. Distinguishing Two Ways to Use `var` with Resources
 
-### Cách A: khai báo ngay trong ngoặc `try` (điểm chính của Java 10)
+### Approach A: Declare Directly in `try(...)` (Java 10's Main Point)
 
 ~~~java
 try (var reader = Files.newBufferedReader(path)) {
     System.out.println(reader.readLine());
 }
-// reader ở trên không còn trong phạm vi sử dụng.
+// reader above is no longer in scope.
 ~~~
 
-Cách này gom **khai báo, sở hữu và đóng** tài nguyên vào một phạm vi nhỏ; dễ thấy tài nguyên được giải phóng khi nào.
+This bundles **declaration, ownership, and closing** of the resource into a tight scope, making it clear when the resource is released.
 
-### Cách B: biến khai báo trước `try`, rồi truyền biến vào `try`
+### Approach B: Declare the Variable Before `try`, Then Pass It into `try`
 
 ~~~java
 var reader = Files.newBufferedReader(path);
 try (reader) {
     System.out.println(reader.readLine());
 }
-// Biến reader vẫn nằm trong scope, nhưng tài nguyên đã đóng.
+// The reader variable remains in scope, but the resource is already closed.
 ~~~
 
-Hai đoạn trên là **mã minh họa bên trong một phương thức có `Path path` và khai báo/import `Files`**, không phải các tệp độc lập.
+Both snippets above are **illustrative code inside a method with `Path path` and `Files` declared/imported**, not standalone files.
 
-Ở cách B, `var` nằm trong một khai báo biến cục bộ thông thường; phần `try (reader)` sử dụng **biến đã tồn tại**, là cú pháp hỗ trợ từ Java 9. Biến đó phải là `final` hoặc **effectively final**: sau khi nhận giá trị ban đầu, không được gán lại nó nếu muốn dùng trong `try (reader)`.
+In Approach B, `var` appears in a regular local variable declaration; the `try (reader)` part uses an **existing variable**, a syntax supported since Java 9. That variable must be `final` or **effectively final**: after receiving its initial value, it must not be reassigned if you want to use it in `try (reader)`.
 
-Cả hai đều đóng tài nguyên tự động, nhưng cách B khiến biến vẫn tồn tại sau `try`. Cần tránh tái sử dụng reader sau khi đã đóng; vì thế với tài nguyên mới tạo riêng để dùng trong một khối, cách A thường rõ ràng hơn.
+Both approaches close the resource automatically, yet Approach B leaves the variable in scope after `try`. Avoid reusing a reader after it has been closed; therefore, for resources created solely for use within a single block, Approach A is usually clearer.
 
-**Ghi chú:** khai báo tài nguyên trong ngoặc `try` (dùng `var` hay kiểu tường minh) là biến không được gán lại. Điều này phục vụ quy tắc quản lý tài nguyên, không phải vì mọi biến cục bộ khai báo `var` đều bất biến. Biến `var` bình thường ngoài `try` vẫn được phép gán lại nếu tương thích kiểu.
+**Note:** a resource declared inside `try(...)` (whether using `var` or an explicit type) cannot be reassigned. This supports resource-management rules, not because every `var` local variable is immutable. Normal `var` variables outside `try` can still be reassigned if type-compatible.
 
-## 8. Ứng dụng thực tế: đóng `Stream` từ `Files.lines()`
+## 8. Practical Application: Closing a `Stream` from `Files.lines()`
 
-`Files.lines(path)` mở tệp và trả về một `Stream<String>` có tài nguyên I/O bên dưới. Với trường hợp này, bạn nên đóng stream sau khi duyệt xong:
+`Files.lines(path)` opens a file and returns a `Stream<String>` backed by an underlying I/O resource. In this case, you should close the stream once finished traversing it:
 
 ~~~java
 import java.io.IOException;
@@ -311,62 +311,62 @@ public class VarFilesLinesDemo {
 }
 ~~~
 
-Tạo tệp **VarFilesLinesDemo.java**, rồi chạy:
+Create **VarFilesLinesDemo.java**, then run:
 
 ~~~bash
 javac VarFilesLinesDemo.java
 java VarFilesLinesDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Java
 Spring
 ~~~
 
-`lines` được suy ra là `Stream<String>`. Dữ liệu chỉ được đọc khi duyệt pipeline, và `close()` giải phóng tài nguyên mở bởi `Files.lines(...)`. Một điểm quan trọng: không phải mọi stream đều nắm giữ tài nguyên I/O; stream thuần trong bộ nhớ như `List.of(...).stream()` không cần dùng `try-with-resources` chỉ để đóng.
+`lines` is inferred as `Stream<String>`. Data is read lazily as the pipeline executes, and `close()` releases the resource opened by `Files.lines(...)`. An important point: not every stream holds an I/O resource; purely in-memory streams like `List.of(...).stream()` do not need `try-with-resources` just for closing.
 
-Nếu cần xử lý cả tệp nhưng không muốn giữ toàn bộ nội dung trong bộ nhớ, `Files.lines(...)` hoặc `BufferedReader` theo `try-with-resources` là những cách đọc phổ biến. Chọn cách phù hợp với yêu cầu xử lý dòng, quản lý lỗi và lượng dữ liệu.
+If you need to process an entire file without holding all of its contents in memory, `Files.lines(...)` or `BufferedReader` with `try-with-resources` are common reading patterns. Choose the one fitting your line-processing, error-handling, and data-volume requirements.
 
-## 9. Các lỗi thường gặp và cách sửa
+## 9. Common Errors and How to Fix Them
 
-| Lỗi | Vì sao sai hoặc dễ gây lỗi | Cách viết phù hợp |
+| Error | Why It Is Wrong or Error-Prone | Proper Approach |
 | --- | --- | --- |
-| `try (var resource)` với biến chưa tồn tại | `var` đòi hỏi khai báo kèm initializer; không phải tên kiểu hay biến đã có | `try (var resource = open())` khi `open()` trả về `AutoCloseable` |
-| `try (var reader = null)` | Không suy ra được kiểu từ `null` | Khởi tạo từ factory có kiểu tài nguyên cụ thể |
-| `try (var text = "hello")` | Kiểu suy ra `String` không thực thi `AutoCloseable` | Chỉ dùng với tài nguyên thực sự đóng được |
-| Viết hai khai báo tài nguyên bằng dấu phẩy | Cú pháp danh sách tài nguyên dùng dấu chấm phẩy | `try (var a = openA(); var b = openB())` |
-| Gán lại biến tài nguyên trong thân `try` | Biến tài nguyên khai báo trong ngoặc `try` không được gán lại | Dùng biến khác cho dữ liệu xử lý |
-| Gọi `reader.readLine()` sau khi đóng | Biến có thể còn trong scope nếu khai báo ngoài, nhưng tài nguyên đã đóng | Chỉ đọc trong khối `try` |
-| Quên checked exception khi mở/đọc/đóng | `var` không miễn trừ `IOException` | `catch (IOException e)` hoặc khai báo `throws IOException` khi phù hợp |
-| Bắt lỗi nhưng bỏ qua suppressed | Mất thông tin lỗi phát sinh lúc đóng nếu thân `try` cũng thất bại | Kiểm tra `getSuppressed()` khi điều tra lỗi |
-| Dùng `var` cho kết quả factory có kiểu quá rộng | Kiểu suy ra quá rộng, không gọi được API đặc thù của đối tượng runtime | Thiết kế/chọn API trả về kiểu đủ cụ thể hoặc dùng kiểu tường minh thích hợp |
+| `try (var resource)` with no existing variable | `var` requires a declaration with an initializer; it is not a type name or existing variable | `try (var resource = open())` when `open()` returns `AutoCloseable` |
+| `try (var reader = null)` | Cannot infer a type from `null` | Initialize from a factory with a concrete resource type |
+| `try (var text = "hello")` | Inferred type `String` does not implement `AutoCloseable` | Use only with resources that are genuinely closeable |
+| Separating two resource declarations with a comma | Resource list syntax uses semicolons | `try (var a = openA(); var b = openB())` |
+| Reassigning the resource variable in the `try` body | Resource variables declared in `try(...)` cannot be reassigned | Use another variable for processed data |
+| Calling `reader.readLine()` after closing | Variable may stay in scope if declared outside, yet the resource is closed | Only read inside the `try` block |
+| Forgetting checked exceptions on open/read/close | `var` does not exempt `IOException` | `catch (IOException e)` or declare `throws IOException` when appropriate |
+| Catching errors while ignoring suppressed ones | Loses error details from closing if the `try` body also failed | Inspect `getSuppressed()` when investigating failures |
+| Using `var` on a factory returning an overly broad type | Inferred type is too broad to call specific APIs of the runtime object | Design/choose an API returning a sufficiently specific type or use an appropriate explicit type |
 
-`try-with-resources` không phải công cụ quản lý **mọi** loại đối tượng; nó được thiết kế cho những tài nguyên có hành vi `close()`. Không cần cố gắng biến `String`, `ArrayList` hoặc đối tượng không quản lý tài nguyên thành `AutoCloseable` để dùng cú pháp này.
+`try-with-resources` is not a general tool for managing **every** kind of object; it is designed for resources with `close()` behavior. Do not try to turn `String`, `ArrayList`, or non-resource objects into `AutoCloseable` just to use this syntax.
 
-**Một vấn đề riêng về ownership:** khi `try-with-resources` kết thúc, tài nguyên đưa vào sẽ bị đóng. Tránh đưa một tài nguyên còn được thành phần khác sử dụng vào `try` nếu code của bạn không chịu trách nhiệm đóng nó; dùng ranh giới sở hữu rõ ràng để tránh đóng sớm.
+**A separate ownership concern:** when `try-with-resources` finishes, the passed-in resource will be closed. Avoid placing a resource still used by another component into `try` if your code is not responsible for closing it; maintain clear ownership boundaries to avoid premature closing.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**1. `try (var r = Files.newBufferedReader(path))` suy ra kiểu nào?**  
-`BufferedReader`, dựa trên kiểu trả về được khai báo của `Files.newBufferedReader`, không dựa vào nội dung tệp.
+**1. What type does `try (var r = Files.newBufferedReader(path))` infer?**  
+`BufferedReader`, based on the declared return type of `Files.newBufferedReader`, not on file contents.
 
-**2. `var` có cho phép `String` trở thành resource không?**  
-Không. Tài nguyên vẫn phải có kiểu tĩnh tương thích `AutoCloseable`.
+**2. Does `var` allow `String` to become a resource?**  
+No. The resource must still have a static type compatible with `AutoCloseable`.
 
-**3. Hai tài nguyên A và B được khai báo theo thứ tự A rồi B thì đóng theo thứ tự nào?**  
-B trước, A sau.
+**3. If two resources A and B are declared in order A then B, in what order do they close?**  
+B first, then A.
 
-**4. Khi thân `try` và `close()` đều ném ngoại lệ, kiểm tra lỗi đóng ở đâu?**  
-Trong các ngoại lệ bị suppressed của ngoại lệ chính, dùng `getSuppressed()`.
+**4. When both the `try` body and `close()` throw exceptions, where do you check the close error?**  
+In the suppressed exceptions of the primary exception, using `getSuppressed()`.
 
-**5. `try (reader)` khác gì `try (var reader = ...)`?**  
-`try (reader)` sử dụng biến đã khai báo trước đó và biến này phải final/effectively final. `try (var reader = ...)` khai báo, suy ra kiểu và quản lý biến tài nguyên ngay trong ngoặc `try`.
+**5. How does `try (reader)` differ from `try (var reader = ...)`?**  
+`try (reader)` uses a previously declared variable, which must be final or effectively final. `try (var reader = ...)` declares, infers the type of, and manages the resource variable directly inside `try(...)`.
 
-**6. Có cần `try-with-resources` cho `List.of("A").stream()` không?**  
-Thông thường không: stream đó không nắm giữ tài nguyên I/O cần giải phóng. Với `Files.lines(path)`, nên sử dụng vì stream có tài nguyên tệp bên dưới.
+**6. Is `try-with-resources` necessary for `List.of("A").stream()`?**  
+Typically no: that stream holds no I/O resource that needs releasing. For `Files.lines(path)`, you should use it because the stream is backed by a file resource.
 
-## 11. Ghi nhớ trọng tâm
+## 11. Key Takeaway
 
-`try (var resource = expression)` là cách viết ngắn gọn của một khai báo tài nguyên có **kiểu tĩnh suy ra được**. Điều kiện `AutoCloseable`, thứ tự đóng, xử lý `IOException` và suppressed exceptions đều **không thay đổi** vì `var`. Hãy chọn `var` khi kiểu hiển nhiên từ factory và phạm vi tài nguyên đủ hẹp để người đọc thấy rõ ai mở, ai dùng và ai đóng tài nguyên.
+`try (var resource = expression)` is a concise way to write a resource declaration whose **static type can be inferred**. The `AutoCloseable` requirement, closing order, `IOException` handling, and suppressed exceptions **do not change** because of `var`. Choose `var` when the type is obvious from the factory and the resource scope is narrow enough for readers to clearly see who opens, uses, and closes the resource.

@@ -1,21 +1,21 @@
-# Phát hiện vùng giữ monitor lâu hoặc có I/O bên trong
+# Detecting Long-Held Monitor Regions or I/O Inside Monitors
 
-Một vùng `synchronized` có thể trở thành điểm nghẽn khi thread giữ monitor lâu, khiến các thread khác phải chờ để vào cùng vùng tới hạn. Tình huống đáng chú ý hơn là khi code thực hiện thao tác có thể block như gọi HTTP, truy vấn database, đọc file hoặc chờ dịch vụ bên ngoài trong lúc vẫn giữ monitor.
+A `synchronized` region can become a bottleneck when a thread holds a monitor for a long time, forcing other threads to wait to enter the same critical section. A more notable situation is when code performs potentially blocking operations such as HTTP calls, database queries, file reads, or waiting on external services while still holding the monitor.
 
-Để tìm đúng nguyên nhân, cần phân biệt ba khoảng thời gian: thời gian thread chờ lấy monitor, thời gian thread thực sự giữ monitor và thời gian thread bị block do I/O. JDK Flight Recorder (JFR), JDK Mission Control (JMC), thread dump và một số phép đo trong ứng dụng có thể kết hợp để xác định vùng mã gây vấn đề.
+To find the exact cause, you need to distinguish three time intervals: the time a thread waits to acquire the monitor, the time a thread actually holds the monitor, and the time a thread is blocked on I/O. JDK Flight Recorder (JFR), JDK Mission Control (JMC), thread dumps, and application-level measurements can be combined to identify the problematic code region.
 
-## 1. Nhận biết dấu hiệu của monitor bị giữ lâu
+## 1. Recognizing Symptoms of Long-Held Monitors
 
-Các biểu hiện thường gặp:
+Common symptoms:
 
-- Request có độ trễ tăng dù CPU không sử dụng hết.
-- Nhiều thread ở trạng thái `BLOCKED`, cùng chờ một monitor.
-- Một số monitor class xuất hiện thường xuyên trong báo cáo lock contention.
-- Một nhóm thread chờ lâu tại cùng dòng code hoặc cùng method.
-- Khi một thread thực hiện I/O, nhiều thread khác không thể cập nhật hoặc đọc trạng thái được bảo vệ bởi cùng monitor.
-- Với virtual thread trên JDK 21–23, blocking trong synchronized còn có thể giữ carrier platform thread do pinning.
+- Request latency increases even though CPU is underutilized.
+- Multiple threads are in the `BLOCKED` state, waiting on the same monitor.
+- Certain monitor classes appear frequently in lock contention reports.
+- A group of threads waits for a long time at the same line of code or method.
+- While one thread performs I/O, multiple other threads cannot update or read state protected by the same monitor.
+- With virtual threads on JDK 21–23, blocking inside `synchronized` can also hold carrier platform threads due to pinning.
 
-Ví dụ:
+Example:
 
 ```java
 class ProfileService {
@@ -25,7 +25,7 @@ class ProfileService {
     Profile load(String userId) throws Exception {
         synchronized (lock) {
             if (cached == null) {
-                // Gọi dịch vụ bên ngoài trong lúc đang giữ monitor.
+                // Calling an external service while holding the monitor.
                 cached = fetchFromRemoteService(userId);
             }
             return cached;
@@ -33,86 +33,86 @@ class ProfileService {
     }
 
     private Profile fetchFromRemoteService(String userId) throws Exception {
-        // Đại diện cho HTTP hoặc database call có thể chờ lâu.
+        // Represents an HTTP or database call that may wait for a long time.
         return remoteClient.fetch(userId);
     }
 }
 ```
 
-Nếu `fetchFromRemoteService` mất 800 ms, mọi thread cần monitor `lock` đều phải đợi trong khoảng đó. Vấn đề không chỉ là request đầu tiên chậm; các request khác cũng bị xếp hàng dù chúng có thể chỉ cần đọc dữ liệu cache.
+If `fetchFromRemoteService` takes 800 ms, every thread needing the `lock` monitor must wait during that interval. The problem is not only that the first request is slow; other requests are also queued even though they might only need to read cached data.
 
-Không phải cứ thấy nhiều thread `BLOCKED` là kết luận có I/O bên trong synchronized. Có thể thread giữ monitor đang chạy tính toán, xử lý logging hoặc chờ một khóa khác. Cần xem stack trace và thời gian thực tế để xác định nguyên nhân.
+Seeing many `BLOCKED` threads does not automatically mean there is I/O inside `synchronized`. The thread holding the monitor might be running computations, handling logging, or waiting on another lock. You need to inspect stack traces and actual durations to determine the cause.
 
-## 2. Phân biệt các loại chờ liên quan đến monitor
+## 2. Distinguishing Types of Monitor-Related Waits
 
-Các trạng thái và sự kiện monitor không có cùng ý nghĩa:
+Monitor states and events do not have the same meaning:
 
-| Trạng thái/sự kiện | Ý nghĩa | Cần kiểm tra |
+| State/Event | Meaning | What to Check |
 |---|---|---|
-| Thread state `BLOCKED` | Thread đang chờ vào hoặc vào lại monitor | Thread đang sở hữu monitor và vị trí chờ |
-| JFR `jdk.JavaMonitorEnter` | Ghi nhận thời gian thread bị block khi cố vào monitor đã được thread khác giữ | Stack trace của thread chờ, monitor class và `previousOwner` |
-| JFR `jdk.JavaMonitorWait` | Ghi nhận thread gọi `Object.wait()` và nằm trong wait set của monitor | Điều kiện chờ, notifier, timeout và logic notify |
-| JFR `jdk.SocketRead` / `jdk.SocketWrite` | Thời gian chờ đọc/ghi socket | Network, remote service và call stack |
-| JFR `jdk.FileRead` / `jdk.FileWrite` | Thời gian đọc/ghi file | File system, storage và call stack |
-| JFR `jdk.VirtualThreadPinned` | Virtual thread bị pin vào carrier lâu hơn ngưỡng ghi nhận | Stack trace và nguyên nhân pinning trên runtime tương ứng |
+| Thread state `BLOCKED` | Thread is waiting to enter or re-enter a monitor | The thread owning the monitor and the waiting location |
+| JFR `jdk.JavaMonitorEnter` | Records the time a thread was blocked trying to enter a monitor held by another thread | Waiting thread's stack trace, monitor class, and `previousOwner` |
+| JFR `jdk.JavaMonitorWait` | Records a thread calling `Object.wait()` and sitting in the monitor's wait set | Wait condition, notifier, timeout, and notify logic |
+| JFR `jdk.SocketRead` / `jdk.SocketWrite` | Time waiting on socket read/write | Network, remote service, and call stack |
+| JFR `jdk.FileRead` / `jdk.FileWrite` | Time reading/writing files | File system, storage, and call stack |
+| JFR `jdk.VirtualThreadPinned` | Virtual thread was pinned to its carrier longer than the recording threshold | Stack trace and pinning cause on the corresponding runtime |
 
-`JavaMonitorEnter` là sự kiện quan trọng để phân tích contention: nó đo thời gian thread chờ lấy monitor, không đo trực tiếp thời gian thread sở hữu monitor. Sự kiện có trường `previousOwner` để nhận diện thread đã giữ monitor trước đó. Stack trace đi kèm chủ yếu cho biết vị trí thread đang chờ.
+`JavaMonitorEnter` is a key event for analyzing contention: it measures how long a thread waits to acquire a monitor, not directly how long a thread owns the monitor. The event includes a `previousOwner` field to identify the thread that held the monitor previously. The accompanying stack trace primarily shows where the thread is waiting.
 
-`JavaMonitorWait` liên quan đến `Object.wait()`. Khi gọi `wait()`, thread đưa mình vào wait set và nhả monitor của object đó; nó phải lấy lại monitor trước khi tiếp tục sau khi được đánh thức. Đây là cơ chế chờ theo điều kiện, khác với việc một thread bị block khi cố đi vào synchronized block.
+`JavaMonitorWait` relates to `Object.wait()`. When calling `wait()`, the thread places itself into the wait set and releases that object's monitor; it must reacquire the monitor before continuing after being woken up. This is condition-based waiting, which differs from a thread being blocked trying to enter a `synchronized` block.
 
-Phân biệt đúng các loại chờ giúp tránh đọc nhầm một thread đang chờ `notify` thành thread đang bị chặn bởi một owner giữ monitor quá lâu.
+Properly distinguishing wait types prevents misreading a thread waiting on `notify` as a thread blocked by an owner holding a monitor too long.
 
-## 3. Dùng JFR để ghi nhận lock contention
+## 3. Using JFR to Record Lock Contention
 
-JFR có thể ghi lại thời gian thread bị block, stack trace, loại monitor và thread sở hữu trước đó. Đây là cách thực tế để phát hiện monitor contention trên ứng dụng đang chạy.
+JFR can record how long a thread is blocked, stack traces, monitor types, and the previous owning thread. This is a practical way to detect monitor contention in a running application.
 
-Có thể bắt đầu một recording ngắn bằng `jcmd`:
+You can start a short recording using `jcmd`:
 
 ```bash
 jcmd <pid> JFR.start name=MonitorIO settings=profile duration=2m filename=monitor-io.jfr
 ```
 
-Trong đó:
+Where:
 
-- `<pid>` là process ID của JVM cần quan sát.
-- `settings=profile` thu thập nhiều dữ liệu hơn cấu hình mặc định, phù hợp với một lần chẩn đoán ngắn.
-- `duration=2m` giới hạn thời gian recording trong hai phút.
-- `filename` là file recording được ghi ra khi kết thúc.
+- `<pid>` is the process ID of the JVM to observe.
+- `settings=profile` collects more data than the default configuration, suitable for a short diagnostic run.
+- `duration=2m` limits the recording duration to two minutes.
+- `filename` is the output recording file written upon completion.
 
-Sau khi recording hoàn tất, có thể xem các event liên quan:
+Once the recording completes, you can inspect the relevant events:
 
 ```bash
 jfr print --events jdk.JavaMonitorEnter,jdk.JavaMonitorWait,jdk.SocketRead,jdk.SocketWrite,jdk.FileRead,jdk.FileWrite,jdk.VirtualThreadPinned --stack-depth 64 monitor-io.jfr
 ```
 
-Có thể xem tổng quan recording trước khi đọc chi tiết:
+You can view a recording summary before inspecting details:
 
 ```bash
 jfr summary monitor-io.jfr
 ```
 
-Nếu cần quan sát lock contention ngắn hơn ngưỡng mặc định, có thể giảm threshold cho một recording ngắn:
+If you need to observe lock contention shorter than the default threshold, you can lower the threshold for a short recording:
 
 ```bash
 jcmd <pid> JFR.start name=ShortLockCheck settings=profile duration=30s filename=short-lock-check.jfr jdk.JavaMonitorEnter#threshold=5ms jdk.JavaMonitorWait#threshold=5ms
 ```
 
-Các cấu hình JFR phổ biến thường bỏ qua event ngắn hơn một ngưỡng nhất định (thường là 20 ms trong cấu hình mặc định cho các event ứng dụng liên quan). Giảm threshold giúp nhìn thấy nhiều lần chờ ngắn hơn nhưng tạo thêm dữ liệu và có thể tăng overhead. Hãy bắt đầu bằng recording ngắn, theo dõi tác động và chỉ giảm ngưỡng khi dữ liệu hiện tại chưa đủ để tìm vấn đề.
+Common JFR configurations typically omit events shorter than a certain threshold (often 20 ms in the default configuration for relevant application events). Lowering the threshold reveals shorter waits but generates more data and can increase overhead. Start with a short recording, monitor the impact, and only lower the threshold if current data is insufficient to locate the issue.
 
-## 4. Phân tích JavaMonitorEnter và xác định thread giữ khóa
+## 4. Analyzing JavaMonitorEnter and Identifying the Lock-Holding Thread
 
-Một event `jdk.JavaMonitorEnter` thường cung cấp các thông tin quan trọng:
+A `jdk.JavaMonitorEnter` event typically provides key fields:
 
-- `duration`: thời gian thread chờ để lấy monitor.
-- `monitorClass`: class của object được dùng làm monitor.
-- `previousOwner`: thread sở hữu monitor trước khi thread đang chờ lấy được khóa.
-- `eventThread`: thread đang chờ monitor.
-- `stackTrace`: vị trí code nơi thread cố đi vào monitor.
-- `address`: định danh monitor trong phạm vi recording, hữu ích khi đối chiếu event.
+- `duration`: how long the thread waited to acquire the monitor.
+- `monitorClass`: class of the object used as the monitor.
+- `previousOwner`: thread that owned the monitor before the waiting thread acquired the lock.
+- `eventThread`: thread waiting for the monitor.
+- `stackTrace`: code location where the thread attempted to enter the monitor.
+- `address`: monitor identifier within the recording scope, useful for correlating events.
 
-Khi phân tích, hãy nhóm event theo `monitorClass`, tổng thời gian chờ, số lần chờ và thời lượng lớn nhất. Một monitor có nhiều event ngắn có thể đáng chú ý nếu tổng thời gian chờ cao; một event rất dài cũng cần được kiểm tra dù số lần xuất hiện ít.
+When analyzing, group events by `monitorClass`, total wait time, wait count, and maximum duration. A monitor with many short events can be noteworthy if total wait time is high; a very long single event should also be checked even if occurrences are rare.
 
-Ví dụ minh họa một event:
+Example event illustration:
 
 ```text
 jdk.JavaMonitorEnter {
@@ -127,54 +127,54 @@ jdk.JavaMonitorEnter {
 }
 ```
 
-Trong ví dụ, `request-42` chờ 240 ms để vào monitor của `ProfileService`; thread `request-17` là owner trước đó. Stack trace của event cho biết nơi thread chờ khóa, chưa cho biết chính xác owner đang thực thi dòng code nào trong toàn bộ khoảng 240 ms.
+In this example, `request-42` waited 240 ms to enter the `ProfileService` monitor; thread `request-17` was the previous owner. The event's stack trace shows where the thread waited for the lock, not which exact line of code the owner was executing during the entire 240 ms interval.
 
-Để tìm owner:
+To find the owner:
 
-1. Lấy tên hoặc thread ID từ `previousOwner`.
-2. Kiểm tra các event khác cùng thời điểm để xem owner có đang thực hiện socket/file I/O, sleep hoặc thao tác blocking hay không.
-3. So sánh với thread dump hoặc execution sample quanh thời điểm đó.
-4. Mở Lock Instances trong JMC để xem monitor nào có nhiều thread chờ và stack trace liên quan.
-5. Đối chiếu stack trace với code synchronized thực tế để xác định đoạn nào giữ monitor.
+1. Get the thread name or ID from `previousOwner`.
+2. Check other events at the same timestamp to see if the owner was performing socket/file I/O, sleeping, or executing a blocking operation.
+3. Compare with thread dumps or execution samples around that timestamp.
+4. Open Lock Instances in JMC to see which monitors have many waiting threads and related stack traces.
+5. Cross-reference the stack traces with the actual `synchronized` code to identify which section holds the monitor.
 
-Không suy ra thời gian giữ khóa bằng cách lấy duration của một event `JavaMonitorEnter`. Duration đó là thời gian của thread chờ, không phải thời gian owner đã giữ monitor. Nhiều thread có thể chờ cùng một owner và tổng thời gian chờ cộng dồn có thể lớn hơn thời gian monitor thực sự bị giữ.
+Do not infer lock hold duration by taking the duration of a single `JavaMonitorEnter` event. That duration is the waiting thread's wait time, not the time the owner held the monitor. Multiple threads can wait on the same owner, and the cumulative wait time can exceed the actual duration the monitor was held.
 
-## 5. Dùng JDK Mission Control để xem Lock Instances
+## 5. Using JDK Mission Control to View Lock Instances
 
-JMC cung cấp giao diện phân tích recording JFR. Khi mở file recording:
+JMC provides an interface for analyzing JFR recordings. When opening a recording file:
 
-1. Chọn Automated Analysis Results để xem các dấu hiệu hiệu năng nổi bật.
-2. Mở phần Lock Instances để xem các monitor có contention.
-3. Sắp xếp theo tổng thời gian blocked hoặc số lần blocked.
-4. Chọn một lock để xem stack trace của thread chờ và thông tin owner khi event cung cấp.
-5. Kiểm tra xem các stack trace có tập trung vào một method, logger, cache hoặc object dùng chung hay không.
+1. Select Automated Analysis Results to inspect prominent performance indicators.
+2. Open the Lock Instances section to inspect contended monitors.
+3. Sort by total blocked time or blocked count.
+4. Select a lock to inspect waiting thread stack traces and owner information when provided by events.
+5. Check whether stack traces cluster around a specific method, logger, cache, or shared object.
 
-Ví dụ, nếu monitor của `Logger` xuất hiện với số lần blocked lớn, có thể nhiều thread đang tranh chấp trong quá trình ghi log. Nếu monitor thuộc một service hoặc cache, hãy kiểm tra xem code có gọi network, database hoặc file I/O trong khi giữ monitor hay không.
+For example, if a `Logger` monitor appears with a high blocked count, multiple threads may be contending during logging. If the monitor belongs to a service or cache, check whether the code calls network, database, or file I/O while holding the monitor.
 
-Lock Instances cho thấy nơi thread chờ monitor. Nó là điểm bắt đầu để tìm owner và vùng tới hạn; không nên chỉ dựa vào class của monitor để kết luận method nào đang giữ khóa lâu.
+Lock Instances shows where threads wait for a monitor. It is a starting point to locate the owner and critical section; do not conclude which method holds the lock for a long time based solely on the monitor's class.
 
-## 6. Phát hiện I/O trong lúc giữ monitor
+## 6. Detecting I/O While Holding a Monitor
 
-Một cách phát hiện là đối chiếu các event monitor với event I/O theo thread và thời gian:
+One detection method is correlating monitor events with I/O events by thread and time:
 
-- `jdk.SocketRead` và `jdk.SocketWrite` cho biết thời gian đọc/ghi socket.
-- `jdk.FileRead` và `jdk.FileWrite` cho biết thời gian đọc/ghi file.
-- `jdk.JavaMonitorEnter` cho biết thread nào đang chờ monitor và owner trước đó.
-- `jdk.VirtualThreadPinned` giúp nhận diện một số trường hợp virtual thread bị pin khi block.
+- `jdk.SocketRead` and `jdk.SocketWrite` indicate socket read/write duration.
+- `jdk.FileRead` and `jdk.FileWrite` indicate file read/write duration.
+- `jdk.JavaMonitorEnter` indicates which thread is waiting on a monitor and its previous owner.
+- `jdk.VirtualThreadPinned` helps identify some cases where a virtual thread is pinned while blocking.
 
-Quy trình kiểm tra:
+Inspection workflow:
 
-1. Tìm event `JavaMonitorEnter` có duration lớn.
-2. Ghi lại `previousOwner`, monitor class và thời điểm event.
-3. Tìm event I/O có cùng thread owner và thời gian chồng lấn.
-4. Kiểm tra stack trace của event I/O để xác định call stack.
-5. Mở code của owner để xác nhận lời gọi I/O có nằm trong vùng synchronized đang giữ monitor hay không.
+1. Find `JavaMonitorEnter` events with large durations.
+2. Note `previousOwner`, monitor class, and event timestamp.
+3. Find I/O events on the same owner thread with overlapping timestamps.
+4. Inspect the stack trace of the I/O event to determine the call stack.
+5. Open the owner's code to confirm whether the I/O call is inside the `synchronized` region holding that monitor.
 
-Ví dụ, nếu owner đang thực thi `ProfileService.load()` và cùng thời điểm có event `SocketRead` trong `HttpClient.send()`, đó là dấu hiệu cần kiểm tra xem lời gọi HTTP có nằm bên trong synchronized block hay không.
+For example, if the owner is executing `ProfileService.load()` and at the same time has a `SocketRead` event in `HttpClient.send()`, that is a sign to check whether the HTTP call lies inside a `synchronized` block.
 
-JFR ghi nhận event I/O được runtime hoặc thư viện instrument hỗ trợ. Không phải mọi loại I/O, native call hoặc driver đều xuất hiện dưới cùng một event. Nếu không thấy `SocketRead` hoặc `FileRead`, điều đó không chứng minh rằng code không thực hiện I/O; cần xem stack trace, thư viện, driver và các công cụ quan sát phù hợp.
+JFR records I/O events supported by runtime or library instrumentation. Not every type of I/O, native call, or driver appears under the same event. Not seeing `SocketRead` or `FileRead` does not prove the code performs no I/O; inspect stack traces, libraries, drivers, and appropriate observability tools.
 
-### 6.1. Ví dụ về code cần kiểm tra
+### 6.1. Example of Code to Check
 
 ```java
 class SettingsService {
@@ -196,9 +196,9 @@ class SettingsService {
 }
 ```
 
-Nếu `loadFromRemote()` chờ network, monitor vẫn bị giữ trong suốt thời gian chờ. JFR có thể cho thấy thread khác bị block khi vào monitor, đồng thời ghi nhận event socket trên owner. Khi ghép hai nguồn thông tin, có thể xác định I/O là một phần của vùng tới hạn.
+If `loadFromRemote()` waits on the network, the monitor remains held for the entire wait. JFR may show other threads blocked trying to enter the monitor, while simultaneously recording socket events on the owner. Combining both sources of information confirms I/O is part of the critical section.
 
-Một cách thiết kế thường phù hợp hơn là lấy snapshot hoặc kiểm tra trạng thái trong monitor, thực hiện I/O bên ngoài, rồi lấy khóa lại để cập nhật:
+A typically better design is to snapshot or check state inside the monitor, perform I/O outside, and reacquire the lock to update:
 
 ```java
 Settings getSettings() throws Exception {
@@ -219,39 +219,39 @@ Settings getSettings() throws Exception {
 }
 ```
 
-Ví dụ này tránh giữ monitor trong lúc chờ network. Nếu nhiều thread cùng tải dữ liệu khi cache đang rỗng, có thể xảy ra nhiều request đồng thời; nếu nghiệp vụ yêu cầu chỉ một lần tải, cần bổ sung cơ chế phối hợp riêng như future dùng chung hoặc trạng thái loading. Không nên mở rộng vùng synchronized để bao trùm I/O chỉ nhằm tránh duplicate request mà không đánh giá tác động tới các thread khác.
+This example avoids holding the monitor while waiting on the network. If multiple threads load data concurrently while the cache is empty, multiple concurrent requests may occur; if business requirements demand only a single load, add separate coordination such as a shared `Future` or a loading state. Do not expand a `synchronized` region to cover I/O solely to avoid duplicate requests without evaluating the impact on other threads.
 
-## 7. Thread dump để kiểm tra trạng thái tại một thời điểm
+## 7. Thread Dumps to Inspect State at a Point in Time
 
-Thread dump giúp xem stack trace và trạng thái thread tại thời điểm lấy mẫu. Có thể dùng:
+Thread dumps help inspect stack traces and thread states at the time of sampling. You can use:
 
 ```bash
 jcmd <pid> Thread.print -l
 ```
 
-Tùy chọn `-l` bổ sung thông tin về các ownable synchronizer của `java.util.concurrent`. Thread dump truyền thống cũng thể hiện trạng thái monitor và vị trí thread đang chờ.
+The `-l` option includes information about ownable synchronizers in `java.util.concurrent`. Traditional thread dumps also show monitor states and where threads are waiting.
 
-Với ứng dụng dùng virtual thread trên Java 21, có thể tạo dump gồm cả virtual thread:
+For applications using virtual threads on Java 21, you can generate a dump that includes virtual threads:
 
 ```bash
 jcmd <pid> Thread.dump_to_file -format=text threads.txt
 ```
 
-Hoặc dạng JSON để công cụ khác phân tích:
+Or in JSON format for analysis by other tools:
 
 ```bash
 jcmd <pid> Thread.dump_to_file -format=json threads.json
 ```
 
-Trong JDK 21, `Thread.dump_to_file` bao gồm virtual thread nhưng không cung cấp đầy đủ thông tin object monitor/lock như thread dump HotSpot truyền thống. Vì vậy, hãy dùng nó để xem stack và trạng thái của virtual thread; dùng JFR và các thông tin lock phù hợp để phân tích contention.
+In JDK 21, `Thread.dump_to_file` includes virtual threads but does not provide full object monitor/lock details like traditional HotSpot thread dumps. Therefore, use it to inspect virtual thread stacks and states; use JFR and appropriate lock information to analyze contention.
 
-Một thread dump là ảnh chụp tại một thời điểm. Nếu chỉ thấy một thread đang ở trong method synchronized, chưa đủ để kết luận method đó giữ monitor lâu. Có thể lấy nhiều dump cách nhau một khoảng ngắn, so sánh trạng thái và stack trace; JFR phù hợp hơn để định lượng thời gian và tần suất trong cả khoảng quan sát.
+A thread dump is a snapshot at a single moment. Seeing one thread inside a `synchronized` method is not enough to conclude that the method holds the monitor for a long time. You can take multiple dumps spaced closely apart and compare states and stack traces; JFR is better suited to quantify duration and frequency over an observation window.
 
-## 8. Đo trực tiếp thời gian giữ monitor khi cần
+## 8. Measuring Monitor Hold Duration Directly When Needed
 
-JFR event `JavaMonitorEnter` đo thời gian chờ lấy monitor, không đo trực tiếp thời gian một đoạn code giữ monitor. Nếu cần đo chính xác một vùng tới hạn do ứng dụng sở hữu, có thể tạo custom JFR event hoặc thêm instrumentation có kiểm soát.
+The JFR `JavaMonitorEnter` event measures time spent waiting to acquire a monitor, not directly how long a piece of code holds the monitor. If you need to measure a critical section owned by the application accurately, you can create a custom JFR event or add controlled instrumentation.
 
-Ví dụ custom event:
+Custom event example:
 
 ```java
 import jdk.jfr.Category;
@@ -270,7 +270,7 @@ class CriticalSectionEvent extends Event {
 }
 ```
 
-Dùng event bên trong vùng synchronized để đo thời gian thực thi khi monitor đang được giữ:
+Use the event inside the `synchronized` region to measure execution time while the monitor is held:
 
 ```java
 void reserve(int quantity) {
@@ -300,61 +300,61 @@ void reserve(int quantity) {
 }
 ```
 
-Event này đo phần thân được instrument sau khi đã lấy monitor và kết thúc trước khi thoát khỏi vùng synchronized. Nó giúp phân biệt thời gian giữ khóa với thời gian chờ lấy khóa. Đặt threshold cho custom event trong JFR để chỉ lưu những vùng vượt ngưỡng cần theo dõi.
+This event measures the instrumented body after acquiring the monitor and ends before exiting the `synchronized` region. It helps distinguish lock hold time from lock wait time. Set a threshold for the custom event in JFR so only regions exceeding the monitored threshold are saved.
 
-Instrumentation có chi phí và có thể làm thay đổi nhẹ thời gian thực thi. Chỉ thêm vào vùng nghi vấn hoặc bật trong giai đoạn chẩn đoán; tránh tạo event cho mọi thao tác rất ngắn nếu không cần dữ liệu đó.
+Instrumentation has overhead and can slightly alter execution timing. Add it only to suspected regions or enable it during diagnostic phases; avoid creating events for every very short operation if that data is unnecessary.
 
-## 9. Lưu ý khi dùng virtual thread
+## 9. Notes When Using Virtual Threads
 
-Nếu ứng dụng chạy Java 21–23, virtual thread có thể bị pin vào carrier platform thread khi thực hiện thao tác blocking trong synchronized method/block. JFR event `jdk.VirtualThreadPinned` được dùng để nhận diện các lần pin vượt ngưỡng ghi nhận; cấu hình mặc định thường dùng ngưỡng 20 ms.
+If the application runs Java 21–23, a virtual thread can be pinned to its carrier platform thread when performing a blocking operation inside a `synchronized` method/block. The JFR `jdk.VirtualThreadPinned` event is used to identify pins exceeding the recording threshold; the default configuration typically uses a 20 ms threshold.
 
-Tuy nhiên, cần phân biệt thời gian monitor bị giữ với pinning:
+However, monitor hold duration must be distinguished from pinning:
 
-- Monitor contention xảy ra khi thread khác phải chờ lấy cùng monitor.
-- Pinning xảy ra khi virtual thread không thể nhường carrier trong một tình huống blocking.
-- Một vùng synchronized ngắn, chỉ cập nhật dữ liệu trong bộ nhớ, không tự động là vấn đề.
-- Một vùng synchronized có I/O kéo dài có thể gây contention; trên JDK 21–23 còn có thể gây pinning.
+- Monitor contention occurs when another thread must wait to acquire the same monitor.
+- Pinning occurs when a virtual thread cannot yield its carrier during a blocking situation.
+- A short `synchronized` region that only updates in-memory data is not automatically an issue.
+- A `synchronized` region with prolonged I/O can cause contention; on JDK 21–23 it can also cause pinning.
 
-Từ JDK 24, JEP 491 cho phép virtual thread nhường carrier khi block trong synchronized method/block, nên monitor-related pinning đã được xử lý. Pinning vẫn có thể xuất hiện trong một số tình huống khác, chẳng hạn native method hoặc foreign function. Vì vậy, khi chẩn đoán ứng dụng đang chạy trên JDK mới hơn, không nên xem mọi event pinning là bằng chứng rằng synchronized gây ra nó.
+Starting in JDK 24, JEP 491 allows virtual threads to yield their carrier when blocking inside a `synchronized` method/block, so monitor-related pinning has been addressed. Pinning can still occur in other situations, such as native methods or foreign functions. Therefore, when diagnosing an application running on a newer JDK, do not treat every pinning event as proof that `synchronized` caused it.
 
-Mã nguồn được biên dịch theo Java 21 có thể chạy trên runtime mới hơn. Hành vi pinning phụ thuộc JDK runtime thực tế; hãy kiểm tra `java --version` của môi trường đang gặp vấn đề trước khi áp dụng kết luận.
+Source code compiled for Java 21 can run on a newer runtime. Pinning behavior depends on the actual JDK runtime; check `java --version` of the environment experiencing the issue before applying conclusions.
 
-## 10. Quy trình chẩn đoán thực tế
+## 10. Practical Diagnostic Workflow
 
-Có thể thực hiện theo trình tự sau:
+You can follow this sequence:
 
-1. **Xác nhận triệu chứng:** ghi nhận thời điểm latency tăng, throughput giảm hoặc số request bị chờ.
-2. **Ghi JFR:** chạy recording ngắn với cấu hình `profile` trong lúc vấn đề đang xảy ra.
-3. **Tìm contention:** xem `JavaMonitorEnter`, duration, monitor class, stack trace và `previousOwner`.
-4. **Tìm I/O:** đối chiếu event socket/file trên thread owner trong cùng khoảng thời gian.
-5. **Kiểm tra stack:** dùng JMC Lock Instances và thread dump để xác định code đang giữ monitor hoặc chờ monitor.
-6. **Đo vùng tới hạn:** nếu chưa xác định được thời gian owner giữ khóa, instrument custom JFR event quanh đúng vùng nghi vấn.
-7. **Sửa đúng nguyên nhân:** tách I/O khỏi monitor khi invariant cho phép, giảm thời gian giữ khóa hoặc thay đổi cấu trúc phối hợp.
-8. **Ghi JFR lần nữa:** so sánh recording trước và sau trong cùng workload để xác nhận contention, I/O wait và latency đã giảm.
+1. **Confirm symptoms:** record timestamps of latency spikes, throughput drops, or queued requests.
+2. **Record JFR:** run a short recording with the `profile` configuration while the issue is occurring.
+3. **Locate contention:** inspect `JavaMonitorEnter`, duration, monitor class, stack trace, and `previousOwner`.
+4. **Locate I/O:** correlate socket/file events on the owner thread within the same time window.
+5. **Inspect stacks:** use JMC Lock Instances and thread dumps to identify code holding or waiting on monitors.
+6. **Measure critical sections:** if the duration the owner holds the lock is not yet determined, instrument a custom JFR event around the exact suspected region.
+7. **Fix the root cause:** separate I/O from the monitor when invariants allow, reduce lock hold time, or change the coordination structure.
+8. **Record JFR again:** compare before and after recordings under the same workload to verify contention, I/O wait, and latency have decreased.
 
-Không nên kết luận chỉ từ một event hoặc một thread dump. Hãy tìm mẫu lặp lại trong khoảng thời gian có tải thực tế, rồi đối chiếu thời điểm, thread owner, monitor và stack trace.
+Do not draw conclusions from a single event or a single thread dump. Look for recurring patterns over a period of realistic load, then correlate timestamps, owner threads, monitors, and stack traces.
 
-## 11. Các lỗi thường gặp khi chẩn đoán
+## 11. Common Diagnostic Mistakes
 
-| Cách hiểu sai | Vì sao không chính xác | Cách làm đúng |
+| Misconception | Why It Is Inaccurate | Correct Approach |
 |---|---|---|
-| Duration của `JavaMonitorEnter` là thời gian giữ khóa | Đây là thời gian thread chờ vào monitor | Dùng `previousOwner` để tìm owner; instrument vùng tới hạn nếu cần thời gian giữ trực tiếp |
-| `JavaMonitorWait` là mọi trường hợp chờ vào synchronized | Event này liên quan đến `Object.wait()` | Dùng `JavaMonitorEnter` để phân tích contention khi vào monitor |
-| Không có event I/O nghĩa là không có I/O | Event có threshold và phạm vi instrument nhất định | Kiểm tra threshold, stack trace, native code và driver |
-| Một thread dump chứng minh monitor bị giữ lâu | Dump chỉ là snapshot tại một thời điểm | So sánh nhiều dump hoặc dùng JFR để đo duration |
-| Thread `BLOCKED` luôn là nguyên nhân gốc | Đây là thread đang chờ; nguyên nhân có thể nằm ở owner | Tìm `previousOwner` và phân tích stack của owner |
-| Mọi synchronized đều phải thay bằng ReentrantLock | Vùng tới hạn ngắn vẫn phù hợp với monitor; runtime mới đã xử lý monitor-related pinning | Đo và chỉ sửa vùng gây contention hoặc có yêu cầu đồng bộ đặc biệt |
-| JFR threshold càng thấp càng tốt | Thu nhiều event hơn làm recording lớn và tăng overhead | Bắt đầu với cấu hình mặc định, chỉ hạ threshold trong lần đo ngắn |
+| `JavaMonitorEnter` duration is lock hold time | It is the time a thread waited to enter the monitor | Use `previousOwner` to find the owner; instrument the critical section if direct hold time is needed |
+| `JavaMonitorWait` covers all waits to enter `synchronized` | This event relates to `Object.wait()` | Use `JavaMonitorEnter` to analyze contention when entering a monitor |
+| No I/O events means no I/O | Events have thresholds and specific instrumentation scope | Check thresholds, stack traces, native code, and drivers |
+| One thread dump proves a monitor is held long | A dump is only a snapshot at one point in time | Compare multiple dumps or use JFR to measure duration |
+| A `BLOCKED` thread is always the root cause | That is the waiting thread; the cause may lie in the owner | Find `previousOwner` and analyze the owner's stack |
+| Every `synchronized` must be replaced with `ReentrantLock` | Short critical sections still fit monitors; newer runtimes addressed monitor-related pinning | Measure and only modify regions causing contention or needing special synchronization requirements |
+| Lower JFR threshold is always better | Capturing more events enlarges recordings and increases overhead | Start with default settings; only lower thresholds in short diagnostic runs |
 
-## 12. Nguyên tắc áp dụng cho Java 21
+## 12. Principles for Applying to Java 21
 
-Khi điều tra vùng giữ monitor lâu hoặc có I/O bên trong, hãy kết hợp JFR, JMC và thread dump thay vì dựa vào một dấu hiệu riêng lẻ. `JavaMonitorEnter` chỉ ra nơi thread chờ và owner trước đó; các event socket/file cho biết thread đang làm gì trong khoảng thời gian liên quan; custom JFR event có thể đo trực tiếp thời gian giữ vùng tới hạn do ứng dụng kiểm soát.
+When investigating long-held monitor regions or I/O inside them, combine JFR, JMC, and thread dumps rather than relying on a single indicator. `JavaMonitorEnter` points to where threads wait and the previous owner; socket/file events show what the thread was doing during the relevant interval; custom JFR events can directly measure hold duration for application-controlled critical sections.
 
-Nếu runtime là JDK 21–23, chú ý thêm `jdk.VirtualThreadPinned` khi ứng dụng dùng virtual thread. Nếu runtime là JDK 24 trở lên, monitor-related pinning đã được xử lý bởi JEP 491, nhưng lock contention và thời gian giữ monitor dài vẫn có thể làm giảm throughput.
+If the runtime is JDK 21–23, pay extra attention to `jdk.VirtualThreadPinned` when the application uses virtual threads. If the runtime is JDK 24 or later, monitor-related pinning has been addressed by JEP 491, but lock contention and long monitor hold durations can still reduce throughput.
 
-Mục tiêu của chẩn đoán là tìm đúng vùng tới hạn gây chờ, xác định nó đang giữ monitor trong lúc thực hiện công việc nào, rồi thay đổi tối thiểu để bảo toàn invariant và giảm thời gian chờ của các thread khác.
+The goal of diagnosis is to pinpoint the exact critical section causing waits, determine what work it performs while holding the monitor, and make minimal changes to preserve invariants and reduce wait times for other threads.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 21 — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-performance-issues-using-jfr.html)
 - [Oracle Java SE 21 — The jcmd Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)

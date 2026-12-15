@@ -1,12 +1,12 @@
-# Thread.currentThread và phân biệt danh tính virtual thread với carrier
+# Thread.currentThread and Distinguishing Virtual Thread Identity from Carriers
 
-`Thread.currentThread()` trả về đối tượng `Thread` đại diện cho luồng Java đang thực thi đoạn mã hiện tại. Trong Java 21, nếu đoạn mã đang chạy trên virtual thread, phương thức này trả về chính virtual thread đó, không phải platform thread đang làm carrier. Virtual thread có thể được unmount khỏi một carrier khi chờ và sau đó mount lên carrier khác, nhưng danh tính của đối tượng virtual thread vẫn giữ nguyên.
+`Thread.currentThread()` returns the `Thread` object representing the Java thread executing the current piece of code. In Java 21, if the code is running on a virtual thread, this method returns that virtual thread itself, not the platform thread acting as its carrier. A virtual thread may unmount from one carrier while waiting and later mount onto another carrier, yet the identity of the virtual thread object remains unchanged.
 
-Trong phạm vi `JAVA_VERSION_JAVA21` (Java 21), cần phân biệt danh tính của tác vụ Java với luồng hệ điều hành đang tạm thời thực thi nó. Điều này ảnh hưởng đến logging, `ThreadLocal`, interruption và cách chẩn đoán ứng dụng. Không dùng tên hoặc ID của carrier để đại diện cho danh tính của virtual thread.
+Within the scope of `JAVA_VERSION_JAVA21` (Java 21), it is important to distinguish the identity of a Java task from the operating system thread temporarily executing it. This affects logging, `ThreadLocal`, interruption, and application diagnostics. Do not use a carrier's name or ID to represent the identity of a virtual thread.
 
-## Thread.currentThread trả về điều gì?
+## What Does Thread.currentThread Return?
 
-`Thread.currentThread()` là phương thức static của `Thread`. Nó trả về đối tượng `Thread` đang thực thi mã gọi phương thức:
+`Thread.currentThread()` is a static method on `Thread`. It returns the `Thread` object executing the code that calls the method:
 
 ```java
 Thread current = Thread.currentThread();
@@ -16,54 +16,54 @@ System.out.println("Thread ID: " + current.threadId());
 System.out.println("Virtual: " + current.isVirtual());
 ```
 
-Các thông tin này mô tả luồng Java hiện tại:
+These values describe the current Java thread:
 
-- `getName()` trả về tên của luồng. Tên hữu ích cho log và chẩn đoán, nhưng không bảo đảm duy nhất.
-- `threadId()` trả về ID của luồng, giữ nguyên trong suốt vòng đời của luồng đó.
-- `isVirtual()` cho biết luồng hiện tại có phải virtual thread hay không. API này có từ Java 21.
+- `getName()` returns the thread's name. Names are useful for logs and diagnostics, though not guaranteed to be unique.
+- `threadId()` returns the thread's ID, which remains constant throughout that thread's lifecycle.
+- `isVirtual()` indicates whether the current thread is a virtual thread. This API was introduced in Java 21.
 
-Trong Java 21, nên dùng `threadId()` để lấy ID. `getId()` đã bị deprecated từ Java 19 để chuyển sang API có tên rõ nghĩa hơn. Không nên bắt đầu mã mới dựa trên `getId()`.
+In Java 21, use `threadId()` to obtain the ID. `getId()` has been deprecated since Java 19 in favor of a more clearly named API. New code should not be written relying on `getId()`.
 
-`Thread.currentThread()` không tạo một thread mới. Nó chỉ cung cấp tham chiếu đến thread đang chạy, vì vậy có thể dùng để đọc thông tin hoặc thực hiện các thao tác hợp lệ trên chính luồng đó, chẳng hạn kiểm tra interrupt status.
+`Thread.currentThread()` does not create a new thread. It only provides a reference to the currently running thread, so it can be used to read metadata or perform valid operations on that thread itself, such as checking interrupt status.
 
-## Phân biệt virtual thread và carrier thread
+## Distinguishing Virtual Threads and Carrier Threads
 
-Virtual thread là đơn vị thực thi Java do JVM quản lý. Carrier là một platform thread mà scheduler dùng để chạy mã của virtual thread trong một khoảng thời gian. Carrier gắn với OS thread; virtual thread thì không có một OS thread riêng được gắn cố định trong suốt vòng đời.
+A virtual thread is a Java execution unit managed by the JVM. A carrier is a platform thread used by the scheduler to run a virtual thread's code for a period of time. A carrier is backed by an OS thread; a virtual thread does not have a single OS thread permanently bound to it for its entire lifecycle.
 
-Khi virtual thread đang chạy, nó được mount lên carrier. Nếu gặp thao tác blocking được JDK hỗ trợ và có thể unmount, virtual thread tạm dừng và nhường carrier. Khi sẵn sàng chạy tiếp, nó có thể được mount lên một carrier khác.
+When a virtual thread is running, it is mounted on a carrier. If it encounters a blocking operation supported by the JDK that allows unmounting, the virtual thread pauses and yields the carrier. Once ready to resume, it may be mounted onto a different carrier.
 
 ```text
 Virtual thread V
   Thread.currentThread() -> V
           |
-          | chạy trên carrier A
+          | runs on carrier A
           v
       Carrier A
           |
-          | V block và unmount
+          | V blocks and unmounts
           v
-      Carrier A chạy virtual thread khác
+      Carrier A runs another virtual thread
 
-Sau khi V sẵn sàng chạy tiếp:
-  Thread.currentThread() -> vẫn là V
+After V is ready to continue:
+  Thread.currentThread() -> still V
           |
-          | có thể mount lên carrier B
+          | may mount onto carrier B
           v
       Carrier B
 ```
 
-Điểm cần nhớ:
+Key takeaways:
 
-- `Thread.currentThread()` trong mã virtual thread luôn đại diện cho virtual thread đó.
-- Carrier chỉ là phương tiện thực thi tạm thời; nó có thể thay đổi giữa các lần mount.
-- Mã ứng dụng không nên giả định một virtual thread luôn chạy trên cùng một carrier.
-- API công khai `Thread.currentThread()` không cung cấp đối tượng carrier hiện tại.
+- `Thread.currentThread()` in virtual thread code always represents that virtual thread.
+- A carrier is only a temporary execution vehicle; it can change across mounts.
+- Application code must not assume a virtual thread always runs on the same carrier.
+- The public `Thread.currentThread()` API does not expose the current carrier object.
 
-Vì vậy, không thể dùng `Thread.currentThread()` để lấy tên hoặc ID OS thread đang làm carrier khi mã chạy trên virtual thread. Nếu cần điều tra scheduler, pinning hoặc hoạt động mount/unmount, hãy dùng công cụ quan sát JVM như Java Flight Recorder và thread dump phù hợp, thay vì suy đoán carrier từ thông tin của thread hiện tại.
+Therefore, you cannot use `Thread.currentThread()` to retrieve the name or OS thread ID of the carrier when code runs on a virtual thread. When you need to investigate the scheduler, pinning, or mount/unmount activity, use JVM observability tools such as Java Flight Recorder and appropriate thread dumps rather than inferring the carrier from current thread information.
 
-## So sánh Thread.currentThread trên platform thread và virtual thread
+## Comparing Thread.currentThread on Platform Threads and Virtual Threads
 
-`Thread.currentThread()` hoạt động thống nhất cho cả hai loại thread. Khác biệt nằm ở loại đối tượng được trả về:
+`Thread.currentThread()` behaves consistently across both thread types. The difference is in the kind of object returned:
 
 ```java
 public class CurrentThreadIdentity {
@@ -93,13 +93,13 @@ public class CurrentThreadIdentity {
 }
 ```
 
-Trong platform worker, `isVirtual()` trả về `false`; trong virtual worker, nó trả về `true`. Biểu thức `current == Thread.currentThread()` là `true` vì cả hai tham chiếu đều trỏ đến đối tượng thread đang thực thi. Tên và ID ở đây nhận diện thread Java, không phải carrier của virtual thread.
+In a platform worker, `isVirtual()` returns `false`; in a virtual worker, it returns `true`. The expression `current == Thread.currentThread()` evaluates to `true` because both references point to the executing thread object. The name and ID here identify the Java thread, not the virtual thread's carrier.
 
-Nếu dùng `Executors.newVirtualThreadPerTaskExecutor()`, mỗi tác vụ được submit chạy trên một virtual thread. Vì vậy, khi gọi `Thread.currentThread()` bên trong tác vụ, kết quả cũng là virtual thread tương ứng với tác vụ đó.
+If you use `Executors.newVirtualThreadPerTaskExecutor()`, each submitted task runs on a virtual thread. Consequently, calling `Thread.currentThread()` inside the task also returns the virtual thread corresponding to that task.
 
-## Danh tính không đổi khi virtual thread chuyển carrier
+## Identity Remains Unchanged When a Virtual Thread Switches Carriers
 
-Một virtual thread là một đối tượng `Thread` có vòng đời riêng. Khi nó unmount rồi mount lại, đối tượng thread không bị thay thế. Các thông tin như tên và `threadId()` vẫn thuộc về cùng virtual thread.
+A virtual thread is a `Thread` object with its own lifecycle. When it unmounts and remounts, the thread object is not replaced. Properties such as its name and `threadId()` continue to belong to the same virtual thread.
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -134,13 +134,13 @@ public class VirtualThreadIdentity {
 }
 ```
 
-`Thread.sleep()` tạo một khoảng chờ để minh họa điểm virtual thread có thể unmount. Khi tiếp tục, `Thread.currentThread()` vẫn trả về cùng đối tượng `worker`. Ví dụ không cố đọc carrier trước và sau, vì carrier không phải danh tính của virtual thread và không được cung cấp qua API này.
+`Thread.sleep()` introduces a wait point illustrating where a virtual thread can unmount. Upon resuming, `Thread.currentThread()` still returns the same `worker` object. The example makes no attempt to read the carrier before and after, because the carrier is not the virtual thread's identity and is not exposed through this API.
 
-Không nên dựa vào việc virtual thread chắc chắn đổi carrier sau mỗi lần blocking. Scheduler có quyền quyết định carrier tiếp theo; điều được bảo đảm ở cấp ứng dụng là danh tính của virtual thread vẫn ổn định, không phải carrier nào sẽ chạy nó.
+Do not rely on a virtual thread necessarily changing carriers after every blocking call. The scheduler is free to choose the next carrier; what is guaranteed at the application level is that the virtual thread's identity remains stable, not which carrier will execute it.
 
-## ThreadLocal thuộc về virtual thread, không thuộc carrier
+## ThreadLocal Belongs to the Virtual Thread, Not the Carrier
 
-`ThreadLocal` gắn dữ liệu với đối tượng `Thread` hiện tại. Khi mã chạy trên virtual thread, giá trị `ThreadLocal` thuộc về virtual thread đó. Nếu virtual thread unmount khỏi carrier A rồi mount lên carrier B, giá trị vẫn đi cùng virtual thread vì nó không được lưu như trạng thái riêng của carrier.
+`ThreadLocal` associates data with the current `Thread` object. When code runs on a virtual thread, the `ThreadLocal` value belongs to that virtual thread. If the virtual thread unmounts from carrier A and mounts onto carrier B, the value travels with the virtual thread rather than being stored as carrier-specific state.
 
 ```java
 public class RequestContextExample {
@@ -163,15 +163,15 @@ public class RequestContextExample {
 }
 ```
 
-Nếu `handle()` chạy trên virtual thread, `REQUEST_ID` là giá trị của virtual thread xử lý yêu cầu đó. Nó không bị thay bằng giá trị `ThreadLocal` của carrier. Đây là một lý do mã dựa trên `ThreadLocal` thường vẫn hoạt động theo ý nghĩa luồng Java khi chuyển từ platform thread sang virtual thread.
+If `handle()` runs on a virtual thread, `REQUEST_ID` holds the value for the virtual thread handling that request. It is not overwritten by any `ThreadLocal` value on the carrier. This is one reason `ThreadLocal`-based code generally continues to work as expected per Java thread when migrating from platform threads to virtual threads.
 
-Tuy nhiên, virtual thread có thể được tạo với số lượng lớn. Nếu mỗi virtual thread giữ nhiều giá trị `ThreadLocal` hoặc các giá trị đó giữ object graph lớn, mức dùng bộ nhớ có thể tăng đáng kể. Hãy chỉ lưu context thực sự cần thiết, dọn dẹp bằng `remove()` khi vòng đời giá trị kết thúc và tránh dùng `ThreadLocal` để giữ tài nguyên đắt tiền theo mô hình pool như trước.
+However, virtual threads can be created in large numbers. If each virtual thread retains many `ThreadLocal` values or if those values hold large object graphs, memory usage can grow substantially. Store only truly necessary context, clean up with `remove()` when the value's lifecycle ends, and avoid using `ThreadLocal` to cache expensive resources in the old thread-pool style.
 
-`InheritableThreadLocal` cũng có thể truyền giá trị từ thread tạo sang virtual thread mới theo quy tắc kế thừa. Nếu tạo nhiều virtual thread, cần cân nhắc chi phí sao chép context và chỉ truyền những dữ liệu cần thiết. Không giả định rằng dữ liệu gắn với carrier sẽ tự động trở thành context của virtual thread.
+`InheritableThreadLocal` can also pass values from the creating thread to a new virtual thread according to inheritance rules. When creating many virtual threads, consider the cost of copying context and propagate only essential data. Do not assume data attached to a carrier will automatically become the virtual thread's context.
 
-## Dùng Thread.currentThread cho interruption và trạng thái hiện tại
+## Using Thread.currentThread for Interruption and Current State
 
-Vì `Thread.currentThread()` trả về virtual thread khi đang chạy trong virtual thread, các thao tác trên đối tượng đó áp dụng cho virtual thread hiện tại:
+Because `Thread.currentThread()` returns the virtual thread when running inside a virtual thread, operations on that object apply to the current virtual thread:
 
 ```java
 static void doWork() {
@@ -185,13 +185,13 @@ static void doWork() {
 }
 ```
 
-Nếu cần đánh dấu thread hiện tại bị interrupt, có thể gọi `Thread.currentThread().interrupt()`. Với virtual thread, trạng thái interrupt thuộc về virtual thread đó; không phải một carrier bất kỳ. Khi một thao tác blocking ném `InterruptedException`, trạng thái interrupt thường đã được xóa theo hợp đồng của thao tác đó. Nếu phương thức không thể truyền exception lên, hãy khôi phục trạng thái bằng cách gọi `Thread.currentThread().interrupt()` trước khi kết thúc hoặc tiếp tục xử lý.
+If you need to mark the current thread as interrupted, you can call `Thread.currentThread().interrupt()`. For a virtual thread, the interrupt status belongs to that virtual thread, not to any carrier. When a blocking operation throws `InterruptedException`, the interrupt status is typically cleared per the operation's contract. If the method cannot propagate the exception upward, restore the status by calling `Thread.currentThread().interrupt()` before returning or continuing.
 
-Không nên dùng carrier thread để truyền cancellation hoặc interrupt cho tác vụ. Hãy giữ tham chiếu tới virtual thread hoặc dùng cơ chế quản lý tác vụ như `Future`/`ExecutorService` để hủy đúng công việc.
+Do not use carrier threads to deliver cancellation or interrupts to tasks. Retain a reference to the virtual thread or use task management mechanisms such as `Future`/`ExecutorService` to cancel the right piece of work.
 
-## Logging và quan sát danh tính thread
+## Logging and Observing Thread Identity
 
-Trong log, nên ghi thông tin nhận diện virtual thread ở nơi cần truy vết tác vụ. Tên thread có thể được đặt có chủ đích khi tạo:
+In logs, record information identifying the virtual thread wherever task tracing is needed. The thread name can be set intentionally at creation time:
 
 ```java
 Thread worker = Thread.ofVirtual()
@@ -206,30 +206,30 @@ Thread worker = Thread.ofVirtual()
         });
 ```
 
-Tên giúp đọc log thuận tiện, nhưng không nên dùng tên làm khóa định danh duy nhất vì tên có thể trùng hoặc thay đổi. `threadId()` giữ nguyên trong vòng đời thread và hữu ích để liên kết log trong cùng vòng đời đó. Với tracing qua nhiều thread hoặc nhiều dịch vụ, nên dùng request ID hoặc trace ID riêng của nghiệp vụ thay vì dựa hoàn toàn vào thread ID.
+Names make logs convenient to read, but should not be used as unique identifiers since names can collide or change. `threadId()` stays constant over a thread's lifetime and is helpful for correlating logs within that same lifetime. For tracing across multiple threads or services, use a dedicated business request ID or trace ID instead of relying entirely on thread IDs.
 
-Java Flight Recorder cung cấp các sự kiện liên quan virtual thread, chẳng hạn bắt đầu, kết thúc và pinning. Các sự kiện như `jdk.VirtualThreadPinned` giúp xác định nơi virtual thread bị giữ trên carrier khi blocking. Thread dump của JVM cũng hữu ích khi cần xem các virtual thread và trạng thái của chúng. Những công cụ này quan sát runtime; chúng không thay đổi ý nghĩa của `Thread.currentThread()` trong mã ứng dụng.
+Java Flight Recorder provides events related to virtual threads, such as start, end, and pinning. Events like `jdk.VirtualThreadPinned` help identify where a virtual thread is held on a carrier while blocking. JVM thread dumps are also helpful when inspecting virtual threads and their states. These tools observe the runtime; they do not change the meaning of `Thread.currentThread()` in application code.
 
-## Những giả định cần tránh
+## Assumptions to Avoid
 
-| Giả định sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| `Thread.currentThread()` trả về carrier khi mã chạy trên virtual thread | Nó trả về đối tượng virtual thread đang thực thi |
-| Một virtual thread luôn chạy trên cùng một carrier | Carrier có thể thay đổi sau khi virtual thread unmount và mount lại |
-| ThreadLocal lưu trên carrier | ThreadLocal gắn với đối tượng virtual thread hiện tại |
-| Thread name là ID duy nhất | Tên có thể trùng; dùng `threadId()` cho định danh thread trong vòng đời của nó và trace ID cho nghiệp vụ |
-| Có thể suy ra số virtual thread từ số OS thread | Virtual thread và OS thread có quan hệ multiplex, không phải một-một |
-| Cần lấy carrier để hủy virtual thread | Hủy hoặc interrupt đúng virtual thread/task thông qua tham chiếu hay executor |
+| `Thread.currentThread()` returns the carrier when code runs on a virtual thread | It returns the currently executing virtual thread object |
+| A virtual thread always runs on the same carrier | The carrier may change after a virtual thread unmounts and remounts |
+| ThreadLocal is stored on the carrier | ThreadLocal is bound to the current virtual thread object |
+| Thread name is a unique ID | Names can collide; use `threadId()` for thread identity over its lifetime and a trace ID for business logic |
+| You can infer the virtual thread count from the OS thread count | Virtual threads and OS threads have a multiplexed relationship, not one-to-one |
+| You need to obtain the carrier to cancel a virtual thread | Cancel or interrupt the exact virtual thread/task via its reference or executor |
 
-## Quy trình sử dụng trong dự án Java 21
+## Usage Workflow in Java 21 Projects
 
-1. **Lấy đúng thread hiện tại.** Dùng `Thread.currentThread()` tại nơi cần kiểm tra hoặc thao tác với luồng Java đang chạy.
-2. **Phân biệt loại thread.** Dùng `isVirtual()` khi cần chẩn đoán hoặc ghi log; tránh rẽ nhánh nghiệp vụ không cần thiết chỉ dựa vào loại thread.
-3. **Ghi danh tính phù hợp.** Dùng tên để đọc log, `threadId()` để liên kết thông tin trong vòng đời thread và request/trace ID để theo dõi nghiệp vụ.
-4. **Không phụ thuộc carrier.** Không giả định virtual thread gắn với một carrier cố định và không tìm carrier qua `Thread.currentThread()`.
-5. **Quản lý ThreadLocal theo vòng đời tác vụ.** Giữ context nhỏ, xóa giá trị khi hoàn tất và cân nhắc chi phí của `InheritableThreadLocal` khi tạo nhiều virtual thread.
-6. **Điều khiển cancellation trên đúng tác vụ.** Interrupt virtual thread hoặc hủy `Future`/task tương ứng, không thao tác trên carrier.
-7. **Dùng công cụ quan sát khi cần.** Dùng JFR và thread dump để điều tra mount/unmount, pinning và trạng thái virtual thread.
-8. **Dùng API hiện hành của Java 21.** Dùng `threadId()` thay cho `getId()` đã deprecated; `isVirtual()` và các builder `Thread.ofVirtual()`/`Thread.ofPlatform()` là API ổn định.
+1. **Obtain the right current thread.** Use `Thread.currentThread()` wherever you need to inspect or act upon the currently running Java thread.
+2. **Distinguish the thread type.** Use `isVirtual()` when needed for diagnostics or logging; avoid unnecessary business branching based solely on thread type.
+3. **Log appropriate identity.** Use names for log readability, `threadId()` to correlate information within a thread's lifecycle, and request/trace IDs for business tracking.
+4. **Avoid depending on carriers.** Do not assume a virtual thread is pinned to a fixed carrier and do not attempt to look up carriers via `Thread.currentThread()`.
+5. **Manage ThreadLocal by task lifecycle.** Keep context small, clear values upon completion, and consider `InheritableThreadLocal` overhead when creating many virtual threads.
+6. **Direct cancellation at the right task.** Interrupt the virtual thread or cancel the corresponding `Future`/task, not the carrier.
+7. **Use observability tools when needed.** Use JFR and thread dumps to investigate mount/unmount behavior, pinning, and virtual thread states.
+8. **Use current Java 21 APIs.** Use `threadId()` instead of the deprecated `getId()`; `isVirtual()` and the `Thread.ofVirtual()`/`Thread.ofPlatform()` builders are stable APIs.
 
-`Thread.currentThread()` luôn nhận diện luồng Java đang thực thi. Khi đó là virtual thread, đối tượng được trả về vẫn là virtual thread dù JVM có thể chuyển nó giữa các carrier trong suốt vòng đời. Giữ rõ ranh giới này giúp logging, ThreadLocal, interruption và chẩn đoán hoạt động đúng với mô hình virtual thread của Java 21.
+`Thread.currentThread()` always identifies the currently executing Java thread. When that thread is a virtual thread, the returned object remains the virtual thread even though the JVM may move it across carriers during its lifecycle. Keeping this boundary clear ensures logging, ThreadLocal, interruption, and diagnostics work properly with Java 21's virtual thread model.

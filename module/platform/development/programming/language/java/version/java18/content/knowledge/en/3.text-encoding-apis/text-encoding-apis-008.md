@@ -1,100 +1,100 @@
-# Files.readAllLines() và Files.lines(): chọn charset và đóng Stream đọc tệp đúng vòng đời
+# Files.readAllLines() and Files.lines(): Choosing a Charset and Properly Closing the File-Reading Stream
 
-## 1. Hai cách đọc file theo dòng, hai mô hình xử lý khác nhau
+## 1. Two Ways to Read a File Line by Line, Two Different Processing Models
 
-`Files.readAllLines()` và `Files.lines()` đều thuộc `java.nio.file.Files`, đều đọc văn bản từ một `Path` theo từng dòng, và đều có overload cho phép truyền `Charset`. Tuy nhiên, cách chúng sử dụng bộ nhớ và quản lý tài nguyên khác nhau:
+`Files.readAllLines()` and `Files.lines()` both belong to `java.nio.file.Files`, both read text from a `Path` line by line, and both have overloads accepting a `Charset`. However, their memory usage and resource management differ:
 
-- `Files.readAllLines(path)` đọc toàn bộ file, trả về `List<String>` chứa các dòng. File được đóng trước khi phương thức trả kết quả.
-- `Files.lines(path)` trả về `Stream<String>` được tiêu thụ lười. File vẫn mở trong khi stream đọc dữ liệu và phải được đóng sau khi xử lý.
+- `Files.readAllLines(path)` reads the entire file and returns a `List<String>` containing the lines. The file is closed before the method returns.
+- `Files.lines(path)` returns a lazily consumed `Stream<String>`. The file remains open while the stream reads data and must be closed after processing.
 
-Cả hai API đều dùng **UTF-8 theo hợp đồng** nếu gọi overload không truyền charset. Hành vi này đã tồn tại từ Java 8, trước khi Java 18 đưa UTF-8 thành default charset thông thường theo JEP 400.
+Both APIs use **UTF-8 by contract** when calling the overloads without a charset. This behavior has existed since Java 8, before Java 18 made UTF-8 the standard default charset under JEP 400.
 
-```text
+````text
 Files.readAllLines(path, charset)
        |
-       | đọc hết file trước khi trả về
+       | reads entire file before returning
        v
    List<String>
        |
        v
-  xử lý danh sách
+  process list
 
 Files.lines(path, charset)
        |
-       | mở file, chưa đọc hết ngay
+       | opens file, does not read all immediately
        v
    Stream<String>
        |
-       | terminal operation tiêu thụ dần
+       | terminal operation consumes lazily
        v
-  xử lý từng dòng
+  process each line
        |
        | close stream
        v
-  đóng tài nguyên file
-```
+  close file resource
+````
 
-Sau bài này, bạn có thể chọn mô hình phù hợp với kích thước file, xác định charset theo định dạng nguồn, xử lý lỗi đọc đúng loại, và đảm bảo stream không giữ file handle ngoài ý muốn.
+After this lesson, you will be able to pick the model suited to file size, specify the charset according to the source format, handle the right types of read errors, and ensure streams do not keep file handles open unintentionally.
 
-## 2. Các overload và charset
+## 2. Overloads and Charsets
 
 ### 2.1. `Files.readAllLines`
 
-Các overload chính:
+Main overloads:
 
-```java
+````java
 List<String> readAllLines(Path path)
 List<String> readAllLines(Path path, Charset cs)
-```
+````
 
-| Cách gọi | Charset giải mã |
+| Call | Decoding Charset |
 | --- | --- |
-| `Files.readAllLines(path)` | UTF-8 theo hợp đồng API |
-| `Files.readAllLines(path, StandardCharsets.UTF_8)` | UTF-8 tường minh |
+| `Files.readAllLines(path)` | UTF-8 per API contract |
+| `Files.readAllLines(path, StandardCharsets.UTF_8)` | Explicit UTF-8 |
 | `Files.readAllLines(path, StandardCharsets.ISO_8859_1)` | ISO-8859-1 |
-| `Files.readAllLines(path, charset)` | Charset được truyền |
+| `Files.readAllLines(path, charset)` | Passed-in charset |
 
 ### 2.2. `Files.lines`
 
-Các overload chính:
+Main overloads:
 
-```java
+````java
 Stream<String> lines(Path path)
 Stream<String> lines(Path path, Charset cs)
-```
+````
 
-| Cách gọi | Charset giải mã |
+| Call | Decoding Charset |
 | --- | --- |
-| `Files.lines(path)` | UTF-8 theo hợp đồng API |
-| `Files.lines(path, StandardCharsets.UTF_8)` | UTF-8 tường minh |
+| `Files.lines(path)` | UTF-8 per API contract |
+| `Files.lines(path, StandardCharsets.UTF_8)` | Explicit UTF-8 |
 | `Files.lines(path, StandardCharsets.ISO_8859_1)` | ISO-8859-1 |
-| `Files.lines(path, charset)` | Charset được truyền |
+| `Files.lines(path, charset)` | Passed-in charset |
 
-Các API này đã có từ Java 8 và vẫn còn dùng được trên các JDK hiện đại. Nếu file được tạo theo một charset cụ thể, truyền charset đó ở cả hai API. Đừng dùng charset mặc định của máy để đoán định dạng file.
+These APIs have existed since Java 8 and remain usable on modern JDKs. If a file was created in a specific charset, pass that charset to both APIs. Do not use the machine's default charset to guess the file format.
 
-## 3. UTF-8 theo hợp đồng Files API không phải default charset của JVM
+## 3. UTF-8 per Files API Contract Is Not the JVM Default Charset
 
-JEP 400 thay đổi default charset thông thường của Java SE từ Java 18. Những API thật sự sử dụng `Charset.defaultCharset()` có thể chịu ảnh hưởng của cấu hình chạy, ví dụ chế độ tương thích mà JDK hỗ trợ.
+JEP 400 changed the typical default charset of Java SE starting in Java 18. APIs that actually use `Charset.defaultCharset()` can be affected by runtime settings, such as compatibility modes supported by the JDK.
 
-`Files.readAllLines(path)` và `Files.lines(path)` lại có quy định UTF-8 riêng trong Javadoc. Chúng không lấy charset từ `Charset.defaultCharset()`.
+`Files.readAllLines(path)` and `Files.lines(path)` have their own UTF-8 specification in Javadoc. They do not take their charset from `Charset.defaultCharset()`.
 
-Có thể phân biệt bằng bảng sau:
+You can distinguish them with the following table:
 
-| API | Charset khi không truyền charset |
+| API | Charset When No Charset Is Passed |
 | --- | --- |
-| `Files.readAllLines(path)` | UTF-8 theo hợp đồng Files API |
-| `Files.lines(path)` | UTF-8 theo hợp đồng Files API |
-| `Files.readString(path)` | UTF-8 theo hợp đồng Files API |
-| `Files.newBufferedReader(path)` | UTF-8 theo hợp đồng Files API |
+| `Files.readAllLines(path)` | UTF-8 per Files API contract |
+| `Files.lines(path)` | UTF-8 per Files API contract |
+| `Files.readString(path)` | UTF-8 per Files API contract |
+| `Files.newBufferedReader(path)` | UTF-8 per Files API contract |
 | `new String(bytes)` | `Charset.defaultCharset()` |
 | `text.getBytes()` | `Charset.defaultCharset()` |
 | `new InputStreamReader(input)` | `Charset.defaultCharset()` |
 
-Vì vậy, không thể áp dụng quy tắc “không truyền charset thì dùng default JVM” cho mọi API Java. Hãy kiểm tra hợp đồng của đúng overload.
+Therefore, you cannot apply a rule of "no charset passed means JVM default" to every Java API. Check the contract of the exact overload.
 
-Ví dụ, nếu file đối tác được quy định là ISO-8859-1:
+For example, if a partner file is specified as ISO-8859-1:
 
-```java
+````java
 List<String> rows = Files.readAllLines(
         path, StandardCharsets.ISO_8859_1);
 
@@ -102,15 +102,15 @@ try (Stream<String> rowsStream = Files.lines(
         path, StandardCharsets.ISO_8859_1)) {
     rowsStream.forEach(System.out::println);
 }
-```
+````
 
-Nếu định dạng là UTF-8, có thể dùng overload không charset hoặc ghi rõ `StandardCharsets.UTF_8` để ý định dễ đọc hơn. Với hệ thống tích hợp, ghi rõ charset thường giúp người bảo trì hiểu hợp đồng dữ liệu ngay tại chỗ mở file.
+If the format is UTF-8, you can use the no-charset overload or write `StandardCharsets.UTF_8` explicitly for clearer intent. In integrated systems, writing the charset explicitly often helps maintainers see the data contract right where the file is opened.
 
-## 4. `Files.readAllLines`: đọc toàn bộ file thành List
+## 4. `Files.readAllLines`: Reading the Entire File into a List
 
-Ví dụ cơ bản:
+Basic example:
 
-```java
+````java
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -124,25 +124,25 @@ try {
         process(line);
     }
 } catch (IOException e) {
-    // Lỗi mở/đọc file hoặc dữ liệu không hợp lệ theo UTF-8.
-    throw new IllegalStateException("Không đọc được users.txt", e);
+    // Error opening/reading file or invalid UTF-8 data.
+    throw new IllegalStateException("Cannot read users.txt", e);
 }
-```
+````
 
-Khi phương thức trả về thành công, toàn bộ dòng đã được đọc và file đã được đóng. Bạn không phải gọi `close()` trên `List<String>`.
+When the method returns successfully, all lines have been read and the file has been closed. You do not need to call `close()` on `List<String>`.
 
-`readAllLines` phù hợp khi:
+`readAllLines` is suitable when:
 
-- File có kích thước vừa phải.
-- Số lượng dòng và nội dung có thể giữ an toàn trong heap.
-- Cần truy cập danh sách nhiều lần, ví dụ sắp xếp, lọc nhiều lượt hoặc tham chiếu theo index.
-- Cần API đơn giản và muốn xử lý lỗi đọc bằng `IOException` ngay tại lời gọi.
+- The file size is moderate.
+- The number of lines and content can fit safely in the heap.
+- You need multiple passes over the list, such as sorting, filtering repeatedly, or indexing.
+- You want a simple API and want to handle read errors via `IOException` right at the call site.
 
-Đổi lại, mọi dòng được giữ trong bộ nhớ cùng lúc. Bộ nhớ cần thiết tăng theo tổng kích thước văn bản và chi phí đối tượng của danh sách/dòng.
+In return, all lines are held in memory at once. Required memory grows with total text size and the object overhead of the list and line strings.
 
-### 4.1. Dùng charset cụ thể
+### 4.1. Using a Specific Charset
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -152,35 +152,35 @@ Path legacy = Path.of("legacy-data.txt");
 
 List<String> lines = Files.readAllLines(
         legacy, StandardCharsets.ISO_8859_1);
-```
+````
 
-Không thay charset của file chỉ để làm cho lỗi biến mất. Nếu dữ liệu được tạo bằng UTF-8 thì phải giải mã UTF-8; nếu được tạo bằng charset khác, hãy theo đúng định dạng mà bên tạo công bố.
+Do not change a file's charset just to make an error disappear. If the data was created in UTF-8, it must be decoded as UTF-8; if created in another charset, follow the exact format declared by the producer.
 
-### 4.2. Ký tự kết thúc dòng không nằm trong từng phần tử
+### 4.2. Line Terminators Are Excluded from Each Element
 
-`readAllLines` nhận diện các line terminator `\n`, `\r` và `\r\n`. Dấu kết thúc dòng không được đưa vào các phần tử `String` của danh sách.
+`readAllLines` recognizes `\n`, `\r`, and `\r\n` line terminators. Line-ending characters are not included in the `String` elements of the list.
 
-Ví dụ file có nội dung:
+For example, given a file containing:
 
-```text
+````text
 alpha\r\n
 \r\n
 beta\n
-```
+````
 
-Danh sách nhận được tương đương:
+The resulting list is equivalent to:
 
-```java
+````java
 List.of("alpha", "", "beta");
-```
+````
 
-Dòng trống ở giữa vẫn được biểu diễn bằng chuỗi rỗng. Nếu file kết thúc bằng line terminator, API không tự thêm một phần tử rỗng chỉ để biểu diễn separator cuối file. Nếu cần giữ chính xác loại newline ban đầu, dùng API đọc toàn bộ nội dung như `Files.readString` hoặc đọc theo khối ký tự thay vì tách dòng.
+The blank line in the middle is still represented by an empty string. If the file ends with a line terminator, the API does not append an extra empty element just to represent the trailing separator. If you need to preserve the exact original newline type, use an API that reads the whole content like `Files.readString` or read in character chunks instead of splitting lines.
 
-## 5. `Files.lines`: đọc lười bằng Stream
+## 5. `Files.lines`: Lazy Reading with a Stream
 
-Ví dụ đếm các dòng chứa `ERROR`:
+Example counting lines containing `ERROR`:
 
-```java
+````java
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -194,25 +194,25 @@ try (Stream<String> lines = Files.lines(log, StandardCharsets.UTF_8)) {
             .filter(line -> line.contains("ERROR"))
             .count();
 
-    System.out.println("Số dòng lỗi: " + errors);
+    System.out.println("Error lines: " + errors);
 }
-```
+````
 
-`Files.lines` không tải toàn bộ dòng vào `List` trước khi trả kết quả. Stream được tiêu thụ khi thực hiện terminal operation như `count()`, `forEach()`, `findFirst()` hoặc `collect()`.
+`Files.lines` does not load all lines into a `List` before returning. The stream is consumed when executing a terminal operation such as `count()`, `forEach()`, `findFirst()`, or `collect()`.
 
-Đặc điểm quan trọng:
+Key characteristics:
 
-- Việc mở file diễn ra khi gọi `Files.lines`.
-- Dữ liệu dòng được đọc lười trong quá trình tiêu thụ stream.
-- File vẫn mở trong khi stream sử dụng reader bên dưới.
-- Đóng stream sẽ đóng tài nguyên file được stream quản lý.
-- Nếu lỗi I/O hoặc byte không hợp lệ xảy ra trong lúc đọc lười, thao tác stream có thể ném `UncheckedIOException`.
+- Opening the file happens when `Files.lines` is called.
+- Line data is read lazily during stream consumption.
+- The file stays open while the stream uses the underlying reader.
+- Closing the stream closes the file resource managed by the stream.
+- If an I/O error or invalid byte occurs during lazy reading, the stream operation may throw `UncheckedIOException`.
 
-Vì stream giữ tài nguyên file, hãy luôn đặt nó trong try-with-resources nếu cần quản lý vòng đời xác định.
+Because the stream holds a file resource, always place it in try-with-resources when deterministic lifecycle management is required.
 
-### 5.1. Tìm dòng đầu tiên thỏa điều kiện
+### 5.1. Finding the First Matching Line
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -228,13 +228,13 @@ try (Stream<String> lines = Files.lines(log, StandardCharsets.UTF_8)) {
 
     firstError.ifPresent(System.out::println);
 }
-```
+````
 
-`findFirst()` có thể kết thúc sớm khi tìm thấy kết quả. Khối try-with-resources vẫn đóng stream và file sau khi xử lý xong.
+`findFirst()` can short-circuit as soon as a match is found. The try-with-resources block still closes the stream and file after processing finishes.
 
-### 5.2. Lọc và ghi kết quả mà không giữ toàn bộ danh sách
+### 5.2. Filtering and Writing Results Without Holding the Entire List
 
-```java
+````java
 import java.io.BufferedWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -262,89 +262,89 @@ try (Stream<String> lines = Files.lines(input, StandardCharsets.UTF_8);
                 }
             });
 }
-```
+````
 
-Ví dụ này đọc từng dòng và ghi các dòng phù hợp. Không có `List` chứa toàn bộ log. `forEach` nhận `Consumer`, nên không thể trực tiếp khai báo checked `IOException`; ví dụ chuyển lỗi ghi thành `UncheckedIOException` để truyền ra ngoài. Trong code nghiệp vụ, có thể chọn vòng lặp `Iterator` hoặc cách tổ chức khác nếu muốn giữ xử lý `IOException` trực tiếp và rõ ràng hơn.
+This example reads line by line and writes matching lines. No `List` holds the entire log. `forEach` takes a `Consumer`, so it cannot directly declare checked `IOException`; the example wraps write errors into `UncheckedIOException` to propagate them out. In production code, you can choose an `Iterator` loop or another structure if you want direct, clearer `IOException` handling.
 
-Không đọc và ghi đè cùng một file theo cách này. Nếu output trùng input, writer có thể truncate file trong khi stream còn đọc. Hãy dùng file đích riêng hoặc chiến lược file tạm rồi thay thế sau khi đọc hoàn tất.
+Do not read and overwrite the same file in this way. If output points to input, the writer may truncate the file while the stream is still reading. Use a separate destination file or a temporary-file strategy and replace after reading completes.
 
-## 6. Vòng đời Stream và file handle
+## 6. Stream Lifecycle and File Handles
 
-Đây là khác biệt quan trọng nhất khi chuyển từ `readAllLines` sang `lines`.
+This is the most important difference when switching from `readAllLines` to `lines`.
 
-| API | Ai giữ tài nguyên file? | Khi nào đóng? |
+| API | Who Holds the File Resource? | When Is It Closed? |
 | --- | --- | --- |
-| `Files.readAllLines(path)` | Phương thức nội bộ | Đóng trước khi trả `List` |
-| `Files.lines(path)` | Stream trả về | Khi gọi `close()` trên stream |
-| `Files.newBufferedReader(path)` | Reader trả về | Khi gọi `close()` trên reader |
-| `Files.readString(path)` | Phương thức nội bộ | Đóng trước khi trả `String` |
+| `Files.readAllLines(path)` | Internal method | Closed before returning `List` |
+| `Files.lines(path)` | Returned stream | When `close()` is called on the stream |
+| `Files.newBufferedReader(path)` | Returned reader | When `close()` is called on the reader |
+| `Files.readString(path)` | Internal method | Closed before returning `String` |
 
-Không nên viết:
+Do not write:
 
-```java
-// Sai vòng đời: stream bị đóng ngay khi thoát khỏi try.
+````java
+// Wrong lifecycle: the stream is closed right upon exiting try.
 Stream<String> lines;
 try (Stream<String> opened = Files.lines(path)) {
     lines = opened;
 }
 
-// Không thể tiêu thụ stream đã đóng.
+// Cannot consume a closed stream.
 long count = lines.count();
-```
+````
 
-Cũng không nên trả stream từ một phương thức đã đóng stream trước khi trả về:
+Also do not return a stream from a method that already closed the stream before returning:
 
-```java
-// Sai: caller nhận stream đã bị đóng.
+````java
+// Wrong: caller receives an already-closed stream.
 static Stream<String> readLines(Path path) throws IOException {
     try (Stream<String> lines = Files.lines(path)) {
         return lines.filter(line -> !line.isBlank());
     }
 }
-```
+````
 
-Nếu muốn API trả về `Stream<String>`, cần chuyển trách nhiệm đóng tài nguyên cho caller và mô tả rõ điều đó:
+If an API must return `Stream<String>`, transfer resource-closing responsibility to the caller and document it clearly:
 
-```java
+````java
 static Stream<String> openLines(Path path) throws IOException {
     return Files.lines(path, StandardCharsets.UTF_8);
 }
 
-// Caller phải đóng stream:
+// Caller must close the stream:
 try (Stream<String> lines = openLines(Path.of("input.txt"))) {
     lines.forEach(System.out::println);
 }
-```
+````
 
-Cách đơn giản hơn trong nhiều ứng dụng là cung cấp phương thức xử lý dữ liệu ngay trong phạm vi try-with-resources, hoặc trả về `List` nếu dữ liệu nhỏ và việc giữ toàn bộ nội dung là chủ ý.
+A simpler pattern in many applications is to provide a method that processes data inside the try-with-resources scope, or return a `List` if the data is small and keeping the entire content is intentional.
 
-### 6.1. Đóng khi pipeline lỗi hoặc kết thúc sớm
+### 6.1. Closing When the Pipeline Fails or Ends Early
 
-Try-with-resources đảm bảo stream được đóng khi khối kết thúc, kể cả khi:
+Try-with-resources guarantees the stream is closed when exiting the block, including when:
 
-- Terminal operation hoàn thành bình thường.
-- `findFirst()` hoặc `limit()` dừng trước khi đọc hết file.
-- Lambda hoặc thao tác xử lý ném runtime exception.
-- Có lỗi đọc phát sinh trong lúc tiêu thụ stream.
+- The terminal operation completes normally.
+- `findFirst()` or `limit()` stops before reading the entire file.
+- A lambda or processing operation throws a runtime exception.
+- A read error occurs while consuming the stream.
 
-Không trông chờ terminal operation tự đóng stream. Theo hợp đồng `Stream`, việc kết thúc pipeline không tự thay thế `close()` cho stream có tài nguyên.
+Do not expect a terminal operation to close the stream automatically. By the `Stream` contract, finishing a pipeline does not replace `close()` for streams backed by resources.
 
-## 7. Phân biệt IOException và UncheckedIOException
+## 7. Distinguishing IOException and UncheckedIOException
 
-Hai phương thức có khác biệt về thời điểm và loại ngoại lệ:
+The two methods differ in timing and exception types:
 
-| Tình huống | `Files.readAllLines` | `Files.lines` |
+| Scenario | `Files.readAllLines` | `Files.lines` |
 | --- | --- | --- |
-| Đường dẫn không tồn tại hoặc không mở được | Ném `IOException` ngay trong lời gọi | Ném `IOException` khi tạo stream |
-| Lỗi I/O trong quá trình đọc | Ném `IOException` từ lời gọi | Ném `UncheckedIOException` khi tiêu thụ stream |
-| Byte malformed/unmappable theo charset | Ném `IOException` | Ném `UncheckedIOException` trong quá trình stream đọc |
-| Dữ liệu hợp lệ | Trả `List<String>` | Trả `Stream<String>` |
+| Path does not exist or cannot be opened | Throws `IOException` immediately in the call | Throws `IOException` when creating the stream |
+| I/O error during reading | Throws `IOException` from the call | Throws `UncheckedIOException` when consuming the stream |
+| Malformed/unmappable bytes for the charset | Throws `IOException` | Throws `UncheckedIOException` while the stream reads |
+| Valid data | Returns `List<String>` | Returns `Stream<String>` |
 
-Với `Files.lines`, phần mở file được thực hiện trước khi trả stream; do đó lỗi mở file là checked `IOException`. Việc đọc từng dòng được thực hiện lười; lỗi phát sinh sau đó được bọc trong `UncheckedIOException`, có thể truy cập nguyên nhân gốc qua `getCause()`.
+With `Files.lines`, opening the file occurs before returning the stream; thus, file-open errors are checked `IOException`. Reading each line happens lazily; errors occurring afterward are wrapped in `UncheckedIOException`, whose root cause can be accessed via `getCause()`.
 
-Ví dụ xử lý lỗi trong lúc tiêu thụ:
+Example of handling errors during consumption:
 
-```java
+````java
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -356,23 +356,23 @@ try (Stream<String> lines =
         Files.lines(Path.of("input.txt"), StandardCharsets.UTF_8)) {
     lines.forEach(System.out::println);
 } catch (IOException e) {
-    // Lỗi khi mở file.
+    // Error when opening the file.
     reportOpenFailure(e);
 } catch (UncheckedIOException e) {
-    // Lỗi đọc lười hoặc byte không hợp lệ.
+    // Lazy read error or invalid bytes.
     reportReadFailure(e.getCause());
 }
-```
+````
 
-Nếu xử lý stream bên trong lambda có thao tác I/O khác, lỗi từ thao tác đó cũng có thể được chuyển thành `UncheckedIOException` theo cách ứng dụng viết. Hãy phân biệt nguồn lỗi bằng stack trace và cause thay vì quy mọi `UncheckedIOException` cho decoder.
+If stream processing performs other I/O inside a lambda, errors from that operation might also be converted into `UncheckedIOException` by application code. Distinguish the error source using the stack trace and cause rather than attributing every `UncheckedIOException` to the decoder.
 
-## 8. Byte lỗi và lựa chọn charset
+## 8. Malformed Bytes and Charset Selection
 
-Các overload của `Files.readAllLines` và `Files.lines` sử dụng charset đã chọn để decode byte. Nếu byte không hợp lệ theo charset, API báo lỗi thay vì tự đoán encoding khác.
+The overloads of `Files.readAllLines` and `Files.lines` use the chosen charset to decode bytes. If bytes are invalid for the charset, the API reports an error instead of guessing another encoding.
 
-Ví dụ, byte `E9` đứng riêng không phải một chuỗi UTF-8 hợp lệ:
+For example, a standalone byte `E9` is not a valid UTF-8 sequence:
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -381,73 +381,73 @@ import java.io.IOException;
 Path file = Path.of("partner-data.txt");
 
 try {
-    // Overload mặc định dùng UTF-8.
+    // Default overload uses UTF-8.
     var lines = Files.readAllLines(file);
 } catch (IOException e) {
-    // Có thể do byte không hợp lệ theo UTF-8 hoặc lỗi I/O khác.
+    // May be due to invalid UTF-8 bytes or another I/O error.
     reportInvalidFile(e);
 }
-```
+````
 
-Nếu hợp đồng của file thực sự là ISO-8859-1, chọn overload tương ứng:
+If the file's contract is truly ISO-8859-1, choose the corresponding overload:
 
-```java
+````java
 var lines = Files.readAllLines(
         file, StandardCharsets.ISO_8859_1);
-```
+````
 
-Với `Files.lines`, lỗi byte malformed xảy ra trong quá trình stream tiêu thụ nên được biểu diễn bằng `UncheckedIOException`. Hãy quyết định chính sách nghiệp vụ: từ chối file, ghi nhận lỗi và yêu cầu gửi lại, hoặc chuyển đổi bằng một quy trình di trú có xác minh. Không tự động thử lần lượt các charset cho đến khi đọc ra một chuỗi trông hợp lý.
+With `Files.lines`, malformed-byte errors occur while the stream is consumed and are represented by `UncheckedIOException`. Decide the business policy: reject the file, log the error and request retransmission, or convert via a verified migration workflow. Do not automatically try charsets one by one until a plausible-looking string comes out.
 
-## 9. Bộ nhớ và hiệu năng: chọn đúng API
+## 9. Memory and Performance: Choosing the Right API
 
-| Đặc điểm | `readAllLines` | `lines` |
+| Characteristic | `readAllLines` | `lines` |
 | --- | --- | --- |
-| Kết quả | `List<String>` | `Stream<String>` |
-| Thời điểm đọc | Đọc toàn bộ trước khi trả về | Đọc lười khi stream được tiêu thụ |
-| Bộ nhớ | Giữ toàn bộ dòng trong danh sách | Có thể xử lý tuần tự mà không giữ toàn bộ dòng |
-| Quản lý tài nguyên | File đã đóng khi trả về | Caller phải đóng stream |
-| Xử lý nhiều lượt | Có thể duyệt List nhiều lần | Stream chỉ được tiêu thụ một lần |
-| Lỗi đọc | `IOException` | `UncheckedIOException` trong quá trình đọc lười |
-| Phù hợp | File nhỏ/vừa, cần danh sách | File lớn, lọc/tổng hợp theo dòng |
+| Result | `List<String>` | `Stream<String>` |
+| Read timing | Reads entire file before returning | Reads lazily as the stream is consumed |
+| Memory | Holds all lines in a list | Can process sequentially without holding all lines |
+| Resource management | File is closed upon return | Caller must close the stream |
+| Multi-pass processing | Can iterate the List multiple times | Stream can only be consumed once |
+| Read errors | `IOException` | `UncheckedIOException` during lazy reading |
+| Best suited for | Small/medium files needing a list | Large files, line-by-line filtering/aggregation |
 
-`Files.lines` không đồng nghĩa với “luôn dùng bộ nhớ hằng số”. Stream có thể bị materialize nếu gọi `toList()`/`collect()`, hoặc giữ dữ liệu trung gian khi dùng các operation như `sorted()`; một dòng cực dài cũng cần bộ nhớ để tạo `String` của dòng đó.
+`Files.lines` does not mean "always uses constant memory." The stream can materialize if `toList()`/`collect()` is called, or retain intermediate data when using operations like `sorted()`; an extremely long single line also requires memory to allocate its `String`.
 
-Ví dụ sau vẫn giữ toàn bộ kết quả trong bộ nhớ, dù dùng `Files.lines`:
+The following example still holds all results in memory, even though it uses `Files.lines`:
 
-```java
+````java
 try (Stream<String> lines = Files.lines(path, StandardCharsets.UTF_8)) {
     List<String> all = lines.toList();
 }
-```
+````
 
-Nếu mục tiêu là xử lý file lớn, hãy dùng pipeline tiêu thụ dần như `filter(...).count()` hoặc ghi kết quả ra writer. Tránh `collect` toàn bộ dòng nếu không thật sự cần.
+If the goal is processing large files, use an incrementally consuming pipeline such as `filter(...).count()` or write results to a writer. Avoid `collect`ing all lines unless genuinely needed.
 
-Không nên mặc định gọi `.parallel()` để tăng tốc. Đọc file là thao tác I/O; lợi ích song song phụ thuộc cách phân tách dữ liệu, filesystem, workload và chi phí xử lý từng dòng. Đo hiệu năng trên dữ liệu thật trước khi quyết định.
+Do not call `.parallel()` by default to speed things up. File reading is an I/O operation; parallelism gains depend on splitting behavior, filesystem, workload, and per-line processing cost. Benchmark on real data before deciding.
 
-## 10. So sánh với các API đọc file khác
+## 10. Comparison with Other File-Reading APIs
 
-| API | Nội dung trả về | Newline | Charset mặc định |
+| API | Returned Content | Newlines | Default Charset |
 | --- | --- | --- | --- |
-| `Files.readAllLines(path)` | `List<String>` | Bỏ separator trong từng phần tử | UTF-8 |
-| `Files.lines(path)` | `Stream<String>` | Bỏ separator trong mỗi dòng | UTF-8 |
-| `Files.readString(path)` | Một `String` toàn bộ file | Giữ nguyên ký tự newline | UTF-8 |
-| `Files.readAllBytes(path)` | `byte[]` | Byte thô | Không decode |
-| `Files.newBufferedReader(path)` | `BufferedReader` | `readLine()` bỏ separator | UTF-8 |
-| `new BufferedReader(new InputStreamReader(in))` | `BufferedReader` | `readLine()` bỏ separator | Default charset của JVM ở tầng InputStreamReader |
+| `Files.readAllLines(path)` | `List<String>` | Strips separator in each element | UTF-8 |
+| `Files.lines(path)` | `Stream<String>` | Strips separator in each line | UTF-8 |
+| `Files.readString(path)` | One `String` for entire file | Preserves newline characters | UTF-8 |
+| `Files.readAllBytes(path)` | `byte[]` | Raw bytes | No decoding |
+| `Files.newBufferedReader(path)` | `BufferedReader` | `readLine()` strips separator | UTF-8 |
+| `new BufferedReader(new InputStreamReader(in))` | `BufferedReader` | `readLine()` strips separator | JVM default charset at InputStreamReader layer |
 
-Chọn API theo hình dạng dữ liệu cần xử lý:
+Choose the API based on the shape of data to process:
 
-- Cần một danh sách có thể duyệt nhiều lần và file vừa phải: `readAllLines`.
-- Cần lọc, đếm, tìm kiếm hoặc biến đổi từng dòng trong file lớn: `lines`.
-- Cần giữ newline hoặc parse toàn bộ văn bản: `readString`.
-- Cần byte gốc: `readAllBytes` hoặc byte stream.
-- Cần điều khiển vòng lặp, buffer hoặc xử lý lỗi theo từng bước: `newBufferedReader`.
+- Need a list that can be iterated multiple times and the file is moderate: `readAllLines`.
+- Need to filter, count, search, or transform line by line in a large file: `lines`.
+- Need to preserve newlines or parse the entire text: `readString`.
+- Need raw bytes: `readAllBytes` or byte streams.
+- Need explicit loop control, buffering, or step-by-step error handling: `newBufferedReader`.
 
-## 11. Ví dụ thực hành: đếm dòng lỗi trong log lớn
+## 11. Practical Example: Counting Error Lines in a Large Log
 
-Giả sử log UTF-8 có thể lớn và chỉ cần đếm số dòng chứa `ERROR`. Không cần tạo `List<String>`:
+Suppose a UTF-8 log can be large and you only need to count lines containing `ERROR`. There is no need to allocate a `List<String>`:
 
-```java
+````java
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -466,21 +466,21 @@ public class CountErrors {
 
             System.out.println("ERROR lines: " + count);
         } catch (IOException e) {
-            System.err.println("Không mở được log: " + e.getMessage());
+            System.err.println("Cannot open log: " + e.getMessage());
         } catch (UncheckedIOException e) {
-            System.err.println("Lỗi trong lúc đọc log: " + e.getCause());
+            System.err.println("Error while reading log: " + e.getCause());
         }
     }
 }
-```
+````
 
-Nếu cần ghi các dòng lỗi sang file mới, có thể dùng `Files.newBufferedWriter` trong cùng phạm vi quản lý tài nguyên. Khi đó phải quyết định options để ghi đè hay append và đảm bảo input không bị truncate nếu vô tình trỏ output về cùng file.
+If you need to write error lines to a new file, you can use `Files.newBufferedWriter` within the same resource-management scope. In that case, choose options for overwrite or append and ensure input is not truncated by accidentally pointing output to the same file.
 
-## 12. Kiểm thử hợp đồng charset và vòng đời
+## 12. Testing Charset Contract and Lifecycle
 
-Một kiểm thử đơn giản có thể tạo file UTF-8, xác minh hai API đọc cho kết quả tương đương:
+A simple test can create a UTF-8 file and verify both reading APIs produce equivalent results:
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -501,42 +501,41 @@ try {
     }
 
     if (!eager.equals(lazy)) {
-        throw new AssertionError("readAllLines và lines phải cho cùng các dòng");
+        throw new AssertionError("readAllLines and lines must produce the same lines");
     }
 
     if (!eager.equals(List.of("café", "", "Tiếng Việt 🌍"))) {
-        throw new AssertionError("Nội dung dòng không như mong đợi");
+        throw new AssertionError("Line contents did not match expectations");
     }
 } finally {
     Files.deleteIfExists(file);
 }
-```
+````
 
-Bài kiểm thử xác nhận:
+The test verifies:
 
-- Hai API dùng cùng hợp đồng UTF-8 khi không truyền charset.
-- Dòng trống ở giữa được giữ thành phần tử rỗng.
-- Separator cuối file không tạo thêm một dòng rỗng.
-- Stream được đóng ngay sau khi tiêu thụ.
+- Both APIs share the same UTF-8 contract when no charset is passed.
+- Blank lines in the middle are kept as empty elements.
+- A trailing separator at end-of-file does not generate an extra blank line.
+- The stream is closed right after consumption.
 
-Bổ sung kiểm thử byte malformed, charset ngoài UTF-8, file lớn, lỗi mở file và trường hợp pipeline kết thúc sớm như `findFirst()` để xác minh stream vẫn được đóng.
+Add tests for malformed bytes, non-UTF-8 charsets, large files, file-open errors, and early-termination cases like `findFirst()` to verify the stream is still closed.
 
-## 13. Những nhận định dễ nhầm
+## 13. Common Misconceptions
 
-- **“`Files.readAllLines(path)` dùng default charset của JVM.”** Sai. Overload không charset dùng UTF-8 theo hợp đồng Files API.
-- **“`Files.lines(path)` trả về List ngay lập tức.”** Sai. Nó trả `Stream<String>` và đọc lười khi tiêu thụ.
-- **“Terminal operation tự đóng stream.”** Sai. Phải gọi `close()`, thường bằng try-with-resources.
-- **“Không có dòng nào khớp thì `findFirst()` đóng file.”** Sai. Pipeline kết thúc, nhưng caller vẫn phải đóng stream.
-- **“`Files.lines` không dùng bộ nhớ.”** Sai. Nó đệm dữ liệu và tạo String theo dòng; pipeline có thể materialize kết quả.
-- **“Lỗi đọc trong `Files.lines` luôn là IOException.”** Sai. Lỗi mở file là `IOException`; lỗi phát sinh trong lúc stream đọc lười là `UncheckedIOException`.
-- **“`readAllLines` giữ nguyên newline.”** Sai. Separator không nằm trong từng phần tử.
-- **“Dùng `Files.lines(...).toList()` sẽ tiết kiệm bộ nhớ hơn `readAllLines`.”** Không. Cả hai cuối cùng đều giữ toàn bộ các dòng trong bộ nhớ.
+- **"`Files.readAllLines(path)` uses the JVM's default charset."** False. The no-charset overload uses UTF-8 per the Files API contract.
+- **"`Files.lines(path)` returns a List immediately."** False. It returns a `Stream<String>` and reads lazily upon consumption.
+- **"A terminal operation closes the stream automatically."** False. You must call `close()`, typically via try-with-resources.
+- **"If no line matches, `findFirst()` closes the file."** False. The pipeline terminates, but the caller must still close the stream.
+- **"`Files.lines` uses no memory."** False. It buffers data and allocates Strings per line; the pipeline may also materialize results.
+- **"Read errors in `Files.lines` are always IOException."** False. Opening the file throws `IOException`; errors during lazy stream reading throw `UncheckedIOException`.
+- **"`readAllLines` preserves newlines."** False. Separators are not included in each element.
+- **"Using `Files.lines(...).toList()` saves more memory than `readAllLines`."** No. Both end up holding all lines in memory.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): hợp đồng `readAllLines`, `lines`, charset, lazy stream và ngoại lệ.
-- [Stream — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): terminal operations, stream lifecycle và `close()`.
-- [UncheckedIOException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/UncheckedIOException.html): biểu diễn unchecked của lỗi I/O.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset từ Java 18 và phạm vi tác động.
-- [StandardCharsets — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): các charset chuẩn như UTF-8 và ISO-8859-1.
-
+- [Files — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): contracts for `readAllLines`, `lines`, charsets, lazy streams, and exceptions.
+- [Stream — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): terminal operations, stream lifecycle, and `close()`.
+- [UncheckedIOException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/UncheckedIOException.html): unchecked representation of I/O errors.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset from Java 18 and scope of impact.
+- [StandardCharsets — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard charsets such as UTF-8 and ISO-8859-1.

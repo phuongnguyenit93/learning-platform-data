@@ -1,21 +1,21 @@
-# Đăng ký provider trên classpath bằng META-INF/services và đóng gói đúng tên lớp triển khai
+# Registering a Provider on the Classpath via META-INF/services and Packaging the Exact Implementation Class Name
 
-> **Phạm vi:** Bài thuộc chương **Resolver SPI** của `JAVA_VERSION_JAVA18`. JEP 418 (Java 18) cho phép ứng dụng cung cấp `InetAddressResolverProvider` để thay đổi cách `InetAddress` phân giải tên. Bài này hướng dẫn đăng ký provider bằng **service configuration file** trên classpath, biên dịch và đóng gói đúng cấu trúc JAR, xác nhận provider được phát hiện và xử lý lỗi cấu hình. Đây là các API và quy tắc `ServiceLoader` vẫn còn áp dụng trên JDK hiện đại; không dùng cơ chế nội bộ hoặc legacy.
+> **Scope:** This lesson belongs to the **Resolver SPI** chapter of `JAVA_VERSION_JAVA18`. JEP 418 (Java 18) lets applications supply an `InetAddressResolverProvider` to customize how `InetAddress` resolves names. This lesson covers registering a provider via a **service configuration file** on the classpath, compiling and packaging the proper JAR layout, verifying provider discovery, and troubleshooting configuration errors. These APIs and `ServiceLoader` rules still apply on modern JDKs; no internal or legacy mechanisms are used.
 
-## 1. Hai đối tượng khác nhau: service provider và resolver
+## 1. Two Distinct Objects: Service Provider and Resolver
 
-JEP 418 định nghĩa hai vai trò:
+JEP 418 defines two roles:
 
-- `java.net.spi.InetAddressResolverProvider`: **service provider**, do JDK phát hiện và dùng để tạo resolver.
-- `java.net.spi.InetAddressResolver`: **resolver**, có phương thức `lookupByName(String, LookupPolicy)` và `lookupByAddress(byte[])` để thực sự tra cứu địa chỉ và hostname.
+- `java.net.spi.InetAddressResolverProvider`: the **service provider**, discovered by the JDK and used to create the resolver.
+- `java.net.spi.InetAddressResolver`: the **resolver**, whose `lookupByName(String, LookupPolicy)` and `lookupByAddress(byte[])` methods actually look up addresses and hostnames.
 
-Khi ứng dụng gọi một API như `InetAddress.getByName("service.lab.invalid")` lần đầu sau khi VM đã khởi động đầy đủ, JDK sử dụng `ServiceLoader` với **system class loader** để tìm `InetAddressResolverProvider`. Provider được chọn sẽ được gọi `get(Configuration)` để tạo resolver dùng chung ở phạm vi JVM.
+When an application calls an API such as `InetAddress.getByName("service.lab.invalid")` for the first time after the VM has fully booted, the JDK uses `ServiceLoader` with the **system class loader** to find `InetAddressResolverProvider`. The selected provider has `get(Configuration)` invoked to create the JVM-wide shared resolver.
 
 ~~~text
 java -cp "app;provider.jar" Demo
                   │
                   ▼
-      System class loader thấy provider.jar
+      System class loader sees provider.jar
                   │
                   ▼
 META-INF/services/java.net.spi.InetAddressResolverProvider
@@ -24,7 +24,7 @@ META-INF/services/java.net.spi.InetAddressResolverProvider
     example.resolver.DemoResolverProvider
                   │
                   ▼
-       public constructor không tham số
+       public no-argument constructor
                   │
                   ▼
        provider.get(Configuration)
@@ -36,19 +36,19 @@ META-INF/services/java.net.spi.InetAddressResolverProvider
      lookupByName / lookupByAddress
 ~~~
 
-**Điểm quyết định:** Tên *service* dùng để đặt tên tệp là `java.net.spi.InetAddressResolverProvider`; tên *provider implementation* được ghi **bên trong** tệp. Hai tên không thể hoán đổi cho nhau.
+**Crucial distinction:** The *service* name used to name the file is `java.net.spi.InetAddressResolverProvider`; the *provider implementation* class name is written **inside** the file. The two names are not interchangeable.
 
-## 2. Đường dẫn service file phải chính xác tuyệt đối
+## 2. The Service File Path Must Be Exact
 
-Trong JAR dùng trên classpath, `ServiceLoader` tìm resource:
+In a JAR used on the classpath, `ServiceLoader` looks for the resource:
 
 ~~~text
 META-INF/services/java.net.spi.InetAddressResolverProvider
 ~~~
 
-Tên tệp là **binary name đầy đủ của lớp service**, không phải tên lớp triển khai, không phải tên module và cũng không có phần mở rộng `.txt`.
+The filename is the **full binary name of the service class**, not the implementation class name, not a module name, and with no `.txt` extension.
 
-Giả sử provider thuộc package `example.resolver` và có lớp:
+Suppose the provider belongs to package `example.resolver` and has the class:
 
 ~~~java
 package example.resolver;
@@ -59,49 +59,49 @@ public final class DemoResolverProvider
 }
 ~~~
 
-Nội dung của service configuration file là một dòng:
+The content of the service configuration file is a single line:
 
 ~~~text
 example.resolver.DemoResolverProvider
 ~~~
 
-Đối chiếu:
+Comparison:
 
-| Thành phần | Giá trị đúng | Không dùng |
+| Part | Correct Value | Do Not Use |
 |---|---|---|
-| Thư mục resource | `META-INF/services/` | `META-INF/service/`, `meta-inf/services/` |
-| Tên file service | `java.net.spi.InetAddressResolverProvider` | `InetAddressResolver`, `DemoResolverProvider` |
-| Nội dung file | `example.resolver.DemoResolverProvider` | `DemoResolverProvider`, đường dẫn `example/resolver/...` |
-| Encoding | UTF-8 | File cấu hình sai encoding hoặc có dấu BOM không được nhận diện đúng |
-| Vị trí trong JAR | Resource ở **gốc archive** | `resources/META-INF/services/...` nằm sâu bên trong archive |
+| Resource directory | `META-INF/services/` | `META-INF/service/`, `meta-inf/services/` |
+| Service filename | `java.net.spi.InetAddressResolverProvider` | `InetAddressResolver`, `DemoResolverProvider` |
+| File content | `example.resolver.DemoResolverProvider` | `DemoResolverProvider`, path `example/resolver/...` |
+| Encoding | UTF-8 | Config file with wrong encoding or unrecognized BOM |
+| Location in JAR | Resource at **archive root** | `resources/META-INF/services/...` nested deeper in archive |
 
-Tên package và tên lớp **phân biệt chữ hoa/chữ thường**, bất kể một số filesystem khi phát triển không phân biệt chữ hoa/chữ thường.
+Package and class names are **case-sensitive**, regardless of whether some development filesystems are case-insensitive.
 
-### Quy tắc nội dung file
+### File Content Rules
 
-Theo đặc tả `ServiceLoader`, provider configuration file:
+Per the `ServiceLoader` specification, a provider configuration file:
 
-- Được mã hóa **UTF-8**. Nên lưu UTF-8 không BOM để không có ký tự thừa trước tên lớp đầu tiên.
-- Ghi **mỗi tên lớp provider trên một dòng**; dùng fully qualified binary name.
-- Cho phép dòng trống và khoảng trắng/tab quanh tên lớp.
-- Cho phép ghi chú bắt đầu bằng ký tự `#`; phần sau `#` trên cùng dòng bị bỏ qua.
-- Có thể chứa nhiều tên provider, nhưng với Resolver SPI nên hạn chế vì JDK chọn provider đầu tiên được phát hiện và thứ tự đó không được bảo đảm.
-- Nếu tên cùng một provider lặp lại, `ServiceLoader` bỏ qua bản ghi trùng.
+- Must be encoded in **UTF-8**. Save as UTF-8 without BOM so no stray characters precede the first class name.
+- Lists **one provider class name per line**; use the fully qualified binary name.
+- Allows blank lines and spaces/tabs around the class name.
+- Allows comments starting with `#`; text after `#` on the same line is ignored.
+- May contain multiple provider names, though for the Resolver SPI this should be avoided because the JDK selects the first discovered provider and that order is not guaranteed.
+- If the same provider name appears multiple times, `ServiceLoader` ignores duplicates.
 
-Ví dụ file hợp lệ:
+Valid file example:
 
 ~~~text
-# Service provider cho bài thực hành
+# Service provider for lab exercise
 example.resolver.DemoResolverProvider
 ~~~
 
-Để giảm rủi ro khi đóng gói, một provider trong một file cấu hình là lựa chọn dễ kiểm soát nhất.
+To minimize packaging mistakes, one provider per configuration file is the easiest setup to control.
 
-## 3. Cấu trúc dự án minh họa
+## 3. Illustrative Project Structure
 
-Ta sẽ tạo một provider ánh xạ hostname `service.lab.invalid` đến địa chỉ IPv4 tài liệu `203.0.113.17`, rồi chuyển hostname/IP khác cho resolver tích hợp của JDK. Tên miền `.invalid` và dải `203.0.113.0/24` phù hợp cho ví dụ, không nhằm trỏ tới máy chủ thật.
+We will build a provider that maps the hostname `service.lab.invalid` to documentation IPv4 address `203.0.113.17`, and delegates other hostnames/IPs to the JDK's built-in resolver. The `.invalid` domain and `203.0.113.0/24` range are appropriate for examples and do not target any real server.
 
-Cấu trúc thư mục:
+Directory layout:
 
 ~~~text
 classpath-resolver-demo/
@@ -114,17 +114,17 @@ classpath-resolver-demo/
 │   └── META-INF/
 │       └── services/
 │           └── java.net.spi.InetAddressResolverProvider
-└── build/                    # được tạo khi biên dịch
+└── build/                    # created during compilation
     ├── classes/
     ├── app/
     └── resolver-provider.jar
 ~~~
 
-Đây là dự án **classpath**: không tạo `module-info.java` và không dùng `--module-path` trong lệnh chạy minh họa. Những phần khác biệt với JPMS được giải thích ở phần sau.
+This is a **classpath** project: no `module-info.java` is created and `--module-path` is not used in the demo run commands. Differences from JPMS are explained later.
 
-## 4. Triển khai lớp provider đúng hợp đồng
+## 4. Implementing the Provider Class Per Contract
 
-Tệp `src/example/resolver/DemoResolverProvider.java`:
+File `src/example/resolver/DemoResolverProvider.java`:
 
 ~~~java
 package example.resolver;
@@ -146,8 +146,8 @@ public final class DemoResolverProvider
             (byte) 203, 0, 113, 17
     };
 
-    // Quan trọng đối với provider trên classpath:
-    // public, không tham số, không khởi tạo mạng hoặc gọi DNS.
+    // Important for a classpath provider:
+    // public, no-argument, no network init or DNS calls.
     public DemoResolverProvider() {
     }
 
@@ -160,7 +160,7 @@ public final class DemoResolverProvider
     public InetAddressResolver get(Configuration configuration) {
         Objects.requireNonNull(configuration, "configuration");
 
-        // Resolver do JDK cung cấp để ủy quyền những tên ngoài phạm vi.
+        // JDK-supplied resolver to delegate out-of-scope names.
         InetAddressResolver builtIn = configuration.builtinResolver();
 
         return new InetAddressResolver() {
@@ -172,17 +172,17 @@ public final class DemoResolverProvider
                 Objects.requireNonNull(policy, "policy");
 
                 if (!MANAGED_HOST.equalsIgnoreCase(host)) {
-                    // KHÔNG dùng InetAddress.getAllByName(host) ở đây.
+                    // Do NOT use InetAddress.getAllByName(host) here.
                     return builtIn.lookupByName(host, policy);
                 }
 
-                // Mapping nội bộ chỉ có địa chỉ IPv4.
+                // Internal mapping only has an IPv4 address.
                 if ((policy.characteristics() & LookupPolicy.IPV4) == 0) {
                     throw new UnknownHostException(
                             "No requested address family for " + host);
                 }
 
-                // Tạo InetAddress từ byte có sẵn, không truy vấn DNS.
+                // Construct InetAddress from known bytes, no DNS query.
                 return Stream.of(
                         InetAddress.getByAddress(host, MANAGED_IP));
             }
@@ -200,7 +200,7 @@ public final class DemoResolverProvider
                     return MANAGED_HOST;
                 }
 
-                // KHÔNG gọi getCanonicalHostName() để fallback.
+                // Do NOT call getCanonicalHostName() for fallback.
                 return builtIn.lookupByAddress(addr);
             }
         };
@@ -208,19 +208,19 @@ public final class DemoResolverProvider
 }
 ~~~
 
-Các điểm cần nhớ khi `ServiceLoader` tạo lớp trên classpath:
+Points to remember when `ServiceLoader` instantiates a class on the classpath:
 
-1. Lớp provider phải là lớp concrete `public`, được load bằng class loader mà JDK sử dụng và là subtype của `InetAddressResolverProvider`.
-2. Có **constructor `public` không tham số** để `ServiceLoader` tạo instance; tránh phụ thuộc vào constructor nhận DI container, database client hoặc tham số cấu hình.
-3. Ghi đúng tên đầy đủ `example.resolver.DemoResolverProvider` vào service configuration file.
-4. Triển khai `name()` và `get(Configuration)`. Tên từ `name()` hữu ích cho chẩn đoán nhưng không điều khiển thứ tự lựa chọn provider.
-5. Giữ constructor và `get` nhẹ. Nếu provider hoặc resolver trong lúc khởi tạo gọi lại `InetAddress.getByName(...)`, có thể tạo chu trình nạp lớp hoặc đệ quy.
+1. The provider class must be a `public` concrete class, loaded by the class loader used by the JDK, and a subtype of `InetAddressResolverProvider`.
+2. It must have a **`public` no-argument constructor** for `ServiceLoader` to instantiate; avoid constructors expecting a DI container, database client, or configuration parameters.
+3. Put the exact fully qualified name `example.resolver.DemoResolverProvider` into the service configuration file.
+4. Implement `name()` and `get(Configuration)`. The name from `name()` aids diagnostics but does not govern provider selection order.
+5. Keep the constructor and `get` lightweight. If the provider or resolver calls back into `InetAddress.getByName(...)` during initialization, it can cause class loading cycles or recursion.
 
-Provider này cung cấp cả forward lẫn reverse lookup. Với hostname/IP ngoài phạm vi quản lý, nó ủy quyền trực tiếp qua `Configuration.builtinResolver()` để giữ hành vi hệ thống mà không quay vòng lại API `InetAddress`.
+This provider supports both forward and reverse lookups. For hostnames/IPs outside its managed scope, it delegates directly via `Configuration.builtinResolver()` to preserve system behavior without looping back through `InetAddress`.
 
-## 5. Viết ứng dụng kiểm chứng có thể chạy độc lập
+## 5. Writing a Standalone Verification Application
 
-Tệp `src/Demo.java`:
+File `src/Demo.java`:
 
 ~~~java
 import java.net.InetAddress;
@@ -229,8 +229,8 @@ import java.util.ServiceLoader;
 
 public final class Demo {
     public static void main(String[] args) throws Exception {
-        // Chẩn đoán: tìm provider qua system class loader,
-        // đúng loader mà InetAddress sử dụng để tìm service.
+        // Diagnostics: discover providers via the system class loader,
+        // the exact loader InetAddress uses to locate the service.
         var providers = ServiceLoader.load(
                 InetAddressResolverProvider.class,
                 ClassLoader.getSystemClassLoader());
@@ -240,7 +240,7 @@ public final class Demo {
                 .forEach(name -> System.out.println(
                         "Discovered provider: " + name));
 
-        // API ứng dụng bình thường: resolver được JDK chọn.
+        // Normal application API: resolver is selected by the JDK.
         InetAddress result =
                 InetAddress.getByName("service.lab.invalid");
 
@@ -249,22 +249,22 @@ public final class Demo {
 }
 ~~~
 
-Kết quả khi đúng provider được phát hiện và được chọn:
+Output when the right provider is discovered and selected:
 
 ~~~text
 Discovered provider: example.resolver.DemoResolverProvider
 Resolved: 203.0.113.17
 ~~~
 
-Dòng chẩn đoán `Discovered provider` chứng minh `ServiceLoader` tìm thấy lớp, nhưng **không bảo đảm** rằng nó sẽ là provider được JDK chọn khi có nhiều provider. Dòng `Resolved` kiểm chứng kết quả phân giải từ cấu hình hiện tại của JVM.
+The diagnostic line `Discovered provider` proves `ServiceLoader` found the class, yet **does not guarantee** it will be the provider selected by the JDK if multiple providers exist. The `Resolved` line verifies the actual resolution result under the current JVM configuration.
 
-Đây là ví dụ dành cho JDK 18 trở lên. `var` và `ServiceLoader.Provider.type()` đã có trước Java 18, không phụ thuộc API đang ở giai đoạn preview.
+This example targets JDK 18 and above. `var` and `ServiceLoader.Provider.type()` existed prior to Java 18 and do not depend on preview APIs.
 
-## 6. Biên dịch, đóng gói JAR và chạy trên classpath
+## 6. Compiling, Packaging the JAR, and Running on the Classpath
 
-Các lệnh sau dành cho **PowerShell trên Windows**, chạy từ thư mục `classpath-resolver-demo`. Không cần Maven hay Gradle để hiểu cơ chế classpath.
+The following commands are for **Windows PowerShell**, run from the `classpath-resolver-demo` directory. Neither Maven nor Gradle is needed to understand the classpath mechanism.
 
-### 6.1. Tạo thư mục build và biên dịch
+### 6.1. Creating Build Directories and Compiling
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path build/classes, build/app | Out-Null
@@ -274,90 +274,90 @@ javac -d build/classes src/example/resolver/DemoResolverProvider.java
 javac -d build/app src/Demo.java
 ~~~
 
-Ở bước này, `javac` chỉ biên dịch file Java thành `.class`. **Nó không tự đưa resource `META-INF/services` vào `build/classes`** chỉ vì resource nằm trong thư mục `resources`.
+In this step, `javac` only compiles Java files into `.class` files. **It does not automatically copy the `META-INF/services` resource into `build/classes`** simply because the resource sits in the `resources` directory.
 
-### 6.2. Đưa cả class file lẫn service resource vào cùng JAR
+### 6.2. Packaging Both Class Files and the Service Resource into the Same JAR
 
 ~~~powershell
 jar --create --file build/resolver-provider.jar -C build/classes . -C resources .
 ~~~
 
-Giải thích:
+Explanation:
 
-- `-C build/classes .` thêm các class file nằm dưới `build/classes` vào gốc archive.
-- `-C resources .` thêm nội dung thư mục `resources` vào gốc archive, bao gồm `META-INF/services/...`.
-- JAR tạo ra chứa **cả implementation class và provider configuration file**, nên dễ triển khai bằng một file duy nhất.
+- `-C build/classes .` adds the class files under `build/classes` to the archive root.
+- `-C resources .` adds the contents of the `resources` directory to the archive root, including `META-INF/services/...`.
+- The resulting JAR contains **both the implementation class and the provider configuration file**, making single-file deployment straightforward.
 
-Cách đóng gói này được khuyến nghị trong bài học vì giảm rủi ro tệp service nằm trong một JAR nhưng lớp implementation lại không có trên classpath. Tuy nhiên, đặc tả `ServiceLoader` vẫn cho phép resource và lớp provider nằm ở hai JAR khác nhau **nếu class loader nhìn thấy cả hai**.
+This packaging style is recommended in this lesson because it reduces the risk of having the service file in one JAR while the implementation class is missing from the classpath. However, the `ServiceLoader` specification still allows the resource and provider class to live in separate JARs **if the class loader can see both**.
 
-### 6.3. Kiểm tra nội dung JAR trước khi chạy
+### 6.3. Inspecting JAR Contents Before Running
 
 ~~~powershell
 jar --list --file build/resolver-provider.jar
 ~~~
 
-Các mục tối thiểu cần xuất hiện:
+Minimum entries that must appear:
 
 ~~~text
 META-INF/services/java.net.spi.InetAddressResolverProvider
 example/resolver/DemoResolverProvider.class
 ~~~
 
-Có thể còn có `META-INF/MANIFEST.MF` và các thư mục trung gian. Đó là bình thường.
+`META-INF/MANIFEST.MF` and intermediate directories may also appear. That is normal.
 
-Nếu thấy:
+If you see:
 
 ~~~text
 resources/META-INF/services/java.net.spi.InetAddressResolverProvider
 ~~~
 
-thì cấu trúc JAR đã sai: resource bị lồng dưới `resources`, `ServiceLoader` sẽ không tìm ở đường dẫn chuẩn. Hãy sửa lệnh đóng gói để đưa **nội dung** thư mục resources vào gốc archive.
+then the JAR layout is wrong: the resource is nested under `resources`, and `ServiceLoader` will not find it at the standard path. Fix the packaging command to place the **contents** of the resources directory at the archive root.
 
-### 6.4. Chạy ứng dụng
+### 6.4. Running the Application
 
 ~~~powershell
 java -cp "build/app;build/resolver-provider.jar" Demo
 ~~~
 
-Dấu phân cách classpath trên Windows là dấu chấm phẩy `;`. Trên Linux/macOS, đổi thành dấu hai chấm `:`:
+The classpath separator on Windows is the semicolon `;`. On Linux/macOS, change it to a colon `:`:
 
 ~~~shell
 java -cp "build/app:build/resolver-provider.jar" Demo
 ~~~
 
-Nếu ứng dụng và provider đều đặt trong một JAR chung, vẫn phải bảo đảm resource `META-INF/services/...` và class provider nằm đúng vị trí trong JAR ấy. Không cần `Class-Path` trong manifest khi đã truyền đầy đủ `-cp` trong lệnh chạy.
+If both the application and provider are placed in a single combined JAR, still ensure the `META-INF/services/...` resource and provider class sit at the proper locations in that JAR. `Class-Path` in the manifest is unnecessary when the full `-cp` is passed on the command line.
 
-## 7. Quy trình chẩn đoán khi provider không được nạp
+## 7. Diagnostic Workflow When the Provider Is Not Loaded
 
-Khi tên `service.lab.invalid` không phân giải thành `203.0.113.17`, đừng vội sửa logic `lookupByName`. Kiểm tra từng tầng theo thứ tự:
+When `service.lab.invalid` fails to resolve to `203.0.113.17`, do not rush to modify `lookupByName` logic. Check each layer in order:
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Không có dòng `Discovered provider` | JAR hoặc service resource không nằm trên classpath. | Kiểm tra `-cp` và `jar --list`. |
-| Có JAR nhưng provider không được phát hiện | File service đặt sai đường dẫn hoặc sai tên service. | Tìm đúng `META-INF/services/java.net.spi.InetAddressResolverProvider`. |
-| Provider name trong file không load được | Sai package, sai tên class hoặc thiếu dependency. | So khớp với `package` và vị trí `.class` trong JAR. |
-| `ServiceConfigurationError` | Service file hỏng; class không load được; subtype/constructor không hợp lệ. | Kiểm tra UTF-8, cấu trúc file, public no-args constructor và classpath. |
-| Provider được phát hiện nhưng kết quả không theo ý muốn | JVM chọn provider khác do có nhiều provider. | Liệt kê provider được tìm thấy, loại bỏ provider không mong muốn. |
-| Kết quả khác sau khi sửa JAR | Resolver đã được cài trong JVM hiện tại hoặc có cache. | Chạy bằng **tiến trình JVM mới**. |
-| Chỉ gặp lỗi khi đóng gói fat/uber-JAR | Các file service bị ghi đè khi merge dependency. | Cấu hình cơ chế merge `META-INF/services` của công cụ đóng gói. |
-| Chạy qua module path không thấy provider | JAR được triển khai theo JPMS/automatic module khác classpath. | Dùng `module-info.java` với `provides ... with ...` cho named module. |
+| No `Discovered provider` line | JAR or service resource is not on the classpath. | Inspect `-cp` and `jar --list`. |
+| JAR is present, yet provider is not discovered | Service file has wrong path or wrong service name. | Verify exact path `META-INF/services/java.net.spi.InetAddressResolverProvider`. |
+| Provider name in file cannot be loaded | Wrong package, wrong class name, or missing dependency. | Match against `package` and `.class` location inside the JAR. |
+| `ServiceConfigurationError` | Corrupted service file; class unloadable; invalid subtype/constructor. | Check UTF-8, file format, public no-args constructor, and classpath. |
+| Provider discovered, yet results do not match expectations | JVM chose another provider because multiple providers exist. | List discovered providers and remove unintended ones. |
+| Different result after updating JAR | Resolver was already installed in the current JVM or cached. | Run in a **fresh JVM process**. |
+| Fails only when building a fat/uber-JAR | Service files overwrote each other while merging dependencies. | Configure the packaging tool's `META-INF/services` merge strategy. |
+| Running via module path does not see provider | JAR deployed as JPMS/automatic module differs from classpath. | Use `module-info.java` with `provides ... with ...` for named modules. |
 
-### Không bỏ qua ServiceConfigurationError
+### Do Not Ignore ServiceConfigurationError
 
-`ServiceLoader` có thể ném `ServiceConfigurationError` nếu file cấu hình không hợp lệ, lớp provider không tồn tại, không phải subtype của service hoặc không có constructor phù hợp.
+`ServiceLoader` can throw `ServiceConfigurationError` if the configuration file is invalid, the provider class does not exist, is not a subtype of the service, or lacks a suitable constructor.
 
-Nếu JDK đã phát hiện một provider nhưng việc khởi tạo resolver thất bại, **không có bảo đảm** rằng JDK sẽ bỏ qua lỗi và tự chuyển sang resolver tích hợp. Javadoc `InetAddressResolverProvider` quy định exception/error từ việc tạo custom resolver được truyền về caller kích hoạt lookup.
+If the JDK discovers a provider yet resolver creation fails, **there is no guarantee** the JDK will ignore the error and automatically fall back to the built-in resolver. The `InetAddressResolverProvider` Javadoc specifies that exceptions/errors from creating a custom resolver are propagated to the caller that triggered the lookup.
 
-Vì vậy cần tách biệt:
+Therefore, keep these distinct:
 
-- **Không tìm thấy provider:** JDK có thể sử dụng resolver tích hợp.
-- **Tìm thấy provider nhưng lỗi khi nạp/tạo resolver:** cần sửa lỗi provider hoặc service configuration; không coi đây là cơ chế fallback.
+- **No provider found:** the JDK can use the built-in resolver.
+- **Provider found, yet loading/creating the resolver fails:** fix the provider or service configuration error; do not treat this as a fallback mechanism.
 
-## 8. Classpath và module path không phải hai cách gọi tương đương
+## 8. Classpath and Module Path Are Not Equivalent Invocation Modes
 
-Bài này dùng resource `META-INF/services`, phù hợp với provider trong JAR trên **application classpath**.
+This lesson uses the `META-INF/services` resource, suited for providers in a JAR on the **application classpath**.
 
-Khi triển khai provider dưới dạng **named module**, cơ chế khai báo chuẩn là:
+When deploying a provider as a **named module**, the standard declaration mechanism is:
 
 ~~~java
 module demo.resolver {
@@ -366,64 +366,64 @@ module demo.resolver {
 }
 ~~~
 
-Trong trường hợp đó, lớp provider được xác định bằng `provides ... with ...` trong `module-info.java`. Module phải có mặt trong module graph khi JVM chạy, chẳng hạn bằng `--module-path` và cách resolve module thích hợp.
+In that case, the provider class is declared via `provides ... with ...` in `module-info.java`. The module must be present in the module graph when the JVM runs, such as via `--module-path` and appropriate module resolution.
 
-| Kiểu triển khai | Nơi khai báo service |
+| Deployment Mode | Where Service Is Declared |
 |---|---|
 | Classpath JAR | `META-INF/services/java.net.spi.InetAddressResolverProvider` |
-| Named module (JPMS) | `module-info.java` với `provides ... with ...` |
+| Named module (JPMS) | `module-info.java` with `provides ... with ...` |
 
-Đừng nghĩ chỉ cần di chuyển JAR từ `-cp` sang `--module-path` là mọi cơ chế đăng ký sẽ có cùng hợp đồng. Hãy xác định ứng dụng đang dùng classpath hay module path để chọn cách đăng ký rõ ràng. `ServiceLoader` có các quy tắc riêng cho automatic modules, nhưng triển khai dưới dạng named module với `provides` là cách dễ kiểm soát nhất nếu dự án đã dùng JPMS.
+Do not assume simply moving a JAR from `-cp` to `--module-path` preserves the exact same registration contract. Determine whether the application uses the classpath or module path so you choose the registration method explicitly. `ServiceLoader` has specific rules for automatic modules, yet deploying as a named module with `provides` is the most controllable approach when a project already uses JPMS.
 
-## 9. Lưu ý về thứ tự provider và vòng đời trong JVM
+## 9. Notes on Provider Ordering and Lifecycle in the JVM
 
-Javadoc `InetAddressResolverProvider` quy định:
+The `InetAddressResolverProvider` Javadoc specifies:
 
-- JVM duy trì **một resolver dùng chung** cho `InetAddress` sau khi khởi tạo.
-- Provider được tìm qua `ServiceLoader` dùng system class loader.
-- **Provider đầu tiên** theo thứ tự discovery do implementation quyết định được dùng để tạo resolver.
-- Không có hợp đồng chọn provider theo tên `name()`, tên lớp, tên file JAR hoặc thứ tự ta mong muốn trên classpath.
+- The JVM maintains **one shared resolver** for `InetAddress` after initialization.
+- Providers are discovered via `ServiceLoader` using the system class loader.
+- **The first provider** in implementation-defined discovery order is used to create the resolver.
+- There is no contract selecting providers by `name()`, class name, JAR filename, or your expected classpath order.
 
-Nếu hệ thống cần nhiều cách phân giải, đừng đóng gói nhiều provider rồi dựa vào thứ tự để chọn một. Nên có **một provider điều phối**, thực hiện lookup nội bộ trước và ủy quyền phần còn lại cho `configuration.builtinResolver()`.
+If a system needs multiple resolution strategies, do not package multiple providers and rely on order to select one. Have **one coordinating provider** perform internal lookups first and delegate the remainder to `configuration.builtinResolver()`.
 
-Một lưu ý khác: việc gọi `ServiceLoader.reload()` trong ứng dụng không phải cơ chế thay thế resolver đã được `InetAddress` cài dùng chung. Khi sửa nội dung provider JAR hoặc service file, hãy kiểm chứng từ **JVM mới**.
+Another note: calling `ServiceLoader.reload()` in application code is not a mechanism to replace the shared resolver already installed by `InetAddress`. When modifying the provider JAR or service file, verify in a **fresh JVM**.
 
-Các lookup xảy ra trước khi VM khởi động hoàn tất có thể dùng resolver tích hợp. Vì vậy đặt code nạp provider trong static initializer của ứng dụng không phải cách đáng tin cậy để “ép” chọn provider sớm hơn. Hãy đăng ký đúng classpath trước khi khởi chạy JVM.
+Lookups occurring before VM initialization completes may use the built-in resolver. Thus, placing provider-loading code inside an application's static initializer is not a reliable way to "force" earlier provider selection. Configure the classpath properly before launching the JVM.
 
-## 10. Checklist đóng gói và kiểm chứng
+## 10. Packaging and Verification Checklist
 
-| Bước | Điều cần đạt |
+| Step | Criterion to Meet |
 |---|---|
-| 1. Lớp provider | `public`, concrete, `extends InetAddressResolverProvider`. |
-| 2. Constructor | Có `public DemoResolverProvider()` không tham số, không làm việc mạng. |
-| 3. Tên service file | Chính xác `META-INF/services/java.net.spi.InetAddressResolverProvider`. |
-| 4. Nội dung file | Tên đầy đủ `example.resolver.DemoResolverProvider`, UTF-8. |
-| 5. Vị trí resource | Được đóng vào **gốc JAR**, không nằm dưới `resources/`. |
-| 6. Class implementation | Có `example/resolver/DemoResolverProvider.class` trong JAR hoặc dependency nhìn thấy từ class loader. |
-| 7. Runtime classpath | `java -cp` chứa JAR provider và các dependency cần thiết. |
-| 8. Phát hiện provider | `ServiceLoader` liệt kê đúng implementation. |
-| 9. Hành vi | `InetAddress.getByName("service.lab.invalid")` trả `203.0.113.17`. |
-| 10. Fallback | Hostname ngoài vùng quản lý ủy quyền cho resolver tích hợp. |
-| 11. Không có lỗi cấu hình | Không gặp `ServiceConfigurationError` hoặc exception khi tạo resolver. |
-| 12. Kiểm tra lại | Dùng JVM mới sau mỗi lần thay đổi JAR/service file. |
+| 1. Provider class | `public`, concrete, `extends InetAddressResolverProvider`. |
+| 2. Constructor | Has no-argument `public DemoResolverProvider()`, no networking. |
+| 3. Service filename | Exact `META-INF/services/java.net.spi.InetAddressResolverProvider`. |
+| 4. File content | Full name `example.resolver.DemoResolverProvider`, UTF-8. |
+| 5. Resource location | Packaged at **JAR root**, not under `resources/`. |
+| 6. Implementation class | `example/resolver/DemoResolverProvider.class` present in the JAR or a dependency visible to the class loader. |
+| 7. Runtime classpath | `java -cp` includes the provider JAR and required dependencies. |
+| 8. Provider discovery | `ServiceLoader` lists the exact implementation. |
+| 9. Behavior | `InetAddress.getByName("service.lab.invalid")` returns `203.0.113.17`. |
+| 10. Fallback | Out-of-scope hostnames delegate to the built-in resolver. |
+| 11. No configuration errors | No `ServiceConfigurationError` or exceptions when creating the resolver. |
+| 12. Retest | Use a fresh JVM after every JAR/service file change. |
 
-## 11. Câu hỏi tự đánh giá
+## 11. Self-Assessment Questions
 
-1. Tại sao tên file dưới `META-INF/services` phải là `java.net.spi.InetAddressResolverProvider` mà không phải `InetAddressResolver`?
-2. Tại sao nội dung file service phải ghi `example.resolver.DemoResolverProvider` thay vì `DemoResolverProvider`?
-3. Dùng `javac -d build/classes` có tự sao chép file trong `resources/META-INF/services` hay không?
-4. Nếu `jar --list` cho thấy `resources/META-INF/services/...`, lỗi đóng gói nằm ở đâu?
-5. Khi có nhiều provider, `name()` có quyết định provider nào được chọn không?
-6. Khi thấy `ServiceConfigurationError`, có được giả định JDK sẽ luôn fallback về resolver tích hợp không?
-7. Vì sao gọi `ServiceLoader.load(...)` trong ứng dụng để liệt kê provider không đủ chứng minh provider đó đã được `InetAddress` chọn?
-8. Khi chuyển sang named module, cách khai báo provider thay đổi thế nào?
-9. Tại sao sau khi thay JAR nên kiểm thử lại trong JVM mới?
+1. Why must the filename under `META-INF/services` be `java.net.spi.InetAddressResolverProvider` rather than `InetAddressResolver`?
+2. Why must the service file contain `example.resolver.DemoResolverProvider` instead of `DemoResolverProvider`?
+3. Does `javac -d build/classes` automatically copy files in `resources/META-INF/services`?
+4. If `jar --list` shows `resources/META-INF/services/...`, where is the packaging error?
+5. When multiple providers are present, does `name()` decide which provider is selected?
+6. When encountering `ServiceConfigurationError`, can you assume the JDK will always fall back to the built-in resolver?
+7. Why is calling `ServiceLoader.load(...)` in the application to list providers insufficient to prove `InetAddress` selected that provider?
+8. When switching to a named module, how does the provider declaration change?
+9. Why should you retest in a fresh JVM after replacing the JAR?
 
-**Ghi nhớ:** Trên classpath, đăng ký resolver provider bằng resource UTF-8 **`META-INF/services/java.net.spi.InetAddressResolverProvider`** chứa tên binary đầy đủ **`example.resolver.DemoResolverProvider`**. Đóng gói cả resource và class implementation đúng vị trí trong JAR, đưa JAR lên `-cp`, rồi kiểm chứng bằng `jar --list`, `ServiceLoader` và kết quả thực tế của `InetAddress`. Nếu JDK đã phát hiện một provider nhưng provider lỗi, không dựa vào fallback ngầm; hãy sửa cấu hình hoặc implementation.
+**Takeaway:** On the classpath, register a resolver provider with a UTF-8 **`META-INF/services/java.net.spi.InetAddressResolverProvider`** resource containing the full binary name **`example.resolver.DemoResolverProvider`**. Package both the resource and the implementation class in the right locations inside the JAR, place the JAR on `-cp`, and verify with `jar --list`, `ServiceLoader`, and actual `InetAddress` results. If the JDK discovers a provider yet the provider errors, do not rely on silent fallback; fix the configuration or implementation.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [OpenJDK JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418).
 - [Java SE 26: `ServiceLoader` – Deploying service providers on the class path](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html).
-- [Java SE 26: `InetAddressResolverProvider` – provider discovery và khởi tạo resolver](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).
-- [Java SE 26: `InetAddressResolver` – hợp đồng forward/reverse lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html).
+- [Java SE 26: `InetAddressResolverProvider` – provider discovery and resolver initialization](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html).
+- [Java SE 26: `InetAddressResolver` – forward/reverse lookup contracts](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/spi/InetAddressResolver.html).

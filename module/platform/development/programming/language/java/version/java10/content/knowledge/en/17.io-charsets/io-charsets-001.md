@@ -1,56 +1,56 @@
-# Java 10 — Đối tượng `Charset` trong các API I/O bổ sung
+# Java 10 — The `Charset` Object in Additional I/O APIs
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi ứng dụng Java ghi hoặc đọc **văn bản** thông qua file, luồng byte hay các công cụ định dạng, nó phải chuyển đổi giữa ký tự Unicode và dãy byte. Quy tắc chuyển đổi đó được biểu diễn bởi `java.nio.charset.Charset`. Nếu bên ghi và bên đọc không thống nhất encoding, văn bản có dấu tiếng Việt có thể bị lỗi dù các lệnh đọc/ghi đều chạy không báo ngoại lệ.
+When a Java application writes or reads **text** through files, byte streams, or formatting utilities, it must convert between Unicode characters and sequences of bytes. That conversion rule is represented by `java.nio.charset.Charset`. If the writer and reader do not agree on the encoding, text with Vietnamese diacritics can be corrupted even though all read/write calls execute without throwing an exception.
 
-Java 10 đã mở rộng nhiều API I/O để người lập trình có thể **truyền trực tiếp đối tượng `Charset`**, thay vì chỉ truyền tên encoding dạng `String` hoặc dựa vào default charset. Các bổ sung đáng chú ý nằm ở `PrintStream`, `PrintWriter`, `Scanner`, `Formatter` và `ByteArrayOutputStream.toString(Charset)`. Tất cả vẫn là API chuẩn được dùng trong các phiên bản Java hiện đại.
+Java 10 expanded several I/O APIs so programmers can **pass a `Charset` object directly**, instead of only passing an encoding name as a `String` or relying on the default charset. Notable additions are in `PrintStream`, `PrintWriter`, `Scanner`, `Formatter`, and `ByteArrayOutputStream.toString(Charset)`. All of these remain standard APIs used in modern Java versions.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-1. Hiểu `Charset` là gì, vai trò ở ranh giới byte ↔ văn bản, và cách dùng `StandardCharsets.UTF_8`.
-2. Nhận diện **đúng những overload được bổ sung trong Java 10**, không nhầm với API đã tồn tại từ trước hoặc chỉ xuất hiện ở phiên bản sau.
-3. Chọn constructor dùng `Charset` cho `PrintWriter`, `PrintStream`, `Scanner`, `Formatter` và phương thức giải mã `ByteArrayOutputStream.toString(Charset)`.
-4. Phân biệt charset cho **encoding/decoding** với `Locale` cho **formatting**, với charset của file nguồn Java, và với default charset của JVM.
-5. Sử dụng `try-with-resources`, `flush` và cơ chế kiểm tra lỗi đúng cách.
-6. Xử lý tình huống charset không khớp, dữ liệu UTF-8 hỏng, byte không thể giải mã và yêu cầu từ chối dữ liệu lỗi.
-7. Chạy được các chương trình thực hành với `javac --release 10` hoặc trên JDK mới, rồi dự đoán stdout chính xác.
+1. Understand what `Charset` is, its role at the byte ↔ text boundary, and how to use `StandardCharsets.UTF_8`.
+2. Identify **the exact overloads added in Java 10**, without confusing them with APIs that already existed beforehand or only appeared in later versions.
+3. Choose `Charset`-taking constructors for `PrintWriter`, `PrintStream`, `Scanner`, `Formatter`, and the decoding method `ByteArrayOutputStream.toString(Charset)`.
+4. Distinguish a charset for **encoding/decoding** from a `Locale` for **formatting**, from the charset of Java source files, and from the JVM default charset.
+5. Use `try-with-resources`, `flush`, and error-checking mechanisms properly.
+6. Handle charset mismatches, malformed UTF-8 data, unmappable bytes/characters, and requirements to reject invalid data.
+7. Run hands-on programs with `javac --release 10` or on a modern JDK, and accurately predict stdout.
 
-**Giới hạn kiến thức:** Chỉ trình bày những cơ chế vẫn áp dụng hiện nay. Những API ra đời sau Java 10 được ghi rõ phiên bản; không dùng overload deprecated hoặc mẹo phụ thuộc encoding của máy.
+**Knowledge scope:** Only mechanisms that still apply today are covered. APIs introduced after Java 10 have their versions explicitly noted; deprecated overloads or tricks that depend on the machine's encoding are not used.
 
-## 2. Charset là gì? Tại sao I/O văn bản cần nó?
+## 2. What is a Charset? Why Does Text I/O Need It?
 
-`Charset` xác định cách ánh xạ giữa chuỗi ký tự Unicode và các byte theo một character encoding được hỗ trợ, ví dụ `UTF-8` hoặc `ISO-8859-1`.
+`Charset` defines the mapping between sequences of Unicode characters and bytes according to a supported character encoding, such as `UTF-8` or `ISO-8859-1`.
 
 ```text
 Java String / char
       |
-      | mã hóa (encode) bằng Charset
+      | encode using Charset
       v
   byte[] / OutputStream
       |
-      | lưu file, truyền mạng, ghi vào bộ đệm
+      | save to file, transmit over network, write to buffer
       v
   byte[] / InputStream
       |
-      | giải mã (decode) bằng Charset phù hợp
+      | decode using the matching Charset
       v
 Java String / char
 ```
 
-- `OutputStream` ghi **byte**, không mang khái niệm ký tự cho tới khi có bộ mã hóa.
-- `InputStream` đọc **byte**, không tự biết byte đó là UTF-8, ISO-8859-1 hay định dạng binary.
-- `PrintWriter` và `PrintStream` có các constructor/logic chuyển ký tự thành byte; `Scanner` có thể đọc byte rồi tách thành token sau khi giải mã.
-- `ByteArrayOutputStream` giữ byte trong bộ nhớ; `toString(Charset)` giải mã chúng thành `String`.
-- Cùng một chuỗi ký tự có thể cho ra **các byte khác nhau** khi dùng những charset khác nhau.
+- `OutputStream` writes **bytes**, carrying no concept of characters until an encoder is applied.
+- `InputStream` reads **bytes**, without inherently knowing whether those bytes are UTF-8, ISO-8859-1, or a binary format.
+- `PrintWriter` and `PrintStream` provide constructors/logic to convert characters to bytes; `Scanner` can read bytes and split them into tokens after decoding.
+- `ByteArrayOutputStream` holds bytes in memory; `toString(Charset)` decodes them into a `String`.
+- The same character sequence can produce **different bytes** when using different charsets.
 
-Ví dụ văn bản `"Café"` có ký tự `é` không phải ASCII. Khi mã hóa UTF-8, `é` sử dụng nhiều hơn một byte. Nếu giải mã các byte UTF-8 bằng ISO-8859-1, chuỗi nhận được sẽ không giống chuỗi ban đầu; lỗi thường được gọi là *mojibake*. Việc chuyển byte thành `String` theo một encoding **không tự động nhận diện encoding thật của file**.
+For example, the text `"Café"` has the non-ASCII character `é`. Under UTF-8 encoding, `é` uses more than one byte. If the UTF-8 bytes are decoded with ISO-8859-1, the resulting string will not match the original string; this corruption is commonly called *mojibake*. Converting bytes into a `String` using an encoding **does not automatically detect the file's true encoding**.
 
-### 2.1. Charset là đối tượng cấu hình, không phải dữ liệu văn bản
+### 2.1. A Charset is a Configuration Object, Not Text Data
 
-Một `Charset` như `StandardCharsets.UTF_8` mô tả cách chuyển đổi. Nó **không** chứa văn bản, không mở file và không quyết định thứ tự dòng. Nó được truyền vào các API ở **ranh giới chuyển đổi**.
+A `Charset` such as `StandardCharsets.UTF_8` describes how to convert. It **does not** contain text, open files, or determine line order. It is passed into APIs at the **conversion boundary**.
 
-Cách dùng được khuyến nghị:
+Recommended usage:
 
 ```java
 import java.nio.charset.Charset;
@@ -60,11 +60,11 @@ Charset utf8 = StandardCharsets.UTF_8;
 Charset latin1 = StandardCharsets.ISO_8859_1;
 ```
 
-Đây là các dòng ví dụ đặt trong một phương thức. `StandardCharsets` cung cấp các đối tượng charset tiêu chuẩn được Java bảo đảm hỗ trợ, như UTF-8, UTF-16, US-ASCII và ISO-8859-1. Không cần tra cứu một chuỗi tên mỗi lần đọc/ghi.
+These are example lines placed inside a method. `StandardCharsets` provides standard charset objects guaranteed to be supported by Java, such as UTF-8, UTF-16, US-ASCII, and ISO-8859-1. There is no need to look up a string name on every read/write.
 
-Có thể dùng `Charset.forName("UTF-8")` khi tên encoding đến từ cấu hình, nhưng lúc đó phải xử lý trường hợp tên sai hoặc charset không được hỗ trợ. Đối với giao thức cố định sử dụng UTF-8, `StandardCharsets.UTF_8` làm ý định rõ hơn và tránh lỗi gõ tên.
+`Charset.forName("UTF-8")` can be used when the encoding name comes from configuration, though in that case you must handle invalid names or unsupported charsets. For a fixed protocol using UTF-8, `StandardCharsets.UTF_8` makes the intent clearer and avoids typos in names.
 
-### 2.2. Cặp encode–decode phải thống nhất
+### 2.2. The Encode–Decode Pair Must Match
 
 ```java
 var bytes = "Café".getBytes(StandardCharsets.UTF_8);
@@ -72,76 +72,76 @@ var correct = new String(bytes, StandardCharsets.UTF_8);
 var incorrect = new String(bytes, StandardCharsets.ISO_8859_1);
 ```
 
-Đây là **mảnh code trong một phương thức**, cần import `StandardCharsets`. `correct.equals("Café")` là `true`; `incorrect.equals("Café")` là `false`. Hai phép giải mã vẫn là lời gọi Java hợp lệ nhưng chỉ một phép khớp với cách byte được tạo.
+This is a **code snippet inside a method**, requiring `StandardCharsets` to be imported. `correct.equals("Café")` is `true`; `incorrect.equals("Café")` is `false`. Both decoding operations are valid Java calls, yet only one matches how the bytes were produced.
 
-Không phải lúc nào charset phổ biến nhất cũng đúng: nếu một file thực sự được mã hóa bằng charset khác theo hợp đồng nguồn, cần đọc theo encoding thực tế hoặc chuyển đổi dữ liệu có kiểm soát. **Chọn UTF-8 cho dữ liệu mới** là quy ước hợp lý nhưng không thay thế việc hiểu định dạng đầu vào.
+The most common charset is not always the right one: if a file is genuinely encoded in another charset per its source contract, you must read it using its actual encoding or perform a controlled conversion. **Choosing UTF-8 for new data** is a sensible convention, but it does not replace understanding the input format.
 
-## 3. Chính xác Java 10 đã bổ sung những gì?
+## 3. What Exactly Did Java 10 Add?
 
-Những overload nhận trực tiếp **`Charset`** dưới đây được đánh dấu `Since: 10` trong Javadoc Java SE 10:
+The overloads taking **`Charset`** directly below are marked `Since: 10` in the Java SE 10 Javadoc:
 
-| API | Overload bổ sung Java 10 | Vai trò |
+| API | Java 10 Added Overload | Role |
 |---|---|---|
-| `PrintStream` | `PrintStream(OutputStream, boolean, Charset)` | In/format ký tự ra output stream với charset được chỉ định |
-| `PrintStream` | `PrintStream(File, Charset)` | Tạo luồng in văn bản đến file với charset |
-| `PrintStream` | `PrintStream(String fileName, Charset)` | Tương tự nhưng nhận đường dẫn dạng String |
-| `PrintWriter` | `PrintWriter(OutputStream, boolean, Charset)` | Viết ký tự lên byte stream, có cờ auto-flush |
-| `PrintWriter` | `PrintWriter(File, Charset)` | Ghi ký tự vào file bằng charset chỉ định |
-| `PrintWriter` | `PrintWriter(String fileName, Charset)` | Ghi ký tự vào file bằng tên file và charset |
-| `Scanner` | `Scanner(InputStream, Charset)` | Giải mã byte từ input stream trước khi phân tích token |
-| `Scanner` | `Scanner(File, Charset)` | Scan văn bản từ file bằng charset |
-| `Scanner` | `Scanner(Path, Charset)` | Scan văn bản từ đường dẫn NIO bằng charset |
-| `Scanner` | `Scanner(ReadableByteChannel, Charset)` | Giải mã byte từ channel theo charset |
-| `Formatter` | `Formatter(OutputStream, Charset, Locale)` | Định dạng dữ liệu rồi ghi byte bằng charset |
-| `Formatter` | `Formatter(File, Charset, Locale)` | Định dạng vào file với charset và locale |
-| `Formatter` | `Formatter(String fileName, Charset, Locale)` | Định dạng vào file theo tên file, charset và locale |
-| `ByteArrayOutputStream` | `toString(Charset)` | Giải mã byte đã tích lũy thành chuỗi |
+| `PrintStream` | `PrintStream(OutputStream, boolean, Charset)` | Prints/formats characters to an output stream with the specified charset |
+| `PrintStream` | `PrintStream(File, Charset)` | Creates a print stream writing text to a file with a charset |
+| `PrintStream` | `PrintStream(String fileName, Charset)` | Similar, but accepts a file path as a String |
+| `PrintWriter` | `PrintWriter(OutputStream, boolean, Charset)` | Writes characters onto a byte stream, with an auto-flush flag |
+| `PrintWriter` | `PrintWriter(File, Charset)` | Writes characters to a file using the specified charset |
+| `PrintWriter` | `PrintWriter(String fileName, Charset)` | Writes characters to a file by file name and charset |
+| `Scanner` | `Scanner(InputStream, Charset)` | Decodes bytes from an input stream before tokenizing |
+| `Scanner` | `Scanner(File, Charset)` | Scans text from a file using a charset |
+| `Scanner` | `Scanner(Path, Charset)` | Scans text from an NIO path using a charset |
+| `Scanner` | `Scanner(ReadableByteChannel, Charset)` | Decodes bytes from a channel according to a charset |
+| `Formatter` | `Formatter(OutputStream, Charset, Locale)` | Formats data and writes bytes using a charset |
+| `Formatter` | `Formatter(File, Charset, Locale)` | Formats to a file with a charset and locale |
+| `Formatter` | `Formatter(String fileName, Charset, Locale)` | Formats to a file by file name, charset, and locale |
+| `ByteArrayOutputStream` | `toString(Charset)` | Decodes accumulated bytes into a string |
 
-**Không có nghĩa** Java 10 mới lần đầu cho phép truyền Charset tới mọi API I/O. Ví dụ:
+This **does not mean** Java 10 was the first release to allow passing a Charset to I/O APIs. For example:
 
-- `InputStreamReader(InputStream, Charset)` đã có từ **Java 1.4**.
-- `OutputStreamWriter(OutputStream, Charset)` cũng tồn tại từ lâu.
-- `String.getBytes(Charset)` và `new String(byte[], Charset)` đã xuất hiện trước Java 10.
-- `Files.newBufferedReader(Path, Charset)` và `Files.newBufferedWriter(Path, Charset, ...)` cũng là những API NIO có trước Java 10.
-- `Files.readString(Path, Charset)` và `Files.writeString(Path, ..., Charset)` xuất hiện ở **Java 11**, không dùng chúng trong ví dụ tự nhận là target Java 10.
+- `InputStreamReader(InputStream, Charset)` has existed since **Java 1.4**.
+- `OutputStreamWriter(OutputStream, Charset)` has also existed for a long time.
+- `String.getBytes(Charset)` and `new String(byte[], Charset)` appeared before Java 10.
+- `Files.newBufferedReader(Path, Charset)` and `Files.newBufferedWriter(Path, Charset, ...)` are also NIO APIs from before Java 10.
+- `Files.readString(Path, Charset)` and `Files.writeString(Path, ..., Charset)` appeared in **Java 11**; do not use them in examples claiming to target Java 10.
 
-Giá trị của Java 10 ở đây là **thêm các overload tiện dụng** dùng đối tượng `Charset` trực tiếp cho nhiều luồng in, công cụ quét và định dạng vốn thường nhận tên encoding hoặc mặc định của môi trường.
+The value of Java 10 here is **adding convenient overloads** that accept a `Charset` object directly for several print streams, scanning tools, and formatters that previously took an encoding name or relied on the environment's default.
 
-## 4. Vì sao dùng `Charset` thay vì tên encoding kiểu `String`?
+## 4. Why Use `Charset` Instead of a `String` Encoding Name?
 
-So sánh:
+Compare:
 
 ```java
-// API nhận tên encoding:
+// API taking an encoding name:
 new PrintStream(output, true, "UTF-8");
 
-// API Java 10 nhận đối tượng Charset:
+// Java 10 API taking a Charset object:
 new PrintStream(output, true, StandardCharsets.UTF_8);
 ```
 
-Đây là mảnh code giả định `output` là `OutputStream` và cần import `PrintStream`/`StandardCharsets`. Hai cách có thể đạt cùng mục tiêu, nhưng cách thứ hai có lợi điểm:
+This snippet assumes `output` is an `OutputStream` and requires importing `PrintStream`/`StandardCharsets`. Both approaches can achieve the same goal, but the second has advantages:
 
-1. **Ý định rõ ở compile time:** tham số là `Charset`, không phải một String bất kỳ.
-2. **Không gõ tên bằng tay** cho các charset chuẩn, giảm sai chính tả.
-3. **API dễ phối hợp:** một đối tượng `Charset` dùng nhất quán cho write/read/decode trong cùng một luồng xử lý.
-4. **Tránh xử lý ngoại lệ charset name không hợp lệ** khi sử dụng các hằng số của `StandardCharsets`; tất nhiên lỗi I/O thực sự vẫn có thể xảy ra.
-5. **Không phụ thuộc default charset** của JVM khi dữ liệu bên ngoài được quy định rõ encoding.
+1. **Clear intent at compile time:** the parameter is `Charset`, not an arbitrary String.
+2. **No manual typing of names** for standard charsets, reducing typos.
+3. **Composable APIs:** a single `Charset` object is used consistently for write/read/decode within the same processing flow.
+4. **Avoids handling invalid charset name exceptions** when using constants from `StandardCharsets`; of course, real I/O errors can still occur.
+5. **Independent of the JVM default charset** when external data specifies an explicit encoding.
 
-Nếu tên encoding được cung cấp từ cấu hình runtime, `Charset.forName(configuredName)` vẫn hữu ích. Hãy kiểm tra cấu hình tại ranh giới hệ thống; sai tên có thể ném `IllegalCharsetNameException` hoặc `UnsupportedCharsetException`, không phải lúc nào cũng là một ngoại lệ I/O checked.
+If the encoding name comes from runtime configuration, `Charset.forName(configuredName)` remains useful. Validate configuration at the system boundary; a bad name can throw `IllegalCharsetNameException` or `UnsupportedCharsetException`, which are not always checked I/O exceptions.
 
-**Lưu ý về lỗi:** constructor nhận `File` hoặc `String fileName` vẫn có thể ném `IOException` do quyền truy cập, đường dẫn, thiết bị lưu trữ hoặc file không tạo được. Việc đổi từ String charset name sang đối tượng `Charset` không làm hoạt động file system hết lỗi.
+**Note on errors:** constructors taking `File` or `String fileName` can still throw `IOException` due to permissions, paths, storage devices, or inability to create the file. Switching from a String charset name to a `Charset` object does not eliminate file system failures.
 
-## 5. `PrintWriter` với `Charset`
+## 5. `PrintWriter` with `Charset`
 
-`PrintWriter` là công cụ ghi văn bản có các method `print`, `println`, `printf` và `format`. Khi nhận một `OutputStream` cùng `Charset`, nó cần mã hóa ký tự trước khi ghi byte.
+`PrintWriter` is a text-writing utility with `print`, `println`, `printf`, and `format` methods. When given an `OutputStream` together with a `Charset`, it must encode characters before writing bytes.
 
-Constructor Java 10:
+Java 10 constructor:
 
 ```java
 new PrintWriter(outputStream, autoFlush, charset)
 ```
 
-Ví dụ:
+Example:
 
 ```java
 var bytes = new ByteArrayOutputStream();
@@ -151,11 +151,11 @@ try (var writer = new PrintWriter(bytes, true, StandardCharsets.UTF_8)) {
 String text = bytes.toString(StandardCharsets.UTF_8);
 ```
 
-Đây là **mảnh code trong phương thức** và cần import `ByteArrayOutputStream`, `PrintWriter`, `StandardCharsets`. `text` chứa nội dung dòng đã ghi và ký tự xuống dòng phù hợp môi trường; đừng so sánh byte xuống dòng với `"\n"` nếu chưa quy định line separator.
+This is a **code snippet inside a method** and requires importing `ByteArrayOutputStream`, `PrintWriter`, and `StandardCharsets`. `text` contains the written line content and the environment's line separator; do not compare newline bytes against `"\n"` unless the line separator has been fixed.
 
-### 5.1. Auto-flush và flush có khác nhau?
+### 5.1. Do Auto-Flush and Flush Differ?
 
-Với `PrintWriter`, `autoFlush=true` khiến việc flush tự động xảy ra khi gọi `println`, `printf` hoặc `format`, **không phải mọi lời gọi `print`**. Nếu ghi bằng `print` và cần dữ liệu được đẩy tới output stream trước khi kết thúc, gọi `flush()` hoặc đóng writer đúng cách.
+With `PrintWriter`, `autoFlush=true` triggers automatic flushing when calling `println`, `printf`, or `format`, **not on every `print` call**. If you write with `print` and need data pushed to the output stream before finishing, call `flush()` or close the writer properly.
 
 ```java
 try (var writer = new PrintWriter(out, true, StandardCharsets.UTF_8)) {
@@ -164,11 +164,11 @@ try (var writer = new PrintWriter(out, true, StandardCharsets.UTF_8)) {
 }
 ```
 
-Mảnh mã giả định `out` là `OutputStream`. `try-with-resources` sẽ đóng writer khi rời block; đóng wrapper có thể đóng luôn output stream bên dưới, nên phải rõ **ai sở hữu stream**.
+The snippet assumes `out` is an `OutputStream`. `try-with-resources` closes the writer upon leaving the block; closing a wrapper may also close the underlying output stream, so **stream ownership** must be clear.
 
-### 5.2. Cách kiểm tra lỗi của PrintWriter
+### 5.2. How PrintWriter Checks Errors
 
-`PrintWriter` không ném trực tiếp `IOException` từ các method in trong hoạt động thông thường; có thể gọi `checkError()` để kiểm tra trạng thái lỗi. Hành vi này không phải mới ở Java 10, nhưng rất quan trọng khi dùng constructor mới.
+`PrintWriter` does not throw `IOException` directly from print methods during normal operation; you can call `checkError()` to check the error state. This behavior is not new in Java 10, but it is critical when using the new constructors.
 
 ```java
 writer.flush();
@@ -177,19 +177,19 @@ if (writer.checkError()) {
 }
 ```
 
-Đây là mảnh code giả định `writer` đang mở. Không được kết luận thao tác ghi thành công chỉ vì `println` không ném ngoại lệ. Đối với ứng dụng cần báo cáo lỗi I/O chính xác hơn, xem xét `BufferedWriter`/`OutputStreamWriter` hoặc API `Files` phù hợp, có hợp đồng ném `IOException`.
+This snippet assumes `writer` is open. Never conclude that a write succeeded merely because `println` did not throw an exception. For applications needing more precise I/O error reporting, consider `BufferedWriter`/`OutputStreamWriter` or an appropriate `Files` API, which have an `IOException`-throwing contract.
 
-**Không được nhầm encoding lỗi với write lỗi:** `PrintWriter` có thể thay thế ký tự không mã hóa được theo quy tắc encoder mặc định; `checkError()` không phải một phép kiểm tra tính toàn vẹn Unicode nghiêm ngặt. Nếu yêu cầu từ chối dữ liệu không thể mã hóa, dùng `CharsetEncoder` được cấu hình `CodingErrorAction.REPORT`.
+**Do not confuse encoding errors with write errors:** `PrintWriter` may replace unencodable characters according to the default encoder policy; `checkError()` is not a strict Unicode integrity check. If you must reject unencodable data, use a `CharsetEncoder` configured with `CodingErrorAction.REPORT`.
 
-## 6. `PrintStream` với `Charset`
+## 6. `PrintStream` with `Charset`
 
-`PrintStream` hỗ trợ các method `print`, `println`, `printf`, và có thể ghi byte trực tiếp do kế thừa `FilterOutputStream`. Java 10 bổ sung constructor:
+`PrintStream` supports `print`, `println`, and `printf`, and can write bytes directly because it extends `FilterOutputStream`. Java 10 adds the constructor:
 
 ```java
 new PrintStream(outputStream, autoFlush, charset)
 ```
 
-Ví dụ:
+Example:
 
 ```java
 var buffer = new ByteArrayOutputStream();
@@ -199,26 +199,26 @@ try (var stream = new PrintStream(buffer, true, StandardCharsets.UTF_8)) {
 String result = buffer.toString(StandardCharsets.UTF_8);
 ```
 
-Mảnh code trong một phương thức, cần import `PrintStream`, `ByteArrayOutputStream` và `StandardCharsets`. Đối tượng `Charset` chỉ định cách **các lời gọi ghi ký tự** được chuyển sang byte. Nếu dùng `stream.write(byte[])` để ghi raw bytes, đó là hoạt động byte, **không được tự động chuyển encoding** theo `Charset` như method `print(String)`.
+Snippet inside a method, requiring `PrintStream`, `ByteArrayOutputStream`, and `StandardCharsets` imports. The `Charset` object specifies how **character-writing calls** are converted to bytes. If you use `stream.write(byte[])` to write raw bytes, that is a byte operation and **is not automatically re-encoded** according to `Charset` like `print(String)`.
 
-### 6.1. PrintStream và PrintWriter khác gì trong ngữ cảnh này?
+### 6.1. How Do PrintStream and PrintWriter Differ in This Context?
 
-| Tiêu chí | `PrintStream` | `PrintWriter` |
+| Criterion | `PrintStream` | `PrintWriter` |
 |---|---|---|
-| Trọng tâm API | In nội dung ra byte stream; có cả thao tác byte | In ký tự, kế thừa `Writer` |
-| Java 10 nhận `Charset` | Có constructor với `OutputStream`, `File`, tên file | Có constructor tương ứng |
-| `print/println/printf` | Có | Có |
-| Cơ chế báo lỗi I/O | `checkError()` | `checkError()` |
-| `autoFlush` | Theo quy tắc `PrintStream`, bao gồm những trường hợp liên quan newline/ghi byte | Tự động chủ yếu tại `println`, `printf`, `format` |
-| Khi phù hợp | Console-like output hay byte stream cần in văn bản | Tập trung viết ký tự/định dạng văn bản |
+| API focus | Prints content to a byte stream; also has byte operations | Prints characters, extends `Writer` |
+| Java 10 `Charset` support | Constructors with `OutputStream`, `File`, file name | Corresponding constructors |
+| `print/println/printf` | Yes | Yes |
+| I/O error reporting | `checkError()` | `checkError()` |
+| `autoFlush` | Follows `PrintStream` rules, including cases involving newline/byte writes | Automatic mainly on `println`, `printf`, `format` |
+| When appropriate | Console-like output or a byte stream that needs to print text | Focused on writing characters/formatted text |
 
-Không nên chọn chỉ dựa trên tên giống nhau của hai class. Khi yêu cầu kiểm soát byte và encode nghiêm ngặt, thiết kế quanh `OutputStream` với encoder hoặc Writer thích hợp có thể rõ ràng hơn.
+Do not choose between them solely because the two class names look similar. When strict byte and encoding control is required, designing around an `OutputStream` with an explicit encoder or an appropriate `Writer` may be clearer.
 
-## 7. `Scanner` với `Charset`
+## 7. `Scanner` with `Charset`
 
-`Scanner` phân tích **văn bản** thành token theo delimiter và hỗ trợ đọc các kiểu như `int`, `double`. Khi đầu vào là `InputStream`, `File`, `Path` hoặc `ReadableByteChannel`, charset cần thiết để giải mã byte thành ký tự **trước khi tokenizer hoạt động**.
+`Scanner` parses **text** into tokens using a delimiter and supports reading types such as `int` and `double`. When the input is an `InputStream`, `File`, `Path`, or `ReadableByteChannel`, a charset is needed to decode bytes into characters **before the tokenizer runs**.
 
-Java 10 cho phép:
+Java 10 enables:
 
 ```java
 new Scanner(inputStream, StandardCharsets.UTF_8)
@@ -227,9 +227,9 @@ new Scanner(path, StandardCharsets.UTF_8)
 new Scanner(channel, StandardCharsets.UTF_8)
 ```
 
-Đây là các dạng constructor minh họa, không phải bốn lệnh hoàn chỉnh nếu chưa có biến và import phù hợp. Chọn đúng overload theo loại nguồn.
+These are illustrative constructor forms, not four complete statements without appropriate variables and imports. Choose the right overload for the source type.
 
-### 7.1. Ví dụ đọc token có dấu tiếng Việt
+### 7.1. Example: Reading Tokens with Vietnamese Diacritics
 
 ```java
 byte[] data = "mã-01;hợp lệ".getBytes(StandardCharsets.UTF_8);
@@ -242,27 +242,27 @@ try (var scanner = new Scanner(
 }
 ```
 
-Mảnh code cần import `ByteArrayInputStream`, `Scanner` và `StandardCharsets`. Kết quả lần lượt là `"mã-01"`, `"hợp lệ"`. Dấu `;` ở đây là delimiter regex do ứng dụng chỉ định; **charset không quyết định cách tách token**.
+The snippet requires importing `ByteArrayInputStream`, `Scanner`, and `StandardCharsets`. The results are `"mã-01"` and `"hợp lệ"`, respectively. Here `;` is a regex delimiter specified by the application; **the charset does not decide how tokens are split**.
 
-### 7.2. Đừng nhầm Charset với Locale trong Scanner
+### 7.2. Do Not Confuse Charset with Locale in Scanner
 
-- **Charset**: byte nào đại diện cho chữ `é`, chữ `ế`, chữ `đ`?
-- **Delimiter**: dấu cách, dấu `;`, hoặc biểu thức regex nào ngăn cách token?
-- **Locale**: quy tắc diễn giải một số định dạng địa phương, ví dụ ký tự thập phân hoặc nhóm hàng nghìn, khi gọi `nextDouble()`.
+- **Charset**: which bytes represent the letters `é`, `ế`, `đ`?
+- **Delimiter**: which space, `;`, or regex pattern separates tokens?
+- **Locale**: the rules for interpreting localized formats, such as the decimal separator or thousands grouping, when calling `nextDouble()`.
 
-Ví dụ: một file UTF-8 có token `"12,5"` có thể được diễn giải số theo một locale phù hợp, nhưng việc thiết lập `StandardCharsets.UTF_8` **không tự thiết lập locale**. Ngược lại, `scanner.useLocale(Locale.US)` không sửa lỗi giải mã khi các byte thực tế không phải charset scanner đang dùng.
+For example: a UTF-8 file containing the token `"12,5"` can be parsed as a number under an appropriate locale, but setting `StandardCharsets.UTF_8` **does not automatically set the locale**. Conversely, `scanner.useLocale(Locale.US)` does not fix decoding errors when the actual bytes do not match the charset the scanner is using.
 
-`Scanner` đóng vai trò tokenizer/parser; nếu muốn đọc toàn bộ dòng với ít chi phí phân tích hơn, có thể dùng `BufferedReader` kết hợp charset. `InputStreamReader(InputStream, Charset)` là API **cũ hơn Java 10**, nhưng vẫn hoàn toàn phù hợp hiện nay.
+`Scanner` acts as a tokenizer/parser; if you want to read whole lines with less parsing overhead, you can use `BufferedReader` combined with a charset. `InputStreamReader(InputStream, Charset)` is an API **older than Java 10**, yet it remains completely appropriate today.
 
-### 7.3. Vòng đời và lỗi Scanner
+### 7.3. Scanner Lifecycle and Errors
 
-Đặt `Scanner` trong `try-with-resources` để đóng tài nguyên do nó sở hữu. Nếu scanner được tạo từ một input stream và sau đó bị đóng, nó có thể đóng luôn nguồn bên dưới. Với `System.in` dùng chung, không nên đóng sớm scanner nếu các thành phần khác vẫn cần đọc từ stdin.
+Place `Scanner` in a `try-with-resources` block to close the resource it owns. If a scanner is created from an input stream and subsequently closed, it may also close the underlying source. For shared `System.in`, avoid closing the scanner prematurely if other components still need to read from stdin.
 
-`Scanner` có phương thức `ioException()` để lấy `IOException` cuối cùng từ nguồn đọc nếu có; không phải mọi lỗi đọc đều luôn được ném trực tiếp tại `next()`. Khi xử lý file cần độ tin cậy cao, hãy kiểm tra thêm hợp đồng lỗi và đóng tài nguyên.
+`Scanner` has an `ioException()` method to retrieve the last `IOException` from the underlying source if one occurred; not every read error is always thrown directly at `next()`. When processing files requiring high reliability, also check the error contract and resource closing behavior.
 
-## 8. `Formatter` kết hợp `Charset` và `Locale`
+## 8. `Formatter` Combining `Charset` and `Locale`
 
-`Formatter` kết hợp **định dạng** dữ liệu với **ghi văn bản** vào một `OutputStream` hoặc file. Java 10 bổ sung các constructor:
+`Formatter` combines **data formatting** with **writing text** to an `OutputStream` or file. Java 10 adds the constructors:
 
 ```java
 new Formatter(outputStream, charset, locale)
@@ -270,17 +270,17 @@ new Formatter(file, charset, locale)
 new Formatter(fileName, charset, locale)
 ```
 
-Đây là những dạng lời gọi để nhận diện API; biến nguồn cần có kiểu và import phù hợp.
+These are call patterns for API recognition; source variables must have appropriate types and imports.
 
-Điểm quan trọng là **Charset và Locale là hai trục độc lập**:
+The key point is that **Charset and Locale are two independent axes**:
 
-| Cấu hình | Trả lời câu hỏi |
+| Configuration | Answers the Question |
 |---|---|
-| `Charset` | Văn bản cuối cùng được encode thành byte như thế nào? |
-| `Locale` | Số, ngày hoặc chữ cái theo định dạng vùng/ngôn ngữ được biểu diễn ra sao? |
-| Chuỗi format như `"%.2f"` | Có bao nhiêu chữ số thập phân, độ rộng, quy tắc trình bày nào? |
+| `Charset` | How is the final text encoded into bytes? |
+| `Locale` | How are numbers, dates, or letters represented according to regional/language formatting? |
+| Format string like `"%.2f"` | How many decimal places, width, and presentation rules apply? |
 
-Ví dụ:
+Example:
 
 ```java
 var output = new ByteArrayOutputStream();
@@ -291,25 +291,25 @@ try (var formatter = new Formatter(
 String formatted = output.toString(StandardCharsets.UTF_8);
 ```
 
-Mảnh code cần import `Formatter`, `ByteArrayOutputStream`, `Locale` và `StandardCharsets`. `formatted` bằng `"Giá=12.50"`. `Locale.US` làm dấu thập phân dùng dấu chấm trong ví dụ; UTF-8 mã hóa ký tự `"á"` thành byte. **Không được hiểu rằng UTF-8 tự làm cho số có dấu chấm thập phân.**
+The snippet requires importing `Formatter`, `ByteArrayOutputStream`, `Locale`, and `StandardCharsets`. `formatted` equals `"Giá=12.50"`. `Locale.US` makes the decimal separator a dot in the example; UTF-8 encodes the character `"á"` into bytes. **Do not assume that UTF-8 itself causes numbers to use a decimal dot.**
 
-### 8.1. Khi nào dùng Formatter thay cho PrintWriter?
+### 8.1. When to Use Formatter Instead of PrintWriter?
 
-`PrintWriter.printf(...)` cũng có khả năng định dạng. `Formatter` hữu ích khi bạn muốn đối tượng formatter riêng có charset và locale rõ ràng, hoặc khi đang dùng API `Formatter` trực tiếp. Chọn theo thiết kế ứng dụng; không có yêu cầu mọi file text phải dùng `Formatter` chỉ vì Java 10 có overload mới.
+`PrintWriter.printf(...)` can also format text. `Formatter` is useful when you want a dedicated formatter object with an explicit charset and locale, or when working directly with the `Formatter` API. Choose based on application design; there is no requirement that every text file use `Formatter` just because Java 10 added new overloads.
 
-## 9. `ByteArrayOutputStream.toString(Charset)` — một API Java 10 đặc biệt hữu ích
+## 9. `ByteArrayOutputStream.toString(Charset)` — A Particularly Useful Java 10 API
 
-`ByteArrayOutputStream` tích lũy các byte trong bộ nhớ. Khi muốn chuyển chúng thành văn bản, cần giải mã bằng charset tương ứng.
+`ByteArrayOutputStream` accumulates bytes in memory. When you want to turn them into text, they must be decoded with the corresponding charset.
 
-Java 10 bổ sung:
+Java 10 adds:
 
 ```java
 String text = output.toString(StandardCharsets.UTF_8);
 ```
 
-Đây là mảnh code, `output` là `ByteArrayOutputStream` và cần import `StandardCharsets`. `toString(Charset)` **không phải** phương thức `Object.toString()` in tên class; nó tạo một `String` bằng cách **decode byte** trong bộ đệm.
+This is a code snippet where `output` is a `ByteArrayOutputStream` and requires importing `StandardCharsets`. `toString(Charset)` **is not** `Object.toString()` printing a class name; it creates a `String` by **decoding the bytes** in the buffer.
 
-So sánh:
+Compare:
 
 ```java
 var buffer = new ByteArrayOutputStream();
@@ -319,19 +319,19 @@ buffer.write(bytes, 0, bytes.length);
 String text = buffer.toString(StandardCharsets.UTF_8);
 ```
 
-Mảnh code trong method, cần `ByteArrayOutputStream` và `StandardCharsets`. `text.equals("Việt Nam")` là `true`.
+Snippet inside a method, requiring `ByteArrayOutputStream` and `StandardCharsets`. `text.equals("Việt Nam")` is `true`.
 
-Một lợi ích của overload nhận `Charset` là không cần dùng `buffer.toString("UTF-8")` với tên encoding dạng String, đồng thời không cần giải mã mặc định theo môi trường. API này đã có từ Java 10 và vẫn hữu ích để kiểm thử nội dung byte do `PrintWriter` hoặc `PrintStream` tạo ra.
+One benefit of the `Charset` overload is avoiding `buffer.toString("UTF-8")` with a String encoding name, while also avoiding environment-dependent default decoding. This API has existed since Java 10 and remains handy for testing byte output produced by `PrintWriter` or `PrintStream`.
 
-### 9.1. Nếu bộ đệm chứa byte UTF-8 hỏng?
+### 9.1. What If the Buffer Contains Malformed UTF-8 Bytes?
 
-`ByteArrayOutputStream.toString(Charset)` theo Javadoc **thay thế các chuỗi byte malformed/unmappable** bằng replacement string mặc định khi decode, thay vì tự động ném một ngoại lệ kiểm soát chất lượng dữ liệu.
+According to its Javadoc, `ByteArrayOutputStream.toString(Charset)` **replaces malformed/unmappable byte sequences** with the default replacement string when decoding, instead of automatically throwing an exception to enforce data quality.
 
-Do đó, **trả được `String` không chứng minh byte đầu vào hoàn toàn hợp lệ**. Khi bắt buộc phát hiện UTF-8 lỗi, dùng một `CharsetDecoder` có cấu hình `CodingErrorAction.REPORT`. Ví dụ chạy được trong mục 12.
+Therefore, **returning a `String` does not prove the input bytes are completely valid**. When strict detection of invalid UTF-8 is required, use a `CharsetDecoder` configured with `CodingErrorAction.REPORT`. A runnable example is in Section 12.
 
-## 10. Chương trình hoàn chỉnh 1 — I/O trong bộ nhớ với bốn API
+## 10. Complete Program 1 — In-Memory I/O with Four APIs
 
-Tạo file **`CharsetRoundTripDemo.java`**. Chương trình này dùng các overload Java 10 nhận `Charset` trong `PrintWriter`, `PrintStream`, `Scanner`, `Formatter`, và dùng `ByteArrayOutputStream.toString(Charset)`. Phần `InputStreamReader` là API đã tồn tại trước đó nhưng vẫn là cách chuẩn để minh họa chiều giải mã.
+Create the file **`CharsetRoundTripDemo.java`**. This program uses the Java 10 `Charset`-taking overloads in `PrintWriter`, `PrintStream`, `Scanner`, `Formatter`, and uses `ByteArrayOutputStream.toString(Charset)`. The `InputStreamReader` part is a pre-existing API, yet it remains the standard way to illustrate the decoding side.
 
 ```java
 import java.io.*;
@@ -391,14 +391,14 @@ public class CharsetRoundTripDemo {
 }
 ```
 
-**Biên dịch và chạy bằng JDK hỗ trợ target Java 10:**
+**Compile and run using a JDK supporting target Java 10:**
 
 ```bash
 javac --release 10 -encoding UTF-8 CharsetRoundTripDemo.java
 java CharsetRoundTripDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 printWriterError=false
@@ -409,21 +409,21 @@ formatterRoundTrip=true
 readerRoundTrip=true
 ```
 
-### 10.1. Giải thích từng bước
+### 10.1. Step-by-Step Explanation
 
-1. `utf8` là đối tượng `Charset` duy nhất được truyền nhất quán cho tất cả bước chuyển ký tự/byte.
-2. `PrintWriter(bytes, true, utf8)` mã hóa `original`; `flush()` bảo đảm dữ liệu được đẩy vào `ByteArrayOutputStream` trước khi giải mã. `checkError()` trả `false` trong lần chạy bình thường.
-3. `bytes.toString(utf8)` giải mã byte bằng **đúng charset** đã dùng khi ghi. Phép so sánh bằng `String.equals` xác nhận chuỗi có dấu được khôi phục.
-4. `PrintStream(printed, true, utf8)` làm nhiệm vụ tương tự với chuỗi chứa dấu `é` và ký hiệu `€`.
-5. `Scanner(input, utf8)` đọc dữ liệu UTF-8 rồi tách hai token theo dấu `;`; tính đúng đắn của delimiter là vấn đề riêng với charset.
-6. `Formatter(formatted, utf8, Locale.US)` xử lý hai khía cạnh cùng lúc: định dạng số `12.5` thành `12.50` theo locale được chọn và mã hóa ký tự Việt ra UTF-8.
-7. `InputStreamReader(..., utf8)` giải mã chiều ngược lại và `BufferedReader.readLine()` lấy dòng; đây là kỹ thuật đọc có trước Java 10, được giữ lại vì vẫn hợp lệ và dễ hiểu.
+1. `utf8` is the single `Charset` object passed consistently across all character/byte conversion steps.
+2. `PrintWriter(bytes, true, utf8)` encodes `original`; `flush()` ensures data is pushed into `ByteArrayOutputStream` before decoding. `checkError()` returns `false` on a normal run.
+3. `bytes.toString(utf8)` decodes the bytes using **the exact same charset** used for writing. Comparing with `String.equals` confirms the accented string is restored.
+4. `PrintStream(printed, true, utf8)` does the same for a string containing `é` and the `€` symbol.
+5. `Scanner(input, utf8)` reads UTF-8 data and splits two tokens by `;`; delimiter correctness is separate from the charset.
+6. `Formatter(formatted, utf8, Locale.US)` handles two concerns at once: formatting the number `12.5` as `12.50` per the selected locale and encoding Vietnamese characters into UTF-8.
+7. `InputStreamReader(..., utf8)` decodes in the reverse direction and `BufferedReader.readLine()` reads the line; this pre-Java 10 reading technique is kept because it remains valid and straightforward.
 
-**Ý nghĩa của `-encoding UTF-8`:** cờ đó quy định encoding của **file mã nguồn .java** khi `javac` đọc ký tự có dấu. Nó **khác** với `StandardCharsets.UTF_8` quy định encoding của dữ liệu khi chương trình **chạy**. Trong dự án thực tế, nên cấu hình thống nhất cả hai nhưng không nhầm chúng làm một.
+**Meaning of `-encoding UTF-8`:** that flag specifies the encoding of the **`.java` source file** when `javac` reads accented characters. It is **different** from `StandardCharsets.UTF_8`, which specifies the encoding of data when the program **runs**. In real projects, both should be configured consistently, without mistaking them for the same setting.
 
-## 11. Chương trình hoàn chỉnh 2 — ghi và đọc file với Charset
+## 11. Complete Program 2 — Writing and Reading Files with Charset
 
-Tạo file **`CharsetFileDemo.java`**. Ví dụ tạo một file tạm, lần lượt thử ba API Java 10 ghi văn bản: `PrintWriter(File, Charset)`, `PrintStream(File, Charset)` và `Formatter(File, Charset, Locale)`. Sau mỗi lần ghi, `Scanner(Path, Charset)` đọc lại file.
+Create the file **`CharsetFileDemo.java`**. The example creates a temporary file and sequentially tests three Java 10 text-writing APIs: `PrintWriter(File, Charset)`, `PrintStream(File, Charset)`, and `Formatter(File, Charset, Locale)`. After each write, `Scanner(Path, Charset)` reads the file back.
 
 ```java
 import java.io.PrintStream;
@@ -475,7 +475,7 @@ public class CharsetFileDemo {
 }
 ```
 
-Lệnh:
+Commands:
 
 ```bash
 javac --release 10 -encoding UTF-8 CharsetFileDemo.java
@@ -490,22 +490,22 @@ filePrintStream=true
 fileFormatter=true
 ```
 
-### 11.1. Điều cần chú ý
+### 11.1. Points to Note
 
-- File được tạo trong **thư mục tạm của hệ điều hành**, không dùng một đường dẫn tuyệt đối phụ thuộc máy.
-- `try-with-resources` bảo đảm writer/print stream/formatter/scanner được đóng, tránh đọc khi dữ liệu còn nằm trong bộ đệm của writer.
-- File được **ghi đè** theo từng lần tạo writer/print stream/formatter. Đây là ví dụ thử các constructor trên cùng file tạm; **không** phải demo append file. Nếu cần append, chọn API có chế độ mở tương ứng.
-- `Scanner(Path, Charset)` là overload Java 10; trong ví dụ nó đọc token đơn giản, không cần giả định encoding mặc định.
-- `finally` xóa file tạm kể cả khi quá trình kiểm thử phát sinh ngoại lệ; một lỗi xóa file vẫn là lỗi I/O thực tế có thể được báo lên caller.
-- `PrintWriter(File, Charset)` và những overload file khác có thể ném `IOException` khi không mở/tạo được file. Vì vậy `main` trong demo cho phép `throws Exception` để giữ ngắn mã học tập, nhưng ứng dụng thật nên bắt/lan truyền ngoại lệ theo thiết kế API.
+- The file is created in the **operating system's temporary directory**, avoiding a machine-dependent absolute path.
+- `try-with-resources` ensures the writer/print stream/formatter/scanner is closed, avoiding reads while data still sits in the writer's buffer.
+- The file is **overwritten** on each creation of a writer/print stream/formatter. This is an example testing constructors on the same temporary file; it is **not** a file-append demo. If appending is needed, choose an API with the appropriate open mode.
+- `Scanner(Path, Charset)` is a Java 10 overload; in the example it reads simple tokens without assuming a default encoding.
+- `finally` deletes the temporary file even if an exception occurs during testing; a file deletion failure is still a real I/O error that may be propagated to the caller.
+- `PrintWriter(File, Charset)` and other file overloads can throw `IOException` when a file cannot be opened/created. Therefore `main` in the demo allows `throws Exception` to keep the learning code brief, whereas real applications should catch/propagate exceptions according to API design.
 
-Nếu cần một file được cập nhật an toàn, có kiểm soát atomic replacement hoặc xử lý nhiều tiến trình, riêng việc chỉ định charset là **chưa đủ**. Hãy thiết kế vòng đời file, transaction và chế độ ghi riêng.
+If a file must be updated safely with controlled atomic replacement or multi-process handling, specifying the charset alone is **not enough**. Design file lifecycle, transactions, and write modes separately.
 
-## 12. Chương trình hoàn chỉnh 3 — giải mã nghiêm ngặt thay vì âm thầm thay thế
+## 12. Complete Program 3 — Strict Decoding Instead of Silent Replacement
 
-Một bộ đệm có thể chứa byte không hợp lệ theo UTF-8. `ByteArrayOutputStream.toString(Charset)` dùng quy tắc thay thế ký tự lỗi. Nếu yêu cầu là **từ chối dữ liệu không hợp lệ**, bạn cần `CharsetDecoder` và `CodingErrorAction.REPORT`.
+A buffer may contain bytes that are invalid according to UTF-8. `ByteArrayOutputStream.toString(Charset)` uses replacement rules for erroneous characters. If the requirement is to **reject invalid data**, you need `CharsetDecoder` and `CodingErrorAction.REPORT`.
 
-Tệp **`CharsetFailureDemo.java`**:
+File **`CharsetFailureDemo.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -544,7 +544,7 @@ public class CharsetFailureDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 10 -encoding UTF-8 CharsetFailureDemo.java
@@ -559,203 +559,203 @@ strictRejected=true
 wrongCharsetMatches=false
 ```
 
-Giải thích:
+Explanation:
 
-1. Cặp byte `0xC3, 0x28` **không phải một chuỗi UTF-8 hợp lệ**. `ByteArrayOutputStream.toString(StandardCharsets.UTF_8)` thay phần lỗi bằng ký tự thay thế U+FFFD (`\uFFFD`), nên `replacementUsed=true`.
-2. `StandardCharsets.UTF_8.newDecoder()` tạo decoder có thể được cấu hình. Hai lời gọi `onMalformedInput(REPORT)` và `onUnmappableCharacter(REPORT)` yêu cầu báo lỗi thay vì thay thế âm thầm. `decode(...)` vì thế ném ngoại lệ thuộc `CharacterCodingException`.
-3. Byte của `"Café"` được tạo đúng bằng UTF-8, nhưng giải mã bằng ISO-8859-1 tạo một chuỗi khác, dẫn đến `wrongCharsetMatches=false`. Đây là **mismatch encoding**, không nhất thiết là malformed input theo charset sai.
-4. `CharsetDecoder` là API đã có từ trước Java 10; dùng nó ở đây vì nó vẫn là công cụ chuẩn khi yêu cầu kiểm soát chất lượng dữ liệu chặt hơn overload tiện dụng `toString(Charset)`.
+1. The byte pair `0xC3, 0x28` **is not a valid UTF-8 sequence**. `ByteArrayOutputStream.toString(StandardCharsets.UTF_8)` replaces the invalid part with the replacement character U+FFFD (`\uFFFD`), so `replacementUsed=true`.
+2. `StandardCharsets.UTF_8.newDecoder()` creates a configurable decoder. The two calls `onMalformedInput(REPORT)` and `onUnmappableCharacter(REPORT)` request error reporting instead of silent replacement. `decode(...)` therefore throws an exception of type `CharacterCodingException`.
+3. The bytes of `"Café"` were properly produced in UTF-8, yet decoding with ISO-8859-1 yields a different string, resulting in `wrongCharsetMatches=false`. This is an **encoding mismatch**, not necessarily malformed input under the wrong charset.
+4. `CharsetDecoder` is an API predating Java 10; it is used here because it remains the standard tool when stricter data-quality control is required than the convenience overload `toString(Charset)`.
 
-### 12.1. Đừng nhầm “decoder không ném” với “file có encoding đúng”
+### 12.1. Do Not Confuse "Decoder Did Not Throw" with "File Has the Right Encoding"
 
-Một dãy byte có thể được chấp nhận trong một charset nhưng không mang đúng ý nghĩa ban đầu. Vì thế **kết quả không có ngoại lệ chưa đủ để xác định charset của nguồn**. Hãy lấy charset từ hợp đồng file/protocol (header, metadata, chuẩn định dạng) hoặc bước phát hiện đáng tin được thiết kế riêng.
+A byte sequence can be acceptable in one charset without carrying its original meaning. Hence, **an exception-free result is insufficient to determine the source's charset**. Obtain the charset from the file/protocol contract (headers, metadata, format standard) or a purpose-built reliable detection step.
 
-Nếu dữ liệu JSON hoặc giao thức có encoding được chuẩn hóa, tuân theo **đặc tả của định dạng đó**. Không tự thay encoding dựa vào `Charset.defaultCharset()` của máy chạy.
+If JSON data or a protocol has a standardized encoding, follow **that format's specification**. Do not substitute encodings based on the running machine's `Charset.defaultCharset()`.
 
-## 13. Default charset trên các phiên bản JDK hiện đại
+## 13. Default Charset in Modern JDK Versions
 
-Từ **JDK 18**, JEP 400 quy định **UTF-8 là default charset theo mặc định** cho các Java SE API chuẩn, với những tùy chọn tương thích và ngoại lệ cụ thể của môi trường. Trên các JDK 17 trở xuống, default charset có thể phụ thuộc hệ điều hành hoặc thiết lập máy. Vì vậy:
+Since **JDK 18**, JEP 400 establishes **UTF-8 as the default charset** for standard Java SE APIs, with specific compatibility options and environment exceptions. On JDK 17 and earlier, the default charset can depend on the operating system or machine configuration. Therefore:
 
-- `new PrintWriter(output)` và `new Scanner(input)` có thể dựa vào default charset nếu không truyền charset.
-- `new PrintWriter(output, true, StandardCharsets.UTF_8)` và `new Scanner(input, StandardCharsets.UTF_8)` nói rõ định dạng mong muốn, không phụ thuộc cách cấu hình default.
-- Dù nhiều JDK hiện đại mặc định UTF-8, **khai báo charset tường minh vẫn là thói quen tốt** khi đọc/ghi dữ liệu phải được trao đổi giữa hệ thống, lưu trữ lâu dài hoặc có giao thức cụ thể.
-- Charset sử dụng cho `System.out` và các stream console có thể liên quan tới cấu hình console/launch riêng; đừng suy rằng thay đổi default charset sẽ tự động sửa mọi lỗi hiển thị terminal.
+- `new PrintWriter(output)` and `new Scanner(input)` may rely on the default charset if no charset is passed.
+- `new PrintWriter(output, true, StandardCharsets.UTF_8)` and `new Scanner(input, StandardCharsets.UTF_8)` state the intended format explicitly, independent of default configuration.
+- Even though many modern JDKs default to UTF-8, **explicitly declaring the charset remains good practice** when reading/writing data exchanged between systems, stored long-term, or governed by a specific protocol.
+- The charset used for `System.out` and console streams may depend on separate console/launch configuration; do not infer that changing the default charset will automatically fix all terminal display glitches.
 
-Cũng không nên coi file cũ mặc nhiên được mã hóa UTF-8 chỉ vì JDK mới mặc định UTF-8. Chọn charset theo **nguồn dữ liệu** chứ không chỉ theo phiên bản JDK.
+Nor should legacy files be assumed to be UTF-8 just because newer JDKs default to UTF-8. Choose the charset based on the **data source**, not solely on the JDK version.
 
-### 13.1. Cờ biên dịch nguồn khác với charset lúc chạy
+### 13.1. Source Compiler Flag Differs from Runtime Charset
 
-`javac -encoding UTF-8` chỉ định **cách javac đọc file .java**. `StandardCharsets.UTF_8` chỉ định **cách chương trình chuyển byte và ký tự khi chạy**. Biến môi trường và cấu hình console là vấn đề khác nữa.
+`javac -encoding UTF-8` specifies **how javac reads `.java` files**. `StandardCharsets.UTF_8` specifies **how the program converts bytes and characters at runtime**. Environment variables and console configuration are yet another separate concern.
 
-Ví dụ trong một dự án Maven/Gradle, mã nguồn được lưu UTF-8 nhưng API I/O lại dùng mặc định của môi trường sẽ vẫn có thể gặp vấn đề nếu dữ liệu ngoài có encoding khác. Ngược lại, I/O dùng UTF-8 nhưng mã nguồn được đọc bằng encoding sai có thể làm hỏng các string literal chứa dấu ngay từ lúc biên dịch.
+For example, in a Maven/Gradle project, source code saved in UTF-8 while I/O APIs use the environment default can still fail if external data has a different encoding. Conversely, I/O using UTF-8 while source code is read with the wrong encoding can corrupt accented string literals right at compile time.
 
-## 14. Xử lý lỗi và vòng đời tài nguyên
+## 14. Error Handling and Resource Lifecycle
 
-Các constructor nhận đối tượng `Charset` làm code rõ hơn nhưng không loại bỏ rủi ro I/O.
+Constructors taking a `Charset` object make code clearer, but they do not eliminate I/O risks.
 
-| Tình huống | Nguyên nhân/ngoại lệ hoặc dấu hiệu | Cách xử lý |
+| Scenario | Cause/Exception or Symptom | How to Handle |
 |---|---|---|
-| Charset object là `null` | Nhiều constructor hoặc method sẽ ném `NullPointerException` | Không truyền null; dùng `StandardCharsets` hoặc validate cấu hình |
-| Tên charset do người dùng nhập sai | `Charset.forName(...)` có thể ném `IllegalCharsetNameException` hoặc `UnsupportedCharsetException` | Validate cấu hình, cung cấp thông báo rõ |
-| File không tồn tại/không thể tạo | Constructor nhận `File`/`Path` có thể ném ngoại lệ I/O | Kiểm tra quyền, đường dẫn và lan truyền lỗi đúng cách |
-| PrintWriter ghi gặp I/O error | Các method `print` có thể không ném lỗi trực tiếp | Gọi `checkError()` ở điểm cần xác nhận |
-| PrintStream ghi gặp I/O error | Có cơ chế trạng thái lỗi `checkError()` | Xem xét và phản hồi lỗi ghi |
-| Scanner đọc nguồn lỗi | `Scanner.ioException()` có thể cung cấp lỗi I/O cuối | Kiểm tra nếu độ tin cậy I/O quan trọng |
-| Dữ liệu UTF-8 malformed | Overload tiện dụng có thể thay ký tự lỗi | Dùng `CharsetDecoder` với `REPORT` nếu phải từ chối |
-| Reader/writer không được đóng | Dữ liệu còn trong buffer hoặc rò rỉ tài nguyên | `try-with-resources`/`flush` đúng thời điểm |
-| Đóng wrapper khi stream bên dưới còn dùng | Nhiều wrapper đóng luôn nguồn dưới | Xác định rõ quyền sở hữu và vòng đời stream |
-| Đọc file bằng charset khác lúc ghi | Mojibake hoặc nội dung sai | Truyền charset theo hợp đồng cả hai chiều |
+| Charset object is `null` | Many constructors or methods throw `NullPointerException` | Never pass null; use `StandardCharsets` or validate config |
+| User-supplied charset name is invalid | `Charset.forName(...)` may throw `IllegalCharsetNameException` or `UnsupportedCharsetException` | Validate config, provide a clear error message |
+| File does not exist / cannot be created | Constructors taking `File`/`Path` may throw an I/O exception | Check permissions, paths, and propagate errors properly |
+| PrintWriter write encounters an I/O error | `print` methods may not throw directly | Call `checkError()` at confirmation points |
+| PrintStream write encounters an I/O error | Has the `checkError()` error-status mechanism | Inspect and react to write failures |
+| Scanner reads a failing source | `Scanner.ioException()` can supply the last I/O error | Check it if I/O reliability matters |
+| Malformed UTF-8 data | Convenience overloads may replace bad characters | Use `CharsetDecoder` with `REPORT` if rejection is required |
+| Reader/writer not closed | Data remains in buffer or resource leak | `try-with-resources`/`flush` at the right time |
+| Closing a wrapper while the underlying stream is still needed | Many wrappers close the underlying source too | Clearly define stream ownership and lifecycle |
+| Reading a file with a different charset than used when writing | Mojibake or corrupted content | Pass the contract charset on both sides |
 
-### 14.1. Lựa chọn API tùy yêu cầu báo lỗi
+### 14.1. Choosing an API Based on Error-Reporting Requirements
 
-`PrintWriter`/`PrintStream` thuận tiện cho xuất text/format, nhưng khi tính đúng đắn phụ thuộc vào việc **mọi lỗi ghi phải được phát hiện và xử lý rõ**, nhiều ứng dụng chọn `BufferedWriter`/`Files.newBufferedWriter` (kèm Charset), vì các phương thức ghi có thể báo `IOException` trực tiếp.
+`PrintWriter`/`PrintStream` are convenient for formatted text output, yet when correctness depends on **every write error being detected and explicitly handled**, many applications choose `BufferedWriter`/`Files.newBufferedWriter` (with Charset), since their write methods report `IOException` directly.
 
-**Không coi đây là API lỗi thời:** `PrintWriter` và `PrintStream` vẫn còn dùng tốt. Điều cần quan tâm là **hợp đồng lỗi và ownership** của ứng dụng.
+**Do not treat these as obsolete APIs:** `PrintWriter` and `PrintStream` are still completely viable. What matters is the application's **error contract and ownership**.
 
-### 14.2. Unicode BOM và newline không phải chính Charset tự quyết định đầy đủ
+### 14.2. Unicode BOM and Newlines Are Not Fully Decided by Charset Alone
 
-- UTF-8 không đòi hỏi byte-order mark (BOM). Không tự giả định mọi bộ ghi UTF-8 phải xuất BOM.
-- Một số file bên ngoài có thể có BOM; cách ứng dụng nhận diện/bỏ BOM cần được định nghĩa phù hợp định dạng.
-- `println` có thể sinh line separator phụ thuộc môi trường. Nếu giao thức yêu cầu `\n` đúng theo byte, hãy viết newline đúng quy định của giao thức, thay vì dựa vào newline mặc định của thiết bị.
-- Charset chỉ giải quyết **mã hóa ký tự**, không tự bảo đảm chuẩn hóa Unicode, CSV escaping, delimiter hay line ending của file.
+- UTF-8 does not require a byte-order mark (BOM). Do not assume every UTF-8 writer emits a BOM.
+- Some external files may include a BOM; how the application detects/strips a BOM must be defined according to the format.
+- `println` may emit an environment-dependent line separator. If a protocol requires exact `\n` bytes, write the protocol-specified newline rather than relying on the device's default newline.
+- Charset only solves **character encoding**; it does not automatically handle Unicode normalization, CSV escaping, delimiters, or file line endings.
 
-## 15. Khi nào dùng API Java 10, khi nào dùng API hiện đại khác?
+## 15. When to Use Java 10 APIs vs. Other Modern APIs?
 
-| Nhu cầu | Lựa chọn gợi ý | Mốc phiên bản |
+| Need | Suggested Choice | Version Milestone |
 |---|---|---|
-| In text có charset vào một `OutputStream` | `PrintWriter(out, autoFlush, charset)` | Java 10 |
-| In text và tương tác API PrintStream | `PrintStream(out, autoFlush, charset)` | Java 10 |
-| Tokenize text từ file/stream theo charset | `Scanner(fileOrStream, charset)` | Java 10 |
-| Vừa format theo Locale vừa encode text | `Formatter(out, charset, locale)` | Java 10 |
-| Decode byte buffer sang String | `ByteArrayOutputStream.toString(charset)` | Java 10 |
-| Đọc dòng text với decoder explicit | `InputStreamReader(in, charset)` + `BufferedReader` | Đã có trước Java 10 |
-| Đọc/ghi text file bằng NIO reader/writer | `Files.newBufferedReader/path..., charset` | Đã có trước Java 10 |
-| Đọc toàn bộ file text thành String | `Files.readString(path, charset)` | Java 11 |
-| Ghi toàn bộ String vào file | `Files.writeString(path, text, charset, ...)` | Java 11 |
-| Cần phát hiện byte UTF-8 hỏng, không cho phép replacement | `CharsetDecoder` cấu hình `CodingErrorAction.REPORT` | Đã có trước Java 10 |
+| Print text with a charset to an `OutputStream` | `PrintWriter(out, autoFlush, charset)` | Java 10 |
+| Print text and interact with PrintStream API | `PrintStream(out, autoFlush, charset)` | Java 10 |
+| Tokenize text from a file/stream by charset | `Scanner(fileOrStream, charset)` | Java 10 |
+| Format according to Locale and encode text together | `Formatter(out, charset, locale)` | Java 10 |
+| Decode a byte buffer into a String | `ByteArrayOutputStream.toString(charset)` | Java 10 |
+| Read lines of text with an explicit decoder | `InputStreamReader(in, charset)` + `BufferedReader` | Existed before Java 10 |
+| Read/write text files with NIO reader/writer | `Files.newBufferedReader/path..., charset` | Existed before Java 10 |
+| Read an entire text file into a String | `Files.readString(path, charset)` | Java 11 |
+| Write an entire String into a file | `Files.writeString(path, text, charset, ...)` | Java 11 |
+| Need to detect corrupt UTF-8 bytes without allowing replacement | `CharsetDecoder` configured with `CodingErrorAction.REPORT` | Existed before Java 10 |
 
-Bài học là về **truyền Charset object** chứ không bắt buộc phải dùng class mới nhất. Chọn API theo cách đọc/ghi mà ứng dụng thật cần: dòng hay token, file nhỏ hay luồng lớn, có format hay không, cần kiểm soát lỗi hoặc vòng đời thế nào.
+The lesson is about **passing a Charset object**, not forcing use of the newest class. Choose the API according to how the application genuinely reads/writes: lines or tokens, small files or large streams, formatted or unformatted, and what error control or lifecycle is needed.
 
-## 16. Kiểm thử đúng, tránh phụ thuộc máy
+## 16. Testing Properly and Avoiding Machine Dependence
 
-### 16.1. Kiểm thử round-trip
+### 16.1. Round-Trip Testing
 
-Một test round-trip tốt cần:
+A good round-trip test needs:
 
-1. Văn bản có ít nhất một ký tự ngoài ASCII, ví dụ `"Hà Nội, Huế"`.
-2. Mã hóa bằng `StandardCharsets.UTF_8`, không dùng default charset.
-3. Giải mã bằng **cùng đối tượng Charset**.
-4. So sánh bằng `String.equals` (hoặc test assertion tương đương).
-5. Kiểm thử cả writer lẫn reader thực tế nếu đường đi sản phẩm đi qua nhiều lớp wrapper.
+1. Text containing at least one non-ASCII character, e.g., `"Hà Nội, Huế"`.
+2. Encoding with `StandardCharsets.UTF_8`, without using the default charset.
+3. Decoding with **the same Charset object**.
+4. Comparing with `String.equals` (or an equivalent test assertion).
+5. Testing both actual writers and readers if the production path goes through multiple wrapper layers.
 
-Chỉ dùng chữ `"ABC"` không phải test đủ tốt để phát hiện chọn sai UTF-8/ISO-8859-1 vì các byte ASCII giống nhau trong nhiều charset.
+Using only letters like `"ABC"` is not a sufficient test to catch choosing UTF-8 vs. ISO-8859-1 incorrectly because ASCII bytes are identical across many charsets.
 
-### 16.2. Kiểm thử mismatch
+### 16.2. Mismatch Testing
 
-Cố ý dùng charset không khớp và chứng minh `equals` trả false, **không** in ra các ký tự lỗi rồi assert một chuỗi mojibake cụ thể nếu điều đó làm test phụ thuộc môi trường hiển thị.
+Intentionally use a mismatched charset and prove `equals` returns false, **without** printing the corrupted characters and asserting a specific mojibake string if doing so makes the test depend on the display environment.
 
-Bài `CharsetFailureDemo` ở trên thể hiện pattern ổn định: test boolean `wrongCharsetMatches=false`, không phụ thuộc font/terminal.
+`CharsetFailureDemo` above demonstrates a stable pattern: a boolean test `wrongCharsetMatches=false`, independent of fonts/terminals.
 
-### 16.3. Kiểm thử dữ liệu hỏng
+### 16.3. Testing Corrupted Data
 
-Dùng một dãy byte UTF-8 malformed và kiểm tra:
-- Overload decode tiện dụng có thể dùng replacement;
-- `CharsetDecoder` với `REPORT` ném `CharacterCodingException`.
+Use a malformed UTF-8 byte sequence and verify:
+- Convenience decode overloads may apply replacement;
+- `CharsetDecoder` with `REPORT` throws `CharacterCodingException`.
 
-Nên kiểm tra **loại lỗi hoặc hành vi**, không dựa vào chuỗi message mặc định của exception.
+Test the **error type or behavior**, rather than relying on the exception's default message string.
 
-### 16.4. Kiểm thử file tạm và cleanup
+### 16.4. Temporary File Testing and Cleanup
 
-- Tạo file bằng `Files.createTempFile`, không hardcode một vị trí có thể không tồn tại.
-- Đóng writer trước khi reader mở file để tránh vấn đề dữ liệu còn trong buffer.
-- Xóa file trong `finally`.
-- Không dùng một file chung giữa nhiều test chạy song song nếu không có cơ chế phối hợp.
+- Create files with `Files.createTempFile`, without hardcoding a path that might not exist.
+- Close the writer before the reader opens the file to avoid issues with data still sitting in buffers.
+- Delete the file in `finally`.
+- Do not share a single file across multiple tests running in parallel without coordination.
 
-### 16.5. Kiểm thử định dạng Locale độc lập charset
+### 16.5. Testing Locale Formatting Independently of Charset
 
-Đặt `Locale.US` trong ví dụ Formatter để output `12.50` ổn định. Dùng UTF-8 cho cả encode/decode. Nếu ứng dụng dùng `Locale` khác, test phải so sánh định dạng đúng theo locale đã chỉ định, không kết luận khác biệt dấu thập phân là lỗi charset.
+Set `Locale.US` in the Formatter example so `12.50` output is stable. Use UTF-8 for both encode/decode. If an application uses a different `Locale`, the test must assert the exact formatting for the specified locale, rather than concluding a decimal separator difference is a charset bug.
 
-## 17. Những hiểu nhầm thường gặp
+## 17. Common Misconceptions
 
-| Hiểu nhầm | Điều đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “Charset là kiểu dữ liệu lưu văn bản.” | `Charset` định nghĩa cách mã hóa/giải mã giữa ký tự và byte. |
-| “Đọc byte luôn tự biết encoding.” | Không. Phải chọn đúng charset theo hợp đồng dữ liệu. |
-| “Java 10 mới có `InputStreamReader(in, Charset)`.” | Không. Constructor đó có từ Java 1.4. |
-| “Java 10 mới có `Files.readString`.” | Không. `Files.readString` là Java 11. |
-| “PrintWriter Java 10 có Charset, vậy không cần flush/close.” | Sai. Buffer và vòng đời tài nguyên vẫn cần quản lý. |
-| “PrintWriter.print sẽ luôn tự flush nếu autoFlush=true.” | Không; `PrintWriter` auto-flush trên `println`, `printf` hoặc `format`. |
-| “Charset và Locale đều có chức năng định dạng số.” | Sai. Charset encode/decode byte; Locale ảnh hưởng biểu diễn dữ liệu theo vùng/ngôn ngữ. |
-| “`ByteArrayOutputStream.toString(Charset)` luôn từ chối byte lỗi.” | Không. Nó dùng replacement khi giải mã malformed/unmappable; dùng decoder `REPORT` nếu cần từ chối. |
-| “Không có exception nghĩa là đúng encoding.” | Không. Giải mã sai charset vẫn có thể trả text nhưng sai nội dung. |
-| “JDK mới mặc định UTF-8 nên bỏ được Charset trong mọi API.” | Không nên; dữ liệu trao đổi hoặc file cũ phải dùng encoding đúng và tường minh. |
-| “`javac -encoding UTF-8` điều khiển luôn charset của file ứng dụng ghi ra.” | Sai. Cờ này chỉ điều khiển cách `javac` đọc **mã nguồn**. |
-| “PrintStream.write(byte[]) sẽ tự encode lại UTF-8.” | Không. Đây là thao tác ghi raw bytes; charset được dùng cho các operation xuất ký tự. |
-| “Đóng Scanner không ảnh hưởng InputStream bên dưới.” | Có thể đóng luôn nguồn; cần quản lý ownership. |
-| “UTF-8 luôn dài đúng bằng `String.length()` byte.” | Sai. Ký tự ngoài ASCII có thể dùng nhiều byte; Java String sử dụng UTF-16 code units. |
-| “Dùng `Charset.forName` được bất kỳ tên nào.” | Không. Tên sai hoặc không được hỗ trợ có thể gây ngoại lệ. |
+| "Charset is a data type that stores text." | `Charset` defines how to encode/decode between characters and bytes. |
+| "Reading bytes always knows the encoding automatically." | No. You must pick the right charset per the data contract. |
+| "Java 10 introduced `InputStreamReader(in, Charset)`." | No. That constructor has existed since Java 1.4. |
+| "Java 10 introduced `Files.readString`." | No. `Files.readString` is Java 11. |
+| "Java 10 PrintWriter has Charset, so flush/close aren't needed." | False. Buffers and resource lifecycles still need management. |
+| "PrintWriter.print will always auto-flush if autoFlush=true." | No; `PrintWriter` auto-flushes on `println`, `printf`, or `format`. |
+| "Both Charset and Locale format numbers." | False. Charset encodes/decodes bytes; Locale affects regional/linguistic presentation. |
+| "`ByteArrayOutputStream.toString(Charset)` always rejects bad bytes." | No. It uses replacement on malformed/unmappable input; use a `REPORT` decoder if rejection is needed. |
+| "No exception means the encoding is right." | No. Decoding with the wrong charset can still return text, just with wrong content. |
+| "Modern JDKs default to UTF-8 so Charset can be omitted everywhere." | Not recommended; exchanged data or legacy files must use the right explicit encoding. |
+| "`javac -encoding UTF-8` also controls the charset of files the app writes." | False. This flag only controls how `javac` reads **source code**. |
+| "PrintStream.write(byte[]) will automatically re-encode to UTF-8." | No. That writes raw bytes; the charset applies to character-output operations. |
+| "Closing Scanner doesn't affect the underlying InputStream." | It may close the underlying source; ownership must be managed. |
+| "UTF-8 is always exactly `String.length()` bytes long." | False. Non-ASCII characters can take multiple bytes; Java Strings use UTF-16 code units. |
+| "`Charset.forName` accepts any name." | No. Invalid or unsupported names can throw exceptions. |
 
-## 18. Câu hỏi ôn tập có đáp án
+## 18. Review Questions with Answers
 
-**Câu 1.** Sự bổ sung chính về `Charset` trong I/O của Java 10 là gì?
+**Question 1.** What is the main `Charset` addition in Java 10 I/O?
 
-**Đáp án:** Nhiều constructor và một số method mới nhận trực tiếp `Charset`, nổi bật tại `PrintWriter`, `PrintStream`, `Scanner`, `Formatter` và `ByteArrayOutputStream.toString(Charset)`. Điều đó không có nghĩa `Charset` hay toàn bộ hoạt động I/O với charset đều mới ở Java 10.
+**Answer:** Several constructors and a method newly accept a `Charset` directly, notably in `PrintWriter`, `PrintStream`, `Scanner`, `Formatter`, and `ByteArrayOutputStream.toString(Charset)`. That does not mean `Charset` or all charset-aware I/O started in Java 10.
 
-**Câu 2.** Nên dùng `"UTF-8"` hay `StandardCharsets.UTF_8` khi charset đã được quy định là UTF-8?
+**Question 2.** Should you use `"UTF-8"` or `StandardCharsets.UTF_8` when the charset is specified as UTF-8?
 
-**Đáp án:** `StandardCharsets.UTF_8` thường rõ hơn vì là đối tượng charset chuẩn được Java bảo đảm hỗ trợ, không phụ thuộc vào cách gõ chuỗi tên encoding.
+**Answer:** `StandardCharsets.UTF_8` is generally clearer because it is a standard charset object guaranteed to be supported by Java, without relying on typing an encoding name string.
 
-**Câu 3.** Vì sao `new PrintWriter(stream, true, StandardCharsets.UTF_8)` có thể cần `flush()` sau `print(...)`?
+**Question 3.** Why might `new PrintWriter(stream, true, StandardCharsets.UTF_8)` still need `flush()` after `print(...)`?
 
-**Đáp án:** `autoFlush=true` trên `PrintWriter` không tự flush mọi lời gọi `print`. Có thể gọi `flush` hoặc đóng writer đúng cách khi cần dữ liệu đã được ghi ra underlying output.
+**Answer:** `autoFlush=true` on `PrintWriter` does not auto-flush every `print` call. Call `flush` or close the writer properly when data needs to be pushed out to the underlying output.
 
-**Câu 4.** `Scanner(input, utf8)` có tự dùng `Locale.US` không?
+**Question 4.** Does `Scanner(input, utf8)` automatically use `Locale.US`?
 
-**Đáp án:** Không. Charset quyết định giải mã byte; locale ảnh hưởng xử lý định dạng một số token. Muốn locale cụ thể thì đặt `useLocale(...)`.
+**Answer:** No. Charset determines byte decoding; locale affects formatting/parsing of certain tokens. To use a specific locale, call `useLocale(...)`.
 
-**Câu 5.** `Formatter(out, UTF8, Locale.US)` nhận charset để làm gì? Locale để làm gì?
+**Question 5.** In `Formatter(out, UTF8, Locale.US)`, what is the charset for, and what is the locale for?
 
-**Đáp án:** Charset mã hóa văn bản thành byte; locale ảnh hưởng biểu diễn số, ngày và những quy tắc địa phương khi format.
+**Answer:** Charset encodes text into bytes; locale controls representation of numbers, dates, and regional rules when formatting.
 
-**Câu 6.** `ByteArrayOutputStream.toString(StandardCharsets.UTF_8)` có ném `CharacterCodingException` khi dữ liệu UTF-8 sai không?
+**Question 6.** Does `ByteArrayOutputStream.toString(StandardCharsets.UTF_8)` throw `CharacterCodingException` on invalid UTF-8 data?
 
-**Đáp án:** Không theo hợp đồng overload tiện dụng này: malformed/unmappable được thay bằng replacement string. Muốn từ chối, dùng `CharsetDecoder` với `CodingErrorAction.REPORT`.
+**Answer:** Not under this convenience overload's contract: malformed/unmappable sequences are replaced with the replacement string. To reject them, use `CharsetDecoder` with `CodingErrorAction.REPORT`.
 
-**Câu 7.** Vì sao decode byte UTF-8 bằng ISO-8859-1 có thể không báo lỗi nhưng vẫn sai?
+**Question 7.** Why can decoding UTF-8 bytes with ISO-8859-1 produce no error yet still be wrong?
 
-**Đáp án:** Byte được diễn giải theo bảng ký tự khác, tạo ra ký tự không tương ứng văn bản ban đầu. Không có exception không đồng nghĩa encoding khớp.
+**Answer:** Bytes are interpreted according to a different character table, producing characters that do not match the original text. No exception does not mean the encoding matches.
 
-**Câu 8.** `Files.readString(Path, Charset)` có sẵn nếu target Java 10 không?
+**Question 8.** Is `Files.readString(Path, Charset)` available when targeting Java 10?
 
-**Đáp án:** Không, nó có từ Java 11. Với target Java 10, có thể dùng `Scanner(Path,Charset)` hoặc một Reader phù hợp.
+**Answer:** No, it was introduced in Java 11. When targeting Java 10, you can use `Scanner(Path, Charset)` or an appropriate Reader.
 
-**Câu 9.** Khi nào cần `CharsetDecoder` thay vì chỉ `new String(bytes, utf8)`?
+**Question 9.** When do you need `CharsetDecoder` instead of just `new String(bytes, utf8)`?
 
-**Đáp án:** Khi dữ liệu hỏng phải bị phát hiện/từ chối, hoặc ứng dụng cần chính sách cụ thể cho malformed/unmappable input.
+**Answer:** When corrupted data must be detected/rejected, or the application needs a specific policy for malformed/unmappable input.
 
-**Câu 10.** Tại sao demo sử dụng `-encoding UTF-8` khi biên dịch?
+**Question 10.** Why did the demos use `-encoding UTF-8` when compiling?
 
-**Đáp án:** Để `javac` đọc chính xác các literal có dấu trong file nguồn .java. Đây là encoding nguồn, khác với encoding I/O của chương trình lúc chạy.
+**Answer:** So `javac` accurately reads accented literals in the `.java` source file. That is source encoding, distinct from the program's runtime I/O encoding.
 
-**Câu 11.** Trên JDK 18+, có nên mặc định suy rằng mọi file bên ngoài là UTF-8 không?
+**Question 11.** On JDK 18+, should you assume by default that every external file is UTF-8?
 
-**Đáp án:** Không. Default charset của JDK có chính sách hiện đại hơn, nhưng file/giao thức bên ngoài phải được giải mã theo định dạng thực tế.
+**Answer:** No. The JDK's default charset policy is more modern, but external files/protocols must be decoded according to their actual format.
 
-**Câu 12.** `PrintWriter.checkError()` nhằm xử lý điều gì?
+**Question 12.** What is `PrintWriter.checkError()` for?
 
-**Đáp án:** Nó cho biết trạng thái lỗi I/O của PrintWriter vì các phương thức in thường không trực tiếp ném `IOException`. Nó không thay thế decoder/encoder nghiêm ngặt để kiểm tra tất cả vấn đề về ký tự.
+**Answer:** It reports the I/O error status of PrintWriter because print methods normally do not throw `IOException` directly. It does not replace a strict decoder/encoder for checking all character-level issues.
 
-## 19. Tài liệu chính thức
+## 19. Official Documentation
 
-- [Oracle Java SE 10 — Uses of Charset](https://docs.oracle.com/javase/10/docs/api/java/nio/charset/class-use/Charset.html): liệt kê constructor và method nhận `Charset` trong `java.io` và `java.util`.
-- [Oracle Java SE 10 — PrintWriter](https://docs.oracle.com/javase/10/docs/api/java/io/PrintWriter.html): constructor nhận `Charset`, `Since: 10` và `checkError()`.
-- [Oracle Java SE 10 — PrintStream](https://docs.oracle.com/javase/10/docs/api/java/io/PrintStream.html): constructor mới nhận `Charset` và chính sách in ký tự.
-- [Oracle Java SE 10 — Scanner](https://docs.oracle.com/javase/10/docs/api/java/util/Scanner.html): các overload nhận `Charset` khi đọc byte từ File, InputStream, Path, Channel.
-- [Oracle Java SE 10 — Formatter](https://docs.oracle.com/javase/10/docs/api/java/util/Formatter.html): constructor nhận `Charset` cùng `Locale`.
-- [Oracle Java SE 10 — ByteArrayOutputStream](https://docs.oracle.com/javase/10/docs/api/java/io/ByteArrayOutputStream.html): `toString(Charset)` (Since: 10) và replacement cho dữ liệu lỗi.
-- [Oracle Java SE 21 — Charset](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/charset/Charset.html): cơ chế encoding/decoding vẫn áp dụng trên Java hiện đại.
-- [Oracle Java SE 21 — StandardCharsets](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/charset/StandardCharsets.html): các charset chuẩn luôn được hỗ trợ.
-- [Oracle Java SE 21 — CharsetDecoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/charset/CharsetDecoder.html): xử lý malformed/unmappable bằng `CodingErrorAction.REPORT`.
-- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): mốc thay đổi default charset từ JDK 18; không thay thế việc chỉ định charset rõ khi dữ liệu bên ngoài có hợp đồng riêng.
+- [Oracle Java SE 10 — Uses of Charset](https://docs.oracle.com/javase/10/docs/api/java/nio/charset/class-use/Charset.html): lists constructors and methods taking `Charset` in `java.io` and `java.util`.
+- [Oracle Java SE 10 — PrintWriter](https://docs.oracle.com/javase/10/docs/api/java/io/PrintWriter.html): `Charset`-taking constructors, `Since: 10`, and `checkError()`.
+- [Oracle Java SE 10 — PrintStream](https://docs.oracle.com/javase/10/docs/api/java/io/PrintStream.html): new `Charset`-taking constructors and character-printing policy.
+- [Oracle Java SE 10 — Scanner](https://docs.oracle.com/javase/10/docs/api/java/util/Scanner.html): overloads taking `Charset` when reading bytes from File, InputStream, Path, Channel.
+- [Oracle Java SE 10 — Formatter](https://docs.oracle.com/javase/10/docs/api/java/util/Formatter.html): constructors taking `Charset` together with `Locale`.
+- [Oracle Java SE 10 — ByteArrayOutputStream](https://docs.oracle.com/javase/10/docs/api/java/io/ByteArrayOutputStream.html): `toString(Charset)` (Since: 10) and replacement for invalid data.
+- [Oracle Java SE 21 — Charset](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/charset/Charset.html): encoding/decoding mechanisms still applicable in modern Java.
+- [Oracle Java SE 21 — StandardCharsets](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard charsets guaranteed to be supported.
+- [Oracle Java SE 21 — CharsetDecoder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/charset/CharsetDecoder.html): handling malformed/unmappable input with `CodingErrorAction.REPORT`.
+- [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): milestone changing the default charset in JDK 18; does not replace explicit charset specification when external data has its own contract.
 
-**Ghi nhớ:** `Charset` là **quy tắc chuyển đổi ký tự ↔ byte**. Java 10 giúp truyền `Charset` trực tiếp vào nhiều constructor của `PrintWriter`, `PrintStream`, `Scanner`, `Formatter` và vào `ByteArrayOutputStream.toString(Charset)`. Dùng `StandardCharsets.UTF_8` khi đúng định dạng dữ liệu, ghi và đọc cùng charset, quản lý flush/close/lỗi I/O, và dùng `CharsetDecoder` có `REPORT` khi cần từ chối văn bản được mã hóa sai.
+**Takeaway:** `Charset` is the **character ↔ byte conversion rule**. Java 10 lets you pass `Charset` directly into many constructors of `PrintWriter`, `PrintStream`, `Scanner`, `Formatter`, and into `ByteArrayOutputStream.toString(Charset)`. Use `StandardCharsets.UTF_8` when it matches the data format, write and read with the same charset, manage flush/close/I/O errors, and use `CharsetDecoder` with `REPORT` when you need to reject improperly encoded text.

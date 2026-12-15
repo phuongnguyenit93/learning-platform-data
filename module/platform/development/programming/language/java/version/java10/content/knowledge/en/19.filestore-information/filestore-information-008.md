@@ -1,142 +1,142 @@
-# Kiểm thử trên các nhà cung cấp hệ thống tệp khác nhau
+# Testing Across Different File System Providers
 
-## 1. Mục tiêu: FileStore không đồng nghĩa với một ổ đĩa cố định
+## 1. Goal: FileStore Is Not Synonymous with a Fixed Drive
 
-Khi ứng dụng Java làm việc với tệp, cùng một đoạn mã `java.nio.file.Files` có thể chạy trên nhiều **nhà cung cấp hệ thống tệp** (*file system providers*): hệ thống tệp mặc định của máy, một ZIP/JAR được mở như hệ thống tệp, nhà cung cấp ảo trong bộ nhớ do thư viện bên ngoài cung cấp, hoặc một hệ thống tệp chuyên biệt của ứng dụng.
+When a Java application works with files, the same `java.nio.file.Files` code can run on multiple **file system providers** (*file system providers*): the machine's default file system, a ZIP/JAR opened as a file system, a virtual in-memory provider supplied by an external library, or an application-specific file system.
 
-Đối tượng `java.nio.file.FileStore` biểu diễn vùng lưu trữ mà provider công bố: có thể là volume, phân vùng, thiết bị, kho dữ liệu ảo hoặc một cơ chế khác do implementation quyết định. Nó **không bắt buộc tương ứng với một ổ đĩa vật lý**.
+A `java.nio.file.FileStore` object represents a storage region exposed by a provider: it may be a volume, partition, device, virtual data store, or another mechanism chosen by the implementation. It **does not necessarily correspond to a physical disk**.
 
-Bài học này thuộc nhóm **Thông tin FileStore** của Java 10. Điểm đặc biệt ở Java 10 là phương thức `FileStore.getBlockSize()`, trả số byte trên một block **nếu provider hỗ trợ**. Phương thức vẫn tồn tại trên các JDK hiện hành; nó **không** được bảo đảm hoạt động trên mọi provider.
+This lesson belongs to Java 10's **FileStore Information** group. The notable Java 10 feature is `FileStore.getBlockSize()`, which returns bytes per block **if supported by the provider**. The method still exists on current JDKs; it is **not** guaranteed to work on every provider.
 
 ~~~java
-// Đoạn minh họa trong phương thức, cần import java.nio.file.*
+// Illustrative snippet in a method; requires importing java.nio.file.*
 Path file = Path.of("example.txt");
 FileStore store = Files.getFileStore(file);
 
 try {
     long blockSize = store.getBlockSize();
-    System.out.println("Có block size: " + (blockSize > 0));
+    System.out.println("Has block size: " + (blockSize > 0));
 } catch (UnsupportedOperationException unsupported) {
-    System.out.println("Provider không hỗ trợ getBlockSize");
+    System.out.println("Provider does not support getBlockSize");
 }
 ~~~
 
-Đoạn này giả định `example.txt` đã tồn tại và có thể truy cập. Khi hệ thống gặp lỗi I/O, `Files.getFileStore` hoặc `getBlockSize` còn có thể ném `IOException`; ví dụ hoàn chỉnh bên dưới khai báo/kiểm soát trường hợp đó.
+This snippet assumes `example.txt` already exists and is accessible. When the system encounters an I/O error, `Files.getFileStore` or `getBlockSize` can also throw `IOException`; the complete example below declares/handles that case.
 
-**Quy tắc cốt lõi:** kiểm thử **hợp đồng API** và hành vi fallback, **không** kiểm thử một con số block size, dung lượng, tên volume hay thứ tự file store duy nhất chỉ đúng trên máy của lập trình viên.
+**Core rule:** test the **API contract** and fallback behavior; **do not** test against a single block size number, capacity, volume name, or file store ordering that only holds on the developer's machine.
 
-## 2. Ba khái niệm phải phân biệt
+## 2. Three Concepts You Must Distinguish
 
-| Khái niệm | Java API | Vai trò |
+| Concept | Java API | Role |
 | --- | --- | --- |
-| FileSystemProvider | `java.nio.file.spi.FileSystemProvider` | Nhà cung cấp các thao tác đối với một hệ thống tệp; có scheme như `file`, `jar` trong các provider tương ứng |
-| FileSystem | `java.nio.file.FileSystem` | Hệ thống tệp cụ thể với `Path`, root, view thuộc tính và danh sách `FileStore` do nó cung cấp |
-| FileStore | `java.nio.file.FileStore` | Mô tả kho lưu trữ: tên, kiểu, dung lượng tham khảo, trạng thái chỉ đọc, hỗ trợ view và có thể có block size |
+| FileSystemProvider | `java.nio.file.spi.FileSystemProvider` | Provider of operations for a file system; has a scheme such as `file` or `jar` in the corresponding providers |
+| FileSystem | `java.nio.file.FileSystem` | A concrete file system with `Path`, roots, attribute views, and the list of `FileStore`s it supplies |
+| FileStore | `java.nio.file.FileStore` | Describes a storage store: name, type, advisory capacity, read-only status, supported views, and possibly block size |
 
-Ví dụ:
+Example:
 
 ~~~java
-// Đoạn minh họa trong một phương thức.
+// Illustrative snippet inside a method.
 FileSystem fs = FileSystems.getDefault();
-System.out.println(fs.provider().getScheme()); // Thông thường "file".
+System.out.println(fs.provider().getScheme()); // Typically "file".
 
 for (FileStore store : fs.getFileStores()) {
     System.out.println(store.name() + " / " + store.type());
 }
 ~~~
 
-Vòng lặp có thể in **số dòng khác nhau** giữa Windows, Linux, macOS, container hoặc môi trường có mount từ xa. Không được đặt stdout cố định hay khẳng định mọi volume đều có một `FileStore` tương ứng trực tiếp.
+The loop may print **different numbers of lines** across Windows, Linux, macOS, containers, or environments with remote mounts. Never fix stdout or claim every volume has a direct one-to-one `FileStore`.
 
-Để lấy store gắn với một `Path` cụ thể:
+To obtain the store associated with a specific `Path`:
 
 ~~~java
-// Đặt trong một phương thức có throws IOException.
+// Place inside a method with throws IOException.
 Path existingPath = Path.of(".").toAbsolutePath();
 FileStore store = Files.getFileStore(existingPath);
 ~~~
 
-`Files.getFileStore(path)` hỏi provider của `Path` và trả store nơi đường dẫn được lưu. Nên thử với một đường dẫn **đã tồn tại** trong vùng thử nghiệm; không giả định provider sẽ luôn xác định được store cho một đường dẫn chưa được tạo.
+`Files.getFileStore(path)` queries the `Path`'s provider and returns the store where the path is stored. Test with an **existing** path in the test area; do not assume providers can always determine the store for a path not yet created.
 
-Một **provider** có thể có nhiều store. Một `FileStore` có thể là một mô hình ảo. Không mặc định rằng một ZIP bên trong tệp máy chủ có cùng tập thuộc tính với ổ đĩa chứa chính tệp ZIP đó.
+One **provider** can have multiple stores. A `FileStore` can be a virtual model. Do not assume a ZIP inside a host file shares the same set of attributes as the drive hosting that ZIP file.
 
-## 3. Những phương thức FileStore cần kiểm thử
+## 3. Which FileStore Methods Should Be Tested?
 
-`FileStore` vẫn là API chuẩn của NIO. Các phương thức quan trọng:
+`FileStore` remains a standard NIO API. Key methods:
 
-| Phương thức | Ý nghĩa | Lưu ý khi kiểm thử |
+| Method | Meaning | Testing Notes |
 | --- | --- | --- |
-| `name()` | Tên của file store | Provider-defined, không so với chuỗi cố định |
-| `type()` | Loại hệ thống tệp/storage do provider công bố | Khác giữa hệ điều hành và provider |
-| `isReadOnly()` | Trạng thái chỉ đọc của store theo provider | Không đồng nghĩa kiểm tra toàn bộ quyền ghi tệp của user |
-| `getTotalSpace()` | Dung lượng store theo byte | Có thể khác theo môi trường, quota, thời điểm |
-| `getUnallocatedSpace()` | Số byte chưa phân bổ | Một phép đo tham khảo, không phải bảo đảm tạo tệp thành công |
-| `getUsableSpace()` | Số byte khả dụng cho JVM | Là **hint** có thể thay đổi ngay sau khi đọc |
-| `getBlockSize()` | Số byte mỗi block, **có từ Java 10** | Có thể ném `UnsupportedOperationException` |
-| `supportsFileAttributeView(BasicFileAttributeView.class)` | Khả năng hỗ trợ view thuộc tính basic | Javadoc quy định luôn trả `true` cho Basic |
-| `supportsFileAttributeView("posix")` | Khả năng hỗ trợ view POSIX | Phụ thuộc provider, không mặc định luôn đúng |
-| `getAttribute("view:name")` | Đọc thuộc tính mở rộng của store | Provider-specific; có thể ném `UnsupportedOperationException` |
-| `getFileStoreAttributeView(type)` | Lấy view thuộc tính của store | Có thể trả `null` nếu view không có |
+| `name()` | Name of the file store | Provider-defined; do not compare against a fixed string |
+| `type()` | Filesystem/storage type reported by provider | Varies by OS and provider |
+| `isReadOnly()` | Store's read-only status per provider | Not equivalent to checking all user file write permissions |
+| `getTotalSpace()` | Store capacity in bytes | Varies by environment, quota, and time |
+| `getUnallocatedSpace()` | Unallocated bytes | Reference measurement, not a guarantee of file creation success |
+| `getUsableSpace()` | Bytes usable by the JVM | A **hint** that can change right after reading |
+| `getBlockSize()` | Bytes per block, **since Java 10** | May throw `UnsupportedOperationException` |
+| `supportsFileAttributeView(BasicFileAttributeView.class)` | Basic attribute view support | Javadoc specifies always returning `true` for Basic |
+| `supportsFileAttributeView("posix")` | POSIX view support | Provider-dependent; do not assume always true |
+| `getAttribute("view:name")` | Read extended store attribute | Provider-specific; may throw `UnsupportedOperationException` |
+| `getFileStoreAttributeView(type)` | Retrieve store attribute view | May return `null` if view absent |
 
-**Điểm đặc trưng Java 10:**
+**Java 10 signature feature:**
 
 ~~~java
-// Chữ ký từ Javadoc FileStore:
+// Signature from FileStore Javadoc:
 public long getBlockSize() throws IOException
 ~~~
 
-- Thành công: giá trị `long` dương, đơn vị **byte mỗi block**.
-- Provider **không hỗ trợ**: `UnsupportedOperationException`.
-- Gặp lỗi I/O: `IOException`.
-- Quan trọng: **implementation mặc định của `FileStore` cho phương thức này ném `UnsupportedOperationException`**. Một provider có thể chưa override, kể cả khi những phương thức FileStore khác vẫn hoạt động.
+- Success: a positive `long`, in **bytes per block**.
+- Provider **does not support**: `UnsupportedOperationException`.
+- I/O error: `IOException`.
+- Important: **the default implementation of this method in `FileStore` throws `UnsupportedOperationException`**. A provider may not override it, even when all other FileStore methods work.
 
-Do đó, thử `getTotalSpace()` thành công **không suy ra** `getBlockSize()` cũng được hỗ trợ.
+Therefore, `getTotalSpace()` succeeding **does not imply** `getBlockSize()` is also supported.
 
-### Không dùng số byte để chứng minh ghi chắc chắn thành công
+### Do Not Use Byte Counts to Prove Writes Will Definitely Succeed
 
-`getUsableSpace()` và `getUnallocatedSpace()` chỉ là các giá trị tham khảo tại thời điểm gọi; những tiến trình khác, hạn ngạch, chính sách filesystem hoặc sai quyền truy cập có thể làm thao tác ghi tiếp theo thất bại. Không viết:
+`getUsableSpace()` and `getUnallocatedSpace()` are only reference values at call time; other processes, quotas, filesystem policies, or missing access permissions can cause subsequent writes to fail. Do not write:
 
 ~~~java
-// Logic sai về mặt bảo đảm:
+// Broken logic regarding guarantees:
 if (store.getUsableSpace() >= requiredBytes) {
-    // Không được khẳng định Files.write(...) chắc chắn thành công.
+    // Must not claim Files.write(...) will definitely succeed.
 }
 ~~~
 
-Cách đúng là xem dung lượng như **gợi ý để cảnh báo/lập kế hoạch**, sau đó vẫn xử lý `IOException` của thao tác ghi thực tế.
+The right way is to treat capacity as a **hint for warnings/planning**, and then still handle `IOException` on the actual write operation.
 
-## 4. Test matrix: cần những lớp kiểm thử nào?
+## 4. Test Matrix: What Layers of Tests Are Needed?
 
-Một bộ kiểm thử tốt tách **unit tests giả lập** khỏi **integration tests trên provider thực**.
+A good test suite separates **simulated unit tests** from **integration tests on real providers**.
 
-| Loại test | Môi trường | Điều kiểm tra | Mức ổn định |
+| Test Type | Environment | What Is Checked | Stability |
 | --- | --- | --- | --- |
-| Unit | `FileStore` giả lập trả block size dương | Nhánh có hỗ trợ hoạt động | Xác định, không phụ thuộc OS |
-| Unit | `FileStore` giả lập giữ implementation mặc định | Nhánh ném `UnsupportedOperationException` được xử lý | Xác định |
-| Unit | `FileStore` giả lập ném `IOException` | Lỗi I/O không bị coi nhầm là “không hỗ trợ” | Xác định |
-| Integration | Provider mặc định với tệp tạm | Đọc/ghi thực, lấy store theo path, Basic view, block size có thể hỗ trợ hoặc không | Phụ thuộc quyền và hệ thống chạy |
-| Integration | `jdk.zipfs` với ZIP tạm | Mở, đọc/ghi entry, lấy FileStore của ZIP và thử capability | Có thể chạy khi provider ZIP có mặt |
-| Integration | Windows/macOS/Linux/container/mount khác | Quyền, kiểu store, dung lượng, view và block size đặc trưng | Cần môi trường tương ứng |
-| Integration tùy chọn | Memory/cloud/custom provider do dự án cài | Contract riêng của provider bên thứ ba | Chỉ khi dependency được cài và kích hoạt |
+| Unit | Simulated `FileStore` returning positive block size | Supported branch works | Deterministic, OS-independent |
+| Unit | Simulated `FileStore` keeping default implementation | Branch throwing `UnsupportedOperationException` is handled | Deterministic |
+| Unit | Simulated `FileStore` throwing `IOException` | I/O error is not mistaken for "unsupported" | Deterministic |
+| Integration | Default provider with temp files | Real read/write, path-based store lookup, Basic view, block size supported or unsupported | Depends on permissions and host system |
+| Integration | `jdk.zipfs` with temp ZIP | Open, read/write entry, retrieve ZIP's FileStore, probe capabilities | Runs when ZIP provider is present |
+| Integration | Windows/macOS/Linux/containers/other mounts | Permissions, store types, capacities, views, and distinct block sizes | Requires respective environments |
+| Optional integration | Memory/cloud/custom provider added by project | Third-party provider's specific contract | Only when dependency installed and enabled |
 
-**Không thể chỉ chạy test trên máy phát triển rồi kết luận đa provider.** Trong CI, nên có unit test để bảo đảm nhánh xử lý và integration test trên những hệ điều hành/nhà cung cấp thực sự nằm trong phạm vi sản phẩm hỗ trợ.
+**You cannot run tests only on a developer machine and conclude multi-provider compatibility.** In CI, include unit tests covering handling branches and integration tests on the operating systems and providers the product actually supports.
 
-### Những điều nên cố định trong test
+### What Should Be Fixed in Tests
 
-- Một nội dung tệp ngắn do test tự tạo, ví dụ `"hello"`.
-- Kiểu exception hoặc kết quả xử lý `UnsupportedOperationException`.
-- `BasicFileAttributeView` được hỗ trợ theo hợp đồng Java.
-- Nếu `getBlockSize()` thành công thì số byte phải **dương**, không phải luôn `4096`.
-- Với ZIP provider khả dụng: có thể tạo entry rồi đọc lại chính nội dung đó.
-- Không đòi tên store, tổng dung lượng hay thứ tự liệt kê phải giống trên mọi môi trường.
+- Short file content created by the test itself, such as `"hello"`.
+- Exception type or handling result for `UnsupportedOperationException`.
+- `BasicFileAttributeView` supported per Java contract.
+- If `getBlockSize()` succeeds, byte count must be **positive**, not always `4096`.
+- When ZIP provider is available: can create an entry and read back the exact content.
+- Never require store name, total space, or enumeration order to match across all environments.
 
-## 5. Xử lý getBlockSize bằng capability, không bằng giả định
+## 5. Handling getBlockSize by Capability, Not Assumption
 
-### 5.1. Phân biệt hỗ trợ, không hỗ trợ và lỗi I/O
+### 5.1. Distinguishing Supported, Unsupported, and I/O Error
 
-Một hàm probe có thể trả trạng thái `SUPPORTED` hoặc `UNSUPPORTED`. Nếu gặp `IOException`, cho caller biết đó là **lỗi truy cập/thao tác**, không mặc định coi như provider không hỗ trợ.
+A probe function can return `SUPPORTED` or `UNSUPPORTED`. If `IOException` occurs, inform the caller that it is an **access/operation error** instead of treating the provider as unsupported.
 
 ~~~java
-// Đoạn minh họa các thành viên trong cùng class.
+// Illustrative snippet of members in the same class.
 enum BlockStatus {
     SUPPORTED,
     UNSUPPORTED
@@ -155,62 +155,62 @@ static BlockStatus probeBlockSize(FileStore store) throws IOException {
 }
 ~~~
 
-**Vì sao không viết `catch (Exception) { return UNSUPPORTED; }`?**
+**Why not write `catch (Exception) { return UNSUPPORTED; }`?**
 
-- `UnsupportedOperationException` báo provider không hỗ trợ chức năng.
-- `IOException` báo lỗi I/O; đây có thể là lỗi tạm thời hoặc quyền truy cập, cần kiểm tra riêng.
-- `AssertionError` khi số byte không dương giúp chỉ ra provider vi phạm hợp đồng thành công.
-- Bắt mọi `Exception` rồi coi là “không hỗ trợ” sẽ làm mất thông tin và khiến test bỏ qua một sự cố thực.
+- `UnsupportedOperationException` signals the provider does not support the feature.
+- `IOException` signals an I/O error; this may be transient or a permissions issue needing separate inspection.
+- `AssertionError` on non-positive byte counts flags a provider violating the success contract.
+- Catching all `Exception`s as "unsupported" loses diagnostic data and lets tests silently ignore real failures.
 
-### 5.2. Không gọi lại liên tục chỉ để “xác nhận” block size
+### 5.2. Do Not Poll Repeatedly Just to "Confirm" Block Size
 
-`getBlockSize()` là một câu hỏi về thuộc tính store, không phải một chuẩn đo hiệu năng; không nên suy ra tốc độ I/O, cache size hay chunk size tối ưu chỉ từ một số block. Để đo hiệu năng, cần benchmark riêng với workload thực tế. Kích thước block dương của store không đồng nghĩa rằng `Files.write` chỉ có thể nhận dữ liệu theo bội số block; đó là chi tiết tổ chức lưu trữ, không phải ràng buộc API ghi byte của ứng dụng.
+`getBlockSize()` is a query about a store attribute, not a performance benchmark; do not infer I/O speed, cache size, or optimal chunk size solely from block size. To measure performance, benchmark separately with realistic workloads. A positive store block size does not mean `Files.write` can only accept block multiples; that is a storage-organization detail, not a constraint on the application's byte-writing API.
 
-### 5.3. Hợp đồng cần có khi xây ứng dụng
+### 5.3. Required Application Contracts
 
-Nếu ứng dụng chỉ muốn **hiển thị thông tin**: giá trị block size vắng vì không hỗ trợ có thể hiện `N/A`.
+If the application only **displays information**: a block size absent due to lack of support can be shown as `N/A`.
 
-Nếu ứng dụng cần chọn một chiến lược ghi: hãy có fallback rõ và không dùng một kích thước block giả như một thuộc tính thật của provider. Nếu việc thiếu block size khiến thuật toán không hợp lệ, trả lỗi cụ thể theo yêu cầu thay vì lặng lẽ dùng kết quả không chính xác.
+If the application must choose a write strategy: provide an explicit fallback and do not use a fabricated block size as a real provider property. If missing block size renders an algorithm invalid, return an explicit error per requirements rather than silently returning an inaccurate result.
 
-## 6. Unit test với FileStore giả lập: kiểm tra các nhánh khó gặp
+## 6. Unit Tests with Simulated FileStore: Covering Hard-to-Reach Branches
 
-`FileStore` là abstract class. Có thể viết một test double kế thừa nó và cài các phương thức abstract cần thiết, mà **không** cần tự viết toàn bộ `FileSystemProvider`.
+`FileStore` is an abstract class. You can write a test double extending it and implementing the required abstract methods **without** implementing a whole `FileSystemProvider`.
 
-Ví dụ code tối giản, biểu diễn ý tưởng:
+Minimal sketch showing the idea:
 
 ~~~java
-// Giả lập dành riêng cho test, đặt trong một class test.
+// Simulation solely for tests, inside a test class.
 class UnsupportedBlockStore extends FileStore {
-    // Override các abstract method khác của FileStore.
-    // KHÔNG override getBlockSize(): method mặc định sẽ ném
-    // UnsupportedOperationException trên Java 10+.
+    // Override the other abstract methods of FileStore.
+    // DO NOT override getBlockSize(): the default method throws
+    // UnsupportedOperationException on Java 10+.
 }
 ~~~
 
-Đoạn trên là **phác thảo**, chưa đủ các phương thức abstract để compile. Chương trình hoàn chỉnh ở mục 10 có một fake `FileStore` **đủ mọi override**, dùng trực tiếp với `probeBlockSize`.
+This snippet is an **outline** missing abstract methods needed to compile. The complete program in Section 10 provides a fake `FileStore` with **all required overrides**, used directly with `probeBlockSize`.
 
-Hai test quan trọng:
+Two key tests:
 
 ~~~java
-// Dưới đây là biểu thức minh họa khi các fake đã được tạo.
+// Below are illustrative expressions once the fakes are created.
 probeBlockSize(new SupportedStore());   // SUPPORTED
 probeBlockSize(new UnsupportedStore()); // UNSUPPORTED
 ~~~
 
-Ngoài ra, cần một fake mà `getBlockSize()` ném `IOException` để xác nhận nhánh lỗi không bị nhầm thành `UNSUPPORTED`. Việc test các nhánh này trên máy phát triển thường **không thể bảo đảm**, bởi provider mặc định có thể luôn hỗ trợ hoặc luôn không hỗ trợ theo nền tảng. Test double giúp bộ test chủ động tạo điều kiện mong muốn.
+Additionally, you need a fake whose `getBlockSize()` throws `IOException` to verify the error branch is not mistaken for `UNSUPPORTED`. Testing these branches on a dev machine is usually **not guaranteed**, because the default provider may always support or always not support on a given platform. Test doubles let the suite create each condition deliberately.
 
-### Vì sao không dùng reflection thay phương thức của FileStore thật?
+### Why Not Use Reflection to Replace Methods of a Real FileStore?
 
-Không nên hack private fields, dựa vào tên class nội bộ của JDK hay dùng reflection vào implementation. Nó giòn khi nâng cấp JDK và có thể bị giới hạn bởi module access. Test double theo API công khai là lựa chọn rõ ràng hơn.
+Do not hack private fields, rely on internal JDK class names, or reflect into implementations. That is brittle across JDK upgrades and may be blocked by module access rules. Test doubles built against public APIs are far cleaner.
 
-Một thư viện mock hiện đại có thể tạo test double thay việc viết subclass, nhưng **không bắt buộc** cài thêm framework chỉ để kiểm tra ba nhánh đơn giản.
+A modern mocking library can generate test doubles instead of manual subclasses, though adding a framework is **not required** just to test three simple branches.
 
-## 7. Integration test provider mặc định: ưu tiên tệp tạm
+## 7. Integration Testing the Default Provider: Prefer Temporary Files
 
-Provider mặc định là môi trường quan trọng nhưng khác nhau tùy hệ điều hành và cấu hình mount. Dùng `Files.createTempDirectory(...)` hoặc `Files.createTempFile(...)` để test không sửa các tệp thực của người dùng.
+The default provider is an important environment, yet varies by OS and mount configuration. Use `Files.createTempDirectory(...)` or `Files.createTempFile(...)` so tests never touch real user files.
 
 ~~~java
-// Ví dụ bên trong method có throws IOException.
+// Example inside a method with throws IOException.
 Path folder = Files.createTempDirectory("fs-test-");
 
 try {
@@ -219,13 +219,13 @@ try {
 
     FileStore store = Files.getFileStore(file);
 
-    // Javadoc quy định BasicFileAttributeView luôn được hỗ trợ.
+    // Javadoc specifies BasicFileAttributeView is always supported.
     if (!store.supportsFileAttributeView(
             BasicFileAttributeView.class)) {
         throw new AssertionError("basic view missing");
     }
 
-    // Không assert một số như 4096, chỉ kiểm contract.
+    // Do not assert a number like 4096; check contract only.
     probeBlockSize(store);
 
     if (!"hello".equals(
@@ -238,21 +238,21 @@ try {
 }
 ~~~
 
-Mục tiêu của ví dụ:
+Goals of the example:
 
-- Đường dẫn và nội dung được test tự sở hữu.
-- `Files.getFileStore(file)` chạy trên path **thực sự tồn tại**.
-- `supportsFileAttributeView(BasicFileAttributeView.class)` phải true theo Javadoc.
-- `probeBlockSize` chấp nhận cả provider hỗ trợ và không hỗ trợ, nhưng không che `IOException`.
-- Test xác nhận **đọc lại đúng nội dung tệp**, không chỉ thành công khi hỏi thông tin FileStore.
-- Dọn dẹp trong `finally`, tránh để test bẩn môi trường.
+- Path and content are owned by the test itself.
+- `Files.getFileStore(file)` runs on an **actually existing** path.
+- `supportsFileAttributeView(BasicFileAttributeView.class)` must be true per Javadoc.
+- `probeBlockSize` accepts both supporting and non-supporting providers while never masking `IOException`.
+- The test verifies **reading back the exact file content**, not merely succeeding at querying FileStore info.
+- Cleanup in `finally` avoids polluting the environment.
 
-Không nên lấy `Path.of("/")` làm đường dẫn test duy nhất trên mọi hệ điều hành. Windows có drive letter và các ngữ nghĩa root khác. Dùng tệp tạm giúp test gắn với nơi chạy thực tế.
+Do not use `Path.of("/")` as the sole test path across all OSes. Windows has drive letters and different root semantics. Temporary files tie the test to where it actually runs.
 
-### Những thuộc tính thay đổi theo môi trường
+### Properties That Vary by Environment
 
 ~~~java
-// Dùng để chẩn đoán thủ công, KHÔNG dùng expected output cố định.
+// For manual diagnostics; DO NOT use as fixed expected output.
 System.out.println("store=" + store.name());
 System.out.println("type=" + store.type());
 System.out.println("readOnly=" + store.isReadOnly());
@@ -261,21 +261,21 @@ System.out.println("unallocated=" + store.getUnallocatedSpace());
 System.out.println("total=" + store.getTotalSpace());
 ~~~
 
-Tên/kiểu store, quyền và dung lượng có thể khác giữa máy chủ CI, container, Docker volume, mạng và tài khoản user. Những dòng trên chỉ minh họa logging chẩn đoán; `store` phải có trong phạm vi khi chạy. **Không** đưa những giá trị động đó vào stdout cố định của demo.
+Store name/type, permissions, and capacities can differ across CI servers, containers, Docker volumes, networks, and user accounts. Those lines only illustrate diagnostic logging; `store` must be in scope at runtime. **Do not** place those dynamic values into fixed demo stdout.
 
-### isReadOnly không thay thế thử ghi thật
+### isReadOnly Does Not Replace an Actual Write Test
 
-`store.isReadOnly()` phản ánh trạng thái chỉ đọc do provider công bố. Một store báo không chỉ đọc vẫn có thể từ chối một thao tác ghi do quyền thư mục, ACL, quota, sandbox, trạng thái mount hoặc chính sách ứng dụng. Khi cần xác minh khả năng ghi, tạo và xóa tệp tạm trong vùng được cấp phép, xử lý `IOException` và các lỗi quyền tương ứng.
+`store.isReadOnly()` reflects the read-only status advertised by the provider. A store reporting non-read-only can still reject a write due to directory permissions, ACLs, quotas, sandboxes, mount state, or application policies. When write ability must be verified, create and delete a temporary file in the permitted area, handling `IOException` and corresponding permission errors.
 
-## 8. Integration test với ZIP/JAR provider của JDK
+## 8. Integration Testing with the JDK's ZIP/JAR Provider
 
-JDK cung cấp module **`jdk.zipfs`**, một file-system provider xem nội dung ZIP/JAR như một hệ thống tệp. Module này vẫn được hỗ trợ trên Java hiện đại (không phải API legacy) và thường có trong JDK đầy đủ; runtime image tùy chỉnh bằng `jlink` có thể loại bỏ module, hoặc môi trường hạn chế không cài provider.
+The JDK ships module **`jdk.zipfs`**, a file-system provider treating ZIP/JAR contents like a file system. This module remains supported in modern Java (not a legacy API) and is normally present in full JDKs; custom runtime images built with `jlink` may omit it, or restricted environments may not install the provider.
 
-Đối với JDK 17+ có `jdk.zipfs`, có thể tạo ZIP mới như một FileSystem bằng URI `jar:`:
+On JDK 17+ with `jdk.zipfs`, you can create a new ZIP as a FileSystem using a `jar:` URI:
 
 ~~~java
-// Đoạn trong method có throws IOException, chỉ minh họa.
-Path zip = tempDirectory.resolve("data.zip"); // File chưa tồn tại.
+// Snippet inside a method with throws IOException, illustrative only.
+Path zip = tempDirectory.resolve("data.zip"); // Non-existent file.
 URI uri = URI.create("jar:" + zip.toUri());
 
 try (FileSystem zipFs = FileSystems.newFileSystem(
@@ -285,7 +285,7 @@ try (FileSystem zipFs = FileSystems.newFileSystem(
     Files.writeString(entry, "hello zip", StandardCharsets.UTF_8);
     FileStore store = Files.getFileStore(entry);
 
-    // Kiểm tra attribute view bắt buộc và probe block size.
+    // Check required attribute view and probe block size.
     if (!store.supportsFileAttributeView(
             BasicFileAttributeView.class)) {
         throw new AssertionError("basic view missing");
@@ -299,69 +299,69 @@ try (FileSystem zipFs = FileSystems.newFileSystem(
 }
 ~~~
 
-`tempDirectory` là thư mục tạm do test tạo. Khi ZIP FS đóng, provider sẽ hoàn tất việc ghi tệp ZIP; sau đó cần xóa file ZIP tạm. **Không tạo trước một tệp ZIP rỗng rồi mặc nhiên coi đó là archive hợp lệ:** với tùy chọn `create=true`, dùng đường dẫn ZIP chưa tồn tại như trên.
+`tempDirectory` is a temporary directory created by the test. When the ZIP FS closes, the provider finalizes writing the ZIP file; afterwards, delete the temporary ZIP file. **Do not pre-create an empty file and assume it is a valid archive:** with `create=true`, use a non-existent ZIP path as shown above.
 
-Đây là một **provider khác** với provider mặc định, dù tệp ZIP nằm trên một file store của máy chủ. Vì vậy, API/attribute capabilities trong ZIP FS có thể khác với file store thật:
+This is a **different provider** from the default provider, even though the ZIP file sits on a host file store. Therefore, API/attribute capabilities inside ZIP FS can differ from the real file store:
 
-- `FileStore.getBlockSize()` có thể hỗ trợ hoặc ném `UnsupportedOperationException`. Không yêu cầu ZIP FS trả cùng kích thước block như disk.
-- Một `ZipFileStore` có thể có thông tin dung lượng và loại store riêng. Không coi các giá trị đó là dung lượng vật lý có thể dùng để đo chỗ trống của ổ chứa ZIP.
-- POSIX/DOS/ACL views và cách hỗ trợ metadata không giống nhau giữa default provider, ZIP FS và các phiên bản/cấu hình provider. Không hard-code `supportsFileAttributeView("posix") == true`.
-- Một provider có thể không triển khai một thao tác cho ZIP, và một tính năng được hỗ trợ ở provider mặc định có thể không được hỗ trợ ở provider thứ hai.
+- `FileStore.getBlockSize()` may be supported or throw `UnsupportedOperationException`. Do not require ZIP FS to return the same block size as disk.
+- A `ZipFileStore` may report its own capacity info and store type. Do not treat those values as physical space usable for measuring free space on the drive hosting the ZIP.
+- POSIX/DOS/ACL views and metadata support differ between the default provider, ZIP FS, and provider versions/configurations. Do not hardcode `supportsFileAttributeView("posix") == true`.
+- One provider might not implement an operation for ZIP, and a feature supported on the default provider might be unsupported on the second provider.
 
-### Khi module ZIP không có mặt
+### When the ZIP Module Is Absent
 
-`FileSystems.newFileSystem(...)` có thể ném `ProviderNotFoundException` nếu không tìm thấy provider phù hợp. Trong bộ test đa nền tảng, nên quyết định rõ:
+`FileSystems.newFileSystem(...)` can throw `ProviderNotFoundException` if no matching provider is found. In a cross-platform test suite, make an explicit policy decision:
 
-- Nếu ZIP FS là **chức năng bắt buộc của sản phẩm**, thiếu provider phải làm test **FAIL** và báo thiếu dependency/runtime module.
-- Nếu ZIP FS chỉ là **môi trường kiểm thử bổ sung**, có thể đánh dấu **SKIP**, nhưng không nói test đã PASS khi chưa chạy.
-- Nếu không thể tạo file hoặc không có quyền, đó thường là lỗi môi trường I/O; không tự động coi là “provider không có mặt”.
+- If ZIP FS is a **mandatory product feature**, a missing provider must make the test **FAIL** and report the missing dependency/runtime module.
+- If ZIP FS is only a **supplemental test environment**, it may be marked **SKIP**, never claiming the test PASSED when it did not run.
+- If creating a file fails or permissions are missing, that is usually an I/O environment error; do not automatically treat it as "provider absent".
 
-Khi đóng gói runtime image tùy chỉnh, xác minh module `jdk.zipfs` được bao gồm nếu ứng dụng cần đọc/ghi ZIP như file system.
+When packaging a custom runtime image, verify module `jdk.zipfs` is included if the application needs to read/write ZIPs as a file system.
 
-## 9. Provider khác: CI, thư viện ngoài và các giả định cần tránh
+## 9. Other Providers: CI, External Libraries, and Assumptions to Avoid
 
-### Thư viện in-memory hoặc provider bên thứ ba
+### In-Memory Libraries or Third-Party Providers
 
-Một dự án có thể dùng một provider in-memory hoặc provider cloud được cung cấp bởi thư viện bên ngoài. Đây **không phải** bộ phận mặc định bắt buộc của Java SE. Phải thêm dependency, tạo FileSystem theo tài liệu provider và chạy integration test riêng.
+A project may use an in-memory provider or cloud provider supplied by an external library. These are **not** mandatory built-in parts of Java SE. Add the dependency, create the FileSystem per the provider's docs, and run dedicated integration tests.
 
-Không đặt giả định rằng mọi provider đều:
-- hỗ trợ POSIX permissions hoặc ACL;
-- cho `getBlockSize()` một con số dương;
-- có dung lượng vật lý có nghĩa như một ổ đĩa;
-- cho các `FileStore` có cùng tên và kiểu trên mọi môi trường;
-- hỗ trợ symbolic link, hard link, atomic move, watch service hoặc file lock với cùng ngữ nghĩa;
-- xử lý path separator, case sensitivity, thời gian timestamp và file attributes giống hệ thống mặc định.
+Do not assume every provider will:
+- support POSIX permissions or ACLs;
+- yield a positive number for `getBlockSize()`;
+- have physically meaningful capacities like a disk drive;
+- give `FileStore`s the same names and types across environments;
+- support symbolic links, hard links, atomic moves, watch service, or file locking with identical semantics;
+- handle path separators, case sensitivity, timestamps, and file attributes identically to the default system.
 
-Không được biến những giả định hệ điều hành thành hợp đồng chung của `FileStore`.
+Do not turn OS-specific assumptions into a universal `FileStore` contract.
 
-### Ma trận CI tối thiểu
+### Minimum CI Matrix
 
-| Môi trường | Lý do |
+| Environment | Reason |
 | --- | --- |
-| Linux (hoặc nền tảng phát triển chính) | Test thao tác tệp thực và kiểm data contract |
-| Windows, nếu ứng dụng hỗ trợ | Khác biệt path/volume/quyền và filesystem attribute views |
-| macOS, nếu ứng dụng hỗ trợ | Kiểm tra trường hợp file store/metadata khác |
-| JDK đầy đủ có `jdk.zipfs` | ZIP/JAR filesystem; kiểm thử API qua provider khác |
-| Runtime image tùy chỉnh, nếu triển khai | Phát hiện module/provider thiếu |
-| Storage mount từ xa/container, nếu sản phẩm thực sự dùng | Xác nhận quota, quyền, tính khả dụng và failure mode của môi trường thật |
+| Linux (or primary dev platform) | Test real file operations and check data contract |
+| Windows, if supported by app | Differences in paths/volumes/permissions and filesystem attribute views |
+| macOS, if supported by app | Check differing file store/metadata cases |
+| Full JDK with `jdk.zipfs` | ZIP/JAR filesystem; test API via a second provider |
+| Custom runtime image, if deployed | Catch missing modules/providers |
+| Remote/container storage mounts, if actually used by product | Verify quotas, permissions, availability, and real failure modes |
 
-Không nhất thiết chạy tất cả môi trường cho mọi dự án. **Phạm vi test phải theo nền tảng mà sản phẩm tuyên bố hỗ trợ.** Unit fake cần chạy nhanh trong mọi pipeline; integration test trên filesystem chuyên biệt có thể chạy theo job CI riêng.
+Not every project needs to run every environment. **Test scope must match the platforms the product claims to support.** Fake unit tests should run fast in every pipeline; integration tests on specialized filesystems can run in dedicated CI jobs.
 
-### Provider-specific assertions phải được gắn nhãn rõ
+### Provider-Specific Assertions Must Be Labeled Clearly
 
-Test ZIP nên nói “phải đọc lại entry do test vừa ghi”, chứ không nói “ZIP FS và ext4 phải có cùng block size”. Nếu sản phẩm phụ thuộc một attribute không thuộc Java SE, hãy viết test riêng chỉ chạy trên provider/version cung cấp attribute đó và có điều kiện skip/fail minh bạch.
+A ZIP test should say "must read back the entry just written by the test", rather than "ZIP FS and ext4 must share the same block size". If the product relies on a non-Java-SE attribute, write a dedicated test that runs only on the provider/version supplying that attribute, with transparent skip/fail conditions.
 
-## 10. Chương trình Java 17+ hoàn chỉnh: fake FileStore, default và ZIP
+## 10. Complete Java 17+ Program: Fake FileStore, Default, and ZIP
 
-Chương trình này **không cần thư viện ngoài**. Nó thực hiện:
+This program **needs no external libraries**. It performs:
 
-1. Unit test một `FileStore` giả lập **có** `getBlockSize()` trả `4096`.
-2. Unit test một `FileStore` giả lập **không override** `getBlockSize()`, nhờ đó nhận `UnsupportedOperationException` mặc định.
-3. Unit test một `FileStore` giả lập ném `IOException`, xác nhận lỗi I/O **không bị coi là UNSUPPORTED**.
-4. Integration test với provider mặc định, tệp tạm, Basic attribute view và kiểm tra dữ liệu round-trip.
-5. Integration test với ZIP filesystem của `jdk.zipfs` nếu có. Thiếu module được báo **SKIPPED** riêng, không giả là PASS.
+1. Unit test of a simulated `FileStore` **whose** `getBlockSize()` returns `4096`.
+2. Unit test of a simulated `FileStore` **not overriding** `getBlockSize()`, thereby receiving the default `UnsupportedOperationException`.
+3. Unit test of a simulated `FileStore` throwing `IOException`, verifying I/O error **is not treated as UNSUPPORTED**.
+4. Integration test with the default provider, temp file, Basic attribute view, and round-trip data check.
+5. Integration test with `jdk.zipfs`'s ZIP filesystem if present. Missing module is reported separately as **SKIPPED**, never faked as PASS.
 
-Lưu file đúng tên **`FileStoreProviderTestDemo.java`**:
+Save with the exact name **`FileStoreProviderTestDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -402,8 +402,8 @@ public class FileStoreProviderTestDemo {
         }
     }
 
-    // Test double: các phương thức abstract đều có implementation.
-    // Không override getBlockSize: dùng mặc định của FileStore.
+    // Test double: all abstract methods have implementations.
+    // Does not override getBlockSize: uses FileStore default.
     static class UnsupportedStore extends FileStore {
 
         @Override
@@ -535,7 +535,7 @@ public class FileStoreProviderTestDemo {
 
             System.out.println("zipProvider=PASS");
         } catch (ProviderNotFoundException unavailable) {
-            // Chỉ skip khi thiếu provider; lỗi I/O thực vẫn lan ra.
+            // Skip only when provider is missing; real I/O errors still propagate.
             System.out.println("zipProvider=SKIPPED_NO_PROVIDER");
         }
     }
@@ -557,14 +557,14 @@ public class FileStoreProviderTestDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac --release 17 FileStoreProviderTestDemo.java
 java FileStoreProviderTestDemo
 ~~~
 
-**Stdout mẫu chính xác trên JDK 17 đầy đủ có `jdk.zipfs`, khi môi trường cho phép tạo file tạm và tất cả phép kiểm tra thành công:**
+**Exact sample stdout on a full JDK 17 with `jdk.zipfs`, when the environment allows creating temp files and all checks succeed:**
 
 ~~~text
 fakeSupported=true
@@ -576,187 +576,187 @@ defaultBlockContractHandled=true
 zipProvider=PASS
 ~~~
 
-**Nếu runtime image không có ZIP provider**, sáu dòng đầu vẫn giống như trên khi default-provider test thành công, còn dòng cuối là:
+**If the runtime image lacks the ZIP provider**, the first six lines remain identical when the default-provider test passes, and the last line is:
 
 ~~~text
 zipProvider=SKIPPED_NO_PROVIDER
 ~~~
 
-Nếu xảy ra lỗi I/O hoặc vi phạm contract, chương trình có thể ném ngoại lệ/`AssertionError` thay vì in đủ các dòng. Đây là **thất bại cần điều tra**, không phải biến thể stdout được coi là PASS. Những dòng stdout cố định không in dung lượng hay kích thước block thực tế; chúng kiểm tra khả năng xử lý đúng cả hai trạng thái hợp lệ.
+If an I/O error or contract violation occurs, the program may throw an exception/`AssertionError` instead of printing all lines. That is a **failure requiring investigation**, not an stdout variant considered PASS. The fixed stdout lines do not print real capacities or block sizes; they verify proper handling of both valid states.
 
-### Tại sao chương trình chạy được trên Java 17?
+### Why Does the Program Run on Java 17?
 
-- `FileStore.getBlockSize()` có từ Java 10.
-- `Files.writeString/readString` có từ Java 11.
-- `Map.of` có từ Java 9.
-- `jdk.zipfs` là module đã được cung cấp từ Java 9 nhưng có thể không có trong runtime image tối giản.
-- Việc kế thừa `FileStore` và không override `getBlockSize()` cho fake kiểm tra đúng implementation mặc định hiện hành.
-- Không dùng API nội bộ `sun.*` hoặc `jdk.nio.zipfs.*`, chỉ dùng `java.nio.file` công khai.
-- Dữ liệu tệp tạm và tên file ZIP do test tạo, không ghi vào tệp dự án hay dữ liệu người dùng.
+- `FileStore.getBlockSize()` has existed since Java 10.
+- `Files.writeString/readString` have existed since Java 11.
+- `Map.of` has existed since Java 9.
+- `jdk.zipfs` has been provided since Java 9 yet may be absent in minimal runtime images.
+- Extending `FileStore` without overriding `getBlockSize()` in the fake accurately tests the current default implementation.
+- Uses no internal `sun.*` or `jdk.nio.zipfs.*` APIs, only public `java.nio.file`.
+- Temporary file data and ZIP filename are test-created, without writing to project files or user data.
 
-### Đọc kết quả theo từng test
+### Reading Results per Test
 
-**fakeSupported=true:** `SupportedStore.getBlockSize()` trả `4096L` (số do test **chủ động mô phỏng**, không phải kết luận về mọi ổ đĩa). `probeBlockSize` chấp nhận giá trị dương.
+**fakeSupported=true:** `SupportedStore.getBlockSize()` returns `4096L` (a value **deliberately simulated** by the test, not a claim about all drives). `probeBlockSize` accepts positive values.
 
-**fakeUnsupported=true:** `UnsupportedStore` không override `getBlockSize()`. Phương thức mặc định của `FileStore` ném `UnsupportedOperationException`; hàm probe chuyển sang trạng thái `UNSUPPORTED`.
+**fakeUnsupported=true:** `UnsupportedStore` does not override `getBlockSize()`. `FileStore`'s default method throws `UnsupportedOperationException`; the probe function transitions to `UNSUPPORTED`.
 
-**fakeIOExceptionPropagated=true:** fake thứ ba ném `IOException`, và hàm probe để ngoại lệ lan ra. Test xác nhận không nuốt lỗi thành “không hỗ trợ”.
+**fakeIOExceptionPropagated=true:** the third fake throws `IOException`, and the probe function lets the exception propagate. The test confirms errors are not swallowed as "unsupported".
 
-**defaultReadback / defaultBasicView / defaultBlockContractHandled:** provider mặc định đã cho phép tạo tệp, đọc lại đúng chuỗi, hỗ trợ BasicFileAttributeView và `getBlockSize` đi qua một trong hai nhánh **giá trị dương** hoặc **không hỗ trợ**. Không in giá trị block size cụ thể.
+**defaultReadback / defaultBasicView / defaultBlockContractHandled:** the default provider allowed creating a file, reading back the exact string, supporting `BasicFileAttributeView`, and `getBlockSize` passed through either **positive value** or **unsupported**. No concrete block size value is printed.
 
-**zipProvider=PASS:** module ZIP có mặt, tạo ZIP filesystem, ghi/đọc được `inside.txt`, lấy `FileStore` của path trong ZIP và probe capability thành công. Dùng `try-with-resources` để đóng filesystem.
+**zipProvider=PASS:** the ZIP module is present, created a ZIP filesystem, wrote/read `inside.txt`, obtained the `FileStore` of the path inside the ZIP, and probed capabilities successfully. Uses `try-with-resources` to close the filesystem.
 
-**zipProvider=SKIPPED_NO_PROVIDER:** không tìm được provider phù hợp với URI `jar:`. Đây là trạng thái skip **có lý do** khi ZIP chỉ là bài test bổ sung; nếu ứng dụng thực sự cần ZIP, phải đổi thành fail trong CI.
+**zipProvider=SKIPPED_NO_PROVIDER:** no matching provider was found for URI `jar:`. This is a **justified** skip status when ZIP is only an optional test; if the application actually requires ZIP, change it to fail in CI.
 
-## 11. Các trường hợp lỗi phải kiểm thử riêng
+## 11. Error Cases That Must Be Tested Separately
 
-### 11.1. Không hỗ trợ chức năng
+### 11.1. Unsupported Feature
 
 ~~~java
 try {
     long bytes = store.getBlockSize();
-    // bytes > 0 nếu thành công.
+    // bytes > 0 if successful.
 } catch (UnsupportedOperationException unsupported) {
-    // Quyết định fallback/hiển thị N/A.
+    // Decide fallback / display N/A.
 }
 ~~~
 
-`UnsupportedOperationException` không phải một lỗi “provider hỏng”. Nó có thể là trạng thái hợp lệ của một provider không có khái niệm block size mà Java có thể đọc được. Tuy nhiên, nếu ứng dụng *bắt buộc* cần block size, đây vẫn là điều kiện khiến chức năng của ứng dụng không đáp ứng yêu cầu.
+`UnsupportedOperationException` is not a "broken provider" bug. It can be a valid state of a provider with no block-size concept readable by Java. However, if the application *strictly* requires block size, this remains a condition where the application's feature cannot meet its requirement.
 
-### 11.2. Lỗi I/O thực sự
+### 11.2. Real I/O Errors
 
 ~~~java
 try {
     long bytes = store.getBlockSize();
 } catch (IOException io) {
-    // Báo lỗi I/O, giữ cause và thông tin ngữ cảnh.
+    // Report I/O error, preserving cause and context info.
 }
 ~~~
 
-`IOException` không phải `UnsupportedOperationException`; không trả `0` giả rồi dùng nó như block size hợp lệ. Khi dùng `Files.getFileStore(path)` cũng phải xử lý `IOException`.
+`IOException` is not `UnsupportedOperationException`; never return a fake `0` and treat it as a valid block size. When using `Files.getFileStore(path)`, `IOException` must also be handled.
 
-### 11.3. Permission và môi trường sandbox
+### 11.3. Permissions and Sandbox Environments
 
-Nếu không có quyền tạo file trong thư mục tạm, integration test có thể thất bại. Không đổi mọi `AccessDeniedException` thành “provider không hỗ trợ”. Hãy cấp quyền/tùy chọn đường dẫn test phù hợp hoặc ghi nhận rõ môi trường CI không đạt điều kiện.
+If the process lacks permission to create files in the temp directory, integration tests may fail. Do not turn every `AccessDeniedException` into "provider unsupported". Grant proper permissions/test path options or clearly document that the CI environment failed prerequisites.
 
-### 11.4. Không hỗ trợ attribute view
+### 11.4. Unsupported Attribute Views
 
 ~~~java
 if (store.supportsFileAttributeView("posix")) {
-    // Có thể kiểm thử thao tác POSIX khi hệ thống đáp ứng.
+    // Can test POSIX operations when the system supports them.
 } else {
-    // Bỏ qua phần POSIX đặc thù; không ép provider này giả lập POSIX.
+    // Skip POSIX-specific parts; do not force this provider to fake POSIX.
 }
 ~~~
 
-Kiểm hỗ trợ view trước khi dùng API cần view đó. Với các hệ thống lưu trữ từ xa, Javadoc còn lưu ý việc báo hỗ trợ một số attribute view có thể có hạn chế do provider. Không coi mọi giá trị `true` là bảo đảm rằng từng thao tác cập nhật metadata đều sẽ thành công trong mọi tình huống.
+Check view support before calling APIs needing that view. For remote storage systems, the Javadoc also notes that reporting support for some attribute views may have provider-imposed limitations. Do not treat every `true` value as a guarantee that every metadata update will succeed in all situations.
 
-### 11.5. FileStoreAttributeView và thuộc tính đặc thù
+### 11.5. FileStoreAttributeView and Specific Attributes
 
-`getFileStoreAttributeView(SomeView.class)` có thể trả `null`. `getAttribute("someView:attribute")` có thể ném `UnsupportedOperationException`. Những attribute không thuộc chuẩn chung của ứng dụng phải được thử có điều kiện, không hard-code trên mọi provider.
+`getFileStoreAttributeView(SomeView.class)` can return `null`. `getAttribute("someView:attribute")` can throw `UnsupportedOperationException`. Attributes outside the application's common standard must be probed conditionally, never hardcoded across all providers.
 
-### 11.6. Dung lượng biến động
+### 11.6. Fluctuating Space
 
-Kiểm thử dạng:
+Tests like:
 
 ~~~java
-// Assertion mong manh, không nên dùng:
+// Fragile assertion; should not be used:
 assert store.getUsableSpace() == 10_000_000_000L;
 ~~~
 
-Một phép đo dung lượng thay đổi theo hoạt động hệ thống, quota và thời điểm. Test có thể xác nhận kiểu dữ liệu, kiểm phản hồi hợp lệ theo contract và không đòi một con số cụ thể. Khi kiểm giới hạn “đủ chỗ ghi”, vẫn phải thử ghi và xử lý lỗi I/O thật.
+A space measurement changes with system activity, quotas, and time. Tests can verify data type and valid contract responses without demanding a specific number. When testing "enough space to write" limits, still perform writes and handle real I/O errors.
 
-## 12. Những lỗi phổ biến khi kiểm thử đa provider
+## 12. Common Mistakes in Multi-Provider Testing
 
-| Giả định/lỗi | Vì sao sai? | Cách đúng |
+| Assumption / Mistake | Why Is It Wrong? | Right Approach |
 | --- | --- | --- |
-| “Mọi FileStore đều có `getBlockSize()`.” | Method từ Java 10 có implementation mặc định ném `UnsupportedOperationException`. | Test cả nhánh có và không hỗ trợ. |
-| “Block size của mọi ổ là 4096.” | Tùy filesystem/provider. | Assert dương khi hỗ trợ, không assert số cụ thể. |
-| “`getUsableSpace` luôn là dung lượng chắc chắn ghi được.” | Chỉ là hint, có thể đổi ngay sau khi đọc. | Xử lý lỗi ghi thực tế. |
-| “`isReadOnly()==false` nghĩa user chắc chắn ghi được.” | Quyền thư mục, quota, ACL, sandbox còn tác động. | Test ghi vào vùng hợp lệ, xử lý lỗi riêng. |
-| “ZIP dùng chung mọi thuộc tính với volume chứa ZIP.” | ZIP là provider riêng, có mô hình FileStore riêng. | Hỏi FileStore từ ZIP Path, đừng đoán. |
-| “`supportsFileAttributeView("posix")` luôn true.” | POSIX không thuộc mọi provider. | Kiểm tra support trước khi dùng. |
-| “Tên/type của store là một chuỗi cố định.” | Phụ thuộc hệ điều hành/provider/mount. | Chỉ log chẩn đoán; test theo contract. |
-| “Cứ không chạy được ZIP là skip.” | IOException, tệp hỏng hoặc bug có thể là lỗi thật. | Chỉ skip thiếu provider tùy chính sách; lỗi khác fail. |
-| “Đường dẫn `/tmp` hoặc `C:\` hợp lệ mọi nơi.” | Path và quyền phụ thuộc nền tảng. | Dùng `Files.createTempDirectory`. |
-| “`FileSystems.getDefault()` chính là ZIP FS đã mở.” | ZIP được mở qua một FileSystem khác. | Dùng `Path` của đúng ZIP FS. |
-| “FileStore chỉ là một lớp bọc ổ đĩa vật lý.” | Provider có thể biểu diễn storage ảo. | Dựa hợp đồng FileStore. |
-| “Mock mỗi giá trị block size là đủ để chứng minh app chạy trên mọi provider.” | Unit fake không thay thế integration test thật. | Kết hợp fake + default + ZIP + platform CI. |
-| “Nếu API trả `UnsupportedOperationException` thì có thể nuốt luôn `IOException`.” | Hai lỗi có ngữ nghĩa khác. | Phân loại rõ capability và lỗi I/O. |
-| “Thứ tự `getFileStores()` và số lượng store luôn cố định.” | Danh sách có thể đổi khi mount/CI thay đổi. | Không assert thứ tự/số lượng không thuộc hợp đồng. |
+| "Every FileStore has `getBlockSize()`." | The Java 10 method has a default implementation throwing `UnsupportedOperationException`. | Test both supported and unsupported branches. |
+| "Block size of every drive is 4096." | Depends on filesystem/provider. | Assert positive when supported; do not assert a specific value. |
+| "`getUsableSpace` is always guaranteed writable space." | Only a hint; can change immediately after reading. | Handle actual write errors. |
+| "`isReadOnly()==false` means the user can definitely write." | Directory permissions, quotas, ACLs, sandboxes still apply. | Test writing in a valid area; handle errors separately. |
+| "ZIP shares every attribute with the volume hosting the ZIP." | ZIP is a separate provider with its own FileStore model. | Query FileStore from the ZIP Path; do not guess. |
+| "`supportsFileAttributeView("posix")` is always true." | POSIX does not exist on all providers. | Check support before using. |
+| "Store name/type is a fixed string." | Depends on OS/provider/mount. | Log for diagnostics only; test against contract. |
+| "Whenever ZIP fails to run, just skip it." | IOException, corrupt files, or bugs may be real failures. | Skip only when provider is missing per policy; fail otherwise. |
+| "Paths `/tmp` or `C:\` are valid everywhere." | Paths and permissions depend on platform. | Use `Files.createTempDirectory`. |
+| "`FileSystems.getDefault()` is the opened ZIP FS." | ZIP is opened through a different FileSystem. | Use `Path` from that exact ZIP FS. |
+| "FileStore is merely a wrapper over a physical disk." | Providers can represent virtual storage. | Rely on FileStore contract. |
+| "Mocking only block size proves the app runs on all providers." | Unit fakes do not replace real integration tests. | Combine fakes + default + ZIP + platform CI. |
+| "If an API throws `UnsupportedOperationException`, you can swallow `IOException` too." | The two exceptions have different semantics. | Classify capability vs. I/O error clearly. |
+| "Order of `getFileStores()` and store count are always fixed." | List can change with mounts/CI changes. | Do not assert non-contractual order or count. |
 
-## 13. Checklist code review và vận hành CI
+## 13. Code Review and CI Operations Checklist
 
-### Checklist thiết kế
+### Design Checklist
 
-- [ ] Có phân biệt `FileSystemProvider`, `FileSystem` và `FileStore`?
-- [ ] Lấy FileStore bằng `Files.getFileStore(existingPath)` của **đúng provider**?
-- [ ] Có xử lý cả `UnsupportedOperationException` và `IOException` của `getBlockSize()`?
-- [ ] Có tránh hard-code block size, total space, store name/type?
-- [ ] Có coi dung lượng là hint, không đảm bảo ghi thành công?
-- [ ] Có test Basic attribute view và kiểm điều kiện cho POSIX/DOS/ACL?
-- [ ] Có unit test fake cho supported, unsupported và I/O failure?
-- [ ] Có integration test với tệp tạm thuộc default provider?
-- [ ] Có chạy ZIP FS nếu `jdk.zipfs` là dependency được hỗ trợ?
-- [ ] Nếu ZIP không có, trạng thái là SKIPPED hay FAIL đã được chính sách hóa?
-- [ ] Có dọn file tạm và đóng ZIP FileSystem bằng try-with-resources?
-- [ ] Có CI trên những OS/provider/storage thực tế mà sản phẩm hỗ trợ?
-- [ ] Có giữ log chẩn đoán đủ để phân biệt lỗi provider với thiếu quyền/hạ tầng?
-- [ ] Có tránh test dựa implementation class nội bộ của JDK và reflection?
-- [ ] Có kiểm tra Java target cho API mới từ Java 10?
+- [ ] Distinguished `FileSystemProvider`, `FileSystem`, and `FileStore`?
+- [ ] Obtained FileStore with `Files.getFileStore(existingPath)` of the **right provider**?
+- [ ] Handled both `UnsupportedOperationException` and `IOException` from `getBlockSize()`?
+- [ ] Avoided hardcoding block size, total space, or store name/type?
+- [ ] Treated capacity as a hint rather than a write guarantee?
+- [ ] Tested Basic attribute view and conditionally checked POSIX/DOS/ACL?
+- [ ] Included fake unit tests for supported, unsupported, and I/O failure?
+- [ ] Included integration test with temp files on the default provider?
+- [ ] Run ZIP FS if `jdk.zipfs` is a supported dependency?
+- [ ] If ZIP is absent, is SKIPPED vs. FAIL governed by explicit policy?
+- [ ] Cleaned up temp files and closed ZIP FileSystem with try-with-resources?
+- [ ] Run CI on the real OSes/providers/storage types supported by the product?
+- [ ] Kept diagnostic logs sufficient to distinguish provider errors from missing permissions/infrastructure?
+- [ ] Avoided tests relying on internal JDK implementation classes and reflection?
+- [ ] Checked Java target version for APIs added in Java 10?
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-**Câu 1.** `FileStore.getBlockSize()` có từ Java nào, và khi provider không hỗ trợ nó làm gì?
+**Question 1.** Since which Java version has `FileStore.getBlockSize()` existed, and what does it do when a provider does not support it?
 
-**Đáp án:** Từ Java 10; có thể ném `UnsupportedOperationException`. Implementation mặc định của `FileStore` ném ngoại lệ này.
+**Answer:** Since Java 10; it may throw `UnsupportedOperationException`. The default implementation of `FileStore` throws this exception.
 
-**Câu 2.** Nếu `getBlockSize()` trả `8192` trên một filesystem, điều gì được bảo đảm?
+**Question 2.** If `getBlockSize()` returns `8192` on a filesystem, what is guaranteed?
 
-**Đáp án:** Giá trị trả là số byte dương mỗi block theo provider. Nó không chứng minh mọi provider khác cũng có block size `8192`, và không phải một lời hứa về tốc độ I/O.
+**Answer:** The returned value is a positive byte count per block according to the provider. It does not prove every other provider also has an `8192` block size, nor is it a promise about I/O speed.
 
-**Câu 3.** Tại sao `getUsableSpace() == 0` không nên được xem là một dự báo tuyệt đối cho tương lai?
+**Question 3.** Why shouldn't `getUsableSpace() == 0` be treated as an absolute forecast for the future?
 
-**Đáp án:** Dung lượng là trạng thái biến động theo quota, hoạt động hệ thống và thời điểm đọc. Dùng để tham khảo, không thay thế thử ghi và bắt lỗi I/O.
+**Answer:** Space is a dynamic state affected by quotas, system activity, and read timing. Use it for reference, never as a replacement for attempting writes and catching I/O errors.
 
-**Câu 4.** Có nên assert `store.type().equals("ext4")` trong test chung Java chạy cả Windows không?
+**Question 4.** Should a general Java test running on Windows too assert `store.type().equals("ext4")`?
 
-**Đáp án:** Không. Kiểu hệ thống tệp phụ thuộc môi trường. Chỉ kiểm cụ thể trong test được đánh dấu chạy trên filesystem mong muốn.
+**Answer:** No. Filesystem type depends on the environment. Assert specific types only in tests tagged to run on the target filesystem.
 
-**Câu 5.** Vì sao `FileStore.getBlockSize()` cần unit test dùng test double?
+**Question 5.** Why does `FileStore.getBlockSize()` need unit tests using test doubles?
 
-**Đáp án:** Vì trên một máy thật rất khó ép provider mặc định lần lượt hỗ trợ, không hỗ trợ và ném IOException. Test double kiểm ba nhánh một cách xác định.
+**Answer:** Because on a real machine it is very hard to force the default provider to support, not support, and throw IOException on demand. Test doubles deterministically test all three branches.
 
-**Câu 6.** `Files.getFileStore(zipEntry)` có bắt buộc giống `Files.getFileStore(zipArchivePath)` không?
+**Question 6.** Must `Files.getFileStore(zipEntry)` equal `Files.getFileStore(zipArchivePath)`?
 
-**Đáp án:** Không. `zipEntry` thuộc ZIP FileSystem, còn `zipArchivePath` thuộc provider mặc định chứa tệp ZIP. Chúng có thể công bố FileStore/attribute khác.
+**Answer:** No. `zipEntry` belongs to the ZIP FileSystem, whereas `zipArchivePath` belongs to the default provider holding the ZIP file. They may report different FileStores/attributes.
 
-**Câu 7.** JDK nào có thể cần module `jdk.zipfs` để chạy integration test?
+**Question 7.** Which JDKs might require module `jdk.zipfs` to run the integration test?
 
-**Đáp án:** Những JDK/runtime image triển khai ZIP filesystem qua module `jdk.zipfs`; runtime tùy chỉnh có thể không chứa module. Nếu ZIP là chức năng bắt buộc, thiếu provider cần fail thay vì coi là pass.
+**Answer:** JDKs/runtime images implementing the ZIP filesystem through module `jdk.zipfs`; custom runtimes may omit the module. If ZIP is a mandatory feature, missing the provider must fail rather than pass.
 
-**Câu 8.** `supportsFileAttributeView("posix")` luôn true trên Windows và ZIP FS không?
+**Question 8.** Is `supportsFileAttributeView("posix")` always true on Windows and ZIP FS?
 
-**Đáp án:** Không có cam kết như vậy. Kiểm provider cụ thể trước khi gọi thao tác cần view POSIX.
+**Answer:** There is no such guarantee. Check the specific provider before invoking operations requiring the POSIX view.
 
-**Câu 9.** Có nên bỏ qua mọi `IOException` ở test ZIP và kết luận provider không có mặt không?
+**Question 9.** Should you ignore every `IOException` in the ZIP test and conclude the provider is absent?
 
-**Đáp án:** Không. `IOException` có thể báo lỗi thật khi tạo, ghi hoặc đọc ZIP; chỉ provider thực sự không hiện diện mới là trường hợp skip có điều kiện.
+**Answer:** No. `IOException` may signal a genuine error creating, writing, or reading the ZIP; only an actually absent provider is a conditional skip case.
 
-**Câu 10.** Kết quả integration test trên một máy có đủ chứng minh ứng dụng tương thích mọi filesystem không?
+**Question 10.** Does an integration test passing on one machine suffice to prove the application is compatible with every filesystem?
 
-**Đáp án:** Không. Cần unit test cho contract và matrix integration theo các provider/OS thực tế mà sản phẩm hỗ trợ.
+**Answer:** No. You need unit tests for the contract and an integration matrix covering the actual providers/OSes supported by the product.
 
-## 14. Nguồn chính thức vẫn áp dụng
+## 14. Still-Applicable Official Sources
 
-- [Oracle Java SE 26 — FileStore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileStore.html): đặc tả còn hiệu lực, `getBlockSize` từ Java 10, khả năng ném `UnsupportedOperationException`/`IOException` và các phương thức dung lượng/attribute views.
-- [Oracle Java SE 17 — FileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): API trên target Java 17, quy tắc block size, Basic view và không hỗ trợ các thuộc tính.
-- [Oracle Java SE 17 — Files.getFileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#getFileStore(java.nio.file.Path)): lấy FileStore từ một path.
-- [Oracle Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): `getFileStores()`, `provider()`, root, file attribute views và quản lý vòng đời.
-- [Oracle Java SE 17 — FileSystemProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): SPI cho các provider thực hiện thao tác NIO.
-- [Oracle Java SE 17 — FileSystems](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): `getDefault()` và `newFileSystem(...)` để mở filesystem chuyên biệt.
-- [Oracle Java SE 17 — jdk.zipfs](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.zipfs/module-summary.html): ZIP/JAR filesystem provider chính thức, scheme `jar` và tùy chọn `create=true`.
-- [Oracle Java SE 17 — BasicFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributeView.html): view thuộc tính cơ bản của tệp.
-- [OpenJDK — jlink](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jlink.html): runtime image tùy chỉnh có thể chỉ gồm các module được chọn; kiểm tra provider/module mà ứng dụng cần.
+- [Oracle Java SE 26 — FileStore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileStore.html): still-valid specification, `getBlockSize` since Java 10, potential `UnsupportedOperationException`/`IOException`, and space/attribute-view methods.
+- [Oracle Java SE 17 — FileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): API on target Java 17, block-size rules, Basic view, and unsupported attributes.
+- [Oracle Java SE 17 — Files.getFileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#getFileStore(java.nio.file.Path)): retrieving FileStore from a path.
+- [Oracle Java SE 17 — FileSystem](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html): `getFileStores()`, `provider()`, roots, file attribute views, and lifecycle management.
+- [Oracle Java SE 17 — FileSystemProvider](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): SPI for providers executing NIO operations.
+- [Oracle Java SE 17 — FileSystems](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystems.html): `getDefault()` and `newFileSystem(...)` to open specialized filesystems.
+- [Oracle Java SE 17 — jdk.zipfs](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.zipfs/module-summary.html): official ZIP/JAR filesystem provider, `jar` scheme, and `create=true` option.
+- [Oracle Java SE 17 — BasicFileAttributeView](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributeView.html): basic file attribute view.
+- [OpenJDK — jlink](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jlink.html): custom runtime images may include only selected modules; verify providers/modules required by the application.
 
-**Ghi nhớ:** **Kiểm thử đa provider phải bám vào hợp đồng Java NIO thay vì con số của một ổ đĩa.** `FileStore.getBlockSize()` có từ Java 10 nhưng provider có quyền **không hỗ trợ**; dùng fake để kiểm đủ nhánh, thử với tệp tạm trên provider mặc định và ZIP/JAR provider khi có mặt, phân biệt thiếu capability với lỗi I/O, và chỉ assert những đặc tính thực sự được API hoặc provider cụ thể cam kết.
+**Takeaway:** **Multi-provider testing must stick to the Java NIO contract rather than the numbers of a single drive.** `FileStore.getBlockSize()` has existed since Java 10 yet providers have the right **not to support it**; use fakes to cover all branches, test with temp files on the default provider and ZIP/JAR provider when present, distinguish missing capability from I/O error, and only assert properties genuinely guaranteed by the API or specific provider.

@@ -1,14 +1,14 @@
-# Nhận diện default method bằng Method.isDefault
+# Identifying default methods with Method.isDefault
 
-Reflection trong Java cung cấp `Method.isDefault()` để xác định một đối tượng `Method` có đại diện cho default method được khai báo trong interface hay không. API này có từ Java 8 và vẫn được hỗ trợ trên các JDK hiện đại.
+Java reflection provides `Method.isDefault()` to determine whether a `Method` object represents a default method declared in an interface. This API has been available since Java 8 and remains supported on modern JDKs.
 
-Trong dynamic proxy, `InvocationHandler` nhận một đối tượng `Method` cho mỗi lời gọi được chuyển đến handler. Kiểm tra `method.isDefault()` giúp handler nhận ra lời gọi đang tương ứng với default method. Từ Java 16, handler có thể gọi phần thân phương thức đó bằng `InvocationHandler.invokeDefault`.
+In a dynamic proxy, `InvocationHandler` receives a `Method` object for each call dispatched to the handler. Checking `method.isDefault()` helps the handler recognize that the call corresponds to a default method. Starting with Java 16, the handler can invoke that method body using `InvocationHandler.invokeDefault`.
 
-Hai việc cần phân biệt: `isDefault()` chỉ nhận diện loại phương thức mà `Method` mô tả; nó không tự thực thi phần thân phương thức. Cách thực thi phụ thuộc vào ngữ cảnh, đặc biệt là khi phương thức được gọi qua dynamic proxy.
+Two things must be distinguished: `isDefault()` only identifies the kind of method described by `Method`; it does not execute the method body. How execution happens depends on the context, especially when the method is invoked through a dynamic proxy.
 
-## 1. Default method trong interface
+## 1. Default methods in interfaces
 
-Default method là phương thức instance được khai báo trong interface bằng từ khóa `default` và có phần thân. Nó cho phép interface bổ sung hành vi dùng chung mà vẫn hỗ trợ các lớp triển khai hiện có.
+A default method is an instance method declared in an interface with the `default` keyword and a method body. It allows an interface to add shared behavior while continuing to support existing implementing classes.
 
 ```java
 public interface UserView {
@@ -24,17 +24,17 @@ public interface UserView {
 }
 ```
 
-Trong interface trên:
+In the interface above:
 
-- `userName()` là phương thức trừu tượng, không có phần thân.
-- `displayName()` là default method vì được khai báo với `default` và có phần thân.
-- `viewType()` là phương thức `static` của interface, không phải default method.
+- `userName()` is an abstract method with no body.
+- `displayName()` is a default method because it is declared with `default` and has a body.
+- `viewType()` is a `static` interface method, not a default method.
 
-Một lớp triển khai `UserView` có thể kế thừa phần thân `displayName()` hoặc ghi đè phương thức đó. Phương thức `static` được gọi thông qua tên interface, không phải qua một đối tượng triển khai.
+A class implementing `UserView` can inherit the `displayName()` body or override that method. `static` methods are called through the interface name, not through an implementing object.
 
-## 2. Dùng Method.isDefault để nhận diện
+## 2. Using Method.isDefault for identification
 
-`Class.getMethod` trả về đối tượng `Method` mô tả một phương thức public theo tên và kiểu tham số. Sau đó có thể gọi `isDefault()` để kiểm tra:
+`Class.getMethod` returns a `Method` object describing a public method by name and parameter types. You can then call `isDefault()` to check it:
 
 ```java
 import java.lang.reflect.Method;
@@ -52,7 +52,7 @@ public class DefaultMethodReflectionDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 true
@@ -60,13 +60,13 @@ false
 false
 ```
 
-`isDefault()` trả về `true` khi đối tượng `Method` đại diện cho một default method của interface. Phương thức trừu tượng và phương thức `static` không phải default method nên trả về `false`.
+`isDefault()` returns `true` when the `Method` object represents a default method of an interface. Abstract methods and `static` methods are not default methods, so it returns `false`.
 
-API này có từ Java 8. Nếu chỉ cần nhận diện default method, không cần suy luận bằng cách kết hợp `Modifier.isAbstract`, `Modifier.isStatic` hoặc kiểm tra tên phương thức. Những cách đó không thể thay thế chính xác ý nghĩa mà `Method.isDefault()` cung cấp.
+This API has been available since Java 8. If you only need to identify default methods, there is no need to infer it by combining `Modifier.isAbstract`, `Modifier.isStatic`, or checking method names. Those approaches cannot accurately replace the semantics provided by `Method.isDefault()`.
 
-## 3. Liệt kê default method của một interface
+## 3. Listing default methods of an interface
 
-Có thể dùng `Class.getMethods()` để duyệt các phương thức public mà interface khai báo hoặc kế thừa, rồi lọc bằng `isDefault()`:
+You can use `Class.getMethods()` to iterate over the public methods declared or inherited by an interface, and filter them with `isDefault()`:
 
 ```java
 import java.lang.reflect.Method;
@@ -82,9 +82,9 @@ public static void printDefaultMethods(Class<?> type) {
 }
 ```
 
-`getMethods()` bao gồm các phương thức public kế thừa từ interface cha. Ngược lại, `getDeclaredMethods()` chỉ trả về các phương thức được khai báo trực tiếp trong kiểu đang xét; nó không tự liệt kê các phương thức kế thừa từ interface cha.
+`getMethods()` includes public methods inherited from superinterfaces. By contrast, `getDeclaredMethods()` returns only methods declared directly on the type being inspected; it does not automatically list methods inherited from superinterfaces.
 
-Ví dụ:
+For example:
 
 ```java
 public interface BaseView {
@@ -100,13 +100,13 @@ public interface DetailedView extends BaseView {
 }
 ```
 
-Khi duyệt `DetailedView.class.getMethods()`, có thể nhận được cả `description()` và `category()`. Với `category()`, `method.getDeclaringClass()` là `BaseView`, vì đó là interface thực sự khai báo phương thức. Thuộc tính này hữu ích khi cần biết default method đến từ interface nào trong hệ kế thừa.
+When iterating over `DetailedView.class.getMethods()`, you can receive both `description()` and `category()`. For `category()`, `method.getDeclaringClass()` is `BaseView`, because that is the interface that actually declares the method. This property is useful when you need to know which interface in an inheritance hierarchy a default method comes from.
 
-## 4. Dùng isDefault trong InvocationHandler
+## 4. Using isDefault in InvocationHandler
 
-Khi một phương thức được gọi trên dynamic proxy, JDK chuyển lời gọi đến `InvocationHandler.invoke`. Tham số `method` cho biết phương thức tương ứng. Handler có thể kiểm tra `isDefault()` để phân nhánh giữa default method và phương thức nghiệp vụ thông thường.
+When a method is called on a dynamic proxy, the JDK dispatches the call to `InvocationHandler.invoke`. The `method` parameter identifies the corresponding method. The handler can check `isDefault()` to branch between default methods and regular business methods.
 
-Ví dụ sau dùng Java 16 trở lên để gọi phần thân default method trên proxy:
+The following example uses Java 16 or later to run the default method body on the proxy:
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -149,25 +149,25 @@ public class ProxyDefaultDetectionDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 User: An
 ```
 
-Luồng xử lý:
+Processing flow:
 
-1. Client gọi `user.displayName()` trên proxy.
-2. Handler nhận `Method` mô tả `displayName`; `method.isDefault()` trả về `true`.
-3. `InvocationHandler.invokeDefault` thực thi phần thân default method với proxy làm đối tượng nhận lời gọi.
-4. Bên trong `displayName`, lời gọi `userName()` tiếp tục đi qua proxy và quay lại handler.
-5. `userName()` là phương thức trừu tượng nên `isDefault()` trả về `false`; handler xử lý và trả về `"An"`.
+1. The client calls `user.displayName()` on the proxy.
+2. The handler receives the `Method` describing `displayName`; `method.isDefault()` returns `true`.
+3. `InvocationHandler.invokeDefault` executes the default method body with the proxy as the receiver object.
+4. Inside `displayName`, the `userName()` call goes through the proxy and returns to the handler.
+5. `userName()` is an abstract method, so `isDefault()` returns `false`; the handler processes it and returns `"An"`.
 
-`InvocationHandler.invokeDefault` được bổ sung từ Java 16. Vì vậy, `Method.isDefault()` có thể dùng từ Java 8 để nhận diện, còn ví dụ gọi default method qua API chuẩn này cần JDK 16 trở lên.
+`InvocationHandler.invokeDefault` was added in Java 16. Therefore, `Method.isDefault()` can be used from Java 8 for identification, whereas examples that invoke default methods via this standard API require JDK 16 or later.
 
-## 5. Default method kế thừa và phương thức ghi đè
+## 5. Inherited default methods and overridden methods
 
-Default method có thể được kế thừa từ interface cha. Khi lấy phương thức qua interface con, `Method.getDeclaringClass()` cho biết interface khai báo phương thức đó.
+A default method can be inherited from a superinterface. When retrieving the method through a subinterface, `Method.getDeclaringClass()` tells you the interface that declares that method.
 
 ```java
 public interface BaseStatus {
@@ -177,11 +177,11 @@ public interface BaseStatus {
 }
 
 public interface CurrentStatus extends BaseStatus {
-    // Kế thừa status() từ BaseStatus.
+    // Inherits status() from BaseStatus.
 }
 ```
 
-Kiểm tra:
+Check:
 
 ```java
 import java.lang.reflect.Method;
@@ -192,14 +192,14 @@ System.out.println(status.isDefault());
 System.out.println(status.getDeclaringClass().getSimpleName());
 ```
 
-Kết quả:
+Output:
 
 ```text
 true
 BaseStatus
 ```
 
-Nếu interface con ghi đè default method, `Method` lấy từ interface con sẽ mô tả phần khai báo ở interface con:
+If the subinterface overrides the default method, the `Method` obtained from the subinterface describes the declaration in the subinterface:
 
 ```java
 public interface CurrentStatus extends BaseStatus {
@@ -210,15 +210,15 @@ public interface CurrentStatus extends BaseStatus {
 }
 ```
 
-Khi đó `CurrentStatus.class.getMethod("status").getDeclaringClass()` trả về `CurrentStatus`, và `isDefault()` vẫn là `true`.
+In that case, `CurrentStatus.class.getMethod("status").getDeclaringClass()` returns `CurrentStatus`, and `isDefault()` is still `true`.
 
-Trong handler, `isDefault()` cho biết phương thức được chuyển đến có phải default method hay không; `getDeclaringClass()` cho biết interface khai báo phương thức. Nếu proxy triển khai nhiều interface có phương thức trùng chữ ký, quy tắc chọn `Method` của dynamic proxy còn phụ thuộc thứ tự interface khi tạo proxy. Không nên dùng riêng tên phương thức để suy ra interface gốc.
+Inside a handler, `isDefault()` tells you whether the dispatched method is a default method; `getDeclaringClass()` tells you which interface declared it. If a proxy implements multiple interfaces with duplicate method signatures, the dynamic proxy's rule for selecting `Method` also depends on the interface order when creating the proxy. Do not rely on the method name alone to infer the originating interface.
 
-## 6. isDefault không đồng nghĩa với thực thi default method
+## 6. isDefault does not mean executing the default method
 
-`Method.isDefault()` chỉ trả lời câu hỏi về đối tượng `Method`. Nó không gọi phương thức và cũng không quyết định mọi lời gọi trên một đối tượng bất kỳ sẽ chạy phần thân default method.
+`Method.isDefault()` only answers a question about a `Method` object. It does not invoke the method and does not dictate that every call on an arbitrary object will run the default method body.
 
-Ví dụ một lớp có thể ghi đè default method:
+For example, a class can override a default method:
 
 ```java
 public class CustomStatus implements BaseStatus {
@@ -229,7 +229,7 @@ public class CustomStatus implements BaseStatus {
 }
 ```
 
-Hai đối tượng `Method` sau mô tả hai khai báo khác nhau:
+The following two `Method` objects describe two different declarations:
 
 ```java
 import java.lang.reflect.Method;
@@ -241,27 +241,27 @@ System.out.println(interfaceMethod.isDefault()); // true
 System.out.println(classMethod.isDefault());     // false
 ```
 
-`interfaceMethod` đại diện cho default method được khai báo trong interface. `classMethod` đại diện cho phương thức cụ thể do lớp ghi đè. Khi gọi `status()` trên một đối tượng `CustomStatus`, Java thực thi phần ghi đè của lớp.
+`interfaceMethod` represents the default method declared in the interface. `classMethod` represents the concrete method overridden by the class. When calling `status()` on a `CustomStatus` instance, Java executes the class's override.
 
-Với dynamic proxy, nếu handler muốn thực thi phần thân default method, trên Java 16 trở lên hãy dùng `InvocationHandler.invokeDefault(proxy, method, args)`. Không dùng `method.invoke(proxy, args)` để thay thế: lời gọi reflection đó lại gọi phương thức trên proxy, có thể quay lại handler và gây đệ quy vô hạn.
+With dynamic proxies, if the handler wants to execute a default method body, use `InvocationHandler.invokeDefault(proxy, method, args)` on Java 16 and later. Do not use `method.invoke(proxy, args)` as a substitute: that reflection call invokes the method on the proxy again, which can route back to the handler and cause infinite recursion.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| `isDefault()` trả về `true` nghĩa là phương thức đã được chạy. | Đây chỉ là phép kiểm tra metadata; muốn gọi phải thực hiện lời gọi phù hợp với ngữ cảnh. |
-| Phương thức không abstract thì chắc chắn là default method. | Phương thức `static` của interface và phương thức cụ thể của class cũng không abstract nhưng không phải default method. |
-| Phương thức `static` trong interface là default method. | Phương thức `static` được gọi qua interface và `isDefault()` trả về `false`. |
-| Default method kế thừa luôn được khai báo ở interface con. | `getDeclaringClass()` chỉ ra interface thực sự khai báo phương thức; có thể là interface cha. |
-| `isDefault()` là API mới của Java 16. | `Method.isDefault()` có từ Java 8; API Java 16 liên quan đến việc gọi default method trên proxy là `InvocationHandler.invokeDefault`. |
+| `isDefault()` returning `true` means the method has already run. | This is only a metadata check; to invoke it, you must perform a call appropriate for the context. |
+| Any non-abstract method must be a default method. | Interface `static` methods and concrete class methods are also non-abstract, yet they are not default methods. |
+| A `static` method in an interface is a default method. | `static` methods are called through the interface and `isDefault()` returns `false`. |
+| An inherited default method is always declared in the subinterface. | `getDeclaringClass()` indicates the interface that actually declares the method; it may be a superinterface. |
+| `isDefault()` is a new API in Java 16. | `Method.isDefault()` has been available since Java 8; the Java 16 API related to invoking default methods on proxies is `InvocationHandler.invokeDefault`. |
 
-## 8. Khi nào nên dùng?
+## 8. When to use it
 
-`Method.isDefault()` hữu ích trong các tình huống sau:
+`Method.isDefault()` is useful in the following situations:
 
-- Xây dựng `InvocationHandler` cần phân biệt default method với phương thức trừu tượng.
-- Kiểm tra hoặc liệt kê hành vi mặc định được khai báo trong một interface và các interface cha.
-- Viết framework hoặc thư viện dùng reflection để phân tích hợp đồng interface.
-- Xác định interface khai báo phương thức bằng cách kết hợp `isDefault()` với `getDeclaringClass()`.
+- Building an `InvocationHandler` that needs to distinguish default methods from abstract methods.
+- Inspecting or listing default behaviors declared in an interface and its superinterfaces.
+- Writing frameworks or libraries that use reflection to analyze interface contracts.
+- Identifying the declaring interface of a method by combining `isDefault()` with `getDeclaringClass()`.
 
-Khi xử lý dynamic proxy trên JDK hiện đại, hãy dùng `method.isDefault()` để nhận diện default method và `InvocationHandler.invokeDefault` để gọi phần thân khi cần. Cách này dựa trên API reflection và proxy công khai của Java, không phụ thuộc vào thủ thuật truy cập nội bộ của JDK.
+When working with dynamic proxies on modern JDKs, use `method.isDefault()` to identify default methods and `InvocationHandler.invokeDefault` to invoke their bodies when needed. This approach relies on Java's public reflection and proxy APIs without depending on JDK internal access workarounds.

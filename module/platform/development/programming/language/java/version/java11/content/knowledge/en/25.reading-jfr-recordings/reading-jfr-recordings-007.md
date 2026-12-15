@@ -1,36 +1,36 @@
-# Đọc bản ghi JFR — Tương quan sự kiện nghiệp vụ với sự kiện JVM (Java 11+)
+# Reading JFR Recordings — Correlating Business Events with JVM Events (Java 11+)
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Java Flight Recorder (JFR)** ghi các sự kiện do JVM phát ra và cả custom event do ứng dụng chủ động định nghĩa. Một recording có thể chứa đồng thời `jdk.ThreadSleep`, `jdk.GarbageCollection`, `jdk.SocketRead`, `jdk.ExecutionSample` và một event nghiệp vụ như `demo.BusinessAction`. Nhưng việc các event nằm trong cùng tệp **không tự động cho biết JVM event nào thuộc request nào hoặc gây ra độ trễ nào**.
+**Java Flight Recorder (JFR)** records events emitted by the JVM as well as custom events explicitly defined by the application. A single recording can simultaneously contain `jdk.ThreadSleep`, `jdk.GarbageCollection`, `jdk.SocketRead`, `jdk.ExecutionSample`, and a business event such as `demo.BusinessAction`. However, having those events in the same file **does not automatically tell you which JVM event belongs to which request or caused which delay**.
 
-Bài học này hướng dẫn **đọc bản ghi JFR và tương quan sự kiện nghiệp vụ với sự kiện JVM** bằng API **Java 11** vẫn còn áp dụng trên JDK hiện đại. Nội dung gồm cơ chế ghép bằng thời gian, thread và correlation ID; tình huống đồng bộ/bất đồng bộ; các hạn chế của sampling và event threshold; chương trình Java 11 chạy được, test chống ghép nhầm, quy trình sản xuất và bài tập.
+This lesson walks through **reading JFR recordings and correlating business events with JVM events** using **Java 11** APIs that remain applicable on modern JDKs. Topics include correlation by time, thread, and correlation ID; synchronous/asynchronous cases; sampling and event threshold limitations; a runnable Java 11 program, false-positive guard tests, a production workflow, and exercises.
 
-Kết thúc bài, bạn sẽ biết:
+By the end of this lesson, you will know how to:
 
-1. Định nghĩa custom business event có `requestId`, `operation`, `success`, dữ liệu định lượng và thời gian bắt đầu/kết thúc.
-2. Bật custom event cùng event JVM trong một recording và ghi ra file `.jfr`.
-3. Đọc `RecordingFile`, `RecordedEvent`, `RecordedThread`, tên event, duration, thread ID, start/end time và stack trace.
-4. Ghép JVM event vào **business event đồng bộ** bằng **cùng thread + khoảng thời gian**.
-5. Ghép **asynchronous child event** với parent bằng **correlation ID được truyền rõ ràng**, sau đó ghép JVM event trên thread của child.
-6. Kiểm tra false positives: một `ThreadSleep` nằm ngoài mọi request không được gán nhầm cho request chỉ vì cùng thread.
-7. Hiểu correlation khác causation: thấy GC/CPU/sleep đồng thời với request chậm chưa đủ xác nhận root cause.
-8. Xử lý sự kiện thiếu do threshold, sampling, retention, JVM khác, clock skew, thread pooling hoặc context propagation sai.
-9. Kiểm thử mã với `javac --release 11` và ghi nhận output chính xác, tránh dùng API chỉ có trên các JDK mới hơn.
+1. Define a custom business event with `requestId`, `operation`, `success`, quantitative data, and start/end timing.
+2. Enable custom events alongside JVM events in one recording and write to a `.jfr` file.
+3. Read `RecordingFile`, `RecordedEvent`, `RecordedThread`, event names, durations, thread IDs, start/end times, and stack traces.
+4. Match JVM events to a **synchronous business event** via **same thread + time interval**.
+5. Match an **asynchronous child event** to its parent via an **explicitly propagated correlation ID**, then match JVM events on the child's thread.
+6. Test for false positives: a `ThreadSleep` outside every request must not be wrongly attributed to a request solely for sharing a thread.
+7. Understand correlation vs. causation: observing GC/CPU/sleep alongside a slow request is not sufficient to confirm root cause.
+8. Handle missing events due to thresholds, sampling, retention, different JVMs, clock skew, thread pooling, or faulty context propagation.
+9. Test code with `javac --release 11` and record exact output, avoiding APIs introduced only on newer JDKs.
 
-**Special Note:** ưu tiên JFR API còn hiện hành. Không dựa vào `-XX:+UnlockCommercialFeatures` hay cơ chế cấp phép cũ đã lỗi thời từ trước Java 11. Những công cụ bổ sung ở JDK mới không phải điều kiện bắt buộc cho source Java 11.
+**Special Note:** prefer JFR APIs that remain current. Do not rely on `-XX:+UnlockCommercialFeatures` or legacy commercial licensing mechanisms obsolete since before Java 11. Tools added in newer JDKs are not required for Java 11 source.
 
-## 1. Bài toán: “request chậm” liên quan đến event JVM nào?
+## 1. Problem: Which JVM Events Relate to a "Slow Request"?
 
-Giả sử ứng dụng xử lý hai nghiệp vụ:
+Suppose an application processes two business operations:
 
 ```text
-Cùng JVM / cùng khoảng ghi JFR
+Same JVM / same JFR recording span
 
 MAIN THREAD:
   [BusinessAction req-A ------------------]
        [jdk.ThreadSleep 130ms]
-                         [ThreadSleep 75ms]   (ngoài giao dịch)
+                         [ThreadSleep 75ms]   (outside transactions)
                                               [BusinessAction req-B -------------]
                                                   [jdk.ThreadSleep 130ms]
 
@@ -39,63 +39,63 @@ WORKER THREAD:
           [jdk.ThreadSleep 55ms]
 ```
 
-Trong recording:
+In the recording:
 
-- `demo.BusinessAction` và `demo.AsyncStage` do ứng dụng phát, chủ động ghi `requestId`.
-- `jdk.ThreadSleep` do JVM cung cấp, có thời gian/thread, **không có requestId**.
-- Một sleep cố ý nằm **ngoài cả A và B**; nếu thuật toán chỉ group theo thread ID, nó có thể bị gán sai.
-- AsyncStage có cùng ID req-A nhưng ở thread khác; nếu chỉ group theo thread ID, nó không được liên kết với parent.
+- `demo.BusinessAction` and `demo.AsyncStage` are emitted by the application, explicitly recording `requestId`.
+- `jdk.ThreadSleep` is provided by the JVM, carrying timing/thread, **with no `requestId`**.
+- One sleep intentionally sits **outside both A and B**; if an algorithm groups only by thread ID, it can be misattributed.
+- `AsyncStage` shares ID `req-A` yet runs on a different thread; grouping only by thread ID fails to link it to its parent.
 
-Khi đọc file, cần phân biệt **ba cấp độ kết nối**:
+When reading the file, distinguish **three levels of linkage**:
 
-| Cấp | Bằng chứng | Có thể kết luận | Không thể kết luận |
+| Level | Evidence | What Can Be Concluded | What Cannot Be Concluded |
 | --- | --- | --- | --- |
-| **Explicit ID** | Hai custom events có cùng request/trace ID | Cả hai gắn với context do ứng dụng định nghĩa | JVM đã tự xác thực ID hay chúng có parent-child causality |
-| **Thread + interval** | Built-in event cùng Java thread và nằm trong business time window | Event xảy ra trong cửa sổ thực thi của thread đó | Nó chắc chắn gây ra thất bại nghiệp vụ |
-| **JVM-wide overlap** | GC/CPU/heap events trùng thời gian và JVM | Có một biến động JVM cần điều tra | Biến động ấy là nguyên nhân duy nhất của latency |
+| **Explicit ID** | Two custom events share the same request/trace ID | Both belong to the application-defined context | That the JVM verified the ID or that they have parent-child causality |
+| **Thread + interval** | Built-in event shares the Java thread and falls inside the business time window | The event occurred during that thread's execution window | That it definitely caused a business failure |
+| **JVM-wide overlap** | GC/CPU/heap events overlap in time and JVM | A JVM fluctuation occurred worth investigating | That fluctuation was the sole cause of latency |
 
-**Tương quan (*correlation*) không bằng nhân quả (*causation*).** Với demo chúng ta biết mã gọi `Thread.sleep` nên ngủ góp phần vào duration; với hệ thống thật, không thể chỉ từ trùng mốc thời gian mà kết luận “GC gây request chậm”.
+**Correlation does not equal causation.** In the demo we know the code calls `Thread.sleep`, so sleeping contributes to duration; in real systems, overlapping timestamps alone cannot support concluding "GC caused the slow request".
 
-## 2. Dữ liệu nền tảng trong một RecordedEvent
+## 2. Foundational Data in a RecordedEvent
 
-Các API sau có trong module `jdk.jfr.consumer` từ Java 11:
+The following APIs are in the `jdk.jfr.consumer` module since Java 11:
 
-| API | Dữ liệu | Lưu ý |
+| API | Data | Note |
 | --- | --- | --- |
-| `e.getEventType().getName()` | Tên event type, ví dụ `demo.BusinessAction` | Nên dùng event name, không hardcode ID số |
-| `e.getStartTime()` | `Instant` lúc bắt đầu event | Instant event có start/end giống nhau |
-| `e.getEndTime()` | `Instant` lúc kết thúc | Dùng để so interval |
-| `e.getDuration()` | `Duration` elapsed time | Không tự đồng nghĩa CPU time |
-| `e.getThread()` | `RecordedThread` hoặc `null` | Nhiều JVM-wide events không có Java thread |
-| `e.getStackTrace()` | `RecordedStackTrace` hoặc `null` | Có thể bị tắt hoặc truncated |
-| `e.getString("requestId")` | ID từ field của custom event | Không gọi trên event không có field đó |
-| `e.getBoolean("success")` | Boolean outcome của custom event | Outcome do ứng dụng ghi |
-| `e.getLong("payloadBytes")` | Số bytes từ custom event | Annotation chỉ mô tả đơn vị |
-| `e.getFields()` | Metadata để kiểm tra schema | Hữu ích với nhiều phiên bản event |
+| `e.getEventType().getName()` | Event type name, e.g., `demo.BusinessAction` | Use event name; do not hardcode numeric IDs |
+| `e.getStartTime()` | `Instant` when event started | Instant events have equal start/end |
+| `e.getEndTime()` | `Instant` when event ended | Used for interval comparisons |
+| `e.getDuration()` | `Duration` elapsed time | Not automatically equal to CPU time |
+| `e.getThread()` | `RecordedThread` or `null` | Many JVM-wide events have no Java thread |
+| `e.getStackTrace()` | `RecordedStackTrace` or `null` | May be disabled or truncated |
+| `e.getString("requestId")` | ID from custom event field | Do not call on events lacking that field |
+| `e.getBoolean("success")` | Boolean outcome of custom event | Outcome recorded by the application |
+| `e.getLong("payloadBytes")` | Byte count from custom event | Annotation only describes the unit |
+| `e.getFields()` | Metadata for checking schema | Helpful across multiple event versions |
 
-Trên `RecordedThread`:
+On `RecordedThread`:
 
-- `getJavaThreadId()`: giá trị tương ứng `Thread.getId()`; có thể là **-1** nếu không phải Java thread.
-- `getId()`: ID được JFR sử dụng cho thread trong lifetime JVM; không đồng nhất với Java thread ID.
-- `getJavaName()`: tên Java thread, có thể `null` hoặc trùng giữa nhiều threads.
+- `getJavaThreadId()`: value corresponding to `Thread.getId()`; may be **-1** if not a Java thread.
+- `getId()`: ID used by JFR for the thread within the JVM lifetime; not identical to the Java thread ID.
+- `getJavaName()`: Java thread name, may be `null` or duplicated across threads.
 
-Khi muốn join theo Java thread, phải **kiểm tra thread khác null và Java thread ID hợp lệ**. Không được dùng cặp `-1 == -1` hoặc hai `null` như bằng chứng hai events có chung thread.
+When joining on Java thread, you must **check that the thread is non-null and the Java thread ID is valid**. Do not treat `-1 == -1` or two `null`s as evidence that two events share a thread.
 
-### Elapsed time khác CPU time
+### Elapsed Time Differs from CPU Time
 
-Nếu business event có `getDuration() = 130ms`, điều đó có thể bao gồm:
+If a business event has `getDuration() = 130ms`, that can include:
 
-- CPU thực thi Java/native code.
-- Chờ lock, condition, thread park hoặc sleep.
+- CPU executing Java/native code.
+- Waiting on locks, conditions, thread parks, or sleeps.
 - Network/file I/O blocking.
-- Đợi thread scheduling.
-- GC pause hoặc thời gian hệ thống bị ảnh hưởng bởi runtime.
+- Waiting for thread scheduling.
+- GC pauses or system time affected by the runtime.
 
-Không biến mọi 130ms thành “CPU consumed 130ms”. Để phân loại, kết hợp các events/thread states/stack và metrics phù hợp.
+Do not convert every 130 ms into "consumed 130 ms of CPU". To categorize, combine relevant events/thread states/stacks and metrics.
 
-## 3. Định nghĩa custom business event có ID tương quan
+## 3. Defining Custom Business Events with Correlation IDs
 
-Một event type nên có tên có namespace, field business ít nhạy cảm và duration rõ ràng.
+An event type should have a namespaced name, low-sensitivity business fields, and clear duration.
 
 ```java
 @Name("demo.BusinessAction")
@@ -116,19 +116,19 @@ static final class BusinessAction extends Event {
 }
 ```
 
-Đây là **đoạn khai báo minh họa**, chưa độc lập. Định nghĩa đầy đủ nằm trong chương trình phần 7.
+This is an **illustrative declaration**, not standalone. The complete definition is in the section 7 program.
 
-**Ý nghĩa schema:**
+**Schema semantics:**
 
-- `@Name` giúp phân biệt event bằng tên `demo.BusinessAction` khi đọc file hoặc lọc bằng `jfr print`.
-- `requestId` là **context do ứng dụng tạo và truyền**, không do JVM tự đính vào `ThreadSleep`, `GC` hay `SocketRead`.
-- `operation` nên là danh mục có cardinality thấp (như `reserve`, `cancel`), không ghi nguyên URL chứa dữ liệu cá nhân.
-- `success` do nghiệp vụ quyết định, không suy từ việc JFR ghi event thành công.
-- `payloadBytes` thật sự phải đo bằng bytes; `@DataAmount(BYTES)` **không tự chuyển đổi** giá trị nếu code đưa bits vào.
+- `@Name` identifies the event as `demo.BusinessAction` when reading the file or filtering with `jfr print`.
+- `requestId` is **application-created and propagated context**, not automatically attached by the JVM to `ThreadSleep`, `GC`, or `SocketRead`.
+- `operation` should be from a low-cardinality catalog (like `reserve`, `cancel`), not full URLs containing personal data.
+- `success` is determined by business logic, not inferred from JFR writing the event successfully.
+- `payloadBytes` must actually be measured in bytes; `@DataAmount(BYTES)` **does not convert** values if code passes bits.
 
-**Quy tắc bảo mật:** correlation ID nên là chuỗi thử nghiệm hoặc ID an toàn, không chứa email, số điện thoại, JWT, token truy cập, số thẻ, secret, dữ liệu khách hàng hoặc payload request. Tệp JFR có thể được xuất/trao đổi cho nhóm vận hành, nên phải áp dụng quyền truy cập và retention.
+**Security rule:** correlation IDs should be test strings or safe IDs, containing no emails, phone numbers, JWTs, access tokens, card numbers, secrets, customer data, or request payloads. JFR files may be exported/shared with operations teams, so access controls and retention must apply.
 
-### Một duration business có phạm vi do code đặt
+### A Code-Scoped Business Duration
 
 ```java
 BusinessAction action = new BusinessAction();
@@ -145,21 +145,21 @@ try {
 }
 ```
 
-Đây là đoạn minh họa với `safeRequestId`/`doBusinessWork()` do ứng dụng định nghĩa. Gọi `begin()` và `end()` ở ranh giới cần đo; nếu chỉ đặt quanh lời gọi DB, event **không đại diện** toàn bộ request từ gateway. Khi có exception, ghi kết quả phù hợp trong `finally` mà không làm che lỗi ban đầu hoặc log payload nhạy cảm.
+This is an illustrative snippet with application-defined `safeRequestId`/`doBusinessWork()`. Call `begin()` and `end()` at the boundaries you want to measure; if placed only around a DB call, the event **does not represent** the entire request from the gateway. On exceptions, record the appropriate outcome in `finally` without masking the original error or logging sensitive payloads.
 
 ### Java 11 Event API
 
-- `Event.begin()` bắt đầu interval.
-- `Event.end()` kết thúc interval.
-- `Event.commit()` ghi payload, timestamp/duration theo settings.
-- `Event.isEnabled()` và `Event.shouldCommit()` giúp tránh tính payload tốn kém nếu event sẽ không được ghi.
-- `@Label/@Description/@Category` và các unit annotations là metadata, **không phải cơ chế xác thực hay che dữ liệu**.
+- `Event.begin()` starts the interval.
+- `Event.end()` ends the interval.
+- `Event.commit()` records payload and timestamp/duration according to settings.
+- `Event.isEnabled()` and `Event.shouldCommit()` help avoid computing expensive payloads if the event will not be recorded.
+- `@Label/@Description/@Category` and unit annotations are metadata, **not validation or data-masking mechanisms**.
 
-Không mặc định `commit` phải làm mọi request chậm đáng kể; JFR thường được tối ưu nhưng overhead phụ thuộc event rate, stack traces và recording settings.
+Do not assume `commit` noticeably slows every request; JFR is generally optimized, though overhead depends on event rate, stack traces, and recording settings.
 
-## 4. Bật event nghiệp vụ và JVM event trong cùng recording
+## 4. Enabling Business Events and JVM Events in the Same Recording
 
-Mã Java 11:
+Java 11 code:
 
 ```java
 try (Recording recording = new Recording()) {
@@ -171,27 +171,27 @@ try (Recording recording = new Recording()) {
             .withStackTrace();
 
     recording.start();
-    // Sinh business events và các JVM events liên quan.
+    // Emit business events and related JVM events.
     recording.stop();
     recording.dump(file);
 }
 ```
 
-Đây là **đoạn minh họa** cần `BusinessAction`, `Duration` và `Path file`. Ví dụ chạy được ở phần 7 còn bật custom `AsyncStage`.
+This is an **illustrative snippet** requiring `BusinessAction`, `Duration`, and `Path file`. Section 7's runnable example also enables custom `AsyncStage`.
 
-Vì sao cần enable rõ?
+Why enable explicitly?
 
-- Nếu không bật event type, JFR có thể không ghi nó.
-- Với `jdk.ThreadSleep`, `withThreshold(Duration.ZERO)` giúp ghi cả những sleeps ngắn trong fixture.
-- `withStackTrace()` cho phép kiểm tra call path, nhưng stack collection có chi phí.
-- `Recording.start/stop/dump` tạo file `.jfr` để phân tích offline.
-- Trong fixture, `recording.dump(file)` được thực hiện **sau stop**; đây là API Java, khác cú pháp `jcmd JFR.dump` nhưng đều xuất dữ liệu recording.
+- If an event type is not enabled, JFR may not record it.
+- For `jdk.ThreadSleep`, `withThreshold(Duration.ZERO)` captures even short sleeps in the fixture.
+- `withStackTrace()` enables call-path inspection, though stack collection incurs cost.
+- `Recording.start/stop/dump` creates a `.jfr` file for offline analysis.
+- In the fixture, `recording.dump(file)` runs **after stop**; this is the Java API, differing in syntax from `jcmd JFR.dump`, though both export recording data.
 
-**Không bật mọi event và mọi stack với threshold zero vô hạn trên production.** Với môi trường tải lớn, dùng cấu hình `default`/`profile` hoặc custom JFC, giới hạn thời gian/retention và đo overhead.
+**Do not enable all events and all stacks with zero threshold indefinitely in production.** For high-load environments, use `default`/`profile` or a custom JFC, bound duration/retention, and measure overhead.
 
-### Thao tác với JVM đã chạy bằng jcmd
+### Working with an Already-Running JVM via `jcmd`
 
-Nếu chương trình đã có custom event class phát đều đặn, có thể ghi JFR mà không phải gắn recorder vào business source:
+If the program already has custom event classes firing regularly, you can record JFR without embedding a recorder in business source:
 
 ```bash
 jcmd -l
@@ -201,11 +201,11 @@ jcmd 12345 JFR.dump name=Incident filename=incident.jfr
 jcmd 12345 JFR.stop name=Incident
 ```
 
-`12345` chỉ là PID minh họa. Settings `profile` **không chắc** bật đúng tất cả custom/JVM event/threshold bạn cần; phải kiểm tra JFC và `jcmd PID help JFR.start` trên JVM thật. `JFR.dump` tạo snapshot mà **không dừng** recording; `JFR.stop` mới kết thúc.
+`12345` is only an illustrative PID. The `profile` settings **do not guarantee** enabling every custom/JVM event/threshold you need; check the JFC and `jcmd PID help JFR.start` on the actual JVM. `JFR.dump` takes a snapshot without **stopping** the recording; `JFR.stop` ends it.
 
-## 5. Đọc file JFR: API, schema và xử lý kích thước lớn
+## 5. Reading JFR Files: APIs, Schema, and Handling Large Sizes
 
-Ví dụ nhỏ:
+Small example:
 
 ```java
 List<RecordedEvent> all = RecordingFile.readAllEvents(file);
@@ -217,28 +217,28 @@ for (RecordedEvent e : all) {
 }
 ```
 
-Đây là đoạn minh họa cần imports và `Path file`. **Chỉ gọi `getString("requestId")`** trên event type thực sự có field này (ví dụ `demo.BusinessAction`, `demo.AsyncStage`); JVM event `jdk.ThreadSleep` không có context đó.
+This is an illustrative snippet requiring imports and `Path file`. **Call `getString("requestId")` only** on event types that actually have this field (such as `demo.BusinessAction`, `demo.AsyncStage`); JVM event `jdk.ThreadSleep` lacks that context.
 
-### Khi file .jfr lớn: đọc từng event
+### When `.jfr` Files Are Large: Read Event-by-Event
 
-Javadoc Java 11 lưu ý `RecordingFile.readAllEvents(Path)` dành cho trường hợp nhỏ, không phải cách đọc hiệu quả những file quá lớn. Dùng:
+Java 11 Javadoc notes `RecordingFile.readAllEvents(Path)` is intended for small cases, not an efficient way to read very large files. Use:
 
 ```java
 try (RecordingFile reader = new RecordingFile(file)) {
     while (reader.hasMoreEvents()) {
         RecordedEvent e = reader.readEvent();
-        // Lọc event types, time window, lưu dữ liệu tổng hợp.
+        // Filter event types, time window, store aggregated data.
     }
 }
 ```
 
-Đây là đoạn minh họa; nếu tự thêm **tất cả** events vào một List không giới hạn thì vẫn có thể hết heap. Với recording lớn, chỉ giữ subset cần phân tích, bucket theo time ranges hoặc tạo index phù hợp. Chỉ mở file JFR từ nguồn đáng tin, kiểm soát IO và giới hạn dữ liệu nhạy cảm.
+This is an illustrative snippet; if you add **all** events to an unbounded `List` yourself, you can still exhaust the heap. For large recordings, keep only the subset needed for analysis, bucket by time ranges, or build an appropriate index. Open JFR files only from trusted sources, control I/O, and restrict sensitive data.
 
-### Đừng giả định event list ở thứ tự nghiệp vụ
+### Do Not Assume the Event List Is in Business Order
 
-JFR ghi dữ liệu từ nhiều thread/chunk; file order không phải bằng chứng causality giữa những operations chạy đồng thời. Dùng `Instant` start/end để sắp timeline và giữ ID parent/child.
+JFR writes data from multiple threads/chunks; file order is not proof of causality among concurrent operations. Use `Instant` start/end to sort timelines and keep parent/child IDs.
 
-Nếu muốn sort List:
+If sorting a `List`:
 
 ```java
 List<RecordedEvent> ordered = new ArrayList<>(all);
@@ -246,21 +246,21 @@ ordered.sort(Comparator.comparing(
         RecordedEvent::getStartTime));
 ```
 
-Đây là đoạn minh họa có imports `ArrayList`, `Comparator` và List. **Không sort trực tiếp List** từ `readAllEvents` mà không biết nó có modifiable không: Javadoc không bảo đảm điều đó.
+This is an illustrative snippet importing `ArrayList`, `Comparator`, and `List`. **Do not sort the `List` returned by `readAllEvents` directly** without knowing whether it is modifiable: Javadoc does not guarantee it.
 
-### Phân biệt một JVM và nhiều JVM
+### Distinguishing One JVM from Multiple JVMs
 
-- Java thread ID chỉ có ý nghĩa trong **phạm vi JVM**.
-- Timestamps trong cùng recording giúp dựng relative timeline; ghép across hosts phải xét clock skew.
-- Nếu nhiều snapshots chồng lặp từ cùng recording, cần xử lý duplicate events/time windows để tránh đếm hai lần.
-- Nếu bản ghi bắt đầu sau incident, các events trước đó không thể được khôi phục.
-- Sampling, thresholds, repository retention có thể bỏ dữ liệu.
+- Java thread IDs are meaningful only within **one JVM's scope**.
+- Timestamps within the same recording build a relative timeline; joining across hosts requires accounting for clock skew.
+- If multiple snapshots from the same recording overlap, handle duplicate events/time windows to avoid double counting.
+- If recording started after the incident, earlier events cannot be recovered.
+- Sampling, thresholds, and repository retention can drop data.
 
-## 6. Thuật toán ghép: thread + time window và explicit ID
+## 6. Matching Algorithms: Thread + Time Window and Explicit IDs
 
-### 6.1. Same-thread containment
+### 6.1. Same-Thread Containment
 
-Với event JVM `jvm` và business span `business`, một điều kiện **nằm hoàn toàn bên trong** là:
+For a JVM event `jvm` and business span `business`, a **strictly contained** condition is:
 
 ```text
 jvm.startTime >= business.startTime
@@ -280,7 +280,7 @@ private static boolean within(
 }
 ```
 
-Dùng `java.time.Instant`. Với Java thread:
+Uses `java.time.Instant`. For Java thread:
 
 ```java
 private static long threadId(RecordedEvent e) {
@@ -289,30 +289,30 @@ private static long threadId(RecordedEvent e) {
 }
 ```
 
-Trong **code tổng quát**, phải loại `threadId <= 0` khỏi phép join; `-1` là giá trị “không có Java thread”, không phải một thread chung. Mẫu phần 7 dùng `jdk.ThreadSleep` và custom events có Java thread hợp lệ.
+In **general-purpose code**, exclude `threadId <= 0` from joins; `-1` means "no Java thread", not a shared thread. Section 7's sample uses `jdk.ThreadSleep` and custom events that have valid Java threads.
 
-**Vì sao dùng cả hai điều kiện?** Thread pools thường xử lý A, B, C nối tiếp trên cùng thread. Nếu chỉ group theo thread, một sleep giữa A và B bị gán nhầm. Nếu chỉ so timestamp, sleep của worker khác có thể gán nhầm vào A đang chạy cùng lúc.
+**Why require both conditions?** Thread pools typically execute A, B, C sequentially on the same thread. Grouping only by thread wrongly attributes a sleep between A and B. Comparing only timestamps wrongly attributes another concurrent worker's sleep to A.
 
-### 6.2. Time overlap khác containment
+### 6.2. Time Overlap vs. Containment
 
-Một JVM event có thể **chồng lặp một phần** với request, dù không nằm trọn trong interval:
+A JVM event can **partially overlap** a request without lying wholly inside the interval:
 
 ```text
 contained:   child.start >= parent.start AND child.end <= parent.end
 overlap:     a.start < b.end AND b.start < a.end
-             (với hai duration intervals có độ dài dương)
+             (for two duration intervals of positive length)
 ```
 
-- `contained` phù hợp khi event ngắn xảy ra trong một stage cụ thể.
-- `overlap` phù hợp phân tích GC pause/long lock wait và business interval.
-- Instant events có start=end cần định nghĩa phép so khoảng riêng; không áp mù quáng điều kiện overlap cho độ dài 0.
-- Chồng lặp có thể có nhiều parent requests; cần ghi rõ mức **confidence**.
+- `contained` fits short events happening inside a specific stage.
+- `overlap` fits analyzing GC pauses/long lock waits alongside business intervals.
+- Instant events with `start=end` need a separate interval check; do not blindly apply zero-length overlap conditions.
+- Overlaps may match multiple parent requests; explicitly note the **confidence** level.
 
-Một event `jdk.GarbageCollection` không nhất thiết có Java thread mang ngữ cảnh request; ghép **same JVM + time overlap** để nêu giả thuyết, sau đó xem pause duration và các metrics khác trước khi kết luận.
+A `jdk.GarbageCollection` event does not necessarily carry a Java thread with request context; match **same JVM + time overlap** to form a hypothesis, then inspect pause durations and other metrics before concluding.
 
-### 6.3. Cross-thread: ID trước, thread/time sau
+### 6.3. Cross-Thread: ID First, Thread/Time Second
 
-Khi request req-A gửi task sang worker:
+When request `req-A` dispatches a task to a worker:
 
 ```text
 main thread:
@@ -326,35 +326,35 @@ worker thread:      v
          +-- jdk.ThreadSleep (worker thread, inside stage)
 ```
 
-Chuỗi suy luận:
+Reasoning chain:
 
-1. `BusinessAction(req-A) ↔ AsyncStage(req-A)`: join trực tiếp bằng explicit ID do app truyền.
-2. `AsyncStage(req-A) ↔ jdk.ThreadSleep(worker)`: join same worker thread + stage window.
-3. `BusinessAction(req-A) ↔ jdk.ThreadSleep(main)`: join same main thread + business window.
+1. `BusinessAction(req-A) ↔ AsyncStage(req-A)`: joined directly via the explicit ID propagated by the app.
+2. `AsyncStage(req-A) ↔ jdk.ThreadSleep(worker)`: joined via same worker thread + stage window.
+3. `BusinessAction(req-A) ↔ jdk.ThreadSleep(main)`: joined via same main thread + business window.
 
-**JVM event không có requestId tự nhiên**. Nó được nối qua một custom stage có ID. Nếu không phát stage event hoặc không propagate context, file JFR có thể không đủ dữ liệu để nối worker JVM events về request A.
+**JVM events have no natural `requestId`.** They are linked through a custom stage carrying the ID. Without emitting a stage event or propagating context, the JFR file may lack sufficient data to link worker JVM events back to request A.
 
-### 6.4. Các yếu tố có thể gây false positives
+### 6.4. Factors Causing False Positives
 
-- Nested spans cùng thread và cùng time window.
-- Một thread có nhiều logical requests interleaved.
-- Async tasks được gửi đi rồi hoàn thành sau khi parent event đã commit.
-- Background work cùng thời gian nhưng không liên quan request.
-- Retry/fan-out tạo nhiều stages với cùng request ID.
-- Thread-local context không được cleanup, ID cũ bám thread pool.
-- Worker thread được tái sử dụng, thread name trùng nhau.
-- Event được commit ở thread khác nơi bắt đầu duration.
-- Recording thiếu event vì threshold/sampling.
+- Nested spans on the same thread and time window.
+- One thread interleaving multiple logical requests.
+- Async tasks dispatched and finishing after the parent event already committed.
+- Concurrent background work unrelated to the request.
+- Retries/fan-out producing multiple stages with the same request ID.
+- Uncleaned `ThreadLocal` context leaving stale IDs on pooled threads.
+- Reused worker threads and duplicate thread names.
+- Events committed on a different thread from where the duration began.
+- Missing events due to thresholds/sampling.
 
-**Giải pháp:** khi có nhiều spans, thêm `spanId`/`parentSpanId` và rules rõ ràng về parent-child; không ép event vào một parent duy nhất chỉ từ thread+time.
+**Solution:** with multiple spans, add `spanId`/`parentSpanId` and clear parent-child rules; do not force an event onto a single parent solely from thread+time.
 
-## 7. Chương trình Java 11 hoàn chỉnh, đã biên dịch/chạy
+## 7. Complete Java 11 Program, Compiled and Run
 
-Ví dụ `JfrBusinessCorrelationDemo.java` tạo **hai business requests**, một **async child**, một sleep ngoài giao dịch và các `jdk.ThreadSleep` bên trong chúng. Recording xuất ra file JFR; consumer đọc lại, assert mọi kết quả.
+The `JfrBusinessCorrelationDemo.java` example creates **two business requests**, one **async child**, one out-of-transaction sleep, and `jdk.ThreadSleep` events inside them. The recording writes to a JFR file; the consumer reads it back and asserts every result.
 
-Đây là fixture kiểm soát, **không phải production request handler hoặc distributed tracer**. Không cần thư viện ngoài JDK, không dùng `HexFormat`, `RecordingStream` hay API JDK mới chỉ có sau Java 11.
+This is a controlled fixture, **not a production request handler or distributed tracer**. It needs no libraries outside the JDK and uses no `HexFormat`, `RecordingStream`, or newer JDK APIs unavailable in Java 11.
 
-### 7.1. Mã nguồn
+### 7.1. Source Code
 
 ```java
 import java.nio.file.Files;
@@ -597,18 +597,18 @@ public final class JfrBusinessCorrelationDemo {
 }
 ```
 
-**Về điều kiện thread:** helper `countSleepInside` trong fixture chỉ gặp các events gắn với Java threads có ID hợp lệ; với dữ liệu production tổng quát phải kiểm tra `threadId > 0` trước khi so sánh. Hai event cùng `-1` không được tính là cùng thread. Chương trình in kết quả kiểm thử ngắn, **không in raw .jfr, stack trace hoặc request payload**.
+**On thread checks:** the `countSleepInside` helper in this fixture only encounters events attached to Java threads with valid IDs; in general production data, check `threadId > 0` before comparing. Two events both having `-1` must not be counted as the same thread. The program prints concise test output, **without printing raw `.jfr`, stack traces, or request payloads**.
 
-### 7.2. Lệnh chạy
+### 7.2. Run Commands
 
-Lưu tệp đúng tên `JfrBusinessCorrelationDemo.java` và chạy:
+Save the file as `JfrBusinessCorrelationDemo.java` and run:
 
 ```bash
 javac --release 11 -encoding UTF-8 JfrBusinessCorrelationDemo.java
 java JfrBusinessCorrelationDemo
 ```
 
-**Stdout đã kiểm tra thực tế sau khi biên dịch theo Java 11 và chạy trên JDK hỗ trợ JFR:**
+**Verified stdout after compiling targeting Java 11 and running on a JFR-enabled JDK:**
 
 ```text
 businessCount=2
@@ -625,42 +625,42 @@ payloadAndSuccessValid=true
 durationsAtLeast100ms=true
 ```
 
-Chương trình đã **biên dịch với `javac --release 11 -encoding UTF-8` và chạy thành công**. Nó kiểm tra kết quả trước khi in; nếu thiếu một JVM event dự kiến hoặc match sai, sẽ ném `AssertionError`. Đây là một fixture có timing/sleep chủ đích, không phải khẳng định mọi JDK sẽ luôn thu đúng cùng số background events ở mọi cấu hình.
+The program **compiled with `javac --release 11 -encoding UTF-8` and ran successfully**. It verifies results before printing; if an expected JVM event is missing or mis-matched, it throws `AssertionError`. This is a fixture with intentional timing/sleeps, not a guarantee that every JDK will always capture the exact same count of background events under every configuration.
 
-**Lưu ý Java 11:** biên dịch bằng `--release 11` trên JDK mới chứng minh code dùng API/classfile target Java 11. Để chứng minh tính tương thích **runtime JDK 11** của một sản phẩm, CI phải chạy thêm thật trên JDK 11. Không suy từ compile thành runtime verification.
+**Java 11 note:** compiling with `--release 11` on a newer JDK proves the code uses Java 11-targeted APIs/classfiles. To prove **JDK 11 runtime** compatibility for a product, CI must also actually run on JDK 11. Do not infer runtime verification from compilation alone.
 
-### 7.3. Giải thích các assertion
+### 7.3. Explaining the Assertions
 
-| Output | Chứng minh |
+| Output | Proves |
 | --- | --- |
-| `businessCount=2` | Có hai business events mang req-A và req-B |
-| `threadSleepEventsAtLeast4=true` | Tối thiểu 4 sleeps chủ động được JFR thu; không hardcode mọi background sleep |
-| `sameThreadSleepA=1` | Một sleep trên main thread nằm trong interval A |
-| `sameThreadSleepB=1` | Một sleep trên main thread nằm trong interval B |
-| `outsideBusinessSleep=1` | Sleep giữa A/B không bị gán nhầm |
-| `asyncMatchedByRequestId=true` | Event con có cùng req-A, do app propagate |
-| `asyncDifferentThread=true` | Async stage không ở main thread |
-| `asyncWithinBusiness=true` | Async stage nằm trong window A |
-| `asyncThreadSleep=1` | Một sleep của worker nằm trong stage |
-| `businessStacksPresent=true` | JFR đã thu stack cho business/async |
-| `payloadAndSuccessValid=true` | Fields business được đọc chính xác |
-| `durationsAtLeast100ms=true` | Hai business spans chứa sleep tối thiểu 100ms |
+| `businessCount=2` | Two business events carrying `req-A` and `req-B` exist |
+| `threadSleepEventsAtLeast4=true` | At least the 4 intentional sleeps were captured by JFR; does not hardcode all background sleeps |
+| `sameThreadSleepA=1` | One sleep on the main thread lies within interval A |
+| `sameThreadSleepB=1` | One sleep on the main thread lies within interval B |
+| `outsideBusinessSleep=1` | The sleep between A/B was not wrongly attributed |
+| `asyncMatchedByRequestId=true` | The child event carries the same `req-A`, propagated by the app |
+| `asyncDifferentThread=true` | The async stage is not on the main thread |
+| `asyncWithinBusiness=true` | The async stage lies inside window A |
+| `asyncThreadSleep=1` | One sleep on the worker lies inside the stage |
+| `businessStacksPresent=true` | JFR captured stacks for business/async events |
+| `payloadAndSuccessValid=true` | Business fields were read accurately |
+| `durationsAtLeast100ms=true` | Both business spans contain at least a 100 ms sleep |
 
-**Cảnh báo chống suy diễn:** `asyncMatchedByRequestId=true` là **nhãn kết quả test**, không phải trường requestId mà `jdk.ThreadSleep` tự có. Tầng ứng dụng tạo custom events để dựng chuỗi bằng chứng.
+**Warning against over-inference:** `asyncMatchedByRequestId=true` is a **test result label**, not a `requestId` field natively present on `jdk.ThreadSleep`. The application layer creates custom events to build the evidence chain.
 
-### 7.4. Vì sao cần sleep ngoài request?
+### 7.4. Why Include an Out-of-Request Sleep?
 
-Sleep 75ms nằm giữa hai business durations trên cùng main thread. Nếu query chỉ làm:
+The 75 ms sleep sits between the two business durations on the same main thread. If a query only did:
 
 ```text
 WHERE jvm.threadId = business.threadId
 ```
 
-nó có thể ghép sleep ngoài giao dịch cho cả A và B. Test đúng cần **cùng thread và time window**. Với những sự kiện nằm chồng nhau nhiều parent spans, nên quản lý thêm `spanId/parentSpanId` hoặc quy tắc deepest enclosing span.
+it could wrongly attach the out-of-transaction sleep to A or B. Correct tests require **both same thread and time window**. For events overlapping multiple parent spans, manage `spanId/parentSpanId` or a deepest-enclosing-span rule.
 
-### 7.5. Async stage minh họa điều gì?
+### 7.5. What Does the Async Stage Illustrate?
 
-Async stage bắt đầu trên `inventory-worker`, có cùng requestId req-A nhưng thread khác. JVM `ThreadSleep` trong worker không thể được match với thread của business event A; nó chỉ được nối vào request A bằng cách:
+The async stage starts on `inventory-worker`, sharing `requestId` `req-A` on a different thread. The JVM `ThreadSleep` inside the worker cannot be matched to business event A's thread; it is linked to request A only by:
 
 ```text
 req-A BusinessAction
@@ -674,92 +674,92 @@ req-A AsyncStage on worker
 jdk.ThreadSleep on worker
 ```
 
-Đây là mô hình có thể mở rộng khi ứng dụng tạo nhiều child stages với IDs được propagate. Trong distributed hệ thống, cần trace/span context qua network; JFR không tự truyền ID sang JVM khác.
+This pattern scales when an application creates multiple child stages with propagated IDs. In distributed systems, trace/span context must cross the network; JFR does not automatically propagate IDs to other JVMs.
 
-## 8. Các loại JVM events và độ tin cậy của phép nối
+## 8. Types of JVM Events and Join Reliability
 
-| JVM event | Cách liên quan business span | Cẩn trọng |
+| JVM Event | How It Links to a Business Span | Caution |
 | --- | --- | --- |
-| `jdk.ThreadSleep` | Cùng thread + interval | Sleep có thể là chủ đích; không có requestId |
-| `jdk.ThreadPark` | Thread+time; đối chiếu stack/duration | Có thể là executor/lock/condition wait |
-| `jdk.JavaMonitorEnter` | Thread+time; xem lock and stack | Threshold có thể loại wait ngắn |
-| `jdk.SocketRead`/`jdk.SocketWrite` | Thread/time và endpoint metadata nếu có | Connection pooling/multiplexing có thể gây nhầm |
-| `jdk.FileRead`/`jdk.FileWrite` | Thread/time và file/path metadata | Path có thể nhạy cảm; background I/O |
-| `jdk.ExecutionSample` | Thread/sample time/stack | **Sampling**, không phải đếm mọi method call |
-| `jdk.ObjectAllocationSample` | Sample time/stack/thread | Không đại diện mọi allocation |
-| `jdk.GarbageCollection` | Cùng JVM + time overlap, đối chiếu pause | JVM-wide, không thể gán nguyên nhân cho một request chỉ bằng overlap |
-| `jdk.CPULoad` | Time series/metrics toàn process | Không phải CPU time riêng request |
-| Custom `demo.BusinessAction` | Explicit request/trace ID | ID do app cung cấp, có thể sai nếu propagation lỗi |
+| `jdk.ThreadSleep` | Same thread + interval | Sleeps may be intentional; no `requestId` |
+| `jdk.ThreadPark` | Thread+time; inspect stack/duration | Could be normal executor/lock/condition wait |
+| `jdk.JavaMonitorEnter` | Thread+time; inspect lock and stack | Threshold may filter short waits |
+| `jdk.SocketRead`/`jdk.SocketWrite` | Thread/time and endpoint metadata if present | Connection pooling/multiplexing can mislead |
+| `jdk.FileRead`/`jdk.FileWrite` | Thread/time and file/path metadata | Paths may be sensitive; background I/O |
+| `jdk.ExecutionSample` | Thread/sample time/stack | **Sampling**, not a count of every method call |
+| `jdk.ObjectAllocationSample` | Sample time/stack/thread | Does not represent every allocation |
+| `jdk.GarbageCollection` | Same JVM + time overlap; inspect pauses | JVM-wide; cannot assign cause to one request by overlap alone |
+| `jdk.CPULoad` | Process-wide time series/metrics | Not per-request CPU time |
+| Custom `demo.BusinessAction` | Explicit request/trace ID | App-supplied ID; wrong if propagation breaks |
 
-Các event types không nhất thiết được bật trong mọi JFR profile. Hãy kiểm tra schema và settings thật bằng `jfr summary`, `jfr metadata` hoặc `RecordingFile.readEventTypes()` trước khi dựa vào event. Tên và tính khả dụng cũng có thể khác theo JDK vendor/version.
+Event types are not guaranteed to be enabled in every JFR profile. Check actual schemas and settings via `jfr summary`, `jfr metadata`, or `RecordingFile.readEventTypes()` before relying on an event. Names and availability may also vary by JDK vendor/version.
 
-### Phân tích GC chồng lặp với request
+### Analyzing GC Overlapping a Request
 
-Giả sử request A chậm khi có `jdk.GarbageCollection`. Một quy trình thận trọng:
+Suppose request A is slow while `jdk.GarbageCollection` occurs. A cautious procedure:
 
-1. Xác định event thuộc **cùng JVM instance**.
-2. Kiểm tra GC pause thực sự và overlap interval với request.
-3. So thời điểm, duration và số request bị ảnh hưởng.
-4. Đối chiếu GC metrics, heap usage, allocation rate và pause event types.
-5. Loại các giả thuyết lock, I/O, network, queueing và CPU saturation khác.
-6. Nếu khả thi, tái hiện/load test để xác định mức đóng góp.
+1. Verify the events belong to the **same JVM instance**.
+2. Inspect actual GC pauses and interval overlap with the request.
+3. Compare timestamps, durations, and number of affected requests.
+4. Cross-check GC metrics, heap usage, allocation rate, and pause event types.
+5. Rule out other lock, I/O, network, queueing, and CPU saturation hypotheses.
+6. If feasible, reproduce/load test to quantify contribution.
 
-**Không kết luận “GC là nguyên nhân” từ một overlap duy nhất.** GC cycle còn có thể gồm những pha concurrent không dừng application. Cần phân biệt sự kiện bắt đầu/kết thúc GC với khoảng pause thực.
+**Do not conclude "GC is the cause" from a single overlap.** A GC cycle can include concurrent phases that do not pause the application. Distinguish GC start/end events from actual pause spans.
 
-## 9. Async, thread pools và distributed context
+## 9. Async, Thread Pools, and Distributed Context
 
-### Trong một JVM
+### Within One JVM
 
-- Truyền `requestId`/`traceId` vào task rõ ràng, hoặc dùng context propagation mechanism phù hợp.
-- Mỗi stage quan trọng nên phát custom event với ID và duration.
-- Nên có `spanId`/`parentSpanId` nếu cần phân biệt nhiều stages song song.
-- `ThreadLocal` của main thread **không tự động truyền** sang mọi task trong thread pool.
-- Nếu dùng ThreadLocal wrapper, phải cleanup trong `finally` để tránh rò ID giữa requests.
-- Không dùng thread names làm key duy nhất; chúng có thể trùng/đổi.
-- Một worker có thể xử lý request A rồi B trên cùng Java thread ID; time window và ID vẫn cần thiết.
+- Pass `requestId`/`traceId` explicitly into tasks, or use an appropriate context propagation mechanism.
+- Each major stage should emit a custom event with ID and duration.
+- Include `spanId`/`parentSpanId` if parallel stages must be distinguished.
+- A main thread's `ThreadLocal` **does not automatically propagate** to tasks in a thread pool.
+- When using `ThreadLocal` wrappers, clean up in `finally` to prevent ID leaks between requests.
+- Do not use thread names as unique keys; they can collide/change.
+- One worker can execute request A then B on the same Java thread ID; time windows and IDs remain necessary.
 
-### Qua nhiều JVM/service
+### Across Multiple JVMs/Services
 
-- Dùng distributed trace context, ví dụ chuẩn propagation theo hệ thống observability đã chọn, qua HTTP/message queues.
-- Mang trace/span IDs vào custom JFR events hoặc backend phân tích với quyền hạn phù hợp.
-- Nhận diện JVM/process/node khi merge nhiều recording files; thread ID của service A không liên quan ID giống hệt ở service B.
-- Đồng bộ thời gian giữa hosts và hiểu clock skew; không so timestamps cross-host như thứ tự nhân quả chắc chắn khi clocks lệch.
-- Xem retries, fan-out, batching và async queues; cùng traceId có thể có nhiều spans.
-- Đừng chỉ lấy requestId do client gửi rồi tin nó là khóa nội bộ duy nhất nếu nó có thể bị giả mạo hoặc gây cardinality explosion.
+- Use distributed trace context, e.g., standardized propagation per your chosen observability system across HTTP/message queues.
+- Carry trace/span IDs into custom JFR events or an analysis backend with appropriate access controls.
+- Identify JVM/process/node when merging multiple recording files; service A's thread ID is unrelated to an identical ID in service B.
+- Synchronize clocks across hosts and understand clock skew; do not treat cross-host timestamps as strict causal ordering when clocks drift.
+- Account for retries, fan-out, batching, and async queues; one `traceId` may have many spans.
+- Do not blindly accept a client-supplied `requestId` as a unique internal key if it can be spoofed or cause cardinality explosion.
 
-**Causal parent-child** là thông tin của hệ thống tracing/business protocol, không thể tự suy từ một bộ `Instant` nếu nhiều tác vụ đồng thời.
+**Causal parent-child** belongs to the tracing/business protocol; it cannot be inferred solely from a set of `Instant`s when multiple tasks run concurrently.
 
-## 10. Sampling, threshold và dữ liệu vắng mặt
+## 10. Sampling, Thresholds, and Absent Data
 
-Không thấy JVM event trong .jfr **không chứng minh hành vi không xảy ra**. Những nguyên nhân có thể là:
+Not seeing a JVM event in `.jfr` **does not prove the behavior never occurred**. Possible reasons include:
 
-1. Recording chưa bắt đầu hoặc đã dừng vào thời điểm đó.
-2. Event type chưa được enable.
-3. Threshold loại những events quá ngắn.
-4. Sampling/periodic events chỉ thu một số mốc.
-5. Disk repository/maxage/maxsize đã loại dữ liệu cũ.
-6. JFR buffer chưa flush trước crash hoặc file snapshot tạo quá sớm.
-7. Runtime/vendor/profiles khác nhau có event types/settings khác.
-8. Đọc nhầm JVM/node/PID hoặc sai time window.
-9. Consumer lọc sai tên event, schema hoặc thread ID.
-10. Clock/timezone/interval boundary làm phép join không còn match.
+1. Recording had not started or had already stopped at that time.
+2. Event type was not enabled.
+3. Threshold filtered out events that were too short.
+4. Sampling/periodic events only capture selected points.
+5. Disk repository/`maxage`/`maxsize` evicted older data.
+6. JFR buffers did not flush before a crash, or snapshot was taken too early.
+7. Different runtimes/vendors/profiles have different event types/settings.
+8. Reading the wrong JVM/node/PID or wrong time window.
+9. Consumer filtered with wrong event name, schema, or thread ID.
+10. Clock/time zone/interval boundary mismatches broke the join.
 
-Ví dụ:
+Example:
 
 ```java
 recording.enable(BusinessAction.class)
         .withThreshold(Duration.ofMillis(100));
 ```
 
-Business events dưới 100ms có thể bị bỏ, khiến bạn không có parent để nối JVM event. Nếu `jdk.ThreadSleep` cũng dùng threshold 10ms, sleeps ngắn 1–5ms không xuất hiện. Vì vậy **correlation algorithm cần trạng thái “không đủ bằng chứng”**, không chỉ true/false tuyệt đối.
+Business events under 100 ms may be omitted, leaving you without a parent to attach JVM events to. If `jdk.ThreadSleep` also uses a 10 ms threshold, short 1–5 ms sleeps won't appear. Therefore, **a correlation algorithm needs an "insufficient evidence" state**, not just absolute true/false.
 
-### Stack trace và sampling
+### Stack Traces and Sampling
 
-`RecordedEvent.getStackTrace()` có thể là `null` nếu stack không được ghi. Stack trace có thể bị truncated và số frames khác giữa JDK builds. `ExecutionSample` là mẫu của runtime, không phải log toàn bộ phương thức của một request. Khi nhiều threads chạy song song, stack sample cung cấp bằng chứng hữu ích nhưng không tự trả lời “đã mất chính xác bao nhiêu milliseconds trong nghiệp vụ A”.
+`RecordedEvent.getStackTrace()` can be `null` if stacks were not recorded. Stack traces can be truncated and frame counts vary across JDK builds. `ExecutionSample` is a runtime sample, not a log of every method in a request. When multiple threads run concurrently, stack samples give helpful evidence without directly answering "how many exact milliseconds were lost in business operation A".
 
-## 11. Công cụ CLI và phân tích file offline
+## 11. CLI Tools and Offline File Analysis
 
-Giả sử bạn có file `incident.jfr` đúng JVM và recording:
+Assuming you have an `incident.jfr` file from the right JVM and recording:
 
 ```bash
 jfr summary incident.jfr
@@ -769,161 +769,161 @@ jfr print --events demo.AsyncStage incident.jfr
 jfr print --events jdk.ThreadSleep incident.jfr
 ```
 
-- `jfr summary` kiểm tra những event types nào đã xuất hiện.
-- `jfr metadata` giúp xem fields/content types và xác định name cần lọc.
-- `jfr print` đọc timestamps, durations, thread và payload.
-- JDK Mission Control giúp xem timeline, stack, CPU, GC và event browser trực quan.
+- `jfr summary` checks which event types appeared.
+- `jfr metadata` inspects fields/content types and identifies names to filter on.
+- `jfr print` reads timestamps, durations, threads, and payloads.
+- JDK Mission Control visually displays timelines, stacks, CPU, GC, and an event browser.
 
-Không giả định một file production có event tên `demo.BusinessAction`; đây là tên custom do fixture định nghĩa. Khi phân tích service thật, lọc theo **tên custom events do service phát** và kiểm tra schema từ recording.
+Do not assume a production file contains `demo.BusinessAction`; that is a custom name defined by the fixture. When analyzing real services, filter by **custom event names emitted by that service** and inspect the schema from the recording.
 
-**Để tránh dữ liệu sai:** không cộng một event hai lần khi hai snapshot JFR chồng lặp về thời gian; không ghép hai JVM chỉ vì thread IDs giống nhau.
+**To avoid corrupted data:** do not count an event twice when two JFR snapshots overlap in time; do not merge two JVMs just because thread IDs match.
 
-## 12. Runbook production: từ độ trễ đến giả thuyết có kiểm chứng
+## 12. Production Runbook: From Latency to Verified Hypothesis
 
-**Bước 1 — Định vị đúng process và time window.** Xác định service, JVM instance/PID/node, version, khoảng request latency tăng và file JFR tương ứng.
+**Step 1 — Locate the right process and time window.** Identify service, JVM instance/PID/node, version, latency-spike interval, and matching JFR file.
 
-**Bước 2 — Kiểm tra recording settings.** Những event gì được bật? Threshold/sampling/stack? File retention tối đa? Nếu dữ liệu thiếu, ghi rõ limitation.
+**Step 2 — Check recording settings.** Which events were enabled? Thresholds/sampling/stacks? Max file retention? If data is missing, document the limitation.
 
-**Bước 3 — Đọc custom business spans.** Lọc theo tên, operation/result và ID an toàn. Nhìn duration distribution/latency outliers, tránh chỉ nhìn một request ngẫu nhiên.
+**Step 3 — Read custom business spans.** Filter by name, operation/result, and safe ID. Look at duration distributions/latency outliers instead of cherry-picking one random request.
 
-**Bước 4 — Nối custom child stages qua ID.** Đánh dấu thread chuyển tiếp, parent/child span, retry/fan-out. Chỉ chọn quan hệ parent nếu schema thực sự định nghĩa nó.
+**Step 4 — Link custom child stages via ID.** Mark thread handoffs, parent/child spans, retries/fan-out. Infer parent relationships only when the schema genuinely defines them.
 
-**Bước 5 — Nối JVM events.** Với mỗi business/async stage có thread ID hợp lệ, tìm event cùng JVM, cùng Java thread, trong khoảng thời gian (hoặc overlap theo loại event).
+**Step 5 — Link JVM events.** For each business/async stage with a valid thread ID, find events on the same JVM, same Java thread, within the time window (or overlapping per event type).
 
-**Bước 6 — Xem global JVM context.** So GC pauses, process CPU, heap/threads và các events JVM-wide trong khoảng incident. Đây là bối cảnh, không phải một request key.
+**Step 6 — Inspect global JVM context.** Check GC pauses, process CPU, heap/threads, and JVM-wide events in the incident window. This is context, not a per-request key.
 
-**Bước 7 — Kiểm tra root cause.** Đối chiếu stack, duration, metrics/logs/traces và trạng thái tài nguyên. Tránh tuyên bố nhân quả từ overlap.
+**Step 7 — Verify root cause.** Cross-check stacks, durations, metrics/logs/traces, and resource state. Avoid claiming causation from overlap alone.
 
-**Bước 8 — Báo cáo có độ tin cậy.** Với mỗi nhận định, ghi loại bằng chứng: direct ID, thread+window heuristic, hoặc same-JVM overlap. Nếu không có dữ liệu do sampling, nêu rõ.
+**Step 8 — Report with confidence levels.** For each finding, state the evidence basis: direct ID, thread+window heuristic, or same-JVM overlap. Note clearly if sampling left gaps.
 
-**Bước 9 — Bảo mật.** File .jfr có thể chứa names, paths, classes, stacks và custom fields. Kiểm soát quyền truy cập, mã hóa, retention, xóa/ẩn dữ liệu nhạy cảm khi chia sẻ.
+**Step 9 — Security.** `.jfr` files can contain names, paths, classes, stacks, and custom fields. Enforce access controls, encryption, retention, and redact/mask sensitive data when sharing.
 
-**Bước 10 — Kết thúc recording đúng mục tiêu.** Dừng các recording/profile không cần thiết, tránh thu dữ liệu vô hạn và gây disk pressure.
+**Step 10 — Stop recordings intentionally.** Stop unnecessary recordings/profiles to avoid unbounded collection and disk pressure.
 
-## 13. Sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Hướng đúng |
+| Mistake | Consequence | Right Approach |
 | --- | --- | --- |
-| Tưởng mọi JVM event có `requestId` | Đọc field không tồn tại hoặc gán ID giả | Explicit ID chỉ ở custom events đã thiết kế |
-| Chỉ group theo thread | Gán nhầm sleep ngoài request | Thread ID + time window |
-| Chỉ group theo timestamp | Ghép event từ thread khác | Process/thread/context cùng thời gian |
-| Coi GC overlap là root cause | Kết luận sai | Kiểm tra GC pause và bằng chứng bổ sung |
-| Coi elapsed duration là CPU time | Đánh giá sai hiệu năng | Xem thread states, sampling và I/O |
-| Chỉ dùng same-thread để nối async | Mất liên kết worker | Propagate requestId/traceId |
-| Không cleanup ThreadLocal context | Gắn request B vào ID request A | finally cleanup |
-| Coi hai `null` threads là một thread | Ghép sai JVM-wide events | Bỏ join nếu thread không hợp lệ |
-| Dùng thread name duy nhất | Tên có thể trùng/đổi | Identity + process + time |
-| Đo time window theo chỉ một mốc | Event có duration bị gán sai | Start/end interval |
-| Coi mọi event thiếu là không xảy ra | Blind spot do recording settings | Kiểm tra threshold/sampling/retention |
-| Dùng `readAllEvents` cho file khổng lồ | OOM | Streaming/aggregation |
-| Sort trực tiếp readAllEvents List | Không bảo đảm modifiable | Copy List trước sort |
-| So JVM trên hai hosts bằng thread ID | ID không toàn cục | JVM ID/trace context/clock sync |
-| Ghi JWT/email vào custom event | Rò thông tin từ file JFR | ID không nhạy cảm + file access policy |
-| Không xem nested spans | Một event gán nhiều parents | parentSpanId/deepest span policy |
-| Bật mọi event+stack với threshold zero vô hạn | Overhead/disk/privacy risk | Scope/threshold/retention và đo thực tế |
+| Assuming every JVM event has `requestId` | Reads nonexistent field or invents fake IDs | Explicit IDs exist only on designed custom events |
+| Grouping only by thread | Wrongly assigns out-of-request sleeps | Thread ID + time window |
+| Grouping only by timestamp | Joins events from unrelated threads | Process/thread/context at the same time |
+| Treating GC overlap as root cause | Wrong conclusion | Check GC pauses and corroborating evidence |
+| Treating elapsed duration as CPU time | Misjudges performance | Inspect thread states, sampling, and I/O |
+| Using only same-thread to link async | Loses worker linkage | Propagate `requestId`/`traceId` |
+| Failing to clean up `ThreadLocal` context | Tags request B with request A's ID | `finally` cleanup |
+| Treating two `null` threads as the same thread | Wrongly joins JVM-wide events | Skip join if thread is invalid |
+| Using thread name as unique key | Names can collide/change | Identity + process + time |
+| Checking window with only one point | Events with duration misattributed | Start/end interval |
+| Treating missing events as non-occurrence | Blind spot from recording settings | Check threshold/sampling/retention |
+| Using `readAllEvents` on huge files | OOM | Streaming/aggregation |
+| Sorting `readAllEvents` List directly | Not guaranteed modifiable | Copy List before sorting |
+| Matching JVMs on two hosts by thread ID | IDs are not global | JVM ID/trace context/clock sync |
+| Writing JWTs/emails into custom events | Leaks info via JFR files | Non-sensitive IDs + file access policy |
+| Ignoring nested spans | One event attributed to multiple parents | `parentSpanId`/deepest span policy |
+| Enabling all events+stacks at threshold 0 forever | Overhead/disk/privacy risk | Scope/threshold/retention and measure |
 
-## 14. Thiết kế kiểm thử correlation và QA
+## 14. Designing Correlation Testing and QA
 
-Một test tốt phải bao gồm **positive** và **negative cases**.
+A good test suite must include both **positive** and **negative cases**.
 
 ### Positive
 
-- Custom `demo.BusinessAction` ghi được req-A và req-B.
-- `jdk.ThreadSleep` trong A/B cùng main thread được match.
-- Child `demo.AsyncStage` có req-A dù thread khác.
-- JVM ThreadSleep trong child được match qua child thread/time.
-- Duration, payload, boolean outcome và stack thực sự được ghi.
-- File `.jfr` mở/đọc được sau recording stop/dump.
+- Custom `demo.BusinessAction` records `req-A` and `req-B`.
+- `jdk.ThreadSleep` inside A/B on the main thread matches.
+- Child `demo.AsyncStage` carries `req-A` despite a different thread.
+- JVM `ThreadSleep` inside the child matches via child thread/time.
+- Duration, payload, boolean outcome, and stack are actually recorded.
+- `.jfr` file can be opened/read after recording stop/dump.
 
 ### Negative
 
-- Một JVM event **ngoài cả hai business intervals** không được gán vào A/B.
-- Một event trên worker không thể tự nhận requestId do JVM sinh.
-- Nếu same thread nhưng khác request window, không match.
-- Event không có Java thread ID hợp lệ không được join bằng `-1`.
-- Nếu thiếu event do threshold/sampling, hệ thống ghi “không đủ dữ liệu”, không suy ra không có hoạt động.
-- Nếu nhiều nested spans, kết quả có thể nhiều parent; không tự chọn một nếu không có rule.
-- Không assert exact stack frames/PID/timestamps và tất cả background event counts giữa mọi JDK/vendor.
+- A JVM event **outside both business intervals** is not attributed to A/B.
+- An event on a worker cannot automatically acquire a JVM-generated `requestId`.
+- Same thread in a different request window does not match.
+- Events without a valid Java thread ID are not joined via `-1`.
+- When events are missing due to threshold/sampling, the system reports "insufficient data" rather than inferring zero activity.
+- With multiple nested spans, results may yield multiple parents; do not pick one arbitrarily without a rule.
+- Do not assert exact stack frames/PIDs/timestamps or all background event counts across every JDK/vendor.
 
-### CI matrix
+### CI Matrix
 
-| Chiều | Test nên có |
+| Dimension | Tests to Include |
 | --- | --- |
 | Java source target | `javac --release 11` |
-| Runtime Java 11 | Chạy thật JDK 11 nếu cam kết tương thích |
-| Runtime hiện tại | JDK/vendor/version của production |
-| JVM event settings | Enabled/threshold/stack đúng |
+| Java 11 runtime | Actually run on JDK 11 if compatibility is promised |
+| Current runtime | Production JDK/vendor/version |
+| JVM event settings | Proper enabled/threshold/stack |
 | Business context | Sync, async, retries, fan-out |
-| File | .jfr nhỏ và streaming file lớn |
-| Time | Interval containment, overlap và boundary |
-| Thread | Java thread ID hợp lệ, thread reuse |
-| Distributed | Clock skew và trace propagation |
-| Data safety | Không có PII/secret trong event payload |
-| Negative controls | Event ngoài request bị loại, event thiếu được giải thích |
+| File | Small `.jfr` and streaming large files |
+| Time | Interval containment, overlap, and boundaries |
+| Thread | Valid Java thread IDs, thread reuse |
+| Distributed | Clock skew and trace propagation |
+| Data safety | No PII/secrets in event payloads |
+| Negative controls | Out-of-request events excluded; missing events explained |
 
-## 15. Bài tập và đáp án
+## 15. Exercises and Answers
 
-**Bài 1.** Có thể gọi `getString("requestId")` trên `jdk.ThreadSleep` rồi chắc chắn có giá trị không? **Không.** Built-in event không mang business context mặc định.
+**Exercise 1.** Can you call `getString("requestId")` on `jdk.ThreadSleep` and expect a value? **No.** Built-in events do not carry business context by default.
 
-**Bài 2.** Hai requests A/B chạy tuần tự cùng worker; một sleep xảy ra giữa chúng. Chỉ so thread ID có đúng không? **Không**; cần time window.
+**Exercise 2.** Two requests A/B run sequentially on the same worker; a sleep occurs between them. Is comparing thread ID alone valid? **No**; a time window is needed.
 
-**Bài 3.** AsyncStage chạy ở thread khác BusinessAction; nối bằng gì? **Explicit request/trace ID** được ứng dụng truyền.
+**Exercise 3.** `AsyncStage` runs on a different thread from `BusinessAction`; what links them? An **explicit request/trace ID** propagated by the application.
 
-**Bài 4.** JVM ThreadSleep trong async stage có ID req-A trực tiếp không? **Không**. Nối qua stage custom event có ID, rồi worker thread/time.
+**Exercise 4.** Does a JVM `ThreadSleep` inside an async stage directly carry `req-A`? **No**. Link via the custom stage event that has the ID, then by worker thread/time.
 
-**Bài 5.** JVM GC event có overlap request thì có chứng minh GC gây request chậm? **Không**; cần pause duration và nguồn bằng chứng khác.
+**Exercise 5.** If a JVM GC event overlaps a request, does that prove GC caused the slow request? **No**; inspect pause duration and corroborating evidence.
 
-**Bài 6.** Business duration 130ms có phải tiêu thụ 130ms CPU? **Không**, elapsed time có cả sleep/I/O/wait.
+**Exercise 6.** Does a 130 ms business duration mean 130 ms of CPU was consumed? **No**; elapsed time includes sleep/I/O/waits.
 
-**Bài 7.** `RecordedEvent.getThread()==null`, có thể join bằng `-1==-1` không? **Không**.
+**Exercise 7.** If `RecordedEvent.getThread()==null`, can you join using `-1==-1`? **No**.
 
-**Bài 8.** Tại sao không trực tiếp sort List từ `readAllEvents`? Vì Javadoc không bảo đảm List có thể modify; tạo `new ArrayList<>(events)` trước.
+**Exercise 8.** Why not sort the `List` returned by `readAllEvents` directly? Because Javadoc does not guarantee the `List` is modifiable; copy into `new ArrayList<>(events)` first.
 
-**Bài 9.** Không thấy `jdk.ThreadSleep` trong file; kết luận application chưa gọi sleep? **Không**. Kiểm tra enabled, threshold, time window và retention.
+**Exercise 9.** No `jdk.ThreadSleep` appears in the file; conclude the application never called sleep? **No**. Check enabled status, threshold, time window, and retention.
 
-**Bài 10.** `jdk.ExecutionSample` cho đếm đủ mọi method call của request? **Không**, đó là sampled evidence.
+**Exercise 10.** Does `jdk.ExecutionSample` count every method call of a request? **No**; that is sampled evidence.
 
-**Bài 11.** Hai JVM có `Thread.getId()==17` thì có cùng logical thread? **Không**, ID thuộc JVM riêng.
+**Exercise 11.** Two JVMs both have `Thread.getId()==17`; are they the same logical thread? **No**; IDs belong to their respective JVMs.
 
-**Bài 12.** Có nên dùng email/JWT làm correlation ID trong JFR không? **Không**; dùng ID không nhạy cảm.
+**Exercise 12.** Should email/JWT be used as correlation IDs in JFR? **No**; use non-sensitive IDs.
 
-**Bài 13.** Lệnh nào xem event schema/file? **`jfr summary`**, `jfr metadata` và `jfr print --events ...`.
+**Exercise 13.** Which commands inspect event schemas/files? **`jfr summary`**, `jfr metadata`, and `jfr print --events ...`.
 
-**Bài 14.** Khi một event JVM nằm trong hai nested spans, hệ thống nên làm gì? **Đặt policy parent/deepest span hoặc dùng parentSpanId**; không chọn tùy tiện.
+**Exercise 14.** When a JVM event lies inside two nested spans, what should the system do? **Define a parent/deepest-span policy or use `parentSpanId`**; do not choose arbitrarily.
 
-**Bài 15.** `javac --release 11` trên JDK mới chứng minh có thể chạy trên JDK 11 thật chưa? **Chưa**; cần runtime test bằng JDK 11.
+**Exercise 15.** Does `javac --release 11` on a newer JDK prove it runs on actual JDK 11? **Not yet**; runtime testing on JDK 11 is required.
 
-### Checklist trước khi kết luận incident
+### Checklist Before Concluding an Incident
 
-1. Đúng JVM/process/node và khoảng ghi?
-2. Custom event schema/ID do app định nghĩa có nhất quán?
-3. Event types/threshold/sampling/retention được kiểm tra?
-4. Đã so đúng start/end/duration, không chỉ timestamp một điểm?
-5. Với same-thread join, Java thread IDs hợp lệ?
-6. Có loại event ngoài request để tránh false positives?
-7. Async contexts được propagate qua boundaries?
-8. Có phân biệt explicit ID join và heuristic thread+time?
-9. Có xét nested/retry/fan-out và event trên JVM khác?
-10. Có hiểu JVM-wide GC/CPU chỉ là bối cảnh?
-11. Có kiểm tra stack, metrics, logs/traces trước khi kết luận causation?
-12. Có bảo vệ ID, event payload và file JFR?
-13. Đã chạy kiểm thử trên đúng JDK/runtime cần hỗ trợ?
-14. Có ghi rõ mức độ tin cậy và dữ liệu còn thiếu?
+1. Correct JVM/process/node and recording interval?
+2. App-defined custom event schemas/IDs consistent?
+3. Event types/thresholds/sampling/retention verified?
+4. Compared start/end/duration properly, not just a single timestamp?
+5. For same-thread joins, Java thread IDs valid?
+6. Excluded out-of-request events to avoid false positives?
+7. Async contexts propagated across boundaries?
+8. Distinguished explicit ID joins from thread+time heuristics?
+9. Accounted for nested/retry/fan-out spans and events on other JVMs?
+10. Treated JVM-wide GC/CPU strictly as context?
+11. Checked stacks, metrics, and logs/traces before concluding causation?
+12. Protected IDs, event payloads, and JFR files?
+13. Executed tests on the exact JDK/runtime supported?
+14. Explicitly documented confidence level and missing data?
 
-## Tài liệu tham khảo
+## References
 
-- [Oracle Java SE 11 — jdk.jfr package](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): custom JFR Event và Recording API.
-- [Oracle Java SE 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): begin/end/commit/isEnabled/shouldCommit.
-- [Oracle Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): enable, start, stop và dump.
-- [Oracle Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): readAllEvents, hasMoreEvents, readEvent và cảnh báo file lớn.
-- [Oracle Java SE 11 — RecordedEvent](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): getStartTime/getEndTime/getDuration/getThread/getStackTrace.
-- [Oracle Java SE 11 — RecordedThread](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedThread.html): getJavaThreadId/getId/getJavaName.
-- [Oracle Java SE 11 — RecordedObject](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): đọc các custom payload fields.
-- [Oracle Java SE 11 — EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): threshold và stack settings.
-- [Oracle Java SE 25 — jdk.jfr.consumer](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): JFR consumer APIs vẫn hiện hành.
-- [Oracle Java SE 25 — jfr tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): jfr summary/metadata/print.
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): tích hợp JFR vào OpenJDK.
-- [JDK Mission Control](https://openjdk.org/projects/jmc/): UI phân tích JVM events và runtime performance.
-- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): truyền ngữ cảnh phân tán qua nhiều dịch vụ.
+- [Oracle Java SE 11 — jdk.jfr package](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): custom JFR `Event` and `Recording` APIs.
+- [Oracle Java SE 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): `begin`/`end`/`commit`/`isEnabled`/`shouldCommit`.
+- [Oracle Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): `enable`, `start`, `stop`, and `dump`.
+- [Oracle Java SE 11 — RecordingFile](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): `readAllEvents`, `hasMoreEvents`, `readEvent`, and large-file warning.
+- [Oracle Java SE 11 — RecordedEvent](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getStartTime`/`getEndTime`/`getDuration`/`getThread`/`getStackTrace`.
+- [Oracle Java SE 11 — RecordedThread](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedThread.html): `getJavaThreadId`/`getId`/`getJavaName`.
+- [Oracle Java SE 11 — RecordedObject](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): reading custom payload fields.
+- [Oracle Java SE 11 — EventSettings](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventSettings.html): threshold and stack settings.
+- [Oracle Java SE 25 — jdk.jfr.consumer](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): JFR consumer APIs remain current.
+- [Oracle Java SE 25 — jfr tool](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): `jfr summary`/`metadata`/`print`.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): integrating JFR into OpenJDK.
+- [JDK Mission Control](https://openjdk.org/projects/jmc/): GUI for analyzing JVM events and runtime performance.
+- [OpenTelemetry — Context Propagation](https://opentelemetry.io/docs/concepts/context-propagation/): propagating distributed context across services.
 
-**Kết luận:** hãy đặt **ID nghiệp vụ ở custom JFR events**, liên kết JVM events trong xử lý đồng bộ bằng **Java thread + khoảng thời gian**, và truyền ID qua async stages trước khi ghép JVM events của worker. Một JVM-wide event trùng giờ chỉ là bối cảnh, không tự chứng minh nguyên nhân. Đọc `RecordingFile`, kiểm tra schema/settings/stack, tránh false positives và sampling blind spots, kết hợp metrics/logs/traces và quản lý bảo mật file JFR.
+**Conclusion:** place **business IDs on custom JFR events**, link JVM events during synchronous execution using **Java thread + time interval**, and propagate IDs through async stages before matching worker JVM events. A JVM-wide event coinciding in time is only context, not automatic proof of cause. Read `RecordingFile`, validate schemas/settings/stacks, avoid false positives and sampling blind spots, combine metrics/logs/traces, and manage JFR file security.

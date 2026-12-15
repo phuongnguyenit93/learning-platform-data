@@ -1,82 +1,82 @@
-# Xác nhận khác biệt giữa API thay thế ký tự lỗi và API báo ngoại lệ
+# Verifying Differences Between Replacement APIs and Exception-Reporting APIs
 
-## 1. Mục tiêu: biết API đang sửa, bỏ hay từ chối dữ liệu
+## 1. Objective: Knowing Whether an API Replaces, Drops, or Rejects Data
 
-Trong module **JAVA_VERSION_JAVA18**, Java 18 chuẩn hóa UTF-8 thành charset mặc định cho nhiều API Java theo [JEP 400](https://openjdk.org/jeps/400). Thay đổi này giúp mã nguồn và dữ liệu văn bản có hành vi nhất quán hơn trên JDK hiện đại. Tuy nhiên, UTF-8 mặc định không làm cho mọi byte đều hợp lệ, và cũng không bảo đảm mọi ký tự Java đều biểu diễn được trong mọi charset đích.
+In the **JAVA_VERSION_JAVA18** module, Java 18 standardizes UTF-8 as the default charset for many Java APIs under [JEP 400](https://openjdk.org/jeps/400). This gives source code and text data more consistent behavior on modern JDKs. However, UTF-8 by default neither makes all bytes valid nor guarantees that every Java character can be represented in every target charset.
 
-Bài thuộc chương **Kiểm chứng mã hóa**. Trọng tâm là phân biệt hai nhóm API:
+This lesson belongs to the **Encoding Verification** chapter. The focus is on distinguishing two groups of APIs:
 
-- **API tiện dụng của String** như `new String(bytes, charset)` và `text.getBytes(charset)` thay thế chuỗi byte hoặc ký tự không hợp lệ bằng giá trị thay thế mặc định của charset. Chúng không ném `CharacterCodingException` để báo rằng nội dung đã bị thay đổi.
-- **API kiểm soát của NIO Charset** như `CharsetDecoder` và `CharsetEncoder` cho phép chọn chính sách `REPORT`, `REPLACE` hoặc `IGNORE`. Khi đặt `REPORT`, lỗi được trả về dưới dạng `CharacterCodingException` (hoặc lớp con) để ứng dụng quyết định cách xử lý.
+- **String convenience APIs** such as `new String(bytes, charset)` and `text.getBytes(charset)` replace invalid byte sequences or unmappable characters with the charset's default replacement value. They do not throw `CharacterCodingException` to signal that content was altered.
+- **Controlled NIO Charset APIs** such as `CharsetDecoder` and `CharsetEncoder` let you choose `REPORT`, `REPLACE`, or `IGNORE`. When set to `REPORT`, errors are surfaced as `CharacterCodingException` (or a subclass) so the application decides how to handle them.
 
-Có ba dạng vấn đề cần tách biệt:
+Three issues must be kept separate:
 
-1. **Malformed input:** dữ liệu đầu vào không tạo thành chuỗi mã hợp lệ theo charset. Ví dụ byte UTF-8 `C3 28`, hoặc một Java `String` chứa high surrogate đứng riêng.
-2. **Unmappable character:** dữ liệu nguồn hợp lệ nhưng charset đích không thể biểu diễn ký tự đó. Ví dụ mã hóa emoji `🚀` sang ISO-8859-1.
-3. **Thay thế hoặc bỏ dữ liệu:** API có thể âm thầm thay bằng ký tự/byte thay thế (`REPLACE`) hoặc loại bỏ phần lỗi (`IGNORE`). Đây là hành vi có chủ đích của chính sách, không phải bằng chứng dữ liệu gốc được bảo toàn.
+1. **Malformed input:** input data does not form a valid code sequence in the charset. For example, UTF-8 bytes `C3 28`, or a Java `String` containing a lone high surrogate.
+2. **Unmappable character:** source data is valid, yet the target charset cannot represent that character. For example, encoding emoji `🚀` into ISO-8859-1.
+3. **Replacing or ignoring data:** an API may silently substitute a replacement character/byte (`REPLACE`) or drop the invalid portion (`IGNORE`). This is intentional policy behavior, not proof that the original data was preserved.
 
-Sau bài này, bạn có thể xác định lúc nào API tự thay thế, lúc nào API báo ngoại lệ, kiểm tra giá trị thay thế và chọn chính sách phù hợp với hợp đồng dữ liệu.
+After this lesson, you will be able to identify when an API replaces automatically versus when it throws an exception, inspect replacement values, and choose the right policy for your data contract.
 
-## 2. Hai chiều chuyển đổi và hai loại lỗi
+## 2. Two Conversion Directions and Two Error Categories
 
-### 2.1. Giải mã: byte thành String
+### 2.1. Decoding: Bytes to String
 
-Ở chiều giải mã, nguồn là `byte[]`, đích là `String`:
+In the decoding direction, the source is `byte[]` and the target is `String`:
 
 ```text
 byte[]  ── CharsetDecoder ──>  String
   │                              │
-  │ malformed byte sequence     │ code point sau giải mã
+  │ malformed byte sequence      │ decoded code points
   │                              │
   └──── REPORT / REPLACE / IGNORE┘
 ```
 
-Ví dụ `C3 A9` là UTF-8 hợp lệ của U+00E9 (`é`). Nhưng `C3 28` không hợp lệ: `C3` mở đầu chuỗi hai byte, trong khi `28` không phải continuation byte.
+For instance, `C3 A9` is valid UTF-8 for U+00E9 (`é`). However, `C3 28` is invalid: `C3` starts a two-byte sequence, whereas `28` is not a continuation byte.
 
-### 2.2. Mã hóa: String thành byte
+### 2.2. Encoding: String to Bytes
 
-Ở chiều mã hóa, nguồn là `String` (các đơn vị mã UTF-16), đích là `byte[]`:
+In the encoding direction, the source is `String` (UTF-16 code units) and the target is `byte[]`:
 
 ```text
 String  ── CharsetEncoder ──>  byte[]
   │                              │
-  │ surrogate lẻ                 │ ký tự không có trong charset đích
+  │ lone surrogate               │ character absent in target charset
   │                              │
   └──── REPORT / REPLACE / IGNORE┘
 ```
 
-Có hai tình huống khác nhau:
+Two distinct scenarios exist:
 
-- **Malformed UTF-16 input:** String chứa high surrogate hoặc low surrogate không ghép cặp. Ví dụ một high surrogate U+D800 đứng riêng.
-- **Unmappable character:** String có code point hợp lệ, nhưng charset đích không có cách biểu diễn. Ví dụ `🚀` là U+1F680 hợp lệ nhưng không thể biểu diễn trong ISO-8859-1.
+- **Malformed UTF-16 input:** the String contains an unpaired high or low surrogate. For example, a standalone high surrogate U+D800.
+- **Unmappable character:** the String holds a valid code point, yet the target charset has no representation for it. For example, `🚀` is valid U+1F680 yet cannot be represented in ISO-8859-1.
 
-Không gộp hai loại lỗi này thành một: `CharsetEncoder` có hai cấu hình riêng là `onMalformedInput` và `onUnmappableCharacter`.
+Do not lump these two errors together: `CharsetEncoder` provides separate settings via `onMalformedInput` and `onUnmappableCharacter`.
 
-## 3. API String tự thay thế ký tự lỗi
+## 3. String APIs Silently Replace Invalid Data
 
 ### 3.1. `new String(bytes, charset)`
 
-Constructor này giải mã byte theo charset đã chỉ định. Nếu gặp malformed hoặc unmappable input, nó thay phần dữ liệu lỗi bằng chuỗi thay thế mặc định của charset. Với UTF-8, ký tự thay thế mặc định là U+FFFD (REPLACEMENT CHARACTER, thường hiển thị là `�`).
+This constructor decodes bytes using the specified charset. Upon encountering malformed or unmappable input, it replaces the invalid portion with the charset's default replacement string. For UTF-8, the default replacement character is U+FFFD (REPLACEMENT CHARACTER, typically rendered as `�`).
 
 ```java
 import java.nio.charset.StandardCharsets;
 
 byte[] malformed = {(byte) 0xC3, 0x28};
 
-// API tiện dụng: thay byte lỗi bằng U+FFFD, rồi tiếp tục với '('.
+// Convenience API: replaces invalid byte with U+FFFD, then continues with '('.
 String replaced = new String(malformed, StandardCharsets.UTF_8);
 
-// Code point kỳ vọng: U+FFFD U+0028
+// Expected code points: U+FFFD U+0028
 System.out.println(replaced.codePoints()
         .mapToObj(cp -> String.format("U+%04X", cp))
         .toList());
 ```
 
-Kết quả là một String có thể sử dụng tiếp, nhưng không còn biểu diễn chính xác byte đầu vào. Nếu chỉ in chuỗi ra terminal, ký tự `�` có thể bị font hiển thị thành ô vuông hoặc bị che khuất; kiểm tra code point sẽ rõ hơn.
+The result is a usable String, yet it no longer faithfully represents the input bytes. If you merely print the string to a terminal, `�` may render as a box or be obscured by the font; inspecting code points is much clearer.
 
 ### 3.2. `String.getBytes(charset)`
 
-Phương thức này mã hóa String theo charset đã chỉ định. Nếu một ký tự không thể mã hóa hoặc chuỗi có surrogate không hợp lệ, API thay phần lỗi bằng dãy byte thay thế mặc định của charset.
+This method encodes a String using the specified charset. If a character cannot be encoded or the string contains invalid surrogates, the API replaces the invalid part with the charset's default replacement byte sequence.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -84,7 +84,7 @@ import java.util.HexFormat;
 
 String rocket = "🚀";
 
-// ISO-8859-1 không biểu diễn được U+1F680.
+// ISO-8859-1 cannot represent U+1F680.
 byte[] replacedBytes = rocket.getBytes(StandardCharsets.ISO_8859_1);
 
 System.out.println(HexFormat.of().formatHex(replacedBytes));
@@ -92,29 +92,29 @@ System.out.println(HexFormat.of().formatHex(
         StandardCharsets.ISO_8859_1.newEncoder().replacement()));
 ```
 
-Với encoder ISO-8859-1 tiêu chuẩn trên JDK hiện đại, byte thay thế mặc định thường là `3f` (ký tự `?`). Ví dụ in cả byte đầu ra lẫn replacement của encoder để kiểm chứng chính sách đang dùng, thay vì suy đoán từ hình ảnh terminal.
+With the standard ISO-8859-1 encoder on modern JDKs, the default replacement byte is typically `3f` (the `?` character). The example prints both the output bytes and the encoder's replacement to verify the active policy instead of guessing from terminal output.
 
-`String.getBytes(charset)` không cung cấp tham số để yêu cầu ném ngoại lệ. Khi cần từ chối dữ liệu không thể biểu diễn, dùng `CharsetEncoder` và đặt `REPORT`.
+`String.getBytes(charset)` offers no parameter to request throwing an exception. When unrepresentable data must be rejected, use `CharsetEncoder` configured with `REPORT`.
 
-### 3.3. Thay thế khác với bảo toàn
+### 3.3. Replacement Differs from Preservation
 
-Giả sử input UTF-8 là `C3 28`. Sau khi `new String(bytes, UTF_8)`, ứng dụng nhận U+FFFD và `(`. Nếu ghi String này ra UTF-8, ứng dụng sẽ tạo byte UTF-8 hợp lệ cho U+FFFD và `(`; byte lỗi ban đầu đã không còn.
+Suppose UTF-8 input is `C3 28`. After `new String(bytes, UTF_8)`, the application receives U+FFFD and `(`. If it writes this String out as UTF-8, it produces valid UTF-8 bytes for U+FFFD and `(`; the original invalid bytes are gone.
 
-Tương tự, nếu mã hóa emoji sang ISO-8859-1 bằng `getBytes`, ký tự có thể bị thay bằng `?`. Khi đọc lại byte `3F`, không có cách nào biết ký tự ban đầu là `🚀`, `漢` hay một code point khác. **Một lần thay thế có thể làm mất thông tin không thể khôi phục.**
+Similarly, if an emoji is encoded to ISO-8859-1 with `getBytes`, the character may be replaced with `?`. Reading back byte `3F` offers no way to tell whether the original character was `🚀`, `漢`, or some other code point. **A single replacement can cause irreversible information loss.**
 
-## 4. `CharsetDecoder` và `CharsetEncoder`: chủ động chọn chính sách
+## 4. `CharsetDecoder` and `CharsetEncoder`: Choosing Policies Explicitly
 
-Các đối tượng decoder/encoder cung cấp ba hành động cho lỗi:
+Decoder/encoder instances provide three error actions:
 
-| Chính sách | Hành vi | Khi phù hợp |
+| Policy | Behavior | When appropriate |
 | --- | --- | --- |
-| `CodingErrorAction.REPORT` | Báo lỗi; thao tác giải mã/mã hóa dừng với `CharacterCodingException` | Xác thực dữ liệu, import, giao thức, dữ liệu cần bảo toàn |
-| `CodingErrorAction.REPLACE` | Thay phần lỗi bằng giá trị thay thế | Hệ thống hiển thị hoặc xử lý có chính sách thay thế được chấp thuận |
-| `CodingErrorAction.IGNORE` | Bỏ phần lỗi và tiếp tục | Chỉ khi hợp đồng cho phép mất phần dữ liệu lỗi |
+| `CodingErrorAction.REPORT` | Reports errors; decoding/encoding stops with `CharacterCodingException` | Data validation, imports, protocols, data requiring preservation |
+| `CodingErrorAction.REPLACE` | Substitutes the invalid portion with a replacement value | Display systems or pipelines with an approved replacement policy |
+| `CodingErrorAction.IGNORE` | Drops the invalid portion and continues | Only when the contract permits losing invalid data |
 
-`CharsetDecoder` và `CharsetEncoder` mới tạo có hành động mặc định là `REPORT`. Dù vậy, nên cấu hình rõ chính sách trong mã quan trọng để người đọc biết lỗi sẽ được xử lý như thế nào.
+Newly created `CharsetDecoder` and `CharsetEncoder` instances default to `REPORT`. Even so, configure policies explicitly in critical code so readers know how errors are handled.
 
-### 4.1. Giải mã nghiêm ngặt với `REPORT`
+### 4.1. Strict Decoding with `REPORT`
 
 ```java
 import java.nio.ByteBuffer;
@@ -132,9 +132,9 @@ static String decodeUtf8Strict(byte[] bytes)
 }
 ```
 
-`decode(ByteBuffer)` thực hiện giải mã toàn bộ buffer như input đã kết thúc. Nếu có malformed input và chính sách là `REPORT`, nó ném `MalformedInputException` (là lớp con của `CharacterCodingException`). Dữ liệu không bị thay bằng U+FFFD một cách âm thầm.
+`decode(ByteBuffer)` decodes the entire buffer as complete input. If malformed input exists and the policy is `REPORT`, it throws `MalformedInputException` (a subclass of `CharacterCodingException`). Data is not silently replaced with U+FFFD.
 
-### 4.2. Mã hóa nghiêm ngặt với `REPORT`
+### 4.2. Strict Encoding with `REPORT`
 
 ```java
 import java.nio.ByteBuffer;
@@ -156,13 +156,13 @@ static byte[] encodeStrict(String text)
 }
 ```
 
-Với UTF-8, mọi Unicode scalar value đều biểu diễn được. Nhưng một `String` Java có thể chứa surrogate lẻ, không tạo thành một Unicode scalar value hợp lệ. Encoder nghiêm ngặt sẽ báo `MalformedInputException` thay vì thay ký tự đó.
+With UTF-8, every Unicode scalar value is representable. Still, a Java `String` may contain a lone surrogate, which does not form a valid Unicode scalar value. A strict encoder reports `MalformedInputException` instead of replacing that character.
 
-Nếu dùng ISO-8859-1 để mã hóa `🚀`, encoder sẽ báo `UnmappableCharacterException`: code point nguồn hợp lệ nhưng charset đích không thể biểu diễn.
+If ISO-8859-1 is used to encode `🚀`, the encoder throws `UnmappableCharacterException`: the source code point is valid, yet the target charset cannot represent it.
 
-## 5. Chương trình kiểm chứng cả thay thế và ngoại lệ
+## 5. Program Verifying Both Replacement and Exceptions
 
-Lớp sau tái hiện ba trường hợp: byte UTF-8 malformed, ký tự không biểu diễn được trong ISO-8859-1 và surrogate lẻ trong String. Chương trình không cần thư viện ngoài và dùng API có sẵn từ lâu trước Java 18, vẫn áp dụng trên JDK hiện đại.
+The class below reproduces three cases: malformed UTF-8 bytes, a character unmappable in ISO-8859-1, and a lone surrogate in a String. The program requires no external libraries and uses APIs available long before Java 18 that still apply on modern JDKs.
 
 ```java
 import java.nio.ByteBuffer;
@@ -180,20 +180,20 @@ public final class CodingErrorPolicyLab {
     public static void main(String[] args) throws Exception {
         byte[] malformedUtf8 = {(byte) 0xC3, 0x28};
 
-        // String API thay byte lỗi bằng replacement character.
+        // String API replaces invalid bytes with the replacement character.
         String viaString = new String(
                 malformedUtf8, StandardCharsets.UTF_8);
         show("STRING_DECODE_CODE_POINTS", codePoints(viaString));
 
-        // Decoder REPORT từ chối cùng byte.
+        // REPORT decoder rejects the exact same bytes.
         try {
             decodeStrict(malformedUtf8, StandardCharsets.UTF_8);
-            throw new AssertionError("Decoder strict đã chấp nhận byte lỗi");
+            throw new AssertionError("Strict decoder accepted invalid bytes");
         } catch (MalformedInputException expected) {
             show("DECODER_REPORT", "MALFORMED_INPUT");
         }
 
-        // Decoder REPLACE và IGNORE thể hiện hai chính sách khác nhau.
+        // REPLACE and IGNORE decoders demonstrate two distinct policies.
         String withReplace = decodeWithAction(
                 malformedUtf8, CodingErrorAction.REPLACE);
         String withIgnore = decodeWithAction(
@@ -201,7 +201,7 @@ public final class CodingErrorPolicyLab {
         show("DECODER_REPLACE", codePoints(withReplace));
         show("DECODER_IGNORE", codePoints(withIgnore));
 
-        // Ký tự hợp lệ nhưng không biểu diễn được trong ISO-8859-1.
+        // Valid character that cannot be represented in ISO-8859-1.
         String rocket = "🚀";
         byte[] viaGetBytes = rocket.getBytes(StandardCharsets.ISO_8859_1);
         show("GET_BYTES_REPLACEMENT", hex(viaGetBytes));
@@ -210,12 +210,12 @@ public final class CodingErrorPolicyLab {
 
         try {
             encodeStrict(rocket, StandardCharsets.ISO_8859_1);
-            throw new AssertionError("Encoder strict đã mã hóa được rocket");
+            throw new AssertionError("Strict encoder encoded rocket");
         } catch (UnmappableCharacterException expected) {
             show("ENCODER_REPORT", "UNMAPPABLE_CHARACTER");
         }
 
-        // String chứa high surrogate không có low surrogate đi kèm.
+        // String containing a high surrogate without an accompanying low surrogate.
         String loneSurrogate = String.valueOf((char) 0xD800);
         byte[] surrogateReplacement =
                 loneSurrogate.getBytes(StandardCharsets.UTF_8);
@@ -224,7 +224,7 @@ public final class CodingErrorPolicyLab {
 
         try {
             encodeStrict(loneSurrogate, StandardCharsets.UTF_8);
-            throw new AssertionError("Encoder strict đã chấp nhận surrogate lẻ");
+            throw new AssertionError("Strict encoder accepted lone surrogate");
         } catch (MalformedInputException expected) {
             show("SURROGATE_ENCODER_REPORT", "MALFORMED_INPUT");
         }
@@ -279,69 +279,69 @@ public final class CodingErrorPolicyLab {
 }
 ```
 
-Biên dịch và chạy trên JDK 18 hoặc mới hơn:
+Compile and run on JDK 18 or newer:
 
 ```bash
 javac -encoding UTF-8 CodingErrorPolicyLab.java
 java CodingErrorPolicyLab
 ```
 
-Kết quả cần đối chiếu:
+Outputs to compare:
 
-| Nhãn | Ý nghĩa |
+| Label | Meaning |
 | --- | --- |
-| `STRING_DECODE_CODE_POINTS` | Chứa U+FFFD và U+0028: constructor String đã thay byte lỗi. |
-| `DECODER_REPORT` | Decoder strict ném `MalformedInputException`. |
-| `DECODER_REPLACE` | Decoder thay phần lỗi bằng replacement string. |
-| `DECODER_IGNORE` | Decoder bỏ phần byte lỗi, có thể làm mất nội dung. |
-| `GET_BYTES_REPLACEMENT` | Byte thay thế khi `🚀` không biểu diễn được trong ISO-8859-1. |
-| `ENCODER_REPORT` | Encoder strict ném `UnmappableCharacterException`. |
-| `SURROGATE_ENCODER_REPORT` | Encoder strict từ chối surrogate lẻ bằng `MalformedInputException`. |
+| `STRING_DECODE_CODE_POINTS` | Contains U+FFFD and U+0028: String constructor replaced invalid byte. |
+| `DECODER_REPORT` | Strict decoder threw `MalformedInputException`. |
+| `DECODER_REPLACE` | Decoder replaced invalid portion with replacement string. |
+| `DECODER_IGNORE` | Decoder dropped invalid bytes, potentially losing content. |
+| `GET_BYTES_REPLACEMENT` | Replacement byte when `🚀` cannot be represented in ISO-8859-1. |
+| `ENCODER_REPORT` | Strict encoder threw `UnmappableCharacterException`. |
+| `SURROGATE_ENCODER_REPORT` | Strict encoder rejected lone surrogate with `MalformedInputException`. |
 
-Chương trình in byte replacement thực tế của charset thay vì giả định mọi charset đều dùng cùng một dãy byte thay thế.
+The program prints each charset's actual replacement bytes instead of assuming every charset uses the same replacement sequence.
 
-## 6. Hiểu đúng hai ngoại lệ của encoder và decoder
+## 6. Properly Understanding Both Encoder and Decoder Exceptions
 
 ### 6.1. `MalformedInputException`
 
-Ngoại lệ này xuất hiện khi đầu vào không hợp lệ theo cách biểu diễn mà decoder/encoder mong đợi:
+This exception occurs when input is invalid in the representation expected by the decoder/encoder:
 
-- Decoder UTF-8 nhận `C3 28`: byte mở đầu hai byte bị theo sau bởi byte không phải continuation.
-- Encoder UTF-8 nhận một `String` chứa high surrogate U+D800 đứng riêng: chuỗi UTF-16 không có cặp surrogate hợp lệ.
+- UTF-8 decoder receives `C3 28`: a two-byte leading byte followed by a non-continuation byte.
+- UTF-8 encoder receives a `String` containing a standalone high surrogate U+D800: UTF-16 sequence lacks a valid surrogate pair.
 
-Cả hai đều là malformed input, nhưng một trường hợp lỗi ở byte và trường hợp kia lỗi ở đơn vị mã UTF-16.
+Both are malformed input, yet one fails at the byte level and the other at the UTF-16 code-unit level.
 
 ### 6.2. `UnmappableCharacterException`
 
-Ngoại lệ này xuất hiện khi encoder nhận một ký tự nguồn hợp lệ nhưng charset đích không thể biểu diễn. Ví dụ `🚀` là Unicode scalar value hợp lệ, nhưng ISO-8859-1 không có byte tương ứng.
+This exception occurs when an encoder receives a valid source character that the target charset cannot represent. For instance, `🚀` is a valid Unicode scalar value, yet ISO-8859-1 has no corresponding byte.
 
-Đừng dùng `MalformedInputException` để mô tả mọi trường hợp không mã hóa được. Hai ngoại lệ giúp phân biệt dữ liệu nguồn hỏng với giới hạn của charset đích.
+Do not use `MalformedInputException` to describe every encoding failure. The two exceptions separate corrupted source data from target charset limitations.
 
-### 6.3. Vì sao decoder UTF-8 thường báo malformed, không phải unmappable?
+### 6.3. Why Does a UTF-8 Decoder Typically Report Malformed Rather Than Unmappable?
 
-UTF-8 có thể biểu diễn tất cả Unicode scalar values. Với decoder UTF-8, các chuỗi byte sai cấu trúc thường là `malformed input`. Với encoder UTF-8, một ký tự hợp lệ không bị unmappable; vấn đề có thể là malformed UTF-16 như surrogate lẻ.
+UTF-8 can represent all Unicode scalar values. For a UTF-8 decoder, structurally invalid byte sequences are `malformed input`. For a UTF-8 encoder, a valid character cannot be unmappable; the problem is instead malformed UTF-16 such as a lone surrogate.
 
-`UnmappableCharacterException` dễ quan sát hơn khi chọn charset đích có tập ký tự hạn chế, chẳng hạn ISO-8859-1.
+`UnmappableCharacterException` is more readily observed when choosing a target charset with a limited character repertoire, such as ISO-8859-1.
 
-## 7. Khi nào nên dùng REPLACE, REPORT hoặc IGNORE?
+## 7. When Should You Use REPLACE, REPORT, or IGNORE?
 
-| Bối cảnh | Chính sách phù hợp | Lý do |
+| Context | Appropriate policy | Reason |
 | --- | --- | --- |
-| Nhận dữ liệu từ API hoặc file cần bảo toàn | `REPORT` | Từ chối dữ liệu lỗi để không âm thầm biến đổi nội dung. |
-| Nhập dữ liệu người dùng, cần hiển thị nội dung còn đọc được | `REPLACE` có ghi nhận | Có thể hiển thị phần hợp lệ, nhưng phải thông báo hoặc lưu dấu việc thay thế. |
-| Log/telemetry có chính sách loại bỏ byte lỗi | `IGNORE` chỉ khi được chấp thuận | Bỏ dữ liệu là mất mát; không dùng làm mặc định chung. |
-| Chuyển đổi sang charset đích hạn chế | `REPORT` hoặc quy tắc fallback được đặc tả | Tránh ký tự bị đổi thành `?` mà không ai biết. |
-| Kiểm tra file/giao thức có hợp đồng UTF-8 | `REPORT` | Xác nhận byte thật sự tuân theo UTF-8. |
+| Receiving data from APIs or files needing preservation | `REPORT` | Reject invalid data so content is not silently altered. |
+| User input needing readable display | `REPLACE` with tracking | Can show valid portions, yet must notify or record that replacement occurred. |
+| Logs/telemetry with an explicit drop-invalid-bytes policy | `IGNORE` only when approved | Dropping data is lossy; do not use as a general default. |
+| Converting to a restricted target charset | `REPORT` or specified fallback rules | Avoid silently turning characters into `?`. |
+| Validating a file/protocol with a UTF-8 contract | `REPORT` | Confirm bytes truly conform to UTF-8. |
 
-`REPLACE` hữu ích khi sản phẩm có chính sách hiển thị dữ liệu lỗi, nhưng hãy lưu lại số lần thay thế hoặc vị trí lỗi nếu cần audit. `IGNORE` thường nguy hiểm hơn vì nội dung biến mất mà kết quả cuối có thể trông vẫn hợp lệ.
+`REPLACE` is useful when a product has a policy for displaying corrupted data, yet log the replacement count or error positions if auditing is needed. `IGNORE` is usually riskier because content vanishes while the final output may still look valid.
 
-Không nên chọn `REPORT` cho mọi luồng hiển thị một cách máy móc nếu sản phẩm đã định nghĩa rõ chính sách thay thế. Điều quan trọng là hành vi phải có chủ đích và được kiểm thử, không phụ thuộc vào overload tiện dụng mà người viết không để ý.
+Do not pick `REPORT` mechanically for every display flow if the product already defines a replacement policy. What matters is that behavior is intentional and tested, rather than relying on a convenience overload the author barely noticed.
 
-## 8. Kiểm chứng byte và chuỗi sau khi xử lý lỗi
+## 8. Verifying Bytes and Strings After Error Handling
 
-Khi API thay thế, so sánh String cuối cùng với nguồn có thể không đủ để biết phần nào đã bị thay. Hãy giữ byte gốc và kiểm tra code point của kết quả.
+When an API performs replacement, comparing the final String against the source may not show which portion was replaced. Keep the original bytes and inspect the result's code points.
 
-Ví dụ với byte malformed:
+Example with malformed bytes:
 
 ```java
 byte[] source = {(byte) 0xC3, 0x28};
@@ -353,28 +353,28 @@ System.out.println(result.codePoints()
         .toList()); // [U+FFFD, U+0028]
 ```
 
-Byte nguồn vẫn là `C3 28`; String sau giải mã chứa U+FFFD và dấu ngoặc mở. Đây là bằng chứng rằng API đã thay dữ liệu. Nếu chỉ lưu String sau xử lý, bạn không còn biết byte nào đã bị lỗi.
+The source bytes remain `C3 28`; the decoded String contains U+FFFD and an opening parenthesis. This is proof that the API altered the data. If you retain only the post-processed String, you can no longer tell which bytes were invalid.
 
-Với encoder, giữ String nguồn và đối chiếu byte được tạo với charset đích. Khi dùng `REPORT`, chỉ tiếp tục nếu encode thành công. Khi dùng `REPLACE`, hãy ghi nhận replacement byte và vị trí/ký tự không biểu diễn được nếu nghiệp vụ cần truy vết.
+With an encoder, retain the source String and compare the generated bytes against the target charset. When using `REPORT`, proceed only if encoding succeeds. When using `REPLACE`, log replacement bytes and unrepresentable positions/characters if business traceability requires it.
 
-Một phép round-trip chỉ chứng minh dữ liệu sau xử lý có thể đi qua cùng quy trình mà không đổi thêm. Nó không chứng minh byte ban đầu chưa từng bị thay thế.
+A round-trip check proves only that post-processed data can travel through the same pipeline without further change. It does not prove the original bytes were never replaced.
 
-## 9. Bài thực hành và tiêu chí hoàn thành
+## 9. Exercises and Completion Criteria
 
-1. **Decoder thay thế:** giải mã byte `C3 28` bằng `new String(bytes, UTF_8)`. Xem code point và xác định U+FFFD xuất hiện ở đâu.
-2. **Decoder báo ngoại lệ:** dùng `CharsetDecoder` với `REPORT` cho cùng byte. Xác nhận `MalformedInputException`.
-3. **Encoder thay thế:** mã hóa `🚀` sang ISO-8859-1 bằng `getBytes`. Đối chiếu byte kết quả với `ISO_8859_1.newEncoder().replacement()`.
-4. **Encoder báo ngoại lệ:** dùng encoder `REPORT` với cùng chuỗi. Xác nhận `UnmappableCharacterException`.
-5. **Surrogate lẻ:** tạo `String.valueOf((char) 0xD800)`. So sánh `getBytes(UTF_8)` với encoder strict; xác định đây là malformed UTF-16 input.
-6. **IGNORE:** giải mã byte lỗi với `CodingErrorAction.IGNORE`, rồi chỉ ra ký tự nào đã biến mất so với byte nguồn.
-7. **Hợp đồng dữ liệu:** chọn một file UTF-8 hoặc HTTP payload. Quyết định chính sách `REPORT`, `REPLACE` hay `IGNORE` và giải thích tác động của nó lên nội dung, log và khả năng khôi phục.
+1. **Replacing decoder:** decode bytes `C3 28` using `new String(bytes, UTF_8)`. Inspect code points and identify where U+FFFD appears.
+2. **Exception-reporting decoder:** use `CharsetDecoder` with `REPORT` on the same bytes. Confirm `MalformedInputException`.
+3. **Replacing encoder:** encode `🚀` to ISO-8859-1 using `getBytes`. Compare the output bytes against `ISO_8859_1.newEncoder().replacement()`.
+4. **Exception-reporting encoder:** use a `REPORT` encoder with the same string. Confirm `UnmappableCharacterException`.
+5. **Lone surrogate:** create `String.valueOf((char) 0xD800)`. Compare `getBytes(UTF_8)` with a strict encoder; identify this as malformed UTF-16 input.
+6. **IGNORE:** decode invalid bytes with `CodingErrorAction.IGNORE`, then pinpoint which characters vanished relative to the source bytes.
+7. **Data contract:** pick a UTF-8 file or HTTP payload. Choose `REPORT`, `REPLACE`, or `IGNORE` and explain its impact on content, logs, and recoverability.
 
-**Tiêu chí hoàn thành:** phân biệt được API String thay thế dữ liệu với decoder/encoder báo ngoại lệ; phân loại đúng `MalformedInputException` và `UnmappableCharacterException`; kiểm tra được replacement string/byte; và lựa chọn `REPORT`, `REPLACE`, `IGNORE` theo hợp đồng của ứng dụng. Đây là kỹ năng vẫn áp dụng trên JDK hiện đại, kể cả khi UTF-8 đã trở thành charset mặc định từ Java 18.
+**Completion criteria:** you can distinguish data-replacing String APIs from exception-reporting decoders/encoders; classify `MalformedInputException` vs. `UnmappableCharacterException`; inspect replacement strings/bytes; and choose `REPORT`, `REPLACE`, or `IGNORE` according to the application's contract. This skill continues to apply on modern JDKs even after UTF-8 became the default charset in Java 18.
 
-### Tài liệu tham khảo
+### References
 
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): thay đổi charset mặc định từ Java 18.
-- [Java SE String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): hành vi thay thế của constructor giải mã và `getBytes(Charset)`.
-- [Java SE CharsetDecoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): chính sách malformed/unmappable input và replacement string.
-- [Java SE CharsetEncoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): chính sách malformed/unmappable input và replacement bytes.
-- [Java SE CodingErrorAction](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CodingErrorAction.html): `REPORT`, `REPLACE` và `IGNORE`.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): default charset change since Java 18.
+- [Java SE String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): replacement behavior of decoding constructors and `getBytes(Charset)`.
+- [Java SE CharsetDecoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): malformed/unmappable input policies and replacement string.
+- [Java SE CharsetEncoder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetEncoder.html): malformed/unmappable input policies and replacement bytes.
+- [Java SE CodingErrorAction](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CodingErrorAction.html): `REPORT`, `REPLACE`, and `IGNORE`.

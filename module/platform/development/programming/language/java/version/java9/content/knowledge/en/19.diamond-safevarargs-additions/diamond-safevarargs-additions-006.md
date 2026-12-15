@@ -1,12 +1,12 @@
-# Phân biệt an toàn kiểu thực tế với việc bỏ cảnh báo trong Java Generics
+# Distinguishing Actual Type Safety from Warning Suppression in Java Generics
 
-Khi làm việc với Java Generics, một cảnh báo như unchecked cast hoặc unchecked conversion có nghĩa là trình biên dịch không thể chứng minh phép chuyển đổi kiểu là an toàn. Thêm `@SuppressWarnings("unchecked")` chỉ làm ẩn cảnh báo đó. Annotation không kiểm tra dữ liệu, không chuyển đổi phần tử và không bổ sung kiểm tra kiểu lúc chạy.
+When working with Java Generics, a warning such as unchecked cast or unchecked conversion means the compiler cannot prove that the type conversion is safe. Adding `@SuppressWarnings("unchecked")` only hides that warning. The annotation does not inspect data, does not convert elements, and does not add runtime type checks.
 
-Muốn phân biệt mã thực sự an toàn với mã chỉ im lặng trước cảnh báo, cần xem xét cả hợp đồng kiểu ở thời điểm biên dịch, dữ liệu thực tế tại ranh giới chạy chương trình và những invariant bảo đảm kiểu của từng phần tử.
+To distinguish genuinely safe code from code that merely silences warnings, you need to examine both the compile-time type contract, actual data at runtime boundaries, and the invariants guaranteeing each element's type.
 
-## 1. An toàn kiểu trong Generics hoạt động ở đâu?
+## 1. Where does type safety in Generics operate?
 
-Generics giúp trình biên dịch kiểm tra kiểu khi biên dịch. Ví dụ:
+Generics allow the compiler to perform type checking at compile time. For example:
 
 ~~~java
 List<String> names = new ArrayList<>();
@@ -14,64 +14,64 @@ names.add("Lan");
 String first = names.get(0);
 ~~~
 
-Trình biên dịch biết `names` chỉ nhận `String`, nên từ chối thao tác thêm một kiểu không tương thích:
+The compiler knows `names` only accepts `String`, so it rejects adding an incompatible type:
 
 ~~~java
 List<String> names = new ArrayList<>();
-names.add(42); // Lỗi biên dịch: int không thể chuyển thành String
+names.add(42); // Compile error: int cannot be converted to String
 ~~~
 
-Đây là kiểm tra kiểu thực tế do hệ thống kiểu của Java thực hiện. Không cần ép kiểu thủ công khi đọc phần tử.
+This is real type checking enforced by Java's type system. No manual cast is needed when reading elements.
 
-### Generics có tính bất biến
+### Generics are invariant
 
-`List<Integer>` không phải kiểu con của `List<Number>`, dù `Integer` là kiểu con của `Number`.
+`List<Integer>` is not a subtype of `List<Number>`, even though `Integer` is a subtype of `Number`.
 
 ~~~java
 List<Integer> integers = new ArrayList<>();
-List<Number> numbers = integers; // Không biên dịch
+List<Number> numbers = integers; // Does not compile
 ~~~
 
-Nếu phép gán đó được chấp nhận, mã có thể thêm một `Double` qua biến `numbers` vào danh sách vốn chỉ dành cho `Integer`. Tính bất biến ngăn lỗi này ngay ở thời điểm biên dịch.
+If that assignment were allowed, code could add a `Double` through the `numbers` variable into a list intended solely for `Integer`. Invariance prevents this error at compile time.
 
-Khi cần làm việc với nhiều kiểu con của một kiểu chung, hãy dùng wildcard có giới hạn thay vì ép kiểu:
+When you need to work with multiple subtypes of a common type, use bounded wildcards instead of casting:
 
-- `List<? extends Number>`: nguồn dữ liệu có phần tử thuộc một kiểu con chưa xác định của `Number`. Có thể đọc an toàn dưới dạng `Number`; không thể thêm một `Integer` tùy ý vì danh sách thực tế có thể là `List<Double>`.
-- `List<? super Integer>`: đích nhận dữ liệu có kiểu phần tử là `Integer` hoặc một kiểu cha của nó. Có thể thêm `Integer`; khi đọc, chỉ có thể dựa chắc chắn vào kiểu `Object`.
-- `List<?>`: danh sách có kiểu phần tử chưa biết. Có thể đọc dưới dạng `Object`; không thể thêm phần tử tùy ý, ngoại trừ `null`.
+- `List<? extends Number>`: a data source whose elements belong to an unknown subtype of `Number`. You can safely read them as `Number`; you cannot add an arbitrary `Integer` because the actual list might be `List<Double>`.
+- `List<? super Integer>`: a data consumer whose element type is `Integer` or one of its supertypes. You can add `Integer`; when reading, you can only rely safely on `Object`.
+- `List<?>`: a list with an unknown element type. You can read as `Object`; you cannot add arbitrary elements, except `null`.
 
-Quy tắc thường dùng là PECS: Producer Extends, Consumer Super. Wildcard giúp biểu diễn đúng vai trò đọc hoặc ghi và tránh nhiều phép ép kiểu không cần thiết.
+The common rule is PECS: Producer Extends, Consumer Super. Wildcards accurately express reading or writing roles and avoid many unnecessary casts.
 
-## 2. Vì sao trình biên dịch phát cảnh báo unchecked?
+## 2. Why does the compiler emit unchecked warnings?
 
-Cảnh báo unchecked xuất hiện khi trình biên dịch không có đủ thông tin kiểu để xác nhận phép chuyển đổi. Những nguồn thường gặp gồm:
+Unchecked warnings appear when the compiler lacks sufficient type information to verify a conversion. Common sources include:
 
-- Ép một giá trị `Object` hoặc `List<?>` sang `List<String>`.
-- Chuyển một collection không có tham số kiểu sang một collection có tham số kiểu.
-- Gọi hoặc triển khai varargs có kiểu phần tử generic không thể reify.
-- Làm việc tại ranh giới với thư viện hoặc dữ liệu được cung cấp mà thông tin generic đã mất.
+- Casting an `Object` or `List<?>` value to `List<String>`.
+- Converting a collection without type parameters to a parameterized collection.
+- Calling or implementing varargs with a non-reifiable generic element type.
+- Working at boundaries with libraries or supplied data where generic information has been lost.
 
-Một cảnh báo không chứng minh rằng dữ liệu chắc chắn sai. Nó cho biết trình biên dịch chưa có bằng chứng để bảo đảm dữ liệu đúng. Mã có thể an toàn nhờ một invariant bên ngoài, nhưng invariant đó phải được giải thích và bảo vệ bằng thiết kế hoặc kiểm tra thực tế.
+A warning does not prove that the data is definitely wrong. It indicates that the compiler lacks proof to guarantee the data is valid. The code may be safe due to an external invariant, but that invariant must be documented and protected by design or actual checks.
 
-### Type erasure giới hạn điều gì ở runtime?
+### What does type erasure limit at runtime?
 
-Java thực hiện type erasure: thông tin tham số kiểu generic được loại bỏ hoặc thay bằng giới hạn kiểu phù hợp khi biên dịch. Vì vậy, JVM không thể kiểm tra trực tiếp rằng một đối tượng là `List<String>` thay vì `List<Integer>`.
+Java performs type erasure: generic type parameter information is removed or replaced with appropriate type bounds during compilation. Therefore, the JVM cannot directly check whether an object is a `List<String>` rather than a `List<Integer>`.
 
-Có thể kiểm tra kiểu ngoài của collection bằng một kiểu reifiable:
+You can check the outer type of a collection using a reifiable type:
 
 ~~~java
 if (value instanceof List<?> values) {
-    // Đã biết value là một List, nhưng chưa biết kiểu từng phần tử.
+    // Known that value is a List, but the type of each element is unknown.
 }
 ~~~
 
-Không thể dùng `instanceof List<String>`, vì `List<String>` không phải kiểu reifiable. Kiểm tra `instanceof List<?>` chỉ xác nhận đối tượng là một List; nó không xác nhận nội dung đều là chuỗi.
+You cannot use `instanceof List<String>`, because `List<String>` is not a reifiable type. Checking `instanceof List<?>` only confirms the object is a List; it does not confirm the contents are all strings.
 
-Khi đọc phần tử qua một biến `List<String>`, trình biên dịch có thể chèn phép cast sang `String`. Nếu danh sách thực tế chứa một `Integer`, lỗi `ClassCastException` có thể chỉ xuất hiện ở lần đọc phần tử đó. Đây là lý do một unchecked cast có thể làm lỗi xuất hiện xa vị trí gây ra nó.
+When reading an element through a `List<String>` variable, the compiler may insert a cast to `String`. If the list actually contains an `Integer`, a `ClassCastException` may only appear when reading that element. This is why an unchecked cast can cause a failure far from the site that introduced it.
 
-## 3. SuppressWarnings chỉ ẩn thông báo
+## 3. SuppressWarnings only hides the message
 
-Ví dụ sau biên dịch mà không hiển thị cảnh báo unchecked vì annotation đã yêu cầu trình biên dịch bỏ qua cảnh báo tại phạm vi phương thức:
+The following example compiles without displaying an unchecked warning because the annotation tells the compiler to ignore warnings within the method scope:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -80,23 +80,23 @@ static List<String> assumeStrings(List<?> values) {
 }
 ~~~
 
-Phép cast trên không duyệt danh sách và không kiểm tra từng phần tử. Nó trả về cùng đối tượng với một kiểu khai báo khác. Nếu danh sách chứa phần tử không phải `String`, lỗi có thể phát sinh khi phần tử được đọc như `String`.
+The cast above does not traverse the list and does not check individual elements. It returns the same object with a different declared type. If the list contains a non-`String` element, an error can occur when the element is read as a `String`.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- `@SuppressWarnings("unchecked")` không biến phép cast unchecked thành checked cast.
-- Annotation không tạo bản sao, không lọc dữ liệu và không chuyển đổi phần tử.
-- Annotation không ngăn thư viện khác thêm dữ liệu sai vào cùng đối tượng.
-- Lỗi runtime vẫn có thể xảy ra tại vị trí đọc hoặc sử dụng phần tử.
-- Phạm vi suppression càng rộng thì càng khó phát hiện một thao tác unchecked mới được thêm vào sau này.
+- `@SuppressWarnings("unchecked")` does not turn an unchecked cast into a checked cast.
+- The annotation does not create a copy, filter data, or convert elements.
+- The annotation does not prevent another library from adding invalid data to the same object.
+- Runtime failures can still occur where elements are read or used.
+- The broader the suppression scope, the harder it is to spot a newly introduced unchecked operation later.
 
-Vì vậy, không dùng annotation chỉ để làm sạch cửa sổ Problems hoặc làm cho build không còn cảnh báo. Trước khi suppression, hãy xác định chính xác vì sao compiler không chứng minh được phép chuyển đổi và invariant nào bảo đảm phép chuyển đổi đúng.
+Therefore, do not use the annotation merely to clear the Problems view or make the build warning-free. Before suppressing, determine precisely why the compiler cannot prove the conversion and which invariant guarantees the conversion is valid.
 
-## 4. Kiểm tra dữ liệu thực tế tại ranh giới
+## 4. Validating actual data at boundaries
 
-Khi nhận collection từ dữ liệu bên ngoài, API không có generic đầy đủ hoặc một vùng mã không kiểm soát được, hãy coi nội dung là chưa đáng tin cậy. Có thể xác nhận kiểu ngoài bằng `List<?>`, sau đó kiểm tra từng phần tử và tạo một collection mới có kiểu rõ ràng.
+When receiving a collection from external data, an API lacking full generics, or an uncontrolled code region, treat the contents as untrusted. You can confirm the outer type with `List<?>`, then check each element and build a new strongly typed collection.
 
-Ví dụ:
+Example:
 
 ~~~java
 static List<String> validatedCopy(List<?> values) {
@@ -120,15 +120,15 @@ static List<String> validatedCopy(List<?> values) {
 }
 ~~~
 
-Sau vòng lặp, mọi phần tử đã được xác nhận là `String`. Collection kết quả được tạo mới và chỉ chứa các giá trị đã kiểm tra. `List.copyOf` trả về danh sách không sửa đổi được và cũng từ chối phần tử null; ví dụ đã kiểm tra null trước khi thêm.
+After the loop, every element has been verified as a `String`. The resulting collection is newly created and contains only checked values. `List.copyOf` returns an unmodifiable list and also rejects null elements; the example checks for null before adding.
 
-Nếu chỉ cần kiểm tra một đối tượng đơn lẻ, có thể dùng `Class<T>.cast(value)` để thực hiện kiểm tra kiểu runtime theo class token. Với cấu trúc generic lồng nhau, class token thông thường không chứa đủ thông tin như `List<String>`; cần kiểm tra từng tầng hoặc dùng cơ chế type token/decoder có hỗ trợ kiểu generic.
+If you only need to check a single object, you can use `Class<T>.cast(value)` to perform a runtime type check via a class token. For nested generic structures, a regular class token does not carry full information such as `List<String>`; you must check each level or use a type token/decoder mechanism that supports generic types.
 
-Không nên cast cả collection chỉ vì đã kiểm tra được một vài phần tử. Muốn kết luận collection an toàn, cần bảo đảm mọi phần tử đều đúng kiểu và không có đường ghi khác làm thay đổi invariant sau khi kiểm tra.
+Do not cast an entire collection merely because a few elements were checked. To conclude a collection is safe, you must ensure all elements have the right type and no other write path can break the invariant after validation.
 
-## 5. Ví dụ Java chạy được: suppression không làm dữ liệu an toàn
+## 5. Runnable Java example: suppression does not make data safe
 
-Ví dụ dưới đây cố ý tạo một danh sách có cả chuỗi và số nguyên. Phương thức `uncheckedView` che cảnh báo, còn `validatedCopy` kiểm tra từng phần tử trước khi trả về danh sách có kiểu rõ ràng.
+The example below intentionally creates a list containing both a string and an integer. The `uncheckedView` method hides the warning, while `validatedCopy` verifies each element before returning a strongly typed list.
 
 ~~~java
 import java.util.ArrayList;
@@ -189,14 +189,14 @@ public class GenericSafetyVsWarningSuppression {
 }
 ~~~
 
-Lưu mã trong tệp `GenericSafetyVsWarningSuppression.java`, sau đó biên dịch và chạy với Java 17 trở lên:
+Save the code in `GenericSafetyVsWarningSuppression.java`, then compile and run with Java 17 or later:
 
 ~~~shell
 javac --release 17 -Xlint:all GenericSafetyVsWarningSuppression.java
 java GenericSafetyVsWarningSuppression
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 -- unchecked cast --
@@ -208,80 +208,80 @@ valid=[A, B]
 invalid=IllegalArgumentException: Expected String but got Integer
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `uncheckedView` trả về được một biến khai báo là `List<String>`; annotation chỉ che cảnh báo tại phép cast.
-2. Phần tử đầu là chuỗi nên đọc được bình thường. Phần tử thứ hai là `Integer`; khi đọc qua `List<String>`, cast do trình biên dịch chèn vào thất bại và ném `ClassCastException`.
-3. `validatedCopy` duyệt toàn bộ danh sách trước khi trả về. Danh sách hợp lệ tạo được bản sao chỉ chứa chuỗi.
-4. Danh sách trộn chuỗi và số bị từ chối ngay tại ranh giới bằng `IllegalArgumentException`, nên mã gọi không nhận một `List<String>` chứa dữ liệu sai kiểu.
+1. `uncheckedView` successfully returns a variable declared as `List<String>`; the annotation only hides the warning at the cast.
+2. The first element is a string, so reading it succeeds normally. The second element is an `Integer`; when read through `List<String>`, the compiler-inserted cast fails and throws `ClassCastException`.
+3. `validatedCopy` iterates through the entire list before returning. A valid list produces a copy containing only strings.
+4. A list mixing strings and numbers is rejected immediately at the boundary with `IllegalArgumentException`, so the caller does not receive a `List<String>` containing wrongly typed data.
 
-## 6. Khi nào suppression có thể được chấp nhận?
+## 6. When can suppression be acceptable?
 
-Có trường hợp compiler không thể suy ra một invariant dù mã đã có cơ chế bảo đảm. Khi đó suppression có thể hợp lý, nhưng phải có bằng chứng cụ thể.
+There are cases where the compiler cannot deduce an invariant even though the code has a mechanism guaranteeing it. In such cases suppression can be reasonable, but concrete evidence is required.
 
-Trước khi thêm `@SuppressWarnings("unchecked")`, cần trả lời được:
+Before adding `@SuppressWarnings("unchecked")`, you should be able to answer:
 
-1. Giá trị đến từ đâu và ai kiểm soát nó?
-2. Cơ chế nào bảo đảm kiểu thực tế của tất cả phần tử?
-3. Có đường ghi nào khác có thể phá vỡ invariant không?
-4. Nếu dữ liệu không đúng, lỗi được phát hiện ở đâu?
-5. Có thể thay bằng wildcard, API generic, kiểm tra runtime hoặc bản sao đã xác thực không?
+1. Where does the value come from and who controls it?
+2. What mechanism guarantees the actual type of all elements?
+3. Is there any other write path that could break the invariant?
+4. If the data is invalid, where is the error detected?
+5. Can it be replaced by wildcards, a generic API, runtime checks, or a validated copy?
 
-Nếu không chứng minh được các điều kiện trên, hãy giữ cảnh báo và sửa thiết kế.
+If you cannot prove the conditions above, keep the warning and fix the design.
 
-### Đặt suppression ở phạm vi nhỏ nhất
+### Keep suppression to the smallest scope
 
-Nếu suppression thật sự cần thiết, hãy đặt trên biến hoặc phương thức nhỏ nhất chứa đúng phép chuyển đổi, không đặt ở cấp lớp hay toàn package. Viết comment nêu invariant và nguồn bảo đảm invariant đó. Người bảo trì phải có thể kiểm tra bằng mã hoặc hợp đồng API, thay vì phải tin vào một lời khẳng định chung chung.
+If suppression is genuinely necessary, place it on the smallest variable or method containing the exact conversion, not at the class or whole-package level. Write a comment stating the invariant and the source that guarantees it. Maintainers should be able to verify it from the code or API contract rather than trusting a vague claim.
 
-Ví dụ về hình thức tổ chức:
+Example of structural form:
 
 ~~~java
-// Invariant: phần tử được tạo duy nhất từ bộ giải mã đã xác thực kiểu.
+// Invariant: elements are produced exclusively by a type-validated decoder.
 @SuppressWarnings("unchecked")
 List<String> decoded = (List<String>) trustedDecoderResult;
 ~~~
 
-Đoạn này chỉ là mẫu về phạm vi annotation. Chỉ sử dụng khi `trustedDecoderResult` thực sự được bảo đảm chứa toàn bộ phần tử String bởi bộ giải mã và không có đường ghi không an toàn. Tên biến hoặc comment tự nó không tạo ra bảo đảm.
+This snippet is only an example of annotation scope. Use it only when `trustedDecoderResult` is genuinely guaranteed by the decoder to contain solely String elements and has no unsafe write paths. A variable name or comment alone creates no guarantee.
 
-## 7. Phân biệt @SuppressWarnings và @SafeVarargs
+## 7. Distinguishing @SuppressWarnings and @SafeVarargs
 
-Hai annotation có mục đích khác nhau:
+The two annotations serve different purposes:
 
-- `@SuppressWarnings("unchecked")` yêu cầu compiler không báo một nhóm cảnh báo tại phạm vi được chú thích.
-- `@SafeVarargs` là lời cam kết rằng việc triển khai phương thức hoặc constructor varargs không thực hiện thao tác gây heap pollution qua mảng varargs generic.
+- `@SuppressWarnings("unchecked")` tells the compiler not to report a category of warnings within the annotated scope.
+- `@SafeVarargs` is a commitment that the varargs method or constructor implementation performs no operations causing heap pollution through the generic varargs array.
 
-Varargs generic có rủi ro vì tham số varargs được biểu diễn bằng mảng ở runtime trong khi kiểu phần tử generic có thể đã bị type erasure. Annotation `@SafeVarargs` không thêm kiểm tra runtime và không tự làm phương thức an toàn.
+Generic varargs carry risk because a varargs parameter is represented by an array at runtime while the generic element type may have undergone type erasure. The `@SafeVarargs` annotation adds no runtime checks and does not make a method safe by itself.
 
-Chỉ dùng `@SafeVarargs` khi phần thân phương thức không ghi phần tử sai kiểu vào mảng varargs, không để lộ mảng có thể bị sửa theo cách phá vỡ kiểu, và không chuyển mảng cho mã không đáng tin cậy. Annotation này áp dụng cho constructor và phương thức varargs có khai báo `static`, `final` hoặc `private`; từ Java 9, phương thức instance private cũng được phép dùng.
+Only use `@SafeVarargs` when the method body does not write wrongly typed elements into the varargs array, does not expose the array so it could be mutated in a type-breaking way, and does not pass the array to untrusted code. This annotation applies to constructors and varargs methods declared `static`, `final`, or `private`; since Java 9, private instance methods are also allowed to use it.
 
-Nếu không chứng minh được cam kết đó, hãy thiết kế API nhận `List<T>` hoặc một collection có kiểu rõ ràng thay vì dựa vào annotation.
+If that commitment cannot be proven, design the API to accept `List<T>` or a strongly typed collection instead of relying on the annotation.
 
-## 8. Các cách thiết kế giúp tránh unchecked warning
+## 8. Design practices to avoid unchecked warnings
 
-- Khai báo tham số kiểu ở API ngay từ đầu, ví dụ `List<String>` thay vì `List`.
-- Dùng wildcard khi chỉ cần đọc hoặc ghi theo một quan hệ kiểu, theo nguyên tắc PECS.
-- Dùng `List<?>` ở ranh giới chưa biết kiểu, rồi xác thực phần tử trước khi chuyển thành collection có kiểu cụ thể.
-- Ưu tiên tạo collection mới đã xác thực thay vì cast và tiếp tục dùng đối tượng đầu vào.
-- Dùng `Class<T>.cast` cho kiểm tra một giá trị theo class token.
-- Không ép một mảng `Object[]` hoặc mảng raw sang `T[]` rồi coi đó là an toàn. Ưu tiên collection generic; mảng và generic có quy tắc runtime khác nhau.
-- Tránh raw type vì nó làm mất kiểm tra tham số kiểu và thường kéo theo unchecked conversion ở những nơi khác.
-- Bật `-Xlint:unchecked` hoặc `-Xlint:all` khi cần rà soát cảnh báo trong quá trình phát triển.
-- Giữ suppression cục bộ, có comment nêu invariant và có kiểm thử cho dữ liệu đúng lẫn dữ liệu sai.
+- Declare type parameters on the API from the start, e.g. `List<String>` instead of `List`.
+- Use wildcards when you only need to read or write according to a type relationship, following the PECS principle.
+- Use `List<?>` at untyped boundaries, then validate elements before converting into a concretely typed collection.
+- Prefer creating a new validated collection instead of casting and continuing to use the input object.
+- Use `Class<T>.cast` to check a single value against a class token.
+- Do not cast an `Object[]` or raw array to `T[]` and treat it as safe. Prefer generic collections; arrays and generics have different runtime rules.
+- Avoid raw types because they disable type parameter checking and often trigger unchecked conversions elsewhere.
+- Enable `-Xlint:unchecked` or `-Xlint:all` when reviewing warnings during development.
+- Keep suppressions local, with a comment stating the invariant and tests covering both valid and invalid data.
 
-## 9. Những hiểu nhầm thường gặp
+## 9. Common misconceptions
 
-- **Ẩn cảnh báo đồng nghĩa với sửa lỗi:** sai. Suppression chỉ thay đổi báo cáo của compiler.
-- **Cast sang `List<String>` sẽ kiểm tra tất cả phần tử:** sai. Type erasure không cho phép JVM kiểm tra tham số kiểu generic đó.
-- **Kiểm tra `instanceof List<?>` chứng minh danh sách chỉ chứa String:** sai. Nó chỉ xác nhận kiểu ngoài là List.
-- **Nếu phần tử đầu tiên đọc được thì cả danh sách an toàn:** sai. Phần tử sai kiểu có thể nằm ở bất kỳ vị trí nào.
-- **Wildcard là cách tắt kiểm tra kiểu:** sai. Wildcard mô tả chính xác mức kiểu có thể đọc hoặc ghi an toàn.
-- **Mọi unchecked warning đều có nghĩa dữ liệu chắc chắn sai:** sai. Nó có nghĩa compiler không chứng minh được tính an toàn; người viết phải cung cấp invariant hoặc kiểm tra còn thiếu.
-- **Thêm comment cạnh annotation là đủ:** sai. Comment phải mô tả một invariant có thể xác minh bằng mã hoặc hợp đồng API.
+- **Hiding a warning means fixing the bug:** false. Suppression only changes compiler reporting.
+- **Casting to `List<String>` checks every element:** false. Type erasure prevents the JVM from checking that generic type parameter.
+- **Checking `instanceof List<?>` proves the list only contains String:** false. It only confirms the outer type is List.
+- **If the first element can be read, the entire list is safe:** false. A wrongly typed element can be at any position.
+- **Wildcards are a way to turn off type checking:** false. Wildcards precisely describe what types can be safely read or written.
+- **Every unchecked warning means the data is definitely wrong:** false. It means the compiler cannot prove safety; the author must supply the missing invariant or check.
+- **Adding a comment next to the annotation is enough:** false. The comment must describe an invariant verifiable by code or API contract.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official references
 
-- [Java Language Specification — Types, Type Erasure, Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html): hệ thống kiểu generic, type erasure, raw types và reifiable types.
-- [Java Language Specification — Conversions and Unchecked Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html): các phép chuyển đổi kiểu và unchecked conversion.
-- [SuppressWarnings — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/SuppressWarnings.html): phạm vi và mục đích của annotation suppression.
-- [SafeVarargs — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/SafeVarargs.html): hợp đồng của annotation cho varargs generic.
-- [Dev.java — Generics](https://dev.java/learn/generics/): cách khai báo và sử dụng generic types trong Java.
+- [Java Language Specification — Types, Type Erasure, Reifiable Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html): generic type system, type erasure, raw types, and reifiable types.
+- [Java Language Specification — Conversions and Unchecked Conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html): type conversions and unchecked conversion.
+- [SuppressWarnings — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/SuppressWarnings.html): scope and purpose of the suppression annotation.
+- [SafeVarargs — Java SE API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/SafeVarargs.html): contract of the annotation for generic varargs.
+- [Dev.java — Generics](https://dev.java/learn/generics/): how to declare and use generic types in Java.

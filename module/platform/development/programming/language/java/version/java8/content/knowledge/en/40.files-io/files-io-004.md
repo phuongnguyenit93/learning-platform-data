@@ -1,14 +1,14 @@
-# Files.walk và giới hạn độ sâu trong Java
+# Files.walk and Depth Limits in Java
 
-**`Files.walk`** là API duyệt cây tệp của `java.nio.file.Files`, xuất hiện từ **Java 8** và vẫn được hỗ trợ trong Java hiện nay. Phương thức tạo ra `Stream<Path>` được điền dần khi tiêu thụ, cho phép duyệt từ một `Path` bắt đầu đến **độ sâu tối đa** do bạn lựa chọn.
+**`Files.walk`** is the file-tree traversal API in `java.nio.file.Files`, introduced in **Java 8** and still supported in current Java. The method creates a `Stream<Path>` that is lazily populated as consumed, letting you traverse from a starting `Path` down to a **maximum depth** of your choice.
 
-Điểm trọng tâm của bài: `maxDepth` **đếm số mức kể từ chính đường dẫn bắt đầu, với gốc ở mức 0**; stream có thể trả cả directory lẫn regular file, và phải **đóng** bằng try-with-resources. `filter` chỉ lọc output, **không ngăn traversal vào nhánh con**. Khi đi theo symbolic links hoặc xử lý cây lớn, cần hiểu cycles, I/O errors và phạm vi bảo mật.
+Core focus of this lesson: `maxDepth` **counts levels starting from the start path itself, with the root at level 0**; the stream can emit both directories and regular files, and must be **closed** with try-with-resources. `filter` only filters output, **it does not prevent traversing into subtrees**. When following symbolic links or handling large trees, you must understand cycles, I/O errors, and security boundaries.
 
-Bài Knowledge thuộc phần **Tệp và I/O**, đi sâu vào cú pháp `Files.walk`, `maxDepth`, stream lazy, điều kiện lọc, xử lý lỗi, so sánh `Files.list` / `Files.find` / `Files.walkFileTree`, và sáu chương trình Java 17+ chạy độc lập đã kiểm thử. API cốt lõi vẫn dùng được từ Java 8; tiện ích `Files.writeString` và `Stream.toList` trong các chương trình cần JDK mới hơn, được chỉ rõ ở cuối bài.
+This Knowledge lesson belongs to **Files and I/O**, diving into `Files.walk` syntax, `maxDepth`, lazy streams, filter conditions, error handling, comparisons with `Files.list` / `Files.find` / `Files.walkFileTree`, and six verified standalone Java 17+ programs. Core APIs work from Java 8; utilities like `Files.writeString` and `Stream.toList` in the demo programs require a newer JDK and are noted at the end.
 
-## 1. Các overload của Files.walk
+## 1. Overloads of Files.walk
 
-Hai overload chính:
+Two primary overloads:
 
 ```java
 Files.walk(Path start, FileVisitOption... options);
@@ -16,20 +16,20 @@ Files.walk(Path start, int maxDepth,
            FileVisitOption... options);
 ```
 
-Đây là dạng lời gọi minh họa, đặt trong một phương thức xử lý `IOException` và đóng stream kết quả.
+These are illustrative call forms placed inside a method that handles `IOException` and closes the resulting stream.
 
-| Tham số / kết quả | Ý nghĩa |
+| Parameter / result | Meaning |
 | --- | --- |
-| `start` | Đường dẫn bắt đầu, có thể là directory hoặc regular file |
-| `maxDepth` | Giới hạn các mức truy cập tính từ `start`, không được âm |
-| `FileVisitOption...` | Tùy chọn duyệt, đáng chú ý nhất là `FOLLOW_LINKS` |
-| `Stream<Path>` | Các `Path` phát ra dần khi stream được tiêu thụ |
-| `IOException` | Lỗi truy cập `start` khi tạo stream |
-| `UncheckedIOException` | Có thể là lỗi I/O phát sinh trong khi stream đang duyệt |
+| `start` | Starting path, may be a directory or a regular file |
+| `maxDepth` | Limit on levels visited relative to `start`, must be non-negative |
+| `FileVisitOption...` | Traversal options, notably `FOLLOW_LINKS` |
+| `Stream<Path>` | `Path` instances emitted lazily as the stream is consumed |
+| `IOException` | Error accessing `start` when creating the stream |
+| `UncheckedIOException` | Possible I/O error arising while the stream is traversing |
 
-`Files.walk(start)` hoạt động như `Files.walk(start, Integer.MAX_VALUE)` theo hợp đồng API. Nó **không** mặc định chỉ duyệt một cấp. Thao tác diễn ra theo chiều sâu trước (**depth-first**), directory trước các phần tử của chính directory đó; **thứ tự các mục cùng cấp không được đảm bảo**.
+`Files.walk(start)` behaves like `Files.walk(start, Integer.MAX_VALUE)` per the API contract. It does **not** default to traversing only one level. Traversal proceeds **depth-first**, with each directory visited before its own entries; **the order of sibling entries is not guaranteed**.
 
-### Pattern sử dụng cơ bản
+### Basic Usage Pattern
 
 ```java
 Path root = Path.of("data");
@@ -39,13 +39,13 @@ try (Stream<Path> paths = Files.walk(root, 2)) {
 }
 ```
 
-Đoạn này đặt trong method có `import java.nio.file.*;`, `import java.util.stream.Stream;` và khai báo `throws IOException` hoặc xử lý exception. `Path.of` là API Java 11+; với Java 8 dùng `Paths.get("data")`. Trên môi trường thực, directory `data` phải tồn tại và có quyền truy cập.
+This snippet is placed inside a method with `import java.nio.file.*;`, `import java.util.stream.Stream;`, and `throws IOException` or exception handling. `Path.of` is a Java 11+ API; in Java 8 use `Paths.get("data")`. In a real environment, the `data` directory must exist and be accessible.
 
-**Nên ghi giới hạn rõ ràng** thay vì dùng overload không giới hạn đối với root do người dùng truyền vào. Tuy vậy, `maxDepth` không tự kiểm soát số file, số bytes, thời gian hay quyền truy cập.
+**Set explicit limits** instead of using the unbounded overload on user-supplied roots. However, `maxDepth` by itself does not control file count, byte volume, elapsed time, or access permissions.
 
-## 2. Định nghĩa mức 0, 1, 2, 3
+## 2. Defining Levels 0, 1, 2, 3
 
-Xét cây:
+Consider the tree:
 
 ```text
 root/                    depth 0
@@ -58,19 +58,19 @@ root/                    depth 0
     └── b.md             depth 2
 ```
 
-- `Files.walk(root, 0)` chỉ có **root**.
-- `Files.walk(root, 1)` có root, `root.txt`, `one`, `two`.
-- `Files.walk(root, 2)` có cả `one/a.txt`, `one/deep`, `two/b.md`.
-- `Files.walk(root, 3)` thêm `one/deep/c.log`.
-- Một directory đúng tại maxDepth **vẫn có thể được phát** nhưng children sâu hơn không được duyệt.
+- `Files.walk(root, 0)` contains only **root**.
+- `Files.walk(root, 1)` contains `root`, `root.txt`, `one`, `two`.
+- `Files.walk(root, 2)` also includes `one/a.txt`, `one/deep`, `two/b.md`.
+- `Files.walk(root, 3)` adds `one/deep/c.log`.
+- A directory exactly at `maxDepth` **can still be emitted**, though deeper children are not visited.
 
-**Depth không phải số thư mục trong đường dẫn tuyệt đối.** Nó được tính tương đối so với `start`. Nếu root là `C:\work\project`, bản thân nó vẫn ở mức **0**.
+**Depth is not the number of directories in the absolute path.** It is measured relative to `start`. Even if `root` is `C:\work\project`, it itself is still at level **0**.
 
-`Files.walk(root, 1)` **không** đồng nghĩa “các file trực tiếp” vì còn có cả chính root và các directory con. Nếu cần chỉ tệp thường, lọc thêm `Files.isRegularFile`.
+`Files.walk(root, 1)` does **not** mean "direct files only" because it also includes `root` itself and subdirectories. If you only want regular files, filter further with `Files.isRegularFile`.
 
-## 3. Chương trình Java: kiểm tra bốn mức độ sâu
+## 3. Java Program: Testing Four Depth Levels
 
-Tệp `DepthMatrixDemo.java`:
+File `DepthMatrixDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -141,13 +141,13 @@ depth 2 = [., one, one/a.txt, one/deep, root.txt, two, two/b.md]
 depth 3 = [., one, one/a.txt, one/deep, one/deep/c.log, root.txt, two, two/b.md]
 ```
 
-**Dấu chấm trong output biểu diễn chính root**, không phải tên directory phụ. `root.relativize(root).toString()` cho chuỗi rỗng, hàm `rel` đổi thành dấu `.` cho dễ đọc. `replace('\\','/')` chuẩn hóa cách in tương đối để kết quả giống nhau trên Windows và Linux.
+**The dot in the output represents `root` itself**, not an extra directory name. `root.relativize(root).toString()` yields an empty string, which `rel` turns into `.` for readability. `replace('\\','/')` normalizes relative output so results look the same on Windows and Linux.
 
-Các `Path` được sắp xếp bằng `sorted()` để stdout không phụ thuộc thứ tự filesystem. **Không suy ra Files.walk tự sắp xếp theo tên**. Hàm cleanup xóa chỉ cây tạm do chương trình tạo, từ file con lên directory cha.
+The `Path` items are sorted via `sorted()` so stdout does not depend on filesystem order. **Do not infer that `Files.walk` sorts by name automatically.** The cleanup helper deletes only the temporary tree created by the program, from child files up to parent directories.
 
-## 4. Giới hạn độ sâu khác lọc kết quả
+## 4. Depth Limiting Is Different from Filtering Results
 
-Hai thao tác diễn ra ở hai tầng:
+The two operations act at two distinct layers:
 
 ```java
 try (Stream<Path> paths = Files.walk(root, 2)) {
@@ -158,17 +158,17 @@ try (Stream<Path> paths = Files.walk(root, 2)) {
 }
 ```
 
-- `Files.walk(root, 2)` quyết định **những path nào được phép đi qua trong traversal**.
-- `filter(Files::isRegularFile)` loại các directory khỏi **output**, nhưng các directory ở depth nhỏ hơn 2 vẫn được mở để duyệt xuống sâu hơn.
-- `endsWith(".txt")` lọc theo hậu tố tên file.
-- `forEach` là terminal operation làm stream bắt đầu được tiêu thụ.
-- Cả hai `filter` **không có chức năng cắt nhánh**.
+- `Files.walk(root, 2)` determines **which paths may be visited during traversal**.
+- `filter(Files::isRegularFile)` excludes directories from the **output**, yet directories at depth less than 2 are still opened to traverse deeper.
+- `endsWith(".txt")` filters by filename suffix.
+- `forEach` is the terminal operation that starts consuming the stream.
+- Neither `filter` **prunes branches**.
 
-Nếu một directory `one` bị loại bởi `isRegularFile` thì `one/a.txt` vẫn có thể xuất hiện. Nó thuộc cùng cây traversal và nằm trong giới hạn depth. Chỉ những đường dẫn vượt quá maxDepth mới không được source đi tới.
+Even if directory `one` is excluded by `isRegularFile`, `one/a.txt` can still appear. It belongs to the same traversal tree and lies within the depth limit. Only paths exceeding `maxDepth` are not visited by the source.
 
-## 5. Chương trình Java: tìm .txt theo từng depth
+## 5. Java Program: Finding `.txt` Files at Each Depth
 
-Tệp `SearchAtDepthDemo.java`:
+File `SearchAtDepthDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -236,13 +236,13 @@ txt depth 2 = [a/near.txt, top.txt]
 txt depth 3 = [a/b/deep.txt, a/near.txt, top.txt]
 ```
 
-Suffix `.txt` đang phân biệt hoa/thường. `file.TXT` sẽ không qua `endsWith(".txt")`. Nếu nghiệp vụ muốn không phân biệt hoa/thường, cần chuẩn hóa tên (thường dùng `toLowerCase(Locale.ROOT)`) hoặc quy định `PathMatcher` tương ứng file system.
+The `.txt` suffix check is case-sensitive. `file.TXT` will not pass `endsWith(".txt")`. If business logic requires case-insensitive matching, normalize the name (typically with `toLowerCase(Locale.ROOT)`) or specify an appropriate filesystem `PathMatcher`.
 
-Điểm then chốt: `depth=1` tìm đúng file ngay dưới root; `depth=2` có thể tìm thêm file trong một thư mục con; `depth=3` cho phép file trong hai thư mục con lồng nhau.
+Key point: `depth=1` finds files directly under `root`; `depth=2` also finds files inside one subdirectory; `depth=3` reaches files inside two nested subdirectories.
 
-## 6. `start` có thể là tệp thường
+## 6. `start` Can Be a Regular File
 
-`Files.walk` không bắt `start` phải là directory:
+`Files.walk` does not require `start` to be a directory:
 
 ```java
 try (Stream<Path> s = Files.walk(filePath, 0)) {
@@ -250,32 +250,32 @@ try (Stream<Path> s = Files.walk(filePath, 0)) {
 }
 ```
 
-Nếu `filePath` là một file tồn tại, kết quả là 1: chính file đó. Dùng `Files.walk(filePath,99)` cũng vẫn là một entry vì file không có directory children.
+If `filePath` is an existing file, the result is 1: that file itself. Using `Files.walk(filePath,99)` still produces one entry because a file has no directory children.
 
-Ngược lại, `Files.walk(directory,0)` phát đúng directory đó; nó **không phát** tất cả con trực tiếp.
+Conversely, `Files.walk(directory,0)` emits only that directory; it **does not emit** all direct children.
 
-Nếu start không tồn tại, quyền truy cập bị từ chối hoặc file system lỗi, `Files.walk` có thể ném `IOException` ngay ở lúc tạo stream. Đối với local disk tiêu chuẩn, path không tồn tại thường dẫn đến `NoSuchFileException`, nhưng **không nên coi subtype cụ thể là một bảo đảm tuyệt đối cho mọi provider**.
+If `start` does not exist, permission is denied, or the filesystem fails, `Files.walk` can throw `IOException` right when creating the stream. On standard local disks, a missing path usually produces `NoSuchFileException`, but **do not treat a specific subtype as an absolute guarantee across all providers**.
 
-## 7. `maxDepth` không được âm
+## 7. `maxDepth` Must Not Be Negative
 
-`Files.walk(start, -1)` ném `IllegalArgumentException`. Trong dịch vụ nhận số độ sâu từ client, nên kiểm tra trước:
+`Files.walk(start, -1)` throws `IllegalArgumentException`. In a service accepting depth from a client, validate beforehand:
 
 ```java
 if (depth < 0 || depth > configuredMaxDepth) {
     throw new IllegalArgumentException("Invalid depth");
 }
 try (Stream<Path> paths = Files.walk(root, depth)) {
-    // Tiêu thụ stream có phạm vi đã được giới hạn.
+    // Consume the bounded stream.
 }
 ```
 
-Đây là snippet có `root`, `depth` và `configuredMaxDepth` do ứng dụng định nghĩa. Giới hạn trên là **policy riêng**, không phải một giá trị cứng do JDK bắt buộc.
+This is a snippet with `root`, `depth`, and `configuredMaxDepth` defined by the application. The upper bound is a **custom policy**, not a hardcoded limit enforced by the JDK.
 
-Với overload không có depth, `Files.walk(start)` hoạt động như duyệt đến `Integer.MAX_VALUE`. Đây là giới hạn về cách biểu đạt số mức, **không phải đảm bảo đủ tài nguyên để duyệt cây có hàng triệu tệp**.
+With the overload without depth, `Files.walk(start)` behaves as traversing up to `Integer.MAX_VALUE`. This is a limit on expressing level count, **not a guarantee of sufficient resources to traverse a tree with millions of files**.
 
-## 8. Chương trình Java: edge cases và giá trị âm
+## 8. Java Program: Edge Cases and Negative Values
 
-Tệp `WalkEdgeCasesDemo.java`:
+File `WalkEdgeCasesDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -344,11 +344,11 @@ negative depth = IllegalArgumentException
 missing start = NoSuchFileException
 ```
 
-Đây là fixture tự tạo trên file system mặc định, đã kiểm thử. Trong ứng dụng thật cần xử lý `IOException` rộng hơn, không chỉ `NoSuchFileException`. Với đầu vào âm, exception xuất hiện trước khi có stream để close.
+This is a self-created fixture on the default filesystem, tested and verified. In a real application, handle `IOException` broadly rather than only `NoSuchFileException`. With a negative input, the exception occurs before any stream exists to close.
 
-## 9. Stream là lazy, không phải danh sách sẵn
+## 9. The Stream Is Lazy, Not a Pre-Built List
 
-`Files.walk` trả về một stream mà file tree được duyệt dần khi các phần tử được tiêu thụ:
+`Files.walk` returns a stream whose file tree is traversed gradually as elements are consumed:
 
 ```java
 try (Stream<Path> paths = Files.walk(root, 3)) {
@@ -359,19 +359,19 @@ try (Stream<Path> paths = Files.walk(root, 3)) {
 }
 ```
 
-- `filter`, `map` là intermediate operations.
-- `count`, `forEach`, `findFirst`, `toList` là terminal operations.
-- Chỉ khởi tạo `Files.walk` không có nghĩa mọi thư mục đã được đọc.
-- Khi duyệt sau lúc gọi, stream có thể mở những directory mới và thực hiện I/O.
-- `limit(n)` hoặc `findFirst` có thể dừng tiêu thụ sớm, nhưng không phải phương pháp quản lý an toàn mọi tài nguyên hay deadline.
-- Nếu cây được chỉnh sửa trong lúc đi qua, kết quả có thể thay đổi.
-- Stream đã được tiêu thụ hoặc đóng thì không được dùng lại như một stream mới.
+- `filter` and `map` are intermediate operations.
+- `count`, `forEach`, `findFirst`, and `toList` are terminal operations.
+- Simply calling `Files.walk` does not mean every directory has already been read.
+- When traversing after the call, the stream may open new directories and perform I/O.
+- `limit(n)` or `findFirst` can stop consumption early, but is not a complete safety mechanism for all resources or deadlines.
+- If the tree is modified during traversal, results can change.
+- A stream that has been consumed or closed cannot be reused as a new stream.
 
-**Lazy không đồng nghĩa không chiếm tài nguyên.** Nó có thể mở directory handles và đọc attributes trên mỗi entry. Chính vì thế `try-with-resources` là yêu cầu thực tế rất quan trọng.
+**Lazy does not mean resource-free.** It can hold open directory handles and read attributes on each entry. That is why `try-with-resources` is an essential practical requirement.
 
-## 10. Phải đóng stream bằng try-with-resources
+## 10. Must Close the Stream with try-with-resources
 
-JavaDoc quy định stream do `Files.walk` trả về giữ tham chiếu đến **một hoặc nhiều thư mục đang mở**. Dùng:
+The Javadoc specifies that the stream returned by `Files.walk` holds references to **one or more open directories**. Use:
 
 ```java
 try (Stream<Path> paths = Files.walk(root, maxDepth)) {
@@ -379,32 +379,32 @@ try (Stream<Path> paths = Files.walk(root, maxDepth)) {
 }
 ```
 
-Đây là đoạn minh họa trong class có `handle(Path)` và `maxDepth` đã định nghĩa. Cần import `java.nio.file.*`, `java.util.stream.Stream` và xử lý checked `IOException`. Khi block kết thúc, Java tự gọi `close()` kể cả khi xử lý ném exception.
+This is an illustrative snippet in a class with `handle(Path)` and `maxDepth` defined. It requires `import java.nio.file.*;`, `import java.util.stream.Stream;`, and checked `IOException` handling. When exiting the block, Java automatically calls `close()` even if processing throws an exception.
 
-Không chỉ đặt:
+Do not write simply:
 
 ```java
 Stream<Path> paths = Files.walk(root);
-// ... xử lý nhưng không close: DỄ RÒ directory handles.
+// ... process without closing: EASILY LEAKS directory handles.
 ```
 
-Trả một stream mở ra khỏi method không hoàn toàn sai nếu chuyển **quyền sở hữu close** rõ ràng cho caller; nhưng nếu API không nói rõ trách nhiệm đóng, dễ làm file descriptors bị giữ lâu và trên Windows có thể cản trở thao tác sửa/xóa directory.
+Returning an open stream from a method is not strictly wrong if **close ownership** is explicitly transferred to the caller; however, if the API fails to document close responsibility, file descriptors can be held too long and on Windows may block modifying/deleting directories.
 
-Ngay cả khi stream chỉ đếm vài entry hay dùng `findFirst()`, hãy close vì việc traversal dừng sớm có thể còn thư mục đang mở.
+Even if the stream only counts a few entries or uses `findFirst()`, close it because early termination can still leave open directories.
 
-## 11. `Files.list` khác `Files.walk(root,1)` như thế nào?
+## 11. How Does `Files.list` Differ from `Files.walk(root,1)`?
 
-Cả hai có thể cho thông tin về children trực tiếp, nhưng:
-- `Files.list(root)` **không có root** trong stream; chỉ có các entry con trực tiếp, không recursive.
-- `Files.walk(root,1)` **có root ở mức 0** rồi các entry con ở mức 1.
-- `Files.walk(root,2)` còn có những file một mức sâu hơn bên trong directory con.
-- `Files.list` cũng là một **resource-backed Stream** và phải đóng.
+Both can provide information about direct children, but:
+- `Files.list(root)` **excludes `root`** from the stream; it only includes direct child entries, non-recursively.
+- `Files.walk(root,1)` **includes `root` at level 0** and then direct child entries at level 1.
+- `Files.walk(root,2)` also includes files one level deeper inside subdirectories.
+- `Files.list` is also a **resource-backed Stream** and must be closed.
 
-Chọn `Files.list` nếu chỉ muốn “liệt kê directory này”; chọn `Files.walk` nếu cần **root hoặc nhiều cấp traversal**. Với cây rất nông, `Files.list` thường làm ý định dễ hiểu hơn.
+Choose `Files.list` if you only want to "list this directory"; choose `Files.walk` if you need **`root` or multi-level traversal**. For very shallow trees, `Files.list` usually makes intent clearer.
 
-## 12. Chương trình Java: list, walk và stream đã đóng
+## 12. Java Program: list, walk, and a Closed Stream
 
-Tệp `CloseAndListDemo.java`:
+File `CloseAndListDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -479,13 +479,13 @@ walk full = [., sub, sub/deep.txt, top.txt]
 closed stream = IllegalStateException
 ```
 
-Đoạn dùng stream sau `close` là **phản ví dụ có chủ đích**, không phải pattern xử lý production. Với `Files.walk`, một Stream đã đóng/đã thực hiện terminal operation không thể dùng lại để duyệt cây lần hai. Muốn đọc lần khác, mở một stream mới và tiếp tục đảm bảo close.
+Using the stream after `close` is an **intentional counterexample**, not a production pattern. With `Files.walk`, a Stream that has been closed or has executed a terminal operation cannot be reused to traverse the tree a second time. To read again, open a new stream and ensure it is closed as well.
 
-## 13. `IOException` khi tạo và `UncheckedIOException` khi tiêu thụ
+## 13. `IOException` on Creation and `UncheckedIOException` During Consumption
 
-Theo JavaDoc, nếu không truy cập được **đường dẫn bắt đầu**, `Files.walk` có thể ném `IOException` ngay khi gọi. Nếu **sau khi trả về stream** mới phát sinh lỗi I/O trong quá trình truy cập một directory sâu hơn, Java bọc lỗi thành **`UncheckedIOException`**, ném từ thao tác stream đang tiến hành.
+According to the Javadoc, if the **starting path** cannot be accessed, `Files.walk` can throw `IOException` immediately when called. If **after returning the stream** an I/O error occurs while accessing a deeper directory, Java wraps the error in **`UncheckedIOException`**, thrown from the active stream operation.
 
-Mẫu phân biệt:
+Distinguishing pattern:
 
 ```java
 try (Stream<Path> paths = Files.walk(root, 3)) {
@@ -498,13 +498,13 @@ try (Stream<Path> paths = Files.walk(root, 3)) {
 }
 ```
 
-Đây là snippet trong class có `process(Path)`, `reportWalkFailure` và `reportOpenFailure` được ứng dụng triển khai, không phải chương trình tự chạy. `IOException` được khai báo hoặc catch; `UncheckedIOException` là unchecked wrapper nên có thể xuất hiện khi `count`, `forEach`, `sorted`, `toList` tiếp tục duyệt.
+This is a snippet in a class where `process(Path)`, `reportWalkFailure`, and `reportOpenFailure` are implemented by the application, not a standalone runnable program. `IOException` is declared or caught; `UncheckedIOException` is an unchecked wrapper so it can arise when `count`, `forEach`, `sorted`, or `toList` continues traversing.
 
-Không catch `Exception` rồi tuyên bố “quét xong” nếu stream bị lỗi nửa chừng. Hệ thống cần ghi nhận **scan incomplete** và chọn chính sách bỏ qua, retry hoặc fail tùy nghiệp vụ.
+Do not catch `Exception` and report "scan completed" if the stream failed halfway through. The system must record **scan incomplete** and apply a skip, retry, or fail policy according to business needs.
 
-## 14. `FOLLOW_LINKS` và symbolic links
+## 14. `FOLLOW_LINKS` and Symbolic Links
 
-Mặc định `Files.walk` **không tự theo symbolic directory links** khi traversal. Nếu cần, truyền:
+By default, `Files.walk` **does not automatically follow symbolic directory links** during traversal. If needed, pass:
 
 ```java
 try (Stream<Path> paths =
@@ -513,41 +513,41 @@ try (Stream<Path> paths =
 }
 ```
 
-Đoạn minh họa trong method có `root`, import `java.nio.file.*` và `java.util.stream.Stream`. Tùy chọn `FOLLOW_LINKS` có thể làm API đi qua symlink đến target directory, kể cả target **nằm ngoài root theo đường dẫn thực**.
+Illustrative snippet inside a method with `root`, `import java.nio.file.*;`, and `import java.util.stream.Stream;`. The `FOLLOW_LINKS` option allows the API to traverse through a symlink to its target directory, even if the target **lies outside `root` by real path**.
 
-Khi FOLLOW_LINKS bật:
-- Có thể có symlink **vòng về directory tổ tiên**.
-- API phát hiện chu trình và xem đó là lỗi I/O, thường là `FileSystemLoopException`; lỗi phát sinh trong lúc stream duyệt có thể được bọc `UncheckedIOException`.
-- Nếu thuộc tính target không đọc được, API có thể thử đọc attributes của chính link.
-- Quyền tạo/đọc symlink phụ thuộc OS, filesystem và permission.
-- Độ sâu chỉ giới hạn **các mức traverse**, **không phải sandbox**.
+When `FOLLOW_LINKS` is enabled:
+- A symlink may **cycle back to an ancestor directory**.
+- The API detects cycles and treats them as an I/O error, typically `FileSystemLoopException`; errors occurring during stream traversal can be wrapped in `UncheckedIOException`.
+- If the target's attributes cannot be read, the API may attempt to read the attributes of the link itself.
+- Permission to create/read symlinks depends on OS, filesystem, and permissions.
+- Depth only limits **traversal levels**, **not a security sandbox**.
 
-Không dùng FOLLOW_LINKS tùy tiện cho đường dẫn do người dùng chưa tin cậy cung cấp. Một path trông nằm trong root có thể đi qua link tới khu vực khác trên hệ thống. Cần áp chính sách file access/OS permissions và kiểm tra target phù hợp.
+Do not use `FOLLOW_LINKS` arbitrarily on untrusted user-supplied paths. A path that appears inside `root` can lead through a link to another area of the system. Enforce file access policies/OS permissions and validate targets appropriately.
 
-## 15. `Files.isRegularFile` và LinkOption riêng biệt
+## 15. `Files.isRegularFile` and Separate `LinkOption`
 
-Dù traversal mặc định không theo symbolic directory links, việc lọc:
+Even though traversal does not follow symbolic directory links by default, filtering with:
 
 ```java
 paths.filter(Files::isRegularFile);
 ```
 
-sử dụng quy tắc của **`Files.isRegularFile`**, mặc định có thể theo symbolic link để xét loại **target**. Đây là thao tác đọc thuộc tính độc lập với `FileVisitOption` đã truyền vào `Files.walk`.
+uses the rules of **`Files.isRegularFile`**, which by default may follow symbolic links to check the **target's** type. This attribute-reading operation is independent of the `FileVisitOption` passed to `Files.walk`.
 
-Muốn kiểm tra chính link **không theo target**:
+To check the link itself **without following the target**:
 
 ```java
 paths.filter(p ->
         Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS));
 ```
 
-Các snippet giả định `paths` là Stream còn mở, import `java.nio.file.*`. `NOFOLLOW_LINKS` ảnh hưởng attribute query này; nó không phải công tắc bảo mật hoàn chỉnh cho mọi đường dẫn hay mọi lệnh mở file.
+These snippets assume `paths` is an open `Stream` with `import java.nio.file.*`. `NOFOLLOW_LINKS` affects this attribute query; it is not a complete security switch for all paths or all file-opening calls.
 
-Một ứng dụng có yêu cầu bảo mật nên kiểm soát cả **symlink traversal, path resolution, TOCTOU, mount points và quyền OS**, không chỉ một boolean.
+An application with security requirements should control **symlink traversal, path resolution, TOCTOU, mount points, and OS permissions**, not just a single boolean.
 
-## 16. `Files.find` nhận BasicFileAttributes để lọc
+## 16. `Files.find` Receives `BasicFileAttributes` for Filtering
 
-`Files.find` (Java 8+) có dạng:
+`Files.find` (Java 8+) has the form:
 
 ```java
 try (Stream<Path> found =
@@ -560,13 +560,13 @@ try (Stream<Path> found =
 }
 ```
 
-`attrs` là `BasicFileAttributes` đã được đọc khi duyệt. Nếu pipeline của bạn cần kiểm tra loại file, size hoặc metadata, `Files.find` có thể tránh đọc lại attributes so với một chuỗi `Files.walk(...).filter(p -> Files.size(p)...)`.
+`attrs` is the `BasicFileAttributes` already read during traversal. If your pipeline needs to inspect file type, size, or metadata, `Files.find` can avoid re-reading attributes compared to a `Files.walk(...).filter(p -> Files.size(p)...)` chain.
 
-Nhưng `Files.find` **không** tự prune subtree theo matcher. Nó có `maxDepth` giống Files.walk, và cũng có resource-backed stream cần close. Cân nhắc sự khác nhau khi cần file metadata, không xem một phương thức luôn nhanh hơn tất cả phương thức kia.
+However, `Files.find` **does not** automatically prune subtrees via the matcher. It has `maxDepth` like `Files.walk`, and also returns a resource-backed stream that must be closed. Weigh the differences when file metadata is needed rather than assuming one method is always faster than another.
 
-## 17. Chương trình Java: Files.find và giới hạn sâu
+## 17. Java Program: Files.find and Depth Limits
 
-Tệp `FindAttributesDemo.java`:
+File `FindAttributesDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -642,13 +642,13 @@ find large txt = [nested/big.txt]
 walk depth 1 = [nested, small.txt]
 ```
 
-`nested/big.txt` sâu 2 và có 6 bytes, khớp suffix. `nested/no.md` có 9 bytes nhưng sai hậu tố, còn `small.txt` có 2 bytes. `walk depth 1` chỉ phát directory `nested` và file `small.txt` trực tiếp. Đây là minh họa rõ ranh giới depth và điều kiện matcher.
+`nested/big.txt` is at depth 2 with 6 bytes and matches the suffix. `nested/no.md` has 9 bytes but the wrong suffix, while `small.txt` has 2 bytes. `walk depth 1` emits only directory `nested` and direct file `small.txt`. This clearly illustrates depth boundaries and matcher conditions.
 
-## 18. `Files.walkFileTree` để thật sự bỏ qua subtree
+## 18. `Files.walkFileTree` to Actually Skip Subtrees
 
-`Files.walk` đi qua các directory theo depth và trả một Stream. Một `filter` trên stream **không** quyết định bỏ hẳn việc mở/duyệt directory con.
+`Files.walk` walks directories up to `depth` and returns a `Stream`. A `filter` on the stream **does not** decide to skip opening/traversing subdirectories.
 
-Ví dụ phản chứng:
+Counterexample:
 
 ```java
 try (Stream<Path> paths = Files.walk(root)) {
@@ -658,9 +658,9 @@ try (Stream<Path> paths = Files.walk(root)) {
 }
 ```
 
-`skip/hidden.txt` vẫn có thể xuất hiện vì tên cuối của path đó là `hidden.txt`, không phải `skip`. Ngay cả khi filter kiểm tra toàn bộ path để bỏ con của `skip` khỏi output, traversal vẫn đã có thể **đi vào nhánh ấy**, khiến chi phí I/O và rủi ro lỗi không giảm như mong muốn.
+`skip/hidden.txt` can still appear because the final name component of that path is `hidden.txt`, not `skip`. Even if the filter checks the full path to drop children of `skip` from output, traversal may still have **entered that branch**, so I/O cost and error risk do not decrease as desired.
 
-Muốn prune **từ khi gặp directory**: dùng `Files.walkFileTree` và `FileVisitResult.SKIP_SUBTREE` trả về từ `preVisitDirectory`.
+To prune **as soon as a directory is encountered**: use `Files.walkFileTree` and return `FileVisitResult.SKIP_SUBTREE` from `preVisitDirectory`.
 
 ```java
 Files.walkFileTree(root,
@@ -676,11 +676,11 @@ Files.walkFileTree(root,
 });
 ```
 
-Đây là snippet trong method có các import `java.nio.file.*` và `java.nio.file.attribute.BasicFileAttributes`, xử lý `IOException`. `SKIP_SUBTREE` chỉ có ý nghĩa cắt nhánh ở callback `preVisitDirectory`.
+This is a snippet inside a method with imports `java.nio.file.*` and `java.nio.file.attribute.BasicFileAttributes`, handling `IOException`. `SKIP_SUBTREE` only prunes branches when returned from the `preVisitDirectory` callback.
 
-## 19. Chương trình Java: Files.walk so với visitor cắt nhánh
+## 19. Java Program: `Files.walk` vs. Pruning Visitor
 
-Tệp `WalkVsVisitorDemo.java`:
+File `WalkVsVisitorDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -769,79 +769,79 @@ walk all = [., keep, keep/a.txt, skip, skip/hidden.txt, top.txt]
 pruned visitor = [., keep, keep/a.txt, top.txt]
 ```
 
-`walkFileTree` không đi vào `skip` vì visitor trả `SKIP_SUBTREE` đúng lúc gặp directory ấy. `Files.walk(root,3)` vẫn phát cả `skip` và file con.
+`walkFileTree` never enters `skip` because the visitor returns `SKIP_SUBTREE` upon encountering that directory. `Files.walk(root,3)` still emits both `skip` and its child file.
 
-Khi nghiệp vụ muốn **bỏ node_modules, .git hoặc một thư mục cache rất lớn**, `walkFileTree` phù hợp hơn một filter chỉ loại kết quả đầu ra.
+When business logic needs to **skip `node_modules`, `.git`, or a huge cache directory**, `walkFileTree` fits better than a filter that merely removes results from output.
 
-## 20. Các callback và chính sách lỗi của walkFileTree
+## 20. Callbacks and Error Policies of `walkFileTree`
 
-Một `FileVisitor` có các callback:
-- `preVisitDirectory(dir, attrs)`: trước khi đi vào directory.
-- `visitFile(file, attrs)`: khi gặp file.
-- `visitFileFailed(file, error)`: khi không truy cập được một entry.
-- `postVisitDirectory(dir, error)`: sau khi duyệt directory hoặc báo lỗi khi duyệt.
+A `FileVisitor` provides these callbacks:
+- `preVisitDirectory(dir, attrs)`: before entering a directory.
+- `visitFile(file, attrs)`: when encountering a file.
+- `visitFileFailed(file, error)`: when an entry cannot be accessed.
+- `postVisitDirectory(dir, error)`: after traversing a directory or reporting an error during traversal.
 
-`FileVisitResult` có các lựa chọn `CONTINUE`, `SKIP_SUBTREE`, `SKIP_SIBLINGS`, `TERMINATE`. Chọn giá trị đúng theo ngữ cảnh và yêu cầu cụ thể. `Files.walkFileTree` có overload nhận `Set<FileVisitOption>` và `maxDepth` để giới hạn mức; rất hữu ích khi cần cắt nhánh và xử lý lỗi từng entry.
+`FileVisitResult` has options `CONTINUE`, `SKIP_SUBTREE`, `SKIP_SIBLINGS`, and `TERMINATE`. Pick the appropriate value for the context and specific requirements. `Files.walkFileTree` has an overload accepting `Set<FileVisitOption>` and `maxDepth` to bound levels; very useful when pruning and handling per-entry errors.
 
-Sự khác biệt với `Files.walk` không phải chỉ “API callback vs stream”: visitor cho phép ra quyết định **trước khi đi xuống một subtree**, điều mà `filter` trên Stream<Path> không làm.
+The difference from `Files.walk` is not merely "callback API vs. stream": a visitor lets you decide **before descending into a subtree**, which `filter` on `Stream<Path>` cannot do.
 
-## 21. Weak consistency và thay đổi file giữa khi quét
+## 21. Weak Consistency and Files Changing Mid-Scan
 
-Theo tài liệu, `Files.walk` **weakly consistent**: nó không đóng băng cây thư mục tại một thời điểm. Trong quá trình traversal:
-- File có thể bị tạo thêm, xóa hoặc rename.
-- Stream có thể thấy hoặc không thấy thay đổi.
-- Một `Path` được phát có thể không còn tồn tại khi code mở nó.
-- `Files.exists(path)` có thể đúng rồi một thao tác tiếp theo vẫn lỗi (TOCTOU).
-- `Files.walk` không tạo snapshot transaction của thư mục.
-- Thứ tự entry cùng cấp không được đảm bảo giống nhau trong mọi lần chạy.
+According to the documentation, `Files.walk` is **weakly consistent**: it does not freeze the directory tree at a single instant. During traversal:
+- Files may be created, deleted, or renamed.
+- The stream may or may not see changes.
+- An emitted `Path` might no longer exist when code opens it.
+- `Files.exists(path)` can return `true` and the very next operation can still fail (TOCTOU).
+- `Files.walk` does not create a transactional directory snapshot.
+- Sibling entry order is not guaranteed to be identical across runs.
 
-Nếu cần backup/mirror có tính nhất quán cao, cần thêm chiến lược snapshot filesystem, quyền truy cập, retry/reconciliation, hoặc policy phù hợp. **Độ sâu giới hạn không đồng nghĩa dữ liệu đã nhất quán**.
+If backup/mirroring requires high consistency, add filesystem snapshot strategies, access permissions, retries/reconciliation, or appropriate policies. **Bounded depth does not mean consistent data.**
 
-## 22. Giới hạn depth không giới hạn số file
+## 22. Limiting Depth Does Not Limit File Count
 
-Một directory ngay bên dưới root có thể chứa hàng triệu files. Vì vậy `Files.walk(root,1)` tuy nông nhưng vẫn có thể chậm và tốn I/O.
+A directory directly beneath `root` can contain millions of files. Thus `Files.walk(root,1)`, though shallow, can still be slow and I/O-heavy.
 
-Các giới hạn thực tế cần xét đồng thời:
-- `maxDepth` và root được phép.
-- Số file/entry tối đa.
-- Tổng bytes cần đọc.
-- Timeout/deadline và cancellation.
-- Quyền truy cập và ranh giới file system.
-- Quy tắc symbolic links.
-- Bộ nhớ dành cho `sorted` hoặc `toList`.
-- Mức đồng thời nếu xử lý nội dung từng file.
-- Chính sách khi scan thất bại giữa chừng.
+Practical limits to consider simultaneously:
+- `maxDepth` and allowed root.
+- Maximum number of files/entries.
+- Total bytes to read.
+- Timeouts/deadlines and cancellation.
+- Access permissions and filesystem boundaries.
+- Symbolic link rules.
+- Memory allocated for `sorted` or `toList`.
+- Concurrency level if processing contents of each file.
+- Policy when a scan fails mid-way.
 
-`limit(100)` trong stream chỉ giới hạn số kết quả được tiêu thụ, không tự tạo sandbox hay byte budget. Khi lọc trước `limit`, source có thể phải đi qua nhiều entries mới tìm được 100 kết quả đạt điều kiện.
+`limit(100)` in a stream only caps consumed results, without creating a sandbox or byte budget. When filtering before `limit`, the source may still have to walk many entries to find 100 matching results.
 
-## 23. Cân nhắc `parallel()`
+## 23. Considering `parallel()`
 
-Dùng `Files.walk(root).parallel()` không nhất thiết nhanh hơn:
-- Directory iteration và file metadata là I/O.
-- Source traversal có thể không chia workload tốt như một collection trong bộ nhớ.
-- Parallel file reads có thể quá tải storage hoặc network mounts.
-- Nếu callback có side effects, thứ tự và resource lifecycle phức tạp hơn.
-- Exceptions trong pipeline song song cần được xử lý và ghi nhận cẩn thận.
+Using `Files.walk(root).parallel()` is not necessarily faster:
+- Directory iteration and file metadata are I/O.
+- Source traversal may not split workload as evenly as an in-memory collection.
+- Parallel file reads can overload storage or network mounts.
+- If callbacks have side effects, ordering and resource lifecycle become more complex.
+- Exceptions in a parallel pipeline must be carefully handled and recorded.
 
-Ưu tiên sequential traversal với depth/budget rõ. Nếu từng file cần công việc CPU hoặc I/O dài, cân nhắc **bounded ExecutorService** xử lý các path riêng, có queue/backpressure và logging lỗi. Cần benchmark trên workload thật trước khi khẳng định tốc độ.
+Prefer sequential traversal with clear depth/budgets. If each file needs heavy CPU or I/O work, consider a **bounded `ExecutorService`** processing individual paths, with queueing/backpressure and error logging. Benchmark on real workloads before claiming speedups.
 
-## 24. Truy vấn đường dẫn không tin cậy và bảo mật
+## 24. Querying Untrusted Paths and Security
 
-`Files.walk` không phải security sandbox. Với đường dẫn do user nhập:
-1. Chỉ cho phép root thuộc phạm vi được ủy quyền.
-2. Có chính sách xử lý symlink/junction và traversal ngoài phạm vi.
-3. Không cho phép FOLLOW_LINKS mặc định nếu không cần.
-4. Xem xét filesystem changes giữa lúc kiểm tra và lúc mở file.
-5. Giới hạn độ sâu, tổng entry, thời gian, bytes.
-6. Không coi `Path.normalize()` một mình là giải pháp đầy đủ cho symlink/TOCTOU.
-7. Không tự động xóa/copy dữ liệu thật từ kết quả scan thiếu kiểm duyệt.
-8. Dựa vào OS permissions, boundary controls và API file access phù hợp.
+`Files.walk` is not a security sandbox. For user-entered paths:
+1. Only allow roots within authorized boundaries.
+2. Have a policy for symlinks/junctions and out-of-scope traversal.
+3. Do not enable `FOLLOW_LINKS` by default unless needed.
+4. Account for filesystem changes between checking and opening files.
+5. Limit depth, total entries, time, and bytes.
+6. Do not rely on `Path.normalize()` alone as a complete solution for symlinks/TOCTOU.
+7. Do not automatically delete/copy real data from unvalidated scan results.
+8. Rely on OS permissions, boundary controls, and proper file-access APIs.
 
-Bản thân maxDepth chỉ giảm số mức có thể đi qua, **không thể ngăn một symlink hợp lệ trỏ đến một nơi không được phép** nếu FOLLOW_LINKS được bật. Root directory cũng phải được xác thực trước khi scan.
+`maxDepth` itself only limits traversal levels; **it cannot prevent a valid symlink from pointing to an unauthorized location** if `FOLLOW_LINKS` is enabled. The root directory must also be validated prior to scanning.
 
-## 25. Mã truy vấn điển hình trong một service
+## 25. Typical Query Code in a Service
 
-Bài toán: lấy một danh sách .txt nằm trong tối đa hai mức tính từ root.
+Problem: obtain a list of `.txt` files within at most two levels from `root`.
 
 ```java
 List<Path> result;
@@ -856,131 +856,131 @@ try (Stream<Path> paths = Files.walk(root, 2)) {
 }
 ```
 
-Đây là snippet Java 17+ trong method có `Path root`, import `java.nio.file.*`, `java.util.*`, `java.util.stream.*` và xử lý `IOException`. Nó chính xác với quy tắc depth nhưng **chưa phải complete service security policy**: cần validate root, giới hạn output, phân loại lỗi và xác định trường hợp file tree bị thay đổi.
+This is a Java 17+ snippet in a method with `Path root`, `import java.nio.file.*`, `java.util.*`, `java.util.stream.*`, and `IOException` handling. It accurately enforces the depth rule, but **is not a complete service security policy**: validate `root`, cap output, classify errors, and handle file-tree modifications.
 
-Với cây lớn, tránh thu thập mọi file vào `List` nếu không cần. Có thể xử lý tuần tự theo từng path/batch trong terminal operation và đóng stream sớm nhất có thể.
+For large trees, avoid collecting every file into a `List` unnecessarily. You can process sequentially per path/batch inside the terminal operation and close the stream as early as possible.
 
-## 26. Khác biệt phiên bản: Java 8 và Java 17+
+## 26. Version Differences: Java 8 and Java 17+
 
-| API | Phiên bản được giới thiệu | Vai trò |
+| API | Version introduced | Role |
 | --- | --- | --- |
-| `Files.walk` | Java 8 | Trọng tâm bài, vẫn hiện hành |
-| `Files.find` | Java 8 | Tìm path dùng attributes và maxDepth |
-| `Files.list` | Java 8 | Liệt kê một cấp |
-| `Files.walkFileTree` | Java 7 | Duyệt cây bằng visitor, vẫn hiện hành |
-| `Files.writeString` | Java 11 | Tạo dữ liệu fixture đơn giản trong ví dụ |
-| `Path.of` | Java 11 | Cú pháp Path tiện lợi |
-| `Stream.toList()` | Java 16 | Thu thập kết quả stream ở JDK hiện đại |
+| `Files.walk` | Java 8 | Lesson focus, still current |
+| `Files.find` | Java 8 | Finds paths using attributes and `maxDepth` |
+| `Files.list` | Java 8 | Lists one level |
+| `Files.walkFileTree` | Java 7 | Tree traversal via visitor, still current |
+| `Files.writeString` | Java 11 | Creates simple fixture data in examples |
+| `Path.of` | Java 11 | Convenient `Path` factory |
+| `Stream.toList()` | Java 16 | Collects stream results in modern JDKs |
 
-Nếu code cần biên dịch trên **Java 8**, dùng `Files.write(path, content.getBytes(StandardCharsets.UTF_8))` và `stream.collect(Collectors.toList())`. Nếu code chạy JDK 17+ như sáu chương trình mẫu, các API mới hơn trên vẫn hợp lệ.
+If code must compile on **Java 8**, use `Files.write(path, content.getBytes(StandardCharsets.UTF_8))` and `stream.collect(Collectors.toList())`. If code runs on JDK 17+ like the six sample programs, the newer APIs above are valid.
 
-Không dùng hướng dẫn cũ dựa trên `java.io.File.listFiles()` và tự viết vòng đệ quy như cách mặc định khi `java.nio.file.Files.walk` hoặc `walkFileTree` giải quyết trực tiếp; những API java.io cũ vẫn tồn tại, nhưng lựa chọn NIO.2 thường diễn đạt tốt hơn nhu cầu traversal, thuộc tính và xử lý lỗi.
+Do not follow old guides based on `java.io.File.listFiles()` and hand-written recursion loops as the default when `java.nio.file.Files.walk` or `walkFileTree` solves the task directly; those older `java.io` APIs still exist, but NIO.2 choices usually express traversal, attributes, and error handling better.
 
-## 27. Lỗi phổ biến và cách sửa
+## 27. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 | --- | --- | --- |
-| Cho rằng depth 0 là rỗng | Root nằm ở mức 0 | `Files.walk(root,0)` cho root |
-| Cho rằng depth 1 chỉ chứa file | Root và directory con cũng có | Lọc `isRegularFile` |
-| Nhầm `Files.list` với `Files.walk(root,1)` | list không trả root | Chọn đúng API |
-| Nhầm depth tương đối với độ sâu tuyệt đối path | Root được tính là 0 | Đếm cạnh từ start |
-| Muốn file depth 3 nhưng truyền 2 | Vượt giới hạn | Chọn depth 3 |
-| Chỉ `filter` directory cần skip | Không prune source traversal | `walkFileTree` + `SKIP_SUBTREE` |
-| Không đóng stream | Directory handles có thể bị giữ | Try-with-resources |
-| Chỉ catch checked `IOException` | Lỗi sau khi tạo stream có thể unchecked | Xử lý `UncheckedIOException` |
-| Giả định sibling order ổn định | Provider không đảm bảo | `sorted` nếu output cần determinism |
-| Dùng `FOLLOW_LINKS` với root không tin cậy | Cycles và traversal ngoài root | Chính sách symlink và OS permissions |
-| Cho rằng isRegularFile cũng NOFOLLOW | Attribute query có logic riêng | Truyền `LinkOption.NOFOLLOW_LINKS` |
-| Coi maxDepth là giới hạn số entry | Directory nông có thể rộng | Entry/time/byte budget |
-| Dùng `sorted` cho toàn bộ cây lớn | Bộ nhớ tăng | Streaming/giới hạn |
-| Dùng `parallel` mà không đo | I/O và contention có thể tệ hơn | Benchmark, bounded workers |
-| Dùng stream sau terminal operation hoặc close | Stream không tái sử dụng | Mở stream mới |
-| Coi kết quả là snapshot cố định | File tree weakly consistent | Retry/reconciliation |
-| Dùng `Path.normalize()` làm sandbox | Symlink và TOCTOU vẫn tồn tại | Boundary đúng, OS controls |
-| Chọn API theo tên mà không xét cần prune | Filter không cắt subtree | Visitor cho pruning |
-| Dùng `Files.writeString` ở runtime Java 8 | API Java 11+ | `Files.write` |
-| Dùng `Stream.toList` ở Java 8 | API Java 16+ | `Collectors.toList` |
+| Thinking depth 0 is empty | Root sits at level 0 | `Files.walk(root,0)` returns root |
+| Thinking depth 1 contains only files | Root and subdirectories are also included | Filter `isRegularFile` |
+| Confusing `Files.list` with `Files.walk(root,1)` | `list` does not return root | Pick the right API |
+| Confusing relative depth with absolute path depth | Root is counted as 0 | Count edges from `start` |
+| Wanting depth-3 files but passing 2 | Exceeds limit | Choose depth 3 |
+| Only `filter`ing out a directory to skip it | Does not prune source traversal | `walkFileTree` + `SKIP_SUBTREE` |
+| Not closing the stream | Directory handles can remain open | Try-with-resources |
+| Catching only checked `IOException` | Post-creation stream errors can be unchecked | Handle `UncheckedIOException` |
+| Assuming stable sibling order | Providers do not guarantee it | `sorted` if deterministic output is needed |
+| Using `FOLLOW_LINKS` on untrusted roots | Cycles and traversal outside root | Symlink policy and OS permissions |
+| Thinking `isRegularFile` also implies `NOFOLLOW` | Attribute queries have their own logic | Pass `LinkOption.NOFOLLOW_LINKS` |
+| Treating `maxDepth` as an entry-count limit | Shallow directories can be wide | Entry/time/byte budgets |
+| Using `sorted` on entire huge trees | Memory increases | Streaming/limits |
+| Using `parallel` without measuring | I/O and contention can be worse | Benchmark, bounded workers |
+| Using a stream after terminal op or close | Streams are not reusable | Open a new stream |
+| Treating results as a fixed snapshot | File tree is weakly consistent | Retry/reconciliation |
+| Using `Path.normalize()` as a sandbox | Symlinks and TOCTOU still exist | Proper boundaries, OS controls |
+| Picking an API by name without considering pruning | Filter does not prune subtrees | Visitor for pruning |
+| Using `Files.writeString` on a Java 8 runtime | Java 11+ API | `Files.write` |
+| Using `Stream.toList` in Java 8 | Java 16+ API | `Collectors.toList` |
 
-## 28. Bài tập tự kiểm tra
+## 28. Self-Check Exercises
 
-**Câu 1.** `Files.walk(root,0)` trả gì?  
-**Đáp án:** Chính root (nếu truy cập thành công).
+**Q1.** What does `Files.walk(root,0)` return?  
+**Answer:** `root` itself (if accessed successfully).
 
-**Câu 2.** `Files.walk(root,1)` có gồm root không?  
-**Đáp án:** Có, cùng các entry trực tiếp.
+**Q2.** Does `Files.walk(root,1)` include `root`?  
+**Answer:** Yes, along with direct entries.
 
-**Câu 3.** `root/a/b.txt` nằm ở depth mấy tính từ root?  
-**Đáp án:** Depth 2.
+**Q3.** What depth is `root/a/b.txt` relative to `root`?  
+**Answer:** Depth 2.
 
-**Câu 4.** Một directory ở đúng maxDepth có xuất hiện không?  
-**Đáp án:** Có thể xuất hiện, nhưng con sâu hơn không được duyệt.
+**Q4.** Does a directory at exactly `maxDepth` appear?  
+**Answer:** It can appear, though deeper children are not traversed.
 
-**Câu 5.** Overload `Files.walk(root)` mặc định duyệt bao nhiêu mức?  
-**Đáp án:** Tương đương `Integer.MAX_VALUE`, không giới hạn nhỏ như 1 hoặc 2.
+**Q5.** How many levels does the overload `Files.walk(root)` traverse by default?  
+**Answer:** Equivalent to `Integer.MAX_VALUE`, not a small limit like 1 or 2.
 
-**Câu 6.** `maxDepth=-1` gây gì?  
-**Đáp án:** `IllegalArgumentException`.
+**Q6.** What does `maxDepth=-1` cause?  
+**Answer:** `IllegalArgumentException`.
 
-**Câu 7.** Nếu start là regular file, tăng maxDepth lên 99 có sinh thêm entries không?  
-**Đáp án:** Không, vẫn chính file ấy.
+**Q7.** If `start` is a regular file, does increasing `maxDepth` to 99 yield more entries?  
+**Answer:** No, still just that single file.
 
-**Câu 8.** `filter(Files::isRegularFile)` có ngăn việc mở directory con không?  
-**Đáp án:** Không, nó chỉ lọc output.
+**Q8.** Does `filter(Files::isRegularFile)` prevent opening subdirectories?  
+**Answer:** No, it only filters output.
 
-**Câu 9.** Muốn bỏ toàn bộ subtree thì làm sao?  
-**Đáp án:** `Files.walkFileTree` và `SKIP_SUBTREE` từ `preVisitDirectory`.
+**Q9.** How do you skip an entire subtree?  
+**Answer:** `Files.walkFileTree` and `SKIP_SUBTREE` from `preVisitDirectory`.
 
-**Câu 10.** Cách nào chỉ liệt kê entries con trực tiếp mà không chứa root?  
-**Đáp án:** `Files.list(root)`.
+**Q10.** How do you list only direct child entries without including `root`?  
+**Answer:** `Files.list(root)`.
 
-**Câu 11.** Vì sao Files.walk cần try-with-resources?  
-**Đáp án:** Stream có thể giữ open directory handles.
+**Q11.** Why does `Files.walk` need try-with-resources?  
+**Answer:** The stream may hold open directory handles.
 
-**Câu 12.** IOException có thể xuất hiện sau khi Files.walk trả stream không?  
-**Đáp án:** Có, dưới dạng `UncheckedIOException` khi stream duyệt.
+**Q12.** Can an `IOException` occur after `Files.walk` returns the stream?  
+**Answer:** Yes, wrapped as `UncheckedIOException` while the stream traverses.
 
-**Câu 13.** Stream trả về theo thứ tự tên file đã sắp xếp không?  
-**Đáp án:** Không, cần `sorted` nếu cần.
+**Q13.** Does the returned stream sort by filename?  
+**Answer:** No, use `sorted` if needed.
 
-**Câu 14.** Tree bị thay đổi trong lúc duyệt, kết quả là snapshot không?  
-**Đáp án:** Không, stream weakly consistent.
+**Q14.** If the tree changes during traversal, is the result a snapshot?  
+**Answer:** No, the stream is weakly consistent.
 
-**Câu 15.** Mặc định có đi theo symbolic links không?  
-**Đáp án:** Không tự đi theo khi traversal, trừ khi bật `FOLLOW_LINKS`.
+**Q15.** Does it follow symbolic links by default?  
+**Answer:** Not during traversal, unless `FOLLOW_LINKS` is enabled.
 
-**Câu 16.** FOLLOW_LINKS có thể gặp cycle không?  
-**Đáp án:** Có; có thể ném `FileSystemLoopException`.
+**Q16.** Can `FOLLOW_LINKS` encounter cycles?  
+**Answer:** Yes; it can throw `FileSystemLoopException`.
 
-**Câu 17.** maxDepth có thay thế sandbox security được không?  
-**Đáp án:** Không. Symlink, permission và path resolution cần policy riêng.
+**Q17.** Can `maxDepth` replace a security sandbox?  
+**Answer:** No. Symlinks, permissions, and path resolution require dedicated policies.
 
-**Câu 18.** `Files.find` được lợi gì?  
-**Đáp án:** Có `BasicFileAttributes` trong matcher, tránh một số lần đọc lại attributes.
+**Q18.** What advantage does `Files.find` provide?  
+**Answer:** Provides `BasicFileAttributes` in the matcher, avoiding extra attribute reads.
 
-**Câu 19.** `Files.walk(root,1)` có thể duyệt rất nhiều tệp không?  
-**Đáp án:** Có, nếu root có rất nhiều entries con trực tiếp.
+**Q19.** Can `Files.walk(root,1)` still traverse very many files?  
+**Answer:** Yes, if `root` has very many direct child entries.
 
-**Câu 20.** `Files.writeString` và `Stream.toList()` có phải Java 8 không?  
-**Đáp án:** Không; chúng được bổ sung ở Java 11 và Java 16.
+**Q20.** Are `Files.writeString` and `Stream.toList()` from Java 8?  
+**Answer:** No; they were added in Java 11 and Java 16.
 
-## 29. Tổng kết
+## 29. Summary
 
-- `Files.walk` là API Java 8 vẫn còn áp dụng để duyệt cây qua `Stream<Path>`.
-- **Depth được tính từ `start`, gốc ở 0**, không phải từ filesystem root tuyệt đối.
-- `maxDepth=0` trả start, `maxDepth=1` trả start và entries trực tiếp, các levels sâu hơn cần độ sâu tương ứng.
-- `Files.walk(start)` không truyền depth tương đương tìm đến mức `Integer.MAX_VALUE`.
-- **Filter chỉ thay output, không prune subtree**; muốn cắt nhánh dùng `walkFileTree` và `SKIP_SUBTREE`.
-- Stream **lazy, weakly consistent và resource-backed**; phải đóng bằng try-with-resources.
-- Phân biệt lỗi `IOException` lúc mở và `UncheckedIOException` khi đang duyệt.
-- Mặc định không follow directory symlinks; `FOLLOW_LINKS` cần xử lý chu trình và boundary.
-- `Files.list` cho một cấp, `Files.find` lọc bằng attributes, `walkFileTree` có callback và quyền cắt nhánh.
-- Không coi maxDepth là giới hạn số entries, bytes, thời gian hoặc sandbox. Hãy áp budgets và policies bảo mật/đồng bộ phù hợp.
+- `Files.walk` is a Java 8 API still applicable for tree traversal via `Stream<Path>`.
+- **Depth is measured from `start`, with root at 0**, not from the absolute filesystem root.
+- `maxDepth=0` returns `start`, `maxDepth=1` returns `start` and direct entries, and deeper levels require corresponding depths.
+- `Files.walk(start)` without a depth parameter is equivalent to searching down to `Integer.MAX_VALUE`.
+- **Filters only alter output and do not prune subtrees**; to prune branches, use `walkFileTree` and `SKIP_SUBTREE`.
+- The stream is **lazy, weakly consistent, and resource-backed**; close it with try-with-resources.
+- Distinguish `IOException` when opening from `UncheckedIOException` during traversal.
+- Directory symlinks are not followed by default; `FOLLOW_LINKS` requires cycle and boundary handling.
+- `Files.list` is for one level, `Files.find` filters with attributes, and `walkFileTree` provides callbacks and branch pruning.
+- Do not treat `maxDepth` as a limit on entry counts, bytes, time, or as a sandbox. Apply appropriate budgets and security/synchronization policies.
 
-### Tài liệu API chính thức
+### Official API Documentation
 
-- [Oracle Java SE 25 — `Files`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `walk`, `list`, `find`, `walkFileTree`, độ sâu, lazy stream, ngoại lệ, đóng tài nguyên.
-- [Oracle Java SE 25 — `FileVisitOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileVisitOption.html): tùy chọn `FOLLOW_LINKS`.
+- [Oracle Java SE 25 — `Files`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): `walk`, `list`, `find`, `walkFileTree`, depth, lazy streams, exceptions, closing resources.
+- [Oracle Java SE 25 — `FileVisitOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileVisitOption.html): `FOLLOW_LINKS` option.
 - [Oracle Java SE 25 — `FileVisitResult`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileVisitResult.html): `CONTINUE`, `SKIP_SUBTREE`, `SKIP_SIBLINGS`, `TERMINATE`.
-- [Oracle Java SE 25 — `Path`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html): `resolve`, `relativize` và xử lý đường dẫn.
-- [Oracle Java SE 25 — `LinkOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` với attribute checks.
-- [Oracle Java SE 25 — `UncheckedIOException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/UncheckedIOException.html): I/O exceptions xảy ra khi duyệt stream.
+- [Oracle Java SE 25 — `Path`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Path.html): `resolve`, `relativize`, and path handling.
+- [Oracle Java SE 25 — `LinkOption`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` with attribute checks.
+- [Oracle Java SE 25 — `UncheckedIOException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/UncheckedIOException.html): I/O exceptions occurring during stream traversal.

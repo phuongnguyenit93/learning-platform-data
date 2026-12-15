@@ -1,21 +1,21 @@
-# Ảnh hưởng của cơ chế lấy mẫu đến stack trace và việc nhận diện điểm nóng
+# Impact of Sampling Mechanisms on Stack Traces and Hotspot Identification
 
-> **Chương:** Lấy mẫu JFR  
-> **Phạm vi module:** `JAVA_VERSION_JAVA25` — thực hành các khả năng Java hiện đại còn áp dụng, trong đó JDK Flight Recorder (JFR) hỗ trợ quan sát hiệu năng, CPU, thread, GC và hành vi runtime để đánh giá ứng dụng Java 25.  
-> **Mục tiêu:** Hiểu cơ chế lấy mẫu stack trace, tác động của sampling period và stack depth, cách đọc call tree/hot methods, giới hạn khi suy luận điểm nóng, và khi nào cần dùng CPU-time profiling hoặc method tracing có instrumentation.  
-> **Mốc cập nhật:** Java 25 (JEP 518, 509, 520) và các thay đổi liên quan đến JFR trong JDK 27. Bài chỉ dùng công cụ JFR hiện hành; không dùng hướng dẫn JFR cũ yêu cầu mở commercial features hay cờ chẩn đoán không còn cần thiết.
+> **Chapter:** JFR Sampling  
+> **Module Scope:** `JAVA_VERSION_JAVA25` — practicing applicable modern Java capabilities, where JDK Flight Recorder (JFR) supports observing performance, CPU, threads, GC, and runtime behavior to evaluate Java 25 applications.  
+> **Objective:** Understand stack trace sampling mechanisms, the impact of sampling period and stack depth, how to read call trees and hot methods, limitations when inferring hotspots, and when to use CPU-time profiling or instrumented method tracing.  
+> **Update Milestone:** Java 25 (JEPs 518, 509, 520) and JFR-related changes in JDK 27. This lesson uses current JFR tools only; do not follow legacy JFR guides requiring commercial feature flags or obsolete diagnostic options.
 
-Khi một ứng dụng Java chậm, câu hỏi thường gặp là: **thời gian đang tiêu tốn ở method nào, qua đường gọi nào và trên thread nào?** JFR trả lời câu hỏi đó bằng nhiều loại dữ liệu. Một trong những nguồn quan trọng là **execution sampling**: JVM định kỳ ghi lại stack trace của các thread đang chạy Java code. Khi tổng hợp nhiều mẫu, ta có thể thấy method nào xuất hiện thường xuyên trong các stack và có khả năng đang tiêu thụ phần lớn thời gian CPU.
+When a Java application is slow, a common question is: **which method is consuming time, along which call path, and on which thread?** JFR answers this using multiple data sources. A major source is **execution sampling**: the JVM periodically records stack traces of threads running Java code. By aggregating many samples, we can see which methods appear frequently on stacks and likely consume most CPU time.
 
-Sampling có ưu điểm là không phải chèn bộ đếm vào từng method call. Tuy nhiên, nó là phép đo thống kê: mỗi sample chỉ là một lát cắt tại một thời điểm. Vì vậy, số mẫu không phải số lần gọi method, stack trace không phải bản ghi mọi lời gọi, và một method chạy rất ngắn có thể không xuất hiện trong recording.
+Sampling has the advantage of not inserting counters into every method call. However, it is a statistical measurement: each sample is only a snapshot at one instant. Thus, sample count is not invocation count, a stack trace is not a log of every call, and very short methods may never appear in a recording.
 
-Java 25 còn cải thiện cách JFR lấy stack bằng **JEP 518 — JFR Cooperative Sampling**, bổ sung **JEP 509 — JFR CPU-Time Profiling** (experimental, Linux) và **JEP 520 — JFR Method Timing & Tracing**. Hiểu đúng vai trò của từng cơ chế giúp chọn dữ liệu phù hợp thay vì diễn giải một flame graph như kết quả đo tuyệt đối.
+Java 25 further improves how JFR captures stacks via **JEP 518 — JFR Cooperative Sampling**, and adds **JEP 509 — JFR CPU-Time Profiling** (experimental, Linux) and **JEP 520 — JFR Method Timing & Tracing**. Understanding the role of each mechanism helps you choose appropriate data rather than treating a flame graph as an absolute measurement.
 
-## 1. Sampling ghi nhận điều gì?
+## 1. What Does Sampling Record?
 
-Trong một lần execution sample, JFR ghi lại snapshot stack của một thread đang thực thi Java code. Stack cho biết method hiện tại và các caller đang dẫn tới vị trí đó.
+During an execution sample, JFR captures a stack snapshot of a thread executing Java code. The stack shows the active method and the callers leading to that point.
 
-Ví dụ một mẫu có thể biểu diễn đường gọi:
+For example, one sample might show a call path:
 
 ```text
 com.acme.order.OrderService.calculateTotal()
@@ -24,135 +24,135 @@ com.acme.order.OrderService.calculateTotal()
       ...
 ```
 
-Nếu method `calculateTotal` xuất hiện trong nhiều mẫu của nhiều request, đó là tín hiệu đáng điều tra. Tuy nhiên, sample chỉ ghi nhận **method đang hoạt động tại thời điểm lấy mẫu**, không ghi mọi method đã được gọi trước hoặc sau thời điểm đó.
+If `calculateTotal` appears across many samples from many requests, it is a signal worth investigating. However, a sample records only **methods active at the sampling instant**, not every method invoked before or after that moment.
 
-JFR có các event quan trọng:
+Key JFR events:
 
-| Event | Dữ liệu | Dùng để |
+| Event | Data | Used For |
 |---|---|---|
-| `jdk.ExecutionSample` | Snapshot stack của thread đang chạy Java code | Nhận diện hot methods, call tree và flame graph |
-| `jdk.NativeMethodSample` | Snapshot của thread đang ở native code | Bổ sung góc nhìn về native execution trong cấu hình/runtime hỗ trợ |
-| `jdk.CPUTimeSample` | CPU-time sample, có thể bao gồm Java và native code | Phân tích CPU-time chính xác hơn trên Linux; experimental từ JDK 25 |
-| `jdk.ThreadCPULoad` | Ước lượng tải CPU theo thread | Xác định thread tiêu thụ CPU; kết hợp với method samples |
-| `jdk.CPULoad` | CPU load của JVM và máy | Phân biệt JVM đang bận CPU hay máy đang bận bởi process khác |
+| `jdk.ExecutionSample` | Stack snapshot of a thread running Java code | Identifying hot methods, call trees, and flame graphs |
+| `jdk.NativeMethodSample` | Snapshot of a thread in native code | Supplementing insight into native execution on supported configurations/runtimes |
+| `jdk.CPUTimeSample` | CPU-time sample, potentially covering Java and native code | More accurate CPU-time analysis on Linux; experimental as of JDK 25 |
+| `jdk.ThreadCPULoad` | Estimated CPU load per thread | Identifying CPU-consuming threads; combined with method samples |
+| `jdk.CPULoad` | JVM and machine CPU load | Distinguishing whether the JVM is CPU-busy or another process is consuming host CPU |
 
-Trong bài, `jdk.ExecutionSample` là nền tảng để học sampling và stack trace. `jdk.CPUTimeSample` và method tracing được dùng để giải thích những trường hợp mà execution sampling chưa đủ.
+In this lesson, `jdk.ExecutionSample` is the foundation for learning sampling and stack traces. `jdk.CPUTimeSample` and method tracing are used to explain cases where execution sampling alone is insufficient.
 
-### Sampling khác event duration như thế nào?
+### How Does Sampling Differ from Duration Events?
 
-- **Sampling:** chụp stack tại các thời điểm rời rạc; phù hợp tìm phần code nóng trong workload dài.
-- **Duration event:** ghi nhận một sự kiện có thời gian bắt đầu/kết thúc, ví dụ socket read, monitor wait, file I/O; phù hợp tìm thời gian chờ.
-- **Method tracing:** dùng instrumentation để ghi nhận các lần thực thi method được chọn; phù hợp điều tra sâu một số method, đổi lại có overhead lớn hơn sampling.
+- **Sampling:** captures stacks at discrete instants; suited for finding hot code in longer workloads.
+- **Duration events:** record an event with start/end times, such as socket reads, monitor waits, or file I/O; suited for finding wait times.
+- **Method tracing:** uses instrumentation to record executions of selected methods; suited for deep inspection of specific methods at the cost of higher overhead than sampling.
 
-Không dùng execution sample để kết luận một thread bị block lâu. Thread đang chờ I/O, ngủ hoặc đợi lock thường không nằm trong nhóm thread được `jdk.ExecutionSample` lấy mẫu.
+Do not use execution samples to conclude that a thread was blocked for a long time. Threads waiting on I/O, sleeping, or waiting on locks are typically not sampled by `jdk.ExecutionSample`.
 
-## 2. JEP 518: cooperative sampling cải thiện stack trace ra sao?
+## 2. JEP 518: How Cooperative Sampling Improves Stack Traces
 
-Trước đây, lấy stack của một thread đang chạy bất đồng bộ đặt ra hai yêu cầu khó cân bằng:
+Previously, asynchronously capturing the stack of a running thread posed two competing demands:
 
-1. Stack phải ở trạng thái an toàn để JVM có thể đi qua các frame và đọc metadata.
-2. Mẫu phải đại diện cho vị trí thực sự đang chạy, tránh chỉ phản ánh những vị trí gần safepoint.
+1. The stack must be in a safe state for the JVM to walk frames and read metadata.
+2. Samples must represent the actual executing location rather than skewing toward points near safepoints.
 
-Một **safepoint** là vị trí/trạng thái mà JVM có thể dừng thread an toàn để thực hiện công việc runtime. Nếu chỉ lấy stack ở safepoint, mẫu có thể bị **safepoint bias**: các điểm code có safepoint dễ được ghi nhận hơn các điểm khác. Nếu cố đi stack tại vị trí bất kỳ, stack walker có thể gặp frame hoặc metadata chưa an toàn.
+A **safepoint** is a location/state where the JVM can safely pause threads to perform runtime work. If stacks are captured only at safepoints, samples can suffer from **safepoint bias**: code points with safepoints are recorded more readily than others. Trying to walk stacks at arbitrary locations risks encountering unsafe frames or incomplete metadata.
 
-**JEP 518 — JFR Cooperative Sampling** cải thiện cách này bằng việc cho sampler và thread được lấy mẫu phối hợp. JFR thực hiện stack walking tại safepoint, đồng thời giảm safepoint bias để mẫu phản ánh execution tốt hơn. Kết quả là sampling ổn định hơn và giảm rủi ro khi đọc stack bất đồng bộ.
+**JEP 518 — JFR Cooperative Sampling** improves this by having the sampler and the sampled thread cooperate. JFR performs stack walking at safepoints while reducing safepoint bias so samples better reflect actual execution. The result is more stable sampling and lower risk when reading stacks asynchronously.
 
-Điều đó không có nghĩa mọi vị trí code đều được lấy mẫu với xác suất hoàn toàn bằng nhau. Sampling vẫn là thống kê; cooperative sampling **giảm bias**, không biến recording thành trace đầy đủ mọi instruction hoặc method call.
+This does not mean every code location is sampled with strictly equal probability. Sampling remains statistical; cooperative sampling **reduces bias** rather than turning a recording into a complete trace of every instruction or method call.
 
-### Tác động thực tế đến stack trace
+### Practical Impact on Stack Traces
 
-| Khía cạnh | Ý nghĩa của cooperative sampling |
+| Aspect | Significance of Cooperative Sampling |
 |---|---|
-| An toàn khi đọc stack | Stack walking được giới hạn vào trạng thái an toàn của JVM |
-| Tính ổn định | Giảm nguy cơ lỗi do đi stack ở vị trí không có metadata phù hợp |
-| Safepoint bias | Giảm xu hướng mẫu tập trung vào các điểm gần safepoint |
-| Độ chính xác | Mẫu đại diện tốt hơn cho vị trí thực thi, nhưng vẫn là ước lượng |
-| Nhận diện hot method | Call tree/flame graph có cơ sở tốt hơn khi cộng dồn nhiều mẫu |
+| Stack reading safety | Stack walking is restricted to safe JVM states |
+| Stability | Reduces risk of errors from walking stacks without valid metadata |
+| Safepoint bias | Reduces the tendency for samples to cluster near safepoints |
+| Representativeness | Samples better reflect execution points, though still an estimate |
+| Hot method identification | Call trees/flame graphs rest on firmer ground across many samples |
 
-JEP 518 được tích hợp trong JDK 25. Đây là cải tiến của cơ chế JFR, không phải API preview mà ứng dụng phải bật bằng `--enable-preview`.
+JEP 518 is integrated into JDK 25. It is an internal JFR mechanism improvement, not a preview API requiring `--enable-preview`.
 
-## 3. Sampling period ảnh hưởng đến độ chi tiết và khả năng nhận diện điểm nóng
+## 3. Sampling Period Affects Granularity and Hotspot Visibility
 
-**Sampling period** là khoảng thời gian cấu hình giữa các lần lấy mẫu. Với event `jdk.ExecutionSample`, JDK 25 có cấu hình thường gặp:
+**Sampling period** is the configured interval between samples. For `jdk.ExecutionSample`, JDK 25 commonly configures:
 
-| JFR configuration | Period của `jdk.ExecutionSample` | Mục tiêu |
+| JFR Configuration | `jdk.ExecutionSample` Period | Goal |
 |---|---:|---|
-| `default.jfc` | 20 ms | Recording liên tục, ít dữ liệu hơn |
-| `profile.jfc` | 10 ms | Profiling ngắn hạn, chi tiết hơn |
+| `default.jfc` | 20 ms | Continuous recording, lower data volume |
+| `profile.jfc` | 10 ms | Short-term profiling, finer detail |
 
-Giá trị cụ thể có thể thay đổi theo JDK distribution hoặc file cấu hình tùy chỉnh. Kiểm tra `JAVA_HOME/lib/jfr/default.jfc` và `profile.jfc` của runtime đang chạy nếu cần xác nhận chính xác.
+Exact values can vary by JDK distribution or custom configuration files. Inspect `JAVA_HOME/lib/jfr/default.jfc` and `profile.jfc` on your target runtime to confirm exact settings.
 
-### Period ngắn
+### Short Periods
 
-Ví dụ 5 ms thay cho 20 ms:
+For example, 5 ms instead of 20 ms:
 
-- Có nhiều cơ hội ghi nhận method ngắn hoặc nhánh chỉ chạy trong một khoảng thời gian nhỏ.
-- Call tree có thể chi tiết hơn do thu được nhiều sample hơn.
-- File recording và số event tăng.
-- Chi phí sampling, stack walking và xử lý dữ liệu có thể tăng; phải benchmark trên workload thực.
+- More opportunity to capture short methods or branches that run briefly.
+- Call trees can be more detailed due to higher sample counts.
+- Recording file size and event count increase.
+- Sampling, stack walking, and processing costs may rise; benchmark on real workloads.
 
-### Period dài
+### Long Periods
 
-Ví dụ 50 ms:
+For example, 50 ms:
 
-- Ít event hơn, file nhỏ hơn và overhead thường thấp hơn.
-- Một method chạy trong thời gian ngắn có thể không xuất hiện trong mẫu.
-- Hotspot vẫn có thể nhận diện nếu workload ổn định và method chiếm thời gian đáng kể.
-- Khó phân tích các đoạn tải ngắn hoặc biến động nhanh.
+- Fewer events, smaller files, and generally lower overhead.
+- Short-lived methods may not appear in samples at all.
+- Hotspots can still be identified if the workload is steady and a method dominates time.
+- Harder to analyze brief load bursts or rapidly fluctuating workloads.
 
-### Minh họa về xác suất bỏ lỡ method ngắn
+### Illustration of Missing Short Methods
 
-Giả sử một method chỉ chạy trong 2 ms, nhưng sample được lấy mỗi 20 ms. Nếu method đó không xuất hiện đúng lúc lấy mẫu, recording có thể không ghi nhận nó. Nếu method chạy hàng nghìn lần và tổng thời gian cộng dồn lớn, xác suất xuất hiện trong sample tăng lên.
+Suppose a method runs for only 2 ms, while samples are taken every 20 ms. If that method does not happen to be executing at the sampling instant, the recording may miss it. If the method runs thousands of times and accumulates substantial total time, the probability of appearing in samples increases.
 
 ```mermaid
 flowchart TD
-    A[Chọn sampling period] --> B{Workload cần quan sát}
-    B -->|Hot method chạy lâu| C[Period vừa phải có thể đủ]
-    B -->|Method ngắn / tải biến động| D[Cân nhắc period ngắn hơn]
-    C --> E[Đo overhead và kiểm tra số mẫu]
+    A[Choose sampling period] --> B{Workload to observe}
+    B -->|Long-running hot methods| C[Moderate period may suffice]
+    B -->|Short methods / bursty load| D[Consider shorter period]
+    C --> E[Measure overhead and check sample count]
     D --> E
-    E --> F[Đọc call tree và đối chiếu metric]
-    F --> G[Không coi sample count là call count]
+    E --> F[Read call tree and correlate metrics]
+    F --> G[Do not treat sample count as call count]
 ```
 
-**Không đặt period ngắn nhất chỉ để có nhiều dữ liệu.** Mục tiêu là đủ mẫu để nhận diện xu hướng với overhead chấp nhận được. Hãy bắt đầu bằng `profile.jfc` trong khoảng thời gian ngắn, sau đó mới điều chỉnh period khi có câu hỏi cụ thể.
+**Do not set the shortest possible period just to gather more data.** The goal is collecting enough samples to spot trends at an acceptable overhead. Start with `profile.jfc` for a short duration, then adjust the period only for specific questions.
 
-## 4. Sample count không phải số lần gọi method
+## 4. Sample Count Is Not Method Call Count
 
-Đây là lỗi diễn giải phổ biến nhất khi xem hot methods.
+This is the most common misinterpretation when inspecting hot methods.
 
-Giả sử recording có 10.000 execution samples. Một method xuất hiện ở frame đầu của 4.000 mẫu. Ta có thể nói method này chiếm khoảng 40% số mẫu trong tập dữ liệu đã thu, nhưng **không thể nói method được gọi đúng 4.000 lần**.
+Suppose a recording has 10,000 execution samples. One method appears in the top frame of 4,000 samples. We can say this method accounts for roughly 40% of samples in the collected dataset, but **we cannot say the method was called exactly 4,000 times**.
 
-Một method có thể:
+A method might:
 
-- Được gọi 10 lần, mỗi lần mất 1 giây, và xuất hiện rất nhiều sample.
-- Được gọi 1 triệu lần, mỗi lần mất 1 microsecond, nhưng hầu như không xuất hiện.
-- Chạy trên nhiều thread, mỗi thread có stack sample riêng.
-- Bị inline bởi JIT, khiến cách biểu diễn frame khác với call graph ở source code.
+- Be called 10 times, taking 1 second each, and appear in many samples.
+- Be called 1 million times, taking 1 microsecond each, and barely appear.
+- Run across multiple threads, each with its own stack samples.
+- Be inlined by the JIT compiler, making frame representation differ from the source-level call graph.
 
-Sample count hữu ích để ước lượng tỷ trọng thời gian thực thi trong nhóm thread đang được lấy mẫu, không phải số invocation chính xác.
+Sample counts help estimate relative execution time across sampled threads, not exact invocation counts.
 
-### Ví dụ cách diễn giải
+### Interpretation Example
 
-| Method | Số mẫu | Tỷ lệ trong 10.000 mẫu | Diễn giải hợp lý |
+| Method | Sample Count | Share of 10,000 Samples | Reasonable Interpretation |
 |---|---:|---:|---|
-| `calculateHash` | 4.000 | 40% | Có thể là điểm nóng CPU đáng điều tra |
-| `parsePayload` | 2.500 | 25% | Đóng góp đáng kể vào thời gian thực thi được lấy mẫu |
-| `validateRequest` | 1.000 | 10% | Có thể tối ưu, nhưng cần xem call path và yêu cầu nghiệp vụ |
-| Các method khác | 2.500 | 25% | Phần còn lại của workload |
+| `calculateHash` | 4,000 | 40% | Likely a CPU hotspot worth investigating |
+| `parsePayload` | 2,500 | 25% | Contributes significantly to sampled execution time |
+| `validateRequest` | 1,000 | 10% | Potentially optimizable, but check call paths and business requirements |
+| Other methods | 2,500 | 25% | Remaining portion of the workload |
 
-Không kết luận `calculateHash` được gọi 4.000 lần. Muốn biết số lần gọi thực tế, cần instrumentation/counter phù hợp hoặc event method timing được cấu hình theo mục tiêu.
+Do not conclude `calculateHash` was called 4,000 times. To obtain actual call counts, use appropriate instrumentation/counters or targeted method timing events.
 
-## 5. Stack trace sâu đến đâu? Vai trò của stack depth và frame metadata
+## 5. How Deep Are Stack Traces? Role of Stack Depth and Frame Metadata
 
-JFR ghi stack trace thành các frame. Mỗi frame có thể cung cấp:
+JFR records stack traces as frames. Each frame can provide:
 
-- Method và declaring type.
-- Line number nếu metadata cho phép.
+- Method and declaring type.
+- Line number if metadata permits.
 - Bytecode index (BCI).
-- Loại frame, ví dụ interpreted, JIT compiled hoặc inlined.
+- Frame type, such as interpreted, JIT compiled, or inlined.
 
-JFR có **stack depth mặc định 64 method calls**. Nếu stack dài hơn, phần sâu hơn có thể bị cắt. Có thể thay đổi khi khởi động JVM:
+JFR has a **default stack depth of 64 method calls**. If a stack is deeper, lower frames may be truncated. You can change this at JVM startup:
 
 ```bash
 java -XX:FlightRecorderOptions:stackdepth=96 \
@@ -160,30 +160,30 @@ java -XX:FlightRecorderOptions:stackdepth=96 \
   -cp app.jar com.acme.Main
 ```
 
-Chỉ tăng stack depth khi recording cho thấy stack bị cắt và phần sâu hơn thực sự cần cho chẩn đoán. Giá trị lớn hơn 64 có thể tăng overhead và giảm hiệu năng; không tăng tùy tiện trên production.
+Increase stack depth only when recordings show truncated stacks and the deeper frames are genuinely required for diagnosis. Values above 64 can increase overhead and degrade performance; do not raise it arbitrarily in production.
 
-### Inline và frame trong JIT
+### Inlining and Frames Under JIT
 
-JIT có thể inline một method vào caller để tối ưu. Khi phân tích, một số frame có thể được biểu diễn là inlined frame. Vì vậy:
+The JIT compiler can inline a method into its caller for optimization. During analysis, some frames may appear as inlined frames. Therefore:
 
-- Stack trace không nhất thiết giống hệt call stack quan sát bằng debugger ở mọi thời điểm.
-- Một method không hiện thành frame riêng không chứng minh nó chưa được gọi.
-- Cần xem loại frame, BCI và line number khi đọc sample.
-- Nếu nghi ngờ thiếu frame do stack depth, kiểm tra giới hạn stack depth trước khi kết luận sampling sai.
+- Stack traces do not always match debugger call stacks at every instant.
+- A method not appearing as a standalone frame does not prove it was not called.
+- Inspect frame type, BCI, and line number when reading samples.
+- If missing frames are suspected due to depth limits, verify the stack depth setting before concluding sampling failed.
 
-### Bật stack trace cho event
+### Enabling Stack Traces for Events
 
-Các event có setting `stackTrace`. Cấu hình JFR chuẩn cho profiling bật stack trace cho các event cần thiết; file `.jfc` tùy chỉnh có thể tắt để giảm lượng dữ liệu. Nếu event có mặt nhưng thiếu stack, kiểm tra setting của event đó thay vì chỉ tăng stack depth.
+Events have a `stackTrace` setting. Standard profiling JFR configurations enable stack traces for relevant events; custom `.jfc` files may disable them to reduce volume. If an event is present but lacks stacks, check that event's settings rather than just raising stack depth.
 
-## 6. Đọc hot methods, call tree và flame graph
+## 6. Reading Hot Methods, Call Trees, and Flame Graphs
 
-Một sample thường chứa chuỗi method từ điểm đang thực thi lên các caller. Khi tổng hợp nhiều mẫu:
+A sample typically contains a chain of methods from the executing point up through callers. When aggregating many samples:
 
-- **Hot methods:** nhóm các mẫu theo method để thấy method xuất hiện nhiều.
-- **Call tree:** nhóm theo quan hệ caller/callee, giúp tìm đường gọi đưa execution vào điểm nóng.
-- **Flame graph:** biểu diễn stack sample theo chiều rộng tỷ lệ với số mẫu; bề rộng lớn biểu thị nhiều sample hơn.
+- **Hot methods:** groups samples by method to show which methods appear most often.
+- **Call tree:** groups by caller/callee relationships, revealing paths leading into hotspots.
+- **Flame graph:** visualizes stack samples with width proportional to sample count; wider bars indicate more samples.
 
-Ví dụ một call tree giả định:
+Example hypothetical call tree:
 
 ```text
 OrderController.createOrder                         100%
@@ -195,27 +195,27 @@ OrderController.createOrder                         100%
     AuditService.write                               10%
 ```
 
-Cách đọc:
+How to read it:
 
-- `PricingService.calculate` xuất hiện trong 65% mẫu của nhánh này.
-- `TaxCalculator.calculate` là một phần của đường tính giá và chiếm 45% tổng mẫu theo cây.
-- `InventoryService.reserve` chiếm 25% và có thể là một nhánh khác.
-- Không cộng tỷ lệ ở các tầng khác nhau như thể chúng là các phần độc lập: frame con là một phần thời gian nằm trong caller.
+- `PricingService.calculate` appears in 65% of samples in this branch.
+- `TaxCalculator.calculate` is part of pricing and accounts for 45% of total tree samples.
+- `InventoryService.reserve` accounts for 25% as a separate branch.
+- Do not sum percentages across parent and child levels as independent parts: child frames represent time spent inside their callers.
 
-### Vì sao phải đọc cả call tree thay vì chỉ hot method?
+### Why Read the Call Tree Instead of Hot Methods Alone?
 
-Một method có thể xuất hiện nhiều vì nhiều caller khác nhau. Nếu chỉ nhìn hot methods, ta biết method nóng nhưng chưa biết đường gọi nào gây tải. Call tree giúp trả lời:
+A method may appear frequently because many different callers invoke it. Looking only at hot methods tells you *which* method is hot, not *which call path* drives the load. A call tree helps answer:
 
-- Request path nào gọi method này?
-- Method có nóng trong mọi luồng hay chỉ một nhánh?
-- Có một caller lặp lại hoặc một vòng lặp gây ra nhiều execution?
-- Điểm nóng là business logic, serialization, framework hay thư viện?
+- Which request path calls this method?
+- Is the method hot across all flows or only one branch?
+- Is a repeated caller or loop driving excessive execution?
+- Is the hotspot in business logic, serialization, framework code, or a library?
 
-Hãy bắt đầu từ method có tỷ lệ cao, lần ngược lên caller, rồi đối chiếu với workload/endpoint cụ thể. Không tối ưu một method chỉ vì nó đứng đầu danh sách; phải xác nhận nó nằm trên luồng quan trọng và có thể cải thiện mà không làm thay đổi tính đúng đắn.
+Start from high-percentage methods, trace upward to callers, and correlate with specific endpoints/workloads. Never optimize a method solely because it tops a list; verify it lies on a critical path and can be improved without breaking correctness.
 
-## 7. Thực hành: ghi JFR profile và đọc stack sample
+## 7. Lab: Recording a JFR Profile and Inspecting Stack Samples
 
-Tạo workload CPU-bound đơn giản để có một method nóng dễ nhận diện.
+Create a simple CPU-bound workload with an easily identifiable hot method.
 
 File `CpuWorkload.java`:
 
@@ -251,272 +251,272 @@ public class CpuWorkload {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --release 25 CpuWorkload.java
 ```
 
-Chạy recording 30 giây với cấu hình profiling:
+Run a 30-second recording using the profiling configuration:
 
 ```bash
 java -XX:StartFlightRecording:settings=profile,duration=30s,filename=cpu-profile.jfr \
   CpuWorkload
 ```
 
-Ứng dụng chạy trong khoảng 90 giây; JFR ghi trong 30 giây đầu. Trong khoảng recording, `calculateHashLikeWork` được gọi lặp lại và nên xuất hiện trong execution samples.
+The application runs for roughly 90 seconds; JFR records the first 30 seconds. During recording, `calculateHashLikeWork` is invoked repeatedly and should appear in execution samples.
 
-Xem tóm tắt:
+View summary:
 
 ```bash
 jfr summary cpu-profile.jfr
 ```
 
-In event samples:
+Print sample events:
 
 ```bash
 jfr print --events jdk.ExecutionSample cpu-profile.jfr
 ```
 
-Có thể dùng JDK Mission Control để mở `cpu-profile.jfr`, xem tab Code, Hot Methods, Call Tree hoặc Flame Graph. Nếu dùng CLI có hỗ trợ view tương ứng, xem danh sách bằng:
+You can open `cpu-profile.jfr` in JDK Mission Control to view Code, Hot Methods, Call Tree, or Flame Graph tabs. If using CLI views where supported, list them with:
 
 ```bash
 jfr help view
 ```
 
-### Thử thay đổi period
+### Experimenting with Period Changes
 
-Chạy lại với period ngắn hơn:
+Re-run with a shorter period:
 
 ```bash
 java -XX:StartFlightRecording:settings=profile,jdk.ExecutionSample#period=5ms,duration=30s,filename=cpu-profile-5ms.jfr \
   CpuWorkload
 ```
 
-So sánh:
+Compare:
 
-- Số event `jdk.ExecutionSample`.
-- Kích thước recording.
-- Thời gian chạy và CPU overhead của workload.
-- Hot method/call tree có ổn định qua hai lần đo hay không.
+- Count of `jdk.ExecutionSample` events.
+- Recording file size.
+- Runtime and CPU overhead of the workload.
+- Whether hot methods/call tree remain consistent across both runs.
 
-Nếu profile 5 ms có nhiều sample hơn, đó là điều dự kiến. Nhưng không nhất thiết method ranking phải thay đổi; workload ổn định có thể vẫn cho cùng điểm nóng. Nếu ranking thay đổi mạnh, kiểm tra thời gian recording, warmup, tải nền, thread scheduling và tính đại diện của workload.
+If the 5 ms profile captures more samples, that is expected. However, method rankings need not change; a steady workload often yields the same hotspots. If rankings shift dramatically, examine recording duration, warmup, background load, thread scheduling, and workload representativeness.
 
-## 8. Cơ chế lấy mẫu có bỏ sót thread hoặc loại công việc nào không?
+## 8. Does Sampling Miss Certain Threads or Types of Work?
 
-Có. `jdk.ExecutionSample` tập trung vào thread đang thực thi Java code. Các thread đang:
+Yes. `jdk.ExecutionSample` focuses on threads actively executing Java code. Threads that are:
 
-- Chờ socket/network I/O.
-- Ngủ hoặc parked.
-- Chờ monitor/lock.
-- Chờ một task khác.
-- Thực thi trong native code.
+- Waiting on socket/network I/O.
+- Sleeping or parked.
+- Waiting on monitors/locks.
+- Waiting on another task.
+- Executing in native code.
 
-không được đại diện đầy đủ bởi event này. Vì thế, một recording có ít execution samples không có nghĩa ứng dụng nhàn rỗi; có thể các thread đang chờ I/O hoặc đồng bộ.
+are not fully represented by this event. Therefore, a recording with few execution samples does not mean the application was idle; threads may have been waiting on I/O or synchronization.
 
-Để phân tích nguyên nhân khác, kết hợp event phù hợp:
+To analyze other causes, combine appropriate events:
 
-| Hiện tượng | Event nên xem |
+| Symptom | Events to Inspect |
 |---|---|
-| Chờ socket đọc/ghi | `jdk.SocketRead`, `jdk.SocketWrite` |
-| Chờ file I/O | `jdk.FileRead`, `jdk.FileWrite` |
-| Chờ monitor/lock | `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait` |
-| Thread ngủ/park | `jdk.ThreadSleep`, `jdk.ThreadPark` |
-| CPU load theo JVM/máy | `jdk.CPULoad` |
-| CPU load theo thread | `jdk.ThreadCPULoad` |
-| CPU-time có cả native code trên Linux | `jdk.CPUTimeSample` (experimental) |
+| Waiting on socket read/write | `jdk.SocketRead`, `jdk.SocketWrite` |
+| Waiting on file I/O | `jdk.FileRead`, `jdk.FileWrite` |
+| Waiting on monitor/lock | `jdk.JavaMonitorEnter`, `jdk.JavaMonitorWait` |
+| Thread sleep/park | `jdk.ThreadSleep`, `jdk.ThreadPark` |
+| JVM/machine CPU load | `jdk.CPULoad` |
+| Per-thread CPU load | `jdk.ThreadCPULoad` |
+| CPU-time including native code on Linux | `jdk.CPUTimeSample` (experimental) |
 
-Oracle hướng dẫn dùng các event chờ để tìm thread-stalling. Nếu thread chính dành nhiều thời gian chờ socket, tối ưu CPU method có thể không làm request nhanh hơn; bottleneck nằm ở network hoặc dịch vụ phụ thuộc.
+Oracle recommends using waiting events to detect thread stalling. If the main thread spends most of its time waiting on sockets, optimizing Java CPU methods may not speed up requests; the bottleneck lies in the network or downstream dependency.
 
-## 9. JEP 509: CPU-Time Profiling khi Java gọi native code
+## 9. JEP 509: CPU-Time Profiling When Java Calls Native Code
 
-Trong JDK 25, **JEP 509 — JFR CPU-Time Profiling** bổ sung event `jdk.CPUTimeSample` để thu thập CPU-time samples chính xác hơn trên **Linux**. Event có thể ghi nhận cả thread đang chạy Java code và native code, chẳng hạn phần công việc bên trong một native method được gọi qua Foreign Function & Memory API.
+In JDK 25, **JEP 509 — JFR CPU-Time Profiling** adds the `jdk.CPUTimeSample` event to collect more accurate CPU-time samples on **Linux**. The event can capture threads running both Java code and native code, such as work inside a native method invoked via the Foreign Function & Memory API.
 
-Đây là tính năng **experimental**, tắt mặc định và chỉ dành cho Linux trong JDK 25. Nó không phải API preview, không cần `--enable-preview`, nhưng phải bật event rõ ràng.
+This feature is **experimental**, disabled by default, and Linux-only in JDK 25. It is not a preview API and does not require `--enable-preview`, but the event must be explicitly enabled.
 
-Ví dụ:
+Example:
 
 ```bash
 java -XX:StartFlightRecording:settings=profile,jdk.CPUTimeSample#enabled=true,duration=60s,filename=cpu-time.jfr \
   -cp app.jar com.acme.Main
 ```
 
-Sau recording:
+After the recording:
 
 ```bash
 jfr print --events jdk.CPUTimeSample cpu-time.jfr
 ```
 
-JDK 25 có thể cung cấp view tương ứng để xem hot methods từ CPU-time samples:
+JDK 25 may provide a corresponding view for CPU-time hot methods:
 
 ```bash
 jfr view cpu-time-hot-methods cpu-time.jfr
 ```
 
-### Khi nào cần CPU-Time Profiling?
+### When Is CPU-Time Profiling Needed?
 
-- Ứng dụng chạy trên Linux và CPU time bị tiêu thụ đáng kể trong native code.
-- Ứng dụng sử dụng FFM/JNI hoặc thư viện native mà execution samples thông thường chưa giải thích được.
-- Cần đối chiếu method samples với CPU time theo thread.
-- Đã xác nhận runtime/OS/provider hỗ trợ event experimental.
+- The application runs on Linux and significant CPU time is spent in native code.
+- The application uses FFM/JNI or native libraries where regular execution samples do not explain CPU consumption.
+- You need to correlate method samples with per-thread CPU time.
+- You have verified that the runtime/OS/provider supports the experimental event.
 
-Không thay toàn bộ execution sampling bằng CPU-time sampling. `jdk.ExecutionSample` vẫn phù hợp với profiling Java code trên nhiều nền tảng; `jdk.CPUTimeSample` là lựa chọn bổ sung, có giới hạn nền tảng và trạng thái experimental.
+Do not replace all execution sampling with CPU-time sampling. `jdk.ExecutionSample` remains suitable for cross-platform Java code profiling; `jdk.CPUTimeSample` is a complementary option with platform constraints and experimental status.
 
-## 10. JEP 520: Method Timing & Tracing khác sampling như thế nào?
+## 10. JEP 520: How Method Timing & Tracing Differs from Sampling
 
-**JEP 520 — JFR Method Timing & Tracing** bổ sung cơ chế timing/tracing method thông qua bytecode instrumentation. JFR có hai event chính:
+**JEP 520 — JFR Method Timing & Tracing** introduces method timing and tracing via bytecode instrumentation. JFR includes two main events:
 
-- `jdk.MethodTiming`: tổng hợp số lần gọi và thời gian method (ước lượng min/average/max theo cấu hình).
-- `jdk.MethodTrace`: ghi dấu các invocation được cấu hình để tracing, có thể giúp theo dõi một method cụ thể.
+- `jdk.MethodTiming`: aggregates call counts and method durations (approximating min/average/max as configured).
+- `jdk.MethodTrace`: records individual invocations configured for tracing, helping trace specific methods.
 
-Khác biệt quan trọng:
+Key differences:
 
-| Tiêu chí | Execution sampling | Method timing/tracing |
+| Criterion | Execution Sampling | Method Timing/Tracing |
 |---|---|---|
-| Cơ chế | Lấy stack snapshot theo period | Instrument bytecode của method được chọn |
-| Mục tiêu | Tìm vùng code nóng trên workload | Đo/tracing method cụ thể |
-| Số invocation chính xác | Không | Có dữ liệu invocation theo semantics của event được cấu hình |
-| Độ chi tiết | Thống kê theo sample | Chi tiết hơn ở method được instrument |
-| Overhead | Thường thấp với cấu hình chuẩn | Có thể cao hơn đáng kể nếu instrument rộng |
-| Cách dùng | Profiling tổng quan trước | Điều tra có mục tiêu sau khi đã khoanh vùng |
+| Mechanism | Periodically captures stack snapshots | Instruments bytecode of selected methods |
+| Goal | Find hot code regions across a workload | Measure/trace specific methods |
+| Exact invocation counts | No | Provides invocation data per configured event semantics |
+| Granularity | Statistical by sample | Detailed on instrumented methods |
+| Overhead | Usually low with standard configs | Can be significantly higher if instrumented broadly |
+| Usage | Broad profiling first | Targeted investigation after narrowing down |
 
-`jdk.MethodTiming` đo thời gian thực thi gần đúng, bao gồm cả delay trong thời gian method hoạt động, không chỉ CPU processing time. Vì vậy không diễn giải giá trị này là CPU time thuần. `jdk.MethodTrace` hữu ích khi cần biết invocation cụ thể và stack trace liên quan, nhưng nên giới hạn method/package được instrument để tránh overhead và lượng dữ liệu quá lớn.
+`jdk.MethodTiming` measures approximate execution duration, including delays while the method is active, not pure CPU processing time. Do not interpret this value as pure CPU time. `jdk.MethodTrace` is useful when specific invocations and associated stack traces are needed, but limit instrumented methods/packages to avoid excessive overhead and data volume.
 
-**Quy trình hợp lý:** bắt đầu bằng execution sampling để tìm điểm nóng; sau đó nếu cần, dùng method timing/tracing cho một số method đã xác định. Không bật tracing mọi method ngay từ đầu.
+**Sensible workflow:** start with execution sampling to find hotspots; then, if needed, apply method timing/tracing to a few identified methods. Do not enable tracing for all methods from the start.
 
-## 11. Overhead và lựa chọn cấu hình recording
+## 11. Overhead and Recording Configuration Choices
 
-JFR cung cấp hai cấu hình phổ biến:
+JFR provides two common configurations:
 
-| Cấu hình | Mục tiêu | Đặc điểm |
+| Configuration | Goal | Characteristics |
 |---|---|---|
-| `default.jfc` | Continuous recording | Thu thập tập event ít hơn, tác động thấp, phù hợp theo dõi dài hạn |
-| `profile.jfc` | Profiling trong khoảng thời gian ngắn | Thu thập nhiều dữ liệu hơn, gồm method sampling chi tiết hơn, overhead có thể cao hơn |
+| `default.jfc` | Continuous recording | Collects fewer events, low impact, suitable for long-term monitoring |
+| `profile.jfc` | Short-term profiling | Collects richer data including more detailed method sampling; overhead may be higher |
 
-Oracle ghi nhận recording profiling tiêu chuẩn với thiết lập mặc định thường có overhead dưới 2% ở nhiều ứng dụng, nhưng con số thực tế phụ thuộc workload, event bật thêm, sampling period, số thread và runtime. Không coi đây là cam kết overhead cho mọi hệ thống.
+Oracle notes that standard profiling recordings with default settings often incur under 2% overhead on many applications, though actual numbers depend on workload, added events, sampling period, thread count, and runtime. Do not treat this as an overhead guarantee for all systems.
 
-### Những yếu tố làm tăng overhead
+### Factors That Increase Overhead
 
-- Sampling period ngắn hơn.
-- Ghi stack trace sâu hơn.
-- Bật thêm nhiều event hoặc event duration với threshold thấp.
-- Instrument nhiều method bằng JEP 520.
-- Recording dài và giới hạn buffer/disk không phù hợp.
-- Workload có nhiều thread hoạt động đồng thời.
+- Shorter sampling periods.
+- Deeper stack trace limits.
+- Enabling many extra events or duration events with low thresholds.
+- Instrumenting many methods via JEP 520.
+- Long recordings with inadequate buffer/disk limits.
+- Workloads with high numbers of concurrently active threads.
 
-### Cách chọn cấu hình
+### How to Choose Settings
 
-1. Bắt đầu bằng `profile.jfc` trong thời gian ngắn để nhận diện hotspot.
-2. Nếu lượng sample thấp hoặc method ngắn bị bỏ lỡ, cân nhắc giảm period có kiểm soát.
-3. Nếu stack bị cắt, kiểm tra stack depth và chỉ tăng khi có bằng chứng.
-4. Nếu cần theo dõi liên tục, dùng `default.jfc` và bật thêm event cần thiết.
-5. Đo overhead trên môi trường staging hoặc canary trước khi áp dụng recording chuyên sâu cho production.
+1. Start with `profile.jfc` over a short window to identify hotspots.
+2. If sample counts are low or brief methods are missed, consider reducing the period in a controlled way.
+3. If stacks are truncated, check stack depth and increase only with evidence.
+4. For continuous monitoring, use `default.jfc` and enable only needed extra events.
+5. Measure overhead in staging or canary before applying intensive recordings to production.
 
-## 12. Những sai lầm khi diễn giải stack trace và hotspot
+## 12. Common Mistakes When Interpreting Stack Traces and Hotspots
 
-| Kết luận sai | Vì sao không chính xác | Cách diễn giải đúng |
+| Misinterpretation | Why It Is Incorrect | Correct Interpretation |
 |---|---|---|
-| Method có nhiều samples nghĩa là được gọi nhiều lần | Sample count phản ánh thời điểm quan sát, không phải invocation count | Method xuất hiện thường xuyên trong execution stack |
-| Method không xuất hiện nghĩa là không chạy | Method ngắn hoặc hiếm có thể bị bỏ lỡ giữa các lần lấy mẫu | Tăng thời gian/độ chi tiết recording hoặc dùng instrumentation có mục tiêu |
-| Thread không có samples nghĩa là không làm gì | Thread có thể đang chờ I/O, lock, sleep hoặc chạy native | Kiểm tra duration events, thread state và CPU-time profile |
-| Stack trace là call trace đầy đủ | JFR chỉ chụp snapshot tại thời điểm lấy mẫu | Đọc như các lát cắt thống kê của call path |
-| Period càng nhỏ càng tốt | Sample/event volume và overhead tăng | Chọn period theo câu hỏi và đo overhead |
-| JEP 518 loại bỏ mọi bias | JEP 518 giảm safepoint bias, không loại bỏ mọi sai lệch thống kê | Đánh giá số mẫu, workload và nhiều lần chạy |
-| Stack sâu hơn luôn hữu ích | Stack depth lớn tăng chi phí recording | Chỉ tăng khi stack hiện tại bị truncate |
-| Hot method chắc chắn là bottleneck người dùng cảm nhận | Method có thể nóng nhưng không nằm trên request quan trọng | Đối chiếu latency, endpoint, throughput và call path |
-| ExecutionSample đo native CPU đầy đủ | Event tập trung vào Java code đang chạy | Cân nhắc `jdk.CPUTimeSample` trên Linux hoặc event native phù hợp |
-| MethodTiming là CPU time | Event ghi thời gian method gần đúng, gồm delay | Phân biệt wall-clock method duration và CPU time |
+| Many samples on a method means it was called many times | Sample count reflects observation instants, not invocation count | The method appears frequently on execution stacks |
+| Method not appearing means it never ran | Short or rare methods can fall between sampling instants | Increase recording duration/detail or use targeted instrumentation |
+| Thread with no samples means it is idle | The thread may be waiting on I/O, locks, sleep, or running native code | Inspect duration events, thread states, and CPU-time profiles |
+| Stack trace is a complete call trace | JFR takes snapshots at sampling instants | Read as statistical slices of call paths |
+| Shorter period is always better | Sample/event volume and overhead increase | Choose period to fit the question and measure overhead |
+| JEP 518 eliminates all bias | JEP 518 reduces safepoint bias, not all statistical variance | Evaluate sample counts, workload, and multiple runs |
+| Deeper stacks are always helpful | Larger stack depth raises recording cost | Increase only when current stacks are truncated |
+| Top hot method is definitely the user-perceived bottleneck | A method can be hot without lying on critical requests | Correlate latency, endpoints, throughput, and call paths |
+| ExecutionSample fully measures native CPU | Event focuses on running Java code | Consider `jdk.CPUTimeSample` on Linux or appropriate native events |
+| MethodTiming is CPU time | Event records approximate method duration including delays | Distinguish wall-clock method duration from CPU time |
 
-## 13. JFR recording và dữ liệu nhạy cảm
+## 13. JFR Recordings and Sensitive Data
 
-File `.jfr` có thể chứa tên class/method, stack trace, đường dẫn, thông tin runtime và một số dữ liệu ứng dụng được ghi qua event. Cần kiểm soát quyền đọc file, thời gian lưu, nơi tải lên và cách chia sẻ recording ra ngoài nhóm vận hành.
+`.jfr` files can contain class/method names, stack traces, file paths, runtime details, and application data recorded via events. Control file read permissions, retention periods, upload targets, and how recordings are shared outside operations teams.
 
-Từ JDK 27, JFR có **in-process data redaction** cho command-line arguments và giá trị ban đầu của environment variables/system properties trước khi dữ liệu rời process. Đây là cải thiện bảo vệ dữ liệu khi recording. Tuy vậy, không suy luận rằng mọi custom event, log message, stack frame hoặc payload ứng dụng đều đã được làm sạch.
+Starting in JDK 27, JFR provides **in-process data redaction** for command-line arguments and initial values of environment variables/system properties before data leaves the process. This improves data protection during recording. However, do not assume every custom event, log message, stack frame, or application payload is sanitized.
 
-- Không đưa password, token hoặc secret vào command-line arguments nếu có thể tránh.
-- Không ghi payload nhạy cảm vào custom JFR event.
-- Chỉ chia sẻ recording theo chính sách dữ liệu của tổ chức.
-- Kiểm tra release JDK và redaction behavior thực tế của runtime; tính năng JDK 27 không mặc nhiên có ở JDK 25.
+- Avoid passing passwords, tokens, or secrets in command-line arguments whenever possible.
+- Never write sensitive payloads into custom JFR events.
+- Share recordings only according to organizational data policies.
+- Verify the JDK release and actual runtime redaction behavior; JDK 27 features are not automatically present in JDK 25.
 
-## 14. Thực hành tổng hợp: tìm điểm nóng và kiểm chứng giả thuyết
+## 14. End-to-End Lab: Finding Hotspots and Verifying Hypotheses
 
-Giả sử endpoint tạo báo cáo bị chậm khi có nhiều dữ liệu. Bạn nghi ngờ ba vị trí:
+Suppose a report-generation endpoint slows down under large payloads. You suspect three places:
 
-- `ReportService.aggregate` tính tổng.
-- `JsonMapper.serialize` chuyển đổi dữ liệu.
-- `DatabaseClient.fetch` chờ database.
+- `ReportService.aggregate` computing totals.
+- `JsonMapper.serialize` converting data.
+- `DatabaseClient.fetch` waiting on the database.
 
-### Bước 1: Ghi profile đại diện
+### Step 1: Capture a Representative Profile
 
-Dùng `profile.jfc` trong thời gian có tải đại diện:
+Use `profile.jfc` under representative load:
 
 ```bash
 java -XX:StartFlightRecording:settings=profile,duration=120s,filename=report-profile.jfr \
   -jar report-service.jar
 ```
 
-Trong 120 giây, tạo tải có kiểm soát: gọi endpoint với nhiều kích thước dữ liệu, đồng thời giữ tỷ lệ request gần với production.
+Over those 120 seconds, generate controlled traffic: call the endpoint with varying payload sizes while keeping request ratios similar to production.
 
-### Bước 2: Xem hot methods và call tree
+### Step 2: Inspect Hot Methods and Call Tree
 
-Mở `report-profile.jfr` bằng JDK Mission Control. Tìm method có tỷ lệ sample cao, sau đó xem caller tree:
+Open `report-profile.jfr` in JDK Mission Control. Locate methods with high sample percentages, then inspect their caller tree:
 
-- Nếu `ReportService.aggregate` nóng, kiểm tra vòng lặp, cấu trúc dữ liệu và độ phức tạp thuật toán.
-- Nếu `JsonMapper.serialize` nóng, kiểm tra allocation, reflection, schema và kích thước payload.
-- Nếu `DatabaseClient.fetch` không có execution samples nhưng request vẫn chậm, kiểm tra `jdk.SocketRead` và các wait events; thời gian chậm có thể nằm ở I/O chứ không phải CPU.
+- If `ReportService.aggregate` is hot, check loops, data structures, and algorithmic complexity.
+- If `JsonMapper.serialize` is hot, check allocations, reflection, schemas, and payload size.
+- If `DatabaseClient.fetch` shows no execution samples yet requests are slow, check `jdk.SocketRead` and wait events; the delay may be I/O rather than CPU.
 
-### Bước 3: Kiểm tra CPU load theo thread
+### Step 3: Check Per-Thread CPU Load
 
-Đối chiếu `jdk.CPULoad` và `jdk.ThreadCPULoad`:
+Cross-reference `jdk.CPULoad` and `jdk.ThreadCPULoad`:
 
-- CPU JVM cao và thread request có nhiều samples: có khả năng bottleneck CPU.
-- CPU JVM thấp nhưng latency cao: kiểm tra network/database/lock/wait.
-- CPU máy cao nhưng CPU JVM thấp: có thể process khác chiếm CPU.
+- High JVM CPU and many samples on request threads: likely a CPU bottleneck.
+- Low JVM CPU but high latency: check network/database/locks/waits.
+- High host CPU but low JVM CPU: another process may be hogging CPU.
 
-### Bước 4: Điều tra sâu method đã khoanh vùng
+### Step 4: Deep-Dive into the Isolated Method
 
-Nếu `ReportService.aggregate` thực sự là điểm nóng nhưng cần số invocation và timing theo method, cấu hình `jdk.MethodTiming`/`jdk.MethodTrace` có filter hẹp cho method/package liên quan. So sánh kết quả với execution samples và đo overhead.
+If `ReportService.aggregate` is indeed the hotspot and you need invocation counts and per-method timing, configure `jdk.MethodTiming`/`jdk.MethodTrace` with a narrow filter for the relevant method/package. Compare results against execution samples and measure overhead.
 
-### Bước 5: Đo lại sau tối ưu
+### Step 5: Re-Measure After Optimization
 
-Sau khi thay đổi thuật toán hoặc cấu trúc dữ liệu, ghi lại cùng workload, cùng thời lượng và cùng JDK. So sánh:
+After changing an algorithm or data structure, re-record with the identical workload, duration, and JDK. Compare:
 
-- p50/p95/p99 latency của endpoint.
-- CPU load và throughput.
-- Tỷ lệ sample của các hot methods.
-- Số lượng sample và recording size.
+- Endpoint p50/p95/p99 latency.
+- CPU load and throughput.
+- Sample share of hot methods.
+- Sample counts and recording size.
 - GC/allocation/lock/I/O events.
 
-Nếu tỷ lệ sample của method giảm nhưng endpoint latency không giảm, có thể bottleneck đã chuyển sang I/O hoặc method khác. Kết quả tối ưu cần được đánh giá theo mục tiêu người dùng, không chỉ một flame graph.
+If a method's sample share drops yet endpoint latency does not improve, the bottleneck may have shifted to I/O or another method. Optimization results must be evaluated against user-facing goals, not just a flame graph.
 
-## 15. Checklist khi review một JFR profile
+## 15. Checklist When Reviewing a JFR Profile
 
-- [ ] Recording dùng đúng JDK version và workload đại diện.
-- [ ] Chọn `default.jfc` hay `profile.jfc` phù hợp mục tiêu.
-- [ ] Ghi rõ sampling period và stack depth.
-- [ ] Xác nhận event `jdk.ExecutionSample` có được bật và có stack trace.
-- [ ] Thu đủ thời gian để có sample count có ý nghĩa.
-- [ ] Đọc hot methods cùng call tree/flame graph.
-- [ ] Không diễn giải sample count thành invocation count.
-- [ ] Kiểm tra các thread chờ I/O/lock thay vì chỉ nhìn CPU samples.
-- [ ] Xem xét JEP 509 khi cần CPU-time và native stack trên Linux.
-- [ ] Dùng JEP 520 có mục tiêu nếu cần method timing/tracing sâu.
-- [ ] Đánh giá overhead và recording size.
-- [ ] Bảo vệ file JFR và kiểm tra dữ liệu nhạy cảm trước khi chia sẻ.
-- [ ] Benchmark trước/sau tối ưu trên cùng workload.
+- [ ] Recording uses the matching JDK version and a representative workload.
+- [ ] `default.jfc` or `profile.jfc` chosen appropriately for the goal.
+- [ ] Sampling period and stack depth documented.
+- [ ] Confirmed `jdk.ExecutionSample` is enabled and has stack traces.
+- [ ] Recorded long enough for meaningful sample counts.
+- [ ] Read hot methods alongside call trees/flame graphs.
+- [ ] Did not interpret sample counts as invocation counts.
+- [ ] Checked threads waiting on I/O/locks rather than CPU samples alone.
+- [ ] Considered JEP 509 when CPU-time and native stacks are needed on Linux.
+- [ ] Used JEP 520 selectively if deep method timing/tracing was needed.
+- [ ] Evaluated overhead and recording size.
+- [ ] Protected JFR files and checked for sensitive data before sharing.
+- [ ] Benchmarked before and after optimization under identical workloads.
 
-## 16. Nguồn tham khảo chính thức
+## 16. Official References
 
-1. [JDK 25 Release Notes — Monitoring](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): trạng thái JEP 509, JEP 518 và JEP 520 trong JDK 25.
-2. [JDK 25 Significant Changes — JFR](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): mô tả cooperative sampling, CPU-time profiling và method timing/tracing.
-3. [JEP 518 — JFR Cooperative Sampling](https://openjdk.org/jeps/518): thay đổi stack walking tại safepoint và giảm safepoint bias.
-4. [JEP 509 — JFR CPU-Time Profiling (Experimental)](https://openjdk.org/jeps/509): event CPU-time sampling trên Linux.
-5. [JEP 520 — JFR Method Timing & Tracing](https://openjdk.org/jeps/520): method instrumentation và các event timing/tracing.
-6. [Oracle — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html): hot methods, call tree, CPU load và thread-stalling events.
-7. [Oracle — JFR Configuration](https://docs.oracle.com/en/java/javase/25/jfapi/configuration.html): cấu hình event, period, threshold và stack trace.
-8. [Oracle — Printing Event Stack Trace](https://docs.oracle.com/en/java/javase/25/jfapi/printing-event-stack-trace.html): frame, method, line number, BCI và stack depth mặc định.
-9. [Oracle — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XX:StartFlightRecording` và event settings trên command line.
-10. [JDK 27 Release Notes — JFR In-Process Data Redaction](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): redaction command-line arguments, environment variables và system properties.
-11. [Java SE 25 — jdk.jfr.consumer](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): đọc event recording bằng Java API.
+1. [JDK 25 Release Notes — Monitoring](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): status of JEP 509, JEP 518, and JEP 520 in JDK 25.
+2. [JDK 25 Significant Changes — JFR](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-25.html): descriptions of cooperative sampling, CPU-time profiling, and method timing/tracing.
+3. [JEP 518 — JFR Cooperative Sampling](https://openjdk.org/jeps/518): changes to safepoint stack walking and safepoint bias reduction.
+4. [JEP 509 — JFR CPU-Time Profiling (Experimental)](https://openjdk.org/jeps/509): CPU-time sampling events on Linux.
+5. [JEP 520 — JFR Method Timing & Tracing](https://openjdk.org/jeps/520): method instrumentation and timing/tracing events.
+6. [Oracle — Troubleshoot Performance Issues Using Flight Recorder](https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html): hot methods, call trees, CPU load, and thread-stalling events.
+7. [Oracle — JFR Configuration](https://docs.oracle.com/en/java/javase/25/jfapi/configuration.html): configuring events, period, threshold, and stack traces.
+8. [Oracle — Printing Event Stack Trace](https://docs.oracle.com/en/java/javase/25/jfapi/printing-event-stack-trace.html): frames, methods, line numbers, BCI, and default stack depth.
+9. [Oracle — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-XX:StartFlightRecording` and command-line event settings.
+10. [JDK 27 Release Notes — JFR In-Process Data Redaction](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): redaction of command-line arguments, environment variables, and system properties.
+11. [Java SE 25 — jdk.jfr.consumer](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/package-summary.html): reading recording events via the Java API.
 
-**Điểm mấu chốt:** JFR sampling cung cấp các snapshot stack để nhận diện phần code nóng theo thống kê. JEP 518 làm stack sampling ổn định hơn và giảm safepoint bias; sampling period và stack depth quyết định độ chi tiết cùng chi phí; sample count không phải số lần gọi method. Khi cần CPU-time gồm native code trên Linux, xem xét JEP 509 (experimental); khi cần timing/tracing method cụ thể, dùng JEP 520 có chọn lọc. Luôn đối chiếu stack samples với latency, thread state và I/O events trước khi kết luận bottleneck.
+**Key takeaway:** JFR sampling provides stack snapshots to statistically identify hot code. JEP 518 makes stack sampling more stable and reduces safepoint bias; sampling period and stack depth determine granularity and cost; sample count is not method call count. When CPU-time including native code on Linux is needed, consider JEP 509 (experimental); when timing/tracing specific methods is needed, apply JEP 520 selectively. Always correlate stack samples with latency, thread states, and I/O events before concluding the bottleneck.

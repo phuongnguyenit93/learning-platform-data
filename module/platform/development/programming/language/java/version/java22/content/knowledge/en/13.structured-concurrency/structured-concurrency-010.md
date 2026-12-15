@@ -1,90 +1,90 @@
-# Kiểm tra tình huống thành công, thất bại từng phần, timeout và rò rỉ tác vụ
+# Testing Success, Partial Failure, Timeout, and Task Leaks
 
-## 1. Kiểm tra cả kết cục và vòng đời
+## 1. Verifying Both Outcomes and Lifecycle
 
-Một phương thức chạy đồng thời có thể trả đúng dữ liệu nhưng vẫn để công việc tiếp tục chạy ngoài vòng đời dự kiến. Vì vậy, kiểm thử Structured Concurrency cần quan sát ít nhất hai nhóm thuộc tính:
+A concurrent method can return the right data and still leave work running past its intended lifetime. Therefore, testing Structured Concurrency needs to observe at least two categories of properties:
 
-- **Kết cục:** dữ liệu nào được trả về, lỗi nào được truyền ra và timeout được phân loại thế nào.
-- **Vòng đời:** tác vụ nào đã chạy, tác vụ nào nhận yêu cầu hủy, bước dọn dẹp đã thực hiện chưa và còn luồng tác vụ sống sau khi đóng scope không.
+- **Outcomes:** what data is returned, what errors propagate, and how timeouts are classified.
+- **Lifecycle:** which tasks ran, which tasks received cancellation requests, whether cleanup executed, and whether any task threads remain alive after closing the scope.
 
-Bài thuộc chương Đồng thời có cấu trúc của module Java 22, nhưng giữ trọng tâm ở kiến thức còn áp dụng trong Java hiện đại. Structured Concurrency đã có ở Java 22 dưới dạng preview và tiếp tục thay đổi API. **Mã minh họa trong bài dùng JDK 27**, nơi tính năng vẫn là preview lần thứ bảy theo tài liệu đối chiếu ngày 25/11/2026. Xem [ghi chú phát hành JDK 27](https://www.oracle.com/java/technologies/javase/27all-relnotes.html).
+This article belongs to the Structured Concurrency chapter of the Java 22 module, while focusing on knowledge that still applies in modern Java. Structured Concurrency existed in Java 22 as a preview and continued changing its API. **The illustrative code in this article uses JDK 27**, where the feature remains in its seventh preview per reference documentation dated 2026-11-25. See [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html).
 
-Không dùng tên lớp, phương thức hay kiểu ngoại lệ từ các vòng preview cũ để suy ra hành vi của ví dụ JDK 27.
+Do not use class names, method names, or exception types from older preview rounds to infer the behavior of the JDK 27 examples.
 
-## 2. Xác định hợp đồng trước khi viết assertion
+## 2. Defining the Contract Before Writing Assertions
 
-Giả sử một phương thức tải hồ sơ và tồn kho để tạo dữ liệu trang. Cả hai thành phần đều bắt buộc.
+Suppose a method loads profile and inventory to construct page data. Both components are mandatory.
 
-Ma trận kiểm thử ban đầu:
+Initial test matrix:
 
-| Tình huống | Cách tạo có kiểm soát | Kết cục cần kiểm tra | Thuộc tính vòng đời |
+| Scenario | Controlled Setup | Outcome to Assert | Lifecycle Property |
 | --- | --- | --- | --- |
-| Tất cả thành công | Hai dependency trả dữ liệu xác định | Đối tượng tổng hợp chứa đúng cả hai giá trị | Các tác vụ đã kết thúc |
-| Một thành phần bắt buộc lỗi | Tác vụ A đã chạy và đang chờ; B ném lỗi đánh dấu | Lỗi gốc được giữ trong cause | A nhận hủy và chạy cleanup |
-| Báo cáo cho phép thất bại từng phần | Một nguồn trả dữ liệu, một nguồn ném lỗi | Giữ riêng thành công và thất bại theo chính sách | Các tác vụ hoàn tất trước khi scope đóng xong |
-| Timeout | Một dependency chờ cho tới khi bị hủy | Phân biệt hết thời gian với lỗi nghiệp vụ | Không còn tác vụ thuộc scope chạy sau khi đóng |
-| Một thành công đủ để kết luận | Một ứng viên đã chờ, ứng viên khác trả kết quả hợp lệ | Trả kết quả của ứng viên thành công | Ứng viên còn lại được hủy và dừng |
+| All succeed | Two dependencies return deterministic data | Composite object contains both exact values | Tasks have finished |
+| One mandatory component fails | Task A is running and waiting; B throws marker error | Original error is preserved in cause | A receives cancellation and runs cleanup |
+| Report allowing partial failure | One source returns data, one source throws error | Keep success and failure separately per policy | Tasks complete before scope finishes closing |
+| Timeout | One dependency waits until cancelled | Distinguish expiration from business error | No tasks belonging to scope remain running after close |
+| One success suffices to conclude | One candidate is already waiting, another returns valid result | Returns winning candidate's result | Remaining candidate is cancelled and stops |
 
-“Thất bại từng phần” không có một kết quả mong đợi chung cho mọi phương thức. Với dữ liệu bắt buộc, phương thức tổng hợp có thể phải thất bại. Với báo cáo độc lập theo nguồn, giữ lại dữ liệu một phần có thể là hợp đồng đúng.
+“Partial failure” has no single expected outcome for every method. With mandatory data, the aggregating method may have to fail. With per-source independent reporting, preserving partial data may be the right contract.
 
-Trong JDK 27, chính sách mặc định của scope yêu cầu các tác vụ thành công và báo lỗi nếu một tác vụ thất bại. `allUntil(task -> false)` phục vụ việc thu các kết cục; `anySuccessfulOrThrow()` phục vụ nhu cầu có một thành công. Các chính sách này cần các assertion khác nhau; xem [đặc tả Joiner](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html).
+In JDK 27, the scope's default policy requires tasks to succeed and throws if any task fails. `allUntil(task -> false)` serves collecting outcomes; `anySuccessfulOrThrow()` serves needing a single success. These policies require different assertions; see [`Joiner` specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html).
 
-## 3. Điều khiển sự kiện bằng latch
+## 3. Controlling Events with Latches
 
-### 3.1. Vì sao chỉ thêm sleep dễ làm test thiếu tin cậy?
+### 3.1. Why Adding `sleep` Alone Makes Tests Unreliable
 
-Mẫu suy luận sau không bảo đảm thứ tự sự kiện:
+The following reasoning pattern does not guarantee event ordering:
 
 ```text
-khởi chạy tác vụ
-ngủ 50 ms
-giả định tác vụ đã bắt đầu
-tạo lỗi ở tác vụ khác
+launch task
+sleep 50 ms
+assume task has started
+trigger error in another task
 ```
 
-Máy CI bận có thể chưa cho tác vụ đầu chạy sau 50 ms. Test khi đó đang kiểm tra một lịch thực thi khác với lịch bạn muốn tạo.
+A busy CI machine might not schedule the first task within 50 ms. The test then exercises a different execution schedule than intended.
 
-Thay vào đó, tác vụ đầu phát tín hiệu `entered.countDown()`. Tác vụ gây lỗi chờ tín hiệu đó rồi mới ném lỗi.
+Instead, the first task signals `entered.countDown()`. The failing task awaits that signal before throwing.
 
 ```mermaid
 sequenceDiagram
-    participant P as Luồng điều phối
-    participant A as Tác vụ đang chờ
-    participant B as Tác vụ gây lỗi
+    participant P as Coordinator thread
+    participant A as Waiting task
+    participant B as Failing task
     P->>A: fork
     P->>B: fork
     A->>B: entered.countDown()
-    A->>A: chờ tại cổng
-    B->>B: await entered hoàn tất
-    B-->>P: ném lỗi đã định
-    P->>A: scope yêu cầu hủy
-    A->>A: nhận interrupt và chạy finally
-    P->>P: đóng scope rồi kiểm tra không còn tác vụ
+    A->>A: wait at gate
+    B->>B: await entered completes
+    B-->>P: throw predetermined error
+    P->>A: scope requests cancellation
+    A->>A: receive interrupt and run finally
+    P->>P: close scope then verify no tasks remain
 ```
 
-`CountDownLatch` cung cấp tín hiệu chờ một lần. Các thao tác trước `countDown()` có quan hệ happens-before với các thao tác sau khi `await()` tương ứng hoàn tất thành công. Xem [CountDownLatch](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CountDownLatch.html).
+`CountDownLatch` provides a one-shot waiting signal. Actions before `countDown()` have a happens-before relationship with actions after the corresponding `await()` completes successfully. See [`CountDownLatch`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CountDownLatch.html).
 
-### 3.2. Hạn chờ điều phối khác với deadline của ứng dụng
+### 3.2. Coordination Wait Limits Differ from Application Deadlines
 
-Trong mã minh họa:
+In the illustrative code:
 
-- Latch dùng để thiết lập thứ tự sự kiện có hạn chờ 5 giây.
-- Các ca thông thường cho scope ngân sách 10 giây.
-- Ca timeout đặt ngân sách 100 ms và cố ý giữ một dependency chưa hoàn tất.
+- Latches used to establish event ordering have a 5-second wait limit.
+- Normal cases give the scope a 10-second budget.
+- The timeout case sets a 100 ms budget and intentionally holds one dependency incomplete.
 
-Các con số này phục vụ fixture minh họa, không phải tiêu chuẩn hiệu năng. Nếu latch không được mở trong hạn chờ, test báo thiếu sự kiện thiết lập, thay vì im lặng chờ vô hạn.
+These numbers serve the test fixture, not performance benchmarks. If a latch is not opened within the wait limit, the test reports a missing setup event rather than hanging indefinitely.
 
-Vẫn cần một giới hạn tổng ở cấp tiến trình kiểm thử trong CI. Deadline của scope không thể thay thế giới hạn đó nếu một lỗi khiến tác vụ không hợp tác hủy.
+A top-level test-process timeout in CI is still necessary. A scope's deadline cannot replace that limit if a bug causes a task to ignore cancellation.
 
-## 4. Bộ kiểm tra minh họa bằng JDK 27
+## 4. Illustrative Test Suite Using JDK 27
 
-Ví dụ dưới đây không cần thư viện kiểm thử ngoài JDK. Hàm `check` ném `AssertionError`, nên không phụ thuộc cờ `-ea`.
+The example below requires no testing library outside the JDK. The `check` helper throws `AssertionError`, so it does not depend on the `-ea` flag.
 
-`loadPage` là phương thức ứng dụng cần kiểm tra. Các `Callable` được truyền vào là điểm thay thế dependency để tạo lỗi, giữ tác vụ ở một mốc hoặc trả dữ liệu xác định.
+`loadPage` is the application method under test. The passed-in `Callable` arguments serve as dependency test doubles to inject errors, hold a task at a point, or return deterministic data.
 
-`Tracker` theo dõi các luồng thực sự chạy dependency. `BlockingProbe` mô phỏng dependency đáp ứng interruption và ghi nhận việc chạy khối cleanup.
+`Tracker` tracks the threads that actually execute dependencies. `BlockingProbe` simulates a dependency that responds to interruption and records cleanup execution.
 
-Lưu mã thành `StructuredConcurrencyChecks.java` nếu muốn thực hành:
+Save the code as `StructuredConcurrencyChecks.java` if you want to practice:
 
 ```java
 import java.time.Duration;
@@ -322,145 +322,145 @@ public class StructuredConcurrencyChecks {
 }
 ```
 
-Biên dịch và chạy bằng **đúng bộ công cụ JDK 27**, bật preview ở cả hai bước:
+Compile and run using the **exact JDK 27 toolchain**, enabling preview at both steps:
 
 ```shell
 javac --enable-preview --release 27 StructuredConcurrencyChecks.java
 java --enable-preview StructuredConcurrencyChecks
 ```
 
-Nếu mọi assertion đạt, chương trình dự kiến in:
+If all assertions pass, the program is expected to print:
 
 ```text
 5 checks passed
 ```
 
-Lệnh và API preview trong ví dụ dành cho Java 27, không phải lệnh biên dịch ngược về Java 22. Xem [hướng dẫn Structured Concurrency hiện hành](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html).
+The commands and preview API in the example target Java 27, not compiling backward to Java 22. See [current Structured Concurrency guide](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html).
 
-## 5. Đọc ý nghĩa của từng ca kiểm tra
+## 5. Understanding What Each Check Tests
 
-### 5.1. Thành công: đủ dữ liệu và không vô tình chạy tuần tự
+### 5.1. Success: Complete Data and Not Accidentally Sequential
 
-Hai dependency cùng chờ `bothEntered` về 0 trước khi trả dữ liệu. Nếu một thay đổi khiến mã gọi xong dependency thứ nhất rồi mới gọi dependency thứ hai, tín hiệu không đủ và test thất bại sau hạn chờ thiết lập.
+Both dependencies wait for `bothEntered` to reach 0 before returning data. If a change causes the code to finish calling the first dependency before calling the second, the signal never completes and the test fails after the setup wait limit.
 
-Assertion trên `Page` kiểm tra dữ liệu tổng hợp; số luồng đã ghi nhận kiểm tra hai dependency thực sự được gọi. Cuối cùng, `assertStopped()` xác nhận vòng đời kết thúc.
+The assertion on `Page` verifies aggregated data; the recorded thread count verifies both dependencies actually ran. Finally, `assertStopped()` confirms lifecycle termination.
 
-Đây là kiểm tra phối hợp có mục đích, không phải phép đo xem mã chạy nhanh hơn một ngưỡng mili giây tùy ý.
+This is a purposeful coordination test, not a check that code runs faster than an arbitrary millisecond threshold.
 
-### 5.2. Thất bại một phần bắt buộc: giữ lỗi gốc và hủy nhánh khác
+### 5.2. Mandatory Partial Failure: Preserving Root Error and Cancelling Sibling
 
-Tác vụ gây lỗi đợi `slow.entered`, nên biết dependency còn lại đã đi vào thân hàm trước khi ném lỗi.
+The failing task waits on `slow.entered`, ensuring the other dependency entered its body before throwing.
 
-Test kiểm tra ba điều khác nhau:
+The test checks three distinct things:
 
-1. `ExecutionException` giữ đúng đối tượng lỗi đánh dấu trong cause.
-2. Dependency đang chờ đã quan sát `InterruptedException`.
-3. Khối `finally` và vòng đời luồng đều kết thúc.
+1. `ExecutionException` preserves the exact marker error object in its cause.
+2. The waiting dependency observed `InterruptedException`.
+3. Both the `finally` block and the thread lifecycle finished.
 
-Không bắt `Exception` chung rồi coi mọi lỗi là kết quả mong đợi. Nếu phương thức không ném lỗi, `AssertionError` phải thoát ra làm ca kiểm tra thất bại.
+Do not catch generic `Exception` and treat any error as expected. If the method fails to throw, `AssertionError` must escape and fail the check.
 
-### 5.3. Báo cáo một phần: không đánh mất phần thành công
+### 5.3. Partial Report: Not Losing the Succeeded Part
 
-Ca báo cáo dùng `allUntil(task -> false)` và không yêu cầu hủy khi có lỗi nguồn. Danh sách handle được kiểm tra theo thứ tự fork, không theo thứ tự hoàn tất.
+The report case uses `allUntil(task -> false)` and does not request cancellation on source error. The handle list is checked in fork order, not completion order.
 
-Phải đọc trạng thái trước khi dùng `get()` hay `exception()`. Hai phương thức này có điều kiện hợp lệ khác nhau; xem [Subtask](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html).
+Always inspect state before calling `get()` or `exception()`. These two methods have different preconditions; see [`Subtask`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html).
 
-Nếu ứng dụng chuyển handle thành một DTO báo cáo, hãy đặt assertion trên DTO đó trong bộ kiểm thử thực tế: tên nguồn, dữ liệu, lỗi và trạng thái thiếu dữ liệu. Đoạn minh họa giữ handle để nhìn rõ cơ chế.
+If the application converts handles into a report DTO, assert on that DTO in your real test suite: source name, data, error, and missing-data state. The demonstration retains handles to keep the mechanism clear.
 
-### 5.4. Timeout: có thể hủy trước khi dependency kịp chạy
+### 5.4. Timeout: Cancellation May Occur Before a Dependency Starts
 
-Timeout bắt đầu khi scope được mở. Trong môi trường bị chậm lịch thực thi, một tác vụ có thể chưa chạy trước lúc scope bị hủy.
+Timeout begins when the scope opens. In an environment with scheduling delays, a task might not even start before the scope is cancelled.
 
-Vì vậy, ca timeout luôn kiểm tra nguyên nhân timeout nhưng chỉ yêu cầu có interruption và cleanup của `BlockingProbe` **nếu probe đã đi vào thân hàm**. Không bắt buộc số dependency đã chạy bằng hai.
+Therefore, the timeout check always verifies the timeout cause, but only requires `BlockingProbe` interruption and cleanup **if the probe actually entered its body**. It does not require the started-dependency count to equal two.
 
-Ca lỗi bắt buộc ở phần trước mới là kiểm tra chủ động cho trường hợp “đã bắt đầu rồi mới bị hủy”, nhờ handshake bằng latch.
+The mandatory failure check earlier is the one that explicitly tests “already started before being cancelled”, via the latch handshake.
 
-Với chính sách mặc định của JDK 27, timeout được báo bằng `ExecutionException` có cause là `CancelledByTimeoutException`; xem [đặc tả nguyên nhân timeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.CancelledByTimeoutException.html) và [cấu hình timeout](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Configuration.html).
+Under JDK 27's default policy, timeout is reported via `ExecutionException` with cause `CancelledByTimeoutException`; see [timeout cause specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.CancelledByTimeoutException.html) and [timeout configuration](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Configuration.html).
 
-### 5.5. Một thành công: ứng viên thua cũng phải dừng
+### 5.5. One Success: The Losing Candidate Must Also Stop
 
-Chỉ có kết quả đúng của ứng viên thắng chưa đủ để kết luận cách phối hợp đúng vòng đời. Ca `firstSuccessStopsLoser` buộc ứng viên thua đã bắt đầu trước khi ứng viên thắng trả kết quả.
+Having the right result from the winning candidate is not enough to prove correct lifecycle coordination. `firstSuccessStopsLoser` forces the losing candidate to start before the winning candidate returns.
 
-Sau khi scope đóng, test kiểm tra ứng viên thua nhận interruption, chạy cleanup và không còn luồng sống. Điều này bao phủ đường thoát thành công sớm, khác với đường thoát do lỗi hoặc timeout.
+After the scope closes, the test checks that the losing candidate received interruption, ran cleanup, and left no live threads. This covers the early-success exit path, distinct from failure or timeout exit paths.
 
-Nếu ứng dụng yêu cầu tiêu chí chấp nhận dữ liệu, cần thêm tình huống một ứng viên trả rất sớm nhưng không đạt tiêu chí, còn ứng viên khác trả dữ liệu hợp lệ. Khi đó, giá trị được trả phải phù hợp với điều kiện nghiệp vụ.
+If the application requires acceptance criteria on data, add a case where one candidate returns very quickly but fails the criteria while another returns valid data. In that case, the returned value must satisfy the business rule.
 
-## 6. Phát hiện rò rỉ tác vụ đúng thời điểm
+## 6. Detecting Task Leaks at the Right Moment
 
-### 6.1. Sau join chưa phải sau khi mọi luồng đã dừng
+### 6.1. After `join` Is Not Yet After All Threads Have Stopped
 
-Một scope có thể có kết luận khi một tác vụ lỗi hoặc một ứng viên đã thành công. Các tác vụ còn lại vẫn cần thời gian đáp ứng yêu cầu hủy.
+A scope can reach a conclusion when one task fails or one candidate succeeds. Remaining tasks still need time to respond to the cancellation request.
 
-`close()` chờ các luồng tác vụ thuộc scope kết thúc. Vì vậy, assertion “không còn tác vụ chạy” trong ví dụ được đặt **sau khi thoát try-with-resources**, hoặc sau khi lời gọi `loadPage` đã trả về hay ném lỗi qua bước đóng scope.
+`close()` waits for task threads belonging to the scope to finish. Therefore, the “no tasks running” assertion in the example is placed **after exiting try-with-resources**, or after `loadPage` has returned or thrown past scope closure.
 
-Đặt assertion ngay sau `join()` ở bên trong block có thể báo lỗi cho một tác vụ đang dọn dẹp hợp lệ. Xem [hợp đồng đóng scope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#close()).
+Placing the assertion immediately after `join()` inside the block can fail on a task that is legitimately cleaning up. See [scope close contract](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html#close()).
 
-### 6.2. Bộ đếm đang chạy bằng 0 chưa chứng minh luồng đã kết thúc
+### 6.2. Active Counter Reaching Zero Does Not Prove Threads Terminated
 
-`active` về 0 khi thân dependency ra khỏi `finally`. Luồng vẫn có thể đang hoàn thành các bước của cơ chế điều phối.
+`active` reaches 0 when the dependency body exits `finally`. The thread may still be finishing coordination steps.
 
-Do đó, `Tracker` kiểm tra cả bộ đếm và `Thread.isAlive()` trên các đối tượng luồng đã ghi nhận. Không cần thêm một lần sleep sau khi scope đã đóng đúng hợp đồng.
+Thus, `Tracker` checks both the counter and `Thread.isAlive()` on recorded thread references. There is no need to add a sleep after a scope has closed properly per contract.
 
-Dữ liệu của fixture cũng phải an toàn khi truy cập đồng thời. Ví dụ sử dụng [ConcurrentLinkedQueue](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentLinkedQueue.html) để lưu tham chiếu luồng và [AtomicInteger](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) để cập nhật bộ đếm.
+Fixture data must also be safe for concurrent access. The example uses [`ConcurrentLinkedQueue`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ConcurrentLinkedQueue.html) to store thread references and [`AtomicInteger`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html) to update the counter.
 
-### 6.3. Phạm vi bảo đảm chỉ bao phủ công việc được quản lý
+### 6.3. Coverage Only Extends to Managed Work
 
-`Tracker` minh họa theo dõi các dependency đã được bọc. Nó không tự phát hiện mọi công việc mà dependency có thể tạo ra ở nơi khác.
+The illustrative `Tracker` tracks wrapped dependencies. It does not automatically detect work a dependency spawns elsewhere.
 
-Ví dụ, một dependency tự gửi công việc sang executor khác rồi trả về có thể làm thân dependency và luồng của scope kết thúc, trong khi công việc gửi đi vẫn chạy. Khi đó, cần theo dõi cả tác vụ gửi đi và hợp đồng hủy của nó.
+For example, a dependency that submits work to another executor and returns can allow its body and scope thread to finish while the submitted task keeps running. In that case, track the submitted task and its cancellation contract as well.
 
-Với ứng dụng thật, nên gắn công việc vào một định danh yêu cầu hoặc nhóm tác vụ, ghi nhận sự kiện bắt đầu/kết thúc và kiểm tra không còn công việc đang hoạt động của nhóm đó sau khi lời gọi hoàn tất.
+In a real application, attach work to a request or task-group identifier, record start/end events, and verify no active tasks remain for that group once the call completes.
 
-Tránh kết luận dựa trên tổng số luồng của JVM. Đó là thông tin dùng chung với nhiều thành phần khác, không mô tả riêng vòng đời của yêu cầu đang được kiểm tra.
+Avoid concluding based on total JVM thread count. That is shared across many unrelated components and does not isolate the lifecycle of the request under test.
 
-## 7. Kiểm thử timeout không phải kiểm chuẩn hiệu năng
+## 7. Timeout Testing Is Not Performance Benchmarking
 
-Một assertion như “phương thức phải xong trong đúng 100 ms” trộn nhiều mục tiêu:
+An assertion like “the method must finish in exactly 100 ms” mixes multiple goals:
 
-- Scope có dùng đúng deadline không.
-- Dependency có đáp ứng hủy không.
-- Máy chạy test có được cấp CPU kịp thời không.
-- Bước dọn dẹp tài nguyên kéo dài bao lâu.
+- Whether the scope used the right deadline.
+- Whether the dependency responded to cancellation.
+- Whether the test machine scheduled CPU promptly.
+- How long resource cleanup took.
 
-Bộ kiểm tra ở trên tập trung vào phân loại kết cục và dọn dẹp sau timeout. Đo độ trễ theo SLA cần một bài kiểm tra riêng với môi trường và tiêu chí thống kê phù hợp.
+The test suite above focuses on outcome classification and post-timeout cleanup. Measuring latency against SLAs requires a separate benchmark with an appropriate environment and statistical criteria.
 
-Nếu vẫn cần giới hạn thời gian tổng cho một ca tích hợp, hãy dùng khoảng dung sai có lý do, đồng thời lưu dấu mốc: mở scope, dependency bắt đầu, quan sát hủy, cleanup hoàn tất và phương thức trả về. Khi đo khoảng thời gian trong JVM, dùng đồng hồ đơn điệu như `System.nanoTime()`.
+If you still need a total duration cap on an integration test, use a justified tolerance while recording timestamps: scope open, dependency start, cancellation observed, cleanup finished, and method return. When measuring intervals within the JVM, use a monotonic clock like `System.nanoTime()`.
 
-Với `allUntil(task -> false)` của JDK 27, timeout không tự làm `join()` ném ngoại lệ; nó có thể trả danh sách chứa mục `UNAVAILABLE`. Test cho đường này phải kiểm tra hợp đồng dữ liệu một phần, không áp dụng nguyên assertion ngoại lệ của `loadPage`.
+With JDK 27's `allUntil(task -> false)`, timeout does not automatically make `join()` throw an exception; it can return a list containing `UNAVAILABLE` entries. Tests for that path must verify the partial-data contract rather than reusing `loadPage`'s exception assertions.
 
-Theo [Subtask.State](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.State.html), `UNAVAILABLE` có thể xuất hiện khi tác vụ chưa hoàn tất hoặc kết cục không được ghi nhận trước khi scope bị hủy. Không coi trạng thái này là `SUCCESS` và không yêu cầu nó luôn là `FAILED` với một `InterruptedException`.
+Per [`Subtask.State`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.State.html), `UNAVAILABLE` can appear when a task has not finished or its outcome was not recorded before scope cancellation. Do not treat this state as `SUCCESS`, and do not require it to always be `FAILED` with an `InterruptedException`.
 
-## 8. Đưa bộ kiểm tra vào ứng dụng thật
+## 8. Bringing Checks Into Real Applications
 
-Ví dụ dùng cờ `cleaned` làm dấu mốc đã chạy `finally`; nó không chứng minh một kết nối mạng hay tài nguyên thật đã được giải phóng.
+The example uses a `cleaned` flag as a marker that `finally` ran; it does not prove a real network connection or resource was released.
 
-Ở mức tích hợp, bổ sung những quan sát gắn với dependency cụ thể:
+At the integration level, add observations tied to specific dependencies:
 
-| Dependency hoặc tài nguyên | Điều cần quan sát |
+| Dependency or Resource | What to Observe |
 | --- | --- |
-| Kết nối HTTP | Cách client đáp ứng hủy, đóng body và kết thúc lời gọi |
-| Truy vấn dữ liệu | Timeout/cancel theo hợp đồng driver và khả năng tái sử dụng kết nối |
-| Permit giới hạn đồng thời | Permit được trả lại trên cả thành công lẫn lỗi |
-| Bộ đệm hoặc tài nguyên đóng được | Thao tác giải phóng/close thực sự được gọi |
-| Công việc gửi sang executor khác | Không còn tác vụ hoặc callback của yêu cầu sau thời điểm hoàn tất |
-| Scope lồng nhau | Lời gọi con kết thúc và không bỏ lại công việc ngoài phạm vi quản lý |
+| HTTP connections | How the client responds to cancellation, closes bodies, and finishes calls |
+| Database queries | Timeout/cancel per driver contract and connection reusability |
+| Concurrency-limiting permits | Permits are returned on both success and failure |
+| Buffers or closeable resources | Release/close operations are actually invoked |
+| Work submitted to another executor | No tasks or callbacks for the request remain after completion |
+| Nested scopes | Child calls finish and leave no work outside managed boundaries |
 
-Interruption là yêu cầu hợp tác. Dependency không đáp ứng interrupt có thể làm `close()` chờ kéo dài. Trong mã bắt `InterruptedException`, cần truyền tiếp hoặc khôi phục interrupted status theo hợp đồng phù hợp; xem [Thread Interruption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html#interruption).
+Interruption is a cooperative request. A dependency that ignores interrupts can make `close()` wait for a long time. In code catching `InterruptedException`, propagate it or restore interrupted status per the proper contract; see [Thread Interruption](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Thread.html#interruption).
 
-Để thử dependency cố tình không hợp tác hủy, dùng tiến trình kiểm thử riêng có giới hạn tổng và khả năng thu chẩn đoán trước khi kết thúc tiến trình. Không đặt một fake chạy vô hạn, bỏ qua interruption vào cùng tiến trình của toàn bộ bộ test mà thiếu cơ chế kiểm soát.
+To test a dependency that deliberately refuses cancellation, use a separate test process with an overall timeout and diagnostics capture before process termination. Do not put an infinite, interrupt-ignoring fake into the same process as the entire test suite without safeguards.
 
-Khi framework kiểm thử dùng một luồng khác để giới hạn thời gian, hãy tạo và sử dụng scope trọn vẹn trong luồng thực thi ca đó. Không tạo scope ở luồng fixture rồi fork, join hay close từ một luồng khác.
+When a test framework uses a separate thread to enforce test timeouts, create and use the scope completely inside the thread executing that test case. Do not create a scope on a fixture thread and then fork, join, or close from a different thread.
 
-## 9. Những kết luận test dễ đưa ra sai
+## 9. Hasty Conclusions Tests Easily Make Wrongly
 
-| Kết luận vội | Bằng chứng cần bổ sung |
+| Hasty Conclusion | Evidence Needed |
 | --- | --- |
-| “Đã trả đúng DTO nên không có rò rỉ” | Kiểm tra công việc còn hoạt động sau khi scope đóng |
-| “Có ExecutionException tức đã timeout” | Kiểm tra cause theo chính sách đang dùng |
-| “Đã gọi interrupt tức tác vụ đã dừng” | Quan sát cleanup và kết thúc thực sự |
-| “Không thấy InterruptedException tức hủy sai” | Xác định tác vụ có được khởi chạy trước khi hủy không |
-| “Bộ đếm về 0 tức mọi luồng đã chết” | Kiểm tra kết thúc các luồng thuộc ca kiểm thử |
-| “Một nguồn lỗi thì lúc nào cũng phải fail-fast” | Đối chiếu hợp đồng bắt buộc hay cho phép dữ liệu một phần |
-| “Chạy lặp nhiều lần là đủ chứng minh đúng” | Tạo các thứ tự sự kiện quan trọng một cách chủ động |
+| “Returned the right DTO so there are no leaks” | Verify active work after scope closure |
+| “Got `ExecutionException` so it timed out” | Inspect cause according to active policy |
+| “Called interrupt so the task stopped” | Observe cleanup and actual termination |
+| “Saw no `InterruptedException` so cancellation failed” | Determine whether the task even started before cancellation |
+| “Counter hit 0 so all threads are dead” | Check termination of threads belonging to the test case |
+| “One source failed so it must always fail fast” | Cross-check whether contract requires all or allows partial data |
+| “Repeating many times proves correctness” | Deterministically create key event orderings |
 
-Bộ kiểm thử có ích cần chỉ ra được điều gì sai khi đổi chính sách, làm mất lỗi gốc, bỏ qua hủy hoặc tách công việc khỏi vòng đời của yêu cầu. Mỗi assertion nên gắn với một thuộc tính quan sát được của hợp đồng đó.
+A useful test suite should pinpoint what broke when someone changes the policy, drops the root error, ignores cancellation, or detaches work from the request's lifecycle. Every assertion should tie to an observable property of that contract.

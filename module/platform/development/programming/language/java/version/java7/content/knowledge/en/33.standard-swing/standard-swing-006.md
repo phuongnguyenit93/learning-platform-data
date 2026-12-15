@@ -1,38 +1,38 @@
-# Window: hình dạng tùy chỉnh và độ trong suốt trong Java Swing
+# Window: Custom Shapes and Transparency in Java Swing
 
-## 1. Mục tiêu và bối cảnh
+## 1. Purpose and Context
 
-Một cửa sổ Swing thông thường là hình chữ nhật với thanh tiêu đề và viền do hệ điều hành quản lý. Khi thiết kế popup, bảng điều khiển nổi, bảng thông báo hoặc giao diện công cụ đặc thù, đôi khi cần:
+A standard Swing window is rectangular with an OS-managed title bar and borders. When designing popups, floating control palettes, notification panels, or specialized tool interfaces, you sometimes need to:
 
-- Cắt khung cửa sổ thành **hình tròn, elip, bo góc hoặc hình dạng bất kỳ**.
-- Làm **toàn bộ cửa sổ bán trong suốt** để nhìn thấy cửa sổ khác phía sau.
-- Để **nền hoặc một số vùng trong suốt**, trong khi các thành phần giao diện vẫn rõ và có độ đục riêng.
+- Clip the window frame into a **circle, ellipse, rounded rectangle, or arbitrary shape**.
+- Make the **entire window translucent** so windows behind it are visible.
+- Make the **background or specific regions transparent** while keeping UI components crisp with their own opacity.
 
-Kể từ Java 7, AWT cung cấp các API **công khai và vẫn được hỗ trợ** như `Window.setShape(Shape)`, `Window.setOpacity(float)` và `Window.setBackground(Color)`, hoạt động cùng các lớp Swing `JFrame`, `JDialog`, `JWindow`. Bài này sử dụng những API hiện hành và ví dụ **Java 17+**; nó không dựa vào API nội bộ hoặc cơ chế riêng của JDK cũ.
+Since Java 7, AWT provides **public and still-supported APIs** such as `Window.setShape(Shape)`, `Window.setOpacity(float)`, and `Window.setBackground(Color)`, which work with Swing classes `JFrame`, `JDialog`, and `JWindow`. This lesson uses these current APIs and **Java 17+** examples; it does not rely on internal APIs or legacy JDK-specific mechanisms.
 
-**Điều kiện vận hành:** hiệu ứng phụ thuộc thiết bị hiển thị, hệ điều hành, compositor/window manager, môi trường remote desktop và cấu hình đồ họa. Không được mặc định mọi máy đều hỗ trợ. Ứng dụng cần kiểm tra khả năng rồi có phương án cửa sổ chữ nhật/không trong suốt để dự phòng.
+**Operational conditions:** effects depend on the display device, operating system, compositor/window manager, remote desktop environment, and graphics configuration. Never assume every machine supports them. Applications must check capabilities and provide a rectangular/opaque window fallback.
 
-## 2. Ba hiệu ứng khác nhau, ba API riêng
+## 2. Three Different Effects, Three Separate APIs
 
-| Nhu cầu | API chính | Khả năng cần kiểm tra | Kết quả |
+| Requirement | Primary API | Capability to Check | Result |
 | --- | --- | --- | --- |
-| Độ trong suốt **đồng đều** của toàn cửa sổ | `window.setOpacity(0.85f)` | `WindowTranslucency.TRANSLUCENT` | Toàn bộ cửa sổ, cả chữ, nút và nội dung bên trong, có mức alpha giống nhau. |
-| Thay đổi **biên hình học** cửa sổ | `window.setShape(shape)` | `WindowTranslucency.PERPIXEL_TRANSPARENT` | Chỉ vùng bên trong `Shape` hiển thị và có thể tương tác; vùng ngoài hình dạng bị loại bỏ. |
-| Độ trong suốt **theo từng pixel** | `window.setBackground(new Color(0, 0, 0, 0))` kết hợp vẽ màu có alpha | `WindowTranslucency.PERPIXEL_TRANSLUCENT`; với cấu hình đồ họa cụ thể, kiểm tra thêm `GraphicsConfiguration.isTranslucencyCapable()` | Có thể vẽ nền bán trong suốt hoặc các vùng alpha khác nhau; thành phần khác vẫn có thể đục hoàn toàn. |
+| **Uniform** translucency across the whole window | `window.setOpacity(0.85f)` | `WindowTranslucency.TRANSLUCENT` | The entire window, including text, buttons, and inner content, shares the same alpha level. |
+| Changing the window's **geometric boundary** | `window.setShape(shape)` | `WindowTranslucency.PERPIXEL_TRANSPARENT` | Only the area inside `Shape` is visible and interactive; areas outside the shape are excluded. |
+| **Per-pixel** translucency | `window.setBackground(new Color(0, 0, 0, 0))` combined with alpha-aware painting | `WindowTranslucency.PERPIXEL_TRANSLUCENT`; for a specific graphics configuration, also check `GraphicsConfiguration.isTranslucencyCapable()` | Allows painting translucent backgrounds or regions with varying alpha; other components can stay fully opaque. |
 
-Tên các enum dễ gây nhầm:
+The enum names are easily confused:
 
-- `PERPIXEL_TRANSPARENT` là **khả năng cắt hình dạng** cửa sổ bằng `setShape`.
-- `PERPIXEL_TRANSLUCENT` là **khả năng hỗ trợ kênh alpha từng pixel** của cửa sổ, ví dụ nền bo góc bán trong suốt qua `setBackground`.
-- `TRANSLUCENT` là **độ đục đồng đều** của cả cửa sổ qua `setOpacity`.
+- `PERPIXEL_TRANSPARENT` is the capability to **clip a window's shape** via `setShape`.
+- `PERPIXEL_TRANSLUCENT` is the capability to **support a per-pixel alpha channel** on a window, such as a semi-transparent rounded background via `setBackground`.
+- `TRANSLUCENT` is **uniform opacity** across the entire window via `setOpacity`.
 
-**Độ đục (`opacity`) không phải phần trăm trong suốt.** `1.0f` là đục 100%; `0.7f` nghĩa là độ đục 70%, độ trong suốt 30%; `0.0f` có thể làm cửa sổ vô hình nhưng việc nhận chuột lúc này còn tùy nền tảng, nên không nên dùng làm cơ chế bảo mật hay chặn click.
+**Opacity (`opacity`) is not transparency percentage.** `1.0f` is 100% opaque; `0.7f` means 70% opaque, 30% transparent; `0.0f` can make the window invisible, though mouse event delivery then depends on the platform, so it must not be used as a security or click-blocking mechanism.
 
-`Color(r, g, b, alpha)` dùng alpha nguyên từ `0` đến `255`: `0` trong suốt hoàn toàn, `255` đục hoàn toàn. Đừng nhầm alpha này với `setOpacity(float)` có miền giá trị `0.0f..1.0f`.
+`Color(r, g, b, alpha)` uses integer alpha from `0` to `255`: `0` is fully transparent, `255` is fully opaque. Do not confuse this alpha with `setOpacity(float)` whose range is `0.0f..1.0f`.
 
-## 3. Các điều kiện tiên quyết
+## 3. Prerequisites
 
-### 3.1. Kiểm tra năng lực của thiết bị hiển thị
+### 3.1. Checking Display Device Capabilities
 
 ```java
 import java.awt.GraphicsDevice;
@@ -49,33 +49,33 @@ boolean canUsePerPixelAlpha =
         device.isWindowTranslucencySupported(PERPIXEL_TRANSLUCENT);
 ```
 
-Đây là **đoạn minh họa** về cách kiểm tra sau khi đã xác nhận có môi trường đồ họa; nó không phải tệp Java độc lập. Khi cửa sổ cụ thể được tạo, nên lấy `GraphicsDevice` từ `frame.getGraphicsConfiguration().getDevice()` để kiểm tra đúng thiết bị đang dùng. Với alpha theo pixel, kiểm tra cả `frame.getGraphicsConfiguration().isTranslucencyCapable()`. Khi chuyển cửa sổ sang màn hình khác, không nên mặc định khả năng thiết bị sẽ luôn giống màn hình ban đầu.
+This is an **illustrative snippet** showing how to check capabilities once a graphical environment is confirmed; it is not a standalone Java file. Once a specific window is created, retrieve `GraphicsDevice` via `frame.getGraphicsConfiguration().getDevice()` to check the exact device in use. For per-pixel alpha, also check `frame.getGraphicsConfiguration().isTranslucencyCapable()`. When a window moves to another monitor, do not assume device capabilities remain identical to the original monitor.
 
-Nếu chạy ở môi trường **headless** (ví dụ nhiều máy chủ CI, container không có hệ thống cửa sổ), `GraphicsEnvironment.isHeadless()` có thể là `true`. Không tạo `JFrame` trong trường hợp này vì sẽ gặp `HeadlessException`.
+If running in a **headless** environment (such as many CI servers or containers without a windowing system), `GraphicsEnvironment.isHeadless()` may return `true`. Do not construct a `JFrame` in that case because it will throw `HeadlessException`.
 
-### 3.2. Cửa sổ phải undecorated, không ở full-screen mode
+### 3.2. Window Must Be Undecorated and Not in Full-Screen Mode
 
-Các lời gọi `setShape(nonNullShape)`, `setOpacity(value < 1.0f)` và `setBackground(colorWithAlphaLessThan255)` yêu cầu cửa sổ phù hợp điều kiện nền tảng, trong đó `JFrame`/`JDialog` phải **không có viền hệ thống** (`undecorated`) và cửa sổ không ở chế độ full-screen. Đặt `setUndecorated(true)` **trước khi cửa sổ trở nên displayable**, thông thường trước `setVisible(true)` hoặc `pack()`.
+Calling `setShape(nonNullShape)`, `setOpacity(value < 1.0f)`, and `setBackground(colorWithAlphaLessThan255)` requires the window to meet platform constraints, including that `JFrame`/`JDialog` must be **undecorated** (no system frame border) and not in full-screen mode. Set `setUndecorated(true)` **before the window becomes displayable**, typically before `setVisible(true)` or `pack()`.
 
 ```java
 JFrame frame = new JFrame("Demo");
-frame.setUndecorated(true); // Trước setVisible()/pack().
+frame.setUndecorated(true); // Before setVisible()/pack().
 frame.setSize(420, 240);
-// Sau khi kiểm tra năng lực: frame.setOpacity(0.85f), setShape(...), ...
+// After checking capabilities: frame.setOpacity(0.85f), setShape(...), ...
 frame.setVisible(true);
 ```
 
-Đoạn trên là **mã minh họa** trong một phương thức có import `javax.swing.JFrame`. Bỏ viền hệ điều hành cũng làm mất thanh tiêu đề và nút đóng mặc định. Ứng dụng cần cung cấp nút đóng, vùng kéo cửa sổ và các thao tác bàn phím phù hợp.
+The snippet above is **illustrative code** inside a method that imports `javax.swing.JFrame`. Removing OS window decorations also removes the default title bar and close button. The application must provide its own close button, window-drag region, and suitable keyboard interactions.
 
-Nếu dùng cửa sổ có decorations hoặc môi trường không hỗ trợ, Java có thể ném `IllegalComponentStateException` hoặc `UnsupportedOperationException`. Với `setOpacity` ngoài `[0, 1]`, Java ném `IllegalArgumentException`. Kiểm tra và degrade có chủ đích thay vì đặt hiệu ứng một cách vô điều kiện.
+If used on a decorated window or an unsupported environment, Java may throw `IllegalComponentStateException` or `UnsupportedOperationException`. For `setOpacity` outside `[0, 1]`, Java throws `IllegalArgumentException`. Check capabilities and degrade deliberately rather than applying effects unconditionally.
 
-### 3.3. Threading Swing
+### 3.3. Swing Threading
 
-Tạo/cập nhật giao diện, gọi `setShape`, `setOpacity` và xử lý tương tác trên **Event Dispatch Thread (EDT)**. `SwingUtilities.invokeLater(...)` là cách dễ dùng để khởi tạo UI từ `main`. Không xử lý tác vụ I/O hay tính toán lâu trên EDT vì giao diện sẽ bị đứng; nếu cần thì dùng `SwingWorker` hoặc cơ chế chạy nền phù hợp, rồi cập nhật UI trên EDT.
+Create/update the UI, call `setShape` and `setOpacity`, and handle interaction on the **Event Dispatch Thread (EDT)**. `SwingUtilities.invokeLater(...)` is an easy way to initialize UI from `main`. Do not perform I/O or long computations on the EDT because the interface will freeze; if needed, use `SwingWorker` or an appropriate background mechanism, then update the UI on the EDT.
 
-## 4. Ví dụ chạy được: cửa sổ bo góc và thanh điều chỉnh opacity
+## 4. Runnable Example: Rounded Window and Opacity Slider
 
-Tạo tệp **ShapedOpacityWindowDemo.java** bằng UTF-8. Chương trình hiển thị một `JFrame` không viền, thử bo góc qua `RoundRectangle2D`, có thanh kéo điều chỉnh độ đục của **toàn cửa sổ**, nút đóng và kéo di chuyển bằng nhãn tiêu đề. Nếu thiết bị không hỗ trợ một hiệu ứng, chương trình giữ dạng chữ nhật hoặc độ đục 100% cho hiệu ứng đó.
+Create **`ShapedOpacityWindowDemo.java`** in UTF-8. The program displays an undecorated `JFrame`, attempts rounded corners via `RoundRectangle2D`, provides a slider adjusting the opacity of the **entire window**, a close button, and window dragging via the title label. If the device does not support an effect, the program keeps a rectangular shape or 100% opacity for that effect.
 
 ```java
 import java.awt.BorderLayout;
@@ -104,7 +104,7 @@ import static java.awt.GraphicsDevice.WindowTranslucency.TRANSLUCENT;
 public class ShapedOpacityWindowDemo {
     public static void main(String[] args) {
         if (GraphicsEnvironment.isHeadless()) {
-            System.err.println("Không có môi trường đồ họa để hiển thị Swing.");
+            System.err.println("No graphical environment available to display Swing.");
             return;
         }
         SwingUtilities.invokeLater(ShapedOpacityWindowDemo::showWindow);
@@ -113,7 +113,7 @@ public class ShapedOpacityWindowDemo {
     private static void showWindow() {
         JFrame frame = new JFrame("Swing window effects");
         frame.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
-        frame.setUndecorated(true); // Phải đặt trước khi cửa sổ displayable.
+        frame.setUndecorated(true); // Must be set before the window becomes displayable.
         frame.setSize(460, 240);
         frame.setLocationRelativeTo(null);
 
@@ -129,21 +129,21 @@ public class ShapedOpacityWindowDemo {
 
         JPanel header = new JPanel(new BorderLayout(12, 0));
         header.setOpaque(false);
-        JLabel title = new JLabel("Swing: bo góc và độ đục");
-        JButton close = new JButton("Đóng");
+        JLabel title = new JLabel("Swing: rounded corners and opacity");
+        JButton close = new JButton("Close");
         close.addActionListener(e -> frame.dispatchEvent(
                 new WindowEvent(frame, WindowEvent.WINDOW_CLOSING)));
         header.add(title, BorderLayout.CENTER);
         header.add(close, BorderLayout.EAST);
         root.add(header, BorderLayout.NORTH);
 
-        JLabel status = new JLabel("Shape: " + (canShape ? "có" : "không")
-                + " | Opacity: " + (canFade ? "có" : "không"));
+        JLabel status = new JLabel("Shape: " + (canShape ? "yes" : "no")
+                + " | Opacity: " + (canFade ? "yes" : "no"));
         root.add(status, BorderLayout.CENTER);
 
         JPanel controls = new JPanel(new BorderLayout(12, 0));
         controls.setOpaque(false);
-        controls.add(new JLabel("Độ đục"), BorderLayout.WEST);
+        controls.add(new JLabel("Opacity"), BorderLayout.WEST);
         JSlider slider = new JSlider(25, 100, 85);
         JLabel percent = new JLabel(canFade ? "85%" : "100%");
         controls.add(slider, BorderLayout.CENTER);
@@ -205,30 +205,30 @@ public class ShapedOpacityWindowDemo {
 }
 ```
 
-Biên dịch/chạy trên máy có desktop và JDK 17+:
+Compile/run on a machine with a desktop and JDK 17+:
 
 ```bash
 javac -encoding UTF-8 ShapedOpacityWindowDemo.java
 java ShapedOpacityWindowDemo
 ```
 
-**Kết quả:** một cửa sổ Swing xuất hiện. Nếu `PERPIXEL_TRANSPARENT` được hỗ trợ, bốn góc cửa sổ bị cắt theo hình bo tròn. Nếu `TRANSLUCENT` được hỗ trợ, thanh kéo đặt độ đục trong khoảng 25–100%; cả chữ và nút đều mờ cùng cửa sổ. Nếu không hỗ trợ, UI vẫn xuất hiện dưới dạng chữ nhật và/hoặc thanh kéo bị vô hiệu hóa. Chương trình đồ họa không có stdout cố định khi chạy thành công. Trong môi trường headless, nó chỉ in thông báo kiểm tra môi trường ra **stderr**.
+**Result:** a Swing window appears. If `PERPIXEL_TRANSPARENT` is supported, the four corners of the window are clipped to rounded corners. If `TRANSLUCENT` is supported, the slider adjusts opacity between 25–100%; both text and buttons fade along with the window. If unsupported, the UI still appears rectangular and/or the slider is disabled. The graphical program has no fixed stdout on success. In a headless environment, it only prints the environment check message to **stderr**.
 
-Giải thích cơ chế:
+Mechanism explanation:
 
-1. `setUndecorated(true)` được gọi trước khi cửa sổ hiển thị, đáp ứng điều kiện để đổi hình dạng và giảm opacity.
-2. Mỗi `setShape(new RoundRectangle2D.Double(...))` tạo vùng hiển thị/click tương ứng với kích thước cửa sổ hiện tại. `ComponentListener.componentResized` tính lại shape khi cửa sổ đổi kích thước. Với kích thước cố định, vẫn nên tính shape theo `getWidth()/getHeight()` để tránh dùng tọa độ cũ.
-3. `setOpacity(0.85f)` áp dụng **đồng đều** cho cả cửa sổ. `JSlider` cập nhật giá trị trên EDT; nút, chữ và panel đều chịu opacity này.
-4. `JPanel` và các thành phần bên trong có thể dùng nền **đục bình thường**, vì cắt theo `setShape` diễn ra ở cấp cửa sổ.
-5. Khi bỏ decorations, nút `Đóng` gửi `WINDOW_CLOSING` cho `JFrame` để kích hoạt `EXIT_ON_CLOSE`, còn nhãn tiêu đề xử lý kéo cửa sổ. Lấy độ lệch từ tọa độ trên màn hình giúp kéo đúng ngay cả khi vị trí cửa sổ thay đổi.
+1. `setUndecorated(true)` is called before the window is shown, satisfying the requirement to change shape and reduce opacity.
+2. Each `setShape(new RoundRectangle2D.Double(...))` defines the visible/clickable region matching the current window dimensions. `ComponentListener.componentResized` recalculates the shape when the window resizes. Even with fixed sizes, compute the shape from `getWidth()/getHeight()` rather than relying on stale coordinates.
+3. `setOpacity(0.85f)` applies **uniformly** to the entire window. `JSlider` updates the value on the EDT; buttons, text, and panels all inherit this opacity.
+4. `JPanel` and inner components can use normal **opaque** backgrounds, because `setShape` clipping occurs at the window level.
+5. Since OS decorations are removed, the `Close` button dispatches `WINDOW_CLOSING` to `JFrame` to trigger `EXIT_ON_CLOSE`, and the title label handles window dragging. Computing the offset from screen coordinates keeps dragging accurate even as the window moves.
 
-**Thay đổi hình dạng:** dùng `Ellipse2D.Double(0, 0, width, height)` để tạo cửa sổ elip; dùng các lớp khác thực hiện `java.awt.Shape` khi cần. Với `frame.setShape(null)`, cửa sổ trở về hình mặc định, thường là chữ nhật. Biên ngoài `Shape` bị loại bỏ khỏi vùng tương tác chuột; điều này khác với chỉ vẽ vùng alpha 0.
+**Changing the shape:** use `Ellipse2D.Double(0, 0, width, height)` for an elliptical window; use other implementations of `java.awt.Shape` as needed. Calling `frame.setShape(null)` restores the default shape, typically a rectangle. Areas outside `Shape` are excluded from mouse hit-testing; this differs from merely painting alpha-0 pixels.
 
-## 5. Ví dụ chạy được: nền trong suốt theo từng pixel
+## 5. Runnable Example: Per-Pixel Transparent Background
 
-`setOpacity(0.7f)` làm **mọi thứ** mờ, kể cả chữ và nút. Nếu muốn panel nền mờ nhưng nội dung vẫn rõ, dùng chế độ **per-pixel translucency**: `Window.setBackground(new Color(0, 0, 0, 0))` và vẽ lên một thành phần không opaque bằng `Graphics2D` với màu có alpha.
+`setOpacity(0.7f)` makes **everything** translucent, including text and buttons. If you want a translucent background panel while keeping content crisp, use **per-pixel translucency**: `Window.setBackground(new Color(0, 0, 0, 0))` and paint onto a non-opaque component via `Graphics2D` using colors with alpha.
 
-Tạo tệp **PerPixelWindowDemo.java**. Ví dụ chỉ bật chế độ per-pixel sau khi kiểm tra hỗ trợ; nếu không có, nó hiển thị một `JFrame` chữ nhật thông thường với thông báo lý do. Trong chế độ có hỗ trợ, cửa sổ có các góc trong suốt, một tấm nền xanh bán trong suốt và nút đóng vẫn rõ.
+Create **`PerPixelWindowDemo.java`**. The example enables per-pixel mode only after checking support; if unsupported, it displays a regular rectangular `JFrame` explaining why. When supported, the window has transparent corners, a semi-transparent blue panel background, and a crisp close button.
 
 ```java
 import java.awt.BorderLayout;
@@ -252,7 +252,7 @@ import static java.awt.GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT;
 public class PerPixelWindowDemo {
     public static void main(String[] args) {
         if (GraphicsEnvironment.isHeadless()) {
-            System.err.println("Không có môi trường đồ họa để hiển thị Swing.");
+            System.err.println("No graphical environment available to display Swing.");
             return;
         }
         SwingUtilities.invokeLater(PerPixelWindowDemo::showWindow);
@@ -269,7 +269,7 @@ public class PerPixelWindowDemo {
 
         if (!canUseAlpha) {
             JLabel fallback = new JLabel(
-                    "Thiết bị/cấu hình hiện tại không hỗ trợ alpha từng pixel.");
+                    "Current device/configuration does not support per-pixel alpha.");
             fallback.setBorder(BorderFactory.createEmptyBorder(20, 20, 20, 20));
             frame.setContentPane(fallback);
             frame.setSize(520, 180);
@@ -303,11 +303,11 @@ public class PerPixelWindowDemo {
         canvas.setBorder(BorderFactory.createEmptyBorder(32, 34, 32, 34));
 
         JLabel message = new JLabel(
-                "<html><b>Nền bán trong suốt</b><p>Chữ và nút vẫn rõ.</p></html>");
+                "<html><b>Translucent background</b><p>Text and buttons stay crisp.</p></html>");
         message.setForeground(Color.WHITE);
         canvas.add(message, BorderLayout.CENTER);
 
-        JButton close = new JButton("Đóng");
+        JButton close = new JButton("Close");
         close.addActionListener(e -> frame.dispatchEvent(
                 new WindowEvent(frame, WindowEvent.WINDOW_CLOSING)));
         canvas.add(close, BorderLayout.SOUTH);
@@ -320,83 +320,83 @@ public class PerPixelWindowDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 PerPixelWindowDemo.java
 java PerPixelWindowDemo
 ```
 
-Kết quả trực quan tùy môi trường đồ họa: nếu được hỗ trợ, vùng ngoài hình bo góc trong suốt; phần nền xanh có alpha `190/255`, trong khi chữ trắng và nút đóng vẫn được vẽ theo style riêng. Nếu không được hỗ trợ, một cửa sổ thông thường hiển thị thông báo fallback. Không có stdout cố định khi ứng dụng hiển thị.
+Visual result depends on the graphical environment: if supported, the area outside the rounded rectangle is transparent; the blue background has alpha `190/255`, while the white text and close button are painted in their own styles. If unsupported, a regular window displays the fallback message. There is no fixed stdout when the application is shown.
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Lời gọi `frame.setBackground(new Color(0, 0, 0, 0))` yêu cầu chế độ alpha từng pixel ở cấp **window**. Việc gọi riêng `panel.setOpaque(false)` trên một `JFrame` thông thường **không đủ** để nhìn xuyên qua cửa sổ xuống ứng dụng khác; nó chủ yếu cho phép nội dung phía sau trong cùng cây thành phần Swing hiển thị.
-- `canvas.setOpaque(false)` và root/layered pane không opaque giúp tránh các lớp Swing vẽ nền hình chữ nhật che mất vùng alpha đã chủ động tạo. `paintComponent` tạo bản sao `Graphics2D`, bật khử răng cưa và tô `RoundRect` bằng màu có alpha; `dispose()` chỉ giải phóng bản sao graphics, **không** đóng cửa sổ.
-- `setBackground` và `getGraphicsConfiguration().isTranslucencyCapable()` liên quan đến chế độ từng pixel; hỗ trợ có thể thay đổi theo desktop/window manager và có thể làm hệ thống điều chỉnh cấu hình đồ họa.
-- Vùng alpha `0` được hiển thị trong suốt, **nhưng không bảo đảm click chuột xuyên qua** trên mọi nền tảng. Nếu bắt buộc một vùng không nhận sự kiện chuột, hãy dùng `setShape` để loại vùng đó khỏi shape (sau khi kiểm tra khả năng `PERPIXEL_TRANSPARENT`).
-- Ví dụ bỏ thanh tiêu đề hệ điều hành và cung cấp nút đóng; nếu triển khai thật, cần thêm hành vi di chuyển, hỗ trợ bàn phím, menu ngữ cảnh và khả năng tiếp cận phù hợp với đối tượng sử dụng.
+- `frame.setBackground(new Color(0, 0, 0, 0))` requests per-pixel alpha mode at the **window** level. Calling `panel.setOpaque(false)` alone on a regular `JFrame` **is not enough** to see through the window to other applications; it primarily lets content behind the panel inside the same Swing component tree show through.
+- Making `canvas.setOpaque(false)` and making the root/layered panes non-opaque prevents Swing layers from painting a rectangular background over the intentionally transparent regions. `paintComponent` creates a `Graphics2D` copy, enables anti-aliasing, and fills a `RoundRect` using an alpha color; `dispose()` only releases the graphics copy and **does not** close the window.
+- `setBackground` and `getGraphicsConfiguration().isTranslucencyCapable()` relate to per-pixel mode; support can vary by desktop/window manager and may cause the system to select an adjusted graphics configuration.
+- Regions with alpha `0` render transparently, **but click-through is not guaranteed** across all platforms. If a region must not receive mouse events, use `setShape` to exclude it from the shape (after checking `PERPIXEL_TRANSPARENT`).
+- The example removes the OS title bar and provides a close button; in production code, also add dragging, keyboard support, context menus, and accessibility suitable for the target users.
 
-## 6. Kết hợp hiệu ứng và thay đổi trạng thái
+## 6. Combining Effects and Changing State
 
-Các hiệu ứng có thể kết hợp khi thiết bị hỗ trợ tất cả những khả năng cần thiết:
+Effects can be combined when the device supports all required capabilities:
 
-- `setShape` giới hạn phần hình học **có thể thấy và click**.
-- `setBackground` alpha < 255 cho phép **độ trong suốt theo pixel** của nền do ứng dụng vẽ.
-- `setOpacity` < 1.0f nhân thêm **độ đục đồng đều** của toàn cửa sổ, khiến cả nội dung đã có alpha cũng mờ hơn.
+- `setShape` restricts the geometric area that is **visible and clickable**.
+- `setBackground` with alpha < 255 enables **per-pixel translucency** of the application-drawn background.
+- `setOpacity` < 1.0f multiplies **uniform opacity** over the whole window, making already-translucent content even fainter.
 
-Chẳng hạn, cửa sổ dạng elip với nền trong suốt và opacity 0.9 chỉ nên thiết lập sau khi xác nhận đủ `PERPIXEL_TRANSPARENT`, `PERPIXEL_TRANSLUCENT` và `TRANSLUCENT` tương ứng. Hầu hết giao diện chỉ cần một hoặc hai hiệu ứng; phối hợp nhiều alpha làm chữ và nút khó đọc.
+For instance, an elliptical window with a transparent background and 0.9 opacity should only be configured after verifying `PERPIXEL_TRANSPARENT`, `PERPIXEL_TRANSLUCENT`, and `TRANSLUCENT` respectively. Most UIs only need one or two effects; stacking multiple alpha effects reduces readability of text and buttons.
 
-Có thể đưa cửa sổ về trạng thái ban đầu khi chức năng hỗ trợ bằng:
+You can reset a window to its initial state when supported using:
 
 ```java
-frame.setShape(null);                 // Shape mặc định.
-frame.setOpacity(1.0f);               // Không giảm opacity toàn cửa sổ.
-frame.setBackground(new Color(0, 0, 0, 255)); // Nền window đục.
+frame.setShape(null);                 // Default shape.
+frame.setOpacity(1.0f);               // No window-wide opacity reduction.
+frame.setBackground(new Color(0, 0, 0, 255)); // Opaque window background.
 ```
 
-Đây là **đoạn minh họa** cho một `JFrame` hiện có, không phải chương trình độc lập. Khi chọn lại màu nền, nhớ cập nhật cách vẽ và `setOpaque` của các panel nếu không muốn nền cửa sổ bị đen hoặc không đồng nhất. Với mã production, hãy chọn cấu hình rõ ràng ngay từ lúc tạo cửa sổ, và thay đổi qua sự kiện trên EDT.
+This is an **illustrative snippet** for an existing `JFrame`, not a standalone program. When restoring background color, remember to update panel painting and `setOpaque` so the window background does not turn black or inconsistent. In production code, choose the configuration cleanly at window creation and mutate it via EDT events.
 
-## 7. Lưu ý thực tế: UI, hiệu năng và accessibility
+## 7. Practical Notes: UI, Performance, and Accessibility
 
-1. **Không dựa vào UI trong suốt làm kiểm soát an ninh.** Một điểm ảnh vô hình không đồng nghĩa vùng đó không bắt chuột; shape mới xác định vùng bị loại bỏ khỏi hit testing theo hợp đồng API.
-2. **Thiết kế fallback:** nếu thiết bị không hỗ trợ, giữ `JFrame` chữ nhật đục và cho phép người dùng làm việc bình thường. Đừng để ứng dụng crash chỉ vì hiệu ứng trang trí.
-3. **Không gây mất khả năng sử dụng:** với cửa sổ không viền, phải có nút đóng, vùng kéo, điều hướng bàn phím, focus rõ ràng, đủ tương phản và cách đóng không phụ thuộc chuột. Tránh dùng opacity thấp cho chữ, biểu mẫu nhập liệu hoặc hộp thoại quan trọng.
-4. **Hiệu năng và repaint:** thay đổi alpha hoặc shape liên tục có thể tốn tài nguyên tùy compositor. Với animation hoặc resize, giới hạn số lần cập nhật khi cần và thử trên các màn hình/desktop thực tế; không làm tác vụ nặng trong `paintComponent`.
-5. **Swing painting:** tùy mode, kiểm soát `setOpaque` và cách vẽ nền. Nếu component khai báo opaque, nó phải tự vẽ đầy đủ vùng nền; khi vẽ màu alpha, dùng `Graphics2D.create()` và `dispose()` trên bản sao, gọi `repaint()` khi trạng thái render thay đổi.
-6. **Kiểm thử đa màn hình và headless:** khả năng hỗ trợ thuộc thiết bị/configuration. GUI test cần môi trường hiển thị thật hoặc virtual display phù hợp; kiểm thử logic riêng nên chạy được không phụ thuộc việc mở window.
-7. **Không dùng API nội bộ đã lỗi thời:** những ví dụ cũ dùng `com.sun.awt.AWTUtilities`, reflection hoặc mã Java Web Start đời cũ không cần thiết cho Java hiện hành. Dùng trực tiếp API chuẩn trong `java.awt.Window` và `GraphicsDevice`.
+1. **Do not rely on transparent UI as a security control.** An invisible pixel does not imply that region ignores mouse clicks; only `Shape` excludes areas from hit testing under the API contract.
+2. **Design fallbacks:** if the device lacks support, keep an opaque rectangular `JFrame` and let users work normally. Never let the application crash merely for a decorative effect.
+3. **Preserve usability:** for undecorated windows, provide a close button, drag area, keyboard navigation, clear focus, adequate contrast, and a non-mouse way to close. Avoid low opacity for text, input forms, or critical dialogs.
+4. **Performance and repaints:** updating alpha or shape continuously can be expensive depending on the compositor. For animations or resizing, throttle updates if needed and test on real displays/desktops; never run heavy work in `paintComponent`.
+5. **Swing painting:** depending on the mode, manage `setOpaque` and background painting. If a component declares itself opaque, it must paint its entire background; when painting with alpha, use `Graphics2D.create()` and `dispose()` on the copy, and call `repaint()` when render state changes.
+6. **Multi-monitor and headless testing:** support belongs to the device/configuration. GUI tests require a real display or suitable virtual display; pure logic tests should run independently of opening windows.
+7. **Avoid obsolete internal APIs:** older examples using `com.sun.awt.AWTUtilities`, reflection, or legacy Java Web Start code are unnecessary in modern Java. Use standard public APIs in `java.awt.Window` and `GraphicsDevice` directly.
 
-## 8. Lỗi thường gặp và cách sửa
+## 8. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Handle |
 | --- | --- | --- |
-| `IllegalComponentStateException` khi giảm opacity hoặc set shape | Cửa sổ đang có decorations hoặc ở full-screen mode. | Chọn `setUndecorated(true)` trước khi displayable; tránh full-screen cho các hiệu ứng này. |
-| `UnsupportedOperationException` | Device không hỗ trợ `WindowTranslucency` tương ứng. | Kiểm tra khả năng và fallback trước khi gọi API. |
-| `IllegalArgumentException` từ `setOpacity` | Giá trị nằm ngoài `[0.0f, 1.0f]`. | Kẹp giá trị và chuyển slider sang `value / 100.0f`. |
-| `IllegalComponentStateException` từ `setUndecorated` | Cửa sổ đã displayable (ví dụ đã `pack()`/`setVisible(true)`). | Xác định decorations trước khi hiển thị; nếu phải đổi mode, quản lý vòng đời cửa sổ thích hợp. |
-| Đổi `JPanel.setOpaque(false)` mà không thấy desktop phía sau | Chỉ đổi painting của panel, chưa bật per-pixel alpha cho top-level window. | Kiểm tra `PERPIXEL_TRANSLUCENT`, đặt alpha nền cấp `Window` và tự vẽ. |
-| Kéo slider opacity thấy cả chữ mờ | `setOpacity` áp dụng cho **toàn cửa sổ**. | Dùng per-pixel translucency nếu chỉ muốn nền mờ. |
-| Cửa sổ bị cắt sai sau resize | `Shape` cũ giữ kích thước trước khi resize. | Tính lại `Shape` dựa trên `getWidth()/getHeight()` trong `componentResized`. |
-| Cửa sổ không thể di chuyển/đóng như bình thường | `setUndecorated(true)` bỏ thanh tiêu đề hệ điều hành. | Tạo nút đóng và cơ chế kéo, keyboard/focus phù hợp. |
-| Vùng alpha 0 vẫn bắt chuột | Click-through của pixel alpha 0 tùy OS. | Dùng `setShape` nếu cần loại vùng đó khỏi hit testing. |
-| Chạy trên CI báo `HeadlessException` | Không có desktop/graphics environment. | Kiểm tra `GraphicsEnvironment.isHeadless()`, chỉ mở GUI khi có display. |
+| `IllegalComponentStateException` when lowering opacity or setting shape | Window is decorated or in full-screen mode. | Call `setUndecorated(true)` before displayable; avoid full-screen for these effects. |
+| `UnsupportedOperationException` | Device does not support the corresponding `WindowTranslucency`. | Check capability and fall back before calling the API. |
+| `IllegalArgumentException` from `setOpacity` | Value is outside `[0.0f, 1.0f]`. | Clamp the value and convert slider values via `value / 100.0f`. |
+| `IllegalComponentStateException` from `setUndecorated` | Window is already displayable (e.g. after `pack()`/`setVisible(true)`). | Determine decorations before showing; if switching modes later, manage window lifecycle appropriately. |
+| Setting `JPanel.setOpaque(false)` does not reveal the desktop behind | Only changed panel painting without enabling per-pixel alpha on the top-level window. | Check `PERPIXEL_TRANSLUCENT`, set alpha background on `Window`, and paint manually. |
+| Dragging opacity slider makes text fade too | `setOpacity` applies to the **entire window**. | Use per-pixel translucency if only the background should be translucent. |
+| Window is clipped wrongly after resize | Old `Shape` kept pre-resize dimensions. | Recompute `Shape` from `getWidth()/getHeight()` in `componentResized`. |
+| Window cannot be moved/closed normally | `setUndecorated(true)` removed the OS title bar. | Provide a close button, drag mechanism, and proper keyboard/focus support. |
+| Alpha-0 region still captures mouse clicks | Click-through on alpha-0 pixels is OS-dependent. | Use `setShape` if that region must be excluded from hit testing. |
+| `HeadlessException` on CI | No desktop/graphics environment. | Check `GraphicsEnvironment.isHeadless()`, only open GUI when a display is present. |
 
-## 9. Bài tập và câu hỏi tự kiểm tra
+## 9. Exercises and Self-Check Questions
 
-1. Đổi `RoundRectangle2D.Double(...)` thành `Ellipse2D.Double(...)` trong ví dụ thứ nhất. Quan sát vùng tương tác chuột: có thể click ở góc hình chữ nhật bao quanh elip không?
-2. Kéo opacity từ 100% xuống 50% và quan sát **chữ/nút**. Vì sao chúng cũng mờ? Hiệu ứng này khác ví dụ per-pixel ở điểm nào?
-3. Thêm một checkbox `Bo góc` trong cửa sổ thứ nhất, bật bằng `setShape(...)` và tắt bằng `setShape(null)`. Chỉ bật nếu `PERPIXEL_TRANSPARENT` được hỗ trợ.
-4. Trong ví dụ thứ hai, thay alpha màu nền từ `190` sang `90` rồi `255`. Giải thích khác biệt giữa alpha của `Color` và giá trị `setOpacity` của toàn window.
-5. Giả lập trạng thái không hỗ trợ khả năng đồ họa (ví dụ thay điều kiện kiểm tra thành `false` trong bản thử nghiệm). Xác minh ứng dụng có fallback và không ném ngoại lệ khi mở.
-6. Thử resize cửa sổ có shape và viết một kiểm tra thủ công để bảo đảm shape luôn khớp kích thước thực tế. Nếu chuyển sang màn hình khác, giải thích vì sao phải kiểm tra khả năng nền tảng.
+1. Change `RoundRectangle2D.Double(...)` to `Ellipse2D.Double(...)` in the first example. Observe the mouse interaction area: can you click the corners of the bounding rectangle around the ellipse?
+2. Drag opacity from 100% down to 50% and observe the **text/buttons**. Why do they fade too? How does this effect differ from the per-pixel example?
+3. Add a `Rounded` checkbox in the first window that enables `setShape(...)` when checked and disables it with `setShape(null)` when unchecked. Enable the checkbox only if `PERPIXEL_TRANSPARENT` is supported.
+4. In the second example, change the background color alpha from `190` to `90` and then `255`. Explain the difference between `Color` alpha and the window-wide `setOpacity` value.
+5. Simulate an unsupported graphics capability (for instance by forcing the check condition to `false` in a test run). Verify the application falls back cleanly and throws no exceptions on startup.
+6. Try resizing a shaped window and write a manual check ensuring the shape always matches actual dimensions. If moved to another monitor, explain why platform capabilities must be rechecked.
 
-## 10. Tài liệu API hiện hành
+## 10. Current API Documentation
 
-- [Window — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/java/awt/Window.html): `setShape`, `setOpacity`, `setBackground`, các điều kiện hợp lệ và ngoại lệ.
-- [GraphicsDevice — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/java/awt/GraphicsDevice.html): `WindowTranslucency` và `isWindowTranslucencySupported`.
+- [Window — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/java/awt/Window.html): `setShape`, `setOpacity`, `setBackground`, valid preconditions, and exceptions.
+- [GraphicsDevice — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/java/awt/GraphicsDevice.html): `WindowTranslucency` and `isWindowTranslucencySupported`.
 - [GraphicsConfiguration — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/java/awt/GraphicsConfiguration.html): `isTranslucencyCapable()`.
-- [JFrame — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/swing/JFrame.html): cửa sổ top-level, decorations và vòng đời.
-- [SwingUtilities — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/swing/SwingUtilities.html): `invokeLater` để tạo/cập nhật Swing UI trên EDT.
+- [JFrame — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/swing/JFrame.html): top-level windows, decorations, and lifecycle.
+- [SwingUtilities — Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/api/java.desktop/javax/swing/SwingUtilities.html): `invokeLater` to create/update Swing UI on the EDT.
 
-**Ghi nhớ:** `setShape` thay đổi **vùng hình học**, `setOpacity` thay đổi **độ đục cả cửa sổ**, `setBackground` với alpha kích hoạt **độ trong suốt theo pixel**. Cả ba đều là API công khai của Java hiện hành, nhưng phải kiểm tra hỗ trợ của hệ thống và chuẩn bị fallback.
+**Remember:** `setShape` changes the **geometric region**, `setOpacity` changes **whole-window opacity**, and `setBackground` with alpha enables **per-pixel transparency**. All three are current public Java APIs, but you must verify system support and prepare fallbacks.

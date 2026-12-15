@@ -1,8 +1,8 @@
-# Dùng type witness để giải quyết suy luận kiểu kết quả
+# Using a Type Witness to Resolve Result Type Inference
 
-`Stream.mapMulti` là một generic method có kiểu đầu ra `R`. Mapper của nó nhận phần tử nguồn và một `Consumer<R>` để phát kết quả. Vì mapper không trả về `R` trực tiếp, có những trường hợp trình biên dịch không có đủ thông tin rõ ràng để suy luận kiểu kết quả theo ý định của người viết.
+`Stream.mapMulti` is a generic method with an output type `R`. Its mapper takes a source element and a `Consumer<R>` to emit results. Because the mapper does not return `R` directly, there are cases where the compiler lacks sufficiently clear information to infer the intended result type.
 
-Java cho phép chỉ định tường minh tham số kiểu của lời gọi generic method bằng *type witness*. Với `mapMulti`, cú pháp là:
+Java allows explicitly specifying the type argument of a generic method call using a *type witness*. With `mapMulti`, the syntax is:
 
 ```java
 source.<String>mapMulti((element, emit) -> {
@@ -10,11 +10,11 @@ source.<String>mapMulti((element, emit) -> {
 });
 ```
 
-Type witness `<String>` cho trình biên dịch biết Stream kết quả có kiểu phần tử là `String`. Đây là thông tin ở thời điểm biên dịch; nó không chuyển đổi dữ liệu khi chạy và cũng không phải phép ép kiểu.
+The type witness `<String>` tells the compiler that the resulting Stream has element type `String`. This is compile-time information; it does not convert data at runtime and is not a type cast.
 
-## 1. Vì sao mapMulti có thể cần type witness?
+## 1. Why Might mapMulti Need a Type Witness?
 
-Chữ ký tổng quát của `mapMulti` trên `Stream<T>` là:
+The general signature of `mapMulti` on `Stream<T>` is:
 
 ```java
 <R> Stream<R> mapMulti(
@@ -22,20 +22,20 @@ Chữ ký tổng quát của `mapMulti` trên `Stream<T>` là:
 )
 ```
 
-Trong đó:
+Where:
 
-- `T` là kiểu phần tử của Stream nguồn.
-- `R` là kiểu phần tử của Stream kết quả.
-- Mapper có kiểu `BiConsumer`, nhận phần tử nguồn và Consumer phát kết quả.
-- Consumer nhận từng giá trị kiểu `R` qua phương thức `accept`.
+- `T` is the element type of the source Stream.
+- `R` is the element type of the resulting Stream.
+- The mapper has type `BiConsumer`, receiving the source element and the emitting Consumer.
+- The Consumer accepts each value of type `R` via the `accept` method.
 
-Với `map`, mapper trả về một giá trị. Kiểu của biểu thức trả về thường cung cấp thông tin trực tiếp để trình biên dịch suy luận kiểu đầu ra. Với `mapMulti`, mapper trả về `void`; các giá trị được gửi qua Consumer. Vì vậy, thông tin suy luận kiểu có thể ít rõ ràng hơn, nhất là khi có nhiều nhánh, nhánh không phát kết quả hoặc kiểu kết quả cần được xác định từ ngữ cảnh.
+With `map`, the mapper returns a value. The type of the return expression usually provides direct information for the compiler to infer the output type. With `mapMulti`, the mapper returns `void`; values are sent through the Consumer. Therefore, type inference information can be less clear, especially when there are multiple branches, branches that emit no results, or when the result type needs to be determined from context.
 
-Type witness giúp chỉ rõ `R` ngay tại lời gọi phương thức, để kiểu của tham số Consumer trong lambda được xác định rõ.
+A type witness explicitly specifies `R` right at the method call, so that the type of the Consumer parameter in the lambda is clearly determined.
 
-## 2. Cú pháp type witness trong lời gọi mapMulti
+## 2. Type Witness Syntax in a mapMulti Call
 
-Type witness được đặt sau dấu chấm và trước tên phương thức:
+The type witness is placed after the dot and before the method name:
 
 ```java
 import java.util.stream.Stream;
@@ -47,13 +47,13 @@ Stream<String> labels = stream.<String>mapMulti((element, emit) -> {
 });
 ```
 
-Có thể đọc lời gọi trên như sau:
+You can read the call above as follows:
 
-- `stream` là Stream nguồn.
-- `<String>` chỉ định tham số kiểu `R` của generic method.
-- `mapMulti(...)` nhận mapper có Consumer phát các giá trị kiểu `String`.
+- `stream` is the source Stream.
+- `<String>` specifies the type argument `R` of the generic method.
+- `mapMulti(...)` takes a mapper whose Consumer emits values of type `String`.
 
-Khi gọi theo chuỗi, type witness vẫn nằm ngay trước `mapMulti`:
+When chaining calls, the type witness still sits right before `mapMulti`:
 
 ```java
 import java.util.List;
@@ -67,11 +67,11 @@ List<String> labels = values.stream()
     .toList();
 ```
 
-Cú pháp đúng là `.<String>mapMulti(...)`. Không viết `mapMulti<String>(...)`, vì Java đặt tham số kiểu của lời gọi generic method trước tên phương thức trong trường hợp này.
+The valid syntax is `.<String>mapMulti(...)`. Do not write `mapMulti<String>(...)`, because Java places type arguments for generic method calls before the method name in this case.
 
-## 3. Ví dụ: chỉ rõ kiểu kết quả là String
+## 3. Example: Explicitly Specifying the Result Type as String
 
-Giả sử mỗi phép đo có thể tạo ra cảnh báo dạng chuỗi. Ta muốn biến một Stream các phép đo thành Stream<String>:
+Suppose each measurement can produce a string alert. We want to turn a Stream of measurements into a `Stream<String>`:
 
 ```java
 import java.util.List;
@@ -95,29 +95,29 @@ var alerts = readings.stream()
     .toList();
 ```
 
-Kiểu của `alerts` là `List<String>`, vì type witness xác định `R` là `String`. Phép đo có nhiệt độ dưới ngưỡng không gọi `emit.accept`, nên không đóng góp phần tử đầu ra.
+The type of `alerts` is `List<String>`, because the type witness specifies `R` as `String`. Measurements below the threshold do not call `emit.accept`, so they contribute no output elements.
 
-Ở đây, `var` chỉ suy luận kiểu biến từ kiểu biểu thức bên phải. Nó không chỉ định kiểu kết quả cho lời gọi `mapMulti`. Type witness đã cung cấp thông tin đó trước khi kiểu của danh sách được xác định.
+Here, `var` only infers the variable type from the type of the expression on the right-hand side. It does not specify the result type for the `mapMulti` call. The type witness supplied that information before the list's type was determined.
 
-## 4. Khi nào nên chỉ định kiểu tường minh?
+## 4. When Should You Specify the Type Explicitly?
 
-Không phải mọi lời gọi `mapMulti` đều bắt buộc phải có type witness. Nếu kiểu kết quả được suy luận rõ ràng từ các giá trị phát ra và ngữ cảnh sử dụng, có thể bỏ phần chỉ định kiểu.
+Not every `mapMulti` call requires a type witness. If the result type is clearly inferred from the emitted values and the usage context, you can omit the type specification.
 
-Tuy nhiên, nên cân nhắc type witness trong các tình huống sau:
+However, consider a type witness in the following situations:
 
-- Lambda có nhiều nhánh, đặc biệt khi không có nhánh nào phát giá trị đủ để trình biên dịch suy ra kiểu `R`.
-- Các giá trị được phát thuộc những kiểu con khác nhau và cần một kiểu cha hoặc interface chung làm kiểu Stream kết quả.
-- Kiểu của biểu thức được lưu bằng `var`, nên không có kiểu đích ở phía trái để giúp suy luận.
-- Lời gọi nằm trong một biểu thức generic hoặc một chuỗi thao tác mà kiểu kết quả không rõ khi đọc mã.
-- Trình biên dịch báo lỗi suy luận kiểu hoặc suy ra kiểu rộng hơn mong muốn.
+- The lambda has multiple branches, especially when not all branches emit values sufficient for the compiler to infer type `R`.
+- Emitted values belong to different subtypes and need a common supertype or interface as the element type of the resulting Stream.
+- The expression type is stored using `var`, so there is no target type on the left-hand side to assist inference.
+- The call sits inside a generic expression or a chain of operations where the result type is not obvious when reading the code.
+- The compiler reports a type inference error or infers a broader type than desired.
 
-Type witness làm rõ hợp đồng kiểu ngay tại nơi phát sinh kết quả. Điều này cũng giúp người đọc hiểu được Stream mới chứa loại dữ liệu nào mà không cần lần theo mọi nhánh trong mapper.
+A type witness makes the type contract explicit right where results are produced. It also helps readers understand what kind of data the new Stream contains without tracing every branch in the mapper.
 
-## 5. Nhánh không phát kết quả vẫn có kiểu đầu ra
+## 5. Branches That Emit Nothing Still Have an Output Type
 
-Một mapper có thể không gọi Consumer trong một số trường hợp. Điều đó không có nghĩa Stream kết quả không có kiểu phần tử. Kiểu `R` vẫn phải được xác định cho toàn bộ Stream.
+A mapper may not call the Consumer in some cases. That does not mean the resulting Stream has no element type. Type `R` must still be determined for the entire Stream.
 
-Ví dụ, chỉ phát mã lỗi khi trạng thái không hợp lệ:
+For example, emitting field names only when validation fails:
 
 ```java
 import java.util.List;
@@ -139,15 +139,15 @@ List<String> invalidFields = results.stream()
     .toList();
 ```
 
-Stream kết quả luôn có kiểu phần tử là `String`, dù một số phần tử nguồn không phát ra giá trị nào. Type witness chỉ định kiểu cho toàn bộ Stream, không chỉ cho nhánh có gọi `accept`.
+The resulting Stream always has element type `String`, even though some source elements emit no values. The type witness specifies the type for the entire Stream, not just for the branch that calls `accept`.
 
-Điểm này hữu ích khi mapper có nhiều nhánh điều kiện. Người viết có thể chỉ rõ kiểu kết quả một lần, thay vì trông chờ trình biên dịch suy luận từ từng lời gọi `accept`.
+This is useful when the mapper has multiple conditional branches. The author can specify the result type once, rather than relying on the compiler to infer it from each individual `accept` call.
 
-## 6. Chọn kiểu chung khi phát các kiểu con khác nhau
+## 6. Choosing a Common Type When Emitting Different Subtypes
 
-Một Consumer có thể nhận các giá trị thuộc những kiểu con của kiểu kết quả `R`. Khi muốn Stream kết quả có kiểu chung, hãy chỉ rõ kiểu chung bằng type witness.
+A Consumer can receive values belonging to subtypes of the result type `R`. When you want the resulting Stream to have a common type, explicitly specify the common type using a type witness.
 
-Ví dụ, cả `String` và `StringBuilder` đều triển khai `CharSequence`:
+For example, both `String` and `StringBuilder` implement `CharSequence`:
 
 ```java
 import java.util.List;
@@ -164,15 +164,15 @@ Stream<CharSequence> descriptions = numbers.stream()
     });
 ```
 
-Stream kết quả có kiểu `Stream<CharSequence>`. Consumer có thể nhận cả đối tượng `String` và `StringBuilder` vì cả hai đều có thể được gán cho kiểu `CharSequence`.
+The resulting Stream has type `Stream<CharSequence>`. The Consumer can accept both `String` and `StringBuilder` objects because both are assignable to `CharSequence`.
 
-Nếu không chỉ định kiểu chung, trình biên dịch có thể suy luận một kiểu khác với kiểu mà API phía sau mong muốn. Chọn kiểu kết quả phù hợp với hợp đồng của pipeline giúp các thao tác tiếp theo sử dụng dữ liệu nhất quán.
+If you do not specify the common type, the compiler may infer a type different from what the downstream API expects. Choosing a result type that matches the pipeline's contract helps subsequent operations use the data consistently.
 
-## 7. Type witness và kiểu đích của biểu thức
+## 7. Type Witness and Expression Target Typing
 
-Java có cơ chế target typing: kiểu mà biểu thức được gán hoặc truyền vào có thể tham gia quá trình suy luận kiểu generic. Ví dụ:
+Java has a target typing mechanism: the type to which an expression is assigned or passed can participate in generic type inference. For example:
 
-Tiếp tục dùng kiểu `Reading` và biến `readings` đã khai báo ở ví dụ trước:
+Continuing with the `Reading` type and `readings` variable declared in the previous example:
 
 ```java
 import java.util.stream.Stream;
@@ -185,9 +185,9 @@ Stream<String> labels = readings.stream()
     });
 ```
 
-Trong một ngữ cảnh có kiểu đích rõ như trên, trình biên dịch có thể sử dụng kiểu `Stream<String>` mong đợi để suy luận kiểu kết quả. Tuy nhiên, mức độ suy luận còn phụ thuộc vào cấu trúc biểu thức và các ràng buộc kiểu trong lambda.
+In a context with a clear target type like above, the compiler can use the expected `Stream<String>` type to infer the result type. However, the degree of inference also depends on the expression structure and type constraints inside the lambda.
 
-Khi muốn mã rõ ràng, ổn định và ít phụ thuộc vào ngữ cảnh suy luận, có thể viết:
+When you want code that is explicit, stable, and less dependent on inference context, you can write:
 
 ```java
 Stream<String> labels = readings.stream()
@@ -198,11 +198,11 @@ Stream<String> labels = readings.stream()
     });
 ```
 
-Hai cách đều có thể phù hợp. Type witness là lựa chọn chủ động để nói rõ kiểu kết quả tại lời gọi phương thức; nó không thay thế cơ chế target typing của Java.
+Both styles can be appropriate. A type witness is a proactive choice to state the result type clearly at the method call; it does not replace Java's target typing mechanism.
 
-## 8. Khai báo mapper thành biến có kiểu cụ thể
+## 8. Declaring the Mapper as a Variable with Concrete Types
 
-Một cách khác để cung cấp thông tin kiểu là khai báo mapper thành biến với kiểu `BiConsumer<T, Consumer<R>>`. Khi đó kiểu của phần tử nguồn và Consumer đầu ra đã được xác định trong khai báo biến:
+Another way to provide type information is to declare the mapper as a variable of type `BiConsumer<T, Consumer<R>>`. Then the types of the source element and output Consumer are already fixed in the variable declaration:
 
 ```java
 import java.util.List;
@@ -228,21 +228,21 @@ List<String> alerts = readings.stream()
     .toList();
 ```
 
-Ở đây, `Consumer<String>` trong kiểu của biến mapper đã xác định kiểu kết quả là `String`. Vì vậy, lời gọi `mapMulti(toAlerts)` không cần type witness bổ sung.
+Here, `Consumer<String>` in the mapper variable's type already establishes the result type as `String`. Therefore, the call `mapMulti(toAlerts)` does not need an additional type witness.
 
-Cách này phù hợp khi mapper có logic dài, cần đặt tên hoặc được dùng lại ở nhiều pipeline. Với lambda ngắn chỉ sử dụng một lần, type witness trực tiếp thường gọn hơn.
+This approach works well when the mapper has long logic, needs a name, or is reused across multiple pipelines. For short one-off lambdas, a direct type witness is usually more concise.
 
-## 9. Type witness không phải phép ép kiểu
+## 9. A Type Witness Is Not a Cast
 
-Type witness và cast có mục đích khác nhau:
+Type witnesses and casts serve different purposes:
 
-| Cách viết | Vai trò |
+| Syntax | Role |
 |---|---|
-| `.<String>mapMulti(...)` | Chỉ định tham số kiểu `R` của generic method |
-| `(String) value` | Ép kiểu một biểu thức; reference cast có thể được kiểm tra khi chạy |
-| `Stream<String> result = ...` | Khai báo kiểu đích mà biểu thức cần đáp ứng |
+| `.<String>mapMulti(...)` | Specifies the type argument `R` of the generic method |
+| `(String) value` | Casts an expression; a reference cast may be checked at runtime |
+| `Stream<String> result = ...` | Declares the target type that the expression must satisfy |
 
-Ví dụ type witness:
+Type witness example:
 
 ```java
 import java.util.List;
@@ -256,17 +256,17 @@ Stream<String> labels = numbers.stream()
     });
 ```
 
-Type witness làm cho tham số `emit` có kiểu `Consumer<String>`. Vì vậy, lời gọi `emit.accept` phải truyền vào giá trị tương thích với `String`.
+The type witness gives the `emit` parameter the type `Consumer<String>`. Thus, calls to `emit.accept` must pass values compatible with `String`.
 
-Không nên cố giải quyết lỗi suy luận bằng cách ép kiểu cả Stream hoặc dùng raw type. Cách đó có thể che khuất lỗi kiểu và làm mất kiểm tra an toàn của generic. Hãy xác định kiểu đầu ra mong muốn và chỉ định nó trực tiếp ở lời gọi generic method.
+Do not try to work around inference errors by casting the entire Stream or using raw types. That can mask type errors and bypass generic type-safety checks. Determine the desired output type and specify it directly at the generic method call.
 
-Type witness cũng không chuyển đổi một đối tượng thành kiểu được chỉ định. Nếu phát một giá trị không tương thích với `R`, chương trình vẫn không biên dịch. Muốn chuyển đổi dữ liệu, hãy thực hiện chuyển đổi rõ ràng trước khi gọi `accept`.
+A type witness also does not convert an object into the specified type. If you emit a value incompatible with `R`, the program still will not compile. To convert data, perform the conversion explicitly before calling `accept`.
 
-## 10. Các biến thể mapMulti cho kiểu nguyên thủy
+## 10. mapMulti Variants for Primitive Types
 
-`mapMultiToInt`, `mapMultiToLong` và `mapMultiToDouble` có kiểu Stream kết quả cố định. Chúng sử dụng `IntConsumer`, `LongConsumer` hoặc `DoubleConsumer`, vì vậy không có tham số kiểu đầu ra `R` để chỉ định bằng type witness như `mapMulti`.
+`mapMultiToInt`, `mapMultiToLong`, and `mapMultiToDouble` have fixed resulting Stream types. They use `IntConsumer`, `LongConsumer`, or `DoubleConsumer`, so there is no output type parameter `R` to specify with a type witness as in `mapMulti`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -286,33 +286,32 @@ int digitSum = codes.stream()
     .sum();
 ```
 
-`mapMultiToInt` trả về `IntStream`, nên không cần viết `.<Integer>mapMultiToInt`. Consumer trong lambda là `IntConsumer` và nhận giá trị `int`.
+`mapMultiToInt` returns an `IntStream`, so you do not write `.<Integer>mapMultiToInt`. The Consumer in the lambda is an `IntConsumer` and accepts `int` values.
 
-Hãy phân biệt `mapMulti` trả về `Stream<R>` với các biến thể chuyên biệt trả về primitive Stream. Chỉ phương thức generic có kiểu đầu ra `R` mới cần cân nhắc type witness cho kiểu kết quả.
+Distinguish `mapMulti` returning `Stream<R>` from the specialized variants returning primitive Streams. Only the generic method with output type `R` needs consideration of a type witness for the result type.
 
-## 11. Lỗi thường gặp khi dùng type witness
+## 11. Common Mistakes When Using Type Witnesses
 
-**Đặt type witness sau tên phương thức.** Cú pháp Java đúng là `stream.<String>mapMulti(...)`, không phải `stream.mapMulti<String>(...)`.
+**Placing the type witness after the method name.** Valid Java syntax is `stream.<String>mapMulti(...)`, not `stream.mapMulti<String>(...)`.
 
-**Chọn kiểu R không tương thích với giá trị phát ra.** Nếu chỉ định `<String>`, mọi giá trị truyền vào Consumer phải tương thích với `String`. Nếu cần phát nhiều kiểu con, hãy chọn một kiểu cha hoặc interface phù hợp.
+**Choosing an R type incompatible with emitted values.** If you specify `<String>`, every value passed to the Consumer must be compatible with `String`. If you need to emit multiple subtypes, choose an appropriate supertype or interface.
 
-**Nghĩ rằng mọi lời gọi mapMulti đều cần type witness.** Trình biên dịch có thể suy luận được kiểu kết quả từ lambda và ngữ cảnh. Chỉ định tường minh khi cần làm rõ hoặc giải quyết lỗi suy luận.
+**Thinking every mapMulti call requires a type witness.** The compiler can infer the result type from the lambda and context. Specify it explicitly when you need clarity or to resolve an inference error.
 
-**Dùng cast thay cho type witness.** Cast tác động lên một biểu thức; type witness xác định tham số kiểu của generic method. Hai cơ chế không thay thế nhau.
+**Using a cast instead of a type witness.** A cast acts on an expression; a type witness specifies a generic method's type argument. The two mechanisms do not replace each other.
 
-**Cho rằng var chỉ định kiểu kết quả.** `var` lấy kiểu từ biểu thức bên phải. Nếu muốn Stream có kiểu phần tử cụ thể, hãy dùng type witness hoặc một ngữ cảnh kiểu đích phù hợp.
+**Assuming var specifies the result type.** `var` takes its type from the expression on the right-hand side. If you want the Stream to have a specific element type, use a type witness or an appropriate target-type context.
 
-**Nhầm type witness với chuyển đổi dữ liệu.** Type witness chỉ định kiểu ở thời điểm biên dịch. Hãy tự chuyển đổi giá trị trước khi phát nếu kiểu dữ liệu nguồn khác kiểu đầu ra mong muốn.
+**Confusing a type witness with data conversion.** A type witness specifies a type at compile time. Convert values yourself before emitting if the source data type differs from the desired output type.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- `mapMulti` có kiểu kết quả generic `R`, được phát qua `Consumer<R>`.
-- Mapper trả về `void`, vì vậy suy luận kiểu kết quả đôi khi không rõ ràng như với `map`.
-- Viết `.<String>mapMulti(...)` để chỉ định tường minh kiểu phần tử đầu ra.
-- Type witness đặc biệt hữu ích khi kiểu `R` chưa rõ từ các nhánh phát kết quả, khi cần kiểu chung cho nhiều kiểu con hoặc khi không có ngữ cảnh kiểu đích rõ.
-- Có thể khai báo mapper thành `BiConsumer<T, Consumer<R>>` để xác định kiểu bằng biến.
-- Type witness là thông tin kiểu tại thời điểm biên dịch, không phải cast hay phép chuyển đổi dữ liệu.
-- Các biến thể `mapMultiToInt`, `mapMultiToLong` và `mapMultiToDouble` đã có kiểu đầu ra cố định nên không cần type witness cho `R`.
+- `mapMulti` has a generic result type `R`, emitted through `Consumer<R>`.
+- The mapper returns `void`, so result type inference is sometimes less obvious than with `map`.
+- Write `.<String>mapMulti(...)` to explicitly specify the output element type.
+- A type witness is especially useful when type `R` is unclear from the emission branches, when a common type is needed for multiple subtypes, or when there is no clear target-type context.
+- You can declare the mapper as `BiConsumer<T, Consumer<R>>` to fix the type via a variable.
+- A type witness is compile-time type information, not a cast or data conversion.
+- The `mapMultiToInt`, `mapMultiToLong`, and `mapMultiToDouble` variants already have fixed output types and do not need a type witness for `R`.
 
-Khi hiểu vị trí và mục đích của type witness, ta có thể kiểm soát kiểu Stream kết quả ngay tại lời gọi `mapMulti`, giúp pipeline rõ ràng và dễ bảo trì hơn.
-
+Once you understand the placement and purpose of a type witness, you can control the resulting Stream type right at the `mapMulti` call, making pipelines clearer and easier to maintain.

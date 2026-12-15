@@ -1,127 +1,127 @@
-# Kiểm tra mức dùng native memory, file descriptor và socket
+# Monitoring Native Memory, File Descriptors, and Sockets
 
-## 1. Vì sao phải theo dõi ngoài Java heap?
+## 1. Why Monitor Outside the Java Heap?
 
-Trong production, process Java sử dụng nhiều tài nguyên ngoài heap. Ứng dụng có thể gặp sự cố dù heap vẫn còn nhiều dung lượng: native memory tăng, số file descriptor chạm giới hạn, socket không được đóng, thread không tạo thêm được hoặc container bị OOM kill.
+In production, a Java process consumes many resources outside the heap. An application can run into incidents even when the heap still has plenty of free space: native memory grows, file descriptors hit their limit, sockets are left unclosed, new threads cannot be created, or the container gets OOM killed.
 
-Ba nhóm cần quan sát thường xuyên:
+Three areas require regular observation:
 
-- **Native memory**: bộ nhớ JVM và thư viện native sử dụng ngoài Java heap, gồm thread stack của platform thread, metaspace, code cache, cấu trúc GC, direct buffer, memory mapping và vùng do JNI/JNA hoặc thư viện native cấp phát.
-- **File descriptor (FD)**: handle cấp hệ điều hành mà process dùng cho file, socket, pipe, event descriptor và các tài nguyên tương tự trên Unix-like OS.
-- **Socket**: kết nối TCP/UDP mà ứng dụng dùng để phục vụ request, gọi database, HTTP service, message broker hoặc hệ thống khác.
+- **Native memory**: memory used by the JVM and native libraries outside the Java heap, including platform thread stacks, metaspace, code cache, GC structures, direct buffers, memory mappings, and allocations made by JNI/JNA or native libraries.
+- **File descriptor (FD)**: OS-level handles a process uses for files, sockets, pipes, event descriptors, and similar resources on Unix-like operating systems.
+- **Socket**: TCP/UDP connections used by the application to serve requests or communicate with databases, HTTP services, message brokers, or other systems.
 
-Nếu chỉ xem `-Xmx`, heap graph hoặc `MemoryMXBean`, bạn sẽ bỏ sót một phần đáng kể footprint và giới hạn vận hành của process. Cần kết hợp JVM metrics với số liệu process, container và hệ điều hành.
+If you only look at `-Xmx`, heap graphs, or `MemoryMXBean`, you will miss a significant portion of the process's footprint and operational limits. Combine JVM metrics with process, container, and OS metrics.
 
-## 2. Phân biệt heap, native memory, RSS và container memory
+## 2. Distinguishing Heap, Native Memory, RSS, and Container Memory
 
-Các số liệu bộ nhớ thường được gọi chung là “memory usage”, nhưng chúng biểu thị các phạm vi khác nhau.
+Memory numbers are often loosely called "memory usage," yet they represent different scopes.
 
-| Chỉ số | Ý nghĩa | Nguồn quan sát |
+| Metric | Meaning | Observation source |
 |---|---|---|
-| Java heap used | Bộ nhớ heap đang được object sử dụng | `MemoryMXBean`, GC log, JFR |
-| Java heap committed | Heap JVM đã commit để sử dụng | `MemoryMXBean`, GC log |
-| Native memory | Bộ nhớ ngoài heap do JVM hoặc native code sử dụng | NMT, MXBean chuyên biệt, OS |
-| Virtual size / VSZ | Không gian địa chỉ ảo process đã map/reserve | OS process metrics |
-| RSS | Các trang bộ nhớ hiện đang resident trong RAM của process | `/proc/<pid>/status`, `ps`, container metrics |
-| Container memory | Bộ nhớ được cgroup tính cho container | cgroup `memory.current`, `memory.stat` |
+| Java heap used | Heap memory currently occupied by objects | `MemoryMXBean`, GC logs, JFR |
+| Java heap committed | Heap memory committed by the JVM for use | `MemoryMXBean`, GC logs |
+| Native memory | Off-heap memory used by the JVM or native code | NMT, specialized MXBeans, OS |
+| Virtual size / VSZ | Virtual address space mapped/reserved by the process | OS process metrics |
+| RSS | Memory pages currently resident in RAM for the process | `/proc/<pid>/status`, `ps`, container metrics |
+| Container memory | Memory charged to the container by cgroups | cgroup `memory.current`, `memory.stat` |
 
-`-Xmx` chỉ giới hạn Java heap tối đa. Nó không phải giới hạn tổng bộ nhớ process. Một JVM còn cần metaspace, code cache, thread stack, direct buffer, GC structures, native library, socket buffer và các vùng memory mapping.
+`-Xmx` only caps the maximum Java heap. It is not a limit on total process memory. A JVM also needs metaspace, code cache, thread stacks, direct buffers, GC structures, native libraries, socket buffers, and memory mappings.
 
-RSS cũng không bằng tổng native memory. RSS có thể gồm trang heap, native pages, shared libraries và mapped pages đang resident; trong khi một phần vùng đã reserve/commit có thể chưa resident. Container memory có thể tính thêm page cache và một số bộ nhớ kernel được charge cho cgroup. Vì vậy không cộng hoặc so sánh các số này như thể chúng cùng một đơn vị phạm vi.
+RSS is not equal to total native memory either. RSS can include heap pages, native pages, shared libraries, and resident mapped pages; meanwhile, part of the reserved/committed regions might not yet be resident. Container memory can also include page cache and certain kernel memory charged to the cgroup. Therefore, do not add or compare these numbers as if they share identical scopes.
 
-Một dấu hiệu cần điều tra là heap sau GC tương đối ổn định nhưng RSS hoặc container memory vẫn tăng liên tục. Khi đó hãy kiểm tra native allocation, direct/mapped buffer, thread, file descriptor, socket và thư viện native.
+A signal worth investigating is when post-GC heap remains relatively stable while RSS or container memory keeps climbing steadily. In that case, inspect native allocations, direct/mapped buffers, threads, file descriptors, sockets, and native libraries.
 
-## 3. Native memory trong một JVM Java 21 gồm những gì?
+## 3. What Comprises Native Memory in a Java 21 JVM?
 
-Native memory có nhiều nguồn:
+Native memory comes from multiple sources:
 
-| Nguồn | Ví dụ | Cách quan sát |
+| Source | Examples | How to observe |
 |---|---|---|
-| Thread stack | Stack của platform thread và carrier thread | NMT `Thread`, OS thread count, process RSS |
+| Thread stack | Stacks of platform threads and carrier threads | NMT `Thread`, OS thread count, process RSS |
 | Metaspace | Class metadata | NMT `Class`, `MemoryPoolMXBean`, class loading metrics |
-| Code cache | Native code do JIT compiler tạo | NMT `Code`, code heap metrics |
-| GC structures | Metadata và cấu trúc nội bộ của collector | NMT `GC`, GC log/JFR |
-| Direct buffer | `ByteBuffer.allocateDirect`, network I/O buffers | `BufferPoolMXBean`, NMT/OS tùy allocation path |
-| Memory mapping | File được map vào address space | Buffer pool `mapped`, OS mapping metrics |
-| JNI/JNA/native library | Compression, crypto, database driver, native transport | Native library metrics, OS tools, vendor diagnostics |
-| Socket/file resources | Socket, file, pipe và handle của process | FD count, `/proc`, `lsof`, `ss` |
+| Code cache | Native code generated by the JIT compiler | NMT `Code`, code heap metrics |
+| GC structures | Internal collector metadata and structures | NMT `GC`, GC logs/JFR |
+| Direct buffer | `ByteBuffer.allocateDirect`, network I/O buffers | `BufferPoolMXBean`, NMT/OS depending on allocation path |
+| Memory mapping | Files mapped into the address space | Buffer pool `mapped`, OS mapping metrics |
+| JNI/JNA/native library | Compression, crypto, database drivers, native transports | Native library metrics, OS tools, vendor diagnostics |
+| Socket/file resources | Sockets, files, pipes, and process handles | FD count, `/proc`, `lsof`, `ss` |
 
-Với virtual thread trong Java 21, không có một native OS thread stack riêng cho từng virtual thread. Virtual thread được mount lên platform thread (carrier) khi chạy; stack state của virtual thread được quản lý theo mô hình runtime của JVM. Do đó, không suy số native thread stack bằng số virtual thread. Vẫn cần theo dõi platform/carrier thread và memory mà ứng dụng cấp phát cho task.
+With virtual threads in Java 21, there is no dedicated native OS thread stack per virtual thread. A virtual thread mounts onto a platform thread (carrier) while executing; virtual thread stack state is managed by the JVM's runtime model. Thus, do not multiply virtual thread counts to estimate native thread stack usage. Still monitor platform/carrier threads and the memory tasks allocate.
 
-## 4. Bật Native Memory Tracking (NMT)
+## 4. Enabling Native Memory Tracking (NMT)
 
-Native Memory Tracking là công cụ của HotSpot JVM để theo dõi các vùng native memory mà JVM quản lý. NMT không bật mặc định; phải chọn mức theo dõi khi khởi động JVM.
+Native Memory Tracking is a HotSpot JVM feature for tracking native memory regions managed by the JVM. NMT is disabled by default; the tracking level must be chosen at JVM startup.
 
-### 4.1. Chế độ summary
+### 4.1. Summary mode
 
-Với phần lớn môi trường production cần giám sát tổng quan, có thể bắt đầu bằng:
+For most production environments needing high-level monitoring, start with:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar application.jar
 ```
 
-`summary` theo dõi mức sử dụng theo các nhóm lớn như Java Heap, Class, Thread, Code, GC, Compiler, Internal và các nhóm JVM khác. Chế độ này phù hợp để theo dõi xu hướng và xác định category nào tăng.
+`summary` tracks usage across major categories such as Java Heap, Class, Thread, Code, GC, Compiler, Internal, and other JVM categories. This mode suits trend tracking and identifying which category is growing.
 
-### 4.2. Chế độ detail
+### 4.2. Detail mode
 
-Khi cần điều tra sâu hơn, có thể chạy JVM với:
+When deeper investigation is required, run the JVM with:
 
 ```bash
 java -XX:NativeMemoryTracking=detail -jar application.jar
 ```
 
-`detail` thu thập thêm thông tin call site cho các allocation mà NMT theo dõi. Nó có overhead lớn hơn summary; hãy đánh giá chi phí trong staging hoặc một canary trước khi bật diện rộng.
+`detail` additionally records call-site information for allocations tracked by NMT. It carries higher overhead than summary; evaluate the cost in staging or on a canary before enabling it widely.
 
-NMT phải được bật từ lúc JVM khởi động. Không thể bật nó cho một JVM đang chạy bằng `jcmd` nếu trước đó JVM đã khởi động với NMT tắt. Nếu cần NMT trong production, hãy đưa flag vào startup configuration của release.
+NMT must be enabled at JVM startup. You cannot turn it on for a running JVM via `jcmd` if the JVM was started with NMT off. If you need NMT in production, include the flag in the release's startup configuration.
 
-NMT có overhead về CPU và bộ nhớ. Mức ảnh hưởng phụ thuộc workload và chế độ tracking; detail thường tốn kém hơn summary. Đừng bật detail vĩnh viễn trên mọi instance mà không đo chi phí.
+NMT incurs CPU and memory overhead. The impact depends on workload and tracking mode; detail is generally costlier than summary. Do not leave detail enabled permanently on every instance without measuring the cost.
 
-## 5. Đọc số liệu NMT bằng `jcmd`
+## 5. Reading NMT Data with `jcmd`
 
-Khi JVM đã khởi động với NMT, có thể xem summary:
+Once the JVM is started with NMT, inspect the summary:
 
 ```bash
 jcmd <pid> VM.native_memory summary scale=MB
 ```
 
-Output hiển thị các nhóm memory, trong đó thường có `reserved` và `committed`:
+The output displays memory categories, typically showing `reserved` and `committed`:
 
-- **Reserved**: vùng địa chỉ ảo JVM đã reserve cho mục đích sử dụng.
-- **Committed**: phần vùng đã commit để JVM có thể sử dụng; không đồng nghĩa toàn bộ phần này đang resident trong RAM.
+- **Reserved**: virtual address space reserved by the JVM for future use.
+- **Committed**: portion of the region committed so the JVM can use it; this does not necessarily mean all of it is resident in RAM.
 
-Không coi `reserved` là RAM đang dùng. Cũng không coi `committed` bằng RSS.
+Do not treat `reserved` as RAM currently in use. Likewise, do not equate `committed` with RSS.
 
-### 5.1. Lấy baseline và so sánh mức tăng
+### 5.1. Capturing a baseline and comparing growth
 
-Để biết category nào tăng trong một khoảng thời gian, lấy baseline sau khi ứng dụng khởi động và đạt trạng thái ổn định:
+To identify which category grows over a period, take a baseline after the application starts and reaches steady state:
 
 ```bash
 jcmd <pid> VM.native_memory baseline
 ```
 
-Sau khi chạy workload hoặc đợi một khoảng thời gian, lấy chênh lệch:
+After running a workload or waiting an interval, print the diff:
 
 ```bash
 jcmd <pid> VM.native_memory summary.diff scale=MB
 ```
 
-Nếu JVM được khởi động với `detail`, có thể lấy chi tiết chênh lệch:
+If the JVM was started with `detail`, capture the detailed diff:
 
 ```bash
 jcmd <pid> VM.native_memory detail.diff scale=MB
 ```
 
-Lặp lại các snapshot theo cùng chu kỳ tải để xem xu hướng. Một category tăng trong lúc warm-up không nhất thiết là leak; cần kiểm tra xem sau khi workload ổn định, mức sử dụng có tiếp tục tăng không.
+Repeat snapshots across comparable load intervals to observe trends. A category growing during warm-up does not automatically indicate a leak; verify whether usage continues climbing after the workload stabilizes.
 
-### 5.2. NMT có giới hạn
+### 5.2. NMT has limitations
 
-NMT tập trung vào memory allocation nội bộ mà HotSpot theo dõi. Nó không phải công cụ kiểm kê toàn bộ native memory của process; allocation do JNI/JNA hoặc thư viện native bên thứ ba có thể không xuất hiện đầy đủ trong báo cáo. Một số tài nguyên JDK/class library cũng cần được theo dõi bằng MXBean chuyên biệt hoặc công cụ hệ điều hành.
+NMT focuses on internal memory allocations tracked by HotSpot. It is not a full inventory of all native memory in the process; allocations by JNI/JNA or third-party native libraries may not appear fully in the report. Certain JDK/class library resources also need specialized MXBeans or OS tools to observe.
 
-Vì vậy, nếu RSS tăng nhưng NMT summary không giải thích được, đừng kết luận số liệu OS sai. Hãy kiểm tra direct/mapped buffer, native library, memory mapping, allocator riêng và cgroup metrics. NMT là một nguồn bằng chứng, không phải nguồn duy nhất.
+Therefore, if RSS grows while the NMT summary does not explain it, do not assume the OS metrics are wrong. Check direct/mapped buffers, native libraries, memory mappings, custom allocators, and cgroup metrics. NMT is one source of evidence, not the only source.
 
-## 6. Theo dõi direct buffer và mapped buffer bằng MXBean
+## 6. Monitoring Direct and Mapped Buffers with MXBeans
 
-NIO cung cấp `BufferPoolMXBean` để quan sát các buffer pool như `direct` và `mapped`. Có thể lấy số lượng buffer, tổng capacity và memory được ước lượng đang sử dụng.
+NIO provides `BufferPoolMXBean` to observe buffer pools such as `direct` and `mapped`. You can retrieve buffer counts, total capacity, and estimated memory used.
 
 ```java
 import java.lang.management.BufferPoolMXBean;
@@ -140,19 +140,19 @@ static void printBufferPools() {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `getCount()`: số buffer trong pool.
-- `getMemoryUsed()`: lượng memory ước tính pool đang sử dụng.
-- `getTotalCapacity()`: tổng capacity của các buffer trong pool.
+- `getCount()`: number of buffers in the pool.
+- `getMemoryUsed()`: estimated memory currently used by the pool.
+- `getTotalCapacity()`: total capacity of the buffers in the pool.
 
-Các giá trị này hữu ích để nhận ra direct/mapped buffer tăng theo thời gian. Chúng không phải tổng native memory của JVM và không bao gồm mọi allocation của native library.
+These values help spot growth in direct/mapped buffers over time. They do not represent total JVM native memory and exclude allocations from native libraries.
 
-Nếu `direct` pool tăng liên tục, kiểm tra vòng đời `ByteBuffer.allocateDirect`, network framework, database driver và buffer cache. Nếu `mapped` tăng, kiểm tra số file mapping và vòng đời của các tác vụ xử lý file. Đảm bảo code đóng resource owner tương ứng và không giữ buffer/reference lâu hơn yêu cầu.
+If the `direct` pool climbs continuously, inspect the lifecycle of `ByteBuffer.allocateDirect`, network frameworks, database drivers, and buffer caches. If `mapped` climbs, check file mapping counts and the lifecycle of file-processing tasks. Ensure code closes the corresponding resource owners and does not retain buffers or references longer than required.
 
-## 7. Đo file descriptor trong Java
+## 7. Measuring File Descriptors in Java
 
-Trên các hệ điều hành Unix-like, JDK cung cấp `com.sun.management.UnixOperatingSystemMXBean` với số FD đang mở và giới hạn FD tối đa của process.
+On Unix-like operating systems, the JDK provides `com.sun.management.UnixOperatingSystemMXBean` exposing the open FD count and the process's maximum FD limit.
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -173,121 +173,121 @@ static void printFileDescriptorUsage() {
 }
 ```
 
-Interface này dành cho nền tảng Unix-like; không giả định nó có trên Windows. Nếu ứng dụng được đóng gói bằng custom runtime image (`jlink`), cần bảo đảm module `jdk.management` có mặt nếu code sử dụng MXBean này.
+This interface targets Unix-like platforms; do not assume it exists on Windows. If the application is packaged with a custom runtime image (`jlink`), ensure the `jdk.management` module is included when code uses this MXBean.
 
-Đưa open FD count và tỷ lệ so với max vào metrics. Cảnh báo khi mức dùng tăng bất thường hoặc tiến gần giới hạn, nhưng chọn threshold theo workload và burst behavior của service. Không đợi tới 100% mới cảnh báo.
+Export open FD count and its ratio to max into your metrics. Alert when usage grows abnormally or approaches the limit, choosing thresholds based on the service's workload and burst behavior. Do not wait until 100% to alert.
 
-## 8. Kiểm tra FD của process trên Linux
+## 8. Checking Process FDs on Linux
 
-Trên Linux, mỗi FD của process xuất hiện như một symbolic link trong `/proc/<pid>/fd`.
+On Linux, each FD of a process appears as a symbolic link under `/proc/<pid>/fd`.
 
-Đếm FD đang mở:
+Count open FDs:
 
 ```bash
 find /proc/<pid>/fd -maxdepth 1 -type l | wc -l
 ```
 
-Liệt kê đích của từng FD:
+List the target of each FD:
 
 ```bash
 ls -l /proc/<pid>/fd
 ```
 
-Xem giới hạn FD mà process thực sự nhận:
+View the FD limit actually applied to the process:
 
 ```bash
 grep -i "Max open files" /proc/<pid>/limits
 ```
 
-Đây là nguồn đáng tin cậy hơn việc chỉ chạy `ulimit -n` trong terminal hiện tại, vì shell của operator có thể có limit khác process service. Nếu service chạy qua systemd, container runtime hoặc Kubernetes, kiểm tra cả cấu hình giới hạn ở tầng khởi chạy.
+This is a more reliable source than simply running `ulimit -n` in the current shell, since an operator's shell may have different limits than the service process. If the service runs under systemd, a container runtime, or Kubernetes, check the limit configuration at the launch layer as well.
 
-Có thể dùng `lsof` để phân loại FD:
+You can use `lsof` to categorize FDs:
 
 ```bash
 lsof -nP -p <pid>
 lsof -nP -a -p <pid> -i
 ```
 
-Lệnh thứ hai tập trung vào network sockets. Cần quyền phù hợp để thấy đầy đủ thông tin process. Không chạy `lsof` liên tục ở tần suất cao trên process rất lớn; đây là công cụ điều tra, còn metrics nhẹ nên dùng cho giám sát thường xuyên.
+The second command focuses on network sockets. Appropriate privileges are needed to see complete process details. Do not run `lsof` continuously at high frequency on very large processes; it is an investigative tool, whereas lightweight metrics should handle routine monitoring.
 
-### 8.1. Giới hạn FD ở các tầng khác nhau
+### 8.1. FD limits across different layers
 
-Trên Linux, cần phân biệt:
+On Linux, distinguish between:
 
-- **Per-process soft/hard limit**: giới hạn `RLIMIT_NOFILE` mà process được cấp.
-- **System-wide file table**: giới hạn tổng thể ở kernel, có thể xem qua `/proc/sys/fs/file-max` và `/proc/sys/fs/file-nr`.
-- **Container/service configuration**: limit được truyền vào process khi container hoặc service khởi chạy.
+- **Per-process soft/hard limit**: the `RLIMIT_NOFILE` limit granted to the process.
+- **System-wide file table**: the kernel-wide limit, observable via `/proc/sys/fs/file-max` and `/proc/sys/fs/file-nr`.
+- **Container/service configuration**: limits passed to the process when the container or service starts.
 
-Ví dụ kiểm tra systemd service:
+Example checking a systemd service:
 
 ```bash
 systemctl show my-java-service -p LimitNOFILE
 ```
 
-Thay `my-java-service` bằng unit thực tế. Thay đổi limit ở shell sau khi process đã chạy không tự động thay đổi limit của process đó; cần cập nhật cấu hình service/container và restart theo quy trình vận hành.
+Replace `my-java-service` with the actual unit name. Changing shell limits after a process has started does not automatically update that running process's limits; update the service/container configuration and restart per operational procedures.
 
-Tăng `nofile` chỉ giải quyết giới hạn nếu ứng dụng cần hợp lệ nhiều FD hơn và kernel/system capacity cho phép. Nó không sửa được leak do stream, socket hoặc file không được đóng.
+Raising `nofile` only resolves the limit if the application legitimately needs more FDs and kernel/system capacity permits it. It does not fix leaks caused by unclosed streams, sockets, or files.
 
-## 9. Kiểm tra socket và trạng thái TCP
+## 9. Checking Sockets and TCP States
 
-Socket là một loại FD trên Unix-like OS. Theo dõi socket giúp phân biệt connection pool bình thường với connection leak hoặc vấn đề mạng.
+A socket is a type of FD on Unix-like OSes. Monitoring sockets helps distinguish healthy connection pools from connection leaks or network issues.
 
-Trên Linux, xem TCP socket của process:
+On Linux, inspect TCP sockets of processes:
 
 ```bash
 ss -tanp
 ```
 
-Có thể lọc theo PID trong output hoặc dùng `lsof`:
+You can filter by PID in the output or use `lsof`:
 
 ```bash
 lsof -nP -a -p <pid> -iTCP
 ```
 
-Xem thống kê tổng quan TCP:
+View overall TCP statistics:
 
 ```bash
 ss -s
 ```
 
-Các trạng thái thường gặp:
+Common states:
 
-| TCP state | Ý nghĩa khái quát | Điều cần xem |
+| TCP state | High-level meaning | What to check |
 |---|---|---|
-| `LISTEN` | Socket đang chờ kết nối đến | Số listener có đúng cấu hình server không |
-| `ESTAB` | Kết nối đã thiết lập | Có tương ứng với connection pool và traffic dự kiến không |
-| `SYN-SENT` | Client đang chờ SYN-ACK | Remote endpoint, routing, firewall hoặc connect backlog |
-| `CLOSE-WAIT` | Remote đã đóng phía gửi; local endpoint chưa đóng socket | Code có đọc/đóng response body và socket đúng cách không |
-| `TIME-WAIT` | TCP giữ trạng thái sau khi một phía chủ động đóng | Connection churn, tốc độ tạo kết nối và ephemeral port |
-| `FIN-WAIT-1/2` | Local đang trong quá trình đóng kết nối | Peer có hoàn tất đóng kết nối không |
+| `LISTEN` | Socket waiting for incoming connections | Whether listener counts match server configuration |
+| `ESTAB` | Established connection | Whether counts match expected connection pools and traffic |
+| `SYN-SENT` | Client waiting for SYN-ACK | Remote endpoint, routing, firewall, or connect backlog |
+| `CLOSE-WAIT` | Remote closed its send side; local endpoint has not closed the socket | Whether code properly reads/closes response bodies and sockets |
+| `TIME-WAIT` | TCP holds state after one side actively closes | Connection churn, connection creation rate, and ephemeral ports |
+| `FIN-WAIT-1/2` | Local side is in the process of closing the connection | Whether the peer completes closing the connection |
 
-Không phải trạng thái nào xuất hiện nhiều cũng là leak. Nhiều `ESTAB` có thể là HTTP keep-alive hoặc connection pool hoạt động đúng. `TIME-WAIT` thường là trạng thái TCP bình thường sau khi đóng kết nối; số lượng cao có thể phản ánh connection churn nhưng không đồng nghĩa process vẫn giữ FD cho từng socket đó.
+Not every state appearing in large numbers indicates a leak. Many `ESTAB` sockets can simply be HTTP keep-alive or a healthy connection pool. `TIME-WAIT` is usually a normal TCP state after closing a connection; high counts can reflect connection churn, though it does not mean the process still holds an FD for each of those sockets.
 
-`CLOSE-WAIT` tăng liên tục thường là dấu hiệu đáng chú ý: peer đã gửi FIN nhưng ứng dụng local chưa đóng socket. Kiểm tra stream, response body, connection pool, callback và đường exception/cancellation có bỏ qua cleanup không.
+Continuously rising `CLOSE-WAIT` counts are a notable warning sign: the peer sent FIN, yet the local application has not closed the socket. Check whether streams, response bodies, connection pools, callbacks, or exception/cancellation paths skip cleanup.
 
-## 10. Kiểm tra ephemeral port và connection churn
+## 10. Checking Ephemeral Ports and Connection Churn
 
-Client tạo quá nhiều outbound connection ngắn hạn có thể làm tăng `TIME-WAIT`, gây áp lực lên ephemeral port và NAT/conntrack. Hãy kiểm tra số kết nối theo destination, tốc độ tạo/đóng connection và chính sách reuse của HTTP/database client.
+Clients opening too many short-lived outbound connections can drive up `TIME-WAIT`, putting pressure on ephemeral ports and NAT/conntrack. Check connection counts by destination, connection creation/close rates, and the reuse policies of HTTP/database clients.
 
-Trên Linux, xem dải ephemeral port:
+On Linux, inspect the ephemeral port range:
 
 ```bash
 cat /proc/sys/net/ipv4/ip_local_port_range
 ```
 
-Khi nghi ngờ, đối chiếu:
+When investigating, correlate:
 
-- Số socket theo trạng thái và remote destination bằng `ss`.
-- Số FD mở của process.
-- Connection pool metrics của HTTP client, JDBC pool và message client.
-- Connect timeout, retry rate và lỗi `BindException`/`ConnectException`.
-- NAT gateway hoặc conntrack metrics nếu hệ thống đi qua NAT.
+- Socket counts by state and remote destination using `ss`.
+- Open FD count of the process.
+- Connection pool metrics for HTTP clients, JDBC pools, and messaging clients.
+- Connect timeouts, retry rates, and `BindException`/`ConnectException` errors.
+- NAT gateway or conntrack metrics if traffic traverses NAT.
 
-Một lượng lớn `TIME-WAIT` thường phản ánh nhiều connection được đóng gần đây. Tránh áp dụng kernel TCP tuning tùy tiện để che triệu chứng; trước tiên hãy tái sử dụng client/connection pool hợp lý, giới hạn concurrency và xác định lý do connection bị tạo mới liên tục.
+A large volume of `TIME-WAIT` sockets usually reflects many recently closed connections. Avoid applying ad-hoc kernel TCP tuning to mask symptoms; first ensure proper client/connection pool reuse, bound concurrency, and identify why new connections are continuously opened.
 
-## 11. Quan sát memory và FD ở cấp container
+## 11. Observing Memory and FDs at the Container Level
 
-Trong container Linux sử dụng cgroup v2, có thể đọc một số file dưới cgroup filesystem:
+In Linux containers using cgroup v2, you can inspect files under the cgroup filesystem:
 
 ```bash
 cat /sys/fs/cgroup/memory.current
@@ -296,35 +296,35 @@ cat /sys/fs/cgroup/memory.stat
 cat /sys/fs/cgroup/memory.events
 ```
 
-`memory.current` cho biết memory đang được charge cho cgroup; `memory.max` là giới hạn nếu được cấu hình; `memory.stat` cung cấp phân rã theo loại memory; `memory.events` ghi nhận các sự kiện như vượt ngưỡng hoặc OOM. Đường dẫn và quyền đọc phụ thuộc container runtime, cgroup namespace và cấu hình host.
+`memory.current` shows memory currently charged to the cgroup; `memory.max` is the configured limit; `memory.stat` provides a breakdown by memory type; `memory.events` records events such as threshold breaches or OOMs. Exact paths and read permissions depend on the container runtime, cgroup namespace, and host configuration.
 
-Container memory không đồng nhất với Java heap hoặc RSS của một process duy nhất. Nếu container chứa sidecar hoặc nhiều process, số liệu cgroup là tổng của các thành phần được charge vào cgroup đó. Hãy kết hợp process metrics với cgroup metrics để xác định đúng process gây tăng.
+Container memory is not identical to Java heap or the RSS of a single process. If a container runs sidecars or multiple processes, cgroup numbers reflect the sum of all components charged to that cgroup. Combine process metrics with cgroup metrics to pinpoint which process is growing.
 
-Với Docker, `docker stats` hữu ích để quan sát nhanh mức sử dụng container. Trong Kubernetes, xem container memory usage, limit, restart/OOMKilled và node pressure qua metrics của cluster. Không dùng một snapshot duy nhất để kết luận leak; hãy xem xu hướng và sự kiện OOM theo thời gian.
+With Docker, `docker stats` helps get a quick view of container usage. In Kubernetes, check container memory usage, limits, restarts/`OOMKilled`, and node pressure via cluster metrics. Never conclude there is a leak from a single snapshot; examine trends and OOM events over time.
 
-## 12. Dấu hiệu và cách phân loại sự cố
+## 12. Symptoms and Incident Triage
 
-| Triệu chứng | Khả năng cần kiểm tra |
+| Symptom | Possibilities to check |
 |---|---|
-| Heap sau GC ổn định nhưng RSS tăng | Native allocation, direct/mapped buffer, thread stack, JNI/JNA hoặc mapping |
-| NMT `Thread` tăng cùng platform thread count | Thread tạo không giới hạn, executor không được đóng hoặc thread pool cấu hình sai |
-| NMT `Class`/metaspace tăng liên tục | Classloader leak, dynamic class generation hoặc class không được unload |
-| Direct buffer pool tăng | Buffer được giữ lâu, network client hoặc direct buffer lifecycle |
-| FD count tăng liên tục | File/socket/pipe/stream không đóng hoặc tạo resource không giới hạn |
-| Nhiều `CLOSE-WAIT` | Local socket chưa đóng sau khi peer đóng |
-| Nhiều `TIME-WAIT` | Connection churn; kiểm tra connection reuse và ephemeral port |
-| `Too many open files` | Process FD limit hoặc system file table đã chạm ngưỡng |
-| `unable to create native thread` | Native memory, OS thread limit, PID/cgroup limit hoặc process limit |
-| `OutOfMemoryError: Direct buffer memory` | Direct buffer memory pressure hoặc giới hạn direct memory |
-| Container OOMKilled dù heap chưa đầy | Native/RSS/page cache/kernel charge hoặc tổng memory của nhiều process vượt cgroup limit |
+| Post-GC heap is flat, RSS grows | Native allocations, direct/mapped buffers, thread stacks, JNI/JNA, or mappings |
+| NMT `Thread` grows alongside platform thread count | Unbounded thread creation, unclosed executors, or misconfigured thread pools |
+| NMT `Class`/metaspace grows continuously | Classloader leak, dynamic class generation, or classes not unloading |
+| Direct buffer pool grows | Long-lived buffers, network clients, or direct buffer lifecycles |
+| FD count grows continuously | Unclosed files/sockets/pipes/streams or unbounded resource creation |
+| Many `CLOSE-WAIT` sockets | Local sockets not closed after peer closes |
+| Many `TIME-WAIT` sockets | Connection churn; inspect connection reuse and ephemeral ports |
+| `Too many open files` | Process FD limit or system file table reached |
+| `unable to create native thread` | Native memory, OS thread limit, PID/cgroup limit, or process limit |
+| `OutOfMemoryError: Direct buffer memory` | Direct buffer memory pressure or direct memory limit |
+| Container `OOMKilled` even when heap is not full | Native/RSS/page cache/kernel charge or combined memory of multiple processes exceeding cgroup limit |
 
-Không gán nguyên nhân chỉ từ một exception. Ví dụ `unable to create native thread` có thể do thiếu native memory hoặc giới hạn số process/thread của container; phải kiểm tra `pids.max`, process limits, thread count và RSS.
+Never attribute a root cause from a single exception alone. For instance, `unable to create native thread` can stem from insufficient native memory or container process/thread limits; check `pids.max`, process limits, thread counts, and RSS.
 
-## 13. Những nguồn leak phổ biến trong ứng dụng Java
+## 13. Common Leak Sources in Java Applications
 
-### 13.1. File và stream không được đóng
+### 13.1. Unclosed files and streams
 
-Luôn đóng `InputStream`, `OutputStream`, `Reader`, `Writer`, `FileChannel` và resource tương ứng bằng try-with-resources:
+Always close `InputStream`, `OutputStream`, `Reader`, `Writer`, `FileChannel`, and related resources using try-with-resources:
 
 ```java
 try (InputStream input = Files.newInputStream(path);
@@ -333,96 +333,96 @@ try (InputStream input = Files.newInputStream(path);
 }
 ```
 
-Nếu code return sớm hoặc ném exception, try-with-resources vẫn gọi `close()`. Với stream được thư viện trả về, đọc API contract để biết ai sở hữu và ai phải đóng.
+If code returns early or throws an exception, try-with-resources still invokes `close()`. For streams returned by libraries, check the API contract to confirm ownership and who must close them.
 
-### 13.2. HTTP response body và client
+### 13.2. HTTP response bodies and clients
 
-Nếu dùng body handler streaming như `BodyHandlers.ofInputStream()` hoặc `ofLines()`, caller phải đóng stream sau khi đọc xong hoặc dừng sớm. Client dùng chung nên được quản lý theo lifecycle service; không tạo/đóng client sau mỗi request. Với executor do ứng dụng truyền vào `HttpClient`, chủ sở hữu executor cần đóng nó đúng lifecycle.
+When using streaming body handlers like `BodyHandlers.ofInputStream()` or `ofLines()`, the caller must close the stream after reading or aborting early. Shared clients should be managed according to service lifecycle; do not create and close a client per request. If an application passes a custom executor into `HttpClient`, the executor's owner must shut it down properly.
 
-### 13.3. JDBC và connection pool
+### 13.3. JDBC and connection pools
 
-Đóng `Connection`, `Statement` và `ResultSet` đúng cách. Connection pool có thể giữ một số socket mở để tái sử dụng; đó là hành vi bình thường. Cần theo dõi active/idle/pending connection, acquisition latency và leak detection của pool thay vì đóng socket thủ công.
+Close `Connection`, `Statement`, and `ResultSet` properly. Connection pools may keep some sockets open for reuse; that is normal behavior. Monitor active/idle/pending connections, acquisition latency, and pool leak detection instead of manually closing underlying sockets.
 
-### 13.4. Thread và executor
+### 13.4. Threads and executors
 
-Tránh tạo thread/executor mới cho từng request mà không có giới hạn và lifecycle. Dùng executor có chủ sở hữu rõ ràng, shutdown khi thành phần dừng và có chính sách chờ/cancel. Virtual thread giúp tạo nhiều task blocking I/O, nhưng không loại bỏ giới hạn FD, socket, direct memory hoặc connection downstream.
+Avoid spawning new threads/executors per request without bounds and lifecycle management. Use executors with clear ownership, shut them down when components stop, and enforce wait/cancellation policies. Virtual threads make many blocking I/O tasks cheap, but they do not eliminate FD, socket, direct memory, or downstream connection limits.
 
-### 13.5. Native resource
+### 13.5. Native resources
 
-Thư viện JNI/JNA hoặc native transport có thể cấp phát memory và resource ngoài phạm vi NMT. Dùng API close/dispose do thư viện cung cấp, kiểm tra release note và metrics riêng của thư viện. Không gọi `System.gc()` như một cách giải phóng native resource có tính xác định; GC không thay thế ownership và cleanup rõ ràng.
+JNI/JNA libraries or native transports may allocate memory and resources outside NMT's visibility. Use the close/dispose APIs provided by the library, and check its release notes and specific metrics. Do not call `System.gc()` as a deterministic way to release native resources; GC is no substitute for clear ownership and explicit cleanup.
 
-## 14. Quy trình điều tra production
+## 14. Production Investigation Workflow
 
-Khi RSS, FD hoặc socket tăng bất thường, có thể theo trình tự:
+When RSS, FDs, or sockets grow abnormally, follow this sequence:
 
-1. **Xác định process/container**: PID, image digest, JDK build, thời điểm khởi động và node đang chạy.
-2. **Ghi baseline**: heap used/committed, RSS, cgroup memory, NMT summary nếu bật, FD count, socket state và thread count.
-3. **Đo xu hướng**: lấy snapshot cách nhau một khoảng thời gian trong cùng loại workload; phân biệt warm-up/burst với tăng liên tục.
-4. **Phân loại memory**: heap, NMT category, direct/mapped buffer, RSS và cgroup usage.
-5. **Phân loại FD**: file, pipe, socket, event descriptor; kiểm tra process limit và system limit.
-6. **Phân loại socket**: local/remote address, port, TCP state, connection age và owner/pool.
-7. **Đối chiếu application metrics**: HTTP/JDBC pool, pending request, stream lifecycle, executor, retry và timeout.
-8. **Thu thập thêm bằng chứng**: `jcmd VM.native_memory`, `lsof`, `ss`, JFR, log và tracing theo đúng mức cần thiết.
-9. **Xác định ownership**: resource được tạo ở đâu, ai chịu trách nhiệm đóng, nhánh exception/cancel có cleanup không.
-10. **Sửa và soak test**: xác minh số liệu trở về mức ổn định sau khi workload kết thúc và sau nhiều chu kỳ xử lý.
+1. **Identify the process/container**: PID, image digest, JDK build, start time, and host node.
+2. **Record baseline**: heap used/committed, RSS, cgroup memory, NMT summary (if enabled), FD count, socket states, and thread count.
+3. **Measure trends**: take snapshots separated by an interval under similar workloads; separate warm-up/bursts from continuous growth.
+4. **Break down memory**: heap, NMT categories, direct/mapped buffers, RSS, and cgroup usage.
+5. **Break down FDs**: files, pipes, sockets, event descriptors; verify process limits and system limits.
+6. **Break down sockets**: local/remote addresses, ports, TCP states, connection age, and owner/pool.
+7. **Correlate application metrics**: HTTP/JDBC pools, pending requests, stream lifecycles, executors, retries, and timeouts.
+8. **Gather deeper evidence**: `jcmd VM.native_memory`, `lsof`, `ss`, JFR, logs, and traces as needed.
+9. **Trace ownership**: where the resource is created, who owns closing it, and whether exception/cancellation branches skip cleanup.
+10. **Fix and soak test**: verify metrics return to a steady baseline after workloads finish and across multiple cycles.
 
-Khi có nguy cơ process chạm FD hoặc memory limit, ưu tiên giảm tải/giới hạn admission theo runbook và bảo vệ service. Đừng chạy nhiều lệnh scan nặng trên production đang quá tải; thu thập số liệu nhẹ trước, sau đó chọn công cụ điều tra phù hợp.
+If a process risks hitting FD or memory limits, prioritize load shedding/admission limits per the runbook to protect the service. Avoid running heavy scanning commands on an already overloaded production instance; gather lightweight metrics first, then choose targeted diagnostic tools.
 
-## 15. Thiết lập monitoring và alert
+## 15. Setting Up Monitoring and Alerts
 
-Nên có metric theo process/container và theo nhóm tài nguyên:
+Track metrics at both process/container and resource-category levels:
 
-| Metric | Gợi ý cảnh báo |
+| Metric | Alerting suggestion |
 |---|---|
-| Process RSS và cgroup memory usage/limit | Tăng liên tục hoặc tiến gần memory limit |
-| Heap after GC | Xu hướng tăng qua nhiều chu kỳ GC |
-| NMT category diff | Category native tăng nhanh bất thường so với baseline |
-| Direct/mapped buffer memory | Tăng không trở về mức ổn định sau workload |
-| Open FD count / max FD | Tỷ lệ cao, tăng dốc hoặc gần process limit |
-| Socket count theo state | `CLOSE-WAIT` tăng liên tục; connection churn bất thường |
-| Platform thread count | Tăng vượt baseline hoặc gần PID/thread limit |
-| Connection pool active/pending | Pool bão hòa kéo dài hoặc acquisition timeout |
-| OOM/restart/FD exception | Có event `OOMKilled`, `Too many open files` hoặc native allocation failure |
+| Process RSS and cgroup memory usage/limit | Continuous growth or approaching the memory limit |
+| Heap after GC | Upward trend across multiple GC cycles |
+| NMT category diff | Native category growing unusually fast relative to baseline |
+| Direct/mapped buffer memory | Growth that fails to return to steady state after load |
+| Open FD count / max FD | High ratio, steep climb, or approaching process limit |
+| Socket counts by state | Steadily rising `CLOSE-WAIT`; abnormal connection churn |
+| Platform thread count | Growing above baseline or approaching PID/thread limits |
+| Connection pool active/pending | Prolonged pool saturation or acquisition timeouts |
+| OOM/restart/FD exceptions | `OOMKilled` events, `Too many open files`, or native allocation failures |
 
-Threshold cần dựa trên baseline, giới hạn process/container và tốc độ tăng. Dùng alert theo cả ngưỡng tuyệt đối lẫn rate of change để phát hiện sớm leak. Tránh alert chỉ dựa vào số socket `TIME-WAIT` mà không có bối cảnh connection churn.
+Base thresholds on baselines, process/container limits, and growth rates. Alert on both absolute thresholds and rate of change to catch leaks early. Avoid alerting solely on `TIME-WAIT` socket counts without connection-churn context.
 
-## 16. Windows và hệ điều hành không có `/proc`
+## 16. Windows and Systems Without `/proc`
 
-Các lệnh `/proc`, `lsof` và `ss` trong bài chủ yếu dành cho Linux. Trên Windows, có thể kiểm tra process handle và TCP connection bằng PowerShell:
+The `/proc`, `lsof`, and `ss` commands in this article primarily target Linux. On Windows, you can inspect process handles and TCP connections with PowerShell:
 
 ```powershell
 Get-Process -Id 12345 | Select-Object Id, HandleCount, WorkingSet64
 Get-NetTCPConnection -OwningProcess 12345 | Group-Object State
 ```
 
-`HandleCount` là tổng số handle của process, không phải số file descriptor Unix và cũng không chỉ đếm socket. `Get-NetTCPConnection` cung cấp connection TCP theo owning process. Với macOS/BSD, dùng công cụ hệ điều hành tương ứng như `lsof`, `netstat`/`sockstat` và process limits; cú pháp có thể khác Linux.
+`HandleCount` is the total handle count of the process, not a Unix file descriptor count and not strictly sockets. `Get-NetTCPConnection` lists TCP connections by owning process. On macOS/BSD, use native OS tools such as `lsof`, `netstat`/`sockstat`, and process limit commands; syntax may differ from Linux.
 
-Trong Java, `UnixOperatingSystemMXBean` không phải API portable cho Windows. Nếu cần dashboard đa nền tảng, hãy dùng metrics abstraction có kiểm tra capability và bổ sung exporter/agent theo OS.
+In Java, `UnixOperatingSystemMXBean` is not a portable API for Windows. For cross-platform dashboards, use a metrics abstraction that checks capabilities and pairs with OS-specific exporters/agents.
 
-## 17. Checklist vận hành
+## 17. Operational Checklist
 
-Trước khi đưa service Java 21 vào production, xác nhận:
+Before promoting a Java 21 service to production, verify:
 
-1. Heap limit được đặt dựa trên tổng memory budget, có headroom cho native memory và OS.
-2. Đã quyết định có bật NMT summary/detail từ startup hay không và đã đánh giá overhead.
-3. Có metrics direct/mapped buffer nếu ứng dụng sử dụng NIO hoặc network framework.
-4. Có open FD count và max FD trên Unix-like OS.
-5. Đã kiểm tra `RLIMIT_NOFILE` của process thực tế và system/container limits.
-6. Có số socket theo state và connection pool metrics.
-7. Có alert cho RSS/cgroup memory, FD saturation, `CLOSE-WAIT` growth và native allocation failures.
-8. Các stream, file, socket, JDBC resource và native handle có owner/cleanup rõ ràng.
-9. Đã soak test dưới workload đại diện và xác minh resource usage trở về vùng ổn định.
-10. Runbook có cách lấy NMT, FD, socket và container snapshot mà không gây tải điều tra quá mức.
+1. Heap limit is sized from the total memory budget with headroom for native memory and the OS.
+2. A decision has been made on whether to enable NMT summary/detail at startup, with overhead evaluated.
+3. Direct/mapped buffer metrics are collected if the application uses NIO or network frameworks.
+4. Open FD count and max FD metrics are enabled on Unix-like OSes.
+5. Effective `RLIMIT_NOFILE` of the running process and system/container limits have been verified.
+6. Socket counts by state and connection pool metrics are monitored.
+7. Alerts cover RSS/cgroup memory, FD saturation, `CLOSE-WAIT` growth, and native allocation failures.
+8. Streams, files, sockets, JDBC resources, and native handles have clear ownership and cleanup.
+9. Soak tests under representative workloads confirm resource usage returns to a stable band.
+10. Runbooks document how to capture NMT, FD, socket, and container snapshots without overloading the system.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Java SE 21 Troubleshooting Guide — Native Memory Tracking](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshooting-memory-leaks.html): sử dụng NMT để phân tích native memory của JVM.
-- [Java SE 21 `jcmd` documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): `VM.native_memory` và các diagnostic command.
-- [Java SE 21 API — `BufferPoolMXBean`](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/BufferPoolMXBean.html): quan sát direct/mapped buffer pool.
-- [Java SE 21 API — `UnixOperatingSystemMXBean`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.management/com/sun/management/UnixOperatingSystemMXBean.html): số FD đang mở và giới hạn FD trên Unix-like systems.
-- [Java SE 21 API — `ManagementFactory`](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ManagementFactory.html): truy cập platform MXBean.
-- [Linux `proc_pid_fd(5)`](https://man7.org/linux/man-pages/man5/proc_pid_fd.5.html): danh sách FD của process trong `/proc`.
-- [Linux `ss(8)`](https://man7.org/linux/man-pages/man8/ss.8.html): xem socket và TCP state.
-- [Linux cgroup v2 documentation](https://docs.kernel.org/admin-guide/cgroup-v2.html): memory controller và resource accounting.
+- [Java SE 21 Troubleshooting Guide — Native Memory Tracking](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshooting-memory-leaks.html): using NMT to analyze JVM native memory.
+- [Java SE 21 `jcmd` documentation](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html): `VM.native_memory` and diagnostic commands.
+- [Java SE 21 API — `BufferPoolMXBean`](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/BufferPoolMXBean.html): observing direct/mapped buffer pools.
+- [Java SE 21 API — `UnixOperatingSystemMXBean`](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.management/com/sun/management/UnixOperatingSystemMXBean.html): open FD count and FD limits on Unix-like systems.
+- [Java SE 21 API — `ManagementFactory`](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ManagementFactory.html): accessing platform MXBeans.
+- [Linux `proc_pid_fd(5)`](https://man7.org/linux/man-pages/man5/proc_pid_fd.5.html): process FD listings in `/proc`.
+- [Linux `ss(8)`](https://man7.org/linux/man-pages/man8/ss.8.html): inspecting sockets and TCP states.
+- [Linux cgroup v2 documentation](https://docs.kernel.org/admin-guide/cgroup-v2.html): memory controller and resource accounting.
 
-Để kiểm tra mức dùng native memory, file descriptor và socket trong production, cần kết hợp NMT/MXBean của JVM với process, cgroup và OS metrics. NMT giúp tìm category native do HotSpot theo dõi; `BufferPoolMXBean` quan sát direct/mapped buffer; `UnixOperatingSystemMXBean`, `/proc`, `lsof` và `ss` giúp tìm FD cùng socket state. Hãy theo dõi xu hướng theo thời gian, xác định owner của resource và kiểm chứng cleanup dưới soak test; một snapshot hoặc một con số heap đơn lẻ không đủ để kết luận process đang an toàn.
+Monitoring native memory, file descriptors, and sockets in production requires combining JVM NMT/MXBeans with process, cgroup, and OS metrics. NMT helps identify HotSpot-tracked native categories; `BufferPoolMXBean` monitors direct/mapped buffers; `UnixOperatingSystemMXBean`, `/proc`, `lsof`, and `ss` surface FDs and socket states. Track trends over time, verify resource ownership, and validate cleanup under soak testing; a single snapshot or heap figure alone is not enough to conclude a process is healthy.

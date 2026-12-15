@@ -1,58 +1,58 @@
-# Kiểu tham chiếu, null và sự khác biệt giữa giá trị với đối tượng
+# Reference Types, null, and the Difference Between Values and Objects
 
-Trong Java 27, một biến có kiểu tham chiếu lưu một **giá trị tham chiếu** có thể dùng để truy cập một đối tượng. Bản thân biến và đối tượng là hai khái niệm khác nhau. Nhiều biến có thể cùng tham chiếu đến một đối tượng; một biến cũng có thể không tham chiếu đến đối tượng nào, khi giá trị của nó là **null**.
+In Java 27, a variable with a reference type stores a **reference value** that can be used to access an object. The variable itself and the object are two distinct concepts. Multiple variables can reference the same object; a variable can also reference no object at all, when its value is **null**.
 
-Hiểu đúng sự khác biệt này giúp bạn đọc và thiết kế chương trình Java chính xác hơn, đặc biệt khi làm việc với phép so sánh, phép gán, tham số phương thức, dữ liệu có thể vắng mặt và lỗi **NullPointerException**.
+Understanding this difference clearly helps you read and design Java programs more accurately, especially when working with comparisons, assignments, method parameters, potentially absent data, and **NullPointerException** errors.
 
-## 1. Giá trị và đối tượng là hai khái niệm khác nhau
+## 1. Values and objects are two different concepts
 
-Java có hai nhóm kiểu dữ liệu lớn: kiểu nguyên thủy (primitive types) và kiểu tham chiếu (reference types).
+Java has two broad groups of data types: primitive types and reference types.
 
-| Đặc điểm | Kiểu nguyên thủy | Kiểu tham chiếu |
+| Characteristic | Primitive types | Reference types |
 |---|---|---|
-| Ví dụ kiểu | **int**, **long**, **double**, **boolean** | **String**, **Person**, **int[]**, **List<String>** |
-| Giá trị mà biến lưu | Một giá trị nguyên thủy thuộc kiểu đó | Một giá trị tham chiếu đến đối tượng hoặc **null** |
-| Có thể nhận null | Không | Có |
-| Phép **==** | So sánh giá trị nguyên thủy | So sánh hai giá trị tham chiếu theo danh tính đối tượng |
-| Có thể gọi phương thức | Không gọi phương thức trên chính giá trị nguyên thủy | Có thể gọi phương thức qua tham chiếu khác null |
+| Example types | **int**, **long**, **double**, **boolean** | **String**, **Person**, **int[]**, **List<String>** |
+| Value stored by a variable | A primitive value of that type | A reference value pointing to an object or **null** |
+| Can hold null | No | Yes |
+| The **==** operator | Compares primitive values | Compares two reference values by object identity |
+| Can invoke methods | Cannot invoke methods on the primitive value itself | Can invoke methods through a non-null reference |
 
-Ví dụ:
+Example:
 
 ~~~java
 int age = 27;
 String name = "An";
 ~~~
 
-**age** là biến kiểu nguyên thủy. Giá trị **27** được lưu theo mô hình ngôn ngữ của kiểu **int**.
+**age** is a primitive-type variable. The value **27** is stored according to the language model of type **int**.
 
-**name** là biến kiểu tham chiếu. Giá trị của **name** là một tham chiếu đến đối tượng **String** biểu diễn nội dung "An".
+**name** is a reference-type variable. The value of **name** is a reference to a **String** object representing the content "An".
 
-Có thể hình dung như sau:
+This can be visualized as follows:
 
 ~~~text
 age
  |
- +----> giá trị int: 27
+ +----> int value: 27
 
 
 name
  |
- +----> tham chiếu đến đối tượng String "An"
+ +----> reference to String object "An"
 ~~~
 
-Sơ đồ chỉ diễn tả quan hệ ở mức khái niệm. Java không quy định rằng một giá trị tham chiếu phải là địa chỉ bộ nhớ có thể đọc được từ mã Java. Lập trình viên không được thực hiện phép toán con trỏ trên tham chiếu như trong một số ngôn ngữ khác.
+The diagram only illustrates the relationship at a conceptual level. Java does not specify that a reference value must be a memory address readable from Java code. Programmers cannot perform pointer arithmetic on references as in some other languages.
 
-### 1.1. Những kiểu nào là kiểu tham chiếu?
+### 1.1. Which types are reference types?
 
-Các kiểu tham chiếu gồm:
+Reference types include:
 
-- **Kiểu lớp (class types):** String, Object, Integer và các lớp do bạn định nghĩa.
-- **Kiểu giao diện (interface types):** Runnable, List<E> và các giao diện do bạn định nghĩa. Biến có kiểu giao diện có thể tham chiếu đến một đối tượng thuộc lớp triển khai giao diện đó.
-- **Kiểu mảng (array types):** chẳng hạn int[], String[] và Person[][]. Mảng cũng là đối tượng trong Java.
-- **Kiểu enum:** các kiểu liệt kê do bạn khai báo bằng từ khóa enum.
-- **Kiểu record:** các lớp record được khai báo bằng từ khóa record.
+- **Class types:** String, Object, Integer, and classes you define.
+- **Interface types:** Runnable, List<E>, and interfaces you define. A variable of an interface type can reference an object of a class that implements that interface.
+- **Array types:** such as int[], String[], and Person[][]. Arrays are also objects in Java.
+- **Enum types:** enumerated types you declare with the `enum` keyword.
+- **Record types:** record classes declared with the `record` keyword.
 
-Ví dụ:
+Example:
 
 ~~~java
 class ReferenceTypeExamples {
@@ -69,17 +69,17 @@ class ReferenceTypeExamples {
 }
 ~~~
 
-Các biến **title**, **scores**, **task** và **status** đều là biến kiểu tham chiếu. Chúng có thể mang giá trị null nếu được khai báo theo kiểu tham chiếu và chưa được gán một tham chiếu hợp lệ khác.
+The variables **title**, **scores**, **task**, and **status** are all reference-type variables. They can hold the value `null` if declared with a reference type and not yet assigned another valid reference.
 
-### 1.2. Đối tượng có trạng thái và danh tính
+### 1.2. Objects have state and identity
 
-Một đối tượng thường có:
+An object typically has:
 
-- **Trạng thái (state):** dữ liệu hiện tại của các trường và những dữ liệu mà đối tượng quản lý.
-- **Hành vi (behavior):** các phương thức mà đối tượng cung cấp.
-- **Danh tính (identity):** khả năng phân biệt một đối tượng cụ thể với một đối tượng khác, ngay cả khi chúng có cùng trạng thái.
+- **State:** the current data of its fields and the data that the object manages.
+- **Behavior:** the methods that the object provides.
+- **Identity:** the ability to distinguish one specific object from another object, even when they have the same state.
 
-Ví dụ, hai đối tượng Person có cùng tên vẫn có thể là hai đối tượng khác nhau:
+For example, two Person objects with the same name can still be two distinct objects:
 
 ~~~java
 class Person {
@@ -94,20 +94,20 @@ Person first = new Person("An");
 Person second = new Person("An");
 ~~~
 
-Hai đối tượng có cùng trạng thái ban đầu (name đều là "An"), nhưng được tạo bởi hai lần gọi new riêng biệt. Vì vậy, **first** và **second** tham chiếu đến hai đối tượng khác nhau.
+The two objects have the same initial state (both have `name` equal to "An"), but are created by two separate `new` invocations. Therefore, **first** and **second** reference two different objects.
 
-Điều này tạo ra sự khác biệt quan trọng giữa **bằng nhau về nội dung** và **cùng một đối tượng**. Phần sau sẽ phân tích cách kiểm tra hai trường hợp này.
+This creates an important distinction between **equality of content** and **being the same object**. The following section analyzes how to check these two cases.
 
-## 2. Biến tham chiếu và phép gán
+## 2. Reference variables and assignment
 
-Khi gán một biến tham chiếu cho biến tham chiếu khác, Java sao chép **giá trị tham chiếu**. Phép gán không tự động tạo bản sao của đối tượng.
+When assigning one reference variable to another reference variable, Java copies the **reference value**. Assignment does not automatically create a copy of the object.
 
 ~~~java
 Person first = new Person("An");
 Person second = first;
 ~~~
 
-Sau phép gán, hai biến cùng tham chiếu đến một đối tượng:
+After the assignment, the two variables reference the same object:
 
 ~~~text
 first  ----+
@@ -117,7 +117,7 @@ first  ----+
 second ----+
 ~~~
 
-Có thể quan sát việc dùng chung đối tượng:
+You can observe the object sharing:
 
 ~~~java
 second.name = "Binh";
@@ -126,11 +126,11 @@ System.out.println(first.name);  // Binh
 System.out.println(second.name); // Binh
 ~~~
 
-Thay đổi thông qua **second** được nhìn thấy khi truy cập qua **first**, vì cả hai cùng tham chiếu đến một đối tượng.
+Changes made through **second** are visible when accessed through **first**, because both reference the same object.
 
-### 2.1. Gán lại biến không đồng nghĩa thay đổi đối tượng cũ
+### 2.1. Reassigning a variable does not mean modifying the old object
 
-Xét tiếp:
+Consider further:
 
 ~~~java
 Person first = new Person("An");
@@ -142,34 +142,34 @@ System.out.println(first.name);  // Binh
 System.out.println(second.name); // An
 ~~~
 
-Sau lệnh gán lại, **first** tham chiếu đến đối tượng mới. **second** vẫn tham chiếu đến đối tượng cũ.
+After the reassignment statement, **first** references the new object. **second** still references the old object.
 
 ~~~text
-first  --------> Person object mới { name = "Binh" }
+first  --------> New Person object { name = "Binh" }
 
-second --------> Person object cũ { name = "An" }
+second --------> Old Person object { name = "An" }
 ~~~
 
-Phép gán lại biến chỉ thay đổi giá trị tham chiếu đang được biến lưu. Nó không tự thay đổi những biến khác và không sửa trạng thái của đối tượng cũ.
+Reassigning a variable only changes the reference value stored by that variable. It does not automatically alter other variables and does not modify the state of the old object.
 
-### 2.2. final với biến tham chiếu
+### 2.2. final with reference variables
 
-Từ khóa **final** có thể ngăn một biến tham chiếu được gán lại sau khi đã khởi tạo:
+The **final** keyword can prevent a reference variable from being reassigned after it has been initialized:
 
 ~~~java
 final Person person = new Person("An");
 
-person.name = "Binh"; // Hợp lệ: thay đổi trạng thái đối tượng
-// person = new Person("Lan"); // Lỗi biên dịch: không thể gán lại biến final
+person.name = "Binh"; // Valid: modifies object state
+// person = new Person("Lan"); // Compilation error: cannot reassign a final variable
 ~~~
 
-**final** ở đây bảo vệ giá trị tham chiếu của biến khỏi việc gán lại. Nó không tự làm cho đối tượng trở thành bất biến (immutable).
+Here, **final** protects the variable's reference value from reassignment. It does not by itself make the object immutable.
 
-Nếu muốn đối tượng bất biến, thiết kế lớp phải kiểm soát trạng thái của chính đối tượng, ví dụ dùng trường **private final**, không cung cấp phương thức sửa đổi và không để lộ dữ liệu mutable có thể bị thay đổi từ bên ngoài.
+If you want an immutable object, the class design must control the state of the object itself—for example, using **private final** fields, providing no mutator methods, and not exposing mutable data that can be changed from outside.
 
-## 3. Giá trị null là gì?
+## 3. What is the null value?
 
-**null** là một literal đặc biệt biểu thị **không có tham chiếu đến đối tượng**. Nó có thể được gán cho biến có kiểu tham chiếu.
+**null** is a special literal representing **no reference to an object**. It can be assigned to any variable with a reference type.
 
 ~~~java
 String name = null;
@@ -177,17 +177,17 @@ Person person = null;
 int[] numbers = null;
 ~~~
 
-Ba biến trên có kiểu tham chiếu, nhưng hiện không tham chiếu đến đối tượng nào.
+The three variables above have reference types, but currently do not reference any object.
 
-**null** không phải là:
+**null** is not:
 
-- Số **0**.
-- Chuỗi rỗng **""**.
-- Giá trị **false**.
-- Một đối tượng đặc biệt mà bạn có thể gọi phương thức.
-- Một giá trị có thể gán trực tiếp cho biến kiểu nguyên thủy.
+- The number **0**.
+- The empty string **""**.
+- The value **false**.
+- A special object on which you can invoke methods.
+- A value that can be directly assigned to a primitive-type variable.
 
-Ví dụ:
+Example:
 
 ~~~java
 String empty = "";
@@ -197,11 +197,11 @@ System.out.println(empty.isEmpty()); // true
 System.out.println(missing == null); // true
 ~~~
 
-Chuỗi rỗng là một đối tượng String có độ dài bằng 0. **null** biểu thị không có tham chiếu đến một đối tượng String.
+An empty string is a String object of length 0. **null** indicates the absence of a reference to a String object.
 
-### 3.1. null chỉ dùng với kiểu tham chiếu
+### 3.1. null is only used with reference types
 
-Ví dụ hợp lệ:
+Valid examples:
 
 ~~~java
 String text = null;
@@ -209,62 +209,62 @@ Object value = null;
 Integer count = null;
 ~~~
 
-Ví dụ không hợp lệ:
+Invalid examples:
 
 ~~~java
-// int count = null;       // Lỗi biên dịch
-// boolean active = null;  // Lỗi biên dịch
+// int count = null;       // Compilation error
+// boolean active = null;  // Compilation error
 ~~~
 
-Bạn cũng không thể dùng **null** làm kiểu khai báo tường minh:
+You also cannot use **null** as an explicit declared type:
 
 ~~~java
-// null value; // Không có kiểu khai báo tên là null
+// null value; // There is no declared type named null
 ~~~
 
-Với biến cục bộ dùng **var**, trình biên dịch cần suy ra kiểu từ biểu thức khởi tạo. **null** đứng một mình không cung cấp đủ kiểu để suy luận:
+For local variables using **var**, the compiler needs to infer the type from the initializer expression. **null** standing alone does not provide enough type information for inference:
 
 ~~~java
-// var value = null; // Lỗi biên dịch
-String value = null;  // Hợp lệ vì kiểu được khai báo rõ
+// var value = null; // Compilation error
+String value = null;  // Valid because the type is explicitly declared
 ~~~
 
-### 3.2. Giá trị mặc định của biến tham chiếu
+### 3.2. Default values of reference variables
 
-Nếu một trường (field) có kiểu tham chiếu không được khởi tạo tường minh, Java gán giá trị mặc định là **null**.
+If a field with a reference type is not explicitly initialized, Java assigns a default value of **null**.
 
 ~~~java
 class Account {
-    String owner;       // Mặc định null
-    Integer balance;    // Mặc định null
-    int retryCount;     // Mặc định 0
-    boolean enabled;    // Mặc định false
+    String owner;       // Defaults to null
+    Integer balance;    // Defaults to null
+    int retryCount;     // Defaults to 0
+    boolean enabled;    // Defaults to false
 }
 ~~~
 
-Ngược lại, biến cục bộ phải được gán giá trị trước khi được đọc:
+Conversely, a local variable must be assigned a value before being read:
 
 ~~~java
 void printName() {
     String name;
-    // System.out.println(name); // Lỗi biên dịch: biến cục bộ chưa được khởi tạo
+    // System.out.println(name); // Compilation error: local variable has not been initialized
 }
 ~~~
 
-Không nên dựa vào giá trị mặc định null như một cách thiết kế trạng thái thiếu dữ liệu nếu chương trình có thể biểu diễn trạng thái đó rõ ràng hơn. Hãy xác định hợp đồng của trường và phương thức: dữ liệu có bắt buộc hay không, khi vắng mặt cần xử lý như thế nào.
+Do not rely on the default `null` value as a way to model missing data states if the program can represent that state more explicitly. Define the contract of fields and methods: whether data is required, and how absence should be handled.
 
-## 4. So sánh hai giá trị tham chiếu: == và equals
+## 4. Comparing two reference values: == and equals
 
-Một trong những lỗi phổ biến khi làm việc với đối tượng là dùng **==** để kiểm tra hai đối tượng có nội dung giống nhau.
+One of the common mistakes when working with objects is using **==** to check whether two objects have the same content.
 
-Trong Java, cần phân biệt:
+In Java, distinguish between:
 
-- **Đồng nhất (identity):** hai tham chiếu cùng trỏ đến một đối tượng.
-- **Bằng nhau theo logic (logical equality):** hai đối tượng được xem là bằng nhau theo quy tắc do kiểu của chúng định nghĩa.
+- **Identity:** two references point to the same object.
+- **Logical equality:** two objects are considered equal according to rules defined by their type.
 
-### 4.1. Toán tử ==
+### 4.1. The == operator
 
-Với kiểu nguyên thủy, **==** so sánh giá trị:
+For primitive types, **==** compares values:
 
 ~~~java
 int a = 10;
@@ -273,7 +273,7 @@ int b = 10;
 System.out.println(a == b); // true
 ~~~
 
-Với kiểu tham chiếu, **==** kiểm tra hai giá trị tham chiếu có cùng chỉ đến một đối tượng hay không. Nếu cả hai đều là null, kết quả cũng là true.
+For reference types, **==** checks whether two reference values point to the same object (or whether both are `null`, in which case the result is also `true`).
 
 ~~~java
 Person first = new Person("An");
@@ -286,13 +286,13 @@ System.out.println(first == null);   // false
 System.out.println((Person) null == null); // true
 ~~~
 
-**first** và **second** cùng tham chiếu đến một đối tượng. **third** tham chiếu đến một đối tượng khác, dù hai đối tượng có thể có cùng nội dung.
+**first** and **second** reference the same object. **third** references a different object, even though the two objects may have the same content.
 
-### 4.2. Phương thức equals
+### 4.2. The equals method
 
-**equals** là phương thức được kế thừa từ lớp **Object**. Triển khai mặc định trong Object có hành vi tương đương so sánh danh tính. Các lớp có thể ghi đè phương thức này để định nghĩa thế nào là hai đối tượng bằng nhau về mặt logic.
+**equals** is a method inherited from the **Object** class. The default implementation in Object behaves identically to identity comparison. Classes can override this method to define what it means for two objects to be logically equal.
 
-Ví dụ với String:
+Example with String:
 
 ~~~java
 String first = new String("Java");
@@ -302,53 +302,53 @@ System.out.println(first == second);      // false
 System.out.println(first.equals(second)); // true
 ~~~
 
-Hai đối tượng String khác nhau nhưng có cùng chuỗi ký tự. String định nghĩa equals để so sánh nội dung chuỗi.
+These are two different String objects, yet they have the same sequence of characters. String defines `equals` to compare string contents.
 
-Khi muốn so sánh nội dung, hãy dùng phương thức equality mà kiểu dữ liệu cung cấp, thay vì mặc định dùng **==**.
+When you want to compare contents, use the equality method provided by the data type instead of defaulting to **==**.
 
-### 4.3. Vì sao không nên so sánh chuỗi bằng ==?
+### 4.3. Why should you not compare strings with ==?
 
-Chuỗi literal có thể được lưu trong string pool. Vì vậy, hai biến khởi tạo từ cùng một literal có thể cùng tham chiếu đến một đối tượng:
+String literals can be stored in the string pool. Therefore, two variables initialized from the same literal may reference the same object:
 
 ~~~java
 String a = "Java";
 String b = "Java";
 
-System.out.println(a == b);      // Có thể là true do string interning
+System.out.println(a == b);      // May be true due to string interning
 System.out.println(a.equals(b)); // true
 ~~~
 
-Tuy nhiên, điều đó không biến **==** thành cách kiểm tra nội dung chuỗi. Kết quả của **==** phụ thuộc vào việc hai biến có cùng tham chiếu hay không.
+However, that does not turn **==** into a way to check string contents. The result of **==** depends on whether the two variables hold the same reference.
 
-Hãy luôn dùng **equals** để so sánh nội dung chuỗi:
+Always use **equals** to compare string contents:
 
 ~~~java
 if ("Java".equals(language)) {
-    System.out.println("Đang học Java");
+    System.out.println("Learning Java");
 }
 ~~~
 
-Cách viết trên còn tránh lỗi NullPointerException nếu **language** đang là null, vì đối tượng nhận lời gọi phương thức là chuỗi literal không null.
+Writing it this way also avoids a NullPointerException if **language** is `null`, because the receiver of the method call is a non-null string literal.
 
-### 4.4. Hợp đồng của equals và hashCode
+### 4.4. The contract of equals and hashCode
 
-Khi ghi đè **equals**, lớp cần tuân thủ hợp đồng của phương thức. Những tính chất quan trọng gồm:
+When overriding **equals**, a class must adhere to the method's contract. Key properties include:
 
-- **Phản xạ:** x.equals(x) phải là true.
-- **Đối xứng:** nếu x.equals(y) là true thì y.equals(x) cũng phải là true.
-- **Bắc cầu:** nếu x.equals(y) và y.equals(z) là true thì x.equals(z) cũng phải là true.
-- **Nhất quán:** nếu trạng thái liên quan đến so sánh không thay đổi, kết quả gọi lặp lại phải nhất quán.
-- Với mọi đối tượng khác null, x.equals(null) phải là false.
+- **Reflexive:** `x.equals(x)` must be `true`.
+- **Symmetric:** if `x.equals(y)` is `true`, then `y.equals(x)` must also be `true`.
+- **Transitive:** if `x.equals(y)` and `y.equals(z)` are `true`, then `x.equals(z)` must also be `true`.
+- **Consistent:** if the state relevant to comparison has not changed, repeated calls must return consistent results.
+- For any non-null object, `x.equals(null)` must be `false`.
 
-Nếu hai đối tượng bằng nhau theo equals, chúng phải có cùng giá trị hashCode. Chiều ngược lại không bắt buộc: hai đối tượng có cùng hashCode chưa chắc bằng nhau.
+If two objects are equal according to `equals`, they must have the same `hashCode` value. The converse is not required: two objects with the same `hashCode` are not necessarily equal.
 
-Quy tắc này đặc biệt quan trọng khi đối tượng được dùng làm khóa trong **HashMap** hoặc phần tử trong **HashSet**.
+This rule is especially important when objects are used as keys in a **HashMap** or elements in a **HashSet**.
 
-Ví dụ, nếu một lớp định nghĩa equals dựa trên mã tài khoản, hashCode cũng phải được tính dựa trên mã tài khoản đó. Không nên để hai phương thức sử dụng các tiêu chí khác nhau.
+For example, if a class defines `equals` based on an account ID, `hashCode` must also be computed based on that account ID. Do not let the two methods use different criteria.
 
-### 4.5. So sánh an toàn khi một giá trị có thể là null
+### 4.5. Safe comparison when a value may be null
 
-Gọi phương thức trên một biến đang là null sẽ gây NullPointerException:
+Calling a method on a variable that is currently `null` causes a NullPointerException:
 
 ~~~java
 String input = null;
@@ -356,7 +356,7 @@ String input = null;
 // input.equals("Java"); // NullPointerException
 ~~~
 
-Nếu cả hai giá trị đều có thể là null, dùng **Objects.equals**:
+If either value may be `null`, use **Objects.equals**:
 
 ~~~java
 import java.util.Objects;
@@ -368,16 +368,16 @@ System.out.println(Objects.equals(first, second)); // true
 System.out.println(Objects.equals(first, "Java"));  // false
 ~~~
 
-**Objects.equals(a, b)** xử lý các trường hợp:
+**Objects.equals(a, b)** handles the cases:
 
-| a | b | Kết quả |
+| a | b | Result |
 |---|---|---|
 | null | null | true |
 | null | "Java" | false |
 | "Java" | null | false |
-| "Java" | "Java" | true nếu hai chuỗi có nội dung bằng nhau |
+| "Java" | "Java" | true if the two strings have equal contents |
 
-Với mảng, equals kế thừa từ Object không so sánh nội dung từng phần tử. Dùng **Arrays.equals** cho mảng một chiều hoặc **Arrays.deepEquals** khi cần so sánh sâu các mảng lồng nhau:
+For arrays, the `equals` inherited from Object does not compare element contents. Use **Arrays.equals** for one-dimensional arrays or **Arrays.deepEquals** when you need deep comparison of nested arrays:
 
 ~~~java
 import java.util.Arrays;
@@ -390,11 +390,11 @@ System.out.println(first.equals(second));         // false
 System.out.println(Arrays.equals(first, second)); // true
 ~~~
 
-## 5. Truyền biến tham chiếu vào phương thức
+## 5. Passing reference variables to methods
 
-Java luôn truyền tham số theo giá trị (pass-by-value). Khi đối số là biến tham chiếu, **giá trị tham chiếu được sao chép** vào tham số hình thức của phương thức.
+Java always passes arguments by value (pass-by-value). When an argument is a reference variable, the **reference value is copied** into the method's formal parameter.
 
-Ví dụ:
+Example:
 
 ~~~java
 class Box {
@@ -407,49 +407,49 @@ class Box {
 
 public class Main {
     static void changeLabel(Box box) {
-        box.label = "Đã thay đổi";
+        box.label = "Changed";
     }
 
     public static void main(String[] args) {
-        Box original = new Box("Ban đầu");
+        Box original = new Box("Initial");
 
         changeLabel(original);
 
-        System.out.println(original.label); // Đã thay đổi
+        System.out.println(original.label); // Changed
     }
 }
 ~~~
 
-Tham số **box** và biến **original** là hai biến tham chiếu riêng biệt, nhưng ban đầu cùng chứa giá trị tham chiếu đến một đối tượng. Vì vậy, thay đổi trạng thái của đối tượng thông qua **box** được quan sát qua **original**.
+The **box** parameter and the **original** variable are two separate reference variables, but initially both hold a reference value pointing to the same object. Thus, modifying the object's state through **box** is observed through **original**.
 
-Điều này không có nghĩa Java truyền tham chiếu theo kiểu pass-by-reference. Có thể chứng minh bằng cách gán lại tham số:
+This does not mean Java uses pass-by-reference. That can be demonstrated by reassigning the parameter:
 
 ~~~java
 static void replace(Box box) {
-    box = new Box("Đối tượng mới");
+    box = new Box("New object");
 }
 
 public static void main(String[] args) {
-    Box original = new Box("Đối tượng ban đầu");
+    Box original = new Box("Initial object");
 
     replace(original);
 
-    System.out.println(original.label); // Đối tượng ban đầu
+    System.out.println(original.label); // Initial object
 }
 ~~~
 
-Phép gán **box = new Box(...)** chỉ thay đổi biến tham số cục bộ **box**. Nó không thay đổi biến **original** ở nơi gọi.
+The assignment **box = new Box(...)** only changes the local parameter variable **box**. It does not change the **original** variable at the call site.
 
-Cần ghi nhớ:
+Points to remember:
 
-- Có thể thay đổi trạng thái đối tượng nếu tham số và biến bên ngoài cùng tham chiếu đến đối tượng mutable.
-- Có thể thay đổi biến tham chiếu cục bộ bằng cách gán lại tham số.
-- Không thể thay đổi trực tiếp giá trị tham chiếu mà biến của bên gọi đang lưu bằng cách gán lại tham số.
-- Nếu đối tượng bất biến, phương thức không thể sửa trạng thái của đối tượng đó thông qua các API thông thường; phương thức có thể trả về một đối tượng mới.
+- An object's state can be modified if the parameter and the outer variable reference the same mutable object.
+- The local parameter reference variable can be changed by reassigning the parameter.
+- You cannot directly change the reference value stored in the caller's variable by reassigning the parameter.
+- If the object is immutable, a method cannot modify that object's state through normal APIs; the method may return a new object instead.
 
-## 6. Alias và hệ quả của việc nhiều biến cùng tham chiếu
+## 6. Aliases and the consequences of multiple variables referencing the same object
 
-Khi nhiều biến tham chiếu đến cùng một đối tượng, chúng được gọi là các alias của đối tượng đó.
+When multiple variables reference the same object, they are called aliases of that object.
 
 ~~~java
 List<String> first = new ArrayList<>();
@@ -460,20 +460,20 @@ second.add("Java");
 System.out.println(first); // [Java]
 ~~~
 
-Hai biến có tên khác nhau nhưng cùng truy cập một danh sách. Đây là hành vi hợp lệ và thường được dùng khi truyền đối tượng giữa các phương thức. Tuy nhiên, alias có thể khiến việc thay đổi trạng thái trở nên khó theo dõi nếu nhiều phần của chương trình cùng giữ tham chiếu đến một đối tượng mutable.
+Two differently named variables access the same list. This is valid behavior and is commonly used when passing objects between methods. However, aliasing can make state changes hard to track if multiple parts of a program hold references to a mutable object.
 
-### 6.1. Phân biệt sao chép tham chiếu và sao chép đối tượng
+### 6.1. Distinguishing copying a reference from copying an object
 
 ~~~java
 List<String> source = new ArrayList<>();
 source.add("Java");
 
-List<String> alias = source; // Chỉ sao chép giá trị tham chiếu
+List<String> alias = source; // Only copies the reference value
 
-List<String> copy = new ArrayList<>(source); // Tạo danh sách mới
+List<String> copy = new ArrayList<>(source); // Creates a new list
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 alias.add("Kotlin");
@@ -484,11 +484,11 @@ System.out.println(alias);  // [Java, Kotlin]
 System.out.println(copy);   // [Java, Go]
 ~~~
 
-**alias** dùng chung danh sách với **source**. **copy** là một danh sách khác.
+**alias** shares the list with **source**. **copy** is a different list.
 
-Tuy nhiên, **new ArrayList<>(source)** chỉ tạo **bản sao nông (shallow copy)**. Các phần tử bên trong danh sách vẫn là những tham chiếu được sao chép. Nếu phần tử là đối tượng mutable, danh sách mới và danh sách cũ vẫn có thể cùng tham chiếu đến các đối tượng phần tử đó.
+However, **new ArrayList<>(source)** only creates a **shallow copy**. The elements inside the list are still copied references. If an element is a mutable object, the new list and the old list can still reference the same element objects.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<Person> people = new ArrayList<>();
@@ -501,15 +501,15 @@ copiedPeople.get(0).name = "Binh";
 System.out.println(people.get(0).name); // Binh
 ~~~
 
-Danh sách đã được sao chép, nhưng đối tượng Person bên trong chưa được sao chép. Nếu cần bản sao sâu, phải xác định rõ đối tượng nào cần sao chép và cách sao chép trạng thái của từng đối tượng. Java không tự động tạo bản sao sâu khi thực hiện phép gán tham chiếu hoặc tạo collection mới từ collection cũ.
+The list was copied, but the Person object inside was not copied. If a deep copy is needed, you must explicitly determine which objects need copying and how each object's state should be copied. Java does not automatically perform a deep copy when assigning references or constructing a new collection from an existing one.
 
-### 6.2. Đối tượng bất biến giúp giảm rủi ro alias
+### 6.2. Immutable objects help reduce aliasing risks
 
-Đối tượng bất biến không cho phép thay đổi trạng thái quan sát được sau khi khởi tạo. Ví dụ phổ biến gồm **String**, các lớp wrapper như **Integer** và nhiều lớp ngày giờ trong **java.time**.
+An immutable object does not allow its observable state to change after initialization. Common examples include **String**, wrapper classes such as **Integer**, and many date-time classes in **java.time**.
 
-Nếu nhiều phần của chương trình cùng tham chiếu đến một đối tượng bất biến, chúng có thể đọc dữ liệu mà không lo phần khác sửa trạng thái của đối tượng đó.
+If multiple parts of a program reference an immutable object, they can read data without worrying about another part modifying that object's state.
 
-Record cũng hỗ trợ tạo kiểu dữ liệu bất biến theo cách thuận tiện, nhưng cần hiểu rằng record chỉ làm các component thành trường final; nó không tự bảo đảm mọi đối tượng được tham chiếu từ component đều bất biến.
+Records also help create immutable data types conveniently, though note that a record only makes its components `final` fields; it does not automatically guarantee that every object referenced by a component is immutable.
 
 ~~~java
 import java.util.ArrayList;
@@ -519,7 +519,7 @@ record Team(List<String> members) {
 }
 ~~~
 
-Trường **members** của record không thể được gán lại sau khi khởi tạo, nhưng danh sách được truyền vào vẫn có thể mutable:
+The **members** field of the record cannot be reassigned after initialization, but the list passed in may still be mutable:
 
 ~~~java
 List<String> names = new ArrayList<>();
@@ -531,44 +531,44 @@ names.add("Binh");
 System.out.println(team.members()); // [An, Binh]
 ~~~
 
-Nếu cần bảo vệ dữ liệu, hãy tạo bản sao phù hợp và cung cấp giao diện đọc không cho sửa đổi. Việc đó phải được thực hiện có chủ đích trong constructor hoặc phương thức truy cập; record không tự thực hiện deep copy.
+If data protection is needed, create an appropriate copy and expose an unmodifiable read view. That must be done intentionally in the constructor or accessor; records do not automatically perform deep copies.
 
-## 7. null và lỗi NullPointerException
+## 7. null and NullPointerException
 
-**NullPointerException (NPE)** xuất hiện khi chương trình thực hiện một thao tác cần truy cập đối tượng thông qua giá trị tham chiếu null.
+**NullPointerException (NPE)** occurs when a program attempts an operation requiring access to an object through a null reference value.
 
-Ví dụ:
+Example:
 
 ~~~java
 String name = null;
 System.out.println(name.length()); // NullPointerException
 ~~~
 
-Một số trường hợp phổ biến:
+Some common cases:
 
-| Thao tác | Ví dụ có thể gây NPE |
+| Operation | Example that can cause NPE |
 |---|---|
-| Gọi phương thức instance | name.length() khi name là null |
-| Truy cập trường instance | person.name khi person là null |
-| Truy cập phần tử mảng | items[0] khi items là null |
-| Lấy độ dài mảng | items.length khi items là null |
-| Unboxing wrapper null | int count = boxedCount; khi boxedCount là null |
-| Đồng bộ trên monitor null | synchronized (lock) khi lock là null |
+| Invoking an instance method | `name.length()` when `name` is null |
+| Accessing an instance field | `person.name` when `person` is null |
+| Accessing an array element | `items[0]` when `items` is null |
+| Getting array length | `items.length` when `items` is null |
+| Unboxing a null wrapper | `int count = boxedCount;` when `boxedCount` is null |
+| Synchronizing on a null monitor | `synchronized (lock)` when `lock` is null |
 
-NPE thường xuất hiện tại nơi chương trình sử dụng giá trị null. Vì vậy, khi đọc stack trace, hãy xác định dòng đầu tiên thuộc mã ứng dụng và kiểm tra các biểu thức tham chiếu được dùng ở dòng đó.
+An NPE typically occurs at the point where the program uses the null value. Therefore, when reading a stack trace, locate the first line belonging to application code and inspect the reference expressions used on that line.
 
-### 7.1. null khi unboxing kiểu wrapper
+### 7.1. null when unboxing wrapper types
 
-Các lớp như **Integer**, **Long**, **Double** và **Boolean** là kiểu tham chiếu bao bọc giá trị nguyên thủy. Khi chuyển wrapper sang primitive, Java thực hiện unboxing.
+Classes such as **Integer**, **Long**, **Double**, and **Boolean** are reference types that wrap primitive values. When converting a wrapper to a primitive, Java performs unboxing.
 
 ~~~java
 Integer quantity = null;
 int count = quantity; // NullPointerException
 ~~~
 
-Không có giá trị nguyên thủy nào tương ứng với null, vì vậy thao tác unboxing không thể hoàn thành.
+There is no primitive value corresponding to `null`, so the unboxing operation cannot complete.
 
-Nếu giá trị có thể vắng mặt, hãy kiểm tra trước khi unbox:
+If a value may be absent, check before unboxing:
 
 ~~~java
 Integer quantity = null;
@@ -579,9 +579,9 @@ if (quantity != null) {
 }
 ~~~
 
-### 7.2. Kiểm tra null bằng điều kiện
+### 7.2. Checking for null with conditionals
 
-Cách đơn giản nhất là kiểm tra trước khi sử dụng:
+The simplest approach is checking before use:
 
 ~~~java
 String name = null;
@@ -589,66 +589,66 @@ String name = null;
 if (name != null) {
     System.out.println(name.length());
 } else {
-    System.out.println("Chưa có tên");
+    System.out.println("No name provided");
 }
 ~~~
 
-Toán tử **&&** và **||** có cơ chế short-circuit. Vì vậy, có thể viết điều kiện kiểm tra null rồi mới gọi phương thức:
+The **&&** and **||** operators use short-circuit evaluation. Thus, you can write a null check before invoking a method:
 
 ~~~java
 String name = null;
 
 if (name != null && name.startsWith("A")) {
-    System.out.println("Tên bắt đầu bằng A");
+    System.out.println("Name starts with A");
 }
 ~~~
 
-Vế phải của **&&** chỉ được đánh giá khi vế trái là true, nên **name.startsWith** không được gọi nếu **name** là null.
+The right-hand side of **&&** is evaluated only when the left-hand side is `true`, so **name.startsWith** is not called if **name** is `null`.
 
-### 7.3. Dùng Objects.requireNonNull để bảo vệ hợp đồng
+### 7.3. Using Objects.requireNonNull to enforce contracts
 
-Nếu một phương thức yêu cầu đối số bắt buộc không được null, hãy kiểm tra ngay tại ranh giới phương thức:
+If a method requires a mandatory argument to be non-null, check it immediately at the method boundary:
 
 ~~~java
 import java.util.Objects;
 
 class UserService {
     void register(String username) {
-        Objects.requireNonNull(username, "username không được null");
+        Objects.requireNonNull(username, "username must not be null");
 
-        System.out.println("Đăng ký: " + username);
+        System.out.println("Registering: " + username);
     }
 }
 ~~~
 
-**Objects.requireNonNull** trả về tham chiếu nếu giá trị không null; nếu giá trị null, phương thức ném NullPointerException. Cách này làm rõ điều kiện đầu vào và giúp lỗi xuất hiện gần nơi dữ liệu đi vào hệ thống.
+**Objects.requireNonNull** returns the reference if the value is non-null; if the value is `null`, the method throws NullPointerException. This makes input preconditions explicit and causes errors to surface close to where data enters the system.
 
-### 7.4. Dùng giá trị mặc định khi phù hợp
+### 7.4. Using default values when appropriate
 
-Nếu null có nghĩa là chưa cung cấp một giá trị tùy chọn và nghiệp vụ cho phép dùng mặc định, có thể sử dụng toán tử ba ngôi hoặc các tiện ích của **Objects**.
+If `null` means an optional value was not provided and business rules allow a default, you can use the ternary operator or **Objects** utilities.
 
 ~~~java
 import java.util.Objects;
 
 String name = null;
-String displayName = Objects.requireNonNullElse(name, "Khách");
+String displayName = Objects.requireNonNullElse(name, "Guest");
 ~~~
 
-**Objects.requireNonNullElse** trả về giá trị đầu tiên nếu không null, nếu không sẽ trả về giá trị thay thế. Khi giá trị đầu tiên là null, giá trị thay thế cũng phải khác null; nếu cả hai đều null, phương thức ném NullPointerException.
+**Objects.requireNonNullElse** returns the first argument if non-null; otherwise it returns the fallback value. When the first argument is `null`, the fallback value must also be non-null; if both are `null`, the method throws NullPointerException.
 
-Nếu việc tạo giá trị mặc định tốn tài nguyên hoặc cần thực hiện có điều kiện, dùng **Objects.requireNonNullElseGet** với một Supplier:
+If creating the default value is expensive or should happen conditionally, use **Objects.requireNonNullElseGet** with a Supplier:
 
 ~~~java
 String name = null;
 String displayName =
-        Objects.requireNonNullElseGet(name, () -> "Khách");
+        Objects.requireNonNullElseGet(name, () -> "Guest");
 ~~~
 
-Không nên thay thế mọi null bằng một chuỗi rỗng hoặc số 0 một cách máy móc. Hãy chọn mặc định dựa trên ý nghĩa nghiệp vụ; ví dụ, không có số dư tài khoản khác với số dư bằng 0.
+Do not mechanically replace every `null` with an empty string or zero. Choose defaults based on business meaning; for example, having no account balance is different from a balance of 0.
 
-## 8. Dùng Optional để biểu diễn kết quả có thể vắng mặt
+## 8. Using Optional to represent potentially absent results
 
-**Optional<T>** là một kiểu tham chiếu dùng để biểu diễn một kết quả có thể có hoặc không có giá trị. Nó hữu ích khi một phương thức cần thông báo rõ rằng kết quả có thể vắng mặt.
+**Optional<T>** is a reference type used to represent a result that may or may not have a value. It is useful when a method needs to communicate clearly that the result might be absent.
 
 ~~~java
 import java.util.Optional;
@@ -664,31 +664,31 @@ class UserRepository {
 }
 ~~~
 
-Người gọi có thể xử lý kết quả:
+Callers can handle the result:
 
 ~~~java
 UserRepository repository = new UserRepository();
 Optional<String> result = repository.findUsernameById(1L);
 
-String username = result.orElse("Người dùng ẩn danh");
+String username = result.orElse("Anonymous user");
 System.out.println(username);
 ~~~
 
-Một số phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Công dụng |
+| Method | Purpose |
 |---|---|
-| **Optional.empty()** | Tạo Optional không chứa giá trị |
-| **Optional.of(value)** | Tạo Optional chứa giá trị khác null; nếu null thì ném NPE |
-| **Optional.ofNullable(value)** | Tạo Optional rỗng nếu giá trị là null |
-| **isPresent()** | Kiểm tra có giá trị hay không |
-| **ifPresent(action)** | Thực hiện hành động nếu có giá trị |
-| **map(function)** | Chuyển đổi giá trị bên trong nếu có |
-| **orElse(other)** | Lấy giá trị bên trong hoặc giá trị thay thế |
-| **orElseGet(supplier)** | Lấy giá trị bên trong hoặc gọi supplier để tạo giá trị thay thế |
-| **orElseThrow()** | Lấy giá trị hoặc ném NoSuchElementException nếu rỗng |
+| **Optional.empty()** | Creates an Optional containing no value |
+| **Optional.of(value)** | Creates an Optional containing a non-null value; throws NPE if null |
+| **Optional.ofNullable(value)** | Creates an empty Optional if the value is null |
+| **isPresent()** | Checks whether a value is present |
+| **ifPresent(action)** | Performs an action if a value is present |
+| **map(function)** | Transforms the contained value if present |
+| **orElse(other)** | Gets the contained value or a fallback value |
+| **orElseGet(supplier)** | Gets the contained value or invokes a supplier to produce a fallback |
+| **orElseThrow()** | Gets the value or throws NoSuchElementException if empty |
 
-Ví dụ với **map**:
+Example with **map**:
 
 ~~~java
 Optional<String> username = Optional.of("An");
@@ -700,17 +700,17 @@ String upperName = username
 System.out.println(upperName); // AN
 ~~~
 
-Không nên gọi **get()** mà không kiểm tra trạng thái của Optional. Nếu Optional rỗng, get() ném NoSuchElementException. Thông thường, hãy dùng **map**, **orElse**, **orElseGet**, **orElseThrow** hoặc **ifPresent** để thể hiện rõ cách xử lý.
+Do not call **get()** without checking the Optional's state. If the Optional is empty, `get()` throws NoSuchElementException. Typically, use **map**, **orElse**, **orElseGet**, **orElseThrow**, or **ifPresent** to express handling clearly.
 
-**Optional** thường phù hợp nhất làm kiểu trả về cho phương thức có kết quả có thể không tồn tại. Không nên tự động bọc mọi trường, tham số hoặc phần tử collection bằng Optional; hãy tuân theo hợp đồng API và quy ước của dự án.
+**Optional** is generally best suited as the return type for methods whose result may not exist. Do not automatically wrap every field, parameter, or collection element in Optional; follow API contracts and project conventions.
 
-Cũng cần nhớ rằng bản thân biến Optional vẫn là biến tham chiếu. Một phương thức được thiết kế trả về Optional nên trả **Optional.empty()** thay vì trả null để biểu diễn kết quả vắng mặt.
+Also remember that an Optional variable itself is still a reference variable. A method designed to return Optional should return **Optional.empty()** rather than returning `null` to represent an absent result.
 
-## 9. Một số trường hợp đặc biệt cần nhớ
+## 9. Special cases to remember
 
-### 9.1. Wrapper class và so sánh
+### 9.1. Wrapper classes and comparison
 
-Các lớp wrapper như **Integer** là kiểu tham chiếu. Khi dùng **==** giữa hai wrapper, bạn đang so sánh tham chiếu, không phải giá trị số được bao bọc.
+Wrapper classes such as **Integer** are reference types. When using **==** between two wrappers, you are comparing references, not the wrapped numeric values.
 
 ~~~java
 Integer first = Integer.valueOf(1000);
@@ -719,7 +719,7 @@ Integer second = Integer.valueOf(1000);
 System.out.println(first.equals(second)); // true
 ~~~
 
-Không nên dựa vào **==** để so sánh wrapper. Một số giá trị boxing có thể được dùng lại từ bộ nhớ đệm theo quy tắc của Java, khiến phép **==** đôi khi trả về true dù bạn không chủ ý so sánh danh tính. Hãy dùng **equals** để so sánh giá trị wrapper hoặc chuyển sang primitive khi chắc chắn không null.
+Do not rely on **==** to compare wrappers. Certain boxed values may be reused from a cache under Java's rules, causing **==** to sometimes return `true` even when you did not intend to compare identity. Use **equals** to compare wrapper values, or convert to primitives when guaranteed non-null.
 
 ~~~java
 Integer first = 1000;
@@ -728,11 +728,11 @@ Integer second = 1000;
 boolean sameValue = first.equals(second);
 ~~~
 
-Nếu wrapper có thể là null, hãy kiểm tra null hoặc dùng **Objects.equals** trước khi unbox.
+If a wrapper can be `null`, check for null or use **Objects.equals** before unboxing.
 
-### 9.2. Record: bằng nhau theo component, nhưng vẫn là đối tượng
+### 9.2. Records: equal by components, yet still objects
 
-Record tự sinh các phương thức như **equals**, **hashCode** và **toString** dựa trên các component được khai báo.
+Records automatically generate methods such as **equals**, **hashCode**, and **toString** based on the declared components.
 
 ~~~java
 record Point(int x, int y) {
@@ -745,13 +745,13 @@ System.out.println(first.equals(second)); // true
 System.out.println(first == second);      // false
 ~~~
 
-Hai record có component bằng nhau theo quy tắc của record có thể được xem là bằng nhau theo equals, nhưng mỗi lần gọi new vẫn tạo một đối tượng riêng. Vì vậy, **==** và **equals** vẫn có ý nghĩa khác nhau.
+Two records with equal components under record rules can be considered equal according to `equals`, but each `new` invocation still creates a distinct object. Thus, **==** and **equals** still have different meanings.
 
-Nếu component là mảng, cần lưu ý rằng so sánh component theo equals của mảng không tự động so sánh nội dung các phần tử. Hãy cân nhắc kiểu dữ liệu component và định nghĩa equality phù hợp với yêu cầu.
+If a component is an array, note that component comparison via array `equals` does not automatically compare element contents. Consider component data types and define equality matching your requirements.
 
-### 9.3. Mảng là đối tượng
+### 9.3. Arrays are objects
 
-Mảng trong Java có kiểu tham chiếu và có thể nhận null:
+Arrays in Java are reference types and can hold `null`:
 
 ~~~java
 String[] names = {"An", "Binh"};
@@ -761,7 +761,7 @@ System.out.println(names.length); // 2
 // System.out.println(missingNames.length); // NPE
 ~~~
 
-Khi gán mảng:
+When assigning arrays:
 
 ~~~java
 int[] first = {1, 2};
@@ -772,7 +772,7 @@ second[0] = 99;
 System.out.println(first[0]); // 99
 ~~~
 
-Hai biến tham chiếu cùng một mảng. Nếu cần sao chép mảng một chiều, có thể dùng **Arrays.copyOf** hoặc **clone**:
+The two variables reference the same array. If you need to copy a one-dimensional array, you can use **Arrays.copyOf** or **clone**:
 
 ~~~java
 import java.util.Arrays;
@@ -786,11 +786,11 @@ System.out.println(original[0]); // 1
 System.out.println(copy[0]);     // 99
 ~~~
 
-Với mảng nhiều chiều, sao chép mảng ngoài không tự động sao chép sâu các mảng con.
+For multidimensional arrays, copying the outer array does not automatically deep-copy the subarrays.
 
-### 9.4. instanceof với null
+### 9.4. instanceof with null
 
-Phép kiểm tra kiểu **instanceof** trả về false nếu biểu thức bên trái là null:
+The **instanceof** type check returns `false` if the left-hand expression is `null`:
 
 ~~~java
 Object value = null;
@@ -798,7 +798,7 @@ Object value = null;
 System.out.println(value instanceof String); // false
 ~~~
 
-Với pattern matching cho instanceof, biến pattern chỉ khả dụng khi đối tượng không null và phù hợp với kiểu được kiểm tra:
+With pattern matching for `instanceof`, the pattern variable is only in scope/available when the object is non-null and matches the checked type:
 
 ~~~java
 Object value = "Java";
@@ -808,26 +808,26 @@ if (value instanceof String text) {
 }
 ~~~
 
-Cách viết này vừa kiểm tra kiểu vừa tạo biến **text** có kiểu String trong nhánh đúng.
+This syntax both checks the type and binds the **text** variable of type String in the matching branch.
 
-## 10. Chọn cách biểu diễn dữ liệu vắng mặt
+## 10. Choosing how to represent absent data
 
-Không phải mọi trường hợp thiếu dữ liệu đều nên dùng null. Hãy xác định ý nghĩa của trạng thái đó trước khi chọn cách biểu diễn.
+Not every case of missing data should use `null`. Determine the meaning of that state before choosing a representation.
 
-| Trường hợp | Cách biểu diễn thường phù hợp | Ý nghĩa |
+| Case | Typically suitable representation | Meaning |
 |---|---|---|
-| Một đối tượng bắt buộc phải tồn tại | Yêu cầu non-null và kiểm tra ở ranh giới API | Thiếu đối tượng là lỗi đầu vào hoặc lỗi trạng thái |
-| Kết quả tìm kiếm có thể không tồn tại | **Optional<T>** làm kiểu trả về | Không tìm thấy là một kết quả hợp lệ |
-| Một trường văn bản bắt buộc nhưng chưa hợp lệ | Kiểm tra và báo lỗi xác thực | Chuỗi rỗng và null cần được phân biệt |
-| Danh sách không có phần tử | Collection rỗng | Có danh sách, nhưng hiện không chứa phần tử |
-| Một tham số tùy chọn có giá trị mặc định hợp lệ | Giá trị mặc định hoặc **Objects.requireNonNullElse** | Thiếu đầu vào được thay bằng quy tắc mặc định |
-| Trạng thái chưa được khởi tạo trong mô hình đối tượng | null chỉ khi hợp đồng cho phép và có kiểm tra | Chưa có tham chiếu đến đối tượng |
+| An object that must exist | Require non-null and validate at API boundaries | Missing object is an input error or invalid state |
+| Search result that may not exist | **Optional<T>** as return type | Not found is a valid outcome |
+| A required text field that is invalid | Validate and report validation error | Empty string and null need to be distinguished |
+| A list with no elements | Empty collection | A list exists, currently containing zero elements |
+| An optional parameter with a valid default | Default value or **Objects.requireNonNullElse** | Missing input is replaced by a default rule |
+| Uninitialized state in an object model | null only when the contract permits and checks exist | No object reference yet |
 
-Một số collection factory như **List.of(...)**, **Set.of(...)** và **Map.of(...)** không chấp nhận phần tử hoặc khóa/giá trị null. Các triển khai collection khác có thể cho phép null. Hãy đọc hợp đồng API cụ thể thay vì giả định mọi collection đều xử lý null giống nhau.
+Certain collection factories such as **List.of(...)**, **Set.of(...)**, and **Map.of(...)** do not accept null elements or null keys/values. Other collection implementations may permit null. Read the specific API contract rather than assuming all collections handle null identically.
 
-## 11. Ví dụ tổng hợp
+## 11. Comprehensive example
 
-Ví dụ sau kết hợp kiểu tham chiếu, null, so sánh và Optional trong một trường hợp tìm kiếm người dùng.
+The following example combines reference types, null, comparisons, and Optional in a user lookup scenario.
 
 ~~~java
 import java.util.Objects;
@@ -835,7 +835,7 @@ import java.util.Optional;
 
 record User(long id, String name) {
     User {
-        Objects.requireNonNull(name, "name không được null");
+        Objects.requireNonNull(name, "name must not be null");
     }
 }
 
@@ -853,7 +853,7 @@ class UserService {
     String displayName(long id) {
         return findById(id)
                 .map(User::name)
-                .orElse("Không tìm thấy người dùng");
+                .orElse("User not found");
     }
 }
 
@@ -873,40 +873,40 @@ public class Main {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 An
-Không tìm thấy người dùng
+User not found
 false
 true
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. **User** là record, một kiểu tham chiếu.
-2. Constructor của record kiểm tra **name** không null.
-3. **findById** trả về **Optional<User>** để biểu diễn trường hợp tìm thấy hoặc không tìm thấy.
-4. **displayName** dùng **map** và **orElse** để chuyển kết quả thành nội dung hiển thị.
-5. Hai đối tượng User được tạo riêng nên **first == second** là false.
-6. Record sinh **equals** dựa trên component, nên hai đối tượng có component bằng nhau trả về true khi gọi **equals**.
+1. **User** is a record, a reference type.
+2. The record constructor validates that **name** is not null.
+3. **findById** returns **Optional<User>** to represent found or not found cases.
+4. **displayName** uses **map** and **orElse** to transform the result into display text.
+5. Two User objects are created separately, so **first == second** is `false`.
+6. Records generate **equals** based on components, so two objects with equal components return `true` when calling **equals**.
 
-## 12. Checklist khi làm việc với kiểu tham chiếu
+## 12. Checklist when working with reference types
 
-Khi thiết kế hoặc đọc mã Java, hãy tự kiểm tra:
+When designing or reading Java code, verify:
 
-- Biến đang dùng là kiểu nguyên thủy hay kiểu tham chiếu?
-- Giá trị tham chiếu có thể là null theo hợp đồng của chương trình không?
-- Phép gán đang sao chép giá trị tham chiếu hay tạo một đối tượng mới?
-- Hai biến có thể cùng tham chiếu đến một đối tượng mutable không?
-- Khi so sánh, bạn muốn kiểm tra cùng đối tượng (**==**) hay bằng nhau theo nội dung (**equals**)?
-- Nếu dùng **equals**, lớp đó có định nghĩa equality phù hợp và triển khai **hashCode** nhất quán không?
-- Có thể phát sinh NPE khi gọi phương thức, truy cập trường, truy cập mảng hoặc unboxing không?
-- Trạng thái vắng mặt nên được biểu diễn bằng null, Optional, collection rỗng hay một kiểu trạng thái cụ thể?
-- Nếu tạo bản sao collection hoặc mảng, đó là shallow copy hay deep copy?
-- Đối tượng có cần bất biến để giảm rủi ro khi nhiều phần của chương trình cùng tham chiếu không?
+- Is the variable a primitive type or a reference type?
+- Can the reference value be `null` under the program's contract?
+- Does the assignment copy a reference value or create a new object?
+- Can two variables reference the same mutable object?
+- When comparing, do you want to check object identity (**==**) or content equality (**equals**)?
+- If using **equals**, does that class define appropriate equality and implement **hashCode** consistently?
+- Could an NPE occur when calling methods, accessing fields, indexing arrays, or unboxing?
+- Should an absent state be represented by `null`, `Optional`, an empty collection, or an explicit status type?
+- If copying a collection or array, is it a shallow copy or a deep copy?
+- Does the object need to be immutable to reduce risks when multiple parts of the program share references?
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Java Language Specification, Java SE 27 — Types, Values, and Variables (Chapter 4)](https://docs.oracle.com/javase/specs/jls/se27/html/jls-4.html)
 - [Java Language Specification, Java SE 27 — Expressions (Chapter 15), Equality Operators](https://docs.oracle.com/javase/specs/jls/se27/html/jls-15.html)

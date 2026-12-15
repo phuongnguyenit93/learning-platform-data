@@ -1,43 +1,43 @@
-# Sửa, loại bỏ và thực thi lại snippet trong JShell
+# Editing, Dropping, and Rerunning Snippets in JShell
 
-JShell quản lý từng đơn vị mã Java đã nhập như một snippet có ID riêng. Trong lúc thử nghiệm, bạn có thể cần chỉnh sửa nội dung, loại bỏ một khai báo không còn dùng hoặc chạy lại một đoạn mã để kiểm tra kết quả. Ba nhóm lệnh chính cho những thao tác này là `/edit`, `/drop` và các lệnh thực thi lại như `/!`, `/-n`, `/<id>`.
+JShell manages each entered unit of Java code as a snippet with its own ID. While experimenting, you may need to edit content, drop an unused declaration, or rerun a piece of code to check the result. The three main command groups for these operations are `/edit`, `/drop`, and rerun commands such as `/!`, `/-n`, `/<id>`.
 
-Các thao tác dưới đây thuộc JShell hiện hành trong JDK. JShell được giới thiệu từ Java 9 và tiếp tục được hỗ trợ trong các JDK mới.
+The operations below belong to current JShell in the JDK. JShell was introduced in Java 9 and continues to be supported in newer JDKs.
 
-## 1. Vòng đời của một snippet
+## 1. Lifecycle of a Snippet
 
-Mỗi snippet được JShell gán một ID duy nhất trong phiên. Snippet có thể là import, khai báo biến, phương thức, kiểu, câu lệnh hoặc biểu thức.
+Each snippet is assigned a unique ID within the session by JShell. A snippet can be an import, a variable, method, or type declaration, a statement, or an expression.
 
-Một snippet có thể ở những trạng thái khác nhau:
+A snippet can be in different states:
 
-- **Đang hoạt động (active):** nội dung được đánh giá thành công và hiện có hiệu lực trong phiên.
-- **Bị thay thế (overwritten):** một khai báo mới thay thế khai báo cũ có cùng tên.
-- **Đã loại bỏ (dropped):** người dùng chủ động làm snippet mất hiệu lực bằng `/drop`.
-- **Lỗi (rejected):** JShell không thể đánh giá nội dung; snippet lỗi vẫn có thể được xem trong danh sách đầy đủ.
-- **Snippet khởi tạo (startup):** nội dung JShell tự nạp khi khởi chạy, thường có ID bắt đầu bằng `s`.
+- **Active:** the content was evaluated successfully and is currently in effect in the session.
+- **Overwritten:** a new declaration replaced an old declaration with the same name.
+- **Dropped:** the user explicitly invalidated the snippet with `/drop`.
+- **Rejected:** JShell could not evaluate the content; failed snippets can still be viewed in the full list.
+- **Startup:** content JShell loads automatically on startup, typically with IDs starting with `s`.
 
-Dùng `/list` để xem snippet đang hoạt động và `/list -all` để xem cả snippet lỗi, bị thay thế, đã drop và snippet khởi tạo. ID là căn cứ để chọn đúng snippet khi chỉnh sửa, loại bỏ hoặc chạy lại.
+Use `/list` to view active snippets and `/list -all` to view failed, overwritten, dropped, and startup snippets as well. The ID is the basis for selecting the right snippet when editing, dropping, or rerunning.
 
-## 2. Chỉnh sửa snippet bằng /edit
+## 2. Editing Snippets with /edit
 
-Lệnh `/edit` mở snippet trong trình soạn thảo bên ngoài để bạn sửa mã nguồn. Khi rời editor, JShell đọc nội dung đã chỉnh sửa và đánh giá lại các snippet liên quan.
+The `/edit` command opens snippets in an external editor so you can modify the source code. When you exit the editor, JShell reads the edited content and re-evaluates the affected snippets.
 
-### 2.1. Cách mở snippet
+### 2.1. How to Open Snippets
 
-| Lệnh | Công dụng |
+| Command | Purpose |
 |---|---|
-| `/edit` | Mở các snippet đang hoạt động do người dùng nhập hoặc nạp bằng `/open`. |
-| `/edit <name>` | Mở snippet theo tên; ưu tiên phiên bản đang hoạt động nếu có nhiều phiên bản. |
-| `/edit <id>` | Mở snippet theo ID. |
-| `/edit 3-7` | Mở một khoảng ID. |
-| `/edit -start` | Mở các snippet khởi tạo; thay đổi chỉ áp dụng trong phiên hiện tại, không sửa cấu hình khởi tạo. |
-| `/edit -all` | Mở tất cả snippet, kể cả snippet lỗi, bị thay thế, đã drop và snippet khởi tạo. |
+| `/edit` | Open active snippets entered by the user or loaded with `/open`. |
+| `/edit <name>` | Open a snippet by name; prefers the active version if multiple versions exist. |
+| `/edit <id>` | Open a snippet by ID. |
+| `/edit 3-7` | Open a range of IDs. |
+| `/edit -start` | Open startup snippets; changes apply only to the current session and do not modify startup configuration. |
+| `/edit -all` | Open all snippets, including failed, overwritten, dropped, and startup snippets. |
 
-Trước khi chọn ID, hãy dùng `/list` để xem nội dung và số ID. Khi có nhiều khai báo cùng tên, có thể dùng `/list -all` để nhận diện đúng phiên bản.
+Before choosing an ID, use `/list` to view contents and ID numbers. When there are multiple declarations with the same name, you can use `/list -all` to identify the exact version.
 
-### 2.2. Ví dụ chỉnh sửa một biến
+### 2.2. Example Editing a Variable
 
-Bắt đầu phiên JShell và nhập:
+Start a JShell session and enter:
 
 ```
 jshell> int limit = 10
@@ -47,51 +47,51 @@ jshell> /list
    1 : int limit = 10;
 ```
 
-Nhập `/edit 1`. Trong editor, đổi dòng `int limit = 10;` thành `int limit = 12;`, lưu file tạm và đóng editor.
+Enter `/edit 1`. In the editor, change the line `int limit = 10;` to `int limit = 12;`, save the temporary file, and close the editor.
 
-Sau khi JShell nhận nội dung mới, kiểm tra:
+After JShell receives the new content, inspect:
 
 ```
 jshell> /vars
   int limit = 12
 ```
 
-Trong lần chỉnh sửa này, JShell tạo snippet mới cho nội dung đã sửa. Ví dụ kiểm tra trên JDK 24 cho thấy `/list -all` giữ cả snippet cũ và snippet mới; `/vars` hiển thị giá trị đang hoạt động là `12`. Vì vậy, sau khi chỉnh sửa hãy dùng `/list`, `/list -all` và `/vars` để xác nhận nội dung cũng như trạng thái hiện tại.
+In this edit, JShell creates a new snippet for the modified content. Test runs on JDK 24 show that `/list -all` retains both the old snippet and the new snippet; `/vars` displays the active value as `12`. Therefore, after editing, use `/list`, `/list -all`, and `/vars` to confirm both the contents and current state.
 
-### 2.3. Cấu hình trình soạn thảo
+### 2.3. Configuring the Editor
 
-Lệnh `/set editor` chọn chương trình mà JShell gọi khi chạy `/edit`.
+The `/set editor` command selects the program JShell invokes when running `/edit`.
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| `/set editor` | Hiển thị cấu hình editor hiện tại. |
-| `/set editor <command>` | Chọn chương trình và các đối số để mở file tạm. |
-| `/set editor -retain <command>` | Chọn editor và giữ cấu hình cho các lần chạy JShell tiếp theo. |
-| `/set editor -wait <command>` | Dùng chế độ chờ, hữu ích khi editor mở cửa sổ riêng rồi trả quyền điều khiển ngay. |
-| `/set editor -default` | Chọn editor đơn giản tích hợp trong JShell. |
-| `/set editor -delete` | Xóa lựa chọn editor hiện tại và quay về cơ chế dò mặc định. |
+| `/set editor` | Display the current editor configuration. |
+| `/set editor <command>` | Select the program and arguments to open the temporary file. |
+| `/set editor -retain <command>` | Select the editor and retain the configuration for future JShell runs. |
+| `/set editor -wait <command>` | Use wait mode, useful when an editor opens a separate window and returns control immediately. |
+| `/set editor -default` | Select the simple editor built into JShell. |
+| `/set editor -delete` | Delete the current editor selection and return to default discovery. |
 
-Khi chưa cấu hình editor, JShell kiểm tra lần lượt các biến môi trường `JSHELLEDITOR`, `VISUAL` và `EDITOR`. Nếu không tìm thấy chương trình phù hợp, công cụ dùng editor đơn giản tích hợp sẵn.
+When no editor is configured, JShell checks the `JSHELLEDITOR`, `VISUAL`, and `EDITOR` environment variables in order. If no suitable program is found, the tool uses the built-in simple editor.
 
-Ví dụ cấu hình trên Windows PowerShell:
+Example configuration on Windows PowerShell:
 
 ```
 /set editor notepad
 ```
 
-Ví dụ cấu hình trên môi trường có nano:
+Example configuration in an environment with nano:
 
 ```
 /set editor nano
 ```
 
-Tên chương trình phải có trên máy và có thể được khởi chạy từ môi trường của JShell. Nếu editor khởi chạy một cửa sổ riêng rồi thoát ngay, tùy chọn `-wait` cho phép JShell yêu cầu xác nhận khi kết thúc edit mode. Dùng `/help /set editor` để xem cú pháp chi tiết của JDK đang chạy.
+The program name must exist on the machine and be launchable from JShell's environment. If an editor launches a separate window and exits immediately, the `-wait` option allows JShell to prompt for confirmation when edit mode finishes. Use `/help /set editor` to see detailed syntax for the running JDK.
 
-## 3. Loại bỏ snippet bằng /drop
+## 3. Dropping Snippets with /drop
 
-Lệnh `/drop` làm một snippet mất hiệu lực trong phiên hiện tại. Nó không xóa vật lý lịch sử nhập mã; snippet đã drop vẫn có thể được xem bằng `/list -all`.
+The `/drop` command invalidates a snippet in the current session. It does not physically delete input history; a dropped snippet can still be viewed with `/list -all`.
 
-Cú pháp:
+Syntax:
 
 ```
 /drop <name>
@@ -99,7 +99,7 @@ Cú pháp:
 /drop <id-range>
 ```
 
-Ví dụ:
+Example:
 
 ```
 jshell> int price = 100
@@ -113,55 +113,55 @@ jshell> /list
 /vars
 ```
 
-Sau khi drop, biến `price` không còn trong danh sách biến đang hoạt động và không thể được dùng trong snippet mới. Nếu cần kiểm tra lịch sử, dùng `/list -all`.
+After dropping, the `price` variable is no longer in the list of active variables and cannot be used in new snippets. If you need to inspect history, use `/list -all`.
 
-Có thể drop theo ID thay vì tên:
+You can drop by ID instead of name:
 
 ```
 /drop 4
 /drop 4-7
 ```
 
-Một lệnh có thể nhận tên, ID hoặc khoảng ID. ID giúp chọn đúng snippet khi có nhiều khai báo cùng tên.
+A single command can take a name, ID, or ID range. IDs help select the right snippet when multiple declarations share the same name.
 
-### 3.1. Drop một snippet ảnh hưởng thế nào đến trạng thái?
+### 3.1. How Does Dropping a Snippet Affect State?
 
-Drop một khai báo biến, phương thức hoặc kiểu làm thành phần đó mất hiệu lực cho những lần nhập sau. Các snippet khác đã được đánh giá có thể vẫn giữ kết quả riêng của chúng.
+Dropping a variable, method, or type declaration invalidates that element for subsequent inputs. Other snippets that have already been evaluated may still retain their own results.
 
-Ví dụ, một biểu thức đã tính ra scratch variable có thể vẫn giữ giá trị ngay cả khi biến nguồn được drop. Tương tự, việc drop một phương thức không tự xóa các giá trị mà những lần gọi phương thức trước đó đã trả về.
+For example, an expression that computed a scratch variable can still hold its value even if the source variable is dropped. Similarly, dropping a method does not automatically erase values returned by previous calls to that method.
 
-Sau khi drop, nên kiểm tra:
+After dropping, you should inspect:
 
-- `/vars` để xem biến còn hoạt động.
-- `/methods` để xem phương thức còn hiệu lực.
-- `/types` để xem kiểu còn được khai báo.
-- `/list -all` để xem snippet đã drop và các snippet khác.
+- `/vars` to see variables still active.
+- `/methods` to see methods still in effect.
+- `/types` to see types still declared.
+- `/list -all` to view dropped snippets and other snippets.
 
-Nếu cần chạy lại một khai báo đã drop, hãy xem nội dung bằng `/list -all`, rồi dùng `/<id>` để đánh giá lại snippet đó nếu nó còn có thể được tham chiếu trong phiên.
+If you need to rerun a dropped declaration, view its contents with `/list -all`, then use `/<id>` to re-evaluate that snippet if it can still be referenced in the session.
 
-## 4. Thực thi lại snippet
+## 4. Rerunning Snippets
 
-JShell hỗ trợ nhiều cách chạy lại mã đã nhập. Lệnh thực thi lại đánh giá snippet thêm một lần và tạo một snippet mới với ID mới.
+JShell supports multiple ways to rerun entered code. A rerun command evaluates the snippet again and creates a new snippet with a new ID.
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 |---|---|
-| `/!` | Chạy lại snippet gần nhất trong lịch sử. |
-| `/-<n>` | Chạy lại snippet thứ n tính ngược từ lịch sử, ví dụ `/-4`. |
-| `/<id>` | Chạy lại snippet theo ID. |
-| `/<id-range>` | Chạy lại một khoảng ID, ví dụ `/3-7`. |
-| `/history` | Hiển thị lịch sử lệnh và snippet đã nhập. |
-| `Ctrl+R` | Tìm ngược trong lịch sử theo chuỗi ký tự. |
+| `/!` | Rerun the most recent snippet in history. |
+| `/-<n>` | Rerun the nth snippet counting backward in history, e.g., `/-4`. |
+| `/<id>` | Rerun a snippet by ID. |
+| `/<id-range>` | Rerun a range of IDs, e.g., `/3-7`. |
+| `/history` | Display the history of entered commands and snippets. |
+| `Ctrl+R` | Reverse search history by character string. |
 
-Cần phân biệt `/-n` và `/<id>`:
+Distinguish `/-n` and `/<id>`:
 
-- `/-n` chọn snippet theo vị trí tương đối trong lịch sử.
-- `/<id>` chọn snippet theo ID được JShell gán cho snippet đó.
+- `/-n` selects a snippet by its relative position in history.
+- `/<id>` selects a snippet by the ID assigned to it by JShell.
 
-Ví dụ, nếu snippet có ID `3`, `/3` chạy lại chính snippet đó. Nếu muốn chạy lại snippet thứ tư tính từ cuối lịch sử, dùng `/-4`; con số này không nhất thiết là ID `4`.
+For example, if a snippet has ID `3`, `/3` reruns that exact snippet. If you want to rerun the fourth snippet counting from the end of history, use `/-4`; this number is not necessarily ID `4`.
 
-### 4.1. Chạy lại snippet gần nhất bằng /!
+### 4.1. Rerunning the Most Recent Snippet with /!
 
-Ví dụ:
+Example:
 
 ```
 jshell> 2 + 2
@@ -172,33 +172,33 @@ jshell> /!
 $2 ==> 4
 ```
 
-Lệnh `/!` đánh giá lại biểu thức gần nhất. Kết quả mới được lưu trong scratch variable mới, ở ví dụ trên là `$2`. Kết quả cũ `$1` vẫn thuộc trạng thái phiên nếu snippet tạo ra nó còn hoạt động.
+The `/!` command re-evaluates the most recent expression. The new result is stored in a new scratch variable, `$2` in the example above. The old result `$1` remains part of session state if the snippet that created it is still active.
 
-### 4.2. Chạy lại theo ID hoặc khoảng ID
+### 4.2. Rerunning by ID or ID Range
 
-Nếu biết ID từ `/list`, có thể chạy lại một hoặc nhiều snippet:
+If you know an ID from `/list`, you can rerun one or more snippets:
 
 ```
 /3
 /3-5
 ```
 
-Các snippet được xử lý theo ID. Dùng `/list` trước khi chạy để kiểm tra mã nguồn, đặc biệt khi khoảng ID có thể chứa câu lệnh gây tác dụng phụ.
+Snippets are processed by ID. Use `/list` before running to inspect the source code, especially when an ID range might contain statements with side effects.
 
-### 4.3. Chạy lại theo vị trí lịch sử
+### 4.3. Rerunning by History Position
 
-Cú pháp `/-n` dùng vị trí tương đối:
+The `/-n` syntax uses relative position:
 
 ```
 /-1
 /-4
 ```
 
-`/-1` chạy lại snippet gần nhất được ghi nhận trong lịch sử; `/-4` chạy lại snippet thứ tư tính ngược theo quy tắc lịch sử của JShell. Dùng `/history` hoặc `Ctrl+R` để tìm đúng đoạn mã trước khi chạy lại.
+`/-1` reruns the most recent snippet recorded in history; `/-4` reruns the fourth snippet counting backward according to JShell's history rules. Use `/history` or `Ctrl+R` to find the right code before rerunning.
 
-## 5. Ví dụ hoàn chỉnh: chạy lại và drop một phương thức
+## 5. Complete Example: Rerunning and Dropping a Method
 
-Ví dụ này có bộ đếm tăng mỗi lần gọi phương thức. Nó cho thấy `/!` và `/3` chạy lại cùng một snippet, tạo kết quả mới; sau đó `/drop 2` loại bỏ phương thức `next`.
+This example has a counter that increments each time the method is called. It shows `/!` and `/3` rerunning the same snippet and producing new results; then `/drop 2` removes the `next` method.
 
 **EditDropRerunDemo.jsh**
 
@@ -217,13 +217,13 @@ next()
 /exit
 ```
 
-Chạy bằng JDK:
+Run with the JDK:
 
 ```
 jshell --feedback concise EditDropRerunDemo.jsh
 ```
 
-Output quan sát được trên JDK 24:
+Observed output on JDK 24:
 
 ```
 next()
@@ -260,49 +260,49 @@ next()
    5 : next()
 ```
 
-Giải thích:
+Explanation:
 
-1. Snippet `1` khai báo `counter` với giá trị ban đầu `0`.
-2. Snippet `2` khai báo phương thức `next()`. Mỗi lần gọi, phương thức tăng `counter` rồi trả về giá trị mới.
-3. Snippet `3` gọi `next()`, tạo `$3 = 1`.
-4. `/!` chạy lại snippet gần nhất, tạo snippet `4` và `$4 = 2`.
-5. `/3` chạy lại snippet có ID `3`, tạo snippet `5` và `$5 = 3`.
-6. `/vars` hiển thị `counter = 3` cùng ba scratch variable.
-7. `/drop 2` làm phương thức `next()` mất hiệu lực. Vì vậy `/methods` không còn liệt kê phương thức đang hoạt động.
-8. `/vars` vẫn hiển thị các giá trị đã được tạo. `/list -all` cho thấy toàn bộ snippet, gồm cả khai báo phương thức đã drop.
+1. Snippet `1` declares `counter` with initial value `0`.
+2. Snippet `2` declares the `next()` method. Each time it is called, the method increments `counter` and returns the new value.
+3. Snippet `3` calls `next()`, creating `$3 = 1`.
+4. `/!` reruns the most recent snippet, creating snippet `4` and `$4 = 2`.
+5. `/3` reruns the snippet with ID `3`, creating snippet `5` and `$5 = 3`.
+6. `/vars` displays `counter = 3` along with the three scratch variables.
+7. `/drop 2` invalidates the `next()` method. Therefore `/methods` no longer lists an active method.
+8. `/vars` still displays the values that were created. `/list -all` shows all snippets, including the dropped method declaration.
 
-Ví dụ cho thấy chạy lại một snippet có thể thay đổi trạng thái chương trình. Mỗi lần gọi `next()` tăng bộ đếm, nên ba lần đánh giá tạo ba giá trị khác nhau.
+The example shows that rerunning a snippet can mutate program state. Each call to `next()` increments the counter, so three evaluations produce three different values.
 
-## 6. Cách phối hợp /edit, /drop và chạy lại
+## 6. Combining /edit, /drop, and Rerun
 
-Trong một phiên khám phá API, có thể dùng quy trình sau:
+During an API exploration session, you can use the following workflow:
 
-1. Chạy `/list` để xem ID và nội dung snippet.
-2. Chạy `/vars`, `/methods` hoặc `/types` để xác định thành phần cần thay đổi.
-3. Dùng `/edit <id>` hoặc `/edit <name>` để sửa nội dung trong editor.
-4. Lưu và đóng editor; kiểm tra kết quả bằng `/list`, `/list -all` và lệnh quan sát phù hợp.
-5. Dùng `/drop <id>` hoặc `/drop <name>` để làm snippet không còn hiệu lực khi không cần nữa.
-6. Dùng `/!`, `/-n` hoặc `/<id>` để đánh giá lại snippet cần kiểm tra.
-7. Dùng `/vars` và `/list` để xác nhận trạng thái sau thao tác.
+1. Run `/list` to view snippet IDs and contents.
+2. Run `/vars`, `/methods`, or `/types` to identify the item that needs changing.
+3. Use `/edit <id>` or `/edit <name>` to modify the content in the editor.
+4. Save and close the editor; verify the result with `/list`, `/list -all`, and the appropriate inspection commands.
+5. Use `/drop <id>` or `/drop <name>` to invalidate a snippet when it is no longer needed.
+6. Use `/!`, `/-n`, or `/<id>` to re-evaluate the snippet to test.
+7. Use `/vars` and `/list` to confirm state after the operation.
 
-Không cần drop mọi snippet cũ chỉ để sửa một dòng. `/edit` phù hợp khi muốn thay đổi mã nguồn; `/drop` phù hợp khi muốn loại bỏ một khai báo khỏi trạng thái hoạt động; lệnh rerun phù hợp khi muốn đánh giá lại mã hiện có.
+There is no need to drop every old snippet just to fix one line. `/edit` is suitable when you want to change source code; `/drop` is suitable when you want to remove a declaration from active state; rerun commands are suitable when you want to re-evaluate existing code.
 
-## 7. Lỗi thường gặp và cách tránh
+## 7. Common Mistakes and How to Avoid Them
 
-1. **Chọn nhầm snippet để sửa:** dùng `/list` hoặc `/list -all` để xác định ID và tên trước khi gọi `/edit`.
-2. **Nghĩ `/drop` xóa lịch sử:** drop chỉ làm snippet mất hiệu lực; `/list -all` vẫn có thể hiển thị nó.
-3. **Nhầm `/-n` với `/<id>`:** một lệnh dùng vị trí lịch sử, lệnh kia dùng ID snippet. Kiểm tra `/history` và `/list` trước khi chọn.
-4. **Cho rằng rerun giữ nguyên ID:** mỗi lần đánh giá lại tạo snippet mới và nhận ID mới.
-5. **Quên kiểm tra trạng thái sau khi edit:** dùng `/vars`, `/methods`, `/types` và `/list -all` để xác nhận phiên bản nào đang hoạt động.
-6. **Drop nhầm khai báo đang được dùng:** sau khi drop, các snippet mới có thể không còn truy cập được tên biến, phương thức hoặc kiểu đó. Kiểm tra phần phụ thuộc trước khi loại bỏ.
-7. **Chạy lại snippet có tác dụng phụ:** thao tác ghi file, cập nhật dữ liệu, gửi yêu cầu mạng hoặc tăng bộ đếm có thể lặp lại. Đọc nội dung trước khi dùng `/!`, `/-n` hoặc `/<id>`.
-8. **Editor không mở hoặc thay đổi không được nhận:** kiểm tra `/set editor`, biến môi trường `JSHELLEDITOR`, `VISUAL`, `EDITOR` và lưu file trước khi đóng editor.
+1. **Selecting the wrong snippet to edit:** use `/list` or `/list -all` to identify the ID and name before calling `/edit`.
+2. **Thinking `/drop` deletes history:** dropping only invalidates the snippet; `/list -all` can still display it.
+3. **Confusing `/-n` with `/<id>`:** one command uses history position, the other uses snippet ID. Check `/history` and `/list` before choosing.
+4. **Assuming rerun preserves the ID:** each re-evaluation creates a new snippet and receives a new ID.
+5. **Forgetting to check state after editing:** use `/vars`, `/methods`, `/types`, and `/list -all` to confirm which version is active.
+6. **Accidentally dropping a declaration still in use:** after dropping, new snippets can no longer access that variable, method, or type name. Check dependencies before removing.
+7. **Rerunning snippets with side effects:** operations that write files, update data, send network requests, or increment counters can repeat. Read the content before using `/!`, `/-n`, or `/<id>`.
+8. **Editor does not open or changes are not picked up:** check `/set editor`, the `JSHELLEDITOR`, `VISUAL`, and `EDITOR` environment variables, and save the file before closing the editor.
 
-## 8. Ghi nhớ
+## 8. Key Takeaways
 
-- `/edit` mở snippet trong editor để sửa; có thể chọn theo tên, ID, khoảng ID hoặc phạm vi snippet.
-- `/set editor` cấu hình editor bên ngoài hoặc editor tích hợp.
-- `/drop` làm snippet mất hiệu lực; `/list -all` vẫn có thể hiển thị lịch sử của nó.
-- `/!` chạy lại snippet gần nhất; `/-n` chọn theo vị trí lịch sử; `/<id>` chọn theo ID.
-- Mỗi lần chạy lại tạo một snippet mới và có thể thay đổi trạng thái phiên hoặc tạo tác dụng phụ mới.
-- Sau khi sửa, drop hoặc rerun, kiểm tra lại bằng `/list`, `/vars`, `/methods` và `/types` để biết trạng thái hiện tại.
+- `/edit` opens snippets in an editor to modify; they can be selected by name, ID, ID range, or snippet scope.
+- `/set editor` configures an external editor or the built-in editor.
+- `/drop` invalidates a snippet; `/list -all` can still display its history.
+- `/!` reruns the most recent snippet; `/-n` selects by history position; `/<id>` selects by ID.
+- Each rerun creates a new snippet and can change session state or produce new side effects.
+- After editing, dropping, or rerunning, recheck with `/list`, `/vars`, `/methods`, and `/types` to know the current state.

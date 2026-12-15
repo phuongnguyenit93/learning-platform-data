@@ -1,24 +1,24 @@
-# Tích đầy đủ của hai int bằng Math.multiplyFull
+# Full Product of Two ints Using Math.multiplyFull
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao phép nhân hai giá trị \`int\` có thể tràn trước khi gán vào biến \`long\`.
-- Dùng \`Math.multiplyFull(int, int)\` để nhận tích chính xác của hai số nguyên 32-bit.
-- Phân biệt \`multiplyFull\`, ép kiểu trước phép nhân và \`multiplyExact\`.
-- Xác định khi nào cần \`long\` và khi nào phải dùng \`BigInteger\`.
-- Kiểm thử các giá trị biên âm, dương và trường hợp kết quả vượt phạm vi \`int\`.
+- Explain why multiplying two `int` values can overflow before being assigned to a `long` variable.
+- Use `Math.multiplyFull(int, int)` to obtain the exact product of two 32-bit integers.
+- Distinguish between `multiplyFull`, casting before multiplication, and `multiplyExact`.
+- Determine when `long` is sufficient and when `BigInteger` must be used.
+- Test negative and positive boundary values as well as cases where the result exceeds the `int` range.
 
-## 1. Vấn đề: tích có thể lớn hơn phạm vi int
+## 1. The problem: a product can exceed the int range
 
-Java \`int\` là số nguyên có dấu 32-bit, với phạm vi:
+Java `int` is a 32-bit signed integer with range:
 
-\`Integer.MIN_VALUE = -2^31\` đến \`Integer.MAX_VALUE = 2^31 - 1\`.
+`Integer.MIN_VALUE = -2^31` to `Integer.MAX_VALUE = 2^31 - 1`.
 
-Phép nhân hai \`int\` vẫn được thực hiện bằng kiểu \`int\`. Nếu kết quả toán học nằm ngoài phạm vi này, giá trị bị tràn theo quy tắc số nguyên của Java; phép nhân không tự ném \`ArithmeticException\`.
+Multiplying two `int` values is still performed in the `int` type. If the mathematical result falls outside this range, the value overflows according to Java's integer rules; multiplication does not automatically throw `ArithmeticException`.
 
-Ví dụ:
+Example:
 
 ~~~java
 int a = 50_000;
@@ -28,45 +28,45 @@ int product = a * b;
 System.out.println(product);
 ~~~
 
-Tích toán học là 2.500.000.000, lớn hơn \`Integer.MAX_VALUE\` (2.147.483.647). Vì vậy, biến \`product\` nhận giá trị đã tràn:
+The mathematical product is 2,500,000,000, which is greater than `Integer.MAX_VALUE` (2,147,483,647). Therefore, the `product` variable receives the overflowed value:
 
 ~~~text
 -1794967296
 ~~~
 
-Một lỗi thường gặp là gán kết quả đó vào \`long\`:
+A common mistake is assigning that result to a `long`:
 
 ~~~java
-long product = a * b; // Vẫn tràn
+long product = a * b; // Still overflows
 ~~~
 
-Hai toán hạng vẫn là \`int\`, nên phép nhân diễn ra ở kiểu \`int\` trước. Chỉ sau khi kết quả tràn được tạo ra, Java mới mở rộng giá trị đó thành \`long\`. Việc đổi kiểu ở biến nhận không thể khôi phục những bit đã mất.
+Both operands are still `int`, so the multiplication happens in `int` first. Only after the overflowed result is produced does Java widen that value to `long`. Changing the type of the receiving variable cannot recover the lost bits.
 
-Nếu muốn dùng phép nhân thông thường, phải mở rộng ít nhất một toán hạng trước phép nhân:
+If you want to use ordinary multiplication, you must widen at least one operand before multiplying:
 
 ~~~java
 long product = (long) a * b;
 ~~~
 
-Lúc này phép nhân được thực hiện bằng \`long\`, nên tích của hai \`int\` được giữ chính xác.
+Now the multiplication is performed in `long`, so the product of the two `int` values is preserved accurately.
 
-## 2. Math.multiplyFull từ Java 9
+## 2. Math.multiplyFull since Java 9
 
-Java 9 bổ sung \`Math.multiplyFull(int x, int y)\`. Method nhận hai toán hạng \`int\` và trả về tích đầy đủ dưới dạng \`long\`:
+Java 9 added `Math.multiplyFull(int x, int y)`. The method takes two `int` operands and returns the full product as a `long`:
 
 ~~~java
 long product = Math.multiplyFull(a, b);
 ~~~
 
-Với hai giá trị \`int\` bất kỳ, tích toán học luôn nằm trong phạm vi \`long\`:
+For any two `int` values, the mathematical product always fits within the `long` range:
 
-- Độ lớn lớn nhất của một toán hạng là \(2^{31}\).
-- Độ lớn lớn nhất của tích không vượt quá \(2^{31} \times 2^{31} = 2^{62}\).
-- \`long\` có phạm vi từ \(-2^{63}\) đến \(2^{63}-1\), nên chứa được mọi tích của hai \`int\`.
+- The largest magnitude of an operand is \(2^{31}\).
+- The largest magnitude of the product does not exceed \(2^{31} \times 2^{31} = 2^{62}\).
+- `long` has a range from \(-2^{63}\) to \(2^{63}-1\), so it can hold every product of two `int` values.
 
-Do đó, \`Math.multiplyFull(int, int)\` có thể trả về chính xác tích của mọi cặp \`int\`, kể cả khi kết quả không thể biểu diễn bằng \`int\`. Với overload này, không cần xử lý overflow của tích bằng cách bắt exception.
+Therefore, `Math.multiplyFull(int, int)` can return the exact product of every pair of `int` values, even when the result cannot be represented as an `int`. With this overload, there is no need to handle product overflow by catching an exception.
 
-Ví dụ:
+Example:
 
 ~~~java
 int a = 50_000;
@@ -82,50 +82,50 @@ Output:
 2500000000
 ~~~
 
-Kết quả được trả về trực tiếp ở kiểu \`long\`, không trải qua bước nhân kiểu \`int\`.
+The result is returned directly as a `long`, without going through an `int` multiplication step.
 
-## 3. So sánh ba cách nhân
+## 3. Comparing the three ways to multiply
 
-| Cách viết | Kiểu thực hiện phép nhân | Hành vi khi tích vượt int |
+| Expression | Type performing multiplication | Behavior when product exceeds int |
 |---|---|---|
-| \`long p = a * b;\` | \`int\` | Tràn trước khi mở rộng |
-| \`long p = (long) a * b;\` | \`long\` | Giữ chính xác tích của hai int |
-| \`long p = Math.multiplyFull(a, b);\` | API trả tích đầy đủ kiểu \`long\` | Giữ chính xác tích của hai int |
+| `long p = a * b;` | `int` | Overflows before widening |
+| `long p = (long) a * b;` | `long` | Preserves the exact product of two ints |
+| `long p = Math.multiplyFull(a, b);` | API returning full `long` product | Preserves the exact product of two ints |
 
-Ép kiểu trước phép nhân và \`multiplyFull\` đều có thể cho kết quả chính xác. \`multiplyFull\` diễn đạt rõ ý định lấy tích đầy đủ của hai \`int\`, đặc biệt hữu ích khi đọc code số học hoặc khi muốn dùng API được thiết kế riêng cho trường hợp này.
+Casting before multiplication and `multiplyFull` can both yield the exact result. `multiplyFull` clearly expresses the intent to compute the full product of two `int` values, which is especially useful when reading numerical code or when preferring an API designed specifically for this case.
 
-Lưu ý: ép kiểu phải xảy ra trước phép nhân. Các cách sau đều quá muộn:
+Note: the cast must happen before the multiplication. Both of the following are too late:
 
 ~~~java
-long p1 = (long) (a * b); // a * b đã tính ở int
-long p2 = 1L * (a * b);   // Biểu thức trong ngoặc đã tràn
+long p1 = (long) (a * b); // a * b already evaluated in int
+long p2 = 1L * (a * b);   // Expression in parentheses already overflowed
 ~~~
 
-## 4. Khác với Math.multiplyExact
+## 4. Difference from Math.multiplyExact
 
-\`Math.multiplyExact\` giải quyết một yêu cầu khác: thực hiện phép nhân và báo lỗi nếu kết quả không thể biểu diễn bằng kiểu trả về.
+`Math.multiplyExact` addresses a different requirement: performing multiplication and reporting an error if the result cannot be represented by the return type.
 
-Với hai toán hạng \`int\`:
+For two `int` operands:
 
 ~~~java
 int safe = Math.multiplyExact(1_000, 2_000);
 // safe == 2_000_000
 
 int overflow = Math.multiplyExact(50_000, 50_000);
-// Ném ArithmeticException
+// Throws ArithmeticException
 ~~~
 
-So sánh:
+Comparison:
 
-- **\`Math.multiplyFull(int, int)\`:** trả tích chính xác dưới dạng \`long\`, kể cả khi tích vượt phạm vi \`int\`.
-- **\`Math.multiplyExact(int, int)\`:** trả \`int\`; nếu tích không vừa \`int\`, ném \`ArithmeticException\`.
-- **\`(long) a * b\`:** thực hiện phép nhân ở kiểu \`long\`, phù hợp khi chỉ cần mở rộng hai toán hạng trước khi nhân.
+- **`Math.multiplyFull(int, int)`:** returns the exact product as a `long`, even when the product exceeds the `int` range.
+- **`Math.multiplyExact(int, int)`:** returns an `int`; if the product does not fit in an `int`, throws `ArithmeticException`.
+- **`(long) a * b`:** performs the multiplication in `long`, suitable when you only need to widen the operands before multiplying.
 
-Chọn theo hợp đồng của chương trình. Nếu kết quả cần giữ toàn bộ tích hai \`int\`, dùng \`multiplyFull\` hoặc mở rộng toán hạng trước phép nhân. Nếu kết quả bắt buộc phải vừa \`int\` và overflow phải được phát hiện, dùng \`multiplyExact\`.
+Choose according to your program's contract. If the result must retain the full product of two `int` values, use `multiplyFull` or widen an operand before multiplying. If the result must fit in an `int` and overflow must be detected, use `multiplyExact`.
 
-## 5. Ví dụ hoàn chỉnh có thể chạy
+## 5. Complete runnable example
 
-Tạo file **MultiplyFullDemo.java**:
+Create the file **MultiplyFullDemo.java**:
 
 ~~~java
 public class MultiplyFullDemo {
@@ -175,14 +175,14 @@ public class MultiplyFullDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out MultiplyFullDemo.java
 java -cp out MultiplyFullDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 int multiplication = -1794967296
@@ -196,13 +196,13 @@ multiplyExact(int, int) = overflow detected
 -50000 * 50000 = -2500000000
 ~~~
 
-Method \`fullProduct\` cũng đối chiếu kết quả \`multiplyFull\` với phép nhân sau khi mở rộng toán hạng. Các cặp biên giúp xác nhận cả tích dương lớn nhất, tích của hai giá trị âm nhỏ nhất và tích âm có độ lớn lớn.
+The `fullProduct` method also cross-checks the `multiplyFull` result against multiplication after widening an operand. The boundary pairs verify the largest positive product, the product of the two smallest negative values, and a negative product of large magnitude.
 
-## 6. Khi nào cần BigInteger?
+## 6. When is BigInteger needed?
 
-\`multiplyFull(int, int)\` trả về \`long\`, vì tích của hai \`int\` luôn vừa \`long\`. Điều này không đúng với hai toán hạng \`long\` bất kỳ: tích của chúng có thể vượt phạm vi 64-bit.
+`multiplyFull(int, int)` returns `long`, because the product of two `int` values always fits in a `long`. This is not true for two arbitrary `long` operands: their product can exceed the 64-bit range.
 
-Nếu nghiệp vụ cần giữ tích chính xác của các số nguyên có độ lớn tùy ý, dùng \`BigInteger\`:
+If business logic needs to preserve the exact product of arbitrarily large integers, use `BigInteger`:
 
 ~~~java
 import java.math.BigInteger;
@@ -214,42 +214,41 @@ BigInteger product = left.multiply(right);
 System.out.println(product);
 ~~~
 
-Không thay \`multiplyFull(int, int)\` bằng \`BigInteger\` nếu miền dữ liệu đã được bảo đảm là hai \`int\` và \`long\` đáp ứng yêu cầu. Chọn kiểu kết quả theo giới hạn dữ liệu và hợp đồng cần có.
+Do not replace `multiplyFull(int, int)` with `BigInteger` if the data domain is guaranteed to be two `int` values and `long` meets the requirements. Choose the result type according to data bounds and the required contract.
 
-## 7. Lỗi thường gặp
+## 7. Common mistakes
 
-### Chỉ đổi kiểu biến nhận sang long
+### Only changing the receiving variable type to long
 
-\`long result = x * y\` vẫn nhân ở kiểu \`int\`. Hãy ép kiểu ít nhất một toán hạng trước phép nhân hoặc gọi \`Math.multiplyFull\`.
+`long result = x * y` still multiplies in `int`. Cast at least one operand before multiplication or call `Math.multiplyFull`.
 
-### Ép kiểu sau khi nhân
+### Casting after multiplying
 
-\`(long) (x * y)\` không sửa được overflow đã xảy ra. Vị trí ép kiểu phải nằm trên một toán hạng trước toán tử \`*\`.
+`(long) (x * y)` does not fix an overflow that has already occurred. The cast must be placed on an operand before the `*` operator.
 
-### Nhầm multiplyFull với multiplyExact
+### Confusing multiplyFull with multiplyExact
 
-\`multiplyFull\` trả kết quả đầy đủ ở kiểu rộng hơn. \`multiplyExact\` kiểm tra kết quả có vừa kiểu trả về hay không và ném exception nếu không vừa.
+`multiplyFull` returns the full result in a wider type. `multiplyExact` checks whether the result fits in the return type and throws an exception if it does not.
 
-### Cho rằng mọi phép nhân số nguyên đều ném exception khi overflow
+### Assuming all integer multiplications throw an exception on overflow
 
-Phép nhân toán tử \`*\` của kiểu nguyên không tự ném exception khi tràn. Cần dùng API \`multiplyExact\` nếu muốn phát hiện trường hợp đó.
+The integer `*` operator does not automatically throw an exception on overflow. You must use the `multiplyExact` API if you want to detect that case.
 
-### Nghĩ multiplyFull hỗ trợ mọi cặp long
+### Thinking multiplyFull supports any pair of longs
 
-Bài học này dùng overload nhận hai \`int\`. Tích của hai \`long\` bất kỳ không được bảo đảm vừa \`long\`; nếu cần độ chính xác tùy ý, dùng \`BigInteger\`.
+This lesson uses the overload that accepts two `int` values. The product of two arbitrary `long` values is not guaranteed to fit in a `long`; if arbitrary precision is needed, use `BigInteger`.
 
-### Không kiểm thử giá trị biên
+### Failing to test boundary values
 
-Ví dụ với các số nhỏ thường không làm lộ overflow. Hãy kiểm tra \`Integer.MAX_VALUE\`, \`Integer.MIN_VALUE\`, số âm và tích vượt \`int\`.
+Examples with small numbers often fail to expose overflow. Always test `Integer.MAX_VALUE`, `Integer.MIN_VALUE`, negative numbers, and products exceeding `int`.
 
 ## 8. Checklist
 
-- [ ] Đã xác định kiểu của cả hai toán hạng trước phép nhân.
-- [ ] Không gán \`int * int\` vào \`long\` với kỳ vọng tự tránh overflow.
-- [ ] Đã dùng \`Math.multiplyFull(int, int)\` khi cần tích đầy đủ kiểu \`long\`.
-- [ ] Đã phân biệt \`multiplyFull\` với \`multiplyExact\`.
-- [ ] Đã ép kiểu toán hạng trước phép nhân nếu dùng cách nhân thông thường ở \`long\`.
-- [ ] Đã dùng \`BigInteger\` khi miền dữ liệu vượt khả năng biểu diễn của \`long\`.
-- [ ] Đã kiểm thử số dương lớn, số âm và các giá trị biên của \`int\`.
-- [ ] Đã biên dịch ví dụ bằng mức Java phù hợp.
-
+- [ ] Verified the types of both operands before multiplication.
+- [ ] Avoided assigning `int * int` to `long` expecting automatic overflow prevention.
+- [ ] Used `Math.multiplyFull(int, int)` when needing the full `long` product.
+- [ ] Distinguished `multiplyFull` from `multiplyExact`.
+- [ ] Cast an operand before multiplication if using ordinary `long` multiplication.
+- [ ] Used `BigInteger` when the data domain exceeds `long`'s capacity.
+- [ ] Tested large positive numbers, negative numbers, and `int` boundary values.
+- [ ] Compiled the example using an appropriate Java level.

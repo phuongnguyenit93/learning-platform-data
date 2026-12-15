@@ -1,28 +1,28 @@
-# Phân biệt agent nạp lúc JVM khởi động với dynamic attach
+# Distinguishing Startup-Loaded Agents from Dynamic Attach
 
-Java agent là thành phần có thể quan sát hoặc thay đổi hành vi class khi JVM nạp và chạy ứng dụng. Trong Java 21, có hai cách phổ biến để đưa một Java agent vào JVM: nạp ngay khi khởi động bằng `-javaagent` và nạp vào một JVM đang chạy bằng Attach API. Hai cách này dùng entry point và thời điểm thực thi khác nhau, vì vậy ảnh hưởng đến khả năng instrument class, cách triển khai và chính sách bảo mật.
+A Java agent is a component that can observe or modify class behavior when the JVM loads and runs an application. In Java 21, there are two common ways to introduce a Java agent into the JVM: loading at startup via `-javaagent` and loading into a running JVM via the Attach API. These two approaches use different entry points and execution timing, which affects class instrumentation capabilities, deployment methods, and security policies.
 
-Agent nạp lúc khởi động gọi phương thức `premain(...)` trước khi `main` của ứng dụng chạy. Dynamic attach gọi `agentmain(...)` sau khi JVM đã khởi động. Với agent dùng cho cấu hình production đã biết trước, startup loading thường dễ kiểm soát hơn. Dynamic attach hữu ích cho công cụ chẩn đoán hoặc instrumentation cần bật trong lúc hệ thống đang chạy, nhưng phải được cho phép và quản lý như một thao tác có quyền cao.
+An agent loaded at startup invokes the `premain(...)` method before the application's `main` runs. Dynamic attach invokes `agentmain(...)` after the JVM has already started. For agents used in known production configurations, startup loading is generally easier to control. Dynamic attach is useful for diagnostic tools or instrumentation that needs to be enabled while a system is running, but it must be permitted and managed as a privileged operation.
 
-## 1. Hai cơ chế nạp agent
+## 1. The two agent loading mechanisms
 
-| Tiêu chí | Startup agent | Dynamic attach |
+| Criterion | Startup agent | Dynamic attach |
 |---|---|---|
-| Cách nạp | `-javaagent:<jar>[=<options>]` | Attach API, thường gọi `VirtualMachine.loadAgent(...)` |
-| Entry point | `premain(String, Instrumentation)` hoặc `premain(String)` | `agentmain(String, Instrumentation)` hoặc `agentmain(String)` |
-| Thời điểm | Trong quá trình khởi động JVM, trước `main` của ứng dụng | Sau khi JVM mục tiêu đã chạy |
-| Manifest chính | `Premain-Class` | `Agent-Class` |
-| Class chưa được nạp | Có thể đăng ký transformer trước khi application class được nạp | Có thể instrument các class sẽ được nạp sau khi attach |
-| Class đã được nạp | Có thể retransform/redefine nếu hỗ trợ và class có thể sửa đổi | Cần retransform/redefine nếu muốn thay đổi class đã nạp; phải được hỗ trợ |
-| Phù hợp | APM, coverage, profiling hoặc instrumentation luôn bật từ đầu | Điều tra sự cố, chẩn đoán hoặc bật agent theo yêu cầu vận hành |
+| Loading method | `-javaagent:<jar>[=<options>]` | Attach API, typically calling `VirtualMachine.loadAgent(...)` |
+| Entry point | `premain(String, Instrumentation)` or `premain(String)` | `agentmain(String, Instrumentation)` or `agentmain(String)` |
+| Timing | During JVM startup, before the application's `main` | After the target JVM is already running |
+| Primary manifest attribute | `Premain-Class` | `Agent-Class` |
+| Unloaded classes | Can register a transformer before application classes are loaded | Can instrument classes that will be loaded after attach |
+| Already-loaded classes | Can retransform/redefine if supported and the class is modifiable | Needs retransform/redefine to modify already-loaded classes; must be supported |
+| Best suited for | APM, coverage, profiling, or instrumentation always enabled from the start | Incident investigation, diagnostics, or enabling an agent on operational demand |
 
-Hai cơ chế đều có thể nhận đối tượng `java.lang.instrument.Instrumentation`. Khác biệt chính là thời điểm JVM gọi agent và khả năng quan sát các class đã được nạp trước khi agent bắt đầu.
+Both mechanisms can receive a `java.lang.instrument.Instrumentation` object. The primary difference is when the JVM invokes the agent and its visibility into classes loaded before the agent starts.
 
-## 2. Startup loading với -javaagent và premain()
+## 2. Startup loading with -javaagent and premain()
 
-JVM nhận Java agent qua option `-javaagent`. File JAR của agent phải có manifest attribute `Premain-Class` trỏ đến class chứa phương thức `premain`.
+The JVM accepts a Java agent via the `-javaagent` option. The agent's JAR file must have the `Premain-Class` manifest attribute pointing to the class containing the `premain` method.
 
-Ví dụ manifest:
+Example manifest:
 
 ```text
 Manifest-Version: 1.0
@@ -31,9 +31,9 @@ Can-Retransform-Classes: true
 Can-Redefine-Classes: true
 ```
 
-Hai capability cuối chỉ khai báo nếu agent thực sự cần và triển khai các thao tác tương ứng. Nếu không khai báo, agent không được mặc định có quyền retransformation hoặc redefinition.
+Only declare the last two capabilities if the agent actually needs and implements the corresponding operations. If omitted, the agent is not granted retransformation or redefinition capabilities by default.
 
-Class agent có thể khai báo một trong hai chữ ký sau:
+The agent class can declare either of the following two signatures:
 
 ```java
 package com.example.agent;
@@ -51,23 +51,23 @@ public final class StartupAgent {
 }
 ```
 
-JVM ưu tiên chữ ký hai tham số có `Instrumentation`. Nếu không có chữ ký đó, JVM tìm phiên bản chỉ nhận `String`. Tham số `agentArgs` là chuỗi được truyền sau dấu `=` trong option `-javaagent`; nó có thể là `null` nếu không có tham số.
+The JVM prioritizes the two-parameter signature with `Instrumentation`. If that signature is not present, the JVM looks for the version taking only `String`. The `agentArgs` parameter is the string passed after the `=` sign in the `-javaagent` option; it may be `null` if no arguments are provided.
 
-Khởi chạy ứng dụng:
+Launching the application:
 
 ```bash
 java -javaagent:startup-agent.jar=mode=observe -jar application.jar
 ```
 
-Khi JVM xử lý option, agent được nạp và `premain` được gọi trước khi JVM gọi phương thức `main` của ứng dụng. Vì vậy agent có thể đăng ký `ClassFileTransformer` sớm để xử lý các class được nạp sau đó.
+When the JVM processes the option, the agent is loaded and `premain` is called before the JVM invokes the application's `main` method. Therefore, the agent can register a `ClassFileTransformer` early to process classes loaded afterward.
 
-Có thể chỉ định nhiều option `-javaagent`; các agent được khởi tạo theo thứ tự xuất hiện trên command line. Mỗi agent cần manifest và class entry point hợp lệ. Nếu startup agent không khởi tạo được, JVM không thể tiếp tục khởi chạy ứng dụng theo cách thông thường; đây là lý do cần kiểm thử agent cùng đúng JDK và cấu hình production.
+Multiple `-javaagent` options can be specified; agents are initialized in the order they appear on the command line. Each agent requires a valid manifest and entry point class. If a startup agent fails to initialize, the JVM cannot proceed to launch the application normally; this is why agents must be tested with the exact target JDK and production configuration.
 
-## 3. Đăng ký transformer trong startup agent
+## 3. Registering a transformer in a startup agent
 
-Agent thường đăng ký `ClassFileTransformer` để nhận bytecode trước khi JVM định nghĩa class. Transformer có thể trả bytecode đã biến đổi hoặc trả `null` nếu không muốn thay đổi class.
+An agent typically registers a `ClassFileTransformer` to receive bytecode before the JVM defines a class. The transformer can return transformed bytecode or return `null` if it does not wish to modify the class.
 
-Ví dụ minh họa đăng ký transformer mà không thay đổi bytecode:
+Illustrative example of registering a transformer without modifying bytecode:
 
 ```java
 public final class StartupAgent {
@@ -82,11 +82,11 @@ public final class StartupAgent {
                     byte[] classfileBuffer) {
 
                 if (className != null && className.startsWith("com/example/")) {
-                    // Có thể phân tích bytecode hoặc chuyển cho thư viện
-                    // instrumentation đã được kiểm thử.
+                    // Analyze bytecode or delegate to a tested
+                    // instrumentation library.
                 }
 
-                return null; // Giữ nguyên class hiện tại.
+                return null; // Keep the current class unchanged.
             }
         };
 
@@ -98,11 +98,11 @@ public final class StartupAgent {
 }
 ```
 
-Tên class trong `ClassFileTransformer` dùng dấu `/` thay cho dấu `.`. Transformer phải an toàn với nhiều class loader và không nên giả định mọi class đều thuộc application class loader. Với agent thực sự sửa bytecode, nên dùng thư viện bytecode đã được kiểm thử, giới hạn package cần xử lý và kiểm tra tương thích với class file version của JDK mục tiêu.
+Class names in `ClassFileTransformer` use `/` instead of `.`. Transformers must be safe across multiple class loaders and should not assume all classes belong to the application class loader. For agents that actually modify bytecode, use a well-tested bytecode library, restrict the target packages, and verify compatibility with the target JDK's class file version.
 
-## 4. Dynamic attach với Attach API và agentmain()
+## 4. Dynamic attach with Attach API and agentmain()
 
-Dynamic attach cho phép một process khác kết nối tới JVM đang chạy và yêu cầu JVM nạp một agent JAR. Agent JAR cần khai báo `Agent-Class` trong manifest:
+Dynamic attach allows another process to connect to a running JVM and request that the JVM load an agent JAR. The agent JAR must declare `Agent-Class` in its manifest:
 
 ```text
 Manifest-Version: 1.0
@@ -111,7 +111,7 @@ Can-Retransform-Classes: true
 Can-Redefine-Classes: true
 ```
 
-Class agent cung cấp `agentmain`:
+The agent class provides `agentmain`:
 
 ```java
 package com.example.agent;
@@ -130,11 +130,11 @@ public final class LiveAgent {
 }
 ```
 
-JVM gọi `agentmain` khi agent được load vào một process đang chạy. Nếu agent JAR có cả `Premain-Class` và `Agent-Class`, nó có thể hỗ trợ cả hai cơ chế; entry point nào được gọi phụ thuộc cách agent được nạp.
+The JVM invokes `agentmain` when the agent is loaded into a running process. If an agent JAR has both `Premain-Class` and `Agent-Class`, it can support both mechanisms; which entry point is called depends on how the agent is loaded.
 
-### Process điều khiển gọi VirtualMachine.loadAgent()
+### Controller process calling VirtualMachine.loadAgent()
 
-Attach API nằm trong module `jdk.attach`. Một chương trình điều khiển có thể kết nối đến process đích bằng PID, nạp agent JAR rồi detach:
+The Attach API resides in the `jdk.attach` module. A controller program can connect to a target process by PID, load the agent JAR, and then detach:
 
 ```java
 import com.sun.tools.attach.VirtualMachine;
@@ -154,36 +154,36 @@ public final class AttachClient {
 }
 ```
 
-Biên dịch và chạy chương trình điều khiển trên JDK có module `jdk.attach`:
+Compile and run the controller program on a JDK that includes the `jdk.attach` module:
 
 ```bash
 javac --add-modules jdk.attach AttachClient.java
 java --add-modules jdk.attach AttachClient <pid> /opt/agents/live-agent.jar
 ```
 
-Process đích phải hỗ trợ attach và process điều khiển phải có quyền hệ điều hành phù hợp. `VirtualMachine.attach(pid)` không phải cơ chế kết nối từ xa tùy ý qua mạng; nó sử dụng cơ chế attach của nền tảng để giao tiếp với JVM mục tiêu trên cùng môi trường hệ thống được hỗ trợ.
+The target process must support attach, and the controller process must have appropriate operating system permissions. `VirtualMachine.attach(pid)` is not an arbitrary remote network connection mechanism; it uses the platform's attach mechanism to communicate with the target JVM within the same supported system environment.
 
-Trong code vận hành thực tế, cần xử lý riêng các lỗi attach, load agent và detach. Không được giả định `loadAgent` thành công chỉ vì `attach` thành công. Agent JAR phải có `Agent-Class` hợp lệ, tương thích với JDK đích và được phép nạp.
+In production operational code, handle attach, load agent, and detach errors separately. Do not assume `loadAgent` will succeed simply because `attach` succeeded. The agent JAR must have a valid `Agent-Class`, be compatible with the target JDK, and be permitted to load.
 
-## 5. Thời điểm nạp ảnh hưởng đến class instrumentation
+## 5. How loading timing affects class instrumentation
 
-Startup agent có cơ hội đăng ký transformer trước khi phần lớn application class được nạp. Dynamic agent bắt đầu muộn hơn, khi ứng dụng có thể đã chạy và nhiều class đã được định nghĩa.
+A startup agent has the opportunity to register transformers before most application classes are loaded. A dynamic agent starts later, when the application may already be running and many classes have already been defined.
 
-| Trạng thái class | Startup agent | Dynamic agent |
+| Class state | Startup agent | Dynamic agent |
 |---|---|---|
-| Class chưa được nạp | Transformer có thể xử lý trong lần nạp đầu tiên | Transformer mới có thể xử lý nếu class được nạp sau khi agent đăng ký |
-| Class đã được nạp | Có thể yêu cầu retransform/redefine nếu capability và class cho phép | Cũng cần retransform/redefine nếu muốn thay đổi bytecode hiện tại |
-| Class không modifiable | Không thể sửa bằng retransform/redefine | Không thể sửa bằng retransform/redefine |
-| Class đã chạy method trước khi agent được nạp | Agent không thể đảo ngược các hành vi đã xảy ra | Dynamic attach không thể quan sát lại lịch sử thực thi trước đó |
+| Unloaded class | Transformer can process it on first load | New transformer can process it if the class is loaded after the agent registers |
+| Already-loaded class | Can request retransform/redefine if capability and class allow | Also needs retransform/redefine to modify current bytecode |
+| Unmodifiable class | Cannot be modified via retransform/redefine | Cannot be modified via retransform/redefine |
+| Class already executed methods before agent load | Agent cannot undo behaviors that already occurred | Dynamic attach cannot retroactively observe prior execution history |
 
-Dynamic attach không có nghĩa JVM tự động chạy lại mọi class qua transformer. Sau khi đăng ký transformer, agent có thể yêu cầu retransformation các class đã nạp nếu:
+Dynamic attach does not mean the JVM automatically re-runs all classes through the transformer. After registering a transformer, an agent can request retransformation of already-loaded classes if:
 
-- Manifest và JVM cho phép retransformation.
-- `Instrumentation.isRetransformClassesSupported()` trả `true`.
-- Từng class được chọn cho phép sửa đổi, kiểm tra bằng `isModifiableClass(clazz)`.
-- Transformer được đăng ký với khả năng retransformation nếu cần tham gia vào quy trình đó.
+- The manifest and JVM permit retransformation.
+- `Instrumentation.isRetransformClassesSupported()` returns `true`.
+- Each selected class allows modification, checked via `isModifiableClass(clazz)`.
+- The transformer was registered as retransformation-capable if it needs to participate in that process.
 
-Ví dụ kiểm tra trước khi yêu cầu retransformation:
+Example check before requesting retransformation:
 
 ```java
 static void retransformIfSupported(
@@ -202,49 +202,49 @@ static void retransformIfSupported(
 }
 ```
 
-`retransformClasses` yêu cầu JVM chạy lại các transformer có tham gia retransformation đối với class đã nạp. Transformer có thể nhận bytecode đầu vào theo quy tắc retransformation của JVM; không nên giả định bytecode truyền vào luôn là kết quả đã biến đổi bởi chính lần chạy trước của transformer.
+`retransformClasses` asks the JVM to re-run retransformation-capable transformers for an already-loaded class. A transformer may receive input bytecode according to the JVM's retransformation rules; do not assume the passed-in bytecode is always the output transformed by that transformer's previous run.
 
-## 6. Giới hạn của redefine và retransform
+## 6. Limitations of redefine and retransform
 
-Instrumentation API không phải công cụ thay thế tùy ý cấu trúc class đang chạy. Với HotSpot/JVM tương thích Java 21, class retransformation/redefinition có các giới hạn cấu trúc quan trọng. Thông thường, agent có thể thay đổi method body, nhưng không thể tự do:
+The Instrumentation API is not a tool for arbitrarily replacing the structure of running classes. On HotSpot/Java 21-compatible JVMs, class retransformation/redefinition has important structural restrictions. Typically, an agent can change method bodies, but cannot freely:
 
-- Thêm, xóa hoặc đổi tên field hay method.
-- Thay đổi chữ ký method hoặc kiểu field.
-- Thay đổi superclass hoặc danh sách interface đã triển khai.
-- Thay đổi các thuộc tính cấu trúc class bị JVM giới hạn trong quy trình redefine/retransform.
+- Add, remove, or rename fields or methods.
+- Change method signatures or field types.
+- Change the superclass or list of implemented interfaces.
+- Modify class structural attributes restricted by the JVM during redefine/retransform.
 
-Nếu transformer trả về bytecode vi phạm giới hạn, thao tác có thể thất bại bằng `UnmodifiableClassException`, `UnsupportedOperationException` hoặc lỗi định dạng/định nghĩa class tùy trường hợp. Kiểm tra tài liệu `Instrumentation` và `ClassFileTransformer` của đúng JDK đích trước khi dựa vào một thay đổi bytecode cụ thể.
+If a transformer returns bytecode that violates these restrictions, the operation can fail with `UnmodifiableClassException`, `UnsupportedOperationException`, or a class format/definition error depending on the case. Check the `Instrumentation` and `ClassFileTransformer` documentation for the exact target JDK before relying on a specific bytecode change.
 
-Ngoài ra, việc retransform class không hoàn tác side effect đã xảy ra, không khởi chạy lại static initializer và không làm các object hiện có được tạo lại. Agent cần có kế hoạch tương thích với object và code đã tồn tại trong heap.
+Additionally, retransforming a class does not roll back side effects that have already occurred, does not re-run static initializers, and does not recreate existing objects. Agents must plan for compatibility with objects and code already existing in the heap.
 
-## 7. Khả năng của agent và manifest attributes
+## 7. Agent capabilities and manifest attributes
 
-Manifest của agent khai báo entry point và các capability mà agent muốn JVM cung cấp:
+The agent's manifest declares the entry point and the capabilities the agent wants the JVM to provide:
 
-| Manifest attribute | Ý nghĩa |
+| Manifest attribute | Meaning |
 |---|---|
-| `Premain-Class` | Class chứa `premain` cho startup loading |
-| `Agent-Class` | Class chứa `agentmain` cho dynamic loading |
-| `Can-Redefine-Classes: true` | Agent yêu cầu khả năng redefine class đã nạp |
-| `Can-Retransform-Classes: true` | Agent yêu cầu khả năng retransformation class đã nạp |
-| `Can-Set-Native-Method-Prefix: true` | Agent yêu cầu khả năng đặt prefix cho native method khi dùng transformer phù hợp |
+| `Premain-Class` | Class containing `premain` for startup loading |
+| `Agent-Class` | Class containing `agentmain` for dynamic loading |
+| `Can-Redefine-Classes: true` | Agent requests capability to redefine loaded classes |
+| `Can-Retransform-Classes: true` | Agent requests capability to retransform loaded classes |
+| `Can-Set-Native-Method-Prefix: true` | Agent requests capability to set a prefix for native methods when using a suitable transformer |
 
-Khai báo `true` trong manifest là yêu cầu capability, không bảo đảm mọi JVM hoặc mọi class đều có thể thực hiện mọi thay đổi. Kiểm tra các phương thức `isRedefineClassesSupported()`, `isRetransformClassesSupported()`, `isNativeMethodPrefixSupported()` và `isModifiableClass()` trước khi sử dụng.
+Declaring `true` in the manifest is a capability request, not a guarantee that every JVM or every class can perform every change. Check `isRedefineClassesSupported()`, `isRetransformClassesSupported()`, `isNativeMethodPrefixSupported()`, and `isModifiableClass()` before use.
 
-Chỉ yêu cầu capability thật sự cần. Điều này giúp agent có phạm vi quyền nhỏ hơn và giảm lỗi khi chạy trên các runtime khác nhau.
+Request only the capabilities actually needed. This gives the agent a smaller privilege scope and reduces errors when running across different runtimes.
 
-## 8. Dynamic attach trong Java 21 và cảnh báo JEP 451
+## 8. Dynamic attach in Java 21 and JEP 451 warnings
 
-JDK 21 vẫn cho phép dynamic loading Java agent theo cơ chế Attach API, nhưng phát ra cảnh báo khi agent được nạp động. Đây là thay đổi được đưa vào qua JEP 451 nhằm chuẩn bị cho việc hạn chế dynamic loading theo mặc định trong một bản JDK tương lai.
+JDK 21 still allows dynamic loading of Java agents via the Attach API, but emits a warning when an agent is loaded dynamically. This change was introduced via JEP 451 to prepare for restricting dynamic loading by default in a future JDK release.
 
-Thông điệp cảnh báo có thể cho biết agent được nạp động và đề nghị người vận hành dùng `-XX:+EnableDynamicAgentLoading` nếu việc nạp agent là chủ đích. Cần hiểu đúng:
+The warning message indicates that an agent was loaded dynamically and suggests that operators use `-XX:+EnableDynamicAgentLoading` if loading the agent is intentional. Understand accurately:
 
-- Cảnh báo trong JDK 21 không có nghĩa dynamic attach đã bị vô hiệu hóa.
-- `-XX:+EnableDynamicAgentLoading` thể hiện rằng việc nạp agent động được dự kiến trong cấu hình JVM và tránh cảnh báo tương ứng.
-- Option này không tự nạp agent; process điều khiển vẫn phải thực hiện attach và gọi `loadAgent`.
-- Nếu không có nhu cầu dynamic attach, không cần bật option này chỉ để làm mất cảnh báo của một công cụ không rõ nguồn gốc.
+- The warning in JDK 21 does not mean dynamic attach has been disabled.
+- `-XX:+EnableDynamicAgentLoading` indicates that dynamic agent loading is expected in the JVM configuration and suppresses the corresponding warning.
+- This option does not load an agent by itself; a controller process must still attach and call `loadAgent`.
+- If there is no need for dynamic attach, do not enable this option merely to silence warnings from an unknown tool.
 
-Ví dụ khởi chạy JVM cho một môi trường được thiết kế để nhận agent động:
+Example launching the JVM for an environment designed to accept dynamic agents:
 
 ```bash
 java \
@@ -252,53 +252,53 @@ java \
   -jar application.jar
 ```
 
-Đối với ứng dụng không cần dynamic attach, có thể chủ động tắt Attach Mechanism bằng `-XX:+DisableAttachMechanism`. Cần đánh giá ảnh hưởng trước khi áp dụng vì các công cụ vận hành dựa trên attach, chẳng hạn một số thao tác `jcmd` hoặc profiler, cũng có thể không hoạt động như mong muốn.
+For applications that do not need dynamic attach, you can actively disable the Attach Mechanism using `-XX:+DisableAttachMechanism`. Evaluate the impact before applying it because operational tools relying on attach, such as certain `jcmd` operations or profilers, may also stop working as expected.
 
-JEP 451 là lý do nên rà soát công cụ APM, profiler, debugger và agent triển khai trong môi trường thật. Nếu agent là thành phần bắt buộc của ứng dụng, startup loading làm rõ dependency ngay trong cấu hình khởi chạy. Nếu vẫn cần dynamic attach, hãy ghi nhận rõ lý do và cấu hình quyền cho phép.
+JEP 451 is a reason to review APM tools, profilers, debuggers, and agents deployed in real environments. If an agent is a required component of the application, startup loading makes the dependency explicit right in the launch configuration. If dynamic attach is still needed, document the reason clearly and configure appropriate permissions.
 
-## 9. Rủi ro bảo mật và vận hành
+## 9. Security and operational risks
 
-Agent chạy trong tiến trình JVM mục tiêu và có thể có quyền quan sát hoặc thay đổi hành vi code của ứng dụng. Vì vậy, quyền nạp agent gần tương đương quyền can thiệp sâu vào process.
+An agent runs inside the target JVM process and can have privileges to observe or alter the behavior of application code. Therefore, the privilege to load an agent is nearly equivalent to deep interference in the process.
 
-Các biện pháp cần áp dụng:
+Measures that should be applied:
 
-1. Chỉ nạp agent JAR từ nguồn tin cậy; kiểm tra checksum, chữ ký và quy trình phát hành artifact.
-2. Giới hạn user/role hệ điều hành có thể attach vào process.
-3. Không mở quyền attach cho người dùng hoặc workload không đáng tin cậy.
-4. Dùng `-XX:+DisableAttachMechanism` nếu môi trường không cần attach và đã kiểm tra tác động tới công cụ vận hành.
-5. Ghi audit về ai nạp agent, vào process nào, thời điểm nào và agent version nào.
-6. Tránh nạp nhiều agent cùng instrument một framework hoặc cùng biến đổi một class nếu chưa kiểm thử thứ tự transformer.
-7. Kiểm thử overhead, tương thích class loader, memory leak và khả năng shutdown trước khi triển khai.
+1. Only load agent JARs from trusted sources; verify checksums, signatures, and artifact release pipelines.
+2. Restrict OS users/roles allowed to attach to the process.
+3. Do not grant attach permissions to untrusted users or workloads.
+4. Use `-XX:+DisableAttachMechanism` if the environment does not need attach and the impact on operational tools has been evaluated.
+5. Audit who loaded which agent, into which process, at what time, and which agent version.
+6. Avoid loading multiple agents that instrument the same framework or transform the same class without testing transformer ordering.
+7. Test overhead, class loader compatibility, memory leaks, and shutdown behavior before deployment.
 
-Không tải agent JAR trực tiếp từ URL hoặc đường dẫn do request bên ngoài cung cấp. Attach client phải xác thực PID, đường dẫn agent và quyền thao tác từ một kênh quản trị tin cậy.
+Do not download an agent JAR directly from a URL or path supplied by an external request. The attach client must validate the PID, agent path, and operational permissions through a trusted administrative channel.
 
-## 10. Chọn startup agent hay dynamic attach?
+## 10. Choosing startup agent or dynamic attach?
 
-| Nhu cầu | Lựa chọn nên cân nhắc | Lý do |
+| Need | Option to consider | Reason |
 |---|---|---|
-| APM hoặc telemetry luôn cần từ đầu request đầu tiên | Startup agent | Transformer có thể được đăng ký trước khi application class được nạp |
-| Code coverage cho toàn bộ vòng đời test | Startup agent | Tránh bỏ sót class đã chạy trước khi agent được gắn |
-| Bật instrumentation tạm thời khi điều tra production | Dynamic attach | Có thể nạp vào process đang chạy mà không cần khởi động lại, nếu môi trường cho phép |
-| Thay đổi method body của class đã nạp | Cả hai, nếu capability và class cho phép | Cần retransform/redefine và tuân thủ giới hạn cấu trúc class |
-| Thay đổi field, method signature hoặc superclass của class đã nạp | Không phù hợp với Instrumentation redefine/retransform thông thường | Các thay đổi cấu trúc này bị giới hạn |
-| Môi trường không cho phép attach | Startup agent | Agent được nạp qua cấu hình khởi chạy |
+| APM or telemetry always required from the very first request | Startup agent | Transformer can be registered before application classes are loaded |
+| Code coverage for the entire test lifecycle | Startup agent | Avoids missing classes that already executed before the agent attached |
+| Enabling instrumentation temporarily during production investigation | Dynamic attach | Can be loaded into a running process without restarting, if the environment permits |
+| Modifying method bodies of already-loaded classes | Both, if capabilities and classes allow | Requires retransform/redefine and must follow class structural limits |
+| Changing fields, method signatures, or superclass of already-loaded classes | Not suitable for standard Instrumentation redefine/retransform | These structural changes are restricted |
+| Environment that disallows attach | Startup agent | Agent is loaded through launch configuration |
 
-Nếu yêu cầu là luôn quan sát mọi class từ đầu, không chọn dynamic attach chỉ vì nó tiện triển khai. Các class đã nạp và hành vi đã xảy ra trước thời điểm attach không thể được quan sát hồi tố.
+If the requirement is to always observe all classes from the start, do not choose dynamic attach merely because it seems convenient to deploy. Already-loaded classes and behaviors that occurred before attach time cannot be observed retroactively.
 
-## 11. Checklist triển khai agent
+## 11. Agent deployment checklist
 
-1. Xác định agent cần chạy từ trước `main` hay chỉ cần bật sau khi JVM hoạt động.
-2. Chọn manifest entry point: `Premain-Class` cho `-javaagent`, `Agent-Class` cho dynamic attach.
-3. Chỉ khai báo capability redefine/retransform/native prefix khi thực sự cần.
-4. Với startup agent, đặt `-javaagent` trong startup command và kiểm tra thứ tự khi có nhiều agent.
-5. Với dynamic attach, xác nhận module `jdk.attach`, PID, quyền hệ điều hành, attach mechanism và manifest của agent.
-6. Trên JDK 21, xử lý cảnh báo JEP 451 bằng quyết định rõ ràng; chỉ dùng `-XX:+EnableDynamicAgentLoading` khi dynamic loading là chủ đích.
-7. Kiểm tra class đã nạp bằng `isModifiableClass` và kiểm tra capability trước khi retransform/redefine.
-8. Giữ thay đổi bytecode trong giới hạn cấu trúc class mà JVM cho phép.
-9. Kiểm thử trên đúng JDK, provider, framework và class loader của môi trường đích.
-10. Ghi audit agent version, thời điểm nạp, process mục tiêu và kết quả thao tác.
+1. Determine whether the agent must run before `main` or only needs to be enabled after the JVM is active.
+2. Choose the manifest entry point: `Premain-Class` for `-javaagent`, `Agent-Class` for dynamic attach.
+3. Only declare redefine/retransform/native prefix capabilities when actually needed.
+4. For startup agents, place `-javaagent` in the startup command and verify ordering when multiple agents exist.
+5. For dynamic attach, verify the `jdk.attach` module, PID, OS permissions, attach mechanism, and agent manifest.
+6. On JDK 21, address JEP 451 warnings with an explicit decision; only use `-XX:+EnableDynamicAgentLoading` when dynamic loading is intentional.
+7. Check already-loaded classes with `isModifiableClass` and verify capabilities before retransform/redefine.
+8. Keep bytecode changes within the class structural limits permitted by the JVM.
+9. Test on the exact JDK, provider, frameworks, and class loaders of the target environment.
+10. Audit agent version, load timestamp, target process, and operation outcome.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 21 API — Instrumentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/Instrumentation.html)
 - [Java SE 21 API — ClassFileTransformer](https://docs.oracle.com/en/java/javase/21/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html)

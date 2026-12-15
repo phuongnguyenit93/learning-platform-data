@@ -1,14 +1,14 @@
-# Escape xuống dòng để nối các dòng nguồn trong text block (Java 15+)
+# Line-Continuation Escapes to Join Source Lines in Text Blocks (Java 15+)
 
-## Mục tiêu và phạm vi
+## Goal and Scope
 
-Bài học này tập trung vào **line-continuation escape** (escape nối dòng nguồn) trong *text block* của Java: viết dấu backslash `\` ngay trước ký tự kết thúc dòng trong mã nguồn để **bỏ dấu xuống dòng đó khỏi giá trị `String`**. Sau khi học, bạn sẽ dự đoán được chuỗi kết quả, phân biệt nó với `\n` và `\\`, chủ động quản lý dấu cách/lề, cũng như tránh vô tình làm thay đổi payload hoặc dữ liệu kiểm thử.
+This lesson focuses on the **line-continuation escape** in Java *text blocks*: placing a backslash `\` immediately before a line terminator in source code to **omit that line break from the `String` value**. After completing this lesson, you will be able to predict the resulting string, distinguish it from `\n` and `\\`, deliberately control spaces and indentation, and avoid unintentionally altering payloads or test data.
 
-Tính năng text block cùng hai escape bổ sung `\s` và `\` theo sau bởi line terminator đã trở thành tính năng **chính thức từ Java 15 (JEP 378)** và tiếp tục áp dụng trong Java hiện đại. Ví dụ hoàn chỉnh ở dưới chạy với **JDK 17 trở lên**, không cần bật preview.
+Text blocks along with the two additional escapes `\s` and `\` followed by a line terminator became a **standard feature in Java 15 (JEP 378)** and continue to apply in modern Java. The complete example below runs on **JDK 17 or later**, without enabling preview features.
 
-## 1. Ý nghĩa của escape nối dòng nguồn
+## 1. Meaning of the Line-Continuation Escape
 
-Khi text block có các dòng bình thường, dấu xuống dòng trong nội dung thường trở thành ký tự `\n` ở `String`. Nếu cần trình bày một dòng văn bản dài trên **nhiều dòng mã Java** nhưng **không muốn giữ dấu xuống dòng** tại điểm ngắt nguồn, đặt `\` ở ngay cuối dòng nội dung:
+With normal lines in a text block, line breaks in the content usually become `\n` characters in the `String`. When you want to spread a long line of text across **multiple lines of Java code** without **keeping a newline** at the source break, place `\` at the very end of the content line:
 
 ```java
 String phrase = """
@@ -19,37 +19,37 @@ String phrase = """
 System.out.println(phrase.equals("Hello, Java!")); // true
 ```
 
-Kết quả là chuỗi `Hello, Java!`; không có ký tự `\` hay `\n` ở điểm nối. Dấu cách giữa hai từ được giữ **vì có một dấu cách trước backslash** ở dòng đầu: `Hello, \`. Dấu `\` sau `Java!` còn loại bỏ dấu xuống dòng ngay trước dòng chứa dấu đóng `"""`.
+The result is the string `Hello, Java!`; there is no `\` or `\n` at the join point. The space between the two words is preserved **because there is a space before the backslash** on the first line: `Hello, \`. The `\` after `Java!` also removes the newline right before the line containing the closing `"""`.
 
-Trong tài liệu Java, cú pháp này thường được viết là **`\` + `LineTerminator`**. `LineTerminator` là ký tự kết thúc dòng thực của tệp nguồn (LF, CR hoặc CRLF), không phải hai ký tự in được `\` và `n`.
+In Java documentation, this syntax is often written as **`\` + `LineTerminator`**. `LineTerminator` is an actual source-file line terminator (LF, CR, or CRLF), not the two printable characters `\` and `n`.
 
-### So sánh cùng một nội dung
+### Comparing the Same Content
 
 ```java
 String normal = """
         Hello,
         Java!
         """;
-// Giá trị: "Hello,\nJava!\n"
+// Value: "Hello,\nJava!\n"
 
 String joined = """
         Hello,\
         Java!\
         """;
-// Giá trị: "Hello,Java!"
+// Value: "Hello,Java!"
 
 String withSpace = """
         Hello, \
         Java!\
         """;
-// Giá trị: "Hello, Java!"
+// Value: "Hello, Java!"
 ```
 
-**Điểm cần nhớ:** `\` ở cuối dòng **chỉ xóa backslash và ký tự kết thúc dòng đó**. Nó **không tự chèn khoảng trắng**, dấu phẩy hoặc bất kỳ dấu ngăn cách nào. Ký tự còn lại ở hai phía được ghép liền theo đúng giá trị sau khi Java xử lý lề.
+**Key point:** a trailing `\` **only removes that backslash and the line terminator**. It **does not automatically insert a space**, comma, or any separator. The remaining characters on both sides are concatenated directly according to their values after Java processes indentation.
 
-## 2. Cú pháp hợp lệ và điều kiện sử dụng
+## 2. Valid Syntax and Usage Conditions
 
-Một text block bắt đầu bằng ba dấu nháy kép `"""`, theo sau là ký tự xuống dòng; dấu đóng cũng là `"""`. Bên trong nội dung, đặt backslash ngay trước *dấu xuống dòng thực*:
+A text block starts with three double quotes `"""` followed by a line terminator; the closing delimiter is also `"""`. Inside the content, place a backslash immediately before an *actual line break*:
 
 ```java
 String oneLine = """
@@ -58,17 +58,17 @@ String oneLine = """
         """;
 ```
 
-Để dễ kiểm soát, hãy đặt `\` làm ký tự cuối cùng của dòng, **không thêm dấu cách hoặc chú thích sau nó**. Nếu một ký tự khác xen giữa backslash và xuống dòng, không thể dựa vào ý định nối dòng như cách viết bên trên; một số chuỗi escape không hợp lệ còn gây lỗi biên dịch. Công cụ tự động thêm/xóa whitespace cuối dòng có thể ảnh hưởng đến cách đọc mã nguồn, nên ví dụ nối dòng phải nhìn rõ vị trí của `\`.
+To keep things predictable, make `\` the very last character on the line, **with no spaces or comments after it**. If another character sits between the backslash and the line break, you cannot rely on line continuation as above; certain invalid escape sequences also cause compile errors. Tools that automatically add or strip trailing whitespace can affect how source code reads, so line-continuation examples should show the position of `\` clearly.
 
-**Không áp dụng kiểu viết này cho string literal một dòng truyền thống:**
+**This syntax does not apply to traditional single-line string literals:**
 
 ```java
-// KHÔNG HỢP LỆ: literal "..." không được chứa line terminator thực.
+// INVALID: a "..." literal cannot contain an actual line terminator.
 String invalid = "Hello, \
 Java!";
 ```
 
-Với literal thông thường, dùng `+` để nối các chuỗi Java hoặc dùng `\n` nếu thật sự muốn ký tự xuống dòng:
+With ordinary literals, use `+` to concatenate Java strings or use `\n` if you actually want a newline character:
 
 ```java
 String concatenated = "Hello, " +
@@ -76,19 +76,19 @@ String concatenated = "Hello, " +
 String twoLines = "Hello,\nJava!";
 ```
 
-Đoạn `invalid` phía trên **chỉ minh họa cú pháp sai**, không đặt chung vào tệp Java để biên dịch. Các mã khác trong bài đều có thể dùng trong phương thức Java phù hợp.
+The `invalid` snippet above **only illustrates invalid syntax**; do not include it in a Java file you intend to compile. All other snippets in this lesson can be used in an appropriate Java method.
 
-## 3. Phân biệt ba dạng backslash thường nhầm lẫn
+## 3. Distinguishing Three Commonly Confused Backslash Forms
 
-| Cách viết trong mã Java | Ý nghĩa khi tạo `String` | Có ký tự xuống dòng trong giá trị không? |
+| Written in Java code | Meaning when constructing `String` | Is there a newline character in the value? |
 | --- | --- | --- |
-| Dòng nội dung text block kết thúc bình thường | Dấu kết thúc dòng thực được giữ thành `\n` (LF) | Có |
-| `\` ngay trước dấu kết thúc dòng nguồn trong text block | Escape nối dòng: bỏ cả backslash lẫn line terminator | Không, tại vị trí ấy |
-| `\n` (hai ký tự nguồn `\` và `n`) | Escape tạo **một** ký tự LF trong chuỗi | Có |
-| `\\` | Escape tạo **một** ký tự backslash thực | Không |
-| `\s` | Escape tạo **một** dấu cách (space) thực | Không |
+| Normal text block content line ending | Actual line terminator is kept as `\n` (LF) | Yes |
+| `\` right before source line terminator in a text block | Line-continuation escape: removes both backslash and line terminator | No, at that position |
+| `\n` (two source characters `\` and `n`) | Escape producing **one** LF character in the string | Yes |
+| `\\` | Escape producing **one** literal backslash character | No |
+| `\s` | Escape producing **one** literal space character | No |
 
-Ví dụ tách biệt cách viết `\n` và escape nối dòng:
+Example separating `\n` from the line-continuation escape:
 
 ```java
 String actualNewline = """
@@ -103,15 +103,15 @@ String noNewline = """
 System.out.println(noNewline.equals("AB")); // true
 ```
 
-Ở ví dụ thứ nhất, `\n` sinh ra LF trong chuỗi, còn `\` ở cuối dòng `B` chỉ bỏ newline cuối. Ở ví dụ thứ hai, cả hai dấu xuống dòng nguồn đều bị loại nên `A` và `B` dính liền.
+In the first example, `\n` produces an LF in the string, while `\` at the end of line `B` only removes the trailing newline. In the second example, both source line breaks are removed, so `A` and `B` are adjacent.
 
-**Đừng nhầm với `\\n`:** chuỗi Java chứa `\\n` là ký tự backslash rồi đến chữ `n`, không phải LF. Nếu bạn tạo một ví dụ JSON hay dữ liệu để kiểm tra escape, phải phân biệt văn bản nhìn thấy và các ký tự thực được lưu.
+**Do not confuse with `\\n`:** a Java string containing `\\n` holds a backslash character followed by the letter `n`, not an LF. When crafting JSON examples or escape tests, distinguish between visible text and the actual stored characters.
 
-## 4. Escape nối dòng tương tác với khoảng trắng như thế nào?
+## 4. How Does Line Continuation Interact with Whitespace?
 
-Java không sinh ra một dấu cách tại vị trí nối. Vì thế, bạn cần **chủ động quyết định** có muốn giữ khoảng cách giữa các mảnh hay không.
+Java does not insert a space at the join point. Therefore, you must **explicitly decide** whether you want whitespace between the joined pieces.
 
-### 4.1. Nối sát hai mảnh
+### 4.1. Joining Two Pieces Directly
 
 ```java
 String token = """
@@ -123,9 +123,9 @@ String token = """
 System.out.println(token.equals("javatextblock")); // true
 ```
 
-Phù hợp khi bạn đang chia một token hoặc một chuỗi cố định rất dài chỉ để mã nguồn dễ đọc.
+Useful when splitting a very long token or fixed string solely to keep source code readable.
 
-### 4.2. Giữ khoảng cách giữa các từ
+### 4.2. Keeping a Space Between Words
 
 ```java
 String sentence = """
@@ -137,9 +137,9 @@ System.out.println(sentence.equals(
         "Lorem ipsum dolor sit amet, consectetur adipiscing elit.")); // true
 ```
 
-Dấu cách trước `\` đứng **giữa các ký tự không phải whitespace cuối dòng** nên được giữ trong giá trị sau khi bỏ line terminator. Nếu bỏ dấu cách đó, hai từ cuối/đầu dòng sẽ ghép trực tiếp.
+The space before `\` sits **between non-trailing-whitespace characters** (since `\` ends the line), so it is preserved in the value after removing the line terminator. If you omit that space, the word at the end of one line and the word at the start of the next run together directly.
 
-Bạn cũng có thể dùng escape `\s` cho khoảng trắng có chủ đích:
+You can also use the `\s` escape for an intentional space:
 
 ```java
 String message = """
@@ -150,9 +150,9 @@ String message = """
 System.out.println(message.equals("Please continue")); // true
 ```
 
-Ở đây `\s` tạo một dấu cách, còn `\` nối sang dòng tiếp theo. Cách viết này có ích khi muốn làm dấu cách được giữ lại rõ ràng, nhất là ở các ví dụ cần đối chiếu chính xác ký tự.
+Here `\s` produces a space, while `\` continues to the next line. This style is helpful when you want the preserved space to be unmistakable, especially in examples requiring exact character matching.
 
-### 4.3. Lề tương đối của dòng sau vẫn quan trọng
+### 4.3. Relative Indentation on the Following Line Still Matters
 
 ```java
 String indentedJoin = """
@@ -163,13 +163,13 @@ String indentedJoin = """
 System.out.println(indentedJoin.equals("A  B")); // true
 ```
 
-Java loại bỏ phần lề chung của text block trước khi dịch escape. Dòng chứa `B` được thụt vào **thêm hai dấu cách** so với mức lề chung, vì thế hai dấu cách này trở thành nội dung chuỗi. Khi bỏ newline bởi `\`, kết quả là `"A  B"`, không phải `"AB"`.
+Java strips the common indentation of the text block before translating escapes. The line containing `B` is indented **two extra spaces** relative to the common indentation, so those two spaces become string content. Once the newline is removed by `\`, the result is `"A  B"`, not `"AB"`.
 
-**Quy tắc thực hành:** trước khi dự đoán một text block có `\`, hãy xác định nội dung sau khi chuẩn hóa dòng và bỏ lề chung, rồi mới xóa các cặp `\` + line terminator.
+**Practical rule:** before predicting a text block containing `\`, first determine the content after line normalization and common indentation stripping, and only then remove the `\` + line terminator pairs.
 
-## 5. Mối liên hệ với dấu xuống dòng ở cuối text block
+## 5. Relationship to the Trailing Newline of a Text Block
 
-Khi dấu đóng `"""` nằm trên một dòng riêng, dòng nội dung cuối thường có `\n`:
+When the closing `"""` sits on its own line, the last content line normally gets a trailing `\n`:
 
 ```java
 String withFinalNewline = """
@@ -180,7 +180,7 @@ String withFinalNewline = """
 System.out.println(withFinalNewline.equals("line one\nline two\n")); // true
 ```
 
-Nếu không muốn ký tự `\n` cuối cùng, có thể đặt `\` ngay cuối dòng nội dung cuối:
+If you do not want that final `\n` character, you can place `\` at the very end of the last content line:
 
 ```java
 String withoutFinalNewline = """
@@ -191,7 +191,7 @@ String withoutFinalNewline = """
 System.out.println(withoutFinalNewline.equals("line one\nline two")); // true
 ```
 
-Hoặc đặt dấu đóng ngay sau nội dung cuối:
+Or place the closing delimiter immediately after the final content:
 
 ```java
 String closingOnSameLine = """
@@ -201,25 +201,25 @@ String closingOnSameLine = """
 System.out.println(closingOnSameLine.equals("line one\nline two")); // true
 ```
 
-Hai cách đều có thể bỏ newline cuối trong trường hợp này, nhưng **vị trí dấu đóng còn ảnh hưởng quy tắc xử lý lề**, nên không mặc định các biến thể luôn cho cùng chuỗi ở mọi bố cục. Dùng `\` cuối dòng khi muốn dấu đóng riêng một dòng mà chuỗi kết quả không có newline cuối.
+Both approaches omit the trailing newline in this case, yet **closing delimiter placement also affects indentation-stripping rules**, so do not assume the two forms always produce identical strings in every layout. Use a trailing `\` when you want the closing delimiter on its own line without a trailing newline in the resulting string.
 
-Nếu đầu ra được so sánh từng byte (payload, snapshot, chuỗi ký số), một ký tự `\n` ngoài ý muốn vẫn là khác biệt thật; đừng dựa vào `println()` để phát hiện vì việc in chuỗi có thể tạo thêm dấu xuống dòng riêng.
+If output is compared byte-for-byte (payloads, snapshots, digital signatures), an unexpected `\n` is a real difference; do not rely on `println()` to spot it because printing itself adds a line terminator.
 
-## 6. Vì sao Java xử lý theo thứ tự nào?
+## 6. Why Does Java Process Steps in This Order?
 
-Theo Java Language Specification, nội dung text block được xử lý theo thứ tự:
+According to the Java Language Specification, text block content is processed in order:
 
-1. **Chuẩn hóa dòng:** CRLF hoặc CR trong nguồn được quy về LF (`\n`).
-2. **Bỏ khoảng trắng phụ:** xử lý common indentation và trailing whitespace tương tự `String.stripIndent()`.
-3. **Dịch escape:** xử lý như `String.translateEscapes()`, trong đó escape `\` + line terminator được thay bằng **chuỗi rỗng**.
+1. **Line normalization:** CRLF or CR in source is normalized to LF (`\n`).
+2. **Whitespace stripping:** common indentation and trailing whitespace are handled similarly to `String.stripIndent()`.
+3. **Escape translation:** handled like `String.translateEscapes()`, where `\` + line terminator is replaced with the **empty string**.
 
-Do escape được xử lý **sau khi bỏ lề**, phần lề phụ tương đối của dòng phía sau vẫn có thể tồn tại khi nối hai dòng. Và do `\s` chỉ biến thành một dấu cách tại bước cuối, nó có thể dùng để giữ dấu cách mà bình thường quá trình bỏ trailing whitespace sẽ loại đi.
+Because escapes are translated **after indentation stripping**, relative extra indentation on a subsequent line can remain when two lines are joined. And because `\s` becomes a space only in the final step, it can preserve a space that trailing-whitespace stripping would otherwise remove.
 
-Việc chuẩn hóa newline cũng giúp hành vi này nhất quán giữa tệp nguồn dùng LF và CRLF: escape nối dòng luôn loại bỏ terminator tương ứng; nếu còn newline thường trong nội dung thì kết quả text block chứa LF. Dấu `\` dùng để nối dòng **không giống** việc thay toàn bộ newline của chuỗi bằng `String.replace("\n", "")`: nó chỉ tác động ở những vị trí đã chọn trong mã nguồn.
+Newline normalization also keeps this behavior consistent across source files using LF and CRLF: line-continuation always removes the corresponding terminator, and any remaining normal newlines in the content produce LF in the text block result. Using `\` for line continuation is **not the same** as stripping all newlines via `String.replace("\n", "")`: it applies only at the chosen positions in source code.
 
-## 7. Ví dụ thực tế: giữ nội dung một dòng dài dễ đọc
+## 7. Practical Example: Keeping Long Single-Line Content Readable
 
-Giả sử bạn cần khai báo một thông báo cố định dài, xuất ra thành một dòng mà vẫn muốn chia mã nguồn để dễ review:
+Suppose you need to declare a long fixed notice that outputs as a single line while splitting the source for easier code review:
 
 ```java
 String notice = """
@@ -228,15 +228,15 @@ String notice = """
         """;
 ```
 
-Giá trị chính xác là:
+The exact value is:
 
 ```text
 Your session will expire soon; save your work before continuing.
 ```
 
-Không có newline cuối. Trong trường hợp nội dung thuộc JSON, HTML hoặc SQL có tham số động, escape nối dòng chỉ hỗ trợ trình bày mã; nó **không** thay thế serializer, HTML escaping hoặc bind tham số SQL. Nếu cần giữ các dòng mới thật sự (ví dụ thông báo nhiều đoạn, truy vấn SQL dễ đọc), đừng nối chúng một cách không cần thiết.
+There is no trailing newline. When the content is JSON, HTML, or SQL with dynamic parameters, line continuation only helps format the source code; it does **not** replace a serializer, HTML escaping, or SQL parameter binding. If you actually want real newlines (such as multi-paragraph messages or readable SQL queries), do not join them unnecessarily.
 
-Một đoạn SQL minh họa khi cần chia dòng dài trong mã nhưng câu lệnh lưu được ghép đúng:
+An SQL illustration where long lines are split in source while the stored statement stays properly joined:
 
 ```java
 String sql = """
@@ -246,11 +246,11 @@ String sql = """
         """;
 ```
 
-Giá trị là một dòng `SELECT id, title FROM books WHERE category_id = ? ORDER BY title`. Khi chạy với giá trị người dùng, dùng `PreparedStatement` để bind tham số; không ghép dữ liệu không tin cậy trực tiếp vào `String`.
+The value is the single line `SELECT id, title FROM books WHERE category_id = ? ORDER BY title`. When running with user values, use `PreparedStatement` to bind parameters; never concatenate untrusted data directly into a `String`.
 
-## 8. Chương trình hoàn chỉnh và stdout chính xác
+## 8. Complete Program and Exact Stdout
 
-Tạo tệp **`LineContinuationDemo.java`** bằng UTF-8:
+Create the file **`LineContinuationDemo.java`** in UTF-8:
 
 ```java
 public class LineContinuationDemo {
@@ -300,14 +300,14 @@ public class LineContinuationDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+ (text block chính thức từ Java 15):
+Compile and run with JDK 17+ (text blocks have been standard since Java 15):
 
 ```bash
 javac -encoding UTF-8 LineContinuationDemo.java
 java LineContinuationDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 joined=true
@@ -318,34 +318,34 @@ space=true
 relativeIndent=true
 ```
 
-Kết quả chứng minh: (1) ghép hai đoạn có dấu cách chủ động, (2) nối sát không tạo separator, (3) newline cuối tồn tại khi không có escape, (4) escape cuối bỏ newline, (5) `\s` giữ dấu cách, và (6) lề tương đối của dòng kế tiếp có thể trở thành nội dung sau khi nối. Cách đối chiếu bằng `equals()` giúp nhìn ra chính xác những ký tự khó thấy.
+The output demonstrates: (1) joining two segments with an intentional space, (2) joining directly with no separator, (3) a trailing newline exists without the escape, (4) a final escape removes the trailing newline, (5) `\s` preserves a space, and (6) relative indentation on the next line can become content after joining. Comparing with `equals()` surfaces characters that are hard to see visually.
 
-## 9. Các lỗi thường gặp
+## 9. Common Mistakes
 
-| Hiện tượng | Giải thích | Cách xử lý |
+| Symptom | Explanation | How to fix |
 | --- | --- | --- |
-| Muốn `"Hello, Java!"` nhưng được `"Hello,Java!"` | Escape nối dòng xóa newline, không chèn dấu cách | Thêm dấu cách trước `\` hoặc dùng `\s\` |
-| Muốn một dòng nhưng chuỗi vẫn có `\n` | Một dòng nội dung không có `\` ở điểm ngắt nguồn | Chỉ thêm `\` ở đúng những dòng cần nối |
-| Kết quả có thêm khoảng trắng không rõ lý do | Dòng sau chứa lề *tương đối* được giữ sau `stripIndent` | Kiểm tra lề các dòng và vị trí dấu đóng |
-| Kết quả khác ở cuối chuỗi | Thiếu/thừa newline trước dấu đóng | Kiểm tra `endsWith("\n")` và vị trí `\` cuối |
-| Tưởng `\n` giúp nối dòng | `\n` lại tạo newline LF trong chuỗi | Dùng backslash rồi xuống dòng nguồn thực khi muốn bỏ newline |
-| Thấy `\` xuất hiện trong kết quả | Đã viết `\\`, là escape ký tự backslash | Phân biệt `\\` với `\` + line terminator |
-| Text block không biên dịch | Viết nội dung ngay sau dấu mở `"""` hoặc viết escape lỗi | Đặt newline ngay sau dấu mở, kiểm tra chuỗi escape |
-| String literal `"..."` bị lỗi khi xuống dòng nguồn | String literal truyền thống không cho chứa line terminator thực | Dùng nối literal bằng `+` hoặc chuyển sang text block |
-| Nội dung một dòng bị ghép sai token khi chia nguồn | Vị trí `\` quá sát từ/ký hiệu, thiếu separator | Dự đoán toàn bộ chuỗi và thêm phép kiểm tra `equals` |
+| Wanted `"Hello, Java!"` but got `"Hello,Java!"` | Line continuation removes the newline without inserting a space | Add a space before `\` or use `\s\` |
+| Wanted one line but string still contains `\n` | A content line lacks `\` at the source break | Add `\` on every line that needs to be joined |
+| Output has unexpected extra spaces | The next line had *relative* indentation retained after `stripIndent` | Inspect line indentation and closing delimiter placement |
+| Difference at the end of the string | Missing or extra newline before the closing delimiter | Check `endsWith("\n")` and whether the last line has `\` |
+| Thought `\n` joins lines | `\n` inserts an LF newline into the string | Use backslash followed by an actual source line break to omit a newline |
+| `\` appears in the output | Wrote `\\`, which escapes a literal backslash | Distinguish `\\` from `\` + line terminator |
+| Text block fails to compile | Put content right after opening `"""` or wrote an invalid escape | Put a newline right after the opening delimiter and check escape sequences |
+| String literal `"..."` errors on a source line break | Traditional string literals cannot span actual line terminators | Concatenate literals with `+` or switch to a text block |
+| Single-line content merges tokens when split in source | `\` placed right next to a word/symbol without a separator | Predict the full string and add an `equals` check |
 
-Ngoài ra, đừng cố dùng `\` nối dòng như công cụ để “sửa mọi whitespace”. Escape này phục vụ trường hợp **ngắt dòng phục vụ việc đọc mã nguồn**; nếu bạn thật sự cần xử lý chuỗi động, hãy dùng API như `String.join(...)` hoặc `StringBuilder`.
+Also, do not treat `\` line continuation as a universal tool to "fix all whitespace." This escape exists for **wrapping lines to improve source readability**; if you genuinely need dynamic string assembly, use APIs like `String.join(...)` or `StringBuilder`.
 
-### Cách tự kiểm tra trong dự án
+### How to Self-Check in a Project
 
-- Đặt văn bản mong đợi bên trong một assertion, chẳng hạn `expected.equals(actual)`, đặc biệt nếu dữ liệu nhạy với dấu cách/newline.
-- So sánh `length()` hoặc chuyển nội dung thành biểu diễn nhìn thấy khi có nghi ngờ ký tự ẩn.
-- Giữ cấu hình định dạng mã nhất quán để việc tự động thay lề không vô tình thay đổi nội dung thực của text block.
-- Nếu định dạng đầu ra quy định CRLF, xử lý rõ ràng khi xuất tệp/dữ liệu; text block chuẩn hóa newline thông thường thành LF.
+- Put the expected text inside an assertion, such as `expected.equals(actual)`, especially if the data is sensitive to spaces/newlines.
+- Compare `length()` or render the content in a visible representation when suspecting hidden characters.
+- Keep code-formatting settings consistent so automatic re-indentation does not accidentally alter the actual content of text blocks.
+- If the output format mandates CRLF, handle it explicitly when writing files/data; text blocks normalize ordinary source newlines to LF.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Bài 1.** Đoán kết quả:
+**Exercise 1.** Predict the result:
 
 ```java
 String value = """
@@ -355,9 +355,9 @@ String value = """
         """;
 ```
 
-Đáp án: `"ABC"`; không có newline cuối.
+Answer: `"ABC"`; no trailing newline.
 
-**Bài 2.** Đoán độ dài chuỗi:
+**Exercise 2.** Predict the string length:
 
 ```java
 String value = """
@@ -366,9 +366,9 @@ String value = """
         """;
 ```
 
-Đáp án: `7` ký tự, tương ứng `"Hi Java"` (hai ký tự `Hi`, một space, bốn ký tự `Java`).
+Answer: `7` characters, corresponding to `"Hi Java"` (two characters in `Hi`, one space, four characters in `Java`).
 
-**Bài 3.** Sửa text block sau để nhận `"one two"` mà vẫn đặt dấu đóng ở dòng riêng:
+**Exercise 3.** Fix the following text block to get `"one two"` while keeping the closing delimiter on its own line:
 
 ```java
 String value = """
@@ -377,7 +377,7 @@ String value = """
         """;
 ```
 
-Một lời giải là chèn dấu cách trước `\` ở dòng `one` và chèn `\` ở dòng `two` để bỏ newline cuối:
+One solution is to insert a space before `\` on the `one` line and add `\` on the `two` line to strip the trailing newline:
 
 ```java
 String value = """
@@ -386,15 +386,15 @@ String value = """
         """;
 ```
 
-**Bài 4.** Giải thích vì sao không nên dùng `\` để nối tất cả dòng trong JSON nhiều dòng. Đáp án: nó sẽ loại bỏ newline đúng tại các điểm nối, khiến bố cục chuỗi thay đổi; riêng JSON vẫn cần hợp lệ về cú pháp, dấu phẩy, dấu cách, và nội dung động cần serializer. Nối dòng chỉ nên dùng tại vị trí đã hiểu tác động đến giá trị.
+**Exercise 4.** Explain why you should not use `\` to join every line in multiline JSON. Answer: it removes newlines right at the join points, altering the string layout; moreover, JSON still requires valid syntax, commas, spaces, and dynamic content needs a serializer. Only use line continuation where you understand its effect on the value.
 
-## Ghi nhớ
+## Key Takeaways
 
-Escape `\` **đặt ngay trước dấu xuống dòng nguồn** trong text block sẽ bỏ chính backslash và dấu xuống dòng đó, giúp chia mã Java thành nhiều dòng mà tạo chuỗi liền mạch. Java không thêm dấu cách tự động, lề tương đối vẫn có thể được giữ, và `\n` là escape **tạo newline**, trái với nối dòng. Khi xử lý text block, hãy luôn suy xét ba giai đoạn: **chuẩn hóa newline → bỏ lề/khoảng trắng phụ → dịch escape**.
+A `\` escape **placed immediately before a source line break** in a text block removes both the backslash and that line break, letting you split Java source across multiple lines while producing a continuous string. Java does not add spaces automatically, relative indentation can still be preserved, and `\n` is an escape that **inserts a newline**, the opposite of line continuation. When reasoning about text blocks, always trace the three phases: **newline normalization → incidental whitespace stripping → escape translation**.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [OpenJDK JEP 378 – Text Blocks](https://openjdk.org/jeps/378)
 - [Oracle Programmer's Guide to Text Blocks – New Escape Sequences](https://docs.oracle.com/en/java/javase/17/text-blocks/index.html)
-- [Java Language Specification, mục 3.10.6 (Text Blocks)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6)
-- [Java Language Specification, mục 3.10.7 (Escape Sequences)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.7)
+- [Java Language Specification, Section 3.10.6 (Text Blocks)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6)
+- [Java Language Specification, Section 3.10.7 (Escape Sequences)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.7)

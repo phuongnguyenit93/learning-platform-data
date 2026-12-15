@@ -1,58 +1,58 @@
-# Định dạng thông điệp cần ký và quy tắc canonicalization trong Java
+# Signed Message Formats and Canonicalization Rules in Java
 
-Khi tích hợp chữ ký số giữa các hệ thống Java, thuật toán ký chỉ nhận **một dãy byte**, không nhận một “đối tượng nghiệp vụ” theo nghĩa trừu tượng. Hai đối tượng có cùng thông tin nhưng được chuyển thành byte khác nhau sẽ có **signing input khác nhau**, dẫn tới chữ ký không khớp. Vì thế, cần thiết kế **định dạng thông điệp được ký** (*signed message representation*) và **quy tắc canonicalization** trước khi viết lời gọi `Signature.sign()`/`Signature.verify()`.
+When integrating digital signatures across Java systems, the signing algorithm only accepts **a sequence of bytes**, not an abstract "business object". Two objects with the same information serialized into different byte sequences produce **different signing inputs**, causing signature verification to fail. Therefore, you must design the **signed message representation** and **canonicalization rules** before writing `Signature.sign()` / `Signature.verify()` calls.
 
-Chủ đề này thuộc nhóm **Tích hợp chữ ký**. Trong Java 15, EdDSA được đưa vào JDK theo JEP 339; với Java hiện đại, ứng dụng vẫn dùng JCA `java.security.Signature` để ký/xác minh, còn việc định nghĩa byte thông điệp là **trách nhiệm của giao thức và ứng dụng**. Bài học mô tả cách chọn giữa ký byte nguyên gốc, canonical serialization đã được chuẩn hóa và một định dạng nhị phân xác định; minh họa bằng Java 17+ với chữ ký Ed25519.
+This topic belongs to the **Signature Integration** group. In Java 15, EdDSA was introduced into the JDK via JEP 339; in modern Java, applications still use JCA `java.security.Signature` to sign and verify, while defining the message bytes is the **responsibility of the protocol and application**. This lesson explains how to choose between signing raw bytes, standardized canonical serialization, and a deterministic binary format, illustrated in Java 17+ using Ed25519 signatures.
 
-**Nguyên tắc phải nhớ:** không có “canonicalization mặc định” áp dụng cho mọi văn bản, JSON, XML, HTTP hay mọi giao thức chữ ký. **Chỉ có quy tắc đã được giao thức thống nhất** mới xác định chính xác điều gì được ký.
+**Principle to remember:** there is no "default canonicalization" that applies to all text, JSON, XML, HTTP, or every signature protocol. **Only rules agreed upon by the protocol** determine exactly what is signed.
 
-## 1. Vì sao cần quy tắc biểu diễn thông điệp?
+## 1. Why Are Message Representation Rules Needed?
 
-Xét hai chuỗi JSON:
+Consider two JSON strings:
 
 ```json
 {"orderId":"ord-42","amount":125000}
 ```
 
-và:
+and:
 
 ```json
 {"amount":125000,"orderId":"ord-42"}
 ```
 
-Nhiều ứng dụng đọc hai chuỗi thành cùng một đối tượng nghiệp vụ. Tuy nhiên, các byte UTF-8 của chúng **không giống nhau** vì thứ tự thuộc tính khác. Nếu người ký ký chuỗi thứ nhất còn bên xác minh tự serialize thành chuỗi thứ hai, xác minh chữ ký **không thành công**.
+Many applications parse both strings into the same business object. However, their UTF-8 bytes are **not identical** because the property order differs. If the signer signs the first string while the verifier re-serializes the object into the second string, signature verification **will fail**.
 
-Ngay cả khi thứ tự thuộc tính giống nhau, vẫn có thể có khác biệt:
+Even when property order is identical, differences can still arise:
 
-- Khoảng trắng, dấu xuống dòng LF/CRLF hoặc newline cuối tài liệu.
-- Chuỗi có ký tự Unicode khác dạng biểu diễn như `é` dựng sẵn so với `e` + combining accent.
-- Kiểu biểu diễn số, ví dụ `1`, `1.0`, `1e0`, hoặc số nguyên quá phạm vi biểu diễn của parser phía kia.
-- Dạng escape JSON `"é"` và `"\u00e9"`: giá trị sau parse có thể giống nhau nhưng byte JSON nguyên gốc khác.
-- Thứ tự phần tử của một tập không có thứ tự, encoding ngày giờ, timezone và locale.
-- BOM, charset và trường hợp decoder âm thầm thay thế ký tự lỗi.
-- Các trường giao thức được thêm/bớt, hoặc một phía bỏ qua field không hiểu.
+- Whitespace, LF/CRLF line endings, or a trailing newline at the end of the document.
+- Strings containing Unicode characters in different representations, such as precomposed `é` versus `e` + combining accent.
+- Numeric representations, such as `1`, `1.0`, `1e0`, or integers exceeding the range representable by the other side's parser.
+- JSON escape forms `"é"` and `"\u00e9"`: the parsed value may be the same, but the original JSON bytes differ.
+- Element order of an unordered collection, date/time encoding, timezone, and locale.
+- BOM, charset, and cases where a decoder silently replaces malformed characters.
+- Protocol fields being added/removed, or one side ignoring unrecognized fields.
 
-Vì vậy, cần xác định ký trên **raw payload bytes** hay ký trên **một biểu diễn chuẩn tắc được tạo lại** từ dữ liệu có cấu trúc. Hai cách là hợp lệ khi được đặc tả đầy đủ, nhưng **không được tự trộn**.
+Therefore, you must decide whether to sign the **raw payload bytes** or sign a **reconstructed canonical representation** derived from structured data. Both approaches are valid when fully specified, but **must not be mixed arbitrarily**.
 
-## 2. Ba hướng thiết kế thông điệp được ký
+## 2. Three Approaches to Designing Signed Messages
 
-| Cách | Signing input | Phù hợp khi nào | Rủi ro cần kiểm soát |
+| Approach | Signing input | When suitable | Risks to control |
 | --- | --- | --- | --- |
-| **Raw bytes** | Chính những byte mà bên ký đã chọn, lưu/truyền nguyên vẹn | File, binary blob, HTTP body hoặc payload đã có encoding xác định | Mọi thay đổi byte đều làm chữ ký không khớp |
-| **Canonical JSON/XML/HTTP theo chuẩn** | Byte được sinh ra bởi quy tắc chuẩn hóa đã thỏa thuận | Nhiều hệ thống/ngôn ngữ cần ký cùng cấu trúc dữ liệu | Phải dùng **đúng toàn bộ tiêu chuẩn**; không “gần đúng” |
-| **Định dạng xác định cho một domain** | Byte do schema/codec ứng dụng sinh theo quy tắc chính xác | Giao thức nội bộ có kiểu dữ liệu và ràng buộc rõ ràng | Phải đặc tả version, kiểu, thứ tự, length, giá trị null, giới hạn và decoder |
+| **Raw bytes** | The exact bytes chosen by the signer, stored/transmitted intact | Files, binary blobs, HTTP bodies, or payloads with a fixed encoding | Any byte change causes a signature mismatch |
+| **Standardized canonical JSON/XML/HTTP** | Bytes produced by an agreed normalization specification | Multiple systems/languages needing to sign the same data structure | Must implement **the entire standard accurately**; no "close enough" |
+| **Domain-specific deterministic format** | Bytes generated by an application schema/codec under exact rules | Internal protocols with clear data types and constraints | Must specify version, types, ordering, lengths, null values, limits, and decoder |
 
-Có thể hình dung:
+This can be visualized as:
 
 ```text
-                        Dữ liệu nghiệp vụ / payload
+                        Business data / payload
                                     |
-                          Hợp đồng phiên bản giao thức
+                          Protocol version contract
                                     |
                   +-----------------+-----------------+
                   |                                   |
                   v                                   v
-          Ký raw bytes                         Parse + validate
+           Sign raw bytes                      Parse + validate
                   |                                   |
                   |                                   v
                   |                          Canonical serialization
@@ -60,7 +60,7 @@ Có thể hình dung:
                   +-----------------+-----------------+
                                     |
                                     v
-                      byte[] ĐÚNG THEO HỢP ĐỒNG
+                       byte[] MATCHING THE CONTRACT
                                     |
                                     v
                          Signature.update(bytes)
@@ -68,141 +68,141 @@ Có thể hình dung:
                           sign() / verify(signature)
 ```
 
-Để xác minh, cần **cùng thuật toán và public key đáng tin**. Nhưng kể cả khi những yếu tố ấy đều đúng, `verify` vẫn sẽ thất bại nếu signing input ở hai đầu khác nhau.
+For verification, you need **the same algorithm and a trusted public key**. Even when those are correct, `verify` will still fail if the signing input differs between the two ends.
 
-### Ví dụ ký raw bytes
+### Example: signing raw bytes
 
 ```java
-byte[] rawPayload = /* bytes đọc chính xác từ request/file */;
+byte[] rawPayload = /* exact bytes read from request/file */;
 Signature signer = Signature.getInstance("Ed25519");
 signer.initSign(privateKey);
 signer.update(rawPayload);
 byte[] signatureBytes = signer.sign();
 ```
 
-Đây là **mã minh họa** cần các biến `rawPayload` và `privateKey` đã được chuẩn bị. Bên xác minh phải có đúng raw bytes được ký; **không parse rồi serialize lại**, không sửa whitespace hay Unicode nếu hợp đồng ký raw bytes.
+This is **illustrative code** requiring `rawPayload` and `privateKey` to already be prepared. The verifier must obtain the exact raw bytes that were signed; **do not parse and re-serialize**, and do not alter whitespace or Unicode if the contract signs raw bytes.
 
-### Ví dụ ký biểu diễn canonical
+### Example: signing a canonical representation
 
 ```java
 byte[] signedRepresentation = canonicalEncode(validatedObject);
 signer.update(signedRepresentation);
 ```
 
-Đây cũng là **pseudocode Java về kiến trúc**; `canonicalEncode` phải do giao thức/thư viện quy định cụ thể, chứ JCA không cung cấp sẵn một bộ canonicalization cho mọi object.
+This is also **Java architectural pseudocode**; `canonicalEncode` must be explicitly defined by the protocol or library, as JCA does not provide a built-in canonicalization engine for arbitrary objects.
 
-## 3. Một định dạng thông điệp ký được phải định nghĩa những gì?
+## 3. What Must a Signable Message Format Define?
 
-Trước khi dùng `Signature.update(byte[])`, hãy viết một **hợp đồng biểu diễn thông điệp** đủ chính xác để hai triển khai độc lập sinh ra cùng dãy byte.
+Before calling `Signature.update(byte[])`, write a **message representation contract** precise enough that two independent implementations produce the exact same byte sequence.
 
-| Thành phần | Câu hỏi hợp đồng bắt buộc trả lời |
+| Component | Mandatory contract questions |
 | --- | --- |
-| **Phạm vi ký** | Những trường nào **được bảo vệ** bởi chữ ký? Các trường không được ký có ảnh hưởng đến quyết định nghiệp vụ không? |
-| **Domain/purpose** | Chữ ký này dùng cho thanh toán, hoàn tiền, đăng nhập hay chức năng nào? Có tiền tố domain separation không? |
-| **Version** | Có schema/codec version nào? Phiên bản có nằm trong **chính phần đã ký** không? |
-| **Trường và thứ tự** | Thứ tự field cố định hay sort? Nested objects và arrays có quy tắc gì? |
-| **Loại dữ liệu** | `null`, thiếu field, boolean, integer, decimal, text, binary và timestamp biểu diễn ra sao? |
-| **Độ dài** | String/binary có prefix độ dài, delimiter có escape, tối đa bao nhiêu byte và số phần tử? |
-| **Charset** | Nếu là text, dùng UTF-8 hay charset nào; có BOM không; malformed input bị từ chối hay thay thế? |
-| **Unicode** | Giữ nguyên string hay áp dụng NFC/NFD? Có giới hạn ký tự hoặc xử lý invalid surrogate không? |
-| **Số và tiền** | Số nguyên minor units, decimal string hay floating-point? Thang đo, làm tròn và xử lý số rất lớn? |
-| **Thời gian** | Instant/epoch milliseconds hay ISO-8601 có timezone, precision rõ ràng? |
-| **Cấu trúc map/set** | Có bảo toàn thứ tự người dùng nhập không, hay sắp xếp deterministically? |
-| **Trường mở rộng** | Trường không biết xử lý thế nào, có được bỏ qua khi ký/xác minh không? |
-| **Danh tính key/algorithm** | Public key đáng tin được chọn ra sao; thuật toán/variant có bị input tùy ý điều khiển không? |
-| **Chống phát lại** | ID, nonce, timestamp và context nào được ký? Bên nhận lưu dấu đã sử dụng thế nào? |
+| **Signing scope** | Which fields are **protected** by the signature? Do unsigned fields affect business decisions? |
+| **Domain/purpose** | Is this signature for payment, refund, login, or another function? Is there a domain separation prefix? |
+| **Version** | Is there a schema/codec version? Is the version included in the **signed portion itself**? |
+| **Fields and ordering** | Is field order fixed or sorted? What rules apply to nested objects and arrays? |
+| **Data types** | How are `null`, missing fields, booleans, integers, decimals, text, binary, and timestamps represented? |
+| **Lengths** | Do strings/binaries have length prefixes, escaped delimiters, and maximum byte/element limits? |
+| **Charset** | If text is used, is it UTF-8 or another charset; is there a BOM; is malformed input rejected or replaced? |
+| **Unicode** | Are strings kept as-is or normalized with NFC/NFD? Are there character restrictions or invalid surrogate handling? |
+| **Numbers and money** | Integer minor units, decimal strings, or floating-point? Scale, rounding, and very large numbers? |
+| **Time** | Instant/epoch milliseconds or ISO-8601 with explicit timezone and precision? |
+| **Map/set structures** | Is insertion order preserved, or sorted deterministically? |
+| **Extension fields** | How are unknown fields handled; are they ignored during signing/verification? |
+| **Key/algorithm identity** | How is a trusted public key selected; can arbitrary input control the algorithm/variant? |
+| **Replay protection** | Which ID, nonce, timestamp, and context are signed? How does the receiver record used markers? |
 
-**Đặc tả tốt là đặc tả có thể tạo *test vector***: cùng một object đầu vào, nhiều hệ thống phải tạo đúng cùng byte (hoặc cùng chuỗi hex), rồi xác minh chữ ký nhất quán.
+**A good specification can produce *test vectors***: given the same input object, multiple systems must generate the exact same bytes (or hex string) and verify the signature consistently.
 
-## 4. Tránh nhập nhằng khi ghép trường
+## 4. Avoiding Ambiguity When Concatenating Fields
 
-Nếu ghép chuỗi không ranh giới:
+If fields are concatenated without boundaries:
 
 ```java
 String data = first + second;
 ```
 
-thì hai cặp `("ab", "c")` và `("a", "bc")` đều sinh ra `"abc"`. Một chữ ký trên `"abc"` **không phân biệt được cách chia field**. Nếu đây là hai tình huống nghiệp vụ khác nhau, thiết kế đã cho phép nhập nhằng trước cả khi xét tính an toàn của thuật toán ký.
+then both pairs `("ab", "c")` and `("a", "bc")` produce `"abc"`. A signature over `"abc"` **cannot distinguish how the fields were split**. If these represent two different business cases, the design already allows ambiguity before even considering the cryptographic strength of the signing algorithm.
 
-Các cách tránh nhập nhằng:
+Ways to avoid ambiguity:
 
-1. **Length-prefix:** viết độ dài byte của mỗi trường, sau đó viết đúng số byte ấy.
-2. **Schema cố định:** quy định thứ tự field, kiểu dữ liệu, độ dài và điều kiện bắt buộc.
-3. **Structured format chuẩn:** dùng JSON canonicalization, CBOR deterministic encoding hoặc cơ chế đã được chuẩn hóa khi phù hợp.
-4. **Delimiter có escape chính thức:** chỉ dùng khi giao thức đã định nghĩa xử lý delimiter xuất hiện trong dữ liệu và không có ambiguity.
-5. **Domain separation:** đặt một định danh giao thức/loại thao tác đã được ký ở vị trí không thể nhầm với một thông điệp khác.
+1. **Length-prefix:** write the byte length of each field, followed by that exact number of bytes.
+2. **Fixed schema:** specify field order, data types, lengths, and required constraints.
+3. **Standard structured format:** use JSON canonicalization, CBOR deterministic encoding, or another standardized mechanism where appropriate.
+4. **Formally escaped delimiter:** only use when the protocol defines how delimiters occurring inside data are escaped without ambiguity.
+5. **Domain separation:** place a signed protocol/operation-type identifier in a position that cannot be confused with another message.
 
-Ví dụ hai thành phần text có thể biểu diễn bằng:
+For example, two text components can be represented as:
 
 ```text
-field_1_length (4 bytes, unsigned/giới hạn theo giao thức)
+field_1_length (4 bytes, unsigned/bounded per protocol)
 field_1_data   (UTF-8 bytes)
 field_2_length (4 bytes)
 field_2_data   (UTF-8 bytes)
 ```
 
-Khi dùng Java `DataOutputStream.writeInt(n)`, nó ghi **4 byte big-endian (byte có trọng số cao trước)**. Hãy viết độ dài của **UTF-8 byte array**, không phải `String.length()` (số UTF-16 code units).
+When using Java's `DataOutputStream.writeInt(n)`, it writes **4 big-endian bytes (most significant byte first)**. Write the length of the **UTF-8 byte array**, not `String.length()` (which counts UTF-16 code units).
 
-Nếu dùng `DataOutputStream.writeUTF(...)`, lưu ý API đó ghi **modified UTF-8** cùng prefix độ dài 2 byte, **không phải** “UTF-8 chuẩn + độ dài 4 byte” mà nhiều giao thức dùng. Đừng dùng `writeUTF` mà không ghi rõ wire-format đặc thù Java ấy trong hợp đồng.
+If using `DataOutputStream.writeUTF(...)`, note that this API writes **modified UTF-8** with a 2-byte length prefix, **not** the "standard UTF-8 + 4-byte length" used by many protocols. Do not use `writeUTF` without explicitly documenting that Java-specific wire format in the contract.
 
 ## 5. JSON Canonicalization Scheme — RFC 8785
 
-Nếu hệ thống cần ký **giá trị JSON** và có nhu cầu tái tạo cùng signing input giữa Java, JavaScript, Go, Python…, có thể cân nhắc **RFC 8785: JSON Canonicalization Scheme (JCS)**. Đây là một đặc tả canonicalization hiện hành, không phải chức năng tự động được cung cấp bởi `String.format`, `Map.toString` hay một JSON serializer thông thường.
+If a system needs to sign **JSON values** and reproduce the exact same signing input across Java, JavaScript, Go, Python, and other languages, consider **RFC 8785: JSON Canonicalization Scheme (JCS)**. This is an established canonicalization specification, not an automatic capability provided by `String.format`, `Map.toString`, or an ordinary JSON serializer.
 
-JCS kết hợp những quy tắc chính:
+JCS combines the following core rules:
 
-- Đầu vào phải phù hợp **I-JSON**: **không có duplicate property names**, dữ liệu chuỗi hợp lệ Unicode và các ràng buộc JSON number phù hợp.
-- **Object property names được sắp xếp đệ quy** theo thứ tự giá trị **UTF-16 code units**, không theo locale của người dùng. Các object lồng trong array cũng phải được canonicalize.
-- **Thứ tự phần tử trong array phải được giữ nguyên**; array không phải tập hợp có thể sort tùy tiện.
-- Giá trị string phải được serialize/escape theo quy tắc của JCS; **không chèn whitespace tùy ý**.
-- JSON number phải được serialize theo **quy tắc ECMAScript** mà RFC yêu cầu. Chỉ gọi `BigDecimal.toString()` hoặc `Double.toString()` không đủ để khẳng định đã tuân thủ JCS.
-- Kết quả canonical cuối cùng được **mã hóa UTF-8**.
+- Input must conform to **I-JSON**: **no duplicate property names**, valid Unicode string data, and compliant JSON number constraints.
+- **Object property names are sorted recursively** by **UTF-16 code unit** values, not by user locale. Objects nested inside arrays must also be canonicalized.
+- **Array element order must be preserved**; arrays are not sets that can be arbitrarily sorted.
+- String values must be serialized/escaped according to JCS rules; **no arbitrary whitespace is inserted**.
+- JSON numbers must be serialized according to the **ECMAScript rules** required by the RFC. Simply calling `BigDecimal.toString()` or `Double.toString()` does not guarantee JCS compliance.
+- The final canonical output is **UTF-8 encoded**.
 
-**Quan trọng:** RFC 8785 **không thực hiện Unicode normalization**. Nếu một string chứa `e` cộng dấu sắc và string khác chứa `é` dựng sẵn, JCS **giữ nguyên dữ liệu Unicode** chứ không tự NFC hóa chúng. Một hệ thống tự thêm `Normalizer.Form.NFC` vào tất cả JSON strings rồi gọi kết quả là “JCS thuần” đã thay đổi quy tắc của RFC.
+**Important:** RFC 8785 **does not perform Unicode normalization**. If one string contains `e` plus combining acute accent and another contains precomposed `é`, JCS **preserves the Unicode data as-is** rather than automatically normalizing them to NFC. A system that applies `Normalizer.Form.NFC` to all JSON strings and calls the result "pure JCS" has altered the RFC's rules.
 
-### Ví dụ về thay đổi thứ tự field
+### Example of property reordering
 
 ```json
 {"name":"Lan","count":1}
 ```
 
-và:
+and:
 
 ```json
 {"count":1,"name":"Lan"}
 ```
 
-Sau canonicalization phù hợp RFC 8785, các object hợp lệ này có cùng chuỗi canonical:
+After RFC 8785-compliant canonicalization, these valid objects yield the same canonical string:
 
 ```json
 {"count":1,"name":"Lan"}
 ```
 
-Nhưng điều đó **không có nghĩa** mọi JSON có cùng ý nghĩa nghiệp vụ đều sinh byte giống nhau: khác biệt text Unicode, kiểu số hoặc những field ngoài phạm vi quy ước vẫn cần được giải quyết theo chính đặc tả và schema.
+However, this **does not mean** every JSON document with the same business meaning produces identical bytes: Unicode text differences, number types, or fields outside conventions still must be resolved by the specification and schema.
 
-### Những điểm JCS dễ bị triển khai sai
+### Common JCS implementation pitfalls
 
-| Vấn đề | Quy tắc cần nhớ |
+| Issue | Rule to remember |
 | --- | --- |
-| Sort property | Sắp xếp đệ quy theo giá trị **UTF-16 code unit**, không phải sort byte UTF-8 hoặc so sánh locale |
-| Array | Giữ nguyên thứ tự phần tử; canonicalize object nằm bên trong |
-| Duplicate keys | Input thuộc I-JSON không được có duplicate property names; **reject ở tầng parse** thay vì âm thầm chọn first/last |
-| Unicode | Giữ chuỗi “as is”; invalid Unicode như lone surrogate phải báo lỗi |
-| Số | JCS có quy tắc number serialization riêng; số nguyên rất lớn/decimal chính xác thường cần **mô hình truyền dạng string** |
-| Negative zero, exponent | Không tùy ý dùng cách format số mặc định của JVM |
-| Whitespace | Không thêm các khoảng trắng ngoài JSON string |
-| Encoder | Kết quả cuối là UTF-8, không BOM tùy ý |
-| Thư viện | Phải kiểm tra thư viện tự nhận “JCS compliant” với các **RFC test vectors** |
+| Property sorting | Sort recursively by **UTF-16 code unit** value, not UTF-8 byte sort or locale collation |
+| Arrays | Preserve element order; canonicalize objects inside arrays |
+| Duplicate keys | I-JSON input must not contain duplicate property names; **reject at parse time** instead of silently picking first/last |
+| Unicode | Keep strings "as is"; invalid Unicode such as lone surrogates must fail |
+| Numbers | JCS defines specific number serialization rules; very large integers/exact decimals often require **string-based transmission models** |
+| Negative zero, exponents | Do not arbitrarily rely on JVM default number formatting |
+| Whitespace | Do not insert whitespace outside JSON strings |
+| Encoder | Final output is UTF-8, with no arbitrary BOM |
+| Libraries | Verify any library claiming to be "JCS compliant" against the **RFC test vectors** |
 
-Với số tiền, không nên đưa các giá trị decimal tùy ý vào binary floating point rồi giả định bảo toàn. Một giao thức có thể quy định **integer minor units** hoặc **decimal string đã được ràng buộc rõ**, sau đó áp dụng đúng mô hình serialization. Nếu dùng I-JSON/JCS, phải tuân thủ ràng buộc IEEE-754 và cách biểu diễn số của RFC; không nhầm việc Java hỗ trợ `long`/`BigDecimal` với khả năng JavaScript giữ nguyên chính xác mọi số.
+For monetary amounts, do not place arbitrary decimal values into binary floating point and assume exact preservation. A protocol can specify **integer minor units** or **strictly constrained decimal strings**, then apply the corresponding serialization model. If using I-JSON/JCS, obey IEEE-754 constraints and the RFC's number representation; do not confuse Java's `long`/`BigDecimal` support with JavaScript's ability to preserve every number identically.
 
-**Đừng tự khẳng định một `TreeMap` cộng `ObjectMapper.writeValueAsString(...)` là triển khai JCS đầy đủ.** Việc sort key chỉ giải quyết một phần; còn số, chuỗi, escaping, nested object, ràng buộc I-JSON và cách tạo UTF-8.
+**Do not claim that a `TreeMap` plus `ObjectMapper.writeValueAsString(...)` is a complete JCS implementation.** Sorting keys only addresses one part; numbers, strings, escaping, nested objects, I-JSON constraints, and UTF-8 generation also matter.
 
-## 6. JWS và HTTP Message Signatures có signing input riêng
+## 6. JWS and HTTP Message Signatures Define Their Own Signing Input
 
-Không nên “canonicalize thêm lần nữa” khi **giao thức đã định nghĩa signing input**.
+Do not "re-canonicalize" when **the protocol already defines the signing input**.
 
-**JWS — RFC 7515:** ở cách mã hóa JWS thông thường, signing input được tạo từ **base64url của UTF-8 protected header**, một dấu chấm `.`, rồi **base64url của payload bytes**:
+**JWS — RFC 7515:** in standard JWS compact serialization, the signing input is constructed from the **base64url of the UTF-8 protected header**, a period `.`, and the **base64url of the payload bytes**:
 
 ```text
 ASCII(
@@ -212,29 +212,29 @@ ASCII(
 )
 ```
 
-Đây là **công thức khái niệm** cho JWS thông thường theo RFC 7515; các biến thể/extension có thể quy định thêm điều kiện. Không được đơn giản gọi `Signature.update(rawJsonBody)` rồi tuyên bố kết quả tương thích JWS. Cũng không được tự sort protected header JSON hoặc đổi khoảng trắng sau khi bên ký đã tạo base64url segment được bảo vệ.
+This is the **conceptual formula** for standard JWS per RFC 7515; variants/extensions may specify additional rules. You must not simply call `Signature.update(rawJsonBody)` and claim JWS compatibility. Nor should you sort the protected header JSON or alter whitespace after the signer has produced the protected base64url segment.
 
-**HTTP Message Signatures — RFC 9421:** quy định cách chọn các **covered components** của HTTP message và tạo một **signature base** theo các quy tắc canonicalization cho từng thành phần, kể cả signature parameters. Phải thống nhất đúng thành phần (method, target, headers hoặc digest của body nếu cần), cách tạo giá trị và thứ tự thành phần. Thông điệp qua proxy/gateway có thể thay đổi ở những chỗ giao thức HTTP cho phép; đó chính là lý do cần một signing base được đặc tả.
+**HTTP Message Signatures — RFC 9421:** specifies how to select **covered components** of an HTTP message and construct a **signature base** using per-component canonicalization rules, including signature parameters. Both sides must agree on the exact components (method, target, headers, or body digest if needed), how values are derived, and component order. Messages passing through proxies/gateways can change in places permitted by HTTP; that is precisely why a standardized signing base is needed.
 
-**Bài học tích hợp:** nếu hệ thống dùng chuẩn sẵn có, hãy dùng một implementation duy trì của chuẩn đó. Tránh xây bộ canonicalizer tự chế “gần giống JWS/JCS/HTTP signatures”, bởi chỉ một khác biệt nhỏ cũng làm mất tính tương thích hoặc tạo khoảng trống bảo mật.
+**Integration takeaway:** when using an existing standard, use a maintained implementation of that standard. Avoid building a custom canonicalizer that is "almost like JWS/JCS/HTTP signatures", because even a minor difference breaks interoperability or creates security gaps.
 
-## 7. Ví dụ Java 17+: tự định nghĩa một binary canonical envelope để học nguyên lý
+## 7. Java 17+ Example: Defining a Custom Binary Canonical Envelope to Learn the Principles
 
-Để thấy rõ **thứ tự field cố định, length-prefix, strict UTF-8, NFC theo hợp đồng, sắp xếp metadata, domain separation và version**, chương trình sau định nghĩa một **định dạng nhị phân DEMO riêng** cho record thanh toán.
+To illustrate **fixed field order, length-prefixing, strict UTF-8, contract-mandated NFC, metadata sorting, domain separation, and versioning**, the following program defines a **custom DEMO binary format** for a payment record.
 
-**Ranh giới rất quan trọng:** codec dưới đây **không phải JCS, JWS, HTTP Message Signatures hay chuẩn truyền tải công khai**. Nó là ví dụ giáo dục minh họa các thành phần cần có trong một codec xác định. Không đưa trực tiếp vào sản phẩm mà không có đặc tả đầy đủ, parser đối xứng, kiểm thử độc lập, đánh giá bảo mật và cơ chế key/anti-replay đúng chuẩn. Khi có tiêu chuẩn đã được duy trì, ưu tiên tiêu chuẩn đó.
+**Critical boundary:** the codec below is **not JCS, JWS, HTTP Message Signatures, or a public transport standard**. It is an educational example demonstrating the components required in a deterministic codec. Do not deploy it directly to production without a full specification, symmetric parser, independent testing, security review, and proper key/anti-replay mechanisms. When a maintained standard exists, prefer that standard.
 
-### Hợp đồng của demo
+### Demo contract
 
-Một `Payment` chứa:
+A `Payment` contains:
 
-- `action`: đúng `PAYMENT` hoặc `REFUND` (phân biệt purpose).
-- `orderId`: từ 1 đến 32 ký tự ASCII trong tập `[A-Za-z0-9_-]`.
-- `currency`: chính xác ba ký tự ASCII hoa `[A-Z]{3}`, ví dụ `VND`.
-- `amountMinor`: số nguyên `long` không âm, đơn vị nhỏ nhất theo hợp đồng nghiệp vụ; demo không tự quyết định currency scale.
-- `tags`: tối đa 16 cặp key/value; key ASCII giới hạn bởi regex; value text được chuyển sang Unicode **NFC** theo **hợp đồng riêng của demo**, rồi encode UTF-8 strict; value tối đa 1024 **byte UTF-8**.
+- `action`: strictly `PAYMENT` or `REFUND` (purpose separation).
+- `orderId`: 1 to 32 ASCII characters from `[A-Za-z0-9_-]`.
+- `currency`: exactly three uppercase ASCII characters `[A-Z]{3}`, e.g., `VND`.
+- `amountMinor`: non-negative `long` integer, minor units per business contract; the demo does not hardcode currency scale.
+- `tags`: at most 16 key/value pairs; ASCII keys constrained by regex; text values normalized to Unicode **NFC** per the **demo's own contract**, then strict UTF-8 encoded; values at most 1024 **UTF-8 bytes**.
 
-Thứ tự bytes do `canonical(...)` sinh:
+Byte sequence generated by `canonical(...)`:
 
 ```text
 ASCII "DEMO-SIGNED-ORDER"  (domain fixed prefix)
@@ -246,17 +246,17 @@ u32 length + UTF8(currency)
 i64 amountMinor               (big-endian 8 bytes)
 i32 tagCount                  (big-endian 4 bytes, 0..16)
 REPEAT sorted tags:
-    u32 length + UTF8(key)   (key ASCII, ascending order)
-    u32 length + UTF8(value) (NFC rồi strict UTF-8)
+    u32 length + UTF8(key)   (ASCII key, ascending order)
+    u32 length + UTF8(value) (NFC then strict UTF-8)
 ```
 
-Ở đây `u32`/`i32` là ký hiệu logic trong tài liệu cho **bốn byte big-endian**; implementation dùng `DataOutputStream.writeInt` và **đã kiểm tra các giá trị length/count nằm trong phạm vi dương hợp lệ**, nên không cần truyền unsigned int tùy ý. `i64` là `writeLong` big-endian.
+Here `u32`/`i32` are logical notation in the documentation for **four big-endian bytes**; the implementation uses `DataOutputStream.writeInt` and **validates that length/count values fall within valid positive bounds**, so passing arbitrary unsigned ints is unnecessary. `i64` is big-endian `writeLong`.
 
-Tag key chỉ nhận ASCII nên việc dùng `TreeMap<String, String>` (sort theo `String.compareTo`) tạo thứ tự nhất quán mà không phụ thuộc locale. Text value được NFC hóa **chỉ vì hợp đồng demo quy định như vậy**; không suy ra JCS hay JWS cũng làm thế.
+Tag keys accept ASCII only, so using `TreeMap<String, String>` (sorted via `String.compareTo`) yields a deterministic, locale-independent order. Text values are NFC-normalized **solely because the demo contract specifies it**; do not infer that JCS or JWS does the same.
 
-### Chương trình có thể biên dịch và chạy
+### Compilable and runnable program
 
-Lưu file `CanonicalEnvelopeDemo.java` bằng UTF-8:
+Save the file `CanonicalEnvelopeDemo.java` in UTF-8:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -418,14 +418,14 @@ public class CanonicalEnvelopeDemo {
 }
 ```
 
-Biên dịch và chạy trên JDK 17 trở lên có Ed25519:
+Compile and run on JDK 17 or later with Ed25519:
 
 ```bash
 javac -encoding UTF-8 CanonicalEnvelopeDemo.java
 java CanonicalEnvelopeDemo
 ```
 
-**Đầu ra đã biên dịch và kiểm tra với JDK 24:**
+**Compiled and verified output on JDK 24:**
 
 ```text
 sameCanonical=true
@@ -439,188 +439,188 @@ negativeRejected=true
 malformedRejected=true
 ```
 
-**Ý nghĩa từng kết quả:**
+**Meaning of each result:**
 
-1. `sameCanonical=true`: hai `Map` có thứ tự thêm cặp key khác nhau, đồng thời trường `customer` lần lượt dùng NFC và NFD, nhưng **hợp đồng demo có sort tag và normalize NFC trước khi encode**, nên bytes giống nhau.
-2. `payloadBytes=100`: kích thước đúng của binary envelope mẫu; đây là kích thước **payload được ký**, không phải kích thước Ed25519 signature.
-3. `verifiedEquivalent=true`: chữ ký của `aBytes` hợp lệ với `bBytes` vì hai byte array **bằng nhau**. Đây không phải khả năng “bỏ qua Unicode” của Ed25519.
-4. `changedAmount=false`: thay một giá trị nguyên tiền làm byte khác và chữ ký không hợp lệ.
-5. `changedAction=false`: đổi `PAYMENT` sang `REFUND` không thể dùng lại chữ ký; purpose thuộc phạm vi được ký.
-6. `changedTag=false`: tag `source` cũng nằm trong signing input; đổi tag làm verify thất bại.
-7. `signatureBytes=64`: chữ ký Ed25519 thô có độ dài 64 byte theo RFC 8032.
-8. `negativeRejected=true`: validation ở tầng codec chặn số tiền âm.
-9. `malformedRejected=true`: strict UTF-8 encoder từ chối surrogate UTF-16 không ghép cặp thay vì âm thầm chèn replacement character.
+1. `sameCanonical=true`: the two `Map`s have different key insertion orders, and the `customer` field uses NFC and NFD respectively, but **the demo contract sorts tags and normalizes to NFC before encoding**, so the bytes match.
+2. `payloadBytes=100`: the exact size of the sample binary envelope; this is the size of the **signed payload**, not the size of the Ed25519 signature.
+3. `verifiedEquivalent=true`: the signature of `aBytes` is valid for `bBytes` because the two byte arrays are **equal**. This is not an "ignore Unicode" feature of Ed25519.
+4. `changedAmount=false`: changing an integer monetary value changes the bytes and invalidates the signature.
+5. `changedAction=false`: changing `PAYMENT` to `REFUND` prevents reusing the signature; purpose is part of the signed scope.
+6. `changedTag=false`: the `source` tag is also in the signing input; changing a tag causes verification to fail.
+7. `signatureBytes=64`: raw Ed25519 signatures are 64 bytes long per RFC 8032.
+8. `negativeRejected=true`: codec-layer validation blocks negative amounts.
+9. `malformedRejected=true`: the strict UTF-8 encoder rejects an unpaired UTF-16 surrogate instead of silently inserting a replacement character.
 
-**Lưu ý môi trường:** `Signature.getInstance("Ed25519")` và `KeyPairGenerator.getInstance("Ed25519")` cần provider hỗ trợ; nếu không có sẽ ném `NoSuchAlgorithmException`. Việc Java 15 bổ sung EdDSA không bảo đảm mọi runtime JDK tùy biến, HSM hay provider có cùng khả năng.
+**Environment note:** `Signature.getInstance("Ed25519")` and `KeyPairGenerator.getInstance("Ed25519")` require a supporting provider; otherwise they throw `NoSuchAlgorithmException`. Adding EdDSA in Java 15 does not guarantee that every custom JDK runtime, HSM, or provider offers the same capability.
 
-## 8. Vì sao không dùng String nối dấu phân cách hoặc writeUTF?
+## 8. Why Not Use Delimiter-Joined Strings or `writeUTF`?
 
-### Ghép dấu phân cách dễ nhập nhằng
+### Delimiter concatenation is error-prone and ambiguous
 
-Ví dụ:
+For example:
 
 ```java
 String signingText = orderId + "|" + customer + "|" + amount;
 ```
 
-Nếu `customer` chứa `|`, hoặc parser hai phía xử lý escaping khác nhau, không thể khẳng định serialization có một nghĩa duy nhất. Nếu chỉ cho phép một subset ASCII và delimiter đã được escape đúng quy tắc thì format dựa trên text vẫn có thể được thiết kế an toàn; vấn đề là **quy tắc phải được mô tả đủ chặt chẽ**, không phải cứ có delimiter thì chắc chắn sai.
+If `customer` contains `|`, or if parsers on the two sides handle escaping differently, there is no guarantee of unambiguous serialization. If only an ASCII subset is allowed and delimiters are properly escaped according to strict rules, a text-based format can still be designed safely; the point is that **the rules must be specified strictly enough**, not that every format with a delimiter is inherently wrong.
 
-### Sử dụng writeUTF là một hợp đồng khác
+### Using `writeUTF` defines a different contract
 
-`DataOutputStream.writeUTF(String)` ghi độ dài 2 byte cùng **modified UTF-8**, không trùng với giao thức dùng `UTF-8` chuẩn có prefix 4 byte. Chuỗi chứa `U+0000` hoặc một số code point bổ sung có biểu diễn khác UTF-8 chuẩn. Vì vậy:
+`DataOutputStream.writeUTF(String)` writes a 2-byte length along with **modified UTF-8**, which does not match protocols expecting standard `UTF-8` with a 4-byte prefix. Strings containing `U+0000` or certain supplementary code points have different representations from standard UTF-8. Therefore:
 
-- Nếu định dạng của bạn **chủ ý dùng modified UTF-8**, phải ghi rõ và kiểm thử decoder tương ứng.
-- Nếu hợp đồng yêu cầu **strict UTF-8**, hãy encode bằng `StandardCharsets.UTF_8.newEncoder()` và tự ghi length-prefix như ví dụ.
-- Không dùng `String.length()` làm byte length. Đo **`encoded.length`**.
-- Quy định rõ endian, kiểu signed/unsigned, tối đa length và cách xử lý overflow.
+- If your format **intentionally uses modified UTF-8**, document it explicitly and test the corresponding decoder.
+- If the contract requires **strict UTF-8**, encode using `StandardCharsets.UTF_8.newEncoder()` and write the length prefix explicitly as shown in the example.
+- Never use `String.length()` as the byte length. Measure **`encoded.length`**.
+- Explicitly specify endianness, signed/unsigned types, maximum length, and overflow handling.
 
-### Validation và lỗi trước khi ký
+### Validation and failure before signing
 
-Trong demo, `orderId`, `currency`, `action` và tag key bị ràng buộc chặt; text tag value được NFC hóa và strict UTF-8. Điều đó nhằm làm rõ **mỗi input hợp lệ có một representation**.
+In the demo, `orderId`, `currency`, `action`, and tag keys are strictly constrained; text tag values are NFC-normalized and strict UTF-8 encoded. That demonstrates that **each valid input has a single representation**.
 
-Nhưng với hệ thống thật, cũng cần:
+In real systems, you also need:
 
-- **Decoder đối xứng**: đọc đúng số byte, từ chối length âm/quá lớn, field dư, phiên bản lạ và dữ liệu còn thừa.
-- **Kiểm tra duplicate fields** ngay khi parse input có cấu trúc; một `Map` đã làm mất thông tin duplicate không thể tự phát hiện lỗi ấy.
-- **Giới hạn tổng payload size** trước khi tạo buffer, ký hoặc verify để tránh cạn tài nguyên.
-- **Xử lý unknown field** theo chính sách thống nhất; không bỏ qua một field mà nghiệp vụ lại sử dụng sau khi verify.
-- **Versioning/test vectors** cho các thay đổi schema, không dựa vào thay đổi tự động của serializer.
-- **Kiểm tra nguồn public key đáng tin**; chữ ký hợp lệ với public key do attacker chọn không chứng minh danh tính đáng tin.
+- **Symmetric decoder**: read exact byte counts, reject negative/oversized lengths, extra fields, unknown versions, and trailing bytes.
+- **Duplicate field checks** immediately when parsing structured input; a `Map` that discards duplicate entries cannot detect this error on its own.
+- **Total payload size limits** before allocating buffers, signing, or verifying to prevent resource exhaustion.
+- **Unknown field handling** under a consistent policy; never ignore a field that business logic reads after verification.
+- **Versioning/test vectors** for schema changes, rather than relying on automatic serializer changes.
+- **Trusted public key verification**; a signature that verifies under an attacker-chosen public key proves no trusted identity.
 
-Code demo **không triển khai decoder** vì mục tiêu bài học là chứng minh canonical byte generation và tương tác với `Signature`; không được coi đó là một wire protocol hoàn chỉnh có thể triển khai ngay.
+The demo code **does not implement a decoder** because the lesson's goal is to demonstrate canonical byte generation and interaction with `Signature`; it must not be treated as a complete wire protocol ready for immediate deployment.
 
-## 9. Thiết kế signing input phải bảo vệ mọi yếu tố quyết định nghiệp vụ
+## 9. Signing Input Design Must Protect Every Business-Decision Factor
 
-Một hệ thống hoàn toàn có thể **xác minh chữ ký thành công mà vẫn thực hiện sai nghiệp vụ** nếu một dữ liệu quan trọng không được ký. Ví dụ application ký `amount` nhưng không ký `currency`, `accountId` hoặc `action`; một bên có thể thay phần không được ký mà chữ ký của phần còn lại vẫn hợp lệ.
+A system can easily **verify a signature successfully yet execute the wrong business action** if critical data is left unsigned. For example, an application signs `amount` without signing `currency`, `accountId`, or `action`; a party could alter the unsigned part while the signature over the rest remains valid.
 
-Những trường thường cần nằm trong signing input, tùy giao thức:
+Fields that typically belong in the signing input, depending on the protocol:
 
-- **Purpose/action:** `PAYMENT` khác `REFUND`; tránh dùng một chữ ký cho hai loại lệnh.
-- **Version/algorithm context:** version và loại thông điệp xác định parser, schema và phương thức kiểm tra.
-- **Định danh bên gửi/nhận hoặc tenant:** ngăn một chữ ký có hiệu lực ngoài phạm vi intended party nếu nghiệp vụ có ràng buộc đó.
-- **Đơn vị và ý nghĩa của số:** currency, scale, loại phí, account ID.
-- **ID giao dịch hoặc request ID:** hỗ trợ kiểm tra duy nhất và chống replay.
-- **Timestamp/expiry/nonce/sequence:** chỉ có tác dụng chống replay khi cũng được ký và **được phía nhận kiểm tra**.
-- **Chỉ thị về tài nguyên/đích tác động:** loại lệnh, đường dẫn hoặc định danh tài nguyên nếu thay đổi nó gây hậu quả.
-- **Các giá trị header/metadata ảnh hưởng đến quyết định:** phải được ký hoặc bị ràng buộc theo một cơ chế đã đặc tả.
+- **Purpose/action:** `PAYMENT` differs from `REFUND`; prevent reusing one signature across two command types.
+- **Version/algorithm context:** version and message type determine the parser, schema, and verification rules.
+- **Sender/receiver or tenant identifier:** prevents a signature from being valid outside the intended party's scope when required by business rules.
+- **Numeric units and semantics:** currency, scale, fee type, account ID.
+- **Transaction ID or request ID:** supports uniqueness checks and replay protection.
+- **Timestamp/expiry/nonce/sequence:** effective against replay only when also signed and **checked by the receiver**.
+- **Target resource/action directives:** command type, path, or resource identifier if altering it has consequences.
+- **Decision-affecting header/metadata values:** must be signed or bound by a specified mechanism.
 
-**Có nonce/timestamp trong payload chưa tự chặn replay.** Bên nhận phải kiểm tra thời hạn, sự trùng lặp và lưu trạng thái đã sử dụng. Chữ ký chỉ phát hiện sửa đổi; nó không ngăn kẻ khác phát lại nguyên xi một thông điệp hợp lệ.
+**Merely including a nonce/timestamp in the payload does not stop replay.** The receiver must check expiration, duplicates, and persist used state. A signature only detects tampering; it does not prevent an adversary from replaying an intact valid message.
 
-**Domain separation** là một cách giảm rủi ro cross-protocol: với hai loại message, dùng định danh/purpose đã được ký và không có ambiguity. Demo dùng tiền tố ASCII cố định cùng action và version. Trong hệ thống thật, quy tắc domain separation phải được thiết kế nhất quán với giao thức đang dùng; không được tự chèn prefix vào signing input của chuẩn đã có mà khiến nó không tương thích.
+**Domain separation** helps reduce cross-protocol risks: for two message types, use signed, unambiguous identifiers/purposes. The demo uses a fixed ASCII prefix together with `action` and `version`. In real systems, domain separation rules must align with the protocol in use; never inject a custom prefix into an existing standard's signing input in a way that breaks compatibility.
 
-## 10. Những điểm cần kiểm soát khi tích hợp signer và verifier
+## 10. Controls When Integrating Signer and Verifier
 
-### Phía ký
+### Signer side
 
-1. Nhận object hoặc payload từ lớp nghiệp vụ.
-2. Xác định **đúng schema version/algorithm/purpose** được hỗ trợ.
-3. Validate kiểu, phạm vi, required fields, các quy tắc Unicode/number/time.
-4. Chuyển sang bytes bằng **một codec canonical duy nhất**, hoặc giữ **raw bytes** nếu giao thức ký raw bytes.
-5. Gọi `Signature.initSign(privateKey)` → `update(signingBytes)` → `sign()`.
-6. Vận chuyển signature theo định dạng quy định, ví dụ Base64url; không tự chuyển chữ ký nhị phân thành `new String(signatureBytes, UTF_8)`.
-7. Không log/export private key, kể cả để debug.
+1. Receive the object or payload from the business layer.
+2. Determine the **exact supported schema version/algorithm/purpose**.
+3. Validate types, ranges, required fields, and Unicode/number/time rules.
+4. Convert to bytes using **a single canonical codec**, or preserve **raw bytes** if the protocol signs raw bytes.
+5. Call `Signature.initSign(privateKey)` → `update(signingBytes)` → `sign()`.
+6. Transport the signature in the specified format, such as Base64url; never convert binary signatures via `new String(signatureBytes, UTF_8)`.
+7. Never log or export private keys, even for debugging.
 
-### Phía xác minh
+### Verifier side
 
-1. Đọc payload, signature, version, metadata theo đúng giao thức và giới hạn kích thước.
-2. Xác định **public key đáng tin** từ registry/keystore/certificate đã được xác thực; không tin key nhận kèm payload một cách vô điều kiện.
-3. **Không cho payload tùy ý quyết định thuật toán được chấp nhận.** Đối chiếu với allowlist/policy và schema đã được cấu hình.
-4. Parse và validate đúng quy tắc; nếu canonical protocol, dùng **cùng codec phiên bản** để tạo signing bytes.
-5. Nếu raw protocol, **không tái tạo bytes từ object đã parse**; lấy đúng bytes gốc mà bên ký đã dùng.
-6. Gọi `Signature.initVerify(publicKey)` → `update(signingBytes)` → `verify(signatureBytes)`.
-7. Chỉ coi dữ liệu được xác thực khi `verify` trả `true`. `false` và exception đều phải khiến hành động nhạy cảm **bị từ chối**.
-8. Sau verify, áp dụng kiểm tra nghiệp vụ: quyền tài khoản, expiry, replay protection, amount limit và transaction state.
-9. Sử dụng **chính dữ liệu đã xác minh** để xử lý; không validate một object rồi sử dụng object khác/field khác lấy từ phần không được ký.
+1. Read the payload, signature, version, and metadata according to protocol rules and size limits.
+2. Obtain the **trusted public key** from a verified registry/keystore/certificate; never unconditionally trust a key bundled with the payload.
+3. **Never allow an arbitrary payload to dictate accepted algorithms.** Check against a configured allowlist/policy and schema.
+4. Parse and validate according to rules; for canonical protocols, use the **same versioned codec** to reconstruct signing bytes.
+5. For raw protocols, **do not reconstruct bytes from a parsed object**; use the exact original bytes signed by the sender.
+6. Call `Signature.initVerify(publicKey)` → `update(signingBytes)` → `verify(signatureBytes)`.
+7. Treat data as authenticated only when `verify` returns `true`. Both `false` and exceptions must cause sensitive actions to be **rejected**.
+8. After verification, enforce business checks: account permissions, expiry, replay protection, amount limits, and transaction state.
+9. Process **the exact verified data**; do not validate one object and then read another object or field from an unsigned source.
 
-### Bảo đảm dữ liệu sử dụng đúng dữ liệu đã ký
+### Ensuring downstream logic uses the exact signed data
 
-Một lỗi tinh vi xuất hiện khi hệ thống xác minh trên **biểu diễn chuẩn**, nhưng quyết định nghiệp vụ dựa trên một **diễn giải khác** của payload ban đầu. Ví dụ hai parser không thống nhất cách xử lý duplicate JSON keys: phần được ký/verify có `amount=100` nhưng lớp xử lý lại đọc `amount=100000` từ một trường trùng tên.
+A subtle bug occurs when a system verifies a **canonical representation**, but makes business decisions using a **different interpretation** of the original payload. For example, two parsers disagree on duplicate JSON keys: the signed/verified portion sees `amount=100`, while the business handler reads `amount=100000` from a duplicate field.
 
-Cần quy định: **parse một cách không nhập nhằng, reject duplicate/unknown critical fields, canonicalize và xử lý cùng một mô hình dữ liệu đã được chấp nhận**. Đừng để người xác minh và logic nghiệp vụ áp dụng hai bộ parser/quy tắc khác nhau.
+Enforce this rule: **parse unambiguously, reject duplicate/unknown critical fields, canonicalize, and operate on the single accepted data model**. Never let the verifier and business logic apply two different parsers or rule sets.
 
-## 11. Khả năng tương thích, version và thay đổi schema
+## 11. Compatibility, Versioning, and Schema Evolution
 
-Khi hệ thống mới muốn thêm một field vào thông điệp, có các tình huống:
+When a new system needs to add a field to a message, several cases arise:
 
-- Field mới **ảnh hưởng quyết định nghiệp vụ**: phải nằm trong phần được ký hoặc bị kiểm soát bằng cơ chế bảo đảm tương đương.
-- Field chỉ là metadata không ảnh hưởng nghiệp vụ: cần mô tả rõ nó có được ký không; nếu không ký, không được tin là đã xác thực.
-- Một client cũ không biết field mới: phải xác định reject, ignore theo chính sách, hay chọn version khác. **Không tự bỏ qua field critical**.
-- Đổi normalization hoặc cách serialize number: có thể làm thay đổi signing input dù logical data không đổi.
-- Thay đổi version của thư viện canonicalization: phải chạy lại test vectors, không xem là nâng cấp không ảnh hưởng chữ ký.
+- The new field **affects business decisions**: it must be included in the signed portion or controlled by an equivalent guarantee.
+- The field is non-decision metadata: document clearly whether it is signed; if unsigned, never trust it as authenticated.
+- An older client does not recognize the new field: specify whether to reject, ignore per policy, or select a different version. **Never silently ignore critical fields.**
+- Changing normalization or number serialization: can alter the signing input even when logical data is unchanged.
+- Upgrading a canonicalization library version: re-run test vectors; never assume an upgrade has no effect on signatures.
 
-Trong các giao thức có nhiều phiên bản, **version phải được ràng buộc bởi chữ ký** và bên xác minh phải chọn parser/canonicalizer dựa trên **một phiên bản đã được allowlist**. Không “thử lần lượt mọi chuẩn” cho tới khi một chữ ký hợp lệ: cách ấy làm mở rộng tập thông điệp được chấp nhận và có thể tạo lỗ hổng downgrade hoặc ambiguity.
+In multi-version protocols, **the version must be bound by the signature**, and the verifier must select the parser/canonicalizer based on an **allowlisted version**. Never "try every standard in sequence" until a signature verifies: doing so expands the set of accepted messages and can introduce downgrade or ambiguity vulnerabilities.
 
-**Bộ test vector** nên gồm ít nhất:
+**A test vector suite** should include at least:
 
-| Test | Điều mong đợi |
+| Test | Expected behavior |
 | --- | --- |
-| Object giống nhau, thay đổi thứ tự thêm `Map` | Cùng canonical bytes nếu schema định nghĩa map không thứ tự |
-| Một field text có NFC và NFD | Cùng hoặc khác bytes **theo đúng quy tắc đã chọn**, không suy đoán |
-| Đổi một số tiền, loại lệnh hoặc currency | Signing bytes khác và chữ ký cũ không còn hợp lệ |
-| JSON có duplicate key | Bị reject trước khi canonicalize nếu tuân thủ I-JSON/JCS |
-| Invalid Unicode (lone surrogate) | Reject rõ ràng theo hợp đồng, không thay bằng ký tự khác một cách lặng lẽ |
-| Field `null`, absent và empty string | Phân biệt hoặc đồng nhất theo một quy tắc đã được đặc tả |
-| Số rất lớn, decimal và `-0` | Không mất độ chính xác hoặc khác số khi qua parser |
-| Array đổi thứ tự phần tử | Giữ hoặc thay đổi ý nghĩa theo schema, không sort tự tiện |
-| Version và domain khác | Không cho phép xác minh chéo mục đích |
-| Giới hạn kích thước/length sai | Reject trước khi cấp phát bộ nhớ lớn hoặc xử lý chữ ký |
-| Khác provider, JVM hoặc ngôn ngữ lập trình | Cùng test vectors và hành vi verify với khóa tương thích |
+| Identical objects, different `Map` insertion order | Identical canonical bytes if the schema defines unordered maps |
+| A text field in NFC and NFD | Same or different bytes **strictly per the chosen rule**, no guessing |
+| Changing an amount, command type, or currency | Different signing bytes and old signature no longer valid |
+| JSON with duplicate keys | Rejected prior to canonicalization when following I-JSON/JCS |
+| Invalid Unicode (lone surrogate) | Explicitly rejected per contract, never silently replaced |
+| `null`, absent, and empty string fields | Distinguished or unified per a documented rule |
+| Very large numbers, decimals, and `-0` | No precision loss or value drift across parsers |
+| Array with reordered elements | Preserves or changes semantics per schema, no arbitrary sorting |
+| Different version and domain | Cross-purpose verification disallowed |
+| Invalid size limits/lengths | Rejected before allocating large buffers or verifying signatures |
+| Different providers, JVMs, or programming languages | Identical test vectors and verification behavior with compatible keys |
 
-**Không dùng `Map.toString()`, `Object.hashCode()`, `Object.toString()` hoặc serialization Java object nội bộ làm signing format công khai.** Những giá trị này không phải hợp đồng canonical độc lập giữa các môi trường.
+**Never use `Map.toString()`, `Object.hashCode()`, `Object.toString()`, or internal Java object serialization as a public signing format.** These values do not form a cross-environment canonical contract.
 
-## 12. Lỗi thường gặp cần tránh
+## 12. Common Mistakes to Avoid
 
-| Cách làm sai | Vì sao rủi ro | Cách đúng |
+| Wrong approach | Why it is risky | Right approach |
 | --- | --- | --- |
-| Sign trực tiếp `object.toString().getBytes()` | `toString()` không phải định dạng truyền chuẩn | Chọn codec canonical hoặc raw bytes được đặc tả |
-| Ghép `field1 + field2` | Có thể tạo nhập nhằng giữa các cặp trường | Length-prefix và schema hoặc serializer chuẩn |
-| Sắp xếp JSON keys rồi gọi kết quả là JCS | Chưa đáp ứng các quy tắc khác của RFC 8785 | Dùng canonicalizer compliant, kiểm thử vectors |
-| Tự NFC hóa tất cả string trong JCS | RFC 8785 yêu cầu giữ Unicode string data as-is | Theo đúng RFC; tiền xử lý riêng nếu giao thức quy định |
-| Đổi array thành sorted set khi canonicalize | Thứ tự array có thể mang nghĩa | Giữ array order theo schema |
-| Dùng `writeUTF` và gọi nó là UTF-8 chuẩn | `writeUTF` dùng modified UTF-8 và prefix 2 byte | Dùng strict UTF-8 với length-prefix rõ hoặc định nghĩa riêng |
-| Dùng `String.length()` làm độ dài byte | `String.length()` đếm UTF-16 code units | Dùng `byte[].length` của chuỗi đã encode |
-| Ký amount nhưng không ký currency/purpose | Có thể tái sử dụng chữ ký cho hành động khác | Ký toàn bộ dữ liệu có ý nghĩa bảo mật |
-| Chỉ ký payload, không có chống replay | Chữ ký hợp lệ có thể bị gửi lại nguyên vẹn | Ký ID/nonce/time và kiểm tra trạng thái phía nhận |
-| Cho decoder tự bỏ qua duplicate keys | Các tầng có thể hiểu field theo cách khác nhau | Reject duplicate/unknown critical field |
-| Canonicalize bằng locale mặc định | Số/ngày/chuỗi có thể khác theo hệ điều hành | Quy định serialization/charset/locale độc lập môi trường |
-| Nếu verify thất bại thì thử format khác | Mở rộng dữ liệu được chấp nhận ngoài giao thức | Chỉ áp dụng một bộ quy tắc đã xác định/versioned |
-| Để payload chỉ định thuật toán nào cũng được | Có thể dẫn đến algorithm confusion/downgrade | Enforce danh sách thuật toán cho phép và key policy |
-| Dùng public key tự khai báo trong payload là đã đáng tin | Attacker có thể tự ký dữ liệu bằng key của họ | Xác thực nguồn public key độc lập |
+| Signing `object.toString().getBytes()` directly | `toString()` is not a standardized wire format | Choose a specified canonical codec or raw bytes |
+| Concatenating `field1 + field2` | Can create ambiguity between field pairs | Length-prefixing and schema or standard serializer |
+| Sorting JSON keys and calling it JCS | Misses other RFC 8785 rules | Use a compliant canonicalizer, verified with vectors |
+| Automatically NFC-normalizing all strings in JCS | RFC 8785 requires keeping Unicode string data as-is | Follow the RFC; apply separate preprocessing if specified by protocol |
+| Turning arrays into sorted sets during canonicalization | Array order may be semantically significant | Preserve array order per schema |
+| Using `writeUTF` and calling it standard UTF-8 | `writeUTF` uses modified UTF-8 and a 2-byte prefix | Use strict UTF-8 with explicit length-prefix or specify separately |
+| Using `String.length()` as byte length | `String.length()` counts UTF-16 code units | Use `byte[].length` of the encoded string |
+| Signing amount without currency/purpose | Signature can be reused for another action | Sign all security-relevant data |
+| Signing payload without replay protection | A valid signature can be replayed intact | Sign ID/nonce/time and check state on receiver |
+| Letting the decoder silently ignore duplicate keys | Layers may interpret fields differently | Reject duplicate/unknown critical fields |
+| Canonicalizing using the default locale | Numbers/dates/strings may vary by OS | Specify environment-independent serialization/charset/locale |
+| Trying another format if verification fails | Expands accepted inputs beyond the protocol | Apply only a single defined/versioned rule set |
+| Letting the payload specify any arbitrary algorithm | Can lead to algorithm confusion/downgrade | Enforce allowed algorithm list and key policy |
+| Trusting a self-declared public key inside the payload | An attacker can self-sign data with their own key | Authenticate public key provenance independently |
 
-## 13. Bài tập và đáp án
+## 13. Exercises and Answers
 
-**Bài 1.** Một hệ thống ký `"ab" + "c"`; hệ thống khác nhận hai field `"a"` và `"bc"` rồi cũng nối lại. Vì sao `verify=true` có thể xảy ra dù field khác nhau? Sửa thế nào?
+**Exercise 1.** One system signs `"ab" + "c"`; another receives two fields `"a"` and `"bc"` and also concatenates them. Why can `verify=true` happen even though the fields differ? How do you fix it?
 
-**Bài 2.** Hai JSON object chỉ khác thứ tự property name. Nếu cả hai phía áp dụng **RFC 8785 đầy đủ**, chúng có thể tạo cùng signing bytes không?
+**Exercise 2.** Two JSON objects differ only in property name order. If both sides apply **full RFC 8785**, will they produce the same signing bytes?
 
-**Bài 3.** Một chuỗi ở bên A dùng NFC, bên B dùng NFD. Hợp đồng ghi rõ dùng **JCS thuần**. Có được tự NFC-normalize trước canonicalization mà vẫn tuyên bố chỉ dùng JCS không?
+**Exercise 3.** A string on side A uses NFC, and side B uses NFD. The contract explicitly specifies **pure JCS**. Can you automatically NFC-normalize before canonicalization and still claim to be using JCS alone?
 
-**Bài 4.** Một message payment có `orderId`, `amountMinor`, `currency`, nhưng bên ký chỉ ký `amountMinor`. Người nhận có bảo vệ được ý nghĩa đầy đủ của payment không?
+**Exercise 4.** A payment message has `orderId`, `amountMinor`, and `currency`, but the signer only signs `amountMinor`. Does the receiver protect the full meaning of the payment?
 
-**Bài 5.** Một định dạng nhị phân tự thiết kế dùng `DataOutputStream.writeUTF(value)`, còn decoder phía khác đợi length 4 byte + UTF-8 chuẩn. Điều gì có thể sai?
+**Exercise 5.** A custom binary format uses `DataOutputStream.writeUTF(value)`, while the decoder on the other side expects a 4-byte length + standard UTF-8. What can go wrong?
 
-**Bài 6.** Một client nhận JSON có hai field `"amount"` trùng tên; parser A chọn field đầu, parser B chọn field sau. Có nên cố canonicalize rồi verify không?
+**Exercise 6.** A client receives JSON with two duplicate `"amount"` fields; parser A picks the first field, parser B picks the second field. Should you try to canonicalize and then verify?
 
-**Bài 7.** Nếu chữ ký trên thông điệp thanh toán hoàn toàn hợp lệ nhưng request được gửi lại lần thứ hai, `verify` có tự chặn replay không?
+**Exercise 7.** If the signature on a payment message is completely valid, but the request is sent a second time, does `verify` automatically block the replay?
 
-**Đáp án:**
+**Answers:**
 
-1. Vì phép nối không có ranh giới: hai cặp field cho cùng byte `"abc"`. Dùng length-prefix hoặc một định dạng canonical không nhập nhằng, có schema và type rõ ràng.
-2. Có, khi object hợp lệ I-JSON và chỉ khác thứ tự property: JCS sort property names theo UTF-16 code units và tạo JSON canonical byte UTF-8 giống nhau.
-3. Không. **JCS không Unicode-normalize**. Nếu có bước NFC riêng thì phải là quy tắc tiền xử lý ngoài JCS, được mô tả rõ và áp dụng nhất quán bởi cả hai bên.
-4. Không. Currency, orderId và loại thao tác có thể bị thay mà không tác động đến bytes đã ký. Phải ký những trường có ý nghĩa bảo mật/nghiệp vụ.
-5. Hai phía có wire format khác nhau: `writeUTF` dùng modified UTF-8 với prefix 2 byte; không tương thích với length 4 byte + UTF-8 chuẩn.
-6. Không. Input ambiguous phải bị reject theo ràng buộc I-JSON/JCS hoặc schema; không để hai parser xử lý khác nhau.
-7. Không. Chữ ký chỉ xác nhận nội dung và khóa; chống replay cần nonce/ID/timestamp được ký **và** cơ chế kiểm tra trùng lặp hoặc thời hạn ở server.
+1. Because concatenation has no boundaries: two field pairs yield the same bytes `"abc"`. Use length-prefixing or an unambiguous canonical format with an explicit schema and types.
+2. Yes, when the objects are valid I-JSON and differ only in property order: JCS sorts property names by UTF-16 code units and produces identical UTF-8 canonical JSON bytes.
+3. No. **JCS does not Unicode-normalize**. If there is a separate NFC step, it must be an external preprocessing rule outside JCS, clearly documented and consistently applied by both sides.
+4. No. `currency`, `orderId`, and operation type could be altered without affecting the signed bytes. Sign all security- and business-significant fields.
+5. The two sides have incompatible wire formats: `writeUTF` uses modified UTF-8 with a 2-byte prefix, which is incompatible with a 4-byte length + standard UTF-8.
+6. No. Ambiguous input must be rejected according to I-JSON/JCS or schema constraints; do not allow two parsers to interpret it differently.
+7. No. A signature only confirms content and key; replay protection requires a signed nonce/ID/timestamp **and** server-side duplicate or expiration checking.
 
-## Tài liệu tham khảo hiện hành
+## Current Reference Documentation
 
-- [RFC 8785 — JSON Canonicalization Scheme (JCS)](https://www.rfc-editor.org/rfc/rfc8785): quy tắc I-JSON, UTF-16 sort, JSON number/string serialization, UTF-8 và **không Unicode-normalize**.
-- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): cách tạo JWS Signing Input cho protected header và payload.
-- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): covered components, signature base và canonicalization đối với HTTP.
-- [Oracle Java SE 26 — DataOutputStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/DataOutputStream.html): big-endian `writeInt`/`writeLong` và modified UTF-8 trong `writeUTF`.
+- [RFC 8785 — JSON Canonicalization Scheme (JCS)](https://www.rfc-editor.org/rfc/rfc8785): I-JSON rules, UTF-16 sorting, JSON number/string serialization, UTF-8, and **no Unicode normalization**.
+- [RFC 7515 — JSON Web Signature (JWS)](https://www.rfc-editor.org/rfc/rfc7515): how to construct the JWS Signing Input for protected header and payload.
+- [RFC 9421 — HTTP Message Signatures](https://www.rfc-editor.org/rfc/rfc9421): covered components, signature base, and canonicalization for HTTP.
+- [Oracle Java SE 26 — DataOutputStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/DataOutputStream.html): big-endian `writeInt`/`writeLong` and modified UTF-8 in `writeUTF`.
 - [Oracle Java SE 26 — Signature](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html): `initSign`, `update`, `sign`, `initVerify`, `verify`.
-- [Oracle Java SE 26 — Normalizer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): NFC/NFD/NFKC/NFKD khi một giao thức **chủ động yêu cầu** normalization.
-- [Oracle Java SE 26 — StandardCharsets / CharsetEncoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8, strict encoding và malformed input.
-- [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): EdDSA/Ed25519/Ed448 được đưa vào JDK 15.
-- [RFC 8032 — EdDSA](https://www.rfc-editor.org/rfc/rfc8032): đặc tả Ed25519 và độ dài chữ ký 64 byte.
+- [Oracle Java SE 26 — Normalizer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): NFC/NFD/NFKC/NFKD when a protocol **explicitly requires** normalization.
+- [Oracle Java SE 26 — StandardCharsets / CharsetEncoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8, strict encoding, and malformed input handling.
+- [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm](https://openjdk.org/jeps/339): EdDSA/Ed25519/Ed448 introduced in JDK 15.
+- [RFC 8032 — EdDSA](https://www.rfc-editor.org/rfc/rfc8032): Ed25519 specification and 64-byte signature length.

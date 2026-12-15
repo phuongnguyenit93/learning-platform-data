@@ -1,56 +1,56 @@
-# Vì sao không được gán trực tiếp component field trong compact constructor
+# Why Component Fields Cannot Be Directly Assigned in a Compact Constructor
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — tìm hiểu các cải tiến từ Java 16 còn hữu ích trong Java hiện đại, đặc biệt là `record`. Bài này giải thích quy tắc ngôn ngữ cấm gán trực tiếp component field trong compact constructor và cách viết đúng khi cần kiểm tra hoặc biến đổi dữ liệu.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements that remain useful in modern Java, especially `record`. This lesson explains the language rule forbidding direct assignment to component fields inside a compact constructor and the proper way to validate or transform data.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tham số ngầm và component field trong compact canonical constructor.
-- Nhận diện phép gán hợp lệ vào tham số và phép gán bị cấm vào field.
-- Giải thích vì sao compiler trì hoãn việc gán component field đến sau thân constructor.
-- Sửa lỗi `this.x = ...` bằng cách gán lại tham số ngầm.
-- Chọn canonical constructor dạng đầy đủ khi cần tự điều khiển các phép gán field.
-- Tránh đọc component field trước khi chúng được khởi tạo và tránh để lộ `this` quá sớm.
+- Distinguish implicit parameters from component fields in a compact canonical constructor.
+- Identify valid parameter assignments versus forbidden field assignments.
+- Explain why the compiler defers component field assignment until after the constructor body.
+- Fix `this.x = ...` errors by reassigning the implicit parameter instead.
+- Choose a full canonical constructor when you need manual control over field assignments.
+- Avoid reading component fields before they are initialized and avoid exposing `this` prematurely.
 
-## 1. Hai thứ khác nhau: tham số và component field
+## 1. Two Different Things: Parameters and Component Fields
 
-Xét record:
+Consider the record:
 
 ```java
 public record Point(int x, int y) {}
 ```
 
-Từ record header, Java cung cấp hai component field `private final int x` và `private final int y`, cùng các accessor `x()` và `y()`. Record cũng có canonical constructor tương ứng với hai component.
+From the record header, Java provides two component fields `private final int x` and `private final int y`, along with the accessors `x()` and `y()`. The record also has a canonical constructor corresponding to both components.
 
-Khi viết compact constructor:
+When writing a compact constructor:
 
 ```java
 public record Point(int x, int y) {
     public Point {
-        // Có thể dùng x và y ở đây.
+        // x and y can be used here.
     }
 }
 ```
 
-Tên `x` và `y` bên trong thân compact constructor là **các tham số ngầm** được suy ra từ header. Chúng là biến tham số của constructor, không phải field của đối tượng.
+The names `x` and `y` inside the compact constructor body are **implicit parameters** derived from the header. They are constructor parameter variables, not fields of the object.
 
-Trong khi đó:
+Meanwhile:
 
-- `x` là tham số ngầm.
-- `this.x` là component field của đối tượng hiện tại.
-- `y` là tham số ngầm.
-- `this.y` là component field của đối tượng hiện tại.
+- `x` is the implicit parameter.
+- `this.x` is the component field of the current object.
+- `y` is the implicit parameter.
+- `this.y` is the component field of the current object.
 
-Sự phân biệt này là nền tảng để hiểu quy tắc gán dữ liệu trong compact constructor.
+This distinction is fundamental to understanding data assignment rules in a compact constructor.
 
-## 2. Vì sao phép gán vào field bị cấm?
+## 2. Why Is Assigning to a Field Forbidden?
 
-Đoạn mã sau không hợp lệ:
+The following code is invalid:
 
 ```java
-// SAI: không được gán trực tiếp component field trong compact constructor.
+// WRONG: cannot directly assign component fields in a compact constructor.
 public record Point(int x, int y) {
     public Point {
         this.x = x;
@@ -59,9 +59,9 @@ public record Point(int x, int y) {
 }
 ```
 
-Compiler báo lỗi vì **thân compact constructor không được chứa phép gán vào bất kỳ field nào tương ứng với record component**. Điều này áp dụng dù bạn gán giá trị ban đầu, gán giá trị đã chuẩn hóa hay gán một giá trị hằng.
+The compiler reports an error because **a compact constructor body must not contain an assignment to any field corresponding to a record component**. This applies whether you assign the initial value, a normalized value, or a constant value.
 
-Ví dụ sau cũng sai:
+The following example is also wrong:
 
 ```java
 public record Score(int value) {
@@ -71,17 +71,17 @@ public record Score(int value) {
 }
 ```
 
-Không thể dùng `this.value = ...` để thay đổi cách lưu giá trị trong compact constructor. Quy tắc này là một phần của ngữ nghĩa compact constructor, không phải giới hạn riêng của IDE hay một quy ước phong cách.
+You cannot use `this.value = ...` to change how the value is stored in a compact constructor. This rule is part of the semantics of compact constructors, not an IDE-specific limitation or a style convention.
 
-## 3. Lý do: compiler chịu trách nhiệm gán field sau thân constructor
+## 3. Reason: The Compiler Is Responsible for Assigning Fields After the Body
 
-Compact constructor có một cơ chế khởi tạo được định nghĩa rõ:
+A compact constructor has a well-defined initialization mechanism:
 
-1. Các tham số ngầm nhận giá trị từ đối số của lời gọi constructor.
-2. Thân compact constructor chạy, cho phép kiểm tra và gán lại các tham số.
-3. Nếu thân kết thúc bình thường, compiler tự gán giá trị cuối cùng của từng tham số vào component field tương ứng, theo thứ tự component trong header.
+1. The implicit parameters receive values from the constructor call arguments.
+2. The compact constructor body runs, allowing validation and parameter reassignment.
+3. If the body completes normally, the compiler automatically assigns each parameter's final value to its corresponding component field, in the header's component order.
 
-Ví dụ:
+Example:
 
 ```java
 public record Score(int value) {
@@ -91,15 +91,15 @@ public record Score(int value) {
 }
 ```
 
-Khi gọi `new Score(-5)`:
+When calling `new Score(-5)`:
 
-- Tham số `value` ban đầu nhận `-5`.
-- `Math.max(0, value)` trả về `0`.
-- Câu lệnh `value = ...` gán lại tham số thành `0`.
-- Thân constructor kết thúc bình thường.
-- Compiler gán giá trị cuối cùng `0` vào field `this.value`.
+- Parameter `value` initially receives `-5`.
+- `Math.max(0, value)` returns `0`.
+- `value = ...` reassigns the parameter to `0`.
+- The constructor body completes normally.
+- The compiler assigns the final value `0` to the field `this.value`.
 
-Kết quả:
+Result:
 
 ```java
 Score score = new Score(-5);
@@ -107,21 +107,21 @@ Score score = new Score(-5);
 System.out.println(score.value()); // 0
 ```
 
-Có thể hình dung phép gán ngầm do compiler thực hiện như sau:
+You can visualize the implicit assignment performed by the compiler like this:
 
 ```java
-// Minh họa ngữ nghĩa sau khi thân compact constructor chạy.
-// Không chép phép gán này vào thân compact constructor.
+// Semantic illustration after the compact constructor body runs.
+// Do not copy this assignment into the compact constructor body.
 this.value = value;
 ```
 
-Với record nhiều component, compiler gán từng tham số cuối cùng vào field tương ứng theo thứ tự khai báo. Bạn không cần tự viết và cũng không được viết các phép gán đó trong compact constructor.
+With a multi-component record, the compiler assigns each final parameter to its corresponding field in declaration order. You neither need to write nor are allowed to write those assignments inside the compact constructor.
 
-## 4. Cách viết đúng: gán lại tham số ngầm
+## 4. The Right Way: Reassign the Implicit Parameter
 
-Thay vì gán field, hãy thay đổi tham số ngầm. Giá trị cuối cùng của tham số sẽ được compiler lưu vào component field.
+Instead of assigning the field, modify the implicit parameter. The parameter's final value will be saved into the component field by the compiler.
 
-Ví dụ chuẩn hóa tọa độ:
+Coordinate normalization example:
 
 ```java
 public record Coordinate(int x, int y) {
@@ -132,9 +132,9 @@ public record Coordinate(int x, int y) {
 }
 ```
 
-Hai phép gán trên hợp lệ vì chúng thay đổi biến tham số `x` và `y`, không đụng trực tiếp đến field.
+Both assignments are valid because they mutate parameter variables `x` and `y`, without touching the fields directly.
 
-Sử dụng:
+Usage:
 
 ```java
 Coordinate point = new Coordinate(-10, 25);
@@ -143,23 +143,23 @@ System.out.println(point.x()); // 0
 System.out.println(point.y()); // 25
 ```
 
-Bảng sau tóm tắt sự khác nhau:
+The following table summarizes the difference:
 
-| Câu lệnh trong compact constructor | Đối tượng được tác động | Hợp lệ? |
+| Statement in compact constructor | Target affected | Valid? |
 | --- | --- | --- |
-| `x = Math.max(0, x);` | Tham số ngầm `x` | Có |
-| `this.x = Math.max(0, x);` | Component field `this.x` | Không |
-| `int normalized = x + 1;` | Tạo biến cục bộ | Có |
-| `x = normalized;` | Tham số ngầm `x` | Có |
-| `this.x = normalized;` | Component field `this.x` | Không |
+| `x = Math.max(0, x);` | Implicit parameter `x` | Yes |
+| `this.x = Math.max(0, x);` | Component field `this.x` | No |
+| `int normalized = x + 1;` | Creates a local variable | Yes |
+| `x = normalized;` | Implicit parameter `x` | Yes |
+| `this.x = normalized;` | Component field `this.x` | No |
 
-Hãy đọc kỹ vế trái của phép gán. Nếu vế trái là tên tham số không có `this`, đó là gán lại tham số. Nếu vế trái là `this.component`, đó là gán field và bị cấm trong compact constructor.
+Look closely at the left-hand side of the assignment. If the left-hand side is an unqualified parameter name without `this`, it is parameter reassignment. If the left-hand side is `this.component`, it is a field assignment and is forbidden in a compact constructor.
 
-## 5. Không phải cứ bỏ this là gán field
+## 5. Omitting `this` Does Not Mean Field Assignment
 
-Với tên trùng nhau giữa tham số và field, tên đơn giản trong thân compact constructor tham chiếu đến tham số ngầm.
+Because parameter names match field names, an unqualified name inside a compact constructor body refers to the implicit parameter.
 
-Ví dụ:
+Example:
 
 ```java
 public record Label(String value) {
@@ -169,20 +169,20 @@ public record Label(String value) {
 }
 ```
 
-Câu lệnh `value = value.strip()` có thể được đọc như:
+The statement `value = value.strip()` can be read as:
 
-- Vế phải `value.strip()` sử dụng tham số `value` hiện tại.
-- Vế trái `value` cũng là tham số `value`.
-- Tham số được cập nhật bằng chuỗi đã bỏ khoảng trắng.
-- Sau đó compiler dùng giá trị tham số cuối cùng để khởi tạo field.
+- The right-hand side `value.strip()` uses the current parameter `value`.
+- The left-hand side `value` is also the parameter `value`.
+- The parameter is updated with the stripped string.
+- Afterward, the compiler uses the final parameter value to initialize the field.
 
-Nếu viết `this.value`, bạn đang chỉ rõ field của đối tượng. Vì field chưa được gán ở thời điểm thân constructor chạy, việc dùng field như thể nó đã chứa giá trị đầu vào là sai về mô hình khởi tạo; phép gán trực tiếp còn bị ngôn ngữ cấm.
+If you write `this.value`, you are explicitly referring to the object's field. Because fields have not been assigned while the constructor body is running, treating a field as if it already held the input value is wrong under the initialization model; direct assignment is also forbidden by the language.
 
-Đừng dựa vào tên biến để suy luận mơ hồ. Khi cần biến đổi, hãy sử dụng tham số hoặc một biến cục bộ có tên rõ nghĩa.
+Do not rely on variable names for ambiguous reasoning. When transforming data, use the parameters or a clearly named local variable.
 
-## 6. Ví dụ kiểm tra null và chuẩn hóa chuỗi
+## 6. Example: Null Check and String Normalization
 
-Một ví dụ thường gặp là từ chối null, bỏ khoảng trắng và kiểm tra chuỗi sau chuẩn hóa:
+A common example is rejecting null, stripping whitespace, and checking the string after normalization:
 
 ```java
 import java.util.Objects;
@@ -198,10 +198,10 @@ public record UserName(String value) {
 }
 ```
 
-Cách viết sai mà nhiều người mới học dễ thử:
+An invalid approach beginners often try:
 
 ```java
-// SAI: không được gán trực tiếp component field.
+// WRONG: cannot directly assign a component field.
 import java.util.Objects;
 
 public record UserName(String value) {
@@ -218,7 +218,7 @@ public record UserName(String value) {
 }
 ```
 
-Cách sửa là đưa giá trị đã chuẩn hóa trở lại tham số ngầm:
+The fix is to place the normalized value back into the implicit parameter:
 
 ```java
 import java.util.Objects;
@@ -237,14 +237,14 @@ public record UserName(String value) {
 }
 ```
 
-Trong compact constructor, compiler sẽ sử dụng `value` sau cùng để gán field. Biến cục bộ `normalized` chỉ hỗ trợ xử lý, không phải nơi lưu component của record.
+In a compact constructor, the compiler uses the final `value` to assign the field. The local variable `normalized` only assists processing; it is not the record component's storage location.
 
-## 7. Không thể gán field rồi gán lại tham số để sửa chữa
+## 7. You Cannot Assign the Field and Then Reassign the Parameter to Fix It
 
-Một cách viết sai khác là vừa gán field vừa gán tham số:
+Another invalid pattern is doing both field assignment and parameter reassignment:
 
 ```java
-// SAI: phép gán field vẫn bị cấm.
+// WRONG: field assignment is still forbidden.
 public record Quantity(int value) {
     public Quantity {
         this.value = value;
@@ -253,9 +253,9 @@ public record Quantity(int value) {
 }
 ```
 
-Gán lại tham số ở dòng sau không làm cho phép gán field ở dòng trước trở nên hợp lệ. Compiler kiểm tra quy tắc cấm assignment vào component field trong toàn bộ thân compact constructor.
+Reassigning the parameter on a later line does not make the earlier field assignment valid. The compiler enforces the prohibition on component field assignments across the entire compact constructor body.
 
-Chỉ cần viết:
+Simply write:
 
 ```java
 public record Quantity(int value) {
@@ -265,13 +265,13 @@ public record Quantity(int value) {
 }
 ```
 
-Không có bước gán field thủ công nào cần bổ sung.
+No manual field assignment step needs to be added.
 
-## 8. Không đọc component field trước khi compiler gán
+## 8. Do Not Read Component Fields Before the Compiler Assigns Them
 
-Các component field được gán sau khi thân compact constructor kết thúc bình thường. Vì vậy, trong thân constructor, hãy dùng tham số ngầm để đọc giá trị đầu vào và giá trị đã chuẩn hóa.
+Component fields are assigned after the compact constructor body finishes normally. Therefore, inside the constructor body, use the implicit parameters to read both raw and normalized values.
 
-Ví dụ nên viết:
+Recommended code:
 
 ```java
 public record Range(int min, int max) {
@@ -286,9 +286,9 @@ public record Range(int min, int max) {
 }
 ```
 
-Không dựa vào `this.min` hoặc `this.max` như thể chúng đã được khởi tạo từ tham số. Component field chưa được compiler gán trong lúc thân compact constructor đang chạy; việc đọc một field `final` chưa được khởi tạo còn vi phạm quy tắc definite assignment của Java.
+Do not rely on `this.min` or `this.max` as if they were already initialized from the parameters. Component fields have not been assigned by the compiler while the compact constructor body is executing; reading an uninitialized `final` field also violates Java's definite assignment rules.
 
-Nếu cần so sánh hai component, hãy so sánh các tham số ngầm:
+When comparing two components, compare the implicit parameters:
 
 ```java
 public record DateRange(
@@ -306,13 +306,13 @@ public record DateRange(
 }
 ```
 
-`start` và `end` trong phép so sánh là các tham số ngầm. Không cần truy cập field `this.start` hay `this.end`.
+`start` and `end` in the comparison are the implicit parameters. There is no need to access `this.start` or `this.end`.
 
-## 9. Nếu cần tự gán field, hãy dùng canonical constructor dạng đầy đủ
+## 9. If You Need to Assign Fields Manually, Use a Full Canonical Constructor
 
-Java có một dạng canonical constructor khác với danh sách tham số tường minh. Trong dạng này, bạn **được phép và phải tự gán** các component field.
+Java has another canonical constructor form with an explicit parameter list. In this form, you **are allowed and required to assign** the component fields yourself.
 
-Ví dụ:
+Example:
 
 ```java
 public record Coordinate(int x, int y) {
@@ -323,12 +323,12 @@ public record Coordinate(int x, int y) {
 }
 ```
 
-Ở đây, `this.x = ...` và `this.y = ...` hợp lệ vì đây là canonical constructor dạng đầy đủ, không phải compact constructor.
+Here, `this.x = ...` and `this.y = ...` are valid because this is a full canonical constructor, not a compact constructor.
 
-Phân biệt hai cách:
+Distinguish the two approaches:
 
 ```java
-// Compact canonical: gán lại tham số, compiler tự gán field.
+// Compact canonical: reassign parameters, compiler assigns fields.
 public record Coordinate(int x, int y) {
     public Coordinate {
         x = Math.max(0, x);
@@ -338,7 +338,7 @@ public record Coordinate(int x, int y) {
 ```
 
 ```java
-// Canonical đầy đủ: tự gán field.
+// Full canonical: manually assign fields.
 public record Coordinate(int x, int y) {
     public Coordinate(int x, int y) {
         this.x = Math.max(0, x);
@@ -347,19 +347,19 @@ public record Coordinate(int x, int y) {
 }
 ```
 
-Đây là hai phiên bản thay thế nhau; không khai báo cả hai trong cùng một record vì chúng cùng là canonical constructor.
+These are two alternative versions; do not declare both in the same record because both are canonical constructors.
 
-| Tiêu chí | Compact canonical | Canonical đầy đủ |
+| Criterion | Compact canonical | Full canonical |
 | --- | --- | --- |
-| Danh sách tham số | Suy ra từ record header | Khai báo tường minh |
-| Chuẩn hóa | Gán lại tham số | Gán giá trị đã xử lý vào field |
-| Gán field | Compiler tự gán sau thân constructor | Người viết tự gán |
-| Có được viết `this.component = ...`? | Không | Có |
-| Phù hợp | Kiểm tra, chuẩn hóa ngắn gọn | Cần kiểm soát rõ phép gán từng field |
+| Parameter list | Derived from record header | Explicitly declared |
+| Normalization | Reassign parameter | Assign processed value to field |
+| Field assignment | Compiler assigns after constructor body | Author assigns manually |
+| Can you write `this.component = ...`? | No | Yes |
+| Best suited | Concise validation and normalization | Need explicit control over each field assignment |
 
-## 10. Constructor nạp chồng vẫn có thể ủy quyền bằng this(...)
+## 10. Overloaded Constructors Can Still Delegate via this(...)
 
-Nếu cần một cách khởi tạo khác, record có thể có constructor nạp chồng. Constructor nạp chồng không phải compact canonical constructor và có thể gọi canonical constructor bằng `this(...)`.
+If an alternative way of constructing the record is needed, a record can have overloaded constructors. An overloaded constructor is not a compact canonical constructor and can call the canonical constructor via `this(...)`.
 
 ```java
 public record UserName(String value) {
@@ -377,13 +377,13 @@ public record UserName(String value) {
 }
 ```
 
-Lời gọi `new UserName()` đi qua constructor không tham số, rồi ủy quyền đến canonical constructor `UserName(String value)`. Quy tắc kiểm tra và chuẩn hóa vẫn được thực hiện tập trung ở canonical constructor.
+Calling `new UserName()` goes through the no-arg constructor, then delegates to the canonical constructor `UserName(String value)`. Validation and normalization rules remain centralized in the canonical constructor.
 
-Không nhầm quy tắc này với compact constructor: lời gọi `this(...)` không được đặt trong thân compact constructor.
+Do not confuse this rule with compact constructors: a `this(...)` call cannot be placed inside a compact constructor body.
 
-## 11. Điều gì xảy ra nếu compact constructor ném ngoại lệ?
+## 11. What Happens If a Compact Constructor Throws an Exception?
 
-Compiler chỉ thực hiện phép gán field ngầm khi thân compact constructor kết thúc bình thường. Nếu thân ném ngoại lệ, quá trình khởi tạo không tạo ra đối tượng record thành công.
+The compiler performs the implicit field assignments only when the compact constructor body completes normally. If the body throws an exception, construction does not produce a valid record instance.
 
 ```java
 public record PositiveQuantity(int value) {
@@ -397,20 +397,20 @@ public record PositiveQuantity(int value) {
 }
 ```
 
-- `new PositiveQuantity(5)`: kiểm tra thành công, tham số vẫn là 5, compiler gán field sau thân constructor.
-- `new PositiveQuantity(0)`: ném ngoại lệ ngay ở điều kiện, không thực hiện phép gán field ngầm.
-- Không cần gán field trước khi ném ngoại lệ; đối tượng không được trả về cho bên gọi.
+- `new PositiveQuantity(5)`: check succeeds, parameter stays 5, compiler assigns the field after the constructor body.
+- `new PositiveQuantity(0)`: throws an exception right at the check, no implicit field assignment happens.
+- There is no need to assign fields before throwing an exception; the instance is not returned to the caller.
 
-Đây cũng là lý do nên đặt validation trong canonical constructor: không có đối tượng hợp lệ nào được tạo ra nếu dữ liệu vi phạm điều kiện.
+This is also why validation belongs in the canonical constructor: no valid object is created if data violates the constraints.
 
-## 12. Tránh làm lộ this khi component field chưa được gán
+## 12. Avoid Exposing `this` Before Component Fields Are Assigned
 
-Trong thân compact constructor, các component field chưa được gán bằng các tham số cuối cùng. Vì vậy, không nên chuyển `this` cho callback, đăng ký nó vào listener hoặc lưu nó vào một cấu trúc bên ngoài trước khi constructor hoàn tất.
+Inside a compact constructor body, component fields have not yet been assigned their final parameter values. Therefore, avoid passing `this` to a callback, registering it with a listener, or storing it in an external structure before the constructor finishes.
 
-Ví dụ ý tưởng không an toàn:
+Unsafe idea example:
 
 ```java
-// Không nên: đối tượng có thể bị quan sát trước khi component field được gán.
+// Avoid: the object could be observed before component fields are assigned.
 public record EventConfig(String name) {
     public EventConfig {
         EventRegistry.register(this);
@@ -419,26 +419,26 @@ public record EventConfig(String name) {
 }
 ```
 
-Nếu `register` giữ lại hoặc công bố đối tượng ngay lập tức, mã khác có thể quan sát đối tượng trong khi quá trình khởi tạo chưa hoàn tất. Hãy tránh escape `this` trong constructor; chỉ công bố đối tượng sau khi việc tạo record kết thúc.
+If `register` retains or publishes the object immediately, other code could observe the object before initialization completes. Avoid escaping `this` inside a constructor; publish the object only after record creation finishes.
 
-## 13. Các lỗi thường gặp
+## 13. Common Mistakes
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | Fix |
 | --- | --- | --- |
-| `this.x = x;` trong compact constructor | Gán trực tiếp component field bị cấm. | Gán lại tham số `x = ...`. |
-| `this.x = normalize(x);` | Dù giá trị đã chuẩn hóa, vẫn là phép gán field. | Viết `x = normalize(x);`. |
-| Gán field rồi mới gán lại tham số | Phép gán field đã vi phạm quy tắc; dòng sau không sửa được lỗi. | Chỉ thay đổi tham số. |
-| Dùng field `this.x` để xử lý đầu vào | Field chưa được gán tại thời điểm thân constructor chạy. | Dùng tham số ngầm `x`. |
-| Nghĩ bỏ `this` sẽ luôn gán field | Tên component trong thân compact constructor là tham số ngầm. | Hiểu rõ tên tham số và field. |
-| Khai báo compact constructor rồi tự thêm phép gán cuối | Compiler đã chịu trách nhiệm gán field. | Xóa phép gán field. |
-| Dùng compact constructor nhưng cần tự điều khiển field | Compact constructor không cho phép điều đó. | Chọn canonical constructor dạng đầy đủ. |
-| Đưa `this` ra ngoài trước khi constructor kết thúc | Đối tượng có thể bị quan sát trước khi field được gán. | Chỉ công bố đối tượng sau khi khởi tạo xong. |
+| `this.x = x;` in a compact constructor | Direct assignment to component fields is forbidden. | Reassign parameter `x = ...`. |
+| `this.x = normalize(x);` | Even with a normalized value, it is still a field assignment. | Write `x = normalize(x);`. |
+| Assigning the field then reassigning the parameter | The field assignment already breaks the rule; the next line does not fix it. | Modify only the parameter. |
+| Using field `this.x` to process input | The field has not been assigned while the body is running. | Use the implicit parameter `x`. |
+| Thinking omitting `this` always assigns a field | Component names in a compact constructor body are implicit parameters. | Clearly distinguish parameter names from fields. |
+| Declaring a compact constructor and adding trailing field assignments | The compiler is already responsible for assigning fields. | Remove the field assignments. |
+| Using a compact constructor while needing manual field control | Compact constructors do not allow that. | Choose a full canonical constructor. |
+| Passing `this` out before the constructor finishes | The object could be observed before fields are assigned. | Publish the object only after initialization finishes. |
 
-## 14. Kiểm thử hành vi chuẩn hóa
+## 14. Testing Normalization Behavior
 
-Một test hữu ích cần kiểm tra giá trị accessor trả về sau khi khởi tạo, để xác nhận tham số được chuẩn hóa đúng trước khi compiler gán field.
+A useful test should verify the value returned by the accessor after initialization, confirming that parameters were normalized properly before the compiler assigned the fields.
 
-Ví dụ với JUnit Jupiter:
+JUnit Jupiter example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -464,7 +464,7 @@ class QuantityTest {
 }
 ```
 
-Nếu constructor chọn cách từ chối dữ liệu không hợp lệ thay vì chuẩn hóa, hãy viết test xác nhận ngoại lệ phù hợp:
+If the constructor rejects invalid data instead of normalizing it, write tests verifying the appropriate exception:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -483,21 +483,21 @@ class PositiveQuantityTest {
 }
 ```
 
-Nên có các test cho:
+Tests should cover:
 
-- Đầu vào cần chuẩn hóa.
-- Đầu vào vốn đã ở dạng chuẩn.
-- Giá trị biên và ngoài biên.
-- Null đối với component bắt buộc.
-- Quan hệ giữa các component.
-- Ngoại lệ khi validation thất bại.
-- Constructor nạp chồng ủy quyền đến canonical constructor.
+- Inputs requiring normalization.
+- Inputs already in normalized form.
+- Boundary and out-of-bounds values.
+- Null for required components.
+- Inter-component relationships.
+- Exceptions when validation fails.
+- Overloaded constructors delegating to the canonical constructor.
 
-## 15. Bài tập tự luyện
+## 15. Practice Exercises
 
-### Bài 1: Sửa compact constructor
+### Exercise 1: Fix the compact constructor
 
-Đoạn mã sau không hợp lệ. Hãy sửa để giá trị âm được chuyển thành 0:
+The following code is invalid. Fix it so negative values become 0:
 
 ```java
 public record Stock(int count) {
@@ -507,7 +507,7 @@ public record Stock(int count) {
 }
 ```
 
-**Đáp án:**
+**Answer:**
 
 ```java
 public record Stock(int count) {
@@ -517,21 +517,21 @@ public record Stock(int count) {
 }
 ```
 
-Tham số ngầm `count` được gán lại. Compiler tự gán giá trị cuối cùng vào field `this.count` sau khi thân constructor kết thúc bình thường.
+The implicit parameter `count` is reassigned. The compiler automatically assigns the final value to `this.count` after the constructor body completes normally.
 
-### Bài 2: Chọn câu lệnh hợp lệ
+### Exercise 2: Choose the valid statement
 
-Trong compact constructor của `record Distance(int meters)`, câu lệnh nào hợp lệ?
+Inside the compact constructor of `record Distance(int meters)`, which statement is valid?
 
 - A. `this.meters = Math.max(0, meters);`
 - B. `meters = Math.max(0, meters);`
 - C. `this.meters++;`
 
-**Đáp án:** B. A và C tác động trực tiếp đến component field, còn B chỉ thay đổi tham số ngầm.
+**Answer:** B. A and C directly modify the component field, whereas B only changes the implicit parameter.
 
-### Bài 3: Khi nào field được gán?
+### Exercise 3: When is the field assigned?
 
-Cho compact constructor:
+Given the compact constructor:
 
 ```java
 public record Tag(String value) {
@@ -544,20 +544,20 @@ public record Tag(String value) {
 }
 ```
 
-**Đáp án:** Field `this.value` được compiler gán sau khi thân constructor kết thúc bình thường. Nếu `value` rỗng và ngoại lệ được ném ra, phép gán ngầm không diễn ra.
+**Answer:** The field `this.value` is assigned by the compiler after the constructor body completes normally. If `value` is empty and an exception is thrown, the implicit assignment does not occur.
 
-### Bài 4: Khi nào dùng canonical đầy đủ?
+### Exercise 4: When to use the full canonical form?
 
-Bạn cần viết constructor có nhiều phép gán field tường minh theo logic riêng và muốn kiểm soát chính xác từng field nhận giá trị nào.
+You need to write a constructor with multiple explicit field assignments using custom logic and want exact control over what value each field receives.
 
-**Đáp án:** Chọn canonical constructor dạng đầy đủ, khai báo danh sách tham số khớp record header và tự gán tất cả field `final` đúng một lần trên mọi đường chạy kết thúc bình thường.
+**Answer:** Choose the full canonical constructor, declare a parameter list matching the record header, and manually assign every `final` field exactly once along all execution paths that complete normally.
 
-## Ghi nhớ
+## Key Takeaways
 
-Compact constructor không cho phép gán trực tiếp component field vì compiler đã đảm nhiệm việc khởi tạo các field đó sau khi thân constructor kết thúc bình thường. Bên trong thân, tên component là tham số ngầm; hãy kiểm tra và gán lại tham số để điều chỉnh giá trị sẽ được lưu. Nếu muốn tự viết `this.component = ...`, hãy dùng canonical constructor dạng đầy đủ. Hiểu đúng ranh giới giữa tham số và field giúp tránh lỗi biên dịch, giữ cho dữ liệu record nhất quán và làm rõ thời điểm khởi tạo.
+A compact constructor forbids directly assigning component fields because the compiler is responsible for initializing those fields after the constructor body completes normally. Inside the body, component names refer to implicit parameters; validate and reassign the parameters to adjust the values to be stored. If you want to write `this.component = ...`, use a full canonical constructor. Understanding the boundary between parameters and fields prevents compilation errors, keeps record data consistent, and clarifies initialization timing.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification — `8.10.4.2, Compact Constructor Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.4.2).
 - [Java Language Specification — `8.10.3, Record Members](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10.3).
-- [JEP 395 — Records (được hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).

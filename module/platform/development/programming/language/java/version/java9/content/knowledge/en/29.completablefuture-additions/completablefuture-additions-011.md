@@ -1,86 +1,86 @@
-# Tránh chặn tác vụ trong executor không phù hợp
+# Avoiding Blocking Tasks in an Unsuitable Executor
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao tác vụ blocking có thể làm cạn worker của một executor.
-- Phân biệt các continuation đồng bộ và bất đồng bộ của \`CompletableFuture\`.
-- Chọn executor phù hợp cho CPU-bound work và blocking I/O.
-- Tránh thread starvation và deadlock do chờ một future khác trong cùng pool.
-- Dùng \`thenCompose\`, \`thenCombine\` và \`allOf\` để ghép pipeline mà không block worker.
-- Hiểu giới hạn của \`ForkJoinPool.ManagedBlocker\`, timeout và cancellation.
-- Đánh giá khi nào virtual thread là lựa chọn phù hợp trên JDK hiện đại.
+- Explain why blocking tasks can exhaust an executor's workers.
+- Distinguish synchronous and asynchronous continuations of `CompletableFuture`.
+- Choose appropriate executors for CPU-bound work and blocking I/O.
+- Avoid thread starvation and deadlocks caused by waiting on another future within the same pool.
+- Use `thenCompose`, `thenCombine`, and `allOf` to compose pipelines without blocking workers.
+- Understand the limits of `ForkJoinPool.ManagedBlocker`, timeouts, and cancellation.
+- Evaluate when virtual threads are a suitable option on modern JDKs.
 
-## 1. Vì sao phải chọn executor phù hợp?
+## 1. Why Must You Choose an Appropriate Executor?
 
-\`CompletableFuture\` cho phép mô tả các bước bất đồng bộ mà không cần tự viết toàn bộ cơ chế điều phối thread. Tuy nhiên, một future chỉ mô tả kết quả và quan hệ phụ thuộc; executor quyết định task được thực thi ở đâu.
+`CompletableFuture` lets you describe asynchronous steps without writing all thread-coordination mechanics yourself. However, a future only describes a result and dependency relationships; the executor decides where tasks execute.
 
-Hai nhóm công việc có đặc tính rất khác nhau:
+Two categories of work have very different characteristics:
 
-- **CPU-bound:** tính toán, biến đổi dữ liệu, mã hóa hoặc xử lý ảnh. Worker liên tục sử dụng CPU.
-- **Blocking I/O:** chờ network, database, file, socket, khóa hoặc API đồng bộ. Worker có thể không làm việc hữu ích trong lúc chờ.
+- **CPU-bound:** computation, data transformation, encryption, or image processing. Workers continuously use the CPU.
+- **Blocking I/O:** waiting on network, database, files, sockets, locks, or synchronous APIs. Workers may do no useful work while waiting.
 
-Nếu đưa nhiều tác vụ blocking vào executor được thiết kế cho công việc ngắn và CPU-bound, các worker có thể bị giữ lại trong thời gian dài. Những task khác đã sẵn sàng nhưng không có worker để chạy. Đây là thread starvation.
+If you put many blocking tasks into an executor designed for short, CPU-bound work, workers can be held for long durations. Other ready tasks end up with no worker to run on. This is thread starvation.
 
-Một executor không phù hợp còn có thể làm độ trễ tăng, queue phình to, throughput giảm và toàn bộ pipeline bị đình trệ dù CPU chưa được sử dụng hết.
+An unsuitable executor can also increase latency, grow queues, lower throughput, and stall the entire pipeline even while the CPU is underutilized.
 
-## 2. CompletableFuture thực thi continuation ở đâu?
+## 2. Where Does CompletableFuture Execute Continuations?
 
-Cần phân biệt hai nhóm method.
+Two groups of methods must be distinguished.
 
-| Nhóm | Ví dụ | Nơi thực thi |
+| Group | Examples | Where it executes |
 |---|---|---|
-| Không có hậu tố Async | \`thenApply\`, \`thenAccept\`, \`thenCompose\`, \`whenComplete\` | Có thể chạy trên thread hoàn thành stage trước hoặc thread gọi phương thức completion |
-| Có hậu tố Async, không truyền executor | \`thenApplyAsync\`, \`thenComposeAsync\`, \`supplyAsync\` | Dùng default asynchronous facility, thông thường là \`ForkJoinPool.commonPool()\` |
-| Có hậu tố Async và truyền executor | \`thenApplyAsync(fn, executor)\`, \`supplyAsync(supplier, executor)\` | Dùng executor được truyền vào |
+| Without Async suffix | `thenApply`, `thenAccept`, `thenCompose`, `whenComplete` | May run on the thread completing the preceding stage or the thread calling the completion method |
+| With Async suffix, no executor passed | `thenApplyAsync`, `thenComposeAsync`, `supplyAsync` | Uses the default asynchronous facility, typically `ForkJoinPool.commonPool()` |
+| With Async suffix and executor passed | `thenApplyAsync(fn, executor)`, `supplyAsync(supplier, executor)` | Uses the passed executor |
 
-Có ba hệ quả thực tế:
+There are three practical consequences:
 
-1. Một continuation không có Async không có nghĩa là nó luôn chạy trên một thread riêng. Nếu stage trước đã hoàn thành, continuation có thể chạy ngay trên thread gọi phương thức.
-2. Một continuation không có Async có thể làm chậm thread đang hoàn thành stage trước. Nếu callback thực hiện blocking I/O hoặc xử lý rất lâu, nó có thể giữ worker của executor nguồn.
-3. Async không có executor vẫn dùng default executor. Chỉ thêm hậu tố Async không tự động tách công việc blocking khỏi common pool.
+1. A non-Async continuation does not mean it always runs on a separate thread. If the preceding stage has already completed, the continuation may run immediately on the calling thread.
+2. A non-Async continuation can slow down the thread completing the preceding stage. If the callback performs blocking I/O or runs for a long time, it can hold a worker of the source executor.
+3. Async without an executor still uses the default executor. Simply adding the Async suffix does not automatically move blocking work off the common pool.
 
-Theo hợp đồng của \`CompletableFuture\`, các async method không chỉ định executor dùng common pool, trừ khi common pool không hỗ trợ mức parallelism tối thiểu là hai; khi đó JDK có thể tạo một thread mới cho mỗi task. Vì vậy, hãy chỉ rõ executor khi vị trí thực thi là một phần quan trọng của thiết kế.
+Per `CompletableFuture`'s contract, async methods that do not specify an executor use the common pool unless the common pool does not support a parallelism level of at least two; in that case the JDK may create a new thread per task. Therefore, specify the executor explicitly when execution placement is an important part of the design.
 
-## 3. Vì sao blocking trong common pool dễ gây starvation?
+## 3. Why Does Blocking in the Common Pool Easily Cause Starvation?
 
-\`ForkJoinPool.commonPool()\` là pool dùng chung trong JVM. Nó thường phục vụ các tác vụ ngắn, có thể chia nhỏ và tận dụng work-stealing. Nhiều thành phần có thể cùng sử dụng pool này, gồm các async stage mặc định của \`CompletableFuture\` và một số API xử lý song song.
+`ForkJoinPool.commonPool()` is a shared pool within the JVM. It typically serves short, splittable tasks that benefit from work-stealing. Many components may share this pool, including default async stages of `CompletableFuture` and several parallel processing APIs.
 
-Giả sử common pool có một số worker hữu hạn. Nếu các worker đều chạy tác vụ kiểu:
+Suppose the common pool has a finite number of workers. If workers all run tasks such as:
 
-~~~java
+```java
 CompletableFuture.supplyAsync(() -> blockingDatabaseCall());
-~~~
+```
 
-và mỗi tác vụ chờ database trong thời gian dài, worker bị giữ trong trạng thái chờ. Những task CPU-bound hoặc continuation khác có thể phải đợi.
+and each task waits on the database for a long time, workers are held in a waiting state. Other CPU-bound tasks or continuations may have to wait.
 
-Đặc biệt nguy hiểm là khi một worker chặn để đợi một task khác đang nằm trong queue của chính pool đó. Nếu tất cả worker đều đang chờ theo cách này, task cần thiết để giải phóng chúng không có cơ hội chạy. Đây là dạng thread-starvation deadlock.
+Especially dangerous is when a worker blocks waiting for another task sitting in the queue of that same pool. If all workers end up waiting this way, the task needed to unblock them never gets a chance to run. This is a form of thread-starvation deadlock.
 
-Không phải mọi thao tác chờ trong common pool đều lập tức gây deadlock. Mức độ ảnh hưởng phụ thuộc số worker, thời gian chờ, số task, cơ chế compensation và tải của toàn JVM. Nhưng không nên dựa vào may mắn hoặc số worker hiện tại để thiết kế một pipeline có blocking không giới hạn.
+Not every waiting operation in the common pool immediately causes deadlock. Impact depends on worker count, wait duration, task count, compensation mechanisms, and overall JVM load. Still, you should not rely on luck or current worker counts when designing a pipeline with unbounded blocking.
 
-## 4. Chọn executor theo loại công việc
+## 4. Choosing an Executor by Workload Type
 
-Một cách chia phổ biến:
+A common breakdown:
 
-| Loại công việc | Executor phù hợp | Lưu ý |
+| Workload type | Suitable executor | Notes |
 |---|---|---|
-| Tính toán ngắn, CPU-bound | \`ForkJoinPool.commonPool()\` hoặc pool CPU riêng | Tránh block; cân nhắc số worker theo CPU và workload |
-| Blocking I/O dùng platform thread | Executor I/O riêng | Giới hạn số worker, queue và kết nối downstream |
-| Blocking I/O trên JDK 21+ | Virtual-thread-per-task executor | Dễ scale nhiều tác vụ chờ; vẫn phải giới hạn tài nguyên bên ngoài |
-| Tác vụ có thứ tự hoặc giới hạn concurrency đặc biệt | Executor được cấu hình theo yêu cầu | Xác định rõ queue, rejection và lifecycle |
+| Short, CPU-bound computation | `ForkJoinPool.commonPool()` or dedicated CPU pool | Avoid blocking; size workers based on CPU and workload |
+| Blocking I/O using platform threads | Dedicated I/O executor | Bound worker count, queue, and downstream connections |
+| Blocking I/O on JDK 21+ | Virtual-thread-per-task executor | Scales easily for many waiting tasks; still must bound external resources |
+| Tasks with ordering or special concurrency limits | Custom-configured executor | Clearly define queue, rejection, and lifecycle |
 
-Không có một pool duy nhất phù hợp cho mọi loại công việc. Tách executor giúp một nhóm tác vụ không chiếm hết worker của nhóm khác.
+No single pool fits every type of work. Separating executors keeps one group of tasks from monopolizing another group's workers.
 
 ### 4.1. CPU-bound work
 
-Tác vụ CPU-bound nên chạy trên pool có số worker phù hợp với số lõi và tải thực tế. Common pool thường là lựa chọn hợp lý cho các async stage ngắn, không blocking.
+CPU-bound tasks should run on a pool with a worker count aligned to core count and real load. The common pool is often a sensible choice for short, non-blocking async stages.
 
-Nếu ứng dụng có pipeline CPU riêng, có thể dùng executor riêng để kiểm soát mức cạnh tranh với các tác vụ song song khác.
+If the application has a dedicated CPU pipeline, you can use a separate executor to control contention with other parallel tasks.
 
 ### 4.2. Blocking I/O
 
-Với API đồng bộ có thể block, đưa lời gọi vào executor dành riêng cho I/O:
+For synchronous APIs that can block, place the call on an executor dedicated to I/O:
 
 ~~~java
 CompletableFuture.supplyAsync(
@@ -88,15 +88,15 @@ CompletableFuture.supplyAsync(
         ioExecutor);
 ~~~
 
-Khi worker I/O chờ network hoặc database, worker CPU vẫn có thể tiếp tục chạy tác vụ của nó.
+While an I/O worker waits on the network or database, CPU workers can keep running their tasks.
 
-Executor I/O cần giới hạn concurrency theo khả năng thực tế của dịch vụ downstream. Ví dụ, nếu connection pool chỉ cho phép 20 kết nối, tạo hàng trăm worker chỉ làm tăng số thread chờ connection.
+An I/O executor should bound concurrency according to the actual capacity of downstream services. For instance, if a connection pool only allows 20 connections, creating hundreds of workers only increases the number of threads waiting on a connection.
 
-Trong production, tránh mặc định dùng \`Executors.newFixedThreadPool\` mà không xem xét queue: factory này dùng queue không giới hạn. Một tải đầu vào tăng đột biến có thể tạo backlog lớn và giữ nhiều request trong bộ nhớ. Dùng \`ThreadPoolExecutor\` với queue có giới hạn, chính sách từ chối, timeout và admission control phù hợp.
+In production, avoid defaulting to `Executors.newFixedThreadPool` without reviewing queuing: that factory uses an unbounded queue. A sudden burst of incoming load can build a huge backlog and retain many requests in memory. Use `ThreadPoolExecutor` with a bounded queue, rejection policy, timeouts, and appropriate admission control.
 
-### 4.3. Virtual threads trên JDK 21+
+### 4.3. Virtual threads on JDK 21+
 
-Virtual thread là lựa chọn hiện hành cho nhiều workload có nhiều thao tác blocking I/O. Có thể dùng:
+Virtual threads are the standard option for many workloads with heavy blocking I/O. You can use:
 
 ~~~java
 ExecutorService ioExecutor =
@@ -108,13 +108,13 @@ CompletableFuture<String> result =
                 ioExecutor);
 ~~~
 
-Executor này tạo virtual thread cho mỗi task; không nên xem nó như một pool platform thread cần tái sử dụng. Virtual thread giúp chi phí chờ thấp hơn trong nhiều trường hợp, nhưng không làm CPU-bound task chạy nhanh hơn.
+This executor creates a virtual thread per task; it should not be treated as a platform-thread pool to be reused. Virtual threads lower waiting overhead in many scenarios, though they do not make CPU-bound tasks run faster.
 
-Virtual thread cũng không tạo thêm connection database, quota API hoặc băng thông. Hãy giới hạn concurrency ở tài nguyên thực tế bằng connection pool, semaphore hoặc rate limiter. Không dùng virtual thread để bỏ qua giới hạn tải của dịch vụ downstream.
+Virtual threads also do not create more database connections, API quota, or bandwidth. Bound concurrency at actual resources using connection pools, semaphores, or rate limiters. Do not use virtual threads to bypass downstream service load limits.
 
-## 5. Không chờ future con bằng get hoặc join bên trong cùng pool
+## 5. Do Not Wait on Child Futures with get or join Inside the Same Pool
 
-Một lỗi thường gặp là submit task con vào cùng executor rồi block worker hiện tại để đợi task con:
+A common mistake is submitting a child task to the same executor and blocking the current worker to wait for that child task:
 
 ~~~java
 CompletableFuture<String> outer =
@@ -124,13 +124,13 @@ CompletableFuture<String> outer =
                             () -> loadChild(),
                             sameExecutor);
 
-            return inner.join(); // Không nên block worker ở đây
+            return inner.join(); // Should not block the worker here
         }, sameExecutor);
 ~~~
 
-Nếu pool có ít worker và tất cả worker đều chạy outer task theo mẫu này, mỗi worker có thể chờ một inner task đang xếp hàng. Không còn worker để chạy inner task. Kết quả là starvation hoặc deadlock.
+If the pool has few workers and all workers are running outer tasks following this pattern, each worker may be waiting for a queued inner task. No workers remain to run the inner tasks. The result is starvation or deadlock.
 
-Hãy biểu diễn quan hệ phụ thuộc bằng composition:
+Express the dependency using composition instead:
 
 ~~~java
 CompletableFuture<String> outer =
@@ -143,20 +143,20 @@ CompletableFuture<String> outer =
                         ioExecutor));
 ~~~
 
-\`thenCompose\` nối future được trả về từ bước tiếp theo vào cùng pipeline. Callback chỉ submit công việc con rồi trả về; worker không phải chờ kết quả bằng \`get()\` hoặc \`join()\`.
+`thenCompose` connects the future returned from the next step into the same pipeline. The callback simply submits the child work and returns; the worker does not have to wait for the result via `get()` or `join()`.
 
-Các công cụ composition hữu ích khác:
+Other useful composition tools:
 
-- \`thenCombine\`: ghép hai future độc lập khi cả hai hoàn thành.
-- \`allOf\`: tạo một future hoàn thành khi tất cả future đầu vào hoàn thành.
-- \`thenApply\`: biến đổi kết quả đồng bộ, phù hợp cho callback ngắn và không blocking.
-- \`thenApplyAsync(fn, executor)\`: chuyển bước biến đổi sang executor được chọn.
+- `thenCombine`: merges two independent futures when both complete.
+- `allOf`: creates a future that completes when all input futures complete.
+- `thenApply`: transforms a result synchronously, suitable for short, non-blocking callbacks.
+- `thenApplyAsync(fn, executor)`: moves the transformation step onto the selected executor.
 
-Có thể gọi \`join()\` hoặc \`get()\` tại ranh giới đồng bộ của ứng dụng, chẳng hạn trong \`main\`, test hoặc adapter đồng bộ. Tránh gọi chúng bên trong worker để chờ một tác vụ cần chính executor đó.
+You can call `join()` or `get()` at synchronous application boundaries, such as in `main`, tests, or synchronous adapters. Avoid calling them inside a worker to wait for a task requiring that very same executor.
 
-## 6. Giữ continuation không Async ngắn và không blocking
+## 6. Keep Non-Async Continuations Short and Non-Blocking
 
-Ví dụ:
+Example:
 
 ~~~java
 future.thenApply(value -> {
@@ -164,9 +164,9 @@ future.thenApply(value -> {
 });
 ~~~
 
-Callback không có Async có thể chạy trên thread hoàn thành future trước. Nếu callback chờ database, nó có thể giữ thread hoàn thành, làm chậm các stage khác hoặc kéo dài thao tác completion của nguồn.
+A non-Async callback may run on the thread completing the preceding future. If the callback waits on a database, it can hold the completing thread, slowing down other stages or prolonging the source's completion operation.
 
-Nếu bước tiếp theo là I/O, chỉ rõ executor:
+If the next step is I/O, specify an executor explicitly:
 
 ~~~java
 future.thenApplyAsync(
@@ -174,55 +174,55 @@ future.thenApplyAsync(
         ioExecutor);
 ~~~
 
-Nếu callback chỉ biến đổi một giá trị nhỏ, không blocking, continuation không Async có thể giảm chi phí scheduling:
+If the callback only transforms a small value without blocking, a non-Async continuation can avoid scheduling overhead:
 
 ~~~java
 future.thenApply(String::trim);
 ~~~
 
-Không cần biến mọi continuation thành Async. Mục tiêu là chọn nơi thực thi phù hợp với thời gian chạy và đặc tính blocking của callback.
+There is no need to make every continuation Async. The goal is to choose an execution location suited to the callback's runtime and blocking behavior.
 
-## 7. ManagedBlocker: trường hợp đặc biệt của ForkJoinPool
+## 7. ManagedBlocker: Special Case for ForkJoinPool
 
-Đôi khi thuật toán bắt buộc phải block bên trong worker của \`ForkJoinPool\`. API \`ForkJoinPool.ManagedBlocker\` và \`ForkJoinPool.managedBlock(...)\` cho phép thông báo cho pool rằng worker sắp hoặc đang block.
+Sometimes an algorithm must block inside a `ForkJoinPool` worker. The `ForkJoinPool.ManagedBlocker` and `ForkJoinPool.managedBlock(...)` APIs let you inform the pool that a worker is about to block or is blocking.
 
-Pool có thể cố gắng bù worker để duy trì mức parallelism mục tiêu. Đây là hỗ trợ dành cho tình huống blocking có khai báo; nó không biến mọi blocking I/O thành miễn phí và không bảo đảm compensation không giới hạn.
+The pool may attempt to compensate with another worker to maintain target parallelism. This is support for declared blocking situations; it does not make blocking I/O free and does not guarantee unbounded compensation.
 
-Chỉ cân nhắc ManagedBlocker khi:
+Consider ManagedBlocker only when:
 
-- Tác vụ thật sự phải chờ trong một ForkJoinPool worker.
-- Có thể mô tả chính xác điều kiện đã sẵn sàng qua \`isReleasable()\`.
-- Phần chờ được thực hiện trong \`block()\` và xử lý interrupt đúng.
-- Đã đo tải và hiểu tác động của việc thêm worker.
+- The task genuinely must wait inside a ForkJoinPool worker.
+- Readiness can be accurately expressed via `isReleasable()`.
+- The wait is performed in `block()` and interrupts are handled properly.
+- Load has been measured and the impact of adding workers is understood.
 
-Nếu có thể chọn executor riêng cho blocking I/O, thường nên làm điều đó trước. ManagedBlocker không phải cách sửa mặc định cho một pipeline đã đưa quá nhiều I/O vào common pool.
+If you can select a dedicated executor for blocking I/O, you should generally do that first. ManagedBlocker is not the default fix for a pipeline that has already overloaded the common pool with I/O.
 
-## 8. Timeout và cancellation không thay thế quản lý executor
+## 8. Timeouts and Cancellation Do Not Replace Executor Management
 
-Java 9 bổ sung các method hữu ích trên \`CompletableFuture\`:
+Java 9 adds useful methods on `CompletableFuture`:
 
 ~~~java
 future.orTimeout(2, TimeUnit.SECONDS);
 ~~~
 
-\`orTimeout\` hoàn thành future một cách exceptional bằng \`TimeoutException\` nếu quá thời hạn.
+`orTimeout` completes the future exceptionally with `TimeoutException` if the deadline is exceeded.
 
 ~~~java
 future.completeOnTimeout(
         fallbackValue, 2, TimeUnit.SECONDS);
 ~~~
 
-\`completeOnTimeout\` hoàn thành future bằng giá trị dự phòng nếu hết thời hạn.
+`completeOnTimeout` completes the future with a fallback value when the deadline expires.
 
-Timeout giúp giới hạn thời gian chờ kết quả ở tầng future, nhưng không tự bảo đảm thao tác I/O bên dưới đã dừng. Ví dụ, một JDBC call hoặc thư viện đồng bộ có thể vẫn chạy sau khi future đã timeout.
+Timeouts help bound result wait times at the future layer, yet do not themselves guarantee that the underlying I/O operation has stopped. For example, a JDBC call or synchronous library may keep running after the future has timed out.
 
-Hãy cấu hình timeout ngay trong HTTP client, JDBC driver, socket hoặc API I/O tương ứng. Nếu cần hủy công việc, dùng cancellation handle của API gốc và xử lý interrupt theo hợp đồng của nó.
+Configure timeouts directly in the corresponding HTTP client, JDBC driver, socket, or I/O API. If work needs to be cancelled, use the cancellation handle of the underlying API and handle interrupts per its contract.
 
-Với \`CompletableFuture\`, \`cancel(true)\` không bảo đảm interrupt task đang chạy; tham số \`mayInterruptIfRunning\` không điều khiển quá trình xử lý trong implementation này. Future bị cancel là trạng thái kết quả bị hoàn tất exceptional, không đồng nghĩa mọi công việc bên ngoài đã được dừng.
+With `CompletableFuture`, `cancel(true)` does not guarantee interrupting a running task; the `mayInterruptIfRunning` parameter does not control execution in this implementation. A cancelled future represents an exceptionally completed result state, not that all external work has been halted.
 
-## 9. Ví dụ hoàn chỉnh: tách I/O và CPU, composition không block
+## 9. Complete Example: Separating I/O and CPU, Non-Blocking Composition
 
-Tạo file **CompletableFutureExecutorDemo.java**:
+Create the file **CompletableFutureExecutorDemo.java**:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -237,7 +237,7 @@ public class CompletableFutureExecutorDemo {
 
     private static String readRemoteValue() {
         try {
-            // Mô phỏng một API đồng bộ có thể block.
+            // Simulate a synchronous API that may block.
             Thread.sleep(50L);
             return "payload";
         } catch (InterruptedException error) {
@@ -269,8 +269,8 @@ public class CompletableFutureExecutorDemo {
                 new ThreadPoolExecutor.AbortPolicy());
 
         try {
-            // Blocking I/O chạy trên executor riêng.
-            // Phép biến đổi CPU ngắn chạy trên common pool.
+            // Blocking I/O runs on a dedicated executor.
+            // Short CPU transformation runs on the common pool.
             CompletableFuture<String> pipeline =
                     CompletableFuture.supplyAsync(
                             CompletableFutureExecutorDemo::readRemoteValue,
@@ -279,8 +279,8 @@ public class CompletableFutureExecutorDemo {
                             String::toUpperCase,
                             ForkJoinPool.commonPool());
 
-            // thenCompose nối bước bất đồng bộ tiếp theo,
-            // không block worker bằng get() hoặc join().
+            // thenCompose chains the next async step
+            // without blocking workers via get() or join().
             CompletableFuture<String> composed =
                     CompletableFuture.supplyAsync(
                             () -> "order-42",
@@ -290,14 +290,14 @@ public class CompletableFutureExecutorDemo {
                                     () -> "loaded:" + orderId,
                                     ioExecutor));
 
-            // orTimeout giới hạn thời gian hoàn tất ở tầng future.
+            // orTimeout bounds completion time at the future layer.
             CompletableFuture<String> timed =
                     CompletableFuture.supplyAsync(
                             () -> "fast-response",
                             ioExecutor)
                     .orTimeout(2, TimeUnit.SECONDS);
 
-            // join ở main thread, không phải bên trong worker của pool.
+            // join on the main thread, not inside a pool worker.
             System.out.println("pipeline = " + pipeline.join());
             System.out.println("composed = " + composed.join());
             System.out.println("timed = " + timed.join());
@@ -308,14 +308,14 @@ public class CompletableFutureExecutorDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out CompletableFutureExecutorDemo.java
 java -cp out CompletableFutureExecutorDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 pipeline = PAYLOAD
@@ -323,93 +323,92 @@ composed = loaded:order-42
 timed = fast-response
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- Lời gọi đồng bộ mô phỏng I/O chạy trên executor riêng có hai worker và queue giới hạn 16 task.
-- Phép biến đổi chuỗi chạy trên common pool vì đây là công việc CPU ngắn.
-- \`thenCompose\` submit bước kế tiếp mà không block worker.
-- \`orTimeout\` giới hạn thời gian hoàn tất future.
-- \`join()\` chỉ được gọi từ main thread sau khi pipeline đã được dựng.
-- Executor do ứng dụng tạo được shutdown trong \`finally\`; common pool là shared executor nên không shutdown ở đây.
+- The simulated synchronous I/O call runs on a dedicated executor with two workers and a queue bounded to 16 tasks.
+- The string transformation runs on the common pool because it is short CPU work.
+- `thenCompose` submits the next step without blocking workers.
+- `orTimeout` bounds the future's completion time.
+- `join()` is called only from the main thread after the pipeline has been constructed.
+- The application-created executor is shut down in `finally`; the common pool is a shared executor and is not shut down here.
 
-Ví dụ minh họa cấu trúc điều phối. Trong ứng dụng thực tế, thay \`Thread.sleep\` bằng API I/O thật và cấu hình timeout tại chính API đó.
+The example illustrates orchestration structure. In real applications, replace `Thread.sleep` with real I/O APIs and configure timeouts on those APIs themselves.
 
-## 10. Backpressure, queue và lifecycle
+## 10. Backpressure, Queues, and Lifecycle
 
-Tách executor chỉ hiệu quả khi có giới hạn tải rõ ràng.
+Separating executors is only effective with clear load limits.
 
-Một executor I/O có thể dùng \`ThreadPoolExecutor\` với:
+An I/O executor can use `ThreadPoolExecutor` with:
 
-- Số worker phù hợp với giới hạn dịch vụ downstream.
-- \`ArrayBlockingQueue\` hoặc queue có giới hạn khác.
-- Rejection policy được thiết kế và quan sát được.
-- Timeout cho thao tác I/O.
-- Metrics cho active worker, queue size, rejected task và thời gian xử lý.
+- Worker count aligned with downstream service limits.
+- `ArrayBlockingQueue` or another bounded queue.
+- A designed and observable rejection policy.
+- Timeouts for I/O operations.
+- Metrics for active workers, queue size, rejected tasks, and processing duration.
 
-Queue không giới hạn có thể biến quá tải tức thời thành backlog dài và tăng memory usage. Queue quá nhỏ có thể từ chối task thường xuyên. Hãy chọn theo latency budget và khả năng xử lý của hệ thống.
+An unbounded queue can turn temporary overload into a long backlog and increased memory usage. Too small a queue can reject tasks frequently. Size it according to your latency budget and system capacity.
 
-Không tạo executor mới cho từng request nếu không có lifecycle và giới hạn tài nguyên rõ ràng. Thường nên tạo executor ở cấp ứng dụng hoặc service, chia sẻ trong phạm vi phù hợp và shutdown khi service dừng.
+Do not create a new executor per request without clear lifecycle and resource bounds. Usually executors should be created at the application or service level, shared within an appropriate scope, and shut down when the service stops.
 
-Với executor được chia sẻ, chỉ component sở hữu nó mới chịu trách nhiệm shutdown. Không shutdown common pool hoặc executor do framework khác quản lý.
+For shared executors, only the owning component is responsible for shutting them down. Do not shut down the common pool or executors managed by other frameworks.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-### Đưa blocking I/O vào common pool mặc định
+### Putting blocking I/O onto the default common pool
 
-Async method không truyền executor thường dùng common pool. Worker bị giữ khi chờ I/O có thể làm chậm các task khác. Hãy truyền executor I/O riêng hoặc virtual-thread executor phù hợp.
+Async methods without an executor argument typically use the common pool. Workers held while waiting on I/O can slow down other tasks. Pass a dedicated I/O executor or an appropriate virtual-thread executor.
 
-### Nghĩ thenApply luôn chạy trên thread riêng
+### Thinking thenApply always runs on a separate thread
 
-\`thenApply\` là continuation không Async. Nó có thể chạy trên thread hoàn thành stage trước hoặc caller. Giữ callback ngắn và không blocking.
+`thenApply` is a non-Async continuation. It may run on the thread completing the previous stage or on the caller. Keep callbacks short and non-blocking.
 
-### Chỉ thêm hậu tố Async nhưng không truyền executor
+### Adding only the Async suffix without passing an executor
 
-\`thenApplyAsync(fn)\` vẫn dùng default async facility. Nếu cần tách I/O, truyền \`thenApplyAsync(fn, ioExecutor)\`.
+`thenApplyAsync(fn)` still uses the default async facility. If I/O isolation is needed, pass `thenApplyAsync(fn, ioExecutor)`.
 
-### Gọi join hoặc get bên trong worker để chờ task cùng pool
+### Calling join or get inside a worker to wait for a task in the same pool
 
-Khi worker bị giữ bởi task cha, task con có thể nằm trong queue mà không còn worker để chạy. Dùng \`thenCompose\`, \`thenCombine\` hoặc \`allOf\`.
+When workers are held by parent tasks, child tasks may sit in the queue with no workers left to run them. Use `thenCompose`, `thenCombine`, or `allOf`.
 
-### Dùng pool có queue không giới hạn cho tải không kiểm soát
+### Using a pool with an unbounded queue for uncontrolled load
 
-Backlog có thể tăng liên tục, làm tăng latency và memory usage. Dùng queue có giới hạn và chính sách admission/rejection rõ ràng.
+Backlogs can grow continuously, increasing latency and memory usage. Use a bounded queue and clear admission/rejection policies.
 
-### Dùng quá nhiều worker so với database hoặc remote service
+### Using too many workers compared to the database or remote service
 
-Nhiều worker hơn không làm downstream xử lý nhanh hơn nếu connection hoặc quota đã hết. Giới hạn concurrency theo tài nguyên thực tế.
+More workers will not make downstream process faster if connections or quotas are already exhausted. Bound concurrency to real resources.
 
-### Nghĩ timeout của future dừng luôn I/O
+### Thinking a future's timeout stops I/O as well
 
-\`orTimeout\` hoàn tất future theo thời hạn nhưng không tự hủy socket, query hoặc tác vụ blocking. Cấu hình timeout và cancellation tại API I/O.
+`orTimeout` completes the future on deadline, yet does not automatically cancel sockets, queries, or blocking tasks. Configure timeouts and cancellation on the I/O API.
 
-### Dùng virtual thread để tăng tốc tính toán CPU
+### Using virtual threads to speed up CPU computation
 
-Virtual thread giúp quản lý nhiều tác vụ chờ, không tăng năng lực CPU. Với CPU-bound work, dùng executor có mức parallelism phù hợp.
+Virtual threads help manage many waiting tasks; they do not increase CPU capacity. For CPU-bound work, use an executor with appropriate parallelism.
 
-### Shutdown executor dùng chung
+### Shutting down a shared executor
 
-Chỉ shutdown executor do component hiện tại sở hữu. Không shutdown common pool hoặc pool do framework quản lý.
+Only shut down executors owned by the current component. Do not shut down the common pool or framework-managed pools.
 
 ## 12. Checklist
 
-- [ ] Đã phân loại từng bước là CPU-bound hay blocking.
-- [ ] Đã biết continuation không Async có thể chạy trên thread hoàn thành hoặc caller.
-- [ ] Đã truyền executor tường minh cho async stage cần kiểm soát vị trí thực thi.
-- [ ] Đã tách blocking I/O khỏi pool dành cho CPU-bound work.
-- [ ] Đã tránh chờ future con bằng \`get()\` hoặc \`join()\` trong cùng bounded executor.
-- [ ] Đã dùng \`thenCompose\`, \`thenCombine\` hoặc \`allOf\` để biểu diễn dependency.
-- [ ] Đã đặt giới hạn queue và concurrency theo tài nguyên downstream.
-- [ ] Đã cấu hình timeout ở cả tầng future và API I/O.
-- [ ] Đã hiểu ManagedBlocker là cơ chế hỗ trợ có điều kiện, không phải giải pháp chung.
-- [ ] Đã cân nhắc virtual threads cho blocking I/O trên JDK 21+.
-- [ ] Đã shutdown đúng executor do ứng dụng sở hữu.
-- [ ] Đã đo queue wait, execution time, rejection và end-to-end latency.
+- [ ] Classified each step as CPU-bound or blocking.
+- [ ] Understood that non-Async continuations may run on the completing or caller thread.
+- [ ] Passed explicit executors to async stages where execution placement needs control.
+- [ ] Separated blocking I/O from pools dedicated to CPU-bound work.
+- [ ] Avoided waiting on child futures with `get()` or `join()` inside the same bounded executor.
+- [ ] Used `thenCompose`, `thenCombine`, or `allOf` to express dependencies.
+- [ ] Set queue and concurrency limits matching downstream resources.
+- [ ] Configured timeouts at both the future layer and the I/O API layer.
+- [ ] Understood ManagedBlocker as a conditional support mechanism, not a general fix.
+- [ ] Considered virtual threads for blocking I/O on JDK 21+.
+- [ ] Properly shut down application-owned executors.
+- [ ] Measured queue wait, execution time, rejections, and end-to-end latency.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - [Java SE 25 API: CompletableFuture](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
 - [Java SE 25 API: ExecutorService](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ExecutorService.html)
 - [Java SE 25 API: ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
 - [Java SE 25 API: ForkJoinPool](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ForkJoinPool.html)
 - [JEP 444: Virtual Threads](https://openjdk.org/jeps/444)
-

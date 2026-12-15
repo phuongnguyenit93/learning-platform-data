@@ -1,88 +1,88 @@
-# Chuỗi biểu diễn có giá trị thay thế khi null với `Objects.toString`
+# String Representation with a Fallback Value on Null Using `Objects.toString`
 
-## 1. Mục tiêu của bài
+## 1. Lesson objectives
 
-Khi hiển thị một thuộc tính hoặc đối tượng có thể vắng mặt, ứng dụng thường muốn một chuỗi dễ hiểu như `"(chưa có)"`, `"N/A"` hoặc `"-"` thay vì chữ `"null"` mặc định. Từ **Java 7**, class tiện ích `java.util.Objects` cung cấp phương thức:
+When displaying a property or object that may be absent, an application often wants a readable string such as `"(not available)"`, `"N/A"`, or `"-"` instead of the default `"null"` text. Since **Java 7**, the `java.util.Objects` utility class provides the method:
 
 ~~~java
 public static String toString(Object o, String nullDefault)
 ~~~
 
-Phương thức này biến một **tham chiếu đối tượng** thành chuỗi bằng cách gọi `o.toString()` nếu đối tượng không `null`; **chỉ khi chính `o` bằng `null`**, nó trả lại tham số thứ hai `nullDefault`. Đây là API vẫn có trong các phiên bản Java hiện hành, phù hợp để tạo văn bản hiển thị, thông báo hoặc nhãn đơn giản với chính sách thay thế rõ ràng.
+This method converts an **object reference** into a string by calling `o.toString()` if the object is non-`null`; **only when `o` itself is `null`** does it return the second parameter `nullDefault`. This API remains present in current Java versions and is suited for creating display text, messages, or simple labels with an explicit replacement policy.
 
-Sau khi học, bạn cần:
+After this lesson, you should be able to:
 
-1. Hiểu đúng hai nhánh xử lý của `Objects.toString(o, nullDefault)`.
-2. Phân biệt nó với `Objects.toString(o)`, `String.valueOf(Object)` và gọi `o.toString()` trực tiếp.
-3. Biết rằng **`null` khác chuỗi rỗng `""`**, và fallback **không được dùng** chỉ vì chuỗi kết quả rỗng.
-4. Hiểu rằng `nullDefault` có thể là `null`; phương thức **không cam kết luôn trả về chuỗi khác `null`**.
-5. Phân biệt **tham chiếu đối tượng là `null`** với **một đối tượng không `null` nhưng implementation `toString()` bị lỗi hoặc trả về `null`**.
-6. Hiểu thời điểm đánh giá biểu thức fallback, lựa chọn tạo fallback đắt tiền, và giới hạn khi dùng ở log, API, báo cáo.
-7. Viết chương trình Java 17+ có thể biên dịch, đọc đúng stdout và tránh các hiểu nhầm từ Java cũ không còn cần thiết.
+1. Understand both execution branches of `Objects.toString(o, nullDefault)`.
+2. Distinguish it from `Objects.toString(o)`, `String.valueOf(Object)`, and calling `o.toString()` directly.
+3. Know that **`null` differs from the empty string `""`**, and the fallback is **not used** merely because the resulting string is empty.
+4. Understand that `nullDefault` can itself be `null`; the method **does not promise to always return a non-`null` string**.
+5. Distinguish **an object reference being `null`** from **a non-`null` object whose `toString()` implementation fails or returns `null`**.
+6. Understand when the fallback expression is evaluated, options for creating expensive fallbacks, and limitations when used in logs, APIs, and reports.
+7. Write compilable Java 17+ programs, read stdout accurately, and avoid misconceptions from older Java no longer needed.
 
-**Bối cảnh phiên bản:** `java.util.Objects` và hai overload `toString` có từ **Java 7**; bài dùng cú pháp Java 17+ cho ví dụ thực thi nhưng chỉ tập trung kiến thức vẫn áp dụng hiện nay. Nguồn xác nhận: [Java SE 7 API — `Objects`](https://docs.oracle.com/javase/7/docs/api/java/util/Objects.html) và [Java SE 26 API — `Objects`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html).
+**Version context:** `java.util.Objects` and both `toString` overloads have existed since **Java 7**; the lesson uses Java 17+ syntax for runnable examples while focusing only on knowledge that still applies today. Verification sources: [Java SE 7 API — `Objects`](https://docs.oracle.com/javase/7/docs/api/java/util/Objects.html) and [Java SE 26 API — `Objects`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html).
 
-## 2. Hợp đồng của `Objects.toString(Object, String)`
+## 2. Contract of `Objects.toString(Object, String)`
 
-Đọc lời gọi:
-
-~~~java
-String label = Objects.toString(value, "(chưa có)");
-~~~
-
-Đây là **một dòng minh họa** trong phương thức có `value` đã khai báo và `import java.util.Objects;`. Nó có hai tham số:
-
-- `value`: **tham chiếu đối tượng** cần lấy biểu diễn chuỗi; có thể mang kiểu `String`, `Integer`, class miền nghiệp vụ hoặc bất kỳ subtype nào của `Object`.
-- `"(chưa có)"`: giá trị **dự phòng khi tham chiếu `value` bằng `null`**. Đây là một `String` và có thể là biến, kết quả của một biểu thức, hoặc chính `null`.
-
-Ngữ nghĩa quan sát được tương đương với biểu thức:
+Read the call:
 
 ~~~java
-String label = (value != null) ? value.toString() : "(chưa có)";
+String label = Objects.toString(value, "(not available)");
 ~~~
 
-Đây là **minh họa trong một phương thức**, không phải file Java hoàn chỉnh. Hãy đọc đúng điều kiện: Java kiểm tra `value != null`, **không kiểm tra** `value.toString() != null`.
+This is an **illustrative line** inside a method with `value` already declared and `import java.util.Objects;`. It takes two parameters:
 
-| Đầu vào `o` | `nullDefault` | Kết quả của `Objects.toString(o, nullDefault)` |
+- `value`: the **object reference** whose string representation is needed; it can be of type `String`, `Integer`, a domain class, or any subtype of `Object`.
+- `"(not available)"`: the **fallback value when the `value` reference is `null`**. This is a `String` and can be a variable, the result of an expression, or `null` itself.
+
+The observable semantics are equivalent to the expression:
+
+~~~java
+String label = (value != null) ? value.toString() : "(not available)";
+~~~
+
+This is an **illustration inside a method**, not a complete Java file. Read the condition carefully: Java checks `value != null`; it **does not check** `value.toString() != null`.
+
+| Input `o` | `nullDefault` | Result of `Objects.toString(o, nullDefault)` |
 | --- | --- | --- |
-| `null` | `"(chưa có)"` | `"(chưa có)"` |
-| `null` | `""` | Chuỗi rỗng `""` |
-| `null` | `null` | Tham chiếu `null` |
-| `"Java"` | `"(chưa có)"` | `"Java"` |
-| `""` | `"(chưa có)"` | Chuỗi rỗng `""` |
+| `null` | `"(not available)"` | `"(not available)"` |
+| `null` | `""` | Empty string `""` |
+| `null` | `null` | `null` reference |
+| `"Java"` | `"(not available)"` | `"Java"` |
+| `""` | `"(not available)"` | Empty string `""` |
 | `Integer.valueOf(0)` | `"-"` | `"0"` |
-| Đối tượng `Product` có `toString()` trả `"Product(A7)"` | `"-"` | `"Product(A7)"` |
+| `Product` object whose `toString()` returns `"Product(A7)"` | `"-"` | `"Product(A7)"` |
 
-**Ghi nhớ:** fallback chỉ phụ thuộc việc **tham chiếu ở tham số đầu tiên là `null`**. Phương thức không tự hiểu nghiệp vụ “thiếu”, không bỏ khoảng trắng, không coi `0`, `false` hay `""` là dữ liệu vắng mặt.
+**Remember:** the fallback depends solely on **the first parameter reference being `null`**. The method does not infer domain "missingness", does not trim whitespace, and does not treat `0`, `false`, or `""` as absent data.
 
-### 2.1. Phương thức thuộc `Objects`, không thuộc `Object`
+### 2.1. The method belongs to `Objects`, not `Object`
 
-Lời gọi chuẩn là:
+The standard call is:
 
 ~~~java
-java.util.Objects.toString(value, "(chưa có)");
+java.util.Objects.toString(value, "(not available)");
 ~~~
 
-Hoặc có import:
+Or with an import:
 
 ~~~java
 import java.util.Objects;
 
-// Trong phương thức:
-String label = Objects.toString(value, "(chưa có)");
+// Inside a method:
+String label = Objects.toString(value, "(not available)");
 ~~~
 
-Đây là **đoạn minh họa** chứ không phải class độc lập. Không có overload `value.toString("(chưa có)")` trên `Object`: method instance `Object.toString()` **không có tham số fallback**. Và không được gọi `value.toString()` trước khi kiểm tra `value` nếu có khả năng `null`.
+This is an **illustrative snippet**, not a standalone class. There is no `value.toString("(not available)")` overload on `Object`: the instance method `Object.toString()` **has no fallback parameter**. And you must not call `value.toString()` before checking `value` if it might be `null`.
 
-### 2.2. Kết quả là chuỗi biểu diễn, không phải đối tượng mới
+### 2.2. The result is a string representation, not a new object
 
-`Objects.toString(o, fallback)` trả `String`, **không** thay đổi `o` và **không** biến một biến `null` thành đối tượng khác. Nếu `o` không `null`, việc định dạng phụ thuộc vào `o.toString()`. Nếu `o` là `Integer`, bạn nhận chữ số; nếu `o` là một class tự viết, bạn nhận biểu diễn do class ấy quyết định.
+`Objects.toString(o, fallback)` returns a `String`; it **does not** modify `o` and **does not** turn a `null` variable into another object. If `o` is non-`null`, formatting depends on `o.toString()`. If `o` is an `Integer`, you get digits; if `o` is a custom class, you get whatever representation that class decides.
 
-Không dùng kết quả này để thay cho bước **kiểm tra dữ liệu đầu vào**, **giải mã JSON**, **escape HTML**, hoặc **chuyển đổi sang đối tượng nghiệp vụ**. Đây chỉ là một tiện ích biểu diễn chuỗi.
+Do not use this result in place of **input data validation**, **JSON decoding**, **HTML escaping**, or **converting to domain objects**. It is strictly a string-representation utility.
 
-## 3. Ví dụ Java 17+: đối tượng thật, đối tượng null, chuỗi rỗng và số 0
+## 3. Java 17+ example: real object, null object, empty string, and zero
 
-Tạo file `ObjectsToStringDemo.java`:
+Create the file `ObjectsToStringDemo.java`:
 
 ~~~java
 import java.util.Objects;
@@ -118,14 +118,14 @@ public class ObjectsToStringDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ~~~bash
 javac --release 17 ObjectsToStringDemo.java
 java ObjectsToStringDemo
 ~~~
 
-Stdout **chính xác**:
+**Exact** stdout:
 
 ~~~text
 current=Product(A7)
@@ -134,19 +134,19 @@ empty=
 zero=0
 ~~~
 
-Giải thích theo từng dòng:
+Line-by-line explanation:
 
-1. `current` khác `null` nên Java gọi `current.toString()`; class `Product` chủ động trả biểu diễn `Product(A7)`. Fallback bị bỏ qua về **giá trị kết quả**.
-2. `missing` là tham chiếu `null`; Java trả `"(missing)"` và **không gọi method trên `null`**.
-3. `empty` khác `null` mặc dù nội dung có độ dài 0. Kết quả vẫn là `""`, nên sau dấu `=` không có chữ nào.
-4. Literal số `0` được boxing thành giá trị kiểu `Integer` để truyền vào tham số `Object`; `Integer.toString()` trả `"0"`. Không thay bằng fallback vì số 0 là một giá trị hợp lệ.
-5. Không có annotation, ép kiểu, dependency hoặc thư viện bên ngoài. Chỉ cần JDK phù hợp và file đúng tên.
+1. `current` is non-`null`, so Java invokes `current.toString()`; the `Product` class explicitly returns the representation `Product(A7)`. The fallback is ignored as far as the **result value** is concerned.
+2. `missing` is a `null` reference; Java returns `"(missing)"` and **does not invoke a method on `null`**.
+3. `empty` is non-`null` even though its content has length 0. The result remains `""`, so nothing appears after `=`.
+4. Numeric literal `0` is boxed into an `Integer` value to pass to the `Object` parameter; `Integer.toString()` returns `"0"`. It is not replaced by the fallback because 0 is a valid value.
+5. No annotations, casts, dependencies, or external libraries are needed. Only a suitable JDK and properly named file are required.
 
-**Sai lầm thường gặp:** thấy dòng `empty=` rồi kết luận fallback “không hoạt động”. Thực ra fallback chỉ hoạt động **khi tham chiếu null**, không phải khi `String.isEmpty()` trả `true`.
+**Common mistake:** seeing the line `empty=` and concluding the fallback "didn't work". In reality, the fallback only activates **when the reference is null**, not when `String.isEmpty()` returns `true`.
 
-## 4. So sánh ba cách chuyển đối tượng thành chuỗi
+## 4. Comparing three ways to convert an object to a string
 
-Có ba biểu thức rất giống nhau nhưng chính sách `null` khác nhau:
+Three very similar expressions have different `null` policies:
 
 ~~~java
 Objects.toString(value)
@@ -154,20 +154,20 @@ Objects.toString(value, "(missing)")
 String.valueOf(value)
 ~~~
 
-Đây là ba **biểu thức minh họa**, không phải câu lệnh Java độc lập. Với biến `value` được khai báo có kiểu `Object`:
+These are three **illustrative expressions**, not standalone Java statements. Given a variable `value` declared with type `Object`:
 
-| Biểu thức | Khi `value == null` | Khi `value != null` |
+| Expression | When `value == null` | When `value != null` |
 | --- | --- | --- |
-| `Objects.toString(value)` | Trả **chuỗi ký tự** `"null"` | Gọi `value.toString()` |
-| `Objects.toString(value, "(missing)")` | Trả chuỗi do bạn chỉ định `"(missing)"` | Gọi `value.toString()` |
-| `String.valueOf(value)` | Trả **chuỗi ký tự** `"null"` | Gọi `value.toString()` |
-| `value.toString()` | **Ném `NullPointerException`** | Gọi `value.toString()` |
+| `Objects.toString(value)` | Returns **the literal string** `"null"` | Calls `value.toString()` |
+| `Objects.toString(value, "(missing)")` | Returns your specified string `"(missing)"` | Calls `value.toString()` |
+| `String.valueOf(value)` | Returns **the literal string** `"null"` | Calls `value.toString()` |
+| `value.toString()` | **Throws `NullPointerException`** | Calls `value.toString()` |
 
-Nếu cần hiển thị chữ `"null"` đúng nghĩa, các phiên bản một tham số vẫn có thể hợp lý. Nếu muốn biểu diễn mang ý nghĩa người dùng như `"(missing)"`, hãy chỉ định rõ `nullDefault`.
+If displaying the literal text `"null"` is actually desired, the single-parameter versions can still make sense. If a user-facing representation like `"(missing)"` is wanted, explicitly specify `nullDefault`.
 
-### 4.1. Chương trình so sánh kết quả
+### 4.1. Program comparing the outputs
 
-Tạo file `NullComparisonDemo.java`:
+Create the file `NullComparisonDemo.java`:
 
 ~~~java
 import java.util.Objects;
@@ -206,71 +206,71 @@ emptyFallback=true
 nonnull=7
 ~~~
 
-Điểm đáng chú ý: `one=null` và `valueOf=null` đều in bốn ký tự `n-u-l-l`; chúng **không** chứng minh các method trả một tham chiếu `null`. Trái lại, dòng `actualNull=true` là phép kiểm tra trực tiếp cho thấy `Objects.toString(value, null)` thực sự trả **tham chiếu `null`**.
+Noteworthy detail: `one=null` and `valueOf=null` both print the four characters `n-u-l-l`; they **do not** prove the methods returned a `null` reference. Conversely, the line `actualNull=true` is a direct check demonstrating that `Objects.toString(value, null)` actually returned **a `null` reference**.
 
-Muốn phân biệt chắc chắn hai trường hợp, hãy kiểm tra `result == null` hoặc áp dụng test cụ thể, đừng chỉ `println(result)` vì `println(String)` cũng có thể hiển thị `"null"` cho tham chiếu null.
+To reliably distinguish the two cases, check `result == null` or apply an explicit test rather than relying solely on `println(result)`, because `println(String)` can also display `"null"` for a null reference.
 
-### 4.2. Cẩn thận với overload của `String.valueOf`
+### 4.2. Be careful with `String.valueOf` overloads
 
-`String.valueOf` có nhiều overload, bao gồm `String.valueOf(Object)` và `String.valueOf(char[])`. Khi so sánh hai API, tốt nhất dùng **biến kiểu `Object`** như ví dụ trên để bảo đảm gọi đúng overload dành cho Object. Một literal `null` không có kiểu tường minh có thể tham gia **overload resolution** theo quy tắc khác; không nên lấy `String.valueOf(null)` làm mẫu kiểm tra tương đương với `String.valueOf((Object) null)`.
+`String.valueOf` has multiple overloads, including `String.valueOf(Object)` and `String.valueOf(char[])`. When comparing the two APIs, it is best to use an **`Object`-typed variable** as in the example above to guarantee calling the `Object` overload. An untyped `null` literal participates in **overload resolution** under different rules; do not use `String.valueOf(null)` as a test sample equivalent to `String.valueOf((Object) null)`.
 
-Với `Objects.toString`, cũng nên viết code rõ kiểu giá trị thực tế thay vì chỉ dựa vào ví dụ thiếu ngữ cảnh.
+Even with `Objects.toString`, write code with clear actual value types rather than relying on contextless snippets.
 
-## 5. `nullDefault` có thể là null — và điều này có ý nghĩa
+## 5. `nullDefault` can be null — and what that means
 
-Tên tham số **`nullDefault`** mô tả *trường hợp sử dụng*, không phải một bảo đảm rằng nó phải khác `null`. API `Objects.toString(Object, String)` không tự ép fallback thành chuỗi non-null. Câu lệnh:
+The parameter name **`nullDefault`** describes *its use case*, not a guarantee that it must be non-`null`. The `Objects.toString(Object, String)` API does not force the fallback to be a non-null string. The statement:
 
 ~~~java
 String result = Objects.toString(null, null);
 ~~~
 
-hợp lệ; biến `result` nhận **`null`**. Điều đó khác `Objects.toString(null)`, là overload một tham số và trả chuỗi ký tự `"null"`.
+is valid; the `result` variable receives **`null`**. This differs from `Objects.toString(null)`, which is the single-parameter overload and returns the literal string `"null"`.
 
-**Khuyến nghị khi hiển thị:** Nếu yêu cầu chức năng là “luôn có nhãn người dùng đọc được khi thiếu đối tượng”, hãy truyền một chuỗi fallback **khác `null`**:
+**Display recommendation:** If the functional requirement is "always have a human-readable label when the object is missing", pass a **non-`null`** fallback string:
 
 ~~~java
-String displayName = Objects.toString(name, "(chưa có tên)");
+String displayName = Objects.toString(name, "(unnamed)");
 ~~~
 
-Đây là đoạn minh họa có `name` đã khai báo. Việc truyền `null` làm fallback chỉ nên diễn ra khi caller **cố ý cho phép kết quả nullable** và đã xử lý nhánh đó.
+This is an illustrative snippet with `name` already declared. Passing `null` as a fallback should only occur when the caller **intentionally permits a nullable result** and handles that branch.
 
-### 5.1. Fallback không tự chuẩn hóa dữ liệu
+### 5.1. Fallback does not automatically normalize data
 
-Các giá trị sau đều **không** kích hoạt fallback vì bản thân chúng không null:
+None of the following values trigger the fallback because they are not null themselves:
 
-- `""`: chuỗi có độ dài 0.
-- `"   "`: chuỗi gồm toàn khoảng trắng.
-- `0` hoặc `0.0`: số bằng 0.
-- `false`: giá trị boolean hợp lệ.
-- `"null"`: chuỗi chứa chữ `null`, khác tham chiếu null.
-- Một object có `toString()` trả `""`: đây vẫn là kết quả của `toString()`.
+- `""`: a zero-length string.
+- `"   "`: a whitespace-only string.
+- `0` or `0.0`: numbers equal to zero.
+- `false`: a valid boolean value.
+- `"null"`: a string containing the word `null`, distinct from a null reference.
+- An object whose `toString()` returns `""`: that is still the result of `toString()`.
 
-Nếu nghiệp vụ định nghĩa “vắng mặt” bao gồm **rỗng**, **chỉ toàn khoảng trắng** hoặc một giá trị sentinel, cần viết chính sách riêng để kiểm tra các trường hợp đó, không kỳ vọng `Objects.toString` xử lý thay.
+If business logic defines "absent" to include **empty**, **whitespace-only**, or a sentinel value, write a separate policy to check those cases rather than expecting `Objects.toString` to handle them.
 
-Ví dụ **đoạn trong phương thức** có `String input`:
+Example **snippet inside a method** with `String input`:
 
 ~~~java
 String display = (input == null || input.isBlank())
-        ? "(chưa có)"
+        ? "(not available)"
         : input;
 ~~~
 
-`String.isBlank()` được bổ sung từ **Java 11**, nên dùng được trên Java 17+; đây **không** phải một tính năng Java 7. Nó kiểm tra chính sách “null hoặc blank”, hoàn toàn khác hợp đồng cơ bản của `Objects.toString`. Nếu cần giữ nguyên khoảng trắng hợp lệ, đừng dùng `isBlank()` một cách cơ học.
+`String.isBlank()` was added in **Java 11**, so it works in Java 17+; it is **not** a Java 7 feature. It checks the "null or blank" policy, which is completely different from the basic contract of `Objects.toString`. If valid whitespace must be preserved, do not use `isBlank()` mechanically.
 
-## 6. Một trường hợp tinh tế: object không null nhưng `toString()` trả null hoặc ném lỗi
+## 6. A subtle case: non-null object whose `toString()` returns null or throws
 
-Javadoc `Object.toString()` của Java hiện hành quy định rằng tuân thủ hợp đồng method này nghĩa là **trả một kết quả không null**. Tuy nhiên, một class tự viết **vẫn có thể vi phạm hợp đồng** bằng cách override `toString()` rồi trả `null`, hoặc ném exception.
+Current Java Javadoc for `Object.toString()` states that adhering to this method's contract means **returning a non-null result**. However, a custom class **can still violate the contract** by overriding `toString()` to return `null`, or by throwing an exception.
 
-Với `Objects.toString(o, fallback)`:
+With `Objects.toString(o, fallback)`:
 
-- Nếu `o != null`, phương thức **gọi `o.toString()`**.
-- Nếu override bị lỗi và trả `null`, kết quả có thể là **null thật**, dù `fallback` không null.
-- Nếu override ném `RuntimeException`, exception vẫn được **lan truyền**; `Objects.toString` không phải khối `try/catch`.
-- Fallback **không được thử lại** chỉ vì `toString()` trả null hoặc ném lỗi.
+- If `o != null`, the method **calls `o.toString()`**.
+- If the override is buggy and returns `null`, the result can be **an actual null**, even if `fallback` is non-null.
+- If the override throws a `RuntimeException`, the exception **propagates**; `Objects.toString` is not a `try/catch` block.
+- The fallback **is not retried** simply because `toString()` returned null or threw an error.
 
-### 6.1. Chương trình kiểm chứng điều kiện biên
+### 6.1. Program verifying edge conditions
 
-Tạo file `FallbackEdgeDemo.java`:
+Create the file `FallbackEdgeDemo.java`:
 
 ~~~java
 import java.util.Objects;
@@ -319,9 +319,9 @@ badResultNull=true
 error=broken
 ~~~
 
-Đây là chương trình **cố ý mô tả implementation sai hợp đồng** để thấy giới hạn của tiện ích. Không nên viết `toString()` trả null trong code sản phẩm. Khi custom class cần chuỗi biểu diễn, hãy trả một `String` hợp lệ ngay cả khi một thuộc tính bên trong là null.
+This program **intentionally demonstrates contract-violating implementations** to show the utility's limits. Never write `toString()` returning null in production code. When a custom class needs a string representation, return a valid `String` even if an internal property is null.
 
-Ví dụ cách override tốt hơn khi thuộc tính `code` có thể null:
+Example of a better override when the `code` property can be null:
 
 ~~~java
 @Override
@@ -330,19 +330,19 @@ public String toString() {
 }
 ~~~
 
-Đây là **phương thức đặt bên trong class** có field `code` và import `java.util.Objects`. Nó tạo biểu diễn không null trong trường hợp field `code` null, nếu các đoạn còn lại là chuỗi hằng. Dùng `Objects.toString` để xử lý **field nullable** bên trong một `toString()` có thể giúp class tuân thủ hợp đồng.
+This is a **method placed inside a class** with a `code` field and `import java.util.Objects`. It produces a non-null representation when the `code` field is null, provided the remaining pieces are constant strings. Using `Objects.toString` to handle **nullable fields** inside a `toString()` helps the class obey its contract.
 
-Nguồn: [Object.toString(), Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html#toString()).
+Source: [Object.toString(), Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html#toString()).
 
-### 6.2. Không biến lỗi bất thường thành dữ liệu hợp lệ một cách thiếu kiểm soát
+### 6.2. Do not turn abnormal errors into valid data unchecked
 
-Nếu code bên thứ ba có `toString()` ném exception, tốt hơn là sửa implementation hoặc bao lỗi ở ranh giới đúng thiết kế thay vì dùng fallback như một cơ chế nuốt lỗi. Fallback của `Objects.toString` chỉ dành cho **tham chiếu null**, không phải **ngoại lệ**. Một biểu diễn lỗi được âm thầm thay bằng `"(missing)"` có thể che giấu sự cố sản phẩm.
+If third-party code has a `toString()` that throws an exception, it is better to fix the implementation or handle the error at the properly designed boundary rather than using a fallback as an error-swallowing mechanism. The fallback of `Objects.toString` is only for **null references**, not **exceptions**. A failing representation silently replaced with `"(missing)"` can hide production incidents.
 
-## 7. Biểu thức fallback được đánh giá trước khi gọi method
+## 7. The fallback expression is evaluated before the method call
 
-Một điểm dễ ảnh hưởng hiệu năng: Java **đánh giá các đối số của lời gọi phương thức trước khi gọi phương thức**. `Objects.toString(value, createDefault())` không phải API lazy. Dù `value` khác null, biểu thức `createDefault()` **vẫn được thực hiện** để tạo tham số thứ hai.
+A point that easily affects performance: Java **evaluates method call arguments before invoking the method**. `Objects.toString(value, createDefault())` is not a lazy API. Even when `value` is non-null, the expression `createDefault()` **still executes** to produce the second parameter.
 
-Tạo file `DefaultEvaluationDemo.java`:
+Create the file `DefaultEvaluationDemo.java`:
 
 ~~~java
 import java.util.Objects;
@@ -375,7 +375,7 @@ javac --release 17 DefaultEvaluationDemo.java
 java DefaultEvaluationDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 prepare-default
@@ -385,24 +385,24 @@ lazy=(missing)
 lazyKnown=ready
 ~~~
 
-Phân tích:
+Analysis:
 
-1. Dòng đầu tiên gọi `computeDefault()`, in `prepare-default`, **dù `known` khác null**; kết quả cuối của `Objects.toString` vẫn là `ready`.
-2. Ở biểu thức ba ngôi với `absent == null`, Java chỉ đánh giá nhánh fallback, nên in `prepare-default` rồi `lazy=(missing)`.
-3. Với `known != null`, biểu thức ba ngôi chỉ đánh giá nhánh `known.toString()`; **không** có dòng `prepare-default` thứ ba.
-4. Sự khác biệt có thể quan trọng nếu fallback phải tra cứu dữ liệu, định dạng phức tạp hoặc có tác dụng phụ.
+1. The first line calls `computeDefault()`, printing `prepare-default`, **even though `known` is non-null**; the final result of `Objects.toString` is still `ready`.
+2. In the ternary expression with `absent == null`, Java only evaluates the fallback branch, printing `prepare-default` and then `lazy=(missing)`.
+3. With `known != null`, the ternary expression only evaluates the `known.toString()` branch; there is **no** third `prepare-default` line.
+4. The difference can matter if the fallback performs a data lookup, complex formatting, or has side effects.
 
-**Cách chọn:**
+**How to choose:**
 
-- Fallback là chuỗi hằng đơn giản như `"(missing)"`: dùng `Objects.toString(value, "(missing)")` cho ngắn gọn và dễ đọc.
-- Fallback là biểu thức tốn chi phí hoặc cần thực hiện **chỉ khi null**: dùng điều kiện có kiểm tra null, hoặc tổ chức helper riêng với ngữ nghĩa lazy rõ ràng.
-- Không giả định Java tự bỏ qua phép tính ở tham số `nullDefault` vì method có logic chọn nhánh bên trong. Thứ tự đánh giá đối số là quy tắc ngôn ngữ, khác với logic bên trong method.
+- Fallback is a simple string constant like `"(missing)"`: use `Objects.toString(value, "(missing)")` for brevity and readability.
+- Fallback is an expensive expression or must run **only when null**: use a null-checking conditional, or structure a helper with explicit lazy semantics.
+- Do not assume Java skips computing the `nullDefault` argument because the method branches internally. Argument evaluation order is a language rule, separate from internal method logic.
 
-**Khác biệt với `Objects.requireNonNullElseGet`:** API Java 9+ đó nhận `Supplier` để lấy **đối tượng** không null khi tham số gốc null. Nó không phải overload lazy của `Objects.toString` và không có cùng chính sách chuyển đổi chuỗi. Chỉ chọn khi hợp đồng đúng là trả một đối tượng non-null; đừng lạm dụng để thay một dòng hiển thị.
+**Difference from `Objects.requireNonNullElseGet`:** That Java 9+ API accepts a `Supplier` to obtain a non-null **object** when the original parameter is null. It is not a lazy overload of `Objects.toString` and does not share the same string-conversion policy. Choose it only when the contract actually calls for returning a non-null object; do not misuse it to replace a display line.
 
-## 8. Ứng dụng: tạo nhãn hiển thị nhất quán
+## 8. Application: creating consistent display labels
 
-Ví dụ có nhiều trường dữ liệu có thể bị thiếu. Thay vì viết cùng một điều kiện null cho mọi chỗ hiển thị, bạn có thể định nghĩa helper trả nhãn có fallback rõ ràng:
+Suppose multiple data fields can be missing. Instead of writing the same null condition at every display site, you can define a helper returning a label with a clear fallback:
 
 ~~~java
 static String display(Object value) {
@@ -410,11 +410,11 @@ static String display(Object value) {
 }
 ~~~
 
-Đây là **phương thức đặt trong class** đã import `Objects`; nó không phải chương trình độc lập. Lợi ích là thống nhất ngôn ngữ hiển thị và giảm lỗi gọi `toString()` trên tham chiếu null.
+This is a **method placed in a class** that imports `Objects`; it is not a standalone program. Its benefit is standardizing display wording and reducing `toString()` calls on null references.
 
-### 8.1. Chương trình đầy đủ
+### 8.1. Complete program
 
-Tạo file `DisplayLabelDemo.java`:
+Create the file `DisplayLabelDemo.java`:
 
 ~~~java
 import java.util.Objects;
@@ -452,11 +452,11 @@ noteEmpty=true
 number=42
 ~~~
 
-**Giới hạn cần biết:** Phương thức nhận `Object` rất tiện cho hiển thị đơn giản nhưng có thể khiến API lỏng về kiểu. Nếu một lĩnh vực nghiệp vụ yêu cầu nhãn `String`, có thể khai báo `static String displayName(String name)` để chữ ký rõ hơn. Và đừng dùng một nhãn chung cho mọi trường nếu yêu cầu giao diện cần phân biệt “chưa nhập”, “không áp dụng”, “đã bị xóa” hoặc “ẩn vì không có quyền”.
+**Known limitation:** A method taking `Object` is convenient for simple display, but can make the API loosely typed. If a domain area requires a `String` label, you can declare `static String displayName(String name)` for a clearer signature. Also avoid using one generic label for every field if UI requirements must distinguish "not entered", "not applicable", "deleted", or "hidden due to permissions".
 
-### 8.2. Dùng với collection trên Java 17+
+### 8.2. Using with collections on Java 17+
 
-Khi tạo danh sách nhãn từ các giá trị có thể null:
+When building a list of labels from potentially null values:
 
 ~~~java
 List<Object> values = Arrays.asList("Java", null, 7, "");
@@ -465,17 +465,17 @@ List<String> labels = values.stream()
         .toList();
 ~~~
 
-Đây là **đoạn trong phương thức** với import `java.util.List`, `java.util.Arrays`, `java.util.Objects`. `Stream.toList()` có từ **Java 16**, nên mẫu này dùng với Java 17+ chứ không phải Java 7. Kết quả về mặt nội dung là danh sách `["Java", "(missing)", "7", ""]`. Thứ tự được giữ vì đây là stream tuần tự từ list có thứ tự.
+This is a **snippet inside a method** importing `java.util.List`, `java.util.Arrays`, and `java.util.Objects`. `Stream.toList()` has existed since **Java 16**, so this pattern targets Java 17+ rather than Java 7. The resulting list content is `["Java", "(missing)", "7", ""]`. Order is preserved because this is a sequential stream from an ordered list.
 
-**Cần phân biệt:** `List.of("Java", null)` không cho phép phần tử null và sẽ ném `NullPointerException` khi tạo list; vì vậy ở ví dụ có dữ liệu null, dùng `Arrays.asList(...)` hoặc nguồn nullable hợp lệ. Chính sách null của collection **độc lập** với `Objects.toString`.
+**Important distinction:** `List.of("Java", null)` does not allow null elements and will throw `NullPointerException` upon list creation; therefore, in this example with null data, `Arrays.asList(...)` or a valid nullable source is used. A collection's null policy is **independent** of `Objects.toString`.
 
-## 9. So với `Objects.requireNonNullElse` (Java 9+)
+## 9. Compared with `Objects.requireNonNullElse` (Java 9+)
 
-Một phương thức khác của `Objects`, `Objects.requireNonNullElse(obj, defaultObj)`, có vẻ giống vì cùng dùng giá trị dự phòng. Nhưng nó giải quyết **bài toán khác**:
+Another method on `Objects`, `Objects.requireNonNullElse(obj, defaultObj)`, looks similar because it also takes a fallback value. However, it solves a **different problem**:
 
-- `Objects.toString(o, nullDefault)` luôn có kiểu trả về khai báo là **`String`**, không yêu cầu fallback non-null và gọi `o.toString()` nếu object có mặt.
-- `Objects.requireNonNullElse(obj, defaultObj)` (Java 9+) trả về **một object kiểu generic T**, chọn object đầu nếu khác null và object dự phòng nếu null; nó **yêu cầu kết quả không null** và từ chối fallback null bằng `NullPointerException` khi cần dùng fallback.
-- Một bên phục vụ **biểu diễn chuỗi**; một bên phục vụ **thay thế đối tượng**. Không tự đổi API chỉ vì cùng có chữ “null”.
+- `Objects.toString(o, nullDefault)` always has a declared return type of **`String`**, does not require a non-null fallback, and calls `o.toString()` if the object is present.
+- `Objects.requireNonNullElse(obj, defaultObj)` (Java 9+) returns **an object of generic type T**, picking the first object if non-null and the fallback object if null; it **requires a non-null result** and rejects a null fallback with `NullPointerException` when the fallback is needed.
+- One serves **string representation**; the other serves **object substitution**. Do not swap APIs merely because both have "null" in their signatures.
 
 File `RequireNonNullComparisonDemo.java`:
 
@@ -519,21 +519,21 @@ nullDefaultRejected=true
 nullAllowed=true
 ~~~
 
-Hai dòng đầu **hiển thị giống nhau trong trường hợp hai biến đều là String**. Tuy nhiên, chúng không chứng minh hai method tương đương với đối tượng khác: `requireNonNullElse` trả lại một đối tượng, còn `toString` tạo biểu diễn chuỗi. Dòng cuối cho thấy chính sách fallback null khác nhau.
+The first two lines **display the same output in the case where both variables are Strings**. However, they do not prove the two methods are equivalent for other objects: `requireNonNullElse` returns an object, whereas `toString` produces a string representation. The last line shows their differing null-fallback policies.
 
-**Khi nào dùng gì?**
+**When to use which?**
 
-| Mục tiêu | Phương thức phù hợp |
+| Goal | Suitable method |
 | --- | --- |
-| Muốn nhãn chuỗi thay thế khi object null | `Objects.toString(o, "(missing)")` |
-| Muốn giữ object gốc hoặc thay bằng object khác nếu null | `Objects.requireNonNullElse(o, fallbackObject)` (Java 9+) |
-| Muốn fallback object tạo chậm khi cần | `Objects.requireNonNullElseGet(o, supplier)` (Java 9+), với hợp đồng non-null |
-| Muốn chuỗi thay thế khi string null hoặc blank | Kiểm tra `null` và `isBlank()` theo yêu cầu nghiệp vụ, không chỉ `Objects.toString` |
-| Muốn ném lỗi khi object null vì null là vi phạm hợp đồng | `Objects.requireNonNull(o)` và xử lý đúng tầng |
+| Want a replacement string label when object is null | `Objects.toString(o, "(missing)")` |
+| Want to keep the original object or substitute another object if null | `Objects.requireNonNullElse(o, fallbackObject)` (Java 9+) |
+| Want a lazily created fallback object when needed | `Objects.requireNonNullElseGet(o, supplier)` (Java 9+), with non-null contract |
+| Want a replacement string when string is null or blank | Check `null` and `isBlank()` per business requirements, not just `Objects.toString` |
+| Want to throw an error when object is null because null violates contract | `Objects.requireNonNull(o)` and handle at the right layer |
 
-## 10. Dùng trong `toString()` của class miền nghiệp vụ
+## 10. Using inside `toString()` of domain classes
 
-Một class miền nghiệp vụ thường muốn tạo chuỗi dễ đọc khi một vài **field bên trong** có thể null. Bạn có thể đưa logic fallback vào chính method `toString()`:
+A domain class often wants to produce a readable string when some **internal fields** may be null. You can place the fallback logic inside its `toString()` method:
 
 ~~~java
 import java.util.Objects;
@@ -558,57 +558,57 @@ final class CustomerSummary {
 }
 ~~~
 
-Đây là **đoạn khai báo class bổ trợ**, không có `main`; muốn chạy phải tạo đối tượng và in kết quả trong một class chạy riêng. Ví dụ:
+This is a **supporting class declaration** without `main`; to run it, instantiate the object and print the result in a separate runnable class. For example:
 
 ~~~java
 CustomerSummary customer = new CustomerSummary(null, 3);
 System.out.println(customer);
 ~~~
 
-Đoạn sử dụng trên nằm trong phương thức chạy. Chuỗi biểu diễn sẽ là:
+The usage snippet above sits inside a runnable method. The string representation will be:
 
 ~~~text
 CustomerSummary{name=(missing), level=3}
 ~~~
 
-Điểm hay ở đây là `toString()` của **đối tượng `CustomerSummary`** trả một chuỗi có cấu trúc nhất quán, và các field nullable được xử lý rõ ràng. Tuy nhiên:
+The nice part here is that **`CustomerSummary`'s `toString()`** returns a consistently structured string, with nullable fields handled explicitly. However:
 
-- Không đưa mật khẩu, token, số định danh hay dữ liệu nhạy cảm vào `toString()` của domain object, vì logger/debugger có thể gọi nó.
-- Đừng coi `toString()` là hợp đồng serialize dữ liệu bền vững. Cấu trúc này dành cho **con người đọc**, không nhất thiết ổn định giữa các phiên bản.
-- Nếu cần JSON/CSV/XML hoặc chuẩn hóa đầu ra API, sử dụng serializer/encoder thích hợp với schema, không nối chuỗi tùy ý.
-- Nếu chuỗi fallback là thông điệp giao diện, có thể cần quốc tế hóa theo locale. `Objects.toString` chỉ chọn chuỗi, **không thực hiện i18n**.
+- Do not put passwords, tokens, identity numbers, or sensitive data into a domain object's `toString()`, because loggers/debuggers may invoke it.
+- Do not treat `toString()` as a durable data serialization contract. This structure is meant for **human reading**, not necessarily stability across versions.
+- If JSON/CSV/XML or standardized API output is needed, use a schema-aware serializer/encoder rather than ad-hoc string concatenation.
+- If the fallback string is a UI message, it may require localization by locale. `Objects.toString` only selects a string; it **does not perform i18n**.
 
-## 11. Những rủi ro khi dùng cho log, báo cáo và bảo mật
+## 11. Risks when using for logs, reports, and security
 
-`Objects.toString` rất tiện để log thông tin nullable:
+`Objects.toString` is very handy for logging nullable information:
 
 ~~~java
 logger.info("Account label: " +
         Objects.toString(accountLabel, "(unavailable)"));
 ~~~
 
-Đây là **đoạn minh họa** với `logger` và `accountLabel` đã khai báo. Nó chỉ giải quyết trường hợp tham chiếu null. Các nguyên tắc thực tế vẫn cần:
+This is an **illustrative snippet** with `logger` and `accountLabel` already declared. It only addresses the null-reference case. Practical principles still apply:
 
-1. **Tránh dữ liệu nhạy cảm:** Một object có `toString()` chứa thông tin nhạy cảm sẽ vẫn được in nguyên văn nếu object không null.
-2. **Không được coi fallback là masking:** `"(unavailable)"` chỉ xuất hiện khi tham chiếu null, không ẩn dữ liệu đã có.
-3. **Phân biệt lỗi và thiếu dữ liệu:** Nếu việc lấy thông tin gặp exception, cần xử lý lỗi đúng hợp đồng; không âm thầm coi exception là một object null rồi ghi nhãn thiếu dữ liệu.
-4. **Chọn fallback có ý nghĩa:** Tại trang giao diện nên ưu tiên văn bản phù hợp người dùng; trong log kỹ thuật có thể dùng `"<missing>"` hoặc key có cấu trúc.
-5. **Không tạo cấu trúc máy đọc bằng `toString()`:** Khi dữ liệu cần parse lại, dùng định dạng có escape đúng; dấu phẩy, xuống dòng, dấu ngoặc trong giá trị có thể phá định dạng nối chuỗi.
-6. **Không dùng kết quả làm ID ổn định:** `Object.toString()` mặc định có thể chứa tên class và hash ở dạng hex, không phải khóa nghiệp vụ bền vững.
-7. **Đánh giá chi phí `toString()`:** Với đối tượng lớn hoặc method override nặng, gọi `toString()` chỉ để log có thể tạo công việc không cần thiết. Hãy dùng khả năng ghi log có điều kiện/tham số hóa theo framework đang dùng.
-8. **Không nhầm an toàn null với an toàn luồng:** `Objects.toString` không bảo đảm thread safety của `o.toString()`; các field bên trong object có thể bị sửa đồng thời tùy implementation.
+1. **Avoid sensitive data:** An object whose `toString()` contains sensitive information will still be printed verbatim if the object is non-null.
+2. **Do not treat fallback as masking:** `"(unavailable)"` only appears when the reference is null; it does not hide existing data.
+3. **Distinguish errors from missing data:** If retrieving information hits an exception, handle the error per contract; do not silently treat an exception as a null object and log a missing-data label.
+4. **Choose meaningful fallbacks:** On UI pages, prefer user-friendly text; in technical logs, `"<missing>"` or structured keys can be used.
+5. **Do not build machine-readable formats with `toString()`:** When data must be parsed back, use a format with proper escaping; commas, newlines, or brackets inside values can break concatenated formats.
+6. **Do not use the result as a stable ID:** Default `Object.toString()` can contain the class name and a hex hash, which is not a durable business key.
+7. **Evaluate `toString()` cost:** For large objects or heavy overrides, calling `toString()` solely for logging can create unnecessary work. Use conditional or parameterized logging supported by your logging framework.
+8. **Do not confuse null safety with thread safety:** `Objects.toString` does not guarantee thread safety of `o.toString()`; internal fields of the object may be concurrently modified depending on the implementation.
 
-### 11.1. “Chỉ khi null” có phù hợp với nghiệp vụ không?
+### 11.1. Is "only when null" right for the domain?
 
-Nếu field `nickname` là `""` và UI muốn hiển thị `"(không có biệt danh)"`, `Objects.toString(nickname, "(không có biệt danh)")` **không đủ**. Cần quyết định nghiệp vụ: chuỗi trống có đồng nghĩa “chưa cung cấp” hay không? Nếu có, kiểm tra thêm empty/blank.
+If the `nickname` field is `""` and the UI wants to display `"(no nickname)"`, `Objects.toString(nickname, "(no nickname)")` is **not enough**. A business decision is needed: does an empty string equate to "not provided"? If so, also check empty/blank.
 
-Ngược lại, với chuỗi trống là dữ liệu hợp lệ, một helper tự thay rỗng thành fallback sẽ **làm sai dữ liệu**. Không trộn hai chính sách trong cùng một method nếu không có hợp đồng rõ ràng.
+Conversely, if an empty string is valid data, a helper that automatically turns empty strings into a fallback will **corrupt data**. Do not mix both policies in the same method without an explicit contract.
 
-## 12. Kiểm thử hành vi mà không lẫn chuỗi chữ `"null"` với null thật
+## 12. Testing behavior without confusing the literal `"null"` string with real null
 
-Vì `System.out.println((String) null)` thường in `null` giống chuỗi `"null"`, khi test nên dùng assertion/biểu thức boolean để phân biệt.
+Because `System.out.println((String) null)` normally prints `null` identically to the string `"null"`, use assertions/boolean expressions when testing to tell them apart.
 
-Ví dụ **đoạn trong phương thức**:
+Example **snippet inside a method**:
 
 ~~~java
 Object absent = null;
@@ -629,75 +629,75 @@ if (!blank.isEmpty()) {
 }
 ~~~
 
-Đây là **đoạn kiểm tra** được đặt trong class/method có import `Objects`; nếu không ném `AssertionError` thì ba điều kiện đều được thỏa. Không dùng kết quả `println` làm bằng chứng duy nhất cho tình trạng null.
+This is a **test snippet** placed inside a class/method importing `Objects`; if no `AssertionError` is thrown, all three conditions are satisfied. Do not rely on `println` output as the sole proof of nullness.
 
-Một bộ test hợp lý cho một wrapper hiển thị phải bao phủ:
+A reasonable test suite for a display wrapper should cover:
 
-- Object null, fallback khác null.
-- Object null, fallback chuỗi rỗng.
-- Object null, fallback null (nếu API cho phép kết quả nullable).
-- Object khác null có `toString()` bình thường.
-- Object là `String` rỗng hoặc toàn khoảng trắng.
-- Object khác null có `toString()` gây lỗi hoặc vi phạm hợp đồng (khi dữ liệu nằm trong phạm vi không đáng tin).
-- Fallback đắt tiền được đánh giá sớm nếu truyền trực tiếp vào lời gọi.
-- Các giá trị hợp lệ như `0`, `false` và `""` không bị tự thay thế.
+- Null object, non-null fallback.
+- Null object, empty-string fallback.
+- Null object, null fallback (if the API permits nullable results).
+- Non-null object with normal `toString()`.
+- Empty or whitespace-only `String` object.
+- Non-null object whose `toString()` fails or violates its contract (when data comes from untrusted scope).
+- Expensive fallback evaluated eagerly if passed directly to the call.
+- Valid values such as `0`, `false`, and `""` not being replaced automatically.
 
-**Nếu mục tiêu của một hệ thống yêu cầu kết quả luôn non-null:** Chọn fallback non-null **và** xác định rằng đối tượng đầu vào có implementation `toString()` tuân thủ hợp đồng. Không suy ra một lời gọi `Objects.toString` tự nó loại bỏ mọi khả năng kết quả null bất kể implementation.
+**If a system requires the result to always be non-null:** Choose a non-null fallback **and** verify that input objects have contract-compliant `toString()` implementations. Do not deduce that calling `Objects.toString` alone eliminates every possibility of a null result regardless of implementation.
 
-## 13. Những lỗi và ngộ nhận phổ biến
+## 13. Common mistakes and misconceptions
 
-| Ngộ nhận | Kết luận đúng |
+| Misconception | Accurate conclusion |
 | --- | --- |
-| “`Objects.toString(o, fallback)` thay mọi giá trị trống bằng fallback” | Chỉ thay khi **tham chiếu `o` null** |
-| “`Objects.toString(o)` và overload hai tham số giống nhau” | Với `o=null`, overload một tham số trả chữ `"null"`, overload hai tham số trả `nullDefault` |
-| “Fallback luôn non-null” | Tham số `nullDefault` có thể là null |
-| “Object khác null thì kết quả chắc chắn non-null vì có fallback” | Với override `toString()` không tuân thủ hợp đồng và trả null, fallback **không** được dùng |
-| “Nếu `o.toString()` ném lỗi, fallback sẽ được trả” | Exception vẫn lan truyền |
-| “`String.valueOf(o)` nhận tham số fallback” | Không có overload `String.valueOf(Object, String fallback)` |
-| “`String.valueOf((Object) null)` trả null thật” | Trả chuỗi ký tự `"null"` |
-| “`Objects.toString` kiểm tra mọi field trong object” | Chỉ kiểm tra **tham chiếu truyền vào**; nếu khác null thì gọi `o.toString()` |
-| “`Objects.toString` gọi `trim()` hoặc `isBlank()`” | Không. Không tự chuẩn hóa nội dung |
-| “`Objects.toString` biến object thành JSON” | Không phải serializer, không escape theo schema |
-| “`Objects.toString(o, expensive())` chỉ gọi expensive khi o null” | Đối số được đánh giá **trước lời gọi** |
-| “Dùng fallback là đủ để che dữ liệu nhạy cảm” | Không. Object khác null vẫn có thể tiết lộ dữ liệu từ `toString()` |
-| “`Objects.requireNonNullElse` là alias của `Objects.toString`” | Không. Nó chọn object generic non-null và có từ Java 9 |
-| “`Object.toString()` mặc định là một định danh ổn định” | Không. Biểu diễn mặc định/override phục vụ mô tả, không phải khóa bền vững |
+| "`Objects.toString(o, fallback)` replaces every empty value with fallback" | Only replaces when **the `o` reference is null** |
+| "`Objects.toString(o)` and the two-parameter overload are identical" | For `o=null`, the one-parameter overload returns literal `"null"`, while the two-parameter overload returns `nullDefault` |
+| "Fallback is always non-null" | The `nullDefault` parameter can itself be null |
+| "If the object is non-null, the result is guaranteed non-null because there is a fallback" | If a non-compliant `toString()` override returns null, the fallback is **not** used |
+| "If `o.toString()` throws an error, the fallback will be returned" | The exception still propagates |
+| "`String.valueOf(o)` accepts a fallback parameter" | There is no `String.valueOf(Object, String fallback)` overload |
+| "`String.valueOf((Object) null)` returns an actual null" | Returns the literal string `"null"` |
+| "`Objects.toString` checks every field inside the object" | Only checks **the passed reference**; if non-null, calls `o.toString()` |
+| "`Objects.toString` calls `trim()` or `isBlank()`" | No. It does not normalize contents |
+| "`Objects.toString` turns an object into JSON" | Not a serializer; does not escape per a schema |
+| "`Objects.toString(o, expensive())` only calls expensive when o is null" | Arguments are evaluated **before the call** |
+| "Using a fallback is enough to mask sensitive data" | No. A non-null object can still reveal data from `toString()` |
+| "`Objects.requireNonNullElse` is an alias for `Objects.toString`" | No. It selects a non-null generic object and has existed since Java 9 |
+| "Default `Object.toString()` is a stable identifier" | No. Default/overridden representations are for description, not durable keys |
 
-## 14. Quy trình lựa chọn giải pháp trong code hiện hành
+## 14. Process for choosing a solution in current code
 
-Khi cần hiển thị một giá trị có thể null:
+When displaying a potentially null value:
 
-1. **Xác định kiểu nguồn.** Là `String` nullable, số/enum, hay đối tượng có `toString()` tùy chỉnh?
-2. **Định nghĩa rõ “thiếu”.** Chỉ `null`, hay còn rỗng/blank/sentinel? Nếu chỉ null, `Objects.toString` rất thích hợp.
-3. **Chọn fallback có ý nghĩa.** Ví dụ `"(chưa nhập)"` cho giao diện hoặc `"<missing>"` cho log; tránh nhầm hai trạng thái nghiệp vụ khác nhau.
-4. **Kiểm tra fallback non-null nếu yêu cầu.** `Objects.toString(null, null)` vẫn trả null.
-5. **Xác nhận `toString()` của nguồn có giá trị.** Nếu đó là object miền nghiệp vụ, override trả chuỗi đọc được, không tiết lộ dữ liệu không nên hiển thị.
-6. **Xem chi phí tính fallback.** Chuỗi hằng thì truyền trực tiếp; fallback cần truy vấn hoặc tính toán lớn thì dùng điều kiện lazy.
-7. **Phân biệt biểu diễn với validation.** Không dùng nhãn hiển thị thay cho việc bắt lỗi dữ liệu bắt buộc; nếu thiếu thông tin là lỗi, ưu tiên kiểm tra và báo lỗi.
-8. **Phân biệt Java version.** Overload hai tham số có từ Java 7; một số helper tương tự như `requireNonNullElse` (Java 9) và `String.isBlank` (Java 11) chỉ dùng khi release phù hợp.
-9. **Test các giá trị biên.** Null thật, chuỗi rỗng, fallback null, override `toString()` bất thường, và biểu thức fallback có tác dụng phụ.
-10. **Không mở rộng phạm vi của method.** `Objects.toString` chỉ chọn chuỗi biểu diễn, không tự quản lý format, locale, escaping, quyền truy cập hay logging semantics.
+1. **Identify the source type.** Is it a nullable `String`, number/enum, or an object with a custom `toString()`?
+2. **Clearly define "missing".** Only `null`, or also empty/blank/sentinel? If only null, `Objects.toString` fits well.
+3. **Choose a meaningful fallback.** For instance `"(not entered)"` for UI or `"<missing>"` for logs; avoid conflating distinct business states.
+4. **Ensure non-null fallback if required.** `Objects.toString(null, null)` still returns null.
+5. **Verify the source's `toString()` is meaningful.** If it is a domain object, override it to return a readable string without exposing data that should not be displayed.
+6. **Consider fallback computation cost.** Pass string constants directly; for fallbacks needing lookups or heavy computation, use a lazy conditional.
+7. **Distinguish presentation from validation.** Do not use display labels in place of catching missing required data; if missing info is an error, prioritize validating and reporting the error.
+8. **Distinguish Java versions.** The two-parameter overload has existed since Java 7; related helpers like `requireNonNullElse` (Java 9) and `String.isBlank` (Java 11) should only be used when the target release supports them.
+9. **Test boundary values.** Real null, empty string, null fallback, abnormal `toString()` overrides, and fallback expressions with side effects.
+10. **Do not expand the method's scope.** `Objects.toString` only selects a string representation; it does not manage formatting, locale, escaping, access control, or logging semantics.
 
-### 14.1. Mẫu ngắn gọn nên dùng
+### 14.1. Concise pattern to use
 
 ~~~java
-String title = Objects.toString(possiblyNullTitle, "(chưa có tiêu đề)");
+String title = Objects.toString(possiblyNullTitle, "(untitled)");
 ~~~
 
-Phù hợp khi chỉ `null` mới là thiếu và fallback là chuỗi hằng.
+Suitable when only `null` counts as missing and the fallback is a constant string.
 
-### 14.2. Mẫu khi null hoặc blank đều thiếu
+### 14.2. Pattern when both null and blank count as missing
 
 ~~~java
 String title = (possiblyNullTitle == null
         || possiblyNullTitle.isBlank())
-        ? "(chưa có tiêu đề)"
+        ? "(untitled)"
         : possiblyNullTitle;
 ~~~
 
-Đoạn Java 11+ này **không phải** chức năng có sẵn của `Objects.toString`; hãy dùng khi nghiệp vụ thực sự yêu cầu.
+This Java 11+ snippet is **not** a built-in feature of `Objects.toString`; use it when business logic truly requires it.
 
-### 14.3. Mẫu khi fallback đắt tiền
+### 14.3. Pattern when the fallback is expensive
 
 ~~~java
 String title = (possibleTitle != null)
@@ -705,69 +705,69 @@ String title = (possibleTitle != null)
         : computeDisplayFallback();
 ~~~
 
-Đoạn minh họa yêu cầu `possibleTitle` và helper `computeDisplayFallback()` đã khai báo. Khác với việc truyền `computeDisplayFallback()` làm tham số thứ hai của `Objects.toString`, biểu thức điều kiện chỉ gọi helper **khi null**.
+This illustrative snippet requires `possibleTitle` and helper `computeDisplayFallback()` to be declared. Unlike passing `computeDisplayFallback()` as the second parameter of `Objects.toString`, the conditional expression only calls the helper **when null**.
 
-### 14.4. Mẫu khi null là lỗi đầu vào
+### 14.4. Pattern when null is an input error
 
 ~~~java
 String title = Objects.requireNonNull(possiblyNullTitle,
         "Title is required");
 ~~~
 
-Nếu null là vi phạm hợp đồng, dùng API báo lỗi phù hợp. Đây không phải bài toán “biểu diễn có giá trị thay thế”.
+If null is a contract violation, use the appropriate error-reporting API. This is not a "string representation with fallback" problem.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-**1.** `Objects.toString(null, "N/A")` trả gì?  
-**Đáp án:** Chuỗi `"N/A"`, không ném `NullPointerException`.
+**1.** What does `Objects.toString(null, "N/A")` return?  
+**Answer:** The string `"N/A"`, without throwing `NullPointerException`.
 
-**2.** `Objects.toString(null)` trả gì?  
-**Đáp án:** Chuỗi ký tự `"null"` theo overload một tham số.
+**2.** What does `Objects.toString(null)` return?  
+**Answer:** The literal string `"null"` per the single-parameter overload.
 
-**3.** `Objects.toString("", "N/A")` có trả `"N/A"` không?  
-**Đáp án:** Không. `""` là một String khác null, nên trả `""`.
+**3.** Does `Objects.toString("", "N/A")` return `"N/A"`?  
+**Answer:** No. `""` is a non-null String, so it returns `""`.
 
-**4.** `Objects.toString(0, "N/A")` có dùng fallback?  
-**Đáp án:** Không. `0` được boxing thành một object `Integer` không null; kết quả là `"0"`.
+**4.** Does `Objects.toString(0, "N/A")` use the fallback?  
+**Answer:** No. `0` is boxed into a non-null `Integer` object; the result is `"0"`.
 
-**5.** `Objects.toString(null, null) == null` có đúng không?  
-**Đáp án:** Đúng. Overload hai tham số chấp nhận null fallback và có thể trả null.
+**5.** Is `Objects.toString(null, null) == null` true?  
+**Answer:** Yes. The two-parameter overload accepts a null fallback and can return null.
 
-**6.** Một object không null có `toString()` trả null thì fallback có tự xuất hiện?  
-**Đáp án:** Không. Java gọi `toString()` trên object đó; kết quả có thể là null. Implementation như vậy không tuân thủ hợp đồng `Object.toString()` hiện hành.
+**6.** If a non-null object has a `toString()` returning null, does the fallback appear automatically?  
+**Answer:** No. Java calls `toString()` on that object; the result can be null. Such an implementation violates the current `Object.toString()` contract.
 
-**7.** Một object không null có `toString()` ném exception, `Objects.toString` có xử lý bằng fallback không?  
-**Đáp án:** Không. Exception tiếp tục lan truyền.
+**7.** If a non-null object's `toString()` throws an exception, does `Objects.toString` handle it with the fallback?  
+**Answer:** No. The exception continues to propagate.
 
-**8.** Vì sao `Objects.toString(value, expensiveDefault())` có thể vẫn chậm khi `value != null`?  
-**Đáp án:** `expensiveDefault()` được đánh giá để tạo tham số thứ hai trước lời gọi method.
+**8.** Why can `Objects.toString(value, expensiveDefault())` still be slow when `value != null`?  
+**Answer:** `expensiveDefault()` is evaluated to produce the second argument before the method is invoked.
 
-**9.** `String.valueOf((Object) null)` khác `Objects.toString(null, "missing")` thế nào?  
-**Đáp án:** `String.valueOf((Object) null)` trả chữ `"null"`; overload hai tham số trả `"missing"`.
+**9.** How does `String.valueOf((Object) null)` differ from `Objects.toString(null, "missing")`?  
+**Answer:** `String.valueOf((Object) null)` returns the text `"null"`; the two-parameter overload returns `"missing"`.
 
-**10.** Muốn `""` và chuỗi toàn khoảng trắng đều thành nhãn thiếu, dùng `Objects.toString` riêng có đủ không?  
-**Đáp án:** Không. Cần kiểm tra `String.isBlank()` hoặc chính sách tương đương phù hợp yêu cầu.
+**10.** To turn both `""` and whitespace-only strings into a missing label, is `Objects.toString` alone enough?  
+**Answer:** No. You need `String.isBlank()` or an equivalent policy matching requirements.
 
-**11.** Muốn thay một đối tượng null bằng đối tượng khác mà không cần chuyển thành String, API nào thích hợp hơn?  
-**Đáp án:** `Objects.requireNonNullElse` (Java 9+) nếu cả object dự phòng phải khác null; nó không phải overload của `toString`.
+**11.** To replace a null object with another object without converting to String, which API is more suitable?  
+**Answer:** `Objects.requireNonNullElse` (Java 9+) if the replacement object must also be non-null; it is not an overload of `toString`.
 
-**12.** Có nên dùng `Objects.toString(user, "(hidden)")` để che dữ liệu nhạy cảm của user không?  
-**Đáp án:** Không. Khi `user` khác null, `user.toString()` vẫn có thể hiển thị dữ liệu nhạy cảm. Cần policy redaction/masking riêng.
+**12.** Should `Objects.toString(user, "(hidden)")` be used to hide a user's sensitive data?  
+**Answer:** No. When `user` is non-null, `user.toString()` can still expose sensitive data. A dedicated redaction/masking policy is needed.
 
-**13.** Một số nguyên `Integer age = null` có thể dùng `Objects.toString(age, "unknown")` không?  
-**Đáp án:** Có. Nó trả `"unknown"` khi tham chiếu Integer null, hoặc biểu diễn số khi có giá trị.
+**13.** Can an integer `Integer age = null` use `Objects.toString(age, "unknown")`?  
+**Answer:** Yes. It returns `"unknown"` when the Integer reference is null, or the numeric representation when a value is present.
 
-**14.** In `Objects.toString(null, null)` bằng `println` thấy chữ `null` thì có nghĩa method trả chuỗi `"null"`?  
-**Đáp án:** Không. `println` cũng có thể biểu diễn tham chiếu String null thành chữ `null`. Hãy kiểm tra `result == null`.
+**14.** If printing `Objects.toString(null, null)` with `println` shows `null`, does that mean the method returned the string `"null"`?  
+**Answer:** No. `println` can also render a null String reference as the text `null`. Check `result == null`.
 
-## 16. Tài liệu chính thức
+## 16. Official documentation
 
-- [Java SE 26 — `java.util.Objects`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html): hợp đồng hiện hành của hai overload `toString` và các phương thức null-safety liên quan.
-- [Java SE 26 — `Objects.toString(Object, String)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html#toString(java.lang.Object,java.lang.String)): trả `o.toString()` nếu `o` khác null; ngược lại trả `nullDefault`.
-- [Java SE 7 — `java.util.Objects`](https://docs.oracle.com/javase/7/docs/api/java/util/Objects.html): nguồn gốc API từ Java 7, xác nhận overload hai tham số đã tồn tại khi tính năng được giới thiệu.
-- [Java SE 26 — `Object.toString()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html#toString()): hợp đồng trả biểu diễn chuỗi không null và lưu ý không dùng biểu diễn đó làm định danh ổn định.
-- [Java SE 26 — `String.valueOf(Object)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#valueOf(java.lang.Object)): chuyển đối tượng thành String, với chính sách null cho overload Object.
-- [Java SE 26 — `Objects.requireNonNullElse`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html#requireNonNullElse(T,T)): API chọn giá trị đối tượng khác null, khác mục tiêu biểu diễn chuỗi.
-- [Java SE 26 — `Objects.requireNonNull`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html#requireNonNull(T,java.lang.String)): kiểm tra null là vi phạm hợp đồng, không phải gán nhãn hiển thị.
+- [Java SE 26 — `java.util.Objects`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html): current contract of both `toString` overloads and related null-safety methods.
+- [Java SE 26 — `Objects.toString(Object, String)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html#toString(java.lang.Object,java.lang.String)): returns `o.toString()` if `o` is non-null; otherwise returns `nullDefault`.
+- [Java SE 7 — `java.util.Objects`](https://docs.oracle.com/javase/7/docs/api/java/util/Objects.html): Java 7 API origin, confirming the two-parameter overload existed when the feature was introduced.
+- [Java SE 26 — `Object.toString()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html#toString()): contract to return a non-null string representation and reminder not to use that representation as a stable identifier.
+- [Java SE 26 — `String.valueOf(Object)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#valueOf(java.lang.Object)): converts an object to String, with null policy for the Object overload.
+- [Java SE 26 — `Objects.requireNonNullElse`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html#requireNonNullElse(T,T)): API selecting a non-null object value, distinct from string representation goals.
+- [Java SE 26 — `Objects.requireNonNull`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html#requireNonNull(T,java.lang.String)): checks null as a contract violation, not display labeling.
 
-**Ghi nhớ:** `Objects.toString(o, nullDefault)` là lựa chọn ngắn gọn khi cần **chuỗi thay thế cho một tham chiếu null**. Nó **không** thay chuỗi rỗng, **không** tự bắt lỗi từ `toString()`, **không** bảo đảm kết quả non-null nếu fallback null hoặc implementation `toString()` sai hợp đồng, và **không** tạo fallback theo kiểu lazy. Dùng đúng ngữ nghĩa này giúp code hiển thị rõ ràng, dễ kiểm thử và an toàn hơn trước lỗi gọi method trên tham chiếu null.
+**Remember:** `Objects.toString(o, nullDefault)` is a concise choice when needing **a replacement string for a null reference**. It **does not** replace empty strings, **does not** automatically catch errors from `toString()`, **does not** guarantee a non-null result if the fallback is null or the `toString()` implementation violates its contract, and **does not** compute the fallback lazily. Using these exact semantics makes display code clear, testable, and safer against invoking methods on null references.

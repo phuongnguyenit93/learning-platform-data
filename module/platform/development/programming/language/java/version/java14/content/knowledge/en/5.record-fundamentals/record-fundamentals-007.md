@@ -1,27 +1,27 @@
-# Quan hệ với `java.lang.Record` và tính `final` của lớp
+# Relationship with `java.lang.Record` and Class `final`ity
 
-> **Phạm vi học tập:** Bài thuộc chủ đề **Java 14 → Nền tảng record**, nhưng chỉ trình bày cú pháp và hợp đồng **record class đã ổn định trong Java hiện hành**. `record` từng xuất hiện dưới dạng preview ở Java 14 và trở thành tính năng chính thức từ **Java 16** (JEP 395). Với chương trình mới, dùng một JDK được nhà cung cấp tiếp tục bảo trì; các ví dụ chạy với **Java 17+** và không dùng `--enable-preview`. Điểm trọng tâm của bài là **quan hệ kế thừa `Object → Record → record class`** và **lý do record luôn là lớp `final`**.
+> **Learning Scope:** This lesson belongs to the **Java 14 → Record Fundamentals** topic, but presents only the syntax and contract of **record classes stabilized in current Java**. `record` first appeared as a preview in Java 14 and became a finalized feature in **Java 16** (JEP 395). For new programs, use a JDK actively maintained by its vendor; the examples run on **Java 17+** without `--enable-preview`. The focus of this lesson is the **inheritance hierarchy `Object → Record → record class`** and **why records are always `final` classes**.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn cần giải thích và vận dụng được:
+After this lesson, you should be able to explain and apply:
 
-1. `java.lang.Record` là **lớp cơ sở trừu tượng (abstract class)** của các record Java; nó **không phải** từ khóa `record` và **không phải** interface.
-2. Mỗi record class có **lớp cha trực tiếp** là `java.lang.Record`, dù trong khai báo không viết `extends`; `Record` lại kế thừa `Object`.
-3. Record class **ngầm định là `final`**: có thể tạo đối tượng nhưng không thể tạo subclass; không được khai báo `abstract`, `sealed`, `non-sealed` cho chính record.
-4. Record **không được `extends` bất cứ lớp nào**, kể cả viết tường minh `extends java.lang.Record`; tuy nhiên **được `implements` interface**, kể cả sealed interface được cho phép.
-5. `final` trên record class **không đồng nghĩa** tất cả dữ liệu mà record tham chiếu đều bất biến sâu.
-6. Dùng `Class.isRecord()`, `getSuperclass()`, `getRecordComponents()` và `Modifier.isFinal()` để kiểm tra bằng reflection.
+1. `java.lang.Record` is the **abstract base class** of Java records; it is **not** the `record` keyword and **not** an interface.
+2. Every record class has `java.lang.Record` as its **direct superclass**, even though no `extends` clause is written in the declaration; `Record` in turn extends `Object`.
+3. A record class is **implicitly `final`**: you can instantiate it, but you cannot subclass it; you cannot declare a record itself as `abstract`, `sealed`, or `non-sealed`.
+4. A record **cannot `extends` any class**, not even explicitly writing `extends java.lang.Record`; however, it **can `implements` interfaces**, including permitted sealed interfaces.
+5. `final` on a record class **does not mean** that all data referenced by the record is deeply immutable.
+6. Use `Class.isRecord()`, `getSuperclass()`, `getRecordComponents()`, and `Modifier.isFinal()` to inspect records via reflection.
 
-## 2. Hệ phân cấp lớp: `Object → Record → MyRecord`
+## 2. Class Hierarchy: `Object → Record → MyRecord`
 
-Khai báo record đơn giản:
+A simple record declaration:
 
 ```java
 record Point(int x, int y) {}
 ```
 
-Hệ phân cấp thực tế của nó là:
+Its actual class hierarchy is:
 
 ```text
 java.lang.Object
@@ -33,112 +33,112 @@ java.lang.Record  (abstract)
 Point             (final, record class)
 ```
 
-**Giải thích từng mức:**
+**Explanation of each level:**
 
-- `java.lang.Object` là lớp gốc của hệ phân cấp lớp Java.
-- `java.lang.Record` thuộc module `java.base`, package `java.lang`. Nó khai báo dạng `public abstract class Record extends Object`; đây là **lớp cha chung của mọi record class do ngôn ngữ Java khai báo**.
-- `Point` là một lớp Java thật, có kiểu `Point`, constructor, methods và thông tin phản chiếu; compiler đặt `Record` làm **direct superclass** theo JLS `8.10`. `Point` đồng thời là subtype của `Record` và `Object`.
-- `Point` ngầm định là `final` nên **không tồn tại lớp `ColoredPoint extends Point`**.
+- `java.lang.Object` is the root class of Java's class hierarchy.
+- `java.lang.Record` belongs to module `java.base`, package `java.lang`. It is declared as `public abstract class Record extends Object`; it is the **common superclass of all record classes declared in the Java language**.
+- `Point` is a real Java class, with type `Point`, constructors, methods, and reflective metadata; the compiler sets `Record` as its **direct superclass** per JLS `8.10`. `Point` is simultaneously a subtype of `Record` and `Object`.
+- `Point` is implicitly `final`, so **no class `ColoredPoint extends Point` can exist**.
 
-Cách viết `record Point(int x, int y) {}` không phải cú pháp viết ngắn của `class Point extends Object`. Nó là một **record declaration** với quy tắc riêng về superclass, component, constructor và các phương thức của lớp.
+Writing `record Point(int x, int y) {}` is not shorthand syntax for `class Point extends Object`. It is a **record declaration** with dedicated rules for its superclass, components, constructors, and class methods.
 
-**Hai loại quan hệ cần phân biệt:**
+**Two kinds of relationships to distinguish:**
 
-- **Kế thừa lớp:** `Point → Record → Object`, tối đa một lớp cha trực tiếp.
-- **Thực thi interface:** `Point implements Named` là một quan hệ loại khác; record vẫn có thể tham gia đa hình qua interface.
+- **Class inheritance:** `Point → Record → Object`, at most one direct superclass.
+- **Interface implementation:** `Point implements Named` is a different kind of relationship; records can still participate in polymorphism through interfaces.
 
-### 2.1. `java.lang.Record` cung cấp điều gì?
+### 2.1. What Does `java.lang.Record` Provide?
 
-Javadoc hiện hành định nghĩa `Record` là lớp `abstract` có constructor `protected Record()` và ba phương thức trừu tượng:
+Current Javadoc defines `Record` as an `abstract` class with a `protected Record()` constructor and three abstract methods:
 
-| Thành viên của `Record` | Vai trò |
+| Member of `Record` | Role |
 | --- | --- |
-| `public abstract boolean equals(Object other)` | Hợp đồng so sánh bằng nhau của record. |
-| `public abstract int hashCode()` | Hợp đồng mã băm nhất quán với `equals`. |
-| `public abstract String toString()` | Biểu diễn dạng văn bản của đối tượng record. |
-| `protected Record()` | Constructor dùng trong quá trình tạo các lớp record; không phải API để ứng dụng trực tiếp khởi tạo `Record`. |
+| `public abstract boolean equals(Object other)` | Equality comparison contract for records. |
+| `public abstract int hashCode()` | Hash code contract consistent with `equals`. |
+| `public abstract String toString()` | Textual representation of the record object. |
+| `protected Record()` | Constructor used during creation of record classes; not an API for applications to instantiate `Record` directly. |
 
-Mỗi record class phải có các implementation của ba phương thức. Nếu bạn không tự khai báo, compiler sẽ sinh implementation dựa trên các **record components**. Những component như `x`, `y` trong `Point(int x, int y)` được biểu diễn bằng **field `private final` ở chính `Point`**, cùng accessor `x()`, `y()` và canonical constructor. Chúng **không phải** field khai báo trong `java.lang.Record`.
+Every record class must have implementations of these three methods. If you do not declare them yourself, the compiler generates implementations based on the **record components**. Components like `x`, `y` in `Point(int x, int y)` are represented by **`private final` fields on `Point` itself**, along with accessors `x()`, `y()`, and the canonical constructor. They are **not** fields declared in `java.lang.Record`.
 
-`Record` vẫn thừa hưởng các thành viên thích hợp từ `Object`, chẳng hạn `getClass()`. Vì vậy đối tượng `Point` dùng được những thao tác thông thường của một đối tượng Java; chúng không biến `Record` thành một kiểu dữ liệu thông thường mà ta có thể tự tạo bằng `new Record()`.
+`Record` still inherits appropriate members from `Object`, such as `getClass()`. Thus, a `Point` object supports normal Java object operations; those do not turn `Record` into a regular instantiable type via `new Record()`.
 
-**Không gọi `new Record()`:** `Record` là abstract nên không có instance trực tiếp. **Không tự viết class thường `extends Record`:** JLS `8.1.4` giới hạn `Record` chỉ được kế thừa bởi **record class**. Bạn phải dùng cú pháp `record` để khai báo loại này.
+**Do not call `new Record()`:** `Record` is abstract and has no direct instances. **Do not write a normal class `extends Record`:** JLS `8.1.4` restricts `Record` so it can only be extended by **record classes**. You must use the `record` syntax to declare this kind of class.
 
-### 2.2. `java.lang.Record` và từ khóa `record` không phải một thứ
+### 2.2. `java.lang.Record` and the `record` Keyword Are Not the Same Thing
 
-| Viết trong mã | Ý nghĩa |
+| Written in Code | Meaning |
 | --- | --- |
-| `record Point(int x, int y) {}` | Tạo một **record class** tên `Point` theo cú pháp ngôn ngữ. |
-| `java.lang.Record` | Kiểu **abstract superclass** mà record class kế thừa ngầm. |
-| `Record value = new Point(2, 3);` | Biến kiểu `Record` giữ tham chiếu đến một đối tượng record cụ thể. |
-| `Point.class.isRecord()` | Trả về `true` vì `Point` được khai báo bằng `record`. |
-| `Record.class.isRecord()` | Trả về `false`: `Record` là **base class**, bản thân nó không được khai báo bằng cú pháp `record`. |
+| `record Point(int x, int y) {}` | Creates a **record class** named `Point` using language syntax. |
+| `java.lang.Record` | The **abstract superclass** type that record classes implicitly extend. |
+| `Record value = new Point(2, 3);` | A variable of type `Record` holding a reference to a concrete record instance. |
+| `Point.class.isRecord()` | Returns `true` because `Point` was declared with `record`. |
+| `Record.class.isRecord()` | Returns `false`: `Record` is the **base class**, not itself declared with `record` syntax. |
 
-Phép `Record.class.isAssignableFrom(Point.class)` trả `true` vì quan hệ subtype. Ngược lại, việc một lớp thường có tên giống `Record` hoặc có các phương thức `equals`/`hashCode`/`toString` không khiến lớp đó thành record class.
+`Record.class.isAssignableFrom(Point.class)` returns `true` due to the subtype relationship. Conversely, having a normal class named `Record` or having `equals`/`hashCode`/`toString` methods does not make a class a record class.
 
-## 3. Vì sao record class luôn là `final`?
+## 3. Why Is a Record Class Always `final`?
 
-Theo JLS `8.10`: **mọi record class đều ngầm định `final`**. Có thể viết từ khóa `final` tường minh nhưng chỉ là lặp lại điều compiler đã biết.
+Per JLS `8.10`: **every record class is implicitly `final`**. You may write the `final` keyword explicitly, though it merely repeats what the compiler already enforces.
 
 ```java
 record Point(int x, int y) {}
 
-// Hợp lệ, nhưng từ khóa final là dư:
+// Valid, though the final keyword is redundant:
 final record Size(int width, int height) {}
 ```
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-**Hệ quả thứ nhất — Không được mở rộng một record class:**
+**First consequence — Cannot extend a record class:**
 
 ```java
 record Point(int x, int y) {}
 
-// CỐ Ý SAI, KHÔNG BIÊN DỊCH:
+// INTENTIONALLY WRONG, DOES NOT COMPILE:
 class ColoredPoint extends Point {
     // ...
 }
 ```
 
-Compiler từ chối vì `Point` là final. Không có ngoại lệ cho một record khác, nested class hay package cùng tên: record đã đóng việc kế thừa lớp ở cấp khai báo.
+The compiler rejects it because `Point` is final. There are no exceptions for another record, a nested class, or classes in the same package: records close off class inheritance at declaration level.
 
-**Hệ quả thứ hai — Không được khai báo record là abstract hoặc sealed:**
+**Second consequence — Cannot declare a record `abstract` or `sealed`:**
 
 ```java
-// Các khai báo dưới đây đều KHÔNG HỢP LỆ:
+// All declarations below are INVALID:
 abstract record A(int x) {}
 sealed record B(int x) permits C {}
 non-sealed record D(int x) {}
 ```
 
-Theo JLS hiện hành, record class không thể có các modifier `abstract`, `sealed` hoặc `non-sealed`. Một record luôn là kiểu cụ thể với đầy đủ các component; modifier `final` được phép nhưng không cần thiết.
+Under current JLS rules, a record class cannot carry the `abstract`, `sealed`, or `non-sealed` modifiers. A record is always a concrete type with a complete set of components; the `final` modifier is allowed but unnecessary.
 
-### 3.1. Có thể viết `extends Record` cho «rõ ràng» không?
+### 3.1. Can You Write `extends Record` for “Clarity”?
 
-**Không.** Cú pháp record declaration **không có `extends` clause**:
+**No.** Record declaration syntax **has no `extends` clause**:
 
 ```java
-// CỐ Ý SAI:
+// INTENTIONALLY WRONG:
 record Point(int x, int y) extends Record {}
 ```
 
-Lỗi không phải vì thiếu import: ngay cả `extends java.lang.Record` cũng không được phép. Lớp cha `Record` được ngôn ngữ ấn định tự động; việc khai báo tường minh không hợp lệ. Tương tự, `record Point(...) extends MyBase` không tồn tại cú pháp hợp lệ.
+The error is not a missing import: even `extends java.lang.Record` is disallowed. The `Record` superclass is fixed automatically by the language; declaring it explicitly is illegal. Likewise, `record Point(...) extends MyBase` has no valid syntax.
 
-Với nhu cầu **kế thừa một lớp cơ sở có trạng thái hoặc hành vi**, hãy cân nhắc lớp thường (nếu đúng mô hình miền nghiệp vụ). Nếu chỉ cần chia sẻ **hợp đồng hành vi**, hãy dùng interface cho các record. Không cố ép một cây kế thừa class vào cấu trúc record.
+If you need to **inherit a base class with state or behavior**, consider a regular class (when it fits the domain model). If you only need to share a **behavioral contract**, use interfaces for your records. Do not try to force a class inheritance tree onto records.
 
-### 3.2. Final của lớp khác final của field
+### 3.2. Class `final` vs. Field `final`
 
-Cần tách ba ý:
+Distinguish three concepts:
 
-- **`final` của class:** không cho subclass, như mọi record class.
-- **`final` của component field:** sau khi tạo record, tham chiếu hoặc giá trị field tương ứng không được gán lại trực tiếp.
-- **Bất biến sâu (deep immutability):** đối tượng được tham chiếu bởi field cũng không thể thay đổi — điều này **không tự đến từ `record`**.
+- **`final` on the class:** forbids subclassing, as with every record class.
+- **`final` on a component field:** after record creation, the corresponding field reference or value cannot be reassigned directly.
+- **Deep immutability:** the object referenced by a field also cannot mutate—this **does not come automatically from `record`**.
 
-Ví dụ `record Box(int[] values) {}` có component field `values` là final nhưng các phần tử của array do `values` trỏ tới **vẫn có thể đổi**. Phần cuối bài trình bày cách xử lý khi dùng dữ liệu mutable.
+For instance, `record Box(int[] values) {}` has a final `values` component field, yet elements of the array referenced by `values` **can still be changed**. A later section shows how to handle mutable data.
 
-## 4. Record vẫn được `implements` interface
+## 4. Records Can Still `implements` Interfaces
 
-Không thể có `extends MyBase`, nhưng record **được thực thi một hoặc nhiều interface**. Đây là cách tự nhiên để chia sẻ hợp đồng sử dụng và hỗ trợ đa hình.
+You cannot write `extends MyBase`, yet a record **can implement one or more interfaces**. This is the natural way to share usage contracts and support polymorphism.
 
 ```java
 interface Named {
@@ -148,16 +148,16 @@ interface Named {
 record User(String name, int age) implements Named {}
 ```
 
-Record component `name` tạo accessor công khai `name()` có cùng chữ ký với phương thức ở `Named`. Vì thế compiler cho phép `User` thỏa interface mà không cần viết lại method.
+The `name` record component produces a public `name()` accessor matching the signature in `Named`. Thus the compiler lets `User` satisfy the interface without rewriting the method.
 
 ```java
 Named value = new User("An", 22);
 System.out.println(value.name());  // An
 ```
 
-Biến `value` có kiểu compile-time là `Named`; API mà code có thể gọi là những gì `Named` công bố. Đó là **đa hình qua interface**. `User` vẫn là một lớp `final`.
+The variable `value` has compile-time type `Named`; the API code can call is whatever `Named` exposes. That is **polymorphism via interface**. `User` remains a `final` class.
 
-Record cũng có thể khai báo instance methods thường, static methods, static fields và constructors hợp lệ. Việc lớp là `final` không cấm thêm hành vi; chỉ cấm tạo subclass. Ví dụ:
+A record can also declare regular instance methods, static methods, static fields, and valid constructors. Being `final` does not prevent adding behavior; it only prevents subclassing. Example:
 
 ```java
 record Distance(int meters) {
@@ -173,11 +173,11 @@ record Distance(int meters) {
 }
 ```
 
-`Distance` vẫn có canonical constructor, accessor `meters()`, cùng các phương thức `equals/hashCode/toString`. Method `kilometers()` là hành vi bổ sung, **không phải** record component mới. Compiler không cho khai báo thêm **instance field** bên ngoài các field tương ứng với component; muốn thêm một giá trị là phần trạng thái của record, hãy biểu diễn nó trong header, nếu phù hợp với mô hình.
+`Distance` still has its canonical constructor, `meters()` accessor, and `equals/hashCode/toString` methods. `kilometers()` is additional behavior, **not** a new record component. The compiler forbids declaring extra **instance fields** beyond the component fields; to add a value that belongs to the record's state, express it in the header when appropriate for the model.
 
-## 5. Chương trình Java hoàn chỉnh: kiểm tra superclass, `final` và reflection
+## 5. Complete Java Program: Inspecting Superclass, `final`, and Reflection
 
-Lưu file **`RecordHierarchyDemo.java`**. Chương trình dùng record, interface và các API reflection chính thức:
+Save as **`RecordHierarchyDemo.java`**. The program uses a record, an interface, and standard reflection APIs:
 
 ```java
 import java.lang.reflect.Modifier;
@@ -238,14 +238,14 @@ public class RecordHierarchyDemo {
 }
 ```
 
-Biên dịch bằng một JDK **17 trở lên** có hỗ trợ target 17:
+Compile with a JDK **17 or later** supporting target 17:
 
 ```bash
 javac --release 17 RecordHierarchyDemo.java
 java RecordHierarchyDemo
 ```
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ```text
 parent=java.lang.Record
@@ -262,23 +262,23 @@ component=age:int
 record-ref=User
 ```
 
-**Giải thích các dòng quan trọng:**
+**Explanation of key lines:**
 
-1. `getSuperclass()` trả **`java.lang.Record`** chứ không phải `java.lang.Object`; `Object` là superclass gián tiếp.
-2. `Modifier.isFinal(...)` trả `true` dù trong source chỉ viết `record User(...)`.
-3. `User.class.isRecord()` trả `true`; `Record.class.isRecord()` trả `false`. Reflection phân biệt rõ **record class** và **class gốc tên Record**.
-4. `isAssignableFrom` xác nhận `User` là subtype của `Record`.
-5. `Named` thể hiện đa hình qua interface; `Record` thể hiện đa hình qua superclass. Cả hai tham chiếu đều trỏ tới **chính đối tượng `User`**.
-6. `getRecordComponents()` trả về metadata của hai component theo thứ tự khai báo: `name` kiểu `String` và `age` kiểu `int`. Các component không trở thành các field công khai của `Record`.
-7. Hai instance `User("An", 22)` được so sánh bằng nhau nhờ implementation `equals` theo component mà compiler sinh.
+1. `getSuperclass()` returns **`java.lang.Record`** rather than `java.lang.Object`; `Object` is the indirect superclass.
+2. `Modifier.isFinal(...)` returns `true` even though the source only writes `record User(...)`.
+3. `User.class.isRecord()` returns `true`; `Record.class.isRecord()` returns `false`. Reflection cleanly distinguishes a **record class** from the **base class named `Record`**.
+4. `isAssignableFrom` confirms `User` is a subtype of `Record`.
+5. `Named` demonstrates interface polymorphism; `Record` demonstrates superclass polymorphism. Both references point to the **same `User` object**.
+6. `getRecordComponents()` returns metadata for the two components in declaration order: `name` of type `String` and `age` of type `int`. Components do not become public fields of `Record`.
+7. Two `User("An", 22)` instances compare equal thanks to the compiler-generated component-based `equals` implementation.
 
-**Chú ý:** Khi một biến có kiểu `Record`, Java không tự cho gọi `asRecord.name()` hoặc `asRecord.age()`, vì những accessor ấy **không nằm trong API của `java.lang.Record`**. Dùng kiểu `User` hoặc một interface có khai báo hành vi phù hợp. Reflection hữu ích khi cần xử lý metadata động nhưng không nên thay cho một API typed rõ ràng ở logic nghiệp vụ.
+**Note:** When a variable has type `Record`, Java does not allow calling `asRecord.name()` or `asRecord.age()`, because those accessors **are not part of the `java.lang.Record` API**. Use the `User` type or an interface declaring the needed behavior. Reflection is useful for dynamic metadata processing, not as a substitute for a clearly typed API in business logic.
 
-## 6. Record `final` vẫn kết hợp được với `sealed interface`
+## 6. `final` Records Still Combine Cleanly with `sealed interface`
 
-Một `sealed interface` giới hạn tập kiểu được phép thực thi. Record là `final` sẵn, nên thích hợp làm **nhánh cuối** (leaf type) trong mô hình miền đóng. Đây là khả năng Java đã ổn định từ **Java 17**, không cần `sealed record`.
+A `sealed interface` restricts the set of types permitted to implement it. Since records are already `final`, they fit naturally as **leaf branches** in closed domain models. This capability has been stable since **Java 17**, without needing a `sealed record`.
 
-Lưu thành **`SealedRecordDemo.java`**:
+Save as **`SealedRecordDemo.java`**:
 
 ```java
 public class SealedRecordDemo {
@@ -321,15 +321,15 @@ error=denied
 true
 ```
 
-Ở đây `Result` là **sealed interface**; `Success` và `Failure` là **final record classes** được phép implements nó. `Success` không thể extends `Failure` hay ngược lại. `instanceof` với type pattern là tính năng ổn định từ Java 16, dùng được trong mục tiêu 17 của ví dụ.
+Here `Result` is a **sealed interface**; `Success` and `Failure` are **`final` record classes** permitted to implement it. `Success` cannot extend `Failure` or vice versa. `instanceof` with type patterns has been stable since Java 16 and works cleanly under the example's Java 17 target.
 
-Trường hợp muốn thêm loại kết quả mới cần thay đổi hợp đồng `Result` và khai báo danh sách subtype được cho phép. Đây là kiểm soát mô hình kiểu bằng **interface**, không phải kế thừa record.
+If you need to add a new result kind, update the `Result` contract and declare the permitted subtypes. This controls the type hierarchy via **interfaces**, not record inheritance.
 
-## 7. `final` không bảo đảm bất biến sâu: bẫy array và collection
+## 7. `final` Does Not Guarantee Deep Immutability: Array and Collection Traps
 
-Một record thường được dùng như kiểu dữ liệu mang giá trị bất biến, nhưng **final chỉ giữ cố định các component field**, không khóa toàn bộ object graph.
+A record is often used as an immutable value-carrying type, yet **`final` only locks the component fields**, not the entire object graph.
 
-### 7.1. Array vẫn có thể thay đổi
+### 7.1. Arrays Can Still Be Mutated
 
 ```java
 record Numbers(int[] items) {}
@@ -341,9 +341,9 @@ source[0] = 99;
 System.out.println(numbers.items()[0]); // 99
 ```
 
-Đây là đoạn minh họa **nằm trong phương thức** (không phải toàn bộ chương trình độc lập). Mặc dù `Numbers` final và field `items` final, array vẫn bị sửa thông qua một tham chiếu có sẵn. Accessor `items()` cũng trả về tham chiếu array ấy.
+This is an illustrative snippet **inside a method** (not a complete standalone program). Even though `Numbers` is final and field `items` is final, the array can still be mutated through an existing reference. The `items()` accessor also returns that same array reference.
 
-Ngoài ra, mặc định `equals` của record so sánh component tham chiếu dựa trên `equals` của kiểu đó. Với array, `equals` mặc định là **so sánh danh tính tham chiếu**, không so nội dung:
+Moreover, a record's default `equals` compares reference components using that type's `equals`. For arrays, default `equals` is **reference identity comparison**, not content comparison:
 
 ```java
 Numbers first = new Numbers(new int[]{1});
@@ -351,11 +351,11 @@ Numbers second = new Numbers(new int[]{1});
 System.out.println(first.equals(second)); // false
 ```
 
-Không đánh đồng «record là value carrier» với «mọi loại component đều có deep equality». Với dữ liệu array/collection, xác định rõ ngữ nghĩa bình đẳng và khả năng sửa đổi trước khi chọn component type.
+Do not equate “a record is a value carrier” with “every component type has deep equality.” For array/collection data, explicitly determine equality semantics and mutability before choosing the component type.
 
-### 7.2. Sao chép phòng vệ cho collection
+### 7.2. Defensive Copying for Collections
 
-Khi dữ liệu là `List`, có thể sao chép để bảo vệ cấu trúc danh sách của record. Ví dụ đầy đủ dưới tên **`ImmutableTagsDemo.java`**:
+When data is a `List`, you can copy it to protect the record's list structure. Complete example saved as **`ImmutableTagsDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -396,114 +396,114 @@ record=[java]
 final=true
 ```
 
-Trong **compact canonical constructor**, biến tham số `values` được thay bằng bản sao tạo bởi `List.copyOf` trước khi compiler gán vào component field. `List.copyOf` trả danh sách không cho sửa cấu trúc (và từ chối phần tử `null`). Cách này bảo vệ danh sách khỏi việc thay đổi cấu trúc qua tham chiếu `input`, nhưng nếu chính các **phần tử của danh sách là object mutable**, thì tính bất biến sâu vẫn cần biện pháp riêng.
+Inside the **compact canonical constructor**, the parameter `values` is replaced with a copy created by `List.copyOf` before the compiler assigns it to the component field. `List.copyOf` returns a structurally unmodifiable list (and rejects `null` elements). This protects the list from structural changes via `input`, though if **the list elements themselves are mutable objects**, deep immutability still requires separate measures.
 
-Các chương trình cần bất biến thực sự phải cân nhắc defensive copy, kiểu component phù hợp và hợp đồng `equals/hashCode`. **Không được suy ra điều đó chỉ từ modifier `final` của record.**
+Programs requiring true immutability must consider defensive copying, appropriate component types, and `equals/hashCode` contracts. **Never infer deep immutability from a record's `final` modifier alone.**
 
-## 8. Những quy tắc về phương thức và trạng thái liên quan `java.lang.Record`
+## 8. Rules for Methods and State Related to `java.lang.Record`
 
-Để hiểu tại sao lớp cha chung là `Record` quan trọng, hãy nhớ các thành viên được sinh tại từng record class:
+To understand why the common superclass `Record` matters, remember the members generated on each concrete record class:
 
-| Thành phần | Nơi tồn tại và quy tắc |
+| Member | Location and Rules |
 | --- | --- |
-| Canonical constructor | Constructor của **record class cụ thể**, ứng với danh sách component trong header; có thể được khai báo/kiểm tra hợp lệ bằng compact constructor. |
-| Component fields | Các field `private final` của record class cụ thể, không phải field của `Record`. |
-| Accessors | Phương thức `public` tên đúng tên component, như `name()`, `age()`; không mặc định có `getName()`/`getAge()`. |
-| `equals(Object)` | `Record` khai báo abstract; compiler sinh implementation cho record class nếu không được viết tường minh. |
-| `hashCode()` | `Record` khai báo abstract; compiler sinh implementation tương ứng với components nếu không viết. |
-| `toString()` | `Record` khai báo abstract; compiler sinh biểu diễn dựa trên tên record và components nếu không viết. |
-| Methods do người viết thêm | Hợp lệ nếu tuân thủ quy tắc record và Java; không tạo thêm instance component field ngoài header. |
-| Static members / nested types | Được phép theo quy tắc Java; nested record cũng ngầm định `static`. |
+| Canonical constructor | Constructor of the **concrete record class**, matching the header component list; can be declared/validated with a compact constructor. |
+| Component fields | `private final` fields on the concrete record class, not fields on `Record`. |
+| Accessors | `public` methods with exact component names, such as `name()`, `age()`; no default `getName()`/`getAge()`. |
+| `equals(Object)` | Declared abstract on `Record`; compiler generates an implementation on the record class if not written explicitly. |
+| `hashCode()` | Declared abstract on `Record`; compiler generates an implementation matching components if not written. |
+| `toString()` | Declared abstract on `Record`; compiler generates a representation based on record name and components if not written. |
+| User-written methods | Valid if compliant with record and Java rules; cannot introduce extra instance component fields outside the header. |
+| Static members / nested types | Permitted under Java rules; nested records are also implicitly `static`. |
 
-### 8.1. Có thể tự viết `equals/hashCode/toString` không?
+### 8.1. Can You Write `equals/hashCode/toString` Yourself?
 
-**Có**, một record class có thể khai báo các phương thức này tường minh. Nhưng phải giữ các hợp đồng của `Object` và `java.lang.Record`, đặc biệt:
+**Yes**, a record class can declare these methods explicitly. However, you must uphold the contracts of `Object` and `java.lang.Record`, especially:
 
-- `equals` phải nhất quán với `hashCode`.
-- Hai record cùng loại và có các component tương ứng bằng nhau phải có kết quả `equals` phù hợp với hợp đồng.
-- Một record tạo lại từ các giá trị accessor của chính nó phải được xem là bằng bản gốc (**copy invariant** trong Javadoc `java.lang.Record`).
-- Không giả định giá trị số cụ thể của `hashCode()` hoặc định dạng chuỗi cụ thể của `toString()` sẽ bất biến qua mọi JDK và phiên bản triển khai; dùng các accessor khi cần dữ liệu có cấu trúc.
+- `equals` must be consistent with `hashCode`.
+- Two records of the same type with equal corresponding components must produce `equals` results consistent with the contract.
+- A record reconstructed from its own accessor values must be considered equal to the original (**copy invariant** in `java.lang.Record` Javadoc).
+- Do not assume specific numeric `hashCode()` values or exact `toString()` string formatting remain invariant across all JDKs and implementation versions; use accessors when structured data is needed.
 
-Với hầu hết DTO/value carrier đơn giản, nên giữ implementation compiler sinh, trừ khi có yêu cầu miền nghiệp vụ rõ ràng và đã kiểm thử tính nhất quán.
+For most simple DTOs/value carriers, keep the compiler-generated implementations unless there is a clear domain requirement and consistency has been tested.
 
-### 8.2. `final` ảnh hưởng tới framework và thiết kế thế nào?
+### 8.2. How Does `final` Affect Frameworks and Design?
 
-- **Ưu điểm:** Một record không thể bị subclass để thay đổi hình dạng component hoặc override hành vi qua kế thừa lớp. Kiểu dữ liệu công khai dễ hiểu và phù hợp DTO, kết quả xử lý, sự kiện, thông điệp có cấu trúc cố định.
-- **Hạn chế:** Cơ chế của một framework dựa trên **tạo subclass/proxy bằng inheritance** không thể áp dụng trực tiếp cho record final. Kiểm tra tài liệu và phiên bản của framework/serializer/ORM đang dùng trước khi dùng record làm entity hoặc đối tượng yêu cầu proxy.
-- **Khả năng thay thế:** Thiết kế qua interface, composition, factory hoặc adapter; record có thể implements interface và khai báo phương thức nghiệp vụ thích hợp.
+- **Advantage:** A record cannot be subclassed to alter its component shape or override behavior via class inheritance. The public data type is predictable and well-suited for DTOs, processing results, events, and fixed-structure messages.
+- **Limitation:** Framework mechanisms relying on **inheritance-based subclass/proxy generation** cannot apply directly to a `final` record. Check the documentation and version of your framework/serializer/ORM before using records as entities or proxy-required objects.
+- **Alternatives:** Design around interfaces, composition, factories, or adapters; records can implement interfaces and declare appropriate domain methods.
 
-Không dùng quy tắc «record final» để suy luận rằng mọi thư viện JSON, persistence hay dependency injection đều tự hỗ trợ record; khả năng hỗ trợ cụ thể còn phụ thuộc phiên bản và cách tích hợp.
+Do not use the “records are final” rule to assume all JSON, persistence, or dependency-injection libraries natively support records; actual support depends on library version and integration approach.
 
-## 9. Các lỗi biên dịch phổ biến
+## 9. Common Compilation Errors
 
-Các đoạn sau **cố ý sai** để nhận diện giới hạn; không ghép chúng vào một file để chạy:
+The snippets below are **intentionally invalid** to illustrate restrictions; do not combine them into one file to run:
 
-| Cách viết sai | Vì sao sai | Hướng đúng |
+| Invalid Code | Why It Is Invalid | Correct Approach |
 | --- | --- | --- |
-| `record A(int n) extends Base {}` | Record không có `extends` clause. | Dùng class thường nếu bắt buộc kế thừa Base; hoặc interface nếu chỉ cần hợp đồng. |
-| `record A(int n) extends Record {}` | Kể cả superclass bắt buộc cũng không được khai báo tường minh. | Viết `record A(int n) {}`. |
-| `class B extends A {}` với `A` là record | Record ngầm định `final`. | Composition hoặc interface. |
-| `class B extends java.lang.Record {}` | Chỉ record class mới được kế thừa `java.lang.Record`. | Khai báo bằng `record`. |
-| `abstract record A(int n) {}` | Record không được abstract. | Nếu cần kiểu hợp đồng trừu tượng, dùng interface hoặc lớp thường. |
-| `sealed record A(int n) {}` | Record không được sealed. | Dùng `sealed interface` được record implements. |
-| `record A(int n) { int extra; }` | Không được tự khai báo instance field ngoài components. | Đưa dữ liệu vào record header hoặc tính qua method. |
-| `new Record()` | `Record` abstract và constructor không công khai cho ứng dụng. | Khởi tạo record class cụ thể. |
-| `Record r = new A(1); r.n();` | Kiểu `Record` không khai báo accessor `n()` của riêng `A`. | Dùng kiểu `A` hoặc interface với method cần gọi. |
-| `record` chứa `abstract`/`native` instance method | Record không cho các modifier method này theo JLS. | Dùng implementation Java thông thường. |
+| `record A(int n) extends Base {}` | Records have no `extends` clause. | Use a regular class if extending `Base` is required; or an interface for contracts only. |
+| `record A(int n) extends Record {}` | Even the mandatory superclass cannot be declared explicitly. | Write `record A(int n) {}`. |
+| `class B extends A {}` where `A` is a record | Records are implicitly `final`. | Use composition or interfaces. |
+| `class B extends java.lang.Record {}` | Only record classes can extend `java.lang.Record`. | Declare using `record`. |
+| `abstract record A(int n) {}` | Records cannot be `abstract`. | For an abstract contract type, use an interface or regular class. |
+| `sealed record A(int n) {}` | Records cannot be `sealed`. | Use a `sealed interface` implemented by records. |
+| `record A(int n) { int extra; }` | Cannot declare instance fields outside components. | Put data in the record header or compute via a method. |
+| `new Record()` | `Record` is abstract and its constructor is not public to applications. | Instantiate a concrete record class. |
+| `Record r = new A(1); r.n();` | Type `Record` does not declare `A`'s specific `n()` accessor. | Use type `A` or an interface declaring the method. |
+| `record` containing an `abstract`/`native` instance method | Records forbid these method modifiers per JLS. | Use normal Java implementations. |
 
-**Trường hợp dễ nhầm:** `final record A(int n) {}` lại **hợp lệ**; `final` là dư nhưng không gây lỗi. Không nên dạy rằng «record cấm tất cả modifier liên quan final».
+**Commonly confused valid case:** `final record A(int n) {}` is **valid**; `final` is redundant, not an error. Do not teach that “records forbid all `final`-related modifiers.”
 
-## 10. Quy trình kiểm chứng trên dự án thật
+## 10. Verification Workflow in Real Projects
 
-Khi đánh giá một thiết kế dùng record, thực hiện tuần tự:
+When evaluating a design that uses records, proceed step by step:
 
-1. **Xác định vai trò dữ liệu:** Đây là một tập component cố định cần truyền đi, hay là một thực thể có lifecycle/subclass/identity phức tạp?
-2. **Xem nhu cầu inheritance:** Nếu phải `extends` class khác, record không phù hợp. Nếu chỉ cần nhiều implementation chung hợp đồng, dùng `implements` interface.
-3. **Kiểm tra API thực sự của `Record`:** Đừng giả định `Record` có accessor của mọi record. Dùng concrete type/interface hoặc reflection có kiểm soát.
-4. **Kiểm tra tính bất biến:** Các component là primitive, `String`/value type hay mutable array/list/object? Có cần defensive copy/validation không?
-5. **Kiểm tra tính tương thích:** Records đã chuẩn hóa từ Java 16; chọn JDK/toolchain còn hỗ trợ sản phẩm. Dùng `javac --release 17` (hoặc release đích đang sử dụng) để xác minh.
-6. **Kiểm tra framework:** Liệu proxy, serializer hoặc mapper có đòi constructor rỗng, setter hoặc subclass không? Đối chiếu tài liệu phiên bản thực tế.
-7. **Kiểm thử hợp đồng:** Kiểm tra dữ liệu tạo từ canonical constructor, `equals/hashCode`, hành vi accessor, bất biến và test trên runtime đích.
+1. **Identify the data role:** Is this a fixed set of components to pass around, or an entity with a complex lifecycle/subclasses/identity?
+2. **Check inheritance needs:** If it must `extends` another class, a record does not fit. If multiple implementations only share a contract, use `implements` with an interface.
+3. **Verify `Record`'s actual API:** Do not assume `Record` exposes every record's accessors. Use concrete types/interfaces or controlled reflection.
+4. **Verify immutability:** Are components primitives, `String`/value types, or mutable arrays/lists/objects? Are defensive copies/validation needed?
+5. **Check compatibility:** Records have been finalized since Java 16; pick a supported JDK/toolchain. Use `javac --release 17` (or your target release) to verify.
+6. **Check frameworks:** Does a proxy, serializer, or mapper require a no-arg constructor, setters, or subclassing? Check docs for your actual library version.
+7. **Test the contract:** Test canonical construction, `equals/hashCode`, accessor behavior, immutability, and execution on the target runtime.
 
-Không cần kiểm tra `final` bằng reflection trong mọi lần sử dụng; ví dụ ở trên chỉ dùng reflection để **xác minh và học cơ chế ngôn ngữ**. Trong mã nghiệp vụ, các bảo đảm đã được compiler áp dụng trực tiếp.
+You do not need to check `final` via reflection in everyday usage; the examples above use reflection solely to **verify and learn the language mechanism**. In production code, the guarantees are enforced directly by the compiler.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Với `record Key(String value) {}`, `Key.class.getSuperclass()` trả gì? Có thể tạo `class ExtendedKey extends Key` không?
+**Question 1.** Given `record Key(String value) {}`, what does `Key.class.getSuperclass()` return? Can you create `class ExtendedKey extends Key`?
 
-**Đáp án:** Trả `java.lang.Record`. Không thể extends `Key` vì record class ngầm định final.
+**Answer:** It returns `java.lang.Record`. You cannot extend `Key` because record classes are implicitly final.
 
-**Câu 2.** Có thể viết `record Event(String id) extends java.lang.Record {}` để nêu lớp cha rõ hơn không?
+**Question 2.** Can you write `record Event(String id) extends java.lang.Record {}` to make the superclass explicit?
 
-**Đáp án:** Không. Khai báo record không có `extends`; lớp cha trực tiếp `java.lang.Record` được ngôn ngữ ấn định.
+**Answer:** No. Record declarations have no `extends` clause; the direct superclass `java.lang.Record` is assigned automatically by the language.
 
-**Câu 3.** `java.lang.Record.class.isRecord()` có trả true không? Vì sao?
+**Question 3.** Does `java.lang.Record.class.isRecord()` return true? Why?
 
-**Đáp án:** Trả `false`. Đây là abstract base class, không phải một lớp được khai báo bằng `record`. Một record cụ thể như `record Event(String id) {}` mới trả `true` khi gọi `Event.class.isRecord()`.
+**Answer:** It returns `false`. It is an abstract base class, not a class declared with `record`. Only a concrete record like `record Event(String id) {}` returns `true` when calling `Event.class.isRecord()`.
 
-**Câu 4.** `record User(String name) implements Named {}` có hợp lệ khi `Named` khai báo `String name();` không?
+**Question 4.** Is `record User(String name) implements Named {}` valid when `Named` declares `String name();`?
 
-**Đáp án:** Có. Accessor `name()` của record cung cấp implementation phù hợp cho interface. Record là final nhưng vẫn implements interface.
+**Answer:** Yes. The record's `name()` accessor provides a matching implementation for the interface. A record is final, yet can still implement interfaces.
 
-**Câu 5.** Có thể dùng record làm nhánh được phép của một `sealed interface` không?
+**Question 5.** Can a record serve as a permitted branch of a `sealed interface`?
 
-**Đáp án:** Có. Record final là một loại permitted implementation hợp lệ trong mô hình sealed interface; không cần và cũng không được viết `sealed record`.
+**Answer:** Yes. A final record is a valid permitted implementation in a sealed interface model; you neither need nor are allowed to write `sealed record`.
 
-**Câu 6.** `record Data(byte[] bytes) {}` có bảo đảm mảng bất biến không?
+**Question 6.** Does `record Data(byte[] bytes) {}` guarantee the array is immutable?
 
-**Đáp án:** Không. Component field là final nhưng array vẫn mutable; phải đánh giá defensive copy lúc khởi tạo/lúc truy cập và ngữ nghĩa `equals` nếu muốn giá trị bất biến.
+**Answer:** No. The component field is final, but the array itself remains mutable; evaluate defensive copying on construction/access and `equals` semantics if immutable value semantics are desired.
 
-**Câu 7.** Vì sao không nên parse chuỗi từ `record.toString()` để lấy component?
+**Question 7.** Why should you avoid parsing strings from `record.toString()` to extract components?
 
-**Đáp án:** Javadoc không cam kết giữ nguyên một định dạng chuỗi cụ thể qua mọi implementation/JDK. Lấy giá trị qua accessor hoặc API serialization có hợp đồng định dạng rõ ràng.
+**Answer:** Javadoc makes no commitment to keep a specific string format stable across implementations/JDKs. Retrieve values via accessors or a serialization API with an explicit format contract.
 
-## 12. Tài liệu chính thức để đối chiếu
+## 12. Official Reference Documentation
 
-1. [Java Language Specification (Java SE 25) — `8.10 Record Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10): `final` ngầm định, modifiers không hợp lệ, superclass `Record`, component, members và constructor.
-2. [JLS `8.1.4 Superclasses](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.4): `java.lang.Record` chỉ được kế thừa bởi record class; record không có `extends` clause.
-3. [Javadoc Java SE 25 — `java.lang.Record`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html): abstract class, ba phương thức `equals/hashCode/toString`, copy invariant và tính bất biến nông.
-4. [Javadoc Java SE 25 — `java.lang.Class`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `isRecord()`, `getRecordComponents()` và `getSuperclass()`.
-5. [Oracle Java SE 25 — Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): ví dụ record, interface, thành viên được phép, reflection và giới hạn kế thừa.
-6. [JEP 395 — Records](https://openjdk.org/jeps/395): lịch sử chuẩn hóa record ở Java 16 và cơ sở thiết kế; chỉ dùng bản chính thức cho ứng dụng hiện hành.
+1. [Java Language Specification (Java SE 25) — `8.10 Record Classes`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.10): implicit `final`, invalid modifiers, `Record` superclass, components, members, and constructors.
+2. [JLS `8.1.4 Superclasses`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.4): `java.lang.Record` can only be extended by record classes; records have no `extends` clause.
+3. [Javadoc Java SE 25 — `java.lang.Record`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Record.html): abstract class, three `equals/hashCode/toString` methods, copy invariant, and shallow immutability.
+4. [Javadoc Java SE 25 — `java.lang.Class`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): `isRecord()`, `getRecordComponents()`, and `getSuperclass()`.
+5. [Oracle Java SE 25 — Record Classes](https://docs.oracle.com/en/java/javase/25/language/records.html): examples of records, interfaces, allowed members, reflection, and inheritance restrictions.
+6. [JEP 395 — Records](https://openjdk.org/jeps/395): finalization history in Java 16 and design rationale; use only the finalized feature for current applications.
 
-**Kết luận kỹ thuật:** Một record là **một lớp cụ thể, final, có superclass trực tiếp `java.lang.Record`**, với các component và accessor ở chính lớp record đó. Nó **không kế thừa lớp tùy ý và không thể bị subclass**, nhưng **có thể implements interface**. `final` bảo vệ cấu trúc lớp và các component field; bất biến sâu của dữ liệu được tham chiếu vẫn do thiết kế chương trình quyết định.
+**Technical Conclusion:** A record is **a concrete, final class with direct superclass `java.lang.Record`**, holding components and accessors on the record class itself. It **cannot extend arbitrary classes and cannot be subclassed**, yet **can implement interfaces**. `final` protects the class structure and component fields; deep immutability of referenced data remains up to program design.

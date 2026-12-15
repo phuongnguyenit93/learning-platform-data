@@ -1,64 +1,64 @@
-# Thực hành: Đo allocation và tác động của Garbage Collector bằng tải đại diện (Java 11+)
+# Hands-on: Measuring Allocation and Garbage Collector Impact Using Representative Workloads (Java 11+)
 
-## 1. Mục tiêu bài thực hành
+## 1. Practice Objective
 
-**Đề bài:** Tạo tải gần với cách ứng dụng thực cấp phát và giữ object, đo *allocation* (lượng cấp phát heap), quan sát GC, rồi so sánh ảnh hưởng của các collector khi **giữ nguyên đặc điểm tải**. Ví dụ sử dụng những API và công cụ còn áp dụng trên Java hiện đại: Java 11+, `com.sun.management.ThreadMXBean`, GC unified logging và Java Flight Recorder (JFR).
+**Problem:** Build a workload resembling how a real application allocates and retains objects, measure *allocation* (heap allocation volume), observe GC, and compare collector behavior while **holding workload characteristics constant**. The examples use APIs and tools still applicable on modern Java: Java 11+, `com.sun.management.ThreadMXBean`, GC unified logging, and Java Flight Recorder (JFR).
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Phân biệt **allocation rate**, **live set**, heap được sử dụng, và GC pause.
-2. Mô tả tải từ kích thước yêu cầu, tần suất, object ngắn hạn và dữ liệu giữ lâu.
-3. Đo bytes/request, MiB/s, throughput, latency p50/p95/p99 và hoạt động collector.
-4. Chạy thí nghiệm G1/Parallel GC với heap và workload giống nhau, đồng thời nhận ra phép so sánh thiếu công bằng.
-5. Dùng GC log/JFR để tìm sự kiện có khả năng làm tăng latency và đưa ra quyết định theo SLO.
+1. Distinguish **allocation rate**, **live set**, heap used, and GC pause.
+2. Characterize a workload by request size, frequency, short-lived objects, and long-lived retained data.
+3. Measure bytes/request, MiB/s, throughput, p50/p95/p99 latency, and collector activity.
+4. Run G1/Parallel GC experiments with identical heap and workload settings, while recognizing unfair comparisons.
+5. Use GC logs/JFR to spot events likely contributing to latency spikes and make SLO-driven decisions.
 
-**Giới hạn:** Ví dụ mô phỏng **một worker xử lý request tuần tự** với dữ liệu cache. Nó tạo được tải thử nghiệm có kiểm soát, nhưng chưa phản ánh chính xác dịch vụ nhiều luồng, I/O, network, queue và traffic thực. Muốn suy luận cho production, cần hiệu chỉnh đặc điểm tải dựa trên log/trace/metrics của ứng dụng rồi đo trong môi trường tương đương.
+**Limitations:** The example simulates **a single worker processing requests sequentially** with cached data. It produces a controlled test load, but does not accurately reflect multi-threaded services, I/O, networking, queues, and production traffic. To reason about production, calibrate workload characteristics from application logs/traces/metrics and measure in an equivalent environment.
 
-## 2. Các khái niệm cần đo đúng
+## 2. Metrics That Must Be Measured Accurately
 
-| Chỉ số | Điều được phản ánh | Cách đo hoặc quan sát |
+| Metric | What it reflects | How to measure or observe |
 | --- | --- | --- |
-| **Allocation rate (MiB/s)** | Số byte heap cấp phát mới mỗi giây, **kể cả object sẽ chết ngay** | JMX `ThreadMXBean` trong ví dụ; JFR/profiler để phân tích sâu |
-| **Allocated bytes/request** | Byte cấp phát mới chia cho số request đã xử lý | Delta allocation / `requests` |
-| **Live set** | Những object còn được tham chiếu và phải được GC bảo toàn | Cache cố định trong ví dụ; heap profile/GC logs trong hệ thống thật |
-| **Heap used** | Dung lượng heap đang được sử dụng tại một mốc; không tương đương tổng số byte đã cấp phát | GC log/heap metrics |
-| **Actual throughput** | Số request hoàn thành / thời gian | `actual_rps` |
-| **Latency p50/p95/p99** | Phân vị thời gian xử lý một request | `System.nanoTime()` quanh `request(...)`; chưa gồm queue/network |
-| **GC pause** | Thời gian ứng dụng bị dừng bởi một công đoạn GC/safepoint | GC unified log/JFR, xem phân phối pause và max |
-| **GC count/time JMX** | Số collection và thời gian GC mà JVM báo cáo | `GarbageCollectorMXBean`; chỉ số phụ, không thay được pause timeline |
-| **CPU, RSS, memory limit** | Điều kiện tài nguyên có thể khiến GC và throughput khác nhau | OS/container monitoring, JVM flags |
+| **Allocation rate (MiB/s)** | Newly allocated heap bytes per second, **including objects that die immediately** | JMX `ThreadMXBean` in the example; JFR/profiler for deeper breakdown |
+| **Allocated bytes/request** | Newly allocated bytes divided by completed requests | Delta allocation / `requests` |
+| **Live set** | Objects still referenced that GC must preserve | Fixed cache in the example; heap profiles/GC logs in real systems |
+| **Heap used** | Heap capacity currently occupied at a point in time; not equal to total allocated bytes | GC logs/heap metrics |
+| **Actual throughput** | Completed requests / elapsed time | `actual_rps` |
+| **Latency p50/p95/p99** | Percentiles of single-request processing time | `System.nanoTime()` around `request(...)`; excludes queue/network |
+| **GC pause** | Time the application is stopped for a GC/safepoint phase | GC unified log/JFR, inspecting pause distribution and max |
+| **JMX GC count/time** | Collection count and GC time reported by the JVM | `GarbageCollectorMXBean`; secondary signal, does not replace pause timeline |
+| **CPU, RSS, memory limit** | Resource constraints that can alter GC and throughput | OS/container monitoring, JVM flags |
 
-Ví dụ một request tạo mảng 8 KiB rồi giải phóng ngay thì **đã cấp phát** 8 KiB dù sau GC phần heap đó có thể được tái sử dụng. Ngược lại, cache giữ mảng qua nhiều request làm tăng live set. Giảm allocation có thể giúp bớt áp lực GC nhưng không bảo đảm giảm p99 nếu nút thắt nằm ở I/O hoặc lock.
+For instance, a request that allocates an 8 KiB array and immediately drops it **still allocated** 8 KiB even though GC can later reclaim that heap space. Conversely, a cache retaining arrays across requests grows the live set. Reducing allocation can ease GC pressure, yet does not guarantee lower p99 if the bottleneck lies in I/O or locks.
 
-**Giới hạn của JMX ở đây:** Chương trình dùng `com.sun.management.ThreadMXBean.getThreadAllocatedBytes(long[])` và danh sách ID của các **platform thread còn sống** tại mỗi snapshot. Delta là **ước lượng allocation**, có thể bao gồm thread nền, bỏ sót thread đã kết thúc giữa hai lần đọc và không bao gồm toàn bộ native allocation hay các virtual thread trên JDK mới. JVM có thể trả về `-1` nếu không hỗ trợ. Không được coi đây là tổng allocation chính xác của dịch vụ đa luồng; cần đối chiếu với JFR, profiler và metric runtime.
+**JMX limitations here:** The program uses `com.sun.management.ThreadMXBean.getThreadAllocatedBytes(long[])` and the IDs of **live platform threads** at each snapshot. The delta is an **allocation estimate** that may include background threads, miss threads that terminated between snapshots, and exclude native allocations or virtual threads on newer JDKs. A JVM may return `-1` if unsupported. Do not treat this as the exact allocation total of a multi-threaded service; corroborate with JFR, profilers, and runtime metrics.
 
-## 3. Thế nào là “tải đại diện”?
+## 3. What Makes a Workload "Representative"?
 
-Trước khi chạy benchmark, hãy biết ứng dụng thật có:
+Before running benchmarks, know what your real application exhibits:
 
-- **RPS:** trung bình, peak, burst, phân phối theo thời gian và tỷ lệ request bị từ chối. Target RPS chỉ là **yêu cầu của load generator**; phải kiểm tra RPS thực đạt được.
-- **Payload:** size p50/p95, tỷ lệ request lớn/nhỏ, các bước parse/serialize và mức cấp phát các buffer/chuỗi/bản sao.
-- **Tuổi thọ object:** dữ liệu tạm trong một request, request context, cache, session, queue, index và dữ liệu tồn tại qua nhiều collection.
-- **Concurrency và phụ thuộc:** số thread/connection, blocking I/O, truy vấn dữ liệu, contention. Tải một thread trong chương trình mẫu không mô tả tất cả yếu tố đó.
-- **Giới hạn tài nguyên và SLO:** JVM/JDK, số CPU, memory limit, heap, p99 end-to-end, throughput tối thiểu, max pause chấp nhận được.
+- **RPS:** average, peak, burst, temporal distribution, and rejection rate. Target RPS is only the **load generator's requested rate**; always verify actual achieved RPS.
+- **Payloads:** p50/p95 sizes, mix of large vs. small requests, parse/serialize stages, and allocations of buffers/strings/copies.
+- **Object lifetimes:** request-scoped temporaries, request contexts, caches, sessions, queues, indices, and data surviving across multiple collections.
+- **Concurrency and dependencies:** threads/connections, blocking I/O, data queries, contention. A single-threaded sample load does not capture all of these factors.
+- **Resource limits and SLOs:** JVM/JDK, CPU count, memory limit, heap, end-to-end p99, minimum throughput, maximum acceptable pause.
 
-Không lấy dữ liệu người dùng nhạy cảm đưa trực tiếp vào benchmark. Có thể trích xuất phân phối và replay dữ liệu đã ẩn danh.
+Never copy sensitive user data directly into benchmarks. Extract distributions and replay anonymized data instead.
 
-Bài mẫu mô phỏng mỗi request tạo mảng payload, điền dữ liệu, tính checksum CRC32, tạo response UTF-8. Một cache gồm các block 8 KiB tồn tại trong heap; cứ 8 request thay một block để tạo object có đời sống dài hơn. Chương trình nhận năm tham số:
+The sample program simulates each request allocating a payload array, filling it, computing a CRC32 checksum, and building a UTF-8 response. A cache of 8 KiB blocks resides in the heap; every 8 requests, one block is replaced to create longer-lived objects. The program accepts five arguments:
 
-| Tham số | Giá trị thí nghiệm | Ý nghĩa |
+| Parameter | Experiment value | Meaning |
 | --- | ---: | --- |
-| `warmupSec` | 10 | Giây khởi động cho class loading/JIT và trạng thái heap |
-| `measureSec` | 60 | Giây đo thực tế |
-| `targetRps` | 400 | Nhịp mục tiêu; kiểm chứng với `actual_rps` |
-| `payloadBytes` | 8192 | Byte của payload được tạo ở mỗi request |
-| `retainedMiB` | 32 | MiB dữ liệu cache sống lâu (xấp xỉ, chưa kể object header/reference) |
+| `warmupSec` | 10 | Warmup seconds for class loading/JIT and heap state |
+| `measureSec` | 60 | Actual measurement duration in seconds |
+| `targetRps` | 400 | Target pace; verify against `actual_rps` |
+| `payloadBytes` | 8192 | Payload bytes allocated per request |
+| `retainedMiB` | 32 | Approximate MiB of long-lived cache data (excluding object headers/references) |
 
-Cỡ cache là một biến **khác** với allocation rate; tốc độ thay cache và số lượng request cũng có ảnh hưởng. Heap tổng còn chứa response, các object tạm, stack metadata và dữ liệu runtime, nên `retainedMiB=32` không có nghĩa heap used đúng 32 MiB.
+Cache size is a **separate variable** from allocation rate; cache churn rate and request volume also matter. Total heap also holds responses, temporary objects, stack metadata, and runtime structures, so `retainedMiB=32` does not mean heap used equals exactly 32 MiB.
 
-## 4. Ví dụ Java 11+ biên dịch và chạy được
+## 4. Compilable and Runnable Java 11+ Example
 
-Tạo file **`GcWorkload.java`** đúng như sau. Chương trình dùng các API Java 11 đang được hỗ trợ và không gọi `System.gc()`:
+Create **`GcWorkload.java`** exactly as shown below. The program uses supported Java 11 APIs and never calls `System.gc()`:
 
 ~~~java
 import com.sun.management.ThreadMXBean;
@@ -161,7 +161,7 @@ public final class GcWorkload {
     private static void request(int payloadBytes) {
         long id = ++requestId;
 
-        // Tạm thời: mô phỏng parse dữ liệu, tính checksum và tạo response.
+        // Short-lived: simulates parsing data, computing checksum, and building response.
         byte[] payload = new byte[payloadBytes];
         Arrays.fill(payload, (byte) (id & 0xff));
         CRC32 crc = new CRC32();
@@ -169,15 +169,15 @@ public final class GcWorkload {
         byte[] response = ("id=" + id + ";crc=" + crc.getValue())
                 .getBytes(StandardCharsets.UTF_8);
 
-        // Sống lâu hơn: bộ đệm cache có kích thước gần cố định,
-        // thay một phần tử trên mỗi 8 yêu cầu.
+        // Longer-lived: nearly fixed-size cache buffer,
+        // replacing one slot every 8 requests.
         if (cache.length != 0 && (id & 7) == 0) {
             byte[] cached = Arrays.copyOf(payload, CACHE_BLOCK);
             cache[cacheCursor] = cached;
             cacheCursor = (cacheCursor + 1) % cache.length;
         }
 
-        lastResponse = response; // Làm kết quả quan sát được, tránh bỏ việc.
+        lastResponse = response; // Keeps results observable to prevent dead-code elimination.
         lastChecksum = crc.getValue() ^ response.length;
     }
 
@@ -334,43 +334,43 @@ public final class GcWorkload {
 }
 ~~~
 
-### Phân tích cơ chế đo trong code
+### Analyzing the Measurement Mechanisms in Code
 
-- **Warmup tách khỏi measurement:** `runPhase` chạy hai lần. Warmup được thực hiện trước khi đọc các số của giai đoạn đo; với ứng dụng thật, cần kiểm tra đã ổn định JIT, cache và live set chưa.
-- **Allocation:** trước/sau giai đoạn đo, `getAllThreadIds()` liệt kê các platform thread còn sống và `getThreadAllocatedBytes(long[])` lấy ước lượng byte đã cấp phát. Lấy hiệu giữa hai tổng; nếu unsupported, chương trình in `allocation=unavailable_on_this_jvm`. Trong workload một worker, con số khá hữu ích để quan sát thay đổi; trong dịch vụ đa luồng phức tạp, số liệu cần được xác minh bằng profiler.
-- **Latency:** lấy thời gian từ trước tới sau lời gọi `request`, lấy mẫu đều đặn tối đa 50.000 request, sắp xếp mẫu và tính phân vị. Đây là **service time** cục bộ, không phải end-to-end request latency. Nếu chỉ có vài chục mẫu, p99 rất thiếu ổn định.
-- **Pacing:** `LockSupport.parkNanos` nhường CPU khi chưa tới lượt. Độ phân giải timer và scheduler (đặc biệt trên Windows hoặc container) có thể khiến `target_rps` không đạt được. `missed_slots` đo số slot trễ/bỏ lỡ gần đúng. Với request dài, chương trình bỏ nhịp cũ thay vì chạy đuổi không giới hạn.
-- **Chống JIT loại bỏ công việc:** response cuối được gán vào `lastResponse` (volatile), checksum lưu trong `lastChecksum`. Tuy vậy phép đo tổng hợp vẫn bị ảnh hưởng bởi JIT, CPU và các tối ưu phụ thuộc phiên bản JVM.
-- **GC time/count:** `GarbageCollectorMXBean` chỉ dùng làm chỉ số phụ. Đặc biệt với collector concurrent, collection time JMX không nhất thiết bằng thời gian ứng dụng bị dừng. Muốn xem pause duration, kiểm tra `-Xlog`/JFR.
-- **Output không cố định:** RPS thực, allocation và các phân vị phụ thuộc máy, collector, JVM, tải, OS. Không có giá trị stdout số học duy nhất đúng cho mọi máy.
+- **Warmup separated from measurement:** `runPhase` executes twice. Warmup runs before reading measurement-phase numbers; in real applications, verify that JIT, caches, and live set have stabilized.
+- **Allocation:** before/after the measurement phase, `getAllThreadIds()` lists live platform threads and `getThreadAllocatedBytes(long[])` retrieves estimated allocated bytes. It takes the delta between totals; if unsupported, the program prints `allocation=unavailable_on_this_jvm`. In a single-worker workload, the figure is useful for observing changes; in complex multi-threaded services, numbers should be verified with a profiler.
+- **Latency:** times the `request` call from start to finish, samples evenly up to 50,000 requests, sorts samples, and computes percentiles. This is local **service time**, not end-to-end request latency. With only a few dozen samples, p99 is highly unstable.
+- **Pacing:** `LockSupport.parkNanos` yields CPU until the next scheduled slot. Timer resolution and OS/container scheduling (especially on Windows or containers) may prevent reaching `target_rps`. `missed_slots` approximates late/skipped slots. For slow requests, the program skips missed ticks rather than bursting to catch up indefinitely.
+- **Preventing JIT elimination:** the final response is stored in `lastResponse` (volatile) and the checksum in `lastChecksum`. Even so, micro/synthetic measurements remain subject to JIT, CPU, and JVM-version-specific optimizations.
+- **GC time/count:** `GarbageCollectorMXBean` is strictly a secondary signal. Especially with concurrent collectors, JMX collection time does not necessarily equal application stop-the-world pause time. To inspect pause durations, check `-Xlog`/JFR.
+- **Non-fixed output:** actual RPS, allocation, and percentiles depend on hardware, collector, JVM, load, and OS. No single numeric stdout applies across all machines.
 
-## 5. Chạy thí nghiệm so sánh G1 và Parallel GC
+## 5. Running an Experiment Comparing G1 and Parallel GC
 
-Dùng JDK 11+ và chạy trong thư mục chứa `GcWorkload.java`:
+Use JDK 11+ and run in the directory containing `GcWorkload.java`:
 
 ~~~bash
 javac --release 11 GcWorkload.java
 ~~~
 
-**Lần A — G1**, heap cố định 128 MiB:
+**Run A — G1**, fixed 128 MiB heap:
 
 ~~~bash
 java -Xms128m -Xmx128m -XX:+UseG1GC "-Xlog:gc*,safepoint:file=g1-gc.log:uptime,level,tags" GcWorkload 10 60 400 8192 32
 ~~~
 
-**Lần B — Parallel GC**, giữ nguyên heap và năm tham số:
+**Run B — Parallel GC**, keeping the same heap and five parameters:
 
 ~~~bash
 java -Xms128m -Xmx128m -XX:+UseParallelGC "-Xlog:gc*,safepoint:file=parallel-gc.log:uptime,level,tags" GcWorkload 10 60 400 8192 32
 ~~~
 
-G1 và Parallel đều là các collector HotSpot còn hỗ trợ. G1 thiết kế để cân bằng throughput với thời gian pause; Parallel thường thiên về thông lượng. Đây là định hướng thiết kế, **không phải đảm bảo** một collector sẽ thắng trên mọi workload. Trong nhiều cấu hình server-class, G1 là mặc định, nhưng nên dùng cờ lựa chọn tường minh khi so sánh.
+Both G1 and Parallel are still-supported HotSpot collectors. G1 is designed to balance throughput with pause times; Parallel typically favors throughput. These are design goals, **not guarantees** that one collector wins on every workload. In many server-class configurations G1 is the default, though explicit flags should be used when comparing.
 
-`-Xms128m` và `-Xmx128m` giữ heap ban đầu và tối đa giống nhau; thay collector là biến thử nghiệm chính. Nếu bạn thay kích thước heap hay live set thì đó là **một thí nghiệm khác**. Với máy ít RAM/CPU, chọn thông số thấp hơn nhưng giữ giống nhau giữa hai lần chạy.
+`-Xms128m` and `-Xmx128m` keep initial and maximum heap equal; switching collectors is the primary experimental variable. Changing heap size or live set turns it into **a different experiment**. On machines with less RAM/CPU, pick lower values while keeping them identical across runs.
 
-`-Xlog:gc*,safepoint` là unified logging từ Java 9 trở đi và vẫn được dùng. Tránh các cờ GC logging cũ đã deprecated/thay thế như `-Xloggc`, `-XX:+PrintGCDetails` trong script benchmark mới. File log có thể chứa sự kiện từ warmup, vì thế cần căn mốc `uptime` khi phân tích giai đoạn measurement.
+`-Xlog:gc*,safepoint` is unified logging since Java 9 and remains current. Avoid legacy deprecated/replaced GC logging flags like `-Xloggc` or `-XX:+PrintGCDetails` in new benchmark scripts. The log file can contain warmup events, so align by `uptime` when analyzing the measurement phase.
 
-Chương trình in các trường sau, **số thực tế thay đổi theo môi trường**:
+The program prints the following fields, with **actual values varying by environment**:
 
 ~~~text
 java=... processors=... collectors=...
@@ -383,86 +383,86 @@ gc_collections=... gc_collection_time_ms=...
 sink_checksum=...
 ~~~
 
-Nếu JVM không hỗ trợ JMX allocation, chương trình in `allocation=unavailable_on_this_jvm` thay cho hai trường allocation. Mã nguồn đã được kiểm tra biên dịch bằng `javac --release 11` và chạy trên JDK thực tế; giá trị số không thể dự đoán chính xác khi chưa chạy trên máy bạn.
+If the JVM does not support JMX allocation tracking, the program prints `allocation=unavailable_on_this_jvm` instead of the two allocation fields. The source code has been verified to compile with `javac --release 11` and run on a real JDK; numeric outputs cannot be predicted accurately without running on your machine.
 
-### Điều kiện tối thiểu để so sánh công bằng
+### Minimum Conditions for a Fair Comparison
 
-1. **Cùng máy và bản JDK:** vendor/version/build, CPU được JVM nhìn thấy, heap, container memory limit, object sizes, cache, thời gian đo và cấu hình logging giống nhau.
-2. **Cùng tải thực hiện:** kiểm tra `actual_rps` và `missed_slots`. Nếu target 2500 RPS nhưng chạy thực tế chỉ 700 RPS do scheduler, không xem đó là thử nghiệm ở 2500 RPS; hạ target hoặc dùng load generator chuẩn hơn.
-3. **Warmup và thời gian đo hợp lý:** đo đủ lâu để có nhiều collection; pause hiếm phải đo lâu hơn. Lặp lại **nhiều process độc lập** cho mỗi collector (chẳng hạn 5 lần), đổi thứ tự A/B và ghi median + độ biến thiên.
-4. **Theo dõi môi trường:** CPU utilization, throttling, swap, heap after GC, RSS, tốc độ ổ đĩa/ghi log, điều kiện không phát sinh OOM hoặc chặn thread bất thường.
-5. **Không cưỡng bức GC:** gọi `System.gc()` trong vòng đo làm thay đổi hoàn toàn pattern và có thể khiến kết luận sai. Không giảm kích thước heap chỉ để “ép hiện GC” rồi suy luận trực tiếp ra production.
-6. **Đo latency end-to-end riêng:** nếu bài toán là HTTP service, phát tải từ client và theo dõi thời gian phản hồi, hàng đợi và tỷ lệ lỗi; mã này chỉ đo thời gian xử lý tại một worker.
+1. **Same machine and JDK build:** identical vendor/version/build, visible CPUs, heap, container memory limit, object sizes, cache, duration, and logging configuration.
+2. **Same executed load:** inspect `actual_rps` and `missed_slots`. If target is 2500 RPS but scheduling limits actual execution to 700 RPS, do not claim a 2500 RPS test; lower the target or use a proper load generator.
+3. **Adequate warmup and duration:** measure long enough to observe multiple collections; rare pauses require longer runs. Repeat across **multiple independent processes** per collector (e.g., 5 runs), alternate A/B order, and report medians plus variance.
+4. **Monitor environment:** CPU utilization, throttling, swap, heap after GC, RSS, disk/log I/O speed, and verify no OOMs or abnormal thread blocking occurred.
+5. **Do not force GC:** calling `System.gc()` in a measurement loop distorts allocation/collection patterns and invalidates conclusions. Do not shrink the heap solely to "force GC to show up" and extrapolate directly to production.
+6. **Measure end-to-end latency separately:** if the target system is an HTTP service, drive load from a client and track response times, queues, and error rates; this code measures only single-worker processing time.
 
-## 6. Phân tích allocation và ảnh hưởng của GC
+## 6. Analyzing Allocation and GC Effects
 
-**Bước 1 — Kiểm tra tải trước khi nhìn collector.** Ghi `target_rps`, `actual_rps`, `missed_slots` và CPU. Nếu RPS không đạt, hai run có thể đang ở các điểm làm việc khác nhau. Tăng RPS thường làm allocation MiB/s cao hơn ngay cả khi bytes/request gần giữ nguyên.
+**Step 1 — Verify load before looking at the collector.** Record `target_rps`, `actual_rps`, `missed_slots`, and CPU. If RPS is not met, the two runs may be operating at different load points. Higher RPS usually raises MiB/s allocation even when bytes/request stays roughly constant.
 
-**Bước 2 — Phân tích allocated bytes/request và live set riêng.** Nếu payload đổi từ 8 KiB thành 16 KiB, bytes/request thường tăng; điều này không cho biết ngay số byte đang còn sống sau GC. Nếu cache tăng từ 16 MiB lên 64 MiB, old/live set có thể tăng dù kiểu request giữ nguyên. Đối chiếu với heap sau collection, GC log hoặc heap profile khi cần.
+**Step 2 — Analyze allocated bytes/request and live set separately.** Changing payload from 8 KiB to 16 KiB generally increases bytes/request; that alone does not tell you how many bytes survive GC. Increasing cache from 16 MiB to 64 MiB can grow the old/live set even with identical request shapes. Cross-check with post-GC heap, GC logs, or heap profiles as needed.
 
-**Bước 3 — Xem các pause thực trong log/JFR.** Tìm sự kiện kiểu `Pause ...`, thời lượng, vùng heap trước/sau collection, Full GC và giai đoạn concurrent. Dòng log chi tiết cùng GC ID không phải một collection mới. Thu thập số lần pause, p95/p99 và max pause; nếu chỉ có rất ít sự kiện thì các phân vị ít ý nghĩa.
+**Step 3 — Inspect real pauses in logs/JFR.** Look for `Pause ...` events, durations, heap regions before/after collection, Full GCs, and concurrent phases. Detailed log lines sharing the same GC ID are not separate collections. Collect pause counts, p95/p99, and max pause; with very few events, percentiles carry little statistical meaning.
 
-**Bước 4 — Đối chiếu timeline với request latency.** Khi p99 service time tăng, xem timestamp tương ứng có GC pause, CPU throttling, lock contention hay I/O stall không. Đồng thời theo dõi p99 end-to-end từ phía client. Tương quan không tự động chứng minh nguyên nhân, nhưng giúp khoanh vùng cần profiler.
+**Step 4 — Correlate timelines with request latency.** When service-time p99 spikes, check whether the corresponding timestamp shows a GC pause, CPU throttling, lock contention, or I/O stall. Also track client-side end-to-end p99. Correlation does not automatically prove causation, but narrows down where to profile.
 
-**Bước 5 — So sánh theo SLO.** Collector có average throughput tốt hơn nhưng pause p99 vượt giới hạn có thể không phù hợp với dịch vụ cần latency thấp. Collector có pause ngắn nhưng CPU cao hơn và không đạt RPS có thể cũng không phù hợp. Không có lựa chọn thắng tuyệt đối: dùng cả latency, error rate, throughput, memory và CPU.
+**Step 5 — Compare against SLOs.** A collector with higher average throughput whose p99 pauses breach bounds may be unsuitable for a low-latency service. A collector with short pauses but higher CPU overhead that misses target RPS may also be unsuitable. There is no universal winner: evaluate latency, error rate, throughput, memory, and CPU together.
 
-### Vì sao GC collection time JMX chỉ là tín hiệu phụ?
+### Why Is JMX GC Collection Time Only a Secondary Signal?
 
-`gc_collection_time_ms` là hiệu của `getCollectionTime()` trên các GC MXBean mà JVM cung cấp. Nó không tự bảo đảm bằng tổng **stop-the-world pause**, vì collector concurrent và cách đếm từng MXBean có khác biệt. Tỷ số `gc_collection_time_ms / elapsed_ms` không phải phần trăm downtime đáng tin cho mọi JVM. **GC log/JFR là nơi phù hợp hơn để lấy phân phối pause thực**, còn JMX giúp theo dõi xu hướng.
+`gc_collection_time_ms` is the delta of `getCollectionTime()` across the JVM's GC MXBeans. It is not guaranteed to equal total **stop-the-world pause** time, because concurrent collectors and individual MXBean accounting differ. The ratio `gc_collection_time_ms / elapsed_ms` is not a reliable downtime percentage on every JVM. **GC logs/JFR are the right source for true pause distributions**, whereas JMX helps track coarse trends.
 
-## 7. Dùng Java Flight Recorder (JFR) để đào sâu
+## 7. Using Java Flight Recorder (JFR) to Dig Deeper
 
-JFR được tích hợp với Java 11 và còn là công cụ hiện hành trên JDK mới. Ví dụ ghi recording G1 với cùng workload:
+JFR is built into Java 11 and remains a current tool on newer JDKs. Example capturing a G1 recording with the same workload:
 
 ~~~bash
 java -Xms128m -Xmx128m -XX:+UseG1GC "-XX:StartFlightRecording=filename=g1.jfr,dumponexit=true,settings=profile" GcWorkload 10 60 400 8192 32
 ~~~
 
-Phân tích bằng tiện ích `jfr` có trong JDK:
+Inspect using the `jfr` CLI bundled in the JDK:
 
 ~~~bash
 jfr summary g1.jfr
 jfr print --events jdk.GarbageCollection,jdk.GCPhasePause g1.jfr
 ~~~
 
-Mở `g1.jfr` bằng **Java Mission Control (JMC)** để xem GC timeline, CPU, allocation samples và stack trace của các sự kiện đã được ghi. JFR có thể lấy mẫu allocation; không xem số event là tổng object chính xác, và không suy ra byte/request tuyệt đối từ số mẫu nếu chưa xét phương pháp sampling/cấu hình ghi.
+Open `g1.jfr` in **Java Mission Control (JMC)** to view the GC timeline, CPU, allocation samples, and stack traces of recorded events. JFR may sample allocations; do not treat sample event counts as exact object totals or extrapolate absolute bytes/request without accounting for sampling methodology and recording settings.
 
-Nếu so sánh collector bằng recording, bật cùng `settings` ở cả hai lần vì JFR có overhead. Có thể dùng profiler để tìm allocation stack trong code thực (parser, string concatenation, serialization, boxing), rồi tối ưu tác nhân tạo object trước khi can thiệp thông số collector.
+When comparing collectors using recordings, enable identical `settings` on both runs because JFR carries overhead. You can use a profiler to pinpoint allocation stacks in real code (parsers, string concatenation, serialization, boxing) and reduce object churn before tuning collector flags.
 
-## 8. Bài tập mở rộng
+## 8. Extension Exercises
 
-1. **Đổi allocation intensity:** chạy `payloadBytes=8192` rồi `16384`; giữ `retainedMiB=32`, RPS/heap/collector, so bytes/request, actual RPS, số GC và pause.
-2. **Đổi live set:** giữ payload, chạy `retainedMiB=16` rồi `64`. So heap sau GC, frequency, pause. Nếu xảy ra OOM, ghi nhận giới hạn heap trong bài, giảm live set hoặc mở một thí nghiệm sizing mới.
-3. **Đổi RPS:** thử 200, 400, 800. Chỉ dùng các mức mà `actual_rps` đủ gần target; nếu `missed_slots` lớn, điều chỉnh bộ phát tải hoặc hạ RPS.
-4. **Quan sát collector khác trên JDK thích hợp:** nếu môi trường hỗ trợ, thử lựa chọn collector hiện đại khác trong một thí nghiệm riêng; luôn kiểm tra phiên bản JDK và khả năng hỗ trợ thực, không mặc định những flag của JDK mới chạy được trên Java 11.
-5. **Đưa vào ứng dụng thật:** ghi lại phân phối payload, concurrency và retention từ ứng dụng; phát tải với dữ liệu đã ẩn danh, quan sát JFR/GC log ở JVM server và latency từ client. So sánh tính đại diện trước khi điều chỉnh collector/heap.
+1. **Vary allocation intensity:** run `payloadBytes=8192` and then `16384`; keep `retainedMiB=32`, RPS/heap/collector fixed, and compare bytes/request, actual RPS, GC count, and pauses.
+2. **Vary live set:** hold payload constant, run `retainedMiB=16` and then `64`. Compare post-GC heap, frequency, and pauses. If OOM occurs, note the heap limit in the experiment, reduce live set, or start a new sizing experiment.
+3. **Vary RPS:** test 200, 400, 800. Use only levels where `actual_rps` closely tracks target; if `missed_slots` is high, adjust the load generator or lower RPS.
+4. **Observe another collector on a suitable JDK:** if your environment supports it, test another modern collector choice in a separate experiment; always check JDK version and actual support rather than assuming newer JDK flags work on Java 11.
+5. **Apply to a real application:** capture payload, concurrency, and retention distributions from your app; drive load with anonymized data, observe JFR/GC logs on the server JVM and latency from the client. Assess representativeness before tuning collector/heap settings.
 
-## 9. Những lỗi phổ biến và cách xử lý
+## 9. Common Mistakes and How to Fix Them
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Benchmark một vòng chạy rất ngắn | Class loading, JIT, CPU scheduling lấn át GC | Warmup, đo lâu, chạy nhiều process |
-| Chỉ kiểm tra target RPS | Khi scheduler chậm, tải thật thấp hơn nhiều | So `actual_rps`, `missed_slots` và CPU |
-| Nhìn GC count rồi kết luận pause | Count không nói rõ thời lượng hoặc max | Xem sự kiện pause trong GC log/JFR |
-| Cho rằng allocated MiB = heap live MiB | Object tạm có thể chết rất nhanh | Đo allocation và retained heap riêng |
-| Nhầm service time với end-to-end | Bỏ qua queue, network, downstream | Đo latency tại client/ingress |
-| Coi tổng JMX là chính xác cho mọi thread | Thread kết thúc, virtual thread, native memory bị bỏ sót | Dùng JFR/profiler/metrics bổ sung |
-| Dùng profiler ở một cấu hình duy nhất | Overhead đo làm A/B khó so sánh | Bật cùng cấu hình ở cả hai lần |
-| Thêm `System.gc()` để chuẩn hóa | Tạo collection cưỡng bức không tự nhiên | Để collector hoạt động theo workload |
-| Sửa đồng thời heap, collector và RPS | Không biết nguyên nhân thay đổi | Chỉ đổi một biến hoặc nhóm biến được kiểm soát |
-| Nhìn một run rồi kết luận | Biến thiên giữa các run, JIT và GC nhiễu | Chạy lặp, đổi thứ tự, so phân phối |
-| Dùng cờ GC log cũ | Gặp cờ deprecated hoặc hành vi khác | Dùng unified `-Xlog` hiện hành |
+| Very short benchmark run | Class loading, JIT, CPU scheduling overshadow GC | Warm up, measure longer, run multiple processes |
+| Checking only target RPS | When scheduler lags, actual load is much lower | Compare `actual_rps`, `missed_slots`, and CPU |
+| Judging pauses solely by GC count | Count reveals neither duration nor max pause | Inspect pause events in GC logs/JFR |
+| Assuming allocated MiB = live heap MiB | Short-lived objects die very quickly | Measure allocation and retained heap separately |
+| Confusing service time with end-to-end | Ignores queueing, network, downstream | Measure latency at client/ingress |
+| Treating JMX total as exact across all threads | Exited threads, virtual threads, native memory are missed | Supplement with JFR/profilers/metrics |
+| Enabling profiler on only one configuration | Measurement overhead skews A/B comparison | Enable identical settings on both runs |
+| Adding `System.gc()` to "normalize" | Triggers unnatural forced collections | Let collectors respond naturally to workload |
+| Changing heap, collector, and RPS at once | Cannot isolate cause of change | Change one variable or controlled group at a time |
+| Drawing conclusions from a single run | Run-to-run variance, JIT, and GC noise | Repeat runs, alternate order, compare distributions |
+| Using legacy GC log flags | Deprecated flags or altered behavior | Use current unified `-Xlog` |
 
-## 10. Tiêu chí nghiệm thu kết quả
+## 10. Acceptance Criteria for Results
 
-Báo cáo bài thực hành nên có: JDK vendor/build và collector, CPU/RAM/container, heap `-Xms/-Xmx`, cấu hình tải, số giây warmup/measure, **target và actual RPS**, bytes/request, MiB/s (kèm giới hạn JMX), p95/p99 service time, GC pause p95/max từ log/JFR, số lần chạy, độ biến thiên và kết luận gắn với SLO. Khi dữ liệu chưa đủ hoặc workload chưa đại diện, nói rõ điều còn thiếu thay vì đưa ra kết luận tuyệt đối.
+An exercise report should document: JDK vendor/build and collector, CPU/RAM/container specs, `-Xms/-Xmx` heap, load parameters, warmup/measure seconds, **target and actual RPS**, bytes/request, MiB/s (noting JMX limitations), p95/p99 service time, GC pause p95/max from logs/JFR, run count, variance, and an SLO-backed conclusion. When data is insufficient or the workload is not representative, state what is missing instead of making absolute claims.
 
-## 11. Tài liệu chính thức để tra cứu
+## 11. Official Reference Documentation
 
-- [Available Collectors — Oracle Java 25](https://docs.oracle.com/en/java/javase/25/gctuning/available-collectors.html): các collector hiện được hỗ trợ và tiêu chí lựa chọn.
-- [Java launcher — Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-Xlog`, lựa chọn collector, `-XX:StartFlightRecording`.
-- [ThreadMXBean — Java 11](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.management/com/sun/management/ThreadMXBean.html): `getThreadAllocatedBytes`, trạng thái hỗ trợ và phép đo allocation.
-- [GarbageCollectorMXBean — Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): ý nghĩa count và collection time.
-- [Java Flight Recorder API — Java 25](https://docs.oracle.com/en/java/javase/25/jfapi/index.html): ghi nhận và phân tích sự kiện runtime.
+- [Available Collectors — Oracle Java 25](https://docs.oracle.com/en/java/javase/25/gctuning/available-collectors.html): currently supported collectors and selection criteria.
+- [Java launcher — Java 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-Xlog`, collector flags, `-XX:StartFlightRecording`.
+- [ThreadMXBean — Java 11](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.management/com/sun/management/ThreadMXBean.html): `getThreadAllocatedBytes`, support status, and allocation measurement.
+- [GarbageCollectorMXBean — Java 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html): meaning of collection count and collection time.
+- [Java Flight Recorder API — Java 25](https://docs.oracle.com/en/java/javase/25/jfapi/index.html): recording and analyzing runtime events.
 
-**Kết luận kỹ thuật của bài:** kiến thức bền vững nằm ở cách dựng workload, giữ điều kiện so sánh, đo allocation và phân phối GC pause chính xác. Không có collector nào phù hợp mọi ứng dụng; dữ liệu trên bản JDK và tải thực quyết định lựa chọn.
+**Technical takeaway:** durable knowledge lies in constructing representative workloads, preserving fair comparison conditions, and accurately measuring allocation and GC pause distributions. No single collector fits every application; data measured on your target JDK and realistic workload dictates the choice.

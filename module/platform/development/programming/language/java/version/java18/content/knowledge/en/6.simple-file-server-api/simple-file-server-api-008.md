@@ -1,27 +1,27 @@
-# `createFileHandler()`: tái sử dụng trình phục vụ tệp trong một `HttpServer` tự cấu hình
+# `createFileHandler()`: Reusing the File Server in a Self-Configured `HttpServer`
 
-> **Chương:** API SimpleFileServer  
-> **Module học:** `JAVA_VERSION_JAVA18` — `SimpleFileServer` được bổ sung từ Java 18; các API HTTP server nền tảng được dùng cùng vẫn còn áp dụng trên JDK hiện đại.  
-> **Mục tiêu:** Tạo một file handler độc lập, gắn nó vào `HttpContext` của `HttpServer` do ứng dụng quản lý, kết hợp endpoint khác và filter, đồng thời hiểu rõ giới hạn của handler có sẵn.
+> **Chapter:** SimpleFileServer API  
+> **Learning module:** `JAVA_VERSION_JAVA18` — `SimpleFileServer` was added in Java 18; the foundational HTTP server APIs used alongside it still apply on modern JDKs.  
+> **Goal:** Create a standalone file handler, attach it to an `HttpContext` on an application-managed `HttpServer`, combine other endpoints and filters, and clearly understand the limits of the built-in handler.
 
-## 1. `createFileHandler()` trả về gì?
+## 1. What does `createFileHandler()` return?
 
-`SimpleFileServer.createFileHandler(Path rootDirectory)` là static factory method trả về một đối tượng kiểu **`HttpHandler`**:
+`SimpleFileServer.createFileHandler(Path rootDirectory)` is a static factory method returning an object of type **`HttpHandler`**:
 
 ```java
 HttpHandler fileHandler =
         SimpleFileServer.createFileHandler(rootDirectory);
 ```
 
-Handler này phục vụ tệp và danh sách thư mục từ `rootDirectory`. Khi xử lý request, nó phân giải URI của request đối với thư mục gốc để xác định tài nguyên cần phục vụ:
+This handler serves files and directory listings from `rootDirectory`. When handling a request, it resolves the request URI against the root directory to locate the resource to serve:
 
-- Nếu tài nguyên là **tệp**, response có header `Content-Type` được suy đoán từ MIME table của hệ thống và body chứa nội dung tệp.
-- Nếu tài nguyên là **thư mục**, response body chứa danh sách thư mục được định dạng HTML.
-- Handler chỉ hỗ trợ hai phương thức **`GET`** và **`HEAD`**. Phương thức khác nhận status **`405 Method Not Allowed`**.
+- If the resource is a **file**, the response includes a `Content-Type` header inferred from the system's MIME table and a body containing the file contents.
+- If the resource is a **directory**, the response body contains an HTML-formatted directory listing.
+- The handler supports only two methods: **`GET`** and **`HEAD`**. Other methods receive status **`405 Method Not Allowed`**.
 
-Điều quan trọng là factory này chỉ tạo **handler**. Nó không tạo socket, không bind địa chỉ/cổng, không đăng ký `HttpContext`, không chọn executor và không gọi `start()`. Các việc đó thuộc về ứng dụng dùng handler.
+Crucially, this factory creates only a **handler**. It does not create a socket, bind an address/port, register an `HttpContext`, choose an executor, or call `start()`. Those tasks belong to the application using the handler.
 
-Nếu ứng dụng dùng named module, khai báo phụ thuộc:
+If the application uses a named module, declare the dependency:
 
 ```java
 module demo.files {
@@ -29,56 +29,56 @@ module demo.files {
 }
 ```
 
-`HttpHandler` là functional interface với phương thức `handle(HttpExchange)`. Khi gắn vào context, server gọi handler này cho từng exchange được định tuyến đến context đó.
+`HttpHandler` is a functional interface with the method `handle(HttpExchange)`. When attached to a context, the server invokes this handler for each exchange routed to that context.
 
-## 2. Hợp đồng đầu vào và ngoại lệ
+## 2. Input contract and exceptions
 
-Chữ ký API:
+API signature:
 
 ```java
 public static HttpHandler createFileHandler(Path rootDirectory)
 ```
 
-`rootDirectory` phải đồng thời:
+`rootDirectory` must simultaneously:
 
-1. Là đường dẫn tuyệt đối.
-2. Tồn tại.
-3. Là một thư mục.
-4. Đọc được bởi tiến trình JVM.
+1. Be an absolute path.
+2. Exist.
+3. Be a directory.
+4. Be readable by the JVM process.
 
-Nếu vi phạm một trong các điều kiện trên, factory ném `IllegalArgumentException`. Nếu đối số là `null`, factory ném `NullPointerException`.
+If any of these conditions is violated, the factory throws `IllegalArgumentException`. If the argument is `null`, the factory throws `NullPointerException`.
 
-Ví dụ chuẩn bị:
+Preparation example:
 
 ```java
 Path root = Path.of("public").toAbsolutePath().normalize();
 if (!Files.isDirectory(root) || !Files.isReadable(root)) {
-    throw new IllegalArgumentException("Thư mục public không hợp lệ: " + root);
+    throw new IllegalArgumentException("Invalid public directory: " + root);
 }
 
 HttpHandler fileHandler = SimpleFileServer.createFileHandler(root);
 ```
 
-`toAbsolutePath().normalize()` giúp chuyển đường dẫn tương đối thành tuyệt đối và chuẩn hóa các thành phần đường dẫn. Nó không tạo thư mục. Nếu `public` chưa tồn tại, cần tạo thư mục thử nghiệm trước hoặc sửa cấu hình. Kiểm tra trước giúp thông báo dễ hiểu, nhưng factory vẫn kiểm tra hợp đồng của chính nó khi tạo handler.
+`toAbsolutePath().normalize()` converts a relative path to an absolute one and normalizes path components. It does not create the directory. If `public` does not exist yet, create the test directory beforehand or fix the configuration. Checking ahead of time gives clearer error messages, though the factory still enforces its own contract when creating the handler.
 
-## 3. Ghép file handler vào `HttpServer` tự cấu hình
+## 3. Integrating the file handler into a self-configured `HttpServer`
 
-Luồng kết hợp:
+Integration flow:
 
 ```text
-Ứng dụng chọn rootDirectory
+Application selects rootDirectory
           │
           ▼
 SimpleFileServer.createFileHandler(root)
-          │ trả về HttpHandler
+          │ returns HttpHandler
           ▼
 HttpServer.create(address, backlog)
           │
           ▼
 server.createContext(path, fileHandler)
-          │ trả về HttpContext
-          ├── thêm Filter nếu cần
-          ├── cấu hình Executor nếu cần
+          │ returns HttpContext
+          ├── add Filters if needed
+          ├── configure Executor if needed
           ▼
 server.start()
           │
@@ -89,10 +89,10 @@ HTTP request ──► HttpContext ──► Filter chain ──► fileHandler
 HTTP response
           │
           ▼
-server.stop(delay) khi kết thúc
+server.stop(delay) when finished
 ```
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 Path root = Path.of("public").toAbsolutePath().normalize();
@@ -105,27 +105,27 @@ HttpContext files = server.createContext("/", fileHandler);
 server.start();
 ```
 
-`HttpServer.create(address, 0)` tạo và bind server vào địa chỉ được chọn; giá trị backlog `0` yêu cầu dùng giá trị mặc định của hệ thống. Context `/` nhận các request mà không có context cụ thể hơn. Server chưa phục vụ request cho đến khi gọi `start()`.
+`HttpServer.create(address, 0)` creates and binds the server to the chosen address; backlog `0` requests the system default. The `/` context receives requests for which there is no more specific context. The server does not serve requests until `start()` is called.
 
-Khác với `SimpleFileServer.createFileServer(...)`, đoạn mã trên cho ứng dụng quyền quyết định:
+Unlike `SimpleFileServer.createFileServer(...)`, the code above gives the application control over:
 
-- Địa chỉ IP và cổng bind.
-- Context path mà file handler được gắn vào.
-- Các context khác như `/health/` hoặc `/api/`.
-- Filter áp dụng cho từng context.
-- Executor dùng để xử lý request.
-- Thời điểm dừng server.
+- The bind IP address and port.
+- The context path to which the file handler is attached.
+- Other contexts such as `/health/` or `/api/`.
+- Filters applied to each context.
+- The executor used to process requests.
+- When the server stops.
 
-## 4. Ví dụ hoàn chỉnh: file handler, health endpoint và filter
+## 4. Complete example: file handler, health endpoint, and filters
 
-Ví dụ sau tạo server HTTP tùy chỉnh với hai context:
+The following example creates a custom HTTP server with two contexts:
 
-- `/`: phục vụ nội dung tĩnh từ thư mục `public`.
-- `/health/`: trả về `200 OK` và nội dung `OK`.
+- `/`: serves static content from the `public` directory.
+- `/health/`: returns `200 OK` and the body `OK`.
 
-File context có một filter thêm response header và một output filter ghi log. Filter của context file không tự động áp dụng lên health context.
+The file context has one filter adding a response header and one output filter for logging. Filters on the file context do not automatically apply to the health context.
 
-Lưu thành `CustomFileHandlerServer.java`:
+Save as `CustomFileHandlerServer.java`:
 
 ```java
 import com.sun.net.httpserver.Filter;
@@ -147,29 +147,29 @@ public class CustomFileHandlerServer {
         Path root = Path.of("public").toAbsolutePath().normalize();
         if (!Files.isDirectory(root) || !Files.isReadable(root)) {
             throw new IllegalArgumentException(
-                    "Thư mục public không tồn tại hoặc không đọc được: " + root);
+                    "public directory does not exist or is not readable: " + root);
         }
 
-        // Chỉ nghe trên loopback; cổng 0 để hệ điều hành cấp cổng khả dụng.
+        // Listen only on loopback; port 0 lets the OS assign an available port.
         InetSocketAddress address = new InetSocketAddress(
                 InetAddress.getLoopbackAddress(), 0);
         HttpServer server = HttpServer.create(address, 0);
 
-        // Handler do SimpleFileServer tạo, được gắn vào context do ứng dụng chọn.
+        // Handler created by SimpleFileServer, attached to an app-chosen context.
         HttpContext files = server.createContext(
                 "/", SimpleFileServer.createFileHandler(root));
 
-        // Filter trước handler: thêm header cho response từ file context.
+        // Pre-handler filter: add header to responses from the file context.
         files.getFilters().add(Filter.beforeHandler(
                 "Add nosniff header",
                 exchange -> exchange.getResponseHeaders()
                         .set("X-Content-Type-Options", "nosniff")));
 
-        // Filter hậu xử lý: ghi log các exchange của context này.
+        // Post-processing filter: log exchanges on this context.
         files.getFilters().add(SimpleFileServer.createOutputFilter(
                 System.out, OutputLevel.INFO));
 
-        // Endpoint riêng, không dùng file handler.
+        // Separate endpoint, not using the file handler.
         server.createContext("/health/", exchange -> {
             byte[] body = "OK".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders()
@@ -191,7 +191,7 @@ public class CustomFileHandlerServer {
             System.out.println("File root: " + root);
             System.out.println("Server URL: http://" + host + ":"
                     + bound.getPort() + "/");
-            System.out.println("Nhấn Enter để dừng...");
+            System.out.println("Press Enter to stop...");
             System.in.read();
         } finally {
             server.stop(1);
@@ -200,14 +200,14 @@ public class CustomFileHandlerServer {
 }
 ```
 
-Tạo thư mục `public` và đặt `hello.txt` vào đó. Biên dịch và chạy bằng JDK 18 trở lên:
+Create a `public` directory and place `hello.txt` inside it. Compile and run with JDK 18 or later:
 
 ```bash
 javac CustomFileHandlerServer.java
 java CustomFileHandlerServer
 ```
 
-Chương trình in ra URL dựa trên địa chỉ thực tế. Trong terminal khác, thay `<host>` và `<port>` bằng các giá trị trong URL được in:
+The program prints a URL based on the actual bound address. In another terminal, replace `<host>` and `<port>` with the values from the printed URL:
 
 ```bash
 curl -i "http://<host>:<port>/hello.txt"
@@ -216,37 +216,37 @@ curl -i -X POST "http://<host>:<port>/hello.txt"
 curl -i "http://<host>:<port>/health/"
 ```
 
-Nếu host là IPv6, giá trị được in đã có dấu ngoặc vuông, ví dụ `[0:0:0:0:0:0:0:1]`; giữ nguyên dấu ngoặc vuông khi thay vào URL.
+If the host is IPv6, the printed value already includes square brackets, e.g., `[0:0:0:0:0:0:0:1]`; keep the square brackets when substituting into the URL.
 
-Kết quả cần quan sát:
+Expected results:
 
-| Request | Context/handler | Kết quả |
+| Request | Context/handler | Result |
 | --- | --- | --- |
-| `GET /hello.txt` | `/` → file handler | `200` nếu tệp tồn tại; body là nội dung tệp; có header `X-Content-Type-Options`. |
-| `HEAD /hello.txt` | `/` → file handler | Trả headers tương ứng, không gửi response body. |
+| `GET /hello.txt` | `/` → file handler | `200` if file exists; body is file content; includes `X-Content-Type-Options` header. |
+| `HEAD /hello.txt` | `/` → file handler | Returns corresponding headers, no response body sent. |
 | `POST /hello.txt` | `/` → file handler | `405 Method Not Allowed`. |
-| `GET /health/` | `/health/` → health handler | `200 OK`, body `OK`; không đi qua filter của file context. |
+| `GET /health/` | `/health/` → health handler | `200 OK`, body `OK`; does not pass through the file context's filters. |
 
-Nhấn Enter ở terminal chạy Java để gọi `server.stop(1)`. Nếu dùng PowerShell 5.1, gọi `curl.exe` thay cho `curl` nếu tên `curl` đang là alias.
+Press Enter in the Java terminal to call `server.stop(1)`. If using PowerShell 5.1, call `curl.exe` instead of `curl` if `curl` is an alias.
 
-## 5. Context path và cách định tuyến
+## 5. Context paths and routing
 
-`HttpContext` liên kết một URI path với một `HttpHandler`. Khi nhận request, `HttpServer` chọn context có path khớp dài nhất với request URI path. Việc so khớp phân biệt chữ hoa/chữ thường.
+`HttpContext` binds a URI path to an `HttpHandler`. When receiving a request, `HttpServer` selects the context whose path has the longest match with the request URI path. Matching is case-sensitive.
 
-Trong ví dụ:
+In the example:
 
-- Context `/` là fallback phục vụ tệp.
-- Context `/health/` cụ thể hơn nên nhận `GET /health/` và các request con thuộc path đó.
+- The `/` context serves as the file-serving fallback.
+- The `/health/` context is more specific, so it receives `GET /health/` and subpaths under that path.
 
-Nên chọn context path có dấu `/` cuối khi muốn thể hiện một ranh giới thư mục, ví dụ `/static/`, `/assets/`, `/health/`. Điều này làm ý định định tuyến rõ ràng và tránh nhập nhằng với những path chỉ bắt đầu bằng cùng chuỗi ký tự.
+End context paths with `/` when representing a directory boundary, such as `/static/`, `/assets/`, or `/health/`. This makes routing intent explicit and avoids ambiguity with paths that merely start with the same prefix characters.
 
-Một `HttpServer` có thể có nhiều context và mỗi context có handler/filter riêng. Nếu không có context nào khớp, server trả `404`. Khi đặt file handler ở `/`, hầu hết request sẽ được xử lý bởi nó trừ khi có context cụ thể hơn.
+An `HttpServer` can have multiple contexts, each with its own handler and filters. If no context matches, the server returns `404`. When placing the file handler at `/`, most requests are handled by it unless a more specific context exists.
 
-## 6. Kết hợp file handler với handler khác
+## 6. Combining the file handler with another handler
 
-File handler có sẵn chỉ xử lý `GET` và `HEAD`. Nếu ứng dụng cần xử lý một phương thức khác, có thể tạo một handler kết hợp bằng `HttpHandlers.handleOrElse(...)`: predicate chọn handler tùy chỉnh, còn request khác được chuyển cho file handler.
+The built-in file handler only handles `GET` and `HEAD`. If an application needs to handle another method, you can build a combined handler with `HttpHandlers.handleOrElse(...)`: the predicate picks the custom handler, while other requests pass to the file handler.
 
-Ví dụ, xử lý `OPTIONS` để công bố các method được hỗ trợ, còn lại dùng file handler:
+For example, handling `OPTIONS` to advertise supported methods while leaving the rest to the file handler:
 
 ```java
 import com.sun.net.httpserver.HttpHandler;
@@ -254,7 +254,7 @@ import com.sun.net.httpserver.HttpHandlers;
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.SimpleFileServer;
 
-// Giả sử root và address đã được khai báo như trong ví dụ ở phần 4.
+// Assume root and address are already declared as in Section 4.
 HttpHandler fileHandler = SimpleFileServer.createFileHandler(root);
 
 HttpHandler combined = HttpHandlers.handleOrElse(
@@ -271,33 +271,33 @@ server.createContext("/", combined);
 server.start();
 ```
 
-Trong đoạn này:
+In this snippet:
 
-- Request `OPTIONS` được xử lý bởi handler đầu tiên.
-- Request `GET` hoặc `HEAD` đi qua `fileHandler`.
-- Request `POST`, `PUT`, `DELETE` không khớp predicate sẽ đến file handler và nhận `405`.
+- `OPTIONS` requests are handled by the first handler.
+- `GET` or `HEAD` requests go through `fileHandler`.
+- `POST`, `PUT`, `DELETE` requests do not match the predicate, fall through to the file handler, and receive `405`.
 
-`HttpHandlers.handleOrElse` không tự triển khai upload hoặc thay đổi tệp. Nếu cần `PUT`/ `POST`, ứng dụng phải tự kiểm tra đường dẫn, nội dung, kích thước, quyền ghi và các quy tắc nghiệp vụ trước khi lưu dữ liệu. Không nên ghép một handler ghi tệp tùy ý vào file server thử nghiệm mà không có các kiểm soát đó.
+`HttpHandlers.handleOrElse` does not implement uploads or file modification on its own. If `PUT`/`POST` is needed, the application must validate paths, content, size, write permissions, and business rules before saving data. Never attach an arbitrary file-writing handler to a test file server without those controls.
 
-## 7. Thêm filter và executor theo nhu cầu
+## 7. Adding filters and an executor as needed
 
-### Filter thuộc về context
+### Filters belong to a context
 
-Một filter được gắn vào danh sách `context.getFilters()` sẽ chạy với các exchange của context đó. Có thể dùng:
+A filter attached to `context.getFilters()` runs for exchanges in that context. You can use:
 
-- `Filter.beforeHandler(...)`: xử lý trước handler, ví dụ thêm response header.
-- `Filter.afterHandler(...)`: quan sát exchange sau khi handler xử lý, ví dụ ghi nhận status code.
-- `SimpleFileServer.createOutputFilter(...)`: ghi log hậu xử lý của các exchange đi qua context.
+- `Filter.beforeHandler(...)`: runs before the handler, e.g., adding response headers.
+- `Filter.afterHandler(...)`: observes the exchange after the handler runs, e.g., recording status codes.
+- `SimpleFileServer.createOutputFilter(...)`: writes post-processing logs for exchanges passing through the context.
 
-Filter `afterHandler` phù hợp để quan sát trạng thái. Không nên gửi response mới hoặc thay response headers tại thời điểm đó, vì handler có thể đã gửi response. Filter log được thêm vào file context không tự động log health context.
+An `afterHandler` filter is suitable for observing state. You should not send a new response or alter response headers at that point, as the handler may have already sent the response. A logging filter added to the file context does not automatically log the health context.
 
-### Executor do ứng dụng quản lý
+### Application-managed executor
 
-Nếu muốn chủ động chọn cách thực thi request, cấu hình `Executor` trước khi gọi `start()`:
+If you want explicit control over how requests execute, configure an `Executor` before calling `start()`:
 
 ```java
 ExecutorService executor = Executors.newFixedThreadPool(4);
-server.setExecutor(executor); // Trước server.start()
+server.setExecutor(executor); // Before server.start()
 server.start();
 
 try {
@@ -308,50 +308,50 @@ try {
 }
 ```
 
-Đây là phần bổ sung cho ví dụ server; cần import `java.util.concurrent.ExecutorService` và `java.util.concurrent.Executors`. Không cần đặt executor riêng nếu cơ chế mặc định của `HttpServer` đáp ứng nhu cầu thử nghiệm. Nếu ứng dụng tự tạo executor, phải đóng nó trong lifecycle khi server dừng.
+This is an addition to the server example; import `java.util.concurrent.ExecutorService` and `java.util.concurrent.Executors`. You do not need a custom executor if `HttpServer`'s default mechanism meets your testing needs. If the application creates its own executor, it must shut it down as part of the lifecycle when the server stops.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 | --- | --- | --- |
-| Handler được tạo nhưng không nhận request | Chưa gắn handler vào `HttpContext` hoặc server chưa `start()`. | Gọi `server.createContext(path, fileHandler)`, sau đó `server.start()`. |
-| `IllegalArgumentException` tại `createFileHandler` | Root không tuyệt đối, không tồn tại, không phải thư mục hoặc không đọc được. | Chuẩn hóa path và kiểm tra `Files.isDirectory`/`Files.isReadable`. |
-| `NullPointerException` tại factory | Truyền `null` làm root. | Truyền `Path` hợp lệ. |
-| Request file trả `404` | Tệp không tồn tại dưới root, URI không đúng hoặc context không được chọn như dự định. | Kiểm tra root, URL và context path. |
-| `POST`/`PUT` trả `405` | File handler chỉ hỗ trợ `GET`/`HEAD`. | Dùng handler tùy chỉnh hoặc kết hợp qua `HttpHandlers.handleOrElse`. |
-| Không thấy filter log ở endpoint khác | Filter chỉ được gắn cho một context. | Gắn filter vào context cần quan sát. |
-| Executor không hoạt động như dự kiến | Cấu hình sau khi server đã start hoặc executor đã shutdown. | Gọi `setExecutor` trước `start()`; quản lý vòng đời executor. |
-| Log/tệp nhạy cảm bị tải qua HTTP | Đặt log hoặc dữ liệu riêng trong root được phục vụ. | Chỉ phục vụ thư mục public riêng; lưu log bên ngoài root. |
+| Handler created but receives no requests | Handler not attached to an `HttpContext`, or server not started (`start()`). | Call `server.createContext(path, fileHandler)`, then `server.start()`. |
+| `IllegalArgumentException` in `createFileHandler` | Root is not absolute, does not exist, is not a directory, or is unreadable. | Normalize path and check `Files.isDirectory`/`Files.isReadable`. |
+| `NullPointerException` at factory | `null` passed as root. | Pass a valid `Path`. |
+| File request returns `404` | File does not exist under root, URI is wrong, or an unintended context was matched. | Check root, URL, and context paths. |
+| `POST`/`PUT` returns `405` | The file handler supports only `GET`/`HEAD`. | Use a custom handler or combine via `HttpHandlers.handleOrElse`. |
+| No filter logs appear on another endpoint | Filter was attached to only one context. | Attach the filter to every context you want to observe. |
+| Executor does not behave as expected | Configured after server started, or executor already shut down. | Call `setExecutor` before `start()`; manage executor lifecycle. |
+| Logs or sensitive files downloadable via HTTP | Log or private data placed inside the served root. | Serve only a dedicated public directory; store logs outside root. |
 
-## 9. Ranh giới sử dụng an toàn
+## 9. Safe usage boundaries
 
-`SimpleFileServer` được JDK mô tả là công cụ cho **testing, development và debugging**. `createFileHandler` giúp tái sử dụng chức năng phục vụ tệp, nhưng không tự cung cấp toàn bộ yêu cầu của một dịch vụ web production:
+`SimpleFileServer` is described by the JDK as a tool for **testing, development, and debugging**. `createFileHandler` lets you reuse file serving, but does not by itself meet all requirements of a production web service:
 
-- Không có upload hoặc sửa/xóa tệp qua các method `POST`/`PUT`/`DELETE`.
-- Không tự thêm cơ chế xác thực/phân quyền nghiệp vụ cho các tài nguyên.
-- Không biến HTTP thành HTTPS; nếu cần TLS phải cấu hình HTTPS server riêng.
-- Directory listing có thể để lộ tên tệp và cấu trúc thư mục; chỉ phục vụ root được chủ động chọn.
-- Filter có thể ghi URL, headers hoặc đường dẫn tuyệt đối; tránh log credential và dữ liệu riêng.
+- No file uploads, edits, or deletions via `POST`/`PUT`/`DELETE`.
+- Does not add authentication or business-level authorization for resources automatically.
+- Does not turn HTTP into HTTPS; if TLS is required, configure an HTTPS server separately.
+- Directory listings can reveal filenames and directory structure; serve only an intentionally chosen root.
+- Filters can log URLs, headers, or absolute paths; avoid logging credentials and private data.
 
-Ưu tiên bind loopback khi thử nghiệm trên máy cá nhân. Không dùng thư mục home, source code, thư mục chứa secret hoặc dữ liệu khách hàng làm root. Nếu cần phục vụ tài nguyên trong production, hãy chọn web server/framework phù hợp và thiết kế xác thực, phân quyền, TLS, giới hạn request và logging theo yêu cầu ứng dụng.
+Prefer binding to loopback when testing on a personal machine. Do not use a home directory, source code, a directory containing secrets, or customer data as the root. When serving resources in production, choose an appropriate web server/framework and design authentication, authorization, TLS, request limits, and logging to match application requirements.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-check questions
 
-1. `createFileHandler(root)` trả về kiểu gì? Vì sao gọi factory không làm server bắt đầu lắng nghe?
-2. Bốn điều kiện của `rootDirectory` là gì? Ngoại lệ nào xảy ra khi root không hợp lệ hoặc null?
-3. Khác biệt giữa `createFileServer(...)` và `createFileHandler(...)` trong cách ứng dụng quản lý server/context?
-4. Vì sao file handler trả directory listing HTML khi URI tương ứng với thư mục?
-5. File handler xử lý những method nào? Làm thế nào kết hợp một handler tùy chỉnh cho `OPTIONS`?
-6. Vì sao filter thêm vào `files.getFilters()` không tự động áp dụng cho context `/health/`?
-7. `HttpServer` chọn context nào khi nhiều path cùng khớp request?
-8. Vì sao chỉ nên chọn một thư mục public riêng để phục vụ qua HTTP?
+1. What type does `createFileHandler(root)` return? Why does calling the factory not start the server listening?
+2. What are the four conditions for `rootDirectory`? Which exceptions occur when root is invalid or null?
+3. How do `createFileServer(...)` and `createFileHandler(...)` differ in how the application manages the server and contexts?
+4. Why does the file handler return an HTML directory listing when the URI corresponds to a directory?
+5. Which methods does the file handler handle? How can you compose a custom handler for `OPTIONS`?
+6. Why do filters added to `files.getFilters()` not automatically apply to the `/health/` context?
+7. Which context does `HttpServer` choose when multiple paths match a request?
+8. Why should only a dedicated public directory be selected for serving over HTTP?
 
-**Bài thực hành:** chạy `CustomFileHandlerServer`; gửi `GET`, `HEAD`, `POST` tới `/hello.txt` và `GET /health/`. Quan sát status, headers, body và log. Sau đó bỏ output filter, thêm lại filter vào health context và so sánh log. Cuối cùng thử `HttpHandlers.handleOrElse` để tự xử lý `OPTIONS`, giữ file handler làm fallback.
+**Hands-on exercise:** run `CustomFileHandlerServer`; send `GET`, `HEAD`, `POST` to `/hello.txt` and `GET /health/`. Observe statuses, headers, bodies, and logs. Then remove the output filter, re-add a filter to the health context, and compare logs. Finally, try `HttpHandlers.handleOrElse` to handle `OPTIONS` yourself while keeping the file handler as fallback.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — `SimpleFileServer.createFileHandler`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): hợp đồng file handler, ánh xạ request URI, directory listing, MIME type, method `GET`/`HEAD` và ngoại lệ.
-- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): tạo server, `createContext`, định tuyến path, executor, `start()` và `stop()`.
-- [Oracle JDK 27 — `HttpContext`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): mối liên hệ handler/filter/context và danh sách filter.
-- [Oracle JDK 27 — `HttpHandlers`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandlers.html): ghép handler theo điều kiện bằng `handleOrElse`.
-- [Oracle JDK 18 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): API gốc được giới thiệu từ Java 18 và ví dụ tái sử dụng handler.
+- [Oracle JDK 27 — `SimpleFileServer.createFileHandler`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): file handler contract, request URI resolution, directory listings, MIME types, `GET`/`HEAD` methods, and exceptions.
+- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): server creation, `createContext`, path routing, executor, `start()`, and `stop()`.
+- [Oracle JDK 27 — `HttpContext`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): relationship among handler, filter, and context, and filter list.
+- [Oracle JDK 27 — `HttpHandlers`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandlers.html): conditional handler composition with `handleOrElse`.
+- [Oracle JDK 18 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): original API introduced in Java 18 and handler reuse example.

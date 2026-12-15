@@ -1,8 +1,8 @@
-# Record implements interface và triển khai hành vi theo hợp đồng
+# Records Implementing Interfaces and Contract-Based Behavior
 
-## 1. Record có thể triển khai interface
+## 1. Records Can Implement Interfaces
 
-Record là một dạng class mang dữ liệu, nhưng vẫn tham gia hệ thống kiểu Java như các class khác. Một record có thể triển khai một hoặc nhiều interface bằng từ khóa `implements`. Nhờ vậy, ta kết hợp cấu trúc dữ liệu trong record header với hợp đồng hành vi do interface định nghĩa.
+A record is a form of data-carrier class, yet it participates in the Java type system just like other classes. A record can implement one or more interfaces using the `implements` keyword. This lets you combine the data structure in the record header with behavioral contracts defined by interfaces.
 
 ```java
 interface Identified {
@@ -12,33 +12,33 @@ interface Identified {
 record Customer(String id, String name) implements Identified {}
 ```
 
-Record `Customer` có component `id`. Java tự cung cấp accessor công khai `id()`, accessor này đồng thời đáp ứng phương thức `id()` trong interface `Identified`. Không cần viết lại phương thức nếu chữ ký tương thích.
+The `Customer` record has an `id` component. Java automatically provides a public `id()` accessor, which simultaneously satisfies the `id()` method in the `Identified` interface. There is no need to rewrite the method if the signatures are compatible.
 
-Record được hoàn thiện trong Java 16 và khả năng triển khai interface vẫn là phần ổn định của Java hiện đại.
+Records were finalized in Java 16, and the ability to implement interfaces remains a stable part of modern Java.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Hiểu quan hệ giữa record và interface.
-- Biết accessor sinh từ component có thể đáp ứng abstract method của interface.
-- Triển khai hành vi còn thiếu trong record body.
-- Kết hợp generic interface, default method và nhiều interface.
-- Xử lý xung đột default method và khác biệt chữ ký.
-- Chọn interface phù hợp để record tham gia kiến trúc ứng dụng.
+- Understand the relationship between records and interfaces.
+- Know that component-generated accessors can satisfy abstract interface methods.
+- Implement missing behavior in the record body.
+- Combine generic interfaces, default methods, and multiple interfaces.
+- Resolve default method conflicts and signature differences.
+- Choose appropriate interfaces for records to participate in application architecture.
 
-## 2. Cú pháp implements trong record declaration
+## 2. `implements` Syntax in Record Declarations
 
-Cấu trúc khai báo:
+Declaration structure:
 
 ```java
 record RecordName(Type component1, Type component2)
         implements InterfaceA, InterfaceB {
-    // Constructor và các phương thức bổ sung
+    // Constructors and additional methods
 }
 ```
 
-Record có thể triển khai nhiều interface, phân cách bằng dấu phẩy. Record không thể `extends` class nghiệp vụ khác vì lớp cha trực tiếp của mọi record đã cố định là `java.lang.Record`; tuy nhiên, nó có thể triển khai hợp đồng từ nhiều interface.
+A record can implement multiple interfaces, separated by commas. A record cannot `extends` another business class because every record's direct superclass is fixed as `java.lang.Record`; however, it can implement contracts from multiple interfaces.
 
-Ví dụ:
+Example:
 
 ```java
 interface Identified {
@@ -59,16 +59,16 @@ record Product(String id, String name)
 }
 ```
 
-`Product` triển khai hai interface:
+`Product` implements two interfaces:
 
-- `Identified` được đáp ứng bởi accessor `id()` sinh từ component `id`.
-- `Describable` được đáp ứng bằng phương thức `description()` do record tự triển khai.
+- `Identified` is satisfied by the `id()` accessor generated from the `id` component.
+- `Describable` is satisfied by the `description()` method implemented by the record itself.
 
-Code gọi có thể phụ thuộc vào interface mà không cần biết record đang lưu những component nào ngoài những gì hợp đồng công khai.
+Calling code can depend on the interfaces without needing to know what components the record stores beyond what the public contracts expose.
 
-## 3. Accessor được sinh tự động có thể triển khai abstract method
+## 3. Auto-Generated Accessors Can Implement Abstract Methods
 
-Một interface có thể khai báo phương thức trừu tượng. Nếu phương thức đó trùng tên, không có tham số và có kiểu trả về tương thích với accessor của một component, accessor được sinh tự động có thể triển khai phương thức đó.
+An interface can declare an abstract method. If that method has the same name, takes no parameters, and has a return type compatible with a component's accessor, the auto-generated accessor can implement that method.
 
 ```java
 interface HasName {
@@ -78,9 +78,9 @@ interface HasName {
 record Person(String name, int age) implements HasName {}
 ```
 
-Record `Person` không cần viết phương thức `name()` vì component `name` đã làm phát sinh accessor công khai tương ứng.
+The `Person` record does not need to write a `name()` method because the `name` component already causes the corresponding public accessor to be generated.
 
-Có thể sử dụng qua kiểu interface:
+It can be used through the interface type:
 
 ```java
 Person person = new Person("Lan", 25);
@@ -89,13 +89,13 @@ HasName named = person;
 System.out.println(named.name()); // Lan
 ```
 
-Đối tượng thực tế vẫn là `Person`. Biến `named` chỉ giới hạn những thao tác có thể gọi ở hợp đồng `HasName`.
+The actual object is still a `Person`. The `named` variable merely restricts callable operations to the `HasName` contract.
 
-### Kiểu trả về phải tương thích
+### Return Types Must Be Compatible
 
-Accessor mặc định có kiểu trả về đúng bằng kiểu component. Khi đáp ứng phương thức interface, kiểu trả về phải tuân thủ quy tắc override của Java.
+A default accessor has a return type equal to the component type. When satisfying an interface method, the return type must obey Java overriding rules.
 
-Với kiểu tham chiếu, kiểu component có thể là kiểu con của kiểu trả về trong interface nhờ covariant return:
+For reference types, the component type can be a subtype of the interface's return type thanks to covariant returns:
 
 ```java
 interface HasLabel {
@@ -105,31 +105,31 @@ interface HasLabel {
 record ProductLabel(String label) implements HasLabel {}
 ```
 
-Accessor `String label()` của `ProductLabel` có thể triển khai `CharSequence label()` vì `String` là subtype của `CharSequence`.
+`ProductLabel`'s `String label()` accessor can implement `CharSequence label()` because `String` is a subtype of `CharSequence`.
 
-Ngược lại, nếu kiểu component không tương thích với kiểu trả về của interface, accessor không thể đáp ứng hợp đồng đó:
+Conversely, if the component type is incompatible with the interface's return type, the accessor cannot satisfy that contract:
 
 ```java
 interface HasCount {
     long count();
 }
 
-// Không hợp lệ: accessor count() trả int, không thể override long count().
+// Invalid: accessor count() returns int, cannot override long count().
 // record ItemCount(int count) implements HasCount {}
 ```
 
-Không thể khai báo thêm một phương thức `count()` chỉ khác kiểu trả về để sửa lỗi, vì Java không cho overload phương thức chỉ dựa trên kiểu trả về. Hãy đổi tên component hoặc thiết kế lại hợp đồng nếu cần.
+You cannot declare another `count()` method differing only in return type to fix the error, because Java does not allow method overloading solely on return type. Rename the component or redesign the contract if needed.
 
-### Interface dùng JavaBean getter không tự được đáp ứng
+### Interfaces Using JavaBean Getters Are Not Automatically Satisfied
 
-Accessor record không tự thêm tiền tố `get`:
+Record accessors do not automatically add a `get` prefix:
 
 ```java
 interface HasDisplayName {
     String getDisplayName();
 }
 
-// Component displayName tạo displayName(), không tạo getDisplayName().
+// Component displayName creates displayName(), not getDisplayName().
 record User(String displayName) implements HasDisplayName {
     @Override
     public String getDisplayName() {
@@ -138,11 +138,11 @@ record User(String displayName) implements HasDisplayName {
 }
 ```
 
-Trong trường hợp này, record phải triển khai `getDisplayName()` tường minh. Không nên giả định component `displayName` tự đáp ứng một interface chỉ khai báo `getDisplayName()`.
+In this case, the record must implement `getDisplayName()` explicitly. Do not assume a `displayName` component automatically satisfies an interface declaring `getDisplayName()`.
 
-## 4. Triển khai hành vi còn thiếu trong record body
+## 4. Implementing Missing Behavior in the Record Body
 
-Record không chỉ có component và accessor. Ta có thể thêm phương thức instance để triển khai hợp đồng nghiệp vụ, miễn là không bổ sung field instance ngoài header.
+A record does not consist only of components and accessors. You can add instance methods to implement business contracts, provided you do not add instance fields outside the header.
 
 ```java
 interface Billable {
@@ -159,18 +159,18 @@ record OrderLine(String sku, int quantity, long unitPriceInCents)
 }
 ```
 
-Các component mô tả dữ liệu đầu vào; phương thức `totalInCents()` tính kết quả từ dữ liệu đó. Không cần lưu thêm field tổng tiền có thể trở nên lệch với `quantity` hoặc `unitPriceInCents`.
+Components describe the input data; `totalInCents()` computes the result from that data. There is no need to store an extra total field that could go out of sync with `quantity` or `unitPriceInCents`.
 
-Sử dụng qua interface:
+Usage through the interface:
 
 ```java
 Billable line = new OrderLine("SKU-01", 3, 25_000);
 System.out.println(line.totalInCents()); // 75000
 ```
 
-### Kiểm tra dữ liệu tại constructor
+### Validating Data in the Constructor
 
-Interface mô tả hành vi mà object cung cấp; constructor vẫn chịu trách nhiệm bảo đảm trạng thái record hợp lệ:
+Interfaces describe behavior provided by the object; constructors remain responsible for ensuring valid record state:
 
 ```java
 import java.util.Objects;
@@ -199,11 +199,11 @@ record OrderLine(String sku, int quantity, long unitPriceInCents)
 }
 ```
 
-Compact canonical constructor xác thực component khi tạo record. `Math.multiplyExact` giúp phát hiện tràn số nguyên thay vì âm thầm trả kết quả sai. Đây là cách kết hợp invariant dữ liệu với hành vi theo interface.
+The compact canonical constructor validates components when creating the record. `Math.multiplyExact` helps detect integer overflow instead of silently returning an incorrect result. This is how data invariants are combined with interface-based behavior.
 
-## 5. Record triển khai generic interface
+## 5. Records Implementing Generic Interfaces
 
-Record có thể triển khai interface generic như class thông thường. Type parameter của record có thể được truyền vào interface:
+A record can implement generic interfaces like a regular class. Type parameters of the record can be passed to the interface:
 
 ```java
 interface ValueProvider<T> {
@@ -213,9 +213,9 @@ interface ValueProvider<T> {
 record ConstantValue<T>(T value) implements ValueProvider<T> {}
 ```
 
-Accessor `value()` sinh từ component đáp ứng phương thức `value()` trong `ValueProvider<T>`.
+The `value()` accessor generated from the component satisfies the `value()` method in `ValueProvider<T>`.
 
-Sử dụng:
+Usage:
 
 ```java
 ValueProvider<String> text = new ConstantValue<>("Java");
@@ -225,7 +225,7 @@ System.out.println(text.value());   // Java
 System.out.println(number.value()); // 16
 ```
 
-Record cũng có thể triển khai interface generic với kiểu cố định:
+A record can also implement a generic interface with fixed types:
 
 ```java
 interface Identifier {
@@ -235,7 +235,7 @@ interface Identifier {
 record CustomerId(String id) implements Identifier {}
 ```
 
-Hoặc triển khai một interface có nhiều tham số kiểu:
+Or implement an interface with multiple type parameters:
 
 ```java
 interface Converter<S, R> {
@@ -252,11 +252,11 @@ record StringLengthConverter(String name)
 }
 ```
 
-Trong ví dụ cuối, record phải triển khai `convert(String)` vì không có component nào tạo accessor tương ứng. Việc khai báo `implements Converter<String, Integer>` xác định kiểu đầu vào và đầu ra của hợp đồng.
+In the last example, the record must implement `convert(String)` because no component produces a matching accessor. Declaring `implements Converter<String, Integer>` fixes the input and output types of the contract.
 
-## 6. Kết hợp nhiều interface và default method
+## 6. Combining Multiple Interfaces and Default Methods
 
-Interface có thể cung cấp default method. Record có thể thừa hưởng phương thức mặc định đó mà không cần viết lại:
+Interfaces can provide default methods. A record can inherit those default methods without rewriting them:
 
 ```java
 interface Described {
@@ -270,9 +270,9 @@ interface Described {
 record Product(String name) implements Described {}
 ```
 
-Accessor `name()` được sinh tự động đáp ứng abstract method của `Described`. Phương thức `description()` được thừa hưởng từ default method.
+The auto-generated `name()` accessor satisfies `Described`'s abstract method. The `description()` method is inherited from the default method.
 
-Nếu record cần thay đổi hành vi mặc định, có thể override:
+If the record needs to change the default behavior, it can override it:
 
 ```java
 record Product(String name) implements Described {
@@ -283,9 +283,9 @@ record Product(String name) implements Described {
 }
 ```
 
-### Xử lý xung đột giữa các default method
+### Resolving Conflicts Between Default Methods
 
-Nếu hai interface không có quan hệ kế thừa cung cấp default method cùng chữ ký, record phải override phương thức để giải quyết xung đột:
+If two unrelated interfaces provide default methods with the same signature, the record must override the method to resolve the conflict:
 
 ```java
 interface Printable {
@@ -308,13 +308,13 @@ record Document(String id) implements Printable, Auditable {
 }
 ```
 
-`Document` chọn rõ triển khai từ `Printable` bằng cú pháp `Printable.super.label()`. Record có thể kết hợp kết quả từ nhiều default method nếu nghiệp vụ yêu cầu.
+`Document` explicitly selects the implementation from `Printable` using the syntax `Printable.super.label()`. A record can combine results from multiple default methods if business logic requires it.
 
-Nếu một interface chỉ khai báo abstract method và interface còn lại cung cấp default method có chữ ký tương thích, default method có thể đáp ứng hợp đồng abstract. Tuy nhiên, khi có nhiều default method xung đột, cần override tường minh.
+If one interface only declares an abstract method and the other provides a default method with a compatible signature, the default method can satisfy the abstract contract. However, when multiple conflicting default methods exist, an explicit override is required.
 
-### Static method của interface không được kế thừa như instance method
+### Static Methods of Interfaces Are Not Inherited as Instance Methods
 
-Static method thuộc về interface khai báo nó. Record không gọi static method đó qua instance:
+Static methods belong to the interface declaring them. A record does not call those static methods through an instance:
 
 ```java
 interface Identifiers {
@@ -333,11 +333,11 @@ class IdentifierDemo {
 }
 ```
 
-Gọi bằng tên interface `Identifiers.isValid(...)`. Không dùng `customerId.isValid(...)` để gọi static method của interface.
+Call it via the interface name `Identifiers.isValid(...)`. Do not use `customerId.isValid(...)` to invoke an interface's static method.
 
-## 7. Dùng interface để đa hình hóa các record
+## 7. Using Interfaces for Polymorphism Across Records
 
-Một lợi ích lớn của interface là code xử lý có thể làm việc với nhiều record khác nhau qua cùng hợp đồng.
+A major benefit of interfaces is that processing code can work with many different records through a single contract.
 
 ```java
 interface Shape {
@@ -371,7 +371,7 @@ record Rectangle(double width, double height) implements Shape {
 }
 ```
 
-Cả `Circle` và `Rectangle` đều triển khai `Shape`. Code gọi có thể xử lý danh sách các hình mà không cần biết từng record lưu component nào:
+Both `Circle` and `Rectangle` implement `Shape`. Calling code can process a list of shapes without knowing what components each record stores:
 
 ```java
 import java.util.List;
@@ -388,11 +388,11 @@ double totalArea = shapes.stream()
 System.out.println(totalArea);
 ```
 
-Đây là đa hình thông qua interface. Record chịu trách nhiệm biểu diễn dữ liệu và triển khai hành vi riêng; code tổng quát phụ thuộc vào hợp đồng `Shape`.
+This is polymorphism through interfaces. Records are responsible for representing data and implementing their own behavior; general code depends on the `Shape` contract.
 
-### Pattern matching instanceof với interface
+### Pattern Matching `instanceof` with Interfaces
 
-Pattern matching cho `instanceof` đã là tính năng chính thức trong Java 16 (JEP 394). Có thể dùng nó để kiểm tra object có triển khai interface hay không:
+Pattern matching for `instanceof` has been an official feature since Java 16 (JEP 394). You can use it to check whether an object implements an interface:
 
 ```java
 class ShapePrinter {
@@ -406,21 +406,21 @@ class ShapePrinter {
 }
 ```
 
-Cách viết này áp dụng cho bất kỳ object nào triển khai `Shape`, không chỉ record. Nếu chỉ cần hành vi theo hợp đồng, nên kiểm tra interface thay vì phụ thuộc vào class record cụ thể.
+This works for any object implementing `Shape`, not just records. If you only need contract-based behavior, check the interface rather than depending on a specific record class.
 
-## 8. Interface và giới hạn kế thừa của record
+## 8. Interfaces and Record Inheritance Constraints
 
-Record có thể triển khai nhiều interface nhưng không thể kế thừa một class nghiệp vụ khác. Mọi record đều có `java.lang.Record` làm lớp cha trực tiếp và ngầm định là `final`.
+A record can implement multiple interfaces, yet cannot extend another business class. Every record has `java.lang.Record` as its direct superclass and is implicitly `final`.
 
-Vì vậy, khi thiết kế hợp đồng dùng chung:
+Therefore, when designing shared contracts:
 
-- Dùng interface cho hành vi mà nhiều record hoặc class khác nhau cần cung cấp.
-- Dùng component để mô tả dữ liệu riêng của từng record.
-- Dùng default method cho hành vi chung có thể triển khai dựa trên các phương thức interface.
-- Dùng composition nếu cần hợp tác với một object class khác.
-- Không cố đưa trạng thái dùng chung vào superclass khi record cần triển khai hợp đồng đó; hãy cân nhắc interface và object được composition.
+- Use interfaces for behavior that multiple records or different classes need to provide.
+- Use components to describe data specific to each record.
+- Use default methods for shared behavior implementable in terms of interface methods.
+- Use composition if collaboration with another class object is needed.
+- Do not try to put shared state in a superclass when a record needs to implement that contract; consider interfaces and composed objects.
 
-Ví dụ interface định nghĩa hợp đồng, còn record giữ dữ liệu riêng:
+Example of an interface defining the contract while the record holds its own data:
 
 ```java
 interface Auditable {
@@ -439,22 +439,22 @@ record AuditEntry(
 ) implements Auditable {}
 ```
 
-Hai accessor `createdBy()` và `createdAt()` đáp ứng interface; default method `createdBySystem()` sử dụng các accessor đó để tạo hành vi chung.
+The two accessors `createdBy()` and `createdAt()` satisfy the interface; the default method `createdBySystem()` uses those accessors to provide shared behavior.
 
-## 9. Các quy tắc chữ ký cần kiểm tra khi implements
+## 9. Signature Rules to Check When Using `implements`
 
-| Thành phần hợp đồng | Quy tắc |
+| Contract Member | Rule |
 | --- | --- |
-| Abstract method | Record phải triển khai bằng accessor tương thích hoặc phương thức tường minh, trừ khi method được đáp ứng bởi default method kế thừa. |
-| Accessor component | Có tên trùng component, không tham số, public và có kiểu trả về đúng kiểu component. |
-| Kiểu trả về | Phải tương thích theo quy tắc override; kiểu tham chiếu có thể dùng covariant return. |
-| Phương thức có tham số | Accessor không đáp ứng được vì chữ ký khác; cần triển khai phương thức riêng. |
-| Default method | Được thừa hưởng nếu không có xung đột; có thể override để tùy chỉnh. |
-| Nhiều default method cùng chữ ký | Phải giải quyết bằng override tường minh. |
-| Static method của interface | Gọi qua tên interface; không phải instance method được kế thừa. |
-| Generic interface | Type parameter phải được cung cấp hoặc truyền tiếp theo khai báo generic record. |
+| Abstract method | Record must implement via a compatible accessor or explicit method, unless satisfied by an inherited default method. |
+| Component accessor | Has the exact component name, no parameters, `public`, and return type matching the component type. |
+| Return type | Must be compatible under overriding rules; reference types can use covariant returns. |
+| Method with parameters | Accessors cannot satisfy it because signatures differ; a dedicated method must be implemented. |
+| Default method | Inherited if there is no conflict; can be overridden to customize. |
+| Multiple default methods with same signature | Must be resolved by an explicit override. |
+| Interface static method | Called via the interface name; not inherited as an instance method. |
+| Generic interface | Type arguments must be supplied or forwarded from the generic record declaration. |
 
-Ví dụ interface yêu cầu phương thức có tham số, nên accessor không thể đáp ứng:
+Example of an interface requiring a method with a parameter, which an accessor cannot satisfy:
 
 ```java
 interface Validator<T> {
@@ -469,11 +469,11 @@ record EmailAddress(String value) implements Validator<String> {
 }
 ```
 
-Component `value` chỉ tạo `value()` không tham số. Phương thức `isValid(String)` có tham số nên cần triển khai riêng.
+The `value` component only creates parameterless `value()`. The `isValid(String)` method has a parameter, so it needs a separate implementation.
 
-## 10. Ví dụ hoàn chỉnh: record làm DTO và triển khai hợp đồng
+## 10. Complete Example: Record as DTO Implementing Contracts
 
-Ví dụ sau kết hợp accessor, phương thức nghiệp vụ, generic interface, default method và đa hình. Lưu vào tệp **`Demo.java`**:
+The following example combines accessors, business methods, generic interfaces, default methods, and polymorphism. Save to **`Demo.java`**:
 
 ```java
 import java.util.List;
@@ -543,52 +543,52 @@ public class Demo {
 }
 ```
 
-Biên dịch và chạy trên JDK 16 trở lên:
+Compile and run on JDK 16 or later:
 
 ```bash
 javac --release 16 Demo.java
 java Demo
 ```
 
-Điểm cần quan sát:
+Points to observe:
 
-1. `Customer` triển khai hai interface; accessor `id()` đáp ứng `Identified`, còn `description()` được triển khai tường minh.
-2. `Described` có default method `display()`; record thừa hưởng phương thức này.
-3. Danh sách `List<Described>` có thể chứa nhiều record khác nhau miễn cùng triển khai interface.
-4. `DataView<T>` triển khai generic interface `RepositoryView<T>`; accessor `value()` đáp ứng hợp đồng.
-5. Compact constructor xác thực và chuẩn hóa dữ liệu trước khi object được sử dụng qua interface.
+1. `Customer` implements two interfaces; the `id()` accessor satisfies `Identified`, while `description()` is explicitly implemented.
+2. `Described` has a default method `display()`; the record inherits this method.
+3. A `List<Described>` can hold various different records as long as they implement the interface.
+4. `DataView<T>` implements the generic interface `RepositoryView<T>`; the `value()` accessor satisfies the contract.
+5. The compact constructor validates and normalizes data before the object is used through interfaces.
 
-## 11. Lỗi thường gặp và cách khắc phục
+## 11. Common Mistakes and Fixes
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Mistake | Cause | Fix |
 | --- | --- | --- |
-| Nghĩ component tự tạo getter JavaBean | Accessor mặc định là `name()`, không phải `getName()`. | Triển khai getter interface tường minh nếu hợp đồng yêu cầu. |
-| Component trùng tên nhưng sai kiểu trả về interface | Accessor không thỏa quy tắc override. | Chọn kiểu component tương thích hoặc đổi tên component và triển khai method riêng nếu khả thi. |
-| Quên triển khai abstract method có tham số | Accessor chỉ có chữ ký không tham số. | Viết phương thức đúng chữ ký trong record body. |
-| Hai interface có default method cùng chữ ký | Không có lựa chọn mặc định duy nhất. | Override phương thức và chọn rõ `InterfaceName.super.method()`. |
-| Gọi static method interface qua instance | Static method thuộc interface, không được kế thừa như instance method. | Gọi bằng `InterfaceName.method()`. |
-| Cố `extends` class nghiệp vụ | Record đã có `java.lang.Record` làm superclass. | Dùng interface hoặc composition. |
-| Dùng interface chỉ để truy cập mọi component | Mỗi record có header và accessor riêng. | Khai báo interface mô tả đúng hợp đồng nghiệp vụ cần dùng. |
-| Cho rằng implements interface làm record mutable | Interface chỉ quy định hành vi; field component vẫn final. | Giữ dữ liệu qua component và bảo vệ object mutable bên trong khi cần. |
+| Thinking components auto-generate JavaBean getters | Default accessor is `name()`, not `getName()`. | Implement the interface getter explicitly if the contract requires it. |
+| Component has matching name but wrong interface return type | Accessor fails overriding rules. | Choose a compatible component type or rename the component and implement the method separately if feasible. |
+| Forgetting to implement an abstract method with parameters | Accessors only have parameterless signatures. | Write a method with the exact signature in the record body. |
+| Two interfaces have default methods with the same signature | No single default choice exists. | Override the method and explicitly choose `InterfaceName.super.method()`. |
+| Calling an interface static method via an instance | Static methods belong to the interface, not inherited as instance methods. | Call via `InterfaceName.method()`. |
+| Trying to `extends` a business class | Records already have `java.lang.Record` as their superclass. | Use interfaces or composition. |
+| Using an interface just to access arbitrary components | Each record has its own header and accessors. | Declare interfaces describing the exact business contract needed. |
+| Thinking implementing an interface makes a record mutable | Interfaces only specify behavior; component fields remain final. | Hold data via components and protect inner mutable objects when needed. |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. Khai báo interface `HasCode` có phương thức `String code()`. Tạo record `Product(String code, String name)` implements interface mà không viết lại accessor.
-2. Khai báo interface `HasLabel` có `CharSequence label()`. Dùng record component kiểu `String` để đáp ứng phương thức và giải thích covariant return.
-3. Khai báo interface `Describable` có abstract method `description()` và default method `display()`. Viết record triển khai abstract method và gọi default method.
-4. Tạo hai interface cùng khai báo default method `label()`. Viết record implements cả hai và giải quyết xung đột.
-5. Khai báo generic interface `ValueProvider<T>` và record `Value<T>(T value)` implements interface. Tạo instance cho String và Integer.
-6. Viết interface có phương thức nhận tham số, sau đó chứng minh accessor không thể thay thế phương thức đó.
-7. Tạo interface `Shape` và hai record `Circle`, `Rectangle`; dùng `List<Shape>` để tính tổng diện tích.
+1. Declare an `HasCode` interface with method `String code()`. Create a `Product(String code, String name)` record implementing the interface without rewriting the accessor.
+2. Declare a `HasLabel` interface with `CharSequence label()`. Use a `String` record component to satisfy the method and explain covariant returns.
+3. Declare a `Describable` interface with abstract method `description()` and default method `display()`. Write a record implementing the abstract method and calling the default method.
+4. Create two interfaces both declaring a default method `label()`. Write a record implementing both and resolve the conflict.
+5. Declare a generic interface `ValueProvider<T>` and a record `Value<T>(T value)` implementing the interface. Create instances for `String` and `Integer`.
+6. Write an interface with a method taking a parameter, then demonstrate why an accessor cannot substitute for that method.
+7. Create a `Shape` interface and two records `Circle` and `Rectangle`; use `List<Shape>` to compute total area.
 
-## Ghi nhớ
+## Key Takeaways
 
-Record có thể triển khai một hoặc nhiều interface để tham gia hợp đồng hành vi trong ứng dụng. Accessor được sinh từ component có thể đáp ứng abstract method nếu tên, số tham số và kiểu trả về tương thích; phương thức có tham số hoặc khác chữ ký phải được triển khai tường minh. Record cũng có thể triển khai generic interface, thừa hưởng default method và override để giải quyết xung đột giữa nhiều interface. Static method của interface được gọi qua tên interface. Vì record không thể extends class nghiệp vụ, interface là cơ chế quan trọng để chia sẻ hợp đồng mà vẫn giữ cấu trúc dữ liệu gọn và rõ. Các quy tắc này là phần ổn định của Java record và interface, tiếp tục áp dụng trong Java hiện đại.
+A record can implement one or more interfaces to participate in behavioral contracts within an application. Accessors generated from components can satisfy abstract methods if the name, parameter count, and return type are compatible; methods with parameters or differing signatures must be implemented explicitly. Records can also implement generic interfaces, inherit default methods, and override to resolve conflicts across multiple interfaces. Interface static methods are invoked via the interface name. Because records cannot extend business classes, interfaces are the key mechanism for sharing contracts while keeping data structures concise and clear. These rules are a stable part of Java records and interfaces, continuing to apply in modern Java.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [OpenJDK JEP 395 – Records](https://openjdk.org/jeps/395)
-- [Java Language Specification – Record Classes, mục 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
-- [Java Language Specification – Interfaces, mục 9](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html)
-- [Java Language Specification – Method Overriding, mục 8.4.8](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.4.8)
+- [Java Language Specification – Record Classes, Section 8.10](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10)
+- [Java Language Specification – Interfaces, Section 9](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html)
+- [Java Language Specification – Method Overriding, Section 8.4.8](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.4.8)
 - [OpenJDK JEP 394 – Pattern Matching for instanceof](https://openjdk.org/jeps/394)

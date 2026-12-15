@@ -1,36 +1,36 @@
-# Java 7 — Files: Tùy chọn tạo mới, ghi thêm, cắt nội dung và ghi đồng bộ
+# Java 7 — Files: Options for Creating New, Appending, Truncating, and Syncing Writes
 
-## 1. Vì sao tùy chọn mở file quan trọng?
+## 1. Why Do File Open Options Matter?
 
-Với `java.nio.file.Files`, cùng một tên file nhưng các lệnh ghi có thể dẫn tới **những hành vi rất khác nhau**:
+With `java.nio.file.Files`, the exact same filename can lead to **very different behaviors** depending on the write options:
 
-- Chỉ tạo mới khi file **chưa tồn tại**, tuyệt đối không ghi đè: `CREATE_NEW`.
-- Tạo file nếu thiếu nhưng vẫn mở file đã tồn tại: `CREATE`.
-- Ghi tiếp vào **cuối file**: `APPEND`.
-- Xóa nội dung cũ ngay khi mở để ghi: `TRUNCATE_EXISTING`.
-- Cho phép ghi byte: `WRITE`.
-- Yêu cầu ghi cập nhật xuống thiết bị lưu trữ theo hợp đồng đồng bộ: `SYNC` hoặc `DSYNC`.
+- Create only when the file **does not exist**, strictly never overwrite: `CREATE_NEW`.
+- Create the file if missing, yet still open an existing file: `CREATE`.
+- Append to **the end of the file**: `APPEND`.
+- Clear old content immediately upon opening for writing: `TRUNCATE_EXISTING`.
+- Allow writing bytes: `WRITE`.
+- Request writing updates down to the storage device under a sync contract: `SYNC` or `DSYNC`.
 
-Các lựa chọn này được biểu diễn bằng enum **`java.nio.file.StandardOpenOption`**, triển khai giao diện `OpenOption`. Chúng có từ Java 7 và **vẫn là API hiện hành** trên JDK 17+. Biết rõ từng lựa chọn giúp tránh ba nhóm lỗi nghiêm trọng: **ghi đè hoặc cắt mất dữ liệu**, **ghi thêm sai chỗ**, và **đánh đồng “đã gọi write” với dữ liệu đã bền vững trên thiết bị lưu trữ**.
+These choices are represented by the enum **`java.nio.file.StandardOpenOption`**, which implements the `OpenOption` interface. They have existed since Java 7 and **remain current APIs** on JDK 17+. Knowing each option prevents three serious bug categories: **overwriting or truncating away data**, **appending in the wrong place**, and **equating "called write" with data being durable on storage**.
 
-Bài này tập trung vào **cách sử dụng tùy chọn khi tạo/mở/ghi file** qua `Files` và `FileChannel`. Không sử dụng API file cũ đã bị thay thế nếu thư viện NIO.2 có cách diễn đạt rõ hơn. Ví dụ chạy với **Java 17+**; những phương thức như `Files.writeString` xuất hiện từ Java 11, trong khi nhóm `StandardOpenOption` đã có từ Java 7.
+This lesson focuses on **using options when creating/opening/writing files** via `Files` and `FileChannel`. Outdated file APIs are avoided where NIO.2 expresses the intent more clearly. Examples run on **Java 17+**; methods like `Files.writeString` were added in Java 11, while `StandardOpenOption` has existed since Java 7.
 
-## 2. Các lựa chọn StandardOpenOption và ý nghĩa chính xác
+## 2. `StandardOpenOption` Values and Their Exact Meanings
 
-| Tùy chọn | Tác động khi mở file | Cần chú ý |
+| Option | Effect When Opening File | What to Watch Out For |
 | --- | --- | --- |
-| `READ` | Mở để đọc | Không mặc định cho phép ghi |
-| `WRITE` | Mở để ghi | **Không tự cắt ngắn** file cũ |
-| `CREATE` | Tạo nếu chưa tồn tại; nếu đã tồn tại thì mở tiếp | **Không** đồng nghĩa “fail if exists” |
-| `CREATE_NEW` | Chỉ tạo file mới; thất bại nếu tên đã tồn tại | Kiểm tra tồn tại + tạo được thực hiện **atomically** theo hợp đồng |
-| `APPEND` | Mỗi lần ghi nhằm tới cuối file | Không hứa toàn bộ nhiều lần ghi là một giao dịch nguyên tử |
-| `TRUNCATE_EXISTING` | Nếu file tồn tại và mở với quyền `WRITE`, rút chiều dài file về **0 byte** | Dữ liệu cũ có thể mất trước khi ghi nội dung mới thành công |
-| `SYNC` | Yêu cầu đồng bộ cập nhật **nội dung và metadata** tới thiết bị lưu trữ | Chi phí I/O cao; không thay thế giao dịch hoặc atomic rename |
-| `DSYNC` | Yêu cầu đồng bộ cập nhật **nội dung** tới thiết bị lưu trữ | Không đưa ra cùng cam kết metadata như `SYNC` |
-| `DELETE_ON_CLOSE` | Cố gắng xóa file khi đóng channel/stream | Best effort và có giới hạn bảo mật/portable |
-| `SPARSE` | Gợi ý tạo sparse file khi phù hợp | Provider có thể bỏ qua; không phải trọng tâm của thao tác ghi văn bản |
+| `READ` | Open for reading | Does not permit writing by default |
+| `WRITE` | Open for writing | **Does not automatically truncate** old file content |
+| `CREATE` | Create if absent; if present, open existing | **Not** synonymous with "fail if exists" |
+| `CREATE_NEW` | Create a new file only; fail if name already exists | Existence check + creation is performed **atomically** per contract |
+| `APPEND` | Each write targets the end of the file | Does not promise multiple writes form an atomic transaction |
+| `TRUNCATE_EXISTING` | If file exists and is opened with `WRITE`, truncate length to **0 bytes** | Old data can be lost before new content finishes writing |
+| `SYNC` | Request synchronous updates of **content and metadata** to storage device | High I/O cost; does not replace transactions or atomic rename |
+| `DSYNC` | Request synchronous updates of **content** to storage device | Does not offer the same metadata guarantee as `SYNC` |
+| `DELETE_ON_CLOSE` | Attempt to delete file when closing channel/stream | Best effort with security/portability limitations |
+| `SPARSE` | Hint to create a sparse file where applicable | Provider may ignore; not central to text writing |
 
-`StandardOpenOption` có từ Java 7 và vẫn hợp lệ trên Java 17+. Các option được truyền bằng varargs vào một số phương thức của `Files`, ví dụ:
+`StandardOpenOption` has existed since Java 7 and remains valid on Java 17+. Options are passed via varargs to various `Files` methods, for example:
 
 ```java
 Files.writeString(path, text, StandardCharsets.UTF_8,
@@ -39,13 +39,13 @@ Files.writeString(path, text, StandardCharsets.UTF_8,
         StandardOpenOption.APPEND);
 ```
 
-Đây là **snippet đặt trong phương thức** có `Path path`, `String text`, import `java.nio.file.Files`, `java.nio.charset.StandardCharsets`, `java.nio.file.StandardOpenOption` và xử lý `IOException`. Tùy chọn được kết hợp theo đúng hợp đồng của **phương thức đang gọi**, không phải mọi bộ option đều hợp lệ cho mọi API hay mọi provider.
+This is a **snippet placed inside a method** with `Path path`, `String text`, imports for `java.nio.file.Files`, `java.nio.charset.StandardCharsets`, `java.nio.file.StandardOpenOption`, and `IOException` handling. Options are combined per the contract of **the method being called**; not every combination of options is valid for every API or provider.
 
-**Nguyên tắc:** Option nêu một **yêu cầu khi mở file**, không phải lời khẳng định file chắc chắn tồn tại, tiến trình có quyền ghi, thao tác sẽ thành công, hay mọi file system đều hỗ trợ tính năng đó.
+**Principle:** An option states a **request when opening a file**, not an assertion that the file definitely exists, the process has write access, the operation will succeed, or every file system supports the feature.
 
-## 3. API nào nhận các tùy chọn này?
+## 3. Which APIs Accept These Options?
 
-### 3.1. Files.writeString: ghi văn bản với charset
+### 3.1. `Files.writeString`: Writing Text with a Charset
 
 ```java
 Files.writeString(path, "Xin chào", StandardCharsets.UTF_8,
@@ -54,11 +54,11 @@ Files.writeString(path, "Xin chào", StandardCharsets.UTF_8,
         StandardOpenOption.WRITE);
 ```
 
-Đây là snippet trong phương thức. `writeString(Path, CharSequence, Charset, OpenOption...)` có từ Java 11, phù hợp Java 17+. Nó encode text theo charset được chọn, ghi vào file và đóng tài nguyên liên quan khi hoàn tất hoặc khi lỗi.
+This is a snippet inside a method. `writeString(Path, CharSequence, Charset, OpenOption...)` was added in Java 11 and works on Java 17+. It encodes text using the chosen charset, writes to the file, and closes related resources upon completion or failure.
 
-**Không tự thêm ký tự xuống dòng:** nếu dữ liệu phải có newline, hãy đưa `"\n"` hoặc cấu trúc line ending mong muốn vào chuỗi. Một lời gọi `writeString` không tương đương một “log record” được đảm bảo nguyên tử.
+**Does not append a newline automatically:** if data needs a newline, include `"\n"` or the desired line-ending structure in the string. A single `writeString` call is not equivalent to a guaranteed atomic "log record".
 
-### 3.2. Files.write: ghi byte[] và các dòng văn bản
+### 3.2. `Files.write`: Writing `byte[]` and Lines of Text
 
 ```java
 byte[] bytes = "HELLO".getBytes(StandardCharsets.UTF_8);
@@ -67,11 +67,11 @@ Files.write(path, bytes,
         StandardOpenOption.WRITE);
 ```
 
-Snippet trong phương thức. `Files.write(Path, byte[], OpenOption...)` có từ Java 7. Nó phù hợp khi đã có payload bytes, không phải String. Nếu ghi text, hãy xác định charset rõ ràng tại bước chuyển String → bytes.
+Snippet inside a method. `Files.write(Path, byte[], OpenOption...)` is from Java 7. It fits when you already have a byte payload rather than a `String`. When writing text, specify the charset explicitly when converting `String` → `bytes`.
 
-Overload `Files.write(path, Iterable<? extends CharSequence> lines, charset, options...)` ghi nhiều dòng và thêm **line separator của nền tảng** theo hợp đồng của API. Điều đó khác với `Files.writeString`, vốn giữ nguyên các ký tự trong `CharSequence` và không tự thêm newline.
+The overload `Files.write(path, Iterable<? extends CharSequence> lines, charset, options...)` writes multiple lines and appends the **platform line separator** per its API contract. That differs from `Files.writeString`, which preserves characters in the `CharSequence` verbatim without adding a newline.
 
-### 3.3. Files.newBufferedWriter: tạo writer cho file lớn
+### 3.3. `Files.newBufferedWriter`: Creating a Writer for Large Files
 
 ```java
 try (var writer = Files.newBufferedWriter(path,
@@ -84,9 +84,9 @@ try (var writer = Files.newBufferedWriter(path,
 }
 ```
 
-Đây là snippet Java 17+ với `Path path` và xử lý `IOException`. `newBufferedWriter` có từ Java 7; `var` có từ Java 10. Với tệp nhiều dòng hoặc ghi theo streaming, writer giúp tránh phải tạo sẵn một String cực lớn. **Try-with-resources** đóng writer cả khi có ngoại lệ; các lỗi ghi có thể được báo ở `write`, `flush` hoặc `close`.
+This is a Java 17+ snippet with `Path path` and `IOException` handling. `newBufferedWriter` is from Java 7; `var` is from Java 10. For multi-line files or streaming writes, a writer avoids pre-building a huge `String`. **Try-with-resources** closes the writer even on exceptions; write errors can surface at `write`, `flush`, or `close`.
 
-### 3.4. Files.newOutputStream và newByteChannel
+### 3.4. `Files.newOutputStream` and `newByteChannel`
 
 ```java
 try (var out = Files.newOutputStream(path,
@@ -97,9 +97,9 @@ try (var out = Files.newOutputStream(path,
 }
 ```
 
-Snippet trong phương thức; ghi các byte ASCII “ABC” vào cuối file. `newOutputStream` mở byte stream; `newByteChannel` mở seekable byte channel, có thể đọc/ghi và truy cập vị trí. Chúng cũng nhận `OpenOption` nhưng có **quy tắc kết hợp và mặc định riêng**.
+Snippet inside a method; appends the ASCII bytes for `"ABC"` to the end of the file. `newOutputStream` opens a byte stream; `newByteChannel` opens a seekable byte channel supporting reads/writes and positional access. Both accept `OpenOption`, though they have **their own combination rules and defaults**.
 
-### 3.5. FileChannel.open và FileChannel.force
+### 3.5. `FileChannel.open` and `FileChannel.force`
 
 ```java
 try (FileChannel channel = FileChannel.open(path,
@@ -114,42 +114,42 @@ try (FileChannel channel = FileChannel.open(path,
 }
 ```
 
-Đây là snippet trong phương thức có import `java.nio.channels.FileChannel` và `java.nio.ByteBuffer`, cần xử lý `IOException`. `SYNC` yêu cầu đồng bộ các cập nhật khi ghi; `force(true)` là **lệnh yêu cầu đẩy dữ liệu + metadata** một cách tường minh. Trong ví dụ trên, `force(true)` minh họa API và có thể **dư thừa** khi channel đã mở với `SYNC`; không cần gọi ở mỗi vòng lặp trong ứng dụng thật.
+This is a snippet inside a method with imports for `java.nio.channels.FileChannel` and `java.nio.ByteBuffer`, requiring `IOException` handling. `SYNC` requests syncing updates on write; `force(true)` is an **explicit command requesting data + metadata flush**. In the snippet above, `force(true)` illustrates the API and may be **redundant** when the channel was already opened with `SYNC`; it need not be called on every loop iteration in real applications.
 
-**Phân biệt:** `StandardOpenOption.SYNC/DSYNC` là **chính sách của channel khi mở**, còn `FileChannel.force(boolean)` là **thao tác chủ động** yêu cầu đồng bộ các cập nhật. Một writer được buffer có thể còn dữ liệu trong bộ nhớ JVM: phải hoàn tất/flush buffer hoặc đóng writer để các byte thực sự được gửi xuống channel trước khi kỳ vọng các cơ chế sync của channel có hiệu lực.
+**Distinction:** `StandardOpenOption.SYNC/DSYNC` is a **policy of the channel at open time**, whereas `FileChannel.force(boolean)` is an **active operation** requesting synchronization of updates. A buffered writer may still hold data in JVM memory: you must flush the buffer or close the writer so bytes actually reach the channel before expecting channel sync mechanisms to take effect.
 
-## 4. Mặc định của các API ghi: điều rất dễ gây mất dữ liệu
+## 4. Defaults of Write APIs: A Frequent Source of Data Loss
 
-Các overload không truyền tùy chọn có hành vi cụ thể. Trên Java 17:
+Overloads without options have specific behavior. On Java 17:
 
-| Phương thức không truyền OpenOption | Hành vi mặc định khi mở để ghi |
+| Method Without OpenOption | Default Behavior When Opening to Write |
 | --- | --- |
 | `Files.write(path, byte[])` | `CREATE + TRUNCATE_EXISTING + WRITE` |
 | `Files.writeString(path, text, charset)` | `CREATE + TRUNCATE_EXISTING + WRITE` |
-| `Files.writeString(path, text)` | UTF-8 và `CREATE + TRUNCATE_EXISTING + WRITE` |
+| `Files.writeString(path, text)` | UTF-8 and `CREATE + TRUNCATE_EXISTING + WRITE` |
 | `Files.newBufferedWriter(path, charset)` | `CREATE + TRUNCATE_EXISTING + WRITE` |
-| `Files.newBufferedWriter(path)` | UTF-8 và `CREATE + TRUNCATE_EXISTING + WRITE` |
+| `Files.newBufferedWriter(path)` | UTF-8 and `CREATE + TRUNCATE_EXISTING + WRITE` |
 | `Files.newOutputStream(path)` | `CREATE + TRUNCATE_EXISTING + WRITE` |
-| `Files.newByteChannel(path)` không có option | Mặc định `READ`, **không** phải ghi |
-| `FileChannel.open(path)` không có option | Mặc định `READ`, **không** phải ghi |
+| `Files.newByteChannel(path)` with no options | Defaults to `READ`, **not** writing |
+| `FileChannel.open(path)` with no options | Defaults to `READ`, **not** writing |
 
-Điểm đặc biệt: **`Files.writeString(path, "abc")` có thể làm mất toàn bộ nội dung file cũ** vì mặc định truncate trước khi ghi. Đừng xem “không truyền option” là cách giữ nội dung an toàn.
+Notable pitfall: **`Files.writeString(path, "abc")` can wipe out the entire previous file content** because it truncates before writing by default. Never treat "passing no options" as a safe way to preserve existing content.
 
-Nếu **đã truyền các option**, không tự suy rằng API sẽ bổ sung toàn bộ bộ mặc định nói trên. Ví dụ khi dùng `Files.writeString(path, text, UTF_8, WRITE)`, bạn đang yêu cầu mở để ghi **mà không yêu cầu `CREATE` hoặc `TRUNCATE_EXISTING`**; với file đã có, việc ghi bắt đầu từ đầu nhưng byte cũ phía sau có thể còn.
+If **you do pass options**, do not assume the API adds the rest of the default set above. For instance, calling `Files.writeString(path, text, UTF_8, WRITE)` requests opening for writing **without requesting `CREATE` or `TRUNCATE_EXISTING`**; for an existing file, writing starts at offset 0 while trailing old bytes may remain.
 
-**Thiết kế dễ đọc:** luôn viết đủ các option quan trọng ở đoạn code có rủi ro dữ liệu, ngay cả khi provider có thể suy ra một option từ option khác.
+**Readable design:** always write out all critical options explicitly in data-sensitive code, even if a provider might infer one option from another.
 
-## 5. CREATE_NEW: tạo lần đầu và tuyệt đối không thay file có sẵn
+## 5. `CREATE_NEW`: Create for the First Time and Strictly Never Replace an Existing File
 
-### 5.1. Hợp đồng
+### 5.1. Contract
 
-`StandardOpenOption.CREATE_NEW` yêu cầu:
+`StandardOpenOption.CREATE_NEW` requests:
 
-1. Tạo file nếu tại thời điểm mở **chưa có entry** với tên đó.
-2. Nếu đã tồn tại, **không mở để ghi đè**: thao tác thất bại, thường là `FileAlreadyExistsException`.
-3. Việc **kiểm tra tồn tại và tạo file** là **atomic** so với các thao tác file system khác theo hợp đồng, tránh lỗi kiểm tra-đến-khi-tạo (*check-then-act race*) ở bước tạo.
+1. Create the file if at open time **no entry** with that name exists.
+2. If it already exists, **do not open to overwrite**: fail the operation, typically with `FileAlreadyExistsException`.
+3. **Checking existence and creating the file** is **atomic** with respect to other file system operations per contract, avoiding the *check-then-act race* during creation.
 
-Ví dụ:
+Example:
 
 ```java
 Files.writeString(file, "first version",
@@ -158,11 +158,11 @@ Files.writeString(file, "first version",
         StandardOpenOption.WRITE);
 ```
 
-Đây là snippet trong phương thức có `Path file` và xử lý `IOException`. Thao tác thành công khi file chưa tồn tại. Nếu file đã có, đừng coi việc bắt ngoại lệ rồi thử lại với `TRUNCATE_EXISTING` là một “fallback an toàn”: cách đó **hủy đúng cam kết không ghi đè**.
+This is a snippet inside a method with `Path file` and `IOException` handling. It succeeds when the file does not exist yet. If the file exists, do not treat catching the exception and retrying with `TRUNCATE_EXISTING` as a "safe fallback": that **destroys the very no-overwrite guarantee**.
 
-### 5.2. Vì sao không nên dùng Files.exists trước CREATE?
+### 5.2. Why Shouldn't You Use `Files.exists` Before `CREATE`?
 
-Ví dụ **có nguy cơ race**:
+Example **carrying a race risk**:
 
 ```java
 if (Files.notExists(file)) {
@@ -170,9 +170,9 @@ if (Files.notExists(file)) {
 }
 ```
 
-Đây là snippet minh họa không an toàn: giữa `notExists` và `writeString`, tiến trình khác có thể tạo file. Vì `writeString` không options **mặc định truncate**, lời gọi thứ hai có thể ghi đè nội dung file mới do tiến trình khác tạo.
+This is an unsafe illustrative snippet: between `notExists` and `writeString`, another process can create the file. Because `writeString` without options **truncates by default**, the second call can overwrite the new file created by the other process.
 
-Cách sửa là **đưa chính điều kiện “chưa tồn tại” vào lệnh mở**:
+The fix is to **embed the "must not exist" condition directly into the open call**:
 
 ```java
 try {
@@ -180,23 +180,23 @@ try {
             StandardOpenOption.CREATE_NEW,
             StandardOpenOption.WRITE);
 } catch (FileAlreadyExistsException ex) {
-    // Xử lý nghiệp vụ: file đã tồn tại, không ghi đè.
+    // Business handling: file already exists, do not overwrite.
 }
 ```
 
-Cần import `FileAlreadyExistsException` và xử lý các `IOException` khác. Trong thực tế, nếu file đã tồn tại dưới dạng **symbolic link**, `CREATE_NEW` cũng không được dùng để lặng lẽ ghi đè link đó. Tuy vậy, `CREATE_NEW` **không tự làm mọi bước I/O về sau trở nên nguyên tử hay chống được mọi rủi ro symlink/race ở parent directory**.
+Requires importing `FileAlreadyExistsException` and handling other `IOException` cases. In practice, if the file already exists as a **symbolic link**, `CREATE_NEW` will likewise not silently overwrite through that link. Still, `CREATE_NEW` **does not automatically make subsequent I/O steps atomic or eliminate all symlink/race risks in parent directories**.
 
-### 5.3. CREATE_NEW khác Files.createFile
+### 5.3. `CREATE_NEW` vs. `Files.createFile`
 
-`Files.createFile(path)` cũng tạo file mới với bước kiểm tra+tạo atomic, thất bại nếu đã có; nhưng **chỉ tạo file rỗng**. Nếu muốn tạo file rồi ghi nội dung, tách `createFile` và `writeString` thành hai lệnh có thể tạo khoảng trống cho một writer khác can thiệp. Khi muốn **tạo và ghi qua một lần mở**, `Files.writeString(..., CREATE_NEW, WRITE)` hoặc `FileChannel.open(..., CREATE_NEW, WRITE)` diễn đạt đúng mục tiêu hơn.
+`Files.createFile(path)` also creates a new file with an atomic check-and-create, failing if it exists; however, it **only creates an empty file**. If you want to create a file and write content, splitting `createFile` and `writeString` into two calls can leave a window for another writer to interfere. When you want to **create and write in a single open**, `Files.writeString(..., CREATE_NEW, WRITE)` or `FileChannel.open(..., CREATE_NEW, WRITE)` expresses that intent more accurately.
 
-Không nhầm `CREATE_NEW` với tên file “unique” do code tự sinh. Nếu tên dự đoán được hoặc chia sẻ, vẫn cần kiểm tra quyền thư mục, symlink ở các thành phần cha và phối hợp cạnh tranh ghi.
+Do not confuse `CREATE_NEW` with code-generated "unique" filenames. If names are predictable or directories are shared, you still need directory permissions, parent-component symlink checks, and write-contention coordination.
 
-## 6. CREATE: mở nếu có, tạo nếu chưa có
+## 6. `CREATE`: Open If Present, Create If Absent
 
-`CREATE` **không yêu cầu file phải mới**. Nếu file chưa tồn tại thì tạo; nếu đã tồn tại thì mở file cũ theo các option còn lại.
+`CREATE` **does not require the file to be new**. If the file does not exist, it creates it; if it exists, it opens the existing file according to the remaining options.
 
-Ví dụ muốn bổ sung log:
+Example for appending logs:
 
 ```java
 Files.writeString(log, "event=login\n",
@@ -206,9 +206,9 @@ Files.writeString(log, "event=login\n",
         StandardOpenOption.APPEND);
 ```
 
-Đây là snippet trong phương thức. Nếu `log` chưa tồn tại thì tạo; nếu đã có thì **append**, không truncate. Vì có `APPEND` nên dữ liệu được viết tới cuối file (với những giới hạn đồng thời đã mô tả ở phần 8).
+This is a snippet inside a method. If `log` does not exist yet, it is created; if it already exists, it **appends** without truncating. Because `APPEND` is present, data is written to the end of the file (subject to concurrency limits described in Section 8).
 
-Ngược lại:
+Conversely:
 
 ```java
 Files.writeString(log, "event=login\n",
@@ -218,48 +218,48 @@ Files.writeString(log, "event=login\n",
         StandardOpenOption.TRUNCATE_EXISTING);
 ```
 
-Vẫn tạo khi thiếu, nhưng **xóa nội dung cũ khi đã tồn tại** trước khi ghi text mới. Cả hai ví dụ dùng `CREATE`, khác nhau ở `APPEND` và `TRUNCATE_EXISTING`. Vì vậy câu “dùng CREATE để không bị mất dữ liệu” là **sai**.
+Still creates when missing, yet **clears old content when already present** before writing the new text. Both examples use `CREATE`, differing in `APPEND` vs. `TRUNCATE_EXISTING`. Therefore, the claim "use `CREATE` to avoid losing data" is **false**.
 
-**`CREATE + CREATE_NEW`:** theo đặc tả, khi cả hai có mặt thì `CREATE` bị bỏ qua, `CREATE_NEW` quyết định. Tuy nhiên không nên viết cả hai nếu không cần, vì mục đích khó đọc hơn.
+**`CREATE + CREATE_NEW`:** per specification, when both are present `CREATE` is ignored and `CREATE_NEW` takes precedence. However, do not specify both unnecessarily, as it makes intent harder to read.
 
-## 7. TRUNCATE_EXISTING: cắt file xuống 0 byte khi mở ghi
+## 7. `TRUNCATE_EXISTING`: Truncating a File to 0 Bytes When Opening for Write
 
-`TRUNCATE_EXISTING` yêu cầu một file có sẵn được mở với `WRITE` thì **chiều dài của file bị đặt về 0 byte**, rồi các thao tác ghi tiếp theo bắt đầu từ file rỗng.
+`TRUNCATE_EXISTING` requests that when an existing file is opened with `WRITE`, **the file's length is set to 0 bytes**, and subsequent writes begin from an empty file.
 
-Ví dụ file đang chứa `"abcdef"`:
+Suppose the file currently contains `"abcdef"`:
 
 ```java
 Files.writeString(file, "xy", StandardCharsets.UTF_8,
         StandardOpenOption.WRITE,
         StandardOpenOption.TRUNCATE_EXISTING);
-// Nội dung mới: "xy"
+// New content: "xy"
 ```
 
-Đây là snippet trong phương thức; `file` **phải đã tồn tại** vì không có `CREATE`. Nếu file không tồn tại, bạn có thể gặp `NoSuchFileException` thay vì được tạo mới.
+This is a snippet inside a method; `file` **must already exist** because `CREATE` is absent. If the file does not exist, you may get `NoSuchFileException` instead of creating a new file.
 
-Nếu bỏ `TRUNCATE_EXISTING`:
+If `TRUNCATE_EXISTING` is omitted:
 
 ```java
 Files.writeString(file, "xy", StandardCharsets.UTF_8,
         StandardOpenOption.WRITE);
-// Khi đang có "abcdef", kết quả có thể là "xycdef".
+// When previously containing "abcdef", the result can be "xycdef".
 ```
 
-Với file thông thường và vị trí ghi ban đầu bằng 0, chỉ hai byte đầu được thay; phần byte cũ phía sau **không tự bị cắt**. Đây là lỗi rất nguy hiểm khi ứng dụng muốn “ghi đè toàn bộ cấu hình” nhưng lại dùng `WRITE` đơn thuần.
+For a regular file with initial write position 0, only the first two bytes are replaced; trailing old bytes **are not automatically truncated**. This is a very dangerous bug when an application intends to "overwrite the entire config" yet uses plain `WRITE`.
 
-### 7.1. TRUNCATE_EXISTING không được dùng để bảo đảm rollback
+### 7.1. `TRUNCATE_EXISTING` Does Not Provide Rollback
 
-Nếu thao tác mở đã truncate file, nhưng quá trình encode/ghi sau đó ném `IOException`, **nội dung cũ có thể đã mất**, và file có thể rỗng hoặc mới ghi được một phần. Javadoc không cam kết ghi trọn file như một giao dịch. Muốn tránh làm lộ file cấu hình dở dang, hãy thiết kế ghi file tạm rồi thay thế file đích bằng cơ chế phù hợp thay vì ghi truncate trực tiếp vào dữ liệu quan trọng.
+If opening already truncated the file, and encoding/writing subsequently throws `IOException`, **the old content may already be lost**, leaving the file empty or partially written. Javadoc does not promise whole-file transactional writes. To avoid exposing a half-written config file, design writing to a temp file and replacing the target via an appropriate mechanism rather than truncating critical data directly in place.
 
-### 7.2. TRUNCATE_EXISTING bị bỏ qua nếu chỉ mở READ
+### 7.2. `TRUNCATE_EXISTING` Is Ignored If Opened Read-Only
 
-Theo `StandardOpenOption`, tùy chọn `TRUNCATE_EXISTING` **không có tác dụng** nếu file chỉ được mở để đọc. Nhưng điều này **không** có nghĩa mọi API đọc đều cho phép truyền `TRUNCATE_EXISTING`: còn phải xét các tổ hợp option được từng phương thức hỗ trợ.
+Per `StandardOpenOption`, `TRUNCATE_EXISTING` **has no effect** if the file is opened only for reading. However, that does **not** mean every read API permits passing `TRUNCATE_EXISTING`: you must still respect valid option combinations supported by each method.
 
-## 8. APPEND: ghi thêm ở cuối file chứ không ghép nội dung trong bộ nhớ
+## 8. `APPEND`: Writing at the End Rather Than Merging in Memory
 
-### 8.1. Trường hợp sử dụng
+### 8.1. Use Cases
 
-`APPEND` phù hợp với log tuần tự, báo cáo tăng dần hoặc một file text mà nghiệp vụ muốn **giữ mọi nội dung trước**.
+`APPEND` fits sequential logs, incremental reports, or text files where business rules require **keeping all prior content**.
 
 ```java
 try (var writer = Files.newBufferedWriter(log,
@@ -272,50 +272,50 @@ try (var writer = Files.newBufferedWriter(log,
 }
 ```
 
-Snippet trong phương thức, `log` là Path, xử lý IOException. Writer được mở để ghi và trỏ hoạt động write về phía cuối file. Khi gọi `writer.newLine()`, mã thêm **ký tự xuống dòng theo nền tảng**. Nếu định dạng cần newline `\n` nhất quán trên Windows/Linux, hãy ghi `"\n"` tường minh theo schema.
+Snippet inside a method, `log` is `Path`, handling `IOException`. The writer is opened for writing and directs writes to the end of the file. Calling `writer.newLine()` adds the **platform line separator**. If the format requires a consistent `\n` newline across Windows/Linux, write `"\n"` explicitly per schema.
 
-### 8.2. APPEND có tự tạo file không?
+### 8.2. Does `APPEND` Create a File Automatically?
 
-Đừng đồng nhất `APPEND` với `CREATE`. Với API `Files.writeString` trong bài, **chủ động kết hợp `CREATE + WRITE + APPEND`** khi muốn tự tạo file nếu chưa có. Nếu chỉ mở để append mà file không có và không yêu cầu tạo, có thể nhận `NoSuchFileException`.
+Do not equate `APPEND` with `CREATE`. With the `Files.writeString` API in this lesson, **explicitly combine `CREATE + WRITE + APPEND`** when you want to create the file if absent. Opening strictly to append when the file is missing without requesting creation can produce `NoSuchFileException`.
 
-### 8.3. APPEND không phải giao dịch nguyên tử cho cả bản ghi
+### 8.3. `APPEND` Is Not an Atomic Transaction for Whole Records
 
-Theo Javadoc, việc chuyển vị trí ghi về EOF và ghi bytes có được thực hiện như một thao tác nguyên tử hay không **phụ thuộc file system**. Nếu hai tiến trình hoặc nhiều thread cùng ghi, có thể xuất hiện thứ tự không như mong đợi hoặc việc đan xen nội dung, đặc biệt khi một dòng log được chia thành nhiều thao tác write.
+Per Javadoc, whether advancing the write position to EOF and writing bytes is performed as a single atomic operation **depends on the file system**. If two processes or multiple threads write concurrently, unexpected ordering or interleaved content can occur, especially when a log line is split across multiple write calls.
 
-Không giả định:
+Do not assume:
 
-- Một lần `Files.writeString` là một transaction đối với mọi provider/OS.
-- Một câu `writer.write(...)` và câu `writer.newLine()` luôn tạo một bản ghi liền khối trong môi trường nhiều writers.
-- `APPEND` thay thế hoàn toàn lock, queue hoặc hệ thống log chuyên dụng.
-- `APPEND + SYNC` làm cho thao tác append đồng thời trở thành atomic ở mức logic.
+- A single `Files.writeString` call is a transaction on every provider/OS.
+- A `writer.write(...)` call followed by `writer.newLine()` always forms an unbroken record with multiple writers.
+- `APPEND` fully replaces locks, queues, or dedicated logging systems.
+- `APPEND + SYNC` makes concurrent appends logically atomic.
 
-Với logging ứng dụng, thường dùng một logging framework có chính sách thread safety, rotation và flush rõ ràng thay vì để nhiều tiến trình tự append vào một file chung không phối hợp.
+For application logging, typically use a logging framework with clear thread-safety, rotation, and flush policies rather than letting multiple processes append uncoordinatedly to a shared file.
 
-### 8.4. Không kết hợp APPEND với TRUNCATE_EXISTING hoặc READ
+### 8.4. Do Not Combine `APPEND` with `TRUNCATE_EXISTING` or `READ`
 
-Với các API mở channel theo hợp đồng Java NIO, `APPEND` **không được dùng cùng `READ` hoặc `TRUNCATE_EXISTING`**. Chúng có ý định mâu thuẫn: “mỗi write ở cuối” so với “cắt về 0” hoặc mở để đọc. Đừng dựa vào cách provider “bỏ qua một option” để khiến tổ hợp trái nghĩa hoạt động.
+For channel-opening APIs under the Java NIO contract, `APPEND` **cannot be used with `READ` or `TRUNCATE_EXISTING`**. Their intents contradict: "every write at the end" vs. "truncate to 0" or opening for reading. Do not rely on a provider "ignoring one option" to make contradictory combinations work.
 
-Nếu muốn thay thế file, chọn `TRUNCATE_EXISTING + WRITE`; nếu muốn giữ nội dung cũ và bổ sung, chọn `APPEND + WRITE`.
+If you want to replace the file, choose `TRUNCATE_EXISTING + WRITE`; if you want to preserve old content and add to it, choose `APPEND + WRITE`.
 
-## 9. SYNC, DSYNC và ghi bền vững: định nghĩa đúng, không hứa quá mức
+## 9. `SYNC`, `DSYNC`, and Durable Writes: Accurate Definitions Without Overpromising
 
-Hai open option này thường bị hiểu nhầm là đồng nghĩa với “đã an toàn tuyệt đối khi mất điện”:
+These two open options are often misunderstood as meaning "100% safe against power loss":
 
-- `SYNC`: yêu cầu **mỗi cập nhật nội dung hoặc metadata** của file được ghi đồng bộ tới thiết bị lưu trữ nền theo hợp đồng.
-- `DSYNC`: yêu cầu **mỗi cập nhật nội dung** của file được ghi đồng bộ, phạm vi hẹp hơn metadata.
-- `FileChannel.force(true)`: yêu cầu đẩy cập nhật **nội dung và metadata** tới thiết bị.
-- `FileChannel.force(false)`: chỉ yêu cầu nội dung, không bắt buộc mọi metadata.
+- `SYNC`: requests that **every update to file content or metadata** be written synchronously to the underlying storage device per contract.
+- `DSYNC`: requests that **every update to file content** be written synchronously, narrower in scope than metadata.
+- `FileChannel.force(true)`: requests flushing **content and metadata** updates to the device.
+- `FileChannel.force(false)`: requests content only, not requiring all metadata.
 
-Các yêu cầu đồng bộ **không** đồng nghĩa với:
+Sync requests **do not** mean:
 
-1. Ghi cả một file lớn một cách **nguyên tử** (all-or-nothing). File có thể thay đổi nhiều lần.
-2. Có thể **rollback** khi xảy ra lỗi sau lần truncate đầu tiên.
-3. Đảm bảo tất cả lần ghi đồng thời được **sắp thứ tự** và không giao nhau.
-4. Đảm bảo một thao tác **rename** đã bền vững sau crash chỉ vì dữ liệu file được sync; metadata của **thư mục chứa directory entry** là chủ đề riêng, phụ thuộc OS/file system.
-5. Bảo đảm tuyệt đối trước mọi hỏng hóc phần cứng, bộ nhớ đệm thiết bị, remote filesystem, network hoặc lỗi OS.
-6. Thay thế transaction DB, journaling, backup và kiểm tra tính toàn vẹn nghiệp vụ.
+1. Writing a large file **atomically** (all-or-nothing). The file can still change across multiple writes.
+2. Being able to **roll back** if an error occurs after an initial truncate.
+3. Guaranteeing concurrent writes are **ordered** and non-interleaved.
+4. Guaranteeing a **rename** is durable after crash just because file data was synced; **parent directory entry** metadata is a separate OS/file-system concern.
+5. Absolute protection against hardware faults, device write caches, remote filesystems, network issues, or OS bugs.
+6. Replacing database transactions, journaling, backups, and business integrity checks.
 
-### 9.1. Khi dùng SYNC và DSYNC
+### 9.1. Using `SYNC` and `DSYNC`
 
 ```java
 try (FileChannel channel = FileChannel.open(path,
@@ -329,11 +329,11 @@ try (FileChannel channel = FileChannel.open(path,
 }
 ```
 
-Đây là snippet Java 17+ trong phương thức, có import `FileChannel`, `ByteBuffer` và xử lý `IOException`. `SYNC` được truyền ngay khi mở channel. Có thể dùng `DSYNC` thay `SYNC` nếu yêu cầu chỉ tập trung vào cập nhật nội dung theo hợp đồng. Một số provider/file system có thể không hỗ trợ option; lúc đó cần xử lý lỗi hoặc thay đổi thiết kế, **không âm thầm bỏ SYNC** trong hệ thống có yêu cầu durability.
+This is a Java 17+ snippet inside a method, with imports for `FileChannel`, `ByteBuffer`, and `IOException` handling. `SYNC` is passed when opening the channel. `DSYNC` can replace `SYNC` if requirements target only content updates per contract. Some providers/file systems may not support the option; in that case handle the error or adjust the design—**never silently drop `SYNC`** in a system with durability requirements.
 
-### 9.2. FileChannel.force để đồng bộ theo mốc
+### 9.2. `FileChannel.force` for Milestone Syncing
 
-Nếu đang ghi nhiều đợt và không cần yêu cầu đồng bộ ở **mỗi** lần write, một phương án là:
+If writing in multiple batches without needing to sync on **every** write call, one approach is:
 
 ```java
 try (FileChannel channel = FileChannel.open(path,
@@ -348,17 +348,17 @@ try (FileChannel channel = FileChannel.open(path,
 }
 ```
 
-Đây là snippet minh họa. `force(true)` được gọi sau khi tất cả byte đã được chuyển qua channel. Điều này có thể giảm số lần đồng bộ so với mở channel bằng `SYNC` trong một luồng ghi nhiều lần, nhưng phải đánh giá yêu cầu mất dữ liệu tối đa khi crash **giữa các lần force**.
+This is an illustrative snippet. `force(true)` is called after all bytes have been written through the channel. This can reduce the number of sync operations compared to opening the channel with `SYNC` across many writes, though you must evaluate maximum acceptable data loss on crash **between `force` calls**.
 
-Theo Javadoc `FileChannel.force`, bảo đảm mạnh khi file nằm trên **thiết bị lưu trữ cục bộ**; với file không nằm trên local device, API không đưa ra bảo đảm tương tự. Phạm vi đồng bộ được bảo đảm cho những thay đổi thực hiện qua **các phương thức của chính FileChannel**. Nếu còn dữ liệu trong `BufferedWriter` hay mapped buffer thì phải flush/force theo đúng cơ chế tương ứng. `MappedByteBuffer.force()` phục vụ thay đổi được thực hiện qua mapped buffer.
+Per `FileChannel.force` Javadoc, strong guarantees apply when the file resides on a **local storage device**; for files not on local storage, the API gives no equivalent guarantee. Sync scope covers modifications made through **the `FileChannel`'s own methods**. If data remains in a `BufferedWriter` or mapped buffer, it must be flushed/forced using the matching mechanism (`MappedByteBuffer.force()` serves modifications made via mapped buffers).
 
-### 9.3. Chi phí đồng bộ
+### 9.3. Sync Cost
 
-`SYNC/DSYNC` có thể làm giảm throughput do chờ I/O lưu trữ. Với log tốc độ cao hoặc batch lớn, nên benchmark yêu cầu thực tế: đồng bộ từng record hay đồng bộ theo lô, mức mất dữ liệu chấp nhận được, độ trễ tối đa và khả năng khôi phục. Không bật SYNC mặc định ở mọi file để “an toàn hơn” mà không hiểu chi phí và mục tiêu.
+`SYNC/DSYNC` can reduce throughput due to waiting for storage I/O. For high-rate logs or large batches, benchmark real requirements: per-record sync vs. batch sync, acceptable data loss window, maximum latency, and recovery capability. Do not turn `SYNC` on by default for every file to "be safer" without understanding cost and goals.
 
-## 10. Chương trình Java 17+ đầy đủ: bốn cách mở và file có SYNC
+## 10. Complete Java 17+ Program: Four Open Modes and a `SYNC` File
 
-Tạo file **`FilesOpenOptionsDemo.java`**. Chương trình chỉ tạo file trong **thư mục tạm ngẫu nhiên**, in ra kết quả có thể tái hiện, sau đó xóa file/thư mục của chính nó. Không ghi vào file dự án.
+Create file **`FilesOpenOptionsDemo.java`**. The program creates files solely inside a **random temporary directory**, prints reproducible output, and deletes its own files/directory afterward. It writes nothing to project files.
 
 ```java
 import java.nio.ByteBuffer;
@@ -426,14 +426,14 @@ public class FilesOpenOptionsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 FilesOpenOptionsDemo.java
 java FilesOpenOptionsDemo
 ```
 
-**Stdout chính xác trên filesystem mặc định hỗ trợ `SYNC`, như môi trường JDK 24 đã kiểm thử:**
+**Exact stdout on a default filesystem supporting `SYNC`, as tested on JDK 24:**
 
 ```text
 created = true
@@ -445,26 +445,26 @@ synced bytes = 4
 synced content = SYNC
 ```
 
-Từng dòng có ý nghĩa:
+Meaning of each line:
 
-1. `created = true`: mở với `CREATE_NEW + WRITE` tạo file `events.txt` mới.
-2. `create again = FileAlreadyExistsException`: thử tạo lại đúng tên từ chối ghi đè; nội dung `"ignored"` không được ghi.
-3. `appended = first|second|`: dữ liệu `"second\n"` được thêm ở cuối `"first\n"`, không thay bản ghi đầu. Dấu `|` chỉ là cách thay newline khi hiển thị để stdout cố định.
-4. `truncated = short`: mở `WRITE + TRUNCATE_EXISTING` cắt file trước rồi ghi đúng `"short"`.
-5. `overwrite without truncate = +hort`: ghi một byte `"+"` từ vị trí đầu mà **không truncate**; bốn byte `"hort"` cũ vẫn còn.
-6. `synced bytes = 4`: file riêng `durable.dat` được mở với `SYNC` và nhận byte UTF-8 của `"SYNC"`.
-7. `synced content = SYNC`: đọc file đồng bộ đã đóng đúng nội dung. Kết quả này **xác nhận behavior trong demo**, không phải một phép kiểm tra thực nghiệm bảo đảm sống sót qua mọi kiểu crash.
+1. `created = true`: opening with `CREATE_NEW + WRITE` creates the new file `events.txt`.
+2. `create again = FileAlreadyExistsException`: attempting to create the same name again rejects overwriting; `"ignored"` is not written.
+3. `appended = first|second|`: `"second\n"` is appended after `"first\n"`, without replacing the first record. The `|` symbol merely replaces newlines for stable stdout display.
+4. `truncated = short`: opening `WRITE + TRUNCATE_EXISTING` truncates the file first, then writes `"short"`.
+5. `overwrite without truncate = +hort`: writes one byte `"+"` at the beginning **without truncating**; the four old bytes `"hort"` remain.
+6. `synced bytes = 4`: the separate file `durable.dat` is opened with `SYNC` and receives the UTF-8 bytes of `"SYNC"`.
+7. `synced content = SYNC`: reading the closed synced file matches the expected content. This result **confirms the demo's behavior**, not an empirical crash-survival test across all failure modes.
 
-Lưu ý:
+Notes:
 
-- `CREATE_NEW` có thể thất bại bằng ngoại lệ ghi file đã tồn tại; chương trình bắt đúng lỗi đó để demo tiếp tục. Trong ứng dụng cần xử lý các `IOException` khác theo chính sách.
-- `FileChannel.write(ByteBuffer)` có thể chỉ ghi **một phần** số byte trong buffer; vì vậy code lặp `while (data.hasRemaining())` thay vì tin rằng một lần `write` sẽ ghi hết mọi byte.
-- `try-with-resources` đóng channel. `finally` xóa các file do demo tạo; nếu không có quyền ghi thư mục temp hoặc provider không hỗ trợ SYNC, chương trình có thể ném lỗi thay vì in đủ các dòng.
-- `channel.force(true)` trong kịch bản đã dùng `SYNC` nhằm trình bày cả hai API; thực tế có thể không cần gọi riêng nếu chính sách đã yêu cầu sync mỗi update.
+- `CREATE_NEW` can fail with an already-exists exception; the program catches that exact error so the demo continues. In applications, handle other `IOException` causes per policy.
+- `FileChannel.write(ByteBuffer)` may write only **part** of the bytes in the buffer; therefore, the code loops `while (data.hasRemaining())` rather than assuming one `write` writes all bytes.
+- `try-with-resources` closes the channel. `finally` deletes demo-created files; if temp directory write permissions are lacking or the provider lacks `SYNC`, the program may throw an error instead of printing all lines.
+- `channel.force(true)` in the `SYNC`-opened scenario demonstrates both APIs; in practice an explicit call may be unnecessary if policy already requests syncing every update.
 
-## 11. Công thức lựa chọn option theo từng nhu cầu
+## 11. Recipes for Choosing Options by Requirement
 
-### 11.1. Ghi file chỉ một lần, không được ghi đè
+### 11.1. Write a File Only Once, Never Overwrite
 
 ```java
 Files.writeString(target, content, StandardCharsets.UTF_8,
@@ -472,9 +472,9 @@ Files.writeString(target, content, StandardCharsets.UTF_8,
         StandardOpenOption.WRITE);
 ```
 
-Dùng cho file export mới, snapshot có tên cố định nhưng không được overwrite hoặc checkpoint mới. Nếu file đã có, **fail có chủ đích** và để tầng nghiệp vụ quyết định đổi tên hay dừng; không chuyển thành TRUNCATE một cách vô điều kiện.
+Use for new exports, fixed-name snapshots that must never be overwritten, or new checkpoints. If the file exists, **fail intentionally** and let the business layer decide whether to rename or stop; do not unconditionally switch to `TRUNCATE`.
 
-### 11.2. Tạo nếu thiếu, ghi thêm vào cuối
+### 11.2. Create If Missing, Append to End
 
 ```java
 Files.writeString(target, "new event\n", StandardCharsets.UTF_8,
@@ -483,9 +483,9 @@ Files.writeString(target, "new event\n", StandardCharsets.UTF_8,
         StandardOpenOption.APPEND);
 ```
 
-Dùng khi muốn duy trì lịch sử text/log. Đừng quên newline theo schema. Không giả định append nhiều writers là atomic.
+Use when maintaining text/log history. Do not omit newlines per schema. Never assume multi-writer append is atomic.
 
-### 11.3. Thay toàn bộ nội dung file đã tồn tại
+### 11.3. Replace the Entire Content of an Existing File
 
 ```java
 Files.writeString(target, content, StandardCharsets.UTF_8,
@@ -493,86 +493,86 @@ Files.writeString(target, content, StandardCharsets.UTF_8,
         StandardOpenOption.TRUNCATE_EXISTING);
 ```
 
-Chỉ phù hợp nếu file **phải tồn tại** và nghiệp vụ **chấp nhận nội dung cũ bị xóa khi mở**. Nếu cần tạo khi thiếu, bổ sung `CREATE`. Với file cấu hình quan trọng, phương pháp này có thể để lại file rỗng/dở dang nếu write lỗi; cân nhắc ghi file tạm và thay thế có kiểm soát.
+Suitable only if the file **must already exist** and business logic **accepts old content being cleared on open**. To create when missing, add `CREATE`. For critical configuration files, this approach can leave an empty/partial file if writing fails; consider writing to a temp file and replacing in a controlled manner.
 
-### 11.4. Ghi vài byte vào đầu mà giữ phần dư cũ
+### 11.4. Write a Few Leading Bytes While Keeping Trailing Content
 
 ```java
 Files.write(target, new byte[] {65}, StandardOpenOption.WRITE);
 ```
 
-Khi file cũ chứa bytes `"ABCDE"`, thao tác này thường cho `"A" + "BCDE"` (vẫn là “ABCDE”). Nếu thay byte 0 bằng `'X'`, kết quả “XBCDE”. Đây là **ghi đè một phần từ vị trí ban đầu**, không phải append hay truncate. Chỉ dùng nếu thực sự có hợp đồng binary về vị trí byte; không dùng để “thay nội dung toàn file”.
+When the old file holds bytes `"ABCDE"`, this produces `"A" + "BCDE"` (still `"ABCDE"`). Replacing byte 0 with `'X'` produces `"XBCDE"`. This is a **partial overwrite starting at offset 0**, not append or truncate. Use only when there is a real binary byte/offset schema; never use to "replace the whole file's content".
 
-### 11.5. Yêu cầu đồng bộ từng cập nhật
+### 11.5. Request Syncing Every Update
 
 ```java
 try (FileChannel channel = FileChannel.open(target,
         StandardOpenOption.CREATE,
         StandardOpenOption.WRITE,
         StandardOpenOption.SYNC)) {
-    // Ghi ByteBuffer qua channel, kiểm tra write/close/errors.
+    // Write ByteBuffer via channel, handle write/close/errors.
 }
 ```
 
-Snippet minh họa về cấu hình channel; không có payload nên không phải chương trình hoàn chỉnh. Nếu chỉ cần dữ liệu đồng bộ theo mốc, dùng `FileChannel.force(...)` sau những lô ghi đã hoàn tất. Chọn theo yêu cầu crash recovery thật, không phải chọn bừa dựa vào tên option.
+Illustrative snippet for channel configuration; lacks payload so it is not a complete program. If syncing only at milestones is needed, call `FileChannel.force(...)` after completed write batches. Choose based on real crash-recovery requirements, not blindly from option names.
 
-## 12. Ghi thay thế an toàn hơn: file tạm, đồng bộ và move
+## 12. Safer Replacement Writes: Temp File, Sync, and Move
 
-Một cách thiết kế thường phù hợp hơn **truncate trực tiếp file quan trọng**:
+A design generally preferable to **truncating critical files directly in place**:
 
-1. Tạo file tạm **trong cùng thư mục/file store mục tiêu** và không bị trùng tên; `Files.createTempFile(parent, prefix, suffix)` tạo file mới.
-2. Ghi đầy đủ nội dung vào file tạm. Kiểm tra lỗi encode, write, flush/close, dung lượng và quyền.
-3. Nếu yêu cầu durability, đồng bộ dữ liệu file tạm qua channel/force theo chính sách.
-4. Dùng `Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, ...)` **nếu provider hỗ trợ atomic move và semantics đích phù hợp**. Nếu không hỗ trợ, API có thể ném `AtomicMoveNotSupportedException`; ứng dụng phải chọn chính sách fallback, thay vì giả định mọi nơi đều atomic.
-5. Với yêu cầu **crash consistency** nghiêm ngặt, xem xét việc đồng bộ cả metadata của thư mục và hành vi rename/file store theo nền tảng, cũng như backup/rollback. Java API chuẩn không cung cấp một công thức bảo đảm tuyệt đối cho mọi provider.
-6. Nếu có lỗi và file tạm còn tồn tại, dọn file tạm khi an toàn; không xóa dữ liệu cũ chưa được xác nhận thay thế.
+1. Create a temp file **in the same target directory/file store** with no name collision; `Files.createTempFile(parent, prefix, suffix)` creates a fresh file.
+2. Write complete content to the temp file. Check encoding, write, flush/close, disk space, and permission errors.
+3. If durability is required, sync the temp file via channel/`force` per policy.
+4. Call `Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, ...)` **if the provider supports atomic move and target semantics fit**. If unsupported, the API may throw `AtomicMoveNotSupportedException`; the application must choose a fallback policy rather than assuming atomicity everywhere.
+5. For strict **crash consistency**, consider syncing directory metadata and platform-specific rename/file-store behavior, plus backups/rollback. Standard Java APIs do not provide one absolute formula across every provider.
+6. If an error occurs and the temp file still exists, clean it up when safe; do not delete old data not yet confirmed replaced.
 
-**Chú ý:** `ATOMIC_MOVE` là `StandardCopyOption` của **Files.move**, **không phải** `StandardOpenOption` truyền vào `Files.writeString`. Ngay cả khi move được hỗ trợ, quy tắc thay một target đã tồn tại khi dùng atomic move cần xem hợp đồng provider; không mặc định `REPLACE_EXISTING` luôn được áp dụng giống trên mọi hệ thống.
+**Attention:** `ATOMIC_MOVE` is a `StandardCopyOption` for **`Files.move`**, **not** a `StandardOpenOption` passed to `Files.writeString`. Even when move is supported, rules for replacing an existing target in atomic mode depend on the provider contract; do not assume `REPLACE_EXISTING` works identically on every system.
 
-Giải pháp này giảm khả năng người đọc thấy **file đích bị truncate dở dang**, nhưng chưa đủ để thiết kế một transactional storage system trước mọi crash, volume hoặc yêu cầu pháp lý. Đừng gọi nó là “100% atomic và durable” nếu chưa kiểm tra điều kiện của hạ tầng đích.
+This approach reduces the chance readers observe a **half-truncated target file**, yet is not sufficient by itself to build a transactional storage system across all crashes, volumes, or regulatory requirements. Never call it "100% atomic and durable" without verifying the target infrastructure's guarantees.
 
-## 13. Concurrent writers, race và dữ liệu nghiệp vụ
+## 13. Concurrent Writers, Races, and Business Data
 
-### 13.1. CREATE_NEW ngăn trùng tên, không ngăn mọi cạnh tranh
+### 13.1. `CREATE_NEW` Prevents Name Collisions, Not All Contention
 
-Hai tiến trình cùng cố `CREATE_NEW` trên một tên có thể nhận **một thành công, một thất bại** theo hợp đồng atomic create; điều đó hữu ích cho single-writer reservation. Nhưng sau khi tạo, còn có thể có thay đổi từ process khác nếu quyền cho phép. Nếu dùng việc tạo file như lock, phải thiết kế **vòng đời, dọn lock sau crash, quyền sở hữu và race**; không coi CREATE_NEW là distributed lock hoàn chỉnh.
+Two processes attempting `CREATE_NEW` on the same name will see **one succeed and one fail** per the atomic create contract; that is useful for single-writer reservation. However, after creation, other processes may still modify the file if permissions allow. If using file creation as a lock, design **lifecycle, post-crash lock cleanup, ownership, and races**; do not treat `CREATE_NEW` as a complete distributed lock.
 
-### 13.2. APPEND và bản ghi nhiều dòng
+### 13.2. `APPEND` and Multi-Line Records
 
-Một log record có thể được chia thành nhiều lời gọi `write` do buffering và giới hạn buffer. Trong môi trường nhiều writers, dữ liệu có thể bị chèn xen hoặc đổi thứ tự. Sử dụng logger có cơ chế tuần tự hóa, queue, file locks khi phù hợp hoặc một nơi lưu sự kiện chuyên dụng nếu cần guarantee ở mức record.
+A log record may split across multiple `write` calls due to buffering and buffer limits. With multiple writers, data can interleave or reorder. Use a logger with serialization, a queue, file locks where appropriate, or a dedicated event store when record-level guarantees are needed.
 
-### 13.3. TRUNCATE và consumer đọc đồng thời
+### 13.3. `TRUNCATE` and Concurrent Readers
 
-Một consumer có thể mở file ngay sau khi writer truncate nhưng trước khi ghi xong; khi đó consumer quan sát file rỗng hoặc mới một phần. Đây là lý do file config/report được sử dụng đồng thời thường không nên được cập nhật bằng **truncate in place** khi cần reader luôn thấy một phiên bản hoàn chỉnh.
+A consumer can open the file right after the writer truncates it and before writing finishes; the consumer then observes an empty or partial file. This is why concurrently read config/report files should generally not be updated via **in-place truncation** when readers must always see a complete version.
 
-### 13.4. Đừng dùng Files.exists làm “quyết định cuối cùng”
+### 13.4. Do Not Use `Files.exists` as the "Final Decision"
 
-`Files.exists(path)`/`Files.notExists(path)` chỉ trả trạng thái tại thời điểm kiểm tra, có thể stale ngay lập tức. Với tạo mới không được ghi đè, giao việc bảo vệ vào `CREATE_NEW`. Với ghi đè, cần chính sách explicit và quyền truy cập phù hợp.
+`Files.exists(path)`/`Files.notExists(path)` only returns state at the moment of inspection and can go stale immediately. For creating new files without overwriting, delegate enforcement to `CREATE_NEW`. For overwrites, use explicit policies and appropriate permissions.
 
-## 14. Lỗi và ngoại lệ cần xử lý
+## 14. Errors and Exceptions to Handle
 
-Những trường hợp cần dự tính:
+Cases to anticipate:
 
-| Tình huống | Biểu hiện có thể gặp | Đối sách |
+| Scenario | Possible Symptom | Countermeasure |
 | --- | --- | --- |
-| `CREATE_NEW` khi file đã tồn tại | `FileAlreadyExistsException` (trường hợp cụ thể) | Đừng ghi đè; báo tên trùng hoặc đổi tên theo policy |
-| Ghi file chưa có mà không `CREATE` | `NoSuchFileException` | Nếu được phép tạo, thêm `CREATE` hoặc `CREATE_NEW` |
-| Thư mục cha chưa tồn tại | `NoSuchFileException`/`IOException` | Tạo parent có chủ đích với `Files.createDirectories` và kiểm tra quyền |
-| Không có quyền ghi | `AccessDeniedException` hoặc `IOException` | Kiểm tra permission/ACL, không suppress |
-| Tổ hợp option mâu thuẫn | `IllegalArgumentException` hoặc lỗi tương ứng | Sửa tổ hợp, tránh APPEND + TRUNCATE |
-| Provider không hỗ trợ option | `UnsupportedOperationException` hoặc `IOException` | Chọn provider/thiết kế phù hợp |
-| Hết dung lượng/lỗi I/O giữa chừng | `IOException` | Có thể file đã truncate/ghi một phần; cần recovery |
-| Encoding sai hoặc dữ liệu không thể encode | Lỗi mã hóa/ghi hoặc thay thế tùy API | Chọn UTF-8, kiểm tra charset/encoder và hợp đồng dữ liệu |
-| SYNC/DSYNC chậm hoặc không hỗ trợ | Latency cao hoặc không mở được | Benchmark, chọn durability policy, kiểm tra platform |
-| Reader cần file nguyên vẹn khi writer cập nhật | Quan sát file dở dang | Thiết kế file tạm + publish/move phù hợp |
+| `CREATE_NEW` when file already exists | `FileAlreadyExistsException` (specific case) | Do not overwrite; report conflict or rename per policy |
+| Writing missing file without `CREATE` | `NoSuchFileException` | If creation is allowed, add `CREATE` or `CREATE_NEW` |
+| Missing parent directory | `NoSuchFileException`/`IOException` | Create parent intentionally with `Files.createDirectories` and check permissions |
+| No write permission | `AccessDeniedException` or `IOException` | Check permissions/ACLs, do not suppress |
+| Conflicting option combination | `IllegalArgumentException` or equivalent error | Fix combination; avoid `APPEND + TRUNCATE` |
+| Provider does not support option | `UnsupportedOperationException` or `IOException` | Choose appropriate provider/design |
+| Out of disk space / mid-write I/O error | `IOException` | File may already be truncated/partially written; needs recovery |
+| Wrong encoding or unencodable data | Encode/write error or replacement depending on API | Choose UTF-8, check charset/encoder and data contract |
+| `SYNC`/`DSYNC` slow or unsupported | High latency or cannot open | Benchmark, choose durability policy, check platform |
+| Readers need complete file during update | Observing partial file | Design temp file + publish/move workflow |
 
-`FileAlreadyExistsException` và `NoSuchFileException` là các nhánh cụ thể của `IOException`. Hãy bắt lỗi cụ thể nếu nghiệp vụ có thể xử lý; những lỗi I/O khác nên được truyền lên/ghi nhận với đủ ngữ cảnh để tránh giấu mất nguyên nhân. Không khẳng định mọi provider luôn trả đúng cùng một subclass; tài liệu có những ngoại lệ được nêu là **optional specific exception**.
+`FileAlreadyExistsException` and `NoSuchFileException` are specific subclasses of `IOException`. Catch specific errors when business logic can handle them; other I/O errors should propagate/be logged with sufficient context rather than hiding root causes. Do not assume every provider returns the exact same subclass; the documentation designates many exceptions as **optional specific exceptions**.
 
-**Không suy rằng exception nghĩa là “không có byte nào được thay đổi”.** Đối với ghi file đã tồn tại, lỗi có thể xảy ra **sau** khi đã truncate hoặc sau khi ghi một phần. Thiết kế retry cần biết file đang ở trạng thái nào.
+**Do not assume an exception means "zero bytes were altered".** When writing to an existing file, an error can occur **after** truncation or **after** partial writes. Retry logic must know what state the file is in.
 
-## 15. Định dạng text và ký tự xuống dòng khi append
+## 15. Text Formatting and Newlines When Appending
 
-Khi ghi log hoặc file text, các lựa chọn mở file **không tự xử lý charset**. Hãy chỉ định charset phù hợp:
+When writing logs or text files, open options **do not handle charsets automatically**. Specify the appropriate charset:
 
 ```java
 Files.writeString(log, "Chào\n",
@@ -582,137 +582,137 @@ Files.writeString(log, "Chào\n",
         StandardOpenOption.WRITE);
 ```
 
-Snippet trong phương thức. Nếu file đã chứa text được encode bằng một charset khác, append UTF-8 có thể làm file chứa **nhiều encoding trộn lẫn**, rất khó đọc đúng. Vì vậy dữ liệu append phải tuân theo **charset và line-ending đã quy định cho toàn file**.
+Snippet inside a method. If the file already contains text encoded in a different charset, appending UTF-8 can produce a file with **mixed encodings**, very hard to read properly. Therefore appended data must match the **charset and line-ending convention defined for the whole file**.
 
-- `Files.writeString` **giữ nguyên** newline đã có trong chuỗi; nó không tự thêm `\n`.
-- `BufferedWriter.newLine()` dùng line separator do hệ thống cung cấp.
-- `Files.write(path, Iterable<CharSequence>, charset, options...)` ghi từng dòng kèm line separator của nền tảng.
-- Nếu định dạng giao thức quy định CRLF hoặc LF, ghi theo giao thức, không tùy tiện dùng mặc định hệ điều hành.
+- `Files.writeString` **preserves** newlines already present in the string; it does not add `\n` automatically.
+- `BufferedWriter.newLine()` uses the system-provided line separator.
+- `Files.write(path, Iterable<CharSequence>, charset, options...)` writes each line followed by the platform line separator.
+- If a protocol format mandates CRLF or LF, write per protocol rather than arbitrarily relying on the OS default.
 
-UTF-8 là lựa chọn phổ biến cho file mới, nhưng nếu đang tiếp tục một file do hệ thống khác tạo, phải tuân theo **charset gốc** thay vì tự đổi encoding ở giữa file.
+UTF-8 is a common choice for new files, but when continuing a file created by another system, obey the **original charset** instead of switching encodings mid-file.
 
-## 16. Các tình huống không nên dùng trực tiếp kiểu ghi này
+## 16. Scenarios Where Direct Writes Like This Should Be Avoided
 
-### 16.1. Database thay vì file config cần transaction
+### 16.1. Databases Instead of Config Files Needing Transactions
 
-Nếu cập nhật nhiều bản ghi liên quan và cần commit/rollback, các open option không tạo transaction. Cân nhắc database hoặc cơ chế journal/application log đúng nghĩa thay vì tự ghép một loạt `writeString` vào file và gọi đó là giao dịch.
+If updating multiple related records and needing commit/rollback, open options do not create transactions. Consider a database or proper journaling/application-log mechanism rather than chaining `writeString` calls on files and calling that a transaction.
 
-### 16.2. Mỗi yêu cầu HTTP dùng Files.writeString trực tiếp trên cùng log
+### 16.2. Every HTTP Request Calling `Files.writeString` Directly on the Same Log
 
-Với nhiều request song song, tự mở file rồi append từ từng thread có thể tạo bottleneck và race. Hãy dùng logger hoặc pipeline ghi có thứ tự được kiểm soát và policy rotation, backpressure, durability phù hợp.
+Under many concurrent requests, opening and appending from every thread creates bottlenecks and races. Use a logger or ordered write pipeline with proper rotation, backpressure, and durability policies.
 
-### 16.3. Ghi cập nhật nhỏ vào file cực lớn
+### 16.3. Small Updates to Huge Files
 
-`TRUNCATE_EXISTING` sẽ phá toàn bộ dữ liệu cũ. Nếu chỉ cần cập nhật một record trong file nhị phân có layout rõ, có thể dùng `FileChannel.position(...)`/write theo offset, hoặc thiết kế lưu trữ phù hợp. Không coi `Files.write(..., WRITE)` là “sửa một record” nếu chưa có schema byte/offset.
+`TRUNCATE_EXISTING` destroys all old data. If you only need to update one record in a binary file with a defined layout, use `FileChannel.position(...)`/offset writes or an appropriate storage engine. Never treat `Files.write(..., WRITE)` as "updating one record" without a byte/offset schema.
 
-### 16.4. File lưu trên network share/object storage
+### 16.4. Files on Network Shares / Object Storage
 
-Các bảo đảm của `SYNC`, `force` và các phép rename có thể khác thiết bị cục bộ. Javadoc `FileChannel.force` không đưa ra cùng guarantee khi file nằm ngoài local storage. Với object storage, cần API/contract của provider tương ứng, không mặc định NIO.2 trên file system ảo có semantics y hệt local disk.
+Guarantees of `SYNC`, `force`, and rename operations can differ from local devices. `FileChannel.force` Javadoc does not provide the same guarantee outside local storage. For object storage, use provider-specific APIs/contracts instead of assuming NIO.2 over virtual filesystems behaves identically to local disk.
 
-## 17. Những ngộ nhận và lỗi thường gặp
+## 17. Common Misconceptions and Pitfalls
 
-**1 — “CREATE là tạo mới và báo lỗi nếu đã tồn tại.”** Sai. `CREATE` mở file có sẵn; `CREATE_NEW` mới yêu cầu chưa tồn tại.
+**1 — "`CREATE` means create new and fail if it already exists."** False. `CREATE` opens an existing file; `CREATE_NEW` requires it not to exist.
 
-**2 — “CREATE_NEW cũng ghi đè file nếu tôi đã xóa file bằng Files.exists trước.”** Sai về chủ ý API; nó từ chối tên đã tồn tại tại lúc mở. Đừng kiểm tra tồn tại rồi chuyển sang write không bảo vệ.
+**2 — "`CREATE_NEW` overwrites if I checked with `Files.exists` beforehand."** Wrong about API intent; it rejects an existing name at open time. Never check existence and then switch to unprotected writing.
 
-**3 — “WRITE đồng nghĩa ghi đè toàn bộ nội dung.”** Sai. Chỉ cho phép ghi; nếu không truncate, phần byte cũ phía sau nội dung mới có thể còn.
+**3 — "`WRITE` means overwrite the entire content."** False. It only enables writing; without truncating, old trailing bytes after the new content can remain.
 
-**4 — “Files.writeString không option sẽ append.”** Sai. Mặc định thường là `CREATE + TRUNCATE_EXISTING + WRITE`.
+**4 — "`Files.writeString` without options appends."** False. Default is typically `CREATE + TRUNCATE_EXISTING + WRITE`.
 
-**5 — “APPEND tự tạo file ở mọi API mà không cần CREATE.”** Không nên giả định. Nếu yêu cầu tạo khi thiếu, truyền `CREATE` tường minh.
+**5 — "`APPEND` automatically creates the file across all APIs without `CREATE`."** Do not assume so. If creation when absent is required, pass `CREATE` explicitly.
 
-**6 — “APPEND là atomic transaction cho một dòng log.”** Sai. Atomicity của thao tác vị trí-đến-EOF và write phụ thuộc file system; nhiều lần write không tự thành một giao dịch.
+**6 — "`APPEND` is an atomic transaction for a log line."** False. Atomicity of positioning to EOF and writing depends on the file system; multiple writes do not automatically form a transaction.
 
-**7 — “APPEND + TRUNCATE_EXISTING làm vừa xóa cũ vừa ghi ở cuối nên rất tiện.”** Tổ hợp mâu thuẫn; không dùng với các API NIO channel theo hợp đồng.
+**7 — "`APPEND + TRUNCATE_EXISTING` conveniently clears old content and writes at the end."** Contradictory combination; forbidden on NIO channel APIs per contract.
 
-**8 — “TRUNCATE_EXISTING xảy ra sau khi write thành công.”** Sai. Nó áp dụng lúc mở file để ghi; nếu write lỗi, dữ liệu cũ có thể đã mất.
+**8 — "`TRUNCATE_EXISTING` happens after `write` succeeds."** False. It applies when opening the file for writing; if `write` fails, old data may already be lost.
 
-**9 — “Không cần xử lý IOException vì Files.writeString luôn ghi hết hoặc không ghi gì.”** Sai. I/O có thể dở dang; cần xử lý recovery.
+**9 — "No need to handle `IOException` because `Files.writeString` always writes everything or nothing."** False. I/O can fail partway; recovery handling is needed.
 
-**10 — “SYNC nghĩa là một file write hoàn toàn atomic.”** Sai. Đồng bộ cập nhật tới lưu trữ và atomicity là hai khái niệm khác nhau.
+**10 — "`SYNC` means a file write is completely atomic."** False. Syncing updates to storage and atomicity are two separate concepts.
 
-**11 — “DSYNC và SYNC giống hệt nhau.”** Không. SYNC bao gồm metadata; DSYNC tập trung vào content theo hợp đồng.
+**11 — "`DSYNC` and `SYNC` are identical."** No. `SYNC` covers metadata; `DSYNC` focuses on content per contract.
 
-**12 — “FileChannel.force(true) sau SYNC luôn tăng an toàn.”** Không chắc. Nó có thể dư thừa; quan trọng là dữ liệu đã được viết qua channel và policy durability rõ ràng.
+**12 — "Calling `FileChannel.force(true)` after `SYNC` always increases safety."** Not necessarily. It can be redundant; what matters is that data was written through the channel and the durability policy is clear.
 
-**13 — “Đóng BufferedWriter là đã bảo đảm không bao giờ mất dữ liệu khi mất điện.”** Sai. Close/flush không phải bảo đảm crash durability trên mọi filesystem.
+**13 — "Closing `BufferedWriter` guarantees never losing data on power failure."** False. Close/flush does not guarantee crash durability on every filesystem.
 
-**14 — “SYNC cũng làm metadata của thư mục chứa file mới bền vững ở mọi OS.”** Không được mặc định. Durability của directory entry/rename là vấn đề riêng.
+**14 — "`SYNC` also makes the containing directory's metadata durable for new files on every OS."** Do not assume so. Directory entry/rename durability is a separate issue.
 
-**15 — “Files.createFile rồi Files.writeString mặc định là một thao tác nguyên tử.”** Sai. Đó là **hai thao tác**; lần ghi sau có thể truncate hoặc can thiệp bởi writer khác.
+**15 — "`Files.createFile` followed by `Files.writeString` is one atomic operation by default."** False. Those are **two operations**; the second write may truncate or face interference from another writer.
 
-**16 — “Nếu bật -Werror hoặc dùng try-with-resources thì file đã có transaction.”** Không. Compiler flags và TWR không tạo database transaction; TWR chủ yếu quản lý vòng đời/đóng tài nguyên.
+**16 — "Enabling `-Werror` or using `try-with-resources` gives the file transactions."** No. Compiler flags and TWR do not create database transactions; TWR primarily manages resource lifecycles/closing.
 
-**17 — “Nếu Files.exists trả false thì tôi chắc chắn được tạo file mới.”** Không; trạng thái có thể thay đổi. Dùng `CREATE_NEW` để bảo vệ điều kiện ở bước tạo.
+**17 — "If `Files.exists` returns false, I am guaranteed to be able to create a new file."** No; state can change. Use `CREATE_NEW` to enforce the condition at creation time.
 
-**18 — “Ghi vào file nằm trên ZIP/network provider chắc hỗ trợ SYNC.”** Không được mặc định; kiểm tra provider hoặc xử lý unsupported option.
+**18 — "Writing to a file on a ZIP/network provider definitely supports `SYNC`."** Do not assume so; verify provider support or handle unsupported options.
 
-## 18. Checklist code review trước khi ghi file
+## 18. Code Review Checklist Before Writing Files
 
-1. **Mục tiêu:** tạo mới duy nhất, append, overwrite có truncate, cập nhật một phần hay durable write?
-2. **Bộ option:** có `CREATE_NEW` thay vì `CREATE` khi tuyệt đối không được ghi đè?
-3. **Trạng thái thiếu file:** nếu file chưa có, method có được phép tạo không? Nếu có cần `CREATE`?
-4. **Nguy cơ truncate:** có chủ ý xóa toàn bộ nội dung cũ không, hay đang dùng overload mặc định vô tình?
-5. **Overwrite một phần:** nếu không truncate, phần byte cũ phía sau có tạo lỗi dữ liệu không?
-6. **APPEND:** đã có `WRITE` và, nếu được phép tạo, `CREATE`? Có tránh READ/TRUNCATE tổ hợp không?
-7. **Đồng thời:** nhiều writer có thể cùng ghi không? Có cần phối hợp, logger, queue hoặc lock không?
-8. **Durability:** cần `SYNC`, `DSYNC` hay `force` theo lô? Đã hiểu giới hạn local/network và metadata chưa?
-9. **Atomicity:** có đang nhầm “sync” với “all-or-nothing”? Với file quan trọng, cần temp+move hoặc giải pháp dữ liệu khác?
-10. **Encoding:** file text dùng charset nào? Các lần append có cùng encoding và newline convention không?
-11. **Error handling:** đã xử lý FileAlreadyExistsException, NoSuchFileException, AccessDeniedException, IOException và unsupported options chưa?
-12. **Rollback/retry:** nếu viết một phần rồi lỗi, quy trình xử lý trạng thái file là gì?
-13. **Symlink/path input:** đường dẫn có đến từ user input không? Đã kiểm tra root, tên hợp lệ, quyền thư mục và race?
-14. **Resource lifecycle:** stream/writer/channel có được đóng bằng try-with-resources không?
-15. **Test:** có test file thiếu, file có sẵn, file có nội dung dài hơn payload mới, append nhiều lần và create-new conflict không?
-16. **Platform:** hoạt động trên Windows/Linux/macOS, filesystem provider, network share và JDK target của hệ thống thật?
-17. **Performance:** nếu SYNC tạo quá nhiều I/O, đã benchmark throughput/latency theo workload chưa?
-18. **Audit:** nếu hành động ghi đè dữ liệu quan trọng, có ghi lại lý do, nguồn và kết quả an toàn mà không lộ nội dung nhạy cảm không?
+1. **Goal:** unique new creation, append, truncating overwrite, partial update, or durable write?
+2. **Option set:** is `CREATE_NEW` used instead of `CREATE` when overwriting is strictly forbidden?
+3. **Missing file state:** if the file does not exist, should the method be allowed to create it? If so, is `CREATE` included?
+4. **Truncate risk:** is clearing all old content intentional, or is a no-option overload being used accidentally?
+5. **Partial overwrite:** if not truncating, could trailing old bytes corrupt the data?
+6. **APPEND:** are `WRITE` and (if creation is allowed) `CREATE` present? Are `READ`/`TRUNCATE` combinations avoided?
+7. **Concurrency:** can multiple writers write concurrently? Are coordination, a logger, a queue, or locks needed?
+8. **Durability:** is `SYNC`, `DSYNC`, or batched `force` needed? Are local/network and metadata limits understood?
+9. **Atomicity:** is "sync" being confused with "all-or-nothing"? For critical files, is temp+move or another data strategy needed?
+10. **Encoding:** what charset does the text file use? Do all appends share the same encoding and newline convention?
+11. **Error handling:** are `FileAlreadyExistsException`, `NoSuchFileException`, `AccessDeniedException`, `IOException`, and unsupported options handled?
+12. **Rollback/retry:** if writing partially fails, what is the recovery procedure for the file state?
+13. **Symlinks/path input:** does the path come from user input? Are root, valid names, directory permissions, and races checked?
+14. **Resource lifecycle:** are streams/writers/channels closed with try-with-resources?
+15. **Tests:** are missing file, existing file, existing file longer than new payload, repeated appends, and create-new conflicts tested?
+16. **Platform:** does it work across target Windows/Linux/macOS, filesystem providers, network shares, and target JDK?
+17. **Performance:** if `SYNC` causes heavy I/O, have throughput/latency been benchmarked under workload?
+18. **Audit:** if overwriting important data, are reason, origin, and outcome safely logged without exposing sensitive content?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1.** `CREATE` khác `CREATE_NEW` như thế nào? — `CREATE` tạo nếu thiếu nhưng mở file nếu đã có; `CREATE_NEW` yêu cầu chưa tồn tại và thất bại nếu đã có.
+**1.** How does `CREATE` differ from `CREATE_NEW`? — `CREATE` creates if missing but opens the file if it already exists; `CREATE_NEW` requires absence and fails if it already exists.
 
-**2.** `Files.writeString(path, "x")` khi file đã chứa “hello” làm gì? — Theo mặc định, mở với `CREATE + TRUNCATE_EXISTING + WRITE` và ghi “x”, nên nội dung cũ bị cắt.
+**2.** What does `Files.writeString(path, "x")` do when the file already contains `"hello"`? — By default, it opens with `CREATE + TRUNCATE_EXISTING + WRITE` and writes `"x"`, so old content is truncated.
 
-**3.** File chứa “hello”, gọi `Files.writeString(file, "X", UTF_8, WRITE)` có thể ra gì? — **“Xello”**; WRITE không tự truncate phần byte dư.
+**3.** A file contains `"hello"`; what can `Files.writeString(file, "X", UTF_8, WRITE)` produce? — **`"Xello"`**; `WRITE` does not automatically truncate remaining bytes.
 
-**4.** File chưa tồn tại, chỉ dùng `WRITE + TRUNCATE_EXISTING` có tự tạo không? — Không; thiếu CREATE/CREATE_NEW nên có thể gặp `NoSuchFileException`.
+**4.** If a file does not exist yet, does `WRITE + TRUNCATE_EXISTING` create it automatically? — No; lacking `CREATE`/`CREATE_NEW`, it may throw `NoSuchFileException`.
 
-**5.** Muốn append văn bản và tạo file nếu thiếu? — `CREATE + WRITE + APPEND`, kèm charset tường minh.
+**5.** Want to append text and create the file if missing? — `CREATE + WRITE + APPEND`, along with an explicit charset.
 
-**6.** APPEND có bảo đảm mọi dòng do hai tiến trình ghi không bị đan xen không? — Không; phải xét provider và số thao tác write, đồng thời có thể cần cơ chế phối hợp.
+**6.** Does `APPEND` guarantee lines written by two processes never interleave? — No; consider provider behavior and number of write calls, and add coordination if needed.
 
-**7.** Vì sao `Files.notExists(file)` rồi write không an toàn cho yêu cầu “chỉ tạo mới”? — Vì giữa kiểm tra và ghi có race; dùng `CREATE_NEW` để gắn điều kiện vào thao tác mở.
+**7.** Why is `Files.notExists(file)` followed by write unsafe for "create new only"? — Because of the race between check and write; use `CREATE_NEW` to attach the condition to the open operation.
 
-**8.** `TRUNCATE_EXISTING` có xảy ra sau khi ghi xong không? — Không; nó có hiệu lực khi mở file để ghi, có thể làm mất dữ liệu cũ trước khi ghi thành công.
+**8.** Does `TRUNCATE_EXISTING` occur after writing completes? — No; it takes effect when opening the file for writing, which can erase old data before writing succeeds.
 
-**9.** `SYNC` khác `DSYNC`? — SYNC yêu cầu đồng bộ nội dung **và metadata**; DSYNC yêu cầu nội dung.
+**9.** How does `SYNC` differ from `DSYNC`? — `SYNC` requests syncing content **and metadata**; `DSYNC` requests content.
 
-**10.** `FileChannel.force(true)` dùng để làm gì? — Yêu cầu đồng bộ cập nhật file đã ghi qua channel, gồm nội dung và metadata trong phạm vi hợp đồng.
+**10.** What is `FileChannel.force(true)` for? — Requesting synchronization of file updates written through the channel, including content and metadata within the contract's scope.
 
-**11.** Có nên gọi `force(true)` sau mọi `channel.write` nếu channel đã mở bằng SYNC không? — Có thể dư thừa và tốn I/O; quyết định dựa vào durability policy.
+**11.** Should you call `force(true)` after every `channel.write` if the channel was opened with `SYNC`? — That may be redundant and costly in I/O; base the decision on durability policy.
 
-**12.** Nếu ghi qua `BufferedWriter`, nên nghĩ gì trước khi kỳ vọng dữ liệu bền vững? — Dữ liệu có thể đang nằm trong buffer; cần flush/close và cơ chế sync tương ứng với channel/filesystem.
+**12.** When writing through `BufferedWriter`, what should you consider before expecting durability? — Data may still sit in the buffer; flush/close and appropriate channel/filesystem sync mechanisms are needed.
 
-**13.** SYNC có làm một lần ghi file lớn thành giao dịch atomic không? — Không. Atomicity và durability khác nhau.
+**13.** Does `SYNC` turn a large file write into an atomic transaction? — No. Atomicity and durability are distinct.
 
-**14.** Muốn tránh reader thấy file cấu hình dở dang, nên cân nhắc gì? — Ghi file tạm hoàn chỉnh rồi publish/move với tính nguyên tử được kiểm tra, cùng chính sách lỗi/crash.
+**14.** To prevent readers from seeing a half-written config file, what should you consider? — Write a complete temp file and publish/move with verified atomicity, along with error/crash policies.
 
-**15.** `ATOMIC_MOVE` thuộc enum nào? — `StandardCopyOption` dùng với `Files.move`, **không** phải `StandardOpenOption`.
+**15.** Which enum does `ATOMIC_MOVE` belong to? — `StandardCopyOption`, used with `Files.move`, **not** `StandardOpenOption`.
 
-**16.** Nếu `Files.writeString` báo IOException, có chắc file cũ còn nguyên? — Không. Có thể đã truncate hoặc ghi một phần.
+**16.** If `Files.writeString` throws `IOException`, is the old file guaranteed intact? — No. It may already have been truncated or partially written.
 
-**17.** Tại sao code ghi file cần test bằng byte thay vì chỉ nhìn text? — Vì charset, newline và partial overwrite có thể tạo sự khác biệt mà cách hiển thị không phản ánh hết.
+**17.** Why should file-writing code be tested at the byte level rather than only viewing text? — Because charsets, newlines, and partial overwrites can create differences that visual text rendering hides.
 
-**18.** Khi nào nên không dùng SYNC? — Khi yêu cầu độ trễ/throughput và mức mất dữ liệu chấp nhận được phù hợp cơ chế sync theo lô hoặc storage khác; quyết định dựa trên rủi ro và benchmark.
+**18.** When should `SYNC` not be used? — When latency/throughput requirements and acceptable data-loss tolerance fit batched syncing or another storage layer; decide based on risk and benchmarks.
 
-## Tài liệu chính thức còn áp dụng
+## Applicable Official Documentation
 
-- [Java SE 17 — StandardOpenOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardOpenOption.html): định nghĩa `CREATE`, `CREATE_NEW`, `APPEND`, `TRUNCATE_EXISTING`, `SYNC` và `DSYNC`.
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `writeString`, `write`, `newOutputStream`, `newByteChannel`, `newBufferedWriter`, `createFile` và hành vi mặc định.
-- [Java SE 17 — FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): `open`, `write`, `force(boolean)`, `position` và `truncate`.
-- [Java SE 17 — StandardCopyOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardCopyOption.html): `ATOMIC_MOVE` và `REPLACE_EXISTING` khi di chuyển file.
-- [Java SE 17 — Charset/StandardCharsets](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): charset rõ ràng khi chuyển văn bản thành byte.
-- [Java SE 17 — Filesystem Provider API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): các chi tiết và tùy chọn có thể khác theo provider.
+- [Java SE 17 — StandardOpenOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardOpenOption.html): definitions of `CREATE`, `CREATE_NEW`, `APPEND`, `TRUNCATE_EXISTING`, `SYNC`, and `DSYNC`.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `writeString`, `write`, `newOutputStream`, `newByteChannel`, `newBufferedWriter`, `createFile`, and default behaviors.
+- [Java SE 17 — FileChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/channels/FileChannel.html): `open`, `write`, `force(boolean)`, `position`, and `truncate`.
+- [Java SE 17 — StandardCopyOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardCopyOption.html): `ATOMIC_MOVE` and `REPLACE_EXISTING` when moving files.
+- [Java SE 17 — Charset/StandardCharsets](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): explicit charsets when converting text to bytes.
+- [Java SE 17 — Filesystem Provider API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/spi/FileSystemProvider.html): details and options that may vary by provider.
 
-**Ghi nhớ:** Với NIO.2, **`CREATE_NEW` bảo vệ việc tạo file mới không ghi đè**, **`CREATE` cho phép mở file đã có**, **`APPEND` ghi vào cuối**, **`TRUNCATE_EXISTING` xóa nội dung cũ khi mở để ghi**, còn **`WRITE` chỉ cấp quyền ghi chứ không tự truncate**. **`SYNC/DSYNC` và `FileChannel.force` nói về đồng bộ dữ liệu với lưu trữ, không tạo giao dịch all-or-nothing**. Hãy chọn option theo hợp đồng dữ liệu, ghi rõ charset, phối hợp nhiều writers khi cần và kiểm thử trên file system đích.
+**Remember:** With NIO.2, **`CREATE_NEW` protects creating new files without overwriting**, **`CREATE` permits opening existing files**, **`APPEND` writes at the end**, **`TRUNCATE_EXISTING` erases old content on write-open**, and **`WRITE` only grants write access without auto-truncating**. **`SYNC/DSYNC` and `FileChannel.force` concern syncing data with storage, not creating all-or-nothing transactions**. Choose options per data contract, specify charsets explicitly, coordinate multiple writers when needed, and test on the target file system.

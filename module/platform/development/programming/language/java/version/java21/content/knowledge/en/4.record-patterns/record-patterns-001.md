@@ -1,23 +1,23 @@
-# Cấu trúc cú pháp Record Patterns đã hoàn thiện trong Java 21
+# Record Patterns Syntax Finalized in Java 21
 
-Record Patterns cho phép kiểm tra một giá trị có thuộc một kiểu `record` hay không và lấy các thành phần của record ngay trong cùng một biểu thức mẫu. Thay vì kiểm tra kiểu, ép kiểu rồi gọi từng accessor, chương trình có thể mô tả trực tiếp cấu trúc dữ liệu cần khớp.
+Record Patterns allow you to test whether a value belongs to a `record` type and extract the record's components within the same pattern expression. Instead of checking the type, casting, and then calling each accessor, a program can directly describe the data structure to match.
 
-Tính năng này được chuẩn hóa trong Java 21 qua [JEP 440: Record Patterns](https://openjdk.org/jeps/440). Từ Java 21, có thể dùng Record Patterns trong mã nguồn chuẩn mà không cần bật preview. Record Patterns hoạt động cùng `instanceof` và các nhãn `case` của pattern matching for `switch` đã được chuẩn hóa trong [JEP 441](https://openjdk.org/jeps/441).
+This feature was standardized in Java 21 through [JEP 440: Record Patterns](https://openjdk.org/jeps/440). Starting with Java 21, Record Patterns can be used in standard source code without enabling preview features. Record Patterns work alongside `instanceof` and the `case` labels of pattern matching for `switch`, which was standardized in [JEP 441](https://openjdk.org/jeps/441).
 
-## 1. Cú pháp cơ bản
+## 1. Basic Syntax
 
-Một record pattern có dạng tổng quát:
+A record pattern has the general form:
 
 ```java
 RecordType(pattern1, pattern2, ..., patternN)
 ```
 
-- `RecordType` phải là tên một lớp `record`.
-- Mỗi `pattern` tương ứng với một record component theo đúng thứ tự khai báo.
-- Số lượng component pattern phải bằng số lượng record component của record.
-- Component pattern có thể là type pattern, `var` pattern hoặc một record pattern lồng nhau.
+- `RecordType` must be the name of a `record` class.
+- Each `pattern` corresponds to a record component in declaration order.
+- The number of component patterns must equal the number of record components of the record.
+- A component pattern can be a type pattern, a `var` pattern, or a nested record pattern.
 
-Ví dụ khai báo một record hai thành phần và lấy giá trị bằng `instanceof`:
+An example declaring a two-component record and extracting its values with `instanceof`:
 
 ```java
 record Point(int x, int y) {}
@@ -29,48 +29,48 @@ static void printPoint(Object value) {
 }
 ```
 
-`Point(int x, int y)` vừa kiểm tra `value` là một `Point`, vừa lấy hai component thông qua accessor `x()` và `y()`. Các biến `x`, `y` chỉ được khởi tạo khi toàn bộ pattern khớp; chúng có thể được sử dụng trong khối `if` sau phép kiểm tra thành công.
+`Point(int x, int y)` both tests whether `value` is a `Point` and extracts its two components through the accessors `x()` and `y()`. The variables `x` and `y` are initialized only when the entire pattern matches; they can be used inside the `if` block after the check succeeds.
 
-Nếu dùng cách kiểm tra kiểu thông thường, chương trình phải lấy đối tượng `Point` rồi gọi từng accessor. Record pattern gom hai thao tác đó vào một cấu trúc cú pháp ngắn gọn hơn, đồng thời thể hiện rõ hình dạng dữ liệu mà nhánh xử lý yêu cầu.
+Using conventional type checking, a program has to obtain the `Point` object and then call each accessor. A record pattern combines those two operations into a more concise syntactic construct while clearly expressing the shape of data required by the branch.
 
-## 2. Cách một record pattern khớp dữ liệu
+## 2. How a Record Pattern Matches Data
 
-Khi kiểm tra một giá trị với record pattern, Java thực hiện các bước khái quát sau:
+When testing a value against a record pattern, Java performs the following general steps:
 
-1. Kiểm tra giá trị có thể được chuyển đổi bằng phép kiểm tra kiểu sang kiểu record trong pattern hay không.
-2. Gọi accessor tương ứng để lấy giá trị của từng record component.
-3. Kiểm tra từng giá trị component với pattern tương ứng. Nếu component pattern lại là record pattern, quá trình được thực hiện đệ quy.
-4. Chỉ khi tất cả component pattern đều khớp, các pattern variable trong cấu trúc mới được khởi tạo và có thể được sử dụng.
+1. Check whether the value can be converted by a type test to the record type named in the pattern.
+2. Invoke the corresponding accessor to obtain the value of each record component.
+3. Test each component value against its corresponding pattern. If a component pattern is itself a record pattern, the process is performed recursively.
+4. Only when all component patterns match are the pattern variables in the construct initialized and made available for use.
 
-Record pattern chỉ áp dụng cho lớp `record`; viết tên một lớp thông thường theo dạng `SomeClass(...)` sẽ không hợp lệ. Các component pattern phải tương thích với kiểu component tương ứng và phải khai báo đủ số lượng component.
+A record pattern applies only to a `record` class; writing the name of a normal class in the form `SomeClass(...)` is invalid. The component patterns must be compatible with their corresponding component types, and all components must be accounted for.
 
-Việc lấy component dựa trên accessor của record, không đọc trực tiếp field từ bên ngoài. Nếu record khai báo accessor tường minh, accessor đó được gọi. Nếu một accessor kết thúc bất thường do ném exception, quá trình khớp pattern kết thúc bằng `MatchException`, với nguyên nhân là exception phát sinh từ accessor.
+Component extraction relies on the record's accessors rather than reading fields directly from outside. If the record declares an explicit accessor, that accessor is invoked. If an accessor completes abruptly by throwing an exception, pattern matching completes abruptly by throwing `MatchException`, with the exception thrown by the accessor as its cause.
 
-Giá trị `null` không khớp với một record pattern ở cấp ngoài cùng. Vì vậy, đoạn sau không vào nhánh `if` khi `value` là `null`:
+The `null` value does not match a top-level record pattern. Therefore, the following code does not enter the `if` branch when `value` is `null`:
 
 ```java
 if (value instanceof Point(int x, int y)) {
-    // Chỉ chạy khi value là Point không null và các component khớp.
+    // Runs only when value is a non-null Point and its components match.
 }
 ```
 
-## 3. Dùng `var` để suy luận kiểu component
+## 3. Using `var` to Infer Component Types
 
-Khi kiểu component đã được khai báo trong record, có thể dùng `var` để trình biên dịch suy luận kiểu của pattern variable:
+When component types are already declared in the record, `var` can be used so the compiler infers the types of the pattern variables:
 
 ```java
 record Point(int x, int y) {}
 
 static int sum(Object value) {
     if (value instanceof Point(var x, var y)) {
-        // x và y được suy luận là int.
+        // x and y are inferred as int.
         return x + y;
     }
     return 0;
 }
 ```
 
-`var` giúp tránh lặp lại kiểu component khi cấu trúc record đã cung cấp đủ thông tin. Nếu chỉ cần một component, vẫn phải viết pattern cho các component còn lại. Có thể đặt tên một biến không dùng đến, chẳng hạn `var ignored`:
+`var` avoids repeating component types when the record structure already provides sufficient information. Even if you only need one component, you still must write patterns for the remaining components. You can name an unused variable, such as `var ignored`:
 
 ```java
 if (value instanceof Point(var x, var ignored)) {
@@ -78,11 +78,11 @@ if (value instanceof Point(var x, var ignored)) {
 }
 ```
 
-Trong cú pháp Java 21 chuẩn, mỗi component vẫn có pattern được đặt tên như ví dụ trên.
+In standard Java 21 syntax, every component still has a named pattern as shown in the example above.
 
-## 4. Record Patterns lồng nhau
+## 4. Nested Record Patterns
 
-Một component có thể được kiểm tra bằng một record pattern khác. Nhờ đó, có thể đi sâu qua nhiều lớp dữ liệu mà không cần viết nhiều lần kiểm tra kiểu và gọi accessor.
+A component can be tested with another record pattern. This makes it possible to traverse multiple layers of data without writing repeated type checks and accessor calls.
 
 ```java
 record Point(int x, int y) {}
@@ -98,9 +98,9 @@ static void printRectangle(Object value) {
 }
 ```
 
-Pattern ngoài cùng yêu cầu một `Rectangle`. Component thứ nhất phải khớp `Point` và cung cấp `left`, `top`; component thứ hai phải khớp `Point` và cung cấp `right`, `bottom`. Nếu một component lồng nhau là `null`, record pattern tương ứng không khớp và toàn bộ pattern bên ngoài cũng không khớp.
+The outermost pattern requires a `Rectangle`. The first component must match `Point` and provides `left` and `top`; the second component must match `Point` and provides `right` and `bottom`. If a nested component is `null`, its corresponding record pattern does not match and the entire outer pattern fails to match as well.
 
-Ví dụ với dữ liệu nghiệp vụ có địa chỉ lồng trong khách hàng:
+An example with business data where an address is nested inside a customer:
 
 ```java
 record Address(String city, String country) {}
@@ -115,7 +115,7 @@ static void printCustomer(Object value) {
 }
 ```
 
-Đoạn code chỉ xử lý trường hợp `value` là `Customer` và `address` là một `Address` không null. Nếu `address` có thể null và chương trình vẫn cần xử lý khách hàng đó, hãy bắt component dưới dạng `var address`, sau đó kiểm tra `address == null` trước khi truy cập các thành phần địa chỉ:
+This code handles only the case where `value` is a `Customer` and `address` is a non-null `Address`. If `address` can be null and the program still needs to process that customer, capture the component as `var address`, then check `address == null` before accessing the address components:
 
 ```java
 if (value instanceof Customer(var name, var address)) {
@@ -127,9 +127,9 @@ if (value instanceof Customer(var name, var address)) {
 }
 ```
 
-## 5. Record Patterns với record generic
+## 5. Record Patterns with Generic Records
 
-Record Patterns hỗ trợ record có tham số kiểu. Có thể ghi rõ type argument hoặc để trình biên dịch suy luận type argument và kiểu của pattern variable.
+Record Patterns support records with type parameters. You can specify the type arguments explicitly or let the compiler infer both the type arguments and the pattern variable types.
 
 ```java
 record Box<T>(T value) {}
@@ -140,19 +140,19 @@ static void printBox(Box<String> box) {
     }
 
     if (box instanceof Box(var text)) {
-        // text được suy luận là String từ kiểu Box<String>.
+        // text is inferred as String from the type Box<String>.
         System.out.println(text);
     }
 }
 ```
 
-Khi suy luận kiểu, trình biên dịch sử dụng kiểu của biểu thức và các ràng buộc kiểu của record. Cơ chế này cũng áp dụng cho pattern lồng nhau, ví dụ `Box(Box(var text))` khi biểu thức có kiểu `Box<Box<String>>`.
+During type inference, the compiler uses the type of the expression and the type constraints of the record. This mechanism also applies to nested patterns, such as `Box(Box(var text))` when the expression has type `Box<Box<String>>`.
 
-Việc kiểm tra một kiểu record generic phải an toàn về kiểu. Không thể dùng record pattern để yêu cầu một chuyển đổi không kiểm tra (unchecked conversion). Ví dụ, nếu biến có kiểu raw `Box`, pattern `Box<String>(var value)` không hợp lệ vì trình biên dịch không thể xác nhận an toàn rằng giá trị bên trong là `Box<String>`.
+Testing a generic record type must be type-safe. A record pattern cannot be used to require an unchecked conversion. For example, if a variable has the raw type `Box`, the pattern `Box<String>(var value)` is invalid because the compiler cannot safely verify that the underlying value is a `Box<String>`.
 
-## 6. Dùng Record Patterns trong `switch`
+## 6. Using Record Patterns in `switch`
 
-Java 21 hoàn thiện pattern matching cho `switch` qua JEP 441. Có thể dùng record pattern làm nhãn `case`, kết hợp với `when` để thêm điều kiện cho một nhánh:
+Java 21 finalized pattern matching for `switch` through JEP 441. Record patterns can be used as `case` labels, combined with `when` to add a condition to a branch:
 
 ```java
 record Point(int x, int y) {}
@@ -167,53 +167,53 @@ static String describe(Object value) {
 }
 ```
 
-Nhánh có `when` chỉ khớp `Point` thỏa điều kiện `x == y`. Nếu điều kiện không đúng, Java tiếp tục xét các nhãn `case` sau. Nhánh `Point(int x, int y)` tiếp theo xử lý những điểm còn lại.
+The branch with `when` matches only a `Point` satisfying the condition `x == y`. If the condition is false, Java continues checking subsequent `case` labels. The next `Point(int x, int y)` branch handles the remaining points.
 
-Trong switch pattern, thứ tự nhánh có ý nghĩa. Pattern tổng quát có thể làm các pattern cụ thể phía sau trở thành không thể đạt tới. Ví dụ, nếu đặt `case Point p` trước `case Point(int x, int y)`, nhánh đầu đã bao phủ mọi giá trị `Point` không null nên nhánh record pattern sau bị lỗi do bị nhánh trước chi phối (dominated). Hãy đặt nhánh cụ thể trước nhánh tổng quát.
+In a pattern switch, branch order matters. A general pattern can make more specific patterns after it unreachable. For example, placing `case Point p` before `case Point(int x, int y)` causes the first branch to cover every non-null `Point` value, so the subsequent record pattern branch fails to compile because it is dominated by the preceding branch. Place specific branches before general branches.
 
-Nếu giá trị selector của `switch` là `null`, switch sẽ ném `NullPointerException` khi không có nhãn `case null`. Hãy thêm `case null` nếu logic cần xử lý giá trị null như ví dụ trên.
+If the `switch` selector evaluates to `null`, the switch throws `NullPointerException` when no `case null` label is present. Add `case null` if your logic needs to handle null values as shown in the example above.
 
-## 7. Phạm vi sử dụng của pattern variable
+## 7. Scope of Pattern Variables
 
-Pattern variable chỉ có hiệu lực tại nơi trình biên dịch xác định pattern đã khớp. Có thể sử dụng biến ngay trong điều kiện tiếp theo của toán tử `&&` và trong nhánh tương ứng:
+A pattern variable is in scope only where the compiler determines that the pattern has matched. You can use the variable immediately in a subsequent condition of the `&&` operator and inside the corresponding branch:
 
 ```java
 if (value instanceof Point(int x, int y) && x == y) {
-    System.out.println("Point nằm trên đường chéo.");
+    System.out.println("Point lies on the diagonal.");
 }
 ```
 
-Ở đây, `x` và `y` được bảo đảm đã khởi tạo khi biểu thức bên phải của `&&` được đánh giá. Nếu pattern không khớp, biểu thức bên phải không được đánh giá và khối `if` không chạy.
+Here, `x` and `y` are guaranteed to be initialized when the right-hand side of `&&` is evaluated. If the pattern does not match, the right-hand side is not evaluated and the `if` block does not run.
 
-Không sử dụng pattern variable bên ngoài phạm vi flow-scoped mà trình biên dịch xác định. Nếu cần dùng dữ liệu sau nhánh kiểm tra, hãy gán nó vào một biến có phạm vi phù hợp bên trong nhánh đã khớp.
+Do not use pattern variables outside the flow-scoped region determined by the compiler. If you need to use the data after the check branch, assign it to a variable with an appropriate scope inside the matched branch.
 
-## 8. Lỗi thường gặp và cách tránh
+## 8. Common Mistakes and How to Avoid Them
 
-| Lỗi | Vì sao xảy ra | Cách xử lý |
+| Mistake | Why It Happens | How to Fix It |
 | --- | --- | --- |
-| Dùng record pattern với một class thông thường | Record pattern yêu cầu kiểu được nêu là record class. | Chỉ dùng `RecordType(...)` với kiểu `record`; với class thông thường, dùng type pattern và gọi method phù hợp. |
-| Viết thiếu hoặc thừa component pattern | Số pattern phải bằng số record component theo đúng thứ tự khai báo. | Đối chiếu khai báo `record` và cung cấp một pattern cho từng component. |
-| Dùng nested record pattern khi component có thể null | `null` không khớp với nested record pattern. | Bắt component bằng `var`, kiểm tra null rồi xử lý tiếp nếu cần. |
-| Dùng kiểu generic gây unchecked conversion | Kiểu biểu thức không đủ thông tin để xác nhận type argument của record pattern an toàn. | Dùng kiểu generic cụ thể đã được kiểm tra hoặc pattern có type argument phù hợp với kiểu biểu thức. |
-| Đặt pattern tổng quát trước pattern cụ thể trong switch | Pattern tổng quát có thể chi phối (dominate) pattern phía sau. | Đặt nhánh cụ thể trước nhánh tổng quát và kiểm tra các điều kiện `when`. |
-| Quên xử lý null trong switch | Switch pattern không tự coi record pattern là khớp với null. | Thêm `case null` nếu nghiệp vụ cần nhánh xử lý null. |
-| Cố dùng pattern variable ngoài nhánh đã khớp | Pattern variable tuân theo quy tắc flow scoping. | Dùng biến trong phạm vi mà trình biên dịch bảo đảm pattern đã khớp. |
+| Using a record pattern with a normal class | A record pattern requires the named type to be a record class. | Use `RecordType(...)` only with `record` types; for normal classes, use a type pattern and call the appropriate methods. |
+| Missing or extra component patterns | The number of patterns must equal the number of record components in declaration order. | Check the `record` declaration and provide one pattern for each component. |
+| Using a nested record pattern when a component can be null | `null` does not match a nested record pattern. | Capture the component with `var`, check for null, and then process further if needed. |
+| Using a generic type that causes an unchecked conversion | The expression's type does not provide enough information to verify the record pattern's type argument safely. | Use a specific checked generic type or a pattern whose type argument matches the expression's type. |
+| Placing a general pattern before a specific pattern in a switch | A general pattern can dominate a subsequent pattern. | Place specific branches before general branches and verify `when` guards. |
+| Forgetting to handle null in a switch | A pattern switch does not treat a record pattern as matching null. | Add `case null` if business logic requires a null-handling branch. |
+| Trying to use a pattern variable outside the matched branch | Pattern variables follow flow-scoping rules. | Use variables only within the scope where the compiler guarantees the pattern has matched. |
 
-## 9. Biên dịch mã nguồn bằng Java 21
+## 9. Compiling Source Code with Java 21
 
-Record Patterns và pattern matching for `switch` đã là tính năng chuẩn của Java 21. Khi biên dịch mã nguồn nhắm tới Java 21, không cần bật preview:
+Record Patterns and pattern matching for `switch` are standard features in Java 21. When compiling source code targeting Java 21, preview flags are not required:
 
 ```bash
 javac --release 21 RecordPatternDemo.java
 java RecordPatternDemo
 ```
 
-Nếu dự án dùng Maven hoặc Gradle, cấu hình mức phát hành Java là 21 trong cấu hình compiler của dự án và bảo đảm tiến trình build chạy bằng JDK 21. Việc chỉ cài JDK 21 trên máy không tự động thay đổi `source`, `target` hoặc `release` của dự án.
+If a project uses Maven or Gradle, configure the Java release level to 21 in the project's compiler configuration and ensure the build runs on JDK 21. Simply installing JDK 21 on a machine does not automatically change the project's `source`, `target`, or `release`.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official References
 
-- [JEP 440 — Record Patterns](https://openjdk.org/jeps/440): mục tiêu thiết kế và trạng thái hoàn thiện trong Java 21.
-- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): cách sử dụng pattern trong `switch` và các quy tắc liên quan.
-- [Oracle Java 21 — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html): cú pháp, generic record patterns, suy luận kiểu và record pattern lồng nhau.
-- [Java Language Specification, Java SE 21 — Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30): quy tắc khớp pattern, khởi tạo pattern variable và hành vi khi accessor kết thúc bất thường.
-- [Oracle Java 21 — Java Language Changes](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html): xác nhận Record Patterns và pattern matching for `switch` là tính năng chuẩn trong Java 21.
+- [JEP 440 — Record Patterns](https://openjdk.org/jeps/440): design goals and finalization status in Java 21.
+- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): how patterns are used in `switch` and related rules.
+- [Oracle Java 21 — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html): syntax, generic record patterns, type inference, and nested record patterns.
+- [Java Language Specification, Java SE 21 — Patterns](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.30): pattern matching rules, pattern variable initialization, and behavior when an accessor completes abruptly.
+- [Oracle Java 21 — Java Language Changes](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html): confirms Record Patterns and pattern matching for `switch` as standard features in Java 21.

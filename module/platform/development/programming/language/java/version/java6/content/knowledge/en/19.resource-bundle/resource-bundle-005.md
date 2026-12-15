@@ -1,97 +1,97 @@
-# Tạo ResourceBundle từ nguồn tùy biến
+# Creating ResourceBundle from Custom Sources
 
-## 1. Khi nào phải tạo bundle từ nguồn riêng?
+## 1. When Do You Need to Create a Bundle from a Custom Source?
 
-Trong Java, `java.util.ResourceBundle` là cơ chế tiêu chuẩn để lấy thông điệp, nhãn UI, cấu hình hiển thị hoặc nội dung được quốc tế hóa dựa trên `Locale`. Nhiều chương trình chỉ cần các bundle được đóng gói sẵn, chẳng hạn `messages.properties` và `messages_vi.properties` nằm trên classpath. Tuy nhiên có những trường hợp dữ liệu dịch **không nằm trong resource thông thường của ứng dụng**:
+In Java, `java.util.ResourceBundle` is the standard mechanism for retrieving messages, UI labels, display settings, or internationalized content based on `Locale`. Many programs only need pre-packaged bundles, such as `messages.properties` and `messages_vi.properties` on the classpath. However, there are cases where translation data **does not reside in standard application resources**:
 
-- Nguồn dịch nằm ở **một thư mục bên ngoài file JAR**, để nhóm nội dung cập nhật mà không build lại ứng dụng.
-- Bản dịch nằm trong **database, kho cấu hình tập trung, hệ thống quản trị nội dung (CMS)** hoặc dịch vụ từ xa.
-- Dữ liệu có **định dạng riêng** (JSON, XML, key-value, dữ liệu đã được giải mã và xác thực) thay vì những file `.properties` tiêu chuẩn.
-- Ứng dụng cần **chiến lược locale fallback hoặc cache/refresh có chủ đích**.
-- Các bundle nằm trong **named modules** của Java Platform Module System (JPMS), không thể dùng nguyên cách tùy biến chỉ dành cho classpath.
+- Translation sources sit in **an external directory outside the JAR**, so content teams can update them without rebuilding the application.
+- Translations live in a **database, centralized config store, content management system (CMS)**, or remote service.
+- Data uses a **custom format** (JSON, XML, key-value, decrypted and validated data) rather than standard `.properties` files.
+- The application requires a **deliberate locale fallback or cache/refresh strategy**.
+- Bundles live in **named modules** of the Java Platform Module System (JPMS), which cannot reuse classpath-only customization patterns directly.
 
-API `ResourceBundle` vẫn là lựa chọn hợp lệ trong Java hiện đại. Điều quan trọng là **chọn đúng cơ chế mở rộng** theo cách đóng gói ứng dụng.
+The `ResourceBundle` API remains a valid choice in modern Java. The key is **choosing the right extension mechanism** for your application's packaging model.
 
-| Bối cảnh | Cơ chế được hỗ trợ | Lưu ý |
+| Context | Supported Mechanism | Notes |
 | --- | --- | --- |
-| File `.properties` đóng trong classpath hoặc module | `ResourceBundle.getBundle(...)` mặc định | Không tự tạo loader nếu không cần |
-| Dữ liệu nằm trong đối tượng Java cố định | `ListResourceBundle` hoặc subclass `ResourceBundle` | Khai báo nội dung bằng code |
-| Nguồn/định dạng tùy biến, ứng dụng chạy trên **classpath (unnamed module)** | `ResourceBundle.Control`: `getFormats`, `newBundle`, TTL, fallback | API vẫn hoạt động, nhưng **không hỗ trợ Control overload từ named module** |
-| Nguồn tùy biến cho **named modules** | `java.util.spi.ResourceBundleProvider` qua `uses`/`provides` | Hướng phù hợp cho ứng dụng modular |
-| Dữ liệu thay đổi liên tục, có SLA mạng và transaction | Xây loader/repository riêng, kết hợp bundle/provider nếu phù hợp | Thiết kế cache, timeout, bảo mật và versioning |
+| `.properties` files packaged on classpath or in module | Default `ResourceBundle.getBundle(...)` | Do not write a custom loader unless needed |
+| Data in fixed Java objects | `ListResourceBundle` or `ResourceBundle` subclass | Declare content in code |
+| Custom source/format, app runs on **classpath (unnamed module)** | `ResourceBundle.Control`: `getFormats`, `newBundle`, TTL, fallback | API still works, but **Control overloads are unsupported from named modules** |
+| Custom source for **named modules** | `java.util.spi.ResourceBundleProvider` via `uses`/`provides` | Proper approach for modular applications |
+| Continuously changing data with network SLAs and transactions | Dedicated loader/repository, combined with bundle/provider if appropriate | Design caching, timeouts, security, and versioning |
 
-**Mục tiêu bài này:** tự tạo một `ResourceBundle` có dữ liệu từ **file UTF-8 bên ngoài classpath**, dùng `ResourceBundle.Control` cho ứng dụng classpath; sau đó xây ví dụ **named module** dùng `ResourceBundleProvider` — cách tiếp cận hiện đại khi triển khai JPMS. Các ví dụ chạy bằng **Java 17+**, không dựa vào API obsolete/legacy.
+**Goal of this lesson:** build a custom `ResourceBundle` backed by **UTF-8 files outside the classpath** using `ResourceBundle.Control` for a classpath app; then build a **named-module** example using `ResourceBundleProvider` — the modern approach under JPMS. Examples run on **Java 17+** without relying on obsolete/legacy APIs.
 
-## 2. ResourceBundle hoạt động như thế nào?
+## 2. How Does ResourceBundle Work?
 
-Giả sử code gọi:
+Suppose code calls:
 
 ~~~java
 ResourceBundle bundle =
         ResourceBundle.getBundle("demo.messages", Locale.forLanguageTag("vi-VN"));
 ~~~
 
-Đây là **đoạn trích**, cần `import java.util.*;` và có resource bundle trên đường tìm kiếm mặc định. Java có thể tìm các biến thể tên tương ứng với locale, ví dụ:
+This is an **excerpt**, requiring `import java.util.*;` and a resource bundle on the default lookup path. Java can search name variants matching the locale, for example:
 
 ~~~text
 Base name = demo.messages
 Target    = vi-VN
 
-Thứ tự candidate điển hình:
+Typical candidate order:
   demo.messages_vi_VN
   demo.messages_vi
   demo.messages             (root)
 
-Key "greeting" có thể lấy từ demo.messages_vi
-Key "shared" có thể lấy từ root khi locale con không khai báo
+Key "greeting" may come from demo.messages_vi
+Key "shared" may come from root when child locales omit it
 ~~~
 
-Tùy trường hợp, mặc định còn có fallback sang `Locale.getDefault()`. Không được nhầm:
+Depending on the case, default behavior also includes fallback to `Locale.getDefault()`. Keep these distinct:
 
-- **Candidate locale chain:** thứ tự biến thể locale được tìm cho một target.
-- **Parent bundle chain:** bundle `vi` kế thừa các key bị thiếu từ bundle root.
-- **Default-locale fallback:** thử ngôn ngữ mặc định của JVM khi không tìm thấy bundle theo target trong những điều kiện do thuật toán quy định.
-- **Cache:** sau khi load, `ResourceBundle.getBundle(...)` thường có thể trả lại bundle đã được cache thay vì đọc nguồn mỗi lần.
+- **Candidate locale chain:** ordered locale variants searched for a target.
+- **Parent bundle chain:** the `vi` bundle inherits missing keys from the root bundle.
+- **Default-locale fallback:** trying the JVM default language when no bundle is found for the target under conditions defined by the algorithm.
+- **Cache:** once loaded, `ResourceBundle.getBundle(...)` can typically return a cached bundle rather than reading the source every time.
 
-Khi **custom source**, trách nhiệm của ứng dụng là quyết định cách ánh xạ base name/locale sang dữ liệu thật, cách xử lý key vắng mặt, cách cập nhật cache và cách xử lý lỗi nguồn.
+With a **custom source**, the application is responsible for mapping base name/locale to actual data, handling absent keys, managing cache updates, and handling source errors.
 
 ### 2.1. getString, getObject, getKeys, getLocale
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `ResourceBundle.getBundle(baseName, locale, control)` | Gọi thuật toán tìm bundle với custom `Control` trên classpath |
-| `getString("greeting")` | Tìm key trong bundle và parent chain, trả chuỗi |
-| `getObject("key")` | Lấy object; value không bắt buộc là String |
-| `containsKey("key")` | Kiểm tra key trong bundle/parent chain |
-| `keySet()` | Tập key từ bundle và parent chain |
-| `getKeys()` | Enumeration các key của bundle, bao gồm parent |
-| `getLocale()` | **Locale thực sự của bundle được chọn**, có thể khác target |
-| `MissingResourceException` | Khi không có bundle phù hợp hoặc không tìm thấy key |
+| `ResourceBundle.getBundle(baseName, locale, control)` | Runs bundle lookup with a custom `Control` on the classpath |
+| `getString("greeting")` | Searches key in bundle and parent chain; returns a string |
+| `getObject("key")` | Retrieves object; value does not have to be a String |
+| `containsKey("key")` | Checks key in bundle/parent chain |
+| `keySet()` | Set of keys from bundle and parent chain |
+| `getKeys()` | Enumeration of bundle keys, including parents |
+| `getLocale()` | **Actual locale of the selected bundle**, which may differ from target |
+| `MissingResourceException` | Thrown when no matching bundle exists or a key is not found |
 
-Ví dụ gọi `Locale.forLanguageTag("fr-FR")` có thể nhận root bundle nếu không có bản dịch tiếng Pháp và chính sách cho phép root. Khi đó `getLocale()` của kết quả là `Locale.ROOT`, **không nhất thiết là `fr-FR`**.
+For example, calling `Locale.forLanguageTag("fr-FR")` may receive the root bundle if no French translation exists and policy allows root. Then `getLocale()` on the result is `Locale.ROOT`, **not necessarily `fr-FR`**.
 
-### 2.2. Dữ liệu tùy biến không buộc phải là file .properties
+### 2.2. Custom Data Does Not Have to Be a .properties File
 
-Bạn có thể tạo subclass `ResourceBundle` chứa `Map<String, String>` rồi cấp dữ liệu Map từ file, database hoặc API. ResourceBundle không quan tâm bản dịch đi qua cơ chế nào **trước khi** đến bundle; nó cung cấp một giao diện tra cứu thống nhất cho code sử dụng.
+You can subclass `ResourceBundle` wrapping a `Map<String, String>` and populate that Map from a file, database, or API. ResourceBundle does not care how translations are fetched **before** entering the bundle; it provides a uniform lookup interface to consuming code.
 
-Dù vậy, nếu dữ liệu bản chất chỉ là tệp `.properties` đóng trong JAR, nên dùng `PropertyResourceBundle`/loader mặc định. Customization có chi phí bảo trì: phải xử lý các quy tắc locale, I/O, cache, thread safety và lỗi.
+Still, if your data is simply `.properties` files inside a JAR, use `PropertyResourceBundle` and the default loader. Customization carries maintenance cost: you must handle locale rules, I/O, caching, thread safety, and errors.
 
-## 3. Thiết kế cho nguồn tùy biến ngoài JAR
+## 3. Designing for a Custom Source Outside the JAR
 
-Ví dụ thực hành chính sẽ dùng:
+The main hands-on example uses:
 
 ~~~text
-Ứng dụng chạy trên classpath
+Application running on classpath
             |
             v
 ResourceBundle.getBundle("demo.messages", requestedLocale, DiskControl)
             |
             v
 ResourceBundle.Control
-   - getFormats()       -> chỉ định "app.utf8txt"
-   - newBundle()        -> đọc file bên ngoài classpath
-   - getTimeToLive()    -> TTL_DONT_CACHE để thử cập nhật
-   - getFallbackLocale()-> null: không fallback JVM default
+   - getFormats()       -> specifies "app.utf8txt"
+   - newBundle()        -> reads file outside classpath
+   - getTimeToLive()    -> TTL_DONT_CACHE to test updates
+   - getFallbackLocale()-> null: no JVM default fallback
             |
             v
 ResourceBundle subclass: DataBundle(Map)
@@ -102,24 +102,24 @@ ResourceBundle subclass: DataBundle(Map)
             v
 directory/
   demo/messages.txt         <- root
-  demo/messages_vi.txt      <- tiếng Việt
-  demo/messages_en.txt      <- tiếng Anh
+  demo/messages_vi.txt      <- Vietnamese
+  demo/messages_en.txt      <- English
             |
             v
-Application gọi getString(key) và nhận locale/parent fallback
+Application calls getString(key) and receives locale/parent fallback
 ~~~
 
-Ở đây extension `.txt` chỉ là **convention của ví dụ**: các file vẫn chứa cú pháp `key=value` mà `java.util.Properties.load(Reader)` hiểu. Chúng không nằm trong classpath; `DiskControl` đọc chúng từ một thư mục ngoài bằng `java.nio.file.Files`.
+Here the `.txt` extension is simply an **example convention**: the files still use `key=value` syntax understood by `java.util.Properties.load(Reader)`. They are not on the classpath; `DiskControl` reads them from an external directory via `java.nio.file.Files`.
 
-**Vì sao chọn cách này?** Nó cho phép tập trung vào `ResourceBundle.Control`, `newBundle` và fallback/TTL mà không cần bổ sung parser JSON hay database client. Sau khi hiểu API, thay loader đọc file bằng repository/API client với cơ chế cache/timeout rõ ràng sẽ đơn giản hơn.
+**Why choose this approach?** It lets us focus on `ResourceBundle.Control`, `newBundle`, and fallback/TTL without adding a JSON parser or database client. Once you understand the API, swapping the file reader for a repository/API client with explicit caching and timeouts is straightforward.
 
-## 4. Bốn callback quan trọng của ResourceBundle.Control
+## 4. Four Important Callbacks of ResourceBundle.Control
 
 ### 4.1. getFormats(String baseName)
 
-`getFormats` khai báo **những format mà bộ tìm kiếm sẽ thử**. Giá trị chuẩn gồm `"java.class"` và `"java.properties"`. Format tự đặt nên dùng tên **không bắt đầu bằng `"java."`**, vì tiền tố ấy dành riêng cho các format tương lai của nền tảng.
+`getFormats` declares **which formats the lookup mechanism will try**. Standard values include `"java.class"` and `"java.properties"`. Custom formats should use names **not starting with `"java."`**, as that prefix is reserved for future platform formats.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Override
@@ -128,19 +128,19 @@ public List<String> getFormats(String baseName) {
 }
 ~~~
 
-Đây là **đoạn phương thức trong `DiskControl`**, không phải class độc lập. `"app.utf8txt"` chỉ là nhãn để `newBundle` biết cách diễn giải nguồn. Nó không yêu cầu file thực tế có đuôi `.utf8txt`.
+This is a **method snippet inside `DiskControl`**, not a standalone class. `"app.utf8txt"` is just a label so `newBundle` knows how to interpret the source. It does not require actual files to end in `.utf8txt`.
 
-Danh sách format và candidate locales nên **nhất quán cho cùng baseName giữa các lần gọi**. Nếu một lần cấu hình format A rồi lần sau format B với cache cũ, kết quả có thể gây ngạc nhiên.
+The format list and candidate locales should stay **consistent for the same baseName across calls**. Configuring format A on one call and format B on the next against a warm cache can yield surprising results.
 
 ### 4.2. newBundle(baseName, locale, format, loader, reload)
 
-`newBundle` nhận target **candidate locale**, format và class loader; trả:
+`newBundle` receives the target **candidate locale**, format, and class loader, and returns:
 
-- Một `ResourceBundle` khi có nguồn phù hợp.
-- `null` khi **không có bundle cho candidate ấy**, để cơ chế tìm kiếm tiếp tục thử locale khác.
-- Có thể ném `IOException`, `IllegalAccessException` hoặc `InstantiationException` theo contract khi load thất bại.
+- A `ResourceBundle` when a matching source exists.
+- `null` when **no bundle exists for that candidate**, letting the lookup continue to other locales.
+- May throw `IOException`, `IllegalAccessException`, or `InstantiationException` per contract when loading fails.
 
-Với nguồn file ngoài, logic là:
+For an external file source, the logic is:
 
 ~~~text
 baseName = demo.messages
@@ -153,37 +153,37 @@ Control.toBundleName(...) = demo.messages_vi_VN
 Control.toResourceName(..., "txt") = demo/messages_vi_VN.txt
           |
           v
-Không tồn tại => newBundle() trả null
+Does not exist => newBundle() returns null
           |
           v
-Thử candidate locale vi
+Try candidate locale vi
           |
           v
-File demo/messages_vi.txt tồn tại => tạo DataBundle
+File demo/messages_vi.txt exists => create DataBundle
           |
           v
-File root demo/messages.txt => parent bundle
+Root file demo/messages.txt => parent bundle
 ~~~
 
-**`reload` có ý nghĩa khi thực hiện kiểm soát cache và reloading.** Với loader dựa trên `ClassLoader.getResource`/`URLConnection`, khi `reload=true` nên chú ý cache của URLConnection. Trong demo chúng ta dùng `Files.newBufferedReader` trực tiếp và chính sách `TTL_DONT_CACHE`, nên mỗi lần `getBundle` lại có thể mở file mới; việc bỏ qua cờ `reload` trong loader minh họa không có nghĩa cờ này vô dụng ở mọi implementation.
+**`reload` matters when managing caching and reloading.** With loaders based on `ClassLoader.getResource`/`URLConnection`, watch out for `URLConnection` caching when `reload=true`. In our demo we use `Files.newBufferedReader` directly and `TTL_DONT_CACHE`, so each `getBundle` call opens the file anew; ignoring `reload` in an illustrative loader does not mean the flag is useless in real implementations.
 
 ### 4.3. getTimeToLive(baseName, locale)
 
-Cache là phần thiết yếu khi nguồn dữ liệu có I/O. Một số giá trị:
+Caching is essential when data sources involve I/O. Values include:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `TTL_NO_EXPIRATION_CONTROL` | Không tự hết hạn dựa trên TTL (mặc định) |
-| `TTL_DONT_CACHE` | Không lưu bundle trong cache; tác vụ lấy bundle sau có thể tải lại từ nguồn |
-| Số mili giây không âm | Cài thời gian sống hữu hạn, sau đó cơ chế cache kiểm tra cần reload hay không |
+| `TTL_NO_EXPIRATION_CONTROL` | No automatic expiration based on TTL (default) |
+| `TTL_DONT_CACHE` | Do not store the bundle in cache; subsequent bundle fetches reload from source |
+| Non-negative milliseconds | Set finite lifetime, after which cache checks whether reload is needed |
 
-`TTL_DONT_CACHE` phù hợp với **demo nhỏ muốn chứng minh dữ liệu vừa sửa được nhìn thấy ở lần lấy bundle tiếp theo**. Nó không phải lựa chọn tối ưu cho dịch vụ production: có thể gây đọc file/database/network lặp lại liên tục.
+`TTL_DONT_CACHE` fits **small demos showing that an edited file appears on the next bundle lookup**. It is not optimal for production services: it can cause repeated disk/database/network reads.
 
-Nếu dùng TTL dương, cần hiểu `needsReload(...)`: sau khi TTL hết, JVM có thể kiểm tra xem nguồn có đổi hay chưa rồi mới gọi `newBundle` lần nữa. TTL hết hạn **không đồng nghĩa luôn tải lại**. Với nguồn database/HTTP, nên thiết kế logic version/ETag/lastModified và cache ở tầng phù hợp, tránh gọi mạng blocking trên đường truy cập UI.
+With a positive TTL, understand `needsReload(...)`: once TTL expires, the JVM can check whether the source changed before calling `newBundle` again. TTL expiration **does not mean always reloading**. With DB/HTTP sources, design version/ETag/lastModified checks and layer-appropriate caching to avoid blocking network calls on UI render paths.
 
 ### 4.4. getFallbackLocale(baseName, locale)
 
-Mặc định, ResourceBundle có thể thử `Locale.getDefault()` khi không tìm được bundle cho target theo những điều kiện nhất định. Demo override:
+By default, ResourceBundle may try `Locale.getDefault()` when no bundle is found for the target under certain conditions. The demo overrides:
 
 ~~~java
 @Override
@@ -192,19 +192,19 @@ public Locale getFallbackLocale(String baseName, Locale locale) {
 }
 ~~~
 
-Điều này **tắt fallback đến default locale của JVM**, giúp test ổn định giữa máy có default locale khác nhau.
+This **disables fallback to the JVM default locale**, keeping tests deterministic across machines with different default locales.
 
-Nó **không tắt chuỗi candidate locales** và cũng **không tắt parent bundle**. Trong ví dụ, `vi-VN` vẫn lùi về `vi` và có thể kế thừa key từ root. Với `fr-FR`, khi chỉ root bundle tồn tại, kết quả vẫn có thể là root.
+It **does not disable the candidate locale chain** nor **parent bundles**. In the example, `vi-VN` still falls back to `vi` and can inherit keys from root. For `fr-FR`, when only the root bundle exists, the result can still be root.
 
-### 4.5. getCandidateLocales và toBundleName
+### 4.5. getCandidateLocales and toBundleName
 
-Không cần override `getCandidateLocales` để có những locale thông dụng. Control mặc định đã biết cách tạo danh sách candidate từ language/script/region/variant. Chỉ thay khi có requirement đặc biệt, vì việc bỏ candidate hoặc đảo thứ tự tùy tiện có thể thay đổi fallback ngoài mong muốn.
+You do not need to override `getCandidateLocales` for standard locales. The default Control already builds candidate lists from language/script/region/variant. Only change it for special requirements, because dropping candidates or reordering arbitrarily can cause unintended fallback.
 
-`toBundleName` và `toResourceName` là các helper chính thức, tránh tự nối chuỗi đường dẫn với quy tắc không tương thích. Khi nguồn được chứa trong directory bên ngoài, nên đưa đường dẫn tương đối trả về qua `Path.resolve(...)` rồi xác thực nó nằm trong **thư mục đã cho phép**.
+`toBundleName` and `toResourceName` are official helpers that avoid manual path concatenation with incompatible rules. When sources live in an external directory, pass the returned relative path through `Path.resolve(...)` and verify it stays within the **allowed directory**.
 
-## 5. ResourceBundle subclass đọc Map
+## 5. Map-Backed ResourceBundle Subclass
 
-Một subclass trực tiếp của `ResourceBundle` cần cung cấp thao tác tìm đối tượng theo key và enumeration các key. Ví dụ:
+A direct subclass of `ResourceBundle` must provide key-based object lookup and key enumeration. Example:
 
 ~~~java
 static final class DataBundle extends ResourceBundle {
@@ -231,20 +231,20 @@ static final class DataBundle extends ResourceBundle {
 }
 ~~~
 
-**Đoạn này nằm trong class `CustomBundleDemo` ở phần 6**, nên có thể sử dụng imports của file đó.
+**This snippet belongs inside `CustomBundleDemo` in Section 6**, so it uses that file's imports.
 
-- `handleGetObject` chỉ tìm ở **bundle hiện tại**. Khi trả `null`, `ResourceBundle` có thể kiểm tra parent.
-- `handleKeySet` trả tập key cục bộ. Phương thức `keySet()` của `ResourceBundle` sẽ hợp nhất key cục bộ với parent.
-- `getKeys()` dùng `Collections.enumeration(keySet())` nên liệt kê được cả key ở parent.
-- `Map.copyOf(...)` tạo snapshot bất biến, hữu ích cho thread safety: một bundle được công bố sẽ không bị Map bên ngoài sửa giữa các lần `getString`.
-- `getString` do `ResourceBundle` cung cấp. Không cần override; nó lấy object rồi ép kiểu chuỗi.
-- Nếu key không tồn tại ở bundle lẫn parent, `getString` ném `MissingResourceException`.
+- `handleGetObject` searches only the **current bundle**. When it returns `null`, `ResourceBundle` checks the parent.
+- `handleKeySet` returns the local key set. `ResourceBundle.keySet()` merges local keys with parent keys.
+- `getKeys()` uses `Collections.enumeration(keySet())`, so it enumerates parent keys as well.
+- `Map.copyOf(...)` creates an immutable snapshot, helpful for thread safety: a published bundle will not be mutated externally between `getString` calls.
+- `getString` is provided by `ResourceBundle`. No override is needed; it retrieves the object and casts to String.
+- If a key exists in neither the bundle nor its parents, `getString` throws `MissingResourceException`.
 
-Lưu ý: dữ liệu được cung cấp qua Map là **snapshot tại thời điểm load**. Thay file hoặc database bên ngoài **không tự sửa instance bundle cũ**; phải có chiến lược gọi `getBundle` và cache/refresh rõ ràng.
+Note: Map-supplied data is a **snapshot at load time**. Modifying the external file or database **does not mutate old bundle instances**; you need an explicit `getBundle` and cache/refresh strategy.
 
-## 6. Ví dụ hoàn chỉnh Java 17+: bundle từ file ngoài classpath
+## 6. Complete Java 17+ Example: Bundle from Files Outside the Classpath
 
-Tạo file duy nhất `CustomBundleDemo.java`, nội dung bên dưới **biên dịch và chạy độc lập**. Nó tự tạo các tệp input tạm để không phụ thuộc đường dẫn máy người học.
+Create a single file `CustomBundleDemo.java`; the code below **compiles and runs standalone**. It creates temporary input files automatically so it does not depend on local machine paths.
 
 ~~~java
 import java.io.IOException;
@@ -387,16 +387,16 @@ public final class CustomBundleDemo {
 }
 ~~~
 
-### 6.1. Chạy ví dụ
+### 6.1. Running the Example
 
-Tại thư mục chứa `CustomBundleDemo.java`, với JDK 17 trở lên:
+In the directory containing `CustomBundleDemo.java`, with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 CustomBundleDemo.java
 java CustomBundleDemo
 ~~~
 
-**Stdout chính xác** đã được biên dịch/chạy trên OpenJDK 24 với `--release 17`:
+**Exact stdout** compiled/run on OpenJDK 24 with `--release 17`:
 
 ~~~text
 vi=Xin chào
@@ -409,57 +409,57 @@ unknown-key=MissingResourceException
 tests=PASS
 ~~~
 
-Chương trình tự tạo thư mục tạm bằng `Files.createTempDirectory`, đọc ba file UTF-8 rồi dọn chúng ở `finally`, không thay đổi source repository. Các `require(...)` đóng vai trò assertions: nếu kết quả locale, parent, reload hay ngoại lệ không đúng, chương trình ném `AssertionError` thay vì âm thầm báo PASS.
+The program automatically creates a temporary directory via `Files.createTempDirectory`, reads three UTF-8 files, and cleans them up in `finally`, modifying nothing in the source repository. The `require(...)` calls serve as assertions: if locale, parent, reload, or exception results are wrong, the program throws `AssertionError` rather than silently reporting PASS.
 
-### 6.2. Vì sao getLocale() trả vi chứ không phải vi-VN?
+### 6.2. Why Does `getLocale()` Return `vi` Instead of `vi-VN`?
 
-Target là `vi-VN`, nhưng không có `messages_vi_VN.txt`. `DiskControl.newBundle` trả `null` cho candidate ấy, cho thuật toán tiếp tục tìm `messages_vi.txt`. Vì vậy bundle được chọn có locale `vi`, và:
+The target is `vi-VN`, but `messages_vi_VN.txt` does not exist. `DiskControl.newBundle` returns `null` for that candidate, allowing the algorithm to continue to `messages_vi.txt`. Hence the selected bundle has locale `vi`, and:
 
 ~~~text
 resolved-locale=vi
 ~~~
 
-**`Locale yêu cầu` khác `Locale tìm thấy`.** Một ứng dụng ghi log hoặc hiển thị trạng thái locale phải hiểu khác biệt này.
+**`Requested locale` differs from `found locale`.** An application logging or displaying locale status must understand this distinction.
 
-### 6.3. Vì sao key shared đọc được trong vi?
+### 6.3. Why Can `shared` Be Read from `vi`?
 
-File `messages_vi.txt` chỉ có `greeting`. File root `messages.txt` có `shared`. `ResourceBundle.getBundle` tạo parent chain, vì vậy:
+File `messages_vi.txt` contains only `greeting`. Root file `messages.txt` contains `shared`. `ResourceBundle.getBundle` builds the parent chain, so:
 
 ~~~text
 vi-parent=from-root
 ~~~
 
-Đó là **fallback key đến parent**, không phải việc `DiskControl.getFallbackLocale` đổi sang default locale của JVM. Hai cơ chế khác nhau.
+That is **key fallback to the parent**, not `DiskControl.getFallbackLocale` switching to the JVM default locale. Those are two different mechanisms.
 
-### 6.4. Vì sao fr-FR lấy được Hello?
+### 6.4. Why Does `fr-FR` Receive `Hello`?
 
-Vì có root `messages.txt` nên ngay cả khi không có `messages_fr_FR.txt` hoặc `messages_fr.txt`, loader có thể sử dụng root. Demo đã tắt default-locale fallback bằng `getFallbackLocale(...)=null`; **không tắt root candidate**.
+Because root `messages.txt` exists, even when neither `messages_fr_FR.txt` nor `messages_fr.txt` exists, the loader can use root. The demo disabled default-locale fallback via `getFallbackLocale(...)=null`; **it did not disable the root candidate**.
 
-### 6.5. Vì sao sửa file vi rồi getBundle lại thấy giá trị mới?
+### 6.5. Why Does Editing the `vi` File and Calling `getBundle` Show the New Value?
 
-`DiskControl.getTimeToLive` trả `TTL_DONT_CACHE`. Lời gọi `ResourceBundle.getBundle` mới nạp các source từ disk thay vì chỉ trả cached bundle cũ:
+`DiskControl.getTimeToLive` returns `TTL_DONT_CACHE`. The new `ResourceBundle.getBundle` call reloads sources from disk instead of returning an old cached bundle:
 
 ~~~text
 updated=Chào mới
 ~~~
 
-**Đừng nhầm**: biến `vi` được lấy trước khi sửa file vẫn giữ snapshot `Xin chào`. Để thấy nội dung mới, ví dụ tạo biến `updated` qua một lần `getBundle` tiếp theo.
+**Do not get confused**: variable `vi`, fetched before the file edit, still holds the `Xin chào` snapshot. To observe the new content, the example binds `updated` from a subsequent `getBundle` call.
 
-Với ứng dụng thật truy cập translation hàng nghìn lần mỗi giây, nên chọn cache/TTL phù hợp thay vì tắt cache vô điều kiện.
+In a real application accessing translations thousands of times per second, choose an appropriate cache/TTL instead of disabling caching unconditionally.
 
-### 6.6. Vì sao missing key ném exception?
+### 6.6. Why Does a Missing Key Throw an Exception?
 
-`updated.getString("not-found")` không có key ở bundle `vi` và root. API ném `MissingResourceException`. Demo bắt **đúng exception được mong đợi** và in:
+`updated.getString("not-found")` has no key in the `vi` bundle or root. The API throws `MissingResourceException`. The demo catches the **exact expected exception** and prints:
 
 ~~~text
 unknown-key=MissingResourceException
 ~~~
 
-Không nên dùng `catch (Exception)` để thay mọi lỗi bằng chuỗi rỗng, vì có thể che giấu lỗi I/O, lỗi parser hoặc key thiếu trong triển khai. Trong UI production, có thể dùng một chính sách hiển thị placeholder rõ và logging/metrics phù hợp.
+Do not use `catch (Exception)` to turn every error into an empty string, as that can hide I/O errors, parser errors, or missing keys in deployment. In production UIs, you can use an explicit placeholder display policy alongside appropriate logging/metrics.
 
-## 7. Đọc dữ liệu ngoài classpath một cách an toàn
+## 7. Safely Reading Data Outside the Classpath
 
-Trong ví dụ, file được tạo theo naming convention chuẩn:
+In the example, files follow the standard naming convention:
 
 ~~~text
 tmp-directory/
@@ -469,86 +469,86 @@ tmp-directory/
     └── messages_en.txt
 ~~~
 
-`toBundleName(baseName, locale)` xây tên bản dịch từ baseName và locale candidate. `toResourceName(..., "txt")` biến dấu chấm của package thành separator và thêm extension `.txt`. `Files.newBufferedReader(path, StandardCharsets.UTF_8)` mở file **với charset rõ ràng**, `Properties.load(Reader)` đọc cú pháp key-value rồi chuyển vào `DataBundle`.
+`toBundleName(baseName, locale)` constructs the bundle name from baseName and the candidate locale. `toResourceName(..., "txt")` turns package dots into separators and appends `.txt`. `Files.newBufferedReader(path, StandardCharsets.UTF_8)` opens the file **with an explicit charset**, and `Properties.load(Reader)` parses `key=value` syntax before transferring entries into `DataBundle`.
 
-### 7.1. UTF-8 và Properties
+### 7.1. UTF-8 and Properties
 
-`Properties.load(Reader)` xử lý **chuỗi ký tự đã giải mã** từ `Reader`. Vì demo dùng `Files.newBufferedReader(..., UTF_8)`, giá trị `Xin chào` được đọc đúng trên JDK 17+ mà không phụ thuộc default charset.
+`Properties.load(Reader)` processes **already-decoded characters** from `Reader`. Because the demo uses `Files.newBufferedReader(..., UTF_8)`, the value `Xin chào` is read accurately on JDK 17+ regardless of default charset.
 
-Đừng nhầm với overload `Properties.load(InputStream)`, vốn có quy tắc encoding khác (ISO-8859-1 theo contract). Nếu bạn có byte UTF-8 và muốn dùng `Properties` như một parser, hãy dùng `Reader` với `StandardCharsets.UTF_8` để hành vi có chủ đích.
+Do not confuse this with `Properties.load(InputStream)`, which has a different encoding contract (ISO-8859-1 per spec). If you have UTF-8 bytes and want to use `Properties` as a parser, open a `Reader` with `StandardCharsets.UTF_8` so behavior is intentional.
 
-Tuy ví dụ đặt extension `.txt`, nội dung vẫn dùng grammar của `Properties`; không gọi đây là một JSON parser. Nếu nguồn là JSON, dùng parser JSON an toàn, có kiểm tra schema, rồi đưa `Map` kết quả vào cùng `DataBundle`. Không tự viết parser JSON bằng `String.split(...)` cho dữ liệu có escape/Unicode phức tạp.
+Even though the example uses `.txt`, the contents still follow `Properties` grammar; do not call this a JSON parser. If the source is JSON, use a safe JSON parser with schema validation, then put the resulting `Map` into the same `DataBundle`. Do not roll your own JSON parser with `String.split(...)` for data containing escapes or complex Unicode.
 
-### 7.2. Whitelist và path traversal
+### 7.2. Allowlisting and Path Traversal
 
-Demo chỉ cho phép đúng base name `"demo.messages"` và format `"app.utf8txt"`. Nó còn resolve + normalize đường dẫn rồi kiểm tra `file.startsWith(directory)` để tránh việc tạo path `..` vượt ra ngoài thư mục cấu hình.
+The demo permits only exact base name `"demo.messages"` and format `"app.utf8txt"`. It also resolves and normalizes the path and checks `file.startsWith(directory)` to prevent `..` segments from escaping the configured directory.
 
-**Giới hạn của kiểm tra minh họa:** `Path.normalize()/startsWith()` là kiểm tra cú pháp, **không tự chống symbolic-link escape, race condition hoặc thay đổi filesystem giữa kiểm tra và mở file**. Ở production, chỉ chấp nhận directory/filename từ cấu hình tin cậy, quản lý quyền file, không cho attacker thay symlink, cân nhắc `toRealPath`/secure-directory operations nếu threat model đòi hỏi.
+**Limitation of this illustrative check:** `Path.normalize()/startsWith()` is a syntactic check and **does not by itself prevent symbolic-link escapes, race conditions, or filesystem changes between checking and opening**. In production, accept directory/filenames only from trusted config, manage file permissions, prevent attackers from placing symlinks, and consider `toRealPath`/secure-directory operations if your threat model requires it.
 
-Không cho người dùng truyền một baseName hay file path tùy ý từ HTTP request vào loader rồi truy cập filesystem theo nguyên trạng. Mặc dù ResourceBundle vốn dành cho localization, loader tùy biến là **mã có quyền I/O thực sự** trong tiến trình.
+Never let users pass an arbitrary baseName or file path from an HTTP request directly into a loader to access the filesystem as-is. Although ResourceBundle is meant for localization, custom loaders are **code with real I/O privileges** in the process.
 
-### 7.3. Xử lý file thiếu và file lỗi khác nhau
+### 7.3. Handling Missing Files Differently from Malformed Files
 
-- **Không có bundle cho candidate:** `newBundle` trả `null` để thuật toán tiếp tục tìm candidate khác.
-- **Có file nhưng đọc lỗi hoặc format không hợp lệ:** về thiết kế, cần báo lỗi rõ (ví dụ `IOException` từ `newBundle`), thu diagnostics/metrics và tránh âm thầm coi dữ liệu hỏng là một bản dịch hợp lệ.
-- **Không có bundle nào kể cả root:** `ResourceBundle.getBundle(...)` có thể ném `MissingResourceException`.
-- **Có bundle nhưng thiếu key cả ở parent:** `getString(...)` ném `MissingResourceException`.
+- **No bundle for candidate:** `newBundle` returns `null` so the algorithm tries other candidates.
+- **File exists but read fails or format is invalid:** by design, report errors explicitly (e.g., `IOException` from `newBundle`), collect diagnostics/metrics, and avoid silently treating corrupt data as a valid translation.
+- **No bundles exist including root:** `ResourceBundle.getBundle(...)` may throw `MissingResourceException`.
+- **Bundle exists but key missing in parents too:** `getString(...)` throws `MissingResourceException`.
 
-Khi tích hợp I/O từ database/network, phải quyết định nếu nguồn bị outage thì fail-fast, phục vụ snapshot cũ (*stale-on-error*) hay fallback có kiểm soát. API ResourceBundle không tự quyết định SLA, retry hay circuit breaker thay ứng dụng.
+When integrating I/O from databases/networks, decide whether an outage should fail fast, serve an older snapshot (*stale-on-error*), or fall back cleanly. The ResourceBundle API does not decide SLAs, retries, or circuit breakers for your application.
 
-## 8. Cache, refresh và chi phí của nguồn tùy biến
+## 8. Caching, Refreshing, and the Cost of Custom Sources
 
-### 8.1. Default caching
+### 8.1. Default Caching
 
-`ResourceBundle.getBundle` thường cache bundle instances theo baseName, locale, class loader/module context và các quy tắc tương ứng. Nếu external source thay đổi, **việc gọi lại getBundle không nhất thiết đọc file mới** khi cache mặc định còn hợp lệ.
+`ResourceBundle.getBundle` normally caches bundle instances by baseName, locale, class loader/module context, and related rules. When an external source changes, **calling `getBundle` again does not necessarily read the new file** while the default cache remains valid.
 
-Các cách kiểm soát:
+Ways to control this:
 
-- `getTimeToLive`: đặt TTL. `TTL_NO_EXPIRATION_CONTROL` là không đặt hạn hữu hạn; `TTL_DONT_CACHE` là không cache.
-- `needsReload`: cho biết bundle cần tải lại khi TTL đã hết, ví dụ dựa trên file last-modified hoặc resource version.
-- `ResourceBundle.clearCache()` / overload có `ClassLoader`: xóa cache trong phạm vi được mô tả bởi API; tránh xem đây là thao tác cập nhật riêng một key.
-- **Cache riêng ở repository/service**: hữu ích cho DB/HTTP với batch fetch, asynchronous refresh, circuit breaker và metric.
+- `getTimeToLive`: sets TTL. `TTL_NO_EXPIRATION_CONTROL` sets no finite limit; `TTL_DONT_CACHE` disables caching.
+- `needsReload`: indicates whether the bundle should reload once TTL expires, e.g., based on file last-modified or resource version.
+- `ResourceBundle.clearCache()` / `ClassLoader` overload: clears caches within API-documented scope; avoid treating it as a single-key update operation.
+- **Dedicated repository/service cache**: useful for DB/HTTP with batch fetching, asynchronous refresh, circuit breakers, and metrics.
 
-Trong production, `TTL_DONT_CACHE` có thể biến **mỗi lần lấy bundle** thành nhiều lượt truy cập disk/DB/network cho các candidate locales. Nếu ứng dụng gọi `getBundle` cho từng UI label, chi phí càng đáng chú ý. Tổ chức một nơi lấy/cached bundle theo request/UI view có thể hữu ích, nhưng phải có cơ chế invalidation phù hợp.
+In production, `TTL_DONT_CACHE` can turn **every bundle fetch** into multiple disk/DB/network accesses across candidate locales. If the application calls `getBundle` per UI label, the cost becomes significant. Fetching/caching the bundle once per request/UI view helps, provided an appropriate invalidation mechanism exists.
 
-### 8.2. getTimeToLive dương không đồng nghĩa reload mỗi lần hết hạn
+### 8.2. Positive `getTimeToLive` Does Not Mean Reloading on Every Expiration
 
-Khi một cached bundle hết TTL, hệ thống có thể gọi `needsReload(...)` để quyết định source có thay đổi không. Nếu không cần reload, cache có thể tiếp tục dùng bundle cũ theo contract. Vì vậy nếu dữ liệu lấy từ HTTP/DB, `needsReload` phải dùng tiêu chí thay đổi **thực sự đáng tin** (version, ETag, lastModified phù hợp), thay vì luôn giả định “TTL hết = data mới”.
+When a cached bundle's TTL expires, the system can call `needsReload(...)` to check whether the source changed. If reload is unnecessary, the cache can keep using the old bundle per contract. Thus for HTTP/DB data, `needsReload` must use a **genuinely reliable** change criterion (version, ETag, appropriate lastModified) instead of assuming "TTL expired = new data".
 
-Phải kiểm thử trạng thái **file thiếu**, **file mới xuất hiện**, **file bị xóa**, **cập nhật đồng thời** và **negative caching**. ResourceBundle có thể cache cả dấu hiệu “bundle không tồn tại” theo quy tắc TTL; ví dụ dữ liệu vừa được dịch mới có thể không xuất hiện ngay nếu chưa hết hạn cache.
+Test states including **missing file**, **newly added file**, **deleted file**, **concurrent updates**, and **negative caching**. ResourceBundle can also cache "bundle does not exist" markers under TTL rules; for instance, newly added translations may not appear immediately until cache expiry.
 
-### 8.3. Thread safety và tính nguyên tử của snapshot
+### 8.3. Thread Safety and Snapshot Atomicity
 
-`ResourceBundle` có thể được truy cập đồng thời. `DataBundle` trong demo dùng `Map.copyOf` để giữ data bất biến sau khi tạo. `DiskControl` giữ `Path` bất biến và không lưu trạng thái mutable giữa các lần callback nên phù hợp với truy cập đồng thời ở mức ví dụ.
+`ResourceBundle` can be accessed concurrently. `DataBundle` in the demo uses `Map.copyOf` to keep data immutable once constructed. `DiskControl` holds an immutable `Path` and keeps no mutable state between callbacks, making it suitable for concurrent access at the example's scope.
 
-**Hợp đồng quan trọng:** nếu `Control` của bạn có fields mutable như HTTP client state, cache Maps hoặc counters, implementation phải thread-safe. API `ResourceBundle.getBundle` **không đồng bộ hóa mọi lời gọi callback của custom Control** cho bạn.
+**Important contract:** if your `Control` has mutable fields such as HTTP client state, cache Maps, or counters, the implementation must be thread-safe. `ResourceBundle.getBundle` **does not synchronize all custom Control callback invocations** for you.
 
-Với database/HTTP, hãy tạo snapshot nhất quán: không để một bundle load nửa dữ liệu phiên bản A, nửa phiên bản B. Dùng versioned snapshot, transaction phù hợp hoặc atomic replacement. Nếu reload thất bại, không thay bản dịch tốt trước đó bằng Map rỗng trừ khi có chính sách rõ ràng.
+With databases/HTTP, build consistent snapshots: never let a bundle load half of version A and half of version B. Use versioned snapshots, proper transactions, or atomic replacement. If a reload fails, do not replace a previous good translation with an empty Map unless explicitly intended by policy.
 
-## 9. Ranh giới lớn từ Java 9+: named modules không dùng Control như classpath
+## 9. Major Boundary Since Java 9+: Named Modules Do Not Use Control Like Classpath
 
-**Điểm rất quan trọng khi học API này ở Java hiện đại:**
+**Crucial point when learning this API in modern Java:**
 
-`ResourceBundle.Control` vẫn được hỗ trợ **cho caller chạy trong unnamed module/classpath**, như ví dụ `CustomBundleDemo` ở trên. Nhưng khi **caller thuộc named module**, các overload `ResourceBundle.getBundle(..., ResourceBundle.Control)` **không được hỗ trợ** và có thể ném `UnsupportedOperationException`. Không chuyển nguyên ví dụ Control vào `module-info.java` và giả định nó sẽ hoạt động.
+`ResourceBundle.Control` remains supported **for callers running in the unnamed module/classpath**, as in `CustomBundleDemo` above. However, when the **caller belongs to a named module**, the `ResourceBundle.getBundle(..., ResourceBundle.Control)` overloads **are unsupported** and throw `UnsupportedOperationException`. Do not drop the Control example into `module-info.java` and assume it will work.
 
-Đối với named modules, Java cung cấp **`java.util.spi.ResourceBundleProvider`**. Đây không phải một API lỗi thời thay cho ResourceBundle; đó là cách mở rộng đúng khi dùng JPMS.
+For named modules, Java provides **`java.util.spi.ResourceBundleProvider`**. This is not an obsolete replacement for ResourceBundle; it is the proper extension mechanism under JPMS.
 
-| Mục | Unnamed module / classpath | Named module |
+| Aspect | Unnamed Module / Classpath | Named Module |
 | --- | --- | --- |
-| Nguồn tùy biến | `ResourceBundle.Control.newBundle` | `ResourceBundleProvider.getBundle` |
-| Chọn địa điểm tìm | `getFormats`/`toBundleName`/`newBundle` | Code provider hoặc `AbstractResourceBundleProvider` |
-| Công bố loader | Truyền `control` vào `getBundle` | `module-info.java` dùng `uses` và `provides` |
-| Có thể đọc file/DB/API tùy biến? | Có, do Control triển khai | Có, do provider triển khai |
-| Cache/fallback | TTL/callbacks của Control | Thiết kế theo hợp đồng provider và ResourceBundle được dùng |
-| Tránh nhầm lẫn | Không dùng Control overload trong caller named module | Không dùng `ResourceBundleControlProvider` để thay `ResourceBundleProvider` |
+| Custom source | `ResourceBundle.Control.newBundle` | `ResourceBundleProvider.getBundle` |
+| Search location | `getFormats`/`toBundleName`/`newBundle` | Provider code or `AbstractResourceBundleProvider` |
+| Exposing loader | Pass `control` to `getBundle` | `module-info.java` uses `uses` and `provides` |
+| Can read custom files/DB/API? | Yes, implemented by Control | Yes, implemented by provider |
+| Caching/fallback | Control TTL/callbacks | Designed per provider and ResourceBundle contract |
+| Avoid confusion | Do not use Control overloads in named callers | Do not use `ResourceBundleControlProvider` instead of `ResourceBundleProvider` |
 
-`ResourceBundleControlProvider` là một SPI khác, dùng để cung cấp Control cho một số `getBundle` overload không truyền Control ở ứng dụng classpath; **nó bị bỏ qua trong named modules**. Đừng nhầm hai interfaces này.
+`ResourceBundleControlProvider` is a separate SPI used to supply a Control for no-Control `getBundle` overloads in classpath apps; **it is ignored in named modules**. Do not confuse the two interfaces.
 
-## 10. Ví dụ named module hoàn chỉnh với ResourceBundleProvider
+## 10. Complete Named-Module Example with ResourceBundleProvider
 
-Ví dụ này sử dụng một **provider in-memory** để tập trung vào đăng ký service và lookup trong named module. Sau đó bạn có thể thay phần xây `ListResourceBundle` bằng code đọc từ file/DB; xem mục 11.
+This example uses an **in-memory provider** to focus on service registration and lookup inside a named module. Afterward, you can replace the `ListResourceBundle` construction with file/DB reading code; see Section 11.
 
-Cấu trúc dự án:
+Project layout:
 
 ~~~text
 module-demo/
@@ -565,7 +565,7 @@ module-demo/
 
 ### 10.1. module-info.java
 
-Tệp `src/app.i18n/module-info.java`:
+File `src/app.i18n/module-info.java`:
 
 ~~~java
 module app.i18n {
@@ -574,11 +574,11 @@ module app.i18n {
 }
 ~~~
 
-`uses` chỉ ra caller module tiêu thụ service, `provides` đăng ký implementation. Ở đây cả consumer và provider ở **cùng named module** cho ví dụ đơn giản. Trong ứng dụng lớn có thể tách module định nghĩa SPI, provider module và consumer module với `requires`/visibility phù hợp.
+`uses` declares that the caller module consumes the service; `provides` registers the implementation. Here both consumer and provider sit in **the same named module** for simplicity. Larger apps can separate the SPI module, provider modules, and consumer modules with appropriate `requires`/visibility.
 
-### 10.2. Tạo SPI có tên theo convention
+### 10.2. Creating the SPI Named per Convention
 
-Tệp `src/app.i18n/demo/spi/MessagesProvider.java`:
+File `src/app.i18n/demo/spi/MessagesProvider.java`:
 
 ~~~java
 package demo.spi;
@@ -586,11 +586,11 @@ package demo.spi;
 public interface MessagesProvider extends java.util.spi.ResourceBundleProvider {}
 ~~~
 
-Theo contract `ResourceBundleProvider`, khi base name là `demo.Messages`, kiểu SPI được mong đợi có tên `demo.spi.MessagesProvider` — **package của base name + ".spi." + tên đơn giản + "Provider"**. Nên tuân thủ đúng tên này, không đặt service interface tùy ý rồi kỳ vọng `ResourceBundle.getBundle` tự tìm thấy.
+Per the `ResourceBundleProvider` contract, when base name is `demo.Messages`, the expected SPI type name is `demo.spi.MessagesProvider` — **base name's package + ".spi." + simple name + "Provider"**. Follow this exact naming convention rather than picking an arbitrary service interface name and expecting `ResourceBundle.getBundle` to find it.
 
-### 10.3. Cung cấp ResourceBundle bằng provider
+### 10.3. Providing the ResourceBundle via Provider
 
-Tệp `src/app.i18n/demo/internal/EnvMessagesProvider.java`:
+File `src/app.i18n/demo/internal/EnvMessagesProvider.java`:
 
 ~~~java
 package demo.internal;
@@ -622,13 +622,13 @@ public final class EnvMessagesProvider implements MessagesProvider {
 }
 ~~~
 
-Provider trả `null` cho locale candidate nó không cung cấp; ResourceBundle lookup có thể tiếp tục với candidates khác. Class được đăng ký trong `module-info.java`, không cần caller tự gọi constructor.
+The provider returns `null` for candidate locales it does not supply; ResourceBundle lookup can continue with other candidates. The class is registered in `module-info.java`, so callers never instantiate it directly.
 
-Ví dụ provider trả một `ListResourceBundle` nhỏ; **đây không phải loader đọc file ngoài**. Mục tiêu của ví dụ thứ hai là chứng minh cấu hình JPMS thay vì cố sử dụng `Control` sai môi trường. Để đưa dữ liệu từ nguồn tùy biến thật, thay nguồn của `getContents` bằng repository snapshot đã kiểm soát, hoặc trả về `DataBundle` phù hợp trong provider.
+The example provider returns a small `ListResourceBundle`; **this is not an external-file loader**. The second example aims to demonstrate JPMS configuration rather than misusing `Control` in the wrong environment. To supply data from a real custom source, back `getContents` with a controlled repository snapshot, or return an appropriate `DataBundle` from the provider.
 
-### 10.4. Caller dùng getBundle mà không truyền Control
+### 10.4. Caller Using getBundle Without Passing Control
 
-Tệp `src/app.i18n/demo/Main.java`:
+File `src/app.i18n/demo/Main.java`:
 
 ~~~java
 package demo;
@@ -648,11 +648,11 @@ public final class Main {
 }
 ~~~
 
-Các class trên **chạy được** trên Java 17+ và không cần dependency ngoài. Khác với ví dụ `CustomBundleDemo`, caller này **không truyền `ResourceBundle.Control`**.
+These classes are **runnable** on Java 17+ with no external dependencies. Unlike `CustomBundleDemo`, this caller **does not pass `ResourceBundle.Control`**.
 
-### 10.5. Biên dịch và chạy named module
+### 10.5. Compiling and Running the Named Module
 
-Đứng tại thư mục `module-demo`.
+From the `module-demo` directory.
 
 Linux/macOS Bash:
 
@@ -666,38 +666,38 @@ Windows PowerShell:
 New-Item -ItemType Directory -Force out | Out-Null
 ~~~
 
-Sau đó chạy `javac` với module source path và chỉ rõ cả bốn files:
+Then run `javac` with module source path specifying all four files:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -d out --module-source-path src src/app.i18n/module-info.java src/app.i18n/demo/spi/MessagesProvider.java src/app.i18n/demo/internal/EnvMessagesProvider.java src/app.i18n/demo/Main.java
 java --module-path out -m app.i18n/demo.Main
 ~~~
 
-**Stdout chính xác**, đã được biên dịch/chạy trên OpenJDK 24 với `--release 17`:
+**Exact stdout**, compiled/run on OpenJDK 24 with `--release 17`:
 
 ~~~text
 named-vi=Xin chào
 named-fr-root=Hello
 ~~~
 
-Caller yêu cầu `vi-VN` nhưng provider chỉ cung cấp `vi` và `ROOT`, nên nhận `Xin chào`. Caller yêu cầu `fr-FR` nhưng không có tiếng Pháp, nên rơi về root `Hello`.
+The caller requested `vi-VN` while the provider only supplies `vi` and `ROOT`, so it receives `Xin chào`. The caller requested `fr-FR` with no French available, so it falls back to root `Hello`.
 
-**Quan trọng:** ví dụ này dùng provider để bảo đảm tên service, `uses`/`provides` và lookup đúng trong JPMS. Nếu dự án hiện đang chạy trên classpath, không bắt buộc phải chuyển sang named module chỉ để đọc external translation; lựa chọn dựa trên kiến trúc triển khai thực tế.
+**Important:** this example uses a provider to show proper service naming, `uses`/`provides`, and JPMS lookup. If your project currently runs on the classpath, you do not have to migrate to named modules just to read external translations; choose based on your actual deployment architecture.
 
-## 11. Đưa database, JSON hoặc API vào bundle
+## 11. Integrating Databases, JSON, or APIs into Bundles
 
-Khi thay nguồn đĩa bằng nguồn khác, phần giao diện `ResourceBundle` không thay đổi. Có thể hình dung pipeline:
+When replacing disk files with another source, the `ResourceBundle` interface stays the same. Visualize the pipeline:
 
 ~~~text
 Locale + baseName
       |
       v
-Custom Control (classpath) hoặc ResourceBundleProvider (module)
+Custom Control (classpath) or ResourceBundleProvider (module)
       |
       v
 Repository.load(locale)
       |
-      +--> file JSON/XML
+      +--> JSON/XML file
       +--> database query
       +--> configuration service/HTTP API
       +--> in-memory snapshot
@@ -711,7 +711,7 @@ DataBundle -> getString(key)
 
 ### 11.1. Database
 
-Một repository có thể truy vấn bảng:
+A repository might query a table:
 
 | bundle_name | locale_tag | key | value | version |
 | --- | --- | --- | --- | --- |
@@ -719,161 +719,161 @@ Một repository có thể truy vấn bảng:
 | demo.messages | en | greeting | Hi | 4 |
 | demo.messages | root | shared | from-root | 2 |
 
-Đây là **bảng minh họa schema**, không cần tạo database để chạy demo.
+This is an **illustrative schema table**; no database is needed to run the demo.
 
-Nên dùng **parameterized queries**, connection pool, timeout, batch fetch toàn bộ locale snapshot và transaction consistency; không query database **mỗi lần** gọi `handleGetObject`. Nếu `handleGetObject` có side effects hoặc làm I/O, một thao tác lấy key có thể gây nhiều roundtrips và khó kiểm soát độ trễ.
+Use **parameterized queries**, connection pooling, timeouts, batch fetching of full locale snapshots, and transaction consistency; do not query the database **on every** `handleGetObject` call. If `handleGetObject` has side effects or performs I/O, fetching keys can trigger many round trips and unpredictable latency.
 
-Thực hành tốt: provider/control lấy dữ liệu một lần theo baseName + candidate locale, tạo **Map snapshot** rồi đưa vào `DataBundle`. Với nhiều request đồng thời cần bảo đảm cache và snapshot thread-safe.
+Best practice: have the provider/control fetch data once per `baseName` + candidate locale, build a **Map snapshot**, and wrap it in `DataBundle`. Under concurrent requests, ensure caches and snapshots are thread-safe.
 
 ### 11.2. JSON/XML
 
-Khi đọc JSON hay XML, dùng parser phù hợp và bảo vệ trước dữ liệu không tin cậy, giới hạn kích thước file, depth và số key. Parser XML cần cấu hình **ngăn external entity/XXE** theo API parser được chọn. Dùng `Properties.loadFromXML` cũng là lựa chọn có format riêng khi nguồn là XML properties đúng định dạng được hỗ trợ.
+When reading JSON or XML, use a proper parser and guard against untrusted input by bounding file size, nesting depth, and key count. XML parsers must be configured to **prevent external entities/XXE** per the chosen parser API. `Properties.loadFromXML` is also an option with its own format when the source uses supported XML properties formatting.
 
-Tuy nhiên **không được ép JSON tùy ý vào `Properties.load(Reader)`** như trong demo: code đó chỉ hiểu grammar properties. Sau parse, chuyển key/value thành Map và kiểm tra tất cả key là string, value có kiểu đúng và không rỗng nếu nghiệp vụ quy định.
+However, **do not force arbitrary JSON into `Properties.load(Reader)`** as in the demo: that code only understands properties grammar. After parsing, convert keys/values into a Map and verify all keys are strings, values have the expected type, and required fields are non-empty per business rules.
 
 ### 11.3. HTTP/CMS
 
-Remote service cần:
+Remote services need:
 
-- Connection/read timeouts; không để một prompt UI bị block vô hạn do network.
-- Cache version/ETag; TTL và stale-on-error policy rõ ràng.
-- Retry có giới hạn và backoff; không nhân request vô hạn khi lỗi.
-- TLS/certificate validation, authentication, secrets handling, authorization.
-- Bảo vệ dữ liệu translated text trước injection ở bước **rendering** (HTML, SQL, log format), vì nội dung dịch cũng có thể do nguồn ngoài cung cấp.
-- Versioned snapshots để tránh nửa nội dung locale version A và nửa version B.
+- Connection/read timeouts; never let a UI prompt block indefinitely on network I/O.
+- Version/ETag caching; explicit TTL and stale-on-error policies.
+- Bounded retries with backoff; never amplify failures infinitely.
+- TLS/certificate validation, authentication, secrets handling, and authorization.
+- Output escaping/encoding of translated text during **rendering** (HTML, SQL, log formatting), as translated strings may come from external sources.
+- Versioned snapshots to prevent half of a locale coming from version A and half from version B.
 
-Nếu không cần giao diện `ResourceBundle`, một typed localization service riêng cũng có thể phù hợp hơn. Không buộc mọi nguồn dữ liệu động phải đi qua `ResourceBundle` bằng mọi giá.
+If you do not need the `ResourceBundle` interface, a dedicated typed localization service may fit better. Do not force every dynamic data source through `ResourceBundle` at all costs.
 
-## 12. Những điểm tinh tế khi thiết kế fallback
+## 12. Subtle Details When Designing Fallback
 
-### 12.1. Fallback locale không giống parent fallback
+### 12.1. Fallback Locale Differs from Parent Fallback
 
-Trong demo chính, `getFallbackLocale(...) == null` nghĩa **không thử locale mặc định của JVM** nếu target không tìm được. Nhưng root `messages.txt` vẫn có thể tham gia candidate chain, và key `shared` vẫn đến từ parent bundle.
+In the main demo, `getFallbackLocale(...) == null` means **do not try the JVM default locale** if the target is missing. Yet root `messages.txt` can still participate in the candidate chain, and key `shared` still comes from the parent bundle.
 
-Nếu muốn chính sách “thiếu tiếng Việt thì hiện tiếng Anh” thay vì root, có thể thiết kế fallback riêng, nhưng phải quyết định **ở cấp bundle** hay **ở cấp key**. Tránh việc mỗi màn hình/locale ngầm dùng một logic khác nhau mà người dùng không thể dự đoán.
+If you want a policy like "missing Vietnamese falls back to English" rather than root, you can design a custom fallback, but you must decide whether it applies **at the bundle level** or **at the key level**. Avoid having different screens/locales implicitly follow different rules that users cannot predict.
 
-### 12.2. Missing locale và missing key là hai loại lỗi
+### 12.2. Missing Locale and Missing Key Are Two Distinct Conditions
 
-- **Missing locale variant:** `newBundle` trả `null` cho candidate ấy; Java thử candidate khác.
-- **Missing key:** bundle tìm thấy nhưng key không tồn tại; Java thử parent keys rồi ném `MissingResourceException` nếu không tìm được.
-- **Missing all bundles:** `ResourceBundle.getBundle` ném `MissingResourceException` ở factory step.
+- **Missing locale variant:** `newBundle` returns `null` for that candidate; Java tries the next candidate.
+- **Missing key:** a bundle is found, but the key is absent; Java checks parent keys and throws `MissingResourceException` if still not found.
+- **Missing all bundles:** `ResourceBundle.getBundle` throws `MissingResourceException` at the factory step.
 
-Đừng kiểm tra `getLocale() == requestedLocale` như điều kiện thành công tuyệt đối, vì một fallback hợp lệ có thể trả locale cha. Với nội dung yêu cầu đúng ngôn ngữ không được fallback, hãy xây policy kiểm tra `getLocale()` có nằm trong tập locales được cho phép hay không.
+Do not check `getLocale() == requestedLocale` as an absolute success condition, because valid fallback can return a parent locale. For content requiring an exact language with no fallback, write a policy checking whether `getLocale()` is within the permitted locale set.
 
-### 12.3. Mỗi key có thể đến từ nhiều nguồn trong parent chain
+### 12.3. Keys May Come from Multiple Sources in the Parent Chain
 
-Một bundle `vi` chỉ override `greeting`, còn `shared` đến từ root. Đây là thiết kế phổ biến giúp giảm trùng lặp chuỗi dịch, nhưng có thể khiến UI hiển thị **trộn ngôn ngữ** nếu thiếu keys. Trong production, nên có kiểm thử completeness per locale hoặc cảnh báo khi fallback dùng cho key user-facing quan trọng.
+A `vi` bundle might only override `greeting`, while `shared` comes from root. This common design avoids duplicating strings, but can produce **mixed-language UIs** if keys are missing. In production, add per-locale completeness tests or warn when fallback is used for critical user-facing keys.
 
-### 12.4. Key enumeration có tính cả parent
+### 12.4. Key Enumeration Includes Parents
 
-Nếu tự subclass `ResourceBundle` mà chỉ liệt kê Map cục bộ trong `getKeys()`, các chương trình gọi `getKeys` hoặc `keySet` có thể bỏ sót key được kế thừa. Mẫu dùng `getKeys() = Collections.enumeration(keySet())` kết hợp override `handleKeySet()` như `DataBundle` sẽ bao gồm parent keys theo contract.
+If a custom `ResourceBundle` subclass enumerates only the local Map in `getKeys()`, callers using `getKeys` or `keySet` will miss inherited keys. The pattern `getKeys() = Collections.enumeration(keySet())` paired with overriding `handleKeySet()` as in `DataBundle` includes parent keys per contract.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân | Cách kiểm tra/sửa |
+| Symptom | Cause | Check / Fix |
 | --- | --- | --- |
-| `MissingResourceException` dù file tồn tại | Sai baseName/locale/path hoặc cấu hình loader | In/tracing tên resource từ `toBundleName/toResourceName`, kiểm tra actual directory |
-| Bundle không thấy file ngoài JAR | Loader mặc định chỉ tìm classpath/module resources | Dùng Control.newBundle (classpath) hoặc provider (module) |
-| `Control` ném `UnsupportedOperationException` | Gọi overload có Control từ **named module** | Chuyển sang `ResourceBundleProvider` và `uses/provides` |
-| File tiếng Việt bị lỗi encoding | Dùng sai overload parser hoặc charset không xác định | `Files.newBufferedReader(..., UTF_8)` + `Properties.load(Reader)` |
-| Sau khi sửa file vẫn đọc text cũ | ResourceBundle cache còn hiệu lực hoặc instance cũ được giữ | Xem TTL/needsReload/clearCache; lấy instance mới |
-| Thay đổi file mà mỗi request chậm | `TTL_DONT_CACHE` trong production, quá nhiều I/O | Thiết kế TTL hợp lý và cache snapshots |
-| Dữ liệu tiếng Pháp nhận tiếng Anh/root | Fallback/candidate policy cho phép | Kiểm tra `getLocale()`, giới hạn fallback theo nghiệp vụ |
-| Key thiếu dù locale hợp lệ | Key vắng mặt cả trong local và parent | Báo `MissingResourceException` đúng; completeness tests |
-| `getKeys()` thiếu parent keys | Subclass chỉ duyệt Map local | Dùng `keySet()` kết hợp `handleKeySet()` như ví dụ |
-| JSON loader không đọc được file | Dùng `Properties.load` cho JSON không cùng grammar | Dùng JSON parser đúng |
-| Dữ liệu hiện ngôn ngữ bất nhất giữa requests | Nguồn thay đổi nhiều lần hoặc cache snapshot không nhất quán | Versioning, atomic snapshot, cache update đồng bộ |
-| Hai processor/service ghi translation trùng key | Conflict trong dữ liệu nguồn | Validation unique keys và quy tắc precedence |
-| `newBundle` làm treo UI | I/O remote/blocking trong bundle lookup | Timeout, caching, prefetch và asynchronous refresh |
-| Tên đường dẫn vượt thư mục cho phép | BaseName/locale/path bị xây từ dữ liệu không tin cậy | Whitelist, resolve/normalize, filesystem permissions, symlink rules |
-| Test pass trên máy dev nhưng fail trong CI | Mặc định locale hoặc file path khác | Temp directory, explicit Locale, tắt default fallback trong fixture |
-| Named module không thấy provider | Sai SPI naming convention, thiếu `uses`/`provides` | Kiểm tra `module-info.java`, service type name và module path |
+| `MissingResourceException` even though file exists | Wrong `baseName`/locale/path or loader config | Print/trace resource names from `toBundleName/toResourceName`; inspect actual directory |
+| Bundle cannot see files outside JAR | Default loader searches only classpath/module resources | Use `Control.newBundle` (classpath) or provider (module) |
+| `Control` throws `UnsupportedOperationException` | Calling Control overload from a **named module** | Switch to `ResourceBundleProvider` and `uses/provides` |
+| Vietnamese file has corrupted encoding | Wrong parser overload or unspecified charset | `Files.newBufferedReader(..., UTF_8)` + `Properties.load(Reader)` |
+| Still reading old text after editing file | ResourceBundle cache still valid or old instance retained | Check TTL/`needsReload`/`clearCache`; fetch a new instance |
+| Editing file works, but every request is slow | `TTL_DONT_CACHE` in production causing excessive I/O | Design reasonable TTLs and cached snapshots |
+| French lookup receives English/root | Allowed by fallback/candidate policy | Check `getLocale()`; restrict fallback per business rules |
+| Key missing despite valid locale | Key absent in both local and parent bundles | Throw `MissingResourceException` properly; write completeness tests |
+| `getKeys()` omits parent keys | Subclass iterates only local Map | Use `keySet()` combined with `handleKeySet()` as shown |
+| JSON loader fails to parse file | Using `Properties.load` for non-properties JSON grammar | Use a proper JSON parser |
+| Inconsistent language across requests | Source modified mid-flight or inconsistent snapshot cache | Versioning, atomic snapshots, synchronized cache updates |
+| Two processors/services write duplicate translation keys | Conflict in source data | Validate unique keys and precedence rules |
+| `newBundle` hangs the UI | Blocking remote I/O inside bundle lookup | Timeouts, caching, prefetching, and asynchronous refresh |
+| Path escapes allowed directory | `baseName`/locale/path built from untrusted input | Allowlisting, resolve/normalize, filesystem permissions, symlink rules |
+| Tests pass on dev machine but fail in CI | Different default locale or file paths | Temp directories, explicit Locales, disable default fallback in fixtures |
+| Named module cannot find provider | Wrong SPI naming convention or missing `uses`/`provides` | Check `module-info.java`, service type name, and module path |
 
-## 14. Checklist kiểm thử ResourceBundle từ nguồn tùy biến
+## 14. Testing Checklist for Custom-Source ResourceBundles
 
-Một test tốt không chỉ kiểm tra một `getString` thành công:
+A good test checks more than a single successful `getString`:
 
-1. **Locale gần nhất:** target `vi-VN` chọn `vi` khi không có `vi_VN`.
-2. **Parent fallback:** key không có trong `vi` lấy được từ root.
-3. **Không có locale cụ thể:** `fr-FR` rơi về root nếu được phép.
-4. **No default-locale fallback:** dùng `getFallbackLocale(...)=null` để test không phụ thuộc máy CI.
-5. **Hot update:** thay dữ liệu và assert một lần `getBundle` mới thấy cập nhật theo TTL.
-6. **Old snapshot:** instance bundle lấy trước cập nhật không nhất thiết tự đổi.
-7. **Missing key:** xác nhận `MissingResourceException`; không âm thầm trả `""`.
-8. **Missing all resources:** xác nhận factory ném `MissingResourceException` khi không có root/locale phù hợp.
-9. **Unicode UTF-8:** ký tự tiếng Việt và dấu hiển thị đúng.
-10. **Thread safety:** nhiều threads lookup cùng snapshot không gây data race hoặc Map bị thay ngầm.
-11. **Source outage:** file/DB/HTTP unavailable, timeout, retry và stale/fail policy rõ.
-12. **JPMS smoke test:** compile/run named module và service provider thay vì giả định Control luôn dùng được.
-13. **Security:** đường dẫn, giới hạn số key/kích thước, schema và quyền file.
-14. **Performance:** đo lượng I/O thực tế khi cache hết TTL.
+1. **Closest locale:** target `vi-VN` selects `vi` when `vi_VN` is absent.
+2. **Parent fallback:** key missing in `vi` resolves from root.
+3. **No specific locale:** `fr-FR` falls back to root if permitted.
+4. **No default-locale fallback:** `getFallbackLocale(...)=null` keeps tests independent of CI machines.
+5. **Hot update:** modify data and assert a fresh `getBundle` sees the update per TTL.
+6. **Old snapshot:** bundle instances acquired before update do not automatically change.
+7. **Missing key:** verify `MissingResourceException`; do not silently return `""`.
+8. **Missing all resources:** verify the factory throws `MissingResourceException` when no root/locale matches.
+9. **UTF-8 Unicode:** Vietnamese characters and diacritics display accurately.
+10. **Thread safety:** concurrent lookups on the same snapshot cause no data races or hidden Map mutations.
+11. **Source outage:** file/DB/HTTP unavailability, timeouts, retries, and explicit stale/fail policies.
+12. **JPMS smoke test:** compile/run named module and service provider rather than assuming Control always works.
+13. **Security:** path handling, key-count/size limits, schema validation, and file permissions.
+14. **Performance:** measure actual I/O when caches expire.
 
-Trong demo chính, các assertions tự động kiểm tra mục (1)–(5), (7) và một số kết quả liên quan; bài named module kiểm tra cơ chế (12). Những mục còn lại là test mở rộng cho hệ thống thực, không ngầm khẳng định đã được demo kiểm tra toàn bộ.
+In the main demo, automated assertions verify items (1)–(5), (7), and related outcomes; the named-module exercise verifies mechanism (12). The remaining items are extended tests for production systems and are not implicitly claimed as covered by the demo.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-**Câu 1.** Tại sao không đơn giản gọi `ResourceBundle.getBundle(...)` mặc định để đọc file trong thư mục cấu hình ngoài JAR?
+**Question 1.** Why can't you simply call default `ResourceBundle.getBundle(...)` to read files from a config directory outside the JAR?
 
-**Đáp án:** Loader mặc định tìm resource bundle class/properties theo classpath/module search strategy; nó không tự biết một thư mục ngoài, tên file và định dạng tùy biến của bạn. Cần tích hợp loader hợp lệ hoặc repository/provider.
+**Answer:** The default loader searches class/properties resource bundles via classpath/module strategies; it does not automatically know about your external directory, filenames, or custom formats. You need an appropriate loader or repository/provider integration.
 
-**Câu 2.** `ResourceBundle.Control.newBundle` trả `null` có luôn nghĩa ứng dụng lỗi không?
+**Question 2.** Does `ResourceBundle.Control.newBundle` returning `null` always mean an application error?
 
-**Đáp án:** Không. Nó thường có nghĩa bundle **không tồn tại cho một candidate locale/format**, cho phép Java thử locale khác. Lỗi nguồn hiện hữu nhưng bị hỏng nên được phân biệt rõ.
+**Answer:** No. It normally means a bundle **does not exist for a candidate locale/format**, allowing Java to try other locales. Errors on an existing but malformed source should be distinguished explicitly.
 
-**Câu 3.** `getFallbackLocale(...) == null` có khiến `vi-VN` không dùng được `vi` và root nữa không?
+**Question 3.** Does `getFallbackLocale(...) == null` prevent `vi-VN` from using `vi` and root?
 
-**Đáp án:** Không. Nó tắt thử **default JVM locale**, không tắt candidate/parent chain.
+**Answer:** No. It disables trying the **JVM default locale**, not the candidate/parent chain.
 
-**Câu 4.** Vì sao `vi.getString("shared")` trả `from-root`?
+**Question 4.** Why does `vi.getString("shared")` return `from-root`?
 
-**Đáp án:** `vi` chỉ có key `greeting`, còn root có `shared`. Khi key không tìm thấy trong locale bundle, ResourceBundle tìm đến parent.
+**Answer:** `vi` only has key `greeting`, while root has `shared`. When a key is missing in the locale bundle, ResourceBundle searches the parent.
 
-**Câu 5.** `getBundle` đã trả một bundle, vì sao `getLocale()` có thể là `vi` trong khi yêu cầu `vi-VN`?
+**Question 5.** `getBundle` returned a bundle; why can `getLocale()` be `vi` when `vi-VN` was requested?
 
-**Đáp án:** Vì không có bundle cụ thể `vi-VN`, nên chọn candidate `vi`; `getLocale()` cho biết locale **thực sự được chọn**.
+**Answer:** Because no specific `vi-VN` bundle existed, candidate `vi` was selected; `getLocale()` reports the **actually selected** locale.
 
-**Câu 6.** Vì sao trong demo cập nhật file xong phải gọi `getBundle` lần nữa?
+**Question 6.** Why did the demo have to call `getBundle` again after updating the file?
 
-**Đáp án:** Bundle cũ là snapshot bất biến; `TTL_DONT_CACHE` khiến lần lookup mới đọc file mới, không sửa instance đã có.
+**Answer:** The old bundle is an immutable snapshot; `TTL_DONT_CACHE` makes the new lookup read the updated file rather than mutating existing instances.
 
-**Câu 7.** Tại sao không dùng `TTL_DONT_CACHE` trong mọi ứng dụng dịch từ database?
+**Question 7.** Why shouldn't `TTL_DONT_CACHE` be used in every database-backed translation app?
 
-**Đáp án:** Mỗi lần lấy bundle có thể gây nhiều database queries/remote calls, tạo latency và tải. Production nên có caching và refresh phù hợp.
+**Answer:** Every bundle fetch can trigger multiple database queries or remote calls, adding latency and load. Production systems need appropriate caching and refresh strategies.
 
-**Câu 8.** Ứng dụng đã chuyển sang JPMS named module có thể tiếp tục gọi `getBundle(baseName, locale, control)` không?
+**Question 8.** Can an application migrated to a JPMS named module keep calling `getBundle(baseName, locale, control)`?
 
-**Đáp án:** Không. Các overload có `ResourceBundle.Control` không hỗ trợ caller named module; dùng `ResourceBundleProvider` với service registration.
+**Answer:** No. Overloads accepting `ResourceBundle.Control` do not support named-module callers; use `ResourceBundleProvider` with service registration.
 
-**Câu 9.** `ResourceBundleProvider` thay thế việc dùng `ResourceBundle` hoàn toàn phải không?
+**Question 9.** Does `ResourceBundleProvider` replace using `ResourceBundle` altogether?
 
-**Đáp án:** Không. Nó là **cơ chế cung cấp ResourceBundle** cho modular lookup; consumer vẫn gọi `ResourceBundle.getBundle(...)` và `getString(...)`.
+**Answer:** No. It is the **mechanism that supplies ResourceBundles** for modular lookups; consumers still call `ResourceBundle.getBundle(...)` and `getString(...)`.
 
-**Câu 10.** Vì sao `Properties.load(InputStream)` không tương đương `Properties.load(Reader)` với file UTF-8?
+**Question 10.** Why isn't `Properties.load(InputStream)` equivalent to `Properties.load(Reader)` for UTF-8 files?
 
-**Đáp án:** Hai overload có quy tắc diễn giải bytes khác nhau. Để kiểm soát UTF-8, demo tạo `Reader` từ `Files.newBufferedReader(..., StandardCharsets.UTF_8)` rồi gọi `load(Reader)`.
+**Answer:** The two overloads have different byte-decoding rules. To enforce UTF-8, the demo creates a `Reader` via `Files.newBufferedReader(..., StandardCharsets.UTF_8)` and calls `load(Reader)`.
 
-### Bài tập thực hành
+### Hands-On Exercises
 
-1. Thêm file `messages_vi_VN.txt` với `greeting=Chào Việt Nam`; kiểm tra `getLocale()==vi-VN` khi target `vi-VN`.
-2. Bỏ file root; yêu cầu `fr-FR` và kiểm tra `MissingResourceException` (giữ `getFallbackLocale==null`).
-3. Thêm key `onlyEn` trong `messages_en.txt`; xác nhận `vi` **không** đọc được key này nếu không được fallback sang default locale.
-4. Chuyển `TTL_DONT_CACHE` thành TTL dương và triển khai `needsReload` dựa trên file modification/version, viết test cập nhật không quá nhanh để tránh filesystem timestamp granularity.
-5. Viết `JsonControl` hoặc named-module provider có repository đọc JSON đúng schema, tạo `DataBundle` bất biến.
-6. Thêm test khi file UTF-8 chứa dấu tiếng Việt, escape `\u` và dòng tiếp nối theo cú pháp Properties.
-7. Thử caller named module sử dụng overload có Control trong một bài test riêng; xác nhận `UnsupportedOperationException`, sau đó chuyển sang SPI hợp lệ.
-8. Thiết kế bảng translation DB gồm base name, locale tag, key, text, version; xây test cho snapshot atomic và cache invalidation.
+1. Add `messages_vi_VN.txt` with `greeting=Chào Việt Nam`; verify `getLocale()==vi-VN` for target `vi-VN`.
+2. Remove the root file; request `fr-FR` and verify `MissingResourceException` (keeping `getFallbackLocale==null`).
+3. Add key `onlyEn` in `messages_en.txt`; confirm `vi` **cannot** read this key unless fallback to default locale occurs.
+4. Change `TTL_DONT_CACHE` to a positive TTL and implement `needsReload` using file modification/version, writing an update test that avoids failing on filesystem timestamp granularity.
+5. Write a `JsonControl` or named-module provider backed by a repository parsing schema-validated JSON into an immutable `DataBundle`.
+6. Add tests for UTF-8 files with Vietnamese diacritics, `\u` escapes, and continuation lines per Properties syntax.
+7. Test a named-module caller invoking a `Control` overload in a separate test; confirm `UnsupportedOperationException`, then migrate to the valid SPI.
+8. Design a translation DB table with base name, locale tag, key, text, and version; build tests for atomic snapshots and cache invalidation.
 
-## 16. Tài liệu chính thức hiện hành
+## 16. Current Official Documentation
 
-- [Java SE 26 — ResourceBundle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): lookup, locale fallback, parent chain, cache và ranh giới named modules.
-- [Java SE 26 — ResourceBundle.Control](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html): `newBundle`, `getFormats`, `getCandidateLocales`, `getTimeToLive`, `needsReload` và cách tùy biến.
-- [Java SE 26 — ResourceBundleProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): SPI cho named modules, naming convention và `uses`/`provides`.
-- [Java SE 26 — AbstractResourceBundleProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/AbstractResourceBundleProvider.html): lớp cơ sở hỗ trợ provider cho resources ở module.
-- [Java SE 26 — ListResourceBundle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ListResourceBundle.html): lưu key/value trong Java class.
-- [Java SE 26 — PropertyResourceBundle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html): bundle dạng properties.
-- [Java SE 26 — Properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Properties.html): `load(Reader)` và cú pháp key/value.
-- [Java SE 26 — Locale](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): locale tags, language/region và default locale.
-- [Java SE 26 — Files](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): file I/O UTF-8, thư mục tạm và stream.
-- [Java SE 26 — ServiceLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): cơ chế provider cho modules.
+- [Java SE 26 — ResourceBundle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.html): lookup, locale fallback, parent chain, caching, and named-module boundaries.
+- [Java SE 26 — ResourceBundle.Control](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ResourceBundle.Control.html): `newBundle`, `getFormats`, `getCandidateLocales`, `getTimeToLive`, `needsReload`, and customization.
+- [Java SE 26 — ResourceBundleProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/ResourceBundleProvider.html): SPI for named modules, naming conventions, and `uses`/`provides`.
+- [Java SE 26 — AbstractResourceBundleProvider](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/spi/AbstractResourceBundleProvider.html): base helper class for module resource providers.
+- [Java SE 26 — ListResourceBundle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ListResourceBundle.html): storing key/value pairs in Java classes.
+- [Java SE 26 — PropertyResourceBundle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/PropertyResourceBundle.html): properties-backed bundles.
+- [Java SE 26 — Properties](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Properties.html): `load(Reader)` and key/value syntax.
+- [Java SE 26 — Locale](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): locale tags, language/region, and default locale.
+- [Java SE 26 — Files](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): UTF-8 file I/O, temp directories, and streams.
+- [Java SE 26 — ServiceLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): provider mechanism for modules.
 
-**Ghi nhớ:** `ResourceBundle` là **giao diện lấy thông điệp theo locale**, còn cách tạo bundle tùy nguồn có thể là `Control` trên **classpath/unnamed module** hoặc `ResourceBundleProvider` trong **named module**. Giữ parent/fallback rõ ràng, hiểu cache và snapshot, đọc text UTF-8 đúng charset, kiểm soát quyền nguồn, và kiểm thử các trường hợp missing key, refresh, locale fallback. Cả hai hướng trong bài đều sử dụng **API còn được hỗ trợ ở Java hiện đại**.
+**Takeaway:** `ResourceBundle` is the **interface for retrieving messages by locale**, while custom bundle sources can be plugged in via `Control` on the **classpath/unnamed module** or `ResourceBundleProvider` in **named modules**. Keep parent/fallback behavior clear, understand caching and snapshots, read UTF-8 text with explicit charsets, enforce source permissions, and test missing keys, refreshes, and locale fallbacks. Both approaches in this lesson use **APIs still supported in modern Java**.

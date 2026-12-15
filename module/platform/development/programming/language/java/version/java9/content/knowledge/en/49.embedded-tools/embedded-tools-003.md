@@ -1,46 +1,46 @@
-# JavaCompiler và StandardJavaFileManager trong dự án mô-đun (Java 9+)
+# `JavaCompiler` and `StandardJavaFileManager` in Modular Projects (Java 9+)
 
-## 1. Vì sao dự án có module cần cấu hình compiler khác?
+## 1. Why Do Modular Projects Require Different Compiler Configuration?
 
-Từ Java 9, **Java Platform Module System (JPMS)** cho phép khai báo một *named module* bằng `module-info.java`. Compiler phải biết nguồn của từng module, những module khác nó `requires` và vị trí ghi `.class`. Khi muốn thực hiện việc này **ngay trong một chương trình Java** (công cụ sinh mã, IDE, plugin build, bộ kiểm tra mã...), dùng **Java Compiler API** trong gói `javax.tools`.
+Since Java 9, the **Java Platform Module System (JPMS)** allows declaring a *named module* using `module-info.java`. The compiler must know where each module's sources reside, which other modules it `requires`, and where to write `.class` files. When you need to perform this **directly inside a Java program** (code generators, IDEs, build plugins, code checkers, etc.), use the **Java Compiler API** in the `javax.tools` package.
 
-Hai vai trò chính:
+Two primary roles:
 
-- `JavaCompiler`: công cụ thực hiện **biên dịch Java**. `ToolProvider.getSystemJavaCompiler()` lấy compiler của JDK đang chạy nếu có sẵn; `getTask(...)` tạo một tác vụ; `CompilationTask.call()` thực thi biên dịch và trả kết quả thành công/thất bại.
-- `StandardJavaFileManager`: quản lý vị trí các tệp nguồn, class, module và thư viện; chuyển `Path` thành `JavaFileObject`; cho compiler truy cập hệ thống tệp theo các vị trí chuẩn. File manager **không tự biên dịch**.
-- `DiagnosticCollector<JavaFileObject>`: nhận lỗi/cảnh báo có thông tin dòng, cột, nguồn và mô tả; thuận tiện cho IDE/build tool phản hồi người dùng.
+- `JavaCompiler`: the tool that performs **Java compilation**. `ToolProvider.getSystemJavaCompiler()` retrieves the running JDK's compiler if available; `getTask(...)` creates a task; `CompilationTask.call()` executes compilation and returns success/failure.
+- `StandardJavaFileManager`: manages the locations of source files, class files, modules, and libraries; converts `Path` instances into `JavaFileObject`; gives the compiler filesystem access across standard locations. The file manager **does not compile by itself**.
+- `DiagnosticCollector<JavaFileObject>`: collects errors/warnings with line, column, source, and message details; convenient for IDEs/build tools to report feedback to users.
 
-Các API này vẫn đang được hỗ trợ trên JDK hiện đại. `JavaCompiler` đã có từ Java 6; các khả năng cho *module-oriented locations* và `setLocationForModule` xuất hiện từ Java 9; overload `getJavaFileObjectsFromPaths(Collection<? extends Path>)` là cách gọi được khuyến nghị từ Java 13 trở lên. Bài này dùng **Java 17+** để tránh ví dụ đã lỗi thời nhưng vẫn làm rõ kiến thức mô-đun hóa khởi đầu ở Java 9.
+These APIs remain supported on modern JDKs. `JavaCompiler` has been available since Java 6; support for *module-oriented locations* and `setLocationForModule` arrived in Java 9; the `getJavaFileObjectsFromPaths(Collection<? extends Path>)` overload has been the recommended call since Java 13. This article uses **Java 17+** to avoid outdated examples while clarifying the modularization concepts introduced in Java 9.
 
-**Phân biệt:** dùng API trong chương trình gọi compiler **không đồng nghĩa** chạy `javac` bằng một tiến trình hệ điều hành mới. Tác vụ ở đây được khởi tạo từ JVM hiện tại. Muốn cách ly nguồn mã không đáng tin, cần thiết kế môi trường chạy riêng; API biên dịch không cung cấp sandbox.
+**Distinction:** calling the compiler programmatically **is not the same** as launching `javac` in a new OS process. Here, the task runs from the current JVM. To isolate untrusted source code, you must design a separate execution environment; the compiler API does not provide a sandbox.
 
-## 2. Các vị trí chuẩn trong dự án module
+## 2. Standard Locations in a Modular Project
 
-Java compiler hỗ trợ nhiều `JavaFileManager.Location`, thường sử dụng các hằng của `StandardLocation`:
+The Java compiler supports multiple `JavaFileManager.Location` instances, typically using constants from `StandardLocation`:
 
-| Location | Nội dung và mục đích | Thường tương đương trong javac CLI |
+| Location | Contents and Purpose | Typical Equivalent in `javac` CLI |
 | --- | --- | --- |
-| `MODULE_SOURCE_PATH` | **Thư mục nguồn của nhiều named modules**; compiler nhận biết `module-info.java` của từng module | `--module-source-path` |
-| `CLASS_OUTPUT` | Nơi ghi `.class` và `module-info.class`; khi biên dịch nhiều module, sẽ có các thư mục con theo tên module | `-d` |
-| `MODULE_PATH` | Tìm **module đã biên dịch** (modular JAR hoặc thư mục chứa các module) khi giải quyết `requires` | `--module-path` hoặc `-p` |
-| `CLASS_PATH` | Tìm thư viện/class theo cơ chế classpath, thường dùng cho mã **unnamed module** hoặc tương thích thư viện không có module | `--class-path` hoặc `-cp` |
-| `SOURCE_PATH` | Tìm nguồn theo package hierarchy; thích hợp khi không biên dịch cùng lúc nhiều module | `--source-path` |
-| `ANNOTATION_PROCESSOR_MODULE_PATH` | Tìm annotation processors đã đóng gói dưới dạng modules, khi có nhu cầu annotation processing | `--processor-module-path` |
+| `MODULE_SOURCE_PATH` | **Source directories of multiple named modules**; the compiler recognizes each module's `module-info.java` | `--module-source-path` |
+| `CLASS_OUTPUT` | Output directory for `.class` and `module-info.class`; when compiling multiple modules, subdirectories are created per module name | `-d` |
+| `MODULE_PATH` | Locates **compiled modules** (modular JARs or directories containing modules) when resolving `requires` | `--module-path` or `-p` |
+| `CLASS_PATH` | Locates libraries/classes via the classpath mechanism, commonly used for **unnamed module** code or non-modular library compatibility | `--class-path` or `-cp` |
+| `SOURCE_PATH` | Locates sources by package hierarchy; suitable when not compiling multiple modules at once | `--source-path` |
+| `ANNOTATION_PROCESSOR_MODULE_PATH` | Locates annotation processors packaged as modules when annotation processing is needed | `--processor-module-path` |
 
-Lưu ý:
+Notes:
 
-1. `MODULE_SOURCE_PATH` **khác** `MODULE_PATH`: một bên chứa **source**, một bên chứa các **module đã biên dịch**. Đặt `.java` vào `MODULE_PATH` không biến chúng thành code cần biên dịch.
-2. `MODULE_SOURCE_PATH` của nhiều module phải khớp **cấu trúc thư mục module**, chẳng hạn `src/com.example.app/module-info.java`. Compiler sẽ đọc cấu hình JPMS từ những tệp `module-info.java`.
-3. `CLASS_OUTPUT` là một thư mục đích; với `StandardJavaFileManager.setLocationFromPaths` và output location, tạo thư mục đó trước và truyền **chính xác một root output path**.
-4. `module-info.java` mô tả quyền đọc/phơi bày module ở cấp biên dịch; `exports` công bố package ra bên ngoài, `requires` khai báo dependency. Hai từ khóa khác nhau và thường phải có cả hai trong quan hệ library → app.
+1. `MODULE_SOURCE_PATH` **differs from** `MODULE_PATH`: one holds **sources**, while the other holds **compiled modules**. Placing `.java` files on `MODULE_PATH` does not turn them into code to be compiled.
+2. `MODULE_SOURCE_PATH` for multiple modules must match the **module directory structure**, for example `src/com.example.app/module-info.java`. The compiler reads JPMS configuration from those `module-info.java` files.
+3. `CLASS_OUTPUT` is a target directory; with `StandardJavaFileManager.setLocationFromPaths` and an output location, create that directory beforehand and pass **exactly one root output path**.
+4. `module-info.java` describes readability and package exposure at compile time; `exports` exposes a package externally, while `requires` declares a dependency. These are distinct keywords and typically both are needed in a library → app relationship.
 
-## 3. Ví dụ: hai named modules phụ thuộc nhau
+## 3. Example: Two Interdependent Named Modules
 
-Tạo thư mục `modular-compiler-demo` với cấu trúc sau:
+Create a `modular-compiler-demo` directory with the following structure:
 
 ```text
 modular-compiler-demo/
-├── CompileModules.java              # Chương trình dùng Compiler API
+├── CompileModules.java              # Program using the Compiler API
 └── src/
     ├── com.example.greetings/
     │   ├── module-info.java
@@ -50,9 +50,9 @@ modular-compiler-demo/
         └── com/example/app/Main.java
 ```
 
-Tên module có dấu chấm (`com.example.greetings`), tên package được tổ chức theo thư mục (`com/example/greetings`); đây là hai khái niệm có liên hệ nhưng **không phải một**.
+Module names use dots (`com.example.greetings`), while packages are organized by directories (`com/example/greetings`); these two concepts are related but **not the same**.
 
-### 3.1. Module thư viện: com.example.greetings
+### 3.1. Library Module: `com.example.greetings`
 
 `src/com.example.greetings/module-info.java`:
 
@@ -74,9 +74,9 @@ public final class Greeting {
 }
 ```
 
-`exports com.example.greetings` cho phép module khác sử dụng những kiểu `public` trong package này theo các quy tắc JPMS. Không có `exports` thì `Greeting` không được truy cập từ module app, dù class được khai báo `public`.
+`exports com.example.greetings` allows other modules to use `public` types in this package according to JPMS rules. Without `exports`, `Greeting` cannot be accessed from the app module, even though the class is declared `public`.
 
-### 3.2. Module ứng dụng: com.example.app
+### 3.2. Application Module: `com.example.app`
 
 `src/com.example.app/module-info.java`:
 
@@ -100,11 +100,11 @@ public final class Main {
 }
 ```
 
-Lúc này app *đọc được* module `com.example.greetings` vì có `requires`, và *truy cập được* `Greeting` vì thư viện đã `exports` đúng package. Đây là một **module graph** đơn giản: `com.example.app` → `com.example.greetings`.
+Now the app *reads* the `com.example.greetings` module because of `requires`, and *accesses* `Greeting` because the library `exports` the right package. This forms a simple **module graph**: `com.example.app` → `com.example.greetings`.
 
-## 4. Chương trình dùng JavaCompiler + StandardJavaFileManager
+## 4. Program Using `JavaCompiler` + `StandardJavaFileManager`
 
-Tạo tệp **`CompileModules.java`** tại gốc thư mục demo. Chương trình này biên dịch cả hai module trong cùng một lần gọi API.
+Create **`CompileModules.java`** at the root of the demo directory. This program compiles both modules in a single API call.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -175,9 +175,9 @@ public final class CompileModules {
 }
 ```
 
-### 4.1. Chạy thử từ gốc demo
+### 4.1. Running from the Demo Root
 
-Mở terminal tại thư mục `modular-compiler-demo`, cài JDK có `javac` và chạy:
+Open a terminal in `modular-compiler-demo` with a JDK that includes `javac` and run:
 
 ```bash
 javac -encoding UTF-8 CompileModules.java
@@ -185,14 +185,14 @@ java CompileModules
 java --module-path out -m com.example.app/com.example.app.Main
 ```
 
-Stdout từ lần chạy thành công (đã kiểm tra với JDK 24; mã target Java 17):
+Stdout from a successful run (tested on JDK 24; targeting Java 17):
 
 ```text
 compiled modules: true
 Hello, Java
 ```
 
-Dòng đầu đến từ `CompileModules`; dòng thứ hai từ `com.example.app.Main`. Sau khi biên dịch, thư mục `out` có dạng:
+The first line comes from `CompileModules`; the second comes from `com.example.app.Main`. After compilation, the `out` directory looks like this:
 
 ```text
 out/
@@ -204,21 +204,21 @@ out/
     └── com/example/app/Main.class
 ```
 
-Chú ý `javac -encoding UTF-8 CompileModules.java` chỉ biên dịch **chương trình nhúng compiler**. Lệnh `java CompileModules` mới thực thi `JavaCompiler` để biên dịch **hai module trong `src`**. Cuối cùng, `java --module-path out -m ...` mới **chạy app trong module graph**. Ba bước có vai trò khác nhau.
+Note that `javac -encoding UTF-8 CompileModules.java` only compiles the **program that embeds the compiler**. The `java CompileModules` command is what runs `JavaCompiler` to compile **the two modules in `src`**. Finally, `java --module-path out -m ...` **runs the app within the module graph**. All three steps serve distinct roles.
 
-`-m com.example.app/com.example.app.Main` trong lệnh `java` gồm **tên module / tên main class đầy đủ**. Tùy chọn `--module-path out` dùng compiled module hierarchy, không phải source root `src`.
+`-m com.example.app/com.example.app.Main` in the `java` command specifies **module name / fully qualified main class name**. The `--module-path out` option points to the compiled module hierarchy, not the source root `src`.
 
-## 5. Giải thích tuần tự luồng API
+## 5. Step-by-Step Explanation of the API Flow
 
-### 5.1. ToolProvider và compiler runtime
+### 5.1. `ToolProvider` and the Compiler Runtime
 
 ```java
 JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
 ```
 
-`ToolProvider` thuộc module chuẩn `java.compiler`. Compiler hệ thống thực tế do provider, thông thường `jdk.compiler` trong JDK, cung cấp. Trên runtime image đã rút gọn không có compiler, kết quả có thể là `null`. Vì vậy phải **kiểm tra null** hoặc dùng công cụ build được triển khai cùng JDK phù hợp. Chỉ việc có JVM để *chạy* ứng dụng không đồng nghĩa có compiler để *biên dịch* mã Java.
+`ToolProvider` belongs to the standard `java.compiler` module. The actual system compiler is supplied by a provider, typically `jdk.compiler` in the JDK. On a stripped-down runtime image lacking the compiler, the result may be `null`. Therefore, you must **check for null** or ensure the build tool runs on an appropriate JDK. Simply having a JVM to *run* applications does not mean a compiler is present to *compile* Java code.
 
-### 5.2. File manager làm nhiệm vụ I/O và tìm modules
+### 5.2. File Manager Handles I/O and Module Discovery
 
 ```java
 try (StandardJavaFileManager manager =
@@ -228,31 +228,31 @@ try (StandardJavaFileManager manager =
             StandardLocation.MODULE_SOURCE_PATH, List.of(sourceRoot));
     manager.setLocationFromPaths(
             StandardLocation.CLASS_OUTPUT, List.of(outputRoot));
-    // ... tạo compilation units và gọi compiler
+    // ... create compilation units and invoke the compiler
 }
 ```
 
-- `getStandardFileManager(...)` tạo file manager chuẩn cho các tệp bình thường; tham số `charset` hướng dẫn cách giải mã source qua file manager. Sử dụng `StandardCharsets.UTF_8` để tránh phụ thuộc cấu hình máy.
-- `setLocationFromPaths(MODULE_SOURCE_PATH, List.of(sourceRoot))` khai báo **root chứa nhiều module**, không phải đường dẫn riêng của `Greeting.java`. Trong ví dụ, `sourceRoot` trỏ đến `.../src` và các module là thư mục con.
-- `setLocationFromPaths(CLASS_OUTPUT, List.of(outputRoot))` thay cho việc truyền tùy chọn `-d out` trong `getTask`. Khi compile nhiều module, compiler tạo thư mục con mang tên từng module bên dưới `out`.
-- `Files.createDirectories(outputRoot)` tạo sẵn output root trước khi gắn vào output location. Hãy chắc chắn build tool có quyền ghi vào nơi này.
-- `try-with-resources` đóng manager sau khi compile, giải phóng file/ZIP/JAR handles. Không đóng manager trước lúc `task.call()` kết thúc.
+- `getStandardFileManager(...)` creates a standard file manager for ordinary files; the `charset` parameter controls how sources are decoded by the file manager. Using `StandardCharsets.UTF_8` avoids machine-dependent encoding defaults.
+- `setLocationFromPaths(MODULE_SOURCE_PATH, List.of(sourceRoot))` declares the **root containing multiple modules**, not an individual path like `Greeting.java`. In this example, `sourceRoot` points to `.../src` and the modules are subdirectories.
+- `setLocationFromPaths(CLASS_OUTPUT, List.of(outputRoot))` replaces passing `-d out` in `getTask`. When compiling multiple modules, the compiler creates subdirectories named after each module under `out`.
+- `Files.createDirectories(outputRoot)` ensures the output root exists before binding it to the output location. Make sure the build tool has write permissions there.
+- `try-with-resources` closes the manager after compilation, releasing file/ZIP/JAR handles. Do not close the manager before `task.call()` finishes.
 
-Các overload `setLocationFromPaths` và `setLocationForModule` có từ Java 9. Trong cùng một location, **gọi lại `setLocationFromPaths` sẽ xóa các association per-module** được tạo trước đó bằng `setLocationForModule`. Nếu cần override theo từng module, khai báo root chung **trước**, sau đó mới cấu hình module riêng.
+The `setLocationFromPaths` and `setLocationForModule` overloads were introduced in Java 9. On the same location, **calling `setLocationFromPaths` again clears per-module associations** previously configured via `setLocationForModule`. If per-module overrides are needed, configure the shared root **first**, then set individual modules afterward.
 
-### 5.3. Đổi Path thành JavaFileObject
+### 5.3. Converting `Path` to `JavaFileObject`
 
 ```java
 Iterable<? extends JavaFileObject> units =
         manager.getJavaFileObjectsFromPaths(sources);
 ```
 
-- `sources` chứa **đường dẫn tới các tệp .java cụ thể**, bao gồm `module-info.java` của từng module.
-- `getJavaFileObjectsFromPaths(Collection<? extends Path>)` là overload hiện hành nên dùng trên Java 17+. Overload nhận `Iterable<? extends Path>` đã được **deprecated từ Java 13** vì `Path` cũng implement `Iterable<Path>`, dễ truyền nhầm một `Path` rồi bị hiểu là nhiều thành phần của đường dẫn.
-- Không truyền **thư mục** vào `getJavaFileObjectsFromPaths`; API mong các file nguồn. Nếu muốn tự động thu thập mã nguồn, tự duyệt `Files.walk(...)` có lọc file `.java` và xây dựng `List<Path>` trước khi gọi, đóng stream khi xong. Với bài học này, danh sách cố định giúp kết quả dễ kiểm tra.
-- File manager quyết định cách đọc source theo filesystem/location; `JavaFileObject` là giao diện trừu tượng cho compiler, không phải bytecode.
+- `sources` holds **paths to specific `.java` files**, including each module's `module-info.java`.
+- `getJavaFileObjectsFromPaths(Collection<? extends Path>)` is the current overload to use on Java 17+. The overload taking `Iterable<? extends Path>` has been **deprecated since Java 13** because `Path` itself implements `Iterable<Path>`, making it easy to accidentally pass a single `Path` and have it interpreted as its path components.
+- Do not pass a **directory** to `getJavaFileObjectsFromPaths`; the API expects source files. To collect sources automatically, walk `Files.walk(...)`, filter for `.java` files, build a `List<Path>` before calling, and close the stream when done. For this lesson, an explicit list keeps the output predictable.
+- The file manager determines how sources are read from the filesystem/location; `JavaFileObject` is an abstraction for the compiler, not bytecode.
 
-### 5.4. getTask và call
+### 5.4. `getTask` and `call`
 
 ```java
 JavaCompiler.CompilationTask task = compiler.getTask(
@@ -261,61 +261,61 @@ JavaCompiler.CompilationTask task = compiler.getTask(
 boolean success = Boolean.TRUE.equals(task.call());
 ```
 
-Sáu tham số của `getTask`, theo thứ tự:
+The six parameters of `getTask`, in order:
 
-| Tham số | Giá trị mẫu | Ý nghĩa |
+| Parameter | Sample Value | Meaning |
 | --- | --- | --- |
-| `Writer out` | `null` | Kênh thông tin bổ sung mà compiler có thể ghi; null dùng mặc định |
-| `JavaFileManager fileManager` | `manager` | Chịu trách nhiệm lấy nguồn, vị trí module, ghi output |
-| `DiagnosticListener` | `diagnostics` | Thu thập lỗi/cảnh báo theo cấu trúc |
-| `Iterable<String> options` | `List.of("--release", "17")` | Cấu hình compiler; ở đây biên dịch theo API/language target Java 17 |
-| `Iterable<String> classes` | `null` | Danh sách tên class dành cho **annotation processing** nếu được yêu cầu; **không phải danh sách tên module** |
-| `Iterable<? extends JavaFileObject> compilationUnits` | `units` | Các tệp nguồn thực sự biên dịch, trong ví dụ gồm hai `module-info.java` và hai class |
+| `Writer out` | `null` | Stream for additional compiler output; `null` uses the default |
+| `JavaFileManager fileManager` | `manager` | Responsible for reading sources, locating modules, and writing output |
+| `DiagnosticListener` | `diagnostics` | Collects structured errors and warnings |
+| `Iterable<String> options` | `List.of("--release", "17")` | Compiler options; here targeting Java 17 API/language level |
+| `Iterable<String> classes` | `null` | List of class names for **annotation processing** if requested; **not a list of module names** |
+| `Iterable<? extends JavaFileObject> compilationUnits` | `units` | The actual source files to compile; in this example, two `module-info.java` files and two classes |
 
-`task.call()` là bước **thực thi**, trả `Boolean.TRUE` khi biên dịch thành công. Tạo `getTask` không đồng nghĩa việc biên dịch đã hoàn tất. Một `CompilationTask` là một tác vụ; không gọi `call()` nhiều lần trên cùng instance để biên dịch lại. Nếu muốn compile lần khác, tạo task mới và có thể tái sử dụng **file manager một cách tuần tự**, miễn vẫn mở và được cấu hình phù hợp.
+`task.call()` is the **execution** step, returning `Boolean.TRUE` when compilation succeeds. Creating the task with `getTask` does not mean compilation has run. A `CompilationTask` is single-use; do not call `call()` multiple times on the same instance to recompile. To compile again, create a new task; you may reuse the **file manager sequentially**, provided it remains open and properly configured.
 
-`--release 17` khác `-source 17`: nó nhằm biên dịch theo language/class-file/API của Java 17 (trong phạm vi compiler hỗ trợ), tránh vô tình liên kết tới Java API chỉ có trên JDK chạy chương trình. Nếu target là Java 17, hãy chạy chương trình trên runtime 17+ tương thích. Module system có từ Java 9; `--release 8` **không** dùng để biên dịch ứng dụng chứa `module-info.java`.
+`--release 17` differs from `-source 17`: it compiles against the language, class-file format, and APIs of Java 17 (within what the compiler supports), preventing accidental linkage against Java APIs only available on the host JDK. When targeting Java 17, run the compiled program on a compatible 17+ runtime. The module system began in Java 9; `--release 8` **cannot** be used to compile applications containing `module-info.java`.
 
-### 5.5. DiagnosticCollector và thông báo lỗi
+### 5.5. `DiagnosticCollector` and Error Reporting
 
-`DiagnosticCollector<JavaFileObject>` gom `Diagnostic` theo từng lần biên dịch. Thông tin hữu ích:
+`DiagnosticCollector<JavaFileObject>` gathers `Diagnostic` objects per compilation. Useful details:
 
-- `getKind()`: loại thông báo (ERROR, WARNING, MANDATORY_WARNING, NOTE...).
-- `getSource()`: nguồn liên quan khi có; có thể `null` đối với lỗi tổng quát của compiler.
-- `getLineNumber()`, `getColumnNumber()`: dòng/cột khi có; có thể là giá trị sentinel khi không xác định.
-- `getCode()`: mã thông báo compiler để xử lý máy.
-- `getMessage(Locale)`: thông điệp dành cho người đọc, có thể thay đổi theo JDK và locale.
+- `getKind()`: message severity (`ERROR`, `WARNING`, `MANDATORY_WARNING`, `NOTE`, etc.).
+- `getSource()`: associated source when available; may be `null` for general compiler errors.
+- `getLineNumber()`, `getColumnNumber()`: line/column when available; may return a sentinel value if unknown.
+- `getCode()`: compiler message key for programmatic handling.
+- `getMessage(Locale)`: human-readable message, which can vary by JDK and locale.
 
-Không nên parse tiếng Anh trong `getMessage` để quyết định nghiệp vụ. Muốn báo lỗi IDE thân thiện, lấy file, dòng, cột, mức độ; chuẩn hóa đường dẫn và giới hạn thông tin khi đưa ra bên ngoài.
+Do not parse English text from `getMessage` to drive business logic. For IDE-friendly error reporting, extract the file, line, column, and severity; sanitize paths and limit exposed details when displaying externally.
 
-Trong demo, `System.err.printf` in `kind`, số dòng và mô tả; vì compiler thành công nên không có diagnostic và chỉ thấy `compiled modules: true`. Khi cố tình xóa `requires com.example.greetings;` khỏi `com.example.app/module-info.java`, chương trình sẽ báo lỗi liên quan tới module app không đọc được package từ module greetings. **Câu chữ chẩn đoán cụ thể có thể khác giữa các JDK**, vì vậy không gán một stdout cố định cho tình huống lỗi.
+In the demo, `System.err.printf` prints `kind`, line number, and description; since compilation succeeds, there are no diagnostics and only `compiled modules: true` is printed. If you intentionally delete `requires com.example.greetings;` from `com.example.app/module-info.java`, the program will report an error stating that the app module cannot read the package from the greetings module. **Exact diagnostic wording may vary across JDKs**, so do not assert fixed stdout text for error cases.
 
-## 6. MODULE_PATH, classpath và module dependency đã biên dịch
+## 6. `MODULE_PATH`, Classpath, and Compiled Module Dependencies
 
-Trong demo, cả hai module được biên dịch **từ source** trong cùng một task, nên module graph được giải quyết qua `MODULE_SOURCE_PATH`. Dự án thực thường phụ thuộc vào modular JAR hoặc module build sẵn. Khi đó, cấu hình `MODULE_PATH` trước khi gọi `getTask`:
+In the demo, both modules are compiled **from source** in the same task, so the module graph is resolved through `MODULE_SOURCE_PATH`. Real-world projects often depend on modular JARs or prebuilt modules. In that case, configure `MODULE_PATH` before calling `getTask`:
 
 ```java
-// Mã minh họa bên trong try(StandardJavaFileManager manager = ...).
+// Illustrative snippet inside try (StandardJavaFileManager manager = ...).
 Path compiledDependencies = Path.of("modular-libs").toAbsolutePath();
 manager.setLocationFromPaths(
         StandardLocation.MODULE_PATH, List.of(compiledDependencies));
 ```
 
-`modular-libs` ở đây là một thư mục **đã tồn tại** chứa các modular JAR hoặc các module được tổ chức đúng để javac tìm thấy; đoạn này **không nằm trong chương trình demo độc lập ở trên**, vì demo không có dependency bên ngoài. Trong trường hợp phụ thuộc vào một modular JAR riêng lẻ, `MODULE_PATH` có thể chứa trực tiếp path tới JAR theo cách provider hỗ trợ.
+Here `modular-libs` is an **existing** directory containing modular JARs or properly structured modules for `javac` to find; this snippet is **not part of the standalone demo above**, because that demo has no external dependencies. When depending on a single modular JAR, `MODULE_PATH` may also contain a direct path to the JAR as supported by the provider.
 
-Tệp `module-info.java` của app vẫn cần `requires ten.module;` cho các module được đọc; việc đặt một JAR trên module path **không tự động tạo `requires`**. Ngoài ra:
+The app's `module-info.java` still needs `requires some.module;` for each module it reads; placing a JAR on the module path **does not automatically generate `requires`**. Furthermore:
 
-- `MODULE_PATH` là nơi compiler tìm **module dependency** đã biên dịch.
-- `CLASS_PATH` dành cho code theo classpath, không biểu diễn module graph của named modules như `MODULE_PATH`.
-- `MODULE_SOURCE_PATH` dành cho source của các module đang được biên dịch.
-- `CLASS_OUTPUT` dành cho kết quả.
-- Khi chạy, lệnh `java --module-path ... -m ...` phải thấy module ứng dụng và những module dependency cần thiết. Compile thành công không bảo đảm runtime module path đã đúng.
+- `MODULE_PATH` is where the compiler looks for compiled **module dependencies**.
+- `CLASS_PATH` is for classpath-based code and does not express a named-module graph like `MODULE_PATH`.
+- `MODULE_SOURCE_PATH` is for the sources of modules being compiled.
+- `CLASS_OUTPUT` is for compiled output.
+- At runtime, `java --module-path ... -m ...` must see both the application module and all required dependency modules. Compilation success does not guarantee the runtime module path is configured correctly.
 
-**Lưu ý về automatic modules:** một JAR không có `module-info.class` khi đặt trên module path có thể được xem như *automatic module* nếu phù hợp. Tên module có thể do manifest hoặc tên file quyết định, gây biến động nếu không kiểm soát. Dự án mới nên ưu tiên module names và dependency rõ ràng; xác minh tên module của JAR trước khi viết `requires`.
+**Note on automatic modules:** a JAR without `module-info.class` placed on the module path may be treated as an *automatic module* where applicable. Its module name may be derived from the manifest or filename, which can be unstable if uncontrolled. New projects should prefer explicit module names and dependencies; verify a JAR's module name before writing `requires`.
 
-## 7. Phân biệt cấu hình cả path với cấu hình riêng từng module
+## 7. Path-Wide Configuration vs. Per-Module Configuration
 
-`StandardJavaFileManager` còn có:
+`StandardJavaFileManager` also provides:
 
 ```java
 manager.setLocationForModule(
@@ -324,19 +324,19 @@ manager.setLocationForModule(
         List.of(Path.of("custom-app-source").toAbsolutePath()));
 ```
 
-Đây là **mã minh họa**, dành cho dự án có source directory của `com.example.app` khác pattern root chung. `custom-app-source` phải là **root chứa `module-info.java` và package tree của module app**; phải tồn tại và chứa mã nguồn phù hợp. `setLocationForModule` chỉ hợp lệ với location hướng module hoặc output. Không gọi sau đó `setLocationFromPaths(MODULE_SOURCE_PATH, ...)` nếu muốn giữ override: lệnh set root mới sẽ xóa mapping riêng của location đó.
+This is **illustrative code**, meant for projects whose source directory for `com.example.app` deviates from the general root pattern. `custom-app-source` must be the **root containing `module-info.java` and the app module's package tree**; it must exist and hold valid source files. `setLocationForModule` is only valid for module-oriented or output locations. Do not call `setLocationFromPaths(MODULE_SOURCE_PATH, ...)` afterward if you want to keep the override: setting a new root clears module-specific mappings on that location.
 
-Khi cần truy vấn module đã được file manager nhận ra, các phương thức kế thừa từ `JavaFileManager` gồm:
+To query modules recognized by the file manager, methods inherited from `JavaFileManager` include:
 
-- `getLocationForModule(location, moduleName)`: tìm location package-oriented tương ứng với module đã đặt trên location module-oriented. Kết quả có thể `null` nếu không xác định được module.
-- `inferModuleName(moduleLocation)`: lấy tên module từ một module location phù hợp.
-- `listLocationsForModules(location)`: liệt kê những locations đại diện cho modules mà file manager tìm được.
+- `getLocationForModule(location, moduleName)`: returns the package-oriented location corresponding to a module on a module-oriented location. May return `null` if the module cannot be found.
+- `inferModuleName(moduleLocation)`: obtains the module name from a suitable module location.
+- `listLocationsForModules(location)`: lists the locations representing modules discovered by the file manager.
 
-Các API này giúp công cụ IDE/build phân giải đường dẫn module một cách cấu trúc, nhưng không thay cho việc kiểm tra dependency graph, exports, module-info, và quyền đọc của module. Với compiler mặc định, đường dẫn được tổ chức theo module như demo thường là phương án đơn giản nhất.
+These APIs help IDEs/build tools resolve module paths structurally, but they do not replace verifying the dependency graph, exports, `module-info`, and module readability. With the default compiler, organizing directories by module name as in the demo is usually the simplest approach.
 
-## 8. Khi muốn tìm mọi file .java thay vì nhập danh sách thủ công
+## 8. Finding All `.java` Files Instead of Hardcoding a List
 
-Trong công cụ lớn, danh sách `sources` có thể được tạo bằng `Files.walk`, có lọc extension và sắp xếp để log/build ổn định. Ví dụ **đoạn thay thế** cho phần khởi tạo `List<Path> sources` ở `CompileModules.java` (cần import `java.util.stream.Stream`):
+In larger tools, the `sources` list can be constructed using `Files.walk`, filtering by extension and sorting for deterministic builds and logs. Example **replacement snippet** for initializing `List<Path> sources` in `CompileModules.java` (requires importing `java.util.stream.Stream` if typed explicitly):
 
 ```java
 List<Path> sources;
@@ -352,69 +352,69 @@ if (sources.isEmpty()) {
 }
 ```
 
-Đây là code đặt **trong phương thức `main` của ví dụ**, không phải chương trình độc lập. Duyệt cả cây có thể chậm với repository lớn; trong build system thực, dùng cơ chế source sets/file collections của hệ thống build và giới hạn đúng module roots. Không duyệt tùy tiện thư mục đầu vào không đáng tin.
+This code belongs **inside the `main` method of the example**, not as a standalone program. Walking an entire directory tree can be slow on large repositories; in real build systems, use the build system's source sets/file collections and restrict scanning to proper module roots. Do not traverse untrusted input directories arbitrarily.
 
-`getJavaFileObjectsFromPaths(sources)` vẫn nhận collection của những **file cụ thể**. Đừng truyền `sourceRoot` trực tiếp rồi chờ compiler tự quét toàn bộ thư mục; đó không phải ý nghĩa của API này.
+`getJavaFileObjectsFromPaths(sources)` still expects a collection of **specific files**. Do not pass `sourceRoot` directly and expect the compiler to scan the entire directory; that is not how this API works.
 
-## 9. Xử lý lỗi và kiểm tra output đúng module
+## 9. Error Handling and Verifying Correct Module Output
 
-Một số lỗi điển hình:
+Some typical errors:
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `ToolProvider.getSystemJavaCompiler() == null` | JVM/runtime image đang chạy thiếu compiler provider | Dùng JDK có `jdk.compiler` hoặc triển khai build trong môi trường JDK đầy đủ |
-| `module not found: com.example.greetings` | Không thấy module ở module-source-path/module-path, sai tên thư mục hoặc `module-info.java` | Kiểm tra source root, tên module, `requires` và phân loại dependency source hay compiled |
-| Package không nhìn thấy dù class `public` | Thiếu `requires` bên dùng, hoặc thiếu `exports` bên cung cấp | Sửa `module-info.java` của đúng module |
-| Source file bị coi như ở unnamed module hoặc sai module | Cấu trúc `src/<module-name>/...` sai hoặc dùng `SOURCE_PATH` cho nhiều module | Dùng `MODULE_SOURCE_PATH` và kiểm tra `module-info.java` |
-| `IllegalArgumentException` khi đọc source paths | Truyền thư mục vào `getJavaFileObjectsFromPaths` hoặc sai kinds/paths | Truyền collection `Path` của file `.java` cụ thể |
-| Không tạo được output | `CLASS_OUTPUT` không tồn tại, không đủ quyền ghi hoặc chỉ định sai số lượng paths | `Files.createDirectories(out)`, cung cấp một output root hợp lệ |
-| Compiler báo thành công nhưng chạy `ClassNotFoundException` hoặc lỗi module launch | Lệnh `java -m` sai tên module/main class hoặc runtime module path khác output | Kiểm tra `out/<module>/module-info.class` và chạy `java --module-path out -m module/fully.qualified.Main` |
-| Class biên dịch dùng API Java quá mới | Không đặt target tương ứng với runtime | Dùng `--release` phù hợp với JDK đích, kiểm tra bằng CI |
-| Chỉ thấy thông báo lỗi khó parse | Dựa vào output dạng chuỗi thay vì diagnostics | Dùng `DiagnosticCollector`, quan sát kind/code/source/line/column |
+| `ToolProvider.getSystemJavaCompiler() == null` | Running JVM/runtime image lacks the compiler provider | Use a JDK containing `jdk.compiler` or run builds in a full JDK environment |
+| `module not found: com.example.greetings` | Module missing from module-source-path/module-path, wrong directory name, or invalid `module-info.java` | Check source root, module name, `requires`, and source vs. compiled dependency separation |
+| Package not visible even though class is `public` | Missing `requires` on the consumer, or missing `exports` on the provider | Fix the `module-info.java` of the appropriate module |
+| Source files treated as unnamed module or wrong module | Incorrect `src/<module-name>/...` layout or using `SOURCE_PATH` for multiple modules | Use `MODULE_SOURCE_PATH` and check `module-info.java` |
+| `IllegalArgumentException` when reading source paths | Passing a directory to `getJavaFileObjectsFromPaths` or invalid kinds/paths | Pass a `Collection<Path>` of specific `.java` files |
+| Output cannot be created | `CLASS_OUTPUT` does not exist, lacks write permission, or wrong number of paths provided | Call `Files.createDirectories(out)` and supply one valid output root |
+| Compiler succeeds, but running causes `ClassNotFoundException` or module launch error | Wrong module/main class name in `java -m` or runtime module path differs from output | Verify `out/<module>/module-info.class` and run `java --module-path out -m module/fully.qualified.Main` |
+| Compiled classes use too-new Java APIs | Target release not set to match runtime | Use `--release` matching the target JDK and verify in CI |
+| Error messages are hard to parse | Relying on string output instead of diagnostics | Use `DiagnosticCollector` and inspect kind/code/source/line/column |
 
-### Bài tập chủ động gây lỗi
+### Deliberate Error-Triggering Exercises
 
-1. Xóa `requires com.example.greetings;` khỏi module app; biên dịch lại và xem `DiagnosticCollector` báo lỗi khả năng đọc module. Khôi phục `requires`.
-2. Xóa `exports com.example.greetings;` khỏi module thư viện; biên dịch lại và xem lỗi truy cập package. Khôi phục `exports`.
-3. Đổi `Path.of("src")` thành một thư mục không chứa các module và kiểm tra đường dẫn source: lỗi có thể xuất hiện trước khi `task.call()` hoặc trong diagnostic, tùy điểm lỗi.
-4. Bỏ `Files.createDirectories(outputRoot)` khi `out` chưa có để kiểm chứng output location yêu cầu thư mục hợp lệ.
-5. Sau khi biên dịch thành công, thử chạy app với sai `--module-path`; phân biệt lỗi **khi compile** và lỗi **khi launch**.
+1. Remove `requires com.example.greetings;` from the app module; recompile and observe `DiagnosticCollector` reporting a module readability error. Restore `requires`.
+2. Remove `exports com.example.greetings;` from the library module; recompile and observe the package access error. Restore `exports`.
+3. Change `Path.of("src")` to a directory that does not contain the modules and inspect the source paths: errors may occur before `task.call()` or inside diagnostics depending on the failure point.
+4. Omit `Files.createDirectories(outputRoot)` when `out` does not exist yet to confirm that the output location requires a valid directory.
+5. After compiling successfully, try running the app with an incorrect `--module-path`; distinguish between **compile-time** errors and **launch-time** errors.
 
-Đối với các bài thử lỗi, không kỳ vọng thông điệp giống nhau trên mọi bản JDK; xác nhận loại lỗi và ý nghĩa thực tế là quan trọng hơn.
+For these error exercises, do not expect identical message text across all JDK versions; verifying the error category and actual meaning is what matters.
 
-## 10. Cách ứng dụng trong hệ thống build/IDE hiện đại
+## 10. Applying This in Modern Build Systems and IDEs
 
-**Tái sử dụng file manager:** tài liệu `JavaCompiler` cho phép dùng một standard file manager cho **nhiều lần biên dịch tuần tự**, giúp cache thông tin đọc JAR và giảm I/O. Tạo **task mới** cho mỗi lần biên dịch và đóng manager sau khi công việc hoàn tất. Đừng chia sẻ manager cho nhiều tác vụ đồng thời nếu không có bảo đảm thread-safety rõ ràng từ provider.
+**Reusing the file manager:** the `JavaCompiler` documentation permits reusing a single standard file manager across **multiple sequential compilations**, caching JAR metadata and reducing I/O. Create a **new task** for each compilation and close the manager once all work completes. Do not share a manager across concurrent tasks without explicit thread-safety guarantees from the provider.
 
-**Phân biệt biên dịch và tải class:** sau `task.call()`, compiler đã tạo file `.class`, nhưng JVM đang chạy **không tự load hoặc thay thế** các class đó. Nếu cần chạy plugin đã biên dịch, thiết kế việc tạo ModuleLayer/class loading và quản lý vòng đời riêng; `StandardJavaFileManager` không đóng vai trò class loader ứng dụng tự động.
+**Distinguishing compilation from class loading:** after `task.call()`, the compiler has written `.class` files, but the running JVM **does not automatically load or reload** those classes. If you need to execute compiled plugins, design `ModuleLayer`/class-loading lifecycle management separately; `StandardJavaFileManager` does not act as an automatic application class loader.
 
-**Annotation processing:** `classes` trong `getTask` là tham số liên quan annotation processing, không phải `-m` của command line. Nếu build yêu cầu annotation processors, cấu hình `ANNOTATION_PROCESSOR_PATH` hoặc `ANNOTATION_PROCESSOR_MODULE_PATH` và các tùy chọn liên quan một cách tường minh, tùy compiler/JDK. Processor được kích hoạt có thể chạy code trong quá trình build; chỉ dùng processor đáng tin và cấu hình rõ ràng trên CI. Nếu không cần, có thể đặt `-proc:none` trong `options` để tắt xử lý annotation.
+**Annotation processing:** `classes` in `getTask` is a parameter for annotation processing, not the `-m` command-line flag. If a build requires annotation processors, explicitly configure `ANNOTATION_PROCESSOR_PATH` or `ANNOTATION_PROCESSOR_MODULE_PATH` and related options depending on the compiler/JDK. Active processors can execute code during the build; use only trusted processors and configure them explicitly in CI. If not needed, pass `-proc:none` in `options` to disable annotation processing.
 
-**Phân tách build và chạy:** output compiler là dữ liệu build. Việc kiểm thử/chạy named module cần `java --module-path ... -m ...` phù hợp hoặc một cơ chế test runner/module layer được cấu hình rõ ràng. Không chỉ thêm `out` vào `-cp` rồi kỳ vọng module graph/`requires`/`exports` hoạt động tương tự named module.
+**Separating build from execution:** compiler output is build artifacts. Testing or running a named module requires an appropriate `java --module-path ... -m ...` invocation or a properly configured test runner/module layer. Do not simply add `out` to `-cp` and expect the module graph, `requires`, and `exports` to behave like a named module.
 
-**Tự động hóa ổn định:** quản lý nguồn/đích theo `Path`, giữ thứ tự file ổn định, phân tách thư mục output sạch theo build, ghi diagnostic đầy đủ, báo trạng thái thất bại cho CI. Tránh trộn bytecode cũ từ lần compile trước vào kết quả mới vì nó có thể làm ẩn thiếu sót của nguồn hiện tại.
+**Reliable automation:** manage sources and destinations with `Path`, keep file ordering deterministic, isolate clean output directories per build, capture full diagnostics, and propagate failure status to CI. Avoid mixing stale bytecode from previous compilations into fresh results, as it can mask missing sources.
 
-**Bảo mật:** Compiler API phục vụ mã nguồn mà ứng dụng quyết định biên dịch; nó không phải môi trường thực thi an toàn cho mã không đáng tin. Một service nhận mã từ người dùng cần giới hạn tài nguyên, filesystem/network, annotation processors và quyền thực thi trong môi trường cách ly phù hợp. Tùy chọn `-proc:none` giảm nguy cơ processor không mong muốn nhưng **không biến việc biên dịch hoặc chạy mã thành sandbox**.
+**Security:** the Compiler API is meant for source code the application chooses to compile; it is not a safe execution environment for untrusted code. A service accepting user-submitted code must restrict resources, filesystem/network access, annotation processors, and execution privileges within an appropriate sandboxed environment. Passing `-proc:none` reduces the risk of unwanted processors, but **does not turn compilation or execution into a sandbox**.
 
-## 11. Tự kiểm tra kiến thức
+## 11. Knowledge Self-Check
 
-1. `JavaCompiler` và `StandardJavaFileManager` có trách nhiệm khác nhau ở điểm nào?
-2. Khi biên dịch cùng lúc hai named modules từ source, vì sao phải dùng `MODULE_SOURCE_PATH` thay cho `MODULE_PATH`?
-3. Vì sao `getJavaFileObjectsFromPaths(List.of(sourceRoot))` là lựa chọn sai khi `sourceRoot` là thư mục?
-4. `CLASS_OUTPUT` trong ví dụ tạo các file `.class` ở những vị trí nào? Vì sao có thư mục con theo tên module?
-5. Khi `Greeting` là `public`, tại sao app vẫn cần `requires` và library cần `exports`?
-6. Trong `getTask`, `classes` có phải là tên các module cần compile không? Nếu không, `compilationUnits` chứa gì?
-7. `--release 17` giải quyết vấn đề gì khi chạy chương trình biên dịch trên JDK mới hơn?
-8. Khi `task.call()` trả `false`, vì sao nên đọc `DiagnosticCollector` thay vì chỉ kiểm tra Boolean?
-9. Gọi `setLocationFromPaths(MODULE_SOURCE_PATH, ...)` sau `setLocationForModule` có tác động gì tới per-module mapping?
-10. Vì sao biên dịch thành công chưa đồng nghĩa có thể gọi `java Main` trực tiếp để chạy app named module?
+1. How do the responsibilities of `JavaCompiler` and `StandardJavaFileManager` differ?
+2. When compiling two named modules from source together, why must you use `MODULE_SOURCE_PATH` instead of `MODULE_PATH`?
+3. Why is `getJavaFileObjectsFromPaths(List.of(sourceRoot))` the wrong choice when `sourceRoot` is a directory?
+4. Where does `CLASS_OUTPUT` place `.class` files in the example? Why are there subdirectories named after each module?
+5. Even when `Greeting` is `public`, why does the app still need `requires` and the library still need `exports`?
+6. In `getTask`, is `classes` the list of module names to compile? If not, what does `compilationUnits` contain?
+7. What problem does `--release 17` solve when running the compiler program on a newer JDK?
+8. When `task.call()` returns `false`, why should you read `DiagnosticCollector` instead of checking only the `Boolean`?
+9. What effect does calling `setLocationFromPaths(MODULE_SOURCE_PATH, ...)` after `setLocationForModule` have on per-module mappings?
+10. Why does a successful compilation not automatically mean you can run `java Main` directly to launch a named module app?
 
-**Điều cần nhớ:** trong dự án mô-đun, `JavaCompiler` là **bộ biên dịch**, `StandardJavaFileManager` là **bản đồ source/module/output**, và `module-info.java` là **hợp đồng dependency/export**. Dùng `MODULE_SOURCE_PATH` cho source nhiều module, `MODULE_PATH` cho dependency đã build, `CLASS_OUTPUT` cho bytecode, `DiagnosticCollector` cho lỗi và `try-with-resources` để quản lý file manager. Ví dụ này chạy trên Java 17+ và sử dụng những API còn được hỗ trợ hiện nay.
+**Key takeaway:** in a modular project, `JavaCompiler` is the **compiler**, `StandardJavaFileManager` is the **map of sources/modules/outputs**, and `module-info.java` is the **dependency/export contract**. Use `MODULE_SOURCE_PATH` for multi-module sources, `MODULE_PATH` for prebuilt dependencies, `CLASS_OUTPUT` for bytecode, `DiagnosticCollector` for errors, and `try-with-resources` to manage the file manager. This example runs on Java 17+ using APIs that remain supported today.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 25 — JavaCompiler API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, diagnostics, tái sử dụng file manager.
+- [Java SE 25 — JavaCompiler API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html): `getTask`, diagnostics, reusing file managers.
 - [Java SE 25 — StandardJavaFileManager API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/StandardJavaFileManager.html): `setLocationFromPaths`, `setLocationForModule`, `getJavaFileObjectsFromPaths(Collection)`.
-- [Java SE 25 — StandardLocation API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/StandardLocation.html): `MODULE_SOURCE_PATH`, `MODULE_PATH`, `CLASS_OUTPUT` và các locations khác.
+- [Java SE 25 — StandardLocation API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/StandardLocation.html): `MODULE_SOURCE_PATH`, `MODULE_PATH`, `CLASS_OUTPUT`, and other locations.
 - [Java SE 25 — JavaFileManager API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaFileManager.html): `getLocationForModule`, `inferModuleName`, `listLocationsForModules`.
-- [Java SE 25 — javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--module-source-path`, `--module-path`, `--release` và cấu trúc module compilation.
+- [Java SE 25 — javac Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `--module-source-path`, `--module-path`, `--release`, and modular compilation structure.

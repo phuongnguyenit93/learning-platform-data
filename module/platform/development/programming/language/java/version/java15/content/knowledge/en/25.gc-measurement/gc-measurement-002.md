@@ -1,199 +1,199 @@
-# Warm-up, thời gian đo và độ ổn định của kết quả khi đo GC trong Java 15+
+# Warm-Up, Measurement Duration, and Result Stability When Measuring GC in Java 15+
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Khi so sánh hiệu năng ứng dụng Java hoặc các bộ thu gom rác (*garbage collectors* — GC), bạn có thể chạy chương trình hai lần và nhận những con số rất khác nhau dù không sửa một dòng code. Nguyên nhân thường không chỉ do GC: JVM có **class loading**, **JIT compilation**, profiling và tối ưu hóa lại code, khởi tạo cache, heap expansion, thay đổi object lifetime, điều tiết CPU, can thiệp của hệ điều hành, I/O và tải từ các tiến trình khác.
+When comparing Java application performance or garbage collectors (GC), you can run a program twice and get very different numbers without changing a single line of code. The cause is often not just GC: the JVM involves **class loading**, **JIT compilation**, profiling and code re-optimization, cache initialization, heap expansion, changing object lifetimes, CPU throttling, OS interference, I/O, and load from other processes.
 
-Vì vậy, ba câu hỏi cần trả lời trước khi nói “GC A nhanh hơn GC B” là:
+Therefore, three questions must be answered before claiming "GC A is faster than GC B":
 
-1. **Warm-up đủ chưa?** Chương trình đã tiến vào trạng thái làm việc đại diện cho tải cần khảo sát, hay số liệu vẫn chủ yếu phản ánh quá trình khởi động/JIT/class loading?
-2. **Đo trong bao lâu?** Khoảng đo có chứa đủ GC cycles, các giai đoạn tải khác nhau và những sự kiện hiếm quan trọng, hay chỉ là một lát cắt ngẫu nhiên?
-3. **Kết quả có ổn định không?** Những lần chạy độc lập có tái lập được xu hướng, phân phối độ trễ và throughput, hay chênh lệch giữa các lần đo lớn hơn lợi ích bạn đang muốn chứng minh?
+1. **Was warm-up sufficient?** Has the program entered a working state representative of the target workload, or do the numbers still largely reflect startup/JIT/class loading?
+2. **How long was the measurement?** Does the measurement interval contain enough GC cycles, different load phases, and significant rare events, or is it just an arbitrary slice?
+3. **Are the results stable?** Do independent runs reproduce the trends, latency distributions, and throughput, or is the variance between runs larger than the benefit you are trying to prove?
 
-Đây là bài **“Warm-up, thời gian đo và độ ổn định của kết quả”**, thuộc chủ đề cha **“Đo lường GC”** của Java 15. Trọng tâm là **thiết kế phép đo đáng tin**, không phải tối ưu một cờ GC cụ thể.
+This lesson covers **"Warm-Up, Measurement Duration, and Result Stability"**, part of the parent topic **"GC Measurement"** in Java 15. The focus is on **designing reliable measurements**, not tuning a specific GC flag.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-- Tách **startup**, **warm-up**, **steady-state measurement** và **cool-down/cleanup** thành các pha rõ ràng.
-- Phân biệt thời gian **GC pause**, thời gian **concurrent GC cycle**, **wall-clock response time**, **throughput**, **allocation rate** và **safepoint-related stalls**.
-- Chọn độ dài vòng đo, cửa sổ quan sát, tải ổn định và điều kiện kết thúc đo theo yêu cầu SLO, thay vì dùng một “số giây chuẩn” cho mọi chương trình.
-- Tính/đọc **mean, median, P95, P99, max, standard deviation và hệ số biến thiên (CV)** theo đúng ý nghĩa thống kê, tránh diễn giải percentile từ quá ít mẫu.
-- Chạy **nhiều lần đo độc lập**, phân tích độ biến thiên giữa process runs và nhận diện môi trường nhiễu.
-- Biết khi nào dùng **JMH** cho microbenchmark, khi nào dùng **load test + GC logs + JFR** cho đánh giá GC của hệ thống.
-- Biên dịch/chạy ví dụ Java 15-compatible về warm-up và đo thời gian, tự nhìn thấy các con số có thể biến động.
-- Áp dụng công cụ, API và hướng dẫn **vẫn phù hợp trên các bản JDK hiện đại**, không dùng GC logging cũ đã lỗi thời.
+- Separate **startup**, **warm-up**, **steady-state measurement**, and **cool-down/cleanup** into distinct phases.
+- Distinguish **GC pause** duration, **concurrent GC cycle** duration, **wall-clock response time**, **throughput**, **allocation rate**, and **safepoint-related stalls**.
+- Choose measurement loop length, observation windows, steady load, and stopping conditions based on SLO requirements, rather than using one "standard number of seconds" for every program.
+- Compute and interpret **mean, median, P95, P99, max, standard deviation, and coefficient of variation (CV)** statistically, avoiding percentile interpretations from too few samples.
+- Run **multiple independent measurements**, analyze variance across process runs, and identify environmental noise.
+- Know when to use **JMH** for microbenchmarks and when to use **load tests + GC logs + JFR** for system-level GC evaluation.
+- Compile and run a Java 15-compatible example on warm-up and timing, and observe firsthand how numbers can fluctuate.
+- Apply tools, APIs, and guidance that **remain applicable on modern JDK releases**, without using obsolete legacy GC logging flags.
 
-**Bối cảnh phiên bản:** Java 15 có ZGC ở mức production (JEP 377); các HotSpot GC và JIT tiếp tục thay đổi ở các JDK sau. Từ **JDK 24, ZGC chỉ còn chế độ generational** (JEP 490), nên không so sánh hai JDK khác thế hệ rồi tuyên bố mọi khác biệt đều do cấu hình heap. Phép đo phải ghi rõ **JDK vendor, build, GC mode, flags và môi trường**. Các nguyên tắc warm-up, lặp lại và độ ổn định trong bài vẫn áp dụng cho G1, ZGC và các collector HotSpot được hỗ trợ hiện nay.
+**Version context:** Java 15 brought ZGC to production status (JEP 377); HotSpot GCs and JITs continue to evolve in later JDKs. Starting in **JDK 24, ZGC has only generational mode** (JEP 490), so do not compare two JDKs from different generations and claim every difference comes from heap configuration. Measurements must record **JDK vendor, build, GC mode, flags, and environment**. The warm-up, repetition, and stability principles in this lesson still apply to G1, ZGC, and currently supported HotSpot collectors.
 
-## 2. Đầu tiên phải xác định *đang đo cái gì*
+## 2. First, Identify *What Is Being Measured*
 
-Không có một con số “thời gian GC” duy nhất đủ đại diện mọi hiệu năng ứng dụng:
+No single "GC time" number can represent all aspects of application performance:
 
-| Chỉ số | Câu hỏi được trả lời | Đơn vị thường dùng | Sai lầm dễ gặp |
+| Metric | Question answered | Common unit | Common mistake |
 | --- | --- | --- | --- |
-| **GC pause duration** | JVM dừng ứng dụng để thực hiện một pha GC trong bao lâu? | µs/ms | Đồng nhất toàn bộ GC cycle với thời gian ứng dụng bị dừng |
-| **Sum of pauses** | Trong một GC event/cycle, tổng thời gian các pha dừng ứng dụng là bao nhiêu? | ms | Chỉ xem pause dài nhất mà bỏ qua nhiều pause cộng dồn |
-| **Concurrent GC cycle duration** | Collector làm việc trong bao lâu, kể cả pha đồng thời với ứng dụng? | ms/s | Coi toàn bộ khoảng này là stop-the-world |
-| **GC frequency/count** | Có bao nhiêu collections/cycles trong cửa sổ? | sự kiện/giây | Cho rằng ít GC hơn luôn tốt hơn |
-| **Application throughput** | Xử lý bao nhiêu yêu cầu/đơn vị công việc? | req/s, ops/s | Tăng throughput bằng cách chấp nhận P99 latency vượt SLO |
-| **Response latency** | Người dùng/consumer chờ mỗi yêu cầu bao lâu? | P50/P95/P99 ms | Tự coi P99 của request chính là P99 của GC pause |
-| **Allocation rate** | Ứng dụng cấp phát bao nhiêu bytes object mỗi giây? | MiB/s, GiB/s | Dùng heap growth ròng làm đồng nghĩa gross allocation rate |
-| **Live set / heap occupancy** | Có bao nhiêu object sống và heap pressure ra sao? | MiB/GiB | Lấy một snapshot `used` giữa concurrent GC làm live set chính xác |
-| **CPU/GC CPU** | Collector lấy bao nhiêu CPU, ảnh hưởng throughput thế nào? | %, CPU-seconds | Bỏ qua CPU quota, throttling hoặc runnable queue |
-| **Allocation stalls** | Mutator phải chờ vì chưa có đủ nơi cấp phát? | số lần/ms | Nghĩ GC pause ngắn sẽ loại trừ mọi latency spike |
-| **Process/container memory** | Tổng bộ nhớ thực có sát hạn mức không? | MiB/GiB, RSS/cgroup | Cho rằng `-Xmx` bằng toàn bộ memory của tiến trình |
+| **GC pause duration** | How long does the JVM pause the application to execute one GC phase? | µs/ms | Equating the entire GC cycle with application pause time |
+| **Sum of pauses** | Within a GC event/cycle, what is the total duration of application-pausing phases? | ms | Looking only at the longest pause and ignoring accumulated pauses |
+| **Concurrent GC cycle duration** | How long does the collector work, including phases concurrent with the application? | ms/s | Treating this entire interval as stop-the-world |
+| **GC frequency/count** | How many collections/cycles occurred in the window? | events/s | Assuming fewer GCs is always better |
+| **Application throughput** | How many requests/units of work are processed? | req/s, ops/s | Increasing throughput by accepting P99 latency above SLO |
+| **Response latency** | How long does a user/consumer wait per request? | P50/P95/P99 ms | Assuming request P99 equals GC pause P99 |
+| **Allocation rate** | How many object bytes does the application allocate per second? | MiB/s, GiB/s | Treating net heap growth as gross allocation rate |
+| **Live set / heap occupancy** | How many live objects exist and what is the heap pressure? | MiB/GiB | Taking one `used` snapshot mid-concurrent GC as exact live set |
+| **CPU/GC CPU** | How much CPU does the collector consume, and how does it affect throughput? | %, CPU-seconds | Ignoring CPU quota, throttling, or runnable queues |
+| **Allocation stalls** | Must mutators wait because there is not enough allocation space yet? | count/ms | Thinking short GC pauses eliminate all latency spikes |
+| **Process/container memory** | Is total actual memory near the limit? | MiB/GiB, RSS/cgroup | Assuming `-Xmx` equals total process memory |
 
-**Ví dụ:** với ZGC, một cycle có thể kéo dài hàng trăm mili giây hoặc hơn vì phần lớn công việc diễn ra đồng thời, nhưng những pause dừng ứng dụng có thể ngắn. Nếu báo cáo nhầm “cycle duration” thành “GC pause”, phép so sánh hoàn toàn sai ý nghĩa.
+**Example:** with ZGC, a cycle can last hundreds of milliseconds or more because most work runs concurrently, while application-stopping pauses can be short. If "cycle duration" is mistakenly reported as "GC pause", the comparison is completely invalid.
 
-Ngược lại, pause rất nhỏ không chứng minh response latency luôn thấp: ứng dụng vẫn có thể chậm vì allocation stall, CPU contention, thread scheduling, lock, I/O, network, safepoints hoặc request queueing.
+Conversely, very small pauses do not prove response latency is always low: the application can still be slow due to allocation stalls, CPU contention, thread scheduling, locks, I/O, network, safepoints, or request queueing.
 
-### Chỉ số nào là mục tiêu chính?
+### Which Metric Is the Primary Target?
 
-- **Độ trễ người dùng:** đo phân phối request latency, đặc biệt P99/P99.9 nếu SLO yêu cầu; liên hệ với GC events theo timeline.
-- **Băng thông xử lý:** đo throughput và CPU/GC overhead dưới cùng tải.
-- **Độ trễ do GC:** đo GC pauses/sum of pauses bằng GC logs/JFR; phân biệt với concurrent cycle.
-- **Chi phí bộ nhớ:** đo heap occupancy, live set, committed/RSS và container limit.
-- **Khả năng chịu tải:** đo allocation rate bursts, GC pressure, stalls và failure/recovery.
+- **User latency:** measure request latency distributions, especially P99/P99.9 if required by the SLO; correlate with GC events on a timeline.
+- **Processing bandwidth:** measure throughput and CPU/GC overhead under the same load.
+- **GC-induced latency:** measure GC pauses/sum of pauses via GC logs/JFR; distinguish them from concurrent cycles.
+- **Memory cost:** measure heap occupancy, live set, committed/RSS, and container limits.
+- **Load resilience:** measure allocation rate bursts, GC pressure, stalls, and failure/recovery.
 
-**Không chỉ dùng một con số.** Một collector có P99 GC pause thấp hơn nhưng tiêu thụ CPU đáng kể hơn vẫn có thể khiến application throughput giảm. Cần nêu rõ thước đo nào được ưu tiên trước khi bắt đầu.
+**Do not rely on a single number.** A collector with lower P99 GC pause that consumes significantly more CPU can still reduce application throughput. Clearly state which metrics take priority before starting.
 
-## 3. Warm-up là gì và tại sao Java cần?
+## 3. What Is Warm-Up and Why Does Java Need It?
 
-**Warm-up** là giai đoạn chạy workload trước khi lấy số liệu chính, nhằm để các cơ chế cần thiết của runtime và ứng dụng đạt trạng thái đại diện cho loại workload sẽ đo.
+**Warm-up** is the phase of running a workload before collecting primary measurements, allowing runtime and application mechanisms to reach a state representative of the workload being measured.
 
-Trong JVM HotSpot hiện đại, warm-up có thể bao gồm:
+In a modern HotSpot JVM, warm-up may include:
 
-1. **Class loading, verification, linking và initialization:** lần đầu đụng tới nhiều class/libraries có chi phí cao hơn những lần sau.
-2. **JIT compilation / tiered compilation:** bytecode lúc đầu có thể được diễn giải hoặc biên dịch ở cấp tối ưu khác; các method “hot” được tối ưu theo profiling đã quan sát.
-3. **Deoptimization và recompilation:** hiệu năng có thể lại thay đổi khi dữ liệu hoặc nhánh code khác xuất hiện, không phải mọi method chỉ được compile một lần rồi mãi ổn định.
-4. **Cache/JVM structures:** nạp cấu hình, khởi tạo pools, regex, serializers, caches, connection pools và các lớp framework.
-5. **Heap expansion và GC ergonomics:** trong thời gian đầu heap committed, thế hệ object, remembered-set/card metadata hoặc các heuristics có thể chưa phản ánh trạng thái sau khi hệ thống đã chạy một lúc.
-6. **Object age distribution:** ứng dụng ổn định về số request chưa chắc đã ổn định về tỷ lệ object sống lâu, cache retention hoặc promotion.
-7. **OS/hardware:** page faults, file-system caches, thread scheduling, JIT code pages, CPU frequency và thermal behavior thay đổi theo thời gian.
-8. **Ứng dụng:** các tác vụ định kỳ, cache TTL/eviction, queue growth và batch flush có thể cần nhiều phút hoặc lâu hơn mới xuất hiện.
+1. **Class loading, verification, linking, and initialization:** touching many classes/libraries for the first time costs more than subsequent calls.
+2. **JIT compilation / tiered compilation:** bytecode may initially be interpreted or compiled at different optimization tiers; "hot" methods are optimized based on observed profiling.
+3. **Deoptimization and recompilation:** performance can shift again when different data or code branches appear; not every method is compiled once and stays stable forever.
+4. **Caches/JVM structures:** configuration loading, pool initialization, regexes, serializers, caches, connection pools, and framework classes.
+5. **Heap expansion and GC ergonomics:** early on, committed heap, object generations, remembered-set/card metadata, or heuristics may not reflect the state after the system has run for a while.
+6. **Object age distribution:** an application that is steady in request count is not necessarily steady in long-lived object ratio, cache retention, or promotion.
+7. **OS/hardware:** page faults, file-system caches, thread scheduling, JIT code pages, CPU frequency, and thermal behavior change over time.
+8. **Application behavior:** periodic tasks, cache TTL/eviction, queue growth, and batch flushes may take several minutes or longer to appear.
 
-**Warm-up không phải chỉ chạy một vòng `for` rồi coi mọi thứ đã ổn định.** Trong GC measurement, bạn cần xem **heap live set**, **allocation rate**, **throughput**, **GC frequency/behavior** và **latency distributions** có đại diện cho tải mục tiêu chưa.
+**Warm-up is not just running one `for` loop and assuming everything is stable.** In GC measurement, you must check whether **heap live set**, **allocation rate**, **throughput**, **GC frequency/behavior**, and **latency distributions** are representative of the target load.
 
-### 3.1. Warm-up không phải đo startup
+### 3.1. Warm-Up Is Not Startup Measurement
 
-Nếu mục tiêu là **startup latency**, **cold start**, **serverless scale-to-zero** hoặc thời gian JVM sẵn sàng nhận request đầu tiên, startup là **chính đối tượng cần đo**, không được bỏ qua bằng cách warm-up rồi báo “startup đã nhanh”.
+If the goal is **startup latency**, **cold start**, **serverless scale-to-zero**, or time until the JVM is ready for the first request, startup is **the subject being measured**—do not skip it with warm-up and then report "startup is fast".
 
-Ngược lại, nếu mục tiêu là **steady-state throughput/GC pause** của một backend chạy liên tục, cần loại bỏ startup và xác định rõ thời điểm bắt đầu khoảng đo steady state.
+Conversely, if the goal is **steady-state throughput/GC pause** of a long-running backend, exclude startup and clearly mark when the steady-state measurement window begins.
 
-Tài liệu/report tốt thường tách hai kết quả:
+Good documentation/reports separate the two results:
 
 ```text
 Cold-start profile:
-    từ JVM/process start → service ready → request đầu
+    from JVM/process start → service ready → first request
 
 Steady-state profile:
-    khởi động → warm-up theo workload → measurement window
+    startup → workload-based warm-up → measurement window
 ```
 
-Không trộn data hai pha rồi đưa ra một trung bình chung mà không mô tả.
+Do not mix data from both phases and present a single combined average without description.
 
-### 3.2. Warm-up của GC khác chỉ warm-up JIT
+### 3.2. GC Warm-Up Differs from JIT-Only Warm-Up
 
-JIT có thể tương đối ổn định nhưng **live set/GC state** chưa ổn định. Ví dụ:
+JIT may become relatively stable while **live set/GC state** is not yet stable. For example:
 
-- Một cache tăng dần trong 20 phút mới đạt giới hạn.
-- Một queue nhận nhanh hơn xử lý làm retained objects tăng trong 10 phút.
-- Một batch job mỗi 5 phút cấp phát spike lớn.
-- Một service vừa deploy nhưng lazy initialization chỉ xảy ra với endpoint ít được gọi.
-- Một workload có old-generation object lifetime dài hơn vài chu kỳ GC.
-- Một ZGC generational workload cần thời gian hình thành thế hệ object và profile tuổi đối tượng phù hợp.
+- A cache grows gradually over 20 minutes before hitting its cap.
+- A queue receives items faster than it processes them, causing retained objects to grow over 10 minutes.
+- A batch job allocates a large spike every 5 minutes.
+- A newly deployed service has lazy initialization that only happens on rarely called endpoints.
+- A workload has old-generation object lifetimes longer than several GC cycles.
+- A generational ZGC workload needs time to establish object generations and an appropriate object age profile.
 
-Vì thế **độ dài warm-up phải gắn với chu kỳ vận hành của ứng dụng**, không chỉ số lần gọi method.
+Therefore, **warm-up length must be tied to the application's operational cycle**, not merely method invocation counts.
 
-### 3.3. Không ép GC bằng `System.gc()` để “warm up”
+### 3.3. Do Not Force GC with `System.gc()` to "Warm Up"
 
-`System.gc()` là **yêu cầu** explicit GC với semantics/phản hồi phụ thuộc collector, flags và JVM. Nó có thể làm thay đổi hoạt động GC, live-set timing và pause distribution so với service thật.
+`System.gc()` is an explicit GC **request** whose semantics and response depend on collector, flags, and JVM. It can alter GC behavior, live-set timing, and pause distributions compared to a real service.
 
-Nếu production không chủ động gọi explicit GC, đừng dùng `System.gc()` trước mỗi phép đo như một cách “chuẩn hóa” trạng thái. Điều này dễ khiến kết quả không phản ánh thực tế.
+If production does not actively call explicit GC, do not call `System.gc()` before each measurement as a way to "normalize" state. This easily produces results that do not reflect reality.
 
-Nếu nghiên cứu **explicit GC behavior** là mục tiêu, phải thiết kế một thí nghiệm riêng và khai báo rõ những cuộc gọi đó. Trong ví dụ của bài, không sử dụng `System.gc()`.
+If studying **explicit GC behavior** is the goal, design a separate experiment and explicitly document those calls. In this lesson's examples, `System.gc()` is not used.
 
-## 4. Khi nào được kết thúc warm-up?
+## 4. When Can Warm-Up End?
 
-Không có quy tắc phổ quát kiểu “warm-up luôn đủ sau 3 giây”, “5 vòng là chuẩn” hay “phải chờ đúng 10 lần GC”.
+There is no universal rule like "warm-up is always enough after 3 seconds", "5 rounds is standard", or "always wait for 10 GCs".
 
-Một bộ tiêu chí thực hành có thể gồm:
+A practical set of criteria may include:
 
-- **Throughput** hoặc thời gian mỗi đơn vị công việc không còn thay đổi có hệ thống theo hướng nhanh lên/chậm đi giữa những cửa sổ liên tiếp.
-- **Heap occupancy/live set** đã đạt vùng làm việc mong đợi; cache và các đối tượng dài sống ổn định tương đối.
-- **Allocation rate** và phân bố object sizes gần với môi trường mục tiêu.
-- **GC behavior** không còn bị chi phối chủ yếu bởi startup, class loading hoặc heap growth ban đầu.
-- Các endpoints/tasks quan trọng đã được chạy đủ để lazy initialization và những đường code thường gặp xuất hiện.
-- **CPU utilization/quota** đang ở chế độ tải tương tự production; không có thay đổi lớn trong topology hoặc batch arrivals.
-- Không có *trend* dài hạn bất thường trong memory usage/queue depth — nếu có, đó có thể là memory leak hoặc workload chưa ổn định, không phải chuyện chỉ “đợi thêm warm-up”.
+- **Throughput** or time per unit of work no longer changes systematically upward or downward across consecutive windows.
+- **Heap occupancy/live set** has reached the expected operating range; caches and long-lived objects are relatively stable.
+- **Allocation rate** and object size distribution match the target environment.
+- **GC behavior** is no longer dominated by startup, class loading, or initial heap growth.
+- Key endpoints/tasks have been exercised enough for lazy initialization and common code paths to execute.
+- **CPU utilization/quota** is in a load regime similar to production; there are no major shifts in topology or batch arrivals.
+- There is no abnormal long-term *trend* in memory usage/queue depth—if there is, it may indicate a memory leak or unstable workload, not something fixed by simply "waiting longer for warm-up".
 
-### 4.1. Theo dõi qua cửa sổ
+### 4.1. Windowed Monitoring
 
-Ví dụ dùng các cửa sổ liên tiếp:
+Example using consecutive windows:
 
 ```text
-Warm-up, mỗi cửa sổ 30 giây:
+Warm-up, 30-second windows:
 
-0–30 s     throughput 4.1k req/s, live set tăng, nhiều lazy init
-30–60 s    throughput 5.4k req/s, cache tiếp tục tăng
-60–90 s    throughput 5.8k req/s, một số GC cycles
-90–120 s   throughput 5.7k req/s, live set tương đối phẳng
-120–150 s  throughput 5.8k req/s, live set tương đối phẳng
+0–30 s     throughput 4.1k req/s, live set growing, heavy lazy init
+30–60 s    throughput 5.4k req/s, cache continues growing
+60–90 s    throughput 5.8k req/s, several GC cycles
+90–120 s   throughput 5.7k req/s, live set relatively flat
+120–150 s  throughput 5.8k req/s, live set relatively flat
 
-→ Có bằng chứng tốt hơn rằng workload có thể vào pha đo
-  (nhưng vẫn cần xét batch job/TTL/traffic cycle dài hơn).
+→ Better evidence that the workload may enter the measurement phase
+  (still must consider longer batch jobs/TTLs/traffic cycles).
 ```
 
-Đây là **số liệu minh họa**, không phải tiêu chuẩn bắt buộc. Với hệ thống có job mỗi 10 phút, warm-up 150 giây vẫn không bao phủ chu kỳ đó.
+These are **illustrative numbers**, not mandatory standards. For a system with a job every 10 minutes, a 150-second warm-up still does not cover that cycle.
 
-### 4.2. Dùng CV hoặc xu hướng như tín hiệu, không phải phép chứng minh
+### 4.2. Use CV or Trends as Signals, Not Proof
 
-Có thể tính **hệ số biến thiên** của các cửa sổ thời gian/throughput:
+You can compute the **coefficient of variation** of time/throughput windows:
 
 \[
 CV = \frac{\sigma}{\mu}\times 100\%
 \]
 
-Trong đó \(\mu\) là trung bình và \(\sigma\) là độ lệch chuẩn (với định nghĩa population/sample nhất quán).
+Where \(\mu\) is the mean and \(\sigma\) is the standard deviation (with a consistent population/sample definition).
 
-CV nhỏ có thể gợi ý **ít biến động tương đối**, nhưng:
+A small CV can suggest **low relative dispersion**, but:
 
-- CV nhỏ **không chứng minh** không có trend dài hạn hoặc bias. Một hệ thống memory leak chậm có thể có CV nhỏ trong các cửa sổ ngắn.
-- CV lớn có thể là dấu hiệu của **GC/jitter không ổn định**, nhưng cũng có thể do workload cố ý burst hoặc small sample.
-- CV của **latency** không thể thay thế phân tích tail P99.
-- Không có ngưỡng CV 5%/10% bắt buộc đúng cho mọi loại hệ thống.
-- Các điểm đo kế tiếp **có thể tự tương quan** (*autocorrelation*), nên tính một confidence interval đơn giản như dữ liệu độc lập có thể tạo độ tin cậy giả.
+- A small CV **does not prove** there is no long-term trend or bias. A system with a slow memory leak can have a small CV over short windows.
+- A large CV may signal **unstable GC/jitter**, or it may come from intentional burst workloads or small sample sizes.
+- The CV of **latency** cannot replace P99 tail analysis.
+- There is no mandatory 5%/10% CV threshold valid for all systems.
+- Consecutive measurement points **can be autocorrelated**, so computing a naive confidence interval as if data were independent can create false confidence.
 
-Một định nghĩa “ổn định” hữu ích cần xét **trend + dispersion + yêu cầu workload/SLO**, không chỉ một threshold duy nhất.
+A useful definition of "stable" must consider **trend + dispersion + workload/SLO requirements**, not a single threshold.
 
-## 5. Thời gian đo: đo ngắn quá có thể dẫn tới kết luận sai
+## 5. Measurement Duration: Too Short Leads to Wrong Conclusions
 
-Chọn **measurement window** phải bắt đầu từ tính chất của sự kiện bạn muốn quan sát:
+Choosing the **measurement window** must start from the nature of the events you want to observe:
 
-- Nếu chỉ muốn kiểm tra method hoạt động và xem số liệu minh họa, vài giây có thể đủ cho demo.
-- Nếu muốn so sánh GC pause P99, cần **đủ số lượng GC pause events** để percentile có ý nghĩa.
-- Nếu muốn đo tác động của cache TTL 15 phút, cửa sổ đo 30 giây không đủ.
-- Nếu muốn đo burst traffic mỗi giờ, cần chứa các burst ấy hoặc có kịch bản tải mô phỏng phù hợp.
-- Nếu cần tail latency cho một service lớn, phải có **đủ request samples** ở mức concurrency và distribution mục tiêu.
-- Nếu GC cycle rất thưa, một khoảng đo chỉ có 1–2 chu kỳ không cho phân phối đáng tin của GC pause.
-- Nếu tải và allocation thay đổi theo ngày, cần phân tách các giờ/cấp tải hoặc đo có điều khiển từng workload profile.
+- If you only want to verify a method works and inspect illustrative metrics, a few seconds may suffice for a demo.
+- If you want to compare GC pause P99, you need **enough GC pause events** for the percentile to be meaningful.
+- If you want to measure the impact of a 15-minute cache TTL, a 30-second window is insufficient.
+- If you want to measure hourly traffic bursts, you need to include those bursts or have an appropriate simulated load scenario.
+- If you need tail latency for a major service, you must have **enough request samples** at the target concurrency and distribution.
+- If GC cycles are very sparse, a window with only 1–2 cycles does not yield a reliable GC pause distribution.
+- If load and allocations vary by time of day, separate the hours/load levels or measure each workload profile under controlled conditions.
 
-**Số mẫu sự kiện quan trọng hơn chỉ số giây đồng hồ.** Một phép đo 10 phút với 2 GC events chưa phù hợp để tuyên bố “P99 GC pause là X ms”. Ngược lại, một workload có hàng trăm GC cycles trong 10 phút có thể đưa ra nhiều thông tin, nhưng vẫn cần nhiều process runs để kiểm tra tính tái lập.
+**Event sample count matters more than wall-clock seconds.** A 10-minute measurement with 2 GC events is not suitable for claiming "P99 GC pause is X ms". Conversely, a workload with hundreds of GC cycles in 10 minutes provides much information, yet still requires multiple process runs to verify reproducibility.
 
-### 5.1. Fixed-time vs fixed-work
+### 5.1. Fixed-Time vs. Fixed-Work
 
-| Cách đo | Ý nghĩa | Có thể bị đánh lừa bởi |
+| Measurement style | Meaning | Can be misled by |
 | --- | --- | --- |
-| **Fixed work**: mỗi round 40.000 allocations | Thời gian thực hiện một lượng công việc cố định | Round quá ngắn, startup/JIT và OS noise chi phối |
-| **Fixed time**: xử lý tối đa công việc trong 30 giây | Throughput trong khoảng thời gian cố định | Tải/queue/latency thay đổi, GC cycles phân bổ khác nhau |
-| **Open-loop load test**: gửi yêu cầu theo rate độc lập với response | Phản ánh cách hệ thống xử lý tải đến và queueing | Generator không giữ được rate, overload và dropped requests |
-| **Closed-loop load test**: mỗi client gửi tiếp sau response | Đo throughput/latency dưới số clients đồng thời | **Coordinated omission**: khi server chậm, generator gửi ít request hơn, có thể báo tail latency thấp giả |
+| **Fixed work**: 40,000 allocations per round | Time to perform a fixed amount of work | Rounds too short; startup/JIT and OS noise dominate |
+| **Fixed time**: process as much work as possible in 30 seconds | Throughput within a fixed duration | Shifting load/queue/latency, uneven GC cycle distribution |
+| **Open-loop load test**: send requests at a rate independent of responses | Reflects how the system handles arriving load and queueing | Generator failing to sustain rate, overload, and dropped requests |
+| **Closed-loop load test**: each client sends the next request after receiving a response | Measures throughput/latency under a fixed concurrent client count | **Coordinated omission**: when the server slows, the generator sends fewer requests, potentially reporting artificially low tail latency |
 
-Để so sánh GC của service, cần khai báo kiểu load generator và xử lý **coordinated omission** nếu đánh giá latency của workload có arrival rate. Không suy ra “tốt nhất” từ một fixed-work microbenchmark rồi áp dụng cho hệ thống có queue và network I/O.
+To compare service GC, specify the load generator type and handle **coordinated omission** when evaluating latency for an arrival-rate workload. Do not infer "best" from a fixed-work microbenchmark and apply it directly to a system with queues and network I/O.
 
-### 5.2. Ranh giới của measurement window phải rõ
+### 5.2. Measurement Window Boundaries Must Be Clear
 
-Ví dụ một run:
+Example of a run:
 
 ```text
 [process start]
@@ -202,13 +202,13 @@ Ví dụ một run:
       v
 [ready]
       |
-      | WARM-UP (có tải, không tính vào thống kê steady-state chính)
+      | WARM-UP (under load, excluded from primary steady-state stats)
       v
 [measurement start marker / timestamp]
       |
       | MEASURE: requests, GC pauses, allocations, CPU, RSS
       |
-      | workload được giữ theo kịch bản
+      | workload maintained per scenario
       v
 [measurement end marker / timestamp]
       |
@@ -217,32 +217,32 @@ Ví dụ một run:
 [process end]
 ```
 
-Tốt nhất dùng chung timeline để ghép **GC log/JFR events** với **request timestamps** và CPU/cgroup metrics. Tránh gom GC events của warm-up vào kết luận steady state mà không phân loại.
+Ideally, use a shared timeline to align **GC log/JFR events** with **request timestamps** and CPU/cgroup metrics. Avoid lumping warm-up GC events into steady-state conclusions without classification.
 
-### 5.3. `System.nanoTime()` và wall clock
+### 5.3. `System.nanoTime()` and Wall Clock
 
-- `System.nanoTime()` phù hợp để đo **elapsed time** trong một process. Giá trị gốc không mang ý nghĩa thời gian lịch; chỉ lấy **chênh lệch** `end - start`.
-- `System.currentTimeMillis()` dùng cho thời gian lịch/log một cách gần đúng, nhưng không phải lựa chọn chính để đo operation rất ngắn; wall clock có thể bị điều chỉnh.
-- Khi liên kết dữ liệu từ nhiều nguồn, cần timestamp và đồng bộ clock/timezones rõ ràng. Một microbenchmark chỉ in elapsed time vẫn chưa đủ để khớp các GC events và requests.
-- `nanoTime` không “chống mọi nhiễu”: lịch chạy thread, OS scheduling, CPU contention, JIT và GC vẫn nằm trong elapsed time của operation.
+- `System.nanoTime()` is suitable for measuring **elapsed time** within one process. Its raw origin has no calendar meaning; use only the **difference** `end - start`.
+- `System.currentTimeMillis()` is for approximate calendar/log time, not the primary choice for measuring very short operations; wall clock can be adjusted.
+- When correlating data from multiple sources, clear timestamps and clock/timezone synchronization are required. A microbenchmark printing only elapsed time is not enough to align GC events and requests.
+- `nanoTime` is not "immune to all noise": thread scheduling, OS scheduling, CPU contention, JIT, and GC are still included in the operation's elapsed time.
 
-Nếu thao tác ngắn hơn độ phân giải/khoảng nhiễu có ý nghĩa, hãy **gộp nhiều đơn vị công việc trong một sample** hoặc dùng **JMH**; đừng tin thời gian một lần gọi method vài nanosecond từ code thủ công.
+If an operation is shorter than meaningful resolution/noise margins, **batch multiple work units into one sample** or use **JMH**; do not trust timing a single few-nanosecond method call with manual code.
 
-## 6. Lặp phép đo, nhiều JVM forks và độ ổn định
+## 6. Repeating Measurements, Multiple JVM Forks, and Stability
 
-Một quy trình tốt cần phân biệt:
+A sound procedure distinguishes:
 
-1. **Warm-up iterations** bên trong một JVM process.
-2. **Measurement iterations** sau warm-up, cũng trong JVM đó.
-3. **Independent runs/forks**: khởi động **JVM process mới** và lặp lại cùng cấu hình.
-4. **Environment repetitions**: nếu quan trọng, lặp trên nhiều máy/cgroup/JDK builds đại diện.
+1. **Warm-up iterations** inside one JVM process.
+2. **Measurement iterations** after warm-up, in the same JVM.
+3. **Independent runs/forks**: starting a **new JVM process** and repeating the same configuration.
+4. **Environment repetitions**: if important, repeating across representative machines/cgroups/JDK builds.
 
-**Chạy một vòng measurement 100 lần trong cùng JVM không tương đương khởi động JVM mới 100 lần.** Các vòng cùng process chia sẻ JIT code, heap state, cache, class loading, memory pressure và một số nhiễu hệ thống.
+**Running 100 measurement rounds in the same JVM is not equivalent to starting 100 new JVMs.** In-process rounds share JIT code, heap state, caches, class loading, memory pressure, and certain system noise.
 
-Một test plan:
+A test plan:
 
 ```text
-Config A (collector/heap/flags được cố định):
+Config A (collector/heap/flags fixed):
   Fork 1: startup → warmup → 10 measurement windows → cleanup
   Fork 2: startup → warmup → 10 measurement windows → cleanup
   Fork 3: startup → warmup → 10 measurement windows → cleanup
@@ -253,95 +253,95 @@ Config B:
   Fork 3: startup → warmup → 10 measurement windows → cleanup
 ```
 
-Số 3 forks và 10 windows ở đây là **kế hoạch minh họa**, không có một số lượng tiêu chuẩn cho mọi workload. Chọn số forks/windows dựa vào chi phí phép đo, độ biến thiên đang thấy và độ lớn hiệu ứng muốn phát hiện.
+The numbers 3 forks and 10 windows here are an **illustrative plan**, not a standard count for every workload. Choose fork/window counts based on measurement cost, observed variance, and the effect size you want to detect.
 
-### 6.1. Tránh đo cấu hình A trước B trong môi trường có xu hướng thay đổi
+### 6.1. Avoid Measuring Config A Before Config B in a Drifting Environment
 
-Nếu luôn chạy A vào lúc máy rảnh, rồi chạy B sau khi CPU/temperature/background traffic tăng, chênh lệch có thể đến từ môi trường. Với phép so sánh collector hoặc flags:
+If A always runs when the machine is idle and B runs after CPU/temperature/background traffic rises, the difference may come from the environment. When comparing collectors or flags:
 
-- Chạy trên phần cứng và giới hạn tài nguyên tương đương.
-- **Luân phiên hoặc randomize thứ tự A/B** giữa các runs.
-- Dùng **mỗi run một JVM mới**, nếu cần đo ảnh hưởng clean process state.
-- Giữ workload definition, request mix, concurrency, payload sizes, data set, heap và CPU quota nhất quán.
-- Ghi lại phiên bản JDK, build, GC mode, kernel/OS, cgroup limits và môi trường.
-- Không để hai phép benchmark nặng chạy đồng thời trên cùng tài nguyên rồi xem số liệu độc lập.
+- Run on equivalent hardware and resource limits.
+- **Alternate or randomize the A/B order** across runs.
+- Use a **fresh JVM per run** when you need to measure from a clean process state.
+- Keep workload definition, request mix, concurrency, payload sizes, dataset, heap, and CPU quota consistent.
+- Record JDK version, build, GC mode, kernel/OS, cgroup limits, and environment.
+- Do not run two heavy benchmarks concurrently on the same resources and treat their metrics as independent.
 
-**Nếu thay nhiều yếu tố cùng lúc**, không kết luận yếu tố nào đã tạo cải thiện. Ví dụ đồng thời nâng JDK, tăng heap, đổi collector và thay business code sẽ khiến quan sát khó quy nguyên nhân.
+**If you change multiple factors at once**, do not conclude which factor caused the improvement. For instance, upgrading the JDK, increasing heap, switching collectors, and changing business code together makes attribution impossible.
 
-### 6.2. Đừng chỉ giữ run tốt nhất
+### 6.2. Do Not Keep Only the Best Run
 
-Một lỗi reporting phổ biến:
+A common reporting mistake:
 
 ```text
 Run 1: 100 ms
 Run 2: 210 ms
 Run 3: 98 ms
 
-Chọn run tốt nhất = 98 ms và báo "latency = 98 ms".
+Pick best run = 98 ms and report "latency = 98 ms".
 ```
 
-Đó là cách chọn có bias. Báo cáo cần thể hiện **phân phối các runs**, phương pháp tổng hợp và sự không chắc chắn. Nếu run 2 khác thường, hãy **tìm nguyên nhân** (CPU throttling? JIT? GC? I/O? workload?) trước khi loại bỏ. Không âm thầm xóa outliers chỉ vì chúng làm kết quả xấu.
+That is selection bias. Reports must show the **distribution across runs**, aggregation method, and uncertainty. If run 2 is anomalous, **investigate the cause** (CPU throttling? JIT? GC? I/O? workload?) before discarding it. Do not silently delete outliers just because they make the results look bad.
 
-## 7. Thống kê và điều kiện để nói “kết quả ổn định”
+## 7. Statistics and Conditions for Calling Results "Stable"
 
-### 7.1. Trung bình, median, percentile và max
+### 7.1. Mean, Median, Percentiles, and Max
 
-Với thời gian các rounds `t1, t2, ..., tn`:
+Given round durations `t1, t2, ..., tn`:
 
-- **Mean**: trung bình cộng; nhạy với outliers/tail.
-- **Median / P50**: phần giữa phân phối, ít bị outlier chi phối hơn mean.
-- **P95/P99**: ngưỡng mà 95%/99% samples không lớn hơn theo quy tắc tính percentile đã chọn; phải ghi thuật toán và số mẫu nếu cần so sánh chính xác.
-- **Max**: giá trị lớn nhất đã quan sát; phụ thuộc số mẫu và thời gian đo.
-- **Standard deviation**: độ phân tán theo đơn vị gốc.
-- **CV**: độ phân tán tương đối so với mean, khi mean dương và thích hợp.
+- **Mean**: arithmetic average; sensitive to outliers/tail.
+- **Median / P50**: middle of the distribution, less affected by outliers than the mean.
+- **P95/P99**: threshold not exceeded by 95%/99% of samples per the chosen percentile rule; specify the algorithm and sample count when exact comparisons are needed.
+- **Max**: largest observed value; depends on sample count and measurement duration.
+- **Standard deviation**: dispersion in the original units.
+- **CV**: relative dispersion compared to the mean, when the mean is positive and appropriate.
 
-**Không thể suy tail percentile có độ tin cậy cao từ quá ít samples.** Chẳng hạn với **12 rounds**, cách tính *nearest-rank P95* cho index `ceil(0.95×12) = 12`, tức chính là **max**. Nó không cho ta một phép ước lượng P95 của workload dài hạn tốt.
+**You cannot infer reliable tail percentiles from too few samples.** For example, with **12 rounds**, *nearest-rank P95* gives index `ceil(0.95×12) = 12`, which is literally **max**. It does not give a good estimate of long-term workload P95.
 
-Nếu muốn đánh giá **GC pause P99**, hãy đo **nhiều GC pause events thực** trên nhiều windows/runs, không lấy P99 của 12 round runtimes rồi gán nhãn GC pause P99.
+If you want to evaluate **GC pause P99**, measure **many actual GC pause events** across multiple windows/runs—do not take P99 of 12 round runtimes and label it GC pause P99.
 
-### 7.2. Quy tắc thống kê phải chỉ rõ đơn vị mẫu
+### 7.2. Statistical Rules Must Specify the Sample Unit
 
-Một **GC pause event** khác một **request**, khác một **measurement window**, và khác một **JVM fork**.
+A **GC pause event** differs from a **request**, which differs from a **measurement window**, which differs from a **JVM fork**.
 
-Ví dụ:
+Examples:
 
-- “P99 request latency” → tính trên **từng request** được đo theo tải phù hợp.
-- “P99 GC pause duration” → tính trên **những pause events** được công cụ ghi lại.
-- “Median runtime per batch” → tính trên **các lần thực hiện batch**.
-- “Median of fork means” → là thống kê **giữa các forks**, không bằng P50 của mọi request gộp.
+- "P99 request latency" → computed over **individual requests** measured under appropriate load.
+- "P99 GC pause duration" → computed over **pause events** recorded by tooling.
+- "Median runtime per batch" → computed over **batch executions**.
+- "Median of fork means" → a statistic **across forks**, not equal to P50 of all pooled requests.
 
-Một biểu đồ chỉ ghi “P99 = 12 ms” không nêu nguồn mẫu, khoảng đo, đơn vị và phương pháp có thể gây hiểu lầm.
+A chart showing only "P99 = 12 ms" without sample source, measurement interval, units, and method can be misleading.
 
-### 7.3. Độ ổn định không chỉ là CV thấp
+### 7.3. Stability Is More Than Low CV
 
-Có thể xem nhiều yếu tố:
+Multiple factors should be inspected:
 
-| Tín hiệu | Có lợi cho kết luận ổn định | Cần điều tra |
+| Signal | Supports stability conclusion | Needs investigation |
 | --- | --- | --- |
-| Latency theo thời gian | Không có drift dai dẳng, các windows gần profile kỳ vọng | Tăng dần qua các windows |
-| Throughput | Duy trì mục tiêu dưới tải kiểm soát | Thay đổi mạnh cùng workload |
-| Heap live set | Có baseline gần ổn định sau warm-up | Tăng liên tục vì cache/queue/leak |
-| GC pauses | Distribution tương đối nhất quán, tail được quan sát đủ | Một vài sự kiện dài bất thường liên quan tải/OS |
-| CPU quota/throttling | Tương đương giữa các runs | Một run bị throttled mạnh |
-| Independent forks | Kết luận A/B lặp lại được | Mỗi fork cho một “người thắng” khác |
-| Confidence interval | Độ không chắc chắn nhỏ tương đối so với hiệu ứng muốn phát hiện | Khoảng chồng lấp lớn, sample chưa đủ |
-| JIT/class loading | Các pha đo không còn chịu startup effect chủ yếu | Còn recompilation/lazy init kéo dài |
+| Latency over time | No persistent drift; windows match expected profile | Rising steadily across windows |
+| Throughput | Sustains target under controlled load | Fluctuating sharply under same workload |
+| Heap live set | Near-stable baseline after warm-up | Growing continuously due to cache/queue/leak |
+| GC pauses | Relatively consistent distribution; tail adequately observed | Unusually long events linked to load/OS |
+| CPU quota/throttling | Equivalent across runs | One run heavily throttled |
+| Independent forks | A/B conclusion reproduces | Each fork yields a different "winner" |
+| Confidence interval | Uncertainty small relative to desired effect size | Large overlap, insufficient samples |
+| JIT/class loading | Measurement phases no longer dominated by startup effects | Prolonged recompilation/lazy init |
 
-**Không dùng kết luận “GC nhanh hơn 1%” nếu chênh lệch giữa runs lớn 10–20% mà không có phân tích thống kê phù hợp.** Với dữ liệu tương quan theo thời gian, phương pháp uncertainty cần cân nhắc block/window/fork như đơn vị lặp độc lập, thay vì xem mọi sample cùng process là độc lập tuyệt đối.
+**Do not claim "GC is 1% faster" when run-to-run variance is 10–20% without proper statistical analysis.** For time-correlated data, uncertainty methods must treat blocks/windows/forks as independent replication units rather than assuming every in-process sample is strictly independent.
 
-### 7.4. Cần báo cáo cả negative result
+### 7.4. Report Negative Results Too
 
-Nếu chạy đủ mà chênh lệch vẫn không tái lập, kết luận đúng có thể là:
+If sufficient runs still fail to reproduce a difference, the right conclusion may be:
 
-> “Chưa tìm thấy bằng chứng đủ mạnh để phân biệt hai cấu hình trong workload và giới hạn đo đã nêu.”
+> "Insufficient evidence was found to distinguish the two configurations under the stated workload and measurement limits."
 
-Đừng ép một “cấu hình chiến thắng” chỉ vì phải đưa ra câu trả lời. Ghi rõ noise, số runs, confidence/variance và những điều chưa được đo.
+Do not force a "winning configuration" just to give an answer. Document the noise, run count, confidence/variance, and what was not measured.
 
-## 8. Thu thập dữ liệu GC bằng công cụ hiện hành
+## 8. Collecting GC Data with Current Tools
 
-### 8.1. Unified GC Logging bằng `-Xlog`
+### 8.1. Unified GC Logging with `-Xlog`
 
-HotSpot Java 15+ sử dụng cơ chế **Unified Logging**. Ví dụ:
+HotSpot Java 15+ uses the **Unified Logging** framework. Example:
 
 ```bash
 java -XX:+UseZGC -Xms64m -Xmx128m \
@@ -349,22 +349,22 @@ java -XX:+UseZGC -Xms64m -Xmx128m \
   GcWarmupMeasurementDemo
 ```
 
-Dấu `\` ở lệnh trên là cách nối dòng của shell Unix. Trên Windows PowerShell, dùng một dòng như ví dụ ở phần chạy chương trình.
+The `\` in the command above is Unix shell line continuation. On Windows PowerShell, put it on one line as shown in the program execution section.
 
-Trong một service, các mức log và file rotation cần được cân nhắc để không gây quá nhiều I/O. Dữ liệu log thay đổi theo collector/JDK version; khi phân tích:
+In a service, log levels and file rotation must be chosen carefully to avoid excessive I/O. Log formats vary by collector/JDK version; when analyzing:
 
-- Xác định **collector/GC mode thực tế** và JVM build.
-- Xem **GC cycle start/end**, pause phases, heap usage, allocation pressure/stalls nếu collector ghi.
-- Chỉ lấy các events có timestamp thuộc **measurement window** đã đánh dấu.
-- Phân biệt **concurrent** events và **stop-the-world pause** events.
-- Tính pause distribution trên events thích hợp, không lấy tổng độ dài của toàn bộ concurrent cycle.
-- Đối chiếu GC timeline với response P99 spikes và CPU/cgroup metrics.
+- Identify the **actual collector/GC mode** and JVM build.
+- Inspect **GC cycle start/end**, pause phases, heap usage, and allocation pressure/stalls if logged by the collector.
+- Include only events with timestamps inside the marked **measurement window**.
+- Distinguish **concurrent** events from **stop-the-world pause** events.
+- Compute pause distributions over appropriate events, not by summing entire concurrent cycle durations.
+- Correlate the GC timeline with response P99 spikes and CPU/cgroup metrics.
 
-**Không sử dụng flags logging GC cũ** như `-XX:+PrintGCDetails` làm khuyến nghị cho HotSpot hiện đại; `-Xlog` là API/CLI hiện hành.
+**Do not use legacy GC logging flags** such as `-XX:+PrintGCDetails` as recommendations for modern HotSpot; `-Xlog` is the current API/CLI.
 
 ### 8.2. Java Flight Recorder (JFR)
 
-**JFR** ghi sự kiện JVM theo thời gian, hữu ích để ghép **GC, allocation, thread scheduling, I/O, CPU và latency**. Với một ứng dụng chạy lâu đủ cho recording:
+**JFR** records JVM events over time, useful for correlating **GC, allocation, thread scheduling, I/O, CPU, and latency**. For an application running long enough to capture a recording:
 
 ```bash
 java -XX:+UseZGC -Xmx2g \
@@ -372,27 +372,27 @@ java -XX:+UseZGC -Xmx2g \
   -jar service.jar
 ```
 
-Đây là lệnh **minh họa**, `service.jar` phải tồn tại; với chương trình demo rất ngắn, recording `duration=2m` không phù hợp để lấy đủ data nếu process kết thúc trước. Dùng một service chạy đủ lâu hoặc ghi recording theo quy trình phù hợp.
+This is an **illustrative** command; `service.jar` must exist. For a very short demo program, `duration=2m` is not suitable for capturing full data if the process exits earlier. Use a sufficiently long-running service or record according to an appropriate procedure.
 
-Đọc các sự kiện pause:
+Reading pause events:
 
 ```bash
 jfr print --events jdk.GCPhasePause gc-study.jfr
 ```
 
-Khi recording có sự kiện tương ứng, mỗi `jdk.GCPhasePause` có timestamp, duration, GC ID và phase name. Oracle hướng dẫn dùng các pause phase events để tính **sum of pauses** hoặc tìm các pause dài. Trong collector đồng thời, thời gian **toàn bộ GC cycle** không bằng thời gian ứng dụng thực sự bị pause.
+When the recording includes corresponding events, each `jdk.GCPhasePause` has a timestamp, duration, GC ID, and phase name. Oracle recommends using pause phase events to compute the **sum of pauses** or find long pauses. In concurrent collectors, **total GC cycle** duration does not equal the time the application was actually paused.
 
-**Cần chú ý:**
+**Important notes:**
 
-- Không phải mọi event/type đều được bật trong mọi template/profile; kiểm tra cấu hình JFR và collector.
-- Ngưỡng capture, sampling và overhead có thể làm thiếu các events ngắn.
-- Nếu bật các thao tác heap statistics/heap inspection có tác dụng gây additional GC, phép đo có thể bị can thiệp; Oracle khuyến cáo tránh ép thêm GC chỉ để có statistics trong một phép đo GC bình thường.
-- JFR không tự chứng minh vấn đề do GC: cần kết hợp application traces, CPU, scheduling và I/O.
-- File recording có thể chứa dữ liệu nhạy cảm như class names, stack traces và event metadata; phải kiểm soát quyền, retention và chia sẻ.
+- Not every event/type is enabled in every template/profile; check JFR and collector configuration.
+- Capture thresholds, sampling, and overhead can omit short events.
+- Enabling heap statistics/inspection operations that trigger additional GCs can perturb the measurement; Oracle advises avoiding forced GCs just to collect statistics during a normal GC measurement.
+- JFR alone does not prove an issue is caused by GC: combine it with application traces, CPU, scheduling, and I/O.
+- Recording files can contain sensitive data such as class names, stack traces, and event metadata; control permissions, retention, and sharing.
 
-### 8.3. `GarbageCollectorMXBean` và JMX metrics
+### 8.3. `GarbageCollectorMXBean` and JMX Metrics
 
-Java SE cung cấp:
+Java SE provides:
 
 ```java
 for (GarbageCollectorMXBean bean :
@@ -403,40 +403,40 @@ for (GarbageCollectorMXBean bean :
 }
 ```
 
-Đây là **mảnh minh họa** trong method có import `java.lang.management.*`.
+This is an **illustrative snippet** inside a method with `import java.lang.management.*`.
 
-API theo chuẩn cho phép:
+Per the standard API:
 
-- `getCollectionCount()` trả số collections cộng dồn, **hoặc `-1` nếu không xác định**.
-- `getCollectionTime()` trả **thời gian collection tích lũy xấp xỉ theo mili giây**, **hoặc `-1` nếu không xác định**.
-- Một JVM có thể có **nhiều GC MXBeans**. Các collector có thể diễn giải “collection”/thời gian theo cách khác nhau.
-- Thời gian MXBean **không phải một phép đo phân phối từng GC pause**, đặc biệt quan trọng với collector có công việc đồng thời như ZGC.
-- Giá trị thời gian có độ phân giải hạn chế; count tăng nhưng collection time có thể chưa tăng.
-- Lấy **chênh lệch đầu/cuối measurement window** nếu cần delta; đừng coi số tích lũy từ startup là số của pha measurement.
+- `getCollectionCount()` returns cumulative collections, **or `-1` if undefined**.
+- `getCollectionTime()` returns **approximate accumulated collection elapsed time in milliseconds**, **or `-1` if undefined**.
+- One JVM can expose **multiple GC MXBeans**. Collectors may interpret "collection"/time differently.
+- MXBean time **is not a per-pause distribution measurement**, which is especially important for collectors with concurrent work like ZGC.
+- Time values have limited resolution; count may increase before collection time increments.
+- Take the **difference between start and end of the measurement window** when you need a delta; do not treat cumulative numbers since startup as the measurement phase total.
 
-Với câu hỏi “P99 GC pause là bao nhiêu?”, **dùng GC logs/JFR pause events** thay vì tính P99 từ một số tổng `getCollectionTime()`.
+For "What is P99 GC pause?", **use GC logs/JFR pause events** rather than computing P99 from an aggregate `getCollectionTime()`.
 
-### 8.4. Gắn GC events với ứng dụng
+### 8.4. Correlating GC Events with the Application
 
-Bạn nên có dữ liệu đồng thời về:
+You should collect concurrent data for:
 
-- Request start/end timestamp và completion status.
-- Latency histograms được bảo toàn phân phối (không chỉ một mean gộp).
-- Allocation rate, heap used/committed/live set trends.
-- GC pause events, concurrent cycles và stalls.
-- CPU utilization, cgroup CPU throttling, process RSS và container memory.
+- Request start/end timestamps and completion status.
+- Distribution-preserving latency histograms (not just an aggregated mean).
+- Allocation rate and heap used/committed/live-set trends.
+- GC pause events, concurrent cycles, and stalls.
+- CPU utilization, cgroup CPU throttling, process RSS, and container memory.
 - Request rate/concurrency/queue depth.
-- JIT compilation và class-loading spikes nếu nghi ảnh hưởng warm-up.
+- JIT compilation and class-loading spikes if warm-up effects are suspected.
 
-Cùng một GC pause có thể ảnh hưởng nhiều requests, nhưng **không có quan hệ một-một** đơn giản giữa số GC pause và số request chậm. Hãy phân tích timeline và các biến khác, không lấy tương quan một lần làm chứng cứ nhân quả.
+A single GC pause can affect multiple requests, yet there is **no simple one-to-one relationship** between GC pause count and slow request count. Analyze the timeline and other variables rather than treating a single correlation as causal proof.
 
-## 9. Ví dụ Java hoàn chỉnh: warm-up 5 rounds rồi đo 12 rounds
+## 9. Complete Java Example: 5 Warm-Up Rounds Followed by 12 Measurement Rounds
 
-Ví dụ dưới đây là một **thí nghiệm đo lường nhỏ**, minh họa đúng cách **loại warm-up ra khỏi thống kê**, dùng **`System.nanoTime()`**, thu thập samples, tính dispersion và đọc delta của GC MXBean.
+The example below is a **small measurement experiment** illustrating how to **exclude warm-up from statistics**, use **`System.nanoTime()`**, collect samples, compute dispersion, and read GC MXBean deltas.
 
-**Đây không phải công cụ microbenchmark chuẩn, không phải phép đo GC pause distribution, và không dùng 12 rounds để chứng minh P95 thực của production.** Mục đích là để người học thấy được lý do phải đo lâu hơn, lặp JVM forks và hiểu các giới hạn số liệu.
+**This is not a standard microbenchmark harness, not a GC pause distribution measurement, and 12 rounds must not be used to prove production P95.** Its purpose is to let learners see why longer measurements, multiple JVM forks, and understanding metric limits are necessary.
 
-### 9.1. Chương trình `GcWarmupMeasurementDemo.java`
+### 9.1. `GcWarmupMeasurementDemo.java` Program
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -538,15 +538,15 @@ public final class GcWarmupMeasurementDemo {
 }
 ```
 
-### 9.2. Biên dịch và chạy
+### 9.2. Compile and Run
 
-Dùng JDK hiện đại có `javac` hỗ trợ `--release 15`:
+Use a modern JDK whose `javac` supports `--release 15`:
 
 ```bash
 javac --release 15 -encoding UTF-8 GcWarmupMeasurementDemo.java
 ```
 
-Để thử bằng ZGC trong một tiến trình có heap **nhỏ vừa đủ cho bài lab**:
+To try with ZGC in a process with a heap **just small enough for a lab**:
 
 ```bash
 java -XX:+UseZGC -Xms64m -Xmx128m \
@@ -554,19 +554,19 @@ java -XX:+UseZGC -Xms64m -Xmx128m \
   GcWarmupMeasurementDemo
 ```
 
-Trên **PowerShell**, viết trên một dòng:
+On **PowerShell**, write on a single line:
 
 ```powershell
 java -XX:+UseZGC -Xms64m -Xmx128m '-Xlog:gc*:file=gc.log:time,level,tags' GcWarmupMeasurementDemo
 ```
 
-`-XX:+UseZGC` yêu cầu JVM hỗ trợ ZGC. Không cần thêm `-XX:+UnlockExperimentalVMOptions` cho JDK 15 trở đi, cũng không dùng cờ `ZGenerational` cũ đã bị loại bỏ từ JDK 24. **Heap nhỏ 128 MiB** nhằm tạo hoạt động GC dễ quan sát trong **lab**, không phải heap size khuyến nghị cho backend sản xuất.
+`-XX:+UseZGC` requires JVM support for ZGC. `-XX:+UnlockExperimentalVMOptions` is not needed from JDK 15 onward, and do not use the legacy `ZGenerational` flag removed in JDK 24. **The small 128 MiB heap** is intended to make GC activity easy to observe in a **lab**, not as a recommended heap size for a production backend.
 
-**Không chạy vòng đo này để chứng minh G1 hay ZGC là “nhanh nhất”.** Nó phân bổ một kiểu object rất đơn giản, số threads nhỏ và heap không đại diện nhiều service thực tế.
+**Do not run this loop to prove whether G1 or ZGC is "fastest".** It allocates a single simple object type with few threads and a heap not representative of many real services.
 
-### 9.3. Các dòng output có tính cố định
+### 9.3. Fixed Output Lines
 
-Nếu chương trình chạy xong bình thường:
+If the program completes normally:
 
 ```text
 warmupRounds=5
@@ -577,76 +577,76 @@ medianLeP95=true
 p95LeMax=true
 ```
 
-Những dòng tiếp theo **có giá trị thay đổi theo máy và từng lần chạy**:
+The following lines **vary by machine and run**:
 
 ```text
-meanMs=<thời gian trung bình>
-medianMs=<trung vị> p95Ms=<P95 theo nearest-rank> maxMs=<max> cvPct=<CV>
-gcCountDelta=<số đếm collections tăng, hoặc unavailable>
+meanMs=<mean duration>
+medianMs=<median> p95Ms=<nearest-rank P95> maxMs=<max> cvPct=<CV>
+gcCountDelta=<increased collection count, or unavailable>
 ```
 
-Phần trên là **ký hiệu giải thích**, không phải stdout cố định để copy vào test assertions.
+The block above is **explanatory notation**, not fixed stdout to copy into test assertions.
 
-**Hai lần chạy thực tế riêng biệt trên OpenJDK 24/ZGC với cùng flags** cho kết quả minh họa:
+**Two actual separate runs on OpenJDK 24/ZGC with the same flags** produced illustrative results:
 
-| Chỉ số | Run 1 | Run 2 |
+| Metric | Run 1 | Run 2 |
 | --- | ---: | ---: |
-| Mean (ms/round) | 15,836 | 14,698 |
-| Median (ms/round) | 4,444 | 4,000 |
-| Nearest-rank P95 (ms/round) | 80,684 | 75,256 |
-| CV (%) | 163,0 | 165,1 |
+| Mean (ms/round) | 15.836 | 14.698 |
+| Median (ms/round) | 4.444 | 4.000 |
+| Nearest-rank P95 (ms/round) | 80.684 | 75.256 |
+| CV (%) | 163.0 | 165.1 |
 | `gcCountDelta` | 40 | 38 |
 
-Các số này được ghi từ một **môi trường thử nghiệm cụ thể**, không phải expected output mọi nơi. Chúng minh họa rằng **median thấp hơn mean đáng kể**, tail của vài rounds có thể làm mean tăng, và độ biến thiên vẫn lớn dù đã chạy warm-up 5 rounds. Với 12 samples, nearest-rank P95 bằng max; không nên công bố hai giá trị ấy như một ước lượng P95 đáng tin của production.
+These numbers were recorded from a **specific test environment**, not expected output everywhere. They illustrate that **median is significantly lower than mean**, the tail of a few rounds can raise the mean, and variance remains high even after 5 warm-up rounds. With 12 samples, nearest-rank P95 equals max; neither value should be published as a reliable production P95 estimate.
 
-### 9.4. Giải thích từng phần
+### 9.4. Line-by-Line Explanation
 
-**`keepAlive` có tính `volatile`:** việc gán mảng mới cho một biến static volatile làm object thoát khỏi scope phương thức theo mô hình quan sát, giảm nguy cơ JIT loại bỏ hoàn toàn allocations như công việc không có tác dụng. Đây là một thủ thuật **riêng cho thí nghiệm**, không có nghĩa ứng dụng thật nên dùng volatile để buộc GC.
+**`volatile` `keepAlive`:** assigning the newly allocated array to a static volatile field makes the object escape method scope under the observable model, reducing the risk that the JIT completely eliminates allocations as dead code. This is an **experiment-specific** trick, not a recommendation for real applications to use volatile to force GC.
 
-**`checksum`:** xác nhận code đã thực hiện công việc có giá trị và tránh việc code không dùng kết quả trở nên quá dễ bị tối ưu. Nó không đo correctness của GC hay hiệu năng nghiệp vụ.
+**`checksum`:** confirms the code performed meaningful work and helps avoid dead-code elimination when results go unused. It does not measure GC correctness or business performance.
 
-**`WARMUP_ROUNDS=5`:** năm lần gọi `work` được thực hiện trước khi lấy số liệu measurement. Không có số đo time của các vòng này trong `durationsMs`, vì muốn tách phase.
+**`WARMUP_ROUNDS=5`:** five calls to `work` are executed before collecting measurement numbers. None of their timings enter `durationsMs`, keeping the phases separated.
 
-**`MEASURE_ROUNDS=12`:** mười hai mẫu elapsed time cho mỗi lần làm 40.000 allocations, **không phải mười hai GC pauses**. Một round có thể có nhiều GC events; một round khác có thể không có event nào.
+**`MEASURE_ROUNDS=12`:** twelve elapsed-time samples for performing 40,000 allocations each, **not twelve GC pauses**. One round may contain multiple GC events; another round may contain none.
 
-**`System.nanoTime()`:** đo thời gian thực hiện round theo clock dành cho elapsed measurement, không phải timestamp UTC.
+**`System.nanoTime()`:** measures round execution time using a clock intended for elapsed measurement, not a UTC timestamp.
 
-**`Arrays.sort` + median/P95:** tính phân phối rounds. Với 12 mẫu, `median` là trung bình vị trí 6 và 7 trong dãy đã sort (zero-based indices 5, 6). Nearest-rank P95 lấy vị trí `ceil(0.95×12)-1 = 11`, bằng max.
+**`Arrays.sort` + median/P95:** computes the round distribution. With 12 samples, `median` is the average of positions 6 and 7 in the sorted sequence (zero-based indices 5 and 6). Nearest-rank P95 takes index `ceil(0.95×12)-1 = 11`, which equals max.
 
-**`variance`/`cvPct`:** variance trong code chia cho `n` (**population standard deviation** của các rounds đã thu), không chia `n-1`. Nếu báo cáo thống kê theo sample standard deviation thì cần công thức nhất quán. Giá trị CV cao cảnh báo **cửa sổ/benchmark đang biến động**, không kết luận nguyên nhân duy nhất là GC.
+**`variance`/`cvPct`:** variance in the code divides by `n` (**population standard deviation** of the collected rounds), not `n-1`. If reporting sample standard deviation, use a consistent formula. A high CV warns that **the window/benchmark is fluctuating**, without concluding GC is the sole cause.
 
-**`gcCountOrMinusOne`:** chỉ cộng các `GarbageCollectorMXBean` có count không âm. `-1` nghĩa là API không xác định count, không phải “không có collections”. Kể cả khi delta là số dương, đây là một **tổng bộ đếm theo bean**, không phải thời gian pause hoặc một số GC events được timestamp đủ để tính P99.
+**`gcCountOrMinusOne`:** sums only `GarbageCollectorMXBean` instances with non-negative counts. `-1` means the API does not define the count, not "zero collections". Even when the delta is positive, this is a **per-bean counter sum**, not pause times or timestamped GC events sufficient for P99.
 
-**File `gc.log`:** lệnh `-Xlog` tạo log riêng. Trên một lần chạy thử nó có dòng `Initializing The Z Garbage Collector`, chứng tỏ collector đã được bật. Để kết luận liên quan GC, cần đọc logs và đối chiếu thời điểm với measurement window; bài demo chưa tự ghi marker tương ứng vào GC log.
+**`gc.log` file:** `-Xlog` writes a separate log. In a test run it contained `Initializing The Z Garbage Collector`, confirming the collector was enabled. To draw GC conclusions, inspect the logs and align timestamps with the measurement window; the demo does not automatically write a corresponding marker into the GC log.
 
-### 9.5. Vì sao đây chưa phải một benchmark ổn định?
+### 9.5. Why Is This Not Yet a Stable Benchmark?
 
-Thử nghiệm cố tình ngắn để người học chạy được:
+The experiment is intentionally short so learners can run it:
 
-- Mỗi round chỉ có một loại allocation, không có request/network/I/O thực.
-- Có 5 vòng warm-up, nhưng chưa có tiêu chí **khẳng định compiler, cache và live set đã đạt steady state**.
-- Một JVM run chỉ có 12 mẫu; P95 bằng max và P99 cũng rất gần max theo nearest-rank, không đủ mô tả tail.
-- Các rounds trong cùng process có **tự tương quan** và chia sẻ heap/JIT.
-- Lượng work đã cố định nhưng memory state và GC events không cố định giữa các rounds.
-- Nếu GC có event chiếm phần lớn một round, mean và CV có thể biến thiên mạnh.
-- Để so sánh collector, cần **nhiều forks, longer controlled load, các metrics ứng dụng và GC events**.
+- Each round has only one allocation type, with no real requests/network/I/O.
+- There are 5 warm-up rounds, yet no criterion **confirming compiler, caches, and live set reached steady state**.
+- One JVM run has only 12 samples; P95 equals max and P99 is also right at max by nearest-rank, insufficient to describe the tail.
+- Rounds within the same process are **autocorrelated** and share heap/JIT state.
+- The amount of work is fixed, while memory state and GC events are not fixed across rounds.
+- If a GC event occupies most of a round, mean and CV can swing widely.
+- Comparing collectors requires **multiple forks, longer controlled load, application metrics, and GC events**.
 
-Vì vậy chương trình giúp **hiểu phương pháp đo và kiểm tra công cụ**, chứ không thay thế benchmark công nghiệp.
+Thus the program helps **understand measurement methodology and verify tooling**, rather than replacing industrial benchmarks.
 
-## 10. Dùng JMH khi mục tiêu là microbenchmark
+## 10. Use JMH When the Goal Is a Microbenchmark
 
-**JMH — Java Microbenchmark Harness** là dự án OpenJDK chuyên cho việc tạo, chạy và phân tích JVM benchmarks ở mức nano/micro/milli/macro; còn được phát triển và sử dụng trong Java hiện đại.
+**JMH — Java Microbenchmark Harness** is an OpenJDK project dedicated to creating, running, and analyzing JVM benchmarks at the nano/micro/milli/macro level; it remains actively developed and used in modern Java.
 
-JMH giải quyết nhiều vấn đề của benchmark thủ công:
+JMH solves many issues of manual benchmarks:
 
-- Khai báo **warm-up iterations**, **measurement iterations** và thời lượng mỗi iteration.
-- Chạy **JVM forks** tách biệt.
-- Có framework quản lý vòng đo, state và output thống kê.
-- Có cách tiêu thụ kết quả để tránh lỗi **dead-code elimination** (ví dụ `Blackhole`).
-- Có **GC profiler** như `-prof gc` để quan sát allocations/GC-related counters tùy JVM/provider.
-- Giảm rủi ro đo một method quá ngắn bằng vài lời gọi `nanoTime` thô.
+- Declaring **warm-up iterations**, **measurement iterations**, and duration per iteration.
+- Running isolated **JVM forks**.
+- Providing a framework that manages loops, state, and statistical output.
+- Providing result consumption to prevent **dead-code elimination** (e.g., `Blackhole`).
+- Providing **GC profilers** such as `-prof gc` to observe allocation/GC-related counters depending on JVM/provider.
+- Reducing the risk of timing overly short methods with a few raw `nanoTime` calls.
 
-Ví dụ cú pháp *minh họa* trong một class JMH (cần tạo project/dependencies/annotation processing theo hướng dẫn OpenJDK; **không phải file Java SE độc lập**):
+*Illustrative* syntax in a JMH class (requires setting up a project/dependencies/annotation processing per OpenJDK instructions; **not a standalone Java SE file**):
 
 ```java
 @State(Scope.Thread)
@@ -663,193 +663,193 @@ public class AllocationBenchmark {
 }
 ```
 
-Cần imports `org.openjdk.jmh.annotations.*` và `org.openjdk.jmh.infra.Blackhole` cùng plugin/processor của JMH. **Các con số 5/10/3 là ví dụ**, không phải giá trị phải dùng cho mọi bài. Chọn thời gian/số forks đủ cho mục tiêu và budget.
+Requires imports `org.openjdk.jmh.annotations.*` and `org.openjdk.jmh.infra.Blackhole` along with the JMH plugin/processor. **The numbers 5/10/3 are examples**, not mandatory values for every benchmark. Choose durations/fork counts sufficient for your goal and budget.
 
-Để bắt đầu, xem **OpenJDK JMH official README**: https://github.com/openjdk/jmh và tài liệu samples: https://github.com/openjdk/jmh/tree/master/jmh-samples
+To get started, see the **OpenJDK JMH official README**: https://github.com/openjdk/jmh and samples: https://github.com/openjdk/jmh/tree/master/jmh-samples
 
-**Cảnh báo quan trọng:** JMH đo đúng hơn **microbenchmarks** nhưng **không thay thế application-level load testing** khi mục tiêu là GC behavior của hệ thống thật. Microbenchmark tạo allocations nhân tạo có thể khác rất xa object lifetime, concurrency, cache, thread pool, request queuing và traffic bursts trong production.
+**Important warning:** JMH measures **microbenchmarks** properly, yet **does not replace application-level load testing** when the goal is real-system GC behavior. Artificial allocations in a microbenchmark can differ drastically from object lifetimes, concurrency, caches, thread pools, request queueing, and traffic bursts in production.
 
-Nếu cần xem P99 request latency hoặc tác động GC lên request SLO, nên dùng **load generator + JFR/GC logs + application traces**, không chỉ bảng kết quả JMH.
+If you need P99 request latency or GC impact on request SLOs, use **a load generator + JFR/GC logs + application traces**, not just a JMH summary table.
 
-## 11. Quy trình đo GC có thể tái lập cho một service
+## 11. A Reproducible GC Measurement Workflow for a Service
 
-Một kế hoạch có thể áp dụng thực tế:
+A practical plan:
 
-### Bước 1 — xác định mục tiêu và SLO
+### Step 1 — Define Objectives and SLOs
 
-Ví dụ cần:
+For example, require:
 
-- P99 request latency dưới ngưỡng được định nghĩa cho workload.
-- Không có allocation stalls đáng kể trong peak.
-- Throughput đạt target req/s với error rate chấp nhận được.
-- Process/container memory không vượt quota.
-- Giảm GC pause tail nhưng không phá CPU budget.
+- P99 request latency below a defined threshold for the workload.
+- No significant allocation stalls during peak.
+- Throughput reaching target req/s with acceptable error rate.
+- Process/container memory staying within quota.
+- Reduced GC pause tail without blowing the CPU budget.
 
-Mục tiêu càng cụ thể thì càng dễ chọn duration/sample size phù hợp.
+The more specific the goal, the easier it is to choose appropriate duration and sample size.
 
-### Bước 2 — khóa các biến môi trường
+### Step 2 — Lock Environment Variables
 
-Ghi nhận **JDK vendor/build**, GC và flags, heap `-Xms`/`-Xmx`, CPU architecture, số cores/quota, container memory, application artifact, dataset, traffic generator và host OS/kernel.
+Record **JDK vendor/build**, GC and flags, heap `-Xms`/`-Xmx`, CPU architecture, core count/quota, container memory, application artifact, dataset, traffic generator, and host OS/kernel.
 
-Không gộp một kết quả JDK 15 ZGC với JDK 24 ZGC và gọi đó là “cùng một collector mode” mà không giải thích: từ JDK 24 chỉ còn generational ZGC.
+Do not combine a JDK 15 ZGC result with a JDK 24 ZGC result and call it "the same collector mode" without explanation: from JDK 24 onward only generational ZGC exists.
 
-### Bước 3 — chọn profile tải
+### Step 3 — Choose the Load Profile
 
-Khai báo tỉ lệ endpoint, request rate/concurrency, payload distribution, cache warm-up, session counts, dữ liệu tồn kho và các bursts/tác vụ định kỳ.
+Specify endpoint ratios, request rate/concurrency, payload distribution, cache warm-up, session counts, retained data, and bursts/periodic tasks.
 
-Nếu so sánh collectors, phải chạy cùng workload definition và kiểm tra generator không trở thành bottleneck.
+When comparing collectors, run the exact same workload definition and verify the generator does not become a bottleneck.
 
-### Bước 4 — làm nóng hệ thống
+### Step 4 — Warm Up the System
 
-Chạy workload đến khi JIT/class loading/cache/live set và throughput/GC behavior đại diện cho hoạt động cần đo. Ghi nhận **độ dài warm-up thực tế và lý do dừng**, không chỉ một số vòng tùy ý.
+Run the workload until JIT/class loading/caches/live set and throughput/GC behavior represent the target operation. Record the **actual warm-up duration and stopping rationale**, not just an arbitrary loop count.
 
-### Bước 5 — bắt đầu measurement window rõ ràng
+### Step 5 — Start a Clear Measurement Window
 
-Đánh dấu thời điểm đo ở application/load generator. Thu thập **request samples**, **GC logs/JFR**, heap/cgroup memory, CPU/GC CPU và allocation metrics đồng thời. Tránh bật một profiling mode overhead cao ở giữa phép đo mà không ghi nhận.
+Mark the measurement timestamps in the application/load generator. Collect **request samples**, **GC logs/JFR**, heap/cgroup memory, CPU/GC CPU, and allocation metrics simultaneously. Avoid enabling a high-overhead profiling mode mid-measurement without recording it.
 
-### Bước 6 — kéo dài đến đủ dữ liệu
+### Step 6 — Run Long Enough for Sufficient Data
 
-Với GC events hiếm, đo đủ lâu để thấy phân phối. Với recurring tasks, chứa các cycles quan trọng. Nếu một run có rất ít GC events, không công bố P99 GC pause như một ước lượng chắc chắn.
+For rare GC events, measure long enough to observe the distribution. For recurring tasks, cover the relevant cycles. If a run has very few GC events, do not publish P99 GC pause as a confident estimate.
 
-### Bước 7 — kết thúc, khởi động lại và lặp
+### Step 7 — Stop, Restart, and Repeat
 
-Chạy **nhiều JVM process độc lập**. Nếu so sánh hai phương án, luân phiên thứ tự runs. Đảm bảo dữ liệu được phân nhóm theo **process run** và phase.
+Run **multiple independent JVM processes**. When comparing two options, alternate run order. Ensure data is grouped by **process run** and phase.
 
-### Bước 8 — phân tích
+### Step 8 — Analyze
 
-Tách startup/warm-up/steady state; thống kê ứng dụng và GC theo đúng units; vẽ time-series heap, GC pauses, CPU và latency. Tính median, P95/P99, max, confidence/dispersion theo cỡ mẫu và ý nghĩa của dữ liệu. Tìm anomalies thay vì tự loại chúng.
+Separate startup/warm-up/steady state; summarize application and GC stats in their proper units; plot time-series of heap, GC pauses, CPU, and latency. Compute median, P95/P99, max, and confidence/dispersion according to sample size and data semantics. Investigate anomalies rather than discarding them automatically.
 
-### Bước 9 — đưa ra kết luận có điều kiện
+### Step 9 — Draw Conditional Conclusions
 
-Báo cáo “Config A tốt hơn trong workload X, trên JDK Y, với heap/CPU limits Z và N runs” thay vì “Config A luôn tốt nhất”. Nếu chênh lệch nhỏ hơn noise, nói rõ kết quả chưa đủ phân biệt.
+Report "Config A performed better under workload X, on JDK Y, with heap/CPU limits Z and N runs" rather than "Config A is always best". If the difference is smaller than noise, state clearly that the results cannot distinguish them.
 
-### Bước 10 — kiểm tra lại sau thay đổi
+### Step 10 — Re-Verify After Changes
 
-Mỗi lần đổi JDK, GC mode, flags, object allocation profile, traffic shape, server size hoặc container quotas đều có thể cần **rerun**. Đừng dùng benchmark cũ để biện minh cho cấu hình đã thay đổi nhiều.
+Every change to JDK, GC mode, flags, object allocation profile, traffic shape, server size, or container quotas may require a **rerun**. Do not use an old benchmark to justify a heavily modified configuration.
 
-## 12. So sánh warm-up của GC với “ép hoàn tất mọi GC”
+## 12. Comparing GC Warm-Up vs. "Forcing All GCs to Complete"
 
-Một số người đề xuất “warm-up đến khi đã có N GC collections”. Cách này có giá trị như một **dấu hiệu phụ** nhưng không đủ:
+Some suggest "warm up until N GC collections have happened." This has value as a **secondary signal** but is insufficient:
 
-- Nhiều collectors có **young/old/mixed/concurrent cycles** khác nhau.
-- JDK versions có thể thay đổi tên/ý nghĩa beans và events.
-- Một lần GC ở giai đoạn startup không tương đương một lần GC dưới tải peak.
-- **Không có GC trong một pha warm-up** cũng chưa chắc sai, nếu workload không tạo đủ allocations; nhưng có thể nghĩa benchmark không thật sự stress memory.
-- Ép `System.gc()` để tăng count có thể làm đổi kết quả.
-- Một GC cycle hoàn tất không đảm bảo cache/long-lived objects đã ổn định.
+- Many collectors have different **young/old/mixed/concurrent cycles**.
+- JDK versions may change bean and event names/semantics.
+- A GC during startup is not equivalent to a GC under peak load.
+- **Zero GCs during warm-up** is not necessarily wrong if the workload allocates little, though it may indicate the benchmark does not actually stress memory.
+- Forcing `System.gc()` to increment the count can skew results.
+- One completed GC cycle does not guarantee caches/long-lived objects have stabilized.
 
-Do đó, kết thúc warm-up nên dựa trên **hành vi workload + JIT/class loading + heap/GC metrics + mục tiêu phép đo**, không dựa độc nhất vào bộ đếm GC.
+Therefore, ending warm-up should be based on **workload behavior + JIT/class loading + heap/GC metrics + measurement goals**, not solely on a GC counter.
 
-## 13. Khi đo P99 phải hiểu cỡ mẫu và coordinated omission
+## 13. Understanding Sample Size and Coordinated Omission When Measuring P99
 
-### 13.1. Sample size và percentile
+### 13.1. Sample Size and Percentiles
 
-Giả sử bạn đo **20 GC pause events**. Nearest-rank P99 sẽ lấy gần như **max**; tail hiếm chưa có cơ hội xuất hiện. Với 100 events, P99 cũng chỉ dựa vào một vị trí rất gần cuối.
+Suppose you measure **20 GC pause events**. Nearest-rank P99 takes practically **max**; rare tail events have had little chance to occur. Even with 100 events, P99 relies on a position very close to the end.
 
-Điểm quan trọng:
+Key points:
 
-- Muốn tuyên bố **P99**, cần nhiều **độc lập hoặc gần độc lập** events trong các điều kiện đại diện; không có con số N chung bảo đảm chính xác.
-- Sự kiện GC có thể **cluster theo workload**, không phải samples ngẫu nhiên i.i.d.
-- P99 có thể đổi đáng kể khi thêm một burst/old generation activity hay một OS scheduling anomaly.
-- Khoảng đo đủ dài và nhiều forks có ích hơn việc chỉ tăng tốc độ sampling của một khoảng ngắn.
-- Báo cáo số events và khoảng tin cậy/độ nhạy nếu dùng percentile làm quyết định quan trọng.
+- To claim **P99**, you need many **independent or near-independent** events under representative conditions; there is no universal N that guarantees accuracy.
+- GC events can **cluster with workload**, rather than being i.i.d. random samples.
+- P99 can shift substantially with an added burst/old-generation activity or an OS scheduling anomaly.
+- Longer measurement windows and multiple forks help more than merely increasing sampling frequency over a short interval.
+- Report event counts and confidence/sensitivity intervals when percentiles drive major decisions.
 
-### 13.2. Coordinated omission trong load testing
+### 13.2. Coordinated Omission in Load Testing
 
-Ở **closed-loop generator**, mỗi client chờ response rồi mới gửi request tiếp. Khi server chậm vì GC hoặc CPU, generator cũng vô tình **gửi ít request hơn** trong thời gian chậm, khiến response latency histogram có thể **bỏ lỡ ảnh hưởng tới các arrivals lẽ ra xảy ra**.
+In a **closed-loop generator**, each client waits for a response before sending the next request. When the server slows due to GC or CPU, the generator inadvertently **sends fewer requests** during the slowdown, so the response latency histogram can **miss the impact on arrivals that should have occurred**.
 
-Nếu ứng dụng có external arrival process, hãy dùng load model phản ánh tần suất đến, ghi request waiting/queuing và áp dụng công cụ có hỗ trợ xử lý coordinated omission khi cần. Không mặc định mọi benchmark tool đều sửa đúng vấn đề này.
+If the application has an external arrival process, use a load model that reflects arrival frequency, record request waiting/queueing, and use tooling that properly accounts for coordinated omission when needed. Do not assume every benchmark tool corrects this automatically.
 
-### 13.3. Báo cáo P99 GC pause không phải P99 request
+### 13.3. Reporting P99 GC Pause Is Not Request P99
 
-Một request có thể chịu một hoặc nhiều GC pauses, đồng thời còn có CPU, lock, I/O và queueing. Do đó:
+A request may experience one or more GC pauses while also incurring CPU, locks, I/O, and queueing. Therefore:
 
-- P99 GC pause 5 ms **không** suy ra P99 request 5 ms.
-- P99 request cao **không** chứng minh do GC.
-- Muốn quy nguyên nhân, tìm **correlation trên timeline** và phân tích các thành phần latency.
-- Xem cả **sum of pauses** và **thời gian GC chiếm CPU**, không chỉ một pause đơn lẻ.
+- A 5 ms P99 GC pause **does not** imply a 5 ms P99 request latency.
+- High P99 request latency **does not** prove GC is the cause.
+- To attribute causes, look for **timeline correlation** and break down latency components.
+- Inspect both **sum of pauses** and **GC CPU time**, not just a single pause event.
 
-## 14. Nhiễu môi trường gây mất ổn định kết quả
+## 14. Environmental Noise Causing Result Instability
 
-| Nguồn nhiễu | Dấu hiệu | Cách kiểm soát/thông báo |
+| Noise source | Symptom | How to control / report |
 | --- | --- | --- |
-| **JIT/tiered compilation** | Những rounds đầu nhanh/chậm dần | Warm-up, ghi compiler/runtime, dùng JMH khi microbench |
-| **Class loading/lazy init** | Spike bất thường đầu tiên cho một code path | Khởi tạo đủ paths trước steady state hoặc đo riêng startup |
-| **Heap expansion/commit** | Memory/GC thay đổi lúc mới chạy | Theo dõi committed, `-Xms`, memory, không ngầm ép GC |
-| **Cache warming** | Throughput tăng dần theo thời gian | Dùng workload đủ dài, ghi nhận cache hit/size |
-| **CPU throttling** | Latency spikes, CPU quota saturation | Kiểm tra cgroup CPU stats, không chỉ host CPU % |
-| **CPU frequency/thermal** | Run sau chậm hơn dù workload giống | Môi trường test ổn định, randomize thứ tự |
-| **Background processes** | Jitter theo hoạt động OS/agent | Tách tài nguyên khi được phép, ghi tải nền |
-| **NUMA / memory placement** | Khác nhau giữa máy/CPU placement | Giữ topology/affinity nhất quán khi phù hợp |
-| **Container memory pressure** | Major page faults, OOMKilled, RSS tăng | Giữ memory budget và heap/native headroom |
-| **I/O/network** | Response tail tăng không liên quan GC | Tách latency sources, so sánh CPU/I/O/GC timelines |
-| **Logging/profiler overhead** | Bật log/JFR làm workload chậm | Dùng mức logging tương đương giữa các cấu hình |
-| **Object retention/cache TTL** | Live set tăng sau warm-up ngắn | Đo đủ chu kỳ cache/queue/batch |
-| **Traffic generator** | Req/s không giữ mục tiêu, dropped requests | Tách máy generator/kiểm tra generator saturation |
-| **Data-dependent branches** | Một run xử lý input “dễ” hơn | Dùng dataset/seed/case mix nhất quán |
-| **Process state** | JVM forks cho kết quả khác | Báo cáo variability across forks |
-| **JDK version/GC mode** | Pause/throughput đổi sau upgrade | Ghi chính xác build và flags; benchmark lại |
+| **JIT/tiered compilation** | Early rounds steadily faster/slower | Warm up, record compiler/runtime, use JMH for microbenchmarks |
+| **Class loading/lazy init** | Unusual initial spike on a code path | Exercise paths before steady state or measure startup separately |
+| **Heap expansion/commit** | Memory/GC changes early in run | Track committed, `-Xms`, memory; avoid covert forced GC |
+| **Cache warming** | Throughput climbs gradually over time | Run long enough; record cache hit rate/size |
+| **CPU throttling** | Latency spikes, CPU quota saturation | Check cgroup CPU stats, not just host CPU % |
+| **CPU frequency/thermal** | Later runs slower despite identical workload | Stabilize test environment, randomize run order |
+| **Background processes** | Jitter matching OS/agent activity | Isolate resources where allowed; record background load |
+| **NUMA / memory placement** | Differences across machines/CPU placement | Keep topology/affinity consistent when relevant |
+| **Container memory pressure** | Major page faults, OOMKilled, rising RSS | Maintain memory budget and heap/native headroom |
+| **I/O/network** | Response tail rises unrelated to GC | Separate latency sources; compare CPU/I/O/GC timelines |
+| **Logging/profiler overhead** | Enabling logs/JFR slows workload | Use equivalent logging levels across configs |
+| **Object retention/cache TTL** | Live set grows after short warm-up | Measure across full cache/queue/batch cycles |
+| **Traffic generator** | Req/s misses target, dropped requests | Separate generator host / check generator saturation |
+| **Data-dependent branches** | One run processes "easier" inputs | Use consistent dataset/seed/case mix |
+| **Process state** | Different JVM forks give different results | Report variability across forks |
+| **JDK version/GC mode** | Pause/throughput shifts after upgrade | Record exact build and flags; re-benchmark |
 
-**Đừng tự cấm CPU frequency scaling hoặc đổi OS kernel settings trên production chỉ để làm số liệu đẹp.** Kiểm soát môi trường benchmark trong một test lab được phép và báo cáo những điều đã/không kiểm soát.
+**Do not disable CPU frequency scaling or alter OS kernel settings in production just to make numbers look clean.** Control the benchmark environment in an authorized test lab and report what was and was not controlled.
 
-## 15. Những sai lầm phổ biến và cách sửa
+## 15. Common Mistakes and Fixes
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Mistake | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| Chạy một lần rồi kết luận | Không biết biến thiên giữa các JVM runs | Nhiều forks, báo cáo distribution và uncertainty |
-| Không có warm-up cho steady-state test | Startup/JIT/class loading trộn vào measurement | Tách pha, theo dõi trend và heap/GC state |
-| Luôn warm-up 5 giây | Không có thời gian chung cho mọi workload | Dừng theo hành vi workload/cycles cần đo |
-| Bỏ startup khỏi bài đo cold-start | Loại chính yếu tố cần đo | Báo startup riêng |
-| Gọi `System.gc()` trước mọi sample | Thay đổi GC behavior và object age dynamics | Không ép GC nếu production không làm vậy |
-| Dùng `System.currentTimeMillis()` cho operation rất ngắn | Độ phân giải/clock adjustments hạn chế | `nanoTime` hoặc JMH |
-| Chỉ nhìn mean GC time | Tail, pause count và concurrency bị ẩn | P50/P95/P99/max cùng GC event count và app SLO |
-| Lấy `getCollectionTime()` làm P99 pause | API là tổng thời gian gần đúng, không có event distribution | GC logs/JFR pause events |
-| Coi GC cycle duration là stop-the-world pause | Collector concurrent làm việc nhiều khi app vẫn chạy | Phân biệt GCPhasePause/sumOfPauses và concurrent phases |
-| Dùng P99 từ 12 mẫu | Tail percentile biến thành max, rất bất ổn | Tăng số mẫu, nhiều windows/runs |
-| Chỉ giữ kết quả run tốt nhất | Selection bias | Báo mọi runs, giải thích anomalies |
-| Thấy CV thấp rồi kết luận steady state | Có thể drift/cache leak mà CV vẫn thấp | Kiểm tra trend và nhiều metrics |
-| Xem mỗi round trong cùng JVM là fork độc lập | Shared JIT/heap/GC state gây correlation | Restart JVM cho independent forks |
-| Đổi JDK + heap + collector cùng lúc | Không biết nguyên nhân thay đổi | Kiểm soát từng biến hoặc thiết kế thí nghiệm rõ |
-| So sánh ZGC cũ với hiện đại mà không nêu mode | Collector behavior đã thay đổi, JDK24+ chỉ generational | Ghi vendor/build/mode |
-| Quên CPU/memory cgroup limits | Benchmark host khác production | Thử trong env tương đương |
-| Benchmark code bị JIT loại bỏ | Công việc không có effect nên số đẹp giả | JMH Blackhole/cách dùng kết quả đúng |
-| Chỉ dùng microbenchmark cho quyết định production GC | Object lifetimes/concurrency khác thật | Load-test system + observability |
-| Chỉ đo request completion khi closed-loop | Có thể coordinated omission | Chọn load model và xử lý missing arrivals |
-| Bật detailed profiling cho A nhưng không cho B | Overhead đo khác nhau | Giữ instrumentation tương đương và đánh giá overhead |
+| Running once and concluding | Variance across JVM runs is unknown | Multiple forks; report distribution and uncertainty |
+| No warm-up for steady-state test | Startup/JIT/class loading pollute measurement | Separate phases; monitor trends and heap/GC state |
+| Always warming up for 5 seconds | No universal duration fits every workload | Stop based on workload behavior and cycles being measured |
+| Dropping startup from cold-start tests | Removes the very subject being measured | Report startup separately |
+| Calling `System.gc()` before every sample | Alters GC behavior and object age dynamics | Do not force GC if production does not |
+| Using `System.currentTimeMillis()` for very short ops | Limited resolution / clock adjustments | `nanoTime` or JMH |
+| Looking only at mean GC time | Tail, pause count, and concurrency are hidden | P50/P95/P99/max with GC event count and app SLO |
+| Using `getCollectionTime()` as P99 pause | API gives approximate cumulative total, not event distribution | GC logs/JFR pause events |
+| Treating GC cycle duration as stop-the-world pause | Concurrent collectors do substantial work while app runs | Separate GCPhasePause/sumOfPauses from concurrent phases |
+| Taking P99 from 12 samples | Tail percentile collapses to max and is highly unstable | Increase sample count, multiple windows/runs |
+| Keeping only the best run | Selection bias | Report all runs; explain anomalies |
+| Seeing low CV and concluding steady state | Drift/cache leak can exist with low CV | Inspect trends and multiple metrics |
+| Treating in-process rounds as independent forks | Shared JIT/heap/GC state causes correlation | Restart JVM for independent forks |
+| Changing JDK + heap + collector together | Cannot identify cause of change | Control one variable at a time or design explicit experiments |
+| Comparing old ZGC with modern ZGC without noting mode | Collector behavior changed; JDK24+ is generational-only | Record vendor/build/mode |
+| Forgetting CPU/memory cgroup limits | Benchmark host differs from production | Test in an equivalent environment |
+| Benchmark code eliminated by JIT | Work has no observable effect, producing fake good numbers | JMH Blackhole / proper result consumption |
+| Using only microbenchmarks for production GC decisions | Object lifetimes/concurrency differ from reality | System load-test + observability |
+| Measuring only completed requests in closed-loop | Risk of coordinated omission | Choose appropriate load model and account for missing arrivals |
+| Enabling detailed profiling for A but not B | Measurement overhead differs | Keep instrumentation equivalent and evaluate overhead |
 
-## 16. Checklist để báo cáo phép đo GC đáng tin
+## 16. Checklist for Reporting Reliable GC Measurements
 
-- [ ] Mục tiêu là startup, throughput, GC pauses, request tail latency, memory footprint hay allocation stalls?
-- [ ] Đã phân biệt **GC pause** với **concurrent GC cycle**?
-- [ ] Đã ghi JDK vendor/build, collector, mode, `-Xms`/`-Xmx`, CPU/cgroup memory limits?
-- [ ] Warm-up đã chạy workload đại diện, đủ cho JIT/class loading/cache/object retention?
-- [ ] Có tiêu chí dừng warm-up dựa trên xu hướng thực tế, không chỉ số giây cố định?
-- [ ] Measurement window bắt đầu/kết thúc rõ, log/JFR/request metrics cùng timeline?
-- [ ] Khoảng đo đủ dài để quan sát các GC cycles và events/traffic bursts quan trọng?
-- [ ] Có **nhiều JVM forks** khi so sánh, và không chọn run tốt nhất làm kết quả duy nhất?
-- [ ] Với A/B, có randomize/luân phiên thứ tự, giữ điều kiện tài nguyên và workload tương đương?
-- [ ] Báo cáo sample count, mean, median, percentiles, max và dispersion **đúng đơn vị sự kiện**?
-- [ ] Đã tránh P95/P99 từ quá ít samples và nhầm GC events với measurement rounds?
-- [ ] Có phân tích instability, outliers, autocorrelation, noise và uncertainty?
-- [ ] Có thu GC logs/JFR events cùng throughput, CPU, allocation rate, heap và request latency?
-- [ ] Có hiểu `GarbageCollectorMXBean` count/time có thể `-1` hoặc chỉ là số tích lũy xấp xỉ?
-- [ ] Có kiểm tra benchmarking code không bị dead-code elimination, và dùng JMH khi thích hợp?
-- [ ] Load model có tránh/coi rõ coordinated omission khi đo request latency?
-- [ ] Có ghi rõ các giới hạn, số runs và lý do chưa kết luận khi khác biệt nhỏ hơn noise?
-- [ ] Kết quả có được kiểm tra lại trên staging/production-like environment sau thay đổi JDK/config/code?
+- [ ] Is the goal startup, throughput, GC pauses, request tail latency, memory footprint, or allocation stalls?
+- [ ] Are **GC pauses** distinguished from **concurrent GC cycles**?
+- [ ] Are JDK vendor/build, collector, mode, `-Xms`/`-Xmx`, and CPU/cgroup memory limits recorded?
+- [ ] Did warm-up run a representative workload long enough for JIT/class loading/caches/object retention?
+- [ ] Are warm-up stopping criteria based on actual trends rather than a fixed number of seconds?
+- [ ] Are measurement window start/end clear, with logs/JFR/request metrics on the same timeline?
+- [ ] Is the measurement duration long enough to observe key GC cycles, events, and traffic bursts?
+- [ ] Are **multiple JVM forks** used in comparisons without picking only the best run?
+- [ ] For A/B tests, is run order randomized/alternated with equivalent resource and workload conditions?
+- [ ] Are sample count, mean, median, percentiles, max, and dispersion reported **for the right event unit**?
+- [ ] Have P95/P99 from too few samples and confusing GC events with measurement rounds been avoided?
+- [ ] Are instability, outliers, autocorrelation, noise, and uncertainty analyzed?
+- [ ] Are GC logs/JFR events collected alongside throughput, CPU, allocation rate, heap, and request latency?
+- [ ] Is it understood that `GarbageCollectorMXBean` count/time can be `-1` or only approximate cumulative numbers?
+- [ ] Has benchmark code been checked against dead-code elimination, using JMH when appropriate?
+- [ ] Does the load model avoid or explicitly account for coordinated omission when measuring request latency?
+- [ ] Are limitations, run counts, and inconclusive results (when differences are smaller than noise) clearly stated?
+- [ ] Are results re-verified in a staging/production-like environment after JDK/config/code changes?
 
-## 17. Tài liệu chính thức và tiếp tục được sử dụng
+## 17. Official and Ongoing References
 
-- **OpenJDK — Java Microbenchmark Harness (JMH)**, hướng dẫn project, warm-up, measurement và forks: https://github.com/openjdk/jmh
-- **OpenJDK — JMH Samples**, minh họa các phép đo, state và tối ưu hóa của JVM: https://github.com/openjdk/jmh/tree/master/jmh-samples
-- **Oracle Java SE 25 — `GarbageCollectorMXBean`**, ý nghĩa collection count/time, `-1` khi không xác định: https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html
-- **Oracle Java SE 15 — `ManagementFactory`**, GC MXBeans và các quản trị/quan sát API: https://docs.oracle.com/en/java/javase/15/docs/api/java.management/java/lang/management/ManagementFactory.html
-- **Oracle Java SE 24 — Troubleshoot Performance Issues Using Flight Recorder**, `jdk.GCPhasePause` và phân tích tổng pause time: https://docs.oracle.com/en/java/javase/24/troubleshoot/troubleshoot-performance-issues-using-jfr.html
-- **Oracle Java SE 25 — `java` command**, Unified Logging `-Xlog` và `StartFlightRecording`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
-- **Oracle Java SE 25 — Java Flight Recorder**, các công cụ/recordings/analysis: https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html
-- **Oracle Java SE 25 — HotSpot VM Garbage Collection Tuning Guide**, lựa chọn collectors và đặc điểm pauses/throughput/heap: https://docs.oracle.com/en/java/javase/25/gctuning/
+- **OpenJDK — Java Microbenchmark Harness (JMH)**, project guide, warm-up, measurement, and forks: https://github.com/openjdk/jmh
+- **OpenJDK — JMH Samples**, illustrating measurements, state, and JVM optimizations: https://github.com/openjdk/jmh/tree/master/jmh-samples
+- **Oracle Java SE 25 — `GarbageCollectorMXBean`**, collection count/time semantics and `-1` when undefined: https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html
+- **Oracle Java SE 15 — `ManagementFactory`**, GC MXBeans and management/monitoring APIs: https://docs.oracle.com/en/java/javase/15/docs/api/java.management/java/lang/management/ManagementFactory.html
+- **Oracle Java SE 24 — Troubleshoot Performance Issues Using Flight Recorder**, `jdk.GCPhasePause` and analyzing sum of pauses: https://docs.oracle.com/en/java/javase/24/troubleshoot/troubleshoot-performance-issues-using-jfr.html
+- **Oracle Java SE 25 — `java` command**, Unified Logging `-Xlog` and `StartFlightRecording`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
+- **Oracle Java SE 25 — Java Flight Recorder**, tools/recordings/analysis: https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html
+- **Oracle Java SE 25 — HotSpot VM Garbage Collection Tuning Guide**, collector selection and pause/throughput/heap characteristics: https://docs.oracle.com/en/java/javase/25/gctuning/
 - **OpenJDK JEP 377 — ZGC Production (JDK 15)**: https://openjdk.org/jeps/377
 - **OpenJDK JEP 439 — Generational ZGC (JDK 21)**: https://openjdk.org/jeps/439
 - **OpenJDK JEP 490 — Remove Non-Generational ZGC (JDK 24)**: https://openjdk.org/jeps/490
 
-**Kết luận:** một phép đo GC đáng tin phải **warm-up đúng workload**, xác định **measurement window đủ dài và đủ events**, rồi kiểm tra **độ ổn định bằng nhiều samples và nhiều JVM runs độc lập**. Báo cáo cần nêu rõ mình đang đo **GC pause, concurrent cycle, application latency hay throughput**, cùng JDK/GC mode/flags và các giới hạn môi trường. Nếu các kết quả biến thiên lớn hoặc chưa đủ số mẫu, kết luận có giá trị nhất có thể là **cần đo thêm**, chứ không phải tuyên bố cấu hình nào “tốt nhất” từ một lần chạy.
+**Conclusion:** a reliable GC measurement must **warm up with the right workload**, define a **measurement window long enough with sufficient events**, and verify **stability using sufficient samples and multiple independent JVM runs**. Reports must clearly state whether they measure **GC pauses, concurrent cycles, application latency, or throughput**, along with JDK/GC mode/flags and environmental limits. When results vary widely or samples are insufficient, the most valuable conclusion may be **more measurement is needed**, rather than declaring a configuration "best" from a single run.

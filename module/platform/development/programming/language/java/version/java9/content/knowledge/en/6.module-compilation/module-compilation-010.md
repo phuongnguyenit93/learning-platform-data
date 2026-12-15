@@ -1,63 +1,63 @@
-# Đồng bộ cấu hình biên dịch, kiểm thử và chạy
+# Synchronizing Compile, Test, and Run Configurations
 
-Với một ứng dụng dùng Java Platform Module System (JPMS), cấu hình biên dịch, kiểm thử và chạy cần thống nhất về **phiên bản Java mục tiêu, tên mô-đun, dependency và module path**. Nếu ba giai đoạn sử dụng các tập dependency hoặc cách phân giải mô-đun khác nhau, mã có thể biên dịch thành công nhưng test hoặc ứng dụng lại lỗi khi chạy.
+For an application using the Java Platform Module System (JPMS), the compile, test, and run configurations must align on **target Java version, module names, dependencies, and the module path**. If these three stages use different dependency sets or module resolution strategies, code may compile cleanly yet tests or the application will fail at runtime.
 
-Mục tiêu của việc đồng bộ là bảo đảm compiler, test runner và JVM nhìn thấy cùng một đồ thị mô-đun cần thiết. Công cụ xây dựng như Gradle hoặc Maven chịu trách nhiệm cung cấp đúng JDK, dependency và tham số cho từng giai đoạn; module descriptor vẫn là nguồn khai báo quan hệ đọc và quyền truy cập giữa các mô-đun.
+The goal of synchronization is to ensure the compiler, test runner, and JVM see the same required module graph. Build tools such as Gradle or Maven are responsible for supplying the proper JDK, dependencies, and arguments for each stage; the module descriptor remains the source of truth for readability relationships and access rules between modules.
 
-## 1. Ba giai đoạn và các cấu hình phải khớp
+## 1. The Three Stages and Configurations That Must Match
 
-Một quy trình modular thường gồm:
+A modular workflow typically consists of:
 
-1. **Compile**: compiler đọc source code, module descriptor và các dependency cần thiết; kiểm tra package export, quan hệ `requires` và mức Java mục tiêu.
-2. **Test**: test runner biên dịch/chạy test cùng các mô-đun của ứng dụng, cộng thêm dependency chỉ dành cho kiểm thử. Test có thể cần quyền reflection riêng nếu framework truy cập thành viên không public.
-3. **Run**: JVM phân giải các mô-đun cần thiết trên module path, khởi chạy main class và áp dụng các quy tắc `exports`, `opens`, `uses`, `provides`.
+1. **Compile**: the compiler reads source code, module descriptors, and required dependencies; checks package exports, `requires` relationships, and the target Java level.
+2. **Test**: the test runner compiles and runs tests alongside the application modules, plus test-only dependencies. Tests may need separate reflection permissions if a framework accesses non-public members.
+3. **Run**: the JVM resolves required modules on the module path, launches the main class, and enforces `exports`, `opens`, `uses`, and `provides` rules.
 
-Các thông tin nên được quản lý thống nhất:
+Information that should be managed consistently:
 
-| Thông tin | Khi compile | Khi test | Khi run |
+| Aspect | At Compile Time | At Test Time | At Run Time |
 |---|---|---|---|
-| JDK/toolchain | Compiler đúng phiên bản | Test JVM tương thích | JVM tương thích với bytecode và API |
-| Java release | `javac --release` | Test code dùng cùng mức API mục tiêu | Runtime phải hỗ trợ class file đã tạo |
-| Module name | Đọc từ `module-info.java` | Test module tham chiếu đúng tên | Launcher chọn đúng module |
-| Dependency | Có trên module path hoặc classpath phù hợp | Có thêm dependency test | Có đủ dependency runtime |
-| Module path | Chứa các mô-đun cần compile | Chứa ứng dụng và test modules khi dùng named tests | Chứa toàn bộ mô-đun runtime |
-| Main/test entry | Compile các module cần thiết | Test runner phát hiện và thực thi test | Chỉ định module và main class |
+| JDK/toolchain | Compiler of the right version | Compatible test JVM | JVM compatible with bytecode and APIs |
+| Java release | `javac --release` | Test code uses the same target API level | Runtime must support generated class files |
+| Module name | Read from `module-info.java` | Test module references exact names | Launcher selects the right module |
+| Dependencies | Present on appropriate module path or classpath | Includes test dependencies | Includes all runtime dependencies |
+| Module path | Contains modules needed to compile | Contains application and test modules when using named tests | Contains all runtime modules |
+| Main/test entry | Compiles required modules | Test runner discovers and executes tests | Specifies module and main class |
 
-Một cấu hình nhất quán không có nghĩa là mọi dependency phải xuất hiện trong cả ba giai đoạn. Thư viện chỉ dùng khi test có thể chỉ nằm trong test configuration. Điều cần giữ đúng là các mô-đun ứng dụng và phiên bản Java mà ba giai đoạn cùng phụ thuộc.
+A consistent configuration does not mean every dependency must appear in all three stages. Test-only libraries can remain strictly in the test configuration. What must stay aligned are the application modules and Java version on which all three stages depend.
 
-## 2. Chọn JDK và mức Java mục tiêu
+## 2. Choosing the JDK and Target Java Level
 
-JDK được dùng để chạy compiler và mức Java mà artifact hướng tới là hai khái niệm liên quan nhưng khác nhau:
+The JDK used to run the compiler and the Java version targeted by the artifact are related but distinct concepts:
 
-- **JDK/toolchain** xác định bộ công cụ thực tế dùng để biên dịch, chạy test và có thể chạy ứng dụng.
-- **Release target** xác định phiên bản Java mà bytecode/API đầu ra được phép sử dụng.
+- **JDK/toolchain** determines the actual toolset used to compile, run tests, and potentially run the application.
+- **Release target** determines the Java version whose bytecode and APIs the output is allowed to use.
 
-Với JDK hiện đại, ưu tiên `--release` thay vì tự kết hợp `-source` và `-target`:
+With modern JDKs, prefer `--release` instead of manually combining `-source` and `-target`:
 
 ```powershell
 javac --release 17 ...
 ```
 
-`--release 17` yêu cầu compiler tạo class file và kiểm tra API theo nền tảng Java 17. Nó không tự chọn cài đặt JDK 17; compiler đang chạy vẫn đến từ JDK được chọn trong môi trường hoặc toolchain.
+`--release 17` instructs the compiler to generate class files and check APIs against the Java 17 platform. It does not select a JDK 17 installation on its own; the running compiler still comes from the JDK selected in the environment or toolchain.
 
-Nguyên tắc:
+Guidelines:
 
-- Chọn một mức release được ứng dụng hỗ trợ và dùng nhất quán cho main source lẫn test source.
-- Chọn toolchain đủ mới để hỗ trợ mức release đó.
-- Chạy test bằng JVM tương thích với bytecode được tạo.
-- Triển khai trên runtime có phiên bản bằng hoặc mới hơn mức Java mục tiêu.
-- Không giả định JDK dùng để build cũng chính là runtime production; nếu khác nhau, phải kiểm tra tính tương thích rõ ràng.
+- Choose a release level supported by the application and use it consistently for both main sources and test sources.
+- Choose a toolchain recent enough to support that release level.
+- Run tests using a JVM compatible with the generated bytecode.
+- Deploy on a runtime whose version is equal to or newer than the target Java level.
+- Do not assume the JDK used to build is identical to the production runtime; if they differ, verify compatibility explicitly.
 
-Với dự án cần hỗ trợ nhiều môi trường, hãy quản lý mức Java trong một cấu hình chung của build tool thay vì lặp các con số khác nhau ở từng task.
+For projects supporting multiple environments, manage the Java level in a shared build tool configuration rather than repeating different numbers in individual tasks.
 
-## 3. Đồng bộ module path và classpath
+## 3. Synchronizing Module Path and Classpath
 
-JPMS dùng hai vùng tìm kiếm chính:
+JPMS uses two primary search mechanisms:
 
-- **Module path** chứa các named module để Java phân giải theo tên mô-đun và descriptor.
-- **Class path** chứa class/JAR được nạp vào unnamed module, thường dùng cho thư viện hoặc test setup chưa chạy như named module.
+- **Module path** holds named modules for Java to resolve by module name and descriptor.
+- **Class path** holds classes/JARs loaded into the unnamed module, often used for libraries or test setups not yet running as named modules.
 
-Khi ứng dụng có `module-info.java`, các dependency modular của ứng dụng nên được đưa lên module path. Module descriptor khai báo quan hệ cần thiết, ví dụ:
+When an application has `module-info.java`, its modular dependencies should be placed on the module path. The module descriptor declares the required relationships, for example:
 
 ```java
 module com.example.app {
@@ -65,23 +65,23 @@ module com.example.app {
 }
 ```
 
-Compiler cần tìm thấy `com.example.greeting` trên module path khi biên dịch. JVM cũng cần tìm thấy mô-đun đó trên module path khi chạy. Việc có một dependency trong cấu hình Gradle/Maven chỉ giúp build tool resolve artifact; nó không thay thế quan hệ `requires` trong module descriptor.
+The compiler needs to find `com.example.greeting` on the module path at compile time. The JVM also needs to find that module on the module path at runtime. Having a dependency in Gradle/Maven configuration only helps the build tool resolve the artifact; it does not replace the `requires` relationship in the module descriptor.
 
-Một số lỗi đồng bộ thường gặp:
+Common synchronization errors include:
 
-- Compile dùng module path nhưng run chỉ cung cấp classpath, khiến ứng dụng không được phân giải như named module.
-- Compile tìm thấy một phiên bản dependency nhưng runtime lại dùng phiên bản khác có module name hoặc API khác.
-- Một dependency có mặt lúc compile nhưng bị thiếu trong runtime configuration.
-- Test runner đặt test hoặc dependency lên classpath trong khi test descriptor lại khai báo chúng như named modules.
-- Một package đã `exports` cho compile-time access nhưng framework cần reflection sâu mà package chưa được `opens`.
+- Compiling with the module path while running with only the classpath, preventing the application from resolving as a named module.
+- Compiling against one dependency version while runtime uses another version with a different module name or API.
+- A dependency being present at compile time but missing from the runtime configuration.
+- A test runner placing tests or dependencies on the classpath while the test descriptor declares them as named modules.
+- A package having `exports` for compile-time access while a framework needs deep reflection and the package lacks `opens`.
 
-Không cần ép mọi thư viện trong hệ thống thành named module. Điều quan trọng là hiểu thư viện nào là explicit module, automatic module hoặc thuộc unnamed module, rồi cấu hình đúng đường tìm kiếm ở từng giai đoạn.
+You do not need to force every library in the system to become a named module. What matters is understanding which libraries are explicit modules, automatic modules, or part of the unnamed module, and configuring the appropriate search paths at each stage.
 
-## 4. Cấu hình bằng javac và java
+## 4. Configuring with javac and java
 
-Các tùy chọn dòng lệnh giúp nhìn rõ từng giai đoạn. Với cấu trúc nhiều mô-đun, `--module-source-path` cho compiler biết vị trí source root và cách tìm source của từng mô-đun.
+Command-line options make each stage clear. With a multi-module layout, `--module-source-path` tells the compiler the source root location and how to locate each module's sources.
 
-Ví dụ source tree:
+Example source tree:
 
 ```text
 src/
@@ -99,7 +99,7 @@ test-src/
     └── com/example/tests/GreetingTest.java
 ```
 
-**Mô-đun thư viện `com.example.greeting`:**
+**Library module `com.example.greeting`:**
 
 ```java
 module com.example.greeting {
@@ -120,7 +120,7 @@ public final class Greeting {
 }
 ```
 
-**Mô-đun ứng dụng `com.example.app`:**
+**Application module `com.example.app`:**
 
 ```java
 module com.example.app {
@@ -144,7 +144,7 @@ public final class GreetingFacade {
 }
 ```
 
-Điểm khởi chạy `Main.java`:
+Entry point `Main.java`:
 
 ```java
 package com.example.app;
@@ -161,7 +161,7 @@ public final class Main {
 }
 ```
 
-**Mô-đun kiểm thử `com.example.tests`:**
+**Test module `com.example.tests`:**
 
 ```java
 module com.example.tests {
@@ -169,7 +169,7 @@ module com.example.tests {
 }
 ```
 
-Test chạy như một named module riêng và kiểm tra API công khai của ứng dụng:
+The test runs as a separate named module and verifies the application's public API:
 
 ```java
 package com.example.tests;
@@ -192,7 +192,7 @@ public final class GreetingTest {
 }
 ```
 
-Từ thư mục gốc dự án, dùng JDK 17 trở lên để biên dịch main modules và test module:
+From the project root directory, use JDK 17 or later to compile the main modules and the test module:
 
 ```powershell
 New-Item -ItemType Directory -Force out, test-out | Out-Null
@@ -202,9 +202,9 @@ javac --release 17 --module-source-path src -d out -m com.example.greeting,com.e
 javac --release 17 --module-path out --module-source-path test-src -d test-out -m com.example.tests
 ```
 
-Hai lệnh compile sử dụng cùng release target. Lệnh thứ hai đặt output của ứng dụng lên module path để compiler kiểm tra quan hệ `requires com.example.app` của test module.
+Both compile commands use the same release target. The second command puts the application output on the module path so the compiler can verify the test module's `requires com.example.app` relationship.
 
-Chạy ứng dụng:
+Run the application:
 
 ```powershell
 java --module-path out -m com.example.app/com.example.app.Main
@@ -216,7 +216,7 @@ Stdout:
 Hello, JPMS!
 ```
 
-Chạy test module trên cùng module graph với ứng dụng. Trên Windows PowerShell, dấu chấm phẩy phân tách các entry của module path:
+Run the test module on the same module graph as the application. On Windows PowerShell, a semicolon separates module path entries:
 
 ```powershell
 java --module-path "out;test-out" -m com.example.tests/com.example.tests.GreetingTest
@@ -228,17 +228,17 @@ Stdout:
 PASS: GreetingFacade returns Hello, JPMS!
 ```
 
-Trên Linux/macOS, dùng dấu hai chấm để phân tách module path:
+On Linux/macOS, use a colon to separate module path entries:
 
 ```bash
 java --module-path "out:test-out" -m com.example.tests/com.example.tests.GreetingTest
 ```
 
-Ví dụ này dùng một test module Java nhỏ để làm rõ module graph. Trong dự án thực tế, test runner như JUnit sẽ thay phần main test đơn giản; nguyên tắc phân giải mô-đun và dependency vẫn giống nhau.
+This example uses a small Java test module to illustrate the module graph. In real-world projects, a test runner such as JUnit replaces the simple test `main` method; the principles of module resolution and dependencies remain the same.
 
-## 5. Đồng bộ khi dùng Gradle
+## 5. Synchronizing When Using Gradle
 
-Với Gradle Java Plugin, có thể cấu hình toolchain, release và module path trong build script:
+With the Gradle Java Plugin, you can configure the toolchain, release target, and module path in the build script:
 
 ```groovy
 plugins {
@@ -271,23 +271,23 @@ tasks.withType(Test).configureEach {
 }
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- `toolchain` chọn JDK cho các task Java của Gradle.
-- `options.release` đồng bộ API và class file target của main/test compile tasks.
-- `modularity.inferModulePath = true` cho phép Gradle nhận diện module descriptor và suy luận dependency phù hợp để dùng module path.
-- `mainModule` và `mainClass` xác định entry point của ứng dụng modular.
-- `implementation project(':greeting')` cung cấp artifact của project thư viện cho build graph. Module descriptor của app vẫn khai báo `requires com.example.greeting`.
-- `testImplementation` giữ thư viện test trong test configuration.
-- `useJUnitPlatform()` yêu cầu Gradle Test task chạy JUnit Platform; alias `libs.junit.jupiter` nên được quản lý trong version catalog hoặc dependency management chung của dự án.
+- `toolchain` selects the JDK for Gradle's Java tasks.
+- `options.release` synchronizes the API and class file target across main and test compile tasks.
+- `modularity.inferModulePath = true` allows Gradle to detect module descriptors and infer appropriate dependencies for using the module path.
+- `mainModule` and `mainClass` define the entry point of the modular application.
+- `implementation project(':greeting')` supplies the library project's artifact to the build graph. The app's module descriptor still declares `requires com.example.greeting`.
+- `testImplementation` keeps test libraries scoped to the test configuration.
+- `useJUnitPlatform()` configures the Gradle Test task to run on JUnit Platform; the `libs.junit.jupiter` alias should be managed in a version catalog or shared project dependency management.
 
-Nếu dùng multi-project build, kiểm tra tên project Gradle và tên JPMS module độc lập với nhau. Ví dụ project `:greeting` có thể tạo artifact chứa module `com.example.greeting`; quan hệ `requires` phải dùng tên trong descriptor.
+In multi-project builds, verify Gradle project names and JPMS module names independently. For example, project `:greeting` may produce an artifact containing module `com.example.greeting`; the `requires` relationship must use the name in the descriptor.
 
-Gradle có thể tự suy luận module path cho các task Java khi cấu trúc mô-đun được khai báo rõ. Tuy nhiên, cách tổ chức test module, JUnit và quyền reflection còn phụ thuộc vào mô hình test mà dự án chọn. Hãy kiểm tra lệnh compile/test/run thực tế của build khi thay đổi cấu trúc test; không giả định chỉ cần bật module path là mọi test framework đã có đủ quyền truy cập.
+Gradle can automatically infer the module path for Java tasks when the module structure is clearly declared. However, how test modules, JUnit, and reflection permissions are organized also depends on the test model chosen by the project. Inspect the actual compile/test/run commands of the build whenever changing the test structure; do not assume that merely enabling the module path grants every test framework sufficient access.
 
-## 6. Đồng bộ khi dùng Maven
+## 6. Synchronizing When Using Maven
 
-Trong Maven, compiler plugin quản lý mức Java mục tiêu; Surefire chạy test. Ví dụ cấu hình phần cốt lõi:
+In Maven, the compiler plugin manages the target Java level; Surefire runs tests. Example of the core configuration:
 
 ```xml
 <properties>
@@ -324,28 +324,28 @@ Trong Maven, compiler plugin quản lý mức Java mục tiêu; Surefire chạy 
 </build>
 ```
 
-Trong ví dụ, version của JUnit và Maven plugins được quản lý tập trung bởi parent POM hoặc `pluginManagement`/dependency management của dự án; không nên để các module con tự chọn những version không đồng bộ.
+In the example, JUnit and Maven plugin versions are managed centrally by the parent POM or the project's `pluginManagement`/`dependencyManagement`; submodules should not independently pick unsynchronized versions.
 
-- `maven.compiler.release` thống nhất release target cho compiler.
-- Dependency có scope `test` chỉ phục vụ test lifecycle và không trở thành dependency runtime thông thường của ứng dụng.
-- `useModulePath` cho phép Surefire dùng module path khi phát hiện cấu trúc mô-đun phù hợp.
-- Maven vẫn cần JDK/toolchain đúng phiên bản và dependency được resolve đầy đủ cho từng lifecycle.
+- `maven.compiler.release` unifies the release target for the compiler.
+- Dependencies with `test` scope serve only the test lifecycle and do not become regular runtime dependencies of the application.
+- `useModulePath` allows Surefire to use the module path when an appropriate modular structure is detected.
+- Maven still requires the right JDK/toolchain version and fully resolved dependencies for each lifecycle.
 
-Nếu dự án dùng Failsafe cho integration test, hãy đồng bộ cấu hình module path và JVM arguments tương tự với Surefire. Kiểm tra cả unit test và integration test vì hai plugin có thể chạy ở các phase và cấu hình riêng.
+If the project uses Failsafe for integration tests, synchronize its module path configuration and JVM arguments similarly to Surefire. Check both unit tests and integration tests because the two plugins can execute in separate phases with separate configurations.
 
-## 7. Test trong named module và quyền reflection
+## 7. Tests in Named Modules and Reflection Permissions
 
-Test có thể được tổ chức theo hai hướng:
+Tests can be organized in two ways:
 
-**Test module riêng**
+**Separate test module**
 
-Test là một named module độc lập, có descriptor riêng và khai báo `requires` tới mô-đun ứng dụng. Cách này phù hợp để kiểm tra API công khai và hành vi quan sát được qua ranh giới mô-đun. Ví dụ ở phần 4 sử dụng mô hình này.
+The test is an independent named module with its own descriptor declaring `requires` on the application module. This approach fits testing public APIs and behavior observable across module boundaries. The example in section 4 uses this model.
 
-**Test chạy qua test classpath hoặc được ghép vào mô-đun đang kiểm thử**
+**Tests running via test classpath or patched into the module under test**
 
-Nhiều dự án dùng JUnit thông qua test source set mặc định của build tool. Khi đó test có thể thuộc unnamed module hoặc được build tool cấu hình để chạy cùng mô-đun chính. Nếu framework cần reflection sâu vào package của ứng dụng, package đó phải được mở đúng phạm vi.
+Many projects use JUnit via the build tool's default test source set. In that setup, tests may belong to the unnamed module or be configured by the build tool to run together with the main module. If the framework needs deep reflection into an application package, that package must be opened to the appropriate scope.
 
-Ví dụ mở package nội bộ cho một framework test cụ thể:
+Example opening an internal package to a specific test framework:
 
 ```java
 module com.example.app {
@@ -354,41 +354,41 @@ module com.example.app {
 }
 ```
 
-Chỉ thêm `opens` khi test framework thực sự cần truy cập thành viên không public. Tên mô-đun của framework phải được xác nhận từ module descriptor của dependency đang dùng. Nếu test chạy trong unnamed module, cấu hình runtime có thể cần `--add-opens` với target `ALL-UNNAMED`; đây là quyền runtime được cấp có chủ đích, không phải thay đổi module descriptor trong artifact.
+Only add `opens` when the test framework genuinely needs access to non-public members. The framework's module name must be verified from the dependency's module descriptor. If tests run in the unnamed module, the runtime configuration may need `--add-opens` targeting `ALL-UNNAMED`; this is an intentional runtime permission rather than a modification to the artifact's module descriptor.
 
-Không xuất package internal chỉ để test truy cập được class private/package-private. Hãy cân nhắc test qua public API, test module có thiết kế rõ ràng hoặc cấu hình patch-module phù hợp với build tool khi cần white-box testing.
+Do not export internal packages just so tests can access private/package-private classes. Consider testing through the public API, a cleanly designed test module, or build-tool-managed `--patch-module` configuration when white-box testing is needed.
 
-## 8. Phân biệt dependency compile, test và runtime
+## 8. Distinguishing Compile, Test, and Runtime Dependencies
 
-Dependency có thể cần ở một số giai đoạn nhất định:
+Dependencies may be needed only at specific stages:
 
-| Loại dependency | Compile ứng dụng | Compile/chạy test | Chạy ứng dụng |
+| Dependency Type | App Compile | Test Compile/Run | App Run |
 |---|---:|---:|---:|
-| Thư viện ứng dụng dùng trực tiếp | Có | Có theo dependency graph | Có nếu dùng lúc runtime |
-| Thư viện chỉ dùng để biên dịch annotation/code generation | Có thể có | Theo nhu cầu | Thường không |
-| JUnit/test engine/assertion library | Không | Có | Không |
-| Driver hoặc adapter chỉ dùng ở runtime | Có thể không | Có thể cần cho integration test | Có |
-| Công cụ test fixture | Không | Có | Không |
+| Library used directly by the application | Yes | Yes via dependency graph | Yes if used at runtime |
+| Compile-only annotation/code generation library | Possibly | As needed | Usually no |
+| JUnit / test engine / assertion library | No | Yes | No |
+| Runtime-only driver or adapter | Possibly no | Possibly needed for integration tests | Yes |
+| Test fixture utilities | No | Yes | No |
 
-Trong JPMS, descriptor thể hiện quan hệ đọc mô-đun của mã ứng dụng. Build tool lại quản lý dependency theo configuration/scope. Hai lớp phải khớp nhưng không cần có cùng danh sách.
+In JPMS, the descriptor expresses module readability relationships of application code. The build tool manages dependencies by configuration/scope. The two layers must align, though they do not need identical lists.
 
-Một thư viện được khai báo trong Gradle `testImplementation` hoặc Maven `test` scope không nên bị thêm vào dependency runtime chỉ vì test cần nó. Ngược lại, nếu ứng dụng cần một thư viện khi chạy nhưng build chỉ khai báo trong test configuration, test có thể chạy qua còn production lại thiếu dependency.
+A library declared in Gradle `testImplementation` or Maven `test` scope should not be added to runtime dependencies just because tests need it. Conversely, if the application needs a library at runtime but the build declares it only in the test configuration, tests may pass while production lacks the dependency.
 
-## 9. Cách chẩn đoán lỗi không đồng bộ
+## 9. How to Diagnose Synchronization Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 |---|---|---|
-| Compile báo `module not found` | Dependency thiếu trên module path hoặc tên trong `requires` sai | Kiểm tra descriptor của JAR bằng `jar --describe-module` và module path của compile task |
-| Compile thành công nhưng runtime báo `FindException` | Runtime module path thiếu mô-đun cần thiết | So sánh dependency runtime với đồ thị `requires` |
-| Runtime báo `IllegalAccessError` | Package không được export phù hợp hoặc descriptor runtime khác compile | Kiểm tra `exports`, tên module và phiên bản artifact |
-| Reflection bị từ chối | Package chưa mở cho module gọi reflection | Kiểm tra `opens`, caller module và runtime arguments |
-| Test không tìm thấy class ứng dụng | Test runner dùng sai classpath/module path hoặc thiếu test dependency | Kiểm tra cấu hình test compile và test runtime riêng biệt |
-| Test chạy trên máy dev nhưng fail CI | JDK/toolchain hoặc module path giữa hai môi trường khác nhau | In JDK thực tế của từng task, kiểm tra wrapper và cấu hình CI |
-| Chạy ứng dụng với JDK cũ bị lỗi class version | Runtime thấp hơn release target | Nâng runtime hoặc hạ release target có chủ đích |
-| JUnit không truy cập được test/member | Test package hoặc package ứng dụng cần reflection chưa được mở | Mở đúng package cho module framework hoặc cấu hình test runtime có chủ đích |
-| App chạy bằng IDE nhưng không chạy bằng launcher | IDE tự bổ sung module path/VM arguments | So sánh module path, main module, main class và VM arguments của hai cách chạy |
+| Compile reports `module not found` | Dependency is missing from module path or name in `requires` is wrong | Check the JAR descriptor with `jar --describe-module` and the compile task's module path |
+| Compile succeeds but runtime reports `FindException` | Runtime module path is missing a required module | Compare runtime dependencies against the `requires` graph |
+| Runtime reports `IllegalAccessError` | Package is not properly exported or runtime descriptor differs from compile time | Check `exports`, module names, and artifact versions |
+| Reflection is denied | Package is not opened to the reflecting module | Check `opens`, caller module, and runtime arguments |
+| Test cannot find application classes | Test runner uses wrong classpath/module path or lacks test dependencies | Inspect test compile and test runtime configurations separately |
+| Tests pass on dev machine but fail in CI | JDK/toolchain or module path differs between environments | Print the actual JDK of each task; verify wrapper and CI configuration |
+| Running app on older JDK fails with class version error | Runtime is older than the release target | Upgrade runtime or intentionally lower the release target |
+| JUnit cannot access test/members | Test package or application package needing reflection is not opened | Open the exact package to the framework module or configure test runtime intentionally |
+| App runs in IDE but not via launcher | IDE automatically adds module path / VM arguments | Compare module path, main module, main class, and VM arguments between both launch methods |
 
-Các công cụ JDK hữu ích:
+Useful JDK tools:
 
 ```powershell
 java -version
@@ -397,25 +397,25 @@ jar --describe-module --file path/to/library.jar
 jar --list --file path/to/application.jar
 ```
 
-- `java -version` và `javac -version` giúp xác nhận JDK thực tế của terminal. Build tool có thể dùng toolchain khác terminal mặc định, vì vậy cũng cần kiểm tra log của task.
-- `jar --describe-module` xác nhận tên module và các directive được đóng gói trong JAR.
-- `jar --list` kiểm tra descriptor và class/resource có mặt trong artifact.
+- `java -version` and `javac -version` confirm the actual JDK in the terminal. Build tools may use a toolchain different from the terminal default, so also check task logs.
+- `jar --describe-module` confirms the module name and directives packaged inside the JAR.
+- `jar --list` inspects the descriptor and classes/resources present in the artifact.
 
-Với Gradle, có thể chạy task bằng wrapper và xem log chi tiết khi cần xác định tham số thực tế. Với Maven, dùng Maven Wrapper của dự án và xem cấu hình effective POM khi nghi ngờ plugin hoặc property bị ghi đè. Wrapper giúp đồng bộ phiên bản build tool giữa máy cá nhân và CI; toolchain giúp đồng bộ JDK cho các task Java.
+With Gradle, you can run tasks via the wrapper and view detailed logs when you need to determine exact arguments. With Maven, use the project's Maven Wrapper and inspect the effective POM when suspecting overridden plugins or properties. Wrappers synchronize build tool versions between developer machines and CI; toolchains synchronize the JDK across Java tasks.
 
-## 10. Checklist đồng bộ trước khi phát hành
+## 10. Pre-Release Synchronization Checklist
 
-- Chốt JDK/toolchain và Java release target trong cấu hình build chung.
-- Dùng cùng release target cho main source và test source.
-- Xác nhận `module-info.java` khai báo đúng tên mô-đun, `requires`, `exports` và `opens`.
-- Đưa modular dependencies lên module path trong compile và runtime.
-- Giữ dependency test trong test configuration; không làm rò test framework vào runtime của ứng dụng.
-- Chọn rõ test model: named test module, test classpath hoặc patch-module theo yêu cầu.
-- Cấp quyền reflection tối thiểu cho framework cần thiết.
-- Xác nhận main module và main class trong launcher/build configuration.
-- Chạy test bằng đúng JDK/toolchain và module graph tương thích với runtime.
-- Kiểm tra modular JAR thực tế bằng `jar --describe-module`.
-- Chạy ứng dụng từ artifact đã đóng gói, không chỉ từ IDE hoặc output directory.
-- Dùng wrapper và cấu hình build được quản lý chung để CI và máy phát triển có kết quả nhất quán.
+- Lock down the JDK/toolchain and Java release target in shared build configuration.
+- Use the same release target for both main sources and test sources.
+- Confirm `module-info.java` declares the right module name, `requires`, `exports`, and `opens`.
+- Place modular dependencies on the module path at both compile time and runtime.
+- Keep test dependencies in the test configuration; do not leak test frameworks into application runtime.
+- Explicitly choose the test model: named test module, test classpath, or patch-module as needed.
+- Grant minimal reflection permissions for necessary frameworks.
+- Confirm the main module and main class in the launcher/build configuration.
+- Run tests with the exact JDK/toolchain and module graph compatible with runtime.
+- Inspect the actual modular JAR with `jar --describe-module`.
+- Run the application from the packaged artifact, not solely from an IDE or output directory.
+- Use wrappers and centrally managed build configuration so CI and developer machines yield consistent results.
 
-Đồng bộ compile, test và run là việc giữ cùng một hợp đồng mô-đun qua toàn bộ vòng đời ứng dụng. Khi JDK, release target, dependency graph, module path và quyền truy cập được cấu hình có chủ đích, kết quả biên dịch sẽ phản ánh sát hơn cách ứng dụng thực sự được kiểm thử và vận hành.
+Synchronizing compile, test, and run is about maintaining the same module contract throughout the application's lifecycle. When the JDK, release target, dependency graph, module path, and access permissions are configured intentionally, compilation results more accurately reflect how the application is actually tested and operated.

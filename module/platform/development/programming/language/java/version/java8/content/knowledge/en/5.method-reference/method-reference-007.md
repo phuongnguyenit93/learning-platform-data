@@ -1,120 +1,120 @@
-# Ánh xạ tham số, kiểu trả về và phương thức generic trong Java Method Reference
+# Parameter Mapping, Return Types, and Generic Methods in Java Method References
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Method reference** (tham chiếu phương thức) là cú pháp dùng dấu **::** để chỉ một phương thức hoặc constructor đã tồn tại, khi hành vi của nó phù hợp với một **functional interface**. Một method reference không tự có kiểu hàm độc lập: kiểu đích (target type) giúp Java biết **có bao nhiêu tham số, chúng mang kiểu gì, kết quả cần kiểu gì**, và cách suy luận phương thức generic hoặc chọn một overload.
+A **method reference** uses the **::** syntax to point to an existing method or constructor when its behavior matches a **functional interface**. A method reference has no standalone function type of its own: its target type tells Java **how many parameters exist, what types they have, what return type is needed**, and how to infer generic methods or select an overload.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Ánh xạ tham số của phương thức trừu tượng duy nhất (SAM) sang phương thức static, phương thức instance có receiver cố định, phương thức instance có receiver là đối số, và constructor.
-- Phân biệt **receiver** với các tham số khai báo trong phương thức đích.
-- Hiểu điều kiện tương thích kiểu kết quả, gồm boxing/unboxing, widening và mục tiêu trả **void**.
-- Dùng method reference đến **phương thức generic** bằng suy luận kiểu từ functional interface; biết khi nào cần type witness tường minh.
-- Nhận diện overload, lỗi thiếu kiểu đích, lỗi checked exception và rủi ro tham chiếu đến đối tượng mutable.
-- Viết mã rõ nghĩa với **Function**, **BiFunction**, **Supplier**, **Consumer**, **Comparator**, Stream và các giao diện hàm tự định nghĩa.
+- Map the parameters of a single abstract method (SAM) to static methods, instance methods with a fixed receiver, instance methods taking the receiver as an argument, and constructors.
+- Distinguish the **receiver** from the declared parameters of the target method.
+- Understand return-type compatibility conditions, including boxing/unboxing, widening, and **void**-returning targets.
+- Use method references to **generic methods** via type inference from the functional interface; recognize when an explicit type witness is needed.
+- Recognize overloads, missing target-type errors, checked exception errors, and risks when referencing mutable objects.
+- Write clear code with **Function**, **BiFunction**, **Supplier**, **Consumer**, **Comparator**, Streams, and custom functional interfaces.
 
-Những quy tắc sau có từ Java 8 và vẫn là kiến thức thiết yếu trong Java hiện đại. Ví dụ độc lập dùng API Java 8, có thể biên dịch với JDK 8 hoặc mới hơn, trong đó có JDK 17+.
+These rules have existed since Java 8 and remain essential knowledge in modern Java. Standalone examples use Java 8 APIs and can compile with JDK 8 or newer, including JDK 17+.
 
-## 1. Bắt đầu bằng functional interface, không bắt đầu bằng dấu ::
+## 1. Start with the Functional Interface, Not with `::`
 
-Ví dụ quen thuộc:
+A familiar example:
 
 ~~~java
 java.util.function.Function<String, Integer> length = String::length;
 ~~~
 
-Phần **String::length** chưa nói hết mọi thứ nếu đứng riêng lẻ. Nhưng vế trái **Function<String,Integer>** có phương thức trừu tượng **Integer apply(String value)**. Java dùng kiểu đích để kiểm tra tham chiếu phương thức này.
+The **String::length** part does not tell the whole story on its own. However, the left-hand side **Function<String,Integer>** has the abstract method **Integer apply(String value)**. Java uses the target type to check this method reference.
 
-Có thể đọc theo bốn bước:
+You can read it in four steps:
 
-1. **Nhìn kiểu đích:** Function<String,Integer>.
-2. **Tìm SAM:** apply nhận một String, trả một Integer.
-3. **Tìm phương thức được tham chiếu:** String.length() không khai báo đối số và trả int.
-4. **Ánh xạ:** đối số String của apply được dùng làm **receiver** để gọi length(); kết quả int được boxing thành Integer.
+1. **Look at the target type:** Function<String,Integer>.
+2. **Find the SAM:** apply takes a String and returns an Integer.
+3. **Locate the referenced method:** String.length() declares no arguments and returns int.
+4. **Map:** the String argument of apply serves as the **receiver** to call length(); the int result is boxed to Integer.
 
-Dạng lambda tương đương về ý nghĩa:
+Semantically equivalent lambda form:
 
 ~~~java
 java.util.function.Function<String, Integer> length =
     text -> text.length();
 ~~~
 
-Cả hai chỉ mô tả hành vi; chỉ khi gọi **length.apply("Java")** thì kết quả **4** mới được tính. Method reference không tự thực thi ngay, không tự tạo luồng và cũng không mặc nhiên cache kết quả.
+Both merely describe behavior; only when **length.apply("Java")** is called is the result **4** computed. A method reference does not execute immediately on its own, does not spawn threads, and does not implicitly cache results.
 
-**SAM** là *single abstract method*. Một functional interface có đúng một phương thức trừu tượng cần triển khai, dù có thể thêm phương thức default hoặc static. Method reference, giống lambda, cần tương thích với chữ ký SAM và không thể gán trực tiếp cho một kiểu tùy ý như Object nếu chưa có ngữ cảnh functional interface.
+**SAM** stands for *single abstract method*. A functional interface has exactly one abstract method to implement, even if it also includes default or static methods. A method reference, like a lambda, must be compatible with the SAM signature and cannot be assigned directly to an arbitrary type like Object without a functional interface context.
 
-## 2. Bốn dạng method reference cần nhận diện
+## 2. Four Method Reference Forms to Recognize
 
-| Dạng | Ví dụ | Cách ánh xạ |
+| Form | Example | How it maps |
 | --- | --- | --- |
-| **Lớp::phươngThứcStatic** | Integer::parseInt | Đối số SAM được chuyển thành đối số của phương thức static |
-| **đốiTượng::phươngThứcInstance** | System.out::println | Receiver đã được gắn sẵn; các đối số SAM đi vào tham số của phương thức |
-| **Lớp::phươngThứcInstance** | String::length | Đối số SAM đầu tiên thường là receiver; các đối số tiếp theo đi vào tham số phương thức |
-| **Lớp::new** | ArrayList::new | Đối số SAM đi vào constructor được chọn; kết quả là đối tượng mới |
+| **Class::staticMethod** | Integer::parseInt | SAM arguments are passed as arguments to the static method |
+| **object::instanceMethod** | System.out::println | Receiver is pre-bound; SAM arguments go to the method's parameters |
+| **Class::instanceMethod** | String::length | First SAM argument is normally the receiver; remaining arguments go to method parameters |
+| **Class::new** | ArrayList::new | SAM arguments go to the chosen constructor; result is the new object |
 
-Với cú pháp **Lớp::phươngThứcInstance**, người học thường nhầm vì danh sách đối số của functional interface có thể **nhiều hơn một** so với danh sách tham số khai báo của phương thức Java: đối số bổ sung chính là receiver.
+With **Class::instanceMethod**, learners often get confused because the functional interface's parameter list can be **one longer** than the Java method's declared parameter list: the extra parameter is the receiver.
 
-Cùng một tên phương thức có nhiều overload vẫn có thể dùng với các functional interface khác nhau. Việc chọn overload diễn ra theo các quy tắc độ phù hợp của lời gọi Java, có xét kiểu đích và các lựa chọn khả dụng; không phải cứ gặp dấu **::** thì compiler tùy ý lấy một phương thức.
+An overloaded method name can still be used with different functional interfaces. Overload selection follows Java's invocation applicability rules, considering the target type and available candidates; encountering **::** does not make the compiler pick a method arbitrarily.
 
-## 3. Ánh xạ tham số: phương thức static
+## 3. Parameter Mapping: Static Methods
 
-Một phương thức static không cần receiver để được gọi. Đối số từ SAM khớp trực tiếp với tham số của phương thức static được chọn.
+A static method needs no receiver to be invoked. Arguments from the SAM match the selected static method's parameters directly.
 
-Ví dụ:
+Example:
 
 ~~~java
 java.util.function.ToIntFunction<String> parse = Integer::parseInt;
 int number = parse.applyAsInt("42"); // 42
 ~~~
 
-Đây là **đoạn minh họa**, cần đặt trong phương thức hoặc lớp thích hợp. **ToIntFunction<String>** có SAM **int applyAsInt(String value)**; **Integer.parseInt(String)** nhận String và trả int, nên ánh xạ trực tiếp.
+This is an **illustrative snippet**, requiring placement inside a suitable method or class. **ToIntFunction<String>** has SAM **int applyAsInt(String value)**; **Integer.parseInt(String)** accepts String and returns int, so the mapping is direct.
 
-Tương đương:
+Equivalent:
 
 ~~~java
 java.util.function.ToIntFunction<String> parse =
     text -> Integer.parseInt(text);
 ~~~
 
-Một phương thức static có thể có nhiều đối số:
+A static method can take multiple arguments:
 
 ~~~java
 java.util.function.IntBinaryOperator max = Math::max;
 int result = max.applyAsInt(7, 4); // 7
 ~~~
 
-**IntBinaryOperator** mô tả **int applyAsInt(int left, int right)**. Math có nhiều overload max, và ngữ cảnh int/int/int dẫn tới **Math.max(int,int)**. Không nên ghi rằng method reference tự động chọn overload bằng tên; nó cần **hợp đồng kiểu của SAM**.
+**IntBinaryOperator** describes **int applyAsInt(int left, int right)**. Math has multiple max overloads, and the int/int/int context leads to **Math.max(int,int)**. Do not assume a method reference picks an overload purely by name; it needs the **SAM type contract**.
 
-### Kiểu kết quả có thể chuyển đổi
+### Return Types Can Be Converted
 
-Khi SAM trả về **Integer** nhưng phương thức đích trả **int**, Java có thể boxing khi hợp lệ:
+When the SAM returns **Integer** while the target method returns **int**, Java can apply boxing when valid:
 
 ~~~java
 java.util.function.Function<String, Integer> parse =
     Integer::parseInt;
 ~~~
 
-Khi SAM trả **long**, phương thức trả **int** có thể được mở rộng thành long:
+When the SAM returns **long**, a method returning **int** can be widened to long:
 
 ~~~java
 java.util.function.ToLongFunction<String> asLong = String::length;
 ~~~
 
-Điều kiện tương thích không có nghĩa mọi phép đổi số đều hợp lệ. Chẳng hạn việc gán phương thức trả **double** cho SAM trả **int** không được tự động thu hẹp theo ý muốn của người viết. Với số liệu cần chính xác, phải xét riêng nguy cơ tràn số và mất chính xác.
+Compatibility does not mean every numeric conversion is permitted. For example, assigning a method returning **double** to a SAM returning **int** will not automatically narrow as the author might wish. For numbers requiring precision, evaluate overflow and precision-loss risks separately.
 
-## 4. Receiver được cố định: đốiTượng::phươngThứcInstance
+## 4. Fixed Receiver: `object::instanceMethod`
 
-Với cú pháp **mộtĐốiTượng::method**, đối tượng ở bên trái **::** đã là receiver. Các đối số do SAM cung cấp sẽ khớp với tham số của phương thức instance.
+With **anObject::method**, the object on the left of **::** is already the receiver. Arguments supplied by the SAM match the instance method's parameters.
 
 ~~~java
 java.io.PrintStream output = System.out;
 java.util.function.Consumer<String> printer = output::println;
-printer.accept("Xin chào");
+printer.accept("Hello");
 ~~~
 
-Đây là đoạn minh họa trong ngữ cảnh Java hợp lệ, in dòng **Xin chào**. **Consumer<String>.accept(String)** nhận một tham số và trả void; phương thức **println(String)** của PrintStream nhận một String và trả void. Receiver output không chiếm đối số SAM nào nữa vì đã được gắn sẵn.
+This is an illustrative snippet in a valid Java context, printing **Hello**. **Consumer<String>.accept(String)** takes one parameter and returns void; PrintStream's **println(String)** method takes one String and returns void. The receiver output does not occupy any SAM parameter because it is already bound.
 
-Một ví dụ khác, receiver là chuỗi cố định:
+Another example with a fixed string receiver:
 
 ~~~java
 String prefix = "ID-";
@@ -122,39 +122,39 @@ java.util.function.Function<String, String> label = prefix::concat;
 System.out.println(label.apply("07")); // ID-07
 ~~~
 
-Ở đây chuỗi **prefix** là receiver cho **String.concat(String)**; đối số "07" truyền vào concat. Với lambda, ý tương đương là **value -> prefix.concat(value)**, miễn việc bắt giữ biến trong lambda hợp lệ.
+Here the string **prefix** is the receiver for **String.concat(String)**; the argument "07" is passed to concat. As a lambda, the equivalent meaning is **value -> prefix.concat(value)**, provided variable capture in the lambda is valid.
 
-### Receiver được đánh giá khi tạo tham chiếu
+### The Receiver Is Evaluated When Creating the Reference
 
-Khi phần bên trái **::** là một **biểu thức đối tượng**, biểu thức receiver được đánh giá khi method reference được tạo. Nếu receiver là null, việc tạo tham chiếu dạng này ném **NullPointerException**, không cần đợi gọi SAM.
+When the left side of **::** is an **object expression**, the receiver expression is evaluated when the method reference is created. If the receiver is null, creating such a reference throws **NullPointerException**, without waiting for the SAM to be called.
 
 ~~~java
 String text = null;
 // java.util.function.Supplier<String> invalid = text::toString;
 ~~~
 
-Dòng tạo tham chiếu được đặt trong comment để không gây lỗi lúc chạy. Cần phân biệt **text::toString** với **String::toString**: trường hợp thứ nhất receiver được cố định ngay, trường hợp thứ hai receiver được lấy từ đối số SAM khi gọi.
+The reference-creation line is commented out to avoid a runtime error. Distinguish **text::toString** from **String::toString**: in the first case the receiver is fixed immediately, whereas in the second case the receiver comes from the SAM argument at call time.
 
-Một receiver mutable được gắn cố định không có nghĩa trạng thái đối tượng bị đóng băng. Nếu trạng thái thay đổi trước lần gọi get()/apply()/accept(), phương thức thường nhìn thấy trạng thái mới. Điều này sẽ được minh họa trong chương trình hoàn chỉnh.
+Binding a mutable receiver does not mean the object's state is frozen. If state changes before get()/apply()/accept() is called, the method generally sees the new state. This is demonstrated in the complete program.
 
-## 5. Receiver là đối số: Lớp::phươngThứcInstance
+## 5. Receiver as an Argument: `Class::instanceMethod`
 
-Đây là dạng dễ nhầm nhất. Với **String::length**, String đứng ở bên trái là **kiểu** (reference type), chưa phải đối tượng cụ thể. SAM phải cung cấp một đối số kiểu String để làm receiver.
+This is the easiest form to misread. In **String::length**, String on the left is a **type** (reference type), not a specific object yet. The SAM must supply a String argument to serve as the receiver.
 
 ~~~java
 java.util.function.ToIntFunction<String> size = String::length;
 int n = size.applyAsInt("hello"); // 5
 ~~~
 
-Ánh xạ chi tiết:
+Detailed mapping:
 
 ~~~text
 SAM:                 int applyAsInt(String receiver)
 Method reference:    String::length
-Lời gọi tương đương: receiver.length()
+Equivalent call:     receiver.length()
 ~~~
 
-Với phương thức instance vốn **đã có một tham số**, functional interface thường phải cung cấp **hai** đối số: receiver và tham số thực.
+For an instance method that **already takes one parameter**, the functional interface typically must provide **two** arguments: the receiver and the actual argument.
 
 ~~~java
 java.util.function.BiFunction<String, Integer, String> suffix =
@@ -163,14 +163,14 @@ java.util.function.BiFunction<String, Integer, String> suffix =
 String result = suffix.apply("Java", 2); // "va"
 ~~~
 
-Phương thức instance **String.substring(int beginIndex)** có một tham số int. Nhưng **BiFunction<String,Integer,String>** có hai tham số: String receiver và Integer beginIndex (được unboxing phù hợp sang int). Tương đương:
+The instance method **String.substring(int beginIndex)** takes one int parameter. Yet **BiFunction<String,Integer,String>** has two parameters: a String receiver and an Integer beginIndex (unboxed appropriately to int). Equivalent:
 
 ~~~java
 java.util.function.BiFunction<String, Integer, String> suffix =
     (text, beginIndex) -> text.substring(beginIndex);
 ~~~
 
-Nếu phương thức instance có hai tham số thực, SAM có thể cần ba đối số. Java không cung cấp **TriFunction** chuẩn trong java.util.function, nhưng bạn có thể tự khai báo functional interface:
+If an instance method has two actual parameters, the SAM may need three arguments. Java does not provide a standard **TriFunction** in java.util.function, though you can declare your own functional interface:
 
 ~~~java
 @FunctionalInterface
@@ -179,7 +179,7 @@ interface TriFunction<A, B, C, R> {
 }
 ~~~
 
-Đây là đoạn khai báo giao diện minh họa, cần nằm ở vị trí được phép khai báo kiểu trong Java. Khi có TriFunction:
+This is an illustrative interface declaration that must appear where type declarations are allowed in Java. Given TriFunction:
 
 ~~~java
 TriFunction<String, Integer, Integer, String> slice =
@@ -187,15 +187,15 @@ TriFunction<String, Integer, Integer, String> slice =
 String part = slice.apply("Java", 1, 3); // "av"
 ~~~
 
-**String.substring(int beginIndex, int endIndex)** nhận hai int. SAM cần cung cấp một **String receiver** cộng hai **Integer** để unboxing thành int. Việc Java chọn overload substring(int,int) thay vì substring(int) dựa vào độ phù hợp với chữ ký SAM.
+**String.substring(int beginIndex, int endIndex)** takes two ints. The SAM must provide a **String receiver** plus two **Integers** to unbox into int. Java selects the substring(int,int) overload over substring(int) based on fit with the SAM signature.
 
-### Phân biệt với static method
+### Distinguishing from Static Methods
 
-Đối với **Integer::parseInt**, Integer là tên lớp chứa **static method**, nên không có đối số receiver. Với **String::substring**, String là kiểu chứa **instance method**, nên đối số đầu tiên từ SAM là receiver. Không đếm máy móc các dấu phẩy trong tên method reference: hãy kiểm tra phương thức thực sự được tham chiếu và nó có static hay không.
+For **Integer::parseInt**, Integer is a class containing a **static method**, so there is no receiver argument. For **String::substring**, String is a type containing an **instance method**, so the first argument from the SAM is the receiver. Do not count commas mechanically in a method reference name: inspect the actual referenced method and whether it is static.
 
-## 6. Ví dụ chạy được: ánh xạ receiver, tham số và kiểu trả về
+## 6. Runnable Example: Mapping Receivers, Parameters, and Return Types
 
-Tạo tệp **MethodReferenceMappingDemo.java**:
+Create **MethodReferenceMappingDemo.java**:
 
 ~~~java
 import java.util.Comparator;
@@ -219,99 +219,99 @@ public class MethodReferenceMappingDemo {
 
         Function<String, String> upper = String::toUpperCase;
 
-        String prefix = "Xin ";
+        String prefix = "Hello ";
         Function<String, String> greeting = prefix::concat;
 
         Comparator<String> alphabet = String::compareTo;
 
-        System.out.println("Độ dài: " + length.applyAsInt("Java"));
-        System.out.println("Phần đuôi: " + suffix.apply("Java", 2));
-        System.out.println("Khoảng: " + slice.apply("Java", 1, 3));
-        System.out.println("Chữ hoa: " + upper.apply("Java"));
-        System.out.println("Ghép: " + greeting.apply("Java"));
-        System.out.println("So sánh A/B: " +
+        System.out.println("Length: " + length.applyAsInt("Java"));
+        System.out.println("Suffix: " + suffix.apply("Java", 2));
+        System.out.println("Slice: " + slice.apply("Java", 1, 3));
+        System.out.println("Upper: " + upper.apply("Java"));
+        System.out.println("Concat: " + greeting.apply("Java"));
+        System.out.println("Compare A/B: " +
             alphabet.compare("A", "B"));
 
         Consumer<String> line = System.out::println;
-        line.accept("Đã in qua Consumer");
+        line.accept("Printed via Consumer");
     }
 }
 ~~~
 
-Biên dịch và chạy (JDK 8+):
+Compile and run (JDK 8+):
 
 ~~~bash
 javac -encoding UTF-8 MethodReferenceMappingDemo.java
 java MethodReferenceMappingDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
-Độ dài: 4
-Phần đuôi: va
-Khoảng: av
-Chữ hoa: JAVA
-Ghép: Xin Java
-So sánh A/B: -1
-Đã in qua Consumer
+Length: 4
+Suffix: va
+Slice: av
+Upper: JAVA
+Concat: Hello Java
+Compare A/B: -1
+Printed via Consumer
 ~~~
 
-Giải thích:
+Explanation:
 
-1. **String::length** nhận String receiver từ ToIntFunction, trả int.
-2. **String::substring** được dùng ở hai kiểu đích khác nhau: BiFunction chọn overload có một chỉ số; TriFunction chọn overload có hai chỉ số.
-3. **String::toUpperCase** được ánh xạ sang Function<String,String>, trong đó đối số SAM là receiver cho phương thức không tham số.
-4. **prefix::concat** cố định receiver "Xin ", nên SAM chỉ còn phải cung cấp một đối số String.
-5. **String::compareTo** phù hợp Comparator<String> vì SAM **compare(String,String)** có hai tham số: receiver và đối tượng để so sánh.
-6. **System.out::println** gắn sẵn receiver PrintStream và phù hợp Consumer<String> nhận một chuỗi, không trả kết quả.
+1. **String::length** takes a String receiver from ToIntFunction and returns int.
+2. **String::substring** is used with two different target types: BiFunction chooses the one-index overload; TriFunction chooses the two-index overload.
+3. **String::toUpperCase** maps to Function<String,String>, where the SAM argument is the receiver for the no-argument method.
+4. **prefix::concat** fixes the receiver "Hello ", so the SAM only needs to supply one String argument.
+5. **String::compareTo** fits Comparator<String> because SAM **compare(String,String)** has two parameters: the receiver and the object to compare against.
+6. **System.out::println** pre-binds the PrintStream receiver and fits Consumer<String> taking one string and returning no result.
 
-Ví dụ dùng các chuỗi ASCII đơn giản để kết quả không phụ thuộc vào cách xử lý chữ hoa theo locale. Với dữ liệu ngôn ngữ thực tế, hãy kiểm tra yêu cầu locale khi chuyển đổi chữ hoa/chữ thường.
+The example uses simple ASCII strings so the output does not depend on locale-specific case conversion. For real-world linguistic data, check locale requirements when converting upper/lower case.
 
-## 7. Kiểu trả về: quy tắc tương thích, không phải trùng chữ tuyệt đối
+## 7. Return Types: Compatibility Rules, Not Literal Name Matching
 
-Method reference phải phù hợp với **kiểu trả về của SAM**, nhưng kiểu trả về của phương thức đích không phải lúc nào cũng giống hệt tên kiểu bên phía functional interface.
+A method reference must match the **SAM's return type**, though the target method's return type does not always match the exact type name on the functional interface side.
 
-Một vài trường hợp:
+Several cases:
 
-| Kiểu trả về phương thức đích | Kiểu trả về SAM | Ví dụ | Ý nghĩa |
+| Target method return type | SAM return type | Example | Meaning |
 | --- | --- | --- | --- |
-| int | int | ToIntFunction<String> = String::length | Khớp primitive |
-| int | Integer | Function<String,Integer> = String::length | Boxing int thành Integer |
-| int | long | ToLongFunction<String> = String::length | Mở rộng primitive |
-| String | Object | Function<String,Object> = String::toUpperCase | Upcast tham chiếu |
-| String | String | Function<String,String> = String::toUpperCase | Khớp tham chiếu |
-| Kết quả phương thức bị bỏ qua | void | Consumer<String> = list::add | Phương thức có thể được gọi chỉ để tạo hiệu ứng |
+| int | int | ToIntFunction<String> = String::length | Primitive match |
+| int | Integer | Function<String,Integer> = String::length | Boxing int to Integer |
+| int | long | ToLongFunction<String> = String::length | Primitive widening |
+| String | Object | Function<String,Object> = String::toUpperCase | Reference upcast |
+| String | String | Function<String,String> = String::toUpperCase | Reference match |
+| Method result ignored | void | Consumer<String> = list::add | Method can be called solely for its effect |
 
-Các trường hợp hợp lệ chịu quy tắc tương thích kết quả của Java; không phải mọi chuyển đổi tùy ý hoặc ép kiểu thu hẹp đều được cho phép. Khi kết quả có thể **null**, việc unboxing sang primitive có thể ném NullPointerException ở thời điểm thực thi; generic và target typing không tự loại bỏ null.
+Valid cases are governed by Java's result-compatibility rules; not every arbitrary conversion or narrowing cast is permitted. When a result can be **null**, unboxing to a primitive can throw NullPointerException at execution time; generics and target typing do not eliminate null automatically.
 
-Một ví dụ đáng chú ý là **List.add(E)** trả boolean. Nhưng người viết có thể muốn dùng như một hành động qua Consumer<E>, có SAM trả void:
+A notable example is **List.add(E)** returning boolean. Yet a programmer may want to use it as an action via Consumer<E>, whose SAM returns void:
 
 ~~~java
 java.util.List<String> names = new java.util.ArrayList<>();
 java.util.function.Consumer<String> append = names::add;
-append.accept("An"); // Trả về boolean từ add được bỏ qua.
+append.accept("An"); // Boolean returned from add is ignored.
 ~~~
 
-Đoạn này minh họa trong phương thức. Việc một method reference có thể bỏ qua giá trị kết quả **không** khiến Consumer có kiểu trả về boolean; **Consumer.accept** vẫn là void. Không nên dùng cách này nếu giá trị boolean trả về có ý nghĩa nghiệp vụ cần được kiểm tra.
+This snippet illustrates inside a method. Allowing a method reference to ignore a return value **does not** make Consumer return boolean; **Consumer.accept** remains void. Avoid this approach if the returned boolean carries business meaning that should be checked.
 
-### Không khớp kiểu trả về là lỗi biên dịch
+### Return Type Mismatch Is a Compile Error
 
-Ví dụ sau không hợp lệ:
+The following example is invalid:
 
 ~~~java
 // java.util.function.ToIntFunction<String> x = String::toUpperCase;
 ~~~
 
-**String.toUpperCase()** trả String; **ToIntFunction<String>** cần int. Java không tự chuyển String sang int chỉ vì được giao một kiểu đích trả số. Cần chỉ định phép biến đổi thích hợp, ví dụ **String::length** nếu muốn độ dài, hoặc **Integer::parseInt** nếu nội dung là chữ số hợp lệ.
+**String.toUpperCase()** returns String; **ToIntFunction<String>** requires int. Java does not automatically convert String to int merely because a numeric-returning target type was provided. Specify a suitable conversion instead, such as **String::length** for length or **Integer::parseInt** if the content consists of valid digits.
 
-### Kiểu trả về của phương thức có thể bị bỏ qua khi SAM là void
+### Method Return Values Can Be Ignored When the SAM Is `void`
 
-Trong một số trường hợp, target void cho phép bỏ qua kết quả của phương thức như List.add. Nhưng đừng suy rộng thành “mọi phép tính có giá trị đều gán được cho Runnable”: các quy tắc về dạng biểu thức và chữ ký SAM vẫn áp dụng. Hãy dùng method reference rõ ý định, thay vì cố ép ngữ cảnh void cho một phép tính mà kết quả thực sự quan trọng.
+In some cases, a void target allows ignoring a method's return value, like List.add. Do not generalize that into "any value-producing computation can be assigned to Runnable": expression form and SAM signature rules still apply. Use method references that express clear intent instead of forcing a void context onto a computation whose result truly matters.
 
-## 8. Generic method reference là gì?
+## 8. What Is a Generic Method Reference?
 
-Một phương thức generic có khai báo **tham số kiểu** ngay ở mức phương thức:
+A generic method declares **type parameters** at the method level itself:
 
 ~~~java
 public static <T> T identity(T value) {
@@ -319,59 +319,59 @@ public static <T> T identity(T value) {
 }
 ~~~
 
-Đây là **khai báo phương thức minh họa**, cần đặt trong một lớp Java. T của phương thức chưa được xác định thành String, Integer hay một kiểu cụ thể khi nhìn vào tên **identity**. Khi dùng method reference, trình biên dịch có thể **suy luận T từ kiểu đích**.
+This is an **illustrative method declaration** to be placed inside a Java class. The method's T is not yet fixed to String, Integer, or any concrete type when looking at **identity** alone. When used in a method reference, the compiler can **infer T from the target type**.
 
-Ví dụ nếu phương thức ở trong lớp GenericMethods:
+For example, if the method is in class GenericMethods:
 
 ~~~java
 Function<String, String> textIdentity = GenericMethods::identity;
 Function<Integer, Integer> intIdentity = GenericMethods::identity;
 ~~~
 
-Hai dòng này chỉ minh họa; cần có lớp GenericMethods và import Function. Cả hai cùng tham chiếu một khai báo generic nhưng tạo chức năng khác nhau vì **Function<String,String>** và **Function<Integer,Integer>** đặt ra các ràng buộc kiểu khác nhau.
+These two lines are illustrative; class GenericMethods and Function import are needed. Both reference the same generic declaration yet create distinct functions because **Function<String,String>** and **Function<Integer,Integer>** impose different type constraints.
 
-### Generic method và generic class khác nhau
+### Generic Methods and Generic Classes Differ
 
-- **Phương thức generic** khai báo biến kiểu riêng, ví dụ **static <T> T identity(T item)** hoặc **<U> U convert(...)**.
-- **Lớp generic** khai báo biến kiểu ở lớp, ví dụ **Box<T>**; phương thức của Box có thể dùng T của lớp dù bản thân phương thức không khai báo tham số kiểu mới.
-- Method reference có thể tham chiếu cả phương thức generic, phương thức của kiểu generic, hoặc constructor generic. Nên xác định tham số kiểu thuộc **lớp** hay **phương thức** để hiểu suy luận kiểu đang xảy ra ở đâu.
+- **Generic methods** declare their own type variables, e.g. **static <T> T identity(T item)** or **<U> U convert(...)**.
+- **Generic classes** declare type variables on the class, e.g. **Box<T>**; a method of Box can use the class's T even if the method itself declares no new type parameters.
+- A method reference can target generic methods, methods of generic types, or generic constructors. Identify whether a type parameter belongs to the **class** or the **method** to see where type inference occurs.
 
-Đối với phương thức generic, compiler xét những ràng buộc từ **tham số SAM**, **kiểu trả về SAM**, **giới hạn của type variable (type bounds)** và ngữ cảnh overload. Phải có một phép ánh xạ hợp lệ; không phải mọi tổ hợp kiểu đều được ép buộc tự động cho khớp.
+For generic methods, the compiler considers constraints from **SAM parameters**, **SAM return type**, **type variable bounds**, and overload context. A valid mapping must exist; not every combination of types is forced to fit automatically.
 
-## 9. Suy luận generic từ kiểu đích
+## 9. Generic Inference from the Target Type
 
-Lấy ví dụ API chuẩn Java 8:
+Take a standard Java 8 API example:
 
 ~~~java
 java.util.function.Supplier<java.util.List<String>> empty =
     java.util.Collections::emptyList;
 ~~~
 
-**Collections.emptyList()** khai báo dạng generic **<T> List<T> emptyList()**. Supplier không có đối số và yêu cầu trả List<String>; compiler suy luận T là String theo kiểu đích.
+**Collections.emptyList()** has generic declaration **<T> List<T> emptyList()**. Supplier takes no arguments and requires returning List<String>; the compiler infers T as String from the target type.
 
-Tương tự:
+Similarly:
 
 ~~~java
 java.util.function.Function<String, java.util.List<String>> single =
     java.util.Collections::singletonList;
 ~~~
 
-**Collections.singletonList(T value)** trả List<T>. Với **Function<String,List<String>>**, tham số SAM là String và kết quả SAM là List<String>, nên T được suy luận phù hợp. Lời gọi **single.apply("A")** cho danh sách một phần tử "A".
+**Collections.singletonList(T value)** returns List<T>. With **Function<String,List<String>>**, the SAM parameter is String and the SAM result is List<String>, so T is inferred accordingly. Calling **single.apply("A")** yields a single-element list containing "A".
 
-Một cách viết rõ type witness khi cần:
+Writing an explicit type witness when needed:
 
 ~~~java
 java.util.function.Supplier<java.util.List<String>> empty =
     java.util.Collections::<String>emptyList;
 ~~~
 
-Dấu **<String>** sau **::** là **type arguments tường minh của phương thức generic**, không phải generic parameters của Supplier. Trong nhiều trường hợp compiler suy luận đủ nên dạng không có type witness dễ đọc hơn.
+The **<String>** after **::** represents **explicit type arguments for the generic method**, not generic parameters of Supplier. In many cases the compiler infers enough that the form without a type witness is easier to read.
 
-**Không đặt type argument vào sai vị trí:** trong biểu thức gọi phương thức trực tiếp, bạn có thể gặp **Collections.<String>emptyList()**; trong method reference, cú pháp tương ứng là **Collections::<String>emptyList**. Hai cách có cùng ý tưởng chỉ định T nhưng là hai cấu trúc cú pháp khác nhau.
+**Do not place type arguments in the wrong position:** in a direct method invocation expression, you may see **Collections.<String>emptyList()**; in a method reference, the corresponding syntax is **Collections::<String>emptyList**. Both share the idea of specifying T, yet are two different syntactic constructs.
 
-### Type bounds có thể ngăn kiểu không hợp lệ
+### Type Bounds Can Reject Invalid Types
 
-Giả sử phương thức được định nghĩa:
+Suppose a method is defined as:
 
 ~~~java
 public static <T extends Comparable<? super T>> T larger(
@@ -380,11 +380,11 @@ public static <T extends Comparable<? super T>> T larger(
 }
 ~~~
 
-T phải đáp ứng ràng buộc Comparable phù hợp. Một kiểu không triển khai khả năng so sánh theo ràng buộc sẽ không dùng được với method reference này chỉ vì bạn khai báo BiFunction theo ý muốn. Compiler phải giải được các ràng buộc generic **và** tương thích chữ ký SAM.
+T must satisfy the appropriate Comparable bound. A type not implementing comparability per the bound cannot be used with this method reference simply because you declared a BiFunction as desired. The compiler must satisfy both the generic bounds **and** SAM signature compatibility.
 
-## 10. Ví dụ Java hoàn chỉnh: phương thức generic và type inference
+## 10. Complete Java Example: Generic Methods and Type Inference
 
-Tạo tệp **GenericMethodReferenceDemo.java**:
+Create **GenericMethodReferenceDemo.java**:
 
 ~~~java
 import java.util.Collections;
@@ -441,14 +441,14 @@ public class GenericMethodReferenceDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 GenericMethodReferenceDemo.java
 java GenericMethodReferenceDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Text: Java
@@ -460,43 +460,43 @@ Twice: [B, B]
 Larger: 9
 ~~~
 
-Cần chú ý:
+Note carefully:
 
-1. Cùng phương thức generic **identity** có thể phục vụ Function<String,String> và Function<Integer,Integer>; kiểu T được suy luận theo từng kiểu đích.
-2. **Collections::emptyList** và **Collections::<String>emptyList** đều phù hợp Supplier<List<String>>.
-3. **Collections::singletonList** nhận một giá trị String từ Function rồi trả List<String>.
-4. **twice** là phương thức generic do chương trình khai báo; method reference không tự gọi nó cho đến lúc Function.apply được thực thi.
-5. **larger** có **type bound** và phải nhận các đối tượng có thể so sánh theo ràng buộc; Integer đáp ứng điều kiện đó.
-6. Method reference không làm mất kiểm tra kiểu generic. Nếu kiểu tham số và kiểu kết quả không thỏa ràng buộc, chương trình sẽ không biên dịch.
+1. The same generic method **identity** can serve Function<String,String> and Function<Integer,Integer>; type T is inferred per target type.
+2. **Collections::emptyList** and **Collections::<String>emptyList** both satisfy Supplier<List<String>>.
+3. **Collections::singletonList** takes a String value from Function and returns List<String>.
+4. **twice** is a program-declared generic method; the method reference does not invoke it until Function.apply runs.
+5. **larger** has a **type bound** and must receive objects comparable per that bound; Integer meets this requirement.
+6. Method references do not bypass generic type checking. If parameter and result types fail the constraints, the program will not compile.
 
-**Lưu ý về generic và primitive:** type parameter của Function/Collections là kiểu tham chiếu, không thể khai báo Function<int,int>. Khi cần API primitive chuyên biệt, hãy dùng **IntUnaryOperator**, **ToIntFunction<T>**, v.v. Boxing/unboxing có thể xuất hiện khi method reference liên kết primitive với wrapper ở vị trí tương thích.
+**Note on generics and primitives:** type parameters of Function/Collections are reference types; you cannot declare Function<int,int>. When specialized primitive APIs are needed, use **IntUnaryOperator**, **ToIntFunction<T>**, etc. Boxing/unboxing may occur when a method reference connects primitives with wrappers at compatible positions.
 
-## 11. Constructor reference cũng ánh xạ tham số và kiểu kết quả
+## 11. Constructor References Also Map Parameters and Return Types
 
-Method reference có thể trỏ tới constructor qua **Type::new**:
+A method reference can point to a constructor via **Type::new**:
 
 ~~~java
 java.util.function.Supplier<java.util.ArrayList<String>> create =
     java.util.ArrayList::new;
 ~~~
 
-Constructor không đối số phù hợp **Supplier<ArrayList<String>>**: không nhận tham số SAM, trả một ArrayList<String> mới.
+The no-argument constructor matches **Supplier<ArrayList<String>>**: takes no SAM parameters and returns a new ArrayList<String>.
 
-Với constructor cần hai tham số, ví dụ một lớp User có constructor **User(String name, int level)**, kiểu đích có thể là:
+For a constructor needing two parameters, such as a User class with constructor **User(String name, int level)**, the target type can be:
 
 ~~~java
 BiFunction<String, Integer, User> factory = User::new;
 ~~~
 
-Đây là **đoạn minh họa**, cần có lớp User với constructor phù hợp. BiFunction cung cấp String và Integer; giá trị Integer được unboxing thành int khi ánh xạ tới constructor; kết quả là User.
+This is an **illustrative snippet**, requiring a User class with a matching constructor. BiFunction provides String and Integer; the Integer value is unboxed to int when mapped to the constructor; the result is User.
 
-Một ví dụ khác: **IntFunction<String[]> builder = String[]::new** tương đương **size -> new String[size]**, hữu ích trong các API tạo mảng như **toArray(String[]::new)**. **String[]::new** là tham chiếu tới bộ tạo mảng, nhận kích thước int và trả mảng String[].
+Another example: **IntFunction<String[]> builder = String[]::new** is equivalent to **size -> new String[size]**, useful in array-creation APIs like **toArray(String[]::new)**. **String[]::new** is a reference to an array creator, taking an int size and returning a String[] array.
 
-**Constructor reference không tự tạo đối tượng ngay lúc khai báo**. Đối tượng mới được xây khi gọi phương thức SAM, chẳng hạn **factory.apply("An", 3)**. Nếu constructor có overload, compiler chọn constructor phù hợp kiểu đích như với các method reference khác.
+**A constructor reference does not create an object immediately at declaration**. A new object is constructed when the SAM method executes, such as **factory.apply("An", 3)**. If constructors are overloaded, the compiler selects the constructor matching the target type just like other method references.
 
-## 12. Ví dụ hoàn chỉnh: constructor, overload và receiver mutable
+## 12. Complete Example: Constructors, Overloads, and Mutable Receivers
 
-Tạo tệp **ConstructorAndOverloadDemo.java**:
+Create **ConstructorAndOverloadDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -529,13 +529,13 @@ public class ConstructorAndOverloadDemo {
         Function<Member, String> label = Member::label;
 
         Member member = factory.apply("An", 3);
-        System.out.println("Thành viên: " + label.apply(member));
+        System.out.println("Member: " + label.apply(member));
 
         List<String> names = new ArrayList<>();
         Consumer<String> add = names::add;
         add.accept("A");
         add.accept("B");
-        System.out.println("Danh sách: " + names);
+        System.out.println("List: " + names);
 
         IntBinaryOperator maxInt = Math::max;
         DoubleBinaryOperator maxDouble = Math::max;
@@ -547,43 +547,43 @@ public class ConstructorAndOverloadDemo {
         StringBuilder builder = new StringBuilder("A");
         Supplier<String> current = builder::toString;
         builder.append("B");
-        System.out.println("Receiver hiện tại: " + current.get());
+        System.out.println("Current receiver: " + current.get());
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ConstructorAndOverloadDemo.java
 java ConstructorAndOverloadDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Thành viên: An:3
-Danh sách: [A, B]
+Member: An:3
+List: [A, B]
 Max int: 7
 Max double: 2.5
-Receiver hiện tại: AB
+Current receiver: AB
 ~~~
 
-Diễn giải:
+Explanation:
 
-- **Member::new** chọn constructor cần String và int, dựa vào SAM của BiFunction<String,Integer,Member>.
-- **Member::label** là tham chiếu instance chưa gắn receiver: Member được truyền vào Function.apply là receiver, label() trả String.
-- **names::add** là tham chiếu instance **đã gắn receiver** vào một ArrayList cụ thể. SAM Consumer.accept trả void; kết quả boolean từ add được bỏ qua.
-- **Math::max** có overload int và double; các giao diện IntBinaryOperator/DoubleBinaryOperator chỉ rõ overload phù hợp.
-- **builder::toString** gắn receiver StringBuilder tại lúc tạo Supplier. Sau khi builder.append("B"), Supplier gọi toString trên **cùng đối tượng**, nên trả "AB". Tham chiếu cố định không có nghĩa đối tượng là immutable.
+- **Member::new** chooses the constructor taking String and int, based on the SAM of BiFunction<String,Integer,Member>.
+- **Member::label** is an unbound instance reference: the Member passed into Function.apply is the receiver, and label() returns String.
+- **names::add** is an instance reference **with a bound receiver** pointing to a specific ArrayList. SAM Consumer.accept returns void; the boolean result from add is ignored.
+- **Math::max** has int and double overloads; IntBinaryOperator/DoubleBinaryOperator clearly specify the matching overload.
+- **builder::toString** binds the StringBuilder receiver when creating the Supplier. After builder.append("B"), Supplier invokes toString on **the same object**, returning "AB". A fixed reference does not mean the object is immutable.
 
-Đây là ví dụ chạy tuần tự, không có dữ liệu được sửa đồng thời. Khi một method reference gắn receiver mutable được nhiều luồng sử dụng, an toàn luồng phụ thuộc vào đối tượng và cách truy cập, không phụ thuộc riêng cú pháp **::**.
+This example runs sequentially, with no concurrent data modification. When a method reference binding a mutable receiver is used by multiple threads, thread safety depends on the object and access synchronization, not on the **::** syntax itself.
 
-## 13. Chọn overload: cùng tên nhưng không phải cùng chữ ký
+## 13. Overload Selection: Same Name, Different Signatures
 
-Một lớp có thể khai báo nhiều phương thức cùng tên với danh sách tham số khác nhau. Method reference chỉ phù hợp nếu Java chọn được một phương thức đáp ứng ngữ cảnh kiểu đích.
+A class can declare multiple methods with the same name and different parameter lists. A method reference is valid only if Java can select a single method satisfying the target-type context.
 
-Ví dụ **Math::max**:
+Example **Math::max**:
 
 ~~~java
 java.util.function.IntBinaryOperator integers = Math::max;
@@ -591,24 +591,24 @@ java.util.function.LongBinaryOperator longs = Math::max;
 java.util.function.DoubleBinaryOperator doubles = Math::max;
 ~~~
 
-Ba dòng là đoạn minh họa trong ngữ cảnh Java, cần import đúng các giao diện. Mỗi SAM có hai tham số primitive và một kết quả primitive tương ứng, nên Java chọn overload tương thích.
+These three lines are an illustrative snippet in a Java context, requiring proper interface imports. Each SAM has two primitive parameters and a corresponding primitive result, so Java picks the compatible overload.
 
-**System.out::println** cũng có nhiều overload: có bản không đối số, có bản nhận String, int, long, Object, v.v. Ngữ cảnh **Consumer<String>** cung cấp một String, nên có thể chọn overload println(String). Nếu ngữ cảnh khác, overload được chọn có thể khác.
+**System.out::println** also has multiple overloads: no-arg, String, int, long, Object, etc. The **Consumer<String>** context provides one String, allowing selection of the println(String) overload. In a different context, the selected overload can differ.
 
-Các trường hợp khó hơn có thể **mơ hồ**: có nhiều phương thức cùng tên áp dụng được và không có một lựa chọn hợp lệ duy nhất. Giải pháp thường hữu ích:
+Harder cases can be **ambiguous**: multiple methods with the same name apply without a unique valid choice. Helpful solutions typically include:
 
-1. Khai báo biến trung gian với kiểu functional interface mong muốn.
-2. Làm rõ kiểu tham số/kiểu trả về hoặc dùng lambda tường minh thay method reference.
-3. Nếu cần, thêm type witness cho phương thức generic hoặc ép kiểu đúng chỗ.
-4. Thiết kế lại overload trong API do mình kiểm soát nếu việc chọn overload thường xuyên gây khó hiểu.
+1. Declaring an intermediate variable with the desired functional interface type.
+2. Clarifying parameter/return types or using an explicit lambda instead of a method reference.
+3. Adding a type witness for generic methods or casting appropriately if needed.
+4. Redesigning overloads in APIs you own if overload selection frequently causes confusion.
 
-Không nên chọn một overload “theo cảm giác” khi trình biên dịch báo ambiguous. Mã có thể hoạt động khác mong muốn chỉ vì API thay đổi hoặc thêm overload mới; ngữ cảnh kiểu rõ ràng là một phần của khả năng bảo trì.
+Do not pick an overload "by intuition" when the compiler reports ambiguous. Code might behave differently than expected simply because an API changes or adds a new overload; clear type context is part of maintainability.
 
-## 14. Method reference trong Stream và Comparator
+## 14. Method References in Streams and Comparators
 
-Method reference thường rất có ích với Stream vì API sẵn có các chữ ký functional interface chính xác.
+Method references are especially useful with Streams because the APIs already define exact functional interface signatures.
 
-Ví dụ, với danh sách các String:
+For instance, with a list of Strings:
 
 ~~~java
 java.util.List<String> words =
@@ -619,9 +619,9 @@ java.util.List<Integer> lengths = words.stream()
     .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Đây là đoạn minh họa trong phương thức. **Stream<String>.map(...)** nhận Function<? super String,? extends R>. **String::length** dùng phần tử String làm receiver, trả int được boxing thành Integer; danh sách kết quả chứa **[4, 3, 6]**.
+This is an illustrative snippet inside a method. **Stream<String>.map(...)** takes Function<? super String,? extends R>. **String::length** uses the String element as receiver, returning an int boxed to Integer; the result list holds **[4, 3, 6]**.
 
-Nếu cần tính tổng độ dài không cần boxing kết quả từng phần tử:
+To sum lengths without boxing each element's result:
 
 ~~~java
 int totalLength = words.stream()
@@ -629,101 +629,101 @@ int totalLength = words.stream()
     .sum(); // 13
 ~~~
 
-**mapToInt** nhận ToIntFunction<? super String>; kết quả là IntStream. Những giao diện như **Function**, **ToIntFunction**, **Comparator** cung cấp kiểu đích, còn method reference chỉ cung cấp cách thực hiện.
+**mapToInt** takes ToIntFunction<? super String>; the result is an IntStream. Interfaces like **Function**, **ToIntFunction**, and **Comparator** supply the target type, while the method reference supplies the implementation.
 
-Đối với Comparator:
+For Comparator:
 
 ~~~java
 java.util.Comparator<String> byLength =
     java.util.Comparator.comparingInt(String::length);
 ~~~
 
-**Comparator.comparingInt** nhận ToIntFunction<? super String>, vì vậy String::length được ánh xạ thành phép trích khóa primitive int. Trong khi đó:
+**Comparator.comparingInt** accepts ToIntFunction<? super String>, so String::length maps to a primitive int key extractor. Meanwhile:
 
 ~~~java
 java.util.Comparator<String> natural = String::compareTo;
 ~~~
 
-**String::compareTo** phù hợp Comparator<String> vì SAM compare(String,String) có hai đối số: String receiver và String đối tượng cần so sánh. Hai ví dụ đều về sắp xếp, nhưng cách ánh xạ khác nhau.
+**String::compareTo** fits Comparator<String> because SAM compare(String,String) has two arguments: the String receiver and the String object to compare against. Both examples involve sorting, yet their mapping differs.
 
-### Khi nào nên dùng lambda thay vì method reference?
+### When Should You Use a Lambda Instead of a Method Reference?
 
-- Khi cần thêm điều kiện, lọc null, biến đổi tham số hoặc ghép nhiều thao tác.
-- Khi phương thức đã tồn tại có tên khó hiểu so với ngữ cảnh.
-- Khi có overload hoặc generic inference khiến cú pháp **::** kém rõ ràng.
-- Khi cần thể hiện rõ ý nghĩa receiver và tham số, nhất là với instance method có nhiều đối số.
+- When you need extra conditions, null filtering, parameter transformations, or multiple combined operations.
+- When an existing method's name is unclear in context.
+- When overloads or generic inference make **::** syntax less clear.
+- When you need to make the receiver and parameters explicit, especially with multi-argument instance methods.
 
-Ví dụ **(left, right) -> left.compareToIgnoreCase(right)** đôi khi dễ đọc hơn **String::compareToIgnoreCase** đối với người mới học. Cả hai có thể làm Comparator<String>, nhưng lựa chọn dựa vào mức độ dễ hiểu trong ngữ cảnh.
+For instance, **(left, right) -> left.compareToIgnoreCase(right)** can be easier for beginners to read than **String::compareToIgnoreCase**. Both work as Comparator<String>; the choice depends on clarity in context.
 
-## 15. Checked exception và những hạn chế của kiểu đích
+## 15. Checked Exceptions and Target-Type Limitations
 
-Method reference phải phù hợp không chỉ tham số/kết quả, mà còn các **checked exception** do phương thức đích có thể ném. Ví dụ **Function<T,R>.apply** không khai báo checked exception, nên không thể gán thẳng method reference tới một phương thức đòi xử lý IOException nếu ngoại lệ đó không được hợp đồng SAM cho phép.
+A method reference must satisfy not only parameters and return values, but also **checked exceptions** that the target method may throw. For example, **Function<T,R>.apply** declares no checked exceptions, so you cannot directly assign a method reference to a method requiring IOException handling if that exception is not permitted by the SAM contract.
 
-Khi cần ngoại lệ đã kiểm tra, có thể:
+When checked exceptions are required, you can:
 
-- Xử lý ngoại lệ bên trong một phương thức wrapper trả kết quả phù hợp.
-- Dùng một functional interface do ứng dụng định nghĩa có chữ ký **throws** tương ứng.
-- Dùng **Callable<V>** nếu đó là một tác vụ không đối số có kết quả và checked exception, đồng thời API sử dụng đúng Callable.
+- Handle the exception inside a wrapper method returning an appropriate result.
+- Use an application-defined functional interface with a matching **throws** signature.
+- Use **Callable<V>** if it is a zero-argument task producing a result and checked exception, and the API specifically expects Callable.
 
-**Không tự bọc mọi checked exception thành RuntimeException** để chỉ làm compiler ngừng báo lỗi: cần có chính sách rõ ràng về ngữ cảnh, log, truyền lỗi, hủy tác vụ và xử lý dữ liệu.
+**Do not blindly wrap every checked exception in RuntimeException** just to silence the compiler: maintain a clear policy regarding context, logging, error propagation, task cancellation, and data handling.
 
-Phương thức bị tham chiếu cũng phải **có thể truy cập được** tại nơi viết method reference (quy tắc private, protected, package-private và public). Method reference không bỏ qua quy tắc truy cập Java.
+The referenced method must also be **accessible** at the site where the method reference is written (private, protected, package-private, and public rules). Method references do not bypass Java access rules.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Lỗi/nhầm lẫn | Nguyên nhân | Cách hiểu hoặc sửa |
+| Mistake / Confusion | Cause | Correct understanding or fix |
 | --- | --- | --- |
-| Gán **String::length** cho Supplier<Integer> | Chưa có receiver String | Dùng **ToIntFunction<String>** hoặc cố định receiver bằng **someString::length** |
-| Gán **someString::length** cho Function<String,Integer> | Receiver đã cố định nhưng SAM lại đòi một tham số | Dùng **Supplier<Integer>** hoặc dạng unbound **String::length** |
-| Gán **String::substring** cho Function<Integer,String> | Cần String receiver nhưng SAM chỉ có Integer | Cố định receiver **text::substring** hoặc dùng BiFunction<String,Integer,String> |
-| Tưởng **String::substring** luôn là một phương thức | Có overload 1 và 2 chỉ số | Chọn theo chữ ký SAM; cần 2 hoặc 3 tham số tương ứng |
-| Tưởng **Integer::parseInt** nhận receiver Integer | parseInt là static | SAM cung cấp chuỗi cần parse, không có receiver |
-| Tưởng method reference gọi ngay phương thức | Nó mô tả hành vi cho SAM | Phần thân chạy khi API gọi SAM |
-| Dùng Function<String,String> cho String::length | length trả int, không phải String | Dùng Function<String,Integer> hoặc ToIntFunction<String> |
-| Dùng Function<int,int> | Generics chỉ nhận kiểu tham chiếu | Dùng Function<Integer,Integer> hoặc IntUnaryOperator |
-| Tưởng method reference luôn tránh boxing | Tùy kiểu SAM và phương thức đích | Dùng API primitive nếu phù hợp; đừng suy đoán hiệu năng |
-| Tưởng generic method bắt buộc ghi type witness | Compiler thường suy luận được từ kiểu đích | Chỉ ghi rõ nếu giúp giải nghĩa hoặc giải mơ hồ |
-| Dùng phương thức generic với type bound không thỏa | Không thể suy luận T hợp lệ | Kiểm tra giới hạn kiểu của phương thức |
-| Dùng **Object o = String::length** | Object không phải functional interface | Khai báo một target functional interface trước |
-| Dùng method reference tới API ném IOException trong Function | SAM không khai báo checked exception | Bọc xử lý hoặc chọn hợp đồng throws đúng |
-| Gắn receiver mutable rồi tưởng dữ liệu không đổi | Chỉ tham chiếu receiver được chốt | Xem trạng thái đối tượng tại thời điểm gọi |
-| Tin rằng phương thức nào trả giá trị cũng dùng được với mọi SAM void | Quy tắc tương thích không tùy tiện | Kiểm tra chính xác chữ ký và ý định bỏ kết quả |
-| Dùng comparator có quy tắc không nhất quán | Có thể gây sắp xếp sai hoặc lỗi thực thi | Chọn phép so sánh ổn định, có hợp đồng rõ ràng |
+| Assigning **String::length** to Supplier<Integer> | No String receiver supplied | Use **ToIntFunction<String>** or fix a receiver via **someString::length** |
+| Assigning **someString::length** to Function<String,Integer> | Receiver is already fixed yet the SAM demands one parameter | Use **Supplier<Integer>** or unbound **String::length** |
+| Assigning **String::substring** to Function<Integer,String> | Needs String receiver, yet SAM only supplies Integer | Fix receiver **text::substring** or use BiFunction<String,Integer,String> |
+| Assuming **String::substring** is always a single method | Has 1-index and 2-index overloads | Selected by SAM signature; requires 2 or 3 parameters respectively |
+| Thinking **Integer::parseInt** takes an Integer receiver | parseInt is static | SAM supplies the string to parse, with no receiver |
+| Thinking a method reference calls the method immediately | It describes behavior for the SAM | The body runs when the API invokes the SAM |
+| Using Function<String,String> for String::length | length returns int, not String | Use Function<String,Integer> or ToIntFunction<String> |
+| Using Function<int,int> | Generics accept only reference types | Use Function<Integer,Integer> or IntUnaryOperator |
+| Thinking method references always avoid boxing | Depends on SAM and target method types | Use primitive APIs when appropriate; do not guess performance |
+| Thinking generic methods always require a type witness | The compiler usually infers from target type | Add explicitly only if it clarifies or resolves ambiguity |
+| Using a generic method with an unsatisfied type bound | Cannot infer a valid T | Verify the method's type bounds |
+| Using **Object o = String::length** | Object is not a functional interface | Declare a target functional interface first |
+| Referencing an API throwing IOException in Function | SAM does not declare checked exceptions | Wrap handling or select the right throws contract |
+| Binding a mutable receiver expecting data not to change | Only the receiver reference is fixed | Check object state at invocation time |
+| Believing any value-returning method fits every void SAM | Compatibility rules are not arbitrary | Verify exact signatures and intent of discarding the result |
+| Using a comparator with inconsistent rules | Can cause mis-sorting or runtime errors | Choose a stable comparison with a clear contract |
 
-### Khác biệt giữa reference và lời gọi thực tế
+### Difference Between Reference and Actual Call
 
-- **Integer::parseInt** là method reference; **Integer.parseInt("7")** là lời gọi phương thức ngay.
-- **Collections::emptyList** là method reference; **Collections.emptyList()** tạo/lấy danh sách ngay theo hợp đồng phương thức.
-- **User::new** là constructor reference; **new User(...)** trực tiếp xây đối tượng.
-- **obj::method** chốt receiver khi tạo tham chiếu, nhưng phần thân method thường chạy khi SAM được gọi.
+- **Integer::parseInt** is a method reference; **Integer.parseInt("7")** is an immediate method call.
+- **Collections::emptyList** is a method reference; **Collections.emptyList()** creates/retrieves a list immediately per the method's contract.
+- **User::new** is a constructor reference; **new User(...)** directly constructs an object.
+- **obj::method** fixes the receiver when creating the reference, whereas the method body typically runs when the SAM is called.
 
-Đừng nhầm **thời điểm tìm/đánh giá receiver** với **thời điểm chạy phương thức**.
+Do not confuse **when the receiver is located/evaluated** with **when the method executes**.
 
-## 17. Bài tập và đáp án
+## 17. Exercises and Answers
 
-**Bài 1 — Xác định receiver.** Với **Function<String,Integer> f = String::length**, đối số nào đi vào length()? Đáp án: String từ **f.apply("Java")** là receiver; length() không nhận tham số khai báo và trả int, được boxing thành Integer trong Function.
+**Exercise 1 — Identify the receiver.** Given **Function<String,Integer> f = String::length**, which argument goes into length()? Answer: the String from **f.apply("Java")** is the receiver; length() takes no declared parameters and returns int, boxed to Integer in Function.
 
-**Bài 2 — Phương thức có một tham số thực.** Với **BiFunction<String,Integer,String> f = String::substring**, lời gọi **f.apply("hello",2)** trả gì? Đáp án: **"llo"**. String đầu tiên làm receiver; Integer thứ hai được unboxing thành chỉ số bắt đầu int.
+**Exercise 2 — Method with one actual parameter.** Given **BiFunction<String,Integer,String> f = String::substring**, what does **f.apply("hello",2)** return? Answer: **"llo"**. The first String acts as receiver; the second Integer is unboxed into the int start index.
 
-**Bài 3 — Phương thức có hai tham số thực.** Tạo giao diện TriFunction<A,B,C,R> rồi gán **TriFunction<String,Integer,Integer,String> f = String::substring**. **f.apply("abcdef",1,4)** trả **"bcd"** vì receiver "abcdef", beginIndex 1 và endIndex 4 (không bao gồm vị trí 4).
+**Exercise 3 — Method with two actual parameters.** Create interface TriFunction<A,B,C,R> and assign **TriFunction<String,Integer,Integer,String> f = String::substring**. **f.apply("abcdef",1,4)** returns **"bcd"** because receiver is "abcdef", beginIndex is 1, and endIndex is 4 (exclusive of index 4).
 
-**Bài 4 — Generic inference.** Giải thích vì sao **Supplier<List<String>> s = Collections::emptyList** hợp lệ dù emptyList là phương thức generic. Đáp án: kiểu đích yêu cầu List<String> nên compiler suy luận type argument tương ứng; lời gọi s.get() trả danh sách rỗng có kiểu List<String> theo hợp đồng.
+**Exercise 4 — Generic inference.** Explain why **Supplier<List<String>> s = Collections::emptyList** is valid even though emptyList is a generic method. Answer: the target type requests List<String>, so the compiler infers the corresponding type argument; calling s.get() returns an empty list of type List<String> per the contract.
 
-**Bài 5 — Type witness.** Viết lại bài 4 với type argument tường minh. Đáp án: **Supplier<List<String>> s = Collections::<String>emptyList**. Kiểu tham số generic được đặt sau dấu **::** của method reference.
+**Exercise 5 — Type witness.** Rewrite Exercise 4 with an explicit type argument. Answer: **Supplier<List<String>> s = Collections::<String>emptyList**. Generic type arguments are placed after **::** in a method reference.
 
-**Bài 6 — Kết quả bị bỏ qua.** Với **List<String> list = new ArrayList<>(); Consumer<String> add = list::add;**, phương thức List.add trả boolean, vậy Consumer có trả boolean không? Đáp án: không; accept() vẫn void, giá trị boolean từ add không được dùng.
+**Exercise 6 — Discarded result.** Given **List<String> list = new ArrayList<>(); Consumer<String> add = list::add;**, List.add returns boolean, so does Consumer return boolean? Answer: no; accept() remains void, and the boolean value from add is unused.
 
-**Bài 7 — Overload.** Math::max được gán cho **IntBinaryOperator** hay **DoubleBinaryOperator** thì chọn cùng overload? Đáp án: không. SAM của từng kiểu đích quy định tham số/kết quả primitive, dẫn tới overload Math.max tương ứng.
+**Exercise 7 — Overloads.** When Math::max is assigned to **IntBinaryOperator** versus **DoubleBinaryOperator**, is the same overload chosen? Answer: no. Each target type's SAM specifies primitive parameters/results, leading to the corresponding Math.max overload.
 
-**Bài 8 — Quy tắc kiểm tra nhanh.** Khi thấy một biểu thức **Type::instanceMethod**, hãy viết ra lambda có receiver tường minh: **(receiver, arg1, ...) -> receiver.instanceMethod(arg1, ...)**, sau đó so với SAM. Đây là công cụ suy luận hữu ích, không có nghĩa mọi method reference đều bắt buộc viết được thành đúng một lambda ngắn trong mọi trường hợp overload/generic phức tạp.
+**Exercise 8 — Quick verification rule.** Whenever you see **Type::instanceMethod**, write out the lambda with an explicit receiver: **(receiver, arg1, ...) -> receiver.instanceMethod(arg1, ...)**, then compare against the SAM. This is a helpful reasoning aid, though not every method reference can necessarily be written as a single short lambda in all complex overload/generic cases.
 
-## Tổng kết
+## Summary
 
-Một method reference được kiểm tra trong **ngữ cảnh kiểu đích**. Để đọc đúng, hãy xác định SAM rồi xét bốn yếu tố:
+A method reference is checked within a **target-type context**. To read it correctly, identify the SAM and examine four factors:
 
-1. **Phương thức static hay instance?** Static nhận trực tiếp đối số SAM; instance có thể đã gắn receiver hoặc dùng đối số SAM đầu tiên làm receiver.
-2. **Có bao nhiêu tham số và kiểu gì?** Tính cả receiver nếu dạng **Type::instanceMethod**; xét boxing/unboxing và các chuyển đổi Java cho phép.
-3. **Kết quả có tương thích không?** Xét primitive, wrapper, kiểu tham chiếu, chuyển đổi hợp lệ và trường hợp giá trị được bỏ qua khi đích trả void.
-4. **Có generic, overload, checked exception hoặc giới hạn truy cập không?** Kiểu đích hỗ trợ suy luận và chọn phương thức, nhưng không bỏ qua các ràng buộc của ngôn ngữ.
+1. **Static or instance method?** Static takes SAM arguments directly; instance may have a pre-bound receiver or use the first SAM argument as receiver.
+2. **How many parameters and what types?** Count the receiver for **Type::instanceMethod**; consider boxing/unboxing and permitted Java conversions.
+3. **Is the return value compatible?** Consider primitives, wrappers, reference types, valid conversions, and cases where the result is ignored when the target returns void.
+4. **Are there generics, overloads, checked exceptions, or access restrictions?** The target type supports inference and method selection, yet does not bypass language constraints.
 
-Học cách ánh xạ **receiver → tham số → kiểu kết quả → generic type arguments** giúp bạn đọc và thiết kế method reference chính xác trong Stream, Comparator, constructor factory và các API Java hiện đại.
+Mastering the mapping **receiver → parameters → return type → generic type arguments** enables you to read and design method references accurately in Streams, Comparators, constructor factories, and modern Java APIs.

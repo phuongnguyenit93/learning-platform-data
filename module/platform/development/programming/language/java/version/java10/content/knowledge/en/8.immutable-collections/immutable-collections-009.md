@@ -1,8 +1,8 @@
-# Giới hạn bảo đảm về lớp triển khai và định danh đối tượng của collection chỉ đọc (Java 10+)
+# Implementation Class and Object Identity Non-Guarantees for Read-Only Collections (Java 10+)
 
-## 1. Vì sao chủ đề này quan trọng?
+## 1. Why Does This Topic Matter?
 
-Java cung cấp các factory method tạo collection **không thể sửa qua API của collection** (*unmodifiable collection*):
+Java provides factory methods that create collections **unmodifiable through the collection API** (*unmodifiable collection*):
 
 ```java
 var names = java.util.List.of("An", "Binh");
@@ -10,89 +10,89 @@ var roles = java.util.Set.of("USER", "ADMIN");
 var scores = java.util.Map.of("An", 9, "Binh", 8);
 ```
 
-Các phương thức `List.of`, `Set.of`, `Map.of` đã có từ Java 9. Từ **Java 10**, có thêm `List.copyOf`, `Set.copyOf` và `Map.copyOf` để tạo collection không sửa được từ collection/map đầu vào. Trong cùng giai đoạn, Java 10 bổ sung `var` cho biến cục bộ, nên những cách viết như `var names = List.of(...)` thường gặp.
+`List.of`, `Set.of`, and `Map.of` have existed since Java 9. Since **Java 10**, `List.copyOf`, `Set.copyOf`, and `Map.copyOf` were added to create unmodifiable collections from an input collection/map. During the same release, Java 10 introduced `var` for local variables, making idioms like `var names = List.of(...)` common.
 
-Điều dễ nhầm là một collection có hành vi *unmodifiable* **không đồng nghĩa** API hứa trả về một lớp triển khai cụ thể hoặc một đối tượng mới, có định danh duy nhất. Đặc tả các factory này mô tả những gì ta được phép dựa vào:
+A common point of confusion is that *unmodifiable* behavior **does not mean** the API promises to return a specific implementation class or a brand-new object with a unique identity. The specification of these factories states what you are allowed to rely on:
 
-- **Có bảo đảm:** nội dung và hợp đồng giao diện tương ứng (`List`, `Set`, `Map`); các thao tác thay đổi collection được chỉ định sẽ ném `UnsupportedOperationException`; các quy tắc về `null`, phần tử trùng và thứ tự tùy loại.
-- **Không bảo đảm:** lớp nội bộ cụ thể dùng để lưu dữ liệu; collection của hai lần gọi có phải cùng tham chiếu hay không; mọi thao tác dùng **định danh đối tượng** (identity) có ý nghĩa ổn định.
-- **Không tự suy ra:** collection không thể sửa cấu trúc thì các đối tượng **bên trong** cũng bất biến, hay có thể dùng chính collection làm khóa đồng bộ đáng tin cậy.
+- **Guaranteed:** contents and the corresponding interface contract (`List`, `Set`, `Map`); specified mutating operations throw `UnsupportedOperationException`; rules for `null`, duplicates, and ordering depending on type.
+- **Not guaranteed:** the specific internal class used to store data; whether collections from two calls share the same reference; any operation relying on **object identity** having stable meaning.
+- **Not implied:** that because a collection cannot be structurally modified, objects **inside** it are also immutable, or that the collection itself can be used as a reliable synchronization lock.
 
-Bài này tập trung vào **giới hạn của hợp đồng API**, cách sử dụng đúng các collection không sửa được và cách tránh mã phụ thuộc vào chi tiết triển khai của JDK.
+This lesson focuses on **the boundaries of the API contract**, how to use unmodifiable collections properly, and how to avoid code that depends on JDK implementation details.
 
-## 2. Có thể dựa vào những bảo đảm nào?
+## 2. Which Guarantees Can You Rely On?
 
-| API tạo collection | Bảo đảm chính về nội dung | Những thứ không được giả định |
+| Collection creation API | Key content guarantees | Things you must not assume |
 | --- | --- | --- |
-| `List.of(...)` | Danh sách không sửa được; **thứ tự đúng theo đối số**; không nhận phần tử `null` | Lớp triển khai nội bộ, định danh tham chiếu của kết quả |
-| `Set.of(...)` | Tập hợp không sửa được; không chứa `null`; phần tử trùng khi tạo gây `IllegalArgumentException` | **Thứ tự duyệt**, lớp triển khai và identity |
-| `Map.of(...)` / `Map.ofEntries(...)` | Bản đồ không sửa được; không nhận khóa/giá trị `null`; khóa trùng khi tạo gây `IllegalArgumentException` | **Thứ tự duyệt entry/key**, lớp triển khai và identity |
-| `List.copyOf(collection)` | Danh sách không sửa được; lấy phần tử theo **thứ tự duyệt đầu vào**; thay đổi cấu trúc đầu vào sau đó không làm danh sách kết quả đổi theo | Bắt buộc tạo một đối tượng mới, sao chép sâu phần tử, lớp triển khai |
-| `Set.copyOf(collection)` | Tập hợp không sửa được; không có `null`; sửa collection đầu vào sau đó không làm kết quả đổi theo | Thứ tự duyệt; phần tử cụ thể nào được giữ khi đầu vào có các phần tử bằng nhau; bắt buộc tạo đối tượng mới |
-| `Map.copyOf(map)` | Map không sửa được; không nhận khóa/giá trị `null`; sửa các ánh xạ ở map đầu vào sau đó không làm kết quả đổi theo | Thứ tự duyệt, bản sao sâu khóa/giá trị, hoặc định danh đối tượng mới |
+| `List.of(...)` | Unmodifiable list; **exact order of arguments**; rejects `null` elements | Internal implementation class, reference identity of the result |
+| `Set.of(...)` | Unmodifiable set; contains no `null`; duplicate elements at creation cause `IllegalArgumentException` | **Iteration order**, implementation class, and identity |
+| `Map.of(...)` / `Map.ofEntries(...)` | Unmodifiable map; rejects `null` keys/values; duplicate keys at creation cause `IllegalArgumentException` | **Entry/key iteration order**, implementation class, and identity |
+| `List.copyOf(collection)` | Unmodifiable list; takes elements in **input iteration order**; subsequent structural changes to input do not change the result list | Always creating a new object, deep-copying elements, implementation class |
+| `Set.copyOf(collection)` | Unmodifiable set; no `null`; subsequent edits to input collection do not change result | Iteration order; which specific element is kept when input has equal elements; always creating a new object |
+| `Map.copyOf(map)` | Unmodifiable map; rejects `null` keys/values; subsequent mapping changes in input map do not change result | Iteration order, deep copy of keys/values, or new object identity |
 
-Những đặc điểm trên là hợp đồng ổn định của Java Collections Framework hiện đại, **không phụ thuộc vào tên lớp nội bộ của một bản JDK cụ thể**.
+These characteristics are a stable contract of the modern Java Collections Framework, **independent of internal class names in any specific JDK release**.
 
-### 2.1. Không được sửa collection qua API
+### 2.1. Disallowing Collection Modification Through the API
 
 ```java
 var list = java.util.List.of("A", "B");
-// list.add("C"); // Hợp lệ ở mức cú pháp, nhưng ném UnsupportedOperationException khi chạy.
+// list.add("C"); // Syntactically valid, yet throws UnsupportedOperationException at runtime.
 ```
 
-Các phương thức làm thay đổi cấu trúc hoặc thay phần tử như `add`, `remove`, `set` sẽ thất bại trên danh sách do `List.of` trả về. Tương tự, `Set.of` không cho thêm/xóa phần tử và `Map.of` không cho `put`, `remove` hay cập nhật ánh xạ.
+Methods that alter structure or replace elements such as `add`, `remove`, and `set` fail on a list returned by `List.of`. Similarly, `Set.of` disallows adding/removing elements and `Map.of` disallows `put`, `remove`, or updating mappings.
 
-**Đừng dùng việc gọi một phương thức mutator như một cách kiểm tra “đây có phải loại collection nào”**: điều đó chỉ kiểm tra hành vi của lời gọi, không xác định một lớp triển khai hay identity ổn định.
+**Do not use calling a mutator method as a way to check "which collection class this is"**: that only tests the call's behavior, without identifying an implementation class or stable identity.
 
-### 2.2. `null` và phần tử/khóa trùng
+### 2.2. `null` and Duplicate Elements/Keys
 
 ```java
-// List.of("A", null);          // Ném NullPointerException.
-// Set.of("A", "A");            // Ném IllegalArgumentException.
-// Map.of("x", 1, "x", 2);      // Ném IllegalArgumentException vì trùng khóa.
-// Map.of("x", null);           // Ném NullPointerException.
+// List.of("A", null);          // Throws NullPointerException.
+// Set.of("A", "A");            // Throws IllegalArgumentException.
+// Map.of("x", 1, "x", 2);      // Throws IllegalArgumentException due to duplicate key.
+// Map.of("x", null);           // Throws NullPointerException.
 ```
 
-`List.of("A", "A")` lại **hợp lệ**, vì `List` cho phép phần tử trùng. Với `Set.copyOf` từ collection có phần tử trùng, kết quả là một set không trùng; nếu có nhiều đối tượng bằng nhau, **không được dựa vào việc đối tượng cụ thể nào sẽ được giữ**. Đây là quy tắc khác với `Set.of`, vốn từ chối các đối số trùng.
+`List.of("A", "A")` is **valid**, because `List` allows duplicate elements. With `Set.copyOf` from a collection having duplicates, the result is a deduplicated set; if multiple objects are equal, **do not rely on which specific object will be retained**. This rule differs from `Set.of`, which rejects duplicate arguments.
 
-### 2.3. Thứ tự có bảo đảm khác nhau
+### 2.3. Different Guarantees on Ordering
 
 ```java
 var list = java.util.List.of("A", "B", "C");
-System.out.println(list); // [A, B, C], thứ tự do List bảo đảm
+System.out.println(list); // [A, B, C], order guaranteed by List
 ```
 
-Với `Set.of("A", "B", "C")` hoặc `Map.of("A", 1, "B", 2)`, **thứ tự duyệt không được đặc tả** và có thể thay đổi giữa lần chạy, phiên bản JDK hoặc cách cài đặt. Không viết test giả định `Set.of` luôn duyệt theo đúng thứ tự đối số.
+For `Set.of("A", "B", "C")` or `Map.of("A", 1, "B", 2)`, **iteration order is unspecified** and can change across runs, JDK versions, or implementations. Do not write tests assuming `Set.of` always iterates in exact argument order.
 
-Nếu cần thứ tự, hãy chọn cấu trúc hoặc bản sao có **hợp đồng thứ tự được quy định rõ**, ví dụ sắp xếp kết quả bằng `List` hoặc dùng collection phù hợp với yêu cầu thứ tự; đừng suy từ thứ tự mình nhìn thấy trên một máy.
+If ordering is needed, choose a structure or copy with a **well-defined ordering contract**, such as sorting results in a `List` or using a collection matching the ordering requirement; do not infer from an order observed on one machine.
 
-## 3. Không có bảo đảm về **lớp triển khai cụ thể**
+## 3. No Guarantee of a Concrete Implementation Class
 
-Phương thức khai báo trả về giao diện:
+A method declares returning an interface:
 
 ```java
 java.util.List<String> names = java.util.List.of("An", "Binh");
 ```
 
-Hợp đồng mà lập trình viên nhận được là **`List<String>` không sửa được** cùng các đặc điểm được tài liệu mô tả. JDK có thể dùng các lớp nội bộ khác nhau dựa trên số phần tử, tối ưu bộ nhớ hoặc phiên bản triển khai. Do đó:
+The contract the developer receives is **an unmodifiable `List<String>`** with the documented properties. The JDK may use different internal classes based on element count, memory optimizations, or implementation version. Therefore:
 
-- Không ép sang `ArrayList`, `LinkedList` hay một lớp nội bộ mà bạn thấy trong debugger.
-- Không so sánh chuỗi từ `getClass().getName()` với một tên class JDK cụ thể để quyết định logic nghiệp vụ.
-- Không giả định collection của một, hai hoặc nhiều phần tử phải có cùng tên lớp nội bộ.
-- Không dùng reflection để xây dựng đối tượng của lớp nội bộ này hoặc phụ thuộc cấu trúc trường private của nó.
+- Do not cast to `ArrayList`, `LinkedList`, or an internal class you saw in a debugger.
+- Do not compare strings from `getClass().getName()` against a specific JDK class name to drive business logic.
+- Do not assume collections with one, two, or more elements must share the same internal class name.
+- Do not use reflection to construct objects of these internal classes or depend on their private field layouts.
 
-Ví dụ cố ý minh họa cách suy nghĩ **không an toàn**:
+Intentional example illustrating **unsafe** thinking:
 
 ```java
-// Không nên viết:
+// Do not write:
 // boolean isExpected = list.getClass().getName()
 //         .equals("java.util.ImmutableCollections$ListN");
 // var arrayList = (java.util.ArrayList<String>) java.util.List.of("A");
 ```
 
-Dòng thứ nhất phụ thuộc chi tiết nội bộ; dòng thứ hai ép kiểu không đúng hợp đồng và có thể thất bại lúc chạy. Tên `ImmutableCollections$ListN` ở đây chỉ là **ví dụ tên triển khai nội bộ từng thấy trong một JDK**, không phải tên lớp được API bảo đảm hay phần mà ứng dụng nên sử dụng.
+The first line relies on internal details; the second casts contrary to the contract and can fail at runtime. The name `ImmutableCollections$ListN` here is merely an **example of an internal implementation name observed in one JDK**, not an API-guaranteed class name or something an application should use.
 
-Cách đúng là làm việc qua **giao diện** và phương thức chuẩn:
+The right approach is to work through **interfaces** and standard methods:
 
 ```java
 java.util.List<String> names = java.util.List.of("A", "B");
@@ -100,30 +100,30 @@ System.out.println(names.size());   // 2
 System.out.println(names.get(0));  // A
 ```
 
-Với `var`, quy tắc vẫn như vậy:
+With `var`, the rule is the same:
 
 ```java
-var names = java.util.List.of("A", "B"); // Kiểu tĩnh List<String>
+var names = java.util.List.of("A", "B"); // Static type List<String>
 ```
 
-`var` nhận **kiểu trả về tĩnh `List<String>`** của factory method. Nó **không** biến khai báo thành kiểu class thực tế mà `getClass()` có thể quan sát tại runtime.
+`var` receives the **static return type `List<String>`** of the factory method. It does **not** turn the declaration into the concrete runtime class observed by `getClass()`.
 
-## 4. Không có bảo đảm về **định danh đối tượng** (identity)
+## 4. No Guarantee of Object Identity
 
-Các collection tạo bởi `List.of`/`List.copyOf`, `Set.of`/`Set.copyOf` và `Map.of`/`Map.copyOf` thuộc nhóm **value-based instances** theo tài liệu API.
+Collections created by `List.of`/`List.copyOf`, `Set.of`/`Set.copyOf`, and `Map.of`/`Map.copyOf` belong to the **value-based instances** category per the API documentation.
 
-Điều đó có nghĩa người dùng phải coi những instance **bằng nhau về giá trị** là có thể thay thế cho nhau. Nhà cung cấp JDK có quyền **tạo mới hoặc tái sử dụng** đối tượng cho kết quả factory. Vì vậy, mã không được phụ thuộc vào việc hai lời gọi:
+This means users must treat instances that are **equal by value** as interchangeable. JDK providers are free to **create new objects or reuse existing ones** for factory results. Thus, code must not depend on whether two calls:
 
 ```java
 var left  = java.util.List.of("A", "B");
 var right = java.util.List.of("A", "B");
 ```
 
-trả về **cùng một tham chiếu** hay **hai tham chiếu khác nhau**. Các biểu thức `left == right` và `left != right` đều là các phép so sánh tham chiếu hợp lệ về cú pháp, nhưng **giá trị Boolean của chúng không phải một lời hứa ổn định của API factory**. Chúng có thể khác trên cách triển khai khác; không viết kiểm thử hoặc điều kiện nghiệp vụ dựa trên kết quả đó.
+return **the same reference** or **two different references**. The expressions `left == right` and `left != right` are syntactically valid reference comparisons, yet **their boolean value is not a stable promise of the factory API**. They may differ across implementations; do not write tests or business conditions based on that result.
 
-### 4.1. So sánh nội dung bằng `equals`
+### 4.1. Comparing Contents with `equals`
 
-Với collection:
+For collections:
 
 ```java
 var a = java.util.List.of("A", "B");
@@ -131,7 +131,7 @@ var b = java.util.List.of("A", "B");
 System.out.println(a.equals(b)); // true
 ```
 
-`List.equals` so sánh **theo thứ tự các phần tử**. Với `Set.equals`, thứ tự không phải yếu tố quyết định; với `Map.equals`, các ánh xạ khóa–giá trị quyết định tính bằng nhau. Ví dụ:
+`List.equals` compares **elements in order**. For `Set.equals`, order is not a deciding factor; for `Map.equals`, key–value mappings determine equality. For example:
 
 ```java
 var setA = java.util.Set.of("red", "blue");
@@ -143,23 +143,23 @@ var mapB = java.util.Map.of("y", 2, "x", 1);
 System.out.println(mapA.equals(mapB)); // true
 ```
 
-`hashCode()` theo hợp đồng collection cũng dựa trên nội dung phù hợp với `equals`. **Đừng thay bằng `System.identityHashCode`** khi ý định là so sánh hoặc phân nhóm các collection có nội dung tương đương.
+`hashCode()` under the collection contract is also content-based, consistent with `equals`. **Do not substitute `System.identityHashCode`** when the intent is to compare or group collections with equivalent contents.
 
-### 4.2. Không dùng value-based collection làm khóa đồng bộ
+### 4.2. Do Not Use Value-Based Collections as Synchronization Locks
 
-Vì identity không được bảo đảm, hãy tránh:
+Because identity is not guaranteed, avoid:
 
 ```java
-// Không nên dùng làm thiết kế đồng bộ:
+// Should not be used as a synchronization design:
 var items = java.util.List.of("A", "B");
 synchronized (items) {
-    // Mã giả định identity của items là lock ổn định.
+    // Code assuming items' identity is a stable lock.
 }
 ```
 
-Dù cú pháp `synchronized` hiện có thể biên dịch, tài liệu API cảnh báo **không dùng value-based instances để đồng bộ**, vì hành vi có thể không đoán trước và có thể thay đổi trong tương lai.
+Even though `synchronized` may currently compile, the API documentation warns **not to use value-based instances for synchronization**, as behavior can be unpredictable and may change in future releases.
 
-Thay vào đó, dùng một lock có identity được kiểm soát riêng:
+Instead, use a lock with privately controlled identity:
 
 ```java
 final Object lock = new Object();
@@ -170,28 +170,28 @@ synchronized (lock) {
 }
 ```
 
-Đây là **đoạn minh họa cú pháp** đặt trong phương thức; trong ứng dụng đa luồng, lock phải được chia sẻ đúng giữa các luồng cần đồng bộ, không được tùy tiện tạo lock mới ở mỗi lần truy cập. Nếu chỉ đọc dữ liệu bất biến, nhiều tình huống **không cần** synchronized; việc an toàn giữa các luồng còn phụ thuộc cách công bố dữ liệu và trạng thái của các phần tử bên trong.
+This is a **syntax-illustration snippet** placed inside a method; in a multithreaded application, the lock must be properly shared among the threads needing synchronization, rather than creating a new lock arbitrarily on every access. When only reading immutable data, many cases **do not need** `synchronized`; cross-thread safety still depends on data publication and the state of internal elements.
 
-### 4.3. Không dùng identity làm hợp đồng dữ liệu
+### 4.3. Do Not Use Identity as a Data Contract
 
-Với các value-based collection, nên tránh lấy kết quả của `==`, `System.identityHashCode`, cơ chế gắn metadata theo **identity** hay giả định giá trị identity bất biến qua tái sử dụng/khôi phục làm căn cứ nghiệp vụ. Ví dụ, nếu muốn một key đại diện cho danh sách mặt hàng, hãy dùng `List.equals`/`hashCode` hoặc một khóa nghiệp vụ riêng, không dùng địa chỉ hay định danh tham chiếu của object.
+For value-based collections, avoid using the result of `==`, `System.identityHashCode`, **identity**-based metadata attachment mechanisms, or assuming invariant identity across reuse/reconstruction as a business basis. For example, if you want a key representing a list of items, use `List.equals`/`hashCode` or a dedicated business key, not the object's address or reference identity.
 
-**Phân biệt:** nhận xét này dành cho **các collection trả về từ những factory được mô tả là value-based**. Không kết luận rằng mọi instance `ArrayList` hoặc mọi view tạo bởi `Collections.unmodifiableList` đều có cùng đặc tính identity này.
+**Distinction:** this remark applies to **collections returned from factories documented as value-based**. Do not conclude that every `ArrayList` instance or every view created by `Collections.unmodifiableList` shares these exact identity semantics.
 
-## 5. `copyOf` không bảo đảm cấp phát đối tượng mới
+## 5. `copyOf` Does Not Guarantee Allocating a New Object
 
-Các phương thức `copyOf` không đồng nghĩa với lời hứa “mỗi lần gọi luôn trả về một object khác”:
+The `copyOf` methods do not promise "every call always returns a different object":
 
 ```java
 var original = java.util.List.of("A", "B");
 var copied = java.util.List.copyOf(original);
 ```
 
-Vì `original` vốn là danh sách không sửa được, `List.copyOf` **được phép tái sử dụng instance phù hợp**. Không dựa vào `original == copied` hoặc `original != copied`; API bảo đảm tính chất và nội dung của kết quả, không bảo đảm identity.
+Because `original` is already an unmodifiable list, `List.copyOf` **is allowed to reuse an appropriate instance**. Do not rely on `original == copied` or `original != copied`; the API guarantees the result's properties and contents, not its identity.
 
-Tương tự, `Set.copyOf` và `Map.copyOf` có thể tối ưu không tạo bản sao mới khi đầu vào đã phù hợp. Lý do để dùng `copyOf` là thiết lập **hợp đồng không sửa được và tách cấu trúc dữ liệu đầu ra khỏi nguồn có thể thay đổi**, chứ không phải ép phát sinh identity mới.
+Similarly, `Set.copyOf` and `Map.copyOf` may optimize by avoiding a new copy when the input is already suitable. The reason to use `copyOf` is to establish an **unmodifiable contract and decouple the output data structure from a modifiable source**, not to force a new identity.
 
-### 5.1. Bản sao cấu trúc từ collection có thể thay đổi
+### 5.1. Structural Copy from a Modifiable Collection
 
 ```java
 var source = new java.util.ArrayList<>(java.util.List.of("A", "B"));
@@ -202,9 +202,9 @@ System.out.println(snapshot); // [A, B]
 System.out.println(source);   // [A, B, C]
 ```
 
-`List.copyOf(source)` lấy các phần tử tại thời điểm tạo kết quả. Khi thay đổi cấu trúc `source` sau đó, danh sách `snapshot` không phản ánh thao tác `add("C")`. `Map.copyOf` cũng có tính chất tương tự với việc sửa ánh xạ của map đầu vào.
+`List.copyOf(source)` takes the elements at the time the result is created. When `source` is structurally modified afterward, `snapshot` does not reflect `add("C")`. `Map.copyOf` behaves similarly with respect to mapping modifications on the input map.
 
-### 5.2. Khác với view không sửa được từ `Collections.unmodifiableList`
+### 5.2. Difference from an Unmodifiable View via `Collections.unmodifiableList`
 
 ```java
 var source = new java.util.ArrayList<>(java.util.List.of("A", "B"));
@@ -214,19 +214,19 @@ source.add("C");
 System.out.println(view); // [A, B, C]
 ```
 
-`Collections.unmodifiableList(source)` tạo **view không sửa được nhưng được backing bởi list gốc**. Không thể `view.add(...)`, song nếu một bên khác vẫn sửa `source`, nội dung quan sát qua `view` sẽ đổi. Ngược lại, `List.copyOf(source)` lấy một kết quả không bị cập nhật theo các lần sửa cấu trúc của `source` về sau.
+`Collections.unmodifiableList(source)` creates an **unmodifiable view backed by the original list**. You cannot call `view.add(...)`, yet if another party modifies `source`, the content observed through `view` changes. Conversely, `List.copyOf(source)` produces a result unaffected by subsequent structural changes to `source`.
 
-| Cách dùng | Sửa qua biến kết quả | Sửa list nguồn sau đó | Đảm bảo object kết quả mới mỗi lần? |
+| Usage | Modify via result variable | Modify source list afterward | Guaranteed new result object each time? |
 | --- | --- | --- | --- |
-| `List.of("A", "B")` | Không | Không có list nguồn có thể thay đổi được truyền vào | Không |
-| `List.copyOf(source)` | Không | Không ảnh hưởng cấu trúc danh sách kết quả | Không |
-| `Collections.unmodifiableList(source)` | Không | Có thể phản ánh thay đổi của source | Cần xem hợp đồng wrapper riêng, không dùng nó để suy ra quy tắc identity của `List.of` |
+| `List.of("A", "B")` | No | No modifiable source list passed in | No |
+| `List.copyOf(source)` | No | Does not affect result list structure | No |
+| `Collections.unmodifiableList(source)` | No | Can reflect changes to `source` | Check the wrapper's own contract; do not use it to infer `List.of` identity rules |
 
-Không đánh đồng **unmodifiable view** với **snapshot không sửa được** trong thiết kế API.
+Do not equate an **unmodifiable view** with an **unmodifiable snapshot** in API design.
 
-## 6. Collection không sửa được vẫn có thể chứa phần tử thay đổi được
+## 6. An Unmodifiable Collection Can Still Contain Modifiable Elements
 
-Tính chất *unmodifiable* nói về **cấu trúc collection và phép thay thế tham chiếu phần tử**, không bảo đảm các object được chứa là bất biến.
+*Unmodifiability* describes **collection structure and replacing element references**; it does not guarantee that contained objects are immutable.
 
 ```java
 class Note {
@@ -244,15 +244,15 @@ note.text = "da sua";
 System.out.println(notes.get(0).text); // da sua
 ```
 
-Đây là **đoạn minh họa** với lớp `Note` cần được khai báo trong lớp bao ngoài hoặc một vị trí Java hợp lệ; ví dụ hoàn chỉnh ở phần tiếp theo có chương trình biên dịch độc lập.
+This is an **illustrative snippet** with class `Note`, which must be declared inside an enclosing class or valid Java location; the complete example in the next section provides a standalone compilable program.
 
-`notes.add(...)` bị cấm, nhưng `notes.get(0)` vẫn trỏ tới object `note` ban đầu, có thể thay đổi trường `text`. Điều tương tự áp dụng cho **khóa/giá trị map** hoặc **phần tử set**. Nếu một phần tử set hoặc khóa map có `equals`/`hashCode` phụ thuộc trạng thái thay đổi, việc sửa trạng thái đó có thể phá vỡ các giả định tra cứu hoặc tính nhất quán của collection.
+`notes.add(...)` is forbidden, yet `notes.get(0)` still points to the original `note` object, whose `text` field can change. The same applies to **map keys/values** or **set elements**. If a set element or map key has `equals`/`hashCode` depending on mutable state, mutating that state can break lookup assumptions or collection consistency.
 
-Khi cần dữ liệu bất biến về mặt logic, hãy dùng các phần tử bất biến phù hợp (ví dụ `String` hoặc một object có trạng thái không thể thay đổi), hoặc tự sao chép sâu theo yêu cầu nghiệp vụ. `copyOf` **không phải phép deep copy**.
+When logically immutable data is required, use suitable immutable elements (e.g., `String` or an object whose state cannot change), or perform a deliberate deep copy per business requirements. `copyOf` **is not a deep copy**.
 
-## 7. Chương trình Java 17+ hoàn chỉnh và stdout đã kiểm tra
+## 7. Complete Java 17+ Program and Verified Stdout
 
-Lưu mã dưới đây vào tệp **`UnmodifiableContractDemo.java`**:
+Save the code below to **`UnmodifiableContractDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -313,14 +313,14 @@ public class UnmodifiableContractDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac -encoding UTF-8 UnmodifiableContractDemo.java
 java UnmodifiableContractDemo
 ```
 
-**Kết quả chính xác**:
+**Exact output**:
 
 ```text
 listEquals=true
@@ -334,18 +334,18 @@ duplicateRejected=true
 nullRejected=true
 ```
 
-Diễn giải:
+Interpretation:
 
-1. `List.equals` kiểm tra nội dung theo thứ tự. `Set.equals` và `Map.equals` so sánh phần tử/ánh xạ không phụ thuộc thứ tự duyệt. Vì vậy ba dòng đầu đều là `true`.
-2. `snapshot` không đổi theo `source.add("C")`, trong khi `view` vẫn nhìn thấy `C` vì được backing bởi `source`.
-3. Phần tử `Note` vẫn thay đổi được dù đang ở trong `List.of(note)`, nên dòng `elementAfter` in `v2`.
-4. Gọi `add` trên danh sách `copyOf` ném `UnsupportedOperationException`; truyền hai phần tử trùng vào `Set.of` ném `IllegalArgumentException`; truyền `null` vào `List.of` ném `NullPointerException`.
+1. `List.equals` checks content in order. `Set.equals` and `Map.equals` compare elements/mappings independent of iteration order. Thus the first three lines are all `true`.
+2. `snapshot` does not change with `source.add("C")`, while `view` still sees `C` because it is backed by `source`.
+3. The `Note` element remains modifiable even inside `List.of(note)`, so `elementAfter` prints `v2`.
+4. Calling `add` on the `copyOf` list throws `UnsupportedOperationException`; passing two duplicate elements to `Set.of` throws `IllegalArgumentException`; passing `null` to `List.of` throws `NullPointerException`.
 
-Chương trình **cố ý không in `getClass().getName()` hay kết quả `listA == listB`**, vì đó không phải giá trị mà tài liệu API bảo đảm nhất quán giữa các bản JDK.
+The program **intentionally does not print `getClass().getName()` or the result of `listA == listB`**, because those are not values guaranteed consistently across JDK releases by the API documentation.
 
-## 8. Các tình huống triển khai thực tế
+## 8. Practical Implementation Scenarios
 
-### 8.1. Trả về một danh sách chỉ đọc qua API
+### 8.1. Returning a Read-Only List from an API
 
 ```java
 public java.util.List<String> getSupportedLanguages() {
@@ -353,9 +353,9 @@ public java.util.List<String> getSupportedLanguages() {
 }
 ```
 
-Chữ ký `List<String>` cho người gọi một hợp đồng ổn định. Người gọi có thể duyệt, đọc phần tử và so sánh bằng `equals`; không được ép loại triển khai cụ thể hoặc mặc định có thể thêm phần tử.
+The `List<String>` signature gives callers a stable contract. Callers can iterate, read elements, and compare with `equals`; they must not cast to a concrete implementation type or assume elements can be added.
 
-Nếu danh sách đầu vào do nơi khác sở hữu và vẫn được sửa:
+If the input list is owned elsewhere and continues to be modified:
 
 ```java
 public java.util.List<String> snapshotOf(java.util.List<String> source) {
@@ -363,11 +363,11 @@ public java.util.List<String> snapshotOf(java.util.List<String> source) {
 }
 ```
 
-Đoạn trên tạo danh sách không sửa được có **cấu trúc độc lập với các lần sửa tiếp theo của `source`**. Cần thỏa yêu cầu không chứa `null`; nếu element là object mutable và cần bất biến sâu, phải thêm cơ chế riêng.
+The snippet above creates an unmodifiable list that is **structurally independent of subsequent edits to `source`**. The requirement of containing no `null` must be met; if elements are mutable objects and deep immutability is needed, a separate mechanism must be added.
 
-### 8.2. Khi cần tự sửa collection
+### 8.2. When You Need to Modify a Collection Yourself
 
-Nếu muốn bắt đầu từ dữ liệu không sửa được nhưng vẫn có thể `add`/`remove`, tạo một collection modifiable phù hợp:
+If you want to start from unmodifiable data yet still `add`/`remove`, create an appropriate modifiable collection:
 
 ```java
 var editable = new java.util.ArrayList<>(
@@ -376,78 +376,78 @@ var editable = new java.util.ArrayList<>(
 editable.add("C");
 ```
 
-Ở đây ta **chủ động** chọn `ArrayList` khi hành vi thay đổi là yêu cầu thiết kế. Không cast kết quả của `List.of` thành `ArrayList`.
+Here we **deliberately** choose `ArrayList` when mutable behavior is a design requirement. Do not cast the result of `List.of` to `ArrayList`.
 
-### 8.3. Khi cần theo dõi thay đổi của nguồn
+### 8.3. When You Need to Track Source Changes
 
-Nếu mục đích là một **view** của collection gốc và chấp nhận nó phản ánh thay đổi bên ngoài, `Collections.unmodifiableList(source)` là API có hợp đồng phù hợp. Nhưng đừng dùng view đó như bằng chứng snapshot bất biến; thay đổi từ reference gốc vẫn thấy được.
+If the intent is a **view** of the original collection and reflecting external changes is acceptable, `Collections.unmodifiableList(source)` is the API with the right contract. However, do not use that view as proof of an immutable snapshot; changes through the original reference remain visible.
 
-### 8.4. Khi cần khóa hoặc định danh ổn định
+### 8.4. When a Stable Lock or Identifier Is Needed
 
-Dùng một object khóa do ứng dụng quản lý (ví dụ `private final Object lock = new Object();`) hoặc một ID nghiệp vụ rõ ràng. Không dùng identity của collection value-based để làm cơ chế đồng bộ, khóa định danh hay trạng thái lâu dài.
+Use a lock object managed by the application (e.g., `private final Object lock = new Object();`) or an explicit business ID. Do not use the identity of a value-based collection as a synchronization mechanism, identifying key, or long-lived state.
 
-## 9. Những lỗi suy luận dễ gặp
+## 9. Common Reasoning Errors
 
-**Lỗi 1 — Kiểm tra tên lớp nội bộ.**  
-Thấy `getClass()` in một tên trong package JDK rồi hard-code tên ấy vào nghiệp vụ hoặc test. **Sửa:** kiểm tra theo giao diện và hành vi API có đặc tả.
+**Error 1 — Checking internal class names.**  
+Seeing `getClass()` print a name in a JDK package and hard-coding that name into business logic or tests. **Fix:** test against interfaces and specified API behavior.
 
-**Lỗi 2 — Dùng `==` để so nội dung.**  
-Hai `List.of("A", "B")` có thể cùng hoặc khác reference tùy implementation. **Sửa:** `equals` khi muốn so giá trị; lưu ý `List` có thứ tự, `Set` và `Map` so theo thành viên/ánh xạ.
+**Error 2 — Using `==` to compare contents.**  
+Two `List.of("A", "B")` calls may share or differ in reference depending on implementation. **Fix:** use `equals` when comparing values; note `List` is ordered while `Set` and `Map` compare membership/mappings.
 
-**Lỗi 3 — Cho rằng `copyOf` luôn tạo object mới.**  
-Một nguồn đã unmodifiable có thể được tái sử dụng. **Sửa:** dựa vào hợp đồng nội dung/snapshot thay vì identity.
+**Error 3 — Assuming `copyOf` always creates a new object.**  
+An already unmodifiable source may be reused. **Fix:** rely on the content/snapshot contract instead of identity.
 
-**Lỗi 4 — Dùng `synchronized(collectionValueBased)`.**  
-Không được bảo đảm identity phù hợp làm lock. **Sửa:** dùng một lock ổn định độc lập hoặc thiết kế concurrency phù hợp.
+**Error 4 — Using `synchronized(collectionValueBased)`.**  
+Identity is not guaranteed to be suitable as a lock. **Fix:** use a separate stable lock or appropriate concurrency design.
 
-**Lỗi 5 — Cho rằng `unmodifiable` đồng nghĩa với deep immutable.**  
-Mã khác vẫn có thể thay đổi trạng thái của object bên trong. **Sửa:** dùng phần tử bất biến hoặc deep copy có chủ đích.
+**Error 5 — Assuming `unmodifiable` means deeply immutable.**  
+Other code can still mutate the state of objects inside. **Fix:** use immutable elements or intentional deep copies.
 
-**Lỗi 6 — Dựa vào thứ tự duyệt `Set.of`/`Map.of`.**  
-Thứ tự là unspecified. **Sửa:** sắp xếp trước khi hiển thị/so sánh theo vị trí, hoặc chọn một kiểu có hợp đồng thứ tự phù hợp.
+**Error 6 — Relying on iteration order of `Set.of`/`Map.of`.**  
+Order is unspecified. **Fix:** sort before displaying/comparing by position, or choose a type with an appropriate ordering contract.
 
-**Lỗi 7 — Nhầm `List.copyOf` với `Collections.unmodifiableList`.**  
-Một cách tạo kết quả cấu trúc không thay đổi theo sửa nguồn; cách kia là view được backing bởi nguồn. **Sửa:** chọn đúng API cho snapshot hoặc view.
+**Error 7 — Confusing `List.copyOf` with `Collections.unmodifiableList`.**  
+One creates a structural result unaffected by source edits; the other is a view backed by the source. **Fix:** pick the right API for snapshot vs. view.
 
-**Lỗi 8 — Nhầm `var` với kiểu triển khai thật.**  
-`var list = List.of(...)` có kiểu tĩnh `List<E>`, không khiến trình biên dịch suy ra lớp private của JDK. **Sửa:** phân biệt kiểu tĩnh biểu thức với lớp runtime.
+**Error 8 — Confusing `var` with the actual implementation type.**  
+`var list = List.of(...)` has static type `List<E>`, and does not make the compiler infer a private JDK class. **Fix:** distinguish an expression's static type from its runtime class.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** Hai lời gọi `List.of("A")` có bắt buộc trả hai object khác nhau không?  
-**Đáp án:** Không. Factory có thể tạo mới hoặc tái sử dụng object. Không dùng `==` để dự đoán kết quả theo hợp đồng API.
+**Question 1.** Must two calls to `List.of("A")` return two distinct objects?  
+**Answer:** No. The factory may create a new object or reuse one. Do not use `==` to predict outcomes under the API contract.
 
-**Câu 2.** Tại sao `List.of("A", "B")` có thể dùng an toàn với `get(0)` nhưng không nên ép kiểu sang `ArrayList`?  
-**Đáp án:** `get(0)` thuộc hợp đồng của `List`, thứ tự danh sách được bảo đảm; lớp triển khai cụ thể không được API hứa hẹn.
+**Question 2.** Why can `List.of("A", "B")` be safely used with `get(0)` yet should not be cast to `ArrayList`?  
+**Answer:** `get(0)` belongs to the `List` contract, and list order is guaranteed; a concrete implementation class is not promised by the API.
 
-**Câu 3.** `var items = List.copyOf(source);` có bảo đảm `items != source` không?  
-**Đáp án:** Không. `copyOf` có thể tái sử dụng đầu vào đã không sửa được. Bảo đảm quan trọng là kết quả không sửa được và thay đổi cấu trúc nguồn sau đó không làm kết quả đổi theo.
+**Question 3.** Does `var items = List.copyOf(source);` guarantee `items != source`?  
+**Answer:** No. `copyOf` may reuse an already unmodifiable input. The key guarantee is that the result is unmodifiable and subsequent structural changes to the source do not alter the result.
 
-**Câu 4.** Vì sao `Collections.unmodifiableList(source)` vẫn có thể thay đổi nội dung nhìn thấy?  
-**Đáp án:** Nó là một view được backing bởi nguồn. Người khác thay đổi `source` thì view quan sát được những thay đổi đó.
+**Question 4.** Why can `Collections.unmodifiableList(source)` still change its visible contents?  
+**Answer:** It is a view backed by the source. When someone else modifies `source`, the view observes those changes.
 
-**Câu 5.** `Set.of("B", "A")` có bắt buộc duyệt theo thứ tự `B` rồi `A` không?  
-**Đáp án:** Không. Thứ tự duyệt của set được tạo bằng `Set.of` không được đặc tả.
+**Question 5.** Must `Set.of("B", "A")` iterate in the order `B` then `A`?  
+**Answer:** No. The iteration order of a set created by `Set.of` is unspecified.
 
-**Câu 6.** Một `List.of(note)` có bất biến hoàn toàn nếu `note` là object mutable không?  
-**Đáp án:** Không. Ta không thay thế hay xóa phần tử bằng API `List` được, nhưng vẫn có thể thay đổi trạng thái object `note` nếu còn reference và thiết kế cho phép.
+**Question 6.** Is `List.of(note)` completely immutable if `note` is a mutable object?  
+**Answer:** No. You cannot replace or remove the element via the `List` API, yet the state of the `note` object can still change if a reference remains and the design allows it.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-1. `List.of`, `Set.of` và `Map.of` là factory tạo **unmodifiable collection**; các phương thức `copyOf` tương ứng có từ Java 10.
-2. **Lớp triển khai và identity của kết quả không được bảo đảm.** Factory có thể tái sử dụng instance hoặc chọn lớp nội bộ theo cách tối ưu.
-3. Những collection này là **value-based**: so sánh nội dung bằng `equals`/`hashCode`, không dựa vào `==`, identity hash code hay synchronization trên chính object.
-4. `List` bảo đảm thứ tự phần tử; `Set.of`/`Map.of` **không bảo đảm thứ tự duyệt**. Các quy tắc `null` và phần tử/khóa trùng cũng khác nhau theo loại.
-5. `copyOf` tạo kết quả unmodifiable có cấu trúc không đổi theo sửa nguồn; `Collections.unmodifiableList` là view phản ánh sửa nguồn.
-6. **Unmodifiable không tự động là deep immutable.** Phần tử/khóa/giá trị mutable đòi hỏi thiết kế riêng.
-7. `var` suy ra kiểu tĩnh từ biểu thức, thường là `List<E>`/`Set<E>`/`Map<K,V>`, chứ không làm lộ class private của JDK.
+1. `List.of`, `Set.of`, and `Map.of` are factories creating **unmodifiable collections**; the corresponding `copyOf` methods arrived in Java 10.
+2. **The implementation class and identity of results are not guaranteed.** Factories may reuse instances or select internal classes for optimization.
+3. These collections are **value-based**: compare content with `equals`/`hashCode`; do not rely on `==`, identity hash codes, or synchronization on the object itself.
+4. `List` guarantees element order; `Set.of`/`Map.of` **do not guarantee iteration order**. Rules for `null` and duplicate elements/keys also differ by type.
+5. `copyOf` creates an unmodifiable result whose structure does not change with source edits; `Collections.unmodifiableList` is a view reflecting source edits.
+6. **Unmodifiable is not automatically deeply immutable.** Mutable elements/keys/values require separate design.
+7. `var` infers the static type from the expression—typically `List<E>`/`Set<E>`/`Map<K,V>`—rather than exposing private JDK classes.
 
-## Tài liệu chính thức còn áp dụng
+## Current Official Documentation
 
-- Java SE 26 — `List`: mục *Unmodifiable Lists*, `of` và `copyOf`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html
-- Java SE 26 — `Set`: mục *Unmodifiable Sets*, `of` và `copyOf`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html
-- Java SE 26 — `Map`: mục *Unmodifiable Maps*, `of`, `ofEntries` và `copyOf`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
-- Java SE 25 — `Collections`: `unmodifiableList` là view được backing bởi list nguồn: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html
-- Java SE 25 — `Collection`: *Unmodifiable Collections* và giới hạn bất biến sâu: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html
+- Java SE 26 — `List`: *Unmodifiable Lists* section, `of` and `copyOf`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html
+- Java SE 26 — `Set`: *Unmodifiable Sets* section, `of` and `copyOf`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html
+- Java SE 26 — `Map`: *Unmodifiable Maps* section, `of`, `ofEntries`, and `copyOf`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html
+- Java SE 25 — `Collections`: `unmodifiableList` as a view backed by the source list: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html
+- Java SE 25 — `Collection`: *Unmodifiable Collections* and deep immutability limits: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collection.html
 - OpenJDK JEP 269 — Convenience Factory Methods for Collections: https://openjdk.org/jeps/269
 - OpenJDK JEP 286 — Local-Variable Type Inference: https://openjdk.org/jeps/286

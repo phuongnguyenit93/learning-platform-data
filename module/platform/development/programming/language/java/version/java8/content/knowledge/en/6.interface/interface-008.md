@@ -1,20 +1,20 @@
-# Giới hạn đối với phương thức của Object trong Java interface
+# Restrictions on Object Methods in Java Interfaces
 
-Interface trong Java mô tả hợp đồng mà lớp triển khai phải hỗ trợ. Từ Java 8, interface có thể cung cấp implementation mặc định bằng phương thức `default`. Tuy vậy, **interface không được dùng `default` để ghi đè (override-equivalent) một phương thức không `private` của `java.lang.Object`**. Đây là giới hạn của ngôn ngữ Java, vẫn còn áp dụng trên các JDK hiện đại.
+An interface in Java describes a contract that implementing classes must support. Since Java 8, interfaces can supply default implementations via `default` methods. However, **an interface cannot use `default` to override (with an override-equivalent signature) a non-`private` method of `java.lang.Object`**. This is a Java language restriction that still applies in modern JDKs.
 
-Ba phương thức thường liên quan nhất là:
+The three methods most frequently involved are:
 
-- `public String toString()` — biểu diễn đối tượng dưới dạng chuỗi.
-- `public boolean equals(Object other)` — xác định quy tắc bằng nhau của hai đối tượng.
-- `public int hashCode()` — tính mã băm dùng với các cấu trúc như `HashMap` hoặc `HashSet`.
+- `public String toString()` — returns a string representation of the object.
+- `public boolean equals(Object other)` — defines the equality rule between two objects.
+- `public int hashCode()` — computes the hash code used by structures such as `HashMap` or `HashSet`.
 
-**Điểm dễ nhầm:** interface **không thể cung cấp `default toString()`, `default equals(Object)`, `default hashCode()`**, nhưng vẫn có thể **khai báo lại các chữ ký `public abstract` tương ứng**. Những khai báo abstract tương đương phương thức public của `Object` cũng **không được tính thành phương thức trừu tượng độc lập** khi xác định một interface có phải functional interface hay không.
+**Common point of confusion:** an interface **cannot provide `default toString()`, `default equals(Object)`, or `default hashCode()`**, yet it can **redeclare the corresponding `public abstract` signatures**. Abstract declarations override-equivalent to public methods of `Object` are also **not counted as separate abstract methods** when determining whether an interface is a functional interface.
 
-Bài này tập trung vào luật của interface, lý do tồn tại giới hạn, cách viết hợp lệ, tương tác với functional interface, hợp đồng `equals`/`hashCode`, trường hợp overload dễ sai và cách thiết kế API đang phù hợp với Java hiện nay.
+This article focuses on interface rules, why the restriction exists, valid usage, interaction with functional interfaces, the `equals`/`hashCode` contract, error-prone overload cases, and API design practices suitable for modern Java.
 
-## 1. Vì sao `Object` đặc biệt đối với interface?
+## 1. Why Is `Object` Special to Interfaces?
 
-Mọi lớp Java thông thường kế thừa từ `Object` trực tiếp hoặc gián tiếp. Các phương thức public của `Object` là nền tảng chung của các đối tượng:
+Every ordinary Java class inherits from `Object` directly or indirectly. The public methods of `Object` form the shared foundation of all objects:
 
 ```java
 Object value = new Object();
@@ -24,79 +24,79 @@ boolean sameObject = value.equals(value);
 int hash = value.hashCode();
 ```
 
-Trong hệ thống lớp, implementation của `Object` hoặc implementation override từ một superclass/lớp cụ thể đã xác định hành vi cho các phương thức này. Do đó, khi một lớp `implements` interface, không thể đơn giản coi interface là nơi cung cấp bản `default` thay cho `Object`.
+In the class system, `Object`'s implementation or an overridden implementation from a superclass/concrete class already defines behavior for these methods. Thus, when a class `implements` an interface, the interface cannot simply act as a source of a `default` replacing `Object`.
 
-Theo quy tắc JLS về khai báo phương thức của interface:
+According to the JLS rule on interface method declarations:
 
-> Một `default` method có chữ ký *override-equivalent* với một phương thức **không `private`** của `Object` là lỗi biên dịch.
+> A `default` method whose signature is *override-equivalent* to a **non-`private`** method of `Object` is a compile-time error.
 
-Lệnh cấm này **không chỉ dựa trên tên** mà dựa trên chữ ký theo quy tắc override-equivalent của Java. Ví dụ `equals(Object)` và `equals(String)` **khác danh sách tham số**, nên chúng không cùng chữ ký override. Nhưng việc khai báo overload `equals(String)` dù có thể hợp lệ lại dễ làm người dùng nhầm với `Object.equals(Object)`; xem mục 7.
+This prohibition is **not based purely on name** but on signature under Java's override-equivalent rules. For example, `equals(Object)` and `equals(String)` **differ in parameter list**, so they do not have override-equivalent signatures. Still, declaring an overload `equals(String)`, while potentially valid syntax, easily confuses users with `Object.equals(Object)`; see Section 7.
 
-### 1.1. Phương thức public thường gặp
+### 1.1. Common Public Methods
 
-| Phương thức của `Object` | Chức năng chính | Interface có được cung cấp `default` tương đương? |
+| `Object` method | Primary purpose | Can an interface provide an equivalent `default`? |
 | --- | --- | --- |
-| `String toString()` | Biểu diễn chuỗi | **Không** |
-| `boolean equals(Object obj)` | Kiểm tra bằng nhau | **Không** |
-| `int hashCode()` | Giá trị băm | **Không** |
+| `String toString()` | String representation | **No** |
+| `boolean equals(Object obj)` | Equality check | **No** |
+| `int hashCode()` | Hash value | **No** |
 
-`Object` còn có những phương thức khác với ràng buộc riêng, bao gồm các phương thức `final`. Không cần liệt kê hoặc dùng các API quản lý vòng đời đối tượng lỗi thời để hiểu quy tắc trên. Đặc biệt, việc interface không được khai báo default tương đương `Object` là một **luật ngôn ngữ**, không phải do thiếu annotation hoặc lỗi trong một IDE.
+`Object` also has other methods with their own constraints, including `final` methods. You do not need to list or use obsolete object-lifecycle APIs to understand this rule. In particular, forbidding interfaces from declaring defaults equivalent to `Object` is a **language rule**, not a missing annotation or an IDE bug.
 
-## 2. Những khai báo `default` không hợp lệ
+## 2. Invalid `default` Declarations
 
 ### 2.1. `default toString()`
 
-Ví dụ cố ý **không biên dịch**:
+Example that **intentionally fails to compile**:
 
 ```java
 interface TextView {
-    // KHÔNG HỢP LỆ nếu bỏ comment:
+    // INVALID if uncommented:
     // default String toString() {
     //     return "from interface";
     // }
 }
 ```
 
-Lỗi không biến mất khi thêm `@Override` hoặc khai báo lớp triển khai. Nếu bỏ các dấu comment ở trên, compiler phát hiện `default toString()` có chữ ký tương đương `Object.toString()`.
+The error does not disappear if you add `@Override` or declare an implementing class. Uncommenting the lines above causes the compiler to catch `default toString()` having a signature equivalent to `Object.toString()`.
 
 ### 2.2. `default equals(Object)`
 
 ```java
 interface SameValue {
-    // KHÔNG HỢP LỆ nếu bỏ comment:
+    // INVALID if uncommented:
     // default boolean equals(Object other) {
     //     return this == other;
     // }
 }
 ```
 
-Phương thức `Object.equals(Object)` là phương thức instance public. Interface không được đưa implementation mặc định cùng chữ ký vào hợp đồng.
+`Object.equals(Object)` is a public instance method. An interface may not inject a default implementation with the same signature into the contract.
 
 ### 2.3. `default hashCode()`
 
 ```java
 interface HasKey {
-    // KHÔNG HỢP LỆ nếu bỏ comment:
+    // INVALID if uncommented:
     // default int hashCode() {
     //     return 42;
     // }
 }
 ```
 
-Lỗi tương tự với `hashCode()`. Một phương thức hash mặc định trả số cố định không chỉ trái luật khai báo trong interface ở đây mà còn có thể làm suy giảm hiệu quả cấu trúc bảng băm; cách triển khai hash phải bám vào ngữ nghĩa equality của loại đối tượng.
+A similar error occurs with `hashCode()`. A default hash method returning a constant number not only violates interface declaration rules here, but can also degrade hash-table efficiency; hash implementations must align with the object type's equality semantics.
 
-### 2.4. Quy tắc không chỉ nói về ba tên trên
+### 2.4. The Rule Covers More Than Just Those Three Names
 
-Cần phân biệt hai ý:
+Distinguish two ideas:
 
-1. **Phạm vi luật:** `default` method trong interface không được *override-equivalent* với **bất kỳ phương thức không `private`** nào của `Object`.
-2. **Các ví dụ sử dụng thực tế:** `toString`, `equals(Object)` và `hashCode` là các trường hợp phổ biến để học và thiết kế API.
+1. **Rule scope:** a `default` method in an interface cannot be *override-equivalent* to **any non-`private` method** of `Object`.
+2. **Practical examples:** `toString`, `equals(Object)`, and `hashCode` are the common cases for learning and API design.
 
-Không suy rộng thành “mọi phương thức có tên `equals` đều bị cấm”. Java xác định overload/override theo **chữ ký**. Ngược lại, không được né luật bằng việc đổi kiểu trả về nhưng giữ tên và tham số: riêng kiểu trả về không tạo một overload hợp lệ.
+Do not overgeneralize to "any method named `equals` is forbidden." Java evaluates overloading/overriding by **signature**. Conversely, you cannot dodge the rule by changing the return type while keeping the name and parameters: return type alone does not create a valid overload.
 
-## 3. Interface vẫn có thể khai báo abstract phương thức của Object
+## 3. Interfaces Can Still Declare `Object` Methods as Abstract
 
-Điểm cốt lõi thứ hai: interface **có thể khai báo công khai, không có thân** những phương thức có chữ ký tương thích với các phương thức public của `Object`:
+The second key point: an interface **can publicly declare, without a body**, methods whose signatures match public methods of `Object`:
 
 ```java
 interface DescribedEntity {
@@ -113,13 +113,13 @@ interface DescribedEntity {
 }
 ```
 
-Đoạn này là **một interface hợp lệ**. Các khai báo trong interface không ghi `public abstract` nhưng, với phương thức abstract thông thường của interface, các modifier đó được ngầm hiểu. Các annotation `@Override` cũng hợp lệ ở đây: JLS cho phép dùng `@Override` trong interface khi phương thức tương ứng với một phương thức public của `Object`.
+This is a **valid interface**. The declarations omit `public abstract`, yet as ordinary abstract interface methods, those modifiers are implied. The `@Override` annotations are also valid here: the JLS permits `@Override` in an interface when the method corresponds to a public method of `Object`.
 
-Điều đó **không có nghĩa** rằng `DescribedEntity` đã cung cấp implementation cho `toString`, `equals` hay `hashCode`. Nó chỉ tái khai báo chữ ký trong giao diện. Implementation thực tế đến từ `Object`, superclass hoặc lớp triển khai.
+That **does not mean** `DescribedEntity` provides an implementation for `toString`, `equals`, or `hashCode`. It merely redeclares the signatures on the interface. The actual implementation comes from `Object`, a superclass, or the implementing class.
 
-### 3.1. Một lớp triển khai có bắt buộc override lại chúng?
+### 3.1. Is an Implementing Class Forced to Override Them?
 
-Không, **việc khai báo lại abstract `equals(Object)`, `hashCode()` và `toString()` trong interface không tự buộc một lớp concrete phải viết lại tất cả ba phương thức**. Các phương thức public kế thừa từ `Object` đã đáp ứng được chữ ký theo cơ chế của Java.
+No, **abstractly redeclaring `equals(Object)`, `hashCode()`, and `toString()` in an interface does not automatically force a concrete class to write all three methods**. The public methods inherited from `Object` already satisfy those signatures under Java's mechanism.
 
 ```java
 interface Keyed {
@@ -141,13 +141,13 @@ class SimpleKey implements Keyed {
     public String key() {
         return value;
     }
-    // Không override equals, hashCode hoặc toString.
+    // Does not override equals, hashCode, or toString.
 }
 ```
 
-`SimpleKey` là lớp concrete hợp lệ. Nó tiếp tục sử dụng behavior do `Object` cung cấp cho ba phương thức. Theo implementation mặc định của `Object.equals`, hai instance `SimpleKey` khác nhau thường không bằng nhau dù có cùng `value`; chỉ khai báo lại `equals` ở interface **không biến so sánh thành value equality**.
+`SimpleKey` is a valid concrete class. It continues using the behavior provided by `Object` for those three methods. Under `Object.equals`'s default implementation, two distinct `SimpleKey` instances will normally not be equal even with the same `value`; merely redeclaring `equals` on an interface **does not turn comparison into value equality**.
 
-### 3.2. Gọi thông qua biến kiểu interface
+### 3.2. Calling Through an Interface-Typed Variable
 
 ```java
 Keyed key = new SimpleKey("A");
@@ -157,15 +157,15 @@ int hash = key.hashCode();
 String text = key.toString();
 ```
 
-Cả ba lời gọi đều hợp lệ. Kiểu biến là interface không khiến Java gọi một default implementation từ interface — **không có default như vậy**. Java sử dụng hành vi instance của lớp thực tế hoặc chuỗi superclass theo luật dispatch.
+All three calls are valid. Having an interface-typed variable does not cause Java to invoke a default implementation from the interface — **no such default exists**. Java uses the instance behavior of the concrete class or superclass chain under dispatch rules.
 
-Không nên dựa vào giá trị số `hash` hay định dạng chuỗi của `Object.toString()` để viết test chính xác, vì chúng không phải định dạng nghiệp vụ ổn định. Kiểm tra các hợp đồng liên quan thay vì cố đoán chuỗi đại diện cho đối tượng.
+Do not rely on the numeric value of `hash` or the string format of `Object.toString()` to write exact tests, as they are not stable business formats. Test the relevant contracts rather than trying to predict default object string representations.
 
-## 4. Ảnh hưởng đến functional interface và lambda
+## 4. Impact on Functional Interfaces and Lambdas
 
-Java định nghĩa functional interface bằng các phương thức trừu tượng thực sự tham gia vào một **single abstract method (SAM)**. Những phương thức abstract có chữ ký tương ứng với phương thức **public instance** của `Object` được bỏ qua khi xét SAM.
+Java defines a functional interface by the abstract methods that genuinely participate in a **single abstract method (SAM)**. Abstract methods whose signatures correspond to **public instance** methods of `Object` are excluded when checking the SAM.
 
-Ví dụ quan trọng:
+Important example:
 
 ```java
 @FunctionalInterface
@@ -178,28 +178,28 @@ interface TextProcessor {
 }
 ```
 
-`TextProcessor` **vẫn là một functional interface** vì `process(String)` là phương thức trừu tượng có ý nghĩa chức năng duy nhất; các khai báo còn lại tương đương với public instance methods của `Object` không tính là các SAM bổ sung.
+`TextProcessor` **remains a functional interface** because `process(String)` is the sole abstract method with functional meaning; the remaining declarations correspond to public instance methods of `Object` and do not count as additional SAMs.
 
-Do đó:
+Therefore:
 
 ```java
 TextProcessor trim = String::trim;
 String result = trim.process("  Java  "); // "Java"
 ```
 
-Đoạn dùng method reference Java 8 có thể biên dịch trong ngữ cảnh có `TextProcessor`. Lambda cũng hợp lệ:
+This Java 8 method-reference snippet compiles in contexts where `TextProcessor` is available. Lambdas are also valid:
 
 ```java
 TextProcessor upper =
         text -> text.toUpperCase(java.util.Locale.ROOT);
 ```
 
-Không cần tạo thêm interface khác chỉ vì muốn đề cập `equals`/`hashCode`/`toString`. Tuy nhiên, với một API đơn thuần biến đổi chuỗi, `Function<String,String>` chuẩn có thể đủ; không phải interface nào cũng nên tự khai báo thêm ba phương thức `Object`.
+There is no need to create another interface merely for mentioning `equals`/`hashCode`/`toString`. However, for an API that simply transforms strings, standard `Function<String,String>` may suffice; not every interface needs to declare those three `Object` methods itself.
 
-### 4.1. Nếu chỉ khai báo phương thức Object thì không phải functional interface
+### 4.1. Declaring Only `Object` Methods Does Not Make a Functional Interface
 
 ```java
-// KHÔNG HỢP LỆ khi dùng @FunctionalInterface:
+// INVALID when using @FunctionalInterface:
 @FunctionalInterface
 interface OnlyObjectMethods {
     boolean equals(Object other);
@@ -208,13 +208,13 @@ interface OnlyObjectMethods {
 }
 ```
 
-Ở đây **không có** phương thức abstract độc lập để làm SAM, nên annotation `@FunctionalInterface` gây lỗi biên dịch. Nếu bỏ annotation, `OnlyObjectMethods` có thể là một interface Java thông thường, nhưng vẫn **không có target SAM phù hợp để gán lambda**.
+Here there is **no** independent abstract method to act as the SAM, so the `@FunctionalInterface` annotation triggers a compile error. Without the annotation, `OnlyObjectMethods` can be an ordinary Java interface, yet still **has no SAM target suitable for assigning a lambda**.
 
-Tránh nhầm “được phép khai báo abstract phương thức Object” với “những khai báo đó tự động tạo functional interface”.
+Avoid confusing "allowed to abstractly declare `Object` methods" with "those declarations automatically create a functional interface."
 
-### 4.2. Phân biệt `equals(Object)` và `equals(String)` trong SAM
+### 4.2. Distinguishing `equals(Object)` and `equals(String)` in a SAM
 
-`boolean equals(String other)` **không override** `Object.equals(Object)` vì tham số khác nhau. Nếu interface khai báo nó, nó có thể là **một phương thức trừu tượng mới**:
+`boolean equals(String other)` **does not override** `Object.equals(Object)` because the parameter differs. If an interface declares it, it can act as **a new abstract method**:
 
 ```java
 @FunctionalInterface
@@ -223,9 +223,9 @@ interface StringMatcher {
 }
 ```
 
-Đây là ví dụ cú pháp có thể hợp lệ nhưng **không được khuyến nghị trong thiết kế API**: tên `equals` dễ khiến người dùng nghĩ tới hợp đồng equality của `Object`, trong khi đây là một overload nhận `String`.
+This is a syntactically valid example, yet **not recommended in API design**: the name `equals` easily leads users to think of `Object`'s equality contract, whereas this is an overload taking `String`.
 
-Một tên rõ hơn là:
+A clearer name is:
 
 ```java
 @FunctionalInterface
@@ -234,11 +234,11 @@ interface StringMatcher {
 }
 ```
 
-Hãy chọn tên phản ánh ý định nghiệp vụ, đồng thời tránh overload gây bẫy khi phân giải phương thức.
+Pick names reflecting business intent while avoiding overloads that create method-resolution traps.
 
-## 5. Cách thiết kế đúng khi muốn một mô tả mặc định
+## 5. The Right Design When You Want a Default Description
 
-Nhu cầu thật: “mọi đối tượng triển khai interface phải có một chuỗi mô tả nhất quán”. Ta **không thể** viết `default String toString()` trong interface. Nhưng có thể cung cấp một default method **khác chữ ký của `Object`**, rồi để lớp quyết định cách sử dụng.
+Real requirement: "every object implementing the interface should have a consistent descriptive string." You **cannot** write `default String toString()` in the interface. Instead, you can provide a default method **with a signature different from `Object`'s**, then let classes decide how to use it.
 
 ```java
 interface Displayable {
@@ -268,7 +268,7 @@ class Product implements Displayable {
 }
 ```
 
-`Displayable.description()` là default method hợp lệ: tên này không trùng một phương thức không `private` tương ứng của `Object`. `Product.toString()` là phương thức **lớp** và được override hợp lệ.
+`Displayable.description()` is a valid default method: this name does not collide with a non-`private` method of `Object`. `Product.toString()` is a **class** method and is validly overridden.
 
 ```java
 Product p = new Product("P01");
@@ -277,11 +277,11 @@ System.out.println(p.description()); // code=P01
 System.out.println(p);               // Product[code=P01]
 ```
 
-Ý tưởng ở đây là **chia trách nhiệm đúng chỗ**: interface cung cấp logic dùng chung khi có ý nghĩa, lớp triển khai chịu trách nhiệm trình bày `toString` cuối cùng. Nếu không muốn bắt tất cả implementation override `toString`, người gọi có thể sử dụng trực tiếp `description()` như một phần API.
+The idea here is **putting responsibilities in the right place**: the interface provides shared logic where meaningful, and the implementing class handles the final `toString` presentation. If you do not want to force every implementation to override `toString`, callers can use `description()` directly as part of the API.
 
-### 5.1. Có cần khai báo `toString()` abstract trên interface?
+### 5.1. Should `toString()` Be Declared Abstract on the Interface?
 
-Không nhất thiết. Tái khai báo:
+Not necessarily. Redeclaring:
 
 ```java
 interface Displayable {
@@ -291,42 +291,42 @@ interface Displayable {
 }
 ```
 
-là hợp lệ, nhưng không đảm bảo lớp triển khai có bản `toString` mang ý nghĩa nghiệp vụ: implementation mặc định từ `Object` vẫn đáp ứng chữ ký. Nếu muốn một chuỗi mô tả thực sự được ứng dụng định nghĩa, hãy tạo phương thức riêng như `displayText()`, `description()` hoặc `label()` và kiểm thử hợp đồng của nó.
+is valid, yet does not guarantee implementing classes have a business-meaningful `toString`: `Object`'s default implementation still satisfies the signature. If you want an application-defined descriptive string, create a dedicated method such as `displayText()`, `description()`, or `label()` and test its contract.
 
-### 5.2. Nếu muốn định nghĩa equality theo giá trị
+### 5.2. If You Want Value-Based Equality
 
-Không thể dùng default method trong interface để áp đặt `equals(Object)` hoặc `hashCode()`. Thay vào đó, có thể:
+You cannot use an interface default method to enforce `equals(Object)` or `hashCode()`. Instead, you can:
 
-- Viết `equals`/`hashCode` ở **lớp concrete**, sử dụng cùng những trường tạo nên identity/value semantics.
-- Đặt logic chung trong một phương thức tên khác nếu có ích, nhưng lớp vẫn phải override hai phương thức `Object` theo một hợp đồng nhất quán.
-- Với **kiểu dữ liệu giá trị** trên Java 16+, cân nhắc `record` khi đặc tính tự tạo `equals`, `hashCode` và `toString` theo các component của record phù hợp nhu cầu. `record` không có ở Java 8; đây là lựa chọn hiện đại có giới hạn phiên bản rõ ràng.
-- Xác định xem hệ thống muốn **reference identity** hay **value equality**: không phải mọi đối tượng đều cần override `equals`.
+- Write `equals`/`hashCode` in the **concrete class**, using the same fields that define identity/value semantics.
+- Put shared logic in a differently named method if helpful, while still having the class override both `Object` methods under a consistent contract.
+- For **value data types** in Java 16+, consider a `record` when auto-generated `equals`, `hashCode`, and `toString` based on record components fit the need. `record` does not exist in Java 8; this is a modern option with clear version boundaries.
+- Decide whether the system wants **reference identity** or **value equality**: not every object needs to override `equals`.
 
-Chỉ thay `equals` mà bỏ `hashCode` thường làm hỏng các cấu trúc băm. Đừng thiết kế interface tưởng như tự sửa được chuyện này bằng khai báo abstract phương thức của `Object`.
+Changing `equals` without `hashCode` commonly breaks hash-based structures. Do not design an interface thinking an abstract declaration of `Object` methods solves this automatically.
 
-## 6. Hợp đồng `equals` và `hashCode` vẫn do Object quy định
+## 6. `equals` and `hashCode` Contracts Remain Governed by `Object`
 
-Đây là lý do thực tế khiến việc override hai phương thức ở lớp phải được xem là một quyết định thiết kế nghiêm túc.
+This is the practical reason overriding both methods in a class must be treated as a serious design decision.
 
-### 6.1. Quy tắc quan trọng của `equals(Object)`
+### 6.1. Key Rules of `equals(Object)`
 
-Với đối tượng không null và khi so sánh trong cùng trạng thái ổn định:
+For non-null objects compared in a consistent state:
 
-1. **Reflexive:** `x.equals(x)` phải là `true`.
-2. **Symmetric:** `x.equals(y)` có kết quả giống `y.equals(x)`.
-3. **Transitive:** nếu `x.equals(y)` và `y.equals(z)` đều đúng, thì `x.equals(z)` cũng phải đúng.
-4. **Consistent:** khi thông tin dùng để so sánh không thay đổi, kết quả các lần gọi nên nhất quán.
-5. **Non-null:** `x.equals(null)` phải là `false`.
+1. **Reflexive:** `x.equals(x)` must be `true`.
+2. **Symmetric:** `x.equals(y)` gives the same result as `y.equals(x)`.
+3. **Transitive:** if `x.equals(y)` and `y.equals(z)` are both true, then `x.equals(z)` must also be true.
+4. **Consistent:** while comparison data does not change, repeated calls should produce consistent results.
+5. **Non-null:** `x.equals(null)` must be `false`.
 
-Với dữ liệu giá trị, chỉ nên so sánh các trường thuộc định nghĩa equality. Không lấy thông tin biến động không liên quan làm thành phần so sánh một cách tùy tiện.
+For value data, compare only fields belonging to the equality definition. Do not arbitrarily include unrelated volatile data in equality comparisons.
 
-### 6.2. Quy tắc quan trọng của `hashCode()`
+### 6.2. Key Rules of `hashCode()`
 
-- Nếu `x.equals(y)` là `true`, thì `x.hashCode() == y.hashCode()` **phải đúng**.
-- Hai đối tượng không bằng nhau **vẫn có thể** trùng hash code; hash collision không tự động có nghĩa là hai đối tượng bằng nhau.
-- Hash code nên ổn định khi các thuộc tính tham gia equality không đổi, đặc biệt khi đối tượng đang làm khóa trong `HashMap` hoặc phần tử của `HashSet`.
+- If `x.equals(y)` is `true`, then `x.hashCode() == y.hashCode()` **must hold**.
+- Two unequal objects **may still** share a hash code; a hash collision does not imply two objects are equal.
+- The hash code should remain stable while fields participating in equality do not change, especially when the object serves as a key in `HashMap` or an element of `HashSet`.
 
-Ví dụ một lớp giá trị nhỏ:
+Example of a small value class:
 
 ```java
 import java.util.Objects;
@@ -362,11 +362,11 @@ final class CustomerId {
 }
 ```
 
-Đây là **định nghĩa lớp minh họa**, không phải chương trình có `main`. Nó tương thích Java 8+. `CustomerId` là `final` và `value` là `final`, giúp giữ equality ổn định theo giá trị `String` không đổi. Có thể dùng `Objects.hash(value)`, nhưng khi chỉ có một `String` thì `value.hashCode()` thể hiện đủ quy tắc và tránh một số chi phí không cần thiết.
+This is an **illustrative class definition**, not a program with `main`. It is Java 8+ compatible. `CustomerId` is `final` and `value` is `final`, keeping equality stable around an immutable `String` value. `Objects.hash(value)` could be used, though with a single `String`, `value.hashCode()` expresses the rule cleanly and avoids minor overhead.
 
-### 6.3. Hệ quả với `HashSet` và `HashMap`
+### 6.3. Consequences for `HashSet` and `HashMap`
 
-Với hai `CustomerId("A")` riêng biệt:
+With two distinct `CustomerId("A")` objects:
 
 ```java
 CustomerId a = new CustomerId("A");
@@ -376,13 +376,13 @@ boolean equal = a.equals(b); // true
 boolean equalHash = a.hashCode() == b.hashCode(); // true
 ```
 
-`HashSet` sẽ coi `a` và `b` là phần tử trùng nhau theo `equals`/`hashCode`. Nếu không override đúng hai phương thức, các đối tượng giá trị trông giống nhau có thể được tính là các phần tử khác nhau; điều đó có thể đúng hoặc sai tùy mô hình nghiệp vụ.
+`HashSet` will treat `a` and `b` as duplicate elements according to `equals`/`hashCode`. Without properly overriding both methods, value objects that look alike would be treated as distinct elements; whether that is right or wrong depends on the domain model.
 
-Không thay đổi các trường dùng trong `hashCode` của một đối tượng sau khi đưa nó vào collection băm. Nếu cần object mutable, thiết kế key bất biến riêng thường an toàn hơn.
+Do not mutate fields used in an object's `hashCode` after inserting it into a hash collection. When mutable objects are needed, designing a separate immutable key is usually safer.
 
-## 7. Lỗi dễ mắc: overload `equals` thay vì override
+## 7. Common Mistake: Overloading `equals` Instead of Overriding
 
-Giả sử lập trình viên viết:
+Suppose a programmer writes:
 
 ```java
 class BadCustomerId {
@@ -398,33 +398,33 @@ class BadCustomerId {
 }
 ```
 
-Phương thức `equals(BadCustomerId)` **không override `equals(Object)`**. Nó là overload mới. Khi so sánh qua biến kiểu `Object` hoặc khi collection gọi `equals(Object)`, Java vẫn dùng implementation khác (mặc định của `Object` trong trường hợp này).
+The method `equals(BadCustomerId)` **does not override `equals(Object)`**. It is a new overload. When comparing through an `Object`-typed variable or when a collection invokes `equals(Object)`, Java still uses a different implementation (`Object`'s default in this case).
 
 ```java
 BadCustomerId a = new BadCustomerId("A");
 BadCustomerId b = new BadCustomerId("A");
 
-boolean direct = a.equals(b);          // true (gọi overload)
+boolean direct = a.equals(b);          // true (calls overload)
 boolean throughObject = ((Object) a)
-        .equals(b);                    // false (gọi Object.equals)
+        .equals(b);                    // false (calls Object.equals)
 ```
 
-Đây là ví dụ minh họa cụ thể vì sao chỉ nhìn `a.equals(b)` có thể che một lỗi thiết kế value equality. Một cách phòng lỗi:
+This concretely demonstrates why checking only `a.equals(b)` can hide a value-equality bug. One way to prevent this mistake:
 
 ```java
 @Override
 public boolean equals(Object other) {
-    // So sánh với đúng hợp đồng của Object.
+    // Compare according to Object's exact contract.
 }
 ```
 
-Annotation `@Override` sẽ làm compiler báo lỗi nếu bạn vô tình dùng `equals(BadCustomerId)` khi nghĩ mình đang override `Object.equals`. Cũng cần override `hashCode()` nhất quán.
+The `@Override` annotation makes the compiler fail if you accidentally write `equals(BadCustomerId)` thinking you are overriding `Object.equals`. You must also override `hashCode()` consistently.
 
-**Quy tắc liên quan tới interface:** một default overload `equals(SomeType)` có thể không trùng chữ ký `Object.equals(Object)`, nhưng đặt tên như vậy dễ làm tăng nhầm lẫn. Nên dùng tên nghiệp vụ như `sameAccountAs`, `matchesCode`, `hasSameValue` khi không có ý định override chính xác `equals(Object)`.
+**Interface-related rule:** a default overload `equals(SomeType)` may not collide with `Object.equals(Object)`'s signature, yet choosing that name increases confusion. Use domain names like `sameAccountAs`, `matchesCode`, or `hasSameValue` when you do not intend to override `equals(Object)` precisely.
 
-## 8. `@Override` trên interface và trên lớp có ý nghĩa gì?
+## 8. What Does `@Override` Mean on Interfaces vs. Classes?
 
-### 8.1. Interface dùng `@Override` với abstract `Object` method
+### 8.1. Interfaces Using `@Override` on Abstract `Object` Methods
 
 ```java
 interface PublicObjectContracts {
@@ -439,9 +439,9 @@ interface PublicObjectContracts {
 }
 ```
 
-Các khai báo này hợp lệ theo JLS. Chúng không phải default implementation. Chúng cũng không đồng nghĩa rằng interface này là functional interface; không có phương thức abstract **khác** `Object` để đóng vai trò SAM.
+These declarations are valid under the JLS. They are not default implementations. Nor do they mean this interface is a functional interface; there is no abstract method **other than** `Object` methods to act as a SAM.
 
-### 8.2. Lớp dùng `@Override` khi triển khai hành vi
+### 8.2. Classes Using `@Override` When Implementing Behavior
 
 ```java
 final class ProductCode {
@@ -458,21 +458,21 @@ final class ProductCode {
 }
 ```
 
-Đây là nơi hợp lệ để tùy biến `toString`, vì lớp có thể override implementation kế thừa từ `Object`. Nếu một interface có default method tên `description()`, lớp còn có thể gọi nó bên trong `toString()`.
+This is the proper place to customize `toString`, because a class can override the implementation inherited from `Object`. If an interface has a default method named `description()`, the class can also call it inside `toString()`.
 
-Không thể thay một phương thức `Object` bằng `private` hoặc `static` cùng chữ ký ở lớp theo ý muốn: quy tắc override/hiding và mức truy cập của Java vẫn phải thỏa mãn.
+You cannot arbitrarily replace an `Object` method with a `private` or `static` method of the same signature in a class: Java's overriding/hiding and access visibility rules must still be obeyed.
 
-## 9. Chương trình Java hoàn chỉnh và stdout xác định
+## 9. Complete Java Program and Deterministic Stdout
 
-Chương trình sau minh họa đồng thời các điểm:
+The following program simultaneously illustrates these points:
 
-- Interface được khai báo abstract `toString`, `equals`, `hashCode` nhưng không cung cấp default.
-- Functional interface có SAM thực sự vẫn dùng được lambda/method reference dù chứa những khai báo abstract tương ứng với `Object`.
-- Lớp có thể dùng default method với **tên riêng** để tạo mô tả, sau đó override `toString` ở cấp lớp.
-- Một lớp khác không override các phương thức `Object` vẫn hợp lệ nhưng giữ reference equality mặc định.
-- Lớp giá trị override `equals`/`hashCode` nhất quán, nên `HashSet` nhận diện hai giá trị bằng nhau.
+- An interface can abstractly declare `toString`, `equals`, and `hashCode` without providing defaults.
+- A functional interface with a real SAM still accepts lambdas/method references even when containing abstract declarations matching `Object`.
+- A class can use a default method with a **distinct name** to build a description, then override `toString` at the class level.
+- Another class that does not override `Object` methods remains valid while keeping default reference equality.
+- A value class overrides `equals`/`hashCode` consistently, so `HashSet` recognizes two equal values.
 
-Tạo file **`ObjectMethodLimitsDemo.java`**:
+Create the file **`ObjectMethodLimitsDemo.java`**:
 
 ```java
 import java.util.HashSet;
@@ -546,7 +546,7 @@ public class ObjectMethodLimitsDemo {
             return code;
         }
 
-        // Object.toString() và Object.equals(Object) vẫn được kế thừa.
+        // Object.toString() and Object.equals(Object) remain inherited.
     }
 
     public static void main(String[] args) {
@@ -583,14 +583,14 @@ public class ObjectMethodLimitsDemo {
 }
 ```
 
-Lệnh chạy (JDK 17+; mã chỉ dùng cú pháp/API tương thích Java 8):
+Run commands (JDK 17+; code uses only Java 8–compatible syntax/APIs):
 
 ```bash
 javac ObjectMethodLimitsDemo.java
 java ObjectMethodLimitsDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Process: Java
@@ -606,20 +606,20 @@ Object identity: false
 Object self: true
 ```
 
-Giải thích:
+Explanation:
 
-1. `TextProcessor` là functional interface thật: `process` là SAM, còn các chữ ký public `Object` không được tính thêm. `String::trim` cung cấp implementation cho `process`, trả `Java`.
-2. `trim.equals(trim)` có kết quả `true` theo hợp đồng reflexive của `equals` trên đối tượng không null. Không in `trim.toString()` vì representation cụ thể của đối tượng lambda không phải định dạng nghiệp vụ ổn định.
-3. `Item` triển khai `description()` bằng default của interface nhưng **lớp tự override `toString()`** để in `Item[code=A]`.
-4. Hai `Item` có code `"A"` bằng nhau theo `equals` và tạo cùng `hashCode`. `Item("B")` khác, nên `HashSet` chỉ chứa hai giá trị riêng biệt.
-5. Biến `view` kiểu `Described` vẫn gọi implementation `Item.toString()`. Ép kiểu hay sử dụng interface không làm thay đổi nơi implementation đến từ.
-6. Hai `Basic` khác object dù cùng `code`, nên `Object.equals` theo reference identity cho `false`; tự so sánh cùng object cho `true`.
+1. `TextProcessor` is a true functional interface: `process` is the SAM, while the public `Object` signatures are not counted additionally. `String::trim` supplies the implementation for `process`, returning `Java`.
+2. `trim.equals(trim)` evaluates to `true` per the reflexive contract of `equals` on non-null objects. `trim.toString()` is omitted because the concrete representation of a lambda object is not a stable business format.
+3. `Item` implements `description()` via the interface's default yet **the class overrides `toString()`** to print `Item[code=A]`.
+4. Two `Item` instances with code `"A"` are equal by `equals` and yield the same `hashCode`. `Item("B")` differs, so `HashSet` holds only two distinct entries.
+5. Variable `view` of type `Described` still calls `Item.toString()`. Casting or using an interface view does not alter where the implementation comes from.
+6. Two `Basic` instances are distinct objects despite having the same `code`, so `Object.equals` using reference identity returns `false`; comparing an object to itself returns `true`.
 
-Ví dụ cố ý không in giá trị hash code cụ thể hoặc chuỗi mặc định `Object.toString`, vì những chi tiết này không nên trở thành giả định trong chương trình.
+The example deliberately avoids printing specific hash codes or default `Object.toString` strings, because those details should not become assumptions in programs.
 
-## 10. Tương tác với `record`, interface và Java hiện đại
+## 10. Interaction with `record`, Interfaces, and Modern Java
 
-Kể từ **Java 16**, `record` là một lựa chọn ổn định cho một số kiểu dữ liệu dạng giá trị. Record tự cung cấp các phương thức `equals`, `hashCode` và `toString` dựa trên component của record, đồng thời có thể triển khai interface.
+Since **Java 16**, `record` is a stable choice for certain value-carrier data types. A record automatically supplies `equals`, `hashCode`, and `toString` based on its components, and can implement interfaces.
 
 ```java
 interface HasCode {
@@ -635,52 +635,52 @@ record ProductCode(String code) implements HasCode {
 }
 ```
 
-Đoạn này là minh họa dùng record **Java 16+**, không tương thích cú pháp với Java 8. `ProductCode` có accessor `code()` đáp ứng `HasCode.code()`, đồng thời có `Object` methods được sinh tự động theo quy tắc record.
+This snippet illustrates a **Java 16+** `record` and is not syntactically compatible with Java 8. `ProductCode` has an accessor `code()` fulfilling `HasCode.code()`, along with auto-generated `Object` methods per record rules.
 
-Nếu muốn quy tắc hiển thị không phụ thuộc định dạng `toString` do compiler sinh, người dùng API vẫn có thể gọi `description()`. Với dự án phải biên dịch ở mức Java 8, dùng một lớp bất biến thông thường và override các phương thức theo hợp đồng. Không sử dụng record trong chương trình Java 8-compatible ở mục 9.
+If you want display rules independent of the compiler-generated `toString` format, API consumers can still call `description()`. For projects that must compile at Java 8 source level, use an ordinary immutable class and override methods per contract. Do not use `record` in the Java 8–compatible program in Section 9.
 
-## 11. Checklist thiết kế interface liên quan Object
+## 11. Design Checklist for Interfaces Involving `Object`
 
-| Câu hỏi | Cách xử lý phù hợp |
+| Question | Appropriate approach |
 | --- | --- |
-| Muốn viết `default String toString()` trong interface? | **Không**; dùng tên default method khác hoặc override tại lớp |
-| Muốn viết `default boolean equals(Object)`? | **Không**; đặt quy tắc equality ở lớp/kiểu giá trị |
-| Muốn viết `default int hashCode()`? | **Không**; hash phải đi cùng equality ở lớp |
-| Muốn interface chỉ tuyên bố `String toString()`? | Được, nếu là khai báo abstract hợp lệ; không cung cấp phần thân |
-| Có cần tự viết `toString` ở mỗi lớp implements? | Không bắt buộc, vì `Object` cung cấp implementation; nhưng có thể cần để đáp ứng ý nghĩa nghiệp vụ |
-| Interface có `apply(T)` và khai báo thêm abstract `equals/hashCode/toString`? | Vẫn có thể là functional interface vì các chữ ký public `Object` không được tính vào SAM |
-| Interface chỉ khai báo lại `equals/hashCode/toString`? | Không tạo ra SAM đủ để gán lambda |
-| Một lớp muốn so sánh bằng giá trị? | Override `equals(Object)` và `hashCode()` nhất quán; cân nhắc kiểu dữ liệu bất biến |
-| Một lớp chỉ viết `equals(MyType)`? | Đó là overload, không override `Object.equals(Object)` |
-| Muốn mô tả mặc định dùng chung? | Tạo `default description()` hoặc tên khác, và để lớp quyết định `toString()` |
-| Dự án dùng Java 16+ và cần value carrier đơn giản? | Cân nhắc `record` nếu phù hợp; không dùng cho source level Java 8 |
+| Want to write `default String toString()` in an interface? | **No**; use another default method name or override in the class |
+| Want to write `default boolean equals(Object)`? | **No**; put equality rules in the class/value type |
+| Want to write `default int hashCode()`? | **No**; hashing must accompany equality in the class |
+| Want an interface merely to declare `String toString()`? | Allowed as a valid abstract declaration; provide no body |
+| Must `toString` be written in every implementing class? | Not mandatory because `Object` provides an implementation; may be needed for business meaning |
+| Interface has `apply(T)` plus abstract `equals/hashCode/toString`? | Can still be a functional interface since public `Object` signatures are excluded from the SAM count |
+| Interface only redeclares `equals/hashCode/toString`? | Creates no SAM eligible for a lambda target |
+| A class wants value-based comparison? | Override `equals(Object)` and `hashCode()` consistently; consider immutable data types |
+| A class only writes `equals(MyType)`? | That is an overload, not an override of `Object.equals(Object)` |
+| Want a shared default description? | Create `default description()` or another name, and let the class decide `toString()` |
+| Project uses Java 16+ and needs a simple value carrier? | Consider `record` if appropriate; do not use for Java 8 source level |
 
-### Những lỗi cần tránh
+### Mistakes to Avoid
 
-1. **Cố “đánh lừa” compiler bằng annotation:** `@Override` không khiến default `Object` method trong interface trở thành hợp lệ.
-2. **Dùng cùng tên nhưng đổi kiểu trả về để né quy tắc:** kiểu trả về không tự tạo overload hợp lệ.
-3. **Hiểu rằng abstract equals/hashCode/toString trong interface bắt buộc lớp viết lại:** `Object` vốn đã cung cấp các phương thức public.
-4. **Nghĩ abstract phương thức Object làm functional interface có thêm SAM:** các phương thức tương ứng với public instance `Object` bị loại khỏi phép tính SAM.
-5. **Ghi `equals(MyClass)` rồi tưởng đã override `equals(Object)`:** kiểm tra bằng `@Override`.
-6. **Chỉ override `equals` nhưng bỏ `hashCode`:** có nguy cơ phá hợp đồng của collection dựa trên hash.
-7. **Cho rằng hash khác thì mới biết object khác:** hai object không bằng nhau vẫn có thể trùng hash code.
-8. **Dùng `Object.toString()` làm định dạng dữ liệu dài hạn:** không thích hợp để làm khóa lưu trữ, định dạng API công khai hoặc output test kỳ vọng cụ thể.
-9. **Dùng interface để áp đặt value equality mà không kiểm thử implementation:** một khai báo abstract `equals` không tự quy định các trường cần so sánh.
-10. **Nhầm phiên bản:** `default method` và lambda từ Java 8; `record` từ Java 16. Chỉ chọn tính năng phù hợp JDK/source level dự án.
+1. **Trying to "trick" the compiler with annotations:** `@Override` does not make a default `Object` method in an interface valid.
+2. **Using the same name with a changed return type to bypass the rule:** return type does not create a valid overload.
+3. **Thinking abstract `equals/hashCode/toString` in an interface force classes to rewrite them:** `Object` already supplies the public methods.
+4. **Thinking abstract `Object` methods give a functional interface extra SAMs:** methods matching public `Object` instance methods are excluded from SAM counting.
+5. **Writing `equals(MyClass)` thinking you overrode `equals(Object)`:** verify with `@Override`.
+6. **Overriding only `equals` while skipping `hashCode`:** risks breaking hash-based collections.
+7. **Assuming unequal hashes are required to know objects differ:** two unequal objects can still collide in hash code.
+8. **Using `Object.toString()` as a long-term data format:** unsuitable for storage keys, public API formats, or exact expected test outputs.
+9. **Using an interface to enforce value equality without testing implementations:** an abstract `equals` declaration does not prescribe which fields to compare.
+10. **Confusing versions:** `default` methods and lambdas are from Java 8; `record` is from Java 16. Pick features matching your project's JDK/source level.
 
-## 12. Tóm tắt quy tắc
+## 12. Summary of Rules
 
-- **Cấm:** interface có `default` method mang chữ ký *override-equivalent* với một phương thức **không `private`** của `Object`.
-- **Cho phép:** interface tái khai báo abstract những public instance methods hợp lệ của `Object`, ví dụ `String toString()`, `boolean equals(Object)`, `int hashCode()`.
-- **Functional interface:** những khai báo abstract tương đương public instance `Object` không tạo thêm SAM; interface cần **một phương thức chức năng trừu tượng thực sự**.
-- **Triển khai:** behavior của `Object` hoặc override từ superclass/lớp concrete được sử dụng; interface có thể đưa ra một default helper **với tên/chữ ký khác**, còn lớp tự quyết định `toString`/`equals`/`hashCode`.
-- **Thiết kế:** nếu override equality, giữ đúng hợp đồng `equals`/`hashCode` và ưu tiên đối tượng key bất biến.
+- **Forbidden:** an interface having a `default` method with a signature *override-equivalent* to a **non-`private`** method of `Object`.
+- **Allowed:** an interface abstractly redeclaring valid public instance methods of `Object`, such as `String toString()`, `boolean equals(Object)`, and `int hashCode()`.
+- **Functional interfaces:** abstract declarations matching public instance `Object` methods do not add SAMs; the interface needs **one genuine functional abstract method**.
+- **Implementation:** `Object`'s behavior or an override from a superclass/concrete class is used; an interface can supply a default helper **with a different name/signature**, while classes decide `toString`/`equals`/`hashCode`.
+- **Design:** when overriding equality, maintain the `equals`/`hashCode` contract and favor immutable key objects.
 
-Đây là các quy tắc ngôn ngữ và API **vẫn còn hiệu lực trong Java hiện đại**, không cần dựa vào kỹ thuật lỗi thời.
+These are language and API rules **still in effect in modern Java**, requiring no reliance on obsolete techniques.
 
-## Tài liệu chuẩn để tra cứu
+## Official References
 
-- Java Language Specification, chương 9 **Interfaces**, `9.4.1.2 *Requirements in Overriding* (lệnh cấm default tương đương phương thức không private của Object): https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1.2
-- Java Language Specification, `9.8 *Functional Interfaces* (phương thức tương đương public Object không tính vào SAM): https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.8
-- Java Language Specification, `9.2 *Interface Members*: https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.2
+- Java Language Specification, Chapter 9 **Interfaces**, `9.4.1.2 Requirements in Overriding` (prohibition on defaults equivalent to non-private Object methods): https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4.1.2
+- Java Language Specification, `9.8 Functional Interfaces` (public Object-equivalent methods excluded from SAM): https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.8
+- Java Language Specification, `9.2 Interface Members`: https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.2
 - Java SE API, `java.lang.Object`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html

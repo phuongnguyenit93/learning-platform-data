@@ -1,69 +1,69 @@
-# Compact Strings và biểu diễn Latin-1 hoặc UTF-16 bên trong HotSpot
+# Compact Strings and Latin-1 or UTF-16 Representation Inside HotSpot
 
-Compact Strings là tối ưu bộ nhớ được HotSpot đưa vào từ Java 9. Thay vì lưu mọi ký tự của String bằng hai byte như cách biểu diễn char array trước đó, HotSpot có thể lưu nội dung String bằng một byte cho mỗi đơn vị Latin-1 khi toàn bộ nội dung nằm trong phạm vi đó. Nếu String chứa ký tự ngoài Latin-1, HotSpot dùng biểu diễn UTF-16.
+Compact Strings is a memory optimization introduced by HotSpot in Java 9. Instead of storing every character of a String using two bytes as in the previous char array representation, HotSpot can store String contents using one byte per Latin-1 unit when the entire content falls within that range. If a String contains any character outside Latin-1, HotSpot uses the UTF-16 representation.
 
-Tối ưu này thay đổi cách triển khai bên trong JVM, không thay đổi hợp đồng công khai của lớp `String`. Code vẫn dùng `length()`, `charAt()`, `codePointAt()`, `equals()` và các API String như trước. Để hiểu đúng Compact Strings, cần phân biệt ba khái niệm: biểu diễn nội bộ trong HotSpot, đơn vị mã UTF-16 mà API String sử dụng, và encoding dùng khi chuyển dữ liệu ra byte bên ngoài JVM.
+This optimization changes the internal implementation of the JVM without changing the public contract of the `String` class. Code continues to use `length()`, `charAt()`, `codePointAt()`, `equals()`, and other String APIs as before. To understand Compact Strings accurately, three concepts must be distinguished: the internal representation in HotSpot, the UTF-16 code unit used by the String API, and the encoding used when converting data into bytes outside the JVM.
 
-## 1. Compact Strings giải quyết vấn đề gì?
+## 1. What problem does Compact Strings solve?
 
-Phần lớn chuỗi trong nhiều ứng dụng chứa chủ yếu ký tự ASCII hoặc Latin-1: tên, mã định danh, URL, email, log, dữ liệu giao thức và văn bản tiếng Tây Âu. Nếu mỗi đơn vị ký tự luôn chiếm hai byte, các chuỗi này dùng nhiều vùng nhớ hơn mức cần thiết để biểu diễn nội dung.
+Most strings in many applications contain primarily ASCII or Latin-1 characters: names, identifiers, URLs, emails, logs, protocol data, and Western European text. If every character unit always occupied two bytes, these strings would use more memory than necessary to represent their content.
 
-JEP 254 giới thiệu Compact Strings trong JDK 9. Trong HotSpot, String lưu nội dung trong một mảng byte và một coder cho biết cách diễn giải các byte đó:
+JEP 254 introduced Compact Strings in JDK 9. In HotSpot, a String stores its content in a byte array along with a coder that indicates how those bytes are interpreted:
 
-- Coder Latin-1: mỗi ký tự nằm trong phạm vi U+0000 đến U+00FF được lưu bằng một byte.
-- Coder UTF-16: nội dung cần biểu diễn ngoài phạm vi Latin-1 được lưu theo các đơn vị mã UTF-16, mỗi đơn vị mã dùng hai byte.
+- Latin-1 coder: each character in the range U+0000 to U+00FF is stored using one byte.
+- UTF-16 coder: content requiring representation outside the Latin-1 range is stored as UTF-16 code units, with each code unit using two bytes.
 
-Vì vậy, chuỗi chỉ chứa ký tự Latin-1 có thể dùng gần một nửa vùng nhớ payload so với cách lưu hai byte cho mỗi đơn vị mã. Mức tiết kiệm thực tế của toàn bộ object nhỏ hơn hoặc bằng mức tiết kiệm payload, vì String và mảng byte vẫn có object header, alignment và các chi phí quản lý bộ nhớ khác.
+Therefore, a string containing only Latin-1 characters can use nearly half the payload memory compared to storing two bytes per code unit. The actual savings for the entire object is less than or equal to the payload savings, because the String and the byte array still have object headers, alignment, and other memory management overhead.
 
-## 2. HotSpot chọn Latin-1 hay UTF-16 như thế nào?
+## 2. How does HotSpot choose Latin-1 or UTF-16?
 
-HotSpot dùng một coder để xác định cách diễn giải mảng byte của String. Trong implementation OpenJDK HotSpot hiện hành, các thao tác xử lý được tách theo hai dạng nội bộ tương ứng với `StringLatin1` và `StringUTF16`.
+HotSpot uses a coder to determine how to interpret the String's byte array. In the current OpenJDK HotSpot implementation, processing operations are split into two internal forms corresponding to `StringLatin1` and `StringUTF16`.
 
-| Nội dung String | Biểu diễn nội bộ Compact Strings |
+| String content | Compact Strings internal representation |
 |---|---|
-| Chỉ chứa U+0000 đến U+00FF | Latin-1, một byte cho mỗi đơn vị ký tự |
-| Có ít nhất một ký tự lớn hơn U+00FF | UTF-16, hai byte cho mỗi đơn vị mã UTF-16 |
-| Có ký tự supplementary như emoji | UTF-16, thường dùng một cặp surrogate |
+| Contains only U+0000 to U+00FF | Latin-1, one byte per character unit |
+| Has at least one character greater than U+00FF | UTF-16, two bytes per UTF-16 code unit |
+| Has supplementary characters such as emoji | UTF-16, typically using a surrogate pair |
 
-Ví dụ:
+For example:
 
-- `"Hello"` chỉ chứa ASCII nên có thể dùng coder Latin-1.
-- `"café"` chứa `é` (U+00E9), vẫn nằm trong Latin-1 nên có thể dùng coder Latin-1.
-- `"漢字"` chứa ký tự ngoài Latin-1 nên cần coder UTF-16.
-- `"A😀B"` chứa emoji U+1F600. Code point này lớn hơn U+FFFF và được biểu diễn trong UTF-16 bằng một cặp surrogate.
+- `"Hello"` contains only ASCII, so it can use the Latin-1 coder.
+- `"café"` contains `é` (U+00E9), which is still within Latin-1, so it can use the Latin-1 coder.
+- `"漢字"` contains characters outside Latin-1, so it requires the UTF-16 coder.
+- `"A😀B"` contains the emoji U+1F600. This code point is greater than U+FFFF and is represented in UTF-16 by a surrogate pair.
 
-Quyết định này áp dụng cho toàn bộ String. Nếu chỉ một ký tự nằm ngoài Latin-1, String đó cần dạng UTF-16; HotSpot không lưu phần lớn chuỗi bằng Latin-1 rồi chỉ đổi riêng ký tự ngoại lệ sang UTF-16.
+This decision applies to the entire String. If even one character falls outside Latin-1, that String requires the UTF-16 form; HotSpot does not store most of the string in Latin-1 and convert only the exception character to UTF-16.
 
-## 3. Latin-1 không đồng nghĩa với ASCII
+## 3. Latin-1 is not synonymous with ASCII
 
-ASCII chỉ bao phủ U+0000 đến U+007F. Latin-1 mở rộng đến U+00FF, do đó bao gồm thêm các ký tự như `é`, `ñ`, `ü` và các ký tự thuộc Latin-1 Supplement.
+ASCII covers only U+0000 to U+007F. Latin-1 extends to U+00FF, thereby including additional characters such as `é`, `ñ`, `ü`, and characters in the Latin-1 Supplement block.
 
-Điều này có nghĩa một chuỗi có dấu tiếng Tây Âu vẫn có thể được lưu theo dạng Latin-1. Ngược lại, các ký tự như chữ Hán, chữ Nhật, nhiều ký tự tiếng Việt có dấu tổ hợp riêng biệt và nhiều ký hiệu khác không nằm trong phạm vi Latin-1 sẽ khiến String dùng dạng UTF-16.
+This means a string with Western European diacritics can still be stored in Latin-1 form. Conversely, characters such as Chinese characters, Japanese characters, many Vietnamese characters with distinct combined diacritics, and many other symbols outside the Latin-1 range cause the String to use the UTF-16 form.
 
-Không nên kết luận rằng mọi văn bản có dấu đều bắt buộc dùng UTF-16. Cần xét chính xác từng code point: các ký tự như `é` (U+00E9) nằm trong Latin-1, trong khi `ế` (U+1EBF) nằm ngoài phạm vi này. String chứa `ế` do đó cần biểu diễn UTF-16 trong Compact Strings.
+Do not conclude that all accented text must use UTF-16. Each code point must be examined precisely: characters like `é` (U+00E9) are in Latin-1, whereas `ế` (U+1EBF) is outside this range. A String containing `ế` therefore requires the UTF-16 representation in Compact Strings.
 
-## 4. Coder nội bộ không thay đổi cách String hoạt động
+## 4. The internal coder does not change how String works
 
-Java String có ngữ nghĩa dựa trên chuỗi đơn vị mã UTF-16. Compact Strings không biến String thành một chuỗi byte công khai và cũng không thay đổi cách các API xử lý chỉ số.
+Java String has semantics based on a sequence of UTF-16 code units. Compact Strings does not turn String into a public byte sequence and does not change how APIs handle indices.
 
-Các API quan trọng:
+Important APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `length()` | Số đơn vị mã UTF-16, không phải số code point hay số byte |
-| `charAt(index)` | Trả về một đơn vị mã UTF-16 kiểu char |
-| `codePointAt(index)` | Trả về code point tại vị trí chỉ định |
-| `codePointCount(begin, end)` | Đếm code point trong khoảng đơn vị mã |
-| `codePoints()` | Tạo IntStream các code point |
-| `getBytes(charset)` | Mã hóa nội dung String thành byte theo charset bên ngoài |
+| `length()` | Number of UTF-16 code units, not number of code points or bytes |
+| `charAt(index)` | Returns a UTF-16 code unit of type char |
+| `codePointAt(index)` | Returns the code point at the specified position |
+| `codePointCount(begin, end)` | Counts code points in the code unit range |
+| `codePoints()` | Creates an IntStream of code points |
+| `getBytes(charset)` | Encodes String content into bytes according to an external charset |
 
-Với ký tự BMP thông thường, một code point thường tương ứng một đơn vị mã UTF-16. Với ký tự supplementary, một code point cần hai đơn vị mã: high surrogate và low surrogate. Vì vậy `"A😀B".length()` bằng 4, trong khi số code point là 3.
+For ordinary BMP characters, one code point typically corresponds to one UTF-16 code unit. For supplementary characters, one code point requires two code units: a high surrogate and a low surrogate. Thus `"A😀B".length()` equals 4, while the code point count is 3.
 
-Compact Strings có thể lưu chuỗi Latin-1 bằng một byte cho mỗi ký tự, nhưng `length()` vẫn trả về số đơn vị mã UTF-16 theo hợp đồng String. Đây là điểm quan trọng: không dùng `length()` để suy ra số byte nội bộ hoặc số code point.
+Compact Strings may store a Latin-1 string using one byte per character, but `length()` still returns the number of UTF-16 code units per the String contract. This is an important point: do not use `length()` to infer the internal byte count or code point count.
 
-## 5. Ví dụ Java 17: Latin-1, BMP và supplementary character
+## 5. Java 17 example: Latin-1, BMP, and supplementary characters
 
-Chương trình sau so sánh số đơn vị mã UTF-16, số code point và số byte khi mã hóa UTF-8. Ba con số này mô tả ba khía cạnh khác nhau của cùng một String.
+The following program compares the number of UTF-16 code units, the number of code points, and the number of bytes when UTF-8 encoded. These three numbers describe three different aspects of the same String.
 
 **Main.java**
 
@@ -102,14 +102,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all Main.java
 java Main
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 latin-1 text=café
@@ -123,77 +123,77 @@ codePointAt1=U+1F600
 sameLogicalValue=true
 ```
 
-Diễn giải:
+Interpretation:
 
-- `café` có bốn đơn vị mã UTF-16 và bốn code point. Khi mã hóa UTF-8, nội dung chiếm năm byte. Trong HotSpot Compact Strings, chuỗi này có thể dùng Latin-1 vì mọi code point đều không vượt U+00FF.
-- `漢字` có hai đơn vị mã UTF-16 và hai code point. Hai ký tự nằm ngoài Latin-1 nên String dùng coder UTF-16.
-- `A😀B` có bốn đơn vị mã UTF-16 nhưng chỉ ba code point. `charAt(1)` trả về high surrogate; `codePointAt(1)` kết hợp cặp surrogate và trả U+1F600.
+- `café` has four UTF-16 code units and four code points. When UTF-8 encoded, the content takes five bytes. Under HotSpot Compact Strings, this string can use Latin-1 because all code points do not exceed U+00FF.
+- `漢字` has two UTF-16 code units and two code points. Both characters are outside Latin-1, so the String uses the UTF-16 coder.
+- `A😀B` has four UTF-16 code units but only three code points. `charAt(1)` returns the high surrogate; `codePointAt(1)` combines the surrogate pair and returns U+1F600.
 
-Số byte UTF-8 trong ví dụ là kết quả của một lần mã hóa ra ngoài JVM. Nó không phải số byte mà HotSpot đang dùng để lưu String. Không thể dùng `getBytes(UTF_8)` để suy ra coder nội bộ.
+The UTF-8 byte count in the example is the result of encoding outside the JVM. It is not the number of bytes HotSpot is using to store the String. You cannot use `getBytes(UTF_8)` to infer the internal coder.
 
-## 6. Compact Strings có thể bật hoặc tắt trong HotSpot
+## 6. Compact Strings can be enabled or disabled in HotSpot
 
-Trên HotSpot, Compact Strings được bật mặc định. Có thể truyền tùy chọn JVM để tắt tối ưu này:
+On HotSpot, Compact Strings is enabled by default. You can pass a JVM option to disable this optimization:
 
 ```bash
 java -XX:-CompactStrings -cp out Main
 ```
 
-Hoặc chỉ định bật tường minh:
+Or enable it explicitly:
 
 ```bash
 java -XX:+CompactStrings -cp out Main
 ```
 
-Khi tắt Compact Strings, HotSpot dùng biểu diễn UTF-16 cho String thay vì chọn Latin-1 cho chuỗi phù hợp. Giá trị trả về từ `length()`, `codePointCount()`, `charAt()`, `equals()` và kết quả UTF-8 trong ví dụ vẫn không đổi. Khác biệt nằm ở cách lưu trữ và chi phí bộ nhớ/CPU bên trong JVM.
+When Compact Strings is disabled, HotSpot uses the UTF-16 representation for String instead of choosing Latin-1 for eligible strings. The return values from `length()`, `codePointCount()`, `charAt()`, `equals()`, and the UTF-8 output in the example remain unchanged. The difference lies in storage and internal JVM memory/CPU costs.
 
-Tùy chọn `-XX` là tùy chọn của HotSpot/OpenJDK, không phải một phần của Java language specification. Các JVM khác có thể có implementation hoặc tùy chọn riêng. Chỉ sử dụng cờ này khi runtime thực tế hỗ trợ và khi đã đo được tác động trên workload đại diện.
+`-XX` options are HotSpot/OpenJDK-specific options, not part of the Java language specification. Other JVMs may have their own implementations or options. Only use this flag when the actual runtime supports it and when you have measured its impact on a representative workload.
 
-## 7. Lợi ích và chi phí hiệu năng
+## 7. Performance benefits and costs
 
-Compact Strings chủ yếu nhắm đến giảm footprint của dữ liệu chuỗi phổ biến:
+Compact Strings primarily aims to reduce the footprint of common string data:
 
-- Chuỗi Latin-1 cần một byte payload cho mỗi đơn vị ký tự thay vì hai byte.
-- Heap nhỏ hơn có thể cải thiện mật độ dữ liệu và cache locality.
-- Ít payload hơn có thể giảm lượng dữ liệu GC phải quét hoặc di chuyển trong các tình huống phù hợp.
-- Chuỗi chứa ký tự ngoài Latin-1 vẫn cần dạng UTF-16 và không nhận được mức tiết kiệm payload tương tự.
+- Latin-1 strings require one payload byte per character unit instead of two bytes.
+- A smaller heap can improve data density and cache locality.
+- Less payload can reduce the amount of data GC must scan or move in appropriate scenarios.
+- Strings containing characters outside Latin-1 still require the UTF-16 form and do not receive the same payload savings.
 
-Đổi lại, các thao tác String phải biết coder của nội dung và thực hiện đường xử lý tương ứng. HotSpot có các implementation chuyên biệt cho Latin-1 và UTF-16 để tối ưu các thao tác phổ biến. Không nên mặc định rằng mọi thao tác với Latin-1 luôn nhanh hơn hoặc mọi workload đều cải thiện cùng một tỷ lệ.
+In return, String operations must know the coder of the content and execute the corresponding processing path. HotSpot has specialized implementations for Latin-1 and UTF-16 to optimize common operations. You should not assume that every operation with Latin-1 is always faster or that every workload improves by the same proportion.
 
-Tác động phụ thuộc vào phân bố nội dung, số lượng String, thao tác được thực hiện, GC, heap sizing và phiên bản JVM. Nếu cần so sánh hiệu năng, hãy dùng JMH với dữ liệu đại diện cho production, warm-up phù hợp và đo cả throughput lẫn allocation/memory footprint.
+The impact depends on content distribution, number of Strings, operations performed, GC, heap sizing, and JVM version. If you need to compare performance, use JMH with production-representative data, appropriate warm-up, and measure both throughput and allocation/memory footprint.
 
-## 8. Điều Compact Strings không làm
+## 8. What Compact Strings does not do
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| String chỉ còn là byte[] mà API trả về byte | Mảng byte là chi tiết triển khai; API String vẫn giữ ngữ nghĩa UTF-16 |
-| Latin-1 chỉ có ASCII | Latin-1 bao phủ U+0000 đến U+00FF |
-| Mọi ký tự Unicode chiếm một byte | Chỉ nội dung nằm trọn trong Latin-1 mới dùng coder Latin-1 |
-| length() trả số byte | length() đếm đơn vị mã UTF-16 |
-| Một char luôn là một code point | Supplementary code point cần một cặp surrogate |
-| UTF-8 byte count cho biết coder nội bộ | UTF-8 là encoding bên ngoài; coder nội bộ là quyết định riêng của HotSpot |
-| Tắt Compact Strings làm thay đổi nội dung String | Tắt cờ chỉ thay đổi representation và có thể ảnh hưởng hiệu năng/bộ nhớ |
-| Latin-1 giúp toàn bộ object giảm đúng 50% | Payload có thể gần một nửa; object header, array header và alignment vẫn tồn tại |
+| String becomes just byte[] and APIs return bytes | The byte array is an implementation detail; String APIs preserve UTF-16 semantics |
+| Latin-1 is only ASCII | Latin-1 covers U+0000 to U+00FF |
+| Every Unicode character takes one byte | Only content falling entirely within Latin-1 uses the Latin-1 coder |
+| length() returns byte count | length() counts UTF-16 code units |
+| One char is always one code point | Supplementary code points require a surrogate pair |
+| UTF-8 byte count reveals the internal coder | UTF-8 is an external encoding; the internal coder is HotSpot's own decision |
+| Disabling Compact Strings changes String content | Disabling the flag only changes the representation and may affect performance/memory |
+| Latin-1 reduces the entire object by exactly 50% | Payload can be nearly half; object header, array header, and alignment still exist |
 
-## 9. Lưu ý khi làm việc với Unicode
+## 9. Notes when working with Unicode
 
-Khi xử lý văn bản, chọn API theo đơn vị dữ liệu mà nghiệp vụ cần:
+When processing text, choose APIs according to the data unit required by your business logic:
 
-- Dùng `length()` khi cần số đơn vị mã UTF-16 theo hợp đồng Java.
-- Dùng `codePointCount()` hoặc `codePoints()` khi cần đếm/duyệt Unicode code point.
-- Dùng `BreakIterator` hoặc thư viện xử lý Unicode phù hợp khi cần tách ký tự hiển thị (grapheme cluster). Một grapheme có thể gồm nhiều code point, ví dụ chữ cái kết hợp dấu hoặc emoji có modifier.
-- Chọn charset rõ ràng như `StandardCharsets.UTF_8` khi đọc/ghi byte. Không dựa vào representation nội bộ của String để quyết định charset của file, network protocol hoặc database.
-- Không dùng reflection, `Unsafe` hoặc giả định về field private của String trong ứng dụng. Cấu trúc byte array và coder là chi tiết triển khai có thể thay đổi giữa các JVM hoặc phiên bản.
+- Use `length()` when you need the number of UTF-16 code units per the Java contract.
+- Use `codePointCount()` or `codePoints()` when you need to count/iterate over Unicode code points.
+- Use `BreakIterator` or an appropriate Unicode processing library when you need to split display characters (grapheme clusters). A grapheme may consist of multiple code points, such as a base letter with combining marks or an emoji with modifiers.
+- Choose an explicit charset such as `StandardCharsets.UTF_8` when reading/writing bytes. Do not rely on the internal representation of String to decide the charset for files, network protocols, or databases.
+- Do not use reflection, `Unsafe`, or assumptions about private String fields in application code. The byte array and coder structure are implementation details that may change across JVMs or versions.
 
-## 10. Checklist kiểm tra
+## 10. Verification checklist
 
-- Nội dung có nằm hoàn toàn trong U+0000 đến U+00FF không?
-- Nếu có ký tự ngoài Latin-1, đã hiểu rằng cả String chuyển sang coder UTF-16 chưa?
-- Code có phân biệt UTF-16 code unit, Unicode code point và UTF-8 byte không?
-- Có đang dùng `length()` như thể nó đếm code point hoặc byte không?
-- Có xử lý surrogate pair đúng khi duyệt ký tự supplementary không?
-- Charset bên ngoài có được chỉ định rõ ràng khi chuyển String thành byte không?
-- Có đang phụ thuộc vào field private hoặc layout nội bộ của một phiên bản HotSpot không?
-- Nếu cân nhắc tắt Compact Strings, đã benchmark trên workload thực tế chưa?
+- Does the content fall completely within U+0000 to U+00FF?
+- If there are characters outside Latin-1, is it understood that the entire String switches to the UTF-16 coder?
+- Does the code distinguish between UTF-16 code units, Unicode code points, and UTF-8 bytes?
+- Is `length()` being used as if it counted code points or bytes?
+- Are surrogate pairs handled properly when iterating over supplementary characters?
+- Is the external charset specified explicitly when converting String to bytes?
+- Is anything depending on private fields or the internal layout of a specific HotSpot version?
+- If considering disabling Compact Strings, has it been benchmarked on a realistic workload?
 
-Compact Strings trong HotSpot giảm bộ nhớ payload cho các String chỉ chứa ký tự Latin-1 bằng cách dùng một byte cho mỗi đơn vị ký tự; String có ký tự ngoài phạm vi này dùng biểu diễn UTF-16. Đây là tối ưu triển khai được giới thiệu trong Java 9, không làm thay đổi API hay ngữ nghĩa String. Hãy tiếp tục phân biệt đơn vị mã UTF-16, code point và byte encoding bên ngoài để xử lý Unicode chính xác, bất kể Compact Strings đang bật hay tắt.
+Compact Strings in HotSpot reduces payload memory for Strings containing only Latin-1 characters by using one byte per character unit; Strings with characters outside this range use the UTF-16 representation. This is an implementation optimization introduced in Java 9 that does not change String APIs or semantics. Continue distinguishing UTF-16 code units, code points, and external byte encodings to handle Unicode accurately, regardless of whether Compact Strings is enabled or disabled.

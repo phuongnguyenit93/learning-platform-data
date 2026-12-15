@@ -1,51 +1,51 @@
-# Cập nhật JDK, kiểm tra phụ thuộc và bảo vệ chuỗi cung ứng
+# Updating the JDK, Checking Dependencies, and Securing the Supply Chain
 
-Một ứng dụng Java 27 có thể viết đúng logic, dùng TLS và kiểm soát quyền truy cập tốt nhưng vẫn bị xâm nhập nếu **runtime chưa được vá**, **thư viện gián tiếp có lỗ hổng** hoặc **artifact build bị thay thế bởi mã độc**. Vì vậy, bảo mật không kết thúc ở source code: cần kiểm soát toàn bộ chuỗi từ JDK/toolchain đến dependencies, build, registry và bản triển khai thực tế.
+A Java 27 application can have sound business logic, use TLS, and enforce strong access control, yet still be compromised if **the runtime is unpatched**, **a transitive library carries a vulnerability**, or **a build artifact is swapped for malware**. Security therefore does not end at source code: you must control the entire chain from JDK/toolchain through dependencies, builds, registries, and live deployments.
 
-Bài học thuộc chương **Bảo mật ứng dụng Java**, trong phạm vi **Java 27 và các kiến thức liên quan**. Tất cả kỹ thuật được chọn theo yêu cầu chỉ sử dụng kiến thức vẫn còn áp dụng hiện nay, không dựa trên plugin/extensibility hoặc mô hình bảo mật JDK đã lỗi thời. Mục tiêu là xây dựng một quy trình có thể kiểm chứng, chứ không chỉ “chạy scanner rồi thấy màu xanh”.
+This lesson belongs to the **Java Application Security** chapter, within the scope of **Java 27 and related concepts**. All techniques are chosen to rely solely on currently applicable knowledge, avoiding deprecated plugins/extensibility or obsolete JDK security models. The aim is building a verifiable workflow rather than merely “running a scanner and seeing green.”
 
-Ba câu hỏi trung tâm:
+Three central questions:
 
-1. **Ta đang chạy JDK nào, bản vá nào, do ai phát hành?** — quản lý toolchain và runtime.
-2. **Ta đang mang những thành phần nào vào ứng dụng?** — inventory, dependency graph, Software Composition Analysis (**SCA**), Software Bill of Materials (**SBOM**).
-3. **Có bằng chứng artifact được tạo đúng từ source và pipeline đã phê duyệt không?** — kiểm tra checksum/chữ ký, provenance, kiểm soát CI/CD và quyền phát hành.
+1. **Which JDK, which patch level, and which publisher are we running?** — toolchain and runtime management.
+2. **What components are we bringing into the application?** — inventory, dependency graph, Software Composition Analysis (**SCA**), Software Bill of Materials (**SBOM**).
+3. **Is there proof the artifact was built from approved source and an approved pipeline?** — checksum/signature verification, provenance, CI/CD controls, and release permissions.
 
-## 1. Nhìn bảo mật chuỗi cung ứng theo các lớp
+## 1. Viewing Supply Chain Security in Layers
 
-Một ứng dụng thường đi qua nhiều điểm tin cậy:
+An application typically crosses multiple trust points:
 
 ```mermaid
 flowchart LR
     S["Source code + code review"] --> B["CI/build runner"]
-    J["JDK + Maven/Gradle + plugin"] --> B
+    J["JDK + Maven/Gradle + plugins"] --> B
     D["Repository + direct/transitive dependencies"] --> B
     B --> A["JAR/container + SBOM + provenance"]
     A --> R["Artifact registry"]
     R --> P["Deployment runtime"]
-    P --> M["Monitoring + cập nhật"]
-    M -. "Bản vá và kiểm tra lại" .-> S
+    P --> M["Monitoring + updates"]
+    M -. "Patches and re-verification" .-> S
 ```
 
-Mỗi mắt xích có dạng rủi ro khác nhau:
+Each link carries different risks:
 
-| Mắt xích | Rủi ro | Biện pháp cốt lõi |
+| Link | Risk | Core Controls |
 |---|---|---|
-| JDK và JRE/runtime | Chạy bản vá cũ, khác vendor hoặc sai architecture | Inventory, policy cập nhật, kiểm tra binary/runtime đang chạy |
-| Thư viện trực tiếp | Phiên bản có lỗ hổng hoặc maintainer bị xâm nhập | Duyệt nguồn, version policy, SCA, thử bản nâng cấp |
-| Thư viện gián tiếp | Thành phần nguy hiểm nằm sâu trong dependency graph | Phân tích **resolved** dependencies, SBOM, dependency management |
-| Build plugin và build scripts | Mã tùy ý được thực thi trong lúc build | Pin plugin và wrapper, review build logic, giảm quyền runner |
-| Repository/mirror | Typosquatting, dependency confusion, artifact bị thay thế | Repository allowlist, namespace policy, checksum/signature verification |
-| CI/CD | Token lộ, workflow bị chỉnh sửa, runner mất tin cậy | Least privilege, branch protection, isolate untrusted PR, short-lived credentials |
-| Phát hành | JAR/container không khớp source/release | Content digest, signing, provenance/attestations, verify ở nơi tiêu thụ |
-| Production | Thành phần chưa được cập nhật, image cũ vẫn đang chạy | Runtime inventory, vulnerability monitoring, rollout/rollback |
+| JDK and JRE/runtime | Running an old patch level, wrong vendor, or wrong architecture | Inventory, update policy, verifying running binary/runtime |
+| Direct libraries | Vulnerable versions or compromised maintainers | Source review, version policy, SCA, upgrade testing |
+| Transitive libraries | Dangerous components buried deep in the dependency graph | Analyze **resolved** dependencies, SBOM, dependency management |
+| Build plugins and build scripts | Arbitrary code executed during builds | Pin plugins and wrappers, review build logic, minimize runner privileges |
+| Repositories/mirrors | Typosquatting, dependency confusion, substituted artifacts | Repository allowlists, namespace policy, checksum/signature verification |
+| CI/CD | Leaked tokens, altered workflows, untrusted runners | Least privilege, branch protection, isolate untrusted PRs, short-lived credentials |
+| Release | JAR/container mismatches source/release | Content digests, signing, provenance/attestations, verify at consumption |
+| Production | Unupdated components, stale images still running | Runtime inventory, vulnerability monitoring, rollout/rollback |
 
-Một **dependency có chữ ký hợp lệ** vẫn có thể chứa lỗ hổng; một **dependency không có CVE công khai** vẫn có thể bị cài mã độc. Cần nhiều tầng phòng vệ, không một chỉ báo duy nhất.
+A **validly signed dependency** can still contain vulnerabilities; a **dependency with no public CVE** can still contain malicious code. Multiple layers of defense are needed rather than a single indicator.
 
-## 2. Trước hết phải biết đang chạy JDK nào
+## 2. First, Know Which JDK You Are Running
 
-Đừng kết luận runtime production là Java 27 chỉ vì IDE, `pom.xml` hoặc `build.gradle.kts` chỉ định Java 27.
+Never conclude that production runs Java 27 simply because your IDE, `pom.xml`, or `build.gradle.kts` specifies Java 27.
 
-Kiểm tra JDK trên máy build và máy chạy:
+Check the JDK on both build machines and runtime hosts:
 
 ```bash
 java --version
@@ -53,17 +53,17 @@ javac --version
 java -XshowSettings:properties -version
 ```
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-- **Feature version**: 27, 25, 21...; xác định đặc tính ngôn ngữ/runtime.
-- **Update và build**: ví dụ `27.0.1.1+4` khác `27+...`. Hai JVM đều Java 27 nhưng mức vá và các lỗi đã sửa có thể khác nhau.
-- **Vendor/distribution**: Oracle, Eclipse Temurin, Amazon Corretto, Microsoft Build of OpenJDK...; cần xác định nguồn tải, kênh cập nhật, hỗ trợ và giấy phép của **đúng distribution**.
-- **Hệ điều hành/kiến trúc**: Linux/Windows/macOS, x64/AArch64, glibc/musl, runtime trong container.
-- **Runtime thực thi**: giá trị `JAVA_HOME` và JDK của CI **không chứng minh** image production đang dùng cùng binary.
+- **Feature version**: 27, 25, 21...; determines language/runtime features.
+- **Update and build**: e.g., `27.0.1.1+4` differs from `27+...`. Two JVMs may both be Java 27 yet differ in patch level and fixed bugs.
+- **Vendor/distribution**: Oracle, Eclipse Temurin, Amazon Corretto, Microsoft Build of OpenJDK...; identify the download source, update channel, support, and license for the **exact distribution**.
+- **OS/architecture**: Linux/Windows/macOS, x64/AArch64, glibc/musl, container runtime.
+- **Execution runtime**: `JAVA_HOME` and the CI JDK **do not prove** production images run the same binary.
 
-### Ví dụ tự chứa: in thông tin Java runtime
+### Self-Contained Example: Printing Java Runtime Details
 
-Lưu thành `RuntimeInventoryDemo.java`:
+Save as `RuntimeInventoryDemo.java`:
 
 ```java
 public class RuntimeInventoryDemo {
@@ -87,112 +87,112 @@ public class RuntimeInventoryDemo {
 
         if (version.feature() != 27) {
             System.err.println(
-                    "Cảnh báo: runtime không thuộc feature release Java 27");
+                    "Warning: runtime is not Java 27 feature release");
         }
     }
 }
 ```
 
-Chạy trên JDK 27:
+Run on JDK 27:
 
 ```bash
 javac --release 27 RuntimeInventoryDemo.java
 java RuntimeInventoryDemo
 ```
 
-Kết quả thực tế phụ thuộc máy đang chạy. Không viết test đòi vendor, build number hoặc `java.home` trùng với ví dụ trong tài liệu. `Runtime.version().feature()` chỉ cho biết **major feature**, không chứng minh runtime đã nhận **bản vá bảo mật mới nhất**.
+Actual output depends on the machine running it. Never write tests asserting that vendor, build number, or `java.home` matches the documentation example. `Runtime.version().feature()` only reports the **major feature**, not whether the runtime has received the **latest security patches**.
 
-Chỉ ghi những thông tin cần thiết vào inventory/telemetry và bảo vệ hệ thống thu thập: đường dẫn máy, hostname hay cấu hình môi trường cũng có thể là dữ liệu nhạy cảm trong một số tổ chức.
+Record only necessary details in inventory/telemetry and protect the collection system: machine paths, hostnames, or environment configs can also be sensitive in some organizations.
 
-## 3. Chu kỳ cập nhật JDK: feature release, bản vá và LTS
+## 3. JDK Update Cadence: Feature Releases, Patches, and LTS
 
-Java hiện đại có các **feature releases** định kỳ và các **update releases** giải quyết lỗi/bảo mật. Trong vận hành thực tế, cần theo dõi **nhánh JDK đang được nhà cung cấp hỗ trợ**, lịch cập nhật và thời hạn hỗ trợ phù hợp.
+Modern Java has periodic **feature releases** and **update releases** addressing bugs and security fixes. In real operations, track the **JDK branch supported by your vendor**, its update schedule, and support window.
 
-**Mốc thời gian minh họa đã kiểm tra ngày 27/11/2026:**
+**Illustrative timeline verified on November 27, 2026:**
 
-- Java 27 được phát hành ngày **15/09/2026**; đây là feature release.
-- Trang download và consolidated release notes của Oracle ghi nhận **JDK 27.0.1.1**, phát hành **17/11/2026**, tại thời điểm kiểm tra.
-- Oracle liệt kê **JDK 25** là nhánh **LTS** gần nhất tại thời điểm đó; Java 27 không phải bản LTS của Oracle.
-- Tình trạng hỗ trợ, bản vá mới nhất và điều kiện cấp phép **có thể khác giữa các vendor và thay đổi theo thời gian**. Luôn tra lại trang chính thức của distribution mà doanh nghiệp sử dụng trước khi chọn binary.
+- Java 27 was released on **September 15, 2026**; it is a feature release.
+- Oracle's download page and consolidated release notes listed **JDK 27.0.1.1**, released **November 17, 2026**, at the time of verification.
+- Oracle listed **JDK 25** as the nearest **LTS** branch at that time; Java 27 is not an Oracle LTS release.
+- Support status, latest patches, and licensing terms **can vary across vendors and change over time**. Always verify your chosen distribution's official page before selecting a binary.
 
-Vì vậy **`javac --release 27` không đảm bảo đang chạy JDK 27.0.1.1** và càng không có nghĩa ứng dụng đã được vá. Cờ `--release` chủ yếu giới hạn API/ngôn ngữ/bytecode mục tiêu khi biên dịch; còn runtime sản xuất là một artifact độc lập phải được cập nhật và kiểm chứng.
+Accordingly, **`javac --release 27` does not ensure you are running JDK 27.0.1.1**, much less that the application is patched. The `--release` flag mainly restricts target API/language/bytecode at compile time; the production runtime is a separate artifact that must be updated and verified.
 
-### Chính sách vá hợp lý
+### Sensible Patching Policy
 
-1. Theo dõi security advisories, release notes và bản update của **vendor cụ thể** đang sử dụng.
-2. Ghi rõ baseline đã phê duyệt: feature version, update/build, distribution, OS/arch, image digest.
-3. Kiểm tra tính toàn vẹn nguồn tải, release artifact và chữ ký/checksum theo kênh tin cậy.
-4. Chạy kiểm thử tương thích, regression, integration, hiệu năng và bảo mật trên bản cập nhật.
-5. Rollout theo giai đoạn; hỗ trợ rollback **không quay về một bản dễ bị khai thác**.
-6. Cập nhật **tất cả** môi trường liên quan: CI, máy dev, container/base image, runtime production, job batch, các image `jlink` đã đóng gói.
-7. Ghi dấu vết deployment và xác minh phiên bản thực sự chạy sau rollout.
+1. Monitor security advisories, release notes, and updates from the **specific vendor** you use.
+2. Document the approved baseline: feature version, update/build, distribution, OS/arch, image digest.
+3. Verify download source integrity, release artifacts, and signatures/checksums via trusted channels.
+4. Run compatibility, regression, integration, performance, and security tests on updated releases.
+5. Roll out in stages; support rollback **without reverting to a known-vulnerable release**.
+6. Update **all** relevant environments: CI, developer machines, container/base images, production runtimes, batch jobs, and packaged `jlink` images.
+7. Record deployment provenance and verify the actual version running post-rollout.
 
-Với bản vá cấp bách có khai thác đang diễn ra, cần cơ chế triển khai khẩn cấp theo đánh giá rủi ro, không chờ hết một lịch nâng cấp tính năng dài hạn. Ngược lại, **không coi việc chuyển major JDK ngay lập tức là luôn cần thiết** nếu vendor đang cung cấp update bảo mật cho nhánh LTS phù hợp.
+For urgent patches with active exploitation in the wild, maintain an emergency rollout path guided by risk assessment rather than waiting for a long-term feature upgrade cycle. Conversely, **do not assume an immediate major JDK bump is always required** if your vendor provides security updates for an applicable LTS branch.
 
-## 4. Chọn distribution JDK và kiểm tra binary
+## 4. Choosing a JDK Distribution and Verifying Binaries
 
-Các build OpenJDK từ nhà cung cấp khác nhau có thể cùng tuân thủ Java SE 27 nhưng khác về **hỗ trợ thương mại, chính sách phát hành update, bản vá backport, mức độ ổn định và điều kiện cấp phép**.
+OpenJDK builds from different vendors can all comply with Java SE 27 while differing in **commercial support, update release cadence, backported fixes, stability guarantees, and licensing**.
 
-Khi phê duyệt distribution, cần có:
+When approving a distribution, check:
 
-| Tiêu chí | Câu hỏi kiểm tra |
+| Criterion | Verification Questions |
 |---|---|
-| Nguồn chính thức | Download từ kênh phát hành nào, domain và tổ chức nào sở hữu? |
-| Signature/digest | Có SHA-256, chữ ký hoặc attestation do vendor công bố không? |
-| Hỗ trợ | Nhánh này được cập nhật đến khi nào; SLA phản ứng advisory là gì? |
-| Giấy phép | Có phù hợp vận hành thương mại/phân phối container không? |
-| Nền tảng | Có build đúng OS/CPU, libc, kiến trúc và môi trường triển khai không? |
-| Quy trình vá | Nhà cung cấp công bố bản vá và thay đổi bảo mật như thế nào? |
-| Khả năng tái tạo | Có thể xác định lại chính xác binary được dùng cho một release không? |
+| Official source | Which release channel, domain, and owning organization host downloads? |
+| Signature/digest | Does the vendor publish SHA-256 hashes, signatures, or attestations? |
+| Support | Until when does this branch receive updates; what is the advisory response SLA? |
+| License | Does it permit commercial operation and container redistribution? |
+| Platform | Are builds available for the exact OS/CPU, libc, architecture, and deployment target? |
+| Patching process | How does the vendor announce patches and security changes? |
+| Reproducibility | Can you trace the exact binary used for a given release? |
 
-**Không tin chỉ vì tên file chứa `jdk-27`.** Binary tải về phải được so sánh với checksum/chữ ký lấy từ kênh được xác thực; ghi lại cả **nguồn của giá trị checksum**. Một mã băm có trong cùng một trang hoặc kho đã bị xâm nhập có thể bị sửa cùng lúc với binary.
+**Do not trust a binary just because its filename contains `jdk-27`.** Downloaded binaries must be checked against checksums/signatures obtained from an authenticated channel; record the **source of the checksum value** too. A hash published on the same compromised page or repository can be altered alongside the binary.
 
-### Hash xác nhận nội dung, không xác nhận danh tính người phát hành
+### Hashes Confirm Contents, Not Publisher Identity
 
-Ví dụ tính SHA-256 ở hệ điều hành có công cụ tương ứng:
+Examples for computing SHA-256 on systems with standard tools:
 
 ```bash
-# Linux hoặc môi trường có sha256sum
+# Linux or environments with sha256sum
 sha256sum jdk-archive.tar.gz
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath .\jdk-archive.zip
 ```
 
-So sánh kết quả với **giá trị kỳ vọng được xác thực từ vendor**. SHA-256 chỉ chứng minh tệp khớp digest kỳ vọng; **nếu digest kỳ vọng lấy từ nguồn không tin cậy thì việc so sánh không bảo đảm authenticity**. Khi vendor có cơ chế chữ ký, hãy xác minh danh tính key/certificate và chính sách trust tương ứng.
+Compare against the **authenticated expected value from the vendor**. SHA-256 proves only that the file matches the expected digest; **if the expected digest came from an untrusted source, matching provides no authenticity guarantee**. When the vendor provides signatures, verify signer key/certificate identity and trust policy as well.
 
-## 5. Khám phá phụ thuộc trực tiếp và phụ thuộc gián tiếp
+## 5. Discovering Direct and Transitive Dependencies
 
-Một `pom.xml` hoặc `build.gradle.kts` chỉ hiển thị một phần của những gì ứng dụng thực sự sử dụng. Một thư viện A có thể kéo theo B → C; plugin build cũng có dependency riêng; packaging có thể bổ sung runtime thành phần khác.
+A `pom.xml` or `build.gradle.kts` reveals only part of what an application actually uses. Library A may pull in B → C; build plugins have their own dependencies; packaging may include additional runtime components.
 
 ```mermaid
 flowchart TD
-    P["Ứng dụng Java 27"] --> A["dependency trực tiếp: A"]
-    P --> X["dependency trực tiếp: X"]
-    A --> B["dependency gián tiếp: B"]
-    B --> C["dependency gián tiếp: C"]
+    P["Java 27 Application"] --> A["direct dependency: A"]
+    P --> X["direct dependency: X"]
+    A --> B["transitive dependency: B"]
+    B --> C["transitive dependency: C"]
     X --> C
     P --> G["build plugins / annotation processors"]
     P --> R["JDK runtime / container base image"]
 ```
 
-Đối với inventory bảo mật, cần xác định **resolved versions** được build thực sự lựa chọn, không chỉ version khai báo:
+For security inventory, identify the **resolved versions** actually selected by the build, not merely declared versions:
 
-- Dependencies **compile/runtime/test** có thể khác nhau; quét đúng phần thực sự đưa vào artifact và cả những phần có khả năng thực thi trong CI.
-- **Transitive** dependencies có thể chứa thành phần dễ bị khai thác dù ứng dụng không import nó trực tiếp.
-- **Build plugins, annotation processors, Gradle init/settings scripts** có thể chạy code trong quá trình build — là một attack surface khác với JAR runtime.
-- **Shaded/fat JAR**, nested JAR, native libraries, container layers và custom runtime images có thể làm inventory từ source khác với sản phẩm thực tế.
+- **Compile/runtime/test** dependencies can differ; scan both what ships in the artifact and what can execute in CI.
+- **Transitive** dependencies can carry exploitable components even if the application never imports them directly.
+- **Build plugins, annotation processors, and Gradle init/settings scripts** execute code during builds—a distinct attack surface from runtime JARs.
+- **Shaded/fat JARs**, nested JARs, native libraries, container layers, and custom runtime images can cause source-only inventories to diverge from shipped artifacts.
 
-Kết quả quét một lần không thay thế việc theo dõi inventory của artifact đã phát hành. Giữ liên kết giữa **commit → build run → resolved dependencies → SBOM → artifact digest → deployment**.
+A one-time scan does not replace tracking the inventory of released artifacts. Maintain traceability from **commit → build run → resolved dependencies → SBOM → artifact digest → deployment**.
 
-## 6. Maven: nhìn vào dependency graph đã resolve
+## 6. Maven: Inspecting the Resolved Dependency Graph
 
-Trong Maven, danh sách `<dependency>` trực tiếp chưa nói đầy đủ **artifact nào được chọn** sau quá trình dependency mediation. `dependencyManagement`/BOM có thể kiểm soát version của nhiều thành phần, nhưng không biến mọi version thành an toàn.
+In Maven, the list of direct `<dependency>` entries does not show **which artifact version won** after dependency mediation. `dependencyManagement`/BOMs control versions across components, yet do not make every version safe.
 
-Lệnh phổ biến (giả định dự án đã cấu hình và phê duyệt Maven Wrapper/phiên bản plugin):
+Common commands (assuming the project has configured and approved the Maven Wrapper and plugin versions):
 
 ```bash
 ./mvnw dependency:tree
@@ -200,27 +200,27 @@ Lệnh phổ biến (giả định dự án đã cấu hình và phê duyệt Ma
 ./mvnw help:effective-pom
 ```
 
-Trên Windows, có thể dùng `mvnw.cmd` thay `./mvnw`. Các lệnh trên **là ví dụ hướng dẫn**, không được chạy trong bước biên soạn bài này.
+On Windows, use `mvnw.cmd` instead of `./mvnw`. These commands are **instructional examples**, not executed while authoring this lesson.
 
-Phân biệt:
+Distinguish:
 
-- `dependency:tree` cho biết đồ thị phụ thuộc Maven xác định, hữu ích để truy ngược “thành phần C đến từ A hay B”.
-- `help:effective-pom` giúp xem cấu hình sau inheritance/profiles/management, nhưng **không thay thế** đồ thị resolved runtime và inventory artifact đã đóng gói.
-- Plugin, extension, annotation processor và những file được download bằng script riêng cũng cần inventory — chúng không nhất thiết xuất hiện đầy đủ trong báo cáo runtime.
-- Một số dependency bị đánh dấu `provided`/`test` không được đóng gói vào ứng dụng nhưng **vẫn có thể chạy trong build/test**. Đừng bỏ qua rủi ro của build-time code.
+- `dependency:tree` shows Maven's resolved dependency graph, useful for tracing “did component C enter via A or B?”.
+- `help:effective-pom` shows configuration after inheritance, profiles, and management, but **does not replace** the runtime resolved graph and packaged artifact inventory.
+- Plugins, extensions, annotation processors, and files downloaded by custom scripts also need inventory—they may not appear completely in runtime reports.
+- Dependencies marked `provided`/`test` are omitted from the packaged app yet **can still execute during build/test**. Do not ignore build-time code risks.
 
-### Dependency convergence và upper-bound rules
+### Dependency Convergence and Upper-Bound Rules
 
-Maven Enforcer có những rule hiện hành như:
+Maven Enforcer provides current rules such as:
 
-- `dependencyConvergence`: phát hiện cùng một artifact xuất hiện với **version khác nhau dọc các đường dependency**.
-- `requireUpperBoundDeps`: yêu cầu version resolved không thấp hơn các yêu cầu phiên bản transitive tương ứng.
-- `requirePluginVersions`: giúp kiểm soát việc không khai báo rõ version plugin.
-- `requireReleaseDeps`: giúp ngăn đưa SNAPSHOT vào những build cần ổn định.
+- `dependencyConvergence`: flags when the same artifact appears with **different versions along dependency paths**.
+- `requireUpperBoundDeps`: requires the resolved version to be no lower than any transitive version constraint.
+- `requirePluginVersions`: enforces explicit plugin version declarations.
+- `requireReleaseDeps`: prevents `SNAPSHOT` dependencies in builds requiring stability.
 
-Các rule này giúp **khả năng dự đoán và tương thích**, không phải scanner CVE. `requireUpperBoundDeps` không có nghĩa chọn bản mới nhất trên Maven Central hoặc chứng minh không còn lỗi bảo mật.
+These rules improve **predictability and compatibility**, not CVE scanning. `requireUpperBoundDeps` does not mean picking the latest version on Maven Central or proving the absence of security flaws.
 
-Ví dụ về rủi ro transitive:
+Example of transitive risk:
 
 ```text
 app
@@ -229,26 +229,26 @@ app
 \-- lib-b:3.1
     \-- parser-core:2.2
 
-Phiên bản thực dùng = kết quả Maven dependency mediation/management,
-không phải danh sách các yêu cầu ban đầu.
+Actual used version = result of Maven dependency mediation/management,
+not the list of initial requests.
 ```
 
-Nếu scanner cảnh báo `parser-core`, cần biết **version thực sự được chọn**, các đường kéo nó vào và những vùng chức năng sử dụng. Nâng cấp bằng cách áp đặt một version bất kỳ có thể phá binary compatibility; cần xem release notes, API và chạy test.
+If a scanner alerts on `parser-core`, determine the **actual selected version**, the paths pulling it in, and which code paths use it. Forcing an arbitrary version upgrade can break binary compatibility; check release notes, APIs, and run tests.
 
-## 7. Gradle: dependency insight và lock trạng thái đã resolve
+## 7. Gradle: Dependency Insight and Locking Resolved State
 
-Gradle cung cấp công cụ kiểm tra các configuration cụ thể:
+Gradle provides tools to inspect specific configurations:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency org.example:parser-core --configuration runtimeClasspath
 ```
 
-`org.example:parser-core` là tọa độ minh họa; thay bằng `group:name` từ project. `dependencyInsight` trả lời “tại sao Gradle chọn version này?” và thường cho thấy dependency constraints/conflict resolution.
+`org.example:parser-core` is an illustrative coordinate; substitute your project's `group:name`. `dependencyInsight` answers “why did Gradle choose this version?” and typically shows dependency constraints and conflict resolution.
 
-### Khóa phiên bản để tránh thay đổi bất ngờ
+### Locking Versions to Prevent Unexpected Changes
 
-Ví dụ Kotlin DSL trong `build.gradle.kts`:
+Kotlin DSL example in `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -270,164 +270,164 @@ dependencyLocking {
 }
 ```
 
-Với Gradle version hỗ trợ các API trên, có thể tạo/cập nhật lock state khi các configuration được resolve:
+With Gradle versions supporting these APIs, you can generate/update lock state when configurations resolve:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-Commit những file lock được Gradle tạo ra (thường `gradle.lockfile` ở từng project). Trong CI, build thông thường có thể phát hiện việc resolution không còn khớp trạng thái đã lưu.
+Commit the Gradle-generated lock files (typically `gradle.lockfile` per project). In CI, normal builds will detect if resolution no longer matches the recorded lock state.
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-- Locking ghim **version được chọn**, không xác minh byte của JAR, người phát hành hay tình trạng CVE.
-- `dependencyLocking { lockAllConfigurations() }` áp dụng project configurations, **không tự khóa toàn bộ buildscript/plugin classpath**. Cần kiểm soát cả plugin versions, buildscript configurations và mọi included builds.
-- Tránh `SNAPSHOT`/changing versions ở những build yêu cầu tính tái hiện: cùng tọa độ có thể trỏ tới byte khác dù version không đổi.
-- `--write-locks` **cố ý thay đổi lock state**: chỉ sử dụng trong PR cập nhật được review; không tự chạy trong mỗi CI build bình thường.
-- Nếu cần cập nhật một nhóm thành phần, dùng quy trình `--update-locks` theo hướng dẫn Gradle và review cả transitive changes.
+- Locking pins the **selected version**, not the JAR's bytes, publisher, or CVE status.
+- `dependencyLocking { lockAllConfigurations() }` covers project configurations; it **does not automatically lock every buildscript/plugin classpath**. Control plugin versions, buildscript configurations, and any included builds separately.
+- Avoid `SNAPSHOT`/changing versions in builds requiring reproducibility: the same coordinate can resolve to different bytes without a version change.
+- `--write-locks` **intentionally mutates lock state**: use it only in reviewed upgrade PRs, never automatically in every normal CI build.
+- When updating a group of components, follow Gradle's `--update-locks` workflow and review transitive changes too.
 
-**JDK toolchain `languageVersion=27` không ghim vendor/update build**. Với môi trường bảo mật chặt, cần khóa thêm nguồn JDK/provisioning image và xác nhận version runtime khi phát hành.
+**JDK toolchain `languageVersion=27` does not pin vendor or update build.** In tightly controlled environments, pin the JDK source/provisioning image and verify the runtime version at release.
 
-## 8. Kiểm tra tính toàn vẹn dependency: version lock khác checksum và signature
+## 8. Verifying Dependency Integrity: Version Locks vs. Checksums and Signatures
 
-Hai bài toán có liên hệ nhưng khác nhau:
+Related but distinct concerns:
 
-| Cơ chế | Giải quyết | Không giải quyết |
+| Mechanism | Solves | Does Not Solve |
 |---|---|---|
-| Dependency version locking | Ngăn resolved module version đổi ngoài ý muốn | Artifact bị thay byte tại cùng version |
-| SHA-256 checksum verification | Phát hiện artifact tải về khác bản có hash tin cậy | CVE trong bản gốc; danh tính nhà phát hành nếu hash không tin cậy |
-| Signature verification | Kiểm tra artifact ký bởi một key/trust identity được chấp nhận | Nhà phát hành ký nhầm mã có lỗi hoặc key bị chiếm |
-| SCA vulnerability scanning | Tìm **lỗ hổng đã biết** trong thành phần | Chứng minh artifact không bị thay thế/mã độc mới |
-| SBOM | Liệt kê thành phần và mối quan hệ | Tự động chứng minh tính an toàn hoặc authenticity |
-| Build provenance/attestation | Liên kết output với source, runner, quy trình build | Bảo đảm toàn bộ source/dependency không có lỗ hổng |
+| Dependency version locking | Prevents resolved module versions from shifting unexpectedly | Bytes swapped inside an artifact at the same version |
+| SHA-256 checksum verification | Detects when a downloaded artifact differs from a trusted hash | CVEs in the original artifact; publisher identity if hash is untrusted |
+| Signature verification | Verifies artifact was signed by an accepted key/trust identity | Publisher accidentally signing buggy code or compromised signing key |
+| SCA vulnerability scanning | Finds **known vulnerabilities** in components | Proving artifacts were not swapped or lack novel malware |
+| SBOM | Lists components and relationships | Automatically proving security or authenticity |
+| Build provenance/attestation | Links output to source, runner, and build process | Guaranteeing source/dependencies are bug-free |
 
-### Gradle dependency verification
+### Gradle Dependency Verification
 
-Gradle có cơ chế kiểm tra **checksums và chữ ký** cho dependencies đã resolve, bao gồm artifact, metadata và plugin. Có thể tạo metadata ban đầu:
+Gradle can verify **checksums and signatures** for resolved dependencies, including artifacts, metadata, and plugins. Initial metadata can be generated with:
 
 ```bash
 ./gradlew --write-verification-metadata sha256
 ```
 
-Gradle lưu kết quả vào `gradle/verification-metadata.xml`. Sau khi cấu hình đúng và có metadata phù hợp, Gradle có thể kiểm tra artifact mỗi lần build; chế độ `strict` là mặc định khi áp dụng verification.
+Gradle writes results to `gradle/verification-metadata.xml`. Once configured properly with valid metadata, Gradle verifies artifacts on every build; `strict` mode is the default when verification is enabled.
 
-**Bẫy khi bootstrap:** Lệnh trên ghi nhận hash của **những thứ vừa tải từ repository/cache hiện tại**. Nếu artifact đã bị đánh tráo trước đó, bạn có thể vô tình “khóa” đúng hash của file độc hại! Vì vậy:
+**Bootstrap trap:** the command above records hashes of **whatever was just downloaded from the current repository/cache**. If an artifact was already tampered with beforehand, you can inadvertently “pin” the malicious file's hash! Therefore:
 
-1. Khởi tạo từ repository và môi trường được tin cậy.
-2. Review diff của `verification-metadata.xml` khi thêm/nâng dependency.
-3. Đối chiếu hash/key mới với nguồn độc lập được xác thực khi có thể.
-4. Commit metadata đã duyệt vào version control.
-5. Không tự chạy `--write-verification-metadata` rồi commit trong CI của mọi build.
-6. Không tắt verification trên toàn project chỉ để bỏ một lỗi chưa điều tra.
+1. Bootstrap from trusted repositories and a clean environment.
+2. Review diffs to `verification-metadata.xml` when adding or upgrading dependencies.
+3. Cross-check new hashes/keys against independent authenticated sources where possible.
+4. Commit reviewed metadata to version control.
+5. Never automatically run `--write-verification-metadata` and commit it in regular CI builds.
+6. Never disable verification project-wide simply to bypass an uninvestigated failure.
 
-Gradle cho phép xác minh signature và cấu hình trusted keys theo tài liệu chính thức. Nếu muốn cả hai:
+Gradle supports signature verification and trusted key configuration per official documentation. To enable both:
 
 ```bash
 ./gradlew --write-verification-metadata pgp,sha256
 ```
 
-Chữ ký chỉ có giá trị khi **đúng key identity được tin cậy**; việc tải một public key bất kỳ theo ID chưa đủ để chứng minh người ký là nhà phát hành dự kiến. Không dùng MD5/SHA-1 làm cơ sở kiểm tra integrity hiện đại khi có SHA-256/SHA-512.
+Signatures have value only when **the exact signer key identity is trusted**; fetching any public key by ID does not prove the signer is the intended publisher. Never use MD5/SHA-1 as a basis for modern integrity checks when SHA-256/SHA-512 are available.
 
-### Giới hạn của cơ chế verification
+### Limits of Verification
 
-Gradle xác minh những thành phần đi qua hệ thống dependency resolution của nó; không tự xác minh mọi file tải bằng `curl` trong script tự viết, mọi binary tool tải ngoài, mọi layer container hoặc mọi artifact được tạo nội bộ. Cần mở rộng chính sách integrity cho toàn bộ pipeline.
+Gradle verifies components resolved through its dependency resolution system; it does not automatically verify files fetched via `curl` in custom scripts, external tool binaries, container layers, or internally generated artifacts. Extend integrity policies across the entire pipeline.
 
-## 9. SCA: quét lỗ hổng đã biết một cách có hiểu biết
+## 9. SCA: Informed Scanning for Known Vulnerabilities
 
-**Software Composition Analysis (SCA)** đối chiếu inventory dependency với advisory/vulnerability databases và điều kiện phiên bản bị ảnh hưởng. Một kết quả quét có thể bao gồm **CVE**, mức độ nghiêm trọng, affected ranges, đường phụ thuộc và fixed versions.
+**Software Composition Analysis (SCA)** matches a dependency inventory against advisory/vulnerability databases and affected version conditions. Scan findings can include **CVEs**, severity ratings, affected ranges, dependency paths, and fixed versions.
 
-Nguồn/tín hiệu thường dùng:
+Common sources and signals:
 
-- **Vendor advisory** và release notes của JDK/framework/thư viện.
-- **OSV** hoặc cơ sở dữ liệu advisory theo ecosystem để đối chiếu package/version.
-- **NVD/CVE** cho định danh và chi tiết lỗ hổng.
-- **CISA Known Exploited Vulnerabilities (KEV)** để nhận biết lỗ hổng **đã bị khai thác thực tế**.
-- **FIRST EPSS** để ước tính xác suất một CVE bị khai thác quan sát được trong **30 ngày tới**; EPSS không tự đo tác động lên ứng dụng cụ thể.
+- **Vendor advisories** and release notes for the JDK, frameworks, and libraries.
+- **OSV** or ecosystem advisory databases for package/version matching.
+- **NVD/CVE** for vulnerability identifiers and details.
+- **CISA Known Exploited Vulnerabilities (KEV)** to identify flaws **actively exploited in the wild**.
+- **FIRST EPSS** to estimate the probability a CVE sees observed exploitation in the **next 30 days**; EPSS does not measure impact on your specific application.
 
-### Ví dụ: OWASP Dependency-Check
+### Example: OWASP Dependency-Check
 
-OWASP Dependency-Check cung cấp scanner cho Java/Maven/Gradle và các ecosystem khác. Với Maven, có thể tích hợp plugin vào lifecycle hoặc chạy goal `dependency-check:check` sau khi **pin version plugin đã được duyệt**.
+OWASP Dependency-Check provides scanners for Java/Maven/Gradle and other ecosystems. With Maven, you can bind the plugin to a lifecycle phase or run `dependency-check:check` after **pinning an approved plugin version**.
 
-Ví dụ lệnh khi plugin Maven đã được cấu hình đúng trong POM:
+Example command once the Maven plugin is properly configured in the POM:
 
 ```bash
 ./mvnw dependency-check:check
 ```
 
-Plugin này dùng dữ liệu vulnerability/advisory từ các nguồn bên ngoài (trong đó có NVD) và cần cơ chế cập nhật dữ liệu có kiểm soát. Trong CI production, cần:
+This plugin relies on external vulnerability/advisory data (including NVD) and needs controlled data updates. In production CI:
 
-1. **Pin version scanner**; theo dõi cập nhật của chính scanner.
-2. Sử dụng nguồn dữ liệu vulnerability còn mới, có phương án mirror/cache thích hợp khi provider gián đoạn.
-3. Xác định chính sách **fail build** rõ ràng; không mặc định scanner nào cũng tự fail theo CVSS nghiêm ngặt.
-4. Review false positives/false negatives; xác minh tọa độ/phiên bản và môi trường.
-5. Ghi suppression với **lý do, người chịu trách nhiệm và thời hạn**, không tắt mọi phát hiện.
-6. Lưu báo cáo gắn với commit/build/SBOM để truy xuất lịch sử.
+1. **Pin scanner versions**; monitor updates to the scanner itself.
+2. Use fresh vulnerability feeds with an appropriate mirror/cache strategy for provider outages.
+3. Define explicit **build-failure policies**; do not assume every scanner fails cleanly by strict CVSS thresholds out of the box.
+4. Review false positives and false negatives; verify coordinates, versions, and environment context.
+5. Record suppressions with **justification, owner, and expiration date**, never blanket-disabling findings.
+6. Archive reports linked to commit/build/SBOM for auditability.
 
-**Cảnh báo:** Dependency-Check cần nhận diện chính xác JAR/POM metadata. Nếu nguồn metadata/repository không khả dụng, báo cáo có thể có nhiều kết quả sai; một lượt quét “0 findings” khi dữ liệu vulnerability cũ **không chứng minh ứng dụng an toàn**.
+**Warning:** Dependency-Check relies on accurate JAR/POM metadata matching. If metadata/repository sources are unavailable, reports can become inaccurate; a scan showing “0 findings” against stale vulnerability data **does not prove the application is secure**.
 
-### CVSS, KEV, EPSS không thay thế nhau
+### CVSS, KEV, and EPSS Do Not Replace Each Other
 
-- **CVSS** mô tả mức nghiêm trọng kỹ thuật theo các điều kiện đánh giá, không phải xác suất khai thác trong mạng của bạn.
-- **KEV** cho thấy bằng chứng một lỗ hổng đã bị khai thác trong thực tế; là tín hiệu ưu tiên quan trọng.
-- **EPSS** là xác suất dự đoán khai thác quan sát được trong 30 ngày, không phải thang tác động hay kết luận môi trường chắc chắn bị ảnh hưởng.
-- **Context ứng dụng** quyết định lỗ hổng có reachable/exploitable không, dữ liệu nào bị ảnh hưởng, có exposure Internet không và lớp giảm thiểu nào đang tồn tại.
+- **CVSS** describes technical severity under scoring criteria, not the probability of exploitation in your network.
+- **KEV** indicates evidence of real-world exploitation; it is a high-priority signal.
+- **EPSS** is a predicted 30-day exploitation probability, not an impact score or proof that your environment is affected.
+- **Application context** decides whether a flaw is reachable/exploitable, what data is exposed, whether it is Internet-facing, and what mitigations already exist.
 
-Quyết định sửa lỗi phải tổng hợp các tín hiệu; không đưa ra quy tắc máy móc “chỉ sửa CVSS ≥ 9” rồi bỏ qua lỗ hổng thấp hơn nhưng đang bị khai thác và có đường vào trực tiếp.
+Remediation decisions should synthesize all signals; avoid mechanical rules like “fix only CVSS ≥ 9” while ignoring lower-scored flaws that are actively exploited on an exposed path.
 
-## 10. Triage và sửa vulnerability theo thứ tự rủi ro
+## 10. Triaging and Fixing Vulnerabilities by Risk
 
-Một hàng nghìn cảnh báo không được phân loại sẽ nhanh chóng trở thành “nợ cảnh báo” không ai xử lý. Thiết kế quy trình:
+Thousands of uncategorized alerts quickly become ignored “alert debt.” Design a triage workflow:
 
 ```mermaid
 flowchart TD
-    A["SCA/advisory mới"] --> B["Xác nhận component + version thực tế"]
-    B --> C{"Có liên quan tới artifact/runtime?"}
-    C -- "Không" --> D["Ghi nhận lý do và bằng chứng"]
-    C -- "Có" --> E["Đánh giá KEV/EPSS/CVSS + exposure + reachability"]
-    E --> F{"Bản vá phù hợp khả dụng?"}
-    F -- "Có" --> G["Nâng version, test, release"]
-    F -- "Không" --> H["Mitigation có thời hạn + owner + kế hoạch thay thế"]
-    G --> I["Quét lại SBOM/artifact đã phát hành"]
+    A["New SCA / advisory"] --> B["Confirm actual component + version"]
+    B --> C{"Relevant to artifact / runtime?"}
+    C -- "No" --> D["Document rationale and evidence"]
+    C -- "Yes" --> E["Assess KEV/EPSS/CVSS + exposure + reachability"]
+    E --> F{"Suitable patch available?"}
+    F -- "Yes" --> G["Upgrade version, test, release"]
+    F -- "No" --> H["Time-bound mitigation + owner + replacement plan"]
+    G --> I["Rescan SBOM / released artifact"]
     H --> I
 ```
 
-Khi nhận một finding:
+When handling a finding:
 
-1. **Xác minh identity:** đúng `group:artifact:version`, hash, scope và package thực tế hay bị nhận diện nhầm?
-2. **Xác minh ảnh hưởng:** JDK version/runtime hoặc thư viện có nằm trong bản deploy? Có shaded JAR, module/feature bị vô hiệu hoặc code path không reachable?
-3. **Xác định exposure:** endpoint Internet-facing, input không tin cậy, quyền của tiến trình, secret/dữ liệu có thể lộ.
-4. **Ưu tiên:** KEV/exploit activity, EPSS, CVSS, tác động nghiệp vụ, hệ thống nhạy cảm, controls hiện có.
-5. **Chọn remediation:** cập nhật lên phiên bản có fix, áp backport từ vendor, loại bỏ dependency, đổi thư viện, cô lập tính năng hoặc mitigation tạm.
-6. **Kiểm thử:** API/binary compatibility, regression, integration, security tests; so sánh dependency graph trước/sau.
-7. **Phát hành:** tạo artifact mới từ pipeline tin cậy, kiểm tra digest và SBOM, rollout có quan sát.
-8. **Xác nhận:** inventory các workload thực tế chạy bản mới, theo dõi lại finding; không chỉ đánh dấu ticket “đã cập nhật POM”.
+1. **Verify identity:** confirm exact `group:artifact:version`, hash, scope, and real package vs. misidentification.
+2. **Verify applicability:** is the JDK version/runtime or library actually in the deployed artifact? Is it shaded, disabled by module/feature flags, or on an unreachable code path?
+3. **Determine exposure:** Internet-facing endpoints, untrusted input, process privileges, exposed secrets/data.
+4. **Prioritize:** KEV/exploit activity, EPSS, CVSS, business impact, system criticality, existing controls.
+5. **Choose remediation:** upgrade to a fixed version, apply vendor backports, remove the dependency, swap libraries, isolate the feature, or apply temporary mitigations.
+6. **Test:** API/binary compatibility, regression, integration, security tests; diff dependency graphs before/after.
+7. **Release:** build fresh artifacts from a trusted pipeline, verify digests and SBOMs, roll out with monitoring.
+8. **Confirm:** inventory live workloads running the new release and re-verify the finding; never close tickets merely at “POM updated.”
 
-Nếu không có bản vá, không để suppression vĩnh viễn thành giải pháp. Ghi **owner, quyết định chấp nhận rủi ro, expiration/review date và tiêu chí tái đánh giá**. Một mitigation như WAF hay feature flag có thể giảm rủi ro nhưng không làm biến mất thành phần dễ bị tấn công khỏi artifact.
+If no patch exists, never turn suppressions into permanent solutions. Record **owner, risk-acceptance decision, expiration/review date, and re-evaluation criteria**. Mitigations like a WAF or feature flag reduce risk without removing the vulnerable component from the artifact.
 
-## 11. SBOM: danh sách thành phần của **sản phẩm đã build**
+## 11. SBOM: Inventory of the **Built Product**
 
-**Software Bill of Materials (SBOM)** là một bản kê các thành phần phần mềm và quan hệ của chúng, giúp trả lời: “Bản phát hành X đang chứa những dependency nào?”. Các định dạng tiêu chuẩn phổ biến bao gồm **CycloneDX** và **SPDX**.
+A **Software Bill of Materials (SBOM)** lists software components and their relationships, answering: “Which dependencies are inside release X?”. Common standard formats include **CycloneDX** and **SPDX**.
 
-Một SBOM có thể chứa:
+An SBOM can include:
 
-- Tên/phiên bản/component identity, ví dụ tọa độ Maven `group:artifact:version` hoặc package URL (`purl`).
-- Các thành phần trực tiếp, gián tiếp và quan hệ dependency.
-- Hash của thành phần/artifact nếu công cụ thu thập được.
-- Thông tin nhà cung cấp, license và metadata liên quan.
-- Danh tính, timestamp và phiên bản công cụ tạo BOM, phục vụ đánh giá độ tin cậy của thông tin.
+- Component names/versions/identities, such as Maven `group:artifact:version` or package URL (`purl`).
+- Direct and transitive components and dependency relationships.
+- Component/artifact hashes when collected by the tool.
+- Supplier, license, and related metadata.
+- BOM generator identity, timestamp, and version to assess data trustworthiness.
 
-**Đừng nhầm hai khái niệm đều có chữ “BOM”:**
+**Do not confuse two concepts sharing the word “BOM”:**
 
-| Loại BOM | Chức năng |
+| BOM Type | Function |
 |---|---|
-| **Maven BOM** | Một POM `dependencyManagement` để đồng bộ/chọn phiên bản phụ thuộc khi build |
-| **Software Bill of Materials** | Inventory mô tả **những thành phần đã dùng** trong một sản phẩm/build cụ thể |
+| **Maven BOM** | A `dependencyManagement` POM aligning/selecting dependency versions at build time |
+| **Software Bill of Materials** | An inventory describing **which components were included** in a concrete product/build |
 
-Import một Maven BOM **không tự tạo SBOM bảo mật**. Ngược lại, SBOM không tự thiết lập version constraint cho quá trình build.
+Importing a Maven BOM **does not create a security SBOM**. Conversely, an SBOM does not enforce version constraints during builds.
 
-### Gắn SBOM với artifact cụ thể
+### Binding SBOMs to Specific Artifacts
 
-Một pipeline chuẩn có thể sản xuất các kết quả:
+A standard pipeline might emit:
 
 ```text
 release-2026-11/
@@ -438,25 +438,25 @@ release-2026-11/
   release-manifest.json
 ```
 
-Đây là **cây thư mục minh họa**, không phải file thật được tạo trong bài. Trong triển khai thực tế, manifest cần liên kết bằng **content digest** tới artifact và tài liệu đi kèm; timestamp/đường dẫn đơn thuần không đủ. SBOM nên được phát hành cùng hoặc gắn trực tiếp với artifact/version mà nó mô tả.
+This is an **illustrative directory tree**, not real files created in this lesson. In real deployments, the manifest must bind artifacts and accompanying documents via **content digests**; timestamps or paths alone are insufficient. Publish SBOMs alongside or directly linked to the exact artifact/version they describe.
 
-### Giới hạn của SBOM
+### Limitations of SBOMs
 
-- SBOM **không** chứng minh các package không có lỗ hổng.
-- SBOM do một pipeline bị xâm nhập tạo ra có thể bị thiếu/sai; cần kiểm tra identity/provenance của quá trình tạo.
-- Một SBOM chỉ dựa trên source resolution có thể bỏ sót JAR được shade, native binaries, tải động và phần mềm trong container/JDK image.
-- Với các build đa module, multi-architecture hoặc nhiều profile, cần biết **SBOM ứng với biến thể artifact nào**.
-- Thông tin license trong SBOM giúp quản trị compliance, nhưng compliance không đồng nghĩa security.
+- An SBOM **does not** prove packages lack vulnerabilities.
+- An SBOM produced by a compromised pipeline can be incomplete or falsified; verify creation identity/provenance.
+- An SBOM built solely from source resolution can miss shaded JARs, native binaries, dynamically loaded code, and container/JDK image packages.
+- For multi-module, multi-architecture, or multi-profile builds, know **which artifact variant an SBOM describes**.
+- License fields in SBOMs aid compliance management, yet compliance does not equal security.
 
-## 12. Tạo CycloneDX SBOM cho dự án Maven
+## 12. Generating a CycloneDX SBOM for a Maven Project
 
-CycloneDX có Maven plugin hỗ trợ sinh BOM cho từng module và **aggregate BOM** cho dự án nhiều module. Các goal hiện hành:
+CycloneDX provides a Maven plugin supporting per-module BOMs and **aggregate BOMs** for multi-module projects. Current goals:
 
-- `makeBom`: tạo SBOM cho một Maven module.
-- `makeAggregateBom`: tạo SBOM tổng hợp ở reactor root với dependencies của các module.
-- `makePackageBom`: phục vụ các gói `war`/`ear`.
+- `makeBom`: generates an SBOM for a single Maven module.
+- `makeAggregateBom`: generates an aggregated SBOM at the reactor root across module dependencies.
+- `makePackageBom`: targets `war`/`ear` packages.
 
-Ví dụ cấu hình **minh họa** ở `pom.xml` cho dự án nhiều module:
+**Illustrative** `pom.xml` configuration for a multi-module project:
 
 ```xml
 <build>
@@ -464,7 +464,7 @@ Ví dụ cấu hình **minh họa** ở `pom.xml` cho dự án nhiều module:
     <plugin>
       <groupId>org.cyclonedx</groupId>
       <artifactId>cyclonedx-maven-plugin</artifactId>
-      <!-- Chọn và pin phiên bản release đã được phê duyệt -->
+      <!-- Select and pin an approved release version -->
       <version>PINNED_PLUGIN_VERSION</version>
       <executions>
         <execution>
@@ -479,68 +479,68 @@ Ví dụ cấu hình **minh họa** ở `pom.xml` cho dự án nhiều module:
 </build>
 ```
 
-**Trước khi sử dụng**, thay `PINNED_PLUGIN_VERSION` bằng **phiên bản stable đã được phê duyệt** và kiểm tra tương thích Maven/JDK. Snippet minh họa cấu trúc plugin, chưa phải POM hoàn chỉnh có thể dùng nguyên văn. Plugin chạy ở các giai đoạn build phù hợp khi được cấu hình đầy đủ. Xem tài liệu plugin để xác định đường dẫn output, định dạng và cấu hình trong build đa module.
+**Before use**, replace `PINNED_PLUGIN_VERSION` with an **approved stable release version** and check Maven/JDK compatibility. The snippet illustrates plugin structure rather than a complete copy-pasteable POM. When fully configured, the plugin runs during the appropriate build phase. Consult plugin docs for output paths, formats, and multi-module settings.
 
-Quy trình sau khi sinh SBOM:
+Post-SBOM workflow:
 
-1. Mở JSON/XML và kiểm tra các dependencies quan trọng, bao gồm transitive.
-2. So khớp với artifact được đóng gói và dependency graph đã resolve.
-3. Bổ sung inventory container/runtime nếu phần mềm được phân phối dưới dạng container hoặc custom JDK image.
-4. Lưu SBOM cạnh artifact digest và bản provenance.
-5. Dùng SBOM để theo dõi advisory sau phát hành, không chỉ scan tại thời điểm build.
+1. Inspect the JSON/XML and verify critical dependencies, including transitive ones.
+2. Cross-check against the packaged artifact and resolved dependency graph.
+3. Add container/runtime inventory if the software ships as a container or custom JDK image.
+4. Store the SBOM next to the artifact digest and provenance attestation.
+5. Use the SBOM for post-release advisory monitoring, not only build-time scans.
 
-Gradle cũng có các plugin CycloneDX/SBOM; chọn công cụ phù hợp dự án và **pin version plugin**, xác minh artifact của chính plugin. Đừng giả định một lệnh Gradle/Maven có cùng cấu hình hoặc output ở tất cả plugin versions.
+Gradle also has CycloneDX/SBOM plugins; pick a tool fitting your project, **pin the plugin version**, and verify the plugin artifact itself. Never assume a single Maven/Gradle command shares identical configuration or output across all plugin versions.
 
-## 13. Provenance và SLSA: biết artifact được build **ở đâu, như thế nào**
+## 13. Provenance and SLSA: Knowing **Where and How** an Artifact Was Built
 
-**Provenance** là bằng chứng có thể xác minh về nguồn gốc và quá trình tạo artifact — chẳng hạn source revision, builder identity, build invocation và subject digest. Nó trả lời câu hỏi: “File JAR/container này thực sự đến từ pipeline đã được phê duyệt hay không?”.
+**Provenance** is verifiable evidence of an artifact's origin and build process—such as source revision, builder identity, build invocation, and subject digest. It answers: “Did this JAR/container genuinely come from the approved pipeline?”.
 
 ```mermaid
 flowchart TD
-    SRC["Git commit đã review"] --> CI["Builder trong CI"]
-    DEP["Dependencies có kiểm soát"] --> CI
-    TOOL["JDK + build tool đã pin"] --> CI
-    CI --> ART["Artifact có SHA-256 digest"]
-    CI --> PROV["Build provenance/attestation"]
-    ART --> V["Verifier ở release/deploy"]
+    SRC["Reviewed Git commit"] --> CI["Builder in CI"]
+    DEP["Controlled dependencies"] --> CI
+    TOOL["Pinned JDK + build tool"] --> CI
+    CI --> ART["Artifact with SHA-256 digest"]
+    CI --> PROV["Build provenance / attestation"]
+    ART --> V["Verifier at release/deploy"]
     PROV --> V
     POL["Policy: repo, branch, runner, workflow, identity"] --> V
-    V --> GO{"Khớp subject digest + trust policy?"}
-    GO -- "Có" --> DEPLOY["Cho phép triển khai"]
-    GO -- "Không" --> STOP["Từ chối và điều tra"]
+    V --> GO{"Matches subject digest + trust policy?"}
+    GO -- "Yes" --> DEPLOY["Allow deployment"]
+    GO -- "No" --> STOP["Reject and investigate"]
 ```
 
-Theo **SLSA v1.2 Build Track**, các mức hỗ trợ tăng khả năng chống giả mạo/khả năng kiểm chứng:
+Under **SLSA v1.2 Build Track**, levels raise tamper-resistance and verifiability:
 
-| Mức Build | Trọng tâm theo đặc tả |
+| Build Level | Focus per Specification |
 |---|---|
-| L0 | Không có bảo đảm từ SLSA |
-| L1 | Có provenance ghi nhận việc build |
-| L2 | Provenance được ký, sinh từ hosted build platform |
-| L3 | Build platform được làm cứng để tăng chống can thiệp trong lúc build |
+| L0 | No SLSA guarantees |
+| L1 | Provenance exists documenting the build |
+| L2 | Signed provenance generated by a hosted build platform |
+| L3 | Hardened build platform strengthening resistance to tampering during builds |
 
-SLSA cũng có **Source Track** riêng; không nên gọi các mức Build là chứng chỉ “toàn bộ source code hoàn toàn sạch”. Một mức SLSA không tự loại bỏ CVE, malicious dependency hoặc lỗ hổng logic.
+SLSA also defines a separate **Source Track**; do not call Build levels a certificate that “all source code is completely clean.” A SLSA level does not eliminate CVEs, malicious dependencies, or logic flaws.
 
-### Verify provenance đúng cách
+### Verifying Provenance Properly
 
-Khi xác minh attestation/provenance, kiểm tra cùng lúc:
+When verifying an attestation/provenance, check all of these together:
 
-1. **Subject digest** chính xác bằng digest của artifact định triển khai.
-2. **Signer/issuer hoặc builder identity** nằm trong trust policy được tổ chức phê duyệt.
-3. **Source repository + commit** có đúng source đã review và release tag chính thức không.
-4. **Build workflow** có đúng định nghĩa/đường dẫn/phiên bản được phê duyệt không.
-5. **Provenance có được tạo bởi môi trường đáng tin** và bảo vệ khỏi workflow PR không tin cậy hay không.
-6. **Thời gian, input dependencies và invocation** phù hợp với yêu cầu audit nếu định dạng cung cấp.
+1. **Subject digest** matches the exact digest of the artifact about to be deployed.
+2. **Signer/issuer or builder identity** is within the organization's approved trust policy.
+3. **Source repository + commit** match reviewed source and an official release tag.
+4. **Build workflow** matches the approved definition, path, and version.
+5. **Provenance was generated by a trusted environment** protected from untrusted PR workflows.
+6. **Timestamps, input dependencies, and invocation details** satisfy audit requirements if present.
 
-**Không tin một file `provenance.json` chỉ vì nó nằm cạnh artifact.** Nếu một kẻ tấn công có thể thay cả JAR lẫn JSON tự khai, thông tin này không có giá trị chứng minh. Cần chữ ký hoặc attestation được xác minh theo identity/nguồn tin cậy độc lập.
+**Never trust a `provenance.json` file simply because it sits beside an artifact.** If an attacker can swap both the JAR and a self-asserted JSON file, the metadata proves nothing. You need a signature or attestation verified against an independent trusted identity/root.
 
-Công cụ như Sigstore/cosign có thể được dùng để ký và verify artifacts/attestations theo quy trình cụ thể. Tuy nhiên, **lệnh verify phải gắn với expected identity/issuer và digest**, không chỉ kiểm tra “có chữ ký nào đó”.
+Tools like Sigstore/cosign can sign and verify artifacts/attestations under specific workflows. However, **verification commands must enforce expected identity/issuer and digest**, not merely check that “some signature exists.”
 
-## 14. Ví dụ Java 27: kiểm tra SHA-256 trước khi dùng artifact
+## 14. Java 27 Example: Verifying SHA-256 Before Using an Artifact
 
-JDK cung cấp `MessageDigest` và `HexFormat` để so sánh byte của artifact với **SHA-256 từ một kênh đáng tin cậy**. Ví dụ độc lập dưới đây không cần thư viện bên ngoài.
+The JDK provides `MessageDigest` and `HexFormat` to compare an artifact's bytes against a **SHA-256 digest from a trusted channel**. The standalone example below requires no external libraries.
 
-Lưu thành `VerifyArtifactDemo.java`:
+Save as `VerifyArtifactDemo.java`:
 
 ```java
 import java.io.InputStream;
@@ -561,7 +561,7 @@ public class VerifyArtifactDemo {
 
         if (expected.length != 32) {
             throw new IllegalArgumentException(
-                    "SHA-256 phải có đúng 32 byte (64 ký tự hex)");
+                    "SHA-256 must be exactly 32 bytes (64 hex characters)");
         }
 
         MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
@@ -577,100 +577,100 @@ public class VerifyArtifactDemo {
         byte[] actual = sha256.digest();
         if (!MessageDigest.isEqual(actual, expected)) {
             throw new SecurityException(
-                    "Artifact không khớp SHA-256 đã phê duyệt");
+                    "Artifact does not match approved SHA-256");
         }
 
-        System.out.println("SHA-256 khớp với digest tin cậy");
+        System.out.println("SHA-256 matches trusted digest");
     }
 }
 ```
 
-Biên dịch bằng JDK 27:
+Compile with JDK 27:
 
 ```bash
 javac --release 27 VerifyArtifactDemo.java
 ```
 
-Muốn thực hành, tự tạo file thử nghiệm và lấy digest từ **nguồn được tin cậy độc lập**. Thay `<path>` và `<trusted-sha256-hex>` bằng giá trị thực khi chạy; đừng chạy nguyên các placeholder.
+To practice, create a test file yourself and obtain its digest from an **independently trusted source**. Replace `<path>` and `<trusted-sha256-hex>` with real values when running; do not run literal placeholders.
 
-**Giới hạn bảo mật của ví dụ:** phép so sánh hash chỉ bảo vệ **integrity so với digest đã biết**. Nếu kẻ tấn công có thể thay đổi cả file lẫn chuỗi hash đưa vào chương trình, phép kiểm tra sẽ báo thành công cho file độc hại. Nó **không** xác minh nguồn gốc nhà phát hành hoặc chính sách build; muốn authenticity cần cơ chế chữ ký/provenance tin cậy.
+**Security limitation of the example:** hash comparison protects **integrity only against a known digest**. If an attacker can alter both the file and the hash string supplied to the program, the check succeeds for the malicious file. It **does not** verify publisher origin or build policy; authenticity requires trusted signatures/provenance.
 
-## 15. JAR signing và artifact/container signing
+## 15. JAR Signing and Artifact/Container Signing
 
-JDK có công cụ `jarsigner` để kiểm tra chữ ký JAR:
+The JDK includes `jarsigner` to verify JAR signatures:
 
 ```bash
 jarsigner -verify -verbose -certs library.jar
 ```
 
-Lệnh trên chỉ có giá trị bảo mật khi:
+This command has security value only when:
 
-- JAR thực sự được ký và chữ ký hợp lệ theo thuật toán đang được phép.
-- Chữ ký bao phủ các entry cần bảo vệ.
-- Certificate/public key của người ký được đối chiếu với **trust identity đã phê duyệt**.
-- Các cảnh báo về certificate chain, algorithm, timestamp, signer hoặc signature scope được xử lý.
+- The JAR is actually signed and the signature is valid under permitted algorithms.
+- Signatures cover all entries requiring protection.
+- The signer's certificate/public key is checked against an **approved trust identity**.
+- Warnings about certificate chains, algorithms, timestamps, signers, or signature scope are addressed.
 
-Có thể dùng `-strict` để chuyển những cảnh báo nghiêm trọng thành lỗi theo hợp đồng công cụ, nhưng không coi việc “tool exit 0” là thay thế cho chính sách trust. **Một người ký bất kỳ ký JAR thành công không có nghĩa đó là người phát hành đúng.**
+You can pass `-strict` to turn severe warnings into errors per the tool's contract, though never treat “tool exited 0” as a substitute for a trust policy. **An arbitrary signer successfully signing a JAR does not mean it is the right publisher.**
 
-Đối với container image, chữ ký phải gắn với **digest của image cụ thể**, không chỉ tag có thể đổi. Xác minh signature/provenance trước khi cho deploy và chặn image từ registry/identity không được phê duyệt. Hash của JAR và digest của container là **hai artifact identity khác nhau**: JAR đúng nhưng base image chứa JDK chưa vá vẫn là sản phẩm có rủi ro.
+For container images, signatures must bind to the **specific image digest**, not mutable tags. Verify signatures/provenance before deploying and block images from unapproved registries or identities. A JAR hash and a container digest are **two separate artifact identities**: a valid JAR inside a base image carrying an unpatched JDK still leaves the product exposed.
 
-## 16. Reproducible builds giúp phát hiện khác biệt, không tự chứng minh an toàn
+## 16. Reproducible Builds Detect Differences, Not Automatic Safety
 
-**Reproducible build** hướng tới việc tạo **cùng byte output** khi dùng cùng source, toolchain và input trong điều kiện được kiểm soát. Điều này hỗ trợ audit và phát hiện khác biệt giữa artifact dự kiến với artifact do nhà phát hành cung cấp.
+A **reproducible build** aims to produce **identical byte output** from identical source, toolchain, and inputs under controlled conditions. This supports auditing and spotting discrepancies between an expected artifact and a vendor-supplied artifact.
 
-Những nguồn gây khác biệt:
+Sources of divergence:
 
-- Timestamp và thứ tự entry trong JAR/ZIP.
-- Thời gian build, build number hoặc thông tin máy được nhúng vào metadata.
-- Dependency đổi byte tại cùng version, SNAPSHOT/changing modules.
-- JDK/vendor/build tool/plugin version khác nhau.
-- Locale, timezone, encoding và thứ tự duyệt file.
-- Plugin sinh mã hoặc annotation processor có trạng thái không xác định.
+- Timestamps and entry ordering in JAR/ZIP archives.
+- Build timestamps, build numbers, or host metadata embedded in outputs.
+- Dependencies changing bytes under the same version, or `SNAPSHOT`/changing modules.
+- Differing JDK, vendor, build tool, or plugin versions.
+- Locale, timezone, encoding, and filesystem traversal order.
+- Code-generating plugins or annotation processors with non-deterministic state.
 
-Một build reproducible **không mặc nhiên là build an toàn**: nếu source đã bị cài backdoor, hai người build lại cùng backdoor có thể tạo digest giống nhau. Ngược lại, một build không tái hiện byte-for-byte **không tự chứng minh đã bị tấn công** — cần phân tích nguyên nhân biến động.
+A reproducible build **is not automatically a safe build**: if a backdoor was planted in source code, two people rebuilding the same backdoor will produce matching digests. Conversely, a build failing byte-for-byte reproducibility **does not automatically prove an attack**—investigate the cause of variance.
 
-Khi cần kiểm chứng release:
+When verifying releases:
 
-1. Pin source commit, JDK distribution/update/build, Maven/Gradle/plugin version và dependency graph.
-2. Hạn chế input không xác định và download ngoài hệ dependency management.
-3. Dùng khả năng reproducible archive của toolchain tương thích khi được hỗ trợ.
-4. Xây dựng ở môi trường sạch/được kiểm soát và so digest của output.
-5. Điều tra mọi byte diff với chính sách release rõ ràng; giữ chứng cứ của build.
+1. Pin source commit, JDK distribution/update/build, Maven/Gradle/plugin versions, and dependency graph.
+2. Eliminate non-deterministic inputs and downloads outside dependency management.
+3. Enable toolchain reproducible-archive support where available.
+4. Build in a clean, controlled environment and compare output digests.
+5. Investigate any byte diff under clear release policies; retain build evidence.
 
-Kết hợp reproducibility với provenance và artifact signing đem lại bằng chứng mạnh hơn so với một mình bất kỳ cơ chế nào.
+Combining reproducibility with provenance and artifact signing yields stronger assurance than any single control alone.
 
-## 17. Bảo vệ nguồn tải: dependency confusion, typosquatting và repository shadowing
+## 17. Protecting Download Sources: Dependency Confusion, Typosquatting, and Repository Shadowing
 
-Không phải mọi cuộc tấn công chuỗi cung ứng đều cần tìm một CVE. Kẻ tấn công có thể cố đưa **một package mới có tên gây nhầm lẫn** vào dependency graph hoặc thay artifact qua cấu hình repository.
+Not every supply chain attack needs a CVE. Attackers can try introducing a **confusingly named new package** into the dependency graph or replacing artifacts via repository configuration.
 
-Ba tình huống điển hình:
+Three classic scenarios:
 
-| Rủi ro | Mô tả | Phòng vệ |
+| Risk | Description | Defense |
 |---|---|---|
-| **Typosquatting** | Dùng tọa độ giống một thư viện nổi tiếng, khác một vài ký tự | Review tọa độ chính xác, namespace và chủ sở hữu |
-| **Dependency confusion** | Tên package nội bộ trùng tên package công khai; resolver có thể chọn nhầm nguồn công khai | Chính sách repository routing, kiểm soát namespace nội bộ |
-| **Repository shadowing** | Một repository được ưu tiên cung cấp artifact cùng tọa độ với artifact mong muốn | Chỉ cho phép repository đã phê duyệt; checksum/signature/identity verification |
+| **Typosquatting** | Using coordinates resembling a popular library, off by a few characters | Carefully review exact coordinates, namespaces, and owners |
+| **Dependency confusion** | An internal package name matches a public one; the resolver may pick the public source | Repository routing policy, internal namespace control |
+| **Repository shadowing** | A prioritized repository serves an artifact with the same coordinates as the intended one | Allow only approved repositories; verify checksums/signatures/identities |
 
-Ví dụ một tổ chức dùng tọa độ nội bộ `com.company.platform:auth-core`. Nếu một repository công khai có artifact trùng tọa độ, **thứ tự repository, cấu hình mirror và cơ chế resolution** có thể dẫn đến rủi ro tải nhầm. Đăng ký tên package giống nội bộ trên kho công khai không phải chiến lược phòng vệ toàn diện.
+Suppose an organization uses internal coordinates `com.company.platform:auth-core`. If a public repository hosts an artifact with matching coordinates, **repository ordering, mirror setup, and resolution rules** can cause the wrong artifact to be fetched. Claiming matching package names on public registries is not a complete defense on its own.
 
-Biện pháp:
+Controls:
 
-- Khai báo **repository allowlist**; hạn chế thêm repository mới trong module con hoặc script không review.
-- Dùng internal repository manager/mirror với routing và quyền publish được kiểm soát.
-- Áp dụng content filter, exclusive repository mapping hoặc chính sách namespace phù hợp với Maven/Gradle và công cụ tổ chức.
-- Không cho một repository tùy ý “shadow” artifact nội bộ đã phê duyệt.
-- Xác minh dependency hash/signature và review mọi artifact đổi nguồn.
-- Giám sát các artifact mới mang tên gần giống package nội bộ hoặc package phổ biến.
+- Declare a **repository allowlist**; restrict adding new repositories in submodules or unreviewed scripts.
+- Use an internal repository manager/mirror with controlled routing and publish permissions.
+- Apply content filters, exclusive repository mappings, or namespace policies supported by Maven/Gradle and organizational tooling.
+- Never allow an arbitrary repository to “shadow” approved internal artifacts.
+- Verify dependency hashes/signatures and review any artifact whose source changes.
+- Monitor for newly published packages whose names resemble internal or popular packages.
 
-Ngay cả khi dùng HTTPS tới Maven Central, bạn vẫn cần đánh giá **package nào** và **publisher identity nào** thực sự được phép. TLS bảo vệ đường truyền đến repository; nó không chứng minh mọi package trên repository đều đáng tin.
+Even over HTTPS to Maven Central, evaluate **which packages** and **which publisher identities** are actually permitted. TLS protects transport to the repository; it does not prove every package hosted there is trustworthy.
 
-## 18. Bảo vệ Maven/Gradle Wrapper và build toolchain
+## 18. Securing Maven/Gradle Wrappers and Build Toolchains
 
-Các wrapper thường được commit vào repository để thống nhất tool version. Vì wrapper có thể tải **bản phân phối build tool và/hoặc bootstrap code**, bản thân nó cũng là bề mặt tấn công.
+Wrappers are commonly committed to repositories to standardize tool versions. Because wrappers can download **build tool distributions and/or bootstrap code**, they are themselves an attack surface.
 
 ### Maven Wrapper
 
-Theo tài liệu Apache Maven Wrapper, `.mvn/wrapper/maven-wrapper.properties` có thể chứa các trường checksum:
+Per Apache Maven Wrapper documentation, `.mvn/wrapper/maven-wrapper.properties` can contain checksum properties:
 
 ```properties
 distributionUrl=https://repo.example.com/maven/apache-maven.zip
@@ -678,320 +678,320 @@ distributionSha256Sum=PINNED_TRUSTED_SHA256_HEX
 wrapperSha256Sum=PINNED_TRUSTED_WRAPPER_SHA256_HEX
 ```
 
-Đây là ví dụ **minh họa cấu trúc thuộc tính**, không phải URL hoặc checksum có thật. Phải dùng distribution đúng version và digest được kiểm chứng của đúng nguồn đã duyệt. Trường `wrapperSha256Sum` có liên quan khi phương thức wrapper triển khai thực sự có/tải `maven-wrapper.jar`.
+This illustrates **property structure**, not real URLs or checksums. Use the right distribution version and a verified digest from an approved source. `wrapperSha256Sum` applies when the chosen wrapper type uses/downloads `maven-wrapper.jar`.
 
-Không dùng một mirror nội bộ chưa xác thực để “tin” artifact mới chỉ vì URL nằm trong mạng công ty. Mirror, repository manager và tài khoản quản trị của chúng cũng phải được kiểm soát.
+Never treat an unauthenticated internal mirror as “automatically trusted” for new artifacts merely because its URL is on the corporate network. Mirrors, repository managers, and their admin accounts must also be hardened.
 
 ### Gradle Wrapper
 
-Gradle Wrapper gồm scripts, thuộc tính phân phối và có thể có `gradle-wrapper.jar`. Trong quy trình review:
+The Gradle Wrapper consists of scripts, distribution properties, and potentially `gradle-wrapper.jar`. During reviews:
 
-- Kiểm tra thay đổi `gradle/wrapper/gradle-wrapper.properties` và bootstrap JAR.
-- Pin Gradle distribution và dùng checksum của distribution theo cơ chế wrapper hỗ trợ.
-- Không tự động chấp nhận sửa wrapper trong PR không tin cậy.
-- Cập nhật wrapper theo quy trình chính thức và review những file được tạo.
-- Đảm bảo phiên bản Gradle được chọn tương thích với JDK 27; việc Java mới được phát hành không đồng nghĩa mọi phiên bản Gradle/Maven cũ đã hỗ trợ chạy trên nó.
+- Inspect changes to `gradle/wrapper/gradle-wrapper.properties` and the bootstrap JAR.
+- Pin the Gradle distribution and enforce its checksum via supported wrapper settings.
+- Never auto-accept wrapper changes in untrusted PRs.
+- Upgrade wrappers through official workflows and review generated files.
+- Ensure the selected Gradle version supports JDK 27; a new Java release does not mean older Gradle/Maven versions run on it cleanly.
 
-Không có version lock nào đủ nếu **chính build tool bị thay đổi** hoặc một plugin có khả năng thực thi mã tùy ý bị chiếm quyền. Pin và xác minh cả tooling, không chỉ runtime libraries.
+No version lock suffices if the **build tool itself is altered** or a plugin able to run arbitrary code is compromised. Pin and verify tooling too, not just runtime libraries.
 
-## 19. CI/CD: nơi dependency có thể trở thành mã thực thi
+## 19. CI/CD: Where Dependencies Become Executable Code
 
-Build script, plugin, test runner và annotation processor được chạy với quyền của **build runner**. Vì vậy, một malicious dependency ở giai đoạn build có thể truy cập secret, thay output, hoặc phát hành artifact sai ngay cả khi runtime application chưa bao giờ nạp JAR đó.
+Build scripts, plugins, test runners, and annotation processors execute with the **build runner's** permissions. Thus, a malicious build-time dependency can exfiltrate secrets, alter outputs, or publish tainted artifacts even if the runtime application never loads that JAR.
 
-Các biện pháp hiện hành:
+Current controls:
 
-1. **Least-privilege token:** quyền đọc source cho bước build thường; chỉ job phát hành được cấp quyền publish.
-2. **Short-lived credentials:** ưu tiên identity federation/OIDC hoặc credential có vòng đời ngắn khi nền tảng hỗ trợ; không hardcode password/PAT vào repo.
-3. **PR isolation:** mã từ fork/untrusted pull request không chạy với secret production hoặc quyền ghi vào release registry.
-4. **Branch/tag protection:** release chỉ từ ref đã review, có approvals và chính sách change control.
-5. **Pinned build actions/images:** tránh tag trôi nổi của các action nhạy cảm; xác minh nguồn/commit digest theo khả năng của CI.
-6. **Ephemeral runner:** giảm lây nhiễm giữa các build; dùng cache có khóa/quyền và xác minh integrity.
-7. **Repository policy:** chặn repository ngoài allowlist, scan mọi dependency mới.
-8. **Separation of duties:** build và release/signing có ranh giới quyền, xác nhận artifact digest và provenance.
-9. **Secure logs:** không xuất secret, auth token, private key hoặc nội dung file cấu hình nhạy cảm ra log/report.
-10. **Response plan:** có thể thu hồi token, khóa workflow, dừng phát hành và tìm các release chịu ảnh hưởng khi runner hoặc dependency bị xâm nhập.
+1. **Least-privilege tokens:** source-read access for normal builds; grant publish permissions strictly to release jobs.
+2. **Short-lived credentials:** prefer identity federation/OIDC or short-lived tokens where supported; never hardcode passwords/PATs in repos.
+3. **PR isolation:** code from forks or untrusted pull requests never runs with production secrets or release registry write access.
+4. **Branch/tag protection:** releases occur only from reviewed refs with approvals and change control.
+5. **Pinned build actions/images:** avoid floating tags on sensitive actions; verify source/commit digests per CI capabilities.
+6. **Ephemeral runners:** reduce cross-build contamination; scope cache keys/permissions and verify integrity.
+7. **Repository policy:** block unapproved repositories and scan every new dependency.
+8. **Separation of duties:** isolate build from release/signing privileges, verifying artifact digests and provenance.
+9. **Secure logs:** never print secrets, auth tokens, private keys, or sensitive config files in logs/reports.
+10. **Response plan:** be ready to revoke tokens, lock workflows, halt releases, and identify affected releases if a runner or dependency is compromised.
 
-**Đừng ký artifact bằng cùng một private key lưu tĩnh trong runner có thể chạy mã PR không tin cậy.** Nếu signing service/KMS được dùng, chỉ những job đã được xác thực/phê duyệt mới được ký **đúng digest đã build**, và phải có audit trail.
+**Never sign artifacts with a static private key inside a runner that can execute untrusted PR code.** When using a signing service/KMS, only authenticated/approved jobs may sign the **exact built digest**, with full audit trails.
 
-## 20. Runtime cuối cùng: base image, `jlink` và môi trường sản xuất
+## 20. Final Runtime: Base Images, `jlink`, and Production Environments
 
-Một ứng dụng Java 27 có thể có source và dependencies hoàn toàn phù hợp nhưng vẫn chạy trên **JDK build cũ trong container**. Chỉ cập nhật developer workstation hoặc CI toolchain là chưa đủ.
+A Java 27 app can have completely clean source and dependencies yet still run on an **outdated JDK build inside its container**. Updating developer workstations or CI toolchains alone is insufficient.
 
-Các trường hợp cần kiểm kê riêng:
+Deployment forms requiring distinct inventory:
 
-| Hình thức triển khai | Thành phần phải theo dõi |
+| Deployment Form | Components to Track |
 |---|---|
-| `java -jar app.jar` trên máy chủ | `java` thực tế trong `PATH`/service launcher, vendor, update, OS |
-| Container có JDK/JRE | Digest của base image, JDK runtime bên trong, package hệ điều hành |
-| Custom runtime image bằng `jlink` | JDK build đã dùng để link, modules/patches được đóng gói |
-| Native executable hoặc native-image do toolchain ngoài JDK tạo | Runtime/stdlib/toolchain của sản phẩm cụ thể; quy trình vá riêng |
-| Serverless/job chạy theo lịch | Runtime của platform hoặc image riêng, thời gian phiên bản được rollout |
-| Ứng dụng Java trên máy người dùng | Trình cài đặt/bộ cập nhật và runtime đã đóng gói kèm sản phẩm |
+| `java -jar app.jar` on a host | Actual `java` in `PATH`/service launcher, vendor, update, OS |
+| Container with JDK/JRE | Base image digest, embedded JDK runtime, OS packages |
+| Custom runtime image via `jlink` | Exact JDK build used to link, packaged modules/patches |
+| Native executable or `native-image` from non-JDK toolchains | Product-specific runtime/stdlib/toolchain; dedicated patch process |
+| Serverless / scheduled jobs | Platform runtime or custom image, rollout timestamp |
+| Desktop/user-installed Java apps | Installer/updater and bundled runtime |
 
-### Custom runtime `jlink` không tự được vá
+### Custom `jlink` Runtimes Do Not Auto-Patch
 
-Nếu đã dùng `jlink` để đóng gói các module JDK cần thiết, image đó chứa thành phần runtime của **JDK tại thời điểm build**. Cập nhật JDK trên máy developer **không tự đổi byte trong image cũ**. Phải build lại image từ bản JDK đã vá, tạo artifact/digest/provenance mới, rồi triển khai lại.
+If you used `jlink` to package needed JDK modules, that image embeds the **JDK runtime from build time**. Updating the JDK on a developer machine **does not change bytes inside old images**. Rebuild the image from the patched JDK, generate a new artifact/digest/provenance, and redeploy.
 
 ```bash
-# Đoạn minh họa công cụ kiểm kê module; không phải vulnerability scanner.
+# Illustrates module inventory tools; not a vulnerability scanner.
 java --list-modules
 
-# Phân tích một số dependency module của JAR ở mức bytecode.
+# Inspect static module dependencies of a JAR at the bytecode level.
 jdeps --print-module-deps application.jar
 ```
 
-`jdeps` giúp phân tích dependency tĩnh/module, **không kiểm tra CVE hoặc chứng minh an toàn**. Một ứng dụng có thư viện tải bằng reflection, plugin hoặc JNI vẫn có thể chứa dependency không hiện rõ trong phân tích tĩnh. Cần kết hợp SBOM và quan sát artifact cuối.
+`jdeps` analyzes static/module dependencies; it **does not check CVEs or prove safety**. Applications loading libraries via reflection, plugins, or JNI can still harbor dependencies absent from static analysis. Combine with SBOMs and final artifact inspection.
 
-### Không dùng Security Manager như sandbox cho plugin
+### Never Use Security Manager to Sandbox Plugins
 
-Từ **JDK 24**, Java Security Manager đã bị **vô hiệu hóa vĩnh viễn**. Trong Java 27, không thể dùng chính sách `java.security.policy` hay bật `SecurityManager` làm phương án sandbox tương đương. **JPMS `exports`/`opens` cũng không cô lập mã độc về quyền hệ điều hành.**
+Starting in **JDK 24**, the Java Security Manager was **permanently disabled**. In Java 27, `java.security.policy` or enabling `SecurityManager` is no longer an available sandboxing option. **JPMS `exports`/`opens` also do not isolate malicious code from OS privileges.**
 
-Nếu phải thực thi build plugin hoặc ứng dụng từ nguồn không tin cậy, dùng **cách ly cấp tiến trình/container/VM, quyền hệ điều hành tối thiểu, network egress controls và tài nguyên được giới hạn**, thay vì kỳ vọng một plugin chạy cùng JVM sẽ bị Java Security Manager chặn I/O.
+If you must execute build plugins or code from untrusted sources, use **process/container/VM isolation, least-privilege OS accounts, network egress controls, and bounded resources**, instead of expecting a plugin inside the same JVM to be blocked from I/O by `SecurityManager`.
 
-## 21. Quy trình phát hành Java 27 có thể kiểm chứng
+## 21. A Verifiable Java 27 Release Workflow
 
-Một quy trình không cần hoàn hảo ngay từ đầu, nhưng phải xác định **chứng cứ ở mỗi bước** và điều kiện từ chối phát hành.
+A pipeline does not have to be perfect on day one, but it must define **evidence at each stage** and release-rejection gates.
 
-| Giai đoạn | Kiểm tra | Bằng chứng đầu ra |
+| Stage | Checks | Output Evidence |
 |---|---|---|
-| 1. Source review | Branch protection, người phê duyệt, secret scan, review build logic | Commit/PR đã phê duyệt |
+| 1. Source review | Branch protection, reviewers, secret scanning, build-logic review | Approved commit/PR |
 | 2. Provision | JDK vendor/update/build; Maven/Gradle wrapper; runner image | Toolchain identity/digest |
-| 3. Resolve | Repositories allowlist; transitive graph; lock & verification metadata | Dependency graph và lock state |
-| 4. Build/test | Compile, unit/integration, regression, hardening, quality gates | Log và test report |
-| 5. SCA | Scan với advisory data cập nhật, triage findings | Báo cáo và quyết định rủi ro |
-| 6. SBOM | Sinh kê khai cho artifact/variant thực tế | SBOM JSON/XML gắn với digest |
-| 7. Sign/provenance | Sinh từ identity/runner đã duyệt, ký/attest | Signature, provenance, source commit |
-| 8. Publish | Upload theo digest, quyền publish hạn chế | Registry record/audit |
-| 9. Deploy | Verify artifact digest, signer, provenance policy và release authorization | Deployment record |
-| 10. Monitor | Inventory workload, theo dõi KEV/advisory, rollout vá | Trạng thái phiên bản đang chạy |
+| 3. Resolve | Repository allowlist; transitive graph; lock & verification metadata | Dependency graph and lock state |
+| 4. Build/test | Compile, unit/integration, regression, hardening, quality gates | Logs and test reports |
+| 5. SCA | Scan with fresh advisory data, triage findings | Report and risk decisions |
+| 6. SBOM | Generate manifest for exact shipped artifact/variant | SBOM JSON/XML bound to digest |
+| 7. Sign/provenance | Generated from approved identity/runner, sign/attest | Signature, provenance, source commit |
+| 8. Publish | Upload by digest, restricted publish permissions | Registry record/audit |
+| 9. Deploy | Verify artifact digest, signer, provenance policy, release approval | Deployment record |
+| 10. Monitor | Workload inventory, KEV/advisory tracking, patch rollouts | Live running version state |
 
-Một số **gates** cần định nghĩa rõ:
+Key **gates** to define explicitly:
 
-- Không build release nếu toolchain/JDK ngoài danh sách vendor hoặc bản vá được phép.
-- Không chấp nhận dependency checksum/signature mismatch mà chưa điều tra.
-- Không ký/phát hành từ PR không tin cậy hoặc job thiếu chính sách approvals.
-- Không deploy artifact có digest/provenance không khớp release được duyệt.
-- Với vulnerability đã biết: ưu tiên theo rủi ro, quy định mức phải chặn build và quy trình ngoại lệ có thời hạn.
-- Nếu nguồn advisory không cập nhật được, cần báo rõ **scanner/data unavailable**, không ghi kết quả thành “0 CVE”.
-- Giữ đủ dữ liệu để lần ngược một deployed binary về commit, toolchain, dependencies và pipeline đã tạo nó.
+- Never build releases with a toolchain/JDK outside the approved vendor or patch baseline.
+- Never accept dependency checksum/signature mismatches without investigation.
+- Never sign/publish from untrusted PRs or jobs lacking required approvals.
+- Never deploy artifacts whose digest/provenance mismatches an approved release.
+- For known vulnerabilities: prioritize by risk, specify build-blocking thresholds, and enforce time-bound exception workflows.
+- If advisory feeds fail to update, report **scanner/data unavailable** clearly rather than reporting “0 CVEs.”
+- Retain enough records to trace any deployed binary back to the commit, toolchain, dependencies, and pipeline that built it.
 
-### Cần phân biệt “phát hành thành công” với “đã vá production”
+### Distinguish “Release Succeeded” from “Production Patched”
 
-PR nâng version Maven/Gradle được merge **chưa có nghĩa** mọi workload đã chạy thư viện mới. Release JAR mới được build **chưa có nghĩa** container image đã được tạo lại bằng JDK mới. Registry đã có image được ký **chưa có nghĩa** môi trường đang chạy đã thay image digest.
+Merging a Maven/Gradle version-bump PR **does not mean** workloads are running the updated library. Building a new release JAR **does not mean** container images were rebuilt with a patched JDK. Having a signed image in the registry **does not mean** live environments switched image digests.
 
-Chỉ đóng finding khi deployment inventory và kiểm tra tương ứng đã chứng minh hệ thống ở trạng thái mong muốn, hoặc khi có chấp nhận rủi ro còn hiệu lực.
+Close a finding only when deployment inventory and checks verify the system is in the target state, or when a valid risk acceptance exists.
 
-## 22. Tình huống thực tế: dependency gián tiếp bị phát hiện có lỗ hổng
+## 22. Real-World Scenario: Vulnerability Found in a Transitive Dependency
 
-Giả sử một dịch vụ API viết bằng Java 27 sử dụng `report-core`. Báo cáo SCA mới báo một lỗ hổng ở `json-parser` do `report-core` kéo vào:
+Suppose a Java 27 API service uses `report-core`. A new SCA report flags a vulnerability in `json-parser` pulled in transitively by `report-core`:
 
 ```text
 order-service
   \-- report-core:4.2
-        \-- json-parser:2.3   <-- phát hiện advisory mới
+        \-- json-parser:2.3   <-- new advisory reported
 
-Mục tiêu: xác định phiên bản đã deploy, mức ảnh hưởng,
-nâng cấp đúng cách và chứng minh bản vá thực sự tới production.
+Goal: identify deployed version, impact,
+upgrade safely, and prove the patch reached production.
 ```
 
-Quy trình xử lý:
+Response workflow:
 
-**Bước 1 — Xác định đúng sản phẩm bị ảnh hưởng.** Tra mã build, artifact digest, SBOM và các instance thực chạy. Đừng chỉ tìm tên dependency trong source branch mới nhất.
+**Step 1 — Identify affected deployments.** Check build IDs, artifact digests, SBOMs, and running instances. Never search only the latest source branch.
 
-**Bước 2 — Tìm nguồn transitive.** Dùng `mvn dependency:tree` hoặc `gradle dependencyInsight` trong đúng phiên bản source/configuration của build đang chạy. Kiểm tra có nhiều đường kéo `json-parser` vào hay có shaded copy không.
+**Step 2 — Locate the transitive path.** Run `mvn dependency:tree` or `gradle dependencyInsight` on the exact source/configuration of the deployed build. Check for multiple paths pulling in `json-parser` or shaded copies.
 
-**Bước 3 — Xác minh advisory.** Đối chiếu affected version, fixed version, điều kiện kích hoạt và bằng chứng khai thác. Kiểm tra KEV/EPSS/exposure của dịch vụ; lưu kết quả kèm timestamp. Một finding do nhận diện nhầm cần xử lý bằng bằng chứng, không suppress bừa.
+**Step 3 — Verify the advisory.** Check affected versions, fixed versions, trigger conditions, and exploit evidence. Review KEV/EPSS/service exposure; record results with timestamps. Misidentified findings must be resolved with evidence rather than arbitrary suppressions.
 
-**Bước 4 — Lập phương án.** Ưu tiên cập nhật `report-core` lên bản tương thích đã giải quyết lỗ hổng. Nếu buộc override `json-parser`, thử nghiệm binary/API compatibility và xem release notes; không mặc định version càng cao càng an toàn hoặc tương thích.
+**Step 4 — Plan remediation.** Prefer upgrading `report-core` to a compatible version that resolves the issue. If overriding `json-parser` directly, test binary/API compatibility and check release notes; never assume higher versions are automatically safe or compatible.
 
-**Bước 5 — Build và kiểm chứng.** Tạo lại resolved dependency graph, lock/verification metadata được review, chạy test, scan và sinh SBOM mới. Chỉ ký artifact mới ở pipeline tin cậy; giữ digest/provenance.
+**Step 5 — Build and verify.** Regenerate the resolved dependency graph, review lock/verification metadata, run tests, scan, and emit a new SBOM. Sign the new artifact only in a trusted pipeline; preserve digest/provenance.
 
-**Bước 6 — Rollout và xác nhận.** Triển khai image mới đến tất cả instance mục tiêu, theo dõi lỗi và kiểm tra chính xác image digest/thành phần runtime. Tránh rollback sang image có lỗ hổng nếu rủi ro chưa được chấp nhận.
+**Step 6 — Roll out and confirm.** Deploy the new image to all target instances, monitor errors, and verify exact running image digests/runtime components. Avoid rolling back to vulnerable images unless risk is explicitly accepted.
 
-**Bước 7 — Theo dõi sau vá.** Kiểm tra các hệ thống khác dùng cùng component, cập nhật asset inventory và cảnh báo tương lai. Lưu trace từ advisory → quyết định → patch → build → deployment.
+**Step 7 — Post-patch follow-up.** Check other systems sharing the component, update asset inventories, and refine future alerts. Preserve the trace from advisory → decision → patch → build → deployment.
 
-Nếu upstream chưa có bản sửa, có thể phải loại bỏ tính năng dễ bị khai thác, dùng backport vendor hoặc cách ly tạm thời. Ghi rõ **owner, thời hạn đánh giá lại và giới hạn hiệu lực mitigation**.
+If no upstream fix exists yet, you may need to disable the vulnerable feature, apply a vendor backport, or isolate temporarily. Record **owner, review deadline, and scope limits of the mitigation**.
 
-## 23. Khi nghi ngờ chuỗi cung ứng đã bị xâm nhập
+## 23. When Supply Chain Compromise Is Suspected
 
-Khi phát hiện checksum mismatch, plugin mới bất thường, runner rò secret hoặc bản phát hành không khớp provenance, cần phản ứng như **một sự cố bảo mật**, không chỉ sửa nhanh `pom.xml` rồi build lại.
+Upon spotting a checksum mismatch, unexpected new plugin, leaked runner secret, or release failing provenance, respond as a **security incident**, not merely by tweaking `pom.xml` and rebuilding.
 
-Các bước ưu tiên:
+Priority steps:
 
-1. **Ngừng phát hành/triển khai** những artifact chưa được kiểm chứng; cô lập runner hoặc registry token đáng ngờ.
-2. **Bảo toàn chứng cứ**: log CI, commit, workflow changes, dependency metadata, lockfile, binary hash, provenance, audit log và thời gian.
-3. **Xác định phạm vi**: những build/artifact/deployments nào dùng cùng toolchain, plugin, cache hoặc credential đã bị ảnh hưởng?
-4. **Thu hồi/luân chuyển credential** và khóa đường publish không tin cậy theo kế hoạch incident response.
-5. **Xây dựng lại từ môi trường sạch**, toolchain/dependencies đã xác minh; phát hành digest và provenance mới.
-6. **Kiểm tra runtime bị ảnh hưởng**: dấu hiệu truy cập bất thường, egress, secret access, artifact tải về và hành vi thực thi.
-7. **Thông báo theo chính sách**, ghi hậu kiểm, bổ sung preventive controls và cập nhật monitor.
+1. **Halt publishing/deploying** unverified artifacts; isolate suspect runners or registry tokens.
+2. **Preserve evidence**: CI logs, commits, workflow changes, dependency metadata, lockfiles, binary hashes, provenance, audit logs, and timestamps.
+3. **Determine scope**: which builds, artifacts, and deployments shared the affected toolchain, plugin, cache, or credentials?
+4. **Revoke/rotate credentials** and lock down untrusted publish paths per incident response plan.
+5. **Rebuild from a clean environment** with verified toolchain/dependencies; issue fresh digests and provenance.
+6. **Inspect affected runtimes**: anomalous access, egress, secret reads, downloaded artifacts, and execution behavior.
+7. **Notify per policy**, conduct post-incident review, add preventive controls, and update monitoring.
 
-Đặc biệt, nếu một malicious build dependency đã được thực thi trong CI có quyền truy cập production secret, **nâng dependency version không tự làm secret đã lộ trở lại an toàn**. Cần xử lý phạm vi compromise và credential rotation tương ứng.
+In particular, if a malicious build dependency ran inside CI with access to production secrets, **upgrading the dependency version does not make exposed secrets safe again**. Remediate compromise scope and rotate affected credentials accordingly.
 
-## 24. Những nhầm lẫn và lỗi quy trình phổ biến
+## 24. Common Misconceptions and Process Errors
 
-### 24.1. “Chạy Java 27” nghĩa là đã vá đầy đủ
+### 24.1. “Running Java 27” Means Fully Patched
 
-Sai: `feature=27` không xác định update/build/vendor đang chạy. Đọc version thực trong môi trường production và đối chiếu bản vá của distribution.
+False: `feature=27` does not specify the running update, build, or vendor. Read the actual production runtime version and compare against the distribution's patch advisories.
 
-### 24.2. “Không có CVE” nghĩa là artifact an toàn
+### 24.2. “Zero CVEs” Means the Artifact Is Safe
 
-Sai: nguồn advisory có thể trễ hoặc thiếu, malicious package có thể chưa có CVE, scanner có thể nhận diện sai. Cần cả inventory, integrity, provenance và review.
+False: advisory feeds lag or miss issues, malicious packages may lack CVEs, and scanners can misidentify packages. Combine inventory, integrity, provenance, and review.
 
-### 24.3. “Có lockfile” nghĩa là JAR không thể bị thay thế
+### 24.3. “Having a Lockfile” Means JARs Cannot Be Swapped
 
-Sai: lockfile thường ghim version, không kiểm chứng byte. Dùng checksum/signature verification kèm nguồn tin cậy.
+False: lockfiles typically pin versions, not byte contents. Pair with checksum/signature verification against trusted sources.
 
-### 24.4. “Sinh hash trong CI” tự tạo bằng chứng integrity
+### 24.4. “Computing Hashes in CI” Proves Integrity by Itself
 
-Sai: nếu cùng pipeline bị chiếm quyền có thể thay cả artifact và hash, việc so sánh vô ích. Cần trust root và xác minh độc lập trước khi deploy.
+False: if the same compromised pipeline can alter both the artifact and the hash, self-comparison proves nothing. You need a trust root and independent verification before deployment.
 
-### 24.5. “Có chữ ký” nghĩa là đúng publisher
+### 24.5. “Signed” Means From the Right Publisher
 
-Sai: cần kiểm tra signer identity, certificate/issuer, thuật toán, scope và policy. Một attacker có thể ký artifact bằng key của họ.
+False: you must verify signer identity, certificate/issuer, algorithm, scope, and policy. An attacker can sign an artifact with their own key.
 
-### 24.6. “Dùng Maven BOM” tức đã có SBOM
+### 24.6. “Using a Maven BOM” Means We Have an SBOM
 
-Sai: Maven BOM giúp quản lý phiên bản; SBOM mô tả thành phần của sản phẩm build. Cần generate/inventory sản phẩm thực tế.
+False: Maven BOMs manage build versions; SBOMs inventory the components of a built product. Generate/inventory the actual artifact.
 
-### 24.7. “Update source” là “update sản phẩm đang chạy”
+### 24.7. “Updated Source” Equals “Patched Production”
 
-Sai: phải build, đóng gói, ký, triển khai và xác nhận deployed digest/runtime version.
+False: you must build, package, sign, deploy, and confirm the live deployed digest/runtime version.
 
-### 24.8. Bỏ qua build plugin vì không đưa vào runtime
+### 24.8. Ignoring Build Plugins Because They Don't Ship to Runtime
 
-Build plugin có thể thực thi code và tiếp cận secret/runner. Kiểm soát toolchain, plugin, action, script và quyền CI.
+Build plugins execute code and can access runners and secrets. Govern toolchains, plugins, actions, scripts, and CI permissions.
 
-### 24.9. Luôn chạy scanner offline với dữ liệu cũ
+### 24.9. Always Running Scanners Offline with Stale Data
 
-Quét không được cập nhật có thể bỏ qua advisory mới. Phải theo dõi freshness, lỗi update và cách xử lý khi scanner/data source không khả dụng.
+Outdated scans miss new advisories. Monitor feed freshness, update failures, and fail-closed behavior when feeds are unreachable.
 
-### 24.10. Suppress cảnh báo không có thời hạn
+### 24.10. Suppressing Alerts Indefinitely
 
-Một suppress/exception vô thời hạn làm mất khả năng nhận biết rủi ro mới. Luôn ghi lý do, owner, evidence, expiration và định kỳ review.
+Indefinite suppressions/exceptions hide emerging risks. Always record rationale, owner, evidence, expiration, and periodic reviews.
 
-### 24.11. Chạy build PR chưa tin cậy bằng token phát hành
+### 24.11. Running Untrusted PR Builds with Release Tokens
 
-Một dependency hay script trong PR có thể chạy trên runner và lấy credential. Tách quyền, cô lập PR, chỉ phát hành qua workflow được kiểm soát.
+A malicious dependency or script in a PR can execute on the runner and steal credentials. Separate privileges, isolate PRs, and release only through controlled workflows.
 
-### 24.12. Dùng `SecurityManager` của các bài Java cũ để cô lập plugin
+### 24.12. Using `SecurityManager` from Old Java Guides to Isolate Plugins
 
-Cách này không còn hợp lệ trên Java 27 vì Security Manager đã bị vô hiệu hóa từ JDK 24. Dùng isolation ở cấp tiến trình/OS/container/VM phù hợp.
+This is invalid on Java 27 because the Security Manager was disabled in JDK 24. Use process/OS/container/VM isolation instead.
 
-## 25. Ma trận kiểm thử pipeline bảo mật
+## 25. Security Pipeline Testing Matrix
 
-Không chỉ kiểm tra “happy path”. Hãy thêm **negative tests** chứng minh hệ thống **từ chối** những trường hợp sai chính sách.
+Do not test only the “happy path.” Add **negative tests** proving the pipeline **rejects** policy violations.
 
-| Kịch bản | Cách mô phỏng ở môi trường thử nghiệm | Kết quả mong đợi |
+| Scenario | How to Simulate in Test Environment | Expected Outcome |
 |---|---|---|
-| JDK sai feature | Chạy inventory bằng runtime không phải Java 27 | Phát hiện lệch baseline nếu policy yêu cầu 27 |
-| JDK 27 nhưng patch cũ | Dùng image test có `java.runtime.version` thấp hơn baseline | Policy cảnh báo/chặn theo mốc đã phê duyệt |
-| Dependency transitive đổi version | Thử sửa config để resolution khác lock state | Gradle lock/CI phát hiện thay đổi |
-| Artifact bị sửa byte | Tạo bản sao JAR rồi thay byte trong **file thử nghiệm** | SHA-256 verification không khớp, từ chối |
-| Digest “được tạo từ cùng file độc hại” | Dùng hash mới của file đã sửa | Cho thấy vì sao cần trusted expected digest độc lập |
-| Dependency verification thiếu checksum mới | Thêm package test chưa có trong metadata đã duyệt | Build fail ở verification khi áp dụng strict policy |
-| Scanner mất kết nối nguồn CVE | Cấu hình mirror thử không truy cập được | Ghi “scanner unavailable/stale”, không ghi “0 vulnerabilities” |
-| SCA phát hiện false positive | Dùng advisory test có version/identity không khớp | Triage ghi evidence, suppression có owner/expiration |
-| Có SBOM nhưng không khớp artifact | Ghép nhầm SBOM giữa hai build | Gate phát hiện mismatch ở manifest/subject binding |
-| Provenance từ builder không tin cậy | Ký thử bằng identity không trong allowlist | Policy verify từ chối dù chữ ký hợp lệ về mặt toán học |
-| Artifact digest khác attestation | Thay artifact test, giữ provenance cũ | Gate không cho deploy |
-| PR không tin cậy | Chạy workflow test không có production secrets | Không được cấp quyền ký/publish |
-| Thêm repository trái phép | Thêm repo ngoài allowlist trong branch thử | Review/build policy từ chối |
-| Build với base image cũ | Chạy inventory trên image thử đã đánh dấu outdated | Cần rebuild/redeploy bằng image được duyệt |
-| JAR runtime mới nhưng deployment cũ | Cố tình giữ canary/instance test ở digest cũ | Inventory xác định instance chưa cập nhật |
+| Wrong JDK feature | Run inventory on a non-Java-27 runtime | Flags baseline mismatch if policy requires 27 |
+| Java 27 with stale patch | Use test image with `java.runtime.version` below baseline | Policy warns/blocks per approved threshold |
+| Transitive dependency version drift | Modify config so resolution diverges from lockfile | Gradle lock / CI detects drift |
+| Artifact bytes modified | Copy test JAR and alter a byte in the **test file** | SHA-256 verification fails and rejects |
+| Digest “generated from the same tampered file” | Use fresh hash of modified file | Demonstrates why independent trusted digests are required |
+| Missing checksum in dependency verification | Add test package absent from approved metadata | Build fails verification under strict policy |
+| Scanner loses CVE feed access | Point to an unreachable test mirror | Reports “scanner unavailable/stale”, never “0 vulnerabilities” |
+| SCA false positive | Use test advisory with mismatched version/identity | Triage logs evidence; suppression has owner/expiration |
+| SBOM mismatches artifact | Pair an SBOM from a different build | Gate detects mismatch at manifest/subject binding |
+| Provenance from untrusted builder | Sign test attestation with non-allowlisted identity | Verification policy rejects despite mathematically valid signature |
+| Artifact digest differs from attestation | Swap test artifact while keeping old provenance | Gate blocks deployment |
+| Untrusted PR | Run test workflow without production secrets | Denied signing/publishing rights |
+| Unauthorized repository added | Add non-allowlisted repo in test branch | Review/build policy rejects |
+| Build with stale base image | Run inventory on test image flagged outdated | Requires rebuild/redeploy on approved image |
+| New runtime JAR but old deployment | Leave test canary/instance on old digest | Inventory flags unpatched instance |
 
-Không thử cố tình cài mã độc hoặc đọc credential thật trên runner production. Các bài kiểm thử supply-chain nên sử dụng **artifact vô hại, repository test và môi trường được cách ly**.
+Never plant real malware or read real production credentials in tests. Supply-chain tests should use **benign artifacts, test repositories, and isolated environments**.
 
-### Xác minh âm tính quan trọng hơn log “đã bật tính năng”
+### Negative Verification Matters More Than “Feature Enabled” Logs
 
-Một dòng log `"dependency verification enabled"` không đủ. Cần chứng minh thay một artifact được kiểm thử thành byte không khớp sẽ khiến quá trình build **thất bại**, và một provenance có signer/build identity không đúng sẽ khiến deployment **bị từ chối**.
+A log line saying `"dependency verification enabled"` is not enough. Prove that swapping a verified test artifact with mismatching bytes causes the build to **fail**, and that provenance with an invalid signer/build identity causes deployment to **be rejected**.
 
-Ngược lại, SCA phải có cơ chế phân biệt **finding thật** với **scanner bị lỗi**, tránh báo “không có vulnerability” chỉ vì dữ liệu advisory không tải được.
+Likewise, SCA must distinguish **real zero findings** from **broken scanners**, never reporting “no vulnerabilities” just because advisory data failed to download.
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-**Bài 1 — Inventory JDK.** Chạy `RuntimeInventoryDemo` trên hai môi trường development và container thử. So sánh `feature`, `java.runtime.version`, `java.vendor`, `java.home` và kiến trúc. Giải thích vì sao `javac --release 27` không kiểm soát runtime image.
+**Exercise 1 — JDK inventory.** Run `RuntimeInventoryDemo` in both a development environment and a test container. Compare `feature`, `java.runtime.version`, `java.vendor`, `java.home`, and architecture. Explain why `javac --release 27` does not control the runtime image.
 
-**Bài 2 — Dependency graph.** Với một dự án Maven hoặc Gradle mẫu, xuất cây phụ thuộc `runtimeClasspath`/runtime scope. Chọn một thư viện transitive, truy ra direct dependency nào kéo nó vào và giải thích tại sao version thật có thể khác version khai báo gián tiếp.
+**Exercise 2 — Dependency graph.** In a sample Maven or Gradle project, print the `runtimeClasspath`/runtime scope tree. Pick one transitive library, trace which direct dependency pulls it in, and explain why the actual version can differ from the indirectly declared version.
 
-**Bài 3 — Gradle locking.** Kích hoạt `dependencyLocking`, sinh lock state bằng `--write-locks`, commit vào một branch thử. Thay đổi một dependency rồi kiểm tra behavior khi build với lock cũ. Giải thích lúc nào cần cập nhật lock state một cách có review.
+**Exercise 3 — Gradle locking.** Enable `dependencyLocking`, generate locks with `--write-locks`, and commit to a test branch. Alter a dependency and observe build behavior against the old lockfile. Explain when lock states should be updated under review.
 
-**Bài 4 — Integrity verification.** Tạo một file văn bản thử nghiệm, lưu SHA-256 đã xác nhận, chạy `VerifyArtifactDemo`. Thay nội dung file để quan sát lỗi. Sau đó tự tính hash mới và giải thích tại sao “hash mới khớp file mới” không chứng minh authenticity.
+**Exercise 4 — Integrity verification.** Create a test text file, save its verified SHA-256, and run `VerifyArtifactDemo`. Modify the file to observe failure. Then compute a new hash and explain why “new hash matches new file” does not prove authenticity.
 
-**Bài 5 — SCA và triage.** Chạy scanner dependency đã được cấu hình trên dự án thử. Chọn một finding, xác minh package/version, affected range, đường dependency, KEV/EPSS/exposure và phương án sửa. Viết quyết định rủi ro có owner và deadline, kể cả khi kết luận là false positive.
+**Exercise 5 — SCA and triage.** Run a configured dependency scanner on a test project. Pick one finding, verify package/version, affected range, dependency path, KEV/EPSS/exposure, and remediation plan. Write a risk decision with an owner and deadline, even if concluding it is a false positive.
 
-**Bài 6 — SBOM.** Tạo CycloneDX SBOM cho dự án nhiều module thử nghiệm. Kiểm tra các thành phần trực tiếp/gián tiếp và xem plugin/runtime dependency nào có thể không xuất hiện trong SBOM ứng dụng. Giải thích cách liên kết SBOM với artifact digest.
+**Exercise 6 — SBOM.** Generate a CycloneDX SBOM for a multi-module test project. Inspect direct/transitive components and note which plugins or runtime dependencies might be absent from the app SBOM. Explain how to bind the SBOM to the artifact digest.
 
-**Bài 7 — Provenance policy.** Thiết kế một gate yêu cầu artifact digest, source repository/commit, builder identity và release workflow khớp allowlist. Tạo hai dữ liệu attestation giả lập: một hợp lệ và một có source/build identity sai. Xác định điều kiện từ chối.
+**Exercise 7 — Provenance policy.** Design a gate requiring artifact digest, source repo/commit, builder identity, and release workflow to match an allowlist. Create two mock attestations: one valid and one with a mismatched source/build identity. Define rejection conditions.
 
-**Bài 8 — Base image/JDK patch.** Mô tả cách rebuild container hoặc custom runtime `jlink` sau khi vendor JDK phát hành bản update bảo mật. Xác định những bước xác nhận production đang chạy image digest mới.
+**Exercise 8 — Base image / JDK patch.** Describe how to rebuild a container or `jlink` custom runtime after a JDK vendor releases a security update. Define steps confirming production runs the new image digest.
 
-**Bài 9 — Tình huống sự cố.** Giả sử một tài khoản publish plugin Maven/Gradle bị chiếm quyền và plugin độc hại từng chạy trong CI. Viết kế hoạch xác định build chịu ảnh hưởng, kiểm tra secret exposure, thu hồi credential, phát hành lại và lưu evidence.
+**Exercise 9 — Incident scenario.** Suppose a Maven/Gradle plugin publisher account is compromised and a malicious plugin ran in CI. Write a plan to identify affected builds, assess secret exposure, revoke credentials, re-release, and preserve evidence.
 
-**Bài 10 — Kiểm thử fail-closed.** Thiết kế một test khiến dependency checksum mismatch hoặc provenance signer mismatch trong môi trường giả lập. Xác nhận pipeline chặn phát hành thay vì chỉ hiển thị warning.
+**Exercise 10 — Fail-closed testing.** Design a test triggering a dependency checksum mismatch or provenance signer mismatch in a simulated environment. Confirm the pipeline blocks release rather than merely emitting a warning.
 
-## 27. Checklist bảo mật chuỗi cung ứng Java 27
+## 27. Java 27 Supply Chain Security Checklist
 
-### Runtime và toolchain
+### Runtime and Toolchain
 
-- [ ] Đã inventory **runtime thực tế** (vendor, feature/update/build, OS/arch) cho tất cả workload chưa?
-- [ ] Có theo dõi bản vá/advisory của distribution JDK đã chọn và thời hạn hỗ trợ không?
-- [ ] Đã cập nhật cả container/base image, `jlink` image, batch job và CI runner?
-- [ ] Có kiểm tra checksum/chữ ký binary JDK với nguồn tin cậy không?
-- [ ] Maven/Gradle wrapper và plugin versions đã được pin, review và xác minh chưa?
-- [ ] Có tránh cơ chế sandbox `SecurityManager` lỗi thời và thiết kế isolation phù hợp chưa?
+- [ ] Inventoried the **actual runtime** (vendor, feature/update/build, OS/arch) across all workloads?
+- [ ] Tracking patches/advisories and support timelines for the chosen JDK distribution?
+- [ ] Updated container/base images, `jlink` images, batch jobs, and CI runners as well?
+- [ ] Verified JDK binary checksums/signatures against trusted sources?
+- [ ] Pinned, reviewed, and verified Maven/Gradle wrappers and plugin versions?
+- [ ] Avoided the obsolete `SecurityManager` sandbox and designed proper isolation?
 
-### Dependencies và scanner
+### Dependencies and Scanners
 
-- [ ] Đã inventory cả **direct, transitive, runtime, build plugins và annotation processors**?
-- [ ] Đã dùng repository allowlist/namespace policy để giảm dependency confusion?
-- [ ] Dependency versions và artifacts có cơ chế locking/verification phù hợp?
-- [ ] Có tránh floating/changing versions trong release build nếu thiếu chính sách?
-- [ ] SCA có dữ liệu advisory cập nhật và cảnh báo rõ khi không truy cập được nguồn?
-- [ ] Finding được ưu tiên theo KEV/EPSS/CVSS **và context ứng dụng**, không chỉ theo điểm?
-- [ ] Suppression/exception có owner, lý do, evidence và thời hạn xem xét lại?
-- [ ] Đã kiểm thử compatibility và quét lại sau khi cập nhật transitive dependency?
+- [ ] Inventoried **direct, transitive, runtime, build plugins, and annotation processors**?
+- [ ] Applied repository allowlists/namespace policies to reduce dependency confusion?
+- [ ] Enabled suitable dependency version locking and artifact verification?
+- [ ] Avoided floating/changing versions in release builds without explicit policy?
+- [ ] Configured SCA with up-to-date advisory feeds and explicit alerts when feeds are unreachable?
+- [ ] Prioritized findings by KEV/EPSS/CVSS **plus application context**, not scores alone?
+- [ ] Recorded suppressions/exceptions with owner, rationale, evidence, and review dates?
+- [ ] Tested compatibility and re-scanned after updating transitive dependencies?
 
-### Artifact, CI/CD và production
+### Artifacts, CI/CD, and Production
 
-- [ ] Có SBOM cho **artifact/variant đã phát hành**, gồm thành phần trong image/container?
-- [ ] SBOM, artifact digest và provenance được liên kết và lưu cùng release?
-- [ ] Chữ ký/provenance được verify theo signer/builder identity, source và workflow đã duyệt?
-- [ ] PR không tin cậy được cách ly khỏi secrets và quyền phát hành?
-- [ ] Build runner/cache, registry, KMS/signing service có least privilege và audit log?
-- [ ] Gate có fail khi digest/signature/provenance sai, không chỉ báo warning?
-- [ ] Release có thể trace từ deployed image về build/source/JDK/dependencies?
-- [ ] Có rollback/incident response nhưng không quay lại bản dễ bị khai thác không?
-- [ ] Có theo dõi advisory **sau khi sản phẩm đã phát hành**, không chỉ lúc CI build?
+- [ ] Generated SBOMs for **released artifacts/variants**, including container/image components?
+- [ ] Bound and stored SBOMs, artifact digests, and provenance with each release?
+- [ ] Verified signatures/provenance against approved signer/builder identities, sources, and workflows?
+- [ ] Isolated untrusted PRs from secrets and release permissions?
+- [ ] Enforced least privilege and audit logging on build runners/caches, registries, and KMS/signing services?
+- [ ] Configured gates to fail on digest/signature/provenance mismatches rather than only warning?
+- [ ] Capable of tracing any release from deployed image back to build, source, JDK, and dependencies?
+- [ ] Planned rollbacks/incident response without reverting to known-vulnerable releases?
+- [ ] Monitored advisories **after product release**, not solely during CI builds?
 
-## 28. Nguồn tham khảo chính thức và tài liệu tiếp tục học
+## 28. Official References and Further Reading
 
-### JDK và công cụ Java
+### JDK and Java Tools
 
-- [Oracle — Java Downloads](https://www.oracle.com/java/technologies/downloads/): các distribution/bản JDK đang được Oracle phát hành; kiểm tra version, license và link download tại thời điểm sử dụng.
-- [Oracle — Consolidated JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html): cập nhật, bản vá và thông tin release cho JDK 27.
-- [Java SE 27 — `Runtime.Version`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Runtime.Version.html): phiên bản Java runtime ở cấp API.
-- [Java SE 27 — `MessageDigest`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/MessageDigest.html): tạo digest SHA-256 và so sánh byte.
-- [Java SE 27 — `HexFormat`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HexFormat.html): mã hóa/giải mã hex.
-- [Java SE 27 — `jdeps`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): phân tích dependency tĩnh/module, không phải vulnerability scanner.
-- [Java SE 27 Security Overview](https://docs.oracle.com/en/java/javase/27/security/java-security-overview1.html): các thành phần bảo mật và công cụ `jarsigner`/`keytool`.
-- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): giải thích vì sao không dùng Security Manager như sandbox trong Java 27.
+- [Oracle — Java Downloads](https://www.oracle.com/java/technologies/downloads/): JDK distributions/releases published by Oracle; verify version, license, and download links at time of use.
+- [Oracle — Consolidated JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html): updates, patches, and release details for JDK 27.
+- [Java SE 27 — `Runtime.Version`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Runtime.Version.html): Java runtime version at the API level.
+- [Java SE 27 — `MessageDigest`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/MessageDigest.html): SHA-256 digest generation and byte comparison.
+- [Java SE 27 — `HexFormat`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/HexFormat.html): hex encoding/decoding.
+- [Java SE 27 — `jdeps`](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): static/module dependency analysis, not a vulnerability scanner.
+- [Java SE 27 Security Overview](https://docs.oracle.com/en/java/javase/27/security/java-security-overview1.html): security components and `jarsigner`/`keytool` utilities.
+- [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486): explains why `SecurityManager` must not be used as a sandbox in Java 27.
 
-### Dependencies, SBOM và supply chain
+### Dependencies, SBOMs, and Supply Chain
 
-- [Apache Maven — Dependency Plugin](https://maven.apache.org/plugins/maven-dependency-plugin/): đọc dependency tree và phân tích phụ thuộc Maven.
-- [Apache Maven — Enforcer Rules](https://maven.apache.org/enforcer/enforcer-rules/index.html): version/toolchain policies, dependency convergence và upper-bound rules.
-- [Apache Maven — Maven Wrapper](https://maven.apache.org/tools/wrapper/): `distributionSha256Sum`, `wrapperSha256Sum` và kiểm soát distribution.
-- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): khóa resolved versions và quy trình cập nhật lock state.
-- [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html): kiểm tra dependency checksums/signatures và giới hạn khi bootstrap metadata.
-- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): bảo vệ wrapper, cache, build logic và repository.
-- [OWASP Dependency-Check](https://dependency-check.github.io/DependencyCheck/): rà soát thành phần có lỗ hổng đã biết và cập nhật dữ liệu.
-- [OWASP Dependency-Check Maven Plugin](https://dependency-check.github.io/DependencyCheck/dependency-check-maven/index.html): cách tích hợp Maven và các lưu ý dữ liệu vulnerability.
-- [CycloneDX Maven Plugin](https://cyclonedx.github.io/cyclonedx-maven-plugin/): tạo CycloneDX SBOM cho Maven.
-- [SLSA v1.2 — Build Track Basics](https://slsa.dev/spec/v1.2/build-track-basics): mức bảo vệ của provenance và build platforms.
-- [SLSA v1.2 — Provenance](https://slsa.dev/spec/v1.2/provenance): nguồn gốc của artifact và attestation.
-- [CISA — Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog): các vulnerability đã được xác nhận có khai thác trong thực tế.
-- [FIRST — EPSS](https://www.first.org/epss/): xác suất khai thác dự báo trong 30 ngày và giới hạn của chỉ số.
-- [OSV](https://osv.dev/): tra cứu vulnerability theo package ecosystem và version.
+- [Apache Maven — Dependency Plugin](https://maven.apache.org/plugins/maven-dependency-plugin/): reading dependency trees and analyzing Maven dependencies.
+- [Apache Maven — Enforcer Rules](https://maven.apache.org/enforcer/enforcer-rules/index.html): version/toolchain policies, dependency convergence, and upper-bound rules.
+- [Apache Maven — Maven Wrapper](https://maven.apache.org/tools/wrapper/): `distributionSha256Sum`, `wrapperSha256Sum`, and distribution controls.
+- [Gradle — Dependency Locking](https://docs.gradle.org/current/userguide/dependency_locking.html): locking resolved versions and lock-state update workflows.
+- [Gradle — Securing Dependencies](https://docs.gradle.org/current/userguide/dependency_verification.html): verifying dependency checksums/signatures and metadata bootstrap limits.
+- [Gradle — Securing the Build Tool](https://docs.gradle.org/current/userguide/securing_build_tool.html): securing wrappers, caches, build logic, and repositories.
+- [OWASP Dependency-Check](https://dependency-check.github.io/DependencyCheck/): scanning components for known vulnerabilities and updating feeds.
+- [OWASP Dependency-Check Maven Plugin](https://dependency-check.github.io/DependencyCheck/dependency-check-maven/index.html): Maven integration and vulnerability data considerations.
+- [CycloneDX Maven Plugin](https://cyclonedx.github.io/cyclonedx-maven-plugin/): generating CycloneDX SBOMs for Maven.
+- [SLSA v1.2 — Build Track Basics](https://slsa.dev/spec/v1.2/build-track-basics): provenance protection levels and build platforms.
+- [SLSA v1.2 — Provenance](https://slsa.dev/spec/v1.2/provenance): artifact origin and attestation model.
+- [CISA — Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog): vulnerabilities confirmed to have real-world exploitation.
+- [FIRST — EPSS](https://www.first.org/epss/): predicted 30-day exploitation probability and metric limits.
+- [OSV](https://osv.dev/): querying vulnerabilities by package ecosystem and version.
 
-**Kết luận:** Bảo vệ chuỗi cung ứng Java 27 là một **quy trình liên tục**. Cần biết đúng JDK đang chạy và vá kịp thời; kiểm tra cả dependency trực tiếp, gián tiếp và build-time; xác minh bytes/identity của những artifact được tải; và lưu SBOM, digest, provenance cho từng bản phát hành. Không cơ chế đơn lẻ nào đủ: **version lock không thay checksum**, **checksum không thay chữ ký/provenance**, **chữ ký không thay SCA**, còn **SCA không chứng minh ứng dụng không có lỗ hổng chưa công bố**. Một release chỉ thật sự được kiểm soát khi có thể nối liền **source đã duyệt → build tin cậy → artifact đã xác minh → runtime đã cập nhật → giám sát và phản ứng sau phát hành**.
+**Conclusion:** Securing the Java 27 supply chain is a **continuous process**. Know the exact JDK running and patch promptly; inspect direct, transitive, and build-time dependencies; verify bytes and identities of fetched artifacts; and retain SBOMs, digests, and provenance for every release. No single control is enough: **version locking does not replace checksums**, **checksums do not replace signatures/provenance**, **signatures do not replace SCA**, and **SCA does not prove an application lacks undisclosed flaws**. A release is genuinely controlled only when you can connect **reviewed source → trusted build → verified artifact → patched runtime → post-release monitoring and response**.

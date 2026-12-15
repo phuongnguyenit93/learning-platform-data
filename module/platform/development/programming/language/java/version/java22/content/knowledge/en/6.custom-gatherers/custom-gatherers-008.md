@@ -1,46 +1,46 @@
-# Xử lý phần dữ liệu còn lại trong finisher khi nguồn kết thúc
+# Handling Remaining Data in Finisher When the Source Ends
 
-Một custom `Gatherer` thường giữ dữ liệu tạm trong state rồi mới phát ra kết quả khi đã gom đủ số phần tử. Nhưng khi nguồn kết thúc, state có thể vẫn còn dữ liệu chưa đủ điều kiện để phát ra trong lúc tích hợp. `finisher` là nơi xử lý phần dữ liệu còn lại đó: nó nhận state cuối cùng và có thể đẩy thêm kết quả xuống downstream.
+A custom `Gatherer` often holds temporary data in state and only emits results once enough elements have been collected. However, when the source ends, the state may still contain data that did not meet the condition to be emitted during integration. `finisher` is the place to handle that remaining data: it receives the final state and can push additional results downstream.
 
-Ví dụ, một gatherer chia stream thành từng lô 3 phần tử. Với đầu vào có 8 phần tử, integrator phát ra hai lô đủ `[1, 2, 3]` và `[4, 5, 6]`; khi nguồn kết thúc, finisher phát nốt lô cuối `[7, 8]`. Nhờ vậy, dữ liệu cuối stream không bị bỏ sót.
+For example, a gatherer splits a stream into batches of 3 elements. With an 8-element input, the integrator emits two full batches `[1, 2, 3]` and `[4, 5, 6]`; when the source ends, the finisher emits the final batch `[7, 8]`. As a result, data at the end of the stream is not left behind.
 
-Stream Gatherers được giới thiệu ở dạng preview trong Java 22 và trở thành API chính thức từ JDK 24 theo JEP 485. Bài viết dùng API ổn định `java.util.stream.Gatherer` của JDK 24 trở lên.
+Stream Gatherers were introduced in preview in Java 22 and became an official API starting in JDK 24 under JEP 485. This article uses the stable `java.util.stream.Gatherer` API from JDK 24 and later.
 
-## 1. Vai trò của finisher trong vòng đời Gatherer
+## 1. Role of the finisher in the Gatherer lifecycle
 
-Một gatherer có thể gồm các thành phần sau:
+A gatherer can consist of the following components:
 
-| Thành phần | Nhiệm vụ |
+| Component | Responsibility |
 | --- | --- |
-| `initializer` | Tạo state ban đầu cho một lần xử lý. |
-| `integrator` | Nhận từng phần tử đầu vào, cập nhật state và có thể phát kết quả ngay xuống downstream. |
-| `combiner` | Kết hợp hai state khi gatherer hỗ trợ xử lý song song. |
-| `finisher` | Xử lý state cuối cùng sau khi quá trình tích hợp kết thúc và phát các kết quả còn lại. |
+| `initializer` | Creates the initial state for an evaluation. |
+| `integrator` | Receives each input element, updates state, and may emit results immediately downstream. |
+| `combiner` | Combines two states when the gatherer supports parallel processing. |
+| `finisher` | Processes the final state after integration ends and emits any remaining results. |
 
-Với gatherer chạy tuần tự, có thể dùng `Gatherer.ofSequential(initializer, integrator, finisher)`. `finisher` có kiểu `BiConsumer<A, Downstream<? super R>>`: nó nhận state kiểu `A` và downstream để phát ra kết quả kiểu `R`.
+For a sequentially running gatherer, you can use `Gatherer.ofSequential(initializer, integrator, finisher)`. `finisher` has type `BiConsumer<A, Downstream<? super R>>`: it receives the state of type `A` and downstream to emit results of type `R`.
 
-Luồng xử lý tổng quát:
+Overall processing flow:
 
 ```mermaid
 flowchart TD
-    A[Khởi tạo state] --> B[Nhận phần tử đầu vào]
-    B --> C[Cập nhật state trong integrator]
-    C --> D{Đã đủ điều kiện phát kết quả?}
-    D -- Có --> E[downstream.push kết quả]
-    D -- Chưa --> F[Giữ dữ liệu trong state]
-    E --> G{Còn phần tử đầu vào?}
+    A[Initialize state] --> B[Receive input element]
+    B --> C[Update state in integrator]
+    C --> D{Condition to emit result met?}
+    D -- Yes --> E[downstream.push result]
+    D -- No --> F[Keep data in state]
+    E --> G{More input elements?}
     F --> G
-    G -- Có --> B
-    G -- Không --> H[Chạy finisher]
-    H --> I[Phát phần dữ liệu còn lại]
-    I --> J[Kết thúc pipeline]
+    G -- Yes --> B
+    G -- No --> H[Run finisher]
+    H --> I[Emit remaining data]
+    I --> J[End pipeline]
 ```
 
-Integrator xử lý các phần tử khi chúng đến. Finisher không nhận thêm phần tử đầu vào; nó chỉ nhìn vào state đã tích lũy để hoàn tất công việc.
+The integrator processes elements as they arrive. The finisher does not receive any more input elements; it only looks at the accumulated state to finish the work.
 
-## 2. Ví dụ: gom phần tử thành từng lô và phát lô cuối
+## 2. Example: grouping elements into batches and emitting the final batch
 
-Tạo custom gatherer để gom các phần tử thành lô có kích thước tối đa `batchSize`. Những lô đủ kích thước được phát ngay trong integrator. Nếu còn một lô chưa đầy khi nguồn kết thúc, finisher phát lô đó.
+Create a custom gatherer to group elements into batches of up to `batchSize`. Full-sized batches are emitted immediately in the integrator. If a partial batch remains when the source ends, the finisher emits that batch.
 
 ```java
 import java.util.ArrayList;
@@ -56,7 +56,7 @@ public class BatchGathererDemo {
 
     static <T> Gatherer<T, ?, List<T>> batchesOf(int batchSize) {
         if (batchSize <= 0) {
-            throw new IllegalArgumentException("batchSize phải lớn hơn 0");
+            throw new IllegalArgumentException("batchSize must be greater than 0");
         }
 
         return Gatherer.ofSequential(
@@ -91,54 +91,54 @@ public class BatchGathererDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [[1, 2, 3], [4, 5, 6], [7, 8]]
 ```
 
-Hai lô đầu được phát trong integrator khi buffer đạt 3 phần tử. Sau phần tử thứ 8, buffer còn `[7, 8]`. Khi nguồn đã được tích hợp hết, finisher phát nốt snapshot của buffer này.
+The first two batches are emitted in the integrator when the buffer reaches 3 elements. After the 8th element, the buffer still holds `[7, 8]`. Once all input from the source has been integrated, the finisher emits a snapshot of this buffer.
 
-`snapshot(buffer)` tạo một bản sao không thể sửa đổi, vì vậy các lô đã phát ra không bị thay đổi khi buffer được `clear()` và tái sử dụng cho lô tiếp theo. Cách tạo snapshot này cũng cho phép phần tử đầu vào là `null`; `List.copyOf` sẽ từ chối phần tử null.
+`snapshot(buffer)` creates an unmodifiable copy, so already emitted batches are not mutated when the buffer is `clear()`ed and reused for the next batch. This snapshot approach also allows input elements to be `null`; `List.copyOf` would reject null elements.
 
-## 3. Vì sao không phát lô cuối ngay trong integrator?
+## 3. Why not emit the final batch directly in the integrator?
 
-Trong lúc integrator nhận một phần tử, nó chưa thể biết phần tử đó có phải phần tử cuối của nguồn hay không. Nếu chỉ phát lô khi buffer đầy, phần còn lại có kích thước nhỏ hơn `batchSize` sẽ không bao giờ được phát nếu không có finisher.
+While the integrator is receiving an element, it cannot know whether that element is the last element of the source. If you only emit a batch when the buffer is full, any remainder smaller than `batchSize` will never be emitted without a finisher.
 
-Ví dụ với `batchSize = 3`:
+Example with `batchSize = 3`:
 
-| Thời điểm | Phần tử vừa nhận | Buffer sau khi cập nhật | Hành động |
+| Step | Element just received | Buffer after update | Action |
 | --- | ---: | --- | --- |
-| 1 | `1` | `[1]` | Chưa phát |
-| 2 | `2` | `[1, 2]` | Chưa phát |
-| 3 | `3` | `[]` | Phát `[1, 2, 3]`, xóa buffer |
-| 4 | `4` | `[4]` | Chưa phát |
-| 5 | `5` | `[4, 5]` | Chưa phát |
-| 6 | `6` | `[]` | Phát `[4, 5, 6]`, xóa buffer |
-| 7 | `7` | `[7]` | Chưa phát |
-| 8 | `8` | `[7, 8]` | Chưa phát |
-| Nguồn kết thúc | — | `[7, 8]` | Finisher phát `[7, 8]` |
+| 1 | `1` | `[1]` | Not emitted yet |
+| 2 | `2` | `[1, 2]` | Not emitted yet |
+| 3 | `3` | `[]` | Emit `[1, 2, 3]`, clear buffer |
+| 4 | `4` | `[4]` | Not emitted yet |
+| 5 | `5` | `[4, 5]` | Not emitted yet |
+| 6 | `6` | `[]` | Emit `[4, 5, 6]`, clear buffer |
+| 7 | `7` | `[7]` | Not emitted yet |
+| 8 | `8` | `[7, 8]` | Not emitted yet |
+| Source ends | — | `[7, 8]` | Finisher emits `[7, 8]` |
 
-Finisher giải quyết đúng phần việc phụ thuộc vào việc đã biết chắc quá trình tích hợp đầu vào kết thúc. Không cần dự đoán kích thước nguồn hay giữ một phần tử chờ để nhận biết phần tử cuối.
+The finisher solves the exact part of the task that depends on knowing for sure that input integration has ended. There is no need to predict the source size or hold one lookahead element to detect the last element.
 
-## 4. Hiểu Downstream.push và tín hiệu dừng
+## 4. Understanding Downstream.push and stop signals
 
-`downstream.push(result)` chuyển một kết quả từ gatherer sang bước tiếp theo của pipeline và trả về `boolean`:
+`downstream.push(result)` passes a result from the gatherer to the next step in the pipeline and returns a `boolean`:
 
-- `true`: downstream vẫn chấp nhận kết quả và integrator có thể tiếp tục xử lý.
-- `false`: downstream không còn muốn nhận thêm kết quả, thường do một thao tác ngắn mạch như `limit` đã đủ dữ liệu.
+- `true`: downstream still accepts results and the integrator can continue processing.
+- `false`: downstream no longer wants more results, usually because a short-circuiting operation like `limit` already has enough data.
 
-Vì vậy, integrator trong ví dụ trả trực tiếp kết quả của `downstream.push(batch)` khi phát một lô. Nếu không phát lô, integrator trả `true` để tiếp tục đọc đầu vào.
+Therefore, the integrator in the example directly returns the result of `downstream.push(batch)` when emitting a batch. When not emitting a batch, the integrator returns `true` to continue reading input.
 
-Finisher có kiểu trả về `void`, nên không trả tín hiệu boolean cho framework. Nó có thể gọi `downstream.push(...)` để phát phần còn lại. Nếu downstream đã ngừng nhận kết quả, lời gọi push sẽ báo `false`; gatherer không thể buộc downstream tiếp nhận thêm dữ liệu. Integrator cũng có thể trả `false` để kết thúc việc đọc đầu vào sớm. Khi đó, hãy kiểm tra `downstream.isRejecting()` để biết downstream có đang từ chối kết quả hay không; nếu đã rejecting, phần finisher cố phát thêm sẽ không được chuyển tiếp. `isRejecting()` là kiểm tra best-effort, nhưng một khi trả về `true` thì downstream sẽ không chuyển lại sang trạng thái nhận kết quả.
+The finisher has return type `void`, so it does not return a boolean signal to the framework. It can call `downstream.push(...)` to emit the remainder. If downstream has already stopped accepting results, the push call will report `false`; the gatherer cannot force downstream to accept more data. The integrator can also return `false` to finish reading input early. In that case, check `downstream.isRejecting()` to see whether downstream is rejecting results; if it is already rejecting, anything the finisher attempts to push further will not be forwarded. `isRejecting()` is a best-effort check, though once it returns `true`, downstream will not transition back to an accepting state.
 
-Không nên bỏ qua giá trị trả về của `downstream.push` trong integrator rồi luôn trả `true`. Làm vậy có thể khiến gatherer tiếp tục đọc và xử lý đầu vào dù downstream đã yêu cầu dừng, gây lãng phí công việc và không tuân thủ giao thức tích hợp.
+Do not ignore the return value of `downstream.push` in the integrator and always return `true`. Doing so can cause the gatherer to keep reading and processing input even after downstream has requested to stop, wasting work and violating the integration protocol.
 
-## 5. Xử lý nguồn rỗng và nguồn ngắn hơn một lô
+## 5. Handling empty sources and sources shorter than one batch
 
-Finisher cần xử lý cả trường hợp state rỗng. Ví dụ trong `batchesOf`, điều kiện `!buffer.isEmpty()` ngăn phát ra một lô rỗng khi nguồn không có phần tử hoặc khi số phần tử chia hết cho kích thước lô.
+The finisher must also handle the empty-state case. For example, in `batchesOf`, the `!buffer.isEmpty()` check prevents emitting an empty batch when the source has no elements or when the element count is divisible by the batch size.
 
-| Đầu vào | `batchSize` | Kết quả |
+| Input | `batchSize` | Result |
 | --- | ---: | --- |
 | `[]` | 3 | `[]` |
 | `[1]` | 3 | `[[1]]` |
@@ -147,13 +147,13 @@ Finisher cần xử lý cả trường hợp state rỗng. Ví dụ trong `batch
 | `[1, 2, 3, 4]` | 3 | `[[1, 2, 3], [4]]` |
 | `[1, 2, 3, 4, 5, 6]` | 3 | `[[1, 2, 3], [4, 5, 6]]` |
 
-Nếu nguồn ngắn hơn một lô, integrator chưa phát kết quả nào; finisher phát toàn bộ phần tử còn lại thành một lô nhỏ. Nếu nguồn rỗng, finisher không phát gì.
+If the source is shorter than one batch, the integrator has not emitted any results yet; the finisher emits all remaining elements as one small batch. If the source is empty, the finisher emits nothing.
 
-## 6. Finisher với dữ liệu cần tổng hợp trước khi phát
+## 6. Finisher for data that must be aggregated before emitting
 
-Finisher không chỉ dùng để xả collection. Nó còn phù hợp với các tác vụ chỉ có thể hoàn tất khi đã xem hết đầu vào, chẳng hạn phát thống kê cuối cùng hoặc tạo báo cáo tổng hợp.
+A finisher is not only for flushing collections. It is also suited for tasks that can only complete once all input has been seen, such as emitting final statistics or producing a summary report.
 
-Ví dụ sau đếm số phần tử và tính tổng trong integrator, sau đó chỉ phát một bản tóm tắt khi nguồn kết thúc:
+The following example counts elements and computes their sum in the integrator, then emits only a single summary when the source ends:
 
 ```java
 import java.util.stream.Gatherer;
@@ -187,51 +187,51 @@ public class SummaryGathererDemo {
 }
 ```
 
-Trong ví dụ này, integrator chỉ cập nhật state và không phát kết quả. Finisher tạo một `Summary` duy nhất từ state cuối. Nếu đầu vào rỗng, finisher vẫn tạo `Summary[count=0, total=0]`, vì vậy stream kết quả có một phần tử tóm tắt. Nếu muốn stream rỗng khi không có đầu vào, hãy kiểm tra `state[0]` trước khi gọi `push`.
+In this example, the integrator only updates state and emits no results. The finisher creates a single `Summary` from the final state. If the input is empty, the finisher still creates `Summary[count=0, total=0]`, so the resulting stream has one summary element. If you want an empty stream when there is no input, check `state[0]` before calling `push`.
 
-## 7. Khi nào cần finisher và khi nào không?
+## 7. When is a finisher needed and when is it not?
 
-Không phải custom gatherer nào cũng cần finisher. Nếu integrator đã phát ra mọi kết quả ngay khi nhận phần tử và không giữ dữ liệu chờ xử lý, có thể dùng overload không có finisher.
+Not every custom gatherer needs a finisher. If the integrator already emits all results immediately upon receiving elements and holds no data awaiting processing, you can use an overload without a finisher.
 
-| Tình huống | Cách xử lý |
+| Situation | Approach |
 | --- | --- |
-| Mỗi phần tử đầu vào tạo ngay một kết quả | Phát trong integrator; không cần finisher. |
-| Gom đủ N phần tử mới phát một nhóm | Phát nhóm đầy trong integrator; finisher phát nhóm cuối chưa đầy. |
-| Tính thống kê toàn nguồn | Cập nhật state trong integrator; finisher phát bản tổng hợp. |
-| Giữ phần tử cuối để ghép với dữ liệu kế tiếp | Xử lý phần tử đang chờ trong integrator khi phần tử tiếp theo đến; finisher xử lý phần tử còn chờ khi nguồn kết thúc. |
+| Each input element immediately produces a result | Emit in the integrator; no finisher needed. |
+| Collect N elements before emitting a group | Emit full groups in the integrator; finisher emits the final partial group. |
+| Compute whole-source statistics | Update state in the integrator; finisher emits the summary. |
+| Hold the last element to pair with the next data | Process the pending element in the integrator when the next element arrives; finisher processes the remaining pending element when the source ends. |
 
-Nếu gatherer cần chạy song song, cần thiết kế thêm combiner để kết hợp state của các phân vùng đầu vào mà vẫn bảo toàn ý nghĩa kết quả. Finisher sẽ làm việc trên state cuối sau khi các state đã được kết hợp. `Gatherer.ofSequential` luôn mô tả gatherer tuần tự; gọi `parallel()` trên stream không bổ sung combiner cho gatherer này. Với thuật toán gom lô phụ thuộc thứ tự, đây thường là lựa chọn đơn giản và rõ ràng hơn.
+If a gatherer needs to run in parallel, you must also design a combiner to combine the states of input partitions while preserving result semantics. The finisher will operate on the final state after the states have been combined. `Gatherer.ofSequential` always describes a sequential gatherer; calling `parallel()` on the stream does not add a combiner to this gatherer. For order-dependent batching algorithms, this is usually the simpler and clearer choice.
 
-## 8. Các lỗi thường gặp
+## 8. Common mistakes
 
-- **Quên phát state còn lại:** chỉ phát khi buffer đủ kích thước khiến phần đuôi ngắn hơn kích thước lô bị mất.
-- **Phát collection mutable rồi tiếp tục sửa:** downstream có thể nhìn thấy cùng một buffer bị thay đổi. Hãy phát snapshot độc lập như `snapshot(buffer)`.
-- **Phát lô rỗng:** finisher không kiểm tra buffer rỗng có thể tạo một kết quả không có ý nghĩa khi nguồn chia hết cho kích thước lô hoặc nguồn rỗng.
-- **Không tôn trọng tín hiệu downstream:** integrator nên trả về kết quả từ `downstream.push(...)` khi vừa phát dữ liệu.
-- **Nhầm finisher với thao tác kết thúc Stream:** finisher thuộc vòng đời của Gatherer và có quyền phát thêm phần tử vào downstream; nó không phải terminal operation của Stream.
-- **Dùng state dùng chung:** initializer nên tạo state riêng cho mỗi lần xử lý, đặc biệt khi state là mutable.
-- **Giả định mọi gatherer đều chạy tuần tự:** nếu dùng factory hỗ trợ parallel, phải cung cấp combiner đúng và xem xét cách kết hợp phần dư ở ranh giới các phân vùng.
+- **Forgetting to emit remaining state:** emitting only when the buffer is full causes a trailing slice shorter than the batch size to be lost.
+- **Emitting a mutable collection and continuing to modify it:** downstream may observe the same mutated buffer. Emit an independent snapshot like `snapshot(buffer)`.
+- **Emitting an empty batch:** a finisher that does not check for an empty buffer can produce a meaningless result when the source length is divisible by the batch size or when the source is empty.
+- **Not respecting the downstream signal:** the integrator should return the result from `downstream.push(...)` when emitting data.
+- **Confusing finisher with a Stream terminal operation:** finisher belongs to the Gatherer lifecycle and can emit additional elements into downstream; it is not a Stream terminal operation.
+- **Using shared state:** initializer should create a separate state for each evaluation, especially when the state is mutable.
+- **Assuming every gatherer runs sequentially:** if using a factory that supports parallelism, you must provide a valid combiner and consider how remainders at partition boundaries are combined.
 
-## 9. Dùng API dựng sẵn khi đã đáp ứng yêu cầu
+## 9. Use built-in APIs when they already meet requirements
 
-Nếu mục tiêu chỉ là chia stream thành các cửa sổ cố định và giữ lại cửa sổ cuối nhỏ hơn kích thước yêu cầu, hãy cân nhắc `Gatherers.windowFixed(size)` trước khi tự viết gatherer. API dựng sẵn đã xử lý việc phát cửa sổ cuối chưa đầy.
+If the goal is simply to split a stream into fixed windows and keep a final window smaller than the requested size, consider `Gatherers.windowFixed(size)` before writing your own gatherer. The built-in API already handles emitting the final incomplete window.
 
-Custom finisher phù hợp khi logic hoàn tất riêng của ứng dụng phức tạp hơn, chẳng hạn phát nhiều loại kết quả cuối, kiểm tra state cuối, tạo bản tổng hợp hoặc xả một cấu trúc dữ liệu mà không có gatherer dựng sẵn tương ứng.
+A custom finisher is appropriate when the application's own completion logic is more complex, such as emitting multiple types of final results, validating the final state, building a summary, or flushing a data structure that has no matching built-in gatherer.
 
-## 10. Biên dịch và chạy
+## 10. Compiling and running
 
-`Gatherer`, `Gatherer.ofSequential` và `Stream.gather` là API chính thức từ JDK 24. Với JDK 24 trở lên, biên dịch và chạy ví dụ mà không cần `--enable-preview`:
+`Gatherer`, `Gatherer.ofSequential`, and `Stream.gather` are official APIs starting in JDK 24. On JDK 24 and later, compile and run the example without `--enable-preview`:
 
 ```bash
 javac --release 24 BatchGathererDemo.java
 java BatchGathererDemo
 ```
 
-Nếu dự án dùng JDK mới hơn, hãy biên dịch theo phiên bản mục tiêu của dự án. Không dùng hướng dẫn preview của Java 22 làm cấu hình cho API Gatherer chính thức.
+If the project uses a newer JDK, compile targeting the project's version. Do not use Java 22 preview instructions as the configuration for the official Gatherer API.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Java SE 24 — Gatherer](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.html) — initializer, integrator, combiner, finisher và `ofSequential`.
-- [Java SE 24 — Gatherer.Downstream](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Downstream.html) — phát kết quả và tín hiệu từ `push`.
-- [Java SE 24 — Gatherers](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html) — các gatherer dựng sẵn như `windowFixed`.
-- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — Stream Gatherers trở thành tính năng chính thức từ JDK 24.
+- [Java SE 24 — Gatherer](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.html) — initializer, integrator, combiner, finisher, and `ofSequential`.
+- [Java SE 24 — Gatherer.Downstream](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.Downstream.html) — emitting results and signals from `push`.
+- [Java SE 24 — Gatherers](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html) — built-in gatherers such as `windowFixed`.
+- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — Stream Gatherers becoming an official feature in JDK 24.

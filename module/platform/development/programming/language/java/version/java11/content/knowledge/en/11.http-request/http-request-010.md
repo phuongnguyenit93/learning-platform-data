@@ -1,10 +1,10 @@
-# Builder khả biến và request bất biến trong Java 11+
+# Mutable Builder and Immutable Request in Java 11+
 
-**Chủ đề cha: HTTP Request.** API `java.net.http` được chuẩn hóa trong Java 11 và vẫn được dùng trong Java hiện đại. Khi tạo HTTP request, Java phân biệt rõ **`HttpRequest.Builder` có thể thay đổi** (*mutable*) với **`HttpRequest` đã được xây dựng có cấu hình bất biến** (*immutable*). Phân biệt đúng hai giai đoạn giúp tránh rò rỉ header, ghi đè cấu hình của request trước, và lỗi khi nhiều luồng cùng xây request.
+**Parent topic: HTTP Request.** The `java.net.http` API was standardized in Java 11 and remains in use in modern Java. When constructing an HTTP request, Java draws a clear distinction between a **mutable `HttpRequest.Builder`** and a **built `HttpRequest` with an immutable configuration**. Understanding these two stages prevents header leakage, overwriting earlier request settings, and bugs when multiple threads build requests.
 
-Bài học đi từ cơ chế, các ví dụ Java 11+ chạy được, `header` so với `setHeader`, `Builder.copy()`, body publisher, tái sử dụng request, an toàn đồng thời, lỗi biên dịch/runtime và bộ kiểm thử hồi quy. Chúng ta tập trung vào hành vi của **request**; `HttpClient` là đối tượng gửi và có vòng đời độc lập.
+This lesson progresses from the core mechanism, runnable Java 11+ examples, `header` vs. `setHeader`, `Builder.copy()`, body publishers, request reuse, concurrency safety, compile/runtime errors, and a regression test suite. We focus on **request** behavior; `HttpClient` is the sending component and has an independent lifecycle.
 
-## 1. Mô hình vòng đời của HTTP request
+## 1. Lifecycle Model of an HTTP Request
 
 ```text
 HttpRequest.newBuilder(uri)
@@ -23,50 +23,50 @@ HttpRequest A (immutable)
           +-- client.sendAsync(A, ...)
           |
           v
-Builder vẫn còn và có thể chỉnh tiếp
+Builder still exists and can be edited further
           |
        build()
           |
           v
-HttpRequest B (immutable, đối tượng mới)
+HttpRequest B (immutable, new object)
 ```
 
-Tại giai đoạn builder, các lời gọi cấu hình thay đổi **trạng thái của chính builder** và trả lại builder đó để có thể viết chuỗi lời gọi. Tại giai đoạn request, đối tượng đã build không có setter để đổi URI, method, headers, timeout hoặc body publisher.
+At the builder stage, configuration calls mutate the **state of the builder itself** and return that builder so calls can be chained. At the request stage, the built object has no setters to change its URI, method, headers, timeout, or body publisher.
 
-Javadoc của `HttpRequest.Builder` quy định:
+The `HttpRequest.Builder` Javadoc specifies:
 
-- Các setter chỉnh **builder hiện tại**; chúng không âm thầm trả về một request mới.
-- `build()` trả về **một đối tượng `HttpRequest` mới ở mỗi lần gọi**.
-- Request đã build **bất biến về cấu hình** và **có thể được gửi nhiều lần**.
-- Các setter trên builder **không được đồng bộ hóa**. Không dùng cùng builder từ nhiều thread mà không có đồng bộ bên ngoài.
+- Setters modify the **current builder**; they do not silently return a new request.
+- `build()` returns **a new `HttpRequest` instance on every call**.
+- Built requests are **immutable in configuration** and **can be sent multiple times**.
+- Setters on the builder are **not synchronized**. Do not share the same builder across multiple threads without external synchronization.
 
-Có thể xem `HttpRequest` là một bản chốt cấu hình tại thời điểm `build()`. Đây là cách hiểu hữu ích cho việc đọc code. Nó **không** có nghĩa Java sao chép sâu mọi đối tượng mà builder có thể tham chiếu, đặc biệt là một `BodyPublisher` tùy chỉnh có trạng thái.
+You can think of `HttpRequest` as a configuration snapshot taken at the moment `build()` is called. This is a useful mental model for reading code. It does **not** mean Java deep-copies every object referenced by the builder, particularly a stateful custom `BodyPublisher`.
 
-## 2. Những thành phần nào có thể cấu hình trên Builder?
+## 2. What Can Be Configured on a Builder?
 
-Với Java 11, một builder có thể nhận:
+In Java 11, a builder accepts:
 
-| Cấu hình | API tiêu biểu | Ý nghĩa |
+| Setting | Typical API | Meaning |
 | --- | --- | --- |
-| Địa chỉ yêu cầu | `uri(URI)` | Đích HTTP/HTTPS hợp lệ |
-| Phương thức HTTP | `GET()`, `POST(BodyPublisher)`, `PUT(BodyPublisher)`, `DELETE()`, `method(...)` | Cách request tương tác với tài nguyên |
-| Header | `header(name,value)`, `headers(...)`, `setHeader(name,value)` | Metadata của request |
-| Timeout của request | `timeout(Duration)` | Thời hạn cho request cụ thể |
-| Phiên bản HTTP ưu tiên | `version(HttpClient.Version)` | HTTP/1.1 hoặc HTTP/2 ưu tiên, không bảo đảm giao thức thực tế |
-| Expect: 100-continue | `expectContinue(boolean)` | Tùy chọn bắt tay trước khi gửi body trong trường hợp phù hợp |
+| Target address | `uri(URI)` | Valid HTTP/HTTPS destination |
+| HTTP method | `GET()`, `POST(BodyPublisher)`, `PUT(BodyPublisher)`, `DELETE()`, `method(...)` | How the request interacts with the resource |
+| Headers | `header(name,value)`, `headers(...)`, `setHeader(name,value)` | Request metadata |
+| Request timeout | `timeout(Duration)` | Time limit for this specific request |
+| Preferred HTTP version | `version(HttpClient.Version)` | Preferred HTTP/1.1 or HTTP/2, without guaranteeing the actual protocol |
+| Expect: 100-continue | `expectContinue(boolean)` | Optional handshake before emitting the body when appropriate |
 
-Có hai điểm cần chú ý:
+Two points to note:
 
-1. `HttpRequest.newBuilder()` không có URI ban đầu: gọi `build()` khi chưa đặt URI sẽ ném `IllegalStateException`. `HttpRequest.newBuilder(URI)` cho phép cung cấp URI ngay từ đầu.
-2. Khi không cấu hình method khác, method mặc định của builder là **GET**. Viết `GET()` tường minh cũng hợp lệ và làm rõ ý định.
+1. `HttpRequest.newBuilder()` starts without an initial URI: calling `build()` before setting a URI throws `IllegalStateException`. `HttpRequest.newBuilder(URI)` supplies the URI upfront.
+2. When no other method is configured, the builder's default method is **GET**. Writing `GET()` explicitly is also valid and clarifies intent.
 
-Các tên header hoặc giá trị không hợp lệ có thể gây `IllegalArgumentException`. Một số header (ví dụ thông tin do HTTP client tự quản lý) còn bị hạn chế đặt trực tiếp. Không giả định có thể tự đặt tùy ý `Content-Length` hoặc các header bị JDK giới hạn.
+Invalid header names or values can throw `IllegalArgumentException`. Certain headers (such as fields managed by the HTTP client itself) are also restricted from being set directly. Do not assume you can arbitrarily set `Content-Length` or JDK-restricted headers.
 
-## 3. Thay đổi Builder sau build không làm request cũ đổi theo
+## 3. Mutating the Builder After `build()` Does Not Change Earlier Requests
 
-Đây là cơ chế quan trọng nhất của bài. Ví dụ sau **không gửi request ra Internet**: chỉ xây dựng đối tượng rồi đọc lại thuộc tính từ chúng.
+This is the most important mechanism in this lesson. The example below **sends no requests to the Internet**: it only builds objects and reads their properties back.
 
-### Ví dụ chạy được: `RequestSnapshotDemo.java`
+### Runnable Example: `RequestSnapshotDemo.java`
 
 ```java
 import java.net.URI;
@@ -114,7 +114,7 @@ public class RequestSnapshotDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 11 trở lên:
+Compile and run with JDK 11 or later:
 
 ```bash
 javac --release 11 -encoding UTF-8 RequestSnapshotDemo.java
@@ -137,20 +137,20 @@ second has body: true
 same request: false
 ```
 
-**Giải thích:** `first` chốt URI `/one`, GET, timeout 2 giây và `X-Trace: alpha`. Việc sửa builder để tạo `second` không tác động đến `first`. Mỗi `build()` tạo đối tượng riêng, nhưng cả hai vẫn có thể được chuyển đến một `HttpClient` để gửi.
+**Explanation:** `first` captures URI `/one`, GET, 2-second timeout, and `X-Trace: alpha`. Modifying the builder to create `second` has no effect on `first`. Each `build()` produces a distinct object, yet both can still be passed to an `HttpClient` to send.
 
-Bài này dùng `.headers().firstValue(...)` để quan sát header đã chốt và `.bodyPublisher().isPresent()` để biết request có body publisher không. `first` không có body publisher, còn `second` chứa body publisher cho POST; không cần gửi ra mạng để kiểm tra các thuộc tính đó.
+This example uses `.headers().firstValue(...)` to inspect the captured header and `.bodyPublisher().isPresent()` to check whether the request has a body publisher. `first` has no body publisher, while `second` holds a body publisher for POST; no network calls are needed to verify these properties.
 
-## 4. `header` khác `setHeader` như thế nào?
+## 4. How Does `header` Differ from `setHeader`?
 
-Hai API giống tên nhưng khác ý nghĩa:
+Two similarly named APIs with different semantics:
 
-- `builder.header("X-Mode", "one")` **bổ sung một giá trị** vào tập giá trị của header đó.
-- Gọi `header("X-Mode", "two")` tiếp tục **thêm** giá trị thứ hai dưới cùng tên.
-- `builder.setHeader("X-Mode", "three")` **thay thế mọi giá trị đã đặt trước đó** cho tên header đó.
-- Tên HTTP header được xử lý theo quy tắc **không phân biệt chữ hoa/chữ thường**; không dùng sự khác biệt viết hoa để tạo hai header độc lập.
+- `builder.header("X-Mode", "one")` **adds a value** to that header's list of values.
+- Calling `header("X-Mode", "two")` again **appends** a second value under the same name.
+- `builder.setHeader("X-Mode", "three")` **replaces all previously set values** for that header name.
+- HTTP header names are handled **case-insensitively**; do not rely on casing differences to create two independent headers.
 
-### Ví dụ chạy được: `HeaderMutationDemo.java`
+### Runnable Example: `HeaderMutationDemo.java`
 
 ```java
 import java.net.URI;
@@ -189,15 +189,15 @@ replaced: [three]
 original unchanged: [one, two]
 ```
 
-Khi xử lý token xác thực hoặc request ID cần **một giá trị**, nên dùng `setHeader` để thay thế cấu hình cũ trên builder; thận trọng với việc nối nhiều giá trị không chủ ý bằng `header`. Đừng đặt thông tin bí mật trong header trên một builder dùng chung qua nhiều người dùng rồi đổi qua lại giữa các request: điều đó dễ làm lộ trạng thái và có rủi ro chạy đồng thời.
+When handling auth tokens or request IDs needing **a single value**, use `setHeader` to replace prior configuration on the builder; be cautious of unintentionally appending multiple values with `header`. Do not store secrets in headers on a builder shared across multiple users and swap them back and forth between requests: that invites state leakage and concurrency hazards.
 
-Bất biến của request có nghĩa tập header của `HttpRequest` đã build không bị đổi bởi việc sửa builder về sau. Nó **không** có nghĩa những header hiện diện trên request luôn phù hợp về an toàn hoặc nghiệp vụ; phải chọn thông tin chính xác trước khi build.
+Request immutability means a built `HttpRequest`'s header set is unaffected by subsequent builder edits. It does **not** mean the headers present on the request are automatically secure or business-valid; populate accurate values before building.
 
-## 5. `Builder.copy()`: tách nhánh cấu hình ngay trong Java 11
+## 5. `Builder.copy()`: Branching Configuration Directly in Java 11
 
-`HttpRequest.Builder.copy()` **đã có trong Java 11**. Phương thức này tạo một builder mới dựa trên trạng thái hiện tại, sau đó mỗi builder có thể được thay đổi độc lập. Khi nhiều request có phần cấu hình chung như Accept, User-Agent và timeout, copy giúp tái sử dụng cấu hình **trước khi build** mà không làm các nhánh sửa lẫn nhau.
+`HttpRequest.Builder.copy()` **has been available since Java 11**. It creates a new builder initialized with the current state, after which each builder can be modified independently. When multiple requests share common settings like Accept, User-Agent, and timeout, `copy()` reuses configuration **before building** without branches mutating one another.
 
-### Ví dụ chạy được: `CopyBuilderDemo.java`
+### Runnable Example: `CopyBuilderDemo.java`
 
 ```java
 import java.net.URI;
@@ -247,32 +247,32 @@ child Accept: application/json
 same builder: false
 ```
 
-`copy()` có ích khi làm nhiều request có **cấu hình nền** giống nhau rồi thay đổi từng trường. Tuy nhiên, đừng dùng chung cùng một builder mutable từ nhiều thread để gọi `copy()` trong khi thread khác đang cập nhật nó; cách đó vẫn có cạnh tranh dữ liệu. Tốt nhất mỗi luồng sở hữu builder riêng hoặc việc copy/sửa được điều phối rõ ràng.
+`copy()` is helpful when building multiple requests with the same **base configuration** and varying individual fields. However, do not share one mutable builder across threads to call `copy()` while another thread updates it; that still creates a data race. Prefer giving each thread its own builder or coordinating copying/mutation explicitly.
 
-**Phân biệt API theo phiên bản:** `HttpRequest.newBuilder(existingRequest, headerFilter)` (khởi tạo builder từ một `HttpRequest` đã build) là API được thêm sau Java 11, từ Java 16. Nó hữu ích trên JDK mới nhưng **không biên dịch với `--release 11`**. Nếu cần source tương thích Java 11, sử dụng `Builder.copy()` **trước khi bỏ builder gốc**, hoặc xây request mới từ các thông tin cần thiết. Không giả định có thể gọi `first.toBuilder()`: `HttpRequest` không có instance method như vậy.
+**API version distinction:** `HttpRequest.newBuilder(existingRequest, headerFilter)` (creating a builder from an already-built `HttpRequest`) was added after Java 11, in Java 16. It is useful on newer JDKs, but **does not compile with `--release 11`**. When Java 11 source compatibility is required, use `Builder.copy()` **before discarding the original builder**, or build a fresh request from the required fields. Do not assume `first.toBuilder()` exists: `HttpRequest` has no such instance method.
 
-## 6. Bất biến không có nghĩa cùng một request phải gửi đúng một lần
+## 6. Immutability Does Not Mean a Request Must Only Be Sent Once
 
-Theo hợp đồng Java 11, một `HttpRequest` đã build có thể được truyền cho `HttpClient.send(...)` hay `sendAsync(...)` **nhiều lần**. Có ba tình huống khác nhau cần phân biệt:
+Under the Java 11 contract, a built `HttpRequest` can be passed to `HttpClient.send(...)` or `sendAsync(...)` **multiple times**. Three distinct aspects must be separated:
 
-1. **Request object:** cùng một cấu hình URI/method/headers/timeout/body publisher được dùng lại; không cần build lại để gửi lại một GET.
-2. **HTTP exchange:** mỗi lần gửi có kết quả `HttpResponse` riêng. Status, headers và body response có thể khác nhau vì trạng thái server thay đổi.
-3. **Tác động nghiệp vụ:** gửi lại POST tạo đơn hàng, thanh toán hoặc upload có thể **lặp tác động**. Việc request bất biến không tự làm thao tác HTTP trở thành *idempotent*.
+1. **Request object:** the same URI/method/headers/timeout/body publisher configuration is reused; no need to rebuild just to resend a GET.
+2. **HTTP exchange:** each send produces its own `HttpResponse`. Status, headers, and response body may differ because server state changed.
+3. **Business effect:** resending a POST that creates an order, payment, or upload can **duplicate side effects**. Request immutability does not automatically make an HTTP operation *idempotent*.
 
-Với request có body, bất biến còn **không tự bảo đảm body được phát lại thành công**: `BodyPublisher` có thể lấy dữ liệu từ file, stream, supplier hoặc nguồn tự định nghĩa. Một `BodyPublisher` phụ thuộc vào nguồn chỉ đọc một lần có thể không tái sử dụng được nếu không có cách cung cấp nguồn mới.
+For requests with a body, immutability also **does not guarantee the body can be replayed successfully**: a `BodyPublisher` may read from a file, stream, supplier, or custom source. A `BodyPublisher` backed by a one-shot source cannot be reused without a way to supply a fresh source.
 
-- `BodyPublishers.ofString(...)` là lựa chọn rõ ràng cho nội dung chuỗi đã có. Lựa chọn charset (ví dụ UTF-8) theo hợp đồng API.
-- `BodyPublishers.ofInputStream(supplier)` dựa trên `Supplier<InputStream>`; khi cần gửi lại, supplier phải có khả năng tạo **InputStream mới** có dữ liệu mong muốn cho mỗi lần đăng ký.
-- Request bất biến **không** bảo đảm nội dung của tài nguyên bên ngoài không đổi: ví dụ file bị sửa sau khi xây request nhưng trước lúc dữ liệu được đọc.
-- Với POST/PUT có tác dụng phụ, chính sách retry phải xét tính idempotent và điều khoản của server.
+- `BodyPublishers.ofString(...)` is a clear choice for existing string content. Pick the charset (e.g., UTF-8) per the API contract.
+- `BodyPublishers.ofInputStream(supplier)` relies on `Supplier<InputStream>`; when resending is needed, the supplier must be able to create a **fresh `InputStream`** containing the intended data for each subscription.
+- Request immutability **does not** prevent external resources from changing: for example, a file modified after building the request but before its data is read.
+- For POST/PUT with side effects, retry policies must account for idempotency and server rules.
 
-Vì vậy câu “một request có thể gửi nhiều lần” là **khả năng của API**, không phải chỉ dẫn gửi lại tùy ý ở mọi hoàn cảnh.
+Therefore, "a request can be sent multiple times" is an **API capability**, not an instruction to retry indiscriminately in every situation.
 
-## 7. Chạy cùng một request đã chốt và request mới sau khi sửa builder
+## 7. Sending the Same Captured Request and a New Request After Mutating Builder
 
-Ví dụ đầy đủ dưới đây dùng một HTTP server loopback trên `127.0.0.1`, không phụ thuộc truy cập Internet. Chúng ta build request `/one`, đổi builder sang `/two` rồi gửi lần lượt request đầu, request sau và **request đầu thêm lần nữa**. Server phản hồi phương thức, đường dẫn và header của mỗi lần nhận.
+The complete example below uses a loopback HTTP server on `127.0.0.1` without depending on Internet access. We build `/one`, mutate the builder to `/two`, and then send the first request, the second request, and **the first request once more**. The server echoes the method, path, and header received on each call.
 
-`com.sun.net.httpserver.HttpServer` thuộc module JDK `jdk.httpserver`, chỉ dùng làm fixture kiểm thử.
+`com.sun.net.httpserver.HttpServer` belongs to the JDK module `jdk.httpserver` and serves purely as a test fixture.
 
 ### `RequestReuseLocalDemo.java`
 
@@ -336,14 +336,14 @@ public class RequestReuseLocalDemo {
 }
 ```
 
-Biên dịch và chạy (Java 11+):
+Compile and run (Java 11+):
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver -encoding UTF-8 RequestReuseLocalDemo.java
 java --add-modules jdk.httpserver RequestReuseLocalDemo
 ```
 
-Stdout khi server loopback nhận và xử lý đủ ba request:
+Stdout when the loopback server receives and handles all three requests:
 
 ```text
 GET /one first
@@ -351,33 +351,33 @@ GET /two second
 GET /one first
 ```
 
-Lần gửi thứ ba vẫn có đường dẫn `/one` và header `first`, vì `first` đã được build **trước** khi builder đổi sang `/two`. Kết quả cũng chứng minh một request GET bất biến có thể gửi lại nhiều lần trong ví dụ này.
+The third send still carries path `/one` and header `first`, because `first` was built **before** the builder switched to `/two`. The output also demonstrates that an immutable GET request can be resent multiple times in this example.
 
-Giới hạn của ví dụ: nó kiểm tra nội dung response, không đếm số socket TCP. Từ ba lời gọi `send` không suy ra cả ba request đã dùng chung đúng một kết nối vật lý. Mục tiêu ở đây là **builder/request**, không phải đánh giá connection pooling.
+Limitation of the example: it inspects response content, not TCP socket count. Three `send` calls do not imply all three requests shared a single physical connection. The focus here is **builder/request** semantics, not evaluating connection pooling.
 
-## 8. An toàn đồng thời: Builder không thread-safe, request đã build có thể chia sẻ
+## 8. Concurrency Safety: Mutable Builder Is Not Thread-Safe, Built Request Can Be Shared
 
-Theo Javadoc, setter của `HttpRequest.Builder` không synchronized. Nếu hai thread cùng sửa một builder, kết quả phụ thuộc thứ tự thao tác không được bảo đảm. Ví dụ dễ gây lỗi logic:
+Per the Javadoc, setters on `HttpRequest.Builder` are not synchronized. If two threads mutate the same builder concurrently, the outcome depends on unsynchronized operation ordering. Example of an anti-pattern causing logic bugs:
 
 ```java
-// Minh họa chống chỉ định; không dùng chung builder mutable theo cách này.
+// Anti-pattern illustration; never share a mutable builder like this.
 // Thread A: sharedBuilder.uri(uriA).setHeader("X-User", "A");
 // Thread B: sharedBuilder.uri(uriB).setHeader("X-User", "B");
 // Thread A: HttpRequest requestA = sharedBuilder.build();
 ```
 
-Cấu hình `requestA` có thể không còn tương ứng với URI/header mà thread A dự định, vì thread B cũng sửa trạng thái builder. Ví dụ này chỉ minh họa ý tưởng; không có bảo đảm về một interleaving cụ thể.
+The configuration of `requestA` may no longer match the URI/header intended by Thread A because Thread B also modified the builder's state. This example only illustrates the concept; no specific interleaving is guaranteed.
 
-**Cách tổ chức được khuyến nghị:**
+**Recommended organization:**
 
-- Một `HttpClient` đã tạo có thể được chia sẻ để gửi nhiều request.
-- Mỗi lời gọi hoặc luồng tạo **một `HttpRequest.Builder` riêng** cho request của mình.
-- Sau `build()`, `HttpRequest` có cấu hình bất biến và có thể được truyền giữa các luồng nếu body publisher và logic nghiệp vụ phù hợp.
-- Nếu muốn cấu hình chung, tạo hàm sinh builder/request, hoặc copy builder ở một bước khởi tạo có kiểm soát. Tránh dùng một builder mutable làm biến toàn cục có thể bị ghi bởi mọi thread.
+- A single created `HttpClient` can be shared to send many requests.
+- Each call or thread creates **its own `HttpRequest.Builder`** for its request.
+- After `build()`, `HttpRequest` has an immutable configuration and can be passed between threads if the body publisher and business logic permit.
+- If shared defaults are desired, write a builder/request factory method, or copy a builder during controlled initialization. Avoid keeping a global mutable builder written by arbitrary threads.
 
-### Mẫu tạo request độc lập theo từng lời gọi
+### Pattern for Creating Independent Requests per Call
 
-Tệp **`RequestFactory.java`** (lớp hỗ trợ, không có `main`):
+File **`RequestFactory.java`** (helper class, no `main`):
 
 ```java
 import java.net.URI;
@@ -411,48 +411,48 @@ public final class RequestFactory {
 javac --release 11 -encoding UTF-8 RequestFactory.java
 ```
 
-Ví dụ minh họa này dùng biến `id` theo một đoạn URI được tin cậy; với dữ liệu không tin cậy cần **mã hóa thành phần path** phù hợp để tránh tạo sai URI. `token` được đưa vào request riêng theo từng lời gọi. Nếu hệ thống xử lý thông tin xác thực nhạy cảm, không in toàn bộ request/header ra log.
+This illustrative example assumes `id` is a trusted path segment; for untrusted data, **encode the path component** properly to avoid building an unintended URI. `token` is placed into a dedicated request per call. If the system handles sensitive credentials, never print entire requests/headers to logs.
 
-`RequestFactory` giữ một URI nền bất biến và tạo builder mới khi gọi `getItem`. Nó không chứa builder mutable dùng chung. Khi request trả về, không có setter nào cho phép luồng khác sửa `Authorization` hay `timeout` của chính request đó.
+`RequestFactory` holds an immutable base URI and creates a fresh builder inside `getItem`. It stores no shared mutable builder. Once the request is returned, no setter exists for another thread to mutate `Authorization` or `timeout` on that request.
 
-## 9. Trạng thái do request quản lý và trạng thái do client quản lý
+## 9. Request-Managed State vs. Client-Managed State
 
-Đừng gộp tất cả cấu hình vào một chỗ:
+Do not lump all configuration into one place:
 
-| Đối tượng | Cấu hình/đầu vào | Phạm vi |
+| Object | Configuration / Input | Scope |
 | --- | --- | --- |
-| `HttpRequest.Builder` | URI, method, headers, timeout, body publisher | Bản nháp của một request |
-| `HttpRequest` | Các thuộc tính đã build và có thể đọc qua getter | Một cấu hình request bất biến |
-| `HttpClient.Builder` | Redirect policy, proxy, SSL context, connect timeout, executor và lựa chọn chung | Bản nháp của client |
-| `HttpClient` | Client đã build, có thể gửi nhiều request | Cấu hình client, quản lý kết nối/tác vụ |
-| `HttpResponse<T>` | Status, headers, body, HTTP version thực tế | Kết quả của một lần gửi |
+| `HttpRequest.Builder` | URI, method, headers, timeout, body publisher | Draft of a single request |
+| `HttpRequest` | Built properties readable via getters | An immutable request configuration |
+| `HttpClient.Builder` | Redirect policy, proxy, SSL context, connect timeout, executor, shared options | Draft of a client |
+| `HttpClient` | Built client capable of sending multiple requests | Client configuration, connection/task management |
+| `HttpResponse<T>` | Status, headers, body, actual HTTP version | Result of a single exchange |
 
-Ví dụ, **timeout kết nối** cấu hình trên `HttpClient.Builder.connectTimeout(...)` khác với **timeout request** trên `HttpRequest.Builder.timeout(...)`. Đừng tạo nhiều client chỉ để đặt timeout khác nhau cho từng request: thường có thể giữ client và tạo request mới với timeout phù hợp.
+For instance, **connect timeout** configured on `HttpClient.Builder.connectTimeout(...)` differs from **request timeout** on `HttpRequest.Builder.timeout(...)`. Do not create multiple clients just to set different timeouts per request: you can normally keep one client and build new requests with the appropriate timeouts.
 
-Với HTTP version, `HttpRequest.Builder.version(...)` đặt phiên bản **ưu tiên** cho request; server/client có thể thương lượng phiên bản khác. Kiểm tra `HttpResponse.version()` để biết phiên bản thực tế.
+For HTTP version, `HttpRequest.Builder.version(...)` sets the **preferred** version for the request; server and client may negotiate a different version. Inspect `HttpResponse.version()` to see the actual version used.
 
-Việc `HttpRequest` bất biến không làm `HttpClient` tự động sửa mọi lỗi network, retry, backpressure, cookie/session hoặc xác thực. Những mối quan tâm đó cần chính sách riêng ở tầng gọi.
+Making `HttpRequest` immutable does not mean `HttpClient` automatically solves all network errors, retries, backpressure, cookies/sessions, or authentication. Those concerns require explicit policies at the calling layer.
 
-## 10. Các lỗi đầu vào và hành vi dễ nhầm
+## 10. Input Errors and Commonly Confused Behaviors
 
-Khi thao tác với builder, các trường hợp sau có ý nghĩa học tập thực tế:
+When working with the builder, the following cases have practical learning value:
 
-1. **Thiếu URI:** `HttpRequest.newBuilder().build()` ném `IllegalStateException` vì không thể tạo request hợp lệ nếu thiếu URI.
-2. **Timeout không dương:** `timeout(Duration.ZERO)` hoặc thời lượng âm ném `IllegalArgumentException`.
-3. **URI có scheme không được hỗ trợ:** ví dụ `file:///tmp/data` không phải một URI HTTP request hợp lệ cho builder này; setter có thể ném `IllegalArgumentException`.
-4. **Tên/giá trị header sai:** header rỗng hoặc chứa ký tự điều khiển không hợp lệ có thể bị từ chối. Một số tên header bị JDK hạn chế; đừng cố thiết lập `Content-Length` bằng tay khi BodyPublisher quản lý độ dài.
-5. **Không phân biệt `header`/`setHeader`:** thêm nhiều giá trị khi mong muốn một giá trị có thể gây lỗi request hoặc tạo hành vi không mong đợi.
-6. **Sửa builder sau `build()` rồi tưởng request cũ thay đổi:** request cũ giữ nguyên trạng thái đã chốt.
-7. **Cùng builder trên nhiều thread:** builder không có hợp đồng thread-safe.
-8. **Gửi lại POST và nghĩ an toàn:** một request có thể gửi nhiều lần ở mức API, nhưng nghiệp vụ có thể tạo dữ liệu trùng hoặc side effect.
-9. **Coi body publisher là bản sao sâu bất biến:** request chốt tham chiếu/cấu hình publisher, nhưng dữ liệu ngoài hoặc publisher tự viết có thể thay đổi.
-10. **Không tiêu thụ body response:** một số BodyHandler trả về stream hay publisher cần được đọc/đóng/hủy đúng cách để giải phóng tài nguyên kết nối.
+1. **Missing URI:** `HttpRequest.newBuilder().build()` throws `IllegalStateException` because a valid request cannot be created without a URI.
+2. **Non-positive timeout:** `timeout(Duration.ZERO)` or a negative duration throws `IllegalArgumentException`.
+3. **URI with unsupported scheme:** e.g., `file:///tmp/data` is not a valid HTTP request URI for this builder; the setter can throw `IllegalArgumentException`.
+4. **Invalid header name/value:** empty header names or values containing illegal control characters may be rejected. Some header names are restricted by the JDK; do not try to set `Content-Length` manually when the `BodyPublisher` manages length.
+5. **Confusing `header`/`setHeader`:** appending multiple values when expecting a single value can break requests or produce unexpected behavior.
+6. **Mutating the builder after `build()` thinking the old request changes:** the old request retains its captured state.
+7. **Sharing one builder across threads:** the builder has no thread-safety contract.
+8. **Resending a POST assuming it is safe:** a request can be sent multiple times at the API level, yet business logic may create duplicate data or side effects.
+9. **Assuming a body publisher is a deep immutable copy:** the request captures the publisher reference/configuration, yet external data or a custom publisher can mutate.
+10. **Failing to consume response bodies:** some `BodyHandler`s return streams or publishers that must be read/closed/canceled properly to release connection resources.
 
-**Lưu ý phiên bản API:** `HttpRequest.Builder.copy()` có trong Java 11; một số tiện ích mới được thêm về sau, chẳng hạn `HttpRequest.newBuilder(request, headerFilter)` từ Java 16 và `HttpRequest.Builder.HEAD()` trên Java 21+. Nếu bài tập phải dùng `javac --release 11`, hãy dùng API thực sự có trong Java 11. Các tiện ích mới không thay đổi quy tắc mutable builder/immutable request.
+**API version note:** `HttpRequest.Builder.copy()` is present in Java 11; newer helpers were added later, such as `HttpRequest.newBuilder(request, headerFilter)` in Java 16 and `HttpRequest.Builder.HEAD()` in Java 21+. If an assignment requires `javac --release 11`, use only APIs actually present in Java 11. Newer utilities do not change the mutable builder / immutable request rule.
 
-## 11. Bộ test hồi quy không cần network
+## 11. Offline Regression Test Suite
 
-Ví dụ dưới đây xác minh trực tiếp bất biến của request, sự độc lập của `copy()`, việc xây hai đối tượng khác nhau và các trường hợp lỗi quan trọng. Nó tự ném `AssertionError` khi một kiểm tra không khớp; không dùng câu lệnh `assert` vốn có thể bị JVM vô hiệu hóa nếu thiếu `-ea`.
+The example below directly verifies request immutability, `copy()` independence, creation of distinct objects, and key error cases. It throws `AssertionError` on mismatch rather than using Java's `assert` statement, which can be disabled by the JVM without `-ea`.
 
 ### `RequestBuilderRegression.java`
 
@@ -547,19 +547,19 @@ java RequestBuilderRegression
 PASS: 16 checks
 ```
 
-**Đếm test:** 6 cho request đầu, 5 cho request thứ hai, 3 cho khả năng sửa builder copy độc lập, 2 cho lỗi đầu vào = **16**. Các phép kiểm tra đọc thông tin từ `HttpRequest` mà không gửi network request. Nếu có lỗi, `AssertionError` kèm tên case được đưa ra.
+**Test count:** 6 for the first request, 5 for the second request, 3 for independent `copy()` builder modification, 2 for input errors = **16**. All checks inspect `HttpRequest` state without sending network requests. On failure, an `AssertionError` naming the case is thrown.
 
-Trong dự án sử dụng JUnit, bạn có thể chuyển các trường hợp thành unit test theo framework dự án đang dùng. Với phần gửi HTTP, bổ sung integration test dùng server do test kiểm soát, tránh dựa vào Internet hoặc thứ tự hoàn thành ngẫu nhiên của các request async.
+In projects using JUnit, you can convert these cases into unit tests in your project's test framework. For actual HTTP sending, add integration tests using a test-controlled server instead of relying on the Internet or nondeterministic async completion order.
 
-## 12. Mẫu sử dụng đề xuất
+## 12. Recommended Usage Pattern
 
-Một mẫu có tính dự đoán tốt trong ứng dụng:
+A predictable pattern in applications:
 
 ```java
-// Tạo và lưu HttpClient ở phạm vi phù hợp với dịch vụ.
+// Create and store HttpClient at an appropriate service scope.
 HttpClient client = HttpClient.newHttpClient();
 
-// Với mỗi operation, xây request riêng rồi chốt cấu hình:
+// For each operation, construct a dedicated request and finalize its configuration:
 HttpRequest request = HttpRequest.newBuilder(uri)
         .timeout(Duration.ofSeconds(10))
         .setHeader("Accept", "application/json")
@@ -570,38 +570,38 @@ HttpResponse<String> response = client.send(
         request, HttpResponse.BodyHandlers.ofString());
 ```
 
-Đây là đoạn minh họa bên trong phương thức đã có `uri`, các import và xử lý `IOException`/`InterruptedException`. `HttpClient` là đối tượng có thể tái sử dụng theo chính sách chung; `HttpRequest.Builder` được tạo mới trong lần gọi; `HttpRequest` là cấu hình đã chốt.
+This is an illustrative snippet inside a method that already has `uri`, imports, and `IOException`/`InterruptedException` handling. `HttpClient` is an object suitable for reuse per general policy; `HttpRequest.Builder` is created fresh per call; `HttpRequest` is the finalized configuration.
 
-Nếu cần nhiều request cùng template, cân nhắc viết một factory hoặc dùng `Builder.copy()` ở giai đoạn kiểm soát. Với nội dung thay đổi theo người dùng, luôn đặt header, URI và body riêng cho từng request, tránh giữ một builder mutable toàn cục. Một request GET không body có thể gửi nhiều lần; một POST có body cần đánh giá khả năng phát lại nguồn và idempotency của nghiệp vụ.
+If many requests share a template, consider writing a factory or using `Builder.copy()` in a controlled setup step. For user-specific content, always set headers, URI, and body individually per request, avoiding a global mutable builder. A bodyless GET request can be sent multiple times; a POST with a body requires evaluating source replayability and business idempotency.
 
-## 13. Tự luyện và đáp án
+## 13. Practice Questions and Answers
 
-**A.** `builder.build()` lần đầu rồi gọi `builder.setHeader("X-Mode","new")`. Header của request đầu đã bị đổi chưa?
+**A.** Call `builder.build()` once, then call `builder.setHeader("X-Mode","new")`. Have the first request's headers changed?
 
-**B.** Hai lần `builder.build()` mà không sửa builder có trả về cùng một reference `HttpRequest` không?
+**B.** Do two calls to `builder.build()` without modifying the builder return the exact same `HttpRequest` reference?
 
-**C.** `builder.header("X-Tag","a").header("X-Tag","b")` khác với `builder.setHeader("X-Tag","b")` như thế nào?
+**C.** How does `builder.header("X-Tag","a").header("X-Tag","b")` differ from `builder.setHeader("X-Tag","b")`?
 
-**D.** Có thể cho hai thread cùng chỉnh một `HttpRequest.Builder` rồi gọi `build()` mà không đồng bộ không?
+**D.** Can two threads concurrently mutate the same `HttpRequest.Builder` and call `build()` without synchronization?
 
-**E.** Nếu `HttpRequest` là bất biến, có thể gửi lại POST tạo đơn hàng vô hạn lần mà không lo xử lý trùng không?
+**E.** Since `HttpRequest` is immutable, can you resend an order-creation POST infinitely many times without worrying about duplicate processing?
 
-**F.** Trên JDK 11, `Builder.copy()` có sẵn không? `HttpRequest.newBuilder(existingRequest, filter)` có sẵn không?
+**F.** On JDK 11, is `Builder.copy()` available? Is `HttpRequest.newBuilder(existingRequest, filter)` available?
 
-**Đáp án:**
+**Answers:**
 
-1. **A:** Chưa. Request cũ đã chốt cấu hình, chỉ builder bị thay đổi.
-2. **B:** Không. Theo hợp đồng, mỗi `build()` trả đối tượng `HttpRequest` mới.
-3. **C:** `header` thêm giá trị; `setHeader` thay thế các giá trị đã có cho cùng tên.
-4. **D:** Không nên. Builder không thread-safe; tạo builder riêng cho mỗi luồng hoặc có đồng bộ thích hợp.
-5. **E:** Không. Bất biến của request không tự đảm bảo idempotency hay khả năng phát lại mọi BodyPublisher.
-6. **F:** `copy()` có trong Java 11. Overload tạo builder từ một `HttpRequest` kèm header filter được bổ sung sau đó, từ Java 16.
+1. **A:** No. The old request's configuration is finalized; only the builder was modified.
+2. **B:** No. By contract, each `build()` returns a new `HttpRequest` instance.
+3. **C:** `header` appends values; `setHeader` replaces existing values for the same name.
+4. **D:** You should not. The builder is not thread-safe; give each thread its own builder or use proper synchronization.
+5. **E:** No. Request immutability guarantees neither idempotency nor replayability for every `BodyPublisher`.
+6. **F:** `copy()` is in Java 11. The overload creating a builder from an `HttpRequest` with a header filter was added later, in Java 16.
 
-## Nguồn tài liệu chính thức
+## Official Documentation Sources
 
-- [Java SE 11 — HttpRequest.Builder: setter, build(), copy(), header(), setHeader()](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html).
-- [Java SE 11 — HttpRequest: request đã build và BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html).
+- [Java SE 11 — HttpRequest.Builder: setters, build(), copy(), header(), setHeader()](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html).
+- [Java SE 11 — HttpRequest: built requests and BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html).
 - [Java SE 11 — HttpClient: send(), sendAsync()](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html).
 - [Java SE 11 — HttpHeaders: firstValue(), allValues()](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpHeaders.html).
 - [Java SE 16 — HttpRequest.newBuilder(request, headerFilter)](https://docs.oracle.com/en/java/javase/16/docs/api/java.net.http/java/net/http/HttpRequest.html).
-- [Java SE 21 — HttpRequest.Builder: các API vẫn được hỗ trợ](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html).
+- [Java SE 21 — HttpRequest.Builder: still-supported APIs](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html).

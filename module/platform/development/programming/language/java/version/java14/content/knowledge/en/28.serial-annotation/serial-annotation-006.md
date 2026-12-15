@@ -1,10 +1,10 @@
-# Chẩn đoán tên hoặc chữ ký khai báo sai bằng công cụ với @Serial
+# Diagnosing Misnamed or Wrongly Signatured Declarations with Tools and @Serial
 
-## 1. Vì sao lỗi khai báo serialization rất khó phát hiện?
+## 1. Why Are Serialization Declaration Bugs So Hard to Spot?
 
-Trong cơ chế **Java Object Serialization**, một số field và method có **tên/chữ ký đặc biệt** được `ObjectOutputStream` và `ObjectInputStream` nhận biết để tham gia tuần tự hóa hoặc giải tuần tự hóa object. Những method như `writeObject`, `readObject` và `readResolve` thường không được gọi trực tiếp trong mã Java ứng dụng; chúng được hệ thống serialization tra cứu theo quy ước.
+In **Java Object Serialization**, certain fields and methods have **special names/signatures** recognized by `ObjectOutputStream` and `ObjectInputStream` to participate in serializing or deserializing an object. Methods like `writeObject`, `readObject`, and `readResolve` are normally not called directly from application Java code; they are looked up by the serialization system by convention.
 
-Một lỗi gõ tên hoặc khai báo sai tham số có thể làm method **vẫn biên dịch thành công nhưng không bao giờ được cơ chế serialization gọi**. Ví dụ:
+A typo in the name or wrong parameter declaration can let a method **compile cleanly yet never be invoked by the serialization mechanism**. For example:
 
 ~~~java
 private void readObjects(ObjectInputStream in)
@@ -13,20 +13,20 @@ private void readObjects(ObjectInputStream in)
 }
 ~~~
 
-Tên đúng phải là **`readObject`** (không có chữ `s` cuối). Đây là một method Java hợp lệ, nhưng **không phải callback `readObject` đặc biệt** theo đặc tả serialization. Ứng dụng có thể âm thầm dùng hành vi mặc định thay vì logic dự định.
+The exact name must be **`readObject`** (no trailing `s`). This is a valid Java method, but **not the special `readObject` callback** under the serialization specification. The application may silently fall back to default behavior instead of running the intended logic.
 
-Java 14 bổ sung annotation **`java.io.Serial`** để đánh dấu các khai báo liên quan đến serialization. Annotation giúp **trình biên dịch hoặc công cụ phân tích mã** xác minh chúng có hình thức và ngữ cảnh phù hợp. Tuy nhiên, công cụ **không bảo đảm phát hiện mọi lỗi đặt tên**, vì vậy phải kết hợp:
-1. Annotation `@Serial` tại đúng field/method.
-2. `javac -Xlint:serial` để bật cảnh báo liên quan.
-3. `javac -Werror` để biến cảnh báo thành lỗi build khi phù hợp.
-4. `javap -p -s` để kiểm tra tên và JVM method descriptor thật.
-5. Kiểm thử **serialize → deserialize** và xác nhận callback thực sự được gọi hoặc kết quả đúng.
+Java 14 introduced the **`java.io.Serial`** annotation to mark serialization-related declarations. The annotation helps **the compiler or code analysis tools** verify that they have the right form and context. However, tools **do not guarantee catching every naming mistake**, so you must combine:
+1. The `@Serial` annotation on the exact field/method.
+2. `javac -Xlint:serial` to enable related warnings.
+3. `javac -Werror` to turn warnings into build errors when appropriate.
+4. `javap -p -s` to inspect the actual names and JVM method descriptors.
+5. **Serialize → deserialize** tests confirming the callback actually runs or produces the right result.
 
-**Tính hiện hành:** `@Serial` thuộc `java.io`, có từ **Java 14** và vẫn tồn tại trong các JDK hiện đại (Java 17, 21, 25). Ví dụ chính dùng **`javac --release 17`**. Chỉ đề cập API còn hỗ trợ; không sử dụng hay khuyến nghị những thủ thuật can thiệp nội bộ JVM lỗi thời.
+**Currency:** `@Serial` belongs to `java.io`, has existed since **Java 14**, and remains present in modern JDKs (Java 17, 21, 25). The main example uses **`javac --release 17`**. Only currently supported APIs are covered; outdated JVM-internal hacks are neither used nor recommended.
 
-## 2. @Serial là gì và không phải là gì?
+## 2. What @Serial Is and What It Is Not
 
-Khai báo trong JDK:
+Declaration in the JDK:
 
 ~~~java
 @Target({ElementType.METHOD, ElementType.FIELD})
@@ -34,40 +34,40 @@ Khai báo trong JDK:
 public @interface Serial {}
 ~~~
 
-Đây là **mô tả hình thức API**, không phải tệp Java cần tự định nghĩa lại. Annotation thật đã có trong `java.base`:
+This is an **API shape description**, not a Java file you need to redefine yourself. The real annotation already resides in `java.base`:
 
 ~~~java
 import java.io.Serial;
 ~~~
 
-Đặc điểm quan trọng:
+Key properties:
 
-- `@Target({METHOD, FIELD})`: annotation chỉ áp dụng cho **method hoặc field**. Đặt trên class hay constructor là sai target và có thể là **lỗi biên dịch**.
-- `@Retention(SOURCE)`: annotation được giữ ở **mã nguồn**, không nhằm hiện diện trong bytecode để tra cứu reflection lúc chạy.
-- `@Serial` **không thực thi việc serialize**, không biến class thành `Serializable` và không tự làm JVM nhận ra một method gõ sai.
-- `@Serial` đánh dấu **ý định** rằng declaration là một trường hoặc method có vai trò đặc biệt trong Java Object Serialization.
-- Khác với `@Override`, những hook như `private void readObject(...)` **không override method của superclass**; chúng được serialization runtime tra cứu theo quy tắc riêng.
+- `@Target({METHOD, FIELD})`: applies only to a **method or field**. Placing it on a class or constructor is the wrong target and causes a **compile error**.
+- `@Retention(SOURCE)`: retained in **source code**, not meant to appear in bytecode for runtime reflection lookup.
+- `@Serial` **does not execute serialization**, does not make a class `Serializable`, and does not make the JVM recognize a misspelled method.
+- `@Serial` marks the **intent** that a declaration is a field or method with a special role in Java Object Serialization.
+- Unlike `@Override`, hooks like `private void readObject(...)` **do not override a superclass method**; they are looked up by the serialization runtime under its own rules.
 
-Tài liệu JDK nói compiler **được khuyến khích** kiểm tra và cảnh báo (`“Compilers are encouraged”`) nếu annotation đặt trên khai báo không phù hợp. Vì vậy **đừng đồng nhất chú giải này với một bảo đảm compile-time bắt buộc trên mọi JVM/compiler**.
+The JDK documentation says compilers **are encouraged** to check and warn (`"Compilers are encouraged"`) if the annotation is placed on an unsuitable declaration. Therefore, **do not equate this note with a mandatory compile-time guarantee across every JVM/compiler**.
 
-### 2.1. Phạm vi phù hợp
+### 2.1. Appropriate Scope
 
-`@Serial` có ý nghĩa với **những class thật sự tham gia Java Object Serialization**, thường triển khai `java.io.Serializable`. Với `Externalizable`, enum và các class có giao thức serialization đặc biệt, một số hook thông thường **không có tác dụng**, dù syntax method trông có vẻ giống.
+`@Serial` is meaningful for **classes genuinely participating in Java Object Serialization**, typically implementing `java.io.Serializable`. For `Externalizable`, enums, and classes with special serialization protocols, certain ordinary hooks **have no effect**, even if the method syntax looks right.
 
-### 2.2. Khi nào cần đến bài này?
+### 2.2. When Do You Need This Lesson?
 
-- Bạn vừa viết `readObject` để validate dữ liệu sau deserialize, nhưng breakpoint **không bao giờ dừng**.
-- Bạn thấy `-Xlint:serial` báo một field `serialVersionUID` sai kiểu.
-- Code có `@Serial private void readObject(ObjectInputStream, int)` nhưng callback không chạy.
-- Dự án có `readResolve` nhưng object nhận được sau deserialize không được chuẩn hóa như mong muốn.
-- CI muốn **fail build** khi công cụ phát hiện sai khai báo.
-- Dự án thay đổi Java target, cần xác nhận annotation `@Serial` có trong target (**Java 14+**).
+- You wrote `readObject` to validate data after deserialization, yet a breakpoint **is never hit**.
+- You see `-Xlint:serial` reporting a `serialVersionUID` field with the wrong type.
+- Code has `@Serial private void readObject(ObjectInputStream, int)` yet the callback does not run.
+- A project has `readResolve`, yet the deserialized object is not normalized as expected.
+- CI needs to **fail the build** when tools catch an invalid declaration.
+- A project changes its Java target and needs to confirm `@Serial` exists in that target (**Java 14+**).
 
-## 3. Bảy declaration đặc biệt: danh sách phải nhớ
+## 3. Seven Special Declarations: The List to Remember
 
-Theo Javadoc `java.io.Serial` hiện hành, **năm method** và **hai field** có thể được đánh dấu `@Serial` trong đúng ngữ cảnh.
+According to the current `java.io.Serial` Javadoc, **five methods** and **two fields** can be marked with `@Serial` in the proper context.
 
-### 3.1. Năm method serialization-related
+### 3.1. Five Serialization-Related Methods
 
 ~~~java
 @Serial
@@ -87,19 +87,19 @@ Object writeReplace() throws ObjectStreamException
 Object readResolve() throws ObjectStreamException
 ~~~
 
-Đây là **danh sách chữ ký minh họa**, không phải một class đầy đủ. Những field, class và import được lược bỏ để dễ quan sát; hai method cuối có thể dùng **access modifier phù hợp khác**.
+This is an **illustrative signature list**, not a complete class. Fields, class wrapper, and imports are omitted for readability; the last two methods may use **other appropriate access modifiers**.
 
-| Method | Tên chính xác | Tham số và return type | Phạm vi truy cập cần lưu ý |
+| Method | Exact Name | Parameters and Return Type | Access Scope to Watch |
 | --- | --- | --- | --- |
-| `writeObject` | Đúng một từ, không số nhiều | **`void`**, đúng **một `ObjectOutputStream`** | **`private`**, instance |
-| `readObject` | `readObject`, không `readObjects` | **`void`**, đúng **một `ObjectInputStream`** | **`private`**, instance |
-| `readObjectNoData` | Đúng cả hậu tố `NoData` | **`void`**, **không tham số** | **`private`**, instance |
-| `writeReplace` | Đúng chữ `Replace` | **`Object`**, **không tham số** | Instance, access modifier theo quy tắc hook |
-| `readResolve` | Đúng chữ `Resolve` | **`Object`**, **không tham số** | Instance, access modifier theo quy tắc hook |
+| `writeObject` | Exact single word, not plural | **`void`**, exactly **one `ObjectOutputStream`** | **`private`**, instance |
+| `readObject` | `readObject`, not `readObjects` | **`void`**, exactly **one `ObjectInputStream`** | **`private`**, instance |
+| `readObjectNoData` | Exact `NoData` suffix | **`void`**, **no parameters** | **`private`**, instance |
+| `writeReplace` | Exact word `Replace` | **`Object`**, **no parameters** | Instance, access modifier per hook rules |
+| `readResolve` | Exact word `Resolve` | **`Object`**, **no parameters** | Instance, access modifier per hook rules |
 
-**Các mục `throws` mô tả chữ ký chuẩn trong Javadoc.** Trong Java, `throws` không phải là một phần của **method descriptor** theo JVM; việc method có liệt kê tất cả checked exceptions trong chữ ký nguồn hay không **không tự tạo thêm tham số hoặc đổi return type**. Với code minh họa nên dùng chữ ký chính thức, thuận tiện cho compiler và người review.
+**The `throws` clauses describe the standard Javadoc signatures.** In Java, `throws` is not part of the JVM **method descriptor**; whether a method lists all checked exceptions in its source signature **does not add parameters or change the return type**. For illustrative code, use the official signatures to aid compilers and reviewers.
 
-### 3.2. Hai field serialization-related
+### 3.2. Two Serialization-Related Fields
 
 ~~~java
 @Serial
@@ -111,75 +111,75 @@ private static final ObjectStreamField[] serialPersistentFields = {
 };
 ~~~
 
-Đây là **snippet khai báo trong một class thích hợp**. Cần import `java.io.ObjectStreamField` khi dùng field thứ hai.
+This is a **declaration snippet inside an appropriate class**. Import `java.io.ObjectStreamField` when using the second field.
 
-| Field | Tên và kiểu bắt buộc | Vai trò |
+| Field | Required Name and Type | Role |
 | --- | --- | --- |
-| `serialVersionUID` | **`private static final long`** | Định danh phiên bản serialization của class |
-| `serialPersistentFields` | **`private static final ObjectStreamField[]`** | Khai báo danh sách trường được serialize theo cơ chế persistent fields |
+| `serialVersionUID` | **`private static final long`** | Serialization version identifier for the class |
+| `serialPersistentFields` | **`private static final ObjectStreamField[]`** | Declares the list of fields serialized under the persistent-fields mechanism |
 
-**Không dùng `int` thay `long`** cho `serialVersionUID`. Không nhầm `serialVersionUid` (`Uid`) với `serialVersionUID` (**UID** viết hoa). Không tự thêm `serialPersistentFields` vào mọi class: field này dùng để **kiểm soát serialized fields**, đòi hỏi hiểu rõ schema và tương tác với các hook tương ứng; class đơn giản thường chỉ cần `serialVersionUID`.
+**Do not use `int` instead of `long`** for `serialVersionUID`. Do not confuse `serialVersionUid` (`Uid`) with `serialVersionUID` (uppercase **UID**). Do not add `serialPersistentFields` automatically to every class: this field **controls serialized fields**, requiring clear schema understanding and matching hooks; simple classes usually only need `serialVersionUID`.
 
-### 3.3. “Đúng tên nhưng sai ngữ cảnh” vẫn có thể vô hiệu
+### 3.3. "Right Name, Wrong Context" Can Still Be Ineffective
 
-Một method có tên/chữ ký phù hợp vẫn có thể **không có tác dụng** khi:
-- Nằm trong class **không implements `Serializable`**.
-- Là `writeObject`, `readObject` hoặc `readObjectNoData` ở class **`Externalizable`**.
-- Là serialization method trong **enum**, vì enum có cơ chế serialization đặc biệt.
-- Có modifier làm method không hợp lệ với vai trò, ví dụ `static` hoặc `public` đối với `readObject`.
-- Được khai báo trong một superclass nhưng người viết lại tưởng có thể “override” một private hook trong subclass.
+A method with a valid name/signature can still **have no effect** when:
+- It resides in a class **not implementing `Serializable`**.
+- It is `writeObject`, `readObject`, or `readObjectNoData` in an **`Externalizable`** class.
+- It is a serialization method in an **enum**, because enums have a special serialization mechanism.
+- It has modifiers making it invalid for its role, such as `static` or `public` on `readObject`.
+- It is declared in a superclass while the author mistakenly thinks a subclass can "override" a `private` hook.
 
-Compiler có thể cảnh báo tùy khai báo và phiên bản; **sự thiếu cảnh báo không chứng minh hook có tác dụng**.
+The compiler may warn depending on the declaration and version; **absence of a warning does not prove the hook works**.
 
-## 4. Bước chẩn đoán đầu tiên: biên dịch với -Xlint:serial
+## 4. First Diagnostic Step: Compile with -Xlint:serial
 
-Lệnh cơ bản:
+Basic command:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -Xlint:serial YourClass.java
 ~~~
 
-**Giải thích:**
-- `--release 17` kiểm tra mã và public API theo Java 17; `@Serial` có trong Java 17.
-- `-Xlint:serial` bật nhóm cảnh báo serialization của `javac`.
-- `-encoding UTF-8` giúp compiler đọc mã nguồn với encoding nhất quán, không phải một tùy chọn riêng của `@Serial`.
+**Explanation:**
+- `--release 17` checks source and public APIs against Java 17; `@Serial` exists in Java 17.
+- `-Xlint:serial` enables `javac`'s serialization warning category.
+- `-encoding UTF-8` ensures the compiler reads source with consistent encoding, not an option specific to `@Serial`.
 
-Trên các JDK hiện hành, nhóm `serial` có thể cảnh báo:
-- Class `Serializable` **không có `serialVersionUID`**.
-- Trường `serialVersionUID` sai kiểu, modifier hoặc khai báo không phù hợp.
-- Một số method `@Serial` có tên nhận biết nhưng sai access, return type hoặc số tham số.
-- Những hook/field không có tác dụng trong ngữ cảnh `Externalizable`.
+On current JDKs, the `serial` category can warn on:
+- A `Serializable` class **missing `serialVersionUID`**.
+- A `serialVersionUID` field with the wrong type, modifiers, or invalid declaration.
+- Certain `@Serial` methods with a recognized name but wrong access, return type, or parameter count.
+- Hooks/fields ineffective in an `Externalizable` context.
 
-**Không hiểu sai:** `-Xlint:serial` không phải một trình phân tích đảm bảo tìm được **mọi** method gõ sai tên. Trong kiểm chứng trên `javac 24.0.2`, `@Serial private void readObjects(...)` **không phát cảnh báo** dù method bị serialization runtime bỏ qua. Phần 9 có test thực tế.
+**Avoid misconception:** `-Xlint:serial` is not guaranteed to catch **every** misspelled method name. When verified on `javac 24.0.2`, `@Serial private void readObjects(...)` **emitted no warning** even though the serialization runtime ignores the method. Section 9 shows the live test.
 
-### 4.1. Các loại thông báo của compiler
+### 4.1. Types of Compiler Messages
 
-| Kết quả | Ý nghĩa | CI mặc định |
+| Output | Meaning | Default CI Outcome |
 | --- | --- | --- |
-| `error: ...` | Mã nguồn không hợp lệ hoặc vi phạm luật ngôn ngữ/target | Thất bại |
-| `warning: [serial] ...` | Vấn đề mà bộ kiểm tra serialization nhận thấy | Có thể vẫn thành công |
-| Không có warning | Không có vấn đề mà phiên bản/config compiler **đã phát hiện** | **Không phải bằng chứng tuyệt đối** callback đúng |
-| `error: warnings found and -Werror specified` | Cảnh báo tồn tại và policy CI yêu cầu không warning | Thất bại |
+| `error: ...` | Invalid source or violation of language/target rules | Fails |
+| `warning: [serial] ...` | Issue detected by the serialization checker | May still succeed |
+| No warnings | No issues **detected** by this compiler version/config | **Not absolute proof** the callback is right |
+| `error: warnings found and -Werror specified` | Warnings exist and CI policy forbids warnings | Fails |
 
-### 4.2. Nâng cảnh báo thành lỗi build với -Werror
+### 4.2. Promoting Warnings to Build Errors with -Werror
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -Xlint:serial -Werror YourClass.java
 ~~~
 
-`-Werror` yêu cầu compiler coi **các warning thực sự phát ra** như lỗi build. Nó **không tăng khả năng phát hiện**: nếu tên bị gõ sai nhưng compiler không cảnh báo, `-Werror` không tự phát hiện được lỗi đó.
+`-Werror` instructs the compiler to treat **any emitted warnings** as build errors. It **does not increase detection power**: if a typo causes no compiler warning, `-Werror` cannot detect that bug by itself.
 
-Lệnh thường dùng trong CI:
+Command commonly used in CI:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -Xlint:serial -Werror -d out src/YourClass.java
 ~~~
 
-Với Maven/Gradle, cấu hình compiler options tương đương trong build thay vì chỉ chạy lệnh tay; bản thân cách tích hợp phụ thuộc phiên bản build plugin và JDK.
+With Maven/Gradle, configure equivalent compiler options in the build rather than only running manual commands; integration details depend on the build plugin and JDK versions.
 
-### 4.3. Nhóm -Xlint:serial còn báo thiếu serialVersionUID
+### 4.3. -Xlint:serial Also Reports Missing serialVersionUID
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.io.Serializable;
@@ -189,17 +189,17 @@ final class MissingUid implements Serializable {
 }
 ~~~
 
-Biên dịch với `-Xlint:serial` có thể cho:
+Compiling with `-Xlint:serial` may produce:
 
 ~~~text
 warning: [serial] serializable class MissingUid has no definition of serialVersionUID
 ~~~
 
-Đây là **cảnh báo**, không có nghĩa mã Java luôn bị từ chối. Khi không khai báo UID, serialization runtime có cách tính **UID mặc định**, nhưng thay đổi class/compiler có thể ảnh hưởng compatibility. Với class serializable có chủ đích, việc khai báo UID ổn định thường là thực hành phù hợp.
+This is a **warning**, not meaning Java rejects the code. Without an explicit UID, the serialization runtime computes a **default UID**, though class/compiler changes can affect compatibility. For intentionally serializable classes, declaring a stable UID is usually good practice.
 
-## 5. Ví dụ chuẩn: @Serial đúng hình thức, build sạch và serialize thành công
+## 5. Clean Example: Valid @Serial, Clean Build, and Successful Serialization
 
-Tệp **`ValidSerializable.java`** đã được biên dịch/chạy thực tế:
+File **`ValidSerializable.java`** was compiled and run live:
 
 ~~~java
 import java.io.*;
@@ -253,35 +253,35 @@ public final class ValidSerializable implements Serializable {
 }
 ~~~
 
-### 5.1. Chạy thử
+### 5.1. Test Run
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -Xlint:serial -Werror ValidSerializable.java
 java ValidSerializable
 ~~~
 
-**Stdout chính xác được kiểm chứng:**
+**Verified exact stdout:**
 
 ~~~text
 Decoded: OK
 ~~~
 
-Lần kiểm chứng dùng `javac 24.0.2`, target `--release 17`; không có warning và exit code compiler bằng 0.
+Verified with `javac 24.0.2`, target `--release 17`; zero warnings and compiler exit code 0.
 
-### 5.2. Vì sao code hợp lệ?
+### 5.2. Why Is This Code Valid?
 
-- Class triển khai `Serializable`.
-- Field `serialVersionUID` đúng **`private static final long`**, ghi version `1L`.
-- `writeObject` và `readObject` đúng **tên, private access, một tham số, `void`**.
-- `writeObject` gọi `out.defaultWriteObject()` để lưu các field theo cơ chế mặc định.
-- `readObject` gọi `in.defaultReadObject()` để đọc lại đúng các field.
-- `readResolve` có no-arg return `Object` và trả `this`; trong demo không làm thay đổi kết quả logic.
+- The class implements `Serializable`.
+- `serialVersionUID` is properly **`private static final long`**, recording version `1L`.
+- `writeObject` and `readObject` have the right **name, `private` access, single parameter, `void`**.
+- `writeObject` calls `out.defaultWriteObject()` to save fields via the default mechanism.
+- `readObject` calls `in.defaultReadObject()` to read back those fields.
+- `readResolve` is a no-arg method returning `Object` (`this`); in this demo it does not change the logical result.
 
-**Phạm vi demo:** Đoạn code được thiết kế **chỉ để kiểm chứng khai báo và luồng object serialization trong môi trường test**, không khuyến nghị dùng `ObjectInputStream` trên dữ liệu tùy ý không đáng tin. Phần bảo mật serialization được nêu ở cuối bài.
+**Demo scope:** This snippet is designed **solely to verify declarations and object serialization flow in a test setting**; using `ObjectInputStream` on arbitrary untrusted data is not recommended. Serialization security is covered near the end of the lesson.
 
-## 6. Sai kiểu serialVersionUID: compiler phát hiện
+## 6. Wrong serialVersionUID Type: Caught by the Compiler
 
-Ví dụ sai:
+Invalid example:
 
 ~~~java
 import java.io.Serial;
@@ -289,49 +289,49 @@ import java.io.Serializable;
 
 final class WrongUid implements Serializable {
     @Serial
-    private static final int serialVersionUID = 1; // SAI: phải là long.
+    private static final int serialVersionUID = 1; // WRONG: must be long.
 }
 ~~~
 
-Đây là **snippet độc lập có thể biên dịch nhưng sinh cảnh báo** với `-Xlint:serial` trong các JDK được kiểm chứng.
+This is a **standalone snippet that compiles yet produces a warning** with `-Xlint:serial` on the tested JDKs.
 
-Dạng cảnh báo đã quan sát trong ví dụ test:
+Observed warning shape in the test:
 
 ~~~text
 warning: [serial] serialVersionUID must be of type long in class ...
 ~~~
 
-**Cách sửa:**
+**Fix:**
 
 ~~~java
 @Serial
 private static final long serialVersionUID = 1L;
 ~~~
 
-Khác với lỗi viết sai chữ hoa/thường, trường hợp này **tên field được nhận biết** nhưng **kiểu không phù hợp**, nên compiler có thể đưa ra cảnh báo trực tiếp tại khai báo đó.
+Unlike casing typos, here **the field name is recognized** while **its type is unsuitable**, so the compiler can emit a warning directly on that declaration.
 
-### 6.1. Nếu gõ nhầm tên UID?
+### 6.1. What If the UID Name Is Misspelled?
 
 ~~~java
 import java.io.*;
 
 final class TypoUid implements Serializable {
     @Serial
-    private static final long serialVersionUid = 1L; // Sai: Uid != UID.
+    private static final long serialVersionUid = 1L; // Wrong: Uid != UID.
 }
 ~~~
 
-Trong kiểm chứng với `javac -Xlint:serial`, compiler **không cảnh báo ngay trên field sai tên**, nhưng phát hiện class **không có định nghĩa `serialVersionUID` hợp lệ**:
+In tests with `javac -Xlint:serial`, the compiler **did not warn directly on the misnamed field**, but detected that the class **lacks a valid `serialVersionUID` definition**:
 
 ~~~text
 warning: [serial] serializable class TypoUid has no definition of serialVersionUID
 ~~~
 
-**Điều phải học:** Nếu chỉ đọc cảnh báo “class lacks serialVersionUID” mà không xem tên field, bạn có thể sửa nhầm bằng cách thêm một field UID thứ hai. Hãy kiểm tra tên **`serialVersionUID`** chính xác chữ hoa/thường rồi sửa field hiện có.
+**Lesson to learn:** If you only read "class lacks serialVersionUID" without checking existing field names, you might mistakenly add a second UID field. Check the exact casing **`serialVersionUID`** and fix the existing field.
 
-## 7. Sai access modifier: public readObject không phải private hook
+## 7. Wrong Access Modifier: public readObject Is Not a Private Hook
 
-Ví dụ:
+Example:
 
 ~~~java
 @Serial
@@ -341,15 +341,15 @@ public void readObject(ObjectInputStream in)
 }
 ~~~
 
-Đây là **snippet trong một class Serializable**, nhưng `readObject` đặc biệt cần **`private`** và có đúng một tham số `ObjectInputStream`.
+This is a **snippet inside a `Serializable` class**, yet the special `readObject` must be **`private`** with exactly one `ObjectInputStream` parameter.
 
-Với `javac -Xlint:serial` trên môi trường kiểm chứng:
+With `javac -Xlint:serial` in the test environment:
 
 ~~~text
 warning: [serial] serialization-related method readObject not declared private
 ~~~
 
-**Cách sửa:**
+**Fix:**
 
 ~~~java
 @Serial
@@ -359,27 +359,27 @@ private void readObject(ObjectInputStream in)
 }
 ~~~
 
-**Vì sao `@Override` không sửa được?** Đây không phải method override bình thường của `Serializable` (interface này là marker và không định nghĩa `readObject`). Việc đặt `@Override` lên private serialization hook thường gây lỗi vì **không override** method nào. `@Serial` mới là annotation thể hiện ý định đúng — nhưng chữ ký vẫn phải chuẩn.
+**Why can't `@Override` fix it?** This is not an ordinary method override from `Serializable` (which is a marker interface defining no `readObject`). Placing `@Override` on a private serialization hook normally fails to compile because it **overrides nothing**. `@Serial` is the annotation expressing the right intent—yet the signature still has to be exact.
 
-## 8. Sai danh sách tham số, return type hoặc static
+## 8. Wrong Parameter List, Return Type, or static
 
-Ba ví dụ dưới đây tương ứng các dạng lỗi khác nhau:
+The three examples below represent different mistake categories:
 
 ~~~java
-// 1) SAI: readObject thêm một tham số.
+// 1) WRONG: readObject has an extra parameter.
 @Serial
 private void readObject(ObjectInputStream in, int version)
         throws IOException {
 }
 
-// 2) SAI: writeObject trả Object, thay vì void.
+// 2) WRONG: writeObject returns Object instead of void.
 @Serial
 private Object writeObject(ObjectOutputStream out)
         throws IOException {
     return null;
 }
 
-// 3) SAI: readResolve là static.
+// 3) WRONG: readResolve is static.
 @Serial
 private static Object readResolve()
         throws ObjectStreamException {
@@ -387,12 +387,12 @@ private static Object readResolve()
 }
 ~~~
 
-Đây là các **snippet lỗi có chủ đích**, không đặt cùng nhau như một class chạy chuẩn. Khi method mang tên đã nhận biết, `javac` có thể kiểm tra:
-- **Số tham số**: `readObject` phải có **đúng một** `ObjectInputStream`.
-- **Kiểu trả về**: `writeObject` phải trả `void`; `readResolve` trả reference theo hợp đồng.
-- **Instance/static**: `readResolve` phải là method instance, không phải `static`.
+These are **intentionally broken snippets**, not meant to sit together as a valid class. When a method bears a recognized name, `javac` can check:
+- **Parameter count**: `readObject` must have **exactly one** `ObjectInputStream`.
+- **Return type**: `writeObject` must return `void`; `readResolve` returns a reference per contract.
+- **Instance/static**: `readResolve` must be an instance method, not `static`.
 
-Trong kiểm chứng trên `javac 24.0.2`, các chẩn đoán chứa những cụm sau:
+In tests on `javac 24.0.2`, diagnostics contained these phrases:
 
 ~~~text
 warning: [serial] to be effective serialization-related method readObject must have exactly one parameter rather than 2 parameters
@@ -400,34 +400,34 @@ warning: [serial] serialization-related method writeObject declared with a retur
 warning: [serial] serialization-related method readResolve must be a concrete instance method to be effective, neither abstract nor static
 ~~~
 
-**Đây là trích đoạn nội dung cảnh báo**, không phải stdout cố định: đường dẫn file, số dòng, dấu xuống dòng và cách diễn đạt có thể đổi theo JDK/compiler.
+**These are excerpts of warning messages**, not fixed stdout: file paths, line numbers, line breaks, and phrasing can vary by JDK/compiler.
 
-**Sửa đúng:** Đối chiếu với bảng chữ ký ở mục 3, chọn đúng **tên, return type, số/kiểu tham số, access và modifier**. Thêm overload của `readObject` không làm runtime sử dụng overload đó.
+**Proper fix:** Compare against the signature table in Section 3, matching **name, return type, parameter count/types, access, and modifiers**. Adding an overload of `readObject` does not make the runtime call that overload.
 
-### 8.1. Phân biệt overload bình thường với serialization hook
+### 8.1. Distinguishing Normal Overloads from Serialization Hooks
 
-Java cho phép overload method:
+Java allows method overloading:
 
 ~~~java
 void readObject(ObjectInputStream in, int version) { }
 ~~~
 
-Nếu một class có method như vậy, nó vẫn là method Java hợp lệ, nhưng **không phải `readObject` đặc biệt**. Serialization runtime sẽ tra cứu đúng chữ ký được đặc tả, không tự đoán “method này có tên gần giống hoặc tham số gần đúng”.
+If a class has such a method, it is a valid Java method, yet **not the special `readObject`**. The serialization runtime looks up the exact specified signature rather than guessing "this method has a close name or similar parameters."
 
-### 8.2. @Serial không tự thay đổi chữ ký
+### 8.2. @Serial Does Not Alter Signatures Automatically
 
-Thêm annotation:
+Adding the annotation:
 
 ~~~java
 @Serial
 private void readObject(ObjectInputStream in, int version) { }
 ~~~
 
-**không tạo** thêm một method `readObject(ObjectInputStream)` đúng chuẩn. Annotation chỉ hỗ trợ **kiểm tra ở mức công cụ**, không sửa code hoặc tạo hook lúc runtime.
+**does not create** a standard `readObject(ObjectInputStream)` method. The annotation only aids **tool-level checking**; it does not rewrite code or synthesize hooks at runtime.
 
-## 9. Kiểm chứng lỗi gõ sai tên: compiler có thể im lặng
+## 9. Verifying a Name Typo: The Compiler May Stay Silent
 
-Đây là tình huống quan trọng nhất của bài. Tệp **`HookNameTypoDemo.java`** sau có một method với **annotation `@Serial` nhưng sai tên**: `readObjects` thay vì `readObject`.
+This is the most important scenario of the lesson. **`HookNameTypoDemo.java`** below has a method with **`@Serial` but a misspelled name**: `readObjects` instead of `readObject`.
 
 ~~~java
 import java.io.*;
@@ -443,7 +443,7 @@ public final class HookNameTypoDemo implements Serializable {
         this.label = label;
     }
 
-    // Sai tên: stream sẽ không gọi method này như readObject.
+    // Wrong name: the stream will not call this method as readObject.
     @Serial
     private void readObjects(ObjectInputStream in)
             throws IOException, ClassNotFoundException {
@@ -470,67 +470,67 @@ public final class HookNameTypoDemo implements Serializable {
 }
 ~~~
 
-### 9.1. Lệnh kiểm chứng
+### 9.1. Verification Commands
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -Xlint:serial -Werror HookNameTypoDemo.java
 java HookNameTypoDemo
 ~~~
 
-**Kết quả đã quan sát trên `javac 24.0.2`:**
-- `javac` **exit code = 0**, không có cảnh báo ở file này.
-- `-Werror` không làm build thất bại vì **không có warning được phát ra**.
-- Serialization runtime **không gọi `readObjects`**.
+**Observed results on `javac 24.0.2`:**
+- `javac` **exit code = 0**, zero warnings on this file.
+- `-Werror` did not fail the build because **no warning was emitted**.
+- The serialization runtime **did not invoke `readObjects`**.
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Restored label=DATA
 Typo hook called=false
 ~~~
 
-Đây là minh chứng trực tiếp cho giới hạn của công cụ: **có `@Serial` và build xanh không đủ để chứng minh callback được nhận diện**. Object vẫn deserialize được, vì cơ chế **default serialization** có thể khôi phục field `label` mà không cần hook custom.
+This is direct proof of tooling limits: **having `@Serial` and a green build is not enough to prove a callback is recognized**. The object still deserializes, because **default serialization** restores the `label` field without needing the custom hook.
 
-### 9.2. Vì sao điều này nguy hiểm?
+### 9.2. Why Is This Dangerous?
 
-Nếu method bị gõ sai vốn phải:
-- Xác thực trường dữ liệu sau deserialize.
-- Kiểm tra checksum/ràng buộc nghiệp vụ.
-- Khôi phục field `transient`.
-- Cấm một trạng thái không hợp lệ.
+If the misspelled method was supposed to:
+- Validate data fields after deserialization.
+- Verify checksums or business constraints.
+- Recompute `transient` fields.
+- Reject an invalid state.
 
-thì việc không được gọi có thể làm object **tưởng như hợp lệ nhưng thiếu bước xử lý cần thiết**.
+then failing to run leaves the object **looking valid while skipping required processing**.
 
-**Cách sửa:** Đổi `readObjects` thành **`readObject`**, giữ chữ ký chuẩn:
+**Fix:** Rename `readObjects` to **`readObject`**, keeping the standard signature:
 
 ~~~java
 @Serial
 private void readObject(ObjectInputStream in)
         throws IOException, ClassNotFoundException {
     in.defaultReadObject();
-    // Validate hoặc khôi phục trạng thái cần thiết ở đây.
+    // Validate or restore required state here.
 }
 ~~~
 
-Sau sửa, viết test xác minh **bước xử lý thật được thực thi**, thay vì chỉ kiểm tra class deserialize được mà không ném lỗi.
+After fixing, write a test verifying that **the actual processing step executed**, rather than merely checking that the class deserializes without throwing.
 
-### 9.3. Không khẳng định mọi bản javac đều im lặng như nhau
+### 9.3. Do Not Claim Every javac Version Is Equally Silent
 
-API Javadoc **khuyến khích** compiler kiểm tra `@Serial`, không buộc mọi bản compiler phát ra cùng một bộ cảnh báo. Kết quả im lặng trên **`javac 24.0.2`** là **một kiểm chứng cụ thể**, không phải hợp đồng rằng mọi JDK khác đều không cảnh báo. Dù vậy, một pipeline đáng tin cậy vẫn phải có **runtime tests** cho hooks quan trọng.
+The API Javadoc **encourages** compilers to check `@Serial`; it does not require every compiler release to emit the exact same warning set. Silence on **`javac 24.0.2`** is **one concrete observation**, not a contract that no JDK warns. Even so, a reliable pipeline must have **runtime tests** for important hooks.
 
-## 10. Dùng javap -p -s để xem chữ ký thật của method
+## 10. Using javap -p -s to Inspect Actual Method Signatures
 
-`javap` là công cụ JDK giúp đọc thông tin class đã biên dịch. Khi nghi ngờ sai tên/chữ ký, chạy:
+`javap` is the JDK tool for reading compiled class information. When suspecting a wrong name or signature, run:
 
 ~~~bash
 javap -p -s HookNameTypoDemo
 ~~~
 
-Tùy chọn:
-- `-p`: hiển thị **cả private members**.
-- `-s`: hiển thị **JVM descriptors** bên cạnh các declaration.
+Options:
+- `-p`: shows **private members as well**.
+- `-s`: prints **JVM descriptors** alongside declarations.
 
-Trích đoạn đã kiểm chứng:
+Verified excerpt:
 
 ~~~text
 private static final long serialVersionUID;
@@ -540,71 +540,71 @@ private void readObjects(java.io.ObjectInputStream) throws java.io.IOException, 
   descriptor: (Ljava/io/ObjectInputStream;)V
 ~~~
 
-Giải thích descriptor:
-- `(Ljava/io/ObjectInputStream;)V` = một tham số reference `ObjectInputStream`, kết quả `void`.
-- `J` = kiểu primitive `long`.
-- Nếu có thêm tham số `int`, descriptor sẽ có thêm ký hiệu `I`.
-- **JVM descriptor không chứa tên method**; nó nằm ở dòng declaration. Vì vậy phải so **cả tên** và **descriptor**.
+Descriptor breakdown:
+- `(Ljava/io/ObjectInputStream;)V` = one `ObjectInputStream` reference parameter, `void` result.
+- `J` = primitive `long`.
+- If an extra `int` parameter existed, the descriptor would include `I`.
+- **The JVM descriptor does not contain the method name**; the name appears on the declaration line. Therefore, check **both name** and **descriptor**.
 
-Dù descriptor của `readObjects` nhìn giống descriptor đúng cho `readObject`, runtime **vẫn bỏ qua** vì **tên method sai**. Đây là lý do không chỉ đếm số tham số hoặc nhìn kiểu return.
+Even though `readObjects`'s descriptor matches the right descriptor for `readObject`, the runtime **still ignores it** because the **method name is wrong**. That is why counting parameters or checking return types alone is insufficient.
 
-### 10.1. So sánh với chữ ký đúng
+### 10.1. Comparing with the Right Signature
 
-Tên đúng:
+Right name:
 
 ~~~text
 private void readObject(java.io.ObjectInputStream);
   descriptor: (Ljava/io/ObjectInputStream;)V
 ~~~
 
-Đây là **ví dụ dạng kết quả mong đợi sau sửa**, không phải output thực tế của file bị sai tên. Mục tiêu của `javap` là kiểm tra bytecode sau build, nhất là khi code được generate, shade, weave, hoặc IDE hiển thị source khác artifact được deploy.
+This is an **example of the expected output after fixing**, not actual output from the misspelled file. `javap` helps inspect post-build bytecode, especially when code is generated, shaded, woven, or when the IDE shows different source than the deployed artifact.
 
-### 10.2. javap không kiểm chứng hành vi nghiệp vụ
+### 10.2. javap Does Not Verify Business Behavior
 
-`javap` có thể cho biết field/method tồn tại và descriptor, nhưng không chứng minh:
-- Serialization runtime thực sự gọi hook trong một tình huống cụ thể.
-- Hook có đọc/ghi các field đúng logic.
-- Stream input không chứa dữ liệu không đáng tin.
-- Class tương thích với phiên bản stream của bản phát hành trước.
+`javap` shows that a field/method exists and its descriptor, but does not prove:
+- The serialization runtime actually calls the hook in a given scenario.
+- The hook reads/writes fields with the right logic.
+- Input streams are free of untrusted data.
+- The class is compatible with streams from prior releases.
 
-Để xác nhận những điều đó, vẫn phải có integration tests.
+To confirm those, integration tests are still required.
 
-## 11. Dùng serialver kiểm tra serialVersionUID
+## 11. Using serialver to Inspect serialVersionUID
 
-JDK có công cụ `serialver` để in `serialVersionUID` của class serializable:
+The JDK provides `serialver` to print the `serialVersionUID` of a serializable class:
 
 ~~~bash
 serialver HookNameTypoDemo
 ~~~
 
-Nếu class đã biên dịch ở thư mục khác, thêm `-classpath` tương ứng.
+If the compiled class is in another directory, pass `-classpath` accordingly.
 
-Đầu ra đã kiểm chứng:
+Verified output:
 
 ~~~text
 HookNameTypoDemo:    private static final long serialVersionUID = 1L;
 ~~~
 
-### 11.1. serialver giúp gì?
+### 11.1. What Does serialver Help With?
 
-- Kiểm tra **giá trị UID** runtime serialization đang dùng cho class.
-- Giúp chẩn đoán mismatch `InvalidClassException` khi đọc stream từ phiên bản khác.
-- Hỗ trợ xác minh khi field UID bị gõ sai tên hoặc kiểu, khiến runtime có thể tính UID mặc định thay vì dùng giá trị dự định.
+- Checks the **UID value** runtime serialization uses for the class.
+- Helps diagnose `InvalidClassException` mismatches when reading streams from another version.
+- Helps detect when a UID field has a misspelled name or wrong type, causing the runtime to compute a default UID instead of using the intended value.
 
-### 11.2. serialver không giúp gì?
+### 11.2. What Does serialver NOT Help With?
 
-- Nó **không** xác minh method `readObject` được runtime gọi.
-- Không xác nhận ``@Serial` đã được compiler dùng đúng mục đích.
-- Không tự kiểm tra security hoặc tương thích schema của mọi phiên bản stream.
-- Không thay thế `javap -p -s` khi cần xem method names/signatures.
+- It does **not** verify that `readObject` is invoked by the runtime.
+- It does not confirm `@Serial` was used properly by the compiler.
+- It does not check security or schema compatibility across all stream versions.
+- It does not replace `javap -p -s` when inspecting method names/signatures.
 
-**Quan trọng:** `serialVersionUID` là **định danh compatibility** của Java Object Serialization, **không phải khóa mã hóa, checksum hay cơ chế chống giả mạo dữ liệu**.
+**Important:** `serialVersionUID` is a **compatibility identifier** for Java Object Serialization, **not an encryption key, checksum, or anti-tampering mechanism**.
 
-## 12. Compiler phát hiện lỗi @Serial trong Externalizable
+## 12. Compiler Catches @Serial Mistakes in Externalizable
 
-`Externalizable` extends `Serializable` nhưng dùng **`writeExternal(ObjectOutput)`** và **`readExternal(ObjectInput)`** cùng quy tắc riêng. Vì thế một số hook của `Serializable` thông thường **không có tác dụng** trong class `Externalizable`.
+`Externalizable` extends `Serializable` but uses **`writeExternal(ObjectOutput)`** and **`readExternal(ObjectInput)`** with its own rules. Hence certain hooks of ordinary `Serializable` **have no effect** in an `Externalizable` class.
 
-Tệp test **`ExternalizableMistakes.java`**:
+Test file **`ExternalizableMistakes.java`**:
 
 ~~~java
 import java.io.*;
@@ -632,46 +632,46 @@ final class ExternalizableMistakes implements Externalizable {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -Xlint:serial ExternalizableMistakes.java
 ~~~
 
-Các cảnh báo đã kiểm chứng trên JDK 24:
+Warnings verified on JDK 24:
 
 ~~~text
 warning: [serial] serialPersistentFields is not effective in an Externalizable class
 warning: [serial] serialization-related method writeObject is not effective in an Externalizable class
 ~~~
 
-**Sửa đúng:**
-- Để custom serialization cho `Externalizable`, thực hiện logic trong **`writeExternal`** và **`readExternal`**.
-- Không dùng `@Serial` cho những method này chỉ vì chúng liên quan serialization: **`@Serial` chỉ áp dụng cho các declaration cụ thể liệt kê trong Javadoc**, không phải mọi method có tên chứa từ “External”.
-- Không đánh dấu `serialPersistentFields` hoặc các `readObject`/`writeObject` hooks không có tác dụng ở `Externalizable`.
-- `serialVersionUID` vẫn có thể phù hợp ở class `Externalizable`.
+**Proper fix:**
+- To customize serialization for `Externalizable`, put the logic in **`writeExternal`** and **`readExternal`**.
+- Do not use `@Serial` on those methods merely because they relate to serialization: **`@Serial` applies only to the specific declarations listed in the Javadoc**, not every method with "External" in its name.
+- Do not annotate `serialPersistentFields` or ineffective `readObject`/`writeObject` hooks in `Externalizable`.
+- `serialVersionUID` can still be appropriate in an `Externalizable` class.
 
-**Lưu ý thiết kế:** `Externalizable` có yêu cầu đối với cách tái tạo object, trong đó constructor `public` không tham số là quan trọng. Không dùng class test trên làm mẫu production nếu chưa triển khai trường dữ liệu/validation thực sự.
+**Design note:** `Externalizable` imposes requirements on object reconstruction, notably a `public` no-arg constructor. Do not use the test class above as a production template without implementing real data fields/validation.
 
-## 13. Enum, record và class không Serializable
+## 13. Enum, Record, and Non-Serializable Classes
 
 ### 13.1. Enum
 
-Enum có cơ chế serialization được định nghĩa riêng. Javadoc `@Serial` nêu:
-- Enum có `serialVersionUID` được xác định là `0L` theo quy tắc serialization; field UID tự khai báo sẽ bị bỏ qua.
-- Năm serialization-related methods nêu ở mục 3 **không có tác dụng** trong enum.
+Enums have a separately defined serialization mechanism. The `@Serial` Javadoc notes:
+- Enums have a `serialVersionUID` fixed at `0L` by serialization rules; custom UID fields are ignored.
+- The five serialization-related methods in Section 3 **have no effect** in enums.
 
-Vì vậy không sao chép một cách máy móc những hooks của class `Serializable` thường vào enum, dù compiler chấp nhận một số declaration ở mức Java syntax.
+Therefore, do not mechanically copy ordinary `Serializable` class hooks into an enum, even if the compiler accepts some declarations syntactically.
 
 ### 13.2. Record
 
-Record có quy tắc Java Object Serialization đặc biệt khi triển khai `Serializable`. Không giả định các hooks của class `Serializable` thông thường đều hoạt động giống hệt cho record. Nếu cần serialize record, dựa trên **serialization specification hiện hành**, kiểm thử round-trip và constructor/invariant liên quan; đừng gắn `@Serial` lên mọi method có tên quen thuộc rồi mặc định sẽ được gọi.
+Records have special Java Object Serialization rules when implementing `Serializable`. Do not assume ordinary `Serializable` hooks behave identically for records. When serializing records, rely on the **current serialization specification**, test round-trips, and verify constructors/invariants; do not slap `@Serial` on familiarly named methods assuming they will be called.
 
-Phạm vi bài này là **chẩn đoán khai báo đặc biệt theo `@Serial`**; không biến nó thành hướng dẫn mới để xây giao thức serialization cho record.
+The scope of this lesson is **diagnosing special declarations with `@Serial`**; do not turn it into a guide for inventing custom serialization protocols for records.
 
-### 13.3. Class không implements Serializable
+### 13.3. Class Not Implementing Serializable
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.io.Serial;
@@ -682,13 +682,13 @@ final class NotSerializable {
 }
 ~~~
 
-Theo ý nghĩa annotation, một field như vậy **không tạo ra serialization hook hữu dụng**. Trong thử nghiệm `javac 24.0.2 -Xlint:serial`, class cụ thể trên **không phát cảnh báo**. Đây là một trường hợp khác khẳng định **compiler diagnostics không bao trùm mọi lỗi ngữ cảnh**.
+Per the annotation's meaning, such a field **creates no useful serialization hook**. In testing with `javac 24.0.2 -Xlint:serial`, this exact class **emitted no warning**. This is another case confirming **compiler diagnostics do not cover every contextual error**.
 
-Nếu một class **không cần Java serialization**, không nên gắn các special fields/methods chỉ để làm compiler im lặng. Nếu nó thật sự cần serialize, hãy xác định và kiểm soát rõ việc implement `Serializable`, security và compatibility.
+If a class **does not need Java serialization**, do not add special fields/methods merely to silence tools. If it genuinely needs to be serialized, explicitly design and control `Serializable`, security, and compatibility.
 
-## 14. @Serial sai Target: lỗi biên dịch thay vì warning
+## 14. @Serial on the Wrong Target: Compile Error Instead of Warning
 
-`@Serial` chỉ áp dụng cho field/method. Ví dụ đặt trên class:
+`@Serial` applies only to fields/methods. Example placed on a class:
 
 ~~~java
 import java.io.Serial;
@@ -698,163 +698,163 @@ public final class InvalidSerialTarget {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 InvalidSerialTarget.java
 ~~~
 
-Dạng lỗi đã kiểm chứng:
+Verified error format:
 
 ~~~text
 error: annotation interface not applicable to this kind of declaration
 ~~~
 
-Đây là **lỗi quy tắc Java annotation target**, thường xảy ra **ngay cả khi không bật `-Xlint:serial`**. Nó khác với **warning về semantic** khi đặt annotation lên một method có đúng target nhưng sai signature/usage.
+This is a **Java annotation target rule error**, occurring **even without `-Xlint:serial`**. It differs from a **semantic warning** when placing the annotation on a method with the right target but wrong signature/usage.
 
-### 14.1. Vì sao không nên gọi mọi lỗi @Serial là compiler error?
+### 14.1. Why Not Call Every @Serial Issue a Compiler Error?
 
-- **Sai target** như áp dụng lên class: Java compiler phải từ chối cú pháp/loại declaration không phù hợp.
-- **Sai method signature** nhưng Java syntax hợp lệ: thông thường vẫn có thể biên dịch; `javac -Xlint:serial` có thể cảnh báo.
-- **Sai tên hook hoàn toàn**: Java vẫn thấy đó là một method bình thường; không bảo đảm một warning sẽ được tạo.
+- **Wrong target**, such as applying to a class: the Java compiler must reject the inappropriate declaration kind.
+- **Wrong method signature** with valid Java syntax: normally still compiles; `javac -Xlint:serial` can warn.
+- **Completely wrong hook name**: Java still sees a normal method; a warning is not guaranteed.
 
-Sự khác biệt này rất quan trọng khi thiết lập mức nghiêm ngặt cho build.
+This distinction matters when configuring build strictness.
 
-## 15. Ghép công cụ thành một quy trình chẩn đoán
+## 15. Combining Tools into a Diagnostic Workflow
 
-### Bước 1 — Nhận diện đúng class và serialization mechanism
+### Step 1 — Identify the Exact Class and Serialization Mechanism
 
-Trước khi thêm `@Serial`:
-- Class implement `Serializable` hay `Externalizable`?
-- Nó là class thường, enum hay record?
-- Có cơ chế tạo/khôi phục object khác (framework mapping, JSON, database) mà **không dùng Java Object Serialization** không?
+Before adding `@Serial`:
+- Does the class implement `Serializable` or `Externalizable`?
+- Is it a regular class, enum, or record?
+- Is another object creation/restoration mechanism in use (framework mapping, JSON, database) **without Java Object Serialization**?
 
-`@Serial` **không giúp kiểm tra** các callback riêng của Jackson, JPA, Gson, protobuf hay những framework khác.
+`@Serial` **does not check** callbacks specific to Jackson, JPA, Gson, Protobuf, or other frameworks.
 
-### Bước 2 — Liệt kê declaration mong muốn
+### Step 2 — List Intended Declarations
 
-Đối chiếu tên/chữ ký với Javadoc `java.io.Serial`:
+Compare names/signatures against the `java.io.Serial` Javadoc:
 - `serialVersionUID`: `private static final long`.
 - `serialPersistentFields`: `private static final ObjectStreamField[]`.
-- `writeObject`/`readObject`/`readObjectNoData`: private, đúng tham số/return.
-- `writeReplace`/`readResolve`: instance, no-arg, đúng return type.
+- `writeObject`/`readObject`/`readObjectNoData`: `private`, right parameters/return type.
+- `writeReplace`/`readResolve`: instance, no-arg, right return type.
 
-Không chỉ nhìn từ khóa `@Serial` rồi giả định phương thức đã được runtime nhận.
+Do not just look at the `@Serial` keyword and assume the runtime recognizes the method.
 
-### Bước 3 — Chạy javac lint
+### Step 3 — Run javac Lint
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -Xlint:serial MySerializable.java
 ~~~
 
-Ghi nhận **cảnh báo thực tế**, vị trí, nội dung, cùng Java compiler version `javac -version`. Không dựa vào một câu cảnh báo copy từ blog cũ để kết luận phiên bản compiler hiện hành chắc chắn sẽ báo cùng nội dung.
+Record **actual warnings**, locations, messages, and the compiler version from `javac -version`. Do not rely on a warning message copied from an old blog post to assume the current compiler emits identical text.
 
-### Bước 4 — Nâng mức nghiêm ngặt cho CI
+### Step 4 — Raise CI Strictness
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -Xlint:serial -Werror MySerializable.java
 ~~~
 
-Khi đã kiểm soát được codebase và các warnings, `-Werror` giúp ngăn một số lỗi khai báo quay lại. Nếu project có warnings từ dependency/source sinh ra, xử lý đúng nơi hoặc scope compiler target; **không tắt toàn bộ warning** chỉ để CI xanh.
+Once the codebase and warnings are under control, `-Werror` prevents declaration mistakes from creeping back in. If the project has warnings from generated dependencies/sources, fix them at the source or scope compiler targets; **do not disable all warnings** just to make CI green.
 
-### Bước 5 — Kiểm tra bytecode bằng javap
+### Step 5 — Inspect Bytecode with javap
 
 ~~~bash
 javap -p -s MySerializable
 ~~~
 
-Tìm **tên, access modifier, số tham số, JVM descriptor** đúng của hook. Với nhiều bản build, hãy chạy `javap` trên **artifact thực tế sẽ deploy** chứ không chỉ bản class cũ trong IDE.
+Check the exact **name, access modifier, parameter count, and JVM descriptor** of each hook. In multi-step builds, run `javap` on the **actual deployed artifact**, not only stale classes in the IDE.
 
-### Bước 6 — Kiểm tra UID bằng serialver
+### Step 6 — Check UID with serialver
 
 ~~~bash
 serialver MySerializable
 ~~~
 
-Đọc UID và xác nhận class loader/classpath đang dùng đúng bản class. Nếu UID được tính mặc định, xem lại khai báo `serialVersionUID` và quy tắc tương thích.
+Read the UID and confirm the classloader/classpath is using the right class build. If the UID is computed by default, review your `serialVersionUID` declaration and compatibility rules.
 
-### Bước 7 — Test vòng serialize/deserialize thật
+### Step 7 — Run Real Serialize/Deserialize Round-Trip Tests
 
-Dùng dữ liệu nhỏ trong **môi trường kiểm thử tin cậy**:
-1. Tạo object có field và invariants quan trọng.
-2. Serialize ra byte array/test file.
-3. Deserialize lại.
-4. Xác nhận callback dự kiến đã chạy bằng một observable effect an toàn hoặc test assertion.
-5. Kiểm tra không mất field, dữ liệu sai không bị chấp nhận và kết quả phù hợp.
-6. Nếu cần compatibility, test stream đã tạo bởi **phiên bản phát hành trước**.
-7. Test các trường hợp thiếu data, malformed field/invariant theo hợp đồng; **không nạp payload không đáng tin** không có serialization filter.
+Use small payloads in a **trusted test environment**:
+1. Create an object with important fields and invariants.
+2. Serialize to a byte array/test file.
+3. Deserialize back.
+4. Confirm the intended callback ran via a safe observable effect or test assertion.
+5. Verify no fields are lost, invalid data is rejected, and results match expectations.
+6. If compatibility is required, test streams produced by **previous releases**.
+7. Test missing data, malformed fields/invariants per contract; **do not load untrusted payloads** without a serialization filter.
 
-### Bước 8 — Sửa đúng nguồn gây lỗi, chạy lại bộ test
+### Step 8 — Fix the Root Cause, Re-run the Test Suite
 
-- Tên sai → sửa **đúng tên**.
-- Kiểu/số tham số sai → sửa **chữ ký**, không chỉ thêm annotation.
-- Access sai → sửa access theo specification.
-- Ngữ cảnh vô hiệu → không dùng hook ở class không phù hợp.
-- Lỗi UID → sửa field và đánh giá compatibility của dữ liệu cũ.
-- Cảnh báo biến mất nhưng hook vẫn không chạy → kiểm tra runtime test, không dừng ở compile success.
+- Wrong name → fix the **exact name**.
+- Wrong parameter types/count → fix the **signature**, not just add the annotation.
+- Wrong access → fix access per specification.
+- Ineffective context → do not use the hook in an unsuitable class.
+- UID bug → fix the field and assess backward compatibility of old data.
+- Warnings disappeared yet hook still does not run → check runtime tests, do not stop at compile success.
 
-## 16. Chọn công cụ theo triệu chứng
+## 16. Choosing Tools by Symptom
 
-| Triệu chứng | Công cụ tốt nhất để bắt đầu | Điều cần xác nhận |
+| Symptom | Best Tool to Start With | What to Confirm |
 | --- | --- | --- |
-| `serialVersionUID` sai kiểu | `javac -Xlint:serial` | Field đúng `long`, modifier và tên |
-| Missing UID warning | `javac -Xlint:serial`, `serialver` | Field thiếu hay bị viết sai `UID` |
-| `readObject` đang `public` | `javac -Xlint:serial` | Access phải `private` |
-| `readObject` có hai tham số | `javac -Xlint:serial`, `javap -p -s` | Chỉ một `ObjectInputStream` |
-| `writeObject` trả `Object` | `javac -Xlint:serial` | Phải `void` |
-| `readResolve` là `static` | `javac -Xlint:serial` | Phải instance method |
-| `readObjects` sai tên nhưng compile sạch | `javap -p -s` + runtime test | Runtime không thấy hook đúng tên |
-| `@Serial` trên class | `javac` | Sai annotation target, compile error |
-| `writeObject` trong `Externalizable` | `javac -Xlint:serial`, tài liệu serialization | Hook đó không hiệu lực |
-| Serialization khôi phục được field nhưng bỏ validation | Integration test gọi hook/invariant | Default serialization có thể che mất hook gõ sai |
-| `InvalidClassException` khi đọc stream cũ | `serialver`, UID/schema diff | Compatibility giữa class và stream |
-| IDE không cảnh báo nhưng CLI cảnh báo | So JDK, compiler flags, analysis settings | Cùng target/release và warning categories |
+| `serialVersionUID` wrong type | `javac -Xlint:serial` | Field is `long`, right modifiers and name |
+| Missing UID warning | `javac -Xlint:serial`, `serialver` | Missing field or misspelled `UID` |
+| `readObject` is `public` | `javac -Xlint:serial` | Access must be `private` |
+| `readObject` has two parameters | `javac -Xlint:serial`, `javap -p -s` | Single `ObjectInputStream` only |
+| `writeObject` returns `Object` | `javac -Xlint:serial` | Must return `void` |
+| `readResolve` is `static` | `javac -Xlint:serial` | Must be an instance method |
+| `readObjects` typo yet compiles cleanly | `javap -p -s` + runtime test | Runtime does not see a properly named hook |
+| `@Serial` on a class | `javac` | Wrong annotation target, compile error |
+| `writeObject` inside `Externalizable` | `javac -Xlint:serial`, serialization docs | Hook is ineffective there |
+| Serialization restores fields yet skips validation | Integration test verifying hook/invariants | Default serialization can mask a misspelled hook |
+| `InvalidClassException` reading old stream | `serialver`, UID/schema diff | Compatibility between class and stream |
+| IDE shows no warning while CLI warns | Compare JDK, compiler flags, analysis settings | Same target/release and warning categories |
 
-## 17. Những hiểu nhầm phổ biến
+## 17. Common Misconceptions
 
-### 17.1. “@Serial bắt được 100% lỗi gõ sai”
+### 17.1. "`@Serial` catches 100% of typos"
 
-**Không có bảo đảm như vậy.** Bài lab `HookNameTypoDemo` đã biên dịch sạch nhưng `readObjects` không được gọi. `@Serial` hữu ích nhưng phải đi kèm test hành vi.
+**No such guarantee exists.** The `HookNameTypoDemo` lab compiled cleanly yet `readObjects` was never invoked. `@Serial` is helpful, but must be paired with behavioral tests.
 
-### 17.2. “@Serial hoạt động như @Override”
+### 17.2. "`@Serial` works like `@Override`"
 
-**Không đúng.** `@Override` xác nhận một quan hệ override từ superclass/interface; `@Serial` đánh dấu một **serialization-related declaration** theo quy ước nhận diện đặc biệt.
+**Incorrect.** `@Override` verifies an override relationship from a supertype/interface; `@Serial` marks a **serialization-related declaration** under special lookup conventions.
 
-### 17.3. “Không có -Xlint:serial tức compiler sẽ tự kiểm tra”
+### 17.3. "Without `-Xlint:serial`, the compiler checks automatically"
 
-**Không nên kỳ vọng.** Với nhiều lỗi signature, `javac` chỉ báo khi bật warning category thích hợp. Trong lần thử nghiệm, file `BrokenDeclarations.java` biên dịch với **exit code 0** khi bỏ `-Xlint:serial`.
+**Do not expect this.** For many signature errors, `javac` only reports them when the appropriate warning category is enabled. In testing, `BrokenDeclarations.java` compiled with **exit code 0** when `-Xlint:serial` was omitted.
 
-### 17.4. “-Werror có thể tìm lỗi mà -Xlint không tìm thấy”
+### 17.4. "`-Werror` catches errors `-Xlint` misses"
 
-**Không.** `-Werror` chỉ chuyển **warning đã phát** thành lỗi build; nó không phân tích bổ sung method name, và không thay thế integration test.
+**No.** `-Werror` only promotes **already-emitted warnings** to build errors; it performs no extra method-name analysis and does not replace integration tests.
 
-### 17.5. “Đã có serialVersionUID là mọi version tương thích”
+### 17.5. "Once `serialVersionUID` is present, all versions are compatible"
 
-**Sai.** UID là một phần kiểm tra tương thích, nhưng thay đổi cấu trúc field, graph, class hierarchy hoặc custom serialization protocol có thể gây mismatch hoặc sai dữ liệu ngay cả khi UID không đổi.
+**False.** The UID is one part of compatibility checking, yet changes to field structure, object graphs, class hierarchy, or custom serialization protocols can cause mismatches or corrupt data even when the UID stays identical.
 
-### 17.6. “Serialization tự gọi method tên gần đúng”
+### 17.6. "Serialization automatically calls similarly named methods"
 
-**Sai.** Không có fuzzy matching. `readObject` và `readObjects` là **hai tên method khác nhau**; overload `readObject(ObjectInputStream,int)` cũng không được dùng thay cho hook một tham số.
+**False.** There is no fuzzy matching. `readObject` and `readObjects` are **two distinct method names**; an overload `readObject(ObjectInputStream, int)` is also never substituted for the one-parameter hook.
 
-### 17.7. “Có warning thì chương trình chắc chắn không chạy được”
+### 17.7. "If there is a warning, the program certainly cannot run"
 
-**Không nhất thiết.** `javac -Xlint:serial` thường vẫn tạo class và có exit 0. `-Werror` là lựa chọn của build policy để không cho warning đi qua.
+**Not necessarily.** `javac -Xlint:serial` normally still emits classfiles and exits 0. `-Werror` is a build policy choice to block warnings.
 
-### 17.8. “@Serial là annotation có thể đọc qua reflection ở runtime”
+### 17.8. "`@Serial` can be read via reflection at runtime"
 
-**Không.** `@Serial` có `RetentionPolicy.SOURCE`. Runtime serialization phát hiện đúng member theo quy tắc riêng, **không dựa vào việc tìm annotation trong class file**.
+**No.** `@Serial` has `RetentionPolicy.SOURCE`. Runtime serialization finds valid members by its own rules, **not by searching for annotations in classfiles**.
 
-### 17.9. “Serializable nghĩa là an toàn khi đọc mọi byte stream”
+### 17.9. "`Serializable` means safe to read any byte stream"
 
-**Không.** Native Java Object Serialization có rủi ro khi deserialize dữ liệu không đáng tin. Với dữ liệu từ nguồn ngoài, cần bảo vệ bằng allowlist/filter, giới hạn kích thước/depth, policy bảo mật và ưu tiên format/giao thức phù hợp khi thiết kế hệ thống mới.
+**No.** Native Java Object Serialization carries risks when deserializing untrusted data. For external data, protect with allowlists/filters, size/depth limits, security policies, and prefer safer formats/protocols in new system designs.
 
-### 17.10. “Sửa lint warning là đủ, không cần test round-trip”
+### 17.10. "Fixing lint warnings is enough; no round-trip test needed"
 
-**Không.** Cảnh báo chỉ phát hiện **một số cấu trúc sai**; logic custom hook, tương thích stream và invariant phải được test.
+**No.** Warnings only detect **certain structural mistakes**; custom hook logic, stream compatibility, and invariants must be tested.
 
-## 18. Bài tập thực hành kèm đáp án
+## 18. Practice Exercises with Answers
 
-### Bài 1 — Tên callback sai
+### Exercise 1 — Wrong Callback Name
 
 ~~~java
 @Serial
@@ -863,11 +863,11 @@ private void writeObjects(ObjectOutputStream out) throws IOException {
 }
 ~~~
 
-**Hỏi:** Method này có được gọi như `writeObject` đặc biệt không?
+**Question:** Will this method be called as the special `writeObject`?
 
-**Đáp án:** **Không.** Tên phải là **`writeObject`** (không có `s`). Runtime không tự sửa tên. Đổi tên và thêm test xác nhận việc ghi các field theo logic dự kiến.
+**Answer:** **No.** The name must be **`writeObject`** (without `s`). The runtime does not auto-correct names. Rename it and add a test confirming fields are written per the intended logic.
 
-### Bài 2 — Chữ ký readObject
+### Exercise 2 — readObject Signature
 
 ~~~java
 @Serial
@@ -876,11 +876,11 @@ private void readObject(ObjectInputStream in, int version)
 }
 ~~~
 
-**Hỏi:** `javac -Xlint:serial` có thể nhận ra lỗi gì?
+**Question:** What mistake can `javac -Xlint:serial` recognize?
 
-**Đáp án:** `readObject` đặc biệt phải có **đúng một tham số `ObjectInputStream`**. Trường hợp hai tham số được kiểm chứng sinh warning `must have exactly one parameter rather than 2 parameters`.
+**Answer:** Special `readObject` must take **exactly one `ObjectInputStream` parameter**. The two-parameter case was verified to emit `must have exactly one parameter rather than 2 parameters`.
 
-### Bài 3 — Sai access
+### Exercise 3 — Wrong Access
 
 ~~~java
 @Serial
@@ -889,35 +889,35 @@ public void readObject(ObjectInputStream in)
 }
 ~~~
 
-**Đáp án:** Sai vì special `readObject` phải **private**. Compiler với `-Xlint:serial` có thể báo `not declared private`.
+**Answer:** Wrong because special `readObject` must be **`private`**. Compiler with `-Xlint:serial` may report `not declared private`.
 
-### Bài 4 — Sai UID
+### Exercise 4 — Wrong UID
 
 ~~~java
 @Serial
 private static final int serialVersionUID = 1;
 ~~~
 
-**Đáp án:** Đúng tên nhưng sai kiểu; phải dùng `private static final long serialVersionUID = 1L;`. Cảnh báo `serialVersionUID must be of type long` đã được kiểm chứng.
+**Answer:** Right name, wrong type; must use `private static final long serialVersionUID = 1L;`. The warning `serialVersionUID must be of type long` was verified.
 
-### Bài 5 — Gõ nhầm serialVersionUID
+### Exercise 5 — Misspelled serialVersionUID
 
 ~~~java
 @Serial
 private static final long serialVersionUid = 1L;
 ~~~
 
-**Đáp án:** `Uid` khác `UID`; field không đúng tên. `-Xlint:serial` có thể phát cảnh báo class thiếu UID, còn `serialver` giúp quan sát UID thực tế của class được build.
+**Answer:** `Uid` differs from `UID`; the field has the wrong name. `-Xlint:serial` may warn that the class lacks a UID, while `serialver` reveals the effective UID of the built class.
 
-### Bài 6 — -Werror và lỗi im lặng
+### Exercise 6 — -Werror and Silent Bugs
 
-File có `@Serial private void readObjects(...)` và `serialVersionUID` đúng; `javac -Xlint:serial -Werror` không phát warning trên môi trường thử nghiệm.
+A file has `@Serial private void readObjects(...)` and a valid `serialVersionUID`; `javac -Xlint:serial -Werror` emits no warning in the test environment.
 
-**Hỏi:** CI xanh có đủ khẳng định callback đúng không?
+**Question:** Is a green CI build sufficient to guarantee the callback is right?
 
-**Đáp án:** **Không.** Chạy `javap -p -s` để kiểm tra tên và test serialize/deserialize với assertion xác minh logic callback đã chạy.
+**Answer:** **No.** Run `javap -p -s` to verify the name and run serialize/deserialize tests with assertions proving the callback logic executed.
 
-### Bài 7 — Thử sai annotation target
+### Exercise 7 — Testing Wrong Annotation Target
 
 ~~~java
 @Serial
@@ -925,11 +925,11 @@ class Example {
 }
 ~~~
 
-**Đáp án:** Annotation `@Serial` có target `METHOD` và `FIELD`, **không áp dụng cho class**, nên đây là lỗi biên dịch thay vì chỉ một warning serialization.
+**Answer:** `@Serial` targets `METHOD` and `FIELD`, **not classes**, so this is a compile error rather than just a serialization warning.
 
-### Bài 8 — Externalizable
+### Exercise 8 — Externalizable
 
-Class implements `Externalizable` có:
+A class implementing `Externalizable` has:
 
 ~~~java
 @Serial
@@ -937,93 +937,93 @@ private void writeObject(ObjectOutputStream out) throws IOException {
 }
 ~~~
 
-**Đáp án:** `writeObject` không hiệu lực trong `Externalizable`; thực hiện logic trong `public void writeExternal(ObjectOutput out)`. `@Serial` không áp dụng cho mọi callback theo sở thích đặt tên.
+**Answer:** `writeObject` is ineffective in `Externalizable`; implement logic in `public void writeExternal(ObjectOutput out)`. `@Serial` does not apply to arbitrary callbacks based on naming preference.
 
-### Bài 9 — Nhận diện compiler output
+### Exercise 9 — Recognizing Compiler Output
 
 ~~~text
 warning: [serial] serialization-related method readResolve must be a concrete instance method to be effective, neither abstract nor static
 ~~~
 
-**Đáp án:** Kiểm tra xem `readResolve` có bị khai báo `static` hoặc `abstract` không. Special `readResolve` phải là instance method thích hợp với serialization contract.
+**Answer:** Check whether `readResolve` was declared `static` or `abstract`. Special `readResolve` must be a concrete instance method fitting the serialization contract.
 
-### Bài 10 — Chọn đúng bộ công cụ
+### Exercise 10 — Choosing the Right Toolkit
 
-Bạn nghi file có hook gõ sai tên, nhưng IDE không có warning.
+You suspect a file has a misspelled hook name, yet the IDE shows no warning.
 
-**Đáp án:** Chạy `javac -Xlint:serial`, sau đó `javap -p -s` để xem tên/descriptor của compiled class; dùng integration test xác nhận hook thực sự chạy. Nếu UID là vấn đề, thêm `serialver`. Không dựa vào một công cụ duy nhất.
+**Answer:** Run `javac -Xlint:serial`, then `javap -p -s` to inspect compiled member names/descriptors; use an integration test to confirm the hook actually executes. If UID is an issue, add `serialver`. Do not rely on a single tool.
 
-## 19. Cách đưa kiểm tra vào dự án Java hiện đại
+## 19. Integrating Checks into Modern Java Projects
 
-### 19.1. Tích hợp vào build
+### 19.1. Build Integration
 
-Nên đặt một **compile step** với cảnh báo serialization, ít nhất cho các class có `Serializable`:
+Include a **compile step** with serialization warnings, at least for classes using `Serializable`:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 -Xlint:serial -Werror -d out src/ValidSerializable.java
 ~~~
 
-Đây là **lệnh minh họa**; cấu trúc source path thực tế phụ thuộc dự án. Nếu dự án dùng Maven/Gradle, cấu hình compiler arguments trong build thay vì viết lại toàn bộ lệnh thủ công.
+This is an **illustrative command**; real source paths depend on the project. If using Maven/Gradle, configure compiler arguments in the build configuration rather than rewriting full manual commands.
 
-### 19.2. Giữ test serialize/deserialize trong CI
+### 19.2. Keep Serialize/Deserialize Tests in CI
 
-Các trường hợp đáng test:
-- Round-trip dữ liệu có field bắt buộc.
-- Callback validation thực sự được gọi.
-- Input dữ liệu thiếu field hoặc vi phạm invariant bị xử lý đúng.
-- Tương thích giữa các bản stream nếu sản phẩm cần.
-- Cấu hình `ObjectInputFilter` khi đọc byte stream từ nguồn không tin cậy.
-- Việc đổi tên field/hook làm test thất bại có chủ đích.
+Worthwhile test cases:
+- Round-trip of data with required fields.
+- Validation callback genuinely runs.
+- Missing fields or invariant violations are handled properly.
+- Compatibility across stream versions if required by the product.
+- `ObjectInputFilter` configuration when reading byte streams from untrusted sources.
+- Deliberately ensuring renaming a field/hook causes a test failure.
 
-**Không tạo byte stream nguy hiểm/không đáng tin để chạy trên production**. Sử dụng dữ liệu test an toàn và giới hạn đồ thị object/độ sâu/tài nguyên.
+**Do not generate dangerous/untrusted byte streams to run in production.** Use safe test data and cap object graph/depth/resources.
 
-### 19.3. Phân biệt vai trò của từng công cụ
+### 19.3. Distinguishing Each Tool's Role
 
-| Công cụ | Kiểm tra được | Không đảm bảo |
+| Tool | What It Checks | What It Does Not Guarantee |
 | --- | --- | --- |
-| `@Serial` | Ghi nhận ý định serialization declaration | Runtime hook tự động đúng |
-| `javac -Xlint:serial` | Một nhóm lỗi cấu trúc/UID/usage do compiler nhận diện | Tất cả typo hoặc hiệu lực runtime |
-| `-Werror` | Build thất bại khi đã có warning | Tạo ra warning mới |
-| `javap -p -s` | Tên field/method, access, bytecode descriptors | Callback thực sự được gọi và đúng logic |
-| `serialver` | UID hiệu lực của class theo runtime serialization | Hook signature và hành vi |
-| Runtime tests | Hành vi thực tế theo bộ test và JVM | Mọi input, security hoặc compatibility tự động |
-| Static analysis/IDE inspections | Những quy tắc riêng của công cụ được cấu hình | Phạm vi chuẩn hóa và độ bao phủ giống nhau |
+| `@Serial` | Records serialization declaration intent | Runtime hook automatically works |
+| `javac -Xlint:serial` | A subset of structural/UID/usage mistakes recognized by the compiler | All typos or runtime effectiveness |
+| `-Werror` | Fails the build when warnings are emitted | Discovering new warnings |
+| `javap -p -s` | Field/method names, access, bytecode descriptors | Callback actually invoked and right logic |
+| `serialver` | Effective UID of the class per runtime serialization | Hook signatures and behavior |
+| Runtime tests | Actual behavior per test suite and JVM | All inputs, security, or compatibility automatically |
+| Static analysis/IDE inspections | Tool-specific configured rules | Identical standardization and coverage |
 
-## 20. Checklist QA trước khi phát hành
+## 20. Pre-Release QA Checklist
 
-- [ ] Class thực sự tham gia Java Object Serialization và có nhu cầu đó.
-- [ ] Không nhầm `Serializable`, `Externalizable`, enum hay record.
-- [ ] `serialVersionUID` viết **đúng tên, modifier, kiểu `long`**.
-- [ ] `serialPersistentFields` chỉ dùng khi thật sự cần tùy biến serialized fields.
-- [ ] Tên hook đúng **100% ký tự**: `writeObject`, `readObject`, `readObjectNoData`, `writeReplace`, `readResolve`.
-- [ ] Mọi method có đúng **return type, số/kiểu tham số, static/instance, access**.
-- [ ] `@Serial` chỉ đặt trên những **field/method** phù hợp, không đặt lên class.
-- [ ] Đã chạy `javac -Xlint:serial`; CI dùng `-Werror` nếu phù hợp.
-- [ ] Đã chạy `javap -p -s` cho các hook nghi vấn trong artifact cuối.
-- [ ] Đã kiểm tra UID bằng `serialver` khi gặp warning/compatibility issue.
-- [ ] Test round-trip xác nhận **hook quan trọng thực sự được gọi**.
-- [ ] Không coi **compile sạch** là bằng chứng không có lỗi tên method.
-- [ ] Không dùng `@Override` sai ý nghĩa cho private serialization hooks.
-- [ ] Không deserialize dữ liệu từ nguồn không tin cậy mà thiếu biện pháp bảo vệ.
-- [ ] Không dùng Java Object Serialization làm giao thức mới chỉ vì có `@Serial`; lựa chọn phụ thuộc yêu cầu tương thích, bảo mật và thiết kế hệ thống.
+- [ ] Class genuinely participates in Java Object Serialization and needs it.
+- [ ] Do not confuse `Serializable`, `Externalizable`, enum, or record.
+- [ ] `serialVersionUID` has **exact name, modifiers, and `long` type**.
+- [ ] `serialPersistentFields` is used only when customizing serialized fields is truly needed.
+- [ ] Hook names match **100% character-for-character**: `writeObject`, `readObject`, `readObjectNoData`, `writeReplace`, `readResolve`.
+- [ ] Every method has the exact **return type, parameter count/types, static/instance, access**.
+- [ ] `@Serial` is placed only on appropriate **fields/methods**, never on a class.
+- [ ] Ran `javac -Xlint:serial`; CI uses `-Werror` where appropriate.
+- [ ] Ran `javap -p -s` for suspect hooks in the final artifact.
+- [ ] Verified UID with `serialver` when encountering warnings/compatibility issues.
+- [ ] Round-trip test confirms **critical hooks actually run**.
+- [ ] Do not treat a **clean compile** as proof that no method-name typos exist.
+- [ ] Do not misuse `@Override` on private serialization hooks.
+- [ ] Do not deserialize untrusted data without safeguards.
+- [ ] Do not adopt Java Object Serialization for a new protocol merely because `@Serial` exists; decide based on compatibility, security, and system design.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-1. **`@Serial` từ Java 14** là annotation nguồn giúp công cụ kiểm tra các field/method đặc biệt của Java Object Serialization, **không tự sửa method sai tên**.
-2. Các hook dựa trên **đúng tên và chữ ký**, không phải override thông thường. `@Override` không thay thế `@Serial`.
-3. `javac -Xlint:serial` phát hiện nhiều lỗi như **UID sai kiểu, readObject không private, sai số tham số, return type sai hoặc hook vô hiệu trong Externalizable**.
-4. `-Werror` chỉ nâng **warnings đã phát** thành build failure; không bảo đảm bắt mọi typo.
-5. **Một tên sai như `readObjects` có thể không gây warning**, nhưng method **không được serialization runtime gọi**. Điều này đã được kiểm chứng trên JDK 24 bằng round-trip test.
-6. **`javap -p -s`** giúp xem đúng tên/access/descriptor trong bytecode; **`serialver`** giúp kiểm tra `serialVersionUID`.
-7. Cần **runtime tests** kiểm tra callback, dữ liệu và invariants để bổ sung cho chẩn đoán compiler.
-8. Annotation `@Serial` có **`Retention(SOURCE)`**, không phải cơ chế runtime. Tính đúng và bảo mật vẫn là trách nhiệm của chương trình.
+1. **`@Serial` (since Java 14)** is a source annotation helping tools check special Java Object Serialization fields/methods; it **does not fix misspelled methods**.
+2. Hooks rely on **exact names and signatures**, not ordinary overriding. `@Override` does not replace `@Serial`.
+3. `javac -Xlint:serial` catches many errors such as **wrong UID type, non-`private` `readObject`, wrong parameter count, wrong return type, or ineffective hooks in `Externalizable`**.
+4. `-Werror` only promotes **already-emitted warnings** to build failures; it does not guarantee catching all typos.
+5. **A wrong name like `readObjects` may emit zero warnings**, yet the method **is never called by the serialization runtime**. This was verified on JDK 24 via round-trip testing.
+6. **`javap -p -s`** reveals exact names/access/descriptors in bytecode; **`serialver`** inspects `serialVersionUID`.
+7. **Runtime tests** checking callbacks, data, and invariants are needed to complement compiler diagnostics.
+8. `@Serial` has **`Retention(SOURCE)`**, not a runtime mechanism. Correctness and security remain the program's responsibility.
 
-**Tài liệu chính thức, còn áp dụng:**
-- [Oracle Java SE 25 — java.io.Serial](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Serial.html): annotation targets, chữ ký đúng, ngữ cảnh Serial/Externalizable/enum và điều kiện compiler được khuyến nghị cảnh báo.
-- [Oracle Java SE 17 — java.io.Serial](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Serial.html): tương thích với các ví dụ `--release 17`.
-- [Oracle Java SE 14 — java.io.Serial](https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/io/Serial.html): xác nhận tính năng có từ Java 14.
-- [Oracle JDK 25 — javac command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `-Xlint:serial`, `-Xlint` và `-Werror`.
-- [Oracle JDK 21 — javap command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javap.html): kiểm tra private members và descriptors.
-- [Oracle JDK 21 — serialver command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/serialver.html): kiểm tra serialVersionUID.
-- [Java Object Serialization Specification](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/index.html): cách serialization nhận diện fields/hooks và compatibility.
-- [Oracle JDK 21 — Serialization Filtering](https://docs.oracle.com/en/java/javase/21/core/serialization-filtering1.html): giới hạn deserialization của dữ liệu không đáng tin.
+**Official still-applicable documentation:**
+- [Oracle Java SE 25 — java.io.Serial](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Serial.html): annotation targets, valid signatures, `Serial`/`Externalizable`/enum contexts, and compiler warning encouragement.
+- [Oracle Java SE 17 — java.io.Serial](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Serial.html): compatibility with `--release 17` examples.
+- [Oracle Java SE 14 — java.io.Serial](https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/io/Serial.html): confirms feature availability since Java 14.
+- [Oracle JDK 25 — javac command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): `-Xlint:serial`, `-Xlint`, and `-Werror`.
+- [Oracle JDK 21 — javap command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javap.html): inspecting private members and descriptors.
+- [Oracle JDK 21 — serialver command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/serialver.html): inspecting `serialVersionUID`.
+- [Java Object Serialization Specification](https://docs.oracle.com/en/java/javase/21/docs/specs/serialization/index.html): how serialization recognizes fields/hooks and compatibility.
+- [Oracle JDK 21 — Serialization Filtering](https://docs.oracle.com/en/java/javase/21/core/serialization-filtering1.html): constraining deserialization of untrusted data.

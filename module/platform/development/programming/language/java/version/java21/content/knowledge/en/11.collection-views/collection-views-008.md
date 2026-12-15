@@ -1,46 +1,46 @@
-# Làm việc với collection immutable có hỗ trợ đọc hai đầu và reversed
+# Working with Immutable Collections Supporting Two-Ended Reading and `reversed`
 
-Một collection không thể sửa đổi vẫn có thể cung cấp thứ tự duyệt xác định và cho phép đọc phần tử ở cả hai đầu. Từ Java 21, `SequencedCollection`, `SequencedSet` và `SequencedMap` chuẩn hóa các thao tác này, bao gồm `getFirst()`, `getLast()` và `reversed()` đối với collection, cùng các thao tác đọc đầu/cuối tương ứng đối với map.
+An unmodifiable collection can still provide a well-defined iteration order and allow reading elements at both ends. Since Java 21, `SequencedCollection`, `SequencedSet`, and `SequencedMap` standardize these operations, including `getFirst()`, `getLast()`, and `reversed()` for collections, along with the corresponding front/back read operations for maps.
 
-Điểm cần chú ý là không phải mọi collection immutable đều có encounter order. `List.of()` tạo list không thể sửa đổi nhưng vẫn có thứ tự vị trí; `Set.of()` và `Map.of()` không cam kết thứ tự duyệt. Nếu cần một set hoặc map vừa không thể sửa đổi vừa giữ thứ tự, cần chọn implementation có encounter order và bọc nó bằng API sequenced phù hợp.
+An important point to note is that not every immutable collection has an encounter order. `List.of()` creates an unmodifiable list that still has positional order; `Set.of()` and `Map.of()` do not promise an iteration order. If you need a set or map that is both unmodifiable and order-preserving, choose an implementation with an encounter order and wrap it with the appropriate sequenced API.
 
-Trong tài liệu Java, thuật ngữ thường dùng là *unmodifiable collection*. Từ “immutable” trong bài này được dùng theo nghĩa collection không cho phép sửa đổi cấu trúc qua API collection; nó không mặc nhiên có nghĩa các object phần tử cũng bất biến sâu.
+In Java documentation, the standard term is *unmodifiable collection*. The word "immutable" in this lesson is used in the sense of a collection that disallows structural modification through the collection API; it does not implicitly mean that element objects are deeply immutable.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Đọc phần tử đầu và cuối của collection có encounter order mà không thay đổi collection.
-- Dùng `reversed()` để duyệt collection không thể sửa đổi theo chiều ngược lại.
-- Phân biệt list có thứ tự với set/map không cam kết encounter order.
-- Tạo sequenced set và sequenced map không thể sửa đổi mà vẫn giữ thứ tự.
-- Hiểu giới hạn của unmodifiable wrapper, collection rỗng và phần tử mutable.
+- Read the first and last elements of a collection with an encounter order without modifying the collection.
+- Use `reversed()` to iterate over an unmodifiable collection in reverse direction.
+- Distinguish ordered lists from sets/maps that do not promise an encounter order.
+- Create unmodifiable sequenced sets and sequenced maps that still preserve order.
+- Understand the limits of unmodifiable wrappers, empty collections, and mutable elements.
 
-## 1. Collection không thể sửa đổi vẫn có thể có thứ tự
+## 1. An Unmodifiable Collection Can Still Have an Order
 
-Khả năng sửa đổi và encounter order là hai đặc tính riêng:
+Mutability and encounter order are two separate properties:
 
-- **Khả năng sửa đổi** cho biết chương trình có thể thêm, xóa hoặc thay thế phần tử thông qua API collection hay không.
-- **Encounter order** cho biết thứ tự các phần tử được gặp khi duyệt collection.
+- **Mutability** indicates whether a program can add, remove, or replace elements through the collection API.
+- **Encounter order** indicates the order in which elements are encountered when iterating over the collection.
 
-Một list có thể không cho phép sửa đổi nhưng vẫn có thứ tự vị trí. Một set có thể không cho phép sửa đổi và có thứ tự liên kết. Ngược lại, một set không thể sửa đổi vẫn có thể không cam kết thứ tự duyệt.
+A list can disallow modification while still having positional order. A set can disallow modification and have linked order. Conversely, an unmodifiable set can still make no promise about iteration order.
 
-| Collection | Không thể sửa đổi | Encounter order được bảo đảm | Đọc hai đầu qua Sequenced API |
+| Collection | Unmodifiable | Encounter order guaranteed | Two-ended reading via Sequenced API |
 |---|---|---|---|
-| `List.of(...)` | Có | Có, theo thứ tự list | Có |
-| `List.copyOf(source)` | Có | Có, theo thứ tự duyệt của nguồn | Có |
-| `Set.of(...)` | Có | Không cam kết | Không có hợp đồng `SequencedSet` |
-| `Set.copyOf(source)` | Có | Không cam kết thứ tự nguồn | Không có hợp đồng `SequencedSet` |
-| `Map.of(...)` | Có | Không cam kết | Không có hợp đồng `SequencedMap` |
-| `Map.copyOf(source)` | Có | Không cam kết thứ tự nguồn | Không có hợp đồng `SequencedMap` |
-| `Collections.unmodifiableSequencedSet(...)` | Không qua wrapper | Có, theo sequenced set nền | Có |
-| `Collections.unmodifiableSequencedMap(...)` | Không qua wrapper | Có, theo sequenced map nền | Có |
+| `List.of(...)` | Yes | Yes, by list order | Yes |
+| `List.copyOf(source)` | Yes | Yes, by source iteration order | Yes |
+| `Set.of(...)` | Yes | Not guaranteed | No `SequencedSet` contract |
+| `Set.copyOf(source)` | Yes | Source order not guaranteed | No `SequencedSet` contract |
+| `Map.of(...)` | Yes | Not guaranteed | No `SequencedMap` contract |
+| `Map.copyOf(source)` | Yes | Source order not guaranteed | No `SequencedMap` contract |
+| `Collections.unmodifiableSequencedSet(...)` | Not via wrapper | Yes, per underlying sequenced set | Yes |
+| `Collections.unmodifiableSequencedMap(...)` | Not via wrapper | Yes, per underlying sequenced map | Yes |
 
-`List` mở rộng `SequencedCollection`, `SequencedSet` mở rộng `SequencedCollection` và `Set`, còn `SequencedMap` là abstraction riêng cho map có encounter order. Vì vậy, không nên chỉ nhìn thấy chữ “unmodifiable” rồi kết luận collection có thể dùng `getFirst()`, `getLast()` hoặc `reversed()`.
+`List` extends `SequencedCollection`, `SequencedSet` extends `SequencedCollection` and `Set`, while `SequencedMap` is a separate abstraction for maps with encounter order. Therefore, do not merely see the word "unmodifiable" and conclude that a collection supports `getFirst()`, `getLast()`, or `reversed()`.
 
-## 2. Đọc hai đầu của một immutable List
+## 2. Reading Both Ends of an Immutable `List`
 
-Trong Java 21, `List` là một `SequencedCollection`. Do đó, các list tạo bằng `List.of()` và `List.copyOf()` có thể sử dụng `getFirst()` và `getLast()`.
+In Java 21, `List` is a `SequencedCollection`. Therefore, lists created with `List.of()` and `List.copyOf()` can use `getFirst()` and `getLast()`.
 
 ```java
 import java.util.List;
@@ -52,9 +52,9 @@ System.out.println(states.getLast());  // completed
 System.out.println(states);            // [queued, running, completed]
 ```
 
-Hai phương thức trên chỉ đọc phần tử ở hai đầu. Chúng không xóa hoặc thay đổi vị trí phần tử.
+These two methods only read elements at both ends. They do not remove or change element positions.
 
-Nếu collection có thể rỗng, `getFirst()` và `getLast()` ném `NoSuchElementException`. Chúng không trả về `null` hoặc `Optional` khi không có phần tử. Có thể kiểm tra trước:
+If a collection may be empty, `getFirst()` and `getLast()` throw `NoSuchElementException`. They do not return `null` or `Optional` when no element exists. You can check beforehand:
 
 ```java
 if (!states.isEmpty()) {
@@ -62,11 +62,11 @@ if (!states.isEmpty()) {
 }
 ```
 
-`List.of()` không chấp nhận phần tử `null`. `List.copyOf()` cũng không chấp nhận collection nguồn có phần tử `null`; trường hợp đó sẽ ném `NullPointerException`.
+`List.of()` does not accept `null` elements. `List.copyOf()` also does not accept a source collection containing `null` elements; that case throws `NullPointerException`.
 
-### 2.1. Tạo immutable List từ collection hiện có
+### 2.1. Creating an Immutable `List` from an Existing Collection
 
-`List.copyOf()` tạo list không thể sửa đổi, giữ encounter order của collection nguồn và không phản ánh những thay đổi cấu trúc tiếp theo của nguồn:
+`List.copyOf()` creates an unmodifiable list that preserves the source collection's encounter order and does not reflect subsequent structural changes to the source:
 
 ```java
 import java.util.ArrayList;
@@ -82,13 +82,13 @@ System.out.println(stable.getLast());  // review
 System.out.println(stable);            // [draft, review]
 ```
 
-`stable` không thể được thêm, xóa hoặc thay thế phần tử. Các phương thức sửa đổi như `add`, `set`, `remove`, `addFirst` và `addLast` đều không được hỗ trợ.
+`stable` cannot have elements added, removed, or replaced. Mutation methods such as `add`, `set`, `remove`, `addFirst`, and `addLast` are all unsupported.
 
-Nếu chỉ cần cung cấp một list cố định đã biết trước, `List.of()` là lựa chọn gọn hơn. Nếu cần tạo list không thể sửa đổi từ dữ liệu hiện có, `List.copyOf()` thường thể hiện ý định rõ ràng.
+If you simply need a fixed list known in advance, `List.of()` is more concise. If you need an unmodifiable list from existing data, `List.copyOf()` usually expresses intent clearly.
 
-## 3. Duyệt immutable collection theo chiều ngược với `reversed()`
+## 3. Iterating an Immutable Collection in Reverse with `reversed()`
 
-`reversed()` được thêm vào các interface sequenced trong Java 21. Phương thức trả về một view có encounter order đảo ngược. Với immutable list, view này cũng không hỗ trợ sửa đổi.
+`reversed()` was added to the sequenced interfaces in Java 21. The method returns a view with reversed encounter order. For an immutable list, this view also does not support modification.
 
 ```java
 import java.util.List;
@@ -102,7 +102,7 @@ for (String event : newestFirst) {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 stored
@@ -110,11 +110,11 @@ validated
 created
 ```
 
-`reversed()` không tạo một list mới bằng cách sao chép rồi đảo các phần tử. Nó trả về reverse-ordered view của collection gốc. Vì vậy, có thể dùng view này để đọc theo chiều ngược mà không phải tạo một bản sao chỉ nhằm đổi thứ tự duyệt.
+`reversed()` does not create a new list by copying and reversing elements. It returns a reverse-ordered view of the original collection. Therefore, you can use this view to read in reverse without creating a copy solely to reverse iteration order.
 
-### 3.1. Đọc hai đầu trên reverse view
+### 3.1. Reading Both Ends on a Reverse View
 
-Đầu và cuối được xác định theo encounter order của view:
+Front and back are determined according to the view's encounter order:
 
 ```java
 List<Integer> values = List.of(10, 20, 30, 40);
@@ -124,19 +124,19 @@ System.out.println(reverse.getFirst()); // 40
 System.out.println(reverse.getLast());  // 10
 ```
 
-Với view đảo chiều, `getFirst()` tương ứng với phần tử cuối của collection gốc và `getLast()` tương ứng với phần tử đầu của collection gốc.
+On the reversed view, `getFirst()` corresponds to the last element of the original collection and `getLast()` corresponds to the first element of the original collection.
 
-Có thể gọi `reversed()` trên view để lấy lại góc nhìn theo chiều ban đầu:
+You can call `reversed()` on the view to regain the original-direction perspective:
 
 ```java
 System.out.println(reverse.reversed()); // [10, 20, 30, 40]
 ```
 
-Không nên dựa vào identity của hai view để so sánh bằng `==`. Hãy quan tâm đến encounter order và hợp đồng đọc dữ liệu thay vì giả định implementation phải trả đúng cùng một object view.
+Do not rely on the object identity of two views by comparing with `==`. Focus on encounter order and the data-reading contract rather than assuming the implementation must return the exact same view object.
 
-### 3.2. View đảo chiều không làm collection trở nên mutable
+### 3.2. Reversed Views Do Not Make a Collection Mutable
 
-Nếu collection gốc không hỗ trợ sửa đổi, reverse view cũng không cho phép sửa đổi:
+If the original collection does not support modification, the reverse view also disallows modification:
 
 ```java
 List<String> fixed = List.of("first", "second");
@@ -148,19 +148,19 @@ System.out.println(reverse.getFirst()); // second
 // reverse.addLast("third"); // UnsupportedOperationException
 ```
 
-`reversed()` thay đổi góc nhìn về thứ tự, không thay đổi quyền sửa đổi của collection.
+`reversed()` changes the ordering perspective, not the collection's modification permissions.
 
-## 4. Vì sao Set.of và Set.copyOf không thay thế SequencedSet?
+## 4. Why Do `Set.of` and `Set.copyOf` Not Replace `SequencedSet`?
 
-`Set.of()` và `Set.copyOf()` tạo set không thể sửa đổi, nhưng API `Set` không cam kết encounter order. Thứ tự lặp của các set này không được bảo đảm và có thể thay đổi giữa các lần chạy hoặc phiên bản runtime.
+`Set.of()` and `Set.copyOf()` create unmodifiable sets, yet the `Set` API does not promise an encounter order. Iteration order of these sets is not guaranteed and may vary across runs or runtime versions.
 
 ```java
 Set<String> colors = Set.of("red", "green", "blue");
 ```
 
-Không nên viết logic nghiệp vụ dựa trên giả định rằng phần tử đầu tiên của `colors` luôn là `red`, hoặc phần tử cuối luôn là `blue`. Kiểu trả về `Set<String>` cũng không cung cấp các phương thức `getFirst()`, `getLast()` và `reversed()`.
+Do not write business logic assuming that the first element of `colors` is always `red`, or the last element is always `blue`. The `Set<String>` return type also does not provide `getFirst()`, `getLast()`, and `reversed()`.
 
-Nếu cần set không thể sửa đổi nhưng vẫn giữ thứ tự thêm vào, hãy tạo một `LinkedHashSet` rồi bọc nó bằng `Collections.unmodifiableSequencedSet()`.
+If you need an unmodifiable set that preserves insertion order, create a `LinkedHashSet` and wrap it with `Collections.unmodifiableSequencedSet()`.
 
 ```java
 import java.util.Collections;
@@ -177,11 +177,11 @@ System.out.println(roles.getLast());  // admin
 System.out.println(roles.reversed()); // [admin, editor, reader]
 ```
 
-`LinkedHashSet` duy trì encounter order theo thứ tự liên kết. Wrapper sequenced không cho phép người gọi sửa set qua tham chiếu `roles`, nhưng vẫn giữ các thao tác đọc hai đầu và `reversed()`.
+`LinkedHashSet` maintains encounter order in linked order. The sequenced wrapper prevents callers from mutating the set through the `roles` reference, while retaining two-ended read operations and `reversed()`.
 
-### 4.1. Wrapper không thể sửa đổi và snapshot có thứ tự
+### 4.1. Unmodifiable Wrapper and Ordered Snapshot
 
-`Collections.unmodifiableSequencedSet(source)` là unmodifiable view được backing bởi `source`. Nếu một tham chiếu khác thay đổi set nền, view sẽ phản ánh thay đổi đó:
+`Collections.unmodifiableSequencedSet(source)` is an unmodifiable view backed by `source`. If another reference modifies the underlying set, the view reflects that change:
 
 ```java
 LinkedHashSet<String> backing = new LinkedHashSet<>(List.of("reader", "editor"));
@@ -191,7 +191,7 @@ backing.addLast("admin");
 System.out.println(view.getLast()); // admin
 ```
 
-Nếu cần một snapshot có thứ tự và không thể sửa đổi qua API được trả về, hãy sao chép trước rồi bọc bản sao:
+If an ordered snapshot that cannot be modified through the returned API is needed, copy first and wrap the copy:
 
 ```java
 static <E> SequencedSet<E> orderedSnapshot(SequencedSet<E> source) {
@@ -200,30 +200,30 @@ static <E> SequencedSet<E> orderedSnapshot(SequencedSet<E> source) {
 }
 ```
 
-Bản sao `LinkedHashSet` giữ encounter order của nguồn sequenced set tại thời điểm sao chép. Wrapper ngăn người nhận thay đổi cấu trúc qua API set. Không giữ hoặc chia sẻ tham chiếu mutable đến `copy` ở nơi khác nếu muốn duy trì hợp đồng snapshot.
+The `LinkedHashSet` copy preserves the encounter order of the source sequenced set at copy time. The wrapper prevents recipients from changing the structure through the set API. Do not keep or share a mutable reference to `copy` elsewhere if you want to maintain the snapshot contract.
 
-`Collections.unmodifiableSequencedSet()` không tự sao chép dữ liệu và không làm cho các object phần tử trở nên immutable.
+`Collections.unmodifiableSequencedSet()` does not automatically copy data and does not make element objects immutable.
 
-## 5. Làm việc với immutable SequencedMap
+## 5. Working with Immutable `SequencedMap`
 
-`Map.of()` và `Map.copyOf()` trả về map không thể sửa đổi nhưng không bảo đảm encounter order. Nếu cần đọc ánh xạ đầu/cuối hoặc duyệt map theo chiều ngược, hãy dùng `SequencedMap`.
+`Map.of()` and `Map.copyOf()` return unmodifiable maps without guaranteeing encounter order. If you need to read the first/last mapping or iterate a map in reverse, use `SequencedMap`.
 
-Java 21 cung cấp các thao tác đọc trên `SequencedMap`:
+Java 21 provides read operations on `SequencedMap`:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `firstEntry()` | Trả entry đầu theo encounter order; trả `null` nếu map rỗng |
-| `lastEntry()` | Trả entry cuối theo encounter order; trả `null` nếu map rỗng |
-| `reversed()` | Trả reverse-ordered view của map |
-| `sequencedKeySet()` | View các khóa theo encounter order của map |
-| `sequencedValues()` | View các giá trị theo encounter order của map |
-| `sequencedEntrySet()` | View các entry theo encounter order của map |
+| `firstEntry()` | Returns the first entry in encounter order; returns `null` if the map is empty |
+| `lastEntry()` | Returns the last entry in encounter order; returns `null` if the map is empty |
+| `reversed()` | Returns a reverse-ordered view of the map |
+| `sequencedKeySet()` | View of keys in the map's encounter order |
+| `sequencedValues()` | View of values in the map's encounter order |
+| `sequencedEntrySet()` | View of entries in the map's encounter order |
 
-Khác với `SequencedCollection.getFirst()` và `getLast()`, `firstEntry()` và `lastEntry()` trả `null` khi map rỗng. Hãy kiểm tra null trước khi đọc key hoặc value từ entry.
+Unlike `SequencedCollection.getFirst()` and `getLast()`, `firstEntry()` and `lastEntry()` return `null` when the map is empty. Check for null before reading the key or value from an entry.
 
-### 5.1. Tạo unmodifiable map có encounter order
+### 5.1. Creating an Unmodifiable Map with Encounter Order
 
-`LinkedHashMap` giữ thứ tự liên kết của các ánh xạ. Có thể dùng nó làm backing cho `Collections.unmodifiableSequencedMap()`:
+`LinkedHashMap` preserves the linked order of mappings. You can use it as the backing map for `Collections.unmodifiableSequencedMap()`:
 
 ```java
 import java.util.Collections;
@@ -244,11 +244,11 @@ System.out.println(scores.lastEntry());  // Chi=10
 System.out.println(scores.reversed().firstEntry()); // Chi=10
 ```
 
-Wrapper giữ thứ tự của `LinkedHashMap` và ngăn thao tác ghi qua `scores`. Các thao tác như `put`, `putFirst`, `putLast`, `remove`, `pollFirstEntry` và `pollLastEntry` không được hỗ trợ qua wrapper.
+The wrapper preserves `LinkedHashMap` ordering and blocks write operations through `scores`. Operations such as `put`, `putFirst`, `putLast`, `remove`, `pollFirstEntry`, and `pollLastEntry` are unsupported through the wrapper.
 
-### 5.2. Tạo snapshot map có thứ tự
+### 5.2. Creating an Ordered Map Snapshot
 
-Nếu map nguồn đã là `SequencedMap`, có thể sao chép vào `LinkedHashMap` rồi bọc unmodifiable:
+If the source map is already a `SequencedMap`, you can copy into a `LinkedHashMap` and wrap as unmodifiable:
 
 ```java
 static <K, V> SequencedMap<K, V> orderedMapSnapshot(
@@ -258,27 +258,27 @@ static <K, V> SequencedMap<K, V> orderedMapSnapshot(
 }
 ```
 
-Constructor `LinkedHashMap` duyệt các entry của nguồn và giữ encounter order quan sát được trong quá trình sao chép. Nếu nguồn chỉ có kiểu `Map` và không có hợp đồng encounter order, không thể suy ra một thứ tự nghiệp vụ đáng tin cậy từ nó; hãy xác định thứ tự trước khi tạo snapshot.
+The `LinkedHashMap` constructor iterates the source's entries and preserves the encounter order observed during copying. If the source only has type `Map` and lacks an encounter order contract, no reliable business order can be inferred from it; define the ordering before creating the snapshot.
 
-## 6. Unmodifiable sequenced wrapper và collection factory
+## 6. Unmodifiable Sequenced Wrappers and Collection Factories
 
-Java 21 bổ sung các wrapper sequenced trong `Collections`:
+Java 21 adds sequenced wrappers in `Collections`:
 
-| Phương thức | Kiểu trả về | Mục đích |
+| Method | Return type | Purpose |
 |---|---|---|
-| `unmodifiableSequencedCollection(c)` | `SequencedCollection<E>` | View không cho sửa collection có encounter order |
-| `unmodifiableSequencedSet(s)` | `SequencedSet<E>` | View không cho sửa sequenced set |
-| `unmodifiableSequencedMap(m)` | `SequencedMap<K, V>` | View không cho sửa sequenced map |
+| `unmodifiableSequencedCollection(c)` | `SequencedCollection<E>` | View disallowing modification of an ordered collection |
+| `unmodifiableSequencedSet(s)` | `SequencedSet<E>` | View disallowing modification of a sequenced set |
+| `unmodifiableSequencedMap(m)` | `SequencedMap<K, V>` | View disallowing modification of a sequenced map |
 
-Các wrapper này hữu ích khi API cần công khai kiểu sequenced nhưng giới hạn quyền sửa đổi qua tham chiếu trả về. Chúng không thay thế thao tác sao chép. Nếu nguồn thay đổi qua một tham chiếu khác, wrapper vẫn đọc trạng thái mới từ nguồn.
+These wrappers are useful when an API needs to expose a sequenced type while restricting modification rights through the returned reference. They do not replace copying. If the source changes through another reference, the wrapper still reads the new state from the source.
 
-Đối với list, `List.of()` và `List.copyOf()` đã trả về list không thể sửa đổi có encounter order. Không cần bọc lại bằng `unmodifiableSequencedCollection()` nếu API cần giữ kiểu `List` và các phương thức riêng của `List`.
+For lists, `List.of()` and `List.copyOf()` already return unmodifiable lists with an encounter order. There is no need to wrap them again with `unmodifiableSequencedCollection()` if the API needs to preserve the `List` type and `List`-specific methods.
 
-Đối với set hoặc map, nếu cần encounter order, hãy chọn backing implementation có thứ tự như `LinkedHashSet` hoặc `LinkedHashMap`, sau đó dùng wrapper sequenced phù hợp. `Set.of`, `Set.copyOf`, `Map.of` và `Map.copyOf` không phải lựa chọn để bảo đảm thứ tự hai đầu.
+For sets or maps, if an encounter order is required, choose an ordered backing implementation such as `LinkedHashSet` or `LinkedHashMap`, then use the appropriate sequenced wrapper. `Set.of`, `Set.copyOf`, `Map.of`, and `Map.copyOf` are not choices for guaranteeing two-ended order.
 
-## 7. Giới hạn của tính bất biến
+## 7. Limits of Immutability
 
-Unmodifiable collection ngăn các thao tác sửa đổi qua API collection, nhưng không tự biến object phần tử thành immutable.
+An unmodifiable collection prevents modification operations through the collection API, yet does not automatically make element objects immutable.
 
 ```java
 final class UserProfile {
@@ -304,23 +304,23 @@ user.rename("An Nguyen");
 System.out.println(users.getFirst().displayName()); // An Nguyen
 ```
 
-List không thể thêm hoặc xóa phần tử, nhưng object `UserProfile` vẫn thay đổi được thông qua tham chiếu `user`. Vì vậy, khi yêu cầu dữ liệu bất biến thực sự, hãy dùng phần tử bất biến hoặc tạo bản sao phần tử theo quy tắc của domain.
+Elements cannot be added to or removed from the list, yet the `UserProfile` object can still be modified through the `user` reference. Therefore, when truly immutable data is required, use immutable elements or create element copies according to domain rules.
 
-Unmodifiable wrapper cũng không phải ranh giới bảo mật nếu code khác vẫn giữ tham chiếu đến backing collection. Nếu cần công bố snapshot, hãy tạo bản sao riêng rồi chỉ giữ wrapper của bản sao đó.
+An unmodifiable wrapper is also not a security boundary if other code still holds a reference to the backing collection. If a snapshot needs to be published, create a separate copy and retain only the wrapper around that copy.
 
-## 8. Collection rỗng và ngoại lệ khi đọc hai đầu
+## 8. Empty Collections and Exceptions When Reading Both Ends
 
-Hành vi khi collection không có phần tử cần được xử lý rõ ràng:
+Behavior when a collection has no elements must be handled explicitly:
 
-| API | Khi collection/map rỗng |
+| API | When collection/map is empty |
 |---|---|
-| `SequencedCollection.getFirst()` | Ném `NoSuchElementException` |
-| `SequencedCollection.getLast()` | Ném `NoSuchElementException` |
-| `SequencedMap.firstEntry()` | Trả `null` |
-| `SequencedMap.lastEntry()` | Trả `null` |
-| `reversed()` | Trả view đảo chiều rỗng |
+| `SequencedCollection.getFirst()` | Throws `NoSuchElementException` |
+| `SequencedCollection.getLast()` | Throws `NoSuchElementException` |
+| `SequencedMap.firstEntry()` | Returns `null` |
+| `SequencedMap.lastEntry()` | Returns `null` |
+| `reversed()` | Returns an empty reversed view |
 
-Ví dụ:
+Example:
 
 ```java
 List<String> empty = List.of();
@@ -329,7 +329,7 @@ System.out.println(empty.reversed()); // []
 // empty.getFirst(); // NoSuchElementException
 ```
 
-Với map:
+For maps:
 
 ```java
 SequencedMap<String, Integer> emptyMap =
@@ -339,46 +339,46 @@ System.out.println(emptyMap.firstEntry()); // null
 System.out.println(emptyMap.lastEntry());  // null
 ```
 
-Không nên dùng cùng một cách kiểm tra cho collection và map. Với collection, kiểm tra `isEmpty()` trước khi gọi `getFirst()` hoặc `getLast()`. Với map, kiểm tra entry trả về có null hay không.
+Do not use the same check for collections and maps. For collections, check `isEmpty()` before calling `getFirst()` or `getLast()`. For maps, check whether the returned entry is `null`.
 
-## 9. Chọn API theo yêu cầu
+## 9. Choosing an API by Requirement
 
-| Yêu cầu | Lựa chọn phù hợp |
+| Requirement | Appropriate choice |
 |---|---|
-| List cố định, cần đọc đầu/cuối và đảo chiều | `List.of()` hoặc `List.copyOf()` |
-| Set không thể sửa đổi, cần giữ thứ tự thêm vào | `Collections.unmodifiableSequencedSet(new LinkedHashSet<>(...))` |
-| Map không thể sửa đổi, cần giữ thứ tự ánh xạ | `Collections.unmodifiableSequencedMap(new LinkedHashMap<>(...))` |
-| Chỉ cần chặn ghi qua một tham chiếu, vẫn muốn nhìn thấy thay đổi nguồn | Unmodifiable sequenced wrapper trên backing collection hiện có |
-| Cần snapshot độc lập có thứ tự | Sao chép vào `LinkedHashSet`/`LinkedHashMap` rồi bọc unmodifiable |
-| Chỉ cần set/map không thể sửa đổi, không yêu cầu thứ tự | `Set.of`/`Set.copyOf` hoặc `Map.of`/`Map.copyOf` |
+| Fixed list needing front/back reading and reversing | `List.of()` or `List.copyOf()` |
+| Unmodifiable set needing insertion order preserved | `Collections.unmodifiableSequencedSet(new LinkedHashSet<>(...))` |
+| Unmodifiable map needing mapping order preserved | `Collections.unmodifiableSequencedMap(new LinkedHashMap<>(...))` |
+| Only need to block writes via a reference while still seeing source changes | Unmodifiable sequenced wrapper over an existing backing collection |
+| Need an independent ordered snapshot | Copy into `LinkedHashSet`/`LinkedHashMap` then wrap as unmodifiable |
+| Only need an unmodifiable set/map without ordering requirements | `Set.of`/`Set.copyOf` or `Map.of`/`Map.copyOf` |
 
-Trước khi chọn API, hãy xác định:
+Before choosing an API, determine:
 
-1. Có cần encounter order ổn định không?
-2. Có cần đọc phần tử đầu/cuối hoặc duyệt ngược không?
-3. Collection cần là snapshot hay view phản ánh thay đổi của nguồn?
-4. Người nhận có được phép sửa cấu trúc collection không?
-5. Các object phần tử có mutable không?
-6. Collection hoặc map có thể rỗng không?
+1. Is a stable encounter order needed?
+2. Is reading first/last elements or reverse iteration needed?
+3. Should the collection be a snapshot or a view reflecting source changes?
+4. Is the recipient allowed to modify the collection structure?
+5. Are the element objects mutable?
+6. Can the collection or map be empty?
 
-## 10. Nguyên tắc sử dụng
+## 10. Usage Guidelines
 
-- Dùng `getFirst()` và `getLast()` khi collection có encounter order và cần đọc hai đầu.
-- Dùng `reversed()` để đọc theo chiều ngược; nhớ rằng kết quả là view.
-- Dùng `List.of()` hoặc `List.copyOf()` khi cần list không thể sửa đổi mà vẫn giữ thứ tự.
-- Không dựa vào thứ tự của `Set.of`, `Set.copyOf`, `Map.of` hoặc `Map.copyOf`.
-- Dùng `Collections.unmodifiableSequencedSet` hoặc `unmodifiableSequencedMap` khi cần wrapper sequenced không cho ghi.
-- Sao chép vào `LinkedHashSet` hoặc `LinkedHashMap` trước khi bọc nếu cần snapshot giữ thứ tự liên kết.
-- Phân biệt unmodifiable collection với deep immutable object graph.
-- Xử lý riêng collection rỗng và map rỗng theo hợp đồng của từng phương thức đọc.
+- Use `getFirst()` and `getLast()` when a collection has an encounter order and two-ended reading is needed.
+- Use `reversed()` to read in reverse; remember that the result is a view.
+- Use `List.of()` or `List.copyOf()` when an unmodifiable list that preserves order is needed.
+- Do not rely on the ordering of `Set.of`, `Set.copyOf`, `Map.of`, or `Map.copyOf`.
+- Use `Collections.unmodifiableSequencedSet` or `unmodifiableSequencedMap` when a read-only sequenced wrapper is needed.
+- Copy into `LinkedHashSet` or `LinkedHashMap` before wrapping if a snapshot preserving linked order is needed.
+- Distinguish an unmodifiable collection from a deeply immutable object graph.
+- Handle empty collections and empty maps separately according to each read method's contract.
 
-Java 21 cho phép đọc hai đầu và duyệt ngược trên các collection có encounter order thông qua Sequenced Collections. Khi kết hợp đúng API tạo collection không thể sửa đổi với implementation có thứ tự, chương trình có thể công bố dữ liệu chỉ đọc mà vẫn giữ được thứ tự và các thao tác đọc cần thiết.
+Java 21 enables two-ended reading and reverse iteration on collections with encounter order via Sequenced Collections. When combining the right unmodifiable collection creation API with an ordered implementation, a program can expose read-only data while preserving ordering and the required read operations.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): `getFirst`, `getLast`, `reversed` và encounter order.
-- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): sequenced set và reverse-ordered view.
-- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): first/last entry, sequenced views và reverse-ordered map.
+- [Java SE 21 API — `SequencedCollection`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedCollection.html): `getFirst`, `getLast`, `reversed`, and encounter order.
+- [Java SE 21 API — `SequencedSet`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html): sequenced set and reverse-ordered view.
+- [Java SE 21 API — `SequencedMap`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedMap.html): first/last entry, sequenced views, and reverse-ordered map.
 - [Java SE 21 API — `Collections`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html): unmodifiable sequenced wrappers.
-- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): `of`, `copyOf` và encounter order của list.
-- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): mục tiêu thiết kế và các API sequenced được bổ sung trong Java 21.
+- [Java SE 21 API — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html): `of`, `copyOf`, and list encounter order.
+- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431): design goals and sequenced APIs added in Java 21.

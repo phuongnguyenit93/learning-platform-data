@@ -1,25 +1,25 @@
-# Request body: BodyPublishers.ofByteArray và phạm vi mảng dữ liệu trong Java 11
+# Request Body: BodyPublishers.ofByteArray and Array Ranges in Java 11
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi gửi dữ liệu nhị phân hoặc một phần dữ liệu đã được mã hóa sẵn qua HTTP, Java 11 cung cấp hai overload của `HttpRequest.BodyPublishers.ofByteArray`. Trường hợp dễ sai nhất là truyền nhầm **độ dài** thành **chỉ số kết thúc**, hoặc cắt một chuỗi Unicode theo chỉ số `char` dù phương thức cần **chỉ số byte**.
+When sending binary data or a slice of pre-encoded data over HTTP, Java 11 provides two overloads of `HttpRequest.BodyPublishers.ofByteArray`. The most common mistakes are passing an **end index** instead of a **length**, or slicing a Unicode string by `char` index when the method requires **byte indices**.
 
-Bài học này giúp bạn:
+This lesson enables you to:
 
-1. Dùng đúng `ofByteArray(byte[] buf)` và `ofByteArray(byte[] buf, int offset, int length)` để tạo HTTP **request body**.
-2. Phân biệt `offset`, `length`, chỉ số kết thúc **exclusive**, cùng các trường hợp phạm vi rỗng và vượt biên.
-3. Hiểu `BodyPublisher.contentLength()` là **số byte**, không phải `String.length()`, số code point, hay HTTP response body.
-4. Gửi được payload có byte `0x00`, `0xFF`, tiếng Việt và ký tự Unicode bổ sung mà không làm mất dữ liệu.
-5. Kiểm soát tính ổn định của mảng `byte[]` khi mã gửi bất đồng bộ có thể đọc nội dung sau thời điểm tạo publisher.
-6. Kiểm thử end-to-end bằng server loopback có sẵn trong JDK, không phụ thuộc Internet hoặc thư viện ngoài.
+1. Properly use `ofByteArray(byte[] buf)` and `ofByteArray(byte[] buf, int offset, int length)` to construct an HTTP **request body**.
+2. Distinguish `offset`, `length`, **exclusive** end index, as well as empty ranges and out-of-bounds cases.
+3. Understand that `BodyPublisher.contentLength()` is a **byte count**, not `String.length()`, code point count, or the HTTP response body.
+4. Send payloads containing `0x00`, `0xFF`, Vietnamese text, and supplementary Unicode characters without data loss.
+5. Control the stability of a `byte[]` array when asynchronous sending code may read its contents after publisher creation.
+6. Perform end-to-end testing using the loopback server built into the JDK, without depending on the Internet or external libraries.
 
-Hai overload `ofByteArray` thuộc module chuẩn `java.net.http`, xuất hiện từ **Java 11** và tiếp tục hiện diện trong Javadoc của các bản JDK mới. Nội dung tập trung vào API đang được hỗ trợ, không sử dụng tên phương thức hay HTTP Client incubator trước Java 11.
+Both `ofByteArray` overloads belong to the standard `java.net.http` module, introduced in **Java 11** and still present in modern JDK Javadocs. The content focuses on supported APIs and does not use pre-Java 11 incubator HTTP Client names or methods.
 
-## 1. API `BodyPublishers.ofByteArray` dùng để làm gì?
+## 1. What Is the `BodyPublishers.ofByteArray` API Used For?
 
-`HttpRequest.BodyPublisher` đại diện cho **nguồn byte sẽ gửi đi** trong request HTTP. Có thể xem nó là một `Flow.Publisher<ByteBuffer>` chuyên dùng cho request: HTTP Client đăng ký nhận các `ByteBuffer` khi cần phát dữ liệu ra mạng. Một publisher không phải là response, không trực tiếp gửi request và không tự chọn URL/method/header.
+`HttpRequest.BodyPublisher` represents the **outbound byte source** in an HTTP request. It can be viewed as a `Flow.Publisher<ByteBuffer>` specialized for requests: the HTTP Client subscribes to receive `ByteBuffer` chunks when it needs to transmit data over the network. A publisher is not a response, does not directly send the request, and does not choose the URL, method, or headers on its own.
 
-Javadoc Java 11 định nghĩa hai phương thức:
+The Java 11 Javadoc defines two methods:
 
 ~~~java
 public static HttpRequest.BodyPublisher ofByteArray(byte[] buf)
@@ -28,9 +28,9 @@ public static HttpRequest.BodyPublisher ofByteArray(
         byte[] buf, int offset, int length)
 ~~~
 
-Cả hai là factory method tĩnh của `HttpRequest.BodyPublishers`.
+Both are static factory methods on `HttpRequest.BodyPublishers`.
 
-### 1.1. Gửi toàn bộ mảng
+### 1.1. Sending the Entire Array
 
 ~~~java
 byte[] payload = {65, 0, (byte) 0xFF};
@@ -38,17 +38,17 @@ HttpRequest.BodyPublisher publisher =
         HttpRequest.BodyPublishers.ofByteArray(payload);
 ~~~
 
-Publisher đại diện cho **cả ba byte**:
+The publisher represents **all three bytes**:
 
-| Java byte | Giá trị octet trên dây | Giải thích |
+| Java byte | Octet value on the wire | Explanation |
 | --- | --- | --- |
-| `65` | `0x41` | Chữ `A` theo ASCII |
-| `0` | `0x00` | NUL vẫn là một byte của body |
-| `(byte) 0xFF` | `0xFF` | `byte` Java mang dấu nên thường hiển thị là `-1`, nhưng bit pattern là `FF` |
+| `65` | `0x41` | ASCII letter `A` |
+| `0` | `0x00` | NUL is still a body byte |
+| `(byte) 0xFF` | `0xFF` | Java's `byte` is signed so it often displays as `-1`, but the bit pattern is `FF` |
 
-Đây là **đoạn minh họa**, không phải chương trình chạy độc lập: cần đặt bên trong một method/class thích hợp. `ofByteArray` không tự giải mã byte, không xóa `NUL`, không chuyển byte `FF` thành văn bản; nó phát **dữ liệu byte** làm request body.
+This is an **illustrative snippet**, not a standalone runnable program: it must be placed inside an appropriate method/class. `ofByteArray` does not decode bytes, strip `NUL`, or convert byte `FF` into text; it emits **raw byte data** as the request body.
 
-### 1.2. Chỉ gửi một đoạn mảng
+### 1.2. Sending Only a Slice of an Array
 
 ~~~java
 byte[] buffer = {99, 65, 66, 67, 100};
@@ -56,22 +56,22 @@ HttpRequest.BodyPublisher publisher =
         HttpRequest.BodyPublishers.ofByteArray(buffer, 1, 3);
 ~~~
 
-Dữ liệu có index:
+Indexed data:
 
 ~~~text
 index:    0    1    2    3    4
 value:   99   65   66   67  100
-         bỏ  [-----gửi-----]  bỏ
+        skip  [-----send-----] skip
 sent:          65   66   67
 text:           A    B    C
 ~~~
 
-- `offset = 1`: byte **đầu tiên được lấy**, tính từ **0**.
-- `length = 3`: **số lượng byte** cần lấy, không phải index 3 hoặc chỉ số end.
-- Phạm vi gửi là `[offset, offset + length)`, tức từ index 1 **bao gồm** đến index 4 **không bao gồm**.
-- Byte tại các vị trí 0 và 4 bị loại khỏi body, dù chúng vẫn nằm trong mảng Java.
+- `offset = 1`: the **first byte to take**, **0-based**.
+- `length = 3`: the **number of bytes** to take, not index 3 or an end index.
+- The range sent is `[offset, offset + length)`, meaning from index 1 **inclusive** to index 4 **exclusive**.
+- Bytes at indices 0 and 4 are excluded from the body, even though they remain in the Java array.
 
-**Kết luận cốt lõi:** lời gọi `ofByteArray(buffer, 1, 3)` gửi `buffer[1]`, `buffer[2]` và `buffer[3]`. Nếu bạn muốn gửi từ index `start` đến index `endExclusive`, tham số thứ ba phải là **`endExclusive - start`**.
+**Core takeaway:** calling `ofByteArray(buffer, 1, 3)` sends `buffer[1]`, `buffer[2]`, and `buffer[3]`. If you want to send from index `start` to `endExclusive`, the third argument must be **`endExclusive - start`**.
 
 ~~~java
 int start = 1;
@@ -80,37 +80,37 @@ var publisher = HttpRequest.BodyPublishers.ofByteArray(
         buffer, start, endExclusive - start);
 ~~~
 
-Ký hiệu `var` dùng được với biến cục bộ trong Java 11, nhưng có thể khai báo đầy đủ `HttpRequest.BodyPublisher` để giao diện người học rõ ràng hơn.
+The `var` keyword works for local variables in Java 11, though you can declare `HttpRequest.BodyPublisher` explicitly for clearer learner readability.
 
-## 2. Quy tắc phạm vi và ngoại lệ
+## 2. Range Rules and Exceptions
 
-Với mảng không `null` và độ dài `n = buf.length`, điều kiện cho phạm vi hợp lệ là:
+For a non-`null` array of length `n = buf.length`, the valid range conditions are:
 
 ~~~text
 0 <= offset <= n
 0 <= length <= n - offset
 ~~~
 
-Đây là cách kiểm **không cần cộng `offset + length` trước khi xét biên**, nên tránh lỗi tràn `int` khi dữ liệu đầu vào không đáng tin. Phạm vi hợp lệ có thể rỗng.
+This check **avoids adding `offset + length` before bounds checking**, preventing `int` overflow when input values are untrusted. A valid range can be empty.
 
-| `buf.length` | `offset` | `length` | Hợp lệ? | Phạm vi |
+| `buf.length` | `offset` | `length` | Valid? | Range |
 | --- | ---: | ---: | --- | --- |
-| 5 | 0 | 5 | Có | Toàn bộ mảng |
-| 5 | 1 | 3 | Có | Index 1, 2, 3 |
-| 5 | 5 | 0 | Có | Rỗng, bắt đầu ngay sau byte cuối |
-| 5 | 0 | 0 | Có | Rỗng |
-| 5 | 3 | 2 | Có | Index 3, 4 |
-| 5 | 3 | 3 | **Không** | Kết thúc vượt biên |
-| 5 | -1 | 1 | **Không** | Offset âm |
-| 5 | 0 | -1 | **Không** | Length âm |
-| 5 | 5 | 1 | **Không** | Không còn byte nào để lấy |
-| 5 | `Integer.MAX_VALUE` | `Integer.MAX_VALUE` | **Không** | Các index không nằm trong mảng |
+| 5 | 0 | 5 | Yes | Entire array |
+| 5 | 1 | 3 | Yes | Indices 1, 2, 3 |
+| 5 | 5 | 0 | Yes | Empty, starting right after the last byte |
+| 5 | 0 | 0 | Yes | Empty |
+| 5 | 3 | 2 | Yes | Indices 3, 4 |
+| 5 | 3 | 3 | **No** | End exceeds bounds |
+| 5 | -1 | 1 | **No** | Negative offset |
+| 5 | 0 | -1 | **No** | Negative length |
+| 5 | 5 | 1 | **No** | No bytes remaining to take |
+| 5 | `Integer.MAX_VALUE` | `Integer.MAX_VALUE` | **No** | Indices out of array bounds |
 
-Nếu subrange vượt biên, overload ba tham số ném **`IndexOutOfBoundsException`** khi tạo publisher. Đừng tự bắt lỗi rồi im lặng gửi toàn bộ mảng: đó là một lỗi tính phạm vi cần sửa ở nơi tạo request.
+If the subrange is out of bounds, the three-parameter overload throws **`IndexOutOfBoundsException`** when creating the publisher. Do not catch the error and silently send the entire array: that is a range-calculation bug that must be fixed where the request is constructed.
 
-`buf` cũng không được là `null`; truyền `null` không tạo một body rỗng hợp lệ mà dẫn đến lỗi tham chiếu (thông thường là `NullPointerException`). Nếu muốn gửi body dài 0, tạo mảng `new byte[0]` hoặc dùng `ofByteArray(buf, offset, 0)` hợp lệ; `BodyPublishers.noBody()` cũng tồn tại cho request không có body theo thiết kế.
+`buf` also must not be `null`; passing `null` does not create a valid empty body and leads to a reference error (typically `NullPointerException`). If you want to send a 0-length body, create `new byte[0]` or use a valid `ofByteArray(buf, offset, 0)`; `BodyPublishers.noBody()` also exists for requests designed to have no body.
 
-### 2.1. Phạm vi rỗng có nghĩa gì?
+### 2.1. What Does an Empty Range Mean?
 
 ~~~java
 byte[] padded = {1, 2, 3};
@@ -120,19 +120,19 @@ HttpRequest.BodyPublisher empty =
 System.out.println(empty.contentLength()); // 0
 ~~~
 
-Đây là **publisher có số byte bằng 0**, không phải null và cũng không phải «gửi toàn bộ phần còn lại». Theo hợp đồng `BodyPublisher`, publisher báo `contentLength() == 0` thậm chí có thể không được HTTP Client subscribe vì không có byte nào để phát.
+This is a **publisher with 0 bytes**, not null and not "send all remaining bytes". Under the `BodyPublisher` contract, a publisher reporting `contentLength() == 0` may not even be subscribed to by the HTTP Client because there are no bytes to emit.
 
-**Phân biệt về nghiệp vụ:** một request POST body rỗng và một request không có body thường đều không phát byte nội dung, nhưng máy chủ hoặc middleware có thể diễn giải method/header khác nhau. Hãy test điều mà HTTP API đích yêu cầu; không suy luận chỉ từ một phép so sánh số byte.
+**Business distinction:** a POST request with an empty body and a request with no body usually emit no content bytes, yet servers or middleware may interpret methods/headers differently. Test what the target HTTP API actually requires; do not infer it solely from comparing byte counts.
 
-### 2.2. Ý nghĩa của `contentLength()`
+### 2.2. Meaning of `contentLength()`
 
-`HttpRequest.BodyPublisher.contentLength()` trả `long`:
+`HttpRequest.BodyPublisher.contentLength()` returns a `long`:
 
-- `0`: publisher biết body có **0 byte**.
-- Giá trị dương: số byte body đã biết.
-- Giá trị âm: độ dài không xác định ở một số publisher khác.
+- `0`: the publisher knows the body has **0 bytes**.
+- Positive value: known number of body bytes.
+- Negative value: unknown length for certain other publishers.
 
-Với `ofByteArray(buf)`, số byte được biết trước nên `contentLength() == buf.length`. Với overload phạm vi, `contentLength() == length`. Kết quả là **độ dài byte**, không phải số ký tự Unicode.
+With `ofByteArray(buf)`, the byte count is known beforehand so `contentLength() == buf.length`. With the range overload, `contentLength() == length`. The result is the **byte length**, not the number of Unicode characters.
 
 ~~~java
 byte[] raw = {10, 20, 30, 40};
@@ -142,26 +142,26 @@ long part = HttpRequest.BodyPublishers
         .ofByteArray(raw, 1, 2).contentLength(); // 2
 ~~~
 
-HTTP Client chịu trách nhiệm đóng gói request và xử lý framing/`Content-Length` phù hợp giao thức. **Không tự đặt header `Content-Length` bằng một phép tính trên số ký tự Java**; header thuộc các tên bị HTTP Client hạn chế và giá trị có thể phụ thuộc transport (HTTP/1.1 so với HTTP/2). Khi kiểm thử, xác minh byte ở phía server và `publisher.contentLength()` thay vì giả định một dạng wire header cố định ở mọi phiên bản/protocol.
+The HTTP Client is responsible for packaging the request and handling framing/`Content-Length` per protocol. **Do not manually set the `Content-Length` header using a calculation on Java character counts**; that header is among those restricted by the HTTP Client and its wire representation may depend on transport (HTTP/1.1 vs. HTTP/2). When testing, verify bytes on the server side and `publisher.contentLength()` rather than assuming a fixed wire header format across all versions/protocols.
 
-## 3. Phạm vi byte và phạm vi ký tự Unicode là hai thứ khác nhau
+## 3. Byte Ranges and Unicode Character Ranges Are Two Different Things
 
-### 3.1. `String.length()` không phải độ dài UTF-8
+### 3.1. `String.length()` Is Not UTF-8 Length
 
-Java `String` dùng UTF-16. Một ký tự tiếng Việt có thể có **nhiều byte UTF-8**; ký tự ngoài BMP thường có **hai code units UTF-16** nhưng **bốn byte UTF-8**.
+Java `String` uses UTF-16. A Vietnamese character can take **multiple UTF-8 bytes**; a supplementary character outside the BMP typically takes **two UTF-16 code units** but **four UTF-8 bytes**.
 
 ~~~java
 String text = "Ti\u1EBFng Vi\u1EC7t "
         + new String(Character.toChars(0x1F642));
 byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
 
-int javaUnits = text.length();  // số UTF-16 code units
-int bodyBytes = bytes.length;   // số byte sẽ gửi
+int javaUnits = text.length();  // number of UTF-16 code units
+int bodyBytes = bytes.length;   // number of bytes to send
 ~~~
 
-Với `BodyPublishers.ofByteArray`, mọi `offset` và `length` phải được tính trên **`bytes`**. Không dùng trực tiếp `text.length()` hoặc `text.indexOf(...)` làm offset vào UTF-8 byte array nếu dữ liệu trước đó có ký tự đa byte.
+With `BodyPublishers.ofByteArray`, every `offset` and `length` must be computed over **`bytes`**. Do not use `text.length()` or `text.indexOf(...)` directly as offsets into a UTF-8 byte array if preceding data contains multi-byte characters.
 
-Giả sử tạo buffer có một vùng tiền tố và hậu tố:
+Suppose you construct a buffer with a prefix and suffix region:
 
 ~~~java
 String prefix = "IGNORE|";
@@ -178,32 +178,32 @@ HttpRequest.BodyPublisher publisher =
                 all, offset, length);
 ~~~
 
-Ở ví dụ trên, tiền tố ASCII khiến số `char` và số byte trùng nhau, **nhưng vẫn tính bằng UTF-8 bytes** để bảo toàn quy tắc tổng quát. Với tiền tố có dấu tiếng Việt, dùng số `char` sẽ dẫn đến sai offset.
+In the example above, the ASCII prefix happens to make `char` count and byte count equal, **yet we still compute using UTF-8 bytes** to preserve the general rule. With a Vietnamese-accented prefix, using `char` counts would produce the wrong offset.
 
-### 3.2. Cắt giữa một chuỗi UTF-8 nhiều byte thì sao?
+### 3.2. What Happens If You Split Mid-Way Through a Multi-Byte UTF-8 Sequence?
 
-Phạm vi là byte range thuần túy. JDK **không kiểm tra** ranh giới ký tự UTF-8 khi bạn tạo `ofByteArray(buf, offset, length)`. Do đó một subrange hợp lệ về chỉ số vẫn có thể không phải văn bản UTF-8 hợp lệ.
+Ranges are pure byte ranges. The JDK **does not validate** UTF-8 character boundaries when you call `ofByteArray(buf, offset, length)`. Consequently, an index-valid subrange may not be valid UTF-8 text.
 
-Ví dụ ký tự **é** được mã hóa UTF-8 thành hai byte `C3 A9`:
+For example, **é** encodes in UTF-8 as two bytes `C3 A9`:
 
 ~~~java
 byte[] eAcute = "\u00E9".getBytes(StandardCharsets.UTF_8);
-// Chọn một byte đầu: hợp lệ về chỉ số, nhưng không đủ để tạo văn bản UTF-8.
+// Taking only the first byte: index-valid, but incomplete for UTF-8 text.
 HttpRequest.BodyPublisher half =
         HttpRequest.BodyPublishers.ofByteArray(eAcute, 0, 1);
 ~~~
 
-Publisher này hợp lệ cho **dữ liệu nhị phân một byte `C3`**, nhưng nếu gắn header `text/plain; charset=UTF-8` thì byte body không tạo một chuỗi UTF-8 hoàn chỉnh. Phần giải mã bên nhận có thể thay bằng ký tự `U+FFFD` hoặc báo lỗi, tùy decoder/chính sách.
+This publisher is valid for **single-byte binary data `C3`**, but if paired with header `text/plain; charset=UTF-8`, the body bytes do not form a complete UTF-8 string. The receiver's decoder may substitute `U+FFFD` or fail, depending on the decoder and policy.
 
-**Quy tắc:** khi payload mang ý nghĩa văn bản, hãy xác định vùng theo ký tự trước rồi **mã hóa đúng đoạn cần gửi thành UTF-8**, hoặc tính byte offsets từ các phần đã được mã hóa hoàn chỉnh; không tự cắt giữa code points. Khi payload mang ý nghĩa binary, giữ nguyên bytes và chọn media type tương ứng.
+**Rule:** when the payload represents text, select the substring by characters first and then **encode the exact segment to send into UTF-8**, or calculate byte offsets from fully encoded segments; do not split mid-code point. When the payload represents binary data, preserve the raw bytes and choose the corresponding media type.
 
-## 4. HTTP request thật: gắn publisher vào HttpRequest
+## 4. Real HTTP Request: Attaching the Publisher to `HttpRequest`
 
-`ofByteArray` chỉ tạo nguồn body; để gửi, đặt nó vào builder của `HttpRequest`, rồi dùng `HttpClient.send` hoặc `sendAsync`.
+`ofByteArray` only creates the body source; to send it, pass it to the `HttpRequest` builder, then call `HttpClient.send` or `sendAsync`.
 
 ~~~java
-// Đoạn minh họa: cần imports, xử lý IOException/InterruptedException,
-// và URL là endpoint thực đã được ứng dụng cho phép gửi.
+// Illustrative snippet: requires imports, IOException/InterruptedException handling,
+// and the URL must be a real endpoint the application is authorized to call.
 byte[] payload = {65, 66, 67};
 
 HttpRequest request = HttpRequest.newBuilder()
@@ -217,14 +217,14 @@ HttpResponse<byte[]> response = client.send(
         request, HttpResponse.BodyHandlers.ofByteArray());
 ~~~
 
-Bốn điểm phải phân biệt:
+Four points to distinguish:
 
-- **`HttpRequest.BodyPublishers.ofByteArray(...)`** tạo **request body publisher** — dữ liệu được gửi đi.
-- **`HttpResponse.BodyHandlers.ofByteArray()`** tiêu thụ **response body** — dữ liệu nhận về. Tên tương tự nhưng chức năng ngược nhau.
-- `Content-Type` **không tự được xác định là `application/octet-stream` hay `text/plain` chỉ vì dùng `ofByteArray`**. Tầng ứng dụng chọn đúng media type theo giao thức.
-- `HttpResponse.statusCode()` cho biết kết quả HTTP; status 4xx/5xx vẫn có thể là một response hoàn chỉnh và phải được kiểm tra theo nghiệp vụ.
+- **`HttpRequest.BodyPublishers.ofByteArray(...)`** creates the **request body publisher** — outbound data.
+- **`HttpResponse.BodyHandlers.ofByteArray()`** consumes the **response body** — inbound data. Similar names, opposite directions.
+- `Content-Type` **is not automatically set to `application/octet-stream` or `text/plain` just by using `ofByteArray`**. The application layer selects the proper media type per protocol.
+- `HttpResponse.statusCode()` reports the HTTP result; 4xx/5xx statuses can still be complete responses and must be checked per business logic.
 
-Dùng `sendAsync` nếu không muốn chặn luồng gửi:
+Use `sendAsync` if you do not want to block the calling thread:
 
 ~~~java
 CompletableFuture<HttpResponse<byte[]>> future = client.sendAsync(
@@ -239,16 +239,16 @@ CompletableFuture<byte[]> received = future.thenApply(response -> {
 });
 ~~~
 
-Đây là **đoạn minh họa**, giả định `client`, `request` có sẵn và các imports phù hợp. `sendAsync` trả future; dùng `thenApply` để biến đổi khi hoàn tất. Không gọi `join()` ngay trong event loop nếu mục tiêu là không chặn luồng hiện tại. `ofByteArray` dùng được cho cả đồng bộ và bất đồng bộ.
+This is an **illustrative snippet**, assuming `client`, `request`, and appropriate imports are present. `sendAsync` returns a future; use `thenApply` to transform upon completion. Do not call `join()` directly on an event loop if the goal is non-blocking execution. `ofByteArray` works for both synchronous and asynchronous calls.
 
-## 5. Tính ổn định của `byte[]` trước và trong khi gửi
+## 5. Stability of `byte[]` Before and During Sending
 
-Mảng `byte[]` là đối tượng **mutable**. Khi publisher đã được tạo, một số bước phát dữ liệu có thể diễn ra về sau (đặc biệt với `sendAsync`), và request có thể được subscribe lại khi implementation cần gửi lại nội dung. Không nên giả định việc gọi factory luôn tạo một **bản chụp bất biến của toàn bộ mảng ngay tại thời điểm tạo**: Javadoc `ofByteArray` chỉ mô tả nguồn dữ liệu và phạm vi byte, không cam kết cơ chế sao chép tại thời điểm đó.
+A `byte[]` array is a **mutable** object. Once a publisher is created, emission steps may occur later (especially with `sendAsync`), and the request may be re-subscribed if the implementation needs to resend content. Do not assume that calling the factory always creates an **immutable snapshot of the entire array at creation time**: the `ofByteArray` Javadoc only describes the data source and byte range, without guaranteeing a copy mechanism at that moment.
 
-**Chính sách an toàn:** hoặc không chỉnh sửa mảng nguồn trong suốt thời gian publisher có thể dùng nó, hoặc chủ động **sao chép phạm vi cần gửi** trước khi tạo publisher.
+**Safety policy:** either do not modify the source array for the entire period the publisher may use it, or proactively **copy the range to send** before creating the publisher.
 
 ~~~java
-// Đoạn minh họa: đầu vào đã được kiểm soát đúng phạm vi.
+// Illustrative snippet: inputs already range-validated.
 byte[] source = {10, 20, 30, 40, 50};
 int offset = 1;
 int length = 3;
@@ -261,37 +261,37 @@ HttpRequest.BodyPublisher publisher =
         HttpRequest.BodyPublishers.ofByteArray(stableBytes);
 ~~~
 
-Kết quả `stableBytes` là ba byte `20, 30, 40`. Đây là **bản sao do mã ứng dụng chủ động tạo**. Bạn có thể sửa `source` sau đó mà không ảnh hưởng tới `stableBytes`. Tuy nhiên cũng không sửa `stableBytes` trong lúc publisher còn có thể sử dụng nó.
+The result `stableBytes` holds the three bytes `20, 30, 40`. This is a **copy proactively made by application code**. You can modify `source` afterward without affecting `stableBytes`. However, do not modify `stableBytes` either while the publisher might still use it.
 
-Cẩn thận: `Arrays.copyOfRange` **có thể đệm byte 0** nếu end index vượt quá chiều dài mảng. Vì vậy kiểm tra `Objects.checkFromIndexSize` **trước khi copy**, chứ không dùng `copyOfRange` để «tự sửa» phạm vi sai. `Objects.checkFromIndexSize` có sẵn trong Java 11.
+Careful: `Arrays.copyOfRange` **can pad with zero bytes** if the end index exceeds the array length. Therefore, validate with `Objects.checkFromIndexSize` **before copying**, rather than using `copyOfRange` to "auto-fix" an invalid range. `Objects.checkFromIndexSize` is available in Java 11.
 
-### 5.1. Sao chép có chi phí; chọn phương án phù hợp
+### 5.1. Copying Has a Cost; Choose the Right Option
 
-| Dữ liệu cần gửi | Publisher phù hợp | Ghi chú |
+| Data to send | Suitable publisher | Notes |
 | --- | --- | --- |
-| Mảng nhỏ, đã mã hóa đúng và không bị thay đổi | `ofByteArray(bytes)` | Dễ dùng, biết trước độ dài. |
-| Một phần mảng lớn, nguồn ổn định | `ofByteArray(bytes, offset, length)` | Không cần tự cắt ra mảng con chỉ để chỉ định phạm vi. |
-| Vùng dữ liệu có thể bị luồng khác thay đổi | `ofByteArray(Arrays.copyOfRange(...))` sau khi xác minh phạm vi | Snapshot dữ liệu ứng dụng; đổi lấy chi phí sao chép. |
-| `String` cần mã hóa theo charset | `ofString(text, StandardCharsets.UTF_8)` | Tránh tự tính phạm vi byte nếu không cần. |
-| File lớn, không muốn tự tải toàn bộ vào RAM | `ofFile(path)` hoặc `ofInputStream(supplier)` | Phải xử lý vòng đời dữ liệu và việc request được gửi lại theo hợp đồng. |
-| Nhiều đoạn mảng tạo thành một body | `ofByteArrays(Iterable<byte[]>)` | Tên **số nhiều**, có hợp đồng khác `ofByteArray`. |
+| Small array, properly encoded and unmodified | `ofByteArray(bytes)` | Simple to use, length known in advance. |
+| Slice of a large array, stable source | `ofByteArray(bytes, offset, length)` | No need to allocate a subarray just to specify a range. |
+| Region that other threads might mutate | `ofByteArray(Arrays.copyOfRange(...))` after range validation | Application data snapshot; trades off copy cost. |
+| `String` needing charset encoding | `ofString(text, StandardCharsets.UTF_8)` | Avoids manual byte range calculation when unnecessary. |
+| Large file, do not want to load all into RAM | `ofFile(path)` or `ofInputStream(supplier)` | Must manage data lifecycle and resend behavior per contract. |
+| Multiple array segments forming one body | `ofByteArrays(Iterable<byte[]>)` | **Plural** name, different contract from `ofByteArray`. |
 
-`ofByteArray` thích hợp với payload nhỏ/vừa đã nằm trong RAM. Đừng mặc định đây là kỹ thuật *zero-copy*: implementation có quyền tạo `ByteBuffer` và copy dữ liệu khi phát để đáp ứng hợp đồng của HTTP Client; performance cần đo và đánh giá theo ứng dụng cụ thể.
+`ofByteArray` fits small/medium payloads already in RAM. Do not assume it is *zero-copy*: the implementation is free to create `ByteBuffer`s and copy data while emitting to satisfy the HTTP Client contract; performance must be measured and evaluated per specific application.
 
-## 6. Chương trình Java 11 chạy được: kiểm thử phạm vi mảng qua HTTP
+## 6. Runnable Java 11 Program: Testing Array Ranges Over HTTP
 
-Chương trình **ByteArrayRangeDemo.java** khởi chạy một HTTP server nội bộ trên `127.0.0.1` với cổng động. Server nhận request body **dưới dạng bytes nguyên vẹn**, ghi nhận `Content-Type` và echo bytes về client. Nhờ vậy các phép kiểm chứng dựa trên **bytes mà server thực sự nhận**, không chỉ dựa trên `contentLength()` của publisher.
+The program **ByteArrayRangeDemo.java** starts a local HTTP server on `127.0.0.1` using an ephemeral port. The server receives the request body **as intact raw bytes**, records `Content-Type`, and echoes the bytes back to the client. Thus, verification relies on the **bytes the server actually received**, not just the publisher's `contentLength()`.
 
-Các nhóm kiểm thử:
+Test cases:
 
-1. Gửi toàn bộ mảng có `NUL` và byte `FF`, nhận đúng từng byte.
-2. Chọn đoạn bytes UTF-8 chứa tiếng Việt và ký tự bổ sung; loại bỏ tiền tố/hậu tố.
-3. Chọn dải `[1, 4)` trong mảng dữ liệu ASCII có hai byte đệm ngoài phạm vi.
-4. Chọn phạm vi rỗng tại `offset == buf.length`.
-5. Sao chép phòng vệ trước khi gửi và thay đổi mảng nguồn ban đầu.
-6. Xác nhận `IndexOutOfBoundsException` với offset/length không hợp lệ.
+1. Send a full array containing `NUL` and byte `FF`, receiving exact bytes back.
+2. Select a UTF-8 byte slice containing Vietnamese and a supplementary character; exclude prefix/suffix.
+3. Select range `[1, 4)` in an ASCII data array with two out-of-range padding bytes.
+4. Select an empty range at `offset == buf.length`.
+5. Make a defensive copy before sending and mutate the original source array.
+6. Verify `IndexOutOfBoundsException` on invalid offsets/lengths.
 
-Tạo file **ByteArrayRangeDemo.java**:
+Create the file **ByteArrayRangeDemo.java**:
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -464,16 +464,16 @@ public class ByteArrayRangeDemo {
 }
 ~~~
 
-### Chạy trên Java 11
+### Running on Java 11
 
-Cần JDK 11 (hoặc JDK mới có hỗ trợ target 11) để biên dịch. Server test dùng module `jdk.httpserver` đi kèm JDK; **ứng dụng chỉ sử dụng `HttpClient` thật không cần import module server này**.
+Requires JDK 11 (or a newer JDK supporting target 11) to compile. The test server uses the `jdk.httpserver` module bundled with the JDK; **applications that only use the real `HttpClient` do not need to import this server module**.
 
 ~~~bash
 javac --release 11 --add-modules jdk.httpserver -encoding UTF-8 ByteArrayRangeDemo.java
 java --add-modules jdk.httpserver -cp . ByteArrayRangeDemo
 ~~~
 
-**Đầu ra chính xác khi các điều kiện thành công:**
+**Exact output when all checks succeed:**
 
 ~~~text
 PASS full byte array
@@ -485,143 +485,143 @@ PASS invalid ranges rejected
 ALL BYTE ARRAY RANGE TESTS PASSED
 ~~~
 
-### Giải thích vì sao bài test này đáng tin
+### Why This Test Is Reliable
 
-- Server dùng cổng tự cấp (`port 0`) trên loopback, nên không gọi API ngoài Internet và giảm xung đột cổng.
-- Server đọc body bằng `InputStream.readAllBytes()` trong JDK 11 và trả về **đúng bytes đã nhận**; client kiểm `Arrays.equals` nên bắt được cả các byte `0x00` và `0xFF`.
-- Client kiểm `BodyPublisher.contentLength()` bằng **số bytes** thật, không dùng `String.length()` cho văn bản UTF-8.
-- Với phạm vi UTF-8, tiền tố/hậu tố chỉ dùng để minh họa loại bỏ dữ liệu không nằm trong range; chuỗi được gửi vẫn giữ tiếng Việt và ký tự bổ sung.
-- Với phạm vi rỗng, server không cần phát response body; test xác minh upload thực sự có 0 byte.
-- Với snapshot, chính mã ứng dụng `Arrays.copyOf` giữ dữ liệu độc lập với mảng `mutable`. Test **không** dựa vào một giả định không được Javadoc cam kết về thời điểm copy nội bộ của publisher.
-- Mỗi phạm vi sai được kiểm tại lúc tạo publisher; phép thử không che giấu lỗi bằng cách gửi một đoạn khác.
-- Bộ test sử dụng `check` ném `AssertionError` khi thất bại, không phụ thuộc tùy chọn `-ea` của Java.
+- The server binds an OS-assigned port (`port 0`) on loopback, avoiding external Internet calls and port conflicts.
+- The server reads the body with `InputStream.readAllBytes()` in JDK 11 and returns the **exact bytes received**; the client checks `Arrays.equals`, catching `0x00` and `0xFF` bytes as well.
+- The client verifies `BodyPublisher.contentLength()` against the **actual byte count**, not `String.length()` for UTF-8 text.
+- For the UTF-8 range, prefix/suffix only demonstrate excluding out-of-range data; the sent string still preserves Vietnamese accents and supplementary characters.
+- For the empty range, the server sends no response body; the test verifies the upload actually had 0 bytes.
+- For the snapshot, the application code itself calls `Arrays.copyOf` to keep data independent of the `mutable` array. The test **does not** rely on any assumption not guaranteed by Javadoc regarding when the publisher copies internally.
+- Every invalid range is tested at publisher creation time; the test does not mask failures by sending a different slice.
+- The test suite uses `check`, throwing `AssertionError` on failure without relying on Java's `-ea` flag.
 
-`HttpClient.send(...)` trong ví dụ là đồng bộ để stdout ổn định và bài tập tập trung đúng vào **request body publisher**. Khi chuyển thành `sendAsync(...)`, các quy tắc về phạm vi và payload không đổi; phải đồng thời quản lý lỗi, timeout và vòng đời request theo ứng dụng.
+`HttpClient.send(...)` in the example is synchronous so stdout is deterministic and the exercise stays focused on the **request body publisher**. When switching to `sendAsync(...)`, the range and payload rules remain unchanged; you must also manage errors, timeouts, and request lifecycle per application requirements.
 
-## 7. Những lỗi thường gặp trong sản phẩm
+## 7. Common Mistakes in Production
 
-### 7.1. Nhầm end index với length
+### 7.1. Confusing End Index with Length
 
 ~~~java
 int start = 4;
 int endExclusive = 9;
 
-// Sai mục tiêu: 9 duoc hieu la 9 byte, khong phai end index.
+// Wrong intent: 9 is interpreted as 9 bytes, not the end index.
 HttpRequest.BodyPublisher wrong =
         HttpRequest.BodyPublishers.ofByteArray(buffer, start, 9);
 
-// Dung: so byte = endExclusive - start.
+// Right: byte count = endExclusive - start.
 HttpRequest.BodyPublisher right =
         HttpRequest.BodyPublishers.ofByteArray(
                 buffer, start, endExclusive - start);
 ~~~
 
-**Đây là đoạn minh họa** (cần có `buffer` đủ lớn), không phải một chương trình độc lập. Lỗi này có thể khiến request gửi dư payload hoặc ném `IndexOutOfBoundsException`.
+**This is an illustrative snippet** (requires a sufficiently large `buffer`), not a standalone program. This mistake can cause the request to send extra payload bytes or throw `IndexOutOfBoundsException`.
 
-### 7.2. Sử dụng `String.length()` làm byte count
+### 7.2. Using `String.length()` as a Byte Count
 
 ~~~java
 String text = "Ti\u1EBFng Vi\u1EC7t";
 byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
 
-// Sai: do dai String la UTF-16 code units, khong phai byte UTF-8.
+// Wrong: String length is UTF-16 code units, not UTF-8 bytes.
 int wrongLength = text.length();
 
-// Dung:
+// Right:
 int byteLength = utf8.length;
 HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.ofByteArray(utf8, 0, byteLength);
 ~~~
 
-Nếu cần gửi nguyên một văn bản, `BodyPublishers.ofString(text, UTF_8)` thường rõ mục đích hơn. Nếu cần gửi dữ liệu byte đã có sẵn, `ofByteArray` là lựa chọn phù hợp.
+If you need to send an entire string, `BodyPublishers.ofString(text, UTF_8)` is usually clearer in intent. If you need to send pre-existing byte data, `ofByteArray` is the right choice.
 
-### 7.3. Quên bảo vệ dữ liệu mutable
+### 7.3. Forgetting to Protect Mutable Data
 
-Mã khác có thể tái sử dụng mảng chứa request body trước khi publisher hoàn tất; khi ấy payload có nguy cơ không còn nhất quán. Chọn bản copy nếu cần snapshot, rồi giữ bản copy không bị sửa trong thời gian gửi. Không xem việc thay đổi `byte[]` sau khi tạo publisher là cách hợp lệ để «cập nhật request đang chờ».
+Other code might reuse the array holding the request body before the publisher finishes; in that case the payload risks becoming inconsistent. Take a copy if a snapshot is needed, and keep that copy unmodified during transmission. Do not treat mutating `byte[]` after creating a publisher as a valid way to "update a pending request".
 
-### 7.4. Gửi kiểu nội dung sai
+### 7.4. Sending the Wrong Content Type
 
-`ofByteArray` không biết dữ liệu là JSON, text, ảnh hay binary. Chọn `Content-Type` đúng theo giao thức như `application/octet-stream` cho binary, `text/plain; charset=UTF-8` cho văn bản UTF-8 hoặc `application/json` nếu bytes thực sự là JSON được mã hóa đúng. **Chỉ thay header không biến bytes bất kỳ thành JSON hợp lệ**.
+`ofByteArray` does not know whether the data is JSON, text, an image, or binary. Choose the proper `Content-Type` per protocol, such as `application/octet-stream` for binary, `text/plain; charset=UTF-8` for UTF-8 text, or `application/json` if the bytes are actually properly encoded JSON. **Merely changing the header does not turn arbitrary bytes into valid JSON**.
 
-### 7.5. Tưởng request body publisher đã gửi request
+### 7.5. Assuming the Request Body Publisher Already Sent the Request
 
 ~~~java
 HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.ofByteArray(payload);
 ~~~
 
-Dòng này chỉ tạo **nguồn body**, chưa thực hiện I/O HTTP. Phải tạo `HttpRequest` có method/URL và gọi `HttpClient.send(...)` hoặc `sendAsync(...)`. Phân biệt thêm `BodyHandlers.ofByteArray()` dành cho **đọc response body**.
+This line only creates the **body source**; it performs no HTTP I/O. You must build an `HttpRequest` with method/URL and call `HttpClient.send(...)` or `sendAsync(...)`. Also distinguish `BodyHandlers.ofByteArray()`, which is for **reading the response body**.
 
-### 7.6. Gửi mảng quá lớn mà không xét bộ nhớ
+### 7.6. Sending Overly Large Arrays Without Considering Memory
 
-`ofByteArray` làm việc với mảng `byte[]` đã ở trong RAM. Mảng có thể chiếm lượng bộ nhớ lớn, và publisher/HTTP Client có thể tạo thêm vùng đệm; không nên mặc định không có copy. Với file lớn hoặc payload stream, xem xét `BodyPublishers.ofFile` / `ofInputStream` và viết test cho việc tái gửi, giải phóng tài nguyên và xử lý lỗi. Chọn API theo tính chất dữ liệu, không dựa duy nhất vào tốc độ trên một bài microbenchmark.
+`ofByteArray` operates on a `byte[]` array already in RAM. Large arrays can consume significant memory, and the publisher/HTTP Client may allocate additional buffers; do not assume zero-copy. For large files or streaming payloads, consider `BodyPublishers.ofFile` / `ofInputStream` and write tests for resending, resource cleanup, and error handling. Choose the API based on data characteristics, not solely on speed in a microbenchmark.
 
-### 7.7. Giả định một mask header mạng cụ thể
+### 7.7. Assuming a Specific Wire Header Format
 
-`contentLength()` cho biết số byte source chuẩn bị phát; nhưng trên HTTP/2 cách đóng khung dữ liệu khác HTTP/1.1. Đừng test thành công chỉ bằng sự có mặt của một `Content-Length` header ở mọi transport. So sánh **byte phía server nhận** và hành vi HTTP thực tế quan trọng hơn.
+`contentLength()` reports how many bytes the source intends to emit; however, on HTTP/2 data framing differs from HTTP/1.1. Do not test success solely by checking for a `Content-Length` header across every transport. Comparing **bytes received on the server side** and actual HTTP behavior matters more.
 
-## 8. Câu hỏi tự đánh giá
+## 8. Self-Assessment Questions
 
-**Câu 1.** Mảng có 5 phần tử, `ofByteArray(buf, 1, 3)` gửi những phần tử nào?
+**Question 1.** For a 5-element array, which elements does `ofByteArray(buf, 1, 3)` send?
 
-**Đáp án:** `buf[1]`, `buf[2]`, `buf[3]`. `length = 3` là số bytes cần lấy, không phải end index.
+**Answer:** `buf[1]`, `buf[2]`, `buf[3]`. `length = 3` is the number of bytes to take, not the end index.
 
-**Câu 2.** Muốn gửi phạm vi index `[3, 8)`, phải truyền `offset` và `length` bao nhiêu?
+**Question 2.** To send the index range `[3, 8)`, what `offset` and `length` must be passed?
 
-**Đáp án:** `offset = 3` và `length = 5`, với điều kiện mảng đủ lớn.
+**Answer:** `offset = 3` and `length = 5`, provided the array is large enough.
 
-**Câu 3.** `ofByteArray(buf, buf.length, 0)` có hợp lệ không?
+**Question 3.** Is `ofByteArray(buf, buf.length, 0)` valid?
 
-**Đáp án:** Có. Đây là phạm vi rỗng hợp lệ ngay sau phần tử cuối; `contentLength() == 0`.
+**Answer:** Yes. It is a valid empty range right after the last element; `contentLength() == 0`.
 
-**Câu 4.** `ofByteArray(buf, -1, 2)` gây gì?
+**Question 4.** What does `ofByteArray(buf, -1, 2)` cause?
 
-**Đáp án:** `IndexOutOfBoundsException` vì offset âm.
+**Answer:** `IndexOutOfBoundsException` because the offset is negative.
 
-**Câu 5.** Tại sao `ofByteArray("Tiếng Việt".getBytes(UTF_8), 0, "Tiếng Việt".length())` không phải cách chắc chắn để gửi toàn bộ văn bản?
+**Question 5.** Why is `ofByteArray("Tiếng Việt".getBytes(UTF_8), 0, "Tiếng Việt".length())` not a reliable way to send the entire text?
 
-**Đáp án:** `String.length()` đếm UTF-16 code units, không phải bytes UTF-8. Dùng `byteArray.length` sau khi mã hóa, hoặc `BodyPublishers.ofString(text, UTF_8)`.
+**Answer:** `String.length()` counts UTF-16 code units, not UTF-8 bytes. Use `byteArray.length` after encoding, or `BodyPublishers.ofString(text, UTF_8)`.
 
-**Câu 6.** Một byte `0xFF` trong mảng Java được hiển thị thành số âm. HTTP Client có chuyển nó thành ký tự hay xóa đi không?
+**Question 6.** A `0xFF` byte in a Java array prints as a negative number. Does the HTTP Client turn it into a character or drop it?
 
-**Đáp án:** Không. `byte` của Java mang dấu nhưng `0xFF` vẫn là octet có cùng bit pattern khi phát dữ liệu binary.
+**Answer:** No. Java's `byte` is signed, but `0xFF` remains an octet with the same bit pattern when transmitting binary data.
 
-**Câu 7.** Vì sao nên dùng `Arrays.copyOfRange` trong một số trường hợp?
+**Question 7.** Why should `Arrays.copyOfRange` be used in certain cases?
 
-**Đáp án:** Để tạo snapshot byte độc lập với mảng nguồn mutable khi các luồng khác có thể chỉnh sửa nguồn trước/đang gửi. Cần xác minh offset/length trước, và không sửa snapshot trong lúc publisher sử dụng.
+**Answer:** To create a byte snapshot independent of a mutable source array when other threads may mutate the source before/during sending. You must validate offset/length first, and avoid mutating the snapshot while the publisher uses it.
 
-**Câu 8.** `BodyPublishers.ofByteArray` và `BodyHandlers.ofByteArray` khác nhau như thế nào?
+**Question 8.** How do `BodyPublishers.ofByteArray` and `BodyHandlers.ofByteArray` differ?
 
-**Đáp án:** `BodyPublishers` cung cấp bytes **gửi đi trong request**; `BodyHandlers` thu bytes **nhận về trong response**.
+**Answer:** `BodyPublishers` supplies bytes **sent outbound in the request**; `BodyHandlers` collects bytes **received inbound in the response**.
 
-**Câu 9.** Nếu cắt một ký tự UTF-8 hai byte chỉ lấy byte đầu, lời gọi `ofByteArray` có tự ném lỗi «UTF-8 không hợp lệ» không?
+**Question 9.** If you slice a two-byte UTF-8 character to take only the first byte, does `ofByteArray` throw an "invalid UTF-8" error?
 
-**Đáp án:** Không. Về API, đây là byte range hợp lệ nếu chỉ số nằm trong mảng; việc giải mã thành text ở phía nhận mới có thể lỗi hoặc thay thế ký tự.
+**Answer:** No. At the API level, it is a valid byte range if indices are within bounds; decoding into text on the receiving side is where an error or character replacement can occur.
 
-**Câu 10.** `BodyPublisher.contentLength()` cho range dài 3 trả về gì?
+**Question 10.** What does `BodyPublisher.contentLength()` return for a range of length 3?
 
-**Đáp án:** `3L` về mặt kiểu `long`: số bytes body, không phải số bytes của cả mảng nguồn.
+**Answer:** `3L` as a `long`: the number of body bytes, not the byte count of the entire source array.
 
-## 9. Checklist hoàn thành
+## 9. Completion Checklist
 
-- [ ] Dùng đúng overload `ofByteArray(byte[])` hoặc `ofByteArray(byte[], offset, length)`.
-- [ ] Tính phạm vi theo **bytes**, với `length = endExclusive - start`.
-- [ ] Kiểm `offset >= 0` và `0 <= length <= buf.length - offset` (sau khi xác minh offset nằm trong mảng).
-- [ ] Phân biệt phạm vi rỗng và phạm vi out-of-bounds.
-- [ ] Hiểu `BodyPublisher.contentLength()` không phải số ký tự Java, và không dùng sai `Content-Length` header.
-- [ ] Chỉ định `Content-Type` theo kiểu payload và kiểm body phía server nhận.
-- [ ] Kiểm thử payload NUL, byte cao `FF`, UTF-8 tiếng Việt và supplementary code point.
-- [ ] Không thay đổi mảng nguồn đang được dùng cho request; sao chép phạm vi nếu cần snapshot.
-- [ ] Biết lúc nào nên chuyển sang `ofString`, `ofFile` hoặc `ofInputStream`.
-- [ ] Biên dịch được ví dụ bằng `javac --release 11` và chạy đủ 6 nhóm PASS.
-- [ ] Phân biệt rõ **request publisher** và **response body handler**.
+- [ ] Correctly use the `ofByteArray(byte[])` or `ofByteArray(byte[], offset, length)` overload.
+- [ ] Compute ranges in **bytes**, with `length = endExclusive - start`.
+- [ ] Check `offset >= 0` and `0 <= length <= buf.length - offset` (after verifying offset is within array bounds).
+- [ ] Distinguish empty ranges from out-of-bounds ranges.
+- [ ] Understand `BodyPublisher.contentLength()` is not the Java character count, and do not misuse the `Content-Length` header.
+- [ ] Specify `Content-Type` per payload type and verify the body received on the server side.
+- [ ] Test payloads with NUL, high byte `FF`, UTF-8 Vietnamese, and supplementary code points.
+- [ ] Do not mutate a source array currently used by a request; copy the range if a snapshot is needed.
+- [ ] Know when to switch to `ofString`, `ofFile`, or `ofInputStream`.
+- [ ] Compile the example using `javac --release 11` and run all 6 PASS groups.
+- [ ] Clearly distinguish **request publisher** and **response body handler**.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-1. [Java SE 11 — HttpRequest.BodyPublishers: ofByteArray và overload offset/length](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html)
-2. [Java SE 11 — HttpRequest.BodyPublisher: Flow.Publisher và contentLength](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html)
-3. [Java SE 11 — HttpRequest.Builder: POST và header](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html)
-4. [Java SE 11 — HttpClient: send và sendAsync](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
-5. [Java SE 11 — HttpResponse.BodyHandlers: ofByteArray cho dữ liệu nhận](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)
+1. [Java SE 11 — HttpRequest.BodyPublishers: ofByteArray and offset/length overload](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html)
+2. [Java SE 11 — HttpRequest.BodyPublisher: Flow.Publisher and contentLength](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html)
+3. [Java SE 11 — HttpRequest.Builder: POST and headers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html)
+4. [Java SE 11 — HttpClient: send and sendAsync](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
+5. [Java SE 11 — HttpResponse.BodyHandlers: ofByteArray for received data](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)
 6. [Java SE 11 — java.util.Arrays: copyOfRange](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/Arrays.html)
-7. [Java SE 26 — HttpRequest.BodyPublishers, đối chiếu các overload vẫn được hỗ trợ](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html)
+7. [Java SE 26 — HttpRequest.BodyPublishers, verifying overloads remain supported](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html)

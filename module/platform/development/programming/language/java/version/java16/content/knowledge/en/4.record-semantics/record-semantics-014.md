@@ -1,16 +1,16 @@
-# Tùy biến toString để che dữ liệu và tránh coi kết quả là định dạng lưu trữ
+# Customizing `toString` to Redact Data and Avoid Treating Output as a Storage Format
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Ngữ nghĩa record  
-**Áp dụng:** Java 16 trở lên, bao gồm Java hiện đại.
+**Chapter:** Record Semantics  
+**Applies to:** Java 16 and later, including modern Java.
 
-Record tự sinh phương thức `toString()` để tạo biểu diễn dạng văn bản từ tên record, tên component và giá trị của chúng. Điều này tiện cho debug, nhưng cũng có thể vô tình đưa mật khẩu, access token, thông tin thanh toán hoặc dữ liệu riêng tư vào log.
+Records auto-generate a `toString()` method to produce a textual representation from the record name, component names, and their values. This is convenient for debugging, yet can accidentally put passwords, access tokens, payment details, or private data into logs.
 
-Record cho phép ghi đè `toString()` để kiểm soát thông tin hiển thị, ví dụ che component nhạy cảm. Tuy nhiên, chuỗi trả về chỉ nên được xem là **biểu diễn phục vụ con người đọc**. Không dùng nó làm định dạng lưu trữ, giao thức trao đổi, JSON, khóa cache hoặc chuỗi để parse ngược thành object. Nếu cần dữ liệu có cấu trúc và hợp đồng ổn định, hãy dùng serializer hoặc DTO/schema được thiết kế riêng.
+Records allow overriding `toString()` to control displayed information, such as masking sensitive components. However, the returned string should only be regarded as a **human-readable representation**. Never use it as a storage format, interchange protocol, JSON, cache key, or string to parse back into an object. When structured data with a stable contract is needed, use a dedicated serializer or DTO/schema.
 
-## 1. toString mặc định của record hiển thị component
+## 1. A Record's Default `toString` Displays Components
 
-Xét record:
+Consider the record:
 
 ```java
 record LoginRequest(String username, String password) {}
@@ -21,23 +21,23 @@ LoginRequest request =
 System.out.println(request);
 ```
 
-Biểu diễn mặc định của record được tạo từ tên record cùng tên và biểu diễn văn bản của các component. Vì vậy output có thể chứa cả password. Nếu object được ghi vào log khi xử lý lỗi, debug hoặc theo dõi request, dữ liệu nhạy cảm có thể xuất hiện ở nơi nhiều người hoặc hệ thống khác có quyền truy cập.
+A record's default representation is built from the record name along with component names and textual representations. Hence output can include the password. If the object is logged during error handling, debugging, or request tracing, sensitive data may appear in places accessible to many people or external systems.
 
-Đây không phải lỗi của compiler: record đang thể hiện các component của nó như thiết kế. Trách nhiệm của ứng dụng là xác định component nào được phép xuất hiện trong biểu diễn dành cho log hoặc debug.
+This is not a compiler bug: the record is displaying its components as designed. It is the application's responsibility to decide which components are allowed to appear in representations meant for logging or debugging.
 
-Những component cần xem xét kỹ gồm:
+Components requiring careful review include:
 
-- Password, access token, refresh token, API key, secret.
-- Cookie phiên, authorization header, mã xác thực dùng một lần.
-- Số thẻ, thông tin tài khoản hoặc dữ liệu thanh toán.
-- Thông tin cá nhân, địa chỉ, email hoặc dữ liệu định danh mà log không cần giữ.
-- Nội dung request/response có thể chứa bí mật hoặc dữ liệu do người dùng cung cấp.
+- Passwords, access tokens, refresh tokens, API keys, secrets.
+- Session cookies, authorization headers, one-time verification codes.
+- Card numbers, bank account details, or payment data.
+- Personal information, addresses, emails, or identifying data that logs need not retain.
+- Request/response bodies that may contain secrets or user-supplied data.
 
-Không giả định component lồng nhau đã tự che dữ liệu. Khi biểu diễn record gọi `toString()` của một component khác, component đó có thể in toàn bộ trạng thái nếu không có quy tắc redaction riêng.
+Do not assume nested components automatically mask their own data. When a record's representation calls `toString()` on another component, that component can print its full state unless it has its own redaction rules.
 
-## 2. Ghi đè toString để che component nhạy cảm
+## 2. Overriding `toString` to Mask Sensitive Components
 
-Có thể ghi đè `toString()` trong thân record và chỉ đưa các trường được phép hiển thị vào chuỗi:
+You can override `toString()` in the record body and include only fields permitted for display:
 
 ```java
 record LoginRequest(String username, String password) {
@@ -55,23 +55,23 @@ System.out.println(request);
 // LoginRequest[username=linh, password=<redacted>]
 ```
 
-Phương thức này chỉ thay đổi biểu diễn văn bản. Component `password` vẫn lưu giá trị ban đầu; accessor `password()` vẫn trả về giá trị đó; `equals` và `hashCode` mặc định vẫn dựa trên component gốc.
+This method changes only the textual representation. The `password` component still stores the original value; the `password()` accessor still returns that value; default `equals` and `hashCode` still operate on the original component.
 
-Vì thế:
+Consequently:
 
 ```java
 LoginRequest first = new LoginRequest("linh", "secret-A");
 LoginRequest second = new LoginRequest("linh", "secret-B");
 
-System.out.println(first); // Cả hai đều có thể hiển thị password=<redacted>
+System.out.println(first); // Both may display password=<redacted>
 System.out.println(first.equals(second)); // false
 ```
 
-Hai record có biểu diễn đã che giống phần password nhưng vẫn khác nhau theo giá trị vì password thực tế khác nhau. Đây là điều mong muốn: che dữ liệu khi hiển thị không được làm thay đổi ngữ nghĩa của object.
+Two records have identical masked password displays yet still differ by value because their actual passwords differ. This is desirable: masking data during display must not alter object semantics.
 
-## 3. Che toàn bộ bí mật hoặc chỉ hiển thị một phần đã được cho phép
+## 3. Mask Secrets Completely or Show Only an Approved Portion
 
-Đối với token, password và secret, lựa chọn an toàn thường là không hiển thị bất kỳ phần nào:
+For tokens, passwords, and secrets, the safe choice is usually displaying no part at all:
 
 ```java
 record ApiCredential(
@@ -88,7 +88,7 @@ record ApiCredential(
 }
 ```
 
-Với một mã định danh cần hỗ trợ đối chiếu, chỉ hiển thị một phần cuối khi chính sách bảo mật cho phép:
+For an identifier needed to support reconciliation, display only a trailing portion when security policy permits:
 
 ```java
 record PaymentReference(String merchant, String accountNumber) {
@@ -105,11 +105,11 @@ record PaymentReference(String merchant, String accountNumber) {
 }
 ```
 
-Không tự suy đoán rằng bốn ký tự cuối luôn an toàn. Chính sách có thể yêu cầu che toàn bộ giá trị, hoặc chỉ cho phép hiển thị phần cuối trong một số ngữ cảnh. Hãy kiểm tra cả nguy cơ nhận dạng lại khi kết hợp nhiều trường.
+Do not assume the last four characters are always safe. Policy may require full masking, or permit showing trailing characters only in certain contexts. Also check re-identification risks when combining multiple fields.
 
-## 4. toString không thay đổi accessor, equals hoặc hashCode
+## 4. `toString` Does Not Change Accessors, `equals`, or `hashCode`
 
-Ghi đè `toString()` chỉ kiểm soát biểu diễn văn bản. Nó không phải cách thay đổi dữ liệu được lưu và cũng không thay đổi hợp đồng equality của record.
+Overriding `toString()` only controls textual representation. It is not a way to alter stored data, nor does it change the record's equality contract.
 
 ```java
 record ApiCredential(String clientId, String accessToken) {
@@ -124,24 +124,24 @@ ApiCredential credential =
     new ApiCredential("client-7", "token-secret");
 
 System.out.println(credential.accessToken()); // token-secret
-System.out.println(credential);               // accessToken đã che
+System.out.println(credential);               // accessToken masked
 ```
 
-Các điểm cần phân biệt:
+Points to distinguish:
 
-| Thành phần | Vai trò | Ghi đè toString có thay đổi không? |
+| Element | Role | Does overriding `toString` change it? |
 | --- | --- | --- |
-| Record component | Giá trị được lưu trong instance | Không |
-| Accessor | Đọc giá trị component | Không |
-| `equals()` | So sánh giá trị theo hợp đồng equality | Không |
-| `hashCode()` | Tạo mã băm nhất quán với equality | Không |
-| `toString()` | Biểu diễn văn bản để đọc/debug | Có |
+| Record component | Value stored in instance | No |
+| Accessor | Reads component value | No |
+| `equals()` | Compares values per equality contract | No |
+| `hashCode()` | Computes hash code consistent with equality | No |
+| `toString()` | Textual representation for reading/debugging | Yes |
 
-Không ghi đè accessor để che password hoặc token. Accessor là cách đọc component theo hợp đồng của record; trả về giá trị đã che có thể phá copy invariant và làm mã nghiệp vụ không đọc được giá trị cần dùng. Redaction thuộc về biểu diễn hiển thị hoặc logging.
+Do not override an accessor to mask passwords or tokens. Accessors exist to read components per the record contract; returning masked values can break the copy invariant and prevent business code from reading needed values. Redaction belongs in display or logging representations.
 
-## 5. Không dùng kết quả toString làm định dạng lưu trữ
+## 5. Do Not Use `toString` Output as a Storage Format
 
-Một lỗi thiết kế thường gặp là lưu trực tiếp kết quả `toString()` rồi cố parse lại:
+A common design mistake is saving `toString()` output directly and trying to parse it back later:
 
 ```java
 record UserProfile(String name, int age) {}
@@ -149,34 +149,34 @@ record UserProfile(String name, int age) {}
 UserProfile user = new UserProfile("Linh", 25);
 String stored = user.toString();
 
-// Không nên parse stored bằng cách tách chuỗi theo dấu phẩy,
-// dấu ngoặc hoặc dấu bằng để tái tạo UserProfile.
+// Do not parse stored by splitting on commas,
+// brackets, or equals signs to reconstruct UserProfile.
 ```
 
-Biểu diễn này được thiết kế để đọc/debug, không phải một định dạng tuần tự hóa có schema. Không có cam kết rằng cú pháp văn bản sẽ giữ nguyên qua các thay đổi của record, component hoặc implementation. Ngay cả khi output hiện tại trông giống cấu trúc có thể parse, đó không phải hợp đồng dữ liệu.
+This representation is designed for reading/debugging, not as a schema-backed serialization format. There is no promise that textual syntax will remain unchanged across edits to the record, components, or implementation. Even if current output looks parseable, it is not a data contract.
 
-Các vấn đề khi dùng `toString()` làm format:
+Problems when using `toString()` as a format:
 
-- Đổi tên record hoặc component có thể đổi output.
-- Thêm, bỏ hoặc đổi thứ tự component có thể làm thay đổi biểu diễn.
-- Giá trị component có thể chứa dấu phẩy, dấu bằng, ngoặc, dấu xuống dòng hoặc ký tự điều khiển.
-- Component lồng nhau có biểu diễn riêng và có thể thay đổi độc lập.
-- Chuỗi đã redaction không còn chứa đủ dữ liệu để khôi phục object.
-- Format không nhất thiết có version, escaping, kiểu dữ liệu hoặc quy tắc tương thích ngược.
+- Renaming the record or a component changes output.
+- Adding, removing, or reordering components alters the representation.
+- Component values can contain commas, equals signs, brackets, newlines, or control characters.
+- Nested components have their own representations and can change independently.
+- Redacted strings no longer contain enough data to restore the object.
+- The format lacks versioning, escaping, type metadata, or backward-compatibility rules.
 
-Không dùng `toString()` làm khóa database, cache key, chữ ký số, payload API hoặc định danh bền vững. Nếu cần một khóa, hãy tạo khóa rõ ràng từ các trường nghiệp vụ đã chuẩn hóa. Nếu cần lưu hoặc truyền dữ liệu, dùng định dạng có cấu trúc và schema rõ ràng.
+Never use `toString()` as a database key, cache key, digital signature, API payload, or durable identifier. If a key is needed, construct it explicitly from normalized business fields. If data must be stored or transmitted, use a structured format with an explicit schema.
 
-## 6. Dùng JSON hoặc serialization có hợp đồng riêng
+## 6. Use JSON or Serialization with Its Own Contract
 
-Nếu cần ghi record thành JSON, hãy dùng thư viện JSON hoặc serializer phù hợp và cấu hình rõ:
+If a record must be written as JSON, use an appropriate JSON library or serializer and explicitly configure:
 
-- Tên field và kiểu dữ liệu.
-- Field nào được phép xuất hiện.
-- Quy tắc che hoặc loại bỏ secret.
-- Cách biểu diễn ngày giờ, số thập phân và giá trị null.
-- Version schema và cách xử lý thay đổi tương thích.
+- Field names and data types.
+- Which fields are allowed to appear.
+- Rules for masking or excluding secrets.
+- How dates/times, decimals, and `null` values are represented.
+- Schema versioning and backward-compatibility handling.
 
-Ví dụ minh họa một DTO dành riêng cho log:
+Example illustrating a dedicated DTO for logging:
 
 ```java
 record LoginRequest(String username, String password) {}
@@ -187,21 +187,21 @@ LoginLogView toLogView(LoginRequest request) {
 }
 ```
 
-Serializer có thể chuyển `LoginLogView` thành JSON theo schema được ứng dụng quản lý. DTO log chỉ chứa dữ liệu được phép ghi, nên quy tắc redaction được thể hiện rõ ở ranh giới logging.
+A serializer can convert `LoginLogView` to JSON according to an application-managed schema. The log DTO carries only approved data, making redaction rules explicit at the logging boundary.
 
-Nếu cần lưu trữ để đọc lại, hãy serialize một DTO dữ liệu phù hợp với yêu cầu lưu trữ, không serialize chuỗi debug. Việc lưu dữ liệu nhạy cảm còn cần cơ chế bảo vệ phù hợp như kiểm soát quyền truy cập, mã hóa và chính sách retention; việc che `toString()` không thay thế các biện pháp đó.
+If persistence for later deserialization is needed, serialize a data DTO appropriate for storage requirements rather than debug strings. Storing sensitive data also requires proper safeguards such as access control, encryption, and retention policies; masking `toString()` does not replace those measures.
 
-## 7. Cẩn thận khi ghi log record
+## 7. Be Careful When Logging Records
 
-Ghi log bằng placeholder giúp tách thông điệp và giá trị, nhưng nếu truyền cả record thì logger thường vẫn gọi `toString()`:
+Logging with placeholders separates message template and values, yet passing an entire record still typically makes the logger call `toString()`:
 
 ```java
 logger.debug("Received request: {}", request);
 ```
 
-Nếu record chưa override `toString()`, dòng log có thể chứa tất cả component. Sau khi override, chuỗi có thể được che, nhưng cần xem đây là một lớp bảo vệ bổ sung.
+If the record has not overridden `toString()`, the log line may contain every component. After overriding, the string may be masked, yet consider this only an extra layer of defense.
 
-Thực hành tốt hơn là chỉ ghi các trường được phép và có ích cho chẩn đoán:
+A better practice is logging only approved fields useful for diagnostics:
 
 ```java
 logger.info(
@@ -210,22 +210,22 @@ logger.info(
 );
 ```
 
-Nếu username cũng là dữ liệu cần hạn chế, hãy dùng một mã định danh nội bộ hoặc giá trị đã được xử lý theo chính sách log. Không ghi token, password, cookie hoặc header xác thực chỉ vì chúng có sẵn trong record.
+If `username` is also restricted data, use an internal identifier or value processed according to log policy. Do not log tokens, passwords, cookies, or authorization headers simply because they exist on the record.
 
-Ngoài ra, cần cân nhắc dữ liệu do người dùng kiểm soát có thể chứa ký tự xuống dòng hoặc ký tự điều khiển. Dùng logging framework có hỗ trợ structured logging và encoding phù hợp; tránh tự ghép chuỗi log không kiểm soát nội dung.
+Additionally, keep in mind that user-controlled data may contain newlines or control characters. Use a logging framework supporting structured logging and proper encoding; avoid assembling log strings without content controls.
 
-## 8. toString của component lồng nhau không bảo đảm được che
+## 8. `toString` of Nested Components Is Not Guaranteed to Be Masked
 
-Một record có thể chứa một record khác hoặc class tùy chỉnh:
+A record can contain another record or a custom class:
 
 ```java
 record DatabaseConfig(String host, String username, String password) {}
 record ApplicationConfig(String name, DatabaseConfig database) {}
 ```
 
-Nếu `ApplicationConfig` dùng `toString()` mặc định, biểu diễn của component `database` có thể gọi `DatabaseConfig.toString()`. Nếu record lồng nhau chưa che password, thông tin đó vẫn có thể xuất hiện trong output bên ngoài.
+If `ApplicationConfig` uses default `toString()`, rendering the `database` component can call `DatabaseConfig.toString()`. If the nested record has not masked `password`, that secret can still appear in outer output.
 
-Vì vậy, hãy rà soát toàn bộ object graph được đưa vào log. Không chỉ kiểm tra record ngoài cùng. Có thể tạo log view phẳng chỉ chứa allowlist field:
+Therefore, inspect the entire object graph passed to logs, not just the outermost record. You can build a flat log view containing only an allowlist of fields:
 
 ```java
 record DatabaseLogView(String host, String username) {}
@@ -242,39 +242,39 @@ ApplicationLogView toLogView(
 }
 ```
 
-Log view không chứa password, nên logger không cần dựa vào việc mọi class lồng nhau đều có implementation redaction đúng.
+The log view omits the password, so the logger does not have to rely on every nested class implementing redaction properly.
 
-## 9. Những nhầm lẫn cần tránh
+## 9. Misconceptions to Avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| toString mặc định của record có thể hiển thị component nhạy cảm. | **Đúng** | Biểu diễn được tạo từ tên và giá trị component. |
-| Ghi đè toString sẽ xóa hoặc thay đổi secret đang lưu. | **Sai** | Nó chỉ thay đổi chuỗi biểu diễn. |
-| Ghi đè toString làm thay đổi equals và hashCode. | **Sai** | Ba phương thức có vai trò riêng. |
-| Accessor nên trả giá trị đã che để bảo vệ secret. | **Sai** | Accessor cần giữ hợp đồng đọc component và copy invariant. |
-| Chuỗi toString phù hợp làm định dạng database hoặc API. | **Sai** | Nó không phải schema serialization ổn định. |
-| Placeholder logger luôn che dữ liệu trong object. | **Sai** | Logger vẫn có thể gọi toString của object được truyền vào. |
-| Che record ngoài cùng đảm bảo mọi component lồng nhau đã an toàn. | **Sai** | toString của component lồng nhau có thể làm lộ dữ liệu. |
-| DTO log riêng giúp giới hạn field được ghi. | **Đúng** | Chỉ đưa vào view những dữ liệu được phép xuất hiện. |
+| A record's default `toString` can display sensitive components. | **True** | The representation is built from component names and values. |
+| Overriding `toString` deletes or alters stored secrets. | **False** | It only changes the string representation. |
+| Overriding `toString` changes `equals` and `hashCode`. | **False** | The three methods have independent roles. |
+| Accessors should return masked values to protect secrets. | **False** | Accessors must preserve component reading and the copy invariant. |
+| `toString` strings are suitable as a database or API format. | **False** | It is not a stable serialization schema. |
+| Logger placeholders always mask data inside objects. | **False** | Loggers can still call `toString` on passed objects. |
+| Masking the outermost record guarantees all nested components are safe. | **False** | Nested components' `toString` can still leak data. |
+| A dedicated log DTO helps restrict logged fields. | **True** | Only explicitly permitted data is placed into the view. |
 
-## 10. Checklist trước khi dùng toString trong ứng dụng
+## 10. Checklist Before Using `toString` in an Application
 
-1. Record có component nhạy cảm như password, token, cookie hoặc dữ liệu thanh toán không?
-2. toString mặc định có thể làm lộ component nào?
-3. Các component lồng nhau có tự in dữ liệu nhạy cảm không?
-4. Có cần override toString để che toàn bộ hoặc một phần theo chính sách không?
-5. Accessor vẫn trả component thật và copy invariant có được giữ không?
-6. Log có đang truyền cả record thay vì chỉ các field allowlist không?
-7. Dữ liệu người dùng có thể chứa ký tự điều khiển hoặc xuống dòng không?
-8. Có đang dùng kết quả toString làm dữ liệu lưu trữ, cache key, chữ ký hoặc payload không?
-9. Nếu cần JSON hoặc lưu trữ, đã dùng serializer/schema riêng chưa?
-10. Log view có tránh được secret và chỉ giữ dữ liệu cần thiết cho chẩn đoán không?
+1. Does the record have sensitive components like passwords, tokens, cookies, or payment details?
+2. Which components could default `toString` expose?
+3. Do nested components print sensitive data on their own?
+4. Should `toString` be overridden to mask fully or partially per policy?
+5. Do accessors still return real components, and is the copy invariant preserved?
+6. Are logs passing whole records instead of only allowlisted fields?
+7. Could user-supplied data contain control characters or newlines?
+8. Is `toString` output being used as storage, cache keys, signatures, or payloads?
+9. If JSON or persistence is needed, is a dedicated serializer/schema used?
+10. Does the log view omit secrets and retain only data needed for diagnostics?
 
-**Ghi nhớ:** Override `toString()` để kiểm soát biểu diễn và che component nhạy cảm, nhưng đừng coi đó là cơ chế xóa secret hoặc định dạng serialization. Giữ accessor, `equals` và `hashCode` đúng ngữ nghĩa component; dùng DTO/log view và serializer có schema riêng cho log, JSON, lưu trữ và trao đổi dữ liệu.
+**Key Takeaway:** Override `toString()` to control display and mask sensitive components, yet never treat it as a secret-erasure mechanism or serialization format. Keep accessors, `equals`, and `hashCode` true to component semantics; use dedicated DTOs/log views and schema-backed serializers for logs, JSON, persistence, and data exchange.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 API — `java.lang.Record`, record component và biểu diễn chuỗi](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
-- [Java SE 26 API — `java.lang.Object.toString`, mục đích biểu diễn văn bản](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html#toString()).
+- [Java SE 26 API — `java.lang.Record`, record components and string representation](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Record.html).
+- [Java SE 26 API — `java.lang.Object.toString`, purpose of textual representation](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html#toString()).
 - [Java Language Specification, Section 8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records, tính năng chính thức trong Java 16](https://openjdk.org/jeps/395).
+- [JEP 395 — Records, permanent feature in Java 16](https://openjdk.org/jeps/395).

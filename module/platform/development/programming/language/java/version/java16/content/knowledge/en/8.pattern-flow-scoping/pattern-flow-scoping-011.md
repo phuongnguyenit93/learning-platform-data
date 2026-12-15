@@ -1,14 +1,14 @@
-# Tránh đánh giá lặp biểu thức nguồn có tác dụng phụ
+# Avoiding repeated evaluation of side-effecting source expressions
 
-Pattern matching cho `instanceof` được hoàn thiện trong Java 16. Khi viết `source() instanceof String text`, Java đánh giá biểu thức `source()` để lấy một giá trị, kiểm tra giá trị đó có phải `String` hay không và, nếu khớp, gán chính giá trị đã kiểm tra cho biến pattern `text`.
+Pattern matching for `instanceof` was finalized in Java 16. When you write `source() instanceof String text`, Java evaluates the expression `source()` to obtain a value, checks whether that value is a `String`, and, if it matches, assigns the very same tested value to the pattern variable `text`.
 
-Điều này giúp tránh cách viết cũ phải gọi lại cùng một biểu thức sau khi kiểm tra kiểu. Nếu biểu thức nguồn gọi phương thức có tác dụng phụ, đọc dữ liệu từ hàng đợi, truy vấn trạng thái thay đổi hoặc lấy dữ liệu từ hệ thống bên ngoài, gọi lại có thể tạo ra kết quả khác hoặc thực hiện thao tác hai lần. Pattern variable cho phép kiểm tra kiểu và sử dụng đúng giá trị vừa nhận được trong cùng luồng điều khiển.
+This avoids the old idiom of having to invoke the same expression a second time after the type check. If the source expression calls a method with side effects, reads data from a queue, queries mutable state, or fetches data from an external system, calling it again could produce a different result or perform the operation twice. A pattern variable allows checking the type and using the exact value just obtained within the same control flow.
 
-Trong module Java 16, pattern matching cho `instanceof` là cải tiến ngôn ngữ vẫn hữu ích trong Java hiện đại, bên cạnh `record` và các API Stream. Bài này tập trung vào việc tránh đánh giá lặp biểu thức nguồn có tác dụng phụ, cách giữ lại một giá trị để phân loại qua nhiều nhánh và giới hạn của pattern variable khi biểu thức được đánh giá nhiều lần. Các ví dụ dùng cú pháp đã được chuẩn hóa, không cần preview feature.
+In the Java 16 module, pattern matching for `instanceof` is a language improvement that remains useful in modern Java, alongside `record` and the Stream APIs. This lesson focuses on avoiding repeated evaluation of side-effecting source expressions, how to retain a single value for classification across multiple branches, and the limits of pattern variables when an expression is evaluated multiple times. The examples use standardized syntax and require no preview features.
 
-## 1. Mỗi lần đánh giá `instanceof` chỉ lấy giá trị nguồn một lần
+## 1. Each `instanceof` evaluation reads the source value once
 
-Trong biểu thức:
+In the expression:
 
 ```java
 if (readNextValue() instanceof String text) {
@@ -16,15 +16,15 @@ if (readNextValue() instanceof String text) {
 }
 ```
 
-Java gọi `readNextValue()` để lấy giá trị làm toán hạng bên trái của `instanceof`. Kết quả của lần gọi đó được kiểm tra kiểu. Nếu kết quả là `String`, biến `text` tham chiếu đến chính đối tượng chuỗi vừa lấy được.
+Java calls `readNextValue()` to obtain the value used as the left operand of `instanceof`. The result of that call is type-checked. If the result is a `String`, `text` references the exact string object just retrieved.
 
-Phần thân `if` dùng `text`, không cần gọi lại `readNextValue()` để lấy dữ liệu lần thứ hai. Pattern matching gộp kiểm tra kiểu và khai báo biến vào cùng một biểu thức, giúp tránh việc kiểm tra một giá trị rồi lại lấy một giá trị khác.
+The `if` body uses `text`, eliminating the need to call `readNextValue()` again to fetch the data a second time. Pattern matching combines type checking and variable declaration into one expression, preventing checking one value and then fetching a different one.
 
-Nếu `readNextValue()` trả về `null`, phép `instanceof` cho kết quả `false`, thân `if` không chạy và `text` không được khởi tạo.
+If `readNextValue()` returns `null`, `instanceof` evaluates to `false`, the `if` body does not run, and `text` is not initialized.
 
-## 2. Vấn đề khi gọi lại phương thức nguồn
+## 2. The problem with calling the source method again
 
-Trước khi có pattern matching, mã thường kiểm tra kiểu rồi gọi lại phương thức để ép kiểu:
+Before pattern matching, code often checked the type and then called the method again to cast:
 
 ```java
 static void processNextValue() {
@@ -35,9 +35,9 @@ static void processNextValue() {
 }
 ```
 
-Đoạn mã này gọi `readNextValue()` hai lần nếu lần gọi đầu trả về một `String`. Hai lần gọi không được bảo đảm trả về cùng một đối tượng hoặc cùng một giá trị. Nếu phương thức đọc phần tử tiếp theo từ queue, lần thứ hai có thể lấy phần tử khác. Nếu phương thức cập nhật bộ đếm, ghi log, đọc file hoặc gọi dịch vụ bên ngoài, tác dụng phụ cũng xảy ra hai lần.
+This snippet calls `readNextValue()` twice if the first call returns a `String`. Two calls are not guaranteed to return the same object or the same value. If the method reads the next element from a queue, the second call may retrieve a different element. If the method updates a counter, writes a log, reads a file, or calls an external service, the side effect also occurs twice.
 
-Pattern matching giải quyết vấn đề bằng cách dùng lại giá trị đã được kiểm tra:
+Pattern matching solves this by reusing the value that was already checked:
 
 ```java
 static void processNextValue() {
@@ -47,11 +47,11 @@ static void processNextValue() {
 }
 ```
 
-Trong phiên bản này, `readNextValue()` chỉ được gọi một lần cho mỗi lần thực hiện câu lệnh `if`. Biến `text` nhận giá trị của chính lần gọi đó.
+In this version, `readNextValue()` is called only once per execution of the `if` statement. The variable `text` receives the value from that exact call.
 
-## 3. Vì sao gọi lại có thể làm sai logic?
+## 3. Why calling again can break logic
 
-Một biểu thức nguồn có tác dụng phụ không nhất thiết trả về cùng kết quả ở mọi lần gọi. Ví dụ, phương thức lấy phần tử tiếp theo của hàng đợi có thể tiêu thụ một phần tử mỗi lần gọi:
+A side-effecting source expression does not necessarily return the same result on every call. For example, a method taking the next item from a queue may consume one item per call:
 
 ```java
 Object readNextValue() {
@@ -59,7 +59,7 @@ Object readNextValue() {
 }
 ```
 
-Giả sử queue chứa hai phần tử: chuỗi `"first"` và số `42`.
+Suppose the queue contains two items: the string `"first"` and the number `42`.
 
 ```java
 if (readNextValue() instanceof String) {
@@ -68,9 +68,9 @@ if (readNextValue() instanceof String) {
 }
 ```
 
-Lần gọi đầu lấy `"first"` và phép kiểm tra kiểu thành công. Lần gọi thứ hai lấy `42`; phép ép kiểu sang `String` gây `ClassCastException`. Mã đã kiểm tra một phần tử nhưng lại xử lý phần tử kế tiếp.
+The first call retrieves `"first"` and the type check succeeds. The second call retrieves `42`; casting to `String` causes a `ClassCastException`. The code checked one element yet processed the next element.
 
-Với pattern variable:
+With a pattern variable:
 
 ```java
 if (readNextValue() instanceof String text) {
@@ -78,11 +78,11 @@ if (readNextValue() instanceof String text) {
 }
 ```
 
-Phần tử được kiểm tra cũng chính là phần tử được xử lý. Không có lần đọc queue thứ hai.
+The checked element is the exact element processed. There is no second queue read.
 
-## 4. Giữ lại kết quả khi cần phân loại qua nhiều nhánh
+## 4. Saving the result when classifying across multiple branches
 
-Nếu cần kiểm tra cùng một kết quả qua nhiều nhánh, hãy đánh giá biểu thức nguồn một lần và lưu vào biến cục bộ:
+If you need to inspect the same result across multiple branches, evaluate the source expression once and store it in a local variable:
 
 ```java
 static void processValue() {
@@ -98,9 +98,9 @@ static void processValue() {
 }
 ```
 
-`readNextValue()` chỉ chạy một lần. Các điều kiện tiếp theo kiểm tra cùng tham chiếu `candidate`, vì vậy mọi nhánh đều phân loại cùng một kết quả. Đây là cách phù hợp khi một giá trị có thể thuộc nhiều kiểu khác nhau và chương trình cần chọn một nhánh xử lý.
+`readNextValue()` runs only once. Subsequent conditions check the same `candidate` reference, so all branches classify the same result. This is the right approach when a value can have multiple different types and the program must pick a handling branch.
 
-Không nên viết như sau nếu mục tiêu là phân loại cùng một kết quả:
+Do not write the following if the goal is to classify the same result:
 
 ```java
 if (readNextValue() instanceof String text) {
@@ -110,13 +110,13 @@ if (readNextValue() instanceof String text) {
 }
 ```
 
-Khi điều kiện đầu sai, điều kiện `else if` gọi `readNextValue()` lần nữa. Hai nhánh có thể đang kiểm tra hai phần tử khác nhau. Dùng biến `candidate` để bảo đảm các nhánh làm việc trên cùng dữ liệu.
+When the first condition is false, the `else if` condition calls `readNextValue()` again. The two branches could be checking two different items. Use a `candidate` variable to ensure all branches work on the same data.
 
-## 5. Dùng pattern variable ở các điều kiện tiếp theo thay vì gọi lại accessor
+## 5. Using the pattern variable in subsequent conditions instead of calling an accessor again
 
-Không chỉ phương thức đọc dữ liệu mới có thể có tác dụng phụ. Một accessor hoặc getter cũng có thể truy vấn trạng thái thay đổi, tính toán tốn kém hoặc trả về đối tượng khác nhau qua mỗi lần gọi.
+Data-reading methods are not the only ones that can have side effects. An accessor or getter can also query mutable state, perform expensive calculations, or return a different object on each call.
 
-Ví dụ không nên lặp lại lời gọi `profile()`:
+For example, do not repeat the `profile()` call:
 
 ```java
 if (user.profile() instanceof Profile profile
@@ -125,9 +125,9 @@ if (user.profile() instanceof Profile profile
 }
 ```
 
-Vế trái gọi `user.profile()` để lấy đối tượng và kiểm tra kiểu. Vế phải lại gọi `user.profile()` lần nữa. Nếu getter trả về đối tượng khác hoặc có tác dụng phụ, điều kiện có thể kiểm tra một profile nhưng lại kiểm tra trạng thái của profile khác.
+The left-hand side calls `user.profile()` to obtain the object and check its type. The right-hand side calls `user.profile()` again. If the getter returns a different object or has side effects, the condition could check one profile yet inspect the state of another profile.
 
-Hãy dùng biến pattern cho giá trị đã lấy:
+Use the pattern variable for the already-fetched value:
 
 ```java
 if (user.profile() instanceof Profile profile
@@ -136,11 +136,11 @@ if (user.profile() instanceof Profile profile
 }
 ```
 
-`user.profile()` chỉ được gọi một lần. Cả `isEnabled()` và `open()` đều sử dụng cùng đối tượng được pattern xác nhận.
+`user.profile()` is called only once. Both `isEnabled()` and `open()` use the same object confirmed by the pattern.
 
-## 6. Kết hợp với `&&` và short-circuit
+## 6. Combining with `&&` and short-circuiting
 
-Toán tử `&&` đánh giá từ trái sang phải và chỉ đánh giá vế phải khi vế trái đúng. Vì vậy, có thể lấy dữ liệu, xác nhận kiểu rồi kiểm tra tiếp trên biến pattern:
+The `&&` operator evaluates from left to right and evaluates the right-hand side only when the left-hand side is true. Thus, you can fetch data, confirm its type, and check further on the pattern variable:
 
 ```java
 if (readNextValue() instanceof String command
@@ -150,26 +150,26 @@ if (readNextValue() instanceof String command
 }
 ```
 
-Trình tự thực hiện:
+Execution sequence:
 
-1. `readNextValue()` được gọi một lần trong lần đánh giá điều kiện này.
-2. Nếu giá trị không phải `String` hoặc là `null`, các vế sau bị bỏ qua.
-3. Nếu là `String`, biến `command` được gán và có thể dùng trong các vế phải.
-4. Nếu chuỗi blank, Java bỏ qua vế `startsWith` và thân `if`.
-5. Chỉ khi mọi điều kiện đúng, `execute(command.strip())` được gọi.
+1. `readNextValue()` is called once during this condition evaluation.
+2. If the value is not a `String` or is `null`, the remaining operands are skipped.
+3. If it is a `String`, `command` is assigned and usable in the right-hand operands.
+4. If the string is blank, Java skips the `startsWith` operand and the `if` body.
+5. Only when all conditions are true is `execute(command.strip())` called.
 
-Không cần gọi lại `readNextValue()` trong các vế sau. Hãy dùng `command` để mọi phép kiểm tra đều áp dụng trên cùng giá trị.
+There is no need to call `readNextValue()` again in later operands. Use `command` so all checks apply to the same value.
 
-## 7. Lưu ý với `||` và các biểu thức nguồn lặp lại
+## 7. Notes on `||` and repeated source expressions
 
-Toán tử `||` chỉ đánh giá vế phải khi vế trái sai. Nếu viết cùng một lời gọi nguồn ở cả hai vế, phương thức có thể được gọi hai lần:
+The `||` operator evaluates its right-hand side only when its left-hand side is false. If you write the same source call on both sides, the method can be called twice:
 
 ```java
 boolean supported = readNextValue() instanceof String
         || readNextValue() instanceof Integer;
 ```
 
-Nếu kết quả đầu tiên là `String`, vế phải không chạy. Nếu kết quả đầu tiên không phải `String`, vế phải gọi `readNextValue()` lần thứ hai và có thể nhận một phần tử khác. Khi cần kiểm tra một giá trị duy nhất, lưu kết quả trước:
+If the first result is a `String`, the right-hand side does not run. If the first result is not a `String`, the right-hand side calls `readNextValue()` a second time and may receive a different element. When you need to check a single value, save the result first:
 
 ```java
 Object candidate = readNextValue();
@@ -177,7 +177,7 @@ boolean supported = candidate instanceof String
         || candidate instanceof Integer;
 ```
 
-Hoặc dùng các nhánh riêng nếu cần pattern variable để xử lý từng kiểu:
+Or use separate branches if pattern variables are needed to handle each type:
 
 ```java
 Object candidate = readNextValue();
@@ -189,13 +189,13 @@ if (candidate instanceof String text) {
 }
 ```
 
-Không cố dùng biến pattern được khai báo ở vế trái của OR trong vế phải hoặc trong thân `if` nếu kết quả điều kiện không chứng minh biến đã khớp. Quy tắc flow scoping vẫn được áp dụng như các biểu thức `instanceof` khác.
+Do not try to use a pattern variable declared on the left-hand side of OR on the right-hand side or in the `if` body if the condition's result does not prove the variable matched. Flow scoping rules still apply as in other `instanceof` expressions.
 
-## 8. Phân biệt một lần đánh giá với nhiều lần thực thi
+## 8. Distinguishing single evaluation from multiple executions
 
-Pattern matching bảo đảm biểu thức nguồn được đánh giá một lần trong **mỗi lần thực thi biểu thức `instanceof`**. Điều đó không có nghĩa phương thức nguồn chỉ được gọi một lần trong toàn bộ chương trình.
+Pattern matching guarantees that the source expression is evaluated once **per execution of the `instanceof` expression**. That does not mean the source method is called only once in the entire program.
 
-Ví dụ trong vòng lặp:
+For example, inside a loop:
 
 ```java
 while (readNextValue() instanceof String text) {
@@ -203,9 +203,9 @@ while (readNextValue() instanceof String text) {
 }
 ```
 
-Mỗi lần kiểm tra điều kiện `while`, `readNextValue()` được gọi một lần. Vòng lặp có thể gọi phương thức nhiều lần vì điều kiện được đánh giá lại sau mỗi vòng. Đây thường là hành vi mong muốn khi phương thức lấy phần tử tiếp theo từ queue.
+Each time the `while` condition is checked, `readNextValue()` is called once. The loop can call the method multiple times because the condition is re-evaluated after each iteration. This is often the intended behavior when the method retrieves the next item from a queue.
 
-Nếu cần đọc đúng một lần rồi xử lý giá trị đó trong nhiều câu lệnh, hãy đưa lời gọi ra ngoài điều kiện:
+If you need to read exactly once and then process that value across multiple statements, move the call outside the condition:
 
 ```java
 Object candidate = readNextValue();
@@ -216,11 +216,11 @@ if (candidate instanceof String text) {
 }
 ```
 
-Ở đây, `readNextValue()` chỉ được gọi một lần trong phương thức. Hai thao tác `process` và `audit` cùng nhận chuỗi đã được kiểm tra.
+Here, `readNextValue()` is called only once in the method. Both `process` and `audit` receive the same verified string.
 
-## 9. Pattern variable giữ tham chiếu, không tạo bản sao dữ liệu
+## 9. A pattern variable holds a reference, not a copy of the data
 
-Biến pattern nhận giá trị tham chiếu được trả về bởi biểu thức nguồn. Nó không tự động sao chép sâu đối tượng:
+The pattern variable receives the reference returned by the source expression. It does not automatically deep-copy the object:
 
 ```java
 if (loadBuffer() instanceof StringBuilder buffer) {
@@ -228,9 +228,9 @@ if (loadBuffer() instanceof StringBuilder buffer) {
 }
 ```
 
-`buffer` tham chiếu đến đối tượng `StringBuilder` mà `loadBuffer()` trả về. Việc gọi `append()` thay đổi chính đối tượng đó. Pattern matching giúp không phải gọi lại `loadBuffer()` để lấy đối tượng sau khi kiểm tra kiểu, nhưng không tạo snapshot bất biến của trạng thái đối tượng.
+`buffer` references the `StringBuilder` object returned by `loadBuffer()`. Calling `append()` mutates that exact object. Pattern matching avoids having to call `loadBuffer()` again to fetch the object after the type check, but it does not create an immutable snapshot of the object's state.
 
-Nếu cần một bản sao độc lập, phải tạo bản sao bằng API phù hợp với kiểu dữ liệu:
+If an independent copy is needed, you must create the copy using the data type's appropriate API:
 
 ```java
 if (loadBuffer() instanceof StringBuilder buffer) {
@@ -240,20 +240,20 @@ if (loadBuffer() instanceof StringBuilder buffer) {
 }
 ```
 
-Lời gọi `loadBuffer()` vẫn chỉ được thực hiện một lần trong biểu thức `instanceof`; `copy` là một đối tượng mới được tạo có chủ đích.
+`loadBuffer()` is still called only once in the `instanceof` expression; `copy` is a new object created intentionally.
 
-## 10. Những trường hợp cần lưu kết quả vào biến cục bộ
+## 10. Cases requiring saving the result in a local variable
 
-| Nhu cầu | Cách viết phù hợp | Lý do |
+| Need | Appropriate style | Reason |
 |---|---|---|
-| Kiểm tra một giá trị và xử lý ngay | `source() instanceof String text` | Nguồn được đánh giá một lần và giá trị khớp được bind vào `text`. |
-| Phân loại cùng một kết quả qua nhiều nhánh | `Object value = source();` rồi kiểm tra `value` | Các nhánh cùng kiểm tra một giá trị. |
-| Dùng kết quả ở nhiều câu lệnh | Lưu kết quả vào biến cục bộ | Tránh gọi lại phương thức nguồn. |
-| Dùng accessor trong nhiều điều kiện | Bind kết quả accessor vào pattern variable hoặc biến cục bộ | Không gọi getter nhiều lần và tránh đọc các trạng thái khác nhau. |
-| Cố ý lấy phần tử tiếp theo qua từng vòng | Gọi nguồn trong điều kiện vòng lặp | Mỗi lần lặp là một lần đọc mới có chủ đích. |
-| Cần bản sao độc lập | Tạo bản sao sau khi pattern khớp | Pattern variable chỉ giữ tham chiếu, không clone đối tượng. |
+| Check one value and process immediately | `source() instanceof String text` | Source is evaluated once and the matched value is bound to `text`. |
+| Classify the same result across multiple branches | `Object value = source();` then check `value` | All branches test the same value. |
+| Use the result across multiple statements | Store the result in a local variable | Avoids calling the source method again. |
+| Use an accessor in multiple conditions | Bind the accessor result to a pattern variable or local variable | Does not call the getter multiple times and avoids reading different states. |
+| Intentionally fetch the next item per iteration | Call source in loop condition | Each iteration is an intentional new read. |
+| Need an independent copy | Create a copy after the pattern matches | A pattern variable only holds a reference, not an object clone. |
 
-## 11. Ví dụ hoàn chỉnh
+## 11. Complete example
 
 ```java
 import java.util.ArrayDeque;
@@ -296,23 +296,23 @@ public class PatternSingleEvaluationDemo {
 }
 ```
 
-Trong `processNextValue()`, queue chỉ được đọc một lần cho mỗi lần gọi phương thức. Biến `candidate` giữ kết quả để các nhánh `if` và `else if` phân loại cùng một phần tử. Nếu gọi `readNextValue()` trực tiếp trong từng điều kiện, nhánh sau có thể đọc phần tử kế tiếp thay vì phần tử đã kiểm tra ở nhánh trước.
+In `processNextValue()`, the queue is read only once per method call. The variable `candidate` holds the result so the `if` and `else if` branches classify the same item. Calling `readNextValue()` directly in each condition could cause the second branch to read the next item instead of the item checked in the first branch.
 
-Có thể biên dịch bằng JDK 16 trở lên. Khi dùng JDK mới và muốn kiểm tra cú pháp theo mức ngôn ngữ Java 16:
+This can be compiled with JDK 16 or later. When using a newer JDK and wanting to check syntax at the Java 16 language level:
 
 ```bash
 javac --release 16 PatternSingleEvaluationDemo.java
 java PatternSingleEvaluationDemo
 ```
 
-## 12. Cách áp dụng trong mã Java hiện đại
+## 12. How to apply this in modern Java code
 
-- Dùng pattern variable để kiểm tra kiểu và giữ lại ngay giá trị vừa được biểu thức nguồn trả về.
-- Không gọi lại phương thức có tác dụng phụ chỉ để ép kiểu giá trị đã kiểm tra.
-- Nếu cần nhiều nhánh xử lý cùng một kết quả, đánh giá nguồn một lần vào biến cục bộ rồi kiểm tra biến đó.
-- Dùng biến pattern trong các vế phải của `&&` để kiểm tra tiếp trên đúng đối tượng đã khớp.
-- Kiểm tra các biểu thức `||`, biểu thức ba ngôi và điều kiện lồng để phát hiện lời gọi nguồn bị lặp ở nhiều vị trí.
-- Nhớ rằng mỗi lần đánh giá lại điều kiện vòng lặp sẽ gọi lại biểu thức nguồn; đây có thể là hành vi mong muốn hoặc cần chuyển ra ngoài vòng lặp.
-- Pattern variable giữ tham chiếu đến đối tượng, không tạo bản sao sâu hay bảo đảm đối tượng không thay đổi.
+- Use a pattern variable to check the type and immediately retain the value just returned by a source expression.
+- Do not call a side-effecting method again solely to cast a value that was already checked.
+- If multiple branches need to process the same result, evaluate the source once into a local variable and test that variable.
+- Use the pattern variable in the right-hand operands of `&&` to inspect the exact matched object further.
+- Inspect `||` expressions, ternary expressions, and nested conditions to spot source calls repeated in multiple locations.
+- Remember that each re-evaluation of a loop condition calls the source expression again; this may be intended behavior or need to be moved outside the loop.
+- A pattern variable holds a reference to the object; it does not make a deep copy or guarantee the object will not mutate.
 
-Pattern matching cho `instanceof` giúp gắn kết quả của một lần đánh giá với biến có kiểu đã kiểm tra. Khi biểu thức nguồn có tác dụng phụ hoặc có thể trả về kết quả khác nhau, dùng pattern variable hoặc lưu kết quả vào biến cục bộ sẽ tránh kiểm tra một giá trị rồi xử lý một giá trị khác. Quy tắc này tiếp tục hữu ích trong Java hiện đại.
+Pattern matching for `instanceof` binds the result of a single evaluation to a variable of the checked type. When a source expression has side effects or can return different results, using a pattern variable or saving the result in a local variable prevents checking one value and processing another. This rule continues to be useful in modern Java.

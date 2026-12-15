@@ -1,22 +1,22 @@
-# Duyệt SQLException, SQLState, mã nhà cung cấp và chuỗi nguyên nhân trong JDBC
+# Traversing SQLException, SQLState, Vendor Codes, and Cause Chains in JDBC
 
-Khi thao tác JDBC thất bại, `java.sql.SQLException` không chỉ chứa một message. Nó có thể mang **SQLState**, **mã lỗi của nhà cung cấp**, một chuỗi `SQLException` kế tiếp, một chuỗi **underlying causes**, và cả những lỗi phát sinh khi đóng tài nguyên. Nếu chỉ log `e.getMessage()`, ứng dụng có thể bỏ qua nguyên nhân thực tế hoặc bỏ sót lỗi thứ hai trong một batch.
+When a JDBC operation fails, `java.sql.SQLException` does not hold only a single message. It can carry an **SQLState**, a **vendor error code**, a chain of next `SQLException`s, a chain of **underlying causes**, and errors raised while closing resources. If an application logs only `e.getMessage()`, it may miss the true root cause or drop a second failure in a batch.
 
-Đây là kiến thức **vẫn áp dụng trên Java 17+ và JDK 26 hiện hành**. `SQLException` là checked exception tiêu chuẩn trong `java.sql`, đồng thời triển khai `Iterable<Throwable>`. Bởi vậy có hai cách duyệt rất hữu ích: vòng `getNextException()` khi cần **các lỗi JDBC**, và `for (Throwable item : exception)` khi muốn đi qua **các SQLExceptions cùng underlying causes**. Những lỗi bị suppressed khi dùng try-with-resources lại phải xử lý riêng.
+This knowledge **still applies in current Java 17+ and JDK 26**. `SQLException` is a standard checked exception in `java.sql`, and it also implements `Iterable<Throwable>`. Therefore, two traversal approaches are very useful: a `getNextException()` loop when you want **JDBC errors**, and `for (Throwable item : exception)` when you want to walk **SQLExceptions along with their underlying causes**. Suppressed errors during try-with-resources must be handled separately.
 
-Bài học thuộc nhóm **Ngoại lệ JDBC**, giải thích:
+This lesson belongs to the **JDBC Exceptions** topic, explaining:
 
-- Cách đọc `getSQLState()`, `getErrorCode()`, `getClass()`, `getMessage()` và metadata theo driver/DBMS.
-- Phân biệt `getNextException()`, `getCause()`, `getSuppressed()` và `SQLException.iterator()`.
-- Duyệt ngoại lệ có giới hạn, tránh log lặp/không kết thúc; giữ cause khi chuyển thành lỗi nghiệp vụ.
-- Ý nghĩa các class SQLState như `08`, `23`, `28`, `40`, `42`, `01`; không dùng chúng như bảo đảm retry.
-- Xử lý `SQLWarning`, `BatchUpdateException` và các subclasses transient/non-transient/recoverable.
-- Ví dụ Java 17+ chạy độc lập, đã kiểm chứng bằng `javac --release 17` và JDK 24.
-- Cách chẩn đoán một lỗi thật trên DBMS mà không lộ secrets hoặc bịa vendor error codes.
+- How to read `getSQLState()`, `getErrorCode()`, `getClass()`, `getMessage()`, and driver/DBMS metadata.
+- Distinguishing `getNextException()`, `getCause()`, `getSuppressed()`, and `SQLException.iterator()`.
+- Traversing exceptions with bounds to avoid duplicate/unbounded logging; preserving cause when translating into business errors.
+- Meaning of SQLState classes such as `08`, `23`, `28`, `40`, `42`, `01`; not using them as a retry guarantee.
+- Handling `SQLWarning`, `BatchUpdateException`, and transient/non-transient/recoverable subclasses.
+- A standalone Java 17+ example verified with `javac --release 17` and JDK 24.
+- How to diagnose a real DBMS error without leaking secrets or inventing vendor error codes.
 
-## 1. Vì sao SQLException có nhiều nhánh lỗi?
+## 1. Why Does SQLException Have Multiple Error Branches?
 
-Một SQLException có thể đại diện cho lỗi ở nhiều tầng: database server, JDBC driver, transaction, connection pool, network và application. JDBC cung cấp **đường liên kết riêng** cho nhiều SQLException, đồng thời vẫn kế thừa những tính năng của `Throwable` trong Java.
+An SQLException can represent errors across many layers: database server, JDBC driver, transaction, connection pool, network, and application. JDBC provides **dedicated links** for multiple SQLExceptions while still inheriting the features of `Throwable` in Java.
 
 ```text
 SQLException root
@@ -43,90 +43,90 @@ SQLException root
                                         "statement close failed"
 ```
 
-Đây là **đồ thị giả lập** được xây bằng constructors Java trong bài, không phải những mã vendor thực tế. Các số `9001`, `9002`, `9003` chỉ giúp bạn nhìn thấy mỗi exception có một mã riêng; chúng **không biểu thị mã lỗi thống nhất của mọi DBMS**.
+This is a **simulated graph** constructed using Java constructors in this lesson, not real vendor codes. The numbers `9001`, `9002`, `9003` simply let you see that each exception has its own code; they **do not represent uniform error codes across all DBMSs**.
 
-| Quan hệ | Method | Ý nghĩa | Phương pháp duyệt |
+| Relationship | Method | Meaning | Traversal Method |
 | --- | --- | --- | --- |
-| Lỗi JDBC tiếp theo | `getNextException()` | Nối những SQLExceptions thuộc cùng chain. | Vòng `for` trên `SQLException`. |
-| Nguyên nhân Java | `getCause()` | Vì sao Throwable được sinh ra, có thể là `IOException`/`RuntimeException`. | Vòng trên `Throwable` hoặc JDBC iterator. |
-| Lỗi phụ khi cleanup | `getSuppressed()` | Những Throwable bị giữ lại khi xảy ra primary failure. | Duyệt `Throwable[]` riêng. |
-| Kết hợp SQLExceptions và causes | `SQLException.iterator()` | Trả `Iterator<Throwable>` đi qua các SQLExceptions và nguyên nhân phía dưới của chúng. | `for (Throwable t : e)`. |
+| Next JDBC error | `getNextException()` | Links SQLExceptions belonging to the same chain. | `for` loop over `SQLException`. |
+| Java cause | `getCause()` | Why the Throwable was created, possibly `IOException`/`RuntimeException`. | Loop over `Throwable` or JDBC iterator. |
+| Secondary error on cleanup | `getSuppressed()` | Throwables retained when a primary failure occurs. | Traverse `Throwable[]` separately. |
+| Combined SQLExceptions and causes | `SQLException.iterator()` | Returns `Iterator<Throwable>` walking SQLExceptions and their underlying causes. | `for (Throwable t : e)`. |
 
-**Quan trọng:** ba loại liên kết **không có nghĩa giống nhau**. `getNextException()` không đồng nghĩa root cause; `getCause()` không duyệt qua sibling JDBC errors; còn `getSuppressed()` không tự nằm trong kết quả của JDBC iterator.
+**Important:** the three link types **do not mean the same thing**. `getNextException()` is not the root cause; `getCause()` does not walk sibling JDBC errors; and `getSuppressed()` is not automatically included in the JDBC iterator's output.
 
-## 2. Các API cần thuộc
+## 2. APIs to Know
 
-| API | Giá trị trả | Ghi chú |
+| API | Return Value | Notes |
 | --- | --- | --- |
-| `getMessage()` | `String` | Mô tả lỗi; có thể `null` hoặc chứa dữ liệu nhạy cảm. |
-| `getSQLState()` | `String` | SQLState; có thể `null` nếu driver/framework không cung cấp. |
-| `getErrorCode()` | `int` | Mã riêng của vendor; có thể `0` khi không cung cấp. |
-| `getNextException()` | `SQLException` | Exception kế tiếp hoặc `null`. |
-| `setNextException(SQLException)` | `void` | **Nối thêm vào cuối** chain JDBC. |
-| `iterator()` | `Iterator<Throwable>` | SQLExceptions và các causes trong chuỗi. |
-| `getCause()` | `Throwable` | Kế thừa từ `Throwable`. |
-| `getSuppressed()` | `Throwable[]` | Lỗi bị suppressed, thường từ cleanup. |
-| `getClass()` | `Class<?>` | Subclass Java của lỗi. |
-| `printStackTrace()` | `void` | Có thể hữu ích trong test, nhưng cần hạn chế dữ liệu ở production. |
+| `getMessage()` | `String` | Error description; may be `null` or contain sensitive data. |
+| `getSQLState()` | `String` | SQLState; may be `null` if driver/framework does not supply one. |
+| `getErrorCode()` | `int` | Vendor-specific code; may be `0` when not supplied. |
+| `getNextException()` | `SQLException` | Next exception or `null`. |
+| `setNextException(SQLException)` | `void` | **Appends to the end** of the JDBC chain. |
+| `iterator()` | `Iterator<Throwable>` | SQLExceptions and causes in the chain. |
+| `getCause()` | `Throwable` | Inherited from `Throwable`. |
+| `getSuppressed()` | `Throwable[]` | Suppressed errors, typically from cleanup. |
+| `getClass()` | `Class<?>` | Java subclass of the error. |
+| `printStackTrace()` | `void` | Useful in tests, but data must be restricted in production. |
 
-Những constructor có reason, SQLState, vendor code, cause giúp tạo ngoại lệ với metadata đầy đủ. Nếu chỉ tạo `new SQLException("some error")` thì SQLState mặc định có thể `null` và vendor code thường bằng `0`. Điều đó **không có nghĩa thao tác SQL thành công**.
+Constructors taking reason, SQLState, vendor code, and cause create exceptions with complete metadata. Creating just `new SQLException("some error")` leaves SQLState `null` by default and vendor code typically `0`. That **does not mean the SQL operation succeeded**.
 
-### 2.1. SQLException là checked exception
+### 2.1. SQLException Is a Checked Exception
 
-Một method JDBC thường `throws SQLException`. Ứng dụng xử lý bằng:
+A JDBC method typically `throws SQLException`. Applications handle it via:
 
 ```java
-// Mảnh code giả định có DataSource dataSource đã cấu hình.
+// Snippet assuming a configured DataSource dataSource.
 try (Connection connection = dataSource.getConnection()) {
-    // Làm việc với JDBC.
+    // Work with JDBC.
 } catch (SQLException ex) {
-    // Đọc các thuộc tính và quyết định xử lý.
+    // Read properties and decide handling.
     throw new IllegalStateException("Database operation failed", ex);
 }
 ```
 
-Giữ `ex` làm **cause** khi wrap giúp hệ thống giữ toàn bộ SQLException graph (cả next exceptions thuộc root). Đừng chỉ làm `throw new RuntimeException(ex.getMessage())` vì như vậy mất cause, stack trace, SQLState và vendor code.
+Keeping `ex` as the **cause** when wrapping preserves the entire SQLException graph (including next exceptions on root). Never just do `throw new RuntimeException(ex.getMessage())`, because doing so drops the cause, stack trace, SQLState, and vendor code.
 
-## 3. SQLState: mã lỗi chuẩn hóa dạng String
+## 3. SQLState: Standardized String Error Code
 
-SQLState thường có **5 ký tự**: hai ký tự đầu là **class** (nhóm lỗi), ba ký tự sau là **subclass** (chi tiết). JDBC dùng mã theo quy ước X/Open hoặc SQL standard, tùy driver. Không parse SQLState thành số nguyên: một số code bắt đầu bằng `0` và một số chứa chữ.
+SQLState usually has **5 characters**: the first two characters are the **class** (error group), and the last three are the **subclass** (details). JDBC uses X/Open or SQL standard codes depending on the driver. Do not parse SQLState as an integer: some codes start with `0` and some contain letters.
 
 ```java
-// Mảnh code trong method có SQLException ex.
+// Snippet inside a method with SQLException ex.
 String state = ex.getSQLState();
 String group = state != null && state.length() == 5
         ? state.substring(0, 2) : "unknown";
 ```
 
-Với `"23505"`, class = `"23"`, subclass = `"505"`. Với `"08006"`, class = `"08"`, subclass = `"006"`. Với `"HY000"`, class = `"HY"`. Tất cả phải được giữ dưới dạng `String`.
+For `"23505"`, class = `"23"`, subclass = `"505"`. For `"08006"`, class = `"08"`, subclass = `"006"`. For `"HY000"`, class = `"HY"`. All must be kept as `String`.
 
-### 3.1. Những class thường gặp
+### 3.1. Common Classes
 
-| SQLState class | Ý nghĩa khái quát | Điểm cần nhớ |
+| SQLState Class | General Meaning | Key Point to Remember |
 | --- | --- | --- |
-| `00` | Successful completion | Không thay `null` bằng `00000` khi driver không cung cấp state. |
-| `01` | Warning | Thường xem thêm `SQLWarning`. |
-| `02` | No data | `ResultSet.next()==false` không có nghĩa sẽ ném SQLException. |
-| `08` | Connection exception | Không suy ra retry an toàn nếu outcome của transaction chưa rõ. |
-| `22` | Data exception | Lỗi conversion/giá trị/type; cần xem mã chi tiết. |
+| `00` | Successful completion | Do not replace `null` with `00000` when the driver provides no state. |
+| `01` | Warning | Usually inspect `SQLWarning` as well. |
+| `02` | No data | `ResultSet.next()==false` does not mean an SQLException is thrown. |
+| `08` | Connection exception | Do not infer safe retry if the transaction outcome is unclear. |
+| `22` | Data exception | Conversion/value/type error; inspect detailed code. |
 | `23` | Integrity constraint violation | Duplicate key, foreign key, check constraint… |
-| `28` | Invalid authorization specification | Xem access/credentials, không log password. |
-| `40` | Transaction rollback | Deadlock/serialization/rollback; cân nhắc retry **toàn transaction**. |
-| `42` | Syntax error or access rule violation | Có thể là schema, quyền hoặc cú pháp, không chỉ typo SQL. |
-| `HY` | X/Open/ODBC-style diagnostics, như `HY000` | Không mặc định mọi vendor dùng cùng semantics. |
+| `28` | Invalid authorization specification | Check access/credentials; do not log passwords. |
+| `40` | Transaction rollback | Deadlock/serialization/rollback; consider retrying **entire transaction**. |
+| `42` | Syntax error or access rule violation | Could be schema, privileges, or syntax, not just an SQL typo. |
+| `HY` | X/Open/ODBC-style diagnostics, like `HY000` | Do not assume all vendors share the same semantics. |
 
-**Đừng hardcode một bảng “SQLState → số lần retry” cho mọi DBMS.** Cùng SQLState class có thể được các driver thể hiện bằng subclass khác nhau; vendor-specific codes, Java subclass và transaction context quan trọng không kém.
+**Do not hardcode a single “SQLState → retry count” table for all DBMSs.** The same SQLState class may be represented by different subclasses across drivers; vendor-specific codes, Java subclasses, and transaction context matter just as much.
 
-### 3.2. Khi SQLState null hoặc khác độ dài 5
+### 3.2. When SQLState Is Null or Not Length 5
 
-Không viết:
+Do not write:
 
 ```java
-// Sai nếu state == null:
+// Wrong if state == null:
 String family = ex.getSQLState().substring(0, 2);
 ```
 
-Dùng một helper an toàn:
+Use a safe helper:
 
 ```java
 static String stateClass(SQLException error) {
@@ -136,38 +136,38 @@ static String stateClass(SQLException error) {
 }
 ```
 
-SQLState khác 5 ký tự có thể do code tạo ngoại lệ bằng constructor không chuẩn hoặc driver cung cấp dữ liệu bất thường. Log nó như thông tin cần điều tra, không tự sửa cắt/gộp chuỗi làm biến mất dấu hiệu bất thường.
+An SQLState other than 5 characters can come from code creating exceptions via non-standard constructors or unusual driver data. Log it as information to investigate rather than trimming/padding strings and erasing abnormal signals.
 
-## 4. Vendor error code: riêng từng DBMS/driver
+## 4. Vendor Error Code: Specific to Each DBMS/Driver
 
-`SQLException.getErrorCode()` trả một số nguyên `int`, do vendor quy định. Nó **không phải một mã JDBC toàn cục**.
+`SQLException.getErrorCode()` returns an integer `int`, defined by the vendor. It **is not a global JDBC code**.
 
 ```java
-// Mảnh code trong catch(SQLException ex):
+// Snippet inside catch(SQLException ex):
 System.out.println("state=" + ex.getSQLState());
 System.out.println("vendorCode=" + ex.getErrorCode());
 ```
 
-Những điều cần tránh:
+Things to avoid:
 
-- `getErrorCode() == 0` không có nghĩa database đã thành công: nhiều constructors dùng mặc định `0`.
-- Số code giống nhau từ PostgreSQL/MySQL/SQL Server/Oracle Database không được giả định có cùng nghĩa.
-- Không kết luận một vendor code thuộc class SQLState nào khi chưa kiểm tra driver documentation.
-- Đừng xây business rules bằng cách tìm substring trong English message của SQLException.
-- Khi nâng JDBC driver hoặc database, cần regression tests cho cách mã hóa lỗi.
+- `getErrorCode() == 0` does not mean the database succeeded: many constructors default to `0`.
+- Identical numeric codes from PostgreSQL/MySQL/SQL Server/Oracle Database must not be assumed to mean the same thing.
+- Do not conclude which SQLState class a vendor code belongs to without checking driver documentation.
+- Do not build business rules by searching substrings in the English message of an SQLException.
+- When upgrading a JDBC driver or database, run regression tests on error coding.
 
-Một event chẩn đoán nên giữ **DBMS name/version, JDBC driver name/version, SQLState, vendor code, Java exception class và tên operation**. Nếu dùng log, đừng ghi nguyên JDBC URL có password hoặc SQL bind parameters mang PII.
+A diagnostic event should capture **DBMS name/version, JDBC driver name/version, SQLState, vendor code, Java exception class, and operation name**. When logging, never record raw JDBC URLs with passwords or SQL bind parameters containing PII.
 
-### 4.1. Hai lỗi trong cùng chain có thể khác SQLState/vendor code
+### 4.1. Two Errors in the Same Chain Can Have Different SQLState/Vendor Codes
 
-Một lỗi root thường chỉ báo `"batch failed"`/`"connection failed"`, trong khi `getNextException()` chứa thêm lỗi constraint, SQL conversion hoặc timeout cụ thể. Do đó cần duyệt **từng node**, không chỉ root.
+A root error often reports only `"batch failed"`/`"connection failed"`, while `getNextException()` holds the more specific constraint, SQL conversion, or timeout error. Therefore, traverse **each node**, not just the root.
 
-## 5. Duyệt SQLException.getNextException()
+## 5. Traversing SQLException.getNextException()
 
-`SQLException.getNextException()` trả SQLException được liên kết bằng `setNextException()`. Mã duyệt:
+`SQLException.getNextException()` returns the SQLException linked via `setNextException()`. Traversal code:
 
 ```java
-// Mảnh code đặt trong catch(SQLException ex).
+// Snippet placed inside catch(SQLException ex).
 for (SQLException current = ex;
      current != null;
      current = current.getNextException()) {
@@ -178,9 +178,9 @@ for (SQLException current = ex;
 }
 ```
 
-Mỗi node có thể mang SQLState và vendor code riêng. Đừng thay vòng này bằng `for(Throwable cause=ex.getCause();...)` nếu mục đích là tìm các JDBC next exceptions.
+Each node can carry its own SQLState and vendor code. Do not replace this loop with `for(Throwable cause=ex.getCause();...)` if your goal is finding JDBC next exceptions.
 
-### 5.1. setNextException thêm vào cuối chain
+### 5.1. setNextException Appends to the End of the Chain
 
 ```java
 SQLException root = new SQLException("root", "HY000", 10);
@@ -194,15 +194,15 @@ root.setNextException(b);
 // a.getNextException() == b
 ```
 
-`setNextException` **không ghi đè nút a** khi thêm b. Trong ứng dụng thông thường, bạn **đọc** chain do driver tạo; `setNextException` chủ yếu dành cho driver/framework hoặc unit tests.
+`setNextException` **does not overwrite node a** when adding b. In ordinary applications, you **read** the chain produced by the driver; `setNextException` is primarily for drivers/frameworks or unit tests.
 
-### 5.2. Duyệt phòng thủ cho logger
+### 5.2. Defensive Traversal for Loggers
 
-Một trình logging thu thập lỗi từ nhiều vendor nên có **giới hạn số node và identity tracking** để tránh log quá lớn hoặc bị kẹt với một graph bị tạo sai. Đây là policy ứng dụng, **không phải giới hạn của JDBC**.
+A logger collecting errors across multiple vendors should impose a **node limit and identity tracking** to avoid oversized logs or getting stuck on a malformed graph. This is an application policy, **not a JDBC limitation**.
 
 ```java
-// Mảnh helper trong class, cần imports java.util.Set,
-// java.util.Collections và java.util.IdentityHashMap.
+// Helper snippet inside a class; requires imports java.util.Set,
+// java.util.Collections, and java.util.IdentityHashMap.
 static void logNextChainSafely(SQLException root) {
     Set<SQLException> visited =
             Collections.newSetFromMap(new IdentityHashMap<>());
@@ -222,11 +222,11 @@ static void logNextChainSafely(SQLException root) {
 }
 ```
 
-`IdentityHashMap` so sánh object identity. Giới hạn `64` là lựa chọn minh họa. Trong production, nên ghi rõ khi chain bị cắt bớt, tránh giả vờ đã in toàn bộ diagnostics.
+`IdentityHashMap` compares object identity. The limit `64` is an illustrative choice. In production, explicitly indicate when a chain was truncated rather than pretending all diagnostics were printed.
 
-## 6. Duyệt bằng SQLException.iterator()
+## 6. Traversing with SQLException.iterator()
 
-`SQLException implements Iterable<Throwable>`. Vì vậy, đoạn mã sau hợp lệ trong Java 17+:
+`SQLException implements Iterable<Throwable>`. Hence the following code is valid in Java 17+:
 
 ```java
 for (Throwable item : ex) {
@@ -239,9 +239,9 @@ for (Throwable item : ex) {
 }
 ```
 
-**Kiểu phần tử là `Throwable`, không phải `SQLException`.** Vòng `for (SQLException item : ex)` sẽ không biên dịch vì generic type của iterator không tương thích.
+**The element type is `Throwable`, not `SQLException`.** Writing `for (SQLException item : ex)` will not compile because the iterator's generic type does not match.
 
-Theo Javadoc Java SE 26, iterator duyệt **mỗi SQLException trong chuỗi cùng các nguyên nhân phía dưới (nếu có)**. Ví dụ một root có cause là IOException, next SQLException có cause là IllegalStateException và next cuối không cause sẽ tạo dãy:
+Per Java SE 26 Javadoc, the iterator traverses **each SQLException in the chain along with its underlying causes (if any)**. For example, a root with cause IOException, next SQLException with cause IllegalStateException, and a final next with no cause produces the sequence:
 
 ```text
 SQLException root
@@ -251,52 +251,52 @@ IllegalStateException cause of next #1
 SQLException next #2
 ```
 
-**Suppressed exceptions không nằm tự động trong dãy này.** Nếu cần lỗi đóng tài nguyên, đọc `getSuppressed()` riêng.
+**Suppressed exceptions are not automatically included in this sequence.** If you need resource-closing errors, read `getSuppressed()` separately.
 
-### 6.1. Khi nào chọn iterator, khi nào chọn getNextException?
+### 6.1. When to Choose iterator vs getNextException?
 
-- Chỉ cần SQLState/vendor code của các lỗi JDBC: dùng vòng `getNextException()` rõ ràng, type tĩnh là `SQLException`.
-- Cần tìm thêm `IOException`, `IllegalStateException` hoặc nguyên nhân do driver chèn vào: dùng `for(Throwable t : ex)`.
-- Cần kiểm tra lỗi cleanup: duyệt `getSuppressed()` của root và các Throwable quan trọng.
-- Nếu dùng đồng thời iterator **và** vòng next/cause để log, chú ý cùng một exception sẽ xuất hiện nhiều lần. Đừng đếm trùng thành nhiều sự cố độc lập.
+- Need only SQLState/vendor code of JDBC errors: use an explicit `getNextException()` loop, with static type `SQLException`.
+- Need to also find `IOException`, `IllegalStateException`, or driver-inserted causes: use `for(Throwable t : ex)`.
+- Need to inspect cleanup failures: traverse `getSuppressed()` on root and key Throwables.
+- If using both iterator **and** next/cause loops for logging, note that the same exception will appear multiple times. Do not double-count them as separate incidents.
 
-### 6.2. Cause không nhất thiết là một SQLException
+### 6.2. Cause Is Not Necessarily an SQLException
 
-`getCause()` có kiểu `Throwable`. Nó có thể là `IOException`, `RuntimeException` hoặc bất kỳ subclass `Throwable` hợp lệ. Vì thế, không ép cast:
+`getCause()` has type `Throwable`. It can be `IOException`, `RuntimeException`, or any valid `Throwable` subclass. Therefore, never force-cast:
 
 ```java
-// Sai nếu cause không phải SQLException:
+// Wrong if cause is not an SQLException:
 SQLException cause = (SQLException) ex.getCause();
 ```
 
-Hãy đọc type và dùng `instanceof` khi cần xử lý SQL-specific fields.
+Check the type and use `instanceof` when you need SQL-specific fields.
 
-## 7. Suppressed exceptions với try-with-resources
+## 7. Suppressed Exceptions with try-with-resources
 
-`Throwable.getSuppressed()` trả những lỗi phụ đã được gắn bằng `addSuppressed()`. Trong try-with-resources, một lỗi từ khối `try` có thể là primary; lỗi từ `close()` của `ResultSet`, `Statement` hoặc `Connection` có thể bị suppressed.
+`Throwable.getSuppressed()` returns secondary errors attached via `addSuppressed()`. In try-with-resources, an error from the `try` body can be primary, while errors from `close()` on `ResultSet`, `Statement`, or `Connection` can be suppressed.
 
 ```java
-// Mảnh code tích hợp, cần DataSource thật:
+// Integration snippet requiring a real DataSource:
 try (Connection connection = dataSource.getConnection();
      Statement statement = connection.createStatement()) {
     statement.executeUpdate("UPDATE sample SET value = 1");
 } catch (SQLException primary) {
     for (Throwable suppressed : primary.getSuppressed()) {
-        // Ghi type/cause theo chính sách bảo mật; không log secret.
+        // Log type/cause per security policy; do not log secrets.
     }
     throw primary;
 }
 ```
 
-Lỗi suppressed **không tự thay thế primary**, cũng không phải `getNextException()`. Nếu chỉ log SQLState root và bỏ suppressed, bạn có thể không phát hiện một `close()` bị lỗi.
+A suppressed error **does not replace the primary**, nor is it `getNextException()`. If you log only the root SQLState and ignore suppressed errors, you may miss a failing `close()`.
 
-**Không lấy `getSuppressed()` từ root rồi kết luận toàn bộ graph không có suppressed khác**: nguyên nhân hoặc next SQLException cũng có thể mang suppressed riêng. Khi cần audit đầy đủ, một trình duyệt graph có identity set và depth limit phải kiểm tra từng Throwable node.
+**Do not call `getSuppressed()` on root alone and conclude the whole graph has no other suppressed errors**: causes or next SQLExceptions can also carry their own suppressed errors. For a full audit, a graph walker with an identity set and depth limit must inspect each Throwable node.
 
-## 8. Ví dụ Java 17+ hoàn chỉnh: next chain, iterator, cause, suppressed
+## 8. Complete Java 17+ Example: Next Chain, Iterator, Cause, Suppressed
 
-Chương trình sau **không cần database**. Nó chủ động tạo một root SQLException, gắn hai SQLExceptions phía sau, thêm causes/suppressed, rồi in các thuộc tính để quan sát thứ tự duyệt. Nó còn tạo `SQLWarning` và `BatchUpdateException` để kiểm tra những API liên quan.
+The following program **requires no database**. It explicitly builds a root SQLException, attaches two subsequent SQLExceptions, adds causes/suppressed, and prints properties to observe traversal order. It also constructs `SQLWarning` and `BatchUpdateException` to test related APIs.
 
-Các SQLState `HY000`, `23505`, `08006` và vendor codes `9001/9002/9003` trong demo **do code tự đặt**; không khẳng định mọi DBMS trả những mã này trong hoàn cảnh mô tả.
+The SQLStates `HY000`, `23505`, `08006` and vendor codes `9001/9002/9003` in the demo are **invented by the code**; there is no claim that every DBMS returns these exact codes in the described situations.
 
 ### 8.1. File `SQLExceptionChainDemo.java`
 
@@ -378,16 +378,16 @@ public final class SQLExceptionChainDemo {
 }
 ```
 
-### 8.2. Biên dịch và chạy
+### 8.2. Compile and Run
 
 ```bash
 javac --release 17 -encoding UTF-8 SQLExceptionChainDemo.java
 java SQLExceptionChainDemo
 ```
 
-Đã thực hiện đúng hai lệnh với JDK 24 (compile target Java 17), không cần vendor JDBC driver hoặc DBMS.
+Executed with those exact two commands on JDK 24 (Java 17 compile target), needing no vendor JDBC driver or DBMS.
 
-### 8.3. Stdout chính xác đã kiểm chứng
+### 8.3. Verified Exact Stdout
 
 ```text
 next[0]=SQLException|SQLState=HY000|class=HY|vendorCode=9001
@@ -408,33 +408,33 @@ batchCounts=[1, -3, -2]
 batchCountsLength=PASS
 ```
 
-**Tổng 16 dòng stdout; các assertions đều PASS.**
+**16 stdout lines total; all assertions PASS.**
 
-### 8.4. Phân tích kết quả
+### 8.4. Result Analysis
 
-- `next[0..2]` cho thấy root → duplicate exception → temporary connection exception; `setNextException` nối vào cuối.
-- `iter[0..4]` cho thấy iterator duyệt xen kẽ mỗi SQLException với cause của nó, đúng thứ tự đã kiểm chứng: root, IOException, duplicate, IllegalStateException, temporary.
-- `nextCount=PASS` chứng minh có đúng ba SQLExceptions trong next chain, **không đếm causes**.
-- `iteratorCount=PASS` chứng minh iterator duyệt năm Throwable objects, gồm **hai causes**.
-- `rootCause=PASS` và `suppressedCount=PASS` phân biệt cause với suppressed.
-- `lastNext=PASS` xác nhận `duplicate.getNextException()==temporary`.
-- `warningChain=PASS` kiểm chứng `SQLWarning.getNextWarning()`.
-- `batchCounts=[1, -3, -2]` là kết quả constants JDBC, không phải số bản ghi âm. Các marker -3/-2 được giải thích riêng ở mục 10.
+- `next[0..2]` shows root → duplicate exception → temporary connection exception; `setNextException` appends to the end.
+- `iter[0..4]` shows the iterator interleaving each SQLException with its cause, in exact verified order: root, IOException, duplicate, IllegalStateException, temporary.
+- `nextCount=PASS` proves there are exactly three SQLExceptions in the next chain, **without counting causes**.
+- `iteratorCount=PASS` proves the iterator visits five Throwable objects, including **two causes**.
+- `rootCause=PASS` and `suppressedCount=PASS` distinguish cause from suppressed.
+- `lastNext=PASS` confirms `duplicate.getNextException()==temporary`.
+- `warningChain=PASS` verifies `SQLWarning.getNextWarning()`.
+- `batchCounts=[1, -3, -2]` are JDBC constants, not negative row counts. The -3/-2 markers are explained separately in section 10.
 
-Không sử dụng stdout này làm kết quả một database thật: tất cả SQLException objects được tạo trong chương trình.
+Do not treat this stdout as the output of a real database: all SQLException objects were constructed in the program.
 
-## 9. SQLWarning: cảnh báo thường không được ném
+## 9. SQLWarning: Warnings That Are Usually Not Thrown
 
-`SQLWarning extends SQLException`, nhưng JDBC thường **gắn warnings vào Connection/Statement/ResultSet** để ứng dụng có thể đọc mà không làm thao tác chính thất bại.
+`SQLWarning extends SQLException`, yet JDBC typically **attaches warnings to Connection/Statement/ResultSet** so applications can read them without failing the main operation.
 
-Có các method:
+Available methods:
 
-- `Connection.getWarnings()` và `clearWarnings()`.
-- `Statement.getWarnings()` và `clearWarnings()`.
-- `ResultSet.getWarnings()` và `clearWarnings()`.
-- `SQLWarning.getNextWarning()` và `setNextWarning()`.
+- `Connection.getWarnings()` and `clearWarnings()`.
+- `Statement.getWarnings()` and `clearWarnings()`.
+- `ResultSet.getWarnings()` and `clearWarnings()`.
+- `SQLWarning.getNextWarning()` and `setNextWarning()`.
 
-Ví dụ dùng với `Statement` còn mở:
+Example with an open `Statement`:
 
 ```java
 SQLWarning warning = statement.getWarnings();
@@ -447,28 +447,28 @@ for (SQLWarning current = warning;
 statement.clearWarnings();
 ```
 
-Đây là **mảnh code tích hợp**, không phải chương trình độc lập; `statement` phải là một JDBC Statement thật đang mở. Đọc warning trước khi clear. Việc có `SQLWarning` không đồng nghĩa throw một `SQLException`, nhưng trong import/data-processing systems warning có thể báo conversion, truncation hoặc hoạt động không như dự kiến.
+This is an **integration snippet**, not a standalone program; `statement` must be a real open JDBC Statement. Read warnings before clearing them. Having an `SQLWarning` does not mean throwing an `SQLException`, though in import/data-processing systems warnings can indicate conversions, truncation, or unexpected behavior.
 
-`DataTruncation` extends `SQLWarning`, nhưng hành vi báo warning/exception cho dữ liệu bị cắt khác nhau theo driver/DBMS. Đừng chỉ dựa vào caught exceptions để khẳng định không có dữ liệu bị truncation.
+`DataTruncation` extends `SQLWarning`, yet whether truncated data is reported as a warning or exception varies by driver/DBMS. Do not rely solely on caught exceptions to claim no data truncation occurred.
 
-## 10. BatchUpdateException và update counts
+## 10. BatchUpdateException and Update Counts
 
-`BatchUpdateException extends SQLException`, được dùng khi JDBC batch gặp lỗi. Ngoài `getSQLState()` và `getErrorCode()`, nó có:
+`BatchUpdateException extends SQLException`, used when a JDBC batch encounters errors. Besides `getSQLState()` and `getErrorCode()`, it provides:
 
-- `getUpdateCounts()` trả `int[]`.
-- `getLargeUpdateCounts()` trả `long[]`, nên dùng với `executeLargeBatch()` hoặc khi số rows có thể vượt `Integer.MAX_VALUE`.
+- `getUpdateCounts()` returning `int[]`.
+- `getLargeUpdateCounts()` returning `long[]`, recommended with `executeLargeBatch()` or when row counts may exceed `Integer.MAX_VALUE`.
 
-Hai JDBC constants:
+Two JDBC constants:
 
-| Constant | Giá trị | Ý nghĩa |
+| Constant | Value | Meaning |
 | --- | --- | --- |
-| `Statement.SUCCESS_NO_INFO` | `-2` | Command thành công nhưng driver không cung cấp row count. |
-| `Statement.EXECUTE_FAILED` | `-3` | Command failed (thường trong batch driver tiếp tục xử lý sau lỗi). |
+| `Statement.SUCCESS_NO_INFO` | `-2` | Command succeeded, but the driver did not provide a row count. |
+| `Statement.EXECUTE_FAILED` | `-3` | Command failed (usually in batches where the driver continues after failure). |
 
-Trong demo, `batchCounts=[1, -3, -2]` nghĩa là một command ảnh hưởng 1 row, một command failed, một command thành công nhưng row count không biết. Nó **không** có nghĩa “1 trừ 3 trừ 2 = -4 rows”.
+In the demo, `batchCounts=[1, -3, -2]` means one command affected 1 row, one command failed, and one command succeeded with unknown row count. It **does not** mean “1 minus 3 minus 2 = -4 rows”.
 
 ```java
-// Mảnh code trong catch(BatchUpdateException ex):
+// Snippet inside catch(BatchUpdateException ex):
 long[] counts = ex.getLargeUpdateCounts();
 for (int i = 0; i < counts.length; i++) {
     long c = counts[i];
@@ -482,53 +482,53 @@ for (int i = 0; i < counts.length; i++) {
 }
 ```
 
-JDBC driver có thể **dừng** hoặc **tiếp tục** sau command lỗi; nếu dừng, counts array có thể chỉ chứa commands đã xử lý trước lỗi. Nếu tiếp tục, có thể có marker `EXECUTE_FAILED`. Không suy ra cả batch tự rollback chỉ vì `BatchUpdateException` được ném; transaction/autoCommit policy vẫn quyết định commit/rollback.
+A JDBC driver may **stop** or **continue** after a failing command; if it stops, the counts array may contain only commands processed before the failure. If it continues, `EXECUTE_FAILED` markers may appear. Do not infer that the entire batch rolled back automatically just because `BatchUpdateException` was thrown; transaction/autoCommit policy still governs commit/rollback.
 
-**`getNextException` là chuỗi các lỗi**, còn `getLargeUpdateCounts` là dữ liệu về **các commands**. Không dùng số lượng chained exceptions thay cho số failed rows.
+**`getNextException` is the error chain**, while `getLargeUpdateCounts` is data about **the commands**. Do not use the count of chained exceptions in place of the number of failed rows.
 
-## 11. Subclass SQLException và quyết định retry
+## 11. SQLException Subclasses and Retry Decisions
 
-JDBC có các subclasses hiện hành:
+Current JDBC subclasses include:
 
-| Loại | Ý nghĩa | Cách xử lý cần cân nhắc |
+| Type | Meaning | Handling to Consider |
 | --- | --- | --- |
-| `SQLTransientException` | Lỗi có thể thành công khi retry mà không cần thay đổi app-level state. | Chỉ retry khi operation an toàn/idempotent, có backoff và retry budget. |
-| `SQLTransientConnectionException` | Vấn đề transient liên quan connection, thường SQLState class 08. | Kiểm tra connection và transaction outcome; đừng retry write mù. |
-| `SQLNonTransientException` | Retry giống hệt không tự thành công nếu nguyên nhân chưa sửa. | Sửa SQL/schema/permission/data/config. |
-| `SQLIntegrityConstraintViolationException` | Vi phạm constraint, thường class 23 hoặc vendor-specific. | Xử lý duplicate/foreign key/check nghiệp vụ. |
-| `SQLSyntaxErrorException` | Syntax hoặc access rule, thường class 42 hoặc vendor-specific. | Sửa SQL/schema/quyền. |
-| `SQLInvalidAuthorizationSpecException` | Authentication/authorization, thường class 28. | Kiểm tra credentials/quyền một cách bảo mật. |
-| `SQLRecoverableException` | Cần recovery steps để có khả năng chạy lại. | Ít nhất đóng connection hỏng và lấy connection mới; có thể retry toàn transaction. |
-| `SQLTimeoutException` | Thao tác JDBC/statement timeout. | Outcome có thể không rõ; không lập tức lặp lại write. |
-| `SQLTransactionRollbackException` | Lỗi transaction rollback (thường class 40). | Có thể retry cả transaction với policy phù hợp. |
-| `SQLDataException` | Lỗi dữ liệu/type/conversion. | Kiểm tra input và SQL schema. |
-| `SQLFeatureNotSupportedException` | Driver không hỗ trợ một JDBC feature. | Dùng feature được support; retry giống hệt không giúp. |
+| `SQLTransientException` | Error that may succeed on retry without changing app-level state. | Retry only if operation is safe/idempotent, with backoff and retry budget. |
+| `SQLTransientConnectionException` | Transient connection issue, often SQLState class 08. | Check connection and transaction outcome; do not blind-retry writes. |
+| `SQLNonTransientException` | Identical retry will not resolve it until the cause is fixed. | Fix SQL/schema/permission/data/config. |
+| `SQLIntegrityConstraintViolationException` | Constraint violation, often class 23 or vendor-specific. | Handle duplicate/foreign key/check in business logic. |
+| `SQLSyntaxErrorException` | Syntax or access rule, often class 42 or vendor-specific. | Fix SQL/schema/privileges. |
+| `SQLInvalidAuthorizationSpecException` | Authentication/authorization, often class 28. | Verify credentials/permissions securely. |
+| `SQLRecoverableException` | Requires recovery steps to have a chance of running again. | At minimum close broken connection and acquire a new one; may retry entire transaction. |
+| `SQLTimeoutException` | JDBC/statement operation timed out. | Outcome may be unclear; do not immediately repeat writes. |
+| `SQLTransactionRollbackException` | Transaction rollback error (often class 40). | May retry entire transaction under an appropriate policy. |
+| `SQLDataException` | Data/type/conversion error. | Check input and SQL schema. |
+| `SQLFeatureNotSupportedException` | Driver does not support a JDBC feature. | Use a supported feature; identical retry does not help. |
 
-**Không tự quyết định retry dựa trên SQLState hai ký tự đơn lẻ.** Có thể một driver ném generic `SQLException` thay cho một subclass cụ thể, hoặc dùng vendor-specific SQLState. Khi kết nối đứt sau câu lệnh ghi, ứng dụng có thể không biết DB đã commit hay chưa (*ambiguous commit outcome*). Retry không có idempotency key có thể ghi trùng.
+**Do not make retry decisions based solely on a two-character SQLState.** A driver may throw a generic `SQLException` instead of a specific subclass, or use a vendor-specific SQLState. When a connection drops after a write statement, the application may not know whether the DB committed (*ambiguous commit outcome*). Retrying without an idempotency key can cause duplicate writes.
 
-`SQLRecoverableException` theo Javadoc yêu cầu recovery steps; tối thiểu đóng connection hiện tại và mở connection khác. Retry toàn transaction có thể thích hợp, nhưng không phải cách mặc định cho mọi hệ thống.
+`SQLRecoverableException` per Javadoc requires recovery steps; at minimum closing the current connection and opening another. Retrying the entire transaction may be appropriate, but is not the default for every system.
 
-### 11.1. Không retry vô hạn
+### 11.1. Never Retry Infinitely
 
 ```java
-// Minh họa SAI — pseudocode, không nên đưa vào code thật:
+// WRONG illustration — pseudocode, never put in real code:
 while (true) {
     try {
         writeToDatabase();
         break;
     } catch (SQLException ex) {
-        // Không kiểm tra loại lỗi, idempotence hoặc transaction outcome.
+        // Does not check error type, idempotence, or transaction outcome.
     }
 }
 ```
 
-Một retry policy thực tế cần xác định lỗi có thể hồi phục, số lần và thời gian chờ tối đa, backoff/jitter, idempotency, trạng thái transaction, circuit breaker và recovery khi connection hỏng.
+A real retry policy must identify recoverable errors, maximum attempts and wait duration, backoff/jitter, idempotency, transaction state, circuit breaker, and recovery on broken connections.
 
-## 12. Một mẫu catch an toàn trong ứng dụng thực
+## 12. A Safe Catch Pattern in Real Applications
 
 ```java
-// Mảnh code có DataSource dataSource, long accountId,
-// bảng account(id,status) trong database thật:
+// Snippet requiring DataSource dataSource, long accountId,
+// and table account(id,status) in a real database:
 try (Connection connection = dataSource.getConnection();
      PreparedStatement ps = connection.prepareStatement(
              "UPDATE account SET status = ? WHERE id = ?")) {
@@ -536,22 +536,22 @@ try (Connection connection = dataSource.getConnection();
     ps.setLong(2, accountId);
     ps.executeUpdate();
 } catch (SQLException ex) {
-    // Log SQLState, vendor code, JDBC next/cause graph có redaction.
+    // Log SQLState, vendor code, JDBC next/cause graph with redaction.
     reportJdbcFailure(ex);
     throw new IllegalStateException("Cannot update account", ex);
 }
 ```
 
-`reportJdbcFailure` là helper giả định của ứng dụng, không phải method JDBC. Đoạn này **không chạy độc lập** nếu chưa có DataSource/schema/helper. Giữ exception làm cause khi wrap; không làm:
+`reportJdbcFailure` is an assumed application helper, not a JDBC method. This snippet **does not run standalone** without a real DataSource/schema/helper. Preserve the exception as cause when wrapping; do not do:
 
 ```java
-// Sai vì làm mất exception graph:
+// Wrong because it loses the exception graph:
 throw new IllegalStateException(ex.getMessage());
 ```
 
-### 12.1. Gợi ý structured logging
+### 12.1. Structured Logging Suggestions
 
-Một event có thể chứa:
+An event can contain:
 
 ```text
 event=jdbc.operation.failed
@@ -565,182 +565,182 @@ driver=[jdbc-driver/version]
 correlationId=[safe-request-id]
 ```
 
-Các giá trị trong dấu ngoặc vuông phải được hệ thống thật cung cấp; đây là **mẫu log**, không phải một stdout đã chạy. Không ghi password, token, raw SQL bind parameters, access tokens hoặc connection URL có credentials.
+Values in brackets must be supplied by the real system; this is a **log template**, not stdout from an execution. Do not log passwords, tokens, raw SQL bind parameters, access tokens, or connection URLs containing credentials.
 
-Nếu cần log `getMessage()` hoặc stack trace, dùng sink có quyền truy cập phù hợp, redaction và rate limiting. Lỗi vendor có thể đưa SQL literals hoặc thông tin nhạy cảm vào message.
+If `getMessage()` or stack trace logging is needed, send it to a sink with proper access controls, redaction, and rate limiting. Vendor errors can embed SQL literals or sensitive data in the message.
 
-### 12.2. Khi cần thu thập toàn bộ exception graph
+### 12.2. When Collecting the Entire Exception Graph
 
-Một logger chuyên sâu có thể:
+An in-depth logger can:
 
-1. Duyệt next exceptions với identity set + giới hạn số node.
-2. Với mỗi SQLException, lưu class, SQLState, vendor code.
-3. Duyệt cause chain hoặc dùng JDBC iterator theo thứ tự chuẩn.
-4. Duyệt `getSuppressed()` cho root và các Throwable quan trọng.
-5. Không đếm cùng một Throwable object hai lần.
-6. Cắt ngắn và đánh dấu graph nếu vượt giới hạn.
-7. Không làm thay đổi chain bằng `setNextException`/`initCause`.
-8. Bảo vệ text fields, không render nguyên exception graph ra public API.
+1. Traverse next exceptions with an identity set + node limit.
+2. For each SQLException, record class, SQLState, and vendor code.
+3. Traverse the cause chain or use the JDBC iterator in standard order.
+4. Traverse `getSuppressed()` for root and important Throwables.
+5. Never count the same Throwable object twice.
+6. Truncate and mark the graph if the limit is exceeded.
+7. Never mutate the chain via `setNextException`/`initCause`.
+8. Protect text fields; never render the raw exception graph to a public API.
 
-Trong nhiều trường hợp, dùng logging framework để log original `SQLException` object sau khi gắn structured attributes là đủ; không cần viết một custom Throwable graph serializer phức tạp.
+In many cases, passing the original `SQLException` object to a logging framework alongside structured attributes is sufficient; there is no need to write a complex custom Throwable graph serializer.
 
-## 13. Chẩn đoán lỗi JDBC theo checklist
+## 13. Diagnosing JDBC Errors with a Checklist
 
-Khi nhận SQLException thực tế, lần lượt:
+When receiving a real SQLException, check in order:
 
-1. **Thao tác nào thất bại?** `connect`, `prepareStatement`, `executeQuery`, `executeUpdate`, `executeBatch`, `commit`, `rollback` hay `close`?
-2. **Subclass gì?** `SQLException` generic, `SQLTransientException`, `BatchUpdateException`, hoặc vendor subclass?
-3. **SQLState có hợp lệ?** Có `null` không? Hai ký tự đầu thuộc nhóm nào?
-4. **Vendor code là gì?** Có `0` không? Mapping tương ứng với DB vendor/version nào?
-5. **Có next exceptions?** Duyệt `getNextException()` cho từng SQLException và mã của nó.
-6. **Có cause chain?** `getCause()` có IOException/driver exception hay lỗi sâu khác không?
-7. **Có suppressed?** Lỗi `close`/resource cleanup có làm điều tra khó hơn không?
-8. **Có warning?** Nếu job có dữ liệu bị cắt/chuyển đổi, đọc `getWarnings`.
-9. **Có batch counts?** Với BatchUpdateException, kiểm tra `getLargeUpdateCounts` và policy driver.
-10. **Transaction có chắc rollback/commit?** Nếu outcome ambiguous, không retry thao tác ghi bừa bãi.
-11. **Có cần thay connection?** Nếu SQLRecoverableException hoặc connection không lành mạnh.
-12. **Có thể log mà không lộ dữ liệu?** Dùng redaction, correlation ID và logs bảo mật.
+1. **Which operation failed?** `connect`, `prepareStatement`, `executeQuery`, `executeUpdate`, `executeBatch`, `commit`, `rollback`, or `close`?
+2. **Which subclass?** Generic `SQLException`, `SQLTransientException`, `BatchUpdateException`, or a vendor subclass?
+3. **Is SQLState valid?** Is it `null`? Which group do the first two characters belong to?
+4. **What is the vendor code?** Is it `0`? Which DB vendor/version mapping does it correspond to?
+5. **Are there next exceptions?** Traverse `getNextException()` for each SQLException and its codes.
+6. **Is there a cause chain?** Does `getCause()` hold an IOException/driver exception or deeper error?
+7. **Are there suppressed errors?** Did a `close`/resource cleanup error complicate investigation?
+8. **Are there warnings?** If a job has truncated/converted data, read `getWarnings`.
+9. **Are there batch counts?** With BatchUpdateException, inspect `getLargeUpdateCounts` and driver policy.
+10. **Did the transaction definitely roll back/commit?** If the outcome is ambiguous, do not indiscriminately retry writes.
+11. **Does the connection need replacing?** If SQLRecoverableException or unhealthy connection.
+12. **Can it be logged without leaking data?** Use redaction, correlation IDs, and secure logs.
 
-### 13.1. Lỗi network và kết quả commit chưa chắc chắn
+### 13.1. Network Errors and Uncertain Commit Outcomes
 
-Nếu client gửi COMMIT rồi đứt kết nối trước khi nhận phản hồi, exception có thể báo lỗi connection nhưng **không chứng minh server chưa commit**. Một SQLState class `08` không làm biến mất rủi ro ghi trùng. Đối với thanh toán/đặt hàng/giao dịch quan trọng, thiết kế idempotency keys, unique constraints, transaction reconciliation hoặc outbox pattern là cần thiết.
+If a client sends COMMIT and loses connection before receiving a reply, the exception may report a connection error, yet **does not prove the server did not commit**. An SQLState class `08` does not eliminate the risk of duplicate writes. For payments/orders/critical transactions, idempotency keys, unique constraints, transaction reconciliation, or the outbox pattern are essential.
 
-SQLState/vendor code hỗ trợ chẩn đoán kỹ thuật, không thay thế business transaction semantics.
+SQLState/vendor code aid technical diagnostics, not replace business transaction semantics.
 
-### 13.2. Thông tin nên đưa vào báo cáo incident
+### 13.2. Information to Include in Incident Reports
 
-- Thời điểm, correlation ID, operation name.
+- Timestamp, correlation ID, operation name.
 - DBMS/version, driver/version, JDK version, connection pool context.
-- Java exception subclass và SQLState/vendor code từng node quan trọng.
+- Java exception subclass and SQLState/vendor code of each important node.
 - Cause/suppressed types.
-- Transaction boundary và retry attempts (đã kiểm soát).
-- Lỗi ở prepare/execute/commit/close, hay ở tầng mạng.
-- Giải pháp/mitigation được xác minh chứ không chỉ suy đoán theo message.
+- Transaction boundary and retry attempts (controlled).
+- Whether the error occurred at prepare/execute/commit/close or at the network layer.
+- Verified solution/mitigation rather than guessing from messages.
 
-Không tự đưa vào báo cáo secret, token, PII, toàn bộ SQL data hoặc raw credentials.
+Never include secrets, tokens, PII, full SQL data, or raw credentials in reports.
 
-## 14. Test với DBMS thật — không gán mã giả lập thành vendor code
+## 14. Testing with a Real DBMS — Do Not Mistake Mock Codes for Vendor Codes
 
-Ví dụ mục 8 tạo exceptions **bằng Java constructors**, nên xác minh cấu trúc API, **chưa xác minh SQLState thực tế của database**. Nếu cần regression tests với DBMS cụ thể:
+The example in section 8 builds exceptions **via Java constructors**, so it verifies API structure, **not actual database SQLStates**. When regression tests against a specific DBMS are needed:
 
-| Case | Môi trường test | Điều cần ghi |
+| Case | Test Environment | What to Record |
 | --- | --- | --- |
-| Unique constraint violation | Bảng sandbox có UNIQUE index | Subclass, SQLState, vendor code, next/causes. |
-| Foreign key violation | Bảng sandbox có FK | Tương tự; không mặc định code giống unique. |
-| SQL syntax/access | SQL cố ý sai trong sandbox | Class `42` hay code vendor observed. |
-| Authorization failure | Test user có quyền hạn hạn chế | SQLState/vendor, không log password. |
-| Network interruption | Fault injection có kiểm soát | Cause chain, connection health, outcome ambiguity. |
-| Batch partial failure | Batch chứa một command lỗi | BatchUpdateException counts, có tiếp tục sau fail không. |
-| Transaction rollback | Deadlock/serialization được dựng an toàn | SQLState 40/subclass, rollback và retry policy. |
-| Warning/truncation | Schema/cấu hình tạo warning | SQLWarning/getNextWarning, raw data correctness. |
-| Resource close error | Test double hoặc mock driver | getSuppressed không mất primary. |
+| Unique constraint violation | Sandbox table with UNIQUE index | Subclass, SQLState, vendor code, next/causes. |
+| Foreign key violation | Sandbox table with FK | Same; do not assume code matches unique. |
+| SQL syntax/access | Intentionally invalid SQL in sandbox | Class `42` or observed vendor code. |
+| Authorization failure | Test user with restricted privileges | SQLState/vendor; do not log password. |
+| Network interruption | Controlled fault injection | Cause chain, connection health, outcome ambiguity. |
+| Batch partial failure | Batch containing one failing command | BatchUpdateException counts, whether execution continues after failure. |
+| Transaction rollback | Safely constructed deadlock/serialization | SQLState 40/subclass, rollback and retry policy. |
+| Warning/truncation | Schema/config producing warning | SQLWarning/getNextWarning, raw data correctness. |
+| Resource close error | Test double or mock driver | getSuppressed preserves primary. |
 
-Không chạy deadlock/network fault trên production database. Với mỗi kết quả, lưu DBMS + version + driver + version + schema + operation + observed SQLState/vendor. Nếu driver không báo class như mong đợi, ghi kết quả thực thay vì sửa ví dụ để ép trùng một vendor khác.
+Never run deadlock/network faults on a production database. For each result, record DBMS + version + driver + version + schema + operation + observed SQLState/vendor. If the driver does not report the expected class, record the real result rather than modifying the test to force a match with another vendor.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách đúng |
+| Mistake | Why Wrong | Right Approach |
 | --- | --- | --- |
-| Chỉ log `getMessage()` | Thiếu SQLState, vendor code, chain, cause, suppressed. | Log có cấu trúc và context. |
-| `getNextException()==getCause()` | Hai quan hệ khác nhau. | Duyệt riêng hoặc dùng iterator cho SQL+cause. |
-| Chỉ xem root SQLState | Node sau có mã cụ thể hơn. | Duyệt đủ next chain. |
-| Chỉ xem cause mà quên next | Nhiều SQLExceptions không nằm trong cause chain. | Dùng `getNextException`. |
-| Iterator tự có suppressed | Không phải vậy. | Duyệt `getSuppressed()` riêng. |
-| `for(SQLException e : root)` | Iterator trả `Throwable`. | Dùng `for(Throwable t : root)`. |
-| SQLState luôn có 5 ký tự và non-null | Có thể `null` hoặc không chuẩn. | Validate trước substring. |
-| Parse SQLState thành int | Mất leading zero, `HY000` không parse được. | Dùng String. |
-| Vendor code `0` là success | Có thể chỉ không có mã được cung cấp. | Kiểm tra driver info. |
-| Cùng vendor code cho mọi database | Namespace phụ thuộc vendor. | Kết hợp DBMS/driver/version. |
-| Retry mọi lỗi class 08/40 | Có thể outcome không rõ hoặc operation không idempotent. | Policy retry và transaction logic. |
-| Bỏ cause khi wrap | Mất stack trace và SQL context. | Wrap bằng constructor có cause. |
-| SQLWarning tự throw khi warning | Warnings thường được lưu trong JDBC object. | Đọc `getWarnings()`. |
-| `-2` hoặc `-3` là row counts âm | Đây là marker của batch. | Dùng `Statement` constants. |
-| Batch failure tự rollback | Không được JDBC bảo đảm. | Quản lý transactions riêng. |
-| Không đọc suppressed | Bỏ thông tin lỗi cleanup. | `getSuppressed()`. |
-| In raw JDBC URL hoặc SQL bind values | Rò secrets/PII. | Redact và phân quyền. |
-| Log không giới hạn khi chain quá dài | Tăng tải và khó tìm lỗi chính. | Giới hạn depth/count. |
-| Hardcode English exception message | Message khác nhau theo driver/version/locale. | Dùng subclass/state/vendor/context. |
+| Logging only `getMessage()` | Missing SQLState, vendor code, chain, cause, suppressed. | Log with structure and context. |
+| `getNextException()==getCause()` | Two different relationships. | Traverse separately or use iterator for SQL+cause. |
+| Inspecting only root SQLState | Later nodes carry more specific codes. | Traverse full next chain. |
+| Inspecting only cause and forgetting next | Many SQLExceptions are not in the cause chain. | Use `getNextException`. |
+| Assuming iterator includes suppressed | Not true. | Traverse `getSuppressed()` separately. |
+| `for(SQLException e : root)` | Iterator returns `Throwable`. | Use `for(Throwable t : root)`. |
+| Assuming SQLState is always 5 chars and non-null | Can be `null` or non-standard. | Validate before substring. |
+| Parsing SQLState as int | Loses leading zeros; `HY000` fails to parse. | Keep as String. |
+| Treating vendor code `0` as success | May simply mean no code was supplied. | Check driver info. |
+| Same vendor code across all databases | Namespace is vendor-dependent. | Combine with DBMS/driver/version. |
+| Retrying all class 08/40 errors | Outcome may be unknown or operation non-idempotent. | Retry policy and transaction logic. |
+| Dropping cause when wrapping | Loses stack trace and SQL context. | Wrap using cause-accepting constructor. |
+| Assuming SQLWarning throws automatically | Warnings are typically stored on JDBC objects. | Read `getWarnings()`. |
+| Treating `-2` or `-3` as negative row counts | These are batch markers. | Use `Statement` constants. |
+| Assuming batch failure auto-rolls back | Not guaranteed by JDBC. | Manage transactions explicitly. |
+| Ignoring suppressed | Drops cleanup error info. | `getSuppressed()`. |
+| Printing raw JDBC URL or SQL bind values | Leaks secrets/PII. | Redact and control access. |
+| Unbounded logging on long chains | Adds load and obscures root error. | Cap depth/count. |
+| Hardcoding English exception messages | Messages vary by driver/version/locale. | Use subclass/state/vendor/context. |
 
-## 16. Checklist cho ứng dụng Java JDBC
+## 16. Checklist for Java JDBC Applications
 
-- [ ] Có đọc và log `getClass()`/`getSQLState()`/`getErrorCode()` của root?
-- [ ] Có phân biệt SQLState null, vendor code bằng 0?
-- [ ] Có duyệt `getNextException()` để không bỏ linked errors?
-- [ ] Có đọc `getCause()` hoặc dùng JDBC iterator với đúng `Throwable` type?
-- [ ] Có duyệt `getSuppressed()` khi muốn thấy close errors?
-- [ ] Nếu cần phân loại state, có kiểm tra length 5 trước substring?
-- [ ] Mã vendor được diễn giải trong namespace của DBMS/driver cụ thể?
-- [ ] Có tránh parse English message thành business logic?
-- [ ] Đã xem `SQLTransient`/`SQLNonTransient`/`SQLRecoverable` subclass?
-- [ ] Retry có budget, backoff và bảo vệ idempotency?
-- [ ] Outcome của transaction đã rõ trước khi retry write?
-- [ ] Với `BatchUpdateException`, có kiểm tra `getLargeUpdateCounts`?
-- [ ] Với `SQLWarning`, có đọc `getWarnings()` đúng thời điểm?
-- [ ] Có giữ original cause khi wrap exception?
-- [ ] Logs có giới hạn số nodes, sampling/redaction và quyền truy cập?
-- [ ] Test Java-only tự tạo exception chain được chạy với target JDK?
-- [ ] Integration tests trên DBMS/driver thật được báo cáo riêng?
-- [ ] Không lưu passwords, token, data nhạy cảm trong error reports?
+- [ ] Read and log `getClass()`/`getSQLState()`/`getErrorCode()` of the root?
+- [ ] Distinguish null SQLState and vendor code `0`?
+- [ ] Traverse `getNextException()` so linked errors are not missed?
+- [ ] Read `getCause()` or use JDBC iterator with the proper `Throwable` type?
+- [ ] Traverse `getSuppressed()` when close errors matter?
+- [ ] When classifying state, check length 5 before substring?
+- [ ] Interpret vendor codes within the specific DBMS/driver namespace?
+- [ ] Avoid parsing English messages into business logic?
+- [ ] Inspect `SQLTransient`/`SQLNonTransient`/`SQLRecoverable` subclasses?
+- [ ] Bound retries with budget, backoff, and idempotency protection?
+- [ ] Confirm transaction outcome before retrying writes?
+- [ ] On `BatchUpdateException`, inspect `getLargeUpdateCounts`?
+- [ ] On `SQLWarning`, read `getWarnings()` at the right time?
+- [ ] Preserve original cause when wrapping exceptions?
+- [ ] Bound node count, sample/redact logs, and enforce access control?
+- [ ] Run Java-only tests building exception chains on the target JDK?
+- [ ] Report integration tests on real DBMS/driver separately?
+- [ ] Never store passwords, tokens, or sensitive data in error reports?
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-**A — Next chain:** thêm SQLException thứ tư có state `"22001"`, rồi dự đoán `nextCount` và `iteratorCount`. Khi không có cause mới, chúng tăng bao nhiêu?
+**A — Next chain:** add a fourth SQLException with state `"22001"`, then predict `nextCount` and `iteratorCount`. With no new cause, by how much does each increase?
 
-**B — Cause chain:** thêm IOException làm cause của IllegalStateException ở `duplicate`. Vòng `getNextException` có đếm thêm không? Vòng iterator thay đổi thế nào?
+**B — Cause chain:** add an IOException as the cause of IllegalStateException on `duplicate`. Does the `getNextException` loop count more items? How does the iterator loop change?
 
-**C — Suppressed:** thêm một suppressed exception vào root. Vì sao `root.getSuppressed().length` tăng mà iterator count không tăng?
+**C — Suppressed:** add a second suppressed exception to root. Why does `root.getSuppressed().length` increase while iterator count stays unchanged?
 
-**D — Null SQLState:** tạo `new SQLException("unknown database problem")`. Kiểm tra `getSQLState()==null` và `getErrorCode()==0`; sửa formatter để không NPE.
+**D — Null SQLState:** create `new SQLException("unknown database problem")`. Verify `getSQLState()==null` and `getErrorCode()==0`; fix the formatter to avoid NPE.
 
-**E — SQLState class:** thử `"08006"` và `"HY000"`. Vì sao không nên `Integer.parseInt` và tại sao phải dùng `substring(0,2)`?
+**E — SQLState class:** try `"08006"` and `"HY000"`. Why shouldn't you use `Integer.parseInt` and why must you use `substring(0,2)`?
 
-**F — SQLWarning:** thêm warning thứ ba bằng `setNextWarning` rồi duyệt `getNextWarning()`. Có cần throw exception để thấy warnings không?
+**F — SQLWarning:** add a third warning via `setNextWarning` and traverse `getNextWarning()`. Must an exception be thrown to observe warnings?
 
-**G — Batch counts:** thay `getLargeUpdateCounts` thành một long[] có `SUCCESS_NO_INFO`/`EXECUTE_FAILED`, viết formatter không diễn giải chúng thành row counts.
+**G — Batch counts:** replace `getLargeUpdateCounts` with a `long[]` containing `SUCCESS_NO_INFO`/`EXECUTE_FAILED`, and write a formatter that does not interpret them as row counts.
 
-**H — Logging:** thêm identity set và limit 32 để thu thập exceptions + causes + suppressed mà không đếm trùng. Kiểm tra không log raw messages chứa bí mật.
+**H — Logging:** add an identity set and limit of 32 to collect exceptions + causes + suppressed without double counting. Ensure raw messages with secrets are not logged.
 
-**I — DB integration:** trong DBMS sandbox, cố ý vi phạm UNIQUE index và ghi observed subclass, SQLState, vendor code. Có giống mã giả lập của demo không?
+**I — DB integration:** in a DBMS sandbox, intentionally violate a UNIQUE index and record observed subclass, SQLState, and vendor code. Do they match the demo's synthetic codes?
 
-**J — Retry:** mô tả một COMMIT bị mất phản hồi do connection drop; làm thế nào tránh xử lý đơn hàng hai lần?
+**J — Retry:** describe a COMMIT whose response was lost due to a connection drop; how do you avoid processing the order twice?
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1.** `SQLException.getNextException` có giống `Throwable.getCause` không? — **Không.** Next nối các lỗi JDBC; cause chỉ nguyên nhân bên dưới của một Throwable.
+**1.** Is `SQLException.getNextException` the same as `Throwable.getCause`? — **No.** Next links JDBC errors; cause points to the underlying cause of one Throwable.
 
-**2.** `SQLException.iterator` trả kiểu gì? — **`Iterator<Throwable>`**. Có thể duyệt SQLExceptions và causes bằng enhanced-for, không chỉ SQLException.
+**2.** What type does `SQLException.iterator` return? — **`Iterator<Throwable>`**. You can traverse SQLExceptions and causes with enhanced-for, not only SQLException.
 
-**3.** Vì sao cần `getSuppressed()` riêng? — Vì iterator của SQLException không tự liệt kê suppressed exceptions, thường liên quan cleanup lỗi.
+**3.** Why is `getSuppressed()` needed separately? — Because SQLException's iterator does not automatically list suppressed exceptions, which usually relate to cleanup failures.
 
-**4.** SQLState `08006` thuộc class nào? — Class `08`, nhóm connection exception theo quy ước thông thường. Không có nghĩa retry an toàn cho mọi write.
+**4.** Which class does SQLState `08006` belong to? — Class `08`, connection exception group by common convention. It does not mean retry is safe for every write.
 
-**5.** SQLState `HY000` có parse thành số nguyên được không? — Không; SQLState là String và có thể chứa chữ.
+**5.** Can SQLState `HY000` be parsed as an integer? — No; SQLState is a String and can contain letters.
 
-**6.** Vendor error code `0` chứng minh operation thành công? — Không; nó có thể là default nếu không có mã được cung cấp.
+**6.** Does vendor error code `0` prove the operation succeeded? — No; it may simply be the default if no code was supplied.
 
-**7.** `SQLWarning` luôn được throw? — Không; thường lấy từ `Connection/Statement/ResultSet.getWarnings`.
+**7.** Is `SQLWarning` always thrown? — No; usually read from `Connection/Statement/ResultSet.getWarnings`.
 
-**8.** `BatchUpdateException.getLargeUpdateCounts` chứa -2/-3 nghĩa gì? — Marker `SUCCESS_NO_INFO` và `EXECUTE_FAILED`, không phải số row âm.
+**8.** What do `-2` and `-3` in `BatchUpdateException.getLargeUpdateCounts` mean? — Markers `SUCCESS_NO_INFO` and `EXECUTE_FAILED`, not negative row counts.
 
-**9.** Đã bắt `SQLTransientConnectionException` có thể retry mọi transaction ngay? — Không, phải kiểm tra outcome, idempotence, connection state và retry policy.
+**9.** After catching `SQLTransientConnectionException`, can you immediately retry any transaction? — No; check outcome, idempotence, connection state, and retry policy.
 
-**10.** Tại sao `throw new IllegalStateException(ex.getMessage())` không tốt? — Làm mất cause và exception graph; dùng constructor có `ex`.
+**10.** Why is `throw new IllegalStateException(ex.getMessage())` bad practice? — It loses cause and exception graph; use a constructor accepting `ex`.
 
-**11.** Nếu một JDBC driver báo lỗi bằng nhiều SQLException, làm sao đọc tất cả? — Duyệt `getNextException()` hoặc `SQLException.iterator()`; xét causes và suppressed riêng nếu cần.
+**11.** If a JDBC driver reports an error using multiple SQLExceptions, how do you read them all? — Traverse `getNextException()` or `SQLException.iterator()`; inspect causes and suppressed separately if needed.
 
-**12.** Demo đã chứng minh một DBMS cụ thể dùng mã `9002` cho duplicate key? — Không. Mã 9002 do chương trình tự tạo; cần chạy integration tests với vendor thật.
+**12.** Did the demo prove a specific DBMS uses code `9002` for duplicate key? — No. Code 9002 was invented by the program; run integration tests against a real vendor.
 
-## 19. Tài liệu chính thức còn áp dụng
+## 19. Applicable Official Documentation
 
 - [SQLException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): `getSQLState`, `getErrorCode`, `getNextException`, `iterator`, constructors.
-- [SQLException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLException.html): tương thích mã `--release 17`.
-- [SQLWarning — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLWarning.html): warning chain và `getNextWarning`.
-- [BatchUpdateException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/BatchUpdateException.html): counts và failure behavior.
+- [SQLException — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLException.html): `--release 17` code compatibility.
+- [SQLWarning — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLWarning.html): warning chain and `getNextWarning`.
+- [BatchUpdateException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/BatchUpdateException.html): counts and failure behavior.
 - [Statement — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Statement.html): `SUCCESS_NO_INFO`, `EXECUTE_FAILED`, `executeLargeBatch`.
 - [SQLTransientException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLTransientException.html): transient behavior.
 - [SQLNonTransientException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLNonTransientException.html): nontransient behavior.
-- [SQLRecoverableException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLRecoverableException.html): recovery và connection mới.
-- [Throwable — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Throwable.html): causes, suppressed exceptions và stack traces.
-- [java.sql package — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): hệ subclasses JDBC hiện hành.
+- [SQLRecoverableException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLRecoverableException.html): recovery and new connection.
+- [Throwable — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Throwable.html): causes, suppressed exceptions, and stack traces.
+- [java.sql package — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): current JDBC subclass system.
 
-**Ghi nhớ:** `SQLException` có **SQLState**, **vendor-specific error code** và **getNextException** khác với **getCause**. `SQLException.iterator()` duyệt SQLExceptions cùng causes, còn `getSuppressed()` cần xem riêng. Khi xử lý lỗi thật, kết hợp exception subclass, DBMS/driver version, operation phase, transaction outcome và security-safe logging; đừng retry vô hạn hoặc suy luận từ English message.
+**Remember:** `SQLException` has **SQLState**, a **vendor-specific error code**, and **getNextException** distinct from **getCause**. `SQLException.iterator()` traverses SQLExceptions together with causes, while `getSuppressed()` must be inspected separately. When handling real errors, combine exception subclass, DBMS/driver version, operation phase, transaction outcome, and security-safe logging; never retry infinitely or infer from English messages.

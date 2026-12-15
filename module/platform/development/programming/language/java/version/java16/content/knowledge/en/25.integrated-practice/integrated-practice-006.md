@@ -1,43 +1,43 @@
-# Viết proxy bổ sung logging nhưng giữ nguyên default method
+# Writing a Logging Proxy While Preserving Default Methods
 
-Trong Java, dynamic proxy cho phép tạo một object thực thi một hoặc nhiều interface và chuyển các lời gọi phương thức tới `InvocationHandler`. Đây là cách hữu ích để bổ sung logging, đo thời gian, kiểm tra quyền hoặc tracing mà không sửa class triển khai interface.
+In Java, a dynamic proxy allows creating an object that implements one or more interfaces and routes method calls to an `InvocationHandler`. This is useful for adding logging, timing, authorization checks, or tracing without modifying the classes that implement the interface.
 
-Một điểm cần xử lý rõ ràng là default method. Khi một phương thức mặc định được gọi trên proxy, lời gọi vẫn đi qua `InvocationHandler.invoke()`. Nếu handler không gọi phần triển khai default method, hành vi mặc định sẽ không tự chạy. Từ Java 16, API `InvocationHandler.invokeDefault()` cho phép handler gọi trực tiếp phần triển khai default method trên proxy một cách chính thức.
+One detail that must be handled explicitly is default methods. When a default method is invoked on a proxy, the call still passes through `InvocationHandler.invoke()`. If the handler does not invoke the default method implementation, the default behavior will not run automatically. Since Java 16, the `InvocationHandler.invokeDefault()` API allows a handler to officially invoke the default method implementation directly on the proxy.
 
-Bài thực hành xây dựng một proxy cho dịch vụ tài khoản. Proxy ghi log thời gian gọi, chuyển phương thức abstract tới object thật và thực thi default method bằng `InvocationHandler.invokeDefault()`. Default method gọi lại phương thức abstract để minh họa rằng lời gọi nội bộ đó tiếp tục đi qua proxy và được logging.
+This practice builds a proxy for an account service. The proxy logs invocation durations, delegates abstract methods to the real object, and executes default methods using `InvocationHandler.invokeDefault()`. A default method calls back into an abstract method to demonstrate that the nested call continues passing through the proxy and gets logged.
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Hoàn thành bài này, bạn sẽ:
+Upon completing this lesson, you will:
 
-- Tạo dynamic proxy bằng `Proxy.newProxyInstance()`.
-- Viết `InvocationHandler` để xử lý lời gọi interface.
-- Bổ sung log thời gian mà không thay đổi kết quả của phương thức.
-- Giữ nguyên hành vi của default method bằng `InvocationHandler.invokeDefault()`.
-- Hiểu vì sao default method gọi một phương thức khác trên `this` có thể đi qua proxy lần nữa.
-- Xử lý riêng các phương thức `equals()`, `hashCode()` và `toString()`.
-- Giữ nguyên exception do object đích ném ra.
-- Viết kiểm thử để xác nhận cả hành vi và kết quả trả về.
+- Create a dynamic proxy using `Proxy.newProxyInstance()`.
+- Write an `InvocationHandler` to handle interface invocations.
+- Add timing logs without altering method return values.
+- Preserve default method behavior using `InvocationHandler.invokeDefault()`.
+- Understand why a default method calling another method on `this` passes through the proxy again.
+- Handle `equals()`, `hashCode()`, and `toString()` explicitly.
+- Preserve exceptions thrown by the target object.
+- Write tests to verify both behavior and return values.
 
-## 2. Bài toán
+## 2. Problem Statement
 
-Giả sử một ứng dụng có interface `AccountService`. Interface cung cấp một phương thức abstract để tra tên chủ tài khoản và hai default method để tạo nhãn hiển thị.
+Suppose an application has an `AccountService` interface. The interface provides an abstract method to look up an account owner's name and two default methods to build display labels.
 
-Yêu cầu là tạo một proxy để ghi nhận phương thức được gọi và thời gian thực thi, đồng thời giữ nguyên kết quả của các default method.
+The requirement is to create a proxy that records which method is called and its execution time, while preserving the results of default methods.
 
-Các điều kiện chấp nhận:
+Acceptance criteria:
 
-1. Gọi `proxy.ownerName(42)` phải chuyển lời gọi tới object triển khai thật.
-2. Gọi `proxy.label(42)` phải chạy phần thân default method.
-3. Khi default method `label()` gọi `ownerName()`, lời gọi lồng nhau phải được proxy nhận và ghi log.
-4. Giá trị trả về phải giống logic của interface và object đích.
-5. Exception từ object đích phải được ném ra dưới dạng exception gốc, không để lộ `InvocationTargetException`.
-6. `equals()`, `hashCode()` và `toString()` phải có hành vi được xác định rõ.
-7. Không ghi giá trị tham số nhạy cảm vào log.
+1. Calling `proxy.ownerName(42)` must delegate the call to the real implementation object.
+2. Calling `proxy.label(42)` must execute the default method body.
+3. When the default method `label()` calls `ownerName()`, the nested call must be intercepted and logged by the proxy.
+4. Return values must match the logic of the interface and target object.
+5. Exceptions from the target object must be rethrown as the original exception, without exposing `InvocationTargetException`.
+6. `equals()`, `hashCode()`, and `toString()` must have well-defined behavior.
+7. Sensitive parameter values must not be written to logs.
 
-## 3. Thiết kế interface có default method
+## 3. Designing an Interface with Default Methods
 
-Tạo file `AccountService.java`:
+Create `AccountService.java`:
 
 ~~~java
 package example.proxy;
@@ -56,18 +56,18 @@ public interface AccountService {
 }
 ~~~
 
-`ownerName()` là phương thức abstract. `label()` và `serviceName()` là default method.
+`ownerName()` is an abstract method. `label()` and `serviceName()` are default methods.
 
-Điểm đáng chú ý nằm trong `label()`:
+The key line is inside `label()`:
 
 ~~~java
 return "Account#" + accountId
         + " owner=" + ownerName(accountId);
 ~~~
 
-Khi `label()` được thực thi với `this` là proxy, lời gọi `ownerName()` cũng đi qua proxy. Handler sẽ nhận hai invocation: một lần cho `label()` và một lần cho `ownerName()`.
+When `label()` executes with `this` being the proxy, the call to `ownerName()` also passes through the proxy. The handler receives two invocations: one for `label()` and one for `ownerName()`.
 
-Tạo implementation thật trong file `AccountServiceImpl.java`:
+Create the real implementation in `AccountServiceImpl.java`:
 
 ~~~java
 package example.proxy;
@@ -80,11 +80,11 @@ public final class AccountServiceImpl implements AccountService {
 }
 ~~~
 
-Class triển khai không override hai default method. Bài lab chọn chính sách ưu tiên phần thân default method của interface; các phương thức abstract được chuyển tiếp tới implementation thật.
+The implementation class does not override the two default methods. This lab chooses the policy of preferring the interface's default method body; abstract methods are forwarded to the real implementation.
 
-## 4. Viết LoggingInvocationHandler
+## 4. Writing LoggingInvocationHandler
 
-Tạo file `LoggingInvocationHandler.java`:
+Create `LoggingInvocationHandler.java`:
 
 ~~~java
 package example.proxy;
@@ -179,9 +179,9 @@ public final class LoggingInvocationHandler
 }
 ~~~
 
-### Vì sao handler kiểm tra default method?
+### Why Does the Handler Check for Default Methods?
 
-Đoạn quan trọng:
+The key snippet:
 
 ~~~java
 if (method.isDefault()) {
@@ -192,41 +192,41 @@ if (method.isDefault()) {
 }
 ~~~
 
-`method.isDefault()` cho biết method có phải default method của interface hay không. `InvocationHandler.invokeDefault()` gọi phần triển khai mặc định tương ứng trên chính proxy.
+`method.isDefault()` indicates whether the method is an interface default method. `InvocationHandler.invokeDefault()` invokes the corresponding default implementation directly on the proxy itself.
 
-Đây là API chính thức có từ Java 16. Không cần dùng các kỹ thuật truy cập private lookup hoặc method handle tự xây dựng để gọi default method trong trường hợp thông thường.
+This is an official API available since Java 16. There is no need to use private lookup workarounds or custom method handles to call default methods in standard scenarios.
 
-### Vì sao không dùng method.invoke(proxy, args)?
+### Why Not Use method.invoke(proxy, args)?
 
-Không viết:
+Do not write:
 
 ~~~java
 return method.invoke(proxy, args);
 ~~~
 
-Nếu `method` đại diện cho phương thức interface trên proxy, `Method.invoke(proxy, ...)` lại gọi phương thức trên proxy. Lời gọi quay trở lại `InvocationHandler.invoke()`, có thể tạo đệ quy vô hạn.
+Because `method` represents the interface method on the proxy, `Method.invoke(proxy, ...)` calls the method on the proxy again. The call loops back into `InvocationHandler.invoke()`, which can cause infinite recursion.
 
-Với default method, dùng `InvocationHandler.invokeDefault(proxy, method, args)`. Với phương thức abstract cần chuyển tới implementation thật, dùng `method.invoke(target, args)`.
+For default methods, use `InvocationHandler.invokeDefault(proxy, method, args)`. For abstract methods that must be forwarded to the real implementation, use `method.invoke(target, args)`.
 
-### Vì sao phải mở InvocationTargetException?
+### Why Unwrap InvocationTargetException?
 
-`Method.invoke()` bọc exception được ném từ phương thức đích trong `InvocationTargetException`. Handler cần ném lại `getCause()` để giữ nguyên exception gốc.
+`Method.invoke()` wraps exceptions thrown by the target method inside an `InvocationTargetException`. The handler must rethrow `getCause()` to preserve the original exception.
 
-Nếu không mở wrapper này, caller có thể nhìn thấy exception reflection thay vì exception mà API công bố. Proxy runtime cũng có quy tắc riêng: checked exception không được khai báo trong chữ ký interface có thể bị bọc thành `UndeclaredThrowableException`.
+Without unwrapping this wrapper, callers may see a reflection exception instead of the exception declared by the API. The proxy runtime also has its own rule: checked exceptions not declared in the interface signature may be wrapped into `UndeclaredThrowableException`.
 
-### Vì sao xử lý Object methods riêng?
+### Why Handle Object Methods Separately?
 
-Các lời gọi `equals()`, `hashCode()` và `toString()` trên proxy cũng được chuyển tới handler. Lab chọn identity semantics:
+Calls to `equals()`, `hashCode()`, and `toString()` on the proxy are also routed to the handler. The lab chooses identity semantics:
 
-- Proxy chỉ bằng chính nó.
-- Hash code dựa trên identity của proxy.
-- `toString()` mô tả proxy và loại target, không gọi `target.toString()` để tránh log hoặc gọi đệ quy không mong muốn.
+- A proxy only equals itself.
+- Hash code is based on the proxy's identity.
+- `toString()` describes the proxy and target type, avoiding calling `target.toString()` to prevent unintended logging or recursive calls.
 
-Đây là một chính sách rõ ràng cho proxy. Nếu ứng dụng cần equality theo domain object hoặc muốn ủy quyền các Object method cho target, hãy thiết kế và kiểm thử hợp đồng đó riêng.
+This is a clear policy for the proxy. If an application requires domain-object equality or wants to delegate Object methods to the target, design and test that contract separately.
 
-## 5. Tạo proxy và chạy thử
+## 5. Creating the Proxy and Running a Demo
 
-Tạo file `ProxyDemo.java`:
+Create `ProxyDemo.java`:
 
 ~~~java
 package example.proxy;
@@ -252,7 +252,7 @@ public final class ProxyDemo {
 }
 ~~~
 
-Kết quả nghiệp vụ:
+Business output:
 
 ~~~text
 Customer-42
@@ -263,17 +263,17 @@ true
 false
 ~~~
 
-Log chi tiết phụ thuộc logger configuration. Khi bật mức DEBUG, lần gọi `label(42)` tạo một log cho `label()` và một log lồng nhau cho `ownerName()`.
+Detailed logging depends on the logger configuration. When DEBUG level is enabled, calling `label(42)` produces one log entry for `label()` and a nested log entry for `ownerName()`.
 
-## 6. Hiểu luồng gọi của default method
+## 6. Understanding the Call Flow of a Default Method
 
-Khi gọi:
+When calling:
 
 ~~~java
 proxy.label(42);
 ~~~
 
-luồng xử lý là:
+the execution flow is:
 
 ~~~text
 Caller
@@ -304,13 +304,13 @@ method.invoke(target, args)
 AccountServiceImpl.ownerName(42)
 ~~~
 
-Default method chạy với receiver là proxy. Vì thế lời gọi interface khác từ bên trong default method vẫn đi qua proxy và được handler xử lý.
+The default method runs with the proxy as its receiver. Consequently, another interface call from inside the default method still goes through the proxy and is handled by the handler.
 
-Đây là điểm khác biệt quan trọng so với việc gọi `method.invoke(target, args)` cho cả default method. Trong trường hợp đó, default method chạy với receiver là target; lời gọi `this.ownerName()` bên trong sẽ đi thẳng tới target và không đi qua proxy.
+This is an important contrast to calling `method.invoke(target, args)` even for default methods. In that case, the default method runs with the target as its receiver; the internal `this.ownerName()` call goes straight to the target and bypasses the proxy.
 
-## 7. Kiểm thử hành vi bằng JUnit Jupiter
+## 7. Testing Behavior with JUnit Jupiter
 
-Tạo file `LoggingInvocationHandlerTest.java` trong test source set:
+Create `LoggingInvocationHandlerTest.java` in the test source set:
 
 ~~~java
 package example.proxy;
@@ -362,7 +362,7 @@ class LoggingInvocationHandlerTest {
 }
 ~~~
 
-Test trên xác nhận kết quả của abstract method, default method và Object methods. Để xác minh chắc chắn lời gọi lồng nhau được handler nhận, có thể bổ sung một test handler ghi lại tên method:
+The tests above verify the results of the abstract method, default methods, and Object methods. To verify conclusively that nested calls are received by the handler, you can add a test handler that records method names:
 
 ~~~java
 @Test
@@ -408,25 +408,25 @@ void defaultMethodCallsBackThroughTheProxy() {
 }
 ~~~
 
-Test phụ dùng handler nhỏ để ghi lại thứ tự invocation. Nó chứng minh rằng khi default method gọi `ownerName()` trên `this`, proxy tiếp tục nhận lời gọi thứ hai.
+The additional test uses a small handler to record invocation order. It proves that when the default method calls `ownerName()` on `this`, the proxy still receives the second call.
 
-## 8. Bài tập mở rộng
+## 8. Extension Exercises
 
-Sau khi hoàn thành phần cơ bản, hãy thử các yêu cầu sau:
+After completing the core lab, try these requirements:
 
-### Bài tập A: đo thời gian theo từng method
+### Exercise A: Per-Method Timing Metrics
 
-Thay vì chỉ ghi thời gian từng invocation, hãy lưu thống kê tổng số lần gọi và tổng thời gian theo tên method. Dùng cấu trúc thread-safe nếu nhiều thread cùng gọi proxy.
+Instead of only logging the duration of each invocation, record the total call count and total duration per method name. Use thread-safe structures if multiple threads call the proxy concurrently.
 
-Yêu cầu:
+Requirements:
 
-- Không làm thay đổi kết quả trả về.
-- Không giữ reference tới argument hoặc kết quả sau khi invocation kết thúc.
-- Có thể xuất thống kê theo method khi ứng dụng yêu cầu.
+- Do not alter return values.
+- Do not retain references to arguments or results after the invocation finishes.
+- Allow exporting per-method statistics when requested by the application.
 
-### Bài tập B: xử lý default method kế thừa
+### Exercise B: Handling Inherited Default Methods
 
-Tạo interface cha:
+Create a parent interface:
 
 ~~~java
 public interface NamedService {
@@ -436,121 +436,121 @@ public interface NamedService {
 }
 ~~~
 
-Cho `AccountService` kế thừa `NamedService`. Kiểm tra rằng `category()` vẫn được handler nhận là default method và có thể gọi bằng `InvocationHandler.invokeDefault()`.
+Have `AccountService` extend `NamedService`. Verify that `category()` is still recognized by the handler as a default method and can be invoked using `InvocationHandler.invokeDefault()`.
 
-Method object có thể khai báo ở interface cha. Interface khai báo method phải là superinterface hợp lệ của proxy class.
+The `Method` object may be declared on a superinterface. The interface declaring the method must be a valid superinterface of the proxy class.
 
-### Bài tập C: nhiều interface có default method trùng chữ ký
+### Exercise C: Multiple Interfaces with Same-Signature Default Methods
 
-Tạo hai interface cùng khai báo default method có cùng tên và tham số. Khi proxy triển khai cả hai, hãy xác định method object nào được truyền tới handler và viết chính sách chọn default method rõ ràng.
+Create two interfaces that both declare a default method with the same name and parameter types. When the proxy implements both, determine which `Method` object is passed to the handler and write an explicit policy for selecting the default method.
 
-Không dựa vào thứ tự gọi qua biến tham chiếu để giả định handler luôn nhận Method từ interface mà caller đang dùng. Với các method trùng signature trong nhiều proxy interface, quy tắc của Proxy có thể cung cấp Method từ interface xuất hiện trước trong danh sách interface.
+Do not rely on the caller's interface reference type to assume the handler always receives the `Method` from that interface. For methods with matching signatures across multiple proxy interfaces, Proxy rules may supply the `Method` from the interface appearing first in the interface array.
 
-### Bài tập D: kiểm tra exception
+### Exercise D: Testing Exceptions
 
-Cho target ném một checked exception được khai báo trong interface. Xác nhận caller nhận exception gốc. Sau đó thử một checked exception không được khai báo và quan sát quy tắc `UndeclaredThrowableException` của proxy.
+Have the target throw a checked exception declared on the interface. Verify the caller receives the original exception. Then try throwing an undeclared checked exception and observe the proxy's `UndeclaredThrowableException` rule.
 
-### Bài tập E: chính sách cho default method bị override
+### Exercise E: Policy for Overridden Default Methods
 
-Trong lab cơ bản, handler ưu tiên phần thân default method của interface khi `method.isDefault()` là true. Nếu target class override default method và ứng dụng cần giữ hành vi override đó, hãy điều chỉnh dispatch để gọi target trong trường hợp ấy.
+In the basic lab, the handler prefers the interface's default method body whenever `method.isDefault()` is true. If the target class overrides the default method and the application needs to preserve that override, adjust dispatch to call the target in that case.
 
-Viết test cho cả hai trường hợp:
+Write tests for both cases:
 
-- Target không override: default method của interface được thực thi.
-- Target có override: proxy thực thi implementation của target theo chính sách đã chọn.
+- Target does not override: the interface's default method executes.
+- Target overrides: the proxy executes the target's implementation per the chosen policy.
 
-Không thay đổi chính sách một cách ngầm định; ghi rõ hợp đồng của proxy.
+Do not change the policy implicitly; document the proxy's contract clearly.
 
-## 9. Các lỗi thường gặp
+## 9. Common Errors
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Error | Consequence | Fix |
 |---|---|---|
-| Không xử lý method có `isDefault()` | Default method không chạy theo mong đợi | Gọi `InvocationHandler.invokeDefault()` |
-| Gọi `method.invoke(proxy, args)` | Handler có thể tự gọi lại vô hạn | Gọi default method bằng `invokeDefault()` |
-| Gọi default method trên target | Lời gọi nội bộ có thể bỏ qua proxy | Gọi default method trên proxy khi cần intercept lời gọi lồng nhau |
-| Không mở `InvocationTargetException` | Caller nhận wrapper reflection thay vì exception gốc | Ném lại `getCause()` |
-| Log toàn bộ arguments | Có thể làm lộ token, mật khẩu hoặc dữ liệu cá nhân | Chỉ log method, correlation ID và dữ liệu đã sanitize |
-| Bỏ qua Object methods | `equals`, `hashCode`, `toString` có thể có semantics bất ngờ | Định nghĩa và kiểm thử chính sách riêng |
-| Nghĩ proxy intercept mọi lời gọi trong target | Self-invocation trên target không đi qua proxy | Chỉ các lời gọi đi qua proxy mới được intercept |
-| Cho rằng proxy giữ nguyên override của target dù luôn gọi default method | Implementation override có thể bị bỏ qua | Chọn rõ policy: default body hay delegate target |
-| Không kiểm tra interface/class loader | Tạo proxy thất bại do interface không nhìn thấy hoặc không hợp lệ | Dùng class loader nhìn thấy toàn bộ interface |
+| Not handling methods where `isDefault()` is true | Default method does not run as expected | Call `InvocationHandler.invokeDefault()` |
+| Calling `method.invoke(proxy, args)` | Handler may recurse infinitely | Invoke default methods with `invokeDefault()` |
+| Invoking default method on the target | Internal calls may bypass the proxy | Invoke default methods on the proxy when nested calls must be intercepted |
+| Not unwrapping `InvocationTargetException` | Callers receive reflection wrapper instead of original exception | Rethrow `getCause()` |
+| Logging all arguments | May leak tokens, passwords, or personal data | Log only method, correlation ID, and sanitized data |
+| Ignoring Object methods | `equals`, `hashCode`, `toString` may behave unexpectedly | Define and test an explicit policy |
+| Assuming proxy intercepts all calls inside target | Self-invocations on target do not go through proxy | Only calls passing through the proxy are intercepted |
+| Assuming proxy preserves target overrides while always calling default | Overridden implementation may be skipped | Choose policy explicitly: default body or delegate to target |
+| Not checking interfaces/class loader | Proxy creation fails due to invisible or invalid interfaces | Use a class loader that sees all interfaces |
 
-## 10. Giới hạn của JDK dynamic proxy
+## 10. Limitations of JDK Dynamic Proxies
 
-JDK dynamic proxy chỉ tạo proxy cho interface. Nó không tự tạo subclass để intercept mọi method của một concrete class.
+JDK dynamic proxies only create proxies for interfaces. They do not dynamically subclass concrete classes to intercept every method.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Proxy class được tạo động và triển khai các interface được truyền vào.
-- Các interface phải nhìn thấy được từ class loader được chọn và đáp ứng các ràng buộc của Proxy API.
-- Method gọi qua proxy được chuyển tới handler; lời gọi trực tiếp trên target không được intercept.
-- Sealed interface không thể được triển khai tùy ý bởi proxy class được sinh động; hãy kiểm tra giới hạn của Proxy API nếu thiết kế dùng sealed types.
-- Các method trùng signature ở nhiều interface có quy tắc chọn Method riêng; không nên dựa vào interface reference của caller.
-- Reflection và invocation handler tạo thêm chi phí. Với đường gọi rất nóng, hãy benchmark trước khi áp dụng rộng.
+- The proxy class is dynamically generated and implements the supplied interfaces.
+- Interfaces must be visible from the chosen class loader and satisfy Proxy API constraints.
+- Method calls through the proxy are routed to the handler; direct calls on the target are not intercepted.
+- Sealed interfaces cannot be arbitrarily implemented by dynamically generated proxy classes; check Proxy API restrictions if the design uses sealed types.
+- Methods with matching signatures across multiple interfaces follow specific `Method` selection rules; do not rely on the caller's interface reference type.
+- Reflection and invocation handlers add overhead. For very hot call paths, benchmark before adopting broadly.
 
-Nếu cần intercept method của class không triển khai interface, cần cân nhắc giải pháp khác như decorator, instrumentation hoặc framework proxy phù hợp. Không biến JDK dynamic proxy thành công cụ thay thế mọi hình thức AOP.
+If you need to intercept methods on a class that does not implement an interface, consider other solutions such as decorators, instrumentation, or an appropriate framework proxy. Do not treat JDK dynamic proxies as a replacement for all forms of AOP.
 
-## 11. Logging an toàn và ít gây nhiễu
+## 11. Safe and Low-Noise Logging
 
-Logging proxy thường chạy trên đường gọi nghiệp vụ. Vì vậy:
+Logging proxies often run on business execution paths. Therefore:
 
-- Không log toàn bộ arguments theo mặc định.
-- Không ghi password, access token, session ID, dữ liệu thanh toán hoặc dữ liệu cá nhân.
-- Dùng method signature, thời gian và correlation ID đã được kiểm soát.
-- Chọn log level phù hợp; DEBUG thường phù hợp cho invocation detail, WARNING/ERROR cho lỗi.
-- Dùng `System.nanoTime()` để đo duration, không dùng `System.currentTimeMillis()` làm đồng hồ đo elapsed time.
-- Không thực hiện I/O nặng đồng bộ trong handler nếu latency là yêu cầu quan trọng.
-- Nếu dùng asynchronous logging, bảo đảm queue có giới hạn và chính sách backpressure/drop rõ ràng.
+- Do not log all arguments by default.
+- Do not record passwords, access tokens, session IDs, payment details, or personal data.
+- Use method signatures, durations, and controlled correlation IDs.
+- Choose appropriate log levels; DEBUG typically suits invocation details, WARNING/ERROR suits failures.
+- Use `System.nanoTime()` to measure duration; do not use `System.currentTimeMillis()` as an elapsed-time clock.
+- Avoid heavy synchronous I/O inside the handler when latency matters.
+- If using asynchronous logging, ensure a bounded queue and an explicit backpressure/drop policy.
 
-Ví dụ trong bài chỉ log method signature và duration, không log giá trị tham số.
+The example in this lesson logs only the method signature and duration, not parameter values.
 
-## 12. Quy trình hoàn thành bài thực hành
+## 12. Practice Completion Workflow
 
-1. Tạo interface có một abstract method và ít nhất một default method.
-2. Tạo implementation thật cho abstract method.
-3. Tạo `LoggingInvocationHandler` với target.
-4. Xử lý Object methods riêng.
-5. Dùng `InvocationHandler.invokeDefault()` cho default method.
-6. Delegate abstract method bằng reflection và mở `InvocationTargetException`.
-7. Tạo proxy bằng `Proxy.newProxyInstance()`.
-8. Chạy demo để quan sát kết quả và log lồng nhau.
-9. Chạy JUnit tests cho abstract method, default method và Object methods.
-10. Thử default method kế thừa, exception và interface có method trùng signature.
-11. Benchmark nếu proxy được dùng trên hot path.
+1. Create an interface with one abstract method and at least one default method.
+2. Create a real implementation for the abstract method.
+3. Create `LoggingInvocationHandler` wrapping the target.
+4. Handle Object methods explicitly.
+5. Use `InvocationHandler.invokeDefault()` for default methods.
+6. Delegate abstract methods via reflection and unwrap `InvocationTargetException`.
+7. Create the proxy using `Proxy.newProxyInstance()`.
+8. Run the demo to observe outputs and nested logs.
+9. Run JUnit tests for abstract methods, default methods, and Object methods.
+10. Experiment with inherited default methods, exceptions, and interfaces with matching method signatures.
+11. Benchmark if the proxy is used on a hot path.
 
-## 13. Checklist review
+## 13. Review Checklist
 
-- [ ] Proxy chỉ triển khai các interface cần thiết.
-- [ ] Handler phân biệt default method và abstract method.
-- [ ] Default method được gọi bằng `InvocationHandler.invokeDefault()`.
-- [ ] Không gọi `method.invoke(proxy, args)` cho default method.
-- [ ] Lời gọi từ default method sang method khác được hiểu và kiểm thử.
-- [ ] Abstract method được delegate tới target.
-- [ ] `InvocationTargetException` được mở để giữ exception gốc.
-- [ ] `equals()`, `hashCode()` và `toString()` có semantics rõ ràng.
-- [ ] Logging không làm lộ dữ liệu nhạy cảm.
-- [ ] Duration dùng `System.nanoTime()`.
-- [ ] Có test cho default method kế thừa và exception.
-- [ ] Chính sách khi target override default method được ghi rõ.
-- [ ] Đã xác minh class loader và các interface hợp lệ với Proxy API.
+- [ ] The proxy implements only the necessary interfaces.
+- [ ] The handler distinguishes default methods from abstract methods.
+- [ ] Default methods are invoked via `InvocationHandler.invokeDefault()`.
+- [ ] `method.invoke(proxy, args)` is not called for default methods.
+- [ ] Calls from a default method to another method are understood and tested.
+- [ ] Abstract methods are delegated to the target.
+- [ ] `InvocationTargetException` is unwrapped to preserve the original exception.
+- [ ] `equals()`, `hashCode()`, and `toString()` have explicit semantics.
+- [ ] Logging does not expose sensitive data.
+- [ ] Duration uses `System.nanoTime()`.
+- [ ] Tests cover inherited default methods and exceptions.
+- [ ] The policy when a target overrides a default method is documented.
+- [ ] Verified that the class loader and interfaces are valid for the Proxy API.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Mọi lời gọi interface qua JDK dynamic proxy đều đi qua `InvocationHandler`.
-- Default method cũng đi qua handler; nó không tự động chạy nếu handler không dispatch tới phần thân mặc định.
-- `InvocationHandler.invokeDefault()` có từ Java 16 và là API chính thức để gọi default method trên proxy.
-- Default method được gọi trên proxy có thể gọi tiếp method khác và tạo invocation mới qua handler.
-- Dùng `Method.invoke(target, args)` cho abstract method cần delegate.
-- Mở `InvocationTargetException` để giữ exception gốc của target.
-- Xử lý `equals()`, `hashCode()` và `toString()` như một phần của hợp đồng proxy.
-- Proxy chỉ intercept lời gọi đi qua proxy; self-invocation trên target không được intercept.
-- Không log dữ liệu nhạy cảm và phải đo overhead trước khi dùng proxy trên hot path.
-- Chọn rõ default-method policy khi target class cũng override method đó.
+- Every interface call through a JDK dynamic proxy goes through `InvocationHandler`.
+- Default methods also go through the handler; they do not run automatically unless the handler dispatches to the default body.
+- `InvocationHandler.invokeDefault()` has been available since Java 16 and is the official API for invoking default methods on a proxy.
+- A default method invoked on the proxy can call another method and trigger another invocation through the handler.
+- Use `Method.invoke(target, args)` for abstract methods that must delegate to the target.
+- Unwrap `InvocationTargetException` to preserve the target's original exception.
+- Handle `equals()`, `hashCode()`, and `toString()` as part of the proxy contract.
+- Proxies only intercept calls made through the proxy; self-invocations on the target are not intercepted.
+- Avoid logging sensitive data and measure overhead before using proxies on hot paths.
+- Choose an explicit default-method policy when the target class also overrides the method.
 
-Bài thực hành kết hợp dynamic proxy, logging và default method để minh họa một điểm quan trọng từ Java 16: handler có thể gọi phần thân default method bằng API chính thức trong khi vẫn giữ proxy làm receiver. Nhờ vậy, lời gọi lồng nhau trong default method tiếp tục đi qua handler và có thể được quan sát mà không sửa interface hay class nghiệp vụ.
+This practice combines dynamic proxies, logging, and default methods to illustrate an important Java 16 capability: handlers can invoke a default method's body through an official API while keeping the proxy as the receiver. Consequently, nested calls inside default methods continue passing through the handler and can be observed without modifying business interfaces or classes.
 
-## Tài liệu tham khảo
+## References
 
-- [InvocationHandler — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/InvocationHandler.html) — hợp đồng `invoke()` và `invokeDefault()`.
-- [Proxy — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Proxy.html) — tạo dynamic proxy và quy tắc chuyển lời gọi tới handler.
-- [InvocationHandler — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/lang/reflect/InvocationHandler.html) — API invokeDefault() được bổ sung từ Java 16.
+- [InvocationHandler — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/InvocationHandler.html) — `invoke()` and `invokeDefault()` contracts.
+- [Proxy — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Proxy.html) — creating dynamic proxies and invocation routing rules.
+- [InvocationHandler — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/lang/reflect/InvocationHandler.html) — the `invokeDefault()` API introduced in Java 16.

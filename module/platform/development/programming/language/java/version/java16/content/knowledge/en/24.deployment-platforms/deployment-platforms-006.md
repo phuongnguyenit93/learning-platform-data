@@ -1,39 +1,39 @@
-# Kiểm tra java -version, os.arch và kiến trúc runtime trong gói
+# Checking java -version, os.arch, and Runtime Architecture in Packages
 
-Khi triển khai ứng dụng Java, lệnh `java -version` chỉ cho biết phiên bản và nhà cung cấp của lệnh Java đang được gọi. Nó không phải lúc nào cũng cho biết đầy đủ kiến trúc CPU, đường dẫn JDK mà service thực sự dùng hoặc runtime đã được đóng gói bên trong ứng dụng. Để xác nhận môi trường chạy, cần kiểm tra `java.home`, `os.arch`, tiến trình JVM đang hoạt động và binary runtime trong gói triển khai.
+When deploying a Java application, the `java -version` command only reports the version and vendor of the Java command currently being invoked. It does not always tell you the CPU architecture, the JDK path actually used by a service, or the runtime bundled inside the application. To verify the runtime environment, you need to inspect `java.home`, `os.arch`, the active JVM process, and the runtime binaries in the deployment package.
 
-Việc này đặc biệt quan trọng khi một máy có nhiều JDK, chạy ứng dụng qua service manager, dùng Windows ARM64 với giả lập x64, hoặc đóng gói runtime bằng `jlink`/`jpackage`. Các nguyên tắc và công cụ dưới đây vẫn dùng được trên các JDK hiện đại; Java 16 là feature release đã hết thời gian hỗ trợ thông thường nên không nên dùng làm runtime production mới chỉ vì bài học thuộc module Java 16.
+This is especially important when a machine has multiple JDKs, runs an application via a service manager, uses Windows ARM64 with x64 emulation, or bundles a runtime using `jlink`/`jpackage`. The principles and tools below still work on modern JDKs; Java 16 is a feature release that has passed its regular support window, so do not use it as a new production runtime just because this lesson belongs to the Java 16 module.
 
-## 1. Vì sao chỉ chạy java -version chưa đủ?
+## 1. Why running java -version alone is not enough?
 
-Một máy có thể cài đồng thời nhiều bản JDK, ví dụ JDK 21 x64 và JDK 25 ARM64. Lệnh `java` trong terminal phụ thuộc vào `PATH`, alias hoặc cấu hình shell. Ứng dụng chạy như Windows Service, systemd service, container hoặc launcher do `jpackage` tạo có thể sử dụng một đường dẫn Java hoàn toàn khác.
+A machine can have multiple JDK installations simultaneously, such as JDK 21 x64 and JDK 25 ARM64. The `java` command in a terminal depends on `PATH`, aliases, or shell configuration. Applications running as a Windows Service, systemd service, container, or `jpackage`-generated launcher may use a completely different Java path.
 
-Ngoài ra, output cơ bản của `java -version` thường hiển thị:
+In addition, the basic output of `java -version` typically shows:
 
-- Phiên bản Java và build number.
-- Nhà cung cấp JDK.
+- Java version and build number.
+- JDK vendor.
 - Runtime/VM name.
 
-Thông tin đó không đảm bảo hiển thị kiến trúc CPU. Vì vậy, khi điều tra lỗi native library hoặc xác minh triển khai ARM64, cần đọc thêm system properties của chính JVM.
+That information does not guarantee displaying the CPU architecture. Therefore, when investigating native library errors or verifying an ARM64 deployment, you need to read the system properties of the JVM itself.
 
-Các thuộc tính hữu ích:
+Useful properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `java.version` | Phiên bản Java runtime |
-| `java.runtime.version` | Phiên bản runtime đầy đủ, thường gồm build/update information |
-| `java.vendor` | Nhà cung cấp JDK |
-| `java.home` | Thư mục runtime mà JVM hiện tại sử dụng |
-| `java.vm.name` | Tên implementation của VM |
-| `os.name` | Hệ điều hành mà JVM nhận diện |
-| `os.arch` | Kiến trúc mà JVM process báo cáo, ví dụ `amd64` hoặc `aarch64` |
-| `sun.arch.data.model` | Thuộc tính chẩn đoán thường gặp trên HotSpot, thường là `32` hoặc `64`; không nên dùng làm API portable của ứng dụng |
+| `java.version` | Java runtime version |
+| `java.runtime.version` | Full runtime version, usually including build/update information |
+| `java.vendor` | JDK vendor |
+| `java.home` | Runtime directory used by the current JVM |
+| `java.vm.name` | VM implementation name |
+| `os.name` | Operating system detected by the JVM |
+| `os.arch` | Architecture reported by the JVM process, e.g., `amd64` or `aarch64` |
+| `sun.arch.data.model` | Diagnostic property commonly present on HotSpot, typically `32` or `64`; should not be used as a portable application API |
 
-`os.arch` phản ánh kiến trúc runtime/process mà JVM báo cáo. Trên máy ARM64 chạy JDK x64 qua giả lập, JVM có thể báo `amd64`; điều này có ý nghĩa hơn kiến trúc CPU vật lý khi xác định loại DLL hoặc `.so` mà tiến trình có thể nạp.
+`os.arch` reflects the runtime/process architecture reported by the JVM. On an ARM64 machine running an x64 JDK under emulation, the JVM may report `amd64`; this matters more than the physical CPU architecture when determining which type of DLL or `.so` the process can load.
 
-## 2. Kiểm tra JDK mà terminal đang chọn
+## 2. Checking which JDK the terminal selects
 
-Trước tiên hãy xác định lệnh `java` nào được shell tìm thấy. Đừng giả định `JAVA_HOME` luôn là đường dẫn mà lệnh `java` đang dùng; thứ tự `PATH`, shim và cấu hình công cụ có thể làm hai giá trị khác nhau.
+First, identify which `java` command the shell resolves. Do not assume `JAVA_HOME` is always the path used by the `java` command; `PATH` order, shims, and tool configurations can cause the two values to differ.
 
 ### Windows PowerShell
 
@@ -43,9 +43,9 @@ Get-Command java -All | Format-Table CommandType, Source
 where.exe java
 ```
 
-`Get-Command` cho biết PowerShell phân giải lệnh nào; `where.exe` liệt kê các file `java.exe` được tìm thấy trên `PATH`. Nếu có nhiều kết quả, lệnh đầu tiên thường là lệnh được gọi khi nhập `java`.
+`Get-Command` shows which command PowerShell resolves; `where.exe` lists all `java.exe` files found on `PATH`. If multiple results appear, the first one is usually the one invoked when typing `java`.
 
-Có thể lưu đường dẫn executable được chọn và chạy bằng đường dẫn tuyệt đối:
+You can save the selected executable path and run it with an absolute path:
 
 ```powershell
 $java = (Get-Command java -CommandType Application | Select-Object -First 1).Source
@@ -66,7 +66,7 @@ java -XshowSettings:properties -version 2>&1 \
   | grep -E 'java.home|java.version|java.vendor|java.vm.name|os.name|os.arch|sun.arch.data.model'
 ```
 
-`readlink -f` giúp lần theo symlink trên các hệ thống có hỗ trợ tùy chọn này. Một số hệ thống Unix không có `readlink -f`; khi đó hãy kiểm tra symlink bằng công cụ của hệ điều hành hoặc dùng đường dẫn JDK đã cấu hình.
+`readlink -f` helps follow symlinks on systems that support this option. Some Unix systems lack `readlink -f`; in that case, inspect symlinks using OS tools or use the configured JDK path.
 
 ### macOS
 
@@ -78,11 +78,11 @@ java -XshowSettings:properties -version 2>&1 \
   | grep -E 'java.home|java.version|java.vendor|java.vm.name|os.name|os.arch'
 ```
 
-`/usr/libexec/java_home -V` liệt kê các JDK được macOS nhận diện. Lệnh `java` trong shell vẫn có thể trỏ đến một runtime khác do `PATH` hoặc cấu hình người dùng.
+`/usr/libexec/java_home -V` lists the JDKs recognized by macOS. The `java` command in the shell can still point to a different runtime due to `PATH` or user configuration.
 
-## 3. Đọc os.arch từ chính ứng dụng
+## 3. Reading os.arch from within the application
 
-Lệnh shell chỉ kiểm tra runtime được gọi trong shell đó. Để biết ứng dụng đang chạy bằng kiến trúc nào, hãy ghi nhận system properties ngay trong tiến trình ứng dụng.
+Shell commands only inspect the runtime invoked in that shell. To know which architecture the application is running under, record system properties directly inside the application process.
 
 ```java
 public class RuntimeInfo {
@@ -96,7 +96,7 @@ public class RuntimeInfo {
         print("os.version");
         print("os.arch");
 
-        // Thuộc tính HotSpot thường có, chỉ dùng để chẩn đoán.
+        // Property commonly present on HotSpot, for diagnostics only.
         print("sun.arch.data.model");
 
         System.out.println("Runtime.version=" + Runtime.version());
@@ -108,7 +108,7 @@ public class RuntimeInfo {
 }
 ```
 
-Ví dụ output rút gọn khi chạy JDK ARM64:
+Example abbreviated output when running an ARM64 JDK:
 
 ```text
 java.version=25.0.1
@@ -121,51 +121,51 @@ sun.arch.data.model=64
 Runtime.version=25.0.1+...
 ```
 
-Giá trị trên chỉ minh họa; tên vendor, đường dẫn, patch number và chuỗi `os.arch` phụ thuộc bản phân phối JDK. Các alias phổ biến gồm `amd64`/`x86_64` cho x64 và `aarch64`/`arm64` cho ARM64. Nếu ứng dụng cần chọn native artifact, nên chuẩn hóa các alias đã kiểm chứng và từ chối trường hợp không nhận diện được, thay vì mặc định mọi kiến trúc lạ là x64.
+The values above are illustrative only; vendor name, path, patch number, and `os.arch` string depend on the JDK distribution. Common aliases include `amd64`/`x86_64` for x64 and `aarch64`/`arm64` for ARM64. If the application needs to select native artifacts, normalize verified aliases and reject unrecognized values instead of defaulting unknown architectures to x64.
 
-Không nên dùng `sun.arch.data.model` làm điều kiện nghiệp vụ hoặc API tương thích đa vendor vì đây là thuộc tính triển khai thường gặp của HotSpot. `os.arch` cũng nên được xem là dữ liệu nhận diện runtime, không phải bằng chứng duy nhất rằng mọi native dependency đều tương thích.
+Do not use `sun.arch.data.model` for business logic or as a cross-vendor compatibility API, as it is a HotSpot-specific implementation property. `os.arch` should also be treated as runtime identification data, not sole proof that all native dependencies are compatible.
 
-## 4. Xác minh kiến trúc của JVM đang chạy dưới dạng service
+## 4. Verifying the architecture of a JVM running as a service
 
-Một service có thể được khởi chạy bởi Windows Service, systemd, scheduler, container entrypoint hoặc một launcher riêng. Terminal tương tác có thể dùng JDK khác service.
+A service may be launched by a Windows Service, systemd, a scheduler, a container entrypoint, or a custom launcher. An interactive terminal may use a different JDK from the service.
 
-Nếu JDK có công cụ `jcmd`, có thể liệt kê các JVM cục bộ:
+If the JDK includes the `jcmd` tool, you can list local JVMs:
 
 ```sh
 jcmd -l
 ```
 
-Sau khi xác định PID của ứng dụng, đọc system properties của đúng tiến trình:
+After identifying the application's PID, read the system properties of that exact process:
 
 ```sh
 jcmd 12345 VM.system_properties
 ```
 
-Trên Windows có thể lọc các thuộc tính cần thiết:
+On Windows, you can filter for the needed properties:
 
 ```powershell
 jcmd 12345 VM.system_properties |
     Select-String 'java.home|java.version|java.vendor|java.vm.name|os.name|os.arch'
 ```
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```sh
 jcmd 12345 VM.system_properties \
   | grep -E 'java.home|java.version|java.vendor|java.vm.name|os.name|os.arch'
 ```
 
-`jcmd` cần có khả năng attach vào JVM mục tiêu; quyền người dùng, cấu hình attach và môi trường container có thể giới hạn thao tác. Nếu runtime image đã lược bỏ công cụ chẩn đoán hoặc attach bị tắt, hãy dùng chương trình chẩn đoán chạy bên trong ứng dụng, log startup hoặc endpoint health/diagnostic được bảo vệ.
+`jcmd` needs permission to attach to the target JVM; user privileges, attach settings, and container environments may restrict this operation. If the runtime image has stripped diagnostic tools or attach is disabled, use diagnostics running inside the application, startup logs, or a protected health/diagnostic endpoint.
 
-Khi điều tra service, cũng cần kiểm tra command line và cấu hình launcher để biết đường dẫn executable thực tế. Ví dụ, systemd unit có thể gọi `/opt/app/runtime/bin/java` trực tiếp; Windows Service wrapper có thể lưu đường dẫn Java trong cấu hình riêng. `JAVA_HOME` của tài khoản đăng nhập không nhất thiết áp dụng cho service.
+When investigating a service, also check the command line and launcher configuration to see the actual executable path. For example, a systemd unit may invoke `/opt/app/runtime/bin/java` directly; a Windows Service wrapper may store the Java path in its own configuration. `JAVA_HOME` from a login account does not necessarily apply to the service.
 
-## 5. Kiểm tra kiến trúc của file JVM và executable
+## 5. Checking the architecture of JVM files and executables
 
-System property cho biết kiến trúc mà tiến trình Java báo cáo. Khi cần xác minh binary được đóng gói, hãy kiểm tra trực tiếp file executable và thư viện JVM.
+System properties show the architecture reported by the Java process. When you need to verify packaged binaries, inspect the executable and JVM library files directly.
 
 ### Windows: PE/COFF
 
-Dùng `dumpbin` từ Visual Studio Build Tools:
+Use `dumpbin` from Visual Studio Build Tools:
 
 ```powershell
 dumpbin /headers 'C:\app\runtime\bin\java.exe' |
@@ -175,15 +175,15 @@ dumpbin /headers 'C:\app\runtime\bin\server\jvm.dll' |
     Select-String 'machine'
 ```
 
-Machine type thường gặp:
+Common machine types:
 
-| PE machine | Kiến trúc |
+| PE machine | Architecture |
 |---|---|
 | `8664` | AMD64/x64 |
 | `AA64` | ARM64 |
 | `14C` | x86 32-bit |
 
-Hãy kiểm tra cả `java.exe` và `jvm.dll`; runtime phải nhất quán. Một executable ARM64 không thể nạp JVM DLL x64 vào cùng tiến trình.
+Check both `java.exe` and `jvm.dll`; the runtime must be consistent. An ARM64 executable cannot load an x64 JVM DLL into the same process.
 
 ### Linux: ELF
 
@@ -194,7 +194,7 @@ readelf -h /opt/jdk/bin/java
 readelf -h /opt/jdk/lib/server/libjvm.so
 ```
 
-Trường `Machine` trong ELF header cho biết kiến trúc, ví dụ `Advanced Micro Devices X86-64` hoặc `AArch64`. Trên Alpine, cần kiểm tra thêm loader và libc mà binary yêu cầu; kiến trúc đúng không có nghĩa glibc binary sẽ chạy trên musl.
+The `Machine` field in the ELF header indicates the architecture, such as `Advanced Micro Devices X86-64` or `AArch64`. On Alpine, also check the loader and libc required by the binary; having the right architecture does not mean a glibc binary will run on musl.
 
 ### macOS: Mach-O
 
@@ -203,13 +203,13 @@ file /Library/Java/JavaVirtualMachines/jdk-25.jdk/Contents/Home/bin/java
 lipo -info /Library/Java/JavaVirtualMachines/jdk-25.jdk/Contents/Home/bin/java
 ```
 
-`lipo -info` cho biết Mach-O là một kiến trúc cụ thể hay universal binary chứa nhiều kiến trúc. Khi kiểm tra thư viện native, thực hiện tương tự với `.dylib` mà ứng dụng nạp.
+`lipo -info` shows whether the Mach-O file is a single architecture or a universal binary containing multiple architectures. When checking native libraries, do the same for `.dylib` files loaded by the application.
 
-## 6. Kiểm tra runtime đã đóng gói bằng jlink
+## 6. Checking a runtime packaged with jlink
 
-`jlink` tạo runtime image tùy chỉnh từ các module của JDK. Runtime image có thư mục `bin` chứa launcher Java và các thư mục module/runtime cần thiết. Để biết runtime image thuộc kiến trúc nào, chạy chính executable Java nằm trong image đó.
+`jlink` creates a custom runtime image from JDK modules. The runtime image has a `bin` directory containing the Java launcher and required module/runtime directories. To determine which architecture the runtime image belongs to, run the Java executable inside that image itself.
 
-Ví dụ tạo runtime image trên nền tảng build hiện tại:
+Example of creating a runtime image on the current build platform:
 
 ```sh
 jlink \
@@ -221,7 +221,7 @@ jlink \
   --output runtime
 ```
 
-Kiểm tra trên Windows:
+Verify on Windows:
 
 ```powershell
 .\runtime\bin\java.exe -version
@@ -229,7 +229,7 @@ Kiểm tra trên Windows:
     Select-String 'java.home|os.arch|java.version|java.vendor'
 ```
 
-Kiểm tra trên Linux/macOS:
+Verify on Linux/macOS:
 
 ```sh
 ./runtime/bin/java -version
@@ -237,13 +237,13 @@ Kiểm tra trên Linux/macOS:
   | grep -E 'java.home|os.arch|java.version|java.vendor'
 ```
 
-Runtime image được tạo từ JDK và module thuộc nền tảng build. `jlink` không biến runtime x64 thành ARM64 và không phải công cụ cross-compile runtime cho một OS/CPU khác. Hãy tạo runtime trên target phù hợp hoặc dùng bộ JDK/module đúng nền tảng do nhà cung cấp hỗ trợ.
+The runtime image is built from the JDK and modules of the build platform. `jlink` does not convert an x64 runtime into ARM64 and is not a tool for cross-compiling a runtime for another OS/CPU. Create the runtime on the appropriate target or use a vendor-supported JDK/module set matching the target platform.
 
-## 7. Kiểm tra runtime nhúng trong gói jpackage
+## 7. Checking the embedded runtime in a jpackage bundle
 
-Khi tạo ứng dụng bằng `jpackage`, gói `app-image` có thể chứa runtime riêng. Sau khi đóng gói, không nên chỉ chạy `java -version` từ terminal vì lệnh đó có thể trỏ đến JDK cài trên máy, không phải runtime nhúng trong ứng dụng.
+When building an application with `jpackage`, an `app-image` package can contain its own runtime. After packaging, do not just run `java -version` from a terminal, because that command may point to a JDK installed on the machine rather than the runtime embedded in the application.
 
-Ví dụ tạo app image:
+Example of creating an app image:
 
 ```sh
 jpackage \
@@ -253,19 +253,19 @@ jpackage \
   --main-jar orders-app.jar
 ```
 
-Nếu không truyền `--runtime-image`, `jpackage` tạo runtime image bằng JDK được dùng để chạy công cụ đóng gói. Nếu truyền `--runtime-image`, gói sẽ sử dụng runtime image đã cung cấp. Vì vậy, phải kiểm tra đúng runtime đã được đưa vào gói cuối.
+If `--runtime-image` is omitted, `jpackage` creates a runtime image using the JDK running the packaging tool. If `--runtime-image` is passed, the package uses the provided runtime image. Therefore, you must verify the exact runtime included in the final bundle.
 
-Các đường dẫn thường gặp trong app image:
+Common paths in an app image:
 
-| Nền tảng | Đường dẫn runtime Java thường gặp |
+| Platform | Typical Java runtime path |
 |---|---|
 | Windows | `OrdersApp\runtime\bin\java.exe` |
 | Linux | `OrdersApp/lib/runtime/bin/java` |
 | macOS | `OrdersApp.app/Contents/runtime/Contents/Home/bin/java` |
 
-Đường dẫn cụ thể có thể khác theo loại gói, phiên bản JDK và cách tạo app image. Hãy duyệt cấu trúc thư mục được sinh ra và tìm executable trong runtime nhúng.
+Exact paths may vary by package type, JDK version, and how the app image was created. Inspect the generated directory structure and locate the executable inside the embedded runtime.
 
-Kiểm tra trên Windows:
+Verify on Windows:
 
 ```powershell
 .\OrdersApp\runtime\bin\java.exe -version
@@ -273,7 +273,7 @@ Kiểm tra trên Windows:
     Select-String 'java.home|os.arch|java.version|java.vendor'
 ```
 
-Kiểm tra trên Linux:
+Verify on Linux:
 
 ```sh
 ./OrdersApp/lib/runtime/bin/java -version
@@ -281,7 +281,7 @@ Kiểm tra trên Linux:
   | grep -E 'java.home|os.arch|java.version|java.vendor'
 ```
 
-Kiểm tra trên macOS:
+Verify on macOS:
 
 ```sh
 ./OrdersApp.app/Contents/runtime/Contents/Home/bin/java -version
@@ -290,37 +290,37 @@ Kiểm tra trên macOS:
   | grep -E 'java.home|os.arch|java.version|java.vendor'
 ```
 
-Nếu ứng dụng chỉ chứa launcher và không có runtime riêng, launcher có thể sử dụng runtime được cấu hình hoặc runtime tìm thấy trên hệ thống. Khi đó, kiểm tra file cấu hình launcher, command line và JVM thực tế bằng `jcmd` hoặc log chẩn đoán.
+If an application contains only a launcher without its own runtime, the launcher may use a configured runtime or one found on the system. In that case, inspect the launcher configuration file, command line, and actual JVM via `jcmd` or diagnostic logs.
 
-## 8. Windows ARM64: phân biệt CPU máy với kiến trúc JVM process
+## 8. Windows ARM64: distinguishing host CPU from JVM process architecture
 
-Máy Windows ARM64 có thể chạy JDK ARM64 native hoặc JDK x64 qua giả lập. Vì vậy, hai thông tin sau không nhất thiết giống nhau:
+A Windows ARM64 machine can run either a native ARM64 JDK or an x64 JDK via emulation. Thus, these two pieces of information are not necessarily the same:
 
-- Kiến trúc CPU của máy vật lý.
-- Kiến trúc tiến trình `java.exe` đang chạy.
+- The CPU architecture of the physical machine.
+- The architecture of the running `java.exe` process.
 
-Kiểm tra CPU máy trong PowerShell:
+Check the host CPU in PowerShell:
 
 ```powershell
 Get-CimInstance Win32_Processor |
     Select-Object Name, Architecture
 ```
 
-Giá trị `Architecture` thường là `12` cho ARM64 và `9` cho x64. Sau đó kiểm tra `os.arch` từ chính JVM. Nếu máy là ARM64 nhưng JVM báo `amd64`, nhiều khả năng ứng dụng đang chạy bằng JDK x64 qua giả lập.
+The `Architecture` value is typically `12` for ARM64 and `9` for x64. Next, check `os.arch` from the JVM itself. If the machine is ARM64 but the JVM reports `amd64`, the application is very likely running on an x64 JDK under emulation.
 
-Quy tắc chọn native library dựa trên process architecture:
+Rule for selecting native libraries based on process architecture:
 
-| Máy vật lý | JVM process | Native DLL cần nạp |
+| Physical machine | JVM process | Native DLL to load |
 |---|---|---|
 | Windows ARM64 | ARM64 | ARM64 |
-| Windows ARM64 | x64 qua giả lập | x64 |
+| Windows ARM64 | x64 via emulation | x64 |
 | Windows x64 | x64 | x64 |
 
-Không chọn DLL chỉ dựa trên CPU vật lý. Windows nạp DLL vào tiến trình; kiến trúc DLL phải tương thích với kiến trúc tiến trình đó.
+Do not choose a DLL based solely on the physical CPU. Windows loads DLLs into the process; the DLL architecture must be compatible with that process architecture.
 
-## 9. Đưa thông tin runtime vào log và health diagnostics
+## 9. Including runtime info in logs and health diagnostics
 
-Với service chạy lâu dài, nên ghi nhận thông tin runtime khi ứng dụng khởi động để tránh phải suy đoán từ máy triển khai. Chỉ ghi các thuộc tính cần thiết, không đưa biến môi trường, command line hoặc đường dẫn nhạy cảm vào log công khai.
+For long-running services, log runtime info at application startup to avoid guessing from the deployment host. Only log necessary properties; do not expose environment variables, command lines, or sensitive paths in public logs.
 
 ```java
 public final class RuntimeDiagnostics {
@@ -340,44 +340,44 @@ public final class RuntimeDiagnostics {
 }
 ```
 
-Gọi `RuntimeDiagnostics.logStartupInfo()` trong giai đoạn khởi động. Nếu có endpoint diagnostics, chỉ công bố thông tin này cho người vận hành được phép truy cập; không cần đưa endpoint chi tiết runtime ra Internet.
+Call `RuntimeDiagnostics.logStartupInfo()` during startup. If you have a diagnostics endpoint, expose this information only to authorized operators; there is no need to expose detailed runtime endpoints to the public Internet.
 
-Đối với ứng dụng đóng gói runtime riêng, log startup là bằng chứng hữu ích để xác nhận launcher đã khởi chạy đúng runtime nhúng. Có thể ghi thêm `java.home` nếu đường dẫn runtime không chứa thông tin nhạy cảm trong môi trường cụ thể.
+For applications bundling their own runtime, startup logs provide useful evidence confirming that the launcher started the right embedded runtime. You may also log `java.home` if the runtime path does not contain sensitive details in your environment.
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| `java -version` hiển thị phiên bản nên đã biết kiến trúc | Cần kiểm tra `os.arch` hoặc binary metadata; output cơ bản không nhất thiết nêu kiến trúc. |
-| `JAVA_HOME` cho biết chắc chắn ứng dụng đang dùng JDK nào | Shell, service, IDE và launcher có thể dùng đường dẫn khác. Kiểm tra JVM process thực tế. |
-| CPU máy là ARM64 nên Java chắc chắn chạy ARM64 | JDK x64 có thể chạy qua giả lập; `os.arch` của JVM process mới cho biết kiến trúc runtime đang dùng. |
-| JAR chạy được trên ARM64 nên runtime nhúng cũng là ARM64 | JAR bytecode có thể portable trong khi JDK/JRE đóng gói vẫn là binary x64. |
-| `jlink` chuyển runtime sang kiến trúc mong muốn | `jlink` tạo runtime từ JDK/module target; nó không tự cross-compile sang kiến trúc khác. |
-| Chạy `java -version` trên máy đã xác nhận app image | Phải chạy executable `java` nằm trong runtime nhúng hoặc kiểm tra JVM do launcher khởi chạy. |
-| `sun.arch.data.model` là API chuẩn để chọn thư viện | Đây là thuộc tính triển khai; dùng `os.arch` và kiểm tra binary/dependency theo hợp đồng của ứng dụng. |
+| `java -version` shows the version, so the architecture is known | You must check `os.arch` or binary metadata; basic output does not necessarily state architecture. |
+| `JAVA_HOME` definitively shows which JDK the app uses | Shells, services, IDEs, and launchers may use different paths. Check the actual JVM process. |
+| The host CPU is ARM64, so Java definitely runs on ARM64 | An x64 JDK can run via emulation; the JVM process's `os.arch` reveals the running runtime architecture. |
+| The JAR runs on ARM64, so the embedded runtime is also ARM64 | JAR bytecode can be portable while the bundled JDK/JRE is still an x64 binary. |
+| `jlink` converts a runtime to the desired architecture | `jlink` builds a runtime from the target JDK/modules; it does not cross-compile to another architecture. |
+| Running `java -version` on the machine verifies the app image | You must run the `java` executable inside the embedded runtime or inspect the JVM started by the launcher. |
+| `sun.arch.data.model` is a standard API for selecting libraries | It is an implementation property; use `os.arch` and verify binaries/dependencies per your application's contract. |
 
-## 11. Quy trình xác minh trước khi phát hành
+## 11. Pre-release verification process
 
-1. Ghi nhận JDK vendor, version, `java.home`, `os.name` và `os.arch` từ ứng dụng.
-2. Kiểm tra lệnh `java` mà shell, service hoặc container entrypoint thực sự gọi.
-3. Nếu dùng `jlink`, chạy `runtime/bin/java` trong runtime image đã tạo.
-4. Nếu dùng `jpackage`, chạy `java` nằm trong runtime nhúng của app image hoặc xác minh JVM process qua `jcmd`.
-5. Kiểm tra executable và thư viện JVM bằng `dumpbin`, `readelf` hoặc `file` khi cần xác nhận binary architecture.
-6. Đối chiếu JNI/JNA và native dependency với kiến trúc tiến trình, ABI và libc.
-7. Chạy smoke test và integration test bằng đúng gói sẽ phát hành, trên từng target OS/CPU.
-8. Ghi lại tag/digest hoặc checksum của runtime cùng kết quả xác minh trong release record.
+1. Record JDK vendor, version, `java.home`, `os.name`, and `os.arch` from the application.
+2. Check which `java` command the shell, service, or container entrypoint actually invokes.
+3. If using `jlink`, run `runtime/bin/java` inside the created runtime image.
+4. If using `jpackage`, run the `java` inside the app image's embedded runtime or verify the JVM process via `jcmd`.
+5. Inspect executables and JVM libraries with `dumpbin`, `readelf`, or `file` when binary architecture confirmation is needed.
+6. Cross-check JNI/JNA and native dependencies against the process architecture, ABI, and libc.
+7. Run smoke tests and integration tests using the exact package to be released, on each target OS/CPU.
+8. Record the runtime tag/digest or checksum along with verification results in the release record.
 
-Nếu thông tin từ shell, service log và runtime nhúng không khớp, hãy coi đó là dấu hiệu có nhiều JDK hoặc launcher configuration khác nhau. Xác định executable thực tế trước khi thay đổi `PATH`, `JAVA_HOME` hoặc cài đặt JDK trên máy chủ.
+If information from the shell, service logs, and embedded runtime disagrees, treat it as a sign of multiple JDKs or differing launcher configurations. Identify the actual executable before modifying `PATH`, `JAVA_HOME`, or JDK installations on the host.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- `java -version` hữu ích để nhận diện phiên bản và vendor, nhưng thường chưa đủ để xác nhận kiến trúc.
-- `os.arch` từ chính JVM process cho biết kiến trúc runtime đang chạy; `java.home` cho biết runtime location.
-- Shell, service và launcher có thể sử dụng các JDK khác nhau trên cùng một máy.
-- Dùng `jcmd <pid> VM.system_properties` để kiểm tra JVM đang hoạt động khi attach được phép.
-- Kiểm tra binary bằng `dumpbin` trên Windows, `file`/`readelf` trên Linux và `file`/`lipo` trên macOS.
-- Với `jlink` và `jpackage`, phải kiểm tra runtime nằm trong gói cuối, không chỉ JDK trên máy build.
-- Trên Windows ARM64, phân biệt CPU vật lý với kiến trúc process khi chạy JDK x64 qua giả lập.
-- Xác nhận native dependency theo kiến trúc tiến trình, ABI và môi trường triển khai thực tế.
+- `java -version` is useful for identifying version and vendor, but is usually insufficient to confirm architecture.
+- `os.arch` from the JVM process itself reports the running runtime architecture; `java.home` reports the runtime location.
+- Shells, services, and launchers can use different JDKs on the same machine.
+- Use `jcmd <pid> VM.system_properties` to inspect a running JVM when attach is allowed.
+- Inspect binaries using `dumpbin` on Windows, `file`/`readelf` on Linux, and `file`/`lipo` on macOS.
+- With `jlink` and `jpackage`, verify the runtime inside the final bundle, not just the JDK on the build machine.
+- On Windows ARM64, distinguish physical CPU from process architecture when running an x64 JDK under emulation.
+- Verify native dependencies against the process architecture, ABI, and actual deployment environment.
 
-Khi kiểm tra đồng thời phiên bản, `java.home`, `os.arch` và runtime được đóng gói, nhóm vận hành có thể xác định chính xác ứng dụng đang chạy bằng JDK nào và kiến trúc nào. Đây là cơ sở để chẩn đoán lỗi native library và phát hành gói Java đa nền tảng một cách có thể kiểm chứng.
+By checking version, `java.home`, `os.arch`, and the packaged runtime together, the operations team can determine accurately which JDK and architecture an application is running on. This provides a verifiable basis for diagnosing native library errors and releasing multi-platform Java packages.

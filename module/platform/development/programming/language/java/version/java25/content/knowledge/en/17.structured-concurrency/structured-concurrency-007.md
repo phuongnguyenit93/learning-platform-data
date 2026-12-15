@@ -1,72 +1,72 @@
-# Kiểm thử lỗi từng nhánh, timeout và tác vụ không phản hồi ngắt
+# Testing Branch Failures, Timeouts, and Unresponsive-to-Interrupt Tasks
 
-**Structured Concurrency** gom các tác vụ con của một công việc vào một phạm vi có vòng đời rõ ràng. Khi một nhánh lỗi hoặc deadline hết hạn, scope có thể hủy các nhánh chưa hoàn tất bằng cách gửi **interrupt** tới thread thực thi. Tuy nhiên, interrupt chỉ là tín hiệu hợp tác. Một tác vụ chặn trong thư viện không hỗ trợ interrupt hoặc cố tình bỏ qua tín hiệu đó vẫn có thể tiếp tục chạy; khi ấy phương thức **close()** phải chờ tác vụ kết thúc trước khi luồng sở hữu scope được đi tiếp.
+**Structured Concurrency** groups the subtasks of an operation into a scope with a well-defined lifecycle. When one branch fails or a deadline expires, the scope can cancel incomplete branches by sending an **interrupt** to their executing threads. However, an interrupt is only a cooperative signal. A task blocked inside a library that does not support interrupts or intentionally ignores that signal can continue running; in that case, **close()** must wait for the task to finish before the scope's owner thread may proceed.
 
-Bài học thuộc chương **Structured Concurrency** của module **Java 25** (JAVA_VERSION_JAVA25), theo đề bài **“Kiểm thử lỗi từng nhánh, timeout và tác vụ không phản hồi ngắt”**. Trọng tâm là kiểm thử các kết quả lỗi, xác nhận sibling cancellation, kiểm tra timeout, xử lý interruption của owner và chứng minh hành vi khi một subtask không chịu kết thúc.
+This lesson belongs to the **Structured Concurrency** chapter of the **Java 25** module (JAVA_VERSION_JAVA25), following the topic **"Testing Branch Failures, Timeouts, and Unresponsive-to-Interrupt Tasks"**. The focus is on testing failure outcomes, verifying sibling cancellation, verifying timeouts, handling owner interruption, and demonstrating behavior when a subtask refuses to terminate.
 
-**Lưu ý phiên bản:** Structured Concurrency là preview trong Java 25 (JEP 505, preview lần thứ năm) và vẫn là preview trong JDK 27 (JEP 533, preview lần thứ bảy). API đã thay đổi giữa các phiên bản preview. Các ví dụ kiểm thử chính trong bài dùng API JDK 27 hiện tại; phần riêng phía dưới ghi rõ khác biệt nếu dự án đang biên dịch bằng JDK 25. Không trộn hai bộ API trong cùng source file.
+**Version note:** Structured Concurrency is preview in Java 25 (JEP 505, fifth preview) and remains preview in JDK 27 (JEP 533, seventh preview). The API changed between preview versions. The primary test examples in this article use the current JDK 27 API; a dedicated section below explicitly notes the differences if your project is compiling with JDK 25. Do not mix the two API sets in the same source file.
 
-## 1. Điều cần chứng minh khi kiểm thử một scope
+## 1. What Must Be Proven When Testing a Scope
 
-Một test tốt không chỉ xác nhận kết quả cuối cùng. Nó cần chứng minh cả **đường đi của lỗi và vòng đời của các nhánh còn lại**.
+A good test does not only assert the final result. It must prove both **the error path and the lifecycle of the remaining branches**.
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 | --- | --- |
-| Một subtask thất bại thì join trả gì? | Exception đúng loại và cause đúng với lỗi gốc |
-| Các sibling còn chạy có bị hủy không? | Subtask nhận interrupt và kết thúc trong thời hạn |
-| Timeout có kích hoạt không? | Kết quả timeout đúng với phiên bản API đang dùng |
-| Owner bị interrupt khi join thì sao? | join ném InterruptedException, scope được đóng và các task được dọn dẹp |
-| Task bỏ qua interrupt thì sao? | close vẫn chờ task kết thúc; test có cách giải phóng task |
-| Task gọi API không thể hủy thì sao? | Deadline ở tầng client hoặc process isolation bảo vệ hệ thống |
+| If one subtask fails, what does join return? | Correct exception type and cause matching the original failure |
+| Are still-running siblings cancelled? | Sibling receives interrupt and terminates within the time limit |
+| Does timeout trigger? | Timeout outcome matches the API version in use |
+| What if the owner is interrupted during join? | join throws InterruptedException, scope closes, and tasks are cleaned up |
+| What if a task ignores interrupts? | close still waits for the task to finish; test has a way to release the task |
+| What if a task calls an uncancellable API? | Client-level deadlines or process isolation protect the system |
 
-Không nên chỉ kiểm tra rằng exception xuất hiện. Cũng phải xác nhận không còn subtask chạy ngầm sau khi công việc cha đã kết thúc, trừ khi test đang chủ động mô phỏng một task không hợp tác.
+Do not just assert that an exception appeared. Also verify that no subtasks remain running in the background after the parent work finishes, unless the test is intentionally simulating an uncooperative task.
 
-## 2. Trạng thái API và ranh giới phiên bản
+## 2. API Status and Version Boundaries
 
-Structured Concurrency đã trải qua nhiều lần preview. Bảng dưới giúp xác định đúng exception và cú pháp khi đọc ví dụ:
+Structured Concurrency has gone through multiple preview rounds. The table below helps identify the right exceptions and syntax when reading examples:
 
-| JDK | JEP | Trạng thái | Khác biệt cần nhớ |
+| JDK | JEP | Status | Differences to Remember |
 | --- | --- | --- | --- |
-| JDK 25 | JEP 505 | Preview lần 5 | StructuredTaskScope có hai tham số kiểu T,R; lỗi mặc định là FailedException; timeout là TimeoutException |
-| JDK 26 | JEP 525 | Preview lần 6 | API tiếp tục được điều chỉnh; vẫn phải bật preview |
-| JDK 27 | JEP 533 | Preview lần 7 | StructuredTaskScope có ba tham số kiểu T,R,R_X; lỗi mặc định là ExecutionException; timeout mặc định được biểu diễn bằng CancelledByTimeoutException làm cause |
+| JDK 25 | JEP 505 | Preview 5 | StructuredTaskScope has two type parameters T,R; default failure is FailedException; timeout is TimeoutException |
+| JDK 26 | JEP 525 | Preview 6 | API continues to be adjusted; still requires enabling preview |
+| JDK 27 | JEP 533 | Preview 7 | StructuredTaskScope has three type parameters T,R,R_X; default failure is ExecutionException; default timeout is represented by CancelledByTimeoutException as cause |
 
-Trong JDK 25, StructuredTaskScope đã là interface với open, fork, join, close và Joiner. Ví dụ từ những preview cũ hơn có thể dùng các lớp ShutdownOnFailure, ShutdownOnSuccess, shutdown() hoặc joinUntil(). Đó là API của các thiết kế preview trước; không sao chép chúng vào code JDK 25/27 hiện tại.
+In JDK 25, StructuredTaskScope was already an interface with open, fork, join, close, and Joiner. Examples from older previews may use ShutdownOnFailure, ShutdownOnSuccess, shutdown(), or joinUntil(). Those belong to earlier preview designs; do not copy them into current JDK 25/27 code.
 
-Các đoạn code chính tiếp theo được viết cho **JDK 27 preview** để dùng hình dạng API hiện hành. Nếu đang học hoặc chạy đúng JDK 25, hãy dùng phần “Chuyển ví dụ về JDK 25” ở mục 16.
+The main code snippets that follow are written for **JDK 27 preview** to use the current API shape. If studying or running strictly on JDK 25, refer to the "Adapting Examples Back to JDK 25" section in section 16.
 
-## 3. Vòng đời và quyền sở hữu scope
+## 3. Lifecycle and Scope Ownership
 
-Một scope có owner là thread gọi StructuredTaskScope.open(...). Chỉ owner được gọi fork, join và close.
+A scope's owner is the thread that calls StructuredTaskScope.open(...). Only the owner may call fork, join, and close.
 
 ```mermaid
 flowchart TD
-    A["Owner mở scope"] --> B["fork subtask A, B, C"]
-    B --> C["join chờ kết quả"]
-    C --> D{"Kết quả"}
-    D -->|Tất cả thành công| E["Xử lý kết quả"]
-    D -->|Một nhánh lỗi| F["Hủy scope, interrupt nhánh còn chạy"]
-    D -->|Timeout| G["Hủy scope, interrupt nhánh còn chạy"]
-    D -->|Owner bị interrupt| H["join ném InterruptedException"]
+    A["Owner opens scope"] --> B["fork subtasks A, B, C"]
+    B --> C["join waits for outcome"]
+    C --> D{"Outcome"}
+    D -->|All succeed| E["Process results"]
+    D -->|One branch fails| F["Cancel scope, interrupt still-running branches"]
+    D -->|Timeout| G["Cancel scope, interrupt still-running branches"]
+    D -->|Owner interrupted| H["join throws InterruptedException"]
     E --> I["close"]
     F --> I
     G --> I
     H --> I
-    I --> J["close chờ mọi subtask kết thúc"]
-    J --> K["Owner tiếp tục"]
+    I --> J["close waits for all subtasks to finish"]
+    J --> K["Owner proceeds"]
 ```
 
-Các quy tắc cần đưa vào test:
+Rules to include in tests:
 
-- Mỗi scope có một owner; thread khác không được fork, join hoặc close scope đó.
-- fork diễn ra trước join.
-- join chỉ được gọi một lần để lấy kết quả; ngoại lệ là lần gọi trước bị InterruptedException.
-- Khi scope kết thúc, close() hủy scope nếu chưa bị hủy và chờ tất cả thread con kết thúc.
-- close() không phải lệnh kill thread. Nó không thể cưỡng bức dừng code Java hoặc native đang bỏ qua interrupt.
+- Each scope has one owner; other threads may not fork, join, or close that scope.
+- fork happens before join.
+- join may be called only once to obtain the result; an exception is when a prior call threw InterruptedException.
+- When the scope ends, close() cancels the scope if not already cancelled and waits for all child threads to finish.
+- close() is not a thread-kill command. It cannot forcibly stop Java or native code that ignores interrupts.
 
-## 4. Chính sách lỗi mặc định trên JDK 27
+## 4. Default Failure Policy on JDK 27
 
-StructuredTaskScope.open() mặc định dùng chính sách chờ các subtask thành công; nếu một subtask lỗi, scope bị hủy và join() ném ExecutionException. Exception của subtask thất bại đầu tiên là getCause().
+StructuredTaskScope.open() defaults to a policy that waits for subtasks to succeed; if one subtask fails, the scope is cancelled and join() throws ExecutionException. The exception of the first failed subtask is getCause().
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -89,23 +89,23 @@ ProductPage loadProductPage(String id) throws InterruptedException {
     } catch (ExecutionException e) {
         Throwable cause = e.getCause();
         if (cause instanceof ProductNotFoundException notFound) {
-            throw new IllegalStateException("Không tìm thấy sản phẩm", notFound);
+            throw new IllegalStateException("Product not found", notFound);
         }
         if (cause instanceof InventoryUnavailableException unavailable) {
-            throw new IllegalStateException("Dịch vụ tồn kho không khả dụng", unavailable);
+            throw new IllegalStateException("Inventory service unavailable", unavailable);
         }
-        throw new IllegalStateException("Không thể tải trang sản phẩm", cause);
+        throw new IllegalStateException("Unable to load product page", cause);
     }
 }
 ```
 
-loadProduct, loadStock và các exception trong ví dụ là kiểu nghiệp vụ minh họa. Trong ứng dụng thật, nên dùng kiểu kết quả có tên rõ ràng thay cho ép kiểu Object; đoạn trên chỉ làm nổi bật cách join chuyển lỗi subtask lên owner.
+loadProduct, loadStock, and the exceptions in the example are illustrative business types. In real applications, use explicitly named result types instead of casting from Object; the snippet above only highlights how join propagates subtask failures to the owner.
 
-Nếu nhiều subtask lỗi gần như đồng thời, exception được báo là lỗi đầu tiên theo kết quả điều phối. Thứ tự giữa hai lỗi cạnh tranh có thể thay đổi giữa các lần chạy. Test nên kiểm tra tập nguyên nhân có thể xảy ra hoặc dùng latch để điều khiển thứ tự; không khẳng định một nhánh luôn thắng nếu chưa đồng bộ thứ tự.
+If multiple subtasks fail almost simultaneously, the reported exception is the first failure per coordination outcome. The ordering between two racing failures can vary across runs. Tests should assert against the set of possible causes or use latches to control ordering; do not assert that one branch always wins without synchronizing the order.
 
-## 5. Kiểm thử một nhánh lỗi và sibling cancellation
+## 5. Testing a Single Branch Failure and Sibling Cancellation
 
-Test này buộc nhánh đọc tồn kho thất bại sau khi nhánh đọc sản phẩm đã bắt đầu chờ. Kết quả mong đợi là join ném ExecutionException, cause là lỗi tồn kho và sibling nhận interrupt.
+This test forces the stock-reading branch to fail after the product-reading branch has begun waiting. The expected outcome is that join throws ExecutionException, the cause is the stock failure, and the sibling receives an interrupt.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -152,32 +152,32 @@ class StructuredFailureTest {
 }
 ```
 
-Các điểm test đã kiểm tra:
+What the test verified:
 
-1. Sibling thực sự bắt đầu trước khi nhánh lỗi được fork.
-2. Cause là exception gốc, không chỉ kiểm tra ExecutionException bên ngoài.
-3. Sibling nhận interrupt trong thời hạn.
-4. Khi thoát try, close() có thể hoàn tất vì sibling tôn trọng interrupt.
+1. The sibling actually started before the failing branch was forked.
+2. The cause is the original exception, not merely asserting the outer ExecutionException.
+3. The sibling received the interrupt within the time limit.
+4. Upon exiting try, close() was able to finish because the sibling respected the interrupt.
 
-Không dùng Thread.sleep() để đoán thứ tự. CountDownLatch tạo mốc đồng bộ rõ ràng và giảm flaky test.
+Do not use Thread.sleep() to guess ordering. CountDownLatch provides deterministic synchronization points and reduces flaky tests.
 
-## 6. Kiểm thử nhiều nhánh lỗi
+## 6. Testing Multiple Failing Branches
 
-Khi nhiều subtask cùng có thể lỗi, cần kiểm tra chính sách thay vì giả định thứ tự:
+When multiple subtasks can fail together, test the policy rather than assuming an order:
 
-| Kịch bản | Kết quả mong đợi với open() mặc định |
+| Scenario | Expected Outcome with Default open() |
 | --- | --- |
-| A lỗi trước, B chưa hoàn tất | Scope bị hủy; B nhận interrupt; join báo lỗi A nếu A là lỗi đầu tiên |
-| B lỗi trước, A chưa hoàn tất | Tương tự, cause là lỗi B |
-| A và B lỗi gần đồng thời | Một lỗi đầu tiên được chọn; không giả định thứ tự ổn định |
-| A lỗi, B đã hoàn tất thành công | Scope vẫn báo lỗi A |
-| A và B thành công | join hoàn tất bình thường |
+| A fails first, B incomplete | Scope is cancelled; B receives interrupt; join reports A's error if A failed first |
+| B fails first, A incomplete | Same, cause is B's error |
+| A and B fail nearly simultaneously | One first failure is selected; do not assume a fixed order |
+| A fails, B already completed successfully | Scope still reports A's error |
+| A and B succeed | join completes normally |
 
-Nếu test cần chứng minh lỗi A được chọn, dùng latch để giữ B chưa chạy đến điểm lỗi cho tới khi A đã thất bại. Nếu test chỉ cần chứng minh một lỗi được truyền lên, chấp nhận một trong các cause đã định nghĩa.
+If a test needs to prove A's error is chosen, use a latch to hold B back from reaching its failure point until A has failed. If the test only needs to prove a failure is propagated, accept any one of the defined causes.
 
-### Lỗi có thể phục hồi nên được biểu diễn thành kết quả nghiệp vụ
+### Recoverable Errors Should Be Represented as Business Outcomes
 
-Không phải lỗi của một nhánh nào cũng cần hủy cả scope. Ví dụ dịch vụ gợi ý sản phẩm có thể cho phép thiếu dữ liệu đề xuất:
+Not every branch failure needs to cancel the whole scope. For example, a product recommendation service may allow missing suggestions:
 
 ```java
 record RecommendationResult(
@@ -193,13 +193,13 @@ RecommendationResult loadRecommendations() {
 }
 ```
 
-Khi đó subtask hoàn tất thành công với trạng thái “không khả dụng”, thay vì ném lỗi làm hủy các nhánh bắt buộc. Chỉ chuyển lỗi thành kết quả mặc định khi đó là chính sách nghiệp vụ đã định nghĩa; không bắt Throwable rồi âm thầm trả dữ liệu giả.
+Here the subtask completes successfully with an "unavailable" state rather than throwing an error that cancels required branches. Convert an error into a default outcome only when that is a defined business policy; do not catch Throwable and silently return fake data.
 
-## 7. Kiểm thử timeout của scope
+## 7. Testing Scope Timeouts
 
-Trên JDK 27, cấu hình timeout qua open(config -> config.withTimeout(...)). Timeout bắt đầu **ngay khi scope được mở**, không phải khi join() bắt đầu. Nếu deadline hết trước hoặc trong lúc join() chờ, scope bị hủy và các subtask chưa xong nhận interrupt.
+On JDK 27, timeouts are configured via open(config -> config.withTimeout(...)). The timeout starts **immediately when the scope is opened**, not when join() starts. If the deadline expires before or while join() is waiting, the scope is cancelled and incomplete subtasks receive interrupts.
 
-Với default joiner của JDK 27, timeout làm join() ném ExecutionException có cause là StructuredTaskScope.CancelledByTimeoutException.
+With JDK 27's default joiner, a timeout causes join() to throw ExecutionException whose cause is StructuredTaskScope.CancelledByTimeoutException.
 
 ```java
 import java.time.Duration;
@@ -218,16 +218,16 @@ String loadWithDeadline() throws InterruptedException {
     } catch (ExecutionException e) {
         if (e.getCause()
                 instanceof StructuredTaskScope.CancelledByTimeoutException) {
-            throw new IllegalStateException("Hết thời gian tải hồ sơ", e);
+            throw new IllegalStateException("Timed out loading profile", e);
         }
-        throw new IllegalStateException("Một nhánh tải hồ sơ thất bại", e.getCause());
+        throw new IllegalStateException("A profile loading branch failed", e.getCause());
     }
 }
 ```
 
-Duration.ofSeconds(2) là ví dụ. Thời hạn thực tế cần dựa trên deadline của request và thời gian còn lại sau khi trừ các bước đã thực hiện.
+Duration.ofSeconds(2) is illustrative. Actual deadlines should be based on the request deadline and remaining time after subtracting completed steps.
 
-### Kiểm thử timeout và xác nhận task nhận interrupt
+### Testing Timeout and Verifying the Task Receives an Interrupt
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -275,27 +275,27 @@ class StructuredTimeoutTest {
 }
 ```
 
-Test có timeout nội bộ để tránh treo nếu scheduler không chạy task đúng lúc. Khi chạy trong CI chậm, điều chỉnh timeout có kiểm soát nhưng vẫn giữ deadline ngoài của test runner.
+The test uses internal timeouts to prevent hanging if the scheduler fails to run the task in time. On slow CI runners, adjust timeouts carefully while preserving the outer deadline of the test runner.
 
-## 8. Phân biệt scope timeout với timeout của dependency
+## 8. Distinguishing Scope Timeout from Dependency Timeouts
 
-Scope timeout là deadline cho toàn bộ công việc có cấu trúc. Nó không thay thế timeout ở HTTP client, database driver, socket hoặc native library.
+A scope timeout is a deadline for the entire structured work. It does not replace timeouts in HTTP clients, database drivers, sockets, or native libraries.
 
-| Lớp timeout | Phạm vi | Ví dụ |
+| Timeout Layer | Scope | Example |
 | --- | --- | --- |
-| Request deadline | Toàn request từ đầu tới cuối | 2 giây cho trang chi tiết |
-| Scope timeout | Nhóm subtask nằm trong một scope | 1,5 giây cho profile + permissions |
-| HTTP connect/read/request timeout | Một lần gọi dịch vụ ngoài | Giới hạn thời gian kết nối và chờ response |
-| JDBC query timeout | Một câu truy vấn | Giới hạn thời gian thực thi query |
-| Socket/native operation timeout | Một thao tác ở tầng hệ điều hành/thư viện | Read timeout hoặc API hủy riêng |
+| Request deadline | Entire request from start to finish | 2 seconds for detail page |
+| Scope timeout | Group of subtasks inside one scope | 1.5 seconds for profile + permissions |
+| HTTP connect/read/request timeout | A single external service call | Bounds time to connect and await response |
+| JDBC query timeout | A single query | Bounds query execution time |
+| Socket/native operation timeout | An OS/library-level operation | Read timeout or dedicated cancel API |
 
-Nếu chỉ đặt scope timeout, một subtask có thể nhận interrupt nhưng thư viện đang gọi không xử lý interrupt. Khi đó join có thể đã biết timeout, nhưng close vẫn chờ subtask kết thúc.
+If only a scope timeout is configured, a subtask may receive an interrupt while the called library ignores interrupts. Then join may already know of the timeout, yet close still waits for the subtask to finish.
 
-Nên truyền **thời gian còn lại** của request vào mỗi dependency. Ví dụ nếu request deadline còn 700 ms, không khởi tạo một HTTP call có timeout 3 giây. Cũng không đặt timeout cho từng subtask bằng toàn bộ request budget nếu các nhánh chạy song song và còn cần thời gian tổng hợp kết quả.
+Propagate the **remaining time** of the request into each dependency. For example, if 700 ms remain on the request deadline, do not start an HTTP call with a 3-second timeout. Likewise, do not set each subtask's timeout to the full request budget if branches run concurrently and time is still needed to aggregate results.
 
-## 9. Kiểm thử khi owner thread bị interrupt
+## 9. Testing When the Owner Thread Is Interrupted
 
-join() có thể ném InterruptedException nếu owner bị interrupt trong lúc chờ. Exception này không giống lỗi nghiệp vụ của subtask. Khi InterruptedException được ném, interrupt status của owner được clear theo quy ước của Java; sau đó try-with-resources vẫn đóng scope, hủy các task còn lại và chờ chúng kết thúc.
+join() can throw InterruptedException if the owner is interrupted while waiting. This exception is unlike a subtask business failure. When InterruptedException is thrown, the owner's interrupt status is cleared per Java convention; afterward try-with-resources still closes the scope, cancels remaining tasks, and waits for them to finish.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -330,7 +330,7 @@ class StructuredOwnerInterruptTest {
                 });
                 scope.join();
             } catch (InterruptedException expected) {
-                // join bị interrupt; close sẽ hủy và chờ subtask.
+                // join was interrupted; close will cancel and await subtasks.
             } catch (ExecutionException e) {
                 unexpected.set(e);
             } catch (Throwable e) {
@@ -352,19 +352,19 @@ class StructuredOwnerInterruptTest {
 }
 ```
 
-Trong code production, nếu bắt InterruptedException mà không kết thúc luồng xử lý, hãy khôi phục interrupt status bằng Thread.currentThread().interrupt() rồi trả quyền điều khiển cho caller. Không biến interruption của owner thành lỗi nghiệp vụ chung.
+In production code, if catching InterruptedException without exiting the processing flow, restore the interrupt status with Thread.currentThread().interrupt() and return control to the caller. Do not convert owner interruption into a generic business error.
 
-## 10. Quy tắc viết subtask phản hồi interrupt
+## 10. Rules for Writing Interrupt-Responsive Subtasks
 
-Một subtask có khả năng được hủy cần tuân theo quy tắc:
+A cancellable subtask should follow these rules:
 
-1. Để InterruptedException truyền lên nếu chữ ký phương thức cho phép.
-2. Nếu cần cleanup trước khi thoát, thực hiện cleanup hữu hạn rồi ném lại exception.
-3. Nếu buộc phải bắt exception ở tầng hiện tại, gọi Thread.currentThread().interrupt() và kết thúc công việc.
-4. Không bắt InterruptedException rồi tiếp tục vòng lặp như không có gì xảy ra.
-5. Không dùng Thread.interrupted() để kiểm tra trạng thái một cách tùy tiện vì method này đọc và xóa interrupt status.
+1. Let InterruptedException propagate if the method signature permits.
+2. If cleanup is required before exiting, perform bounded cleanup and rethrow the exception.
+3. If the exception must be caught at the current layer, call Thread.currentThread().interrupt() and terminate the work.
+4. Do not catch InterruptedException and continue the loop as if nothing happened.
+5. Do not use Thread.interrupted() indiscriminately to check status because this method reads and clears the interrupt status.
 
-Ví dụ:
+Example:
 
 ```java
 String fetchFromRemote() throws InterruptedException {
@@ -377,11 +377,11 @@ String fetchFromRemote() throws InterruptedException {
 }
 ```
 
-Nếu API phía dưới dùng một cơ chế cancellation riêng, adapter phải nối interruption với cơ chế đó, ví dụ cancel request/future, đóng resource hoặc gọi API cancel của driver. Chỉ kiểm tra cờ interrupt mà không hủy thao tác đang block là chưa đủ.
+If the underlying API uses its own cancellation mechanism, an adapter must connect interruption to that mechanism—for instance, cancelling the request/future, closing the resource, or calling the driver's cancel API. Checking the interrupt flag alone without cancelling the blocking operation is insufficient.
 
-## 11. Điều gì xảy ra khi subtask cố tình bỏ qua interrupt?
+## 11. What Happens When a Subtask Intentionally Ignores Interrupts?
 
-Ví dụ dưới đây chỉ dùng trong test để mô phỏng task không hợp tác:
+The example below is used only in tests to simulate an uncooperative task:
 
 ```java
 static String ignoreInterruptUntilReleased(
@@ -395,20 +395,20 @@ static String ignoreInterruptUntilReleased(
             release.await();
             return "released";
         } catch (InterruptedException ignored) {
-            // Chỉ mô phỏng task không hợp tác trong test.
+            // Only simulates an uncooperative task in a test.
             interrupted.countDown();
         }
     }
 }
 ```
 
-Khi scope bị hủy, thread nhận interrupt nhưng helper này cố tình tiếp tục đợi latch release. Vì close() phải chờ tất cả subtask kết thúc, owner sẽ bị giữ lại cho đến khi test mở latch.
+When the scope is cancelled, the thread receives an interrupt, yet this helper deliberately keeps waiting on the release latch. Because close() must wait for all subtasks to finish, the owner is held until the test opens the latch.
 
-**Không sử dụng mẫu bỏ qua interrupt này trong code ứng dụng.** Nó chỉ tồn tại để chứng minh close() không cưỡng bức kết thúc thread. Nếu dùng kiểu vòng lặp này trong production, request có thể giữ thread, tài nguyên và scope vô thời hạn.
+**Never use this interrupt-ignoring pattern in application code.** It exists solely to prove that close() does not forcibly terminate threads. Using this loop style in production can cause requests to hold threads, resources, and scopes indefinitely.
 
-## 12. Kiểm thử có giới hạn cho task không hợp tác
+## 12. Bounded Testing for Uncooperative Tasks
 
-Test sau tạo một owner thread riêng. Một subtask cố tình bỏ qua interrupt; sibling thứ hai thất bại để kích hoạt cancellation. Test xác nhận owner chưa kết thúc khi task còn bị giữ, sau đó mở latch để dọn dẹp.
+The following test spawns a dedicated owner thread. One subtask intentionally ignores interrupts; a second sibling fails to trigger cancellation. The test confirms the owner has not finished while the task is still held, and then opens the latch to clean up.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -436,7 +436,7 @@ class StructuredUncooperativeTaskTest {
                         ignoreInterruptUntilReleased(started, interrupted, release));
 
                 if (!started.await(2, TimeUnit.SECONDS)) {
-                    throw new AssertionError("Subtask chưa bắt đầu");
+                    throw new AssertionError("Subtask did not start");
                 }
 
                 scope.fork(() -> {
@@ -444,7 +444,7 @@ class StructuredUncooperativeTaskTest {
                 });
 
                 scope.join();
-                unexpected.set(new AssertionError("join đáng lẽ phải thất bại"));
+                unexpected.set(new AssertionError("join should have failed"));
             } catch (ExecutionException expected) {
                 if (!(expected.getCause() instanceof IllegalStateException)) {
                     unexpected.set(expected);
@@ -461,7 +461,7 @@ class StructuredUncooperativeTaskTest {
             assertTrue(interrupted.await(2, TimeUnit.SECONDS));
             assertFalse(ownerFinished.await(100, TimeUnit.MILLISECONDS));
         } finally {
-            // Luôn giải phóng task để test không để lại thread bị treo.
+            // Always release the task so the test does not leave a hung thread.
             release.countDown();
             boolean finished = ownerFinished.await(2, TimeUnit.SECONDS);
             owner.join(2_000);
@@ -474,27 +474,27 @@ class StructuredUncooperativeTaskTest {
 }
 ```
 
-Test này có ba mốc đồng bộ: task bắt đầu, task nhận interrupt và task được phép thoát. ownerFinished chỉ được đếm xuống sau khi close() trả về. Vì vậy, assertFalse(ownerFinished.await(...)) chứng minh owner đang chờ subtask kết thúc.
+This test has three synchronization points: the task starts, the task receives an interrupt, and the task is allowed to exit. ownerFinished is decremented only after close() returns. Thus, assertFalse(ownerFinished.await(...)) proves the owner is waiting for the subtask to finish.
 
-Thời hạn 100 ms chỉ để quan sát rằng owner chưa hoàn tất trong cửa sổ ngắn; không dùng nó làm benchmark. Latch release luôn được mở trong finally, kể cả khi assertion thất bại.
+The 100 ms duration only observes that the owner has not completed within a brief window; do not use it as a benchmark. The release latch is always opened in finally, even if an assertion fails.
 
-## 13. Kiểm thử API thực sự không thể hủy
+## 13. Testing Truly Uncancellable APIs
 
-Một số lời gọi native hoặc thư viện bên ngoài có thể block trong thao tác không hỗ trợ interrupt. Ví dụ: native call không có API cancel, driver cũ bị kẹt ở I/O hoặc thư viện bỏ qua thread interruption.
+Some native calls or external libraries can block in operations that do not support interrupts. Examples: native calls without a cancel API, legacy drivers stuck in I/O, or libraries ignoring thread interruption.
 
-Trong trường hợp này:
+In this case:
 
-- Timeout của scope có thể làm join trả kết quả timeout.
-- Scope gửi interrupt tới subtask.
-- Subtask tiếp tục mắc kẹt trong lời gọi không thể hủy.
-- close() vẫn chờ thread đó kết thúc; thời gian chờ có thể không giới hạn.
+- The scope's timeout may cause join to return a timeout outcome.
+- The scope sends an interrupt to the subtask.
+- The subtask stays stuck in the uncancellable call.
+- close() still waits for that thread to finish; wait time may be unbounded.
 
-Không chạy test thật sự không thể hủy trong JVM test suite chính, vì nó có thể giữ test process sống mãi. Hãy chạy probe trong **process con riêng**, đặt watchdog ở process cha và kết thúc process con bằng cơ chế của hệ điều hành nếu vượt quá deadline. Đây là biện pháp cách ly cho test, không phải cách hủy một subtask trong Structured Concurrency.
+Do not run truly uncancellable tests inside the main JVM test suite, as they can keep the test process alive forever. Run the probe in a **separate child process**, place a watchdog in the parent process, and terminate the child process via OS mechanisms if it exceeds the deadline. This is an isolation measure for testing, not a way to cancel a subtask in Structured Concurrency.
 
-Ví dụ chiến lược kiểm thử:
+Example testing strategy:
 
 ```text
-Test runner (process cha)
+Test runner (parent process)
   |
   +-- start child JVM: NonResponsiveProbe
   |      |
@@ -509,67 +509,67 @@ Test runner (process cha)
   +-- assert that the expected timeout/blocked-close state occurred
 ```
 
-Nếu có thể, thay probe native bằng fake dependency có thể giải phóng qua latch. Chỉ dùng process isolation khi cần chứng minh hành vi của thư viện/native thật.
+When possible, replace native probes with a fake dependency releasable via a latch. Use process isolation only when proving the behavior of an actual library/native call.
 
-## 14. Timeout không phải cơ chế cưỡng bức kết thúc thread
+## 14. Timeout Is Not a Mechanism to Forcibly Terminate Threads
 
-| Tình huống | join() | close() |
+| Scenario | join() | close() |
 | --- | --- | --- |
-| Task tôn trọng interrupt | Trả/throw theo policy sau cancellation | Chờ task kết thúc nhanh |
-| Task đang chờ CountDownLatch.await() | Timeout hoặc sibling failure kích hoạt cancellation | Interrupt làm await() ném InterruptedException; task kết thúc |
-| Task bắt và bỏ qua interrupt | Có thể trả timeout/lỗi theo policy | Tiếp tục chờ cho đến khi task thật sự kết thúc |
-| Task block trong API không thể hủy | Có thể có kết quả timeout ở owner | Có thể chờ vô hạn |
+| Task respects interrupt | Returns/throws per policy after cancellation | Waits for task to finish quickly |
+| Task waiting on CountDownLatch.await() | Timeout or sibling failure triggers cancellation | Interrupt causes await() to throw InterruptedException; task finishes |
+| Task catches and ignores interrupt | May report timeout/failure per policy | Keeps waiting until the task actually finishes |
+| Task blocked in uncancellable API | May have timeout outcome at owner | May wait indefinitely |
 
-Đây là lý do phải đặt timeout ở nhiều lớp:
+This is why timeouts must be set at multiple layers:
 
-- Deadline cho request.
-- Timeout cho scope.
-- Connect/read/request timeout cho HTTP.
-- Query timeout hoặc cancel API cho database.
-- Timeout/close semantics cho socket và native library.
+- Request deadline.
+- Scope timeout.
+- Connect/read/request timeout for HTTP.
+- Query timeout or cancel API for database.
+- Timeout/close semantics for sockets and native libraries.
 
-Timeout scope giúp điều phối các nhánh. Nó không thể thay thế deadline và cơ chế cancel của dependency.
+A scope timeout coordinates branches. It cannot replace dependency deadlines and cancellation mechanisms.
 
-## 15. Ma trận kiểm thử và lỗi thường gặp
+## 15. Test Matrix and Common Mistakes
 
-| ID | Tình huống | Cách tạo | Kết quả cần xác nhận |
+| ID | Scenario | How to Reproduce | Behavior to Verify |
 | --- | --- | --- | --- |
-| SC01 | Tất cả subtask thành công | Hai task trả kết quả | join hoàn tất bình thường |
-| SC02 | Một subtask lỗi | Task ném exception đã định nghĩa | join ném exception của policy; cause đúng |
-| SC03 | Sibling đang chờ | Dùng latch rồi làm task khác lỗi | Sibling nhận interrupt và thoát |
-| SC04 | Hai task cùng lỗi | Dùng barrier cho hai nhánh | Cause thuộc một trong các lỗi dự kiến; không giả định thứ tự |
-| SC05 | Một nhánh lỗi có thể phục hồi | Task chuyển lỗi nghiệp vụ thành result rõ ràng | Scope hoàn tất theo policy, không che lỗi ngoài dự kiến |
-| SC06 | Scope timeout | withTimeout(Duration) | Đúng timeout exception/cause theo JDK |
-| SC07 | Task bị timeout nhưng phản hồi interrupt | Dùng CountDownLatch.await() | Task kết thúc, close trả về |
-| SC08 | Owner bị interrupt trong join | Interrupt owner thread đang chờ | join ném InterruptedException, child được dọn dẹp |
-| SC09 | Task bỏ qua interrupt | Dùng helper có latch release | Owner chưa hoàn tất trước release; hoàn tất sau release |
-| SC10 | API không thể hủy | Chạy probe trong process con | Watchdog process cha thu hồi process quá hạn |
-| SC11 | Fork từ thread không phải owner | Gọi fork từ thread khác | API từ chối theo quy tắc owner |
-| SC12 | Fork sau join hoặc join lặp | Gọi sai thứ tự | Nhận IllegalStateException theo contract |
-| SC13 | Dependency timeout riêng | Mock HTTP/DB chậm | Client timeout kết thúc lời gọi; scope được dọn dẹp |
-| SC14 | Nhiều lần chạy test | Lặp cùng workload | Không rò thread, latch hoặc task từ lượt trước |
+| SC01 | All subtasks succeed | Two tasks return results | join completes normally |
+| SC02 | One subtask fails | Task throws defined exception | join throws policy exception; cause matches |
+| SC03 | Sibling is waiting | Use latch then make other task fail | Sibling receives interrupt and exits |
+| SC04 | Two tasks fail together | Use barrier for two branches | Cause is one of the expected errors; do not assume order |
+| SC05 | One branch has recoverable failure | Task converts business error to explicit result | Scope completes per policy without masking unexpected errors |
+| SC06 | Scope timeout | withTimeout(Duration) | Correct timeout exception/cause per JDK |
+| SC07 | Task times out but responds to interrupt | Use CountDownLatch.await() | Task finishes, close returns |
+| SC08 | Owner interrupted during join | Interrupt waiting owner thread | join throws InterruptedException, child cleaned up |
+| SC09 | Task ignores interrupt | Use helper with release latch | Owner incomplete before release; completes after release |
+| SC10 | Uncancellable API | Run probe in child process | Parent watchdog reclaims expired process |
+| SC11 | Fork from non-owner thread | Call fork from another thread | API rejects per owner rule |
+| SC12 | Fork after join or repeated join | Call out of order | Receives IllegalStateException per contract |
+| SC13 | Dependency-specific timeout | Mock slow HTTP/DB | Client timeout ends call; scope cleaned up |
+| SC14 | Repeated test runs | Repeat same workload | No leaked threads, latches, or tasks from prior runs |
 
-### Lỗi thường gặp
+### Common Mistakes
 
-**Chỉ assert exception ngoài cùng.** Hãy kiểm tra getCause() và xác nhận sibling có nhận interrupt.
+**Asserting only the outermost exception.** Check getCause() and verify the sibling received an interrupt.
 
-**Dùng Thread.sleep() để sắp xếp thứ tự.** Dùng latch hoặc barrier để test xác định.
+**Using Thread.sleep() to order events.** Use latches or barriers for deterministic tests.
 
-**Cho rằng timeout sẽ kill task.** Timeout chỉ hủy scope và gửi interrupt; close vẫn đợi task.
+**Assuming timeout kills tasks.** Timeout only cancels the scope and sends interrupts; close still waits for tasks.
 
-**Nuốt InterruptedException.** Task tiếp tục chạy có thể giữ scope mở vô hạn.
+**Swallowing InterruptedException.** Tasks continuing to run can hold the scope open indefinitely.
 
-**Chạy test non-interruptible trong process chính.** Test có thể treo cả suite; dùng fake có latch hoặc process con với watchdog.
+**Running non-interruptible tests in the main process.** Tests can hang the whole suite; use a latch-backed fake or a child process with a watchdog.
 
-**Đổi API preview nhưng không đổi JDK compiler.** Source code và preview API phải được biên dịch/chạy bằng đúng JDK release đã chọn.
+**Changing preview API without changing JDK compiler.** Source code and preview API must be compiled/run with the selected JDK release.
 
-## 16. Chuyển ví dụ về JDK 25 và bật preview đúng cách
+## 16. Adapting Examples Back to JDK 25 and Enabling Preview Properly
 
-### API JDK 25 (JEP 505, preview lần 5)
+### JDK 25 API (JEP 505, Preview 5)
 
-Trong JDK 25, StructuredTaskScope có hai tham số kiểu T,R. Với default policy, join() ném StructuredTaskScope.FailedException khi một subtask thất bại. Timeout được cấu hình qua overload open(Joiner, configFunction) và ném StructuredTaskScope.TimeoutException.
+In JDK 25, StructuredTaskScope has two type parameters T,R. Under the default policy, join() throws StructuredTaskScope.FailedException when a subtask fails. Timeout is configured via the open(Joiner, configFunction) overload and throws StructuredTaskScope.TimeoutException.
 
-Ví dụ timeout tương ứng trên JDK 25:
+Corresponding timeout example on JDK 25:
 
 ```java
 import java.time.Duration;
@@ -585,89 +585,89 @@ void loadWithJdk25Preview() throws InterruptedException {
         scope.join();
 
     } catch (StructuredTaskScope.TimeoutException e) {
-        throw new IllegalStateException("Hết thời gian", e);
+        throw new IllegalStateException("Timed out", e);
     } catch (StructuredTaskScope.FailedException e) {
-        throw new IllegalStateException("Subtask thất bại", e.getCause());
+        throw new IllegalStateException("Subtask failed", e.getCause());
     }
 }
 ```
 
-Không dùng đoạn code JDK 25 này trên JDK 27. Ở JDK 27, ví dụ tương ứng dùng open(config -> ...), ExecutionException và CancelledByTimeoutException như các mục trước.
+Do not use this JDK 25 snippet on JDK 27. On JDK 27, the corresponding example uses open(config -> ...), ExecutionException, and CancelledByTimeoutException as shown in earlier sections.
 
-### Compile và chạy preview
+### Compiling and Running Preview Code
 
-Với JDK 25:
+With JDK 25:
 
 ```bash
 javac --release 25 --enable-preview -d out src/Example.java
 java --enable-preview -cp out Example
 ```
 
-Với JDK 27:
+With JDK 27:
 
 ```bash
 javac --release 27 --enable-preview -d out src/Example.java
 java --enable-preview -cp out Example
 ```
 
-Preview API phải được biên dịch và chạy bằng cùng JDK release. Không biên dịch source preview bằng JDK 25 rồi kỳ vọng chạy trên JDK 27 như một API ổn định. Mỗi lần nâng JDK cần đọc lại JEP và API docs của đúng release.
+Preview APIs must be compiled and run with the same JDK release. Do not compile preview source with JDK 25 and expect it to run on JDK 27 as a stable API. Every JDK upgrade requires re-reading the JEP and API docs of that exact release.
 
-## 17. Bài thực hành: kiểm thử fan-out của order service
+## 17. Hands-on Exercise: Testing Order Service Fan-out
 
-### Bối cảnh
+### Context
 
-Một request xem chi tiết đơn hàng gọi song song ba dịch vụ: order, payment và shipment. Order là dữ liệu bắt buộc; payment có thể trả trạng thái chưa đồng bộ; shipment có thể chậm hoặc không phản hồi interrupt. Nhóm muốn xác định khi một nhánh lỗi hoặc deadline hết thì scope có dọn dẹp đúng không.
+An order-detail request concurrently calls three services: order, payment, and shipment. Order is required data; payment can return an unsynchronized status; shipment may be slow or fail to respond to interrupts. The team wants to determine whether the scope cleans up properly when one branch fails or the deadline expires.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Chốt JDK:** ghi rõ đang dùng JDK 25 preview hay JDK 27 preview; không trộn exception/API giữa các phiên bản.
-2. **Kiểm thử thành công:** ba nhánh trả kết quả và owner tổng hợp sau join().
-3. **Kiểm thử order failure:** làm nhánh order thất bại; xác nhận join báo cause đúng và payment/shipment đang chạy nhận interrupt.
-4. **Kiểm thử payment fallback:** trả một result có trạng thái “pending” cho lỗi được phép phục hồi; không nuốt lỗi hệ thống.
-5. **Kiểm thử shipment timeout:** cấu hình timeout scope; xác nhận timeout exception/cause theo JDK đang chạy.
-6. **Kiểm thử owner interruption:** interrupt owner khi join() đang chờ; xác nhận child được dọn dẹp.
-7. **Kiểm thử task bỏ qua interrupt:** dùng latch để giữ shipment worker, chứng minh close() chờ; luôn release latch trong finally.
-8. **Kiểm thử driver thật:** nếu driver có lời gọi không thể hủy, chạy test trong process con với watchdog.
-9. **Kiểm tra deadline dependency:** cấu hình HTTP/database timeout riêng và xác minh task thoát trong budget.
-10. **Lặp test:** chạy nhiều lượt để phát hiện thread leak, flaky order và tài nguyên không được đóng.
-11. **Bàn giao:** lưu test output, JDK version, preview flags, thời hạn và sơ đồ lỗi/cancellation.
+1. **Pin JDK:** explicitly record whether using JDK 25 preview or JDK 27 preview; do not mix exceptions/APIs across versions.
+2. **Test success:** all three branches return results and owner aggregates after join().
+3. **Test order failure:** make the order branch fail; verify join reports the right cause and running payment/shipment receive interrupts.
+4. **Test payment fallback:** return a result with status "pending" for recoverable failures; do not swallow system errors.
+5. **Test shipment timeout:** configure a scope timeout; verify the timeout exception/cause for the running JDK.
+6. **Test owner interruption:** interrupt the owner while join() is waiting; verify children are cleaned up.
+7. **Test interrupt-ignoring task:** use a latch to hold the shipment worker and prove close() waits; always release the latch in finally.
+8. **Test real driver:** if the driver has uncancellable calls, run the test in a child process with a watchdog.
+9. **Verify dependency deadlines:** configure separate HTTP/database timeouts and verify tasks exit within budget.
+10. **Repeat tests:** run multiple iterations to catch thread leaks, flaky ordering, and unclosed resources.
+11. **Deliverables:** save test output, JDK version, preview flags, deadlines, and error/cancellation diagram.
 
-### Mẫu báo cáo
+### Report Template
 
-| Hạng mục | Kết quả | Bằng chứng |
+| Item | Result | Evidence |
 | --- | --- | --- |
-| JDK vendor/build và preview | Chưa chạy | java -version, compile command |
-| All-success branch | Chưa kiểm tra | Kết quả test |
-| First-failure cause | Chưa kiểm tra | Exception chain |
-| Sibling interruption | Chưa kiểm tra | Latch/log test |
-| Timeout outcome | Chưa kiểm tra | Exception/cause đúng phiên bản |
-| Owner interruption | Chưa kiểm tra | InterruptedException và cleanup |
-| Interrupt-ignoring task | Chưa kiểm tra | Owner chờ trước release |
-| Non-cancellable dependency | Chưa kiểm tra | Process watchdog report |
-| HTTP/DB timeout | Chưa kiểm tra | Client/driver configuration |
-| Thread/resource leak | Chưa kiểm tra | Test lặp và thread dump |
+| JDK vendor/build and preview | Not yet run | java -version, compile command |
+| All-success branch | Not yet tested | Test output |
+| First-failure cause | Not yet tested | Exception chain |
+| Sibling interruption | Not yet tested | Latch/log test |
+| Timeout outcome | Not yet tested | Version-accurate exception/cause |
+| Owner interruption | Not yet tested | InterruptedException and cleanup |
+| Interrupt-ignoring task | Not yet tested | Owner waits before release |
+| Non-cancellable dependency | Not yet tested | Process watchdog report |
+| HTTP/DB timeout | Not yet tested | Client/driver configuration |
+| Thread/resource leak | Not yet tested | Repeated tests and thread dump |
 
-Không điền số liệu giả định. Ghi lại đúng JDK, lệnh compile/run, exception cause và thời gian test thực tế.
+Do not fill in fabricated numbers. Record the exact JDK, compile/run commands, exception causes, and actual test durations.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Giải thích được lỗi subtask làm scope hủy sibling như thế nào.
-- Kiểm tra được exception và cause theo đúng phiên bản preview.
-- Chứng minh timeout kích hoạt cancellation nhưng không kill thread.
-- Chứng minh owner interruption dẫn đến cleanup.
-- Tái hiện được close() chờ task bỏ qua interrupt và giải phóng task an toàn trong test.
-- Có process isolation cho lời gọi không thể hủy.
-- Có timeout ở dependency và request deadline, không chỉ ở scope.
-- Phân biệt được JDK 25 preview với API preview hiện hành của JDK 27.
+- Can explain how a subtask failure causes the scope to cancel siblings.
+- Verified exceptions and causes matching the preview version.
+- Demonstrated that timeout triggers cancellation without killing threads.
+- Demonstrated that owner interruption leads to cleanup.
+- Reproduced close() waiting on an interrupt-ignoring task and safely released the task in the test.
+- Included process isolation for uncancellable calls.
+- Configured timeouts at dependencies and request deadlines, not only on the scope.
+- Distinguished JDK 25 preview from the current JDK 27 preview API.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 505 — Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505): API và thay đổi trong JDK 25.
-- [JEP 525 — Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525): các điều chỉnh trong JDK 26.
-- [JEP 533 — Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): trạng thái và thay đổi preview trong JDK 27.
-- [Java SE 25 API — StructuredTaskScope](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): FailedException, TimeoutException, Joiner, join() và close().
-- [Java SE 27 API — StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): API hiện hành, ExecutionException, CancelledByTimeoutException, Configuration và cancellation semantics.
-- [Oracle JDK 27 — Structured Concurrency](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html): mô hình scope, join, timeout, error handling và quan sát thread hierarchy.
-- [Oracle JDK 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html): xác nhận StructuredTaskScope vẫn là preview.
+- [JEP 505 — Structured Concurrency (Fifth Preview)](https://openjdk.org/jeps/505): API and changes in JDK 25.
+- [JEP 525 — Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525): adjustments in JDK 26.
+- [JEP 533 — Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): status and preview changes in JDK 27.
+- [Java SE 25 API — StructuredTaskScope](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): FailedException, TimeoutException, Joiner, join(), and close().
+- [Java SE 27 API — StructuredTaskScope](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): current API, ExecutionException, CancelledByTimeoutException, Configuration, and cancellation semantics.
+- [Oracle JDK 27 — Structured Concurrency](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html): scope model, join, timeout, error handling, and observing thread hierarchy.
+- [Oracle JDK 27 — Preview Features](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html): confirmation that StructuredTaskScope remains preview.
 
-**Kết luận:** Khi kiểm thử Structured Concurrency, hãy xác nhận cả **exception, cause, cancellation và thời điểm mọi subtask thật sự kết thúc**. Lỗi hoặc timeout gửi interrupt tới các nhánh còn chạy; close() vẫn đợi chúng hoàn tất. Task hợp tác sẽ thoát nhanh, còn task bỏ qua interrupt có thể giữ owner chờ vô hạn. Dùng latch để kiểm thử hành vi đó một cách có giới hạn, dùng process isolation cho lời gọi không thể hủy và đặt timeout riêng ở dependency. Luôn pin đúng JDK preview vì API của Java 25 và JDK 27 chưa ổn định và không tương thích source trực tiếp.
+**Conclusion:** When testing Structured Concurrency, verify **exceptions, causes, cancellation, and the exact moment all subtasks truly finish**. Failures or timeouts send interrupts to still-running branches; close() still waits for them to complete. Cooperative tasks exit quickly, whereas interrupt-ignoring tasks can keep the owner waiting indefinitely. Use latches to test that behavior in a bounded way, use process isolation for uncancellable calls, and set dedicated timeouts on dependencies. Always pin the exact preview JDK because the APIs of Java 25 and JDK 27 are not yet stable and are not directly source-compatible.

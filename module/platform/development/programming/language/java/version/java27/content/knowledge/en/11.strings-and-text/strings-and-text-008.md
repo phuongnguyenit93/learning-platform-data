@@ -1,77 +1,77 @@
-# Đọc ghi JSON bằng thư viện ngoài JDK và ánh xạ sang record
+# Reading and Writing JSON with External Libraries and Mapping to Records
 
-Trong Java 27, **record** là lựa chọn gọn và rõ nghĩa để biểu diễn một nhóm dữ liệu có cấu trúc, chẳng hạn khách hàng, sản phẩm, đơn hàng hoặc một yêu cầu HTTP. Khi trao đổi dữ liệu với dịch vụ web, tệp cấu hình hoặc ứng dụng khác, dữ liệu thường được biểu diễn bằng **JSON** (*JavaScript Object Notation*). Để chuyển đổi giữa JSON và record, ta thường dùng một thư viện JSON bên ngoài JDK.
+In Java 27, **record** is a concise, expressive choice for representing structured data groups such as a customer, product, order, or HTTP request. When exchanging data with web services, configuration files, or other applications, data is commonly represented in **JSON** (*JavaScript Object Notation*). To convert between JSON and records, we typically use a JSON library outside the JDK.
 
-Bài này hướng dẫn cách đọc, ghi và kiểm tra JSON bằng **Jackson 3.3.0**, một nhánh Jackson hiện hành phù hợp với Java 27, đồng thời giới thiệu **Gson 2.15.0** như một lựa chọn khác. Các phiên bản này đã được phát hành tại thời điểm biên soạn (27/11/2026). Ví dụ chính dùng API của Jackson 3, có tên package **tools.jackson.***; không trộn với ví dụ Jackson 2 cũ.
+This lesson demonstrates how to read, write, and validate JSON using **Jackson 3.3.0**, a current Jackson branch suitable for Java 27, while also introducing **Gson 2.15.0** as an alternative. These versions were released at the time of writing (27/11/2026). The primary examples use Jackson 3 APIs under the **tools.jackson.*** package prefix, without mixing in legacy Jackson 2 examples.
 
-Mục tiêu của bài là giúp bạn:
+The goal of this lesson is to help you:
 
-- Hiểu mối quan hệ giữa JSON, record và quá trình *serialization/deserialization*.
-- Thêm thư viện JSON vào dự án bằng Gradle hoặc Maven.
-- Chuyển JSON thành record và chuyển record thành JSON.
-- Ánh xạ record lồng nhau, danh sách, tên trường khác nhau và ngày tháng.
-- Đọc/ghi JSON UTF-8 trong tệp một cách rõ ràng.
-- Phân biệt cú pháp JSON hợp lệ với dữ liệu hợp lệ theo quy tắc nghiệp vụ.
-- Xử lý trường thiếu, **null**, trường không mong đợi, lỗi ánh xạ và dữ liệu không đáng tin cậy.
-- Chọn công cụ phù hợp khi định dạng JSON thay đổi hoặc tập dữ liệu rất lớn.
+- Understand the relationship between JSON, records, and *serialization/deserialization*.
+- Add a JSON library to your project using Gradle or Maven.
+- Convert JSON into a record and convert a record back into JSON.
+- Map nested records, lists, differing field names, and dates.
+- Read and write UTF-8 JSON in files explicitly.
+- Distinguish syntactically valid JSON from data valid under business rules.
+- Handle missing fields, **null**, unexpected fields, mapping errors, and untrusted data.
+- Choose the right tool when JSON structure varies or datasets are very large.
 
-## 1. JSON và record giải quyết hai việc khác nhau
+## 1. JSON and Records Solve Two Different Problems
 
-**JSON** là định dạng văn bản biểu diễn dữ liệu độc lập với ngôn ngữ lập trình. JSON có sáu dạng giá trị cơ bản:
+**JSON** is a programming-language-independent text data format. JSON has six basic value types:
 
-| Giá trị JSON | Ví dụ | Kiểu Java có thể ánh xạ |
+| JSON value | Example | Possible Java mappings |
 |---|---|---|
 | Object | **{"id":"P01","price":120000}** | **record**, class, **Map** |
-| Array | **["A","B"]** | **List**, mảng |
+| Array | **["A","B"]** | **List**, array |
 | String | **"Java 27"** | **String** |
 | Number | **125**, **19.95** | **int**, **long**, **BigDecimal**, **double** |
 | Boolean | **true**, **false** | **boolean**, **Boolean** |
-| Null | **null** | Thường là tham chiếu **null**, hoặc được xử lý theo cấu hình |
+| Null | **null** | Typically a **null** reference, or handled per configuration |
 
-JSON không có kiểu Java như **LocalDate**, **UUID**, **record**, **enum** hay **BigDecimal**. Thư viện JSON phải có quy tắc để ánh xạ các giá trị JSON sang các kiểu phù hợp.
+JSON has no native Java types like **LocalDate**, **UUID**, **record**, **enum**, or **BigDecimal**. A JSON library must define rules to map JSON values to the appropriate types.
 
-**Record** là một kiểu tham chiếu trong Java, khai báo trực tiếp các thành phần dữ liệu (*record components*):
+A **record** is a Java reference type that directly declares its data components (*record components*):
 
 ~~~java
 public record Product(String sku, String name, int quantity) {}
 ~~~
 
-Trình biên dịch cung cấp constructor chuẩn (*canonical constructor*), các accessor **sku()**, **name()**, **quantity()**, cùng các phương thức **equals()**, **hashCode()** và **toString()**. Các field thành phần là **final**; sau khi tạo record, không có setter để thay đổi giá trị của chúng.
+The compiler generates the *canonical constructor*, accessors **sku()**, **name()**, **quantity()**, as well as **equals()**, **hashCode()**, and **toString()**. Component fields are **final**; once a record is created, there are no setters to mutate their values.
 
-Ví dụ JSON tương ứng:
+Corresponding JSON example:
 
 ~~~json
 {
   "sku": "BK-01",
-  "name": "Sách Java",
+  "name": "Java Book",
   "quantity": 2
 }
 ~~~
 
-Thư viện JSON đọc object này và gọi constructor chuẩn của **Product** với các giá trị đã ánh xạ. Khi ghi JSON, thư viện lấy các thành phần của record để tạo cặp tên–giá trị trong object JSON.
+The JSON library reads this object and invokes the canonical constructor of **Product** with the mapped values. When writing JSON, the library reads the record components to produce name–value pairs inside a JSON object.
 
-**Cần phân biệt:** record giữ các tham chiếu đến đối tượng bên trong; nó không tự động làm các đối tượng lồng nhau trở nên bất biến. Nếu component là một **List** có thể thay đổi hoặc một đối tượng mutable, bạn cần tự bảo vệ dữ liệu khi thiết kế record.
+**Important distinction:** a record holds references to its internal objects; it does not automatically make nested objects immutable. If a component is a mutable **List** or mutable object, you must protect the data yourself when designing the record.
 
-## 2. Chọn thư viện JSON hiện hành
+## 2. Choosing a Current JSON Library
 
-JDK cung cấp API xử lý chuỗi và tệp, nhưng không cung cấp bộ ánh xạ JSON-to-record tổng quát tương đương **JsonMapper** hoặc **Gson**. Vì vậy, ứng dụng cần một phụ thuộc bên ngoài hoặc một framework đã tích hợp sẵn thư viện JSON.
+The JDK provides string and file APIs, yet does not include a general-purpose JSON-to-record mapper comparable to **JsonMapper** or **Gson**. Therefore, an application needs an external dependency or a framework that bundles a JSON library.
 
-Hai lựa chọn thông dụng:
+Two common choices:
 
-| Thư viện | Tọa độ và phiên bản dùng trong bài | Đặc điểm |
+| Library | Coordinates and version used in lesson | Characteristics |
 |---|---|---|
-| **Jackson 3** | **tools.jackson.core:jackson-databind:3.3.0** | Data binding mạnh, record, generic collections, tree model, streaming API, nhiều tùy chọn kiểm soát dữ liệu |
-| **Gson** | **com.google.code.gson:gson:2.15.0** | API nhỏ gọn để chuyển đổi object/JSON; hỗ trợ record và generic types; có tùy chọn strict JSON |
+| **Jackson 3** | **tools.jackson.core:jackson-databind:3.3.0** | Rich data binding, records, generic collections, tree model, streaming API, extensive data-control options |
+| **Gson** | **com.google.code.gson:gson:2.15.0** | Compact API for converting objects/JSON; supports records and generic types; offers strict JSON options |
 
-Bài sử dụng **Jackson 3** làm thư viện chính vì phù hợp với ví dụ ánh xạ record có cấu trúc phức tạp. Gson có thể dùng cho các trường hợp đơn giản; phần cuối bài đưa ra ví dụ riêng để tránh nhầm API.
+This lesson uses **Jackson 3** as the primary library because it fits examples mapping complex record structures well. Gson can be used for simpler cases; a dedicated example is included near the end to avoid mixing APIs.
 
-Jackson 3 yêu cầu JDK tối thiểu là 17, vì vậy đáp ứng yêu cầu dùng Java 27. Nhánh 3.x thay đổi **groupId**, package và một số cấu hình so với Jackson 2.x. Chúng không phải hai phiên bản có thể thay thế trực tiếp mà không sửa mã.
+Jackson 3 requires at least JDK 17, thus meeting Java 27 requirements. The 3.x branch changes **groupId**, packages, and several configurations compared to Jackson 2.x. They are not drop-in replacements without updating code.
 
-## 3. Thêm Jackson 3 vào dự án Java 27
+## 3. Adding Jackson 3 to a Java 27 Project
 
 ### 3.1. Gradle Kotlin DSL
 
-Trong **build.gradle.kts** của một ứng dụng Java:
+In a Java application's **build.gradle.kts**:
 
 ~~~kotlin
 plugins {
@@ -98,15 +98,15 @@ application {
 }
 ~~~
 
-Gradle tự lấy **jackson-core**, **jackson-annotations** và các phụ thuộc cần thiết khác theo metadata của thư viện. Dự án phải sử dụng phiên bản Gradle hỗ trợ Java 27 và có JDK 27 trong cấu hình toolchain.
+Gradle automatically pulls **jackson-core**, **jackson-annotations**, and other required dependencies from the library metadata. The project must use a Gradle version supporting Java 27 with JDK 27 configured in the toolchain.
 
-Sau khi tạo lớp có **main** như phần tiếp theo, chạy:
+After creating the class with **main** in the next section, run:
 
 ~~~bash
 ./gradlew run
 ~~~
 
-Trên Windows, sử dụng wrapper:
+On Windows, use the wrapper:
 
 ~~~powershell
 .\gradlew.bat run
@@ -114,7 +114,7 @@ Trên Windows, sử dụng wrapper:
 
 ### 3.2. Maven
 
-Trong phần **dependencies** của **pom.xml**:
+In the **dependencies** section of **pom.xml**:
 
 ~~~xml
 <dependencies>
@@ -126,7 +126,7 @@ Trong phần **dependencies** của **pom.xml**:
 </dependencies>
 ~~~
 
-Cấu hình biên dịch bằng Java 27, ví dụ trong phần **properties**:
+Configure compilation for Java 27, for instance under **properties**:
 
 ~~~xml
 <properties>
@@ -135,11 +135,11 @@ Cấu hình biên dịch bằng Java 27, ví dụ trong phần **properties**:
 </properties>
 ~~~
 
-Dùng phiên bản Maven Compiler Plugin hỗ trợ **release 27** và bảo đảm Maven đang chạy với JDK thích hợp. Với nhiều module Jackson, có thể sử dụng **tools.jackson:jackson-bom:3.3.0** ở phần **dependencyManagement** để giữ các phiên bản đồng bộ.
+Use a Maven Compiler Plugin version supporting **release 27** and ensure Maven runs on an appropriate JDK. With multiple Jackson modules, you can use **tools.jackson:jackson-bom:3.3.0** in **dependencyManagement** to keep versions aligned.
 
-### 3.3. Import đúng với Jackson 3
+### 3.3. Correct Imports for Jackson 3
 
-Các API được sử dụng trong bài:
+APIs used in this lesson:
 
 ~~~java
 import tools.jackson.databind.json.JsonMapper;
@@ -149,19 +149,19 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.core.JacksonException;
 ~~~
 
-Riêng các annotation thông dụng như **JsonProperty** vẫn đến từ package **com.fasterxml.jackson.annotation** trong Jackson 3:
+Common annotations such as **JsonProperty** still come from the **com.fasterxml.jackson.annotation** package in Jackson 3:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
 ~~~
 
-Phân biệt này rất quan trọng. Nhiều hướng dẫn dành cho Jackson 2 dùng **com.fasterxml.jackson.databind.ObjectMapper**; đó là package của nhánh 2.x, không phải package của Jackson 3.
+This distinction is critical. Many guides written for Jackson 2 use **com.fasterxml.jackson.databind.ObjectMapper**; that is the 2.x branch package, not Jackson 3's package.
 
-Jackson 3 cũng dùng cấu hình thông qua builder khi tạo mapper. Hãy tạo một mapper đã cấu hình đầy đủ rồi tái sử dụng, thay vì dựa vào các phương thức cấu hình có thể thay đổi trên một **ObjectMapper** của Jackson 2.
+Jackson 3 also uses builder-based configuration when creating mappers. Create a fully configured mapper and reuse it rather than relying on mutable configuration methods on a Jackson 2 **ObjectMapper**.
 
-## 4. Ví dụ đầy đủ: chuyển JSON thành record và ngược lại
+## 4. Complete Example: Converting JSON to a Record and Back
 
-Tạo tệp **src/main/java/demo/JsonRecordDemo.java**:
+Create **src/main/java/demo/JsonRecordDemo.java**:
 
 ~~~java
 package demo;
@@ -181,19 +181,19 @@ public class JsonRecordDemo {
             int quantity
     ) {
         public Product {
-            Objects.requireNonNull(sku, "sku không được null");
-            Objects.requireNonNull(name, "name không được null");
-            Objects.requireNonNull(price, "price không được null");
+            Objects.requireNonNull(sku, "sku must not be null");
+            Objects.requireNonNull(name, "name must not be null");
+            Objects.requireNonNull(price, "price must not be null");
 
             if (sku.isBlank() || name.isBlank()) {
                 throw new IllegalArgumentException(
-                    "sku và name không được rỗng"
+                    "sku and name must not be blank"
                 );
             }
 
             if (price.signum() < 0 || quantity < 0) {
                 throw new IllegalArgumentException(
-                    "Giá và số lượng phải không âm"
+                    "Price and quantity must be non-negative"
                 );
             }
         }
@@ -209,7 +209,7 @@ public class JsonRecordDemo {
         String input = """
             {
               "sku": "BK-01",
-              "name": "Sách Java",
+              "name": "Java Book",
               "price": 149000.50,
               "quantity": 2
             }
@@ -217,9 +217,9 @@ public class JsonRecordDemo {
 
         Product product = mapper.readValue(input, Product.class);
 
-        System.out.println("Mã: " + product.sku());
-        System.out.println("Giá: " + product.price());
-        System.out.println("Số lượng: " + product.quantity());
+        System.out.println("SKU: " + product.sku());
+        System.out.println("Price: " + product.price());
+        System.out.println("Quantity: " + product.quantity());
 
         String output = mapper.writeValueAsString(product);
         System.out.println(output);
@@ -227,55 +227,55 @@ public class JsonRecordDemo {
 }
 ~~~
 
-Khi chạy chương trình, các dòng đầu là:
+When running the program, the first lines are:
 
 ~~~text
-Mã: BK-01
-Giá: 149000.50
-Số lượng: 2
+SKU: BK-01
+Price: 149000.50
+Quantity: 2
 ~~~
 
-Dòng cuối là JSON được tạo từ record, về nội dung tương đương:
+The last line is JSON generated from the record, equivalent in content to:
 
 ~~~json
-{"sku":"BK-01","name":"Sách Java","price":149000.50,"quantity":2}
+{"sku":"BK-01","name":"Java Book","price":149000.50,"quantity":2}
 ~~~
 
-Thứ tự các thuộc tính JSON không nên được dùng làm điều kiện kiểm tra nghiệp vụ: ý nghĩa của JSON object không phụ thuộc vào thứ tự của các cặp tên–giá trị.
+JSON property ordering should never be relied upon as a business check: the semantics of a JSON object do not depend on the order of its name–value pairs.
 
-### 4.1. Các bước ánh xạ khi đọc JSON
+### 4.1. Mapping Steps When Reading JSON
 
-1. **readValue(input, Product.class)** phân tích chuỗi JSON.
-2. Jackson đối chiếu các tên trường JSON với thành phần của record.
-3. Thư viện chuyển giá trị JSON sang **String**, **BigDecimal**, **int** tương ứng.
-4. Jackson gọi canonical constructor của **Product**.
-5. Khối constructor kiểm tra tính hợp lệ và trả về một record sau khi khởi tạo thành công.
+1. **readValue(input, Product.class)** parses the JSON string.
+2. Jackson matches JSON field names against the record's components.
+3. The library converts JSON values into the corresponding **String**, **BigDecimal**, and **int**.
+4. Jackson invokes **Product**'s canonical constructor.
+5. The constructor body validates values and returns a valid record upon successful initialization.
 
-Trong record có **compact canonical constructor**, tham số constructor có cùng tên với component, nên bạn có thể kiểm tra các giá trị ngay trong khối **public Product { ... }**. Nếu dữ liệu không hợp lệ, constructor ném ngoại lệ và không tạo ra record hợp lệ.
+In a record with a **compact canonical constructor**, constructor parameters share the component names, so you can validate values directly inside **public Product { ... }**. If data is invalid, the constructor throws an exception and no invalid record is constructed.
 
-### 4.2. Các bước ghi JSON
+### 4.2. Steps When Writing JSON
 
-**writeValueAsString(product)** chuyển record sang chuỗi JSON. Các accessor như **sku()**, **price()** cung cấp dữ liệu. Không cần viết getter kiểu **getSku()** hoặc setter chỉ để Jackson hoạt động với một record thông thường.
+**writeValueAsString(product)** converts the record into a JSON string. Accessors such as **sku()** and **price()** supply the data. You do not need JavaBeans getters like **getSku()** or setters just for Jackson to work with a standard record.
 
-Dùng **BigDecimal** cho số tiền cần độ chính xác thập phân. Tránh xây dựng số tiền từ **double** nếu quy tắc nghiệp vụ yêu cầu tính chính xác số thập phân. Trong ví dụ record, Jackson ánh xạ JSON number sang component **BigDecimal**.
+Use **BigDecimal** for monetary amounts requiring decimal accuracy. Avoid constructing monetary amounts from **double** when business rules require decimal precision. In the record example, Jackson maps the JSON number directly to the **BigDecimal** component.
 
-### 4.3. Vì sao cấu hình strict?
+### 4.3. Why Strict Configuration?
 
-Trong ví dụ, builder bật:
+In the example, the builder enables:
 
-| Tính năng | Mục đích |
+| Feature | Purpose |
 |---|---|
-| **FAIL_ON_UNKNOWN_PROPERTIES** | Báo lỗi nếu JSON chứa trường không có trong record |
-| **FAIL_ON_MISSING_CREATOR_PROPERTIES** | Báo lỗi khi JSON thiếu tham số cần thiết của canonical constructor |
-| **FAIL_ON_NULL_CREATOR_PROPERTIES** | Báo lỗi khi một tham số constructor được gán **null** |
+| **FAIL_ON_UNKNOWN_PROPERTIES** | Reports an error if JSON contains a field absent from the record |
+| **FAIL_ON_MISSING_CREATOR_PROPERTIES** | Reports an error when JSON omits a required canonical constructor parameter |
+| **FAIL_ON_NULL_CREATOR_PROPERTIES** | Reports an error when a constructor parameter is assigned **null** |
 
-Trong Jackson 3, **FAIL_ON_UNKNOWN_PROPERTIES** bị tắt theo mặc định: trường thừa thường được bỏ qua. Còn **FAIL_ON_NULL_FOR_PRIMITIVES** được bật theo mặc định; chẳng hạn truyền JSON **null** vào component **int** sẽ gây lỗi ánh xạ.
+In Jackson 3, **FAIL_ON_UNKNOWN_PROPERTIES** is disabled by default: extra fields are normally ignored. Meanwhile, **FAIL_ON_NULL_FOR_PRIMITIVES** is enabled by default; for example, passing JSON **null** into an **int** component triggers a mapping error.
 
-Việc bật kiểm tra thiếu và null trong ví dụ khiến định dạng đầu vào chặt chẽ hơn. Với hệ thống cần chấp nhận field mới hoặc field tùy chọn, hãy điều chỉnh chính sách tương thích có chủ đích, thay vì mặc định bật mọi giới hạn.
+Enabling missing and null checks in the example enforces stricter input validation. For systems that must accept new fields or optional fields, tune compatibility policies intentionally instead of turning on every restriction by default.
 
-## 5. Ánh xạ record lồng nhau
+## 5. Mapping Nested Records
 
-Trong thực tế, JSON thường chứa object bên trong object:
+In practice, JSON frequently contains objects inside objects:
 
 ~~~json
 {
@@ -285,13 +285,13 @@ Trong thực tế, JSON thường chứa object bên trong object:
     "name": "Lan"
   },
   "shipping": {
-    "street": "12 Đường A",
-    "city": "Hà Nội"
+    "street": "12 Road A",
+    "city": "Hanoi"
   }
 }
 ~~~
 
-Có thể biểu diễn bằng các record:
+This can be modeled with records:
 
 ~~~java
 record Customer(String id, String name) {}
@@ -305,7 +305,7 @@ record Order(
 ) {}
 ~~~
 
-Đọc JSON:
+Reading the JSON:
 
 ~~~java
 JsonMapper mapper = JsonMapper.builder().build();
@@ -317,11 +317,11 @@ System.out.println(order.customer().name());
 System.out.println(order.shipping().city());
 ~~~
 
-Jackson lần lượt dựng **Customer**, **Address** rồi **Order** theo các cấu trúc con. Record hỗ trợ thiết kế một mô hình dữ liệu có các thành phần rõ ràng mà không cần các lớp chứa field mutable.
+Jackson constructs **Customer**, **Address**, and then **Order** according to the nested structures. Records help model structured data clearly without classes containing mutable fields.
 
-### 5.1. Bảo vệ cấu trúc con
+### 5.1. Protecting Nested Structures
 
-Khi một component lồng nhau bắt buộc phải có, hãy kiểm tra trong constructor:
+When a nested component is required, validate it in the constructor:
 
 ~~~java
 record Order(
@@ -331,22 +331,22 @@ record Order(
 ) {
     public Order {
         if (orderId == null || orderId.isBlank()) {
-            throw new IllegalArgumentException("orderId không hợp lệ");
+            throw new IllegalArgumentException("Invalid orderId");
         }
 
-        Objects.requireNonNull(customer, "customer không được null");
-        Objects.requireNonNull(shipping, "shipping không được null");
+        Objects.requireNonNull(customer, "customer must not be null");
+        Objects.requireNonNull(shipping, "shipping must not be null");
     }
 }
 ~~~
 
-Lệnh **Objects.requireNonNull** kiểm tra tham chiếu, nhưng không bảo đảm một chuỗi là không rỗng, một ID có đúng định dạng, hay một danh sách có dữ liệu. Kiểm tra các yêu cầu đó riêng theo quy tắc nghiệp vụ.
+**Objects.requireNonNull** checks the reference, yet does not ensure a string is non-blank, an ID matches a format, or a list is non-empty. Validate those rules separately according to business requirements.
 
-Trong dự án thực, nếu mô hình đã dùng một framework kiểm tra dữ liệu như Jakarta Validation, có thể tích hợp validator ở tầng tiếp nhận dữ liệu. Annotation validation không tự động được thực thi chỉ vì một record được Jackson tạo; cần gọi cơ chế validation tương ứng.
+In real projects, if the model already uses a validation framework such as Jakarta Validation, you can integrate the validator at the data-ingestion layer. Validation annotations are not automatically executed simply because Jackson instantiates a record; the corresponding validation mechanism must be invoked.
 
-## 6. Ánh xạ mảng JSON và List record
+## 6. Mapping JSON Arrays and Lists of Records
 
-JSON array thường là một danh sách các object cùng cấu trúc:
+A JSON array is often a list of objects sharing the same structure:
 
 ~~~json
 [
@@ -355,9 +355,9 @@ JSON array thường là một danh sách các object cùng cấu trúc:
 ]
 ~~~
 
-Có hai cách đọc phổ biến.
+There are two common ways to read it.
 
-### 6.1. Đọc thành mảng record
+### 6.1. Reading into an Array of Records
 
 ~~~java
 Product[] products = mapper.readValue(json, Product[].class);
@@ -367,11 +367,11 @@ for (Product product : products) {
 }
 ~~~
 
-Với mảng, **Product[].class** mang đủ thông tin kiểu phần tử.
+With an array, **Product[].class** retains full element type information.
 
-### 6.2. Đọc thành List record
+### 6.2. Reading into a List of Records
 
-Với generic **List<Product>**, do *type erasure*, không thể chỉ dùng **List.class** để yêu cầu Jackson tạo các **Product**. Hãy dùng **TypeReference**:
+For generic **List<Product>**, due to *type erasure*, you cannot simply pass **List.class** to ask Jackson to create **Product** instances. Use **TypeReference**:
 
 ~~~java
 import tools.jackson.core.type.TypeReference;
@@ -386,11 +386,11 @@ for (Product product : products) {
 }
 ~~~
 
-TypeReference giữ thông tin kiểu **List<Product>** để mapper biết loại record cần tạo cho từng phần tử. Nếu dùng **List.class**, phần tử object JSON thường được biểu diễn bằng cấu trúc **Map** mặc định, không phải kiểu **Product** như mong đợi.
+TypeReference preserves the **List<Product>** type information so the mapper knows which record type to create for each element. If you use **List.class**, JSON object elements are typically represented as default **Map** structures rather than **Product** instances as expected.
 
-### 6.3. Danh sách nằm trong một record
+### 6.3. A List Inside a Record
 
-Khi **List** là một component của record, Jackson đọc trực tiếp kiểu generic đã được khai báo:
+When **List** is a component of a record, Jackson reads the declared generic element type directly:
 
 ~~~java
 record OrderLine(String sku, int quantity) {}
@@ -404,7 +404,7 @@ record PurchaseOrder(String orderId, List<OrderLine> lines) {
 }
 ~~~
 
-JSON tương ứng:
+Corresponding JSON:
 
 ~~~json
 {
@@ -416,21 +416,21 @@ JSON tương ứng:
 }
 ~~~
 
-Trong compact constructor, **List.copyOf(lines)** tạo một danh sách không thể sửa bằng các method thêm/xóa, đồng thời từ chối phần tử **null**. Việc gán lại tham số **lines** trong compact constructor khiến field component nhận bản sao này khi record hoàn tất khởi tạo.
+Inside the compact constructor, **List.copyOf(lines)** creates an unmodifiable list that also rejects **null** elements. Reassigning the **lines** parameter in the compact constructor causes the component field to receive this copy once the record finishes initializing.
 
-Tuy nhiên, nếu phần tử của danh sách là đối tượng mutable, **List.copyOf** không tạo bản sao sâu của từng phần tử. Với **OrderLine** là record, các thành phần của nó là kiểu bất biến đơn giản nên ví dụ phù hợp.
+However, if list elements are mutable objects, **List.copyOf** does not deep-copy each element. Because **OrderLine** is a record whose components are simple immutable types, the example is safe.
 
-## 7. Khi tên thuộc tính JSON khác tên component Java
+## 7. When JSON Property Names Differ from Java Component Names
 
-Tên trường do bên ngoài cung cấp có thể theo quy ước **snake_case**, trong khi tên biến Java thường theo **camelCase**.
+External field names often follow **snake_case**, whereas Java identifiers follow **camelCase**.
 
-Ví dụ JSON:
+Example JSON:
 
 ~~~json
 {"order_id":"ORD-01","customer_name":"Mai"}
 ~~~
 
-Dùng annotation **@JsonProperty** tại component để mô tả tên JSON:
+Use the **@JsonProperty** annotation on components to specify JSON names:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -441,7 +441,7 @@ record OrderInfo(
 ) {}
 ~~~
 
-Jackson đọc:
+Jackson reads:
 
 ~~~java
 OrderInfo order = mapper.readValue(json, OrderInfo.class);
@@ -450,24 +450,24 @@ System.out.println(order.orderId());       // ORD-01
 System.out.println(order.customerName());  // Mai
 ~~~
 
-Khi ghi lại bằng cùng mapper, các tên trường JSON sẽ là **order_id** và **customer_name**.
+When serialized back with the same mapper, the JSON field names will be **order_id** and **customer_name**.
 
-**Chú ý import:** Với Jackson 3.x, annotation **JsonProperty** vẫn thuộc **com.fasterxml.jackson.annotation**; phần thư viện xử lý dữ liệu dùng **tools.jackson.***. Đây là quy tắc package hiện hành, không phải một chỉ dẫn dùng lại Jackson 2.
+**Import note:** In Jackson 3.x, the **JsonProperty** annotation remains in **com.fasterxml.jackson.annotation**, while the data-binding library uses **tools.jackson.***. This is the current package convention, not an instruction to revert to Jackson 2.
 
-Nếu cả API dùng cùng một quy tắc đặt tên, bạn có thể cấu hình naming strategy ở mapper thay cho việc đặt annotation trên từng component. Nhưng khi một record chỉ có vài tên đặc biệt, **@JsonProperty** thường dễ đọc hơn.
+If an entire API follows one consistent naming convention, you can configure a naming strategy on the mapper instead of annotating every component. When a record only has a few special names, **@JsonProperty** is usually easier to read.
 
-## 8. Dữ liệu thiếu, null, kiểu sai và kiểm tra giá trị
+## 8. Missing Data, Null, Wrong Types, and Value Validation
 
-Đọc JSON thành record không đồng nghĩa với việc dữ liệu đầu vào tự động hợp lệ. Cần phân biệt bốn tình huống:
+Parsing JSON into a record does not mean the input data is automatically valid. Distinguish four scenarios:
 
-| Tình huống | Ví dụ | Hành động hợp lý |
+| Scenario | Example | Appropriate action |
 |---|---|---|
-| Thiếu trường | **{"name":"Lan"}**, thiếu **id** | Quyết định trường có bắt buộc; bật kiểm tra missing creator hoặc kiểm tra constructor |
-| Trường có giá trị null | **{"id":null}** | Từ chối nếu bắt buộc, hoặc biểu diễn rõ giá trị tùy chọn |
-| Sai kiểu | **{"quantity":"abc"}** | Báo lỗi ánh xạ; không cố chuyển chuỗi tùy tiện |
-| Đúng kiểu nhưng sai nghiệp vụ | **{"quantity":-5}** | Kiểm tra trong constructor hoặc tầng validation |
+| Missing field | **{"name":"Lan"}**, missing **id** | Decide if required; enable missing-creator check or validate in constructor |
+| Null field value | **{"id":null}** | Reject if required, or explicitly model an optional value |
+| Wrong type | **{"quantity":"abc"}** | Report a mapping error; do not coerce arbitrary strings |
+| Right type, invalid business value | **{"quantity":-5}** | Validate in constructor or validation layer |
 
-### 8.1. Kiểm tra trong compact constructor
+### 8.1. Validation in a Compact Constructor
 
 ~~~java
 public record UserRegistration(
@@ -476,29 +476,29 @@ public record UserRegistration(
 ) {
     public UserRegistration {
         if (email == null || email.isBlank() || !email.contains("@")) {
-            throw new IllegalArgumentException("Email không hợp lệ");
+            throw new IllegalArgumentException("Invalid email");
         }
 
         if (age < 0 || age > 130) {
-            throw new IllegalArgumentException("Tuổi không hợp lệ");
+            throw new IllegalArgumentException("Invalid age");
         }
     }
 }
 ~~~
 
-Đây chỉ là ví dụ kiểm tra đơn giản, không phải bộ xác thực email đầy đủ. Trong hệ thống thực, quy tắc xác thực phải phù hợp yêu cầu nghiệp vụ và nguồn dữ liệu.
+This is just a simple validation example, not a full email validator. In real systems, validation rules must match business requirements and data sources.
 
-### 8.2. Khi field tùy chọn được phép thiếu
+### 8.2. When Optional Fields May Be Omitted
 
-Nếu API chủ ý cho phép **note** vắng mặt hoặc **null**, không nên dùng cấu hình toàn cục **FAIL_ON_MISSING_CREATOR_PROPERTIES** và **FAIL_ON_NULL_CREATOR_PROPERTIES** cho tất cả kiểu record rồi mong một component tùy chọn tự hoạt động.
+If an API intentionally allows **note** to be absent or **null**, do not enable global **FAIL_ON_MISSING_CREATOR_PROPERTIES** and **FAIL_ON_NULL_CREATOR_PROPERTIES** across all record types and expect an optional component to work automatically.
 
-Một lựa chọn là tách DTO nhận dữ liệu khỏi mô hình nghiệp vụ và cấu hình chính sách riêng cho DTO; hoặc dùng cách ánh xạ cho phép trường tùy chọn, sau đó chuẩn hóa trong constructor:
+One option is separating the ingestion DTO from the domain model and configuring policies per DTO; or using a mapping configuration that permits optional fields and normalizing inside the constructor:
 
 ~~~java
 record Message(String id, String note) {
     public Message {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("Thiếu id");
+            throw new IllegalArgumentException("Missing id");
         }
 
         note = note == null ? "" : note;
@@ -506,15 +506,15 @@ record Message(String id, String note) {
 }
 ~~~
 
-Ví dụ trên có thể dùng với mapper không bật kiểm tra missing/null cho mọi creator property. Nó biểu diễn **note** tùy chọn bằng chuỗi rỗng sau khi chuẩn hóa. Nếu cần phân biệt thực sự giữa “không gửi”, “gửi null” và “gửi chuỗi rỗng”, phải chọn mô hình DTO hoặc cơ chế ánh xạ có thể giữ được ba trạng thái đó.
+This example works with a mapper that does not enforce missing/null checks on every creator property. It represents an optional **note** as an empty string after normalization. If you genuinely need to distinguish "omitted," "sent as null," and "sent as empty string," choose a DTO model or mapping mechanism capable of preserving those three states.
 
-**@JsonProperty(required = true)** và các cấu hình ánh xạ không thay thế việc kiểm tra giá trị thực tế. Ví dụ, một chuỗi có mặt trong JSON nhưng chỉ gồm khoảng trắng vẫn cần được kiểm tra nếu nghiệp vụ cấm.
+**@JsonProperty(required = true)** and mapping options do not replace actual value validation. For instance, a string present in JSON containing only whitespace still needs validation if business rules forbid blank values.
 
-### 8.3. Chính sách với trường JSON không biết trước
+### 8.3. Policy for Unknown JSON Fields
 
-Jackson 3 mặc định bỏ qua trường không có trong kiểu đích. Ví dụ record **User(String name)** có thể đọc object chứa thêm trường **role** mà không dùng role đó.
+Jackson 3 ignores fields absent from the target type by default. For example, **User(String name)** can read an object containing an extra **role** field without using that role.
 
-Khi đầu vào phải tuân thủ hợp đồng chặt chẽ, bật:
+When input must conform to a strict contract, enable:
 
 ~~~java
 JsonMapper mapper = JsonMapper.builder()
@@ -522,13 +522,13 @@ JsonMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi cần tương thích tiến hóa, chấp nhận trường thừa có thể là một chủ đích hợp lý. Hãy ghi rõ hợp đồng API và có kiểm tra riêng cho những trường bắt buộc.
+When schema evolution compatibility is required, tolerating unknown fields can be an intentional design choice. Document the API contract clearly and validate required fields separately.
 
-## 9. Đọc và ghi JSON từ tệp bằng UTF-8
+## 9. Reading and Writing UTF-8 JSON Files
 
-Với tệp JSON nhỏ hoặc vừa, có thể kết hợp Java NIO với Jackson. Dùng **Files.readString** và **Files.writeString** để kiểm soát rõ bộ mã ký tự UTF-8.
+For small or medium JSON files, you can combine Java NIO with Jackson. Use **Files.readString** and **Files.writeString** to explicitly control UTF-8 encoding.
 
-Ví dụ đọc một record từ tệp:
+Example reading a record from a file:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -541,7 +541,7 @@ static Product loadProduct(Path path, JsonMapper mapper) throws java.io.IOExcept
 }
 ~~~
 
-Ví dụ ghi record vào tệp:
+Example writing a record to a file:
 
 ~~~java
 static void saveProduct(
@@ -554,7 +554,7 @@ static void saveProduct(
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 Path inputPath = Path.of("data", "product.json");
@@ -564,17 +564,17 @@ Path outputPath = Path.of("data", "product-output.json");
 saveProduct(outputPath, product, mapper);
 ~~~
 
-**Files.readString** đọc toàn bộ tệp vào bộ nhớ. **Files.writeString** với các tùy chọn mặc định tạo tệp nếu chưa có và ghi đè nội dung nếu tệp đã tồn tại. Thư mục cha phải có sẵn; thao tác ghi có thể thất bại do thiếu quyền hoặc lỗi đĩa.
+**Files.readString** loads the entire file into memory. **Files.writeString** with default options creates the file if missing and overwrites existing content. The parent directory must exist; writes can fail due to permissions or disk errors.
 
-Nếu chương trình cần tránh mất dữ liệu khi ghi tệp cấu hình quan trọng, hãy cân nhắc ghi sang tệp tạm và thay thế tệp đích một cách có kiểm soát. Khi tệp có dung lượng lớn, không nên đọc tất cả vào một **String**; sử dụng API streaming của Jackson và giới hạn tài nguyên.
+If the program must prevent data loss when updating critical config files, consider writing to a temporary file and replacing the target file safely. When files are large, avoid reading everything into a single **String**; use Jackson's streaming API and bound resource usage.
 
-Jackson cũng cung cấp **readValue** và **writeValue** với tệp, nhưng ví dụ trên dùng Java NIO để thấy rõ hai bước: đọc/ghi **văn bản UTF-8** và chuyển đổi **JSON ↔ record**.
+Jackson also provides **readValue** and **writeValue** overloads for files, though the example above uses Java NIO to highlight the two distinct steps: reading/writing **UTF-8 text** and converting **JSON ↔ record**.
 
-## 10. Ghi JSON dễ đọc và ngày tháng
+## 10. Pretty-Printing JSON and Handling Dates
 
-### 10.1. Pretty-print JSON
+### 10.1. Pretty-Printing JSON
 
-Để JSON trong tệp dễ đọc hơn, tạo mapper với tùy chọn thụt lề:
+To make JSON in files easier to read, build a mapper with indentation enabled:
 
 ~~~java
 JsonMapper prettyMapper = JsonMapper.builder()
@@ -585,13 +585,13 @@ String json = prettyMapper.writeValueAsString(product);
 System.out.println(json);
 ~~~
 
-Pretty printing chỉ thay đổi khoảng trắng và cách xuống dòng. Dữ liệu JSON không đổi về mặt ngữ nghĩa. Khi trao đổi qua mạng, định dạng gọn thường giảm dung lượng; khi lưu tệp phục vụ con người đọc, pretty printing có thể hữu ích.
+Pretty printing changes only whitespace and line breaks; JSON semantics remain unchanged. Over the network, compact formatting reduces payload size; in human-readable files, pretty printing can be helpful.
 
-### 10.2. java.time trong Jackson 3
+### 10.2. java.time in Jackson 3
 
-Jackson 3 đã tích hợp khả năng xử lý các kiểu **java.time**, chẳng hạn **LocalDate** và **LocalDateTime**, vào databind. Với Jackson 3, không cần thêm mô-đun **jackson-datatype-jsr310** và đăng ký **JavaTimeModule** chỉ để dùng các kiểu này như trong nhiều hướng dẫn Jackson 2 cũ.
+Jackson 3 builds support for **java.time** types such as **LocalDate** and **LocalDateTime** directly into databind. With Jackson 3, you do not need to add **jackson-datatype-jsr310** and register **JavaTimeModule** merely to use these types as in many older Jackson 2 guides.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.time.LocalDate;
@@ -604,25 +604,25 @@ record Meeting(
 ) {}
 ~~~
 
-JSON mong muốn:
+Expected JSON:
 
 ~~~json
-{"topic":"Học Java","date":"2026-11-27"}
+{"topic":"Learning Java","date":"2026-11-27"}
 ~~~
 
-**@JsonFormat** cho biết định dạng ngày theo hợp đồng JSON. Với dữ liệu ngày giờ có múi giờ, cần chọn kiểu **Instant**, **OffsetDateTime** hoặc **ZonedDateTime** phù hợp và thống nhất cách truyền múi giờ; không coi một chuỗi ngày tháng không có timezone là một thời điểm tuyệt đối.
+**@JsonFormat** specifies the date format per the JSON contract. For date-time values with time zones, choose **Instant**, **OffsetDateTime**, or **ZonedDateTime** appropriately and agree on time-zone representation; never treat a timezone-less date-time string as an absolute instant.
 
-## 11. Xử lý lỗi JSON và lỗi ánh xạ
+## 11. Handling JSON Errors and Mapping Errors
 
-Có ít nhất ba nhóm lỗi:
+There are at least three categories of errors:
 
-1. **Lỗi cú pháp JSON**: thiếu dấu nháy, dấu ngoặc, dấu phẩy hoặc định dạng số sai.
-2. **Lỗi ánh xạ kiểu**: giá trị JSON không thể chuyển sang kiểu record yêu cầu, thiếu hoặc có trường không hợp lệ theo cấu hình.
-3. **Lỗi nghiệp vụ**: dữ liệu có kiểu đúng nhưng không đáp ứng điều kiện trong constructor hoặc validator.
+1. **JSON syntax errors**: missing quotes, braces, commas, or malformed numbers.
+2. **Type-mapping errors**: a JSON value cannot convert to the target record component type, or a field is missing or invalid per configuration.
+3. **Business errors**: data has valid types yet fails constraints in the constructor or validator.
 
-Trong Jackson 3, lỗi xử lý JSON dựa trên **tools.jackson.core.JacksonException**, một ngoại lệ **unchecked** (kế thừa **RuntimeException**). Khác với Jackson 2, không cần khai báo **throws IOException** chỉ vì gọi **readValue(String, ...)**.
+In Jackson 3, JSON processing errors derive from **tools.jackson.core.JacksonException**, an **unchecked** exception (extending **RuntimeException**). Unlike Jackson 2, you do not need to declare **throws IOException** simply because you called **readValue(String, ...)**.
 
-Ví dụ xử lý ở ranh giới tiếp nhận:
+Example handling at an ingestion boundary:
 
 ~~~java
 import tools.jackson.core.JacksonException;
@@ -632,44 +632,44 @@ static Product parseProduct(String json, JsonMapper mapper) {
         return mapper.readValue(json, Product.class);
     } catch (JacksonException exception) {
         throw new IllegalArgumentException(
-            "JSON không đúng hợp đồng Product", exception
+            "JSON does not conform to Product contract", exception
         );
     }
 }
 ~~~
 
-**Lưu ý:** Khi compact constructor của record ném **IllegalArgumentException**, Jackson có thể gói lỗi thành lỗi ánh xạ để cung cấp thông tin đường dẫn trường. Tùy kiểu lỗi, ứng dụng cũng cần xử lý lỗi validation từ tầng nghiệp vụ. Không nên bắt mọi **RuntimeException** rồi mặc định coi tất cả là “JSON sai”, vì có thể che giấu lỗi lập trình không liên quan.
+**Note:** When a record's compact constructor throws **IllegalArgumentException**, Jackson may wrap it into a mapping exception carrying field-path context. Depending on the exception type, the application should also handle validation failures from the domain layer. Do not catch every **RuntimeException** and treat all of them as "invalid JSON," as that can hide unrelated programming bugs.
 
-Ở ranh giới HTTP, hệ thống thường biến lỗi dữ liệu đầu vào thành phản hồi 4xx có thông tin phù hợp, đồng thời ghi log chi tiết phía máy chủ. Không trả nguyên stack trace hoặc dữ liệu nhạy cảm cho bên gọi API.
+At HTTP boundaries, systems typically translate invalid input into an informative 4xx response while logging detailed diagnostics server-side. Never expose raw stack traces or sensitive data to API callers.
 
-### 11.1. Kiểm tra một lần trước khi dùng dữ liệu
+### 11.1. Validate Once Before Using Data
 
-Một cách tổ chức hợp lý:
+A sound structure:
 
 ~~~text
-Chuỗi JSON từ client
+JSON string from client
          |
          v
-Kiểm tra giới hạn kích thước và nguồn dữ liệu
+Check size limits and input source
          |
          v
-Jackson parse và ánh xạ sang DTO record
+Jackson parses and maps to DTO record
          |
          v
-Kiểm tra cấu trúc và giá trị nghiệp vụ
+Validate structure and business values
          |
          v
-Chuyển sang mô hình domain / gọi dịch vụ
+Convert to domain model / invoke service
          |
          v
-Trả kết quả hoặc phản hồi lỗi phù hợp
+Return result or appropriate error response
 ~~~
 
-Nhờ tách các bước, việc chuyển đổi JSON không bị trộn với truy vấn cơ sở dữ liệu hoặc xử lý nghiệp vụ phức tạp.
+Separating these stages prevents JSON parsing from mixing with database queries or complex business logic.
 
-## 12. Khi cấu trúc JSON không cố định: JsonNode
+## 12. When JSON Structure Is Dynamic: JsonNode
 
-Nếu không biết trước chính xác cấu trúc JSON, hoặc chỉ cần đọc một vài trường, bạn có thể sử dụng **tree model** với **JsonNode**:
+If you do not know the exact JSON structure ahead of time, or only need to inspect a few fields, use the **tree model** with **JsonNode**:
 
 ~~~java
 import tools.jackson.databind.JsonNode;
@@ -684,15 +684,15 @@ String id = root.path("payload").path("id").asText();
 System.out.println(event + ": " + id);
 ~~~
 
-**JsonNode** cho phép xem cấu trúc JSON dạng cây mà chưa bắt buộc khai báo record. Tuy nhiên, nếu dữ liệu có hợp đồng rõ ràng, record giúp kiểm tra kiểu tốt hơn tại thời điểm biên dịch và làm code dễ bảo trì.
+**JsonNode** lets you navigate JSON as a tree without declaring a record upfront. Still, when data follows a clear contract, records provide stronger compile-time type safety and better maintainability.
 
-Có thể kết hợp hai mô hình: đọc JSON vào **JsonNode**, kiểm tra một trường phân biệt **type**, rồi chuyển một phần cấu trúc sang record phù hợp. Không nên ánh xạ tùy tiện dữ liệu không tin cậy sang những lớp do client gửi tên lớp trong JSON.
+You can combine both models: read JSON into a **JsonNode**, inspect a **type** discriminator field, and then map a subtree into the corresponding record. Never allow untrusted JSON to choose arbitrary Java class names for polymorphic deserialization.
 
-## 13. Lựa chọn khác: Gson 2.15.0
+## 13. Alternative: Gson 2.15.0
 
-Gson có API trực tiếp để chuyển object Java thành JSON và ngược lại. Phiên bản **2.15.0** đã phát hành trong năm 2026 và hỗ trợ record; Gson hỗ trợ record từ dòng 2.10 trở lên.
+Gson offers a direct API for converting Java objects to JSON and vice versa. Version **2.15.0** was released in 2026 and supports records; Gson has supported records since the 2.10 series.
 
-Thêm vào Gradle:
+Add to Gradle:
 
 ~~~kotlin
 dependencies {
@@ -700,7 +700,7 @@ dependencies {
 }
 ~~~
 
-Hoặc Maven:
+Or Maven:
 
 ~~~xml
 <dependency>
@@ -710,7 +710,7 @@ Hoặc Maven:
 </dependency>
 ~~~
 
-Ví dụ với record:
+Example with a record:
 
 ~~~java
 import com.google.gson.Gson;
@@ -738,9 +738,9 @@ public class GsonRecordDemo {
 }
 ~~~
 
-**setStrictness(Strictness.STRICT)** yêu cầu tuân thủ cú pháp JSON nghiêm ngặt. Tài liệu chính thức của Gson lưu ý rằng chế độ đọc mặc định có thể chấp nhận một số cú pháp không chuẩn vì lý do tương thích, nên với đầu vào ngoài hệ thống bạn cần chọn strictness có chủ đích.
+**setStrictness(Strictness.STRICT)** enforces strict JSON syntax compliance. Gson's official documentation notes that default reading mode can accept certain non-standard syntax for backward compatibility, so choose strictness deliberately for external input.
 
-Với generic list, Gson dùng **TypeToken**, không phải Jackson **TypeReference**:
+For generic lists, Gson uses **TypeToken** rather than Jackson's **TypeReference**:
 
 ~~~java
 import com.google.gson.reflect.TypeToken;
@@ -750,95 +750,95 @@ Type type = new TypeToken<List<GsonRecordDemo.Book>>() {}.getType();
 List<GsonRecordDemo.Book> books = gson.fromJson(jsonArray, type);
 ~~~
 
-Gson phù hợp khi ứng dụng chỉ cần chuyển đổi cơ bản và không yêu cầu nhiều tính năng nâng cao của Jackson. Tuy vậy, cả hai thư viện đều cần kiểm tra ràng buộc dữ liệu nghiệp vụ. **Gson** được nhóm phát triển mô tả là đang trong chế độ bảo trì, vẫn sửa lỗi hiện hữu; nếu muốn các khả năng mới của data binding, cần đánh giá nhu cầu cụ thể trước khi chọn.
+Gson works well when an application needs straightforward conversions without Jackson's advanced features. Still, both libraries require enforcing business constraints explicitly. **Gson** is described by its maintainers as being in maintenance mode, fixing existing issues; if you need newer data-binding capabilities, evaluate specific requirements before choosing.
 
-## 14. Những khác biệt quan trọng giữa Jackson 3 và hướng dẫn cũ
+## 14. Key Differences Between Jackson 3 and Older Guides
 
-Một số tài liệu trên mạng được viết cho Jackson 2.x vẫn hữu ích về khái niệm nhưng code cấu hình/import không áp dụng nguyên xi cho Jackson 3:
+Many online tutorials written for Jackson 2.x remain conceptually helpful, yet their imports and configuration code do not transfer directly to Jackson 3:
 
-| Chủ đề | Jackson 3.x hiện hành | Điều cần tránh khi sao chép hướng dẫn cũ |
+| Topic | Current Jackson 3.x | What to avoid when copying old guides |
 |---|---|---|
-| Maven artifact | **tools.jackson.core:jackson-databind** | Nhầm với groupId **com.fasterxml.jackson.core** của nhánh 2 |
-| Package databind | **tools.jackson.databind** | Import nhầm **com.fasterxml.jackson.databind** |
-| Annotation cơ bản | Vẫn là **com.fasterxml.jackson.annotation** | Đổi toàn bộ annotation sang **tools.jackson.annotation** không tồn tại |
-| Cấu hình mapper | **JsonMapper.builder()...build()** | Dựa vào cấu hình mutable sau khi mapper đã tạo |
-| Unknown properties | Mặc định **bỏ qua** ở Jackson 3 | Giả định mặc định luôn từ chối trường thừa |
-| Null với primitive | Mặc định **FAIL_ON_NULL_FOR_PRIMITIVES** bật | Giả định JSON null được tự đổi thành số 0 |
-| Ngoại lệ xử lý JSON | **JacksonException** là unchecked | Bắt **JsonProcessingException** kiểu IOException của Jackson 2 |
-| Java time / Optional | Hỗ trợ được tích hợp trong Jackson 3 databind | Thêm module Java 8 bên ngoài theo hướng dẫn Jackson 2 chỉ để ánh xạ các kiểu cơ bản |
+| Maven artifact | **tools.jackson.core:jackson-databind** | Confusing with 2.x groupId **com.fasterxml.jackson.core** |
+| Databind package | **tools.jackson.databind** | Importing **com.fasterxml.jackson.databind** by mistake |
+| Core annotations | Still **com.fasterxml.jackson.annotation** | Changing all annotations to non-existent **tools.jackson.annotation** |
+| Mapper configuration | **JsonMapper.builder()...build()** | Relying on mutable reconfiguration after mapper creation |
+| Unknown properties | **Ignored** by default in Jackson 3 | Assuming unknown fields are rejected by default |
+| Null for primitives | **FAIL_ON_NULL_FOR_PRIMITIVES** enabled by default | Assuming JSON null automatically becomes 0 |
+| JSON exceptions | **JacksonException** is unchecked | Catching Jackson 2's checked IOException-style **JsonProcessingException** |
+| Java time / Optional | Built into Jackson 3 databind | Adding external Java 8 modules per Jackson 2 guides for basic types |
 
-Nếu dự án đang dùng framework cấu hình sẵn Jackson 2.x, không tự ý thêm Jackson 3 và kỳ vọng framework lập tức sử dụng mapper mới. Cần xem framework hỗ trợ phiên bản nào và giữ cấu hình dependency nhất quán. Với dự án Java 27 mới, Jackson 3 là một lựa chọn cập nhật hợp lý.
+If a project uses a framework pre-configured for Jackson 2.x, do not blindly add Jackson 3 expecting the framework to pick up the new mapper automatically. Check which version the framework supports and keep dependencies consistent. For fresh Java 27 projects, Jackson 3 is an up-to-date choice.
 
-## 15. Các lỗi thường gặp và cách khắc phục
+## 15. Common Errors and Fixes
 
-| Lỗi | Nguyên nhân | Cách giải quyết |
+| Error | Cause | Fix |
 |---|---|---|
-| **ClassNotFoundException** hoặc lỗi import databind | Chưa có dependency hoặc dùng sai package Jackson 3 | Kiểm tra **tools.jackson.core** và **tools.jackson.databind** |
-| JSON đọc ra **null** hoặc thiếu thuộc tính | Tên JSON không khớp component record | Soát tên trường, dùng **@JsonProperty** khi cần |
-| Trường **int** nhận giá trị không hợp lệ | JSON null hoặc không thể chuyển sang số | Bật kiểm tra null/missing, dùng kiểu phù hợp, kiểm tra đầu vào |
-| Record nhận chuỗi trống dù nghiệp vụ cấm | Jackson chỉ ánh xạ kiểu, không mặc định kiểm tra nội dung | Kiểm tra trong constructor/validator |
-| Đọc **List.class** rồi cast phần tử sang record | Java mất thông tin generic | Dùng **TypeReference<List<Product>>** |
-| JSON có trường thừa nhưng không báo lỗi | Jackson 3 mặc định bỏ qua unknown properties | Bật **FAIL_ON_UNKNOWN_PROPERTIES** nếu hợp đồng yêu cầu |
-| Ghi ra số tiền sai kỳ vọng | Dùng **double** cho số thập phân cần độ chính xác cao | Dùng **BigDecimal** và thống nhất quy ước số tiền |
-| File JSON tiếng Việt bị lỗi ký tự | Đọc/ghi sai charset | Dùng UTF-8 nhất quán |
-| Cập nhật **List** component khiến dữ liệu record thay đổi | Record không bảo đảm bất biến sâu | Dùng **List.copyOf** và chọn phần tử bất biến |
-| Ngày/giờ lệch múi giờ | Không thống nhất định dạng và timezone | Dùng kiểu **java.time** và giao kèo rõ ràng |
-| Gặp dữ liệu JSON lớn làm đầy bộ nhớ | Đọc toàn bộ file bằng **readString** hoặc **readTree** | Đặt giới hạn kích thước, cân nhắc streaming |
-| Nhầm **JsonProperty** của Jackson 3 | Import tất cả annotation từ package mới | Với annotation cơ bản dùng **com.fasterxml.jackson.annotation** |
-| Đưa tên class tùy ý từ JSON vào cơ chế polymorphic mapping | Tin dữ liệu điều khiển kiểu đối tượng cần tạo | Dùng subtype được cho phép rõ ràng và giới hạn dữ liệu ngoài |
+| **ClassNotFoundException** or databind import error | Missing dependency or wrong Jackson 3 package | Check **tools.jackson.core** and **tools.jackson.databind** |
+| JSON reads **null** or missing attributes | JSON field name mismatches record component | Check field names and use **@JsonProperty** when needed |
+| **int** field receives invalid value | JSON null or non-numeric value | Enable null/missing checks, pick suitable types, validate input |
+| Record accepts blank strings despite business rules | Jackson maps types only, not domain content rules | Validate in constructor or validator |
+| Reading **List.class** and casting elements to record | Java erases generic type info | Use **TypeReference<List<Product>>** |
+| Extra JSON fields fail to raise an error | Jackson 3 ignores unknown properties by default | Enable **FAIL_ON_UNKNOWN_PROPERTIES** if required by contract |
+| Monetary numbers lose expected precision | Using **double** for decimals needing exactness | Use **BigDecimal** and agree on monetary conventions |
+| Vietnamese text in JSON files is garbled | Wrong charset when reading/writing | Use UTF-8 consistently |
+| Mutating a **List** component alters record state | Records do not enforce deep immutability | Use **List.copyOf** and immutable element types |
+| Dates/times shift across time zones | Inconsistent format and timezone handling | Use **java.time** types with an explicit contract |
+| Large JSON exhausts memory | Loading whole file with **readString** or **readTree** | Enforce size limits and consider streaming |
+| Wrong import for Jackson 3 **JsonProperty** | Assuming every annotation moved to the new package | Use **com.fasterxml.jackson.annotation** for core annotations |
+| Accepting arbitrary class names from JSON in polymorphic mapping | Trusting external input to pick instantiated types | Allowlist permitted subtypes and constrain external input |
 
-## 16. An toàn và hiệu năng khi xử lý JSON bên ngoài
+## 16. Safety and Performance with External JSON
 
-JSON đến từ mạng hoặc tệp do bên ngoài cung cấp phải được coi là dữ liệu chưa đáng tin cậy.
+JSON coming from the network or external files must be treated as untrusted data.
 
-**Giới hạn đầu vào.** Tránh tải tệp không giới hạn kích thước hoặc JSON lồng sâu quá mức vào bộ nhớ. Jackson Core có cơ chế giới hạn độ sâu và độ dài dữ liệu (*stream read constraints*); ứng dụng nên đặt giới hạn phù hợp với kích thước JSON thực tế và giới hạn request ở tầng HTTP.
+**Bound inputs.** Avoid loading unbounded files or excessively deeply nested JSON into memory. Jackson Core provides depth and data-length limits (*stream read constraints*); applications should configure limits matching real JSON sizes alongside HTTP request limits.
 
-**Không cho phép JSON chọn kiểu Java bất kỳ.** Khi cần xử lý nhiều loại message, mô hình hóa bằng một tập DTO/record và loại discriminator được phép. Tránh bật tính năng ánh xạ đa hình rộng cho dữ liệu không đáng tin cậy chỉ để tiết kiệm code.
+**Never let JSON pick arbitrary Java types.** When handling multiple message variants, model them with an explicit set of DTOs/records and permitted discriminator types. Avoid enabling broad polymorphic mapping on untrusted input just to save code.
 
-**Không mặc định tin record vừa parse.** Record không tự kiểm tra email, giá tiền, mã định danh hay quyền truy cập. Xác thực và phân quyền vẫn thuộc trách nhiệm của tầng nghiệp vụ.
+**Never implicitly trust a freshly parsed record.** Records do not validate emails, prices, identifiers, or authorization automatically. Validation and authorization remain the responsibility of the business layer.
 
-**Không lạm dụng tree model.** **JsonNode** linh hoạt nhưng không có hợp đồng kiểu tĩnh mạnh như record. Với API ổn định, DTO record giúp giảm lỗi cast và giúp người đọc biết rõ dữ liệu mong đợi.
+**Do not overuse the tree model.** **JsonNode** is flexible, yet lacks the strong static contract of a record. For stable APIs, DTO records reduce casting bugs and clearly document expected data.
 
-**Dùng streaming khi khối lượng lớn.** Với dữ liệu có hàng triệu phần tử, không nhất thiết phải nạp toàn bộ thành **List<Product>**. Jackson hỗ trợ streaming parser/generator để xử lý dần; cách này phức tạp hơn và chỉ nên áp dụng khi nhu cầu về bộ nhớ, tốc độ hoặc kích thước dữ liệu thực sự cần thiết.
+**Use streaming for large volumes.** For payloads with millions of elements, you do not have to load everything into a **List<Product>**. Jackson supports streaming parsers/generators to process incrementally; this is more complex and should be used when memory, throughput, or payload size genuinely demands it.
 
-## 17. Tự kiểm tra kiến thức
+## 17. Self-Check Questions
 
-Hãy tự trả lời các câu hỏi sau để chắc chắn đã hiểu nội dung:
+Answer the following questions to verify your understanding:
 
-1. Vì sao một record chỉ có component **String name** vẫn có thể nhận JSON **{"name":null}** nếu không cấu hình từ chối null và không kiểm tra constructor?
-2. Khi JSON có mảng object, vì sao **new TypeReference<List<Product>>() {}** tốt hơn **List.class**?
-3. Làm thế nào để ánh xạ **customer_id** trong JSON thành component **customerId**?
-4. Khi nào nên bật **FAIL_ON_UNKNOWN_PROPERTIES**, và khi nào cần chấp nhận trường thừa?
-5. Vì sao **BigDecimal** phù hợp hơn **double** cho các phép tính tiền cần chính xác thập phân?
-6. Khi file JSON rất lớn, vì sao **Files.readString** hoặc **mapper.readTree** có thể không phù hợp?
-7. Khác biệt giữa lỗi cú pháp JSON, lỗi ánh xạ và lỗi quy tắc nghiệp vụ là gì?
-8. Vì sao import **JsonProperty** vẫn nằm trong **com.fasterxml.jackson.annotation** dù databind sử dụng **tools.jackson.databind**?
+1. Why can a record with a single **String name** component still accept **{"name":null}** if null-rejection is not configured and the constructor does not validate it?
+2. When JSON contains an array of objects, why is **new TypeReference<List<Product>>() {}** better than **List.class**?
+3. How do you map **customer_id** in JSON to a **customerId** component?
+4. When should **FAIL_ON_UNKNOWN_PROPERTIES** be enabled, and when should extra fields be tolerated?
+5. Why is **BigDecimal** more suitable than **double** for monetary calculations requiring decimal precision?
+6. When a JSON file is very large, why might **Files.readString** or **mapper.readTree** be inappropriate?
+7. What is the difference between a JSON syntax error, a mapping error, and a business-rule error?
+8. Why does **JsonProperty** still reside in **com.fasterxml.jackson.annotation** even though databind uses **tools.jackson.databind**?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- JSON là định dạng văn bản, còn record là cấu trúc dữ liệu Java; thư viện ngoài JDK thực hiện việc chuyển đổi qua lại.
-- Jackson 3.3.0 là lựa chọn hiện hành cho Java 27 với **tools.jackson.databind.json.JsonMapper**.
-- **readValue** dùng để chuyển JSON sang record; **writeValueAsString** chuyển record sang JSON.
-- Record được khởi tạo qua canonical constructor; hãy dùng compact constructor để kiểm tra dữ liệu bắt buộc và quy tắc nghiệp vụ.
-- JSON object lồng nhau có thể ánh xạ sang record lồng nhau; JSON array ánh xạ sang mảng hoặc **List<T>**.
-- Dùng **TypeReference** khi đọc generic root collections để giữ kiểu phần tử.
-- Dùng **@JsonProperty** khi tên JSON khác tên component Java.
-- Trong Jackson 3, unknown properties mặc định được bỏ qua; có thể bật kiểm tra strict khi cần.
-- Dùng UTF-8 cho JSON đọc/ghi bằng Java NIO và **BigDecimal** khi cần độ chính xác thập phân.
-- Jackson 3 tích hợp hỗ trợ kiểu **java.time**; không cần áp dụng hướng dẫn đăng ký module Java 8 cũ.
-- Với Gson 2.15.0, dùng **Gson**, **TypeToken** và tùy chọn **Strictness.STRICT** khi cần đọc JSON nghiêm ngặt.
-- Luôn giới hạn dữ liệu đầu vào, kiểm tra business rules và chọn streaming khi quy mô dữ liệu yêu cầu.
+- JSON is a text format, whereas a record is a Java data structure; external libraries handle converting between them.
+- Jackson 3.3.0 is a current choice for Java 27 using **tools.jackson.databind.json.JsonMapper**.
+- **readValue** converts JSON to a record; **writeValueAsString** converts a record to JSON.
+- Records are instantiated through their canonical constructor; use compact constructors to validate required fields and business rules.
+- Nested JSON objects map to nested records; JSON arrays map to arrays or **List<T>**.
+- Use **TypeReference** when reading generic root collections to preserve element types.
+- Use **@JsonProperty** when JSON names differ from Java component names.
+- In Jackson 3, unknown properties are ignored by default; enable strict checks when needed.
+- Use UTF-8 when reading/writing JSON with Java NIO, and **BigDecimal** when decimal precision is required.
+- Jackson 3 includes built-in support for **java.time** types; do not apply legacy Java 8 module registration guides.
+- With Gson 2.15.0, use **Gson**, **TypeToken**, and **Strictness.STRICT** when strict JSON parsing is needed.
+- Always bound input sizes, validate business rules, and choose streaming when data scale requires it.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson 3.3 release notes — FasterXML](https://github.com/FasterXML/jackson/wiki/Jackson-Release-3.3)
-- [Jackson Databind 3.x — README và ví dụ API](https://github.com/FasterXML/jackson-databind/blob/3.x/README.md)
-- [Jackson 3 migration guide — các thay đổi về package, cấu hình và ngoại lệ](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md)
-- [Jackson Databind 3.3.0 trên Maven Central](https://central.sonatype.com/artifact/tools.jackson.core/jackson-databind/3.3.0)
+- [Jackson Databind 3.x — README and API examples](https://github.com/FasterXML/jackson-databind/blob/3.x/README.md)
+- [Jackson 3 migration guide — package, configuration, and exception changes](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md)
+- [Jackson Databind 3.3.0 on Maven Central](https://central.sonatype.com/artifact/tools.jackson.core/jackson-databind/3.3.0)
 - [Jackson 3.3.0 API — JsonMapper](https://javadoc.io/doc/tools.jackson.core/jackson-databind/3.3.0/tools.jackson.databind/tools/jackson/databind/json/JsonMapper.html)
 - [Jackson 3 API — DeserializationFeature](https://javadoc.io/static/tools.jackson.core/jackson-databind/3.2.2/tools.jackson.databind/tools/jackson/databind/DeserializationFeature.html)
-- [Gson — trang dự án và dependency hiện hành](https://google.github.io/gson/)
-- [Gson — Troubleshooting và JSON Strictness](https://google.github.io/gson/Troubleshooting.html)
-- [Gson — Change Log (hỗ trợ record từ 2.10)](https://google.github.io/gson/CHANGELOG.html)
-- [Gson 2.15.0 trên Maven Central](https://central.sonatype.com/artifact/com.google.code.gson/gson/2.15.0)
+- [Gson — project homepage and current dependency](https://google.github.io/gson/)
+- [Gson — Troubleshooting and JSON Strictness](https://google.github.io/gson/Troubleshooting.html)
+- [Gson — Change Log (record support since 2.10)](https://google.github.io/gson/CHANGELOG.html)
+- [Gson 2.15.0 on Maven Central](https://central.sonatype.com/artifact/com.google.code.gson/gson/2.15.0)
 - [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259)

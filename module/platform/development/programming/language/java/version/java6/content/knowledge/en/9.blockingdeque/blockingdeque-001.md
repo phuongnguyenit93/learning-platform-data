@@ -1,164 +1,164 @@
-# BlockingDeque và nhu cầu phối hợp producer–consumer
+# BlockingDeque and Producer–Consumer Coordination Needs
 
-## 1. Hai luồng có tốc độ khác nhau cần một điểm bàn giao
+## 1. Two threads running at different speeds need a handoff point
 
-Trong mô hình producer–consumer:
+In the producer–consumer model:
 
-- **Bên tạo dữ liệu (producer)** tạo công việc hoặc thông điệp.
-- **Bên xử lý (consumer)** lấy dữ liệu và thực hiện công việc.
-- Một vùng đệm ở giữa giúp hai bên không phải chạy đúng cùng nhịp.
+- **The producer** creates work items or messages.
+- **The consumer** takes data and performs the work.
+- A buffer in between keeps the two sides from having to run in exact lockstep.
 
-Hai tình huống thường xuất hiện:
+Two situations commonly arise:
 
-1. Consumer đến trước khi có dữ liệu: nó nên chờ thay vì liên tục hỏi “đã có chưa?”.
-2. Producer tạo nhanh hơn tốc độ xử lý: khi vùng đệm đầy, cần một chính sách chờ, từ chối hoặc giới hạn thời gian chờ.
+1. The consumer arrives before data is available: it should wait instead of repeatedly asking "is anything there yet?".
+2. The producer generates items faster than they are processed: when the buffer is full, a policy is needed to wait, reject, or bound the wait time.
 
-`BlockingDeque<E>` là hàng đợi hai đầu có các thao tác hỗ trợ chờ. Nó kết hợp khả năng thêm/lấy ở cả hai đầu của `Deque` với cơ chế phối hợp của `BlockingQueue`.
+`BlockingDeque<E>` is a double-ended queue with operations that support waiting. It combines the ability to add/remove at both ends of a `Deque` with the coordination mechanism of a `BlockingQueue`.
 
-“Blocking” nghĩa là **luồng gọi có thể phải chờ**, không có nghĩa mọi phương thức của đối tượng đều chờ. Phải chọn đúng nhóm phương thức theo nhu cầu. Hợp đồng hiện hành được mô tả trong [BlockingDeque API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
+"Blocking" means **the calling thread may have to wait**, not that every method on the object blocks. You must choose the right group of methods for your needs. The current contract is described in the [BlockingDeque API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html).
 
-Các ví dụ trong bài dùng Java 17 trở lên và `LinkedBlockingDeque` làm cách cài đặt cụ thể.
+The examples in this article use Java 17 or later and `LinkedBlockingDeque` as the concrete implementation.
 
-## 2. Deque khác Queue ở đâu trong bài toán này?
+## 2. Where does a Deque differ from a Queue in this problem?
 
-Một queue thường diễn đạt thêm ở cuối, lấy ở đầu. Deque cho phép thao tác ở cả hai phía:
+A queue typically expresses adding at the tail and taking from the head. A deque allows operations at both ends:
 
 ```text
-First / đầu                               Last / cuối
-    [công việc A] [công việc B] [công việc C]
+First / head                                Last / tail
+    [work A] [work B] [work C]
 ```
 
-| Quy tắc | Thêm | Lấy | Hành vi |
+| Rule | Add | Take | Behavior |
 | --- | --- | --- | --- |
-| FIFO thông thường | Cuối | Đầu | Công việc được thêm trước được lấy trước |
-| LIFO tại đầu | Đầu | Đầu | Công việc vừa thêm được lấy trước |
-| Đưa công việc lên trước | Đầu | Đầu cho consumer | Phần tử được đưa đầu có thể vượt các phần tử đang chờ |
+| Standard FIFO | Last | First | Work added earlier is taken earlier |
+| LIFO at head | First | First | Most recently added work is taken first |
+| Prioritizing work to the front | First | First for consumer | An element inserted at the front can jump ahead of waiting elements |
 
-Với một producer thêm bằng `putLast` và một consumer lấy bằng `takeFirst`, ta có FIFO rõ ràng.
+With one producer adding via `putLast` and one consumer taking via `takeFirst`, we get clear FIFO behavior.
 
-Không đổi đầu thêm/lấy tùy ý rồi vẫn hứa giữ FIFO toàn cục. Nếu liên tục đưa công việc mới lên đầu, công việc thường ở phía sau có thể chờ rất lâu. Deque tự nó không phải bộ lập lịch ưu tiên có mọi quy tắc công bằng.
+Do not arbitrarily swap insertion/removal ends and still promise global FIFO ordering. If new work is continuously pushed to the front, regular work at the back may wait for a very long time. A deque by itself is not a priority scheduler with full fairness rules.
 
-Nếu nhu cầu chỉ là FIFO producer–consumer, một `BlockingQueue` phù hợp có thể đủ. Chọn BlockingDeque khi hai đầu thực sự giúp mô tả cách xử lý.
+If the requirement is strictly FIFO producer–consumer, an appropriate `BlockingQueue` may suffice. Choose `BlockingDeque` when having two ends genuinely helps express the processing rules.
 
-## 3. Bốn nhóm phương thức, không phải một kiểu chờ duy nhất
+## 3. Four method groups, not a single waiting behavior
 
-Với thao tác trên đầu First:
+For operations at the First end:
 
-| Khi chưa làm được ngay | Thêm đầu | Lấy đầu |
+| When unable to proceed immediately | Add at head | Remove from head |
 | --- | --- | --- |
-| Báo lỗi bằng ngoại lệ | `addFirst(e)` | `removeFirst()` |
-| Trả trạng thái đặc biệt ngay | `offerFirst(e)` trả false nếu đầy | `pollFirst()` trả null nếu rỗng |
-| Chờ cho đến khi làm được hoặc bị ngắt | `putFirst(e)` | `takeFirst()` |
-| Chờ có giới hạn | `offerFirst(e, timeout, unit)` | `pollFirst(timeout, unit)` |
+| Throw an exception | `addFirst(e)` | `removeFirst()` |
+| Return a special status immediately | `offerFirst(e)` returns false if full | `pollFirst()` returns null if empty |
+| Wait until possible or interrupted | `putFirst(e)` | `takeFirst()` |
+| Wait with a time limit | `offerFirst(e, timeout, unit)` | `pollFirst(timeout, unit)` |
 
-Đầu Last có nhóm tương ứng: addLast/offerLast/putLast và removeLast/pollLast/takeLast.
+The Last end has the corresponding group: addLast/offerLast/putLast and removeLast/pollLast/takeLast.
 
-### 3.1. put và take dùng cho điều kiện chờ tự nhiên
+### 3.1. put and take for natural waiting conditions
 
-- `putLast(e)`: nếu đầy thì chờ có chỗ để thêm.
-- `takeFirst()`: nếu rỗng thì chờ có phần tử để lấy.
-- Cả hai có thể ném `InterruptedException` khi luồng bị ngắt.
+- `putLast(e)`: if full, wait until space becomes available to add.
+- `takeFirst()`: if empty, wait until an element becomes available to take.
+- Both can throw `InterruptedException` when the thread is interrupted.
 
-Ứng dụng không cần tự viết vòng lặp hỏi rỗng/đầy kèm sleep hoặc tự ghép wait/notify để làm việc này.
+The application does not need to write its own polling loop with sleep for empty/full checks or manually wire wait/notify to achieve this.
 
-### 3.2. offer và poll có timeout dùng cho giới hạn chờ
+### 3.2. Timed offer and poll for bounded waiting
 
-- `offerLast(e, time, unit)`: trả true nếu thêm được, false nếu chưa thêm được trong khoảng chờ cho phép.
-- `pollFirst(time, unit)`: trả phần tử hoặc null khi hết thời gian chờ mà chưa lấy được.
+- `offerLast(e, time, unit)`: returns true if added, false if it could not be added within the allowed wait time.
+- `pollFirst(time, unit)`: returns the element, or null when the wait time expires without obtaining one.
 
-Bên gọi phải xử lý kết quả thất bại. Offer trả false không có nghĩa dữ liệu đã được lưu để tự gửi lại sau.
+The caller must handle failure results. `offer` returning false does not mean the data was saved to be resent automatically later.
 
-Timeout là giới hạn của chính sách chờ trong lời gọi, không phải lời hứa toàn bộ luồng sẽ hoàn thành tác vụ đúng một mốc thời gian thực tuyệt đối bất chấp lịch chạy hệ điều hành.
+A timeout is a limit on the waiting policy of the call, not a guarantee that the entire thread will finish its task at an exact wall-clock deadline regardless of OS scheduling.
 
-### 3.3. Tên ngắn kế thừa có quy ước đầu/cuối
+### 3.3. Inherited short names have head/tail conventions
 
-Các phương thức kế thừa từ BlockingQueue tương ứng với FIFO:
+Methods inherited from `BlockingQueue` correspond to FIFO:
 
 ```text
-put(e)             tương ứng putLast(e)
-offer(e)           tương ứng offerLast(e)
-take()             tương ứng takeFirst()
-poll()             tương ứng pollFirst()
-peek()             tương ứng peekFirst()
+put(e)             corresponds to putLast(e)
+offer(e)           corresponds to offerLast(e)
+take()             corresponds to takeFirst()
+poll()             corresponds to pollFirst()
+peek()             corresponds to peekFirst()
 ```
 
-Trong bài có hai đầu, viết rõ First/Last thường giúp người đọc tránh nhầm quy tắc.
+In code that uses both ends, spelling out First/Last explicitly often helps readers avoid confusing the rules.
 
-Một lỗi khác: `push(e)` là thao tác ngăn xếp thêm ở đầu nhưng **không phải putFirst**. Trên deque có giới hạn, push có thể ném `IllegalStateException` khi đầy; nó không tự chờ có chỗ chỉ vì đối tượng là BlockingDeque.
+Another pitfall: `push(e)` is a stack operation that inserts at the head, but **it is not `putFirst`**. On a bounded deque, `push` can throw `IllegalStateException` when full; it does not wait for space merely because the object is a `BlockingDeque`.
 
-## 4. Vùng đệm có giới hạn và phản hồi khi quá tải
+## 4. Bounded buffers and overload response
 
-### 4.1. Chọn dung lượng rõ ràng
+### 4.1. Choose capacity explicitly
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 BlockingDeque<Message> work = new LinkedBlockingDeque<>(2);
 ```
 
-Dung lượng 2 nghĩa là tối đa hai phần tử đang chờ trong deque. Constructor không chỉ gợi ý kích thước ban đầu; đó là giới hạn dung lượng.
+A capacity of 2 means at most two elements waiting in the deque. The constructor does not merely hint at an initial size; it is a capacity limit.
 
-Nếu dùng `new LinkedBlockingDeque<>()`, giới hạn mặc định là `Integer.MAX_VALUE`. Không xem đây là bộ đệm nhỏ tự bảo vệ ứng dụng khỏi mọi tình trạng tăng hàng chờ. LinkedBlockingDeque tạo các nút khi thêm dữ liệu; giới hạn nên phản ánh tài nguyên và chính sách của ứng dụng. Xem [LinkedBlockingDeque API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
+If you use `new LinkedBlockingDeque<>()`, the default limit is `Integer.MAX_VALUE`. Do not treat this as a small buffer that automatically protects the application from unbounded queue growth. `LinkedBlockingDeque` allocates nodes as data is added; the limit should reflect the application's resources and policy. See the [LinkedBlockingDeque API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html).
 
-### 4.2. Chờ khi đầy tạo sức ép ngược
+### 4.2. Waiting when full creates backpressure
 
-Với putLast, producer không thể tiếp tục xếp thêm vô hạn khi vùng đệm đã đầy. Nó chỉ tiếp tục sau khi consumer giải phóng chỗ, hoặc khi việc chờ bị ngắt.
+With `putLast`, the producer cannot keep enqueuing indefinitely once the buffer is full. It only resumes after the consumer frees space, or when the wait is interrupted.
 
-Cơ chế này tạo **sức ép ngược (backpressure)** tại điểm bàn giao. Nó không tự giới hạn mọi tài nguyên của hệ thống:
+This mechanism creates **backpressure** at the handoff point. It does not automatically bound all system resources:
 
-- Công việc đã được consumer lấy ra để xử lý không còn nằm trong số phần tử đang chờ.
-- Producer có thể đã tạo hoặc giữ dữ liệu ở nơi khác trước khi gọi put.
-- Dung lượng đếm số phần tử, không trực tiếp đếm tổng số byte.
+- Work already taken by the consumer for processing is no longer counted among waiting elements.
+- The producer may have already created or retained data elsewhere before calling `put`.
+- Capacity counts the number of elements, not directly the total number of bytes.
 
-Nếu cần giới hạn tổng công việc đang xử lý cộng đang chờ, phải thiết kế thêm quy tắc tài nguyên phù hợp.
+If you need to bound total in-flight plus waiting work, you must design an appropriate additional resource rule.
 
-### 4.3. Không tự kiểm tra rồi thêm
+### 4.3. Do not check first and then add
 
-Không dùng:
+Do not write:
 
 ```java
-// Mẫu minh họa không bảo đảm dành được chỗ.
+// Illustrative pattern that does not guarantee space is reserved.
 if (work.remainingCapacity() > 0) {
     work.addLast(message);
 }
 ```
 
-Một producer khác có thể lấy hết chỗ giữa hai lời gọi. Dùng ngay put hoặc offer phù hợp và xử lý kết quả; thao tác thêm phải là nơi quyết định có thành công hay không.
+Another producer could take the remaining slot between the two calls. Call the appropriate `put` or `offer` directly and handle the result; the add operation itself must decide whether it succeeds.
 
-Tương tự, `isEmpty()` rồi remove không thay thế take/poll khi nhiều consumer cùng lấy.
+Similarly, calling `isEmpty()` followed by `remove` does not replace `take`/`poll` when multiple consumers are taking items.
 
-## 5. Quy tắc truyền dữ liệu và vòng đời consumer
+## 5. Data transfer rules and consumer lifecycle
 
-### 5.1. Không dùng null làm thông điệp
+### 5.1. Do not use null as a message
 
-BlockingDeque cấm phần tử null. Null được dùng làm kết quả không có dữ liệu của poll/peek, nên không thể đồng thời là một công việc hợp lệ trong deque.
+`BlockingDeque` forbids null elements. `null` is used as the no-data return value of `poll`/`peek`, so it cannot simultaneously represent a valid work item in the deque.
 
-Trong ví dụ, thông điệp là một record bất biến:
+In the example, the message is an immutable record:
 
 ```java
-// Định nghĩa minh họa.
+// Illustrative definition.
 record Message(String text, boolean stop) { }
 ```
 
-Cờ stop phân biệt thông điệp kết thúc với công việc thật. Chuỗi rỗng không tự mang nghĩa kết thúc; đó là quy tắc được thể hiện bằng một trường riêng.
+The `stop` flag distinguishes a termination message from real work. An empty string does not inherently mean termination; that rule is expressed via a separate field.
 
-### 5.2. Rỗng tạm thời không có nghĩa đã kết thúc
+### 5.2. Temporarily empty does not mean finished
 
-Consumer gọi takeFirst khi rỗng sẽ chờ vì deque không biết producer đã kết thúc hay chỉ đang tạo chậm.
+A consumer calling `takeFirst` when empty waits because the deque does not know whether the producer has finished or is simply producing slowly.
 
-BlockingDeque không có một thao tác close chung để công bố “không còn dữ liệu nữa”. Một chiến lược là gửi thông điệp kết thúc, thường gọi là poison pill. Đây là giao thức của ứng dụng, không phải một phần tử đặc biệt do deque tự hiểu. Hợp đồng về đóng/kết thúc được giải thích trong [BlockingQueue API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
+`BlockingDeque` has no general `close` operation to announce "no more data." One strategy is to send a termination message, often called a poison pill. This is an application protocol, not a special element understood by the deque itself. The contract around closing/termination is explained in the [BlockingQueue API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingQueue.html).
 
-Trong chương trình, producer gửi bốn job bằng putLast rồi một thông điệp stop cũng ở cuối. Một consumer lấy FIFO nên nhận đủ bốn job trước stop.
+In the program, the producer sends four jobs with `putLast` followed by one `stop` message also at the tail. A single consumer takes in FIFO order and therefore receives all four jobs before `stop`.
 
-Với nhiều producer, chỉ gửi tín hiệu kết thúc sau khi chắc chắn mọi producer liên quan đã hoàn tất gửi công việc. Với nhiều consumer, cần một giao thức đủ đánh thức và kết thúc tất cả, chẳng hạn một stop cho mỗi consumer theo mô hình phù hợp. Một stop bị một consumer lấy không tự phát cho các consumer còn lại.
+With multiple producers, only send the termination signal after ensuring every relevant producer has finished sending work. With multiple consumers, you need a protocol sufficient to wake and terminate all of them, such as one `stop` per consumer under an appropriate model. A single `stop` consumed by one consumer is not automatically broadcast to the remaining consumers.
 
-Nếu dữ liệu còn có thể được thêm ở đầu sau khi stop đã được xếp, phải xét lại thứ tự và quy tắc dừng; không áp dụng máy móc lập luận FIFO.
+If data can still be inserted at the head after `stop` has been enqueued, you must reconsider the ordering and shutdown rules; do not mechanically apply FIFO reasoning.
 
-### 5.3. Ngắt luồng là một đường kết thúc khác
+### 5.3. Thread interruption is another termination path
 
-put/take và các biến thể chờ có thể bị ngắt. Nếu dùng Runnable và không truyền tiếp ngoại lệ được, mẫu thường là xử lý yêu cầu dừng, khôi phục cờ ngắt rồi thoát:
+`put`/`take` and their waiting variants can be interrupted. If using a `Runnable` where you cannot propagate the checked exception, the standard pattern is to handle the stop request, restore the interrupt flag, and return:
 
 ```java
-// Đoạn minh họa trong hàm của một tác vụ.
+// Illustrative snippet inside a task method.
 try {
     Message message = work.takeFirst();
     process(message);
@@ -168,21 +168,21 @@ try {
 }
 ```
 
-Đoạn minh họa giả định đã có hàm process và biến work. Điều quan trọng là không nuốt ngoại lệ rồi tiếp tục vòng lặp vô hạn như chưa có yêu cầu dừng.
+This snippet assumes `process` and `work` already exist. The key point is not swallowing the exception and continuing an infinite loop as if no stop request occurred.
 
-Chương trình hoàn chỉnh dùng Callable, để InterruptedException truyền về Future; main thu các tác vụ theo thứ tự hoàn tất bằng CompletionService, đọc lỗi qua get và dọn executor trong finally. Gửi stop là đường kết thúc bình thường, còn interrupt là một tín hiệu hủy hoặc xử lý sự cố khác.
+The complete program uses `Callable`, letting `InterruptedException` propagate to the `Future`; `main` collects tasks in completion order using `CompletionService`, reads failures via `get`, and cleans up the executor in `finally`. Sending `stop` is the normal shutdown path, whereas interrupting is a separate cancellation or failure-handling signal.
 
-## 6. Chương trình hoàn chỉnh
+## 6. Complete program
 
-Chương trình có ba phần chính:
+The program has three main parts:
 
-1. Nạp đầy deque dung lượng 1, cho producer thử put thêm, rồi giải phóng chỗ.
-2. Cho một producer và một consumer bàn giao bốn job qua deque dung lượng 2.
-3. Minh họa thêm đầu và lời gọi có timeout.
+1. Fill a capacity-1 deque, have a producer attempt an extra `put`, and then free space.
+2. Have one producer and one consumer hand off four jobs through a capacity-2 deque.
+3. Demonstrate front insertion and timed calls.
 
-Phần đầu dùng CountDownLatch để biết tác vụ producer đã đến đoạn chuẩn bị put. Khi deque vẫn đầy và chưa có bên lấy, lời gọi put không thể hoàn tất; không cần sleep để đoán thời gian luồng bị chặn.
+The first part uses `CountDownLatch` to know when the producer task has reached the point right before `put`. While the deque remains full and no one removes an item, the `put` call cannot complete; there is no need for `sleep` to guess how long the thread is blocked.
 
-Lưu thành **BlockingDequeDemo.java**:
+Save as **BlockingDequeDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -269,14 +269,14 @@ public class BlockingDequeDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 BlockingDequeDemo.java
 java BlockingDequeDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 Completed while full: false
@@ -290,84 +290,84 @@ Timed offer while full: false
 Timed poll while empty: null
 ```
 
-### 6.1. Vì sao kết quả FIFO cố định?
+### 6.1. Why is the FIFO result deterministic?
 
-Chỉ có một producer thêm job-1 đến job-4 bằng putLast theo thứ tự ấy, và một consumer lấy bằng takeFirst. Việc ai được CPU trước không đảo thứ tự bàn giao trong deque.
+Only one producer adds `job-1` through `job-4` using `putLast` in that exact order, and one consumer takes them using `takeFirst`. Whichever thread gets CPU time first does not reverse the handoff order inside the deque.
 
-Main lấy đủ hai kết quả hoàn tất qua CompletionService và Future.get trước khi in kết quả. Danh sách processed chỉ do consumer sửa rồi chuyển về main sau khi hoàn tất, nên không có nhiều luồng cùng ghi ArrayList đó.
+`main` retrieves both completion results via `CompletionService` and `Future.get` before printing. The `processed` list is modified only by the consumer and then returned to `main` upon completion, so multiple threads never concurrently write to that `ArrayList`.
 
-Nếu có nhiều consumer xử lý công việc tốn thời gian khác nhau, thứ tự hoàn tất bên ngoài có thể khác thứ tự lấy. Không tổng quát stdout của mô hình một consumer thành một bảo đảm hoàn tất theo FIFO với nhiều consumer.
+If multiple consumers process work of varying durations, external completion order may differ from removal order. Do not generalize stdout from a single-consumer model into a FIFO completion guarantee for multiple consumers.
 
-### 6.2. Các timeout kiểm chứng điều gì?
+### 6.2. What do the timeouts verify?
 
-Deque timed đã có một phần tử và dung lượng bằng 1. Không bên nào lấy trong lúc timed offer chạy, nên offer thêm thất bại. Sau đó main lấy phần tử cũ ra; không bên nào thêm trong lúc timed poll chạy, nên poll trả null.
+The `timed` deque already holds one element and has capacity 1. No thread removes from it while the timed `offer` runs, so adding fails. Next, `main` removes the existing element; no thread adds to it while the timed `poll` runs, so `poll` returns `null`.
 
-Chương trình chỉ hứa kết quả boolean/null. Nó không in hoặc yêu cầu thời lượng đo được phải đúng chính xác 20 mili giây.
+The program only promises boolean/`null` outcomes. It neither prints nor requires the measured elapsed duration to be an exact 20 milliseconds.
 
-### 6.3. Vì sao executor có hai luồng?
+### 6.3. Why does the executor have two threads?
 
-Producer có thể chờ khi đầy, consumer có thể chờ khi rỗng; cả hai phải có cơ hội chạy.
+The producer may wait when full, and the consumer may wait when empty; both must be able to run.
 
-Nếu dùng một pool chỉ một luồng rồi tác vụ đầu chiếm luồng để chờ một điều kiện chỉ tác vụ thứ hai trong cùng pool mới tạo được, chương trình có thể không tiến được. Đặt BlockingDeque vào chương trình không tự bảo đảm mọi cách cấp lịch tác vụ đều tránh bế tắc.
+If you use a single-threaded pool and the first task occupies that thread waiting on a condition that only the second task in the same pool can satisfy, the program can fail to make progress. Putting a `BlockingDeque` into a program does not guarantee that every task-scheduling arrangement avoids deadlock.
 
-## 7. Những bảo đảm có và chưa có
+## 7. Guarantees present and absent
 
-### 7.1. Công bố dữ liệu giữa hai luồng
+### 7.1. Publishing data between two threads
 
-Các hành động xảy ra trước khi producer đặt một đối tượng vào deque có quan hệ happens-before với các hành động sau khi consumer truy cập/lấy đối tượng đó qua deque theo hợp đồng.
+Actions occurring before a producer places an object into the deque happen-before actions following a consumer accessing/taking that object from the deque, as specified by the contract.
 
-Điều này hỗ trợ bàn giao dữ liệu đã chuẩn bị. Nó không tự bảo vệ mọi sửa đổi xảy ra **sau khi gửi** trên cùng một đối tượng mutable.
+This supports handing off prepared data. It does not automatically protect any modifications made **after sending** to the same mutable object.
 
-Ví dụ, producer gửi một ArrayList rồi tiếp tục sửa trong khi consumer đang đọc thì vẫn cần chính sách chia sẻ/đồng bộ. Trong ví dụ, Message và String bất biến giúp trách nhiệm sở hữu rõ hơn.
+For example, if a producer sends an `ArrayList` and keeps mutating it while the consumer reads it, you still need a sharing/synchronization policy. In the example, immutable `Message` and `String` make ownership clear.
 
-### 7.2. Lấy một phần tử không đồng nghĩa xử lý thành công
+### 7.2. Removing an element does not mean processing succeeded
 
-takeFirst xóa phần tử khỏi deque và trả cho consumer. Nếu process thất bại sau đó, deque không tự khôi phục phần tử, không tự thử lại và không lưu bền vững qua khởi động lại tiến trình.
+`takeFirst` removes the element from the deque and returns it to the consumer. If `process` fails afterward, the deque does not restore the element, retry automatically, or persist it across process restarts.
 
-Nếu yêu cầu nghiệp vụ cần xác nhận hoàn tất, thử lại hoặc không mất việc khi lỗi, cần thiết kế thêm. BlockingDeque giải quyết bàn giao và chờ trong bộ nhớ, không phải toàn bộ vòng đời xử lý công việc.
+If business requirements demand completion acknowledgment, retries, or durability against failure, additional design is required. `BlockingDeque` solves in-memory handoff and waiting, not the full job-processing lifecycle.
 
-### 7.3. Chờ không có nghĩa cả chương trình luôn tiến
+### 7.3. Waiting does not mean the whole program always makes progress
 
-Không giữ một khóa ứng dụng trong lúc gọi take/put có thể chờ vô hạn nếu bên tạo điều kiện cần chính khóa đó. Các thao tác deque có đồng bộ nội bộ, nhưng các khóa ngoài và tài nguyên khác vẫn có thể tạo vòng chờ.
+Do not hold an application lock while calling `take`/`put` that can wait indefinitely if the party responsible for satisfying the condition needs that same lock. Deque operations have internal synchronization, but external locks and other resources can still form wait cycles.
 
-Đồng thời, nếu consumer đã lỗi và không còn ai lấy, producer có thể kẹt ở put. Cần thu lỗi tác vụ và có đường hủy phù hợp. Chương trình lấy kết quả theo thứ tự tác vụ hoàn tất và gọi Future.get để nhận ngoại lệ; nếu consumer lỗi trước, main có thể nhận lỗi đó mà không phải đợi producer đang mắc ở put. Khối finally yêu cầu ngắt các tác vụ còn lại khi main thoát. Đây vẫn là xử lý trong bộ nhớ, không phải cơ chế phục hồi công việc bền vững.
+At the same time, if the consumer fails and nobody else is taking items, the producer can get stuck in `put`. You need to collect task errors and provide an appropriate cancellation path. The program retrieves results in task completion order and calls `Future.get` to receive exceptions; if the consumer fails first, `main` can receive that error without waiting on a producer stuck in `put`. The `finally` block requests interruption of remaining tasks when `main` exits. This is still in-memory handling, not a durable job-recovery mechanism.
 
-## 8. Khi nên và không nên chọn BlockingDeque
+## 8. When to choose and not choose BlockingDeque
 
-| Nhu cầu | Cân nhắc |
+| Need | Consideration |
 | --- | --- |
-| Producer–consumer FIFO | BlockingQueue thường đã đủ; dùng deque nếu còn cần hai đầu |
-| Cần đưa một số phần tử lên đầu | BlockingDeque diễn đạt trực tiếp, nhưng phải định nghĩa thứ tự và nguy cơ chờ lâu của phần tử khác |
-| Cần chờ khi rỗng hoặc đầy | Dùng take/put hoặc biến thể timeout |
-| Chỉ cần thử lấy ngay rồi làm việc khác | Poll không timeout |
-| Không muốn giữ luồng chờ | Cần xem lại mô hình xử lý hoặc chọn thao tác không chờ phù hợp |
-| Cần ưu tiên theo giá trị số | Thêm đầu/cuối không thay thế một cấu trúc có quy tắc ưu tiên đầy đủ |
-| Cần lưu việc qua khởi động lại | Deque trong bộ nhớ chưa đáp ứng |
+| FIFO producer–consumer | `BlockingQueue` is usually enough; use a deque if both ends are needed |
+| Need to place some items at the front | `BlockingDeque` expresses this directly, but you must define ordering and starvation risk for other items |
+| Need to wait when empty or full | Use `take`/`put` or timed variants |
+| Only need to try taking immediately and do other work | Non-timed `poll` |
+| Do not want to hold a waiting thread | Reconsider the processing model or choose appropriate non-blocking operations |
+| Need numeric priority ordering | Head/tail insertion does not replace a structure with full priority rules |
+| Need work persisted across restarts | An in-memory deque does not meet this requirement |
 
-Với LinkedBlockingDeque, các thao tác hai đầu thường có chi phí hằng số nếu bỏ qua thời gian chờ. Tìm/xóa theo giá trị, contains và các thao tác hàng loạt có thể tuyến tính theo số phần tử. Thời gian chờ do đầy/rỗng là một phần rất quan trọng của độ trễ thực tế, không thể chỉ nhìn độ phức tạp cấu trúc.
+For `LinkedBlockingDeque`, operations at either end generally have constant cost excluding wait time. Value-based search/removal, `contains`, and bulk operations can be linear in the number of elements. Waiting time due to full/empty states is a major part of actual latency; you cannot look only at structural complexity.
 
-## 9. Lỗi thường gặp và thực hành
+## 9. Common pitfalls and practice
 
-| Lỗi | Cách sửa |
+| Mistake | Fix |
 | --- | --- |
-| Mọi phương thức trên BlockingDeque đều chờ | Chọn đúng add/offer/put và remove/poll/take |
-| Dùng push để chờ có chỗ | Dùng putFirst hoặc timed offerFirst |
-| Dùng null để báo kết thúc | Dùng thông điệp kết thúc hợp lệ, không null |
-| Rỗng nghĩa là producer đã xong | Thiết kế giao thức dừng |
-| Kiểm tra remainingCapacity rồi add | Dùng trực tiếp put/offer và xử lý kết quả |
-| Bỏ qua false của offer | Quyết định thử lại, từ chối hoặc chuyển hướng dữ liệu |
-| Nuốt InterruptedException | Xử lý yêu cầu dừng và giữ đúng chính sách ngắt |
-| Dung lượng deque là toàn bộ công việc trong hệ thống | Còn dữ liệu đang xử lý hoặc ở vùng đệm khác |
-| Nhiều consumer hoàn tất đúng thứ tự lấy | Phân biệt thứ tự bàn giao và hoàn tất |
-| Chỉ một stop tự kết thúc mọi consumer | Tính số consumer và thời điểm gửi tín hiệu |
+| Assuming every method on `BlockingDeque` waits | Choose the right `add`/`offer`/`put` and `remove`/`poll`/`take` |
+| Using `push` to wait for space | Use `putFirst` or timed `offerFirst` |
+| Using `null` to signal completion | Use a valid, non-null termination message |
+| Assuming empty means the producer is done | Design a shutdown protocol |
+| Checking `remainingCapacity` before `add` | Call `put`/`offer` directly and handle the result |
+| Ignoring `false` from `offer` | Decide whether to retry, reject, or reroute the data |
+| Swallowing `InterruptedException` | Handle the stop request and preserve the interrupt policy |
+| Assuming deque capacity equals all work in the system | Account for in-flight work or items in other buffers |
+| Assuming multiple consumers finish in removal order | Distinguish handoff order from completion order |
+| Assuming one `stop` terminates every consumer | Account for consumer count and signal timing |
 
-Bài tập:
+Exercises:
 
-1. Đổi dung lượng work từ 2 sang 1. Kết quả bốn job vẫn giữ FIFO; giải thích chỗ nào producer có thể phải chờ.
-2. Bỏ thông điệp stop trong bản thử có cơ chế hủy kiểm soát. Giải thích vì sao consumer không thể tự biết hết dữ liệu chỉ bằng việc deque tạm rỗng.
-3. Dùng offerLast không timeout trên một deque đã đầy. Kết quả phải là false và phần tử mới chưa được thêm.
-4. Thêm một thông điệp ở đầu trước khi consumer lấy. Dự đoán thứ tự và chỉ rõ tại sao không còn là FIFO theo toàn bộ thứ tự thêm.
-5. Thiết kế giao thức dừng cho hai consumer sau khi hai producer đã hoàn tất. Chỉ rõ ai gửi tín hiệu dừng và số lượng tín hiệu.
-6. Cho consumer xử lý chậm, sau đó giải thích dung lượng deque giới hạn phần nào của bộ nhớ và công việc, phần nào chưa được giới hạn.
+1. Change the capacity of `work` from 2 to 1. The four-job output remains FIFO; explain where the producer may have to wait.
+2. Remove the `stop` message in a variant that has a controlled cancellation mechanism. Explain why the consumer cannot tell data is finished solely from the deque being temporarily empty.
+3. Use non-timed `offerLast` on an already full deque. The result must be `false` and the new element must not be added.
+4. Add a message at the front before the consumer takes. Predict the order and explain clearly why it is no longer FIFO with respect to total insertion order.
+5. Design a shutdown protocol for two consumers after two producers have finished. Specify who sends the stop signals and how many signals are sent.
+6. Make the consumer process slowly, then explain which part of memory and work the deque capacity limits, and which parts remain unbounded.
 
-Khi dùng BlockingDeque để phối hợp producer–consumer, hãy chốt đầu thêm/lấy, giới hạn vùng đệm, chính sách chờ và giao thức kết thúc. Một lời gọi đúng không thay thế bốn quyết định về vòng đời luồng và dữ liệu ấy.
+When using `BlockingDeque` for producer–consumer coordination, settle the insertion/removal ends, buffer capacity, waiting policy, and termination protocol. One right method call does not replace those four lifecycle decisions for threads and data.

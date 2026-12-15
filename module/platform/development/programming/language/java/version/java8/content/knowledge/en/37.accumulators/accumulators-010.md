@@ -1,56 +1,56 @@
-# Kiểm thử đúng đắn và hiệu năng của biến tích lũy dưới tranh chấp
+# Testing Correctness and Performance of Accumulators Under Contention
 
-Khi nhiều thread cùng cập nhật một số đếm hoặc một giá trị tổng hợp, chương trình có hai mục tiêu **khác nhau nhưng đều bắt buộc**:
+When multiple threads concurrently update a counter or an aggregated value, a program has two **distinct yet mandatory** goals:
 
-1. **Đúng đắn (*correctness*)**: không mất cập nhật, không tính lặp, phép tích lũy đáp ứng toán học và quy tắc nhất quán mà ứng dụng cam kết.
-2. **Hiệu năng (*performance*) dưới tranh chấp (*contention*)**: khi số thread cùng tác động lên một biến tăng, throughput/latency, tài nguyên CPU/bộ nhớ và chi phí đọc kết quả thay đổi thế nào?
+1. **Correctness:** no lost updates, no double counting, and accumulation satisfies the mathematical properties and consistency rules promised by the application.
+2. **Performance under contention:** as the number of threads mutating a variable increases, how do throughput/latency, CPU/memory usage, and result-reading cost change?
 
-Trong Java 8, các công cụ hiện hành thường gặp là `AtomicLong`, `LongAdder`, `LongAccumulator`, `DoubleAdder` và `DoubleAccumulator`. Các lớp này nằm trong `java.util.concurrent.atomic`, nhưng **không có cùng hợp đồng đọc, cập nhật và nhất quán**. Không thể chỉ chạy một vòng tăng trong nhiều thread rồi thấy kết quả đúng để tuyên bố mọi implementation đều đúng; càng không thể dùng một phép đo `System.nanoTime()` duy nhất để kết luận loại nào “nhanh nhất”.
+In Java 8, the common current tools are `AtomicLong`, `LongAdder`, `LongAccumulator`, `DoubleAdder`, and `DoubleAccumulator`. These classes reside in `java.util.concurrent.atomic`, yet **do not share the same read, update, and consistency contracts**. You cannot simply run an increment loop across multiple threads, see the right total, and declare every implementation correct; even less can you use a single `System.nanoTime()` measurement to conclude which class is "fastest".
 
-Đây là bài thuộc nhóm **Biến tích lũy** với chủ đề trực tiếp **Kiểm thử đúng đắn và hiệu năng dưới tranh chấp**. Bài cung cấp phương pháp kiểm thử lặp lại được, cách phân biệt bộ đếm chính xác với số liệu giám sát, thiết kế bài đo JMH, kiểm tra contention, các lỗi thường gặp và **một chương trình Java hoàn chỉnh** để chạy. Các API trình bày có từ Java 8, **vẫn áp dụng trong Java hiện đại**; khi nhắc công cụ ngoài JDK, bài sẽ phân biệt ví dụ JDK độc lập với đoạn cần thư viện chuyên dụng.
+This lesson belongs to the **Accumulators** group, directly addressing **Testing correctness and performance under contention**. It provides repeatable testing methodologies, how to distinguish exact counters from monitoring metrics, JMH benchmark design, contention testing, common mistakes, and **a complete runnable Java program**. The APIs presented have existed since Java 8 and **still apply in modern Java**; when referencing tools outside the JDK, the lesson clearly separates standalone JDK examples from snippets requiring dedicated libraries.
 
-## 1. Các lớp tích lũy và điều chúng bảo đảm
+## 1. Accumulator classes and what they guarantee
 
-| Lớp | Phương thức cập nhật | Phương thức quan sát | Cơ chế/đặc tính chính | Phù hợp khi |
+| Class | Update methods | Observation method | Key mechanism/characteristics | Suitable when |
 | --- | --- | --- | --- | --- |
-| `AtomicLong` | `incrementAndGet`, `getAndAdd`, `updateAndGet`, `compareAndSet` | `get` | Một giá trị `long`, các phép đọc/sửa cụ thể là atomic | Cần đọc giá trị hiện tại theo hợp đồng atomic, CAS, sequence number hoặc điều phối |
-| `LongAdder` | `increment`, `add(long)`, `decrement` | `sum` | Có thể phân tán cập nhật qua nhiều ô nội bộ để giảm tranh chấp; `sum` **không phải snapshot atomic** | Đếm sự kiện/metric nhiều writer, ít cần đọc đồng thời và không dùng số đọc làm điều kiện đồng bộ |
-| `LongAccumulator` | `accumulate(long)` với `LongBinaryOperator` | `get` | Tích lũy bằng hàm được cung cấp, có thể phân tán cập nhật; `get` **không phải snapshot atomic** | Min/max, hàm kết hợp giao hoán/kết hợp, thống kê dưới contention |
-| `DoubleAdder` | `add(double)` | `sum` | Tương tự adder cho số thực; thứ tự cộng không được bảo đảm | Metric số thực chấp nhận sai số làm tròn |
-| `DoubleAccumulator` | `accumulate(double)` với `DoubleBinaryOperator` | `get` | Hàm tích lũy double, yêu cầu tính chất toán học phù hợp | Thống kê số thực có policy độ chính xác rõ ràng |
+| `AtomicLong` | `incrementAndGet`, `getAndAdd`, `updateAndGet`, `compareAndSet` | `get` | Single `long` value; specific reads/modifications are atomic | Need to read current value under atomic contract, CAS, sequence numbers, or coordination |
+| `LongAdder` | `increment`, `add(long)`, `decrement` | `sum` | Can spread updates across internal cells to reduce contention; `sum` **is not an atomic snapshot** | Multi-writer event/metric counting with infrequent concurrent reads and without using the read as a synchronization condition |
+| `LongAccumulator` | `accumulate(long)` with `LongBinaryOperator` | `get` | Accumulates using a supplied function, can spread updates; `get` **is not an atomic snapshot** | `min`/`max`, associative/commutative combining functions, contended statistics |
+| `DoubleAdder` | `add(double)` | `sum` | Similar to adder for floating-point numbers; addition order is not guaranteed | Floating-point metrics where rounding error is acceptable |
+| `DoubleAccumulator` | `accumulate(double)` with `DoubleBinaryOperator` | `get` | `double` accumulation function requiring appropriate mathematical properties | Floating-point statistics with an explicit precision policy |
 
-**Điểm quyết định:** `LongAdder`/`LongAccumulator` thường phù hợp **thu thập thống kê** hơn là **kiểm soát đồng bộ chính xác theo từng thao tác**. Javadoc hiện hành nói rằng khi nhiều thread cùng cập nhật một tổng, chúng thường có throughput tốt hơn `AtomicLong` dưới contention cao, **đổi lại là bộ nhớ nhiều hơn**. Đây là **kỳ vọng thiết kế**, không phải bằng chứng mọi workload đều nhanh hơn.
+**Decision point:** `LongAdder`/`LongAccumulator` are usually better suited to **collecting statistics** than to **exact per-operation synchronization control**. Current Javadoc notes that when multiple threads update a common sum, they often achieve higher throughput than `AtomicLong` under high contention, **at the expense of more memory**. This is a **design expectation**, not proof that every workload will be faster.
 
-### Những điều không nên gán cho cả nhóm
+### Things you must not attribute to the whole group
 
-- Không phải `LongAdder.sum()` trả một giá trị tuyến tính hóa tại một thời điểm duy nhất khi writer vẫn đang chạy.
-- Không phải `LongAccumulator.get()` có semantics giống `AtomicLong.get()` trong mọi ngữ cảnh.
-- Không phải `LongAdder` có API `compareAndSet` hoặc `getAndIncrement` tương đương `AtomicLong`.
-- Không phải hàm bất kỳ đều an toàn khi dùng làm accumulator function; với `LongAccumulator`, thứ tự kết hợp có thể khác nhau.
-- Không phải `DoubleAdder` luôn cho kết quả bitwise giống phép cộng tuần tự; floating point không kết hợp chính xác theo toán học thực.
+- `LongAdder.sum()` does not return a linearizable value at a single point in time while writers are still running.
+- `LongAccumulator.get()` does not carry the same semantics as `AtomicLong.get()` in all contexts.
+- `LongAdder` does not provide `compareAndSet` or `getAndIncrement` APIs equivalent to `AtomicLong`.
+- Not every arbitrary function is safe as an accumulator function; with `LongAccumulator`, combination order can vary.
+- `DoubleAdder` does not always produce bitwise-identical results to sequential addition; floating-point arithmetic is not strictly associative in real-number math.
 
-## 2. Tranh chấp được tạo ra khi nào?
+## 2. When is contention created?
 
-**Contention** xảy ra khi nhiều thread phải phối hợp trên một vị trí cập nhật hoặc các tài nguyên chung. Ví dụ, tám worker cùng gọi:
+**Contention** arises when multiple threads must coordinate on a single update location or shared resource. For instance, eight workers concurrently call:
 
 ~~~java
 atomic.incrementAndGet();
 ~~~
 
-trên **cùng một `AtomicLong`**. Mỗi lời gọi cần thực hiện cập nhật nguyên tử lên cùng trạng thái. Khi nhiều core cạnh tranh, cache-coherence traffic và các lần thử lại có thể tăng, dẫn tới giảm thông lượng so với trường hợp mỗi thread cập nhật một biến độc lập.
+on **the exact same `AtomicLong`**. Each call must perform an atomic update on the same state. As many cores compete, cache-coherence traffic and retries can increase, lowering throughput compared to each thread updating an independent variable.
 
-`LongAdder` giảm điểm nóng bằng cơ chế có thể mở rộng các vị trí ghi nội bộ khi có contention. Reader gọi `sum()` sẽ cộng các giá trị đang được giữ; điều đó giải thích **trade-off**:
+`LongAdder` mitigates the hotspot via a mechanism that can expand internal write locations when contention occurs. A reader calling `sum()` adds the currently held values; that explains the **trade-off**:
 
-- **Nhiều ghi đồng thời:** có thể giảm tranh chấp ở một biến chung.
-- **Đọc kết quả:** cần tổng hợp nhiều vị trí, không có snapshot atomic khi update đang diễn ra.
-- **Bộ nhớ:** có thể sử dụng nhiều cấu trúc nội bộ hơn một `AtomicLong`.
-- **Số thread ít:** lợi ích có thể nhỏ hoặc không đáng kể; chọn bằng benchmark workload thật.
+- **Heavy concurrent writes:** can reduce contention on a single shared variable.
+- **Reading results:** requires combining multiple locations, with no atomic snapshot while updates are active.
+- **Memory:** may use more internal structures than a single `AtomicLong`.
+- **Few threads:** gains may be small or negligible; decide via realistic workload benchmarks.
 
-**Không dựa vào cấu trúc cell cụ thể của một bản JDK** để viết business logic. Chỉ dựa vào hợp đồng API và đo trên runtime bạn dùng. Các chi tiết phân mảnh có thể thay đổi giữa các implementation, CPU/JDK version.
+**Do not rely on the concrete cell structure of a particular JDK release** in application logic. Rely strictly on the API contract and measure on your target runtime. Striping details can change across implementations, CPUs, and JDK versions.
 
-### 2.1. Đừng dùng “số thread” làm thước đo contention duy nhất
+### 2.1. Do not use "thread count" as the sole measure of contention
 
-Tám thread cập nhật tám bộ đếm riêng **khác hẳn** tám thread cập nhật **cùng một bộ đếm**. Benchmark cần phân biệt:
+Eight threads updating eight separate counters **differs completely** from eight threads updating **the exact same counter**. Benchmarks must distinguish:
 
 ~~~text
 LOW CONTENTION:
@@ -64,37 +64,37 @@ Thread 2 ---+--> SAME COUNTER
 Thread 3 --/
 ~~~
 
-Cùng số worker nhưng điểm tranh chấp khác. Nếu ứng dụng thật có hàng nghìn key, mỗi key chỉ có vài cập nhật, đo một **hot key duy nhất** sẽ làm sai mô hình tải thực tế. Ngược lại, nếu một metric toàn cục là điểm nóng, benchmark per-thread counter sẽ che mất bottleneck.
+Same worker count, different contention point. If the real application has thousands of keys with only a few updates per key, measuring a **single hot key** misrepresents actual load. Conversely, if one global metric is a hotspot, a per-thread counter benchmark hides the bottleneck.
 
-## 3. Kiểm thử đúng đắn phải xác định hợp đồng trước
+## 3. Correctness testing must define the contract first
 
-Trước khi chạy test, viết ra **invariant** (điều kiện bắt buộc phải đúng) của cấu trúc:
+Before running tests, write down the **invariants** (mandatory conditions that must hold) of the structure:
 
-| Hợp đồng cần kiểm tra | Cách quan sát hợp lệ |
+| Contract to verify | Valid observation method |
 | --- | --- |
-| `AtomicLong.incrementAndGet` cập nhật nguyên tử, đọc cuối sau khi mọi task xong bằng số cập nhật | Dùng `Future.get` hoặc latch bảo đảm quiescence, so `atomic.get()` với tổng dự kiến |
-| `LongAdder.increment` không mất cập nhật sau khi toàn bộ writer xong | Chờ mọi writer xong, assert `adder.sum() == expected` |
-| `LongAccumulator(Long::max, Long.MIN_VALUE)` chọn max các input | Chờ writer xong, assert `acc.get() == maxExpected` |
-| `LongAccumulator(Long::sum, 0L)` tính tổng với phép kết hợp phù hợp | Chờ writer xong, assert `acc.get() == expectedSum` |
-| `LongAdder.sum()` trong lúc update | **Không assert** rằng nó bằng “số update đã bắt đầu” hoặc “số update đã hoàn thành” tại một thời điểm toàn cục |
-| `LongAdder.sumThenReset()` khi writers đã dừng | Đọc giá trị cuối kỳ rồi reset, assert sau reset bằng 0 |
-| `LongAccumulator.getThenReset()` khi writers đã dừng | Đọc kết quả cuối kỳ, assert sau reset bằng identity |
-| Hàm accumulation có side effect | **Thiết kế không hợp lệ** nếu dựa vào số lần callback gọi đúng một lần |
+| `AtomicLong.incrementAndGet` updates atomically; final read after all tasks finish equals update count | Use `Future.get` or a latch ensuring quiescence; compare `atomic.get()` against expected total |
+| `LongAdder.increment` loses no updates once all writers finish | Wait for all writers to finish; assert `adder.sum() == expected` |
+| `LongAccumulator(Long::max, Long.MIN_VALUE)` picks maximum of inputs | Wait for writers to finish; assert `acc.get() == maxExpected` |
+| `LongAccumulator(Long::sum, 0L)` computes sum with a valid combining operation | Wait for writers to finish; assert `acc.get() == expectedSum` |
+| `LongAdder.sum()` during updates | **Do not assert** it equals "updates started" or "updates completed" at a global instant |
+| `LongAdder.sumThenReset()` when writers have stopped | Read period total and reset; assert post-reset equals `0` |
+| `LongAccumulator.getThenReset()` when writers have stopped | Read period result; assert post-reset equals identity |
+| Accumulation function with side effects | **Invalid design** if relying on callback executing exactly once |
 
-### 3.1. Tách giai đoạn viết và giai đoạn chốt số
+### 3.1. Separating the write phase and finalization phase
 
-Mẫu test đáng tin:
+Reliable test pattern:
 
-1. Tạo đối tượng tích lũy và tập input cố định.
-2. Tạo N worker, mỗi worker thực hiện M lần cập nhật.
-3. Đồng bộ thời điểm bắt đầu bằng `CountDownLatch` khi cần tạo contention.
-4. Chờ **tất cả** worker hoàn thành bằng `Future.get()` hoặc cơ chế tương đương; truyền lỗi từ worker về test.
-5. Chỉ **sau khi mọi writer dừng**, gọi `sum/get` để assert con số cuối.
-6. Sau đó, nếu cần test reset, gọi `sumThenReset/getThenReset` khi không còn update và kiểm tra giá trị sau reset.
+1. Create the accumulator object and a fixed set of inputs.
+2. Create N workers, each performing M updates.
+3. Synchronize start timing with a `CountDownLatch` when encouraging contention.
+4. Wait for **all** workers to complete via `Future.get()` or an equivalent mechanism; propagate worker errors to the test.
+5. Only **after all writers stop**, call `sum`/`get` to assert the final number.
+6. Afterward, if testing reset, call `sumThenReset`/`getThenReset` with no remaining updates and verify the post-reset value.
 
-Nên dùng dữ liệu không tràn `long` và toán tử có kết quả xác định. Ví dụ N = 8, M = 10.000, mỗi worker tăng một lần trong một vòng: giá trị đúng cuối cùng là **80.000**, bất kể thứ tự thread chạy.
+Use data that will not overflow `long` and an operator with a deterministic outcome. For example, N = 8, M = 10,000, each worker incrementing once per iteration: the exact final value is **80,000**, regardless of thread execution order.
 
-### 3.2. Tại sao `Thread.sleep` không đủ để xác nhận hoàn tất?
+### 3.2. Why is `Thread.sleep` insufficient to confirm completion?
 
 ~~~java
 new Thread(() -> adder.increment()).start();
@@ -102,42 +102,42 @@ Thread.sleep(100);
 System.out.println(adder.sum());
 ~~~
 
-Đây là **phản ví dụ kiểm thử**, không phải cách xác nhận task đã hoàn tất: scheduler có thể chưa cho worker chạy, và `sleep` không làm rõ lỗi worker đã ném. Thay bằng `Thread.join`, `Future.get`, `CountDownLatch` hoặc cơ chế đồng bộ có hợp đồng phù hợp.
+This is a **testing counterexample**, not a way to confirm task completion: the scheduler might not have run the worker yet, and `sleep` hides exceptions thrown by the worker. Replace it with `Thread.join`, `Future.get`, `CountDownLatch`, or a synchronization mechanism with a proper contract.
 
-`CountDownLatch` để cho các worker bắt đầu gần nhau **không** thay thế việc **chờ worker kết thúc**. Trong chương trình chính bên dưới, có cả barrier bắt đầu và `Future.get`.
+A `CountDownLatch` letting workers start close together **does not** replace **awaiting worker completion**. In the complete program below, both a start barrier and `Future.get` are used.
 
-## 4. Phản ví dụ: phép tăng của một biến long thông thường
+## 4. Counterexample: incrementing a regular long variable
 
 ~~~java
 long counter = 0;
 
-// Hai thread cùng làm:
+// Two threads both execute:
 // counter++;
 ~~~
 
-Đây là mã giả về shared field, không phải chương trình Java hoàn chỉnh. `counter++` gồm **đọc → cộng → ghi**, không phải một thao tác nguyên tử theo hợp đồng khi nhiều thread cập nhật cùng một biến `long` bình thường.
+This is pseudocode for a shared field, not a complete Java program. `counter++` consists of **read → add → write**, not an atomic operation under contract when multiple threads update the same plain `long` variable.
 
 ~~~text
-Giá trị ban đầu = 0
+Initial value = 0
 
-Thread A đọc 0
-Thread B đọc 0
-Thread A ghi 1
-Thread B ghi 1
+Thread A reads 0
+Thread B reads 0
+Thread A writes 1
+Thread B writes 1
 
-Kết quả = 1 (mất một lần tăng)
-Giá trị đúng nếu cả hai tăng một lần = 2
+Result = 1 (one increment lost)
+Expected value if both increment once = 2
 ~~~
 
-Thêm `volatile` vào một biến long giúp về **visibility/atomicity của từng lần đọc-ghi** theo hợp đồng volatile, nhưng **không biến `counter++` thành atomic read-modify-write**. Hai thread vẫn có thể lost update. Dùng `AtomicLong.incrementAndGet()` hoặc `LongAdder.increment()` phù hợp với yêu cầu.
+Adding `volatile` to a `long` variable helps with **visibility/atomicity of individual reads and writes** under the `volatile` contract, yet **does not turn `counter++` into an atomic read-modify-write**. Two threads can still suffer lost updates. Use `AtomicLong.incrementAndGet()` or `LongAdder.increment()` as appropriate for your requirements.
 
-### 4.1. Tại sao không nên in một kết quả sai cố định?
+### 4.1. Why shouldn't you print a fixed wrong number?
 
-Nếu tạo 8 thread tăng một biến thường và chạy vài trăm nghìn lần, kết quả **có thể đúng tình cờ** hoặc thấp hơn dự kiến tùy timing/JIT. Không được đưa một số “chắc chắn ra 57.000” làm expected stdout. Test concurrency cần assert **điều được Java Memory Model và API cam kết**, không ép một race data có output ổn định.
+If you launch 8 threads incrementing a plain variable a few hundred thousand times, the result **might happen to look right by coincidence** or turn out lower depending on timing and JIT. Never put a number like "definitely outputs 57,000" as expected stdout. Concurrency tests must assert **what the Java Memory Model and APIs guarantee**, rather than expecting a data race to yield deterministic output.
 
-Có thể xây jcstress test để nghiên cứu các outcome hợp lệ hoặc lỗi; nhưng ngay cả stress test chạy thành công nhiều lần cũng không thay thế phân tích correctness/happens-before.
+You can write a `jcstress` test to explore legal or faulty outcomes; even then, stress tests passing many times do not replace correctness and happens-before analysis.
 
-## 5. `AtomicLong`: đúng ở mức một phép cập nhật nguyên tử
+## 5. `AtomicLong`: exact at the level of a single atomic update
 
 ~~~java
 AtomicLong atomic = new AtomicLong();
@@ -147,37 +147,37 @@ long oldValue = atomic.getAndIncrement();    // 1
 long current = atomic.get();                 // 2
 ~~~
 
-Đây là đoạn minh họa; cần import `AtomicLong`. Các method cung cấp thao tác atomic lên giá trị đơn:
+This is an illustrative snippet; requires importing `AtomicLong`. The methods provide atomic operations on a single value:
 
-- `incrementAndGet()`: tăng nguyên tử và trả **giá trị mới**.
-- `getAndIncrement()`: tăng nguyên tử và trả **giá trị cũ**.
-- `getAndAdd(delta)` / `addAndGet(delta)`: cộng nguyên tử; khác giá trị trả về.
-- `compareAndSet(expected, update)`: chỉ đổi nếu giá trị hiện tại khớp `expected`.
-- `updateAndGet(fn)` / `accumulateAndGet(x,fn)`: cập nhật nguyên tử bằng function, function phải **side-effect-free** vì có thể được chạy lại do contention.
+- `incrementAndGet()`: atomically increments and returns the **new value**.
+- `getAndIncrement()`: atomically increments and returns the **old value**.
+- `getAndAdd(delta)` / `addAndGet(delta)`: atomically adds; differing in return value.
+- `compareAndSet(expected, update)`: updates only if the current value matches `expected`.
+- `updateAndGet(fn)` / `accumulateAndGet(x,fn)`: atomically updates via a function; the function must be **side-effect-free** because it may be re-executed under contention.
 
-Nếu một yêu cầu là **“cấp số thứ tự duy nhất”**, `AtomicLong.getAndIncrement()` có thể là một primitive phù hợp trong một JVM với quản lý overflow, khởi tạo và tính bền vững rõ ràng. `LongAdder.increment()` **không trả một sequence number riêng** cho từng lời gọi.
+If a requirement is **"issue unique sequence numbers"**, `AtomicLong.getAndIncrement()` can be a suitable primitive within a single JVM given explicit overflow, initialization, and persistence management. `LongAdder.increment()` **does not return a distinct sequence number** to each caller.
 
-### 5.1. Tính đúng không dừng ở một giá trị
+### 5.1. Correctness does not stop at one value
 
-Một `AtomicLong` chỉ bảo đảm tính nguyên tử của thao tác trên **chính biến đó**. Nếu nghiệp vụ đòi **cập nhật hai tài khoản cùng lúc**, đọc hai AtomicLong liên tiếp không tạo snapshot giao dịch hai biến. Cần transaction, locking, domain invariants hoặc mô hình dữ liệu khác.
+An `AtomicLong` guarantees atomicity only for operations on **that variable itself**. If business logic requires **updating two accounts simultaneously**, reading two `AtomicLong`s back-to-back does not create a two-variable transactional snapshot. You need transactions, locking, domain invariants, or another data model.
 
-Ví dụ:
+Example:
 
 ~~~java
 long a = accountA.get();
 long b = accountB.get();
 
-// Không có bảo đảm (a,b) được đọc cùng một thời điểm
-// nếu writer khác vẫn chuyển tiền giữa hai biến.
+// No guarantee (a,b) were read at the same instant
+// if another writer transfers money between the two variables.
 ~~~
 
-Đây là pseudocode với hai AtomicLong đã khai báo ở ngoài.
+This is pseudocode using two externally declared `AtomicLong`s.
 
-### 5.2. `compareAndSet` không phải thay thế toán học phù hợp với LongAdder
+### 5.2. `compareAndSet` is not mathematically interchangeable with LongAdder
 
-Nếu cần “cấp ID liên tục không trùng”, một phép CAS/`getAndIncrement` theo giá trị đơn hợp lý. Nếu chỉ cần đếm lượt request để vẽ biểu đồ, điểm nóng của AtomicLong có thể không đáng so với `LongAdder`. Đừng thay mọi AtomicLong bằng LongAdder chỉ vì đo được throughput lớn hơn trong một microbenchmark.
+If you need "unique consecutive IDs", a single-value CAS/`getAndIncrement` makes sense. If you only need to count requests to draw a chart, `AtomicLong`'s hotspot may be unnecessary compared to `LongAdder`. Do not replace every `AtomicLong` with `LongAdder` simply because a microbenchmark showed higher throughput.
 
-## 6. `LongAdder`: chính xác sau quiescence, không atomic khi `sum` đang đọc
+## 6. `LongAdder`: exact after quiescence, not atomic while `sum` reads
 
 ~~~java
 LongAdder adder = new LongAdder();
@@ -185,16 +185,16 @@ adder.increment();
 adder.add(4L);
 adder.decrement();
 
-System.out.println(adder.sum()); // 4 nếu không có writer khác
+System.out.println(adder.sum()); // 4 with no other writers
 ~~~
 
-`LongAdder` có thể duy trì nhiều ô cập nhật để giảm contention. `sum` tổng hợp các ô ấy. Tài liệu Oracle nêu rõ:
+`LongAdder` may maintain multiple update cells to reduce contention. `sum` aggregates those cells. Oracle's documentation states clearly:
 
-> `sum()` **không phải snapshot atomic** khi có cập nhật đồng thời.
+> `sum()` **is not an atomic snapshot** under concurrent updates.
 
-Điều đó nghĩa là nếu một worker đang tăng trong lúc một reader chạy `sum`, **không nên dùng kết quả làm một hàng rào điều khiển hoặc quyết định giao dịch cần một tổng chính xác tại một instant**. Những cập nhật xảy ra trong lúc `sum` đang tính có thể không được tính vào con số trả về.
+That means if a worker is incrementing while a reader executes `sum`, **do not use the result as a control barrier or transactional decision requiring an exact point-in-time total**. Updates occurring while `sum` is computing may not be included in the returned number.
 
-### 6.1. Cách kiểm thử đúng
+### 6.1. Proper testing approach
 
 ~~~java
 for (Future<?> task : tasks) {
@@ -204,35 +204,35 @@ long finalCount = adder.sum();
 assert finalCount == expected;
 ~~~
 
-Đây là đoạn minh họa; `tasks`, `adder`, `expected` được tạo trước. Khi `Future.get` bảo đảm các worker đã hoàn tất và không có writer khác, kết quả `sum` chính xác cho tất cả cập nhật được thực hiện.
+This is an illustrative snippet; `tasks`, `adder`, and `expected` were created beforehand. Once `Future.get` guarantees all workers have finished and no other writers exist, `sum` accurately reflects all updates performed.
 
-### 6.2. Không đọc `sum` rồi suy “đã có đúng N lần hoàn tất”
+### 6.2. Do not read `sum` and conclude "exactly N completions occurred"
 
 ~~~java
 while (adder.sum() < target) {
-    // Chờ đủ cập nhật theo giá trị quan sát...
+    // Waiting for enough updates based on observed value...
 }
 ~~~
 
-Đây là phản ví dụ khi `target` là điều kiện đồng bộ có ý nghĩa chính xác và các writer vẫn chạy. `sum` không cung cấp một snapshot atomic và đọc lặp để polling có thể gây lãng phí CPU. Nếu thật sự cần barrier “mọi worker đã xong”, dùng `CountDownLatch`/`Phaser`/`Future`. Nếu chỉ quan sát dashboard best-effort, `sum` phù hợp.
+This is a counterexample when `target` is an exact synchronization condition and writers are still running. `sum` does not provide an atomic snapshot, and polling in a tight loop wastes CPU. If you genuinely need a "all workers finished" barrier, use `CountDownLatch`/`Phaser`/`Future`. If you only want best-effort dashboard observation, `sum` fits.
 
-### 6.3. `sumThenReset()` không phải “counter delta atomic” khi writer liên tục chạy
+### 6.3. `sumThenReset()` is not an "atomic delta counter" when writers run continuously
 
 ~~~java
 long lastPeriod = adder.sumThenReset();
 ~~~
 
-Tài liệu nói đây tương đương về hiệu ứng với `sum()` rồi `reset()`. Khi vẫn có cập nhật, giá trị trả về **không được bảo đảm** là tổng cuối ngay trước reset và có thể có race/loss trong việc phân chia giữa các kỳ.
+The documentation says this is equivalent in effect to `sum()` followed by `reset()`. While updates remain active, the returned value **is not guaranteed** to be the exact final sum right before reset, and races/losses can occur when partitioning periods.
 
-**Cách an toàn nếu cần số đúng theo cửa sổ kỳ:** đóng cửa sổ ghi qua cơ chế phối hợp, đợi toàn bộ cập nhật kỳ cũ hoàn tất rồi gọi `sumThenReset`; hoặc **đổi reference sang bộ đếm mới theo epoch**, bảo đảm không còn writer giữ reference cũ trước khi chốt. Việc dùng `AtomicReference<Counter>` để swap reference mà **không kiểm tra các writer đang giữ counter cũ** cũng **không đủ** để bảo đảm cửa sổ chính xác.
+**Safe approaches if exact per-window counts are needed:** close the write window via a coordination mechanism, wait for all prior-period updates to finish, and then call `sumThenReset`; or **swap references to a new counter per epoch**, ensuring no writer still holds the old reference before finalizing. Using `AtomicReference<Counter>` to swap references **without checking writers still holding the old counter** is likewise **insufficient** to guarantee exact windows.
 
-`reset`/`sumThenReset` rất hữu ích khi giữa các đợt có thời điểm **quiescent**, không phải primitive cho mọi hệ thống ghi liên tục.
+`reset`/`sumThenReset` are very useful when **quiescent** intervals exist between batches, not as a primitive for every continuous-write system.
 
-## 7. `LongAccumulator`: test cả hàm và identity
+## 7. `LongAccumulator`: test both function and identity
 
-`LongAccumulator` nhận một `LongBinaryOperator` cùng một **identity** (giá trị trung hòa). Khi contention, nó cũng có thể phân tán updates và tổng hợp theo toán tử.
+`LongAccumulator` takes a `LongBinaryOperator` along with an **identity** (neutral value). Under contention, it can also spread updates and combine via the operator.
 
-Ví dụ lấy giá trị lớn nhất:
+Example computing the maximum value:
 
 ~~~java
 LongAccumulator max =
@@ -245,31 +245,31 @@ max.accumulate(3);
 System.out.println(max.get()); // 12
 ~~~
 
-Identity phải thỏa:
+The identity must satisfy:
 
 ~~~text
-max(Long.MIN_VALUE, x) = x  cho mọi x thuộc long
+max(Long.MIN_VALUE, x) = x  for all x in long
 max(x, Long.MIN_VALUE) = x
 ~~~
 
-Với phép cộng `Long::sum`, identity hợp lý là `0L`. Với phép nhân, identity thường là `1L` nếu chấp nhận miền số học và overflow theo `long`.
+For addition `Long::sum`, a valid identity is `0L`. For multiplication, the identity is normally `1L` if the arithmetic range and `long` overflow behavior are acceptable.
 
-### 7.1. Associative, commutative và không side effect
+### 7.1. Associative, commutative, and side-effect-free
 
-Vì thứ tự kết hợp giữa các thread **không được bảo đảm**, để có kết quả dự đoán được, function nên:
+Because combination order across threads **is not guaranteed**, for predictable results the function should be:
 
-- **Associative (kết hợp):** `f(f(a,b),c) = f(a,f(b,c))`.
-- **Commutative (giao hoán):** `f(a,b) = f(b,a)`.
-- **Side-effect-free:** không ghi file, không tăng bộ đếm khác, không tạo thanh toán, không làm I/O.
-- **Identity đúng:** `f(identity,x) = x` và `f(x,identity) = x` với miền quan tâm.
+- **Associative:** `f(f(a,b),c) = f(a,f(b,c))`.
+- **Commutative:** `f(a,b) = f(b,a)`.
+- **Side-effect-free:** never write files, increment external counters, initiate payments, or perform I/O.
+- **Valid identity:** `f(identity,x) = x` and `f(x,identity) = x` over the domain of interest.
 
-Ví dụ `Long::max` và `Long::min` là những lựa chọn tốt. Các function như phép trừ hoặc nối chuỗi theo thứ tự sẽ **không** có kết quả ổn định khi bị phân tán/đổi thứ tự.
+For example, `Long::max` and `Long::min` are good choices. Functions like subtraction or order-dependent string concatenation **will not** produce stable results when split or reordered.
 
-Function có thể được áp dụng lại khi update tranh chấp, nên **không đếm số lần callback function được gọi bằng một side effect**. Muốn đếm số request, cập nhật bộ đếm tương ứng độc lập và bảo đảm đúng số lần ở phía caller.
+The function can be reapplied when updates contend, so **do not count callback invocations using a side effect**. To count requests, update a corresponding counter independently and ensure accuracy at the caller.
 
-### 7.2. `get()` và `getThenReset()`
+### 7.2. `get()` and `getThenReset()`
 
-`LongAccumulator.get()` giống `LongAdder.sum()` ở giới hạn snapshot: nếu các update vẫn đang diễn ra, nó không tạo giá trị atomic tại một mốc chung. `reset()` đặt lại identity; `getThenReset()` phù hợp khi đã quiescent.
+`LongAccumulator.get()` shares `LongAdder.sum()`'s snapshot limitation: while updates are ongoing, it does not yield an atomic value at a common instant. `reset()` restores the identity; `getThenReset()` is suitable once quiescent.
 
 ~~~java
 LongAccumulator max =
@@ -277,21 +277,21 @@ LongAccumulator max =
 
 max.accumulate(10);
 long beforeReset = max.getThenReset();
-// beforeReset == 10 (không có writer khác)
+// beforeReset == 10 (no other writers)
 // max.get() == Long.MIN_VALUE
 ~~~
 
-Nếu identity chọn sai (chẳng hạn `0` cho max khi các input đều âm), test có thể “đúng” cho input dương mà sai hoàn toàn với dữ liệu thực. Luôn test **giá trị âm, 0, identity và ranh giới** khi hàm hỗ trợ.
+If the wrong identity is chosen (such as `0` for `max` when all inputs are negative), tests might "pass" on positive inputs yet fail completely on real data. Always test **negative values, 0, the identity itself, and boundaries** when supported by the function.
 
-### 7.3. Overflow và tính toán long
+### 7.3. Overflow and `long` arithmetic
 
-Java `long` có phạm vi hữu hạn. Phép cộng `long` tràn sẽ wrap theo số học 64-bit; bản thân `LongAdder` hay `AtomicLong` **không tự ném ArithmeticException** khi tổng vượt `Long.MAX_VALUE`.
+Java `long` has a finite range. Overflowing `long` addition wraps around in 64-bit arithmetic; `LongAdder` and `AtomicLong` themselves **do not throw `ArithmeticException`** when a sum exceeds `Long.MAX_VALUE`.
 
-Nếu một hệ thống phải tính **số tiền** hoặc tổng rất lớn với yêu cầu không tràn, đừng chỉ chọn một adder vì throughput. Cần mô hình miền phù hợp (ví dụ `BigInteger`/decimal/partitioning và kiểm tra giới hạn), khả năng báo overflow và transaction nhất quán.
+If a system must compute **money** or huge totals with no overflow permitted, do not pick an adder merely for throughput. You need proper domain modeling (e.g., `BigInteger`/decimal/partitioning and range checks), overflow reporting, and consistent transactions.
 
-## 8. `DoubleAdder`/`DoubleAccumulator`: correctness bao gồm sai số số thực
+## 8. `DoubleAdder`/`DoubleAccumulator`: correctness includes floating-point error
 
-Với `double`, phép cộng không kết hợp chính xác do làm tròn IEEE-754:
+For `double`, addition is not strictly associative due to IEEE-754 rounding:
 
 ~~~java
 double a = 1.0e16;
@@ -299,63 +299,63 @@ double b = -1.0e16;
 double c = 1.0;
 
 // (a + b) + c = 1.0
-// a + (b + c) có thể bằng 0.0 do làm tròn.
+// a + (b + c) can equal 0.0 due to rounding.
 ~~~
 
-`DoubleAdder` có thể thay đổi thứ tự cộng giữa các vị trí cập nhật, nên **không có bảo đảm mọi run trả cùng một bit pattern** hoặc giống tổng tuần tự với thứ tự cố định. Javadoc cảnh báo các giá trị có độ lớn rất khác nhau có thể khiến kết quả kém ổn định về số.
+`DoubleAdder` can vary addition order across update locations, so **there is no guarantee every run returns the same bit pattern** or matches sequential addition in a fixed order. The Javadoc warns that values differing vastly in magnitude can yield numerically unstable results.
 
-**Khi test DoubleAdder:**
+**When testing DoubleAdder:**
 
-1. Chọn input hợp lý và xác định sai số chấp nhận được theo nghiệp vụ.
-2. Nếu so kết quả, so với tolerance/ULP phù hợp thay vì `==` bitwise cho mọi bộ dữ liệu.
-3. Test cả số âm/dương, giá trị lớn/nhỏ, NaN/Infinity nếu miền dữ liệu cho phép.
-4. Không dùng kết quả floating point để chốt số tiền nếu yêu cầu tuyệt đối chính xác; cân nhắc số nguyên đơn vị nhỏ nhất hoặc `BigDecimal` theo domain.
-5. Với `DoubleAccumulator`, function cũng cần xét associativity/commutativity và identity theo miền dữ liệu; không bỏ qua chính sách NaN.
+1. Pick reasonable inputs and define acceptable business tolerance.
+2. When comparing results, compare within an appropriate tolerance/ULP rather than bitwise `==` across all datasets.
+3. Test negative/positive values, large/small magnitudes, and `NaN`/`Infinity` if the domain allows them.
+4. Do not use floating-point results to settle monetary sums requiring exact precision; consider smallest-unit integers or `BigDecimal` per domain.
+5. With `DoubleAccumulator`, also verify associativity/commutativity and identity over the domain; do not overlook `NaN` policies.
 
-**Quan trọng:** tolerance không thay thế kiểm thử **không mất cập nhật**. Khi miền dữ liệu có thể dùng nguyên `long` và tổng dưới giới hạn, test exact equality là tốt hơn. Chỉ dùng tolerance khi bản chất số thực thật sự cần.
+**Important:** tolerance does not replace testing **for no lost updates**. When the domain can use integer `long`s and sums stay within bounds, exact equality testing is superior. Use tolerance only when floating-point nature is truly needed.
 
-## 9. Phương pháp tạo contention có kiểm soát
+## 9. Method for creating controlled contention
 
-Một bài kiểm thử concurrency thường có ít nhất ba pha:
+A concurrency test typically has at least three phases:
 
 ~~~text
-MAIN:    tạo shared state -> submit N tasks -> [ready.await]
-WORKERS: khởi tạo ----------> ready.countDown -> [start.await]
+MAIN:    create shared state -> submit N tasks -> [ready.await]
+WORKERS: initialize -----------> ready.countDown -> [start.await]
 MAIN:    start.countDown
-WORKERS: N lần cập nhật cùng counter -> kết thúc
-MAIN:    Future.get cho tất cả -> assert trạng thái cuối
+WORKERS: N updates to shared counter -> finish
+MAIN:    Future.get for all -> assert final state
 ~~~
 
-`CountDownLatch ready` giúp biết các task đã đến điểm bắt đầu. `start` cho phép chúng đi tiếp gần nhau hơn để tăng xác suất contention. `Future.get` giữ exception từ worker, nên nếu một task ném lỗi, test thất bại rõ thay vì chỉ nhìn con số cuối.
+`CountDownLatch ready` confirms tasks have reached the starting gate. `start` lets them proceed nearly simultaneously to increase contention probability. `Future.get` captures exceptions from workers, ensuring a failing task fails the test visibly rather than silently skewing final numbers.
 
-**Lưu ý thiết kế:** nếu bạn có 8 worker nhưng executor chỉ có 2 thread, `ready.await()` có thể deadlock vì 6 task còn lại chưa được bắt đầu. Trong ví dụ hoàn chỉnh, pool có **số worker bằng số task** để tránh trường hợp này. Trong production không nên tạo pool kiểu này cho hàng nghìn request; đây là test được kiểm soát.
+**Design note:** if you have 8 workers on a 2-thread executor, `ready.await()` will deadlock because 6 tasks have not even started. In the complete example, the pool has **as many threads as tasks** to avoid this. In production you should not create a thread pool sized like this for thousands of requests; this is a controlled test harness.
 
 ### 9.1. Test isolation
 
-Mỗi phép đo hoặc case kiểm thử cần **counter mới**, không dùng kết quả của run trước. Tránh cho một JUnit test sau đọc biến `static` đã bị test trước tăng. Nếu dùng reusable fixture, reset chỉ ở trạng thái không có writer.
+Every measurement or test case must use **fresh counters**, never reusing results from a previous run. Avoid letting a later JUnit test read a `static` variable already incremented by an earlier test. If using a reusable fixture, reset only when no writers exist.
 
-### 9.2. Không chỉ kiểm tra “không có exception”
+### 9.2. Do not just check "no exceptions"
 
-Một race lost update có thể chạy hàng trăm lần mà không xuất hiện trong test ngắn. Kiểm tra invariant định lượng, thử nhiều cấu hình số thread và phân tích memory model. Nếu thật sự nghiên cứu cạnh tranh lệnh ở mức thấp, dùng công cụ chuyên dụng **jcstress** của OpenJDK, có outcome model và nhiều schedule/lặp; ngay cả vậy cũng phải xác định outcomes hợp lệ bằng hợp đồng Java.
+A lost-update race can run hundreds of times without manifesting in a short test. Check quantitative invariants, vary thread counts, and analyze the memory model. When genuinely investigating low-level instruction races, use OpenJDK's dedicated **jcstress** tool, which provides an outcome model across many schedules and iterations; even then, valid outcomes must be determined from Java's contract.
 
-### 9.3. Chú ý bug trong test harness
+### 9.3. Watch for bugs in the test harness itself
 
-Kiểm thử có thể sai ngay cả khi thư viện đúng:
+Tests can be buggy even when the library is right:
 
-- Test đọc `sum` trước khi writer thực sự dừng.
-- Test dùng `Thread.sleep` thay vì barrier.
-- Test nuốt exception của worker hoặc bỏ qua `Future.get`.
-- Test reset trong khi worker vẫn ghi rồi assert tổng cuối.
-- Test dùng random seed không được ghi lại, khiến fail khó tái hiện.
-- Test dùng `AtomicInteger` làm expected nhưng chính expected không được cập nhật đầy đủ.
-- Test có side effect trong `LongAccumulator` function rồi đếm callback không đúng.
-- Test tạo hàng nghìn thread trên máy ít core, đo chủ yếu overhead scheduling.
+- Test reads `sum` before writers actually stop.
+- Test uses `Thread.sleep` instead of a barrier.
+- Test swallows worker exceptions or ignores `Future.get`.
+- Test resets while workers continue writing and then asserts the final total.
+- Test uses unrecorded random seeds, making failures hard to reproduce.
+- Test uses `AtomicInteger` for expected count, yet expected count itself is updated inconsistently.
+- Test puts side effects inside a `LongAccumulator` function and miscounts callbacks.
+- Test spawns thousands of threads on a low-core machine, measuring mostly scheduling overhead.
 
-## 10. Chương trình Java hoàn chỉnh: correctness khi nhiều thread cùng cập nhật
+## 10. Complete Java program: correctness with multiple threads updating concurrently
 
-Chương trình sau dùng **`AtomicLong`, `LongAdder`, `LongAccumulator` và `ConcurrentHashMap<String,LongAdder>`** trong cùng một bộ test. Nó kiểm tra các giá trị **chỉ sau khi mọi writer đã hoàn tất**, không đặt assertion sai lên `sum()` đang bị cập nhật.
+The following program uses **`AtomicLong`, `LongAdder`, `LongAccumulator`, and `ConcurrentHashMap<String,LongAdder>`** in one test suite. It inspects values **only after all writers finish**, avoiding bogus assertions on `sum()` during active updates.
 
-Lưu thành **`AccumulatorContentionCorrectnessDemo.java`**:
+Save as **`AccumulatorContentionCorrectnessDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -424,11 +424,11 @@ public final class AccumulatorContentionCorrectnessDemo {
                 futures.add(pool.submit(task));
             }
 
-            // Chỉ thả start khi cả 8 task đã sẵn sàng.
+            // Release start only after all 8 tasks are ready.
             ready.await();
             start.countDown();
 
-            // Chờ tất cả và truyền exception nếu có.
+            // Await all and propagate exceptions if any occur.
             for (Future<Void> future : futures) {
                 future.get();
             }
@@ -453,7 +453,7 @@ public final class AccumulatorContentionCorrectnessDemo {
             System.out.println("odd="
                     + frequencies.get("odd").sum());
 
-            // CHỈ reset SAU khi tất cả writer đã dừng.
+            // ONLY reset AFTER all writers have stopped.
             long beforeAdderReset = adder.sumThenReset();
             long beforeMaxReset = max.getThenReset();
             long beforeAddReset = additive.getThenReset();
@@ -473,12 +473,12 @@ public final class AccumulatorContentionCorrectnessDemo {
             System.out.println("atomicPrevious=" + previous);
             System.out.println("atomicNow=" + atomic.get());
 
-            // Thay vì sum() trong lúc ghi, test được chốt
-            // tại thời điểm writer đã hoàn tất.
+            // Instead of sum() during writes, the test finalizes
+            // at the point where writers have completed.
             System.out.println("correctnessPassed=true");
         } finally {
-            // Cũng thả latch nếu code thay đổi và có lỗi
-            // xảy ra trước lệnh start.countDown bình thường.
+            // Also release the latch if code changes and an error
+            // occurs before the normal start.countDown call.
             start.countDown();
             pool.shutdown();
         }
@@ -486,14 +486,14 @@ public final class AccumulatorContentionCorrectnessDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and run
 
 ~~~bash
 javac -encoding UTF-8 AccumulatorContentionCorrectnessDemo.java
 java AccumulatorContentionCorrectnessDemo
 ~~~
 
-**Đầu ra kỳ vọng (không phụ thuộc thứ tự thread hoàn tất):**
+**Expected output (independent of thread completion order):**
 
 ~~~text
 expected=80000
@@ -514,87 +514,87 @@ atomicNow=80001
 correctnessPassed=true
 ~~~
 
-### Giải thích đầu ra
+### Output explanation
 
-1. **`expected=80000`:** 8 worker × 10.000 update = 80.000. Bộ test không phụ thuộc tốc độ thực thi của từng worker.
-2. **`atomic=80000`:** `incrementAndGet` trên cùng một `AtomicLong` không làm mất cập nhật.
-3. **`adder=80000`:** sau khi `Future.get` trả thành công cho **mọi writer**, `sum` được gọi trong quiescence và phải khớp 80.000.
-4. **`accumulatorSum=80000`:** `LongAccumulator(Long::sum,0L)` có identity đúng và cộng đủ 80.000 lần `1L`.
-5. **`accumulatorMax=79999`:** mỗi worker ghi candidate từ `worker*10000` đến `worker*10000+9999`; giá trị lớn nhất là 79.999.
-6. **`even=40000` và `odd=40000`:** bốn worker có index chẵn và bốn worker có index lẻ, mỗi worker 10.000 lượt. `ConcurrentHashMap.computeIfAbsent` tạo adder theo khóa nếu chưa tồn tại.
-7. **`adderBeforeReset=80000`, `adderAfterReset=0`:** reset thực hiện khi mọi writer đã dừng, tránh race.
-8. **`maxBeforeReset=79999`, `maxAfterReset=Long.MIN_VALUE`:** bộ tích lũy max trở lại identity thay vì mặc định 0.
-9. **`addBeforeReset=80000`, `addAfterReset=0`:** bộ tích lũy phép cộng trở lại identity `0L`.
-10. **`atomicPrevious=80000` và `atomicNow=80001`:** `AtomicLong.getAndIncrement` trả giá trị cũ — đây là thông tin mỗi update mà `LongAdder.increment` không cung cấp.
-11. Không in `Thread.currentThread().getName()` hoặc số phép `sum()` trong lúc writer chạy, nên output được thiết kế ổn định. Đây là **correctness test**, không đo số lần LongAdder nhanh hơn AtomicLong.
+1. **`expected=80000`:** 8 workers × 10,000 updates = 80,000. The test does not depend on individual worker execution speeds.
+2. **`atomic=80000`:** `incrementAndGet` on a single `AtomicLong` loses no updates.
+3. **`adder=80000`:** once `Future.get` returns successfully for **all writers**, `sum` is called in quiescence and must match 80,000.
+4. **`accumulatorSum=80000`:** `LongAccumulator(Long::sum,0L)` has the right identity and sums all 80,000 `1L` inputs.
+5. **`accumulatorMax=79999`:** each worker supplies candidates from `worker*10000` to `worker*10000+9999`; the maximum value is 79,999.
+6. **`even=40000` and `odd=40000`:** four workers have even indices and four have odd indices, each performing 10,000 updates. `ConcurrentHashMap.computeIfAbsent` creates an adder per key if absent.
+7. **`adderBeforeReset=80000`, `adderAfterReset=0`:** reset executes after all writers have stopped, avoiding races.
+8. **`maxBeforeReset=79999`, `maxAfterReset=Long.MIN_VALUE`:** the max accumulator resets to its identity rather than defaulting to `0`.
+9. **`addBeforeReset=80000`, `addAfterReset=0`:** the additive accumulator resets to identity `0L`.
+10. **`atomicPrevious=80000` and `atomicNow=80001`:** `AtomicLong.getAndIncrement` returns the old value—per-update information that `LongAdder.increment` does not provide.
+11. Does not print `Thread.currentThread().getName()` or `sum()` during active writes, keeping output deterministic. This is a **correctness test**, not a measurement of how much faster `LongAdder` is than `AtomicLong`.
 
-**Giới hạn test:** một chương trình pass không chứng minh không thể có bug ở mọi lịch scheduling. Bằng chứng lớn hơn là hợp đồng Java cộng với test nhiều cấu hình và mô hình memory. Ví dụ này không đưa ra kết quả benchmark hiệu năng vì tốc độ phụ thuộc CPU, JIT, GC, tải nền và kiểu contention.
+**Test limitations:** a passing program does not prove no bugs can exist under any schedule. Stronger assurance comes from Java's API contracts combined with testing varied configurations and memory-model analysis. This example reports no performance benchmark numbers because speed depends on CPU, JIT, GC, background load, and contention pattern.
 
-## 11. Kiểm thử đọc giữa chừng: điều gì được phép assert?
+## 11. Testing mid-flight reads: what may be asserted?
 
-Giả sử một reader lấy mẫu `adder.sum()` khi writer đang tăng. **Không được** áp dụng invariant:
+Suppose a reader samples `adder.sum()` while writers are incrementing. You **must not** assert the invariant:
 
 ~~~java
-// Phản ví dụ về ASSERT sai:
+// Counterexample of an invalid ASSERT:
 assert adder.sum() == completedOperations.get();
 ~~~
 
-Nếu các thao tác của `completedOperations` và `adder` không được cập nhật như **một giao dịch**, số đọc có thể không trùng do thời điểm quan sát. Thêm nữa, chính `sum()` không tạo snapshot atomic từ các ô tích lũy.
+Because updates to `completedOperations` and `adder` are not committed as **a single transaction**, the two reads can disagree due to observation timing. Moreover, `sum()` itself does not produce an atomic snapshot across accumulation cells.
 
-**Một cách test đúng hơn** là tách:
+**A sounder testing approach** separates:
 
-- Trong lúc update: kiểm tra gọi `sum` không ném lỗi, kết quả trong miền hợp lý của workload cụ thể; **không áp chuẩn một con số instant**.
-- Sau quiescence: assert kết quả chính xác bằng số lượng cập nhật đã thực hiện.
-- Với business cần atomic read: sử dụng một primitive có hợp đồng phù hợp như `AtomicLong.get`, và chỉ dùng nó cho một giá trị đơn có ý nghĩa đọc nguyên tử.
-- Với business nhiều biến: cần transaction/snapshot hoặc giao thức đồng bộ đa biến, không chỉ thay long adder bằng AtomicLong.
+- During updates: check that calling `sum` throws no errors and falls within reasonable bounds for the specific workload; **do not enforce an exact instantaneous number**.
+- After quiescence: assert exact equality with the total number of updates performed.
+- For business logic requiring atomic reads: use a primitive with the right contract such as `AtomicLong.get`, and only for a single value whose atomic read is meaningful.
+- For multi-variable business logic: use transactions, snapshots, or a multi-variable synchronization protocol, rather than merely swapping `LongAdder` for `AtomicLong`.
 
-### 11.1. Đọc kết quả sau `Future.get` có ý nghĩa gì về bộ nhớ?
+### 11.1. What memory guarantees apply when reading after `Future.get`?
 
-Trong Java concurrency, các hành động trong tác vụ xảy ra trước khi kết quả task được lấy thành công qua `Future.get()` theo memory-consistency effects của `Future`. Khi tất cả `Future.get` đã hoàn tất và không có writer khác, test có một ranh giới rõ để quan sát trạng thái cuối.
+In Java concurrency, actions inside a task happen-before the task result is successfully retrieved via `Future.get()` under `Future`'s memory-consistency effects. Once all `Future.get` calls complete and no other writers exist, the test has a well-defined boundary for observing final state.
 
-**Không nhầm:** `Thread.sleep(100)` không tạo quan hệ tương đương để chứng minh tất cả công việc đã xong.
+**Do not confuse:** `Thread.sleep(100)` establishes no equivalent guarantee proving all work is finished.
 
-### 11.2. Nếu callback ném exception thì sao?
+### 11.2. What if a callback throws an exception?
 
-Một future có thể hoàn thành bằng lỗi. `Future.get` sẽ ném `ExecutionException`; test phải fail hoặc xử lý rõ lỗi này thay vì tiếp tục assert con số cuối trong trạng thái chưa đầy đủ. Nếu dùng `CompletableFuture.join`, lỗi có thể được bọc trong `CompletionException`. Đừng catch mọi exception rồi mặc định tính tổng là hợp lệ.
+A future may complete exceptionally. `Future.get` will throw `ExecutionException`; the test must fail or explicitly handle that error rather than proceeding to assert final totals in an incomplete state. With `CompletableFuture.join`, errors may be wrapped in `CompletionException`. Never catch all exceptions and assume the sum is valid.
 
-## 12. Chuyển từ correctness sang performance: hai thí nghiệm khác nhau
+## 12. Moving from correctness to performance: two different experiments
 
-**Correctness test** tìm xem các giá trị có đúng không theo API. **Benchmark** đo chi phí/throughput khi các kết quả được bảo đảm đúng và workload đã được định nghĩa.
+A **correctness test** checks whether values obey the API contract. A **benchmark** measures cost/throughput once results are verified correct and the workload is well defined.
 
-Một benchmark chưa đáng tin nếu:
+A benchmark is unreliable if:
 
-- Không có warmup cho JIT.
-- Chỉ đo một lần.
-- Dùng `System.currentTimeMillis()` cho vòng rất ngắn.
-- Tạo object/thread/Executor bên trong vòng đo rồi coi đó là chi phí cập nhật counter.
-- Không tiêu thụ/kết nối kết quả khiến JIT có thể tối ưu bỏ công việc.
-- So sánh hai implementation với số worker hoặc số update khác nhau.
-- Đo benchmark khi có writer/reader từ ứng dụng khác chen vào.
-- Không kiểm soát GC, CPU frequency, số core, hyperthreading, nhiệt độ, power management.
-- Đặt cả AtomicLong và LongAdder vào **cùng vòng loop**, khiến chúng cùng tranh chấp và không tách được thời gian.
+- There is no JIT warmup.
+- Only a single run is measured.
+- `System.currentTimeMillis()` is used for very short loops.
+- Objects, threads, or Executors are created inside the measured loop and counted as counter-update cost.
+- Results are not consumed/sunk, allowing JIT to dead-code-eliminate the work.
+- Two implementations are compared with different worker counts or update counts.
+- Benchmarks run while unrelated application writers/readers interfere.
+- GC, CPU frequency, core count, hyperthreading, thermals, and power management are uncontrolled.
+- Both `AtomicLong` and `LongAdder` are placed in **the exact same loop**, making them contend together and preventing isolated timing.
 
-**JMH** (*Java Microbenchmark Harness*) của OpenJDK là công cụ hiện hành để xây benchmark JVM. Nó cung cấp cách quản lý warmup, measurement iterations, forks, thread groups, state scopes, modes và aggregation tốt hơn phép stopwatch thủ công. JMH không thuộc JDK tiêu chuẩn: muốn chạy cần thêm dependency/plugin của dự án JMH.
+OpenJDK's **JMH** (*Java Microbenchmark Harness*) is the current standard tool for building JVM benchmarks. It manages warmup, measurement iterations, forks, thread groups, state scopes, modes, and aggregation far better than manual stopwatches. JMH is not bundled in the standard JDK: running it requires adding JMH project dependencies/plugins.
 
-## 13. Benchmark bằng JMH: thiết kế có nghĩa cho contention
+## 13. Benchmarking with JMH: meaningful contention design
 
-### 13.1. Chọn thứ cần đo
+### 13.1. Choosing what to measure
 
-Một số câu hỏi hợp lệ:
+Valid questions include:
 
-1. Với **1 writer**, throughput cập nhật `AtomicLong` so với `LongAdder` có khác đáng kể không?
-2. Với **2/4/8/16 writers cùng cập nhật một object**, throughput thay đổi thế nào?
-3. Nếu **80% thời gian là ghi, 20% là đọc** có chênh lệch so với 100% ghi không?
-4. `LongAdder.sum()` tốn thêm chi phí thế nào khi số vị trí nội bộ tăng?
-5. Với **một nghìn hot keys** và `ConcurrentHashMap<String,LongAdder>`, tốc độ khác trường hợp một hot key ra sao?
-6. Khi threads vượt số core, có thêm throughput hay chỉ tăng queueing/context switches?
-7. Allocation/memory footprint có tăng không khi contention khiến adder mở rộng?
+1. With **1 writer**, does `AtomicLong` vs `LongAdder` update throughput differ significantly?
+2. With **2/4/8/16 writers updating the same object**, how does throughput scale?
+3. If **80% of operations are writes and 20% are reads**, how does that compare to 100% writes?
+4. How much extra cost does `LongAdder.sum()` incur as internal locations expand?
+5. With **one thousand hot keys** in `ConcurrentHashMap<String,LongAdder>`, how does speed compare to one hot key?
+6. When threads exceed core count, does throughput grow or only queueing and context switches?
+7. Do allocation rate and memory footprint grow when contention expands the adder?
 
-Không bắt đầu bằng kết luận “LongAdder nhanh gấp X lần”; hãy đặt một giả thuyết rồi đo trên workload cụ thể.
+Never start from the conclusion "LongAdder is X times faster"; formulate a hypothesis and measure on the specific workload.
 
-### 13.2. Một skeleton JMH để làm thí nghiệm
+### 13.2. A JMH skeleton for experimentation
 
-Mã dưới đây là **ví dụ riêng cho dự án có JMH**, **không phải class biên dịch chỉ bằng javac thuần JDK**: các annotation `org.openjdk.jmh.annotations` thuộc thư viện JMH và cần annotation processor của JMH. Nó cho thấy cách giữ counter chung **trong một nhóm thread** và đo mỗi loại riêng:
+The code below is a **standalone example for a JMH-enabled project**, **not a class that compiles with plain `javac` and JDK alone**: `org.openjdk.jmh.annotations` annotations belong to the JMH library and require JMH's annotation processor. It shows how to share counters **across a thread group** and measure each type separately:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -637,122 +637,122 @@ public class AccumulatorJmh {
 }
 ~~~
 
-**Ý nghĩa của thiết kế:**
+**Design rationale:**
 
-- `@State(Scope.Group)` khiến nhiều worker trong cùng benchmark group cùng dùng một object counter, thật sự tạo contention trên một key.
-- `@Group("atomicCounter")` và `@Group("stripedCounter")` dùng nhóm khác nhau; không cố tình cho hai phép cập nhật cạnh tranh lẫn nhau trong cùng một phép đo.
-- `@GroupThreads(4)` làm nhóm có bốn thread gọi phương thức tương ứng.
-- `@Setup(Level.Iteration)` tạo counter mới **trước** vòng đo, không reset trong mỗi invocation.
-- `@Warmup`/`@Measurement`/`@Fork` tạo nhiều giai đoạn/fork để giảm phụ thuộc một lần khởi động JIT.
-- `Mode.Throughput` đánh giá **số operations mỗi đơn vị thời gian**, không tự nói p99 latency của từng thao tác.
-- `AtomicLong.incrementAndGet` có kiểu trả long nhưng trong benchmark chỉ dùng side effect lên state; `LongAdder.increment` trả void. Khi cần kết quả value-return, đó là một loại workload khác nên đo riêng.
+- `@State(Scope.Group)` lets all workers in the same benchmark group share one counter object, creating genuine contention on one key.
+- `@Group("atomicCounter")` and `@Group("stripedCounter")` run in separate groups so the two update mechanisms never compete in the same measurement.
+- `@GroupThreads(4)` assigns four threads to call the corresponding benchmark method.
+- `@Setup(Level.Iteration)` creates fresh counters **before** each measurement iteration rather than resetting inside each invocation.
+- `@Warmup`/`@Measurement`/`@Fork` run multiple phases and forks to reduce dependence on a single JIT warmup.
+- `Mode.Throughput` measures **operations per unit time**, without automatically reporting per-operation p99 latency.
+- `AtomicLong.incrementAndGet` returns `long`, though in this benchmark only its side effect on state is exercised; `LongAdder.increment` returns `void`. When the caller actually consumes the returned value, that is a different workload and should be measured separately.
 
-Chạy theo hướng dẫn chính thức từ <https://github.com/openjdk/jmh>: tạo **Maven JMH project** với archetype/dependencies và annotation processing phù hợp, đặt class vào package nguồn benchmark, build bằng Maven rồi chạy benchmark jar. Không chạy đoạn trên bằng `javac AccumulatorJmh.java` khi chưa thêm JMH vào classpath.
+Follow the official instructions at <https://github.com/openjdk/jmh>: generate a **Maven JMH project** with the archetype/dependencies and annotation processing configured, place the class in the benchmark source package, build with Maven, and run the benchmark jar. Do not run `javac AccumulatorJmh.java` without JMH on the classpath.
 
-**Cảnh báo:** một nhóm bốn writer chưa đủ đại diện mọi mức contention. Để so 1, 2, 8, 16 threads, hãy tạo các nhóm thử nghiệm tương ứng hoặc cấu hình JMH theo hướng dẫn group semantics, giữ nguyên workload và report đầy đủ điều kiện.
+**Warning:** one group of four writers does not represent every contention level. To compare 1, 2, 8, and 16 threads, create corresponding test groups or configure JMH per group semantics while keeping the workload constant and reporting all conditions completely.
 
-### 13.3. Đừng dùng correctness test để kết luận tốc độ
+### 13.3. Never use a correctness test to draw speed conclusions
 
-Trong `AccumulatorContentionCorrectnessDemo`, mỗi task đồng thời cập nhật bốn loại counter và một map tần suất; điều đó **có chủ ý** để test đúng đắn, **không phải** benchmark công bằng giữa các cấu trúc. Nếu lấy thời gian chạy toàn chương trình đó để so AtomicLong với LongAdder, bạn đã trộn quá nhiều yếu tố.
+In `AccumulatorContentionCorrectnessDemo`, each task updates four counters and a frequency map in the same loop; that is **intentional** for testing correctness, **not** a fair benchmark across structures. Taking the total runtime of that program to compare `AtomicLong` against `LongAdder` conflates far too many factors.
 
-Một benchmark công bằng phải đo các implementation riêng với state/worker count/operation mix được kiểm soát.
+A fair benchmark measures implementations separately under controlled state, worker count, and operation mix.
 
-## 14. Các cấu hình benchmark quan trọng
+## 14. Key benchmark configurations
 
-| Biến độc lập | Các mức nên thử | Vì sao |
+| Independent variable | Levels to test | Why |
 | --- | --- | --- |
-| Số threads | 1, 2, 4, 8, bằng và lớn hơn số core | Contention và scheduling tăng không tuyến tính |
-| Số counters | Một hot key, ít hot keys, nhiều key phân tán | Ảnh hưởng đến điểm tranh chấp |
-| Read/write ratio | 100% write; 95/5; 50/50 | LongAdder có write/read trade-off |
-| Kiểu phép toán | `increment`, `add(delta)`, `max`, các hàm khác | Chi phí function khác nhau |
-| Cường độ tính toán bao quanh | Chỉ cập nhật; tính toán trước/sau | Trong app thật counter chỉ là một phần chi phí |
-| Kiểu executor/threads | Platform thread; cấu hình khác nếu cần | Scheduling ảnh hưởng throughput |
-| JDK/CPU | Nhiều JDK được hỗ trợ, nhiều kiến trúc CPU | Kết quả benchmark phụ thuộc implementation/hardware |
-| Thời gian warmup | Đủ để JIT/GC ổn định | Tránh đo chủ yếu startup |
-| Kích thước dữ liệu/map | Nhỏ, trung bình, lớn | Ảnh hưởng cache locality và memory |
-| Allocation/GC | Đo và ghi nhận | LongAdder có thể dùng thêm bộ nhớ |
+| Thread count | 1, 2, 4, 8, equal to and above core count | Contention and scheduling scale non-linearly |
+| Counter count | One hot key, few hot keys, many distributed keys | Changes contention point |
+| Read/write ratio | 100% write; 95/5; 50/50 | `LongAdder` has a write/read trade-off |
+| Operation type | `increment`, `add(delta)`, `max`, other functions | Function costs differ |
+| Surrounding compute intensity | Update only; compute before/after | In real apps, counters are only part of the cost |
+| Executor/thread type | Platform threads; other configs if needed | Scheduling impacts throughput |
+| JDK/CPU | Multiple supported JDKs, multiple CPU architectures | Benchmark results depend on implementation and hardware |
+| Warmup duration | Long enough for JIT/GC stabilization | Avoid measuring mostly startup |
+| Data/map size | Small, medium, large | Affects cache locality and memory |
+| Allocation/GC | Measure and record | `LongAdder` can allocate more memory |
 
-Chạy từng phương án đủ lần để đánh giá biến thiên. Báo cáo nên có **JDK vendor/version, CPU model/core count, OS, bộ nhớ, JMH version, flags, số forks, số iteration, threads**, và giá trị mean/score/error theo JMH. Không dùng các kết quả đo từ một laptop bận làm định mức cứng cho production trên một kiến trúc khác.
+Run each configuration enough times to assess variance. Reports should include **JDK vendor/version, CPU model/core count, OS, memory, JMH version, flags, fork count, iteration count, threads**, and JMH mean/score/error values. Never turn measurements from a busy laptop into hard production SLAs on a different architecture.
 
-### 14.1. Throughput khác latency
+### 14.1. Throughput vs. latency
 
-- **Throughput:** số thao tác hoàn tất mỗi giây; thích hợp để đánh giá mức tải lớn.
-- **Latency trung bình:** thời gian một thao tác; có thể bị ảnh hưởng bởi scheduling và GC.
-- **Tail latency:** p95/p99 cần đo ở đúng tầng có queueing và workload thực; throughput microbenchmark không tự trả lời p99 request.
-- **CPU sử dụng:** throughput cao hơn có thể đánh đổi CPU hoặc năng lượng; theo dõi tài nguyên.
-- **Bộ nhớ:** striped counters có thể tăng footprint dưới contention; cần đo thêm nếu có hàng triệu counter.
+- **Throughput:** completed operations per second; suited for evaluating high-load capacity.
+- **Mean latency:** duration of one operation; affected by scheduling and GC.
+- **Tail latency:** p95/p99 must be measured at the layer experiencing queueing and real workloads; throughput microbenchmarks do not answer request p99.
+- **CPU utilization:** higher throughput can trade off CPU or power; monitor resources.
+- **Memory:** striped counters can grow footprint under contention; measure carefully if millions of counters exist.
 
-Kết luận tốt có dạng “ở 8 threads cùng tăng một counter trên JDK/CPU X, LongAdder có throughput cao hơn trong benchmark Y nhưng chi phí đọc `sum` và bộ nhớ tăng”, **không đưa ra số liệu nếu chưa đo**.
+A good conclusion reads like "at 8 threads incrementing one counter on JDK/CPU X, `LongAdder` showed higher throughput in benchmark Y while `sum` read cost and memory footprint increased", **never citing numbers you did not actually measure**.
 
-## 15. Những bẫy benchmark thường gây kết luận sai
+## 15. Common benchmark pitfalls leading to false conclusions
 
-### 15.1. Đo cả việc tạo thread và khởi tạo counter
+### 15.1. Measuring thread creation and counter initialization
 
 ~~~java
 long started = System.nanoTime();
 ExecutorService pool = Executors.newFixedThreadPool(8);
-// ... submit và đợi ...
+// ... submit and wait ...
 long elapsed = System.nanoTime() - started;
 ~~~
 
-Đây là **mã minh họa**, không phải benchmark so riêng `AtomicLong` và `LongAdder`; thời gian chứa cả thread startup, queueing, warmup, code biên và GC. Có thể dùng làm bài đo end-to-end **nếu** đó thực sự là chi phí người dùng quan tâm, nhưng không dùng làm “nanoseconds/op của increment”.
+This is **illustrative code**, not a benchmark comparing `AtomicLong` and `LongAdder` on their own; elapsed time includes thread startup, queueing, warmup, surrounding code, and GC. It can serve as an end-to-end measurement **only if** that is truly the cost users care about, never as "nanoseconds/op of increment".
 
-### 15.2. Đo `adder.sum()` bên trong vòng increment khi so update throughput
+### 15.2. Measuring `adder.sum()` inside the increment loop when comparing update throughput
 
-Nếu test `LongAdder.increment(); LongAdder.sum();` trong mỗi lần lặp nhưng test AtomicLong chỉ gọi `incrementAndGet()`, bạn đã thay đổi thao tác được đo. Hãy so **update với update**, **read với read** và một workload mixed đọc/ghi riêng.
+If one test runs `LongAdder.increment(); LongAdder.sum();` on every iteration while the `AtomicLong` test calls only `incrementAndGet()`, you changed the operation being measured. Compare **update to update**, **read to read**, and a separate mixed read/write workload.
 
-### 15.3. Dùng global mutable state không được cô lập giữa forks
+### 15.3. Unisolated global mutable state across forks
 
-Nếu benchmark nhận trạng thái từ một singleton đã bị run trước cập nhật, số liệu có thể không lặp lại. Dùng `@State` và `@Setup` đúng scope/lifecycle, không reset trong mỗi operation nếu app thật không làm vậy.
+If a benchmark inherits state from a singleton mutated by an earlier run, numbers will not be repeatable. Use `@State` and `@Setup` with proper scope/lifecycle rather than resetting on every operation unless the real app does so.
 
-### 15.4. Nhầm có nhiều thread với cùng chia sẻ một object
+### 15.4. Confusing multiple threads with sharing one object
 
-Trong JMH, `@State(Scope.Thread)` tạo state riêng mỗi thread; nếu mục tiêu contention **trên cùng một counter**, `Scope.Thread` có thể làm mất contention. Dùng `Scope.Group` hoặc `Scope.Benchmark` phù hợp, và xác nhận các worker **thật sự chạm cùng object**.
+In JMH, `@State(Scope.Thread)` creates per-thread state; if your goal is contention **on the same counter**, `Scope.Thread` eliminates contention. Use `Scope.Group` or `Scope.Benchmark` as appropriate and confirm workers **actually touch the same object**.
 
-### 15.5. Kết luận “không có contention” từ một run nhanh
+### 15.5. Concluding "no contention" from one quick run
 
-JIT, GC, CPU affinity, turbo boost và tải nền có thể làm run bất thường. Cần warmup/fork/multiple measurements, xem error bar và quy mô effect, không chỉ nhìn một số duy nhất.
+JIT, GC, CPU affinity, turbo boost, and background load can skew a run. Use warmup/forks/multiple iterations and inspect error bars and effect sizes rather than staring at one number.
 
-### 15.6. Không đo chi phí đọc, reset và vòng đời
+### 15.6. Failing to measure read, reset, and lifecycle costs
 
-Một dịch vụ có thể cập nhật metric nhanh nhưng phải xuất snapshot mỗi 10 ms. Nếu mỗi lần `sum` tốn thêm thời gian và không atomic, hãy tính **giá của yêu cầu đọc**. Nếu cần reset window, phải có quiescent protocol; throughput increment cao không giải quyết correctness của reset.
+A service may update metrics fast yet have to export a snapshot every 10 ms. If each `sum` costs more and is non-atomic, factor in **the cost of the read requirement**. If window resets are needed, you need a quiescent protocol; high increment throughput does not solve reset correctness.
 
-### 15.7. Tối ưu hóa biến mất hoặc thay nghĩa phép đo
+### 15.7. Optimizations eliminating or distorting the measurement
 
-Một benchmark bị JIT tối ưu bỏ work, hoặc dùng kết quả không được tiêu thụ theo cách hợp lệ, có thể cho số liệu phi thực tế. Với JMH, giữ side effect vào state quan sát được, hoặc dùng `Blackhole` khi thích hợp để tiêu thụ kết quả; tránh đo một constant computation không phản ánh production.
+A benchmark whose work is optimized away by JIT, or whose results are not properly consumed, yields unrealistic numbers. In JMH, maintain observable state effects or use `Blackhole` where appropriate to consume results; avoid measuring constant computations that do not reflect production.
 
-### 15.8. So sánh thao tác có ngữ nghĩa khác nhau
+### 15.8. Comparing operations with different semantics
 
-`AtomicLong.getAndIncrement()` vừa **tăng** vừa **trả giá trị trước đó**, cho phép cấp sequence number. `LongAdder.increment()` **chỉ tăng** và không cung cấp số ID riêng. Nếu benchmark chỉ thấy LongAdder nhanh hơn mà thay nó vào nơi cần sequence, đó là **sai chức năng**, dù throughput cao hơn.
+`AtomicLong.getAndIncrement()` both **increments** and **returns the prior value**, enabling sequence-number allocation. `LongAdder.increment()` **only increments** and returns no distinct ID. If a benchmark shows `LongAdder` is faster and you swap it in where a sequence is required, that is **functionally broken**, regardless of higher throughput.
 
-## 16. Kiểm thử reset và windowed metrics
+## 16. Testing resets and windowed metrics
 
-Một số hệ thống muốn mỗi phút xuất số request và reset counter:
+Some systems want to emit per-minute request counts and reset the counter:
 
 ~~~java
 long perMinute = requests.sumThenReset();
 ~~~
 
-Nếu writer vẫn đang tăng, đây là **best-effort** theo hợp đồng, **không phải phân chia chính xác từng request theo minute boundary**.
+If writers continue incrementing, this is **best-effort** per contract, **not exact partitioning of every request along minute boundaries**.
 
-### 16.1. Khi nào best-effort đủ?
+### 16.1. When is best-effort enough?
 
-Ví dụ dashboard có tính chất quan sát, số đếm mỗi phút được dùng để xem xu hướng; sai khác nhỏ lúc rollover có thể chấp nhận theo SLA monitoring. Khi đó `sumThenReset` trong một hệ thống có writer liên tục vẫn cần được mô tả đúng là **racy và không có guarantee exact**, không dùng làm cơ sở tính cước hay phạt.
+For example, observational dashboards where per-minute counts show trends; small discrepancies at rollover are acceptable under monitoring SLAs. Even then, `sumThenReset` under continuous writers must be documented honestly as **racy with no exactness guarantee**, never used for billing or penalties.
 
-### 16.2. Khi nào cần chính xác?
+### 16.2. When is exactness required?
 
-Nếu hệ thống tính tiền dựa theo từng request hoặc chốt hạn mức cứng, cần **một điểm linearization/epoch** rõ ràng. Các cách có thể gồm:
+If a system bills per request or enforces hard caps, a clear **linearization/epoch point** is required. Approaches include:
 
-1. Đóng nhận update của kỳ cũ và **chờ tất cả writer đã submit vào kỳ cũ hoàn thành**.
-2. Sau quiescence, đọc `sumThenReset` của counter cũ, ghi kết quả có audit.
-3. Chuyển writer sang epoch mới theo cơ chế được kiểm chứng là không có update muộn vào epoch cũ.
-4. Nếu không thể quiesce, dùng transactional event log/sequence hoặc mô hình snapshot được điều phối thay vì tự coi `LongAdder` có thể chốt exact.
+1. Stop admitting updates to the old period and **wait for all writers submitted to the old period to finish**.
+2. After quiescence, call `sumThenReset` on the old counter and record auditable results.
+3. Transition writers to the new epoch using a verified mechanism with no late updates landing in the old epoch.
+4. If quiescing is impossible, use a transactional event log/sequence or coordinated snapshot model instead of assuming `LongAdder` can close windows exactly.
 
-**Cẩn thận `AtomicReference<LongAdder>`:** chỉ swap reference bằng CAS chưa đủ nếu một worker đã đọc reference cũ rồi bị pause; sau swap nó có thể tiếp tục update adder cũ đã chốt. Cần phối hợp inflight writers/epoch handoff.
+**Watch out with `AtomicReference<LongAdder>`:** swapping the reference via CAS alone is insufficient if a worker already read the old reference and got paused; after the swap it can keep updating the already-finalized old adder. Coordinate in-flight writers / epoch handoff.
 
-### 16.3. Test reset đúng cách
+### 16.3. Testing reset properly
 
-Sau khi đợi `Future.get` toàn bộ writer, assert:
+After awaiting `Future.get` on all writers, assert:
 
 ~~~java
 long period = adder.sumThenReset();
@@ -762,11 +762,11 @@ if (period != expected || adder.sum() != 0) {
 }
 ~~~
 
-Đây là **mã minh họa**, `adder/expected` được tạo trước. Nếu writer khác vẫn đang ghi, phép assert không còn được bảo đảm. Test phải mô tả rõ cửa sổ **không update**.
+This is **illustrative code**, assuming `adder`/`expected` were prepared beforehand. If other writers continue writing, the assertion is no longer guaranteed. Tests must explicitly establish a **no-update** window.
 
-## 17. Frequency map: thêm một lớp contention trên khóa
+## 17. Frequency map: adding a per-key contention layer
 
-Javadoc `LongAdder` đưa ví dụ hiện hành để tạo frequency map:
+The `LongAdder` Javadoc provides a current example for building a frequency map:
 
 ~~~java
 ConcurrentHashMap<String, LongAdder> frequencies =
@@ -777,185 +777,185 @@ frequencies
     .increment();
 ~~~
 
-`computeIfAbsent` cho phép tạo value cho key nếu chưa có theo thao tác nguyên tử của map. Sau đó `increment` là thao tác của adder được lưu dưới key.
+`computeIfAbsent` atomically creates the key's value if missing per the map's contract. Then `increment` operates on the adder stored under that key.
 
-### 17.1. Test đúng khi nhiều thread cùng đếm một key
+### 17.1. Testing properly when multiple threads count the same key
 
-- Không xóa thay value của key giữa lúc worker vẫn giữ reference adder nếu yêu cầu cuối kỳ bao gồm tất cả lượt.
-- Sau khi tất cả worker đã dừng, dùng `frequencies.get("error").sum()` để so số lượt đã tăng.
-- Không khẳng định `sum` giữa chừng là snapshot exact của mọi update.
-- Nếu tạo các key khác nhau, kiểm tra từng key và tổng toàn bộ sau quiescence.
-- Nếu cần atomic “update map và snapshot toàn map”, `ConcurrentHashMap` cùng adder không cung cấp transaction nhiều key.
+- Do not remove or replace a key's value while workers still hold a reference to its adder if end-of-period totals must include all increments.
+- Once all workers stop, use `frequencies.get("error").sum()` to verify the increment count.
+- Do not assert intermediate `sum` calls as an exact snapshot of all updates.
+- When creating distinct keys, verify each key and the overall sum after quiescence.
+- If atomic "update map and snapshot whole map" is required, `ConcurrentHashMap` plus adders does not provide multi-key transactions.
 
-### 17.2. Khi key thay đổi hoặc bị remove
+### 17.2. When keys change or get removed
 
-Một worker có thể lấy reference adder, writer khác xóa mapping, worker cũ vẫn `increment` reference không còn nằm trong map. Khi đó một lượt cập nhật có thể không xuất hiện trong các lần đọc map sau. Nếu nghiệp vụ cần accounting exact, không được xóa/swap value trong khi còn writer tới reference cũ mà không có cơ chế handoff.
+A worker can grab an adder reference, another writer removes the mapping, and the old worker still calls `increment` on a reference no longer in the map. That update may vanish from later map reads. If business logic needs exact accounting, never remove/swap values while writers still hold old references without a handoff mechanism.
 
-Frequency map là mẫu rất hữu ích cho **metrics**, nhưng không đồng nghĩa hệ thống event accounting bền vững qua crash hoặc phân tán qua nhiều JVM.
+Frequency maps are a great pattern for **metrics**, yet do not equate to a crash-durable or multi-JVM distributed event accounting system.
 
-## 18. Từ stress test đến jcstress: dùng công cụ đúng câu hỏi
+## 18. From stress tests to jcstress: using the right tool for the question
 
-Một vòng tạo 8 thread và cập nhật 80.000 lần có thể phát hiện lost update trong code tự viết, nhưng không đủ để “chứng minh” mọi tương tác memory model. **jcstress** của OpenJDK là công cụ để nghiên cứu tính đúng của concurrency trên JVM, thư viện và hardware, bằng cách chạy nhiều tác nhân với shared state và **thu thập outcome**.
+A loop spawning 8 threads and performing 80,000 updates can catch a lost update in custom code, yet cannot "prove" every memory-model interaction. OpenJDK's **jcstress** is the tool for investigating concurrency correctness across the JVM, libraries, and hardware by running multiple actors against shared state and **collecting observed outcomes**.
 
-### 18.1. Một outcome model minh họa
+### 18.1. An illustrative outcome model
 
-Giả sử hai actor đều chạy `counter++` trên biến không đồng bộ và arbiter đọc kết quả. Tùy memory model và cách thiết kế test, có thể quan sát một giá trị thấp hơn mong đợi. Khi thay bằng `AtomicLong.incrementAndGet`, nếu mỗi actor tăng một lần và arbiter đọc sau khi cả hai actor hoàn thành, trạng thái cuối mong đợi là 2. Nhưng để dùng jcstress đúng, phải khai báo actors, arbiter, state và outcomes theo API của dự án jcstress, không tự biến ví dụ pseudo này thành một test đã được harness xác nhận.
+Suppose two actors both execute `counter++` on an unsynchronized variable and an arbiter reads the result. Depending on the memory model and test setup, a value lower than expected can be observed. When replaced with `AtomicLong.incrementAndGet`, if each actor increments once and the arbiter reads after both actors finish, the expected final state is 2. However, to use `jcstress` properly, actors, arbiters, state, and outcomes must be declared via the `jcstress` API—do not turn this pseudo-illustration into a claim of a harness-verified test.
 
-### 18.2. Khi nào nên dùng jcstress?
+### 18.2. When should you use jcstress?
 
-- Kiểm tra custom CAS loop, cache publication, double-checked locking hoặc concurrent state machine.
-- Nghiên cứu các kết quả hợp lệ của racy code.
-- Đối chiếu những điều chắc chắn/không chắc chắn theo Java Memory Model.
-- Phát hiện lỗi trong một accumulator hoặc utility tự viết, thay vì kiểm tra lại từng implementation chuẩn đã có hợp đồng.
+- Checking custom CAS loops, cache publication, double-checked locking, or concurrent state machines.
+- Exploring legal outcomes of racy code.
+- Verifying what is guaranteed vs. unguaranteed under the Java Memory Model.
+- Detecting bugs in a custom accumulator or utility, rather than re-testing standard JDK implementations that already have published contracts.
 
-Xem dự án chính thức <https://github.com/openjdk/jcstress> và các samples. Đừng gọi một bài test JUnit đơn lẻ là “jcstress” nếu nó không dùng harness đó. **JMH đo tốc độ; jcstress khám phá các outcome concurrency; unit test xác minh chức năng**, ba công cụ bổ sung lẫn nhau.
+See the official project <https://github.com/openjdk/jcstress> and its samples. Never call a plain JUnit test "`jcstress`" unless it actually uses that harness. **JMH measures speed; jcstress explores concurrency outcomes; unit tests verify functionality**—the three tools complement one another.
 
-### 18.3. Test performance không thay thế test correctness
+### 18.3. Performance tests never replace correctness tests
 
-Một implementation racy có thể nhanh hơn rất nhiều vì **làm thiếu việc** (lost updates). Trước khi so throughput, xác minh rằng các implementation thực hiện đúng **cùng số cập nhật theo cùng semantics**. Đừng xếp hạng một bộ đếm sai lên đầu chỉ vì nó đạt ops/s lớn.
+A racy implementation can appear dramatically faster because **it does less work** (lost updates). Before comparing throughput, verify that all implementations perform the **exact same number of updates under the same semantics**. Never rank a broken counter first merely because it reports high ops/s.
 
-## 19. Lựa chọn cấu trúc theo yêu cầu nghiệp vụ
+## 19. Choosing the structure by business requirement
 
-| Nhu cầu | Lựa chọn cân nhắc | Vì sao |
+| Requirement | Option to consider | Why |
 | --- | --- | --- |
-| Số thứ tự tăng duy nhất trong một process | `AtomicLong.getAndIncrement()` | Trả được giá trị cũ atomically |
-| Bộ đếm request toàn cục để dashboard | `LongAdder.increment()` | Được tối ưu cho nhiều cập nhật và đọc ít; đọc best-effort under writes |
-| Bộ đếm số request theo endpoint | `ConcurrentHashMap<String,LongAdder>` | Phân tán thêm theo key |
-| Max latency đã quan sát (số nguyên) | `LongAccumulator(Long::max, Long.MIN_VALUE)` | Function max phù hợp luật kết hợp |
-| Tổng số thực dùng cho giám sát | `DoubleAdder` | Chấp nhận rounding/không snapshot |
-| Tổng tiền cần đối soát tuyệt đối chính xác | Thiết kế decimal/transaction/ledger phù hợp | Không đánh đổi tính đúng chỉ để tăng throughput |
-| Thông lượng update cao và cần chốt số đúng theo phút | Counter + epoch/quiescence protocol hoặc event log | `sumThenReset` không atomic dưới writes |
-| Tính tổng của nhiều key cần một snapshot T | Cơ chế snapshot/transaction nhiều bản ghi | Atomic theo một counter không tạo transaction nhiều key |
-| Cập nhật bằng function có side effect | Tách side effect khỏi hàm accumulator | Function có thể được áp dụng lại khi tranh chấp |
+| Monotonic unique sequence number in one process | `AtomicLong.getAndIncrement()` | Atomically returns prior value |
+| Global request counter for dashboards | `LongAdder.increment()` | Optimized for many updates, few reads; best-effort reads amid writes |
+| Per-endpoint request counter | `ConcurrentHashMap<String,LongAdder>` | Further spreads contention per key |
+| Observed max latency (integer) | `LongAccumulator(Long::max, Long.MIN_VALUE)` | `max` satisfies associativity rules |
+| Floating-point sum for monitoring | `DoubleAdder` | Rounding/non-snapshot acceptable |
+| Monetary sum needing exact reconciliation | Appropriate decimal/transaction/ledger design | Never trade correctness for throughput |
+| High update throughput with exact per-minute cutoffs | Counter + epoch/quiescence protocol or event log | `sumThenReset` is not atomic under writes |
+| Summing across multiple keys at one snapshot T | Multi-record snapshot/transaction mechanism | Single-counter atomicity does not span keys |
+| Updating with a side-effecting function | Move side effects out of accumulator function | Function can be reapplied under contention |
 
-**Không có “bộ đếm tốt nhất” cho mọi trường hợp.** Điều đúng nhất là lớp có **ngữ nghĩa đáp ứng SLA và invariant**, sau đó mới dùng JMH đo xem lựa chọn nào đạt hiệu năng mục tiêu.
+**There is no "best counter" for every scenario.** The right choice is the class whose **semantics satisfy your SLAs and invariants**, followed by JMH measurements to verify whether it meets performance targets.
 
-## 20. Danh sách lỗi phổ biến
+## 20. List of common mistakes
 
-### Lỗi 1 — Dùng `LongAdder.sum()` làm CAS
+### Mistake 1 — Using `LongAdder.sum()` as CAS
 
-`LongAdder` không cung cấp `compareAndSet`/`getAndIncrement`. Nếu cần một giá trị atomic để quyết định vượt hạn mức đúng từng giao dịch, chọn thiết kế có primitive phù hợp.
+`LongAdder` provides neither `compareAndSet` nor `getAndIncrement`. If an atomic value is needed to enforce exact per-transaction limits, choose a design with the right primitive.
 
-### Lỗi 2 — So sum giữa chừng với tổng số lượt đã submit
+### Mistake 2 — Comparing mid-flight `sum` against submitted task count
 
-Task đã được submit không có nghĩa nó đã chạy; `sum` cũng không tạo atomic snapshot dưới concurrent updates. Chỉ so số tổng sau quiescence, hoặc dùng hệ đồng bộ riêng.
+Submitted tasks have not necessarily executed; `sum` is also not an atomic snapshot under concurrent updates. Compare totals only after quiescence, or use a separate synchronization mechanism.
 
-### Lỗi 3 — Quên lỗi từ worker
+### Mistake 3 — Swallowing worker exceptions
 
-`ExecutorService.submit` trả future có thể chứa exception; không gọi `Future.get` sẽ khiến test bỏ sót lỗi. Kết quả count thấp chưa chắc do LongAdder, có thể vì task thất bại.
+`ExecutorService.submit` returns a `Future` that may hold an exception; failing to call `Future.get` hides errors. A low count may come from failed tasks rather than `LongAdder`.
 
-### Lỗi 4 — Dùng sleep làm barrier
+### Mistake 4 — Using sleep as a barrier
 
-`Thread.sleep` không chứng minh task bắt đầu/xong. Dùng `CountDownLatch`, `Future.get`, `Phaser`, hoặc join tùy trường hợp.
+`Thread.sleep` proves neither task start nor completion. Use `CountDownLatch`, `Future.get`, `Phaser`, or `join` as appropriate.
 
-### Lỗi 5 — Reset khi vẫn có writer
+### Mistake 5 — Resetting while writers remain active
 
-`sumThenReset/getThenReset` không phân chia exact window khi writer cập nhật đồng thời. Cần quiescence hoặc epoch handoff.
+`sumThenReset`/`getThenReset` do not partition exact windows while writers update concurrently. Use quiescence or epoch handoffs.
 
-### Lỗi 6 — Chọn identity sai cho max/min
+### Mistake 6 — Wrong identity for max/min
 
-`LongAccumulator(Long::max,0L)` sai nếu mọi input có thể âm. Dùng `Long.MIN_VALUE` cho max và `Long.MAX_VALUE` cho min khi miền là toàn bộ long.
+`LongAccumulator(Long::max,0L)` fails if all inputs can be negative. Use `Long.MIN_VALUE` for `max` and `Long.MAX_VALUE` for `min` across the full `long` range.
 
-### Lỗi 7 — Dùng phép không giao hoán/kết hợp
+### Mistake 7 — Using non-commutative/non-associative operations
 
-Phép trừ hoặc function phụ thuộc thứ tự không phù hợp mô hình phân mảnh. Chọn function phù hợp và side-effect-free.
+Subtraction or order-dependent functions fail under striped accumulation. Pick valid, side-effect-free functions.
 
-### Lỗi 8 — Function side effect trong CAS/accumulate
+### Mistake 8 — Side-effecting functions in CAS/accumulate
 
-Function có thể được gọi lại; không ghi tiền, gửi message hay increment một counter bên ngoài từ bên trong callback function nếu dựa vào “đúng một lần”.
+Functions may be re-invoked; never charge money, send messages, or increment an external counter inside the callback relying on "exactly once".
 
-### Lỗi 9 — Nhầm `LongAdder` với nguyên tử một giá trị khi đọc
+### Mistake 9 — Mistaking `LongAdder` for single-value read atomicity
 
-Adder bảo đảm các cập nhật phù hợp và tổng chính xác khi không có concurrent writers; `sum` giữa chừng **không có atomic snapshot**.
+Adders guarantee proper updates and exact sums without concurrent writers; mid-flight `sum` **is not an atomic snapshot**.
 
-### Lỗi 10 — So benchmark thiếu warmup/forks
+### Mistake 10 — Comparing benchmarks without warmup/forks
 
-JIT, GC, CPU scaling có thể khiến số đo nhiễu; dùng JMH và report đầy đủ môi trường.
+JIT, GC, and CPU scaling make single runs noisy; use JMH and report full environment details.
 
-### Lỗi 11 — Đo trạng thái thread-local thay vì shared contention
+### Mistake 11 — Measuring thread-local state instead of shared contention
 
-`@State(Scope.Thread)` có thể làm mỗi worker có counter riêng. Nếu cần đo tranh chấp một counter, dùng shared state `Scope.Group`/`Scope.Benchmark`.
+`@State(Scope.Thread)` gives every worker its own counter. To measure contention on one counter, use shared `Scope.Group`/`Scope.Benchmark`.
 
-### Lỗi 12 — Lấy đo thời gian cả program làm latency increment
+### Mistake 12 — Treating whole-program timing as increment latency
 
-Thread startup, allocation, scheduler, logging làm nhiễu. Tách correctness test và microbenchmark, không in console trong hot loop.
+Thread startup, allocations, scheduling, and logging add noise. Separate correctness tests from microbenchmarks, and never print to console in hot loops.
 
-### Lỗi 13 — Bỏ qua chi phí `sum` và bộ nhớ
+### Mistake 13 — Ignoring `sum` cost and memory footprint
 
-LongAdder có thể tăng throughput cập nhật nhưng tổng hợp để đọc thường tốn hơn; các cell nội bộ tiêu thụ thêm bộ nhớ. Đo workload thực gồm số lần đọc.
+`LongAdder` can raise update throughput while making reads slower and consuming extra memory for internal cells. Measure realistic workloads including read frequency.
 
-### Lỗi 14 — So mỗi benchmark với một hành động khác nhau
+### Mistake 14 — Comparing benchmarks of operations with different semantics
 
-AtomicLong trả sequence, LongAdder chỉ update. Nếu bài toán cần sequence, throughput LongAdder không phải so sánh cùng chức năng.
+`AtomicLong` returns sequences; `LongAdder` only updates. If sequences are needed, `LongAdder` throughput is not an apples-to-apples comparison.
 
-### Lỗi 15 — Không tính overflow
+### Mistake 15 — Ignoring overflow
 
-Các loại long accumulator không tự đảm bảo không tràn. Test ranh giới và dùng kiểu/chiến lược phù hợp nếu số liệu có giới hạn tài chính hoặc dài hạn.
+`long` accumulators do not prevent wraparound automatically. Test boundaries and use wider types/strategies for long-lived or financial figures.
 
-### Lỗi 16 — So `DoubleAdder` bằng `==` tuyệt đối
+### Mistake 16 — Comparing `DoubleAdder` with strict `==`
 
-Thứ tự cộng floating point khác nhau có thể làm rounding khác. Dùng sai số theo miền, và tránh double cho các phép toán đòi decimal exact.
+Different floating-point addition orders change rounding. Use domain-appropriate tolerance, and avoid `double` when exact decimals are required.
 
-### Lỗi 17 — Chỉ báo throughput, không báo error bar
+### Mistake 17 — Reporting throughput without error bars
 
-Một số trung bình thiếu điều kiện môi trường và biến thiên không đủ tin cậy. Báo score/error/forks/threads/JDK/CPU và workload.
+Averages without environment conditions and variance are untrustworthy. Report score, error, forks, threads, JDK, CPU, and workload.
 
-### Lỗi 18 — Tuyên bố một kết quả benchmark áp dụng mọi JVM
+### Mistake 18 — Claiming one benchmark applies to all JVMs
 
-JDK/CPU/cache topology và data distribution ảnh hưởng mạnh. Đo lại tại môi trường, phiên bản và tải mục tiêu.
+JDK/CPU/cache topology and data distribution strongly influence results. Re-measure on the target environment, version, and load.
 
-### Lỗi 19 — Xóa `LongAdder` khỏi frequency map trong lúc writer còn giữ reference
+### Mistake 19 — Removing `LongAdder` from a frequency map while writers still hold references
 
-Worker có thể tăng một adder đã bị remove/swap, làm cập nhật không xuất hiện trong map mới. Cần policy quản lý vòng đời key và inflight updates.
+Workers can increment a removed/swapped adder, causing updates to vanish from the new map. Define key-lifecycle and in-flight update policies.
 
-### Lỗi 20 — Dùng `LongAdder` để bảo đảm chính xác tài chính nhiều JVM
+### Mistake 20 — Using `LongAdder` for multi-JVM financial accuracy
 
-Đó là một cấu trúc trong bộ nhớ JVM, không phải distributed transaction/ledger. Nếu một service crash, trạng thái chưa persist có thể mất.
+It is an in-heap JVM structure, not a distributed transaction/ledger. If a service crashes, unpersisted state is lost.
 
-## 21. Checklist kiểm thử đúng đắn
+## 21. Correctness testing checklist
 
-- [ ] Đã xác định hợp đồng từng lớp: AtomicLong vs LongAdder vs LongAccumulator?
-- [ ] Đã test input 0, số âm, identity và ranh giới khi dùng LongAccumulator?
-- [ ] Hàm accumulator có associative/commutative và side-effect-free phù hợp không?
-- [ ] Mọi worker có thực sự dùng **cùng object** khi test contention không?
-- [ ] Có barrier start giúp tạo contention nhưng không deadlock executor nhỏ không?
-- [ ] Có chờ **tất cả** Future.get và không nuốt exception trước assert không?
-- [ ] Có tính expected độc lập từ số worker × số update, không tính từ một shared racy counter không?
-- [ ] Có chỉ assert `sum/get` chính xác **sau quiescence** không?
-- [ ] Có tránh bắt `sum` trong lúc update làm snapshot exact không?
-- [ ] Có kiểm tra quy tắc `sumThenReset/getThenReset` chỉ trong cửa sổ không writer không?
-- [ ] Có kiểm tra CAS/sequence number nếu business cần atomic value cho từng lời gọi không?
-- [ ] Có kiểm tra input không tràn long/decimal sai số double không?
-- [ ] Có kiểm tra map frequency không thay mapping trong khi worker còn giữ reference không?
-- [ ] Có stress nhiều tổ hợp worker, key distribution và lặp lại, nhưng không biến stress pass thành bằng chứng hình thức không?
+- [ ] Distinguished contracts across classes: `AtomicLong` vs `LongAdder` vs `LongAccumulator`?
+- [ ] Tested `0`, negative numbers, identity, and boundaries when using `LongAccumulator`?
+- [ ] Verified the accumulator function is appropriately associative/commutative and side-effect-free?
+- [ ] Confirmed all workers actually touch **the exact same object** when testing contention?
+- [ ] Used a start barrier to encourage contention without deadlocking small executors?
+- [ ] Awaited **all** `Future.get` calls and avoided swallowing exceptions before asserting?
+- [ ] Computed expected counts independently from worker count × update count rather than a shared racy counter?
+- [ ] Asserted exact `sum`/`get` equality **only after quiescence**?
+- [ ] Avoided demanding mid-flight `sum` to behave like an exact snapshot?
+- [ ] Verified `sumThenReset`/`getThenReset` only inside writer-free windows?
+- [ ] Tested CAS/sequence numbers if business logic needs per-call atomic values?
+- [ ] Tested against `long` overflow and `double` precision issues?
+- [ ] Verified frequency maps never swap mappings while workers hold old references?
+- [ ] Stress-tested across varied worker counts, key distributions, and repetitions without treating passing stress tests as formal proof?
 
-## 22. Checklist benchmark hiệu năng và quyết định thiết kế
+## 22. Performance benchmarking and design checklist
 
-- [ ] Chọn metric cụ thể: update throughput, read latency, tail latency, memory hay end-to-end request latency?
-- [ ] Benchmark đúng cùng phép tính và số cập nhật?
-- [ ] Tách một hot counter với nhiều counters phân tán?
-- [ ] Đã thử 1/2/4/8/... writers và đối chiếu số core?
-- [ ] State của benchmark có thật sự shared đúng scope giữa các worker?
-- [ ] Có warmup, nhiều forks, measurement iterations và dùng JMH đúng cách?
-- [ ] Có tránh startup/thread scheduling/console output trong hot path không?
-- [ ] Có xem tác động của GC, JIT, CPU contention và thermal/power state không?
-- [ ] Có đo trường hợp có read `sum` cùng write, không chỉ 100% increment?
-- [ ] Có xem memory footprint khi nhiều adder tồn tại hoặc khi contention cao?
-- [ ] Có lưu lại JDK, JMH, OS, CPU, flags, thread count và sai số kết quả?
-- [ ] Có tránh tuyên bố “LongAdder luôn nhanh hơn AtomicLong” không?
-- [ ] Có đối chiếu kết quả correctness trước khi dùng kết luận benchmark?
-- [ ] Có xác định nghiệp vụ thật sự cần số liệu atomic hay chỉ metric best-effort không?
-- [ ] Khi số liệu cần bền vững/đa JVM, đã có event log, persistence hoặc transaction thay vì chỉ adder trong heap chưa?
+- [ ] Chosen specific metrics: update throughput, read latency, tail latency, memory, or end-to-end request latency?
+- [ ] Benchmarked the exact same operation and update volume?
+- [ ] Separated a single hot counter from distributed counters?
+- [ ] Tested 1/2/4/8/... writers relative to core count?
+- [ ] Confirmed benchmark state is truly shared at the right scope across workers?
+- [ ] Used warmup, multiple forks, measurement iterations, and proper JMH setup?
+- [ ] Kept thread startup, scheduling, and console output out of the hot path?
+- [ ] Accounted for GC, JIT, CPU contention, and thermal/power states?
+- [ ] Measured mixed workloads with `sum` reads alongside writes, not just 100% increments?
+- [ ] Inspected memory footprint when many adders exist or under high contention?
+- [ ] Recorded JDK, JMH, OS, CPU, flags, thread count, and error margins?
+- [ ] Avoided claiming "`LongAdder` is always faster than `AtomicLong`"?
+- [ ] Verified correctness before acting on benchmark conclusions?
+- [ ] Determined whether business logic genuinely needs atomic figures or best-effort metrics?
+- [ ] Where durability or multi-JVM consistency is required, used event logs, persistence, or transactions rather than heap-only adders?
 
-**Kết luận:** `AtomicLong` phù hợp khi cần cập nhật/đọc **một giá trị nguyên tử** và thao tác CAS/sequence. `LongAdder` và `LongAccumulator` thường giúp giảm tranh chấp ghi khi nhiều thread, nhưng `sum/get` khi concurrent writes **không phải snapshot atomic**; `reset/sumThenReset/getThenReset` phải được dùng với chính sách quiescence nếu cần độ chính xác cuối kỳ. Kiểm thử cần assert **sau khi các writer hoàn tất**, dùng dữ liệu/identity/hàm kết hợp đúng, rồi đo throughput bằng JMH trên workload thực. **Tính đúng đắn là điều kiện để một kết quả hiệu năng có ý nghĩa**, không phải thứ có thể đánh đổi bằng một biểu đồ ops/s đẹp.
+**Conclusion:** `AtomicLong` is suitable when updating/reading **a single atomic value** and performing CAS/sequence operations. `LongAdder` and `LongAccumulator` often reduce write contention across many threads, yet `sum`/`get` under concurrent writes **are not atomic snapshots**; `reset`/`sumThenReset`/`getThenReset` must be paired with quiescence when end-of-period accuracy matters. Tests must assert **after writers complete**, use valid data/identities/combining functions, and then measure throughput with JMH on realistic workloads. **Correctness is a prerequisite for any performance number to be meaningful**, never something to trade away for a prettier ops/s chart.
 
-## Tài liệu chính thức và chuyên dụng
+## Official and specialized documentation
 
-- [Oracle Java SE 26 — LongAdder: contention, sum không snapshot và reset](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html)
+- [Oracle Java SE 26 — LongAdder: contention, non-snapshot sum, and reset](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html)
 - [Oracle Java SE 26 — LongAccumulator: identity, associativity/commutativity, side-effect-free, get/getThenReset](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAccumulator.html)
 - [Oracle Java SE 26 — AtomicLong: CAS, updateAndGet, getAndIncrement](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicLong.html)
-- [Oracle Java SE 26 — DoubleAdder: sai số do thứ tự tích lũy và sum không atomic](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/DoubleAdder.html)
-- [Oracle Java SE 26 — ConcurrentHashMap: frequency map với LongAdder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
-- [Oracle Java SE 26 — Future: memory consistency effects và get](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html)
-- [OpenJDK JMH — công cụ benchmark Java chính thức, archetype và samples](https://github.com/openjdk/jmh)
-- [OpenJDK jcstress — harness nghiên cứu correctness concurrency và outcomes](https://github.com/openjdk/jcstress)
+- [Oracle Java SE 26 — DoubleAdder: accumulation-order rounding and non-atomic sum](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/DoubleAdder.html)
+- [Oracle Java SE 26 — ConcurrentHashMap: frequency map with LongAdder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)
+- [Oracle Java SE 26 — Future: memory consistency effects and get](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html)
+- [OpenJDK JMH — official Java benchmarking tool, archetypes, and samples](https://github.com/openjdk/jmh)
+- [OpenJDK jcstress — concurrency correctness and outcome exploration harness](https://github.com/openjdk/jcstress)

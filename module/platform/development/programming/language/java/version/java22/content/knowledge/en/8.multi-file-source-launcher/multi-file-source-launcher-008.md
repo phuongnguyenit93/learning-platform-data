@@ -1,52 +1,52 @@
-# Chẩn đoán lỗi thiếu nguồn, sai package, không tìm thấy lớp và lỗi biên dịch
+# Diagnosing Missing Sources, Wrong Packages, Class-Not-Found, and Compilation Errors
 
-## Mục tiêu
+## Objectives
 
-Từ JDK 22, lệnh `java` có thể khởi chạy chương trình gồm nhiều file nguồn Java mà không cần biên dịch thủ công từng file trước. Tính năng này được giới thiệu bởi JEP 458 – Launch Multi-File Source-Code Programs và là tính năng chính thức từ JDK 22.
+Starting in JDK 22, the `java` command can launch a program consisting of multiple Java source files without manually compiling each file beforehand. This feature was introduced by JEP 458 – Launch Multi-File Source-Code Programs and is an official feature as of JDK 22.
 
-Khi chạy ở source-file mode, launcher biên dịch file nguồn được chỉ định cùng những file nguồn khác mà chương trình cần, sau đó nạp các class đã biên dịch trong bộ nhớ và gọi entry point. Cơ chế này thuận tiện cho ví dụ, công cụ nhỏ và chương trình thử nghiệm. Khi có lỗi, cần xác định lỗi xảy ra ở bước tìm file nguồn, biên dịch, nạp class hay thực thi.
+When running in source-file mode, the launcher compiles the specified source file along with other source files needed by the program, then loads the compiled classes in memory and invokes the entry point. This mechanism is convenient for examples, small tools, and experimental programs. When an error occurs, you need to identify whether the failure happened during source file lookup, compilation, class loading, or execution.
 
-Bài học tập trung vào bốn nhóm sự cố:
+This lesson focuses on four groups of issues:
 
-- Không tìm thấy file nguồn được chỉ định hoặc file nguồn phụ thuộc.
-- Đường dẫn thư mục không khớp với khai báo package.
-- Không tìm thấy class hoặc thư viện ở thời điểm chạy.
-- Lỗi biên dịch trong một hoặc nhiều file nguồn.
+- Cannot find the specified source file or a dependent source file.
+- Directory paths do not match package declarations.
+- Class or library not found at runtime.
+- Compilation errors in one or more source files.
 
-Các quy tắc source-file mode được hoàn thiện từ JDK 22 và vẫn áp dụng trên JDK hiện đại. Tài liệu hiện hành dùng trong bài là Java SE 27. Không cần bật preview cho tính năng chạy nguồn nhiều file.
+Source-file mode rules were finalized in JDK 22 and still apply on modern JDKs. The current documentation used in this lesson is Java SE 27. Enabling preview is not required for the multi-file source launch feature.
 
-Tại thời điểm biên soạn (25/11/2026), JDK 27 là feature release mới nhất và đã GA ngày 15/09/2026; JDK 25 là bản LTS mới nhất. Vì vậy, các hướng dẫn hiện hành trong bài được đối chiếu với launcher và compiler của Java SE 27.
+At the time of writing (November 25, 2026), JDK 27 is the latest feature release and reached GA on September 15, 2026; JDK 25 is the latest LTS release. Accordingly, current guidance in this lesson is aligned with the Java SE 27 launcher and compiler.
 
-## Trước tiên, phân biệt source-file mode và class mode
+## First, Distinguish Source-File Mode from Class Mode
 
-Hai lệnh sau có ý nghĩa khác nhau:
+The following two commands have different meanings:
 
 ~~~bash
-# Source-file mode: truyền đường dẫn tới file .java
+# Source-file mode: pass the path to a .java file
 java src/app/Main.java
 
-# Class mode: truyền tên đầy đủ của class đã biên dịch
+# Class mode: pass the fully qualified name of a compiled class
 java -cp out app.Main
 ~~~
 
-Ở source-file mode, launcher biên dịch mã nguồn vào bộ nhớ rồi chạy class đầu tiên được khai báo trong file nguồn được chỉ định. Ở class mode, launcher tìm file `.class` đã biên dịch theo tên class và classpath/module path.
+In source-file mode, the launcher compiles the source code into memory and then runs the first class declared in the specified source file. In class mode, the launcher looks for the compiled `.class` file by class name and classpath/module path.
 
-File nguồn được chỉ định cần có một hoặc nhiều top-level class; class đầu tiên là class được launcher chọn để chạy và phải có entry point `main` hợp lệ. Để tương thích rộng giữa các phiên bản, ví dụ trong bài dùng dạng `public static void main(String[] args)`.
+The specified source file needs to contain one or more top-level classes; the first class is the one selected by the launcher to run and must have a valid `main` entry point. For broad compatibility across versions, examples in this lesson use the `public static void main(String[] args)` form.
 
-Nếu vô tình chạy `java app.Main` trong khi chưa có `app/Main.class` trên classpath, lỗi thường liên quan đến việc không tìm thấy main class. Đó không phải là lỗi tìm file nguồn phụ thuộc. Hãy kiểm tra lệnh đang dùng có truyền đường dẫn `.java` hay tên class.
+If you accidentally run `java app.Main` when `app/Main.class` is not yet on the classpath, the error usually involves failing to find the main class. That is not a dependent source file lookup error. Check whether the command being used passes a `.java` path or a class name.
 
-Có thể kiểm tra JDK đang được dùng:
+You can check which JDK is being used:
 
 ~~~bash
 java --version
 javac --version
 ~~~
 
-Đảm bảo `java` và `javac` thuộc JDK mong muốn. Nếu hai lệnh trỏ tới các bản JDK khác nhau, kết quả biên dịch và chạy có thể không như dự kiến.
+Make sure `java` and `javac` belong to the intended JDK. If the two commands point to different JDK installations, compilation and execution results may not match expectations.
 
-## Cấu trúc thư mục mẫu
+## Sample Directory Structure
 
-Ví dụ có ba file nguồn thuộc ba package:
+The example has three source files belonging to three packages:
 
 ~~~text
 project/
@@ -98,46 +98,46 @@ public record Order(long id, String customer) {
 }
 ~~~
 
-Chạy lệnh từ thư mục `project`:
+Run the command from the `project` directory:
 
 ~~~bash
 java src/app/Main.java
 ~~~
 
-Launcher xác định package của class được chạy là `app`, từ đó suy ra source root là `src`. Các file nguồn phụ thuộc được tìm theo package bên dưới source root:
+The launcher determines the package of the launched class to be `app`, from which it infers the source root is `src`. Dependent source files are looked up by package beneath the source root:
 
 - `app.Main` → `src/app/Main.java`
 - `service.OrderService` → `src/service/OrderService.java`
 - `model.Order` → `src/model/Order.java`
 
-Launcher có thể tự tìm và biên dịch các file nguồn cần thiết trong source tree này. Không cần liệt kê từng file phụ thuộc trong lệnh `java`.
+The launcher can automatically locate and compile the required source files in this source tree. There is no need to list each dependent file in the `java` command.
 
-## Cách phân loại lỗi trước khi sửa
+## How to Classify Errors Before Fixing Them
 
-Hãy xác định chương trình dừng ở giai đoạn nào:
+Determine which stage the program stopped at:
 
-| Dấu hiệu | Giai đoạn | Nơi cần kiểm tra |
+| Symptom | Stage | Where to Check |
 |---|---|---|
-| Không mở được file `.java` hoặc lệnh báo không tìm thấy main class | Chọn file nguồn / chọn chế độ chạy | Đường dẫn, thư mục hiện tại, phần mở rộng và cú pháp lệnh |
-| `package ... does not exist`, `cannot find symbol`, `bad source file` | Biên dịch | Source root, package, tên file, file phụ thuộc và classpath |
-| `ClassNotFoundException`, `NoClassDefFoundError` | Nạp class lúc chạy | Classpath, module path, thư viện bên ngoài và class loader |
-| Stack trace từ code trong `main` | Thực thi ứng dụng | Dữ liệu đầu vào và logic chương trình |
+| Cannot open `.java` file or command reports main class not found | Selecting source file / choosing launch mode | Path, current directory, file extension, and command syntax |
+| `package ... does not exist`, `cannot find symbol`, `bad source file` | Compilation | Source root, package, file name, dependent files, and classpath |
+| `ClassNotFoundException`, `NoClassDefFoundError` | Class loading at runtime | Classpath, module path, external libraries, and class loaders |
+| Stack trace from code in `main` | Application execution | Input data and program logic |
 
-Lỗi biên dịch xảy ra trước khi `main` được gọi. Vì vậy, nếu launcher in lỗi compiler và thoát với mã khác 0, hãy sửa mã nguồn hoặc cấu hình tìm kiếm trước khi điều tra logic chạy.
+Compilation errors occur before `main` is called. Therefore, if the launcher prints compiler errors and exits with a non-zero code, fix the source code or lookup configuration before investigating runtime logic.
 
-## Lỗi 1: Không tìm thấy file nguồn được chỉ định
+## Error 1: Specified Source File Not Found
 
-### Nguyên nhân
+### Cause
 
-Lệnh source-file mode nhận đường dẫn tới file nguồn. Đường dẫn tương đối được tính từ thư mục làm việc hiện tại của terminal. Những trường hợp thường gặp:
+The source-file mode command takes a path to a source file. Relative paths are resolved from the terminal's current working directory. Common cases:
 
-- Đang đứng ở thư mục khác với thư mục dự án.
-- Gõ sai tên file hoặc tên thư mục.
-- Sai chữ hoa/chữ thường trên hệ thống file phân biệt hoa thường.
-- Đường dẫn có khoảng trắng nhưng không được đặt trong dấu ngoặc kép.
-- Nhầm tên class với đường dẫn file nguồn.
+- Standing in a directory other than the project directory.
+- Typo in a file name or directory name.
+- Wrong uppercase/lowercase letters on a case-sensitive file system.
+- Path contains spaces but is not enclosed in quotes.
+- Confusing a class name with a source file path.
 
-Ví dụ, cấu trúc là:
+For example, suppose the structure is:
 
 ~~~text
 project/
@@ -146,47 +146,47 @@ project/
         └── Main.java
 ~~~
 
-Nếu terminal đang ở `project`, lệnh đúng là:
+If the terminal is in `project`, the correct command is:
 
 ~~~bash
 java src/app/Main.java
 ~~~
 
-Nếu terminal đang ở `project/src`, lệnh tương ứng là:
+If the terminal is in `project/src`, the corresponding command is:
 
 ~~~bash
 java app/Main.java
 ~~~
 
-Nếu đường dẫn chứa khoảng trắng:
+If the path contains spaces:
 
 ~~~bash
 java "source files/app/Main.java"
 ~~~
 
-### Cách xử lý
+### Resolution
 
-1. Kiểm tra thư mục hiện tại bằng `pwd` trên Linux/macOS hoặc `Get-Location` trên PowerShell.
-2. Liệt kê file để xác nhận tên và vị trí thực tế.
-3. Dùng đường dẫn tương đối từ thư mục hiện tại hoặc đường dẫn tuyệt đối.
-4. Đặt đường dẫn trong dấu ngoặc kép nếu có khoảng trắng.
-5. Kiểm tra file có phần mở rộng `.java` khi muốn launcher tự chọn source-file mode.
+1. Check the current directory with `pwd` on Linux/macOS or `Get-Location` in PowerShell.
+2. List files to confirm the actual names and locations.
+3. Use a relative path from the current directory or an absolute path.
+4. Enclose the path in quotes if it contains spaces.
+5. Check that the file has a `.java` extension when you want the launcher to automatically select source-file mode.
 
-Có thể truyền `--source` để yêu cầu source-file mode khi file không có phần mở rộng `.java`:
+You can pass `--source` to request source-file mode when a file does not have a `.java` extension:
 
 ~~~bash
 java --source 27 scripts/run-task
 ~~~
 
-Giá trị phiên bản phải được JDK đang chạy hỗ trợ. Tùy chọn này cũng đặt phiên bản ngôn ngữ và API nền tảng dùng để biên dịch. Với file `.java` thông thường, không cần thêm `--source` nếu không có yêu cầu chọn phiên bản cụ thể.
+The version value must be supported by the running JDK. This option also sets the language version and platform APIs used for compilation. For ordinary `.java` files, there is no need to add `--source` unless you need to select a specific version.
 
-## Lỗi 2: Không tìm thấy file nguồn phụ thuộc
+## Error 2: Dependent Source File Not Found
 
-### Nguyên nhân
+### Cause
 
-Source-file mode tự tìm file nguồn phụ thuộc trong source tree có root được suy ra từ package của file khởi chạy. Launcher không quét tùy ý toàn bộ ổ đĩa hoặc mọi thư mục trong dự án.
+Source-file mode automatically searches for dependent source files in the source tree whose root is inferred from the launched file's package. The launcher does not arbitrarily scan the entire disk or every directory in the project.
 
-Ví dụ, `Main.java` có:
+For example, `Main.java` has:
 
 ~~~java
 package app;
@@ -194,7 +194,7 @@ package app;
 import service.OrderService;
 ~~~
 
-Nhưng file `OrderService.java` lại nằm ở:
+But `OrderService.java` is located at:
 
 ~~~text
 project/
@@ -203,18 +203,18 @@ project/
     └── helpers/OrderService.java
 ~~~
 
-Trong khi package khai báo trong file là `service`, launcher sẽ tìm nguồn theo package `service` dưới source root, tức `src/service/OrderService.java`. File ở `src/helpers` không khớp vị trí mong đợi.
+While the package declared in the file is `service`, the launcher searches for sources by package `service` under the source root, namely `src/service/OrderService.java`. The file in `src/helpers` does not match the expected location.
 
-Khi không tìm thấy kiểu được import, compiler có thể báo:
+When the imported type cannot be found, the compiler may report:
 
 ~~~text
 error: package service does not exist
 error: cannot find symbol
 ~~~
 
-### Cách sửa
+### How to Fix
 
-Sắp xếp file theo package:
+Arrange files according to their package:
 
 ~~~text
 project/
@@ -223,36 +223,36 @@ project/
     └── service/OrderService.java
 ~~~
 
-Và bảo đảm đầu file khai báo đúng:
+And make sure the top of the file declares the right package:
 
 ~~~java
 package service;
 ~~~
 
-Nếu phụ thuộc nằm trong một thư viện đã biên dịch, thêm thư viện vào classpath thay vì đặt nó vào source tree:
+If the dependency resides in a compiled library, add the library to the classpath instead of placing it in the source tree:
 
 ~~~bash
 java --class-path "lib/*" src/app/Main.java
 ~~~
 
-Các tùy chọn môi trường biên dịch như `--class-path` hoặc `--module-path` phải đặt trước file nguồn trên dòng lệnh. Những đối số sau tên file nguồn được chuyển cho chương trình.
+Compilation-environment options such as `--class-path` or `--module-path` must be placed before the source file on the command line. Arguments after the source file name are passed to the program.
 
-## Lỗi 3: Package không khớp với thư mục
+## Error 3: Package Does Not Match Directory
 
-### Quy tắc
+### Rule
 
-Tên package mô tả đường dẫn thư mục tương ứng từ source root. Ví dụ:
+The package name describes the corresponding directory path from the source root. For example:
 
-| Khai báo trong file | Đường dẫn mong đợi |
+| Declaration in File | Expected Path |
 |---|---|
 | `package app;` | `src/app/Main.java` |
 | `package service;` | `src/service/OrderService.java` |
 | `package com.example.model;` | `src/com/example/model/Order.java` |
-| Không khai báo package | File nằm trực tiếp trong source root |
+| No package declared | File sits directly in the source root |
 
-Với source-file mode, source root của file được chạy được suy ra từ package. Nếu `Main.java` khai báo `package app;`, vị trí thông thường là `src/app/Main.java`; source root là `src`.
+With source-file mode, the source root of the executed file is inferred from its package. If `Main.java` declares `package app;`, the standard location is `src/app/Main.java`; the source root is `src`.
 
-### Ví dụ sai
+### Incorrect Example
 
 ~~~text
 project/
@@ -261,15 +261,15 @@ project/
     └── service/OrderService.java
 ~~~
 
-Nhưng `Main.java` lại khai báo:
+Yet `Main.java` declares:
 
 ~~~java
 package app;
 ~~~
 
-Trong khi file phụ thuộc khai báo `package service;`. Vị trí file khởi chạy không khớp với package, nên source root được suy ra không như cấu trúc dự án dự định. Các package phụ thuộc có thể không được tìm thấy.
+While the dependent file declares `package service;`. The launched file's location does not match its package, so the inferred source root does not match the intended project structure. Dependent packages may not be found.
 
-### Sửa đúng
+### Correct Fix
 
 ~~~text
 project/
@@ -280,71 +280,71 @@ project/
         └── OrderService.java
 ~~~
 
-Chạy từ `project`:
+Run from `project`:
 
 ~~~bash
 java src/app/Main.java
 ~~~
 
-Lưu ý: launcher không áp dụng một số ràng buộc đặt tên file tùy chọn của JLS cho chính file nguồn được chỉ định để chạy. Tuy nhiên, việc sắp xếp đúng package và thư mục vẫn cần thiết để launcher suy ra source root và tìm các file phụ thuộc. Với các file phụ thuộc được compiler tự tìm, hãy giữ tên file và package nhất quán.
+Note: the launcher does not enforce certain optional JLS file-naming constraints on the specified entry-point source file itself. However, proper package and directory alignment is still necessary for the launcher to infer the source root and find dependent files. For dependent files discovered automatically by the compiler, keep file names and packages consistent.
 
-## Lỗi 4: Không tìm thấy class khi chạy
+## Error 4: Class Not Found at Runtime
 
-Không phải mọi lỗi “không tìm thấy class” đều là lỗi thiếu file nguồn. Cần phân biệt lỗi biên dịch với lỗi nạp class ở thời điểm chạy.
+Not every "class not found" error is a missing source file error. Distinguish compilation errors from class-loading errors at runtime.
 
-### Thiếu thư viện bên ngoài
+### Missing External Library
 
-Ví dụ, chương trình dùng một class trong thư viện bên thứ ba:
+For example, the program uses a class from a third-party library:
 
 ~~~java
 import org.apache.commons.lang3.StringUtils;
 ~~~
 
-Nếu thư viện không có trên classpath, compiler có thể báo:
+If the library is not on the classpath, the compiler may report:
 
 ~~~text
 error: package org.apache.commons.lang3 does not exist
 error: cannot find symbol
 ~~~
 
-Đưa JAR vào classpath trước file nguồn:
+Add the JAR to the classpath before the source file:
 
 ~~~bash
 java --class-path "lib/commons-lang3.jar" src/app/Main.java
 ~~~
 
-Nếu có nhiều JAR trong thư mục `lib`, có thể dùng wildcard:
+If there are multiple JARs in the `lib` directory, you can use a wildcard:
 
 ~~~bash
 java --class-path "lib/*" src/app/Main.java
 ~~~
 
-Trên Windows, dấu phân cách giữa nhiều mục classpath là dấu chấm phẩy (`;`); trên Linux/macOS là dấu hai chấm (`:`).
+On Windows, the separator between multiple classpath entries is a semicolon (`;`); on Linux/macOS it is a colon (`:`).
 
-### ClassNotFoundException và NoClassDefFoundError
+### `ClassNotFoundException` and `NoClassDefFoundError`
 
-Hai lỗi thường gặp:
+Two common errors:
 
-- `ClassNotFoundException`: thường xuất hiện khi chương trình chủ động tìm class bằng `Class.forName` hoặc một class loader, nhưng không tìm thấy class theo tên yêu cầu.
-- `NoClassDefFoundError`: JVM cần nạp một class mà code đã tham chiếu, nhưng định nghĩa class không khả dụng trong quá trình chạy. Một nguyên nhân thường gặp là thiếu JAR trên runtime classpath.
+- `ClassNotFoundException`: usually occurs when the program actively looks up a class using `Class.forName` or a class loader, but the class with the requested name cannot be found.
+- `NoClassDefFoundError`: the JVM needs to load a class that the code referenced, but the class definition is unavailable at runtime. A common cause is a missing JAR on the runtime classpath.
 
-Nếu lỗi xuất hiện sau khi `main` bắt đầu chạy, kiểm tra classpath/module path và cách nạp class. Nếu lỗi là `package does not exist` hoặc `cannot find symbol` trước khi chương trình chạy, kiểm tra cấu hình tìm kiếm lúc biên dịch.
+If the error occurs after `main` starts running, check the classpath/module path and how classes are loaded. If the error is `package does not exist` or `cannot find symbol` before the program runs, check the compile-time lookup configuration.
 
-### Giới hạn class loader trong source-file mode
+### Class Loader Limitations in Source-File Mode
 
-Các class được biên dịch từ source tree được nạp bằng một class loader riêng, có ủy quyền cho application class loader. Vì vậy:
+Classes compiled from the source tree are loaded by a dedicated class loader that delegates to the application class loader. Therefore:
 
-- Mã nguồn được launcher biên dịch có thể tham chiếu tới class trên application classpath.
-- Class đã có trên application classpath không thể tham chiếu ngược tới class chỉ được khai báo trong source file đang chạy.
-- Nếu application classpath đã chứa class cùng tên với class chính được chạy từ source file, đó là lỗi.
+- Source code compiled by the launcher can reference classes on the application classpath.
+- Classes already on the application classpath cannot reference back to classes declared only in the running source files.
+- If the application classpath already contains a class with the same name as the main class run from the source file, that is an error.
 
-Nếu cần các class đã biên dịch và class từ source file tham chiếu lẫn nhau theo cách phức tạp, hãy biên dịch toàn bộ phần ứng dụng thành class file rồi chạy ở class mode.
+If compiled classes and classes from source files need to reference each other in complex ways, compile the entire application into class files and run in class mode.
 
-## Lỗi 5: Lỗi biên dịch trong một file nguồn
+## Error 5: Compilation Error in a Source File
 
-Source-file mode vẫn thực hiện biên dịch trước khi chạy. Những lỗi cú pháp hoặc kiểu dữ liệu vẫn được compiler phát hiện.
+Source-file mode still performs compilation before running. Syntax or type errors are still caught by the compiler.
 
-Ví dụ:
+Example:
 
 ~~~java
 package app;
@@ -357,133 +357,132 @@ public class Main {
 }
 ~~~
 
-Compiler sẽ báo lỗi kiểu không tương thích vì không thể gán `String` cho `int`.
+The compiler will report an incompatible types error because `String` cannot be assigned to `int`.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Thông báo thường gặp | Nguyên nhân | Hướng sửa |
+| Common Message | Cause | How to Fix |
 |---|---|---|
-| `';' expected` | Thiếu dấu chấm phẩy hoặc cú pháp chưa hoàn chỉnh | Kiểm tra dòng được chỉ ra và dòng ngay trước nó |
-| `cannot find symbol` | Sai tên biến, method, class hoặc thiếu khai báo | Kiểm tra chính tả, import và file nguồn phụ thuộc |
-| `package ... does not exist` | Package không tìm thấy trong source tree hoặc classpath | Kiểm tra package path và dependency |
-| `incompatible types` | Kiểu dữ liệu không tương thích | Sửa kiểu hoặc chuyển đổi rõ ràng |
-| `method ... cannot be applied` | Sai số lượng hoặc kiểu đối số | Đối chiếu chữ ký method |
-| `bad source file` | File được tìm thấy nhưng không khai báo kiểu mà compiler đang tìm | Kiểm tra package và tên top-level type |
-| `reached end of file while parsing` | Thiếu dấu ngoặc hoặc cấu trúc chưa đóng | Kiểm tra cặp `{}`, `()` và `[]` |
+| `';' expected` | Missing semicolon or incomplete syntax | Check the indicated line and the line immediately before it |
+| `cannot find symbol` | Misspelled variable, method, class, or missing declaration | Check spelling, imports, and dependent source files |
+| `package ... does not exist` | Package not found in the source tree or classpath | Check the package path and dependencies |
+| `incompatible types` | Incompatible data types | Fix the type or convert explicitly |
+| `method ... cannot be applied` | Wrong number or types of arguments | Compare against the method signature |
+| `bad source file` | File was found but does not declare the type the compiler is looking for | Check the package and top-level type name |
+| `reached end of file while parsing` | Missing brace or unclosed construct | Check pairs of `{}`, `()`, and `[]` |
 
-Không nên chỉ sửa dòng đầu tiên được báo lỗi. Một dấu ngoặc hoặc khai báo sai ở phía trên có thể tạo ra nhiều thông báo dây chuyền.
+Do not fix only the first reported line. A single missing brace or erroneous declaration earlier can trigger a cascade of messages.
 
-## Lỗi 6: Chọn sai phiên bản nguồn hoặc API
+## Error 6: Selecting the Wrong Source or API Version
 
-Có thể dùng `--source N` để chọn phiên bản ngôn ngữ và API nền tảng mà compiler dùng trong source-file mode:
+You can use `--source N` to choose the language version and platform APIs used by the compiler in source-file mode:
 
 ~~~bash
 java --source 27 src/app/Main.java
 ~~~
 
-Nếu code dùng API chỉ có ở phiên bản mới hơn phiên bản được chọn, compiler có thể báo không tìm thấy method hoặc class dù JDK đang chạy có API đó. Hãy kiểm tra giá trị `N` được JDK hiện tại hỗ trợ và bảo đảm API cần dùng có từ phiên bản đó.
+If the code uses an API available only in a newer version than the selected one, the compiler may report that the method or class cannot be found even though the running JDK has that API. Check the `N` values supported by the current JDK and ensure the required API exists in that version.
 
-Nếu không cần cố định source release, có thể bỏ `--source` để dùng mặc định của JDK đang chạy.
+If you do not need to pin a source release, you can omit `--source` to use the running JDK's default.
 
-Tính năng chạy chương trình nhiều file không phải preview feature. Không thêm `--enable-preview` chỉ để launcher tìm và biên dịch các file nguồn phụ thuộc.
+The multi-file execution feature is not a preview feature. Do not add `--enable-preview` just for the launcher to find and compile dependent source files.
 
-## Lỗi 7: Chương trình cần annotation processing hoặc tùy chọn javac
+## Error 7: Program Requires Annotation Processing or `javac` Options
 
-Trong source-file mode, annotation processing bị tắt như thể dùng `-proc:none`. Launcher cũng không cung cấp cách truyền mọi tùy chọn riêng của compiler, chẳng hạn `-processor` hoặc `-Werror`.
+In source-file mode, annotation processing is disabled as if `-proc:none` were used. The launcher also provides no way to pass every compiler-specific option, such as `-processor` or `-Werror`.
 
-Nếu dự án dựa vào annotation processor để sinh source hoặc class, ví dụ bộ sinh mapper, metamodel hay mã truy cập dữ liệu, source-file mode có thể không tạo được các kiểu mà chương trình cần.
+If a project relies on annotation processors to generate sources or classes—such as mapper, metamodel, or data-access code generators—source-file mode may fail to produce the types the program needs.
 
-Khi cần annotation processing hoặc kiểm soát đầy đủ tùy chọn biên dịch, chuyển sang dùng `javac` tường minh:
+When annotation processing or full control over compilation options is needed, switch to explicit `javac`:
 
 ~~~bash
 javac -d out --source-path src src/app/Main.java
 ~~~
 
-Sau đó chạy class đã biên dịch:
+Then run the compiled class:
 
 ~~~bash
 java -cp out app.Main
 ~~~
 
-Nếu cần thư viện bên ngoài:
+If external libraries are needed:
 
 ~~~bash
 javac -cp "lib/*" -d out --source-path src src/app/Main.java
 java -cp "out;lib/*" app.Main
 ~~~
 
-Lệnh thứ hai ở trên dùng dấu chấm phẩy theo cú pháp classpath của Windows. Trên Linux/macOS, thay bằng dấu hai chấm:
+The second command above uses a semicolon following Windows classpath syntax. On Linux/macOS, replace it with a colon:
 
 ~~~bash
 java -cp "out:lib/*" app.Main
 ~~~
 
-Cách này cũng hữu ích khi cần giữ lại file `.class`, chỉ định thư mục output, bật lint, bật annotation processor hoặc kiểm tra chính xác quá trình biên dịch.
+This approach is also useful when you need to retain `.class` files, specify an output directory, enable lint, enable annotation processors, or inspect the compilation process precisely.
 
-## Lỗi 8: Module và module path
+## Error 8: Modules and Module Path
 
-Nếu source root chứa `module-info.java`, launcher dùng khai báo module đó để biên dịch các file nguồn trong source tree thành một named module. Nếu không có `module-info.java`, chúng được biên dịch trong unnamed module.
+If the source root contains `module-info.java`, the launcher uses that module declaration to compile the source files in the source tree into a named module. If there is no `module-info.java`, they are compiled in an unnamed module.
 
-Khi dùng thư viện là named module, cần đưa module đó vào module path và bảo đảm module ứng dụng đọc module cần thiết:
+When using a library that is a named module, you must place that module on the module path and ensure the application module reads the required module:
 
 ~~~bash
 java --module-path "mods" src/app/Main.java
 ~~~
 
-Đây chỉ là dạng lệnh khung; module descriptor, tên module và các quan hệ `requires` phải được khai báo đúng. Nếu ứng dụng không cần module system, hãy giữ toàn bộ source tree trong unnamed module và dùng classpath cho thư viện classpath.
+This is only a skeleton command form; the module descriptor, module name, and `requires` relationships must be declared properly. If the application does not need the module system, keep the entire source tree in the unnamed module and use the classpath for classpath libraries.
 
-Dấu hiệu thường gặp khi module cấu hình sai là module không được tìm thấy, package không được export hoặc module không đọc module chứa kiểu đang tham chiếu. Trong trường hợp này, kiểm tra `module-info.java`, tên module, `requires`, `exports` và `--module-path`.
+Common signs of a misconfigured module are that a module cannot be found, a package is not exported, or a module does not read the module containing the referenced type. In this case, check `module-info.java`, module names, `requires`, `exports`, and `--module-path`.
 
-## Quy tắc thứ tự tùy chọn và đối số
+## Option and Argument Ordering Rules
 
-Trong source-file mode, các tùy chọn liên quan đến môi trường biên dịch phải đặt trước tên file nguồn:
+In source-file mode, options related to the compilation environment must be placed before the source file name:
 
 ~~~bash
 java --class-path "lib/*" src/app/Main.java input.txt
 ~~~
 
-Ở đây:
+Here:
 
-- `--class-path "lib/*"` là tùy chọn của launcher, áp dụng cho biên dịch và môi trường chạy.
-- `src/app/Main.java` là file nguồn được biên dịch và chạy.
-- `input.txt` là đối số được chuyển vào chương trình.
+- `--class-path "lib/*"` is a launcher option, applied to compilation and the runtime environment.
+- `src/app/Main.java` is the source file compiled and executed.
+- `input.txt` is an argument passed into the program.
 
-Nếu đặt một tùy chọn sau tên file nguồn, launcher xem nó là đối số của ứng dụng, không phải tùy chọn biên dịch.
+If you place an option after the source file name, the launcher treats it as an application argument, not a compilation option.
 
-Source-file mode không hỗ trợ truyền mọi compiler option. Nếu cần `-processor`, `-Werror` hoặc cấu hình nâng cao của javac, hãy biên dịch tường minh bằng `javac`.
+Source-file mode does not support passing every compiler option. If you need `-processor`, `-Werror`, or advanced `javac` configuration, compile explicitly using `javac`.
 
-## Quy trình chẩn đoán theo từng bước
+## Step-by-Step Diagnostic Workflow
 
-Khi một chương trình nhiều file không chạy được, có thể làm theo trình tự:
+When a multi-file program fails to run, you can follow this sequence:
 
-1. **Xác nhận JDK:** chạy `java --version` và `javac --version`; kiểm tra cả hai thuộc cùng JDK mong muốn.
-2. **Xác nhận chế độ chạy:** dùng đường dẫn `.java` để chạy source-file mode; dùng tên class chỉ khi đã biên dịch.
-3. **Xác nhận file chính:** kiểm tra đường dẫn file nguồn từ thư mục terminal hiện tại.
-4. **Xác nhận package:** đối chiếu khai báo package với cấu trúc thư mục và source root.
-5. **Xác nhận dependency nguồn:** bảo đảm các file `.java` phụ thuộc nằm trong source tree được suy ra.
-6. **Xác nhận thư viện:** thêm JAR vào `--class-path` hoặc module vào `--module-path` trước file nguồn.
-7. **Đọc lỗi compiler:** xử lý `package does not exist`, `cannot find symbol`, lỗi kiểu và lỗi cú pháp trước.
-8. **Kiểm tra runtime lookup:** nếu biên dịch đã qua nhưng lỗi nạp class, kiểm tra classpath, module path, reflection và class loader.
-9. **Chuyển sang javac khi cần:** dùng `javac -d out --source-path src ...` nếu cần annotation processing hoặc tùy chọn compiler đầy đủ.
+1. **Verify the JDK:** run `java --version` and `javac --version`; verify both belong to the intended JDK.
+2. **Verify the launch mode:** use a `.java` path to run in source-file mode; use a class name only when already compiled.
+3. **Verify the main file:** check the source file path from the terminal's current directory.
+4. **Verify packages:** compare package declarations against the directory structure and source root.
+5. **Verify source dependencies:** ensure dependent `.java` files reside inside the inferred source tree.
+6. **Verify libraries:** add JARs to `--class-path` or modules to `--module-path` before the source file.
+7. **Read compiler errors:** resolve `package does not exist`, `cannot find symbol`, type errors, and syntax errors first.
+8. **Check runtime lookup:** if compilation passed but class loading failed, check classpath, module path, reflection, and class loaders.
+9. **Switch to `javac` when needed:** use `javac -d out --source-path src ...` if annotation processing or full compiler options are required.
 
-## Khi nào nên dùng source-file mode, khi nào nên biên dịch tường minh?
+## When to Use Source-File Mode vs. Explicit Compilation?
 
-| Tình huống | Cách phù hợp |
+| Situation | Appropriate Approach |
 |---|---|
-| Ví dụ nhỏ gồm vài file nguồn trong một source tree | `java path/to/Main.java` |
-| Muốn thử nhanh một thay đổi mà không giữ output class | Source-file mode |
-| Dự án dùng annotation processor | `javac` hoặc build tool |
-| Cần `-Werror`, lint hoặc tùy chọn compiler chi tiết | `javac` |
-| Cần kiểm soát output class và đóng gói artifact | `javac -d ...` và công cụ build |
-| Ứng dụng có nhiều module hoặc quy trình build phức tạp | Module-aware compilation hoặc build tool |
-| Class trên classpath cần tham chiếu ngược đến class ứng dụng | Biên dịch toàn bộ ứng dụng rồi chạy class mode |
+| Small example with a few source files in one source tree | `java path/to/Main.java` |
+| Want to quickly test a change without keeping class outputs | Source-file mode |
+| Project using annotation processors | `javac` or a build tool |
+| Need `-Werror`, lint, or detailed compiler options | `javac` |
+| Need control over class output and artifact packaging | `javac -d ...` and build tools |
+| Application with multiple modules or complex build workflows | Module-aware compilation or a build tool |
+| Class on the classpath needs to reference back to application classes | Compile the entire application and run in class mode |
 
-Source-file mode là cách chạy và thử chương trình nhiều file thuận tiện. Khi quy trình cần khả năng tái lập build, annotation processing, đóng gói hoặc kiểm soát đầu ra, biên dịch tường minh vẫn là lựa chọn phù hợp.
+Source-file mode is a convenient way to run and test multi-file programs. When a workflow requires build reproducibility, annotation processing, packaging, or output control, explicit compilation remains the right choice.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 458 – Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458)
 - [The java Command – Java SE 27, Source-File Mode](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)
 - [The javac Command – Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html)
 - [Launching a Multi-File Program – dev.java](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/)
-

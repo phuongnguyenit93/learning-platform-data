@@ -1,21 +1,21 @@
-# XML Catalog trong Java 9+: `CatalogFeatures` và chính sách khi không tìm thấy
+# XML Catalog in Java 9+: `CatalogFeatures` and Policy When Not Found
 
-## 1. Bài toán cần giải quyết
+## 1. The Problem to Solve
 
-XML có thể tham chiếu tài nguyên nằm ngoài tài liệu: DTD trong `DOCTYPE`, external entity, XSD được `include`/`import`, stylesheet XSLT hoặc tài nguyên dùng bởi `document()`. Nếu mỗi lần xử lý đều tải URI gốc qua mạng, ứng dụng có thể chậm, không chạy được khi offline và khó kiểm soát tài nguyên nào được phép truy cập.
+XML may reference resources outside the document: DTDs in `DOCTYPE`, external entities, `include`/`import`ed XSDs, XSLT stylesheets, or resources used by `document()`. If every processing run fetches the original URI over the network, the application may be slow, fail offline, and make it hard to control which resources are allowed to be accessed.
 
-**XML Catalog** là bảng ánh xạ định danh bên ngoài (public ID, system ID hoặc URI) sang một tài nguyên khác, thường là bản sao cục bộ do ứng dụng kiểm soát. Java cung cấp API chuẩn trong module `java.xml`, package `javax.xml.catalog` **từ Java 9 và vẫn được hỗ trợ trên các JDK hiện hành**. Các thành phần chính:
+**XML Catalog** is a table mapping external identifiers (public ID, system ID, or URI) to another resource, typically a local copy controlled by the application. Java provides the standard API in the `java.xml` module, package `javax.xml.catalog`, **since Java 9 and still supported on current JDKs**. The main components are:
 
-- `Catalog`: mô hình catalog, được tạo và sử dụng để tìm ánh xạ.
-- `CatalogFeatures`: các tùy chọn điều khiển danh sách catalog, cách tìm và cách xử lý khi không khớp.
-- `CatalogManager`: tạo `Catalog` hoặc `CatalogResolver`.
-- `CatalogResolver`: kết nối catalog với các giao diện resolver quen thuộc của SAX, StAX, DOM LS và XSLT.
+- `Catalog`: the catalog model, created and used to look up mappings.
+- `CatalogFeatures`: options controlling the catalog list, lookup behavior, and handling when no match is found.
+- `CatalogManager`: creates a `Catalog` or `CatalogResolver`.
+- `CatalogResolver`: connects the catalog to the familiar resolver interfaces of SAX, StAX, DOM LS, and XSLT.
 
-**Phân biệt hai trường hợp:** “không tìm thấy” trong bài này nghĩa là **không có mục nào trong các catalog khớp định danh được yêu cầu**. Trường hợp *có ánh xạ nhưng tệp đích bị xóa, không đọc được hoặc XML/DTD đích sai cú pháp* là lỗi khác; đặt `RESOLVE=ignore` không tự sửa lỗi tài nguyên đã được ánh xạ.
+**Distinguish two cases:** "not found" in this lesson means **no entry in the catalogs matches the requested identifier**. The case where *a mapping exists, but the target file was deleted, is unreadable, or the target XML/DTD has syntax errors* is a different error; setting `RESOLVE=ignore` does not automatically fix errors in an already mapped resource.
 
-## 2. Cơ chế tìm và các loại mục catalog
+## 2. Lookup Mechanism and Catalog Entry Types
 
-Một catalog theo XML Catalogs OASIS v1.1 thường có dạng:
+A catalog following OASIS XML Catalogs v1.1 typically looks like:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -29,30 +29,30 @@ Một catalog theo XML Catalogs OASIS v1.1 thường có dạng:
 </catalog>
 ~~~
 
-- `system` ánh xạ `systemId` (ví dụ URL của DTD); `public` ánh xạ `publicId`; `uri` ánh xạ URI (thường dùng với XSD, XSLT, XInclude). Cũng có các mục `rewriteSystem`, `systemSuffix`, `rewriteURI`, `uriSuffix` và catalog thay thế để xử lý nhóm định danh.
-- Trong ví dụ, `book.dtd` và `schema/book.xsd` là **URI tương đối so với vị trí của catalog**; phải thực sự có các tệp tương ứng khi parser cần đọc.
-- `CatalogResolver` ưu tiên tìm các mục kiểu `system`, sau đó cân nhắc `public` theo `PREFER`, rồi tìm mục kiểu `uri`; nó có thể duyệt các catalog ủy quyền hoặc tiếp nối khi catalog hiện tại không khớp. Một mục khớp được sử dụng mà không cần thử tiếp các mục ở sau.
-- Nếu ứng dụng đã gắn custom resolver vào bộ xử lý XML, JAXP gọi resolver đó trước; khi nó trả `null`, bộ xử lý mới có thể thử catalog. Nếu custom resolver đã cung cấp tài nguyên (kể cả nguồn rỗng), catalog không được hỏi tiếp.
+- `system` maps a `systemId` (e.g., a DTD URL); `public` maps a `publicId`; `uri` maps a URI (commonly used with XSD, XSLT, XInclude). There are also `rewriteSystem`, `systemSuffix`, `rewriteURI`, `uriSuffix`, and alternative catalogs for handling groups of identifiers.
+- In the example, `book.dtd` and `schema/book.xsd` are **URIs relative to the catalog's location**; the corresponding files must actually exist when the parser needs to read them.
+- `CatalogResolver` prioritizes `system`-type entries first, then considers `public` according to `PREFER`, and then checks `uri`-type entries; it can traverse delegated or chained catalogs when the current catalog has no match. A matching entry is used without checking subsequent entries.
+- If the application has already attached a custom resolver to the XML processor, JAXP invokes that resolver first; only when it returns `null` may the processor try the catalog. If the custom resolver already supplied a resource (even an empty source), the catalog is not queried further.
 
-## 3. Bốn `CatalogFeatures.Feature` còn áp dụng hiện nay
+## 3. The Four `CatalogFeatures.Feature` Values Still Applicable Today
 
-| Feature | Thuộc tính / giá trị | Mặc định và tác dụng |
+| Feature | Property / Values | Default and Effect |
 |---|---|---|
-| `FILES` | `javax.xml.catalog.files` = danh sách URI tuyệt đối, ngăn cách bởi dấu `;` | Không có catalog mặc định riêng do `FILES` chỉ định. Chỉ tới các tệp catalog; catalog đầu là catalog chính. Nên dùng `Path.toUri()` thay vì chuỗi đường dẫn hệ điều hành. |
-| `PREFER` | `javax.xml.catalog.prefer` = `public` hoặc `system` | `public`. **Không có nghĩa public luôn thắng system**: mục `system` khớp vẫn được xét trước; khi `public` được ưu tiên, public ID có thể được xét nếu system không khớp. |
-| `DEFER` | `javax.xml.catalog.defer` = `true` hoặc `false` | `true`: nạp catalog thay thế khi cần; `false`: nạp các catalog thay thế sớm. Tùy chọn về thời điểm nạp, không phải chính sách xử lý lỗi. |
-| `RESOLVE` | `javax.xml.catalog.resolve` = `strict`, `continue` hoặc `ignore` | `strict`: quyết định điều gì xảy ra sau khi đã tìm hết các catalog được cấu hình mà không có ánh xạ. |
+| `FILES` | `javax.xml.catalog.files` = list of absolute URIs, separated by `;` | No default catalog specified by `FILES` itself. Points to catalog files; the first catalog is the main catalog. Use `Path.toUri()` rather than OS path strings. |
+| `PREFER` | `javax.xml.catalog.prefer` = `public` or `system` | `public`. **Does not mean public always beats system**: matching `system` entries are still checked first; when `public` is preferred, the public ID may be checked if system does not match. |
+| `DEFER` | `javax.xml.catalog.defer` = `true` or `false` | `true`: loads alternative catalogs when needed; `false`: loads alternative catalogs early. Controls loading timing, not error-handling policy. |
+| `RESOLVE` | `javax.xml.catalog.resolve` = `strict`, `continue`, or `ignore` | `strict`: decides what happens after searching all configured catalogs without finding a mapping. |
 
-Các giá trị nêu trên **phân biệt chữ hoa/chữ thường** và phải đúng cú pháp; giá trị `RESOLVE` như `STRICT` hoặc `skip` không hợp lệ và có thể gây `IllegalArgumentException` ngay khi cấu hình. Có thể lấy tên thuộc tính từ `Feature.RESOLVE.getPropertyName()` để tránh gõ sai.
+These values are **case-sensitive** and must be syntactically exact; a `RESOLVE` value like `STRICT` or `skip` is invalid and can throw `IllegalArgumentException` at configuration time. You can obtain the property name via `Feature.RESOLVE.getPropertyName()` to avoid typos.
 
-Tạo một bộ cấu hình bằng API:
+Create a feature configuration via the API:
 
 ~~~java
 import javax.xml.catalog.CatalogFeatures;
 import javax.xml.catalog.CatalogFeatures.Feature;
 import java.nio.file.Path;
 
-// Đoạn minh họa: đặt trong một phương thức Java thích hợp.
+// Illustrative snippet: place inside an appropriate Java method.
 String catalogUri = Path.of("catalog.xml").toAbsolutePath().toUri().toString();
 
 CatalogFeatures features = CatalogFeatures.builder()
@@ -63,33 +63,33 @@ CatalogFeatures features = CatalogFeatures.builder()
         .build();
 ~~~
 
-`CatalogFeatures.defaults()` cung cấp cấu hình mặc định; `features.get(Feature.RESOLVE)` cho biết giá trị của feature. Khi dùng `CatalogManager.catalogResolver(features, uri1, ...)`, các URI catalog truyền trực tiếp cho phương thức được dùng làm đầu vào catalog, thay cho danh sách `FILES` trong builder.
+`CatalogFeatures.defaults()` provides the default configuration; `features.get(Feature.RESOLVE)` returns the feature's value. When using `CatalogManager.catalogResolver(features, uri1, ...)`, the catalog URIs passed directly to the method are used as catalog inputs instead of the `FILES` list in the builder.
 
-## 4. Trọng tâm: ba chính sách `RESOLVE` khi không khớp
+## 4. Focus: The Three `RESOLVE` Policies When Unmatched
 
-| `RESOLVE` | Kết quả ở `CatalogResolver.resolveEntity(publicId, systemId)` của SAX | Ý nghĩa khi chạy |
+| `RESOLVE` | Result in SAX `CatalogResolver.resolveEntity(publicId, systemId)` | Runtime Meaning |
 |---|---|---|
-| `strict` (**mặc định**) | Ném `CatalogException` | Dừng việc phân giải tham chiếu chưa có ánh xạ; phù hợp khi mọi tài nguyên bên ngoài đều phải có trong catalog. |
-| `continue` | Trả `null` | Cho phép bộ xử lý tiếp tục cơ chế phân giải bình thường, có thể thử URI gốc hoặc resolver khác. **Không bảo đảm xử lý thành công hay không truy cập mạng.** |
-| `ignore` | Trả `InputSource` chứa `Reader` rỗng | Yêu cầu bỏ qua tham chiếu bên ngoài theo cách được SAX hỗ trợ; phù hợp khi tài nguyên thực sự là tùy chọn. |
+| `strict` (**default**) | Throws `CatalogException` | Stops resolving an unmapped reference; suitable when all external resources must be listed in the catalog. |
+| `continue` | Returns `null` | Allows the processor to proceed with its normal resolution mechanism, potentially trying the original URI or another resolver. **Does not guarantee successful processing or no network access.** |
+| `ignore` | Returns an `InputSource` containing an empty `Reader` | Requests skipping the external reference in the manner supported by SAX; suitable when the resource is truly optional. |
 
-Ví dụ: tài liệu chứa `<!DOCTYPE book SYSTEM "https://example.invalid/dtd/missing.dtd">`, nhưng catalog chỉ ánh xạ `book.dtd`. Khi đó `strict` báo lỗi không tìm thấy ánh xạ; `continue` để parser thử cách xử lý thông thường (có thể lỗi do không truy cập được URL); `ignore` có thể cho SAX bỏ qua DTD thiếu. Với XML cần khai báo entity hoặc ràng buộc từ DTD, việc bỏ qua này vẫn có thể dẫn đến XML không hợp lệ hoặc mất dữ liệu cần thiết.
+For example: a document contains `<!DOCTYPE book SYSTEM "https://example.invalid/dtd/missing.dtd">`, while the catalog only maps `book.dtd`. In that case, `strict` reports a missing-mapping error; `continue` lets the parser try normal handling (which may fail because the URL cannot be reached); `ignore` may allow SAX to skip the missing DTD. For XML needing entity declarations or constraints from the DTD, skipping it can still result in invalid XML or loss of required data.
 
-**Hành vi `ignore` khác nhau theo giao diện resolver, không nên khái quát rằng nó luôn bỏ qua được tài nguyên:**
+**`ignore` behavior differs across resolver interfaces; do not generalize that it can always skip a resource:**
 
-- **SAX `EntityResolver`:** `ignore` trả nguồn rỗng; `continue` trả `null`.
-- **StAX `XMLResolver`:** khi không khớp, cả `ignore` và `continue` đều trả `null`; giao diện này không có khả năng trực tiếp biểu diễn thao tác “bỏ qua”, nên hai giá trị được đối xử tương tự.
-- **DOM LS `LSResourceResolver`:** khi không khớp, `ignore` cũng được đối xử như `continue` và trả `null`.
-- **XSLT `URIResolver`:** `ignore` trả `Source` rỗng; `continue` trả `Source` trỏ tới URI ban đầu (kết hợp `base` nếu thích hợp).
-- **`strict`:** `CatalogResolver` ném `CatalogException` khi không tìm thấy ánh xạ, bất kể giao diện nói trên; bộ xử lý gọi nó có thể đóng gói lỗi thêm ở tầng trên.
+- **SAX `EntityResolver`:** `ignore` returns an empty source; `continue` returns `null`.
+- **StAX `XMLResolver`:** when unmatched, both `ignore` and `continue` return `null`; this interface cannot directly express a "skip" operation, so both values are treated similarly.
+- **DOM LS `LSResourceResolver`:** when unmatched, `ignore` is also treated like `continue` and returns `null`.
+- **XSLT `URIResolver`:** `ignore` returns an empty `Source`; `continue` returns a `Source` pointing to the original URI (combined with `base` if appropriate).
+- **`strict`:** `CatalogResolver` throws `CatalogException` when no mapping is found, regardless of the interfaces above; the calling processor may wrap the error at a higher layer.
 
-Vì vậy, **`RESOLVE` là chính sách của catalog resolver**, không phải công tắc bảo đảm mọi parser có cùng cách “skip” hay thay thế cho kiểm soát truy cập tài nguyên.
+Thus, **`RESOLVE` is a catalog resolver policy**, not a switch guaranteeing every parser shares the same "skip" behavior, nor a substitute for resource access controls.
 
-## 5. Ví dụ chạy được trên Java 17+ và các JDK hiện hành
+## 5. Runnable Example on Java 17+ and Current JDKs
 
-Tạo **bốn tệp trong cùng một thư mục**. Ví dụ dùng domain `example.invalid` chỉ làm định danh; khi có ánh xạ, parser đọc DTD tại chỗ, không cần mạng.
+Create **four files in the same directory**. The example uses the `example.invalid` domain solely as an identifier; when a mapping exists, the parser reads the local DTD without needing the network.
 
-**Tệp `catalog.xml`:**
+**File `catalog.xml`:**
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -99,13 +99,13 @@ Tạo **bốn tệp trong cùng một thư mục**. Ví dụ dùng domain `examp
 </catalog>
 ~~~
 
-**Tệp `book.dtd`:**
+**File `book.dtd`:**
 
 ~~~dtd
 <!ELEMENT book (#PCDATA)>
 ~~~
 
-**Tệp `book.xml`:**
+**File `book.xml`:**
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -113,7 +113,7 @@ Tạo **bốn tệp trong cùng một thư mục**. Ví dụ dùng domain `examp
 <book>XML Catalog offline</book>
 ~~~
 
-**Tệp `CatalogResolveDemo.java`:**
+**File `CatalogResolveDemo.java`:**
 
 ~~~java
 import java.nio.file.Path;
@@ -131,7 +131,7 @@ public class CatalogResolveDemo {
     public static void main(String[] args) throws Exception {
         var catalogUri = Path.of("catalog.xml").toAbsolutePath().toUri();
 
-        // So sánh cùng một catalog và cùng một ID không có ánh xạ.
+        // Compare the same catalog and the same unmapped ID.
         for (String policy : List.of("strict", "continue", "ignore")) {
             CatalogFeatures features = CatalogFeatures.builder()
                     .with(Feature.RESOLVE, policy)
@@ -161,7 +161,7 @@ public class CatalogResolveDemo {
             }
         }
 
-        // Tích hợp native catalog với DOM: URL DTD được ánh xạ về book.dtd.
+        // Native catalog integration with DOM: DTD URL is mapped to book.dtd.
         DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
         factory.setAttribute(Feature.FILES.getPropertyName(),
                 catalogUri.toString());
@@ -176,14 +176,14 @@ public class CatalogResolveDemo {
 }
 ~~~
 
-Biên dịch và chạy **từ thư mục có bốn tệp**:
+Compile and run **from the directory containing the four files**:
 
 ~~~bash
 javac CatalogResolveDemo.java
 java CatalogResolveDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 strict: matched=true, missing=CatalogException
@@ -192,73 +192,73 @@ ignore: matched=true, missing=empty InputSource
 DOM: XML Catalog offline
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Cả ba resolver đều tìm được `book.dtd`, bởi vậy `matched=true`. Chính sách không tìm thấy không can thiệp một ánh xạ thành công.
-2. Với định danh `missing.dtd`, `strict` ném ngoại lệ, `continue` trả `null`, còn `ignore` trả nguồn SAX rỗng. Chương trình gọi trực tiếp resolver nên không thử kết nối mạng cho trường hợp `continue`.
-3. Phần DOM đăng ký catalog qua thuộc tính `FILES` của factory. Dù tài liệu dùng URL `https://example.invalid/...`, catalog dẫn tới DTD cục bộ. Cấu hình `ACCESS_EXTERNAL_DTD=""` hạn chế việc truy cập DTD bên ngoài qua các giao thức ngoài cơ chế resolver được cung cấp; đây là **kiểm soát bổ sung**, không phải một giá trị `RESOLVE`.
+1. All three resolvers find `book.dtd`, so `matched=true`. The not-found policy does not interfere with a successful mapping.
+2. For the `missing.dtd` identifier, `strict` throws an exception, `continue` returns `null`, and `ignore` returns an empty SAX source. Because the program calls the resolver directly, it does not attempt a network connection for the `continue` case.
+3. The DOM section registers the catalog via the factory's `FILES` attribute. Even though the document uses `https://example.invalid/...`, the catalog leads to the local DTD. Setting `ACCESS_EXTERNAL_DTD=""` restricts accessing external DTDs through protocols outside the provided resolver mechanism; this is an **additional control**, not a `RESOLVE` value.
 
-Lưu ý: mã Java trên là chương trình độc lập; `CatalogFeatures` và `CatalogResolver` nằm sẵn trong module `java.xml`, không phải tải thư viện ngoài. Môi trường module có `module-info.java` thì khai báo `requires java.xml;`.
+Note: the Java code above is a standalone program; `CatalogFeatures` and `CatalogResolver` are built into the `java.xml` module, requiring no external libraries. Modular environments with `module-info.java` should declare `requires java.xml;`.
 
-## 6. Dùng `CatalogFeatures` với bộ xử lý XML thực tế
+## 6. Using `CatalogFeatures` with Real XML Processors
 
-Có hai hướng dùng phổ biến:
+There are two common approaches:
 
-**A. Cho JAXP tự sử dụng catalog:** đặt `Feature.FILES.getPropertyName()` và `Feature.RESOLVE.getPropertyName()` trên factory/parser hỗ trợ `setAttribute` hoặc `setProperty`, như ví dụ `DocumentBuilderFactory` ở trên. `XMLConstants.USE_CATALOG` mặc định là `true` trong JDK; catalog chỉ được sử dụng khi tính năng đó bật **và** có tệp catalog hợp lệ được chỉ định. Có thể cấu hình riêng cho SAX, StAX, DOM, schema validation, XSLT qua API tương ứng.
+**A. Let JAXP use the catalog automatically:** set `Feature.FILES.getPropertyName()` and `Feature.RESOLVE.getPropertyName()` on a factory/parser that supports `setAttribute` or `setProperty`, as in the `DocumentBuilderFactory` example above. `XMLConstants.USE_CATALOG` defaults to `true` in the JDK; the catalog is only used when that feature is enabled **and** a valid catalog file is specified. You can configure SAX, StAX, DOM, schema validation, and XSLT individually via their respective APIs.
 
-**B. Tạo resolver tường minh:** dùng `CatalogManager.catalogResolver(features, catalogUri)`, sau đó gắn resolver vào `XMLReader.setEntityResolver(...)`, `XMLInputFactory.setXMLResolver(...)`, `SchemaFactory.setResourceResolver(...)` hoặc `TransformerFactory.setURIResolver(...)` theo nhu cầu. Chọn cách này khi muốn kiểm soát rõ một chuỗi resolver; nhớ thứ tự ưu tiên custom resolver và catalog nếu kết hợp các cơ chế.
+**B. Create the resolver explicitly:** use `CatalogManager.catalogResolver(features, catalogUri)`, then attach the resolver to `XMLReader.setEntityResolver(...)`, `XMLInputFactory.setXMLResolver(...)`, `SchemaFactory.setResourceResolver(...)`, or `TransformerFactory.setURIResolver(...)` as needed. Choose this approach when you want explicit control over a resolver chain; remember the precedence between a custom resolver and the catalog when combining mechanisms.
 
-Không phải tất cả factory đều có chung tên phương thức thiết lập thuộc tính; dùng chính API mà factory/parser đó công bố. Nếu Java code tự tạo `CatalogResolver` thì `Feature.RESOLVE` truyền trong builder điều khiển resolver đó; nếu JAXP tự kích hoạt catalog, thuộc tính thiết lập trên factory/processor là đầu vào cần kiểm tra.
+Not all factories share the same property-setter method name; use the exact API published by that factory/parser. If Java code creates `CatalogResolver` manually, `Feature.RESOLVE` passed to the builder controls that resolver; if JAXP activates the catalog automatically, the properties set on the factory/processor are the inputs to check.
 
-## 7. Phạm vi và mức ưu tiên cấu hình
+## 7. Configuration Scope and Precedence
 
-Có thể thiết lập các giá trị qua:
+Values can be configured via:
 
-- API (`CatalogFeatures.builder().with(...)` hoặc thuộc tính trên JAXP factory/processor);
-- system property, ví dụ `-Djavax.xml.catalog.resolve=continue`;
-- tệp cấu hình JAXP, thường ở `$JAVA_HOME/conf/jaxp.properties`;
-- một số thuộc tính trực tiếp của **catalog chính** (ví dụ `prefer`, `defer`, `resolve`).
+- API (`CatalogFeatures.builder().with(...)` or attributes/properties on the JAXP factory/processor);
+- system property, e.g. `-Djavax.xml.catalog.resolve=continue`;
+- JAXP configuration file, typically at `$JAVA_HOME/conf/jaxp.properties`;
+- certain attributes directly on the **primary catalog** (e.g., `prefer`, `defer`, `resolve`).
 
-Trong cấu hình JAXP thông thường, API có độ ưu tiên cao hơn system property, rồi đến tệp cấu hình và giá trị mặc định. **Riêng thuộc tính được khai báo trong catalog XML có thể ưu tiên hơn các nguồn trên**. Chẳng hạn, khi `<catalog resolve="continue">` đã khai báo, không nên chỉ nhìn vào đoạn Java đặt `RESOLVE=strict` rồi kết luận chắc chắn chính sách đang chạy là strict. Để ví dụ minh bạch, `catalog.xml` ở phần 5 không khai báo thuộc tính `resolve`.
+In typical JAXP configuration, the API has higher precedence than system properties, followed by configuration files and default values. **However, attributes declared inside the XML catalog itself can take precedence over those sources.** For instance, when `<catalog resolve="continue">` is declared, you cannot simply look at Java code setting `RESOLVE=strict` and conclude the running policy is strict. To keep the example transparent, `catalog.xml` in Section 5 omits the `resolve` attribute.
 
-Khi dùng `Feature.FILES` dưới dạng system property, giá trị là một hay nhiều **URI tuyệt đối**, ví dụ `file:///opt/app/catalog/catalog.xml`; không đưa nguyên đường dẫn Windows `C:\...` làm URI. `PREFER` không có system property tương ứng trong bảng feature chuẩn; nên cấu hình qua API hoặc thuộc tính được hỗ trợ trong catalog.
+When using `Feature.FILES` as a system property, the value is one or more **absolute URIs**, e.g. `file:///opt/app/catalog/catalog.xml`; do not pass a raw Windows path `C:\...` as a URI. `PREFER` has no corresponding system property in the standard feature table; configure it via the API or supported attributes in the catalog.
 
-**Phân biệt catalog do ứng dụng khai báo với catalog dựng sẵn của JDK:** trên JDK hiện hành, resolver của catalog dựng sẵn có thuộc tính riêng `jdk.xml.jdkcatalog.resolve` (mặc định `continue`). Không đồng nhất thuộc tính này với `javax.xml.catalog.resolve`, vốn quy định cách resolver của catalog ứng dụng xử lý khi không khớp và mặc định là `strict`.
+**Distinguish the application-declared catalog from the JDK's built-in catalog:** on current JDKs, the built-in catalog's resolver has its own property `jdk.xml.jdkcatalog.resolve` (defaulting to `continue`). Do not confuse this property with `javax.xml.catalog.resolve`, which governs how the application catalog's resolver behaves when unmatched and defaults to `strict`.
 
-## 8. Chọn chính sách theo tình huống
+## 8. Choosing a Policy by Scenario
 
-| Tình huống | Lựa chọn hợp lý | Điều cần kiểm soát |
+| Scenario | Reasonable Choice | What to Control |
 |---|---|---|
-| Ứng dụng cần parse offline, tài nguyên có danh sách xác định, CI phải phát hiện thiếu catalog | `strict` | Gắn đủ DTD/XSD/XSLT được dùng; kiểm tra đường dẫn đích và lỗi đọc tệp. |
-| Hệ thống có catalog tăng tốc nhưng vẫn chủ động cho phép fallback đến nguồn ngoài đáng tin | `continue` | Thời gian chờ, truy cập mạng, allowlist/giao thức, hành vi khi URL gốc lỗi. |
-| SAX xử lý XML có DTD ngoài thật sự tùy chọn và muốn bỏ qua khi catalog không khớp | `ignore` | Dữ liệu/entity/validation phụ thuộc DTD có thể thiếu; thử trên parser thực tế. |
-| Dùng StAX hoặc DOM LS và tưởng `ignore` luôn ngăn truy cập ngoài | Không dựa riêng vào `ignore` | Với các resolver này, `ignore` có thể hoạt động như `continue`; dùng cơ chế chặn truy cập tài nguyên phù hợp. |
+| Application needs offline parsing, fixed resource list, CI must catch missing catalog entries | `strict` | Include all used DTD/XSD/XSLT files; check target paths and file read errors. |
+| System has a catalog for acceleration while intentionally allowing fallback to trusted external sources | `continue` | Timeouts, network access, protocol/host allowlist, behavior when original URL fails. |
+| SAX processes XML with truly optional external DTDs and wants to skip when unmatched | `ignore` | Data/entities/validation depending on the DTD may be missing; test on the actual parser. |
+| Using StAX or DOM LS and assuming `ignore` always blocks external access | Do not rely solely on `ignore` | For these resolvers, `ignore` may act like `continue`; use proper resource access blocking mechanisms. |
 
-**Bảo mật:** catalog giúp ánh xạ tài nguyên nhưng tự nó không phải biện pháp chống XXE hay bảo đảm không có I/O mạng. Khi đầu vào XML không đáng tin, cấu hình các giới hạn tài nguyên bên ngoài và các tính năng parser phù hợp, ví dụ `XMLConstants.ACCESS_EXTERNAL_DTD`, `XMLConstants.ACCESS_EXTERNAL_SCHEMA` và chính sách xử lý DTD/entity. `continue` đặc biệt cần được xem xét vì có thể dẫn đến fallback sang URI gốc. Khi xử lý tài liệu không cần DTD, có thể chặn DTD theo yêu cầu ứng dụng thay vì dùng `ignore` để che một tham chiếu thiếu.
+**Security:** catalogs help map resources, but by themselves are neither XXE protection nor a guarantee against network I/O. When XML input is untrusted, configure external resource limits and appropriate parser features, such as `XMLConstants.ACCESS_EXTERNAL_DTD`, `XMLConstants.ACCESS_EXTERNAL_SCHEMA`, and DTD/entity handling policies. `continue` deserves special scrutiny because it can trigger fallback to the original URI. When processing documents that do not need DTDs, block DTDs per application requirements rather than using `ignore` to mask a missing reference.
 
-## 9. Lỗi phổ biến và cách kiểm tra
+## 9. Common Mistakes and How to Check
 
-1. **Sai ID nên catalog không khớp:** so sánh chính xác `systemId`/`publicId`/`href` mà parser cung cấp. Với URI tương đối, parser có thể đổi thành URI tuyệt đối; khi thích hợp, sử dụng mục `systemSuffix` hay `uriSuffix` có phạm vi đủ hẹp.
-2. **Thiếu file catalog hoặc ánh xạ sang file không tồn tại:** kiểm tra URI của catalog, namespace OASIS, đường dẫn tương đối tính từ catalog và quyền đọc tệp. Thiếu ánh xạ khác với lỗi mở file đích.
-3. **Dùng `PREFER=public` rồi mong public thắng mọi system:** mục system khớp vẫn được tìm trước theo chuẩn.
-4. **Đặt `RESOLVE=continue` rồi mong ứng dụng luôn chạy:** `continue` chỉ cho phép thử cơ chế phân giải tiếp theo; mạng, chính sách bảo mật, cú pháp hoặc validation vẫn có thể làm parser lỗi.
-5. **Đặt `RESOLVE=ignore` rồi tin StAX/LSResourceResolver sẽ bỏ qua:** kiểm tra giao diện resolver; ở StAX và DOM LS, giá trị này không thể hiện thao tác skip giống SAX.
-6. **Chỉ cấu hình `RESOLVE` nhưng không khai báo catalog hợp lệ:** JAXP không có catalog để tìm; chính sách của catalog không tự tạo một ánh xạ.
-7. **Cấu hình bị ghi đè:** kiểm tra thuộc tính `resolve` trong catalog chính, setting trên factory, system property, `jaxp.properties` và custom resolver được gắn vào parser.
-8. **Che lỗi cấu hình bằng `ignore`:** khi phát triển nên dùng `strict` với bộ kiểm thử có cả ID khớp và không khớp, sau đó mới chọn chính sách production theo mục đích.
+1. **Wrong ID causes catalog mismatch:** compare the exact `systemId`/`publicId`/`href` supplied by the parser. For relative URIs, the parser may convert them into absolute URIs; where appropriate, use `systemSuffix` or `uriSuffix` with a sufficiently narrow scope.
+2. **Missing catalog file or mapping to a non-existent file:** check the catalog URI, OASIS namespace, paths relative to the catalog, and file read permissions. A missing mapping differs from an error opening the target file.
+3. **Using `PREFER=public` and expecting public to beat every system entry:** matching system entries are still searched first according to the standard.
+4. **Setting `RESOLVE=continue` and expecting the application to always succeed:** `continue` only permits trying the next resolution mechanism; network, security policies, syntax, or validation can still cause parser failure.
+5. **Setting `RESOLVE=ignore` and trusting StAX/`LSResourceResolver` to skip:** check the resolver interface; in StAX and DOM LS, this value does not represent a SAX-style skip operation.
+6. **Configuring only `RESOLVE` without declaring a valid catalog:** JAXP has no catalog to search; the catalog policy alone does not create a mapping.
+7. **Configuration overridden:** check the `resolve` attribute in the primary catalog, factory settings, system properties, `jaxp.properties`, and any custom resolver attached to the parser.
+8. **Hiding configuration errors with `ignore`:** during development, use `strict` with tests covering both matching and non-matching IDs, then choose the production policy intentionally.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-- Một ánh xạ `system` đã khớp: ba giá trị `RESOLVE` có khác kết quả không? **Không**; `RESOLVE` chỉ quyết định khi không còn ánh xạ phù hợp.
-- `continue` có đồng nghĩa “bỏ qua DTD” không? **Không**; nó cho phép parser tiếp tục cơ chế phân giải, có thể truy cập URI gốc.
-- `ignore` trên `XMLResolver` của StAX có luôn chặn external resource không? **Không**; khi không khớp nó được xử lý như `continue`, trả `null`.
-- Vì sao không dùng đường dẫn `C:\app\catalog.xml` trực tiếp cho `FILES`? Vì `FILES` yêu cầu **URI tuyệt đối**; sử dụng `Path.toUri()`.
-- Có thể dùng API này mà không cài dependency ngoài không? **Có**; `javax.xml.catalog` thuộc module `java.xml` của Java 9+.
+- A `system` mapping already matches: do the three `RESOLVE` values change the result? **No**; `RESOLVE` only decides what happens when no suitable mapping remains.
+- Does `continue` mean "ignore DTD"? **No**; it lets the parser continue its resolution mechanism, which may access the original URI.
+- Does `ignore` on StAX's `XMLResolver` always block external resources? **No**; when unmatched it is handled like `continue`, returning `null`.
+- Why not pass `C:\app\catalog.xml` directly to `FILES`? Because `FILES` requires an **absolute URI**; use `Path.toUri()`.
+- Can this API be used without installing external dependencies? **Yes**; `javax.xml.catalog` belongs to the `java.xml` module in Java 9+.
 
-## Tài liệu tham khảo hiện hành
+## Current References
 
-- [Java SE 26 — `CatalogFeatures`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/CatalogFeatures.html): feature, giá trị mặc định, mức ưu tiên và JAXP.
-- [Java SE 26 — `CatalogResolver`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/CatalogResolver.html): thứ tự tìm và khác biệt xử lý lỗi theo từng giao diện.
-- [Java SE 26 — `CatalogManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/CatalogManager.html): tạo resolver với features/catalog URI.
-- [Java SE 26 — `XMLConstants`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/XMLConstants.html): `USE_CATALOG` và các thuộc tính giới hạn truy cập tài nguyên ngoài.
-- [Java SE 26 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/26/security/java-api-xml-processing-jaxp-security-guide.html): kiểm soát truy cập XML ngoài và catalog dựng sẵn của JDK.
+- [Java SE 26 — `CatalogFeatures`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/CatalogFeatures.html): features, default values, precedence, and JAXP.
+- [Java SE 26 — `CatalogResolver`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/CatalogResolver.html): lookup order and error-handling differences across interfaces.
+- [Java SE 26 — `CatalogManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/catalog/CatalogManager.html): creating resolvers with features/catalog URIs.
+- [Java SE 26 — `XMLConstants`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/XMLConstants.html): `USE_CATALOG` and properties restricting external resource access.
+- [Java SE 26 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/26/security/java-api-xml-processing-jaxp-security-guide.html): controlling external XML access and the JDK built-in catalog.

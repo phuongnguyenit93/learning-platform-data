@@ -1,12 +1,12 @@
-# Phối hợp kết quả tìm kiếm Stream với bước bắt buộc có giá trị
+# Combining Stream Search Results with a Mandatory-Value Step
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Khi dùng **Java Stream API** để tìm một phần tử đáp ứng điều kiện, câu lệnh `findFirst()` hoặc `findAny()` thường trả về một **`Optional<T>`**, không phải trực tiếp một `T`. Đây là cách Java mô tả việc **có thể không tìm thấy kết quả**. Nhưng có những điểm trong chương trình mà nghiệp vụ **bắt buộc phải có một giá trị**: phải tìm được tài khoản, cấu hình, bản ghi hoặc tài nguyên thì mới tiếp tục xử lý được.
+When using the **Java Stream API** to search for an element matching a condition, `findFirst()` or `findAny()` typically returns an **`Optional<T>`**, not a `T` directly. That is how Java models the possibility that **no result may be found**. However, there are points in a program where business logic **strictly requires a value**: an account, configuration, record, or resource must be found before processing can continue.
 
-Từ **Java 10**, `Optional.orElseThrow()` không tham số là cách diễn đạt ngắn gọn, rõ ý rằng **“nếu Optional có giá trị thì lấy giá trị, nếu không thì ném `NoSuchElementException`”**. Cũng có overload `orElseThrow(exceptionSupplier)` đã có từ Java 8 để ném ngoại lệ mang ý nghĩa nghiệp vụ.
+Since **Java 10**, the no-parameter `Optional.orElseThrow()` is a concise, clear way to state **"if the Optional has a value, retrieve it; otherwise, throw `NoSuchElementException`"**. The `orElseThrow(exceptionSupplier)` overload has also existed since Java 8 to throw an exception carrying business meaning.
 
-Mẫu trọng tâm:
+Core pattern:
 
 ~~~java
 T required = source.stream()
@@ -15,7 +15,7 @@ T required = source.stream()
         .orElseThrow();
 ~~~
 
-Hoặc, khi cần thông điệp và kiểu ngoại lệ riêng:
+Or, when a custom message and exception type are needed:
 
 ~~~java
 T required = source.stream()
@@ -24,53 +24,53 @@ T required = source.stream()
         .orElseThrow(() -> new IllegalStateException("Required value not found"));
 ~~~
 
-Hai đoạn trên là **mẫu cú pháp** với `T`, `source` và `matches` đại diện cho kiểu, dữ liệu, điều kiện cụ thể; chương trình chạy đầy đủ ở phần sau.
+The two snippets above are **syntax templates** with `T`, `source`, and `matches` representing concrete types, data, and predicates; a full runnable program appears later.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Xây dựng pipeline `filter → findFirst/findAny → Optional → orElseThrow` đúng nghĩa.
-- Phân biệt **Stream rỗng**, **không phần tử nào qua bộ lọc** và **phần tử `null`**.
-- Hiểu `findFirst` giữ encounter order nếu nguồn có thứ tự, trong khi `findAny` có thể chọn bất kỳ phần tử phù hợp nào.
-- Biết khi nào dùng `orElseThrow()` mặc định, khi nào dùng `orElseThrow(Supplier<? extends X>)` với ngoại lệ nghiệp vụ.
-- Hiểu cách hoạt động **lazy** của supplier, short-circuiting và checked exceptions.
-- Tránh hiểu sai rằng “lấy phần tử đầu tiên” đồng nghĩa “chắc chắn duy nhất”, hoặc “lọc xong” nghĩa là đã xử lý mọi lỗi.
-- Viết và chạy chương trình Java 17+ có kết quả xác định, bao gồm các tình huống tìm thấy, không tìm thấy, null và tìm kiếm song song.
+- Build `filter -> findFirst/findAny -> Optional -> orElseThrow` pipelines accurately.
+- Distinguish an **empty Stream**, **no elements passing the filter**, and a **`null` element**.
+- Understand that `findFirst` preserves encounter order when the source is ordered, while `findAny` may select any matching element.
+- Know when to use the default `orElseThrow()` versus `orElseThrow(Supplier<? extends X>)` with a domain exception.
+- Understand **lazy** supplier evaluation, short-circuiting, and checked exceptions.
+- Avoid assuming "getting the first element" means "guaranteed unique," or "filtering finished" means all errors were handled.
+- Write and run Java 17+ programs with deterministic results covering found, not found, null, and parallel search cases.
 
-Phạm vi nội dung là các cơ chế **vẫn còn áp dụng trong Java hiện nay**. Lịch sử phiên bản chỉ được nhắc để phân biệt tính năng Java 10 với những tính năng đã tồn tại trước đó.
+The scope covers mechanisms **still applicable in Java today**. Version history is mentioned only to distinguish Java 10 features from features that existed beforehand.
 
-## 2. Các API tham gia và mốc phiên bản
+## 2. Participating APIs and Version Milestones
 
-| API | Vai trò | Ra mắt |
+| API | Role | Introduced |
 | --- | --- | --- |
-| `Stream.filter(Predicate)` | Giữ phần tử đáp ứng điều kiện. | Java 8 |
-| `Stream.map(Function)` | Biến đổi phần tử trước khi tìm hoặc biến đổi giá trị sau tìm. | Java 8 |
-| `Stream.findFirst()` | Chọn phần tử đầu theo encounter order nếu có, trả `Optional<T>`. | Java 8 |
-| `Stream.findAny()` | Chọn một phần tử bất kỳ, trả `Optional<T>`; cố ý cho phép hành vi không xác định phần tử được chọn. | Java 8 |
-| `Optional.orElseThrow()` | Lấy giá trị hoặc ném `NoSuchElementException`. | **Java 10** |
-| `Optional.orElseThrow(Supplier<? extends X>)` | Lấy giá trị hoặc gọi supplier để tạo ngoại lệ `X` và ném nó. | Java 8 |
-| `Optional.get()` | Lấy giá trị hoặc ném `NoSuchElementException`; vẫn tồn tại nhưng `orElseThrow()` thể hiện ý định rõ hơn. | Java 8 |
-| `Optional.orElse(value)` | Trả giá trị có sẵn hoặc giá trị dự phòng. | Java 8 |
-| `Optional.orElseGet(supplier)` | Chỉ tạo giá trị dự phòng khi Optional rỗng. | Java 8 |
-| `Optional.isEmpty()` | Kiểm tra không có giá trị. | Java 11 |
-| `OptionalInt.orElseThrow()` và tương tự cho primitive Optional | Lấy primitive hoặc ném nếu không có. | Java 10 |
+| `Stream.filter(Predicate)` | Retains elements matching a condition. | Java 8 |
+| `Stream.map(Function)` | Transforms elements before searching or transforms the value after searching. | Java 8 |
+| `Stream.findFirst()` | Selects the first element in encounter order if any, returning `Optional<T>`. | Java 8 |
+| `Stream.findAny()` | Selects any matching element, returning `Optional<T>`; intentionally permits non-deterministic element choice. | Java 8 |
+| `Optional.orElseThrow()` | Retrieves the value or throws `NoSuchElementException`. | **Java 10** |
+| `Optional.orElseThrow(Supplier<? extends X>)` | Retrieves the value or invokes the supplier to create and throw exception `X`. | Java 8 |
+| `Optional.get()` | Retrieves the value or throws `NoSuchElementException`; still exists, though `orElseThrow()` expresses intent more clearly. | Java 8 |
+| `Optional.orElse(value)` | Returns the present value or a fallback value. | Java 8 |
+| `Optional.orElseGet(supplier)` | Creates the fallback value only when the Optional is empty. | Java 8 |
+| `Optional.isEmpty()` | Checks whether no value is present. | Java 11 |
+| `OptionalInt.orElseThrow()` and primitive Optional equivalents | Retrieves the primitive or throws if absent. | Java 10 |
 
-**Tính năng trọng tâm của Java 10 ở đây là overload `Optional.orElseThrow()` không đối số.** Đừng ghi nhầm `findFirst` hoặc `orElseThrow(supplier)` là tính năng lần đầu xuất hiện trong Java 10. Cả hai vẫn là thành phần quan trọng trong cách phối hợp với API Java 10.
+**The central Java 10 feature here is the no-argument `Optional.orElseThrow()` overload.** Do not mistakenly list `findFirst` or `orElseThrow(supplier)` as features first introduced in Java 10. Both remain important components in working with the Java 10 API.
 
-## 3. Hiểu luồng dữ liệu từ Stream đến giá trị bắt buộc
+## 3. Understanding Data Flow from Stream to Mandatory Value
 
-Một pipeline điển hình có thể hình dung:
+A typical pipeline can be visualized as:
 
 ~~~text
-Collection / nguồn dữ liệu
+Collection / data source
           |
           v
         stream()
           |
           v
-       filter(...)   <-- Loại các mục không đạt điều kiện
+       filter(...)   <-- Excludes items not matching the condition
           |
           v
-       findFirst()   <-- Terminal, chọn một mục hoặc không có
+       findFirst()   <-- Terminal, selects one item or none
           |
           v
   Optional<T> present / empty
@@ -79,25 +79,25 @@ Collection / nguồn dữ liệu
      orElseThrow()
        /       \
       /         \
- Có giá trị     Rỗng
+  Present       Empty
     |             |
- Trả về T     NoSuchElementException
+ Returns T    NoSuchElementException
 ~~~
 
-Nếu dùng `orElseThrow(() -> new DomainException(...))`, nhánh rỗng ném ngoại lệ do ứng dụng chọn thay vì `NoSuchElementException` mặc định.
+If using `orElseThrow(() -> new DomainException(...))`, the empty branch throws the application-chosen exception instead of the default `NoSuchElementException`.
 
-Điều kiện kiểm tra:
+Check conditions:
 
-- **Nguồn có ít nhất một phần tử thỏa bộ lọc**: `findFirst()`/`findAny()` có thể trả Optional chứa phần tử được chọn (giả sử phần tử được chọn khác `null`); `orElseThrow` trả phần tử đó.
-- **Nguồn rỗng hoặc không phần tử nào thỏa điều kiện**: `findFirst()`/`findAny()` trả `Optional.empty()`; `orElseThrow()` ném `NoSuchElementException`.
-- **Phần tử được chọn là `null`**: theo JavaDoc, `findFirst` hoặc `findAny` **ném `NullPointerException` ngay tại bước tìm**, không tạo một Optional chứa null để `orElseThrow` xử lý.
-- **Predicate/mapper tự ném ngoại lệ**: ngoại lệ đó phát sinh trong pipeline, không được đổi thành “không tìm thấy” bởi `orElseThrow`.
+- **Source has at least one element matching the filter**: `findFirst()`/`findAny()` can return an Optional containing the selected element (assuming the selected element is non-`null`); `orElseThrow` returns that element.
+- **Source is empty or no element matches the condition**: `findFirst()`/`findAny()` returns `Optional.empty()`; `orElseThrow()` throws `NoSuchElementException`.
+- **Selected element is `null`**: per Javadoc, `findFirst` or `findAny` **throws `NullPointerException` right at the search step**, without creating an Optional containing null for `orElseThrow` to handle.
+- **Predicate/mapper itself throws an exception**: that exception originates inside the pipeline and is not turned into "not found" by `orElseThrow`.
 
-**Cực kỳ quan trọng:** `orElseThrow()` kiểm tra **Optional nhận được sau tìm kiếm**. Nó không thay thế validation đầu vào, không tự sửa dữ liệu `null` và không bắt mọi lỗi xảy ra trước đó.
+**Crucially:** `orElseThrow()` inspects **the Optional produced after searching**. It does not replace input validation, does not automatically fix `null` data, and does not catch prior errors.
 
-## 4. `findFirst()`: lấy phần tử đầu tiên theo encounter order
+## 4. `findFirst()`: Taking the First Element in Encounter Order
 
-Với một `List` có thứ tự, `stream()` thông thường có **encounter order** của danh sách. Khi có nhiều ứng viên, `findFirst()` chọn ứng viên đầu tiên theo thứ tự ấy.
+For an ordered `List`, `stream()` normally preserves the list's **encounter order**. When multiple candidates exist, `findFirst()` selects the first candidate in that order.
 
 ~~~java
 var names = java.util.List.of("An", "Binh", "Chi", "Binh");
@@ -110,30 +110,30 @@ var first = names.stream()
 System.out.println(first); // Binh
 ~~~
 
-Phân tích:
+Analysis:
 
-1. `List` nguồn có encounter order.
-2. `filter` giữ hai lần xuất hiện của `"Binh"`.
-3. `findFirst` chọn lần xuất hiện đầu, trả `Optional<String>` chứa `"Binh"`.
-4. `orElseThrow()` lấy String đó.
+1. The source `List` has encounter order.
+2. `filter` retains both occurrences of `"Binh"`.
+3. `findFirst` selects the first occurrence, returning an `Optional<String>` containing `"Binh"`.
+4. `orElseThrow()` extracts that String.
 
-Trường hợp không có kết quả:
+Case with no result:
 
 ~~~java
-// Mã cố ý gây ngoại lệ ở bước orElseThrow():
+// Code intentionally triggering an exception at orElseThrow():
 var required = names.stream()
         .filter(name -> name.equals("Duy"))
         .findFirst()
         .orElseThrow(); // NoSuchElementException
 ~~~
 
-**Tìm không thấy không phải là `null`.** Kết quả `findFirst` là một `Optional.empty()` hợp lệ; chỉ khi caller xác nhận “bắt buộc phải có giá trị” thì `orElseThrow` chuyển trạng thái rỗng thành ngoại lệ.
+**"Not found" is not `null`.** The result of `findFirst` is a valid `Optional.empty()`; only when the caller asserts "a value must exist" does `orElseThrow` convert the empty state into an exception.
 
-### 4.1. `findFirst` không tự tìm giá trị “tốt nhất”
+### 4.1. `findFirst` Does Not Automatically Find the "Best" Value
 
-“First” nghĩa là **đầu tiên theo thứ tự nguồn**, không phải theo điểm số hoặc thời gian mới nhất, trừ khi bạn đã định nghĩa/sắp xếp nguồn theo tiêu chí đó.
+"First" means **first in source order**, not highest score or most recent timestamp, unless you have already defined/sorted the source by that criterion.
 
-Ví dụ tìm tài khoản có điểm cao nhất:
+Example finding the account with the highest score:
 
 ~~~java
 record Candidate(String name, int score) {}
@@ -151,15 +151,15 @@ var best = candidates.stream()
 System.out.println(best.name()); // B
 ~~~
 
-`Stream.max(comparator)` cũng trả `Optional`; vì thế `orElseThrow` vẫn phù hợp. Nếu mục tiêu là giá trị lớn nhất, `max` thể hiện ý định rõ hơn việc tự sort mọi phần tử rồi `findFirst`.
+`Stream.max(comparator)` also returns an `Optional`; therefore `orElseThrow` fits just as well. If the goal is the maximum value, `max` expresses intent more clearly than sorting all elements and calling `findFirst`.
 
-### 4.2. `findFirst` khi nguồn không có encounter order
+### 4.2. `findFirst` When the Source Has No Encounter Order
 
-Ví dụ lấy Stream từ một `HashSet` (không cam kết encounter order), `findFirst` **không có cơ sở để hứa một “phần tử đầu” cố định**. JavaDoc cho phép chọn bất kỳ phần tử nào nếu Stream không có encounter order.
+For example, obtaining a Stream from a `HashSet` (which promises no encounter order), `findFirst` **has no basis to promise a fixed "first element"**. The Javadoc allows selecting any element if the Stream has no encounter order.
 
-Nếu thứ tự ảnh hưởng nghiệp vụ, dùng một nguồn ordered, hoặc tạo thứ tự tường minh bằng `sorted(comparator)` trước khi gọi `findFirst()`. Không đặt kiểm thử dựa trên thứ tự tình cờ của `HashSet`.
+If order matters to business logic, use an ordered source, or establish an explicit order with `sorted(comparator)` before calling `findFirst()`. Never write tests relying on the accidental iteration order of a `HashSet`.
 
-### 4.3. `parallelStream().findFirst()` vẫn có hợp đồng về thứ tự
+### 4.3. `parallelStream().findFirst()` Still Upholds the Order Contract
 
 ~~~java
 var first = java.util.List.of("A", "B", "C")
@@ -170,11 +170,11 @@ var first = java.util.List.of("A", "B", "C")
 System.out.println(first); // A
 ~~~
 
-Dù các bước xử lý được thực thi song song, nguồn List có encounter order nên `findFirst` vẫn phải tìm phần tử đầu theo thứ tự. Tuy nhiên, yêu cầu duy trì thứ tự có thể khiến việc tìm trong parallel stream tốn chi phí hơn. **Parallel không tự động nghĩa là nhanh hơn.**
+Even though processing steps execute in parallel, the List source has encounter order, so `findFirst` must still find the first element in order. However, preserving order can make searching a parallel stream more expensive. **Parallel does not automatically mean faster.**
 
-## 5. `findAny()`: ưu tiên tìm một phần tử phù hợp, không yêu cầu “đầu tiên”
+## 5. `findAny()`: Preferring Any Matching Element Without Requiring "First"
 
-`findAny()` cũng là terminal operation trả `Optional<T>`, nhưng **cố ý không bảo đảm chọn phần tử nào**. Nó cho phép implementation tối ưu cho việc tìm một kết quả trong xử lý song song.
+`findAny()` is also a terminal operation returning `Optional<T>`, but **intentionally makes no guarantee about which element is chosen**. It allows the implementation to optimize finding a result during parallel processing.
 
 ~~~java
 var accounts = java.util.List.of("A", "B", "C");
@@ -187,7 +187,7 @@ var found = accounts.parallelStream()
 System.out.println(found); // B
 ~~~
 
-Output `B` chắc chắn ở ví dụ này vì **chỉ có một ứng viên**. Ngược lại, nếu điều kiện cho phép cả ba phần tử:
+The output `B` is deterministic in this example because **there is only one candidate**. Conversely, if the condition allows all three elements:
 
 ~~~java
 var any = accounts.parallelStream()
@@ -196,22 +196,22 @@ var any = accounts.parallelStream()
         .orElseThrow();
 ~~~
 
-`any` có thể là `"A"`, `"B"` hoặc `"C"`. **Không** viết bài kiểm thử đòi `"A"` phải được chọn; ngay cả khi một lần chạy tuần tự cho `"A"`, `findAny` vẫn không hứa kết quả cố định.
+`any` could be `"A"`, `"B"`, or `"C"`. **Do not** write tests requiring `"A"` to be selected; even if a sequential run happens to yield `"A"`, `findAny` promises no fixed pick.
 
-| Mục đích | Nên cân nhắc |
+| Goal | Consider Using |
 | --- | --- |
-| Lấy bản ghi đầu trong danh sách có thứ tự nghiệp vụ | `findFirst()` |
-| Chỉ cần một bản ghi thỏa điều kiện, ứng viên nào cũng hợp lệ | `findAny()` |
-| Chọn bản ghi có điểm/giá trị lớn nhất | `max(comparator)` |
-| Chọn bản ghi có giá trị nhỏ nhất | `min(comparator)` |
-| Chỉ hỏi có tồn tại ứng viên hay không | `anyMatch(predicate)` |
-| Phải có **đúng một** kết quả, không được có nhiều | Quy tắc kiểm tra tính duy nhất riêng, không chỉ `findFirst()` |
+| Get the first record in a business-ordered list | `findFirst()` |
+| Need just one matching record; any candidate is fine | `findAny()` |
+| Pick the record with the maximum score/value | `max(comparator)` |
+| Pick the record with the minimum value | `min(comparator)` |
+| Only ask whether a candidate exists | `anyMatch(predicate)` |
+| Must have **exactly one** result, never multiple | Dedicated uniqueness check, not just `findFirst()` |
 
-Đối với parallel stream, `findAny` có thể cho phép giải phóng ràng buộc thứ tự, nhưng không có cam kết nó nhanh hơn trong mọi dữ liệu hay mọi JDK.
+For parallel streams, `findAny` can relax ordering constraints, though there is no guarantee it is faster across all datasets or JDKs.
 
-## 6. `Optional<T>` là trạng thái tìm kiếm, không phải giá trị `null`
+## 6. `Optional<T>` Is a Search Outcome State, Not a `null` Value
 
-`Optional<T>` là container có thể chứa **một giá trị khác `null`** hoặc không chứa giá trị.
+`Optional<T>` is a container that may hold **a non-`null` value** or hold no value.
 
 ~~~java
 var present = java.util.Optional.of("Java");
@@ -221,7 +221,7 @@ System.out.println(present.isPresent()); // true
 System.out.println(empty.isEmpty());      // true, Java 11+
 ~~~
 
-Với Stream, bạn không cần tự tạo Optional trước:
+With Streams, you do not need to manually construct an Optional beforehand:
 
 ~~~java
 java.util.Optional<String> maybe = java.util.List.of("An", "Binh")
@@ -230,18 +230,18 @@ java.util.Optional<String> maybe = java.util.List.of("An", "Binh")
         .findFirst();
 ~~~
 
-Đến đây, caller có **quyền quyết định**:
+At this point, the caller has **the freedom to decide**:
 
-- Giữ `Optional<String>` để tầng trên xử lý trường hợp vắng mặt.
-- Chọn một giá trị dự phòng có ý nghĩa.
-- Ném ngoại lệ vì nghiệp vụ không thể tiếp tục.
-- Chạy hành động khi có kết quả, không bắt buộc trích xuất giá trị.
+- Keep `Optional<String>` so a higher layer handles absence.
+- Choose a meaningful fallback value.
+- Throw an exception because business logic cannot proceed.
+- Run an action when a result exists without necessarily extracting the value.
 
-**Không nên gán chính biến Optional thành `null`.** Theo JavaDoc, Optional được thiết kế chủ yếu làm **kiểu trả về** cho phương thức có khả năng không có kết quả. Nếu phương thức trả `Optional`, hãy trả `Optional.empty()` khi không thấy, không trả `null`.
+**Do not set an Optional variable itself to `null`.** Per Javadoc, Optional is designed primarily as a **method return type** when a method may have no result. If a method returns `Optional`, return `Optional.empty()` when not found—never `null`.
 
-## 7. Hai overload `orElseThrow` và khi nào nên dùng
+## 7. The Two `orElseThrow` Overloads and When to Use Each
 
-### 7.1. `orElseThrow()`: không giá trị là lỗi chung
+### 7.1. `orElseThrow()`: No Value Is a Generic Error
 
 ~~~java
 var selected = java.util.List.of("A", "B")
@@ -253,20 +253,20 @@ var selected = java.util.List.of("A", "B")
 System.out.println(selected); // B
 ~~~
 
-Nếu Optional rỗng, `orElseThrow()` ném **`NoSuchElementException`**. Đây là phương thức **không đối số được thêm từ Java 10**; API này vẫn được khuyến nghị dùng thay cho `Optional.get()` khi bạn muốn thể hiện ý định “bắt buộc phải có”.
+If Optional is empty, `orElseThrow()` throws **`NoSuchElementException`**. This is the **no-argument method added in Java 10**; it remains recommended over `Optional.get()` when you want to express "required to exist" intent.
 
-Phép so sánh:
+Comparison:
 
 ~~~java
-optional.get();         // vẫn hoạt động, rỗng -> NoSuchElementException
-optional.orElseThrow(); // Java 10+, rỗng -> NoSuchElementException
+optional.get();         // still works, empty -> NoSuchElementException
+optional.orElseThrow(); // Java 10+, empty -> NoSuchElementException
 ~~~
 
-Mã `optional` ở đây là biến Optional giả định. Hai lời gọi gần giống về kết quả, nhưng tên `orElseThrow` rõ hơn về nhánh lỗi.
+Here `optional` is a hypothetical Optional variable. The two calls behave nearly identically in result, but the name `orElseThrow` makes the error branch clearer.
 
-### 7.2. `orElseThrow(exceptionSupplier)`: lỗi có ngữ cảnh nghiệp vụ
+### 7.2. `orElseThrow(exceptionSupplier)`: Error with Business Context
 
-Ví dụ bắt buộc tìm tài khoản đang hoạt động:
+Example requiring an active account:
 
 ~~~java
 var account = accounts.stream()
@@ -276,21 +276,21 @@ var account = accounts.stream()
                 "Active account " + requestedId + " not found"));
 ~~~
 
-Trong mã minh họa trên, `accounts`, `requestedId` và kiểu `Account` phải có định nghĩa phù hợp. Khi không thấy, ngoại lệ chứa thông điệp cụ thể để chẩn đoán. Overload nhận `Supplier` **đã tồn tại từ Java 8**, không phải được giới thiệu bởi Java 10.
+In this illustrative snippet, `accounts`, `requestedId`, and type `Account` must have appropriate definitions. When missing, the exception carries a specific diagnostic message. The `Supplier` overload **has existed since Java 8**; it was not introduced in Java 10.
 
-Một số lựa chọn theo **contract ứng dụng**:
+Options according to **application contract**:
 
-| Loại tình huống | Cách viết tham khảo | Ý nghĩa |
+| Situation Type | Reference Form | Meaning |
 | --- | --- | --- |
-| Không có phần tử bắt buộc, không cần mô tả thêm | `.orElseThrow()` | `NoSuchElementException` mặc định |
-| Không tìm thấy bản ghi với ID cụ thể | `.orElseThrow(() -> new NoSuchElementException("id=" + id))` | Có ngữ cảnh |
-| Vi phạm bất biến của hệ thống (đã chắc rằng cấu hình phải tồn tại) | `.orElseThrow(() -> new IllegalStateException("Missing required config"))` | Báo trạng thái hệ thống không đúng kỳ vọng |
-| API quy định ngoại lệ miền nghiệp vụ riêng | `.orElseThrow(() -> new AccountNotFoundException(id))` | Ranh giới nghiệp vụ rõ ràng, khi exception class đã tồn tại |
-| Không tìm thấy là kết quả bình thường | **Không vội dùng** `orElseThrow` | Giữ Optional hoặc dùng nhánh dự phòng hợp lý |
+| Missing required element, no extra description needed | `.orElseThrow()` | Default `NoSuchElementException` |
+| Record not found for a specific ID | `.orElseThrow(() -> new NoSuchElementException("id=" + id))` | Has context |
+| System invariant violated (already certain config must exist) | `.orElseThrow(() -> new IllegalStateException("Missing required config"))` | Signals unexpected system state |
+| API specifies a dedicated domain exception | `.orElseThrow(() -> new AccountNotFoundException(id))` | Clear domain boundary, when that exception class exists |
+| Not found is a normal outcome | **Do not rush to use** `orElseThrow` | Keep Optional or use a sensible fallback |
 
-Không có một ngoại lệ đúng cho mọi ứng dụng. **“Không tìm thấy”** có thể là lỗi, có thể là trạng thái hợp lệ; chọn dựa trên contract của chức năng.
+There is no single right exception for every application. **"Not found"** might be an error or a valid state; choose based on the feature's contract.
 
-### 7.3. Supplier được gọi **lười** (*lazy*) chỉ khi Optional rỗng
+### 7.3. The Supplier Is Called **Lazily** Only When Optional Is Empty
 
 ~~~java
 var value = java.util.Optional.of("A")
@@ -299,15 +299,15 @@ var value = java.util.Optional.of("A")
             return new IllegalStateException("absent");
         });
 
-// Trả "A"; không in "supplier called".
+// Returns "A"; does not print "supplier called".
 ~~~
 
-Nếu Optional có giá trị, supplier **không được gọi**. Điều đó vừa tránh tạo ngoại lệ không cần thiết, vừa cho phép nội dung ngoại lệ được xây dựng theo dữ liệu lúc thực sự thiếu.
+If Optional has a value, the supplier **is not invoked**. This both avoids creating unnecessary exceptions and lets exception content be built only when data is truly missing.
 
-Nếu Optional rỗng:
+If Optional is empty:
 
 ~~~java
-// Ném IllegalStateException("absent") và in "supplier called" trước đó.
+// Throws IllegalStateException("absent") and prints "supplier called" beforehand.
 java.util.Optional.<String>empty()
         .orElseThrow(() -> {
             System.out.println("supplier called");
@@ -315,18 +315,18 @@ java.util.Optional.<String>empty()
         });
 ~~~
 
-**Cảnh báo về null supplier:** nếu Optional rỗng và supplier là `null` hoặc supplier trả về `null`, `orElseThrow(supplier)` sẽ ném `NullPointerException`. Đừng cố dùng `() -> null` để biểu diễn “không muốn ném”.
+**Warning on null suppliers:** if Optional is empty and the supplier is `null` or returns `null`, `orElseThrow(supplier)` throws `NullPointerException`. Do not try using `() -> null` to mean "do not throw."
 
-### 7.4. Checked exception cũng được hỗ trợ
+### 7.4. Checked Exceptions Are Also Supported
 
-Chữ ký khái quát:
+General signature:
 
 ~~~java
 public <X extends Throwable> T orElseThrow(
         Supplier<? extends X> exceptionSupplier) throws X
 ~~~
 
-Ví dụ trong một phương thức khai báo `throws IOException`:
+Example in a method declaring `throws IOException`:
 
 ~~~java
 static String requireLine(java.util.List<String> lines)
@@ -338,15 +338,15 @@ static String requireLine(java.util.List<String> lines)
 }
 ~~~
 
-`IOException` là **checked exception**; compiler yêu cầu bạn xử lý hoặc khai báo nó. Đây là khả năng của overload nhận supplier; `orElseThrow()` không đối số ném `NoSuchElementException` unchecked.
+`IOException` is a **checked exception**; the compiler requires you to handle or declare it. This is a capability of the supplier overload; no-argument `orElseThrow()` throws unchecked `NoSuchElementException`.
 
-Không nên lạm dụng checked exception nếu contract không yêu cầu; ví dụ trên nhằm minh họa **kiểu ngoại lệ `X` được suy luận từ supplier**.
+Do not overuse checked exceptions when the contract does not require them; the example above illustrates **exception type `X` being inferred from the supplier**.
 
-## 8. Phối hợp `filter`, `map` và bước bắt buộc giá trị
+## 8. Combining `filter`, `map`, and the Mandatory-Value Step
 
-Có nhiều cách kết hợp, mỗi cách có ngữ nghĩa khác nhau.
+There are several ways to combine them, each with distinct semantics.
 
-### 8.1. Lọc đối tượng, chọn một đối tượng, rồi yêu cầu có giá trị
+### 8.1. Filter Objects, Pick One Object, Then Require a Value
 
 ~~~java
 var selected = accounts.stream()
@@ -356,9 +356,9 @@ var selected = accounts.stream()
                 "Account " + requestedId + " not found"));
 ~~~
 
-Pipeline trả **`Account`** (giả sử `accounts` là `List<Account>`). Nếu caller cần toàn bộ object, đây là mẫu rõ nghĩa.
+The pipeline returns **`Account`** (assuming `accounts` is `List<Account>`). If the caller needs the whole object, this is a clear pattern.
 
-### 8.2. Lọc, chiếu sang một thuộc tính, rồi bắt buộc có kết quả
+### 8.2. Filter, Project to a Property, Then Require a Result
 
 ~~~java
 var name = accounts.stream()
@@ -368,9 +368,9 @@ var name = accounts.stream()
         .orElseThrow();
 ~~~
 
-Pipeline trả **`String`** là tên của bản ghi được tìm. Tuy nhiên, nếu `Account::name` trả `null`, `findFirst` **có thể ném NPE khi chọn phần tử null**, trước khi chạy `orElseThrow`.
+The pipeline returns **`String`** as the name of the found record. However, if `Account::name` returns `null`, `findFirst` **can throw NPE when selecting the null element**, before `orElseThrow` ever runs.
 
-### 8.3. Lọc và chọn object trước, sau đó `Optional.map`
+### 8.3. Filter and Pick the Object First, Then `Optional.map`
 
 ~~~java
 var name = accounts.stream()
@@ -380,16 +380,16 @@ var name = accounts.stream()
         .orElseThrow();
 ~~~
 
-Khác biệt tinh tế: `Optional.map` sử dụng cơ chế tương tự `Optional.ofNullable` cho giá trị mapper trả về. Vì vậy nếu một `Account` được tìm thấy nhưng `name()` trả `null`, kết quả của `Optional.map` trở thành **`Optional.empty()`** và `orElseThrow` ném **`NoSuchElementException`**, không phải NPE ở `findFirst`.
+Subtle difference: `Optional.map` uses behavior equivalent to `Optional.ofNullable` for the mapper's return value. Thus if an `Account` is found but `name()` returns `null`, the result of `Optional.map` becomes **`Optional.empty()`** and `orElseThrow` throws **`NoSuchElementException`**, not an NPE inside `findFirst`.
 
-**Đây là hai hành vi khác nhau:**
+**These are two different behaviors:**
 
-| Đường đi | `name()` trả `null` | Lỗi |
+| Path | `name()` returns `null` | Failure |
 | --- | --- | --- |
-| `stream.map(Account::name).findFirst()` | Null là phần tử được chọn trong Stream | `NullPointerException` tại `findFirst` |
-| `stream.findFirst().map(Account::name).orElseThrow()` | Optional.map chuyển kết quả null thành empty | `NoSuchElementException` tại `orElseThrow` |
+| `stream.map(Account::name).findFirst()` | Null is the selected element in the Stream | `NullPointerException` at `findFirst` |
+| `stream.findFirst().map(Account::name).orElseThrow()` | `Optional.map` turns null result into empty | `NoSuchElementException` at `orElseThrow` |
 
-Chọn cấu trúc theo ý nghĩa. Nếu **Account tồn tại nhưng name bị thiếu** là lỗi dữ liệu riêng, nên kiểm tra nó tường minh thay vì gộp chung với “Account không tồn tại”:
+Choose the structure matching your intent. If **an Account exists yet its name is missing** is a distinct data error, check it explicitly rather than merging it with "Account does not exist":
 
 ~~~java
 var account = accounts.stream()
@@ -402,11 +402,11 @@ var name = java.util.Objects.requireNonNull(
         account.name(), "Account name must not be null");
 ~~~
 
-Như vậy thông báo phân biệt **không có bản ghi** và **bản ghi thiếu thuộc tính bắt buộc**.
+This way the message distinguishes **no record** from **record missing a required property**.
 
-### 8.4. `Optional.flatMap` khi mapper trả Optional
+### 8.4. `Optional.flatMap` When the Mapper Returns an `Optional`
 
-Giả sử một API trả `Optional<String>` cho email thay thế:
+Suppose an API returns `Optional<String>` for an alternative email:
 
 ~~~java
 static java.util.Optional<String> alternativeEmail(Account a) {
@@ -414,7 +414,7 @@ static java.util.Optional<String> alternativeEmail(Account a) {
 }
 ~~~
 
-Bạn có thể dùng:
+You can write:
 
 ~~~java
 var email = accounts.stream()
@@ -423,24 +423,24 @@ var email = accounts.stream()
         .orElseThrow();
 ~~~
 
-Đoạn trên chỉ minh họa ý tưởng khi các phương thức/kiểu được đặt trong class thích hợp; nếu `flatMap` nhận mapper trả **`null` thay vì `Optional`**, API ném **`NullPointerException`**. Mapper của `Optional.flatMap` phải trả một Optional thực sự (có thể rỗng).
+This snippet illustrates the idea when methods/types are placed in a suitable class; if `flatMap` receives a mapper returning **`null` instead of an `Optional`**, the API throws **`NullPointerException`**. The mapper of `Optional.flatMap` must return an actual Optional (which may be empty).
 
-Không nên nhầm `Optional.map` với `Stream.map`: mặc dù cùng tên, chúng có ngữ nghĩa xử lý `null` khác nhau.
+Do not confuse `Optional.map` with `Stream.map`: despite sharing the same name, they have different `null`-handling semantics.
 
-## 9. Trường hợp `null` trong dữ liệu nguồn
+## 9. `null` Cases in Source Data
 
-`Optional` không chứa giá trị `null`. `Stream.findFirst` và `Stream.findAny` cũng không thể trả một `Optional` “present nhưng value null”. JavaDoc quy định: **nếu phần tử được chọn là `null`, phương thức tìm ném `NullPointerException`**.
+`Optional` does not hold `null` values. `Stream.findFirst` and `Stream.findAny` also cannot return a "present with null value" `Optional`. The Javadoc specifies: **if the selected element is `null`, the find method throws `NullPointerException`**.
 
-Ví dụ:
+Example:
 
 ~~~java
 var stream = java.util.stream.Stream.<String>of(null, "A");
-// stream.findFirst().orElseThrow(); // NPE phát sinh ở findFirst
+// stream.findFirst().orElseThrow(); // NPE occurs at findFirst
 ~~~
 
-Không nên hiểu lỗi này là `NoSuchElementException` vì **vẫn có một phần tử** trong Stream, nhưng phần tử được chọn là `null`, trái hợp đồng của `Optional`.
+Do not interpret this error as `NoSuchElementException`, because **there was an element** in the Stream, yet the selected element was `null`, violating `Optional`'s contract.
 
-Nếu nghiệp vụ cho phép bỏ qua `null`:
+If business logic permits skipping `null`:
 
 ~~~java
 var found = java.util.stream.Stream.<String>of(null, "A")
@@ -451,31 +451,31 @@ var found = java.util.stream.Stream.<String>of(null, "A")
 System.out.println(found); // A
 ~~~
 
-Đặt `filter(Objects::nonNull)` **trước** việc gọi các thuộc tính phần tử hoặc `findFirst` nếu source có thể chứa phần tử `null`.
+Place `filter(Objects::nonNull)` **before** accessing element properties or `findFirst` if the source may contain `null` elements.
 
-Nhưng **không mặc định lọc null luôn đúng nghiệp vụ**: nếu null là bằng chứng dữ liệu bị hỏng thì nên validation và báo lỗi, chứ không âm thầm chọn một bản ghi khác.
+However, **do not assume filtering out null is always business-correct**: if null indicates corrupted data, validate and report an error instead of silently picking another record.
 
-### 9.1. `Optional.ofNullable` và `findFirst` khác nhau
+### 9.1. `Optional.ofNullable` and `findFirst` Differ
 
 ~~~java
 var nullable = java.util.Optional.ofNullable((String) null);
 System.out.println(nullable.isEmpty()); // true
 ~~~
 
-`Optional.ofNullable(null)` được thiết kế để trả empty. Ngược lại, `Stream.of((String)null).findFirst()` được quy định ném NPE nếu null được chọn. Hai API có **chính sách null khác nhau**, không thay thế tùy tiện.
+`Optional.ofNullable(null)` is designed to return empty. Conversely, `Stream.of((String)null).findFirst()` is specified to throw NPE if null is selected. The two APIs have **different null policies** and are not arbitrarily interchangeable.
 
-### 9.2. Đừng chỉ kiểm tra nguồn khác `null` rồi coi phần tử đã hợp lệ
+### 9.2. Do Not Check Only That the Source Is Non-`null` and Assume Elements Are Valid
 
 ~~~java
 java.util.Objects.requireNonNull(accounts, "accounts");
-// accounts có thể không null nhưng vẫn chứa một Account null.
+// accounts may be non-null yet still contain a null Account.
 ~~~
 
-Nếu predicate sử dụng `a.id()` trên một phần tử `a == null`, nó ném NPE **trước khi tới bước tìm**. Phải kiểm tra hoặc lọc các phần tử theo contract dữ liệu.
+If a predicate calls `a.id()` on an element `a == null`, it throws NPE **before reaching the search step**. Validate or filter elements according to the data contract.
 
-## 10. Không tìm thấy và phần tử không đạt bộ lọc là cùng Optional rỗng
+## 10. Not Found and Filtered-Out Elements Both Produce an Empty `Optional`
 
-Xét:
+Consider:
 
 ~~~java
 record Account(int id, String name, boolean active) {}
@@ -486,7 +486,7 @@ var accounts = java.util.List.of(
 );
 ~~~
 
-Bài toán “bắt buộc phải tìm tài khoản đang hoạt động”:
+Task: "must find an active account":
 
 ~~~java
 var active = accounts.stream()
@@ -496,9 +496,9 @@ var active = accounts.stream()
                 "Active account 2 not found"));
 ~~~
 
-Tài khoản ID 2 **có tồn tại**, nhưng `active=false`, nên bộ lọc loại nó. Optional rỗng và ngoại lệ nói rằng **không tìm thấy tài khoản hoạt động**. Không nên ghi thông điệp “Account 2 does not exist” nếu điều kiện lọc còn kiểm tra trạng thái/điều kiện quyền truy cập.
+Account ID 2 **exists**, but `active=false`, so the filter drops it. The Optional is empty and the exception states **no active account was found**. Do not write `"Account 2 does not exist"` if the filter also checks status or access permissions.
 
-Nếu cần phân biệt “không tồn tại” với “tồn tại nhưng chưa kích hoạt”, hãy thực hiện hai bước:
+If you need to distinguish "does not exist" from "exists but inactive," do it in two steps:
 
 ~~~java
 var account = accounts.stream()
@@ -511,21 +511,21 @@ if (!account.active()) {
 }
 ~~~
 
-**Nguyên tắc:** ngoại lệ tại `orElseThrow` phải phản ánh **đúng điều kiện tìm kiếm**, không khẳng định nguyên nhân mà pipeline không thể phân biệt.
+**Rule:** the exception at `orElseThrow` must reflect **the exact search condition**, not assert a cause the pipeline cannot distinguish.
 
-## 11. `findFirst` không bảo đảm tính duy nhất
+## 11. `findFirst` Does Not Guarantee Uniqueness
 
-Một lỗi logic khác: khi nghiệp vụ đòi **chính xác một kết quả**, `findFirst()` hoặc `findAny()` đều **không kiểm tra xem có hai hay nhiều kết quả**.
+Another logic error: when business rules demand **exactly one result**, neither `findFirst()` nor `findAny()` **checks whether two or more results exist**.
 
 ~~~java
 var values = java.util.List.of("A", "A", "B");
 var one = values.stream()
         .filter("A"::equals)
         .findFirst()
-        .orElseThrow(); // "A", không báo có hai phần tử khớp
+        .orElseThrow(); // "A", does not report that two elements matched
 ~~~
 
-Nếu dữ liệu cần duy nhất theo ID/email và bạn **không có ràng buộc duy nhất bảo đảm từ nguồn**, cần kiểm tra riêng:
+If data must be unique by ID/email and you **lack a guaranteed uniqueness constraint from the source**, check explicitly:
 
 ~~~java
 static <T> T requireExactlyOne(
@@ -534,7 +534,7 @@ static <T> T requireExactlyOne(
 
     var candidates = source.filter(matches)
             .limit(2)
-            .toList(); // Java 16+, dùng trong Java 17+
+            .toList(); // Java 16+, usable in Java 17+
 
     if (candidates.isEmpty()) {
         throw new java.util.NoSuchElementException("No matching element");
@@ -546,43 +546,43 @@ static <T> T requireExactlyOne(
 }
 ~~~
 
-`limit(2)` đủ để phân biệt 0, 1 và từ 2 ứng viên trở lên; không cần collect toàn bộ kết quả chỉ để phát hiện trùng. Nhưng **nguồn Stream đã bị tiêu thụ** ở `toList()`, không được dùng lại sau đó.
+`limit(2)` suffices to distinguish 0, 1, and 2 or more candidates; there is no need to collect every result just to detect duplicates. Note that **the source Stream is consumed** by `toList()` and cannot be reused afterward.
 
-Nếu dữ liệu đến từ database và có unique constraint được bảo đảm, hãy tận dụng hợp đồng truy vấn và ràng buộc lưu trữ. Không nên chỉ dựa vào việc “lần này `findFirst` trả một phần tử” để chứng minh uniqueness.
+If data comes from a database with an enforced unique constraint, leverage the query contract and storage constraint. Do not rely on "this time `findFirst` returned one element" as proof of uniqueness.
 
-## 12. `orElseThrow` so với fallback và xử lý tùy chọn
+## 12. `orElseThrow` vs. Fallbacks and Optional Handling
 
-Tìm không thấy là **lỗi bắt buộc xử lý**, hay chỉ là một kết quả hợp lệ? Quyết định này phải được đưa ra trước khi chọn API.
+Is not finding a match a **mandatory error to handle**, or a valid outcome? Make that decision before picking an API.
 
-| Ý định | API thường phù hợp | Hành vi khi Optional rỗng |
+| Intent | Usually Appropriate API | Behavior When Optional Is Empty |
 | --- | --- | --- |
-| Bắt buộc phải có kết quả, lỗi chung | `orElseThrow()` | Ném `NoSuchElementException` |
-| Bắt buộc phải có, lỗi có ngữ cảnh | `orElseThrow(() -> new X(...))` | Tạo và ném `X` |
-| Không có thì dùng giá trị mặc định có sẵn | `orElse(defaultValue)` | Trả default |
-| Không có thì tính/tra cứu giá trị mặc định | `orElseGet(supplier)` | Gọi supplier tạo value |
-| Không có thì thử một nguồn Optional khác | `or(supplierOfOptional)` | Nhận Optional từ nguồn phụ |
-| Có kết quả thì thực hiện hành động, không cần trả giá trị | `ifPresent(consumer)` | Bỏ qua khi rỗng |
-| Chỉ kiểm tra có tồn tại hay không | `stream.anyMatch(predicate)` | Trả `false` nếu không có phần tử thỏa |
-| Không tìm thấy là dữ liệu hợp lệ cho caller | Trả `Optional<T>` | Caller quyết định bước tiếp theo |
+| Result is mandatory, generic error | `orElseThrow()` | Throws `NoSuchElementException` |
+| Result is mandatory, contextual error | `orElseThrow(() -> new X(...))` | Creates and throws `X` |
+| Missing -> use ready-made default | `orElse(defaultValue)` | Returns default |
+| Missing -> compute/lookup default | `orElseGet(supplier)` | Invokes supplier to create value |
+| Missing -> try another Optional source | `or(supplierOfOptional)` | Obtains Optional from fallback source |
+| Result present -> perform action, no return needed | `ifPresent(consumer)` | Skipped when empty |
+| Only check whether any exists | `stream.anyMatch(predicate)` | Returns `false` if no element matches |
+| Not found is valid data for caller | Return `Optional<T>` | Caller decides next step |
 
-### 12.1. `orElse` có thể tính sẵn đối số dự phòng
+### 12.1. `orElse` Evaluates Its Fallback Argument Up Front
 
 ~~~java
-String fallback = expensiveDefault(); // được tính trước
+String fallback = expensiveDefault(); // computed beforehand
 String value = optional.orElse(fallback);
 ~~~
 
-Nếu viết `optional.orElse(expensiveDefault())`, Java sẽ tính đối số `expensiveDefault()` trước khi gọi `orElse`, **kể cả khi Optional đã có giá trị**. Ngược lại:
+If you write `optional.orElse(expensiveDefault())`, Java evaluates `expensiveDefault()` before calling `orElse`, **even when the Optional already has a value**. By contrast:
 
 ~~~java
 String value = optional.orElseGet(() -> expensiveDefault());
 ~~~
 
-chỉ gọi supplier khi Optional rỗng.
+calls the supplier only when Optional is empty.
 
-Tương tự, `orElseThrow(() -> new X(...))` chỉ **gọi supplier tạo ngoại lệ khi rỗng**, trong khi code tạo exception trước rồi ném bằng logic thủ công có thể làm thêm công việc không cần thiết.
+Similarly, `orElseThrow(() -> new X(...))` only **calls the exception-creating supplier when empty**, whereas code constructing the exception beforehand and throwing manually can do unnecessary work.
 
-### 12.2. Khi nên giữ Optional thay vì ném ngay
+### 12.2. When to Keep `Optional` Instead of Throwing Immediately
 
 ~~~java
 java.util.Optional<Account> maybeAccount = accounts.stream()
@@ -590,13 +590,13 @@ java.util.Optional<Account> maybeAccount = accounts.stream()
         .findFirst();
 ~~~
 
-Nếu phương thức của bạn là `findAccount` với contract “có thể không tìm thấy”, trả Optional thường diễn đạt đúng hơn là ném. Chỉ biến Optional rỗng thành ngoại lệ tại **ranh giới mà tính bắt buộc thực sự được xác nhận**.
+If your method is `findAccount` with a "may not be found" contract, returning `Optional` is usually more faithful than throwing. Convert an empty Optional into an exception only at **the boundary where mandatory existence is actually established**.
 
-Điều này tránh trộn “tìm kiếm” với “chính sách lỗi” quá sớm và giúp caller quyết định có dùng fallback hay không.
+This avoids mixing "lookup" with "error policy" too early and lets callers decide whether to use a fallback.
 
-## 13. Short-circuiting, lazy evaluation và side effect
+## 13. Short-Circuiting, Lazy Evaluation, and Side Effects
 
-`findFirst` và `findAny` là **short-circuiting terminal operations**. Chúng có thể dừng xử lý khi đã xác định được phần tử cần trả về. Vì vậy không được giả định `filter`, `map` hoặc `peek` sẽ được gọi **cho mọi phần tử**.
+`findFirst` and `findAny` are **short-circuiting terminal operations**. They can stop processing as soon as the return element is determined. Therefore never assume `filter`, `map`, or `peek` will be called **for every element**.
 
 ~~~java
 var first = java.util.stream.Stream.of(1, 2, 3, 4)
@@ -605,45 +605,45 @@ var first = java.util.stream.Stream.of(1, 2, 3, 4)
         .orElseThrow(); // 2
 ~~~
 
-Không có lý do phải xử lý đầy đủ các phần tử 3 và 4 sau khi đã xác định được kết quả đầu theo encounter order. Với parallel Stream, có thể có công việc được bắt đầu ở các nhánh khác, nên **không khẳng định số lần gọi predicate hay thứ tự thực thi chính xác**.
+There is no reason to fully process elements 3 and 4 once the first result in encounter order has been determined. With parallel Streams, work may start on other branches, so **never assert exact predicate invocation counts or execution order**.
 
-Các lambda trong pipeline nên:
+Lambdas in a pipeline should be:
 
-- **Không can thiệp** vào nguồn đang được duyệt (*non-interfering*).
-- **Không phụ thuộc mutable shared state** (*stateless*).
-- Không dùng `peek` để thực hiện nghiệp vụ bắt buộc phải chạy trên tất cả phần tử.
-- Không thay đổi nguồn trong lúc tìm, nhất là từ các luồng song song.
+- **Non-interfering** with the source being traversed.
+- **Stateless** (not depending on mutable shared state).
+- Not using `peek` to perform business logic required to run on all elements.
+- Not mutating the source during search, especially from parallel threads.
 
-Ví dụ phản mẫu:
+Anti-pattern example:
 
 ~~~java
-// Không nên phụ thuộc vào số lần chạy filter để quyết định nghiệp vụ.
+// Do not depend on filter invocation count to drive business logic.
 var calls = new java.util.concurrent.atomic.AtomicInteger();
 
 var first = java.util.List.of(1, 2, 3)
         .parallelStream()
         .filter(value -> {
-            calls.incrementAndGet(); // side effect chỉ minh họa
+            calls.incrementAndGet(); // side effect for illustration only
             return value > 1;
         })
         .findAny()
         .orElseThrow();
 ~~~
 
-`AtomicInteger` giúp phép tăng counter là atomic, nhưng nó **không bảo đảm số lần predicate được gọi** hay làm Stream có thứ tự xác định. Việc đếm ở đây không nên là dữ liệu nghiệp vụ.
+`AtomicInteger` makes incrementing the counter atomic, yet it **does not guarantee how many times the predicate is called** or give the Stream deterministic ordering. This count should not be treated as business data.
 
-## 14. Mỗi Stream chỉ dùng cho một terminal operation
+## 14. Each Stream Can Be Used for Only One Terminal Operation
 
-Một Stream pipeline sau khi chạy `findFirst` hoặc `findAny` đã được **tiêu thụ**:
+Once a Stream pipeline runs `findFirst` or `findAny`, it is **consumed**:
 
 ~~~java
 var stream = java.util.List.of("A", "B").stream();
 var first = stream.findFirst();
 
-// stream.findAny(); // không hợp lệ: Stream đã bị tiêu thụ
+// stream.findAny(); // invalid: Stream has already been consumed
 ~~~
 
-Muốn tìm lần nữa trên một collection, tạo **Stream mới**:
+To search a collection again, create a **new Stream**:
 
 ~~~java
 var names = java.util.List.of("A", "B");
@@ -652,13 +652,13 @@ var first = names.stream().findFirst().orElseThrow();
 var any = names.stream().findAny().orElseThrow();
 ~~~
 
-Với nguồn I/O hoặc stream tài nguyên, còn cần đóng đúng cách khi nguồn yêu cầu, ví dụ dùng `try-with-resources`. `Optional.orElseThrow` không chịu trách nhiệm mở/đóng nguồn dữ liệu.
+For I/O or resource-backed streams, also close them properly when required by the source, e.g., using `try-with-resources`. `Optional.orElseThrow` is not responsible for opening or closing data sources.
 
-Một điểm dễ nhầm: **Stream lười**, nhưng sau khi đã bắt đầu terminal operation, nó thực sự xử lý pipeline; `orElseThrow` chỉ diễn ra **sau khi** terminal operation trả Optional. Không có việc `orElseThrow` tự chạy lại Stream để “thử tìm thêm”.
+A common point of confusion: **Streams are lazy**, yet once a terminal operation starts, it actually executes the pipeline; `orElseThrow` happens **after** the terminal operation returns the Optional. `orElseThrow` does not re-run the Stream to "try finding more."
 
-## 15. `IntStream`, `LongStream`, `DoubleStream` và Optional primitive
+## 15. `IntStream`, `LongStream`, `DoubleStream` and Primitive Optionals
 
-Đối với Stream primitive, phép tìm trả loại Optional chuyên biệt:
+For primitive Streams, search operations return specialized Optional types:
 
 ~~~java
 var number = java.util.stream.IntStream.of(2, 4, 6)
@@ -669,15 +669,15 @@ var number = java.util.stream.IntStream.of(2, 4, 6)
 System.out.println(number); // 4
 ~~~
 
-`IntStream.findFirst()` trả `OptionalInt`; `OptionalInt.orElseThrow()` lấy `int` hoặc ném `NoSuchElementException`. Tương tự có `OptionalLong`, `OptionalDouble` với các Stream primitive.
+`IntStream.findFirst()` returns `OptionalInt`; `OptionalInt.orElseThrow()` yields `int` or throws `NoSuchElementException`. Analogously, `OptionalLong` and `OptionalDouble` exist for the other primitive Streams.
 
-Lợi ích: tránh boxing/unboxing không cần thiết trong những pipeline số học. Đừng cố gán kết quả tìm từ `IntStream` thành `Optional<Integer>` nếu không có bước chuyển đổi phù hợp; hai API khác loại.
+Benefit: avoids unnecessary boxing/unboxing in numeric pipelines. Do not try assigning the search result of an `IntStream` to `Optional<Integer>` without an appropriate conversion step; they are distinct APIs.
 
-Nếu `IntStream` sau lọc rỗng, `orElseThrow()` vẫn là bước “bắt buộc phải có số nguyên”.
+If the `IntStream` is empty after filtering, `orElseThrow()` remains the "must have an integer" step.
 
-## 16. Chương trình Java 17+ hoàn chỉnh đã kiểm chứng
+## 16. Complete Verified Java 17+ Program
 
-Tạo tệp **`StreamRequiredValueDemo.java`**:
+Create the file **`StreamRequiredValueDemo.java`**:
 
 ~~~java
 import java.util.List;
@@ -780,14 +780,14 @@ public class StreamRequiredValueDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 StreamRequiredValueDemo.java
 java StreamRequiredValueDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 required=Chi
@@ -806,48 +806,48 @@ mapped name=Chi
 mapped null empty=true
 ~~~
 
-### 16.1. Giải thích kết quả
+### 16.1. Explaining the Results
 
-1. **`required=Chi`:** `requireActive` tìm tài khoản ID 3 đang hoạt động; `orElseThrow(supplier)` trả chính `Account`.
-2. **`parallel first=An`:** ordered List Stream chứa `An` là tài khoản active đầu tiên; `findFirst` giữ encounter order ngay cả khi xử lý parallel.
-3. **`unique any=Chi`:** `findAny` không bảo đảm chọn ứng viên nào nếu có nhiều người khớp, nhưng ở đây chỉ ID 3 thỏa điều kiện nên kết quả là `Chi`.
-4. **`inactive=...`:** ID 2 tồn tại nhưng không active; bộ lọc loại nó nên ngoại lệ mô tả chính xác “không tìm thấy tài khoản active”.
-5. **`empty default=NoSuchElementException`:** overload `orElseThrow()` không tham số ném ngoại lệ mặc định nếu tìm không thấy ID 99.
-6. **`supplier after hit=0`:** đã có kết quả, supplier không được gọi.
-7. **`supplier miss=id=9 absent` và `supplier count=1`:** khi không có kết quả, supplier chạy một lần để tạo ngoại lệ có nội dung cụ thể.
-8. **`null selected=NullPointerException`:** `findFirst` chọn null và ném lỗi **trước** `orElseThrow`.
-9. **`filtered null=A`:** lọc null từ Stream trước khi chọn, tìm được `A`.
-10. **`primitive id=3`:** `OptionalInt.orElseThrow()` trả số nguyên primitive `3`.
-11. **`empty optional=true`:** không tìm thấy được biểu diễn hợp lệ là `Optional.empty()` trước bước yêu cầu giá trị.
-12. **`mapped name=Chi`:** `Optional.map` chuyển từ `Account` sang `String` có giá trị.
-13. **`mapped null empty=true`:** `Optional.map` trả empty khi mapper trả null.
+1. **`required=Chi`:** `requireActive` finds active account ID 3; `orElseThrow(supplier)` returns the `Account` itself.
+2. **`parallel first=An`:** the ordered List Stream has `An` as the first active account; `findFirst` preserves encounter order even under parallel execution.
+3. **`unique any=Chi`:** `findAny` makes no guarantee which candidate it picks when multiple match, but here only ID 3 matches so the result is `Chi`.
+4. **`inactive=...`:** ID 2 exists yet is inactive; the filter removes it, so the exception accurately reports "active account not found."
+5. **`empty default=NoSuchElementException`:** no-parameter `orElseThrow()` throws the default exception when ID 99 is not found.
+6. **`supplier after hit=0`:** a result was found, so the supplier is not called.
+7. **`supplier miss=id=9 absent` and `supplier count=1`:** when there is no result, the supplier runs once to create the exception with specific content.
+8. **`null selected=NullPointerException`:** `findFirst` selects null and throws **before** `orElseThrow`.
+9. **`filtered null=A`:** filtering nulls out of the Stream before selection finds `A`.
+10. **`primitive id=3`:** `OptionalInt.orElseThrow()` returns primitive integer `3`.
+11. **`empty optional=true`:** not found is validly represented as `Optional.empty()` before the mandatory-value step.
+12. **`mapped name=Chi`:** `Optional.map` transforms from `Account` to a present `String`.
+13. **`mapped null empty=true`:** `Optional.map` returns empty when the mapper returns null.
 
-Chương trình dùng API hiện hành, không phụ thuộc thứ tự lựa chọn không xác định của `findAny`, không dựa vào thứ tự HashSet và không kiểm thử thông điệp ngoại lệ nội bộ JDK.
+The program uses current APIs, does not depend on non-deterministic `findAny` selection order, does not rely on `HashSet` order, and does not test internal JDK exception messages.
 
-## 17. Những lỗi lập trình thường gặp
+## 17. Common Programming Mistakes
 
-| Sai lầm | Vấn đề | Cách sửa |
+| Mistake | Problem | Fix |
 | --- | --- | --- |
-| Gọi `get()` theo thói quen dù ý định “bắt buộc hoặc ném lỗi” | Tên không mô tả nhánh lỗi rõ bằng API hiện đại. | Dùng `orElseThrow()` khi muốn NSEE mặc định. |
-| Dùng `orElseThrow()` cho trường hợp “không tìm thấy” bình thường | Biến trạng thái hợp lệ thành exception. | Trả Optional hoặc chọn fallback. |
-| Khẳng định “không có Account” dù filter còn kiểm tra active | Thông báo sai ngữ nghĩa. | Mô tả chính xác điều kiện hoặc tách các bước kiểm tra. |
-| Dùng `findAny` rồi kỳ vọng kết quả đầu theo List | `findAny` không cam kết lựa chọn. | Dùng `findFirst` nếu cần encounter order. |
-| Dùng `findFirst` để chọn “tốt nhất” khi dữ liệu chưa sort | Đầu theo nguồn không phải max/min. | Dùng `max`/`min` hoặc sắp xếp trước. |
-| Nghĩ `findFirst` xác minh tính duy nhất | Có thể có nhiều ứng viên phù hợp. | Kiểm tra số lượng hoặc unique constraint. |
-| Nguồn chứa `null` và gọi `findFirst` trực tiếp | Phần tử được chọn null gây NPE. | Validation hoặc `filter(Objects::nonNull)` theo nghiệp vụ. |
-| Nghĩ `orElseThrow` biến mọi lỗi trước đó thành NSEE | Predicate/mapper có thể ném lỗi riêng. | Chẩn đoán đúng bước gây lỗi. |
-| Đặt `filter(Objects::nonNull)` sau bước `map(a -> a.name())` mà mapper đã dereference null | NPE phát sinh trước filter. | Lọc hoặc kiểm tra null **trước khi truy cập field**. |
-| Tạo ngoại lệ dự phòng trước khi cần | Công việc thừa khi Optional có giá trị. | Truyền supplier lambda lazily. |
-| Truyền supplier null hoặc supplier trả null | Khi Optional rỗng gây NPE. | Cung cấp supplier trả exception thực sự. |
-| Dùng Stream lại sau `findFirst` | Stream đã bị tiêu thụ. | Tạo Stream mới từ nguồn nếu cần tìm lần nữa. |
-| Dùng `peek` để bảo đảm kiểm tra mọi phần tử | Short-circuiting có thể không duyệt hết. | Dùng thao tác kiểm tra độc lập khi phải duyệt toàn bộ. |
-| Gọi `parallelStream` với mutable shared state trong predicate | Race hoặc kết quả không đáng tin. | Stateless, non-interfering lambdas. |
-| Đoán parallel luôn hiệu quả hơn | Giữ encounter order có thể làm tăng chi phí. | Benchmark với dữ liệu thực tế. |
-| Đọc map getter `Optional.map` trả null rồi cho rằng object ban đầu không tồn tại | `Optional.map` có thể chuyển kết quả null thành empty. | Tách validation đối tượng và validation thuộc tính. |
+| Calling `get()` out of habit when intent is "require or throw" | Name does not state failure branch as clearly as modern API. | Use `orElseThrow()` when default NSEE is desired. |
+| Using `orElseThrow()` for normal "not found" cases | Turns a valid state into an exception. | Return Optional or choose a fallback. |
+| Claiming "Account does not exist" when filter also checks active | Semantically wrong message. | Describe the exact condition or split checks. |
+| Using `findAny` and expecting the first element in the List | `findAny` makes no selection guarantee. | Use `findFirst` if encounter order is needed. |
+| Using `findFirst` to pick "best" on unsorted data | First in source order is not max/min. | Use `max`/`min` or sort first. |
+| Thinking `findFirst` verifies uniqueness | Multiple candidates may match. | Check count or enforce a unique constraint. |
+| Source contains `null` and calling `findFirst` directly | Selecting a null element throws NPE. | Validate or `filter(Objects::nonNull)` per business rules. |
+| Assuming `orElseThrow` converts all earlier errors into NSEE | Predicates/mappers can throw their own errors. | Diagnose the exact failing step. |
+| Putting `filter(Objects::nonNull)` after `map(a -> a.name())` when mapper already dereferences null | NPE occurs before the filter. | Filter or null-check **before accessing fields**. |
+| Constructing fallback exception before needed | Wasted work when Optional has a value. | Pass supplier lambda lazily. |
+| Passing a null supplier or a supplier returning null | Throws NPE when Optional is empty. | Provide a supplier returning a real exception. |
+| Reusing a Stream after `findFirst` | Stream has already been consumed. | Create a new Stream from the source to search again. |
+| Using `peek` to guarantee inspecting all elements | Short-circuiting may skip remaining elements. | Use an independent traversal when every element must be inspected. |
+| Calling `parallelStream` with mutable shared state in predicates | Data races or unreliable results. | Use stateless, non-interfering lambdas. |
+| Assuming parallel is always more efficient | Preserving encounter order can add overhead. | Benchmark with realistic data. |
+| Reading a getter via `Optional.map` returning null and assuming the original object did not exist | `Optional.map` turns null results into empty. | Separate object validation from property validation. |
 
-## 18. Bài tập thực hành có đáp án
+## 18. Practice Exercises with Answers
 
-**Bài 1 — Tìm thấy**
+**Exercise 1 — Match Found**
 
 ~~~java
 var values = java.util.List.of(2, 4, 6);
@@ -857,9 +857,9 @@ int answer = values.stream()
         .orElseThrow();
 ~~~
 
-**Đáp án:** `answer == 4`. Bộ lọc giữ 4 và 6, ordered Stream chọn 4 trước.
+**Answer:** `answer == 4`. The filter keeps 4 and 6; the ordered Stream selects 4 first.
 
-**Bài 2 — Không có kết quả**
+**Exercise 2 — No Result**
 
 ~~~java
 var values = java.util.List.of("A", "B");
@@ -869,27 +869,27 @@ var result = values.stream()
         .orElseThrow();
 ~~~
 
-**Đáp án:** `NoSuchElementException` tại `orElseThrow()` vì Optional rỗng; đây không phải NPE.
+**Answer:** `NoSuchElementException` at `orElseThrow()` because the Optional is empty; this is not an NPE.
 
-**Bài 3 — Supplier có chạy không?**
+**Exercise 3 — Does the Supplier Run?**
 
 ~~~java
 var result = java.util.Optional.of("OK")
         .orElseThrow(() -> new IllegalStateException("missing"));
 ~~~
 
-**Đáp án:** Trả `"OK"`, supplier **không được gọi** và không có exception nào được tạo bởi lambda.
+**Answer:** Returns `"OK"`, the supplier **is not called**, and no exception is created by the lambda.
 
-**Bài 4 — `findAny` với nhiều ứng viên**
+**Exercise 4 — `findAny` with Multiple Candidates**
 
 ~~~java
 var values = java.util.List.of("A", "B", "C");
 var result = values.parallelStream().findAny().orElseThrow();
 ~~~
 
-**Đáp án:** `result` là một trong các giá trị, **không cam kết** giá trị cụ thể. Nếu cần `"A"` là phần tử đầu, dùng `findFirst()` trên ordered Stream.
+**Answer:** `result` is one of the values, **with no guarantee** of a specific one. If `"A"` is needed as the first element, use `findFirst()` on an ordered Stream.
 
-**Bài 5 — Trường hợp `null`**
+**Exercise 5 — The `null` Case**
 
 ~~~java
 java.util.stream.Stream.<String>of(null, "X")
@@ -897,9 +897,9 @@ java.util.stream.Stream.<String>of(null, "X")
         .orElseThrow();
 ~~~
 
-**Đáp án:** Ném `NullPointerException` tại `findFirst` vì phần tử được chọn null. `orElseThrow` chưa được gọi. Muốn bỏ null, lọc `Objects::nonNull` trước `findFirst`, nếu nghiệp vụ cho phép.
+**Answer:** Throws `NullPointerException` at `findFirst` because the selected element is null. `orElseThrow` is not yet called. To skip nulls, filter `Objects::nonNull` before `findFirst`, if business rules allow it.
 
-**Bài 6 — Tên mapper trả `null`**
+**Exercise 6 — Name Mapper Returns `null`**
 
 ~~~java
 var text = java.util.Optional.of("A")
@@ -907,27 +907,27 @@ var text = java.util.Optional.of("A")
 System.out.println(text.isEmpty());
 ~~~
 
-**Đáp án:** In `true`; `Optional.map` chuyển mapper trả null thành empty. Gọi `text.orElseThrow()` sau đó sẽ ném `NoSuchElementException`.
+**Answer:** Prints `true`; `Optional.map` converts a null-returning mapper into empty. Calling `text.orElseThrow()` afterward will throw `NoSuchElementException`.
 
-**Bài 7 — Bắt buộc đúng một bản ghi**
+**Exercise 7 — Requiring Exactly One Record**
 
-Một Stream chứa hai bản ghi cùng `id`, nhưng code gọi `filter(id)...findFirst().orElseThrow()` không báo lỗi. Tại sao?
+A Stream contains two records with the same `id`, yet code calling `filter(id)...findFirst().orElseThrow()` reports no error. Why?
 
-**Đáp án:** `findFirst` dừng khi chọn được phần tử đầu, không kiểm chứng toàn bộ tính duy nhất. Cần unique constraint hoặc kiểm tra ít nhất hai kết quả (`limit(2).toList()`), rồi xử lý trường hợp có nhiều.
+**Answer:** `findFirst` stops once the first element is picked and does not verify uniqueness across the stream. You need a unique constraint or a check for at least two results (`limit(2).toList()`), handling the multiple-match case.
 
-**Bài 8 — `orElseThrow` hay `orElseGet`?**
+**Exercise 8 — `orElseThrow` or `orElseGet`?**
 
-Một yêu cầu cấu hình có thể dùng default hợp lệ nếu không có. Có nhất thiết ném ngoại lệ không?
+A configuration lookup can use a valid default if absent. Must an exception be thrown?
 
-**Đáp án:** Không. Khi absence hợp lệ và có fallback, `orElseGet` có thể phù hợp. `orElseThrow` chỉ đúng khi contract yêu cầu không được thiếu.
+**Answer:** No. When absence is valid and a fallback exists, `orElseGet` can be appropriate. `orElseThrow` is right only when the contract forbids absence.
 
-**Bài 9 — Checked exception**
+**Exercise 9 — Checked Exception**
 
-Một phương thức dùng `orElseThrow(() -> new java.io.IOException("missing"))` phải làm gì?
+What must a method using `orElseThrow(() -> new java.io.IOException("missing"))` do?
 
-**Đáp án:** Khai báo `throws IOException` hoặc bắt ngoại lệ đó, vì overload supplier có chữ ký `throws X` với `X` được suy luận thành `IOException`.
+**Answer:** Declare `throws IOException` or catch that exception, because the supplier overload has signature `throws X` with `X` inferred as `IOException`.
 
-**Bài 10 — Stream primitive**
+**Exercise 10 — Primitive Stream**
 
 ~~~java
 var result = java.util.stream.IntStream.of(5, 7)
@@ -936,34 +936,34 @@ var result = java.util.stream.IntStream.of(5, 7)
         .orElseThrow();
 ~~~
 
-**Đáp án:** `result` có kiểu `int` và bằng 7. `findFirst` của `IntStream` trả `OptionalInt`, không phải `Optional<Integer>`.
+**Answer:** `result` has type `int` and equals 7. `IntStream.findFirst` returns `OptionalInt`, not `Optional<Integer>`.
 
-## 19. Checklist trước khi đưa vào dự án
+## 19. Pre-Production Checklist
 
-- [ ] Tôi đã quyết định **không tìm thấy có phải lỗi hay không**; không ném chỉ vì muốn lấy dữ liệu cho tiện.
-- [ ] Khi lỗi, tôi chọn `orElseThrow()` hoặc `orElseThrow(supplier)` đúng contract và thông điệp.
-- [ ] Tôi phân biệt overload `orElseThrow()` **Java 10** với overload supplier từ **Java 8**.
-- [ ] Tôi hiểu `findFirst()` theo encounter order, `findAny()` có thể chọn bất kỳ phần tử nào.
-- [ ] Nếu cần bản ghi tốt nhất, tôi chọn comparator, `max` hoặc `min` đúng nghĩa.
-- [ ] Nếu cần chính xác một bản ghi, tôi có ràng buộc duy nhất hoặc kiểm tra số lượng kết quả.
-- [ ] Tôi đã xem xét nguồn hoặc phần tử `null`, và không che giấu lỗi dữ liệu bằng cách lọc bừa.
-- [ ] Tôi không nhầm “lọc không khớp” với “bản ghi hoàn toàn không tồn tại”.
-- [ ] Tôi biết `Optional.map` trả empty nếu mapper trả null; `Stream.findFirst` ném NPE nếu chọn null.
-- [ ] Tôi chỉ tạo ngoại lệ **khi Optional rỗng** thông qua supplier nếu cần.
-- [ ] Predicate/mapper không có side effect ảnh hưởng kết quả, nhất là khi parallel.
-- [ ] Tôi không phụ thuộc `peek` hoặc số lần gọi predicate trong short-circuiting.
-- [ ] Tôi không dùng lại một Stream đã bị terminal operation tiêu thụ.
-- [ ] Nếu API xử lý tài nguyên, tôi dùng chiến lược quản lý vòng đời tài nguyên riêng.
-- [ ] Với `IntStream`/`LongStream`/`DoubleStream`, tôi nhận diện đúng Optional primitive.
-- [ ] Tôi đã biên dịch/chạy ví dụ và kiểm tra cả nhánh thành công, rỗng, dữ liệu null và exception tùy chỉnh.
+- [ ] I have decided **whether not-found is an error or not**; not throwing merely for convenience.
+- [ ] When an error, I chose `orElseThrow()` or `orElseThrow(supplier)` matching the contract and message.
+- [ ] I distinguish the **Java 10** `orElseThrow()` overload from the **Java 8** supplier overload.
+- [ ] I understand `findFirst()` follows encounter order, while `findAny()` may select any element.
+- [ ] If the best record is needed, I use an explicit comparator, `max`, or `min`.
+- [ ] If exactly one record is needed, I have a unique constraint or check the match count.
+- [ ] I accounted for `null` sources or elements, without hiding data bugs behind indiscriminate filtering.
+- [ ] I do not confuse "filtered out" with "record does not exist at all."
+- [ ] I know `Optional.map` returns empty if the mapper returns null; `Stream.findFirst` throws NPE if it selects null.
+- [ ] I create exceptions **only when Optional is empty** via a supplier when needed.
+- [ ] Predicates/mappers have no side effects affecting results, especially in parallel.
+- [ ] I do not rely on `peek` or predicate invocation counts under short-circuiting.
+- [ ] I do not reuse a Stream already consumed by a terminal operation.
+- [ ] If the API manages resources, I use an explicit resource-lifecycle strategy.
+- [ ] With `IntStream`/`LongStream`/`DoubleStream`, I recognize the primitive Optional types.
+- [ ] I compiled/ran examples and verified present, empty, null data, and custom exception branches.
 
-## 20. Tài liệu tham khảo chính thức, vẫn còn hiệu lực
+## 20. Official References Still Valid
 
-- [Java SE 25 — `Optional<T>` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): `orElseThrow()` (Since 10), `orElseThrow(Supplier)`, `get`, `map`, `flatMap`, `orElse` và `orElseGet`.
-- [Java SE 25 — `Stream<T>` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `findFirst`/`findAny`, short-circuiting, nullable selected element, encounter order và pipeline.
-- [Java SE 25 — `OptionalInt` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/OptionalInt.html): `orElseThrow()` cho kiểu primitive.
-- [Java SE 25 — Stream package specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): reduction, non-interference, stateless operations, laziness và parallel execution.
-- [Java SE 10 — `Optional` API](https://docs.oracle.com/javase/10/docs/api/java/util/Optional.html): thời điểm xuất hiện của overload `orElseThrow()` không đối số.
-- [Java SE 25 — `NoSuchElementException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NoSuchElementException.html): ngoại lệ mặc định khi Optional không có giá trị.
+- [Java SE 25 — `Optional<T>` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html): `orElseThrow()` (Since 10), `orElseThrow(Supplier)`, `get`, `map`, `flatMap`, `orElse`, and `orElseGet`.
+- [Java SE 25 — `Stream<T>` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `findFirst`/`findAny`, short-circuiting, nullable selected element, encounter order, and pipelines.
+- [Java SE 25 — `OptionalInt` Javadoc](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/OptionalInt.html): `orElseThrow()` for primitive types.
+- [Java SE 25 — Stream package specification](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): reduction, non-interference, stateless operations, laziness, and parallel execution.
+- [Java SE 10 — `Optional` API](https://docs.oracle.com/javase/10/docs/api/java/util/Optional.html): when the no-argument `orElseThrow()` overload was introduced.
+- [Java SE 25 — `NoSuchElementException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NoSuchElementException.html): default exception when Optional has no value.
 
-**Ghi nhớ cuối bài:** `findFirst()`/`findAny()` chuyển **kết quả tìm kiếm có thể vắng mặt** thành `Optional<T>`. `orElseThrow()` (Java 10+) chuyển Optional đó thành **giá trị bắt buộc** hoặc ném `NoSuchElementException`; overload supplier cho phép thông điệp và kiểu ngoại lệ phù hợp nghiệp vụ. Hãy kiểm soát điều kiện lọc, thứ tự nguồn, `null` và tính duy nhất **trước khi coi kết quả tìm kiếm là bắt buộc có giá trị**.
+**Lesson takeaway:** `findFirst()`/`findAny()` turn **a search result that may be absent** into `Optional<T>`. `orElseThrow()` (Java 10+) turns that Optional into a **mandatory value** or throws `NoSuchElementException`; the supplier overload permits a business-appropriate message and exception type. Control filter predicates, source ordering, `null`s, and uniqueness **before treating a search result as a mandatory value**.

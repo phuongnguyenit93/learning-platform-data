@@ -1,22 +1,22 @@
-# Đo chi phí định nghĩa, liên kết và gọi mã sau warm-up (Java 15+)
+# Measuring the Cost of Defining, Linking, and Invoking Code After Warm-Up (Java 15+)
 
-## Mục tiêu
+## Objectives
 
-Khi sinh **hidden class** tại runtime bằng **MethodHandles.Lookup.defineHiddenClass(...)**, ứng dụng phải trả nhiều loại chi phí khác nhau: chuẩn bị bytecode, **định nghĩa và liên kết lớp**, khởi tạo, tìm phương thức hoặc tạo handle, thực hiện lần gọi đầu, sau đó mới đến **chi phí gọi mã đã được làm nóng (warm-up)**. Bài này hướng dẫn **tách đúng giai đoạn, đo đúng đại lượng và diễn giải số liệu** mà không đánh đồng một lần gọi lạnh với tốc độ ổn định sau khi JIT tối ưu.
+When generating a **hidden class** at runtime via **MethodHandles.Lookup.defineHiddenClass(...)**, an application pays several distinct costs: preparing bytecode, **defining and linking the class**, initializing it, looking up methods or creating handles, executing the first call, and finally **invoking warmed-up code (warm-up)**. This lesson explains how to **separate the phases properly, measure the right quantities, and interpret the numbers** without equating a cold first call with steady-state speed after JIT optimization.
 
-Kết thúc bài, cần biết:
+By the end of this lesson, you should be able to:
 
-- Vẽ đúng ranh giới giữa **define + link**, **initialize**, **find MethodHandle**, **first invocation** và **steady-state invocation**.
-- Giải thích vì sao **không thể tách riêng chính xác chi phí linking chỉ bằng một lệnh System.nanoTime quanh defineHiddenClass**.
-- Viết một chương trình Java 17+ tạo hidden class, chia các pha đo, làm nóng và kiểm tra kết quả.
-- Nhận ra ảnh hưởng của **JIT, class loading, resolution, GC, phân bổ bộ nhớ, tối ưu hóa mã, bộ xử lý và phương pháp lấy mẫu**.
-- Thiết kế benchmark đáng tin cậy hơn bằng **JMH** khi cần so sánh hiệu năng để ra quyết định.
+- Draw clear boundaries between **define + link**, **initialize**, **find MethodHandle**, **first invocation**, and **steady-state invocation**.
+- Explain why **linking cost cannot be isolated accurately merely by wrapping `defineHiddenClass` in `System.nanoTime`**.
+- Write a Java 17+ program that creates hidden classes, separates measurement phases, warms up, and verifies results.
+- Recognize the effects of **JIT, class loading, resolution, GC, memory allocation, code optimization, CPU, and sampling methodology**.
+- Design more reliable benchmarks with **JMH** when comparing performance to make architectural decisions.
 
-Hidden class xuất hiện từ **Java 15** (JEP 371) và API này còn được sử dụng trong các bản Java hiện hành. Những công cụ dùng ở đây — **System.nanoTime()**, **MethodHandles.Lookup**, **MethodHandle.invokeExact()**, **Class.isHidden()**, **Lookup.ensureInitialized()** và **JMH** — không phụ thuộc các API legacy.
+Hidden classes were introduced in **Java 15** (JEP 371), and the API remains actively used in current Java releases. The tools used here — **System.nanoTime()**, **MethodHandles.Lookup**, **MethodHandle.invokeExact()**, **Class.isHidden()**, **Lookup.ensureInitialized()**, and **JMH** — do not rely on legacy APIs.
 
-## 1. Hiểu đúng vòng đời trước khi đo
+## 1. Understanding the Lifecycle Before Measuring
 
-Xét một framework có bytecode của một lớp mẫu và muốn tạo hidden class rồi gọi một phương thức static:
+Consider a framework holding the bytecode of a template class and wanting to define a hidden class and invoke a static method:
 
 ~~~java
 MethodHandles.Lookup hiddenLookup =
@@ -32,58 +32,58 @@ MethodHandle handler = hiddenLookup.findStatic(
 long answer = (long) handler.invokeExact(3L);
 ~~~
 
-Đây là **đoạn mã minh họa trong một phương thức**: ownerLookup phải có quyền định nghĩa hidden class, classBytes phải là class-file bytes hợp lệ và cùng package, các ngoại lệ/lỗi phải được xử lý. Chương trình đầy đủ ở mục 6.
+This is an **illustrative snippet inside a method**: `ownerLookup` must have privilege to define a hidden class, `classBytes` must be valid class-file bytes in the same package, and exceptions/errors must be handled. The full program is in Section 6.
 
-Các pha trong ví dụ không tương đương nhau:
+The phases in this example are not equivalent:
 
-| Giai đoạn | Hoạt động đại diện | Chi phí có thể bao gồm |
+| Phase | Representative activity | Costs that may be included |
 | --- | --- | --- |
-| Chuẩn bị đầu vào | Đọc/sinh **byte[] classBytes** | Đọc file, parse template, sinh bytecode, cấp phát byte[] |
-| **Định nghĩa + liên kết** | **defineHiddenClass(bytes, false)** | Định nghĩa lớp mới, metadata, xác minh, chuẩn bị, phần liên kết mà JVM thực hiện |
-| **Khởi tạo** | **ensureInitialized(generated)** | Khởi tạo class, thực thi **<clinit>** và hệ quả liên quan |
-| **Tìm đường gọi** | **findStatic(...)** | Kiểm tra quyền, tìm member, tạo MethodHandle và một số công việc resolution |
-| **Lần gọi đầu** | **invokeExact(...)** lần đầu | Đường gọi lạnh, khởi tạo hoặc resolution còn hoãn nếu chưa làm ở bước trước, thiết lập đường liên kết/call site |
-| **Gọi sau warm-up** | Nhiều lần **invokeExact(...)** | Mã đã được thực thi đủ để JVM có cơ hội biên dịch JIT, inline và tối ưu |
+| Input preparation | Reading/generating **`byte[] classBytes`** | Reading files, parsing templates, generating bytecode, allocating `byte[]` |
+| **Define + link** | **`defineHiddenClass(bytes, false)`** | Defining the new class, metadata, verification, preparation, and whatever linking the JVM performs |
+| **Initialization** | **`ensureInitialized(generated)`** | Class initialization, executing **`<clinit>`**, and related consequences |
+| **Lookup call target** | **`findStatic(...)`** | Access checks, member lookup, creating the `MethodHandle`, and some resolution work |
+| **First invocation** | First **`invokeExact(...)`** | Cold path, deferred initialization or resolution if not done earlier, call-site linkage setup |
+| **Post-warm-up invocation** | Repeated **`invokeExact(...)`** | Code has executed enough for the JVM to JIT-compile, inline, and optimize |
 
-**Ranh giới quan trọng:** theo tài liệu **defineHiddenClass**, lớp vừa tạo được JVM **linked** trước khi phương thức trả về. Đặt **initialize=false** chỉ tránh yêu cầu **khởi tạo ngay**, không biến defineHiddenClass thành một thao tác “chỉ lưu bytecode mà chưa liên kết”.
+**Critical boundary:** according to the **`defineHiddenClass`** documentation, the newly created class is **linked** by the JVM before the method returns. Setting **`initialize=false`** only avoids requesting **immediate initialization**; it does not turn `defineHiddenClass` into a “store bytecode unlinked” operation.
 
-### Linked không có nghĩa tất cả tham chiếu đã được resolve
+### Linked Does Not Mean Every Reference Has Been Resolved
 
-Theo *Java Virtual Machine Specification (JVMS)*, **linking** gồm **verification**, **preparation** và **resolution**. Tuy nhiên, JVM được phép chọn thời điểm giải quyết nhiều tham chiếu ký hiệu (symbolic references), miễn đáp ứng quy tắc của JVM; một số việc resolution có thể **được hoãn tới lúc dùng**.
+According to the *Java Virtual Machine Specification (JVMS)*, **linking** consists of **verification**, **preparation**, and **resolution**. However, the JVM is allowed to choose when to resolve many symbolic references, provided JVM rules are met; some resolution work can be **deferred until use**.
 
-Vì vậy:
+Therefore:
 
-- Thời gian **defineHiddenClass(...)** là **chi phí định nghĩa kèm phần linking thực hiện lúc đó**.
-- Không thể kết luận rằng mọi lần resolve phương thức, lớp hoặc trường đã hoàn thành ngay sau define.
-- Nếu một lời gọi đầu tiên chậm hơn lời gọi tiếp theo, **không được mặc nhiên quy toàn bộ chênh lệch cho JIT**: nó có thể liên quan resolution, thiết lập đường gọi, compiler và nhiều yếu tố khác.
-- Muốn quan sát nội bộ chi tiết hơn cần dùng **JFR, logging/profiling hoặc công cụ JVM chuyên dụng**, thay vì trừ tùy tiện hai con số nanoTime.
+- The duration of **`defineHiddenClass(...)`** is the **cost of definition plus whatever linking occurs right then**.
+- You cannot conclude that all method, class, or field resolutions are finished immediately after definition.
+- If a first invocation is slower than subsequent invocations, **do not automatically attribute the entire difference to JIT**: it may involve resolution, call-site setup, compiler activity, and many other factors.
+- Observing finer internal details requires **JFR, logging/profiling, or specialized JVM tools**, rather than arbitrarily subtracting two `nanoTime` readings.
 
-## 2. Phân biệt định nghĩa, khởi tạo và gọi mã
+## 2. Distinguishing Definition, Initialization, and Invocation
 
-### 2.1. Define + link khác với tạo instance
+### 2.1. Define + Link Differs from Instantiation
 
-**defineHiddenClass(...)** trả về một **Lookup trên hidden class vừa định nghĩa**. Nó **không bắt buộc tạo đối tượng bằng constructor**. Nếu mã sau đó tạo instance, chi phí **new/constructor** là pha khác, cần đo riêng.
+**`defineHiddenClass(...)`** returns a **`Lookup` on the newly defined hidden class**. It **does not require constructing an object via a constructor**. If code creates an instance afterward, **`new`/constructor** cost is a separate phase and should be measured separately.
 
-Với **ClassOption.NESTMATE**, **ClassOption.STRONG**, kích thước class file, bảng hằng và số phương thức khác nhau, chi phí có thể khác. Muốn so sánh công bằng, phải ghi lại **đúng cấu hình** và **đúng bytecode**.
+With **`ClassOption.NESTMATE`**, **`ClassOption.STRONG`**, differing class-file sizes, constant pools, and method counts, costs can vary. For a fair comparison, record the **exact configuration** and **exact bytecode**.
 
-Mỗi lần gọi **defineHiddenClass** thành công sẽ định nghĩa một **lớp runtime mới**, ngay cả khi dùng lại cùng byte[]. Do đó, benchmark định nghĩa lớp đo **khả năng tạo lớp mới**, không phải tra cứu một lớp đã có trong cache.
+Every successful call to **`defineHiddenClass`** defines a **new runtime class**, even when reusing the same `byte[]`. Thus, a class-definition benchmark measures **new class creation throughput**, not looking up an existing cached class.
 
-### 2.2. Khởi tạo là một pha riêng khi initialize=false
+### 2.2. Initialization Is a Separate Phase When `initialize=false`
 
-Lời gọi:
+The calls:
 
 ~~~java
 MethodHandles.Lookup hidden = owner.defineHiddenClass(bytes, false);
 hidden.ensureInitialized(hidden.lookupClass());
 ~~~
 
-cho phép đo **pha định nghĩa + liên kết** và **pha khởi tạo** ở hai khoảng thời gian riêng biệt. **ensureInitialized** bảo đảm lớp đã được khởi tạo khi lời gọi thành công; nếu lớp đã khởi tạo thì thao tác không chạy lại **<clinit>**.
+allow measuring the **define + link phase** and the **initialization phase** across two separate intervals. **`ensureInitialized`** ensures the class is initialized upon normal return; if the class is already initialized, the operation does not run **`<clinit>`** again.
 
-Nếu thay thành **defineHiddenClass(bytes, true)**, thời gian đo phương thức này có thể bao gồm **cả khởi tạo lớp**. Không lấy thời gian của trường hợp true để báo là “chỉ định nghĩa”, rồi lại cộng thêm một lần chi phí khởi tạo như thể các pha độc lập.
+If changed to **`defineHiddenClass(bytes, true)`**, the measured duration of this method can include **class initialization as well**. Do not report the `true` case's time as “definition only” and then add another initialization cost as if the phases were independent.
 
-**Chi phí <clinit> có thể rất khác nhau:** nếu mã khởi tạo tạo cache, đọc cấu hình hoặc thực hiện công việc nặng, chính logic ấy có thể chiếm thời gian chủ yếu. Vì vậy một thí nghiệm đo class trống chưa đại diện cho lớp sinh động thực tế của ứng dụng.
+**`<clinit>` cost can vary dramatically:** if initialization builds caches, reads configuration, or performs heavy work, that logic itself can dominate runtime. Measuring an empty template class therefore does not represent real generated classes in an application.
 
-### 2.3. Tìm MethodHandle không phải chi phí mỗi lần gọi
+### 2.3. Finding a `MethodHandle` Is Not a Per-Call Cost
 
 ~~~java
 MethodHandle mh = hidden.findStatic(
@@ -92,76 +92,76 @@ MethodHandle mh = hidden.findStatic(
         MethodType.methodType(long.class, long.class));
 ~~~
 
-Chi phí tra cứu member, kiểm tra truy cập và tạo **MethodHandle** xảy ra ở lúc tìm handle. Trong đường chạy thường xuyên, hãy **tạo và tái sử dụng handle**, không gọi findStatic mỗi lần rồi khẳng định phần overhead đó là chi phí invokeExact.
+The cost of member lookup, access checking, and constructing the **`MethodHandle`** occurs when finding the handle. On hot paths, **create and reuse the handle**; do not call `findStatic` on every iteration and claim that overhead is `invokeExact` cost.
 
-Nếu dùng **reflection**, **interface dispatch**, **lambda** hoặc **MethodHandle** với một cấu hình khác, cần đo chúng trên **đường gọi thực tế của ứng dụng**. Đây là các chiến lược sử dụng khác nhau, không nhất thiết có kết quả ngang nhau.
+If using **reflection**, **interface dispatch**, **lambdas**, or **`MethodHandle`** in another configuration, measure them on **your application's actual call path**. These are distinct invocation strategies and do not necessarily perform identically.
 
-### 2.4. Lần gọi đầu và lời gọi đã warm-up
+### 2.4. First Call vs. Warmed-Up Calls
 
-Lời gọi đầu thường đi qua một số đường chưa nóng, có thể phải giải quyết tham chiếu hay thiết lập bộ máy gọi mã. Các lời gọi sau có thể giúp JVM **thu thập thông tin thực thi** và **JIT compile**. Sau khi warm-up đủ lâu, một đường gọi có thể được inline, làm cho con số ns/call phản ánh **mã máy tối ưu**, không đơn thuần là “mỗi lần gọi tốn bao nhiêu chu kỳ”.
+The first call traverses cold paths, potentially resolving references or initializing invocation machinery. Subsequent calls let the JVM **gather execution profiles** and **JIT-compile**. After sufficient warm-up, a call path may be inlined, so the `ns/call` figure reflects **optimized machine code**, not simply “how many cycles each call costs”.
 
-Cũng không có định nghĩa toàn cục rằng **10.000** hay **200.000** lần gọi là luôn warm-up đủ. Số lần cần thiết phụ thuộc phương thức, nhánh thực thi, trình biên dịch JIT, phiên bản JVM, tùy chọn chạy và tải hệ thống.
+Nor is there a universal rule that **10,000** or **200,000** invocations always constitute sufficient warm-up. The required count depends on the method, execution branches, JIT compiler, JVM version, runtime flags, and system load.
 
-## 3. Xác định rõ đại lượng cần đo
+## 3. Clearly Defining What Needs to Be Measured
 
-Trước khi viết benchmark, trả lời ba câu hỏi:
+Before writing a benchmark, answer three questions:
 
-1. **Ứng dụng sinh bao nhiêu lớp mới?** Một lớp mỗi yêu cầu, mỗi biểu thức, mỗi tenant hay mỗi lần khởi động? Nếu sinh thường xuyên, **define + link**, khởi tạo, metadata và GC class có thể là chi phí quan trọng.
-2. **Mỗi lớp được gọi bao nhiêu lần?** Nếu một lớp chỉ chạy một lần, startup/first-call có thể lớn hơn nhiều so với công việc hữu ích. Nếu một lớp được gọi hàng triệu lần, **throughput và latency sau warm-up** quan trọng hơn.
-3. **Cần tối ưu thời gian hay bộ nhớ?** Sinh nhiều hidden class có thể làm tăng metadata/metaspace và chi phí GC, ngay cả khi steady-state invocation khá nhanh.
+1. **How many new classes does the application generate?** One per request, per expression, per tenant, or per startup? If generated frequently, **define + link**, initialization, metadata, and class GC can become dominant costs.
+2. **How many times is each class invoked?** If a class runs only once, startup/first-call cost can dwarf useful work. If a class is called millions of times, **post-warm-up throughput and latency** matter more.
+3. **Are you optimizing time or memory?** Generating many hidden classes can increase metadata/metaspace usage and GC cost, even when steady-state invocation is fast.
 
-Các chỉ số nên tách thành:
+Metrics should be split into:
 
-| Nhóm đo | Chỉ số đề xuất | Tránh kết luận sai |
+| Measurement group | Recommended metric | Misleading conclusion to avoid |
 | --- | --- | --- |
-| Sinh lớp | **ns/class** hoặc **classes/s**, đo nhiều lớp mới | Không đo lại trên cùng Class rồi gọi đó là định nghĩa lớp |
-| Khởi tạo | **ns/initialization** trên lớp mới có initialize=false | Không đo ensureInitialized lần thứ hai trên cùng lớp |
-| Tìm handle | **ns/lookup** sau khi biết lớp | Không trộn findStatic vào mỗi invoke nếu hệ thống cache handle |
-| Cold invocation | **Thời gian lần đầu** trên lớp mới | Không đánh đồng với steady state |
-| Warm invocation | **ns/op**, **ops/s** | Không suy ra từ một lần gọi đơn lẻ |
-| Tác động hệ thống | **Metaspace/heap, allocation, GC, class unload, p95/p99** | Không chỉ nhìn một số trung bình thấp |
+| Class generation | **ns/class** or **classes/s**, across many new classes | Do not re-measure the same `Class` and call it class definition |
+| Initialization | **ns/initialization** on fresh classes with `initialize=false` | Do not measure a second `ensureInitialized` on the same class |
+| Handle lookup | **ns/lookup** given the class | Do not include `findStatic` in every invoke if your system caches handles |
+| Cold invocation | **First-call duration** on a new class | Do not equate with steady state |
+| Warm invocation | **ns/op**, **ops/s** | Do not extrapolate from a single call |
+| System impact | **Metaspace/heap, allocation, GC, class unloading, p95/p99** | Do not look only at a low average latency |
 
-**Không có giá trị ns/op phổ quát** cho hidden class hoặc MethodHandle. Con số phụ thuộc JVM, CPU, mã sinh, cách gọi và khối lượng công việc. Benchmark phải đo **chính workload cần tối ưu**.
+**There is no universal `ns/op` number** for hidden classes or `MethodHandle`. Numbers depend on the JVM, CPU, generated code, call mechanism, and workload. Benchmarks must measure **the actual workload you are optimizing**.
 
-## 4. Trình tự đo tách pha
+## 4. Phased Measurement Sequence
 
-Một quy trình thực hành hợp lý cho đo thăm dò:
+A sensible practice sequence for exploratory measurement:
 
-1. **Tạo bytes trước khi bắt đầu đồng hồ đo định nghĩa.** Đọc file class hoặc sinh bytecode trong pha riêng; nếu gộp sẽ không biết chi phí nằm ở bước nào.
-2. **Làm nóng đường đo:** gọi thử API tạo lớp, khởi tạo và gọi code trên các lớp thử, không tính kết quả vào số đo chính. Với so sánh giữa các cách làm, giữ quy trình warm-up tương đương.
-3. **Định nghĩa một hidden class mới** bằng **defineHiddenClass(bytes, false)**; đo thời gian quanh lời gọi. Ghi nhãn **define + link**, không nhãn linking thuần túy.
-4. **Khởi tạo chính lớp vừa định nghĩa** bằng **ensureInitialized**; đo riêng nếu ứng dụng thực tế thực hiện bước này.
-5. **Tìm MethodHandle** bằng lookup trả về từ defineHiddenClass; đo riêng thao tác tìm.
-6. **Đo first invocation** của handle này. Kết quả là một mẫu cold call, dễ nhiễu.
-7. **Warm-up chính handle** bằng nhiều lần gọi với dữ liệu thay đổi, giữ kết quả có tác dụng quan sát được để compiler không xóa phép tính.
-8. **Đo một loạt lời gọi** và chia thời gian tổng cho số phép gọi. Nếu thao tác quá ngắn, cần số lượng đủ lớn để chi phí đọc đồng hồ không chi phối.
-9. **Lặp nhiều vòng và nhiều JVM fork**, lấy phân bố mẫu; thử nhiều bộ dữ liệu, class sizes và điều kiện tải để phản ánh môi trường triển khai.
+1. **Prepare bytes before starting the definition timer.** Read class files or generate bytecode in a separate phase; mixing them obscures where time is spent.
+2. **Warm up the measurement paths:** exercise class definition, initialization, and invocation on trial classes without counting them in the main results. When comparing approaches, keep warm-up procedures equivalent.
+3. **Define a new hidden class** via **`defineHiddenClass(bytes, false)`**; time the call. Label it **define + link**, not pure linking.
+4. **Initialize the newly defined class** via **`ensureInitialized`**; measure separately if the real application performs this step.
+5. **Look up the `MethodHandle`** using the lookup returned from `defineHiddenClass`; measure the lookup separately.
+6. **Measure the first invocation** of this handle. The result is a single cold sample, prone to noise.
+7. **Warm up that handle** with many calls over varying data, retaining an observable result so the compiler does not eliminate the computation.
+8. **Time a batch of invocations** and divide total time by invocation count. If the operation is very short, use enough iterations so clock-reading overhead does not dominate.
+9. **Repeat across multiple rounds and multiple JVM forks**, capturing sample distributions; test varied datasets, class sizes, and load conditions reflecting deployment.
 
-Trong mã học tập ở mục 6, các bước này được thực hiện để **minh họa ranh giới**, không tạo ra một microbenchmark đủ độ tin cậy cho production.
+In the instructional code in Section 6, these steps are performed to **illustrate the boundaries**, not to serve as a production-grade microbenchmark.
 
-## 5. Vì sao nanoTime cần thận trọng?
+## 5. Why `nanoTime` Requires Caution
 
-**System.nanoTime()** thích hợp đo **khoảng thời gian tương đối** trong cùng JVM. Nó **không phải** đồng hồ thời gian thực để gắn mốc lịch, và một độ chênh nanosecond **không bảo đảm độ chính xác ở cấp một nano giây**.
+**`System.nanoTime()`** is suitable for measuring **relative elapsed intervals** within the same JVM. It **is not** a wall-clock timestamp for calendar time, and nanosecond differences **do not guarantee single-nanosecond precision**.
 
-Các nguồn nhiễu thường gặp:
+Common sources of noise:
 
-- **JIT warm-up:** JVM có thể thông dịch, biên dịch tầng thấp rồi tối ưu mạnh hơn; diễn biến làm thời gian các vòng đo thay đổi.
-- **Dead-code elimination và constant folding:** nếu kết quả không được sử dụng, trình biên dịch có thể giảm hoặc xóa phép tính; dùng checksum/Blackhole phù hợp.
-- **Inlining:** sau warm-up, MethodHandle hoặc phương thức đích có thể được tối ưu vào đường gọi; lúc ấy “chi phí gọi độc lập” có thể không còn là khái niệm chính xác.
-- **GC và class unloading:** định nghĩa nhiều lớp mới tạo áp lực metadata; lần GC xen giữa mẫu có thể tạo outlier.
-- **CPU scheduling, frequency scaling, tải nền:** khi CPU thay đổi xung hoặc thread bị ngắt, một phép đo ngắn có thể méo mạnh.
-- **Phân bổ và I/O:** nếu mở file, tạo byte[] hoặc in console bên trong thời gian đo, kết quả sẽ bao gồm những thao tác đó.
-- **Chênh lệch phiên bản/flags JVM:** Java 17, 21, 25 và các bản cập nhật JVM có thể tối ưu khác nhau. Không so sánh số đo từ hai máy mà không ghi rõ môi trường.
+- **JIT warm-up:** the JVM may interpret, compile at a lower tier, and later apply stronger optimizations; timings shift across measurement rounds.
+- **Dead-code elimination and constant folding:** if results go unused, the compiler may simplify or eliminate the computation; use appropriate checksums/Blackholes.
+- **Inlining:** after warm-up, a `MethodHandle` or target method may be inlined into the caller; at that point “standalone call overhead” may no longer be a meaningful concept.
+- **GC and class unloading:** defining many new classes pressures metadata; GC pauses occurring mid-sample create outliers.
+- **CPU scheduling, frequency scaling, background load:** when CPU clocks shift or threads are preempted, short measurements can skew sharply.
+- **Allocation and I/O:** opening files, allocating `byte[]`, or printing to the console inside timed regions pollutes results with those operations.
+- **JVM version/flag differences:** Java 17, 21, 25, and JVM updates optimize differently. Never compare numbers from two machines without documenting the environment.
 
-Nếu phương thức có nhiều nhánh hoặc dữ liệu phụ thuộc đầu vào, dùng mẫu đầu vào đại diện. Warm-up với một giá trị nhưng đo toàn giá trị khác có thể khiến compiler phải biên dịch lại hoặc đổi đường tối ưu.
+If a method has multiple branches or input-dependent paths, use representative sample inputs. Warming up on one value and measuring on completely different values can cause the compiler to recompile or switch optimization paths.
 
-## 6. Ví dụ Java 17+ hoàn chỉnh
+## 6. Complete Java 17+ Example
 
-Chương trình sau có một lớp mẫu **Template** với phương thức static **compute(long)**. Nó đọc class file đã biên dịch, tạo hidden class từ bytes, tách thời gian **define+link**, **initialize**, **find MethodHandle**, **first invokeExact**, sau đó warm-up chính MethodHandle và đo **một triệu lần gọi**.
+The following program has a template class **`Template`** with static method **`compute(long)`**. It reads the compiled class file, defines a hidden class from the bytes, separates timings for **define+link**, **initialize**, **find MethodHandle**, and **first `invokeExact`**, then warms up that `MethodHandle` and measures **one million invocations**.
 
-Mọi lần tìm class file diễn ra **trước** khoảng đo định nghĩa. Một biến **volatile** giữ kết quả checksum để hạn chế việc phép tính bị coi là không có tác dụng. Tuy nhiên, compiler vẫn có thể **inline và tối ưu** đường chạy; đây là minh họa thời gian một đoạn công việc, **không phải phép đo overhead thuần của invokeExact**.
+All class-file reads occur **before** the definition measurement interval. A **`volatile`** variable retains checksum results to discourage dead-code elimination. However, the compiler can still **inline and optimize** the hot loop; this illustrates timing a piece of work, **not measuring pure `invokeExact` overhead**.
 
-Lưu toàn bộ mã dưới đây thành **HiddenClassTimingDemo.java**:
+Save the complete code below as **`HiddenClassTimingDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -185,7 +185,7 @@ public class HiddenClassTimingDemo {
         try (InputStream in = HiddenClassTimingDemo.class
                 .getResourceAsStream("HiddenClassTimingDemo$Template.class")) {
             if (in == null) {
-                throw new IOException("Không tìm thấy Template.class");
+                throw new IOException("Template.class not found");
             }
             return in.readAllBytes();
         }
@@ -209,7 +209,7 @@ public class HiddenClassTimingDemo {
         byte[] bytes = readBytes();
         MethodHandles.Lookup owner = MethodHandles.lookup();
 
-        // Làm nóng các đường định nghĩa, khởi tạo và gọi, không tính vào số đo.
+        // Warm up define, initialize, and invocation paths without counting them.
         for (int i = 0; i < 100; i++) {
             MethodHandles.Lookup warm = owner.defineHiddenClass(bytes, false);
             warm.ensureInitialized(warm.lookupClass());
@@ -233,7 +233,7 @@ public class HiddenClassTimingDemo {
         long first = (long) mh.invokeExact(3L);
         long firstCallNs = System.nanoTime() - start;
 
-        resultSink ^= invokeMany(mh, 200_000); // Làm nóng đường gọi này.
+        resultSink ^= invokeMany(mh, 200_000); // Warm up this invocation path.
         start = System.nanoTime();
         long checksum = invokeMany(mh, 1_000_000);
         long steadyNs = System.nanoTime() - start;
@@ -242,7 +242,7 @@ public class HiddenClassTimingDemo {
         System.out.println("isHidden: " + hidden.lookupClass().isHidden());
         System.out.println("First value: " + first);
         System.out.println("Checksum: " + checksum);
-        System.out.println("Các giai đoạn đo đều có kết quả nano giây >= 0: "
+        System.out.println("All measured phases have nanosecond results >= 0: "
                 + (defineAndLinkNs >= 0 && initNs >= 0 && findNs >= 0
                 && firstCallNs >= 0 && steadyNs >= 0));
         System.out.printf("Define + link (ns): %d%n", defineAndLinkNs);
@@ -257,20 +257,20 @@ public class HiddenClassTimingDemo {
 }
 ~~~
 
-Biên dịch và chạy với **JDK 17 trở lên**, trong thư mục chứa **HiddenClassTimingDemo.java**:
+Compile and run with **JDK 17 or newer**, in the directory containing **`HiddenClassTimingDemo.java`**:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 HiddenClassTimingDemo.java
 java HiddenClassTimingDemo
 ~~~
 
-**Một lần chạy thực tế trên JDK 24** sau khi biên dịch --release 17 cho stdout:
+**An actual run on JDK 24** after compiling with `--release 17` produced stdout:
 
 ~~~text
 isHidden: true
 First value: 100
 Checksum: 15499991500000
-Các giai đoạn đo đều có kết quả nano giây >= 0: true
+All measured phases have nanosecond results >= 0: true
 Define + link (ns): 27300
 Initialize (ns): 1700
 Find MethodHandle (ns): 10300
@@ -279,122 +279,122 @@ After warm-up, 1000000 calls (ns): 1930600
 Average measured ns/call: 1.931
 ~~~
 
-**Lưu ý bắt buộc khi đọc output:** Bốn dòng đầu là kết quả kiểm tra logic trong lần chạy này; **các số thời gian nano giây và ns/call ở những dòng sau thay đổi theo máy, JVM, lần chạy và môi trường**. Những con số trên **chỉ là minh họa có thật từ một lần chạy**, tuyệt đối không phải số chuẩn cho hidden class hoặc cam kết chạy lại sẽ nhận cùng kết quả.
+**Mandatory note when reading the output:** The first four lines verify logic in this run; **the nanosecond timings and `ns/call` on the subsequent lines vary by machine, JVM, run, and environment**. Those numbers are **real illustrations from a single run**, never a benchmark standard for hidden classes or a guarantee that another run will produce the same values.
 
-### Phân tích kết quả
+### Result Analysis
 
-- **isHidden: true:** API đã định nghĩa một hidden class, không gọi lại lớp Template thông thường.
-- **First value: 100:** phương thức compute(3) trả **3 × 31 + 7 = 100**.
-- **Checksum: 15499991500000:** tổng của các kết quả **compute(i)** với i từ 0 tới 999.999; kết quả giúp xác nhận phép tính thực sự được sử dụng.
-- **Define + link:** đồng hồ bao quanh một lời gọi defineHiddenClass trên **bytes có sẵn**, chưa yêu cầu khởi tạo.
-- **Initialize:** thời gian quanh **ensureInitialized** của lớp vừa tạo. Nó không đo đọc bytes hay mọi chi phí linking đã xảy ra.
-- **Find MethodHandle:** đo hoạt động tìm method static theo kiểu **(long)long** trên lớp ẩn.
-- **First call:** đo riêng lần invokeExact đầu của handle, khi đường gọi chưa được warm-up theo chính handle đó.
-- **After warm-up:** đo 1.000.000 lần invokeExact sau 200.000 lần gọi warm-up trên **cùng handle**. Kết quả đo bao gồm overhead vòng lặp, tính toán bên trong compute và bất kỳ tối ưu hóa JIT nào.
-- **Average measured ns/call:** chỉ là **steadyNs / số lần lặp** trong demo này. **Không được diễn giải đó là “overhead cố hữu của MethodHandle.invokeExact()”** hoặc số thời gian hoàn toàn tách biệt với code được gọi.
+- **`isHidden: true`:** The API defined a hidden class rather than calling the ordinary `Template` class again.
+- **`First value: 100`:** `compute(3)` returns **3 × 31 + 7 = 100**.
+- **`Checksum: 15499991500000`:** sum of **`compute(i)`** for `i` from `0` to `999,999`; confirms the computation actually executed.
+- **Define + link:** the timer wraps a single `defineHiddenClass` call on **pre-read bytes**, without requesting initialization.
+- **Initialize:** duration around **`ensureInitialized`** of the newly created class. It does not measure reading bytes or linking work that already occurred.
+- **Find MethodHandle:** measures looking up the static method of type **`(long)long`** on the hidden class.
+- **First call:** measures the first `invokeExact` of the handle separately, while the call path is not yet warmed up for that handle.
+- **After warm-up:** measures 1,000,000 `invokeExact` calls after 200,000 warm-up calls on **the same handle**. The measurement includes loop overhead, arithmetic inside `compute`, and any JIT optimizations.
+- **Average measured `ns/call`:** simply **`steadyNs / iteration count`** in this demo. **Do not interpret it as “the fixed inherent overhead of `MethodHandle.invokeExact()`”** or a timing completely isolated from the target code.
 
-Tệp **HiddenClassTimingDemo$Template.class** do javac sinh ra từ nested class có tên. getResourceAsStream tìm resource ấy trong cùng package với lớp chủ; cả hai cùng package nên điều kiện của defineHiddenClass được đáp ứng. Không có tính năng preview hoặc thư viện bên ngoài.
+**`HiddenClassTimingDemo$Template.class`** is emitted by `javac` from the named nested class. `getResourceAsStream` locates that resource in the same package as the host class; because both share a package, `defineHiddenClass` preconditions are satisfied. No preview features or external libraries are used.
 
-## 7. Biến bản demo thành benchmark đáng tin cậy
+## 7. Turning the Demo into a Reliable Benchmark
 
-Mã thăm dò dùng nanoTime là công cụ **học cách phân pha**. Nếu cần so sánh thiết kế, sử dụng **OpenJDK JMH (Java Microbenchmark Harness)**, vì JMH hỗ trợ warm-up, measurement iterations, fork, kết quả thống kê và cơ chế hạn chế nhiều sai lệch thường gặp.
+Exploratory code using `nanoTime` is a tool for **learning phase separation**. When comparing designs, use **OpenJDK JMH (Java Microbenchmark Harness)**, because JMH supports warm-up, measurement iterations, forks, statistical reporting, and mechanisms to mitigate common measurement pitfalls.
 
-### Thiết kế hai nhóm benchmark riêng
+### Designing Two Separate Benchmark Groups
 
-**Nhóm A — chi phí tạo lớp mới:**
+**Group A — New class creation cost:**
 
-- Chuẩn bị **byte[]**, **Lookup** và thông tin cấu hình trong setup, không đọc file từ disk bên trong một phép đo.
-- Mỗi phép đo gọi **defineHiddenClass(bytes, false)** để sinh **Class mới**.
-- Giữ lại kết quả theo cách benchmark không bị tối ưu bỏ, đồng thời quản lý số lớp sinh ra và tài nguyên trong mỗi phép thử.
-- Đo **throughput/latency** của việc định nghĩa mới theo đúng chính sách NESTMATE/STRONG/khởi tạo mà ứng dụng dùng.
-- Theo dõi **GC, class unloading, metaspace và OOME**; các lớp sinh ra không phải dữ liệu miễn phí.
-- Nếu ứng dụng sinh mã bytecode tại runtime, đo **bước sinh bytes** ở một benchmark riêng hoặc đo end-to-end có gắn nhãn rõ ràng.
+- Prepare **`byte[]`**, **`Lookup`**, and configuration in setup; do not read files from disk inside a measured invocation.
+- Each benchmark invocation calls **`defineHiddenClass(bytes, false)`** to create a **new `Class`**.
+- Consume the result so the benchmark is not dead-code eliminated, while managing generated class counts and resources within each run.
+- Measure **throughput/latency** of new definitions under the exact `NESTMATE`/`STRONG`/initialization policy used by your application.
+- Monitor **GC, class unloading, metaspace, and OOME**; generated classes are not free metadata.
+- If the application generates bytecode at runtime, benchmark **byte generation** separately or label an end-to-end benchmark explicitly.
 
-**Nhóm B — chi phí gọi lớp đã tạo:**
+**Group B — Invocation cost on an already created class:**
 
-- Định nghĩa lớp, khởi tạo và tìm **MethodHandle** trong bước setup, không làm lại mỗi operation.
-- Benchmark chỉ **gọi phương thức** trên một handle đã lưu, với dữ liệu đầu vào đủ đa dạng và kết quả được tiêu thụ bằng **JMH Blackhole** hoặc giá trị trả về.
-- Thử **direct call**, **interface dispatch**, **MethodHandle** hay cách gọi thực tế khác nếu đó là các phương án kiến trúc cần so sánh.
-- Dùng **JMH warm-up iterations**, **measurement iterations** và **nhiều JVM forks**; không chỉ một lần chạy trong IDE.
-- Tách riêng benchmark đường gọi **cold** nếu nhu cầu thực tế là “mỗi generated class chỉ được gọi một lần”.
+- Define the class, initialize it, and look up the **`MethodHandle`** in setup, not on every operation.
+- The benchmark only **invokes the method** on a stored handle, with varied inputs and results consumed via **JMH `Blackhole`** or return values.
+- Test **direct calls**, **interface dispatch**, **`MethodHandle`**, or other realistic invocation modes if comparing architectural alternatives.
+- Use **JMH warm-up iterations**, **measurement iterations**, and **multiple JVM forks**; never rely on a single run inside an IDE.
+- Add a separate **cold** invocation benchmark if your real workload is “each generated class is invoked only once”.
 
-**Không đặt defineHiddenClass trong cùng một @Benchmark với invocation** rồi lấy thời gian trung bình tổng để kết luận chi phí mỗi lời gọi warm. Nếu nghiệp vụ thực sự vừa sinh vừa gọi đúng một lần, đo end-to-end cũng cần thiết, nhưng phải **đặt tên và diễn giải là end-to-end**.
+**Never place `defineHiddenClass` inside the same `@Benchmark` as invocation** and then divide total average time to claim warm per-call cost. If the business workload truly generates and calls once, an end-to-end benchmark is also valuable, provided it is **named and interpreted as end-to-end**.
 
-### Chọn chế độ đo JMH
+### Choosing a JMH Benchmark Mode
 
-- **AverageTime**: trung bình thời gian trên operation, thích hợp so sánh một đơn vị công việc.
-- **Throughput**: số operation trên một đơn vị thời gian.
-- **SampleTime**: phân bố mẫu thời gian, hữu ích khi quan tâm tới độ trễ.
-- **SingleShotTime**: có thể dùng để khảo sát một operation lớn hoặc một tình huống lạnh, nhưng cần setup/fork hợp lý để tránh ngộ nhận về steady state.
+- **`AverageTime`**: average time per operation, suited to comparing single units of work.
+- **`Throughput`**: operations per unit of time.
+- **`SampleTime`**: latency distribution across samples, useful when tail latency matters.
+- **`SingleShotTime`**: useful for investigating a large operation or a cold scenario, though setup and forks must be chosen carefully to avoid misinterpreting steady state.
 
-Đối với thao tác **định nghĩa lớp**, benchmark cần cân nhắc số lượng class mới được tạo và việc chúng còn được giữ hay có thể unload. Đối với thao tác **gọi mã nóng**, JIT có thể tối ưu mạnh; nên dùng workload đủ thực tế để kết quả có giá trị áp dụng.
+For **class definition**, benchmarks must account for how many new classes are created and whether they remain referenced or can unload. For **hot code invocation**, JIT can optimize aggressively; use realistic workloads so results remain applicable.
 
-JMH không tự thay thế thiết kế thí nghiệm tốt. Đặt **@State** đúng phạm vi, **@Setup** đúng giai đoạn, giữ dữ liệu đầu vào hợp lệ, và tránh đo cùng một bộ dữ liệu đến mức compiler đơn giản hóa công việc ngoài dự kiến. Tham khảo mẫu chính thức của dự án OpenJDK JMH thay vì tự tạo “nanosecond benchmark” bằng một vòng lặp ngắn.
+JMH does not automatically substitute for good experimental design. Scope **`@State`** properly, put **`@Setup`** at the right level, keep inputs valid, and avoid feeding static inputs so constant that the compiler folds away work unexpectedly. Follow official OpenJDK JMH samples rather than writing a homegrown “nanosecond benchmark” around a tight loop.
 
-## 8. Quan sát JVM ngoài đồng hồ đo
+## 8. Observing the JVM Beyond the Stopwatch
 
-Khi có chênh lệch đáng kể, đừng lập tức sửa code để “tối ưu”; cần biết chi phí phát sinh ở đâu:
+When large differences appear, do not jump straight to “optimizing” code; find out where time actually goes:
 
-- **Java Flight Recorder (JFR)**: thu sự kiện về thực thi JVM, GC, compilation/class loading nếu môi trường và cấu hình ghi cho phép. Dùng JFR để đối chiếu những bất thường thay vì chỉ nhìn số ns tổng.
-- **JVM unified logging**: quan sát class load/unload và các hoạt động JVM khi bật log phù hợp, ví dụ **-Xlog:class+load=info,class+unload=info** trên HotSpot. Bật logging có overhead; đo có log và đo thông thường là hai điều kiện khác nhau.
-- **GC/metaspace metrics**: số lớp sinh ra, heap, metaspace, số lần GC và class unloading. Đây là dữ liệu bắt buộc khi hệ thống tạo nhiều hidden class.
-- **Profiler hoặc công cụ cấp JVM**: dùng khi cần xem JIT compilation, CPU hotspots hoặc allocation; không thể trích một con số “linking thuần túy” đáng tin chỉ bằng cách trừ defineNs khỏi firstCallNs.
+- **Java Flight Recorder (JFR)**: captures JVM execution, GC, and compilation/class-loading events where environment and recording configuration permit. Use JFR to cross-check anomalies rather than staring at total nanoseconds alone.
+- **JVM unified logging**: observe class load/unload and JVM activity with appropriate flags, such as **`-Xlog:class+load=info,class+unload=info`** on HotSpot. Enabling logging adds overhead; logged runs and unlogged runs are different conditions.
+- **GC/metaspace metrics**: generated class counts, heap, metaspace, GC counts, and class unloading. These metrics are mandatory whenever a system creates many hidden classes.
+- **Profilers or JVM-level tools**: inspect JIT compilation, CPU hotspots, or allocations; you cannot extract a trustworthy “pure linking” number simply by subtracting `defineNs` from `firstCallNs`.
 
-Một chương trình có thể có **ns/call rất thấp** nhưng vẫn kém hiệu quả tổng thể nếu phải tạo nhiều class mới, dùng nhiều bộ nhớ metadata hoặc làm GC liên tục. Chỉ so sánh khi **cùng định nghĩa workload**, cùng phiên bản/runtime và cùng yêu cầu về tính đúng đắn.
+A program can exhibit very low **`ns/call`** yet still perform poorly overall if it generates too many classes, consumes excessive metadata memory, or triggers constant GC. Compare results only under **identical workload definitions**, identical runtime/versions, and identical correctness requirements.
 
-## 9. Nguyên tắc ra quyết định kiến trúc
+## 9. Architectural Decision Principles
 
-Giả sử framework có hai phương án:
+Suppose a framework has two options:
 
-- **Phương án 1:** sinh hidden class mới cho mỗi biểu thức và gọi một lần.
-- **Phương án 2:** cache generated class/MethodHandle theo một khóa nghiệp vụ, sau đó tái sử dụng khi có cùng biểu thức.
+- **Option 1:** generate a new hidden class per expression and invoke it once.
+- **Option 2:** cache generated classes/`MethodHandle`s by a business key, reusing them for identical expressions.
 
-Nếu mỗi class chỉ được gọi ít lần, chi phí định nghĩa và khởi tạo có thể chiếm tỷ trọng cao; cache có thể giảm startup cost. Nhưng cache giữ mạnh Class/MethodHandle/instance **cũng có thể kéo dài vòng đời hidden class** và tăng chi phí bộ nhớ. Cần đo **hit rate, latency, p95/p99, kích thước cache, class unloading và tổng tải** trước khi chọn.
+If each class runs only a few times, definition and initialization overhead can dominate; caching can cut startup cost. However, strong caches holding `Class`/`MethodHandle`/instances **can also extend hidden class lifetimes** and raise memory cost. Measure **hit rate, latency, p95/p99, cache size, class unloading, and total load** before deciding.
 
-Nếu mỗi class chạy rất nhiều lần, steady-state invocation và hiệu quả tối ưu JIT có thể quan trọng hơn chi phí định nghĩa ban đầu. Tuy nhiên, tối ưu chỉ có ý nghĩa khi **mã sinh thực hiện cùng công việc** và kết quả đúng trong mọi trường hợp biên.
+If each class runs very many times, steady-state invocation and JIT optimization effectiveness can outweigh initial definition cost. Nonetheless, optimization only counts when **generated code performs the exact same work** and produces correct results across all edge cases.
 
-**Không có kết luận sẵn** rằng hidden class luôn nhanh hơn lớp thông thường, anonymous class, lambda hoặc reflection. Hidden class là cơ chế **định nghĩa lớp runtime**, không phải cam kết hiệu năng tự động.
+**There is no pre-existing guarantee** that hidden classes are always faster than regular classes, anonymous classes, lambdas, or reflection. Hidden classes are a **runtime class-definition mechanism**, not an automatic performance promise.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-1. **Gọi defineHiddenClass(..., false) là “chưa liên kết”.** Sai. Lớp đã được linked; false chỉ không yêu cầu khởi tạo ngay.
-2. **Gọi thời gian defineHiddenClass là chi phí linking đơn lẻ.** Sai. Khoảng này bao gồm định nghĩa và linking diễn ra trong lời gọi.
-3. **Đo initialize=true rồi cộng thêm chi phí <clinit>** như thể chưa chạy. Có thể đếm trùng khởi tạo.
-4. **Đo một lần invokeExact rồi gọi đó là ns/op sau warm-up.** Sai. First call có các chi phí lạnh và nhiều nguồn nhiễu.
-5. **Để readAllBytes() hoặc sinh bytecode trong đoạn đo define mà không gắn nhãn.** Số đo khi ấy gồm cả chuẩn bị dữ liệu.
-6. **Gọi findStatic ở từng vòng rồi báo chi phí chỉ của invokeExact.** Đo như vậy có chi phí tìm handle và kiểm tra quyền lặp lại.
-7. **Tái sử dụng cùng Class object để benchmark “định nghĩa nhiều lớp”.** Không có định nghĩa lớp mới khi chỉ tái dùng Class đã có.
-8. **Cho rằng warm-up 200.000 lần luôn đủ.** Con số ví dụ không là ngưỡng JVM bảo đảm; phải kiểm tra sự ổn định với workflow thực tế.
-9. **Không tiêu thụ kết quả phép tính.** JIT có thể đơn giản hóa hoặc xóa công việc, khiến kết quả không đại diện.
-10. **Thấy 1–2 ns/call rồi khẳng định đó là overhead máy ảo cố định.** Code có thể được inline/tối ưu; kết quả gồm workload/vòng lặp và có sai lệch đo.
-11. **Không đo GC/metaspace khi sinh hàng triệu lớp.** Hidden class có chi phí metadata, không chỉ CPU.
-12. **So sánh hai kết quả đo khác JVM, CPU, warm-up hoặc workload.** Các kết luận khi đó không đáng tin.
-13. **Giữ STRONG hoặc cache vô hạn mà không theo dõi vòng đời.** Tạo hidden class có thể unload độc lập theo mặc định, nhưng strong references và STRONG có thể khiến lớp tồn tại lâu hơn.
-14. **Bắt mọi lỗi liên kết rồi tiếp tục benchmark như không có chuyện gì.** Nếu bytes không hợp lệ hoặc lỗi truy cập, benchmark không còn đo cùng công việc.
-15. **In ra console trong vòng lặp đo.** Thời gian I/O chi phối kết quả và làm sai lệch latency invocation.
+1. **Calling `defineHiddenClass(..., false)` “unlinked”.** False. The class is already linked; `false` only avoids requesting immediate initialization.
+2. **Calling `defineHiddenClass` time the standalone linking cost.** False. That interval covers definition plus whatever linking occurred during the call.
+3. **Timing `initialize=true` and then adding `<clinit>` cost on top** as if it had not run. This double-counts initialization.
+4. **Measuring one `invokeExact` and calling it warmed-up `ns/op`.** False. The first call incurs cold costs and high noise.
+5. **Leaving `readAllBytes()` or bytecode generation inside the timed `define` block without labeling it.** The measurement then includes data preparation.
+6. **Calling `findStatic` inside every loop iteration and reporting it as `invokeExact` cost.** That measures repeated handle lookup and access checks.
+7. **Reusing the same `Class` object to benchmark “defining many classes”.** No new class definition happens when reusing an existing `Class`.
+8. **Assuming 200,000 warm-up iterations are always enough.** An example number is not a guaranteed JVM threshold; verify stability with your real workload.
+9. **Failing to consume computation results.** JIT can simplify or eliminate dead work, making results unrepresentative.
+10. **Seeing 1–2 ns/call and asserting that as fixed VM overhead.** Code may be inlined/optimized; the number includes loop/workload effects and measurement bias.
+11. **Ignoring GC/metaspace when generating millions of classes.** Hidden classes have metadata costs, not just CPU costs.
+12. **Comparing two measurements across different JVMs, CPUs, warm-ups, or workloads.** Conclusions drawn across mismatched setups are unreliable.
+13. **Holding `STRONG` or unbounded caches without tracking lifecycle.** Hidden classes can unload independently by default, yet strong references and `STRONG` keep them alive longer.
+14. **Swallowing linkage errors and continuing the benchmark as if nothing happened.** If bytes are invalid or access fails, the benchmark is no longer measuring the intended work.
+15. **Printing to the console inside the timed loop.** I/O dominates runtime and distorts invocation latency.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Câu 1.** Khi defineHiddenClass(bytes, false) trả về, hidden class đã được linked chưa?  
-**Đáp án:** Đã linked theo hợp đồng API. Nó chưa được yêu cầu khởi tạo, và một số resolution khác có thể xảy ra khi dùng sau đó.
+**Question 1.** When `defineHiddenClass(bytes, false)` returns, is the hidden class already linked?  
+**Answer:** Already linked per the API contract. It has not been requested to initialize yet, and some further resolution may happen upon later use.
 
-**Câu 2.** Muốn đo chi phí khởi tạo riêng sau defineHiddenClass(bytes, false), dùng API nào?  
-**Đáp án:** **Lookup.ensureInitialized(Class<?>)** trên hidden class vừa được tạo, với Lookup có quyền thích hợp.
+**Question 2.** To measure initialization cost separately after `defineHiddenClass(bytes, false)`, which API do you use?  
+**Answer:** **`Lookup.ensureInitialized(Class<?>)`** on the newly created hidden class, using a `Lookup` with appropriate access rights.
 
-**Câu 3.** Thời gian một triệu lần invokeExact sau warm-up có biểu diễn “overhead thuần của MethodHandle” không?  
-**Đáp án:** Không. Nó bao gồm code đích, vòng lặp và tác động tối ưu JIT; có thể đã được inline.
+**Question 3.** Does the duration of one million `invokeExact` calls after warm-up represent “pure `MethodHandle` overhead”?  
+**Answer:** No. It includes the target code, loop overhead, and JIT optimization effects; the call may have been inlined.
 
-**Câu 4.** Một framework sinh 10.000 hidden class nhưng mỗi lớp chỉ chạy một lần nên tập trung đo gì?  
-**Đáp án:** **define+link, initialization, first-call, allocation, GC/metaspace và latency end-to-end**; steady-state ns/call riêng không đủ phản ánh tải.
+**Question 4.** A framework generates 10,000 hidden classes, each invoked only once. What should it focus on measuring?  
+**Answer:** **define+link, initialization, first-call, allocations, GC/metaspace, and end-to-end latency**; steady-state `ns/call` alone does not reflect the load.
 
-**Câu 5.** Công cụ nào được OpenJDK cung cấp để thiết kế microbenchmark có warm-up, fork và thống kê?  
-**Đáp án:** **JMH (Java Microbenchmark Harness)**.
+**Question 5.** Which tool provided by OpenJDK helps design microbenchmarks with warm-up, forks, and statistics?  
+**Answer:** **JMH (Java Microbenchmark Harness)**.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Tách các pha trước khi tối ưu.** defineHiddenClass là **định nghĩa + liên kết**; **initialize=false** cho phép đo khởi tạo riêng. Tìm MethodHandle, lần gọi đầu và gọi sau warm-up cũng phải được đo hoặc mô tả riêng. **System.nanoTime giúp quan sát cơ bản**, nhưng không đủ chứng minh kết luận hiệu năng vi mô. Với quyết định kỹ thuật, dùng **JMH**, đo nhiều lần và nhiều fork, kiểm tra số liệu **GC/metaspace**, ghi rõ cấu hình và tải thực tế.
+**Separate phases before optimizing.** `defineHiddenClass` is **define + link**; **`initialize=false`** lets you measure initialization separately. Looking up `MethodHandle`s, the first call, and post-warm-up calls must also be measured or reported distinctly. **`System.nanoTime` helps with basic observation**, yet is insufficient to prove micro-level performance conclusions. For engineering decisions, use **JMH**, measure across multiple iterations and forks, inspect **GC/metaspace** metrics, and document exact configurations and realistic workloads.
 
-## Tham khảo chính thức
+## Official References
 
 - Oracle, **MethodHandles.Lookup.defineHiddenClass / ensureInitialized**, Java SE 25: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
 - Oracle, **JVMS §5.4 Linking, §5.5 Initialization**, Java SE 25: https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html

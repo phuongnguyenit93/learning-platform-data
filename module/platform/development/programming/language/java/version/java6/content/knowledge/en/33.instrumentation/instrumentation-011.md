@@ -1,36 +1,36 @@
-# Kiểm thử biến đổi, gỡ biến đổi và khả năng đọc class file
+# Testing Transformations, Undoing Transformations, and Reading Class Files
 
-## 1. Mục tiêu: kiểm chứng bytecode đã biến đổi, biết cách hoàn tác và đọc đúng nguồn class file
+## 1. Goal: verifying transformed bytecode, knowing how to revert, and reading the right class file source
 
-Một Java agent có thể đăng ký `ClassFileTransformer` để quan sát/biến đổi class files khi chúng được nạp hoặc khi JVM thực hiện `retransformClasses`/`redefineClasses`. Trong một hệ thống thực tế, vấn đề không chỉ là “transformer có được gọi không?”, mà gồm ba câu hỏi độc lập:
+A Java agent can register a `ClassFileTransformer` to observe or modify class files when they are loaded or when the JVM performs `retransformClasses`/`redefineClasses`. In a real system, the question is not merely "was the transformer called?", but three distinct questions:
 
-1. **Biến đổi có tác dụng thật?** Code chạy trong JVM có khác theo kỳ vọng, và bản class file trả về có hợp lệ không?
-2. **Gỡ biến đổi có nghĩa gì?** `removeTransformer` chỉ gỡ *đăng ký callback*, hay đồng thời khôi phục method đã bị biến đổi?
-3. **Đọc class file từ đâu?** Bytecode trên classpath/JAR, bytes trong `classfileBuffer` và definition đang chạy trong JVM có thể khác nhau hay không?
+1. **Did the transformation take real effect?** Does code executing in the JVM behave as expected, and is the returned class file valid?
+2. **What does removing a transformation mean?** Does `removeTransformer` merely unregister the *callback*, or does it also revert already-transformed methods?
+3. **Where are class files read from?** Can bytecode on the classpath/JAR, bytes inside `classfileBuffer`, and the live definition inside the JVM differ from one another?
 
-`java.lang.instrument.Instrumentation`, `ClassFileTransformer` và `retransformClasses` là các Java Instrumentation APIs **vẫn hiện hành trong Java SE 26**; những khả năng retransform và đăng ký transformer có cờ `canRetransform` xuất hiện từ Java 6. Với JDK hiện đại, `java.lang.classfile.ClassFile` là **Class-File API chuẩn từ Java 24** để đọc/ghi/biến đổi mô hình class file. Vì vậy bài tách hai mức thực hành:
+`java.lang.instrument.Instrumentation`, `ClassFileTransformer`, and `retransformClasses` are Java Instrumentation APIs **still current in Java SE 26**; retransformation and registering transformers with `canRetransform` date back to Java 6. In modern JDKs, `java.lang.classfile.ClassFile` is the **standard Class-File API since Java 24** for reading, writing, and transforming class-file models. Hence this lesson separates two practice levels:
 
-- **Java 17+:** startup `-javaagent`, transformer, gỡ transformer, retransform/redefine và đọc bytes qua resource stream; biên dịch/chạy trên JDK 17 trở lên.
-- **Java 24+:** đọc `SampleTarget.class` bằng `java.lang.classfile.ClassFile.of().parse(bytes)` và kiểm tra class model; **không biên dịch phần này bằng `--release 17`**.
+- **Java 17+:** startup `-javaagent`, transformer, removing transformer, retransform/redefine, and reading bytes via resource streams; compiled/run on JDK 17 or higher.
+- **Java 24+:** reading `SampleTarget.class` with `java.lang.classfile.ClassFile.of().parse(bytes)` and inspecting the class model; **do not compile this part with `--release 17`**.
 
-**Cảnh báo lớn nhất:** `Instrumentation.removeTransformer(transformer)` **không tự động hoàn tác các biến đổi đã áp dụng** cho classes đang loaded. Nó chỉ bỏ registration cho tương lai (và callbacks đang thực thi đồng thời vẫn có thể tới muộn). Muốn khôi phục definition đã load phải có chiến lược riêng: retransformation theo pipeline có thể khôi phục trong điều kiện được kiểm soát, hoặc redefinition bằng bytecode gốc đã lưu, cùng kiểm tra hiệu lực thật.
+**Biggest warning:** `Instrumentation.removeTransformer(transformer)` **does not automatically revert already-applied transformations** on loaded classes. It only removes the registration for future definitions (and concurrently running callbacks may still arrive late). Restoring a loaded definition requires an explicit strategy: pipeline retransformation can restore under controlled conditions, or redefinition with verified saved original bytecode, followed by behavioral verification.
 
-**Bài có ba chương trình Java 17+ và một chương trình Java 24+ đã được biên dịch, chạy và đối chiếu stdout trên OpenJDK 24.** Thao tác thay bytes bằng một chuỗi có cùng độ dài chỉ là **fixture thử nghiệm không thay đổi schema**, không phải phương pháp viết production bytecode transformer.
+**This lesson includes three Java 17+ programs and one Java 24+ program compiled, executed, and verified against OpenJDK 24 stdout.** Replacing an equal-length string in bytes is solely a **non-schema-changing test fixture**, not how production bytecode transformers should be written.
 
-### Sau bài này, bạn sẽ biết
+### After this lesson, you will know how to
 
-1. Vẽ lại luồng `ClassLoader` → transformer → verifier → installed class definition.
-2. Sử dụng `premain` và manifest `Premain-Class` cùng `Can-Retransform-Classes`/`Can-Redefine-Classes`.
-3. Phân biệt `addTransformer(transformer)` với `addTransformer(transformer, true)`.
-4. Hiểu `transform` trả `null`, trả bản copy bytes đã sửa hoặc ném exception có những hậu quả gì.
-5. Kiểm tra **class identity**, callback count, method behavior và đọc classfile bytes ban đầu.
-6. Biết `removeTransformer` **không** rollback class đã được biến đổi.
-7. Biết `retransformClasses` lấy lại definition theo quy tắc reapply transformers, không mặc nhiên đảm bảo quay về artifact ban đầu nếu còn lớp biến đổi khác.
-8. Biết `redefineClasses` với `ClassDefinition` có thể cài classfile bytes rõ ràng, nhưng vẫn chịu JVM restrictions và các transformers còn đăng ký.
-9. Hiểu dữ liệu từ `Class.getResourceAsStream` có thể là artifact gốc chứ không phải bytecode đang chạy, hoặc không tồn tại với custom class loaders.
-10. Sử dụng `java.lang.classfile.ClassFile` (từ Java 24) để parse và kiểm tra class name, major version, methods.
-11. Dùng `javap -v`, `-c`, `-p` để quan sát class file đã biên dịch mà không chạy agent.
-12. Thiết kế regression tests, negative tests và rollout/rollback có kiểm soát; không biến đổi classes không thuộc phạm vi.
+1. Diagram the `ClassLoader` → transformer → verifier → installed class definition flow.
+2. Use `premain` and manifests with `Premain-Class`, `Can-Retransform-Classes`, and `Can-Redefine-Classes`.
+3. Distinguish `addTransformer(transformer)` from `addTransformer(transformer, true)`.
+4. Understand the consequences when `transform` returns `null`, returns a modified byte copy, or throws an exception.
+5. Verify **class identity**, callback counts, method behavior, and original classfile bytes.
+6. Know that `removeTransformer` **does not** roll back already-transformed classes.
+7. Know that `retransformClasses` restores definitions according to transformer-reapplication rules, which does not automatically guarantee returning to the initial artifact if other transformation layers remain.
+8. Know that `redefineClasses` with `ClassDefinition` can install explicit classfile bytes, yet remains subject to JVM limits and any still-registered transformers.
+9. Understand that bytes from `Class.getResourceAsStream` may reflect the original artifact rather than running bytecode, or may not exist with custom class loaders.
+10. Use `java.lang.classfile.ClassFile` (from Java 24) to parse and verify class name, major version, and methods.
+11. Use `javap -v`, `-c`, `-p` to inspect compiled class files without running an agent.
+12. Design regression tests, negative tests, and controlled rollout/rollback without touching out-of-scope classes.
 
 ~~~text
              SampleTarget.java
@@ -72,11 +72,11 @@ Một Java agent có thể đăng ký `ClassFileTransformer` để quan sát/bi�
        under controlled pipeline
 ~~~
 
-## 2. Phân biệt ba nơi chứa “class bytes”
+## 2. Distinguishing three places holding "class bytes"
 
-### 2.1. Artifact: class file trên đĩa hoặc trong JAR
+### 2.1. Artifact: class file on disk or inside a JAR
 
-Sau khi chạy `javac`, class file có binary format theo JVM Specification, bắt đầu bằng **magic bytes `CA FE BA BE`**, chứa version, constant pool, fields, methods và attributes. Ví dụ compile target Java 17 tạo **major version 61**.
+After running `javac`, a class file follows the JVM Specification binary format, starting with **magic bytes `CA FE BA BE`**, containing version, constant pool, fields, methods, and attributes. For example, compiling with Java 17 target produces **major version 61**.
 
 ~~~bash
 javac -encoding UTF-8 --release 17 SampleTarget.java
@@ -84,9 +84,9 @@ javap -v -p SampleTarget
 javap -c -p SampleTarget
 ~~~
 
-Các lệnh trên là **minh họa**, chạy trong thư mục có `SampleTarget.java`. `javap -v` hiển thị constant pool, classfile major/minor, attributes; `javap -c` hiển thị bytecode instructions. Đây là **artifact file**, không phải nội dung đã được JVM cài đặt sau khi các agents sửa code.
+These commands are **illustrative**, run in the directory holding `SampleTarget.java`. `javap -v` displays the constant pool, classfile major/minor version, and attributes; `javap -c` prints bytecode instructions. This is the **artifact file**, not the definition installed in the JVM after agents rewrite code.
 
-### 2.2. classfileBuffer: bytes trong callback của ClassFileTransformer
+### 2.2. `classfileBuffer`: bytes inside a `ClassFileTransformer` callback
 
 ~~~java
 byte[] transform(
@@ -97,72 +97,72 @@ byte[] transform(
     byte[] classfileBuffer);
 ~~~
 
-Đây là **chữ ký callback** dạng đoạn trích; cần import `java.security.ProtectionDomain`. `classfileBuffer` là **input của transformer hiện tại**, chưa phải chắc chắn artifact gốc hoặc installed runtime bytes cuối cùng.
+This is a **callback signature snippet**; requires importing `java.security.ProtectionDomain`. `classfileBuffer` is the **input to the current transformer**, not guaranteed to be either the original artifact or the final installed runtime bytes.
 
-- Ở class load lần đầu, transformer đầu tiên thường nhận bytes mà classloader đưa cho `defineClass`.
-- Trong nhiều transformers, output của transformer trước được truyền làm input cho transformer sau.
-- Ở redefinition, transformer có thể nhận bytes từ `ClassDefinition` đã cung cấp.
-- Ở retransformation, JVM dùng initial bytes theo contract và tái áp các transformers, có nuances về constant pool/order/attributes và non-retransform-capable transforms.
+- On initial class load, the first transformer normally receives the bytes supplied by the classloader to `defineClass`.
+- Across multiple transformers, the output of an earlier transformer becomes the input to the next.
+- During redefinition, the transformer may receive bytes from the supplied `ClassDefinition`.
+- During retransformation, the JVM uses initial bytes per contract and reapplies transformers, with nuances around constant pool/ordering/attributes and non-retransform-capable transforms.
 
-**Không sửa trực tiếp `classfileBuffer` tại chỗ**; khi muốn thay đổi, tạo `byte[]` mới/copy và trả array mới. Nếu không thay, trả `null`.
+**Never mutate `classfileBuffer` in place**; when making changes, allocate/copy a new `byte[]` and return the new array. If making no changes, return `null`.
 
-### 2.3. Installed definition: class mà JVM đang thực thi
+### 2.3. Installed definition: the class the JVM is executing
 
-JVM kiểm tra và cài đặt class definition sau các transformations thành công. **`Class<?>` không có public method `getClassFileBytes()` để lấy bản bytes hiện đang được thực thi**. `Instrumentation.getAllLoadedClasses()` trả **`Class<?>[]`**, không trả runtime bytes; Java Reflection mô tả cấu trúc/thành viên, không xuất một classfile copy đầy đủ.
+The JVM verifies and installs the class definition after transformations succeed. **`Class<?>` has no public `getClassFileBytes()` method to dump the bytes currently executing**. `Instrumentation.getAllLoadedClasses()` returns **`Class<?>[]`**, not runtime bytes; Java Reflection describes members and structure rather than exporting a complete classfile copy.
 
-Khi app gọi `SampleTarget.value()` và nhận `"MODIFIED_VALUE"`, đó là **bằng chứng hành vi** rằng method definition hiện tại đã chịu biến đổi. Đọc `SampleTarget.class` từ resource có thể vẫn thấy `"ORIGINAL_VALUE"` — hai quan sát không mâu thuẫn.
+When the app calls `SampleTarget.value()` and receives `"MODIFIED_VALUE"`, that is **behavioral evidence** that the active method definition was transformed. Reading `SampleTarget.class` from resources can still show `"ORIGINAL_VALUE"` — those two observations do not contradict each other.
 
-### 2.4. Ba nguồn có thể khác nhau
+### 2.4. Three sources can differ
 
-| Nguồn | Cách lấy | Ý nghĩa chính | Không bảo đảm |
+| Source | How obtained | Primary meaning | Does not guarantee |
 | --- | --- | --- | --- |
-| Artifact trong classes/JAR | `Files.readAllBytes(path)` hoặc `Class.getResourceAsStream(...)` | Bytes tồn tại ở nguồn classpath/resource | Đúng installed runtime bytes |
-| `classfileBuffer` | Callback `ClassFileTransformer.transform` | Bytes đầu vào của tầng transformer đó | Là original disk bytes nếu đã qua transformer trước |
-| JVM class definition đang chạy | Kiểm tra behavior/Reflection/JFR, hoặc thu bytes qua instrumentation callback theo chính sách | Hành vi và metadata runtime | Có public `Class#getClassFileBytes()` |
-| Definition thay thế | `ClassDefinition(c, replacementBytes)` | Bytes ứng dụng yêu cầu redefine | Mọi schema change được hỗ trợ |
-| Class-File API model | `ClassFile.of().parse(bytes)` Java 24+ | Parse binary classfile đã có thành model | Tự động đọc “current loaded class” không có input bytes |
+| Artifact in classes/JAR | `Files.readAllBytes(path)` or `Class.getResourceAsStream(...)` | Bytes stored in classpath/resource source | Exact installed runtime bytes |
+| `classfileBuffer` | `ClassFileTransformer.transform` callback | Input bytes entering that transformer layer | Original disk bytes if preceded by another transformer |
+| Active JVM class definition | Behavior checks / Reflection / JFR, or capturing bytes via instrumentation callbacks per policy | Runtime behavior and metadata | A public `Class#getClassFileBytes()` |
+| Replacement definition | `ClassDefinition(c, replacementBytes)` | Bytes application requests to redefine | Support for all schema changes |
+| Class-File API model | `ClassFile.of().parse(bytes)` Java 24+ | Parses an existing binary classfile into a model | Automatically reading the "current loaded class" without input bytes |
 
-**Kết luận:** Muốn đọc một classfile để debug, hãy nói rõ “đọc từ artifact”, “đọc callback bytes”, hay “xác minh runtime behavior”; đừng dùng ba cụm này thay nhau.
+**Bottom line:** When debugging classfiles, specify whether you are "reading from an artifact", "reading callback bytes", or "verifying runtime behavior"; never use those three phrases interchangeably.
 
-## 3. API hợp đồng: addTransformer, removeTransformer, retransformClasses, redefineClasses
+## 3. API contracts: `addTransformer`, `removeTransformer`, `retransformClasses`, `redefineClasses`
 
-### 3.1. Đăng ký transformer
+### 3.1. Registering a transformer
 
 ~~~java
-Instrumentation inst = /* do JVM cấp trong premain */;
+Instrumentation inst = /* provided by JVM in premain */;
 inst.addTransformer(transformer, true);
 ~~~
 
-Đây là **đoạn trích**, chưa có biến `inst`/`transformer`. Dòng thứ hai yêu cầu một **retransformation-capable transformer**. JVM phải trả `inst.isRetransformClassesSupported()==true`, nếu không `addTransformer(transformer,true)` ném `UnsupportedOperationException`.
+**Snippet**, assuming `inst`/`transformer` variables exist. The second line requests a **retransformation-capable transformer**. The JVM must return `inst.isRetransformClassesSupported() == true`; otherwise `addTransformer(transformer, true)` throws `UnsupportedOperationException`.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 inst.addTransformer(transformer);
 ~~~
 
-Đoạn trích. Overload một tham số tương đương `addTransformer(transformer,false)`. Transformer vẫn có thể thấy **future class loads** và **redefinitions**, nhưng callback của nó **không chạy lại** cho retransformation của class đã loaded. JVM có thể **tái áp output cũ** của transformer non-capable mà không gọi callback lại — chi tiết quan trọng khi nghĩ về rollback.
+Snippet. The one-parameter overload is equivalent to `addTransformer(transformer, false)`. The transformer can still observe **future class loads** and **redefinitions**, yet its callback **does not re-run** for retransformations of already-loaded classes. The JVM can **reapply prior output** of a non-capable transformer without re-invoking its callback — a crucial detail when planning rollback.
 
-### 3.2. removeTransformer trả về gì?
+### 3.2. What does `removeTransformer` return?
 
 ~~~java
 boolean removed = inst.removeTransformer(transformer);
 ~~~
 
-**`true`** nghĩa transformer instance có trong registry và lần registration phù hợp vừa được loại khỏi danh sách. **`false`** nghĩa không tìm thấy registration đang tồn tại; không đồng nghĩa “class đã hoàn tác”.
+**`true`** means the transformer instance was present in the registry and the matching registration was just removed. **`false`** means no active matching registration was found; it never means "the class was reverted".
 
-Theo Javadoc Java SE 26, mặc dù đã `removeTransformer`, callback từ class loading **đang diễn ra đồng thời** có thể vẫn tới. Transformer phải an toàn với late calls, không đóng tài nguyên quá sớm rồi gây lỗi trong callback.
+Per Java SE 26 Javadoc, even after `removeTransformer`, callbacks from **concurrently executing class loading** can still arrive. Transformers must tolerate late calls and avoid closing resources prematurely while callbacks may still run.
 
-Không đăng ký cùng một instance transformer nhiều lần: nếu làm vậy, `removeTransformer` chỉ gỡ **registration phù hợp gần nhất**, dễ tạo leak và khó hiểu ownership.
+Never register the same transformer instance multiple times: if you do, `removeTransformer` removes only the **most recent matching registration**, risking leaks and confusing ownership.
 
-### 3.3. Retransformation dựa trên định nghĩa nào?
+### 3.3. What definition does retransformation start from?
 
-`inst.retransformClasses(Target.class)` chạy lại pipeline theo nguyên tắc:
+`inst.retransformClasses(Target.class)` re-runs the pipeline by these rules:
 
-1. Bắt đầu từ **initial classfile bytes** của class definition (hoặc bytes gần nhất được đưa vào redefinition), có thể không **bit-for-bit** giống artifact ban đầu vì JVM có quyền điều chỉnh constant pool/order/attributes.
-2. Với transformers **không capable retransformation** vẫn nằm trong pipeline, output trước đây của chúng được **tái sử dụng**, không nhất thiết gọi callback.
-3. Với transformers **capable retransformation** còn đăng ký, JVM gọi callback để tạo output mới.
-4. JVM kiểm tra/verify và cài definition mới nếu không vi phạm giới hạn JVM TI.
+1. Starts from the **initial classfile bytes** of the class definition (or bytes from the most recent redefinition), which may not match the initial artifact **bit-for-bit** because the JVM may adjust the constant pool, ordering, or attributes.
+2. For **retransformation-incapable** transformers still registered, their prior outputs are **reused** without necessarily invoking callbacks.
+3. For **retransformation-capable** transformers still registered, the JVM invokes callbacks to produce new output.
+4. The JVM verifies and installs the new definition if it complies with JVM TI restrictions.
 
 ~~~java
 if (inst.isRetransformClassesSupported()
@@ -171,37 +171,37 @@ if (inst.isRetransformClassesSupported()
 }
 ~~~
 
-Đây là **đoạn trích**. Retransform có thể thất bại do class không modifiable hoặc bytecode không hợp lệ. **Không suy rằng retransform không có callback thì mọi thay đổi của mọi agent đã biến mất.** Nếu một non-retransform-capable transformer đã biến đổi class, output đó có thể được giữ lại theo contract.
+**Snippet**. Retransform can fail if the class is unmodifiable or bytecode is invalid. **Never assume that retransforming with no callback means every agent's edits vanished.** If a non-retransform-capable transformer altered the class, its output can be retained per contract.
 
-### 3.4. Redefinition: đưa bytes cụ thể
+### 3.4. Redefinition: supplying concrete bytes
 
 ~~~java
 inst.redefineClasses(
     new ClassDefinition(Target.class, originalClassfileBytes));
 ~~~
 
-Đây là **đoạn trích**, `originalClassfileBytes` đã được ứng dụng xác minh. `redefineClasses` cài một definition dựa trên bytes được cung cấp và vẫn chịu các transformers liên quan đến redefinition nếu còn được đăng ký. Để “hoàn tác” đáng tin cậy, cần nguồn original bytes đúng target/classloader/class version, quản lý các transformers khác, rồi **kiểm tra behavior** sau khi redefine.
+**Snippet**, where `originalClassfileBytes` has been verified by the application. `redefineClasses` installs a definition from the supplied bytes and remains subject to redefinition-participating transformers still registered. For reliable "undo", you need verified original bytes matching target/classloader/class version, control over active transformers, and **post-redefine behavioral checks**.
 
-### 3.5. Gỡ transformer khác hoàn tác class
+### 3.5. Removing a transformer differs from reverting a class
 
-| Thao tác | Thay registry transformers? | Có thể thay definition đã loaded? | Ý nghĩa |
+| Operation | Alters transformer registry? | Can alter loaded definition? | Meaning |
 | --- | --- | --- | --- |
-| `addTransformer(t,true)` | Có, thêm | Không trực tiếp cho class cũ | Chuẩn bị callback cho future events/retransforms |
-| `removeTransformer(t)` | Có, bỏ | **Không tự đổi** | Ngừng đăng ký callbacks mới |
-| `retransformClasses(c)` | Không | Có | Chạy lại pipeline theo quy tắc JVM |
-| `redefineClasses(def)` | Không | Có | Cung cấp definition bytes khác |
-| `Class.getResourceAsStream("X.class")` | Không | Không | Đọc resource nếu classloader cung cấp |
-| `ClassFile.of().parse(bytes)` | Không | Không | Phân tích bytes đã có |
+| `addTransformer(t, true)` | Yes, adds | Not directly on old classes | Prepares callback for future events/retransforms |
+| `removeTransformer(t)` | Yes, removes | **Does not auto-alter** | Stops registering for new callbacks |
+| `retransformClasses(c)` | No | Yes | Re-runs pipeline per JVM rules |
+| `redefineClasses(def)` | No | Yes | Supplies different definition bytes |
+| `Class.getResourceAsStream("X.class")` | No | No | Reads resource if classloader exposes it |
+| `ClassFile.of().parse(bytes)` | No | No | Inspects existing bytes |
 
-### 3.6. Không thể hoàn tác arbitrary class schema một cách tự do
+### 3.6. Arbitrary class schemas cannot be freely reverted
 
-JVM TI đặt giới hạn đối với retransform/redefine như thay superclass, field/method layout/signatures và một số class attributes. Một class `isModifiableClass(c)==true` **không có nghĩa** “mọi bytecode/schema change hợp lệ”. Demo chỉ đổi một **string literal cùng độ dài** trong constant pool, không thêm/xóa method/field, không sửa hierarchy.
+JVM TI restricts retransform/redefine edits such as superclass changes, field/method layouts/signatures, and certain class attributes. `isModifiableClass(c) == true` **does not mean** "every bytecode/schema edit is valid". The demo alters only an **equal-length string literal** in the constant pool, without adding/removing methods or fields or altering hierarchy.
 
-## 4. ClassFileTransformer: callback, thứ tự, lỗi và an toàn bytes
+## 4. `ClassFileTransformer`: callbacks, ordering, errors, and byte safety
 
-### 4.1. Hai dạng transform
+### 4.1. Two `transform` forms
 
-Interface `ClassFileTransformer` có overload năm tham số và overload có `Module` (từ Java 9). Trong Java 17, cả hai đều có default implementations; **không xem interface này là functional interface để viết lambda tùy tiện**.
+`ClassFileTransformer` has a five-parameter overload and a `Module`-aware overload (since Java 9). In Java 17, both have `default` implementations; **do not treat this interface as a functional interface for arbitrary lambdas**.
 
 ~~~java
 ClassFileTransformer transformer = new ClassFileTransformer() {
@@ -214,34 +214,34 @@ ClassFileTransformer transformer = new ClassFileTransformer() {
         if (!"com/example/Target".equals(internalName)) {
             return null;
         }
-        return input.clone(); // Copy hợp lệ, nhưng chưa sửa gì.
+        return input.clone(); // Valid copy, yet no modifications made.
     }
 };
 ~~~
 
-Đây là **đoạn trích**; cần import `java.lang.instrument.ClassFileTransformer` và `java.security.ProtectionDomain`. `internalName` dùng dấu `/` thay vì `.` với package paths. Callback không bao giờ phải tự ý đổi bytes của một class ngoài allowlist.
+**Snippet**; requires importing `java.lang.instrument.ClassFileTransformer` and `java.security.ProtectionDomain`. `internalName` uses `/` instead of `.` for package paths. A callback should never modify bytes of a class outside its allowlist.
 
-### 4.2. Callback exception không tự hủy class load
+### 4.2. Callback exceptions do not automatically abort class loading
 
-Theo Javadoc, nếu transformer ném exception ra ngoài, JVM vẫn gọi các transformers còn lại; về ảnh hưởng biến đổi, nó được xử lý như **trả `null`**. Vì vậy **không dùng throw trong transformer như rollback transaction**. Với dữ liệu malformed, `IllegalClassFormatException` giúp chẩn đoán/logging nhưng vẫn không thay cho một chính sách fail-closed ở cấp agent/application.
+Per Javadoc, if a transformer throws an uncaught exception, the JVM still calls remaining transformers; in terms of transformation effect, it is handled like **returning `null`**. Therefore **never use `throw` in a transformer as a transaction rollback**. For malformed input, `IllegalClassFormatException` aids diagnostics/logging yet does not replace a fail-closed policy at the agent/application level.
 
-Đối với một kiểm thử:
-- Kiểm tra callback thực sự được gọi qua bounded counter.
-- So input/output hashes/bytes trên đúng target.
-- Tách điều kiện “callback chạy” khỏi “definition installed” và “business behavior đúng”.
-- Dùng fixture class không có side effects rủi ro.
+In tests:
+- Confirm callbacks actually ran via a bounded counter.
+- Compare input/output hashes or bytes on the exact target.
+- Separate "callback ran" from "definition installed" and "business behavior is right".
+- Use fixture classes free of risky side effects.
 
-### 4.3. Thứ tự transformer có ảnh hưởng
+### 4.3. Transformer order matters
 
-Khi có nhiều transformers, output của cái trước là input của cái sau. Javadoc nêu nhóm ưu tiên gồm:
-1. Java transformers **retransformation-incapable**;
-2. native retransformation-incapable;
-3. Java transformers **retransformation-capable**;
-4. native retransformation-capable.
+With multiple transformers, the output of one is input to the next. Javadoc defines priority groups:
+1. **Retransformation-incapable** Java transformers;
+2. Retransformation-incapable native;
+3. **Retransformation-capable** Java transformers;
+4. Retransformation-capable native.
 
-Trong từng nhóm, các transformers chạy theo registration order. Khi tính undo, cần biết **những tầng nào còn active** và tầng non-capable nào được reapply tự động. Đừng chỉ nhìn một transformer do mình sở hữu rồi cho rằng pipeline hoàn toàn rỗng.
+Within each group, transformers run in registration order. When planning undo, account for **which layers remain active** and which non-capable layers the JVM reapplies automatically. Never inspect only your own transformer and assume the rest of the pipeline is empty.
 
-### 4.4. Không mutation input buffer
+### 4.4. Do not mutate the input buffer
 
 ~~~java
 byte[] result = input.clone();
@@ -249,20 +249,20 @@ System.arraycopy(replacement, 0, result, offset, replacement.length);
 return result;
 ~~~
 
-Đây là **đoạn trích**. Việc copy input bảo đảm transformer sau không nhìn một input đã bị sửa bất ngờ ngoài contract. Đối với production bytecode changes, cần parser/rewriter hiểu constant pool, stack maps và classfile version; không “find and replace string” tràn lan.
+**Snippet**. Cloning the input ensures downstream transformers never see input mutated unexpectedly outside contract. For production bytecode edits, use a parser/rewriter that understands the constant pool, stack maps, and classfile version rather than widespread "string find-and-replace".
 
-### 4.5. Gỡ transformer nhưng vẫn có callback trễ
+### 4.5. Late callbacks can still arrive after removing a transformer
 
-Mặc dù `removeTransformer(t)` trả true, một luồng khác có thể đã vào class definition/transform pipeline và gọi t sau đó. Khi t dùng logs/metrics/network resources, cấu trúc lifecycle phải an toàn với callback đang chạy:
-- đánh dấu stopping;
-- không thu hồi dữ liệu mà callback còn dùng;
-- giới hạn synchronization để tránh lock recursion trong class loading;
-- chờ hoặc dùng ref-count/coordination nếu cần;
-- không assume Java APIs có lệnh “join mọi transformer callbacks”.
+Even after `removeTransformer(t)` returns `true`, another thread may already have entered the class definition/transform pipeline and invoke `t` afterward. When `t` uses logs, metrics, or network resources, its lifecycle must stay safe for running callbacks:
+- mark state as stopping;
+- do not tear down data still used by active callbacks;
+- limit synchronization to avoid lock recursion during class loading;
+- wait or use ref-counting/coordination if needed;
+- do not assume Java APIs provide a "join all transformer callbacks" call.
 
-## 5. Class file có thể đọc như thế nào?
+## 5. How can class files be read?
 
-### 5.1. Đọc resource classfile trong Java 17+
+### 5.1. Reading classfile resources in Java 17+
 
 ~~~java
 try (InputStream stream =
@@ -271,57 +271,57 @@ try (InputStream stream =
         throw new IllegalStateException("Resource unavailable");
     }
     byte[] bytes = stream.readAllBytes();
-    // bytes của resource; KHÔNG tự nhận đây là installed definition.
+    // Resource bytes; DO NOT assume these are the installed definition.
 }
 ~~~
 
-**Đoạn trích**, cần imports `java.io.InputStream`. `/SampleTarget.class` là resource absolute trong context class classpath. Với class có package `com.example`, resource có thể là `/com/example/SampleTarget.class`. Relative name không có dấu / được resolve theo package của class đang gọi.
+**Snippet**, requiring `java.io.InputStream`. `/SampleTarget.class` is an absolute resource path on the context class's classpath. For a class in package `com.example`, the resource path would be `/com/example/SampleTarget.class`. Relative names without a leading `/` resolve relative to the calling class's package.
 
-**Không giả định resource luôn tồn tại:**
-- Custom class loader có thể tạo class từ bytes mà không expose `.class` resource;
-- Dynamically generated/hidden classes có thể không có resource URL;
-- Artifact đã bị thay/xóa sau khi class load;
-- JPMS/module encapsulation hoặc custom loader có thể ảnh hưởng resource lookup;
-- Multi-release JAR có thể chọn version-specific class entry;
-- Container/classpath overlay có thể có multiple resources;
-- Runtime transformations không buộc ghi ngược file `.class`.
+**Never assume a resource always exists:**
+- A custom class loader may define a class from bytes without exposing `.class` resources;
+- Dynamically generated/hidden classes may lack a resource URL;
+- An artifact may have been modified or deleted after class loading;
+- JPMS/module encapsulation or custom loaders can affect resource lookup;
+- A multi-release JAR can select a version-specific class entry;
+- Container/classpath overlays may hold multiple resources;
+- Runtime transformations never write back to the `.class` file.
 
-### 5.2. Đọc file bằng Path và Files
+### 5.2. Reading files via `Path` and `Files`
 
 ~~~java
 Path classFile = Path.of("classes", "SampleTarget.class");
 byte[] bytes = Files.readAllBytes(classFile);
 ~~~
 
-Đây là **đoạn trích**, cần imports `java.nio.file.Path`, `java.nio.file.Files`. Path này chỉ tồn tại theo build layout bạn biết. Với JAR, cần `JarFile`/`ZipFile` entries hoặc `JarURLConnection`/resource streams; không nối path của file JAR với `/SampleTarget.class` như thể nó là folder bình thường.
+**Snippet**, requiring `java.nio.file.Path` and `java.nio.file.Files`. This path exists only under your known build layout. For JARs, use `JarFile`/`ZipFile` entries or `JarURLConnection`/resource streams; never append `/SampleTarget.class` to a JAR filename as if it were an ordinary directory.
 
-### 5.3. Đọc đúng binary header
+### 5.3. Reading binary headers accurately
 
 ~~~text
 CA FE BA BE   00 00   00 3D   ...
 | magic     | minor | major=61 (Java 17 class file)
 ~~~
 
-Đây là định dạng minh họa. Major version của classfile compiled với `--release 17` là 61. Với các Java versions khác, version có thể khác. **Magic đúng chưa đủ để chứng minh classfile hợp lệ**; bạn còn phải parse constant pool, method/field tables, attributes và bytecode verifier constraints.
+Illustrative layout. The major version of a classfile compiled with `--release 17` is `61`. Other Java versions yield other major versions. **Valid magic alone does not prove a valid classfile**; you must also parse the constant pool, method/field tables, attributes, and bytecode verifier constraints.
 
-### 5.4. `javap` không đọc definition đang chạy
+### 5.4. `javap` does not inspect the running definition
 
 ~~~bash
 javap -v -p classes/SampleTarget.class
 javap -c -p SampleTarget
 ~~~
 
-Đây là lệnh minh họa. Tùy `javap` options/path, nó đọc **artifact** từ file/classpath; không tự kết nối JVM đang chạy rồi xuất “installed post-agent bytes”. Vì vậy `javap` có thể cho `ORIGINAL_VALUE` trong khi app trả `MODIFIED_VALUE`. Cả hai kết quả có thể đúng.
+Illustrative commands. Depending on `javap` options/paths, it reads the **artifact** from disk or classpath; it does not connect to a running JVM and dump "installed post-agent bytes". Thus `javap` can show `ORIGINAL_VALUE` while the app returns `MODIFIED_VALUE`. Both observations can be true simultaneously.
 
-### 5.5. Không có API chính thức để dump mọi installed class bytes từ Class
+### 5.5. No official API dumps installed class bytes from `Class`
 
-`Class<?>` có `getDeclaredMethods`, `getDeclaredFields`, `getClassLoader`, `getModule`, nhưng không công bố `getClassFileBytes`. `Instrumentation.getAllLoadedClasses()` cho danh sách Class objects, không cho bytes. Muốn giám sát classfile bytes khi load/retransform, dùng transformer với **scope rõ và nguồn dữ liệu có nguồn gốc**, hoặc tools/JVM diagnostics được hỗ trợ; không dùng reflection hack/internal unsupported APIs để trích bytecode.
+`Class<?>` exposes `getDeclaredMethods`, `getDeclaredFields`, `getClassLoader`, and `getModule`, yet exposes no `getClassFileBytes`. `Instrumentation.getAllLoadedClasses()` returns `Class` objects, not bytes. To inspect classfile bytes during load/retransform, use a transformer with **narrow scope and trusted provenance**, or supported JVM diagnostics; never use reflection hacks or unsupported internal APIs to extract bytecode.
 
-## 6. Java 24+ Class-File API: đọc class file bằng parser chính thức
+## 6. Java 24+ Class-File API: reading class files with the official parser
 
-`java.lang.classfile.ClassFile` và `ClassModel` là **standard Class-File API kể từ Java 24 (JEP 484)**. Nó tiếp tục có trong Java SE 26 và là lựa chọn hiện đại để parse/generate/transform classfile ở JDK 24+. Một parser thực có thể hiểu constant pool, method models và attributes thay vì chỉnh byte strings tùy tiện.
+`java.lang.classfile.ClassFile` and `ClassModel` form the **standard Class-File API since Java 24 (JEP 484)**. They remain available in Java SE 26 as the modern way to parse, generate, and transform classfiles on JDK 24+. A real parser understands the constant pool, method models, and attributes instead of editing raw byte strings haphazardly.
 
-### 6.1. Cách parse đơn giản
+### 6.1. Simple parsing example
 
 ~~~java
 import java.lang.classfile.ClassFile;
@@ -334,66 +334,66 @@ boolean found = model.methods().stream().anyMatch(
         method -> "value".equals(method.methodName().stringValue()));
 ~~~
 
-Đây là **đoạn trích**, `bytes` là một byte array đã được ứng dụng đọc, không phải current installed JVM bytes. `ClassModel` cung cấp model có **lazy parsing** ở nhiều thành phần: truy cập accessor sau `parse` vẫn có thể phát sinh `IllegalArgumentException` nếu classfile malformed; không coi parser đã hoàn thành toàn bộ deep validation khi chỉ đọc header.
+**Snippet**, where `bytes` is an array read by the application, not current installed JVM bytes. `ClassModel` uses **lazy parsing** across many components: accessing nested attributes after `parse` can still throw `IllegalArgumentException` if the classfile is malformed; never assume `parse` completed deep validation if you only read the header.
 
-### 6.2. Java 17/21 có dùng java.lang.classfile được không?
+### 6.2. Can Java 17/21 use `java.lang.classfile`?
 
-**Không.** API chính thức này từ Java 24. Ví dụ sau phải compile `--release 24` hoặc target mới hơn. Nếu library phải hỗ trợ Java 17/21, có thể:
-- Dùng tools `javap` để phân tích artifact thủ công;
-- Dùng classfile library như **ASM** phiên bản cập nhật hỗ trợ target classfile version, nếu project cho phép dependency;
-- Dùng logic chỉ đọc header/metadata đơn giản khi đủ yêu cầu, không tự viết transformer bytecode phức tạp.
+**No.** This official API starts in Java 24. The example below must compile with `--release 24` or newer. If a library must support Java 17/21, you can:
+- Use `javap` to analyze artifacts manually;
+- Use a maintained classfile library like **ASM** supporting the target classfile version, if dependencies permit;
+- Use simple header/metadata parsing when sufficient, without writing complex bytecode transformers by hand.
 
-Đừng import `java.lang.classfile` trong source `--release 17` rồi thêm JVM flag tùy tiện; đó là API không tồn tại trong Java 17.
+Never import `java.lang.classfile` in `--release 17` source and add arbitrary JVM flags; the API simply does not exist in Java 17.
 
-### 6.3. Class-File API không tự restore
+### 6.3. The Class-File API does not restore classes by itself
 
-Dù parser đọc thành công file, việc cài bytes vào JVM vẫn cần `Instrumentation`/JVM capabilities và class eligibility. `ClassFile.parse` là **phân tích bytes**, không phải lệnh `retransformClasses` hay rollback; parser không cung cấp phép màu để xóa modifications đang cài trong JVM.
+Even when the parser reads a file cleanly, installing bytes into the JVM still requires `Instrumentation`/JVM capabilities and class eligibility. `ClassFile.parse` **analyzes bytes** — it is neither `retransformClasses` nor rollback; the parser offers no magic to strip installed modifications from the JVM.
 
-## 7. Tư duy kiểm thử: ba lớp bằng chứng phải đi cùng nhau
+## 7. Testing mindset: three layers of evidence together
 
-Một bài test tốt cho instrumentation cần tách:
+A solid instrumentation test separates:
 
-**Lớp 1 — cấu hình và callback:**
-- Agent `premain` được gọi;
-- Manifest capabilities được JVM cấp;
-- `isModifiableClass(target)==true`;
-- Transformer của bạn thấy đúng class name/classloader;
-- Callback count như kỳ vọng, không vô tình transform classes khác.
+**Layer 1 — Configuration and callbacks:**
+- Agent `premain` ran;
+- Manifest capabilities granted by JVM;
+- `isModifiableClass(target) == true`;
+- Your transformer observed the right class name/classloader;
+- Callback counts match expectations without touching unrelated classes.
 
-**Lớp 2 — bytes/classfile:**
-- Original artifact có magic/version/class name đúng;
-- Transformer nhận input bytes đúng kỳ vọng;
-- Output bytes không làm hỏng classfile;
-- Original reference có nguồn gốc đáng tin (artifact hash/version/classloader);
-- Parser/verification không báo malformed;
-- Không đổi binary name/schema trừ khi JVM cho phép.
+**Layer 2 — Bytes/classfile:**
+- Original artifact has valid magic/version/class name;
+- Transformer received expected input bytes;
+- Output bytes do not corrupt the classfile;
+- Original reference comes from a trusted source (artifact hash/version/classloader);
+- Parser/verifier reports no malformation;
+- Binary name/schema unchanged unless permitted by the JVM.
 
-**Lớp 3 — runtime behavior và undo:**
-- Gọi method sau class load được transformed value;
-- Sau `removeTransformer`, method vẫn giữ definition đã đổi;
-- Khi deliberately `retransformClasses` trong controlled pipeline không còn transformer, method khôi phục baseline;
-- Khi `redefineClasses` bằng patched bytes, behavior đổi;
-- Khi `redefineClasses` bằng source bytes gốc, behavior khôi phục;
-- Resource artifact đọc lại vẫn unchanged;
-- Cleanup có kiểm soát, không biến đổi classes ngoài phạm vi.
+**Layer 3 — Runtime behavior and undo:**
+- Invoking the method after class load returns the transformed value;
+- After `removeTransformer`, the method keeps its modified definition;
+- Deliberately calling `retransformClasses` in a controlled pipeline with no remaining transformers restores baseline;
+- Calling `redefineClasses` with patched bytes alters behavior;
+- Calling `redefineClasses` with original source bytes restores behavior;
+- Re-reading the resource artifact still shows it unchanged;
+- Cleanup is controlled, affecting no out-of-scope classes.
 
-**Chỉ assert callback-count >0 là chưa đủ.** Transformer có thể trả `null`, class verifier từ chối output, transformation diễn ra ở classloader khác hoặc method đang gọi dùng active old frames.
+**Asserting `callback-count > 0` alone is never enough.** A transformer might return `null`, the verifier might reject output, transformation might hit a different classloader, or active calls might execute old frames.
 
-## 8. Java 17+ runnable: startup agent kiểm tra biến đổi và hoàn tác
+## 8. Runnable Java 17+: startup agent testing transform and undo
 
-Bài lab có ba file Java:
-- `LabAgent.java`: agent nhận Instrumentation trong `premain`, đăng ký transformer **retransformation-capable**, chỉ nhắm class `SampleTarget`.
-- `SampleTarget.java`: method trả string literal `ORIGINAL_VALUE`.
-- `TransformationLifecycleDemo.java`: assert từng giai đoạn, truy cập original resource, remove transformer, retransform, redefine và kiểm tra output.
+The lab uses three Java files:
+- `LabAgent.java`: agent receiving `Instrumentation` in `premain`, registering a **retransformation-capable** transformer targeting only `SampleTarget`.
+- `SampleTarget.java`: method returning string literal `ORIGINAL_VALUE`.
+- `TransformationLifecycleDemo.java`: asserts each stage, reads the original resource, removes the transformer, retransforms, redefines, and checks output.
 
-JAR agent được build với manifest:
+The agent JAR is built with manifest:
 - `Premain-Class: LabAgent`;
 - `Can-Retransform-Classes: true`;
 - `Can-Redefine-Classes: true`.
 
-Tất cả test code compile target Java 17 và dùng standard Java libraries.
+All test code targets Java 17 and uses only standard Java libraries.
 
-### 8.1. File SampleTarget.java
+### 8.1. `SampleTarget.java`
 
 ~~~java
 public final class SampleTarget {
@@ -403,11 +403,11 @@ public final class SampleTarget {
 }
 ~~~
 
-`SampleTarget` cố ý có method rất nhỏ, không có static side effects, không phụ thuộc DB hoặc network. Ta sẽ **chỉ** sửa chuỗi literal trong classfile do compiler tạo ra. Một string mới `MODIFIED_VALUE` có cùng số bytes ASCII với `ORIGINAL_VALUE`, nên trong fixture có thể đổi byte array mà không làm thay đổi kích thước constant-pool entry.
+`SampleTarget` intentionally keeps its method minimal, with no static side effects and no DB or network dependencies. We **only** replace the string literal in the compiler-emitted classfile. The replacement `MODIFIED_VALUE` has the exact same ASCII byte length as `ORIGINAL_VALUE`, so the fixture can swap bytes without changing the constant-pool entry's size.
 
-**Lưu ý:** Cách thay byte string này **chỉ an toàn trong lớp test được kiểm soát**, có assert đúng một chỗ xuất hiện, cùng byte length, class đã compile và runtime đã test. Không đưa nó vào production bytecode rewriter, vì arbitrary strings có thể nằm trong multiple constant-pool entries, modified UTF-8, attributes, debug metadata hoặc cấu trúc khác.
+**Note:** This byte-string replacement **is safe only in this controlled test class**, where we assert a single occurrence, equal byte length, known compiler output, and tested runtime. Never put this into a production bytecode rewriter, because arbitrary strings can sit across multiple constant-pool entries, modified UTF-8, attributes, debug metadata, or other structures.
 
-### 8.2. File LabAgent.java
+### 8.2. `LabAgent.java`
 
 ~~~java
 import java.lang.instrument.*;
@@ -480,11 +480,11 @@ public final class LabAgent {
 }
 ~~~
 
-**Đọc code:** `LabAgent.premain` chạy trước application main; nhận JVM capability rồi đăng ký transformer. Chỉ `SampleTarget` được patch; mọi class khác trả `null`. `inputAtLoad` là bản copy của callback bytes để so với original resource trong test. `AtomicInteger` đếm callback. `replaceLiteral` kiểm tra input/output ASCII equal length, copy array và require đúng một occurrence; nếu không đạt sẽ fail thay vì âm thầm sửa vùng bytes khác.
+**Code walkthrough:** `LabAgent.premain` runs before application `main`, checks JVM capabilities, and registers the transformer. Only `SampleTarget` is patched; all other classes return `null`. `inputAtLoad` stores a clone of the callback bytes to compare against the original resource in the test. `AtomicInteger` counts callbacks. `replaceLiteral` enforces equal ASCII length, clones the array, and requires exactly one occurrence — failing fast rather than silently touching other bytes.
 
-**Điểm cần ghi nhớ:** Transformer này không dùng bytecode API; nó là fixture để minh họa vòng đời, không phải mẫu thay String constants tổng quát. Trong production dùng parser/transformer library được bảo trì với target JDK/version.
+**Remember:** This transformer uses no bytecode API; it is a fixture illustrating lifecycle rather than a general String-constant replacement pattern. In production, use a maintained parser/transformer library matching your target JDK/version.
 
-### 8.3. File TransformationLifecycleDemo.java
+### 8.3. `TransformationLifecycleDemo.java`
 
 ~~~java
 import java.io.InputStream;
@@ -565,9 +565,9 @@ public final class TransformationLifecycleDemo {
 }
 ~~~
 
-**Đọc code:** `LabAgent.instrument()` chỉ trả Instrumentation khi agent đã startup. `SampleTarget.class` được load và transform khi app dùng class lần đầu. `readResource` đọc compiled class file từ classpath, không dump installed definition. Sau `detach()`, method vẫn cho transformed result. `retransformClasses` trong test này chạy sau khi transformer duy nhất đã được gỡ, nên quay lại baseline. Hai `redefineClasses` lần lượt dùng bytes đã patch và original bytes, rồi assertions xác minh hành vi hai chiều.
+**Code walkthrough:** `LabAgent.instrument()` returns `Instrumentation` only when the agent started properly. `SampleTarget.class` is loaded and transformed on first use by the app. `readResource` reads the compiled class file from classpath, not the installed definition. After `detach()`, the method still returns the transformed result. `retransformClasses` here runs after the sole transformer was removed, reverting to baseline. Two `redefineClasses` calls pass patched and original bytes sequentially, with assertions confirming bidirectional behavior.
 
-### 8.4. Manifest file agent.mf
+### 8.4. Manifest `agent.mf`
 
 ~~~text
 Manifest-Version: 1.0
@@ -576,11 +576,11 @@ Can-Retransform-Classes: true
 Can-Redefine-Classes: true
 ~~~
 
-**Giữ một dòng trống sau dòng cuối** khi lưu manifest. Nếu thiếu `Can-Retransform-Classes:true`, `addTransformer(transformer,true)`/`retransformClasses` có thể bị từ chối; nếu thiếu `Can-Redefine-Classes:true`, redefine có thể bị từ chối. JVM cũng phải thực sự hỗ trợ những capabilities đó. Không tự suy từ manifest rằng operation chắc chắn thành công.
+**Leave a trailing blank line** when saving the manifest. Without `Can-Retransform-Classes: true`, `addTransformer(transformer, true)`/`retransformClasses` can be rejected; without `Can-Redefine-Classes: true`, redefine can be rejected. The JVM must also actually support those capabilities. Never assume the manifest alone guarantees an operation will succeed.
 
-### 8.5. Compile, đóng JAR và chạy trên Java 17+
+### 8.5. Compile, package JAR, and run on Java 17+
 
-Tạo 3 source files và manifest trong cùng một thư mục. Lệnh bash/Linux/macOS:
+Place all 3 source files and the manifest in the same folder. Bash/Linux/macOS commands:
 
 ~~~bash
 mkdir -p classes
@@ -589,9 +589,9 @@ jar --create --file lab-agent.jar --manifest agent.mf -C classes LabAgent.class 
 java -javaagent:lab-agent.jar -cp classes TransformationLifecycleDemo
 ~~~
 
-Lưu ý có **`LabAgent$1.class`** vì anonymous `ClassFileTransformer` ở trong `LabAgent.java` sinh inner class file. Nếu chỉ đưa `LabAgent.class` vào JAR nhưng không đóng inner class, JVM có thể báo `NoClassDefFoundError` khi `premain` tạo transformer. Dấu nháy đơn trong lệnh bash bảo vệ `$1` không bị shell expansion.
+Note **`LabAgent$1.class`**, because the anonymous `ClassFileTransformer` in `LabAgent.java` compiles into a separate inner class file. Packaging only `LabAgent.class` without the inner class triggers `NoClassDefFoundError` when `premain` instantiates the transformer. Single quotes in bash protect `$1` from shell expansion.
 
-Với PowerShell:
+In PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path classes | Out-Null
@@ -600,9 +600,9 @@ jar --create --file lab-agent.jar --manifest agent.mf -C classes LabAgent.class 
 java "-javaagent:lab-agent.jar" -cp classes TransformationLifecycleDemo
 ~~~
 
-**Môi trường đã kiểm thử:** dùng OpenJDK 24 để compile với `--release 17`, tạo JAR và chạy. Không dùng attach API, không bật remote instrumentation, không sửa code ứng dụng thực tế.
+**Tested environment:** OpenJDK 24 used to compile with `--release 17`, package the JAR, and run. No attach API, no remote instrumentation enabled, no real application code modified.
 
-### 8.6. Stdout đã kiểm thử, chính xác
+### 8.6. Verified exact stdout
 
 ~~~text
 agent-started=true
@@ -623,36 +623,36 @@ resource-still-original=true
 tests=PASS
 ~~~
 
-### 8.7. Phân tích từng giai đoạn
+### 8.7. Stage-by-stage breakdown
 
-**Agent loaded:** `agent-started=true` nghĩa `premain` đã chạy và transformer đăng ký trước application main. Không có dòng này thường phải kiểm tra startup flags/manifest.
+**Agent loaded:** `agent-started=true` means `premain` ran and registered the transformer before application `main`. When absent, check startup flags and manifest.
 
-**Capabilities:** `retransform-supported=true`, `redefine-supported=true` và `target-modifiable=true` xác nhận cả agent-level operation support và class-level eligibility trong JVM test.
+**Capabilities:** `retransform-supported=true`, `redefine-supported=true`, and `target-modifiable=true` verify both agent-level operation support and class-level eligibility on the test JVM.
 
-**Input artifact:** `original-resource-magic=CAFEBABE` cho biết resource bắt đầu bằng classfile magic. `captured-input-equals-resource=true` chỉ khớp trong fixture có một simple classpath load và transformer đầu tiên. Với custom loader/multiple transformers, đừng mong chúng luôn trùng.
+**Input artifact:** `original-resource-magic=CAFEBABE` shows the resource starts with the classfile magic bytes. `captured-input-equals-resource=true` holds in this fixture with simple classpath loading and a single first transformer. With custom loaders or multiple transformers, never assume they always match byte-for-byte.
 
-**Load-time transformation:** `load-transform-count=1` và `initial-result=MODIFIED_VALUE` xác nhận callback thực sự sửa class được JVM load. Đây là behavior test, mạnh hơn việc chỉ đếm callback.
+**Load-time transformation:** `load-transform-count=1` and `initial-result=MODIFIED_VALUE` verify the callback actually altered the class loaded by the JVM. This behavioral check is far stronger than counting callbacks alone.
 
-**Removal:** `removed-transformer=true` nhưng `value-after-remove=MODIFIED_VALUE` chứng minh gỡ callback **không hoàn tác định nghĩa hiện hành**.
+**Removal:** `removed-transformer=true` alongside `value-after-remove=MODIFIED_VALUE` proves unregistering the callback **does not revert the active definition**.
 
-**Retransform:** `value-after-retransform=ORIGINAL_VALUE` chứng minh test đã khôi phục baseline **trong pipeline đơn giản không còn transformer**. Kết quả này không tự tổng quát hóa cho nhiều agents hoặc non-retransform-capable transforms.
+**Retransform:** `value-after-retransform=ORIGINAL_VALUE` proves the test restored baseline **within a simple pipeline with no remaining transformers**. That outcome does not automatically generalize to multi-agent setups or non-retransform-capable transforms.
 
-**Redefine:** `value-after-redefine-patched=MODIFIED_VALUE` và `value-after-redefine-original=ORIGINAL_VALUE` chứng minh có thể cài classfile bytes cụ thể theo thứ tự khi có capability và không đổi schema.
+**Redefine:** `value-after-redefine-patched=MODIFIED_VALUE` and `value-after-redefine-original=ORIGINAL_VALUE` prove specific classfile bytes can be installed sequentially when capable and schema-compatible.
 
-**Resource bytes:** `resource-still-original=true` chứng minh classpath artifact không bị cập nhật khi JVM thay definition trong memory. Điều này bác bỏ giả định “đọc .class thì thấy runtime bytecode hiện tại”.
+**Resource bytes:** `resource-still-original=true` proves the classpath artifact is never updated when the JVM replaces definitions in memory. This refutes the misconception that "reading `.class` shows current runtime bytecode".
 
-## 9. Java 24+ runnable: phân tích classfile bằng Class-File API
+## 9. Runnable Java 24+: inspecting a classfile via the Class-File API
 
-Chương trình độc lập này dùng package `java.lang.classfile`. Nó đọc **file `classes/SampleTarget.class`** do `javac --release 17` tạo ra, parse thành `ClassModel`, kiểm tra:
-- Internal class name là `SampleTarget`;
-- Major version là `61` (Java 17);
-- Method `value` tồn tại;
-- Source file có literal `ORIGINAL_VALUE`;
-- Input sai magic/thiếu bytes bị parser từ chối bằng `IllegalArgumentException`.
+This standalone program uses package `java.lang.classfile`. It reads **`classes/SampleTarget.class`** compiled with `javac --release 17`, parses it into a `ClassModel`, and verifies:
+- Internal class name is `SampleTarget`;
+- Major version is `61` (Java 17);
+- Method `value` exists;
+- The artifact file contains literal `ORIGINAL_VALUE`;
+- Input with wrong magic/truncated bytes is rejected with `IllegalArgumentException`.
 
-Chương trình không cần Java agent, không sửa file, không dùng `Instrumentation`. Nó giúp xác minh **readability/structure của original artifact**, chứ không chứng minh runtime behavior của transformed class.
+The program requires no Java agent, modifies no files, and does not use `Instrumentation`. It verifies **readability and structure of the original artifact**, rather than runtime behavior of a transformed class.
 
-### 9.1. File ClassFileInspectionDemo.java
+### 9.1. `ClassFileInspectionDemo.java`
 
 ~~~java
 import java.lang.classfile.ClassFile;
@@ -695,25 +695,25 @@ public final class ClassFileInspectionDemo {
 }
 ~~~
 
-### 9.2. Compile và chạy đúng target JDK
+### 9.2. Compile and run with the right target JDK
 
-Giữ `SampleTarget.class` đã build bằng `--release 17` ở mục 8. Chạy với **JDK 24+**:
+Keep `SampleTarget.class` built with `--release 17` from Section 8. Run with **JDK 24+**:
 
 ~~~bash
 javac -encoding UTF-8 --release 24 -d classes ClassFileInspectionDemo.java
 java -cp classes ClassFileInspectionDemo classes/SampleTarget.class
 ~~~
 
-PowerShell tương tự:
+PowerShell is similar:
 
 ~~~powershell
 javac -encoding UTF-8 --release 24 -d classes ClassFileInspectionDemo.java
 java -cp classes ClassFileInspectionDemo "classes/SampleTarget.class"
 ~~~
 
-Không compile bằng Java 17, vì `java.lang.classfile` là API chuẩn từ Java 24. Nếu chỉ có JDK 17, làm riêng mục 8 và dùng `javap` hoặc thư viện classfile parser được bảo trì.
+Do not compile with Java 17, because `java.lang.classfile` became a standard API in Java 24. If you only have JDK 17, run Section 8 alone and use `javap` or a maintained classfile parser library.
 
-### 9.3. Stdout chính xác trên OpenJDK 24
+### 9.3. Exact stdout on OpenJDK 24
 
 ~~~text
 classfile-name=SampleTarget
@@ -724,418 +724,418 @@ malformed-input-rejected=true
 tests=PASS
 ~~~
 
-### 9.4. Hạn chế của parsing
+### 9.4. Parsing limitations
 
-`ClassFile.of().parse(bytes)` hỗ trợ parse classfile, nhưng:
-- ClassModel có thể parse lazy; lỗi malformed ở phần sâu có thể xuất hiện khi truy cập accessor;
-- Parser không thay JVM verifier/linker;
-- Source literal search bằng chuyển raw bytes sang ISO_8859_1 trong demo chỉ là kiểm tra fixture ASCII, không phải kiểm tra mọi constant pool encoding;
-- File trên đĩa có thể là version khác với class đã được custom loader define;
-- Model từ file không tự cập nhật khi runtime JVM đang ở definition khác.
+`ClassFile.of().parse(bytes)` parses classfiles, yet:
+- `ClassModel` can parse lazily; deep malformation errors may only surface when invoking nested accessors;
+- The parser does not replace the JVM verifier or linker;
+- Searching the literal by decoding raw bytes as `ISO_8859_1` in the demo is purely an ASCII fixture check, not general constant-pool encoding inspection;
+- A file on disk may be a different version from a class defined by a custom loader;
+- A model parsed from disk does not automatically update when the live JVM runs a different definition.
 
-Một production diagnostic tool nên kiểm tra class version, name, method descriptors và cần tính provenance/sha256 của bytes; không suy behavior từ việc parser không ném exception.
+Production diagnostic tooling should check class version, name, method descriptors, provenance, and SHA-256 of bytes rather than inferring behavior merely because the parser threw no exception.
 
-## 10. Khi gỡ biến đổi, “restore” là một yêu cầu riêng
+## 10. When removing a transformation, "restore" is a separate requirement
 
-### 10.1. Vì sao removeTransformer không thể tự rollback?
+### 10.1. Why can't `removeTransformer` automatically roll back?
 
-JVM đã cài một definition có thể đã làm JIT compile, lưu metadata và đang có active stack frames. `removeTransformer` chỉ thao tác **danh sách các hooks** được gọi cho class definitions về sau; nó không yêu cầu JVM phát lại tất cả definitions đã transform. Vì vậy class behavior vẫn là modified khi method được gọi sau remove.
+Once the JVM installs a definition, it may already have JIT-compiled it, stored metadata, and entered active stack frames. `removeTransformer` touches only **the hook list** consulted for subsequent class definitions; it does not ask the JVM to replay all transformed definitions. Hence class behavior remains modified when methods are called after removal.
 
-### 10.2. Cơ chế restore bằng retransform trong pipeline được kiểm soát
+### 10.2. Restoring via `retransform` in a controlled pipeline
 
-Nếu:
-- Class được load từ original bytes đã biết;
-- Transformer của bạn được đăng ký `canRetransform=true` và là tầng duy nhất tác động tới target;
-- Bạn đã remove transformer đó;
-- Không có non-retransform-capable transformer khác để reapply changes;
-- Chưa redefine class bằng bytes mới khác baseline;
-- Agent/JVM hỗ trợ và target modifiable;
-- Bytecode baseline vẫn hợp lệ;
+If:
+- The class loaded from known original bytes;
+- Your transformer was registered with `canRetransform=true` and was the sole layer modifying the target;
+- You removed that transformer;
+- No other non-retransform-capable transformers remain to reapply changes;
+- The class was not subsequently redefined with bytes differing from baseline;
+- The agent/JVM supports it and the target is modifiable;
+- Baseline bytecode remains valid;
 
-thì `retransformClasses(Target.class)` có thể khôi phục behavior gốc. Demo chứng minh đúng trường hợp này.
+then `retransformClasses(Target.class)` can restore original behavior. The demo verifies this exact case.
 
-Nhưng khi có **các transformers khác** vẫn còn active hoặc output non-retransform-capable được JVM tái áp, retransform có thể **không** quay về artifact gốc. Không triển khai API “undo” theo tên method mà bỏ qua dependency này.
+However, when **other transformers** remain active or non-retransform-capable outputs are reapplied by the JVM, retransform may **fail to revert** to the original artifact. Never expose an `"undo"` API ignoring these dependencies.
 
-### 10.3. Restore bằng redefine với bytes gốc được xác minh
+### 10.3. Restoring via `redefine` with verified original bytes
 
-Một cách khác là `redefineClasses(new ClassDefinition(Target.class, originalBytes))` sau khi kiểm soát transformer registrations. Cần có original bytes đúng class **loader/version**. Không tự gán original bytes bằng file cùng tên tìm được trên classpath nếu có multi-release JAR, shaded classes, generated classes hay runtime definition khác.
+An alternative is `redefineClasses(new ClassDefinition(Target.class, originalBytes))` after managing transformer registrations. You must hold original bytes matching the exact **class loader/version**. Never blindly assume original bytes come from a same-named file on the classpath when multi-release JARs, shaded classes, generated classes, or distinct runtime definitions exist.
 
-### 10.4. Active stack frames và state
+### 10.4. Active stack frames and state
 
-Theo Javadoc, các active stack frames của methods được retransform/redefine có thể tiếp tục dùng **old bytecodes** cho đến khi kết thúc; method invocations mới sẽ thấy definition mới. JVM không tự:
-- chạy lại class initializer;
+Per Javadoc, active stack frames of retransformed/redefined methods can continue running **old bytecodes** until they return; new invocations see the updated definition. The JVM does not automatically:
+- re-run class initializers;
 - reset static fields;
-- sửa state của existing objects;
-- rollback external side effects;
-- khôi phục database transactions.
+- fix state on existing objects;
+- roll back external side effects;
+- revert database transactions.
 
-Vì vậy ngay cả khi `value()` trong demo trở lại `ORIGINAL_VALUE`, điều đó **không phải rollback toàn bộ ứng dụng**. Rollback production cần canary, business validation, safe deployment và khả năng restart nếu không đủ tin cậy.
+Thus even after `value()` returns to `ORIGINAL_VALUE` in the demo, that **is not a full application rollback**. Production rollback requires canaries, business validation, safe deployment, and restart capability if full consistency cannot be guaranteed.
 
-### 10.5. Nên lưu những gì để rollback?
+### 10.5. What should be retained for rollback?
 
-Một agent quản lý nhiều classes có thể cần lưu **có giới hạn**:
-- Class identity gồm binary name + defining loader identity + module + process;
+An agent managing multiple classes may need to store **bounded** metadata:
+- Class identity: binary name + defining loader identity + module + process;
 - Artifact build ID, SHA-256, classfile major version;
-- Original definition bytes được thu thập theo nguồn đáng tin;
-- Transformer pipeline/registration phiên bản;
-- Có bao nhiêu classes được instrument thành công, thất bại, skipped;
-- Operation/capabilities và thời điểm;
-- Quy trình xác minh runtime sau restore.
+- Original definition bytes captured from a trusted source;
+- Transformer pipeline/registration versions;
+- Counts of classes instrumented, failed, and skipped;
+- Operations/capabilities and timestamps;
+- Runtime verification checks post-restore.
 
-**Không lưu toàn bộ application classes vô hạn** trong heap hay ghi ra files công khai; bytes có thể chứa secrets/implementation details. Có memory budgets/retention/encryption/access control rõ ràng.
+**Never retain all application classes unboundedly** in heap or dump them to world-readable files; bytes can expose secrets or implementation details. Enforce memory budgets, retention limits, encryption, and access controls.
 
-## 11. Kịch bản test matrix cho agent
+## 11. Test matrix scenarios for an agent
 
-| Kịch bản | Bằng chứng kỳ vọng | Cách tránh false positive |
+| Scenario | Expected evidence | How to avoid false positives |
 | --- | --- | --- |
-| Agent premain chạy | `agent-started=true` | Không suy từ JAR tồn tại |
-| Manifest không có retransform capability | `isRetransformClassesSupported()==false` hoặc startup policy phù hợp | Không gọi `addTransformer(t,true)` mù |
-| Target class modifiable | `isModifiableClass(target)==true` | Không suy từ retransform capability |
-| Transformer đúng target | Class internal name, loader, callback count | Không transform toàn JVM |
-| Transformer trả null | Behavior nguyên gốc | Không kết luận có patch |
-| Transformer trả bytes đã copy | Class verifier chấp nhận; method behavior đã đổi | Không mutate input |
-| Other class load | Không bị patch | Allowlist filter |
-| Mismatched literal occurrence | Fail fixture, không âm thầm đổi | Require exactly one match |
-| Original resource available | Magic/major/name/sha256 | Phân biệt resource vs installed |
-| Resource missing | Diagnostic rõ `null` | Không crash silent |
-| Remove registered transformer | Returns true | Không nói runtime restored |
-| Remove lần hai | Trả false khi không còn registration | Không dùng như dấu hiệu undo |
-| Call method sau remove | Vẫn modified trong fixture | Behavioral assert |
-| Retransform sau remove | Baseline restored chỉ ở controlled setup | Biết remaining transforms |
-| Redefine bytes patched | Method returns patched value | Capabilities, modifiable, schema |
+| Agent `premain` runs | `agent-started=true` | Do not infer from JAR existence |
+| Manifest lacks retransform capability | `isRetransformClassesSupported() == false` or matching startup policy | Never call `addTransformer(t, true)` blindly |
+| Target class modifiable | `isModifiableClass(target) == true` | Do not infer from retransform capability |
+| Transformer matches target | Internal class name, loader, callback count | Do not transform entire JVM |
+| Transformer returns `null` | Original behavior intact | Do not claim patch applied |
+| Transformer returns copied bytes | Class verifier accepts; method behavior changed | Never mutate input |
+| Other class loads | Unpatched | Allowlist filter |
+| Mismatched literal count | Fixture fails rather than silently editing | Require exactly one match |
+| Original resource available | Magic/major/name/SHA-256 | Distinguish resource vs. installed |
+| Resource missing | Clear `null` diagnostic | Never crash silently |
+| Remove registered transformer | Returns `true` | Do not claim runtime restored |
+| Second removal | Returns `false` when registration gone | Do not treat as undo signal |
+| Call method after remove | Remains modified in fixture | Behavioral assertion |
+| Retransform after remove | Baseline restored only in controlled setup | Account for remaining transforms |
+| Redefine patched bytes | Method returns patched value | Capabilities, modifiable, schema |
 | Redefine original bytes | Method returns baseline | Verified provenance |
-| Redefine unsupported schema | Fail rõ, không báo success | Test isolated process |
-| Non-capable transform reapply | Có thể giữ transformed output | Thử pipeline nhiều tầng |
-| Concurrent class loading/remove | Late callbacks có thể xảy ra | Defensive transformer lifecycle |
-| Classfile parser Java 24+ | Class name/version/methods hợp lệ | Không compile --release17 |
-| Invalid classfile header | Parser rejects | Không chỉ kiểm tra magic |
-| Incorrect classfile version | Báo unsupported/mismatch | Verify target JDK |
-| Multi-release JAR | Đọc đúng version-selected resource | Test runtime JDK matrix |
+| Redefine unsupported schema | Fails cleanly without reporting success | Isolated test process |
+| Non-capable transform reapplied | May retain transformed output | Test multi-layer pipeline |
+| Concurrent class loading/remove | Late callbacks may arrive | Defensive transformer lifecycle |
+| Java 24+ classfile parser | Class name/version/methods valid | Do not compile with `--release 17` |
+| Invalid classfile header | Parser rejects | Do not check magic bytes alone |
+| Wrong classfile version | Reports unsupported/mismatch | Verify target JDK |
+| Multi-release JAR | Reads runtime-selected versioned resource | Test runtime JDK matrix |
 | Custom classloader | Resource may be missing/different | Test actual loader paths |
-| Hidden class/dynamic generated | Không giả định có .class resource | Use provenance/callback |
-| Class loader duplication | Hai runtime classes cùng name khác loader | Correlate identity |
-| Active method frame during patch | Old frame may continue old bytes | New invocations tests |
+| Hidden/dynamically generated class | Do not assume `.class` resource exists | Use provenance/callbacks |
+| Class loader duplication | Two runtime classes sharing name, different loaders | Correlate identity |
+| Active method frame during patch | Old frame may continue old bytes | Test new invocations |
 | Static field state after redefine | Not reset | Separate state migration |
-| JDK 17/21/24/26 | Verify APIs/examples per target | Explicit --release values |
-| Security | No arbitrary bytecode upload endpoint | Trust, authentication, audit |
-| Performance | Callback overhead bounded | Run benchmark/canary |
-| No agent loaded | Fail with clear guidance | Không use null Instrumentation |
-| Startup failure | Root cause visible | Don't swallow errors |
-| Cleanup | Transformer deregistered, resources released | Finally/owner handles |
+| JDK 17/21/24/26 | Verify APIs/examples per target | Explicit `--release` values |
+| Security | No arbitrary bytecode upload endpoint | Trust, auth, audit |
+| Performance | Bounded callback overhead | Benchmark/canary |
+| No agent loaded | Fails with clear guidance | Never dereference null `Instrumentation` |
+| Startup failure | Root cause visible | Never swallow errors |
+| Cleanup | Transformer unregistered, resources released | `finally`/owner handles |
 
-### 11.1. Một test tốt phải verify behavior, không chỉ callback
+### 11.1. A good test verifies behavior, not callbacks alone
 
-Ví dụ callback count = 1 không chứng minh output transformed bytes được verifier cài. Nếu method vẫn trả original value, nguyên nhân có thể là transformer trả null, filter sai, class đã load trước, compiled constant inlined ở caller, hoặc multi-agent interaction. Demo kiểm tra cả callback count và `SampleTarget.value()` để tăng độ tin cậy.
+For example, `callback count = 1` does not prove transformed bytes passed verification and were installed. If the method still returns the original value, the cause could be returning `null`, a wrong filter, the class loading earlier, caller constant inlining, or multi-agent interference. The demo asserts both callback count and `SampleTarget.value()` for higher confidence.
 
-### 11.2. Tránh constant inlining sai ngữ cảnh
+### 11.2. Avoid out-of-context constant inlining
 
-Nếu bạn muốn kiểm thử constant biến đổi, nên sửa một **method body** hoặc read runtime method return như fixture. Đừng viết test kiểu `public static final String MESSAGE = "ORIGINAL_VALUE"` rồi gọi `Caller.MESSAGE`: `javac` có thể inline compile-time constant vào caller, khiến bạn tưởng redefinition thất bại dù target class đã đổi. Demo gọi `SampleTarget.value()`, không đọc public static final String từ caller.
+When testing constant transformation, edit a **method body** or read a runtime method return as in our fixture. Never test with `public static final String MESSAGE = "ORIGINAL_VALUE"` read via `Caller.MESSAGE`: `javac` can inline compile-time constants into the caller, misleading you into thinking redefinition failed even though the target class changed. The demo invokes `SampleTarget.value()`, not a `public static final String` field.
 
-### 11.3. Chạy một JVM mới cho mỗi kịch bản quan trọng
+### 11.3. Launch a fresh JVM for each critical scenario
 
-Class loading state và transformer registrations ảnh hưởng test. Những trường hợp negative như corrupt bytes, unsupported schema, duplicate transformer registration, dynamic loading restrictions nên chạy **process test riêng có timeout**, không trộn vào app production hay build process có shared static state. Sau mỗi test kiểm tra exit status, stdout/stderr, file outputs và cleanup.
+Class-loading state and transformer registrations pollute subsequent tests. Negative cases — corrupt bytes, unsupported schemas, duplicate registrations, dynamic loading limits — should run in **separate test processes with timeouts**, never mixed into production apps or shared static build processes. Verify exit code, stdout/stderr, file outputs, and cleanup after every run.
 
-## 12. Class file validity và những lỗi thường gặp
+## 12. Class file validity and common failures
 
-### 12.1. ClassFormatError
+### 12.1. `ClassFormatError`
 
-Nếu transformed bytes không phải classfile hợp lệ, JVM có thể ném `ClassFormatError`. Không biến lỗi này thành một log warning nhẹ rồi coi class đã được instrument. Xác minh:
+If transformed bytes are not a valid classfile, the JVM can throw `ClassFormatError`. Never downgrade this into a mild log warning and pretend the class was instrumented. Verify:
 - Header/magic/version;
-- Constant pool indices, modified UTF-8 entries;
+- Constant pool indices and modified UTF-8 entries;
 - Method code/stack map frames;
 - Name/loader/module compatibility;
-- Binary class name trùng target;
+- Binary class name matching target;
 - Code length/limits;
-- Không vi phạm structural redefinition limits.
+- No violations of structural redefinition limits.
 
-### 12.2. UnmodifiableClassException và unsupported operations
+### 12.2. `UnmodifiableClassException` and unsupported operations
 
-`isModifiableClass(Target.class)==true` không bảo đảm mọi operation. `retransformClasses` và `redefineClasses` còn phụ thuộc optional JVM/agent capabilities. Nếu class unsupported, `UnmodifiableClassException`; nếu operation/structural change unsupported, `UnsupportedOperationException`. Dùng documented capability checks và policy trước, nhưng vẫn handle exceptions khi thực hiện.
+`isModifiableClass(Target.class) == true` does not guarantee every operation succeeds. `retransformClasses` and `redefineClasses` also depend on optional JVM/agent capabilities. If a class is unsupported, `UnmodifiableClassException`; if an operation or structural change is unsupported, `UnsupportedOperationException`. Check documented capabilities and policies first, yet still handle exceptions at execution time.
 
-### 12.3. UnsupportedClassVersionError
+### 12.3. `UnsupportedClassVersionError`
 
-Classfile có major version cao hơn JVM có thể xử lý sẽ không load. Khi test Java 17+, compile `--release 17` cho test baseline để chạy trên JDK17; chỉ file `ClassFileInspectionDemo` cần `--release 24`. Không “nâng major version” bằng cách sửa hai bytes trong header mà không compile target semantics.
+A classfile whose major version exceeds what the JVM supports fails to load. For Java 17+ compatibility tests, compile baselines with `--release 17` so they run on JDK 17; only `ClassFileInspectionDemo` needs `--release 24`. Never "bump the major version" by overwriting two header bytes without compiling target semantics.
 
-### 12.4. NoClassDefFoundError và classpath/JAR packaging
+### 12.4. `NoClassDefFoundError` and classpath/JAR packaging
 
-JAR agent thiếu anonymous transformer `LabAgent$1.class` có thể khiến `premain` thất bại. Khi root cause là packaging, không suy do `isModifiableClass` hay JVM forbids instrumentation. Dùng `jar --list --file lab-agent.jar` để xem entries.
+An agent JAR missing the anonymous transformer `LabAgent$1.class` can break `premain`. When packaging is the root cause, do not blame `isModifiableClass` or claim the JVM forbids instrumentation. Use `jar --list --file lab-agent.jar` to inspect entries.
 
-### 12.5. Classfile resource đọc thất bại
+### 12.5. Classfile resource read failures
 
-`getResourceAsStream` có thể trả null; `Files.readAllBytes` có thể ném IOException; jar entry có thể thay đổi. Khi không đọc được artifact, báo rõ **resource unavailable**, source path, loader/module context đã được phép log, và skip chức năng đọc nếu optional. Không làm giả bytes từ `new byte[0]` rồi tiếp tục parse/redefine.
+`getResourceAsStream` can return `null`; `Files.readAllBytes` can throw `IOException`; JAR entries can change. When an artifact cannot be read, report **resource unavailable**, the source path, and permitted loader/module context, and skip optional inspection. Never fabricate bytes from `new byte[0]` and feed them into parsing or redefinition.
 
-### 12.6. Multi-release JAR / wrong classloader
+### 12.6. Multi-release JARs / wrong classloader
 
-Với JAR có `META-INF/versions/XX/...`, runtime có thể nạp version-specific entry. Một tool trực tiếp đọc root entry có thể không trùng runtime definition. Hai custom classloaders cũng có thể define cùng binary class name nhưng khác bytecode. Luôn correlate **Class identity** và **actual resource selection**.
+In a JAR containing `META-INF/versions/XX/...`, the runtime may load a version-specific entry. Reading the root entry directly may mismatch the runtime definition. Two custom classloaders can also define the same binary class name with different bytecode. Always correlate **`Class` identity** with **actual resource selection**.
 
-### 12.7. Hidden classes và dynamically generated classes
+### 12.7. Hidden classes and dynamically generated classes
 
-Một hidden class/implementation generated on the fly có thể không có stable `.class` resource. `Class.getResourceAsStream` không tạo ra source artifact từ không khí. Instrumentation API có constraints riêng với hidden classes; dùng Java-supported diagnostics và instrumentation points phù hợp thay vì cố extract bytecode bằng unsupported internals.
+A hidden class or on-the-fly generated implementation may have no stable `.class` resource. `Class.getResourceAsStream` does not conjure source artifacts out of thin air. The Instrumentation API imposes specific restrictions on hidden classes; use Java-supported diagnostics and appropriate instrumentation hooks instead of extracting bytecode via unsupported internals.
 
-### 12.8. Transformer exception không dừng toàn bộ pipeline
+### 12.8. Transformer exceptions do not halt the entire pipeline
 
-Một transformer ném `IllegalClassFormatException` không bảo đảm process class load bị abort; theo contract, exception từ transformer được xử lý như null transform về mặt pipeline, các transformers sau vẫn chạy. Với agent bắt buộc, cần thiết kế **explicit health/fail policy** tại điểm có thể quan sát kết quả, thay vì trông chờ throw trong transform là fail-closed.
+A transformer throwing `IllegalClassFormatException` does not guarantee class loading aborts; per contract, a transformer exception behaves like returning `null` for that step while downstream transformers keep running. For mandatory agents, design an **explicit health/fail policy** where outcomes are observed rather than assuming `throw` inside `transform` is fail-closed.
 
-## 13. Operational safety: quản lý agent, bytecode, logging và shutdown
+## 13. Operational safety: managing agents, bytecode, logging, and shutdown
 
-### 13.1. Chỉ instrument classes được phép
+### 13.1. Instrument only authorized classes
 
-Một agent có quyền rộng. Không nên dùng vòng lặp `getAllLoadedClasses()` để retransform mọi class. Lọc theo namespace, classloader/module, version, và tránh các classes của JVM hoặc chính agent vì recursive classloading/verification/synchronization risks.
+Agents possess broad privileges. Never loop over `getAllLoadedClasses()` to retransform every class. Filter by namespace, classloader/module, and version, and avoid JVM core classes or the agent's own classes due to recursive classloading, verification, and synchronization hazards.
 
-### 13.2. Không gắn remote arbitrary transformer endpoint
+### 13.2. Never expose a remote arbitrary-transformer endpoint
 
-Không cho client upload arbitrary .class/JAR và gọi `redefineClasses` trên process production. Bytecode là executable code; đây là bề mặt rủi ro cao. Nếu cần quản lý agents từ xa, dùng signed/trusted artifacts, authenticated admin workflow, authorization, audit, provenance và rollback plan.
+Never allow clients to upload arbitrary `.class`/JAR files and invoke `redefineClasses` on a production process. Bytecode is executable code and poses a severe attack surface. If remote agent management is required, enforce signed/trusted artifacts, authenticated admin workflows, authorization, auditing, provenance, and a rollback plan.
 
-### 13.3. Không dump bytecode thô vào logs
+### 13.3. Never dump raw bytecode into logs
 
-Classfile bytes có thể chứa source strings, business logic, internal endpoints hoặc một số dữ liệu nhạy cảm. Logs mặc định nên chứa **hash, major version, class identity, counts, reason code** thay vì toàn bộ byte arrays. Lưu snapshot original bytes nếu thực sự cần rollback, với encryption/retention/quota.
+Classfile bytes can contain source strings, business logic, internal endpoints, or sensitive literals. Default logs should record **hashes, major version, class identity, counts, and reason codes** rather than full byte arrays. Store original-byte snapshots only if genuinely required for rollback, protected by encryption, retention limits, and quotas.
 
-### 13.4. Performance của transformer
+### 13.4. Transformer performance
 
-Transformers có thể được gọi trong critical path của class loading. Tránh:
-- network I/O trong callback;
-- load classes mới dễ tạo recursion;
-- locks phức tạp;
-- regex scans trên mọi class;
-- cấp phát hàng trăm MB cho mỗi class;
-- serializing full bytecode vào telemetry;
-- synchronous remote config fetch.
+Transformers run on the critical path of class loading. Avoid:
+- network I/O inside callbacks;
+- loading new classes that risk recursion;
+- complex locks;
+- regex scans across every class;
+- allocating hundreds of MB per class;
+- serializing full bytecode into telemetry;
+- synchronous remote config fetches.
 
-Dùng fast allowlist filter (class internal name) trước khi parse/transform. Bài test chỉ patch `SampleTarget`; mỗi class khác trả null.
+Apply a fast allowlist filter (internal class name) before parsing/transforming. The test patches only `SampleTarget` and returns `null` for everything else.
 
-### 13.5. Startup -javaagent vs dynamic attach
+### 13.5. Startup `-javaagent` vs. dynamic attach
 
-Bài dùng **startup `-javaagent`**, được Java platform hỗ trợ rõ ràng. Dynamic agent loading có policy giới hạn hơn trên JDK hiện đại nhằm bảo vệ JVM integrity (JEP 451/JDK21 trở đi). Đừng thiết kế một bài test chỉ chạy nếu attach tự do được bật; khi cần attach, phải được admin cho phép và kiểm tra JDK/version.
+This lesson uses **startup `-javaagent`**, which is cleanly supported by the Java platform. Dynamic agent loading faces stricter policies on modern JDKs to protect JVM integrity (JEP 451 / JDK 21 onward). Never design tests that succeed only when unrestricted attach is enabled; when attach is needed, obtain admin authorization and check JDK/version behavior.
 
-### 13.6. Rollback và redeploy
+### 13.6. Rollback and redeployment
 
-Nếu transformer gây lỗi production:
-- Disable/rollback agent artifact tại deployment control plane;
-- Đừng chỉ gọi `removeTransformer` rồi giả định code đã khôi phục;
-- Dùng controlled retransform/redefine **khi biết chắc** source bytes/pipeline/VM support;
-- Nếu không thể khôi phục an toàn, **restart JVM với agent version đúng** có thể là giải pháp đơn giản và tin cậy hơn;
-- Xác minh business behavior, health, latency và error rate sau rollback.
+When a transformer causes a production incident:
+- Disable/roll back the agent artifact in your deployment control plane;
+- Never call `removeTransformer` alone and assume code has reverted;
+- Use controlled retransform/redefine **only when certain** of source bytes, pipeline, and VM support;
+- When safe recovery cannot be guaranteed, **restarting the JVM with the clean agent version** is often simpler and more reliable;
+- Verify business behavior, health, latency, and error rates after rollback.
 
-## 14. Bảng troubleshooting
+## 14. Troubleshooting table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh/khắc phục |
+| Symptom | Possible cause | Verification / fix |
 | --- | --- | --- |
-| Không có agent-started | Manifest/Premain-Class/-javaagent sai | Kiểm tra command, JAR manifest và stderr |
-| `ClassFileTransformer` không được gọi | Target đã load trước khi đăng ký; filter sai | Kiểm tra startup registration và internal class name |
-| Callback đếm 1, behavior không đổi | Transformer trả null/bytes không được cài/inlining | Test method return + verify |
-| `isModifiableClass==true` nhưng retransform failed | Agent thiếu capability/bytecode invalid | Check `isRetransformClassesSupported` và exception |
-| `addTransformer(t,true)` failed | Missing Can-Retransform-Classes + JVM support | Dùng đúng manifest, test target JVM |
-| `removeTransformer` returned true nhưng value vẫn changed | **Đúng contract**: chỉ deregister | Nếu cần restore, retransform/redefine có kế hoạch |
-| `removeTransformer` returned false | Instance không registered / đã remove | Kiểm tra ownership, không tự ghi đè |
-| Transformer vẫn nhận callback sau remove | Concurrency/in-flight definition | Defensive lifecycle, quiescence |
-| Retransform không restore original | Non-capable previous transforms re-applied hoặc definition đã redefine | Xem pipeline và last redefinition provenance |
-| Redefine original bytes không khôi phục | Wrong artifact/classloader hoặc transformer active | Verify exact bytes/class identity, disable conflicting transformers |
-| `getResourceAsStream` null | No resource exposed/custom loader/generated class | Dùng known artifact path/callback provenance |
-| Resource chứa ORIGINAL còn runtime MODIFIED | **Bình thường**: artifact khác installed definition | Test behavior, không nhầm nguồn |
-| `ClassFile` import không compile trên JDK17 | Class-File API since Java24 | Use JDK24+ hoặc parser library cho 17 |
-| Parser accepted basic header nhưng deeper traversal fails | Lazy parsing / malformed classfile | Walk relevant structures, handle IllegalArgumentException |
-| Major version không phải 61 | Không compile `--release 17`/file khác | Check build target, artifact version |
-| `ClassFormatError` khi transform | Bad constant pool/bytecodes/stack maps | Dùng valid parser/rewriter và isolated tests |
-| `UnsupportedClassVersionError` | Classfile mới hơn runtime | Compile correct --release |
-| `NoClassDefFoundError LabAgent$1` | Thiếu inner class trong agent JAR | Package compiled nested classes |
-| `UnmodifiableClassException` | Class không eligible | Check target via isModifiableClass |
-| Agent gây JVM slowdown | Transformer heavy/all classes | Allowlist, benchmark, lower overhead |
-| Conflicts với agent thứ hai | Transformer order/definitions khác nhau | Integration tests, scope và version control |
-| Active stack vẫn behavior cũ | Old frames continue old bytecodes | Test new invocations và business lifecycle |
-| Static counter không reset sau redefine | Static state preserved | Tách state reset/migration khỏi class redefinition |
-| Logging bytecode chứa secrets | Overcollection | Log hashes/provenance thay raw bytes |
+| Missing `agent-started` | Wrong manifest/`Premain-Class`/`-javaagent` | Check command line, JAR manifest, and stderr |
+| `ClassFileTransformer` not called | Target loaded before registration; wrong filter | Verify startup registration and internal class name |
+| Callback count 1, behavior unchanged | Transformer returned `null`/bytes rejected/inlining | Test method return + verify |
+| `isModifiableClass == true` yet retransform failed | Agent lacks capability / invalid bytecode | Check `isRetransformClassesSupported` and exception |
+| `addTransformer(t, true)` failed | Missing `Can-Retransform-Classes` + JVM support | Fix manifest; test target JVM |
+| `removeTransformer` returned `true` yet value stays changed | **Expected per contract**: unregisters only | Plan controlled retransform/redefine if restore needed |
+| `removeTransformer` returned `false` | Instance not registered / already removed | Check ownership; avoid overwriting reference |
+| Transformer receives callbacks after `remove` | Concurrency / in-flight definition | Defensive lifecycle and quiescence |
+| Retransform fails to restore original | Non-capable prior transforms reapplied or class was redefined | Inspect pipeline and latest redefinition provenance |
+| Redefine with original bytes fails to restore | Wrong artifact/classloader or active transformer | Verify exact bytes/class identity; disable conflicting transformers |
+| `getResourceAsStream` returns `null` | No resource exposed / custom loader / generated class | Use known artifact path / callback provenance |
+| Resource shows `ORIGINAL` while runtime returns `MODIFIED` | **Normal**: artifact differs from installed definition | Test behavior; do not confuse sources |
+| `ClassFile` import fails to compile on JDK 17 | Class-File API starts in Java 24 | Use JDK 24+ or a parser library for Java 17 |
+| Parser accepted header yet deeper traversal fails | Lazy parsing / malformed classfile | Traverse relevant structures; handle `IllegalArgumentException` |
+| Major version is not 61 | Not compiled with `--release 17` / wrong file | Check build target and artifact version |
+| `ClassFormatError` on transform | Bad constant pool/bytecodes/stack maps | Use valid parser/rewriter and isolated tests |
+| `UnsupportedClassVersionError` | Classfile newer than runtime | Compile with matching `--release` |
+| `NoClassDefFoundError LabAgent$1` | Missing inner class in agent JAR | Package compiled nested classes |
+| `UnmodifiableClassException` | Class ineligible | Check target via `isModifiableClass` |
+| Agent slows down JVM | Heavy transformer / hitting all classes | Allowlist, benchmark, lower overhead |
+| Conflicts with second agent | Different transformer order/definitions | Integration tests, scoping, version control |
+| Active stack retains old behavior | Old frames continue old bytecodes | Test new invocations and business lifecycle |
+| Static counter does not reset after redefine | Static state preserved | Separate state reset/migration from class redefinition |
+| Bytecode logs expose secrets | Overcollection | Log hashes/provenance instead of raw bytes |
 
-## 15. Tình huống production: đừng nhầm khôi phục class và khôi phục hệ thống
+## 15. Production scenario: do not confuse reverting a class with recovering a system
 
-Một service dùng agent thêm code đo duration vào `CheckoutService` có thể gặp performance regression. Kịch bản sai:
+A service using an agent to time `CheckoutService` experiences a performance regression. Broken response:
 
 ~~~text
 1. removeTransformer(agentTransformer) returns true
-2. Đặt status = "ROLLED_BACK"
-3. Không test class behavior sau đó
-4. Error rate vẫn tăng
+2. Set status = "ROLLED_BACK"
+3. Skip verifying class behavior afterward
+4. Error rate keeps climbing
 ~~~
 
-Đây là **mẫu anti-pattern**, không phải log chạy thật. Vì transformed method vẫn có thể được JVM thực thi, status “rolled back” thiếu bằng chứng.
+This is an **anti-pattern example**, not real execution logs. Because the transformed method may still be running in the JVM, the `"ROLLED_BACK"` status lacks evidence.
 
-Quy trình đúng:
+Correct workflow:
 
 ~~~text
-1. Khoanh vùng class/method và agent version gây vấn đề
-2. Xác minh quyền/capabilities, affected loaders và hashes
-3. Quiesce/canary giảm rủi ro, chặn new rollout
-4. Remove/disable transformer để ngăn tác động tương lai
-5. Chọn restore strategy:
-   - retransform trong known pipeline, hoặc
-   - redefine với authentic baseline classfile, hoặc
-   - restart/redeploy JVM nếu không thể đảm bảo
-6. Test method behavior và business invariants
-7. Quan sát latency/error/throughput/GC và log signals
-8. Ghi audit trail và hướng rollback nếu regression quay lại
+1. Isolate the offending class/method and agent version
+2. Verify permissions/capabilities, affected loaders, and hashes
+3. Quiesce/canary to limit blast radius; halt new rollout
+4. Remove/disable transformer to block future effects
+5. Choose restore strategy:
+   - retransform in a known pipeline, or
+   - redefine with authentic baseline classfile, or
+   - restart/redeploy JVM if consistency cannot be guaranteed
+6. Verify method behavior and business invariants
+7. Monitor latency/errors/throughput/GC and log signals
+8. Record audit trail and rollback steps in case regression returns
 ~~~
 
-Đây là workflow, không phải Java code runnable. Không tự động rollback bằng cách inject arbitrary bytes không được kiểm tra. Với security-critical agent, missing instrumentation coverage cũng có thể yêu cầu **fail closed** thay vì “skip và tiếp tục” nếu chính sách xác định như vậy.
+This is an operational workflow, not runnable Java code. Never auto-roll back by injecting unverified arbitrary bytes. For security-critical agents, missing instrumentation coverage may also require **failing closed** rather than "skipping and continuing" when policy dictates.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-assessment questions
 
-**1.** `removeTransformer(transformer)` có hoàn tác class đang loaded không?
+**1.** Does `removeTransformer(transformer)` revert an already-loaded class?
 
-**Đáp án:** Không. Nó chỉ bỏ registration; class definition đã biến đổi vẫn có thể tồn tại.
+**Answer:** No. It only removes the registration; the transformed class definition can remain active.
 
-**2.** `removeTransformer` trả true có nghĩa gì?
+**2.** What does `removeTransformer` returning `true` mean?
 
-**Đáp án:** Một transformer registration phù hợp đã được tìm và gỡ; không khẳng định runtime bytes đã restore.
+**Answer:** A matching transformer registration was found and removed; it does not mean runtime bytes were restored.
 
-**3.** Transformer có thể được gọi sau khi remove không?
+**3.** Can a transformer still be invoked after removal?
 
-**Đáp án:** Có, do class loading concurrent/in-flight; phải viết defensive callbacks.
+**Answer:** Yes, due to concurrent/in-flight class loading; write defensive callbacks.
 
-**4.** `transform(...)` trả `null` nghĩa gì?
+**4.** What does returning `null` from `transform(...)` mean?
 
-**Đáp án:** Không đề xuất bytes thay thế từ transformer đó; không phải tự động fail class load.
+**Answer:** No replacement bytes are proposed by that transformer; it does not abort class loading.
 
-**5.** Nếu transformer ném exception, JVM có dừng pipeline không?
+**5.** If a transformer throws an exception, does the JVM stop the pipeline?
 
-**Đáp án:** Không nhất thiết; theo contract các transformers sau vẫn chạy, thrown exception có hiệu ứng như null transform về đầu ra.
+**Answer:** Not necessarily; per contract downstream transformers still run, and the thrown exception acts like a `null` transform in effect.
 
-**6.** `classfileBuffer` của transformer số hai luôn là original bytes?
+**6.** Is the second transformer's `classfileBuffer` always the original bytes?
 
-**Đáp án:** Không, nó có thể là output của transformer số một.
+**Answer:** No, it can be the output emitted by the first transformer.
 
-**7.** Vì sao demo dùng `input.clone()`?
+**7.** Why did the demo use `input.clone()`?
 
-**Đáp án:** Để không mutate JVM-provided input buffer; transformer trả new bytes theo contract.
+**Answer:** To avoid mutating the JVM-supplied input buffer; transformers must return new bytes per contract.
 
-**8.** `retransformClasses` luôn restore artifact đầu tiên?
+**8.** Does `retransformClasses` always restore the very first artifact?
 
-**Đáp án:** Không. Nó reapply non-retransform-capable transformations và capable transformers còn active theo rules; initial bytes có thể từ lần redefine mới nhất.
+**Answer:** No. It reapplies non-retransform-capable transformations and active capable transformers per rules; initial bytes may come from the most recent redefinition.
 
-**9.** Trong demo, vì sao retransform sau remove restore được?
+**9.** In the demo, why did `retransform` after `remove` restore baseline?
 
-**Đáp án:** Chỉ có một capable transformer tác động target, đã remove; baseline vẫn là original compile bytes.
+**Answer:** Only one capable transformer touched the target and was removed; the baseline remained the originally compiled bytes.
 
-**10.** `redefineClasses` khác retransform thế nào?
+**10.** How does `redefineClasses` differ from `retransform`?
 
-**Đáp án:** Redefine cung cấp classfile bytes mới qua `ClassDefinition`; retransform chạy lại transformation pipeline.
+**Answer:** Redefine supplies new classfile bytes via `ClassDefinition`; retransform re-runs the transformation pipeline.
 
-**11.** Sau redefine, static fields có tự reset không?
+**11.** After redefine, do static fields automatically reset?
 
-**Đáp án:** Không; giá trị static state vẫn còn, class initializer không tự chạy lại.
+**Answer:** No; static state values remain and the class initializer does not automatically re-run.
 
-**12.** Active stack frames có ngay lập tức chạy bytecode mới không?
+**12.** Do active stack frames immediately execute new bytecode?
 
-**Đáp án:** Không bảo đảm; chúng có thể tiếp tục old bytecodes, new invocations thấy definition mới.
+**Answer:** Not guaranteed; active frames may finish old bytecodes while new invocations execute the new definition.
 
-**13.** Vì sao `SampleTarget.class` resource có ORIGINAL trong khi method trả MODIFIED?
+**13.** Why does the `SampleTarget.class` resource still hold `ORIGINAL` while the method returns `MODIFIED`?
 
-**Đáp án:** Resource là artifact trên classpath, không phải installed class definition đã transform.
+**Answer:** The resource is the classpath artifact, not the transformed class definition installed in the JVM.
 
-**14.** Có public `Class#getClassFileBytes()` không?
+**14.** Is there a public `Class#getClassFileBytes()`?
 
-**Đáp án:** Không. Reflection và getAllLoadedClasses không trả classfile bytes đang chạy.
+**Answer:** No. Reflection and `getAllLoadedClasses` do not expose live running classfile bytes.
 
-**15.** Khi nào `getResourceAsStream("X.class")` trả null?
+**15.** When does `getResourceAsStream("X.class")` return `null`?
 
-**Đáp án:** Có thể với custom/generated/hidden classes, loader không expose resource, module/resource policy hoặc file không còn.
+**Answer:** For custom/generated/hidden classes, loaders not exposing resources, module/resource policies, or missing files.
 
-**16.** Magic `CAFEBABE` có chứng minh classfile hợp lệ không?
+**16.** Does `CAFEBABE` magic prove a classfile is valid?
 
-**Đáp án:** Không. Nó chỉ là signature; cần parse/version/verify và metadata consistency.
+**Answer:** No. It is just a header signature; you must check parsing/versions/verification and metadata consistency.
 
-**17.** Major version 61 tương ứng classfile target nào?
+**17.** Major version `61` corresponds to which classfile target?
 
-**Đáp án:** Java 17.
+**Answer:** Java 17.
 
-**18.** `ClassFile.of().parse(bytes)` được chuẩn hóa từ Java nào?
+**18.** Since which Java version is `ClassFile.of().parse(bytes)` standardized?
 
-**Đáp án:** Java 24, không có trong Java 17 standard library.
+**Answer:** Java 24; it does not exist in the Java 17 standard library.
 
-**19.** Parser `ClassFile` đọc file có tự modify runtime JVM không?
+**19.** Does parsing a file with `ClassFile` modify the running JVM?
 
-**Đáp án:** Không. Nó chỉ tạo model từ bytes, cần Instrumentation/JVM capabilities để thay loaded class.
+**Answer:** No. It only builds a model from bytes; modifying a loaded class requires `Instrumentation` and JVM capabilities.
 
-**20.** Vì sao demo patch chuỗi equal length?
+**20.** Why did the demo patch equal-length strings?
 
-**Đáp án:** Chỉ để giữ constant-pool layout trong controlled fixture; không phải cách transform production an toàn.
+**Answer:** Solely to preserve constant-pool layout in a controlled fixture; not a safe production transformation pattern.
 
-**21.** Vì sao cần đóng `LabAgent$1.class` vào agent JAR?
+**21.** Why did `LabAgent$1.class` have to be packaged into the agent JAR?
 
-**Đáp án:** Vì transformer là anonymous inner class được compiler sinh riêng.
+**Answer:** Because the anonymous inner class transformer compiles into a separate class file.
 
-**22.** Nếu muốn sửa class đã loaded, đủ chỉ `addTransformer(t,true)` không?
+**22.** To modify an already-loaded class, is `addTransformer(t, true)` alone enough?
 
-**Đáp án:** Không. Phải thực hiện `retransformClasses` hoặc `redefineClasses` với điều kiện JVM hỗ trợ; addTransformer chỉ đăng ký callback.
+**Answer:** No. You must invoke `retransformClasses` or `redefineClasses` when supported by the JVM; `addTransformer` only registers the callback.
 
-**23.** Cần kiểm tra gì ngoài callback count?
+**23.** What should you verify beyond callback count?
 
-**Đáp án:** Artifact integrity, class identity/loader, installed behavior, bytecode validity, errors và safe restore.
+**Answer:** Artifact integrity, class identity/loader, installed behavior, bytecode validity, errors, and safe restoration.
 
-**24.** Multi-release JAR có thể khiến source bytes chọn nhầm không?
+**24.** Can a multi-release JAR cause reading the wrong source bytes?
 
-**Đáp án:** Có. Cần xác định runtime-selected class resource/version và defining loader.
+**Answer:** Yes. You must match the runtime-selected class resource/version and defining loader.
 
-**25.** Một agent nên dùng `getAllLoadedClasses()` rồi transform tất cả classes không?
+**25.** Should an agent call `getAllLoadedClasses()` and transform every class?
 
-**Đáp án:** Không. Phải allowlist targets, tránh unsupported/platform/hidden classes, có budget và security review.
+**Answer:** No. Allowlist targets, skip unsupported/platform/hidden classes, enforce budgets, and run security reviews.
 
-**26.** Khi biến đổi gây lỗi nhưng restore không chắc chắn, cách ứng phó an toàn?
+**26.** When a transformation causes errors and safe restoration is uncertain, what is the safest response?
 
-**Đáp án:** Dừng rollout và xem xét restart/redeploy với artifact sạch, xác minh behavior/metrics thay vì giả vờ removeTransformer đã rollback.
+**Answer:** Halt the rollout and restart/redeploy with a clean artifact, verifying behavior and metrics rather than pretending `removeTransformer` rolled back.
 
-### Bài tập thực hành
+### Practice exercises
 
-1. Build `SampleTarget.java` và kiểm tra `javap -v` thấy major version 61.
-2. Chạy `TransformationLifecycleDemo` với JDK17+, giải thích output ở từng giai đoạn.
-3. Xóa gọi `retransformClasses` trong fixture, xem tại sao after-remove vẫn modified.
-4. Đổi `removeTransformer` thành hai lần remove cùng object, kiểm tra true rồi false; thêm tests ở process riêng.
-5. Đăng ký transformer `canRetransform=false` và một capable transformer, quan sát semantics reapplication (process test riêng).
-6. Thử transformer return `null` thay bytes đã patch và đo behavior original.
-7. Đổi target name filter sang tên không tồn tại, assert callback count/behavior đúng.
-8. Thử chỉ đăng ký transformer sau khi `SampleTarget` đã loaded, rồi dùng `retransformClasses` để áp transform.
-9. Thử in CRC32/SHA-256 của original resource và callback bytes thay vì in raw byte arrays.
-10. Xóa `LabAgent$1.class` khỏi JAR thử nghiệm và giải thích packaging failure; không tác động production agent.
-11. Build manifest thiếu `Can-Retransform-Classes`, kiểm tra capability và exception trong test isolate.
-12. Build manifest thiếu `Can-Redefine-Classes`, kiểm tra redefine availability.
-13. Chạy `ClassFileInspectionDemo` bằng JDK24+ và giải thích ClassModel.majorVersion.
-14. Thử parse một byte array malformed, assert IllegalArgumentException.
-15. Thêm kiểm tra name trong class model, không chỉ magic/version.
-16. Đổi `SampleTarget` sang package `com.example.lab` và cập nhật resource path/internal name.
-17. Tạo custom class loader cung cấp class bytes nhưng không expose resource; quan sát `getResourceAsStream==null`.
-18. Tạo hai classloaders load same binary name với khác bytes, chứng minh provenance phải gắn với loader.
-19. Chạy nhiều transformers với order xác định, kiểm tra input của transformer thứ hai.
-20. Thiết kế test khi callback throws IllegalClassFormatException và xem class loading tiếp tục theo contract.
-21. Làm integration test có active method frame khi redefine, ghi nhận old vs new invocations.
-22. Thử redefinition bằng original bytes của sai class trong isolated JVM và bắt lỗi phù hợp.
-23. Kiểm tra late callback race khi removeTransformer được gọi đồng thời class loading.
-24. Thiết kế rollback playbook gồm tắt registration, restore/redeploy, post-rollback behavioral tests.
-25. Kiểm tra Java17/21/24/26 compatibility, chỉ import java.lang.classfile ở module/tool Java24+.
-26. Viết validation layer cho artifact SHA-256 + class name + major version trước khi redefine.
-27. Đánh giá lợi ích của parser/rewriter chuẩn so với raw constant-pool byte find/replace.
-28. Soát quyền truy cập file class bytes, audit và retention trong instrumentation agent của tổ chức.
-29. Benchmark thời gian classloading của no-op transformer so với transformer phân tích tất cả classes.
-30. Giữ một allowlist namespace/classLoader/module và assert ngoài allowlist không bị đổi behavior.
+1. Build `SampleTarget.java` and run `javap -v` to observe major version 61.
+2. Run `TransformationLifecycleDemo` on JDK 17+ and explain the output at every stage.
+3. Remove the `retransformClasses` call in the fixture and observe why post-remove remains modified.
+4. Change `removeTransformer` to remove the same object twice, confirming `true` then `false`; add tests in a separate process.
+5. Register a `canRetransform=false` transformer alongside a capable transformer and observe reapplication semantics (separate test process).
+6. Make the transformer return `null` instead of patched bytes and verify original behavior.
+7. Change the target name filter to a nonexistent name and assert callback counts/behavior.
+8. Register the transformer only after `SampleTarget` has loaded, then use `retransformClasses` to apply the transform.
+9. Print CRC32/SHA-256 of the original resource and callback bytes instead of raw byte arrays.
+10. Omit `LabAgent$1.class` from a test JAR and explain the packaging failure (never on a production agent).
+11. Build a manifest omitting `Can-Retransform-Classes` and inspect capability/exceptions in an isolated test.
+12. Build a manifest omitting `Can-Redefine-Classes` and inspect redefine availability.
+13. Run `ClassFileInspectionDemo` on JDK 24+ and explain `ClassModel.majorVersion`.
+14. Parse a malformed byte array and assert `IllegalArgumentException`.
+15. Add a check on the class name in the class model rather than magic/version alone.
+16. Move `SampleTarget` into package `com.example.lab` and update resource path/internal name.
+17. Build a custom class loader that defines bytes without exposing resources; observe `getResourceAsStream == null`.
+18. Create two classloaders loading the same binary name with different bytes, proving provenance must track loader identity.
+19. Run multiple transformers in a deterministic order and inspect the second transformer's input.
+20. Write a test where a callback throws `IllegalClassFormatException` and observe class loading continuing per contract.
+21. Build an integration test with an active method frame during redefinition, observing old vs. new invocations.
+22. Attempt redefinition with original bytes of the wrong class in an isolated JVM and catch the resulting error.
+23. Test the late-callback race when `removeTransformer` runs concurrently with class loading.
+24. Write a rollback playbook covering unregistering, restore/redeploy, and post-rollback behavioral checks.
+25. Test Java 17/21/24/26 compatibility, isolating `java.lang.classfile` imports to Java 24+ modules/tools.
+26. Write a validation layer checking artifact SHA-256 + class name + major version before redefinition.
+27. Compare the advantages of a standard parser/rewriter against raw constant-pool byte find/replace.
+28. Audit access controls, logging, and retention for class bytes inside your organization's instrumentation agents.
+29. Benchmark classloading time for a no-op transformer vs. a transformer parsing all classes.
+30. Enforce a namespace/`ClassLoader`/module allowlist and assert out-of-scope classes never change behavior.
 
-## 17. Tài liệu chính thức vẫn hiện hành
+## 17. Official sources still current
 
-- [Oracle Java SE 26 — Instrumentation](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): add/remove transformers, retransform/redefine, capabilities, class eligibility, loaded classes.
-- [Oracle Java SE 26 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): callback signatures, transform order, classfileBuffer ownership và null/exception semantics.
+- [Oracle Java SE 26 — Instrumentation](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): adding/removing transformers, retransform/redefine, capabilities, class eligibility, loaded classes.
+- [Oracle Java SE 26 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): callback signatures, transform ordering, `classfileBuffer` ownership, `null`/exception semantics.
 - [Oracle Java SE 26 — ClassDefinition](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/ClassDefinition.html): target class + replacement bytes.
-- [Oracle Java SE 26 — IllegalClassFormatException](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/IllegalClassFormatException.html): malformed classfiles trong transform callback.
-- [Oracle Java SE 26 — UnmodifiableClassException](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/UnmodifiableClassException.html): target classes bị giới hạn.
-- [Oracle Java SE 26 — java.lang.instrument package](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/package-summary.html): startup agent, manifests, dynamic attach policies.
-- [Oracle Java SE 26 — ClassFile](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/ClassFile.html): Java24+ parse/build/transform API.
-- [Oracle Java SE 26 — ClassModel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/ClassModel.html): internal class name, majorVersion, fields/methods, lazy models.
+- [Oracle Java SE 26 — IllegalClassFormatException](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/IllegalClassFormatException.html): malformed classfiles in transform callbacks.
+- [Oracle Java SE 26 — UnmodifiableClassException](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/UnmodifiableClassException.html): restricted target classes.
+- [Oracle Java SE 26 — java.lang.instrument package](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/package-summary.html): startup agents, manifests, dynamic attach policies.
+- [Oracle Java SE 26 — ClassFile](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/ClassFile.html): Java 24+ parse/build/transform API.
+- [Oracle Java SE 26 — ClassModel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/ClassModel.html): internal class name, `majorVersion`, fields/methods, lazy models.
 - [Oracle Java SE 26 — java.lang.classfile package](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/classfile/package-summary.html): classfile reading/writing patterns, parser nuances.
 - [Oracle Java SE 26 — ClassLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html): class loading/resource lookup.
 - [Oracle Java SE 26 — Class](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): reflection/runtime class identity.
 - [Oracle Java SE 26 — Jar Tool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jar.html): manifest/JAR packaging.
 - [Oracle Java SE 26 — javap Tool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javap.html): bytecode and classfile disassembly.
 - [Oracle Java SE 26 — Java Launcher](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): `-javaagent` startup.
-- [Oracle Java SE 17 — Instrumentation](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): Java17 lab target availability.
-- [Oracle Java SE 17 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): Java17 callback contract.
-- [JEP 484 — Class-File API](https://openjdk.org/jeps/484): Class-File API chuẩn từ Java 24.
-- [JEP 451 — Prepare to Disallow Dynamic Agent Loading](https://openjdk.org/jeps/451): Java agent loading và JVM integrity.
-- [JVMS SE 26 — Class File Format](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html): magic, constant pool, versions, descriptors và classfile structure.
+- [Oracle Java SE 17 — Instrumentation](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): Java 17 lab target availability.
+- [Oracle Java SE 17 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): Java 17 callback contract.
+- [JEP 484 — Class-File API](https://openjdk.org/jeps/484): standard Class-File API since Java 24.
+- [JEP 451 — Prepare to Disallow Dynamic Agent Loading](https://openjdk.org/jeps/451): Java agent loading and JVM integrity.
+- [JVMS SE 26 — Class File Format](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html): magic, constant pool, versions, descriptors, and classfile structure.
 - [Java SE 26 — Java Virtual Machine Tool Interface](https://docs.oracle.com/en/java/javase/26/docs/specs/jvmti.html): JVM TI retransform/redefine constraints, native tooling contracts.
 
-**Tóm tắt:** Để kiểm thử Java instrumentation đáng tin cậy, cần đo **(1) callback**, **(2) original/transformed bytes có nguồn gốc**, **(3) runtime method behavior** và **(4) rollback behavior**. `removeTransformer` chỉ gỡ registration, **không** sửa ngược classes đã loaded. `retransformClasses` có thể restore trong **controlled pipeline** nhưng phải hiểu reapplication của các transformers khác; `redefineClasses` có thể cài bytes gốc nếu source/provenance/capabilities hợp lệ. `Class.getResourceAsStream` đọc artifact chứ không cung cấp bảo đảm installed bytes. Với Java 24+, dùng **`ClassFile.of().parse(bytes)`** để đọc class file một cách có cấu trúc, còn Java17+ có thể dùng resource streams/`javap` và được kiểm thử độc lập qua agent startup. Luôn xử lý classloader/module/JDK versions, transformer concurrency, security và validation — không ngụy tạo rollback chỉ từ một dòng log “remove returned true”.
+**Summary:** To test Java instrumentation reliably, measure **(1) callbacks**, **(2) provenance-verified original/transformed bytes**, **(3) runtime method behavior**, and **(4) rollback behavior**. `removeTransformer` only removes the registration — it **does not** revert already-loaded classes. `retransformClasses` can restore within a **controlled pipeline**, yet you must account for reapplication of other transformers; `redefineClasses` can install original bytes if provenance and capabilities hold. `Class.getResourceAsStream` reads artifacts without guaranteeing installed bytes. On Java 24+, use **`ClassFile.of().parse(bytes)`** to inspect class files structurally, while Java 17+ can use resource streams/`javap` alongside independent startup agent tests. Always handle classloader/module/JDK versions, transformer concurrency, security, and validation — never fabricate a rollback from a single `"remove returned true"` log line.

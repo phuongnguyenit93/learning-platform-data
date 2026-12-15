@@ -1,53 +1,53 @@
-# Khóa riêng được bảo vệ bằng mật khẩu và quản lý dữ liệu nhạy cảm
+# Password-Protected Private Keys and Sensitive Data Management
 
-Khi cần lưu hoặc trao đổi private key dưới dạng PEM, hãy dùng cấu trúc **PKCS #8 EncryptedPrivateKeyInfo** với nhãn `ENCRYPTED PRIVATE KEY`. Java cung cấp `PEMEncoder` và `PEMDecoder` để mã hóa/giải mã PEM; `EncryptedPrivateKeyInfo` đảm nhiệm phần bảo vệ private key bằng Password-Based Encryption (PBE). Mật khẩu được dùng để dẫn xuất khóa mã hóa; dữ liệu PEM chứa thuật toán và tham số cần thiết để giải mã về sau.
+When storing or exchanging a private key in PEM format, use the **PKCS #8 EncryptedPrivateKeyInfo** structure with the `ENCRYPTED PRIVATE KEY` label. Java provides `PEMEncoder` and `PEMDecoder` to encode/decode PEM; `EncryptedPrivateKeyInfo` handles protecting the private key using Password-Based Encryption (PBE). A password is used to derive an encryption key; the PEM data carries the algorithm and parameters needed for subsequent decryption.
 
-PEM chỉ là định dạng văn bản Base64 có header/footer. Base64 không mã hóa và không bảo vệ bí mật. Một tệp có nhãn `PRIVATE KEY` vẫn chứa private key không mã hóa dù nội dung nhìn như chuỗi ký tự khó đọc. Tệp được bảo vệ bằng mật khẩu phải có nhãn `ENCRYPTED PRIVATE KEY`, và ứng dụng phải thực sự thực hiện PBE trước khi lưu.
+PEM is merely a Base64 text format with headers/footers. Base64 does not encrypt or protect secrets. A file labeled `PRIVATE KEY` still contains an unencrypted private key even though the content looks like hard-to-read characters. A password-protected file must carry the `ENCRYPTED PRIVATE KEY` label, and the application must actually perform PBE before saving.
 
-**Trạng thái API tại ngày 27-11-2026:** Java 26 cung cấp PEM API ở Second Preview (JEP 524); Java 27 tiếp tục Third Preview (JEP 538). Vì vậy, ví dụ Java 27 trong bài cần `--enable-preview` ở cả compile và run. JEP 542 đã hoàn tất việc đưa PEM API thành API chính thức trong nhánh JDK 28; tài liệu JDK 28 Early Access có các lớp này ở trạng thái final, nhưng JDK 28 chưa GA và lịch hiện công bố dự kiến ngày 09-03-2027. Khi chạy production, dùng JDK đã phát hành và kiểm tra lại tài liệu của đúng bản build. [JEP 538 — Java 27](https://openjdk.org/jeps/538) · [JEP 542 — Java 28](https://openjdk.org/jeps/542) · [Java 27 `PEMEncoder`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/PEMEncoder.html) · [JDK 28 Early Access `PEMDecoder`](https://cr.openjdk.org/~djelinski/quic-tls/java.base/java/security/PEMDecoder.html) · [Lịch phát hành JDK](https://ops.java/releases/?lang=en).
+**API status as of 27-11-2026:** Java 26 provides the PEM API in Second Preview (JEP 524); Java 27 continues Third Preview (JEP 538). Therefore, the Java 27 examples in this lesson require `--enable-preview` at both compile and run time. JEP 542 has finalized bringing the PEM API to official API status in the JDK 28 branch; JDK 28 Early Access documentation lists these classes as final, though JDK 28 is not yet GA and its currently announced target date is 09-03-2027. When running in production, use a released JDK and re-verify the documentation for the exact build. [JEP 538 — Java 27](https://openjdk.org/jeps/538) · [JEP 542 — Java 28](https://openjdk.org/jeps/542) · [Java 27 `PEMEncoder`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/PEMEncoder.html) · [JDK 28 Early Access `PEMDecoder`](https://cr.openjdk.org/~djelinski/quic-tls/java.base/java/security/PEMDecoder.html) · [JDK Release Schedule](https://ops.java/releases/?lang=en).
 
-## 1. Phân biệt PEM, PKCS #8 và mã hóa bằng mật khẩu
+## 1. Distinguishing PEM, PKCS #8, and Password Encryption
 
-PEM và PKCS #8 giải quyết hai việc khác nhau:
+PEM and PKCS #8 solve two different problems:
 
-- **PEM (Privacy-Enhanced Mail)** là lớp biểu diễn văn bản: header, Base64 content và footer. Định dạng được mô tả trong RFC 7468; các cấu trúc nhị phân bên trong thường theo PKCS #8, X.509 hoặc các chuẩn liên quan.
-- **PKCS #8** mô tả cấu trúc nhị phân lưu private key. `PrivateKey` thường được mã hóa thành `PrivateKeyInfo`/`OneAsymmetricKey`; dạng được bảo vệ bằng mật khẩu là `EncryptedPrivateKeyInfo`.
-- **PBE (Password-Based Encryption)** dùng mật khẩu để tạo khóa mã hóa, sau đó mã hóa dữ liệu private key. Các tham số cần thiết cho quá trình giải mã được lưu trong cấu trúc `EncryptedPrivateKeyInfo`.
+- **PEM (Privacy-Enhanced Mail)** is the textual representation layer: header, Base64 content, and footer. The format is specified in RFC 7468; the inner binary structures typically follow PKCS #8, X.509, or related standards.
+- **PKCS #8** describes the binary structure for storing private keys. A `PrivateKey` is usually encoded as `PrivateKeyInfo`/`OneAsymmetricKey`; the password-protected form is `EncryptedPrivateKeyInfo`.
+- **PBE (Password-Based Encryption)** uses a password to derive an encryption key, then encrypts the private key data. The parameters required for decryption are stored in the `EncryptedPrivateKeyInfo` structure.
 
-Hai nhãn PEM thường gặp là `BEGIN PRIVATE KEY`/`END PRIVATE KEY` và `BEGIN ENCRYPTED PRIVATE KEY`/`END ENCRYPTED PRIVATE KEY`. Phần `BEGIN`/`END` cùng dấu gạch là ranh giới văn bản của PEM; nội dung Base64 ở giữa mới là biểu diễn nhị phân được mã hóa hoặc không mã hóa tùy cấu trúc.
+Two common PEM label pairs are `BEGIN PRIVATE KEY`/`END PRIVATE KEY` and `BEGIN ENCRYPTED PRIVATE KEY`/`END ENCRYPTED PRIVATE KEY`. The `BEGIN`/`END` part with hyphens forms the PEM text boundary; the Base64 content in between is the encrypted or unencrypted binary representation depending on the structure.
 
-| PEM label | Nội dung | Có bảo vệ bí mật bằng mật khẩu? |
+| PEM label | Content | Protected by password confidentiality? |
 |---|---|---|
-| `PRIVATE KEY` | Private key PKCS #8 không mã hóa. | Không. Base64 chỉ đổi cách biểu diễn byte. |
-| `ENCRYPTED PRIVATE KEY` | PKCS #8 `EncryptedPrivateKeyInfo`, có thuật toán và dữ liệu đã mã hóa. | Có, nếu cấu trúc thực sự được tạo bằng PBE và mật khẩu đủ mạnh. |
-| `PUBLIC KEY` | Public key theo SubjectPublicKeyInfo. | Không cần mã hóa để giữ bí mật; public key vốn được chia sẻ. |
-| `CERTIFICATE` | Chứng thư X.509. | Chứng thư thường được công khai; bảo vệ tính toàn vẹn và xác thực chuỗi tin cậy là vấn đề khác. |
+| `PRIVATE KEY` | Unencrypted PKCS #8 private key. | No. Base64 only changes how bytes are represented. |
+| `ENCRYPTED PRIVATE KEY` | PKCS #8 `EncryptedPrivateKeyInfo`, containing algorithm and encrypted data. | Yes, if the structure was actually generated with PBE and a sufficiently strong password. |
+| `PUBLIC KEY` | SubjectPublicKeyInfo public key. | Does not need encryption for confidentiality; public keys are meant to be shared. |
+| `CERTIFICATE` | X.509 certificate. | Certificates are usually public; integrity protection and trust chain validation are separate concerns. |
 
-Không suy luận mức bảo vệ từ phần mở rộng `.pem`, `.key` hoặc từ việc nội dung đã được Base64. Hãy kiểm tra header/footer và cấu trúc thực tế. Với private key cần lưu trữ có mật khẩu, ưu tiên `ENCRYPTED PRIVATE KEY` theo PKCS #8 và xác minh có thể giải mã bằng một quy trình khôi phục đã kiểm thử.
+Do not infer protection level from `.pem` or `.key` extensions or from the fact that content is Base64-encoded. Inspect the header/footer and actual structure. For private keys needing password-protected storage, prefer PKCS #8 `ENCRYPTED PRIVATE KEY` and verify that it can be decrypted with a tested recovery workflow.
 
-## 2. PBE hoạt động như thế nào?
+## 2. How Does PBE Work?
 
-PBE chuyển một mật khẩu dễ nhớ thành khóa nhị phân dùng cho thuật toán mã hóa. Tùy thuật toán và provider, quá trình có thể sử dụng:
+PBE converts a memorable password into a binary key for an encryption algorithm. Depending on the algorithm and provider, the process may use:
 
-1. **Password:** bí mật do người vận hành hoặc secret manager cung cấp.
-2. **Salt:** dữ liệu ngẫu nhiên dùng khi dẫn xuất khóa; giúp tránh việc cùng mật khẩu luôn tạo ra cùng khóa và làm giảm hiệu quả của bảng tra cứu dựng sẵn.
-3. **KDF/work factor:** phép dẫn xuất khóa và tham số độ khó, ví dụ số vòng lặp hoặc chi phí tính toán mà thuật toán yêu cầu.
-4. **Cipher và tham số:** thuật toán mã hóa dữ liệu, IV/nonce hoặc các tham số liên quan theo đặc tả.
-5. **Encrypted data:** byte của cấu trúc private key sau khi mã hóa.
+1. **Password:** secret supplied by the operator or a secret manager.
+2. **Salt:** random data used during key derivation; prevents the same password from always producing the same key and reduces the effectiveness of precomputed lookup tables.
+3. **KDF/work factor:** key derivation function and difficulty parameter, such as iteration count or computational cost required by the algorithm.
+4. **Cipher and parameters:** data encryption algorithm, IV/nonce, or related parameters per specification.
+5. **Encrypted data:** bytes of the private key structure after encryption.
 
-`EncryptedPrivateKeyInfo` lưu `AlgorithmIdentifier` cùng `encryptedData`. Phần tham số của thuật toán mang thông tin cần thiết để giải mã, chẳng hạn salt và số vòng lặp đối với các thuật toán PBE tương ứng. Do đó, khi giải mã, ứng dụng không tự tạo salt mới; nó đọc lại thuật toán và tham số được đóng gói trong tệp.
+`EncryptedPrivateKeyInfo` stores `AlgorithmIdentifier` alongside `encryptedData`. The algorithm parameters portion carries the information needed to decrypt, such as salt and iteration count for applicable PBE algorithms. Therefore, when decrypting, the application does not generate a new salt; it reads back the algorithm and parameters packaged inside the file.
 
 ```text
-Mật khẩu
+Password
    |
    v
-PBE / dẫn xuất khóa <---- salt + tham số KDF
+PBE / key derivation <---- salt + KDF parameters
    |
    v
-Khóa mã hóa
+Encryption key
    |
    v
-Mã hóa PKCS #8 private key
+Encrypt PKCS #8 private key
    |
    v
 EncryptedPrivateKeyInfo
@@ -57,48 +57,48 @@ EncryptedPrivateKeyInfo
 PEM armor: BEGIN/END ENCRYPTED PRIVATE KEY + Base64
 ```
 
-Tệp mã hóa có thể bị đánh cắp và thử đoán mật khẩu ngoại tuyến. Vì vậy, chất lượng bảo vệ phụ thuộc cả mật khẩu, KDF/work factor, thuật toán, provider và cách quản lý tệp. Một passphrase ngắn hoặc dễ đoán không trở nên mạnh chỉ vì được đặt vào tệp `ENCRYPTED PRIVATE KEY`.
+An encrypted file can be stolen and subjected to offline password-guessing attacks. Thus, protection quality depends on the password, KDF/work factor, algorithm, provider, and file management together. A short or easily guessed passphrase does not become strong just because it is placed in an `ENCRYPTED PRIVATE KEY` file.
 
-## 3. API Java dùng trong Java 27
+## 3. Java APIs Used in Java 27
 
-Các lớp liên quan nằm trong module `java.base`; không cần thêm module bằng `--add-modules`.
+The relevant classes reside in the `java.base` module; no module needs to be added with `--add-modules`.
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `PEMEncoder` | Chuyển các đối tượng có thể mã hóa thành PEM text hoặc byte array. |
-| `PEMDecoder` | Đọc PEM và tạo lại đối tượng Java tương ứng. |
-| `EncryptedPrivateKeyInfo` | Đại diện cấu trúc PKCS #8 được mã hóa; hỗ trợ mã hóa/giải mã private key hoặc key pair bằng mật khẩu hay khóa giải mã. |
-| `BinaryEncodable` | Interface preview để các đối tượng khóa/chứng thư có thể chuyển đổi từ/đến biểu diễn nhị phân. |
-| `CryptoException` | Runtime exception preview báo lỗi trong thao tác mã hóa/giải mã mật mã của API mới. |
+| `PEMEncoder` | Converts encodable objects into PEM text or byte arrays. |
+| `PEMDecoder` | Reads PEM and reconstructs the corresponding Java object. |
+| `EncryptedPrivateKeyInfo` | Represents an encrypted PKCS #8 structure; supports encrypting/decrypting a private key or key pair using a password or decryption key. |
+| `BinaryEncodable` | Preview interface enabling key/certificate objects to convert to/from binary representations. |
+| `CryptoException` | Preview runtime exception signaling errors in cryptographic encryption/decryption operations of the new API. |
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-- `PEMEncoder.of()` tạo encoder mặc định.
-- `PEMEncoder.withEncryption(char[])` trả về một encoder mới được cấu hình để mã hóa private key, `KeyPair` hoặc `PKCS8EncodedKeySpec` bằng mật khẩu và thuật toán mặc định.
-- `PEMDecoder.of()` tạo decoder mặc định.
-- `PEMDecoder.withDecryption(char[])` trả về một decoder mới có thể giải mã private key được bảo vệ bằng mật khẩu. Decoder này vẫn có thể đọc PEM không mã hóa.
-- `PEMDecoder.decode(data, PrivateKey.class)` hoặc `decode(data, KeyPair.class)` yêu cầu kiểu kết quả cụ thể, tránh ép kiểu không kiểm soát.
-- `EncryptedPrivateKeyInfo.encrypt(...)` cho phép tạo cấu trúc mã hóa trực tiếp; overload đầy đủ hơn cho phép chỉ định thuật toán PBE, tham số và provider.
-- `EncryptedPrivateKeyInfo.getKey(password)` hoặc `getKeyPair(password)` giải mã nội dung bằng mật khẩu.
+- `PEMEncoder.of()` creates the default encoder.
+- `PEMEncoder.withEncryption(char[])` returns a new encoder configured to encrypt a private key, `KeyPair`, or `PKCS8EncodedKeySpec` with a password and the default algorithm.
+- `PEMDecoder.of()` creates the default decoder.
+- `PEMDecoder.withDecryption(char[])` returns a new decoder capable of decrypting password-protected private keys. This decoder can still read unencrypted PEMs.
+- `PEMDecoder.decode(data, PrivateKey.class)` or `decode(data, KeyPair.class)` requests a specific result type, avoiding unchecked casting.
+- `EncryptedPrivateKeyInfo.encrypt(...)` constructs the encrypted structure directly; fuller overloads allow specifying the PBE algorithm, parameters, and provider.
+- `EncryptedPrivateKeyInfo.getKey(password)` or `getKeyPair(password)` decrypts the content with a password.
 
-Khi decoder chưa được cấu hình giải mã, PEM có nhãn `ENCRYPTED PRIVATE KEY` được trả về dưới dạng `EncryptedPrivateKeyInfo`. Đây là lựa chọn hữu ích khi cần kiểm tra thuật toán và tham số trước, rồi mới giải mã. Khi decoder đã cấu hình `withDecryption`, decoder có thể trả thẳng `PrivateKey` hoặc `KeyPair` nếu nội dung có đủ dữ liệu public/private key.
+When a decoder is not configured for decryption, a PEM labeled `ENCRYPTED PRIVATE KEY` is returned as `EncryptedPrivateKeyInfo`. This is a useful option when you need to inspect the algorithm and parameters first before decrypting. When the decoder is configured with `withDecryption`, it can return `PrivateKey` directly, or `KeyPair` if the content contains both public and private key data.
 
-### Thay đổi API qua các release
+### API Changes Across Releases
 
-Không sao chép nguyên xi ví dụ từ preview cũ:
+Do not copy examples from older previews verbatim:
 
-| Release | JEP / trạng thái | Điểm cần biết |
+| Release | JEP / status | Things to know |
 |---|---|---|
-| Java 25 | JEP 470 — Preview lần đầu. | Có `DEREncodable`, `PEMEncoder`, `PEMDecoder` và `PEMRecord`. |
-| Java 26 | JEP 524 — Second Preview. | Đổi `PEMRecord` thành `PEM`; bổ sung hỗ trợ mã hóa/giải mã `KeyPair` và `PKCS8EncodedKeySpec`. Interface vẫn tên `DEREncodable`. |
-| Java 27 | JEP 538 — Third Preview. | `DEREncodable` đổi thành `BinaryEncodable`; `PEM` trở thành class; `withFactory` đổi thành `withFactoriesOf`; có `CryptoException` cho lỗi xử lý mật mã. |
-| JDK 28 Early Access | JEP 542 — API chính thức, `Since: 28`. | API không còn cần cờ preview trong build đã tích hợp JEP 542; JDK 28 vẫn chưa GA tại ngày cập nhật bài. |
+| Java 25 | JEP 470 — First preview. | Had `DEREncodable`, `PEMEncoder`, `PEMDecoder`, and `PEMRecord`. |
+| Java 26 | JEP 524 — Second Preview. | Renamed `PEMRecord` to `PEM`; added support for encoding/decoding `KeyPair` and `PKCS8EncodedKeySpec`. Interface still named `DEREncodable`. |
+| Java 27 | JEP 538 — Third Preview. | `DEREncodable` renamed to `BinaryEncodable`; `PEM` became a class; `withFactory` renamed to `withFactoriesOf`; added `CryptoException` for cryptographic processing errors. |
+| JDK 28 Early Access | JEP 542 — Official API, `Since: 28`. | API no longer requires preview flags in builds integrating JEP 542; JDK 28 is still not GA as of this lesson's update. |
 
-Ví dụ trong bài dùng chữ ký Java 27 Third Preview và cũng là API đã được tích hợp thành final trong JDK 28. Nếu build bằng JDK 26, hãy mở Javadoc Java 26 và điều chỉnh theo `DEREncodable` cùng chữ ký preview của release đó. [Java 26 Preview API List](https://docs.oracle.com/en/java/javase/26/docs/api/preview-list.html) · [Java 27 Preview API List](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html) · [Java 27 `BinaryEncodable`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/BinaryEncodable.html).
+Examples in this lesson use Java 27 Third Preview signatures, which also match the API finalized in JDK 28. If building with JDK 26, open the Java 26 Javadoc and adjust to `DEREncodable` and that release's preview signatures. [Java 26 Preview API List](https://docs.oracle.com/en/java/javase/26/docs/api/preview-list.html) · [Java 27 Preview API List](https://docs.oracle.com/en/java/javase/27/docs/api/preview-list.html) · [Java 27 `BinaryEncodable`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/BinaryEncodable.html).
 
-## 4. Mã hóa một KeyPair thành `ENCRYPTED PRIVATE KEY`
+## 4. Encrypting a KeyPair into `ENCRYPTED PRIVATE KEY`
 
-Ví dụ sau tạo một cặp khóa EC, nhận passphrase trực tiếp từ console, mã hóa key pair bằng PBE, rồi ghi PEM byte array ra tệp mới. Không đặt mật khẩu trong mã nguồn, tham số dòng lệnh hoặc log.
+The following example generates an EC key pair, reads a passphrase directly from the console, encrypts the key pair with PBE, and writes the PEM byte array to a new file. Do not place passwords in source code, command-line arguments, or logs.
 
 ```java
 import java.io.Console;
@@ -136,15 +136,15 @@ public class WriteEncryptedPemKey {
                 throw new IllegalArgumentException("A non-empty passphrase is required");
             }
 
-            // Tạo EncryptedPrivateKeyInfo bằng PBE mặc định của JDK/provider.
+            // Create EncryptedPrivateKeyInfo using the JDK/provider's default PBE.
             EncryptedPrivateKeyInfo encrypted =
                     EncryptedPrivateKeyInfo.encrypt(keyPair, password);
 
-            // Xem thuật toán và tham số thực tế đã được chọn.
+            // Inspect the actual algorithm and parameters chosen.
             System.out.println("PBE algorithm: " + encrypted.getAlgName());
             System.out.println("PBE parameters: " + encrypted.getAlgParameters());
 
-            // PEMEncoder đóng gói EncryptedPrivateKeyInfo thành ENCRYPTED PRIVATE KEY.
+            // PEMEncoder wraps EncryptedPrivateKeyInfo as ENCRYPTED PRIVATE KEY.
             pemBytes = PEMEncoder.of().encode(encrypted);
 
             Path output = Path.of("service-private-key.pem");
@@ -156,7 +156,7 @@ public class WriteEncryptedPemKey {
             );
             System.out.println("Encrypted private key written to " + output);
         } finally {
-            // Xóa bản password do ứng dụng sở hữu và buffer PEM tạm trong RAM.
+            // Clear the application-owned password and temporary PEM buffer in RAM.
             Arrays.fill(password, '\0');
             if (pemBytes != null) {
                 Arrays.fill(pemBytes, (byte) 0);
@@ -166,13 +166,13 @@ public class WriteEncryptedPemKey {
 }
 ```
 
-`EncryptedPrivateKeyInfo.encrypt(KeyPair, char[])` hỗ trợ `KeyPair` và tạo cấu trúc PKCS #8 v2.0 `OneAsymmetricKey`, có thể mang cả private key và public key. Khi `PEMEncoder` mã hóa đối tượng `EncryptedPrivateKeyInfo`, nhãn được sinh là `ENCRYPTED PRIVATE KEY`.
+`EncryptedPrivateKeyInfo.encrypt(KeyPair, char[])` supports `KeyPair` and produces a PKCS #8 v2.0 `OneAsymmetricKey` structure, which can carry both the private key and public key. When `PEMEncoder` encodes an `EncryptedPrivateKeyInfo` object, the generated label is `ENCRYPTED PRIVATE KEY`.
 
-`CREATE_NEW` giúp ví dụ không vô tình ghi đè tệp khóa đã tồn tại. Trong hệ thống thật, thư mục đích và tệp phải có quyền truy cập hạn chế; trên Linux có thể tạo với quyền `rw-------`, còn Windows cần ACL chỉ cấp cho tài khoản dịch vụ và nhóm quản trị cần thiết. Hãy áp dụng quyền tệp trước khi dữ liệu bí mật được ghi, đồng thời bảo vệ thư mục backup và bản sao triển khai.
+`CREATE_NEW` keeps the example from accidentally overwriting an existing key file. In real systems, the destination directory and file must have restricted access permissions; on Linux it can be created with `rw-------` permissions, while Windows requires an ACL granting access only to the service account and required administrator groups. Apply file permissions before secret data is written, and also protect backup directories and deployment copies.
 
-### Cách ngắn hơn bằng `PEMEncoder.withEncryption`
+### Shorter Approach Using `PEMEncoder.withEncryption`
 
-Nếu chỉ cần dùng thuật toán mặc định, có thể để `PEMEncoder` thực hiện cả mã hóa và PEM encoding:
+If you only need the default algorithm, `PEMEncoder` can perform both encryption and PEM encoding:
 
 ```java
 byte[] pemBytes = PEMEncoder.of()
@@ -180,13 +180,13 @@ byte[] pemBytes = PEMEncoder.of()
         .encode(keyPair);
 ```
 
-Encoder đã cấu hình mã hóa chỉ chấp nhận `PrivateKey`, `KeyPair` và `PKCS8EncodedKeySpec`. Gọi nó với certificate hoặc một đối tượng khác sẽ ném `IllegalArgumentException`. Cách hai bước qua `EncryptedPrivateKeyInfo` hữu ích hơn khi cần kiểm tra thuật toán/tham số hoặc tự chọn PBE provider.
+An encryption-configured encoder only accepts `PrivateKey`, `KeyPair`, and `PKCS8EncodedKeySpec`. Calling it with a certificate or another object throws `IllegalArgumentException`. The two-step approach via `EncryptedPrivateKeyInfo` is more useful when you need to inspect the algorithm/parameters or explicitly choose the PBE provider.
 
-## 5. Đọc và giải mã private key bằng mật khẩu
+## 5. Reading and Decrypting a Private Key with a Password
 
-Có hai cách đọc một tệp `ENCRYPTED PRIVATE KEY`.
+There are two ways to read an `ENCRYPTED PRIVATE KEY` file.
 
-### Cách A: cấu hình decoder để giải mã trực tiếp
+### Approach A: Configure the decoder to decrypt directly
 
 ```java
 import java.io.Console;
@@ -217,7 +217,7 @@ public class ReadEncryptedPemKey {
                         .withDecryption(password)
                         .decode(input, KeyPair.class);
 
-                // Dùng keyPair trong tác vụ cần thiết; không log hoặc xuất private key.
+                // Use keyPair for the needed task; do not log or output the private key.
                 System.out.println("Loaded key algorithm: "
                         + keyPair.getPrivate().getAlgorithm());
             }
@@ -228,11 +228,11 @@ public class ReadEncryptedPemKey {
 }
 ```
 
-`decode(input, KeyPair.class)` yêu cầu nội dung có cả public key và private key. Nếu tệp chỉ chứa private key, hãy yêu cầu `PrivateKey.class`. Dùng overload có `Class` giúp compiler và API kiểm tra kiểu kết quả, tránh cast không đúng loại.
+`decode(input, KeyPair.class)` requires the content to have both a public key and a private key. If the file contains only a private key, request `PrivateKey.class`. Using the overload taking `Class` enables the compiler and API to check the result type and avoid invalid casts.
 
-### Cách B: đọc `EncryptedPrivateKeyInfo` rồi giải mã
+### Approach B: Read `EncryptedPrivateKeyInfo` then decrypt
 
-Cách này tách bước đọc PEM khỏi bước dùng mật khẩu:
+This approach separates reading PEM from using the password:
 
 ```java
 import java.io.InputStream;
@@ -258,15 +258,15 @@ static PrivateKey readPrivateKey(Path path, char[] password) throws Exception {
 }
 ```
 
-Ở đây `PEMDecoder.of()` không nhận password nên trả về `EncryptedPrivateKeyInfo`, chưa giải mã private key. Sau khi có thể kiểm tra thuật toán và tham số, `getKey(password)` mới giải mã nội dung. Nếu cấu trúc chứa cả public key, dùng `getKeyPair(password)` để nhận `KeyPair`.
+Here `PEMDecoder.of()` does not receive a password, so it returns `EncryptedPrivateKeyInfo` without decrypting the private key yet. Only after inspecting the algorithm and parameters does `getKey(password)` decrypt the content. If the structure contains the public key as well, use `getKeyPair(password)` to obtain `KeyPair`.
 
-Không ghi private key sau giải mã vào tệp tạm không mã hóa. Nếu chỉ cần ký hoặc giải mã dữ liệu, hãy dùng `PrivateKey` trực tiếp trong thao tác đó rồi bỏ tham chiếu sớm nhất có thể.
+Do not write the decrypted private key to an unencrypted temporary file. If you only need to sign or decrypt data, use `PrivateKey` directly in that operation and drop the reference as soon as possible.
 
-## 6. Chọn thuật toán PBE và kiểm tra tham số
+## 6. Choosing the PBE Algorithm and Checking Parameters
 
-Khi dùng `PEMEncoder.withEncryption(char[])` hoặc `EncryptedPrivateKeyInfo.encrypt(BinaryEncodable, char[])`, JDK chọn thuật toán PBE mặc định theo security property `jdk.epkcs8.defaultAlgorithm`. Tham số mặc định cụ thể do provider quyết định. Giá trị mặc định có thể thay đổi theo JDK hoặc provider; không nên hard-code giả định rằng mọi máy đều dùng cùng thuật toán.
+When using `PEMEncoder.withEncryption(char[])` or `EncryptedPrivateKeyInfo.encrypt(BinaryEncodable, char[])`, the JDK selects the default PBE algorithm according to the security property `jdk.epkcs8.defaultAlgorithm`. Specific default parameters are determined by the provider. Default values may vary by JDK or provider; do not hard-code the assumption that every machine uses the same algorithm.
 
-JCA Reference Guide mô tả cách kiểm tra:
+The JCA Reference Guide shows how to inspect this:
 
 ```java
 EncryptedPrivateKeyInfo encrypted =
@@ -279,15 +279,15 @@ System.out.println("Algorithm: " + algorithm);
 System.out.println("Parameters: " + parameters);
 ```
 
-Đối với một hệ thống có yêu cầu tuân thủ cụ thể, cần xác định rõ:
+For systems with specific compliance requirements, clearly determine:
 
-- PBE algorithm và cipher được provider hỗ trợ, ví dụ một tổ hợp PBE dùng HMAC-SHA-256 và AES.
-- Salt được tạo ngẫu nhiên, không tái sử dụng thủ công giữa các tệp khóa.
-- Work factor/iteration count phù hợp chính sách bảo mật và hiệu năng của hệ thống.
-- Provider đang được sử dụng và chính sách cryptographic của runtime.
-- Khả năng tương thích với công cụ cần đọc tệp khóa, ví dụ OpenSSL hoặc hệ thống quản lý khóa khác.
+- PBE algorithm and cipher supported by the provider, such as a PBE combination using HMAC-SHA-256 and AES.
+- Randomly generated salt, never manually reused across key files.
+- Work factor/iteration count suited to the system's security policy and performance.
+- The provider in use and runtime cryptographic policy.
+- Compatibility with tools that need to read the key file, such as OpenSSL or another key management system.
 
-Nếu cần tự chỉ định thuật toán và tham số, dùng overload:
+If you need to specify the algorithm and parameters yourself, use the overload:
 
 ```java
 EncryptedPrivateKeyInfo encrypted = EncryptedPrivateKeyInfo.encrypt(
@@ -299,42 +299,42 @@ EncryptedPrivateKeyInfo encrypted = EncryptedPrivateKeyInfo.encrypt(
 );
 ```
 
-`pbeParameterSpec` và `provider` phải tương thích với thuật toán đã chọn. Ví dụ trên chỉ minh họa hình dạng lời gọi; không sao chép một `PBEParameterSpec` tùy tiện hoặc tự đặt số vòng lặp thấp. Hãy dùng tham số do security/provider team phê duyệt, kiểm tra tài liệu provider và xác minh khả năng giải mã trên runtime đích. Nếu `params` là `null`, provider có thể áp dụng tham số mặc định của nó.
+`pbeParameterSpec` and `provider` must be compatible with the chosen algorithm. The snippet above only illustrates the call shape; do not copy an arbitrary `PBEParameterSpec` or set a low iteration count yourself. Use parameters approved by the security/provider team, check the provider documentation, and verify decryption on the target runtime. If `params` is `null`, the provider may apply its default parameters.
 
-Các tham số thuật toán được lưu cùng `EncryptedPrivateKeyInfo`. Vì thế, thay đổi giá trị `jdk.epkcs8.defaultAlgorithm` trên một JDK tương lai không tự làm cho tệp đã tạo trước đó không thể giải mã; tệp chứa algorithm identifier và tham số cần thiết. Tuy vậy, runtime tương lai vẫn phải hỗ trợ thuật toán/provider tương ứng. Khi chọn thuật toán, ưu tiên thuật toán hiện hành được tổ chức chấp nhận và có lộ trình hỗ trợ dài hạn.
+Algorithm parameters are stored alongside `EncryptedPrivateKeyInfo`. Consequently, changing the value of `jdk.epkcs8.defaultAlgorithm` in a future JDK does not by itself make previously created files undecryptable; the file holds the required algorithm identifier and parameters. Even so, the future runtime must still support that corresponding algorithm/provider. When choosing an algorithm, prefer a current one accepted by your organization with a long-term support roadmap.
 
-## 7. Quản lý password và dữ liệu nhạy cảm trong bộ nhớ
+## 7. Managing Passwords and Sensitive Data in Memory
 
-Mật khẩu và private key đều là dữ liệu nhạy cảm. Cần kiểm soát từ lúc thu thập, truyền vào API, lưu trữ cho đến khi kết thúc thao tác.
+Both passwords and private keys are sensitive data. Control them from collection, passing to APIs, storage, through the end of the operation.
 
-### Ưu tiên `char[]` thay vì `String`
+### Prefer `char[]` Over `String`
 
-`String` là immutable; ứng dụng không thể chủ động ghi đè nội dung của nó sau khi sử dụng. `char[]` cho phép xóa bản dữ liệu do ứng dụng sở hữu:
+`String` is immutable; the application cannot actively overwrite its contents after use. `char[]` allows clearing the application-owned data:
 
 ```java
 char[] password = console.readPassword("Passphrase: ");
 try {
-    // Truyền password vào API mật mã.
+    // Pass password to cryptographic API.
 } finally {
     Arrays.fill(password, '\0');
 }
 ```
 
-Không chuyển password thành `String` chỉ để tiện nối chuỗi, ghi log hoặc lưu vào cấu hình. Không đặt password trong exception message, log statement, telemetry, crash report, command-line argument hay source control. Với ứng dụng không có `Console`, lấy secret từ secret manager hoặc cơ chế cấp phát bí mật được kiểm soát của nền tảng triển khai.
+Do not convert a password into a `String` merely for convenient string concatenation, logging, or storing in configuration. Do not put passwords in exception messages, log statements, telemetry, crash reports, command-line arguments, or source control. For applications without a `Console`, retrieve secrets from a secret manager or controlled secret-provisioning mechanism of the deployment platform.
 
-### Lưu ý về việc API sao chép password
+### Notes on Password Copying by the API
 
-Javadoc của Java 27 nêu rõ `withEncryption(char[])` và `withDecryption(char[])` sao chép mảng password và lưu bản sao trong instance mới. Việc gọi `Arrays.fill(password, '\0')` chỉ xóa mảng gốc do ứng dụng giữ; không xóa được bản sao nội bộ của encoder/decoder. Các lớp này immutable và thread-safe, nhưng không cung cấp API để xóa password nội bộ một cách xác định.
+The Java 27 Javadoc states that `withEncryption(char[])` and `withDecryption(char[])` copy the password array and store the copy in the new instance. Calling `Arrays.fill(password, '\0')` only clears the original array held by the application; it does not clear the internal copy inside the encoder/decoder. These classes are immutable and thread-safe, but do not provide an API to deterministically wipe the internal password.
 
-Vì vậy:
+Therefore:
 
-- Dùng encoder/decoder cấu hình password trong phạm vi ngắn nhất có thể.
-- Không lưu một `PEMEncoder.withEncryption(password)` hoặc `PEMDecoder.withDecryption(password)` đã cấu hình vào singleton, static field hay cache dài hạn.
-- Xóa mảng password gốc trong `finally`.
-- Nếu cần tránh giữ password trong một codec instance, có thể dùng `EncryptedPrivateKeyInfo.encrypt(...)` hoặc `getKey(...)` với `char[]` cho một thao tác; các phương thức này cũng sao chép mảng trước khi dùng nhưng không tạo một decoder/encoder cấu hình lâu dài.
-- Không tuyên bố rằng xóa `char[]` bảo đảm mọi bản sao đã biến mất khỏi heap; provider, runtime hoặc thư viện có thể tạo bản sao tạm khác.
+- Keep password-configured encoders/decoders in the shortest possible scope.
+- Do not store a configured `PEMEncoder.withEncryption(password)` or `PEMDecoder.withDecryption(password)` in a singleton, static field, or long-lived cache.
+- Clear the original password array in `finally`.
+- If you want to avoid retaining a password inside a codec instance, you can use `EncryptedPrivateKeyInfo.encrypt(...)` or `getKey(...)` with `char[]` for a single operation; these methods also copy the array before use, but do not create a long-lived configured decoder/encoder.
+- Do not claim that clearing `char[]` guarantees all copies have disappeared from the heap; providers, the runtime, or libraries may create other temporary copies.
 
-Ví dụ an toàn hơn về vòng đời:
+A safer lifecycle example:
 
 ```java
 char[] password = console.readPassword("Passphrase: ");
@@ -357,89 +357,89 @@ try {
 }
 ```
 
-### Không để private key plaintext tồn tại lâu
+### Do Not Keep Plaintext Private Keys Around Long
 
-Sau khi giải mã, `PrivateKey` là một đối tượng có thể thực hiện ký hoặc giải mã. Việc tệp trên đĩa đã được mã hóa không làm cho đối tượng private key trong heap tự động được mã hóa. Hãy:
+After decryption, `PrivateKey` is an object capable of signing or decrypting. The fact that the file on disk is encrypted does not make the private key object on the heap automatically encrypted. Therefore:
 
-- Chỉ giải mã khi sắp thực hiện thao tác cần private key.
-- Không gọi `getEncoded()` rồi lưu byte array plaintext nếu không có yêu cầu đặc biệt.
-- Không ghi `PrivateKey`, `KeyPair`, PEM content hoặc password vào log.
-- Hạn chế số bản sao và phạm vi tham chiếu tới private key; tránh đưa vào cache lâu dài nếu không cần.
-- Không giả định garbage collection sẽ xóa dữ liệu nhạy cảm ngay lập tức hoặc xóa sạch mọi bản sao trong heap.
+- Only decrypt when about to perform an operation requiring the private key.
+- Do not call `getEncoded()` and store the plaintext byte array unless specifically required.
+- Do not write `PrivateKey`, `KeyPair`, PEM content, or passwords to logs.
+- Minimize the number of copies and reference scope of the private key; avoid putting it into long-lived caches unless necessary.
+- Do not assume garbage collection will erase sensitive data immediately or wipe all copies from the heap.
 
-## 8. Lưu trữ, phân phối, backup và rotation
+## 8. Storage, Distribution, Backup, and Rotation
 
-Mã hóa tệp bằng mật khẩu chỉ giải quyết một phần bài toán quản lý khóa. Cần bảo vệ cả tệp, password, bản sao và vòng đời khóa.
+Password-encrypting a file solves only part of key management. The file, password, copies, and key lifecycle must all be protected.
 
-| Tài sản | Cách quản lý |
+| Asset | How to manage |
 |---|---|
-| Tệp `ENCRYPTED PRIVATE KEY` | Lưu trong thư mục hạn chế quyền; không commit vào Git, package công khai hoặc image container. |
-| Passphrase | Lưu riêng trong secret manager hoặc cơ chế cấp phát bí mật được bảo vệ; không lưu cùng thư mục với tệp PEM. |
-| Bản backup | Mã hóa và kiểm soát quyền tương đương bản chính; kiểm tra khôi phục định kỳ. |
-| Public key/certificate | Có thể phân phối rộng hơn, nhưng vẫn cần xác minh nguồn, chuỗi chứng thư, thời hạn và trạng thái thu hồi. |
-| Private key sau giải mã | Chỉ giữ trong tiến trình và thời gian cần thiết; không ghi ra file tạm plaintext. |
+| `ENCRYPTED PRIVATE KEY` file | Store in a permission-restricted directory; do not commit to Git, public packages, or container images. |
+| Passphrase | Store separately in a secret manager or protected secret-provisioning mechanism; do not store in the same directory as the PEM file. |
+| Backups | Encrypt and enforce access controls equivalent to the primary copy; test restoration periodically. |
+| Public key/certificate | Can be distributed more broadly, though origin, certificate chain, validity, and revocation status still need verification. |
+| Decrypted private key | Keep only in the process and for the required duration; do not write to plaintext temp files. |
 
-Nếu passphrase bị lộ, giả định mọi bản PEM dùng passphrase đó có thể bị giải mã. Hãy có quy trình rotation: tạo key pair mới, cập nhật chứng thư hoặc public key ở các hệ thống phụ thuộc, chuyển dịch vụ sang key mới, thu hồi hoặc vô hiệu hóa key cũ khi phù hợp, và kiểm soát backup cũ theo chính sách lưu giữ.
+If a passphrase is compromised, assume every PEM copy using that passphrase could be decrypted. Maintain a rotation procedure: generate a new key pair, update certificates or public keys on dependent systems, switch services to the new key, revoke or disable the old key when appropriate, and govern old backups according to retention policies.
 
-Nếu mất passphrase, dữ liệu `ENCRYPTED PRIVATE KEY` có thể không khôi phục được. Không có API Java nào có thể bỏ qua mật khẩu hợp lệ để khôi phục private key. Do đó, phải kiểm tra backup và quy trình khôi phục trước khi chuyển khóa vào production.
+If the passphrase is lost, `ENCRYPTED PRIVATE KEY` data may be unrecoverable. There is no Java API that can bypass a valid password to recover a private key. Therefore, test backups and recovery workflows before moving keys into production.
 
-### Khi nào nên dùng keystore hoặc HSM thay cho PEM?
+### When Should You Use a Keystore or HSM Instead of PEM?
 
-PEM phù hợp cho trao đổi, bootstrap, tích hợp công cụ và lưu trữ file có kiểm soát. Nếu ứng dụng cần quản lý vòng đời khóa, alias, certificate chain và bảo vệ bằng cơ chế của nền tảng, cân nhắc `KeyStore` với loại hiện hành như `PKCS12`. Nếu private key không được phép xuất khỏi thiết bị, dùng HSM, smart card hoặc provider PKCS#11; trong trường hợp đó, PEM export có thể không khả dụng và cũng không nên cố xuất khóa ra ngoài.
+PEM is suitable for exchange, bootstrapping, tool integration, and controlled file storage. If an application needs to manage key lifecycles, aliases, certificate chains, and platform-level protection, consider `KeyStore` with a modern type such as `PKCS12`. If the private key must never be exported from a device, use an HSM, smart card, or PKCS#11 provider; in that case, PEM export may be unavailable and you should not attempt to export the key externally.
 
-Mã hóa PEM bằng mật khẩu không thay thế HSM/KMS, quyền truy cập hệ điều hành, audit, rotation hoặc chính sách phân quyền người vận hành.
+Password-encrypting PEM does not replace an HSM/KMS, OS access permissions, auditing, rotation, or operator authorization policies.
 
-## 9. Lỗi thường gặp khi giải mã
+## 9. Common Decryption Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `CryptoException` khi giải mã | Password sai, dữ liệu mã hóa hỏng hoặc provider không thực hiện được thao tác mật mã. | Xác minh secret được cấp, kiểm tra tệp và provider; không log password. |
-| `IllegalArgumentException` khi decode | PEM syntax sai, không có PEM block hoặc kiểu PEM không được hỗ trợ. | Kiểm tra header/footer, Base64 và dùng đúng overload `decode(..., Class)`. |
-| `ClassCastException` | Loại PEM không khớp class được yêu cầu. | Yêu cầu đúng `PrivateKey.class`, `KeyPair.class` hoặc `EncryptedPrivateKeyInfo.class`. |
-| Nhận `EncryptedPrivateKeyInfo` thay vì `PrivateKey` | Decoder chưa được cấu hình giải mã. | Gọi `withDecryption(password)` hoặc gọi `getKey(password)` trên `EncryptedPrivateKeyInfo`. |
-| Không đọc được `KeyPair` | Nội dung mã hóa chỉ có private key, không có public key. | Dùng `PrivateKey.class` hoặc tạo PEM từ `KeyPair` nếu cần cả hai. |
-| Không hỗ trợ thuật toán PBE | Provider/runtime không có thuật toán được ghi trong `AlgorithmIdentifier`. | Kiểm tra provider, algorithm name và chính sách crypto của runtime; không thay tham số ngẫu nhiên. |
-| Tệp bị đọc như văn bản nhưng không giải mã được | PEM chỉ là Base64; có thể nhãn là `PRIVATE KEY` không mã hóa hoặc là định dạng khác. | Kiểm tra PEM label và loại cấu trúc bên trong. |
-| Password đã xóa nhưng còn trong codec | `withEncryption`/`withDecryption` giữ bản sao password trong instance. | Dùng instance ngắn hạn; không giữ codec đã cấu hình trong singleton/cache. |
+| `CryptoException` when decrypting | Wrong password, corrupted encrypted data, or provider cannot perform the cryptographic operation. | Verify the provided secret, inspect the file and provider; do not log the password. |
+| `IllegalArgumentException` when decoding | Malformed PEM syntax, missing PEM block, or unsupported PEM type. | Check headers/footers, Base64, and use the proper `decode(..., Class)` overload. |
+| `ClassCastException` | PEM type does not match requested class. | Request the right `PrivateKey.class`, `KeyPair.class`, or `EncryptedPrivateKeyInfo.class`. |
+| Received `EncryptedPrivateKeyInfo` instead of `PrivateKey` | Decoder was not configured for decryption. | Call `withDecryption(password)` or call `getKey(password)` on `EncryptedPrivateKeyInfo`. |
+| Cannot read `KeyPair` | Encrypted content has only a private key, no public key. | Use `PrivateKey.class` or generate PEM from `KeyPair` if both are needed. |
+| Unsupported PBE algorithm | Provider/runtime lacks the algorithm recorded in `AlgorithmIdentifier`. | Check provider, algorithm name, and runtime crypto policy; do not swap parameters randomly. |
+| File read as text but cannot be decrypted | PEM is just Base64; label might be unencrypted `PRIVATE KEY` or a different format. | Check the PEM label and inner structure type. |
+| Password cleared yet still inside codec | `withEncryption`/`withDecryption` retains a copy of password in the instance. | Use short-lived instances; do not keep configured codecs in singletons/caches. |
 
-Khi decoder đọc từ `InputStream`, nếu gặp lỗi I/O hoặc lỗi cú pháp, vị trí stream có thể không còn nhất quán. Không tiếp tục decode nhiều block trên cùng stream sau khi đã xảy ra lỗi; mở stream mới hoặc xử lý từng block theo ranh giới rõ ràng.
+When a decoder reads from an `InputStream`, if an I/O error or syntax error occurs, the stream position may become inconsistent. Do not continue decoding multiple blocks on the same stream after an error has occurred; open a new stream or handle each block with clear boundaries.
 
-## 10. Tương thích JDK và cách bật preview
+## 10. JDK Compatibility and Enabling Preview
 
-PEM API là preview trong Java 26 và Java 27. Ví dụ dùng chữ ký Java 27 Third Preview:
+The PEM API is preview in Java 26 and Java 27. The examples use Java 27 Third Preview signatures:
 
 ```bash
-# Biên dịch bằng JDK 27
+# Compile with JDK 27
 javac --release 27 --enable-preview -d out src/WriteEncryptedPemKey.java
 
-# Chạy bằng JDK 27
+# Run with JDK 27
 java --enable-preview -cp out WriteEncryptedPemKey
 ```
 
-Phải bật preview ở cả compiler và runtime. Class file dùng preview gắn với release đã biên dịch; không lấy class file preview của Java 27 để chạy bằng JDK 28. Hãy biên dịch lại bằng JDK mục tiêu.
+Preview must be enabled in both the compiler and runtime. Class files using preview are tied to the compiled release; do not take Java 27 preview class files and run them on JDK 28. Recompile using the target JDK.
 
-JDK 28 Early Access có JEP 542 đưa PEM API thành chính thức và các Javadoc có `Since: 28`, không còn nhãn preview. Với một build JDK 28 EA đã tích hợp JEP 542, có thể biên dịch/chạy mà không cần `--enable-preview`. Tuy nhiên, JDK 28 chưa GA tại ngày cập nhật bài; không coi Early Access là runtime production được hỗ trợ. Khi JDK 28 phát hành, dùng JDK 28 GA và Javadoc tương ứng để xác nhận hợp đồng cuối cùng.
+JDK 28 Early Access includes JEP 542 making the PEM API official, and its Javadocs have `Since: 28` without preview labels. With a JDK 28 EA build integrating JEP 542, code can compile/run without `--enable-preview`. However, JDK 28 is not yet GA as of this lesson's update; do not treat Early Access as a supported production runtime. Once JDK 28 is released, use JDK 28 GA and the corresponding Javadoc to confirm the final contract.
 
-Không cần `--add-modules` vì các lớp thuộc `java.base`. Với ứng dụng modular, module descriptor không cần thêm `requires` cho `java.base` vì đây là module nền tảng được đọc mặc định.
+`--add-modules` is not required because the classes belong to `java.base`. For modular applications, the module descriptor does not need `requires` for `java.base` since it is the foundational module read by default.
 
-## 11. Checklist trước khi đưa khóa vào production
+## 11. Checklist Before Putting Keys into Production
 
-- [ ] Đã xác nhận PEM label là `ENCRYPTED PRIVATE KEY` và nội dung là PKCS #8 EncryptedPrivateKeyInfo.
-- [ ] Đã hiểu Base64/PEM không tự mã hóa dữ liệu.
-- [ ] Đã dùng PBE algorithm/provider được tổ chức phê duyệt và kiểm tra `getAlgName()` cùng `getAlgParameters()`.
-- [ ] Đã dùng passphrase có entropy cao; đã tính đến khả năng đoán mật khẩu ngoại tuyến nếu tệp bị đánh cắp.
-- [ ] Đã lấy password từ Console hoặc secret manager; không hard-code, không truyền qua command-line, không log.
-- [ ] Đã dùng `char[]` và xóa bản do ứng dụng sở hữu trong `finally`.
-- [ ] Đã hiểu `withEncryption`/`withDecryption` clone và giữ password trong instance; codec đã cấu hình chỉ tồn tại trong phạm vi ngắn.
-- [ ] Đã hạn chế quyền đọc tệp PEM, backup và thư mục chứa khóa.
-- [ ] Đã thử giải mã bằng đúng JDK/provider sẽ dùng ở production.
-- [ ] Đã thử quy trình sai password, tệp hỏng và khôi phục từ backup.
-- [ ] Đã không ghi private key plaintext vào log, file tạm hoặc cache dài hạn.
-- [ ] Đã có quy trình rotation, thu hồi và xử lý khi password bị lộ hoặc bị mất.
-- [ ] Đã cân nhắc PKCS12 keystore, KMS hoặc HSM nếu cần quản lý vòng đời hoặc khóa không xuất được.
-- [ ] Đã xác nhận trạng thái preview/final và biên dịch lại với đúng JDK release.
+- [ ] Confirmed the PEM label is `ENCRYPTED PRIVATE KEY` and the content is PKCS #8 EncryptedPrivateKeyInfo.
+- [ ] Understood that Base64/PEM does not encrypt data on its own.
+- [ ] Used an organization-approved PBE algorithm/provider and checked `getAlgName()` as well as `getAlgParameters()`.
+- [ ] Used a high-entropy passphrase; accounted for offline password-guessing attacks if the file is stolen.
+- [ ] Obtained the password from Console or a secret manager; not hard-coded, not passed via command line, not logged.
+- [ ] Used `char[]` and cleared the application-owned array in `finally`.
+- [ ] Understood that `withEncryption`/`withDecryption` clone and retain the password inside the instance; configured codecs exist only in short scopes.
+- [ ] Restricted read permissions on PEM files, backups, and key directories.
+- [ ] Tested decryption using the exact JDK/provider that will be used in production.
+- [ ] Tested wrong-password handling, corrupted files, and backup restoration workflows.
+- [ ] Did not write plaintext private keys into logs, temporary files, or long-lived caches.
+- [ ] Established procedures for rotation, revocation, and handling compromised or lost passwords.
+- [ ] Considered PKCS12 keystore, KMS, or HSM if lifecycle management or non-exportable keys are needed.
+- [ ] Confirmed preview/final status and recompiled with the exact target JDK release.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [JEP 538: PEM Encodings of Cryptographic Objects (Third Preview)](https://openjdk.org/jeps/538)
 - [JEP 542: PEM Encodings of Cryptographic Objects (Java 28)](https://openjdk.org/jeps/542)
@@ -454,4 +454,4 @@ Không cần `--add-modules` vì các lớp thuộc `java.base`. Với ứng d�
 - [RFC 5958: Asymmetric Key Packages](https://www.rfc-editor.org/rfc/rfc5958)
 - [JDK Releases and Support Timeline](https://ops.java/releases/?lang=en)
 
-*Cập nhật nội dung: 27-11-2026. Ví dụ API dùng Java 27 Third Preview; JDK 28 Early Access đã tích hợp JEP 542 thành API chính thức nhưng chưa GA. Kiểm tra JDK/provider và chính sách mật mã đang triển khai trước khi lưu hoặc phân phối private key.*
+*Content updated: 27-11-2026. API examples use Java 27 Third Preview; JDK 28 Early Access has integrated JEP 542 as an official API but is not yet GA. Verify the deployed JDK/provider and cryptographic policies before storing or distributing private keys.*

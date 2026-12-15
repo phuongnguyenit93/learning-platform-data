@@ -1,32 +1,32 @@
-# boxed() và mapToObj() trong Primitive Stream (Java 8+)
+# boxed() and mapToObj() in Primitive Streams (Java 8+)
 
-## 1. Mục tiêu: chuyển từ luồng giá trị nguyên thủy sang luồng đối tượng
+## 1. Objective: Converting from a Stream of Primitive Values to a Stream of Objects
 
-Java cung cấp ba loại **primitive stream** chính: **IntStream**, **LongStream** và **DoubleStream**. Chúng xử lý trực tiếp các giá trị **int**, **long**, **double** và có những phép toán như **sum()**, **average()**, **min()**, **max()** mà không cần biến từng giá trị thành đối tượng wrapper.
+Java provides three main **primitive streams**: **IntStream**, **LongStream**, and **DoubleStream**. They process **int**, **long**, and **double** values directly and provide operations like **sum()**, **average()**, **min()**, and **max()** without converting each value into a wrapper object.
 
-Tuy nhiên, khi cần tạo **List<Integer>**, phân nhóm bằng **Collectors.groupingBy(...)**, tạo mã hiển thị **String**, hoặc tạo một đối tượng nghiệp vụ từ số nguyên, ta cần chuyển sang **Stream<T>** của các đối tượng. Hai phương thức trung tâm là:
+However, when you need to build a **List<Integer>**, group with **Collectors.groupingBy(...)**, format display **String** values, or construct domain objects from integers, you must convert to a **Stream<T>** of objects. The two central methods are:
 
-- **boxed()**: chuyển mỗi giá trị nguyên thủy sang đúng kiểu wrapper của nó, ví dụ **int -> Integer**. Mục đích là giữ nguyên ý nghĩa giá trị số và đổi sang **Stream<Integer>**.
-- **mapToObj(mapper)**: áp dụng hàm chuyển đổi do bạn định nghĩa cho mỗi giá trị nguyên thủy và nhận một **Stream<U>**; U có thể là **String**, **Integer**, **Long**, một record/class nghiệp vụ hoặc kiểu tham chiếu khác.
+- **boxed()**: converts each primitive value to its exact wrapper type, e.g., **int -> Integer**. The purpose is to preserve the numeric value while switching to **Stream<Integer>**.
+- **mapToObj(mapper)**: applies a user-defined transformation function to each primitive value and returns a **Stream<U>**; U can be **String**, **Integer**, **Long**, a domain record/class, or another reference type.
 
-Sau bài này, bạn sẽ phân biệt chính xác hai API; theo dõi kiểu của từng bước pipeline; biết cách chuyển sang List/Map/mảng; hiểu boxing/unboxing, null, thứ tự, hiệu suất và các lỗi thường gặp.
+After this lesson, you will accurately distinguish these two APIs; track the type at every pipeline stage; convert to Lists/Maps/arrays; and understand boxing/unboxing, null, ordering, performance, and common mistakes.
 
-Các phương thức **boxed()** và **mapToObj()** đã có từ Java 8 và vẫn là API hợp lệ, được duy trì trong Java hiện đại. Các ví dụ chính được viết tương thích Java 8 và chạy được trên JDK 17+.
+Both **boxed()** and **mapToObj()** have existed since Java 8 and remain valid, maintained APIs in modern Java. The main examples are written to be Java 8-compatible and run on JDK 17+.
 
-## 2. Primitive Stream và object Stream khác nhau ở đâu?
+## 2. How Do Primitive Streams Differ from Object Streams?
 
-| Loại luồng | Kiểu phần tử mà API xử lý | Ví dụ tạo | Phép toán có ích |
+| Stream kind | Element type handled by API | Creation example | Useful operations |
 | --- | --- | --- | --- |
 | IntStream | int | IntStream.rangeClosed(1, 3) | sum(), average(), map(IntUnaryOperator) |
 | LongStream | long | LongStream.of(2L, 4L) | sum(), average(), map(LongUnaryOperator) |
 | DoubleStream | double | DoubleStream.of(1.5, 2.5) | sum(), average(), map(DoubleUnaryOperator) |
-| Stream<T> | đối tượng tham chiếu T | Stream.of("A", "B") | collect(Collector), map(Function), groupingBy qua collect |
+| Stream<T> | reference object T | Stream.of("A", "B") | collect(Collector), map(Function), groupingBy via collect |
 
-Với **IntStream.of(1, 2, 3)**, phần tử đi qua lambda kiểu **int**. Với **Stream<Integer>**, phần tử là một đối tượng **Integer**, có thể làm việc với các API generic yêu cầu kiểu tham chiếu.
+With **IntStream.of(1, 2, 3)**, elements passed to lambdas have type **int**. With **Stream<Integer>**, elements are **Integer** objects, which work with generic APIs requiring reference types.
 
-**Java không có Stream<int> hoặc List<int>.** Generic của Java dùng kiểu tham chiếu, nên khi cần **Stream<Integer>** ta dùng **boxed()** hoặc **mapToObj(...)**. Java cũng không có các chuyên biệt Stream chuẩn tương ứng riêng cho boolean, byte, short, char, float; ba primitive stream của package này là int, long và double.
+**Java has no Stream<int> or List<int>.** Java generics use reference types, so when **Stream<Integer>** is needed we use **boxed()** or **mapToObj(...)**. Java also has no dedicated standard Stream specializations for boolean, byte, short, char, or float; the three primitive streams in this package are int, long, and double.
 
-Sơ đồ biến đổi:
+Transformation diagram:
 
 ~~~text
 IntStream        -- boxed() ------------------> Stream<Integer>
@@ -40,13 +40,13 @@ DoubleStream     -- boxed() ------------------> Stream<Double>
                  -- mapToObj(double -> U) ----> Stream<U>
 ~~~
 
-Hai phép biến đổi đều là **intermediate operation**: chúng tạo pipeline mới, chưa thu thập kết quả và chưa tự chạy mọi phần tử. Terminal operation như **collect**, **toArray**, **forEach** hoặc **count** mới kích hoạt việc xử lý khi cần.
+Both transformations are **intermediate operations**: they build a new pipeline without collecting results or immediately processing all elements. Terminal operations such as **collect**, **toArray**, **forEach**, or **count** trigger processing when needed.
 
-## 3. Chữ ký API và kiểu kết quả
+## 3. API Signatures and Return Types
 
-Trong API Java Stream hiện hành, các phương thức có các chữ ký cốt lõi sau:
+In the current Java Stream API, the methods have the following core signatures:
 
-| Nguồn | Phương thức | Kiểu trả về |
+| Source | Method | Return type |
 | --- | --- | --- |
 | IntStream | boxed() | Stream<Integer> |
 | LongStream | boxed() | Stream<Long> |
@@ -55,9 +55,9 @@ Trong API Java Stream hiện hành, các phương thức có các chữ ký cố
 | LongStream | <U> mapToObj(LongFunction<? extends U>) | Stream<U> |
 | DoubleStream | <U> mapToObj(DoubleFunction<? extends U>) | Stream<U> |
 
-Các kiểu hàm mapper nhận primitive tương ứng: **IntFunction** nhận int, **LongFunction** nhận long, **DoubleFunction** nhận double; chúng trả một đối tượng thuộc kiểu U. Không phải đóng hộp đầu vào thành Integer/Long/Double chỉ để gọi mapper.
+The mapper functional interfaces accept the corresponding primitive: **IntFunction** accepts int, **LongFunction** accepts long, and **DoubleFunction** accepts double; they return an object of type U. Inputs do not need to be boxed into Integer/Long/Double just to invoke the mapper.
 
-Ví dụ độc lập ở mức biểu thức:
+Standalone expression-level examples:
 
 ~~~java
 Stream<Integer> a = IntStream.of(1, 2, 3).boxed();
@@ -71,28 +71,28 @@ Stream<Integer> alsoBoxed = IntStream.of(1, 2, 3)
         .mapToObj(Integer::valueOf);
 ~~~
 
-Ở đoạn minh họa này, các lớp **Stream**, **IntStream**, **LongStream**, **DoubleStream** cần import từ **java.util.stream**.
+In this illustration, **Stream**, **IntStream**, **LongStream**, and **DoubleStream** must be imported from **java.util.stream**.
 
-**boxed()** biểu diễn trực tiếp ý định "chuyển sang wrapper". **mapToObj(Integer::valueOf)** tạo giá trị Integer tương ứng và có cùng kiểu kết quả, nhưng diễn đạt bằng ánh xạ do người viết cung cấp. Khi chỉ cần wrapper tương ứng, thường chọn **boxed()** vì rõ ràng hơn.
+**boxed()** directly expresses the intent "convert to wrapper". **mapToObj(Integer::valueOf)** produces the corresponding Integer values with the same return type, but expresses it via a user-supplied mapping. When only the corresponding wrapper is needed, **boxed()** is usually chosen because it is clearer.
 
-**mapToObj(n -> n)** cũng có thể tạo **Stream<Integer>** nhờ boxing tự động của Java khi suy luận kiểu trả về. Tuy nhiên, đây vẫn là phép ánh xạ; nếu mục đích chỉ là boxing, **boxed()** thể hiện ý định tốt hơn.
+**mapToObj(n -> n)** can also produce **Stream<Integer>** thanks to Java autoboxing during return-type inference. However, it is still a mapping operation; if the sole goal is boxing, **boxed()** conveys the intent better.
 
-## 4. Hiểu đúng boxed(): không phải chuyển thành List hoặc mảng
+## 4. Understanding boxed() Correctly: It Does Not Produce a List or Array
 
-**IntStream.boxed()** tạo **Stream<Integer>**, chưa tạo **List<Integer>**, **Integer[]**, hay một collection sẵn có.
+**IntStream.boxed()** creates a **Stream<Integer>**, not a **List<Integer>**, **Integer[]**, or materialized collection.
 
 ~~~java
-// Dòng này chỉ tạo pipeline object Stream.
+// This line only constructs an object Stream pipeline.
 Stream<Integer> stream = IntStream.rangeClosed(1, 4).boxed();
 
-// Collect mới tạo danh sách.
+// collect actually builds the list.
 List<Integer> numbers = stream.collect(Collectors.toList());
 // [1, 2, 3, 4]
 ~~~
 
-**Không tái sử dụng stream** sau khi terminal operation đã chạy. Nếu muốn tạo nhiều kết quả từ cùng một nguồn, hãy tạo pipeline mới từ nguồn.
+**Do not reuse a stream** after a terminal operation has executed. If you need multiple results from the same source, create a new pipeline from the source.
 
-Các cách kết thúc pipeline sau boxing:
+Ways to terminate a pipeline after boxing:
 
 ~~~java
 List<Integer> numbers = IntStream.rangeClosed(1, 4)
@@ -108,27 +108,27 @@ Integer[] array = IntStream.rangeClosed(1, 4)
         .toArray(Integer[]::new);
 ~~~
 
-Giải thích:
+Explanation:
 
-- **toList** thông qua **Collectors.toList()** thu các Integer vào List, nhưng API Collector này **không hứa kiểu List cụ thể hay khả năng sửa đổi** của kết quả. Nếu nhất thiết cần List có thể sửa, dùng **Collectors.toCollection(ArrayList::new)**.
-- **toSet()** loại các giá trị Integer trùng theo equals/hashCode; thứ tự duyệt Set không được bảo đảm.
-- **toArray(Integer[]::new)** tạo mảng runtime kiểu Integer[].
+- **toList** via **Collectors.toList()** collects Integers into a List, though this Collector API **makes no guarantees about the concrete List type or mutability** of the result. If a mutable List is strictly required, use **Collectors.toCollection(ArrayList::new)**.
+- **toSet()** removes duplicate Integer values per equals/hashCode; Set iteration order is not guaranteed.
+- **toArray(Integer[]::new)** creates a runtime array of type Integer[].
 
-Trên Java 16+, bạn cũng có thể viết:
+On Java 16+, you can also write:
 
 ~~~java
 List<Integer> numbers = IntStream.rangeClosed(1, 4)
         .boxed()
-        .toList(); // Java 16+; List kết quả không hỗ trợ thay đổi phần tử
+        .toList(); // Java 16+; resulting List does not support element modification
 ~~~
 
-**Stream.toList()** không phải API Java 8, dù hiện nay vẫn hoàn toàn áp dụng. Nếu dự án cần tương thích Java 8, giữ cách **collect(Collectors.toList())** hoặc **toCollection(...)**.
+**Stream.toList()** is not a Java 8 API, though it is widely used today. If the project needs Java 8 compatibility, keep **collect(Collectors.toList())** or **toCollection(...)**.
 
-## 5. mapToObj(): biến mỗi primitive thành đối tượng theo quy tắc riêng
+## 5. mapToObj(): Transforming Each Primitive into an Object by Custom Rules
 
-Điểm mạnh của **mapToObj** là tạo ra một kiểu đối tượng **khác** với wrapper thông thường.
+The strength of **mapToObj** is creating an object type **other** than the default wrapper.
 
-### 5.1. Tạo chuỗi để hiển thị
+### 5.1. Creating Strings for Display
 
 ~~~java
 List<String> labels = IntStream.rangeClosed(1, 3)
@@ -137,11 +137,11 @@ List<String> labels = IntStream.rangeClosed(1, 3)
 // [Order-1, Order-2, Order-3]
 ~~~
 
-Ở đây **n** là primitive int; lambda tạo String, và kiểu sau map là **Stream<String>**. Không có bước **boxed()** riêng trước đó.
+Here **n** is a primitive int; the lambda creates a String, and the stream type after mapping is **Stream<String>**. There is no separate **boxed()** step beforehand.
 
-### 5.2. Tạo đối tượng nghiệp vụ
+### 5.2. Creating Domain Objects
 
-Giả sử hệ thống có class **Ticket** với constructor **Ticket(int id, String status)**:
+Suppose the system has a **Ticket** class with constructor **Ticket(int id, String status)**:
 
 ~~~java
 List<Ticket> tickets = IntStream.rangeClosed(1, 3)
@@ -149,9 +149,9 @@ List<Ticket> tickets = IntStream.rangeClosed(1, 3)
         .collect(Collectors.toList());
 ~~~
 
-Mỗi số nguyên được ánh xạ thành một Ticket. Ví dụ đầy đủ có class Ticket thực sự nằm ở phần 8, nên có thể biên dịch toàn bộ mà không cần tạo class giả.
+Each integer is mapped into a Ticket. A complete example with a real Ticket class is in section 8, so the full program compiles without dummy classes.
 
-### 5.3. LongStream và DoubleStream cũng dùng mapToObj
+### 5.3. LongStream and DoubleStream Also Support mapToObj
 
 ~~~java
 List<String> longIds = LongStream.of(1000L, 2000L)
@@ -166,9 +166,9 @@ List<String> formatted = DoubleStream.of(1.25, 2.5)
 // [1.25, 2.50]
 ~~~
 
-**Locale.ROOT** giúp ví dụ định dạng thập phân dự đoán được, không thay đổi dấu phân cách theo locale hệ thống. Đây là ví dụ hiển thị số; nếu bài toán là tiền tệ hoặc tài chính, cần một mô hình làm tròn và chính xác riêng thay vì dựa đơn thuần vào double.
+**Locale.ROOT** makes decimal formatting predictable across the example without changing separators based on the system locale. This is a number-formatting example; if the problem involves currency or finance, a dedicated rounding and precision model is needed rather than relying solely on double.
 
-### 5.4. mapToObj có thể vẫn trả wrapper
+### 5.4. mapToObj Can Still Return Wrappers
 
 ~~~java
 Stream<Integer> viaMapper = IntStream.rangeClosed(1, 3)
@@ -178,21 +178,21 @@ Stream<Integer> viaBoxed = IntStream.rangeClosed(1, 3)
         .boxed();
 ~~~
 
-Hai pipeline tương đương về **giá trị từng phần tử** (1, 2, 3) và kiểu **Stream<Integer>**. Không dựa vào danh tính đối tượng wrapper để so sánh chúng; quy tắc caching của wrapper có thể khiến một số tham chiếu được dùng lại.
+Both pipelines are equivalent in **per-element values** (1, 2, 3) and type **Stream<Integer>**. Do not rely on wrapper object identity to compare them; wrapper caching rules may cause certain references to be reused.
 
-## 6. boxed(), mapToObj(), map() và mapToInt(): chọn đúng hướng
+## 6. boxed(), mapToObj(), map(), and mapToInt(): Choosing the Right Direction
 
-Bốn phương thức thường bị nhầm vì tên tương tự nhau:
+Four methods are often confused due to similar names:
 
-| Lời gọi | Trước -> sau | Mục đích |
+| Call | Before -> after | Purpose |
 | --- | --- | --- |
-| IntStream.map(IntUnaryOperator) | int -> int | Biến đổi số nhưng giữ primitive stream |
-| IntStream.boxed() | int -> Integer | Chuyển sang wrapper tương ứng |
-| IntStream.mapToObj(IntFunction<U>) | int -> U | Biến đổi primitive thành đối tượng bất kỳ |
-| Stream<T>.map(Function<T,R>) | T -> R | Biến đổi đối tượng thành đối tượng |
-| Stream<T>.mapToInt(ToIntFunction<T>) | T -> int | Chuyển object stream về IntStream |
+| IntStream.map(IntUnaryOperator) | int -> int | Transforms numbers while staying in a primitive stream |
+| IntStream.boxed() | int -> Integer | Converts to the corresponding wrapper |
+| IntStream.mapToObj(IntFunction<U>) | int -> U | Transforms primitives into any object type |
+| Stream<T>.map(Function<T,R>) | T -> R | Transforms objects into objects |
+| Stream<T>.mapToInt(ToIntFunction<T>) | T -> int | Converts an object stream into an IntStream |
 
-Ví dụ tính bình phương:
+Example computing squares:
 
 ~~~java
 int sum = IntStream.rangeClosed(1, 4)
@@ -200,23 +200,23 @@ int sum = IntStream.rangeClosed(1, 4)
         .sum(); // 1 + 4 + 9 + 16 = 30
 ~~~
 
-Pipeline trên **không cần boxing** vì toàn bộ công việc vẫn là phép toán trên int.
+The pipeline above **requires no boxing** because all work remains `int` arithmetic.
 
-Nếu yêu cầu là danh sách chuỗi bình phương:
+If a list of squared strings is required:
 
 ~~~java
 List<String> squares = IntStream.rangeClosed(1, 4)
         .map(n -> n * n)
         .mapToObj(String::valueOf)
         .collect(Collectors.toList());
-// [1, 4, 9, 16] dưới dạng List<String>
+// [1, 4, 9, 16] as List<String>
 ~~~
 
-Ở đây đặt **map** trước **mapToObj** giúp biến đổi số bằng primitive rồi mới chuyển thành String.
+Here placing **map** before **mapToObj** performs numeric transformation on primitives before converting to String.
 
-Nếu viết **boxed().map(n -> n * n)**, biểu thức vẫn hoạt động nhưng các phần tử bên trong **Stream<Integer>** phải qua unboxing và boxing khi tính toán. Nếu chỉ cần tổng hay phép xử lý số học, nên ở lại IntStream đến khi thật sự cần đối tượng.
+If you write **boxed().map(n -> n * n)**, the expression still works, but elements inside **Stream<Integer>** undergo unboxing and boxing during computation. If you only need sums or numeric operations, stay on IntStream until objects are genuinely required.
 
-Để chuyển ngược từ **Stream<Integer>** sang **IntStream**:
+To convert back from **Stream<Integer>** to **IntStream**:
 
 ~~~java
 int sum = IntStream.rangeClosed(1, 4)
@@ -225,36 +225,36 @@ int sum = IntStream.rangeClosed(1, 4)
         .sum(); // 10
 ~~~
 
-Việc chuyển qua lại ở đây chỉ để minh họa; ứng dụng thực tế nên tính trực tiếp bằng **IntStream.rangeClosed(1, 4).sum()** nếu không cần dữ liệu trung gian dạng wrapper.
+The round-trip here is strictly illustrative; real applications should compute directly with **IntStream.rangeClosed(1, 4).sum()** if intermediate wrapper data is not needed.
 
-## 7. Sơ đồ quyết định kiểu kết quả và terminal operation
+## 7. Decision Diagram for Result Types and Terminal Operations
 
 ~~~text
-Bắt đầu: IntStream / LongStream / DoubleStream
+Start: IntStream / LongStream / DoubleStream
    |
-   | Cần chỉ xử lý số nguyên thủy?
-   +-- Có -> filter / map / sum / average / min / max / toArray()
+   | Need only primitive numeric processing?
+   +-- Yes -> filter / map / sum / average / min / max / toArray()
    |
-   | Cần Stream<Integer>/Stream<Long>/Stream<Double>?
-   +-- Có -> boxed()
+   | Need Stream<Integer>/Stream<Long>/Stream<Double>?
+   +-- Yes -> boxed()
    |           +-- collect(toList/toSet/groupingBy...)
    |           +-- toArray(Wrapper[]::new)
    |
-   | Cần String, DTO, label hoặc đối tượng khác?
-   +-- Có -> mapToObj(primitive -> object)
+   | Need String, DTO, label, or another object?
+   +-- Yes -> mapToObj(primitive -> object)
                +-- map/filter/groupingBy/collect...
                +-- toArray(Target[]::new)
 ~~~
 
-**Tại thời điểm gọi boxed/mapToObj, bạn mới có một Stream của object, chưa có List, Set hay array.** Bộ sưu tập xuất hiện sau một terminal operation phù hợp.
+**At the moment you call boxed/mapToObj, you only have a Stream of objects, not yet a List, Set, or array.** The collection is produced after an appropriate terminal operation.
 
-Nếu cần **int[]**, không đi vòng qua boxing:
+If you need **int[]**, do not detour through boxing:
 
 ~~~java
 int[] primitive = IntStream.rangeClosed(1, 3).toArray();
 ~~~
 
-Nếu cần **Integer[]**, phải tạo mảng wrapper từ object stream:
+If you need **Integer[]**, build a wrapper array from the object stream:
 
 ~~~java
 Integer[] wrappers = IntStream.rangeClosed(1, 3)
@@ -262,7 +262,7 @@ Integer[] wrappers = IntStream.rangeClosed(1, 3)
         .toArray(Integer[]::new);
 ~~~
 
-Nếu cần **String[]**, có thể map trực tiếp:
+If you need **String[]**, map directly:
 
 ~~~java
 String[] labels = IntStream.rangeClosed(1, 3)
@@ -270,9 +270,9 @@ String[] labels = IntStream.rangeClosed(1, 3)
         .toArray(String[]::new);
 ~~~
 
-## 8. Chương trình chạy được: cả boxing, mapping, grouping và kiểu mảng
+## 8. Runnable Program: Boxing, Mapping, Grouping, and Array Types
 
-Tạo tệp **PrimitiveObjectBridgeDemo.java**:
+Create the file **PrimitiveObjectBridgeDemo.java**:
 
 ~~~java
 import java.util.*;
@@ -351,14 +351,14 @@ public class PrimitiveObjectBridgeDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac PrimitiveObjectBridgeDemo.java
 java PrimitiveObjectBridgeDemo
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 boxed: [1, 2, 3, 4]
@@ -374,25 +374,25 @@ label array: [T-1, T-2, T-3]
 non-null: [N0, N1]
 ~~~
 
-Chương trình được viết bằng tính năng có sẵn trong Java 8 và có thể chạy trên Java 17+. Phần **TreeMap::new** trong **groupingBy** cố định thứ tự duyệt khóa **even** rồi **odd**, giúp stdout xác định. **Collectors.toList()** giữ thứ tự phần tử trong các nhóm của nguồn ordered dùng trong ví dụ này.
+The program uses features available in Java 8 and runs on Java 17+. Passing **TreeMap::new** in **groupingBy** fixes the key traversal order to **even** then **odd**, making stdout deterministic. **Collectors.toList()** preserves element order within groups for the ordered source used in this example.
 
-Phân tích đầu ra:
+Output breakdown:
 
-1. **boxedIds**: giá trị int được chuyển sang Integer. Kết quả in trong List vẫn giống số nguyên nhưng kiểu các phần tử là wrapper.
-2. **labels**: mapToObj chuyển số thành chuỗi **T-n** và không cần bước boxing trung gian.
-3. **tickets**: mỗi số là id để xây một **Ticket**. **Ticket.toString()** chỉ được định nghĩa để minh họa đầu ra ổn định.
-4. **longs**: LongStream.boxed tạo Stream<Long>, sau collect là List<Long>.
-5. **prices**: DoubleStream.mapToObj tạo String đã định dạng, không trả Stream<Double>.
-6. **byParity**: groupingBy là Collector dùng trên **Stream<Integer>** sau boxing. Mỗi khóa có List<Integer> tương ứng.
-7. **primitiveSum** và **unboxedSum** đều là 10; việc boxing rồi unboxing không cần thiết trong bài toán chỉ tính tổng.
-8. **raw** là int[], **typed** là Integer[], **typedLabels** là String[]. Cách in Arrays.toString giống nhau với số, nhưng kiểu mảng thực tế khác nhau.
-9. **nonNull** cho thấy mapper có thể trả null và object stream có thể lọc bỏ null trước khi thu thập.
+1. **boxedIds**: `int` values are converted to `Integer`. Printed List output looks like integers, but the element type is the wrapper.
+2. **labels**: `mapToObj` turns numbers into **T-n** strings without an intermediate boxing step.
+3. **tickets**: each number serves as an id to construct a **Ticket**. **Ticket.toString()** is defined solely to show stable output.
+4. **longs**: `LongStream.boxed` creates `Stream<Long>`, collected into `List<Long>`.
+5. **prices**: `DoubleStream.mapToObj` produces formatted Strings instead of returning `Stream<Double>`.
+6. **byParity**: `groupingBy` is a Collector operating on **Stream<Integer>** after boxing. Each key maps to its corresponding `List<Integer>`.
+7. **primitiveSum** and **unboxedSum** are both 10; boxing and unboxing back is unnecessary when only summing.
+8. **raw** is `int[]`, **typed** is `Integer[]`, **typedLabels** is `String[]`. `Arrays.toString` formats the numeric arrays identically, though their runtime array types differ.
+9. **nonNull** shows that a mapper can return null and the object stream can filter nulls out before collecting.
 
-## 9. Khi nào boxed() là lựa chọn thích hợp?
+## 9. When Is boxed() the Appropriate Choice?
 
-### 9.1. Cần Collector chỉ áp dụng trực tiếp với Stream<T>
+### 9.1. Needing a Collector That Only Applies Directly to Stream<T>
 
-Các **Collectors** như **groupingBy**, **partitioningBy**, **toMap**, **toSet** là công cụ dành cho object stream. Nếu nguồn là IntStream và yêu cầu Map nhóm các số, boxed cung cấp chiếc cầu trực tiếp:
+**Collectors** such as **groupingBy**, **partitioningBy**, **toMap**, and **toSet** are tools for object streams. If the source is an IntStream and you need a Map grouping the numbers, `boxed` provides the direct bridge:
 
 ~~~java
 Map<String, List<Integer>> groups =
@@ -402,11 +402,11 @@ Map<String, List<Integer>> groups =
                         n -> n % 2 == 0 ? "even" : "odd"));
 ~~~
 
-Các phần tử Integer trong mỗi nhóm vẫn phản ánh giá trị nguồn. Nếu cần thứ tự Map nhất định, dùng overload **groupingBy(classifier, mapFactory, downstream)**, như chương trình ở phần 8.
+The Integer elements in each group reflect the source values. If a deterministic Map order is needed, use the **groupingBy(classifier, mapFactory, downstream)** overload, as in the program in section 8.
 
-Lưu ý **IntStream** cũng có một overload **collect(supplier, accumulator, combiner)** riêng sử dụng primitive int. Tuy nhiên, nó **không phải** phương thức **collect(Collector)** của Stream<T>. Nếu cần trực tiếp **Collectors.groupingBy**, cách đơn giản là chuyển sang Stream<Integer> bằng boxed.
+Note that **IntStream** also has its own **collect(supplier, accumulator, combiner)** overload operating on primitive `int`. However, it is **not** the **collect(Collector)** method of `Stream<T>`. If you directly need **Collectors.groupingBy**, the straightforward way is converting to `Stream<Integer>` via `boxed`.
 
-### 9.2. Cần List<Integer> cho API có generic
+### 9.2. Needing List<Integer> for Generic APIs
 
 ~~~java
 List<Integer> indices = IntStream.range(0, 4)
@@ -415,21 +415,21 @@ List<Integer> indices = IntStream.range(0, 4)
 // [0, 1, 2, 3]
 ~~~
 
-Kết quả là ArrayList<Integer> có thể sửa đổi nhờ collector **toCollection(ArrayList::new)**. Đây là lựa chọn phù hợp nếu API cần danh sách các chỉ số và người gọi phải có thể thêm/xóa phần tử.
+The result is a mutable `ArrayList<Integer>` thanks to the **toCollection(ArrayList::new)** collector. This is suitable when an API requires a list of indices and the caller must be able to add or remove elements.
 
-### 9.3. Cần gọi phương thức yêu cầu Stream<Integer>
+### 9.3. Calling a Method That Requires Stream<Integer>
 
-Nếu một hàm nhận **Stream<Integer>**, không thể đưa **IntStream** vào chỉ vì cả hai biểu diễn số nguyên. Chúng là **hai kiểu API khác nhau**. Boxing làm rõ bước chuyển:
+If a method accepts **Stream<Integer>**, you cannot pass an **IntStream** merely because both represent integers. They are **two distinct API types**. Boxing makes the conversion explicit:
 
 ~~~java
 Stream<Integer> values = IntStream.of(3, 5, 8).boxed();
 ~~~
 
-Khi dùng xong Stream này trong một terminal operation, phải tạo stream mới nếu cần tính toán tiếp từ nguồn.
+Once this Stream is consumed in a terminal operation, a new stream must be created if further computation from the source is needed.
 
-## 10. Khi nào mapToObj() là lựa chọn thích hợp?
+## 10. When Is mapToObj() the Appropriate Choice?
 
-### 10.1. Tạo nhãn UI và mã định danh
+### 10.1. Creating UI Labels and Identifiers
 
 ~~~java
 List<String> rowIds = IntStream.rangeClosed(1, 3)
@@ -438,11 +438,11 @@ List<String> rowIds = IntStream.rangeClosed(1, 3)
 // [row-1, row-2, row-3]
 ~~~
 
-Thứ tự từ IntStream.rangeClosed được giữ ở List sau collect với nguồn ordered. Tuy nhiên, nếu dùng parallel stream, không được giả định mapper được gọi theo thứ tự thời gian tăng dần; chỉ kết quả có hợp đồng về encounter order mới được sử dụng làm căn cứ.
+Ordering from `IntStream.rangeClosed` is preserved in the List after collecting from an ordered source. However, if using a parallel stream, do not assume the mapper is invoked in increasing chronological order; rely only on the encounter order contract of the result.
 
-### 10.2. Tạo hàng dữ liệu có chỉ số đi kèm
+### 10.2. Creating Data Rows Paired with Their Indices
 
-Giả sử bạn có danh sách tên và cần kết quả chứa **vị trí** cùng **giá trị**. Với Java 17+ có thể dùng **record** để khai báo dữ liệu gọn:
+Suppose you have a list of names and need results containing both **position** and **value**. With Java 17+, a **record** defines the data concisely:
 
 ~~~java
 record IndexedName(int index, String name) {}
@@ -453,9 +453,9 @@ List<IndexedName> rows = IntStream.range(0, names.size())
         .collect(Collectors.toList());
 ~~~
 
-Đây là **đoạn minh họa bổ sung yêu cầu Java 17+** do sử dụng record. Phương thức mapToObj vẫn là API Java 8; nếu dự án yêu cầu Java 8, thay record bằng một class có constructor tương ứng. Nguồn List trong ví dụ không bị sửa trong khi pipeline chạy.
+This is an **additional illustrative snippet requiring Java 17+** due to using `record`. The `mapToObj` method itself is a Java 8 API; if a project targets Java 8, replace the record with a class and matching constructor. The source List in the example is not modified while the pipeline runs.
 
-### 10.3. Tạo ngày theo offset
+### 10.3. Generating Dates by Offset
 
 ~~~java
 java.time.LocalDate start = java.time.LocalDate.of(2026, 1, 1);
@@ -466,9 +466,9 @@ List<java.time.LocalDate> days = IntStream.range(0, 3)
 // [2026-01-01, 2026-01-02, 2026-01-03]
 ~~~
 
-Đây là ví dụ hay dùng cho lịch: mapper nhận số ngày offset và trả **LocalDate**. **LocalDate.plusDays(long)** chấp nhận int nhờ mở rộng sang long, nên method reference có thể phù hợp với IntFunction<LocalDate>. Nguồn vẫn chỉ là các int, còn Stream mới chứa các đối tượng ngày bất biến.
+This is a common calendar pattern: the mapper takes a day offset and returns **LocalDate**. **LocalDate.plusDays(long)** accepts `int` via widening to `long`, so the method reference fits `IntFunction<LocalDate>`. The source remains simple `int` values, while the new Stream holds immutable date objects.
 
-### 10.4. Cần tính toán số trước, rồi tạo đối tượng cuối
+### 10.4. Performing Numeric Math First, Then Creating Final Objects
 
 ~~~java
 List<String> labels = IntStream.rangeClosed(1, 3)
@@ -478,11 +478,11 @@ List<String> labels = IntStream.rangeClosed(1, 3)
 // [Score 10, Score 20, Score 30]
 ~~~
 
-**map** giữ phần primitive, **mapToObj** tạo String ở bước cuối trước khi collect. Cách này thường rõ và gọn hơn **boxed().map(...)** cho cùng mục tiêu, đồng thời tránh bước wrapper trung gian không cần thiết.
+**map** handles the primitive portion, and **mapToObj** creates the String at the last step before `collect`. This is usually clearer and cleaner than **boxed().map(...)** for the same goal, while avoiding an unnecessary intermediate wrapper step.
 
-## 11. Kiểu của kết quả: List, mảng, Optional và toán tử terminal
+## 11. Result Types: List, Array, Optional, and Terminal Operators
 
-### 11.1. Sự khác biệt giữa int[], Integer[] và Object[]
+### 11.1. Differences Among int[], Integer[], and Object[]
 
 ~~~java
 int[] primitive = IntStream.of(1, 2).toArray();
@@ -496,11 +496,11 @@ Object[] objectArray = IntStream.of(1, 2)
         .toArray();
 ~~~
 
-- PrimitiveStream.toArray() tạo mảng nguyên thủy tương ứng (**int[]**, **long[]**, **double[]**).
-- Với **Stream<Integer>**, phương thức **toArray()** không tham số trả **Object[]**; muốn **Integer[]** phải truyền **Integer[]::new**.
-- **Integer[] không thể ép kiểu trực tiếp thành int[]**. Muốn int[] từ List<Integer>, dùng **list.stream().mapToInt(Integer::intValue).toArray()**.
+- `PrimitiveStream.toArray()` produces the corresponding primitive array (**int[]**, **long[]**, **double[]**).
+- For **Stream<Integer>**, the no-arg **toArray()** method returns **Object[]**; to get **Integer[]**, pass **Integer[]::new**.
+- **Integer[] cannot be cast directly to int[]**. To obtain `int[]` from `List<Integer>`, use **list.stream().mapToInt(Integer::intValue).toArray()**.
 
-### 11.2. Boxing thay đổi các terminal operation có sẵn
+### 11.2. Boxing Changes Available Terminal Operations
 
 ~~~java
 OptionalInt primitiveMax = IntStream.of(3, 8, 5).max();
@@ -510,9 +510,9 @@ Optional<Integer> boxedMax = IntStream.of(3, 8, 5)
         .max(Integer::compareTo);
 ~~~
 
-Với primitive stream, **max()** trả **OptionalInt** (tương tự OptionalLong/OptionalDouble). Với Stream<Integer>, **max** nhận comparator và trả **Optional<Integer>**. Khi không cần object, phiên bản primitive ngắn hơn và tránh bước wrapper.
+On primitive streams, **max()** returns **OptionalInt** (likewise `OptionalLong`/`OptionalDouble`). On `Stream<Integer>`, **max** requires a comparator and returns **Optional<Integer>**. When objects are not needed, the primitive version is shorter and avoids the wrapper step.
 
-Nếu nguồn là **Stream<Integer>**, muốn sum hãy viết:
+If the source is **Stream<Integer>**, write `sum` as:
 
 ~~~java
 int sum = IntStream.of(1, 2, 3)
@@ -521,17 +521,17 @@ int sum = IntStream.of(1, 2, 3)
         .sum();
 ~~~
 
-**Stream<Integer> không có phương thức sum()**; đó là phép toán chuyên biệt của primitive stream.
+**Stream<Integer> has no sum() method**; that is a specialized operation of primitive streams.
 
-### 11.3. Không nhầm Stream với collection đã materialize
+### 11.3. Do Not Confuse a Stream with a Materialized Collection
 
-Một câu lệnh như **IntStream.range(1, 5).boxed()** chưa tạo List. Bản thân Stream cũng không phải nơi lưu trữ phần tử để truy cập ngẫu nhiên theo chỉ số. Nếu cần dùng lại toàn bộ giá trị, hãy thu thập thành dữ liệu vật hóa (List/mảng) và mở stream mới từ dữ liệu đó khi cần.
+An expression like **IntStream.range(1, 5).boxed()** has not created a List yet. Nor is a Stream a storage container supporting random index access. If you need to reuse all values, collect them into a materialized structure (List/array) and open new streams from that data as needed.
 
-## 12. Null, autoboxing và wrapper identity
+## 12. Null, Autoboxing, and Wrapper Identity
 
-**boxed()** của IntStream/LongStream/DoubleStream chuyển giá trị nguyên thủy sang wrapper tương ứng. Vì primitive không có null, luồng được boxed từ các primitive hợp lệ **không tạo null**.
+**boxed()** on `IntStream/LongStream/DoubleStream` converts primitive values to their corresponding wrappers. Because primitives have no `null`, a stream boxed from valid primitives **never produces null**.
 
-**mapToObj()** có thể trả null nếu mapper được viết như vậy:
+**mapToObj()** can return null if the mapper is written to do so:
 
 ~~~java
 List<String> kept = IntStream.of(-1, 0, 1)
@@ -541,20 +541,20 @@ List<String> kept = IntStream.of(-1, 0, 1)
 // [N0, N1]
 ~~~
 
-Đây là ví dụ có chủ ý. Khi thiết kế ứng dụng, thường nên tránh tạo null nếu có thể biểu diễn trực tiếp bằng **filter** hoặc một giá trị có ý nghĩa; nếu mapper có thể trả null, mọi bước downstream phải xử lý khả năng đó.
+This example is intentional. In application design, it is generally better to avoid returning null when it can be expressed directly via **filter** or a meaningful value; if a mapper can return null, every downstream step must handle that possibility.
 
-**Unboxing null gây NullPointerException**:
+**Unboxing null throws NullPointerException**:
 
 ~~~java
 List<Integer> input = Arrays.asList(1, null, 3);
 
-// Sẽ ném NullPointerException khi gặp null:
+// Will throw NullPointerException upon encountering null:
 int sum = input.stream()
         .mapToInt(Integer::intValue)
         .sum();
 ~~~
 
-Nếu dữ liệu cho phép null, hãy chọn một quy tắc rõ ràng trước khi unbox:
+If the data permits null, choose an explicit rule before unboxing:
 
 ~~~java
 int sum = input.stream()
@@ -563,13 +563,13 @@ int sum = input.stream()
         .sum(); // 4
 ~~~
 
-**Integer/Long/Double là đối tượng, không phải primitive.** Với wrapper, toán tử **==** trên hai tham chiếu có thể so sánh danh tính đối tượng, không phải giá trị. Muốn so sánh ý nghĩa số, dùng phép so sánh giá trị phù hợp hoặc **equals(...)** khi cả hai đối tượng không null. Không dựa vào việc **Integer.valueOf** có cache một số giá trị để suy ra kết quả == cho mọi số.
+**Integer/Long/Double are objects, not primitives.** With wrappers, the **==** operator on two references may compare object identity rather than value. To compare numeric meaning, use an appropriate value comparison or **equals(...)** when both objects are non-null. Do not rely on **Integer.valueOf** caching a subset of values to infer `==` behavior for all numbers.
 
-Về hiệu suất, một lần boxing **không nhất thiết luôn cấp phát đối tượng mới**: wrapper có thể được cache, JIT có thể tối ưu một số trường hợp. Tuy vậy, khi mã cần lưu một lượng lớn wrapper trong List/Map/mảng đối tượng, chi phí bộ nhớ và truy cập vẫn phải được cân nhắc.
+Performance-wise, a single boxing operation **does not necessarily always allocate a new object**: wrappers may be cached, and JIT may optimize certain cases. Nevertheless, when code must store a large quantity of wrappers in a List, Map, or object array, memory and access costs must still be considered.
 
-## 13. Encounter order, parallelStream và tính thuần của mapper
+## 13. Encounter Order, parallelStream, and Mapper Purity
 
-Với nguồn có encounter order như **IntStream.range**, **IntStream.of**, **LongStream.of**, **DoubleStream.of**, **boxed()** và **mapToObj()** là các bước biến đổi theo từng phần tử; chúng không tự sắp xếp lại các phần tử.
+For sources with an encounter order such as **IntStream.range**, **IntStream.of**, **LongStream.of**, and **DoubleStream.of**, **boxed()** and **mapToObj()** are per-element transformations; they do not reorder elements on their own.
 
 ~~~java
 List<String> labels = IntStream.rangeClosed(1, 4)
@@ -579,15 +579,15 @@ List<String> labels = IntStream.rangeClosed(1, 4)
 // [ID-1, ID-2, ID-3, ID-4]
 ~~~
 
-Với ordered stream và collector phù hợp, thứ tự phần tử trong List được giữ trong kết quả. Nhưng thứ tự **thực thi lambda** trên các thread có thể khác. Không dùng biến đếm chung, in log hay ghi vào List ngoài pipeline để suy ra "phần tử nào chạy trước" trong parallel mode.
+With an ordered stream and a suitable collector, element order in the resulting List is preserved. However, the **execution order of the lambda** across threads can vary. Do not use shared counters, log printing, or external List appends to infer "which element ran first" in parallel mode.
 
-Hàm mapper nên:
+A mapper function should be:
 
-- **Non-interfering**: không sửa nguồn dữ liệu đang được stream duyệt.
-- **Stateless**: kết quả không phụ thuộc vào trạng thái mutable thay đổi trong lúc chạy.
-- **Đơn giản và xác định**: cùng đầu vào nên cho cùng ý nghĩa đầu ra; xử lý exception/null có chủ đích.
+- **Non-interfering**: does not modify the data source being traversed by the stream.
+- **Stateless**: output does not depend on mutable state changing during execution.
+- **Simple and deterministic**: the same input should yield the same semantic output; handle exceptions/nulls intentionally.
 
-Ví dụ sai khi dùng trạng thái dùng chung:
+Broken example using shared state:
 
 ~~~java
 List<String> shared = new ArrayList<>();
@@ -596,28 +596,28 @@ IntStream.rangeClosed(1, 100)
         .parallel()
         .mapToObj(n -> {
             String text = "ID-" + n;
-            shared.add(text); // Sai: ghi vào ArrayList dùng chung
+            shared.add(text); // Wrong: mutating a shared ArrayList
             return text;
         })
         .collect(Collectors.toList());
 ~~~
 
-Đoạn này là **phản ví dụ cố ý**, có nguy cơ data race và hỏng kết quả; mapper nên trả String và để collector tạo List, không thao tác với shared mutable state.
+This snippet is an **intentional anti-pattern**, risking data races and corrupted results; the mapper should return the String and let the collector build the List instead of mutating shared mutable state.
 
-Ngoài ra, **không được dựa vào số lần mapper được gọi** chỉ để tạo side effect. Stream có lazy evaluation, một số terminal operation có thể kết thúc sớm hoặc được tối ưu dựa trên thông tin của nguồn. Nếu muốn thực hiện một công việc có hiệu ứng bên ngoài, cần thiết kế tách riêng khỏi việc dùng mapToObj để biến đổi dữ liệu.
+Additionally, **do not rely on how many times a mapper is called** just to trigger side effects. Streams use lazy evaluation, and some terminal operations may short-circuit or be optimized based on source characteristics. If side-effecting work is needed, design it separately rather than misusing `mapToObj` for side effects.
 
-## 14. Boxing, chi phí cấp phát và cách tối ưu có ý nghĩa
+## 14. Boxing, Allocation Cost, and Meaningful Optimization
 
-Primitive stream thường có lợi khi thao tác chủ yếu với số vì không đòi hỏi wrapper **Integer/Long/Double** cho từng giá trị trung gian. Khi chuyển sang Stream<T> bằng **boxed()**, chương trình mở ra khả năng dùng generic collector và object API, nhưng cũng có thể phát sinh:
+Primitive streams generally excel when operations are primarily numeric because they do not require **Integer/Long/Double** wrappers for every intermediate value. Switching to `Stream<T>` via **boxed()** enables generic collectors and object APIs, but can introduce:
 
-- Boxing/unboxing bổ sung khi đi qua các hàm dùng wrapper rồi quay lại primitive.
-- Chi phí lưu đối tượng/metadata nếu vật hóa thành List<Integer> hoặc Integer[] lớn.
-- Chi phí bộ nhớ, cache locality và thu gom rác khác với int[]/long[]/double[].
-- Chi phí cấp phát nếu mapToObj tự tạo String, DTO hoặc đối tượng khác cho từng phần tử.
+- Extra boxing/unboxing when passing through wrapper-based functions and returning to primitives.
+- Object/metadata storage overhead if materialized into a large `List<Integer>` or `Integer[]`.
+- Different memory footprint, cache locality, and garbage collection characteristics compared to `int[]/long[]/double[]`.
+- Allocation cost if `mapToObj` constructs a String, DTO, or other object for each element.
 
-**Không kết luận rằng mapToObj luôn nhanh hơn boxed().map(...) trong mọi tình huống.** Lựa chọn mapToObj trực tiếp tránh nhu cầu tạo *một bước wrapper trung gian rõ ràng* theo thiết kế API, nhưng JVM có thể tối ưu nhiều đối tượng tạm; hiệu năng thật còn phụ thuộc mapper, dữ liệu, JIT, collector và số lượng phần tử.
+**Do not conclude that mapToObj is always faster than boxed().map(...) in all scenarios.** Choosing `mapToObj` directly avoids requiring *an explicit intermediate wrapper step* in the API design, though the JVM may optimize away many temporary objects; real performance depends on the mapper, data, JIT, collector, and element count.
 
-Hai pipeline cùng mục tiêu tạo String:
+Two pipelines with the same goal of creating Strings:
 
 ~~~java
 List<String> direct = IntStream.rangeClosed(1, 3)
@@ -630,31 +630,31 @@ List<String> indirect = IntStream.rangeClosed(1, 3)
         .collect(Collectors.toList());
 ~~~
 
-Chúng cho cùng nội dung **[N1, N2, N3]**; **direct** diễn đạt trực tiếp việc chuyển int thành String. Khi hiệu năng quan trọng, đo bằng công cụ benchmark đáng tin (ví dụ JMH) với dữ liệu thực tế, chứ không suy ra chỉ từ một đoạn code ngắn.
+Both produce **[N1, N2, N3]**; **direct** directly expresses converting `int` to `String`. When performance matters, measure with a reliable benchmarking tool (such as JMH) on realistic data rather than guessing from a short snippet.
 
-Nếu mục tiêu chỉ là tổng, min/max hoặc average trên số, giữ primitive stream đến cuối. Nếu mục tiêu cần danh sách wrapper, khóa nhóm hay DTO, boxing hoặc mapToObj là cần thiết và hợp lý.
+If the goal is merely sum, min/max, or average over numbers, keep the primitive stream until the end. If the goal requires a wrapper list, grouping keys, or DTOs, `boxed` or `mapToObj` is necessary and justified.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Mistakes
 
-### 15.1. Gọi mapToObj rồi vẫn dùng sum() của primitive stream
+### 15.1. Calling mapToObj and Still Trying to Call Primitive sum()
 
 ~~~java
-// Sai kiểu: sau mapToObj đã là Stream<String>.
+// Type error: after mapToObj it is already Stream<String>.
 // IntStream.of(1, 2, 3).mapToObj(String::valueOf).sum();
 ~~~
 
-Muốn sum, thực hiện trên IntStream trước. Muốn đếm String, object Stream có **count()**.
+If you want `sum`, perform it on `IntStream` beforehand. If you want to count Strings, object `Stream` provides **count()**.
 
-### 15.2. Đòi kết quả Integer[] từ toArray() không tham số
+### 15.2. Expecting Integer[] from No-Arg toArray()
 
 ~~~java
-// Sai kiểu biên dịch:
+// Compile-time type error:
 // Integer[] numbers = IntStream.of(1, 2).boxed().toArray();
 ~~~
 
-Đúng là **toArray(Integer[]::new)**. Phiên bản không tham số của Stream<T>.toArray() có kiểu **Object[]**.
+The correct form is **toArray(Integer[]::new)**. The no-arg overload of `Stream<T>.toArray()` has return type **Object[]**.
 
-### 15.3. Nhầm Stream.of(int[]) với Arrays.stream(int[])
+### 15.3. Confusing Stream.of(int[]) with Arrays.stream(int[])
 
 ~~~java
 int[] values = {10, 20, 30};
@@ -663,38 +663,38 @@ long groups = Stream.of(values).count();       // 1
 long numbers = Arrays.stream(values).count();  // 3
 ~~~
 
-**Stream.of(values)** ở đây tạo **Stream<int[]>** với một phần tử là cả mảng. **Arrays.stream(values)** tạo **IntStream** lần lượt có ba giá trị 10, 20, 30. Nếu cần List<Integer> từ int[], dùng **Arrays.stream(values).boxed().collect(Collectors.toList())**.
+Here **Stream.of(values)** creates **Stream<int[]>** with one element being the entire array. **Arrays.stream(values)** creates an **IntStream** containing the three values 10, 20, and 30. To get `List<Integer>` from `int[]`, use **Arrays.stream(values).boxed().collect(Collectors.toList())**.
 
-### 15.4. Mong boxed() tự tạo kiểu DTO
+### 15.4. Expecting boxed() to Produce Custom DTO Types
 
-**boxed()** chỉ chuyển sang **Integer/Long/Double** tương ứng. Muốn String, ngày, DTO hoặc record, hãy dùng **mapToObj** với mapper phù hợp.
+**boxed()** only converts to **Integer/Long/Double**. For Strings, dates, DTOs, or records, use **mapToObj** with an appropriate mapper.
 
-### 15.5. Tạo wrapper chỉ để tính toán số
+### 15.5. Creating Wrappers Only to Do Numeric Math
 
 ~~~java
-// Hợp lệ nhưng có bước boxing không cần thiết:
+// Valid, but performs unnecessary boxing:
 int sum = IntStream.rangeClosed(1, 100)
         .boxed()
         .mapToInt(Integer::intValue)
         .sum();
 
-// Phù hợp hơn khi chỉ cần tổng:
+// Better when only the sum is needed:
 int directSum = IntStream.rangeClosed(1, 100).sum();
 ~~~
 
-### 15.6. Thay đổi dữ liệu nguồn hoặc dùng biến mutable trong mapper
+### 15.6. Mutating Source Data or Using Mutable Variables in a Mapper
 
-Không sửa collection nguồn trong mapToObj; không thêm phần tử vào List dùng chung giữa các thread. Đặt việc thu thập vào **collect** và giữ mapper thuần.
+Do not modify the source collection inside `mapToObj`; do not append elements to a shared List across threads. Leave collection building to **collect** and keep the mapper pure.
 
-### 15.7. Không quản lý đúng số phần tử khi vật hóa
+### 15.7. Failing to Manage Element Counts When Materializing
 
-**rangeClosed(1, 3)** có ba giá trị: 1, 2, 3; **range(1, 3)** chỉ có 1, 2 vì cận trên loại trừ. Boxing không làm thay đổi việc này, và mapToObj mặc định tạo một giá trị kết quả cho mỗi phần tử nguồn. Nếu nguồn vô hạn, không gọi collect(toList()) mà không có giới hạn hữu hiệu.
+**rangeClosed(1, 3)** yields three values: 1, 2, 3; **range(1, 3)** yields only 1, 2 because the upper bound is exclusive. Boxing does not alter this, and `mapToObj` by default creates one result per source element. If the source is infinite, never call `collect(toList())` without an effective limit.
 
-## 16. Luyện tập có đáp án
+## 16. Practice Exercises with Answers
 
-### Bài 1 — Chọn boxed hay mapToObj?
+### Exercise 1 — Choose boxed or mapToObj?
 
-Yêu cầu: từ **IntStream.of(2, 4, 6)** tạo **List<Integer>** để truyền cho API nhận List.
+Requirement: from **IntStream.of(2, 4, 6)**, create **List<Integer>** to pass to an API accepting a List.
 
 ~~~java
 List<Integer> values = IntStream.of(2, 4, 6)
@@ -703,11 +703,11 @@ List<Integer> values = IntStream.of(2, 4, 6)
 // [2, 4, 6]
 ~~~
 
-**Lý do:** chỉ cần wrapper của cùng giá trị số; **boxed()** diễn đạt đúng ý định.
+**Reason:** only wrappers of the same numeric values are needed; **boxed()** expresses that intent accurately.
 
-### Bài 2 — Chuyển chỉ số thành nhãn
+### Exercise 2 — Convert Indices to Labels
 
-Yêu cầu: từ các số 0, 1, 2 tạo **List<String>** lần lượt là **item-0**, **item-1**, **item-2**.
+Requirement: from numbers 0, 1, 2, create **List<String>** containing **item-0**, **item-1**, **item-2**.
 
 ~~~java
 List<String> items = IntStream.range(0, 3)
@@ -716,9 +716,9 @@ List<String> items = IntStream.range(0, 3)
 // [item-0, item-1, item-2]
 ~~~
 
-**Lý do:** mỗi int được ánh xạ thành String mới, không cần Integer trung gian.
+**Reason:** each `int` is mapped directly to a new String without an intermediate `Integer`.
 
-### Bài 3 — Tạo Set<Integer> không trùng
+### Exercise 3 — Create a Deduplicated Set<Integer>
 
 ~~~java
 Set<Integer> unique = IntStream.of(3, 1, 3, 2)
@@ -726,11 +726,11 @@ Set<Integer> unique = IntStream.of(3, 1, 3, 2)
         .collect(Collectors.toSet());
 ~~~
 
-**Đáp án:** tập hợp chứa đúng các giá trị 1, 2, 3; **không giả định thứ tự duyệt** Set.
+**Answer:** the set contains exactly values 1, 2, 3; **do not assume a Set iteration order**.
 
-### Bài 4 — Tại sao không dùng boxed để tạo String[]?
+### Exercise 4 — Why Not Use boxed to Create String[]?
 
-Yêu cầu kết quả là String[] chứa các mã **N1, N2, N3**.
+Requirement: the result must be a `String[]` containing **N1, N2, N3**.
 
 ~~~java
 String[] labels = IntStream.rangeClosed(1, 3)
@@ -738,17 +738,17 @@ String[] labels = IntStream.rangeClosed(1, 3)
         .toArray(String[]::new);
 ~~~
 
-**Giải thích:** boxed() chỉ tạo Stream<Integer>. mapToObj tạo Stream<String> tương ứng; overload toArray có generator tạo mảng kiểu String[].
+**Explanation:** `boxed()` only produces `Stream<Integer>`. `mapToObj` produces the corresponding `Stream<String>`; the `toArray` overload taking a generator creates an array of type `String[]`.
 
-### Bài 5 — Nguồn có thể chứa null sau bước nào?
+### Exercise 5 — After Which Step Can the Stream Contain Null?
 
-- **IntStream.of(1, 2).boxed()**: không sinh null từ các giá trị primitive.
-- **IntStream.of(1, 2).mapToObj(n -> n == 1 ? null : "N2")**: có thể có null.
-- Nếu gọi phương thức instance trên kết quả null, dễ gặp NullPointerException. Muốn loại null, dùng **filter(Objects::nonNull)** trước downstream xử lý không chấp nhận null.
+- **IntStream.of(1, 2).boxed()**: never produces null from primitive values.
+- **IntStream.of(1, 2).mapToObj(n -> n == 1 ? null : "N2")**: can contain null.
+- Calling an instance method on a null result risks `NullPointerException`. To discard nulls, use **filter(Objects::nonNull)** before downstream steps that do not accept null.
 
-### Bài 6 — Giữ thao tác số ở primitive stream
+### Exercise 6 — Keep Numeric Operations in the Primitive Stream
 
-Yêu cầu: bình phương các số từ 1 đến 4 rồi lấy tổng.
+Requirement: square the numbers from 1 to 4 and sum them.
 
 ~~~java
 int sumSquares = IntStream.rangeClosed(1, 4)
@@ -756,23 +756,23 @@ int sumSquares = IntStream.rangeClosed(1, 4)
         .sum(); // 30
 ~~~
 
-**Đáp án:** không cần boxed hay mapToObj vì không chuyển sang object.
+**Answer:** neither `boxed` nor `mapToObj` is needed because there is no conversion to objects.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-1. **IntStream/LongStream/DoubleStream.boxed()** trả tương ứng **Stream<Integer>/Stream<Long>/Stream<Double>**; bản thân boxed() chưa tạo collection.
-2. **mapToObj(mapper)** trả **Stream<U>** do mapper quyết định: có thể là String, DTO, LocalDate hoặc wrapper; mapper nhận trực tiếp primitive tương ứng.
-3. **map** trên primitive stream giữ primitive; **mapToObj** chuyển sang object; **mapToInt/mapToLong/mapToDouble** là chiều từ object stream về primitive stream.
-4. Nếu chỉ làm toán số, giữ primitive đến cuối. Nếu cần Collectors, generic List hoặc kiểu object cụ thể, dùng boxed hoặc mapToObj đúng ý định.
-5. **toArray() trên primitive stream** tạo mảng nguyên thủy; **toArray() trên Stream<T>** trả Object[] nếu không truyền generator. Dùng **Integer[]::new**, **String[]::new** khi cần mảng có kiểu.
-6. **boxed** không tạo null từ primitive, còn **mapToObj** có thể tạo null. Unboxing wrapper null gây NullPointerException.
-7. Mapper nên thuần và không sửa nguồn; parallel stream không bảo đảm thứ tự thực thi lambda. Không dùng cache wrapper hay phép so sánh tham chiếu để suy luận giá trị số.
-8. Khi so sánh hiệu suất, cân nhắc chi phí boxing, cấu trúc kết quả cần lưu và đo đạc thực tế.
+1. **IntStream/LongStream/DoubleStream.boxed()** returns **Stream<Integer>/Stream<Long>/Stream<Double>** respectively; `boxed()` itself does not create a collection.
+2. **mapToObj(mapper)** returns a **Stream<U>** determined by the mapper: it can be String, DTO, LocalDate, or wrapper; the mapper receives the corresponding primitive directly.
+3. **map** on a primitive stream keeps primitives; **mapToObj** converts to objects; **mapToInt/mapToLong/mapToDouble** go the opposite way from an object stream back to a primitive stream.
+4. If doing only numeric math, keep primitives until the end. If Collectors, generic Lists, or specific object types are needed, use `boxed` or `mapToObj` according to intent.
+5. **toArray() on a primitive stream** returns a primitive array; **toArray() on Stream<T>** returns `Object[]` unless a generator is passed. Use **Integer[]::new** or **String[]::new** when a typed array is needed.
+6. **boxed** never introduces null from primitives, whereas **mapToObj** can produce null. Unboxing a null wrapper throws `NullPointerException`.
+7. Mappers should be pure and not modify the source; parallel streams do not guarantee lambda execution order. Do not rely on wrapper caching or reference comparisons to infer numeric values.
+8. When comparing performance, account for boxing cost, the result structure being stored, and actual measurements.
 
-### Tài liệu Java chính thức còn áp dụng
+### Official Java Documentation Still Applicable
 
-- **IntStream**: boxed, mapToObj, map, toArray, sum và primitive terminal operations — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/IntStream.html
-- **LongStream**: boxed, mapToObj với LongFunction — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/LongStream.html
-- **DoubleStream**: boxed, mapToObj với DoubleFunction — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/DoubleStream.html
-- **Stream**: map, mapToInt, collect, typed toArray và toList — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
-- **Package java.util.stream**: intermediate operation, laziness, stateless/non-interfering behavior và parallelism — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html
+- **IntStream**: boxed, mapToObj, map, toArray, sum, and primitive terminal operations — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/IntStream.html
+- **LongStream**: boxed, mapToObj with LongFunction — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/LongStream.html
+- **DoubleStream**: boxed, mapToObj with DoubleFunction — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/DoubleStream.html
+- **Stream**: map, mapToInt, collect, typed toArray, and toList — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html
+- **Package java.util.stream**: intermediate operations, laziness, stateless/non-interfering behavior, and parallelism — https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html

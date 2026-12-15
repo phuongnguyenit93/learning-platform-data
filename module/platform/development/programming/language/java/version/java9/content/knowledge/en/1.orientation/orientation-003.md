@@ -1,36 +1,36 @@
-# Phân biệt mô-đun JPMS với package và đơn vị xây dựng dự án
+# Distinguishing JPMS Modules from Packages and Project Build Units
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể phân biệt ba loại ranh giới thường cùng xuất hiện trong một dự án Java:
+After this lesson, you will be able to distinguish three types of boundaries that often appear together in a Java project:
 
-- **Package** tổ chức tên và kiểu Java, đồng thời tham gia quyết định quyền truy cập ở cấp ngôn ngữ.
-- **Mô-đun JPMS** khai báo phụ thuộc, khả năng đọc và những package được công khai giữa các mô-đun ở cấp nền tảng Java.
-- **Đơn vị xây dựng dự án** tổ chức việc biên dịch, kiểm thử, đóng gói và quản lý phụ thuộc theo công cụ như Gradle hoặc Maven.
+- **Package** organizes Java names and types, while also participating in access control at the language level.
+- **JPMS module** declares dependencies, readability, and which packages are exposed between modules at the Java platform level.
+- **Project build unit** organizes compilation, testing, packaging, and dependency management according to tools such as Gradle or Maven.
 
-Ba khái niệm có thể được dùng cùng nhau, nhưng chúng được khai báo ở những nơi khác nhau và giải quyết những vấn đề khác nhau.
+The three concepts can be used together, but they are declared in different places and solve different problems.
 
-## 1. So sánh nhanh
+## 1. Quick Comparison
 
-| Tiêu chí | Package | Mô-đun JPMS | Đơn vị xây dựng |
+| Criterion | Package | JPMS Module | Build Unit |
 |---|---|---|---|
-| Vai trò | Nhóm và định danh các kiểu Java | Tạo ranh giới phụ thuộc và đóng gói ở cấp mô-đun Java | Chia cấu trúc build thành các phần có thể biên dịch, kiểm thử và đóng gói |
-| Nơi khai báo | Câu lệnh package trong tệp .java | module-info.java | settings.gradle(.kts), pom.xml và cấu hình build tương ứng |
-| Tên được dùng ở đâu | Trong package và import | Trong module, requires, exports | Trong cấu hình project/module của Gradle hoặc Maven |
-| Phạm vi quản lý | Namespace và quyền truy cập của kiểu | Đồ thị mô-đun, khả năng đọc và package được xuất | Source set, dependency, task, test và artifact |
-| Có tạo JAR không? | Không | Bản thân mô-đun không phải công cụ đóng gói; mô tả mô-đun có thể được đưa vào JAR | Thường tạo hoặc tham gia tạo JAR, WAR hay artifact khác |
+| Role | Groups and namespaces Java types | Creates dependency and encapsulation boundaries at the Java module level | Splits build structure into parts that can be compiled, tested, and packaged |
+| Where declared | `package` statement in `.java` files | `module-info.java` | `settings.gradle(.kts)`, `pom.xml`, and corresponding build configs |
+| Where name is used | In `package` and `import` | In `module`, `requires`, `exports` | In Gradle or Maven project/module configurations |
+| Management scope | Namespace and type access control | Module graph, readability, and exported packages | Source sets, dependencies, tasks, tests, and artifacts |
+| Produces a JAR? | No | A module itself is not a packaging tool; a module descriptor can be included in a JAR | Typically produces or participates in producing JAR, WAR, or other artifacts |
 
-Ví dụ, trong một dự án có thể đồng thời có:
+For example, a single project may simultaneously contain:
 
-- Gradle project tên **:geometry**;
-- JPMS module tên **com.example.geometry**;
-- package tên **com.example.geometry.api**.
+- A Gradle project named **:geometry**;
+- A JPMS module named **com.example.geometry**;
+- A package named **com.example.geometry.api**.
 
-Ba tên này có thể liên quan với nhau theo quy ước của dự án, nhưng không đồng nghĩa.
+These three names may relate to one another by project convention, but they are not synonymous.
 
-## 2. Package: namespace của các kiểu Java
+## 2. Package: Namespace for Java Types
 
-Package là cách Java nhóm các lớp, interface, enum, record và những kiểu khác dưới một namespace. Tệp nguồn khai báo package bằng câu lệnh package:
+A package is Java's way of grouping classes, interfaces, enums, records, and other types under a namespace. Source files declare a package with the `package` statement:
 
 ~~~java
 package com.example.geometry.api;
@@ -38,22 +38,22 @@ package com.example.geometry.api;
 public record Point(int x, int y) {}
 ~~~
 
-Tên package thường được phản ánh qua cấu trúc thư mục, chẳng hạn **com/example/geometry/api/Point.java**. Cấu trúc thư mục là quy ước tổ chức phổ biến; điều quan trọng với trình biên dịch là khai báo package và cách source được đưa vào quá trình biên dịch.
+Package names are typically reflected by directory structure, such as **com/example/geometry/api/Point.java**. Directory structure is a common organizational convention; what matters to the compiler is the `package` declaration and how sources are passed into compilation.
 
-Package hỗ trợ hai việc chính:
+Packages serve two primary purposes:
 
-1. Tránh trùng tên giữa các kiểu thuộc những vùng tên khác nhau. Hai package khác nhau có thể cùng chứa một kiểu tên Config.
-2. Tạo phạm vi truy cập ở cấp ngôn ngữ. Kiểu hoặc thành viên không có modifier truy cập thường chỉ được truy cập từ cùng package; protected, public và private có quy tắc riêng.
+1. Avoid name collisions between types belonging to different namespaces. Two different packages can both contain a type named `Config`.
+2. Establish language-level access scope. Types or members without an access modifier are generally accessible only from the same package; `protected`, `public`, and `private` each have their own rules.
 
-Package **không** tự khai báo đồ thị phụ thuộc giữa các nhóm mã. Việc một lớp nằm trong package **com.example.geometry.api** không tự tạo ra một mô-đun, một Gradle project hay một artifact độc lập.
+A package does **not** by itself declare a dependency graph between groups of code. Placing a class in package **com.example.geometry.api** does not automatically create a module, a Gradle project, or an independent artifact.
 
-Cũng cần phân biệt public với khả năng truy cập qua ranh giới JPMS. Một kiểu public vẫn có thể không được mô-đun khác sử dụng nếu package chứa kiểu đó không được mô-đun chủ quản xuất ra.
+You must also distinguish `public` from accessibility across JPMS boundaries. A `public` type still cannot be used by another module if the package containing that type is not exported by the owning module.
 
-## 3. Mô-đun JPMS: ranh giới ở cấp nền tảng Java
+## 3. JPMS Module: Boundary at the Java Platform Level
 
-JPMS là viết tắt của **Java Platform Module System**. Hệ thống này được đưa vào Java 9 và vẫn là một phần của Java hiện đại. Một mô-đun có tên tường minh khai báo hợp đồng của mình trong tệp **module-info.java**.
+JPMS stands for **Java Platform Module System**. This system was introduced in Java 9 and remains part of modern Java. An explicitly named module declares its contract in the **module-info.java** file.
 
-Ví dụ:
+Example:
 
 ~~~java
 module com.example.geometry {
@@ -61,21 +61,21 @@ module com.example.geometry {
 }
 ~~~
 
-Tệp trên khai báo mô-đun tên **com.example.geometry** và xuất package **com.example.geometry.api**. Nó không phải một câu lệnh package và cũng không phải cấu hình Gradle/Maven.
+The file above declares a module named **com.example.geometry** and exports the package **com.example.geometry.api**. It is neither a `package` statement nor a Gradle/Maven configuration.
 
-Các chỉ thị thường gặp trong module descriptor:
+Common directives in a module descriptor:
 
-| Chỉ thị | Ý nghĩa |
+| Directive | Meaning |
 |---|---|
-| requires | Khai báo mô-đun phụ thuộc mà mô-đun hiện tại cần đọc |
-| exports | Công khai một package cho các mô-đun đọc mô-đun này |
-| opens | Cho phép truy cập phản chiếu sâu vào package ở runtime |
-| uses | Khai báo mô-đun sử dụng một service |
-| provides ... with ... | Khai báo implementation cung cấp cho một service |
+| requires | Declares a dependent module that the current module needs to read |
+| exports | Exposes a package to modules that read this module |
+| opens | Allows deep reflective access into a package at runtime |
+| uses | Declares that the module uses a service |
+| provides ... with ... | Declares an implementation provided for a service |
 
-### requires khác import
+### `requires` vs. `import`
 
-requires dùng **tên mô-đun** để khai báo quan hệ phụ thuộc trong đồ thị JPMS:
+`requires` uses a **module name** to declare a dependency relationship in the JPMS graph:
 
 ~~~java
 module com.example.app {
@@ -83,79 +83,79 @@ module com.example.app {
 }
 ~~~
 
-import dùng **tên package và kiểu** để tham chiếu kiểu Java trong mã nguồn:
+`import` uses **package and type names** to reference Java types in source code:
 
 ~~~java
 import com.example.geometry.api.Point;
 ~~~
 
-Khai báo requires com.example.geometry không tự đưa mọi kiểu trong mô-đun vào namespace của lớp. Mã nguồn vẫn import kiểu cần sử dụng, và package đó phải được mô-đun cung cấp xuất ra.
+Declaring `requires com.example.geometry` does not automatically bring every type in the module into a class's namespace. Source code still imports the types it needs, and that package must be exported by the providing module.
 
-### exports khác opens
+### `exports` vs. `opens`
 
-- exports cho phép mã của mô-đun khác sử dụng các kiểu public trong package được xuất, nếu mô-đun gọi có quyền đọc mô-đun cung cấp.
-- opens phục vụ truy cập phản chiếu sâu ở runtime, thường cần cho framework hoặc thư viện phải đọc/ghi thành viên không công khai bằng reflection. opens không thay thế exports cho việc import và gọi API thông thường lúc biên dịch.
+- `exports` allows code in other modules to use `public` types in the exported package, provided the calling module has read access to the providing module.
+- `opens` serves deep reflective access at runtime, often needed by frameworks or libraries that must read/write non-public members via reflection. `opens` does not replace `exports` for normal compile-time importing and API calls.
 
-Vì vậy, một mô-đun có thể giữ package nội bộ không được exports, dù các lớp trong đó có khai báo public. Đây là một phần của cơ chế đóng gói mạnh ở cấp mô-đun. Quyền truy cập của JPMS và modifier truy cập của Java cùng được áp dụng.
+Consequently, a module can keep internal packages unexported even if classes inside are declared `public`. This is part of strong encapsulation at the module level. Both JPMS access rules and Java access modifiers apply together.
 
-### Mô-đun có thể chứa nhiều package
+### A Module Can Contain Multiple Packages
 
-Một mô-đun JPMS thường chứa nhiều package. Module descriptor quyết định package nào được xuất và mô-đun nào được yêu cầu; package vẫn giữ vai trò tổ chức các kiểu bên trong mô-đun.
+A JPMS module commonly contains multiple packages. The module descriptor decides which packages are exported and which modules are required; packages retain their role of organizing types inside the module.
 
-Tên mô-đun không bắt buộc trùng tên package. Ví dụ:
+The module name does not have to match package names. For example:
 
-- Mô-đun: **com.example.geometry**
-- Package API: **com.example.geometry.api**
-- Package nội bộ: **com.example.geometry.internal**
+- Module: **com.example.geometry**
+- API package: **com.example.geometry.api**
+- Internal package: **com.example.geometry.internal**
 
-Tránh đặt cùng một package trong nhiều mô-đun có tên cùng tham gia một module layer. Kiểu tổ chức đó tạo ra split package và có thể khiến việc biên dịch hoặc phân giải mô-đun thất bại.
+Avoid placing the same package in multiple named modules participating in the same module layer. That organization creates a split package and can cause compilation or module resolution to fail.
 
-### Module path và các dạng mô-đun
+### Module Path and Module Forms
 
-JPMS phân giải các mô-đun từ **module path**. Khi biên dịch hoặc chạy một ứng dụng modular, có thể chỉ định đường dẫn này bằng tùy chọn **--module-path**.
+JPMS resolves modules from the **module path**. When compiling or running a modular application, this path can be specified with the **--module-path** option.
 
-Trong môi trường Java hiện nay, cần nhận diện ba trường hợp:
+In modern Java environments, three cases must be recognized:
 
-- **Explicit module:** JAR hoặc đầu vào mô-đun có module descriptor **module-info.class**, được tạo từ **module-info.java**.
-- **Automatic module:** JAR không có module descriptor nhưng được đặt trên module path. Tên mô-đun có thể lấy từ thuộc tính manifest **Automatic-Module-Name**; nếu không có, tên được suy ra từ tên JAR. Đây là cơ chế tương thích hữu ích khi chuyển dần thư viện sang JPMS.
-- **Unnamed module:** Mã được nạp từ classpath thuộc unnamed module. Cách chạy này vẫn được hỗ trợ, nhưng không có cùng hợp đồng đóng gói tường minh như một explicit module.
+- **Explicit module:** A JAR or module input containing a **module-info.class** descriptor compiled from **module-info.java**.
+- **Automatic module:** A JAR without a module descriptor placed on the module path. The module name can come from the **Automatic-Module-Name** manifest attribute; if absent, it is derived from the JAR filename. This is a useful compatibility mechanism when gradually migrating libraries to JPMS.
+- **Unnamed module:** Code loaded from the classpath belongs to the unnamed module. This execution mode remains supported, though it lacks the same explicit encapsulation contract as an explicit module.
 
-Một JAR không tự động trở thành explicit module chỉ vì nó là JAR. Cần xét module descriptor và vị trí JAR được đưa vào khi biên dịch hoặc chạy.
+A JAR does not automatically become an explicit module merely by being a JAR. You must consider the module descriptor and where the JAR is placed during compilation or execution.
 
-## 4. Đơn vị xây dựng: ranh giới của Gradle hoặc Maven
+## 4. Build Unit: Gradle or Maven Boundary
 
-Trong bài này, **đơn vị xây dựng** được hiểu là một Gradle project/subproject hoặc một Maven module. Đây là khái niệm của công cụ build, không phải một loại package hay một loại mô-đun được Java định nghĩa.
+In this article, a **build unit** refers to a Gradle project/subproject or a Maven module. This is a build tool concept, not a type of package or a Java-defined module type.
 
-Đơn vị xây dựng thường quyết định:
+A build unit typically determines:
 
-- Mã nguồn và source set nào được biên dịch;
-- Dependency nào được đưa vào compile classpath hoặc runtime classpath/module path;
-- Task kiểm thử, đóng gói và các bước build cần chạy;
-- Artifact nào được tạo, phiên bản và cách artifact được tiêu thụ bởi project khác.
+- Which source code and source sets are compiled;
+- Which dependencies are placed on the compile classpath or runtime classpath/module path;
+- Which test, packaging, and build tasks are executed;
+- Which artifacts are produced, their versions, and how artifacts are consumed by other projects.
 
-Ví dụ với Gradle Kotlin DSL:
+Example with Gradle Kotlin DSL:
 
 ~~~kotlin
 rootProject.name = "geometry-workspace"
 include("geometry", "app")
 ~~~
 
-Khai báo trên tạo hai Gradle subproject có định danh **:geometry** và **:app**. Nó **không** tự tạo hai JPMS module. Muốn hai project là explicit JPMS module, source của chúng cần có module descriptor phù hợp và quá trình biên dịch/đóng gói phải xử lý descriptor đó.
+The declaration above creates two Gradle subprojects identified as **:geometry** and **:app**. It does **not** automatically create two JPMS modules. For both projects to be explicit JPMS modules, their sources need appropriate module descriptors and the compilation/packaging process must handle those descriptors.
 
-Một đơn vị xây dựng có thể:
+A build unit can:
 
-- Tạo JAR không có module descriptor;
-- Tạo modular JAR chứa **module-info.class**;
-- Quản lý nhiều package trong cùng một artifact;
-- Tham gia một build lớn có nhiều project và nhiều artifact.
+- Produce a JAR without a module descriptor;
+- Produce a modular JAR containing **module-info.class**;
+- Manage multiple packages within the same artifact;
+- Participate in a large build with many projects and many artifacts.
 
-Do đó, quan hệ giữa Gradle/Maven module và JPMS module là quan hệ do cách tổ chức dự án quyết định. Mô hình thường gặp là mỗi build subproject tạo một modular JAR, nhưng JPMS không bắt buộc mọi build project phải tương ứng một-một với một mô-đun Java.
+Thus, the relationship between Gradle/Maven modules and JPMS modules is determined by project organization. A common pattern is one modular JAR per build subproject, though JPMS does not require every build project to map one-to-one to a Java module.
 
-## 5. Ví dụ chạy được: hai JPMS module
+## 5. Runnable Example: Two JPMS Modules
 
-Ví dụ sau có hai mô-đun tường minh. Mô-đun **com.example.geometry** cung cấp kiểu **Point**; mô-đun **com.example.app** khai báo phụ thuộc và sử dụng kiểu đó.
+The following example has two explicit modules. Module **com.example.geometry** provides the **Point** type; module **com.example.app** declares the dependency and uses that type.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 src/
@@ -167,7 +167,7 @@ src/
     └── com/example/app/Main.java
 ~~~
 
-**Mô-đun geometry — src/com.example.geometry/module-info.java:**
+**Geometry module — src/com.example.geometry/module-info.java:**
 
 ~~~java
 module com.example.geometry {
@@ -175,7 +175,7 @@ module com.example.geometry {
 }
 ~~~
 
-**Kiểu được xuất — src/com.example.geometry/com/example/geometry/api/Point.java:**
+**Exported type — src/com.example.geometry/com/example/geometry/api/Point.java:**
 
 ~~~java
 package com.example.geometry.api;
@@ -183,7 +183,7 @@ package com.example.geometry.api;
 public record Point(int x, int y) {}
 ~~~
 
-**Mô-đun ứng dụng — src/com.example.app/module-info.java:**
+**Application module — src/com.example.app/module-info.java:**
 
 ~~~java
 module com.example.app {
@@ -191,7 +191,7 @@ module com.example.app {
 }
 ~~~
 
-**Lớp chạy — src/com.example.app/com/example/app/Main.java:**
+**Main class — src/com.example.app/com/example/app/Main.java:**
 
 ~~~java
 package com.example.app;
@@ -205,65 +205,65 @@ public class Main {
 }
 ~~~
 
-Mở terminal tại thư mục chứa **src/**, dùng JDK 17 trở lên và chạy:
+Open a terminal in the directory containing **src/**, use JDK 17 or later, and run:
 
 ~~~bash
 javac -d out --module-source-path src -m com.example.geometry,com.example.app
 java --module-path out -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 Point[x=3, y=4]
 ~~~
 
-Ví dụ này thể hiện ba lớp khái niệm:
+This example demonstrates the three conceptual layers:
 
-1. **com.example.geometry** và **com.example.app** là tên JPMS module, xuất hiện trong **module-info.java** và **requires**.
-2. **com.example.geometry.api** và **com.example.app** là package, xuất hiện trong khai báo **package** và câu lệnh **import**.
-3. Nếu đặt mã nguồn của hai mô-đun trên trong hai Gradle subproject, **:geometry** và **:app** sẽ là đơn vị xây dựng. Tên project có thể khác tên JPMS module.
+1. **com.example.geometry** and **com.example.app** are JPMS module names, appearing in **module-info.java** and **requires**.
+2. **com.example.geometry.api** and **com.example.app** are packages, appearing in **package** declarations and **import** statements.
+3. If the source code of these two modules were placed in two Gradle subprojects, **:geometry** and **:app** would be the build units. Project names may differ from JPMS module names.
 
-Lệnh javac biên dịch hai mô-đun từ module source path và đưa kết quả vào **out**. Lệnh java phân giải mô-đun từ module path, sau đó chạy lớp chính thuộc mô-đun ứng dụng. Ví dụ đã được biên dịch và chạy trên JDK 24; mã nguồn sử dụng record nên tương thích với JDK 17 trở lên.
+The `javac` command compiles both modules from the module source path and outputs into **out**. The `java` command resolves modules from the module path and then runs the main class belonging to the application module. The example was compiled and run on JDK 24; the source uses `record`, so it is compatible with JDK 17 or later.
 
-## 6. Cách nhận diện trong một repository
+## 6. How to Identify Them in a Repository
 
-Khi đọc một dự án Java, hãy tìm đúng loại khai báo tương ứng:
+When reading a Java project, look for the corresponding type of declaration:
 
-| Dấu hiệu trong repository | Khái niệm cần nhận diện |
+| Signal in Repository | Concept to Identify |
 |---|---|
-| package com.example...; trong tệp .java | Package |
-| module-info.java có module, requires, exports | JPMS module |
-| include("...") trong settings.gradle(.kts) | Gradle project/subproject |
-| modules trong POM aggregator | Maven module |
-| module-info.class ở gốc JAR | Module descriptor đã biên dịch và được đóng gói |
+| `package com.example...;` in `.java` files | Package |
+| `module-info.java` with `module`, `requires`, `exports` | JPMS module |
+| `include("...")` in `settings.gradle(.kts)` | Gradle project/subproject |
+| `modules` in an aggregator POM | Maven module |
+| `module-info.class` at JAR root | Compiled and packaged module descriptor |
 
-Có thể kiểm tra JAR để xem descriptor có được đóng gói hay không:
+You can inspect a JAR to check whether a descriptor has been packaged:
 
 ~~~bash
 jar --describe-module --file geometry.jar
 ~~~
 
-Lệnh này hiển thị thông tin mô-đun mà JDK nhận diện từ JAR. Với JAR không có descriptor, kết quả có thể cho thấy đó là automatic module nếu JAR được xử lý theo ngữ cảnh module path.
+This command displays the module information recognized by the JDK from the JAR. For a JAR without a descriptor, the output may indicate that it is an automatic module if the JAR is processed in a module path context.
 
-Đừng suy ra loại ranh giới chỉ từ tên thư mục. Một thư mục tên module có thể chỉ là thư mục con của build; một package có tên kết thúc bằng .module vẫn chỉ là package nếu không có module descriptor.
+Do not infer boundary types solely from directory names. A directory named `module` may merely be a build subdirectory; a package whose name ends in `.module` is still just a package if there is no module descriptor.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common Misconceptions
 
-1. **Package chính là JPMS module.** Không đúng. Package nhóm kiểu; JPMS module nhóm package và khai báo quan hệ phụ thuộc, khả năng đọc, phần API được xuất.
-2. **Có public là mô-đun khác dùng được.** Chưa đủ. Kiểu còn phải nằm trong package được mô-đun chủ quản xuất ra và mô-đun gọi phải đọc được mô-đun đó.
-3. **Gradle include tạo JPMS module.** Không đúng. Nó khai báo build subproject. JPMS module được khai báo bằng module descriptor.
-4. **Mỗi JAR đều là explicit module.** Không đúng. JAR có thể có descriptor, có thể trở thành automatic module trên module path, hoặc được dùng trên classpath.
-5. **exports và opens giống nhau.** Không đúng. exports công khai API ở cấp package; opens cho phép truy cập phản chiếu sâu ở runtime.
-6. **requires thay cho import.** Không đúng. requires khai báo phụ thuộc mô-đun; import tham chiếu kiểu trong mã nguồn.
-7. **Tên Gradle project phải trùng tên JPMS module.** Không bắt buộc. Hai tên thuộc hai hệ thống khác nhau và chỉ cần được cấu hình nhất quán khi build.
+1. **A package is a JPMS module.** Incorrect. Packages group types; JPMS modules group packages and declare dependency relationships, readability, and exported APIs.
+2. **Being `public` allows another module to use it.** Insufficient. The type must also reside in a package exported by the owning module, and the calling module must be able to read that module.
+3. **Gradle `include` creates a JPMS module.** Incorrect. It declares a build subproject. A JPMS module is declared with a module descriptor.
+4. **Every JAR is an explicit module.** Incorrect. A JAR may have a descriptor, become an automatic module on the module path, or be used on the classpath.
+5. **`exports` and `opens` are the same.** Incorrect. `exports` exposes package-level APIs; `opens` allows deep reflective access at runtime.
+6. **`requires` replaces `import`.** Incorrect. `requires` declares a module dependency; `import` references types in source code.
+7. **The Gradle project name must match the JPMS module name.** Not required. The two names belong to different systems and only need to be configured consistently during the build.
 
-## 8. Chọn ranh giới phù hợp
+## 8. Choosing the Right Boundary
 
-- Dùng **package** để tổ chức namespace, API và mã nội bộ trong mã nguồn Java.
-- Dùng **JPMS module** khi cần khai báo phụ thuộc rõ ràng, giới hạn package được công khai và kiểm soát khả năng truy cập giữa các phần của ứng dụng hoặc thư viện.
-- Dùng **đơn vị xây dựng** để chia quá trình biên dịch, kiểm thử, đóng gói, quản lý dependency và phát hành theo nhu cầu của dự án.
+- Use **packages** to organize namespaces, APIs, and internal code in Java source code.
+- Use **JPMS modules** when you need explicit dependency declarations, restricted exported packages, and access control between parts of an application or library.
+- Use **build units** to split compilation, testing, packaging, dependency management, and releases according to project needs.
 
-Ba ranh giới có thể phối hợp: Gradle chia dự án thành các subproject; mỗi subproject tạo một modular JAR; bên trong từng mô-đun, package phân chia API và phần triển khai. Cách ánh xạ này là lựa chọn kiến trúc của dự án.
+All three boundaries can work together: Gradle splits the project into subprojects; each subproject produces a modular JAR; inside each module, packages separate APIs and implementations. How they map is an architectural choice of the project.
 
-Không cần thêm JPMS descriptor chỉ để đổi tên package hoặc chia Gradle project. Hãy dùng JPMS khi lợi ích về hợp đồng phụ thuộc và đóng gói mô-đun thực sự cần thiết; nếu chưa cần, package và cấu trúc build vẫn đảm nhiệm tốt vai trò riêng của chúng.
+There is no need to add JPMS descriptors merely to rename packages or split Gradle projects. Use JPMS when the benefits of dependency contracts and module encapsulation are genuinely needed; if not yet needed, packages and build structures still fulfill their own roles well.

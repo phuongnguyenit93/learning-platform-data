@@ -1,53 +1,53 @@
-# Chia sẻ cấu hình java.security bằng chỉ thị include
+# Sharing java.security Configuration Using the include Directive
 
-> **Chương:** Cấu hình bảo mật JDK 24 · **Module:** `JAVA_VERSION_JAVA24` · **Cập nhật:** 29/11/2026.  
-> Bài học trình bày **chỉ thị `include` trong các tệp security properties của JDK**, được hỗ trợ từ **Java 24 (JDK-8319332)** và vẫn có trên JDK 25–27. Trọng tâm là cách chia sẻ cấu hình giữa nhiều bản JDK, quản lý profile theo môi trường, hiểu quy tắc ghi đè, kiểm tra hiệu lực và ngăn cấu hình trung tâm trở thành đường làm suy yếu bảo mật. Đây là cơ chế đang áp dụng, **không phải hướng dẫn sử dụng `java.policy`/Security Manager lỗi thời**.
+> **Chapter:** JDK 24 Security Configuration · **Module:** `JAVA_VERSION_JAVA24` · **Updated:** 2026-11-29.  
+> This lesson covers **the `include` directive in JDK security properties files**, supported starting in **Java 24 (JDK-8319332)** and still present in JDK 25–27. The focus is on how to share configuration across multiple JDK distributions, manage environment-specific profiles, understand override rules, verify effective settings, and prevent centralized configuration from becoming a vector that weakens security. This is the currently active mechanism, **not a guide for the obsolete `java.policy`/Security Manager**.
 
-## 1. Cơ chế mới từ Java 24 giải quyết vấn đề nào?
+## 1. What problem does the new mechanism in Java 24 solve?
 
-Mỗi bản JDK thường có tệp cấu hình bảo mật chính:
+Each JDK installation typically has a primary security configuration file:
 
 ```text
 $JAVA_HOME/conf/security/java.security
 ```
 
-Tệp này định nghĩa nhiều **Java security properties**: thứ tự security providers, các thuật toán TLS/chứng thư bị hạn chế, cấu hình key/trust manager mặc định, một phần cơ chế `SecureRandom` và các chính sách mật mã khác. Trong nhiều doanh nghiệp, việc cập nhật **cùng một yêu cầu bảo mật** cho hàng chục bản JDK, nhiều image/container và nhiều môi trường là việc dễ dẫn tới cấu hình lệch nhau (*configuration drift*).
+This file defines many **Java security properties**: the order of security providers, restricted TLS/certificate algorithms, default key/trust manager configurations, parts of the `SecureRandom` mechanism, and other cryptographic policies. In many enterprises, updating the **same security requirement** across dozens of JDK installations, multiple images/containers, and multiple environments easily leads to configuration drift.
 
-Từ JDK 24, **một tệp security properties có thể chèn nội dung của tệp khác ngay tại dòng `include`**. Tính năng này được ghi trong release notes dưới mã **JDK-8319332 — Support for Including Security Properties Files**, không phải Java language feature/JEP độc lập.
+Starting in JDK 24, **a security properties file can insert the contents of another file right at the `include` line**. This feature is documented in the release notes under **JDK-8319332 — Support for Including Security Properties Files**, not as a standalone Java language feature or JEP.
 
 ```properties
-# Tệp java.security hoặc tệp security properties bổ sung:
+# The java.security file or an additional security properties file:
 include /opt/org-java-security/profiles/baseline.security
 ```
 
-Điều đó tương đương với việc viết **tất cả thuộc tính** của `baseline.security` trực tiếp vào **đúng vị trí xuất hiện của dòng `include`**. Một tệp được include lại có thể include thêm tệp khác, miễn không tạo vòng lặp.
+This is equivalent to writing **all properties** from `baseline.security` directly at the **exact position where the `include` line appears**. An included file can in turn include additional files, provided no cycle is created.
 
 ```mermaid
 flowchart LR
-    A["JDK A: java.security"] --> C["Include cấu hình chung"]
+    A["JDK A: java.security"] --> C["Include shared configuration"]
     B["JDK B: java.security"] --> C
     C --> D["baseline.security"]
     C --> E["profile-prod.security"]
     C --> F["profile-dev.security"]
-    D --> G["Security properties effective map"]
+    D --> G["Effective security properties map"]
     E --> G
     F --> G
 ```
 
-**Giá trị chính** là tái sử dụng **cấu hình**, không phải biến `java.security` thành một kho chứa secrets, tạo sandbox, hay tự động đồng bộ nội dung file mà không cần restart.
+The **main value** is reusing **configuration**, not turning `java.security` into a secrets store, creating a sandbox, or automatically synchronizing file contents without restarting.
 
-Nguồn: [Oracle JDK 24 Release Notes — JDK-8319332](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [Oracle Security Developer's Guide JDK 27 — The Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html).
+Sources: [Oracle JDK 24 Release Notes — JDK-8319332](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [Oracle Security Developer's Guide JDK 27 — The Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html).
 
-## 2. Phân biệt ba loại cấu hình thường bị nhầm
+## 2. Distinguishing three commonly confused configuration types
 
-| Loại | Ví dụ | Mục đích | Liên quan `include` |
+| Type | Example | Purpose | Relation to `include` |
 | --- | --- | --- | --- |
-| **Security property** | `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, `security.provider.1` | Điều khiển các phần của JCA, JSSE, PKIX… | **Có** — được nạp qua `java.security` và file include |
-| **System property** | `java.home`, `java.security.properties`, `securityProfile`, `javax.net.ssl.trustStore` | Tham số của JVM/ứng dụng, thường đặt với `-D` | Một số được dùng **thay biến trong đường dẫn include**; không tự trở thành security property |
-| **Java launcher/VM option** | `--enable-native-access`, `-Xmx`, `--enable-preview` | Điều khiển hành vi chạy JVM | **Không** được cấu hình bằng cách đặt tùy ý trong `java.security` |
-| **Security Manager policy cũ** | `java.policy`, `FilePermission`/`Policy` grants | Sandbox trước đây dựa vào `SecurityManager` | **Không** — Security Manager bị vô hiệu hóa vĩnh viễn từ JDK 24 |
+| **Security property** | `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, `security.provider.1` | Controls parts of JCA, JSSE, PKIX, etc. | **Yes** — loaded via `java.security` and included files |
+| **System property** | `java.home`, `java.security.properties`, `securityProfile`, `javax.net.ssl.trustStore` | JVM/application parameters, usually set with `-D` | Some are used for **variable substitution in include paths**; they do not automatically become security properties |
+| **Java launcher/VM option** | `--enable-native-access`, `-Xmx`, `--enable-preview` | Controls JVM execution behavior | **No** — cannot be configured arbitrarily inside `java.security` |
+| **Legacy Security Manager policy** | `java.policy`, `FilePermission`/`Policy` grants | Former sandbox based on `SecurityManager` | **No** — Security Manager is permanently disabled starting in JDK 24 |
 
-Một property được đặt trong security file không tự được truy cập bằng `System.getProperty`:
+A property set in a security file is not automatically accessible via `System.getProperty`:
 
 ```java
 import java.security.Security;
@@ -56,69 +56,69 @@ String tlsDisabled = Security.getProperty("jdk.tls.disabledAlgorithms");
 String home = System.getProperty("java.home");
 ```
 
-Ngược lại, `-DsecurityProfile=prod` là một **system property** do người triển khai cung cấp, được dùng để mở rộng placeholder trong dòng include. Nó không phải quyền JVM hay thuật toán mới.
+Conversely, `-DsecurityProfile=prod` is a **system property** supplied by the deployer, used to expand placeholders in an `include` line. It is not a JVM permission or a new algorithm.
 
-### 2.1. Chỉ thị không phải property tên `include`
+### 2.1. A directive, not a property named `include`
 
-Từ JDK 24:
+Starting in JDK 24:
 
 ```properties
-# ĐÚNG: dòng chỉ thị riêng
+# CORRECT: standalone directive line
 include /opt/org-java-security/baseline.security
 
-# SAI: đừng coi include là property nghiệp vụ
+# INCORRECT: do not treat include as an application property
 include=someValue
 ```
 
-Tên **`include` được dành riêng** cho cú pháp chèn file. Gọi `Security.getProperty("include")` hoặc `Security.setProperty("include", "...")` sẽ ném **`IllegalArgumentException`** từ JDK 24.
+The name **`include` is reserved** for the file inclusion syntax. Calling `Security.getProperty("include")` or `Security.setProperty("include", "...")` throws **`IllegalArgumentException`** starting in JDK 24.
 
-Nếu phần mềm trước đây tự lưu một security property tên `include`, phải **đổi tên** trước khi nâng cấp; đây là thay đổi tương thích thực, không phải chỉ dẫn thẩm mỹ. Các property ứng dụng khác như `demo.security.profile` vẫn có thể dùng để kiểm thử parser nhưng **không tự được JDK hiểu là chính sách bảo mật**.
+If software previously stored a security property named `include`, it must be **renamed** before upgrading; this is a real compatibility change, not a stylistic recommendation. Other application properties such as `demo.security.profile` can still be used to test the parser, but **are not automatically interpreted by the JDK as security policy**.
 
-Nguồn: [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [Inside Java — Security Properties Files Inclusion](https://inside.java/2024/12/10/quality-heads-up/).
+Sources: [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html), [Inside Java — Security Properties Files Inclusion](https://inside.java/2024/12/10/quality-heads-up/).
 
-## 3. Cú pháp include và vị trí hợp lệ
+## 3. Include syntax and valid locations
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```text
-include <đường-dẫn-tệp>
+include <file-path>
 ```
 
-Đường dẫn phải trỏ tới **tệp có thể đọc trên filesystem**. Có thể đặt trong:
+The path must point to a **readable file on the filesystem**. It can be placed in:
 
-- **Tệp master** `$JAVA_HOME/conf/security/java.security` của một JDK.
-- Một tệp security properties **bổ sung qua `-Djava.security.properties`**.
-- Một tệp security properties **đã được include**, để xây chuỗi nhiều tầng.
+- The **master file** `$JAVA_HOME/conf/security/java.security` of a JDK.
+- An **additional** security properties file passed via **`-Djava.security.properties`**.
+- A security properties file **that has already been included**, to build multi-level chains.
 
-Ví dụ:
+Examples:
 
 ```properties
 # Linux/macOS
 include /opt/org-java-security/baseline.security
 
-# File nằm cạnh file chứa chỉ thị này
+# File located next to the file containing this directive
 include local-overrides.security
 
-# File nằm trong thư mục con tính từ file chứa chỉ thị
+# File located in a subdirectory relative to the file containing the directive
 include profiles/profile-prod.security
 
-# Placeholder là system property của JVM
+# Placeholder is a JVM system property
 include ${java.home}${/}conf${/}security${/}extra.security
 ```
 
-**Chú ý:** Trong ví dụ tài liệu chính thức, `${/}` là ký hiệu đặc biệt tương đương `${file.separator}`. Nó cho phép viết đường dẫn theo OS. `${java.home}` là **system property** trỏ tới runtime JDK đang dùng; không phải biến môi trường shell cùng tên.
+**Note:** In the official documentation examples, `${/}` is a special notation equivalent to `${file.separator}`. It allows writing OS-independent paths. `${java.home}` is a **system property** pointing to the active JDK runtime; it is not the shell environment variable of the same name.
 
-### 3.1. Đường dẫn tương đối lấy base ở đâu?
+### 3.1. Where are relative paths resolved from?
 
-Một dòng:
+A line such as:
 
 ```properties
 include profiles/site.security
 ```
 
-được phân giải theo **thư mục chứa chính tệp có dòng include đó**, **không theo current working directory** của ứng dụng, cũng không mặc nhiên theo `$JAVA_HOME`.
+is resolved relative to the **directory containing the exact file that has that `include` line**, **not the application's current working directory**, and not implicitly relative to `$JAVA_HOME`.
 
-Giả sử:
+Suppose:
 
 ```text
 /opt/jdk-security-demo/
@@ -128,48 +128,48 @@ Giả sử:
         common.security
 ```
 
-Nếu `entry.security` chứa `include profiles/profile-prod.security`, JVM tìm file:
+If `entry.security` contains `include profiles/profile-prod.security`, the JVM looks for the file:
 
 ```text
 /opt/jdk-security-demo/profiles/profile-prod.security
 ```
 
-Nếu `profile-prod.security` chứa `include common.security`, file tiếp theo được tìm tại:
+If `profile-prod.security` contains `include common.security`, the next file is looked up at:
 
 ```text
 /opt/jdk-security-demo/profiles/common.security
 ```
 
-Việc nạp một file ở cấp thứ hai **không làm reset đường dẫn tương đối về file gốc**. Điều này quan trọng khi xây các shared configuration bundles.
+Loading a file at the second level **does not reset relative path resolution back to the root file**. This is important when building shared configuration bundles.
 
-**Ngoại lệ quan trọng:** Nếu file chứa include được đọc từ một **URL stream** (ví dụ file security properties bổ sung được lấy qua `https://...`), **không được dùng relative include** trong file đó. Để có behavior xác định và an toàn, ưu tiên **tệp local có nguồn tin cậy**.
+**Important exception:** If the file containing `include` is read from a **URL stream** (for example, an additional security properties file fetched via `https://...`), **relative includes must not be used** in that file. For deterministic and secure behavior, prefer **local files from a trusted source**.
 
-### 3.2. Windows và đường dẫn chứa backslash
+### 3.2. Windows and paths containing backslashes
 
-Các cú pháp Windows được tài liệu Oracle hỗ trợ:
+Windows syntaxes supported by Oracle documentation:
 
 ```properties
-# Viết dấu backslash kép:
+# Write double backslashes:
 include C:\\Java\\jdk-27\\conf\\security\\extra.security
 
-# Hoặc dấu slash thông thường (dễ đọc và ít vấn đề escape):
+# Or regular forward slashes (easier to read and fewer escaping issues):
 include C:/Program Files/Java/jdk-27/conf/security/extra.security
 
-# UNC file path (cần kiểm soát trust và quyền truy cập):
+# UNC file path (requires trust and access permission controls):
 include \\\\ServerName\\Share\\profile.security
 ```
 
-Đối với Linux/macOS, dùng slash `/`. **Không** dùng `include file:///...` hoặc `include https://...`: các **URL paths không được chấp nhận** trong chính chỉ thị include, dù `java.security.properties` là tùy chọn hệ thống có cú pháp URL trong phần tài liệu riêng.
+For Linux/macOS, use forward slash `/`. **Do not** use `include file:///...` or `include https://...`: **URL paths are not accepted** in the `include` directive itself, even though `java.security.properties` is a system option that has URL syntax in its own documentation.
 
-Nên tránh dựa vào file nằm trên SMB/NFS share không được harden: một vấn đề mạng hoặc thay đổi quyền có thể khiến ứng dụng không khởi động/không khởi tạo security subsystem.
+Avoid relying on files located on unhardened SMB/NFS shares: a network issue or permission change can prevent the application from starting or initializing the security subsystem.
 
-Nguồn: [Oracle JDK 24 — Including a Security Properties File](https://docs.oracle.com/en/java/javase/24/security/security-properties-file.html), [Oracle JDK 27 — Including a Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html).
+Sources: [Oracle JDK 24 — Including a Security Properties File](https://docs.oracle.com/en/java/javase/24/security/security-properties-file.html), [Oracle JDK 27 — Including a Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html).
 
-## 4. Thứ tự khai báo quyết định giá trị cuối cùng
+## 4. Declaration order determines the final value
 
-**Include được xử lý ngay khi parser gặp dòng đó**, như thể nội dung file được chèn tại chỗ. Nếu **cùng tên property xuất hiện nhiều lần**, định nghĩa xử lý **sau** sẽ ghi đè định nghĩa trước.
+**Includes are processed as soon as the parser encounters that line**, as if the file contents were inserted inline at that spot. If the **same property name appears multiple times**, the definition processed **later** overrides the earlier definition.
 
-### 4.1. Ví dụ “trước include — trong include — sau include”
+### 4.1. Example: “before include — inside include — after include”
 
 `entry.security`:
 
@@ -190,22 +190,22 @@ demo.security.final=from-included-file
 demo.security.team=platform
 ```
 
-Kết quả sau khi nạp:
+Result after loading:
 
-| Property | Giá trị cuối | Lý do |
+| Property | Final value | Reason |
 | --- | --- | --- |
-| `demo.security.order` | `from-included-file` | Property trong file include đứng **sau** định nghĩa gốc |
-| `demo.security.final` | `from-entry-after` | File gốc định nghĩa **sau include** |
-| `demo.security.team` | `platform` | Chỉ có trong file include |
+| `demo.security.order` | `from-included-file` | Property in the included file appears **after** the original definition |
+| `demo.security.final` | `from-entry-after` | Original file defines it **after the include** |
+| `demo.security.team` | `platform` | Present only in the included file |
 
-Các property `demo.security.*` chỉ dùng để **quan sát quy tắc**, không phải khóa cấu hình JDK có tác dụng tự động tới TLS/crypto.
+The `demo.security.*` properties are only used to **observe the rules**, not as JDK configuration keys that automatically affect TLS/crypto.
 
-### 4.2. Bốn quy tắc thứ tự
+### 4.2. Four ordering rules
 
-1. File include được parse **ngay tại vị trí khai báo**, không phải nạp hết tất cả include sau cùng.
-2. Định nghĩa sau **ghi đè** định nghĩa trước nếu trùng tên.
-3. Một chỉ thị `include` **không thể bị vô hiệu hóa** bằng cách đặt một property `include` có cùng tên; các chỉ thị luôn được xử lý.
-4. Một file có thể include nhiều file, theo thứ tự, kể cả nhiều tầng. **Không được có vòng lặp include**.
+1. An included file is parsed **right at its declaration position**, rather than loading all includes at the end.
+2. A later definition **overrides** an earlier definition if the names match.
+3. An `include` directive **cannot be disabled** by setting a property with the same name; directives are always processed.
+4. A file can include multiple files in order, including multiple nested levels. **Include cycles are not allowed**.
 
 ```mermaid
 flowchart TD
@@ -216,80 +216,80 @@ flowchart TD
     E --> F["Effective: A=4; B=3"]
 ```
 
-### 4.3. Điều rất nguy hiểm với chính sách thuật toán
+### 4.3. What is very dangerous with algorithm policies
 
-Ví dụ `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms` hoặc các property giới hạn thuật toán có **giá trị là một chuỗi chính sách tổng hợp**. Include **không tự ghép các danh sách bằng dấu phẩy**. Nếu profile mới đặt lại `jdk.tls.disabledAlgorithms` bằng một danh sách ngắn, nó có thể **thay thế cả giá trị bảo vệ mặc định** do vendor/JDK cung cấp và vô tình cho phép thuật toán yếu.
+Properties such as `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, or other algorithm-restricting properties have a **value that is a composite policy string**. `include` **does not automatically merge comma-separated lists**. If a new profile redefines `jdk.tls.disabledAlgorithms` with a short list, it can **replace the entire default protection value** provided by the vendor/JDK and accidentally allow weak algorithms.
 
-**Không dùng đoạn ví dụ tối giản như dưới đây làm cấu hình production:**
+**Do not use a minimal snippet like the one below as a production configuration:**
 
 ```properties
-# VÍ DỤ PHẢN DIỆN: rất nguy hiểm nếu thay toàn bộ giá trị vendor.
+# ANTI-PATTERN: very dangerous if it replaces the entire vendor value.
 jdk.tls.disabledAlgorithms=SSLv3
 ```
 
-Thay vì thế, khi buộc điều chỉnh, cần **lấy đầy đủ giá trị mặc định của đúng JDK/vendor/update**, bổ sung chính sách theo quy tắc chính thức, kiểm tra TLS/PKIX end-to-end và review sau mỗi JDK update. Một bản JDK mới có thể thêm ràng buộc thuật toán; profile cũ ghi đè sau master có thể **làm mất cải tiến bảo mật đó**. Với môi trường không cần thay đổi, **để nguyên default vendor là ưu tiên**.
+Instead, when adjustments are required, you must **take the full default value from the exact JDK/vendor/update**, append policy entries according to the official syntax, test TLS/PKIX end-to-end, and review after every JDK update. A new JDK release may add algorithm constraints; an old profile overriding after master can **wipe out that security improvement**. For environments that do not need changes, **leaving the vendor defaults intact is preferred**.
 
-Các property `security.provider.n` cũng cần cẩn trọng: ghi đè một slot provider không giống “đăng ký bổ sung không ảnh hưởng gì”; thứ tự JCA provider có thể đổi kết quả `getInstance` và làm hỏng tương thích hoặc tính tuân thủ.
+The `security.provider.n` properties also require caution: overriding a provider slot is not like “registering an addition with no side effects”; JCA provider order can change `getInstance` results and break compatibility or compliance.
 
-## 5. Thực hành tái hiện được mà không chỉnh tệp master JDK
+## 5. Reproducible practice without editing the JDK master file
 
-Có thể thử tính năng trên một **JDK 24+** và một thư mục cấu hình thử nghiệm riêng. Để tránh sửa `$JAVA_HOME/conf/security/java.security` trên máy đang dùng, lựa chọn **append** một tệp bổ sung bằng `-Djava.security.properties`.
+You can try this feature on **JDK 24+** with a separate test configuration directory. To avoid modifying `$JAVA_HOME/conf/security/java.security` on the machine you are using, choose to **append** an additional file with `-Djava.security.properties`.
 
-### 5.1. Cấu trúc tệp mẫu
+### 5.1. Sample file structure
 
 ```text
 /opt/jdk-security-demo/
     entry.security
     profiles/
-        profile-.security         # Bridge: fallback khi chưa đặt biến
+        profile-.security         # Bridge: fallback when the variable is unset
         profile-prod.security
         profile-dev.security
 ```
 
-Nội dung `entry.security`:
+Contents of `entry.security`:
 
 ```properties
-# Các khóa demo.* chỉ dùng để quan sát parser.
+# The demo.* keys are only used to observe the parser.
 demo.security.entry=loaded
 
-# Đặt bằng -DsecurityProfile=dev/prod, hoặc rỗng nếu không khai báo:
+# Set via -DsecurityProfile=dev/prod, or empty if undeclared:
 include profiles/profile-${securityProfile}.security
 
 demo.security.post=loaded-after-include
 ```
 
-Nội dung `profiles/profile-.security` — **bridge file**:
+Contents of `profiles/profile-.security` — **bridge file**:
 
 ```properties
 include profile-prod.security
 ```
 
-Nội dung `profiles/profile-prod.security`:
+Contents of `profiles/profile-prod.security`:
 
 ```properties
 demo.security.profile=prod
 demo.security.owner=platform
 ```
 
-Nội dung `profiles/profile-dev.security`:
+Contents of `profiles/profile-dev.security`:
 
 ```properties
 demo.security.profile=dev
 demo.security.owner=developers
 ```
 
-Vì `securityProfile` là system property:
+Because `securityProfile` is a system property:
 
-- **Không đặt** `-DsecurityProfile`: placeholder trở thành chuỗi rỗng, JVM đọc `profile-.security`, rồi include `profile-prod.security`.
-- Đặt **`-DsecurityProfile=dev`**: đọc `profile-dev.security` trực tiếp.
-- Đặt **`-DsecurityProfile=prod`**: đọc `profile-prod.security` trực tiếp.
-- Đặt **`-DsecurityProfile=typo`**: đường dẫn `profile-typo.security` không tồn tại, dẫn đến **lỗi** thay vì lặng lẽ chọn một profile bất kỳ.
+- **Without setting** `-DsecurityProfile`: the placeholder becomes an empty string, the JVM reads `profile-.security`, which then includes `profile-prod.security`.
+- Setting **`-DsecurityProfile=dev`**: reads `profile-dev.security` directly.
+- Setting **`-DsecurityProfile=prod`**: reads `profile-prod.security` directly.
+- Setting **`-DsecurityProfile=typo`**: the path `profile-typo.security` does not exist, resulting in an **error** rather than silently picking an arbitrary profile.
 
-Tất cả các tệp trên là **file thử nghiệm phải được người học chuẩn bị** ở thư mục họ có quyền. Không có file demo nào được JDK tự tạo.
+All of the files above are **test files that must be prepared by the learner** in a directory where they have permissions. No demo files are automatically created by the JDK.
 
-### 5.2. Mã Java đọc effective properties
+### 5.2. Java code to read effective properties
 
-Tạo `SecurityProfileProbe.java`:
+Create `SecurityProfileProbe.java`:
 
 ```java
 import java.security.Security;
@@ -305,10 +305,10 @@ public final class SecurityProfileProbe {
         System.out.println("Number of security providers: "
                 + Security.getProviders().length);
 
-        // "include" không còn là tên security property hợp lệ từ JDK 24.
+        // "include" is no longer a valid security property name since JDK 24.
         try {
             Security.getProperty("include");
-            throw new AssertionError("include phải là tên dành riêng");
+            throw new AssertionError("include must be a reserved name");
         } catch (IllegalArgumentException expected) {
             System.out.println("Reserved security key: include");
         }
@@ -323,7 +323,7 @@ public final class SecurityProfileProbe {
 ```bash
 javac SecurityProfileProbe.java
 
-# Chỉ định đường dẫn tuyệt đối local tới entry.security.
+# Specify the local absolute path to entry.security.
 java -Djava.security.properties=/opt/jdk-security-demo/entry.security \
      SecurityProfileProbe
 
@@ -332,66 +332,66 @@ java -Djava.security.properties=/opt/jdk-security-demo/entry.security \
      SecurityProfileProbe
 ```
 
-Kỳ vọng: lần đầu in `demo.security.profile = prod`, lần thứ hai `demo.security.profile = dev`. Với thử nghiệm này, các thuộc tính `demo.security.*` **không làm thay đổi độ an toàn của JDK**, chỉ chứng minh include và profile selection.
+Expected output: the first run prints `demo.security.profile = prod`, and the second prints `demo.security.profile = dev`. In this test, the `demo.security.*` properties **do not alter the security posture of the JDK**; they only demonstrate inclusion and profile selection.
 
-**Trước khi dùng trên Windows**: thay đường dẫn local bằng đường dẫn absolute phù hợp, ví dụ `C:/jdk-security-demo/entry.security`, dùng một lệnh PowerShell một dòng và kiểm tra quyền đọc. **Không** dùng literal `/opt/...` trên Windows.
+**Before using on Windows**: replace the local path with an appropriate absolute path, for example `C:/jdk-security-demo/entry.security`, use a single-line PowerShell command, and check read permissions. **Do not** use a literal `/opt/...` on Windows.
 
-### 5.3. Vì sao ví dụ dùng append thay vì override toàn bộ master?
+### 5.3. Why does the example use append instead of overriding the entire master?
 
-Java cho phép hai cách chỉ định file bổ sung:
+Java provides two ways to specify an additional file:
 
 ```text
-# Dùng MỘT dấu "=" sau java.security.properties: nạp master rồi
-# áp thêm các property từ file bên ngoài.
+# Using ONE "=" after java.security.properties: loads master and then
+# applies properties from the external file.
 -Djava.security.properties=/opt/jdk-security-demo/entry.security
 
-# Dùng HAI dấu "=" liên tiếp: dùng file đó thay master.
+# Using TWO consecutive "=": uses that file instead of master.
 -Djava.security.properties==/opt/jdk-security-demo/entry.security
 ```
 
-Cách **append** thích hợp cho phần lớn việc quản lý profile vì **giữ các property có sẵn** mà file bổ sung không đề cập. Tuy nhiên **các property trùng tên trong file bổ sung vẫn có thể ghi đè giá trị master**, nên append không có nghĩa “chỉ bổ sung và không thể làm yếu bảo mật”.
+The **append** approach is suitable for most profile management because it **preserves existing properties** that the additional file does not mention. However, **properties with matching names in the additional file can still override master values**, so append does not mean “additive-only and unable to weaken security”.
 
-Cách **override bằng hai dấu bằng** **thay thế toàn bộ master security properties file**. Nếu tệp mới chỉ có vài dòng demo mà thiếu các cấu hình `security.provider.n`, TLS/PKIX, `SecureRandom` và security algorithms, ứng dụng có thể hỏng hoặc chạy với profile khác hẳn dự kiến. **Không dùng override toàn bộ làm đường tắt triển khai**. Chỉ dùng khi đơn vị vận hành thực sự quản lý đầy đủ cấu hình đã được kiểm thử.
+The **double-equals override** **replaces the entire master security properties file**. If the new file only has a few demo lines and lacks `security.provider.n`, TLS/PKIX, `SecureRandom`, and security algorithm configurations, the application can break or run with a completely different profile than expected. **Do not use full override as a deployment shortcut**. Use it only when the operations team genuinely manages the complete, tested configuration.
 
-Nguồn: [Oracle JDK 27 — Specifying an Alternative Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html).
+Source: [Oracle JDK 27 — Specifying an Alternative Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html).
 
-## 6. System property expansion và những điều dễ hiểu sai
+## 6. System property expansion and common misconceptions
 
-Các đường dẫn include có thể chứa dạng:
+Include paths can contain forms such as:
 
 ```properties
 include ${java.home}${/}conf${/}security${/}org-extra.security
 include /opt/org-java-security/profile-${deploymentProfile}.security
 ```
 
-Các placeholder được mở rộng từ **Java system properties** (những property `System.getProperty` xem được), không phải từ `Security.getProperty` và **không phải cú pháp đọc environment variables trực tiếp**.
+Placeholders are expanded from **Java system properties** (properties visible to `System.getProperty`), not from `Security.getProperty`, and **not as syntax for reading environment variables directly**.
 
-| Dạng | Ý nghĩa | Rủi ro |
+| Form | Meaning | Risk |
 | --- | --- | --- |
-| `${java.home}` | Thư mục runtime của JVM hiện tại | JDK được chọn khác có đường dẫn khác |
-| `${file.separator}` hoặc `${/}` | Dấu phân cách path của hệ điều hành | Không đủ để biến URL include thành file path |
-| `${securityProfile}` | Giá trị do người quản lý đặt bằng `-DsecurityProfile=...` | Nếu lấy từ dữ liệu không tin cậy có thể chọn profile yếu |
-| `${notDefined}` | **Được thay bằng chuỗi rỗng** nếu không tồn tại | Có thể chọn nhầm file fallback hoặc tạo đường dẫn ngoài dự kiến |
+| `${java.home}` | Current JVM runtime directory | A different selected JDK has a different path |
+| `${file.separator}` or `${/}` | Operating system path separator | Not sufficient to turn a URL include into a file path |
+| `${securityProfile}` | Value set by the administrator via `-DsecurityProfile=...` | If taken from untrusted input, it could select a weak profile |
+| `${notDefined}` | **Replaced with an empty string** if it does not exist | Can accidentally pick a fallback file or produce an unexpected path |
 
-**Trạng thái “undefined” không tự tạo lỗi.** JVM chỉ thay placeholder chưa định nghĩa bằng **chuỗi rỗng**, sau đó cố nạp file có đường dẫn đã mở rộng. Nếu đúng file fallback tồn tại, quá trình có thể vẫn thành công. Nếu sai tên path hoặc file không tồn tại, việc include sẽ lỗi.
+**An “undefined” state does not automatically produce an error.** The JVM simply replaces an undefined placeholder with an **empty string**, then attempts to load the expanded file path. If a matching fallback file exists, loading may still succeed. If the path name is invalid or the file does not exist, the include will fail.
 
-**Do đó kiểm tra cả tên property lẫn giá trị.** Một typo như `securtyProfile` (thiếu chữ `i`) có thể khiến production lặng lẽ dùng `profile-.security` mặc dù người triển khai tưởng đã chọn prod. Với hệ thống yêu cầu lựa chọn profile rõ ràng, **có thể không tạo file fallback**, buộc missing profile trở thành lỗi trong kiểm thử.
+**Therefore, validate both the property name and its value.** A typo like `securtyProfile` (missing the letter `i`) can cause production to silently use `profile-.security` even though the deployer thought prod was selected. For systems requiring explicit profile selection, **you can omit creating a fallback file**, forcing a missing profile to become a failure during testing.
 
-### 6.1. Thời điểm expansion và việc đổi profile lúc chạy
+### 6.1. Expansion timing and changing profiles at runtime
 
-Security properties file được nạp khi class **`java.security.Security` được khởi tạo**. Một số thành phần bảo mật còn **cache giá trị** sau khi đọc. Việc gọi:
+The security properties file is loaded when the **`java.security.Security` class is initialized**. Some security components also **cache values** after reading them. Calling:
 
 ```java
 System.setProperty("securityProfile", "prod");
 ```
 
-**sau khi Security đã khởi tạo** không khiến JVM tự đọc lại file include hay tự đổi thuật toán/TLS policy. Hãy cung cấp `-DsecurityProfile=...` **tại startup**, khởi động JVM mới khi chuyển profile và kiểm tra effective properties.
+**after `Security` has initialized** does not cause the JVM to re-read included files or automatically change algorithms/TLS policy. Provide `-DsecurityProfile=...` **at startup**, launch a new JVM when switching profiles, and verify effective properties.
 
-Tương tự, `Security.setProperty(...)` thay giá trị trong security property map ở runtime nhưng **không bảo đảm mọi dịch vụ đã khởi tạo sẽ dùng giá trị mới**. Trong các hệ thống có TLS/PKIX contexts đã cache, **restart cùng smoke tests** thường an toàn và tái lập hơn việc sửa property giữa lúc chạy.
+Similarly, `Security.setProperty(...)` changes a value in the runtime security property map, but **does not guarantee that already-initialized services will use the new value**. In systems with cached TLS/PKIX contexts, **restarting with smoke tests** is usually safer and more reproducible than mutating properties mid-run.
 
-## 7. Include lồng nhau, vòng lặp và cách xử lý lỗi
+## 7. Nested includes, cycles, and error handling
 
-Hỗ trợ chèn nhiều tầng:
+Multi-level inclusion is supported:
 
 ```text
 entry.security
@@ -401,7 +401,7 @@ entry.security
   -> regions/vn/security-site.security
 ```
 
-Trong mỗi tệp, thứ tự khai báo vẫn có hiệu lực; file include con được xử lý tại vị trí xuất hiện. **Vòng lặp include là không hợp lệ**:
+Within each file, declaration order remains in effect; child included files are processed where they appear. **Include cycles are invalid**:
 
 ```properties
 # A.security
@@ -413,30 +413,30 @@ include B.security
 include A.security
 ```
 
-Các trường hợp thất bại cần kiểm tra:
+Failure cases to test:
 
-| Tình huống | Hành vi phù hợp tài liệu | Cách xử lý |
+| Scenario | Documented behavior | Handling |
 | --- | --- | --- |
-| File include không tồn tại | **Báo lỗi**, không âm thầm bỏ qua | Kiểm tra path, mount và profile option |
-| Path trỏ vào directory | **Báo lỗi**, không phải một file properties | Chỉ định file thực |
-| Thiếu quyền đọc | **Báo lỗi** khi include | Sửa owner/permissions phù hợp |
-| Có vòng lặp include | **Báo lỗi** (cyclic inclusion) | Vẽ dependency graph, loại cycle |
-| File include chứa relative path nhưng được nạp từ URL stream | Relative include không hợp lệ | Dùng file local hoặc absolute filesystem paths |
-| Include dùng `file://...`/`https://...` | URL path không được hỗ trợ trong include | Dùng đường dẫn filesystem |
-| Placeholder chưa định nghĩa | **Chuỗi rỗng**, có thể làm chọn sai file | Thêm validation và test negative |
-| Property trùng tên | Giá trị xử lý **sau** thay giá trị trước | Xem precedence và security baseline |
-| Key `include` được truy cập qua `Security.getProperty/setProperty` | `IllegalArgumentException` | Đổi tên key ứng dụng |
-| Sửa file sau khi JVM đã nạp | Không tự cập nhật process hiện tại | Restart và quan sát configuration hiệu lực |
+| Included file does not exist | **Errors out**, does not silently skip | Check path, mount, and profile option |
+| Path points to a directory | **Errors out**, not a properties file | Specify an actual file |
+| Missing read permission | **Errors out** during include | Fix owner/permissions appropriately |
+| Include cycle present | **Errors out** (cyclic inclusion) | Draw dependency graph, eliminate cycle |
+| File containing relative include was loaded from a URL stream | Relative include is invalid | Use local files or absolute filesystem paths |
+| Include uses `file://...`/`https://...` | URL paths are not supported in include | Use filesystem paths |
+| Undefined placeholder | **Empty string**, may select the wrong file | Add validation and negative tests |
+| Duplicate property name | Value processed **later** replaces earlier value | Review precedence and security baseline |
+| `include` key accessed via `Security.getProperty/setProperty` | `IllegalArgumentException` | Rename application key |
+| File modified after JVM has loaded it | Does not automatically update the current process | Restart and observe effective configuration |
 
-**Không khẳng định mọi lỗi đều xảy ra trước `main`.** Khi security properties được khởi tạo có thể phụ thuộc đường gọi của ứng dụng; lỗi từ cấu hình sẽ lộ trong giai đoạn khởi tạo security subsystem, có thể khiến JVM/app không chạy. Trong kiểm thử, dùng công cụ **buộc khởi tạo Security** và kiểm tra exit code rõ ràng, không chỉ xem startup script có mở process hay không.
+**Do not assert that every error occurs before `main`.** When security properties are initialized can depend on the application's call path; configuration errors surface during security subsystem initialization, which may prevent the JVM/app from running. In tests, use a tool that **forces `Security` initialization** and checks the exit code explicitly, rather than merely checking whether the startup script spawned a process.
 
-Đừng bắt các ngoại lệ cấu hình rồi tự nạp một profile không rõ nguồn như “fallback chữa cháy”. Với chính sách mật mã, **fail closed** và báo lỗi cấu hình thường là lựa chọn an toàn.
+Do not catch configuration exceptions and fall back to loading an unknown-provenance profile as an “emergency fallback”. For cryptographic policies, **failing closed** and reporting a configuration error is usually the safe choice.
 
-## 8. Áp dụng một chính sách chung trên nhiều JDK và môi trường
+## 8. Applying a shared policy across multiple JDKs and environments
 
-Có hai mô hình vận hành:
+There are two operational models:
 
-### 8.1. Mô hình A — Mỗi JDK master trỏ tới một bridge chung
+### 8.1. Model A — Each JDK master points to a shared bridge
 
 ```text
 /opt/org-java-security/
@@ -459,9 +459,9 @@ include base.security
 include profile-${deploymentProfile}.security
 ```
 
-Bộ quản lý cấu hình triển khai đồng thời tệp bridge và các profile, nhưng **phải review thứ tự với mọi property đã có trong master**. Việc sửa trực tiếp `$JAVA_HOME/conf/security/java.security` của vendor tạo **nợ vận hành khi nâng JDK**: bản cập nhật có thể ghi đè thay đổi hoặc thay policy gốc.
+Configuration management deploys the bridge file and profiles together, but **must review ordering against every property already in master**. Directly editing the vendor's `$JAVA_HOME/conf/security/java.security` creates **operational debt when upgrading the JDK**: an update can overwrite changes or alter the baseline policy.
 
-### 8.2. Mô hình B — File entry riêng, truyền bằng launcher
+### 8.2. Model B — Separate entry file passed via launcher
 
 ```text
 java \
@@ -477,9 +477,9 @@ include base.security
 include profile-${deploymentProfile}.security
 ```
 
-Trong nhiều doanh nghiệp, **mô hình B** dễ quản trị hơn vì giữ JDK vendor image **nguyên vẹn**, có thể áp cùng entry file cho nhiều bản JDK. Nhưng cả hai vẫn cần kiểm tra **thuộc tính thực tế của mỗi JDK release**, không mặc định mọi thuộc tính, provider và thuật toán đều giống hệt giữa JDK 25 và 27.
+In many enterprises, **Model B** is easier to govern because it keeps the vendor JDK image **intact** and can apply the same entry file across multiple JDK releases. However, both models still require checking the **actual properties of each JDK release**, rather than assuming all properties, providers, and algorithms are identical between JDK 25 and 27.
 
-**Giữ các policy khác nhau theo release khi cần.** Ví dụ có thể thêm file version-specific:
+**Maintain release-specific policies when needed.** For example, you can add version-specific files:
 
 ```text
 /opt/org-java-security/
@@ -488,17 +488,17 @@ Trong nhiều doanh nghiệp, **mô hình B** dễ quản trị hơn vì giữ J
     jdk27.security
 ```
 
-Mỗi deployment explicit chọn release overlay đã được review; không dùng một `jdk27.security` chứa property chưa tồn tại trên JDK 25 rồi kỳ vọng ứng dụng sẽ nhận đúng hành vi.
+Each deployment explicitly selects a reviewed release overlay; do not use a `jdk27.security` containing properties that do not exist in JDK 25 and expect the application to behave properly.
 
-### 8.3. Đừng nhầm profile dùng chung với profile “mạnh hơn”
+### 8.3. Do not confuse a shared profile with a “stronger” profile
 
-Dùng chung tệp không bảo đảm an toàn. Một file được cập nhật **một lần** có thể áp rộng trên **tất cả JVM** — cả khi bản cập nhật làm yếu đi thuật toán, thay provider hoặc làm TLS handshake thất bại. Cần test, review và rollout như một **thay đổi cấu hình bảo mật có blast radius lớn**.
+Sharing a file does not guarantee safety. A file updated **once** can take effect across **all JVMs** — even if the update weakens an algorithm, changes a provider, or breaks TLS handshakes. It must be tested, reviewed, and rolled out as a **security configuration change with a large blast radius**.
 
-## 9. Bảo vệ tệp include khỏi bị thay thế hoặc giả mạo
+## 9. Protecting included files from replacement or tampering
 
-Oracle khuyến nghị **bảo vệ cả file được include lẫn toàn bộ chuỗi thư mục cha** từ filesystem root. Một tệp `profile-prod.security` chỉ có permission read-only nhưng nằm trong thư mục cha mà user không tin cậy có thể rename hoặc thay thế **vẫn có rủi ro nghiêm trọng**.
+Oracle recommends **protecting both the included file and the entire chain of parent directories** from the filesystem root. A `profile-prod.security` file with read-only permissions located inside a parent directory that an untrusted user can rename or replace **still poses a serious risk**.
 
-**Threat model minh họa:**
+**Illustrative threat model:**
 
 ```text
 Trusted java.security
@@ -506,33 +506,33 @@ Trusted java.security
    +-- include /opt/org-java-security/profile-prod.security
                          |
                          +-- profile-prod.security (read-only)
-                         +-- nhưng directory /opt/org-java-security
-                             writable bởi user không tin cậy
+                         +-- but directory /opt/org-java-security
+                             is writable by an untrusted user
 ```
 
-Kẻ có quyền ghi/rename directory có thể thay file, thêm profile giả, đổi symlink hoặc gây race condition trước lần khởi động JVM tiếp theo. Vì thuộc tính include được nạp như **cấu hình có hiệu lực**, kẻ đó có thể thay đổi provider order, làm yếu TLS/PKIX hoặc khiến ứng dụng không khởi động.
+Anyone with write/rename permissions on the directory can swap the file, inject a fake profile, change a symlink, or trigger a race condition before the next JVM startup. Because included properties are loaded as **effective configuration**, that actor can alter provider order, weaken TLS/PKIX, or prevent the application from starting.
 
-### Các biện pháp cần triển khai
+### Measures to implement
 
-- **Chỉ quản trị viên hoặc pipeline đáng tin cậy được ghi** tệp security và các parent directories; runtime user chỉ cần quyền **read**.
-- Không cấp quyền ghi cho user mà tiến trình ứng dụng chạy (kể cả khi file root-owned mà thư mục có quyền ghi).
-- Giữ file trong **image/container hoặc volume được kiểm soát**, pin checksum/signature/provenance, tránh kéo profile qua remote network không được xác thực.
-- Nếu dùng symlink, kiểm soát cả target và đường dẫn dẫn đến target, tránh người không tin cậy thay thế trong lúc JVM nạp.
-- **Không** cho dữ liệu HTTP/request/tenant tự điền `-DsecurityProfile=...`; đây là quyết định **của deployer**, không phải của người dùng ứng dụng.
-- Thực hiện **atomic rollout** các file liên quan; không thay bridge trước khi profile đích có mặt trên tất cả host.
-- Ghi nhận **owner, review date, JDK vendor/build, checksum** và thay đổi giữa các release, cho phép rollback bằng bản đã được xác minh.
+- **Only administrators or trusted pipelines may write** to security files and their parent directories; the runtime user only needs **read** permission.
+- Do not grant write permission to the user running the application process (even if the file is root-owned while the directory is writable).
+- Keep files in a **controlled image/container or volume**, pin checksums/signatures/provenance, and avoid pulling profiles over unauthenticated remote networks.
+- If using symlinks, control both the target and the path leading to the target, preventing untrusted users from swapping them while the JVM loads.
+- **Do not** let HTTP/request/tenant data populate `-DsecurityProfile=...`; this is a **deployer decision**, not an application user input.
+- Perform **atomic rollouts** of related files; do not switch the bridge before the target profile exists on all hosts.
+- Record **owner, review date, JDK vendor/build, checksum**, and diffs between releases, enabling rollback to a verified version.
 
-### 9.1. Vì sao không nên lưu bí mật trong security properties?
+### 9.1. Why shouldn't secrets be stored in security properties?
 
-Security properties thích hợp để ghi **thuật toán, provider và chính sách**, không phải lưu private keys, password keystore hoặc API tokens. Debug output `-Djava.security.debug=properties` có thể in giá trị effective properties và đường dẫn. Ngoài ra file thường phải cho JVM đọc. Bí mật cần nằm trong **KMS/HSM, secret store hoặc keystore** được quản trị đúng, với quyền hạn và vòng đời tách biệt.
+Security properties are meant for **algorithms, providers, and policies**, not for storing private keys, keystore passwords, or API tokens. Debug output from `-Djava.security.debug=properties` can print effective property values and paths. In addition, the file usually has to be readable by the JVM. Secrets belong in a properly managed **KMS/HSM, secret store, or keystore** with separated permissions and lifecycles.
 
-`include` không mã hóa, không ký và không xác thực nội dung file. An ninh đến từ **filesystem permissions, provenance, quản trị triển khai và kiểm tra đầu ra**.
+`include` does not encrypt, sign, or authenticate file contents. Security comes from **filesystem permissions, provenance, deployment governance, and output verification**.
 
-## 10. Kiểm tra cấu hình thực tế, không chỉ đọc file bằng mắt
+## 10. Verify actual configuration, not just by eyeballing files
 
-### 10.1. Ba cách kiểm tra trong JDK
+### 10.1. Three verification methods in the JDK
 
-**Cách A — Security debug (đúng thứ tự include và final properties):**
+**Method A — Security debug (exact include order and final properties):**
 
 ```bash
 java -Djava.security.properties=/opt/jdk-security-demo/entry.security \
@@ -541,9 +541,9 @@ java -Djava.security.properties=/opt/jdk-security-demo/entry.security \
      SecurityProfileProbe
 ```
 
-Thông báo có tiền tố `properties` cung cấp thông tin cách các dòng include được xử lý và **giá trị cuối**. Đây là chế độ **chẩn đoán**: hạn chế logging trên production vì có thể để lộ chi tiết cấu hình/đường dẫn.
+Messages prefixed with `properties` provide information on how `include` lines are processed and their **final values**. This is a **diagnostic mode**: restrict logging in production because it can expose configuration details and paths.
 
-**Cách B — Hiện effective settings mà không cần code:**
+**Method B — Display effective settings without writing code:**
 
 ```bash
 java -Djava.security.properties=/opt/jdk-security-demo/entry.security \
@@ -555,9 +555,9 @@ java -XshowSettings:security:providers -version
 java -XshowSettings:security:tls -version
 ```
 
-Có thể dùng `-XshowSettings:security` để xem tổng hợp các nhóm; tùy phiên bản, cú pháp danh mục trong `java -help-extra` của JDK đích có thể khác, vì thế hãy kiểm tra đúng toolchain.
+You can use `-XshowSettings:security` to view a summary of all groups; depending on the version, category syntax in `java -help-extra` of the target JDK may differ, so check the exact toolchain.
 
-**Cách C — `Security.getProperty(...)` trong ứng dụng:**
+**Method C — `Security.getProperty(...)` inside the application:**
 
 ```java
 String profile = java.security.Security.getProperty(
@@ -566,170 +566,170 @@ String tlsRules = java.security.Security.getProperty(
         "jdk.tls.disabledAlgorithms");
 ```
 
-Một property name chưa đặt trả `null`; property được đặt `key=` có thể trả chuỗi rỗng. Không đồng nhất `null` với `""` khi kiểm tra cấu hình.
+An unset property name returns `null`; a property set as `key=` may return an empty string. Do not conflate `null` with `""` when checking configuration.
 
-### 10.2. JFR và thời điểm khởi tạo
+### 10.2. JFR and initialization timing
 
-JDK Flight Recorder cung cấp event **`jdk.InitialSecurityProperty`** để lấy **các giá trị khởi tạo** của security properties trong JVM. Nếu hạ tầng đã dùng JFR, đây là kênh quan sát bổ sung, nhưng phải bảo đảm **recording settings có bật event và thực sự ghi được**.
+JDK Flight Recorder provides the **`jdk.InitialSecurityProperty`** event to capture the **initial values** of security properties in the JVM. If your infrastructure already uses JFR, this is a useful supplementary observation channel, but you must ensure **recording settings enable the event and actually record it**.
 
 ```text
 jfr summary recording.jfr
 jfr print --events jdk.InitialSecurityProperty recording.jfr
 ```
 
-Một file JFR không chứa event **không chứng minh** security properties không được nạp — có thể recording bắt đầu quá muộn hoặc event bị tắt. Với debugging include, `-Djava.security.debug=properties` lúc startup thường dễ kiểm chứng hơn.
+A JFR file without this event **does not prove** security properties were not loaded — the recording may have started too late or the event may be disabled. For debugging `include`, `-Djava.security.debug=properties` at startup is usually easier to verify.
 
-### 10.3. Kiểm thử thực tế các cơ chế có thể bị thay đổi
+### 10.3. Practically test mechanisms that may be affected
 
-Sau khi chỉnh file bảo mật, nên thử:
+After editing security files, test:
 
-| Khu vực | Ví dụ kiểm thử | Vì sao |
+| Area | Example tests | Why |
 | --- | --- | --- |
-| **TLS/JSSE** | Client/server handshake với cert chain hợp lệ, TLS versions và cipher suites được phép | Tìm hồi quy do `jdk.tls.disabledAlgorithms` và providers |
-| **PKIX** | Certificate path validation, expiry/revocation theo chính sách, CA nội bộ | `jdk.certpath.disabledAlgorithms` có thể chặn key/signature yếu |
-| **JCA** | `Cipher.getInstance`, `Signature.getInstance`, `KeyPairGenerator.getInstance` | Provider order, algorithm restrictions và provider availability |
-| **Mật mã hậu lượng tử** | ML-KEM/ML-DSA trên các runtime hỗ trợ | Không vô tình làm mất provider/algorithm cần dùng |
-| **Keystore/truststore** | Nạp cert/keys và `KeyManagerFactory`/`TrustManagerFactory` | Không nhầm property với system property/keystore file |
-| **JAR signing** | JAR đã ký trên đúng policy | `jdk.jar.disabledAlgorithms` có thể ảnh hưởng verification |
-| **Multi-JDK** | Cùng test trên JDK 25 LTS và JDK 27 target | Các giá trị mặc định và API hỗ trợ có thể thay đổi |
+| **TLS/JSSE** | Client/server handshake with valid cert chain, allowed TLS versions and cipher suites | Catch regressions from `jdk.tls.disabledAlgorithms` and providers |
+| **PKIX** | Certificate path validation, expiry/revocation per policy, internal CA | `jdk.certpath.disabledAlgorithms` can block weak keys/signatures |
+| **JCA** | `Cipher.getInstance`, `Signature.getInstance`, `KeyPairGenerator.getInstance` | Provider order, algorithm restrictions, and provider availability |
+| **Post-quantum cryptography** | ML-KEM/ML-DSA on supporting runtimes | Avoid accidentally dropping needed providers/algorithms |
+| **Keystore/truststore** | Loading certs/keys and `KeyManagerFactory`/`TrustManagerFactory` | Avoid confusing security properties with system properties/keystore files |
+| **JAR signing** | Signed JAR under the exact policy | `jdk.jar.disabledAlgorithms` can affect verification |
+| **Multi-JDK** | Run the same tests on JDK 25 LTS and target JDK 27 | Default values and supported APIs can change |
 
-**Không kết luận “profile mạnh hơn” chỉ vì có thêm các chuỗi `disabledAlgorithms`**. Cần chứng minh không cắt mất constraints của vendor hoặc tạo regression cho các thuật toán thiết yếu hợp lệ.
+**Do not conclude “stronger profile” merely because more `disabledAlgorithms` strings are present.** You must prove it does not strip vendor constraints or introduce regressions for essential legitimate algorithms.
 
-## 11. Ma trận lỗi thường gặp khi triển khai include
+## 11. Common error matrix when deploying include
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `Security.getProperty("include")` ném `IllegalArgumentException` | `include` là tên dành riêng từ JDK 24 | Đổi key ứng dụng; dùng `include path` đúng mục đích |
-| JVM/app báo lỗi security properties lúc khởi tạo | File include không có/không đọc được/path là directory | Kiểm tra đúng file, mount, ACL và parent dirs |
-| Include `A -> B -> A` thất bại | Cyclic inclusion | Sửa dependency graph, loại vòng lặp |
-| `include file:///...` bị từ chối | Include không nhận URL filesystem | Dùng absolute/relative **local path** |
-| Relative include trong file từ HTTPS URL không hoạt động | URL stream không có base directory filesystem | Dùng tệp local; không phụ thuộc remote mutable config |
-| Chạy Java 23 không hiểu chỉ thị | Include mới từ **Java 24** | Nâng JDK; không dùng cú pháp mới trên runtime cũ |
-| `${securityProfile}` thành chuỗi rỗng | System property không được set hoặc gõ sai tên | Xem startup args, validate profile ID và fallback |
-| Đã sửa file nhưng tiến trình không đổi cấu hình | Security properties đọc khi khởi tạo, nhiều giá trị cached | Restart JVM và kiểm tra effective map |
-| Đặt `-Ddemo.security.profile=x` nhưng `Security.getProperty` không đổi | System property khác security property | Đặt trong security file/include, hoặc dùng API phù hợp |
-| Dev dùng profile-prod dù đặt `-DsecurityProfile=dev` | CLI đặt sai JVM, khởi động khác config, include bị ghi đè | Xem debug properties, thứ tự include và args |
-| TLS handshake hỏng sau khi include | Override danh sách thuật toán/provider hoặc lệch truststore | Diff vendor defaults, chạy JSSE diagnostics |
-| Một JDK update đổi default security mà profile không đổi | Profile cũ che giá trị mới | Compare effective maps theo từng JDK update |
-| Windows không tìm thấy file | Backslash escaping, UNC, spaces, permissions | Thử forward slash hoặc double backslash đúng tài liệu |
-| `-Djava.security.properties==...` làm ứng dụng không có provider | Vô tình thay **toàn bộ master** | Đổi về append với một dấu bằng và xác minh |
-| Security debug in nhiều dữ liệu không mong muốn | Debug output chứa map và đường dẫn | Chỉ bật khi cần, bảo vệ logs |
+| `Security.getProperty("include")` throws `IllegalArgumentException` | `include` is a reserved name starting in JDK 24 | Rename application key; use `include path` as intended |
+| JVM/app reports security properties error at initialization | Included file missing/unreadable/path is a directory | Check exact file, mount, ACLs, and parent directories |
+| Include `A -> B -> A` fails | Cyclic inclusion | Fix dependency graph, remove cycle |
+| `include file:///...` is rejected | Include does not accept filesystem URLs | Use an absolute/relative **local path** |
+| Relative include in a file from an HTTPS URL fails | URL stream has no filesystem base directory | Use local files; do not rely on remote mutable config |
+| Running Java 23 does not understand directive | Include is new in **Java 24** | Upgrade JDK; do not use new syntax on older runtimes |
+| `${securityProfile}` becomes empty string | System property unset or misspelled | Check startup args, validate profile ID and fallback |
+| File edited but process configuration did not change | Security properties are read at initialization; many values are cached | Restart JVM and check effective map |
+| Set `-Ddemo.security.profile=x` but `Security.getProperty` did not change | System property differs from security property | Set in security file/include, or use the appropriate API |
+| Dev uses profile-prod despite `-DsecurityProfile=dev` | CLI passed to wrong JVM, started with different config, or include overridden | Check debug properties, include order, and args |
+| TLS handshake breaks after include | Overrode algorithm/provider list or mismatched truststore | Diff vendor defaults, run JSSE diagnostics |
+| A JDK update changes security defaults while profile stays the same | Old profile shadows new values | Compare effective maps on every JDK update |
+| Windows cannot find file | Backslash escaping, UNC, spaces, permissions | Try forward slash or proper double backslashes per docs |
+| `-Djava.security.properties==...` leaves app with no providers | Accidentally replaced the **entire master** | Switch back to append with a single equals sign and verify |
+| Security debug prints excessive unwanted data | Debug output contains map and paths | Enable only when needed, protect logs |
 
-## 12. Quy trình triển khai an toàn trong CI/CD
+## 12. Safe deployment workflow in CI/CD
 
 ```mermaid
 flowchart TD
-    A["Chọn JDK vendor/update, bản profile"] --> B["Lấy security properties baseline"]
-    B --> C["Cập nhật entry + included files trong repo cấu hình"]
-    C --> D["Review đường dẫn, thứ tự, quyền ghi, thuật toán"]
-    D --> E["Kiểm tra fail cases: missing file, cycle, typo"]
-    E --> F["Chạy JDK với -Djava.security.debug=properties"]
-    F --> G["So expected vs effective security map"]
+    A["Select JDK vendor/update and profile version"] --> B["Extract baseline security properties"]
+    B --> C["Update entry + included files in config repo"]
+    C --> D["Review paths, order, write permissions, algorithms"]
+    D --> E["Test fail cases: missing file, cycle, typo"]
+    E --> F["Run JDK with -Djava.security.debug=properties"]
+    F --> G["Compare expected vs effective security map"]
     G --> H["TLS, PKIX, JCA, keystore integration tests"]
-    H --> I["Test lại JDK25/JDK27, OS/arch"]
-    I --> J{"Cấu hình đúng và chính sách không yếu đi?"}
-    J -- "Không" --> C
-    J -- "Có" --> K["Deploy bundle immutable, canary, monitor"]
+    H --> I["Retest on JDK25/JDK27 and OS/arch"]
+    I --> J{"Config accurate and policy not weakened?"}
+    J -- "No" --> C
+    J -- "Yes" --> K["Deploy immutable bundle, canary, monitor"]
 ```
 
-**Các điểm cần lưu trong artifact/CI evidence:**
+**Items to store in artifacts/CI evidence:**
 
-1. **JDK vendor, build, version/update, OS/arch**, vì master `java.security` và providers có thể khác theo bản JDK.
-2. **Hash của entry và mọi included file**, cùng đường dẫn giải quyết ra file thực; bảo vệ đường dẫn cha.
-3. **System profile selector**, nguồn cấu hình JVM args, và effective property map đã chuẩn hóa để diff.
-4. **Approval của security owner** cho các thay đổi `disabledAlgorithms`, providers, keystore/PKIX và ảnh hưởng TLS.
-5. **Kết quả negative tests**: file không tồn tại, quyền đọc bị cấm, include cycle, profile ID gõ sai.
-6. **Functional tests** của TLS, certificate validation, JCA algorithms, signing, keystores và giao thức ứng dụng.
-7. **Rollback policy** bằng bundle cấu hình đã ký/xác minh và restart JVM có kiểm soát khi chuyển phiên bản.
+1. **JDK vendor, build, version/update, OS/arch**, because master `java.security` and providers can differ across JDK builds.
+2. **Hashes of entry and all included files**, along with resolved actual file paths; protect parent paths.
+3. **System profile selector**, source of JVM args configuration, and normalized effective property map for diffing.
+4. **Security owner approval** for changes to `disabledAlgorithms`, providers, keystore/PKIX, and TLS impact.
+5. **Negative test results**: missing file, denied read permission, include cycle, misspelled profile ID.
+6. **Functional tests** for TLS, certificate validation, JCA algorithms, signing, keystores, and application protocols.
+7. **Rollback policy** using a signed/verified configuration bundle and controlled JVM restart when switching versions.
 
-Một “profile chung” không thể thay cho việc audit **bản JDK của từng đội**. Nếu vendor đã thay mặc định TLS, việc overlay bằng file quá cũ có thể vô tình bỏ bảo vệ mới. Vì thế khi nâng JDK, **bắt buộc diff effective security properties chứ không chỉ diff file include của tổ chức**.
+A “shared profile” cannot substitute for auditing **each team's JDK distribution**. If the vendor has updated TLS defaults, overlaying a stale file can accidentally drop new protections. Therefore, when upgrading a JDK, **it is mandatory to diff the effective security properties, not only the organization's included files**.
 
-### 12.1. Chọn cách quản lý thay đổi
+### 12.1. Choosing how to manage changes
 
-| Lựa chọn | Ưu điểm | Rủi ro/điều kiện |
+| Option | Pros | Risks/conditions |
 | --- | --- | --- |
-| Sửa master `$JAVA_HOME/conf/security/java.security` | Chính sách gắn trực tiếp bản JDK | Dễ mất thay đổi khi update, cần rebuild/review image |
-| **Append entry file qua `java.security.properties`** | Giữ master vendor, triển khai tách rời, tiện cho many-JDK | Overlay có thể ghi đè default; phải quản lý launcher args |
-| **Shared profile qua include/bridge** | Ít duplication, một chính sách được dùng nhiều nơi | Blast radius lớn khi file chung bị đổi hoặc bị tấn công |
-| **Full override `java.security.properties==...`** | Toàn quyền kiểm soát map | Rủi ro nhất; phải quản lý đủ providers/policies và kiểm thử toàn diện |
-| Đặt property lúc chạy bằng `Security.setProperty` | Thích hợp cho vài trường hợp động do API hỗ trợ | Không bảo đảm các thành phần đã cache cập nhật; không reload include |
+| Edit master `$JAVA_HOME/conf/security/java.security` | Policy tied directly to JDK build | Changes easily lost on update; requires image rebuild/review |
+| **Append entry file via `java.security.properties`** | Preserves vendor master, decoupled deployment, convenient for multi-JDK | Overlay can override defaults; must manage launcher args |
+| **Shared profile via include/bridge** | Less duplication, single policy reused in many places | Large blast radius if shared file is changed or compromised |
+| **Full override `java.security.properties==...`** | Complete control over the map | Highest risk; must manage all providers/policies and test thoroughly |
+| Set properties at runtime with `Security.setProperty` | Suitable for a few dynamic API-supported cases | Does not guarantee cached components update; does not reload includes |
 
-**Khuyến nghị:** Với phần lớn dự án đang dùng JDK 25/27, bắt đầu bằng **append một entry file được quản trị và include các file chung**, không sửa vendor master nếu không cần. Sau đó thu hẹp các override và triển khai theo bundle có kiểm tra.
+**Recommendation:** For most projects running JDK 25/27, start by **appending a managed entry file and including shared files**, without modifying the vendor master unless necessary. Then narrow overrides and deploy via verified bundles.
 
-## 13. Phân biệt include với các thay đổi bảo mật khác trong Java 24
+## 13. Distinguishing include from other security changes in Java 24
 
-Trong module Java 24 còn có nhiều thay đổi **khác bản chất**:
+The Java 24 module also includes several changes that are **fundamentally different**:
 
-| Khả năng | Trạng thái từ Java 24 | Có bị `include` thay thế? |
+| Capability | Status since Java 24 | Replaced by `include`? |
 | --- | --- | --- |
-| **JEP 486 — Permanently Disable the Security Manager** | Security Manager bị vô hiệu hóa; `java.policy` cũ không còn dùng được | **Không**. `java.security` vẫn tồn tại vì crypto/providers/TLS |
-| **JEP 472 — Prepare to Restrict JNI** | Native access warnings/chính sách `--enable-native-access` | **Không**. Không cấp quyền JNI bằng security property tùy ý |
-| **JEP 496/497 — ML-KEM/ML-DSA** | Algorithms hậu lượng tử qua JCA | Có thể ảnh hưởng **provider/algorithm settings**, không làm thay nội dung crypto |
-| **JEP 483 — AOT Class Loading & Linking** | Cải thiện startup | Không phải include hay reload security config lúc runtime |
-| **JEP 485 — Stream Gatherers** | API chuẩn Java 24 | Không liên quan security property loader |
-| **JEP 484 — Class-File API** | API chuẩn Java 24 | Không phải cấu hình bảo mật qua `include` |
-| **JEP 491 — Virtual Threads & synchronized** | Cải tiến JVM concurrency | Không thay cơ chế nạp security properties |
+| **JEP 486 — Permanently Disable the Security Manager** | Security Manager disabled; legacy `java.policy` no longer usable | **No**. `java.security` still exists for crypto/providers/TLS |
+| **JEP 472 — Prepare to Restrict JNI** | Native access warnings / `--enable-native-access` policy | **No**. Native JNI access cannot be granted via arbitrary security properties |
+| **JEP 496/497 — ML-KEM/ML-DSA** | Post-quantum algorithms via JCA | May affect **provider/algorithm settings**, does not replace crypto contents |
+| **JEP 483 — AOT Class Loading & Linking** | Startup improvement | Not configuration inclusion or runtime security config reload |
+| **JEP 485 — Stream Gatherers** | Standard Java 24 API | Unrelated to the security property loader |
+| **JEP 484 — Class-File API** | Standard Java 24 API | Not security configuration via `include` |
+| **JEP 491 — Virtual Threads & synchronized** | JVM concurrency improvement | Does not change security properties loading |
 
-Trong JDK 27, một số security properties mới/bộ hạn chế thuật toán có thể khác JDK 24. Hãy coi **`include` là cơ chế tổ chức cấu hình**, không phải một “security hardening flag” tự nâng chất lượng chính sách. **Giá trị của profile mới là thứ cần được kiểm tra**, không phải việc file đã được include.
+In JDK 27, some new security properties or algorithm restriction sets may differ from JDK 24. Treat **`include` as a configuration-structuring mechanism**, not a “security hardening flag” that automatically improves policy quality. **The values inside the new profile are what must be verified**, not merely the fact that the file was included.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-release checklist
 
-- [ ] Xác nhận tính năng `include` xuất hiện từ **JDK 24/JDK-8319332** và vẫn có trong JDK 25–27.
-- [ ] Không viết `include=...` như một security property hoặc gọi `Security.getProperty("include")`.
-- [ ] Dùng cú pháp **`include <file-system-path>`**; không dùng `file://` hoặc `https://` trong chỉ thị.
-- [ ] Với đường dẫn tương đối, xác nhận **base là thư mục của file chứa chỉ thị**, không phải working directory.
-- [ ] Với Windows, chọn slash `/` hoặc escape backslash đúng; kiểm tra UNC/mount/permissions.
-- [ ] Bảo đảm các include lồng nhau **không có cycle**, không trỏ tới directory hoặc file bị thiếu.
-- [ ] Hiểu `${system.property}` và `${/}`; property chưa được định nghĩa sẽ thành chuỗi rỗng.
-- [ ] System property để chọn profile được đặt **trước khi Security khởi tạo**, tốt nhất qua JVM startup `-D`.
-- [ ] Có chính sách khi profile name bị typo; không âm thầm fallback sang profile không mong muốn.
-- [ ] Xem đúng **thứ tự ghi đè** của mọi security property, đặc biệt `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms` và provider order.
-- [ ] Không ghi đè danh sách disabled algorithms của vendor bằng danh sách ngắn/thiếu ràng buộc.
-- [ ] Ưu tiên **append `-Djava.security.properties=<file>`** thay vì replace master bằng hai dấu bằng nếu không có yêu cầu rõ.
-- [ ] Bảo vệ file include **và toàn bộ parent directories** khỏi người dùng không tin cậy.
-- [ ] Quản lý versions/checksums/signatures, deployment atomic và rollback; không phụ thuộc remote mutable URL.
-- [ ] Kiểm tra `-Djava.security.debug=properties` và `-XshowSettings:security:properties` trên **JVM đích**.
-- [ ] Khởi động lại JVM sau thay đổi profile thay vì tin vào auto reload.
-- [ ] Thực hiện TLS/PKIX/JCA/keystore integration tests và negative tests cho missing file/cycle.
-- [ ] Đo/so sánh **effective settings** giữa JDK 24, JDK 25 LTS và JDK 27; không giả định vendor defaults giống nhau.
-- [ ] Không đưa passwords/keys/tokens vào security properties hoặc debug logs.
-- [ ] Với production mới, chọn **JDK còn được hỗ trợ**, không giữ JDK 24 non-LTS chỉ để dùng include.
+- [ ] Confirm `include` is available from **JDK 24/JDK-8319332** and still present in JDK 25–27.
+- [ ] Do not write `include=...` as a security property or call `Security.getProperty("include")`.
+- [ ] Use **`include <file-system-path>`** syntax; do not use `file://` or `https://` in the directive.
+- [ ] For relative paths, verify the **base is the directory of the file containing the directive**, not the working directory.
+- [ ] For Windows, choose forward slash `/` or proper backslash escaping; check UNC/mounts/permissions.
+- [ ] Ensure nested includes **have no cycles** and do not point to a directory or missing file.
+- [ ] Understand `${system.property}` and `${/}`; undefined properties evaluate to an empty string.
+- [ ] System properties selecting a profile are set **before `Security` initializes**, preferably via JVM startup `-D`.
+- [ ] Define policy for misspelled profile names; do not silently fall back to an unintended profile.
+- [ ] Review exact **override order** of every security property, especially `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, and provider order.
+- [ ] Do not overwrite vendor disabled-algorithms lists with a short or under-constrained list.
+- [ ] Prefer **appending `-Djava.security.properties=<file>`** rather than replacing master with double-equals unless explicitly required.
+- [ ] Protect included files **and all parent directories** from untrusted users.
+- [ ] Manage versions/checksums/signatures, atomic deployment, and rollback; do not rely on remote mutable URLs.
+- [ ] Verify `-Djava.security.debug=properties` and `-XshowSettings:security:properties` on the **target JVM**.
+- [ ] Restart the JVM after profile changes rather than relying on auto-reload.
+- [ ] Run TLS/PKIX/JCA/keystore integration tests and negative tests for missing files/cycles.
+- [ ] Measure/compare **effective settings** across JDK 24, JDK 25 LTS, and JDK 27; do not assume vendor defaults are identical.
+- [ ] Never place passwords/keys/tokens into security properties or debug logs.
+- [ ] For new production deployments, choose a **supported JDK**, rather than staying on non-LTS JDK 24 just to use `include`.
 
-## 15. Câu hỏi ôn tập
+## 15. Review questions
 
-**1. Dòng `include /etc/company/base.security` được xử lý khi nào?** Ngay tại vị trí xuất hiện trong file chứa nó, khi JDK khởi tạo security properties; không phải một lệnh chạy sau `main`.
+**1. When is the line `include /etc/company/base.security` processed?** Right at the position where it appears in the containing file when the JDK initializes security properties; it is not an instruction executed after `main`.
 
-**2. Nếu file A đặt `demo.value=one`, include B đặt `demo.value=two`, rồi A đặt lại `demo.value=three`, kết quả là gì?** `three`, vì định nghĩa sau ghi đè định nghĩa trước.
+**2. If file A sets `demo.value=one`, includes B which sets `demo.value=two`, and then A sets `demo.value=three`, what is the result?** `three`, because a later definition overrides an earlier one.
 
-**3. Relative path trong file include được giải quyết theo thư mục nào?** Theo **tệp chứa dòng include**, không phải thư mục hiện tại của shell.
+**3. Which directory is a relative path in an `include` file resolved against?** Against the **file containing the `include` line**, not the shell's current working directory.
 
-**4. `include file:///opt/company/profile.security` có hợp lệ không?** Không. Include nhận **đường dẫn filesystem**, không phải URL.
+**4. Is `include file:///opt/company/profile.security` valid?** No. `include` accepts a **filesystem path**, not a URL.
 
-**5. Khi `${securityProfile}` chưa tồn tại, JVM tự lỗi ngay không?** Không nhất thiết. Nó mở rộng thành chuỗi rỗng; chỉ sau đó mới kiểm tra đường dẫn đã mở rộng. Có thể rơi vào bridge fallback hoặc lỗi nếu file không tồn tại.
+**5. When `${securityProfile}` does not exist yet, does the JVM fail immediately?** Not necessarily. It expands to an empty string; only afterward does it check the expanded path. It may hit a fallback bridge file or error out if the file does not exist.
 
-**6. Việc ghi đè `jdk.tls.disabledAlgorithms` bằng một danh sách ngắn có nguy cơ gì?** Nó **thay toàn bộ giá trị** chứ không nối list, có thể làm mất các hạn chế do bản JDK vendor vừa cập nhật.
+**6. What is the risk of overriding `jdk.tls.disabledAlgorithms` with a short list?** It **replaces the entire value** rather than appending to the list, which can drop restrictions newly added by the JDK vendor.
 
-**7. Sự khác nhau giữa `-Djava.security.properties=<file>` và `==<file>` là gì?** Một dấu bằng dùng file **bổ sung sau master**; hai dấu bằng **thay thế hoàn toàn master**, thường rủi ro hơn.
+**7. What is the difference between `-Djava.security.properties=<file>` and `==<file>`?** A single equals sign **appends the file after master**; double equals **completely replaces master**, which is usually riskier.
 
-**8. Có thể dùng `System.setProperty("securityProfile","prod")` sau khi app đã dùng JCA để reload include không?** Không. Include được xử lý khi `Security` khởi tạo, một số giá trị còn được cache; nên cấu hình startup và restart.
+**8. Can `System.setProperty("securityProfile","prod")` be used to reload includes after the app has already used JCA?** No. Includes are processed when `Security` initializes, and several values are cached; configure at startup and restart.
 
-**9. Vì sao security file phải bảo vệ cả thư mục cha?** Kẻ không tin cậy có quyền rename/thay file trong thư mục cha có thể thay nội dung được include dù bản thân file cũ read-only.
+**9. Why must a security file's parent directories also be protected?** An untrusted user with rename/replace permissions in a parent directory can swap the included content even if the original file itself is read-only.
 
-**10. JDK 24 tắt Security Manager nghĩa là `java.security`/`include` không còn tác dụng?** Sai. Security Manager policy `java.policy` đã bị bỏ, còn `java.security` và cấu hình crypto/providers/TLS tiếp tục hoạt động.
+**10. Does JDK 24 disabling the Security Manager mean `java.security`/`include` no longer has any effect?** False. Security Manager `java.policy` files were removed, whereas `java.security` and crypto/provider/TLS configuration continue to work.
 
-## 16. Nguồn tham khảo còn áp dụng
+## 16. Still-applicable references
 
-1. [Oracle JDK 24 Release Notes — Support for Including Security Properties Files (JDK-8319332)](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — thời điểm bổ sung, cú pháp và việc dành riêng tên `include`.
-2. [Inside Java — JDK 24 Security Properties Files Inclusion](https://inside.java/2024/12/10/quality-heads-up/) — minh họa hành vi, an toàn file và vòng lặp.
-3. [Oracle JDK 24 — The Security Properties File](https://docs.oracle.com/en/java/javase/24/security/security-properties-file.html) — khả năng bắt đầu từ Java 24.
-4. [Oracle JDK 25 — The Security Properties File](https://docs.oracle.com/en/java/javase/25/security/security-properties-file.html) — chứng minh cơ chế tồn tại trên JDK 25 LTS.
-5. [Oracle JDK 27 — The Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html) — semantics đường dẫn, inclusion order, placeholders, profile bridge và security considerations cập nhật.
-6. [Oracle JDK 27 — Troubleshooting Security](https://docs.oracle.com/en/java/javase/27/security/troubleshooting-security.html) — `-Djava.security.debug=properties` và `-XshowSettings:security`.
+1. [Oracle JDK 24 Release Notes — Support for Including Security Properties Files (JDK-8319332)](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — when it was added, syntax, and reservation of the `include` name.
+2. [Inside Java — JDK 24 Security Properties Files Inclusion](https://inside.java/2024/12/10/quality-heads-up/) — behavior examples, file security, and cycles.
+3. [Oracle JDK 24 — The Security Properties File](https://docs.oracle.com/en/java/javase/24/security/security-properties-file.html) — capability introduced in Java 24.
+4. [Oracle JDK 25 — The Security Properties File](https://docs.oracle.com/en/java/javase/25/security/security-properties-file.html) — confirmation that the mechanism remains in JDK 25 LTS.
+5. [Oracle JDK 27 — The Security Properties File](https://docs.oracle.com/en/java/javase/27/security/security-properties-file.html) — path semantics, inclusion order, placeholders, profile bridge, and updated security considerations.
+6. [Oracle JDK 27 — Troubleshooting Security](https://docs.oracle.com/en/java/javase/27/security/troubleshooting-security.html) — `-Djava.security.debug=properties` and `-XshowSettings:security`.
 7. [Oracle Java 27 command reference](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — `-XshowSettings:security:properties/providers/tls`.
-8. [Oracle Java 27 — java.security.Security Javadoc](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/Security.html) — `getProperty`, `setProperty` và security providers.
-9. [Oracle JDK 27 — Java Cryptography Architecture Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html) — provider order, algorithm services và security properties.
-10. [Oracle JDK 27 — Disabled and Restricted Cryptographic Algorithms](https://docs.oracle.com/en/java/javase/27/security/disabled-and-restricted-cryptographic-algorithms.html) — lý do phải bảo toàn vendor defaults của TLS, PKIX và JCA.
-11. [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — phân biệt cấu hình `java.security` vẫn còn với policy `java.policy` bị loại từ JDK 24.
-12. [JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472) — ví dụ native access không được mở bằng `include`.
+8. [Oracle Java 27 — java.security.Security Javadoc](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/security/Security.html) — `getProperty`, `setProperty`, and security providers.
+9. [Oracle JDK 27 — Java Cryptography Architecture Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-cryptography-architecture-jca-reference-guide.html) — provider order, algorithm services, and security properties.
+10. [Oracle JDK 27 — Disabled and Restricted Cryptographic Algorithms](https://docs.oracle.com/en/java/javase/27/security/disabled-and-restricted-cryptographic-algorithms.html) — why vendor defaults for TLS, PKIX, and JCA must be preserved.
+11. [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — distinguishing the still-active `java.security` configuration from `java.policy` removed in JDK 24.
+12. [JEP 472 — Prepare to Restrict the Use of JNI](https://openjdk.org/jeps/472) — example of native access that cannot be enabled via `include`.
 
-> **Ghi nhớ:** `include` từ Java 24 là cách **chèn một security properties file tại vị trí khai báo**. Thứ tự quyết định property nào thắng; relative path tính từ file chứa include; placeholder chưa định nghĩa trở thành chuỗi rỗng; thiếu file, không đọc được hoặc vòng lặp sẽ gây lỗi. Giá trị bảo mật thực sự nằm trong **effective security property map** và khả năng kiểm soát file/đường dẫn, **không** nằm ở việc “đã include thành công”. Khi triển khai JDK mới, hãy quản lý profile tập trung nhưng **giữ baseline vendor, kiểm tra kết quả và bảo vệ chuỗi file** trước mọi lần rollout.
+> **Key takeaway:** `include` from Java 24 is a way to **insert a security properties file at its declaration position**. Order determines which property wins; relative paths are resolved from the file containing `include`; undefined placeholders become empty strings; missing files, unreadable files, or cycles cause errors. Real security value lies in the **effective security property map** and control over files/paths, **not** in merely having “included successfully”. When deploying newer JDKs, manage profiles centrally while **preserving vendor defaults, verifying outputs, and protecting the file chain** before every rollout.

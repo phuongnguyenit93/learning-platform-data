@@ -1,37 +1,37 @@
-# Dùng `@argfile` để quản lý cấu hình đóng gói dài và quoting
+# Using `@argfile` to Manage Long Packaging Configurations and Quoting
 
-`jpackage` tạo application image hoặc gói cài đặt từ ứng dụng Java và runtime image. Một lệnh đóng gói thực tế có thể chứa nhiều đường dẫn, metadata, module, launcher, JVM option và tùy chọn `jlink`. Khi lệnh dài, khó review hoặc cần dùng lại trong CI, hãy chuyển các đối số sang file cấu hình và gọi `jpackage @filename`.
+`jpackage` creates an application image or installation package from a Java application and a runtime image. A real-world packaging command can include many paths, metadata fields, modules, launchers, JVM options, and `jlink` options. When commands become long, hard to review, or need to be reused in CI, move the arguments into a configuration file and invoke `jpackage @filename`.
 
-Java 16 đã hỗ trợ `@filename` trong `jpackage`. File này chứa các option và giá trị của chúng; có thể truyền nhiều file argument trong cùng một lần gọi. Cách làm giúp quản lý cấu hình có thể review bằng Git, nhưng vẫn cần viết đúng quy tắc tách token và quoting của jpackage.
+Java 16 supported `@filename` in `jpackage`. This file contains options and their values; multiple argument files can be passed in a single invocation. This approach helps keep configuration reviewable in Git, though you still need to follow jpackage's tokenization and quoting rules accurately.
 
-## 1. `@argfile` giải quyết vấn đề gì?
+## 1. What Problem Does `@argfile` Solve?
 
-Không dùng file, một lệnh có thể dài và khó đọc:
+Without a file, a command can become long and hard to read:
 
 ```powershell
 jpackage --type app-image --name AcmeDesk --app-version 1.4.2 --vendor "Acme Corp" --input "build\package input" --main-jar "acme desk.jar" --main-class com.acme.Main --dest "build\dist" --icon "packaging\acme desk.ico" --java-options "-Dfile.encoding=UTF-8"
 ```
 
-Đưa các đối số vào `packaging.args` rồi chạy:
+Put the arguments into `packaging.args` and run:
 
 ```powershell
 jpackage '@packaging.args'
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 jpackage @packaging.args
 ```
 
-Trong PowerShell, đặt `@packaging.args` trong dấu nháy đơn để truyền nguyên token cho chương trình native. File argument được jpackage đọc và mở rộng thành danh sách đối số trước khi xử lý các option.
+In PowerShell, wrap `@packaging.args` in single quotes to pass the literal token to the native program. The argument file is read by jpackage and expanded into an argument list before processing options.
 
-## 2. Cấu trúc cơ bản của file argument
+## 2. Basic Structure of an Argument File
 
-Nên viết mỗi option và giá trị của nó trên một dòng riêng. Cách này dễ rà soát và giảm nguy cơ gộp nhầm hai giá trị:
+Put each option and its value on separate lines. This is easier to review and reduces the chance of accidentally merging two values:
 
 ```text
-# Metadata của ứng dụng
+# Application metadata
 --type
 app-image
 --name
@@ -41,7 +41,7 @@ AcmeDesk
 --vendor
 Acme Corporation
 
-# Nguồn ứng dụng và thư mục kết quả
+# Application source and output directory
 --input
 build/input
 --main-jar
@@ -52,19 +52,19 @@ com.acme.Main
 build/dist
 ```
 
-Các quy tắc thực hành:
+Practical rules:
 
-- Khoảng trắng và xuống dòng phân tách các token.
-- Có thể đặt option và giá trị cùng dòng, nhưng tách riêng từng dòng thường dễ đọc hơn.
-- Dùng dấu nháy đơn hoặc nháy kép để gom một giá trị có khoảng trắng thành một token.
-- Có thể đặt dòng chú thích bắt đầu bằng `#`; nên để comment trên dòng riêng.
-- Không thêm dấu `\` cuối dòng theo thói quen nối lệnh của shell. Mỗi dòng trong file đã là một phần của danh sách đối số.
+- Whitespace and newlines separate tokens.
+- You can place an option and its value on the same line, though separate lines are usually easier to read.
+- Use single quotes or double quotes to group a value containing spaces into a single token.
+- Comment lines starting with `#` are allowed; put comments on their own lines.
+- Do not append trailing `\` line continuations out of shell habit. Each line in the file is already part of the argument list.
 
-File argument của jpackage là file đối số dành cho chính công cụ đóng gói. Không mặc định mọi quy tắc của `java @argfile` đều áp dụng giống hệt cho nó.
+A jpackage argument file is an argument file specifically for the packaging tool. Do not assume all rules of `java @argfile` apply identically to it.
 
-## 3. Quoting đường dẫn có khoảng trắng
+## 3. Quoting Paths with Spaces
 
-Nếu đường dẫn chứa khoảng trắng, đặt toàn bộ giá trị trong một cặp dấu nháy:
+If a path contains spaces, wrap the entire value in a pair of quotes:
 
 ```text
 --input
@@ -75,9 +75,9 @@ Nếu đường dẫn chứa khoảng trắng, đặt toàn bộ giá trị tron
 "Acme Desktop.jar"
 ```
 
-Jpackage nhận mỗi đường dẫn trên thành một đối số duy nhất. Nếu bỏ dấu nháy, parser có thể tách đường dẫn tại khoảng trắng và coi phần còn lại là một option hoặc giá trị khác.
+jpackage receives each of these paths as a single argument. Without quotes, the parser may split the path at whitespace and treat the remainder as another option or value.
 
-Trên Windows, khi dùng dấu gạch chéo ngược trong giá trị được đặt trong dấu nháy, hãy escape dấu gạch chéo ngược theo quy tắc command file:
+On Windows, when using backslashes inside a quoted value, escape backslashes according to command file rules:
 
 ```text
 --input
@@ -88,22 +88,22 @@ Trên Windows, khi dùng dấu gạch chéo ngược trong giá trị được �
 "C:\Build Area\Acme\assets\app.ico"
 ```
 
-Trong file, mỗi dấu gạch chéo ngược cần được viết thành hai dấu liên tiếp bên trong quoted path; parser khôi phục một dấu trong đường dẫn sau khi xử lý.
+Inside the file, each backslash needs to be written as two consecutive backslashes inside a quoted path; the parser restores a single backslash in the path after processing.
 
-## 4. Quoting hai lớp cho `--arguments`
+## 4. Two-Layer Quoting for `--arguments`
 
-`--arguments` cấu hình các đối số mặc định truyền cho `main(String[] args)` khi người dùng khởi chạy ứng dụng mà không truyền đối số riêng. Nếu một đối số ứng dụng có khoảng trắng, cần giữ lại lớp dấu nháy bên trong để launcher tạo ra đúng một phần tử trong mảng `args`.
+`--arguments` configures the default arguments passed to `main(String[] args)` when the user launches the application without passing custom arguments. If an application argument contains spaces, an inner layer of quotes must be preserved so the launcher produces a single element in the `args` array.
 
-Ví dụ muốn truyền một đối số duy nhất có giá trị `profile=desktop mode`:
+For example, to pass a single argument with the value `profile=desktop mode`:
 
 ```text
 --arguments
 "'profile=desktop mode'"
 ```
 
-Dấu nháy kép bên ngoài gom toàn bộ giá trị thành một token cho jpackage. Dấu nháy đơn bên trong được giữ lại trong giá trị để launcher hiểu cụm có khoảng trắng là một đối số. Tài liệu jpackage cũng minh họa cách lồng dấu nháy đơn bên trong dấu nháy kép hoặc dấu nháy kép đã escape.
+The outer double quotes group the entire value into one token for jpackage. The inner single quotes are preserved inside the value so the launcher treats the space-containing phrase as one argument. jpackage documentation also illustrates nesting single quotes inside double quotes or using escaped double quotes.
 
-Có thể khai báo nhiều đối số mặc định bằng nhiều lần `--arguments`:
+Multiple default arguments can be declared by repeating `--arguments`:
 
 ```text
 --arguments
@@ -114,13 +114,13 @@ Có thể khai báo nhiều đối số mặc định bằng nhiều lần `--ar
 --config
 ```
 
-Khi kiểm tra kết quả, hãy xác nhận ứng dụng nhận đúng số phần tử và đúng nội dung từng phần tử trong `args`. Đừng chỉ nhìn chuỗi hiển thị trong terminal vì một chuỗi có khoảng trắng có thể bị tách thành nhiều đối số.
+When verifying the result, confirm the application receives the exact expected number of elements and exact contents of each element in `args`. Do not just look at the string printed in the terminal because a string with spaces could have been split into multiple arguments.
 
-Lưu ý: các giá trị mặc định từ `--arguments` được dùng khi người dùng không truyền đối số lúc chạy launcher. Nếu người dùng truyền đối số riêng, launcher sử dụng các đối số đó theo hợp đồng của jpackage.
+Note: default values from `--arguments` are used when the user does not pass arguments when running the launcher. If the user passes custom arguments, the launcher uses those arguments per jpackage's contract.
 
-## 5. Quoting hai lớp cho `--java-options`
+## 5. Two-Layer Quoting for `--java-options`
 
-`--java-options` cấu hình JVM option được áp dụng khi launcher khởi chạy JVM. Nó không truyền đối số cho `main()`. Nếu giá trị của một system property có khoảng trắng, hãy giữ nguyên nó thành một JVM option:
+`--java-options` configures JVM options applied when the launcher starts the JVM. It does not pass arguments to `main()`. If a system property value contains spaces, preserve it as a single JVM option:
 
 ```text
 --java-options
@@ -131,43 +131,43 @@ Lưu ý: các giá trị mặc định từ `--arguments` được dùng khi ng�
 Xms256m
 ```
 
-Trong ví dụ, option thứ nhất chứa một giá trị có khoảng trắng; lớp dấu nháy bên trong giữ nó thành một JVM argument duy nhất. Các option không có khoảng trắng có thể viết trực tiếp. Có thể lặp lại `--java-options` để khai báo từng option riêng.
+In this example, the first option contains a value with spaces; the inner quote layer keeps it as a single JVM argument. Options without spaces can be written directly. You can repeat `--java-options` to declare each option individually.
 
-Không nhầm lẫn:
+Do not confuse them:
 
-| Option | Đích nhận giá trị |
+| Option | Target Recipient |
 | --- | --- |
-| `--arguments` | Ứng dụng Java, thông qua `main(String[] args)`. |
-| `--java-options` | JVM, trước khi ứng dụng bắt đầu chạy. |
+| `--arguments` | Java application, via `main(String[] args)`. |
+| `--java-options` | JVM, before the application begins running. |
 
-Nếu một JVM option cần chứa cả dấu nháy, dấu gạch chéo hoặc ký tự đặc biệt, hãy thử trên đúng JDK và hệ điều hành mục tiêu rồi kiểm tra cấu hình launcher được sinh ra. Tránh đoán số lớp escape bằng cách sao chép nguyên xi một lệnh từ Bash sang PowerShell hoặc ngược lại.
+If a JVM option must contain both quotes, slashes, or special characters, test on the exact target JDK and operating system and inspect the generated launcher configuration. Avoid guessing escape levels by copying a command verbatim from Bash to PowerShell or vice versa.
 
-## 6. Quoting giá trị gồm nhiều option con
+## 6. Quoting Values Containing Multiple Sub-Options
 
-Một số option của jpackage nhận một chuỗi chứa nhiều giá trị con. Ví dụ `--jlink-options` nhận danh sách option được chuyển tiếp cho `jlink`:
+Some jpackage options take a string containing multiple sub-values. For instance, `--jlink-options` takes a list of options forwarded to `jlink`:
 
 ```text
 --jlink-options
 "--strip-debug --no-man-pages --no-header-files"
 ```
 
-Ở đây, toàn bộ chuỗi là giá trị của một option jpackage; jpackage phân tích chuỗi đó thành các tùy chọn dành cho jlink. Không tách các option con thành các option jpackage độc lập.
+Here, the entire string is the value of one jpackage option; jpackage parses that string into options for jlink. Do not split sub-options into standalone jpackage options.
 
-Tương tự, `--module-path` có thể chứa nhiều đường dẫn phân tách bằng dấu phân cách path của nền tảng. Hãy dùng đúng dấu phân cách của hệ điều hành đang build:
+Similarly, `--module-path` can contain multiple paths separated by the platform's path separator. Use the separator for the operating system on which you are building:
 
-| Hệ điều hành | Dấu phân cách path |
+| Operating System | Path Separator |
 | --- | --- |
 | Windows | `;` |
 | Linux, macOS | `:` |
 
-Nếu một thành phần đường dẫn có khoảng trắng, cần quote giá trị đầy đủ và kiểm tra cách jpackage nhận path list trên nền tảng đó.
+If a path component contains spaces, quote the full value and verify how jpackage accepts path lists on that platform.
 
-## 7. Ví dụ file cấu hình hoàn chỉnh
+## 7. Complete Configuration File Example
 
-Ví dụ sau tạo application image từ ứng dụng không modular. Giả sử thư mục input chứa file JAR chính và các dependency cần đóng gói:
+The following example creates an application image from a non-modular application. Suppose the input directory contains the main JAR and required dependencies:
 
 ```text
-# Loại output và metadata
+# Output type and metadata
 --type
 app-image
 --name
@@ -179,7 +179,7 @@ Acme Corporation
 --description
 Acme desktop client
 
-# Input và entry point
+# Input and entry point
 --input
 "build/package input"
 --main-jar
@@ -187,7 +187,7 @@ Acme desktop client
 --main-class
 com.acme.desktop.Main
 
-# Tài nguyên và output
+# Resources and output
 --icon
 "packaging/Acme Desktop.ico"
 --dest
@@ -201,30 +201,30 @@ com.acme.desktop.Main
 --arguments
 "'--profile=desktop mode'"
 
-# Tùy chọn runtime image
+# Runtime image options
 --jlink-options
 "--strip-debug --no-man-pages --no-header-files"
 
 --verbose
 ```
 
-Lưu nội dung thành `packaging.args`. Chạy từ thư mục gốc dự án:
+Save the content as `packaging.args`. Run from the project root directory:
 
 ```powershell
 jpackage '@packaging.args'
 ```
 
-Hoặc trên Linux/macOS:
+Or on Linux/macOS:
 
 ```bash
 jpackage @packaging.args
 ```
 
-Trong ví dụ, `--main-jar` là đường dẫn tương đối bên trong thư mục `--input`; các đường dẫn `--input`, `--icon` và `--dest` được diễn giải theo working directory của lệnh đóng gói. Hãy sửa các giá trị theo cấu trúc dự án thực tế.
+In this example, `--main-jar` is a relative path inside the `--input` directory; the `--input`, `--icon`, and `--dest` paths are resolved relative to the packaging command's working directory. Adjust values to match your actual project layout.
 
-## 8. Dùng nhiều file argument
+## 8. Using Multiple Argument Files
 
-Jpackage cho phép dùng nhiều `@filename` trong cùng một lần gọi. Có thể tách cấu hình chung và cấu hình theo nền tảng:
+jpackage allows using multiple `@filename` arguments in a single invocation. You can separate common configuration from platform-specific configuration:
 
 ```text
 # common.args
@@ -248,24 +248,24 @@ app-image
 build/linux
 ```
 
-Gọi cả hai file:
+Invoke both files:
 
 ```bash
 jpackage @common.args @linux-image.args
 ```
 
-Các file được mở rộng theo thứ tự xuất hiện trên command line. Nên để mỗi file chịu trách nhiệm cho một nhóm cấu hình rõ ràng và tránh khai báo trùng option đơn trị nếu không có chủ đích. Những option được tài liệu cho phép lặp như `--java-options`, `--arguments` hoặc `--add-modules` có thể được lặp theo đúng ý nghĩa của chúng.
+The files are expanded in the order they appear on the command line. Keep each file responsible for a clear group of settings and avoid duplicating single-valued options unintentionally. Options documented as repeatable such as `--java-options`, `--arguments`, or `--add-modules` can be repeated as intended.
 
-Không coi `@file` là cơ chế include đệ quy. Hãy truyền các file cần dùng trực tiếp trên command line thay vì đặt một dòng `@another.args` bên trong file cấu hình rồi mong jpackage tự mở rộng tiếp.
+Do not treat `@file` as a recursive include mechanism. Pass all needed files directly on the command line instead of putting `@another.args` inside a configuration file expecting jpackage to expand it further.
 
-## 9. Đường dẫn được tính từ đâu?
+## 9. Where Are Paths Resolved From?
 
-Có hai loại đường dẫn cần phân biệt:
+Two kinds of paths must be distinguished:
 
-1. **Đường dẫn của file argument:** `@packaging.args` được tìm theo working directory của tiến trình đang chạy jpackage.
-2. **Đường dẫn nằm trong option:** các path như `--input`, `--dest`, `--icon`, `--runtime-image` và `--module-path` thường là tuyệt đối hoặc tương đối với current working directory, không tự động tương đối với thư mục chứa file argument.
+1. **Path to the argument file:** `@packaging.args` is looked up relative to the working directory of the process running jpackage.
+2. **Paths inside options:** paths such as `--input`, `--dest`, `--icon`, `--runtime-image`, and `--module-path` are typically absolute or relative to the current working directory, not automatically relative to the directory containing the argument file.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 project/
@@ -276,60 +276,60 @@ project/
       app.jar
 ```
 
-Nếu chạy từ thư mục `project`, file có thể ghi `--input build/input`. Nếu chạy từ thư mục cha, giá trị tương đối đó sẽ trỏ tới vị trí khác. Vì vậy:
+If run from the `project` directory, the file can write `--input build/input`. If run from the parent directory, that relative value will point elsewhere. Therefore:
 
-- Chọn một working directory thống nhất trong script build và CI.
-- Hoặc dùng đường dẫn tuyệt đối cho các path quan trọng.
-- Ghi rõ trong tài liệu build nơi cần chạy lệnh.
-- Không giả định path trong file argument được resolve tương đối với chính file đó.
+- Standardize on a consistent working directory in build scripts and CI.
+- Or use absolute paths for critical paths.
+- Document clearly in build docs where the command must be run from.
+- Do not assume paths inside an argument file are resolved relative to that file itself.
 
-Riêng `--main-jar` của ứng dụng không modular là đường dẫn tương đối với input directory theo hợp đồng của option này.
+Note that `--main-jar` for non-modular apps is a path relative to the input directory according to that option's contract.
 
-## 10. Phân biệt `@argfile` với file cấu hình khác của jpackage
+## 10. Distinguishing `@argfile` from Other jpackage Configuration Files
 
-`@argfile` chứa các đối số dòng lệnh của chính lệnh `jpackage`. Một số option khác lại nhận file có định dạng riêng:
+`@argfile` contains command-line arguments for the `jpackage` command itself. Certain other options take files in their own format:
 
-| Option | File được truyền vào | Mục đích |
+| Option | File Passed | Purpose |
 | --- | --- | --- |
-| `@packaging.args` | File argument | Chứa option và giá trị của lệnh jpackage. |
-| `--add-launcher` | File Properties | Cấu hình launcher phụ, ví dụ main class, arguments hoặc java-options. |
-| `--file-associations` | File Properties | Cấu hình phần mở rộng, MIME type, icon và mô tả liên kết file. |
-| `--resource-dir` | Thư mục tài nguyên | Ghi đè template, icon hoặc resource của jpackage. |
+| `@packaging.args` | Argument file | Contains options and values for the jpackage command. |
+| `--add-launcher` | Properties file | Configures an extra launcher, such as main class, arguments, or java-options. |
+| `--file-associations` | Properties file | Configures extensions, MIME types, icons, and descriptions for file associations. |
+| `--resource-dir` | Resource directory | Overrides jpackage templates, icons, or resources. |
 
-Không đưa nội dung dạng `key=value` của file Properties vào `@argfile` rồi mong jpackage tự hiểu đó là cấu hình launcher. Trong argument file, phải gọi option tương ứng và truyền đường dẫn đến file riêng.
+Do not put `key=value` entries from a Properties file into `@argfile` expecting jpackage to automatically interpret it as launcher configuration. Inside the argument file, invoke the corresponding option and pass the path to the separate file.
 
-## 11. Các lỗi quoting thường gặp
+## 11. Common Quoting Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| Path bị tách thành nhiều token | Giá trị có khoảng trắng nhưng không được quote. | Đặt toàn bộ path trong một cặp dấu nháy. |
-| Windows path mất dấu `\` | Dấu gạch chéo ngược trong quoted value bị parser xem là escape. | Escape thành `\` trong file hoặc dùng cách viết path phù hợp đã kiểm thử. |
-| `main()` nhận nhiều phần tử thay vì một | Chỉ có lớp quote ngoài cho jpackage, không giữ lớp quote cho launcher. | Dùng nested quoting cho `--arguments`. |
-| JVM option bị tách tại khoảng trắng | Giá trị `--java-options` chưa được quote đúng hai lớp. | Dùng nested quoting và kiểm tra launcher config. |
-| File không được tìm thấy | Đường dẫn `@filename` tính từ working directory khác dự kiến. | Chạy từ thư mục đã quy định hoặc truyền path tuyệt đối. |
-| Option không được nhận diện | Dùng option không có trong phiên bản JDK hoặc loại package hiện tại. | Chạy `jpackage --help` bằng đúng JDK build target. |
-| File argument thứ hai không được mở rộng | Đặt `@other.args` bên trong file đầu và mong có include đệ quy. | Truyền từng `@file` trực tiếp trên command line. |
-| Gói native không tạo được trên OS khác | Jpackage không hỗ trợ cross-platform packaging. | Build loại package native trên nền tảng đích. |
+| Path is split into multiple tokens | Value contains spaces but is unquoted. | Wrap the entire path in a pair of quotes. |
+| Windows path loses `\` | Backslash inside quoted value is treated as an escape by the parser. | Escape as `\` inside the file or use a tested path format. |
+| `main()` receives multiple elements instead of one | Only outer quoting for jpackage, no quote layer preserved for launcher. | Use nested quoting for `--arguments`. |
+| JVM option is split at spaces | `--java-options` value lacks proper two-layer quoting. | Use nested quoting and check launcher config. |
+| File not found | `@filename` path is resolved from a different working directory than expected. | Run from the designated directory or pass an absolute path. |
+| Unrecognized option | Option is unavailable in the active JDK version or package type. | Run `jpackage --help` with the exact target build JDK. |
+| Second argument file is not expanded | Placed `@other.args` inside the first file expecting recursive includes. | Pass each `@file` directly on the command line. |
+| Native package fails to build on another OS | jpackage does not support cross-platform packaging. | Build native package types on the target platform. |
 
-## 12. Xác minh cấu hình trước khi phát hành
+## 12. Verifying Configuration Before Release
 
-Không nên chỉ dựa vào việc lệnh trả exit code 0. Hãy kiểm tra cả application image và hành vi launcher:
+Do not rely solely on the command returning exit code 0. Check both the application image and launcher behavior:
 
-1. Chạy `jpackage --version` và `jpackage --help` bằng đúng JDK dùng trong build.
-2. Tạo `app-image` trước để kiểm tra cấu hình đóng gói mà chưa cần tạo installer native.
-3. Dùng `--verbose` để xem tiến trình và các lệnh công cụ con khi cần chẩn đoán.
-4. Kiểm tra thư mục input, main JAR, icon, runtime image và thư mục output thực sự tồn tại.
-5. Kiểm tra file cấu hình launcher được sinh trong application image, đặc biệt các mục `ArgOptions` và `JavaOptions`.
-6. Chạy launcher không truyền đối số để kiểm tra default arguments.
-7. Chạy launcher với đối số tường minh để xác nhận hành vi override.
-8. Kiểm tra system property và JVM option trong ứng dụng để xác nhận quoting giữ nguyên giá trị có khoảng trắng.
-9. Chỉ sau khi application image chạy đúng mới tạo gói cài đặt phù hợp với OS đích.
+1. Run `jpackage --version` and `jpackage --help` using the exact JDK used in the build.
+2. Create an `app-image` first to verify packaging settings before building a native installer.
+3. Use `--verbose` to view progress and sub-tool commands when diagnosing issues.
+4. Verify that the input directory, main JAR, icon, runtime image, and output directory actually exist.
+5. Inspect the generated launcher configuration file in the application image, especially the `ArgOptions` and `JavaOptions` sections.
+6. Run the launcher without arguments to test default arguments.
+7. Run the launcher with explicit arguments to confirm override behavior.
+8. Check system properties and JVM options inside the application to verify quoting preserved space-containing values.
+9. Only after the application image runs properly should you create an installation package suited to the target OS.
 
-Jpackage hỗ trợ các loại output như `app-image`, `exe`, `msi`, `rpm`, `deb`, `pkg` và `dmg` tùy nền tảng. Mỗi định dạng native cần được build trên nền tảng tương ứng; file argument dùng chung không làm cho jpackage trở thành công cụ cross-compile installer.
+jpackage supports output types such as `app-image`, `exe`, `msi`, `rpm`, `deb`, `pkg`, and `dmg` depending on the platform. Each native format must be built on its corresponding platform; shared argument files do not turn jpackage into a cross-compiling installer tool.
 
-## 13. Quy trình đề xuất cho dự án
+## 13. Recommended Project Layout
 
-Một cách tổ chức có thể duy trì lâu dài:
+A maintainable long-term organization:
 
 ```text
 packaging/
@@ -341,31 +341,31 @@ packaging/
     diagnostics.properties
 ```
 
-- `common.args` chứa metadata, input, main entry point và JVM options chung.
-- File theo nền tảng chứa loại package, icon, resource và destination riêng.
-- File Properties dành cho launcher phụ được tham chiếu qua `--add-launcher`.
-- Build script chọn đúng bộ file và working directory.
-- CI build application image hoặc native package trên runner phù hợp với nền tảng.
-- Review thay đổi của file argument như review source code: kiểm tra path, quoting, option mới và kết quả launcher.
+- `common.args` holds metadata, inputs, main entry point, and shared JVM options.
+- Platform files hold package types, icons, resources, and platform-specific destinations.
+- Properties files for secondary launchers are referenced via `--add-launcher`.
+- The build script selects the right set of files and working directory.
+- CI builds the application image or native package on a runner matching the platform.
+- Review changes to argument files just like source code: check paths, quoting, new options, and launcher results.
 
-Không nên tạo một file argument khổng lồ chứa mọi cấu hình của mọi nền tảng nếu các path và loại package khác nhau. Chia theo trách nhiệm giúp phát hiện sớm cấu hình xung đột và giảm rủi ro build sai nền tảng.
+Do not create one giant argument file holding every setting for every platform when paths and package types differ. Separating by responsibility helps catch conflicting configuration early and reduces the risk of building for the wrong platform.
 
-## 14. Những điểm cần nhớ
+## 14. Key Points to Remember
 
-- `jpackage @filename` đọc option từ file; Java 16 cho phép dùng nhiều file argument.
-- Dùng một option và một giá trị trên mỗi dòng để file dễ đọc.
-- Quote path có khoảng trắng; với Windows path trong quoted value, chú ý escape dấu `\`.
-- `--arguments` dành cho đối số của ứng dụng; `--java-options` dành cho JVM.
-- Giá trị có khoảng trắng trong hai option trên cần nested quoting để giữ đúng một đối số ở lớp launcher.
-- `--jlink-options` nhận một chuỗi chứa danh sách option con.
-- Đường dẫn tương đối được tính theo working directory của lệnh, không theo vị trí file argument.
-- Truyền nhiều `@file` trực tiếp trên command line; không dựa vào include đệ quy.
-- `@argfile`, file Properties của `--add-launcher` và file association là các loại cấu hình khác nhau.
-- Kiểm tra bằng đúng phiên bản JDK, xem launcher config và chạy thử application image trước khi phát hành installer.
+- `jpackage @filename` reads options from a file; Java 16 supports using multiple argument files.
+- Put one option and one value per line to keep the file readable.
+- Quote paths with spaces; for Windows paths inside quoted values, pay attention to escaping `\`.
+- `--arguments` is for application arguments; `--java-options` is for the JVM.
+- Values with spaces in those two options require nested quoting to preserve a single argument at the launcher layer.
+- `--jlink-options` takes a string containing a list of sub-options.
+- Relative paths are resolved from the command's working directory, not from the argument file's location.
+- Pass multiple `@file` arguments directly on the command line; do not rely on recursive includes.
+- `@argfile`, `--add-launcher` Properties files, and file association files are distinct configuration types.
+- Verify with the exact JDK version, inspect launcher config, and test-run the application image before releasing an installer.
 
-Hãy dùng `@argfile` để biến lệnh đóng gói dài thành cấu hình có cấu trúc, có thể review và tái sử dụng. Giá trị quan trọng nhất là giữ mỗi option, path và chuỗi có khoảng trắng thành đúng token mà jpackage và launcher mong đợi; kiểm tra application image thực tế là bước xác nhận cuối cùng.
+Use `@argfile` to turn long packaging commands into structured, reviewable, and reusable configuration. The key is keeping every option, path, and space-containing string as the exact token expected by jpackage and the launcher; testing the actual application image is the final confirmation step.
 
-## Tài liệu tham khảo
+## References
 
 - [The jpackage Command – Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html)
 - [Packaging Tool User's Guide – Java SE 16](https://docs.oracle.com/en/java/javase/16/jpackage/packaging-tool-user-guide.pdf)

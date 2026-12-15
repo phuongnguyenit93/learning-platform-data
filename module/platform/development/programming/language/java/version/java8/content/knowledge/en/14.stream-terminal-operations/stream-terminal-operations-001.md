@@ -1,46 +1,46 @@
-# forEach và hành động trên từng phần tử trong Java Stream
+# forEach and Per-Element Actions in Java Stream
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao `Stream.forEach` là **terminal operation** (thao tác kết thúc) và cách nó kích hoạt các bước `filter`, `map` trước đó.
-- Viết `Consumer` bằng lambda hoặc method reference để thực hiện một hành động trên từng phần tử.
-- Phân biệt `forEach`, `forEachOrdered` và `Iterable.forEach`; lựa chọn đúng khi cần thứ tự xử lý.
-- Nhận biết những rủi ro của side effect, sửa nguồn dữ liệu, shared mutable state và parallel stream.
-- Biết lúc nào nên dùng `map`, `collect`, `reduce`, `anyMatch` hoặc `findFirst` thay cho `forEach`.
+- Explain why `Stream.forEach` is a **terminal operation** and how it triggers preceding `filter` and `map` stages.
+- Write a `Consumer` using a lambda or method reference to perform an action on each element.
+- Distinguish between `forEach`, `forEachOrdered`, and `Iterable.forEach`; choose the right one when processing order matters.
+- Recognize the risks of side effects, modifying the data source, shared mutable state, and parallel streams.
+- Know when to use `map`, `collect`, `reduce`, `anyMatch`, or `findFirst` instead of `forEach`.
 
-Các API `forEach` của Stream được đưa vào từ Java 8 và vẫn là kiến thức đang áp dụng trong các phiên bản Java hiện đại. Ví dụ trong bài dùng cú pháp tương thích Java 8, vì vậy chạy được trên JDK 17, 21 và các JDK mới hơn.
+The Stream `forEach` APIs were introduced in Java 8 and remain applicable in modern Java versions. The examples in this lesson use Java 8-compatible syntax, so they run on JDK 17, 21, and newer JDKs.
 
-## 2. `forEach` là gì?
+## 2. What is `forEach`?
 
-Chữ ký phương thức:
+Method signature:
 
 ```java
 void forEach(Consumer<? super T> action)
 ```
 
-- `Stream<T>` cung cấp các phần tử; `action` là một hàm nhận một phần tử kiểu `T` (hoặc một kiểu cha của `T`).
-- `Consumer<T>` là functional interface có phương thức trừu tượng `void accept(T value)`. Hành động có thể là ghi log, hiển thị hoặc gọi một tác vụ bên ngoài.
-- `forEach` là **terminal operation**: nó khởi động quá trình duyệt pipeline, nhận các phần tử đi qua những bước trung gian và gọi `action` trên từng phần tử được xử lý.
-- Kiểu trả về là `void`: `forEach` không tạo Stream mới, không trả về danh sách kết quả và không thể nối tiếp `.map(...)` sau `.forEach(...)`.
-- Sau khi đã sử dụng một Stream bằng thao tác kết thúc, không được dùng lại chính đối tượng Stream đó. Muốn chạy tác vụ khác, hãy tạo Stream mới từ nguồn.
+- `Stream<T>` supplies the elements; `action` is a function that accepts an element of type `T` (or a supertype of `T`).
+- `Consumer<T>` is a functional interface with the abstract method `void accept(T value)`. The action can be logging, displaying output, or invoking an external task.
+- `forEach` is a **terminal operation**: it starts the pipeline traversal, receives elements passing through intermediate stages, and invokes `action` on each processed element.
+- Its return type is `void`: `forEach` does not create a new Stream, does not return a result list, and cannot be chained with `.map(...)` after `.forEach(...)`.
+- Once a Stream has been consumed by a terminal operation, the same Stream object must not be reused. To run another operation, create a new Stream from the source.
 
-Ví dụ dạng pipeline:
+Pipeline example:
 
 ```text
-List dữ liệu
+Data List
     → stream()
-    → filter(...)      [trung gian, lazy]
-    → map(...)         [trung gian, lazy]
-    → forEach(action)  [kết thúc, kích hoạt xử lý]
+    → filter(...)      [intermediate, lazy]
+    → map(...)         [intermediate, lazy]
+    → forEach(action)  [terminal, triggers processing]
 ```
 
-`filter` và `map` tạo mô tả pipeline, chưa nhất thiết chạy ngay lúc được khai báo. Khi gọi `forEach`, các phần tử cần thiết đi qua các bước trước đó rồi được chuyển cho `Consumer`. Vì `forEach` là thao tác kết thúc không short-circuit, nó thường duyệt hết các phần tử của một Stream hữu hạn nếu hành động hoàn tất bình thường.
+`filter` and `map` build the pipeline description and do not necessarily execute immediately when declared. When `forEach` is called, the required elements pass through the preceding stages and are handed to the `Consumer`. Because `forEach` is a non-short-circuiting terminal operation, it normally traverses all elements of a finite Stream if the action completes normally.
 
-## 3. Ví dụ chạy được: lọc, biến đổi rồi thực hiện hành động
+## 3. Runnable Example: Filter, Transform, Then Perform an Action
 
-Lưu chương trình thành `ForEachDemo.java`:
+Save the program as `ForEachDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -59,23 +59,23 @@ public class ForEachDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac ForEachDemo.java
 java ForEachDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 Ten: BINH
 Ten: DUYEN
 ```
 
-Diễn giải: `filter` bỏ `An` và `Chi` vì độ dài nhỏ hơn 4; `map` đổi hai chuỗi còn lại thành chữ hoa; `forEachOrdered` in từng tên. Ví dụ dùng `forEachOrdered` để đảm bảo thứ tự đầu ra theo danh sách gốc. Nếu thay bằng `forEach` trên Stream tuần tự, kết quả thường quan sát được giống như trên, nhưng hợp đồng API của `Stream.forEach` **không bảo đảm thứ tự encounter order**; không nên lấy hiện tượng thường gặp đó làm điều kiện đúng của chương trình.
+Explanation: `filter` drops `An` and `Chi` because their length is less than 4; `map` converts the remaining two strings to uppercase; `forEachOrdered` prints each name. The example uses `forEachOrdered` to guarantee output order matches the original list. If replaced with `forEach` on a sequential Stream, the observed output is usually the same as above, but the `Stream.forEach` API contract **does not guarantee encounter order**; you should not rely on that common observation as a correctness condition of your program.
 
-Khi không cần thứ tự cụ thể, cách viết gọn với `forEach` là:
+When no specific order is required, a concise way to write it with `forEach` is:
 
 ```java
 names.stream()
@@ -83,11 +83,11 @@ names.stream()
         .forEach(System.out::println);
 ```
 
-`System.out::println` là method reference tương đương `name -> System.out.println(name)`; kết quả phụ thuộc vào phần tử đã lọc, nhưng không nên ràng buộc tính đúng đắn vào thứ tự in của `Stream.forEach`.
+`System.out::println` is a method reference equivalent to `name -> System.out.println(name)`; the output depends on the filtered elements, but correctness must not depend on the printing order of `Stream.forEach`.
 
-## 4. Cách truyền hành động bằng `Consumer`
+## 4. Passing Actions with `Consumer`
 
-Có ba cách phổ biến, đều là cú pháp Java 8 vẫn được sử dụng:
+There are three common ways, all using Java 8 syntax still in use today:
 
 ```java
 import java.util.Arrays;
@@ -98,20 +98,20 @@ public class ConsumerDemo {
     public static void main(String[] args) {
         List<String> tasks = Arrays.asList("build", "test");
 
-        // 1. Lambda: viết hành động ngay tại chỗ.
+        // 1. Lambda: write the action inline.
         tasks.stream().forEachOrdered(task -> System.out.println(task));
 
-        // 2. Method reference: chuyển thẳng phần tử vào phương thức.
+        // 2. Method reference: pass the element directly into a method.
         tasks.stream().forEachOrdered(System.out::println);
 
-        // 3. Consumer có tên: tái sử dụng một hành động.
+        // 3. Named Consumer: reuse an action.
         Consumer<String> logTask = task -> System.out.println("Task: " + task);
         tasks.stream().forEachOrdered(logTask);
     }
 }
 ```
 
-Chạy với `javac ConsumerDemo.java` và `java ConsumerDemo`; stdout:
+Run with `javac ConsumerDemo.java` and `java ConsumerDemo`; stdout:
 
 ```text
 build
@@ -122,23 +122,23 @@ Task: build
 Task: test
 ```
 
-Dùng lambda khi cần thêm điều kiện hoặc logic nhỏ, method reference khi có sẵn phương thức phù hợp, và biến `Consumer` khi muốn tái sử dụng hoặc truyền hành động giữa các phương thức. `Consumer.accept` có kiểu trả về `void`; một lambda trả giá trị để tạo dữ liệu mới thuộc vai trò của `Function`, thường dùng với `map`, chứ không phải `forEach`.
+Use a lambda when you need a condition or small piece of logic, a method reference when a matching method already exists, and a `Consumer` variable when you want to reuse or pass an action between methods. `Consumer.accept` has a `void` return type; a lambda that returns a value to produce new data belongs to `Function`, typically used with `map` rather than `forEach`.
 
-Với primitive stream, các phương thức tương ứng nhận consumer chuyên biệt: `IntStream.forEach(IntConsumer)`, `LongStream.forEach(LongConsumer)`, `DoubleStream.forEach(DoubleConsumer)`. Chúng tránh boxing chỉ để duyệt các giá trị nguyên thủy.
+For primitive streams, the corresponding methods accept specialized consumers: `IntStream.forEach(IntConsumer)`, `LongStream.forEach(LongConsumer)`, and `DoubleStream.forEach(DoubleConsumer)`. They avoid boxing just to iterate over primitive values.
 
-## 5. Thứ tự xử lý: `forEach` và `forEachOrdered`
+## 5. Processing Order: `forEach` and `forEachOrdered`
 
-**Encounter order** là thứ tự có ý nghĩa do nguồn Stream và các bước pipeline xác định. `List`, mảng và `IntStream.range(...)` có thứ tự encounter order; `HashSet` thường không có thứ tự được bảo đảm. Gọi `unordered()` cho phép pipeline bỏ yêu cầu duy trì encounter order.
+**Encounter order** is the meaningful order determined by the Stream source and pipeline stages. `List`, arrays, and `IntStream.range(...)` have an encounter order; `HashSet` generally has no guaranteed order. Calling `unordered()` allows the pipeline to drop the requirement to preserve encounter order.
 
-| API | Bảo đảm thứ tự hành động? | Hành vi chính |
+| API | Guarantees action order? | Primary behavior |
 | --- | --- | --- |
-| `Stream.forEach(action)` | Không, kể cả khi nguồn có encounter order | Terminal operation, có thể chạy hành động trên các thread khác nhau khi parallel |
-| `Stream.forEachOrdered(action)` | Có, nếu Stream có encounter order | Terminal operation, thực hiện hành động theo encounter order |
-| `Iterable.forEach(action)` (ví dụ `List.forEach`) | Theo thứ tự lặp của Iterable nếu thứ tự ấy được quy định | Duyệt trực tiếp Iterable; không cần pipeline Stream |
+| `Stream.forEach(action)` | No, even when the source has an encounter order | Terminal operation; may execute actions on different threads when parallel |
+| `Stream.forEachOrdered(action)` | Yes, if the Stream has an encounter order | Terminal operation; executes actions in encounter order |
+| `Iterable.forEach(action)` (e.g., `List.forEach`) | Follows the Iterable's iteration order if defined | Iterates the Iterable directly; no Stream pipeline needed |
 
-Đối với `forEachOrdered`, hành động của phần tử trước **happens-before** hành động của phần tử tiếp theo theo encounter order. Điều đó không có nghĩa mọi bước `filter`/`map` trước nó đều chạy tuần tự, cũng không bảo đảm tất cả hành động chạy cùng một thread. Với nguồn không có encounter order, `forEachOrdered` không tự tạo thứ tự có ý nghĩa; nếu thực sự cần thứ tự, hãy thiết kế một nguồn có thứ tự hoặc sắp xếp dữ liệu theo tiêu chí rõ ràng.
+For `forEachOrdered`, the action for an earlier element **happens-before** the action for the next element in encounter order. That does not mean all preceding `filter`/`map` steps run sequentially, nor does it guarantee all actions run on the same thread. With a source that has no encounter order, `forEachOrdered` does not invent a meaningful order; if you truly need an order, design an ordered source or sort the data by explicit criteria.
 
-Ví dụ parallel có đầu ra ổn định:
+Parallel example with deterministic output:
 
 ```java
 import java.util.stream.IntStream;
@@ -166,21 +166,21 @@ java ParallelOrderDemo
 Tong = 15
 ```
 
-Ngược lại, `IntStream.rangeClosed(1, 5).parallel().forEach(System.out::print)` có thể in các chữ số theo thứ tự khác nhau giữa các lần chạy. `forEachOrdered` giữ thứ tự hành động nhưng có thể giảm lợi ích hiệu năng của parallel do ràng buộc thứ tự; đo hiệu năng trên công việc thực tế trước khi quyết định dùng parallel.
+In contrast, `IntStream.rangeClosed(1, 5).parallel().forEach(System.out::print)` may print digits in different orders across runs. `forEachOrdered` preserves action order but can reduce the performance benefits of parallelism due to ordering constraints; benchmark on real workloads before deciding to use parallel execution.
 
-**Lưu ý:** `List.forEach` và `list.stream().forEach` là hai API khác nhau. `List.forEach` đi theo thứ tự iterator của List; `Stream.forEach` có hợp đồng thứ tự riêng như bảng trên. `Map.forEach((key, value) -> ...)` lại nhận `BiConsumer` và thuộc API Map, không phải terminal operation của Stream.
+**Note:** `List.forEach` and `list.stream().forEach` are two different APIs. `List.forEach` follows the List's iterator order; `Stream.forEach` has its own ordering contract as shown in the table above. Meanwhile, `Map.forEach((key, value) -> ...)` takes a `BiConsumer` and belongs to the Map API, not a Stream terminal operation.
 
-## 6. Side effect: lúc nào hữu ích, lúc nào nguy hiểm?
+## 6. Side Effects: When Useful, When Dangerous?
 
-`forEach` tồn tại chủ yếu để thực hiện **side effect**: tạo một tác động ngoài giá trị trả về của pipeline, chẳng hạn in ra màn hình, ghi log, cập nhật một hệ thống được kiểm soát hoặc gửi một sự kiện. Không phải mọi side effect đều sai, nhưng chúng cần được thiết kế rõ ràng:
+`forEach` exists primarily to perform **side effects**: producing an effect outside the pipeline's return value, such as printing to the screen, logging, updating a controlled system, or sending an event. Not all side effects are wrong, but they must be designed carefully:
 
-1. **Non-interference:** hành động không được thay đổi nguồn Stream không hỗ trợ chỉnh sửa đồng thời. Ví dụ duyệt `list.stream()` rồi `list.remove(...)` ngay trong `forEach` là sai thiết kế; có thể gây ngoại lệ, bỏ sót hoặc kết quả không xác định.
-2. **An toàn luồng:** khi `parallel()`, nhiều lời gọi `action` có thể chạy đồng thời. Việc `new ArrayList<>()` rồi thêm phần tử bằng `forEach(list::add)` từ parallel stream có data race, có thể mất phần tử hoặc gây lỗi.
-3. **Độc lập giữa các phần tử:** nên để mỗi hành động ít phụ thuộc vào trạng thái thay đổi từ các lần gọi khác. Không suy luận rằng phần tử trước luôn chạy xong trước phần tử sau trong `forEach`.
-4. **I/O và lỗi bên ngoài:** ghi file, gọi API hoặc gửi thông báo có thể thất bại giữa chừng. `forEach` không cung cấp cơ chế transaction, retry hay rollback. Nếu chạy lại tác vụ có tác động bên ngoài, cân nhắc idempotency, kiểm soát trùng lặp và báo lỗi phù hợp ở tầng ứng dụng.
-5. **Không lạm dụng parallel:** nhiều thao tác I/O hoặc ghi vào cùng một tài nguyên làm tăng tranh chấp; parallel stream không tự bảo đảm nhanh hơn.
+1. **Non-interference:** the action must not modify a Stream source that does not support concurrent modification. For example, iterating `list.stream()` and calling `list.remove(...)` inside `forEach` is a design error; it can cause exceptions, skipped elements, or undefined results.
+2. **Thread safety:** when using `parallel()`, multiple invocations of `action` can run concurrently. Creating `new ArrayList<>()` and adding elements via `forEach(list::add)` from a parallel stream introduces a data race, potentially losing elements or throwing errors.
+3. **Independence between elements:** each action should have minimal dependency on mutable state from other invocations. Do not assume an earlier element always finishes before a later element in `forEach`.
+4. **I/O and external failures:** writing files, calling APIs, or sending notifications can fail partway through. `forEach` provides no transaction, retry, or rollback mechanism. When re-running tasks with external effects, consider idempotency, deduplication, and proper error reporting at the application layer.
+5. **Do not overuse parallel:** many I/O operations or writes to the same resource increase contention; parallel streams do not automatically guarantee faster execution.
 
-Đặc biệt, đừng dùng `forEach` để tự xây dựng danh sách kết quả khi có thể diễn đạt bằng phép biến đổi và thu thập:
+In particular, do not use `forEach` to manually build a result list when it can be expressed as transformation and collection:
 
 ```java
 import java.util.Arrays;
@@ -210,32 +210,32 @@ java CollectInsteadOfForEach
 [4, 16, 36]
 ```
 
-`collect` diễn đạt rõ ý định **tạo kết quả tổng hợp** và tránh viết vào một `ArrayList` được chia sẻ trong `forEach`. `Collectors.toList()` có mặt từ Java 8; đặc tính cụ thể về kiểu danh sách và khả năng chỉnh sửa của kết quả không được API này bảo đảm. Trên JDK 16 trở lên, `Stream.toList()` là lựa chọn khác khi phù hợp, nhưng nó trả về danh sách không thể chỉnh sửa.
+`collect` clearly expresses the intent of **producing an aggregated result** and avoids writing into a shared `ArrayList` inside `forEach`. `Collectors.toList()` has been available since Java 8; specific guarantees about the list's concrete type and mutability are not guaranteed by this API. On JDK 16 and later, `Stream.toList()` is another option when appropriate, though it returns an unmodifiable list.
 
-Muốn tính tổng, đếm hoặc thống kê, dùng `sum`, `count`, `reduce` hoặc collector tương ứng. Ví dụ `IntStream.rangeClosed(1, 1_000).parallel().sum()` vừa thể hiện đúng mục đích, vừa không cần một biến đếm/tổng chia sẻ giữa các thread.
+To compute a sum, count, or statistics, use `sum`, `count`, `reduce`, or the corresponding collector. For example, `IntStream.rangeClosed(1, 1_000).parallel().sum()` both expresses the exact intent and avoids a shared counter/sum variable across threads.
 
-## 7. `forEach` không phải vòng lặp có `break`
+## 7. `forEach` Is Not a Loop with `break`
 
-`forEach` không trả về giá trị boolean để dừng duyệt như vòng lặp thông thường. `return` bên trong một lambda chỉ kết thúc lần gọi lambda hiện tại, không thoát khỏi phương thức bao quanh và không buộc toàn bộ Stream dừng lại.
+`forEach` does not return a boolean to stop iteration like a regular loop. A `return` inside a lambda only ends the current lambda invocation; it does not exit the enclosing method and does not force the entire Stream to stop.
 
-Nếu muốn:
+If you want to:
 
-- **Chỉ xử lý tối đa N phần tử:** đặt `limit(N)` trước terminal operation, ví dụ `stream.limit(3).forEach(action)`.
-- **Kiểm tra có phần tử phù hợp hay không:** dùng `anyMatch(predicate)`, thao tác có thể short-circuit.
-- **Lấy phần tử đầu tiên theo encounter order:** dùng `findFirst()`; xem xét `Optional` trả về.
-- **Tạo tập con:** dùng `filter(predicate)` rồi `collect(...)` thay vì điều khiển dừng bằng side effect.
-- **Điều khiển vòng lặp tùy biến bằng `break`/`continue` phức tạp:** một vòng `for` thông thường có thể rõ ràng hơn.
+- **Process at most N elements:** place `limit(N)` before the terminal operation, e.g., `stream.limit(3).forEach(action)`.
+- **Check whether any element matches:** use `anyMatch(predicate)`, which can short-circuit.
+- **Get the first element in encounter order:** use `findFirst()`; inspect the returned `Optional`.
+- **Create a subset:** use `filter(predicate)` followed by `collect(...)` instead of controlling termination via side effects.
+- **Custom loop control with complex `break`/`continue`:** a standard `for` loop can be clearer.
 
-Với Stream vô hạn như `Stream.iterate(0, n -> n + 1)`, gọi trực tiếp `forEach` sẽ không tự kết thúc. Hãy dùng giới hạn phù hợp hoặc một terminal operation có điều kiện dừng, chẳng hạn `limit(5).forEachOrdered(...)`.
+With an infinite Stream such as `Stream.iterate(0, n -> n + 1)`, calling `forEach` directly will never terminate on its own. Use an appropriate limit or a terminal operation with a stopping condition, such as `limit(5).forEachOrdered(...)`.
 
-## 8. Ngoại lệ và quản lý tài nguyên
+## 8. Exceptions and Resource Management
 
-- Nếu `action` ném unchecked exception, ngoại lệ có thể được truyền đến lời gọi terminal. Không được giả định mọi phần tử còn lại sẽ được xử lý; khi parallel, một số hành động khác có thể đã được khởi chạy hoặc hoàn thành.
-- `Consumer.accept` không khai báo checked exception. Với thao tác có thể ném checked exception, hãy xử lý hoặc chuyển đổi ngoại lệ một cách có chủ đích tại ranh giới phù hợp, thay vì nuốt lỗi.
-- Nếu nguồn Stream giữ tài nguyên cần đóng (ví dụ `Files.lines`), dùng `try-with-resources`. Gọi `forEach` không thay thế trách nhiệm đóng Stream có tài nguyên nền.
-- Nếu `action` là lời gọi dịch vụ bên ngoài, việc “đã chạy `forEach`” không chứng minh mọi tác động bên ngoài đều thành công; hãy xác định chính sách lỗi cho từng tác vụ.
+- If `action` throws an unchecked exception, the exception may propagate to the terminal call. Do not assume all remaining elements will be processed; when running in parallel, some other actions may already have started or completed.
+- `Consumer.accept` does not declare checked exceptions. For operations that can throw checked exceptions, handle or convert the exception deliberately at an appropriate boundary rather than swallowing errors.
+- If the Stream source holds a closeable resource (such as `Files.lines`), use `try-with-resources`. Calling `forEach` does not replace the responsibility of closing a Stream backed by an underlying resource.
+- If `action` calls an external service, the fact that "`forEach` ran" does not prove all external effects succeeded; define an error policy for each task.
 
-Ví dụ mẫu khi đọc từng dòng từ file; **đoạn này cần có file thật** và được đặt trong phương thức khai báo `throws IOException` hoặc có xử lý ngoại lệ:
+Sample pattern when reading lines from a file; **this snippet requires a real file** and must be placed inside a method declaring `throws IOException` or handling the exception:
 
 ```java
 try (java.util.stream.Stream<String> lines =
@@ -247,28 +247,28 @@ try (java.util.stream.Stream<String> lines =
 }
 ```
 
-`try-with-resources` đóng Stream (và tài nguyên đọc file) sau khi sử dụng, kể cả khi có lỗi. Đây là snippet minh họa, không phải chương trình độc lập; các ví dụ ở mục 3, 4, 5 và 6 là các lớp Java có thể biên dịch/chạy nguyên vẹn.
+`try-with-resources` closes the Stream (and the file-reading resource) after use, even if an error occurs. This is an illustrative snippet, not a standalone program; the examples in sections 3, 4, 5, and 6 are complete Java classes that compile and run as-is.
 
-## 9. Phân biệt các thao tác thường bị nhầm
+## 9. Distinguishing Commonly Confused Operations
 
-| Nhu cầu | Nên ưu tiên | Vì sao |
+| Need | Prefer | Why |
 | --- | --- | --- |
-| Thực hiện một hành động lên từng phần tử, thứ tự không quan trọng | `forEach` | Terminal, nhận `Consumer`, trả `void` |
-| Thực hiện hành động theo encounter order có sẵn | `forEachOrdered` | Bảo đảm thứ tự hành động khi nguồn có thứ tự |
-| Biến đổi mỗi phần tử thành giá trị khác | `map` | Intermediate, trả Stream kết quả |
-| Lọc theo điều kiện | `filter` | Intermediate, chỉ giữ phần tử phù hợp |
-| Gom kết quả thành danh sách/map/nhóm | `collect` | Terminal, thực hiện phép gom có cấu trúc |
-| Kết hợp thành một kết quả | `reduce`, `sum`, `count` | Tránh biến tích lũy chia sẻ |
-| Xem giá trị đi qua pipeline để kiểm tra trong lúc phát triển | `peek` (thận trọng) | Intermediate; không nên dựa vào side effect vì có thể bị bỏ qua khi tối ưu |
-| Dừng sớm khi tìm thấy kết quả | `anyMatch`, `findFirst` | Short-circuit terminal operations |
+| Perform an action on each element, order unimportant | `forEach` | Terminal, takes `Consumer`, returns `void` |
+| Perform an action following existing encounter order | `forEachOrdered` | Guarantees action order when the source is ordered |
+| Transform each element into another value | `map` | Intermediate, returns a resulting Stream |
+| Filter by a condition | `filter` | Intermediate, retains only matching elements |
+| Gather results into a list/map/group | `collect` | Terminal, performs structured reduction/collection |
+| Combine into a single result | `reduce`, `sum`, `count` | Avoids shared accumulator variables |
+| Inspect values flowing through the pipeline during development | `peek` (with caution) | Intermediate; do not rely on side effects as it may be elided by optimizations |
+| Stop early when a result is found | `anyMatch`, `findFirst` | Short-circuiting terminal operations |
 
-`peek` không nên là nơi thực thi nghiệp vụ cần chạy chắc chắn, vì các bước trung gian có thể bị tối ưu bỏ qua nếu không ảnh hưởng kết quả cuối. Với `forEach` và `forEachOrdered`, chính hành động terminal là mục đích thực thi, nên không bị loại bỏ theo cách tối ưu các side effect trung gian; vẫn có giới hạn do ngoại lệ, Stream vô hạn và lỗi ứng dụng.
+`peek` should not be where required business logic executes, because intermediate steps may be optimized away if they do not affect the final result. With `forEach` and `forEachOrdered`, the terminal action itself is the execution goal, so it is not eliminated the way intermediate side effects can be; limits still apply due to exceptions, infinite Streams, and application errors.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Bài 1.** Cho `List<Integer> numbers = Arrays.asList(3, 4, 5, 6, 7);`. Hãy dùng Stream để in bình phương của các số chẵn, theo thứ tự xuất hiện trong danh sách.
+**Exercise 1.** Given `List<Integer> numbers = Arrays.asList(3, 4, 5, 6, 7);`. Use Stream to print the squares of even numbers in the order they appear in the list.
 
-Lời giải:
+Solution:
 
 ```java
 import java.util.Arrays;
@@ -296,26 +296,26 @@ java ForEachExercise
 36
 ```
 
-**Bài 2.** Một chương trình chạy `parallelStream().forEach(result::add)` với `result` là `ArrayList` dùng chung. Lỗi thiết kế là gì? Cách thay thế đúng là biểu diễn phép thu thập bằng `collect(Collectors.toList())` (hoặc phép gom phù hợp), thay vì ghi đồng thời vào danh sách không đồng bộ.
+**Exercise 2.** A program runs `parallelStream().forEach(result::add)` where `result` is a shared `ArrayList`. What is the design flaw? The right alternative is to express the collection using `collect(Collectors.toList())` (or an appropriate collector) instead of concurrently writing to an unsynchronized list.
 
-**Bài 3.** Vì sao thêm `forEachOrdered` vào `HashSet.stream()` chưa thể bảo đảm thứ tự tăng dần? Vì `HashSet` không cam kết encounter order. Muốn tăng dần, cần áp đặt thứ tự rõ ràng bằng `sorted()` trước `forEachOrdered`, giả sử phần tử so sánh được.
+**Exercise 3.** Why does adding `forEachOrdered` to `HashSet.stream()` still fail to guarantee ascending order? Because `HashSet` does not promise an encounter order. To get ascending order, you must establish an explicit order using `sorted()` before `forEachOrdered`, assuming the elements are comparable.
 
-**Bài 4.** Khi nào chọn `forEach` thay vì `map`? Chọn `forEach` khi kết quả mong muốn chính là hành động được thực hiện trên mỗi phần tử; chọn `map` khi muốn tạo giá trị mới để tiếp tục pipeline.
+**Exercise 4.** When do you choose `forEach` instead of `map`? Choose `forEach` when the desired outcome is the action performed on each element itself; choose `map` when you want to produce new values to continue the pipeline.
 
-## 11. Checklist trước khi dùng trong thực tế
+## 11. Checklist Before Using in Production
 
-- Tôi có thực sự cần **side effect** trên từng phần tử, hay nên dùng `map`/`collect`/`reduce`?
-- Nguồn có encounter order không? Kết quả nghiệp vụ có cần tuân thủ thứ tự đó không?
-- Nếu dùng `parallel()`, hành động có thread-safe và độc lập không?
-- Hành động có vô tình sửa nguồn Stream hoặc một biến mutable được chia sẻ không?
-- Nếu một hành động lỗi giữa chừng, có chính sách retry, idempotency và báo lỗi phù hợp không?
-- Stream có hữu hạn không, và nguồn có cần đóng tài nguyên không?
-- Tôi có đang cố dùng `forEach` để `break`, trả kết quả hoặc dùng lại Stream không?
+- Do I actually need a **side effect** on each element, or should I use `map`/`collect`/`reduce`?
+- Does the source have an encounter order? Must the business result adhere to that order?
+- If using `parallel()`, is the action thread-safe and independent?
+- Could the action accidentally mutate the Stream source or a shared mutable variable?
+- If an action fails partway through, are appropriate retry, idempotency, and error-reporting policies in place?
+- Is the Stream finite, and does the source hold resources that must be closed?
+- Am I trying to use `forEach` to `break`, return a result, or reuse a Stream?
 
-## 12. Tài liệu API đang áp dụng
+## 12. Applicable API Documentation
 
-- Oracle Java SE 26, `Stream.forEach` và `Stream.forEachOrdered`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html
+- Oracle Java SE 26, `Stream.forEach` and `Stream.forEachOrdered`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html
 - Oracle Java SE 26, `java.util.stream` (ordering, non-interference, side effects, parallelism): https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html
 - Oracle Java SE 25, `Iterable.forEach`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Iterable.html
 
-Các tài liệu trên mô tả hợp đồng API hiện hành. Nguyên tắc cốt lõi cần nhớ: `forEach` là terminal operation để thực hiện hành động, thứ tự hành động chỉ được bảo đảm bởi `forEachOrdered` khi Stream có encounter order, và side effect phải được thiết kế an toàn.
+The documents above describe the current API contracts. Core principles to remember: `forEach` is a terminal operation for executing actions, action order is only guaranteed by `forEachOrdered` when the Stream has an encounter order, and side effects must be designed safely.

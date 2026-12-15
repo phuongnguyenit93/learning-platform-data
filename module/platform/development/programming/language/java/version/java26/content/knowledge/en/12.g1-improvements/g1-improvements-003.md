@@ -1,23 +1,23 @@
-# Write barrier và chi phí cập nhật tham chiếu
+# Write Barriers and Reference Update Overhead
 
-*Tình trạng được đối chiếu đến ngày 27/11/2026.*
+*Status verified as of 27/11/2026.*
 
-JDK 26 đưa vào **JEP 522 – G1 GC: Improve Throughput by Reducing Synchronization**. Thay đổi này cải thiện thông lượng của G1 bằng cách giảm đồng bộ giữa luồng ứng dụng và các luồng nền tối ưu card table. G1 thêm một card table thứ hai: luồng ứng dụng ghi vào bảng đang active mà không phải đồng bộ với luồng tối ưu đang xử lý bảng còn lại. Khi cần, JVM hoán đổi hai bảng một cách nguyên tử.
+JDK 26 introduces **JEP 522 – G1 GC: Improve Throughput by Reducing Synchronization**. This change improves G1 throughput by reducing synchronization between application threads and background threads that optimize the card table. G1 adds a second card table: application threads write to the currently active table without synchronizing with optimization threads processing the other table. When needed, the JVM atomically swaps the two tables.
 
-Điểm cần hiểu là chi phí của việc cập nhật **tham chiếu object**. Mỗi khi ứng dụng ghi một tham chiếu vào field hoặc phần tử mảng, JVM có thể phải thực hiện write barrier để G1 theo dõi những vùng heap có tham chiếu sang region khác. Việc theo dõi này giúp G1 thu gom một tập region mà không cần quét toàn bộ heap. JEP 522 giảm chi phí đồng bộ trong cơ chế ghi nhận đó; nó không loại bỏ write barrier, không thay đổi ngữ nghĩa Java và không yêu cầu sửa code ứng dụng.
+The key point to understand is the cost of updating **object references**. Whenever an application writes a reference to a field or array element, the JVM may have to execute a write barrier so G1 can track heap areas holding references to other regions. This tracking allows G1 to collect a subset of regions without scanning the entire heap. JEP 522 reduces synchronization overhead in that recording mechanism; it does not eliminate write barriers, does not change Java semantics, and does not require application code changes.
 
-## 1. Vì sao G1 cần theo dõi cập nhật tham chiếu?
+## 1. Why Does G1 Need to Track Reference Updates?
 
-G1 chia heap thành nhiều region. Khi thu gom một tập region, G1 cần tìm những tham chiếu từ bên ngoài tập đang thu gom trỏ vào các object bên trong tập đó. Những tham chiếu này phải được cập nhật nếu object được di chuyển trong quá trình evacuation.
+G1 divides the heap into multiple regions. When collecting a subset of regions, G1 needs to find references from outside the collected subset pointing to objects inside that subset. These references must be updated if objects are moved during evacuation.
 
-Nếu mỗi lần GC đều quét toàn bộ heap để tìm mọi tham chiếu như vậy, chi phí có thể rất lớn. G1 dùng **remembered set** để lưu thông tin gần đúng về vị trí có tham chiếu liên vùng. Thông tin này được tổ chức dựa trên **card** và **card table**:
+If every GC scanned the entire heap to find all such references, the cost could be huge. G1 uses a **remembered set** to store approximate information about locations containing cross-region references. This information is organized around **cards** and the **card table**:
 
-- Heap được chia thành các vùng nhỏ gọi là card. Kích thước card mặc định trong G1 là 512 byte.
-- Card table ghi nhận card có thể chứa tham chiếu cần được xem xét.
-- Remembered set tổng hợp thông tin card liên quan đến các region, giúp G1 tìm heap roots của collection set.
-- Khi một object reference được ghi vào field hoặc array slot, write barrier do JVM/JIT chèn vào có thể đánh dấu card tương ứng.
+- The heap is divided into small areas called cards. The default card size in G1 is 512 bytes.
+- The card table records cards that may contain references needing examination.
+- The remembered set aggregates card information related to regions, helping G1 locate heap roots of the collection set.
+- When an object reference is written to a field or array slot, a write barrier inserted by the JVM/JIT may mark the corresponding card.
 
-Ví dụ, hai object có thể nằm ở hai region khác nhau:
+For example, two objects may reside in two different regions:
 
 ```java
 final class Node {
@@ -28,56 +28,56 @@ final class Node {
 Node source = ...;
 Node target = ...;
 
-// Nếu source và target nằm ở region khác nhau,
-// G1 cần theo dõi vị trí chứa tham chiếu này.
+// If source and target are in different regions,
+// G1 needs to track the location containing this reference.
 source.next = target;
 ```
 
-G1 không thể chỉ nhìn vào code Java để biết chắc object nằm ở region nào tại runtime. Write barrier thực hiện công việc ghi nhận cần thiết khi reference store xảy ra. Nhờ đó, khi một region được chọn để thu gom, G1 có thể dựa vào remembered set thay vì quét tất cả object trong mọi region còn lại.
+G1 cannot determine merely by looking at Java code which region an object resides in at runtime. The write barrier performs the necessary recording work when a reference store occurs. As a result, when a region is selected for collection, G1 can rely on the remembered set instead of scanning all objects in all remaining regions.
 
-**Card table không phải danh sách object sống.** Nó là cấu trúc ghi nhận vùng bộ nhớ có thể chứa tham chiếu cần quét. Trong một card có thể có nhiều field hoặc array slot; khi card bị đánh dấu, G1 sẽ quét vùng tương ứng để tìm tham chiếu thực tế.
+**The card table is not a list of live objects.** It is a structure recording memory areas that may contain references needing scanning. Inside one card there may be multiple fields or array slots; when a card is marked, G1 scans the corresponding area to find actual references.
 
-## 2. Write barrier phát sinh chi phí ở đâu?
+## 2. Where Does Write-Barrier Overhead Arise?
 
-Write barrier là đoạn mã do JVM/JIT chèn quanh thao tác cập nhật tham chiếu. Ứng dụng không gọi một API Java riêng để kích hoạt nó. Các thao tác thường liên quan gồm:
+A write barrier is code inserted by the JVM/JIT around reference update operations. The application does not call a separate Java API to trigger it. Typical operations involved include:
 
 ```java
-node.next = anotherNode;       // Ghi reference vào instance field
-objects[index] = value;        // Ghi reference vào array slot
-cache.put(key, newValue);      // Có thể cập nhật reference trong cấu trúc nội bộ
-parent.child = child;          // Thay đổi object graph
+node.next = anotherNode;       // Writing reference to instance field
+objects[index] = value;        // Writing reference to array slot
+cache.put(key, newValue);      // May update references in internal structure
+parent.child = child;          // Modifying object graph
 ```
 
-Một số phân biệt quan trọng:
+Several important distinctions:
 
-- Ghi một tham chiếu object có thể cần write barrier.
-- Ghi primitive như `int`, `long`, `double` không tạo card mark cho tham chiếu object chỉ vì giá trị primitive thay đổi.
-- Cấp phát object không đồng nghĩa với việc mọi field primitive đều cần card mark. Những lần khởi tạo reference có thể có đường tối ưu riêng của JVM.
-- Thay thế một reference cũ bằng reference mới vẫn là thao tác cập nhật tham chiếu; trong lúc concurrent marking, G1 còn có các yêu cầu barrier liên quan đến SATB.
-- Không phải mỗi reference store đều dẫn đến cùng một lượng công việc. JIT, trạng thái GC, vị trí object và card đã được đánh dấu hay chưa đều ảnh hưởng đường thực thi.
+- Writing an object reference may require a write barrier.
+- Writing primitives such as `int`, `long`, or `double` does not generate a card mark for object references merely because a primitive value changes.
+- Object allocation does not mean every primitive field needs a card mark. Reference initializations may have JVM-specific optimization paths.
+- Replacing an old reference with a new reference is still a reference update operation; during concurrent marking, G1 also has barrier requirements related to SATB.
+- Not every reference store results in the same amount of work. The JIT, GC state, object location, and whether the card is already marked all affect the execution path.
 
-Trong ứng dụng có nhiều cập nhật object graph, chẳng hạn cache mutable, cấu trúc liên kết, hàng đợi, bảng tra cứu, ORM hoặc hệ thống xử lý nhiều entity, write barrier có thể nằm trên hot path. Chi phí nhỏ của một lần ghi được nhân lên bởi hàng triệu hoặc hàng tỷ lần cập nhật.
+In applications with heavy object-graph updates, such as mutable caches, linked structures, queues, lookup tables, ORMs, or systems processing many entities, the write barrier can sit on the hot path. The small cost of one write is multiplied by millions or billions of updates.
 
-## 3. Trước JEP 522: card table dùng chung cần đồng bộ
+## 3. Before JEP 522: A Shared Card Table Required Synchronization
 
-G1 tối ưu card table trong nền để giảm lượng công việc phải thực hiện trong các GC pause. Khi ứng dụng ghi tham chiếu, write barrier cập nhật card table; đồng thời các luồng tối ưu của G1 có thể đang quét, làm sạch hoặc tổ chức lại thông tin trong bảng.
+G1 optimizes the card table in the background to reduce the amount of work required during GC pauses. When the application writes references, the write barrier updates the card table; concurrently, G1 optimization threads may be scanning, clearing, or reorganizing information in the table.
 
-Nếu cả luồng ứng dụng và luồng tối ưu cùng thao tác trên cấu trúc dữ liệu dùng chung, chúng phải phối hợp để tránh mất cập nhật hoặc quan sát trạng thái không nhất quán. Cơ chế đồng bộ này làm write barrier phức tạp hơn và khiến ứng dụng phải trả chi phí phối hợp ngay trên đường ghi tham chiếu.
+If both application threads and optimization threads operate on a shared data structure, they must coordinate to avoid losing updates or observing inconsistent state. This synchronization mechanism makes the write barrier more complex and forces the application to pay coordination overhead right on the reference write path.
 
-Khi card table có nhiều entry cần xử lý, việc tối ưu nền càng quan trọng để tránh quét quá nhiều card trong pause. Tuy nhiên, nếu quá trình tối ưu nền phải đồng bộ thường xuyên với mutator threads, nó cạnh tranh CPU và có thể làm tăng chi phí trên đường chạy của ứng dụng.
+When the card table has many entries to process, background optimization becomes even more important to avoid scanning too many cards during pauses. However, if background optimization must frequently synchronize with mutator threads, it competes for CPU and can increase overhead on the application's execution path.
 
-Đây là điểm JEP 522 nhắm tới: giảm tương tác đồng bộ giữa mutator threads và card-table optimizer threads, đồng thời giữ nguyên cách G1 theo dõi remembered set và thu gom region.
+This is what JEP 522 targets: reducing synchronous interaction between mutator threads and card-table optimizer threads while preserving how G1 tracks remembered sets and collects regions.
 
-## 4. JEP 522: dùng hai card table
+## 4. JEP 522: Using Two Card Tables
 
-JDK 26 bổ sung card table thứ hai. Hai bảng cho phép tách đường ghi của ứng dụng khỏi công việc tối ưu nền:
+JDK 26 adds a second card table. The two tables allow separating the application's write path from background optimization work:
 
-1. **Bảng active:** application threads ghi nhận cập nhật tham chiếu vào bảng này. Write barrier không phải đồng bộ với các luồng đang tối ưu bảng còn lại.
-2. **Bảng inactive:** ban đầu được làm rỗng và dành cho các luồng tối ưu nền xử lý thông tin card từ giai đoạn trước.
-3. **Hoán đổi:** khi G1 dự đoán việc quét bảng active có thể vượt mục tiêu thời gian pause, JVM hoán đổi hai bảng một cách nguyên tử.
-4. **Tiếp tục xử lý song song:** sau hoán đổi, ứng dụng ghi vào bảng active mới; các luồng nền có thể tối ưu bảng còn lại mà không tranh chấp cùng bảng với ứng dụng.
+1. **Active table:** application threads record reference updates in this table. The write barrier does not have to synchronize with threads optimizing the other table.
+2. **Inactive table:** initially emptied and reserved for background optimization threads processing card information from the previous phase.
+3. **Swap:** when G1 predicts scanning the active table may exceed the pause-time target, the JVM atomically swaps the two tables.
+4. **Continued parallel processing:** after the swap, the application writes to the new active table; background threads can optimize the other table without contending over the same table with the application.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ```mermaid
 flowchart TD
@@ -95,70 +95,70 @@ flowchart TD
     F -- "No" --> C
 ```
 
-Việc hoán đổi không làm thay đổi ngữ nghĩa của chương trình. G1 vẫn ghi nhận những card cần xem xét để xây dựng remembered set; khác biệt nằm ở cách tổ chức dữ liệu và đồng bộ giữa các luồng nội bộ.
+Swapping does not alter program semantics. G1 still records cards that need to be examined to build remembered sets; the difference lies in data organization and synchronization between internal threads.
 
-Cơ chế hai bảng giúp write barrier trên đường ứng dụng đơn giản hơn. Theo số liệu được công bố cho JEP 522, trên x64 phần write barrier liên quan giảm từ khoảng 50 instruction xuống khoảng 12 instruction. Con số này mô tả implementation trên x64, không phải số instruction cố định cho mọi kiến trúc CPU.
+The two-table mechanism simplifies the write barrier on the application path. According to figures published for JEP 522, on x64 the relevant write barrier drops from about 50 instructions to about 12 instructions. This number describes the x64 implementation, not a fixed instruction count across every CPU architecture.
 
-## 5. Những workload được hưởng lợi nhiều nhất
+## 5. Which Workloads Benefit Most?
 
-JEP 522 tập trung vào workload thường xuyên thay đổi reference fields. Ví dụ:
+JEP 522 focuses on workloads that frequently modify reference fields. Examples:
 
-| Kiểu workload | Mức liên quan đến write barrier | Khả năng hưởng lợi |
+| Workload type | Relevance to write barrier | Likelihood of benefit |
 |---|---|---|
-| Cập nhật liên tục object graph hoặc linked structure | Nhiều reference store | Có thể rõ rệt |
-| Cache mutable, map hoặc queue có nhiều thay thế object | Nhiều cập nhật reference trong cấu trúc | Có thể rõ rệt |
-| Hệ thống xử lý nhiều entity/object và thay liên kết giữa chúng | Tần suất reference update cao | Có thể rõ rệt |
-| Tính toán số học chủ yếu trên primitive arrays | Ít reference store trong vòng lặp nóng | Thường ít hơn |
-| Công việc chủ yếu chờ I/O | CPU dành cho reference update thấp | Có thể không đáng kể |
-| Workload allocation-heavy nhưng ít thay đổi reference đã tồn tại | Barrier update có thể không phải nút thắt chính | Cần đo thực tế |
+| Continuous updates to object graphs or linked structures | Many reference stores | Potentially noticeable |
+| Mutable caches, maps, or queues with heavy object replacement | Many reference updates inside structures | Potentially noticeable |
+| Systems processing many entities/objects and changing links between them | High reference update frequency | Potentially noticeable |
+| Arithmetic computation mainly on primitive arrays | Few reference stores in hot loops | Usually less |
+| Work mostly waiting on I/O | Low CPU spent on reference updates | Possibly negligible |
+| Allocation-heavy workloads with few changes to existing references | Barrier updates may not be the main bottleneck | Needs real measurement |
 
-Điều này không có nghĩa mọi ứng dụng dùng nhiều object đều tự động tăng tốc. Cần phân biệt **tạo object mới** với **cập nhật tham chiếu tới object đã tồn tại**. Workload cấp phát nhiều object nhưng ít sửa các reference field có thể không nhận cùng mức cải thiện như workload liên tục thay đổi liên kết trong object graph.
+This does not mean every application using many objects automatically speeds up. Distinguish **creating new objects** from **updating references to existing objects**. Workloads allocating many objects but rarely modifying reference fields may not receive the same improvement as workloads continuously changing links in an object graph.
 
-Một ứng dụng có thể có nhiều reference store nhưng vẫn bị giới hạn bởi lock ứng dụng, I/O, memory bandwidth hoặc thuật toán. JEP 522 chỉ giảm một nguồn overhead thuộc G1; nó không loại bỏ các nút thắt khác.
+An application may have many reference stores yet still be limited by application locks, I/O, memory bandwidth, or algorithms. JEP 522 only reduces one source of G1 overhead; it does not eliminate other bottlenecks.
 
-## 6. Kết quả hiệu năng và chi phí bộ nhớ
+## 6. Performance Results and Memory Cost
 
-Các kết quả được công bố cho JEP 522 cho thấy:
+Published results for JEP 522 show:
 
-- Workload cập nhật tham chiếu nhiều có thể tăng throughput khoảng **5–15%** trong các thử nghiệm được báo cáo.
-- Ngay cả workload cập nhật tham chiếu nhẹ cũng có trường hợp cải thiện tới khoảng **5%**.
-- Thời gian pause có xu hướng giảm nhẹ.
-- Card table bổ sung tiêu tốn khoảng **2 MB native memory cho mỗi 1 GB heap**, tương đương khoảng 0,2% dung lượng heap.
+- Workloads with heavy reference updates can increase throughput by about **5–15%** in reported tests.
+- Even workloads with light reference updates saw cases improving up to about **5%**.
+- Pause times tend to decrease slightly.
+- The additional card table consumes about **2 MB of native memory per 1 GB of heap**, equivalent to about 0.2% of heap capacity.
 
-Các con số này là kết quả đo trên những workload và môi trường thử nghiệm cụ thể, không phải cam kết hiệu năng cho mọi ứng dụng. Không thể suy ra ứng dụng của mình chắc chắn tăng 15% chỉ vì đang dùng G1.
+These numbers are measurement results on specific workloads and test environments, not performance guarantees for every application. You cannot assume your application will definitely gain 15% just because it uses G1.
 
-Chi phí card table bổ sung là native memory của JVM, không phải Java heap dành cho object. Khi sizing container, vẫn cần tính cả native memory ngoài `-Xmx`: metaspace, code cache, thread stacks, direct buffers, GC structures và các thành phần native khác.
+The additional card table cost is JVM native memory, not Java heap for objects. When sizing containers, you still must account for native memory outside `-Xmx`: metaspace, code cache, thread stacks, direct buffers, GC structures, and other native components.
 
-## 7. JEP 522 có thay đổi hành vi GC hoặc API Java không?
+## 7. Does JEP 522 Change GC Behavior or Java APIs?
 
-JEP 522 là thay đổi implementation của G1 trong JDK 26:
+JEP 522 is an implementation change to G1 in JDK 26:
 
-- Không thêm API Java cho ứng dụng.
-- Không yêu cầu sửa source code.
-- Không phải preview feature.
-- Không phải incubator module.
-- Không cần `--enable-preview` hoặc `--add-modules`.
-- Không thay đổi thuật toán tổng thể của G1 hoặc mô hình lập trình của ứng dụng.
-- Không làm G1 trở thành collector không pause; G1 vẫn có các stop-the-world pauses.
-- Không loại bỏ mọi write barrier hoặc mọi đồng bộ bên trong JVM.
+- Adds no Java APIs for applications.
+- Requires no source code changes.
+- Not a preview feature.
+- Not an incubator module.
+- Does not require `--enable-preview` or `--add-modules`.
+- Does not change G1's overall algorithm or the application programming model.
+- Does not turn G1 into a pauseless collector; G1 still has stop-the-world pauses.
+- Does not remove all write barriers or all synchronization inside the JVM.
 
-JEP 522 chỉ áp dụng khi JVM thực sự sử dụng G1. Nếu ứng dụng dùng Parallel GC, ZGC hoặc Shenandoah thì thay đổi riêng của G1 này không phải nguyên nhân cải thiện hiệu năng. Đừng gộp JEP 522 với các cải tiến GC khác của JDK 26 như JEP 516 (AOT Object Caching với mọi GC); chúng giải quyết các vấn đề khác nhau.
+JEP 522 applies only when the JVM actually uses G1. If an application uses Parallel GC, ZGC, or Shenandoah, this G1-specific change is not the reason for performance improvements. Do not conflate JEP 522 with other JDK 26 GC improvements such as JEP 516 (AOT Object Caching with Any GC); they solve different problems.
 
-## 8. Kiểm tra collector và cấu hình chạy
+## 8. Checking the Collector and Runtime Configuration
 
-Có thể chọn G1 tường minh khi muốn đo hoặc so sánh:
+You can explicitly select G1 when you want to measure or compare:
 
 ```bash
 java -XX:+UseG1GC -Xms4g -Xmx4g -jar application.jar
 ```
 
-Nếu chỉ muốn kiểm tra collector đang được JVM chọn, bật logging khởi tạo GC:
+If you only want to check which collector the JVM selects, enable GC initialization logging:
 
 ```bash
 java -Xlog:gc -version
 ```
 
-Để quan sát các pause và phase của G1 trong ứng dụng:
+To observe G1 pauses and phases in an application:
 
 ```bash
 java -XX:+UseG1GC \
@@ -166,26 +166,26 @@ java -XX:+UseG1GC \
      -jar application.jar
 ```
 
-GC log giúp xem tần suất pause, thời gian từng phase, heap trước/sau collection và các dấu hiệu áp lực GC. Tuy nhiên, log GC không trực tiếp cho biết số lần write barrier chạy hoặc tổng instruction mà write barrier tiêu thụ. Muốn xác định write-barrier overhead có phải bottleneck hay không, cần kết hợp profiling CPU, workload benchmark và so sánh JDK.
+GC logs help view pause frequency, duration of each phase, heap before/after collection, and signs of GC pressure. However, GC logs do not directly show how many times the write barrier ran or total instructions consumed by write barriers. To determine whether write-barrier overhead is a bottleneck, combine CPU profiling, workload benchmarking, and JDK comparisons.
 
-Không nên kết luận G1 chậm chỉ vì thấy nhiều GC pause. Cần phân biệt thời gian pause, thời gian concurrent GC, CPU của application threads và lượng công việc ứng dụng hoàn thành trong cùng khoảng thời gian.
+Do not conclude G1 is slow merely because you see many GC pauses. Distinguish pause time, concurrent GC time, application thread CPU, and the amount of work the application completes in the same period.
 
-## 9. Quy trình benchmark trước và sau JDK 26
+## 9. Benchmarking Process Before and After JDK 26
 
-Để kiểm tra lợi ích của JEP 522 trong hệ thống thật, hãy giữ workload và môi trường nhất quán:
+To verify JEP 522's benefit in a real system, keep workload and environment consistent:
 
-1. **Chọn workload đại diện:** ưu tiên đường chạy có nhiều thao tác thay reference field hoặc cập nhật collection/object graph.
-2. **Giữ cấu hình heap:** dùng cùng `-Xms`, `-Xmx`, container CPU/memory limit và cùng cấu hình G1.
-3. **So sánh JDK:** chạy cùng binary hoặc cùng phiên bản ứng dụng trên JDK trước đó và JDK 26.
-4. **Warm up:** loại trừ khác biệt do JIT compilation, cache lạnh và startup.
-5. **Đo throughput:** số request, transaction hoặc batch item hoàn tất trên một đơn vị thời gian.
-6. **Đo latency:** theo dõi p50, p95, p99 và thời gian pause GC; throughput tăng không đảm bảo mọi percentile latency đều cải thiện.
-7. **Theo dõi CPU:** đo CPU của application threads và GC threads; kiểm tra có bottleneck khác che lấp lợi ích hay không.
-8. **Kiểm tra bộ nhớ:** theo dõi heap và native memory, đặc biệt khi chạy container có giới hạn memory.
-9. **Lặp lại:** chạy nhiều vòng, dùng dữ liệu và tải ổn định, báo cáo cả độ dao động.
-10. **Quyết định:** chỉ thay đổi cấu hình production khi benchmark trên môi trường tương tự production xác nhận lợi ích.
+1. **Choose a representative workload:** prioritize execution paths with heavy reference field modifications or collection/object-graph updates.
+2. **Keep heap configuration:** use identical `-Xms`, `-Xmx`, container CPU/memory limits, and G1 settings.
+3. **Compare JDKs:** run the same binary or application version on the previous JDK and JDK 26.
+4. **Warm up:** eliminate differences from JIT compilation, cold caches, and startup.
+5. **Measure throughput:** requests, transactions, or batch items completed per unit time.
+6. **Measure latency:** track p50, p95, p99, and GC pause times; higher throughput does not guarantee every latency percentile improves.
+7. **Monitor CPU:** measure CPU of application threads and GC threads; check whether another bottleneck masks the benefit.
+8. **Check memory:** track heap and native memory, especially when running memory-constrained containers.
+9. **Repeat:** run multiple iterations using stable data and load, and report variance as well.
+10. **Decide:** only change production configuration when benchmarks on a production-like environment confirm benefits.
 
-Ví dụ một vòng benchmark tối giản:
+Minimal benchmark cycle example:
 
 ```text
 JDK 25 + G1
@@ -202,33 +202,33 @@ Compare
   Heap and native memory
 ```
 
-Nếu workload không thay đổi nhiều reference field, kết quả có thể gần như không khác biệt. Đó không phải bằng chứng JEP 522 không hoạt động; có thể workload không bị giới hạn bởi chi phí mà JEP này tối ưu.
+If the workload does not modify many reference fields, results may show almost no difference. That is not proof that JEP 522 is not working; the workload may not be limited by the cost that this JEP optimizes.
 
-## 10. Có cần chỉnh các cờ G1 sau khi nâng cấp?
+## 10. Do G1 Flags Need Adjustment After Upgrading?
 
-Thông thường, không cần thêm cờ riêng để bật JEP 522. Thay đổi được tích hợp vào implementation G1 của JDK 26. Trước khi thay đổi các tham số G1 hiện có, hãy đo lại với cùng cấu hình để tách ảnh hưởng của phiên bản JDK khỏi ảnh hưởng của tuning.
+Normally, no separate flag needs to be added to enable JEP 522. The change is built into JDK 26's G1 implementation. Before changing existing G1 parameters, re-measure with the same configuration to isolate the effect of the JDK version from the effect of tuning.
 
-Một số nguyên tắc:
+Several guidelines:
 
-- Không tự đặt các cờ nội bộ hoặc cờ thử nghiệm để cố điều khiển hai card table; JEP 522 không yêu cầu ứng dụng quản lý chúng.
-- Không tăng heap chỉ vì write barrier đã rẻ hơn; heap sizing vẫn cần dựa trên allocation rate, live set, pause target và giới hạn container.
-- Không hạ pause target để kỳ vọng throughput tự tăng; G1 phải cân bằng thời gian pause với lượng công việc GC và công việc ứng dụng.
-- Không chuyển collector chỉ dựa trên benchmark tổng quát. G1, Parallel GC và ZGC có mục tiêu và trade-off khác nhau.
-- Nếu đã dùng cờ G1 cũ, kiểm tra lại bằng tài liệu tuning của JDK 26; không mang các cờ internal/diagnostic từ JDK trước sang production mà chưa xác minh.
+- Do not manually set internal or experimental flags to try to control the two card tables; JEP 522 does not require applications to manage them.
+- Do not increase heap size merely because write barriers became cheaper; heap sizing should still be based on allocation rate, live set, pause targets, and container limits.
+- Do not lower the pause target expecting throughput to automatically rise; G1 must balance pause duration with GC work and application work.
+- Do not switch collectors solely based on a generic benchmark. G1, Parallel GC, and ZGC have different goals and trade-offs.
+- If old G1 flags were already used, re-check them against JDK 26 tuning documentation; do not carry internal/diagnostic flags from prior JDKs into production without verification.
 
-## 11. Những điểm cần ghi nhớ
+## 11. Key Takeaways
 
-- G1 dùng remembered set và card table để tìm tham chiếu từ ngoài collection set vào các region đang thu gom.
-- Write barrier là mã do JVM/JIT chèn khi ứng dụng cập nhật reference; không phải API mà lập trình viên gọi trực tiếp.
-- Chi phí barrier có thể đáng kể trong workload cập nhật reference fields thường xuyên.
-- JEP 522 thêm card table thứ hai để giảm đồng bộ giữa application threads và background card-table optimizer threads.
-- G1 có thể hoán đổi hai bảng nguyên tử khi dự đoán việc quét bảng active có thể vượt pause target.
-- Write barrier được đơn giản hóa; JEP 522 không loại bỏ mọi barrier hoặc mọi pause.
-- Mức tăng throughput 5–15% là kết quả thử nghiệm với workload tham chiếu nhiều, không phải bảo đảm cho mọi ứng dụng.
-- JEP 522 là tính năng runtime ổn định trong JDK 26, không cần preview flag hay incubator module.
-- Đo throughput, latency, GC, CPU và native memory trên workload thật trước khi thay đổi production.
+- G1 uses remembered sets and a card table to find references from outside the collection set into regions being collected.
+- Write barriers are code inserted by the JVM/JIT when the application updates references; they are not APIs called directly by developers.
+- Barrier overhead can be significant in workloads that frequently update reference fields.
+- JEP 522 adds a second card table to reduce synchronization between application threads and background card-table optimizer threads.
+- G1 can atomically swap the two tables when it predicts scanning the active table may exceed the pause target.
+- Write barriers are simplified; JEP 522 does not remove all barriers or all pauses.
+- The 5–15% throughput increase is an experimental result on reference-heavy workloads, not a guarantee for every application.
+- JEP 522 is a stable runtime feature in JDK 26, requiring no preview flags or incubator modules.
+- Measure throughput, latency, GC, CPU, and native memory on real workloads before making production changes.
 
-## Tài liệu tham chiếu
+## References
 
 1. [JEP 522 – G1 GC: Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522)
 2. [Oracle – Significant Changes in JDK 26](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html)
@@ -236,4 +236,3 @@ Một số nguyên tắc:
 4. [Oracle – G1 Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-garbage-collector-tuning.html)
 5. [Inside.java – Performance Improvements in JDK 26](https://inside.java/2026/06/09/jdk-26-performance-improvements/)
 6. [Oracle – JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26all-relnotes.html)
-

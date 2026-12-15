@@ -1,23 +1,23 @@
-# Vai trò kiểm tra của @FunctionalInterface trong Java
+# The Checking Role of @FunctionalInterface in Java
 
-## Mục tiêu
+## Objectives
 
-`@FunctionalInterface` là annotation tiêu chuẩn của `java.lang`, được giới thiệu từ Java 8 và vẫn có vai trò rõ ràng trong Java hiện đại: **ghi nhận chủ ý thiết kế một interface là functional interface và yêu cầu trình biên dịch kiểm tra chủ ý ấy**. Đây là một ràng buộc có thể kiểm chứng ngay khi biên dịch, đặc biệt hữu ích khi interface được sửa đổi qua nhiều lần refactor.
+`@FunctionalInterface` is a standard annotation in `java.lang`, introduced in Java 8 and still playing a clear role in modern Java: **documenting the design intent that an interface is a functional interface and asking the compiler to verify that intent**. It is a constraint verifiable right at compile time, especially useful when an interface is modified across multiple refactorings.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích chính xác functional interface và **single abstract method (SAM)** là gì.
-- Phân biệt việc interface **thực sự là functional interface** với việc **có annotation `@FunctionalInterface`**.
-- Dự đoán các khai báo nào bị compiler từ chối, kể cả trường hợp không có SAM, có hai SAM khác nhau hoặc kế thừa phương thức.
-- Hiểu vì sao phương thức `default`, `static`, `private` và khai báo lại phương thức `public` từ `Object` không làm tăng số SAM theo cách thông thường.
-- Áp dụng annotation khi thiết kế API nhận lambda/method reference và phòng ngừa lỗi thay đổi hợp đồng trong tương lai.
-- Biên dịch, chạy và tự kiểm tra ví dụ trên JDK 17+; nhận biết phần cú pháp có từ Java 8 và phần bổ sung về sau.
+- Accurately explain what a functional interface and a **single abstract method (SAM)** are.
+- Distinguish between an interface **actually being a functional interface** and **having the `@FunctionalInterface` annotation**.
+- Predict which declarations the compiler will reject, including cases with no SAM, two distinct SAMs, or inherited methods.
+- Understand why `default`, `static`, `private` methods, and redeclarations of `public` methods from `Object` do not increase the SAM count in the usual way.
+- Apply the annotation when designing APIs that accept lambdas/method references and prevent accidental contract changes in the future.
+- Compile, run, and verify examples on JDK 17+; distinguish syntax introduced in Java 8 from later additions.
 
-## 1. Functional interface là một **khái niệm của ngôn ngữ**, không do annotation tạo ra
+## 1. A functional interface is a **language concept**, not created by an annotation
 
-Một **functional interface** là interface có **một hợp đồng phương thức trừu tượng duy nhất** để lambda hoặc method reference có thể triển khai. Nói “một phương thức abstract” là cách nói gọn; quy tắc chính xác của Java Language Specification (JLS `9.8) còn xét việc gộp các phương thức kế thừa có chữ ký tương đương và bỏ qua khai báo tương ứng các phương thức instance `public` của `Object`.
+A **functional interface** is an interface with **a single abstract method contract** that a lambda or method reference can implement. Saying "one abstract method" is shorthand; the exact rule in the Java Language Specification (JLS §9.8) also accounts for merging inherited methods with equivalent signatures and excluding declarations matching `public` instance methods of `Object`.
 
-Ví dụ:
+Example:
 
 ~~~java
 interface Greeting {
@@ -25,20 +25,20 @@ interface Greeting {
 }
 ~~~
 
-Đây **đã là một functional interface** dù không có annotation. Nó có đúng một SAM `String makeMessage(String)`, nên dùng được:
+This **is already a functional interface** even without the annotation. It has exactly one SAM `String makeMessage(String)`, so you can use:
 
 ~~~java
 Greeting greeting = name -> "Xin chào, " + name;
 System.out.println(greeting.makeMessage("Lan"));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào, Lan
 ~~~
 
-Bây giờ thêm annotation:
+Now add the annotation:
 
 ~~~java
 @FunctionalInterface
@@ -47,29 +47,29 @@ interface Greeting {
 }
 ~~~
 
-**Hành vi lambda không thay đổi**. Ý nghĩa bổ sung là compiler sẽ từ chối khai báo nếu interface không còn thỏa mãn quy tắc functional interface.
+**Lambda behavior does not change**. The added value is that the compiler will reject the declaration if the interface no longer satisfies the functional interface rules.
 
-Một cách phân biệt hữu ích:
+A helpful comparison:
 
-| Câu hỏi | Kết luận |
+| Question | Conclusion |
 | --- | --- |
-| Không có `@FunctionalInterface`, nhưng interface có đúng SAM hợp lệ, dùng lambda được không? | **Có.** Compiler vẫn nhận ra target type là functional interface. |
-| Có `@FunctionalInterface` thì tự động trở thành functional interface dù có hai phương thức abstract độc lập không? | **Không.** Compiler báo lỗi. |
-| Annotation có tự sinh SAM, tạo đối tượng hoặc thực thi lambda không? | **Không.** Chỉ biểu đạt chủ ý và kích hoạt kiểm tra khai báo. |
-| Annotation có bắt buộc trên mọi interface dùng lambda không? | **Không.** Đây là công cụ bảo vệ hợp đồng khi chủ ý thiết kế là functional interface. |
+| Without `@FunctionalInterface`, if the interface has a valid SAM, can a lambda be used? | **Yes.** The compiler still recognizes the target type as a functional interface. |
+| With `@FunctionalInterface`, does it automatically become a functional interface even with two independent abstract methods? | **No.** The compiler reports an error. |
+| Does the annotation generate a SAM, instantiate an object, or execute a lambda? | **No.** It only expresses intent and enables declaration checking. |
+| Is the annotation mandatory on every interface used with lambdas? | **No.** It is a contract-protection tool when the design intent is a functional interface. |
 
-`@FunctionalInterface` là một **annotation interface** trong `java.lang`, nên không cần import riêng.
+`@FunctionalInterface` is an **annotation interface** in `java.lang`, so no explicit import is needed.
 
-## 2. Compiler kiểm tra chính xác điều gì?
+## 2. What exactly does the compiler check?
 
-Nếu gắn `@FunctionalInterface` lên một kiểu, Java yêu cầu:
+If `@FunctionalInterface` is placed on a type, Java requires:
 
-1. Kiểu được đánh dấu phải là **interface thường**, không phải class, enum hay annotation interface.
-2. Interface phải thỏa mãn **định nghĩa functional interface** ở JLS `9.8 sau khi xét các phương thức abstract của nó và các phương thức kế thừa.
+1. The annotated type must be a **regular interface**, not a class, enum, or annotation interface.
+2. The interface must satisfy the **functional interface definition** in JLS §9.8 after considering its own abstract methods and inherited methods.
 
-Nếu không thỏa mãn, compiler báo **compile-time error tại khai báo interface được đánh dấu**. Việc bạn có thực sự tạo lambda cho interface ấy hay chưa **không ảnh hưởng** tới yêu cầu kiểm tra.
+If not satisfied, the compiler reports a **compile-time error at the annotated interface declaration**. Whether you have actually created a lambda for that interface yet **does not affect** the checking requirement.
 
-### Trường hợp hợp lệ: đúng một SAM
+### Valid case: exactly one SAM
 
 ~~~java
 @FunctionalInterface
@@ -78,16 +78,16 @@ interface Formatter {
 }
 ~~~
 
-Phương thức `format` mặc nhiên là `public abstract` dù bạn không viết từ khóa. Có thể triển khai bằng class hoặc lambda:
+The `format` method is implicitly `public abstract` even if you omit the keywords. It can be implemented by a class or a lambda:
 
 ~~~java
 Formatter formatter = value -> "[" + value + "]";
 ~~~
 
-### Trường hợp lỗi: có hai phương thức abstract độc lập
+### Error case: two independent abstract methods
 
 ~~~java
-// Cố ý không hợp lệ: compiler phải báo lỗi.
+// Intentionally invalid: the compiler must report an error.
 @FunctionalInterface
 interface BadProcessor {
     void start();
@@ -95,12 +95,12 @@ interface BadProcessor {
 }
 ~~~
 
-`start()` và `stop()` là **hai hợp đồng độc lập**. Một biểu thức lambda không thể làm triển khai cho cả hai. Việc bỏ annotation có thể khiến khai báo interface thông thường hợp lệ, nhưng interface đó vẫn **không thể** làm target type của một lambda.
+`start()` and `stop()` are **two independent contracts**. A single lambda expression cannot serve as the implementation for both. Removing the annotation may make the regular interface declaration valid, but that interface still **cannot** serve as the target type of a lambda.
 
-### Trường hợp lỗi: không có phương thức abstract hợp lệ
+### Error case: no valid abstract method
 
 ~~~java
-// Cố ý không hợp lệ: chỉ có default method, không có SAM.
+// Intentionally invalid: only a default method, no SAM.
 @FunctionalInterface
 interface BadOnlyDefault {
     default void run() {
@@ -109,27 +109,27 @@ interface BadOnlyDefault {
 }
 ~~~
 
-Phương thức `default` đã có body, không tạo ra SAM. Interface này không đáp ứng ý nghĩa của annotation.
+A `default` method already has a body and does not create a SAM. This interface does not satisfy the meaning of the annotation.
 
-### Trường hợp lỗi: đánh dấu sai loại kiểu
+### Error case: annotating the wrong kind of type
 
 ~~~java
-// Cố ý không hợp lệ: class không thể là functional interface.
+// Intentionally invalid: a class cannot be a functional interface.
 @FunctionalInterface
 abstract class BadType {
     abstract void execute();
 }
 ~~~
 
-Mặc dù abstract class có thể khai báo đúng một abstract method, nó **không phải interface**. Annotation không biến class thành functional interface.
+Even though an abstract class can declare a single abstract method, it is **not an interface**. The annotation does not turn a class into a functional interface.
 
-Các đoạn mã trong mục này là **ví dụ lỗi biên dịch có chủ đích**, không nên chép chung vào tệp ví dụ chạy thành công.
+The code snippets in this section are **intentional compile-error examples** and should not be copied into a runnable demo file.
 
-## 3. Đếm SAM đúng cách: các phương thức có body
+## 3. Counting SAMs accurately: methods with bodies
 
-### `default` không làm tăng số SAM
+### `default` does not increase the SAM count
 
-`default` method được hỗ trợ từ Java 8, có body và cung cấp hành vi mặc định:
+`default` methods have been supported since Java 8; they have a body and provide default behavior:
 
 ~~~java
 @FunctionalInterface
@@ -142,11 +142,11 @@ interface StringRule {
 }
 ~~~
 
-Chỉ `matches(String)` là SAM. `negate()` là phương thức đã có triển khai; nó tạo một rule mới bằng lambda. Annotation **vẫn hợp lệ** khi interface có nhiều phương thức `default`.
+Only `matches(String)` is the SAM. `negate()` is a method that already has an implementation; it creates a new rule using a lambda. The annotation **remains valid** when the interface has multiple `default` methods.
 
-### `static` không làm tăng số SAM
+### `static` does not increase the SAM count
 
-Phương thức `static` thuộc interface thay vì đối tượng, nên có thể dùng làm factory/helper:
+A `static` method belongs to the interface rather than an instance, so it can serve as a factory/helper:
 
 ~~~java
 @FunctionalInterface
@@ -159,22 +159,22 @@ interface PositiveRule {
 }
 ~~~
 
-`greaterThan` không phải SAM; `matches` vẫn là hợp đồng duy nhất. Cách dùng:
+`greaterThan` is not a SAM; `matches` remains the single contract. Usage:
 
 ~~~java
 PositiveRule rule = PositiveRule.greaterThan(10);
 System.out.println(rule.matches(11));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
 ~~~
 
-### `private` cũng không làm tăng số SAM (Java 9+)
+### `private` also does not increase the SAM count (Java 9+)
 
-Từ Java 9, interface có thể khai báo `private` method để tái sử dụng logic bên trong các phương thức có body:
+Since Java 9, interfaces can declare `private` methods to reuse logic inside methods that have bodies:
 
 ~~~java
 @FunctionalInterface
@@ -191,17 +191,17 @@ interface Normalizer {
 }
 ~~~
 
-Đây là **đoạn minh họa Java 9+**. `normalize` là SAM; `normalizeOrEmpty` là `default`; `safe` là `private` có body. Khi biên dịch với `--release 8`, cú pháp private method trong interface chưa tồn tại nên không hợp lệ. Trên JDK 17+ hoặc JDK hiện đại, mã này vẫn hợp lệ.
+This is a **Java 9+ illustrative snippet**. `normalize` is the SAM; `normalizeOrEmpty` is `default`; `safe` is `private` with a body. When compiling with `--release 8`, private interface method syntax did not exist yet and is therefore invalid. On JDK 17+ or modern JDKs, this code is valid.
 
-### Quy tắc thực hành
+### Practical rule
 
-Khi kiểm tra một interface có thể dùng làm target type cho lambda, hãy xác định **những phương thức abstract cần một triển khai**, không đếm tất cả dòng trông giống khai báo phương thức. Phương thức `default`, `static` và `private` không phải SAM.
+When checking whether an interface can serve as a target type for a lambda, identify **the abstract methods that require an implementation**, rather than counting every line that looks like a method declaration. `default`, `static`, and `private` methods are not SAMs.
 
-## 4. Ngoại lệ quan trọng: các phương thức `public` của `Object`
+## 4. Important exception: `public` methods of `Object`
 
-Theo JLS, khi xác định functional interface, một khai báo phương thức abstract có chữ ký tương ứng với **phương thức instance `public` của `java.lang.Object`** không được tính như một SAM mới.
+According to the JLS, when determining a functional interface, an abstract method declaration whose signature corresponds to a **`public` instance method of `java.lang.Object`** is not counted as a new SAM.
 
-Ví dụ này **hợp lệ**:
+This example is **valid**:
 
 ~~~java
 @FunctionalInterface
@@ -214,38 +214,38 @@ interface NamedAction {
 }
 ~~~
 
-Dù có bốn khai báo không body, functional interface vẫn có **một hợp đồng chức năng** là `execute()`. Các khai báo `equals(Object)`, `hashCode()`, `toString()` khớp với những phương thức instance `public` của `Object`; implementation object đã có các phương thức tương ứng.
+Despite having four bodyless declarations, the functional interface still has **one functional contract**, `execute()`. The declarations `equals(Object)`, `hashCode()`, and `toString()` match `public` instance methods of `Object`; any implementation object already possesses the corresponding methods.
 
-Do đó:
+Therefore:
 
 ~~~java
 NamedAction action = () -> System.out.println("execute");
 action.execute();
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 execute
 ~~~
 
-**Không khái quát thành “mọi phương thức của Object đều bị bỏ qua”.** Quy tắc áp dụng tới các phương thức instance **public** của `Object` với chữ ký phù hợp. Ví dụ `clone()` của `Object` là `protected`, nên nếu interface khai báo một phương thức `public clone()` thì không thể tự động coi nó như khai báo `toString()`.
+**Do not generalize this to "every method of Object is ignored."** The rule applies to **public** instance methods of `Object` with matching signatures. For example, `Object.clone()` is `protected`, so if an interface declares a `public clone()` method, you cannot automatically treat it the same way as a `toString()` declaration.
 
-Một interface chỉ khai báo lại `equals(Object)`, không có SAM khác, cũng **không** trở thành functional interface:
+An interface that only redeclares `equals(Object)` with no other SAM also **does not** become a functional interface:
 
 ~~~java
-// Cố ý không hợp lệ: equals(Object) không tạo SAM độc lập.
+// Intentionally invalid: equals(Object) does not create an independent SAM.
 @FunctionalInterface
 interface BadObjectOnly {
     boolean equals(Object other);
 }
 ~~~
 
-Khi thấy `Comparator<T>` có `compare(T,T)` và `equals(Object)`, hãy nhớ vì sao `Comparator<T>` vẫn có thể là functional interface: `compare` là SAM, còn `equals` theo ngoại lệ `Object`.
+When you see `Comparator<T>` having `compare(T,T)` and `equals(Object)`, remember why `Comparator<T>` can still be a functional interface: `compare` is the SAM, while `equals` follows the `Object` exception.
 
-## 5. Kế thừa interface: không đơn giản đếm tổng số khai báo
+## 5. Interface inheritance: do not simply count total declarations
 
-Một functional interface có thể **kế thừa** SAM, không nhất thiết khai báo trực tiếp trong body của nó.
+A functional interface can **inherit** its SAM rather than declaring it directly in its own body.
 
 ~~~java
 interface BaseAction {
@@ -260,7 +260,7 @@ interface ExtendedAction extends BaseAction {
 }
 ~~~
 
-`ExtendedAction` có SAM `execute()` được kế thừa và một `default` method. Vì vậy:
+`ExtendedAction` has an inherited SAM `execute()` and a `default` method. Therefore:
 
 ~~~java
 ExtendedAction action = () -> System.out.println("done");
@@ -268,14 +268,14 @@ action.execute();
 System.out.println(action.description());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 done
 extended
 ~~~
 
-Kế thừa hai phương thức abstract có **chữ ký tương đương** cũng có thể vẫn tạo thành **một hợp đồng chức năng duy nhất**:
+Inheriting two abstract methods with **override-equivalent signatures** can also still form **a single functional contract**:
 
 ~~~java
 interface FirstTask {
@@ -291,13 +291,13 @@ interface CombinedTask extends FirstTask, SecondTask {
 }
 ~~~
 
-`CombinedTask` hợp lệ vì hai khai báo `perform()` tương đương nhau. Ngược lại, nếu kế thừa `void perform()` và `void cancel()` thì có hai phương thức khác nhau và `@FunctionalInterface` báo lỗi.
+`CombinedTask` is valid because the two `perform()` declarations are equivalent. Conversely, inheriting `void perform()` and `void cancel()` yields two distinct methods and `@FunctionalInterface` reports an error.
 
-Với trường hợp tổng quát hơn, JLS xét **override-equivalent signatures**, **subsignature** và **return-type-substitutability**; không chỉ kiểm tra số dòng khai báo. Khi có generic hoặc kiểu trả về đồng biến, nên dùng compiler và JLS để xác định thay vì đếm bằng mắt.
+For more general cases, the JLS evaluates **override-equivalent signatures**, **subsignatures**, and **return-type-substitutability**, not merely declaration line counts. When generics or covariant return types are involved, rely on the compiler and JLS to determine validity instead of counting by eye.
 
-## 6. Ví dụ hoàn chỉnh trên JDK 17+: annotation bảo vệ hợp đồng, lambda vẫn ngắn gọn
+## 6. Complete example on JDK 17+: the annotation protects the contract while lambdas stay concise
 
-Tạo tệp **`FunctionalInterfaceCheckDemo.java`**. Mọi interface trong ví dụ là member interface của lớp, giúp chương trình gói trong một tệp độc lập.
+Create the file **`FunctionalInterfaceCheckDemo.java`**. All interfaces in the example are member interfaces of the class, keeping the program self-contained in a single standalone file.
 
 ~~~java
 public class FunctionalInterfaceCheckDemo {
@@ -306,7 +306,7 @@ public class FunctionalInterfaceCheckDemo {
     interface TextRule {
         boolean test(String text);
 
-        // Khai báo này tương ứng Object.equals, không tăng SAM.
+        // This declaration corresponds to Object.equals and does not add a SAM.
         boolean equals(Object other);
 
         default TextRule negate() {
@@ -318,7 +318,7 @@ public class FunctionalInterfaceCheckDemo {
         }
     }
 
-    // Không có annotation nhưng vẫn là functional interface.
+    // No annotation, yet still a functional interface.
     interface UnmarkedTask {
         void run();
     }
@@ -357,14 +357,14 @@ public class FunctionalInterfaceCheckDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 hoặc bản mới hơn:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac --release 17 FunctionalInterfaceCheckDemo.java
 java FunctionalInterfaceCheckDemo
 ~~~
 
-Kết quả chính xác:
+Exact output:
 
 ~~~text
 true
@@ -376,21 +376,21 @@ child-run
 child
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `TextRule` có SAM `test(String)`; khai báo `equals(Object)` không tăng số hợp đồng trừu tượng theo quy tắc `Object`.
-2. `default negate()` và `static nonBlank()` đều có body, không tăng số SAM.
-3. `String.isBlank()` có từ Java 11, vì vậy ví dụ dùng `--release 17`. Annotation `@FunctionalInterface` và lambda tự chúng có từ Java 8.
-4. `startsWithJ` dùng lambda với kiểu tham số **tường minh**; `rule.negate()` trả về lambda với kiểu tham số **được suy luận**. Cả hai cùng triển khai `TextRule` hợp lệ.
-5. `UnmarkedTask` **không có annotation** nhưng vẫn nhận lambda; compiler nhận ra một SAM.
-6. `ChildTask` **có annotation** và nhận lambda triển khai phương thức `perform()` được kế thừa.
-7. Khi một refactor vô tình thêm abstract method thứ hai vào `TextRule` hoặc `ChildTask`, compiler sẽ phát hiện interface không còn đúng chủ ý từ chính khai báo được annotation, thay vì chỉ chờ những nơi truyền lambda xuất hiện lỗi.
+1. `TextRule` has the SAM `test(String)`; the `equals(Object)` declaration does not increase the abstract contract count under the `Object` rule.
+2. `default negate()` and `static nonBlank()` both have bodies and do not add to the SAM count.
+3. `String.isBlank()` was added in Java 11, which is why the example uses `--release 17`. The `@FunctionalInterface` annotation and lambdas themselves have existed since Java 8.
+4. `startsWithJ` uses a lambda with an **explicit** parameter type; `rule.negate()` returns a lambda with an **inferred** parameter type. Both validly implement `TextRule`.
+5. `UnmarkedTask` **has no annotation** yet still accepts a lambda; the compiler recognizes a single SAM.
+6. `ChildTask` **has the annotation** and accepts a lambda implementing the inherited `perform()` method.
+7. When a refactoring accidentally adds a second abstract method to `TextRule` or `ChildTask`, the compiler detects that the interface no longer matches its intent right at the annotated declaration, instead of waiting for errors to surface only where lambdas are passed.
 
-Nếu dự án cần dùng `--release 8`, giữ nguyên quy tắc annotation và lambda, nhưng dùng API chuỗi có sẵn từ Java 8 (ví dụ kiểm tra `text != null && !text.trim().isEmpty()` khi yêu cầu xử lý khoảng trắng phù hợp). Không được coi `isBlank()` là API Java 8.
+If a project must use `--release 8`, keep the annotation and lambda rules unchanged, but use string APIs available since Java 8 (for example, checking `text != null && !text.trim().isEmpty()` when appropriate for the whitespace requirement). Do not treat `isBlank()` as a Java 8 API.
 
-## 7. Vai trò trong refactor và bảo vệ API
+## 7. Role in refactoring and API protection
 
-Giả sử một ứng dụng hiện có:
+Suppose an existing application has:
 
 ~~~java
 @FunctionalInterface
@@ -399,18 +399,18 @@ interface EventHandler {
 }
 ~~~
 
-Nhiều caller đang viết:
+Many callers are writing:
 
 ~~~java
 EventHandler handler = event -> System.out.println(event);
 ~~~
 
-Sau đó một developer muốn thêm chức năng `reset`. Có ba hướng và hậu quả khác nhau:
+Later, a developer wants to add a `reset` capability. There are three approaches with different consequences:
 
-**A. Thêm abstract method mới — phá hợp đồng SAM**
+**A. Add a new abstract method — breaks the SAM contract**
 
 ~~~java
-// Cố ý không hợp lệ:
+// Intentionally invalid:
 @FunctionalInterface
 interface EventHandler {
     void onEvent(String event);
@@ -418,9 +418,9 @@ interface EventHandler {
 }
 ~~~
 
-Compiler báo lỗi ngay tại interface vì giờ có hai abstract methods độc lập. Các lambda cũ cũng không còn đáp ứng interface này.
+The compiler immediately reports an error at the interface because there are now two independent abstract methods. Existing lambdas also can no longer satisfy this interface.
 
-**B. Thêm default method — vẫn giữ SAM**
+**B. Add a default method — preserves the SAM**
 
 ~~~java
 @FunctionalInterface
@@ -428,14 +428,14 @@ interface EventHandler {
     void onEvent(String event);
 
     default void reset() {
-        // Hành vi mặc định có chủ đích.
+        // Intentional default behavior.
     }
 }
 ~~~
 
-Interface còn một SAM `onEvent` nên lambda cũ vẫn dùng được, với điều kiện logic mặc định thực sự phù hợp nghiệp vụ. Không nên thêm default method rỗng chỉ để né lỗi compiler nếu mọi implementation cần một hành vi `reset` riêng: điều đó có thể giấu một thay đổi hợp đồng thực sự.
+The interface still has one SAM `onEvent`, so existing lambdas continue to work, provided the default logic genuinely fits the business semantics. Do not add an empty default method just to evade a compiler error if every implementation needs its own `reset` behavior: doing so can hide a real contract change.
 
-**C. Tách chức năng mới thành interface khác**
+**C. Extract the new capability into another interface**
 
 ~~~java
 interface Resettable {
@@ -448,44 +448,44 @@ interface EventHandler {
 }
 ~~~
 
-Đây là một lựa chọn thiết kế khi `reset` không thuộc trách nhiệm tối thiểu của `EventHandler`. Việc tạo interface mới không tự động làm đối tượng handler hỗ trợ `Resettable`; người viết API cần xác định rõ ai triển khai và sử dụng nó.
+This is a design option when `reset` does not belong to `EventHandler`'s minimal responsibility. Creating a new interface does not automatically make handler objects support `Resettable`; API authors must clearly specify who implements and uses it.
 
-**Giá trị lớn nhất của `@FunctionalInterface` là giữ chủ ý “interface này phải tiếp tục nhận được lambda” ngay tại nơi khai báo.** Nó bắt được một loại regression khi cấu trúc abstract method bị thay đổi. Tuy vậy, annotation **không kiểm tra toàn bộ compatibility**: đổi tên/phạm vi/kiểu của SAM, đổi hành vi default method hoặc thay ngoại lệ có thể vẫn làm caller bị lỗi hoặc thay đổi nghĩa của chương trình. Cần chạy kiểm tra API và test phù hợp ngoài compiler.
+**The greatest value of `@FunctionalInterface` is preserving the intent "this interface must continue accepting lambdas" right at the declaration.** It catches a class of regressions when the abstract method structure is altered. However, the annotation **does not verify full compatibility**: changing the SAM's name, visibility, or types, changing default method behavior, or altering exceptions can still break callers or change program semantics. Appropriate API checks and tests must still be run beyond the compiler.
 
-## 8. @FunctionalInterface hoạt động ở lúc nào?
+## 8. When does `@FunctionalInterface` take effect?
 
-Bản chất của annotation cần phân biệt:
+The nature of the annotation must be distinguished across stages:
 
-- **Lúc biên dịch:** Compiler kiểm tra kiểu được đánh dấu có phải một functional interface theo JLS hay không. Nếu không, báo compile-time error, kể cả interface chưa được sử dụng.
-- **Khi xác định lambda target type:** Compiler xét **cấu trúc functional interface**; annotation **không bắt buộc**. Lambda được type-check dựa trên SAM.
-- **Lúc chạy:** JVM không yêu cầu annotation để nhận biết hay gọi đối tượng lambda. Annotation không tự tạo một hàm, không sinh phương thức abstract và không gọi lambda.
-- **Metadata:** `@FunctionalInterface` được định nghĩa với `@Retention(RUNTIME)`, `@Target(TYPE)` và `@Documented`. Nghĩa là metadata annotation có thể truy vấn qua reflection và xuất hiện trong Javadoc, nhưng **ý nghĩa kiểm tra SAM vẫn là ràng buộc biên dịch**, không phải cơ chế runtime tự động.
+- **At compile time:** The compiler checks whether the annotated type is a functional interface per the JLS. If not, it reports a compile-time error, even if the interface is never used.
+- **When resolving a lambda target type:** The compiler inspects the **functional interface structure**; the annotation is **not required**. Lambdas are type-checked against the SAM.
+- **At runtime:** The JVM does not require the annotation to recognize or invoke a lambda object. The annotation does not create a function, generate abstract methods, or invoke lambdas.
+- **Metadata:** `@FunctionalInterface` is defined with `@Retention(RUNTIME)`, `@Target(TYPE)`, and `@Documented`. This means the annotation metadata can be queried via reflection and appears in Javadoc, yet **its SAM-checking meaning remains a compile-time constraint**, not an automatic runtime mechanism.
 
-Ví dụ `@FunctionalInterface` khác với annotation được framework xử lý để đăng ký handler hay tạo dependency. Nó thuộc hợp đồng ngôn ngữ Java, không cần Spring, CDI hay thư viện riêng.
+For example, `@FunctionalInterface` differs from annotations processed by frameworks to register handlers or wire dependencies. It belongs to the Java language contract and requires no Spring, CDI, or external library.
 
-## 9. Những ngộ nhận thường gặp
+## 9. Common misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Phải thêm `@FunctionalInterface` thì mới dùng lambda được.” | Sai: interface đáp ứng SAM hợp lệ được dùng làm target type dù không đánh dấu. |
-| “Annotation biến interface có hai abstract methods thành functional interface.” | Sai: compiler báo lỗi. |
-| “Một interface có thêm `default` method sẽ hết functional.” | Sai: default method có body và không tính vào SAM. |
-| “Mọi method khai báo trong interface đều tính một SAM.” | Sai: cần xét `default`, `static`, `private`, public `Object` và kế thừa. |
-| “Cứ có một dòng khai báo abstract là chắc chắn functional.” | Sai: một dòng có thể chỉ khai báo lại `Object.equals`; hoặc còn abstract members kế thừa. |
-| “Kế thừa hai interface có method cùng tên thì luôn có hai SAM.” | Sai: nếu chữ ký tương đương và hợp lệ, có thể là cùng một function contract. |
-| “Annotation phải được JVM dùng để tạo lambda.” | Sai: việc kiểm tra và type-check là ở compiler. |
-| “Thêm annotation bảo đảm mọi thay đổi API sau này đều tương thích.” | Sai: chỉ kiểm tra điều kiện structural functional-interface, không đảm bảo toàn bộ hành vi hay binary compatibility. |
-| “`@FunctionalInterface` đã cũ vì xuất hiện từ Java 8.” | Sai: vẫn là phần của Java hiện đại; phù hợp với các API được thiết kế để dùng lambda/method reference. |
+| "You must add `@FunctionalInterface` before you can use a lambda." | False: an interface meeting the valid SAM rule works as a target type even without the annotation. |
+| "The annotation turns an interface with two abstract methods into a functional interface." | False: the compiler reports an error. |
+| "An interface stops being functional once a `default` method is added." | False: a default method has a body and does not count toward the SAM. |
+| "Every method declared in an interface counts as a SAM." | False: you must consider `default`, `static`, `private`, `Object` public methods, and inheritance. |
+| "Having one abstract declaration line guarantees it is functional." | False: that single line might just redeclare `Object.equals`; or there may be inherited abstract members. |
+| "Inheriting two interfaces with same-named methods always yields two SAMs." | False: if their signatures are equivalent and valid, they can form a single function contract. |
+| "The annotation is needed by the JVM to create lambdas." | False: verification and type-checking happen in the compiler. |
+| "Adding the annotation guarantees all future API changes are compatible." | False: it only checks the structural functional-interface condition, not full behavioral or binary compatibility. |
+| "`@FunctionalInterface` is outdated because it appeared in Java 8." | False: it remains part of modern Java and suits APIs designed for lambdas/method references. |
 
-Một lỗi đặc biệt phổ biến là **xóa annotation để làm interface có hai abstract methods biên dịch được**, sau đó coi như đã sửa vấn đề. Nếu public API vốn được dự kiến dùng qua lambda, thao tác đó chỉ bỏ đi kiểm tra bảo vệ thiết kế, không giữ được tính tương thích của caller.
+A particularly common mistake is **deleting the annotation so an interface with two abstract methods compiles**, and then treating the issue as fixed. If a public API was originally intended to be used via lambdas, that action merely removes the design-protection check without preserving caller compatibility.
 
-## 10. Khi nào nên đặt annotation?
+## 10. When should you place the annotation?
 
-**Nên dùng** `@FunctionalInterface` cho interface bạn chủ động thiết kế để biểu diễn một hành vi duy nhất như `Rule<T>`, `Handler<E>`, `Mapper<T,R>` hay `Factory<T>`, đặc biệt khi người dùng API thường truyền lambda/method reference.
+**Use** `@FunctionalInterface` on interfaces you intentionally design to represent a single behavior, such as `Rule<T>`, `Handler<E>`, `Mapper<T,R>`, or `Factory<T>`, especially when API users commonly pass lambdas/method references.
 
-Không cần **ép** mọi interface tình cờ chỉ có một abstract method phải mang annotation. Có interface được thiết kế để mở rộng thành hợp đồng có nhiều phương thức theo thời gian; khi đó việc đánh dấu “phải mãi là SAM” có thể diễn đạt sai ý định thiết kế.
+Do not **force** the annotation onto every interface that happens to have a single abstract method. Some interfaces are designed to grow into multi-method contracts over time; marking them "must stay a SAM forever" can misrepresent the design intent.
 
-Ví dụ generic hợp lệ, áp dụng trong Java hiện đại:
+Valid generic example applicable in modern Java:
 
 ~~~java
 @FunctionalInterface
@@ -494,24 +494,24 @@ interface Mapper<T, R> {
 }
 ~~~
 
-Nó có một SAM `map(T)`; target type như `Mapper<String, Integer>` cho phép compiler suy luận tham số `String` và kết quả `Integer`:
+It has one SAM `map(T)`; a target type such as `Mapper<String, Integer>` allows the compiler to infer the `String` parameter and `Integer` result:
 
 ~~~java
 Mapper<String, Integer> length = text -> text.length();
 System.out.println(length.map("lambda"));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 6
 ~~~
 
-Chọn annotation dựa trên **cam kết API về số hợp đồng abstract**; chọn lambda hay class implementation dựa trên độ phức tạp của hành vi. Một functional interface vẫn có thể được triển khai bằng class bình thường hoặc anonymous class — annotation không ép mọi người dùng phải viết lambda.
+Choose the annotation based on the **API's commitment regarding the number of abstract contracts**; choose a lambda or a class implementation based on the complexity of the behavior. A functional interface can still be implemented by a regular class or anonymous class — the annotation does not force all users to write lambdas.
 
-## 11. Cách tự kiểm tra với javac
+## 11. How to verify it yourself with `javac`
 
-Nếu muốn thấy compiler giữ hợp đồng ngay tại nơi khai báo, lưu riêng tệp **`InvalidFunctionalInterface.java`** sau:
+To see the compiler enforce the contract directly at the declaration, save the following standalone file **`InvalidFunctionalInterface.java`**:
 
 ~~~java
 @FunctionalInterface
@@ -521,21 +521,21 @@ interface InvalidFunctionalInterface {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac InvalidFunctionalInterface.java
 ~~~
 
-**Kết quả mong đợi:** Biên dịch không thành công. Compiler thông báo interface không phải functional interface vì có nhiều abstract methods. Nội dung tiếng Anh và dòng lỗi cụ thể có thể khác theo bản `javac`; đừng so khớp từng ký tự của chẩn đoán.
+**Expected result:** Compilation fails. The compiler reports that the interface is not a functional interface because it has multiple abstract methods. The exact English wording and line numbers may vary across `javac` versions; do not match diagnostic messages character-for-character.
 
-Để sửa đúng bản chất, chỉ giữ một abstract method trong interface được annotation, hoặc chuyển phương thức bổ sung thành `default` nếu thực sự có một hành vi mặc định phù hợp. Không nên chỉ xóa annotation khi hợp đồng ban đầu chủ đích dành cho lambda.
+To fix the root cause properly, keep only one abstract method in the annotated interface, or convert the extra method into a `default` method if a genuine default behavior exists. Do not simply delete the annotation when the original contract was intended for lambdas.
 
-Một thử nghiệm bổ sung: bỏ annotation ở ví dụ `Greeting` có đúng một SAM. Biên dịch lambda vẫn thành công; đây là bằng chứng annotation **không quyết định khả năng dùng lambda**, mà bổ sung **kiểm tra chủ đích thiết kế**.
+An additional experiment: remove the annotation from the `Greeting` example that has a single SAM. Compiling the lambda still succeeds; this demonstrates that the annotation **does not grant the ability to use lambdas**, but rather adds **verification of design intent**.
 
-## 12. Bài tập áp dụng
+## 12. Practice exercises
 
-**Bài 1.** Dự đoán hợp lệ hay không:
+**Exercise 1.** Predict whether each is valid or invalid:
 
 ~~~java
 @FunctionalInterface
@@ -557,36 +557,36 @@ interface C {
 }
 ~~~
 
-Tự giải thích theo SAM:
+Self-explanation by SAM:
 
-- `A` **hợp lệ**, chỉ `run()` abstract; `retry` và `noop` đã có body.
-- `B` **không hợp lệ**, có hai abstract methods độc lập.
-- `C` **không hợp lệ**, chỉ khai báo lại `Object.equals` nên không có SAM.
+- `A` is **valid**: only `run()` is abstract; `retry` and `noop` have bodies.
+- `B` is **invalid**: it has two independent abstract methods.
+- `C` is **invalid**: it only redeclares `Object.equals` and therefore has no SAM.
 
-Đoạn trên nhằm **phân tích điều kiện compiler**; không biên dịch nguyên khối vì chứa hai khai báo không hợp lệ.
+The snippet above is for **analyzing compiler conditions**; do not compile it as a single block because it contains two invalid declarations.
 
-**Bài 2.** Dựa trên mục kế thừa, giải thích vì sao `CombinedTask extends FirstTask, SecondTask` vẫn là functional interface khi hai interface cha cùng khai báo `void perform()`. Điều gì thay đổi nếu một interface cha thêm `void cancel()`?
+**Exercise 2.** Based on the inheritance section, explain why `CombinedTask extends FirstTask, SecondTask` remains a functional interface when both parent interfaces declare `void perform()`. What changes if one parent interface adds `void cancel()`?
 
-**Bài 3.** Một developer thêm `void audit()` vào `EventHandler` dùng bởi hàng trăm lambda. Khi có `@FunctionalInterface`, lỗi bị phát hiện ở đâu? Nếu xóa annotation, các caller lambda có tiếp tục hợp lệ không? Vì sao?
+**Exercise 3.** A developer adds `void audit()` to `EventHandler`, which is used by hundreds of lambdas. With `@FunctionalInterface`, where is the error detected? If the annotation is removed, do the lambda callers remain valid? Why?
 
-**Bài 4.** Với API `Mapper<T,R>`, tạo `Mapper<String,String>` đổi chữ thường thành chữ hoa bằng lambda và viết bản method reference khi có một phương thức phù hợp. Annotation tác động đến hai cách khởi tạo này như thế nào?
+**Exercise 4.** Given the `Mapper<T,R>` API, create a `Mapper<String,String>` that converts lowercase text to uppercase using a lambda, and write a method reference version when a suitable method exists. How does the annotation affect these two ways of creating the instance?
 
-**Bài 5.** Tại sao không nên tùy tiện thêm `default void reset() {}` chỉ để tránh lỗi annotation khi nghiệp vụ thực sự đòi hỏi mọi implementation reset trạng thái?
+**Exercise 5.** Why should you not arbitrarily add `default void reset() {}` just to avoid an annotation error when business requirements genuinely demand that every implementation reset its state?
 
-## Tổng kết kiến thức cần giữ
+## Key takeaways summary
 
-- **Functional interface** được xác định theo hợp đồng abstract của interface và quy tắc JLS, không do annotation sinh ra.
-- **`@FunctionalInterface` là khai báo chủ đích và phép kiểm tra tại compile time**: interface được đánh dấu mà không còn là functional interface sẽ gây lỗi ngay khi biên dịch.
-- **Lambda/method reference vẫn hoạt động khi annotation vắng mặt**, miễn target type là functional interface hợp lệ.
-- **`default`, `static`, `private` không tăng SAM**; public methods tương ứng `Object` được xử lý theo ngoại lệ; các phương thức kế thừa có chữ ký tương đương có thể vẫn đại diện cho một SAM.
-- **Dùng annotation để bảo vệ ý định thiết kế API**, đồng thời tiếp tục dùng compiler, test và đánh giá compatibility khi refactor.
+- A **functional interface** is determined by the interface's abstract contract and JLS rules, not generated by an annotation.
+- **`@FunctionalInterface` is a declaration of intent and a compile-time check**: an annotated interface that ceases to be a functional interface causes an immediate compilation error.
+- **Lambdas/method references still work when the annotation is absent**, as long as the target type is a valid functional interface.
+- **`default`, `static`, and `private` do not increase the SAM count**; `public` methods matching `Object` are handled by exception; inherited methods with equivalent signatures can still represent a single SAM.
+- **Use the annotation to protect API design intent**, while continuing to rely on the compiler, tests, and compatibility reviews during refactoring.
 
-## Tài liệu chính thức
+## Official documentation
 
-1. Java SE 17 API Specification, `java.lang.FunctionalInterface` (mô tả annotation, yêu cầu compiler, `@Retention(RUNTIME)` và `Since 1.8`): https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/FunctionalInterface.html
+1. Java SE 17 API Specification, `java.lang.FunctionalInterface` (describes the annotation, compiler requirements, `@Retention(RUNTIME)`, and `Since 1.8`): https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/FunctionalInterface.html
 2. Java Language Specification, `9.8 Functional Interfaces`: https://docs.oracle.com/javase/specs/jls/se24/html/jls-9.html#jls-9.8
 3. Java Language Specification, `9.6.4.9 @FunctionalInterface`: https://docs.oracle.com/javase/specs/jls/se24/html/jls-9.html#jls-9.6.4.9
 4. Java Language Specification, `15.27 Lambda Expressions`: https://docs.oracle.com/javase/specs/jls/se24/html/jls-15.html#jls-15.27
-5. Oracle API, `java.util.function` — các functional interface chuẩn vẫn được dùng trong Java hiện đại: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/package-summary.html
+5. Oracle API, `java.util.function` — standard functional interfaces still used in modern Java: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/package-summary.html
 
-Các quy tắc trên vẫn áp dụng cho Java hiện hành. Khi sử dụng một JDK mới, hãy đối chiếu thêm bản JLS và Javadoc tương ứng với JDK đang xây dựng hoặc triển khai; phần ví dụ `private` interface method thuộc Java 9+, `String.isBlank()` thuộc Java 11+, trong khi `@FunctionalInterface`, `default`, `static` và lambda là các tính năng có từ Java 8.
+These rules continue to apply to current Java. When using a newer JDK, cross-check the JLS and Javadoc matching the JDK you build or deploy with; the `private` interface method example belongs to Java 9+ and `String.isBlank()` belongs to Java 11+, while `@FunctionalInterface`, `default`, `static`, and lambdas are features available since Java 8.

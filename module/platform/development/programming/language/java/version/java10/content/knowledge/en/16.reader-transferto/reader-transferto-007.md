@@ -1,86 +1,86 @@
-# Yêu cầu `flush()` theo hợp đồng của đích ghi khi dùng `Reader.transferTo(Writer)`
+# `flush()` Requirements per the Write Destination Contract When Using `Reader.transferTo(Writer)`
 
-**Chủ đề:** `Reader.transferTo` — Java 10 trở lên.
+**Topic:** `Reader.transferTo` — Java 10 and above.
 
-`Reader.transferTo(Writer out)` đọc phần ký tự còn lại của nguồn và ghi chúng theo thứ tự vào một `Writer` được cung cấp. Một điểm quan trọng trong thiết kế luồng I/O là **gọi `transferTo` thành công không đồng nghĩa dữ liệu đã được `flush` tới đích ghi cuối cùng**. Quyết định có gọi `flush()`, khi nào gọi và có đóng writer hay không phải dựa trên **hợp đồng của Writer đích** và **quyền sở hữu tài nguyên**.
+`Reader.transferTo(Writer out)` reads the remaining characters of a source and writes them in order to a supplied `Writer`. An important point in I/O stream design is that **calling `transferTo` successfully does not mean data has been `flush`ed to the final write destination**. Deciding whether to call `flush()`, when to call it, and whether to close the writer must be based on the **destination Writer's contract** and **resource ownership**.
 
-`Reader.transferTo` được bổ sung trong Java 10 và vẫn là API hiện hành. Những ví dụ trong bài sử dụng Java 10 source level; không dùng phương pháp hoặc API đã lỗi thời. Nội dung cũng phân biệt rõ việc flush bộ đệm với việc bảo đảm ghi bền vững xuống đĩa hoặc được phía nhận mạng xác nhận.
+`Reader.transferTo` was added in Java 10 and remains a current API. The examples in this lesson use Java 10 source level; no deprecated methods or APIs are used. The content also clearly distinguishes flushing buffers from guaranteeing durable writes to disk or acknowledgment by a network peer.
 
-## 1. Hiểu đúng `transferTo` trước khi nghĩ đến `flush`
+## 1. Understand `transferTo` Properly Before Thinking About `flush`
 
-Chữ ký:
+Signature:
 
 ~~~java
 public long transferTo(Writer out) throws IOException
 ~~~
 
-Ý nghĩa theo Javadoc của `java.io.Reader`:
+Meaning per the `java.io.Reader` Javadoc:
 
-1. Đọc các ký tự còn lại từ vị trí hiện tại của `Reader`, ghi theo thứ tự vào `out` cho đến khi hết nguồn.
-2. Trả về số lượng **đơn vị `char`** đã truyền, kiểu `long`. Đây không phải số byte đã mã hóa thành UTF-8 hoặc kích thước file.
-3. Khi thành công, reader ở cuối luồng (*EOF*).
-4. **Không tự đóng** Reader hoặc Writer.
-5. Có thể bị chặn khi đọc/ghi. Nếu I/O lỗi, việc sao chép có thể đã hoàn thành một phần; không được giả định reader hoặc writer còn ở trạng thái nhất quán.
-6. Nếu tham số `out` là `null`, ném `NullPointerException`.
+1. Reads remaining characters from the current position of `Reader`, writing them in order to `out` until the source is exhausted.
+2. Returns the number of **`char` units** transferred, of type `long`. This is not UTF-8 encoded bytes or file size.
+3. On success, the reader is at end of stream (*EOF*).
+4. **Does not auto-close** the Reader or Writer.
+5. May block during reading/writing. If I/O fails, copying may have partially completed; do not assume the reader or writer remains in a consistent state.
+6. If the `out` parameter is `null`, throws `NullPointerException`.
 
-**Về `flush`:** hợp đồng `Reader.transferTo` **không hứa tự gọi `out.flush()`** hoặc bảo đảm mọi bộ đệm của writer đích đã được đẩy ra. Chương trình cần quyết định bước flush dựa trên writer và mục đích sử dụng. Một writer tự cài đặt có thể chuyển dữ liệu ngay trong `write`, trong khi một writer có buffer có thể giữ lại ký tự trước khi gửi đi.
+**Regarding `flush`:** the `Reader.transferTo` contract **does not promise to call `out.flush()` automatically** or ensure every buffer in the destination writer has been pushed out. The program needs to decide the flush step based on the writer and intended use. A custom writer might forward data directly inside `write`, whereas a buffered writer can retain characters before sending them out.
 
-Cú pháp thông dụng:
+Common syntax:
 
 ~~~java
 long copied = reader.transferTo(writer);
-writer.flush(); // chỉ khi yêu cầu đầu ra cần được đẩy đi ngay
+writer.flush(); // only when output must be pushed out immediately
 ~~~
 
-Đây là **đoạn mã minh họa nằm trong phương thức**; `reader`/`writer` đã được khởi tạo và đang mở. Gọi `flush()` trong tình huống cần thiết là **trách nhiệm của nơi điều phối Writer**, không phải tác dụng phụ nên mặc định trông chờ từ `transferTo`.
+This is an **illustrative code snippet inside a method**; `reader`/`writer` are already initialized and open. Calling `flush()` when necessary is the **responsibility of the code coordinating the Writer**, not a side effect to blindly expect from `transferTo`.
 
-## 2. Ba lớp trách nhiệm: chuyển ký tự, flush và close
+## 2. Three Layers of Responsibility: Transferring Characters, Flushing, and Closing
 
-| Thao tác | Ai chịu trách nhiệm? | Cam kết chính | Không được suy diễn |
+| Operation | Who is responsible? | Primary commitment | Must not infer |
 | --- | --- | --- | --- |
-| `reader.transferTo(writer)` | Reader điều phối việc đọc và ghi vào `Writer` | Chuyển các `char` theo thứ tự đến các lời gọi ghi của writer; trả số ký tự | Không hứa writer đã flush/close hoặc dữ liệu bền vững |
-| `writer.flush()` | Caller hoặc lớp sở hữu writer theo hợp đồng đầu ra | Đẩy dữ liệu nằm trong bộ đệm của writer và chuỗi writer/output stream bên dưới | Không cam kết bytes đã nằm trên thiết bị lưu trữ vật lý hoặc phía nhận đã xử lý |
-| `writer.close()` | **Bên sở hữu writer**, thường thông qua `try-with-resources` | Đóng writer, thông thường flush trước theo hợp đồng `Writer.close()` | Không nên đóng writer do một thành phần khác còn sở hữu và cần dùng tiếp |
+| `reader.transferTo(writer)` | Reader coordinates reading and writing to `Writer` | Transfers `char`s in order to the writer's write calls; returns character count | Does not promise writer was flushed/closed or data is durable |
+| `writer.flush()` | Caller or layer owning writer per output contract | Pushes data held in buffers of writer and underlying writer/output stream chain | Does not commit that bytes reached physical storage hardware or peer processed them |
+| `writer.close()` | **Owner of the writer**, usually via `try-with-resources` | Closes writer, normally flushing first per `Writer.close()` contract | Should not close a writer still owned and needed by another component |
 
-Java `Writer.flush()` có hợp đồng đưa dữ liệu còn lưu trong các buffer của chuỗi writer/output stream tới đích kế tiếp. Với đích file do hệ điều hành quản lý, Javadoc nói rõ flush **không đảm bảo bytes đã thực sự được ghi tới thiết bị đĩa vật lý**. Nếu ứng dụng cần độ bền dữ liệu sau mất điện, phải thiết kế biện pháp đồng bộ/commit phù hợp với loại đích ghi; chỉ `flush` là chưa đủ.
+Java's `Writer.flush()` has the contract of forwarding data stored in buffers of the writer/output stream chain to the next destination. For OS-managed file destinations, the Javadoc explicitly notes that flush **does not guarantee bytes have actually been written to the physical disk device**. If the application requires data durability across power loss, you must design synchronization/commit measures appropriate to the write destination; `flush` alone is not enough.
 
-Một kết luận thực tế:
+A practical conclusion:
 
-- **Chuyển dữ liệu xong và sắp đóng writer do mình sở hữu:** `try-with-resources` bảo đảm gọi `close`, và `close` flush theo hợp đồng. Không cần tự động gọi thêm `flush` ngay trước `close` chỉ để tránh mất buffer; có thể gọi nếu ứng dụng có checkpoint cụ thể trước đó.
-- **Writer dùng chung hoặc cần tiếp tục mở:** không tự ý `close`. Nếu đích cần nhìn thấy dữ liệu ngay sau lần sao chép, gọi `flush` ở ranh giới giao thức mà bên sở hữu đã quy định.
-- **Writer chỉ dùng trong bộ nhớ:** `StringWriter` ghi nội dung vào `StringBuffer` trong bộ nhớ; `flush` của nó không có ý nghĩa buộc gửi dữ liệu xuống hệ thống file hoặc mạng. Không phải loại writer nào cũng cần flush sau mọi lần ghi.
+- **Finished transferring and about to close a writer you own:** `try-with-resources` ensures `close` is called, and `close` flushes per contract. There is no need to automatically add an extra `flush` right before `close` just to avoid losing buffered data; you can call it if the application has a specific checkpoint beforehand.
+- **Shared writer or one that must stay open:** do not `close` unilaterally. If the destination must see data immediately after copying, call `flush` at the protocol boundary defined by the owner.
+- **In-memory-only writer:** `StringWriter` writes content into an in-memory `StringBuffer`; its `flush` has no meaning of pushing data to a filesystem or network. Not every writer type needs flushing after every write.
 
-Không nên viết quy tắc “luôn flush sau mọi `transferTo`” hoặc “không bao giờ flush vì transferTo đã hoàn tất”. Cả hai đều bỏ qua **hợp đồng của đích ghi**.
+Do not write a blanket rule to "always flush after every `transferTo`" or "never flush because transferTo finished." Both ignore the **write destination's contract**.
 
-## 3. Vì sao writer có bộ đệm cần được quan tâm?
+## 3. Why Do Buffered Writers Need Attention?
 
-`BufferedWriter` thu thập ký tự trong một buffer để hạn chế số lần ghi vào writer bên dưới. Với dữ liệu nhỏ hơn buffer và chưa gặp tình huống đẩy buffer khác, nội dung mới ghi có thể **chưa xuất hiện tại writer bên dưới**.
+`BufferedWriter` collects characters in a buffer to reduce writes to the underlying writer. With data smaller than the buffer and no other buffer-flush trigger yet, newly written content may **not yet appear at the underlying writer**.
 
-Sơ đồ dòng dữ liệu:
+Data flow diagram:
 
 ~~~text
 Reader
   |
-  | transferTo(writer) -> các lần writer.write(...)
+  | transferTo(writer) -> writer.write(...) calls
   v
-BufferedWriter [bộ đệm ký tự]
+BufferedWriter [character buffer]
   |
-  | flush() hoặc close() của bên sở hữu
+  | owner's flush() or close()
   v
-OutputStreamWriter [mã hóa ký tự thành bytes, có thể có buffer]
+OutputStreamWriter [encodes characters into bytes, may buffer]
   |
-  | flush() đẩy tiếp qua chuỗi
+  | flush() forwards further down the chain
   v
-OutputStream / file / socket / đích khác
+OutputStream / file / socket / other destination
 ~~~
 
-Đây là sơ đồ khái niệm, không phải khẳng định mỗi loại writer luôn dùng đúng số bộ đệm hoặc mỗi `write` đều dừng ở bộ đệm. Khi buffer đầy, hoặc `BufferedWriter` quyết định ghi một đoạn lớn trực tiếp, dữ liệu có thể được đưa xuống lớp dưới **trước khi gọi `flush()`**. Vì vậy **không dùng việc “đã thấy một ít bytes” để kết luận tất cả dữ liệu đã được đẩy đi**.
+This is a conceptual diagram, not a claim that every writer uses that exact number of buffers or that every `write` stops in a buffer. When the buffer fills, or `BufferedWriter` decides to pass a large slice straight through, data can reach lower layers **before `flush()` is called**. Therefore **do not use "already saw some bytes" to conclude all data has been pushed out**.
 
-Với wrapper như `BufferedWriter`, hãy flush chính writer **ngoài cùng** đang sở hữu chuỗi và để lời gọi truyền xuống các writer bên dưới. Sau khi đã bọc writer gốc, tránh ghi trực tiếp qua writer gốc song song nếu không có giao thức đồng bộ rõ ràng.
+With wrappers like `BufferedWriter`, flush the **outermost** writer owning the chain and let the call propagate down to underlying writers. Once an original writer is wrapped, avoid writing directly to the original writer in parallel without a clear synchronization protocol.
 
-## 4. Ví dụ độc lập 1 — Kiểm chứng `transferTo` không tự gọi `flush/close`
+## 4. Standalone Example 1 — Verifying `transferTo` Does Not Auto-Call `flush/close`
 
-Lưu chương trình sau vào **`TransferFlushDemo.java`**:
+Save the following program to **`TransferFlushDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -139,14 +139,14 @@ public class TransferFlushDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 TransferFlushDemo.java
 java TransferFlushDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 written=5
@@ -159,19 +159,19 @@ after-flush=1
 after-close=1
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `count=5` vì nguồn có 5 `char`.
-2. `flushes=0` xác nhận trường hợp **`StringReader.transferTo(TrackingWriter)` trong chương trình** không tự gọi `flush`.
-3. `closes=0` cho thấy writer vẫn mở; có thể `write("!")` tiếp.
-4. `reader.read()` trả `-1` vì đã ở EOF, không phải vì reader đã tự bị đóng. `try-with-resources` đóng reader sau khi thoát block.
-5. `after-flush=1` và `after-close=1` xảy ra vì **chính chương trình** gọi hai thao tác ấy.
+1. `count=5` because the source has 5 `char`s.
+2. `flushes=0` confirms that in the case of **`StringReader.transferTo(TrackingWriter)` in this program**, `flush` is not auto-called.
+3. `closes=0` shows the writer remains open; `write("!")` can continue.
+4. `reader.read()` returns `-1` because it is at EOF, not because the reader closed itself. `try-with-resources` closes the reader upon leaving the block.
+5. `after-flush=1` and `after-close=1` occur because **the program itself** calls those two operations.
 
-Đây là **kiểm thử minh họa hành vi**, không phải khuyến nghị luôn cần đếm `flush` trong ứng dụng. Quy tắc thiết kế cần dùng là **không dựa vào `transferTo` như một cam kết flush theo hợp đồng Reader**.
+This is a **behavior-demonstration test**, not a recommendation to always count `flush` calls in applications. The design rule to apply is **do not rely on `transferTo` as a flush guarantee under the Reader contract**.
 
-## 5. Ví dụ độc lập 2 — `BufferedWriter` giữ dữ liệu tới khi flush/close
+## 5. Standalone Example 2 — `BufferedWriter` Holds Data Until Flush/Close
 
-Một thử nghiệm có thể quan sát rõ sự khác biệt giữa “đã chuyển tới `BufferedWriter`” và “đã chuyển tới writer bên dưới”. Lưu **`BufferedDestinationDemo.java`**:
+An experiment makes the distinction between "transferred to `BufferedWriter`" and "transferred to the underlying writer" clearly observable. Save **`BufferedDestinationDemo.java`**:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -199,7 +199,7 @@ public class BufferedDestinationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 BufferedDestinationDemo.java
@@ -215,18 +215,18 @@ after-flush=alpha|beta
 after-close=alpha|beta!
 ~~~
 
-Phần giải thích chính:
+Key explanation points:
 
-- Chuỗi `"alpha\nbeta"` có **10 đơn vị `char`**, do đó `transferTo` trả 10.
-- Trong thử nghiệm này buffer có dung lượng 128 ký tự, dữ liệu ngắn và chưa đầy buffer, nên ngay sau `transferTo`, `underlying` chưa có ký tự nào.
-- `buffered.flush()` đẩy phần còn giữ trong `BufferedWriter` tới `StringWriter`; khi đó `underlying` chứa đúng chuỗi với ký tự xuống dòng.
-- Phần `"!"` được ghi thêm sau đó, rồi `buffered.close()` flush phần còn lại trước khi đóng. Kết quả sau close có thêm `!`.
+- The string `"alpha\nbeta"` has **10 `char` units**, hence `transferTo` returns 10.
+- In this experiment the buffer has a capacity of 128 characters; the data is short and does not fill the buffer, so immediately after `transferTo`, `underlying` has zero characters.
+- `buffered.flush()` pushes what remains in `BufferedWriter` into `StringWriter`; at that point `underlying` holds the exact string with the newline character.
+- `"!"` is written afterward, then `buffered.close()` flushes the remainder before closing. The result after close includes `!`.
 
-**Không tổng quát hóa `before-flush=0` thành quy tắc cho mọi buffer và mọi kích thước dữ liệu.** Đây là kết quả cố định của ví dụ có payload ngắn và buffer lớn. Nếu payload lớn, writer có thể tự đẩy các khối trước khi `flush` được gọi; việc **chưa flush vẫn không cam kết tất cả đã tới đích**.
+**Do not generalize `before-flush=0` into a rule for every buffer and every data size.** This is a fixed result of an example with a short payload and a large buffer. If the payload is large, the writer may flush chunks on its own before `flush` is called; **not having flushed still does not guarantee everything reached the destination**.
 
-## 6. Nếu đích là file: quyền sở hữu quyết định `flush` hay `close`
+## 6. If Destination Is a File: Ownership Decides `flush` vs. `close`
 
-Với một tác vụ sao chép file văn bản hoàn chỉnh, thành phần thực hiện thường **sở hữu cả Reader và Writer**. Cách rõ ràng là dùng `try-with-resources`:
+For a complete text file copy task, the executing component usually **owns both Reader and Writer**. The clean approach is `try-with-resources`:
 
 ~~~java
 import java.io.BufferedReader;
@@ -253,21 +253,21 @@ public class TextFileCopy {
 }
 ~~~
 
-Đây là **lớp minh họa có phương thức đầy đủ nhưng không có `main`**; cần gọi `copy` với các `Path` hợp lệ trong ứng dụng. Các API đều có trong Java 10.
+This is an **illustrative class with a complete method but no `main`**; call `copy` with valid `Path`s in an application. All APIs exist in Java 10.
 
-`return source.transferTo(target)` tính số ký tự, sau đó **try-with-resources vẫn đóng `target`** khi rời block. Đóng `Writer` theo hợp đồng sẽ flush bộ đệm trước khi giải phóng tài nguyên. Vì vậy không cần thêm `target.flush()` chỉ để hoàn thành bản sao **nếu đã đóng thành công ở cuối thao tác**.
+`return source.transferTo(target)` computes the character count, then **try-with-resources still closes `target`** upon exiting the block. Closing a `Writer` flushes its buffer per contract before releasing resources. Thus there is no need for an extra `target.flush()` just to finish the copy **when it closes successfully at the end of the operation**.
 
-Một số lưu ý:
+Several notes:
 
-- Chọn charset rõ ràng, ví dụ `StandardCharsets.UTF_8`; `transferTo` chuyển **ký tự**, còn reader/writer làm việc đọc/ghi bytes và mã hóa.
-- `StandardOpenOption.TRUNCATE_EXISTING` xóa nội dung cũ của file đích nếu file đã tồn tại và được mở theo tùy chọn ghi phù hợp; không dùng tùy chọn này nếu mục tiêu là nối nội dung.
-- Không mở cùng một file làm cả đầu vào và đầu ra với chế độ truncate rồi kỳ vọng sao chép an toàn: file nguồn có thể bị rỗng khi tạo writer. Trường hợp hai `Path` trỏ tới cùng file phải được kiểm soát riêng.
-- `close` hoặc `flush` thành công **không đồng nghĩa** dữ liệu được bảo đảm sống sót sau mất điện; nhu cầu bền vững cần cơ chế filesystem/transaction phù hợp.
-- Nếu I/O lỗi giữa chừng, đầu ra có thể chỉ chứa **một phần văn bản**. Một quy trình đòi hỏi tính nguyên tử có thể cần ghi tệp tạm, kiểm tra thành công và chuyển/replace tệp theo khả năng của filesystem.
+- Choose an explicit charset, such as `StandardCharsets.UTF_8`; `transferTo` transfers **characters**, while reader/writer handle reading/writing bytes and encoding.
+- `StandardOpenOption.TRUNCATE_EXISTING` erases old contents of the destination file if it already exists and is opened with appropriate write options; do not use this option if your goal is appending.
+- Do not open the same file as both input and output with truncate mode and expect a safe copy: the source file can be wiped when creating the writer. Cases where two `Path`s point to the same file must be guarded separately.
+- Successful `close` or `flush` **does not mean** data is guaranteed to survive power loss; durability needs appropriate filesystem/transaction mechanisms.
+- If I/O fails mid-way, output may contain only **part of the text**. A workflow requiring atomicity may need to write to a temp file, verify success, and move/replace the file as supported by the filesystem.
 
-### Writer do caller sở hữu: không được tự ý đóng
+### Caller-owned Writer: must not close unilaterally
 
-Nếu hàm chỉ mượn Writer do caller cung cấp, tách trách nhiệm:
+If a function only borrows a Writer supplied by the caller, separate responsibilities:
 
 ~~~java
 static long copyToSharedWriter(Reader source, Writer destination)
@@ -276,25 +276,25 @@ static long copyToSharedWriter(Reader source, Writer destination)
 }
 ~~~
 
-Đây là **phương thức minh họa**, cần import `Reader`, `Writer`, `IOException`. Hàm **không** close và cũng **không tự động flush** vì nó không sở hữu giao thức output.
+This is an **illustrative method**, requiring imports `Reader`, `Writer`, `IOException`. The function **does not** close and **does not auto-flush** because it does not own the output protocol.
 
-Caller quyết định:
+The caller decides:
 
 ~~~java
 long copied = copyToSharedWriter(source, sharedWriter);
-sharedWriter.flush(); // khi hợp đồng của caller yêu cầu công bố ngay dữ liệu
-// Không close sharedWriter ở đây nếu phần khác còn cần nó.
+sharedWriter.flush(); // when the caller's contract requires publishing data immediately
+// Do not close sharedWriter here if other parts still need it.
 ~~~
 
-Phần này là đoạn minh họa trong phương thức và giả sử hai biến đang mở. Nếu đích là Writer dùng chung với nhiều nguồn ghi, caller cần cả **đồng bộ hóa** và quy ước ranh giới bản ghi phù hợp, không chỉ gọi `flush`.
+This is an illustrative snippet inside a method and assumes both variables are open. If the destination is a Writer shared across multiple write sources, the caller also needs **synchronization** and proper record-boundary conventions, not just calling `flush`.
 
-## 7. `OutputStreamWriter`: flush ký tự qua lớp mã hóa bytes
+## 7. `OutputStreamWriter`: Flushing Characters Through the Byte-Encoding Layer
 
-`OutputStreamWriter` kết nối hai thế giới: dữ liệu ký tự của `Reader`/`Writer` và bytes của một `OutputStream`. Nó mã hóa theo charset như UTF-8; số `char` của `transferTo` không nhất thiết bằng số bytes cuối cùng.
+`OutputStreamWriter` bridges two worlds: character data of `Reader`/`Writer` and bytes of an `OutputStream`. It encodes per a charset such as UTF-8; the `char` count from `transferTo` does not necessarily equal the final byte count.
 
-### Ví dụ độc lập 3 — UTF-8 và flush qua chuỗi writer
+### Standalone Example 3 — UTF-8 and flushing through a writer chain
 
-Lưu **`CharsetFlushDemo.java`**:
+Save **`CharsetFlushDemo.java`**:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -327,14 +327,14 @@ public class CharsetFlushDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 CharsetFlushDemo.java
 java CharsetFlushDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 char-units=5
@@ -343,21 +343,21 @@ after-flush-bytes=7
 decoded-equal=true
 ~~~
 
-Trong literal `payload`, giữa `A` và `B` có một ký tự Unicode được biểu diễn bằng **cặp surrogate UTF-16**. Chuỗi có 5 `char`: `A` (1), cặp surrogate (2), `B` (1), xuống dòng (1). Khi mã hóa UTF-8 thành bytes, hai đơn vị surrogate tạo một code point dùng 4 bytes, nên toàn bộ payload có 7 bytes.
+In the `payload` literal, between `A` and `B` is a Unicode character represented by a **UTF-16 surrogate pair**. The string has 5 `char`s: `A` (1), surrogate pair (2), `B` (1), newline (1). When encoded as UTF-8 bytes, the two surrogate units form one code point taking 4 bytes, so the entire payload has 7 bytes.
 
-`before-flush-bytes=0` chỉ là kết quả của việc buffer chưa cần đẩy dữ liệu trong ví dụ này. Sau `target.flush()`, cả `BufferedWriter` và `OutputStreamWriter` trong chuỗi được yêu cầu đẩy phần dữ liệu chưa gửi xuống `ByteArrayOutputStream`. So sánh chuỗi giải mã xác nhận dữ liệu chính xác.
+`before-flush-bytes=0` is simply the result of buffers not needing to flush yet in this example. After `target.flush()`, both `BufferedWriter` and `OutputStreamWriter` in the chain are asked to push unsent data down to `ByteArrayOutputStream`. Comparing decoded strings confirms data accuracy.
 
-**Hai quy tắc độc lập:** `transferTo` trả số ký tự truyền, còn `flush` kiểm soát thời điểm đẩy dữ liệu qua chuỗi writer. Không dùng giá trị `long` trả về làm bằng chứng file hoặc socket đã ghi đủ bytes ở đích cuối.
+**Two independent rules:** `transferTo` returns transferred character count, whereas `flush` controls when data is pushed through the writer chain. Do not treat the returned `long` value as proof that a file or socket has written all bytes at the final destination.
 
-## 8. `PrintWriter(autoFlush=true)` không phải bảo hiểm cho `transferTo`
+## 8. `PrintWriter(autoFlush=true)` Is Not Insurance for `transferTo`
 
-`PrintWriter` có tùy chọn `autoFlush`, nhưng cần hiểu hợp đồng cụ thể của nó. Với `PrintWriter` bật auto-flush, các lời gọi **`println`, `printf` hoặc `format`** là những thao tác kích hoạt flush tự động theo quy tắc của lớp. Chỉ gọi `write(...)`, kể cả khi chuỗi chứa ký tự xuống dòng, **không đồng nghĩa tự flush**.
+`PrintWriter` has an `autoFlush` option, yet its specific contract must be understood. With `PrintWriter` having auto-flush enabled, calls to **`println`, `printf`, or `format`** are the operations that trigger automatic flushing per the class's rules. Merely calling `write(...)`, even when the string contains newline characters, **does not trigger auto-flush**.
 
-Vì `Reader.transferTo(Writer)` dùng thao tác ghi ký tự qua writer, **đừng mặc định `autoFlush=true` sẽ flush ngay sau transfer**.
+Because `Reader.transferTo(Writer)` uses character-write operations on the writer, **do not assume `autoFlush=true` will flush right after transferring**.
 
-### Ví dụ độc lập 4 — `PrintWriter` và auto-flush
+### Standalone Example 4 — `PrintWriter` and auto-flush
 
-Lưu **`PrintWriterFlushDemo.java`**:
+Save **`PrintWriterFlushDemo.java`**:
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -387,7 +387,7 @@ public class PrintWriterFlushDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 PrintWriterFlushDemo.java
@@ -404,44 +404,44 @@ result=note
 writer-error=false
 ~~~
 
-Trong ví dụ này `autoFlush=true` không làm dữ liệu xuất hiện ngay tại `ByteArrayOutputStream` sau `transferTo`. Chỉ sau `target.flush()` mới có 4 bytes. Ngoài ra **`PrintWriter.checkError()` có thể flush khi kiểm tra trạng thái lỗi**; không dùng nó để quan sát một “before-flush” mà vẫn mong bộ đệm không bị thay đổi.
+In this example `autoFlush=true` does not make data appear immediately in `ByteArrayOutputStream` after `transferTo`. Only after `target.flush()` are 4 bytes present. Additionally, **`PrintWriter.checkError()` can flush when checking error state**; do not use it to observe a "before-flush" state while expecting the buffer to remain untouched.
 
-**Một khác biệt quan trọng về báo lỗi:** nhiều phương thức của `PrintWriter` không ném `IOException` ra caller mà ghi nhận trạng thái lỗi bên trong; kiểm tra qua `checkError()` khi cần. Vì vậy với tác vụ copy đòi hỏi báo lỗi I/O chính xác và dừng ngay khi ghi thất bại, `BufferedWriter`/`OutputStreamWriter` thường dễ phối hợp với `throws IOException` hơn là dựa vào `PrintWriter`.
+**An important difference in error reporting:** many `PrintWriter` methods do not throw `IOException` to the caller, instead recording an internal error flag; check via `checkError()` when needed. Therefore, for copy tasks requiring precise I/O error reporting and immediate abort on write failure, `BufferedWriter`/`OutputStreamWriter` usually integrate better with `throws IOException` than relying on `PrintWriter`.
 
-## 9. Khi nào thật sự cần gọi `flush` sau `transferTo`?
+## 9. When Is Calling `flush` After `transferTo` Truly Necessary?
 
-| Loại đích | Có nên `flush` ngay sau lần chuyển? | Hợp đồng/ghi chú |
+| Destination type | Should `flush` right after transfer? | Contract/notes |
 | --- | --- | --- |
-| `StringWriter` chỉ dùng trong bộ nhớ | Thường **không cần** | Nội dung sẵn có trong bộ đệm nội bộ của `StringWriter`, không có file/socket chờ flush |
-| `BufferedWriter` phải cho lớp dưới đọc ngay sau copy, nhưng chưa đóng | **Có**, ở ranh giới cần quan sát | Flush writer ngoài cùng để đẩy dữ liệu còn nằm trong buffer |
-| Writer ghi file và **sắp được đóng** bằng `try-with-resources` | Không bắt buộc flush riêng chỉ để hoàn tất | `close` flush trước; xử lý ngoại lệ close đúng cách |
-| Writer ghi file vẫn phải mở cho nhiều phần ghi | **Theo chính sách output** | Flush tại checkpoint/ranh giới dữ liệu cần được nhìn thấy, không buộc flush từng đoạn nhỏ |
-| `OutputStreamWriter` sang output stream | Khi cần đẩy bytes đã mã hóa tới stream bên dưới | Charset và bộ đệm mã hóa ảnh hưởng thời điểm xuất bytes |
-| Socket/text protocol đòi gửi một thông điệp để phía nhận bắt đầu xử lý | Thường cần flush sau khi đã ghi **đầy đủ và đúng framing** | Flush không thay thế ký tự kết thúc, length prefix, quy tắc parse hoặc acknowledgment |
-| Log hoặc telemetry dùng writer có buffering | Theo SLA độ trễ và chính sách batching | Flush mỗi record có thể tăng overhead; flush theo batch nếu hợp đồng cho phép |
-| `PrintWriter(autoFlush=true)` nhận dữ liệu từ `transferTo` | **Không thể chỉ tin autoFlush** | Auto-flush của `PrintWriter` gắn với `println/printf/format`, không phải mọi `write` |
-| Output cần bảo đảm tồn tại sau mất điện | `flush` **chưa đủ** | Cần cơ chế durability/commit tương ứng với loại đích ghi |
+| In-memory-only `StringWriter` | Usually **not needed** | Content is already in `StringWriter`'s internal buffer; no file/socket waiting for flush |
+| `BufferedWriter` whose lower layer must read immediately after copy, still open | **Yes**, at the boundary needing observation | Flush outermost writer to push buffered data |
+| File writer **about to be closed** via `try-with-resources` | No separate flush required just to finish | `close` flushes first; handle close exceptions properly |
+| File writer remaining open for multiple write parts | **Per output policy** | Flush at checkpoints/data boundaries needing visibility, not forced for every tiny slice |
+| `OutputStreamWriter` to an output stream | When encoded bytes must be pushed to underlying stream | Charset and encoder buffers affect when bytes appear |
+| Socket/text protocol requiring a message sent so peer starts processing | Usually need flush after writing **complete and properly framed** message | Flush does not replace terminators, length prefixes, parse rules, or acknowledgments |
+| Logging or telemetry using a buffered writer | Per latency SLA and batching policy | Flushing every record increases overhead; batch flush if contract allows |
+| `PrintWriter(autoFlush=true)` receiving data from `transferTo` | **Cannot rely solely on autoFlush** | `PrintWriter` auto-flush applies to `println/printf/format`, not every `write` |
+| Output needing guaranteed survival across power loss | `flush` is **not enough** | Requires durability/commit mechanism suited to write destination |
 
-Lựa chọn đúng cần xét cả **tính kịp thời** lẫn **hiệu năng**. Flush sau mọi mẩu dữ liệu nhỏ có thể làm giảm lợi ích của buffering. Ngược lại, không flush trong một giao thức tương tác có thể khiến bên nhận chờ mãi dù bên gửi đã hoàn tất `transferTo`.
+The right choice balances **timeliness** and **performance**. Flushing after every tiny fragment can negate buffering benefits. Conversely, failing to flush in an interactive protocol can leave the recipient waiting forever even after the sender finished `transferTo`.
 
-### Tình huống tương tác mạng
+### Interactive network scenario
 
-Giả sử một protocol text quy định mỗi message kết thúc bằng newline. Khi Reader chứa phần nội dung **chưa có newline**, `transferTo` không tự thêm dấu kết thúc. Nếu chỉ gọi `flush` mà không viết newline, phía nhận vẫn có thể chưa xem message là hoàn chỉnh.
+Suppose a text protocol dictates each message ends with a newline. When the Reader holds content **without a newline**, `transferTo` does not add a terminator automatically. Calling `flush` alone without writing the newline may still leave the recipient considering the message incomplete.
 
-Một phương thức minh họa nằm trong ứng dụng:
+An illustrative method inside an application:
 
 ~~~java
 static void sendLine(Reader message, Writer networkWriter)
         throws IOException {
     message.transferTo(networkWriter);
-    networkWriter.write('\n'); // ranh giới dòng theo giao thức giả định
-    networkWriter.flush();     // đẩy phần buffered output
+    networkWriter.write('\n'); // line boundary per assumed protocol
+    networkWriter.flush();     // push buffered output
 }
 ~~~
 
-Mẫu này **chỉ phù hợp** khi protocol thực sự dùng newline làm dấu phân cách, nội dung message không cần escaping, và caller sở hữu trách nhiệm flush. Nếu protocol dùng length prefix hoặc quy tắc framing khác, phải tuân theo protocol ấy thay vì tự thêm newline. **`flush` không xác nhận remote đã nhận/xử lý**; nếu cần cam kết giao hàng, thiết kế ACK/transaction riêng.
+This pattern is **suitable only** when the protocol actually uses newline as delimiter, message content needs no escaping, and the caller owns flush responsibility. If the protocol uses a length prefix or other framing rule, follow that protocol instead of appending a newline. **`flush` does not confirm remote receipt/processing**; if delivery guarantees are needed, design separate ACK/transactions.
 
-### Trường hợp chỉ cần tạo một chuỗi
+### Case where you just need to build a string
 
 ~~~java
 StringWriter memory = new StringWriter();
@@ -449,21 +449,21 @@ source.transferTo(memory);
 String result = memory.toString();
 ~~~
 
-Đây là đoạn minh họa trong method với `source` là Reader đang mở. Không cần flush cho mục đích đọc chuỗi đã nằm trong `StringWriter`. Điều này cho thấy quy tắc flush phụ thuộc hoàn toàn **đích ghi**, không phụ thuộc vào sự hiện diện của `transferTo`.
+This is an illustrative snippet inside a method with an open Reader `source`. No flush is needed to read the string already sitting in `StringWriter`. This shows that flushing rules depend entirely on the **write destination**, not on the presence of `transferTo`.
 
-## 10. I/O lỗi giữa chừng: flush không phải cơ chế phục hồi
+## 10. Mid-Transfer I/O Failure: Flush Is Not a Recovery Mechanism
 
-`Reader.transferTo` có thể ném `IOException` khi đọc nguồn hoặc ghi đích. Lỗi có thể xảy ra **sau khi một phần ký tự đã được đọc và ghi**. Khi đó:
+`Reader.transferTo` can throw `IOException` when reading the source or writing to the destination. Errors can arise **after part of the characters have already been read and written**. In that case:
 
-- Giá trị `long` kết quả không được trả bình thường, vì phương thức kết thúc bằng exception.
-- Không được suy ra reader còn ở đúng vị trí trước lần sao chép, hoặc writer không có dữ liệu nào.
-- Javadoc khuyến nghị đóng cả hai stream sớm sau I/O failure. Nếu đang dùng `try-with-resources`, việc đóng được đảm bảo khi rời block.
-- Đừng coi `flush` là cách “sửa” bản ghi bị thiếu. Flush chỉ cố đẩy buffer còn lại, không khôi phục phần đã bị mất hoặc bảo đảm thứ tự nghiệp vụ.
-- Với tác vụ cần nguyên tử, xây dựng cơ chế ghi tạm/commit/rollback theo loại hệ thống đích.
+- The resulting `long` is not returned normally, because the method exits via exception.
+- You must not infer that the reader remains at its position prior to the copy, or that the writer contains no data.
+- The Javadoc recommends closing both streams promptly after an I/O failure. If using `try-with-resources`, closing is ensured when leaving the block.
+- Do not treat `flush` as a way to "fix" an incomplete write. Flush only tries to push remaining buffered data; it does not recover lost portions or guarantee business-level ordering.
+- For tasks requiring atomicity, build temporary-write/commit/rollback mechanisms tailored to the target system.
 
-### Ví dụ độc lập 5 — Writer lỗi sau khi nhận một phần dữ liệu
+### Standalone Example 5 — Writer fails after accepting partial data
 
-Lưu **`PartialFailureDemo.java`**:
+Save **`PartialFailureDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -510,7 +510,7 @@ public class PartialFailureDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 10 PartialFailureDemo.java
@@ -525,74 +525,74 @@ partial=abc
 closed-by-owner=true
 ~~~
 
-`FailingWriter` cố tình nhận ba ký tự rồi ném `IOException`. Đây là writer giả lập dành cho kiểm thử; nó không phải mẫu writer lưu file thực tế. Ví dụ cho thấy `transferTo` có thể thất bại **sau một phần ghi**. `try-with-resources` vẫn đóng writer vì ứng dụng sở hữu nó. Không dựa vào số ký tự đã đọc thực tế từ source sau lỗi: chi tiết này phụ thuộc Reader và cách buffering.
+`FailingWriter` intentionally accepts three characters and then throws `IOException`. This is a mock writer for testing; it is not a real file-saving writer pattern. The example shows `transferTo` can fail **after a partial write**. `try-with-resources` still closes the writer because the application owns it. Do not rely on how many characters were actually read from `source` after failure: that detail depends on the Reader and buffering.
 
-## 11. Những lỗi thường gặp khi áp dụng
+## 11. Common Mistakes in Practice
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | How to fix |
 | --- | --- | --- |
-| Nghĩ `transferTo` đã flush writer vì trả về `long` | Đích ghi có buffer có thể chưa thấy toàn bộ dữ liệu | Xác định hợp đồng đích, gọi `flush` khi cần nhìn thấy kết quả trước close |
-| Luôn `flush` sau từng `write` rất nhỏ | Giảm lợi ích của buffer, tăng số lần I/O | Flush ở ranh giới transaction/message/checkpoint phù hợp |
-| Dùng `close` thay `flush` trên writer dùng chung | Phần khác không thể tiếp tục ghi | Không đóng tài nguyên mình không sở hữu |
-| Sở hữu writer nhưng quên close | Có thể còn buffer chưa gửi và rò tài nguyên | `try-with-resources` |
-| Tưởng `BufferedWriter` luôn giữ dữ liệu cho đến flush | Khi buffer đầy, dữ liệu có thể được đẩy xuống trước đó | Không dựa vào trạng thái buffer bên dưới làm hợp đồng |
-| Dùng `StringWriter` rồi lo bắt buộc flush mới đọc được string | Gây nhầm ý nghĩa của flush | Đọc `toString()` trực tiếp |
-| Dùng `PrintWriter(autoFlush=true)` và nghĩ `transferTo` sẽ tự flush | `write` không kích hoạt autoFlush theo quy tắc `PrintWriter` | Gọi `flush` rõ ràng, cân nhắc `checkError` và hợp đồng báo lỗi |
-| Tưởng `flush` đảm bảo file được fsync xuống đĩa | Có thể chỉ đẩy dữ liệu sang hệ điều hành | Dùng cơ chế durability riêng nếu cần |
-| Tưởng `flush` đảm bảo remote đã nhận message | Không xác nhận application bên kia đã đọc/xử lý | Thiết kế framing và ACK nếu protocol yêu cầu |
-| Dùng số `transferTo` trả về như số bytes | Sai với encoding đa byte/Unicode surrogate | Phân biệt `char` (UTF-16 code unit) và byte sau encoding |
-| Bắt `IOException` rồi tiếp tục dùng cùng writer mà không đánh giá state | Có thể để lại output một phần và dữ liệu sai | Đóng, báo lỗi, cân nhắc ghi lại từ nguồn có thể reset |
-| Đóng Writer gốc trước khi đóng wrapper ngoài cùng | Dễ làm sai thứ tự flush/close | Quản lý chuỗi tài nguyên một cách nhất quán; thường sở hữu wrapper ngoài cùng |
+| Thinking `transferTo` flushed the writer because it returned `long` | Buffered write destination may not see all data yet | Identify destination contract; call `flush` when visibility before close is needed |
+| Always calling `flush` after every tiny `write` | Loses buffering benefits, increases I/O calls | Flush at appropriate transaction/message/checkpoint boundaries |
+| Using `close` instead of `flush` on a shared writer | Other parts cannot keep writing | Never close resources you do not own |
+| Owning a writer but forgetting to close | Buffered data may remain unsent and resources leak | Use `try-with-resources` |
+| Assuming `BufferedWriter` always holds data until flush | When buffer fills, data may be pushed out earlier | Do not rely on internal buffer state as a contract |
+| Using `StringWriter` and worrying flush is required to read the string | Confuses the meaning of flush | Read `toString()` directly |
+| Using `PrintWriter(autoFlush=true)` thinking `transferTo` will auto-flush | `write` does not trigger autoFlush under `PrintWriter` rules | Call `flush` explicitly; consider `checkError` and error-reporting contract |
+| Thinking `flush` ensures file is fsynced to disk | May only push data to the OS | Use dedicated durability mechanisms if required |
+| Thinking `flush` guarantees the remote peer received the message | Does not confirm the remote application read/processed it | Design framing and ACK if the protocol requires them |
+| Treating `transferTo`'s return count as bytes | Wrong with multi-byte encodings/Unicode surrogates | Distinguish `char` (UTF-16 code unit) from encoded bytes |
+| Catching `IOException` and continuing to use the same writer without checking state | May leave partial output and corrupted data | Close, report error, consider rewriting from a resettable source |
+| Closing underlying Writer before closing outermost wrapper | Easily breaks flush/close order | Manage resource chain consistently; normally own the outermost wrapper |
 
-## 12. Checklist review khi có `reader.transferTo(writer)`
+## 12. Review Checklist When Using `reader.transferTo(writer)`
 
-1. **Reader và Writer thuộc về ai?** Thành phần nào có quyền `close`? Không đóng shared writer một cách tùy tiện.
-2. **Writer đích có buffering không?** Có `BufferedWriter`, `OutputStreamWriter` hoặc `PrintWriter` trong chuỗi không?
-3. **Tại thời điểm nào caller cần quan sát output?** Ngay sau `transferTo`, sau cả batch, khi close, hay sau một ACK?
-4. **Có phải một protocol message không?** Đã ghi đủ newline/length prefix/terminator chưa? `flush` không tự tạo framing.
-5. **Đích là file, socket hay memory?** `StringWriter` khác `BufferedWriter`, file khác một kết nối cần phản hồi.
-6. **Có cần bảo đảm durability không?** Nếu cần, `flush` đơn thuần không giải quyết được; dùng cơ chế của hệ thống lưu trữ.
-7. **Có quan tâm throughput không?** Flush quá thường xuyên có thể không phù hợp với batching.
-8. **Encoding đã chỉ định đúng chưa?** Với byte stream, chủ động chọn charset phù hợp; `transferTo` chỉ làm việc với `char`.
-9. **Nếu I/O thất bại giữa chừng thì sao?** Đã có đường xử lý partial output và đóng tài nguyên?
-10. **Test dựa trên hợp đồng hay hiện tượng tình cờ?** Không giả định `BufferedWriter` luôn rỗng/đầy theo kích thước cố định hay chỉ vì dữ liệu đã có ở output stream là flush không cần thiết.
+1. **Who owns Reader and Writer?** Which component has authority to `close`? Do not close a shared writer arbitrarily.
+2. **Does the destination Writer buffer?** Is there a `BufferedWriter`, `OutputStreamWriter`, or `PrintWriter` in the chain?
+3. **When does the caller need to observe output?** Immediately after `transferTo`, after a batch, at close, or after an ACK?
+4. **Is this a protocol message?** Have newline/length prefix/terminator been written? `flush` does not create framing.
+5. **Is the destination a file, socket, or memory?** `StringWriter` differs from `BufferedWriter`, and files differ from connections expecting responses.
+6. **Is durability guaranteed required?** If so, `flush` alone does not solve it; use storage-system mechanisms.
+7. **Does throughput matter?** Flushing too frequently may hurt batching.
+8. **Is encoding specified properly?** With byte streams, explicitly select the right charset; `transferTo` only works on `char`s.
+9. **What if I/O fails mid-way?** Are partial output handling and resource closing in place?
+10. **Are tests based on contract or coincidence?** Do not assume `BufferedWriter` is always empty/full for a fixed size or that flush is unnecessary just because some data appeared on an output stream.
 
-Một unit test đáng tin nên kiểm tra **điểm quan sát phù hợp với đích**: với writer buffer, xem trạng thái trước/sau `flush` trong tình huống kiểm soát; với protocol, test một message hoàn chỉnh và phản hồi; với file cần độ bền, test cơ chế commit chứ không chỉ `flush`.
+A reliable unit test should check the **observation point suited to the destination**: with a buffered writer, verify state before/after `flush` under controlled conditions; with a protocol, test a complete message and response; with durable files, test the commit mechanism rather than just `flush`.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Sau `long n = reader.transferTo(writer);`, có thể khẳng định writer đã được flush chưa?
-2. `transferTo` có tự đóng source hoặc destination không?
-3. Trong ví dụ `BufferedDestinationDemo`, vì sao `underlying` rỗng trước khi flush, dù `copied=10`?
-4. Với `StringWriter`, có bắt buộc `flush` trước `toString()` để thấy dữ liệu vừa ghi không?
-5. Nếu writer thuộc quyền caller và vẫn cần ghi tiếp, nên dùng `close` hay `flush` khi muốn đẩy buffer đi?
-6. Vì sao writer file được đóng bằng `try-with-resources` thường không cần `flush` riêng ngay trước close?
-7. `transferTo` trả số bytes hay số đơn vị `char`? Ví dụ một ký tự ngoài BMP có thể ảnh hưởng con số thế nào?
-8. `PrintWriter(autoFlush=true)` có tự flush sau mọi `write` từ `transferTo` không?
-9. Vì sao gọi `flush` không thay thế ký tự kết thúc message của một protocol text?
-10. Nếu Writer ném `IOException` sau khi ghi một phần, có được coi output còn nguyên vẹn và tiếp tục dùng Reader ở vị trí cũ không?
+1. After `long n = reader.transferTo(writer);`, can you assert the writer has been flushed?
+2. Does `transferTo` automatically close the source or destination?
+3. In the `BufferedDestinationDemo` example, why is `underlying` empty before flush even though `copied=10`?
+4. With `StringWriter`, is `flush` required before `toString()` to see newly written data?
+5. If the writer belongs to the caller and still needs further writes, should you use `close` or `flush` to push the buffer out?
+6. Why does a file writer closed via `try-with-resources` typically not need a separate `flush` right before close?
+7. Does `transferTo` return bytes or `char` units? How might a non-BMP character affect that number?
+8. Does `PrintWriter(autoFlush=true)` automatically flush after every `write` from `transferTo`?
+9. Why does calling `flush` not replace a text protocol's message terminator?
+10. If a Writer throws `IOException` after a partial write, can you treat output as intact and keep using the Reader from its prior position?
 
-**Đáp án:**
+**Answers:**
 
-1. Không. Hợp đồng `Reader.transferTo` không bảo đảm writer đã flush; xét yêu cầu đích và gọi `flush` đúng nơi.
-2. Không đóng cả hai.
-3. Payload nhỏ hơn buffer 128 ký tự trong thử nghiệm; dữ liệu còn giữ trong buffer `BufferedWriter` cho tới khi flush.
-4. Không; `StringWriter` có sẵn nội dung trong bộ nhớ.
-5. Flush theo hợp đồng giao thức; không close tài nguyên của người khác.
-6. `Writer.close()` flush trước khi đóng; tài nguyên được sở hữu và đóng thành công là điểm kết thúc hợp lệ.
-7. Số `char` (đơn vị UTF-16), không phải số bytes; ký tự ngoài BMP có thể chiếm hai `char`.
-8. Không; auto-flush của `PrintWriter` được quy định cho `println`, `printf` và `format`, không phải mọi `write`.
-9. Flush đẩy buffer, không định nghĩa ranh giới hoặc cú pháp message; bên nhận vẫn cần dữ liệu theo protocol.
-10. Không; lỗi có thể xảy ra sau khi ghi một phần, trạng thái hai luồng có thể không nhất quán. Nên đóng và xử lý lỗi/khôi phục riêng.
+1. No. The `Reader.transferTo` contract does not guarantee the writer was flushed; examine destination requirements and call `flush` where appropriate.
+2. Closes neither.
+3. The payload was smaller than the 128-character buffer in the experiment; data stayed inside `BufferedWriter`'s buffer until flush.
+4. No; `StringWriter` already holds content in memory.
+5. Flush per protocol contract; never close someone else's resource.
+6. `Writer.close()` flushes before closing; an owned resource closed successfully is a valid completion point.
+7. `char` count (UTF-16 units), not byte count; a non-BMP character can take two `char`s.
+8. No; `PrintWriter` auto-flush is specified for `println`, `printf`, and `format`, not every `write`.
+9. Flush pushes buffers; it does not define message boundaries or syntax; the recipient still expects protocol-compliant data.
+10. No; errors can happen after partial writes, leaving both streams in an inconsistent state. Close and handle errors/recovery separately.
 
-## 14. Tham khảo tài liệu Java chính thức đang áp dụng
+## 14. Applicable Official Java Documentation References
 
 - **Oracle Javadoc — `Reader.transferTo(Writer)` (Java 10):** https://docs.oracle.com/javase/10/docs/api/java/io/Reader.html#transferTo(java.io.Writer)
-- **Oracle Javadoc — `Reader` (Java SE 25), hợp đồng chuyển, EOF và close:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html
-- **Oracle Javadoc — `Writer.flush()` và `Writer.close()`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Writer.html
+- **Oracle Javadoc — `Reader` (Java SE 25), transfer contract, EOF, and close:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html
+- **Oracle Javadoc — `Writer.flush()` and `Writer.close()`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Writer.html
 - **Oracle Javadoc — `BufferedWriter`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedWriter.html
 - **Oracle Javadoc — `OutputStreamWriter`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStreamWriter.html
-- **Oracle Javadoc — `PrintWriter` và quy tắc auto-flush:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintWriter.html
+- **Oracle Javadoc — `PrintWriter` and auto-flush rules:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/PrintWriter.html
 - **Oracle Javadoc — `Files.newBufferedWriter`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html
 
-**Ghi nhớ:** `Reader.transferTo(Writer)` chỉ chịu trách nhiệm **chuyển ký tự vào Writer** và trả số ký tự đã chuyển; nó **không hứa Writer đã `flush` hoặc được đóng**. Nếu Writer cần công bố dữ liệu ngay, bên sở hữu điều phối gọi `flush` theo **hợp đồng đầu ra**. Nếu đã sở hữu writer và đóng nó đúng bằng `try-with-resources`, `close` sẽ flush trước. `flush` không phải `fsync` và cũng không phải thông báo bên nhận đã xử lý thành công.
+**Takeaway:** `Reader.transferTo(Writer)` is responsible only for **transferring characters to the Writer** and returning the transferred character count; it **does not promise the Writer has been `flush`ed or closed**. If the Writer must publish data immediately, the coordinating owner calls `flush` per the **output contract**. If you own the writer and close it properly with `try-with-resources`, `close` flushes first. `flush` is not `fsync` and does not mean the recipient successfully processed the data.

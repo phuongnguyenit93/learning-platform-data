@@ -1,39 +1,39 @@
-# Thời điểm xử lý Unicode escape trong mã nguồn Java: tác động tới text block
+# When Java Processes Unicode Escapes in Source Code: Impact on Text Blocks
 
-## 1. Ý chính: Unicode escape được xử lý rất sớm
+## 1. Main Idea: Unicode Escapes Are Processed Very Early
 
-Trong Java, **Unicode escape của mã nguồn** như `\u0041`, `\u0020` hay `\u000a` không chờ đến khi chương trình chạy và cũng **không chờ** giai đoạn xử lý escape của một text block. Trình biên dịch nhận diện và chuyển đổi Unicode escape hợp lệ **trước khi xác định token** (từ khóa, dấu phân định, chú thích, chuỗi thông thường và text block).
+In Java, **source-code Unicode escapes** such as `\u0041`, `\u0020`, or `\u000a` do not wait until runtime, and they **do not wait** for a text block's escape-processing stage. The compiler recognizes and translates eligible Unicode escapes **before tokenizing** (keywords, delimiters, comments, regular strings, and text blocks).
 
-Với text block (chính thức từ **Java 15**, vẫn sử dụng trong Java 17+), thứ tự cần nhớ là:
+For text blocks (standard since **Java 15**, still used in Java 17+), the order to remember is:
 
 ~~~text
-Ký tự của tệp .java (sau khi giải mã bằng encoding của tệp)
+Characters of the .java file (after decoding using the file's encoding)
     │
     ▼
-1. Dịch Unicode escape đủ điều kiện: \uXXXX → ký tự Unicode
+1. Translate eligible Unicode escapes: \uXXXX → Unicode character
     │
     ▼
-2. Nhận diện dấu xuống dòng và các token của Java;
-   tại đây mới nhận diện dấu mở/đóng """ của text block
+2. Recognize line terminators and Java tokens;
+   only here are the opening/closing """ of a text block recognized
     │
     ▼
-3. Xử lý nội dung text block:
-   a. Chuẩn hóa CRLF/CR thành LF
-   b. Loại thụt lề phụ trợ và khoảng trắng cuối dòng
-   c. Diễn giải escape như \n, \t, \r, \s, \\ và nối dòng bằng \
+3. Process text block content:
+   a. Normalize CRLF/CR to LF
+   b. Strip incidental indentation and trailing whitespace
+   c. Interpret escapes such as \n, \t, \r, \s, \\, and line continuation with \
     │
     ▼
-Giá trị java.lang.String cuối cùng
+Final java.lang.String value
 ~~~
 
-Phân biệt hai loại:
+Distinguish the two kinds:
 
-- **Unicode escape của mã nguồn:** bắt đầu bằng dấu gạch chéo ngược đủ điều kiện, theo sau bởi một hoặc nhiều chữ `u` và **bốn chữ số hexadecimal**; ví dụ `\u0041` biểu diễn ký tự `A`. Nó được dịch **trước cả quá trình phân tích cú pháp**.
-- **Escape sequence của text block:** chẳng hạn `\n`, `\t`, `\s`, `\\` và dấu `\` nối dòng. Nó được diễn giải **sau khi** trình biên dịch đã chuẩn hóa xuống dòng và loại thụt lề của text block.
+- **Source-code Unicode escape:** starts with an eligible backslash, followed by one or more `u` letters and **four hexadecimal digits**; for example, `\u0041` represents `A`. It is translated **before syntactic parsing**.
+- **Text block escape sequence:** such as `\n`, `\t`, `\s`, `\\`, and trailing `\` for line continuation. It is interpreted **after** the compiler normalizes line endings and strips text block indentation.
 
-Điểm mấu chốt: `\u0020` và `\s` đều có thể tạo dấu cách, nhưng thời điểm tạo ra dấu cách khác nhau, nên **kết quả có thể khác nhau**.
+Key point: `\u0020` and `\s` can both produce a space, yet because they produce that space at different times, **the results can differ**.
 
-## 2. Ví dụ đơn giản: `\u0041` trở thành chữ A trước khi nhận diện text block
+## 2. Simple Example: `\u0041` Becomes `A` Before Text Block Recognition
 
 ~~~java
 String converted = """
@@ -41,19 +41,19 @@ String converted = """
         """;
 ~~~
 
-Dù mã nguồn hiển thị chuỗi sáu ký tự `\u0041`, bộ dịch Unicode của trình biên dịch đã thay nó bằng `A` trước khi nhận diện nội dung text block. Text block sau đó loại phần thụt lề phụ trợ, nên:
+Even though the source code shows the six-character sequence `\u0041`, the compiler's Unicode translator already replaced it with `A` before recognizing the text block content. The text block then strips incidental indentation, so:
 
 ~~~java
 converted.equals("A\n")  // true
 ~~~
 
-Dấu xuống dòng sau `A` được giữ vì dấu đóng `"""` nằm trên dòng riêng. Đây là phép biến đổi lúc **biên dịch**, không phải phương thức runtime như `String.replace(...)`.
+The newline after `A` is kept because the closing `"""` is on its own line. This is a **compile-time** transformation, not a runtime method like `String.replace(...)`.
 
-Thực tế, viết trực tiếp chữ `A` trong text block thường dễ đọc hơn. Unicode escape chủ yếu có giá trị khi cần biểu diễn một ký tự nguồn đặc biệt hoặc phân tích quy tắc từ vựng của Java.
+In practice, writing `A` directly inside a text block is much easier to read. Unicode escapes are mainly valuable when representing special source characters or analyzing Java's lexical rules.
 
-## 3. Vì sao `\u0020` có thể mất dấu cách nhưng `\s` thì giữ lại?
+## 3. Why Can `\u0020` Lose Its Space While `\s` Keeps It?
 
-Xét hai text block:
+Consider two text blocks:
 
 ~~~java
 String unicodeSpace = """
@@ -67,32 +67,32 @@ String escapedSpace = """
         """;
 ~~~
 
-### Trường hợp 1: `\u0020`
+### Case 1: `\u0020`
 
-1. **Dịch Unicode escape sớm:** `\u0020` trở thành một dấu cách thật, đứng ngay sau `A` và trước ký tự kết thúc dòng.
-2. **Chuẩn hóa dòng, loại khoảng trắng:** khi text block bỏ khoảng trắng cuối dòng, dấu cách sau `A` **bị loại**.
-3. **Diễn giải escape muộn:** không còn `\u0020` hay một escape cần dịch ở vị trí đó.
+1. **Early Unicode escape translation:** `\u0020` becomes an actual space right after `A` and before the line terminator.
+2. **Line normalization and whitespace stripping:** when the text block strips trailing whitespace, the space after `A` **is removed**.
+3. **Late escape translation:** there is no `\u0020` or remaining escape to translate at that position.
 
-Kết quả: `unicodeSpace.equals("A\nB\n")` là `true`.
+Result: `unicodeSpace.equals("A\nB\n")` is `true`.
 
-### Trường hợp 2: `\s`
+### Case 2: `\s`
 
-1. **Dịch Unicode escape sớm:** `\s` không phải Unicode escape (`s` không phải chữ `u`), nên còn nguyên hai ký tự `\` và `s`.
-2. **Loại khoảng trắng:** `\s` chưa phải dấu cách thực, nên không bị xóa với tư cách khoảng trắng cuối dòng.
-3. **Diễn giải escape muộn:** `\s` biến thành **một dấu cách thật** sau `A`.
+1. **Early Unicode escape translation:** `\s` is not a Unicode escape (`s` is not `u`), so the two characters `\` and `s` remain intact.
+2. **Whitespace stripping:** `\s` is not yet an actual space, so it is not removed as trailing whitespace.
+3. **Late escape translation:** `\s` turns into **one actual space** after `A`.
 
-Kết quả: `escapedSpace.equals("A \nB\n")` là `true`.
+Result: `escapedSpace.equals("A \nB\n")` is `true`.
 
-| Viết trong dòng nội dung trước dấu xuống dòng | Thời điểm tạo dấu cách | Dấu cách cuối dòng còn không? |
+| Written on content line before line break | When space is created | Does the trailing space remain? |
 | --- | --- | --- |
-| `A\u0020` | Trước bước loại khoảng trắng | **Không** |
-| `A\s` | Sau bước loại khoảng trắng | **Có: một dấu cách** |
+| `A\u0020` | Before whitespace stripping | **No** |
+| `A\s` | After whitespace stripping | **Yes: one space** |
 
-**Ứng dụng:** khi cố ý giữ dấu cách cuối dòng của text block, dùng `\s` (hoặc escape octal `\040`) thay vì `\u0020`. Đây là quy tắc vẫn áp dụng trong Java hiện đại.
+**Practical takeaway:** when intentionally preserving trailing spaces in a text block, use `\s` (or octal escape `\040`) instead of `\u0020`. This rule continues to apply in modern Java.
 
-## 4. `\u000a` được chuyển thành xuống dòng trước khi tách token
+## 4. `\u000a` Is Converted into a Line Break Before Tokenizing
 
-`\u000a` là Unicode escape của **LF**. Nó không hoạt động giống escape `\n` được diễn giải trong giai đoạn cuối của text block.
+`\u000a` is the Unicode escape for **LF**. It does not behave like the `\n` escape interpreted in the final phase of a text block.
 
 ~~~java
 String unicodeLF = """
@@ -101,21 +101,21 @@ String unicodeLF = """
         """;
 ~~~
 
-Trước khi text block được nhận diện, `\u000a` đã trở thành ký tự xuống dòng thực sự. Trong mã nguồn còn có một ký tự xuống dòng ngay sau chuỗi `\u000a`, nên ở đây có **hai dấu xuống dòng liên tiếp** giữa `X` và `Y`.
+Before the text block is recognized, `\u000a` has already become an actual newline character. In the source file there is also a line break immediately after `\u000a`, so here there are **two consecutive newlines** between `X` and `Y`.
 
-Kết quả:
+Result:
 
 ~~~java
 unicodeLF.equals("X\n\nY\n")  // true
 ~~~
 
-Nếu chỉ muốn một LF trong **giá trị** của chuỗi, thường nên dùng xuống dòng trực tiếp trong text block hoặc escape `\n` khi cần diễn đạt rõ ràng, tránh dùng `\u000a` để thêm ngắt dòng ở cấp mã nguồn.
+If you only want one LF in the **string value**, use a direct line break in the text block or `\n` when explicitness is needed; avoid using `\u000a` to inject source-level line breaks.
 
-Unicode escape cho dấu xuống dòng còn ảnh hưởng **ngoài text block**: vì được dịch trước khi phân tích chú thích, một `\u000a` trong dòng `//` có thể kết thúc chú thích sớm hơn dự kiến và khiến phần sau được phân tích như mã Java. Không dùng Unicode escape để che giấu cấu trúc dòng hoặc dấu phân định.
+A Unicode escape for a line break also affects code **outside text blocks**: because it is translated before comments are parsed, a `\u000a` inside a `//` comment can end the comment earlier than expected and cause what follows to be parsed as Java code. Do not use Unicode escapes to obscure line structure or delimiters.
 
-## 5. Unicode escape có thể tạo dấu nháy hoặc dấu gạch chéo ngược
+## 5. Unicode Escapes Can Produce Quotes or Backslashes
 
-### 5.1. `\u0022` tạo dấu nháy kép trước khi Java nhận diện cú pháp
+### 5.1. `\u0022` Creates a Double Quote Before Java Parses Syntax
 
 ~~~java
 String quote = """
@@ -123,11 +123,11 @@ String quote = """
         """;
 ~~~
 
-`\u0022` được dịch thành dấu `"`; kết quả chuỗi là `"a\"b\n"` (tức ba ký tự `a`, `"`, `b` rồi LF). Một dấu nháy kép đơn lẻ được phép nằm trong text block. Tuy nhiên, nếu Unicode escape tạo ra nhiều dấu nháy liên tiếp, **chúng có thể ảnh hưởng đến việc nhận diện dấu đóng `"""`**.
+`\u0022` is translated into `"`; the resulting string is `"a\"b\n"` (the three characters `a`, `"`, `b`, then LF). A single double quote is allowed inside a text block. However, if Unicode escapes produce multiple consecutive quotes, **they can affect recognition of the closing `"""` delimiter**.
 
-Vì vậy, đừng nghĩ một chuỗi `\u0022` chắc chắn sẽ được giữ nguyên như sáu ký tự dữ liệu bên trong text block. Khi chỉ cần dấu nháy trong nội dung, viết `"` trực tiếp thường rõ ràng hơn.
+Therefore, do not assume a `\u0022` sequence will stay intact as six data characters inside a text block. When you simply need a quote in content, writing `"` directly is much clearer.
 
-### 5.2. `\u005c` tạo dấu gạch chéo ngược trước giai đoạn escape của text block
+### 5.2. `\u005c` Creates a Backslash Before the Text Block Escape Stage
 
 ~~~java
 String generatedEscape = """
@@ -135,17 +135,17 @@ String generatedEscape = """
         """;
 ~~~
 
-`\u005c` là ký tự `\`. Sau bước dịch Unicode, phần cuối dòng về mặt từ vựng là `A\s`. Tới giai đoạn xử lý escape của text block, `\s` lại trở thành một dấu cách. Kết quả:
+`\u005c` is the `\` character. After Unicode translation, the end of the line lexically becomes `A\s`. During the text block's escape-processing stage, `\s` in turn becomes a space. Result:
 
 ~~~java
 generatedEscape.equals("A \n")  // true
 ~~~
 
-Ví dụ này cho thấy **một Unicode escape dịch sớm có thể tạo ra dấu gạch chéo ngược rồi tham gia xử lý escape muộn hơn**. Trong mã thực tế, viết `A\s` trực tiếp dễ đọc và ít gây ngạc nhiên hơn `A\u005cs`.
+This example demonstrates that **an early-translated Unicode escape can produce a backslash that later participates in escape processing**. In real code, writing `A\s` directly is far more readable and less surprising than `A\u005cs`.
 
-## 6. Muốn hiển thị nguyên văn `\u0041` thì làm sao?
+## 6. How Do You Display Literal `\u0041`?
 
-Có trường hợp muốn dữ liệu cuối cùng chứa đúng sáu ký tự `\`, `u`, `0`, `0`, `4`, `1`, ví dụ hiển thị mẫu Unicode escape cho người học. Khi đó có thể viết hai dấu gạch chéo ngược trong nội dung Java:
+Sometimes you want the final data to contain the exact six characters `\`, `u`, `0`, `0`, `4`, `1`—for example, when showing a Unicode escape example to learners. In that case, write two backslashes in the Java content:
 
 ~~~java
 String literalUnicodeSequence = """
@@ -153,21 +153,21 @@ String literalUnicodeSequence = """
         """;
 ~~~
 
-Java có **quy tắc đủ điều kiện cho dấu gạch chéo ngược** khi dịch Unicode escape. Trong trường hợp này, cặp dấu `\\` trong mã nguồn không biến phần `u0041` thành chữ `A` ở giai đoạn dịch Unicode. Đến giai đoạn escape của text block, `\\` được diễn giải thành **một dấu `\`** thật.
+Java has an **eligibility rule for backslashes** when translating Unicode escapes. Here, the pair `\\` in source prevents `u0041` from turning into `A` during the Unicode translation step. At the text block escape stage, `\\` is interpreted as **one literal `\`**.
 
-Giá trị kết quả là chuỗi ký tự `\u0041`, **không phải chữ `A`**. Vì ví dụ đặt dấu đóng trên dòng riêng, còn có một `\n` sau sáu ký tự đó:
+The resulting value is the character sequence `\u0041`, **not the letter `A`**. Because the example places the closing delimiter on its own line, there is also a `\n` after those six characters:
 
 ~~~java
 literalUnicodeSequence.equals("\\u0041\n")  // true
 ~~~
 
-Lưu ý về hiển thị: trong chuỗi Java thông thường `"\\u0041\n"`, `\\` biểu diễn một dấu `\` và `\n` biểu diễn LF. Nó **không** yêu cầu dịch tiếp `u0041` thành `A`. Không nên tùy tiện nhân đôi hoặc bớt dấu `\`: quy tắc nhận diện Unicode escape phụ thuộc chuỗi dấu gạch chéo ngược trong mã nguồn.
+Note on display: in the ordinary Java string `"\\u0041\n"`, `\\` represents one `\` and `\n` represents LF. It does **not** trigger further translation of `u0041` into `A`. Do not arbitrarily add or remove `\` characters: Unicode escape recognition depends on the exact sequence of preceding backslashes in source code.
 
-## 7. Chương trình hoàn chỉnh: biên dịch và quan sát thứ tự xử lý
+## 7. Complete Program: Compile and Observe Processing Order
 
-Lưu đúng tên tệp **`UnicodeEscapesInTextBlocks.java`**. Chương trình tương thích **Java 17+** và chỉ sử dụng những khả năng text block đã chính thức có từ Java 15.
+Save with the exact filename **`UnicodeEscapesInTextBlocks.java`**. The program is compatible with **Java 17+** and uses only text block capabilities standardized since Java 15.
 
-Hàm `visible` chỉ phục vụ minh họa: thay space thành `·`, dấu xuống dòng thành `<LF>`, tab thành `<TAB>` và CR thành `<CR>` để không nhầm ký tự vô hình.
+The `visible` helper is purely for illustration: it replaces spaces with `·`, newlines with `<LF>`, tabs with `<TAB>`, and CR with `<CR>` so invisible characters are unmistakable.
 
 ~~~java
 public class UnicodeEscapesInTextBlocks {
@@ -224,14 +224,14 @@ public class UnicodeEscapesInTextBlocks {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 UnicodeEscapesInTextBlocks.java
 java UnicodeEscapesInTextBlocks
 ~~~
 
-Kết quả chính xác (đã kiểm chứng bằng JDK 24 ở chế độ biên dịch tương thích Java 17):
+Exact output (verified using JDK 24 compiling with Java 17 compatibility mode):
 
 ~~~text
 converted=A<LF>
@@ -244,22 +244,22 @@ literalUnicodeSequence=\u0041<LF>
 checks=true
 ~~~
 
-Lệnh `--release 17` yêu cầu trình biên dịch kiểm tra nguồn/API theo Java 17; cú pháp và quy tắc Unicode escape ở bài này vẫn còn được áp dụng trong Java hiện hành.
+The `--release 17` flag instructs the compiler to check source and APIs against Java 17; the syntax and Unicode escape rules in this lesson remain applicable in current Java.
 
-## 8. Các lỗi phổ biến và cách xử lý
+## 8. Common Mistakes and Fixes
 
-1. **Nhầm Unicode escape với escape của String:** `\u000a` được dịch trước khi phân tích token; `\n` được dịch muộn bên trong text block. Vì thế `\u000a` có thể thay đổi dòng *mã nguồn*, trong khi `\n` chỉ thêm LF vào giá trị chuỗi.
-2. **Cho rằng `\u0020` bảo vệ space cuối dòng:** không đúng. Dấu cách tạo bởi `\u0020` có mặt trước khi text block loại khoảng trắng. Hãy dùng `\s` nếu cần giữ space cuối dòng.
-3. **Cho rằng bên trong comment hoặc dấu nháy thì `\uXXXX` luôn là chữ bình thường:** sai. Unicode escape được dịch trước khi Java nhận ra comment, dấu nháy hoặc text block. Những escape tạo LF hay dấu nháy có thể đổi cấu trúc mã nguồn.
-4. **Không chú ý Unicode escape tạo `\`:** một dấu `\` sinh ra từ `\u005c` có thể kết hợp với ký tự ngay sau để thành escape của text block, như `\s` ở ví dụ.
-5. **Không kiểm tra cách viết dấu `\`:** chuỗi dấu gạch chéo ngược liên tiếp có quy tắc riêng quyết định `\u` nào đủ điều kiện để dịch. Nếu muốn lưu mẫu Unicode escape như dữ liệu, thử với kiểm tra `equals` và mã ví dụ đã chạy.
-6. **Dùng Unicode escape không hợp lệ:** dạng Java thông dụng là `\u` + đúng bốn chữ số hex (chấp nhận nhiều `u` liên tiếp trước bốn chữ số). `\u{0041}` không phải cú pháp Unicode escape của Java. Với Unicode phức tạp, nên ưu tiên ký tự nguồn được lưu đúng encoding hoặc API làm việc với code point.
-7. **Viết chuỗi cần nhiều dòng bằng escape sớm khó bảo trì:** với text block, thường chỉ cần xuống dòng trực tiếp. Dùng `\n`, `\s` hoặc `\\` ở mức text block khi có lý do rõ ràng; đừng lạm dụng `\u000a`, `\u0020` hay `\u005c` để điều khiển bố cục.
+1. **Confusing Unicode escapes with String escapes:** `\u000a` is translated before tokenization; `\n` is translated late inside the text block. Thus `\u000a` can alter *source* lines, whereas `\n` only inserts an LF into the string value.
+2. **Assuming `\u0020` protects trailing spaces:** incorrect. The space produced by `\u0020` is present before the text block strips whitespace. Use `\s` when preserving a trailing space.
+3. **Assuming `\uXXXX` inside comments or quotes is always ordinary text:** wrong. Unicode escapes are translated before Java recognizes comments, quotes, or text blocks. Escapes producing LF or quotes can alter source structure.
+4. **Overlooking Unicode escapes that generate `\`:** a `\` produced by `\u005c` can combine with the character immediately after it to form a text block escape, as with `\s` in the example.
+5. **Not checking backslash sequences:** consecutive backslashes follow specific rules determining which `\u` is eligible for translation. If you need to store a Unicode escape literal as data, verify with `equals` checks and runnable examples.
+6. **Using invalid Unicode escapes:** Java's standard form is `\u` plus exactly four hex digits (multiple consecutive `u`s before the four digits are allowed). `\u{0041}` is not valid Java Unicode escape syntax. For complex Unicode, prefer source characters saved in the proper encoding or code point APIs.
+7. **Building multiline strings with early escapes that hurt maintainability:** in a text block, simply use direct line breaks. Use `\n`, `\s`, or `\\` at the text block level when there is a clear reason; avoid abusing `\u000a`, `\u0020`, or `\u005c` to control layout.
 
-**Tự kiểm tra:** Vì sao `\u0020` ở cuối dòng có thể biến mất còn `\s` vẫn tạo ra một dấu cách? Vì Unicode escape **được dịch trước** bước loại khoảng trắng, còn `\s` **được dịch sau** bước đó.
+**Self-check:** Why can `\u0020` at the end of a line disappear while `\s` still produces a space? Because Unicode escapes **are translated before** whitespace stripping, whereas `\s` **is translated after** that step.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- Java Language Specification, **`3.3 Unicode Escapes**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.3
-- Java Language Specification, **`3.10.6 Text Blocks**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6
-- OpenJDK, **JEP 378: Text Blocks** (đã chuẩn hóa trong Java 15): https://openjdk.org/jeps/378
+- Java Language Specification, **§3.3 Unicode Escapes**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.3
+- Java Language Specification, **§3.10.6 Text Blocks**: https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.10.6
+- OpenJDK, **JEP 378: Text Blocks** (standardized in Java 15): https://openjdk.org/jeps/378

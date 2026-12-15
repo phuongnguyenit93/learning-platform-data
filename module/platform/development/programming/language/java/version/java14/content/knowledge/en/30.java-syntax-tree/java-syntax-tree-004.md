@@ -1,8 +1,8 @@
-# Đọc phần thân và các biểu thức nhãn case trong cây cú pháp Java
+# Reading Case Bodies and Label Expressions in the Java Syntax Tree
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Goals
 
-Một công cụ phân tích mã Java thường cần **đọc cấu trúc của các nhánh `case`**, chứ không chỉ tìm chuỗi chữ `case` bằng regex. Ví dụ, với:
+A Java code analysis tool often needs to **inspect the structure of `case` branches**, rather than simply searching for the literal text `case` with a regular expression. For example, given:
 
 ~~~java
 String label = switch (score) {
@@ -14,24 +14,24 @@ String label = switch (score) {
 };
 ~~~
 
-Chúng ta cần trả lời:
+We need to answer:
 
-- Đây là **`switch expression`** hay **`switch statement`**?
-- Nhánh `case 1, 2` có **hai biểu thức nhãn** hay hai case nodes?
-- Nhánh `case 1, 2 -> "low"` có **phần thân kiểu biểu thức** hay danh sách câu lệnh?
-- Nhánh `case 3 -> { yield ...; }` biểu diễn một **`BlockTree`** hay một `YieldTree` trực tiếp?
-- `default` được biểu diễn khác `case 1` như thế nào?
-- Với cú pháp hiện đại như `case String s when s.length() > 3 ->` hoặc `case null, default ->`, API nào đọc được **pattern, default và guard** đầy đủ?
+- Is this a **`switch expression`** or a **`switch statement`**?
+- Does `case 1, 2` have **two label expressions** or two separate case nodes?
+- Does `case 1, 2 -> "low"` have an **expression-style body** or a list of statements?
+- Does `case 3 -> { yield ...; }` represent a **`BlockTree`** or a `YieldTree` directly?
+- How is `default` represented differently from `case 1`?
+- With modern syntax like `case String s when s.length() > 3 ->` or `case null, default ->`, which API reads **patterns, default, and guards** completely?
 
-Mục tiêu của bài là sử dụng **Compiler Tree API** của JDK (`com.sun.source.tree`, `com.sun.source.util`) để đọc **biểu thức nhãn** và **phần thân** của `CaseTree`, từ đó tạo nền tảng cho linter, static analyzer, code navigation, refactoring và công cụ thống kê switch.
+The goal of this lesson is to use the JDK's **Compiler Tree API** (`com.sun.source.tree`, `com.sun.source.util`) to read **label expressions** and **bodies** of `CaseTree`, forming the foundation for linters, static analyzers, code navigation, refactoring, and switch statistics tools.
 
-**Phạm vi:** Chủ đề cha là **“Cây cú pháp Java”**, đề bài trực tiếp là **“Đọc phần thân và các biểu thức nhãn case”**. Trọng tâm nằm ở **AST của `switch`**, không phải viết một switch statement mới để chạy nghiệp vụ.
+**Scope:** The parent topic is **"Java Syntax Tree"**, and the direct topic is **"Reading case bodies and label expressions"**. The focus is on **the AST of `switch`**, not writing a new switch statement for business logic.
 
-**Tính hiện hành:** `switch expression` được chuẩn hóa ở **Java 14** (JEP 361); `SwitchExpressionTree`, `CaseTree.getExpressions()`, `getBody()`, `getCaseKind()` vẫn còn sử dụng được. Trên **Java 21+**, API hiện hành `CaseTree.getLabels()` và `getGuard()` hỗ trợ biểu diễn nhãn pattern/`null`/`default` tốt hơn. Bài có **hai ví dụ độc lập**: chương trình thứ nhất được biên dịch với **`--release 17`**, chương trình thứ hai với **`--release 21`**. Không dùng API preview của JDK 17 cho chương trình Java 17.
+**Currency:** `switch` expressions were standardized in **Java 14** (JEP 361); `SwitchExpressionTree`, `CaseTree.getExpressions()`, `getBody()`, and `getCaseKind()` are still usable. On **Java 21+**, current APIs `CaseTree.getLabels()` and `getGuard()` provide better support for pattern/`null`/`default` labels. This lesson includes **two standalone examples**: the first compiled with **`--release 17`**, and the second with **`--release 21`**. Do not use JDK 17 preview APIs in the Java 17 program.
 
-## 2. AST khác gì so với chuỗi mã nguồn?
+## 2. How Does an AST Differ from Raw Source Text?
 
-**Abstract Syntax Tree (AST)** biểu diễn cấu trúc cú pháp bằng các node có kiểu. Ví dụ:
+An **Abstract Syntax Tree (AST)** represents syntactic structure using typed nodes. For example:
 
 ~~~java
 switch (n) {
@@ -42,7 +42,7 @@ switch (n) {
 }
 ~~~
 
-Có thể hình dung:
+Conceptual view:
 
 ~~~text
 SwitchTree
@@ -58,31 +58,31 @@ SwitchTree
             └── ExpressionStatementTree
 ~~~
 
-Điểm có giá trị: **hai nhánh đều dùng `->`, nhưng phần thân có hình dạng AST khác nhau**. Nếu chỉ lấy chuỗi sau dấu `->`, công cụ dễ nhầm một method call với một block, hoặc làm mất cấu trúc `yield`.
+Important takeaway: **both branches use `->`, yet their bodies have different AST shapes**. If you only grab the text after `->`, a tool can easily confuse a method call with a block or lose the structure of `yield`.
 
-Compiler Tree API thuộc module **`jdk.compiler`**; phần public API có tên package `com.sun.source.*`. Đây là API được tài liệu JDK cung cấp để đọc AST, **khác** việc sử dụng những lớp triển khai nội bộ `com.sun.tools.javac.*` không phải API ổn định cho ứng dụng.
+The Compiler Tree API resides in the **`jdk.compiler`** module; the public API packages are named `com.sun.source.*`. This is the documented JDK API for reading ASTs, **distinct** from using internal implementation classes `com.sun.tools.javac.*`, which are not stable application APIs.
 
-### 2.1. Những thành phần chính
+### 2.1. Key Components
 
-| API / node | Vai trò |
+| API / Node | Role |
 | --- | --- |
-| `JavaCompiler` và `ToolProvider` | Lấy compiler của JDK để tạo compilation task |
-| `JavacTask` | `parse()` nguồn Java thành `CompilationUnitTree`; có thể `analyze()` khi cần kiểm tra ngữ nghĩa |
-| `CompilationUnitTree` | Gốc AST của một source file |
-| `TreePathScanner` | Duyệt AST và giữ đường dẫn đến node hiện tại |
-| `SwitchTree` | Node **switch statement** |
-| `SwitchExpressionTree` | Node **switch expression** |
-| `CaseTree` | Một nhóm cú pháp `case`/`default` trong switch |
-| `ExpressionTree` | Loại node biểu thức, ví dụ literal, identifier, binary expression |
-| `StatementTree` | Loại node câu lệnh, ví dụ block, break, yield, invocation statement |
-| `CaseLabelTree` | Kiểu nhãn tổng quát trong Java 21+ |
-| `SourcePositions` / `LineMap` | Vị trí offset, dòng và cột trong source file |
+| `JavaCompiler` and `ToolProvider` | Obtains the JDK compiler to create compilation tasks |
+| `JavacTask` | `parse()` Java source into `CompilationUnitTree`; can call `analyze()` when semantic checks are needed |
+| `CompilationUnitTree` | AST root of a source file |
+| `TreePathScanner` | Traverses the AST while maintaining the path to the current node |
+| `SwitchTree` | **Switch statement** node |
+| `SwitchExpressionTree` | **Switch expression** node |
+| `CaseTree` | A `case`/`default` syntactic group inside a switch |
+| `ExpressionTree` | Expression node type, e.g., literal, identifier, binary expression |
+| `StatementTree` | Statement node type, e.g., block, break, yield, invocation statement |
+| `CaseLabelTree` | General label type in Java 21+ |
+| `SourcePositions` / `LineMap` | Character offsets, line numbers, and columns in the source file |
 
-**Chú ý:** AST phản ánh **cú pháp**, không tự tính giá trị của mọi biểu thức nhãn. Node cho `case 1 + 2` có thể là một `BinaryTree`; giá trị hằng số 3 là vấn đề đánh giá/semantic analysis chứ không phải chỉ gọi `toString()`.
+**Note:** An AST reflects **syntax**, not the evaluated value of every label expression. The node for `case 1 + 2` may be a `BinaryTree`; the constant value 3 is a matter of evaluation / semantic analysis, not merely calling `toString()`.
 
-## 3. SwitchTree và SwitchExpressionTree: cùng có cases, khác vai trò
+## 3. `SwitchTree` and `SwitchExpressionTree`: Both Have Cases, Different Roles
 
-### 3.1. Switch statement
+### 3.1. Switch Statement
 
 ~~~java
 switch (n) {
@@ -91,18 +91,18 @@ switch (n) {
 }
 ~~~
 
-AST node: **`SwitchTree`**, kế thừa `StatementTree`.
+AST node: **`SwitchTree`**, extending `StatementTree`.
 
-Hai phương thức quan trọng:
+Two key methods:
 
 ~~~java
 ExpressionTree selector = switchTree.getExpression();
 List<? extends CaseTree> cases = switchTree.getCases();
 ~~~
 
-Đây là **snippet**, trong đó `switchTree` là đối tượng `SwitchTree` được lấy từ AST. `selector` là biểu thức trong cặp ngoặc `switch (...)`; `cases` chứa các CaseTree theo thứ tự xuất hiện.
+This is a **snippet**, where `switchTree` is a `SwitchTree` object retrieved from the AST. `selector` is the expression inside `switch (...)`; `cases` holds the `CaseTree` nodes in order of appearance.
 
-### 3.2. Switch expression
+### 3.2. Switch Expression
 
 ~~~java
 String category = switch (n) {
@@ -111,20 +111,20 @@ String category = switch (n) {
 };
 ~~~
 
-AST node: **`SwitchExpressionTree`**, kế thừa `ExpressionTree`.
+AST node: **`SwitchExpressionTree`**, extending `ExpressionTree`.
 
 ~~~java
 ExpressionTree selector = switchExpression.getExpression();
 List<? extends CaseTree> cases = switchExpression.getCases();
 ~~~
 
-Đây là **snippet**, trong đó `switchExpression` là đối tượng `SwitchExpressionTree`.
+This is a **snippet**, where `switchExpression` is a `SwitchExpressionTree` object.
 
-**Đừng nhầm `SwitchTree` với `SwitchExpressionTree`.** Cả hai có `getExpression()` và `getCases()`, nhưng chính node cha khác loại. `Tree.Kind.SWITCH` và `Tree.Kind.SWITCH_EXPRESSION` cũng khác nhau. Khi viết scanner, nên override **cả `visitSwitch` và `visitSwitchExpression`** nếu cần phân tích mọi switch trong project.
+**Do not confuse `SwitchTree` with `SwitchExpressionTree`.** Both have `getExpression()` and `getCases()`, yet their parent node types differ. `Tree.Kind.SWITCH` and `Tree.Kind.SWITCH_EXPRESSION` also differ. When writing a scanner, override **both `visitSwitch` and `visitSwitchExpression`** if you need to analyze every switch in a project.
 
-### 3.3. Vì sao không chỉ tìm tên “switch”?
+### 3.3. Why Not Just Search for the Keyword "switch"?
 
-Một chương trình có thể chứa:
+A program can contain:
 
 ~~~java
 int result = switch (a) {
@@ -138,30 +138,30 @@ switch (a) {
 }
 ~~~
 
-Hình thức nhìn khá giống, nhưng:
-- Biểu thức đầu tiên **tạo một giá trị** để gán cho `result`.
-- Câu lệnh thứ hai **thực thi hành động**.
-- Cả hai vẫn dùng `CaseTree`, nhưng **phần thân case** có thể thuộc những node kinds khác nhau.
+They look visually similar, but:
+- The first expression **produces a value** assigned to `result`.
+- The second statement **performs an action**.
+- Both still use `CaseTree`, yet the **case bodies** can have different node kinds.
 
-Trong trình phân tích cú pháp, luôn xuất phát từ loại node AST thay vì suy luận từ `toString()` của toàn bộ switch.
+In a syntax analyzer, always start from the AST node type rather than inferring from `toString()` on the whole switch.
 
-## 4. CaseTree: node cần đọc chính xác
+## 4. `CaseTree`: The Node to Read Correctly
 
-`CaseTree` biểu diễn một nhánh hoặc nhóm nhãn trong switch. Các API dùng trong bài:
+`CaseTree` represents a branch or label group in a switch. APIs used in this lesson:
 
-| Method | Dữ liệu trả về | Khi nào dùng? |
+| Method | Returned Data | When to Use? |
 | --- | --- | --- |
-| `getCaseKind()` | `CaseTree.CaseKind.RULE` hoặc `STATEMENT` | Xác định cú pháp **mũi tên `->`** hay **dấu hai chấm `:`** |
-| `getExpressions()` | `List<? extends ExpressionTree>` | Đọc **nhãn biểu thức truyền thống** trong mã nhắm Java 17/Java 14 |
-| `getBody()` | `Tree` hoặc `null` | Đọc **phần thân** của case dạng **`RULE`** |
-| `getStatements()` | `List<? extends StatementTree>` hoặc `null` | Đọc **các statement** của case dạng **`STATEMENT`** |
-| `getLabels()` | `List<? extends CaseLabelTree>` | **Java 21+**: đọc nhãn tổng quát gồm constant, pattern, default |
-| `getGuard()` | `ExpressionTree` hoặc `null` | **Java 21+**: điều kiện `when` của case pattern |
-| `getExpression()` | `ExpressionTree` hoặc `null` | **Deprecated**; không nên dùng để xây tool mới |
+| `getCaseKind()` | `CaseTree.CaseKind.RULE` or `STATEMENT` | Determine **arrow `->`** vs. **colon `:`** syntax |
+| `getExpressions()` | `List<? extends ExpressionTree>` | Read **traditional expression labels** in code targeting Java 17/Java 14 |
+| `getBody()` | `Tree` or `null` | Read the **body** of a **`RULE`** case |
+| `getStatements()` | `List<? extends StatementTree>` or `null` | Read the **statements** of a **`STATEMENT`** case |
+| `getLabels()` | `List<? extends CaseLabelTree>` | **Java 21+**: read general labels including constant, pattern, default |
+| `getGuard()` | `ExpressionTree` or `null` | **Java 21+**: `when` guard condition of a pattern case |
+| `getExpression()` | `ExpressionTree` or `null` | **Deprecated**; should not be used for new tools |
 
-**Quy tắc quan trọng:** `getBody()` và `getStatements()` **không phải hai cách đồng nghĩa để đọc cùng một dữ liệu**. Hãy xét `getCaseKind()` trước rồi gọi phương thức tương ứng.
+**Important rule:** `getBody()` and `getStatements()` **are not two equivalent ways to read the same data**. Inspect `getCaseKind()` first, then call the corresponding method.
 
-### 4.1. Hai hình thức của CaseKind
+### 4.1. Two Forms of `CaseKind`
 
 ~~~text
 CaseTree.CaseKind
@@ -169,7 +169,7 @@ CaseTree.CaseKind
 └── STATEMENT  : case 1, 2: statements
 ~~~
 
-**`RULE`** tương ứng cú pháp mũi tên:
+**`RULE`** corresponds to arrow syntax:
 
 ~~~java
 case 1, 2 -> "low"
@@ -177,7 +177,7 @@ case 3 -> { yield "medium"; }
 case 4 -> throw new IllegalStateException()
 ~~~
 
-**`STATEMENT`** tương ứng cú pháp dấu hai chấm:
+**`STATEMENT`** corresponds to colon syntax:
 
 ~~~java
 case 1:
@@ -185,39 +185,39 @@ case 1:
     break;
 ~~~
 
-Những đoạn trên là **mảnh cú pháp case trong switch**, không phải tệp Java độc lập.
+These are **case syntax fragments inside a switch**, not standalone Java files.
 
-### 4.2. Không suy diễn từ `null` một cách mù quáng
+### 4.2. Do Not Blindly Infer from `null`
 
-Với case kiểu RULE:
-- `getBody()` trả một `Tree` mô tả phần sau `->`.
-- `getStatements()` trả **`null`**.
+For a `RULE` case:
+- `getBody()` returns a `Tree` describing what follows `->`.
+- `getStatements()` returns **`null`**.
 
-Với case kiểu STATEMENT:
-- `getStatements()` trả **danh sách các statement**, có thể **rỗng**.
-- `getBody()` trả **`null`**.
+For a `STATEMENT` case:
+- `getStatements()` returns **a list of statements**, which may be **empty**.
+- `getBody()` returns **`null`**.
 
-**Dễ sai:** Viết `caseTree.getStatements().size()` mà không kiểm tra `CaseKind` sẽ dẫn tới `NullPointerException` khi gặp cú pháp `->`.
+**Easy mistake:** Writing `caseTree.getStatements().size()` without checking `CaseKind` throws a `NullPointerException` when encountering `->` syntax.
 
-## 5. Đọc biểu thức nhãn case bằng getExpressions()
+## 5. Reading Case Label Expressions with `getExpressions()`
 
-### 5.1. Một nhãn
+### 5.1. Single Label
 
 ~~~java
 case 3 -> "three";
 ~~~
 
-`caseTree.getExpressions()` chứa một biểu thức, ví dụ `LiteralTree` cho literal nguyên `3`.
+`caseTree.getExpressions()` contains one expression, e.g., a `LiteralTree` for the integer literal `3`.
 
-### 5.2. Nhiều nhãn trong cùng case
+### 5.2. Multiple Labels in the Same Case
 
 ~~~java
 case 1, 2 -> "low";
 ~~~
 
-Đây là **một CaseTree** có **hai `ExpressionTree` trong `getExpressions()`**. Nó khác với hai nhánh liên tiếp viết bằng dấu hai chấm.
+This is **one `CaseTree`** with **two `ExpressionTree` nodes in `getExpressions()`**. It differs from two consecutive branches written with colons.
 
-Ví dụ xử lý an toàn:
+Safe handling example:
 
 ~~~java
 List<? extends ExpressionTree> labels = caseTree.getExpressions();
@@ -227,15 +227,15 @@ for (ExpressionTree label : labels) {
 }
 ~~~
 
-Đây là **snippet trong một hàm đã có `caseTree`**, cần import `java.util.List` và `com.sun.source.tree.ExpressionTree`. Nếu nhãn là literal, `getKind()` có thể là `INT_LITERAL`, `STRING_LITERAL`, v.v.
+This is a **snippet inside a method that already has `caseTree`**, requiring imports for `java.util.List` and `com.sun.source.tree.ExpressionTree`. If the label is a literal, `getKind()` can be `INT_LITERAL`, `STRING_LITERAL`, etc.
 
-### 5.3. Nhánh default ở API biểu thức cổ điển
+### 5.3. The `default` Branch in the Classic Expression API
 
 ~~~java
 default -> "other";
 ~~~
 
-Với `getExpressions()`, **danh sách trả về rỗng** cho `default`:
+With `getExpressions()`, **the returned list is empty** for `default`:
 
 ~~~java
 String display = caseTree.getExpressions().isEmpty()
@@ -243,29 +243,29 @@ String display = caseTree.getExpressions().isEmpty()
         : caseTree.getExpressions().toString();
 ~~~
 
-Đây là code minh họa. Nó phù hợp **ví dụ switch kiểu truyền thống trên Java 17**. Với **Java 21+**, đặc biệt `case null, default` hay pattern labels, nên dùng `getLabels()` để biểu diễn đầy đủ hơn, thay vì coi mọi danh sách expression rỗng là “chỉ có default”.
+This is illustrative code. It fits **traditional switch examples on Java 17**. On **Java 21+**, especially for `case null, default` or pattern labels, use `getLabels()` for a complete representation instead of assuming every empty expression list means "standalone default."
 
-### 5.4. Không dùng getExpression() deprecated
+### 5.4. Do Not Use Deprecated `getExpression()`
 
-`CaseTree.getExpression()` đã **deprecated**. Nó chỉ trả **biểu thức đầu tiên** khi một case có nhiều nhãn, hoặc `null` khi default. Nếu công cụ cần biết cả `case 1, 2, 3`, API này **làm mất dữ liệu**.
+`CaseTree.getExpression()` is **deprecated**. It returns only **the first expression** when a case has multiple labels, or `null` for `default`. If a tool needs all labels in `case 1, 2, 3`, this API **loses data**.
 
-**Nên dùng:**
-- `getExpressions()` cho các case labels kiểu biểu thức trong chương trình nhắm Java 17.
-- `getLabels()` cho công cụ Java 21+ cần phân tích pattern, `null`, `default` và các loại nhãn mới.
+**Use instead:**
+- `getExpressions()` for expression-style case labels in programs targeting Java 17.
+- `getLabels()` for Java 21+ tools that need to analyze patterns, `null`, `default`, and new label types.
 
-Không xây parser mới chỉ quanh `getExpression()`; nó không còn phù hợp cho phân tích switch đầy đủ.
+Do not build new parsers around `getExpression()`; it is no longer suitable for full switch analysis.
 
-## 6. Đọc phần thân của case dạng RULE bằng getBody()
+## 6. Reading the Body of a `RULE` Case with `getBody()`
 
-### 6.1. Mũi tên trả một expression
+### 6.1. Arrow Returning an Expression
 
 ~~~java
 case 1, 2 -> "low";
 ~~~
 
-`getBody()` là một node **`STRING_LITERAL`**. Đây không phải `List<StatementTree>`, và cũng không phải một `ReturnTree`.
+`getBody()` is a **`STRING_LITERAL`** node. It is neither a `List<StatementTree>` nor a `ReturnTree`.
 
-### 6.2. Mũi tên theo sau một block
+### 6.2. Arrow Followed by a Block
 
 ~~~java
 case 3 -> {
@@ -274,7 +274,7 @@ case 3 -> {
 }
 ~~~
 
-`getBody()` là một **`BlockTree`**. Các câu lệnh bên trong block lấy qua:
+`getBody()` is a **`BlockTree`**. Statements inside the block are retrieved via:
 
 ~~~java
 Tree body = caseTree.getBody();
@@ -286,42 +286,42 @@ if (body instanceof BlockTree block) {
 }
 ~~~
 
-Đây là snippet với `caseTree` đã có và các import `Tree`, `BlockTree`, `StatementTree` tương ứng. Pattern matching cho `instanceof` ở dạng này đã ổn định trên Java 17.
+This is a snippet assuming `caseTree` exists and `Tree`, `BlockTree`, `StatementTree` are imported. Pattern matching for `instanceof` in this form is stable on Java 17.
 
-Trong block ví dụ:
-- Có một khai báo biến `int x = n + 1`.
-- Có một `YieldTree` với biểu thức `"value" + x` (kind **`PLUS`**).
-- `yield` **trao giá trị của switch expression**, không phải `return` khỏi method.
+Inside the example block:
+- There is a variable declaration `int x = n + 1`.
+- There is a `YieldTree` with expression `"value" + x` (kind **`PLUS`**).
+- `yield` **supplies the value of the switch expression**, not a `return` from the method.
 
-**Đừng gọi `getBody().getKind() == YIELD` chỉ vì trong block có từ khóa `yield`**. Node trực tiếp sau `->` là **`BLOCK`**, còn `YieldTree` nằm sâu bên trong block.
+**Do not check `getBody().getKind() == YIELD` just because the block contains the `yield` keyword**. The node directly after `->` is **`BLOCK`**, while `YieldTree` lies deeper inside the block.
 
-### 6.3. Mũi tên theo sau một câu lệnh gọi method
+### 6.3. Arrow Followed by a Method-Call Statement
 
 ~~~java
 case 8, 9 -> System.out.println("near");
 ~~~
 
-Với switch **statement** dùng arrow, `getBody()` thường là **`EXPRESSION_STATEMENT`**, chứa một `MethodInvocationTree`. Nó khác với switch **expression** trả giá trị bằng expression trực tiếp.
+In an arrow-style switch **statement**, `getBody()` is typically an **`EXPRESSION_STATEMENT`**, containing a `MethodInvocationTree`. This differs from a switch **expression** returning a value directly via an expression.
 
-### 6.4. Mũi tên theo sau throw
+### 6.4. Arrow Followed by `throw`
 
 ~~~java
 case 100 -> throw new IllegalArgumentException();
 ~~~
 
-`getBody()` là một **`ThrowTree`** (kind `THROW`). Vì vậy code phân tích cần chấp nhận **nhiều loại Tree**, không chỉ `ExpressionTree` và `BlockTree`.
+`getBody()` is a **`ThrowTree`** (kind `THROW`). Analysis code therefore needs to accept **multiple `Tree` types**, not only `ExpressionTree` and `BlockTree`.
 
-### 6.5. Không dùng toString() như parser thay thế
+### 6.5. Do Not Use `toString()` as a Parser Substitute
 
-`Tree.toString()` hữu ích để **in debug**, nhưng không bảo đảm giữ nguyên mọi khoảng trắng, comment hoặc định dạng nguồn. Một linter nghiêm túc nên:
-- Kiểm tra `getKind()` và interface node thật.
-- Duyệt node con bằng `TreeScanner`/`TreePathScanner`.
-- Dùng `SourcePositions` khi cần đoạn nguồn chính xác.
-- Không regex trên chuỗi `getBody().toString()` để quyết định block có `yield` hay không.
+`Tree.toString()` is useful for **debug printing**, but it does not guarantee preserving whitespace, comments, or source formatting. A serious linter should:
+- Inspect `getKind()` and real node interfaces.
+- Traverse child nodes with `TreeScanner`/`TreePathScanner`.
+- Use `SourcePositions` when exact source slices are needed.
+- Not run regex on `getBody().toString()` to decide whether a block contains `yield`.
 
-## 7. Đọc phần thân của case dạng STATEMENT bằng getStatements()
+## 7. Reading the Body of a `STATEMENT` Case with `getStatements()`
 
-### 7.1. Một case chứa nhiều statement
+### 7.1. A Case Containing Multiple Statements
 
 ~~~java
 switch (n) {
@@ -333,13 +333,13 @@ switch (n) {
 }
 ~~~
 
-Với `case 1:`, `getCaseKind() == STATEMENT` và `getStatements()` là danh sách có thể gồm:
-- `EXPRESSION_STATEMENT` cho lệnh in.
-- `BREAK` cho `break;`.
+For `case 1:`, `getCaseKind() == STATEMENT` and `getStatements()` is a list that can include:
+- `EXPRESSION_STATEMENT` for the print call.
+- `BREAK` for `break;`.
 
-Với `default:`, phương thức cũng trả danh sách statement thuộc nhánh.
+For `default:`, the method also returns the statement list belonging to that branch.
 
-### 7.2. Case rỗng không phải lỗi của API
+### 7.2. An Empty Case Is Not an API Error
 
 ~~~java
 switch (n) {
@@ -352,19 +352,19 @@ switch (n) {
 }
 ~~~
 
-AST thường có **hai CaseTree liên tiếp**:
-- `case 0:` có **danh sách statement rỗng**.
-- `case 1:` có **hai statement**: invocation và `break`.
+The AST typically has **two consecutive `CaseTree` nodes**:
+- `case 0:` has an **empty statement list**.
+- `case 1:` has **two statements**: the invocation and `break`.
 
-Đó là cú pháp switch statement truyền thống cho phép **fall-through**. Chúng **không tương đương về cấu trúc AST** với:
+This is traditional switch statement syntax allowing **fall-through**. It is **not AST-equivalent** to:
 
 ~~~java
 case 0, 1 -> System.out.println("small");
 ~~~
 
-Ở đây là **một CaseTree dạng RULE** có **hai nhãn**, không có fall-through kiểu dấu hai chấm.
+Here there is **one `RULE` `CaseTree`** with **two labels**, and no colon-style fall-through.
 
-### 7.3. Một case dấu hai chấm cũng có thể có nhiều biểu thức nhãn
+### 7.3. A Colon Case Can Also Have Multiple Label Expressions
 
 ~~~java
 case 1, 2:
@@ -372,11 +372,11 @@ case 1, 2:
     break;
 ~~~
 
-Đây là **một CaseTree dạng STATEMENT**, `getExpressions()` có **hai expression nodes**, `getStatements()` chứa các statement. Hãy phân biệt **“nhiều nhãn trong một case”** với **“nhiều case nodes đứng liên tiếp”**.
+This is **one `STATEMENT` `CaseTree`**, `getExpressions()` has **two expression nodes**, and `getStatements()` holds the statements. Distinguish **"multiple labels in one case"** from **"multiple consecutive case nodes"**.
 
-### 7.4. Switch expression vẫn có thể dùng case dấu hai chấm
+### 7.4. A Switch Expression Can Still Use Colon Cases
 
-Trong switch expression, các nhánh **dấu hai chấm** cũng có thể sử dụng `yield`:
+In a switch expression, **colon** branches can also use `yield`:
 
 ~~~java
 int result = switch (n) {
@@ -386,26 +386,26 @@ int result = switch (n) {
 };
 ~~~
 
-Ở đây:
-- Node cha là **`SwitchExpressionTree`**.
-- Các `CaseTree` đều có kind **`STATEMENT`**.
-- `getStatements()` chứa **`YieldTree`**.
-- `getBody()` trả `null`.
+Here:
+- The parent node is **`SwitchExpressionTree`**.
+- The `CaseTree` nodes all have kind **`STATEMENT`**.
+- `getStatements()` contains **`YieldTree`**.
+- `getBody()` returns `null`.
 
-**Quan trọng:** Đừng đồng nhất “switch expression” với “mọi case phải là RULE”. **Loại switch ở node cha** và **loại cú pháp case** là **hai chiều phân loại độc lập**.
+**Important:** Do not equate "switch expression" with "every case must be `RULE`." **The parent switch kind** and **the case syntax form** are **two independent classification dimensions**.
 
-## 8. Ví dụ Java 17+ hoàn chỉnh: duyệt SwitchTree và CaseTree
+## 8. Complete Java 17+ Example: Traversing `SwitchTree` and `CaseTree`
 
-Ví dụ sau tự tạo **một file nguồn Java trong bộ nhớ**, gọi `javac` qua `JavaCompiler`/`JavacTask`, rồi duyệt AST để đọc:
-- Switch statement hay switch expression.
-- Mỗi danh sách **biểu thức nhãn case**.
-- Cú pháp **RULE** hay **STATEMENT**.
-- Loại node **phần thân** hoặc số statement tương ứng.
-- Node `yield` trong phần thân block.
+The following example creates **an in-memory Java source file**, invokes `javac` via `JavaCompiler`/`JavacTask`, and traverses the AST to read:
+- Whether it is a switch statement or switch expression.
+- Each list of **case label expressions**.
+- Whether the syntax is **`RULE`** or **`STATEMENT`**.
+- The **body** node kind or corresponding statement count.
+- `yield` nodes inside block bodies.
 
-Dùng JDK 17+ có **module `jdk.compiler`**. Không cần file mã nguồn `Sample.java` trên ổ đĩa vì ví dụ dùng `SimpleJavaFileObject`.
+Use JDK 17+ with the **`jdk.compiler` module**. No `Sample.java` file on disk is needed because the example uses `SimpleJavaFileObject`.
 
-**Lưu vào tệp `SwitchAstReader17.java`:**
+**Save to `SwitchAstReader17.java`:**
 
 ~~~java
 import java.io.IOException;
@@ -548,14 +548,14 @@ public final class SwitchAstReader17 {
 }
 ~~~
 
-### 8.1. Biên dịch và chạy
+### 8.1. Compiling and Running
 
 ~~~bash
 javac -encoding UTF-8 --release 17 SwitchAstReader17.java
 java SwitchAstReader17
 ~~~
 
-**Stdout chính xác đã kiểm chứng trên JDK 24, mã biên dịch theo `--release 17`:**
+**Exact stdout verified on JDK 24, compiled targeting `--release 17`:**
 
 ~~~text
 SWITCH_EXPRESSION
@@ -572,45 +572,45 @@ SWITCH_STATEMENT
   labels=[default] form=RULE body=BLOCK
 ~~~
 
-### 8.2. Giải thích các dòng đầu
+### 8.2. Explaining the First Lines
 
-**`SWITCH_EXPRESSION`**: scanner đến node `SwitchExpressionTree` của method `level`.
+**`SWITCH_EXPRESSION`**: the scanner reached the `SwitchExpressionTree` node of the `level` method.
 
-**`labels=[1, 2] form=RULE body=STRING_LITERAL`**: một CaseTree có hai nhãn `1` và `2`; phần thân trực tiếp là expression literal `"low"`.
+**`labels=[1, 2] form=RULE body=STRING_LITERAL`**: a single `CaseTree` has two labels `1` and `2`; the direct body is the string literal expression `"low"`.
 
-**`labels=[3] form=RULE body=BLOCK`**: phần sau arrow là block, không phải `YieldTree` trực tiếp.
+**`labels=[3] form=RULE body=BLOCK`**: what follows the arrow is a block, not a `YieldTree` directly.
 
-**`yield expression=PLUS`**: scanner tiếp tục duyệt block và thấy `YieldTree` chứa biểu thức nối chuỗi `"value" + x`, loại node `PLUS`. Vì `visitSwitchExpression` gọi `super.visitSwitchExpression(...)`, trình duyệt vẫn đi vào các node con.
+**`yield expression=PLUS`**: the scanner continues traversing the block and finds `YieldTree` containing the string-concatenation expression `"value" + x`, node kind `PLUS`. Because `visitSwitchExpression` calls `super.visitSwitchExpression(...)`, traversal descends into child nodes.
 
-**`labels=[default]`**: do code hiển thị riêng khi `getExpressions()` rỗng; không có một literal `default` nằm trong `getExpressions()` của Java 17.
+**`labels=[default]`**: displayed by custom formatting when `getExpressions()` is empty; there is no `default` literal inside `getExpressions()` in Java 17.
 
-### 8.3. Giải thích switch statement kiểu dấu hai chấm
+### 8.3. Explaining the Colon-Style Switch Statement
 
-**`labels=[0] form=STATEMENT statements=0`**: case đầu là một nhóm nhãn riêng, không có statement sau dấu hai chấm trước case tiếp theo.
+**`labels=[0] form=STATEMENT statements=0`**: the first case is a separate label group with no statements between its colon and the next case.
 
-**`labels=[1] form=STATEMENT statements=2`**: case thứ hai chứa method invocation và `break`.
+**`labels=[1] form=STATEMENT statements=2`**: the second case contains a method invocation and `break`.
 
-**`labels=[default] form=STATEMENT statements=1`**: nhánh default chứa một statement in ra màn hình.
+**`labels=[default] form=STATEMENT statements=1`**: the default branch contains one statement that prints to the screen.
 
-Việc **case 0 không có statement** không có nghĩa nó không được nhận diện khi runtime chạy: trong switch statement kiểu colon, execution có thể **fall-through** đến statements của case sau. AST hiển thị cấu trúc cú pháp, không tự mô phỏng toàn bộ control flow.
+That **case 0 has no statements** does not mean it is ignored at runtime: in a colon-style switch statement, execution can **fall through** to the statements of the following case. The AST displays syntactic structure without simulating full control flow.
 
-### 8.4. Giải thích switch statement kiểu mũi tên
+### 8.4. Explaining the Arrow-Style Switch Statement
 
-**`labels=[8, 9] form=RULE body=EXPRESSION_STATEMENT`**: phần sau arrow là invocation statement.
+**`labels=[8, 9] form=RULE body=EXPRESSION_STATEMENT`**: what follows the arrow is an invocation statement.
 
-**`labels=[default] form=RULE body=BLOCK`**: phần sau arrow là block chứa một statement.
+**`labels=[default] form=RULE body=BLOCK`**: what follows the arrow is a block containing one statement.
 
-**Không nên mong `getBody()` luôn trả `ExpressionTree`**. Kiểu trả về là `Tree` vì một rule body có thể là expression, statement, block hoặc throw theo cú pháp hợp lệ.
+**You should not expect `getBody()` to always return `ExpressionTree`**. The return type is `Tree` because a valid rule body can be an expression, statement, block, or throw.
 
-### 8.5. Vì sao trình duyệt không đọc những file khác?
+### 8.5. Why Didn't the Scanner Read Other Files?
 
-Source nằm trong text block `SOURCE` và được bọc bởi `SimpleJavaFileObject`. `JavacTask.parse()` biến source thành AST. Trong ví dụ này, chương trình không gọi `task.analyze()` hay `task.generate()`, vì chỉ cần cú pháp `switch`; không cần sinh class `Sample.class`.
+The source lives in the text block `SOURCE` and is wrapped in `SimpleJavaFileObject`. `JavacTask.parse()` turns the source into an AST. In this example, the program calls neither `task.analyze()` nor `task.generate()`, since only `switch` syntax is needed; generating `Sample.class` is unnecessary.
 
-**Lưu ý:** `JavacTask.parse()` có thể trả cây cả khi source chứa lỗi; trong tool production, dùng diagnostic listener/collector và kiểm tra lỗi trước khi tin cấu trúc hoặc đưa ra gợi ý refactor.
+**Note:** `JavacTask.parse()` can still return a tree when the source has errors; in a production tool, use a diagnostic listener/collector and check for errors before trusting the structure or suggesting refactorings.
 
-## 9. Tách đúng nhãn và phần thân trong code analyzer
+## 9. Cleanly Separating Labels and Bodies in a Code Analyzer
 
-Một phương thức xử lý nên kiểm tra **`CaseKind` trước**:
+A processing method should inspect **`CaseKind` first**:
 
 ~~~java
 static void inspectCase(CaseTree c) {
@@ -629,19 +629,19 @@ static void inspectCase(CaseTree c) {
 }
 ~~~
 
-Đây là **snippet trong class**, cần các imports `CaseTree`, `Tree`, `StatementTree`, `List`. Nó tránh dereference `null` và không giả định số statement tối thiểu là 1.
+This is a **snippet inside a class**, requiring imports for `CaseTree`, `Tree`, `StatementTree`, and `List`. It avoids dereferencing `null` and does not assume a minimum statement count of 1.
 
-### 9.1. Đừng đưa nhãn vào cùng tập node với statements
+### 9.1. Do Not Put Labels in the Same Node Set as Statements
 
-Case label **không** phải là “câu lệnh đầu tiên” trong `getStatements()`. Nhãn là phần xác định nhánh, được đọc từ `getExpressions()` hoặc `getLabels()`. Ngược lại, `yield`, `break` và các method calls nằm trong **body/statements**, không nằm trong tập label expressions.
+A case label is **not** the "first statement" in `getStatements()`. Labels specify which branch matches and are read from `getExpressions()` or `getLabels()`. Conversely, `yield`, `break`, and method calls belong in **body/statements**, not in label expressions.
 
-### 9.2. Đừng coi số nhãn là số CaseTree
+### 9.2. Do Not Confuse Label Count with `CaseTree` Count
 
 ~~~java
 case 1, 2, 3 -> "group";
 ~~~
 
-Một CaseTree; `getExpressions().size() == 3` trong tình huống biểu thức hằng thông thường.
+One `CaseTree`; `getExpressions().size() == 3` in the standard constant-expression scenario.
 
 ~~~java
 case 1:
@@ -651,48 +651,48 @@ case 3:
     break;
 ~~~
 
-Ba CaseTree liên tiếp (theo cách phân tích trong ví dụ đã kiểm chứng), trong đó các nhánh trước có thể có **danh sách statements rỗng**.
+Three consecutive `CaseTree` nodes (as analyzed in the verified example), where earlier branches can have **empty statement lists**.
 
-Một công cụ thống kê “số nhánh” cần định nghĩa muốn đếm:
-- **Số `CaseTree`** (số nhóm cú pháp).
-- **Số label alternatives**.
-- **Số đoạn body có statement**.
-- Hay **số đường đi có thể thực thi** (phân tích control flow sâu hơn).
+A tool counting "branches" must define what it wants to count:
+- **Number of `CaseTree` nodes** (number of syntactic groups).
+- **Number of label alternatives**.
+- **Number of bodies containing statements**.
+- Or **number of reachable execution paths** (deeper control-flow analysis).
 
-Các con số đó không luôn bằng nhau.
+Those numbers are not always equal.
 
-## 10. Đọc nhãn hiện đại với getLabels() trên Java 21+
+## 10. Reading Modern Labels with `getLabels()` on Java 21+
 
-Từ Java 21, các loại nhãn switch đã phong phú hơn:
-- Constant labels, trong đó có literal `null`.
-- Pattern labels như `case String s` hoặc `case Integer n`.
-- Default labels, kể cả cấu trúc `case null, default`.
-- Guard `when` gắn với một pattern case.
+Since Java 21, switch label kinds have grown richer:
+- Constant labels, including the `null` literal.
+- Pattern labels such as `case String s` or `case Integer n`.
+- Default labels, including `case null, default`.
+- `when` guards attached to a pattern case.
 
-Vì vậy API **`CaseTree.getLabels()`** trả một danh sách **`CaseLabelTree`** và `getGuard()` trả điều kiện guard khi có.
+Thus **`CaseTree.getLabels()`** returns a list of **`CaseLabelTree`**, and `getGuard()` returns the guard condition when present.
 
-### 10.1. Những interface cần biết
+### 10.1. Interfaces to Know
 
-| API Java 21+ | Vai trò |
+| Java 21+ API | Role |
 | --- | --- |
-| `CaseLabelTree` | Superinterface của các nhãn case hiện hành |
-| `ConstantCaseLabelTree` | Nhãn là constant expression, bao gồm `null` |
-| `PatternCaseLabelTree` | Nhãn là pattern; dùng `getPattern()` |
-| `DefaultCaseLabelTree` | Phần `default` của nhãn |
-| `CaseTree.getLabels()` | Đọc **mọi label alternatives** dưới kiểu tổng quát |
-| `CaseTree.getGuard()` | Đọc **biểu thức sau `when`**, hoặc `null` nếu không có |
+| `CaseLabelTree` | Superinterface of current case labels |
+| `ConstantCaseLabelTree` | Label that is a constant expression, including `null` |
+| `PatternCaseLabelTree` | Pattern label; use `getPattern()` |
+| `DefaultCaseLabelTree` | The `default` part of a label |
+| `CaseTree.getLabels()` | Reads **all label alternatives** under a general type |
+| `CaseTree.getGuard()` | Reads **the expression after `when`**, or `null` if absent |
 
-### 10.2. Vì sao không ép getExpressions() xử lý pattern?
+### 10.2. Why Not Force `getExpressions()` to Handle Patterns?
 
-`getExpressions()` trả `ExpressionTree`; trong khi `PatternCaseLabelTree` chứa **`PatternTree`**, không phải biểu thức nhãn hằng thông thường. Dùng `getLabels()` giúp tool không mất thông tin pattern hoặc default khi xử lý syntax mới.
+`getExpressions()` returns `ExpressionTree`, whereas `PatternCaseLabelTree` holds a **`PatternTree`**, not a traditional constant label expression. Using `getLabels()` prevents tools from losing pattern or default information when handling new syntax.
 
-**Cẩn thận với phiên bản:** Trong một số JDK trước Java 21, các API phục vụ pattern switch từng mang trạng thái **preview**. Đề bài yêu cầu kiến thức còn áp dụng, vì vậy **ví dụ production nhắm Java 21+** dùng các API **đã ổn định** và không khuyến nghị bật preview của JDK 17.
+**Version caution:** In some JDKs prior to Java 21, pattern-switch APIs carried **preview** status. This lesson requires still-applicable knowledge, so **production examples targeting Java 21+** use **stabilized APIs** and do not recommend enabling JDK 17 previews.
 
-## 11. Ví dụ Java 21+ hoàn chỉnh: pattern, guard, null và default
+## 11. Complete Java 21+ Example: Patterns, Guards, `null`, and `default`
 
-Ví dụ sau cũng phân tích source **trong bộ nhớ**, nhưng dùng Java 21 syntax và API `getLabels()`/`getGuard()`.
+The following example also parses source **in memory**, using Java 21 syntax and the `getLabels()`/`getGuard()` APIs.
 
-**Lưu thành `SwitchLabelsReader21.java`:**
+**Save as `SwitchLabelsReader21.java`:**
 
 ~~~java
 import java.io.IOException;
@@ -779,14 +779,14 @@ public final class SwitchLabelsReader21 {
 }
 ~~~
 
-### 11.1. Biên dịch và chạy
+### 11.1. Compiling and Running
 
 ~~~bash
 javac -encoding UTF-8 --release 21 SwitchLabelsReader21.java
 java SwitchLabelsReader21
 ~~~
 
-**Stdout chính xác đã kiểm chứng trên JDK 24 với `--release 21`:**
+**Exact stdout verified on JDK 24 with `--release 21`:**
 
 ~~~text
 SWITCH_EXPRESSION
@@ -799,28 +799,28 @@ SWITCH_EXPRESSION
     kind=DEFAULT_CASE_LABEL
 ~~~
 
-### 11.2. Giải thích từng nhánh
+### 11.2. Explaining Each Branch
 
 **`case String s when s.length() > 3`**:
-- `getLabels()` có một `PatternCaseLabelTree`.
-- `getPattern()` là `String s`.
-- `getGuard()` là biểu thức `s.length() > 3`.
-- Guard là một **ExpressionTree riêng**, không phải một label thứ hai.
+- `getLabels()` has one `PatternCaseLabelTree`.
+- `getPattern()` is `String s`.
+- `getGuard()` is the expression `s.length() > 3`.
+- The guard is a **separate `ExpressionTree`**, not a second label.
 
 **`case Integer n`**:
-- Một `PatternCaseLabelTree`.
+- One `PatternCaseLabelTree`.
 - `getGuard() == null`.
-- Variable `n` được khai báo trong pattern.
+- Variable `n` is declared in the pattern.
 
 **`case null, default`**:
 - `getLabels().size() == 2`.
-- Một `ConstantCaseLabelTree` với constant expression là literal `null`.
-- Một `DefaultCaseLabelTree`, kind `DEFAULT_CASE_LABEL`.
-- Không nên coi đây là một list `getExpressions()` rỗng giống standalone `default`.
+- One `ConstantCaseLabelTree` whose constant expression is the `null` literal.
+- One `DefaultCaseLabelTree`, kind `DEFAULT_CASE_LABEL`.
+- Do not treat this like an empty `getExpressions()` list as with a standalone `default`.
 
-### 11.3. Vì sao ví dụ sử dụng switch trên label objects?
+### 11.3. Why Does the Example Use a `switch` Over Label Objects?
 
-Đoạn:
+The snippet:
 
 ~~~java
 String detail = switch (label) {
@@ -830,23 +830,23 @@ String detail = switch (label) {
 };
 ~~~
 
-là **pattern matching for switch** đã ổn định từ Java 21. Nó được biên dịch với `--release 21`, **không** nằm trong chương trình Java 17 ở phần 8. Đây là ví dụ cho cả việc **phân tích syntax hiện đại** và **dùng syntax Java 21 hợp lệ trong tool**.
+uses **pattern matching for switch**, stabilized in Java 21. It is compiled with `--release 21` and is **not** part of the Java 17 program in Section 8. It demonstrates both **analyzing modern syntax** and **using valid Java 21 syntax in the tool itself**.
 
-### 11.4. Khi nào cần kiểm tra guard?
+### 11.4. When Should You Inspect the Guard?
 
-Nếu bạn viết linter phát hiện case thiếu kiểm tra điều kiện, hoặc refactor một nhánh pattern:
-- Đọc **pattern label** để biết kiểu/biến.
-- Đọc **guard** để biết điều kiện `when` nếu có.
-- Đọc **body** theo `CaseKind`.
-- Không gom `when` vào nội dung `PatternTree` bằng xử lý chuỗi.
+If you write a linter detecting missing condition checks or refactoring a pattern branch:
+- Read the **pattern label** to know the type/variable.
+- Read the **guard** to know the `when` condition if present.
+- Read the **body** according to `CaseKind`.
+- Do not fold `when` into `PatternTree` text via string manipulation.
 
-Việc guard có type đúng, biến pattern trong scope nào, có compile thành công hay không là vấn đề **semantic analysis**; `parse()` chỉ cung cấp cây cú pháp.
+Whether the guard has the right type, which scope pattern variables occupy, and whether it compiles are matters of **semantic analysis**; `parse()` only provides the syntax tree.
 
-## 12. Đọc vị trí dòng/cột và đoạn source chính xác
+## 12. Reading Line/Column Positions and Exact Source Ranges
 
-Khi làm code navigation hoặc hiển thị lỗi, `toString()` không đủ để biết vị trí. Dùng **`Trees.getSourcePositions()`** cùng **`CompilationUnitTree.getLineMap()`**.
+When building code navigation or error reporting, `toString()` is not enough to determine locations. Use **`Trees.getSourcePositions()`** together with **`CompilationUnitTree.getLineMap()`**.
 
-### 12.1. Vị trí offset
+### 12.1. Offset Positions
 
 ~~~java
 SourcePositions positions =
@@ -856,9 +856,9 @@ long start = positions.getStartPosition(unit, caseTree);
 long end = positions.getEndPosition(unit, caseTree);
 ~~~
 
-Đây là **snippet trong compilation task đã parse**, cần import `com.sun.source.util.Trees`, `SourcePositions` và biến `task`, `unit`, `caseTree`. Các offset tính theo đơn vị ký tự của source file. Một vị trí không khả dụng có thể là **`Diagnostic.NOPOS`**; hãy kiểm tra trước khi sử dụng.
+This is a **snippet inside a parsed compilation task**, requiring imports for `com.sun.source.util.Trees`, `SourcePositions`, and variables `task`, `unit`, `caseTree`. Offsets are measured in character units of the source file. An unavailable position can be **`Diagnostic.NOPOS`**; check before using.
 
-### 12.2. Chuyển thành số dòng
+### 12.2. Converting to Line Numbers
 
 ~~~java
 if (start != Diagnostic.NOPOS && unit.getLineMap() != null) {
@@ -867,11 +867,11 @@ if (start != Diagnostic.NOPOS && unit.getLineMap() != null) {
 }
 ~~~
 
-Đây là **snippet**, cần import `javax.tools.Diagnostic`. `LineMap` trả dòng/cột theo source, không phải số byte trong file UTF-8. Nếu bạn cần chính xác một đoạn nguồn cho refactor, hãy giữ **source contents** gốc và dùng phạm vi offset hợp lệ, không cắt từ output `toString()`.
+This is a **snippet** requiring `import javax.tools.Diagnostic`. `LineMap` returns source lines and columns, not UTF-8 byte counts. If you need an exact source slice for refactoring, keep the original **source contents** and slice using valid offset bounds rather than slicing `toString()` output.
 
-### 12.3. Kiểm chứng thực tế với case colon có yield
+### 12.3. Real Verification with Colon Cases Containing `yield`
 
-Một kiểm tra riêng trên JDK 24 đã phân tích source:
+A separate check on JDK 24 analyzed the source:
 
 ~~~java
 int result = switch (n) {
@@ -881,7 +881,7 @@ int result = switch (n) {
 };
 ~~~
 
-Kết quả AST (trích thông tin **CaseKind/labels/statements/line** từ công cụ thử nghiệm):
+AST output (extracting **`CaseKind`/labels/statements/line** from the test utility):
 
 ~~~text
 kind=STATEMENT labels=0 stmts=1 first=YIELD line=4
@@ -889,32 +889,32 @@ kind=STATEMENT labels=1,2 stmts=1 first=YIELD line=5
 kind=STATEMENT labels= stmts=1 first=YIELD line=6
 ~~~
 
-Số dòng thuộc về **file thử nghiệm** cụ thể đã đặt switch trong một class/method, không phải số dòng của snippet rút gọn ngay phía trên. Điểm cần nhớ: **một switch expression hoàn toàn có thể có CaseTree kiểu STATEMENT, với `YieldTree` trong `getStatements()`**.
+The line numbers belong to the **specific test file** that placed the switch inside a class and method, not the line numbers of the abbreviated snippet above. Key point: **a switch expression can perfectly well contain `STATEMENT`-kind `CaseTree` nodes, with `YieldTree` inside `getStatements()`**.
 
-## 13. Scanner: tránh bỏ sót hoặc đếm trùng
+## 13. Scanner: Avoiding Missed Nodes or Double Counting
 
-### 13.1. Gọi super để duyệt xuống node con
+### 13.1. Call `super` to Traverse Child Nodes
 
-Trong ví dụ phần 8, mỗi override có:
+In the Section 8 example, each override ends with:
 
 ~~~java
 return super.visitSwitchExpression(tree, p);
 ~~~
 
-Điều này cho phép scanner tiếp tục vào **các node con**, bao gồm case bodies và `yield`. Nếu thay bằng `return null`, bạn có thể **bỏ sót các switch lồng nhau, yield và biểu thức trong body**, tùy thiết kế visitor.
+This allows the scanner to descend into **child nodes**, including case bodies and `yield`. Replacing it with `return null` can **miss nested switches, yields, and body expressions**, depending on your visitor design.
 
-### 13.2. Đừng xử lý case hai lần vô tình
+### 13.2. Do Not Process Cases Twice by Mistake
 
-Nếu bạn:
-1. Trong `visitSwitchExpression` lặp `tree.getCases()` và tăng `count`.
-2. Đồng thời override `visitCase` cũng tăng `count`.
-3. Sau đó gọi `super.visitSwitchExpression`.
+If you:
+1. Loop over `tree.getCases()` in `visitSwitchExpression` and increment `count`.
+2. Also override `visitCase` and increment `count`.
+3. Then call `super.visitSwitchExpression`.
 
-Một `CaseTree` sẽ bị tính **hai lần**. Hãy chọn:
-- **Chiến lược A:** tổng hợp trực tiếp trong `visitSwitch`/`visitSwitchExpression` và để `visitCase` chỉ dùng cho phân tích con cần thiết; hoặc
-- **Chiến lược B:** override `visitCase` một lần và lấy thông tin parent bằng `TreePathScanner.getCurrentPath()`, không lặp tăng lại.
+Each `CaseTree` will be counted **twice**. Choose either:
+- **Strategy A:** aggregate directly in `visitSwitch`/`visitSwitchExpression` and use `visitCase` only for needed child analysis; or
+- **Strategy B:** override `visitCase` once and inspect the parent via `TreePathScanner.getCurrentPath()`, without looping and incrementing again.
 
-### 13.3. Switch lồng nhau
+### 13.3. Nested Switches
 
 ~~~java
 switch (a) {
@@ -928,35 +928,35 @@ switch (a) {
 }
 ~~~
 
-Hai `SwitchTree` nằm lồng nhau. `TreePathScanner` giúp giữ **đường dẫn cha–con**, nên có thể phân biệt case thuộc switch nào. Không dùng một biến global `currentSwitch` rồi quên phục hồi khi thoát khỏi nested switch.
+Two `SwitchTree` nodes are nested. `TreePathScanner` maintains the **parent–child path**, letting you tell which switch owns a case. Do not rely on a single global `currentSwitch` field and forget to restore it upon exiting a nested switch.
 
-### 13.4. TreeScanner hay TreePathScanner?
+### 13.4. `TreeScanner` or `TreePathScanner`?
 
-| Công cụ | Hữu ích khi nào? |
+| Tool | When Is It Useful? |
 | --- | --- |
-| `TreeScanner<R,P>` | Duyệt nodes và thu thập dữ liệu đơn giản, không cần đường dẫn cha |
-| `TreePathScanner<R,P>` | Cần biết **path đến node hiện tại**, sử dụng `Trees.getElement(...)` hoặc thông tin semantic |
-| `TreeVisitor` trực tiếp | Muốn kiểm soát sâu mọi node mà không nhờ scanner mặc định |
+| `TreeScanner<R,P>` | Traversing nodes and collecting simple data without needing ancestor paths |
+| `TreePathScanner<R,P>` | Needing the **path to the current node**, using `Trees.getElement(...)`, or semantic info |
+| Direct `TreeVisitor` | Wanting low-level control over every node without default scanning |
 
-Ví dụ bài chọn `TreePathScanner` vì phù hợp mở rộng sang tool phân tích mã nhiều file và lồng nhau.
+The lesson's examples choose `TreePathScanner` because it scales cleanly to multi-file and nested analysis tools.
 
-## 14. AST parser không giống semantic checker
+## 14. An AST Parser Is Not a Semantic Checker
 
-### 14.1. parse() chỉ đọc cấu trúc
+### 14.1. `parse()` Reads Structure Only
 
-`JavacTask.parse()` xây AST từ source; nó không tự xác nhận đầy đủ:
-- Kiểu selector của switch hợp lệ hay không.
-- Các case constant có trùng giá trị hay không.
-- Pattern bị che khuất/dominated hoặc có exhaustive coverage.
-- Biểu thức `yield` có type phù hợp với switch expression.
-- Biến pattern đang ở đúng scope hay không.
-- Constant folding của một case expression dẫn tới giá trị nào.
+`JavacTask.parse()` builds an AST from source; it does not fully verify:
+- Whether the switch selector type is valid.
+- Whether case constants have duplicate values.
+- Whether a pattern is dominated/shadowed or whether coverage is exhaustive.
+- Whether a `yield` expression's type matches the switch expression.
+- Whether pattern variables are in valid scope.
+- What value constant folding of a case expression produces.
 
-Muốn quyết định những vấn đề ngữ nghĩa, gọi `analyze()` trong một compilation task phù hợp và sử dụng `Trees`/`TypeMirror`/`Element` cùng diagnostics khi cần. Không viết linter khẳng định “switch đã compile thành công” chỉ vì `parse()` trả về một `CompilationUnitTree`.
+To resolve these semantic questions, call `analyze()` on a suitable compilation task and use `Trees`/`TypeMirror`/`Element` alongside diagnostics when needed. Do not write a linter claiming "the switch compiled cleanly" just because `parse()` returned a `CompilationUnitTree`.
 
-### 14.2. Thu thập và kiểm tra diagnostics
+### 14.2. Collecting and Checking Diagnostics
 
-Một hướng cấu hình compiler:
+One way to configure the compiler:
 
 ~~~java
 DiagnosticCollector<JavaFileObject> diagnostics =
@@ -970,80 +970,80 @@ JavacTask task = (JavacTask) compilation;
 Iterable<? extends CompilationUnitTree> units = task.parse();
 ~~~
 
-Đây là **snippet**, các biến `compiler`, `fileManager`, `options`, `sources` cần chuẩn bị và import `javax.tools.DiagnosticCollector`/`JavaFileObject`. Dùng diagnostics để kiểm tra lỗi và xác định source locations.
+This is a **snippet**; variables `compiler`, `fileManager`, `options`, and `sources` must be prepared, along with importing `javax.tools.DiagnosticCollector` and `JavaFileObject`. Use diagnostics to check for errors and inspect source locations.
 
-**Lưu ý:** Nếu phân tích code có nhiều lỗi, `javac` có thể tạo `ErroneousTree` hoặc thông tin không đầy đủ. Một tool production phải **đối xử thận trọng** với tree thiếu/hỏng, không ném NPE hoặc tạo refactor sai.
+**Note:** When analyzing code with many errors, `javac` may produce `ErroneousTree` nodes or incomplete information. A production tool must **handle missing or malformed trees defensively**, without throwing NPEs or making invalid refactorings.
 
-### 14.3. Không dùng regex để thay parser
+### 14.3. Do Not Use Regex Instead of a Parser
 
-Một regex tìm `case .* ->` rất dễ nhầm:
-- Chuỗi `"case 1 ->"` trong string literal.
-- Comment.
-- Switch lồng nhau.
-- Pattern guard nhiều biểu thức.
-- Block nhiều dòng.
-- Cú pháp `case null, default`.
-- Những ký tự xuống dòng/Unicode escapes.
+A regex looking for `case .* ->` easily gets fooled by:
+- `"case 1 ->"` inside a string literal.
+- Comments.
+- Nested switches.
+- Pattern guards with complex expressions.
+- Multiline blocks.
+- `case null, default` syntax.
+- Line breaks and Unicode escapes.
 
-Compiler AST đã giải quyết một phần lớn khó khăn cú pháp. Khi cần sửa source mà bảo toàn comment và whitespace, có thể kết hợp **AST + source ranges**, nhưng vẫn cần cơ chế rewrite/refactor cẩn thận.
+The compiler AST solves much of this syntactic complexity. When modifying source while preserving comments and whitespace, you can combine **AST + source ranges**, though a careful rewrite/refactoring mechanism is still required.
 
-## 15. Các lỗi thường gặp khi đọc CaseTree
+## 15. Common Mistakes When Reading `CaseTree`
 
-| Sai lầm | Điều có thể xảy ra | Cách đúng |
+| Mistake | What Can Go Wrong | Correct Approach |
 | --- | --- | --- |
-| Chỉ override `visitSwitch` | Không thấy switch expression | Override cả `visitSwitchExpression` |
-| Coi mọi case là `RULE` | `getBody()` trả null cho colon case | Kiểm tra `getCaseKind()` |
-| Gọi `getStatements().size()` cho arrow case | `NullPointerException` | Dùng `getBody()` khi RULE |
-| Coi mọi RULE body là `ExpressionTree` | Sai với `BlockTree`, `ThrowTree`, `ExpressionStatementTree` | Xem `Tree.Kind` hoặc `instanceof` |
-| Coi `yield` luôn là body trực tiếp | Bỏ qua block chứa `YieldTree` | Duyệt con của `BlockTree` |
-| Dùng `getExpression()` deprecated | Mất các label sau nhãn thứ nhất | Dùng `getExpressions()` / `getLabels()` |
-| Coi `getExpressions().isEmpty()` luôn là default đơn | Không đại diện đủ syntax hiện đại | Java 21+ dùng `getLabels()` |
-| Đếm mỗi `case 0: case 1:` như một CaseTree | Sai số node trong colon grouping | Duyệt `getCases()` và kiểm thử |
-| Nhầm `case 1, 2 ->` thành hai CaseTree | Đếm sai nhóm cú pháp | Một CaseTree có hai label expressions |
-| Dùng `getStatements()` đọc `case -> { ... }` | Không thấy statements trong block | `getBody()` rồi cast `BlockTree` nếu phù hợp |
-| Coi AST là kết quả đánh giá biểu thức hằng | Chẩn đoán sai giá trị case | Kết hợp semantic analysis |
-| Gọi `Tree.toString()` rồi dùng regex | Dễ sai về comment/format/nested constructs | Duyệt typed nodes và source positions |
-| Sử dụng `getLabels()` trong mã `--release 17` | API preview/khác phiên bản; không ổn định cho target cũ | Dùng Java 21+ ổn định hoặc `getExpressions()` cho mã Java17 cổ điển |
-| Coi `getGuard()` là một label | Nhầm số nhãn và điều kiện `when` | Đọc guard riêng |
-| Không xét `Diagnostic.NOPOS` | Sai offset, có thể crash khi slice source | Kiểm tra tính hợp lệ vị trí |
-| Parse xong là coi source hợp lệ | Bỏ qua lỗi type, domination, exhaustiveness | Kiểm tra diagnostics và semantic analysis |
-| Tự dùng `com.sun.tools.javac.*` implementation internals | Rủi ro không tương thích JDK | Dùng `com.sun.source.*` được tài liệu hóa |
-| Chạy tool trên runtime đã loại `jdk.compiler` | `ToolProvider.getSystemJavaCompiler()` có thể null | Chạy bằng JDK hoặc runtime chứa module compiler |
+| Overriding only `visitSwitch` | Misses switch expressions | Override `visitSwitchExpression` as well |
+| Treating every case as `RULE` | `getBody()` returns `null` for colon cases | Check `getCaseKind()` |
+| Calling `getStatements().size()` on an arrow case | `NullPointerException` | Use `getBody()` when `RULE` |
+| Assuming every `RULE` body is an `ExpressionTree` | Fails on `BlockTree`, `ThrowTree`, `ExpressionStatementTree` | Check `Tree.Kind` or `instanceof` |
+| Assuming `yield` is always the direct body | Skips blocks containing `YieldTree` | Traverse children of `BlockTree` |
+| Using deprecated `getExpression()` | Loses labels after the first | Use `getExpressions()` / `getLabels()` |
+| Assuming `getExpressions().isEmpty()` always means standalone default | Cannot represent modern syntax fully | On Java 21+, use `getLabels()` |
+| Counting `case 0: case 1:` as one `CaseTree` | Wrong node count in colon grouping | Iterate `getCases()` and test |
+| Mistaking `case 1, 2 ->` for two `CaseTree` nodes | Miscounts syntactic groups | One `CaseTree` with two label expressions |
+| Using `getStatements()` to read `case -> { ... }` | Misses statements inside the block | Call `getBody()`, then cast to `BlockTree` if applicable |
+| Treating the AST as evaluated constant results | Misdiagnoses case values | Combine with semantic analysis |
+| Calling `Tree.toString()` and running regex | Breaks on comments/formatting/nesting | Traverse typed nodes and source positions |
+| Using `getLabels()` in `--release 17` code | Preview/version-specific API; not stable for older targets | Use stable Java 21+ or `getExpressions()` for classic Java 17 code |
+| Treating `getGuard()` as a label | Mixes up label count and `when` condition | Read the guard separately |
+| Ignoring `Diagnostic.NOPOS` | Invalid offsets, potential crash when slicing source | Validate position values |
+| Treating successful parse as valid code | Misses type, dominance, and exhaustiveness errors | Check diagnostics and semantic analysis |
+| Using `com.sun.tools.javac.*` implementation internals | JDK compatibility risk | Use documented `com.sun.source.*` APIs |
+| Running tool on a runtime missing `jdk.compiler` | `ToolProvider.getSystemJavaCompiler()` can be `null` | Run on a JDK or runtime containing the compiler module |
 
-## 16. Trường hợp Java 14 và thay đổi của ngôn ngữ qua thời gian
+## 16. Java 14 Context and Language Evolution Over Time
 
-### 16.1. Vì sao Java 14 là mốc quan trọng?
+### 16.1. Why Is Java 14 a Milestone?
 
-**JEP 361** chuẩn hóa switch expressions trong Java 14:
-- Switch có thể **trả giá trị**.
-- Nhánh `->` giúp tránh fall-through ngoài ý muốn trong mô hình phổ biến.
-- Block của switch expression có thể dùng **`yield`** để trả giá trị cho switch.
-- Compiler AST có `SwitchExpressionTree` và node `YieldTree`.
+**JEP 361** standardized switch expressions in Java 14:
+- A switch can **return a value**.
+- `->` branches prevent unintended fall-through in the common case.
+- A switch expression block can use **`yield`** to deliver a value to the switch.
+- The compiler AST provides `SwitchExpressionTree` and `YieldTree`.
 
-Đây **vẫn là kiến thức hiện hành**, không phải feature đã lỗi thời. Cách gọi `yield` cũng cần phân biệt với `return`: `yield` đưa giá trị ra khỏi **switch expression**, trong khi `return` trả khỏi method/lambda tương ứng.
+This is **still current knowledge**, not an obsolete feature. Using `yield` must also be distinguished from `return`: `yield` delivers a value out of the **switch expression**, whereas `return` returns from the enclosing method or lambda.
 
-### 16.2. Java 21 mở rộng tập nhãn
+### 16.2. Java 21 Expands the Label Set
 
-**Pattern matching for switch** được chuẩn hóa trong Java 21. AST cần phân biệt:
-- Constant case label.
-- Pattern case label.
-- `default` label.
-- Guard `when`.
+**Pattern matching for switch** was standardized in Java 21. The AST must distinguish:
+- Constant case labels.
+- Pattern case labels.
+- `default` labels.
+- `when` guards.
 
-Trên Java 21+, `CaseTree.getLabels()` và `getGuard()` là cách đọc phù hợp. Đừng dạy cách dùng **preview flags của Java 17** như lựa chọn chuẩn cho dự án hiện đại.
+On Java 21+, `CaseTree.getLabels()` and `getGuard()` are the right ways to read them. Do not teach **Java 17 preview flags** as the standard approach for modern projects.
 
-### 16.3. Phần API nào cần tránh?
+### 16.3. Which APIs Should Be Avoided?
 
-- **`CaseTree.getExpression()` deprecated:** không xây tool mới phụ thuộc nó.
-- Các lớp triển khai nội bộ compiler không được công bố: không dùng để truy xuất member fields chỉ có ở một build.
-- Cú pháp pattern switch preview của các JDK cũ: không lấy làm mẫu chính thức.
-- Phân tích chuỗi bằng regex thay vì typed AST khi bài toán cần cấu trúc.
+- **Deprecated `CaseTree.getExpression()`:** do not build new tools depending on it.
+- Unexported internal compiler implementation classes: do not rely on member fields specific to one build.
+- Preview pattern switch syntax from older JDKs: do not use as an official model.
+- Regex string parsing instead of typed ASTs when structure matters.
 
-Thay vào đó, chọn **mức JDK mục tiêu có chủ đích** và dựa vào Javadoc của chính version đó.
+Instead, choose an **explicit target JDK level** and follow the Javadoc of that version.
 
-## 17. Bài tập thực hành có đáp án
+## 17. Practice Exercises with Answers
 
-### Bài 1 — Phân biệt node cha
+### Exercise 1 — Identifying the Parent Node
 
 ~~~java
 String v = switch (n) {
@@ -1052,21 +1052,21 @@ String v = switch (n) {
 };
 ~~~
 
-**Hỏi:** AST node switch là `SwitchTree` hay `SwitchExpressionTree`?
+**Question:** Is the switch AST node a `SwitchTree` or a `SwitchExpressionTree`?
 
-**Đáp án:** `SwitchExpressionTree` vì switch tạo giá trị được gán cho `v`. Các nhánh con vẫn là `CaseTree`.
+**Answer:** `SwitchExpressionTree`, because the switch produces a value assigned to `v`. The child branches are still `CaseTree` nodes.
 
-### Bài 2 — Hai nhãn trong một case
+### Exercise 2 — Two Labels in One Case
 
 ~~~java
 case 1, 2 -> "small";
 ~~~
 
-**Hỏi:** Có bao nhiêu CaseTree? `getExpressions().size()` bằng bao nhiêu trong Java 17?
+**Question:** How many `CaseTree` nodes are there? What is `getExpressions().size()` in Java 17?
 
-**Đáp án:** Một CaseTree; hai expression labels, nên size là **2**.
+**Answer:** One `CaseTree`; two expression labels, so the size is **2**.
 
-### Bài 3 — Phần thân rule là gì?
+### Exercise 3 — What Is the Rule Body?
 
 ~~~java
 case 1 -> {
@@ -1074,9 +1074,9 @@ case 1 -> {
 }
 ~~~
 
-**Đáp án:** `getCaseKind() == RULE`; `getBody().getKind() == BLOCK`. `YieldTree` nằm **bên trong block**, không phải body trực tiếp.
+**Answer:** `getCaseKind() == RULE`; `getBody().getKind() == BLOCK`. `YieldTree` is **inside the block**, not the direct body.
 
-### Bài 4 — Colon case và null
+### Exercise 4 — Colon Case and `null`
 
 ~~~java
 case 0:
@@ -1085,9 +1085,9 @@ case 1:
     break;
 ~~~
 
-**Đáp án:** `CaseTree` cho `case 0:` là `STATEMENT` và có **0 statements** trong ví dụ; `case 1:` có **2 statements**. `getBody() == null` cho cả hai.
+**Answer:** `CaseTree` for `case 0:` is `STATEMENT` and has **0 statements** in the example; `case 1:` has **2 statements**. `getBody() == null` for both.
 
-### Bài 5 — Lỗi getStatements
+### Exercise 5 — `getStatements` Error
 
 ~~~java
 if (caseTree.getStatements().size() > 0) {
@@ -1095,29 +1095,29 @@ if (caseTree.getStatements().size() > 0) {
 }
 ~~~
 
-**Hỏi:** Vì sao mã dễ crash?
+**Question:** Why is this code prone to crashing?
 
-**Đáp án:** Nếu case dùng `->`, `getStatements()` trả `null`. Kiểm tra `getCaseKind()`, sau đó dùng `getBody()` hoặc `getStatements()` tương ứng.
+**Answer:** If the case uses `->`, `getStatements()` returns `null`. Check `getCaseKind()` first, then use `getBody()` or `getStatements()` accordingly.
 
-### Bài 6 — Default trên Java 21+
+### Exercise 6 — `default` on Java 21+
 
 ~~~java
 case null, default -> "other";
 ~~~
 
-**Hỏi:** `getLabels()` trả bao nhiêu phần tử và thuộc loại nào?
+**Question:** How many elements does `getLabels()` return and of what types?
 
-**Đáp án:** **2**: `ConstantCaseLabelTree` cho `null` và `DefaultCaseLabelTree` cho `default`. Không nên suy luận từ `getExpressions()` rằng đây chỉ là standalone default.
+**Answer:** **2**: a `ConstantCaseLabelTree` for `null` and a `DefaultCaseLabelTree` for `default`. Do not infer from `getExpressions()` that this is merely a standalone default.
 
-### Bài 7 — Guard có là label thứ hai không?
+### Exercise 7 — Is a Guard a Second Label?
 
 ~~~java
 case String s when s.length() > 3 -> "long";
 ~~~
 
-**Đáp án:** Không. `getLabels()` có **một pattern label**, còn `getGuard()` trả **ExpressionTree** mô tả `s.length() > 3`.
+**Answer:** No. `getLabels()` has **one pattern label**, while `getGuard()` returns the **`ExpressionTree`** representing `s.length() > 3`.
 
-### Bài 8 — Colon case trong switch expression
+### Exercise 8 — Colon Case Inside a Switch Expression
 
 ~~~java
 int out = switch (n) {
@@ -1126,17 +1126,17 @@ int out = switch (n) {
 };
 ~~~
 
-**Đáp án:** Node cha là `SwitchExpressionTree`, mỗi CaseTree có `CaseKind.STATEMENT`, `getStatements()` chứa `YieldTree`. Không thể suy ra `CaseKind.RULE` chỉ từ loại node cha.
+**Answer:** The parent node is `SwitchExpressionTree`, each `CaseTree` has `CaseKind.STATEMENT`, and `getStatements()` contains `YieldTree`. You cannot infer `CaseKind.RULE` solely from the parent node type.
 
-### Bài 9 — Kiểm tra lỗi phân tích cú pháp
+### Exercise 9 — Checking Syntax Analysis Errors
 
-Bạn gọi `task.parse()` và nhận `CompilationUnitTree`. Có thể tuyên bố code biên dịch thành công, không thiếu case và không trùng case labels không?
+You call `task.parse()` and receive a `CompilationUnitTree`. Can you claim the code compiles cleanly, has no missing cases, and has no duplicate case labels?
 
-**Đáp án:** **Không.** `parse()` cung cấp AST; validation kiểu, exhaustiveness và duplicate constants cần diagnostics/semantic analysis.
+**Answer:** **No.** `parse()` provides the AST; type validation, exhaustiveness, and duplicate constant checks require diagnostics and semantic analysis.
 
-### Bài 10 — Đếm label alternatives
+### Exercise 10 — Counting Label Alternatives
 
-Một công cụ đếm số phần tử `case` trong:
+A tool counts `case` elements in:
 
 ~~~java
 switch (n) {
@@ -1146,63 +1146,63 @@ switch (n) {
 }
 ~~~
 
-**Đáp án:** **3 CaseTree**, nhưng **4 label alternatives** nếu tính `default` là một alternative và `1`, `2`, `3` riêng rẽ. Tool phải xác định nó cần đếm cái nào.
+**Answer:** **3 `CaseTree` nodes**, yet **4 label alternatives** if counting `default` as one alternative alongside `1`, `2`, and `3` individually. The tool must specify what it intends to count.
 
-### Bài 11 — Chọn API trên target Java 17
+### Exercise 11 — Choosing APIs Targeting Java 17
 
-Ứng dụng linter được biên dịch với `--release 17` và chỉ cần đọc các `case` có constant labels truyền thống.
+A linter application is compiled with `--release 17` and only needs to read `case` branches with traditional constant labels.
 
-**Đáp án:** `CaseTree.getExpressions()` cùng `getCaseKind()`, `getBody()` và `getStatements()`. Không dùng API Java 21 trong code target Java17.
+**Answer:** `CaseTree.getExpressions()` together with `getCaseKind()`, `getBody()`, and `getStatements()`. Do not use Java 21 APIs in code targeting Java 17.
 
-### Bài 12 — Định vị source
+### Exercise 12 — Locating Source
 
-Bạn cần đánh dấu chính xác dòng của `case 3 ->` khi hiển thị diagnostic.
+You need to highlight the exact line of `case 3 ->` when displaying a diagnostic.
 
-**Đáp án:** `Trees.instance(task).getSourcePositions().getStartPosition(unit, caseTree)` rồi dùng `unit.getLineMap().getLineNumber(start)` khi vị trí hợp lệ và không phải `Diagnostic.NOPOS`.
+**Answer:** `Trees.instance(task).getSourcePositions().getStartPosition(unit, caseTree)`, then `unit.getLineMap().getLineNumber(start)` when the position is valid and not `Diagnostic.NOPOS`.
 
-## 18. Checklist khi viết công cụ phân tích switch
+## 18. Checklist When Writing a Switch Analysis Tool
 
-- [ ] Dùng **`jdk.compiler` Compiler Tree API**, không dựa vào compiler implementation internals.
-- [ ] Override cả **`visitSwitch`** và **`visitSwitchExpression`** khi cần quét mọi switch.
-- [ ] Phân biệt **node cha** với **`CaseKind`** của từng case.
-- [ ] Với **RULE**, đọc `getBody()` và kiểm tra kind trước khi cast.
-- [ ] Với **STATEMENT**, đọc `getStatements()` và chấp nhận danh sách rỗng.
-- [ ] Đọc đầy đủ nhãn biểu thức bằng **`getExpressions()`** cho target Java17.
-- [ ] Không dùng **`getExpression()` deprecated**.
-- [ ] Với target **Java21+**, dùng **`getLabels()`** để hỗ trợ constant, pattern, null, default.
-- [ ] Đọc **`getGuard()`** riêng, không gộp guard thành label.
-- [ ] Phân biệt `case 1, 2 ->` với `case 1: case 2:`.
-- [ ] Với switch expression, xử lý `YieldTree` cả khi nằm trong `BlockTree` và trong colon case statement list.
-- [ ] Có chiến lược scanner **không đếm trùng** và không bỏ sót nested switch.
-- [ ] Khi cần sửa source, dùng **SourcePositions/LineMap** và kiểm tra `NOPOS`.
-- [ ] Có diagnostics và semantic analysis khi kết luận code hợp lệ hay không.
-- [ ] Biên dịch/test tool với **`--release` tương ứng**; không dùng preview syntax làm mặc định.
-- [ ] Kiểm thử trên source có `default`, nhiều nhãn, statement rỗng, block, throw, yield, pattern và guard.
-- [ ] Không coi `Tree.toString()` là biểu diễn nguyên bản của source hoặc một bộ parser thay thế.
-- [ ] Không kết luận một case chắc chắn được thực thi chỉ từ AST; đó là bài toán control-flow/runtime riêng.
+- [ ] Use the **`jdk.compiler` Compiler Tree API**, not compiler implementation internals.
+- [ ] Override both **`visitSwitch`** and **`visitSwitchExpression`** when scanning all switches.
+- [ ] Distinguish the **parent node** from each case's **`CaseKind`**.
+- [ ] For **`RULE`**, read `getBody()` and check the kind before casting.
+- [ ] For **`STATEMENT`**, read `getStatements()` and accept empty lists.
+- [ ] Read all expression labels with **`getExpressions()`** when targeting Java 17.
+- [ ] Do not use deprecated **`getExpression()`**.
+- [ ] For **Java 21+** targets, use **`getLabels()`** to support constant, pattern, null, and default labels.
+- [ ] Read **`getGuard()`** separately; do not treat guards as labels.
+- [ ] Distinguish `case 1, 2 ->` from `case 1: case 2:`.
+- [ ] For switch expressions, handle `YieldTree` both inside `BlockTree` and in colon case statement lists.
+- [ ] Use a scanner strategy that **avoids double counting** and does not miss nested switches.
+- [ ] When modifying source, use **`SourcePositions`/`LineMap`** and check `NOPOS`.
+- [ ] Include diagnostics and semantic analysis when concluding whether code is valid.
+- [ ] Compile and test the tool with the **appropriate `--release`**; do not use preview syntax by default.
+- [ ] Test on source with `default`, multiple labels, empty statement lists, blocks, throws, yields, patterns, and guards.
+- [ ] Do not treat `Tree.toString()` as an exact representation of source or a parser replacement.
+- [ ] Do not conclude a case definitely executes at runtime solely from the AST; that is a separate control-flow/runtime problem.
 
-## 19. Tóm tắt
+## 19. Summary
 
-**Đọc phần thân và nhãn case** nghĩa là kết hợp đúng các API:
+**Reading case bodies and labels** means combining the right APIs:
 
-1. **`SwitchTree` / `SwitchExpressionTree`** cho node switch; gọi `getCases()` để lấy các `CaseTree`.
-2. **`CaseTree.getCaseKind()`** để phân biệt **RULE (`->`)** và **STATEMENT (`:`)**.
-3. **`getBody()`** cho RULE; phần thân có thể là expression, block, statement hoặc throw.
-4. **`getStatements()`** cho STATEMENT; danh sách có thể rỗng và có thể chứa `YieldTree` khi node cha là switch expression.
-5. **`getExpressions()`** cho biểu thức nhãn theo API Java17; **không dùng `getExpression()` deprecated**.
-6. **`getLabels()` và `getGuard()` từ Java21** để xử lý đầy đủ constant/pattern/null/default và `when`.
-7. **`TreePathScanner`, `SourcePositions` và diagnostics** để mở rộng từ bài tập thành một tool phân tích source nghiêm túc.
+1. **`SwitchTree` / `SwitchExpressionTree`** for the switch node; call `getCases()` to obtain `CaseTree` nodes.
+2. **`CaseTree.getCaseKind()`** to distinguish **`RULE` (`->`)** and **`STATEMENT` (`:`)**.
+3. **`getBody()`** for `RULE`; the body may be an expression, block, statement, or throw.
+4. **`getStatements()`** for `STATEMENT`; the list can be empty and can contain `YieldTree` when the parent node is a switch expression.
+5. **`getExpressions()`** for label expressions in Java 17 APIs; **do not use deprecated `getExpression()`**.
+6. **`getLabels()` and `getGuard()` from Java 21** to fully handle constant/pattern/null/default labels and `when`.
+7. **`TreePathScanner`, `SourcePositions`, and diagnostics** to scale from an exercise into a serious source analysis tool.
 
-**Tính đúng của linter** đòi hỏi không nhầm số label với số CaseTree, không bỏ sót nhánh `default`, không gọi body API sai CaseKind, và không giả định parse tree tự chứng minh chương trình hợp lệ. Những nguyên tắc này vẫn có giá trị trên các JDK hiện nay.
+**Linter correctness** requires not confusing label count with `CaseTree` count, not omitting `default` branches, not calling body APIs for the wrong `CaseKind`, and not assuming a parsed tree proves program validity. These principles remain valid across current JDKs.
 
-**Tài liệu chính thức, còn áp dụng:**
+**Official, still-applicable sources:**
 - [Oracle Java SE 25 — CaseTree](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/CaseTree.html): `getLabels`, `getGuard`, `getExpressions`, `getBody`, `getStatements`, `getCaseKind`.
-- [Oracle Java SE 17 — CaseTree](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/tree/CaseTree.html): API biểu thức nhãn và body phù hợp Java17.
+- [Oracle Java SE 17 — CaseTree](https://docs.oracle.com/en/java/javase/17/docs/api/jdk.compiler/com/sun/source/tree/CaseTree.html): label expression and body APIs suited to Java 17.
 - [Oracle Java SE 25 — SwitchTree](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/SwitchTree.html): switch statement AST.
 - [Oracle Java SE 25 — SwitchExpressionTree](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/SwitchExpressionTree.html): switch expression AST.
-- [Oracle Java SE 25 — Package com.sun.source.tree](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/package-summary.html): các nhãn và AST node hiện đại.
+- [Oracle Java SE 25 — Package com.sun.source.tree](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/tree/package-summary.html): modern labels and AST nodes.
 - [Oracle Java SE 21 — Module jdk.compiler](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.compiler/module-summary.html): Compiler Tree API public surface.
-- [Oracle Java SE 25 — JavacTask](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html): `parse()` và `analyze()`.
-- [Oracle Java SE 25 — SourcePositions](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/SourcePositions.html): đọc vị trí AST.
-- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): tính năng chuẩn hóa từ Java14.
-- [OpenJDK JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): pattern switch ổn định Java21.
+- [Oracle Java SE 25 — JavacTask](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/JavacTask.html): `parse()` and `analyze()`.
+- [Oracle Java SE 25 — SourcePositions](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.compiler/com/sun/source/util/SourcePositions.html): reading AST positions.
+- [OpenJDK JEP 361 — Switch Expressions](https://openjdk.org/jeps/361): standardized feature since Java 14.
+- [OpenJDK JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): pattern switches stabilized in Java 21.

@@ -1,56 +1,56 @@
-# Phân biệt key encapsulation mechanism với key agreement và mã hóa dữ liệu
+# Distinguishing Key Encapsulation Mechanisms from Key Agreement and Data Encryption
 
-## 1. Mục tiêu và trạng thái API trong Java hiện hành
+## 1. Objectives and current API status in Java
 
-Trong chương **Trao đổi khóa ML-KEM** của module `JAVA_VERSION_JAVA24`, mục tiêu quan trọng nhất là phân biệt ba công việc **thiết lập khóa**, **đồng thuận khóa kiểu Diffie–Hellman**, và **mã hóa thông điệp**. Sau bài này, bạn có thể:
+In the **ML-KEM Key Encapsulation** chapter of module `JAVA_VERSION_JAVA24`, the most important goal is distinguishing three operations: **key establishment**, **Diffie–Hellman-style key agreement**, and **message encryption**. After this lesson, you will be able to:
 
-1. Mô tả đúng các vai trò của **Key Encapsulation Mechanism (KEM)**: sinh cặp khóa ở bên nhận, encapsulate ở bên gửi, decapsulate ở bên nhận.
-2. Phân biệt đầu ra của KEM là **shared secret** và **encapsulation message (KEM ciphertext)**; không nhầm ciphertext này với dữ liệu ứng dụng đã mã hóa.
-3. So sánh KEM với `KeyAgreement` như X25519/ECDH và `Cipher` như AES-GCM trên Java.
-4. Dùng các API chuẩn `KeyPairGenerator`, `javax.crypto.KEM`, `KeyAgreement`, `Cipher`, `Mac` để xem luồng dữ liệu đầu cuối trên **JDK 24**, không cần preview.
-5. Giải thích vì sao cần **xác thực khóa công khai/danh tính**, **KDF**, **AEAD**, khóa vòng đời hợp lý và một **giao thức trao đổi khóa hoàn chỉnh**.
-6. Nhận diện khác biệt giữa **JEP 496 (Java 24, ML-KEM primitive)** và **JEP 527 (Java 27, TLS 1.3 hybrid key exchange)**.
+1. Accurately describe the roles of a **Key Encapsulation Mechanism (KEM)**: generating a key pair on the receiver side, encapsulating on the sender side, and decapsulating on the receiver side.
+2. Distinguish KEM outputs—a **shared secret** and an **encapsulation message (KEM ciphertext)**—without confusing this ciphertext with encrypted application data.
+3. Compare KEM with `KeyAgreement` (such as X25519/ECDH) and `Cipher` (such as AES-GCM) in Java.
+4. Use standard APIs—`KeyPairGenerator`, `javax.crypto.KEM`, `KeyAgreement`, `Cipher`, and `Mac`—to observe the end-to-end data flow on **JDK 24**, without preview flags.
+5. Explain why **public key / identity authentication**, a **KDF**, **AEAD**, proper key lifecycle management, and a **complete key-exchange protocol** are required.
+6. Identify the difference between **JEP 496 (Java 24, ML-KEM primitive)** and **JEP 527 (Java 27, TLS 1.3 hybrid key exchange)**.
 
-> **Tình trạng đến 29/11/2026:** `javax.crypto.KEM` là API chuẩn từ **Java 21 — JEP 452**. **Java 24 — JEP 496** bổ sung triển khai **ML-KEM** của chuẩn **NIST FIPS 203** qua provider `SunJCE`, với các tên `ML-KEM`, `ML-KEM-512`, `ML-KEM-768`, `ML-KEM-1024`. Đây là **triển khai mật mã có thể dùng thông qua API chuẩn**, không phải preview/incubator. Java 24 đồng thời giới thiệu **KDF API ở trạng thái preview (JEP 478)**; API `javax.crypto.KDF` mới được **chuẩn hóa từ Java 25 (JEP 510)**. **Java 27 — JEP 527** bổ sung hybrid ML-KEM + ECDHE trong **TLS 1.3** của SunJSSE, với nhóm `X25519MLKEM768` được ưu tiên theo mặc định nếu hai phía đều hỗ trợ. **Có ML-KEM API từ Java 24 không có nghĩa TLS của Java 24 tự động dùng ML-KEM.**
+> **Status as of November 29, 2026:** `javax.crypto.KEM` has been a standard API since **Java 21 — JEP 452**. **Java 24 — JEP 496** adds the **ML-KEM** implementation of **NIST FIPS 203** via the `SunJCE` provider, under the names `ML-KEM`, `ML-KEM-512`, `ML-KEM-768`, and `ML-KEM-1024`. This is a **cryptographic implementation usable through standard APIs**, not a preview or incubator feature. Java 24 also introduced the **KDF API in preview (JEP 478)**; `javax.crypto.KDF` became **standard in Java 25 (JEP 510)**. **Java 27 — JEP 527** adds hybrid ML-KEM + ECDHE in SunJSSE **TLS 1.3**, with `X25519MLKEM768` preferred by default when both sides support it. **Having the ML-KEM API in Java 24 does not mean Java 24 TLS automatically uses ML-KEM.**
 
-Java 24 là một bản non-LTS đã hết vòng cập nhật thông thường. Với sản phẩm mới, chọn JDK còn được vendor hỗ trợ, kiểm tra security provider và thử nghiệm giao thức trên các JDK triển khai. Kiến thức FIPS 203 và việc phân biệt KEM, key agreement, AEAD vẫn áp dụng cho các phiên bản Java hiện hành.
+Java 24 is a non-LTS release past its regular update window. For new production systems, choose a vendor-supported JDK, verify the security provider, and test your protocol on the target JDKs. The FIPS 203 concepts and the distinction among KEM, key agreement, and AEAD continue to apply to current Java releases.
 
-## 2. Ba nhiệm vụ mật mã thường bị gọi chung là “trao đổi khóa”
+## 2. Three cryptographic tasks often grouped together as "key exchange"
 
-| Nhiệm vụ | Câu hỏi cần giải quyết | Input chủ yếu | Output | API Java điển hình |
+| Task | Question Addressed | Primary Inputs | Outputs | Typical Java API |
 |---|---|---|---|---|
-| **KEM — key encapsulation** | Bên gửi làm sao tạo **shared secret** mà bên nhận có private key khôi phục được? | Public key người nhận, randomness; người nhận có private key | Shared secret ở cả hai phía và **encapsulation bytes** được truyền | `KEM`, `KEM.Encapsulator`, `KEM.Decapsulator` |
-| **DH-style key agreement** | Hai bên dùng **cặp khóa riêng của mình và public key của bên kia** để thống nhất bí mật chung như thế nào? | Private key bên mình, public key bên kia | Shared secret ở hai phía | `KeyAgreement` + `KeyPairGenerator`, ví dụ X25519 |
-| **Mã hóa dữ liệu đối xứng** | Biến **plaintext** thành **ciphertext của ứng dụng** bằng khóa đã thống nhất như thế nào? | Symmetric key, nonce/IV, plaintext, AAD (nếu có) | Encrypted payload và authentication tag | `Cipher` với `AES/GCM/NoPadding` |
+| **KEM — key encapsulation** | How does the sender generate a **shared secret** that the receiver holding a private key can recover? | Receiver's public key, randomness; receiver holds private key | Shared secret on both sides and transmitted **encapsulation bytes** | `KEM`, `KEM.Encapsulator`, `KEM.Decapsulator` |
+| **DH-style key agreement** | How do two parties use **their own key pair and the other party's public key** to agree on a shared secret? | Own private key, peer's public key | Shared secret on both sides | `KeyAgreement` + `KeyPairGenerator`, e.g., X25519 |
+| **Symmetric data encryption** | How is **plaintext** transformed into **application ciphertext** using an established key? | Symmetric key, nonce/IV, plaintext, AAD (if any) | Encrypted payload and authentication tag | `Cipher` with `AES/GCM/NoPadding` |
 
-**Chúng không thay thế nhau.** KEM và key agreement đều thuộc **key establishment** theo nghĩa rộng. Điểm khác biệt là **kiểu cơ chế**: trong một KEM, một bên encapsulate đến public key của bên kia và gửi encapsulation message; trong giao thức DH hai bên thường đóng góp secret key material và trao đổi public keys rồi tính secret qua `doPhase`. Sau khi có shared secret, một giao thức an toàn thường dùng **KDF** để tạo khóa phù hợp cho **AEAD** hoặc các mục đích khác.
+**They do not replace one another.** Both KEM and key agreement fall under **key establishment** broadly. The difference lies in the **mechanism**: in a KEM, one party encapsulates to the other party's public key and sends an encapsulation message; in a DH protocol, both parties typically contribute secret key material, exchange public keys, and compute the secret via `doPhase`. Once a shared secret is established, a secure protocol normally feeds it into a **KDF** to derive keys for **AEAD** or other purposes.
 
-Chúng cũng khác **digital signature**:
+They also differ from **digital signatures**:
 
-- **ML-KEM (FIPS 203 / JEP 496):** thiết lập shared secret, có tính chất chống lại loại tấn công lượng tử đang được tiêu chuẩn hóa.
-- **ML-DSA (FIPS 204 / JEP 497):** ký và kiểm tra chữ ký để xác minh nguồn gốc, toàn vẹn của thông điệp.
-- **AES-GCM:** mã hóa dữ liệu và phát hiện thay đổi dữ liệu với một khóa bí mật đã có.
+- **ML-KEM (FIPS 203 / JEP 496):** establishes a shared secret, with properties designed to resist standardized classes of quantum attacks.
+- **ML-DSA (FIPS 204 / JEP 497):** signs and verifies signatures to authenticate message origin and integrity.
+- **AES-GCM:** encrypts data and detects tampering using an already established secret key.
 
-Một chương trình chỉ gọi `KEM.encapsulate()` **chưa xác thực danh tính**, **chưa mã hóa payload** và **chưa phải một giao thức an toàn hoàn chỉnh**.
+A program that merely calls `KEM.encapsulate()` **has not authenticated identity**, **has not encrypted any payload**, and **is not a complete secure protocol**.
 
-## 3. Luồng dữ liệu của ML-KEM: hai khóa ở đâu?
+## 3. ML-KEM data flow: where are the two keys?
 
-Sơ đồ hai bên **Alice (người gửi)** và **Bob (người nhận)**:
+Two-party diagram for **Alice (sender)** and **Bob (receiver)**:
 
 ```text
 BOB / RECEIVER                              ALICE / SENDER
 ------------------                          --------------------------
 KeyPairGenerator("ML-KEM")
      |
-     +-- public key -----------------------> Nhận public key của Bob
+     +-- public key -----------------------> Receives Bob's public key
      |
-     +-- private key (GIỮ BÍ MẬT)           KEM.newEncapsulator(publicKey)
+     +-- private key (KEPT SECRET)          KEM.newEncapsulator(publicKey)
                                                   |
-                                           encapsulate() tạo:
+                                           encapsulate() produces:
                                               + K_sender (secret)
                                               + c (encapsulation bytes)
                                                   |
-Nhận c <-------------------------------------- chỉ gửi c
+Receives c <---------------------------------- sends c only
      |
 KEM.newDecapsulator(privateKey)
      |
@@ -58,43 +58,43 @@ decapsulate(c)
      |
 K_receiver (secret)
 
-K_sender == K_receiver (khi giao thức/khóa/ciphertext khớp)
+K_sender == K_receiver (when protocol/keys/ciphertext match)
       |
-      +----> KDF với salt/context  ----> Khóa AES cho mỗi bên
+      +----> KDF with salt/context  ----> AES keys for each side
       |
-      +----> AES-GCM: bên gửi encrypt, bên nhận decrypt + verify tag
+      +----> AES-GCM: sender encrypts, receiver decrypts + verifies tag
 ```
 
-**Tuyệt đối không truyền `K_sender` hoặc `K_receiver` qua mạng**. Bên gửi chỉ gửi **`c = encapsulated.encapsulation()`** và những metadata công khai mà giao thức cần, chẳng hạn phiên bản, thuật toán, IV và KDF salt. Bên nhận dùng **private key** để khôi phục secret.
+**Never transmit `K_sender` or `K_receiver` over the network.** The sender sends only **`c = encapsulated.encapsulation()`** and whatever public metadata the protocol requires, such as version, algorithm, IV, and KDF salt. The receiver uses its **private key** to recover the secret.
 
-**KEM ciphertext `c` không phải ciphertext của file, JSON hoặc request body.** Nó là một thông điệp mật mã phục vụ **key establishment**. Ngay cả khi tên gọi trong FIPS 203 có chữ *ciphertext*, mục đích của nó không phải mã hóa một chuỗi plaintext tùy ý.
+**The KEM ciphertext `c` is not the ciphertext of a file, JSON payload, or HTTP request body.** It is a cryptographic message for **key establishment**. Even though FIPS 203 calls it a *ciphertext*, its purpose is not to encrypt arbitrary plaintext strings.
 
-### Tại sao không nên giải thích như “RSA encrypt một khóa AES có sẵn”?
+### Why shouldn't it be explained as "RSA-encrypting an existing AES key"?
 
-Cách nói phổ biến “KEM mã hóa khóa AES để gửi” có thể giúp hình dung mục tiêu, nhưng **không mô tả chính xác giao diện ML-KEM**. Trong API Java:
+The common phrasing "KEM encrypts an AES key to send it" can help picture the goal, but **it does not accurately describe the ML-KEM interface**. In the Java API:
 
-- `encapsulate()` **tạo một shared secret mới** và dữ liệu đóng gói đi kèm.
-- Bên gửi không chuyển một khóa AES tùy ý do ứng dụng đưa vào như input của `encapsulate()`.
-- Bên nhận decapsulate **chính encapsulation bytes đó** để khôi phục shared secret tương ứng.
-- Thường nên đưa shared secret qua một KDF để tạo **khóa AES, khóa xác thực, hoặc khóa theo từng hướng**.
+- `encapsulate()` **creates a fresh shared secret** along with its encapsulation data.
+- The sender does not pass an arbitrary application-chosen AES key as input to `encapsulate()`.
+- The receiver decapsulates **those exact encapsulation bytes** to recover the corresponding shared secret.
+- You typically pass the shared secret through a KDF to derive **AES keys, authentication keys, or per-direction keys**.
 
-Bài toán KEM khác **key wrapping** (`AESWrap`) và khác **public-key encryption** tổng quát. Không tự dùng `Cipher.getInstance("ML-KEM")` để mã hóa payload.
+KEM differs from **key wrapping** (`AESWrap`) and from general **public-key encryption**. Never call `Cipher.getInstance("ML-KEM")` to encrypt payloads.
 
-## 4. Ba bộ tham số ML-KEM và cách chọn
+## 4. The three ML-KEM parameter sets and how to choose
 
-NIST **FIPS 203** chuẩn hóa ba parameter sets:
+NIST **FIPS 203** standardizes three parameter sets:
 
-| Bộ tham số | Mức bảo mật NIST | Kích thước public encapsulation key* | Encapsulation message `c`* | Shared secret |
+| Parameter Set | NIST Security Level | Public Encapsulation Key Size* | Encapsulation Message `c`* | Shared Secret |
 |---|---:|---:|---:|---:|
-| **ML-KEM-512** | Category 1 | 800 byte | 768 byte | 32 byte |
-| **ML-KEM-768** | Category 3 | 1.184 byte | 1.088 byte | 32 byte |
-| **ML-KEM-1024** | Category 5 | 1.568 byte | 1.568 byte | 32 byte |
+| **ML-KEM-512** | Category 1 | 800 bytes | 768 bytes | 32 bytes |
+| **ML-KEM-768** | Category 3 | 1,184 bytes | 1,088 bytes | 32 bytes |
+| **ML-KEM-1024** | Category 5 | 1,568 bytes | 1,568 bytes | 32 bytes |
 
-*Đây là kích thước **dạng nguyên thủy theo FIPS 203**, không phải kích thước của byte array X.509/PKCS#8 từ `PublicKey.getEncoded()`/`PrivateKey.getEncoded()` (có thể có metadata/DER).
+*These are **primitive raw sizes per FIPS 203**, not the X.509/PKCS#8 byte array lengths returned by `PublicKey.getEncoded()`/`PrivateKey.getEncoded()` (which may include metadata/DER).
 
-Mức **512/768/1024 là tên các bộ tham số ML-KEM**, **không phải** độ dài shared secret bằng bit và cũng không tương ứng trực tiếp với RSA-512/768/1024. Dù chọn bộ nào, shared secret theo FIPS 203 vẫn có **256 bit (32 byte)**.
+The numbers **512/768/1024 are parameter set names**, **not** the shared secret length in bits, nor do they correspond directly to RSA-512/768/1024. Regardless of which set you choose, the FIPS 203 shared secret is **256 bits (32 bytes)**.
 
-`ML-KEM-768` là lựa chọn mặc định của triển khai `KeyPairGenerator("ML-KEM")` trong SunJCE của JDK 24–27. Tuy nhiên, khi thiết kế một giao thức, **chọn tường minh parameter set** để tránh hiểu lầm do provider/config khác nhau:
+`ML-KEM-768` is the default choice for `KeyPairGenerator("ML-KEM")` in SunJCE on JDK 24–27. However, when designing a protocol, **select the parameter set explicitly** to avoid ambiguity across providers or configurations:
 
 ```java
 KeyPairGenerator kpg = KeyPairGenerator.getInstance("ML-KEM");
@@ -102,13 +102,13 @@ kpg.initialize(NamedParameterSpec.ML_KEM_768);
 KeyPair receiverKeys = kpg.generateKeyPair();
 ```
 
-Các constant `NamedParameterSpec.ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024` được bổ sung từ **Java 24**. Khả năng cung cấp thuật toán có thể phụ thuộc vendor, provider, image JDK và chính sách bảo mật; kiểm tra trong quá trình triển khai.
+The constants `NamedParameterSpec.ML_KEM_512`, `ML_KEM_768`, and `ML_KEM_1024` were added in **Java 24**. Algorithm availability can depend on the vendor, provider, JDK image, and security policy; verify it during deployment.
 
-**Thực tế lựa chọn:** security level cao hơn có chi phí lớn hơn về public key, private key, encapsulation message và tính toán. Không tự chọn 1024 chỉ vì nó là số lớn nhất; yêu cầu bảo mật và tương thích của protocol là yếu tố chính. Với các giao thức đã được tiêu chuẩn hóa như TLS hybrid, dùng **nhóm có tên được giao thức hỗ trợ**, không tự chế bộ tham số trong handshake.
+**Practical selection:** higher security levels incur larger public keys, private keys, encapsulation messages, and computation costs. Do not automatically pick 1024 just because it is the largest number; security requirements and protocol compatibility are the main drivers. For standardized protocols such as hybrid TLS, use the **named groups supported by the protocol**, rather than inventing parameter sets in the handshake.
 
-## 5. Các API Java cần biết
+## 5. Java APIs you need to know
 
-### 5.1. `KeyPairGenerator`: khóa của người nhận
+### 5.1. `KeyPairGenerator`: receiver's keys
 
 ```java
 KeyPairGenerator kpg = KeyPairGenerator.getInstance("ML-KEM");
@@ -119,32 +119,32 @@ PublicKey encapsulationKey = kp.getPublic();
 PrivateKey decapsulationKey = kp.getPrivate();
 ```
 
-`PublicKey` cần được **xác thực là thuộc về đúng người nhận**, không chỉ được gửi từ bất kỳ endpoint nào. `PrivateKey` phải được bảo vệ bằng cơ chế quản lý khóa phù hợp (HSM/KeyStore khi provider hỗ trợ, phân quyền, rotation, backup phù hợp với yêu cầu hệ thống).
+`PublicKey` must be **authenticated as belonging to the intended receiver**, not simply accepted from any endpoint. `PrivateKey` must be protected with appropriate key management (HSM/KeyStore when supported by the provider, access control, rotation, and backups matching system requirements).
 
-### 5.2. `KEM`: sinh shared secret và thông điệp đóng gói
+### 5.2. `KEM`: generating the shared secret and encapsulation message
 
 ```java
 KEM kem = KEM.getInstance("ML-KEM");
 
-// Người gửi, biết public key thật của Bob:
+// Sender, holding Bob's verified public key:
 KEM.Encapsulator sender = kem.newEncapsulator(kp.getPublic());
 KEM.Encapsulated result = sender.encapsulate();
 
 SecretKey senderSecret = result.key();
 byte[] wireEncapsulation = result.encapsulation();
 
-// Người nhận, có private key Bob và nhận bytes trên:
+// Receiver, holding Bob's private key and the received bytes:
 KEM.Decapsulator receiver = kem.newDecapsulator(kp.getPrivate());
 SecretKey receiverSecret = receiver.decapsulate(wireEncapsulation);
 ```
 
-Các method `KEM.getInstance`, `newEncapsulator`, `encapsulate`, `newDecapsulator`, `decapsulate` là API đã chuẩn hóa; ML-KEM được bổ sung dưới dạng một **algorithm/provider implementation** ở Java 24.
+`KEM.getInstance`, `newEncapsulator`, `encapsulate`, `newDecapsulator`, and `decapsulate` are standardized API methods; ML-KEM was added as an **algorithm/provider implementation** in Java 24.
 
-`KEM.Encapsulated` chứa ba thành phần: `key()` (**bí mật**), `encapsulation()` (**thông điệp công khai truyền đi**) và `params()` (metadata tùy thuật toán). Không truyền object `KEM.Encapsulated` hoặc `key()` nguyên trạng cho bên kia; **chỉ serialize những phần protocol thực sự cho phép**.
+`KEM.Encapsulated` holds three components: `key()` (**secret**), `encapsulation()` (**public message transmitted on the wire**), and `params()` (algorithm-specific metadata). Never send the `KEM.Encapsulated` object or `key()` verbatim to the peer; **serialize only what the protocol explicitly permits**.
 
-### 5.3. `KeyAgreement`: không có bước `encapsulate()`
+### 5.3. `KeyAgreement`: no `encapsulate()` step
 
-Trong Diffie–Hellman kiểu X25519, hai phía tạo cặp khóa và tính secret từ **private key của mình** và **public key của phía kia**:
+In Diffie–Hellman-style X25519, both sides generate key pairs and compute the secret from **their own private key** and **the other side's public key**:
 
 ```java
 KeyPairGenerator kpg = KeyPairGenerator.getInstance("X25519");
@@ -162,12 +162,12 @@ b.doPhase(alice.getPublic(), true);
 byte[] bobSecret = b.generateSecret();
 ```
 
-Đây là **đoạn code minh họa đặt trong một method**. Hai array secret phải bằng nhau khi hai bên có đúng key material, nhưng **không được gửi chúng qua mạng**. Ví dụ X25519 là cơ chế key agreement **truyền thống**, không có tuyên bố chống lại một máy tính lượng tử đủ mạnh. Khi dùng trong giao thức, vẫn cần xác thực public keys và dùng KDF trước khi tạo session keys.
+This is an **illustrative snippet inside a method**. Both secret arrays will match when both parties have matching key material, but **never transmit them over the network**. This X25519 example is a **classical** key agreement mechanism and makes no claim of resisting a sufficiently powerful quantum computer. When used in a protocol, you still need public key authentication and a KDF before deriving session keys.
 
-### 5.4. `Cipher`: AES-GCM dùng secret đã tạo
+### 5.4. `Cipher`: AES-GCM using the derived secret
 
 ```java
-SecretKey aesKey = ...; // Khóa AES lấy từ KDF, không phải public key ML-KEM.
+SecretKey aesKey = ...; // AES key derived from a KDF, not an ML-KEM public key.
 byte[] nonce = new byte[12];
 new SecureRandom().nextBytes(nonce);
 
@@ -177,13 +177,13 @@ cipher.updateAAD(protocolContext);
 byte[] applicationCiphertext = cipher.doFinal(plaintext);
 ```
 
-`applicationCiphertext` mới là **dữ liệu ứng dụng đã mã hóa**, thường bao gồm ciphertext cùng GCM authentication tag. Bên nhận cần **cùng AES key, nonce, AAD** để kiểm tra tag và giải mã. **Nonce GCM phải duy nhất cho mỗi lần mã hóa với cùng khóa**; dùng lại có thể phá bảo mật. `AES/GCM/NoPadding` khác `AES/ECB` và không được thay bằng một mode không xác thực.
+`applicationCiphertext` is the **encrypted application data**, typically consisting of the ciphertext plus the GCM authentication tag. The receiver needs the **same AES key, nonce, and AAD** to verify the tag and decrypt. **A GCM nonce must be unique for every encryption under the same key**; reuse can compromise security. `AES/GCM/NoPadding` differs from `AES/ECB` and must not be replaced with an unauthenticated mode.
 
-## 6. Chương trình đầy đủ trên Java 24: ML-KEM → HKDF → AES-GCM
+## 6. Complete Java 24 program: ML-KEM → HKDF → AES-GCM
 
-Bài thực hành tách vai trò **Bob (receiver)** và **Alice (sender)** trong **một tiến trình**, để học API mà không cần tự viết network protocol. Đây **không phải một giao thức mạng đã được audit**: public key đang được trao trực tiếp trong bộ nhớ và chưa có chứng thực từ certificate/signature/PKI.
+This lab separates the roles of **Bob (receiver)** and **Alice (sender)** inside **a single process** to learn the APIs without building a custom network protocol. This is **not an audited network protocol**: the public key is passed directly in memory without certificate, signature, or PKI authentication.
 
-Tạo file **`MlKemAeadDemo.java`**:
+Create **`MlKemAeadDemo.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -205,8 +205,8 @@ public class MlKemAeadDemo {
 
     private static final SecureRandom RNG = new SecureRandom();
 
-    // Domain separation giữa các cách dùng khóa. Giao thức thật phải bind
-    // danh tính, phiên bản, thuật toán và transcript của hai phía.
+    // Domain separation across key uses. Real protocols must bind
+    // identities, version, algorithms, and transcript of both peers.
     private static final byte[] KDF_INFO =
             "demo-v1|ML-KEM-768|AES-256-GCM|app-to-receiver"
                     .getBytes(StandardCharsets.UTF_8);
@@ -215,8 +215,8 @@ public class MlKemAeadDemo {
             "demo-v1|message-type=profile"
                     .getBytes(StandardCharsets.UTF_8);
 
-    // HKDF-SHA256 (RFC 5869): Extract rồi Expand một block (32 byte).
-    // Dùng Mac chuẩn để chạy JDK 24 KHÔNG bật preview KDF API.
+    // HKDF-SHA256 (RFC 5869): Extract then Expand one block (32 bytes).
+    // Uses standard Mac to run on JDK 24 WITHOUT enabling the preview KDF API.
     static SecretKey deriveAesKey(SecretKey shared, byte[] salt)
             throws GeneralSecurityException {
 
@@ -236,7 +236,7 @@ public class MlKemAeadDemo {
                 expand.init(new SecretKeySpec(prk, "HmacSHA256"));
                 expand.update(KDF_INFO);
                 expand.update((byte) 1); // HKDF block counter
-                byte[] okm = expand.doFinal(); // 32 byte
+                byte[] okm = expand.doFinal(); // 32 bytes
 
                 try {
                     return new SecretKeySpec(okm, "AES");
@@ -252,12 +252,12 @@ public class MlKemAeadDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Bob: tạo khóa ML-KEM-768 và giữ private key.
+        // Bob: generate an ML-KEM-768 key pair and retain the private key.
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("ML-KEM");
         kpg.initialize(NamedParameterSpec.ML_KEM_768, RNG);
         KeyPair bobKeys = kpg.generateKeyPair();
 
-        // Alice: public key của Bob được tin cậy trong demo.
+        // Alice: Bob's public key is trusted in this demo.
         KEM kem = KEM.getInstance("ML-KEM");
         KEM.Encapsulated result =
                 kem.newEncapsulator(bobKeys.getPublic(), RNG)
@@ -266,7 +266,7 @@ public class MlKemAeadDemo {
         SecretKey senderSecret = result.key();
         byte[] encapsulation = result.encapsulation();
 
-        // Alice tạo các metadata công khai cho KDF/GCM.
+        // Alice generates public metadata for KDF/GCM.
         byte[] salt = new byte[32];
         byte[] iv = new byte[12];  // 96-bit nonce
         RNG.nextBytes(salt);
@@ -283,11 +283,11 @@ public class MlKemAeadDemo {
         encrypt.updateAAD(AAD);
         byte[] encryptedMessage = encrypt.doFinal(plaintext);
 
-        // Trên mạng Alice sẽ gửi: encapsulation, salt, iv,
-        // encryptedMessage, protocol version và metadata công khai.
-        // KHÔNG gửi senderSecret hoặc aliceAesKey.
+        // On the wire Alice sends: encapsulation, salt, iv,
+        // encryptedMessage, protocol version, and public metadata.
+        // NEVER send senderSecret or aliceAesKey.
 
-        // Bob: decapsulate bằng PRIVATE KEY Bob.
+        // Bob: decapsulate using Bob's PRIVATE KEY.
         SecretKey receiverSecret =
                 kem.newDecapsulator(bobKeys.getPrivate())
                    .decapsulate(encapsulation);
@@ -307,13 +307,13 @@ public class MlKemAeadDemo {
         System.out.println("Encapsulation bytes: " + encapsulation.length);
         System.out.println("AES-GCM decryption succeeded: "
                 + new String(recovered, StandardCharsets.UTF_8));
-        // Không in secret keys, private key, HKDF output hoặc plaintext
-        // nhạy cảm trong ứng dụng thật.
+        // Never print secret keys, private keys, HKDF output, or sensitive
+        // plaintext in a real application.
     }
 }
 ```
 
-Biên dịch và chạy **trên đúng JDK 24**:
+Compile and run **on JDK 24**:
 
 ```bash
 java --version
@@ -322,9 +322,9 @@ javac MlKemAeadDemo.java
 java MlKemAeadDemo
 ```
 
-**Không cần `--enable-preview`**. Bài này cố ý dùng `javax.crypto.Mac` để thực hiện một HKDF-SHA256 nhỏ bằng các API đã ổn định trước JDK 24. `javax.crypto.KDF` và `HKDFParameterSpec` của **JDK 24 còn preview**, vì vậy không dùng API ấy trong ví dụ yêu cầu chạy không bật preview.
+**No `--enable-preview` needed.** This example intentionally uses `javax.crypto.Mac` to implement a minimal HKDF-SHA256 using APIs already stable prior to JDK 24. `javax.crypto.KDF` and `HKDFParameterSpec` are **preview in JDK 24**, so they are avoided in an example meant to run without preview flags.
 
-Khi chạy thành công với provider SunJCE có ML-KEM, đầu ra có dạng:
+When run successfully with a SunJCE provider supporting ML-KEM, the output looks like:
 
 ```text
 KEM algorithm: ML-KEM
@@ -332,27 +332,27 @@ Encapsulation bytes: 1088
 AES-GCM decryption succeeded: Thong diep ML-KEM -> HKDF -> AES-GCM
 ```
 
-`1088` là kích thước encapsulation message của **ML-KEM-768 theo FIPS 203**. Số byte của `PublicKey.getEncoded()` có thể khác độ dài raw encapsulation public key do định dạng X.509/DER. Không dùng một giá trị kích thước ứng dụng tự tính để xác định algorithm; protocol cần định danh bộ tham số rõ ràng.
+`1088` is the encapsulation message size of **ML-KEM-768 per FIPS 203**. The byte length of `PublicKey.getEncoded()` may differ from the raw encapsulation public key length due to X.509/DER formatting. Do not infer the algorithm from an application-measured key size; the protocol must identify the parameter set explicitly.
 
-**Vì sao mã được chia thành ba đoạn?**
+**Why is the code split into three stages?**
 
-1. `encapsulate` tạo `senderSecret` và `encapsulation`: đây là **KEM**.
-2. `deriveAesKey` dùng HKDF để sinh **AES-256 key từ shared secret**, phân tách mục đích bằng `KDF_INFO`.
-3. `Cipher.doFinal` tạo ciphertext và authentication tag của **payload**: đây là **AEAD**.
+1. `encapsulate` generates `senderSecret` and `encapsulation`: this is **KEM**.
+2. `deriveAesKey` uses HKDF to derive an **AES-256 key from the shared secret**, separating purposes via `KDF_INFO`.
+3. `Cipher.doFinal` produces the **payload** ciphertext and authentication tag: this is **AEAD**.
 
-Bên nhận lặp bước 1 ở dạng `decapsulate` rồi cùng KDF và `Cipher.DECRYPT_MODE`. Nếu dữ liệu payload, AAD hoặc IV bị chỉnh, AES-GCM thông thường báo `AEADBadTagException` trong `doFinal`. Nếu sửa **encapsulation bytes** nhưng giữ độ dài hợp lệ, **không được giả định `decapsulate` luôn ném lỗi**: ML-KEM áp dụng cơ chế **implicit rejection** có thể tạo shared secret khác, sau đó bước AEAD xác thực mới thất bại. Không xem lỗi decapsulate là công cụ đầy đủ để phát hiện tấn công.
+The receiver repeats step 1 via `decapsulate`, then runs the same KDF and `Cipher.DECRYPT_MODE`. If the payload, AAD, or IV is altered, AES-GCM typically throws `AEADBadTagException` in `doFinal`. If the **encapsulation bytes** are modified while keeping a valid length, **do not assume `decapsulate` will always throw**: ML-KEM uses **implicit rejection**, which can produce a different shared secret so that the AEAD verification step fails afterward. Do not treat a decapsulation exception as a sufficient attack-detection mechanism.
 
-### Tại sao ví dụ này không phải production-ready?
+### Why isn't this example production-ready?
 
-- Public key Bob được lấy trực tiếp từ `bobKeys`, **chưa được chứng thực** qua PKI hoặc chữ ký.
-- Giao thức chưa ràng buộc đầy đủ **danh tính Alice/Bob, phiên bản, negotiated algorithms, transcript, chống replay, version downgrade**, phân hướng traffic và session rotation.
-- Mỗi message ở ví dụ dùng **một encapsulation mới và nonce ngẫu nhiên**. Nếu mở rộng thành session dài, cần **nonce uniqueness tuyệt đối** theo mỗi AES key và quy tắc đổi khóa cụ thể; 12-byte random IV không thay thế thiết kế protocol cho lưu lượng rất lớn.
-- Demo dùng `SecretKey.getEncoded()` để đưa nguyên liệu vào HKDF. Provider/hardware key **không exportable** có thể trả `null`. Khi triển khai thật, ưu tiên **KDF API provider-compatible** trên JDK 25+ hoặc cơ chế KDF tương thích khóa của HSM.
-- Đoạn mã không thay thế TLS 1.3 hoặc một giao thức đã được đánh giá bảo mật. **Không tự chế giao thức vận chuyển khóa** khi có chuẩn phù hợp.
+- Bob's public key is taken directly from `bobKeys` and is **not authenticated** via PKI or signatures.
+- The protocol does not bind **Alice/Bob identities, version, negotiated algorithms, transcript, replay protection, version downgrade protection**, traffic directionality, or session key rotation.
+- Each message in the example uses **a new encapsulation and random nonce**. If extended to a long-lived session, strict **per-AES-key nonce uniqueness** and explicit rekeying rules are required; a 12-byte random IV is not a substitute for proper protocol design at high volume.
+- The demo calls `SecretKey.getEncoded()` to feed material into HKDF. Provider/hardware **non-exportable keys** may return `null`. In real deployments, prefer the **provider-compatible KDF API** on JDK 25+ or an HSM-compatible KDF mechanism.
+- This snippet does not replace TLS 1.3 or a security-reviewed protocol. **Do not invent a custom key-transport protocol** when standard protocols exist.
 
-## 7. So sánh trực tiếp với X25519 `KeyAgreement`
+## 7. Direct comparison with X25519 `KeyAgreement`
 
-Ví dụ trên JDK 24, **X25519** có hai keypairs độc lập; mỗi bên dùng private key của mình với public key của bên kia. Tạo file **`X25519AgreementDemo.java`**:
+In this JDK 24 example, **X25519** uses two independent key pairs; each side combines its own private key with the peer's public key. Create **`X25519AgreementDemo.java`**:
 
 ```java
 import java.security.KeyPair;
@@ -394,67 +394,67 @@ javac X25519AgreementDemo.java
 java X25519AgreementDemo
 ```
 
-Kỳ vọng:
+Expected output:
 
 ```text
 Both derive same secret: true
 ```
 
-Sự khác biệt về **hình thức thao tác**:
+Operational differences:
 
-| Tình huống | ML-KEM | X25519 key agreement |
+| Aspect | ML-KEM | X25519 Key Agreement |
 |---|---|---|
-| Tạo keypairs | Bên nhận tạo một keypair cần dùng để decapsulate | Trong ví dụ, **hai bên** tạo mỗi bên một keypair |
-| Gửi dữ liệu | Người gửi cần public key người nhận và trả **encapsulation bytes** | Hai bên trao đổi public keys |
-| Tính shared secret | `encapsulate()` / `decapsulate()` | `KeyAgreement.init()` / `doPhase()` / `generateSecret()` |
-| Shared secret đi qua mạng? | **Không** | **Không** |
-| Chống lượng tử theo thuật toán | **ML-KEM** được thiết kế dựa trên bài toán lattice, NIST FIPS 203 | **X25519 thuần** không chống lượng tử ở mức thuật toán |
-| Xác thực danh tính? | **Không có tự động** | **Không có tự động** |
-| Mã hóa JSON/file/request? | **Không trực tiếp** | **Không trực tiếp** |
-| Tiếp theo thường cần gì? | KDF → AEAD + xác thực/giao thức | KDF → AEAD + xác thực/giao thức |
+| Keypair generation | Receiver generates the key pair needed to decapsulate | In this example, **both sides** generate a key pair |
+| Data transmitted | Sender needs receiver's public key and sends **encapsulation bytes** | Both sides exchange public keys |
+| Shared secret computation | `encapsulate()` / `decapsulate()` | `KeyAgreement.init()` / `doPhase()` / `generateSecret()` |
+| Shared secret sent on the wire? | **No** | **No** |
+| Algorithmic quantum resistance | **ML-KEM** is lattice-based, NIST FIPS 203 | **Pure X25519** is not algorithmically quantum-resistant |
+| Built-in identity authentication? | **Not automatically** | **Not automatically** |
+| Encrypts JSON/files/requests? | **Not directly** | **Not directly** |
+| What is typically needed next? | KDF → AEAD + authentication/protocol | KDF → AEAD + authentication/protocol |
 
-Theo nghĩa rộng, cả hai tạo ra bí mật chung có thể dùng để bảo vệ dữ liệu. Nhưng **không gọi một lời gọi ML-KEM là `KeyAgreement.getInstance("ML-KEM")`**: trên JDK 24, cơ chế ML-KEM nằm dưới `KEM`, không phải engine `KeyAgreement`.
+Broadly speaking, both establish a shared secret that can be used to protect data. However, **never call `KeyAgreement.getInstance("ML-KEM")`**: on JDK 24, ML-KEM lives under `KEM`, not the `KeyAgreement` engine.
 
-## 8. KEM không đảm bảo danh tính: cần authentication và chống MITM
+## 8. KEM does not guarantee identity: authentication and MITM protection are required
 
-Một người tấn công có thể thay **public key Bob** bằng public key của chính họ trên đường truyền. Alice sẽ encapsulate đúng cách với **khóa giả**, attacker decapsulate được shared secret và đọc payload nếu giao thức không xác thực public key.
+An attacker can replace **Bob's public key** with their own public key in transit. Alice will validly encapsulate to the **fake key**, and the attacker will decapsulate the shared secret and read the payload if the protocol does not authenticate public keys.
 
 ```text
 Alice --------------------> Bob
-      "Đây là public key Bob"
+      "Here is Bob's public key"
         |
-        X  Attacker thay bằng public key attacker
+        X  Attacker substitutes attacker's public key
         |
-Alice encapsulate -> attacker tự decapsulate được secret
+Alice encapsulates -> attacker decapsulates the secret
 ```
 
-**ML-KEM không tự phân biệt public key hợp lệ của Bob với public key của kẻ giả mạo.** Vì thế trong hệ thống thật cần một hoặc nhiều cơ chế:
+**ML-KEM cannot tell Bob's legitimate public key apart from an attacker's public key.** Real systems therefore require one or more mechanisms:
 
-- Certificate chain/PKI và xác minh hostname/identity như TLS.
-- Chữ ký số trên **public key và transcript** theo giao thức đã được chuẩn hóa; ML-DSA thuộc họ signature, nhưng một hệ thống phải xác minh chuỗi tin cậy và chính sách chứng thư.
-- Public-key pinning hoặc một kênh phân phối khóa đã có xác thực.
-- Chống **replay**, chống **downgrade** và ràng buộc **thuật toán, tham số, danh tính, phiên** vào KDF/transcript.
+- Certificate chains/PKI and hostname/identity verification as in TLS.
+- Digital signatures over the **public key and transcript** in a standardized protocol; ML-DSA belongs to the signature family, and a system must validate trust chains and certificate policies.
+- Public-key pinning or an authenticated key-distribution channel.
+- **Replay** protection, **downgrade** protection, and binding of **algorithms, parameters, identities, and session** into the KDF/transcript.
 
-**Không dùng checksum hoặc SHA-256 hash không được chứng thực làm thay thế cho xác minh danh tính.** Một attacker có thể gửi kèm hash của public key giả mà vẫn vượt được phép so khớp.
+**Never use an unauthenticated checksum or SHA-256 hash as a substitute for identity verification.** An attacker can simply attach the hash of their substituted public key and pass the check.
 
-### Forward secrecy cần được thiết kế, không tự xuất hiện
+### Forward secrecy must be designed in; it does not appear automatically
 
-Nếu người nhận giữ một ML-KEM private key **tĩnh** trong nhiều năm và sau này key ấy bị lộ, kẻ đã lưu lại các encapsulation messages trong quá khứ có thể khai thác để khôi phục các shared secrets tương ứng. **ML-KEM riêng lẻ với static receiver key không tự bảo đảm perfect forward secrecy**.
+If a receiver retains a **static** ML-KEM private key for years and that key is later compromised, an adversary who recorded past encapsulation messages can recover the corresponding shared secrets. **Standalone ML-KEM with a static receiver key does not automatically provide perfect forward secrecy.**
 
-Giao thức cần chính sách **ephemeral keys, xóa khóa và giới hạn vòng đời session**, kết hợp các cơ chế như hybrid key establishment khi phù hợp. Đừng chỉ đổi RSA sang ML-KEM rồi tuyên bố mọi phiên quá khứ đã có forward secrecy.
+A protocol needs **ephemeral keys, key deletion, and session-lifetime limits**, combining mechanisms such as hybrid key establishment where appropriate. Do not simply swap RSA for ML-KEM and claim all past sessions now have forward secrecy.
 
-## 9. ML-KEM và mã hóa dữ liệu: phần AEAD vẫn không thể bỏ
+## 9. ML-KEM and data encryption: AEAD remains indispensable
 
-Một giải pháp mã hóa end-to-end thực tế có thể có những lớp sau:
+A practical end-to-end encryption architecture may include the following layers:
 
 ```text
-[Public key xác thực của peer]
+[Authenticated peer public key]
              |
              v
 [ML-KEM encapsulation] ----- wire: encapsulation message
              |
              v
-[Shared secret key material]  (KHÔNG gửi)
+[Shared secret key material]  (DO NOT send)
              |
              v
 [HKDF + protocol context, salt, session binding]
@@ -463,63 +463,63 @@ Một giải pháp mã hóa end-to-end thực tế có thể có những lớp s
 [Traffic keys: client->server / server->client]
              |
              v
-[AES-GCM hoặc ChaCha20-Poly1305]
+[AES-GCM or ChaCha20-Poly1305]
              |
              v
 [Payload ciphertext + auth tag + nonce/AAD metadata]
 ```
 
-**Vì sao cần KDF?** KDF có thể tạo nhiều khóa **phân tách mục đích**, gắn vào thông tin phiên/protocol và định dạng đúng cho thuật toán tiếp theo. Trên **JDK 24**, một API KDF chuẩn hóa **chưa hoàn tất**: `javax.crypto.KDF` là preview của JEP 478, còn các API `Mac` ổn định đã dùng được để triển khai HKDF theo RFC 5869. Trên **JDK 25+**, `javax.crypto.KDF` là API chuẩn theo JEP 510 và nên được cân nhắc để giảm mã mật mã tự viết.
+**Why is a KDF needed?** A KDF can derive multiple **purpose-separated** keys, bind them to session/protocol context, and format them properly for downstream algorithms. On **JDK 24**, a standardized KDF API **was not yet finalized**: `javax.crypto.KDF` is preview under JEP 478, while stable `Mac` APIs can implement RFC 5869 HKDF. On **JDK 25+**, `javax.crypto.KDF` is standard per JEP 510 and should be preferred to reduce custom cryptographic code.
 
-**Vì sao dùng AEAD?** AES-GCM không chỉ che nội dung mà còn kiểm tra **integrity/authenticity của ciphertext theo khóa chia sẻ**. Tuy nhiên, nếu một attacker đã đánh tráo public key ngay trong key establishment, họ có thể có khóa tương ứng: AEAD lúc ấy **không tự sửa lỗi thiếu xác thực danh tính**.
+**Why use AEAD?** AES-GCM not only conceals content but also verifies **ciphertext integrity/authenticity under the shared key**. However, if an attacker substituted the public key during key establishment, they hold the matching key: AEAD **cannot fix missing identity authentication**.
 
-**Tại sao không dùng cùng khóa ở mọi hướng?** Với một phiên hai chiều, nên derive các traffic keys riêng cho sender/receiver, gắn role, direction, transcript và epoch. Nếu dùng cùng AES key cho nhiều thông điệp, nonce **không được trùng**. Tránh dùng khóa trao đổi lâu dài cho cả mã hóa dữ liệu và MAC không phân tách.
+**Why not reuse the same key in both directions?** For a bidirectional session, derive separate sender/receiver traffic keys bound to role, direction, transcript, and epoch. If using the same AES key across multiple messages, nonces **must never repeat**. Avoid using a long-lived exchange key for both data encryption and unseparated MACs.
 
-## 10. Tương thích phiên bản: ML-KEM primitive không đồng nghĩa TLS hybrid
+## 10. Version compatibility: having the ML-KEM primitive does not mean hybrid TLS
 
-| JDK | Tình trạng liên quan ML-KEM/KDF/TLS |
+| JDK | Status Related to ML-KEM / KDF / TLS |
 |---|---|
-| **JDK 21** | `javax.crypto.KEM` **chuẩn** (JEP 452), nhưng **SunJCE chưa có ML-KEM native của JEP 496** |
-| **JDK 24** | JEP 496: SunJCE triển khai ML-KEM; JEP 497: ML-DSA; KDF API JEP 478 **preview** |
-| **JDK 25** | JEP 510: `javax.crypto.KDF` **final/chuẩn**. Những bản **update cụ thể của một số vendor** có thể nhận backport hybrid TLS; không suy theo số phiên bản 25.0.0 |
-| **JDK 26** | ML-KEM, ML-DSA, KDF tiếp tục có; kiểm tra TLS implementation/build/provider thực tế |
-| **JDK 27** | JEP 527: **hybrid TLS 1.3** qua SunJSSE; nhóm `X25519MLKEM768` ưu tiên mặc định khi **hai peers hỗ trợ**, không tùy chỉnh tắt nó |
+| **JDK 21** | `javax.crypto.KEM` is **standard** (JEP 452), but **SunJCE lacks JEP 496 native ML-KEM** |
+| **JDK 24** | JEP 496: SunJCE implements ML-KEM; JEP 497: ML-DSA; JEP 478 KDF API is **preview** |
+| **JDK 25** | JEP 510: `javax.crypto.KDF` is **final/standard**. **Specific updates from some vendors** may receive hybrid TLS backports; do not infer solely from version 25.0.0 |
+| **JDK 26** | ML-KEM, ML-DSA, and KDF remain available; verify the actual TLS implementation/build/provider |
+| **JDK 27** | JEP 527: **hybrid TLS 1.3** via SunJSSE; `X25519MLKEM768` is preferred by default when **both peers support it** and it is not disabled |
 
-Từ **JDK 27**, SunJSSE hỗ trợ các nhóm TLS 1.3:
+Starting in **JDK 27**, SunJSSE supports these TLS 1.3 groups:
 
-- `X25519MLKEM768`: X25519 ECDHE + ML-KEM-768, **được ưu tiên mặc định**.
+- `X25519MLKEM768`: X25519 ECDHE + ML-KEM-768, **preferred by default**.
 - `SecP256r1MLKEM768`: ECDHE `secp256r1` + ML-KEM-768.
 - `SecP384r1MLKEM1024`: ECDHE `secp384r1` + ML-KEM-1024.
 
-Hai nhóm còn lại phải được **bật khi phù hợp** theo cấu hình/ưu tiên của provider. Các giao thức sử dụng `SSLParameters.setNamedGroups(...)` hoặc `-Djdk.tls.namedGroups=...` có thể **vô tình vô hiệu hóa nhóm hybrid** nếu dùng danh sách cũ.
+The remaining two groups must be **enabled when appropriate** via provider configuration/priorities. Applications using `SSLParameters.setNamedGroups(...)` or `-Djdk.tls.namedGroups=...` may **accidentally disable hybrid groups** if they pass legacy lists.
 
-Trong một kết nối TLS 1.3 trên JDK 27, có thể xem **nhóm được chọn thực tế** qua:
+In a TLS 1.3 connection on JDK 27, you can inspect the **actually negotiated group** via:
 
 ```bash
 java -Djavax.net.debug=ssl:handshake -jar app.jar
 ```
 
-Kiểm tra `ServerHello` → `key_share` → `named group`; nếu thấy `x25519mlkem768`, hai phía thực sự đã thống nhất nhóm hybrid đó. **Cấu hình JVM hỗ trợ hybrid không bảo đảm kết nối nào cũng đàm phán được**: peer, security provider, TLS version, named groups và proxies/load balancers còn ảnh hưởng.
+Check `ServerHello` → `key_share` → `named group`; if you see `x25519mlkem768`, both sides actually agreed on that hybrid group. **Configuring a JVM to support hybrid does not guarantee every connection negotiates it**: peers, security providers, TLS version, named groups, and proxies/load balancers also affect the outcome.
 
-**Lưu ý bảo mật:** debug TLS có thể phát sinh nhiều log handshake/metadata nhạy cảm. Chỉ bật có kiểm soát và không lưu bí mật/keystore password trong logs. Với ứng dụng Java 24, có sẵn JCA ML-KEM **không làm SunJSSE tự chuyển sang hybrid TLS của JEP 527**; muốn bảo vệ đường truyền nên dùng runtime/provider/protocol version đã triển khai và xác minh hỗ trợ thực tế.
+**Security note:** TLS debug logging can emit extensive sensitive handshake/metadata logs. Enable it only under controlled conditions and never log secrets or keystore passwords. For Java 24 applications, having JCA ML-KEM **does not cause SunJSSE to automatically switch to JEP 527 hybrid TLS**; to protect transport traffic, deploy a runtime, provider, and protocol version that implement it and verify actual negotiation.
 
-## 11. Dữ liệu nào có thể truyền, dữ liệu nào phải bí mật?
+## 11. Which data may be transmitted, and which must remain secret?
 
-| Loại dữ liệu | Truyền qua mạng? | Ghi chú |
+| Data Type | Transmit Over Network? | Notes |
 |---|---|---|
-| ML-KEM public key của receiver | **Có**, sau khi xác thực danh tính | Đối tượng Java có thể mã hóa X.509/DER qua `getEncoded()`; phải thỏa định dạng giao thức |
-| ML-KEM private key của receiver | **Không** | Giữ an toàn, quản lý vòng đời và quyền truy cập |
-| `KEM.Encapsulated.encapsulation()` | **Có** | Là KEM ciphertext/encapsulation message, không phải plaintext payload |
-| `KEM.Encapsulated.key()` | **Không** | Shared secret của sender |
-| `KEM.Decapsulator.decapsulate(...)` result | **Không** | Shared secret của receiver |
-| KDF salt, protocol version, named group, transcript ID | **Thường có thể** | Không cần bí mật nhưng phải ràng buộc/authenticate theo giao thức |
-| AES-GCM nonce/IV | **Có** | Bắt buộc duy nhất với mỗi key; không cần bí mật |
-| AES-GCM ciphertext + tag | **Có** | Receiver kiểm tra tag trước khi tin plaintext |
-| AES session/traffic key | **Không** | Derive cục bộ từ shared secret; không serialize ra wire |
+| Receiver's ML-KEM public key | **Yes**, after identity authentication | Java objects can encode to X.509/DER via `getEncoded()`; must match protocol format |
+| Receiver's ML-KEM private key | **No** | Keep secure; manage lifecycle and access control |
+| `KEM.Encapsulated.encapsulation()` | **Yes** | This is the KEM ciphertext/encapsulation message, not plaintext payload |
+| `KEM.Encapsulated.key()` | **No** | Sender's shared secret |
+| `KEM.Decapsulator.decapsulate(...)` result | **No** | Receiver's shared secret |
+| KDF salt, protocol version, named group, transcript ID | **Usually yes** | Need not be secret, but must be bound/authenticated by the protocol |
+| AES-GCM nonce/IV | **Yes** | Must be unique per key; need not be secret |
+| AES-GCM ciphertext + tag | **Yes** | Receiver verifies tag before trusting plaintext |
+| AES session/traffic key | **No** | Derived locally from shared secret; never serialize onto the wire |
 
-### Về `KeyFactory` và encoded public/private key
+### About `KeyFactory` and encoded public/private keys
 
-JDK 24 cũng cung cấp `KeyFactory.getInstance("ML-KEM")`, cho phép tái tạo các key objects từ định dạng mã hóa thích hợp. Ví dụ **chỉ minh họa public key đã được truyền qua kênh xác thực**:
+JDK 24 also provides `KeyFactory.getInstance("ML-KEM")`, allowing key objects to be reconstructed from appropriate encoded formats. Example **illustrating only a public key delivered over an authenticated channel**:
 
 ```java
 byte[] x509 = bobKeys.getPublic().getEncoded();
@@ -528,73 +528,73 @@ PublicKey restoredPublic =
         factory.generatePublic(new X509EncodedKeySpec(x509));
 ```
 
-Đoạn này cần imports `java.security.KeyFactory`, `java.security.PublicKey` và `java.security.spec.X509EncodedKeySpec`. **Không dùng `KeyFactory.generatePublic` như một bước xác thực danh tính**: nó chỉ parse/validate key encoding theo provider, chứ không chứng minh bytes thuộc về Bob. Private key có thể sử dụng định dạng PKCS#8 trong các provider hỗ trợ, nhưng không nên xuất private key nếu không có nhu cầu và kiểm soát lưu trữ tương xứng.
+This snippet requires imports for `java.security.KeyFactory`, `java.security.PublicKey`, and `java.security.spec.X509EncodedKeySpec`. **Do not treat `KeyFactory.generatePublic` as an identity verification step**: it only parses and validates key encoding per the provider, without proving the bytes belong to Bob. Private keys may use PKCS#8 in providers that support it, but private keys should not be exported without real need and matching storage controls.
 
-## 12. Lỗi và hiểu lầm thường gặp
+## 12. Common errors and misconceptions
 
-| Vấn đề | Giải thích và cách sửa |
+| Issue | Explanation and Fix |
 |---|---|
-| `NoSuchAlgorithmException: ML-KEM` | JDK cũ, provider không hỗ trợ, security configuration đã thay đổi hoặc custom runtime không còn provider cần thiết. Kiểm tra `java --version`, docs và provider. |
-| `KeyAgreement.getInstance("ML-KEM")` thất bại | **Sai API**: dùng `KEM.getInstance("ML-KEM")`. |
-| `Cipher.getInstance("ML-KEM")` thất bại | **Sai mục đích**: dùng ML-KEM cho key establishment, `AES/GCM/NoPadding` cho payload. |
-| `KeyPairGenerator.getInstance("ML-KEM")` cho tên `key.getAlgorithm()` là `"ML-KEM"` dù bộ tham số 768 | Đây là **family algorithm name**, parameter set được lưu trong key/được chọn lúc tạo. Không đoán thông số chỉ từ `getAlgorithm()`. |
-| Thử gọi KEM trên Java 21 rồi kỳ vọng SunJCE có ML-KEM | `KEM` API đã có từ Java 21, nhưng **implementation ML-KEM thuộc JDK 24**. |
-| Dùng `javax.crypto.KDF` không bật preview trên JDK 24 | KDF API mới **preview ở JDK 24**, **final trên JDK 25+**. Ví dụ của bài dùng `Mac` ổn định. |
-| `decapsulate()` trả `SecretKey` nhưng không decrypt được payload | Kiểm tra đúng receiver private key, encapsulation bytes, KDF salt/info, IV, AAD và ciphertext/tag. |
-| Tự sửa một byte encapsulation rồi kỳ vọng luôn có `DecapsulateException` | KEM có **implicit rejection**; một ciphertext cùng độ dài nhưng sai có thể dẫn đến **secret khác**, và lỗi lộ ra ở AEAD xác thực. |
-| Đưa `encapsulation()` vào AES như plaintext của người dùng | Nhầm **KEM ciphertext** với **application ciphertext**. |
-| Gửi `result.key().getEncoded()` qua mạng | Làm lộ shared secret, phá mục đích KEM; chỉ truyền `encapsulation()`. |
-| Dùng một IV/nonce GCM hai lần với cùng key | Rủi ro nghiêm trọng đối với confidentiality/integrity; phải thiết kế quy tắc nonce uniqueness. |
-| Công bố “ML-KEM đã xác thực người nhận” | ML-KEM **không xác thực danh tính**; cần PKI, chữ ký hoặc phương pháp xác thực tương đương. |
-| Công bố “ML-KEM trên Java 24 đã bật post-quantum TLS” | **Sai phiên bản/tầng giao thức**: JEP 527 hybrid TLS 1.3 ở Java 27, có backports theo vendor/update. |
-| Coi `ML-KEM-1024` là shared secret 1024-bit | Ba bộ tham số vẫn xuất shared secret 256-bit theo FIPS 203. |
-| Dùng static ML-KEM private key lâu dài và tin luôn có PFS | Không tự có forward secrecy; cần thiết kế ephemeral/hybrid/key rotation và protocol. |
-| Tin rằng tất cả provider xử lý nonexportable key hoặc encoded format như nhau | Provider/HSM có khả năng khác nhau; kiểm tra supported services và sử dụng KDF tương thích. |
+| `NoSuchAlgorithmException: ML-KEM` | Older JDK, unsupported provider, altered security configuration, or stripped custom runtime missing the required provider. Check `java --version`, docs, and providers. |
+| `KeyAgreement.getInstance("ML-KEM")` fails | **Wrong API**: use `KEM.getInstance("ML-KEM")`. |
+| `Cipher.getInstance("ML-KEM")` fails | **Wrong purpose**: use ML-KEM for key establishment and `AES/GCM/NoPadding` for payload data. |
+| `KeyPairGenerator.getInstance("ML-KEM")` gives `key.getAlgorithm()` as `"ML-KEM"` even with parameter set 768 | That is the **family algorithm name**; the parameter set is stored in the key/selected at generation time. Do not infer parameters from `getAlgorithm()` alone. |
+| Calling KEM on Java 21 expecting SunJCE to have ML-KEM | The `KEM` API arrived in Java 21, but the **ML-KEM implementation belongs to JDK 24**. |
+| Using `javax.crypto.KDF` without preview enabled on JDK 24 | The KDF API is **preview in JDK 24** and **final in JDK 25+**. This article's example uses stable `Mac`. |
+| `decapsulate()` returns a `SecretKey` but payload fails to decrypt | Verify matching receiver private key, encapsulation bytes, KDF salt/info, IV, AAD, and ciphertext/tag. |
+| Modifying one byte of encapsulation and expecting `DecapsulateException` every time | KEM uses **implicit rejection**; a valid-length tampered ciphertext can yield a **different secret**, and failure surfaces during AEAD verification. |
+| Passing `encapsulation()` into AES as user plaintext | Confuses **KEM ciphertext** with **application ciphertext**. |
+| Sending `result.key().getEncoded()` over the network | Exposes the shared secret and defeats KEM; transmit only `encapsulation()`. |
+| Reusing a GCM IV/nonce twice under the same key | Severe risk to confidentiality and integrity; enforce strict nonce uniqueness rules. |
+| Claiming "ML-KEM authenticated the receiver" | ML-KEM **does not authenticate identity**; PKI, signatures, or an equivalent authentication mechanism is required. |
+| Claiming "ML-KEM on Java 24 enabled post-quantum TLS" | **Wrong version/protocol layer**: JEP 527 hybrid TLS 1.3 is in Java 27, with vendor/update-specific backports. |
+| Treating `ML-KEM-1024` as a 1024-bit shared secret | All three parameter sets produce a 256-bit shared secret per FIPS 203. |
+| Using a long-lived static ML-KEM private key and assuming PFS | Does not automatically provide forward secrecy; requires ephemeral/hybrid/key-rotation and protocol design. |
+| Assuming all providers handle non-exportable keys or encodings identically | Providers/HSMs vary in capabilities; verify supported services and use compatible KDFs. |
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-1. Vẽ sơ đồ hai phía Alice/Bob, đánh dấu **public key, private key, encapsulation bytes, shared secret, AES key, IV, encrypted payload**. Gạch chân đúng các giá trị được gửi qua mạng.
-2. Chạy `MlKemAeadDemo` bằng JDK 24; tìm ba lời gọi của **KEM**, **HKDF** và **AES-GCM**. Vì sao `encapsulation.length` có thể là 1088 trong khi shared secret chỉ 32 byte?
-3. Thay `NamedParameterSpec.ML_KEM_768` bằng `ML_KEM_512`, rồi `ML_KEM_1024`; so sánh độ dài `encapsulation()` và kiểm tra AES-GCM vẫn giải mã thành công.
-4. Chạy `X25519AgreementDemo` và so sánh với ML-KEM: bên nào có private/public key, phía nào gửi encapsulation bytes, phương thức API nào được gọi?
-5. Thử làm thay đổi một byte của **AES-GCM ciphertext** trước khi gọi `doFinal` ở receiver và quan sát exception xác thực.
-6. Thử làm thay đổi một byte của **KEM encapsulation** nhưng giữ nguyên độ dài. Vì sao `decapsulate` có thể không ném lỗi ngay, nhưng AES-GCM lại từ chối ciphertext do khóa không trùng?
-7. Mô phỏng attacker thay public key trước encapsulation. Tại sao Alice vẫn có thể mã hóa thành công nhưng không còn gửi được dữ liệu bí mật cho Bob?
-8. Trên JDK 24, kiểm tra lý do bài này không cần `--enable-preview`. Nếu đổi sang KDF API JEP 478 trên chính JDK 24 thì cần chuẩn bị gì? Còn JDK 25+?
-9. Trên JDK 27 và peer phù hợp, thu handshake log của TLS 1.3 và xác định `ServerHello` có đàm phán `x25519mlkem768` hay không. Nếu không, kiểm tra named groups, peer, provider và runtime build.
-10. Đề xuất một checklist bảo mật cho ứng dụng trước khi phát hành: authentication, transcript binding, KDF context, AEAD nonce/keys, forward secrecy, audit, versioning và interop.
+1. Draw a two-party diagram for Alice and Bob marking **public key, private key, encapsulation bytes, shared secret, AES key, IV, and encrypted payload**. Underline exactly which values are sent over the network.
+2. Run `MlKemAeadDemo` on JDK 24; locate the three calls for **KEM**, **HKDF**, and **AES-GCM**. Why can `encapsulation.length` be 1088 while the shared secret is only 32 bytes?
+3. Change `NamedParameterSpec.ML_KEM_768` to `ML_KEM_512`, then `ML_KEM_1024`; compare `encapsulation()` lengths and confirm AES-GCM still decrypts successfully.
+4. Run `X25519AgreementDemo` and compare it with ML-KEM: which party holds private/public keys, which party sends encapsulation bytes, and which API methods are called?
+5. Modify one byte of the **AES-GCM ciphertext** before calling `doFinal` on the receiver and observe the authentication exception.
+6. Modify one byte of the **KEM encapsulation** while keeping the length unchanged. Why might `decapsulate` not throw immediately, yet AES-GCM rejects the ciphertext due to key mismatch?
+7. Simulate an attacker substituting the public key before encapsulation. Why can Alice still encrypt successfully yet fail to send confidential data to Bob?
+8. On JDK 24, explain why this lesson does not require `--enable-preview`. If you switch to the JEP 478 KDF API on JDK 24 itself, what is needed? What about on JDK 25+?
+9. On JDK 27 with a compatible peer, capture a TLS 1.3 handshake log and check whether `ServerHello` negotiates `x25519mlkem768`. If not, inspect named groups, peer support, provider, and runtime build.
+10. Propose a pre-release security checklist for an application: authentication, transcript binding, KDF context, AEAD nonces/keys, forward secrecy, auditing, versioning, and interoperability.
 
-## 14. Checklist thiết kế ứng dụng và nâng cấp
+## 14. Application design and upgrade checklist
 
-- [ ] Phân biệt đúng KEM, DH-style key agreement, KDF, AEAD và digital signature.
-- [ ] Biết **API `KEM` chuẩn từ JDK 21**, **ML-KEM implementation chuẩn được bổ sung trong JDK 24 (JEP 496)**.
-- [ ] Có thể dùng `KeyPairGenerator("ML-KEM")`, `NamedParameterSpec.ML_KEM_768`, `KEM.getInstance("ML-KEM")` đúng API.
-- [ ] Hiểu `encapsulate()` trả **shared secret + encapsulation message**, receiver dùng private key để decapsulate.
-- [ ] Không bao giờ truyền private key/shared secret/AES key qua mạng.
-- [ ] Không nhầm `ML-KEM-768` với shared secret dài 768 bit.
-- [ ] Biết `KeyAgreement("X25519")` là cơ chế riêng, không phải API ML-KEM.
-- [ ] Sau KEM cần KDF phân tách mục đích và AEAD (ví dụ AES-GCM) với nonce không được trùng theo key.
-- [ ] Public key peer cần được **xác thực**; KEM đơn lẻ không cung cấp xác thực hoặc forward secrecy.
-- [ ] Hiểu ML-KEM ciphertext bị sửa có thể dẫn tới **implicit rejection**, không nhất thiết throw khi length hợp lệ.
-- [ ] Biết **JDK 24 KDF API preview (JEP 478)**; **JDK 25 KDF API final (JEP 510)**.
-- [ ] Biết hybrid TLS 1.3 với `X25519MLKEM768` là **JEP 527 / JDK 27** hoặc bản backport được vendor công bố; hỗ trợ API ML-KEM không tự bảo đảm TLS handshake dùng nó.
-- [ ] Có test interop/provider/JDK, xác minh param sets, serialization, handshake và bảo mật của giao thức.
-- [ ] Tuân thủ **NIST FIPS 203** và **NIST SP 800-227** khi thiết kế, thay vì tự chế protocol chỉ từ code demo.
+- [ ] Correctly distinguish KEM, DH-style key agreement, KDF, AEAD, and digital signatures.
+- [ ] Know that the **`KEM` API is standard from JDK 21** and the **standard ML-KEM implementation was added in JDK 24 (JEP 496)**.
+- [ ] Can correctly use `KeyPairGenerator("ML-KEM")`, `NamedParameterSpec.ML_KEM_768`, and `KEM.getInstance("ML-KEM")`.
+- [ ] Understand that `encapsulate()` returns **shared secret + encapsulation message**, and the receiver uses its private key to decapsulate.
+- [ ] Never transmit private keys, shared secrets, or AES keys over the network.
+- [ ] Do not confuse `ML-KEM-768` with a 768-bit shared secret.
+- [ ] Know that `KeyAgreement("X25519")` is a separate mechanism, not the ML-KEM API.
+- [ ] Follow KEM with a purpose-separated KDF and AEAD (such as AES-GCM) with unique nonces per key.
+- [ ] Peer public keys must be **authenticated**; standalone KEM provides neither authentication nor forward secrecy.
+- [ ] Understand that a modified ML-KEM ciphertext can trigger **implicit rejection**, not necessarily throwing when length is valid.
+- [ ] Know that **JDK 24 KDF API is preview (JEP 478)** while **JDK 25 KDF API is final (JEP 510)**.
+- [ ] Know that hybrid TLS 1.3 with `X25519MLKEM768` belongs to **JEP 527 / JDK 27** or vendor-announced backports; ML-KEM API support does not ensure TLS handshakes use it.
+- [ ] Have interop/provider/JDK tests verifying parameter sets, serialization, handshakes, and protocol security.
+- [ ] Follow **NIST FIPS 203** and **NIST SP 800-227** when designing protocols instead of inventing custom ones from demo code.
 
-## Nguồn chính thức và hiện hành
+## Official and current sources
 
-1. [OpenJDK — JEP 496: Quantum-Resistant Module-Lattice-Based Key Encapsulation Mechanism](https://openjdk.org/jeps/496) — triển khai ML-KEM trên JDK 24.
-2. [Oracle Java 24 — JDK Security Enhancements](https://inside.java/2025/04/08/jdk24-security-enhancements/) — ML-KEM/ML-DSA, KDF preview và ví dụ JCA.
+1. [OpenJDK — JEP 496: Quantum-Resistant Module-Lattice-Based Key Encapsulation Mechanism](https://openjdk.org/jeps/496) — ML-KEM implementation in JDK 24.
+2. [Oracle Java 24 — JDK Security Enhancements](https://inside.java/2025/04/08/jdk24-security-enhancements/) — ML-KEM/ML-DSA, KDF preview, and JCA examples.
 3. [Oracle Java 24 — `KEM` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.html) — `KEM`, `Encapsulator`, `Encapsulated`, `Decapsulator`.
-4. [Oracle Java 24 — KEM.Decapsulator](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.Decapsulator.html) — `decapsulate`, `encapsulationSize`, `secretSize`, ngoại lệ.
+4. [Oracle Java 24 — KEM.Decapsulator](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/javax/crypto/KEM.Decapsulator.html) — `decapsulate`, `encapsulationSize`, `secretSize`, exceptions.
 5. [Oracle Java 24 — `NamedParameterSpec`](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/security/spec/NamedParameterSpec.html) — `ML_KEM_512`, `ML_KEM_768`, `ML_KEM_1024`.
-6. [Oracle Java 24 — Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html) — tên chuẩn ML-KEM, X25519, AES và KEM.
-7. [Oracle Java 24 — JDK Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html) — `SunJCE` ML-KEM, mặc định param set và khuyến nghị không hardcode provider.
-8. [Oracle Java 24 — JCA Reference Guide](https://docs.oracle.com/en/java/javase/24/security/java-cryptography-architecture-jca-reference-guide.html) — KEM, KeyAgreement, AES-GCM và quản lý khóa.
-9. [NIST FIPS 203 — ML-KEM Standard](https://csrc.nist.gov/pubs/fips/203/final) — ba parameter sets và định nghĩa encapsulate/decapsulate.
-10. [NIST SP 800-227 — Recommendations for KEMs](https://csrc.nist.gov/pubs/sp/800/227/final) — authentication, KDF, công dụng và thiết kế an toàn của KEM.
-11. [OpenJDK — JEP 452: Key Encapsulation Mechanism API](https://openjdk.org/jeps/452) — API `KEM` chuẩn từ JDK 21.
-12. [OpenJDK — JEP 478 (KDF Preview)](https://openjdk.org/jeps/478) và [JEP 510 (KDF API)](https://openjdk.org/jeps/510) — phân biệt KDF preview của Java 24 và API final trên Java 25.
-13. [Oracle Java 25 — `javax.crypto.KDF`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html) — API derivation chuẩn từ Java 25.
+6. [Oracle Java 24 — Standard Algorithm Names](https://docs.oracle.com/en/java/javase/24/docs/specs/security/standard-names.html) — standard names for ML-KEM, X25519, AES, and KEM.
+7. [Oracle Java 24 — JDK Providers](https://docs.oracle.com/en/java/javase/24/security/oracle-providers.html) — `SunJCE` ML-KEM, default parameter set, and advice against hardcoding providers.
+8. [Oracle Java 24 — JCA Reference Guide](https://docs.oracle.com/en/java/javase/24/security/java-cryptography-architecture-jca-reference-guide.html) — KEM, KeyAgreement, AES-GCM, and key management.
+9. [NIST FIPS 203 — ML-KEM Standard](https://csrc.nist.gov/pubs/fips/203/final) — three parameter sets and encapsulate/decapsulate definitions.
+10. [NIST SP 800-227 — Recommendations for KEMs](https://csrc.nist.gov/pubs/sp/800/227/final) — authentication, KDFs, usage, and secure KEM design.
+11. [OpenJDK — JEP 452: Key Encapsulation Mechanism API](https://openjdk.org/jeps/452) — standard `KEM` API since JDK 21.
+12. [OpenJDK — JEP 478 (KDF Preview)](https://openjdk.org/jeps/478) and [JEP 510 (KDF API)](https://openjdk.org/jeps/510) — distinguishing Java 24 preview KDF from the final Java 25 API.
+13. [Oracle Java 25 — `javax.crypto.KDF`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html) — standard derivation API from Java 25.
 14. [Oracle Java 27 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html) — hybrid key exchange, `jdk.tls.namedGroups`, TLS 1.3.
-15. [Oracle JDK 27 — Release Notes về JEP 527](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — các hybrid groups được hỗ trợ và `X25519MLKEM768` mặc định khi hai peers hỗ trợ.
+15. [Oracle JDK 27 — Release Notes on JEP 527](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — supported hybrid groups and `X25519MLKEM768` default when both peers support it.

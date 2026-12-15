@@ -1,21 +1,21 @@
-# Dùng method reference tới accessor để sắp xếp và ánh xạ
+# Using Accessor Method References for Sorting and Mapping
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Ứng dụng record. Record cung cấp accessor có tên trùng với component, ví dụ `title()`, `price()` hoặc `createdAt()`. Trong Java hiện đại, có thể truyền trực tiếp các accessor này làm method reference cho `Comparator` và Stream, giúp biểu đạt việc sắp xếp, trích xuất hoặc chuyển đổi dữ liệu ngắn gọn và an toàn kiểu.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Applications. Records provide accessors matching component names, such as `title()`, `price()`, or `createdAt()`. In modern Java, these accessors can be passed directly as method references to `Comparator` and Stream operations, making sorting, extraction, and data transformation concise and type-safe.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt accessor của record với getter theo quy ước JavaBeans.
-- Dùng `RecordType::componentName` làm method reference trong `Comparator.comparing`, `thenComparing` và `Stream.map`.
-- Sắp xếp theo nhiều tiêu chí, xử lý thứ tự tăng/giảm và giá trị `null`.
-- Chọn comparator chuyên biệt cho dữ liệu số nguyên, số dài và số thực.
-- Ánh xạ danh sách record thành danh sách component, record khác hoặc dữ liệu tổng hợp.
-- Nhận biết khi method reference không đủ rõ và nên dùng lambda.
+- Distinguish record accessors from JavaBeans-style getters.
+- Use `RecordType::componentName` as a method reference in `Comparator.comparing`, `thenComparing`, and `Stream.map`.
+- Sort by multiple criteria, handle ascending/descending order, and deal with `null` values.
+- Choose specialized comparators for `int`, `long`, and `double` data.
+- Map lists of records to lists of components, other records, or aggregated values.
+- Recognize when a method reference is not clear enough and a lambda should be used instead.
 
-## 1. Accessor của record và method reference
+## 1. Record Accessors and Method References
 
-Khi khai báo:
+Given the declaration:
 
 ```java
 public record Product(
@@ -26,9 +26,9 @@ public record Product(
 ) {}
 ```
 
-Java tạo accessor công khai theo tên component: `code()`, `name()`, `price()` và `stock()`. Đây là accessor, không phải getter có tiền tố `get`. Khi gọi trực tiếp, ta viết `product.name()`; khi truyền phương thức đó làm hành vi, ta có thể dùng method reference `Product::name`.
+Java generates public accessors named after the components: `code()`, `name()`, `price()`, and `stock()`. These are accessors, not getters prefixed with `get`. When calling directly, you write `product.name()`; when passing that method as behavior, you can use the method reference `Product::name`.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> names = products.stream()
@@ -36,11 +36,11 @@ List<String> names = products.stream()
         .toList();
 ```
 
-`Product::name` tham chiếu tới accessor `name()` của một đối tượng Product. Trong ngữ cảnh `map`, nó tương ứng với một hàm nhận `Product` và trả về `String`, tức `Function<Product, String>`.
+`Product::name` refers to the `name()` accessor of a `Product` object. In the context of `map`, it corresponds to a function taking a `Product` and returning a `String`—namely `Function<Product, String>`.
 
-### 1.1. Method reference dạng Type::instanceMethod
+### 1.1. Unbound `Type::instanceMethod` Method References
 
-Cú pháp `Product::name` là method reference tới phương thức instance không gắn với một đối tượng cụ thể. Stream truyền từng phần tử vào phương thức đó:
+The syntax `Product::name` is an instance method reference not bound to a specific object. The Stream passes each element into that method:
 
 ```java
 Function<Product, String> getName = Product::name;
@@ -51,17 +51,17 @@ String name = getName.apply(product);
 System.out.println(name); // Keyboard
 ```
 
-Cách viết tương đương bằng lambda:
+Equivalent lambda form:
 
 ```java
 Function<Product, String> getName = product -> product.name();
 ```
 
-Khi lambda chỉ gọi một accessor và trả kết quả, method reference thường ngắn gọn và làm rõ ý định.
+When a lambda merely calls one accessor and returns its result, a method reference is usually more concise and clarifies intent.
 
-### 1.2. Method reference dạng instance::method
+### 1.2. Bound `instance::method` Method References
 
-Nếu đã có một đối tượng cụ thể, có thể tạo bound method reference:
+If you already have a specific object, you can create a bound method reference:
 
 ```java
 Product product = new Product("P-01", "Keyboard", 750000, 12);
@@ -71,18 +71,18 @@ Supplier<String> nameSupplier = product::name;
 System.out.println(nameSupplier.get()); // Keyboard
 ```
 
-| Cú pháp | Ý nghĩa | Kiểu hàm thường gặp |
+| Syntax | Meaning | Typical functional interface |
 |---|---|---|
-| `Product::name` | Nhận một Product rồi gọi accessor của nó | `Function<Product, String>` |
-| `product::name` | Gọi accessor trên Product đã xác định | `Supplier<String>` |
+| `Product::name` | Takes a `Product` and calls its accessor | `Function<Product, String>` |
+| `product::name` | Calls the accessor on a specific `Product` | `Supplier<String>` |
 
-Trong pipeline Stream, phần tử được xử lý thay đổi theo từng lượt, vì vậy `Product::name` thường là dạng phù hợp. `product::name` phù hợp khi muốn lấy giá trị từ một instance cụ thể.
+In Stream pipelines, the element being processed changes on every item, so `Product::name` is normally the right form. `product::name` is useful when retrieving a value from one known instance.
 
-## 2. Dùng accessor làm tiêu chí sắp xếp
+## 2. Using Accessors as Sort Criteria
 
-`Comparator.comparing` nhận một hàm trích xuất khóa so sánh (*key extractor*). Accessor của record thường đáp ứng trực tiếp yêu cầu này.
+`Comparator.comparing` accepts a *key extractor* function. Record accessors satisfy this requirement directly.
 
-Ví dụ sắp xếp sản phẩm theo tên:
+Example sorting products by name:
 
 ```java
 List<Product> byName = products.stream()
@@ -90,7 +90,7 @@ List<Product> byName = products.stream()
         .toList();
 ```
 
-Cách viết tương đương:
+Equivalent form:
 
 ```java
 List<Product> byName = products.stream()
@@ -98,11 +98,11 @@ List<Product> byName = products.stream()
         .toList();
 ```
 
-Method reference giúp thấy ngay tiêu chí là component `name`. Comparator được suy luận từ kiểu phần tử của Stream và kiểu giá trị mà accessor trả về.
+The method reference immediately highlights that the sort criterion is the `name` component. The `Comparator` is inferred from the Stream element type and the accessor's return type.
 
-### 2.1. Sắp xếp theo component số
+### 2.1. Sorting by Numeric Components
 
-Với component số nguyên, nên dùng `comparingInt`:
+For `int` components, prefer `comparingInt`:
 
 ```java
 List<Product> byPrice = products.stream()
@@ -110,18 +110,18 @@ List<Product> byPrice = products.stream()
         .toList();
 ```
 
-Các comparator chuyên biệt:
+Specialized comparators:
 
-| Kiểu component | API |
+| Component type | API |
 |---|---|
 | `int` | `Comparator.comparingInt` |
 | `long` | `Comparator.comparingLong` |
 | `double` | `Comparator.comparingDouble` |
-| Kiểu object như `String`, `BigDecimal`, `LocalDate` | `Comparator.comparing` |
+| Object types like `String`, `BigDecimal`, `LocalDate` | `Comparator.comparing` |
 
-Dùng comparator chuyên biệt giúp tránh boxing không cần thiết khi so sánh giá trị primitive. Với kiểu wrapper như `Integer` hoặc `Long`, `comparing` cũng dùng được; comparator chuyên biệt yêu cầu hàm trích xuất trả primitive tương ứng.
+Using specialized comparators avoids unnecessary boxing when comparing primitive values. For wrapper types such as `Integer` or `Long`, `comparing` works as well; specialized comparators require the extractor to return the corresponding primitive.
 
-Ví dụ:
+Example:
 
 ```java
 public record Employee(
@@ -146,9 +146,9 @@ employees.stream()
         .toList();
 ```
 
-### 2.2. Truyền comparator tùy chỉnh
+### 2.2. Passing a Custom Comparator
 
-`Comparator.comparing` có overload nhận comparator cho kiểu component. Ví dụ sắp xếp tên không phân biệt chữ hoa/chữ thường:
+`Comparator.comparing` has an overload accepting a comparator for the component type. For example, sorting names case-insensitively:
 
 ```java
 List<Product> byNameIgnoreCase = products.stream()
@@ -159,11 +159,11 @@ List<Product> byNameIgnoreCase = products.stream()
         .toList();
 ```
 
-Comparator truyền vào quyết định cách so sánh component; accessor chỉ cung cấp giá trị để so sánh. Điều này hữu ích khi quy tắc nghiệp vụ khác thứ tự tự nhiên của kiểu dữ liệu.
+The supplied comparator governs how the component is compared; the accessor merely extracts the value to compare. This is helpful when business ordering differs from the data type's natural order.
 
-## 3. Sắp xếp theo nhiều accessor với thenComparing
+## 3. Sorting by Multiple Accessors with `thenComparing`
 
-Một danh sách thường cần nhiều tiêu chí. Ví dụ sắp xếp sản phẩm theo giá tăng dần, sau đó theo tên:
+Lists often need multiple sort criteria. For instance, sorting products by price ascending, then by name:
 
 ```java
 List<Product> sorted = products.stream()
@@ -174,13 +174,13 @@ List<Product> sorted = products.stream()
         .toList();
 ```
 
-Thứ tự hoạt động:
+Evaluation order:
 
-1. So sánh `price` trước.
-2. Nếu hai sản phẩm có giá bằng nhau, so sánh tiếp `name`.
-3. Nếu cả hai tiêu chí đều bằng nhau, comparator xem hai phần tử tương đương về thứ tự.
+1. Compare `price` first.
+2. If two products have the same price, compare `name` next.
+3. If both criteria are equal, the comparator treats the two elements as equivalent in ordering.
 
-Có thể nối nhiều tiêu chí:
+Multiple criteria can be chained:
 
 ```java
 List<Employee> ranked = employees.stream()
@@ -192,11 +192,11 @@ List<Employee> ranked = employees.stream()
         .toList();
 ```
 
-Trong ví dụ này, nhân viên được sắp xếp theo tuổi, sau đó tên, cuối cùng ID. Thứ tự tiêu chí rất quan trọng: tiêu chí đầu tiên có quyền quyết định cao nhất.
+In this example, employees are sorted by age, then name, and finally ID. Criteria order matters: the first criterion has the highest precedence.
 
-### 3.1. Sắp xếp giảm dần
+### 3.1. Descending Order
 
-Để đảo thứ tự toàn bộ comparator:
+To reverse the entire comparator:
 
 ```java
 List<Product> byPriceDescending = products.stream()
@@ -204,7 +204,7 @@ List<Product> byPriceDescending = products.stream()
         .toList();
 ```
 
-Nếu cần giá giảm dần nhưng tên tăng dần, chỉ đảo comparator của tiêu chí giá:
+If you need price descending but name ascending, reverse only the price criterion's comparator:
 
 ```java
 Comparator<Product> comparator =
@@ -217,11 +217,11 @@ List<Product> result = products.stream()
         .toList();
 ```
 
-Không đặt `reversed()` ở cuối chuỗi comparator trong trường hợp này, vì nó sẽ đảo cả thứ tự giá lẫn tên. Hãy đảo comparator của đúng tiêu chí cần giảm dần.
+Do not put `reversed()` at the end of the comparator chain in this case, as it would reverse both price and name ordering. Reverse only the specific criterion that should be descending.
 
-### 3.2. Dùng accessor lồng nhau
+### 3.2. Using Nested Accessors
 
-Giả sử đơn hàng chứa một record khách hàng:
+Suppose an order contains a customer record:
 
 ```java
 record Customer(String id, String name) {}
@@ -233,7 +233,7 @@ record Order(
 ) {}
 ```
 
-Muốn sắp xếp đơn hàng theo tên khách hàng, có thể viết:
+To sort orders by customer name, write:
 
 ```java
 orders.stream()
@@ -243,13 +243,13 @@ orders.stream()
         .toList();
 ```
 
-Không thể viết method reference dạng `Order::customer.name` vì cú pháp method reference chỉ tham chiếu một phương thức hoặc constructor, không nối trực tiếp nhiều accessor. Dùng lambda cho chuỗi truy cập lồng nhau. Nếu logic này được dùng nhiều nơi, có thể định nghĩa comparator có tên hoặc accessor tính toán phù hợp trong kiểu dữ liệu.
+You cannot write a method reference like `Order::customer.name`, because method reference syntax references a single method or constructor and cannot chain multiple accessors directly. Use a lambda for nested accessor chains. If this logic is reused in many places, you can define a named comparator or an appropriate computed accessor on the type.
 
-## 4. Xử lý component có thể null
+## 4. Handling Nullable Components
 
-`Comparator.comparing(Product::name)` giả định giá trị trả về có thể so sánh theo comparator được dùng. Nếu `name` có thể `null`, comparator tự nhiên có thể ném `NullPointerException`.
+`Comparator.comparing(Product::name)` assumes the returned value is comparable under the comparator used. If `name` can be `null`, natural ordering can throw `NullPointerException`.
 
-Nếu null được phép và cần đặt cuối danh sách:
+If nulls are permitted and should appear at the end of the list:
 
 ```java
 Comparator<Product> byNameNullLast =
@@ -263,7 +263,7 @@ List<Product> sorted = products.stream()
         .toList();
 ```
 
-Nếu muốn null đứng đầu:
+If nulls should appear first:
 
 ```java
 Comparator<Product> byNameNullFirst =
@@ -273,7 +273,7 @@ Comparator<Product> byNameNullFirst =
         );
 ```
 
-Có thể kết hợp với tiêu chí tiếp theo:
+This can be combined with subsequent criteria:
 
 ```java
 Comparator<Product> comparator = Comparator
@@ -284,15 +284,15 @@ Comparator<Product> comparator = Comparator
         .thenComparingInt(Product::price);
 ```
 
-Ở đây sản phẩm có tên null được xếp sau những sản phẩm có tên; các sản phẩm cùng tên được so sánh tiếp theo giá.
+Here, products with a null name are placed after named products; products with equal names are then compared by price.
 
-Với DTO hoặc value object, thường nên quyết định rõ component nào bắt buộc và xác thực trong constructor. Chỉ dùng comparator null-aware khi null thực sự là trạng thái hợp lệ của dữ liệu.
+For DTOs or value objects, it is usually better to decide explicitly which components are required and validate them in the constructor. Use null-aware comparators only when `null` is genuinely a valid state in the data.
 
-## 5. Dùng accessor với Stream.map để trích xuất dữ liệu
+## 5. Using Accessors with `Stream.map` to Extract Data
 
-`map` biến mỗi phần tử nguồn thành một giá trị khác. Accessor của record là method reference tự nhiên khi muốn lấy một component.
+`map` transforms each source element into another value. A record accessor is a natural method reference when extracting a single component.
 
-Lấy danh sách tên:
+Extracting a list of names:
 
 ```java
 List<String> names = products.stream()
@@ -300,7 +300,7 @@ List<String> names = products.stream()
         .toList();
 ```
 
-Lấy danh sách giá:
+Extracting a list of prices:
 
 ```java
 List<Integer> prices = products.stream()
@@ -308,7 +308,7 @@ List<Integer> prices = products.stream()
         .toList();
 ```
 
-Với component primitive, `mapToInt` có thể tránh boxing nếu bước tiếp theo xử lý bằng stream số nguyên:
+For primitive components, `mapToInt` avoids boxing when subsequent steps operate on an integer stream:
 
 ```java
 int totalStock = products.stream()
@@ -316,7 +316,7 @@ int totalStock = products.stream()
         .sum();
 ```
 
-Tương tự:
+Similarly:
 
 ```java
 long totalIds = employees.stream()
@@ -329,11 +329,11 @@ double averageRating = employees.stream()
         .orElse(0.0);
 ```
 
-Chọn `mapToInt`, `mapToLong` hoặc `mapToDouble` khi cần pipeline số học. Nếu cần danh sách wrapper hoặc tiếp tục xử lý như object, `map` vẫn phù hợp.
+Choose `mapToInt`, `mapToLong`, or `mapToDouble` when you need a numeric pipeline. If you need a list of boxed wrappers or want to continue object-based processing, `map` remains suitable.
 
-### 5.1. Ánh xạ sang record khác
+### 5.1. Mapping to Another Record
 
-Accessor cũng thường được dùng làm đối số cho constructor của record đích:
+Accessors are also commonly used as arguments to a target record's constructor:
 
 ```java
 public record ProductView(String name, int price) {}
@@ -346,11 +346,11 @@ List<ProductView> views = products.stream()
         .toList();
 ```
 
-Ở đây dùng lambda vì cần kết hợp hai accessor để gọi constructor. Nếu chỉ truyền một component hoặc gọi một hàm có sẵn, method reference có thể ngắn hơn. Constructor nhận nhiều trường thường cần lambda hoặc factory method.
+Here, a lambda is used because two accessors must be combined to invoke the constructor. When passing a single component or invoking an existing function, a method reference can be shorter. Constructors taking multiple fields typically call for a lambda or a factory method.
 
-### 5.2. Kết hợp accessor với map và flatMap
+### 5.2. Combining Accessors with `map` and `flatMap`
 
-Nếu một record chứa danh sách record con, `map` lấy danh sách con, còn `flatMap` trải các danh sách thành một Stream chung.
+If a record holds a list of child records, `map` extracts the child list, whereas `flatMap` flattens all child lists into a single Stream.
 
 ```java
 record OrderLine(String sku, int quantity) {}
@@ -362,7 +362,7 @@ List<OrderLine> allLines = orders.stream()
         .toList();
 ```
 
-`Order::lines` trả về `List<OrderLine>`, nên không thể truyền trực tiếp nó cho `flatMap` của Stream<Order> vốn cần một `Stream`. Lambda `order -> order.lines().stream()` thực hiện cả hai bước. Nếu muốn dùng method reference, có thể tham chiếu phương thức trả Stream đã định nghĩa trong kiểu:
+`Order::lines` returns `List<OrderLine>`, so it cannot be passed directly to `flatMap` on a `Stream<Order>`, which expects a `Stream`. The lambda `order -> order.lines().stream()` performs both steps. If you prefer a method reference, you can reference a Stream-returning method defined on the type:
 
 ```java
 record Order(String code, List<OrderLine> lines) {
@@ -376,11 +376,11 @@ List<OrderLine> allLines = orders.stream()
         .toList();
 ```
 
-Chỉ thêm phương thức như `lineStream()` nếu nó có ý nghĩa trong API của kiểu; không cần thêm chỉ để thay một lambda ngắn.
+Only add a method like `lineStream()` if it makes sense in the type's API; there is no need to add one merely to replace a short lambda.
 
-## 6. Ví dụ tổng hợp: sắp xếp và tạo báo cáo sản phẩm
+## 6. Putting It Together: Sorting and Building a Product Report
 
-Ví dụ dưới đây dùng accessor của record xuyên suốt: lọc sản phẩm còn hàng, sắp xếp theo tồn kho giảm dần và tên tăng dần, rồi ánh xạ sang record báo cáo.
+The example below uses record accessors throughout: filtering in-stock products, sorting by stock descending and name ascending, and mapping to a report record.
 
 ```java
 import java.util.Comparator;
@@ -420,7 +420,7 @@ public final class ProductReports {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 List<ProductReports.Product> products = List.of(
@@ -436,21 +436,21 @@ List<ProductReports.ProductReport> report =
 report.forEach(System.out::println);
 ```
 
-Kết quả theo thứ tự tồn kho giảm dần, tên tăng dần khi tồn kho bằng nhau:
+Output sorted by stock descending, then name ascending when stock ties:
 
-| Mã | Tên | Tồn kho |
+| Code | Name | Stock |
 |---|---|---:|
 | P-02 | Mouse | 30 |
 | P-04 | Headset | 12 |
 | P-01 | Keyboard | 12 |
 
-`Monitor` bị loại bởi `filter` vì tồn kho bằng không. Hai sản phẩm có tồn kho 12 được sắp xếp tiếp theo tên. Cuối cùng pipeline chuyển `Product` thành `ProductReport`, chỉ giữ những component cần cho báo cáo.
+`Monitor` is excluded by `filter` because its stock is zero. The two products with stock 12 are ordered further by name. Finally, the pipeline converts `Product` to `ProductReport`, retaining only the components needed for reporting.
 
-## 7. Comparator và equality của record là hai khái niệm khác nhau
+## 7. Comparator and Record Equality Are Distinct Concepts
 
-Record sinh `equals()`/`hashCode()` dựa trên tất cả component. Comparator lại có thể chỉ xét một hoặc một số component.
+A record generates `equals()`/`hashCode()` from all components. A `Comparator`, on the other hand, may inspect only one or a subset of components.
 
-Ví dụ:
+Example:
 
 ```java
 Product first = new Product("P-01", "Keyboard", 750000, 12);
@@ -464,9 +464,9 @@ int comparison = Comparator.comparing(Product::name)
 System.out.println(comparison); // 0
 ```
 
-Hai sản phẩm khác nhau theo record equality vì mã, giá và tồn kho khác nhau. Nhưng comparator chỉ so sánh tên nên kết quả bằng 0.
+The two products differ under record equality because their code, price, and stock differ. Yet the comparator only compares names, so it returns 0.
 
-Điều này hợp lệ khi mục tiêu chỉ là sắp xếp theo tên. Tuy nhiên, nếu cần thứ tự toàn phần xác định hoặc muốn phân biệt các sản phẩm trùng tên, hãy thêm tiêu chí phụ:
+This is valid when the goal is simply sorting by name. However, if you need a deterministic total order or want to distinguish products with identical names, add a tie-breaker criterion:
 
 ```java
 Comparator<Product> byNameThenCode =
@@ -474,52 +474,52 @@ Comparator<Product> byNameThenCode =
                 .thenComparing(Product::code);
 ```
 
-Không nên giả định comparator trả về 0 có nghĩa hai record bằng nhau. Nó chỉ có nghĩa hai đối tượng tương đương theo những tiêu chí mà comparator đang xét.
+Do not assume a comparator returning 0 means two records are equal. It only means the two objects are equivalent with respect to the criteria that comparator inspects.
 
-### 7.1. Sắp xếp ổn định và thứ tự khi bằng nhau
+### 7.1. Stable Sorting and Order on Ties
 
-`Stream.sorted(comparator)` là phép sắp xếp ổn định đối với ordered stream: các phần tử có comparator trả về 0 giữ nguyên thứ tự tương đối ban đầu. Với unordered stream, không có cam kết giữ thứ tự tương đối đó.
+`Stream.sorted(comparator)` is a stable sort for ordered streams: elements for which the comparator returns 0 retain their original relative order. For unordered streams, there is no guarantee of preserving that relative order.
 
-Nếu thứ tự hiển thị cần xác định rõ bất kể thứ tự nguồn, hãy thêm tiêu chí phụ duy nhất như mã hoặc ID. Không dựa vào thứ tự ngẫu nhiên của nguồn hoặc thứ tự duyệt của cấu trúc dữ liệu không cam kết thứ tự.
+If display order must be deterministic regardless of source order, add a unique tie-breaker such as code or ID. Do not rely on accidental source order or iteration order of unordered data structures.
 
-## 8. Các lỗi thường gặp
+## 8. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Viết `Product::getName` trong khi record chỉ có component `name` | Không có accessor tương ứng nếu không tự khai báo getter | Dùng `Product::name` |
-| Dùng `Product::name` như thể là một `String` | Nhầm method reference với kết quả gọi phương thức | Gọi `product.name()` hoặc dùng reference trong ngữ cảnh hàm |
-| Dùng `comparing` cho component primitive mà không cần boxing | Có thể tạo boxing không cần thiết | Dùng `comparingInt`, `comparingLong`, `comparingDouble` |
-| Gọi `reversed()` ở cuối comparator nhiều tiêu chí | Đảo cả thứ tự tiêu chí phụ | Đảo comparator của đúng tiêu chí cần giảm dần |
-| Accessor trả null nhưng dùng natural order | Có thể ném `NullPointerException` | Xác thực dữ liệu hoặc dùng `nullsFirst`/`nullsLast` |
-| Cố viết `Order::customer.name` | Cú pháp method reference không hỗ trợ nối accessor | Dùng lambda `order -> order.customer().name()` |
-| Nghĩ comparator trả 0 có nghĩa hai record bằng nhau | Nhầm thứ tự sắp xếp với equality | Thêm tiêu chí phụ nếu cần phân biệt |
-| Dùng `map` khi component là collection và muốn một Stream phẳng | Kết quả là Stream của collection | Dùng `flatMap` với lambda tạo Stream |
+| Writing `Product::getName` when the record only has component `name` | No matching accessor exists unless a getter was declared manually | Use `Product::name` |
+| Treating `Product::name` as if it were a `String` | Confusing a method reference with a method call result | Call `product.name()` or use the reference in a functional context |
+| Using `comparing` for primitive components needlessly | May introduce unnecessary boxing | Use `comparingInt`, `comparingLong`, `comparingDouble` |
+| Calling `reversed()` at the end of a multi-criteria comparator | Reverses secondary criteria too | Reverse only the comparator for the specific descending criterion |
+| Accessor returns null with natural order | Can throw `NullPointerException` | Validate data or use `nullsFirst`/`nullsLast` |
+| Trying to write `Order::customer.name` | Method reference syntax does not support accessor chaining | Use lambda `order -> order.customer().name()` |
+| Assuming comparator returning 0 means two records are equal | Confusing sort order with equality | Add a tie-breaker criterion when distinction is needed |
+| Using `map` when the component is a collection and wanting a flat Stream | Results in a Stream of collections | Use `flatMap` with a Stream-producing lambda |
 
-## 9. Checklist sử dụng method reference với accessor
+## 9. Checklist for Using Method References with Accessors
 
-Trước khi viết pipeline, hãy kiểm tra:
+Before writing a pipeline, verify:
 
-1. Accessor có đúng tên component và đúng kiểu trả về không?
-2. Method reference có phù hợp chữ ký hàm mà `map`, `comparing` hoặc API đang yêu cầu không?
-3. Nên dùng `comparingInt`/`comparingLong`/`comparingDouble` hay `comparing`?
-4. Comparator có cần thêm `thenComparing` để phá hòa không?
-5. Thứ tự tăng/giảm có được đảo đúng tiêu chí không?
-6. Component có thể null không và null cần đứng ở đâu?
-7. Nếu truy cập component lồng nhau, lambda có rõ ràng hơn method reference không?
-8. Kết quả `Stream.toList()` có phù hợp với yêu cầu danh sách unmodifiable không?
+1. Does the accessor match the component name and return type?
+2. Does the method reference match the functional signature expected by `map`, `comparing`, or the target API?
+3. Should you use `comparingInt`/`comparingLong`/`comparingDouble` or `comparing`?
+4. Does the comparator need an extra `thenComparing` tie-breaker?
+5. Is ascending/descending order reversed on the right criterion?
+6. Can any component be null, and where should null appear?
+7. When accessing nested components, is a lambda clearer than a method reference?
+8. Does `Stream.toList()`'s unmodifiable list result match your requirements?
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercises
 
-**Bài 1 — Sắp xếp nhân viên:** Tạo record `Employee(id, name, department, age, salary)`. Sắp xếp theo phòng ban, lương giảm dần và tên tăng dần. Dùng accessor method reference cho các tiêu chí đơn.
+**Exercise 1 — Sorting employees:** Create `Employee(id, name, department, age, salary)`. Sort by department ascending, salary descending, and name ascending. Use accessor method references for single criteria.
 
-**Bài 2 — Trích xuất dữ liệu:** Từ danh sách `Product`, dùng `map(Product::name)` tạo danh sách tên và `mapToInt(Product::stock)` tính tổng tồn kho. So sánh hai kiểu pipeline.
+**Exercise 2 — Data extraction:** From a list of `Product`, use `map(Product::name)` to build a list of names and `mapToInt(Product::stock)` to sum total stock. Compare the two pipeline styles.
 
-**Bài 3 — Xử lý null:** Tạo record có component `nickname` có thể null. Sắp xếp null cuối, sau đó sắp xếp theo ID. Giải thích vai trò của `Comparator.nullsLast`.
+**Exercise 3 — Null handling:** Create a record with a nullable `nickname` component. Sort nulls last, then sort by ID. Explain the role of `Comparator.nullsLast`.
 
-**Bài 4 — Ánh xạ DTO:** Tạo `OrderView` từ `Order` bằng cách lấy mã đơn, tên khách hàng và tổng tiền. Dùng lambda khi cần kết hợp nhiều accessor, giải thích vì sao `Order::customer.name` không hợp lệ.
+**Exercise 4 — DTO mapping:** Create `OrderView` from `Order` by extracting order code, customer name, and total amount. Use a lambda where multiple accessors are combined, and explain why `Order::customer.name` is invalid.
 
-**Bài 5 — Comparator và equality:** Tạo hai record có cùng tên nhưng component khác. Chứng minh comparator chỉ so sánh tên có thể trả 0 dù `equals()` trả false; sau đó thêm tiêu chí phụ để phân biệt.
+**Exercise 5 — Comparator vs. equality:** Create two records with the same name but different other components. Show that a name-only comparator returns 0 even when `equals()` returns false; then add a tie-breaker criterion to distinguish them.
 
 ---
 
-**Ghi nhớ:** Accessor của record có thể được truyền trực tiếp dưới dạng method reference như `Product::name` hoặc `Product::price`. Kết hợp chúng với `Comparator.comparing`, `thenComparing` và `Stream.map` giúp pipeline sắp xếp, trích xuất và chuyển đổi dữ liệu rõ ràng. Hãy chọn comparator phù hợp kiểu component, xử lý null có chủ đích và thêm tiêu chí phụ khi cần thứ tự xác định.
+**Remember:** Record accessors can be passed directly as method references such as `Product::name` or `Product::price`. Combining them with `Comparator.comparing`, `thenComparing`, and `Stream.map` keeps sorting, extraction, and transformation pipelines clean. Choose comparators suited to component types, handle nulls intentionally, and add tie-breakers when deterministic ordering is required.

@@ -1,54 +1,54 @@
-# Kiểm tra artifact không tham chiếu API ngoài baseline Java 21
+# Verifying Artifacts Do Not Reference APIs Beyond the Java 21 Baseline
 
-Khi một ứng dụng công bố Java 21 là phiên bản runtime tối thiểu, artifact phát hành phải chạy được trên Java 21 và không được phụ thuộc vào API chỉ xuất hiện ở JDK mới hơn. Việc đặt bytecode target thành 21 chưa đủ để bảo đảm điều đó: compiler có thể tạo class file tương thích về phiên bản nhưng code vẫn tham chiếu một method hoặc class chỉ có ở JDK mới hơn nếu build không giới hạn API platform.
+When an application declares Java 21 as its minimum runtime version, the released artifact must run on Java 21 and must not depend on APIs introduced only in newer JDKs. Setting the bytecode target to 21 is not enough to guarantee that: a compiler can generate compatible class file versions while the code still references a method or class that only exists in a newer JDK if the build does not constrain the platform API.
 
-Cách kiểm soát chính là biên dịch với `--release 21`. Tùy chọn này đồng thời giới hạn cú pháp/ngôn ngữ, API Java SE và JDK được phép dùng, đồng thời tạo class file cho Java 21. Sau đó, CI cần kiểm tra dependency và artifact đã đóng gói, chạy test trên runtime Java 21 thật và rà soát các đường nạp code động hoặc reflection mà compiler không thể kiểm tra.
+The primary control is compiling with `--release 21`. This option simultaneously restricts allowed language syntax, Java SE and JDK APIs, and generates class files for Java 21. Afterward, CI must check dependencies and packaged artifacts, run tests on a real Java 21 runtime, and review dynamic code-loading or reflection paths that the compiler cannot verify.
 
-## 1. Phân biệt build JDK, API baseline và runtime tối thiểu
+## 1. Distinguishing Build JDK, API Baseline, and Minimum Runtime
 
-Ba khái niệm này liên quan nhưng không giống nhau:
+These three concepts are related but not identical:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Build JDK | JDK chạy Maven/Gradle/compiler trong pipeline | CI dùng JDK 25 để build |
-| API baseline | Phiên bản platform API mà source và bytecode được phép tham chiếu | Java 21 |
-| Runtime tối thiểu | Phiên bản JVM thấp nhất được hỗ trợ để chạy artifact | Java 21 |
+| Build JDK | JDK running Maven/Gradle/compiler in the pipeline | CI uses JDK 25 to build |
+| API baseline | Platform API version that source and bytecode may reference | Java 21 |
+| Minimum runtime | Lowest supported JVM version to run the artifact | Java 21 |
 
-Có thể dùng JDK mới hơn để build artifact chạy trên Java 21, miễn compiler được cấu hình đúng với `--release 21` và các plugin/annotation processor không tạo ra bytecode hoặc tham chiếu không tương thích. Ngược lại, chỉ chạy Maven bằng JDK 21 cũng không tự bảo đảm project đã khai báo đúng baseline nếu build có nhiều compiler task, generated source hoặc dependency được biên dịch riêng.
+You can use a newer JDK to build an artifact that runs on Java 21, provided the compiler is properly configured with `--release 21` and plugins/annotation processors do not produce incompatible bytecode or references. Conversely, merely running Maven with JDK 21 does not guarantee the project has declared the right baseline if the build has multiple compiler tasks, generated sources, or separately compiled dependencies.
 
-Hãy ghi rõ baseline ở một nơi dùng chung và áp dụng cho mọi module, source set, test source và generated source. Nếu một module có baseline khác, phải thể hiện ngoại lệ rõ ràng thay vì để cấu hình ngầm kế thừa từ máy developer.
+Specify the baseline in one shared place and apply it to all modules, source sets, test sources, and generated sources. If a module has a different baseline, express that exception explicitly rather than letting configuration implicitly inherit from a developer's machine.
 
-## 2. Dùng javac --release 21 làm cổng kiểm tra chính
+## 2. Using `javac --release 21` as the Primary Gate
 
-Với `javac`, dùng:
+With `javac`, use:
 
 ```bash
 javac --release 21 -d out src/main/java/com/example/App.java
 ```
 
-`--release 21` yêu cầu compiler:
+`--release 21` instructs the compiler to:
 
-- Áp dụng quy tắc ngôn ngữ Java 21.
-- Chỉ cho phép API Java SE và JDK được công bố cho release 21.
-- Tạo class file có target tương ứng Java 21.
+- Apply Java 21 language rules.
+- Allow only Java SE and JDK APIs published for release 21.
+- Emit class files targeting Java 21.
 
-Nếu source gọi API chỉ xuất hiện ở JDK 22 trở lên, compiler sẽ báo lỗi thay vì tạo artifact có tham chiếu không thể liên kết trên Java 21.
+If source code calls an API introduced only in JDK 22 or later, the compiler fails with an error instead of producing an artifact with references that cannot link on Java 21.
 
-### Vì sao -source 21 và -target 21 chưa đủ?
+### Why are `-source 21` and `-target 21` not enough?
 
-Hai option sau kiểm soát ngôn ngữ và phiên bản class file:
+These two options control language level and class file version:
 
 ```bash
 javac -source 21 -target 21 -d out src/main/java/com/example/App.java
 ```
 
-Khi compiler đang chạy trên JDK mới hơn, cặp option này không tự giới hạn API platform xuống Java 21. Source có thể biên dịch thành class file version 65 nhưng vẫn tham chiếu một API mới hơn; khi chạy trên Java 21, ứng dụng có thể gặp `NoSuchMethodError`, `NoSuchFieldError` hoặc `NoClassDefFoundError`.
+When the compiler is running on a newer JDK, this option pair does not automatically restrict the platform API down to Java 21. Source code can compile to class file version 65 while still referencing a newer API; when run on Java 21, the application may throw `NoSuchMethodError`, `NoSuchFieldError`, or `NoClassDefFoundError`.
 
-Với JDK 9 trở lên, ưu tiên `--release` thay cho chỉ kết hợp `-source` và `-target`. Không truyền đồng thời `--release` với `-source` hoặc `-target` vì `javac` không cho phép kết hợp các option này.
+On JDK 9 and later, prefer `--release` instead of combining only `-source` and `-target`. Do not pass `--release` together with `-source` or `-target`, because `javac` does not allow combining these options.
 
-## 3. Cấu hình Maven Compiler Plugin
+## 3. Configuring the Maven Compiler Plugin
 
-Với Maven, khai báo release ở project property để main source và test source dùng cùng baseline:
+With Maven, declare the release in a project property so main and test sources share the same baseline:
 
 ```xml
 <properties>
@@ -57,7 +57,7 @@ Với Maven, khai báo release ở project property để main source và test s
 </properties>
 ```
 
-Có thể cấu hình trực tiếp trong Maven Compiler Plugin nếu muốn thể hiện rõ plugin đang thực thi:
+You can also configure it directly in the Maven Compiler Plugin if you want the enforcing plugin to be explicit:
 
 ```xml
 <build>
@@ -74,22 +74,22 @@ Có thể cấu hình trực tiếp trong Maven Compiler Plugin nếu muốn th�
 </build>
 ```
 
-Chọn và pin phiên bản plugin đã được kiểm thử trong tổ chức; không để build phụ thuộc vào version ngầm do parent POM hoặc môi trường cung cấp. Nếu dùng property `maven.compiler.release`, tránh khai báo một giá trị release khác ở execution hoặc profile làm một module biên dịch theo baseline khác ngoài ý muốn.
+Choose and pin a plugin version tested in your organization; do not let the build rely on an implicit version from a parent POM or the environment. If using the `maven.compiler.release` property, avoid declaring a different release value in an execution or profile that causes a module to unexpectedly compile against a different baseline.
 
-### Kiểm tra cả main và test source
+### Checking both main and test sources
 
-Maven Compiler Plugin có các goal compile và testCompile. Cấu hình `release` ở plugin áp dụng cho cả hai pha theo cấu hình tương ứng. Điều này quan trọng vì test source, test fixture hoặc mã kiểm thử tích hợp cũng có thể vô tình dùng API mới hơn Java 21; nếu test chỉ chạy trên JDK mới, lỗi sẽ bị che khuất.
+The Maven Compiler Plugin has `compile` and `testCompile` goals. Configuring `release` on the plugin applies to both phases per the respective configuration. This matters because test sources, test fixtures, or integration test code can also accidentally use APIs newer than Java 21; if tests only run on a newer JDK, the bug will be hidden.
 
-Nếu một module có cấu hình riêng cho `maven-compiler-plugin`, hãy kiểm tra mọi execution, profile và compiler argument. Không chỉ tìm property ở root POM rồi kết luận tất cả module con đã tuân thủ.
+If a module has its own configuration for `maven-compiler-plugin`, inspect all executions, profiles, and compiler arguments. Do not merely check the property in the root POM and conclude all submodules comply.
 
-## 4. Cấu hình Gradle với toolchain và options.release
+## 4. Configuring Gradle with Toolchain and `options.release`
 
-Gradle có hai cấu hình bổ sung cho nhau:
+Gradle has two complementary settings:
 
-- Java toolchain chọn JDK compiler/test/Javadoc theo version mong muốn.
-- `options.release` yêu cầu compiler tuân thủ API và class-file baseline.
+- Java toolchain selects the compiler/test/Javadoc JDK by desired version.
+- `options.release` tells the compiler to adhere to the API and class-file baseline.
 
-Ví dụ `build.gradle.kts`:
+`build.gradle.kts` example:
 
 ```kotlin
 java {
@@ -103,7 +103,7 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Ví dụ `build.gradle`:
+`build.gradle` example:
 
 ```groovy
 java {
@@ -117,66 +117,66 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Toolchain giúp chọn compiler JDK 21; `options.release` thể hiện rõ API baseline của từng compile task. Nếu tổ chức chủ ý build bằng compiler JDK mới hơn nhưng vẫn nhắm Java 21, có thể chọn toolchain mới hơn và giữ `options.release = 21`. Khi đó, vẫn phải chạy test trên JDK 21 thật.
+The toolchain selects the JDK 21 compiler; `options.release` makes each compile task's API baseline explicit. If the organization intentionally builds with a newer JDK compiler while still targeting Java 21, you can select a newer toolchain and keep `options.release = 21`. Even then, tests must still run on a real JDK 21.
 
-Không chỉ cấu hình `compileJava`. Với nhiều source set, plugin hoặc custom `JavaCompile` task, dùng `configureEach` để áp dụng release cho mọi task JavaCompile, rồi kiểm tra task graph trong CI. Với Kotlin, Scala hoặc compiler plugin khác, phải cấu hình target/API compatibility tương ứng; `options.release` chỉ kiểm soát các task `JavaCompile`.
+Do not configure only `compileJava`. With multiple source sets, plugins, or custom `JavaCompile` tasks, use `configureEach` to apply the release to all `JavaCompile` tasks, then verify the task graph in CI. For Kotlin, Scala, or other compiler plugins, configure their corresponding target/API compatibility settings; `options.release` only controls `JavaCompile` tasks.
 
-### SourceCompatibility và TargetCompatibility
+### `sourceCompatibility` and `targetCompatibility`
 
-`sourceCompatibility` và `targetCompatibility` vẫn xuất hiện trong nhiều build cũ, nhưng không thay thế đầy đủ `options.release` khi cần chặn API mới hơn baseline. Không dựa vào hai thuộc tính này như cổng kiểm tra API Java 21.
+`sourceCompatibility` and `targetCompatibility` still appear in many legacy builds, but do not fully replace `options.release` when you need to block APIs newer than the baseline. Do not rely on these two properties as the Java 21 API gate.
 
-## 5. Kiểm tra class-file version của artifact
+## 5. Checking Artifact Class-File Versions
 
-Class file của Java 21 có major version `65`. Nếu một class thông thường trong artifact có major version cao hơn 65 và được Java 21 nạp, JVM có thể ném `UnsupportedClassVersionError`.
+Java 21 class files have major version `65`. If a normal class in the artifact has a major version higher than 65 and is loaded by Java 21, the JVM can throw `UnsupportedClassVersionError`.
 
-Có thể kiểm tra một class bằng `javap`:
+You can inspect a class with `javap`:
 
 ```bash
 javap -verbose -classpath target/classes com.example.App
 ```
 
-Trong output, tìm:
+In the output, look for:
 
 ```text
 major version: 65
 ```
 
-Hoặc xem class trong JAR:
+Or inspect a class inside a JAR:
 
 ```bash
 javap -verbose -classpath target/application.jar com.example.App
 ```
 
-Kiểm tra major version là bước hữu ích để phát hiện dependency hoặc generated bytecode được biên dịch cho JVM mới hơn. Tuy nhiên, major version 65 chỉ cho biết định dạng bytecode phù hợp với Java 21; nó không chứng minh các method/class được tham chiếu đều tồn tại trong Java 21. Một class version 65 vẫn có thể gọi nhầm API mới hơn nếu được biên dịch mà không giới hạn API.
+Checking the major version is a useful step to catch dependencies or generated bytecode compiled for a newer JVM. However, major version 65 only indicates the bytecode format fits Java 21; it does not prove every referenced method/class exists in Java 21. A version 65 class can still accidentally call a newer API if compiled without API restriction.
 
-Do đó, không dùng kiểm tra class-file version thay cho `--release 21` hoặc integration test trên Java 21.
+Therefore, do not use class-file version checks as a substitute for `--release 21` or integration tests on Java 21.
 
-## 6. Kiểm tra dependency đã đóng gói
+## 6. Inspecting Packaged Dependencies
 
-`--release 21` bảo vệ các source được biên dịch trong project. Nó không biên dịch lại hoặc tự xác nhận mọi dependency JAR lấy từ repository. Một thư viện bên ngoài có thể:
+`--release 21` protects sources compiled inside the project. It does not recompile or automatically validate every dependency JAR fetched from repositories. An external library may:
 
-- Được build với class-file version mới hơn 65 và không thể nạp trên Java 21.
-- Có class-file version 65 nhưng tham chiếu method/class chỉ có ở JDK mới hơn.
-- Dùng reflection, `MethodHandles`, `ServiceLoader`, JNI hoặc tải class động mà compiler của ứng dụng không nhìn thấy.
-- Chỉ thực thi code không tương thích ở một nhánh tính năng hiếm được test thông thường bỏ qua.
+- Be built with a class-file version newer than 65 and fail to load on Java 21.
+- Have class-file version 65 while referencing methods/classes only in newer JDKs.
+- Use reflection, `MethodHandles`, `ServiceLoader`, JNI, or dynamic class loading invisible to the application compiler.
+- Execute incompatible code only on a rare feature branch skipped by typical tests.
 
-Vì vậy, CI cần kiểm tra dependency graph, artifact thực tế và hành vi trên runtime Java 21. Xem dependency tree và xác định phiên bản thư viện có cam kết hỗ trợ Java 21; không chỉ dựa vào việc thư viện có thể resolve hoặc compile được.
+Consequently, CI must inspect the dependency graph, actual artifacts, and runtime behavior on Java 21. Review the dependency tree and verify library versions claim Java 21 support; do not rely solely on the library resolving or compiling.
 
-### Maven: xem dependency tree
+### Maven: inspecting the dependency tree
 
 ```bash
 mvn dependency:tree
 ```
 
-Với dependency có nhiều phiên bản hoặc nhiều đường kéo vào, xác định phiên bản cuối cùng Maven đã chọn. Nếu cần loại trừ hoặc khóa phiên bản, làm điều đó ở dependency management và kiểm thử lại toàn bộ ứng dụng.
+For dependencies with multiple versions or multiple transitive paths, determine the final version selected by Maven. If you need to exclude or pin a version, do so in dependency management and re-test the entire application.
 
-### Gradle: xem dependency đã resolve
+### Gradle: inspecting resolved dependencies
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Để tìm lý do một dependency được chọn:
+To find why a dependency was selected:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -184,70 +184,70 @@ Với dependency có nhiều phiên bản hoặc nhiều đường kéo vào, x�
   --configuration runtimeClasspath
 ```
 
-Đánh giá cả runtime dependency và plugin/agent được nạp trong production. Một thư viện chỉ có trong runtime classpath vẫn có thể đưa API mới hơn vào đường chạy dù source chính đã biên dịch bằng `--release 21`.
+Evaluate both runtime dependencies and plugins/agents loaded in production. A library present only on the runtime classpath can still introduce newer APIs on the execution path even when main sources were compiled with `--release 21`.
 
-## 7. Dùng jdeps đúng phạm vi
+## 7. Using `jdeps` Within Its Scope
 
-`jdeps` phân tích dependency ở cấp class/package/module và có thể phát hiện tham chiếu đến JDK internal APIs. Với artifact Java 21, có thể chạy:
+`jdeps` analyzes dependencies at the class/package/module level and can detect references to JDK internal APIs. For a Java 21 artifact, you can run:
 
 ```bash
-# Kiểm tra dependency tới JDK internal APIs
+# Check dependencies on JDK internal APIs
 jdeps --multi-release 21 --jdk-internals target/application.jar
 
-# Xem dependency module ở chế độ Java 21
+# View module dependencies in Java 21 mode
 jdeps --multi-release 21 --recursive --summary target/application.jar
 
-# Phát hiện dependency class không phân giải được
+# Detect unresolved dependency classes
 jdeps --multi-release 21 --missing-deps target/application.jar
 ```
 
-Nếu artifact cần thư viện ngoài để phân giải dependency, truyền class path tương ứng bằng `--class-path`.
+If the artifact needs external libraries to resolve dependencies, pass the corresponding classpath using `--class-path`.
 
-### jdeps không phải API-baseline checker hoàn chỉnh
+### `jdeps` is not a complete API-baseline checker
 
-`jdeps --jdk-internals` tìm việc phụ thuộc JDK internal APIs như package `sun.*` hoặc API nội bộ khác. Nó không trả lời đầy đủ câu hỏi “artifact có gọi method public nào chỉ được thêm sau Java 21 không?”.
+`jdeps --jdk-internals` looks for dependencies on JDK internal APIs such as `sun.*` packages or other internal APIs. It does not fully answer the question "does the artifact call any public method added only after Java 21?".
 
-Phân tích dependency của `jdeps` chủ yếu cho biết class/package/module mà bytecode tham chiếu. Nó không thay thế kiểm tra đầy đủ mọi method/field reference so với API signature của Java 21; cũng không phát hiện đầy đủ reflection, tên class được tạo từ chuỗi, JNI hoặc code tải động. Vì thế:
+`jdeps` dependency analysis primarily shows which classes/packages/modules bytecode references. It is not a substitute for checking every method/field reference against Java 21 API signatures; nor does it fully detect reflection, string-constructed class names, JNI, or dynamically loaded code. Therefore:
 
-- Dùng `--release 21` để chặn source code của project gọi API platform mới hơn.
-- Dùng `jdeps` để rà dependency, missing classes và JDK internal APIs.
-- Dùng dependency metadata/API compatibility scanner phù hợp nếu cần kiểm tra bytecode của thư viện bên thứ ba ở mức method/field.
-- Chạy integration test trên Java 21 để kiểm tra các đường code thực tế.
+- Use `--release 21` to block project source code from calling newer platform APIs.
+- Use `jdeps` to scan dependencies, missing classes, and JDK internal APIs.
+- Use an appropriate dependency metadata/API compatibility scanner if you need to check third-party library bytecode at the method/field level.
+- Run integration tests on Java 21 to exercise real code paths.
 
-Không báo cáo `jdeps --jdk-internals` thành công như bằng chứng rằng toàn bộ artifact chỉ dùng API Java 21.
+Do not report a passing `jdeps --jdk-internals` check as proof that the entire artifact uses only Java 21 APIs.
 
-### Khi cần quét bytecode dependency ở mức API signature
+### When dependency bytecode needs API signature scanning
 
-Một API-signature checker có thể bổ sung kiểm tra cho class đã biên dịch, đặc biệt khi cần rà soát thư viện bên thứ ba mà source không được biên dịch trong build hiện tại. Ví dụ, Animal Sniffer có goal `build` để tạo signature từ Java runtime và goal `check` để kiểm tra class đã biên dịch.
+An API-signature checker can provide supplemental checks for compiled classes, especially when auditing third-party libraries whose sources are not compiled in the current build. For example, Animal Sniffer has a `build` goal to create signatures from a Java runtime and a `check` goal to check compiled classes.
 
-Với baseline Java 21, signature dùng để kiểm tra phải được tạo từ một JDK 21 đã được phê duyệt và chỉ chứa API platform được phép dùng. Không lấy một signature cũ hơn rồi coi đó là Java 21; cũng không tạo signature từ toàn bộ implementation classpath mà không lọc, vì runtime có thể chứa class nội bộ không thuộc public API contract. Hãy lưu signature như một build input có version, checksum và quy trình cập nhật riêng.
+With a Java 21 baseline, the signature used for checking must be generated from an approved JDK 21 and contain only permitted platform APIs. Do not take an older signature and treat it as Java 21; nor should you generate signatures from the entire implementation classpath unfiltered, as the runtime may include internal classes outside the public API contract. Store the signature as a versioned build input with checksums and its own update process.
 
-Animal Sniffer mặc định bỏ qua class/method được định nghĩa trong dependency. Nếu muốn quét dependency, phải cấu hình rõ `ignoreDependencies` và đánh giá false positive cũng như phạm vi class thực sự được phân tích. Cần thử scanner bằng một class tham chiếu API chỉ có sau Java 21 để xác nhận gate thật sự từ chối trường hợp đó. Đây là lớp kiểm tra bổ sung; vẫn cần `--release 21`, `jdeps` và runtime test trên JDK 21.
+Animal Sniffer ignores classes/methods defined in dependencies by default. To scan dependencies, explicitly configure `ignoreDependencies` and evaluate false positives as well as the actual scope of classes analyzed. Test the scanner with a class referencing a post-Java-21 API to verify the gate genuinely rejects it. This is a supplemental layer; `--release 21`, `jdeps`, and runtime tests on JDK 21 are still required.
 
-## 8. Lưu ý với multi-release JAR
+## 8. Notes on Multi-Release JARs
 
-Multi-release JAR có thể chứa nhiều phiên bản class trong cùng artifact, đặt dưới `META-INF/versions/<N>/`. JVM chọn phiên bản class phù hợp với runtime. Vì vậy, khi kiểm tra một multi-release JAR cho Java 21, cần phân tích đúng góc nhìn Java 21.
+Multi-release JARs can contain multiple versions of a class in the same artifact, placed under `META-INF/versions/<N>/`. The JVM selects the class version appropriate for the runtime. Thus, when inspecting a multi-release JAR for Java 21, analyze it from the Java 21 perspective.
 
 ```bash
 jdeps --multi-release 21 --recursive --summary target/library.jar
 ```
 
-Các class trong phần base và versioned entry có thể có major version khác nhau. Một entry dành riêng cho Java 22 trở lên không được JVM 21 chọn, nên không thể chỉ quét toàn bộ JAR rồi coi mọi class version cao là lỗi. Ngược lại, base entry và entry có version không lớn hơn 21 phải tương thích với Java 21.
+Classes in the base and versioned entries can have different major versions. An entry reserved for Java 22 or higher will not be selected by JVM 21, so you cannot simply scan the entire JAR and treat every higher-version class as an error. Conversely, base entries and entries with versions no higher than 21 must be compatible with Java 21.
 
-Nếu chính project tạo multi-release JAR, cần:
+If the project itself builds a multi-release JAR, you need to:
 
-1. Biên dịch base classes bằng `--release 8`, `--release 17` hoặc baseline thấp nhất mà artifact công bố hỗ trợ, tùy thiết kế thư viện.
-2. Biên dịch phần `META-INF/versions/21` bằng `--release 21`.
-3. Đặt manifest `Multi-Release: true`.
-4. Kiểm tra nội dung JAR và chạy test trên từng runtime được hỗ trợ.
+1. Compile base classes with `--release 8`, `--release 17`, or the lowest baseline the artifact declares support for, depending on library design.
+2. Compile the `META-INF/versions/21` portion with `--release 21`.
+3. Set the manifest entry `Multi-Release: true`.
+4. Inspect JAR contents and run tests on each supported runtime.
 
-Với artifact chỉ hỗ trợ Java 21, không cần tạo multi-release JAR nếu không có lý do tương thích cụ thể. Một JAR thường với base classes được compile `--release 21` dễ kiểm tra và triển khai hơn.
+For artifacts supporting only Java 21, do not create a multi-release JAR unless there is a specific compatibility reason. A standard JAR with base classes compiled with `--release 21` is easier to verify and deploy.
 
-## 9. Chạy test và smoke test trên đúng Java 21 runtime
+## 9. Running Tests and Smoke Tests on the Actual Java 21 Runtime
 
-Compiler kiểm tra source; test trên Java 21 kiểm tra artifact trong môi trường mà khách hàng sẽ chạy. CI nên có ít nhất một job dùng JDK 21 để chạy test, không chỉ build bằng JDK mới nhất.
+The compiler checks source code; testing on Java 21 checks the artifact in the environment customers will run. CI should have at least one job using JDK 21 to execute tests, not just build on the latest JDK.
 
-Ví dụ các lệnh Maven:
+Maven command examples:
 
 ```bash
 java -version
@@ -255,7 +255,7 @@ mvn -B clean verify
 java -jar target/application.jar --version
 ```
 
-Với Gradle:
+With Gradle:
 
 ```bash
 java -version
@@ -263,15 +263,15 @@ java -version
 java -jar build/libs/application.jar --version
 ```
 
-Lệnh `--version` chỉ là smoke test minh họa nếu ứng dụng hỗ trợ option đó. Thay bằng lệnh khởi động/health check phù hợp với ứng dụng thực tế.
+The `--version` command is only an illustrative smoke test if the application supports that option. Replace it with a startup/health check command suited to the real application.
 
-Nếu build JDK khác JDK runtime test, ghi lại cả hai version trong CI log. Đảm bảo test task thực sự chạy bằng Java 21 toolchain hoặc Java 21 runtime, không vô tình chạy bằng JVM khởi động Gradle/Maven daemon.
+If the build JDK differs from the test runtime JDK, log both versions in CI logs. Ensure test tasks actually run on the Java 21 toolchain or Java 21 runtime, rather than accidentally running on the JVM launching the Gradle/Maven daemon.
 
-Test cần bao phủ các đường chạy dùng thư viện ngoài, serializer, driver, plugin, agent, reflection và service provider. Lỗi API mới hơn baseline thường chỉ xuất hiện khi class hoặc method đó được nạp/thực thi; test khởi động đơn giản không thể bao phủ mọi nhánh.
+Tests should cover code paths using external libraries, serializers, drivers, plugins, agents, reflection, and service providers. Bugs involving APIs newer than the baseline often appear only when that class or method is loaded/executed; a simple startup test cannot cover every branch.
 
-## 10. Thiết kế pipeline CI làm fail khi vi phạm baseline
+## 10. Designing a CI Pipeline That Fails on Baseline Violations
 
-Một pipeline cơ bản có thể tổ chức theo thứ tự:
+A baseline pipeline can be structured in this order:
 
 ```text
 Checkout source
@@ -293,64 +293,64 @@ Run tests and smoke checks on Java 21 runtime
 Publish artifact only if every required gate passes
 ```
 
-Các cổng nên có kết quả rõ ràng:
+Gates should have clear outcomes:
 
-| Gate | Điều kiện PASS | Khi FAIL |
+| Gate | PASS condition | On FAIL |
 |---|---|---|
-| Compile baseline | Mọi JavaCompile dùng release 21 | Sửa source hoặc cấu hình compiler task |
-| Dependency review | Dependency có runtime support phù hợp; không có class file vượt runtime | Nâng/đổi dependency hoặc loại bỏ module không tương thích |
-| Artifact inspection | Base class và entry được Java 21 chọn có bytecode phù hợp | Sửa target hoặc đóng gói multi-release JAR đúng cấu trúc |
-| jdeps | Không có missing dependency hoặc JDK internal API không được chấp nhận | Thay API nội bộ, bổ sung dependency hoặc xử lý module path |
-| Java 21 test | Unit/integration/smoke test chạy trên đúng JDK 21 | Sửa lỗi runtime hoặc điều chỉnh dependency |
-| Publish gate | Tất cả gate bắt buộc đều thành công | Không publish artifact |
+| Compile baseline | Every `JavaCompile` uses release 21 | Fix source or compiler task configuration |
+| Dependency review | Dependencies have appropriate runtime support; no class files exceed runtime | Upgrade/swap dependency or remove incompatible module |
+| Artifact inspection | Base classes and entries selected by Java 21 have compatible bytecode | Fix target or package multi-release JAR structure properly |
+| `jdeps` | No missing dependencies or unapproved JDK internal APIs | Replace internal APIs, add missing dependencies, or fix module path |
+| Java 21 tests | Unit/integration/smoke tests run on actual JDK 21 | Fix runtime bugs or adjust dependencies |
+| Publish gate | All mandatory gates succeed | Do not publish artifact |
 
-Không biến cảnh báo thành PASS nếu chính sách yêu cầu fail. Nếu phải chấp nhận một dependency đặc biệt, ghi exception với owner, phạm vi, lý do và ngày xem xét lại.
+Do not turn warnings into PASS if policy requires failure. If a special dependency exception must be granted, record the exception with owner, scope, justification, and review date.
 
-## 11. Các giới hạn mà compile-time check không thể giải quyết
+## 11. Limitations Compile-Time Checks Cannot Solve
 
-Ngay cả khi toàn bộ source dùng `--release 21`, artifact vẫn có thể gặp vấn đề ngoài API compile-time:
+Even when all sources use `--release 21`, an artifact can still hit issues outside compile-time APIs:
 
-- Reflection truy cập class hoặc method bằng tên chuỗi.
-- JNI/native library phụ thuộc OS, kiến trúc hoặc ABI.
-- Java agent hoặc plugin được nạp sau khi ứng dụng khởi động.
-- Service provider hoặc implementation được tìm thấy lúc runtime.
-- Dependency được tải từ plugin directory hoặc class loader tùy chỉnh.
-- API phụ thuộc behavior/bug của vendor JDK thay vì API contract.
-- Tính năng preview hoặc flag JVM không được bật trên runtime đích.
+- Reflection accessing classes or methods by string name.
+- JNI/native libraries depending on OS, architecture, or ABI.
+- Java agents or plugins loaded after application startup.
+- Service providers or implementations discovered at runtime.
+- Dependencies loaded from a plugin directory or custom class loader.
+- Code depending on JDK vendor behavior/bugs rather than the API contract.
+- Preview features or JVM flags not enabled on the target runtime.
 
-Đối với reflection, ghi rõ class/member được phép dùng và kiểm thử trên JDK 21. Đối với JNI, build native binary theo OS/architecture đích và chạy test trên image tương ứng. Đối với agent/plugin, kiểm tra manifest, class-file version, API dependency và chính sách nạp trên JVM đích.
+For reflection, document permitted classes/members and test on JDK 21. For JNI, build native binaries for the target OS/architecture and run tests on the matching image. For agents/plugins, check manifests, class-file versions, dependency APIs, and loading policies on the target JVM.
 
-`--release 21` cũng không có nghĩa mọi thư viện bên thứ ba được bảo đảm hỗ trợ Java 21. Nó chỉ kiểm soát compilation của source trong phạm vi compiler task nhận option đó. Phải kiểm tra dependency support matrix và runtime behavior riêng.
+`--release 21` also does not guarantee that every third-party library supports Java 21. It only controls compilation of sources within compiler tasks that receive that option. You must verify dependency support matrices and runtime behavior separately.
 
-## 12. Các lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ đặt `source` và `target` là 21 | Source vẫn có thể tham chiếu API mới hơn nếu compiler chạy trên JDK mới | Dùng `--release 21` |
-| Chỉ kiểm tra class major version 65 | Bytecode có thể gọi method chỉ có trên JDK mới hơn | Kết hợp release compile, dependency review và test trên Java 21 |
-| Chỉ chạy test trên JDK build mới | API mới có thể tồn tại trong test JVM nhưng không có ở runtime 21 | Có job test riêng trên JDK 21 |
-| Cho rằng `jdeps --jdk-internals` kiểm tra toàn bộ API baseline | Không phát hiện đầy đủ public method/field được thêm sau Java 21 | Dùng đúng công cụ cho từng loại kiểm tra |
-| Bỏ qua runtime dependency | Dependency có thể được build với bytecode/API mới hơn | Kiểm tra dependency graph và chạy integration test |
-| Không cấu hình generated source/custom compile task | Một số class được biên dịch với release khác | Áp dụng cấu hình cho mọi compiler task và kiểm tra task graph |
-| Quét multi-release JAR mà không chọn runtime view | Đánh dấu nhầm class dành cho runtime mới hơn | Dùng `jdeps --multi-release 21` và kiểm tra entry được Java 21 chọn |
-| Chỉ chạy smoke test khởi động | Nhánh code hiếm có thể vẫn gọi API mới hơn | Bao phủ tính năng, serializer, plugin và integration path |
+| Setting only `source` and `target` to 21 | Sources can still reference newer APIs if compiler runs on a newer JDK | Use `--release 21` |
+| Checking only class major version 65 | Bytecode may still call methods present only on newer JDKs | Combine release compile, dependency review, and tests on Java 21 |
+| Running tests only on a newer build JDK | Newer APIs may exist in the test JVM but not on runtime 21 | Have a dedicated test job on JDK 21 |
+| Assuming `jdeps --jdk-internals` checks the entire API baseline | Misses public methods/fields added after Java 21 | Use the right tool for each kind of check |
+| Ignoring runtime dependencies | Dependencies may be built with newer bytecode/APIs | Inspect the dependency graph and run integration tests |
+| Failing to configure generated sources/custom compile tasks | Some classes get compiled with a different release | Apply settings to all compiler tasks and inspect the task graph |
+| Scanning a multi-release JAR without choosing a runtime view | Falsely flags classes intended for newer runtimes | Use `jdeps --multi-release 21` and check entries selected by Java 21 |
+| Running only a startup smoke test | Rare code paths may still call newer APIs | Cover features, serializers, plugins, and integration paths |
 
-## 13. Checklist cho artifact Java 21
+## 13. Java 21 Artifact Checklist
 
-1. Khai báo Java 21 là runtime baseline trong tài liệu và build configuration.
-2. Cấu hình `javac --release 21` qua Maven Compiler Plugin hoặc mọi Gradle `JavaCompile` task.
-3. Không dựa riêng vào `sourceCompatibility`/`targetCompatibility` hoặc `-source`/`-target`.
-4. Kiểm tra test source, generated source và custom compiler task cũng dùng release 21.
-5. Xem dependency graph và xác minh phiên bản thư viện hỗ trợ runtime Java 21.
-6. Kiểm tra class-file version; hiểu major version 65 là cần thiết nhưng chưa đủ.
-7. Với multi-release JAR, phân tích đúng view Java 21.
-8. Chạy `jdeps --multi-release 21 --missing-deps` và `--jdk-internals` theo chính sách dự án.
-9. Không coi jdeps là API method-level baseline checker hoàn chỉnh.
-10. Chạy unit, integration và smoke test bằng đúng Java 21 runtime.
-11. Kiểm tra reflection, JNI, agent, plugin, ServiceLoader và code tải động.
-12. Chỉ publish artifact khi mọi gate bắt buộc đều PASS; lưu JDK version, dependency tree và kết quả kiểm tra cùng build.
+1. Declare Java 21 as the runtime baseline in documentation and build configuration.
+2. Configure `javac --release 21` via Maven Compiler Plugin or all Gradle `JavaCompile` tasks.
+3. Do not rely solely on `sourceCompatibility`/`targetCompatibility` or `-source`/`-target`.
+4. Verify test sources, generated sources, and custom compiler tasks also use release 21.
+5. Inspect the dependency graph and verify library versions support the Java 21 runtime.
+6. Check class-file versions; understand that major version 65 is necessary but not sufficient.
+7. For multi-release JARs, analyze from the Java 21 view.
+8. Run `jdeps --multi-release 21 --missing-deps` and `--jdk-internals` per project policy.
+9. Do not treat `jdeps` as a complete method-level API baseline checker.
+10. Run unit, integration, and smoke tests on the actual Java 21 runtime.
+11. Verify reflection, JNI, agents, plugins, `ServiceLoader`, and dynamically loaded code.
+12. Publish artifacts only when all mandatory gates PASS; save the JDK version, dependency tree, and check results alongside the build.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Oracle Java SE 21 — The javac Command (`--release`)](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javac.html)
 - [Oracle Java SE 21 — The jdeps Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jdeps.html)

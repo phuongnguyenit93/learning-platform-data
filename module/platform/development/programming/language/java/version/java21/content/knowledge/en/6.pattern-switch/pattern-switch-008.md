@@ -1,14 +1,14 @@
-# Khai báo case null và case null, default
+# Declaring case null and case null, default
 
-Trong Java 21, switch có thể xử lý rõ ràng giá trị `null` bằng nhãn `case null`. Khi muốn dùng chung một nhánh cho `null` và mọi giá trị chưa được các nhánh trước xử lý, có thể viết `case null, default`. Hai cách khai báo này giúp kiểm soát hành vi của pattern switch với đầu vào có thể rỗng, đồng thời tránh nhầm lẫn phổ biến rằng `default` tự động bắt cả `null`.
+In Java 21, a switch can explicitly handle the `null` value using a `case null` label. When you want to share a single branch for `null` and any values not handled by preceding branches, you can write `case null, default`. These two declarations give you control over how a pattern switch behaves on nullable inputs while avoiding the common misconception that `default` automatically catches `null`.
 
-Các ví dụ trong bài dùng cú pháp switch và pattern matching đã được hoàn thiện trong Java 21. Không cần bật preview hoặc dùng `--enable-preview`.
+The examples in this lesson use switch and pattern matching syntax finalized in Java 21. There is no need to enable preview or pass `--enable-preview`.
 
-## 1. Vì sao cần khai báo case null?
+## 1. Why declare case null?
 
-Với selector là một biểu thức kiểu tham chiếu, Java 21 không tự chuyển `null` thành một trường hợp của `default`. Nếu selector có giá trị `null` và switch không có nhãn `case null`, việc thực thi switch kết thúc bằng `NullPointerException`.
+When the selector is a reference-type expression, Java 21 does not automatically turn `null` into a `default` case. If the selector evaluates to `null` and the switch has no `case null` label, executing the switch terminates with a `NullPointerException`.
 
-Điều này vẫn đúng khi switch có type pattern. Type pattern như `String text` chỉ khớp một đối tượng không null có kiểu phù hợp; nó không khớp `null`.
+This also holds true when the switch has type patterns. A type pattern such as `String text` matches only a non-null object of the compatible type; it does not match `null`.
 
 ```java
 static String describe(Object value) {
@@ -19,13 +19,13 @@ static String describe(Object value) {
 }
 ```
 
-Với `describe("Java")`, nhánh `String text` được chọn. Với một số nguyên, nhánh `default` được chọn. Nhưng nếu gọi `describe(null)`, switch ném `NullPointerException`; nhánh `default` không được chạy.
+With `describe("Java")`, the `String text` branch is selected. With an integer, the `default` branch is selected. However, calling `describe(null)` causes the switch to throw `NullPointerException`; the `default` branch does not run.
 
-Để xử lý đầu vào null, cần thêm nhãn `case null` hoặc kết hợp `null` với `default`. Quy tắc này áp dụng cho switch expression và switch statement có selector kiểu tham chiếu.
+To handle null inputs, you must add a `case null` label or combine `null` with `default`. This rule applies to switch expressions and switch statements with reference-type selectors.
 
-## 2. Dùng case null để xử lý riêng giá trị null
+## 2. Using case null to handle null separately
 
-`case null` là nhãn dành riêng cho selector có giá trị `null`. Nó không khai báo pattern variable và không khớp các giá trị khác.
+`case null` is a label dedicated to a selector whose value is `null`. It does not declare a pattern variable and does not match other values.
 
 ```java
 static String describe(Object value) {
@@ -38,7 +38,7 @@ static String describe(Object value) {
 }
 ```
 
-Kết quả của các lời gọi:
+Results of calls:
 
 ```java
 describe(null);       // No value was supplied
@@ -47,11 +47,11 @@ describe(21);         // Number: 21
 describe(3.14);       // Unsupported type
 ```
 
-Nhờ có `case null`, chương trình có thể phân biệt rõ ba tình huống: đầu vào không tồn tại, đầu vào thuộc kiểu được hỗ trợ và đầu vào thuộc kiểu khác. Điều này hữu ích khi `null` mang ý nghĩa nghiệp vụ riêng, chẳng hạn người dùng chưa nhập giá trị hoặc một trường dữ liệu chưa được thiết lập.
+With `case null`, the program can clearly distinguish three situations: missing input, input of a supported type, and input of another type. This is useful when `null` carries a distinct business meaning, such as a user not entering a value or a data field not yet being set.
 
-### Case null trong switch statement
+### Case null in a switch statement
 
-`case null` cũng dùng được trong switch statement khi cần thực hiện hành động thay vì trả về giá trị:
+`case null` can also be used in a switch statement when performing actions instead of returning a value:
 
 ```java
 static void printValue(Object value) {
@@ -63,11 +63,11 @@ static void printValue(Object value) {
 }
 ```
 
-Mỗi nhánh dùng switch rule `->`, nên chỉ thực hiện phần thân của nhánh đã khớp. Nếu dùng switch statement với pattern label, switch phải bao phủ các trường hợp không-null theo quy tắc exhaustiveness của enhanced switch.
+Each branch uses a switch rule `->`, so only the body of the matched branch executes. If a switch statement uses pattern labels, the switch must cover non-null cases according to the exhaustiveness rules of enhanced switch.
 
-## 3. Dùng case null, default để gom null và các trường hợp còn lại
+## 3. Using case null, default to combine null and remaining cases
 
-Khi ứng dụng không cần phân biệt `null` với những giá trị không khớp các nhánh đã khai báo, Java 21 cho phép kết hợp hai nhãn thành một nhánh:
+When an application does not need to distinguish `null` from values that fail to match declared branches, Java 21 allows combining the two labels into one branch:
 
 ```java
 static String describe(Object value) {
@@ -78,12 +78,12 @@ static String describe(Object value) {
 }
 ```
 
-Nhãn `case null, default` khớp trong hai tình huống:
+The `case null, default` label matches in two situations:
 
-- Selector có giá trị `null`.
-- Selector không phải `null` nhưng không khớp bất kỳ nhãn `case` nào đứng trước.
+- The selector has value `null`.
+- The selector is non-`null` but does not match any preceding `case` label.
 
-Ví dụ:
+Example:
 
 ```java
 describe("Java"); // Text: Java
@@ -91,20 +91,20 @@ describe(null);    // Null or unsupported value
 describe(21);      // Null or unsupported value
 ```
 
-Trong ví dụ, `String text` được ưu tiên xử lý trước. Các giá trị null và mọi giá trị còn lại đi vào cùng nhánh cuối. Đây là cách viết ngắn gọn khi hai tình huống có cùng cách xử lý, chẳng hạn trả về thông báo dự phòng, ghi log hoặc chọn một giá trị mặc định.
+In this example, `String text` is checked first. Null values and all remaining values enter the same final branch. This is a concise way to write it when both situations share the same handling, such as returning a fallback message, logging, or choosing a default value.
 
-`case null, default` là một nhãn kết hợp, không phải hai nhánh riêng. Vì thế, phần thân của nó không thể biết selector là null hay chỉ đơn giản không khớp các nhánh trước. Nếu cần phân biệt hai tình huống, hãy khai báo `case null` riêng và thêm `default` riêng.
+`case null, default` is a combined label, not two separate branches. Consequently, its body cannot tell whether the selector was null or simply failed to match prior branches. If you need to distinguish the two situations, declare `case null` separately and add a separate `default`.
 
-## 4. So sánh hai cách khai báo
+## 4. Comparing the two declarations
 
-| Tiêu chí | `case null` | `case null, default` |
+| Criterion | `case null` | `case null, default` |
 |---|---|---|
-| Khớp selector null | Có | Có |
-| Khớp giá trị không-null chưa được xử lý | Không | Có |
-| Có thể phân biệt null với giá trị khác | Có, khi đi cùng các nhánh khác | Không, vì dùng chung một thân nhánh |
-| Phù hợp khi | Null cần cách xử lý riêng | Null và trường hợp còn lại có cùng cách xử lý |
+| Matches null selector | Yes | Yes |
+| Matches unhandled non-null values | No | Yes |
+| Can distinguish null from other values | Yes, alongside other branches | No, because they share one branch body |
+| Suitable when | Null requires distinct handling | Null and remaining cases share the same handling |
 
-Nếu cần ba cách xử lý khác nhau cho null, kiểu hợp lệ và kiểu không hỗ trợ, hãy viết:
+If you need three different handlers for null, a valid type, and unsupported types, write:
 
 ```java
 return switch (value) {
@@ -114,7 +114,7 @@ return switch (value) {
 };
 ```
 
-Nếu chỉ cần xử lý kiểu hợp lệ và gom phần còn lại vào cùng một nhánh, hãy viết:
+If you only need to handle the valid type and group the rest into one branch, write:
 
 ```java
 return switch (value) {
@@ -123,23 +123,23 @@ return switch (value) {
 };
 ```
 
-## 5. Quy tắc cú pháp khi kết hợp null và default
+## 5. Syntax rules when combining null and default
 
-Java 21 cho phép kết hợp `null` với `default` trong cùng một nhãn `case`:
+Java 21 allows combining `null` with `default` in the same `case` label:
 
 ```java
 case null, default -> handleFallback();
 ```
 
-Trong nhãn kết hợp này, `null` và `default` là hai phần duy nhất được phép đi cùng nhau. Không thể ghép `null` với một pattern hoặc hằng số case tùy ý:
+In this combined label, `null` and `default` are the only two parts allowed together. You cannot combine `null` with an arbitrary pattern or constant case:
 
 ```java
-// Không hợp lệ trong Java 21:
+// Invalid in Java 21:
 case null, String text -> "Null or text";
 case null, 0 -> "Null or zero";
 ```
 
-Nếu cần xử lý null và một kiểu cụ thể bằng hai hành vi khác nhau, hãy tách chúng thành hai nhãn:
+If you need to handle null and a specific type with different behaviors, separate them into two labels:
 
 ```java
 return switch (value) {
@@ -149,25 +149,25 @@ return switch (value) {
 };
 ```
 
-`default` là nhánh dự phòng cho các giá trị không-null chưa khớp nhãn trước. Vì nó bao phủ mọi trường hợp còn lại, hãy đặt `default` hoặc `case null, default` sau các nhánh cụ thể. Đặt nhãn bao phủ toàn bộ ở trước sẽ làm những nhãn sau không thể được chọn và có thể gây lỗi dominance khi biên dịch.
+`default` is the fallback branch for non-null values that have not matched prior labels. Because it covers all remaining cases, place `default` or `case null, default` after specific branches. Placing a catch-all label earlier makes later labels unselectable and can trigger compile-time dominance errors.
 
-## 6. Case null và yêu cầu exhaustive của switch
+## 6. Case null and switch exhaustiveness requirements
 
-Switch expression phải exhaustive, nghĩa là phải bao phủ các giá trị không-null có thể có theo kiểu selector. Enhanced switch statement, bao gồm switch statement có pattern label hoặc nhãn `null`, cũng phải exhaustive. Tuy nhiên, exhaustiveness không tự bao gồm giá trị null: việc bao phủ các giá trị không-null và việc xử lý null là hai vấn đề riêng.
+A switch expression must be exhaustive, meaning it must cover all possible non-null values for the selector type. An enhanced switch statement, including a switch statement with pattern labels or a `null` label, must also be exhaustive. However, exhaustiveness does not automatically cover null: covering non-null values and handling null are two separate concerns.
 
-Ví dụ sau chưa exhaustive nếu selector có kiểu `Object`:
+The following example is not exhaustive if the selector has type `Object`:
 
 ```java
 static String describe(Object value) {
     return switch (value) {
         case null -> "Missing";
         case String text -> "Text: " + text;
-        // Thiếu nhánh cho các giá trị không-null khác.
+        // Missing branch for other non-null values.
     };
 }
 ```
 
-Có thể hoàn thiện bằng `default`:
+It can be completed with `default`:
 
 ```java
 static String describe(Object value) {
@@ -179,7 +179,7 @@ static String describe(Object value) {
 }
 ```
 
-Hoặc dùng nhãn kết hợp nếu null và các giá trị không hỗ trợ cùng một kết quả:
+Or use the combined label if null and unsupported values share the same result:
 
 ```java
 static String describe(Object value) {
@@ -190,13 +190,13 @@ static String describe(Object value) {
 }
 ```
 
-Với sealed hierarchy, compiler có thể chứng minh switch đã bao phủ tất cả kiểu con không-null mà không cần `default`. Dù vậy, nếu selector có thể là null thì vẫn phải khai báo `case null` riêng, hoặc kết hợp null với default nếu phù hợp. Không nên dựa vào việc switch exhaustive để giả định null sẽ tự động được xử lý.
+With a sealed hierarchy, the compiler can prove the switch covers all non-null subtypes without needing `default`. Even so, if the selector can be null, you must still declare `case null` separately, or combine null with default if appropriate. Do not rely on a switch being exhaustive to assume null will be handled automatically.
 
-## 7. Phân biệt xử lý null trong switch và kiểm tra null trước switch
+## 7. Distinguishing null handling inside switch vs. null checking before switch
 
-Có hai cách phổ biến để xác định hành vi khi đầu vào null.
+There are two common ways to define behavior on null input.
 
-**Xử lý ngay trong switch:** dùng `case null` hoặc `case null, default` khi null là một trường hợp mà logic switch cần phân loại.
+**Handle directly inside the switch:** use `case null` or `case null, default` when null is a case that the switch logic needs to classify.
 
 ```java
 static String normalize(Object value) {
@@ -208,7 +208,7 @@ static String normalize(Object value) {
 }
 ```
 
-**Từ chối null trước switch:** dùng `Objects.requireNonNull` khi null vi phạm hợp đồng của phương thức và cần dừng xử lý ngay:
+**Reject null before the switch:** use `Objects.requireNonNull` when null violates the method contract and execution should stop immediately:
 
 ```java
 import java.util.Objects;
@@ -223,38 +223,38 @@ static String normalize(Object value) {
 }
 ```
 
-Ở cách thứ hai, exception được ném tại điểm xác thực đầu vào với thông điệp rõ ràng. Không cần thêm `case null` vì phương thức đã chủ động từ chối giá trị này trước khi thực hiện switch.
+In the second approach, the exception is thrown at the input validation point with a clear message. No `case null` is needed because the method has proactively rejected that value before executing the switch.
 
-Chọn cách nào phụ thuộc vào hợp đồng API. Nếu null là dữ liệu hợp lệ cần chuyển thành kết quả hoặc trạng thái riêng, hãy xử lý bằng `case null`. Nếu null là lỗi gọi phương thức, hãy xác thực trước switch để lỗi xuất hiện ngay tại ranh giới đầu vào.
+Which approach to choose depends on the API contract. If null is valid data that should map to a dedicated result or state, handle it with `case null`. If null is a caller error, validate before the switch so the failure occurs right at the input boundary.
 
-## 8. Những lỗi thường gặp
+## 8. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Switch ném `NullPointerException` dù đã có `default` | `default` không khớp selector null | Thêm `case null` hoặc dùng `case null, default` |
-| Nhánh `case String text` không xử lý null | Type pattern không khớp giá trị null | Thêm nhãn null riêng nếu cần |
-| Không phân biệt được null và kiểu không hỗ trợ | Đã gộp cả hai vào `case null, default` | Tách `case null` và `default` thành hai nhánh |
-| Lỗi cú pháp khi viết `case null, String text` | Null chỉ được kết hợp với default trong nhãn kết hợp | Viết nhãn null riêng và nhãn pattern riêng |
-| Lỗi dominance | `default` hoặc `case null, default` đứng trước nhãn cụ thể | Đưa các nhãn cụ thể lên trước nhánh dự phòng |
-| Switch expression không exhaustive | Đã xử lý null nhưng chưa bao phủ giá trị không-null khác | Thêm `default` hoặc liệt kê đủ các kiểu con được phép |
+| Switch throws `NullPointerException` despite having `default` | `default` does not match a null selector | Add `case null` or use `case null, default` |
+| `case String text` branch does not handle null | Type patterns do not match null values | Add a separate null label if needed |
+| Cannot distinguish null from unsupported types | Both were combined into `case null, default` | Split `case null` and `default` into two branches |
+| Syntax error when writing `case null, String text` | Null can only be combined with default in a combined label | Write a separate null label and a separate pattern label |
+| Dominance error | `default` or `case null, default` appears before a specific label | Move specific labels before the fallback branch |
+| Switch expression is not exhaustive | Null is handled, but other non-null values are not covered | Add `default` or list all permitted subtypes |
 
-## 9. Checklist khi thiết kế nhánh null
+## 9. Checklist when designing null branches
 
-Trước khi hoàn thiện switch có selector kiểu tham chiếu, hãy tự kiểm tra:
+Before finalizing a switch with a reference-type selector, ask yourself:
 
-1. Selector có thể nhận null theo hợp đồng dữ liệu hay không?
-2. Null là một trường hợp nghiệp vụ cần xử lý riêng hay là đầu vào không hợp lệ?
-3. Nếu null hợp lệ, nhánh null có cần kết quả khác với giá trị không khớp hay không?
-4. Nếu hai trường hợp có cùng hành vi, `case null, default` có làm mã dễ đọc hơn không?
-5. Các nhãn cụ thể đã đứng trước nhánh dự phòng chưa?
-6. Switch expression hoặc enhanced switch statement đã exhaustive cho các giá trị không-null chưa?
-7. Các kiểm thử đã bao gồm selector null, giá trị khớp từng pattern và giá trị rơi vào nhánh dự phòng chưa?
+1. Can the selector receive null under the data contract?
+2. Is null a business case needing dedicated handling or an invalid input?
+3. If null is valid, does the null branch need a different result from unmatched values?
+4. If both cases share the same behavior, does `case null, default` make the code easier to read?
+5. Are specific labels placed before the fallback branch?
+6. Is the switch expression or enhanced switch statement exhaustive for non-null values?
+7. Do tests cover a null selector, values matching each pattern, and values falling into the fallback branch?
 
-## Kết luận
+## Conclusion
 
-Trong Java 21, `case null` xử lý riêng selector null, còn `case null, default` gom null với mọi giá trị chưa được xử lý vào cùng một nhánh. `default` đứng riêng không bao giờ thay thế cho xử lý null. Hãy chọn cách khai báo theo hợp đồng dữ liệu, đặt nhánh cụ thể trước nhánh dự phòng và kiểm tra exhaustiveness cho toàn bộ giá trị không-null.
+In Java 21, `case null` handles a null selector separately, while `case null, default` combines null with all unhandled values into the same branch. A standalone `default` never substitutes for null handling. Choose the declaration according to your data contract, place specific branches before fallback branches, and verify exhaustiveness across all non-null values.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification, Java SE 21 — The switch Statement (§14.11)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html)
 - [Oracle Java SE 21 — Pattern Matching for switch Expressions and Statements](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html)

@@ -1,10 +1,10 @@
-# Exhaustiveness với enum và qualified enum constant
+# Exhaustiveness with enums and qualified enum constants
 
-## 1. Exhaustiveness là gì?
+## 1. What is exhaustiveness?
 
-Một `switch` được gọi là **exhaustive** (đầy đủ) khi các case label bao phủ mọi giá trị có thể thuộc kiểu của selector theo quy tắc của Java. Khi switch exhaustive, người đọc có thể xác định rằng mọi trường hợp hợp lệ đều được xử lý hoặc được chuyển đến một nhánh dự phòng đã định nghĩa.
+A `switch` is called **exhaustive** when its case labels cover every possible value belonging to the selector type according to Java's rules. When a `switch` is exhaustive, readers can verify that every valid case is handled or routed to a defined fallback branch.
 
-Với `enum`, compiler biết trước tập hằng số được khai báo trong enum. Vì vậy, nếu selector có kiểu enum, Java có thể xác định tính đầy đủ bằng cách kiểm tra các enum constant đã xuất hiện trong các case label.
+With an `enum`, the compiler knows the set of constants declared in the enum ahead of time. Therefore, if the selector has an enum type, Java can determine exhaustiveness by checking which enum constants appear in the case labels.
 
 ```java
 enum OrderStatus {
@@ -24,15 +24,15 @@ static String describe(OrderStatus status) {
 }
 ```
 
-Đây là một `switch` expression exhaustive vì cả bốn hằng số của `OrderStatus` đều được xử lý. Không cần viết `default` chỉ để làm cho switch expression này đầy đủ.
+This is an exhaustive `switch` expression because all four constants of `OrderStatus` are handled. There is no need to write `default` solely to make this switch expression exhaustive.
 
-Exhaustiveness đặc biệt quan trọng với switch expression vì expression phải tạo ra một giá trị hoặc kết thúc bằng exception trên mọi đường thực thi. Java cũng áp dụng quy tắc exhaustiveness cho enhanced switch statement, giúp tránh trường hợp một nhánh không được xử lý mà chương trình vẫn tiếp tục âm thầm.
+Exhaustiveness is especially important for switch expressions because an expression must produce a value or terminate with an exception along every execution path. Java also applies exhaustiveness rules to enhanced switch statements, helping prevent a branch from going unhandled while the program silently continues.
 
-## 2. Exhaustiveness khi selector có kiểu enum
+## 2. Exhaustiveness when the selector has an enum type
 
-### 2.1. Liệt kê tất cả enum constant trong switch expression
+### 2.1. Listing all enum constants in a switch expression
 
-Nếu selector có kiểu enum `E`, tập case element không có guard phải chứa tên của tất cả enum constant thuộc `E` để switch được xem là exhaustive mà không cần `default`.
+If the selector has enum type `E`, the set of unguarded case elements must contain the names of all enum constants belonging to `E` for the `switch` to be considered exhaustive without `default`.
 
 ```java
 enum Priority {
@@ -50,7 +50,7 @@ static int weight(Priority priority) {
 }
 ```
 
-Nếu bỏ `case HIGH`, compiler báo switch expression không exhaustive. Có thể thay việc liệt kê đầy đủ bằng `default` khi thực sự muốn gom mọi trường hợp còn lại vào cùng một nhánh:
+If `case HIGH` is omitted, the compiler reports that the switch expression is not exhaustive. You can replace the full enumeration with `default` when you truly want to fold all remaining cases into one branch:
 
 ```java
 static int weight(Priority priority) {
@@ -62,11 +62,11 @@ static int weight(Priority priority) {
 }
 ```
 
-Trong ví dụ thứ hai, `default` làm switch exhaustive nhưng compiler không còn yêu cầu source phải liệt kê từng enum constant. Nếu sau này `Priority` được bổ sung `URGENT`, nhánh `default` cũng sẽ xử lý giá trị mới. Đây là lựa chọn phù hợp khi các giá trị mới có cùng chính sách xử lý; nếu mỗi trạng thái cần logic riêng, hãy liệt kê rõ từng constant để compiler hỗ trợ phát hiện thay đổi.
+In the second example, `default` makes the `switch` exhaustive, but the compiler no longer requires the source code to list every enum constant. If `URGENT` is later added to `Priority`, the `default` branch will also handle the new value. This is an appropriate choice when new values share the same handling policy; if each state needs its own logic, list each constant explicitly so the compiler can help detect changes.
 
-### 2.2. Gộp nhiều enum constant trong một case label
+### 2.2. Combining multiple enum constants in a single case label
 
-Các constant có cùng hành vi có thể được đặt chung trong một case label, phân tách bằng dấu phẩy:
+Constants with the same behavior can be placed together in one case label, separated by commas:
 
 ```java
 enum DayType {
@@ -87,13 +87,13 @@ static String group(DayType day) {
 }
 ```
 
-Mỗi enum constant vẫn được tính vào tập giá trị đã bao phủ dù nhiều constant nằm trong cùng một label. Điều quan trọng là không bỏ sót constant và không lặp lại cùng một constant trong các label khác nhau.
+Each enum constant still counts toward the covered set of values even when multiple constants appear in the same label. What matters is not omitting any constant and not repeating the same constant across different labels.
 
-Với selector có kiểu enum, cách viết thông dụng là tên constant không kèm tên enum, ví dụ `case MONDAY`. Tên constant được phân giải dựa trên kiểu enum của selector.
+When the selector has an enum type, the usual form is the constant name without the enum name, such as `case MONDAY`. The constant name is resolved against the selector's enum type.
 
-### 2.3. `null` không phải enum constant
+### 2.3. `null` is not an enum constant
 
-Một enum variable có thể chứa `null`, nhưng `null` không thuộc tập enum constant. Vì vậy, liệt kê đủ các constant không có nghĩa là switch tự động xử lý `null`.
+An enum variable can hold `null`, but `null` does not belong to the set of enum constants. Therefore, listing all constants does not mean the `switch` automatically handles `null`.
 
 ```java
 static String describe(Priority priority) {
@@ -106,19 +106,19 @@ static String describe(Priority priority) {
 }
 ```
 
-`case null` xử lý riêng selector `null`. Nếu không có label này, switch nhận selector `null` sẽ ném `NullPointerException`, kể cả khi đã liệt kê tất cả enum constant hoặc có `default` thông thường.
+`case null` handles a `null` selector separately. Without this label, a `switch` receiving a `null` selector throws `NullPointerException`, even when all enum constants are listed or a regular `default` is present.
 
-## 3. Phân biệt switch expression và switch statement trên enum
+## 3. Distinguishing switch expressions and switch statements on enums
 
-Java 21 có một khác biệt quan trọng về yêu cầu exhaustive giữa switch expression và switch statement.
+Java 21 has an important difference in exhaustiveness requirements between switch expressions and switch statements.
 
-| Cấu trúc | Khi selector là enum và chỉ dùng enum constant labels | Yêu cầu exhaustive |
+| Construct | When selector is an enum and only enum constant labels are used | Exhaustiveness requirement |
 |---|---|---|
-| `switch` expression | Phải xử lý tất cả enum constant hoặc có `default` | Bắt buộc |
-| `switch` statement kiểu truyền thống | Có thể bỏ sót enum constant | Không bắt buộc vì lý do tương thích |
-| Enhanced `switch` statement có `case null` hoặc pattern | Phải xử lý đầy đủ các trường hợp theo kiểu selector | Bắt buộc |
+| `switch` expression | Must handle all enum constants or have `default` | Required |
+| Traditional `switch` statement | May omit enum constants | Not required for compatibility reasons |
+| Enhanced `switch` statement with `case null` or patterns | Must fully handle cases according to selector type | Required |
 
-Ví dụ dưới đây là switch statement chỉ dùng enum constant labels. Dù không có `case SHIPPED` hoặc `default`, đoạn mã vẫn hợp lệ trong Java 21:
+The following example is a switch statement using only enum constant labels. Even without `case SHIPPED` or `default`, the code is valid in Java 21:
 
 ```java
 enum ShipmentStatus {
@@ -135,9 +135,9 @@ static void logStatus(ShipmentStatus status) {
 }
 ```
 
-Đây là switch statement kiểu truyền thống vì selector có kiểu enum và switch block không chứa pattern label hoặc `null` label. Nếu `status` là `SHIPPED`, không label nào áp dụng và switch statement hoàn tất bình thường mà không thực hiện nhánh nào.
+This is a traditional switch statement because the selector has an enum type and the switch block contains no pattern labels or `null` labels. If `status` is `SHIPPED`, no label applies and the switch statement finishes normally without executing any branch.
 
-Nếu thêm `case null`, switch statement trở thành **enhanced switch statement**. Khi đó nó phải exhaustive:
+If `case null` is added, the switch statement becomes an **enhanced switch statement**. In that case it must be exhaustive:
 
 ```java
 static void logStatus(ShipmentStatus status) {
@@ -150,32 +150,32 @@ static void logStatus(ShipmentStatus status) {
 }
 ```
 
-Trong ví dụ này, compiler yêu cầu bao phủ cả ba enum constant; `case null` xử lý thêm giá trị null. Nếu bỏ `case SHIPPED`, enhanced switch statement không exhaustive và không biên dịch.
+In this example, the compiler requires covering all three enum constants; `case null` additionally handles the `null` value. If `case SHIPPED` is omitted, the enhanced switch statement is not exhaustive and fails to compile.
 
-Quy tắc này giúp giữ tương thích với các switch statement enum đã tồn tại trước Java 21, trong khi switch expression và enhanced switch statement được kiểm tra tính đầy đủ ngay khi biên dịch.
+This rule preserves compatibility with enum switch statements that existed prior to Java 21, while switch expressions and enhanced switch statements are checked for exhaustiveness at compile time.
 
-## 4. Qualified enum constant là gì?
+## 4. What is a qualified enum constant?
 
-Khi selector có kiểu chính là enum, có thể dùng tên constant không kèm tên enum, ví dụ:
+When the selector has the enum type directly, an unqualified constant name can be used, for example:
 
 ```java
 case CREATED -> ...
 ```
 
-Nhưng nếu selector có kiểu là một interface chung được nhiều enum triển khai, Java không thể dựa vào kiểu selector để xác định một tên constant không định danh thuộc enum nào. Khi đó, dùng **qualified enum constant** bằng cách ghi đầy đủ tên enum và constant:
+However, if the selector's type is a common interface implemented by multiple enums, Java cannot rely on the selector type to determine which enum an unqualified constant name belongs to. In that case, use a **qualified enum constant** by writing the full enum name and constant name:
 
 ```java
 case WorkflowStatus.CREATED -> ...
 case SyncStatus.RUNNING -> ...
 ```
 
-Một qualified enum constant là một enum constant được viết kèm tên enum chứa nó. Nó vẫn là một **case constant**, không phải type pattern. Java so sánh giá trị selector với chính enum constant đó.
+A qualified enum constant is an enum constant written together with its enclosing enum type name. It is still a **case constant**, not a type pattern. Java compares the selector value against that exact enum constant.
 
-Điều kiện quan trọng là kiểu của enum constant phải assignment-compatible với kiểu tĩnh của selector. Ví dụ, nếu selector có kiểu `ProcessStatus`, thì các enum `WorkflowStatus` và `SyncStatus` có thể dùng làm case constant nếu chúng triển khai `ProcessStatus`.
+An important requirement is that the enum constant's type must be assignment-compatible with the static type of the selector. For example, if the selector has type `ProcessStatus`, then enums `WorkflowStatus` and `SyncStatus` can be used as case constants if they implement `ProcessStatus`.
 
-## 5. Dùng qualified enum constants với sealed interface
+## 5. Using qualified enum constants with a sealed interface
 
-Qualified enum constants hữu ích khi một sealed interface được triển khai bởi nhiều enum. Mỗi enum có thể định nghĩa một tập constant riêng, kể cả khi tên constant giống nhau.
+Qualified enum constants are useful when a sealed interface is implemented by multiple enums. Each enum can define its own set of constants, even when constant names overlap.
 
 ```java
 sealed interface CardClassification permits Standard, Tarot {}
@@ -212,24 +212,24 @@ static String describe(CardClassification card) {
 }
 ```
 
-Selector có kiểu `CardClassification`, không phải kiểu enum. Vì vậy, mỗi enum constant được viết dưới dạng qualified name như `Standard.SPADE` hoặc `Tarot.TRUMP`.
+The selector has type `CardClassification`, not an enum type. Therefore, each enum constant is written as a qualified name such as `Standard.SPADE` or `Tarot.TRUMP`.
 
-Switch expression trên exhaustive mà không cần `default` vì:
+The switch expression above is exhaustive without `default` because:
 
-1. `CardClassification` là sealed interface và chỉ cho phép hai kiểu con trực tiếp là `Standard` và `Tarot`.
-2. `Standard` là enum và tất cả constant của nó đều được liệt kê.
-3. `Tarot` là enum và tất cả constant của nó đều được liệt kê.
-4. Không còn kiểu con được phép nào khác của `CardClassification` cần xử lý.
+1. `CardClassification` is a sealed interface and permits only two direct subtypes: `Standard` and `Tarot`.
+2. `Standard` is an enum and all of its constants are listed.
+3. `Tarot` is an enum and all of its constants are listed.
+4. There are no other permitted subtypes of `CardClassification` left to handle.
 
-Compiler dùng tập permitted direct subclasses của sealed interface cùng tập enum constant để xác định type coverage. Do đó, việc liệt kê tất cả constant của từng enum subtype có thể làm cho switch trên sealed supertype exhaustive.
+The compiler uses the set of permitted direct subclasses of the sealed interface together with the enum constant sets to determine type coverage. Consequently, listing all constants of each enum subtype can make a `switch` over a sealed supertype exhaustive.
 
-### 5.1. Vì sao cần qualified name?
+### 5.1. Why are qualified names needed?
 
-Hai enum `Standard` và `Tarot` đều khai báo `SPADE`, `HEART`, `DIAMOND` và `CLUB`. Nếu selector là `CardClassification`, viết `case SPADE` không xác định rõ constant thuộc enum nào. Qualified name làm rõ danh tính constant và bảo đảm mỗi case label tham chiếu đúng giá trị.
+Both `Standard` and `Tarot` declare `SPADE`, `HEART`, `DIAMOND`, and `CLUB`. When the selector is `CardClassification`, writing `case SPADE` does not identify which enum the constant belongs to. A qualified name clarifies the constant's identity and ensures each case label refers to the exact value.
 
-### 5.2. Khi sealed hierarchy có thêm kiểu con khác
+### 5.2. When a sealed hierarchy has additional subtypes
 
-Nếu sealed interface có thêm một record hoặc class được phép, switch phải bao phủ kiểu đó nữa. Ví dụ:
+If a sealed interface also has a permitted record or class, the `switch` must cover that type as well. For example:
 
 ```java
 sealed interface Result permits ResultCode, MessageResult {}
@@ -250,15 +250,15 @@ static String describe(Result result) {
 }
 ```
 
-Các enum constant bao phủ mọi giá trị của `ResultCode`; type pattern `MessageResult message` bao phủ kiểu record còn lại. Vì `Result` là sealed và mọi permitted subtype đều được bao phủ, switch expression exhaustive.
+The enum constants cover every value of `ResultCode`; the type pattern `MessageResult message` covers the remaining record type. Because `Result` is sealed and every permitted subtype is covered, the switch expression is exhaustive.
 
-Nếu một permitted subtype là `non-sealed`, subtype đó có thể có các lớp con chưa biết tại thời điểm biên dịch. Khi đó, cần một type pattern bao phủ subtype mở đó hoặc `default`; chỉ liệt kê một số enum constant của các nhánh khác là chưa đủ.
+If a permitted subtype is `non-sealed`, that subtype can have subclasses unknown at compile time. In that case, a type pattern covering that open subtype or `default` is required; merely listing some enum constants of other branches is not enough.
 
-## 6. Qualified enum constants không tự làm mọi switch exhaustive
+## 6. Qualified enum constants do not automatically make every switch exhaustive
 
-Qualified enum constant chỉ bao phủ đúng một giá trị enum. Nó không đại diện cho mọi instance thuộc kiểu selector.
+A qualified enum constant covers only a single enum value. It does not represent every instance of the selector type.
 
-Ví dụ, selector có kiểu `Object` có thể chứa string, number, record hoặc bất kỳ object nào khác. Dù liệt kê tất cả constant của `WorkflowStatus`, switch vẫn không exhaustive với kiểu `Object`:
+For example, a selector of type `Object` can hold a string, number, record, or any other object. Even when all constants of `WorkflowStatus` are listed, the `switch` is still not exhaustive for type `Object`:
 
 ```java
 enum WorkflowStatus {
@@ -277,15 +277,15 @@ static String describe(Object value) {
 }
 ```
 
-`default` cần thiết vì selector là `Object`, một kiểu mở có thể chứa nhiều loại giá trị ngoài `WorkflowStatus`. Tập enum constant chỉ bao phủ các giá trị cụ thể của `WorkflowStatus`, không bao phủ toàn bộ `Object`.
+`default` is required because the selector is `Object`, an open type that can hold many kinds of values beyond `WorkflowStatus`. The enum constants cover only the specific values of `WorkflowStatus`, not all of `Object`.
 
-Ngược lại, với selector có kiểu sealed interface mà tất cả permitted subtype đều là các enum đã được liệt kê đầy đủ, compiler có đủ thông tin để chứng minh coverage mà không cần `default`.
+By contrast, with a selector of a sealed interface type whose permitted subtypes are all enums whose constants are completely listed, the compiler has enough information to prove coverage without `default`.
 
-## 7. Ảnh hưởng khi enum được mở rộng
+## 7. Impact when an enum is extended
 
-Thêm một enum constant vào enum class là thay đổi binary-compatible đối với các binary đã biên dịch. Tuy nhiên, một switch exhaustive được biên dịch trước đó có thể gặp constant mới mà nó chưa biết.
+Adding an enum constant to an enum class is a binary-compatible change for already-compiled binaries. However, a previously compiled exhaustive `switch` may encounter a new constant it does not yet know about.
 
-Ví dụ, phiên bản đầu của enum:
+For example, the initial version of the enum:
 
 ```java
 enum ConnectionState {
@@ -294,7 +294,7 @@ enum ConnectionState {
 }
 ```
 
-Switch expression được biên dịch khi enum chỉ có hai constant:
+Switch expression compiled when the enum had only two constants:
 
 ```java
 static String message(ConnectionState state) {
@@ -305,48 +305,48 @@ static String message(ConnectionState state) {
 }
 ```
 
-Sau đó, thư viện enum được cập nhật và bổ sung `CONNECTING`, nhưng class chứa switch chưa được biên dịch lại. Khi nhận `CONNECTING`, không có case label nào trong binary cũ khớp. Với switch expression liệt kê đầy đủ enum constant tại thời điểm biên dịch, compiler tạo một implicit `default` để bảo vệ trường hợp enum được mở rộng; nếu fallback này được thực thi, switch expression kết thúc bằng `MatchException`.
+Later, the enum library is updated to add `CONNECTING`, but the class containing the `switch` is not recompiled. When `CONNECTING` arrives, no case label in the old binary matches. For a switch expression that listed all enum constants at compile time, the compiler generates an implicit `default` to guard against the enum being extended; if this fallback executes, the switch expression terminates with `MatchException`.
 
-Vì vậy, khi nâng cấp thư viện có enum:
+Therefore, when upgrading a library containing enums:
 
-- Biên dịch lại các module có switch expression exhaustive trên enum để compiler phát hiện constant mới.
-- Quyết định rõ constant mới cần hành vi riêng hay có thể dùng chung nhánh `default`.
-- Với switch statement enum kiểu truyền thống không exhaustive, kiểm tra xem constant mới có thể khiến luồng xử lý không chạy nhánh nào hay không.
-- Nếu switch dùng qualified enum constants trên sealed interface, cập nhật và biên dịch lại switch khi một enum subtype được bổ sung constant mới.
+- Recompile modules containing exhaustive enum switch expressions so the compiler detects new constants.
+- Decide explicitly whether the new constant needs dedicated behavior or can share a `default` branch.
+- For traditional non-exhaustive enum switch statements, check whether a new constant could cause execution to skip all branches.
+- If a `switch` uses qualified enum constants on a sealed interface, update and recompile the `switch` whenever an enum subtype adds new constants.
 
-Không nên xem việc compiler chấp nhận switch là bằng chứng rằng binary cũ tự hiểu được mọi enum constant được thêm trong tương lai. Exhaustiveness được kiểm tra dựa trên thông tin kiểu và enum constant có tại thời điểm biên dịch.
+Do not treat the compiler's acceptance of a `switch` as proof that old binaries automatically understand future enum constants. Exhaustiveness is checked against the type and enum constant information available at compile time.
 
-## 8. Quy trình kiểm tra exhaustiveness
+## 8. Process for checking exhaustiveness
 
-Khi thiết kế một switch có enum hoặc qualified enum constant, hãy thực hiện lần lượt:
+When designing a `switch` with enums or qualified enum constants, proceed step by step:
 
-1. **Xác định kiểu tĩnh của selector**: selector có kiểu enum trực tiếp, sealed interface, interface thông thường hay `Object`?
-2. **Nếu selector là enum**: liệt kê toàn bộ enum constant, gộp constant có cùng hành vi nếu cần.
-3. **Nếu selector không phải enum**: chỉ dùng qualified enum constant khi kiểu constant assignment-compatible với selector.
-4. **Nếu selector là sealed type**: xem toàn bộ permitted direct subtype; với subtype là enum, liệt kê tất cả constant; với subtype class/record, dùng pattern bao phủ kiểu đó.
-5. **Kiểm tra kiểu mở**: nếu có subtype `non-sealed` hoặc selector là kiểu mở như `Object`, thêm pattern tổng quát phù hợp hoặc `default`.
-6. **Xử lý `null` riêng**: nếu đầu vào có thể null và cần hành vi rõ ràng, thêm `case null`.
-7. **Chọn switch expression hoặc statement**: switch expression luôn cần exhaustive; switch statement enum chỉ dùng constant labels có thể vẫn là legacy switch không bắt buộc exhaustive.
-8. **Biên dịch lại khi mô hình enum thay đổi**: kiểm tra mọi switch liên quan sau khi enum thêm hoặc xóa constant.
+1. **Identify the static type of the selector**: Is the selector directly an enum type, a sealed interface, a regular interface, or `Object`?
+2. **If the selector is an enum**: List all enum constants, grouping constants with the same behavior if appropriate.
+3. **If the selector is not an enum**: Use qualified enum constants only when the constant type is assignment-compatible with the selector.
+4. **If the selector is a sealed type**: Inspect all permitted direct subtypes; for enum subtypes, list all constants; for class/record subtypes, use patterns covering those types.
+5. **Check open types**: If there is a `non-sealed` subtype or the selector is an open type like `Object`, add an appropriate general pattern or `default`.
+6. **Handle `null` separately**: If input can be `null` and explicit behavior is required, add `case null`.
+7. **Choose switch expression or statement**: A switch expression always needs exhaustiveness; an enum switch statement using only constant labels may remain a legacy switch that does not require exhaustiveness.
+8. **Recompile when the enum model changes**: Review all related switches after adding or removing enum constants.
 
-## 9. Những lỗi thường gặp
+## 9. Common mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | How to fix |
 |---|---|---|
-| Switch expression thiếu một enum constant | Tập case constant chưa bao phủ enum | Thêm constant còn thiếu hoặc dùng `default` có chủ đích |
-| Nghĩ `default` xử lý được `null` | `default` không khớp null selector | Thêm `case null` nếu cần xử lý null |
-| Dùng tên enum constant không định danh khi selector là interface | Không xác định enum chứa constant | Dùng `EnumType.CONSTANT` |
-| Switch trên `Object` chỉ liệt kê enum constant nhưng không có `default` | Enum constants không bao phủ toàn bộ Object | Thêm `default` hoặc pattern bao phủ các loại còn lại |
-| Bỏ sót constant trong enum subtype của sealed interface | Sealed coverage chưa bao phủ enum subtype đó | Liệt kê tất cả constant hoặc dùng pattern phù hợp bao phủ enum subtype |
-| Cho rằng mọi enum switch statement đều phải exhaustive | Nhầm legacy switch statement với enhanced switch statement | Kiểm tra selector type và việc switch có pattern hoặc `null` label không |
+| Switch expression missing an enum constant | Case constant set does not cover the enum | Add the missing constant or use an intentional `default` |
+| Assuming `default` handles `null` | `default` does not match a null selector | Add `case null` if null handling is needed |
+| Using an unqualified enum constant name when the selector is an interface | Cannot determine which enum contains the constant | Use `EnumType.CONSTANT` |
+| Switch on `Object` listing only enum constants without `default` | Enum constants do not cover all of `Object` | Add `default` or patterns covering the remaining types |
+| Omitting a constant in an enum subtype of a sealed interface | Sealed coverage does not cover that enum subtype | List all constants or use a suitable pattern covering the enum subtype |
+| Assuming every enum switch statement must be exhaustive | Confusing a legacy switch statement with an enhanced switch statement | Check the selector type and whether the switch has pattern or `null` labels |
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official references
 
-- [Java Language Specification, Java SE 21 — Exhaustive Switch Blocks](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1.1): quy tắc coverage cho enum và sealed hierarchy.
-- [Java Language Specification, Java SE 21 — The switch Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): tính tương thích kiểu selector, enum constant labels và enhanced switch statement.
-- [Java Language Specification, Java SE 21 — Run-Time Evaluation of switch Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28.2): hành vi khi không có switch label áp dụng.
-- [Java Language Specification, Java SE 21 — Evolution of Enum Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-13.html#jls-13.4.26): ảnh hưởng khi thêm hoặc thay đổi enum constant đối với binary đã biên dịch.
-- [Java SE 21 — Pattern Matching for switch](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): qualified enum constants và ví dụ enum triển khai sealed interface.
-- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): thiết kế và trạng thái chính thức của pattern switch trong Java 21.
+- [Java Language Specification, Java SE 21 — Exhaustive Switch Blocks](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11.1.1): coverage rules for enums and sealed hierarchies.
+- [Java Language Specification, Java SE 21 — The switch Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): selector type compatibility, enum constant labels, and enhanced switch statements.
+- [Java Language Specification, Java SE 21 — Run-Time Evaluation of switch Expressions](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28.2): behavior when no switch label applies.
+- [Java Language Specification, Java SE 21 — Evolution of Enum Classes](https://docs.oracle.com/javase/specs/jls/se21/html/jls-13.html#jls-13.4.26): impact of adding or modifying enum constants on already-compiled binaries.
+- [Java SE 21 — Pattern Matching for switch](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): qualified enum constants and examples of enums implementing a sealed interface.
+- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): design and finalized status of pattern switch in Java 21.
 
-Khi kiểm tra exhaustiveness, hãy bắt đầu từ kiểu tĩnh của selector. Với enum selector, mọi enum constant phải được bao phủ trong switch expression. Với sealed supertype, có thể dùng qualified enum constants để bao phủ từng enum subtype nếu liệt kê đủ constant của chúng. Luôn tách riêng chính sách `null` và lưu ý sự khác nhau giữa switch expression, enhanced switch statement và legacy enum switch statement.
+When checking exhaustiveness, start from the static type of the selector. With an enum selector, every enum constant must be covered in a switch expression. With a sealed supertype, qualified enum constants can be used to cover each enum subtype if all of their constants are listed. Always separate your `null` policy and keep in mind the differences among switch expressions, enhanced switch statements, and legacy enum switch statements.

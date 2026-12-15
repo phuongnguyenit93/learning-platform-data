@@ -1,19 +1,19 @@
-# Kiểm tra chuỗi tin cậy TLS bằng truststore được quản lý
+# Verifying TLS Trust Chains with a Managed Truststore
 
-## 1. Vì sao cần kiểm tra chuỗi tin cậy thay vì chỉ “có file truststore”?
+## 1. Why Verify the Trust Chain Rather Than Just "Having a Truststore File"?
 
-Một dịch vụ Java gọi HTTPS không thể chỉ nhìn thấy **một chứng thư X.509** rồi mặc định tin tưởng máy chủ. Trình xác thực TLS phải xác định rằng chứng thư máy chủ phù hợp với một **đường chứng thư (certification path)** dẫn tới **trust anchor** được ứng dụng cho phép, sau đó kiểm tra **danh tính endpoint** và các ràng buộc bảo mật liên quan.
+A Java service calling HTTPS cannot simply see **an X.509 certificate** and blindly trust the server. The TLS validator must confirm that the server certificate matches a **certification path** leading to a **trust anchor** permitted by the application, then verify **endpoint identity** and related security constraints.
 
-Sơ đồ thường gặp:
+Typical diagram:
 
 ~~~text
-                 TRUSTSTORE CUA CLIENT
+                 CLIENT TRUSTSTORE
                  +------------------------+
                  | Lab Root CA certificate |
                  | public / trusted anchor |
                  +-----------+------------+
                              |
-                      ky Intermediate CA
+                      signs Intermediate CA
                              |
                              v
                  +------------------------+
@@ -21,7 +21,7 @@ Sơ đồ thường gặp:
                  | CA=true; keyCertSign   |
                  +-----------+------------+
                              |
-                      ky Server cert
+                      signs Server cert
                              |
                              v
                  +------------------------+
@@ -30,50 +30,50 @@ Sơ đồ thường gặp:
                  | EKU=serverAuth         |
                  +-----------+------------+
                              |
-                  Private key tuong ung
+                  Corresponding private key
                              |
                              v
                          TLS SERVER
 
      TLS CLIENT:
-       1. Nhan leaf va cac intermediate phu hop
-       2. Kiem tra duong ky so toi root da duoc tin
-       3. Kiem tra thoi han, rang buoc, thuat toan
-       4. Kiem tra SAN/hostname cho endpoint can ket noi
-       5. Chi trao doi du lieu ung dung sau handshake hop le
+       1. Receives leaf and relevant intermediates
+       2. Verifies digital signature path to a trusted root
+       3. Checks validity period, constraints, and algorithms
+       4. Checks SAN/hostname for the target endpoint
+       5. Exchanges application data only after a valid handshake
 ~~~
 
-Một **truststore được quản lý** không chỉ là một file `.p12` bất kỳ. Nó cần có **nguồn cấp root CA đáng tin, phạm vi sử dụng, kiểm tra fingerprint, quyền cập nhật, phiên bản, quy trình rotation, triển khai và kiểm thử từ đúng runtime**.
+A **managed truststore** is more than just an arbitrary `.p12` file. It requires **a trusted root CA provenance, usage scope, fingerprint verification, update permissions, versioning, a rotation process, controlled deployment, and verification from the actual runtime**.
 
-Ngữ cảnh của bài: **“Thực hành tổng hợp”**, Java 10. Đề mục trực tiếp: **“Kiểm tra chuỗi tin cậy TLS bằng truststore được quản lý”**.
+Lesson context: **"Comprehensive Hands-on Project"**, Java 10. Direct topic: **"Verifying TLS trust chains with a managed truststore"**.
 
-Mốc Java 10 liên quan: **JEP 319 — Root Certificates** đã đưa một tập root CA công khai vào OpenJDK `cacerts`. Trong JDK hiện đại, root CA program, `cacerts` và các hạn chế thuật toán tiếp tục được cập nhật. Bài tập trung vào **JSSE, PKIX, PKCS12 và quản trị trust anchors còn áp dụng hiện nay**, không đề xuất kích hoạt giao thức hay thuật toán TLS đã không còn an toàn.
+Related Java 10 milestone: **JEP 319 — Root Certificates** populated OpenJDK's `cacerts` with a set of public root CAs. In modern JDKs, root CA programs, `cacerts`, and algorithm constraints continue to evolve. This lesson focuses on **JSSE, PKIX, PKCS12, and trust-anchor governance still applicable today**, and never suggests re-enabling deprecated TLS protocols or weak algorithms.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Phân biệt root CA, intermediate CA, server leaf certificate, private key, certificate chain và trust anchor.
-- Nắm được **certificate path validation theo PKIX** khác với **HTTPS hostname verification**.
-- Hiểu vì sao intermediate certificate thiếu có thể gây lỗi dù root CA đã nằm trong truststore.
-- Biết truststore nên giữ **public trusted certificates**, không bao giờ cần root CA private key để xác minh server.
-- Tạo truststore riêng ở định dạng **PKCS12** và chỉ tin CA đã được phê duyệt.
-- Biết `KeyStore`, `TrustManagerFactory`, `KeyManagerFactory`, `SSLContext`, `SSLParameters` và `SSLSocket` phối hợp như thế nào.
-- Biết JSSE mặc định tìm `jssecacerts` rồi `cacerts` khi không có đường dẫn truststore tường minh.
-- Hiểu vì sao đặt `javax.net.ssl.trustStore` riêng **không tự hợp nhất** các CAs mặc định của JDK.
-- Thực hiện **bốn kiểm thử thật**: chuỗi đúng, truststore chứa CA sai, hostname không khớp, server thiếu intermediate.
-- Đọc `keytool -list -v`, `keytool -printcert`, fingerprint SHA-256 và JSSE debug đúng mục đích.
-- Quản lý truststore theo **version, owner, checksum, secret mount, change review, CA rotation, restart/reload và rollback**.
-- Phân biệt CA trust, direct leaf trust/pinning và authorization; tránh thói quen “trust-all”.
-- Chạy chương trình **Java 17+**, biên dịch bằng `--release 17`, đối chiếu stdout đã được kiểm chứng với OpenJDK 21.
-- Đọc đúng nguyên nhân `PKIX path building failed`, lỗi hostname, algorithm constraints, expiry và revocation.
-- Biết các giới hạn của bài lab: đây là PKI tạo cục bộ, không phải CA công khai hay chính sách phát hành production.
+- Distinguish root CA, intermediate CA, server leaf certificate, private key, certificate chain, and trust anchor.
+- Understand how **PKIX certificate path validation** differs from **HTTPS hostname verification**.
+- Understand why a missing intermediate certificate can cause failures even when the root CA is already in the truststore.
+- Know that a truststore holds **public trusted certificates** and never needs a root CA private key to verify a server.
+- Create a custom **PKCS12** truststore that trusts only approved CAs.
+- See how `KeyStore`, `TrustManagerFactory`, `KeyManagerFactory`, `SSLContext`, `SSLParameters`, and `SSLSocket` work together.
+- Know that JSSE by default looks up `jssecacerts` then `cacerts` when no explicit truststore path is configured.
+- Understand why setting a custom `javax.net.ssl.trustStore` **does not automatically merge** the JDK's default CAs.
+- Execute **four real tests**: valid chain, wrong-CA truststore, hostname mismatch, and server missing intermediate.
+- Read `keytool -list -v`, `keytool -printcert`, SHA-256 fingerprints, and JSSE debug logs purposefully.
+- Manage a truststore with **version, owner, checksum, secret mounts, change review, CA rotation, restart/reload, and rollback**.
+- Distinguish CA trust, direct leaf trust/pinning, and authorization; avoid "trust-all" shortcuts.
+- Run a **Java 17+** program compiled with `--release 17`, matching stdout verified on OpenJDK 21.
+- Diagnose causes of `PKIX path building failed`, hostname mismatches, algorithm constraints, expiry, and revocation.
+- Recognize the lab's limits: this is a locally built PKI, not a public CA or production issuance policy.
 
-## 2. Các khái niệm PKI trước khi chạy thử
+## 2. PKI Concepts Before Running the Lab
 
-### 2.1. Root CA: nơi bắt đầu niềm tin
+### 2.1. Root CA: Where Trust Begins
 
-**Root Certificate Authority (root CA)** là một CA được ứng dụng/người vận hành chọn làm **trust anchor**. Chứng thư gốc có thể là self-signed nhưng **self-signed không tự động có nghĩa đáng tin**.
+A **Root Certificate Authority (root CA)** is a CA chosen by the application or operator as a **trust anchor**. A root certificate may be self-signed, yet **being self-signed never automatically implies trustworthiness**.
 
-Một truststore có thể chứa:
+A truststore may hold:
 
 ~~~text
 Alias: lab-root
@@ -82,189 +82,189 @@ Subject: CN=Lab Root,O=Example
 Public key: RSA ...
 ~~~
 
-Client cần **public certificate** của root CA. Client **không cần và không được nhận** root CA private key. Chữ ký của server certificate và intermediate certificate được kiểm tra bằng public keys trong chain và trust anchor.
+The client needs the root CA's **public certificate**. The client **neither needs nor should receive** the root CA private key. Signatures on the server certificate and intermediate certificate are verified using public keys along the chain and the trust anchor.
 
-Trong Java, `java.security.cert.TrustAnchor` thể hiện một CA được tin, có thể dựa trên X.509 certificate hoặc thông tin CA name/public key. Quyết định “được tin” là **chính sách**, không phải kết quả của việc certificate tự ký.
+In Java, `java.security.cert.TrustAnchor` models a trusted CA, specified via an X.509 certificate or CA name/public key. The decision to trust is a **policy choice**, not a consequence of a certificate being self-signed.
 
-### 2.2. Intermediate CA: cầu nối có ràng buộc
+### 2.2. Intermediate CA: A Constrained Bridge
 
-CA gốc thường không ký trực tiếp mọi chứng thư server. Một intermediate CA có thể được root ký, rồi tiếp tục ký leaf certificate.
+The root CA does not usually sign every server certificate directly. An intermediate CA can be signed by the root and in turn sign leaf certificates.
 
-Thông thường intermediate cần:
+Typically an intermediate requires:
 
-- `BasicConstraints` chỉ rõ `CA=true`.
-- `KeyUsage` cho phép `keyCertSign`.
-- Những ràng buộc như **path length constraint**, name constraints hay certificate policies theo cấu hình PKI.
-- Chữ ký hợp lệ từ CA cấp trên.
-- Thời hạn và thuật toán được phép theo chính sách runtime.
+- `BasicConstraints` indicating `CA=true`.
+- `KeyUsage` permitting `keyCertSign`.
+- Constraints such as **path length constraint**, name constraints, or certificate policies per PKI rules.
+- Valid signature from the issuing CA above it.
+- Permitted validity window and cryptographic algorithms per runtime policy.
 
-Bài lab ký intermediate với `BC:c=ca:true,pathlen:0`, nghĩa intermediate **không được phát hành thêm subordinate CA** theo ràng buộc path length; nó vẫn có thể ký leaf certificate.
+This lab signs the intermediate with `BC:c=ca:true,pathlen:0`, meaning the intermediate **cannot issue further subordinate CAs** under the path length constraint; it can still sign leaf certificates.
 
-**Thiếu intermediate** là lỗi triển khai phổ biến: client có root CA trong truststore nhưng server chỉ gửi leaf certificate, nên path builder không tìm được chứng thư nối tới root.
+**Missing intermediate** is a common deployment error: the client has the root CA in its truststore, yet the server sends only the leaf certificate, leaving the path builder unable to bridge from leaf to root.
 
-### 2.3. Leaf certificate: danh tính server
+### 2.3. Leaf Certificate: Server Identity
 
-Chứng thư cuối của server có:
+The server's leaf certificate carries:
 
-- Public key tương ứng private key server giữ.
-- Subject/Issuer, chữ ký, validity.
-- **Subject Alternative Name (SAN)** chứa DNS names hoặc IP addresses server được cấp.
-- `ExtendedKeyUsage=serverAuth` khi PKI/TLS server validation yêu cầu.
-- `KeyUsage` phù hợp với key type và TLS protocol.
-- Những certificate policies/constraints khác theo hệ thống.
+- The public key matching the private key held by the server.
+- Subject/Issuer, signature, and validity dates.
+- **Subject Alternative Name (SAN)** listing the DNS names or IP addresses issued to the server.
+- `ExtendedKeyUsage=serverAuth` when required by PKI/TLS server validation.
+- `KeyUsage` appropriate for the key type and TLS protocol.
+- Other certificate policies/constraints per the system.
 
-Không coi `CN=localhost` là cách thay thế cho SAN trong thiết kế TLS hiện đại. Nếu client kết nối đến `127.0.0.1`, bài lab phát hành leaf certificate có `IP:127.0.0.1` trong SAN.
+Do not rely on `CN=localhost` as a substitute for SAN in modern TLS design. Because the client connects to `127.0.0.1`, this lab issues a leaf certificate containing `IP:127.0.0.1` in its SAN.
 
-**Private key** không nằm trong chứng thư và không được gửi qua handshake. Server sử dụng nó để chứng minh quyền sở hữu danh tính tương ứng theo giao thức TLS.
+The **private key** is not inside the certificate and is never transmitted during the handshake. The server uses it to prove possession of the corresponding identity according to the TLS protocol.
 
-### 2.4. Certificate chain ≠ truststore
+### 2.4. Certificate Chain ≠ Truststore
 
-| Thành phần | Nằm ở đâu trong ví dụ | Ý nghĩa |
+| Component | Where It Lives in the Example | Meaning |
 | --- | --- | --- |
-| `server-identity.p12` | Phía server | Private key của server + certificate chain. |
-| Server leaf | Phía server và có thể được gửi qua handshake | Danh tính server đang được xác minh. |
-| Intermediate CA certificate | Server gửi cùng leaf, hoặc client có qua nguồn tin cậy/khả dụng | Nối chữ ký từ leaf lên root. |
-| Root CA certificate | `managed-trust.p12` trên client | Trust anchor được quản lý; public certificate. |
-| `wrong-trust.p12` | Client test âm | Cố tình tin root CA khác; phải từ chối server lab. |
+| `server-identity.p12` | Server side | Server private key + certificate chain. |
+| Server leaf | Server side and may be sent in the handshake | Server identity being verified. |
+| Intermediate CA certificate | Sent by server with leaf, or obtained by client from trusted/available source | Bridges signatures from leaf up to root. |
+| Root CA certificate | `managed-trust.p12` on client | Managed trust anchor; public certificate. |
+| `wrong-trust.p12` | Client negative test | Intentionally trusts a different root CA; must reject the lab server. |
 
-Một `KeyStore.PrivateKeyEntry` của server **có thể chứa certificate chain gồm leaf, intermediate, root**. Nhưng **certification path** mà `CertPathValidator` kiểm tra thông thường **không bao gồm chính trust anchor như một phần tử được xác minh trong path**. Root là điểm tin cậy được cấu hình sẵn.
+A server's `KeyStore.PrivateKeyEntry` **may contain a chain of leaf, intermediate, and root**. However, the **certification path** validated by `CertPathValidator` typically **does not include the trust anchor itself as an element validated inside the path**. The root is the preconfigured point of trust.
 
-Việc server gửi root CA kèm chain **không biến root thành trusted** nếu client chưa cấu hình tin root đó.
+Sending a root CA from the server in the handshake **does not make that root trusted** if the client is not already configured to trust it.
 
-## 3. Có ít nhất bốn loại xác minh khác nhau
+## 3. At Least Four Distinct Verification Layers Exist
 
-Một HTTPS client nên phân biệt:
+An HTTPS client should distinguish:
 
-| Tầng | Câu hỏi | Ví dụ thất bại |
+| Layer | Question | Example Failure |
 | --- | --- | --- |
-| **Path building/PKIX trust** | Chứng thư có nối tới trust anchor được phép không? | Root CA không tồn tại trong managed truststore. |
-| **Certificate/path constraints** | Chữ ký, validity, CA constraints, KU/EKU, thuật toán và policies phù hợp không? | Intermediate thiếu `CA=true`; chứng thư hết hạn; chữ ký không hợp lệ. |
-| **Endpoint identity** | SAN của server có khớp tên/IP mà client muốn kết nối không? | Kết nối `api.example` nhưng cert chỉ có SAN của `other.example`. |
-| **Application authorization** | Endpoint đã xác thực có được phép gọi resource/method này không? | TLS hợp lệ nhưng tài khoản/API principal không có quyền nghiệp vụ. |
+| **Path building / PKIX trust** | Does the certificate chain back to an allowed trust anchor? | Root CA absent from the managed truststore. |
+| **Certificate / path constraints** | Do signatures, validity, CA constraints, KU/EKU, algorithms, and policies pass? | Intermediate lacks `CA=true`; cert expired; invalid signature. |
+| **Endpoint identity** | Does the server's SAN match the hostname/IP the client intended to reach? | Connecting to `api.example` when the cert only has SAN for `other.example`. |
+| **Application authorization** | Is the authenticated endpoint allowed to invoke this resource/method? | TLS succeeds, yet the account/API principal lacks business permission. |
 
-**TLS trust không thay authorization.** Một chứng thư hợp lệ cho `service.example` không tự chứng minh dịch vụ được gọi một API nội bộ cụ thể. Ngoài ra, **HTTPS hostname verification không chỉ là PKIX path validation**: path hợp lệ tới CA vẫn có thể bị từ chối nếu SAN khác endpoint.
+**TLS trust does not replace authorization.** A valid certificate for `service.example` does not itself authorize that service to call a specific internal API. Furthermore, **HTTPS hostname verification is distinct from PKIX path validation**: a valid path to a CA will still be rejected if the SAN does not match the endpoint.
 
-### 3.1. Path building và path validation
+### 3.1. Path Building and Path Validation
 
-- **Path building:** tìm chuỗi ứng viên từ leaf qua các issuing CA tới một trust anchor.
-- **Path validation:** kiểm tra chữ ký, thời hạn, constraints, chính sách và những yêu cầu của certification path.
-- **TLS peer validation:** ứng dụng JSSE có thể áp các yêu cầu TLS, như KU/EKU, disabled algorithms và endpoint identification, trong ngữ cảnh handshake.
+- **Path building:** discovering a candidate chain from the leaf through issuing CAs to a trust anchor.
+- **Path validation:** checking signatures, validity dates, constraints, policies, and certification path rules.
+- **TLS peer validation:** JSSE applies TLS-specific checks such as KU/EKU, disabled algorithms, and endpoint identification during the handshake.
 
-Java cung cấp `java.security.cert.CertPathBuilder`, `CertPathValidator`, `PKIXBuilderParameters`, `TrustAnchor`. Trong TLS thông thường, ứng dụng thường để **`X509ExtendedTrustManager` của JSSE** thực hiện xác thực trong handshake thay vì tự viết path builder riêng.
+Java provides `java.security.cert.CertPathBuilder`, `CertPathValidator`, `PKIXBuilderParameters`, and `TrustAnchor`. In typical TLS code, applications let **JSSE's `X509ExtendedTrustManager`** handle validation during the handshake instead of writing a custom path builder.
 
-### 3.2. Truststore đúng vẫn có thể không đủ
+### 3.2. Even a Correct Truststore May Not Be Enough
 
-Giả sử managed truststore đã có root CA đúng, nhưng server:
+Suppose the managed truststore holds the exact right root CA, yet the server:
 
-- Chỉ gửi leaf, không gửi intermediate.
-- Gửi intermediate sai issuer hoặc thiếu constraints.
-- Dùng chứng thư hết hạn.
-- Dùng SAN sai hoặc thiếu.
-- Dùng thuật toán bị JDK security policy vô hiệu hóa.
-- Có status revocation theo chính sách tổ chức.
+- Sends only the leaf without the intermediate.
+- Sends an intermediate with a mismatched issuer or missing constraints.
+- Uses an expired certificate.
+- Has a wrong or missing SAN.
+- Uses an algorithm disabled by JDK security policy.
+- Has a revoked status under organizational policy.
 
-Bất kỳ trường hợp phù hợp nào ở trên đều có thể làm handshake thất bại. **Không chữa bằng cách import tùy tiện thêm root certificates hoặc tắt hostname validation.**
+Any of those conditions can break the handshake. **Never "fix" this by importing random certificates or disabling hostname validation.**
 
-### 3.3. Revocation không được tự động giả định
+### 3.3. Revocation Checking Must Not Be Assumed Automatic
 
-Theo **SunJSSE Java SE 25 Reference Guide**, khi `TrustManagerFactory` dùng PKIX và được khởi tạo bằng `init(KeyStore)`, mặc định của cấu hình đó **không bật revocation checking**.
+According to the **SunJSSE Java SE 25 Reference Guide**, when `TrustManagerFactory` uses PKIX and is initialized via `init(KeyStore)`, that default setup **does not enable revocation checking**.
 
-Do đó, **không khẳng định** rằng chỉ cần một root CA trong truststore là client tự kiểm tra mọi CRL/OCSP và từ chối tất cả chứng thư đã bị thu hồi. Khi chính sách yêu cầu revocation, cần cấu hình và kiểm thử PKIX/OCSP/CRL có chủ đích, cân nhắc hành vi khi dịch vụ kiểm tra revocation không khả dụng.
+Therefore, **do not claim** that merely putting a root CA in a truststore makes the client check CRL/OCSP and reject all revoked certificates. When policy requires revocation checking, explicitly configure and test PKIX/OCSP/CRL behavior, including how to behave when revocation responders are unreachable.
 
-Không dùng `trust-all TrustManager` hoặc bỏ qua chain validation để “lách” lỗi revocation, SAN hoặc thiếu CA.
+Never use a `trust-all TrustManager` or bypass chain validation to work around revocation, SAN, or missing-CA errors.
 
-## 4. Truststore được quản lý khác gì một file tùy ý?
+## 4. How Is a Managed Truststore Different from an Arbitrary File?
 
-Một **managed truststore** nên có các thuộc tính vận hành:
+A **managed truststore** should have these operational properties:
 
-1. **Owner rõ ràng:** nhóm PKI/security hoặc đơn vị được ủy quyền quản lý CA trust.
-2. **Nguồn gốc CA đáng tin:** root certificate lấy từ nguồn được phê duyệt; kiểm tra fingerprint SHA-256 qua **kênh độc lập**.
-3. **Scope tối thiểu:** chỉ tin những CAs cần cho những endpoints/workloads đã định.
-4. **Format rõ ràng:** ví dụ PKCS12, type/provider xác định.
-5. **Integrity protection:** artifact version, checksum/signature, read-only mount và change control.
-6. **Confidentiality đúng mức:** public CA certificate không phải private key, nhưng không cho phép attacker sửa truststore.
-7. **Secret/password handling:** bảo vệ mật khẩu keystore theo policy; không hard-code vào Git, logs hay process arguments production.
-8. **Deployment an toàn:** đường dẫn trong container, file permissions, owner, SELinux/AppArmor nếu có.
-9. **Rotation:** có giai đoạn cho phép CA cũ/mới đồng thời khi được phê duyệt, kiểm thử và kế hoạch thu hồi anchor cũ.
-10. **Validation:** kiểm tra manifest/metadata, số lượng aliases, fingerprint, expiry và TLS kết nối thật.
-11. **Audit/rollback:** log thay đổi, version theo artifact, khôi phục nhanh khi phân phối nhầm.
-12. **Monitoring:** TLS validation failures, certificate expiry, thay đổi root CAs và những thay đổi từ JDK vendor.
+1. **Clear owner:** PKI/security team or authorized custodian governing CA trust.
+2. **Trusted CA provenance:** root certificate obtained from an approved source, with SHA-256 fingerprint verified over an **independent channel**.
+3. **Minimal scope:** trust only the CAs required for the intended endpoints/workloads.
+4. **Explicit format:** e.g., PKCS12 with a known type/provider.
+5. **Integrity protection:** versioned artifacts, checksum/signature, read-only mounts, and change control.
+6. **Appropriate confidentiality:** public CA certificates are not private keys, yet attackers must never be able to alter the truststore.
+7. **Secret/password handling:** protect keystore passwords per policy; never hard-code in Git, logs, or production process arguments.
+8. **Secure deployment:** container paths, file permissions, ownership, and SELinux/AppArmor where applicable.
+9. **Rotation:** an approved overlap period supporting both old and new CAs, testing, and retirement of the old anchor.
+10. **Validation:** verify manifests/metadata, alias counts, fingerprints, expiry, and live TLS connections.
+11. **Audit/rollback:** change logs, artifact versioning, and fast recovery from misdistribution.
+12. **Monitoring:** TLS validation failures, certificate expirations, root CA updates, and JDK vendor updates.
 
-**Managed không có nghĩa “luôn tin nhiều CAs hơn”.** Hợp đồng tốt là danh sách trust anchors có kiểm soát, mức tin cậy thích hợp và các negative tests chứng minh rằng **server không đáng tin vẫn bị từ chối**.
+**"Managed" does not mean "trust ever more CAs".** Good governance means a controlled set of anchors, appropriate trust scope, and negative tests proving **untrusted servers are still rejected**.
 
-### 4.1. Nên tránh sửa `cacerts` của JDK cho từng ứng dụng
+### 4.1. Avoid Modifying the JDK's `cacerts` Per Application
 
-JDK có kho `cacerts` mặc định, nhưng việc import trực tiếp một CA nội bộ vào `$JAVA_HOME/lib/security/cacerts` có thể:
+The JDK includes a default `cacerts` store, yet importing an internal CA directly into `$JAVA_HOME/lib/security/cacerts` can:
 
-- Ảnh hưởng nhiều ứng dụng dùng chung JDK image.
-- Khó audit, khó so sánh các bản build.
-- Mất hoặc thay đổi sau cập nhật JDK/container image.
-- Trộn chính sách root CA public và CA nội bộ.
-- Dẫn tới môi trường dev/CI/prod có danh sách CA khác nhau.
+- Affect multiple applications sharing the same JDK image.
+- Complicate audits and build comparisons.
+- Be overwritten or changed during JDK/container image upgrades.
+- Mix public root CA policy with internal CAs.
+- Leave dev/CI/prod with divergent CA sets.
 
-**Gợi ý:** Dùng một managed truststore riêng cho ứng dụng hoặc trust configuration rõ ràng qua framework/SSLContext. Nếu doanh nghiệp chọn quản lý `cacerts` tập trung, phải version và kiểm soát ở cấp image/runtime, không sửa thủ công sau triển khai.
+**Recommendation:** Use a dedicated application managed truststore or explicit trust configuration via your framework/`SSLContext`. If your organization manages `cacerts` centrally, version and control it at the image/runtime build level rather than patching post-deploy manually.
 
-### 4.2. Explicit truststore có thể thay thế default roots
+### 4.2. An Explicit Truststore Can Replace Default Roots
 
-Với SunJSSE, khi đặt:
+In SunJSSE, setting:
 
 ~~~text
 -Djavax.net.ssl.trustStore=/run/secrets/app-trust.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-default trust manager sử dụng truststore được chỉ định. **Không mặc định hợp nhất** với root CA mặc định trong `cacerts`.
+directs the default trust manager to use the specified truststore. It does **not automatically merge** with the default root CAs in `cacerts`.
 
-Nếu ứng dụng cần gọi cả website công khai và service nội bộ, một truststore chỉ chứa CA nội bộ có thể khiến calls công khai bị `PKIX path building failed`. Cần chính sách trust **có chủ đích** để xây tập CA phù hợp, không nhập mọi CA từ mọi nguồn.
+If an application calls both public websites and internal services, a truststore holding only internal CAs can cause public calls to fail with `PKIX path building failed`. Design a **deliberate** trust policy rather than blindly importing every CA from everywhere.
 
-### 4.3. Đường dẫn truststore sai không phải fallback đáng tin
+### 4.3. A Bad Truststore Path Is Not a Reliable Fallback
 
-Oracle JSSE Guide nêu: nếu `javax.net.ssl.trustStore` **đã được đặt** nhưng file tường minh **không tồn tại**, SunJSSE có thể khởi tạo default trust manager với **empty keystore**, thay vì tự tìm `cacerts`.
+The Oracle JSSE Guide notes that if `javax.net.ssl.trustStore` **is set** to a path whose file **does not exist**, SunJSSE may initialize the default trust manager with an **empty keystore** rather than falling back to `cacerts`.
 
-Trong Kubernetes, trường hợp này có thể đến từ:
+In Kubernetes, this commonly happens due to:
 
-- Secret/volume chưa mount.
-- Container dùng path khác host.
-- Filename bị typo hoặc case-sensitive trên Linux.
-- Ownership/permissions sai.
-- Thứ tự startup và quá trình tạo truststore chưa đúng.
+- Unmounted Secret/volume.
+- Container path mismatch against host path.
+- Filename typo or Linux case sensitivity.
+- Wrong ownership or permissions.
+- Startup race before the truststore is provisioned.
 
-Do đó cần **kiểm tra path và file type trước khi tạo SSLContext**, không chỉ đợi handshake lỗi rồi import thêm chứng thư.
+Therefore, **validate path and file type before creating `SSLContext`** rather than waiting for handshake errors and importing extra certs.
 
-### 4.4. Cấu hình mặc định của SunJSSE
+### 4.4. SunJSSE Default Lookup Behavior
 
-Khi **không** có `javax.net.ssl.trustStore`, SunJSSE tìm truststore theo trình tự:
+When `javax.net.ssl.trustStore` is **unset**, SunJSSE searches in order:
 
-1. `<java-home>/lib/security/jssecacerts` nếu tồn tại.
-2. Nếu không, `<java-home>/lib/security/cacerts`.
-3. Nếu không có trust material phù hợp, ứng dụng không thể tự suy ra một root CA bất kỳ là trusted.
+1. `<java-home>/lib/security/jssecacerts` if it exists.
+2. Otherwise, `<java-home>/lib/security/cacerts`.
+3. Without suitable trust material, the app will not invent trust for arbitrary root CAs.
 
-Đây là mô tả cho **SunJSSE reference implementation**, không phải một hợp đồng rằng mọi JSSE provider đều có cùng đường dẫn/behavior. Nên xác minh JDK vendor, security provider và application framework thực tế.
+This describes the **SunJSSE reference implementation**, not a guarantee that every JSSE provider shares identical paths or behavior. Verify your actual JDK vendor, security provider, and framework.
 
-### 4.5. Truststore không nhất thiết chỉ lưu root
+### 4.5. A Truststore Need Not Hold Only Roots
 
-`KeyStore.TrustedCertificateEntry` có thể biểu diễn certificates mà tổ chức quyết định tin, bao gồm trong một số mô hình CA intermediate hoặc direct leaf trust. Nhưng đưa một intermediate CA trực tiếp thành trust anchor có thể thay đổi phạm vi tin, còn pinning leaf/public key cần rotation strategy riêng.
+A `KeyStore.TrustedCertificateEntry` can represent any certificate an organization chooses to trust, including intermediate CAs or direct leaf trust in specific models. However, trusting an intermediate CA directly alters trust scope, while leaf/public-key pinning requires a dedicated rotation strategy.
 
-Trong bài lab, lựa chọn rõ ràng và dễ kiểm chứng nhất là **truststore chỉ chứa public root CA certificate**. Không sử dụng root private key trong truststore.
+In this lab, the cleanest and most verifiable design is a **truststore containing only the public root CA certificate**. Never put a root private key in a truststore.
 
-## 5. Các API Java liên quan
+## 5. Relevant Java APIs
 
-| API | Vai trò | Dùng trong lab? |
+| API | Role | Used in Lab? |
 | --- | --- | --- |
-| `KeyStore.getInstance("PKCS12")` | Nạp kho chứng thư/khóa từ file PKCS12. | Có. |
-| `KeyStore.PrivateKeyEntry` | Entry chứa private key và certificate chain. | Kiểm tra server identity. |
-| `KeyStore.TrustedCertificateEntry` | Entry public certificate được tin. | Kiểm tra client truststore. |
-| `KeyManagerFactory` | Tạo key managers cung cấp local identity cho TLS server. | Có. |
-| `TrustManagerFactory` | Tạo trust managers từ managed truststore. | Có. |
-| `SSLContext` | Tạo TLS socket factories với managers đã cấu hình. | Có. |
-| `SSLServerSocket` | TLS server listen trên loopback. | Có. |
-| `SSLSocket` | TLS client connect và thực hiện handshake. | Có. |
-| `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` | Bật HTTPS hostname/IP verification trong TLS handshake. | Có. |
-| `X509ExtendedTrustManager` | Phần triển khai JSSE xử lý peer validation trong socket/engine context. | Sử dụng gián tiếp. |
-| `CertPathValidator` / `PKIXParameters` | API cấp thấp cho certification path validation. | Không cần tự gọi trong lab. |
-| `TrustAnchor` | Mô hình CA được tin khi kiểm tra PKIX path. | Khái niệm nền. |
+| `KeyStore.getInstance("PKCS12")` | Loads certificates/keys from a PKCS12 file. | Yes. |
+| `KeyStore.PrivateKeyEntry` | Entry containing a private key and certificate chain. | Checks server identity. |
+| `KeyStore.TrustedCertificateEntry` | Entry containing a trusted public certificate. | Checks client truststore. |
+| `KeyManagerFactory` | Creates key managers supplying local identity for the TLS server. | Yes. |
+| `TrustManagerFactory` | Creates trust managers from the managed truststore. | Yes. |
+| `SSLContext` | Creates TLS socket factories with configured managers. | Yes. |
+| `SSLServerSocket` | TLS server listening on loopback. | Yes. |
+| `SSLSocket` | TLS client connecting and performing the handshake. | Yes. |
+| `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` | Enables HTTPS hostname/IP verification during the TLS handshake. | Yes. |
+| `X509ExtendedTrustManager` | JSSE implementation performing peer validation in socket/engine contexts. | Used indirectly. |
+| `CertPathValidator` / `PKIXParameters` | Lower-level APIs for certification path validation. | Not called directly in lab. |
+| `TrustAnchor` | Models a trusted CA for PKIX path validation. | Core concept. |
 
-### 5.1. Phân biệt hai manager factories
+### 5.1. Distinguishing the Two Manager Factories
 
 ~~~java
 KeyManagerFactory kmf = KeyManagerFactory.getInstance(
@@ -276,16 +276,16 @@ TrustManagerFactory tmf = TrustManagerFactory.getInstance(
 tmf.init(managedTruststore);
 ~~~
 
-**Đây là snippet cấu hình**, biến `serverIdentityStore`, `privateKeyPassword` và `managedTruststore` phải được nạp trong ứng dụng. Phần chương trình hoàn chỉnh sẽ thực hiện đúng bước này.
+**This is a configuration snippet**; `serverIdentityStore`, `privateKeyPassword`, and `managedTruststore` must be loaded by the application. The full program later performs those steps.
 
-- **Server KeyManager:** lựa chọn private key và certificate chain để trình danh tính server.
-- **Client TrustManager:** xác minh server certificate theo trust anchors.
-- **Không cần đưa root CA private key vào client**.
-- Trong TLS server-authentication thông thường, client có thể gọi `SSLContext.init(null, trustManagers, null)`: không cấp local key managers, nhưng vẫn xác minh server.
+- **Server `KeyManager`:** picks the private key and certificate chain to present server identity.
+- **Client `TrustManager`:** verifies the server certificate against trust anchors.
+- **Never distribute the root CA private key to clients.**
+- For standard one-way server-authenticated TLS, a client can call `SSLContext.init(null, trustManagers, null)`: no local key managers supplied, while still verifying the server.
 
-### 5.2. Kiểm tra hostname là thao tác tường minh khi dùng raw socket
+### 5.2. Hostname Checking Must Be Explicitly Enabled on Raw Sockets
 
-Đối với `SSLSocket` tự tạo, JSSE không tự suy luận mọi yêu cầu hostname verification của ứng dụng. Hãy bật:
+With manually constructed `SSLSocket` instances, JSSE does not automatically infer every application hostname-checking requirement. Enable it explicitly:
 
 ~~~java
 SSLParameters parameters = client.getSSLParameters();
@@ -294,13 +294,13 @@ client.setSSLParameters(parameters);
 client.startHandshake();
 ~~~
 
-`client` ở snippet là `SSLSocket` được tạo với **expected hostname** phù hợp. Đừng tự viết TrustManager chấp nhận mọi chứng thư hoặc bỏ qua hostname chỉ vì server lab có certificate “do mình tạo”.
+`client` here is an `SSLSocket` created with the matching **expected hostname**. Never write a custom `TrustManager` accepting all certificates or skip hostname checks just because the lab server uses a self-generated cert.
 
-`HttpsURLConnection` và nhiều HTTP clients hiện đại có hostname verification theo cấu hình API riêng. Khi dùng frameworks, kiểm tra chính xác đường khởi tạo SSLContext/TrustManager và policy xác minh tên, không chỉ dựa vào system properties.
+`HttpsURLConnection` and modern HTTP clients configure hostname verification via their own APIs. When using frameworks, verify the exact `SSLContext`/`TrustManager` initialization path and name-verification policy rather than relying solely on system properties.
 
-### 5.3. Truststore được đọc khi tạo manager/context
+### 5.3. Truststores Are Read When Managers/Contexts Are Initialized
 
-Nếu Java code gọi:
+When Java code calls:
 
 ~~~java
 TrustManagerFactory tmf = TrustManagerFactory.getInstance(
@@ -310,26 +310,26 @@ SSLContext context = SSLContext.getInstance("TLS");
 context.init(null, tmf.getTrustManagers(), null);
 ~~~
 
-thì `context` đã được khởi tạo với tập managers đó. **Ghi đè file truststore trên đĩa không tự bảo đảm** mọi existing contexts hoặc pooled connections sẽ nạp lại nội dung mới.
+`context` is initialized with that snapshot of managers. **Overwriting the truststore file on disk does not guarantee** that existing contexts or pooled connections will pick up the updated file.
 
-Khi áp CA rotation, cần xác định framework/JDK có **reload hooks** hay phải tạo context mới/restart process; thực hiện full handshakes mới để kiểm thử, tránh diễn giải sai bởi existing TLS sessions.
+During CA rotation, verify whether your framework/JDK provides **reload hooks** or requires creating a new context or restarting processes; test with fresh full handshakes so reused TLS sessions do not mask failures.
 
-## 6. Thiết kế phòng lab: chỉ trust root CA được quản lý
+## 6. Lab Design: Trust Only the Managed Root CA
 
-Tất cả artifacts được tạo **cục bộ** bằng `keytool`, không cần network ngoài, chỉ TLS qua `127.0.0.1`.
+All artifacts are generated **locally** with `keytool`, requiring zero external network access, running TLS strictly over `127.0.0.1`.
 
 ~~~text
 tls-trust-lab/
-    root-private.p12          -> private key Root CA (CHI LAB)
+    root-private.p12          -> Root CA private key (LAB ONLY)
     root.cer                  -> PUBLIC root certificate
-    intermediate-private.p12  -> private key Intermediate CA (CHI LAB)
+    intermediate-private.p12  -> Intermediate CA private key (LAB ONLY)
     intermediate.csr
     intermediate.cer          -> PUBLIC cert signed by root
     server-identity.p12       -> server private key + chain
     server.csr
     server.cer                -> PUBLIC leaf signed by intermediate
     managed-trust.p12         -> PUBLIC trusted Root CA only
-    wrong-root-private.p12    -> another CA private key (CHI LAB)
+    wrong-root-private.p12    -> another CA private key (LAB ONLY)
     wrong-root.cer            -> PUBLIC wrong root
     wrong-trust.p12           -> PUBLIC wrong root only
     ManagedTrustChainLab.java -> JSSE handshake test harness
@@ -353,22 +353,22 @@ WrongTruststore:
   wrong-root -> unrelated root public certificate
 ~~~
 
-**Mật khẩu `LabOnlyChange123` chỉ là dữ liệu lab**. Không dùng nó ở production. Trong shell, arguments của `keytool -storepass` có thể bị quan sát qua process list, command history hoặc CI logs. Môi trường production phải dùng secret-management/protected password input theo chính sách của tổ chức.
+**The password `LabOnlyChange123` is strictly lab data.** Never use it in production. In shells, arguments passed to `keytool -storepass` can be visible in process listings, shell history, or CI logs. Production environments must use secret management and protected password inputs per policy.
 
-### 6.1. Điều kiện chạy
+### 6.1. Prerequisites
 
-- Có **JDK 17+** với `javac`, `java`, `keytool`.
-- Có quyền tạo một thư mục thử nghiệm mới.
-- Cổng TCP loopback được phép.
-- Runtime JSSE/PKIX hiện đại có hỗ trợ PKCS12, RSA 3072 và TLS.
-- Không bật các system properties can thiệp AIA/revocation/trust ở môi trường lab.
-- Code sẽ thực hiện ba **negative TLS tests**, nên một vài handshake bị từ chối là **kết quả đúng**, không phải “sửa bằng trust-all”.
+- **JDK 17+** with `javac`, `java`, and `keytool`.
+- Permission to create a fresh test directory.
+- Loopback TCP ports permitted.
+- Modern JSSE/PKIX runtime supporting PKCS12, RSA 3072, and TLS.
+- No interfering system properties overriding AIA, revocation, or trust in the lab environment.
+- The code executes three **negative TLS tests**, so rejected handshakes are **expected passes** — never "fix" them by using trust-all.
 
-**Đã kiểm chứng:** toàn bộ chuỗi tạo CA và Java handshake trên **OpenJDK 21.0.12.1 Linux** với `javac --release 17`; không yêu cầu JDK 10 để chạy các APIs hiện đại. Những nguyên tắc PKI/truststore cốt lõi vẫn liên quan Java 10 và JEP 319.
+**Verified:** the full CA generation chain and Java handshakes ran on **OpenJDK 21.0.12.1 Linux** with `javac --release 17`; JDK 10 is not required to run modern APIs. The core PKI and truststore principles still tie back to Java 10 and JEP 319.
 
-## 7. Tạo root CA và intermediate CA
+## 7. Creating the Root CA and Intermediate CA
 
-Các lệnh dưới đây dùng **Bash** trên Linux/macOS. Hãy tạo **thư mục trống mới**, sau đó chạy lệnh trong đó:
+The commands below use **Bash** on Linux/macOS. Create a **new empty directory** and work inside it:
 
 ~~~bash
 mkdir tls-trust-lab
@@ -376,9 +376,9 @@ cd tls-trust-lab
 export LAB_STORE_PASSWORD='LabOnlyChange123'
 ~~~
 
-Không tạo thư mục nếu đường dẫn đã có chứa dữ liệu thật; không ghi đè một PKCS12 keystore tồn tại của ứng dụng. Khi thực hành production, tuyệt đối không đặt CA private keys cùng server image. Việc này chỉ minh họa cấu trúc chứng thư trong một lab cô lập.
+Do not create the directory over existing real data, and do not overwrite an existing application PKCS12 keystore. In production, never place CA private keys inside server images. This setup merely demonstrates certificate hierarchy in an isolated lab.
 
-### 7.1. Tạo root CA keypair và root certificate
+### 7.1. Creating the Root CA Keypair and Root Certificate
 
 ~~~bash
 keytool -genkeypair \
@@ -394,9 +394,9 @@ keytool -genkeypair \
   -noprompt
 ~~~
 
-Mục đích: tạo **root private key** chỉ dùng ký chứng thư trong lab. `BC:c=ca:true` đánh dấu root là CA, `KU` gồm quyền ký certificates và CRLs.
+Purpose: create a **root private key** solely for signing lab certificates. `BC:c=ca:true` marks the root as a CA; `KU` grants certificate and CRL signing authority.
 
-Export **public certificate**:
+Export the **public certificate**:
 
 ~~~bash
 keytool -exportcert \
@@ -408,9 +408,9 @@ keytool -exportcert \
 keytool -printcert -file root.cer
 ~~~
 
-`root.cer` **không chứa root private key**. Nó có thể được đưa tới client sau khi đã **kiểm tra fingerprint và nguồn tin cậy**. Trong lab, ta tự tạo chứng thư nên biết nguồn gốc; trong hệ thống thật, không lấy certificate từ kết nối TLS đang báo lỗi rồi trust ngay mà không xác minh ngoài băng.
+`root.cer` **contains no root private key**. It can be distributed to clients after **verifying its fingerprint and provenance**. In this lab we generated it ourselves so provenance is known; in real systems, never grab a cert from a failing TLS connection and trust it without out-of-band verification.
 
-### 7.2. Tạo intermediate CA keypair và CSR
+### 7.2. Creating the Intermediate CA Keypair and CSR
 
 ~~~bash
 keytool -genkeypair \
@@ -431,9 +431,9 @@ keytool -certreq \
   -file intermediate.csr
 ~~~
 
-Lệnh `-genkeypair` ban đầu tạo một self-signed certificate tạm thời cho keypair. Sau khi CA gốc ký CSR và nhập certificate reply, private key vẫn thuộc intermediate, còn certificate chain phản ánh issuer thật.
+`-genkeypair` initially attaches a temporary self-signed certificate to the keypair. Once the root CA signs the CSR and you import the certificate reply, the private key remains the intermediate's while the certificate chain reflects the true issuer.
 
-### 7.3. Root CA ký intermediate certificate
+### 7.3. Root CA Signs the Intermediate Certificate
 
 ~~~bash
 keytool -gencert \
@@ -446,17 +446,17 @@ keytool -gencert \
   -ext "KU:c=keyCertSign,cRLSign"
 ~~~
 
-Ở đây:
+Here:
 
-- Issuer là **Lab Root**.
-- Subject/public key là của **Lab Intermediate** từ CSR.
-- `CA=true` cho phép intermediate phát hành certificates.
-- `pathlen:0` giới hạn số **non-self-issued subordinate CA** được phép xuất hiện dưới intermediate trong certification path, không cấm leaf certificates.
-- `keyCertSign` phù hợp với vai trò CA.
+- Issuer is **Lab Root**.
+- Subject/public key belong to **Lab Intermediate** from the CSR.
+- `CA=true` allows the intermediate to issue certificates.
+- `pathlen:0` bounds the number of **non-self-issued subordinate CAs** permitted beneath this intermediate in a path, without blocking leaf certificates.
+- `keyCertSign` matches the CA role.
 
-Đây là **CA tự tạo để học**, không phải hướng dẫn vận hành một production root CA. Production phải có PKI policy, HSM hoặc bảo vệ CA key tương xứng, logging, approvals và revocation process.
+This is a **self-created educational CA**, not a guide to running a production root CA. Production requires PKI policies, HSM or commensurate CA key protection, audit logging, approvals, and revocation infrastructure.
 
-### 7.4. Nhập root rồi nhập intermediate certificate reply
+### 7.4. Importing Root and Intermediate Certificate Reply
 
 ~~~bash
 keytool -importcert \
@@ -474,13 +474,13 @@ keytool -importcert \
   -noprompt
 ~~~
 
-Thứ tự quan trọng cho bài lab: khi nhập certificate reply cho alias `lab-intermediate`, `keytool` cần xây được chain phù hợp từ intermediate tới root. Public root certificate được nhập trước để hỗ trợ việc đó.
+Order matters here: when importing the certificate reply for alias `lab-intermediate`, `keytool` needs to build the chain from the intermediate to the root. Importing the public root certificate first makes that possible.
 
-**Không nhầm** việc nhập root **certificate** vào intermediate store với việc sao chép root **private key**. Chỉ có root certificate công khai được nhập.
+**Do not confuse** importing the public root **certificate** into the intermediate keystore with copying the root **private key**. Only the public root certificate is imported.
 
-## 8. Tạo server identity với chuỗi ba chứng thư
+## 8. Creating the Server Identity with a Three-Certificate Chain
 
-### 8.1. Tạo server keypair và CSR
+### 8.1. Creating the Server Keypair and CSR
 
 ~~~bash
 keytool -genkeypair \
@@ -501,9 +501,9 @@ keytool -certreq \
   -file server.csr
 ~~~
 
-Trình duyệt hoặc TLS client **không được** tự tin leaf self-signed tạm thời ở bước này. Mục tiêu là đưa certificate reply do intermediate ký vào alias `server`.
+Browsers and TLS clients **must not** trust the temporary self-signed leaf created at this step. The goal is to install the certificate reply signed by the intermediate into alias `server`.
 
-### 8.2. Intermediate ký server leaf
+### 8.2. Intermediate Signs the Server Leaf
 
 ~~~bash
 keytool -gencert \
@@ -517,11 +517,11 @@ keytool -gencert \
   -ext "EKU=serverAuth"
 ~~~
 
-Chứng thư server mới được cấp bởi **Lab Intermediate**, không phải trực tiếp bởi root. SAN bao gồm cả hostname `localhost` và IP `127.0.0.1`.
+The new server certificate is issued by **Lab Intermediate**, not directly by the root. Its SAN includes both DNS `localhost` and IP `127.0.0.1`.
 
-**Lưu ý:** Đây là một profile phát hành dành cho demo RSA/TLS. Trong production, thuật toán, KU/EKU, key size, policy constraints và certificate lifetime phải theo CA policy/JDK security requirements đang áp dụng, không copy một lệnh lab làm tiêu chuẩn cấp phát.
+**Note:** This is a demo issuance profile for RSA/TLS. In production, algorithms, KU/EKU, key sizes, policy constraints, and lifetimes must follow active CA policy and JDK security rules — do not copy a lab command verbatim as a production issuance template.
 
-### 8.3. Nạp public CA certificates rồi import server reply
+### 8.3. Importing Public CA Certs and the Server Reply
 
 ~~~bash
 keytool -importcert \
@@ -546,7 +546,7 @@ keytool -importcert \
   -noprompt
 ~~~
 
-Để kiểm tra:
+To inspect:
 
 ~~~bash
 keytool -list -v \
@@ -556,18 +556,18 @@ keytool -list -v \
   -storepass "$LAB_STORE_PASSWORD"
 ~~~
 
-Hai dòng quan trọng đã được kiểm chứng:
+Two key verified lines:
 
 ~~~text
 Entry type: PrivateKeyEntry
 Certificate chain length: 3
 ~~~
 
-Chain nội bộ của identity entry gồm **leaf → intermediate → root**. Trong TLS production, việc gửi root CA qua handshake không nhất thiết bắt buộc hoặc cần thiết; client đã có trust anchor trong truststore. Không nhầm **chain length của private key entry** với số certificates mà mọi server bắt buộc truyền đi.
+The internal chain of the server identity entry is **leaf → intermediate → root**. In production TLS, transmitting the root CA during the handshake is usually unnecessary because the client already holds the trust anchor in its truststore. Do not confuse the **chain length inside a private key entry** with the number of certificates every server must transmit over the wire.
 
-## 9. Tạo managed truststore và một truststore sai để kiểm thử âm
+## 9. Creating the Managed Truststore and a Wrong Truststore for Negative Testing
 
-### 9.1. Import **chỉ public root** vào managed truststore
+### 9.1. Import **Only the Public Root** into the Managed Truststore
 
 ~~~bash
 keytool -importcert \
@@ -579,7 +579,7 @@ keytool -importcert \
   -noprompt
 ~~~
 
-Kiểm tra entry:
+Inspect the entry:
 
 ~~~bash
 keytool -list -v \
@@ -589,19 +589,19 @@ keytool -list -v \
   -storepass "$LAB_STORE_PASSWORD"
 ~~~
 
-Kết quả loại entry:
+Expected entry type:
 
 ~~~text
 Entry type: trustedCertEntry
 ~~~
 
-Trong Java, `isKeyEntry("lab-root")` phải là `false`. Truststore này không chứa root private key.
+In Java, `isKeyEntry("lab-root")` must return `false`. This truststore holds no root private key.
 
-**Bảo mật:** `-noprompt` chỉ thích hợp ở đây vì root cert **do chính lab tạo** và nguồn đã rõ. Khi nhận một root CA từ bên ngoài, luôn kiểm tra fingerprint SHA-256 qua kênh quản trị đáng tin **trước** khi import; không dùng `-noprompt` để tự động tin certificate chưa xác minh.
+**Security:** `-noprompt` is acceptable here solely because **this lab generated the root cert itself** and its provenance is known. When receiving an external root CA, always verify its SHA-256 fingerprint through a trusted administrative channel **before** importing; never pass `-noprompt` to accept an unverified certificate automatically.
 
-### 9.2. Tạo một CA khác, không liên quan tới server
+### 9.2. Creating a Separate, Unrelated CA
 
-Để chứng minh negative behavior, tạo “Wrong Lab Root” với private key/certificate riêng:
+To verify negative behavior, generate a "Wrong Lab Root" with its own keypair and certificate:
 
 ~~~bash
 keytool -genkeypair \
@@ -629,38 +629,38 @@ keytool -importcert \
   -noprompt
 ~~~
 
-`wrong-trust.p12` chứa một root CA hoàn toàn khác. Nó được tạo có chủ đích làm **negative fixture**. Nếu client dùng truststore này mà vẫn chấp nhận server ký bởi Lab Root, bộ test phải báo **FAIL** vì trust validation đã bị mở quá rộng hoặc bị bỏ qua.
+`wrong-trust.p12` holds a completely unrelated root CA. It serves deliberately as a **negative fixture**. If a client using this truststore accepts the server signed by Lab Root, the test suite must **FAIL** because trust validation is overly permissive or bypassed.
 
-### 9.3. Lab chỉ kiểm tra certificates, không trao private CA key qua TLS
+### 9.3. Labs Check Certificates Without Sending Private CA Keys Over TLS
 
-Ở cuối bước này:
+At the end of this step:
 
-| Store/file | Chứa gì? | Ai dùng? |
+| Store/File | Contents | Used By |
 | --- | --- | --- |
-| `root-private.p12` | **Root CA private key**, certificate. | Chỉ quy trình phát hành lab. |
-| `intermediate-private.p12` | **Intermediate CA private key**, chain. | Chỉ quy trình ký leaf lab. |
-| `server-identity.p12` | **Server private key**, leaf + CA chain. | TLS server trong chương trình Java. |
-| `managed-trust.p12` | **Public Lab Root cert**, trustedCertEntry. | TLS client để xác minh server. |
-| `wrong-trust.p12` | **Public Wrong Root cert**, trustedCertEntry. | TLS client negative test. |
+| `root-private.p12` | **Root CA private key**, certificate. | Lab issuance workflow only. |
+| `intermediate-private.p12` | **Intermediate CA private key**, chain. | Lab leaf signing workflow only. |
+| `server-identity.p12` | **Server private key**, leaf + CA chain. | TLS server in the Java program. |
+| `managed-trust.p12` | **Public Lab Root cert**, `trustedCertEntry`. | TLS client verifying the server. |
+| `wrong-trust.p12` | **Public Wrong Root cert**, `trustedCertEntry`. | TLS client negative test. |
 
-Đừng chuyển những file `*-private.p12` hay `server-identity.p12` tới máy client chỉ để client xác minh server. Quyền tin cậy của client là **public root certificate**, không phải quyền ký của private keys.
+Never ship `*-private.p12` or `server-identity.p12` to client machines just for server verification. Client trust requires **public root certificates**, not signing private keys.
 
-## 10. Chương trình Java 17+ kiểm tra bốn tình huống TLS
+## 10. Java 17+ Program Testing Four TLS Scenarios
 
-Bài lab dùng một process Java, chạy server trên TCP loopback và bốn client connections tuần tự.
+This lab uses one Java process launching a server on TCP loopback and four sequential client connections.
 
-| Kịch bản | Truststore client | Chain phía server | Hostname kỳ vọng | Kết quả mong đợi |
+| Scenario | Client Truststore | Server Chain | Expected Hostname | Expected Outcome |
 | --- | --- | --- | --- | --- |
-| **Positive** | Managed root đúng | Leaf + intermediate + root | `127.0.0.1` | **ACCEPTED** |
-| **Negative 1 — wrongRoot** | Root CA khác | Chain đúng | `127.0.0.1` | **REJECTED** |
-| **Negative 2 — wrongHostname** | Root CA đúng | Chain đúng | `wrong.example.invalid` | **REJECTED** |
-| **Negative 3 — missingIntermediate** | Root CA đúng | Chỉ leaf | `127.0.0.1` | **REJECTED** |
+| **Positive** | Correct managed root | Leaf + intermediate + root | `127.0.0.1` | **ACCEPTED** |
+| **Negative 1 — wrongRoot** | Different root CA | Valid chain | `127.0.0.1` | **REJECTED** |
+| **Negative 2 — wrongHostname** | Correct root CA | Valid chain | `wrong.example.invalid` | **REJECTED** |
+| **Negative 3 — missingIntermediate** | Correct root CA | Leaf only | `127.0.0.1` | **REJECTED** |
 
-Điểm kỹ thuật của negative hostname test: chương trình tạo TCP transport tới **127.0.0.1** rồi bọc vào `SSLSocket` với expected logical hostname `wrong.example.invalid`. Nó **không tìm DNS** cho hostname giả và **không mở kết nối ra Internet**; nó chỉ kiểm tra rằng SAN validation không chấp nhận một tên khác.
+Technical note on the negative hostname test: the code opens a TCP transport socket to **`127.0.0.1`** and wraps it in an `SSLSocket` whose expected logical peer host is `wrong.example.invalid`. It performs **no DNS lookup** for the fake hostname and opens **no outbound Internet connection**; it tests purely that SAN validation rejects a mismatched name.
 
-Missing-intermediate test tạo một `KeyStore` **in-memory** có server private key + **chỉ leaf certificate**; không ghi đè identity keystore trên đĩa. Với isolated JSSE lab này, client chỉ tin root và không được cung cấp intermediate từ nguồn khác, nên phải từ chối path không hoàn chỉnh.
+The missing-intermediate test constructs an **in-memory** `KeyStore` holding the server private key plus **the leaf certificate only** without modifying the identity keystore on disk. In this isolated JSSE setup, the client trusts only the root and receives no intermediate from outside sources, so it must reject the incomplete path.
 
-Tạo file **`ManagedTrustChainLab.java`**:
+Create **`ManagedTrustChainLab.java`**:
 
 ~~~java
 import java.io.InputStream;
@@ -921,9 +921,9 @@ public class ManagedTrustChainLab {
 }
 ~~~
 
-### 10.1. Biên dịch và chạy
+### 10.1. Compile and Run
 
-Sau khi đã tạo đủ các files PKCS12 trong thư mục bài lab:
+After generating all PKCS12 files in the lab folder:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 ManagedTrustChainLab.java
@@ -934,9 +934,9 @@ java ManagedTrustChainLab \
   wrong-trust.p12
 ~~~
 
-Biến môi trường `LAB_STORE_PASSWORD` phải được khai báo trong **cùng terminal/session** như bước đầu. Nếu thiếu password hoặc file, chương trình sẽ báo lỗi; không diễn giải đó là lỗi trust validation thành công.
+`LAB_STORE_PASSWORD` must be exported in **the same terminal session** as the first step. Missing password or files will raise an error; do not mistake setup errors for passing trust validation.
 
-### 10.2. Stdout đã kiểm chứng trên OpenJDK 21.0.12.1 Linux
+### 10.2. Stdout Verified on OpenJDK 21.0.12.1 Linux
 
 ~~~text
 identity.chainLength=3
@@ -949,32 +949,32 @@ missingIntermediate=REJECTED
 RESULT=PASS
 ~~~
 
-**Đây là kết quả đã chạy thật**, không phải stdout giả định. Script tạo certificates bằng `keytool`, `javac --release 17` biên dịch thành công, `java` hoàn tất exit code 0.
+**This is actual run output**, not hypothetical stdout. The certificate script used `keytool`, `javac --release 17` compiled cleanly, and `java` exited with code 0.
 
-### 10.3. Cách đọc từng dòng
+### 10.3. Reading Each Line
 
-- `identity.chainLength=3`: private key entry trên server có leaf + intermediate + root.
-- `trust.rootIsPublicOnly=true`: alias `lab-root` không chứa private key trong truststore; chỉ chứa trusted public root certificate.
-- `chain.issuerMatches=true`: Issuer DN của leaf trùng Subject DN của intermediate. Đây là **kiểm tra mối liên hệ tên**; tự nó không chứng minh chữ ký hợp lệ.
-- `validRootAndChain=ACCEPTED`: handshake thành công với truststore chứa root CA đúng và endpoint identity `127.0.0.1`; sau handshake client nhận byte `42`.
-- `wrongRoot=REJECTED`: client chỉ tin wrong root nên không có trust path chấp nhận server hiện tại.
-- `wrongHostname=REJECTED`: chain có thể hợp lệ, nhưng expected hostname `wrong.example.invalid` không có trong SAN.
-- `missingIntermediate=REJECTED`: server chỉ trình leaf; client root-only không thể hoàn thiện path trong lab cô lập.
-- `RESULT=PASS`: tất cả expectations được thỏa. Nếu một case được chấp nhận/từ chối ngược lại, hàm `verify` sẽ ném `AssertionError`, không in dòng kết quả PASS.
+- `identity.chainLength=3`: the server private key entry holds leaf + intermediate + root.
+- `trust.rootIsPublicOnly=true`: alias `lab-root` contains no private key in the truststore, only the trusted public root certificate.
+- `chain.issuerMatches=true`: the leaf's Issuer DN matches the intermediate's Subject DN. That is a **name-linkage check** and by itself does not prove signature validity.
+- `validRootAndChain=ACCEPTED`: handshake succeeded against the truststore with the matching root CA and endpoint identity `127.0.0.1`; afterward the client received byte `42`.
+- `wrongRoot=REJECTED`: the client trusts only the wrong root, so no valid trust path exists for the server.
+- `wrongHostname=REJECTED`: the chain itself is valid, yet expected hostname `wrong.example.invalid` is absent from the SAN.
+- `missingIntermediate=REJECTED`: the server presents only the leaf; a root-only client cannot complete the path in this isolated lab.
+- `RESULT=PASS`: all expectations held. If any case behaved oppositely, `verify` would throw `AssertionError` and skip printing `PASS`.
 
-**Ranh giới của test:** Negative cases bắt `SSLException` để xác nhận handshake bị từ chối. Để chẩn đoán sâu hơn **lý do cụ thể**, cần thu/đối chiếu `SSLHandshakeException`, `CertPathValidatorException` hoặc JSSE debug trong môi trường kiểm thử, thay vì bắt mọi exception rồi tự động cho PASS. Bộ lab có positive control chứng minh server/JSSE có thể bắt tay khi trust và SAN đúng.
+**Test boundary:** Negative cases catch `SSLException` to confirm rejection. To diagnose **specific failure causes** more deeply, inspect `SSLHandshakeException`, `CertPathValidatorException`, or JSSE debug output in test environments rather than catching all exceptions and declaring success blindly. This suite includes a positive control proving the server/JSSE succeeds when trust and SAN match.
 
-### 10.4. Tại sao không kiểm thử remote TLS thật bằng IP/domain ngẫu nhiên?
+### 10.4. Why Not Test Live Remote TLS Against Arbitrary Domains/IPs?
 
-Điều đó khiến kết quả phụ thuộc mạng, DNS, certificate rotation và root CA program của máy người học. Lab chạy toàn bộ trên **loopback 127.0.0.1**, với root/intermediate/leaf do chính script phát hành. Việc dùng `wrong.example.invalid` chỉ là **logical expected hostname** để kiểm thử SAN mismatch, không truy cập tên miền đó.
+Doing so makes test results depend on the network, DNS, certificate rotation, and the learner's local root CA store. Running wholly on **loopback `127.0.0.1`** with locally issued root/intermediate/leaf makes tests deterministic. Using `wrong.example.invalid` is solely an **expected logical hostname** to test SAN mismatch without reaching any real domain.
 
-Sau khi hiểu nguyên lý, đội vận hành có thể áp dụng cùng các kiểm tra với endpoint thật qua cấu hình an toàn của hệ thống, nhưng phải dùng **CA public certificates được kiểm nguồn** và các công cụ/permissions được phê duyệt.
+Once the concepts are clear, operations teams can apply the same checks against real endpoints via secure configuration, using **verified-provenance public CA certificates** and authorized tools/permissions.
 
-## 11. Negative tests: vì sao có giá trị ngang positive tests?
+## 11. Negative Tests: Why Are They Just as Valuable as Positive Tests?
 
-Một hệ thống chỉ thử kết nối server đúng, rồi báo “TLS đã an toàn” là chưa đủ.
+Testing only that a valid server connects and declaring "TLS is secure" is insufficient.
 
-### 11.1. Wrong root — phải REJECTED
+### 11.1. Wrong Root — Must Be REJECTED
 
 ~~~text
 Server chain: Lab Root -> Lab Intermediate -> Server
@@ -982,17 +982,17 @@ Client truststore: Wrong Lab Root only
 Expected: REJECTED
 ~~~
 
-Nếu vẫn được chấp nhận, cần điều tra:
+If this still passes, investigate:
 
-- Client có thực sự dùng `wrong-trust.p12` không?
-- Có library/framework tạo SSLContext khác và dùng `cacerts` không?
-- Có TrustManager tùy biến chấp nhận mọi chứng thư không?
-- Có skip certificate verification không?
-- Có reuse TLS session từ context cũ trong test không?
+- Is the client actually using `wrong-trust.p12`?
+- Did another library/framework create a separate `SSLContext` using `cacerts`?
+- Is a custom `TrustManager` accepting all certificates?
+- Is certificate verification disabled?
+- Was an old TLS session from another context reused?
 
-Bài lab dùng **SSLContext riêng** cho good truststore và wrong truststore, tạo handshake mới mỗi lần để giảm nhầm lẫn.
+This lab builds **distinct `SSLContext` instances** for the good truststore and wrong truststore, performing a fresh handshake each time to avoid confusion.
 
-### 11.2. Wrong hostname — phải REJECTED
+### 11.2. Wrong Hostname — Must Be REJECTED
 
 ~~~text
 Trust anchor: Lab Root (correct)
@@ -1001,11 +1001,11 @@ Expected hostname: wrong.example.invalid
 Expected: REJECTED
 ~~~
 
-Đây là lỗi **endpoint identification**, không nhất thiết là lỗi CA trust. Nếu sửa bằng cách tắt hostname verification, bạn đã bỏ mất một tầng xác thực quan trọng.
+This is an **endpoint identification** failure, not necessarily a CA trust error. Fixing it by disabling hostname verification strips away a vital security check.
 
-**Không** xem “đã có CN trong certificate” là lý do bỏ qua SAN. Tên/IP mà client muốn kết nối cần được certificate cho phép theo HTTPS matching rules.
+**Do not** treat "the CN is inside the certificate" as an excuse to ignore SAN. The name/IP the client dials must be permitted by the certificate under HTTPS matching rules.
 
-### 11.3. Missing intermediate — phải REJECTED trong lab
+### 11.3. Missing Intermediate — Must Be REJECTED in the Lab
 
 ~~~text
 Client trust anchor: Lab Root
@@ -1014,83 +1014,83 @@ Missing: Lab Intermediate certificate
 Expected: REJECTED
 ~~~
 
-Trong một số hệ thống thực, client có thể đã cache intermediate hoặc lấy intermediate từ certificate store/AIA theo provider và cấu hình. Bởi vậy **không tuyên bố mọi client trên thế giới chắc chắn fail khi server thiếu intermediate**.
+In some real-world setups, a client might have cached the intermediate or fetch it via certificate store/AIA depending on provider and configuration. Thus, **never claim every client globally will definitely fail when an intermediate is missing**.
 
-Nhưng một server production nên cung cấp chain đủ để client thông thường xây path, không phụ thuộc vào việc client tình cờ có intermediate. Lab đã tạo root-only truststore, không cung cấp intermediate bên ngoài và xác minh kết quả REJECTED.
+Still, a production server should serve a complete chain for normal clients rather than hoping clients happen to cache intermediates. This lab builds a root-only truststore with no external intermediates and verifies `REJECTED`.
 
-### 11.4. Additional negative tests cần xem xét
+### 11.4. Additional Negative Tests Worth Considering
 
-Bên cạnh ba ca đã chạy:
+Beyond the three cases executed above:
 
-| Test đề xuất | Dữ liệu thử | Kết quả mong đợi |
+| Proposed Test | Test Setup | Expected Outcome |
 | --- | --- | --- |
-| Expired leaf | Chứng thư đã quá `NotAfter` theo thời gian kiểm thử. | TLS peer validation từ chối theo chính sách. |
-| Not-yet-valid leaf | `NotBefore` trong tương lai. | Từ chối theo certificate validity rules. |
-| Invalid intermediate | Intermediate không có CA/basic constraints phù hợp. | PKIX không chấp nhận path. |
-| Disabled algorithm | Certificate chain dùng thuật toán bị security policy cấm. | Từ chối theo JDK policy. |
-| Wrong EKU | Chứng thư không được cấp cho TLS server auth khi yêu cầu. | Từ chối. |
-| Truststore path missing | App cấu hình file không tồn tại. | Startup/config validation fail-fast hoặc trust thất bại. |
-| Unapproved CA | Chain hợp lệ về mật mã nhưng anchor không được phê duyệt. | REJECTED. |
-| Revoked certificate | Có CRL/OCSP và revocation checking đã được cấu hình. | Từ chối theo policy. |
+| Expired leaf | Certificate past `NotAfter` at test time. | Rejected by TLS peer validation per policy. |
+| Not-yet-valid leaf | `NotBefore` in the future. | Rejected per certificate validity rules. |
+| Invalid intermediate | Intermediate lacks proper CA/basic constraints. | PKIX rejects path. |
+| Disabled algorithm | Chain uses an algorithm forbidden by security policy. | Rejected per JDK policy. |
+| Wrong EKU | Certificate lacks TLS server auth when required. | Rejected. |
+| Missing truststore path | App points to a nonexistent file. | Startup/config check fails fast or trust fails. |
+| Unapproved CA | Cryptographically valid chain under an unapproved anchor. | REJECTED. |
+| Revoked certificate | CRL/OCSP configured and revocation checking active. | Rejected per policy. |
 
-**Các ca trong bảng này là đề xuất mở rộng, không phải kết quả đã chạy** của chương trình `ManagedTrustChainLab`. Đừng ghi stdout cho chúng nếu chưa thực nghiệm.
+**Cases in this table are suggested extensions, not tests already run** by `ManagedTrustChainLab`. Never report stdout for them unless you actually run them.
 
-## 12. Vì sao không chỉ dùng `keytool -list` để chứng minh TLS hợp lệ?
+## 12. Why Isn't `keytool -list` Alone Enough to Prove Valid TLS?
 
-`keytool -list -v` giúp đọc entries và metadata, nhưng bản thân nó không mô phỏng đầy đủ:
+`keytool -list -v` inspects entries and metadata, yet it cannot verify:
 
-- SSLContext thực tế đang sử dụng truststore nào.
-- Server trình chain gì trong handshake.
-- Client đang đối chiếu hostname/IP nào.
-- Thuật toán TLS và certificate policy hiện hành.
-- Các cấu hình mặc định của JDK/security provider.
-- Session caching, proxy hoặc framework custom trust managers.
+- Which truststore the actual `SSLContext` uses at runtime.
+- What chain the server sends during the handshake.
+- Which hostname/IP the client verifies against.
+- Active TLS algorithms and certificate policy.
+- JDK/security provider defaults.
+- Session caching, proxies, or framework custom trust managers.
 
-Do đó quy trình tốt gồm **cả hai lớp**:
+A sound workflow pairs **both layers**:
 
-1. **Artifact inspection:** PKCS12 format, alias, entry type, root fingerprint, SAN, issuer, validity, EKU.
-2. **Real TLS verification:** kết nối có endpoint identification, có positive và negative test trong chính runtime/JDK triển khai.
+1. **Artifact inspection:** PKCS12 format, aliases, entry types, root fingerprint, SAN, issuer, validity, EKU.
+2. **Real TLS verification:** connections with endpoint identification enabled, covering both positive and negative tests on the exact runtime JDK.
 
-Một chứng thư `CN=Lab Root` trong file không chứng minh client tin nó; chứng thư ấy phải nằm trong trust material **thực sự được `TrustManager` sử dụng**.
+Seeing `CN=Lab Root` inside a file does not prove the client trusts it; that certificate must live inside the trust material **actually wired into `TrustManager`**.
 
-### 12.1. Kiểm tra SHA-256 fingerprint
+### 12.1. Checking the SHA-256 Fingerprint
 
-Trong lab:
+In the lab:
 
 ~~~bash
 keytool -printcert -file root.cer
 ~~~
 
-Công cụ cho biết Subject, Issuer, validity và fingerprints, trong đó có SHA-256 theo bản JDK. Với root CA ngoài tổ chức, kiểm tra SHA-256 fingerprint qua **kênh đáng tin độc lập**, ví dụ PKI admin registry đã được ký/phê duyệt.
+The tool prints Subject, Issuer, validity, and fingerprints including SHA-256 on modern JDKs. For external root CAs, verify the SHA-256 fingerprint through an **independent trusted channel**, such as a signed/approved PKI admin registry.
 
-**Không lấy fingerprint từ cùng một certificate chưa kiểm nguồn rồi nói “đã xác minh”.** So sánh với chính nguồn không đáng tin không tạo thêm niềm tin.
+**Never take a fingerprint from the same unverified certificate and call it "verified".** Comparing an untrusted source against itself creates zero additional trust.
 
-### 12.2. Kiểm tra SAN, EKU và intermediate constraints
+### 12.2. Checking SAN, EKU, and Intermediate Constraints
 
-Để xem certificate:
+To inspect certificates:
 
 ~~~bash
 keytool -printcert -v -file server.cer
 keytool -printcert -v -file intermediate.cer
 ~~~
 
-Cần kiểm tra:
+Check:
 
-- Issuer của server là Lab Intermediate.
-- Intermediate Subject và public key phù hợp path.
-- SAN chứa `127.0.0.1` và `localhost`.
-- Server certificate EKU gồm serverAuth.
-- Intermediate có BasicConstraints CA=true và KeyUsage keyCertSign.
-- Certificate validity là giai đoạn được phép.
-- Chữ ký, chain và policy được JSSE thực thi trong handshake.
+- The server's Issuer is Lab Intermediate.
+- Intermediate Subject and public key match the path.
+- SAN contains `127.0.0.1` and `localhost`.
+- Server cert EKU includes `serverAuth`.
+- Intermediate has `BasicConstraints` `CA=true` and `KeyUsage` `keyCertSign`.
+- Validity dates fall within the allowed window.
+- Signatures, chain, and policies are enforced by JSSE during the handshake.
 
-**Không** lấy tên `Issuer` trùng `Subject` làm chứng minh đầy đủ về chữ ký; một kẻ tấn công cũng có thể tạo certificate với cùng chuỗi văn bản Issuer. Public key/chữ ký, path và trust anchor mới quyết định.
+**Never** treat matching `Issuer` and `Subject` strings as sufficient proof of a valid signature; an attacker can craft a certificate with identical text. Public keys/signatures, the path, and the trust anchor decide validity.
 
-## 13. Chẩn đoán TLS trong một ứng dụng Java thật
+## 13. Diagnosing TLS in a Real Java Application
 
-### 13.1. Thông báo `PKIX path building failed`
+### 13.1. `PKIX path building failed`
 
-Một lỗi thường thấy:
+A common error:
 
 ~~~text
 javax.net.ssl.SSLHandshakeException
@@ -1098,22 +1098,22 @@ javax.net.ssl.SSLHandshakeException
   PKIX path building failed
 ~~~
 
-Đây là **ví dụ dạng thông báo**, không phải output đã quan sát của toàn bộ môi trường. Chi tiết lớp exception/message phụ thuộc JDK/provider.
+This is an **example error format**, not guaranteed verbatim output across every environment. Exact exception subclasses and messages depend on JDK/provider.
 
-Các nguyên nhân có thể gồm:
+Possible causes include:
 
-- Root CA không có trong truststore **đang được dùng**.
-- Server thiếu intermediate.
-- Truststore path sai/empty hoặc không được mount.
-- Client dùng truststore riêng nhưng nghĩ nó được hợp nhất với `cacerts`.
-- Chứng thư/constraints/algorithms không phù hợp.
-- Hệ thống sử dụng custom trust managers/configuration mà operator không biết.
+- The root CA is missing from the **actually active** truststore.
+- The server omitted an intermediate.
+- The truststore path is wrong/empty or unmounted.
+- The client configured a custom truststore assuming it merged with `cacerts`.
+- Certificates/constraints/algorithms violate policy.
+- Unknown custom trust managers or framework configuration overrides.
 
-**Không** khắc phục bằng cách import certificate của server vào global `cacerts` ngay lập tức, và **không** viết TrustManager chấp nhận tất cả certificates.
+**Never** fix this by blindly importing the server certificate into global `cacerts`, and **never** write an accept-all `TrustManager`.
 
-### 13.2. Lỗi hostname hoặc IP
+### 13.2. Hostname or IP Errors
 
-Thông báo có thể chứa:
+Messages may include:
 
 ~~~text
 No subject alternative names present
@@ -1121,24 +1121,24 @@ No subject alternative names matching IP address ... found
 No name matching ... found
 ~~~
 
-Đây là **những ví dụ của triệu chứng**, không phải hợp đồng nguyên văn mọi JDK. Kiểm tra expected endpoint name và SAN của leaf certificate.
+These are **illustrative symptom messages**, not an exact literal contract across JDKs. Check the expected endpoint name and the leaf certificate's SAN.
 
-Sửa certificate/SAN hoặc endpoint configuration; không tắt `setEndpointIdentificationAlgorithm("HTTPS")` trong raw SSLSocket client.
+Fix the certificate/SAN or endpoint configuration; never remove `setEndpointIdentificationAlgorithm("HTTPS")` in raw `SSLSocket` clients.
 
-### 13.3. Lỗi thiếu private key hoặc chain phía server
+### 13.3. Missing Server Private Key or Chain
 
-Một server có truststore nhưng không có **server identity private key** có thể không trình được certificate phù hợp. Đừng nhầm:
+A server configured with a truststore but missing its **server identity private key** cannot present a valid identity. Do not mix these up:
 
 - **Server identity keystore:** private key + leaf/chain.
 - **Client managed truststore:** CA public certificate.
-- **Server truststore trong mTLS:** CA cho phép xác minh client, nếu có mutual TLS.
-- **Client identity keystore trong mTLS:** private key + chain của client.
+- **Server truststore in mTLS:** CAs trusted to verify clients when mutual TLS is used.
+- **Client identity keystore in mTLS:** client private key + chain.
 
-Lab chỉ thực hiện **one-way TLS server authentication**. Nó **không chứng minh** server xác thực client theo mTLS. Muốn mTLS, cần bật `needClientAuth` và chuẩn bị cả client key material/server trust policy thích hợp.
+This lab performs **one-way TLS server authentication** only. It **does not demonstrate** mTLS client authentication. Supporting mTLS requires enabling `needClientAuth` plus proper client key material and server trust policy.
 
-### 13.4. JSSE debug
+### 13.4. JSSE Debug Logging
 
-Trong **môi trường kiểm thử**, có thể bật:
+In **test environments**, you can enable:
 
 ~~~bash
 java -Djavax.net.debug=ssl,handshake,trustmanager \
@@ -1146,32 +1146,32 @@ java -Djavax.net.debug=ssl,handshake,trustmanager \
   server-identity.p12 managed-trust.p12 wrong-trust.p12
 ~~~
 
-Chú ý:
+Notes:
 
-- Debug chỉ có giá trị nếu chương trình dùng JSSE và các managers đang kiểm tra.
-- Logs có thể rất lớn, chứa subjects, chain, endpoints, certificate details và paths; không bật thường trực ở production.
-- Phân biệt **handshake certificate processing** với **application data**; không cố log private keys.
-- Đọc đúng bước fail: path building, algorithm constraints, hostname, client authentication hay timeout.
-- Khi thêm debug, stdout của lab vẫn có các dòng xác định, nhưng JSSE diagnostic logging có thể xuất thêm dòng trên stderr. Đừng kỳ vọng toàn bộ console output giống phần `10.2`.
+- Debug output helps only if the app uses JSSE and the managers you are inspecting.
+- Logs can be huge and expose subjects, chains, endpoints, certificate details, and paths; never leave it on routinely in production.
+- Distinguish **handshake certificate processing** from **application data**; never intentionally log private keys.
+- Pinpoint the exact failing step: path building, algorithm constraints, hostname, client authentication, or timeout.
+- With debug enabled, lab stdout still emits its deterministic lines, while JSSE diagnostic logging adds extra lines on stderr. Do not expect the full console output to match Section 10.2.
 
-### 13.5. Security properties cũng tác động
+### 13.5. Security Properties Also Take Effect
 
-JDK có các policies như:
+The JDK enforces policies such as:
 
 ~~~text
 jdk.certpath.disabledAlgorithms
 jdk.tls.disabledAlgorithms
 ~~~
 
-Chúng có thể làm một chain không hợp lệ dù truststore chứa root đúng. Khi nâng JDK, đừng chỉ kiểm tra nội dung `.p12`; cần test TLS thực tế theo runtime mới.
+These can reject a chain even when the truststore holds the right root. When upgrading JDKs, do not inspect only `.p12` contents — test actual TLS handshakes under the new runtime.
 
-**Không** tháo bỏ disabledAlgorithms chỉ để ép giao thức/chữ ký yếu chạy tiếp. Cách đúng là thay certificates, algorithms hoặc endpoints phù hợp security policy hiện hành.
+**Never** delete entries from `disabledAlgorithms` just to keep weak protocols or signatures working. Replace certificates, algorithms, or endpoints to satisfy current security policy.
 
-## 14. Mẫu triển khai managed truststore trong ứng dụng
+## 14. Patterns for Deploying Managed Truststores in Applications
 
-### 14.1. Load tường minh qua Java API
+### 14.1. Explicit Loading via Java API
 
-Trong ứng dụng production, một cách kiểm soát rõ ràng là nạp file truststore theo cấu hình, xác thực trước khi init SSLContext:
+In production apps, an explicit, controllable approach loads the configured truststore file and validates it before initializing `SSLContext`:
 
 ~~~java
 KeyStore trust = KeyStore.getInstance("PKCS12");
@@ -1187,81 +1187,81 @@ SSLContext tls = SSLContext.getInstance("TLS");
 tls.init(null, factory.getTrustManagers(), null);
 ~~~
 
-Đây là **snippet minh họa**, các biến `trustPath`/`trustPassword` đến từ nguồn cấu hình an toàn và cần xử lý exceptions. Chương trình lab `ManagedTrustChainLab` có phiên bản đầy đủ đã được chạy.
+**Illustrative snippet**: `trustPath`/`trustPassword` come from secure configuration and require exception handling. `ManagedTrustChainLab` provides a full runnable version.
 
-Điểm mạnh:
+Advantages:
 
-- Biết chính xác truststore nào tạo managers.
-- Có thể kiểm tra certificate aliases/fingerprints trước khi cho app phục vụ traffic.
-- Không phải phụ thuộc hoàn toàn vào default JSSE properties.
-- Dễ viết unit/integration tests cho CA đúng/sai.
+- Know the exact truststore backing the managers.
+- Verify aliases and fingerprints at startup before serving traffic.
+- Avoid full dependence on default global JSSE properties.
+- Easy to unit/integration test against valid and invalid CAs.
 
-Nhưng **SSLContext này không tự có cơ chế file watcher/reload định kỳ**. Cần thiết kế reload, session lifecycle và failure handling nếu ứng dụng có CA rotation không restart.
+However, **this `SSLContext` does not automatically watch or reload the file periodically**. Design explicit reload hooks, session lifecycle handling, and error handling if your app requires zero-restart CA rotation.
 
-### 14.2. Dùng JSSE system properties theo framework
+### 14.2. Framework-Based JSSE System Properties
 
-Một client dựa vào default JSSE có thể dùng:
+Clients relying on default JSSE can configure:
 
 ~~~text
 -Djavax.net.ssl.trustStore=/run/secrets/managed-trust.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Password không nên hiện trong command line. JSSE có property `javax.net.ssl.trustStorePassword`, nhưng cách đưa password vào runtime phải bảo vệ nó khỏi process arguments, configs thế giới có thể đọc và CI logs.
+Avoid putting passwords on the command line. JSSE supports `javax.net.ssl.trustStorePassword`, yet passing secrets into the runtime must keep them out of process arguments, world-readable configs, and CI logs.
 
-Frameworks như HTTP clients, application servers và service meshes có thể tạo context/TrustManager riêng; **system property không nhất thiết ảnh hưởng SSLContext đã được tạo tường minh**. Xác nhận bằng chính framework configuration và handshake tests.
+HTTP clients, application servers, and service meshes often instantiate their own contexts/`TrustManager` instances; **system properties do not necessarily affect explicitly created `SSLContext` objects**. Verify via the framework's actual configuration and handshake tests.
 
-### 14.3. Vì sao password không phải là biện pháp bảo mật duy nhất?
+### 14.3. Why Passwords Are Not the Only Security Control
 
-Truststore chứa public certificates thường không có private key, nhưng password/integrity protection vẫn có ý nghĩa tùy provider/format. Điều quan trọng hơn là:
+A truststore holding public certificates typically has no private keys, yet keystore integrity/passwords still matter depending on provider/format. Even more critical:
 
-- Không cho process ngoài quyền sửa file.
-- Artifact được phát hành từ CI/secret store có kiểm soát.
-- Có checksum/signature và audit trail.
-- Root CA additions/removals được phê duyệt.
-- Không mount read-write từ một thư mục không đáng tin.
+- Prevent unauthorized processes from modifying the file.
+- Produce the artifact from controlled CI/secret pipelines.
+- Enforce checksums/signatures and audit trails.
+- Require approval for root CA additions/removals.
+- Never mount read-write from an untrusted directory.
 
-Nếu attacker có quyền chèn một root CA giả vào truststore đang được JVM sử dụng, client có thể chấp nhận các certificates do root đó ký. Truststore public nhưng **quyền sửa truststore là quyền bảo mật rất lớn**.
+If an attacker can inject a rogue root CA into the truststore used by your JVM, the client can accept certificates signed by that rogue root. The certs inside are public, yet **write permission to a truststore is a major security privilege**.
 
-## 15. Quy trình quản lý vòng đời truststore
+## 15. Truststore Lifecycle Management Process
 
-### 15.1. Inventory và source of truth
+### 15.1. Inventory and Source of Truth
 
-Tổ chức nên duy trì một manifest cho mỗi bộ trust anchors:
+Organizations should keep a manifest per trust anchor bundle:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| Artifact | `payments-trust-v4.p12` | Bản đang phát hành. |
-| Owner | PKI/security team | Ai duyệt changes. |
-| Environment/scope | staging/prod, nhóm service | Giới hạn áp dụng. |
-| CA alias | `corp-root-2026` | Dễ theo dõi identity trong store. |
-| Subject/issuer | Theo certificate | Metadata tham khảo. |
-| SHA-256 fingerprint | Giá trị đã xác minh qua PKI source | Đối chiếu không nhầm CA. |
-| NotBefore/NotAfter | Theo certificate | Thời gian hiệu lực. |
-| Reason | CA rotation/incident/new environment | Audit. |
-| Approver/ticket | Change record | Truy vết. |
-| Rollback artifact | Phiên bản được phép quay lại | Khôi phục có kiểm soát. |
+| Artifact | `payments-trust-v4.p12` | Published bundle version. |
+| Owner | PKI/security team | Who approves changes. |
+| Environment/scope | staging/prod, service group | Restricts blast radius. |
+| CA alias | `corp-root-2026` | Tracks identity inside the store. |
+| Subject/issuer | From certificate | Reference metadata. |
+| SHA-256 fingerprint | Value verified via PKI source | Prevents CA mix-ups. |
+| NotBefore/NotAfter | From certificate | Validity window. |
+| Reason | CA rotation/incident/new environment | Audit trail. |
+| Approver/ticket | Change record | Traceability. |
+| Rollback artifact | Approved prior version | Controlled recovery. |
 
-**Không** dùng CN/subject name làm khóa định danh tin cậy duy nhất; hai certificates khác nhau có thể cùng tên. Fingerprint/public key và nguồn phê duyệt cần được đối chiếu.
+**Never** rely on CN/subject name as the sole trust identifier; distinct certificates can share identical names. Verify fingerprint/public key and approval provenance.
 
-### 15.2. Khi onboarding một CA mới
+### 15.2. Onboarding a New CA
 
-1. Xác định **service cần tin** và threat model.
-2. Thu CA public certificate qua nguồn quản trị đáng tin.
-3. Kiểm tra SHA-256 fingerprint qua kênh độc lập.
-4. Kiểm tra BasicConstraints, KU, validity và policy.
-5. Xác định root/intermediate/leaf trust model được phép.
-6. Xem **các CAs đã có**; tránh import quá mức hoặc duplicates không cần.
-7. Đưa CA vào truststore được version trong CI/secure process.
-8. Chạy negative tests với wrong CA/hostname/expired/constraints.
-9. Triển khai staging, chạy handshake từ đúng Java image.
-10. Phê duyệt rollout production theo deployment process.
+1. Identify **which services need to trust it** and the threat model.
+2. Obtain the CA public certificate via an approved administrative channel.
+3. Verify the SHA-256 fingerprint over an independent channel.
+4. Check `BasicConstraints`, `KeyUsage`, validity, and policies.
+5. Decide the permitted root/intermediate/leaf trust model.
+6. Review **existing CAs** to avoid over-broad imports or unneeded duplicates.
+7. Package the CA into a versioned truststore in CI/secure automation.
+8. Run negative tests with wrong CA, wrong hostname, expired cert, and constraint violations.
+9. Deploy to staging and test handshakes from the exact target Java image.
+10. Approve production rollout per deployment policy.
 
-**Không** dùng `-noprompt` để bỏ qua xác minh CA chưa được duyệt. Trong lab, `-noprompt` chỉ giúp reproducible sau khi biết CA là chính mình tạo.
+**Never** use `-noprompt` to bypass verification for an unapproved CA. In the lab, `-noprompt` only ensures repeatability for CAs we generated ourselves.
 
-### 15.3. Root CA rotation với overlap
+### 15.3. Root CA Rotation with Overlap
 
-Ví dụ root CA nội bộ sắp được thay:
+Suppose an internal root CA is scheduled for replacement:
 
 ~~~text
 Stage A: managed truststore contains OLD root.
@@ -1271,48 +1271,48 @@ Stage D: validate all clients and server chains.
 Stage E: retire OLD root after migration and safety review.
 ~~~
 
-Không xóa root cũ trước khi mọi endpoints/certs đã được chuyển đổi theo kế hoạch; cũng không giữ root đã bị compromise chỉ vì sợ outage. Với **compromise incident**, chính sách thu hồi có thể yêu cầu phản ứng khẩn cấp khác với rotation định kỳ.
+Do not remove the old root before every endpoint and cert has migrated as planned; conversely, never retain a compromised root out of fear of an outage. For a **compromise incident**, revocation policy may require emergency steps different from scheduled rotation.
 
-Khi overlap, tổng số CA được tin tăng tạm thời; đây là quyết định bảo mật cần phê duyệt và có ngày kết thúc, không phải mặc định tin cậy vô thời hạn.
+During overlap, the set of trusted CAs grows temporarily; treat that as an approved, time-bounded security change rather than indefinite trust expansion.
 
-### 15.4. Runtime reload và TLS session lifecycle
+### 15.4. Runtime Reload and TLS Session Lifecycle
 
-Đổi file `managed-trust.p12` trên disk **không đồng nghĩa** những SSLContext/TrustManager instances đang hoạt động sẽ tự thay.
+Replacing `managed-trust.p12` on disk **does not automatically update** live `SSLContext` or `TrustManager` instances.
 
-Các hệ thống thường chọn một trong các chiến lược:
+Systems generally choose one strategy:
 
-- Restart/redeploy app với truststore mới.
-- Framework-specific SSLContext/TrustManager reload.
-- Tạo context mới có kiểm tra và chuyển traffic theo policy.
+- Restart/redeploy the app with the updated truststore.
+- Framework-specific `SSLContext`/`TrustManager` hot reload.
+- Construct and verify a new context, then shift traffic per policy.
 
-Sau khi reload/restart, kiểm tra **full new handshake** với anchor mới và anchor bị bỏ, tránh kết luận từ một connection hoặc TLS session đã tái sử dụng.
+After reloading/restarting, test **fresh full handshakes** with both the new anchor and the retired anchor so reused TLS sessions do not give misleading results.
 
-### 15.5. Rollback và quan sát
+### 15.5. Rollback and Observability
 
-Theo dõi:
+Monitor:
 
-- Số lượng/tỷ lệ TLS handshake failures theo endpoint.
-- Phân loại trust path errors, SAN errors, expired certs, algorithm policy failures.
-- Deadline CA/certificate expiry.
-- Sai lệch truststore version/hash giữa các pod/instances.
-- Tỷ lệ traffic dùng versions cũ trong rollout.
-- Sự khác biệt JDK vendor, JSSE provider, container image.
+- TLS handshake failure counts and rates per endpoint.
+- Breakdown across trust path errors, SAN errors, expired certs, and algorithm policy failures.
+- Upcoming CA/certificate expiration deadlines.
+- Truststore version/hash drift across pods and instances.
+- Traffic share still using older versions during rollout.
+- Differences in JDK vendor, JSSE provider, and container image.
 
-Khi rollback, xác định nguyên nhân trước: một bản truststore cũ có thể chứa CA bị thu hồi và không được phép khôi phục vì lý do bảo mật.
+Before rolling back, confirm the cause: an older truststore artifact might contain a revoked CA that security policy forbids restoring.
 
-## 16. Docker/Kubernetes: “file đã mount” chưa chắc đã được JVM dùng
+## 16. Docker/Kubernetes: "File Mounted" Does Not Guarantee the JVM Uses It
 
-Các điểm cần kiểm tra:
+Check every point:
 
-- Secret/config volume chứa đúng file `.p12`.
-- Đường dẫn bên trong container trùng với config.
-- JVM user có quyền đọc file và directory.
-- File không bị ghi đè sau khi SSLContext đã khởi tạo mà app không reload.
-- Init process không nạp truststore trước khi mount sẵn sàng.
-- Cả server identity và client truststore dùng đúng version/ownership.
-- Không trộn JDK `cacerts` không kiểm soát với app-managed root set.
+- The Secret/config volume contains the right `.p12` file.
+- The path inside the container matches the application config.
+- The JVM user has read permission on both file and directory.
+- Files are not overwritten after `SSLContext` initialization without reload support.
+- App startup does not read the truststore before mounts are ready.
+- Both server identity and client truststore use expected versions and ownership.
+- JDK `cacerts` is not unintentionally mixed with the app-managed root set.
 
-**Sơ đồ:**
+**Flow:**
 
 ~~~text
 Versioned PKI trust artifact
@@ -1334,242 +1334,242 @@ Versioned PKI trust artifact
       Handshake + SAN/PKIX checks
 ~~~
 
-**Khuyến nghị:** thực hiện startup validation và có error message rõ nếu file không tồn tại, sai format/password hoặc không có trust anchors bắt buộc. Fail closed tốt hơn tự bật trust-all.
+**Recommendation:** perform startup validation with clear error messages if the file is missing, malformed/wrong password, or lacks expected trust anchors. Failing closed is safer than falling back to trust-all.
 
-### 16.1. Truststore không nên “tự cập nhật từ kết nối lỗi”
+### 16.1. A Truststore Must Never "Auto-Update from Failing Connections"
 
-Một hệ thống có thể bắt được `SSLHandshakeException` rồi tải server certificate và import vào truststore. Nếu không xác minh nguồn, đó chính là cơ hội để một kẻ tấn công chèn root/leaf giả trong lúc MITM.
+A system could catch `SSLHandshakeException`, download the server's certificate, and import it into its truststore. Without provenance verification, that lets a MITM attacker inject rogue roots or leaves.
 
-Không dùng cơ chế trust-on-first-use cho service quan trọng nếu chưa có threat model/policy chấp nhận nó. Với CA nội bộ, nguồn tin cậy phải là PKI registry hoặc kênh quản trị đã xác thực.
+Never enable trust-on-first-use for critical services without an explicit threat model and policy approval. For internal CAs, trust provenance must come from a PKI registry or authenticated admin channel.
 
-### 16.2. Không để password thử nghiệm trong startup args
+### 16.2. Keep Lab Passwords Out of Production Startup Args
 
-Trong lab, `LAB_STORE_PASSWORD` và `-storepass` được dùng để tiết kiệm thao tác. Production không nên:
+In this lab, `LAB_STORE_PASSWORD` and `-storepass` keep typing short. Production must never expose:
 
 ~~~text
 -Djavax.net.ssl.trustStorePassword=actual-secret
 keytool -storepass actual-secret
 ~~~
 
-trong logs, scripts commit lên Git hoặc process args quan sát được. Dùng hệ thống secrets phù hợp và phân quyền file/keystore. **Environment variables** cũng cần threat model; không phải một secret store tuyệt đối an toàn.
+in logs, scripts committed to Git, or observable process command lines. Use proper secret management and keystore file permissions. **Environment variables** also require threat modeling; they are not an unconditionally secure secret vault.
 
-## 17. Một số biến thể chứng thư cần cân nhắc
+## 17. Certificate Variants to Consider
 
-### 17.1. Public CA trust và CA nội bộ
+### 17.1. Public CA Trust vs. Internal CAs
 
-Ứng dụng gọi website công khai có thể dùng root certificates từ JDK `cacerts`. Nhưng service nội bộ dùng CA riêng cần bổ sung theo chính sách.
+Apps calling public websites can rely on root certificates from JDK `cacerts`. Internal services using a private CA need deliberate policy-driven additions.
 
-Nếu chọn **managed truststore riêng**, xác định tập CAs mong muốn một cách minh bạch; không assume JDK roots tự hợp nhất. Nếu áp composite trust managers, cần thiết kế và test kỹ scope/precedence và không làm điều kiện “chấp nhận nếu bất kỳ trust manager nào vô tình cho qua” trở thành bypass security policy.
+If using a **dedicated managed truststore**, define the desired CA set explicitly rather than assuming JDK roots merge automatically. If implementing composite trust managers, design and test scope and precedence carefully so an "accept if any trust manager passes" pattern never undermines security policy.
 
-### 17.2. Leaf pinning hoặc public key pinning
+### 17.2. Leaf Pinning or Public Key Pinning
 
-Pinning giới hạn trust vào certificate/public key cụ thể, tạo thêm constraints so với tin CA rộng. Nhưng:
+Pinning narrows trust to a specific certificate or public key rather than trusting a broader CA. However:
 
-- Khó rotation nếu thay key/certificate.
-- Cần backup pins hoặc rollout process.
-- Nếu pin leaf, thay leaf thường xuyên có thể gây outage.
-- Pinning không đồng nghĩa một cách mặc định với `List` các CA trong PKCS12.
+- Rotation is harder whenever keys or certificates change.
+- Backup pins and disciplined rollout workflows are essential.
+- Pinning leaves directly risks outages when leaves rotate frequently.
+- Pinning does not behave identically to listing CAs in a PKCS12 store by default.
 
-Khi không có yêu cầu cụ thể, bài lab dùng root CA anchor, dễ hiểu và phù hợp PKIX.
+When no special requirement demands pinning, this lab uses a root CA anchor, which aligns cleanly with PKIX.
 
-### 17.3. mTLS là bài toán hai phía
+### 17.3. mTLS Is a Two-Way Problem
 
-Ở **mTLS**:
+In **mTLS**:
 
-- Client giữ private key/certificate chain của mình.
-- Server có truststore để xác minh CA của client.
-- Client vẫn có truststore để xác minh server.
-- Server phải bật client authentication đúng cách.
+- The client holds its own private key and certificate chain.
+- The server has a truststore verifying client CAs.
+- The client still has a truststore verifying the server.
+- The server must enable client authentication properly.
 
-Bài lab **không bật mTLS**, chỉ xác minh server. Đừng hiểu kết quả `validRootAndChain=ACCEPTED` thành “server cũng đã xác thực danh tính client”.
+This lab **does not enable mTLS**; it authenticates only the server. Never interpret `validRootAndChain=ACCEPTED` as "the server authenticated the client too".
 
-### 17.4. Revoked và expired certificates
+### 17.4. Revoked and Expired Certificates
 
-Một truststore chứa đúng root không chứng minh một leaf cert chưa expired hoặc chưa revoked. Certificate path validation và revocation policies là các tầng khác nhau. Đối với nghiệp vụ yêu cầu kiểm tra thu hồi, phải chủ động cấu hình và kiểm thử theo JDK/provider, OCSP/CRL availability và chính sách fail-open/fail-closed.
+Holding the right root in a truststore does not mean a leaf cert is unexpired or unrevoked. Path validation and revocation policy are distinct checks. Where business policy requires revocation checking, explicitly configure and verify behavior per JDK/provider, OCSP/CRL reachability, and fail-open/fail-closed policy.
 
-**Không** thay đổi đồng hồ hệ thống production để test expired/not-yet-valid cert. Dùng test certificates với validity được lập sẵn trong môi trường lab kiểm soát.
+**Never** alter production system clocks to test expired or not-yet-valid certs. Generate test certificates with controlled validity windows in an isolated lab instead.
 
-## 18. Bảng lỗi thường gặp
+## 18. Common Failure Reference Table
 
-| Hiện tượng | Khả năng | Cách kiểm tra đúng |
+| Symptom | Likely Cause | Proper Check |
 | --- | --- | --- |
-| `PKIX path building failed` | Không xây được path tới trust anchor đúng. | Xem chain thực tế server gửi, root trong truststore, intermediate và provider. |
-| Root có trong `cacerts` nhưng app vẫn fail | App đang dùng explicit truststore riêng không có root đó. | Kiểm tra `SSLContext`/`TrustManagerFactory` thực tế. |
-| Truststore path sai trong container | Empty truststore/fail startup tùy provider. | Kiểm tra mounts, path, type, permissions trước handshake. |
-| Đúng root nhưng thiếu intermediate | Path building thiếu mắt xích. | Sửa server chain; không tự import CA chưa kiểm. |
-| SAN không chứa hostname | Endpoint identification fail. | Cấp lại certificate đúng SAN hoặc dùng đúng endpoint. |
-| Certificate expired | Validity check fail. | Rotation certificate, kiểm tra thời gian tin cậy. |
-| Algorithm constraints fail | Thuật toán/chữ ký/key size không đáp ứng policy. | Cấp lại certificates theo JDK policy hiện hành. |
-| Truststore bị thêm CA lạ | Trust expansion không phê duyệt. | Kiểm tra manifest, fingerprint, audit và incident response. |
-| Khi thay truststore app vẫn tin CA cũ | SSLContext/session cache chưa reload. | Restart/reinit context, kiểm tra new full handshake. |
-| TLS thành công nhưng API báo 403 | Authorization nghiệp vụ từ chối. | Không đổ lỗi cho truststore; xem quyền principal/resource. |
-| Server không có PrivateKeyEntry | Không trình được identity phù hợp. | Kiểm tra server identity keystore, alias và key passwords. |
-| CA private key bị sao chép vào client | Rủi ro PKI nghiêm trọng. | Chỉ phân phối public CA certificate; xử lý sự cố nếu lộ. |
-| `UnrecoverableKeyException` | Key/password/format hoặc provider không khớp. | Kiểm tra protected key entries, không hạ security policy. |
-| New root rollout bị outage | Chuyển server chain quá sớm hoặc clients chưa update. | Version kiểm soát, overlap plan, rollout tests. |
-| Negative wrongRoot lại ACCEPTED | Trust-all, context nhầm hoặc root set quá rộng. | Fail deployment, điều tra managers/properties. |
-| Negative hostname lại ACCEPTED | Hostname checking bị tắt hoặc socket tạo sai peer name. | Bật HTTPS endpoint identification, kiểm tra SAN/expectedName. |
+| `PKIX path building failed` | Cannot build path to a trusted anchor. | Inspect server's sent chain, root in truststore, intermediates, and provider. |
+| Root exists in `cacerts` yet app still fails | App uses an explicit custom truststore lacking that root. | Check active `SSLContext`/`TrustManagerFactory`. |
+| Wrong truststore path in container | Empty truststore or startup failure depending on provider. | Check mounts, paths, store type, and permissions before handshake. |
+| Correct root yet missing intermediate | Path building lacks bridging cert. | Fix server chain; never import unverified CAs. |
+| SAN missing hostname | Endpoint identification failed. | Reissue certificate with right SAN or dial right endpoint. |
+| Certificate expired | Validity check failed. | Rotate certificate; verify trusted time sync. |
+| Algorithm constraints failure | Algorithm/signature/key size violates policy. | Reissue certificates meeting current JDK policy. |
+| Unknown CA injected into truststore | Unapproved trust expansion. | Audit manifest, fingerprints, access logs, and run incident response. |
+| After updating truststore, app still trusts old CA | `SSLContext`/session cache not reloaded. | Restart/reinit context and test a fresh full handshake. |
+| TLS succeeds yet API returns 403 | Application-layer authorization denied access. | Do not blame truststore; inspect principal/resource permissions. |
+| Server lacks `PrivateKeyEntry` | Cannot present server identity. | Inspect server identity keystore, alias, and key password. |
+| CA private key copied to client | Severe PKI compromise risk. | Distribute public CA cert only; execute incident response if exposed. |
+| `UnrecoverableKeyException` | Key/password/format/provider mismatch. | Check protected key entries without weakening security policy. |
+| Outage during new root rollout | Switched server chain too early or clients not updated. | Version control, overlap plan, and rollout tests. |
+| Negative `wrongRoot` ACCEPTED | Trust-all, wrong context, or overly broad root set. | Fail deployment; inspect trust managers and properties. |
+| Negative `wrongHostname` ACCEPTED | Hostname checking disabled or wrong peer host passed to socket. | Enable HTTPS endpoint identification; verify SAN/expectedName. |
 
-## 19. Phản mẫu cần tránh
+## 19. Anti-Patterns to Avoid
 
-| Phản mẫu | Vì sao sai |
+| Anti-Pattern | Why It Is Wrong |
 | --- | --- |
-| “Có file `trust.p12` là TLS an toàn.” | Phải xác định trust anchors và managers thực sự dùng. |
-| “Chứng thư có chữ ROOT trong CN là CA đáng tin.” | Trust do chính sách, không do tên Subject. |
-| “Server gửi root cert nghĩa client phải tin root.” | Root phải được client cho phép trước. |
-| “Chỉ kiểm tra issuer name trùng là đủ.” | Cần kiểm tra public-key signature/path/constraints. |
-| “Truststore phải có private key của root.” | Xác minh dùng public CA certificate. |
-| “Cứ import leaf server khi gặp PKIX error.” | Có thể mở trust không kiểm soát và khó rotation. |
-| “Tự tắt hostname verification vì chain đã đúng.” | Mất xác minh danh tính endpoint. |
-| “Tự tạo TrustManager rỗng chấp nhận mọi server.” | Phá hủy TLS peer authentication. |
-| “`-Djavax.net.ssl.trustStore` luôn cộng với JDK `cacerts`.” | SunJSSE explicit store thường thay default trust material. |
-| “File truststore không tồn tại nên Java chắc dùng `cacerts`.” | Với explicit path sai, SunJSSE có thể dùng empty store. |
-| “Có root CA đúng thì thiếu intermediate không sao.” | Không phải mọi client tự tìm được intermediate. |
-| “TLS thành công nghĩa revocation được kiểm tra.” | SunJSSE default PKIX init(KeyStore) không bật revocation check. |
-| “PKCS12 là private-key store, JKS là truststore.” | Format không quyết định vai trò. PKCS12 được dùng cho cả hai. |
-| “Root CA từ Java 10 là danh sách cố định mãi mãi.” | JDK vendor/update có thể thay root program. |
-| “Thay file truststore là contexts cũ tự nhận.” | Cần reload/restart theo framework, kiểm tra sessions. |
-| “Wrong-root negative test chỉ làm mất thời gian.” | Nó phát hiện trust-all hoặc cấu hình trust mở quá mức. |
-| “Thấy `SSLException` bất kỳ là đã test PKIX đúng.” | Cần positive control và chẩn đoán đúng cause. |
-| “Dùng mật khẩu lab trong shell production cũng được.” | Process args/history/logs có thể lộ, thiếu secret management. |
-| “Tin đúng CA nghĩa luôn có quyền ứng dụng.” | TLS identity và application authorization khác nhau. |
-| “Cứ giữ CA cũ vô thời hạn để tránh lỗi.” | Trust anchors lỗi thời/compromised cần policy thu hồi. |
+| "Having a `trust.p12` file means TLS is secure." | You must verify the actual trust anchors and managers in use. |
+| "A certificate with `ROOT` in CN is a trusted CA." | Trust comes from policy, never Subject naming. |
+| "The server sent a root cert so the client should trust it." | Roots must be pre-authorized by the client. |
+| "Checking matching issuer name strings is enough." | Public-key signatures, path, and constraints must be validated. |
+| "The truststore needs the root's private key." | Verification uses public CA certificates only. |
+| "Just import the server leaf whenever PKIX fails." | Widens trust unpredictably and complicates rotation. |
+| "Disable hostname verification since the chain passed." | Drops endpoint identity verification. |
+| "Write an empty `TrustManager` accepting all servers." | Destroys TLS peer authentication. |
+| "`-Djavax.net.ssl.trustStore` always merges with JDK `cacerts`." | SunJSSE explicit stores normally replace default trust material. |
+| "If the truststore path is missing, Java surely falls back to `cacerts`." | With an explicit invalid path, SunJSSE can use an empty store. |
+| "Having the right root CA means missing intermediates don't matter." | Not every client can obtain missing intermediates. |
+| "TLS succeeded, so revocation was checked." | SunJSSE default PKIX `init(KeyStore)` does not enable revocation checking. |
+| "PKCS12 is for private keys, JKS is for truststores." | File format does not dictate role; PKCS12 works for both. |
+| "Java 10 root CAs are a forever-fixed list." | JDK vendors and updates change root programs over time. |
+| "Replacing the truststore file updates old contexts automatically." | Frameworks require reload/restart and session checks. |
+| "`wrongRoot` negative tests waste time." | They catch trust-all code and overly permissive configs. |
+| "Any `SSLException` proves PKIX works properly." | Positive controls and exact cause diagnostics are needed. |
+| "Lab passwords in production shell scripts are fine." | Args/history/logs leak them; secret management is required. |
+| "Trusting the right CA guarantees application permissions." | TLS identity and application authorization are separate layers. |
+| "Keep old CAs forever to avoid breaking anything." | Expired or compromised trust anchors need retirement policies. |
 
-## 20. Bài tập có đáp án
+## 20. Exercises with Answers
 
-### Câu 1 — Trust anchor
+### Question 1 — Trust Anchor
 
-**Hỏi:** Server trình chuỗi hợp lệ về chữ ký tới root CA R, nhưng client chỉ tin root CA S. Có phải ACCEPTED?
+**Question:** A server presents a cryptographically valid chain to root CA R, while the client trusts only root CA S. Should it be ACCEPTED?
 
-**Đáp án:** **Không** theo chính sách root-only của bài lab. Root R không là trust anchor của client, nên test `wrongRoot` phải **REJECTED**.
+**Answer:** **No** under the lab's root-only policy. Root R is not a client trust anchor, so `wrongRoot` must be **REJECTED**.
 
-### Câu 2 — Intermediate bị thiếu
+### Question 2 — Missing Intermediate
 
-**Hỏi:** Client đã có root R. Server chỉ gửi leaf do intermediate I ký nhưng client không có I. Có thể fail không?
+**Question:** The client already has root R. The server sends only a leaf signed by intermediate I, and the client lacks I. Can it fail?
 
-**Đáp án:** Có. Path builder thiếu chứng thư intermediate. Một số client có thể tìm từ nguồn khác; server nên gửi intermediate cần thiết để không phụ thuộc vào cache/AIA.
+**Answer:** Yes. The path builder is missing the intermediate certificate. Some clients might retrieve it elsewhere; servers should send required intermediates rather than relying on caches/AIA.
 
-### Câu 3 — Hostname sai
+### Question 3 — Wrong Hostname
 
-**Hỏi:** Root CA đúng nhưng SAN chỉ có `127.0.0.1`, client xác minh `wrong.example.invalid`. Kết quả?
+**Question:** The root CA matches, SAN contains only `127.0.0.1`, and the client checks `wrong.example.invalid`. What happens?
 
-**Đáp án:** **REJECTED** khi bật HTTPS endpoint identification; path đúng không thay thế tên đúng.
+**Answer:** **REJECTED** when HTTPS endpoint identification is enabled; a valid chain does not replace a matching name.
 
-### Câu 4 — Có cần root private key trong client không?
+### Question 4 — Does the Client Need the Root Private Key?
 
-**Đáp án:** **Không**. Client dùng root **public certificate** để làm trust anchor; root private key phải bảo mật tại CA.
+**Answer:** **No**. The client uses the root's **public certificate** as a trust anchor; the root private key must stay secured at the CA.
 
-### Câu 5 — Vì sao `chain.issuerMatches=true` chưa đủ?
+### Question 5 — Why Is `chain.issuerMatches=true` Not Enough?
 
-**Đáp án:** Vì chỉ so DN Issuer/Subject, không kiểm tra chữ ký, public key hay path policies. Handshake PKIX mới thực hiện xác thực thực chất.
+**Answer:** Because it only compares Issuer/Subject DNs without verifying signatures, public keys, or path policies. Only a PKIX handshake validates the chain substantively.
 
-### Câu 6 — Root có trong `cacerts` nhưng ứng dụng không tin?
+### Question 6 — Root Is in `cacerts` Yet the App Does Not Trust It?
 
-**Đáp án:** Có thể vì ứng dụng dùng `javax.net.ssl.trustStore` riêng, hoặc SSLContext custom; phải xác định trust material đang được sử dụng.
+**Answer:** Likely because the app configures a separate `javax.net.ssl.trustStore` or a custom `SSLContext`; inspect which trust material is actually loaded.
 
-### Câu 7 — Truststore path không tồn tại
+### Question 7 — Missing Truststore Path
 
-**Đáp án:** Trong SunJSSE, explicit path sai có thể khiến default trust manager sử dụng empty truststore; không assume fallback `cacerts`.
+**Answer:** In SunJSSE, a wrong explicit path can cause the default trust manager to use an empty truststore rather than falling back to `cacerts`.
 
-### Câu 8 — Managed nghĩa là gì?
+### Question 8 — What Does "Managed" Mean?
 
-**Đáp án:** Root CAs có nguồn gốc được phê duyệt, fingerprint đã kiểm tra, scope, version, permission, audit, rotation, test và rollback; không phải đặt tên file “managed” là xong.
+**Answer:** Root CAs with approved provenance, verified fingerprints, scoped usage, versioning, permissions, audit trail, rotation, testing, and rollback — not simply naming a file "managed".
 
-### Câu 9 — Vì sao không nhập server identity PKCS12 vào client?
+### Question 9 — Why Never Import `server-identity.p12` into the Client?
 
-**Đáp án:** Nó chứa **server private key**; client không cần bí mật đó. Chỉ nhập đúng CA public certificate/trust anchor được phê duyệt.
+**Answer:** It contains the **server's private key**, which clients must never hold. Import only the approved public CA certificate / trust anchor.
 
-### Câu 10 — Java 10 có JEP nào liên quan truststore?
+### Question 10 — Which Java 10 JEP Relates to Truststores?
 
-**Đáp án:** **JEP 319 Root Certificates**, giúp OpenJDK có tập root CAs mặc định. Danh sách root CAs phụ thuộc bản JDK hiện hành.
+**Answer:** **JEP 319 Root Certificates**, which supplied OpenJDK with a default set of root CAs. Actual bundled roots depend on your current JDK release.
 
-### Câu 11 — Có bắt buộc gửi root certificate trong handshake?
+### Question 11 — Must the Server Send the Root Certificate During Handshake?
 
-**Đáp án:** Không. Server thường gửi leaf + intermediates; root thường đã có trong truststore client.
+**Answer:** No. Servers typically send leaf + intermediates; the root is expected to reside in the client's truststore.
 
-### Câu 12 — App thay truststore trên disk nhưng kết nối mới vẫn dùng CAs cũ?
+### Question 12 — App Replaced Truststore on Disk Yet New Connections Keep Using Old CAs?
 
-**Đáp án:** Có thể SSLContext/TrustManagers đã được khởi tạo trước thay đổi. Xem reload/restart và session resumption behavior.
+**Answer:** Existing `SSLContext`/`TrustManagers` may have been initialized prior to the change. Check reload/restart and TLS session resumption behavior.
 
-### Câu 13 — `SSLContext.init(null, tmf.getTrustManagers(), null)` có tắt xác thực server không?
+### Question 13 — Does `SSLContext.init(null, tmf.getTrustManagers(), null)` Turn Off Server Verification?
 
-**Đáp án:** Không. Tham số key managers `null` nghĩa không cấp local identity managers theo lời gọi; trust managers vẫn xác minh peer.
+**Answer:** No. Passing `null` for key managers simply provides no local identity managers; the supplied trust managers still verify the peer.
 
-### Câu 14 — Chỉ test positive đủ chưa?
+### Question 14 — Is Running Only Positive Tests Enough?
 
-**Đáp án:** Không. Thêm negative wrongRoot, wrongHostname và missingIntermediate để phát hiện cấu hình tin cậy quá rộng hoặc tắt checks.
+**Answer:** No. Include negative `wrongRoot`, `wrongHostname`, and `missingIntermediate` tests to detect overly broad trust or disabled checks.
 
-### Câu 15 — Revocation chắc chắn bật nếu PKIX handshake thành công?
+### Question 15 — Does a Passing PKIX Handshake Mean Revocation Was Checked?
 
-**Đáp án:** Không. SunJSSE PKIX `TrustManagerFactory.init(KeyStore)` mặc định không bật revocation check; phải cấu hình theo chính sách nếu cần.
+**Answer:** No. SunJSSE PKIX `TrustManagerFactory.init(KeyStore)` does not enable revocation checking by default; configure it explicitly per policy if needed.
 
-### Câu 16 — Đặt root CA tự ký trong truststore có tự an toàn không?
+### Question 16 — Is Placing Any Self-Signed Root CA in a Truststore Automatically Secure?
 
-**Đáp án:** Không. Root phải được xác minh nguồn/fingerprint và có chính sách phê duyệt; self-signed không tự mang niềm tin.
+**Answer:** No. Root provenance and fingerprints must be verified and policy-approved; self-signed does not automatically confer trust.
 
-### Câu 17 — Server certificate hết hạn nhưng root chưa hết hạn
+### Question 17 — Server Certificate Expired While Root Remains Valid
 
-**Đáp án:** TLS client có thể từ chối vì validity của leaf; root đúng không bỏ qua expired leaf.
+**Answer:** The TLS client will reject it due to leaf validity; a valid root never overrides an expired leaf.
 
-### Câu 18 — TLS thành công nhưng API trả `403 Forbidden`
+### Question 18 — TLS Succeeds Yet API Returns `403 Forbidden`
 
-**Đáp án:** Đây có thể là lỗi authorization ở tầng ứng dụng; không tự kết luận truststore hay CA sai.
+**Answer:** This indicates an application-layer authorization denial; do not immediately blame the truststore or CA.
 
-### Câu 19 — Có nên copy global `cacerts` vào từng container?
+### Question 19 — Should You Blindly Copy Global `cacerts` into Every Container?
 
-**Đáp án:** Không phải mặc định. Tập CAs cần được quản trị theo scope, provenance, vendor/update và image policy. Nếu kết hợp public+private roots, phải làm có chủ đích và test.
+**Answer:** Not by default. CA sets should be governed by scope, provenance, vendor updates, and image policy. If combining public and private roots, do so deliberately and test thoroughly.
 
-### Câu 20 — Intermediate `CA=true,pathlen:0` ký leaf có hợp lệ không?
+### Question 20 — Is an Intermediate with `CA=true,pathlen:0` Allowed to Sign a Leaf?
 
-**Đáp án:** Về ý nghĩa BasicConstraints, pathlen 0 hạn chế subordinate CA bên dưới, không cấm cấp leaf certificate. Vẫn phải đáp ứng chữ ký, KU, policies và các quy tắc khác.
+**Answer:** Under `BasicConstraints`, `pathlen:0` limits subordinate CAs below it, not leaf issuance. The leaf must still satisfy signatures, KU, policies, and all other rules.
 
-## 21. Checklist trước khi deploy
+## 21. Pre-Deployment Checklist
 
-- [ ] Tôi biết **JDK vendor/build**, JSSE provider, TLS framework và source configuration.
-- [ ] Tôi phân biệt identity keystore của server và managed truststore của client.
-- [ ] Tôi chỉ tin các root CA public certificates được PKI/security phê duyệt.
-- [ ] Tôi đã kiểm tra SHA-256 fingerprint từ nguồn độc lập.
-- [ ] Tôi ghi lại root alias, validity, owner, scope và artifact version.
-- [ ] Tôi không đưa CA private key vào truststore client.
-- [ ] Tôi xác minh server leaf SAN khớp hostname/IP thực tế.
-- [ ] Tôi xác minh server gửi đủ intermediate chain cần thiết.
-- [ ] Tôi không coi server gửi root certificate là làm root đó đáng tin.
-- [ ] Tôi kiểm tra BasicConstraints, KeyUsage, ExtendedKeyUsage và thuật toán.
-- [ ] Tôi xác định chính sách OCSP/CRL/revocation, không giả định mặc định bật.
-- [ ] Tôi đã chạy positive TLS handshake với đúng managed root.
-- [ ] Tôi đã chạy negative truststore **wrong root**.
-- [ ] Tôi đã chạy negative **wrong hostname**.
-- [ ] Tôi đã kiểm tra hành vi khi **missing intermediate**.
-- [ ] Tôi không sửa lỗi bằng TrustManager trust-all hay bỏ qua hostname.
-- [ ] Tôi biết JSSE default tìm `jssecacerts`/`cacerts` thế nào.
-- [ ] Tôi không giả định custom `javax.net.ssl.trustStore` tự hợp nhất với `cacerts`.
-- [ ] Tôi fail-fast khi truststore path/type/password không đúng.
-- [ ] Tôi không lưu mật khẩu/key material trong Git hoặc logs.
-- [ ] Tôi mount truststore read-only, kiểm tra ownership/ACL và checksums.
-- [ ] Tôi xác nhận framework thực sự dùng SSLContext/TrustManager đã cấu hình.
-- [ ] Tôi có CA rotation plan với overlap và ngày thu hồi old anchor.
-- [ ] Tôi kiểm tra reload/restart và full new handshake sau thay đổi.
-- [ ] Tôi có monitoring certificate expiry, TLS errors và truststore versions.
-- [ ] Tôi có rollback policy **không** khôi phục CA đã bị compromise.
-- [ ] Tôi phân biệt TLS trust với mTLS và application authorization.
-- [ ] Tôi chỉ chạy lab CA private keys ở môi trường cô lập, không trong production.
-- [ ] Tôi dùng Java 17+ cho chương trình lab và không bật lại TLS/algorithms legacy.
+- [ ] I know the **JDK vendor/build**, JSSE provider, TLS framework, and configuration source.
+- [ ] I distinguish the server identity keystore from the client managed truststore.
+- [ ] I trust only public root CA certificates approved by PKI/security.
+- [ ] I verified SHA-256 fingerprints through an independent channel.
+- [ ] I documented root alias, validity, owner, scope, and artifact version.
+- [ ] I did not include CA private keys in the client truststore.
+- [ ] I verified server leaf SAN matches the real target hostname/IP.
+- [ ] I verified the server sends the complete intermediate chain needed.
+- [ ] I do not treat a server-sent root certificate as establishing trust.
+- [ ] I checked `BasicConstraints`, `KeyUsage`, `ExtendedKeyUsage`, and algorithms.
+- [ ] I confirmed explicit OCSP/CRL/revocation policy rather than assuming it is enabled by default.
+- [ ] I ran positive TLS handshake tests with the right managed root.
+- [ ] I ran negative **wrong root** truststore tests.
+- [ ] I ran negative **wrong hostname** tests.
+- [ ] I tested behavior on **missing intermediate**.
+- [ ] I did not bypass errors using a trust-all `TrustManager` or disabled hostname checking.
+- [ ] I understand how JSSE defaults look up `jssecacerts`/`cacerts`.
+- [ ] I do not assume a custom `javax.net.ssl.trustStore` automatically merges with `cacerts`.
+- [ ] I fail closed/fast when the truststore path, type, or password is invalid.
+- [ ] I do not store passwords or key material in Git or logs.
+- [ ] I mount the truststore read-only and verify ownership/ACLs and checksums.
+- [ ] I confirmed the framework actually uses the configured `SSLContext`/`TrustManager`.
+- [ ] I have a CA rotation plan with overlap and retirement dates for old anchors.
+- [ ] I test reload/restart and fresh full handshakes after updates.
+- [ ] I monitor certificate expirations, TLS errors, and truststore versions.
+- [ ] I have a rollback policy that **never** restores a compromised CA.
+- [ ] I distinguish TLS trust from mTLS and application authorization.
+- [ ] I keep lab CA private keys strictly in isolated environments, never production.
+- [ ] I use Java 17+ for the lab code and never re-enable legacy TLS/algorithms.
 
-## 22. Tài liệu tham khảo còn áp dụng
+## 22. Current References
 
-1. [Oracle Java SE 25 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html): trust managers, default stores, explicit `javax.net.ssl.trustStore`, endpoint identification và PKIX revocation defaults.
-2. [Oracle Java SE 25 — Java PKI Programmer’s Guide](https://docs.oracle.com/en/java/javase/25/security/java-pki-programmers-guide.html): `TrustAnchor`, PKIX certificate path building và validation.
-3. [Oracle Java SE 25 — keytool Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/keytool.html): `-genkeypair`, `-certreq`, `-gencert`, `-exportcert`, `-importcert`, extensions và PKCS12.
-4. [Oracle Java SE 25 — KeyStore](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyStore.html): PrivateKeyEntry/TrustedCertificateEntry và `KeyStore.getInstance("PKCS12")`.
+1. [Oracle Java SE 25 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html): trust managers, default stores, explicit `javax.net.ssl.trustStore`, endpoint identification, and PKIX revocation defaults.
+2. [Oracle Java SE 25 — Java PKI Programmer's Guide](https://docs.oracle.com/en/java/javase/25/security/java-pki-programmers-guide.html): `TrustAnchor`, PKIX certificate path building, and validation.
+3. [Oracle Java SE 25 — keytool Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/keytool.html): `-genkeypair`, `-certreq`, `-gencert`, `-exportcert`, `-importcert`, extensions, and PKCS12.
+4. [Oracle Java SE 25 — KeyStore](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/KeyStore.html): `PrivateKeyEntry`/`TrustedCertificateEntry` and `KeyStore.getInstance("PKCS12")`.
 5. [Oracle Java SE 25 — TrustManagerFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/TrustManagerFactory.html): trust manager initialization.
 6. [Oracle Java SE 25 — SSLParameters](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLParameters.html): HTTPS endpoint identification.
-7. [Oracle Java SE 25 — X509ExtendedTrustManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/X509ExtendedTrustManager.html): TLS peer certificate verification trong socket/engine context.
-8. [Oracle Java SE 25 — CertPathValidator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/cert/CertPathValidator.html): PKIX algorithm, revocation checker options.
+7. [Oracle Java SE 25 — X509ExtendedTrustManager](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/X509ExtendedTrustManager.html): TLS peer certificate verification in socket/engine contexts.
+8. [Oracle Java SE 25 — CertPathValidator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/cert/CertPathValidator.html): PKIX algorithm and revocation checker options.
 9. [Oracle Java SE 25 — TrustAnchor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/cert/TrustAnchor.html): root of trust.
-10. [OpenJDK JEP 319 — Root Certificates](https://openjdk.org/jeps/319): mốc root CA certificates có trong OpenJDK từ Java 10.
-11. [RFC 5280 — Internet X.509 Public Key Infrastructure](https://www.rfc-editor.org/rfc/rfc5280): path validation, constraints, signature, X.509 CA model.
-12. [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): TLS protocol/handshake hiện đại.
-13. [Oracle Java SE 25 — java Command and Security Properties](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-D` system properties và môi trường JVM.
-14. [Oracle Java SE 25 — CertPathBuilder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/cert/CertPathBuilder.html): xây certification paths.
+10. [OpenJDK JEP 319 — Root Certificates](https://openjdk.org/jeps/319): milestone adding default root CA certificates to OpenJDK in Java 10.
+11. [RFC 5280 — Internet X.509 Public Key Infrastructure](https://www.rfc-editor.org/rfc/rfc5280): path validation, constraints, signatures, and the X.509 CA model.
+12. [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446): modern TLS protocol and handshake.
+13. [Oracle Java SE 25 — java Command and Security Properties](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): `-D` system properties and JVM environment.
+14. [Oracle Java SE 25 — CertPathBuilder](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/cert/CertPathBuilder.html): building certification paths.
 
-**Kết luận:** Kiểm tra TLS trust đúng cách là **xác minh chuỗi chứng thư tới trust anchor đã được quản lý**, **xác minh tên/IP endpoint**, và áp dụng **certificate/path constraints** theo JSSE/PKIX cùng security policy của runtime. Một managed PKCS12 truststore phải chứa đúng CA public certificates được phê duyệt, có fingerprint, version, quyền đọc/ghi, rotation và tests. Bài lab đã chứng minh bằng handshake thật rằng **chuỗi Root → Intermediate → Server được chấp nhận khi root đúng và SAN đúng**, còn **root sai, hostname sai hoặc thiếu intermediate đều bị từ chối**. Không bỏ qua xác thực để “cho TLS chạy”, không gửi CA private key cho client, và không coi việc có file `truststore.p12` là bằng chứng hệ thống đã an toàn.
+**Conclusion:** Proper TLS trust checking means **verifying the certificate chain up to a managed trust anchor**, **verifying the endpoint name/IP**, and enforcing **certificate/path constraints** under JSSE/PKIX and runtime security policy. A managed PKCS12 truststore must hold only approved public CA certificates, backed by fingerprint verification, versioning, file permissions, rotation, and automated tests. This lab demonstrated via live handshakes that **a Root → Intermediate → Server chain is accepted when both the root and SAN match**, whereas **a wrong root, mismatched hostname, or missing intermediate is rejected**. Never bypass validation just to "get TLS working", never ship CA private keys to clients, and never assume the mere presence of a `truststore.p12` file proves security.

@@ -1,28 +1,28 @@
-# Nhận biết EOF, đóng kết nối và xử lý peer ngắt giữa chừng
+# Detecting EOF, Closing Connections, and Handling Mid-Stream Peer Disconnects
 
-Với Unix-domain stream socket trong Java, ứng dụng cần đọc cho đến khi nhận được EOF, đóng channel đúng lúc và phân biệt một kết nối kết thúc bình thường với một thông điệp bị cắt giữa chừng. API `SocketChannel` và `ServerSocketChannel` dùng `StandardProtocolFamily.UNIX` cung cấp cách giao tiếp hai chiều giữa các tiến trình trên cùng máy, không cần địa chỉ IP hay TCP port.
+With Unix-domain stream sockets in Java, applications must read until EOF, close channels promptly, and distinguish a normally terminated connection from a message cut off mid-transmission. The `SocketChannel` and `ServerSocketChannel` APIs using `StandardProtocolFamily.UNIX` provide bidirectional communication between processes on the same host without requiring an IP address or TCP port.
 
-Điểm quan trọng là Unix-domain stream socket truyền một luồng byte liên tục. Một lần `read()` không tương ứng với một thông điệp hoàn chỉnh; dữ liệu có thể đến thành nhiều phần. Nếu peer đóng kết nối khi ứng dụng mới nhận được một phần header hoặc payload, `read()` cuối cùng trả về `-1`, nhưng ứng dụng phải nhận ra frame hiện tại đã bị cắt và xử lý như lỗi giao thức.
+The critical detail is that a Unix-domain stream socket transmits a continuous byte stream. A single `read()` does not correspond to a complete message; data can arrive in multiple parts. If a peer closes the connection when the application has received only part of a header or payload, `read()` eventually returns `-1`, yet the application must recognize that the current frame was truncated and treat it as a protocol error.
 
-Bài học thuộc chương **Unix-domain socket** của module **JAVA_VERSION_JAVA16**. Unix-domain socket channels được đưa vào Java chính thức từ Java 16 và vẫn dùng được trong Java hiện đại. Nội dung tập trung vào stream channel, EOF, half-close, vòng lặp đọc/ghi và cleanup kết nối; không dùng API thử nghiệm hoặc kỹ thuật đã lỗi thời.
+This lesson belongs to the **Unix-domain sockets** chapter of module **JAVA_VERSION_JAVA16**. Unix-domain socket channels were officially introduced in Java 16 and remain usable in modern Java. The content focuses on stream channels, EOF, half-close, read/write loops, and connection cleanup; no experimental APIs or deprecated techniques are used.
 
-## 1. EOF có nghĩa gì trong stream socket?
+## 1. What Does EOF Mean in a Stream Socket?
 
-Khi đọc từ một `SocketChannel`:
+When reading from a `SocketChannel`:
 
-| Giá trị trả về | Ý nghĩa |
+| Return value | Meaning |
 | --- | --- |
-| Số dương | Đã đọc được số byte tương ứng vào `ByteBuffer` |
-| `0` | Hiện chưa đọc được byte nào; thường gặp với channel non-blocking, hoặc buffer không còn chỗ |
-| `-1` | Đã tới end-of-stream ở chiều nhận; peer đã kết thúc chiều gửi hoặc đóng socket sau khi dữ liệu còn lại được đọc hết |
+| Positive number | Read that many bytes into `ByteBuffer` |
+| `0` | No bytes read right now; common with non-blocking channels, or buffer has no remaining space |
+| `-1` | End-of-stream reached on the receive side; peer ended its send side or closed the socket after remaining data was read |
 
-EOF không phải một byte đặc biệt trong dữ liệu. Đây là tín hiệu từ channel cho biết không còn byte nào nữa ở chiều nhận. Nếu peer đã gửi dữ liệu rồi đóng output, bên nhận vẫn có thể đọc hết các byte đã gửi trước đó; chỉ sau khi dữ liệu đó được tiêu thụ, `read()` mới trả về `-1`.
+EOF is not a special byte inside the data. It is a signal from the channel indicating no further bytes exist on the receive side. If the peer sent data and then closed output, the receiver can still read all previously sent bytes; only after those bytes are consumed does `read()` return `-1`.
 
-EOF cũng không nhất thiết có nghĩa peer đã đóng hoàn toàn cả hai chiều. Peer có thể gọi `shutdownOutput()` để báo rằng nó không gửi thêm dữ liệu nhưng vẫn tiếp tục đọc phản hồi. Vì vậy, hãy hiểu `-1` là kết thúc luồng dữ liệu đi vào channel hiện tại, không phải một phép kiểm tra tổng quát xem tiến trình peer còn sống hay không.
+Nor does EOF necessarily mean the peer closed both directions completely. A peer may call `shutdownOutput()` to signal it will send no more data while continuing to read responses. Therefore, interpret `-1` as the end of the incoming data stream on the current channel, not as a general health check of whether the peer process is still alive.
 
-## 2. Nhận biết EOF trong vòng lặp đọc
+## 2. Detecting EOF in a Read Loop
 
-Với channel ở blocking mode, một vòng lặp đọc cơ bản có thể viết như sau:
+With a channel in blocking mode, a basic read loop can be written as follows:
 
 ```java
 ByteBuffer buffer = ByteBuffer.allocate(4096);
@@ -33,7 +33,7 @@ try (SocketChannel peer = server.accept()) {
         int count = peer.read(buffer);
 
         if (count == -1) {
-            System.out.println("Peer đã gửi EOF");
+            System.out.println("Peer sent EOF");
             break;
         }
 
@@ -44,25 +44,25 @@ try (SocketChannel peer = server.accept()) {
         buffer.flip();
         while (buffer.hasRemaining()) {
             byte value = buffer.get();
-            // Chuyển byte vào bộ phân tích giao thức.
+            // Pass byte into the protocol parser.
         }
     }
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `server.accept()` trả về channel đại diện cho một kết nối đã được chấp nhận.
-- `peer.read(buffer)` đọc byte từ peer vào buffer.
-- `count == -1` là dấu hiệu kết thúc luồng nhận.
-- `count > 0` cho biết có dữ liệu cần xử lý.
-- `try-with-resources` đóng channel khi rời khỏi khối, kể cả khi xảy ra exception.
+- `server.accept()` returns a channel representing an accepted connection.
+- `peer.read(buffer)` reads bytes from the peer into the buffer.
+- `count == -1` indicates the end of the incoming stream.
+- `count > 0` indicates there is data to process.
+- `try-with-resources` closes the channel when leaving the block, even if an exception occurs.
 
-Ví dụ dùng blocking mode. Với channel non-blocking, `read()` có thể trả về `0` khi chưa có dữ liệu; ứng dụng không được coi `0` là EOF và không nên lặp bận liên tục. Hãy đăng ký `OP_READ` với `Selector` rồi tiếp tục khi channel sẵn sàng.
+The example uses blocking mode. With a non-blocking channel, `read()` can return `0` when no data is available; the application must not treat `0` as EOF and should not busy-loop continuously. Register `OP_READ` with a `Selector` and resume when the channel is ready.
 
-## 3. EOF sạch và thông điệp bị cắt giữa chừng
+## 3. Clean EOF vs. Mid-Transmission Truncated Messages
 
-Một giao thức ứng dụng cần xác định ranh giới thông điệp. Unix-domain stream socket không bảo toàn ranh giới giữa các lần gửi. Ví dụ, ứng dụng gửi một frame gồm:
+An application protocol must define message boundaries. Unix-domain stream sockets do not preserve boundaries between sends. For instance, an application sends a frame consisting of:
 
 ```text
 +----------------------+---------------------------+
@@ -70,19 +70,19 @@ Một giao thức ứng dụng cần xác định ranh giới thông điệp. Un
 +----------------------+---------------------------+
 ```
 
-Giả sử header cho biết payload dài 100 byte. Nếu peer chỉ gửi 40 byte rồi đóng kết nối, bên nhận sẽ đọc được header, đọc 40 byte payload, sau đó nhận EOF. Đây không phải một frame hoàn chỉnh.
+Suppose the header declares a 100-byte payload. If the peer sends only 40 bytes and closes the connection, the receiver reads the header, reads 40 payload bytes, and then hits EOF. This is not a complete frame.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **EOF giữa hai frame:** peer đã gửi xong các frame trước đó và đóng chiều gửi. Đây có thể là kết thúc giao thức bình thường.
-- **EOF giữa header:** header chưa đủ 4 byte nên không thể biết độ dài frame. Đây là frame bị cắt.
-- **EOF giữa payload:** header đã khai báo độ dài nhưng payload nhận được chưa đủ. Đây là frame bị cắt.
+- **EOF between two frames:** the peer finished sending prior frames and closed its send side. This can be a normal protocol termination.
+- **EOF mid-header:** fewer than 4 header bytes arrived, so frame length cannot be known. This is a truncated frame.
+- **EOF mid-payload:** the header declared a length, yet fewer payload bytes arrived. This is a truncated frame.
 
-Nếu coi mọi EOF là kết thúc bình thường, ứng dụng có thể âm thầm chấp nhận dữ liệu thiếu. Với giao thức có độ dài frame, chỉ chấp nhận EOF sạch khi chưa đọc byte nào của frame kế tiếp.
+If every EOF is treated as a normal termination, the application might silently accept incomplete data. For a length-framed protocol, accept a clean EOF only when zero bytes of the next frame have been read.
 
-## 4. Đọc đủ một frame bằng ByteBuffer
+## 4. Reading a Complete Frame with ByteBuffer
 
-Hàm sau đọc đủ số byte mà buffer yêu cầu. Hàm chỉ dùng cho channel ở blocking mode:
+The function below reads the full number of bytes requested by the buffer. It must be used only on channels in blocking mode:
 
 ```java
 static boolean readFully(
@@ -117,9 +117,9 @@ static boolean readFully(
 }
 ```
 
-Tham số `allowCleanEof` chỉ cho phép EOF nếu chưa đọc byte nào vào buffer hiện tại. Nếu đã đọc được một phần rồi mới EOF, hàm ném `EOFException` để báo frame bị cắt.
+The `allowCleanEof` parameter permits EOF only if zero bytes have been read into the current buffer. If a partial read occurred before EOF, the function throws `EOFException` to signal a truncated frame.
 
-Có thể dùng hàm này để đọc giao thức length-prefixed:
+This function can be used to read a length-prefixed protocol:
 
 ```java
 private static final int MAX_FRAME_SIZE = 1_048_576;
@@ -130,9 +130,9 @@ static void receiveFrames(SocketChannel peer) throws IOException {
     while (true) {
         ByteBuffer header = ByteBuffer.allocate(Integer.BYTES);
 
-        // EOF trước byte đầu tiên của header: kết thúc sạch giữa hai frame.
+        // EOF before the first byte of the header: clean termination between frames.
         if (!readFully(peer, header, true)) {
-            System.out.println("Peer kết thúc luồng gửi");
+            System.out.println("Peer ended the send stream");
             return;
         }
 
@@ -145,7 +145,7 @@ static void receiveFrames(SocketChannel peer) throws IOException {
 
         ByteBuffer payload = ByteBuffer.allocate(length);
 
-        // EOF khi payload chưa đủ luôn là frame bị cắt.
+        // EOF when payload is incomplete is always a truncated frame.
         readFully(peer, payload, false);
         payload.flip();
         handleFrame(payload);
@@ -158,11 +158,11 @@ static void handleFrame(ByteBuffer payload) {
 }
 ```
 
-Giới hạn `MAX_FRAME_SIZE` ngăn peer khai báo một payload quá lớn khiến ứng dụng cấp phát bộ nhớ không kiểm soát. Trong ứng dụng thực tế, hãy chọn giới hạn phù hợp với giao thức và tài nguyên của tiến trình.
+The `MAX_FRAME_SIZE` limit prevents a peer from declaring an oversized payload that causes the application to allocate memory uncontrollably. In a real application, pick a limit matching the protocol and process resources.
 
-## 5. Đọc một lần không có nghĩa là nhận đủ dữ liệu
+## 5. One Read Does Not Mean All Data Was Received
 
-Không nên viết:
+Avoid writing:
 
 ```java
 ByteBuffer buffer = ByteBuffer.allocate(1024);
@@ -171,23 +171,23 @@ buffer.flip();
 processMessage(buffer);
 ```
 
-để giả định rằng một lần đọc luôn chứa đúng một thông điệp. Một lần đọc có thể chỉ nhận một phần header, một phần payload, hoặc nhiều byte hơn dự kiến của một thông điệp. Cách xử lý đúng là giữ trạng thái parser giữa các lần đọc và chỉ xử lý frame khi đã nhận đủ byte theo framing protocol.
+assuming a single read always holds exactly one message. One read may receive part of a header, part of a payload, or more bytes than one message. The right handling is to retain parser state across reads and process a frame only once all bytes required by the framing protocol have arrived.
 
-Các chiến lược framing phổ biến:
+Common framing strategies:
 
-| Chiến lược | Cách xác định ranh giới |
+| Strategy | How boundaries are determined |
 | --- | --- |
-| Length-prefixed | Header chứa số byte của payload |
-| Delimiter-based | Một chuỗi byte phân cách kết thúc thông điệp, ví dụ newline |
-| Fixed-size | Mỗi thông điệp có kích thước cố định |
+| Length-prefixed | Header contains the payload byte count |
+| Delimiter-based | A delimiter byte sequence terminates the message, e.g., newline |
+| Fixed-size | Every message has a fixed size |
 
-Với delimiter-based, delimiter cũng có thể bị chia giữa nhiều lần đọc. Parser cần giữ lại phần byte cuối chưa đủ để xác định delimiter. Không dùng giả định rằng một lần `write()` từ peer sẽ tương ứng với một lần `read()` ở phía nhận.
+With delimiter-based framing, the delimiter itself can also be split across multiple reads. The parser must retain trailing bytes that are not yet sufficient to identify the delimiter. Never assume one `write()` from the peer corresponds to one `read()` on the receiving side.
 
-## 6. Đóng kết nối bằng close()
+## 6. Closing Connections with close()
 
-`close()` đóng channel cục bộ và giải phóng tài nguyên hệ điều hành gắn với channel. Với kết nối đã chấp nhận, đóng `SocketChannel` khi không còn xử lý dữ liệu của peer. Với server, đóng `ServerSocketChannel` khi không nhận thêm kết nối.
+`close()` closes the local channel and releases OS resources associated with it. For an accepted connection, close `SocketChannel` when finished processing the peer's data. For a server, close `ServerSocketChannel` when no longer accepting connections.
 
-Ưu tiên `try-with-resources`:
+Prefer `try-with-resources`:
 
 ```java
 try (ServerSocketChannel server =
@@ -202,21 +202,21 @@ try (ServerSocketChannel server =
 }
 ```
 
-Khi khối kết thúc, channel được đóng kể cả khi `receiveFrames()` ném exception. Trong server phục vụ nhiều client, mỗi channel được accept cần vòng đời và cleanup riêng; không để một kết nối lỗi làm rò rỉ channel hoặc file descriptor.
+When exiting the block, channels are closed even if `receiveFrames()` throws an exception. In a multi-client server, each accepted channel needs its own lifecycle and cleanup; never let one failing connection leak channels or file descriptors.
 
-Nếu một thread khác đóng channel trong lúc thread hiện tại đang block ở thao tác I/O, thao tác đó có thể kết thúc bằng exception liên quan đến việc channel bị đóng bất đồng bộ. Hãy thiết kế luồng shutdown rõ ràng và tránh đóng channel tùy tiện từ nhiều nơi.
+If another thread closes a channel while the current thread is blocked in an I/O call, that operation may fail with an exception related to asynchronous channel closure. Design clear shutdown flows and avoid closing channels arbitrarily from multiple places.
 
-## 7. Phân biệt close() với shutdownInput() và shutdownOutput()
+## 7. Distinguishing close() from shutdownInput() and shutdownOutput()
 
-`SocketChannel` hỗ trợ đóng một chiều của kết nối:
+`SocketChannel` supports closing a single direction of the connection:
 
-| Thao tác | Ảnh hưởng |
+| Operation | Effect |
 | --- | --- |
-| `close()` | Đóng channel cục bộ, kết thúc cả hai chiều I/O và giải phóng tài nguyên |
-| `shutdownOutput()` | Ngừng gửi dữ liệu từ phía cục bộ; peer sẽ đọc hết byte đã gửi rồi nhận EOF |
-| `shutdownInput()` | Ngừng nhận dữ liệu ở phía cục bộ; các lần đọc tiếp theo trả EOF |
+| `close()` | Closes the local channel, terminates both I/O directions, and releases resources |
+| `shutdownOutput()` | Stops sending data from the local side; the peer reads remaining sent bytes and then receives EOF |
+| `shutdownInput()` | Stops receiving data on the local side; subsequent reads return EOF |
 
-`shutdownOutput()` hữu ích khi giao thức cần báo “tôi đã gửi xong request” nhưng vẫn chờ response. Ví dụ client gửi xong request rồi half-close chiều gửi:
+`shutdownOutput()` is useful when the protocol needs to signal "I have finished sending the request" while still waiting for the response. For example, a client sends its request and half-closes the send direction:
 
 ```java
 try (SocketChannel client =
@@ -243,13 +243,13 @@ try (SocketChannel client =
 }
 ```
 
-Sau `shutdownOutput()`, client vẫn có thể đọc response vì chiều nhận chưa bị đóng. Không gọi `close()` ngay sau khi gửi nếu giao thức còn yêu cầu nhận phản hồi.
+After `shutdownOutput()`, the client can still read the response because the receive side was not closed. Do not call `close()` immediately after sending if the protocol still requires receiving a response.
 
-`shutdownInput()` ít được dùng trong luồng xử lý thông thường. Khi gọi, ứng dụng chủ động từ bỏ dữ liệu chiều nhận; nó không phải cách kiểm tra peer đã đóng kết nối hay chưa.
+`shutdownInput()` is rarely used in normal flows. Calling it explicitly discards incoming data on the receive side; it is not a way to test whether the peer has closed the connection.
 
-## 8. Ghi đủ dữ liệu và xử lý peer đóng giữa lúc gửi
+## 8. Writing All Data and Handling Mid-Write Peer Disconnects
 
-`SocketChannel.write()` cũng có thể ghi ít byte hơn số byte còn lại trong buffer. Với blocking channel, lặp cho tới khi buffer được tiêu thụ:
+`SocketChannel.write()` can also write fewer bytes than remain in the buffer. With a blocking channel, loop until the buffer is consumed:
 
 ```java
 static void writeFully(
@@ -267,29 +267,29 @@ static void writeFully(
 }
 ```
 
-Nếu peer đóng đầu nhận hoặc kết nối gặp lỗi khi đang gửi, thao tác ghi có thể ném `IOException`. Không giả định lần ghi tiếp theo sẽ thành công và không lặp vô hạn để thử lại cùng một buffer. Hãy xử lý lỗi ở phạm vi kết nối, đóng channel và ghi log đủ thông tin để chẩn đoán.
+If the peer closes its receive side or the connection fails during sending, writing can throw `IOException`. Do not assume the next write will succeed and do not loop endlessly retrying the same buffer. Handle errors at the connection scope, close the channel, and log sufficient details for diagnostics.
 
-Một lần ghi thành công cũng không chứng minh peer đã xử lý dữ liệu. Dữ liệu có thể mới được hệ điều hành nhận vào buffer gửi. Nếu ứng dụng cần xác nhận nghiệp vụ, giao thức phải có response hoặc acknowledgement ở tầng ứng dụng.
+A successful write call also does not prove the peer has processed the data. The data may simply have been accepted into the OS send buffer. If the application requires business-level confirmation, the protocol must include an application-layer response or acknowledgement.
 
-## 9. Nhận biết peer ngắt giữa chừng
+## 9. Recognizing Mid-Stream Peer Disconnects
 
-Peer có thể kết thúc kết nối trong nhiều thời điểm:
+A peer can terminate the connection at several points:
 
-| Thời điểm peer ngắt | Dấu hiệu phía ứng dụng |
+| Time of peer disconnect | Application-side symptom |
 | --- | --- |
-| Trước khi gửi frame mới | EOF ngay đầu header; có thể là kết thúc sạch |
-| Khi đang gửi header | EOF sau một phần header; frame không hợp lệ |
-| Khi đang gửi payload | EOF trước khi nhận đủ độ dài đã khai báo; frame bị cắt |
-| Khi server đang gửi response | Ghi có thể ném IOException; thời điểm phát hiện phụ thuộc trạng thái I/O |
-| Sau khi gọi shutdownOutput() | Peer thấy EOF ở chiều nhận request nhưng có thể vẫn đọc response |
+| Before sending a new frame | EOF right at the start of the header; can be a clean termination |
+| While sending header | EOF after a partial header; invalid frame |
+| While sending payload | EOF before receiving the declared length; truncated frame |
+| While server is sending response | Write may throw IOException; detection timing depends on I/O state |
+| After calling shutdownOutput() | Peer sees EOF on request receive side, yet may still read response |
 
-Không nên chỉ kiểm tra `isOpen()` hoặc `isConnected()` để xác định peer còn hoạt động. Hai phương thức này phản ánh trạng thái channel cục bộ; chúng không phải heartbeat và không xác nhận tiến trình bên kia đang đọc hoặc còn sống.
+Do not rely solely on `isOpen()` or `isConnected()` to determine whether the peer is still active. Those two methods reflect local channel state; they are not heartbeats and do not verify the remote process is reading or alive.
 
-Với giao thức cần phát hiện peer không phản hồi trong một khoảng thời gian, hãy bổ sung timeout ở tầng ứng dụng. Có thể dùng non-blocking channel với `Selector` và deadline; khi đó `read()` trả `0` nghĩa là chưa có dữ liệu tại thời điểm kiểm tra, không phải EOF. Không dùng vòng lặp bận để chờ dữ liệu.
+For protocols that must detect an unresponsive peer within a given period, add application-layer timeouts. You can use non-blocking channels with `Selector` and deadlines; in that case `read()` returning `0` means no data is available at check time, not EOF. Never use busy loops to wait for data.
 
-## 10. Xử lý exception theo phạm vi một kết nối
+## 10. Scoping Exceptions to a Single Connection
 
-Server nên cô lập lỗi của một peer để không làm dừng toàn bộ dịch vụ:
+A server should isolate peer errors so one failing client does not bring down the entire service:
 
 ```java
 try (SocketChannel peer = server.accept()) {
@@ -297,21 +297,21 @@ try (SocketChannel peer = server.accept()) {
         receiveFrames(peer);
     } catch (EOFException e) {
         System.err.println(
-                "Peer đóng kết nối giữa một frame: " + e.getMessage());
+                "Peer closed connection mid-frame: " + e.getMessage());
     } catch (IOException e) {
         System.err.println(
-                "I/O error với peer: " + e.getMessage());
+                "I/O error with peer: " + e.getMessage());
     }
 }
 ```
 
-Trong server thực tế, đặt khối xử lý này trong vòng lặp accept hoặc task riêng cho từng client. Khi một peer gửi frame không hợp lệ hoặc ngắt giữa chừng, đóng channel đó, ghi nhận lỗi và tiếp tục phục vụ kết nối khác theo chính sách của ứng dụng.
+In a real server, place this handling block inside the accept loop or a per-client task. When a peer sends an invalid frame or disconnects mid-stream, close that channel, record the error, and continue serving other connections per application policy.
 
-Không bắt mọi exception rồi bỏ qua. Nếu bỏ qua EOF giữa payload, ứng dụng có thể xử lý dữ liệu chưa đầy đủ như một request hợp lệ. Nếu lỗi là lỗi giao thức, có thể ghi nhận peer hoặc request bị lỗi và kết thúc riêng kết nối đó.
+Do not catch all exceptions and ignore them. Ignoring mid-payload EOF can cause the application to treat incomplete data as a valid request. If the error is a protocol violation, record the peer or failed request and terminate only that connection.
 
-## 11. Cleanup Unix socket file sau khi server đóng
+## 11. Cleaning Up the Unix Socket File After the Server Closes
 
-Khi server bind vào một đường dẫn Unix-domain socket trên hệ thống file, đường dẫn socket có thể còn tồn tại sau khi channel đóng. Trên Linux/macOS, ứng dụng server thường xóa socket path do chính nó tạo sau khi đã đóng server channel:
+When a server binds to a Unix-domain socket path on the filesystem, the socket path may persist after the channel closes. On Linux/macOS, server applications typically delete the socket path they created after closing the server channel:
 
 ```java
 Path socketPath = Path.of("/tmp/orders.sock");
@@ -333,42 +333,42 @@ try (ServerSocketChannel server =
 }
 ```
 
-Chỉ xóa path nếu tiến trình đã bind thành công và sở hữu socket path đó. Không xóa mù một file có sẵn trước khi bind; file có thể thuộc về một server khác hoặc là một file thường quan trọng. Trong triển khai có nhiều instance, cần cơ chế chọn path duy nhất và quản lý vòng đời socket rõ ràng.
+Only delete the path if the process bound successfully and owns that socket path. Do not blindly delete an existing file before binding; the file could belong to another server or be an important regular file. In multi-instance deployments, a unique path selection mechanism and clear socket lifecycle management are required.
 
-Đường dẫn `/tmp/orders.sock` là ví dụ cho Linux/macOS. Chọn vị trí phù hợp với hệ điều hành, quyền truy cập và chính sách triển khai. Bảo vệ quyền trên thư mục socket vì Unix-domain socket dựa trên quyền filesystem để kiểm soát tiến trình có thể kết nối.
+The path `/tmp/orders.sock` is an example for Linux/macOS. Choose a location matching the OS, access permissions, and deployment policy. Protect permissions on the socket directory because Unix-domain sockets rely on filesystem permissions to control which processes may connect.
 
-## 12. Blocking và non-blocking: không nhầm 0 với EOF
+## 12. Blocking vs. Non-Blocking: Never Confuse 0 with EOF
 
-Ở blocking mode, thao tác đọc thường chờ dữ liệu hoặc kết thúc luồng. Ở non-blocking mode, thao tác có thể trả `0` nếu hiện chưa có byte nào. Mẫu xử lý khác nhau:
+In blocking mode, reads normally wait for data or end of stream. In non-blocking mode, reads can return `0` if no bytes are currently available. Handling patterns differ:
 
 | Blocking channel | Non-blocking channel |
 | --- | --- |
-| Có thể dùng vòng lặp `read()` cho tới EOF hoặc đủ frame | Dùng `Selector` để chờ `OP_READ` |
-| `read()` chờ dữ liệu khi buffer còn chỗ | `read()` có thể trả `0` ngay |
-| Helper `readFully` đơn giản có thể phù hợp | Cần giữ trạng thái buffer/parser qua nhiều lần readiness |
-| Không nên block event loop dùng chung | Không spin khi nhận `0`; quay lại selector |
+| Can loop `read()` until EOF or complete frame | Use `Selector` to wait for `OP_READ` |
+| `read()` waits for data while buffer has space | `read()` can return `0` immediately |
+| Simple `readFully` helper may fit | Must preserve buffer/parser state across readiness events |
+| Should not block a shared event loop | Never spin on `0`; return to selector |
 
-Với non-blocking channel, parser phải lưu lại vị trí header/payload đang đọc dở. Khi selector báo channel sẵn sàng, tiếp tục đọc vào buffer hiện tại; chỉ xử lý frame khi đủ byte. Nếu `read()` trả `-1`, xử lý EOF giống quy tắc giao thức ở trên: EOF giữa frame là dữ liệu bị cắt.
+With non-blocking channels, the parser must keep track of the partially read header/payload position. When the selector reports the channel is ready, continue reading into the current buffer; process the frame only when enough bytes have arrived. If `read()` returns `-1`, handle EOF with the same protocol rule as above: mid-frame EOF is truncated data.
 
-## 13. Checklist xử lý kết nối
+## 13. Connection Handling Checklist
 
-- [ ] Dùng `StandardProtocolFamily.UNIX` và `UnixDomainSocketAddress` cho Unix-domain stream channel.
-- [ ] Xác định framing protocol thay vì giả định mỗi lần read là một message.
-- [ ] Phân biệt EOF ở đầu frame với EOF giữa header/payload.
-- [ ] Dùng vòng lặp đọc đủ byte cho blocking channel.
-- [ ] Xử lý partial write bằng vòng lặp ghi đủ byte.
-- [ ] Phân biệt `close()` với `shutdownOutput()` và `shutdownInput()`.
-- [ ] Cô lập lỗi I/O hoặc frame bị cắt trong phạm vi kết nối peer.
-- [ ] Dùng `try-with-resources` để đóng channel.
-- [ ] Chỉ xóa socket path mà tiến trình đã bind thành công và sở hữu.
-- [ ] Với non-blocking channel, xử lý `0` bằng `Selector` thay vì vòng lặp bận.
-- [ ] Thêm timeout/acknowledgement ở tầng ứng dụng nếu cần phát hiện peer không phản hồi.
+- [ ] Use `StandardProtocolFamily.UNIX` and `UnixDomainSocketAddress` for Unix-domain stream channels.
+- [ ] Define a framing protocol rather than assuming each read is one message.
+- [ ] Distinguish EOF at frame boundaries from EOF mid-header/mid-payload.
+- [ ] Use a read-until-complete loop for blocking channels.
+- [ ] Handle partial writes using a loop that writes all remaining bytes.
+- [ ] Distinguish `close()` from `shutdownOutput()` and `shutdownInput()`.
+- [ ] Isolate I/O errors or truncated frames to the scope of that peer connection.
+- [ ] Use `try-with-resources` to close channels.
+- [ ] Only delete socket paths that the process bound successfully and owns.
+- [ ] For non-blocking channels, handle `0` via `Selector` instead of busy-looping.
+- [ ] Add application-layer timeouts/acknowledgements if unresponsive peers must be detected.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Trong Unix-domain stream socket, `read()` trả `-1` khi chiều nhận đã tới EOF; `0` không phải EOF và một lần đọc không bảo đảm nhận đủ một thông điệp.** Hãy xác định framing, chấp nhận EOF sạch chỉ giữa hai frame, coi EOF giữa header hoặc payload là frame bị cắt, và xử lý IOException khi peer ngắt lúc ghi. Dùng `shutdownOutput()` khi cần báo hết dữ liệu gửi mà vẫn chờ response; dùng `close()` để kết thúc channel và giải phóng tài nguyên. Với socket path trên filesystem, chỉ cleanup path do tiến trình sở hữu.
+**In Unix-domain stream sockets, `read()` returns `-1` when the receive side reaches EOF; `0` is not EOF, and one read does not guarantee receiving a complete message.** Define framing, accept clean EOF only between frames, treat EOF mid-header or mid-payload as a truncated frame, and handle `IOException` when a peer disconnects during writes. Use `shutdownOutput()` when signaling end of sent data while still awaiting a response; use `close()` to terminate the channel and release resources. For filesystem socket paths, clean up only paths owned by the process.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — SocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html)
 - [Oracle Java SE 26 — ServerSocketChannel](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/ServerSocketChannel.html)

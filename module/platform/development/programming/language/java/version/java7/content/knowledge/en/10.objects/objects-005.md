@@ -1,40 +1,40 @@
-# `Objects` trong Java: Tạo mã băm nhiều trường và phân biệt `hash` với `hashCode`
+# `Objects` in Java: Multi-Field Hashing and Distinguishing `hash` from `hashCode`
 
-## 1. Mục tiêu
+## 1. Objectives
 
-`java.util.Objects` là lớp tiện ích có từ **Java 7**, vẫn được dùng trong Java 17+ và các phiên bản Java hiện hành. Hai phương thức dễ bị nhầm là:
+`java.util.Objects` is a utility class introduced in **Java 7**, still used in Java 17+ and current Java releases. Two methods are easily confused:
 
-- **`Objects.hashCode(Object o)`**: tính mã băm của **một đối tượng**, có xử lý `null`; trả `0` nếu đối số là `null`, nếu không trả `o.hashCode()`.
-- **`Objects.hash(Object... values)`**: tính mã băm của **một dãy giá trị**; tiện khi triển khai `hashCode()` cho đối tượng có nhiều trường. Java tính như thể gom các đối số vào một mảng `Object[]` rồi gọi `Arrays.hashCode(Object[])`.
+- **`Objects.hashCode(Object o)`**: computes the hash code of **a single object**, handling `null`; returns `0` if the argument is `null`, otherwise returns `o.hashCode()`.
+- **`Objects.hash(Object... values)`**: computes a hash code for **a sequence of values**; convenient when implementing `hashCode()` for an object with multiple fields. Java computes it as if gathering the arguments into an `Object[]` array and calling `Arrays.hashCode(Object[])`.
 
-Còn **`Object.hashCode()`** là phương thức instance có trên mỗi object Java. Nó khác cả hai utility static nói trên: chính lớp đối tượng có thể **override `hashCode()`** để mã băm phản ánh ý nghĩa của `equals()`.
+Meanwhile, **`Object.hashCode()`** is an instance method present on every Java object. It differs from both static utilities above: the object's own class can **override `hashCode()`** so the hash code reflects the meaning of `equals()`.
 
-**Quy tắc sử dụng nhanh:**
+**Quick usage rules:**
 
 ```java
-Objects.hashCode(value);           // một giá trị, null-safe
-Objects.hash(first, second, third); // kết hợp nhiều giá trị
-someObject.hashCode();             // gọi phương thức instance; NPE nếu reference null
+Objects.hashCode(value);           // one value, null-safe
+Objects.hash(first, second, third); // combine multiple values
+someObject.hashCode();             // instance method call; NPE if reference is null
 ```
 
-Đoạn trên là minh họa lời gọi, giả định các biến đã được khai báo. Bài học không chỉ trình bày cú pháp mà còn làm rõ **mã băm nhiều trường, hợp đồng `equals`/`hashCode`, hiệu năng và trường hợp mảng**. Đây là các kiến thức còn áp dụng trong Java hiện đại; không cần phương thức hay thư viện đã lỗi thời.
+The snippet above illustrates calls assuming the variables are already declared. This lesson not only presents syntax but also clarifies **multi-field hashing, the `equals`/`hashCode` contract, performance, and array cases**. This knowledge remains applicable in modern Java; no obsolete methods or libraries are needed.
 
-## 2. Phân biệt ba tên rất giống nhau
+## 2. Distinguishing three very similar names
 
-| Cách gọi | Khai báo ở đâu? | Đầu vào | Khi đối tượng `null`? | Đích sử dụng |
+| Call | Where declared? | Input | When object is `null`? | Intended use |
 | --- | --- | --- | --- | --- |
-| `obj.hashCode()` | `java.lang.Object`, thường được override | `this`, không có tham số | Gọi trên tham chiếu `null` ném `NullPointerException` | Hợp đồng mã băm của đối tượng |
-| `Objects.hashCode(obj)` | `java.util.Objects` | Một tham chiếu `Object` | Trả `0` | Lấy mã băm của một giá trị theo cách null-safe |
-| `Objects.hash(a, b, c)` | `java.util.Objects` | `Object...`: một **dãy phần tử** | Mỗi phần tử `null` đóng góp `0`; cần phân biệt với cả mảng varargs `null` | Tổ hợp mã băm của nhiều trường |
+| `obj.hashCode()` | `java.lang.Object`, often overridden | `this`, no parameters | Calling on a `null` reference throws `NullPointerException` | The object's hash code contract |
+| `Objects.hashCode(obj)` | `java.util.Objects` | One `Object` reference | Returns `0` | Null-safe retrieval of a single value's hash code |
+| `Objects.hash(a, b, c)` | `java.util.Objects` | `Object...`: a **sequence of elements** | Each `null` element contributes `0`; must be distinguished from a `null` varargs array itself | Combining hash codes of multiple fields |
 
-Một số điểm dễ bỏ qua:
+A few easily overlooked points:
 
-1. `Objects.hashCode(x)` không tạo một thuật toán băm mới cho `x`: với `x != null`, nó **gọi đúng `x.hashCode()`**.
-2. `Objects.hash(x)` **không nói chung bằng** `Objects.hashCode(x)` dù chỉ truyền đúng một giá trị. Điều này được ghi rõ trong JDK API.
-3. `Objects.hash(...)` là phương thức static của tiện ích `Objects`; **không có phương thức `Object.hash(...)` tương đương**.
-4. `hashCode()` trả về kiểu `int`. Giá trị băm **có thể âm, bằng 0 hoặc trùng nhau** cho những đối tượng khác nhau; nó không phải ID, khóa mã hóa hay bằng chứng duy nhất về sự bằng nhau.
+1. `Objects.hashCode(x)` does not invent a new hashing algorithm for `x`: when `x != null`, it **calls `x.hashCode()` directly**.
+2. `Objects.hash(x)` **is not generally equal to** `Objects.hashCode(x)` even when passing just one value. This is explicitly documented in the JDK API.
+3. `Objects.hash(...)` is a static method on the `Objects` utility; **there is no equivalent `Object.hash(...)` method**.
+4. `hashCode()` returns an `int`. Hash values **can be negative, zero, or identical** for different objects; it is not an ID, cryptographic key, or unique proof of equality.
 
-### 2.1. Ví dụ số đơn giản
+### 2.1. Simple numeric example
 
 ```java
 System.out.println(Objects.hashCode(7)); // 7
@@ -42,18 +42,18 @@ System.out.println(Objects.hash(7));     // 38
 System.out.println(Objects.hash(1, 2));  // 994
 ```
 
-Các lệnh minh họa ở trong phương thức có import `java.util.Objects`. Vì `7` được autobox thành `Integer` khi truyền cho utility nhận `Object`, `Objects.hashCode(7)` sử dụng `Integer.hashCode()` và thu được `7`.
+These illustrative statements sit inside a method with `import java.util.Objects`. Because `7` is autoboxed to `Integer` when passed to a utility accepting `Object`, `Objects.hashCode(7)` uses `Integer.hashCode()` and produces `7`.
 
-Ngược lại, `Objects.hash(7)` xem đối số là **dãy chứa một phần tử**. Công thức kết hợp của `Arrays.hashCode(Object[])` bắt đầu từ `1`, nên:
+In contrast, `Objects.hash(7)` treats the argument as **a one-element sequence**. The combining formula of `Arrays.hashCode(Object[])` starts at `1`, so:
 
-- Một phần tử `7`: `31 × 1 + 7 = 38`.
-- Hai phần tử `1, 2`: sau phần tử đầu là `31 × 1 + 1 = 32`, sau phần tử hai là `31 × 32 + 2 = 994`.
+- One element `7`: `31 × 1 + 7 = 38`.
+- Two elements `1, 2`: after the first element `31 × 1 + 1 = 32`, after the second element `31 × 32 + 2 = 994`.
 
-Đừng dùng `Objects.hash(field)` khi mục đích chỉ là lấy **mã băm vốn có** của chính `field`. Với một trường thông thường, `Objects.hashCode(field)` thường diễn đạt ý định rõ hơn và tránh chi phí tạo mảng varargs.
+Do not use `Objects.hash(field)` when the goal is simply to obtain the **inherent hash code** of `field` itself. For a single ordinary field, `Objects.hashCode(field)` expresses intent more clearly and avoids varargs array allocation overhead.
 
-## 3. Cơ chế kết hợp mã băm nhiều giá trị
+## 3. How multi-value hash combination works
 
-Theo đặc tả API, `Objects.hash(values)` tạo kết quả tương đương `Arrays.hashCode(Object[])` của dãy đối số. Với dãy không null:
+According to the API specification, `Objects.hash(values)` produces a result equivalent to `Arrays.hashCode(Object[])` on the argument sequence. For a non-null sequence:
 
 ```java
 int result = 1;
@@ -62,55 +62,55 @@ for (Object value : values) {
 }
 ```
 
-Đây là **mã giả minh họa nội bộ**, với `values` là `Object[]` đã có trong phạm vi. Đừng nhầm đoạn này với một API phải tự viết lại để dùng `Objects.hash(...)`.
+This is **internal illustrative pseudocode**, with `values` being an `Object[]` already in scope. Do not mistake this for an API you must rewrite yourself in order to use `Objects.hash(...)`.
 
-Ý nghĩa:
+Meaning:
 
-- Khởi tạo giá trị tổng hợp từ `1`.
-- Đi theo **thứ tự** các trường.
-- Mỗi trường đóng góp mã băm riêng; `null` đóng góp `0`.
-- Nhân `31` rồi cộng khiến vị trí/trình tự phần tử ảnh hưởng kết quả.
-- Phép toán dùng `int` của Java, có thể tràn số 32-bit; đây là điều bình thường trong mã băm, không cần coi đó là lỗi nghiệp vụ.
+- Initializes the combined value at `1`.
+- Iterates in field **order**.
+- Each field contributes its own hash code; `null` contributes `0`.
+- Multiplying by `31` before adding makes element position/sequence affect the result.
+- Arithmetic uses Java `int`, which can overflow 32 bits; this is normal in hash codes and should not be treated as a business bug.
 
-Vì thứ tự có ảnh hưởng:
+Because order matters:
 
 ```java
 int forward = Objects.hash("A", "B");
 int reversed = Objects.hash("B", "A");
 ```
 
-Hai giá trị **có thể khác nhau**; đừng đánh tráo thứ tự trường khi thay đổi một triển khai `hashCode()` mà không xem lại chính sách tính bằng nhau.
+The two values **can differ**; do not swap field order when modifying a `hashCode()` implementation without reviewing the equality policy.
 
-### 3.1. Các trường `null` và dãy rỗng
+### 3.1. `null` fields and empty sequences
 
-`Objects.hashCode(null)` chắc chắn trả `0`. `Objects.hash(...)` cần hiểu **hai mức khác nhau**: phần tử của dãy và chính mảng chứa dãy.
+`Objects.hashCode(null)` definitely returns `0`. For `Objects.hash(...)`, **two distinct levels** must be understood: an element of the sequence versus the array holding the sequence itself.
 
 ```java
-Objects.hashCode(null);       // 0: một đối tượng null
-Objects.hash((Object) null);  // 31: dãy chứa một phần tử null
-Objects.hash((Object[]) null);// 0: chính mảng varargs là null
-Objects.hash();               // 1: dãy không có phần tử
+Objects.hashCode(null);       // 0: a single null object
+Objects.hash((Object) null);  // 31: sequence containing one null element
+Objects.hash((Object[]) null);// 0: the varargs array itself is null
+Objects.hash();               // 1: empty sequence
 ```
 
-Đây là các kết quả kiểm tra được trên JDK 17. Cụ thể:
+These are results verified on JDK 17. Specifically:
 
-- `Objects.hash((Object) null)` tạo dãy **một phần tử** có giá trị `null`, nên kết quả là `31 * 1 + 0 = 31`.
-- `Objects.hash((Object[]) null)` truyền **một tham chiếu mảng null** vào tham số varargs, tương đương `Arrays.hashCode((Object[]) null)`, trả `0`.
-- `Objects.hash()` nhận một dãy rỗng, nên giá trị khởi tạo `1` không thay đổi.
+- `Objects.hash((Object) null)` creates a **one-element** sequence with value `null`, so the result is `31 * 1 + 0 = 31`.
+- `Objects.hash((Object[]) null)` passes **a null array reference** into the varargs parameter, equivalent to `Arrays.hashCode((Object[]) null)`, returning `0`.
+- `Objects.hash()` receives an empty sequence, so the initial value `1` remains unchanged.
 
-**Tránh viết mơ hồ `Objects.hash(null)`** khi muốn kiểm tra một giá trị null: do cách Java xử lý varargs và overload/kiểu của literal `null`, trình biên dịch có thể coi đó là **mảng varargs null** và cảnh báo. Nếu thực sự muốn một **phần tử null**, viết rõ `Objects.hash((Object) null)`; nếu muốn băm một giá trị đơn lẻ, dùng `Objects.hashCode(null)`.
+**Avoid writing the ambiguous `Objects.hash(null)`** when intending to test a single null value: due to how Java handles varargs and overloading/typing of the `null` literal, the compiler may treat it as a **null varargs array** and emit a warning. If you truly want a **single null element**, write `Objects.hash((Object) null)` explicitly; if you want to hash a single value, use `Objects.hashCode(null)`.
 
-## 4. Băm nhiều trường cho một value object
+## 4. Multi-field hashing for a value object
 
-### 4.1. Vấn đề của `equals` và `hashCode`
+### 4.1. The problem of `equals` and `hashCode`
 
-Giả sử một khóa khách hàng có các thuộc tính:
+Suppose a customer key has these properties:
 
-- `country`: quốc gia, có thể `null`.
-- `id`: mã số nguyên.
-- `tier`: phân hạng, có thể `null`.
+- `country`: country, may be `null`.
+- `id`: integer code.
+- `tier`: tier level, may be `null`.
 
-Nếu hai đối tượng có cùng ba giá trị trên, ứng dụng coi chúng **bằng nhau về nội dung** dù được tạo từ hai lời gọi `new` khác nhau. Ta cần override cả `equals(Object)` và `hashCode()` theo **cùng tiêu chí**.
+If two objects share these three values, the application considers them **equal in content** even if created by two separate `new` calls. We need to override both `equals(Object)` and `hashCode()` using **the same criteria**.
 
 ```java
 static final class CustomerKey {
@@ -141,19 +141,19 @@ static final class CustomerKey {
 }
 ```
 
-Đây là **lớp lồng minh họa**, có định nghĩa hoàn chỉnh trong chương trình chạy ở mục 8. Cú pháp `instanceof CustomerKey that` là pattern matching được hỗ trợ trên Java 17+, không phải cú pháp của Java 7. Riêng `java.util.Objects` và `Objects.hash`/`hashCode` đã có từ Java 7.
+This is an **illustrative nested class**, completely defined in the runnable program in section 8. The `instanceof CustomerKey that` syntax is pattern matching supported on Java 17+, not Java 7 syntax. Meanwhile, `java.util.Objects` and `Objects.hash`/`hashCode` have been available since Java 7.
 
-**Giải thích:**
+**Explanation:**
 
-1. `equals` dùng `id == that.id` vì `id` là primitive `int`.
-2. `Objects.equals(a, b)` so sánh tham chiếu một cách null-safe, dựa vào `equals` của đối tượng không-null.
-3. `hashCode` kết hợp **đúng ba trường dùng trong `equals`** bằng `Objects.hash(country, id, tier)`.
-4. `int id` được autobox thành `Integer` để truyền qua `Object...`; mã băm của `Integer` bằng giá trị `int`.
-5. Các trường `null` được xử lý; không cần viết biểu thức `tier == null ? 0 : tier.hashCode()` cho từng trường.
+1. `equals` uses `id == that.id` because `id` is a primitive `int`.
+2. `Objects.equals(a, b)` compares references null-safely, delegating to `equals` on non-null objects.
+3. `hashCode` combines **the exact three fields used in `equals`** via `Objects.hash(country, id, tier)`.
+4. `int id` is autoboxed to `Integer` to be passed through `Object...`; the hash code of `Integer` equals its `int` value.
+5. `null` fields are handled; there is no need to write `tier == null ? 0 : tier.hashCode()` for each field.
 
-### 4.2. Vì sao phải đưa cùng tập trường vào cả hai?
+### 4.2. Why must the same set of fields go into both?
 
-Xét:
+Consider:
 
 ```java
 CustomerKey a = new CustomerKey("VN", 17, null);
@@ -163,23 +163,23 @@ System.out.println(a.equals(b));                 // true
 System.out.println(a.hashCode() == b.hashCode()); // true
 ```
 
-Nếu `equals` dựa trên `country`, `id`, `tier` nhưng `hashCode` lại băm một trường **không thuộc tiêu chí bằng nhau** (ví dụ ID phát sinh khác nhau cho mỗi object), hai object cùng nội dung có thể trả mã băm khác nhau và **vi phạm hợp đồng**.
+If `equals` relies on `country`, `id`, and `tier`, while `hashCode` hashes a field **outside the equality criteria** (for instance, a distinct generated ID per object), two objects with identical content could return different hash codes and **violate the contract**.
 
-Ngược lại, nếu `equals` dùng cả ba trường nhưng `hashCode` chỉ dùng `id`, điều đó **không nhất thiết vi phạm** yêu cầu equal ⇒ same hash, nhưng làm nhiều đối tượng khác nhau trùng băm hơn, có thể ảnh hưởng hiệu năng. Cách thường dễ bảo trì nhất là tính mã băm từ đúng những trường quyết định `equals`.
+Conversely, if `equals` uses all three fields while `hashCode` only uses `id`, that **does not necessarily violate** the equal ⇒ same hash requirement, yet it causes more distinct objects to collide, potentially hurting performance. The most maintainable approach is usually to compute the hash code from the exact fields that determine `equals`.
 
-**Không có quy tắc “hash khác nhau thì equals chắc chắn false”?** Thực tế, nếu hai object tuân thủ hợp đồng mà mã băm khác nhau, chúng **không thể equal**. Nhưng chiều ngược lại **không đúng**: **hash bằng nhau không chứng minh equals true**.
+**Is there a rule "different hashes mean equals must be false"?** In fact, if two contract-compliant objects have different hash codes, they **cannot be equal**. However, the converse **does not hold**: **equal hashes do not prove equals is true**.
 
-## 5. Hợp đồng `equals`/`hashCode` và collection dựa trên băm
+## 5. The `equals`/`hashCode` contract and hash-based collections
 
-### 5.1. Ba điều kiện quan trọng của `hashCode`
+### 5.1. Three key conditions of `hashCode`
 
-Hợp đồng của `Object.hashCode()` yêu cầu:
+The `Object.hashCode()` contract requires:
 
-1. **Ổn định trong một lần thực thi**, miễn thông tin được dùng để so sánh `equals` trên đối tượng không thay đổi.
-2. **Hai đối tượng bằng nhau theo `equals` phải có cùng `hashCode`**.
-3. Hai đối tượng **không bằng nhau vẫn được phép có cùng mã băm**; không cần duy nhất.
+1. **Consistency within a single execution**, as long as information used in `equals` comparisons on the object does not change.
+2. **Two objects equal under `equals` must have the same `hashCode`**.
+3. Two objects **not equal are still allowed to share the same hash code**; uniqueness is not required.
 
-Các container như `HashMap` và `HashSet` thường dùng mã băm để tổ chức tra cứu, sau đó dùng `equals` để nhận diện khóa/phần tử tương ứng. Nếu chỉ override `equals` mà không override `hashCode` nhất quán, một tập hợp có thể lưu **hai đối tượng mà business logic coi là trùng nhau** hoặc không tìm được khóa như mong muốn.
+Containers like `HashMap` and `HashSet` use hash codes to organize lookups, then use `equals` to identify the matching key/element. If you override `equals` without overriding `hashCode` consistently, a set may store **two objects that business logic considers duplicates** or fail to find a key as expected.
 
 ```java
 Set<CustomerKey> keys = new HashSet<>();
@@ -189,37 +189,37 @@ keys.add(new CustomerKey("VN", 17, null));
 System.out.println(keys.size()); // 1
 ```
 
-Đoạn trên là minh họa với `java.util.Set`, `java.util.HashSet` và lớp `CustomerKey` định nghĩa bên trên.
+The snippet above illustrates usage with `java.util.Set`, `java.util.HashSet`, and the `CustomerKey` class defined above.
 
-### 5.2. Va chạm băm (collision) là bình thường
+### 5.2. Hash collisions are normal
 
-`hashCode()` trả về đúng **32-bit `int`** trong khi số lượng đối tượng và trạng thái có thể lớn hơn nhiều. Việc hai giá trị khác nhau cùng hash là điều không tránh khỏi.
+`hashCode()` returns an exact **32-bit `int`**, whereas the number of objects and states can be far larger. Having two distinct values share the same hash is unavoidable.
 
-Ví dụ đáng nhớ:
+A memorable example:
 
 ```java
 System.out.println("Aa".equals("BB")); // false
 System.out.println("Aa".hashCode() == "BB".hashCode()); // true
 ```
 
-Hai chuỗi không bằng nhau nhưng có cùng `String.hashCode()`. Điều này **không vi phạm** hợp đồng Java. Vì vậy:
+The two strings are unequal yet have the same `String.hashCode()`. This **does not violate** the Java contract. Therefore:
 
-- **Không** viết `return a.hashCode() == b.hashCode();` để triển khai `equals`.
-- **Không** dùng mã băm làm khóa định danh duy nhất cho dữ liệu quan trọng.
-- **Không** dùng `Objects.hash(...)` như mật mã, chữ ký số, MAC hoặc hàm băm mật khẩu. Nó không được thiết kế chống va chạm chủ động.
-- **Không** suy ra rằng hai bản ghi có hash giống nhau là bản ghi giống nhau.
+- **Do not** write `return a.hashCode() == b.hashCode();` to implement `equals`.
+- **Do not** use hash codes as unique identifiers for critical data.
+- **Do not** use `Objects.hash(...)` as cryptography, digital signatures, MACs, or password hashing. It is not designed for active collision resistance.
+- **Do not** deduce that two records with matching hashes are identical records.
 
-### 5.3. Khóa có thể thay đổi là một bẫy khác
+### 5.3. Mutable keys are another pitfall
 
-Nếu một trường đóng góp vào `equals`/`hashCode` bị thay đổi **sau khi** đối tượng được thêm làm khóa trong `HashMap` hoặc phần tử trong `HashSet`, collection có thể lưu object ở vị trí được chọn theo hash cũ. Sau khi field đổi, tra cứu bằng hash mới có thể thất bại.
+If a field contributing to `equals`/`hashCode` is mutated **after** the object is added as a key in a `HashMap` or an element in a `HashSet`, the collection may keep the object in a slot chosen by the old hash. After the field changes, lookups using the new hash can fail.
 
-**Ưu tiên value object bất biến**: các trường khóa thường khai báo `final`; khi chứa collection hoặc mảng mutable, cần tạo bản sao phòng vệ hoặc dùng cấu trúc bất biến phù hợp. Viết `final int[] values` **chưa** khiến nội dung mảng bất biến, vì phần tử mảng vẫn sửa được.
+**Prefer immutable value objects**: key fields are typically declared `final`; when holding mutable collections or arrays, make defensive copies or use appropriate immutable structures. Writing `final int[] values` does **not** make array contents immutable, because array elements can still be modified.
 
-## 6. Bẫy lớn: trường kiểu mảng và `Objects.hash(...)`
+## 6. Major pitfall: array fields and `Objects.hash(...)`
 
-Mảng Java mặc định kế thừa `Object.equals`/`Object.hashCode` (so sánh và băm theo **identity**, không theo nội dung). Điều này gây lỗi khó thấy khi một object định nghĩa equality dựa trên **nội dung mảng**.
+Java arrays by default inherit `Object.equals`/`Object.hashCode` (comparing and hashing by **identity**, not by content). This causes subtle bugs when an object defines equality based on **array contents**.
 
-### 6.1. `Objects.hashCode(array)` không băm nội dung mảng
+### 6.1. `Objects.hashCode(array)` does not hash array contents
 
 ```java
 int[] first = {2, 3};
@@ -230,16 +230,16 @@ System.out.println(
         Arrays.hashCode(first) == Arrays.hashCode(second)); // true
 ```
 
-Ở đây `Arrays.equals(int[], int[])` và `Arrays.hashCode(int[])` cùng dựa trên nội dung. Nhưng:
+Here `Arrays.equals(int[], int[])` and `Arrays.hashCode(int[])` are both content-based. However:
 
 ```java
-Objects.hashCode(first);  // gọi first.hashCode(), mặc định theo identity
-Objects.hash(first);      // dãy một phần tử là int[]; băm phần tử theo identity
+Objects.hashCode(first);  // calls first.hashCode(), identity-based by default
+Objects.hash(first);      // one-element sequence of int[]; hashes element by identity
 ```
 
-Hai biểu thức cuối **không băm nội dung các số 2, 3**. Vì vậy nếu `equals` của một lớp sử dụng `Arrays.equals(...)` cho trường mảng, `hashCode` cũng cần **`Arrays.hashCode(...)`** tương ứng; không nên đưa mảng thẳng vào `Objects.hash(...)` rồi cho rằng mọi phần tử bên trong được xét theo nội dung.
+The last two expressions **do not hash the contents 2 and 3**. Therefore, if a class's `equals` uses `Arrays.equals(...)` for an array field, `hashCode` must also use the corresponding **`Arrays.hashCode(...)`**; do not pass the array directly into `Objects.hash(...)` assuming all inner elements are hashed by content.
 
-**Cách đúng cho trường `int[]`:**
+**The right way for an `int[]` field:**
 
 ```java
 @Override
@@ -249,35 +249,35 @@ public int hashCode() {
 }
 ```
 
-Trong cùng lớp, `equals` nên dùng `Objects.equals(name, other.name)` và `Arrays.equals(components, other.components)`. Phần ví dụ chạy bên dưới minh họa cặp triển khai này.
+In the same class, `equals` should use `Objects.equals(name, other.name)` and `Arrays.equals(components, other.components)`. The runnable example below demonstrates this pair of implementations.
 
-### 6.2. Mảng `Object[]` có thêm bẫy từ varargs
+### 6.2. `Object[]` arrays have an extra varargs trap
 
-Chữ ký của `Objects.hash` là `Object... values`. Nếu đưa **trực tiếp một `Object[]`** vào, Java có thể dùng nó như **chính mảng varargs**, tức là từng phần tử của mảng trở thành từng giá trị được băm:
+The signature of `Objects.hash` is `Object... values`. If you pass **an `Object[]` directly**, Java can treat it as **the varargs array itself**, meaning each element of the array becomes an individual value to be hashed:
 
 ```java
 Object[] items = {"x", 7};
 
-Objects.hash(items);             // cùng kiểu tính với Arrays.hashCode(items)
-Objects.hash((Object) items);    // một phần tử duy nhất: tham chiếu đến cả mảng
-Objects.hashCode(items);         // gọi hashCode() của object mảng
-Arrays.hashCode(items);          // băm nội dung ở mức một tầng
+Objects.hash(items);             // computed the same way as Arrays.hashCode(items)
+Objects.hash((Object) items);    // a single element: reference to the whole array
+Objects.hashCode(items);         // calls hashCode() on the array object
+Arrays.hashCode(items);          // hashes contents at one level
 ```
 
-Hai lời gọi `Objects.hash(items)` và `Objects.hash((Object) items)` có **ngữ nghĩa khác nhau**, dù chỉ thêm một phép ép kiểu `(Object)`. Với `Objects.hash(items)`, đối số `Object[]` khớp với mảng chứa các phần tử varargs. Với `Objects.hash((Object) items)`, toàn bộ mảng được coi là **một phần tử** của dãy băm và mã băm của phần tử mảng mặc định là mã băm identity.
+The two calls `Objects.hash(items)` and `Objects.hash((Object) items)` have **different semantics**, even though only an `(Object)` cast was added. With `Objects.hash(items)`, the `Object[]` argument matches the varargs element array. With `Objects.hash((Object) items)`, the entire array is treated as **one element** of the hash sequence, and an array element's default hash code is its identity hash code.
 
-Với `int[]` không phải `Object[]`, lời gọi `Objects.hash(intArray)` thường coi cả mảng nguyên thủy là **một phần tử varargs duy nhất**, nên càng không thể hiểu nó tương đương `Arrays.hashCode(intArray)`.
+For `int[]`, which is not an `Object[]`, calling `Objects.hash(intArray)` treats the entire primitive array as **a single varargs element**, so it definitely cannot be assumed equivalent to `Arrays.hashCode(intArray)`.
 
-**Nguyên tắc rõ ràng nhất:**
+**The clearest guidelines:**
 
-- Cần hash nội dung `int[]` hoặc một mảng primitive khác → `Arrays.hashCode(array)`.
-- Cần hash nội dung `Object[]` ở mức một tầng → `Arrays.hashCode(array)`.
-- Cần hash nội dung lồng nhau của `Object[]` → `Arrays.deepHashCode(array)`, khi phù hợp.
-- Cần hash **các trường không phải mảng** của một object → `Objects.hash(field1, field2, ...)` thường tiện hơn.
+- Need to hash the contents of `int[]` or another primitive array → `Arrays.hashCode(array)`.
+- Need to hash the contents of `Object[]` at one level → `Arrays.hashCode(array)`.
+- Need to hash nested contents of `Object[]` → `Arrays.deepHashCode(array)`, when appropriate.
+- Need to hash **non-array fields** of an object → `Objects.hash(field1, field2, ...)` is usually more convenient.
 
-### 6.3. Mảng lồng nhau: dùng cặp `deepEquals` / `deepHashCode`
+### 6.3. Nested arrays: use the `deepEquals` / `deepHashCode` pair
 
-Giả sử:
+Suppose:
 
 ```java
 Object[] a = {new int[]{2, 3}};
@@ -288,30 +288,30 @@ System.out.println(
         Arrays.deepHashCode(a) == Arrays.deepHashCode(b)); // true
 ```
 
-`Arrays.hashCode(Object[])` chỉ băm một tầng: khi phần tử cũng là mảng, mặc định nó sử dụng mã băm của chính object mảng con. `Arrays.deepHashCode(Object[])` băm đệ quy theo nội dung mảng con (bao gồm mảng primitive), phù hợp với `Arrays.deepEquals(Object[], Object[])`.
+`Arrays.hashCode(Object[])` only hashes one level: when an element is itself an array, it defaults to using the sub-array object's own hash code. `Arrays.deepHashCode(Object[])` recursively hashes sub-array contents (including primitive arrays), pairing with `Arrays.deepEquals(Object[], Object[])`.
 
-**Cảnh báo hiện hành:** Không dùng `Arrays.deepHashCode` trên mảng `Object[]` **tự chứa nó trực tiếp hoặc gián tiếp**; đặc tả API quy định hành vi không xác định cho mảng lồng nhau có chu trình. Hãy thiết kế cấu trúc dữ liệu phù hợp thay vì mặc định deep hash xử lý được mọi đồ thị đối tượng.
+**Current warning:** Do not call `Arrays.deepHashCode` on an `Object[]` array **that directly or indirectly contains itself**; the API specification states behavior is undefined for cyclic nested arrays. Design suitable data structures instead of assuming deep hash handles every object graph.
 
-### 6.4. Bảo vệ mảng trong value object
+### 6.4. Protecting arrays inside value objects
 
-Với khóa lưu trong hash-based collection, không chỉ dùng `Arrays.hashCode` đúng mà còn phải **ngăn bên ngoài sửa nội dung mảng** sau khi tạo khóa.
+For keys stored in hash-based collections, it is not enough to use `Arrays.hashCode` properly — you must also **prevent outsiders from modifying array contents** after key creation.
 
 ```java
 VectorKey(String name, int[] components) {
     this.name = name;
-    this.components = components.clone(); // bản sao phòng vệ đầu vào
+    this.components = components.clone(); // defensive copy of input
 }
 ```
 
-Nếu getter cần trả mảng, hãy cân nhắc `components.clone()` thay vì trả tham chiếu trực tiếp. Nếu mảng có thể chứa `null`, cần hợp đồng rõ cách xử lý trước khi gọi `clone()`; ví dụ này giả định input không-null.
+If a getter must return the array, consider returning `components.clone()` instead of exposing the direct reference. If the array could be `null`, define a clear handling contract before calling `clone()`; this example assumes non-null input.
 
-## 7. Hiệu năng: tiện lợi của `Objects.hash` và khi nên viết thủ công
+## 7. Performance: convenience of `Objects.hash` and when to write manually
 
-### 7.1. `Objects.hash(...)` rõ ràng, nhưng có chi phí
+### 7.1. `Objects.hash(...)` is clear, but has overhead
 
-`Objects.hash(Object... values)` nhận một **mảng varargs**. Khi truyền nhiều trường tách rời, lời gọi có thể tạo mảng tạm và autobox các primitive như `int` hoặc `long` để đưa vào dãy `Object`. Trình biên dịch JIT có thể tối ưu một số allocation trong hoàn cảnh phù hợp, nhưng **không bảo đảm loại bỏ mọi allocation**.
+`Objects.hash(Object... values)` takes a **varargs array**. When passing multiple separate fields, the call may allocate a temporary array and autobox primitives such as `int` or `long` to fit into the `Object` sequence. The JIT compiler may optimize away some allocations under suitable conditions, yet **it is not guaranteed to eliminate all allocations**.
 
-Với những kiểu dữ liệu nhỏ, không chạy trên đường nóng (*hot path*) hàng triệu lần, ưu tiên code dễ đọc:
+For small data types not running on a *hot path* millions of times, prioritize readability:
 
 ```java
 @Override
@@ -320,11 +320,11 @@ public int hashCode() {
 }
 ```
 
-Không nên tự tối ưu chỉ vì một giả định chung rằng `Objects.hash` luôn chậm đáng kể. Khi ứng dụng thực sự bị ảnh hưởng, hãy **đo bằng benchmark thích hợp** và tối ưu phần code có bằng chứng.
+Do not optimize prematurely based on a blanket assumption that `Objects.hash` is always significantly slow. When the application is genuinely impacted, **measure with an appropriate benchmark** and optimize the code backed by evidence.
 
-### 7.2. Khi cần tối ưu, tính theo công thức trực tiếp
+### 7.2. When optimization is needed, compute using the direct formula
 
-Có thể tính mã băm tương đương cho ba trường không phải mảng:
+An equivalent hash code for three non-array fields can be computed as:
 
 ```java
 @Override
@@ -337,33 +337,33 @@ public int hashCode() {
 }
 ```
 
-Ở đây:
+Here:
 
-- `Objects.hashCode(country)` và `Objects.hashCode(tier)` xử lý `null`.
-- `Integer.hashCode(id)` xử lý primitive `int` mà không cần viết `new Integer(...)`.
-- Trình tự cập nhật `result` giống cách kết hợp `Arrays.hashCode(Object[])` với ba phần tử tương ứng.
-- Do Java dùng `int`, tràn số có thể xảy ra và vẫn phù hợp với công thức hash.
+- `Objects.hashCode(country)` and `Objects.hashCode(tier)` handle `null`.
+- `Integer.hashCode(id)` handles primitive `int` without writing `new Integer(...)`.
+- The update sequence of `result` matches how `Arrays.hashCode(Object[])` combines three corresponding elements.
+- Because Java uses `int`, overflow can occur and remains valid for the hash formula.
 
-**Lưu ý:** Nếu thay thứ tự trường hoặc thay cách xử lý một trường (đặc biệt mảng, số thực, collection), kết quả có thể khác. Không mặc định mọi công thức hash “trông giống” đều tương đương từng bit. Điều bất biến bắt buộc vẫn là hợp đồng **equal ⇒ same hash**.
+**Note:** If field order or handling of a field changes (especially arrays, floating-point numbers, collections), the result may differ. Do not assume every "similar-looking" hash formula is bit-for-bit identical. The mandatory invariant remains the **equal ⇒ same hash** contract.
 
-### 7.3. Đừng cache hash code nếu giá trị còn biến đổi
+### 7.3. Do not cache hash codes if values can still mutate
 
-Có thể cache `hashCode` cho một value object **thực sự bất biến** và có yêu cầu hiệu năng đã đo, nhưng không nên cache vô điều kiện khi dữ liệu ảnh hưởng `equals` còn có thể bị sửa. Một cached hash cũ sẽ phá khả năng tra cứu của collection dựa trên băm.
+Caching `hashCode` can be reasonable for a **truly immutable** value object with measured performance requirements, but it should not be cached unconditionally when data affecting `equals` can still be modified. A stale cached hash breaks lookups in hash-based collections.
 
-Tương tự, đừng persist mã băm của object như một ID độc lập xuyên phiên bản/JVM. Hợp đồng `Object.hashCode` và triển khai cụ thể không hứa mọi loại object tạo lại trong lượt chạy khác sẽ có cùng mã băm. Nếu cần định danh ổn định, dùng ID nghiệp vụ riêng.
+Similarly, do not persist an object's hash code as a standalone ID across runs/JVMs. Neither the `Object.hashCode` contract nor concrete implementations promise that every recreated object in another run will have the same hash code. If a stable identifier is needed, use a dedicated business ID.
 
-## 8. Chương trình Java 17+ đầy đủ và kết quả đã kiểm tra
+## 8. Complete Java 17+ program and verified output
 
-Chương trình này minh họa:
+This program demonstrates:
 
-- Sự khác nhau giữa `hash` và `hashCode` với **một đối số**.
-- Suy luận đúng kết quả khi có nhiều số hoặc có `null`.
-- Một `CustomerKey` dùng `Objects.hash` để đồng bộ với `equals`.
-- Một `VectorKey` có trường mảng, dùng `Arrays.equals` và `Arrays.hashCode` để giữ tính nhất quán.
-- Hiệu ứng `Object[]` khi truyền trực tiếp vào varargs.
-- `deepHashCode` và trường hợp va chạm băm của hai chuỗi khác nhau.
+- The difference between `hash` and `hashCode` with **one argument**.
+- Accurate reasoning about results with multiple numbers or `null`.
+- A `CustomerKey` using `Objects.hash` in sync with `equals`.
+- A `VectorKey` with an array field using `Arrays.equals` and `Arrays.hashCode` to preserve consistency.
+- The `Object[]` effect when passed directly to varargs.
+- `deepHashCode` and a hash collision case between two distinct strings.
 
-Lưu nguyên tệp **`ObjectsHashVsHashCodeDemo.java`**:
+Save verbatim as **`ObjectsHashVsHashCodeDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -473,14 +473,14 @@ public final class ObjectsHashVsHashCodeDemo {
 }
 ```
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ```bash
 javac ObjectsHashVsHashCodeDemo.java
 java ObjectsHashVsHashCodeDemo
 ```
 
-**Stdout chính xác khi chạy với JDK 17:**
+**Exact stdout when run on JDK 17:**
 
 ```text
 one.hashCode=7
@@ -501,34 +501,34 @@ deep.hashEqual=true
 collision=true
 ```
 
-### 8.1. Giải thích từng nhóm kết quả
+### 8.1. Explaining each output group
 
-**Nhóm `hash` và `hashCode`:**
+**`hash` and `hashCode` group:**
 
-- `one.hashCode=7` và `one.hash=38` chứng minh **hai API không thể tráo đổi** ngay cả với một số nguyên.
-- `two.hash=994` được tính bằng công thức dùng `31` và thứ tự hai phần tử.
-- `null.hashCode=0` là hành vi null-safe của `Objects.hashCode`.
-- `null.asElement=31` khác `null.asArray=0` vì một bên là **phần tử null**, bên kia là **mảng varargs null**.
-- `zeroArguments=1` là mã băm của dãy rỗng theo `Arrays.hashCode(Object[])`.
+- `one.hashCode=7` and `one.hash=38` prove **the two APIs are not interchangeable** even for a single integer.
+- `two.hash=994` is computed using the multiplier `31` and the order of the two elements.
+- `null.hashCode=0` is the null-safe behavior of `Objects.hashCode`.
+- `null.asElement=31` differs from `null.asArray=0` because one is **a null element** and the other is **a null varargs array**.
+- `zeroArguments=1` is the hash code of an empty sequence according to `Arrays.hashCode(Object[])`.
 
-**Nhóm value object:**
+**Value object group:**
 
-- `keys.equal=true` và `keys.hashEqual=true` xác nhận hai object khác tham chiếu nhưng cùng dữ liệu đáp ứng hợp đồng.
-- `set.size=1` chứng minh `HashSet` nhận diện đúng hai khóa có cùng nội dung.
-- `vectors.equal=true` và `vectors.hashEqual=true` chứng minh việc kết hợp `Arrays.equals`/`Arrays.hashCode` cho trường `int[]` giữ tính nhất quán.
+- `keys.equal=true` and `keys.hashEqual=true` confirm that two objects with different references but identical data satisfy the contract.
+- `set.size=1` proves `HashSet` properly recognizes two keys with the same content.
+- `vectors.equal=true` and `vectors.hashEqual=true` show that pairing `Arrays.equals`/`Arrays.hashCode` for an `int[]` field maintains consistency.
 
-**Nhóm mảng và va chạm:**
+**Array and collision group:**
 
-- `primitiveArray.hash=1026` là kết quả `Arrays.hashCode(new int[]{2, 3})`: `((1 × 31 + 2) × 31 + 3) = 1026`.
-- `varargs.expand=true` xác nhận `Objects.hash(items)` với một `Object[]` trực tiếp có cùng kết quả như `Arrays.hashCode(items)`.
-- `deep.hashEqual=true` so sánh mã băm theo **nội dung mảng con**.
-- `collision=true` cho thấy hai chuỗi có nội dung khác nhau vẫn có thể có cùng mã băm; đây là điều được phép.
+- `primitiveArray.hash=1026` is the result of `Arrays.hashCode(new int[]{2, 3})`: `((1 × 31 + 2) × 31 + 3) = 1026`.
+- `varargs.expand=true` confirms that `Objects.hash(items)` with an `Object[]` directly produces the same result as `Arrays.hashCode(items)`.
+- `deep.hashEqual=true` compares hash codes by **sub-array contents**.
+- `collision=true` shows that two strings with different contents can still share the same hash code; this is permitted.
 
-Tất cả lệnh trong chương trình đầy đủ đều sử dụng API có sẵn trong JDK; không cần dependency bên ngoài. Cú pháp `instanceof PatternVariable` cần Java 16+ (ở đây chọn Java 17), còn các utility `Objects.hash`/`hashCode` vẫn là kiến thức Java 7 có giá trị hiện tại.
+All statements in the complete program use built-in JDK APIs; no external dependencies are required. The `instanceof PatternVariable` syntax requires Java 16+ (Java 17 is used here), while the `Objects.hash`/`hashCode` utilities remain valid Java 7 knowledge today.
 
-## 9. Trường hợp Java `record` (Java 17+) có cần tự viết `hashCode` không?
+## 9. For Java `record` (Java 17+), do you need to write `hashCode` manually?
 
-Java hiện đại hỗ trợ record class cho dữ liệu mang tính value:
+Modern Java supports record classes for value-oriented data:
 
 ```java
 record Customer(String country, int id, String tier) { }
@@ -540,83 +540,83 @@ System.out.println(first.equals(second)); // true
 System.out.println(first.hashCode() == second.hashCode()); // true
 ```
 
-Đoạn này là **minh họa đặt trong ngữ cảnh Java 17+**. Record tự sinh `equals` và `hashCode` từ các thành phần (`record components`), nên không cần override thủ công cho value object đơn giản.
+This snippet is **illustrative in a Java 17+ context**. A record automatically generates `equals` and `hashCode` from its components (`record components`), so manual overrides are unnecessary for simple value objects.
 
-**Hai lưu ý quan trọng:**
+**Two important notes:**
 
-1. Thuật toán mã băm record tự sinh được JDK cho phép thay đổi chi tiết triển khai; **không giả định `record.hashCode()` bằng `Objects.hash(allComponents)`** hay có giá trị số cố định.
-2. Với thành phần có kiểu mảng, `equals` mặc định của record dùng cách so sánh của reference, tức là **không tự động so sánh nội dung mảng**. Nếu nghiệp vụ yêu cầu so sánh sâu theo nội dung, cần thiết kế lại kiểu dữ liệu hoặc override `equals`/`hashCode` nhất quán; đồng thời xử lý tính mutable bằng bản sao phòng vệ.
+1. The JDK is permitted to change implementation details of auto-generated record hashing; **do not assume `record.hashCode()` equals `Objects.hash(allComponents)`** or has a fixed numeric value.
+2. For an array-typed component, a record's default `equals` uses reference-based comparison, meaning **it does not automatically compare array contents**. If domain logic requires deep content-based comparison, redesign the data type or override `equals`/`hashCode` consistently; also handle mutability with defensive copies.
 
-Dùng record có thể giúp code ngắn hơn, nhưng nó không thay thế hiểu biết về hợp đồng hash/equals và đặc điểm của mảng.
+Using records can make code shorter, but it does not replace understanding the hash/equals contract and array characteristics.
 
-## 10. Sai lầm phổ biến
+## 10. Common pitfalls
 
-| Sai lầm | Vì sao sai? | Cách xử lý |
+| Mistake | Why is it wrong? | How to handle |
 | --- | --- | --- |
-| Dùng `Objects.hash(x)` thay `Objects.hashCode(x)` vì “chỉ có một trường” | Kết quả thường khác, do `hash` băm một dãy | Khi muốn mã băm trực tiếp một giá trị, dùng `hashCode` |
-| Dùng `Objects.hash(x, y)` làm mã định danh duy nhất | Có thể va chạm, chỉ trả `int` 32-bit | Dùng khóa nghiệp vụ ổn định |
-| Override `equals` nhưng quên `hashCode` | Có thể phá tính đúng đắn của hash-based collections | Override cả hai theo cùng thông tin |
-| Dùng `hashCode` trong `equals` thay so sánh trường | Collision làm hai object khác nhau bị coi là bằng | So sánh trường bằng `equals`/`Arrays.equals` thích hợp |
-| Hash trên trường mutable đã đưa vào `HashMap` | Hash có thể đổi sau khi lưu | Value key bất biến, defensive copy khi cần |
-| Gọi `Objects.hash(array)` để mong hash nội dung `int[]` | Mảng primitive được băm theo identity như phần tử của varargs | `Arrays.hashCode(int[])` |
-| Gọi `Objects.hashCode(Object[])` để mong hash nội dung | Gọi `hashCode()` của chính object mảng | `Arrays.hashCode(Object[])` |
-| Không nhận ra `Objects.hash(objectArray)` có thể mở rộng varargs | Thay đổi cách hiểu đối số; dễ khác ý định | Dùng `Arrays.hashCode(array)` nếu thật sự muốn hash nội dung |
-| Dùng `Arrays.hashCode` cho mảng lồng nhau nhưng `deepEquals` khi so sánh | Một bên một tầng, bên kia so sánh sâu | Dùng cặp `deepEquals`/`deepHashCode` cho cấu trúc phù hợp |
-| Cho rằng `Objects.hashCode(null)` gây NPE | Utility này được thiết kế null-safe | Dùng đúng API và phân biệt với `obj.hashCode()` |
-| Cho rằng mọi đối tượng cùng giá trị logic đều có mã băm ổn định xuyên JVM | Chỉ được đảm bảo theo hợp đồng từng lớp/phiên chạy | Không persist hashCode như ID |
-| Tự tối ưu mọi `Objects.hash` bằng phép nhân 31 | Có thể làm code khó đọc mà không cải thiện thực tế | Đo hiệu năng rồi mới tối ưu hot path |
+| Using `Objects.hash(x)` instead of `Objects.hashCode(x)` because "there is only one field" | Results usually differ, since `hash` hashes a sequence | When wanting a direct hash of one value, use `hashCode` |
+| Using `Objects.hash(x, y)` as a unique identifier | Can collide, only returns a 32-bit `int` | Use stable business keys |
+| Overriding `equals` but forgetting `hashCode` | Can break correctness of hash-based collections | Override both using the same information |
+| Using `hashCode` in `equals` instead of field comparisons | Collisions cause distinct objects to be treated as equal | Compare fields with appropriate `equals`/`Arrays.equals` |
+| Hashing mutable fields already inserted into a `HashMap` | Hash can change after insertion | Immutable value keys, defensive copies when needed |
+| Calling `Objects.hash(array)` expecting `int[]` contents to be hashed | Primitive array is hashed by identity as a varargs element | `Arrays.hashCode(int[])` |
+| Calling `Objects.hashCode(Object[])` expecting content hashing | Calls `hashCode()` on the array object itself | `Arrays.hashCode(Object[])` |
+| Failing to realize `Objects.hash(objectArray)` can expand varargs | Changes argument interpretation; easily differs from intent | Use `Arrays.hashCode(array)` if content hashing is actually desired |
+| Using `Arrays.hashCode` for nested arrays while using `deepEquals` for comparison | One is single-level, the other is deep | Use the `deepEquals`/`deepHashCode` pair for matching structures |
+| Assuming `Objects.hashCode(null)` throws NPE | This utility is designed to be null-safe | Use the right API and distinguish from `obj.hashCode()` |
+| Assuming objects with equal logical values have stable hashes across JVMs | Only guaranteed per class/session contract | Never persist hashCode as an ID |
+| Hand-optimizing every `Objects.hash` with multiply-by-31 | Can make code harder to read without real gain | Benchmark first, then optimize hot paths |
 
-## 11. Checklist khi triển khai `hashCode()` nhiều trường
+## 11. Checklist when implementing multi-field `hashCode()`
 
-- [ ] Đã xác định rõ những trường nào quyết định `equals`.
-- [ ] Nếu hai object `equals` nhau thì toàn bộ thông tin đưa vào hash **tương thích**.
-- [ ] Có thể dùng `Objects.hash(field1, field2, ...)` khi các trường đều có `hashCode` nhất quán.
-- [ ] Khi băm một giá trị đơn lẻ, đã phân biệt `Objects.hashCode(value)` và `Objects.hash(value)`.
-- [ ] Đã kiểm tra trường có thể `null`; không dereference không cần thiết.
-- [ ] Với mảng primitive, dùng `Arrays.equals` và `Arrays.hashCode` tương ứng.
-- [ ] Với mảng object lồng nhau, đã cân nhắc `deepEquals`/`deepHashCode` và nguy cơ chu trình.
-- [ ] Nếu class chứa mảng mutable, đã bảo vệ đầu vào và đầu ra khỏi chỉnh sửa ngoài ý muốn.
-- [ ] Không dùng mã băm thay cho ID duy nhất, kiểm tra nội dung hoặc bảo mật.
-- [ ] Có test: equal ⇒ same hash; các object khác nhau với cùng key được `HashSet`/`HashMap` xử lý đúng.
-- [ ] Không thay đổi hash-relevant fields khi object đang được dùng làm khóa trong collection.
-- [ ] Nếu quan tâm hiệu năng, đã đo đạc tác động varargs/boxing trước khi viết công thức thủ công.
+- [ ] Clearly identified which fields determine `equals`.
+- [ ] If two objects are `equals`, all information fed into the hash is **compatible**.
+- [ ] Can use `Objects.hash(field1, field2, ...)` when all fields have consistent `hashCode`.
+- [ ] When hashing a single value, distinguished `Objects.hashCode(value)` from `Objects.hash(value)`.
+- [ ] Checked potentially `null` fields; avoided unnecessary dereferencing.
+- [ ] For primitive arrays, used matching `Arrays.equals` and `Arrays.hashCode`.
+- [ ] For nested object arrays, considered `deepEquals`/`deepHashCode` and cycle risks.
+- [ ] If the class holds mutable arrays, protected inputs and outputs from unintended modification.
+- [ ] Did not use hash codes as unique IDs, content verification, or security checks.
+- [ ] Included tests: equal ⇒ same hash; distinct objects with matching keys are handled properly by `HashSet`/`HashMap`.
+- [ ] Do not mutate hash-relevant fields while an object is used as a key in a collection.
+- [ ] If concerned about performance, measured varargs/boxing impact before writing a manual formula.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** `Objects.hashCode(null)` và `Objects.hash((Object) null)` có cùng kết quả không?  
-**Đáp án:** Không. Trường hợp đầu trả `0`, trường hợp thứ hai băm dãy một phần tử null nên trả `31`.
+**Question 1.** Do `Objects.hashCode(null)` and `Objects.hash((Object) null)` yield the same result?  
+**Answer:** No. The first returns `0`, while the second hashes a one-element sequence containing null and returns `31`.
 
-**Câu 2.** Tại sao `Objects.hash(1, 2)` cho `994`?  
-**Đáp án:** Từ `result=1`, xử lý phần tử `1` thành `32`, sau đó phần tử `2` thành `31×32+2=994`.
+**Question 2.** Why does `Objects.hash(1, 2)` return `994`?  
+**Answer:** Starting from `result=1`, processing element `1` produces `32`, then element `2` yields `31×32+2=994`.
 
-**Câu 3.** Hai object có `hashCode()` bằng nhau thì `equals()` phải bằng `true`?  
-**Đáp án:** Không. Collision được phép; yêu cầu bắt buộc chỉ theo chiều `equals ⇒ cùng hash`.
+**Question 3.** If two objects have equal `hashCode()`, must `equals()` return `true`?  
+**Answer:** No. Collisions are permitted; the mandatory requirement is only in the direction `equals ⇒ same hash`.
 
-**Câu 4.** Nếu lớp có `String name` và `int[] values`, trong `equals` so sánh `Arrays.equals(values, other.values)`, có nên dùng `Objects.hash(name, values)` trong `hashCode` không?  
-**Đáp án:** Không, vì mã băm của `int[]` ở vị trí phần tử varargs dùng identity theo mặc định. Cần kết hợp `Objects.hashCode(name)` với `Arrays.hashCode(values)`, chẳng hạn bằng công thức nhân 31.
+**Question 4.** If a class has `String name` and `int[] values`, and `equals` compares `Arrays.equals(values, other.values)`, should `Objects.hash(name, values)` be used in `hashCode`?  
+**Answer:** No, because the hash code of `int[]` as a varargs element defaults to identity. You must combine `Objects.hashCode(name)` with `Arrays.hashCode(values)`, such as via a multiply-by-31 formula.
 
-**Câu 5.** `Objects.hash(items)` với `items` có kiểu `Object[]` có cùng ý nghĩa với `Objects.hash((Object)items)` không?  
-**Đáp án:** Không. Không ép kiểu thì mảng có thể là toàn bộ dãy varargs; ép sang `Object` thì cả mảng là **một** phần tử.
+**Question 5.** Does `Objects.hash(items)` where `items` has type `Object[]` mean the same thing as `Objects.hash((Object)items)`?  
+**Answer:** No. Without casting, the array can serve as the entire varargs array; casting to `Object` makes the entire array **one** element.
 
-**Câu 6.** Vì sao record Java 17+ thường không cần tự viết `hashCode()`?  
-**Đáp án:** Compiler tự sinh `equals`/`hashCode` từ các record components. Tuy nhiên, mảng component vẫn có ngữ nghĩa tham chiếu mặc định và cần xử lý riêng nếu muốn so sánh nội dung.
+**Question 6.** Why do Java 17+ records usually not need a manually written `hashCode()`?  
+**Answer:** The compiler automatically generates `equals`/`hashCode` from record components. However, array components still have default reference semantics and need custom handling if content-based comparison is desired.
 
-**Câu 7.** Có nên lưu `Objects.hash(a,b,c)` vào database như ID ổn định và duy nhất?  
-**Đáp án:** Không. Mã băm 32-bit có collision và không thay thế hợp đồng định danh của ứng dụng.
+**Question 7.** Should `Objects.hash(a,b,c)` be stored in a database as a stable, unique ID?  
+**Answer:** No. A 32-bit hash code has collisions and does not replace an application's identity contract.
 
-## 13. Kết luận và tài liệu chính thức
+## 13. Conclusion and official documentation
 
-**Ghi nhớ cốt lõi:**
+**Core takeaways:**
 
-- **`Objects.hashCode(x)`**: lấy hash của **một giá trị** theo cách null-safe.
-- **`Objects.hash(x, y, z)`**: kết hợp hash của **nhiều giá trị có thứ tự** theo mô hình `Arrays.hashCode(Object[])`.
-- **`obj.hashCode()`**: phương thức của chính đối tượng; override cùng `equals` khi xây dựng value object.
-- **Mảng cần xử lý riêng theo nội dung**: `Arrays.hashCode`/`Arrays.equals` hoặc `deepHashCode`/`deepEquals`; đừng tưởng `Objects.hash` tự đi sâu vào mọi mảng.
-- **Băm không thay cho bằng nhau hay mã định danh**. Equal objects phải có cùng hash; đối tượng khác nhau vẫn có thể có cùng hash.
+- **`Objects.hashCode(x)`**: gets the hash of **a single value** null-safely.
+- **`Objects.hash(x, y, z)`**: combines hashes of **multiple ordered values** following the `Arrays.hashCode(Object[])` model.
+- **`obj.hashCode()`**: method on the object itself; override together with `equals` when building value objects.
+- **Arrays need explicit content-based handling**: `Arrays.hashCode`/`Arrays.equals` or `deepHashCode`/`deepEquals`; do not expect `Objects.hash` to automatically descend into arbitrary arrays.
+- **Hashing does not replace equality or identifiers**. Equal objects must have equal hashes; distinct objects can still share the same hash.
 
-### Tài liệu Oracle còn hiệu lực
+### Current Oracle documentation
 
-- [Java SE 17 — `java.util.Objects`, `hash(Object...)` và `hashCode(Object)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html).
-- [Java SE 17 — `java.util.Arrays`, `hashCode`, `deepHashCode`, `equals` và `deepEquals`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Arrays.html).
-- [Java SE 17 — `java.lang.Object.hashCode()` và hợp đồng `equals`/`hashCode`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Object.html#hashCode()).
-- [Java SE 17 — `java.lang.Record`, hợp đồng sinh `equals`/`hashCode` từ components](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html).
+- [Java SE 17 — `java.util.Objects`, `hash(Object...)`, and `hashCode(Object)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html).
+- [Java SE 17 — `java.util.Arrays`, `hashCode`, `deepHashCode`, `equals`, and `deepEquals`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Arrays.html).
+- [Java SE 17 — `java.lang.Object.hashCode()` and the `equals`/`hashCode` contract](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Object.html#hashCode()).
+- [Java SE 17 — `java.lang.Record`, contract for generating `equals`/`hashCode` from components](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html).

@@ -1,39 +1,39 @@
-# isModifiableClass và kiểm tra khả năng JVM
+# `isModifiableClass` and Checking JVM Capabilities
 
-## 1. Bài toán: class có thể sửa không đồng nghĩa JVM được phép sửa
+## 1. The problem: a modifiable class does not mean the JVM is permitted to modify it
 
-Java Instrumentation là API chính thức trong module `java.instrument` để một **Java agent** quan sát hoặc biến đổi bytecode của classes khi được load hoặc khi đã load. Một công cụ profiler, coverage tool, monitoring agent, hot-reload tool hay framework có thể cần kiểm tra xem **class cụ thể** có đủ điều kiện retransform/redefine không. Nếu chỉ thử thao tác rồi xử lý lỗi tùy tiện, agent có thể làm hỏng startup, bỏ sót instrumented classes hoặc báo “thành công” dù JVM từ chối.
+Java Instrumentation is the official API in module `java.instrument` enabling a **Java agent** to observe or transform class bytecode at load time or once already loaded. A profiler, coverage tool, monitoring agent, hot-reload tool, or framework may need to verify whether a **specific class** is eligible for retransformation or redefinition. If an agent simply attempts the operation and handles errors haphazardly, it can break startup, miss instrumented classes, or report "success" even when the JVM refused.
 
-`java.lang.instrument.Instrumentation.isModifiableClass(Class<?>)` được giới thiệu từ **Java 6** và **vẫn hiện hành trong Java SE 26**. Phương thức hỏi một điều rất cụ thể: **JVM coi class này có thể được sửa định nghĩa thông qua retransformation hoặc redefinition không?** Nó **không** trả lời toàn bộ những câu hỏi sau:
+`java.lang.instrument.Instrumentation.isModifiableClass(Class<?>)` was introduced in **Java 6** and **remains current in Java SE 26**. The method asks a very specific question: **Does the JVM consider this class eligible to have its definition modified via retransformation or redefinition?** It **does not** answer any of the following:
 
-- Agent có capability gọi `retransformClasses` không?
-- Agent có capability gọi `redefineClasses` không?
-- Bytecode biến đổi có hợp lệ hoặc vượt giới hạn structural changes không?
-- Agent có thể mở package trong JPMS hoặc vượt mọi security boundary không?
-- Một lần transformer chạy có thực sự làm thay đổi behavior không?
-- Lớp đó có cần hoặc có nên sửa trong môi trường production không?
+- Does the agent have the capability to call `retransformClasses`?
+- Does the agent have the capability to call `redefineClasses`?
+- Is the transformed bytecode valid or within structural change limits?
+- Can the agent open packages in JPMS or bypass security boundaries?
+- Does a transformer run actually alter behavior?
+- Should that class be modified in production?
 
-**Điểm cốt lõi theo Javadoc Oracle Java SE 26:** kết quả `isModifiableClass(c)` **độc lập** với kết quả `isRetransformClassesSupported()` và `isRedefineClassesSupported()`. Một JVM có thể trả **`isModifiableClass(MyClass.class)==true`** trong khi agent đang chạy **không được cấp quyền retransform hoặc redefine**. Trường hợp này được chứng minh bằng một demo dùng **hai agent JAR có manifest khác nhau**, cùng chạy trên OpenJDK 24, compile target Java 17.
+**Core point per the Oracle Java SE 26 Javadoc:** the result of `isModifiableClass(c)` is **independent** of `isRetransformClassesSupported()` and `isRedefineClassesSupported()`. A JVM can return **`isModifiableClass(MyClass.class) == true`** while the running agent **lacks permission to retransform or redefine**. This is demonstrated via a demo using **two agent JARs with different manifests**, both run on OpenJDK 24 with Java 17 compile target.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài, bạn sẽ:
+After this lesson, you will:
 
-1. Hiểu `Instrumentation` được JVM cấp cho agent qua `premain` / `agentmain`, không phải tạo tùy ý bằng constructor.
-2. Hiểu chính xác `isModifiableClass(Class<?>)` và các trường hợp **primitive**, **array**, **hidden class**, cùng `null`.
-3. Phân biệt **class-level eligibility**, **JVM capability**, **agent manifest permission** và **valid bytecode transformation**.
-4. Dùng `isRetransformClassesSupported()`, `isRedefineClassesSupported()`, `isNativeMethodPrefixSupported()` đúng ngữ cảnh.
-5. Biết manifest `Can-Retransform-Classes` và `Can-Redefine-Classes` là những flags **được agent yêu cầu** và JVM có thể không hỗ trợ.
-6. Hiểu `ClassFileTransformer`, `addTransformer(transformer,true)`, `retransformClasses`, `redefineClasses`, `ClassDefinition` và `removeTransformer`.
-7. Tạo **startup Java agent** với `-javaagent`, compile/run bằng JDK 17+ và hai manifest profiles.
-8. Biết lý do kiểm tra `isModifiableClass` chỉ là **preflight**, không thay xử lý `UnmodifiableClassException`, `UnsupportedOperationException` và các lỗi classfile khác.
-9. Phân biệt `isModifiableModule` với `isModifiableClass` và phân biệt class visibility/module access với eligibility.
-10. Hiểu `getAllLoadedClasses()` có thể chứa **hidden classes** và array classes nhưng **không có nghĩa tất cả modifiable**.
-11. Thiết kế capability matrix, behavior tests, fail-closed / graceful degrade và cleanup an toàn cho agent hiện đại.
-12. Không tự động nạp agent động hay biến đổi JDK/system classes trong production để “thử cho biết”.
+1. Understand that `Instrumentation` is supplied to an agent by the JVM via `premain` / `agentmain`, not instantiated freely via a constructor.
+2. Accurately understand `isModifiableClass(Class<?>)` and the cases of **primitive**, **array**, **hidden class**, and `null`.
+3. Distinguish **class-level eligibility**, **JVM capability**, **agent manifest permission**, and **valid bytecode transformation**.
+4. Use `isRetransformClassesSupported()`, `isRedefineClassesSupported()`, and `isNativeMethodPrefixSupported()` in proper context.
+5. Know that manifest `Can-Retransform-Classes` and `Can-Redefine-Classes` are flags **requested by the agent** that the JVM may still not support.
+6. Understand `ClassFileTransformer`, `addTransformer(transformer, true)`, `retransformClasses`, `redefineClasses`, `ClassDefinition`, and `removeTransformer`.
+7. Build a **startup Java agent** with `-javaagent`, compiled/run on JDK 17+ with two manifest profiles.
+8. Know why checking `isModifiableClass` is only a **preflight**, not a substitute for handling `UnmodifiableClassException`, `UnsupportedOperationException`, and other classfile errors.
+9. Distinguish `isModifiableModule` from `isModifiableClass`, and class visibility/module access from eligibility.
+10. Understand that `getAllLoadedClasses()` can contain **hidden classes** and array classes, which **does not mean all of them are modifiable**.
+11. Design a capability matrix, behavior tests, fail-closed / graceful degradation, and safe cleanup for modern agents.
+12. Never dynamically load agents covertly or transform JDK/system classes in production "just to see".
 
 ~~~text
-                       JVM chạy Java agent
+                       JVM runs Java agent
                               |
                       premain(args, inst)
                               |
@@ -50,27 +50,27 @@ Sau bài, bạn sẽ:
           |                   |                  |
           +-------------------+------------------+
                               |
-                  Chọn đường phù hợp:
+                  Choose appropriate path:
                               |
            +------------------+-------------------+
            |                                      |
   retransformClasses(c)                  redefineClasses(...)
-   + transformer có                      + ClassDefinition
-   quyền retransform
+   + retransform-capable                  + ClassDefinition
+     transformer
            |                                      |
            +------------------+-------------------+
                               |
-               Bytecode/schema/verification
-                   vẫn có thể thất bại
+              Bytecode/schema/verification
+                    may still fail
                               |
-                 ghi nhận outcome thực tế
+                 record actual outcome
 ~~~
 
-## 2. Instrumentation có từ đâu?
+## 2. Where does `Instrumentation` come from?
 
-### 2.1. API thuộc module java.instrument
+### 2.1. API belongs to module `java.instrument`
 
-`Instrumentation` là interface `java.lang.instrument.Instrumentation` trong **module `java.instrument`**. Với ứng dụng chạy trên module path và cần tham chiếu API này từ một named module, có thể khai báo:
+`Instrumentation` is the interface `java.lang.instrument.Instrumentation` in **module `java.instrument`**. For an application running on the module path that references this API from a named module, declare:
 
 ~~~java
 module com.example.instrumentation.lab {
@@ -78,34 +78,34 @@ module com.example.instrumentation.lab {
 }
 ~~~
 
-Đây là **đoạn trích `module-info.java`**, không phải một module runnable hoàn chỉnh. Với ví dụ classpath ở phần thực hành, không cần tự tạo module-info.java.
+This is a **`module-info.java` snippet**, not a complete runnable module. For the classpath examples in the hands-on lab, you do not need to create `module-info.java`.
 
-### 2.2. JVM truyền Instrumentation vào Java agent
+### 2.2. The JVM passes `Instrumentation` to the Java agent
 
 ~~~java
 import java.lang.instrument.Instrumentation;
 
 public final class MyAgent {
     public static void premain(String agentArgs, Instrumentation inst) {
-        // JVM đã cấp Instrumentation cho agent ở startup.
+        // The JVM supplied Instrumentation to the agent at startup.
     }
 }
 ~~~
 
-Đoạn trích. Khi JVM khởi chạy với `-javaagent:agent.jar` và manifest có `Premain-Class: MyAgent`, JVM tìm và gọi `premain` trước `main` của ứng dụng. Nếu agent startup sai nghiêm trọng, JVM có thể **không khởi chạy ứng dụng**.
+Snippet. When the JVM launches with `-javaagent:agent.jar` and the manifest contains `Premain-Class: MyAgent`, the JVM locates and invokes `premain` before the application's `main`. If agent startup fails critically, the JVM may **refuse to start the application**.
 
-`Instrumentation` **không có public constructor** để ứng dụng tạo bằng `new Instrumentation()`. Không sử dụng reflection, internal APIs hoặc giả lập Instrumentation ngoài module để vượt cơ chế cung cấp của JVM.
+`Instrumentation` **has no public constructor** for an application to call `new Instrumentation()`. Never use reflection, internal APIs, or mocked `Instrumentation` implementations outside the module to circumvent the JVM's provision mechanism.
 
-### 2.3. Startup agent và dynamic agent
+### 2.3. Startup agents and dynamic agents
 
-Hai đường được package specification mô tả:
+Two paths are described by the package specification:
 
-- **Startup:** `Premain-Class` + `-javaagent:agent.jar`; dễ audit/deploy và khuyến nghị cho ví dụ.
-- **Attach khi JVM đang chạy (nếu implementation cho phép):** `Agent-Class` + `agentmain`; phụ thuộc chính sách runtime/Attach API, quyền và phiên bản JDK.
+- **Startup:** `Premain-Class` + `-javaagent:agent.jar`; easy to audit/deploy and recommended for examples.
+- **Attach while JVM is running (if permitted by implementation):** `Agent-Class` + `agentmain`; depends on runtime/Attach API policy, permissions, and JDK version.
 
-Từ JDK 21/JEP 451, tải agent động bị siết chặt để hướng tới **integrity by default**. Theo package specification Java SE 26, HotSpot sử dụng `-XX:+EnableDynamicAgentLoading` để opt-in cho dynamic loading trong running JVM. **Không lấy khả năng attach thành một giả định luôn đúng**; ví dụ bài này hoàn toàn chạy startup `-javaagent`, **không tự attach** vào process khác.
+Since JDK 21/JEP 451, dynamic agent loading has been tightened toward **integrity by default**. Per the Java SE 26 package specification, HotSpot uses `-XX:+EnableDynamicAgentLoading` to opt in to dynamic loading in a running JVM. **Never assume attach capability is always enabled**; the examples in this lesson run strictly via startup `-javaagent`, **never attaching** to another process.
 
-### 2.4. Manifest là một phần bắt buộc của ví dụ
+### 2.4. The manifest is a required part of the example
 
 ~~~text
 Manifest-Version: 1.0
@@ -114,37 +114,37 @@ Can-Retransform-Classes: true
 Can-Redefine-Classes: true
 ~~~
 
-Đây là **nội dung manifest mẫu**, không phải Java code. Hai dòng `Can-...` là yêu cầu capability cho agent; chỉ có `Premain-Class` vẫn có thể khởi chạy agent, nhưng **không tự cấp quyền retransform/redefine**. JVM còn phải thực sự hỗ trợ capability đó.
+This is **sample manifest content**, not Java code. The two `Can-...` lines request capabilities for the agent; having only `Premain-Class` still launches the agent, yet **does not grant retransform/redefine permissions**. The JVM must also actually support those capabilities.
 
-### 2.5. Java agents có quyền nhạy cảm
+### 2.5. Java agents hold sensitive privileges
 
-Một agent có thể nhìn thấy nhiều classes và classfile bytes, thay đổi logic và đo runtime. Do đó:
-- Chỉ deploy agent JAR được kiểm soát nguồn gốc, chữ ký/hash và code review.
-- Không tải arbitrary agent từ request input.
-- Không nhúng bí mật vào manifest/agentArgs một cách vô ý.
-- Không dùng agent để tắt kiểm tra chứng chỉ, sửa sandbox hoặc can thiệp integrity.
-- Nếu dùng monitoring agent, giữ scope transformations và sampling có giới hạn.
-- Tách code demo khỏi production runtime.
+An agent can inspect many classes and classfile bytes, alter logic, and measure runtime behavior. Therefore:
+- Only deploy agent JARs with verified provenance, signatures/hashes, and code review.
+- Never load an arbitrary agent from request input.
+- Never inadvertently embed secrets in the manifest or `agentArgs`.
+- Never use an agent to disable certificate checks, alter sandboxes, or tamper with integrity.
+- When using a monitoring agent, keep transformation scope and sampling bounded.
+- Keep demo code separate from production runtimes.
 
-## 3. isModifiableClass(Class<?>) nói gì — và không nói gì?
+## 3. What does `isModifiableClass(Class<?>)` tell you — and what does it not?
 
-### 3.1. Hợp đồng API
+### 3.1. API contract
 
 ~~~java
 boolean eligible = instrumentation.isModifiableClass(MyService.class);
 ~~~
 
-Đây là **đoạn trích**, `instrumentation` được JVM cấp và `MyService` là class ứng dụng. `true` nghĩa là JVM coi class đó là **modifiable bằng redefinition hoặc retransformation về mặt class**. Kết quả **không phụ thuộc** vào hai booleans `isRetransformClassesSupported` / `isRedefineClassesSupported`.
+This is a **snippet**, where `instrumentation` was supplied by the JVM and `MyService` is an application class. `true` means the JVM considers the class **eligible to be modified by redefinition or retransformation at the class level**. The result **does not depend** on `isRetransformClassesSupported` or `isRedefineClassesSupported`.
 
-Javadoc quy định:
-- `isModifiableClass(null)` ném **`NullPointerException`**.
-- Primitive classes (ví dụ `int.class` / `Integer.TYPE`) **không modifiable**.
-- Array classes (ví dụ `String[].class`, `int[].class`) **không modifiable**.
-- Một số classes khác có thể bị JVM/provider coi là nonmodifiable; đừng giả định mọi named class đều true.
+Javadoc specifies:
+- `isModifiableClass(null)` throws **`NullPointerException`**.
+- Primitive classes (e.g., `int.class` / `Integer.TYPE`) are **not modifiable**.
+- Array classes (e.g., `String[].class`, `int[].class`) are **not modifiable**.
+- Certain other classes may be considered unmodifiable by the JVM/provider; never assume every named class returns `true`.
 
-### 3.2. Cùng một class, hai agent có thể có quyền khác nhau
+### 3.2. Two agents on the same class can have different permissions
 
-Giả sử trên JVM đang chạy:
+Suppose on a running JVM:
 
 ~~~text
 isModifiableClass(Target.class)        = true
@@ -152,40 +152,40 @@ isRetransformClassesSupported()         = false
 isRedefineClassesSupported()            = false
 ~~~
 
-Đây là **tổ hợp hợp lệ**. Nó không mâu thuẫn: class có thể được sửa về mặt loại class, nhưng agent **chưa được capability** thực hiện operation. Demo thực tế cuối bài ghi đúng ba giá trị này với manifest tắt capabilities.
+This is a **valid combination**. There is no contradiction: the class is eligible by kind to be modified, yet the running agent **was not granted the capability** to perform the operations. The practical demo at the end of this lesson reproduces these exact three values with a capability-disabled manifest.
 
-### 3.3. Vì sao tên method dễ gây hiểu nhầm?
+### 3.3. Why is the method name misleading?
 
-Tên `isModifiableClass` nghe giống “có thể sửa ngay”, nhưng thực chất nên đọc như:
+The name `isModifiableClass` sounds like "can be modified right now", whereas it really means:
 
-> “Class `C` có đủ điều kiện về bản thân class để retransform/redefine hay không?”
+> "Is class `C` itself eligible in kind for retransformation/redefinition?"
 
-Để thực hiện một operation thực tế, cần **ít nhất bốn điều kiện**:
+To actually perform an operation, **at least four conditions** are needed:
 
-1. Agent đã có `Instrumentation` từ JVM.
-2. JVM + agent configuration có capability operation tương ứng.
-3. Class cụ thể `isModifiableClass(C)==true`.
-4. Bytecode transformation hợp lệ trong giới hạn JVM TI, không gây format/linkage/schema problem.
+1. The agent has obtained `Instrumentation` from the JVM.
+2. The JVM + agent configuration has the corresponding operation capability.
+3. The specific class satisfies `isModifiableClass(C) == true`.
+4. The bytecode transformation is valid within JVM TI limits, causing no format/linkage/schema issues.
 
-Ngoài ra còn security/operational controls và sự an toàn của transformation. Chỉ đạt 1–3 vẫn **không** là “sửa chắc chắn thành công”.
+In addition, security/operational controls and transformation safety apply. Satisfying conditions 1–3 still **does not** guarantee "modification will succeed".
 
-### 3.4. Giá trị true không đồng nghĩa “có thể sửa mọi thứ”
+### 3.4. `true` does not mean "anything can be changed"
 
-Một ordinary class `Target` trả true **không bảo đảm** có thể:
-- thêm/xóa fields/methods tùy tiện;
-- thay đổi superclass hoặc implemented interfaces;
-- đổi tên field/method, descriptors hay modifier không được VM cho phép;
-- thay một classfile bằng bytes không hợp lệ;
-- biến application classes thành members của module khác;
-- sửa finality/identity ngoài các ràng buộc JVM TI;
-- phá classloader linkage hoặc signature constraints;
-- có ngay behavior mới trên những active stack frames đang thực thi version cũ.
+An ordinary class `Target` returning `true` **does not guarantee** you can:
+- arbitrarily add or remove fields/methods;
+- change the superclass or implemented interfaces;
+- rename fields/methods, or change descriptors or modifiers disallowed by the VM;
+- replace a classfile with invalid bytes;
+- move application classes into another module;
+- alter finality/identity outside JVM TI constraints;
+- break classloader linkage or signature constraints;
+- see immediate new behavior on active stack frames currently executing the old version.
 
-Các thay đổi hỗ trợ phụ thuộc giới hạn retransform/redefine của JVM và JVM TI. Demo chỉ **retransform không thay bytes** và **redefine bằng class bytes gốc**, nhằm minh họa capability mà không rủi ro đổi behavior.
+Supported changes depend on JVM and JVM TI retransform/redefine limits. The demo only **retransforms without changing bytes** and **redefines using original class bytes**, demonstrating capabilities without risking behavioral alteration.
 
-## 4. Ba kiểm tra phải được đặt cạnh nhau
+## 4. Three checks that must sit side by side
 
-Một agent thường kiểm tra:
+An agent typically checks:
 
 ~~~java
 boolean classEligible = inst.isModifiableClass(targetClass);
@@ -193,31 +193,31 @@ boolean canRetransform = inst.isRetransformClassesSupported();
 boolean canRedefine = inst.isRedefineClassesSupported();
 ~~~
 
-Đây là đoạn trích. Mỗi kết quả có **một phạm vi** riêng:
+This is a snippet. Each result has a **distinct scope**:
 
-| Kiểm tra | Phạm vi | Điều kiện chính | Không có nghĩa |
+| Check | Scope | Primary condition | Does not mean |
 | --- | --- | --- | --- |
-| `isModifiableClass(c)` | Class cụ thể | VM cho phép class được sửa loại này | Agent có quyền gọi operation |
-| `isRetransformClassesSupported()` | JVM + agent config | Manifest yêu cầu + VM supports retransform | Mọi class đều modifiable |
-| `isRedefineClassesSupported()` | JVM + agent config | Manifest yêu cầu + VM supports redefine | Bytecode nào cũng hợp lệ |
-| `isNativeMethodPrefixSupported()` | JVM + agent config | Capability native prefix được bật và supported | Có quyền retransform/redefine |
-| `isModifiableModule(module)` | Module cụ thể | Module có thể thay đổi qua `redefineModule` | Class trong module luôn modifiable |
+| `isModifiableClass(c)` | Specific class | VM allows modifying this kind of class | Agent has permission to call the operation |
+| `isRetransformClassesSupported()` | JVM + agent config | Manifest requested + VM supports retransform | Every class is modifiable |
+| `isRedefineClassesSupported()` | JVM + agent config | Manifest requested + VM supports redefine | Any bytecode is valid |
+| `isNativeMethodPrefixSupported()` | JVM + agent config | Native prefix capability enabled and supported | Has retransform/redefine permission |
+| `isModifiableModule(module)` | Specific module | Module can be modified via `redefineModule` | Classes in the module are necessarily modifiable |
 
-### 4.1. Quy tắc cho retransformation
+### 4.1. Rule for retransformation
 
 ~~~java
 if (!inst.isRetransformClassesSupported()) {
-    // Báo thiếu capability; không gọi addTransformer(t, true).
+    // Report missing capability; do not call addTransformer(t, true).
 } else if (!inst.isModifiableClass(Target.class)) {
-    // Class không đủ điều kiện, không thử retransform.
+    // Class is ineligible; do not attempt retransform.
 } else {
     inst.retransformClasses(Target.class);
 }
 ~~~
 
-**Đoạn trích**, `Target`/`inst` đã được khai báo. Khi thực hiện **phải tiếp tục xử lý exceptions** vì checks không guarantee success. Không viết `if(inst.isModifiableClass(c)) inst.retransformClasses(c)` mà bỏ qua retransform capability.
+**Snippet**, assuming `Target`/`inst` are declared. When executing, **you must still handle exceptions** because checks do not guarantee success. Never write `if (inst.isModifiableClass(c)) inst.retransformClasses(c)` while omitting the retransform capability check.
 
-### 4.2. Quy tắc cho redefinition
+### 4.2. Rule for redefinition
 
 ~~~java
 if (inst.isRedefineClassesSupported()
@@ -226,30 +226,30 @@ if (inst.isRedefineClassesSupported()
 }
 ~~~
 
-**Đoạn trích**, `replacementBytes` là classfile bytes đã chuẩn bị/validate, cùng binary name với Target, và `ClassDefinition` thuộc `java.lang.instrument`. Đừng dùng `redefineClasses` khi chỉ có bytes tùy ý từ external requests. Nếu muốn xử lý thay đổi có cấu trúc (new fields/methods), cần hiểu **giới hạn JVM TI** thay vì giả định hot swap bất kỳ.
+**Snippet**, where `replacementBytes` is prepared/validated classfile bytes sharing `Target`'s binary name, and `ClassDefinition` belongs to `java.lang.instrument`. Never pass arbitrary bytes from external requests into `redefineClasses`. If you need structural changes (new fields/methods), understand **JVM TI limits** rather than assuming arbitrary hot swap.
 
-### 4.3. Capability và eligibility độc lập
+### 4.3. Capability and eligibility are independent
 
-| Class eligible? | Agent retransformation supported? | Có thể gọi retransform? | Kết luận |
+| Class eligible? | Agent retransformation supported? | Can call `retransform`? | Conclusion |
 | --- | --- | --- | --- |
-| false | false | Không | Hai lớp điều kiện đều thiếu |
-| false | true | Không | Class không được sửa dù agent có capability |
-| true | false | Không | **Class eligible, agent chưa có capability** |
-| true | true | Có thể thử, vẫn phải xử lý lỗi | Bytecode/VM constraints có thể từ chối |
+| `false` | `false` | No | Both layers of conditions are missing |
+| `false` | `true` | No | Class cannot be modified even though agent has capability |
+| `true` | `false` | No | **Class is eligible, agent lacks capability** |
+| `true` | `true` | May attempt; still handle errors | Bytecode/VM constraints may reject |
 
-Tương tự với redefinition: ghép `isModifiableClass` với `isRedefineClassesSupported`. **Không có logic “true OR true”**: muốn sử dụng một operation phải đạt cả capability và class eligibility của operation đó.
+The same holds for redefinition: combine `isModifiableClass` with `isRedefineClassesSupported`. **There is no "true OR true" logic**: using an operation requires both the capability and the class's eligibility for that operation.
 
-### 4.4. Có quyền redefine không suy ra có quyền retransform
+### 4.4. Having redefine permission does not imply retransform permission
 
-Manifest `Can-Redefine-Classes: true` và `Can-Retransform-Classes: false` có thể tạo ra agent chỉ dùng được redefinition, không đăng ký transformer retransformation-capable. Hai capabilities là hai lựa chọn **riêng**, có thể bật một hoặc cả hai hoặc không cái nào.
+A manifest with `Can-Redefine-Classes: true` and `Can-Retransform-Classes: false` creates an agent that can perform redefinition only, and cannot register a retransformation-capable transformer. The two capabilities are **separate choices**: you can enable one, both, or neither.
 
-### 4.5. Test agent flags trên JVM thực tế
+### 4.5. Test agent flags on the actual JVM
 
-Những booleans capability thường ổn định trong một lần JVM instantiation theo Javadoc, nên có thể kiểm tra và lập capability report ở `premain` hoặc startup. Nhưng không hardcode expected result trên mọi vendor, JVM mode, image jlink, managed runtime hay agent configuration. Test manifest + JVM đang chạy và chỉ sử dụng functionality thực sự supported.
+Capability booleans are generally constant within a single JVM instantiation per Javadoc, so you can check and build a capability report in `premain` or at startup. However, never hardcode expected results across every vendor, JVM mode, `jlink` image, managed runtime, or agent config. Test the manifest + running JVM and use only genuinely supported functionality.
 
-## 5. Các class không thể sửa: primitive, array và hidden
+## 5. Classes that cannot be modified: primitives, arrays, and hidden classes
 
-### 5.1. Primitive và array: quy tắc xác định
+### 5.1. Primitives and arrays: deterministic rule
 
 ~~~java
 boolean a = inst.isModifiableClass(int.class);       // false
@@ -257,11 +257,11 @@ boolean b = inst.isModifiableClass(String[].class);  // false
 boolean c = inst.isModifiableClass(int[][].class);   // false
 ~~~
 
-**Đoạn trích**. Primitive và array classes **không modifiable**, bất kể manifest hoặc JVM retransform/redefine flags. Không thể “đổi array layout” hay “instrument primitive class” qua Java Instrumentation API.
+**Snippet**. Primitive and array classes are **not modifiable**, regardless of manifest or JVM retransform/redefine flags. You cannot "change array layout" or "instrument a primitive class" via the Java Instrumentation API.
 
-### 5.2. Hidden classes từ Java hiện đại
+### 5.2. Hidden classes in modern Java
 
-Java có **hidden classes**, ví dụ từ `MethodHandles.Lookup.defineHiddenClass` (API chính thức từ Java 15). Chúng thường dùng cho runtime-generated implementation artifacts và không có binary name có thể discover/resolve như ordinary classes. Theo JVM TI rules, **hidden classes không retransform/redefine được**; trên OpenJDK 24 đã kiểm thử, `inst.isModifiableClass(hiddenClass)` trả false.
+Java supports **hidden classes**, such as those created by `MethodHandles.Lookup.defineHiddenClass` (official API since Java 15). They are typically used for runtime-generated implementation artifacts and lack a discoverable/resolvable binary name like ordinary classes. Per JVM TI rules, **hidden classes cannot be retransformed or redefined**; on OpenJDK 24 as tested, `inst.isModifiableClass(hiddenClass)` returns `false`.
 
 ~~~java
 Class<?> hidden = MethodHandles.lookup()
@@ -272,51 +272,51 @@ boolean hiddenClassFlag = hidden.isHidden();
 boolean modifiable = inst.isModifiableClass(hidden);
 ~~~
 
-**Đoạn trích**, `templateBytes` phải là bytes của class hợp lệ cùng package với lookup class, và các biến/permissions phải sẵn. Demo có file `HiddenTemplate.class` làm byte source để không cần bytecode-generation library.
+**Snippet**, where `templateBytes` must be valid bytes of a class in the same package as the lookup class, with variables/permissions in place. The demo uses `HiddenTemplate.class` as its byte source to avoid needing a bytecode-generation library.
 
-### 5.3. Vì sao getAllLoadedClasses có hidden nhưng không modifiable?
+### 5.3. Why does `getAllLoadedClasses` contain hidden classes even though they are unmodifiable?
 
-`Instrumentation.getAllLoadedClasses()` trả cả **hidden classes/interfaces** và **array classes** theo Javadoc, nhưng `isModifiableClass` vẫn có thể trả false cho chúng. **“Đang loaded” khác “eligible để sửa”.** Đừng làm vòng lặp `for (Class<?> c : inst.getAllLoadedClasses()) inst.retransformClasses(c)`: nhiều phần tử không modifiable, có thể bao gồm platform internals.
+`Instrumentation.getAllLoadedClasses()` returns **hidden classes/interfaces** and **array classes** per Javadoc, yet `isModifiableClass` can still return `false` for them. **"Currently loaded" differs from "eligible to modify".** Never loop `for (Class<?> c : inst.getAllLoadedClasses()) inst.retransformClasses(c)`: many elements are unmodifiable and may include platform internals.
 
 ~~~java
 for (Class<?> c : inst.getAllLoadedClasses()) {
     if (!c.isPrimitive() && !c.isArray()
             && !c.isHidden()
             && inst.isModifiableClass(c)) {
-        // Vẫn phải chọn allowlisted target và capability phù hợp.
+        // Still must select allowlisted targets and verify capability.
     }
 }
 ~~~
 
-**Đoạn trích**, không nên dùng vòng lặp này để tự động transform mọi eligible class. Nó chỉ cho thấy một số checks; còn phải lọc scope theo package/classloader/module và tránh agents/JDK/system classes không thuộc mục tiêu.
+**Snippet** — do not use this loop to automatically transform every eligible class. It only shows basic filters; you must also scope by package/classloader/module and avoid agents/JDK/system classes outside your target set.
 
-### 5.4. getInitiatedClasses khác getAllLoadedClasses
+### 5.4. `getInitiatedClasses` differs from `getAllLoadedClasses`
 
-`getInitiatedClasses(loader)` trả những classes mà loader có thể tìm bằng class name/linkage; **không bao gồm hidden classes** và array có hidden element type theo Javadoc Java 26. Một agent không được suy rằng class vắng khỏi `getInitiatedClasses` thì nó chưa loaded. Điều này quan trọng khi debug tooling của frameworks dùng dynamic generated/hidden classes.
+`getInitiatedClasses(loader)` returns classes that `loader` can locate by class name/linkage; it **does not include hidden classes** or arrays with a hidden element type per Java 26 Javadoc. An agent must not infer from a class's absence in `getInitiatedClasses` that it is not loaded. This matters when debugging tooling for frameworks using dynamically generated/hidden classes.
 
-### 5.5. Null argument có contract rõ
+### 5.5. Clear contract for a `null` argument
 
 ~~~java
 try {
     inst.isModifiableClass(null);
     throw new AssertionError("Expected NullPointerException");
 } catch (NullPointerException expected) {
-    // Đúng theo API contract.
+    // Matches the API contract.
 }
 ~~~
 
-**Đoạn trích**. Nếu đầu vào từ dynamic class discovery, kiểm tra null trước và quyết định lý do skip; đừng catch NPE toàn bộ pipeline khiến lỗi lập trình khó tìm.
+**Snippet**. If input comes from dynamic class discovery, check for `null` beforehand and record why it was skipped; never catch `NullPointerException` broadly around an entire pipeline where programming bugs become hard to diagnose.
 
-## 6. Retransform khác redefine thế nào?
+## 6. How does retransform differ from redefine?
 
-### 6.1. Retransformation: chạy lại chuỗi transformers
+### 6.1. Retransformation: re-running the transformer chain
 
-`retransformClasses(Class<?>... classes)` yêu cầu JVM lấy lại class definition/bytes gốc theo contract và áp các transformers theo quy tắc:
+`retransformClasses(Class<?>... classes)` instructs the JVM to retrieve the original class definition/bytes per contract and apply transformers according to these rules:
 
-1. Bắt đầu từ classfile bytes ban đầu hoặc bytes từ definition có sẵn phù hợp.
-2. Transformers **đã đăng ký nhưng không capable retransformation** có những kết quả transformations trước được **tái sử dụng**, không nhất thiết gọi transform method lại.
-3. Transformers đã đăng ký với `canRetransform=true` được JVM gọi lại khi retransform.
-4. JVM kiểm tra/verify/install bytes kết quả theo giới hạn class transformations.
+1. Starts from initial classfile bytes or the appropriate existing definition bytes.
+2. Transformers **already registered as retransformation-incapable** have their prior transformation outputs **reused**, without necessarily re-invoking their `transform` methods.
+3. Transformers registered with `canRetransform=true` are called again by the JVM during retransform.
+4. The JVM verifies and installs the resulting bytes within class transformation limits.
 
 ~~~java
 inst.addTransformer(transformer, true);
@@ -327,38 +327,38 @@ try {
 }
 ~~~
 
-**Đoạn trích**. Cần kiểm tra `isRetransformClassesSupported` và `isModifiableClass(Target.class)` trước. `transformer` phải trả bytes hợp lệ hoặc **`null`** để không đổi classfile. Cleanup transformer là yêu cầu lifecycle tốt; dù đã remove, có thể còn transform invocations đang chạy do concurrent class loading, nên transformer phải thread-safe/defensive.
+**Snippet**. Check `isRetransformClassesSupported` and `isModifiableClass(Target.class)` first. `transformer` must return valid bytes or **`null`** to leave the classfile unchanged. Cleaning up transformers is good lifecycle practice; even after removal, in-flight `transform` invocations may still run due to concurrent class loading, so transformers must be thread-safe and defensive.
 
-### 6.2. Redefinition: truyền classfile bytes thay thế
+### 6.2. Redefinition: supplying replacement classfile bytes
 
-`redefineClasses(new ClassDefinition(Target.class, bytes))` dùng một definition byte array cụ thể, phù hợp khi muốn thay class definition có kiểm soát. Nếu bytes gốc đã có sẵn và bạn chỉ muốn quan sát pipeline, retransform thường phù hợp hơn. Trong demo, redefinition bằng **chính bytes gốc được compile** để kiểm tra capability mà không thực hiện thay đổi hành vi.
+`redefineClasses(new ClassDefinition(Target.class, bytes))` installs a specific byte array definition, appropriate when replacing a class definition in a controlled manner. When original bytes are already managed and you just want to run/observe the pipeline, `retransform` is usually more appropriate. In the demo, redefinition uses the **exact originally compiled bytes** to verify capability without altering behavior.
 
-### 6.3. Structural changes bị giới hạn
+### 6.3. Structural changes are restricted
 
-Những giới hạn có thể gồm cấm thay đổi:
-- tên/descriptor methods và fields;
+Restrictions may forbid changing:
+- method and field names/descriptors;
 - modifiers;
 - inheritance hierarchy;
-- thêm/xóa fields hoặc methods;
-- một số class attributes hoặc references.
+- adding/removing fields or methods;
+- certain class attributes or references.
 
-Chi tiết phụ thuộc JVM TI và JDK implementation; đừng viết một hot reload tool cho schema changes mà giả định Java Instrumentation hỗ trợ mọi thay đổi. `isModifiableClass==true` **không bảo đảm** `redefineClasses` với bytes thay đổi cấu trúc sẽ thành công.
+Details depend on JVM TI and JDK implementation; never build a schema-changing hot-reload tool assuming Java Instrumentation supports arbitrary edits. `isModifiableClass == true` **does not guarantee** `redefineClasses` with structurally altered bytes will succeed.
 
-### 6.4. Behavior của active stack frames
+### 6.4. Behavior of active stack frames
 
-Nếu một method có frames đang chạy vào lúc retransform/redefine, những frames đó có thể tiếp tục dùng **bytecodes phiên bản cũ**, còn invocations mới thấy method mới. Không nên mong thay đổi atomically business semantics trên tất cả đang chạy requests.
+If a method has active frames running when retransform/redefine occurs, those frames can continue executing **old-version bytecodes**, while new invocations see the new method. Do not expect business semantics to switch atomically across all in-flight requests.
 
-### 6.5. Static state và object instances
+### 6.5. Static state and object instances
 
-Redefinition/retransformation **không tự chạy lại class initializers** và không reset giá trị static variables theo ý muốn. Existing objects vẫn là instances của class đó. Vì thế hot-swap code không thay một migration dữ liệu, object state hoặc database schema migration.
+Redefinition/retransformation **does not automatically re-run class initializers** and does not reset static variables. Existing objects remain instances of that class. Therefore, hot-swapping code is no substitute for data, object state, or database schema migration.
 
-### 6.6. Nếu một batch lỗi
+### 6.6. When a batch fails
 
-Javadoc mô tả khi retransform/redefine thất bại, operation theo batch không install phần thành công ở nửa chừng như một kiểu “best effort”. Tuy nhiên một agent có nhiều transformers/side effects khác (logging, metrics, external writes) vẫn phải quản lý chúng; không coi mọi hành động application-level là rollback tự động.
+Javadoc specifies that when retransform/redefine fails, the batch operation does not install a partial subset in a "best effort" manner. However, an agent with side effects (logging, metrics, external writes) across transformers must still manage them; application-level actions are not rolled back automatically.
 
-## 7. ClassFileTransformer: cách viết đúng trong Java 17+
+## 7. `ClassFileTransformer`: writing it properly in Java 17+
 
-`ClassFileTransformer` có các method signatures liên quan Java modules. Java 9+ cung cấp overload có `Module module`; overload năm tham số cũ vẫn dùng được và nhận callbacks qua default forwarding. Bài demo override **bản năm tham số** tương thích Java 17:
+`ClassFileTransformer` defines method signatures tied to Java modules. Java 9+ adds the overload taking `Module module`; the older five-parameter overload still works and receives callbacks via default forwarding. The demo overrides the **five-parameter version** for Java 17 compatibility:
 
 ~~~java
 ClassFileTransformer transformer = new ClassFileTransformer() {
@@ -370,22 +370,22 @@ ClassFileTransformer transformer = new ClassFileTransformer() {
                 && classBeingRedefined == Target.class) {
             calls.incrementAndGet();
         }
-        return null; // Không sửa bytes.
+        return null; // Do not modify bytes.
     }
 };
 ~~~
 
-Đây là **đoạn trích**, cần imports `java.lang.instrument.ClassFileTransformer`, `java.security.ProtectionDomain` và `java.util.concurrent.atomic.AtomicInteger`; `calls` và `Target` được định nghĩa trong chương trình hoàn chỉnh.
+This is a **snippet**, requiring imports for `java.lang.instrument.ClassFileTransformer`, `java.security.ProtectionDomain`, and `java.util.concurrent.atomic.AtomicInteger`; `calls` and `Target` are defined in the complete program.
 
-### 7.1. Vì sao trả null?
+### 7.1. Why return `null`?
 
-Theo contract, transformer trả `null` để báo **không thực hiện thay đổi**. Nó không có nghĩa class bị từ chối load hoặc callback thất bại. Trong bài, ta chỉ đếm callback khi retransform class mục tiêu, không tạo/patched bytecode nguy hiểm.
+Per the contract, returning `null` tells the JVM **no change was made**. It does not reject loading the class or indicate callback failure. Here we only count callbacks on the target class during retransformation without generating risky patched bytecode.
 
-### 7.2. classBeingRedefined dùng làm gì?
+### 7.2. What is `classBeingRedefined` for?
 
-Trong class load lần đầu, `classBeingRedefined` thường là `null`. Trong retransform/redefine của class đã có, JVM có thể đưa reference class cụ thể. Demo lọc cả binary/internal class name `CapabilityProbeApp$Target` và reference `Target.class` để tránh count những classes khác.
+During initial class loading, `classBeingRedefined` is typically `null`. During retransform/redefine of an existing class, the JVM passes the specific `Class` reference. The demo checks both the binary/internal class name `CapabilityProbeApp$Target` and `Target.class` reference equality to avoid counting unrelated classes.
 
-### 7.3. Method có Module từ Java 9
+### 7.3. Method with `Module` from Java 9
 
 ~~~java
 @Override
@@ -396,37 +396,37 @@ public byte[] transform(Module module, ClassLoader loader,
 }
 ~~~
 
-Đây là **đoạn trích**, để override version sáu tham số trong custom transformer. Nó giúp agent có module context, nhưng **không tự mở private packages**. Trong Java 17+, class transformer interface cung cấp default implementations, vì vậy không nên mặc định nó là một functional interface và viết lambda mà chưa kiểm tra API thực tế. Demo dùng anonymous classes, đã biên dịch và chạy thành công.
+This is a **snippet** for overriding the six-parameter version in a custom transformer. It gives the agent module context, yet **does not automatically open private packages**. In Java 17+, the interface provides `default` implementations, so do not assume it is a functional interface and write a lambda without checking the actual API. The demo uses anonymous classes, which compiled and ran cleanly.
 
-### 7.4. canRetransform flag được phân biệt tại registration
+### 7.4. `canRetransform` flag is set at registration
 
 ~~~java
-inst.addTransformer(transformer);        // Không capable retransformation.
-inst.addTransformer(transformer2, true); // Yêu cầu capable retransformation.
+inst.addTransformer(transformer);        // Not retransformation-capable.
+inst.addTransformer(transformer2, true); // Requests retransformation capability.
 ~~~
 
-Hai đoạn chỉ minh họa. Dòng thứ hai có thể ném **`UnsupportedOperationException`** khi agent/JVM không có capability, bất kể `isModifiableClass(Target.class)` là true. Với transformer không cần retransform, đừng yêu cầu true chỉ để “cho chắc”.
+Illustrative lines only. The second line can throw **`UnsupportedOperationException`** when the agent/JVM lacks capability, regardless of `isModifiableClass(Target.class)` being `true`. If a transformer does not need retransformation, do not pass `true` just "in case".
 
-### 7.5. Thực tế callback có thể xảy ra đồng thời
+### 7.5. Callbacks can execute concurrently in practice
 
-JVM class loading/retransformation có thể gọi transformer trên nhiều threads. Những callback nên nhanh, thread-safe, tránh recursion/classloading cycles và tránh gọi APIs gây deadlock trong transform. Một agent đo class transformations có thể dùng `AtomicInteger` hoặc bounded counters, không log mọi class ở production.
+JVM class loading/retransformation can invoke transformers on multiple threads. Callbacks should be fast, thread-safe, free of recursion/classloading cycles, and avoid APIs that deadlock during transform. An agent counting class transformations can use `AtomicInteger` or bounded counters rather than logging every class in production.
 
-## 8. Lab Java 17+: hai agent JAR, hai chế độ capability
+## 8. Java 17+ lab: two agent JARs, two capability modes
 
-Bài lab không cần thư viện ngoài JDK. Nó gồm ba file Java:
-1. **`DemoAgent.java`**: agent startup nhận `Instrumentation` qua `premain`.
-2. **`HiddenTemplate.java`**: class nhỏ dùng để tạo hidden class trong test.
-3. **`CapabilityProbeApp.java`**: kiểm thử capability matrix, class eligibility, hidden/array/primitive, transformer callback và thao tác retransform/redefine.
+This lab requires no libraries outside the JDK. It consists of three Java files:
+1. **`DemoAgent.java`**: startup agent receiving `Instrumentation` in `premain`.
+2. **`HiddenTemplate.java`**: small class used to define a hidden class in the test.
+3. **`CapabilityProbeApp.java`**: tests the capability matrix, class eligibility, hidden/array/primitive classes, transformer callbacks, and retransform/redefine operations.
 
-Ta tạo **hai agent JAR từ cùng DemoAgent.class**, chỉ khác **manifest**:
-- `agent-enabled.jar` yêu cầu `Can-Retransform-Classes: true` và `Can-Redefine-Classes: true`.
-- `agent-disabled.jar` đặt cả hai về false.
+We build **two agent JARs from the same `DemoAgent.class`**, differing only in their **manifests**:
+- `agent-enabled.jar` requests `Can-Retransform-Classes: true` and `Can-Redefine-Classes: true`.
+- `agent-disabled.jar` sets both to `false`.
 
-Cả hai đều khởi chạy bằng **`-javaagent`**, không dynamic attach. Trên **OpenJDK 24** đã kiểm thử, ứng dụng `Target` **modifiable trong cả hai run**, nhưng run disabled **không được thực hiện retransform/redefine**. Đây là khác biệt quan trọng nhất của bài.
+Both launch via **`-javaagent`**, without dynamic attach. On the tested **OpenJDK 24**, the application's `Target` is **modifiable in both runs**, yet the disabled run **is denied retransform/redefine**. That is the central distinction of this lesson.
 
-**Giới hạn môi trường:** mã compile theo `--release 17`; kết quả exact stdout được xác nhận trên OpenJDK 24. Với JDK/vendor không hỗ trợ một capability, chương trình assert có thể báo FAIL theo chủ ý; đó là **phát hiện sự khác nhau của môi trường**, không phải lý do tự bật các JVM internals hay sửa manifest mà không đánh giá.
+**Environment scope:** code compiles with `--release 17`; exact stdout was verified on OpenJDK 24. On a JDK/vendor that does not support a capability, the program's assertions may intentionally report FAIL; that **detects environment differences**, rather than justifying enabling JVM internals or altering manifests blindly.
 
-### 8.1. File DemoAgent.java
+### 8.1. `DemoAgent.java`
 
 ~~~java
 import java.lang.instrument.Instrumentation;
@@ -449,9 +449,9 @@ public final class DemoAgent {
 }
 ~~~
 
-**Giải thích:** JVM gọi `premain` trước application `main`, lưu reference đã được cấp vào static volatile field. `volatile` thể hiện publication semantics nếu reference được dùng giữa threads. Ví dụ đặt reference để học tập; production agents thường có lifecycle/config design riêng và không expose Instrumentation tùy tiện cho untrusted code.
+**Explanation:** The JVM invokes `premain` before application `main`, storing the supplied reference in a `static volatile` field. `volatile` provides publication semantics across threads. Storing the reference here is for educational inspection; production agents design proper lifecycle/configuration boundaries and never expose `Instrumentation` indiscriminately to untrusted code.
 
-### 8.2. File HiddenTemplate.java
+### 8.2. `HiddenTemplate.java`
 
 ~~~java
 public final class HiddenTemplate {
@@ -461,9 +461,9 @@ public final class HiddenTemplate {
 }
 ~~~
 
-**Giải thích:** Đây là bytecode nguồn cho `MethodHandles.lookup().defineHiddenClass`. Nó không chứa logic instrumentation và không cần classfile-generation tools; `getResourceAsStream("/HiddenTemplate.class")` sẽ đọc bytes compile từ classpath. Hidden class tạo ra chỉ để kiểm tra `Class.isHidden` và `isModifiableClass`.
+**Explanation:** This serves as the bytecode source for `MethodHandles.lookup().defineHiddenClass`. It contains no instrumentation logic and avoids requiring classfile-generation tools; `getResourceAsStream("/HiddenTemplate.class")` reads the compiled bytes from the classpath. The hidden class is created solely to test `Class.isHidden` and `isModifiableClass`.
 
-### 8.3. File CapabilityProbeApp.java
+### 8.3. `CapabilityProbeApp.java`
 
 ~~~java
 import java.io.InputStream;
@@ -593,9 +593,9 @@ public final class CapabilityProbeApp {
 }
 ~~~
 
-**Giải thích code:** `Target.message()` trả `"unchanged"`. Nhánh enabled đăng ký transformer capable retransform, callback đếm đúng class mục tiêu và trả `null` (không đổi bytes); sau đó redefine bằng original bytes. Nhánh disabled **cố tình thử ba thao tác không được cấp** trong test isolated để assert `UnsupportedOperationException`. Trong production, **không cần cố ném exception để dò capability**: dùng capability checks và xử lý lỗi theo policy.
+**Code explanation:** `Target.message()` returns `"unchanged"`. The `enabled` branch registers a retransform-capable transformer whose callback counts the target class and returns `null` (no byte edits); it then redefines with the original bytes. The `disabled` branch **intentionally tries all three ungranted operations** in an isolated test to assert `UnsupportedOperationException`. In production, **never try operations to provoke exceptions as capability discovery**: use capability checks and handle errors per policy.
 
-### 8.4. Hai manifest files
+### 8.4. Two manifest files
 
 **enabled.mf:**
 
@@ -615,11 +615,11 @@ Can-Retransform-Classes: false
 Can-Redefine-Classes: false
 ~~~
 
-Lưu các tệp manifest với **một dòng trống kết thúc** để bảo đảm JAR parser đọc đủ main attributes. `Can-...` là agent requests; nếu JVM không hỗ trợ capability thì `is...Supported()` vẫn có thể false dù manifest là true.
+Save both manifest files with **a trailing blank line** so the JAR parser reads all main attributes. `Can-...` are agent requests; if the JVM does not support a capability, `is...Supported()` can still return `false` even when the manifest says `true`.
 
-### 8.5. Compile và đóng gói bằng JDK tools
+### 8.5. Compile and package with JDK tools
 
-Trên terminal bash/Linux/macOS, trong thư mục chứa ba file Java và hai manifests:
+In bash/Linux/macOS, inside the folder containing the three Java files and two manifests:
 
 ~~~bash
 mkdir -p classes
@@ -630,7 +630,7 @@ java -javaagent:agent-enabled.jar -cp classes CapabilityProbeApp enabled
 java -javaagent:agent-disabled.jar -cp classes CapabilityProbeApp disabled
 ~~~
 
-Trên **PowerShell**:
+In **PowerShell**:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path classes | Out-Null
@@ -641,11 +641,11 @@ java "-javaagent:agent-enabled.jar" -cp classes CapabilityProbeApp enabled
 java "-javaagent:agent-disabled.jar" -cp classes CapabilityProbeApp disabled
 ~~~
 
-**Kỹ thuật lưu ý:** JVM nạp agent class từ JAR khi startup. Application có thể tham chiếu `DemoAgent` vì compiled `DemoAgent.class` có trong `-cp classes` của ví dụ. Hai JAR đóng gói **chỉ** agent class, không chứa application business classes. Dùng `jar --create --manifest` (JDK 17+) và kiểm tra file manifest đúng path. Trên cả hai môi trường cần tạo manifests **trước khi chạy lệnh đóng JAR**. Không cần external network hay third-party dependencies.
+**Technical note:** The JVM loads the agent class from the JAR at startup. The application can reference `DemoAgent` because compiled `DemoAgent.class` is also in `-cp classes` for this example. Both JARs package **only** the agent class, not application business classes. Use `jar --create --manifest` (JDK 17+) and check manifest paths. On both platforms, create the manifest files **before running the JAR build commands**. No external network or third-party dependencies needed.
 
-### 8.6. Stdout chính xác — capability enabled
+### 8.6. Exact stdout — capability enabled
 
-Đã chạy trên **OpenJDK 24**, compile target **Java 17**:
+Run on **OpenJDK 24**, compile target **Java 17**:
 
 ~~~text
 agent-premain=true
@@ -666,9 +666,9 @@ target-method-preserved=true
 tests=PASS
 ~~~
 
-Đây là một **run test thực tế**; không diễn giải nó thành bảo đảm các vendor/JVM tương lai phải trả đúng tất cả flags, nhất là `target-modifiable`, `Can-...Supported` của runtime khác.
+This is an **actual test run**; do not interpret it as a guarantee that future vendors/JVMs return identical flags, especially `target-modifiable` or `Can-...Supported` on other runtimes.
 
-### 8.7. Stdout chính xác — capability disabled
+### 8.7. Exact stdout — capability disabled
 
 ~~~text
 agent-premain=true
@@ -689,111 +689,111 @@ target-method-preserved=true
 tests=PASS
 ~~~
 
-**Kết quả then chốt:** **`target-modifiable=true` ở cả hai runs**, nhưng với manifest disabled thì `retransformClasses`, `redefineClasses` và `addTransformer(t,true)` đều bị từ chối. Điều này khớp trực tiếp với Javadoc: class-level eligibility **không** bị quyết định bởi quyền agent.
+**Key outcome:** **`target-modifiable=true` in both runs**, yet with the disabled manifest, `retransformClasses`, `redefineClasses`, and `addTransformer(t, true)` were all rejected. This directly matches the Javadoc: class-level eligibility **is not** determined by agent permissions.
 
-### 8.8. Đọc ý nghĩa từng nhóm output
+### 8.8. Reading each output group
 
-| Output | Điều được chứng minh |
+| Output | What is proven |
 | --- | --- |
-| `agent-premain=true` | Agent đã được JVM gọi ở startup |
-| `can-retransform/can-redefine` | Capability thực tại trên JVM + manifest profile |
-| `target-modifiable=true` | Ordinary Target eligible trên OpenJDK 24 trong cả hai runs |
-| `primitive-modifiable=false` | `int.class` không sửa được |
-| `array-modifiable=false` | `String[].class` không sửa được |
-| `hidden-is-hidden=true` | Class được tạo qua defineHiddenClass thật sự hidden |
-| `hidden-modifiable=false` | Hidden class không retransform/redefine được trong JVM test |
-| `all-loaded-includes-hidden=true` | getAllLoadedClasses có thể liệt kê hidden, không đồng nghĩa modifiable |
-| `null-class-rejected=true` | isModifiableClass(null) ném NPE |
-| `retransform-callback-observed=true` | Có transformer capable nhận callback trên Target |
-| `redefine-done=true` | redefineClasses original bytes thành công khi có capability |
-| `target-method-preserved=true` | Demo không làm thay đổi behavior method |
-| `...-rejected=true` | Agent không có capability bị từ chối chính xác |
-| `tests=PASS` | Mọi assertions trong fixture này đạt |
+| `agent-premain=true` | JVM invoked the agent at startup |
+| `can-retransform/can-redefine` | Effective capability of JVM + manifest profile |
+| `target-modifiable=true` | Ordinary `Target` is eligible on OpenJDK 24 in both runs |
+| `primitive-modifiable=false` | `int.class` cannot be modified |
+| `array-modifiable=false` | `String[].class` cannot be modified |
+| `hidden-is-hidden=true` | Class created via `defineHiddenClass` is genuinely hidden |
+| `hidden-modifiable=false` | Hidden class cannot be retransformed/redefined on test JVM |
+| `all-loaded-includes-hidden=true` | `getAllLoadedClasses` can list hidden classes without implying modifiability |
+| `null-class-rejected=true` | `isModifiableClass(null)` throws NPE |
+| `retransform-callback-observed=true` | Capable transformer received callback for `Target` |
+| `redefine-done=true` | `redefineClasses` with original bytes succeeds when capable |
+| `target-method-preserved=true` | Demo left method behavior unchanged |
+| `...-rejected=true` | Agent lacking capability is properly rejected |
+| `tests=PASS` | All assertions in this fixture passed |
 
-### 8.9. Bài không thay bytecode nghiệp vụ
+### 8.9. This lesson does not alter business bytecode
 
-Mục đích là **kiểm tra khả năng**. Transformer trả null, redefinition dùng đúng bytes compiled, không cài bytecode injected. Không dùng file này như một mẫu production agent để thay đổi hệ thống trong lúc có requests; chỉ dùng để hiểu contracts và các check cần thiết.
+The goal is **capability verification**. The transformer returns `null`, and redefinition uses the exact compiled bytes without injecting bytecode. Do not use this file as a production agent template to modify systems under live traffic; use it to understand contracts and required checks.
 
-### 8.10. Tại sao test cần hai agent JAR?
+### 8.10. Why does the test need two agent JARs?
 
-Nếu chỉ chạy một manifest enabled, bạn sẽ thấy `modifiable=true` và `canRetransform=true` rồi dễ suy sai rằng chúng liên quan nguyên nhân trực tiếp. Đổi **duy nhất capability manifest** mà giữ nguyên class, JVM và source chứng minh tính độc lập: `modifiable` vẫn true trong disabled profile, còn operation permissions thay đổi. Đây là một **controlled experiment**, không phải lý thuyết suy diễn.
+If you only ran an enabled manifest, you would see `modifiable=true` and `canRetransform=true` and easily misattribute a direct causal link between them. Changing **only the capability manifest** while holding class, JVM, and source constant proves independence: `modifiable` stays `true` in the disabled profile while operation permissions change. This is a **controlled experiment**, not speculative theory.
 
-## 9. Những trường hợp false và exception phải phân biệt
+## 9. `false` results and exceptions that must be distinguished
 
-### 9.1. isModifiableClass returns false
+### 9.1. `isModifiableClass` returns `false`
 
-Đây là class-level result, ví dụ primitive/array/hidden hoặc JVM-specific class. Không nên thử retransform/redefine để “kiểm tra lại bằng may rủi” trên production. Nếu class bắt buộc cho tính năng, báo unsupported target; nếu optional, skip với reason.
+This is a class-level outcome, e.g., primitive, array, hidden, or JVM-specific classes. Do not call retransform/redefine anyway "on the off chance it works" in production. If the class is mandatory for a feature, report an unsupported target; if optional, skip with a reason.
 
-### 9.2. isRetransformClassesSupported returns false
+### 9.2. `isRetransformClassesSupported` returns `false`
 
-Đây là capability của JVM configuration **cho agent**. `addTransformer(t,true)` và `retransformClasses(...)` có thể ném `UnsupportedOperationException`. Việc đổi `isModifiableClass` không thể tạo lại capability. Cần sửa manifest/deployment (nếu được duyệt) hoặc chọn chế độ instrumentation khác.
+This reflects JVM configuration capability **for the agent**. `addTransformer(t, true)` and `retransformClasses(...)` can throw `UnsupportedOperationException`. Changing `isModifiableClass` cannot synthesize this capability. You must update the manifest/deployment (if approved) or choose another instrumentation mode.
 
-### 9.3. isRedefineClassesSupported returns false
+### 9.3. `isRedefineClassesSupported` returns `false`
 
-`redefineClasses(...)` bị `UnsupportedOperationException` dù class có thể eligible. Muốn redefinition, JVM phải hỗ trợ và agent manifest phải yêu cầu `Can-Redefine-Classes: true`, cùng giới hạn classfile.
+`redefineClasses(...)` throws `UnsupportedOperationException` even when the class is eligible. For redefinition, the JVM must support it and the agent manifest must request `Can-Redefine-Classes: true`, alongside classfile limits.
 
-### 9.4. UnmodifiableClassException
+### 9.4. `UnmodifiableClassException`
 
-`retransformClasses` và `redefineClasses` có thể ném `UnmodifiableClassException` khi class cụ thể **không thể sửa**. Một preflight `isModifiableClass(c)==false` đủ để không thử với known unsupported targets, nhưng một operation thực tế vẫn phải xử lý exceptions; state/runtime support có thể phụ thuộc JVM và từng class.
+`retransformClasses` and `redefineClasses` can throw `UnmodifiableClassException` when a specific class **cannot be modified**. Preflighting `isModifiableClass(c) == false` avoids attempting known unsupported targets, yet real operations must still handle exceptions; runtime support can depend on the JVM and individual class.
 
-### 9.5. UnsupportedOperationException
+### 9.5. `UnsupportedOperationException`
 
-Có thể xuất hiện vì:
-- Agent/JVM không cho retransform/redefine.
-- `addTransformer(transformer,true)` được gọi khi unsupported.
-- Transformation cố thay đổi những cấu trúc classfile bị VM cấm.
+May occur because:
+- The agent/JVM disallows retransform/redefine.
+- `addTransformer(transformer, true)` was called when unsupported.
+- Transformation attempted classfile structural changes forbidden by the VM.
 
-Cùng một exception class có thể phản ánh nguyên nhân khác nhau; log operation name, manifest profile, capability booleans, class identity và error context thay vì chỉ in `"not supported"` chung chung.
+The same exception class can reflect different causes; log operation name, manifest profile, capability booleans, class identity, and error context instead of printing a generic `"not supported"`.
 
-### 9.6. ClassFormatError và LinkageError
+### 9.6. `ClassFormatError` and `LinkageError`
 
-Ngay cả khi capabilities true, classfile bytes mới có thể:
-- sai định dạng;
-- không khớp binary class name;
-- dùng classfile version không được JVM hỗ trợ;
-- có circularities/linkage errors;
-- vi phạm verification/constraints.
+Even when capabilities are `true`, new classfile bytes may:
+- be malformed;
+- fail to match the binary class name;
+- use a classfile version unsupported by the JVM;
+- contain circularities/linkage errors;
+- violate verification/constraints.
 
-Đừng catch hết `Throwable` rồi coi như đã instrument. Với startup agent, lỗi ở transformation paths cần được xử lý có kiểm soát: tùy ứng dụng, **fail startup** nếu instrumentation bảo mật bắt buộc, hoặc **degrade/log rõ** nếu profiling chỉ optional. Không sửa bytecode một cách tùy tiện để bỏ qua verifier.
+Never catch `Throwable` broadly and pretend instrumentation succeeded. For startup agents, failures along transformation paths require controlled handling: depending on the app, **fail startup** if security instrumentation is mandatory, or **degrade/log clearly** if profiling is optional. Never tweak bytecode arbitrarily to bypass the verifier.
 
-### 9.7. NullPointerException khi truyền null
+### 9.7. `NullPointerException` when passing `null`
 
-`isModifiableClass(null)` ném NPE, điều này nói về caller bug/input validation. Không nên dùng null như sentinel “class không modifiable”; giữ trạng thái **class chưa resolve** khác với **class đã resolve nhưng không modifiable**.
+`isModifiableClass(null)` throws NPE, indicating a caller bug or missing input validation. Never use `null` as a sentinel for "unmodifiable class"; keep **unresolved class** distinct from **resolved but unmodifiable class**.
 
-## 10. Bốn tầng kiểm tra nên đưa vào thiết kế agent
+## 10. Four check layers to include in agent design
 
-Một pipeline production thường cần tách:
+A production pipeline typically separates:
 
-**Tầng 1 — Agent environment:**
+**Layer 1 — Agent environment:**
 - JDK version/vendor/protocol module options;
-- agent được load qua `premain`;
-- JAR manifest chứa đúng capabilities;
-- có `Instrumentation` instance;
-- trusted agent policy được triển khai.
+- agent loaded via `premain`;
+- JAR manifest contains the right capabilities;
+- `Instrumentation` instance obtained;
+- trusted-agent policy enforced.
 
-**Tầng 2 — Operation capability:**
+**Layer 2 — Operation capability:**
 - `isRetransformClassesSupported`;
 - `isRedefineClassesSupported`;
-- `isNativeMethodPrefixSupported` chỉ nếu agent thực sự dùng native prefix;
-- `isModifiableModule` nếu cần thay module relationships.
+- `isNativeMethodPrefixSupported` only if the agent genuinely uses native prefixes;
+- `isModifiableModule` if module relationships must change.
 
-**Tầng 3 — Target class eligibility:**
-- class đã loaded hoặc được load ở thời điểm có thể transform;
-- không phải primitive/array/hidden;
-- `isModifiableClass(c)` true;
+**Layer 3 — Target class eligibility:**
+- class already loaded or loading at a transformable point;
+- not primitive/array/hidden;
+- `isModifiableClass(c)` is `true`;
 - module/package/classloader allowlist;
-- không instrument agent classes hoặc JDK internals nếu không được duyệt.
+- does not instrument agent classes or JDK internals unless approved.
 
-**Tầng 4 — Operation and validation:**
-- classfile transformation đúng;
-- callbacks thực sự chạy khi cần;
-- verification/linkage/installation thành công;
+**Layer 4 — Operation and validation:**
+- valid classfile transformation;
+- callbacks actually ran when expected;
+- verification/linkage/installation succeeded;
 - no unintended behavior changes;
-- performance/baseline comparison sau triển khai.
+- post-deployment performance/baseline comparison.
 
-Không nên viết một method `supportsInstrumentation()` boolean rồi dùng nó thay cho từng điều kiện. Có thể một agent **load-time transform** classes dù không có retransformation capability, và có thể **modifiable class** nhưng operation đang chọn không được cho phép.
+Do not write a single boolean method `supportsInstrumentation()` and use it in place of individual checks. An agent may **load-time transform** classes without retransformation capability, or a **modifiable class** may be paired with a disallowed operation.
 
-### 10.1. Mẫu kết quả capability report
+### 10.1. Sample capability report structure
 
 ~~~text
 agentLoaded=true
@@ -813,28 +813,28 @@ decision=allow|skip|reject
 reason=...
 ~~~
 
-Đây là **mẫu dữ liệu báo cáo**, không phải stdout của demo. Không bịa các giá trị runtime thực tế hoặc log user/classpath secrets; thông tin classloader/module có thể nhạy cảm.
+This is a **report schema example**, not demo stdout. Never fabricate actual runtime values or log user/classpath secrets; classloader/module details can be sensitive.
 
-### 10.2. Không lấy `getAllLoadedClasses` làm target allowlist
+### 10.2. Do not use `getAllLoadedClasses` as a target allowlist
 
-Một agent kiểm tra loaded classes nên có **target packages/classes rõ ràng**; `getAllLoadedClasses` có thể trả hàng nghìn classes, hidden/array/platform classes. Không iterate và retransform tất cả. Nếu muốn instrument app classes, dùng classloader/module/class name filters, tránh recursion và bootstrap internals.
+An agent inspecting loaded classes should use **explicit target packages/classes**; `getAllLoadedClasses` can return thousands of classes, including hidden, array, and platform classes. Never iterate and retransform all of them. To instrument application classes, filter by classloader/module/class name and avoid recursion and bootstrap internals.
 
-### 10.3. Class đã loaded so với class load mới
+### 10.3. Already-loaded classes vs. newly loaded classes
 
-Nếu thiếu retransform capability nhưng agent vẫn có thể đăng ký non-retransform transformer với `addTransformer(t)`, agent có thể xử lý **future class definitions**. Nhưng đã loaded class sẽ không được “chạy lại transformation” chỉ bằng việc đăng ký transformer mới. Nếu feature bắt buộc instrument classes đã loaded, phải yêu cầu capability tương ứng hoặc nêu hạn chế.
+If retransform capability is absent while the agent can register a non-retransform transformer via `addTransformer(t)`, the agent can process **future class definitions**. However, already-loaded classes will not "re-run transformation" merely by registering a new transformer. If a feature requires instrumenting already-loaded classes, it must require the corresponding capability or document the limitation.
 
-### 10.4. Mỗi operation có cách degrade khác nhau
+### 10.4. Different operations degrade differently
 
-- Profiling optional: có thể skip class và đánh dấu coverage gap rõ.
-- Security agent bắt buộc: nếu missing capability/target class, startup nên fail closed theo policy.
-- Hot reload developer tool: báo unsupported method/class changes thay vì giả vờ cập nhật code.
-- Observability: lựa chọn JFR/metrics/tracing thay vì cố instrument JDK internals nếu capability thiếu.
+- Optional profiling: may skip the class and record a clear coverage gap.
+- Mandatory security agent: missing capability/target class should fail startup closed per policy.
+- Developer hot-reload tool: report unsupported method/class edits instead of pretending code updated.
+- Observability: choose JFR/metrics/tracing rather than trying to instrument JDK internals when capabilities are missing.
 
-## 11. Named modules và isModifiableModule
+## 11. Named modules and `isModifiableModule`
 
-### 11.1. isModifiableModule là kiểm tra khác
+### 11.1. `isModifiableModule` is a separate check
 
-`Instrumentation.isModifiableModule(Module module)` nói về khả năng thay đổi **module graph** bằng `redefineModule(...)`, ví dụ mở/export packages hoặc thêm reads theo quy tắc API. Nó **không** cho biết các classes trong module đó đều modifiable.
+`Instrumentation.isModifiableModule(Module module)` checks whether the **module graph** can be modified via `redefineModule(...)`, such as opening/exporting packages or adding reads per API rules. It **does not** indicate whether classes inside that module are modifiable.
 
 ~~~java
 Module module = Target.class.getModule();
@@ -842,302 +842,302 @@ boolean moduleEditable = inst.isModifiableModule(module);
 boolean classEditable = inst.isModifiableClass(Target.class);
 ~~~
 
-**Đoạn trích**. Hai kết quả có phạm vi khác nhau. Một module có thể cho phép mở package nhưng class cụ thể vẫn không sửa được; hoặc class modifiable mà module access của instrumentation helper chưa đầy đủ.
+**Snippet**. The two results have different scopes. A module may permit opening a package while a specific class remains unmodifiable; conversely, a class may be modifiable while module access for an instrumentation helper is still incomplete.
 
-### 11.2. Không dùng redefineModule để phá encapsulation tùy tiện
+### 11.2. Do not use `redefineModule` to break encapsulation arbitrarily
 
-`redefineModule` có thể mở thêm module reads/exports/opens; nó không phải nút tắt mọi bảo vệ của JVM. Việc mở internal packages có thể làm tăng quyền truy cập; chỉ làm trong agent được tin cậy, có security review. Không khuyến nghị dùng `--add-opens=ALL-UNNAMED` hàng loạt chỉ để một lab compile.
+`redefineModule` can add module reads/exports/opens; it is not an off switch for all JVM protections. Opening internal packages widens access privileges; do so only inside trusted, security-reviewed agents. Using `--add-opens=ALL-UNNAMED` indiscriminately just to make a lab compile is not recommended.
 
-### 11.3. ClassLoader identity cũng quan trọng
+### 11.3. `ClassLoader` identity matters too
 
-Hai classes có cùng binary name nhưng do **hai ClassLoaders khác nhau** định nghĩa là hai runtime classes khác nhau. Agent lọc chỉ theo `className` dễ transform nhầm implementation của plugin, test sandbox hoặc application tenant. Để an toàn, kết hợp package/classloader/module/`ProtectionDomain` và chỉ target classes có ownership rõ ràng.
+Two classes with the same binary name defined by **two different `ClassLoader`s** are two distinct runtime classes. An agent filtering solely by `className` can accidentally transform a plugin's, test sandbox's, or other tenant's implementation. To be safe, combine package/classloader/module/`ProtectionDomain` checks and target only clearly owned classes.
 
-### 11.4. Hidden classes và framework-generated code
+### 11.4. Hidden classes and framework-generated code
 
-Một framework có thể tạo hidden classes/lambdas/runtime implementation. `getAllLoadedClasses` có thể thấy chúng nhưng không sửa được. Khi muốn instrument framework-generated behavior, nên chọn **ordinary parent/entry classes** hoặc load-time hooks có contract chính thức, không cố biến hidden class thành modifiable.
+A framework can generate hidden classes/lambdas/runtime implementations. `getAllLoadedClasses` can list them, yet they cannot be modified. To instrument framework-generated behavior, target **ordinary parent/entry classes** or official load-time hooks rather than trying to make hidden classes modifiable.
 
-## 12. Hạn chế và rủi ro khi ghi bytecode mới
+## 12. Limits and risks when writing new bytecode
 
-### 12.1. “Class modifiable” không chứng minh biến đổi hợp lệ
+### 12.1. "Modifiable class" does not prove a transformation is valid
 
-Một phương thức code instrumentation có thể thêm bytecodes để đo latency, nhưng có thể gây:
+Code instrumentation may inject bytecodes to measure latency, yet can cause:
 - verifier failures;
-- stack map frames sai;
-- method size tăng quá giới hạn;
+- invalid stack map frames;
+- method size exceeding limits;
 - performance overhead;
-- deadlocks khi instrumentation gọi ngược vào code bị instrument;
+- deadlocks when instrumentation calls back into instrumented code;
 - classloading circularities;
-- mất tương thích với agent khác;
-- thay đổi timing và gây heisenbugs.
+- incompatibility with other agents;
+- altered timing introducing heisenbugs.
 
-Vì vậy test với no-op transformer trước như demo, sau đó mới thêm transformer thực dưới test isolation và regression suite.
+Therefore test with a no-op transformer first as in the demo, then introduce real transformers under test isolation and a regression suite.
 
-### 12.2. Không gắn instrumentation vào mọi lớp thư viện
+### 12.2. Do not instrument arbitrary library classes
 
-Một agent có thể làm ứng dụng chậm đáng kể hoặc crash nếu instrument:
+An agent can severely slow down or crash an application if it instruments:
 - class loading infrastructure;
-- agent/helper classes chính nó;
-- concurrency primitives/GC-sensitive paths;
-- JVM classes có hạn chế, module/package access phức tạp;
-- classes khác đã bị agent bên thứ ba instrument.
+- the agent/helper classes themselves;
+- concurrency primitives / GC-sensitive paths;
+- restricted JVM classes with complex module/package access;
+- classes already instrumented by third-party agents.
 
-Không coi `isModifiableClass(String.class)==true` (nếu JVM trả thế) là lời khuyên “sửa java.lang.String”. Chỉ dùng allowlist đã được thiết kế.
+Never treat `isModifiableClass(String.class) == true` (if the JVM returns that) as advice to "patch `java.lang.String`". Use only a designed allowlist.
 
-### 12.3. Thứ tự transformers và việc loại bỏ
+### 12.3. Transformer ordering and removal
 
-Nhiều transformers có thể cùng hoạt động; retransform có quy tắc reapply/re-execute khác nhau cho những transformers capable/non-capable. `removeTransformer(t)` **không** bảo đảm callback đã đang chạy được hủy tức khắc: tài liệu cho phép concurrent calls đến sau khi remove. Đảm bảo transformer thread-safe và không giữ references làm classloader leak.
+Multiple transformers may coexist; retransformation has distinct reapply/re-execution rules for capable vs. non-capable transformers. `removeTransformer(t)` **does not** guarantee currently running callbacks cancel immediately: the docs allow concurrent calls to arrive after removal. Ensure transformers are thread-safe and do not hold references that leak classloaders.
 
-### 12.4. Timing của redefinition và active frames
+### 12.4. Timing of redefinition and active frames
 
-Một method đang được thread thực hiện có thể tiếp tục chạy old bytecodes sau redefinition; method mới được dùng trong lần gọi sau. Do vậy không triển khai một hotfix bảo mật với giả định active requests đổi ngay lập tức. Kết hợp controlled deployment, synchronization, rollback và service-level validation.
+A method actively running on a thread can continue executing old bytecodes after redefinition; the new method takes effect on subsequent calls. Therefore, never deploy a security hotfix assuming in-flight requests switch immediately. Pair with controlled deployment, synchronization, rollback, and service-level validation.
 
-## 13. Troubleshooting theo từng tín hiệu
+## 13. Troubleshooting by symptom
 
-| Tín hiệu/lỗi | Giải thích khả dĩ | Cách xử lý |
+| Signal / error | Likely explanation | Resolution |
 | --- | --- | --- |
-| Agent không có `Instrumentation` | Không chạy bằng `-javaagent`, manifest sai | Kiểm tra JAR manifest/startup command |
-| `premain` không được gọi | JVM chưa load agent hoặc startup thất bại | Kiểm tra Premain-Class, classpath, stderr |
-| `isModifiableClass(int.class)==false` | Primitive không modifiable | Không thử sửa primitive |
-| `isModifiableClass(String[].class)==false` | Arrays không modifiable | Không biến array class thành target |
-| Hidden class modifiable=false | Hidden classes không retransform/redefine | Instrument host/ordinary classes hoặc load-time path |
-| Target modifiable=true, retransform=false | Class eligible nhưng thiếu capability | Manifest + JVM support; không thử retransform |
-| `addTransformer(t,true)` UOE | Can-Retransform-Classes thiếu/VM không hỗ trợ | Check capability; dùng non-retransform transformer nếu đủ |
-| `retransformClasses` UOE | Operation unsupported hoặc thay đổi không được phép | Check supported flag và transformer output |
-| `redefineClasses` UOE | Operation unsupported hoặc schema update unsupported | Kiểm tra manifest/VM bytecode restrictions |
-| `UnmodifiableClassException` | Target class không modifiable | Skip/reject class, không retry mù |
-| `ClassFormatError` | Transformer xuất bytes hỏng | Validate instrumentation bytecode |
-| `NoClassDefFoundError` | New bytes sai class binary name | Dùng đúng compiled class definition |
-| `UnsupportedClassVersionError` | Classfile vượt JVM target | Compile đúng `--release` |
-| `ClassCircularityError` | Class-loading cycle | Sửa transformer dependencies/ordering |
-| `LinkageError` | Linkage/verification issue | Tái tạo trong isolated JVM, kiểm tra affected classloader |
-| `NullPointerException` ở isModifiableClass | Passed null class | Validate resolved target |
-| `isModifiableModule` true nhưng class false | Module and class are different concepts | Check cả hai riêng |
-| Hidden class có trong getAllLoadedClasses | Loaded != modifiable | Lọc `Class.isHidden` và capability |
-| Transformer callback không được gọi khi retransform | Registered non-capable transformer, sai class filter | Kiểm tra addTransformer(t,true), support và target |
-| Callback đếm nhiều hơn dự kiến | Concurrency/other events/classloads | Dùng stable counters, filter đúng identity |
-| JVM chạy nhưng code không đổi sau redefine | Redefine dùng original bytes hoặc active frames cũ | Kiểm tra expected classfile bytes và scope |
-| Java agent động cảnh báo/bị cấm | Integrity-by-default/Attach policy | Ưu tiên startup -javaagent, cấu hình bởi admin |
-| Nhiều agents gây conflict | Competing transformers, order/race | Scope, transformer ownership, regression tests |
-| Module access failure | Named module encapsulation | Chỉ mở chính xác packages khi được phê duyệt |
+| Agent has no `Instrumentation` | Not launched via `-javaagent`; bad manifest | Check JAR manifest / startup command |
+| `premain` is not called | JVM did not load agent or startup failed | Check `Premain-Class`, classpath, stderr |
+| `isModifiableClass(int.class)==false` | Primitives are not modifiable | Do not try to modify primitives |
+| `isModifiableClass(String[].class)==false` | Arrays are not modifiable | Do not target array classes |
+| Hidden class `modifiable=false` | Hidden classes cannot be retransformed/redefined | Instrument host/ordinary classes or load-time path |
+| `Target modifiable=true`, `retransform=false` | Class eligible but lacks capability | Manifest + JVM support; do not try retransform |
+| `addTransformer(t, true)` UOE | `Can-Retransform-Classes` missing or VM unsupported | Check capability; use non-retransform transformer if sufficient |
+| `retransformClasses` UOE | Operation or requested change unsupported | Check supported flag and transformer output |
+| `redefineClasses` UOE | Operation or schema update unsupported | Check manifest/VM bytecode limits |
+| `UnmodifiableClassException` | Target class is not modifiable | Skip/reject class; do not retry blindly |
+| `ClassFormatError` | Transformer emitted corrupted bytes | Validate instrumentation bytecode |
+| `NoClassDefFoundError` | New bytes have wrong binary class name | Use matching compiled class definition |
+| `UnsupportedClassVersionError` | Classfile exceeds JVM target | Compile with matching `--release` |
+| `ClassCircularityError` | Class-loading cycle | Fix transformer dependencies/ordering |
+| `LinkageError` | Linkage/verification issue | Reproduce in isolated JVM; inspect affected classloader |
+| `NullPointerException` in `isModifiableClass` | Passed `null` class | Validate resolved target |
+| `isModifiableModule` `true` yet class `false` | Module and class are distinct concepts | Check both separately |
+| Hidden class appears in `getAllLoadedClasses` | Loaded != modifiable | Filter `Class.isHidden` and capability |
+| Transformer callback missed on retransform | Registered as non-capable, or wrong filter | Check `addTransformer(t, true)`, support, and target |
+| Callback count higher than expected | Concurrency/other events/classloads | Use stable counters; filter exact identity |
+| JVM runs yet code unchanged after redefine | Redefine used original bytes or old active frames | Check expected classfile bytes and scope |
+| Dynamic Java agent warned/blocked | Integrity-by-default / Attach policy | Prefer startup `-javaagent`, admin-configured |
+| Multiple agents conflict | Competing transformers, order/races | Scoping, transformer ownership, regression tests |
+| Module access failure | Named module encapsulation | Open exact packages only when approved |
 
-### 13.1. Không dùng exception như capability discovery chính
+### 13.1. Do not use exceptions as primary capability discovery
 
-Một helper có thể gọi `isModifiableClass`, `isRetransformClassesSupported` và `isRedefineClassesSupported` trước. Tuy nhiên vẫn phải catch/propagate lỗi thực tế ở `retransformClasses`/`redefineClasses`. **Preflight giúp tránh lỗi đoán trước; exceptions là final operational evidence**, không nên đảo ngược thành “cứ gọi thử để xem có được không”.
+A helper can call `isModifiableClass`, `isRetransformClassesSupported`, and `isRedefineClassesSupported` beforehand. Still, actual errors from `retransformClasses`/`redefineClasses` must be caught or propagated. **Preflight avoids foreseeable errors; exceptions are final operational evidence** — do not invert this into "just try calling it to see if it works".
 
-### 13.2. Startup fail-fast hay skip?
+### 13.2. Startup fail-fast or skip?
 
-Nếu instrumentation là điều kiện bắt buộc để thực thi security/trace contract, missing capability phải làm **startup thất bại có thông báo rõ**. Nếu instrumentation chỉ bổ sung profiling, có thể degrade bằng cách skip có metrics/health signal. Không gán “success=true” khi công cụ bị thiếu target coverage.
+If instrumentation is mandatory to enforce a security or tracing contract, a missing capability must **fail startup with a clear error**. If instrumentation only adds optional profiling, it can degrade by skipping with metrics/health signals. Never report `"success=true"` when target coverage is missing.
 
-### 13.3. Khi class modifiable=false và không có alternative
+### 13.3. When `modifiable=false` and there is no alternative
 
-Không cố bypass JVM bằng reflection/private native access. Báo class name/module/classloader, loại class (primitive/array/hidden), capabilities và lý do; nếu nghiệp vụ cần quan sát behavior, xem JFR/management APIs hoặc instrumentation tại điểm vào khác có support.
+Do not try to bypass the JVM with reflection or private native access. Report class name/module/classloader, class kind (primitive/array/hidden), capabilities, and reason; if the business needs to observe behavior, evaluate JFR/management APIs or instrumentation at a supported entry point.
 
-## 14. Checklist QA cho agent trước production
+## 14. QA checklist for agents before production
 
-| Kiểm tra | Kết quả kỳ vọng |
+| Check | Expected outcome |
 | --- | --- |
-| Manifest có Premain-Class | JVM gọi premain ở startup |
-| Agent startup được tin cậy | Source/JAR hash/permissions kiểm soát |
-| Can-Retransform-Classes true + JVM support | `isRetransformClassesSupported()==true` |
-| Can-Retransform-Classes false | Capability có thể false mặc dù Target modifiable |
-| Can-Redefine-Classes true + JVM support | `isRedefineClassesSupported()==true` |
-| Can-Redefine-Classes false | redefine operation bị từ chối |
-| Ordinary Target trên JVM test | isModifiableClass được đo, không suy từ flag |
-| Primitive class | false |
-| Array class | false |
-| Hidden class | false trên JVM test và theo JVMTI constraints |
-| null argument | NPE |
-| getAllLoadedClasses | Có thể chứa hidden/arrays |
-| getInitiatedClasses | Không chứa hidden classes |
-| addTransformer(t,true) khi unsupported | UOE |
-| retransformClasses when unsupported | UOE |
-| redefineClasses when unsupported | UOE |
-| addTransformer(t,true) khi supported | Có thể đăng ký transformer |
-| retransformClasses valid target | Callback observed |
-| Transformer trả null | Class bytes giữ nguyên |
-| removeTransformer | Chấm dứt registration, handles late callbacks |
-| redefineClasses với original bytes | Operation thành công khi support |
-| Method behavior sau demo | Không đổi |
-| Class changed schema | Unsupported errors được xử lý, không gây deploy surprise |
-| Module/package access | Không mở rộng tùy tiện |
-| ClassLoader filtering | Tránh classes sai module/loader |
-| Enabled vs disabled manifests | In ra capability matrix khác nhau |
-| JDK 17/21/26 vendor variations | Test trong target JVM thực |
-| Build reproducibility | Agent JAR/manifest và classfile source traceable |
-| CI startup errors | Fail rõ, không nuốt stderr |
-| Dynamic attach policy | Không giả định luôn bật |
-| Security review | Agent không tiết lộ secrets, không remote arbitrary code injection |
-| Performance | Transformer overhead, classloading latency được đo |
-| Cleanup | Transformers/resources không leak |
-| Observability | Capability report và skip reasons đầy đủ |
-| Rollback | Có cách disable agent/roll back version |
-| Production scope | Chỉ allowlisted classes được instrument |
+| Manifest has `Premain-Class` | JVM calls `premain` at startup |
+| Startup agent is trusted | Source/JAR hash/permissions verified |
+| `Can-Retransform-Classes: true` + JVM support | `isRetransformClassesSupported() == true` |
+| `Can-Retransform-Classes: false` | Capability can be `false` even though `Target` is modifiable |
+| `Can-Redefine-Classes: true` + JVM support | `isRedefineClassesSupported() == true` |
+| `Can-Redefine-Classes: false` | `redefine` operation is rejected |
+| Ordinary `Target` on test JVM | `isModifiableClass` measured, not inferred from flags |
+| Primitive class | `false` |
+| Array class | `false` |
+| Hidden class | `false` on test JVM and per JVMTI constraints |
+| `null` argument | NPE |
+| `getAllLoadedClasses` | May contain hidden/array classes |
+| `getInitiatedClasses` | Does not contain hidden classes |
+| `addTransformer(t, true)` when unsupported | UOE |
+| `retransformClasses` when unsupported | UOE |
+| `redefineClasses` when unsupported | UOE |
+| `addTransformer(t, true)` when supported | Transformer registration succeeds |
+| `retransformClasses` valid target | Callback observed |
+| Transformer returns `null` | Class bytes remain unchanged |
+| `removeTransformer` | Ends registration; handles late callbacks |
+| `redefineClasses` with original bytes | Operation succeeds when supported |
+| Method behavior after demo | Unchanged |
+| Class with changed schema | Unsupported errors handled without deploy surprises |
+| Module/package access | Not widened arbitrarily |
+| ClassLoader filtering | Avoids classes in wrong module/loader |
+| Enabled vs. disabled manifests | Prints distinct capability matrices |
+| JDK 17/21/26 vendor variations | Tested in actual target JVM |
+| Build reproducibility | Agent JAR/manifest and classfile source traceable |
+| CI startup errors | Fail clearly without swallowing stderr |
+| Dynamic attach policy | Not assumed always enabled |
+| Security review | Agent leaks no secrets; no arbitrary remote code injection |
+| Performance | Transformer overhead and classloading latency measured |
+| Cleanup | Transformers/resources do not leak |
+| Observability | Capability report and skip reasons complete |
+| Rollback | Mechanism to disable agent / roll back version |
+| Production scope | Only allowlisted classes instrumented |
 
-### 14.1. Test negative không chỉ test positive
+### 14.1. Negative tests, not just positive tests
 
-Một test chỉ chạy `agent-enabled.jar` và assert retransform thành công **không chứng minh** code xử lý thiếu quyền đúng. Vì vậy bài còn chạy `agent-disabled.jar` và assert:
-- target vẫn modifiable;
-- capability booleans false;
-- `addTransformer(t,true)` bị từ chối;
-- retransform bị từ chối;
-- redefine bị từ chối.
+A test that only runs `agent-enabled.jar` and asserts retransform succeeded **does not prove** the code handles missing permissions properly. That is why this lesson also runs `agent-disabled.jar` and asserts:
+- target stays modifiable;
+- capability booleans are `false`;
+- `addTransformer(t, true)` is rejected;
+- retransform is rejected;
+- redefine is rejected.
 
-Đây là cách kiểm tra chính xác tính **độc lập** của `isModifiableClass` với configuration-level capabilities.
+This directly verifies the **independence** of `isModifiableClass` from configuration-level capabilities.
 
-### 14.2. Không dùng production app làm test harness
+### 14.2. Never use a production app as a test harness
 
-Bài demo build/run trong một thư mục tạm và JAR agent riêng, không sửa repository. Production instrumentation có thể ảnh hưởng toàn JVM, nên phải có integration test, separate staging, feature/rollback control, performance baseline và chỉ bật sau khi security review.
+This demo builds and runs in a temporary directory with separate agent JARs, leaving the repository untouched. Production instrumentation can impact the entire JVM, requiring integration tests, separate staging, feature/rollback controls, a performance baseline, and enabling only after security review.
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-assessment questions
 
-**1.** `Instrumentation.isModifiableClass(Class<?>)` có từ Java nào và còn được dùng không?
+**1.** Which Java version introduced `Instrumentation.isModifiableClass(Class<?>)`, and is it still in use?
 
-**Đáp án:** Từ Java 6, vẫn có trong Java SE 26; hỏi class eligibility cho retransform/redefine.
+**Answer:** Java 6, and it remains in Java SE 26; it queries class eligibility for retransformation/redefinition.
 
-**2.** `isModifiableClass(Target.class)==true` có bảo đảm `retransformClasses(Target.class)` thành công không?
+**2.** Does `isModifiableClass(Target.class) == true` guarantee `retransformClasses(Target.class)` succeeds?
 
-**Đáp án:** Không. Còn cần retransformation capability, valid target, hợp lệ về bytecode/JVM restrictions.
+**Answer:** No. You also need retransformation capability, a valid target, and valid bytecode within JVM restrictions.
 
-**3.** Kết quả `isModifiableClass` có bị quyết định bởi `isRetransformClassesSupported` không?
+**3.** Is the result of `isModifiableClass` determined by `isRetransformClassesSupported`?
 
-**Đáp án:** Không; Javadoc khẳng định độc lập.
+**Answer:** No; Javadoc confirms they are independent.
 
-**4.** Vì sao agent disabled có target-modifiable=true?
+**4.** Why does the disabled agent still show `target-modifiable=true`?
 
-**Đáp án:** Target class eligible theo JVM nhưng agent thiếu retransform/redefine capability do manifest false.
+**Answer:** The target class is eligible per the JVM, yet the agent lacks retransform/redefine capabilities because the manifest set them to `false`.
 
-**5.** Primitive classes có modifiable không?
+**5.** Are primitive classes modifiable?
 
-**Đáp án:** Không, ví dụ `int.class`.
+**Answer:** No, e.g., `int.class`.
 
-**6.** Array classes có modifiable không?
+**6.** Are array classes modifiable?
 
-**Đáp án:** Không, ví dụ `String[].class`.
+**Answer:** No, e.g., `String[].class`.
 
-**7.** Hidden class có thể xuất hiện trong `getAllLoadedClasses` dù không modifiable không?
+**7.** Can a hidden class appear in `getAllLoadedClasses` even though it is unmodifiable?
 
-**Đáp án:** Có. Loaded class enumeration và modifiability là hai khái niệm khác nhau.
+**Answer:** Yes. Loaded-class enumeration and modifiability are separate concepts.
 
-**8.** `getInitiatedClasses` có bao gồm hidden classes không?
+**8.** Does `getInitiatedClasses` include hidden classes?
 
-**Đáp án:** Không theo Javadoc, vì hidden classes không được discover by name qua classloader.
+**Answer:** No, per Javadoc, because hidden classes cannot be discovered by name through a classloader.
 
-**9.** `isModifiableClass(null)` trả false hay ném exception?
+**9.** Does `isModifiableClass(null)` return `false` or throw an exception?
 
-**Đáp án:** Ném `NullPointerException`.
+**Answer:** It throws `NullPointerException`.
 
-**10.** Agent yêu cầu retransformation capability ở đâu?
+**10.** Where does an agent request retransformation capability?
 
-**Đáp án:** Manifest `Can-Retransform-Classes: true`, và JVM phải hỗ trợ.
+**Answer:** Manifest `Can-Retransform-Classes: true`, and the JVM must support it.
 
-**11.** Nếu manifest true nhưng JVM không hỗ trợ capability?
+**11.** What if the manifest says `true` yet the JVM lacks support?
 
-**Đáp án:** `isRetransformClassesSupported()` vẫn false; không được gọi operation.
+**Answer:** `isRetransformClassesSupported()` still returns `false`; the operation must not be called.
 
-**12.** Có thể gọi `addTransformer(t,true)` khi retransform capability false không?
+**12.** Can you call `addTransformer(t, true)` when retransform capability is `false`?
 
-**Đáp án:** Không; có thể ném `UnsupportedOperationException`.
+**Answer:** No; it can throw `UnsupportedOperationException`.
 
-**13.** `return null` từ transformer nghĩa là gì?
+**13.** What does returning `null` from a transformer mean?
 
-**Đáp án:** Không thay đổi classfile bytes trong callback đó, không phải lỗi load.
+**Answer:** Do not change the classfile bytes in that callback; it is not a load failure.
 
-**14.** Retransform và redefine khác nhau ở điểm nào?
+**14.** How do retransform and redefine differ?
 
-**Đáp án:** Retransform chạy/reapply transformer pipeline trên existing definition; redefine đưa classfile bytes thay thế qua ClassDefinition.
+**Answer:** Retransform runs/reapplies the transformer pipeline on an existing definition; redefine supplies replacement classfile bytes via `ClassDefinition`.
 
-**15.** Vì sao demo redefine bằng original bytes?
+**15.** Why did the demo redefine with original bytes?
 
-**Đáp án:** Để kiểm tra quyền redefinition mà không thay đổi business behavior.
+**Answer:** To verify redefinition permissions without changing business behavior.
 
-**16.** `isModifiableModule` có thể thay `isModifiableClass` không?
+**16.** Can `isModifiableModule` substitute for `isModifiableClass`?
 
-**Đáp án:** Không; module-level graph change khác với class bytecode eligibility.
+**Answer:** No; module-level graph edits differ from class bytecode eligibility.
 
-**17.** Có nên retransform tất cả classes trong `getAllLoadedClasses()`?
+**17.** Should you retransform every class in `getAllLoadedClasses()`?
 
-**Đáp án:** Không. Có primitive/arrays/hidden/platform classes, security/performance risks và targets ngoài allowlist.
+**Answer:** No. It includes primitives/arrays/hidden/platform classes, security/performance risks, and out-of-allowlist targets.
 
-**18.** Vì sao loaded Target.class trong hai classloaders cần xử lý khác nhau?
+**18.** Why must `Target.class` loaded in two different classloaders be handled distinctly?
 
-**Đáp án:** Cùng binary name không đồng nghĩa cùng runtime class; phải lọc loader/module.
+**Answer:** Same binary name does not mean same runtime class; you must filter by loader/module.
 
-**19.** Agent nào nên chạy bằng `-javaagent`?
+**19.** How should an agent be launched?
 
-**Đáp án:** Startup agent được kiểm soát; bài demo dùng cách này, không yêu cầu dynamic attach.
+**Answer:** As a controlled startup agent via `-javaagent`; the demo uses this approach without dynamic attach.
 
-**20.** Agent có quyền retransform có được phép thêm method tùy ý vào loaded class không?
+**20.** Can an agent with retransform permission freely add methods to a loaded class?
 
-**Đáp án:** Không bảo đảm. JVM TI/hot swap có structural limitations.
+**Answer:** Not guaranteed. JVM TI/hot swap enforces structural limitations.
 
-**21.** Khi preflight true nhưng runtime ném `UnmodifiableClassException`, có nên catch rồi coi success không?
+**21.** If preflight is `true` yet runtime throws `UnmodifiableClassException`, should you catch it and report success?
 
-**Đáp án:** Không. Ghi fail reason, skip/reject theo policy; không che lỗi.
+**Answer:** No. Record the failure reason and skip/reject per policy; never hide errors.
 
-**22.** Vì sao cần dọn `removeTransformer`?
+**22.** Why clean up with `removeTransformer`?
 
-**Đáp án:** Để ngừng đăng ký callback khi không cần, giảm overhead/leaks; vẫn phải thiết kế defensive trước callbacks concurrent.
+**Answer:** To unregister callbacks when no longer needed, reducing overhead/leaks; still code defensively against concurrent callbacks.
 
-**23.** Trong Java 17, có nên luôn viết `ClassFileTransformer` như lambda không?
+**23.** In Java 17, should you always write `ClassFileTransformer` as a lambda?
 
-**Đáp án:** Không mặc định functional interface; ví dụ đã dùng anonymous class với override method để compile/run đúng.
+**Answer:** Do not assume it is a functional interface; the example uses an anonymous class overriding the method so it compiles and runs properly.
 
-**24.** Production agent có thể làm lộ bí mật không?
+**24.** Can a production agent leak secrets?
 
-**Đáp án:** Có; nó chạy với quyền nhạy cảm, cần trust, code review, kiểm soát target, logging và deploy.
+**Answer:** Yes; it runs with sensitive privileges and requires trust, code review, target scoping, and controlled logging and deployment.
 
-### Bài tập thực hành
+### Practice exercises
 
-1. Chạy hai manifests enabled/disabled, giải thích tại sao Target.modifiable không đổi.
-2. Thay `Target.class` thành `int.class` và xác nhận modifiable=false.
-3. Thay bằng `String[].class`, assert false.
-4. Tạo hidden class từ HiddenTemplate.class rồi kiểm tra `isHidden()` và `isModifiableClass`.
-5. Gọi `isModifiableClass(null)` trong test isolated, xác nhận NPE.
-6. Thử manifest chỉ `Can-Retransform-Classes:true`, `Can-Redefine-Classes:false`; đánh giá capability matrix.
-7. Thử manifest chỉ redefine true, retransform false; không gọi `addTransformer(t,true)`.
-8. Bỏ `Premain-Class` trong một JAR test, quan sát startup error (không dùng production JVM).
-9. Đăng ký transformer capable retransformation, đếm callbacks trên đúng Target class.
-10. Đổi transformer trả null thành transformer kiểm tra SHA-256 bytes và vẫn trả null; không sửa bytes.
-11. Dùng `removeTransformer` trong finally và test lifecycle.
-12. Thử `getAllLoadedClasses()`, thống kê primitive/array/hidden/nonmodifiable theo target JVM, không transform các classes đó.
-13. So `getInitiatedClasses(ClassLoader)` với `getAllLoadedClasses` khi có hidden class.
-14. Đổi Target class sang một class của JDK (chỉ **đọc check**) và giải thích vì sao không nên instrument ngẫu nhiên.
-15. Dùng `isModifiableModule(Target.class.getModule())` và `isModifiableClass(Target.class)`, so scopes.
-16. Thử một class target ở named module rồi thiết kế module access rules đúng, không mở toàn bộ packages.
-17. Viết wrapper `CapabilityDecision` record ghi supported/eligible/operation/skip reason.
-18. Viết integration test khi missing capability thì agent báo unsupported thay vì gọi operation.
-19. Viết test disabled agent `addTransformer(t,true)` ném UnsupportedOperationException.
-20. Test redefinition original bytes và bảo đảm method output không đổi.
-21. Đọc JVM TI restrictions rồi liệt kê vì sao adding/removing methods không phải một supported hot swap bình thường.
-22. Chạy trên JDK 17 và JDK 21/26 nếu có, so output theo vendor/config thực, không hardcode booleans.
-23. Đo startup cost agent khi transformer theo package allowlist so với no-op.
-24. Thiết kế JAR trust/signature/hash review và canary rollout cho production agent.
-25. Viết runbook khi một instrumentation agent gây ClassFormatError hoặc LinkageError: disable/rollback, điều tra transformer, không chấp nhận partial coverage mù.
-26. Chỉ ra một use case nên dùng JFR/JMX thay vì sửa bytecode đã loaded.
-27. Giải thích lý do dynamic attach cần policy riêng, và vì sao startup -javaagent thuận tiện cho kiểm thử.
-28. Viết negative test cố gắng redefining một class array trong process test riêng; xử lý UnmodifiableClassException mà không crash CI.
-29. Tạo two custom classloaders cùng load binary name và ghi nhận class identity khác nhau.
-30. Thử test transformer callback multi-threaded classloading với bounded counters và không log mọi class.
+1. Run both enabled and disabled manifests and explain why `Target`'s modifiability stays unchanged.
+2. Replace `Target.class` with `int.class` and confirm `modifiable=false`.
+3. Replace with `String[].class` and assert `false`.
+4. Define a hidden class from `HiddenTemplate.class`, then check `isHidden()` and `isModifiableClass`.
+5. Call `isModifiableClass(null)` in an isolated test and verify NPE.
+6. Test a manifest with only `Can-Retransform-Classes: true` and `Can-Redefine-Classes: false`; inspect the capability matrix.
+7. Test a manifest with only redefine `true` and retransform `false`; do not call `addTransformer(t, true)`.
+8. Omit `Premain-Class` in a test JAR and observe the startup error (never on a production JVM).
+9. Register a retransformation-capable transformer and count callbacks on the exact `Target` class.
+10. Change the `null`-returning transformer to compute the SHA-256 of the bytes and still return `null` without mutating bytes.
+11. Call `removeTransformer` in a `finally` block and test its lifecycle.
+12. Query `getAllLoadedClasses()` and tally primitive/array/hidden/non-modifiable counts on the target JVM without transforming them.
+13. Compare `getInitiatedClasses(ClassLoader)` against `getAllLoadedClasses` when a hidden class is present.
+14. Switch the target check to a JDK class (**read-only check**) and explain why arbitrary instrumentation is unwise.
+15. Call `isModifiableModule(Target.class.getModule())` and `isModifiableClass(Target.class)` and compare their scopes.
+16. Place a target class in a named module and design minimal module access rules without opening all packages.
+17. Write a `CapabilityDecision` record wrapper capturing supported/eligible/operation/skip reason.
+18. Write an integration test verifying that on missing capability, the agent reports unsupported rather than invoking the operation.
+19. Write a test checking that the disabled agent's `addTransformer(t, true)` throws `UnsupportedOperationException`.
+20. Test redefining with original bytes and ensure method output remains unchanged.
+21. Read JVM TI restrictions and list why adding/removing methods is not a normal supported hot swap.
+22. Run on JDK 17 and JDK 21/26 if available, comparing outputs per actual vendor/config without hardcoding booleans.
+23. Measure agent startup overhead when filtering by package allowlist vs. a no-op.
+24. Design JAR trust/signature/hash review and canary rollout for a production agent.
+25. Write a runbook for when an instrumentation agent triggers `ClassFormatError` or `LinkageError`: disable/rollback, investigate transformer, never accept partial coverage blindly.
+26. Identify a use case better served by JFR/JMX than modifying already-loaded bytecode.
+27. Explain why dynamic attach requires separate policy and why startup `-javaagent` is convenient for testing.
+28. Write a negative test attempting to redefine an array class in a separate test process; handle `UnmodifiableClassException` without crashing CI.
+29. Create two custom classloaders loading the same binary name and observe distinct class identities.
+30. Test transformer callbacks under multi-threaded class loading using bounded counters without logging every class.
 
-## 16. Nguồn tham khảo chính thức, vẫn áp dụng
+## 16. Official references still applicable
 
-- [Oracle Java SE 26 — Instrumentation](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): **isModifiableClass** và độc lập capability; retransform/redefine/addTransformer; getAllLoadedClasses, isModifiableModule.
-- [Oracle Java SE 26 — java.lang.instrument package](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/package-summary.html): `Premain-Class`, agent startup/dynamic loading, `Can-Retransform-Classes` và `Can-Redefine-Classes` manifest.
-- [Oracle Java SE 26 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): callback methods, order, null-return semantics, Java module overload.
+- [Oracle Java SE 26 — Instrumentation](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): **`isModifiableClass`** and capability independence; retransform/redefine/`addTransformer`; `getAllLoadedClasses`, `isModifiableModule`.
+- [Oracle Java SE 26 — java.lang.instrument package](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/package-summary.html): `Premain-Class`, agent startup/dynamic loading, `Can-Retransform-Classes` and `Can-Redefine-Classes` manifest attributes.
+- [Oracle Java SE 26 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): callback methods, ordering, null-return semantics, Java module overload.
 - [Oracle Java SE 26 — ClassDefinition](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/ClassDefinition.html): class + replacement byte array.
-- [Oracle Java SE 26 — UnmodifiableClassException](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/UnmodifiableClassException.html): unavailable target class.
-- [Oracle Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): defineHiddenClass Java 15+.
+- [Oracle Java SE 26 — UnmodifiableClassException](https://docs.oracle.com/en/java/javase/26/docs/api/java.instrument/java/lang/instrument/UnmodifiableClassException.html): unmodifiable target class.
+- [Oracle Java SE 26 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass` in Java 15+.
 - [Oracle Java SE 26 — Class.isHidden](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html#isHidden()): hidden class marker.
 - [Oracle Java SE 26 — Module](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Module.html): Java platform module behavior.
 - [Oracle Java SE 26 — ClassLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html): class identity/loader behavior.
 - [Oracle Java SE 26 — ProtectionDomain](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/ProtectionDomain.html): code source/security context.
-- [Oracle Java SE 26 — Jar Tool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jar.html): tạo agent JAR/manifest.
+- [Oracle Java SE 26 — Jar Tool](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jar.html): creating agent JARs/manifests.
 - [Oracle Java SE 26 — Java Launcher](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): `-javaagent` JVM startup option.
-- [Oracle Java SE 26 — java.base Module](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/module-summary.html): module system, classes runtime.
-- [Oracle Java SE 17 — Instrumentation](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): Java17 source/target API availability.
-- [Oracle Java SE 17 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): Java17 transformer API.
-- [Oracle Java SE 17 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): hidden-class API in JDK17.
+- [Oracle Java SE 26 — java.base Module](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/module-summary.html): module system, runtime classes.
+- [Oracle Java SE 17 — Instrumentation](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/Instrumentation.html): Java 17 source/target API availability.
+- [Oracle Java SE 17 — ClassFileTransformer](https://docs.oracle.com/en/java/javase/17/docs/api/java.instrument/java/lang/instrument/ClassFileTransformer.html): Java 17 transformer API.
+- [Oracle Java SE 17 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): hidden-class API in JDK 17.
 - [OpenJDK — JEP 451: Prepare to Disallow the Dynamic Loading of Agents](https://openjdk.org/jeps/451): integrity-by-default and dynamic agent-loading policy.
-- [JVM Tool Interface — RedefineClasses / RetransformClasses](https://docs.oracle.com/javase/8/docs/platform/jvmti/jvmti.html): historical API name/contracts còn được tham chiếu; dùng **JDK hiện hành/JVMTI runtime specification** cho giới hạn chi tiết khi triển khai, không làm theo các workaround legacy.
+- [JVM Tool Interface — RedefineClasses / RetransformClasses](https://docs.oracle.com/javase/8/docs/platform/jvmti/jvmti.html): historical API names/contracts still referenced; consult the **current JDK/JVMTI runtime specification** for detailed restrictions during implementation rather than following legacy workarounds.
 
-**Ghi nhớ:** `isModifiableClass(Class<?>)` là **kiểm tra điều kiện của một class**, không phải quyền thực hiện mọi modification. Muốn `retransformClasses`, **đồng thời** cần `isRetransformClassesSupported()==true` và class eligible; muốn `redefineClasses` cần `isRedefineClassesSupported()==true` và class eligible. Primitive/array classes không modifiable, hidden classes cũng không retransform/redefine trên JVM hiện đại. Manifest và JVM hỗ trợ quyết định operation capabilities; bytecode/structural constraints quyết định thao tác thực tế có thành công không. Hai JAR agent đã kiểm chứng trường hợp rất quan trọng: **class modifiable=true ngay cả khi cả hai capabilities=false**. Đừng bỏ qua bước này khi viết Java instrumentation agents còn được dùng hiện nay.
+**Remember:** `isModifiableClass(Class<?>)` is a **per-class eligibility check**, not permission to perform arbitrary modifications. To call `retransformClasses`, you **simultaneously** need `isRetransformClassesSupported() == true` and an eligible class; to call `redefineClasses`, you need `isRedefineClassesSupported() == true` and an eligible class. Primitive/array classes are never modifiable, and hidden classes cannot be retransformed/redefined on modern JVMs. The manifest and JVM support determine operation capabilities; bytecode/structural constraints determine whether the actual operation succeeds. The two agent JARs verified a crucial case: **`class modifiable=true` even when both capabilities are `false`**. Never skip this check when writing modern Java instrumentation agents.

@@ -1,10 +1,10 @@
-# `ofFile`, `ofFileDownload` và đường dẫn đầu ra của HTTP Response (Java 11 trở lên)
+# `ofFile`, `ofFileDownload`, and Output Paths for HTTP Responses (Java 11 and later)
 
-## 1. Vì sao tải HTTP Response xuống file không chỉ là chọn một tên file?
+## 1. Why is downloading an HTTP Response to a file more than choosing a filename?
 
-Trong HTTP Client chuẩn được đưa vào Java 11 (`java.net.http`), một HTTP response body có thể chứa văn bản, hình ảnh, tài liệu PDF, tệp ZIP hoặc bất kỳ dãy byte nào. Khi nội dung tương đối lớn hoặc cần lưu lâu dài, cách thuận tiện là yêu cầu HTTP Client **ghi body trực tiếp xuống file**, thay vì gom toàn bộ vào `String` hoặc `byte[]` trong bộ nhớ.
+In the standard HTTP Client introduced in Java 11 (`java.net.http`), an HTTP response body may contain text, images, PDF documents, ZIP archives, or any sequence of bytes. When content is relatively large or must be stored persistently, a convenient approach is to instruct the HTTP Client to **write the body directly to a file**, rather than collecting it all into a `String` or `byte[]` in memory.
 
-Hai API thường gặp:
+Two common APIs:
 
 ```java
 HttpResponse.BodyHandlers.ofFile(path);
@@ -12,18 +12,18 @@ HttpResponse.BodyHandlers.ofFile(path);
 HttpResponse.BodyHandlers.ofFileDownload(directory, options);
 ```
 
-Cả hai đều cho `HttpResponse<Path>`, nhưng cách quyết định **đường dẫn đầu ra** khác nhau:
+Both produce `HttpResponse<Path>`, but how they decide the **output path** differs:
 
-- **`ofFile(Path file)`:** ứng dụng **chỉ định toàn bộ đường dẫn file đích**, kể cả tên file.
-- **`ofFileDownload(Path directory, OpenOption... options)`:** ứng dụng chỉ định **thư mục**; tên file được lấy từ header `Content-Disposition` của HTTP response, theo quy tắc được JDK hỗ trợ.
+- **`ofFile(Path file)`:** the application **specifies the complete destination file path**, including the filename.
+- **`ofFileDownload(Path directory, OpenOption... options)`:** the application specifies a **directory**; the filename is taken from the HTTP response's `Content-Disposition` header according to JDK-supported rules.
 
-Sự khác biệt này liên quan trực tiếp đến việc tin cậy metadata của server, tránh ghi đè file, kiểm tra HTTP status, quy tắc `Path` và trách nhiệm dọn file khi download thất bại.
+This difference directly affects trusting server metadata, avoiding file overwrites, checking HTTP status, `Path` rules, and responsibility for cleaning up files when a download fails.
 
-**Phạm vi bài:** Java 11+ và các API vẫn được hỗ trợ trong JDK hiện hành. Không dùng HTTP Client `com.sun.*` cũ hoặc ví dụ phụ thuộc JavaFX/third-party download manager. Không dùng `SecurityManager` làm biện pháp bảo vệ hiện đại: các ứng dụng nên tự kiểm soát đường dẫn, phân quyền hệ điều hành, quy tắc mạng và dữ liệu tải về.
+**Lesson scope:** Java 11+ and APIs that remain supported in current JDKs. Do not use the old `com.sun.*` HTTP Client or examples depending on JavaFX or third-party download managers. Do not rely on `SecurityManager` as a modern protection mechanism: applications should enforce path validation, OS permissions, network rules, and downloaded-data checks themselves.
 
-## 2. Mô hình dữ liệu: `BodyHandler<Path>` và `HttpResponse<Path>`
+## 2. Data model: `BodyHandler<Path>` and `HttpResponse<Path>`
 
-HTTP Client dùng generic type của `BodyHandler<T>` để quyết định kiểu `T` của response body trong ứng dụng.
+The HTTP Client uses the generic type of `BodyHandler<T>` to determine the type `T` of the response body in the application.
 
 ```java
 import java.net.URI;
@@ -40,7 +40,7 @@ HttpRequest request = HttpRequest.newBuilder(
 
 Path destination = Path.of("downloads", "report.bin");
 
-// Đây là đoạn minh họa: cần URL thật và thư mục tồn tại.
+// Illustrative snippet: requires a real URL and an existing directory.
 HttpResponse<Path> response = client.send(
         request,
         HttpResponse.BodyHandlers.ofFile(destination));
@@ -48,35 +48,35 @@ HttpResponse<Path> response = client.send(
 Path savedFile = response.body();
 ```
 
-Các bước:
+Steps:
 
-1. `HttpRequest` xác định request; `GET()` không mang ý nghĩa đặt tên file.
-2. `BodyHandlers.ofFile(destination)` tạo handler biết **file nào** sẽ nhận response body.
-3. `HttpClient.send(request, handler)` gửi request và tiêu thụ response theo handler.
-4. Khi `send` trả về **thành công** với file handler, body đã được ghi đầy đủ vào file theo hợp đồng API; `response.body()` là `Path` của file được ghi.
-5. `response.statusCode()` và `response.headers()` vẫn truy cập được. **Đừng coi việc có `Path` đồng nghĩa HTTP status là 200.**
+1. `HttpRequest` defines the request; `GET()` does not imply naming a file.
+2. `BodyHandlers.ofFile(destination)` creates a handler knowing **which file** will receive the response body.
+3. `HttpClient.send(request, handler)` sends the request and consumes the response per the handler.
+4. When `send` returns **successfully** with a file handler, the body has been completely written to the file per the API contract; `response.body()` is the `Path` of the written file.
+5. `response.statusCode()` and `response.headers()` remain accessible. **Do not treat having a `Path` as meaning the HTTP status is 200.**
 
-`HttpResponse<Path>` không chứa byte payload dưới dạng `String`; `response.body()` không phải nội dung file và không phải "URL download", mà là **đối tượng đường dẫn** tới file local. Nếu muốn đọc nội dung sau đó, sử dụng `Files` hoặc API xử lý binary tương ứng.
+`HttpResponse<Path>` does not hold the payload bytes as a `String`; `response.body()` is neither the file contents nor a "download URL", but a **path object** pointing to the local file. If you want to read the contents afterward, use `Files` or an appropriate binary-processing API.
 
-### Bảng so sánh
+### Comparison table
 
-| Đặc tính | `BodyHandlers.ofFile(file)` | `BodyHandlers.ofFileDownload(directory, options)` |
+| Property | `BodyHandlers.ofFile(file)` | `BodyHandlers.ofFileDownload(directory, options)` |
 | --- | --- | --- |
-| Đường dẫn caller cung cấp | **Đường dẫn file hoàn chỉnh** | **Đường dẫn thư mục** |
-| Ai quyết định tên file? | Ứng dụng | Server qua `Content-Disposition` |
-| Kiểu trả về của `response.body()` | `Path` | `Path` |
-| Cần header `Content-Disposition`? | **Không** | **Có**: `attachment` và `filename` |
-| Thư mục cha tồn tại? | Nên tạo/kiểm tra trước | **Phải** là thư mục tồn tại, ghi được |
-| Cho phép thiết lập `OpenOption`? | Có overload hai đối số | Có tham số varargs |
-| Khi header tải về sai/thiếu | Không phụ thuộc header đặt tên | Không xác định được tên file; request có thể thất bại |
-| Rủi ro ghi đè file | Phụ thuộc target và open options | Phụ thuộc tên từ server và open options |
-| Nên dùng khi | Cần tên file **do ứng dụng kiểm soát** | Chấp nhận tên do server đặt trong môi trường tin cậy/được kiểm soát |
+| Path provided by caller | **Complete file path** | **Directory path** |
+| Who chooses the filename? | Application | Server via `Content-Disposition` |
+| Return type of `response.body()` | `Path` | `Path` |
+| Requires `Content-Disposition` header? | **No** | **Yes**: `attachment` and `filename` |
+| Parent directory exists? | Should create/verify beforehand | **Must** be an existing, writable directory |
+| Allows setting `OpenOption`? | Has two-argument overload | Has varargs parameter |
+| When download header is wrong/missing | Independent of naming header | Cannot determine filename; request may fail |
+| File overwrite risk | Depends on target and open options | Depends on server-supplied name and open options |
+| Use when | You need an **application-controlled** filename | You accept a server-supplied name in a trusted/controlled environment |
 
-**Lựa chọn thực tế:** Mặc định nên dùng `ofFile` với một target path do ứng dụng kiểm soát. Chọn `ofFileDownload` khi giao thức download yêu cầu lấy tên từ server và đã có chính sách xử lý tên, xung đột và quyền ghi.
+**Practical choice:** By default, use `ofFile` with an application-controlled target path. Choose `ofFileDownload` when the download protocol requires taking the name from the server and you already have policies for handling names, collisions, and write permissions.
 
-## 3. `ofFile(Path file)`: chọn chính xác file đích
+## 3. `ofFile(Path file)`: choosing the exact destination file
 
-### 3.1. Cách dùng cơ bản
+### 3.1. Basic usage
 
 ```java
 import java.nio.file.Files;
@@ -92,19 +92,19 @@ HttpResponse.BodyHandler<Path> handler =
         HttpResponse.BodyHandlers.ofFile(file);
 ```
 
-Đây là **đoạn code nằm trong phương thức khai báo `throws IOException`**, chưa gửi request. `Files.createDirectories` bảo đảm thư mục tồn tại; nó không tự tạo file PDF. Khi gửi HTTP response thành công, file sẽ do body subscriber mở/tạo theo open options.
+This is a **code snippet inside a method declaring `throws IOException`**, without sending a request yet. `Files.createDirectories` ensures the directory exists; it does not create the PDF file itself. When sending an HTTP request succeeds, the file is opened/created by the body subscriber per the open options.
 
-Nếu response là `404 Not Found`, một handler `ofFile(file)` **vẫn có thể ghi body lỗi** (ví dụ trang HTML) vào `manual.pdf`. Lý do: các predefined body handlers **không tự kiểm tra HTTP status code**. Phần sau trình bày cách chặn status trước khi ghi.
+If the response is `404 Not Found`, an `ofFile(file)` handler **can still write the error body** (such as an HTML page) into `manual.pdf`. Reason: predefined body handlers **do not check HTTP status codes**. A later section shows how to block unwanted statuses before writing.
 
-### 3.2. Bẫy cực quan trọng: mặc định **không** truncate file cũ
+### 3.2. Critical trap: default does **not** truncate an existing file
 
-Theo Javadoc Java SE 11:
+Per the Java SE 11 Javadoc:
 
 ```java
 BodyHandlers.ofFile(file)
 ```
 
-tương đương:
+is equivalent to:
 
 ```java
 BodyHandlers.ofFile(
@@ -113,22 +113,22 @@ BodyHandlers.ofFile(
         StandardOpenOption.WRITE)
 ```
 
-Các options mặc định này **không có `TRUNCATE_EXISTING`**. Khi file đã tồn tại và body mới ngắn hơn dữ liệu cũ, việc ghi từ đầu không tự cắt bỏ byte cũ ở cuối file.
+These default options **do not include `TRUNCATE_EXISTING`**. When the file already exists and the new body is shorter than the old data, writing from the beginning does not chop off old trailing bytes at the end of the file.
 
-Ví dụ:
+Example:
 
 ```text
-File cũ:      OLD_LONG_DATA
-Body mới:     FILE
+Old file:     OLD_LONG_DATA
+New body:     FILE
 
-Dùng ofFile(file) mặc định:
-Kết quả:      FILELONG_DATA
+Using default ofFile(file):
+Result:       FILELONG_DATA
 
-Dùng TRUNCATE_EXISTING:
-Kết quả:      FILE
+Using TRUNCATE_EXISTING:
+Result:       FILE
 ```
 
-Đây không chỉ là vấn đề thẩm mỹ: phần byte cũ còn lại có thể làm hỏng PDF, ZIP, JSON, chữ ký số hay dữ liệu nhị phân. Khi muốn **thay thế toàn bộ** một file đích, chỉ định options rõ ràng:
+This is not merely cosmetic: leftover old bytes can corrupt PDFs, ZIPs, JSON, digital signatures, or binary data. When you want to **replace an entire** destination file, specify options explicitly:
 
 ```java
 import static java.nio.file.StandardOpenOption.CREATE;
@@ -140,7 +140,7 @@ HttpResponse.BodyHandler<Path> replaceHandler =
                 file, CREATE, WRITE, TRUNCATE_EXISTING);
 ```
 
-Còn khi **không muốn ghi đè** file có sẵn:
+And when you **do not want to overwrite** an existing file:
 
 ```java
 import static java.nio.file.StandardOpenOption.CREATE_NEW;
@@ -151,26 +151,26 @@ HttpResponse.BodyHandler<Path> newFileOnly =
                 file, CREATE_NEW, WRITE);
 ```
 
-`CREATE_NEW` yêu cầu tạo file mới và sẽ thất bại nếu file đã tồn tại. Đây thường là lựa chọn an toàn với tên file của bản tải xuống mới; tuy nhiên **không thay thế** kiểm tra đường dẫn và quyền truy cập.
+`CREATE_NEW` requires creating a new file and fails if the file already exists. This is usually a safe choice for a new download's filename; however, it **does not replace** path and permission validation.
 
-### 3.3. Các `StandardOpenOption` cần biết
+### 3.3. `StandardOpenOption` values to know
 
-| Option | Tác dụng | Khi nào phù hợp? |
+| Option | Effect | When appropriate? |
 | --- | --- | --- |
-| `CREATE` | Tạo file nếu chưa tồn tại; mở file cũ nếu đã có | Ứng dụng cho phép dùng lại đích |
-| `CREATE_NEW` | Chỉ tạo khi chưa tồn tại, nếu đã có thì thất bại | Tránh vô tình ghi đè |
-| `WRITE` | Mở để ghi byte | Gần như luôn cần cho download |
-| `TRUNCATE_EXISTING` | Nếu file đã có, cắt chiều dài về 0 trước khi ghi | Muốn thay toàn bộ nội dung file cũ |
-| `APPEND` | Ghi nối ở cuối file | Thường **không phù hợp** với một HTTP response download bình thường |
-| `READ` | Mở cho mục đích đọc | Không phải lựa chọn thông thường của file body output |
+| `CREATE` | Creates file if missing; opens existing file if present | Application allows reusing target |
+| `CREATE_NEW` | Creates only if missing; fails if already present | Avoid accidental overwrite |
+| `WRITE` | Opens for writing bytes | Almost always needed for downloads |
+| `TRUNCATE_EXISTING` | If file exists, truncates length to 0 before writing | Want to completely replace old file content |
+| `APPEND` | Appends at the end of the file | Usually **inappropriate** for a normal HTTP response download |
+| `READ` | Opens for reading | Not a normal choice for file body output |
 
-Không kết hợp options không tương thích hoặc không được implementation chấp nhận: API có thể ném `IllegalArgumentException`; lỗi mở file cũng có thể báo qua `IOException` khi xử lý body. Không dựa vào việc tự thêm `APPEND` để "resume download": resume HTTP cần quản lý `Range`, `Content-Range`, ETag/If-Range, offset và sự toàn vẹn riêng; append mù quáng có thể làm hỏng file.
+Do not combine incompatible options or ones rejected by the implementation: the API may throw `IllegalArgumentException`; file-opening errors may also be reported via `IOException` while handling the body. Do not rely on simply adding `APPEND` to "resume a download": HTTP resume requires managing `Range`, `Content-Range`, `ETag`/`If-Range`, offsets, and integrity separately; blind appending can corrupt the file.
 
-Lưu ý `CREATE_NEW` không phải alias của `CREATE + TRUNCATE_EXISTING`: một bên **từ chối file đã tồn tại**, bên kia **có thể xóa nội dung cũ**.
+Note that `CREATE_NEW` is not an alias for `CREATE + TRUNCATE_EXISTING`: one **rejects an existing file**, while the other **can erase old content**.
 
-## 4. `ofFileDownload(Path directory, OpenOption...)`: lấy tên file từ server
+## 4. `ofFileDownload(Path directory, OpenOption...)`: getting the filename from the server
 
-### 4.1. Điểm khác biệt so với ofFile
+### 4.1. Difference from ofFile
 
 ```java
 Path downloads = Path.of("downloads")
@@ -186,7 +186,7 @@ HttpResponse.BodyHandler<Path> handler =
                 StandardOpenOption.WRITE);
 ```
 
-`ofFileDownload` nhận **đường dẫn thư mục**, không phải đường dẫn file. JDK xác định tên file từ header HTTP response, ví dụ:
+`ofFileDownload` takes a **directory path**, not a file path. The JDK determines the filename from the HTTP response header, for example:
 
 ```http
 HTTP/1.1 200 OK
@@ -194,32 +194,32 @@ Content-Disposition: attachment; filename="report-2026.csv"
 Content-Type: text/csv
 ```
 
-Sau khi download thành công:
+After a successful download:
 
 ```java
 HttpResponse<Path> response = client.send(request, handler);
 Path actualFile = response.body();
 
-// actualFile trỏ tới tệp report-2026.csv trong thư mục downloads
+// actualFile points to report-2026.csv in the downloads directory
 ```
 
-`response.body()` là nguồn xác định đường dẫn thực sự được dùng. Không nên tự giả định tất cả server đều trả tên file tương ứng với URL. Ví dụ, URL `/download?id=42` có thể trả `filename="statement.pdf"`.
+`response.body()` is the source of truth for the actual path used. Do not assume all servers return filenames matching the URL. For instance, URL `/download?id=42` may return `filename="statement.pdf"`.
 
-### 4.2. Header `Content-Disposition` cần có gì?
+### 4.2. What does `Content-Disposition` need to contain?
 
-Hợp đồng của `ofFileDownload` trên Java 11 yêu cầu header `Content-Disposition`:
+The contract of `ofFileDownload` in Java 11 requires the `Content-Disposition` header:
 
-1. Có disposition type là **`attachment`**.
-2. Có tham số **`filename`**.
-3. Nếu tên file chứa nhiều thành phần đường dẫn, implementation chỉ dùng **thành phần cuối** kết hợp với thư mục caller đã chỉ định.
+1. Has disposition type **`attachment`**.
+2. Has a **`filename`** parameter.
+3. If the filename contains multiple path components, the implementation uses only the **final component** combined with the caller-specified directory.
 
-Ví dụ hợp lệ thông thường:
+Typical valid example:
 
 ```http
 Content-Disposition: attachment; filename="report.txt"
 ```
 
-Ví dụ không đủ theo hợp đồng:
+Examples insufficient per contract:
 
 ```http
 Content-Disposition: inline; filename="report.txt"
@@ -229,13 +229,13 @@ Content-Disposition: inline; filename="report.txt"
 Content-Disposition: attachment
 ```
 
-Nếu thiếu/không phù hợp header bắt buộc, quá trình xử lý download sẽ thất bại thay vì tự lấy tên từ segment cuối của URL. Trong chương trình thử nghiệm, response thiếu `Content-Disposition` dẫn đến `IOException`. **Không viết ứng dụng dựa trên giả định JDK sẽ tự đặt `download.bin` hoặc tự dùng tên từ URL**.
+If the required header is missing or unsuitable, download processing will fail rather than falling back to the last URL segment. In the test program, a response lacking `Content-Disposition` causes `IOException`. **Do not write applications assuming the JDK will default to `download.bin` or derive a name from the URL.**
 
-### 4.3. Thư mục phải tồn tại và ghi được
+### 4.3. Directory must exist and be writable
 
-Với `ofFileDownload`, `directory` phải trỏ tới thư mục hợp lệ, thuộc file system phù hợp với implementation, và có thể ghi; Javadoc nêu `IllegalArgumentException` cho đường dẫn thư mục không hợp lệ/không tồn tại/không ghi được ngay khi tạo handler, cũng như `IOException` nếu việc lưu tệp thất bại.
+For `ofFileDownload`, `directory` must point to a valid directory belonging to an appropriate file system for the implementation and be writable; the Javadoc specifies `IllegalArgumentException` for invalid/nonexistent/non-writable directories right when creating the handler, as well as `IOException` if saving the file fails.
 
-Vì vậy, tạo thư mục bằng chính ứng dụng **trước khi** gọi:
+Therefore, create the directory in your own application **before** calling:
 
 ```java
 Path downloads = Path.of("downloads")
@@ -244,27 +244,27 @@ Path downloads = Path.of("downloads")
 Files.createDirectories(downloads);
 ```
 
-Không truyền `downloads.resolve("file.pdf")` cho `ofFileDownload` — đó là **file path**, không phải directory. Ngược lại, `ofFile` nhận đúng file path.
+Do not pass `downloads.resolve("file.pdf")` to `ofFileDownload` — that is a **file path**, not a directory. Conversely, `ofFile` takes a file path.
 
-### 4.4. Chú ý bảo mật khi tin vào tên file từ HTTP header
+### 4.4. Security notes when trusting filenames from HTTP headers
 
-Tên file trong `Content-Disposition` là **metadata do server gửi**, có thể khác dự kiến, trùng file hiện có, có ký tự không hợp lệ trên hệ điều hành, hoặc cố tình gây xung đột. Javadoc có quy tắc chỉ dùng thành phần cuối nếu tên có nhiều path component, nhưng điều này **không phải cơ chế kiểm chứng toàn diện** cho file không tin cậy.
+The filename in `Content-Disposition` is **server-supplied metadata**; it may differ from expectations, collide with existing files, contain invalid OS characters, or deliberately cause conflicts. The Javadoc has a rule to use only the final component if a name has multiple path components, yet this is **not a comprehensive validation mechanism** for untrusted files.
 
-Các biện pháp thích hợp:
+Appropriate safeguards:
 
-- Chỉ tải từ endpoint/source đã được ứng dụng tin cậy và kiểm soát.
-- Dùng thư mục dành riêng cho download, tránh thư mục chứa file cấu hình hoặc file thực thi quan trọng.
-- Ưu tiên `CREATE_NEW` để không âm thầm ghi đè file trùng tên.
-- Sau khi nhận `response.body()`, kiểm tra đường dẫn, tên file, extension, giới hạn kích thước và nội dung theo nghiệp vụ **trước khi đưa vào sử dụng**.
-- Nếu cần tuyệt đối kiểm soát tên, **đừng dùng `ofFileDownload`**; hãy tự chọn tên an toàn rồi dùng `ofFile`.
-- Không coi extension từ header là bằng chứng file an toàn; `.pdf`, `.csv` hay `.jpg` vẫn có thể chứa dữ liệu sai hoặc độc hại.
-- Trên các nền tảng khác nhau, cách hiểu dấu slash/backslash có thể khác; không dùng regex tự viết để "chắc chắn" tái hiện cách mọi file system xử lý tên.
+- Download only from endpoints/sources trusted and controlled by the application.
+- Use a dedicated download directory, avoiding directories with configuration files or critical executables.
+- Prefer `CREATE_NEW` so identically named files are not silently overwritten.
+- After receiving `response.body()`, check the path, filename, extension, size limits, and content per business rules **before using it**.
+- If you require absolute control over filenames, **do not use `ofFileDownload`**; choose a safe name yourself and use `ofFile`.
+- Do not treat an extension from a header as proof a file is safe; `.pdf`, `.csv`, or `.jpg` can still contain malformed or malicious data.
+- Across platforms, slashes and backslashes may be interpreted differently; do not rely on hand-rolled regexes to "guarantee" how every file system handles names.
 
-## 5. `Path`: tên tương đối, tuyệt đối, thư mục cha và file kết quả
+## 5. `Path`: relative, absolute, parent directory, and resulting file
 
-`java.nio.file.Path` chỉ là **đối tượng biểu diễn đường dẫn**; tạo một `Path` không tự tạo file hoặc thư mục.
+`java.nio.file.Path` is solely a **path representation object**; creating a `Path` does not create a file or directory.
 
-Ví dụ:
+Example:
 
 ```java
 Path relative = Path.of("downloads", "report.pdf");
@@ -274,9 +274,9 @@ System.out.println(relative.isAbsolute()); // false
 System.out.println(absolute.isAbsolute()); // true
 ```
 
-Với đường dẫn tương đối, ý nghĩa phụ thuộc **working directory** của tiến trình JVM tại môi trường chạy. Trong IDE, CI, service, container hoặc hệ điều hành khác nhau, một `downloads/report.pdf` có thể chỉ vào nơi khác dự kiến.
+For relative paths, meaning depends on the JVM process's **working directory** in the runtime environment. Across IDEs, CI, services, containers, or operating systems, `downloads/report.pdf` can point somewhere unexpected.
 
-Nếu ứng dụng có một thư mục lưu trữ đã kiểm soát:
+If the application has a controlled storage directory:
 
 ```java
 import java.nio.file.Files;
@@ -296,37 +296,37 @@ if (!file.getParent().equals(storageRoot)) {
 }
 ```
 
-Đây là ví dụ khi `safeName` là một **tên file đơn giản do ứng dụng quyết định**. Nếu `safeName` đến từ người dùng, cần validate chặt hơn trước khi `resolve`: không cho separator, dot segment, tên file rỗng, ký tự không hợp lệ, tên dành riêng của hệ điều hành... Kiểm tra `normalize()`/`startsWith(root)` chỉ xử lý **cú pháp đường dẫn**, chưa loại trừ symbolic link và thay đổi file system đồng thời (TOCTOU).
+This example applies when `safeName` is a **simple filename chosen by the application**. If `safeName` comes from user input, validate much more strictly before `resolve`: disallow separators, dot segments, empty names, illegal characters, OS-reserved names, etc. Checking `normalize()`/`startsWith(root)` only handles **path syntax** and does not exclude symbolic links or concurrent filesystem changes (TOCTOU).
 
-Dùng `response.body()` để biết file đã lưu:
+Use `response.body()` to inspect the saved file:
 
 ```java
 Path saved = response.body();
 
-System.out.println(saved.getFileName());   // tên file
-System.out.println(saved.getParent());     // thư mục cha
+System.out.println(saved.getFileName());   // file name
+System.out.println(saved.getParent());     // parent directory
 System.out.println(saved.toAbsolutePath().normalize());
 ```
 
-Không khẳng định `response.body()` luôn tự là đường dẫn tuyệt đối; nó phản ánh đường dẫn được body handler sử dụng. `Path.getFileName()` trả **segment cuối** theo provider hiện tại, khác việc parse query hay segment của URI HTTP.
+Do not assume `response.body()` is always automatically an absolute path; it reflects the path used by the body handler. `Path.getFileName()` returns the **final segment** according to the current provider, which differs from parsing HTTP URI queries or segments.
 
-### Tên file từ URL không phải tên file trên disk
+### Filename from URL is not the filename on disk
 
-Ba khái niệm nên tách ra:
+Three concepts should be kept separate:
 
-| Loại | Ví dụ | Được quyết định bởi |
+| Kind | Example | Decided by |
 | --- | --- | --- |
-| Remote resource URI | `https://api.example.com/export?id=42` | Server API/HTTP request |
-| `Content-Disposition filename` | `statement-42.csv` | Metadata HTTP response |
-| Local output path | `/safe/downloads/statement-42.csv` | Caller chọn directory và body handler chọn file name |
+| Remote resource URI | `https://api.example.com/export?id=42` | Server API / HTTP request |
+| `Content-Disposition filename` | `statement-42.csv` | HTTP response metadata |
+| Local output path | `/safe/downloads/statement-42.csv` | Caller chooses directory and body handler chooses filename |
 
-Dù URI remote kết thúc bằng `/report`, `ofFileDownload` vẫn dựa vào Content-Disposition theo hợp đồng. Dù `Content-Disposition` đưa ra `report.csv`, `ofFile(customPath)` vẫn ghi vào `customPath` do caller chỉ định.
+Even if the remote URI ends with `/report`, `ofFileDownload` still relies on `Content-Disposition` per contract. Even if `Content-Disposition` suggests `report.csv`, `ofFile(customPath)` still writes to the caller-specified `customPath`.
 
-## 6. HTTP status: vì sao 404 vẫn có thể ghi thành file?
+## 6. HTTP status: why can 404 still be written to a file?
 
-Một hiểu nhầm quan trọng: `BodyHandlers.ofFile` và `ofFileDownload` mặc định **không kiểm tra `statusCode()`**. Chúng quyết định cách tiêu thụ body, không tự diễn giải "200 là tốt, 404 là lỗi" cho ứng dụng.
+An important misconception: `BodyHandlers.ofFile` and `ofFileDownload` by default **do not check `statusCode()`**. They decide how to consume the body, not how to interpret "200 is good, 404 is an error" for the application.
 
-Nếu server trả:
+If the server returns:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -335,7 +335,7 @@ Content-Type: text/plain
 NOT_FOUND
 ```
 
-mà caller dùng:
+and the caller uses:
 
 ```java
 HttpResponse<Path> response = client.send(
@@ -343,16 +343,16 @@ HttpResponse<Path> response = client.send(
         HttpResponse.BodyHandlers.ofFile(errorPath));
 ```
 
-thì `response.statusCode() == 404`, nhưng file tại `errorPath` **có thể đã chứa `NOT_FOUND`**. Chỉ kiểm tra status **sau** `send` không giúp ngăn các byte lỗi đã được ghi lên disk.
+then `response.statusCode() == 404`, yet the file at `errorPath` **may already contain `NOT_FOUND`**. Checking status only **after** `send` cannot prevent error bytes from already being written to disk.
 
-Giải pháp đúng khi muốn **chỉ ghi file với status cho phép** là sử dụng `HttpResponse.BodyHandler<Path>` tùy chỉnh; handler nhận `ResponseInfo` **sau khi có headers/status nhưng trước khi body được xử lý**:
+The right solution when you want to **write files only for allowed statuses** is a custom `HttpResponse.BodyHandler<Path>`; the handler receives `ResponseInfo` **after headers/status arrive but before the body is processed**:
 
 ```java
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
-// Đặt trong phương thức; destination là Path đã xác thực.
+// Placed inside a method; destination is a validated Path.
 HttpResponse.BodyHandler<Path> onlySuccess = info ->
         info.statusCode() == 200
                 ? HttpResponse.BodyHandlers.ofFile(
@@ -363,27 +363,27 @@ HttpResponse.BodyHandler<Path> onlySuccess = info ->
                         (Path) null);
 ```
 
-- Khi status là **200**, handler sử dụng file subscriber để ghi.
-- Khi status khác 200, subscriber `replacing((Path)null)` tiêu thụ/bỏ qua body và response body là `null`; **không tạo file đích** qua nhánh này.
-- Sau `send`, caller **vẫn phải kiểm tra status code** và báo lỗi theo API contract.
-- Nếu endpoint hợp lệ trả `201` hoặc `206`, hãy thay điều kiện `== 200` bằng một predicate phù hợp. Không mặc định `206 Partial Content` là file đầy đủ; đó là tình huống resume/range cần xử lý riêng.
+- When status is **200**, the handler uses the file subscriber to write.
+- When status is not 200, `replacing((Path)null)` consumes/discards the body and the response body is `null`; **no destination file is created** via this branch.
+- After `send`, the caller **must still check the status code** and report an error per the API contract.
+- If the endpoint validly returns `201` or `206`, replace `== 200` with an appropriate predicate. Do not assume `206 Partial Content` is a complete file; that is a resume/range case requiring separate handling.
 
-Không được dùng `response.body() != null` để thay kiểm tra status trong các luồng có handler khác. HTTP status, media type và tính hợp lệ của file là các bước xác thực riêng.
+Do not use `response.body() != null` instead of checking status in flows with other handlers. HTTP status, media type, and file validity are separate verification steps.
 
-## 7. Chương trình Java 11+ hoàn chỉnh, chạy offline với HTTP server nội bộ
+## 7. Complete Java 11+ program, running offline with an internal HTTP server
 
-Ví dụ sử dụng `com.sun.net.httpserver.HttpServer` để tạo server HTTP **trong máy**, không cần kết nối Internet. Đây là công cụ dựng fixture kiểm thử thuộc module chuẩn JDK `jdk.httpserver`, không phải thư viện bên ngoài, và không phải khuyến nghị sử dụng nó như production web server.
+The example uses `com.sun.net.httpserver.HttpServer` to spin up a **local** HTTP server requiring no Internet connection. This is a test-fixture tool in the standard JDK module `jdk.httpserver`, not an external library, and not a recommendation to use it as a production web server.
 
-Chương trình tái hiện:
+The program reproduces:
 
-1. `ofFile` mặc định giữ byte dư của file cũ.
-2. Thêm `TRUNCATE_EXISTING` giúp file bằng đúng body mới.
-3. `ofFileDownload` lấy tên từ `Content-Disposition: attachment; filename="report.txt"`.
-4. Thiếu header tên file gây lỗi.
-5. Handler mặc định vẫn lưu body response `404`.
-6. Handler tự xét status từ chối lưu body `404`.
+1. Default `ofFile` leaving trailing bytes from an older file.
+2. Adding `TRUNCATE_EXISTING` so the file matches the new body exactly.
+3. `ofFileDownload` taking the filename from `Content-Disposition: attachment; filename="report.txt"`.
+4. Missing filename header causing an error.
+5. Default handler still saving the body of a `404` response.
+6. Custom handler checking status to refuse saving a `404` body.
 
-Lưu đoạn sau thành **`ResponseToFileDemo.java`**:
+Save the following as **`ResponseToFileDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -524,14 +524,14 @@ public class ResponseToFileDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 11 trở lên, bật module `jdk.httpserver` dùng cho fixture:
+Compile and run with JDK 11 or later, enabling the `jdk.httpserver` module used for the fixture:
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver ResponseToFileDemo.java
 java --add-modules jdk.httpserver ResponseToFileDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 ofFileStatus=200
@@ -547,20 +547,20 @@ guardedStatus=404
 guardedFileExists=false
 ```
 
-### Phân tích kết quả
+### Result analysis
 
-- File có dữ liệu cũ `OLD_LONG_DATA`; response mới chứa `FILE`. Với `ofFile(output)` mặc định, output là `FILELONG_DATA` do **không tự truncate**.
-- Khi thêm `TRUNCATE_EXISTING`, file chỉ còn `FILE`; đây mới là lựa chọn phù hợp với hành vi thay thế file toàn bộ.
-- `downloadName=report.txt` chứng minh `ofFileDownload` không lấy tên từ URL `/download` mà từ header `Content-Disposition`.
-- `missingFilename=IOException` xuất hiện vì response không có metadata `attachment; filename=...` cần thiết.
-- `errorStatus=404` nhưng `errorFileContent=NOT_FOUND`: predefined `ofFile` có thể lưu cả body lỗi.
-- `guardedFileExists=false`: custom `BodyHandler` kiểm tra status trước khi chọn subscriber, nên với `404` không tạo file.
+- The file contained old data `OLD_LONG_DATA`; the new response contained `FILE`. With default `ofFile(output)`, the output is `FILELONG_DATA` because it **does not truncate automatically**.
+- Adding `TRUNCATE_EXISTING` leaves only `FILE`; that is the right choice for full-file replacement behavior.
+- `downloadName=report.txt` proves `ofFileDownload` takes the name from `Content-Disposition` rather than from URL `/download`.
+- `missingFilename=IOException` occurs because the response lacks the required `attachment; filename=...` metadata.
+- `errorStatus=404` yet `errorFileContent=NOT_FOUND`: predefined `ofFile` can save error bodies too.
+- `guardedFileExists=false`: the custom `BodyHandler` inspects status before selecting a subscriber, so on `404` no file is created.
 
-Ví dụ sử dụng thư mục **tạm** và xóa sau khi chạy, không để lại dữ liệu trong project. Kết quả không in đường dẫn tuyệt đối hay cổng server ngẫu nhiên, nhờ đó stdout có thể kiểm tra ổn định trên hệ thống có JDK phù hợp.
+The example uses a **temporary** directory and deletes it after running, leaving no data behind in the project. Output avoids printing absolute paths or random server ports, making stdout deterministic on systems with an appropriate JDK.
 
-## 8. Mẫu thực tế: file do ứng dụng chọn, không ghi đè và kiểm tra trạng thái
+## 8. Practical pattern: application-chosen file, no overwrite, and status check
 
-Trong phần mềm thật, bạn thường muốn tải một file cụ thể về tên đã kiểm soát. Mẫu sau dành cho **một phương thức khai báo `throws IOException, InterruptedException`**. URL là minh họa: cần thay bằng endpoint hợp lệ của hệ thống.
+In real software, you often want to download a specific file to a controlled name. The following pattern is meant for **a method declaring `throws IOException, InterruptedException`**. The URL is illustrative: replace it with a valid endpoint in your system.
 
 ```java
 import java.io.IOException;
@@ -602,23 +602,23 @@ if (response.statusCode() != 200) {
 }
 
 Path savedFile = response.body();
-// File đã được ghi hoàn tất khi send trả về thành công.
+// File has been completely written when send returns successfully.
 ```
 
-**Đây không phải chương trình độc lập** vì được viết như một đoạn trong phương thức và cần endpoint thực tế. Các bước an toàn đã có:
+**This is not a standalone program** because it is written as a snippet inside a method and requires a real endpoint. Safety steps already present:
 
-- File đích do ứng dụng xác định: `invoice-42.pdf`.
-- Thư mục được tạo chủ động.
-- `CREATE_NEW` từ chối file có sẵn.
-- Chỉ response status `200` mới được chọn để ghi file.
-- Sau `send` vẫn kiểm tra status trước khi coi request thành công.
-- `Path` thực được đọc từ `response.body()`.
+- Destination file is determined by the application: `invoice-42.pdf`.
+- Directory is proactively created.
+- `CREATE_NEW` rejects an existing file.
+- Only status `200` responses are selected to write the file.
+- After `send`, status is still checked before treating the request as successful.
+- The actual `Path` is read from `response.body()`.
 
-Tuy nhiên, mẫu chưa thay thế **xác thực nội dung**, giới hạn kích thước, kiểm tra checksum hoặc cơ chế hoàn tất file nguyên tử. Chúng là trách nhiệm cần bổ sung khi mức độ tin cậy/tầm quan trọng của dữ liệu cao.
+However, this pattern does not replace **content validation**, size limits, checksum verification, or atomic file completion. Those responsibilities must be added when data trustworthiness/importance is high.
 
-### Nếu muốn thay thế file có sẵn
+### If you want to replace an existing file
 
-Có thể dùng:
+You can use:
 
 ```java
 HttpResponse.BodyHandlers.ofFile(
@@ -628,13 +628,13 @@ HttpResponse.BodyHandlers.ofFile(
         StandardOpenOption.TRUNCATE_EXISTING);
 ```
 
-Nhưng lưu ý file cũ bị truncate **trước khi** body mới tải đủ. Nếu network lỗi giữa chừng, bạn có thể mất dữ liệu cũ và để lại file mới dở dang.
+Note, however, that the old file is truncated **before** the new body finishes downloading. If the network fails midway, you can lose the old data and leave an incomplete new file behind.
 
-**Giải pháp an toàn hơn khi dữ liệu quan trọng:** tạo một file tạm trong cùng thư mục, ghi response vào file tạm, xác thực kích thước/checksum/định dạng, rồi chuyển file tạm sang tên cuối bằng `Files.move`. Nếu yêu cầu atomic replacement, dùng `ATOMIC_MOVE` khi file system hỗ trợ; phải xử lý `AtomicMoveNotSupportedException` và chính sách fallback phù hợp. Dọn file tạm ở nhánh lỗi. Việc dùng atomic move không tự chứng minh nội dung tải về đáng tin; vẫn cần bước validation.
+**Safer solution for important data:** create a temporary file in the same directory, write the response into the temporary file, validate size/checksum/format, and then move the temporary file to the final name with `Files.move`. If atomic replacement is required, use `ATOMIC_MOVE` when supported by the file system; handle `AtomicMoveNotSupportedException` with an appropriate fallback policy. Clean up the temporary file in failure paths. Using an atomic move alone does not prove downloaded content is trustworthy; validation is still required.
 
-## 9. File không nhất thiết là text: handler ghi các byte của body
+## 9. Files are not necessarily text: the handler writes body bytes
 
-`BodyHandlers.ofFile` và `ofFileDownload` là lựa chọn phù hợp cho **binary output** như PDF, hình ảnh, archive; chúng không yêu cầu biết charset.
+`BodyHandlers.ofFile` and `ofFileDownload` are suitable choices for **binary output** such as PDFs, images, and archives; they do not require knowing a charset.
 
 ```text
 HTTP response bytes
@@ -642,36 +642,36 @@ HTTP response bytes
      v
 BodyHandler<Path> → filesystem file
      |
-     +-- xử lý PDF/ZIP/ảnh bằng API phù hợp
+     +-- handle PDF/ZIP/image with appropriate APIs
      |
-     +-- nếu thật sự là text: đọc bằng Charset đã được biết
+     +-- if genuinely text: read with a known Charset
 ```
 
-Ví dụ chỉ khi file **đúng là text UTF-8**:
+Example only when the file is **truly UTF-8 text**:
 
 ```java
 String text = Files.readString(
         response.body(), java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Đừng gọi `Files.readString` cho PDF/ZIP và đừng suy từ extension rằng file là text. `ofFile` **không tự động** chuyển văn bản sang UTF-8; nó không tương đương `BodyHandlers.ofString(charset)` rồi `Files.writeString`. Nó chuyển những byte của response body vào file.
+Do not call `Files.readString` on a PDF/ZIP, and do not infer from the extension that a file is text. `ofFile` **does not automatically** convert text to UTF-8; it is not equivalent to `BodyHandlers.ofString(charset)` followed by `Files.writeString`. It transfers the response body's bytes into the file.
 
-Cần phân biệt thêm:
+Also distinguish:
 
-- **`Content-Type`**: media type do server công bố; dùng để quyết định parser/validation, không tự đổi tên file trong `ofFile`.
-- **`Content-Disposition`**: gợi ý cơ chế hiển thị/tải file và tên; `ofFileDownload` dựa vào nó.
-- **`Content-Length`**: thông tin về chiều dài body nếu server cung cấp; có thể thiếu hoặc không đáng tin khi đối diện nguồn không tin cậy.
-- **`Content-Encoding`**: nếu response mang payload đã nén theo protocol, yêu cầu giải mã/giải nén có thể phụ thuộc thiết kế ứng dụng và HTTP client. Không mặc định file đã là nội dung dạng cuối chỉ vì extension.
+- **`Content-Type`**: media type declared by the server; used to choose parsers/validation, does not rename the file in `ofFile`.
+- **`Content-Disposition`**: hints presentation/download behavior and filename; `ofFileDownload` relies on it.
+- **`Content-Length`**: body length info if provided by the server; may be absent or untrustworthy when dealing with untrusted sources.
+- **`Content-Encoding`**: if the response carries a protocol-compressed payload, decoding/decompression requirements may depend on application and HTTP client design. Do not assume the file is already in its final form solely because of its extension.
 
-Nếu cần giới hạn kích thước, chỉ xem `Content-Length` là một **kiểm tra ban đầu**. Một peer có thể không gửi header hoặc có dữ liệu khác so với thông tin đó. Với yêu cầu giới hạn byte nghiêm ngặt, cần subscriber/streaming pipeline có giới hạn thực tế; file handler mặc định không cung cấp sẵn quota download toàn cục.
+If size limits are needed, treat `Content-Length` strictly as an **initial check**. A peer may omit the header or transmit data differing from that claim. For strict byte limits, you need a subscriber/streaming pipeline enforcing actual limits; the default file handlers do not provide a global download quota out of the box.
 
-## 10. Lỗi I/O, file dở dang và vòng đời request
+## 10. I/O errors, partial files, and request lifecycle
 
-### 10.1. Thành công của `send` và sự hoàn tất file
+### 10.1. `send` success and file completion
 
-Với handler ghi file, Javadoc xác nhận: khi `HttpResponse<Path>` được trả về **bình thường**, body đã được ghi hoàn chỉnh vào file, `response.body()` là đường dẫn của file đó.
+For file-writing handlers, the Javadoc confirms: when `HttpResponse<Path>` returns **normally**, the body has been completely written to the file, and `response.body()` is that file's path.
 
-Đối với `sendAsync`:
+For `sendAsync`:
 
 ```java
 java.util.concurrent.CompletableFuture<HttpResponse<Path>> future =
@@ -679,46 +679,46 @@ java.util.concurrent.CompletableFuture<HttpResponse<Path>> future =
                 request, HttpResponse.BodyHandlers.ofFile(file));
 ```
 
-Khi future hoàn thành bình thường và cung cấp `HttpResponse<Path>`, quy tắc kết quả file của handler tương tự. Trong khi future **chưa hoàn thành**, không coi file đang xuất hiện trên disk là một bản tải về đã hoàn chỉnh.
+When the future completes normally and supplies `HttpResponse<Path>`, the handler's file-completion rules are the same. While the future **has not yet completed**, do not treat a file appearing on disk as a finished download.
 
-### 10.2. Lỗi trước hoặc giữa lúc ghi
+### 10.2. Failures before or mid-write
 
-Các vấn đề thường gặp:
+Common issues:
 
-- DNS/network/TLS/timeouts, kết nối reset, server đóng sớm.
-- Không có quyền ghi hoặc thư mục cha chưa tồn tại.
-- `CREATE_NEW` đụng file đã có; `TRUNCATE_EXISTING` làm mất dữ liệu cũ nếu tải thất bại.
-- Disk đầy, file system lỗi hoặc target bị thay đổi bởi tiến trình khác.
-- `ofFileDownload` không thể lấy filename từ `Content-Disposition`.
-- Tệp có thể đã **được tạo hoặc ghi một phần** trước khi một `IOException`/completion failure xuất hiện.
+- DNS/network/TLS/timeouts, connection resets, early server close.
+- Missing write permissions or nonexistent parent directory.
+- `CREATE_NEW` hitting an existing file; `TRUNCATE_EXISTING` destroying old data if the download fails.
+- Disk full, file system error, or target modified by another process.
+- `ofFileDownload` unable to extract a filename from `Content-Disposition`.
+- The file may have been **created or partially written** before an `IOException`/completion failure occurs.
 
-Vì vậy, đoạn code này **không an toàn nếu chỉ tin rằng đã có file trên disk**:
+Therefore, this code is **unsafe if it merely trusts that a file exists on disk**:
 
 ```java
-// KHÔNG dùng tồn tại file làm bằng chứng download thành công.
+// DO NOT use file existence as proof of a successful download.
 if (Files.exists(target)) {
     process(target);
 }
 ```
 
-Thay bằng kiểm tra trạng thái hoàn tất (response/future thành công), status, content validation, kích thước/checksum và chính sách cleanup. Với file quan trọng, dùng file tạm riêng biệt và chỉ chuyển tên sau khi đã xác minh.
+Replace that with checking completion status (response/future succeeded), HTTP status, content validation, size/checksum, and cleanup policy. For critical files, use a dedicated temp file and rename only after verification.
 
-### 10.3. Quyền ghi và đường dẫn
+### 10.3. Write permissions and paths
 
-`Files.createDirectories(directory)` có thể tạo thư mục nhưng không bảo đảm chương trình được phép ghi file bên trong mãi mãi. File system permission, antivirus, quota và symlink có thể tác động ở thời điểm mở file thực.
+`Files.createDirectories(directory)` can create a directory, yet does not guarantee the program will always have permission to write files inside it. Filesystem permissions, antivirus software, quotas, and symlinks can affect the moment the file is actually opened.
 
-Đừng lấy đường dẫn tuyệt đối từ HTTP response header để ghép trực tiếp vào file system nếu không có chính sách. Dù API `ofFileDownload` dùng thành phần tên cuối, ứng dụng vẫn cần giới hạn nơi ghi và đối tượng được phép tạo. Để giảm nguy cơ path traversal/overwrite, ưu tiên đặt tên file server-side hoặc app-side **theo allowlist** tại `ofFile`; dùng `CREATE_NEW` trong thư mục cô lập.
+Do not take an absolute path from an HTTP response header to join directly into the filesystem without a policy. Even though `ofFileDownload` uses the final filename component, the application still needs to restrict where files are written and what objects may be created. To reduce path traversal/overwrite risks, prefer server-side or app-side **allowlisted** filenames with `ofFile`; use `CREATE_NEW` inside an isolated directory.
 
-## 11. Kết hợp status, header và nội dung cho download an toàn
+## 11. Combining status, headers, and content for safe downloads
 
-Một luồng xử lý download dễ bảo trì có thể chia thành bốn tầng:
+A maintainable download flow can be divided into four layers:
 
-1. **Request policy:** URL/host/scheme được phép, timeout hợp lý, redirects được kiểm soát.
-2. **Response policy:** status có hợp lệ không? Content-Type phù hợp? Có yêu cầu `Content-Disposition` hay không?
-3. **Storage policy:** output directory an toàn, tên file tin cậy, có được overwrite không, giới hạn dung lượng/loại file, cấp quyền filesystem.
-4. **Completion policy:** response/future hoàn thành, file hợp lệ, checksum/số byte đúng, chuyển file tạm thành file cuối, cleanup khi lỗi.
+1. **Request policy:** allowed URL/host/scheme, sensible timeouts, controlled redirects.
+2. **Response policy:** is the status valid? Appropriate `Content-Type`? Is `Content-Disposition` required?
+3. **Storage policy:** safe output directory, trusted filename, whether overwriting is allowed, size/file-type limits, filesystem permissions.
+4. **Completion policy:** response/future completed, valid file, matching checksum/byte count, move temp file to final target, cleanup on error.
 
-`BodyHandler` tùy chỉnh giúp **bước 2** được thực hiện trước khi body ghi ra file:
+A custom `BodyHandler` allows **step 2** to run before the body is written to file:
 
 ```java
 HttpResponse.BodyHandler<Path> guarded = info -> {
@@ -738,117 +738,117 @@ HttpResponse.BodyHandler<Path> guarded = info -> {
 };
 ```
 
-Đoạn này là **khung minh họa trong phương thức**, giả định `target` đã xác thực. Với hệ thống thật, kiểm tra Content-Type nên parse media type đầy đủ, không chỉ `startsWith` nếu cần nghiêm ngặt; content type do peer công bố cũng **không thay thế** kiểm tra byte thực. Đối với response nhiều status hợp lệ (ví dụ 201), policy phải phù hợp giao thức API.
+This is an **illustrative skeleton inside a method**, assuming `target` has already been validated. In real systems, `Content-Type` checks should parse the full media type rather than just `startsWith` when strictness is needed; peer-declared content types also **do not replace** checking the actual bytes. For responses with multiple valid statuses (e.g., 201), the policy must match the API protocol.
 
-### Các phép xác thực sau khi ghi
+### Post-write validations
 
-Sau khi thành công và trước khi phát hành file:
+After success and before releasing the file:
 
-- Kiểm tra `Files.size(path)` với giới hạn nghiệp vụ; với file lớn giới hạn phải được áp trong lúc tải thay vì chờ đến cuối.
-- Nếu có checksum/hash đáng tin cậy từ nguồn độc lập, so sánh với file đã lưu. Không coi checksum do cùng một nguồn không tin cậy cung cấp là bằng chứng duy nhất của tính xác thực.
-- Xác thực định dạng binary/signature, cấu trúc PDF/ZIP/JSON... theo mục đích sử dụng.
-- Không tự động thực thi hoặc mở file tải về bằng chương trình không đáng tin cậy.
-- Dọn file lỗi/tạm và log đủ thông tin status, destination, nguyên nhân. Tránh log URL chứa token hoặc dữ liệu nhạy cảm.
+- Check `Files.size(path)` against business limits; for large files, enforce limits during download rather than waiting until the end.
+- If a trusted checksum/hash from an independent source exists, compare it against the saved file. Do not treat a checksum provided by the same untrusted source as sole proof of authenticity.
+- Verify binary format/signature or PDF/ZIP/JSON structure per intended use.
+- Never automatically execute or open downloaded files with untrusted programs.
+- Clean up failed/temporary files and log sufficient details (status, destination, cause). Avoid logging URLs containing tokens or sensitive data.
 
-**Không có API nào tự biến một response body chưa xác thực thành file an toàn chỉ nhờ dùng `Path`.**
+**No API automatically turns an unvalidated response body into a safe file just by using `Path`.**
 
-## 12. `ofFile`/`ofFileDownload` so với các BodyHandler khác
+## 12. `ofFile`/`ofFileDownload` compared to other BodyHandlers
 
-| API | Kết quả | Ưu điểm | Giới hạn / dùng khi nào? |
+| API | Result | Advantages | Limits / when to use? |
 | --- | --- | --- | --- |
-| `ofFile(path)` | `HttpResponse<Path>` | Stream byte xuống file do app đặt tên | Cần tự quản lý đường dẫn, overwrite, status, cleanup |
-| `ofFileDownload(directory, opts)` | `HttpResponse<Path>` | Tự lấy tên từ `Content-Disposition` | Phụ thuộc header `attachment; filename` và tên từ server |
-| `ofByteArray()` | `HttpResponse<byte[]>` | Dễ kiểm tra/parse byte trong RAM | Giữ toàn bộ body trong bộ nhớ |
-| `ofString(charset)` | `HttpResponse<String>` | Tiện cho response văn bản | Charset phải đúng; không phù hợp cho binary |
-| `ofInputStream()` | `HttpResponse<InputStream>` | Caller có thể đọc theo luồng và tự giới hạn | Cần tự đóng InputStream, response có thể trả trước khi body nhận hết |
-| `discarding()` | `HttpResponse<Void>` | Bỏ body khi không cần | Không có file/kết quả body |
+| `ofFile(path)` | `HttpResponse<Path>` | Streams bytes to an app-named file | Must manage path, overwrite, status, cleanup |
+| `ofFileDownload(directory, opts)` | `HttpResponse<Path>` | Automatically gets name from `Content-Disposition` | Depends on `attachment; filename` header and server-supplied name |
+| `ofByteArray()` | `HttpResponse<byte[]>` | Easy to inspect/parse bytes in RAM | Holds entire body in memory |
+| `ofString(charset)` | `HttpResponse<String>` | Convenient for text responses | Charset must match; unsuitable for binary |
+| `ofInputStream()` | `HttpResponse<InputStream>` | Caller can read as a stream and enforce limits | Must close `InputStream`; response may return before body arrives |
+| `discarding()` | `HttpResponse<Void>` | Discards body when not needed | No file or body result |
 
-Nếu cần đọc một file JSON nhỏ, `ofString(UTF_8)` có thể đơn giản. Nếu server gửi ZIP nhiều MB, `ofFile` giúp tránh việc gom một `byte[]` lớn trong RAM. Nếu cần kiểm soát byte từng phần, phát hiện header, giới hạn kích thước theo dòng dữ liệu hoặc xử lý mã hóa phức tạp, `ofInputStream` hoặc custom body subscriber có thể phù hợp.
+If reading a small JSON file, `ofString(UTF_8)` can be simple. If the server sends a multi-MB ZIP, `ofFile` avoids allocating a large `byte[]` on the heap. If you need incremental byte control, header sniffing, stream-time size limits, or complex decoding, `ofInputStream` or a custom body subscriber may fit better.
 
-**Đừng nhầm** `HttpRequest.BodyPublishers.ofFile(path)` với `HttpResponse.BodyHandlers.ofFile(path)`:
+**Do not confuse** `HttpRequest.BodyPublishers.ofFile(path)` with `HttpResponse.BodyHandlers.ofFile(path)`:
 
-- `BodyPublishers.ofFile(path)` đọc file **local để gửi trong HTTP request** (upload).
-- `BodyHandlers.ofFile(path)` ghi body của **HTTP response xuống file local** (download).
+- `BodyPublishers.ofFile(path)` reads a **local file to send in an HTTP request** (upload).
+- `BodyHandlers.ofFile(path)` writes the body of an **HTTP response to a local file** (download).
 
-Tên gần giống nhưng **hướng truyền dữ liệu ngược nhau**.
+Similar names, **opposite data-transfer directions**.
 
-## 13. Các lỗi thường gặp và cách sửa
+## 13. Common mistakes and fixes
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Solution |
 | --- | --- | --- |
-| File mới chứa byte thừa cuối | `ofFile(file)` mặc định chỉ `CREATE, WRITE`, không truncate | Thêm `TRUNCATE_EXISTING` hoặc tải ra file mới bằng `CREATE_NEW` |
-| File có nội dung HTML lỗi nhưng tên `.pdf` | Predefined handler vẫn lưu body 404/500 | Kiểm tra status trong custom `BodyHandler` trước khi ghi |
-| `ofFileDownload` không tạo file | Header thiếu `attachment` hoặc `filename`, thư mục không hợp lệ, quyền ghi lỗi | Xác minh HTTP headers, directory, permissions; dùng `ofFile` nếu cần tên app-side |
-| File đích bị ghi đè ngoài ý muốn | Dùng `CREATE`/`TRUNCATE_EXISTING` với tên trùng | Dùng `CREATE_NEW` hoặc cấp tên duy nhất do app quyết định |
-| `FileAlreadyExistsException` / `IOException` | `CREATE_NEW` gặp file có sẵn hoặc file system từ chối | Không ghi đè im lặng; chọn tên mới hoặc báo người dùng |
-| Save vào sai thư mục | Dùng relative Path dưới working directory khác mong đợi | Anchor vào thư mục ứng dụng, dùng `toAbsolutePath().normalize()` |
-| `IllegalArgumentException` khi tạo handler | Invalid options hoặc directory của `ofFileDownload` không hợp lệ | Kiểm tra combination options và `Files.isDirectory`/khả năng ghi |
-| File tồn tại nhưng ứng dụng đọc không được | Download bị lỗi giữa chừng, để lại file dở dang | Chỉ dùng sau khi response/future thành công và đã xác minh |
-| Kết quả `response.body()` không giống URL file | `Path` là file **local**, không phải remote URI | Dùng `Path`, `Files`; không gọi `URI.resolve` trên nó |
-| Server trả tên file lạ | `ofFileDownload` tin `Content-Disposition` | Đưa vào thư mục cô lập, kiểm tra tên/định dạng, dùng `ofFile` nếu cần tên cố định |
-| Tải file lớn làm đầy disk | Không có quota/giới hạn output | Áp chính sách byte limit và filesystem quota, giám sát trong lúc streaming |
-| Dùng `ofFile` để upload | Nhầm BodyHandler/BodyPublisher | Upload: `HttpRequest.BodyPublishers.ofFile`; download: `HttpResponse.BodyHandlers.ofFile` |
-| Trả về `HttpResponse<Path>` nhưng code mong nội dung text | Nhầm kiểu kết quả với payload | `response.body()` là `Path`; đọc text chỉ khi media type/charset phù hợp |
-| Retry tải về nhưng file bị hỏng | Append/truncate mà không quản lý resume | Dùng filename tạm + retry lại từ đầu hoặc implement Range/ETag đúng protocol |
+| New file has leftover trailing bytes | `ofFile(file)` defaults to `CREATE, WRITE` without truncate | Add `TRUNCATE_EXISTING` or download to a new file with `CREATE_NEW` |
+| File contains HTML error content but is named `.pdf` | Predefined handler still saves 404/500 body | Check status in a custom `BodyHandler` before writing |
+| `ofFileDownload` creates no file | Header missing `attachment` or `filename`, invalid directory, write permission error | Verify HTTP headers, directory, permissions; use `ofFile` if app-side naming is needed |
+| Destination file overwritten unexpectedly | Used `CREATE`/`TRUNCATE_EXISTING` with colliding name | Use `CREATE_NEW` or assign unique app-generated names |
+| `FileAlreadyExistsException` / `IOException` | `CREATE_NEW` hit existing file or filesystem rejected | Do not overwrite silently; pick a new name or notify the user |
+| Saved to wrong directory | Used relative `Path` under an unexpected working directory | Anchor to an application directory using `toAbsolutePath().normalize()` |
+| `IllegalArgumentException` creating handler | Invalid options or invalid directory for `ofFileDownload` | Check option combinations and `Files.isDirectory`/writability |
+| File exists on disk yet app cannot read it | Download failed mid-transfer, leaving partial file | Use only after response/future succeeds and file is validated |
+| `response.body()` does not look like the file URL | `Path` is a **local** file, not a remote URI | Use `Path` and `Files`; do not call `URI.resolve` on it |
+| Server returns strange filename | `ofFileDownload` trusts `Content-Disposition` | Isolate in dedicated directory, validate name/format, use `ofFile` if fixed name needed |
+| Large file download fills disk | No output quota/limit | Enforce byte limits and filesystem quotas, monitor while streaming |
+| Using `ofFile` to upload | Confused `BodyHandler` and `BodyPublisher` | Upload: `HttpRequest.BodyPublishers.ofFile`; download: `HttpResponse.BodyHandlers.ofFile` |
+| Returned `HttpResponse<Path>` but code expects text content | Confused result type with payload | `response.body()` is `Path`; read text only when media type/charset match |
+| Download retry leaves corrupted file | Appending/truncating without managing resume | Use temp filename + retry from scratch or implement `Range`/`ETag` per protocol |
 
-## 14. Câu hỏi tự kiểm tra (có đáp án)
+## 14. Self-check questions (with answers)
 
-**1.** `BodyHandlers.ofFile(Path.of("a.txt"))` có tự đặt tên từ header `Content-Disposition` không?
+**1.** Does `BodyHandlers.ofFile(Path.of("a.txt"))` automatically name the file from the `Content-Disposition` header?
 
-**Đáp án:** Không. File đích là `a.txt` do caller chỉ định, bất kể server gợi ý tên nào. `ofFileDownload` mới dùng tên từ header.
+**Answer:** No. The target file is `a.txt` specified by the caller, regardless of any name suggested by the server. `ofFileDownload` is the one that uses the header name.
 
-**2.** `ofFile(file)` mặc định dùng open options nào?
+**2.** Which open options does `ofFile(file)` use by default?
 
-**Đáp án:** `CREATE` và `WRITE`. Mặc định **không** bao gồm `TRUNCATE_EXISTING`. Nếu file cũ dài hơn body mới, phần byte dư có thể còn lại.
+**Answer:** `CREATE` and `WRITE`. By default, it does **not** include `TRUNCATE_EXISTING`. If the existing file is longer than the new body, extra trailing bytes may remain.
 
-**3.** Dùng `CREATE_NEW, WRITE` thì khi file đã tồn tại sẽ thế nào?
+**3.** When using `CREATE_NEW, WRITE`, what happens if the file already exists?
 
-**Đáp án:** Tạo file mới thất bại; caller phải xử lý lỗi, không vô tình ghi đè dữ liệu cũ.
+**Answer:** Creating the new file fails; the caller must handle the error rather than accidentally overwriting existing data.
 
-**4.** `ofFileDownload(dir, CREATE_NEW, WRITE)` nhận response `Content-Disposition: inline; filename="x.csv"`. Có đáp ứng hợp đồng không?
+**4.** `ofFileDownload(dir, CREATE_NEW, WRITE)` receives response `Content-Disposition: inline; filename="x.csv"`. Does it satisfy the contract?
 
-**Đáp án:** Không. Javadoc yêu cầu disposition type `attachment` cùng tham số `filename`. Không giả định nó sẽ fallback sang URL file name.
+**Answer:** No. The Javadoc requires disposition type `attachment` together with the `filename` parameter. Do not assume it will fall back to the URL filename.
 
-**5.** Server trả `404` với body `NOT_FOUND`. `BodyHandlers.ofFile(errorPath)` có ngăn ghi vì status không phải 200 không?
+**5.** The server returns `404` with body `NOT_FOUND`. Does `BodyHandlers.ofFile(errorPath)` prevent writing because the status is not 200?
 
-**Đáp án:** Không. Predefined body handlers không tự kiểm tra status; body lỗi có thể đã được lưu. Dùng custom `BodyHandler` để xét status trước khi chọn file subscriber.
+**Answer:** No. Predefined body handlers do not check status; the error body can still be saved. Use a custom `BodyHandler` to inspect status before choosing the file subscriber.
 
-**6.** Với `HttpResponse<Path>`, `response.body()` là gì?
+**6.** With `HttpResponse<Path>`, what is `response.body()`?
 
-**Đáp án:** Một `Path` trỏ tới file đã được ghi trên máy local theo handler, không phải `String` chứa payload hoặc URI remote.
+**Answer:** A `Path` pointing to the file written on the local machine per the handler, not a `String` containing the payload or a remote URI.
 
-**7.** Nếu file đã xuất hiện trong filesystem nhưng `client.send` còn đang chạy hoặc đã ném `IOException`, có nên xử lý nó ngay không?
+**7.** If the file has appeared on the filesystem while `client.send` is still running or threw `IOException`, should you process it right away?
 
-**Đáp án:** Không. File có thể chưa hoàn chỉnh. Chỉ phát hành sau khi request hoàn thành, status hợp lệ và dữ liệu đã qua validation.
+**Answer:** No. The file may be incomplete. Only release it after the request completes, status is valid, and data passes validation.
 
-**8.** Nếu muốn lưu vào `downloads/report-42.zip` bất kể server đặt tên gì, chọn API nào?
+**8.** If you want to save to `downloads/report-42.zip` regardless of how the server names it, which API do you choose?
 
-**Đáp án:** `BodyHandlers.ofFile(Path.of("downloads", "report-42.zip"), ...)`. Tạo/kiểm tra directory trước, chọn `CREATE_NEW` hoặc truncate theo chính sách.
+**Answer:** `BodyHandlers.ofFile(Path.of("downloads", "report-42.zip"), ...)`. Create/verify the directory beforehand, and pick `CREATE_NEW` or truncate per policy.
 
-**9.** Nếu header `Content-Disposition` yêu cầu `attachment; filename="report.csv"`, `ofFileDownload` lưu đường dẫn nào?
+**9.** If the `Content-Disposition` header specifies `attachment; filename="report.csv"`, what path does `ofFileDownload` save to?
 
-**Đáp án:** Một `Path` kết hợp **thư mục caller cung cấp** với tên `report.csv`. Đường dẫn chính xác lấy từ `response.body()` khi hoàn thành.
+**Answer:** A `Path` combining the **caller-provided directory** with the name `report.csv`. Obtain the exact path from `response.body()` upon completion.
 
-**10.** Mặc định `ofFile` ghi body ra file dưới dạng UTF-8 text phải không?
+**10.** By default, does `ofFile` write the body to the file as UTF-8 text?
 
-**Đáp án:** Không. Nó ghi byte của HTTP response body; không tự biến PDF/ZIP thành text hoặc transcoding charset.
+**Answer:** No. It writes the bytes of the HTTP response body; it does not turn PDF/ZIP into text or transcode charsets.
 
-**11.** `BodyPublishers.ofFile` và `BodyHandlers.ofFile` có cùng chức năng không?
+**11.** Do `BodyPublishers.ofFile` and `BodyHandlers.ofFile` have the same function?
 
-**Đáp án:** Không. Một API là nguồn dữ liệu **gửi đi** trong request, API còn lại là đích **nhận về** từ response.
+**Answer:** No. One is the data source **sent out** in a request, while the other is the destination **received** from a response.
 
-**12.** Khi muốn thay thế file quan trọng và không chấp nhận file dở dang, có nên ghi trực tiếp bằng `TRUNCATE_EXISTING` không?
+**12.** When you want to replace an important file and cannot tolerate a partial file, should you write directly using `TRUNCATE_EXISTING`?
 
-**Đáp án:** Thường không. Tải vào file tạm riêng, xác thực, rồi move sang đích là hướng an toàn hơn; xử lý hỗ trợ atomic move và cleanup theo file system.
+**Answer:** Usually no. Downloading to a separate temp file, validating, and moving to the destination is safer; handle atomic-move support and cleanup according to the filesystem.
 
-## Tài liệu chuẩn hiện hành
+## Current standard documentation
 
-- [Oracle Java SE 11 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): `ofFile`, `ofFileDownload`, yêu cầu `Content-Disposition`, kiểu `Path` và quy tắc các handler mặc định không xét status.
-- [Oracle Java SE 27 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): xác nhận các API tải file vẫn hiện hành.
-- [Oracle Java SE 11 — `HttpResponse.BodyHandler`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandler.html): `ResponseInfo`, lựa chọn `BodySubscriber` dựa trên status/headers trước khi đọc body.
-- [Oracle Java SE 11 — `StandardOpenOption`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/StandardOpenOption.html): `CREATE`, `CREATE_NEW`, `WRITE`, `TRUNCATE_EXISTING` và `APPEND`.
-- [Oracle Java SE 11 — `Path`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Path.html): biểu diễn đường dẫn, `resolve`, `getFileName` và chuẩn hóa.
-- [Oracle Java SE 11 — `Files`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): `createDirectories`, `size`, `move`, `exists` và hoạt động I/O.
-- [RFC 6266 — Use of the Content-Disposition Header Field in HTTP](https://www.rfc-editor.org/rfc/rfc6266): ý nghĩa header attachment, filename, các yêu cầu thận trọng khi áp dụng tên do bên gửi đề xuất.
+- [Oracle Java SE 11 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): `ofFile`, `ofFileDownload`, `Content-Disposition` requirements, `Path` return type, and the rule that default handlers do not check status.
+- [Oracle Java SE 27 — `HttpResponse.BodyHandlers`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html): confirms the file-download APIs remain current.
+- [Oracle Java SE 11 — `HttpResponse.BodyHandler`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandler.html): `ResponseInfo`, selecting a `BodySubscriber` based on status/headers before reading the body.
+- [Oracle Java SE 11 — `StandardOpenOption`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/StandardOpenOption.html): `CREATE`, `CREATE_NEW`, `WRITE`, `TRUNCATE_EXISTING`, and `APPEND`.
+- [Oracle Java SE 11 — `Path`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Path.html): path representation, `resolve`, `getFileName`, and normalization.
+- [Oracle Java SE 11 — `Files`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/file/Files.html): `createDirectories`, `size`, `move`, `exists`, and I/O operations.
+- [RFC 6266 — Use of the Content-Disposition Header Field in HTTP](https://www.rfc-editor.org/rfc/rfc6266): meaning of `attachment`, `filename`, and precautions when applying sender-suggested names.
 
-**Điểm cần nhớ:** `ofFile` cho ứng dụng **kiểm soát toàn bộ file path**, còn `ofFileDownload` dùng **directory của ứng dụng + filename từ `Content-Disposition`**. Cả hai đều trả `HttpResponse<Path>` sau khi file được ghi hoàn chỉnh nếu response xử lý thành công. Luôn đặt open options có chủ đích, kiểm tra status trước khi ghi khi cần, giữ output trong thư mục tin cậy và xác thực file trước khi sử dụng.
+**Key takeaway:** `ofFile` gives the application **control over the entire file path**, whereas `ofFileDownload` uses **the application's directory + the filename from `Content-Disposition`**. Both return `HttpResponse<Path>` once the file has been completely written if response handling succeeds. Always specify open options deliberately, check status before writing when needed, keep outputs in a trusted directory, and validate the file before use.

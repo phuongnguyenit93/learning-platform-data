@@ -1,12 +1,12 @@
-# Default method và tiến hóa hợp đồng thư viện trong Java 8
+# Default Methods and Library Contract Evolution in Java 8
 
-## 1. Vì sao Java có default method?
+## 1. Why Does Java Have Default Methods?
 
-Khi một thư viện xuất bản `interface`, các ứng dụng khác có thể tự viết class `implements` interface đó. Qua các phiên bản, tác giả thư viện muốn bổ sung một hành vi mới mà không bắt mọi class triển khai cũ phải bổ sung mã nguồn ngay.
+When a library publishes an `interface`, other applications can write classes that `implements` that interface. Across versions, library authors want to add new behavior without forcing every existing implementation class to immediately add new source code.
 
-Từ Java 8, **default method** cho phép interface khai báo phương thức instance có sẵn phần thân. Class triển khai có thể **kế thừa hành vi mặc định** hoặc **override** nó. Đây là một công cụ quan trọng để **tiến hóa hợp đồng (API/library evolution)**, nhưng không đồng nghĩa với việc mọi thay đổi thêm default method đều an toàn tuyệt đối.
+Since Java 8, a **default method** allows an interface to declare an instance method with a body. An implementing class can **inherit the default behavior** or **override** it. This is an important tool for **contract evolution (API/library evolution)**, though it does not mean every addition of a default method is unconditionally safe.
 
-Ví dụ một interface ban đầu có:
+For example, an initial interface has:
 
 ```java
 interface Formatter {
@@ -14,7 +14,7 @@ interface Formatter {
 }
 ```
 
-Một phiên bản mới có thể thêm thao tác dựa trên khả năng cũ:
+A new version can add an operation built on top of the existing capability:
 
 ```java
 interface Formatter {
@@ -26,22 +26,22 @@ interface Formatter {
 }
 ```
 
-Lớp chỉ triển khai `format` vẫn có thể dùng `formatOrMissing`, miễn không gặp xung đột hay điều kiện đặc biệt. Phần thân mặc định sẽ gọi chính implementation `format` mà instance cung cấp. Đây là **hai phiên bản minh họa của cùng interface**, không được đặt cả hai khai báo trùng tên trong một tệp nguồn.
+A class that only implements `format` can still use `formatOrMissing`, provided there are no conflicts or special conditions. The default body invokes the `format` implementation supplied by the instance itself. These are **two illustrative versions of the same interface**; you must not place both declarations with the same name in a single source file.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Hiểu `default`, `abstract`, `static` method trong interface và cơ chế dispatch.
-- Biết cách override default method, gọi `InterfaceName.super.method()`, xử lý nhiều interface trùng chữ ký.
-- Giải thích ưu tiên **class wins**, default từ **subinterface cụ thể hơn** và trường hợp bắt buộc override.
-- Phân biệt **source compatibility**, **binary compatibility** và **behavioral compatibility** khi nâng cấp thư viện.
-- Nhận biết những giới hạn: method của `Object`, functional interface, state, concurrency, exception, hiệu năng và xung đột runtime.
-- Xây dựng default implementation đúng contract, kiểm thử và phát hành thư viện có trách nhiệm.
+- Understand `default`, `abstract`, and `static` methods in an interface and their dispatch mechanism.
+- Know how to override a default method, invoke `InterfaceName.super.method()`, and resolve multiple interfaces with matching signatures.
+- Explain **class wins** priority, defaults from a **more specific subinterface**, and cases where overriding is mandatory.
+- Distinguish **source compatibility**, **binary compatibility**, and **behavioral compatibility** when upgrading a library.
+- Recognize the limitations: `Object` methods, functional interfaces, state, concurrency, exceptions, performance, and runtime conflicts.
+- Design contract-compliant default implementations, test them, and release libraries responsibly.
 
-**Phạm vi:** kiến thức của Java 8 vẫn còn áp dụng trong Java hiện đại; không dùng API đã bị loại bỏ hoặc hướng dẫn legacy. Chương trình chính dùng cú pháp/API tương thích Java 8 và chạy được trên JDK 17+.
+**Scope:** Java 8 knowledge still applies in modern Java; no removed APIs or legacy guidance are used. The main program uses Java 8–compatible syntax/APIs and runs on JDK 17+.
 
-## 2. Cú pháp và bản chất của default method
+## 2. Syntax and Nature of Default Methods
 
-Một default method là phương thức instance của interface, có từ khóa `default` và có phần thân:
+A default method is an interface instance method declared with the `default` keyword and a method body:
 
 ```java
 interface Notifier {
@@ -53,34 +53,34 @@ interface Notifier {
 }
 ```
 
-Đây là **interface hợp lệ**, nhưng chưa có `main`. Bất kỳ class concrete nào `implements Notifier` và cài `send` có thể kế thừa `sendImportant`. Khi `sendImportant` chạy, lời gọi `send(...)` được dispatch theo object triển khai, không phải một implementation cố định trong interface.
+This is a **valid interface**, though it does not yet have a `main` method. Any concrete class that `implements Notifier` and implements `send` can inherit `sendImportant`. When `sendImportant` runs, the call to `send(...)` is dispatched according to the implementing object, rather than a fixed implementation in the interface.
 
-Những điểm cần nhớ:
+Key points to remember:
 
-1. Default method là **instance method**, gọi trên instance hoặc qua tham chiếu instance; nó không tự động thành static.
-2. Class triển khai **không buộc cài lại** một default method đã có body nếu không gặp xung đột.
-3. Class có thể **override** default method; cách chọn method tuân theo thứ bậc class/interface và các luật override.
-4. Default method có thể gọi các abstract method khác của interface; đây là mẫu thiết kế hữu ích để thêm behavior mới dựa trên primitive operation cũ.
-5. Interface không có field instance riêng. Field khai báo trong interface là các hằng `public static final` theo luật Java; default method dùng state của implementation thông qua các method hay object khác, không có state instance "ẩn" do interface tạo.
-6. Default method không tự chạy khi tạo object; nó chạy khi được gọi.
-7. Một default implementation **không mặc nhiên** đáp ứng semantics của mọi implementation cũ; điều này phải được đánh giá theo contract nghiệp vụ.
+1. A default method is an **instance method**, invoked on an instance or through an instance reference; it does not automatically become static.
+2. An implementing class is **not forced to re-implement** a default method that already has a body if there is no conflict.
+3. A class can **override** a default method; method selection follows the class/interface hierarchy and overriding rules.
+4. A default method can call other abstract methods of the interface; this is a useful design pattern for adding new behavior on top of existing primitive operations.
+5. An interface has no instance fields of its own. Fields declared in an interface are `public static final` constants under Java rules; a default method uses the implementation's state through methods or other objects, and there is no "hidden" instance state created by the interface.
+6. A default method does not run automatically when an object is created; it runs when called.
+7. A default implementation does **not automatically** satisfy the semantics of every existing implementation; this must be evaluated against the business contract.
 
-### Phân biệt abstract, default và static
+### Distinguishing `abstract`, `default`, and `static`
 
-| Loại method | Có body? | Ai implement? | Ví dụ |
+| Method type | Has body? | Who implements? | Example |
 | --- | --- | --- | --- |
-| Abstract interface method | Không | Class concrete hoặc interface kế thừa phù hợp phải cung cấp implementation | `formatter.format(x)` |
-| Default method | Có | Interface cung cấp mặc định, class có thể override | `formatter.formatOrMissing(x)` |
-| Static interface method | Có | Chính interface định nghĩa | `Formatter.identity()` |
-| Instance method của class | Có hoặc abstract | Class/superclass | `object.method()` |
+| Abstract interface method | No | A concrete class or an appropriate inheriting interface must provide the implementation | `formatter.format(x)` |
+| Default method | Yes | Interface provides a default; class can override | `formatter.formatOrMissing(x)` |
+| Static interface method | Yes | Defined by the interface itself | `Formatter.identity()` |
+| Class instance method | Yes or abstract | Class/superclass | `object.method()` |
 
-Static method của interface **không được kế thừa như instance method của class implements**. Viết `Formatter.identity()`, không gọi qua `new SomeFormatter().identity()`.
+Static methods of an interface are **not inherited as instance methods of an implementing class**. Write `Formatter.identity()`; do not call it via `new SomeFormatter().identity()`.
 
-Trong Java 9+ có **private interface method** hỗ trợ dùng chung logic nội bộ giữa default/static methods, nhưng đây không phải cú pháp Java 8. Bài này tập trung vào default method vẫn có giá trị đến hiện nay; các ví dụ runnable không cần cú pháp mới hơn Java 8.
+Java 9+ has **private interface methods** to support sharing internal logic among default/static methods, but that is not Java 8 syntax. This article focuses on default methods that remain relevant today; the runnable examples do not require post–Java 8 syntax.
 
-## 3. Ví dụ hoàn chỉnh: mở rộng interface, override và xung đột
+## 3. Complete Example: Interface Extension, Overriding, and Conflicts
 
-Tạo tệp **`DefaultMethodEvolutionDemo.java`**:
+Create the file **`DefaultMethodEvolutionDemo.java`**:
 
 ```java
 public class DefaultMethodEvolutionDemo {
@@ -165,16 +165,16 @@ public class DefaultMethodEvolutionDemo {
 }
 ```
 
-Biên dịch với JDK hiện đại nhưng target cú pháp/API Java 8:
+Compile with a modern JDK while targeting Java 8 syntax/APIs:
 
 ```bash
 javac --release 8 DefaultMethodEvolutionDemo.java
 java DefaultMethodEvolutionDemo
 ```
 
-Nếu môi trường có JDK 17+ nhưng công cụ `javac` của bạn không chấp nhận phiên bản target do cấu hình riêng, có thể biên dịch đơn giản bằng `javac DefaultMethodEvolutionDemo.java`. Mã chương trình không phụ thuộc API sau Java 8.
+If your environment has JDK 17+ but your `javac` tool does not accept the target version due to custom configuration, you can simply compile with `javac DefaultMethodEvolutionDemo.java`. The program code does not depend on post–Java 8 APIs.
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 old=[abc]
@@ -186,31 +186,31 @@ classWins=base
 specific=advanced
 ```
 
-### Cách đọc từng kết quả
+### How to Read Each Result
 
-**`old=[abc]`**: `OldFormatter` chỉ viết `format`, nhưng nhận được `formatOrMissing` từ interface. Default method gọi `format` của chính object `OldFormatter`, nên xuất hiện dấu ngoặc vuông.
+**`old=[abc]`**: `OldFormatter` only writes `format`, yet receives `formatOrMissing` from the interface. The default method calls `format` on the `OldFormatter` object itself, so square brackets appear.
 
-**`override=custom:ABC`**: `CustomFormatter` override `formatOrMissing`. Khi gọi, method của class thắng default implementation; `format("abc")` được cài trong class nên trả `ABC`.
+**`override=custom:ABC`**: `CustomFormatter` overrides `formatOrMissing`. When invoked, the class method beats the default implementation; `format("abc")` is implemented in the class and therefore returns `ABC`.
 
-**`lambda=x`**: `Formatter` vẫn là **functional interface** dù có default và static method. Nó chỉ có một abstract method là `format`, vì vậy lambda `s -> s.trim()` dùng hợp lệ. Default method tiếp tục hoạt động trên instance functional interface được tạo bởi lambda.
+**`lambda=x`**: `Formatter` remains a **functional interface** despite having default and static methods. It has only one abstract method, `format`, so the lambda `s -> s.trim()` is valid. The default method continues to work on the functional interface instance created by the lambda.
 
-**`factory=missing`**: `Formatter.identity()` là một static interface method trả lambda giữ nguyên input. Default method chuyển null thành `"missing"` trước khi gọi SAM.
+**`factory=missing`**: `Formatter.identity()` is a static interface method returning a lambda that preserves the input. The default method converts null to `"missing"` before calling the SAM.
 
-**`diamond=left+right`**: `Combined` implements hai interface độc lập đều có default `name()`. Class giải quyết conflict bằng override và gọi rõ `Left.super.name()`, `Right.super.name()`.
+**`diamond=left+right`**: `Combined` implements two independent interfaces that both have a default `name()`. The class resolves the conflict by overriding and explicitly calling `Left.super.name()` and `Right.super.name()`.
 
-**`classWins=base`**: `Inherited` có method `name()` thừa hưởng từ class `Base`; method của class được ưu tiên so với default `name()` trong `Tagged`.
+**`classWins=base`**: `Inherited` has a `name()` method inherited from class `Base`; the class method takes priority over the default `name()` in `Tagged`.
 
-**`specific=advanced`**: `Advanced extends Left` và override default `name()`. Implementation từ interface con cụ thể hơn được chọn.
+**`specific=advanced`**: `Advanced extends Left` and overrides the default `name()`. The implementation from the more specific subinterface is selected.
 
-**Lưu ý về compilation:** trên JDK rất mới, `javac --release 8` có thể in một số *compiler warning* liên quan support cho target cũ; các warning đó không phải stdout của chương trình. Các dòng trong khối `text` là kết quả khi gọi `java DefaultMethodEvolutionDemo`.
+**Note on compilation:** on very recent JDKs, `javac --release 8` may print some *compiler warnings* regarding support for older targets; those warnings are not program stdout. The lines in the `text` block are the output when running `java DefaultMethodEvolutionDemo`.
 
-## 4. Quy tắc chọn method và diamond problem
+## 4. Method Selection Rules and the Diamond Problem
 
-Default method đưa triển khai vào interface, trong khi class Java có thể implements nhiều interface. Java cần giải quyết trường hợp tên/chữ ký method trùng nhau một cách tường minh.
+Default methods introduce implementations into interfaces, while Java classes can implement multiple interfaces. Java must explicitly resolve cases where method names/signatures collide.
 
-### 4.1. Class wins
+### 4.1. Class Wins
 
-Khi superclass đã có **concrete instance method** phù hợp, method của class thường được ưu tiên hơn default method:
+When a superclass already has a matching **concrete instance method**, the class method typically takes precedence over a default method:
 
 ```java
 class Parent {
@@ -222,15 +222,15 @@ interface Labeled {
 class Child extends Parent implements Labeled { }
 ```
 
-Trong ngữ cảnh phù hợp, `new Child().label()` trả `"from class"`. Đây là ví dụ minh họa, chưa có class chứa `main`. Không mở rộng quy tắc "class wins" một cách máy móc cho mọi tình huống với **abstract class method**: một khai báo abstract trong hierarchy có thể khiến concrete subclass vẫn phải implement. Xét toàn bộ method modifiers, accessibility và override rules.
+In an appropriate context, `new Child().label()` returns `"from class"`. This is an illustrative example and does not yet have a class containing `main`. Do not mechanically extend the "class wins" rule to every situation involving an **abstract class method**: an abstract declaration in the hierarchy may still require a concrete subclass to implement it. Consider all method modifiers, accessibility, and overriding rules.
 
-### 4.2. Interface cụ thể hơn thắng
+### 4.2. More Specific Interface Wins
 
-Nếu `ChildInterface extends ParentInterface` và override method mặc định, một class implements cả hai có thể dùng implementation của **ChildInterface** theo luật chọn method cụ thể hơn. Ví dụ `Advanced extends Left` trong chương trình chính minh họa.
+If `ChildInterface extends ParentInterface` and overrides the default method, a class implementing both can use the implementation from **`ChildInterface`** under the rule that selects the more specific method. The `Advanced extends Left` example in the main program illustrates this.
 
-### 4.3. Hai default độc lập cùng chữ ký gây xung đột
+### 4.3. Two Independent Defaults with the Same Signature Cause a Conflict
 
-Giả sử hai interface:
+Consider two interfaces:
 
 ```java
 interface Left {
@@ -241,13 +241,13 @@ interface Right {
 }
 ```
 
-Dòng sau **cố ý không biên dịch** khi bỏ comment:
+The following line **intentionally fails to compile** when uncommented:
 
 ```java
 // class Broken implements Left, Right { }
 ```
 
-Java **không chọn `Left` vì được viết trước** trong `implements Left, Right`. Một class cần giải quyết xung đột bằng override:
+Java **does not pick `Left` because it is written first** in `implements Left, Right`. A class must resolve the conflict by overriding:
 
 ```java
 class Resolved implements Left, Right {
@@ -258,17 +258,17 @@ class Resolved implements Left, Right {
 }
 ```
 
-Các đoạn code này minh họa trong cùng một phạm vi, không phải chương trình độc lập hoàn chỉnh. Phương thức override có thể chọn một implementation, kết hợp cả hai hoặc tự triển khai mới, miễn đáp ứng hợp đồng của các interface mà class tuyên bố thực hiện.
+These code snippets illustrate declarations in the same scope and are not a complete standalone program. The overriding method can choose one implementation, combine both, or provide a new implementation, as long as it satisfies the contracts of the interfaces the class claims to implement.
 
-### 4.4. Qualified super là lời gọi có ràng buộc
+### 4.4. Qualified `super` Is a Constrained Call
 
-`Left.super.label()` là lời gọi default method của **superinterface hợp lệ**. Nó không phải lối tắt để gọi tùy tiện bất cứ interface gián tiếp nào trong hệ thừa kế; tên superinterface và quyền truy cập phải thỏa quy tắc ngôn ngữ.
+`Left.super.label()` is a call to the default method of a **valid superinterface**. It is not a shortcut to arbitrarily invoke any indirect interface in the inheritance hierarchy; the superinterface name and access permissions must satisfy language rules.
 
-Nếu interface con override default của interface cha, lời gọi nên tôn trọng thiết kế hierarchy. Khi cần behavior chuyên biệt, một override ở class là nơi rõ ràng để diễn đạt policy thay vì cố "né" override của interface con.
+If a subinterface overrides the parent interface's default, invocations should respect the hierarchy design. When specialized behavior is needed, an override in the class is the clear place to express policy instead of trying to "bypass" the subinterface's override.
 
-## 5. Default method và functional interface
+## 5. Default Methods and Functional Interfaces
 
-Một **functional interface** được xác định từ số abstract method theo các quy tắc của JLS, không phải số dòng khai báo method tổng cộng. Default method, static method không tính như SAM cần cài.
+A **functional interface** is determined by its number of abstract methods according to JLS rules, not the total number of method declaration lines. Default methods and static methods do not count as SAMs that must be implemented.
 
 ```java
 @FunctionalInterface
@@ -285,17 +285,17 @@ interface Sanitizer {
 }
 ```
 
-Đây là interface hoàn chỉnh nhưng chưa có `main`. Cả `Sanitizer s = text -> text.trim();` và `Sanitizer.trim()` đều hợp lệ. Thêm `sanitizeOrEmpty` **không làm mất tính functional** vì `sanitize` vẫn là abstract method duy nhất.
+This is a complete interface, though without `main`. Both `Sanitizer s = text -> text.trim();` and `Sanitizer.trim()` are valid. Adding `sanitizeOrEmpty` **does not break functional interface status** because `sanitize` remains the sole abstract method.
 
-Ngược lại, nếu thêm một abstract method thứ hai không tương đương theo JLS, interface có thể không còn là functional interface, phá các lambda/method reference client. Không dùng default method như cách né tất cả thay đổi contract: class triển khai có thể vẫn gặp xung đột tên và behavior.
+Conversely, adding a second abstract method that is not JLS-equivalent may cause the interface to stop being a functional interface, breaking lambda/method reference clients. Do not use default methods as a way to dodge all contract changes: implementing classes can still encounter name and behavior conflicts.
 
-**Khuyến nghị:** khi interface được thiết kế như functional interface, giữ `@FunctionalInterface` để compiler cảnh báo nếu một lần sửa sau làm hợp đồng SAM không còn hợp lệ.
+**Recommendation:** when an interface is designed as a functional interface, keep `@FunctionalInterface` so the compiler warns if a later edit invalidates the SAM contract.
 
-## 6. Giới hạn với các method của `Object`
+## 6. Restrictions on `Object` Methods
 
-Một interface **không được khai báo default method override-equivalent với non-private method của `java.lang.Object`**, chẳng hạn `toString()`, `equals(Object)` và `hashCode()`.
+An interface **cannot declare a default method that is override-equivalent to a non-private method of `java.lang.Object`**, such as `toString()`, `equals(Object)`, and `hashCode()`.
 
-Ví dụ **cố ý không biên dịch** nếu mở dòng comment:
+Example that **intentionally fails to compile** if uncommented:
 
 ```java
 interface BadDefault {
@@ -303,52 +303,52 @@ interface BadDefault {
 }
 ```
 
-Lý do: các class Java đã kế thừa những method nền từ `Object` theo các quy tắc class riêng; default method trong interface không được dùng để âm thầm thay thế semantics của chúng. Interface có thể chứa **abstract declaration** phù hợp với một số method public của `Object` theo luật JLS, nhưng không được cấp default body override những method đó.
+Reason: Java classes already inherit these foundational methods from `Object` under dedicated class rules; default methods in interfaces may not be used to silently replace their semantics. An interface may contain an **abstract declaration** matching certain public `Object` methods under JLS rules, but it cannot supply a default body overriding those methods.
 
-Nếu muốn một giá trị có semantics equality phù hợp, thiết kế `equals`/`hashCode` trong class/value type thích hợp; không cố triển khai một `default boolean equals(Object)` ở interface. Nếu muốn định dạng chung, có thể cung cấp một default method tên khác (`displayText()`) rồi để class quyết định có dùng nó trong `toString()` hay không.
+If you want a value to have appropriate equality semantics, design `equals`/`hashCode` in the appropriate class/value type; do not try to implement a `default boolean equals(Object)` in an interface. If you want shared formatting, you can provide a default method with a different name (`displayText()`) and let the class decide whether to use it in `toString()`.
 
-## 7. Tiến hóa hợp đồng thư viện: ba lớp tương thích
+## 7. Library Contract Evolution: Three Layers of Compatibility
 
-Không nên tuyên bố rằng thêm default method là "**100% backward-compatible**" nếu chưa xác định tiêu chí tương thích.
+You should not claim that adding a default method is "**100% backward-compatible**" without specifying the compatibility criteria.
 
-| Loại | Câu hỏi cần trả lời | Rủi ro |
+| Type | Question to answer | Risk |
 | --- | --- | --- |
-| **Source compatibility** | Mã nguồn implementer/client cũ **biên dịch lại** với API mới không? | Clash chữ ký, access modifier, return type hoặc ambiguity khi kế thừa nhiều interface. |
-| **Binary compatibility** | Class/JAR **đã biên dịch trước** có thể tiếp tục liên kết với phiên bản thư viện mới theo quy tắc JLS không? | Thêm default method thường binary-compatible, nhưng lời gọi có thể phát sinh `IncompatibleClassChangeError` khi gặp xung đột cụ thể. |
-| **Behavioral compatibility** | Kết quả, exception, side effect, performance và concurrency có tiếp tục đáp ứng contract mong đợi không? | Default implementation mới hoặc override ở class cũ có thể tạo behavior khác. |
+| **Source compatibility** | Does existing implementer/client source code **recompile** against the new API? | Signature clashes, access modifiers, return types, or ambiguity when inheriting multiple interfaces. |
+| **Binary compatibility** | Can **pre-compiled** classes/JARs continue linking with the new library version under JLS rules? | Adding a default method is usually binary-compatible, though calls can throw `IncompatibleClassChangeError` upon specific conflicts. |
+| **Behavioral compatibility** | Do results, exceptions, side effects, performance, and concurrency continue to meet the expected contract? | A new default implementation or an override in an older class may produce different behavior. |
 
-### 7.1. Vì sao binary-compatible chưa chắc chạy an toàn?
+### 7.1. Why Binary-Compatible Does Not Guarantee Safe Execution
 
-**JLS §13.5.7** nêu rõ việc **thêm default method** (hoặc đổi abstract method thành default) về nguyên tắc không phá binary compatibility với binary tồn tại, nhưng một binary cũ vẫn có thể gặp `IncompatibleClassChangeError` **khi gọi method**, ví dụ khi kiểu mà lời gọi sử dụng thừa kế hai default method cùng chữ ký/kết quả từ hai interface độc lập.
+**JLS §13.5.7** states that **adding a default method** (or changing an abstract method to default) does not in principle break binary compatibility with existing binaries, yet an older binary can still encounter `IncompatibleClassChangeError` **when invoking the method**, for instance when the type used by the invocation inherits two default methods with the same signature/result from two independent interfaces.
 
-Do đó, việc thư viện và client cũ **link được** không chứng minh mọi lời gọi sẽ chạy an toàn. Đừng giải thích lỗi này như thể default method không được hỗ trợ trong JVM; đây là hệ quả hợp đồng được mở rộng mà không có một implementation duy nhất có thể chọn.
+Therefore, the fact that the library and old client **link successfully** does not prove every invocation will run safely. Do not explain this error as if default methods were unsupported by the JVM; it is the consequence of extending a contract without a single selectable implementation.
 
-### 7.2. Source compatibility có thể bị phá
+### 7.2. Source Compatibility Can Be Broken
 
-Một class client trước đây đã có method cùng tên và parameter với default method mới, nhưng method đó không tương thích về return type hoặc visibility; việc biên dịch lại có thể báo lỗi. Một class implements nhiều interface cũng có thể xuất hiện conflict mới khi một interface được thêm default method.
+An existing client class might already have a method with the same name and parameters as the new default method, but incompatible in return type or visibility; recompiling may fail with an error. A class implementing multiple interfaces may also experience a new conflict when one of the interfaces gains a default method.
 
-Compiler giúp phát hiện source conflict, nhưng **chỉ khi bạn thực sự recompile** các module/client liên quan. Ứng dụng dùng nhiều thư viện được biên dịch độc lập có thể bỏ sót lỗi nếu chỉ test một module.
+The compiler helps detect source conflicts, but **only when you actually recompile** the relevant modules/clients. An application using multiple independently compiled libraries can miss errors if only one module is tested.
 
-### 7.3. Behavioral compatibility luôn cần đánh giá riêng
+### 7.3. Behavioral Compatibility Always Requires Separate Evaluation
 
-Giả sử default method `exists(id)` được triển khai bằng `find(id) != null`, nhưng một implementation có quy tắc `find` **ném lỗi** khi không tìm thấy. Việc thêm default method có thể hợp lệ về cú pháp mà không đúng semantics chung.
+Suppose a default method `exists(id)` is implemented as `find(id) != null`, while one implementation follows a rule where `find` **throws an exception** when not found. Adding the default method may be syntactically valid while failing general semantics.
 
-Ngược lại, nếu một class cũ đã có method cùng chữ ký với default method mới, method của class có thể thắng và behavior thực tế **không giống** phần thân mặc định mà tác giả thư viện mong đợi. Đó là vấn đề hợp đồng, không phải lỗi syntax.
+Conversely, if an old class already had a method with the same signature as the new default method, the class's method can win and the actual behavior **may differ** from the default body the library author expected. That is a contract issue, not a syntax error.
 
-Vì vậy, nên đánh giá source, binary và behavior **như ba lớp kiểm chứng tách biệt**.
+Therefore, source, binary, and behavior should be evaluated **as three separate verification layers**.
 
-## 8. Chọn default implementation nào để giữ hợp đồng?
+## 8. Which Default Implementation Preserves the Contract?
 
-Một default method an toàn thường:
+A safe default method typically:
 
-- Chỉ sử dụng **abstract operations đã có trong interface** hoặc dữ liệu đã được contract công bố.
-- Có behavior hợp lý cho **tất cả các implementation phù hợp**, không phụ thuộc chi tiết của một class cụ thể.
-- Tuyên bố rõ **input, output, null, exception, side effect và complexity**, không làm client bất ngờ.
-- Cho phép implementer override để tối ưu nếu vẫn **đúng contract**.
-- Không giả định interface có mutable instance state riêng.
-- Không lén thực hiện I/O, retry, transaction hoặc locking không được contract cho phép.
+- Uses only **abstract operations already present in the interface** or data already published by the contract.
+- Has sensible behavior for **all valid implementations**, without relying on details of one specific class.
+- Clearly specifies **inputs, outputs, nulls, exceptions, side effects, and complexity**, without surprising clients.
+- Allows implementers to override it for optimization while staying **true to the contract**.
+- Does not assume the interface has its own mutable instance state.
+- Does not secretly perform I/O, retries, transactions, or locking not permitted by the contract.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 interface Repository<T> {
@@ -360,27 +360,27 @@ interface Repository<T> {
 }
 ```
 
-**Điều kiện rất quan trọng:** ví dụ này chỉ đúng nếu hợp đồng `find` nói rõ rằng **không tìm thấy → trả `null`**. Nếu `find` trả `Optional<T>` hoặc ném exception, phải thiết kế `contains` khác. Default method không nên được viết dựa trên một giả định trái contract.
+**Crucial condition:** this example is only valid if the contract of `find` clearly states that **not found → returns `null`**. If `find` returns `Optional<T>` or throws an exception, `contains` must be designed differently. A default method should never be written on an assumption that contradicts the contract.
 
-Một mẫu khác: default method diễn giải một số primitive operation có sẵn thành convenience method, nhưng cần tính đến cost. Nếu method nền thực hiện network request, default method lặp lại lời gọi nhiều lần có thể gây tăng latency hoặc side effect. **Hành vi đơn giản trong code không đồng nghĩa chi phí vận hành thấp.**
+Another pattern: a default method combines existing primitive operations into a convenience method, but cost must be considered. If the underlying method performs a network request, a default method calling it multiple times can increase latency or cause side effects. **Simplicity in code does not imply low operational cost.**
 
-### Khi nào không nên dùng default method?
+### When Should You Not Use a Default Method?
 
-Không nên dùng nếu hành vi mới cần state chưa được contract định nghĩa, đòi hỏi implementation bắt buộc phải khác nhau, hoặc chỉ có một số nhỏ implementation hỗ trợ capability đó. Có thể cân nhắc **interface con mới**, một **static factory/utility** hoặc một **API version mới** rõ ràng.
+Avoid it if the new behavior requires state not defined by the contract, requires implementations to inherently differ, or is a capability supported by only a small subset of implementations. Consider a **new subinterface**, a **static factory/utility**, or a clear **new API version**.
 
-Cẩn thận với default method chỉ làm `throw new UnsupportedOperationException()`: đôi khi một optional operation được tài liệu hóa đầy đủ có thể phù hợp, nhưng nếu đây là capability bắt buộc, bạn chỉ đang chuyển lỗi từ **compile time** sang **runtime**, không thật sự tạo khả năng tương thích nghiệp vụ.
+Be cautious with default methods that merely `throw new UnsupportedOperationException()`: occasionally a thoroughly documented optional operation may fit, but if it is a required capability, you are only shifting errors from **compile time** to **runtime** rather than achieving true business compatibility.
 
-## 9. Thay đổi default body cũng có thể đổi hành vi client
+## 9. Changing a Default Body Can Also Change Client Behavior
 
-Một thư viện có thể không đổi chữ ký nhưng sửa phần thân default method giữa hai bản phát hành. Khi đó:
+A library may keep signatures unchanged while editing a default method's body between releases. When that happens:
 
-- Những class **không override** nhận behavior mới.
-- Những class **đã override** tiếp tục dùng override của chúng.
-- Method mặc định có thể gọi override khác trên instance cũ; thay đổi thứ tự/số lần gọi có thể gây side effect.
-- Performance có thể đổi, ví dụ từ một phép duyệt thành hai phép duyệt collection.
-- Exception mới hoặc việc xử lý `null` mới có thể khiến client cũ có kết quả khác.
+- Classes that **do not override** receive the new behavior.
+- Classes that **already override** continue using their overrides.
+- The default method may call another override on old instances; changing call order or count can cause side effects.
+- Performance may change, for example from one collection traversal to two traversals.
+- New exceptions or new `null` handling can cause old clients to produce different results.
 
-Ví dụ:
+Example:
 
 ```java
 default String normalizeThenFormat(String raw) {
@@ -388,125 +388,125 @@ default String normalizeThenFormat(String raw) {
 }
 ```
 
-Đoạn này **minh họa** trong interface đã có abstract method `format(String)`. Việc tự động đổi `null` thành `""` và `trim()` là **lựa chọn behavior**, không phải ngữ nghĩa bắt buộc của default method. Nếu `format(null)` từng được phép với ý nghĩa riêng, default mới không nên tự tiện thay hợp đồng.
+This snippet is **illustrative** inside an interface that already has an abstract method `format(String)`. Automatically converting `null` to `""` and calling `trim()` is a **behavioral choice**, not mandatory semantics of a default method. If `format(null)` was previously allowed with a distinct meaning, a new default should not arbitrarily alter the contract.
 
-Vì thế, khi bảo trì thư viện, đừng chỉ so sánh method signature. Hãy đánh giá cả **semantic versioning**, release notes, contract test và quy trình nâng cấp của các client quan trọng.
+Thus, when maintaining a library, do not compare method signatures alone. Evaluate **semantic versioning**, release notes, contract tests, and upgrade workflows for key clients.
 
-## 10. Ví dụ từ Java Collections còn áp dụng hiện nay
+## 10. Examples from Java Collections Still Applicable Today
 
-Các interface chuẩn đã dùng default method để cung cấp tiện ích có giá trị lâu dài:
+Standard interfaces have used default methods to provide long-lasting utilities:
 
-- `Iterable.forEach` diễn đạt việc xử lý từng phần tử bằng `Consumer`.
-- `Collection.removeIf` mô tả việc xóa phần tử theo điều kiện.
-- `List.replaceAll`, `List.sort` đưa các thao tác có hành vi mặc định vào giao diện danh sách.
-- `Map.getOrDefault`, `Map.computeIfAbsent` là những default method hỗ trợ cách dùng map tiện lợi.
+- `Iterable.forEach` expresses processing each element with a `Consumer`.
+- `Collection.removeIf` describes removing elements matching a condition.
+- `List.replaceAll` and `List.sort` bring operations with default behavior onto the list interface.
+- `Map.getOrDefault` and `Map.computeIfAbsent` are default methods supporting convenient map usage.
 
-Các API này **vẫn có hiệu lực** trong Java hiện đại. Nhưng phải đọc contract của từng phương thức: `removeIf` trên collection không hỗ trợ loại bỏ có thể ném `UnsupportedOperationException` khi cần xóa; một default method của `Map` không mặc nhiên có bảo đảm **atomicity** như implementation concurrent chuyên biệt.
+These APIs **remain valid** in modern Java. However, you must read each method's contract: `removeIf` on a collection that does not support removal can throw `UnsupportedOperationException` when removal is needed; a `Map` default method does not automatically guarantee **atomicity** like a specialized concurrent implementation.
 
-Đừng suy luận "có default method thì mọi implementation hỗ trợ đầy đủ thao tác" hay "default method luôn thread-safe". Hành vi của implementation và khả năng hỗ trợ mutation vẫn quyết định kết quả.
+Do not infer that "having a default method means every implementation supports the full operation" or "default methods are always thread-safe." The implementation's behavior and mutation support still determine the outcome.
 
-## 11. Giải quyết xung đột trong hệ thống nhiều thư viện
+## 11. Resolving Conflicts in Multi-Library Systems
 
-Trong hệ thống modular, class có thể implements interface từ nhiều thư viện. Việc một thư viện thêm default method mới vô tình làm trùng tên/chữ ký với thư viện khác là một rủi ro có thật.
+In modular systems, a class may implement interfaces from multiple libraries. One library adding a new default method that accidentally collides in name/signature with another library is a real risk.
 
-Giảm rủi ro bằng cách:
+Reduce risk by:
 
-1. Dùng tên method **rõ nghĩa**, tránh những tên quá chung nếu chúng mang policy nghiệp vụ riêng.
-2. Giữ interface **nhỏ, tập trung vào capability**; không dồn mọi tiện ích vào một public interface lớn.
-3. Rà soát nhóm class thường implements nhiều interface cùng lúc.
-4. Khi có conflict, đặt **override tường minh** ở lớp ghép, chọn hoặc phối hợp hành vi phù hợp hợp đồng.
-5. Không dựa vào thứ tự `implements A, B` để lựa chọn default method.
-6. Test cả source recompile và runtime liên kết nhiều version thư viện; đừng chỉ chạy unit test mỗi package.
-7. Cân nhắc bổ sung interface mới hoặc điều chỉnh version release nếu một default method làm thay đổi nhiều client hiện hữu.
+1. Using **meaningful** method names, avoiding overly generic names when they carry specific business policy.
+2. Keeping interfaces **small and focused on a capability**; do not cram every utility into one large public interface.
+3. Auditing groups of classes that commonly implement multiple interfaces simultaneously.
+4. When a conflict occurs, writing an **explicit override** on the combining class, choosing or coordinating behavior per the contract.
+5. Not relying on `implements A, B` ordering to select a default method.
+6. Testing both source recompilation and runtime linkage across library versions; do not run unit tests only per individual package.
+7. Considering adding a new interface or adjusting the release version if a default method affects many existing clients.
 
-Một implementation class có method `m()` riêng có thể che default `m()` từ thư viện mới mà vẫn biên dịch. Đây là **accidental override** có thể tạo behavior conflict âm thầm, không nên đánh giá hoàn toàn dựa trên việc compiler không báo lỗi.
+An implementation class with its own `m()` method can shadow a new library's default `m()` while still compiling. This is an **accidental override** that can create silent behavioral conflicts and should not be judged solely by the absence of compiler errors.
 
-## 12. Kiểm thử tiến hóa interface: không chỉ unit test
+## 12. Testing Interface Evolution: More Than Unit Tests
 
-Hãy kiểm chứng ít nhất các tầng sau:
+Verify at least the following layers:
 
-| Tầng kiểm thử | Đối tượng cần thử | Kết quả mong muốn |
+| Test layer | Target under test | Expected outcome |
 | --- | --- | --- |
-| Source compile | Các client/implementation cũ biên dịch lại với thư viện mới | Không có conflict/ambiguity hoặc thay đổi được xử lý rõ. |
-| Binary integration | Client đã build với bản thư viện cũ chạy với bản mới | Không có lỗi linkage/invocation như `IncompatibleClassChangeError`. |
-| Default contract | Một implementation **không override** | Default behavior đúng input, output, null, exception. |
-| Override contract | Implementation **có override** | Chọn đúng method và vẫn giữ semantics đã hứa. |
-| Multiple interfaces | Class ghép hai hoặc nhiều capability | Xung đột được giải quyết tường minh. |
-| Functional interface | Lambda/method reference client hiện hữu | SAM và target typing vẫn hợp lệ. |
-| Nonfunctional | Hiệu năng, concurrency, mutation, exception | Không làm thay đổi kỳ vọng quan trọng. |
+| Source compile | Existing clients/implementations recompiled against new library | No conflicts/ambiguities, or changes are handled explicitly. |
+| Binary integration | Clients built with old library version running against new version | No linkage/invocation errors such as `IncompatibleClassChangeError`. |
+| Default contract | An implementation that **does not override** | Default behavior matches inputs, outputs, nulls, and exceptions. |
+| Override contract | An implementation that **overrides** | Selects the right method and preserves promised semantics. |
+| Multiple interfaces | Class combining two or more capabilities | Conflicts are resolved explicitly. |
+| Functional interface | Existing lambda/method reference clients | SAM and target typing remain valid. |
+| Nonfunctional | Performance, concurrency, mutation, exceptions | Does not alter critical expectations. |
 
-Ví dụ bài test hành vi từ chương trình chính:
+Example behavioral tests from the main program:
 
-- `new OldFormatter().formatOrMissing("abc")` phải trả `"[abc]"`.
-- `new CustomFormatter().formatOrMissing("abc")` phải trả `"custom:ABC"`.
-- `Formatter f = text -> text.trim(); f.formatOrMissing(" x ")` phải trả `"x"`.
-- `new Combined().name()` phải trả `"left+right"`.
-- `new Inherited().name()` phải trả `"base"`.
-- `new MoreSpecific().name()` phải trả `"advanced"`.
+- `new OldFormatter().formatOrMissing("abc")` must return `"[abc]"`.
+- `new CustomFormatter().formatOrMissing("abc")` must return `"custom:ABC"`.
+- `Formatter f = text -> text.trim(); f.formatOrMissing(" x ")` must return `"x"`.
+- `new Combined().name()` must return `"left+right"`.
+- `new Inherited().name()` must return `"base"`.
+- `new MoreSpecific().name()` must return `"advanced"`.
 
-**Binary compatibility test đúng nghĩa** phải dùng **hai giai đoạn build**: compile client với JAR/API cũ, giữ class/JAR kết quả, sau đó thay **runtime dependency** bằng bản thư viện mới mà không biên dịch lại client, rồi chạy integration test. Chỉ biên dịch một lần với interface mới **không chứng minh** binary compatibility.
+A **true binary compatibility test** must use a **two-stage build**: compile the client against the old JAR/API, keep the resulting classes/JAR, then swap the **runtime dependency** to the new library version without recompiling the client, and run integration tests. Compiling once against the new interface **does not prove** binary compatibility.
 
-Công cụ phát hiện khác biệt ABI có thể hỗ trợ phân tích thay đổi, nhưng **không thay thế** behavioral tests, nhất là side effect và concurrency.
+ABI diff tools can assist change analysis, but they **do not replace** behavioral tests, especially for side effects and concurrency.
 
-## 13. Quy trình phát hành default method cho thư viện
+## 13. Library Release Process for Default Methods
 
-Một quy trình nên dùng khi công bố API:
+A recommended process when publishing APIs:
 
-1. **Viết vấn đề cần giải quyết:** vì sao client cần method mới, có thể cài nó bằng operation cũ không?
-2. **Đặc tả contract trước code:** return value, exception, null, mutation, thứ tự gọi, complexity, thread safety.
-3. **Kiểm tra giới hạn của interface:** tránh default override method của `Object`, tránh tạo xung đột với interface khác, giữ functional-interface contract nếu cần.
-4. **Chọn implementation mặc định thận trọng:** dùng primitive operations đáng tin; đừng cho rằng mọi implementation cũ có cùng storage/caching/locking.
-5. **Cho phép override rõ ràng** khi implementation có giải pháp phù hợp hơn, nhưng yêu cầu giữ observable behavior.
-6. **Chạy source-compatibility test** trên các class/client đại diện.
-7. **Chạy binary-compatibility test** qua phiên bản cũ/mới và kiểm tra invocation thực tế, không chỉ class loading.
-8. **Thử behavior, performance và concurrency** với nhiều implementation khác nhau.
-9. **Viết release notes và kế hoạch versioning** phù hợp mức rủi ro; nếu khả năng breaking cao, cân nhắc API mới thay vì ép thêm default.
-10. **Giám sát lỗi sau triển khai**, đặc biệt các class implementations nằm ở module thứ ba mà bạn không kiểm soát.
+1. **Write down the problem to solve:** why do clients need the new method, and can it be built using existing operations?
+2. **Specify the contract before coding:** return values, exceptions, nulls, mutation, call order, complexity, thread safety.
+3. **Check interface constraints:** avoid default overrides of `Object` methods, avoid collisions with other interfaces, preserve functional-interface contracts if applicable.
+4. **Choose the default implementation carefully:** use reliable primitive operations; do not assume all existing implementations share the same storage/caching/locking.
+5. **Allow overriding explicitly** when implementations have a better solution, while requiring observable behavior to be preserved.
+6. **Run source-compatibility tests** across representative classes/clients.
+7. **Run binary-compatibility tests** across old/new versions and test actual invocation, not just class loading.
+8. **Test behavior, performance, and concurrency** across multiple different implementations.
+9. **Write release notes and a versioning plan** matching the risk level; if breaking potential is high, consider a new API instead of forcing a default method.
+10. **Monitor post-deployment errors**, especially third-party implementation classes outside your control.
 
-Đây là phương pháp duy trì hợp đồng thư viện Java vẫn còn phù hợp hiện nay. Không nên chỉ dựa vào khả năng viết một default method ngắn để khẳng định độ tương thích.
+This remains a sound methodology for maintaining Java library contracts today. Do not rely solely on the ability to write a short default method as proof of compatibility.
 
-## 14. Những lỗi hiểu nhầm phổ biến
+## 14. Common Misconceptions
 
-| Hiểu nhầm | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| "Default method là static method." | Default là instance method; static method của interface gọi qua tên interface. |
-| "Lớp triển khai luôn dùng body mặc định." | Lớp có thể override hoặc kế thừa class method phù hợp được ưu tiên. |
-| "Thêm default method chắc chắn không breaking." | Phải xét source, binary/invocation và behavioral compatibility riêng. |
-| "Hai interface có cùng default method sẽ chọn bên viết trước." | Không; conflict giữa các default độc lập cần giải quyết bằng override tường minh. |
-| "Thêm default method phá functional interface." | Không, nếu abstract-method set theo JLS vẫn chỉ có một SAM. |
-| "Interface có thể default-override `toString()`." | Bị cấm nếu override-equivalent với non-private method của `Object`. |
-| "Default implementation tự có state của interface." | Interface không cung cấp instance fields; behavior phụ thuộc instance/method được gọi. |
-| "Mọi default method đều thread-safe." | Không; shared state và concurrency semantics phải được thiết kế riêng. |
-| "Binary-compatible nghĩa là mọi invocation runtime an toàn." | JLS nêu xung đột default method có thể gây `IncompatibleClassChangeError` khi gọi. |
-| "Unit test interface mới chứng minh client cũ không bị ảnh hưởng." | Cần source recompile, test binary cũ và kiểm tra behavior. |
+| "A default method is a static method." | A default method is an instance method; static interface methods are called via the interface name. |
+| "Implementing classes always use the default body." | Classes can override it or inherit a prioritized matching class method. |
+| "Adding a default method is definitely non-breaking." | Source, binary/invocation, and behavioral compatibility must be evaluated separately. |
+| "Two interfaces with the same default method pick the one written first." | No; conflicts between independent defaults require an explicit override. |
+| "Adding a default method breaks a functional interface." | No, if the JLS abstract-method set still has a single SAM. |
+| "An interface can default-override `toString()`." | Forbidden if override-equivalent to a non-private `Object` method. |
+| "A default implementation has its own interface state." | Interfaces do not provide instance fields; behavior depends on the instance/methods invoked. |
+| "Every default method is thread-safe." | No; shared state and concurrency semantics must be designed explicitly. |
+| "Binary-compatible means every runtime invocation is safe." | The JLS notes that default method conflicts can cause `IncompatibleClassChangeError` upon invocation. |
+| "Unit testing the new interface proves old clients are unaffected." | Source recompilation, old-binary tests, and behavioral checks are needed. |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**1.** Một interface đã có `size()`. Thêm `default boolean isEmpty() { return size() == 0; }` có ưu điểm gì? **Đáp án:** cung cấp tiện ích dựa trên operation cũ, thường không buộc mọi implementer viết `isEmpty`. Vẫn phải kiểm tra cách `size()` hoạt động, hiệu năng/concurrency và conflict.
+**1.** An interface already has `size()`. What is the advantage of adding `default boolean isEmpty() { return size() == 0; }`? **Answer:** provides a convenience built on an existing operation, usually without forcing every implementer to write `isEmpty`. You must still check how `size()` behaves, performance/concurrency, and conflicts.
 
-**2.** Class implements `A` và `B`, cả hai là interface độc lập có `default void run()`. Java chọn A vì `implements A,B`? **Không**; class cần override giải quyết conflict nếu không có method class phù hợp.
+**2.** A class implements `A` and `B`, two independent interfaces that both have `default void run()`. Does Java pick A because of `implements A,B`? **No**; the class needs an override to resolve the conflict if no matching class method exists.
 
-**3.** `Base` có concrete public `run()`, `interface A` có default `run()`, `Child extends Base implements A` gọi gì? **Method của class hierarchy** theo luật ưu tiên khi override hợp lệ.
+**3.** `Base` has concrete public `run()`, `interface A` has default `run()`, what does `Child extends Base implements A` invoke? **The method from the class hierarchy** under priority rules when it is a valid override.
 
-**4.** Interface đang là SAM và được dùng bằng lambda. Thêm một default method có làm lambda cũ mất target type? **Không chỉ vì thêm default**, nếu SAM cũ còn một abstract method hợp lệ và không tạo xung đột chữ ký khác.
+**4.** An interface is a SAM and is used with lambdas. Does adding a default method cause old lambdas to lose their target type? **Not merely from adding a default**, provided the old SAM remains a single valid abstract method and no other signature conflict is introduced.
 
-**5.** Có thể thêm `default boolean equals(Object other)` vào interface? **Không**, vì tương đương một public instance method của `Object`.
+**5.** Can `default boolean equals(Object other)` be added to an interface? **No**, because it is equivalent to a public instance method of `Object`.
 
-**6.** Đã recompile toàn bộ source client thành công. Có cần chạy binary compatibility test nữa không? **Có**, nếu hỗ trợ client cũ đã biên dịch và phân phối độc lập; recompile chưa kiểm tra invocation của binary cũ.
+**6.** All client sources recompiled cleanly. Do you still need binary compatibility tests? **Yes**, if supporting pre-compiled, independently distributed old clients; recompilation does not test invocations by old binaries.
 
-**7.** Một default method gọi `find(id)`, nhưng implementation A trả null khi không thấy còn B ném exception. Viết `contains = find != null` có chắc đúng cho cả hai không? **Không**; phải định nghĩa hành vi chung trước.
+**7.** A default method calls `find(id)`, but implementation A returns null when not found while B throws an exception. Is writing `contains = find != null` guaranteed right for both? **No**; shared behavior must be defined first.
 
-**8.** Thay body default method từ gọi `find` một lần thành gọi hai lần có thể breaking không? **Có** về behavior/side effect/performance, ngay cả khi chữ ký không thay đổi.
+**8.** Can changing a default method body from calling `find` once to calling it twice be breaking? **Yes** in behavior/side effects/performance, even when the signature does not change.
 
-## 16. Tổng kết và tham khảo
+## 16. Summary and References
 
-**Default method** cho phép thư viện mở rộng interface bằng hành vi có sẵn và là một cách tiến hóa hợp đồng hiệu quả khi implementation có thể dựa trên các operation đã được đảm bảo. Tuy nhiên, thứ bậc class/interface vẫn quyết định method nào chạy; hai default method độc lập cùng chữ ký có thể xung đột; default method không được override các method nền của `Object`.
+**Default methods** allow libraries to extend interfaces with built-in behavior and are an effective way to evolve contracts when implementations can build on guaranteed operations. However, class/interface hierarchy still governs which method runs; two independent default methods with the same signature can conflict; and default methods cannot override core `Object` methods.
 
-Quan trọng nhất, hãy phân biệt **tương thích mã nguồn**, **tương thích nhị phân** và **tương thích hành vi**. Một thay đổi Java coi là binary-compatible vẫn có thể làm client khó biên dịch lại hoặc gây lỗi khi gọi trong trường hợp xung đột. Hãy đặc tả contract, kiểm tra đa implementation và dùng source/binary/integration tests khi phát hành. Những nguyên tắc này vẫn áp dụng trong Java hiện đại.
+Most importantly, distinguish **source compatibility**, **binary compatibility**, and **behavioral compatibility**. A change Java considers binary-compatible can still hinder client recompilation or cause invocation failures in conflict scenarios. Specify contracts, test across multiple implementations, and use source/binary/integration tests when releasing. These principles continue to apply in modern Java.
 
-**Nguồn đặc tả chính thức:**
+**Official specifications:**
 
 - [JLS §9.4 — Interface Method Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.4).
 - [JLS §13.5.7 — Interface Method Declarations and Binary Compatibility](https://docs.oracle.com/javase/specs/jls/se25/html/jls-13.html#jls-13.5.7).
 - [JLS §15.12 — Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12).
-- [Oracle Java tutorial — Default Methods](https://docs.oracle.com/javase/tutorial/java/IandI/defaultmethods.html). Đây là tài liệu giải thích tính năng Java 8; các quy tắc hiện còn áp dụng được đối chiếu với JLS mới.
+- [Oracle Java tutorial — Default Methods](https://docs.oracle.com/javase/tutorial/java/IandI/defaultmethods.html). This resource explains the Java 8 feature; rules currently still applicable are cross-checked against the latest JLS.

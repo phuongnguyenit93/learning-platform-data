@@ -1,18 +1,18 @@
-# Độ rộng, độ chính xác và ký hiệu phần trăm trong Java String formatting
+# Width, Precision, and the Percent Sign in Java String Formatting
 
-## 1. Bài học giải quyết vấn đề gì?
+## 1. What Problem Does This Lesson Solve?
 
-Trong Java, nhiều chuỗi có thể được tạo từ một **mẫu định dạng** (*format string*) với các vị trí thay thế dữ liệu: tên, số nguyên, số thập phân, tỷ lệ phần trăm, v.v. Ba thành phần rất hay bị nhầm là:
+In Java, many strings can be built from a **format string** with data substitution slots: names, integers, decimals, percentages, etc. Three components that are very frequently confused are:
 
-- **Độ rộng (*width*)**: số ký tự **tối thiểu** dành cho một giá trị sau khi định dạng, giúp căn cột hoặc thêm phần đệm.
-- **Độ chính xác (*precision*)**: ý nghĩa thay đổi theo loại dữ liệu; với `%s` thường giới hạn số ký tự, với `%f` quy định số chữ số sau dấu thập phân.
-- **Ký hiệu phần trăm**: `%%` trong format string để hiển thị một dấu `%` thật, không lấy thêm đối số.
+- **Width**: the **minimum** number of characters allocated for a formatted value, helping align columns or add padding.
+- **Precision**: its meaning depends on the data type; with `%s` it typically limits the number of characters, while with `%f` it specifies digits after the decimal point.
+- **Percent sign**: `%%` in a format string displays a literal `%` sign without consuming an additional argument.
 
-Chủ đề thuộc API xử lý chuỗi vẫn được Java hỗ trợ đầy đủ. Java 15 bổ sung phương thức instance `String.formatted(Object... args)`; `String.format(...)`, `System.out.printf(...)` và `java.util.Formatter` cũng là API hiện hành, tiếp tục được dùng trên Java 17+ và các bản Java mới hơn.
+This topic belongs to string-handling APIs that remain fully supported in Java. Java 15 added the instance method `String.formatted(Object... args)`; `String.format(...)`, `System.out.printf(...)`, and `java.util.Formatter` are also current APIs, continuing to be used on Java 17+ and newer Java releases.
 
-## 2. Chọn API định dạng chuỗi
+## 2. Choosing a String Formatting API
 
-Ba cách dùng phổ biến:
+Three common ways to use them:
 
 ```java
 String a = "Hello, %s!".formatted("Java");
@@ -20,11 +20,11 @@ String b = String.format("Hello, %s!", "Java");
 System.out.printf("Hello, %s!%n", "Java");
 ```
 
-- `a` và `b` đều là `"Hello, Java!"`. `String.formatted(...)` có ý nghĩa tương đương `String.format(this, args)` và có từ **Java 15**.
-- `System.out.printf(...)` định dạng rồi ghi ra luồng output, trong khi hai cách đầu trả về một `String`. `%n` ở đây tạo dấu xuống dòng theo nền tảng.
-- `String.format(Locale.US, format, args...)` cho phép chọn `Locale` rõ ràng, rất hữu ích khi output số cần dấu chấm thập phân cố định. `String.formatted(...)` sử dụng locale định dạng mặc định của ứng dụng.
+- Both `a` and `b` are `"Hello, Java!"`. `String.formatted(...)` is semantically equivalent to `String.format(this, args)` and has existed since **Java 15**.
+- `System.out.printf(...)` formats and writes to the output stream, whereas the first two return a `String`. `%n` here produces the platform-specific line separator.
+- `String.format(Locale.US, format, args...)` lets you choose an explicit `Locale`, very useful when numeric output needs a fixed decimal point. `String.formatted(...)` uses the application's default format locale.
 
-Ví dụ cùng một mẫu văn bản nhiều dòng:
+Example with a multi-line text template:
 
 ```java
 String template = """
@@ -35,95 +35,95 @@ String template = """
 String report = String.format(java.util.Locale.US, template, "Mai", 87.5);
 ```
 
-Text block làm mẫu nhiều dòng dễ đọc; chính các **format specifier** quyết định căn lề, số chữ số và dấu phần trăm trong chuỗi kết quả. Phương thức `formatted` cũng áp dụng trực tiếp cho text block khi không cần truyền `Locale` cụ thể.
+The text block makes the multi-line template readable; the **format specifiers** themselves determine alignment, decimal digits, and the percent sign in the resulting string. The `formatted` method also applies directly to a text block when no explicit `Locale` needs to be passed.
 
-## 3. Cú pháp của một format specifier
+## 3. Syntax of a Format Specifier
 
-Dạng tổng quát cho các chuyển đổi phổ biến:
+General form for common conversions:
 
 ```text
 %[argument_index$][flags][width][.precision]conversion
 ```
 
-Dấu ngoặc vuông trong dòng trên **chỉ ký hiệu thành phần tùy chọn**, không phải ký tự phải gõ. Các thành phần:
+Square brackets in the line above **only denote optional components**, not characters to type. The components:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `%` | Bắt đầu định dạng | `%s` |
-| `argument_index$` | Chọn đối số theo vị trí, bắt đầu từ 1 | `%2$s` |
-| `flags` | Căn trái, thêm số 0, hiện dấu cộng... tùy conversion | `%-8s`, `%08.2f` |
-| `width` | Độ rộng đầu ra tối thiểu | `%8s`, `%6d` |
-| `.precision` | Độ chính xác, phụ thuộc conversion | `%.3s`, `%.2f` |
-| `conversion` | Kiểu chuyển đổi | `s`, `d`, `f`, `g`, `%` |
+| `%` | Starts formatting | `%s` |
+| `argument_index$` | Selects argument by position, starting at 1 | `%2$s` |
+| `flags` | Left-align, zero-pad, show plus sign, etc., per conversion | `%-8s`, `%08.2f` |
+| `width` | Minimum output width | `%8s`, `%6d` |
+| `.precision` | Precision, depends on conversion | `%.3s`, `%.2f` |
+| `conversion` | Conversion type | `s`, `d`, `f`, `g`, `%` |
 
-Một số conversion cần biết để hiểu bài:
+Some conversions to know for this lesson:
 
-- `%s`: biểu diễn chuỗi/đối tượng; dùng width và precision.
-- `%d`: số nguyên hệ thập phân; dùng width, **không hỗ trợ precision**.
-- `%f`: số dấu phẩy động ở dạng thập phân; width và precision đều được hỗ trợ.
-- `%e`: ký pháp khoa học; precision là số chữ số sau dấu thập phân.
-- `%g`: cách biểu diễn số thực tổng quát; precision tính theo số chữ số có nghĩa.
-- `%%`: chèn một ký hiệu `%` thật, không tiêu thụ đối số.
-- `%n`: chèn dấu kết thúc dòng của nền tảng, không tiêu thụ đối số.
+- `%s`: string/object representation; supports width and precision.
+- `%d`: decimal integer; supports width, **does not support precision**.
+- `%f`: decimal floating-point number; both width and precision are supported.
+- `%e`: scientific notation; precision is the number of digits after the decimal point.
+- `%g`: general floating-point representation; precision counts significant digits.
+- `%%`: inserts a literal `%` symbol, consumes no argument.
+- `%n`: inserts the platform's line separator, consumes no argument.
 
-Ví dụ `%8.2f` có nghĩa: bắt đầu một specifier, **ít nhất 8 ký tự đầu ra**, giữ **2 chữ số sau dấu thập phân**, áp dụng cho **số thực**.
+For example, `%8.2f` means: start a specifier, **at least 8 output characters**, keep **2 digits after the decimal point**, applied to a **floating-point number**.
 
-## 4. Width: độ rộng tối thiểu, không phải độ dài tối đa
+## 4. Width: Minimum Width, Not Maximum Length
 
-`width` quy định đầu ra phải có ít nhất bao nhiêu ký tự. Nếu giá trị đã dài hơn width, Java **không cắt bớt**.
+`width` specifies how many characters the output must have at a minimum. If the value is already longer than width, Java **does not truncate it**.
 
 ```java
 String a = "|%8s|".formatted("Java");       // "|    Java|"
 String b = "|%8s|".formatted("JavaLanguage"); // "|JavaLanguage|"
 ```
 
-Giá trị `Java` có 4 ký tự, nên `%8s` thêm 4 dấu cách **ở bên trái**. `JavaLanguage` dài hơn 8 nên được giữ nguyên toàn bộ; cột có thể rộng hơn dự kiến.
+The value `Java` has 4 characters, so `%8s` adds 4 spaces **on the left**. `JavaLanguage` is longer than 8 so it is kept intact; columns may end up wider than expected.
 
-### 4.1. Căn phải và căn trái
+### 4.1. Right Alignment and Left Alignment
 
 ```java
 String right = "|%8s|".formatted("Java");  // "|    Java|"
 String left  = "|%-8s|".formatted("Java"); // "|Java    |"
 ```
 
-Không có cờ `-`: thông thường phần đệm được đặt ở **bên trái** (căn phải). Có cờ `-`: phần đệm ở **bên phải** (căn trái). Dấu `-` trong `%-8s` là **cờ căn trái**, không phải độ rộng âm.
+Without the `-` flag: padding is normally placed on the **left** (right-aligned). With the `-` flag: padding goes on the **right** (left-aligned). The `-` in `%-8s` is the **left-alignment flag**, not a negative width.
 
-### 4.2. Đệm bằng số 0 cho giá trị số
+### 4.2. Zero-Padding Numeric Values
 
 ```java
 String n = String.format(java.util.Locale.US, "|%08.2f|", 12.345);
 // "|00012.35|"
 ```
 
-Cờ `0` dùng cho những chuyển đổi số phù hợp, giúp thêm số 0 thay cho dấu cách ở phía trước theo quy tắc định dạng số. Độ rộng 8 bao gồm cả phần nguyên, dấu thập phân và 2 chữ số phần lẻ. Cần phân biệt `0` với `-`: không tự kết hợp các cờ không tương thích.
+The `0` flag applies to compatible numeric conversions, padding with leading zeros instead of spaces per numeric formatting rules. The width of 8 includes the integer part, the decimal point, and the 2 fractional digits. Distinguish `0` from `-`: do not arbitrarily combine incompatible flags.
 
-### 4.3. Width có giới hạn gì?
+### 4.3. What Are the Limits of Width?
 
-- Width phải là số nguyên dương nếu được chỉ định.
-- Width là **tối thiểu**, không bảo đảm các cột luôn bằng nhau nếu dữ liệu dài hơn.
-- Width được tính theo đầu ra của Formatter; nó không bảo đảm số ô hiển thị bằng nhau trên mọi terminal/font, đặc biệt với ký tự Unicode rộng hoặc dấu kết hợp.
-- Với `%n` không được chỉ định width.
+- Width must be a positive integer if specified.
+- Width is a **minimum**, not a guarantee that columns will stay equal if data is longer.
+- Width is measured in Formatter output characters; it does not guarantee equal display cells across all terminals/fonts, especially with wide Unicode characters or combining marks.
+- Width cannot be specified for `%n`.
 
-## 5. Precision: ý nghĩa tùy theo conversion
+## 5. Precision: Meaning Depends on the Conversion
 
-### 5.1. Với `%s`: tối đa bao nhiêu ký tự
+### 5.1. With `%s`: Maximum Number of Characters
 
 ```java
 String a = "%.3s".formatted("Java 15");  // "Jav"
 String b = "%8.3s".formatted("Java 15"); // "     Jav"
 ```
 
-`%.3s` chỉ lấy nhiều nhất 3 ký tự cho phần biểu diễn chuỗi. `%8.3s` xử lý **precision trước** để có `"Jav"`, sau đó áp dụng width 8 nên thêm 5 dấu cách bên trái.
+`%.3s` takes at most 3 characters for the string representation. `%8.3s` applies **precision first** to produce `"Jav"`, then applies width 8, adding 5 spaces on the left.
 
-Vì vậy:
+Therefore:
 
-- `%8s` là độ rộng tối thiểu 8, **không cắt** chuỗi dài.
-- `%.3s` giới hạn phần chuỗi xuất ra ở 3 ký tự.
-- `%8.3s` vừa giới hạn 3 ký tự, vừa thêm đệm để đủ ít nhất 8 ký tự.
+- `%8s` is minimum width 8, **does not truncate** long strings.
+- `%.3s` limits the output string portion to 3 characters.
+- `%8.3s` both limits to 3 characters and pads to reach at least 8 characters.
 
-Precision bằng 0, ví dụ `%.0s`, có thể tạo phần chuỗi rỗng; width nếu có vẫn được áp dụng.
+A precision of 0, e.g., `%.0s`, can produce an empty string portion; width, if given, is still applied.
 
-### 5.2. Với `%f`: chữ số sau dấu thập phân
+### 5.2. With `%f`: Digits After the Decimal Point
 
 ```java
 String a = String.format(java.util.Locale.US, "%.2f", 12.345);
@@ -136,48 +136,48 @@ String c = String.format(java.util.Locale.US, "%.0f", 12.5);
 // "13"
 ```
 
-`%.2f` tạo 2 chữ số phần lẻ và làm tròn theo quy tắc Formatter. `%8.2f` cho kết quả `12.35` dài 5 ký tự rồi đệm thêm 3 dấu cách bên trái. `%.0f` không in chữ số thập phân.
+`%.2f` produces 2 fractional digits and rounds according to Formatter rules. `%8.2f` produces `12.35` (5 characters long) and pads with 3 spaces on the left. `%.0f` prints no fractional digits.
 
-Không nhầm **làm tròn để hiển thị** với việc thay đổi giá trị gốc của biến. Đặc biệt với phép tính tài chính cần độ chính xác thập phân, nên cân nhắc `BigDecimal` và chính sách làm tròn rõ ràng; format chỉ là bước trình bày kết quả.
+Do not confuse **rounding for display** with changing the original variable's value. Especially for financial calculations requiring decimal exactness, consider `BigDecimal` and an explicit rounding policy; formatting is only the presentation step.
 
-### 5.3. Không phải conversion nào cũng hỗ trợ precision
+### 5.3. Not Every Conversion Supports Precision
 
 ```java
 String ok = String.format("%5d", 7);  // "    7"
 ```
 
-Nhưng ví dụ dưới đây **ném `IllegalFormatPrecisionException`** khi chạy:
+However, the example below **throws `IllegalFormatPrecisionException`** at runtime:
 
 ```java
-// Sai: %d không hỗ trợ .precision
+// Wrong: %d does not support .precision
 String wrong = String.format("%.2d", 7);
 ```
 
-Tương tự, `%.2%` là không hợp lệ vì conversion percent không chấp nhận precision. Precision không dùng cho nhóm ký tự, số nguyên, ngày/giờ, percent hoặc line separator trong Formatter. Với những conversion này, hãy đọc đúng quy tắc riêng thay vì giả định precision luôn giống `%f`.
+Similarly, `%.2%` is invalid because the percent conversion does not accept precision. Precision is not used for character, integer, date/time, percent, or line separator conversions in Formatter. For those conversions, read their specific rules rather than assuming precision always works like `%f`.
 
-## 6. Ký hiệu phần trăm: `%%` và `%` có width
+## 6. The Percent Sign: `%%` and `%` with Width
 
-### 6.1. Vì sao phải viết hai dấu phần trăm?
+### 6.1. Why Write Two Percent Signs?
 
-Dấu `%` bắt đầu một chỉ thị định dạng; muốn đưa một `%` **nguyên văn** vào output, dùng `%%`:
+A `%` sign starts a formatting directive; to put a **literal** `%` into the output, use `%%`:
 
 ```java
 String a = "Progress: 80%%".formatted();  // "Progress: 80%"
 String b = "Done: %s%%".formatted("90"); // "Done: 90%"
 ```
 
-`%%` không đòi hỏi giá trị đối số. Nếu chỉ dùng dấu `%` đơn độc tại cuối format string, Java sẽ báo lỗi định dạng vì thiếu conversion hợp lệ.
+`%%` requires no argument value. If you write a lone `%` at the end of a format string, Java reports a formatting error due to a missing valid conversion.
 
-### 6.2. Có thể dùng width cho dấu phần trăm
+### 6.2. Width Can Be Used with the Percent Sign
 
 ```java
 String a = "|%6%|".formatted();  // "|     %|"
 String b = "|%-6%|".formatted(); // "|%     |"
 ```
 
-`%6%` là một dấu `%` cộng 5 dấu cách bên trái. `%-6%` căn trái nên 5 dấu cách nằm bên phải. Cờ `-` và width hợp lệ với conversion percent; precision không hợp lệ.
+`%6%` is one `%` sign plus 5 spaces on the left. `%-6%` left-aligns so the 5 spaces sit on the right. The `-` flag and width are valid for the percent conversion; precision is invalid.
 
-### 6.3. Hiển thị tỷ lệ: Formatter không tự nhân 100
+### 6.3. Displaying Ratios: Formatter Does Not Multiply by 100 Automatically
 
 ```java
 double ratio = 0.875;
@@ -190,13 +190,13 @@ String shown = String.format(
 // "87.5%"
 ```
 
-`%.1f` quyết định làm tròn số được truyền vào và `%%` chỉ chèn dấu `%` thật. **Formatter không tự hiểu `0.875` là 87,5%.** Phép nhân 100 được viết rõ trong code, nên dễ kiểm tra.
+`%.1f` handles rounding the passed number and `%%` only inserts the literal `%` sign. **Formatter does not automatically interpret `0.875` as 87.5%.** Multiplying by 100 is written explicitly in code, making it easy to verify.
 
-Khi đọc `"%6.2f%%"`, hãy tách thành hai specifier liên tiếp: `%6.2f` cho số và `%%` cho ký hiệu phần trăm.
+When reading `"%6.2f%%"`, split it into two consecutive specifiers: `%6.2f` for the number and `%%` for the percent sign.
 
-## 7. Ví dụ hoàn chỉnh: Java 17+ và stdout kiểm chứng
+## 7. Complete Example: Java 17+ and Verified Stdout
 
-Tạo file `WidthPrecisionPercentDemo.java`:
+Create a file `WidthPrecisionPercentDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -218,7 +218,7 @@ public class WidthPrecisionPercentDemo {
                 """;
         String report = String.format(Locale.US, template, "Java", 87.5);
 
-        // Chỉ để nhìn rõ dấu cách: thay space bằng dấu "_".
+        // Just to make spaces visible: replace space with "_".
         System.out.println(labels.replace(' ', '_'));
         System.out.println(amounts.replace(' ', '_'));
         System.out.println(percent.replace(' ', '_'));
@@ -227,14 +227,14 @@ public class WidthPrecisionPercentDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac WidthPrecisionPercentDemo.java
 java WidthPrecisionPercentDemo
 ```
 
-**Stdout chính xác** (dấu `_` là dấu cách đã được thay để quan sát):
+**Exact stdout** (`_` is a replaced space for visibility):
 
 ```text
 |____Java|Java____|_____Jav|
@@ -244,45 +244,45 @@ Course:_Java____
 Score:__87.50%
 ```
 
-Từng phần thể hiện:
+What each part demonstrates:
 
-1. `%8s` đệm trái, `%-8s` đệm phải, `%8.3s` cắt về `Jav` rồi đệm đủ width 8.
-2. `%8.2f` cho `12.35` rồi đệm bằng space; `%08.2f` đệm bằng số 0.
-3. `%6%` / `%-6%` căn dấu `%` trong vùng rộng 6; `%.1f%%` in `87.5%`.
-4. Text block kết hợp `%-8s` và `%6.2f%%`. Giá trị report có newline ở cuối do dấu đóng text block nằm trên dòng riêng; `System.out.print` không tự thêm newline khác.
+1. `%8s` left-pads, `%-8s` right-pads, `%8.3s` truncates to `Jav` then pads to width 8.
+2. `%8.2f` formats `12.35` and pads with spaces; `%08.2f` pads with zeros.
+3. `%6%` / `%-6%` aligns `%` in a 6-character field; `%.1f%%` prints `87.5%`.
+4. The text block combines `%-8s` and `%6.2f%%`. The `report` value has a trailing newline because the closing delimiter of the text block sits on its own line; `System.out.print` does not add another newline.
 
-Mẫu số dùng `Locale.US` để output có dấu thập phân `.` nhất quán trên máy có locale khác nhau. Phần string-only dùng `String.formatted` nhằm minh họa API có từ Java 15.
+The numeric examples use `Locale.US` so output consistently uses `.` as the decimal point across machines with different locales. The string-only part uses `String.formatted` to illustrate the API available since Java 15.
 
-## 8. `%%` khác `%n` thế nào?
+## 8. How Does `%%` Differ from `%n`?
 
-Hai conversion này không lấy đối số:
+These two conversions take no arguments:
 
 | Specifier | Output | Width | Precision |
 | --- | --- | --- | --- |
-| `%%` | Một dấu `%` | Có; ví dụ `%5%`, `%-5%` | Không |
-| `%n` | Dấu xuống dòng theo `System.lineSeparator()` | Không | Không |
+| `%%` | One `%` sign | Yes; e.g., `%5%`, `%-5%` | No |
+| `%n` | Line separator per `System.lineSeparator()` | No | No |
 
 ```java
 System.out.printf("50%% complete%n");
-// In: 50% complete, sau đó xuống dòng theo hệ điều hành
+// Prints: 50% complete, followed by OS-specific line break
 ```
 
-`%n` khác escape `\n` trong Java string literal: `\n` luôn là ký tự LF; `%n` sử dụng line separator của nền tảng. Nếu kết quả dành cho file hoặc giao thức yêu cầu LF cố định, nên nêu rõ `\n` thay vì phụ thuộc `%n`.
+`%n` differs from the `\n` escape in a Java string literal: `\n` is always the LF character; `%n` uses the platform's line separator. If the output is intended for a file or protocol requiring fixed LF, specify `\n` explicitly rather than relying on `%n`.
 
-## 9. Các lỗi thường gặp khi ghép format string
+## 9. Common Mistakes When Writing Format Strings
 
-| Viết như sau | Vấn đề | Cách đúng |
+| Written As | Problem | Correct Way |
 | --- | --- | --- |
-| `"Rate: %.1f%"` | Dấu `%` cuối không tạo conversion hợp lệ | `"Rate: %.1f%%"` |
-| `"%.2d"` | `%d` không hỗ trợ precision | `"%2d"` cho width; `"%02d"` nếu muốn đệm 0 |
-| `"%.2%"` | Percent không hỗ trợ precision | `"%%"` hoặc `"%5%"` |
-| `"%5s"` với chuỗi dài hơn 5 | Tưởng Java sẽ cắt chuỗi | Dùng `"%.5s"` nếu muốn giới hạn |
-| `"%8.2f"` với đầu vào `String` | `%f` cần kiểu số thực tương thích | Truyền `double`, `float`, `BigDecimal`... |
-| `String.format("%.1f", x)` trong kiểm thử dùng nhiều locale | Dấu thập phân có thể thành dấu phẩy | Chỉ định `Locale.US` khi cần output ổn định |
+| `"Rate: %.1f%"` | Trailing `%` does not form a valid conversion | `"Rate: %.1f%%"` |
+| `"%.2d"` | `%d` does not support precision | `"%2d"` for width; `"%02d"` for zero-padding |
+| `"%.2%"` | Percent does not support precision | `"%%"` or `"%5%"` |
+| `"%5s"` with string longer than 5 | Assuming Java will truncate the string | Use `"%.5s"` if you want to limit length |
+| `"%8.2f"` with `String` input | `%f` requires a compatible floating-point type | Pass `double`, `float`, `BigDecimal`, etc. |
+| `String.format("%.1f", x)` in tests across locales | Decimal point may become a comma | Specify `Locale.US` when stable output is needed |
 
-Một số ngoại lệ của `java.util.Formatter` cần biết là `IllegalFormatConversionException` (sai kiểu tham số), `MissingFormatArgumentException` (thiếu tham số) và `IllegalFormatPrecisionException` (precision không hợp lệ). Chúng là lỗi định dạng lúc chạy, dù source Java đã biên dịch thành công.
+Some `java.util.Formatter` exceptions to know are `IllegalFormatConversionException` (wrong argument type), `MissingFormatArgumentException` (missing argument), and `IllegalFormatPrecisionException` (invalid precision). They are runtime formatting errors, even though the Java source compiled successfully.
 
-**Đừng dùng trực tiếp văn bản tùy ý chứa `%` làm format string.** Nếu chuỗi là nội dung người dùng, truyền nó như giá trị của `%s`, hoặc đưa ra output không qua Formatter:
+**Do not use arbitrary text containing `%` directly as a format string.** If the string is user content, pass it as an argument to `%s`, or output it without Formatter:
 
 ```java
 String comment = "100% done";
@@ -290,22 +290,22 @@ String safe = "Comment: %s".formatted(comment);
 // "Comment: 100% done"
 ```
 
-Truyền `comment` làm **đối số** giữ dấu phần trăm nguyên vẹn; dấu `%` chỉ có ý nghĩa đặc biệt khi nằm trong format string.
+Passing `comment` as an **argument** preserves the percent sign literally; `%` only has special meaning inside the format string.
 
-## 10. Ghi nhớ cách áp dụng
+## 10. Takeaways for Applying This
 
-- Width là **độ rộng tối thiểu**; `%-8s` căn trái, `%8s` căn phải.
-- Precision tùy conversion: `%.3s` giới hạn ký tự chuỗi; `%.2f` là 2 chữ số sau dấu thập phân; `%.3g` liên quan chữ số có nghĩa.
-- `%8.3s`: precision xử lý phần giá trị, width thêm đệm cho kết quả.
-- `%%` để hiển thị một dấu `%`; có thể dùng width như `%6%`, nhưng không được dùng precision với percent.
-- `%.1f%%` chỉ hiển thị số và dấu `%`; muốn chuyển tỷ lệ 0–1 thành phần trăm phải nhân 100 trước.
-- Chọn `String.formatted` cho cú pháp gọn từ Java 15; dùng `String.format(Locale, ...)` khi cần quy định cách hiển thị số cố định; dùng `printf` khi muốn ghi ra luồng.
-- Khi kiểm thử text được căn cột, hãy kiểm tra chính xác dấu cách hoặc thay chúng bằng ký tự nhìn thấy như `_` trong phần minh họa.
+- Width is **minimum width**; `%-8s` left-aligns, `%8s` right-aligns.
+- Precision depends on conversion: `%.3s` limits string characters; `%.2f` gives 2 digits after the decimal point; `%.3g` involves significant digits.
+- `%8.3s`: precision processes the value portion, width pads the result.
+- `%%` displays a `%` sign; width such as `%6%` can be used, but precision cannot be used with percent.
+- `%.1f%%` only displays the number and `%`; to turn a 0–1 ratio into a percentage, multiply by 100 first.
+- Choose `String.formatted` for concise syntax since Java 15; use `String.format(Locale, ...)` when fixed numeric formatting rules are needed; use `printf` when writing to a stream.
+- When testing column-aligned text, check spaces exactly or replace them with a visible character like `_` as in the demonstration.
 
-## Tài liệu chính thức hiện hành
+## Official Current Documentation
 
-- [Oracle Java SE 26 — `java.util.Formatter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Formatter.html): cú pháp, width, precision, percent, cờ, exception.
-- [Oracle Java SE 26 — `java.lang.String`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html): `String.format`, `String.formatted` và hợp đồng API.
-- [Oracle Java SE 15 — `String.formatted` (Since: 15)](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/String.html): xác nhận thời điểm bổ sung phương thức.
+- [Oracle Java SE 26 — `java.util.Formatter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Formatter.html): syntax, width, precision, percent, flags, exceptions.
+- [Oracle Java SE 26 — `java.lang.String`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html): `String.format`, `String.formatted`, and API contract.
+- [Oracle Java SE 15 — `String.formatted` (Since: 15)](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/String.html): confirms when the method was added.
 
-Các API và quy tắc được trình bày ở đây vẫn được hỗ trợ trên Java hiện đại; bài học không dựa vào chức năng preview đã hết hạn hoặc API legacy.
+The APIs and rules presented here remain supported on modern Java; this lesson does not rely on expired preview features or legacy APIs.

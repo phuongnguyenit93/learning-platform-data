@@ -1,28 +1,28 @@
-# Chọn phiên bản khi phân tích JAR đa phiên bản
+# Selecting Versions When Analyzing Multi-Release JARs
 
-## Mục tiêu
+## Goal
 
-Một thư viện Java có thể đóng gói nhiều implementation của cùng một class trong một JAR để tận dụng API hoặc tối ưu riêng cho từng thế hệ JDK. Cơ chế này được gọi là **Multi-Release JAR (MR-JAR)**. Khi chạy, JVM chọn entry phù hợp với phiên bản Java hiện tại. Khi phân tích dependency, công cụ như `jdeps` cũng cần biết đang xem JAR theo góc nhìn của phiên bản nào.
+A Java library can package multiple implementations of the same class inside a single JAR to take advantage of APIs or optimizations specific to each JDK generation. This mechanism is called a **Multi-Release JAR (MR-JAR)**. At runtime, the JVM selects the entry matching the current Java version. When analyzing dependencies, tools such as `jdeps` also need to know which version's perspective to use when inspecting the JAR.
 
-Nếu phân tích nhầm phiên bản, báo cáo có thể thiếu module dependency, ghi nhận dependency không được dùng ở runtime mục tiêu hoặc đưa ra kết luận sai về khả năng tương thích.
+If you analyze the wrong version, the report may omit module dependencies, record dependencies that are unused on the target runtime, or lead to wrong conclusions about compatibility.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện một MR-JAR qua manifest và cấu trúc `META-INF/versions`.
-- Giải thích quy tắc chọn entry theo phiên bản runtime.
-- Tạo MR-JAR bằng `jar --release`.
-- Chọn đúng góc nhìn khi dùng `jdeps --multi-release` và `javap --multi-release`.
-- Kiểm tra tính nhất quán API bằng `jar --validate`.
-- Đối chiếu dependency của base view với dependency của một runtime cụ thể.
-- Tránh các lỗi thường gặp khi đóng gói, phân tích và phát hành MR-JAR.
+- Identify an MR-JAR via its manifest and `META-INF/versions` structure.
+- Explain the entry selection rules by runtime version.
+- Build an MR-JAR using `jar --release`.
+- Select the right view when using `jdeps --multi-release` and `javap --multi-release`.
+- Check API consistency with `jar --validate`.
+- Compare dependencies of the base view against dependencies of a specific runtime.
+- Avoid common mistakes when packaging, analyzing, and releasing MR-JARs.
 
-Ví dụ được kiểm tra bằng JDK 24.0.2; phần mã nguồn nền tảng dùng `--release 9` và implementation thay thế dùng `--release 17`.
+The examples were verified with JDK 24.0.2; the base source code uses `--release 9` and the alternative implementation uses `--release 17`.
 
-## 1. Multi-Release JAR là gì?
+## 1. What Is a Multi-Release JAR?
 
-MR-JAR là một file JAR có thể chứa các entry thay thế theo phiên bản Java. Cùng một đường dẫn logic có thể có bản cơ sở ở root JAR và một hoặc nhiều bản nằm trong các thư mục phiên bản.
+An MR-JAR is a JAR file that can contain alternative entries keyed by Java version. The same logical path can have a base version at the JAR root and one or more versions inside versioned directories.
 
-Ví dụ:
+Example:
 
 ~~~text
 demo-mr.jar
@@ -40,218 +40,218 @@ demo-mr.jar
     └── RuntimeFlavor.class
 ~~~
 
-Các entry ở root là **base version**. Các entry bên dưới `META-INF/versions/N/` là phiên bản thay thế dành cho Java feature release N.
+Entries at the root form the **base version**. Entries beneath `META-INF/versions/N/` are alternative versions intended for Java feature release `N`.
 
-MR-JAR cho phép thư viện duy trì một artifact duy nhất trong khi:
+An MR-JAR lets a library maintain a single artifact while:
 
-- Giữ implementation cơ sở cho các runtime cũ hơn.
-- Dùng API mới của JDK trong implementation dành cho runtime mới.
-- Tối ưu code theo khả năng của một thế hệ JDK.
-- Cung cấp resource hoặc metadata khác nhau theo runtime khi cần.
+- Keeping a baseline implementation for older runtimes.
+- Using newer JDK APIs in implementations for newer runtimes.
+- Optimizing code for the capabilities of a specific JDK generation.
+- Providing different resources or metadata per runtime when needed.
 
-MR-JAR được hỗ trợ từ Java 9. Các thư mục phiên bản hợp lệ bắt đầu từ `9`; tên thư mục là số feature release, ví dụ `9`, `11`, `17`, `21`, không phải cách viết cũ như `1.8`.
+MR-JARs have been supported since Java 9. Valid version directories start from `9`; directory names are feature release numbers such as `9`, `11`, `17`, `21`, not legacy notation like `1.8`.
 
-## 2. Manifest quyết định JAR có phải MR-JAR hay không
+## 2. The Manifest Determines Whether a JAR Is an MR-JAR
 
-Manifest chính của JAR phải có main attribute:
+The JAR's main manifest must include the main attribute:
 
 ~~~text
 Manifest-Version: 1.0
 Multi-Release: true
 ~~~
 
-Attribute `Multi-Release: true` là điều kiện để runtime áp dụng quy tắc chọn entry đa phiên bản.
+The `Multi-Release: true` attribute is required for the runtime to apply multi-release entry selection rules.
 
-Nếu manifest không có attribute này hoặc giá trị không phải `true`, các entry trong `META-INF/versions` không được dùng làm bản thay thế khi nạp class. Runtime sử dụng entry ở root như với JAR thông thường.
+If the manifest lacks this attribute or its value is not `true`, entries in `META-INF/versions` are not used as replacements when loading classes. The runtime uses the root entries just as with a standard JAR.
 
-Điều này rất quan trọng: chỉ tạo thư mục `META-INF/versions/17` trong JAR chưa đủ để tạo MR-JAR.
+This is crucial: merely creating `META-INF/versions/17` inside a JAR is not enough to make an MR-JAR.
 
-Khi dùng JDK `jar` tool với tùy chọn `--release N` để thêm versioned entries, công cụ tự thiết lập manifest attribute cần thiết. Nếu đóng gói bằng build tool hoặc công cụ ZIP khác, hãy kiểm tra manifest sau khi tạo artifact và đặt attribute rõ ràng.
+When using the JDK `jar` tool with `--release N` to add versioned entries, the tool automatically sets the required manifest attribute. If packaging with another build tool or ZIP utility, inspect the manifest after creating the artifact and set the attribute explicitly.
 
-Có thể kiểm tra manifest bằng:
+You can inspect the manifest with:
 
 ~~~bash
 jar --extract --file demo-mr.jar META-INF/MANIFEST.MF
 ~~~
 
-Đọc file `META-INF/MANIFEST.MF` vừa giải nén và xác nhận có `Multi-Release: true` trong main section. Không đặt attribute này trong section riêng của một entry.
+Read the extracted `META-INF/MANIFEST.MF` file and confirm `Multi-Release: true` is in the main section. Do not place this attribute inside an individual entry section.
 
-## 3. Runtime chọn entry như thế nào?
+## 3. How Does the Runtime Select Entries?
 
-Khi runtime cần đọc một class hoặc resource có tên logic, JAR multi-release sẽ tìm bản phù hợp theo feature version của runtime:
+When the runtime needs to read a class or resource by logical name, a multi-release JAR searches for the matching variant based on the runtime's feature version:
 
-1. Xác định feature version hiện tại của Java runtime.
-2. Tìm versioned entry có số phiên bản cao nhất không lớn hơn runtime version.
-3. Nếu tìm thấy, dùng entry đó.
-4. Nếu không có versioned entry phù hợp, dùng entry base ở root JAR.
-5. Nếu JAR không có `Multi-Release: true`, bỏ qua cơ chế thay thế và dùng entry base.
+1. Determine the current Java runtime's feature version.
+2. Find the versioned entry with the highest version number less than or equal to the runtime version.
+3. If found, use that entry.
+4. If no matching versioned entry exists, use the base entry at the JAR root.
+5. If the JAR does not have `Multi-Release: true`, ignore the override mechanism and use the base entry.
 
-Ví dụ JAR có base, Java 9, Java 17 và Java 21:
+Example for a JAR containing base, Java 9, Java 17, and Java 21 entries:
 
-| Runtime | Entry được chọn |
+| Runtime | Selected entry |
 |---|---|
-| Java 8 | Base entry, nếu base bytecode tương thích Java 8 |
-| Java 9 | Entry trong `versions/9`, nếu có |
-| Java 11 | Entry `versions/9`, nếu không có bản mới hơn phù hợp |
+| Java 8 | Base entry, if base bytecode is Java 8 compatible |
+| Java 9 | Entry in `versions/9`, if present |
+| Java 11 | Entry `versions/9`, if no newer matching version exists |
 | Java 17 | Entry `versions/17` |
 | Java 19 | Entry `versions/17` |
 | Java 21 | Entry `versions/21` |
 | Java 24 | Entry `versions/21` |
 
-MR-JAR có thể được đọc như JAR thông thường trên Java 8; runtime cũ bỏ qua các versioned entries. Khả năng chạy trên Java 8 phụ thuộc vào việc base classes có được biên dịch tương thích Java 8 hay không. Ví dụ thực hành ở bài này biên dịch base bằng `--release 9`, vì vậy ví dụ có runtime tối thiểu là Java 9. Nếu thư viện cần hỗ trợ Java 8, hãy biên dịch base bằng `--release 8`; các thư mục versioned vẫn bắt đầu từ Java 9.
+An MR-JAR can be read like a standard JAR on Java 8; older runtimes ignore versioned entries. Whether it runs on Java 8 depends on whether the base classes were compiled compatibly with Java 8. The hands-on example in this lesson compiles base with `--release 9`, so the example has a minimum runtime of Java 9. If a library needs to support Java 8, compile base with `--release 8`; versioned directories still start at Java 9.
 
-### 3.1. Chọn theo từng entry, không chọn nguyên một JAR con
+### 3.1. Selection Is Per Entry, Not an Entire Sub-JAR
 
-MR-JAR không phải tập hợp các JAR độc lập để runtime chọn một file. Runtime chọn entry theo đường dẫn logic. Một số class có thể được thay thế ở Java 17 trong khi những class khác tiếp tục lấy từ base.
+An MR-JAR is not a collection of independent JARs from which the runtime picks one file. The runtime selects entries by logical path. Some classes can be overridden for Java 17 while other classes continue to come from base.
 
-Ví dụ, nếu chỉ `demo/RuntimeFlavor.class` có bản ở `versions/17`, còn `demo/Main.class` chỉ có ở root, Java 17 sẽ nạp Main từ base và RuntimeFlavor từ bản Java 17.
+For example, if only `demo/RuntimeFlavor.class` has a variant in `versions/17`, while `demo/Main.class` exists only at the root, Java 17 will load `Main` from base and `RuntimeFlavor` from the Java 17 variant.
 
-Các resource cũng có thể có bản theo phiên bản. Vì vậy, khi phân tích resource hoặc service configuration, hãy nhớ rằng cơ chế multi-release áp dụng cho việc tra cứu entry trong JAR, không chỉ riêng bytecode class.
+Resources can also have versioned variants. Therefore, when analyzing resources or service configurations, remember that the multi-release mechanism applies to JAR entry lookup in general, not exclusively to class bytecode.
 
-### 3.2. Phiên bản biên dịch và phiên bản chọn lúc chạy là hai việc khác nhau
+### 3.2. Compilation Release and Runtime Selection Are Distinct
 
-`javac --release 17` biên dịch source theo ngôn ngữ, class-file target và API nền tảng của Java 17.
+`javac --release 17` compiles source against the language level, class-file target, and platform APIs of Java 17.
 
-`jar --release 17` đặt các file tiếp theo vào `META-INF/versions/17/`.
+`jar --release 17` places subsequent files under `META-INF/versions/17/`.
 
-Hai tùy chọn có tên giống nhau nhưng phục vụ hai công cụ và hai mục đích khác nhau:
+The two options share a similar name but serve two different tools and purposes:
 
-- Dùng `javac --release N` để tạo bytecode phù hợp với release N.
-- Dùng `jar --release N` để đóng gói entry vào thư mục versioned N.
+- Use `javac --release N` to produce bytecode compatible with release N.
+- Use `jar --release N` to package entries into versioned directory N.
 
-Versioned class chỉ được chọn khi runtime có feature version từ N trở lên và entry đó là bản phù hợp cao nhất.
+A versioned class is only selected when the runtime has feature version N or higher and that entry is the highest matching variant.
 
-## 4. Phân tích dependency phải chọn đúng góc nhìn runtime
+## 4. Dependency Analysis Must Choose the Right Runtime View
 
-Một MR-JAR có thể chứa dependency khác nhau giữa base và các bản thay thế. Ví dụ implementation base chỉ dùng `java.base`, còn implementation Java 17 dùng thêm `java.net.http`.
+An MR-JAR can have different dependencies between its base and versioned variants. For instance, the base implementation may use only `java.base`, whereas the Java 17 implementation also uses `java.net.http`.
 
-Nếu ứng dụng triển khai trên Java 17 nhưng phân tích JAR theo base view, báo cáo có thể bỏ sót `java.net.http`. Khi tạo runtime image bằng `jlink`, việc bỏ sót module cần thiết có thể làm ứng dụng chạy thất bại.
+If the application deploys on Java 17 but you analyze the JAR using the base view, the report can miss `java.net.http`. When building a runtime image with `jlink`, omitting a required module can cause the application to fail at runtime.
 
-Ngược lại, nếu chỉ phân tích view mới nhất trong khi ứng dụng vẫn phải chạy trên Java cũ, báo cáo có thể đưa ra dependency không xuất hiện ở runtime cũ.
+Conversely, if you only analyze the newest view while the application must still run on older Java versions, the report may include dependencies that do not appear on older runtimes.
 
-Quy tắc thực hành: **phiên bản được chọn cho phân tích phải khớp với runtime mục tiêu của lần triển khai đang đánh giá**.
+Practical rule: **the version chosen for analysis must match the target runtime of the deployment being evaluated**.
 
-## 5. Dùng jdeps --multi-release
+## 5. Using jdeps --multi-release
 
-`jdeps` phân tích dependency của class và JAR. Tùy chọn `--multi-release` chọn phiên bản MR-JAR được dùng khi phân tích.
+`jdeps` analyzes class and JAR dependencies. The `--multi-release` option selects which MR-JAR version is used during analysis.
 
-Cú pháp:
+Syntax:
 
 ~~~bash
 jdeps --multi-release base --print-module-deps library.jar
 ~~~
 
-Phân tích base view:
+Analyzing the base view:
 
 ~~~bash
 jdeps --multi-release base --print-module-deps demo-mr.jar
 ~~~
 
-Phân tích góc nhìn Java 17:
+Analyzing the Java 17 view:
 
 ~~~bash
 jdeps --multi-release 17 --print-module-deps demo-mr.jar
 ~~~
 
-Giá trị của `--multi-release` là `base` hoặc một số nguyên feature version từ 9 trở lên. Có thể dùng cùng các tùy chọn khác của `jdeps`, chẳng hạn:
+The value of `--multi-release` is `base` or an integer feature version of 9 or higher. It can be combined with other `jdeps` options, such as:
 
 ~~~bash
 jdeps --multi-release 17 --verbose:class demo-mr.jar
 ~~~
 
-Hoặc lấy danh sách module dependency:
+Or retrieving the module dependency list:
 
 ~~~bash
 jdeps --multi-release 17 --print-module-deps demo-mr.jar
 ~~~
 
-`--print-module-deps` tạo danh sách module phân tách bằng dấu phẩy, có thể dùng làm đầu vào cho `jlink --add-modules`. Hãy chọn cùng release mà runtime image hoặc môi trường triển khai cần hỗ trợ.
+`--print-module-deps` produces a comma-separated list of modules that can be used as input to `jlink --add-modules`. Select the same release that the runtime image or deployment environment needs to support.
 
-### 5.1. Chọn release khi JDK phân tích mới hơn runtime mục tiêu
+### 5.1. Selecting a Release When the Analysis JDK Is Newer Than the Target Runtime
 
-Có thể chạy `jdeps` bằng JDK 24 nhưng phân tích view Java 17:
+You can run `jdeps` using JDK 24 while analyzing the Java 17 view:
 
 ~~~bash
 jdeps --multi-release 17 --print-module-deps demo-mr.jar
 ~~~
 
-Phiên bản JDK đang chạy công cụ và phiên bản MR-JAR được chọn là hai thông tin riêng. Tùy chọn `--multi-release 17` yêu cầu công cụ phân tích view Java 17 ngay cả khi executable `jdeps` thuộc JDK mới hơn.
+The JDK version running the tool and the selected MR-JAR version are two separate pieces of information. `--multi-release 17` instructs the tool to analyze the Java 17 view even when the `jdeps` executable belongs to a newer JDK.
 
-Để báo cáo có thể tái lập, ghi lại:
+For reproducible reports, record:
 
-- Phiên bản JDK chạy công cụ.
-- Giá trị `--multi-release` đã chọn.
-- Tên và phiên bản artifact được phân tích.
-- Các dependency ngoài JDK được cung cấp qua class path hoặc module path.
-- Runtime feature version mà kết quả hướng tới.
+- The JDK version running the tool.
+- The selected `--multi-release` value.
+- The name and version of the analyzed artifact.
+- Non-JDK dependencies supplied via the class path or module path.
+- The runtime feature version the result targets.
 
-Không bỏ qua tùy chọn này trong pipeline nếu một dependency có thể là MR-JAR.
+Do not omit this option in a pipeline if any dependency might be an MR-JAR.
 
-## 6. Dùng javap --multi-release để kiểm tra class được chọn
+## 6. Using javap --multi-release to Inspect the Selected Class
 
-`javap` hiển thị signature và bytecode của class. Tùy chọn `--multi-release N` cho phép chọn view của MR-JAR khi đọc class trên class path.
+`javap` displays class signatures and bytecode. The `--multi-release N` option lets you choose the MR-JAR view when reading a class on the class path.
 
-Xem base view bằng feature release 9:
+Inspect the base view using feature release 9:
 
 ~~~bash
 javap --multi-release 9 -classpath demo-mr.jar -c demo.RuntimeFlavor
 ~~~
 
-Xem implementation dành cho Java 17:
+Inspect the Java 17 implementation:
 
 ~~~bash
 javap --multi-release 17 -classpath demo-mr.jar -c demo.RuntimeFlavor
 ~~~
 
-Với `javap`, dùng một số release cụ thể từ 9 trở lên. Để xem class base, chọn 9; nếu JAR không có versioned entry cho Java 9, công cụ sẽ hiển thị base entry.
+With `javap`, specify a concrete release number of 9 or higher. To inspect the base class, select 9; if the JAR has no versioned entry for Java 9, the tool displays the base entry.
 
-Tùy chọn `-c` hiển thị bytecode. Có thể dùng `-p` để xem cả member không public, `-s` để xem descriptor hoặc `-verbose` để kiểm tra thêm metadata.
+The `-c` option displays bytecode. You can use `-p` to show non-public members, `-s` to show descriptors, or `-verbose` to inspect additional metadata.
 
-Ví dụ:
+Example:
 
 ~~~bash
 javap --multi-release 17 -classpath demo-mr.jar -p -c demo.RuntimeFlavor
 ~~~
 
-Nếu class Java 17 có lệnh gọi `java.net.http.HttpClient`, bytecode view Java 17 sẽ thể hiện dependency đó. Base view không có lệnh gọi này.
+If the Java 17 class calls `java.net.http.HttpClient`, the Java 17 bytecode view will reveal that dependency. The base view does not contain that call.
 
-## 7. Dùng jar --validate và jar --list
+## 7. Using jar --validate and jar --list
 
-### 7.1. Xem cấu trúc archive
+### 7.1. Inspecting Archive Structure
 
 ~~~bash
 jar --list --file demo-mr.jar
 ~~~
 
-Kiểm tra JAR có:
+Check that the JAR has:
 
-- Entry base ở root.
-- Entry versioned dưới `META-INF/versions/N/`.
-- Manifest ở `META-INF/MANIFEST.MF`.
+- Base entries at the root.
+- Versioned entries under `META-INF/versions/N/`.
+- A manifest at `META-INF/MANIFEST.MF`.
 
-Nếu chỉ thấy thư mục versioned mà không có manifest attribute, đừng kết luận runtime sẽ chọn các entry đó.
+If you see versioned directories without the manifest attribute, do not assume the runtime will select those entries.
 
-### 7.2. Kiểm tra API nhất quán
+### 7.2. Checking API Consistency
 
 ~~~bash
 jar --validate --file demo-mr.jar
 ~~~
 
-`jar --validate` kiểm tra tính nhất quán của API được export giữa các release trong MR-JAR. Đây là bước QA hữu ích khi một class có nhiều implementation theo phiên bản.
+`jar --validate` checks the consistency of exported APIs across releases in an MR-JAR. This is a useful QA step when a class has multiple version-specific implementations.
 
-Mục tiêu của kiểu đóng gói này là thay implementation theo runtime trong khi consumer vẫn sử dụng hợp đồng API ổn định. Nếu public API của class bị thay đổi giữa base và versioned entry, client biên dịch theo một release có thể không còn tương thích với release khác.
+The goal of this packaging format is to swap implementations per runtime while consumers keep using a stable API contract. If a class's public API differs between base and versioned entries, a client compiled against one release might no longer be compatible with another.
 
-Validation không thay thế kiểm thử chức năng, kiểm thử tương thích runtime hoặc phân tích dependency. Nó cũng không chứng minh rằng implementation mới không có lỗi logic.
+Validation does not replace functional testing, runtime compatibility testing, or dependency analysis. Nor does it prove that the new implementation is free of logic bugs.
 
-## 8. Ví dụ hoàn chỉnh: một class có base và Java 17 implementation
+## 8. Complete Example: A Class with Base and Java 17 Implementations
 
-Ta tạo một thư viện có hai phiên bản của `demo.RuntimeFlavor`:
+We create a library with two versions of `demo.RuntimeFlavor`:
 
-- Base implementation trả về chuỗi `base`.
-- Java 17 implementation dùng `HttpClient` và trả về tên module `java.net.http`.
-- Public method `selected()` có cùng signature ở cả hai bản.
+- The base implementation returns the string `base`.
+- The Java 17 implementation uses `HttpClient` and returns the module name `java.net.http`.
+- The public method `selected()` has the same signature in both versions.
 
-Cấu trúc source và build:
+Source and build layout:
 
 ~~~text
 mr-demo/
@@ -268,7 +268,7 @@ mr-demo/
     └── v17/
 ~~~
 
-### 8.1. Base implementation
+### 8.1. Base Implementation
 
 File `src/base/demo/RuntimeFlavor.java`:
 
@@ -297,13 +297,13 @@ public final class Main {
 }
 ~~~
 
-Biên dịch base theo Java 9:
+Compile base targeting Java 9:
 
 ~~~bash
 javac --release 9 -d build/base src/base/demo/RuntimeFlavor.java src/base/demo/Main.java
 ~~~
 
-### 8.2. Java 17 implementation
+### 8.2. Java 17 Implementation
 
 File `src/v17/demo/RuntimeFlavor.java`:
 
@@ -322,38 +322,38 @@ public final class RuntimeFlavor {
 }
 ~~~
 
-Biên dịch riêng implementation Java 17:
+Compile the Java 17 implementation separately:
 
 ~~~bash
 javac --release 17 -cp build/base -d build/v17 src/v17/demo/RuntimeFlavor.java
 ~~~
 
-Method `selected()` giữ nguyên public signature. Bản Java 17 chỉ thay phần implementation và dùng API `java.net.http` đã có trong Java 11 trở lên.
+The `selected()` method preserves the exact same public signature. The Java 17 version only replaces the implementation and uses the `java.net.http` API available in Java 11 and later.
 
-### 8.3. Đóng gói MR-JAR
+### 8.3. Packaging the MR-JAR
 
-Tạo file `MANIFEST.MF`:
+Create `MANIFEST.MF`:
 
 ~~~text
 Manifest-Version: 1.0
 Multi-Release: true
 ~~~
 
-Đóng gói:
+Package:
 
 ~~~bash
 jar --create --file demo-mr.jar --manifest MANIFEST.MF -C build/base . --release 17 -C build/v17 demo/RuntimeFlavor.class
 ~~~
 
-`-C build/base .` thêm các class base. `--release 17` đặt file tiếp theo vào `META-INF/versions/17/`. `-C build/v17 demo/RuntimeFlavor.class` thêm implementation Java 17.
+`-C build/base .` adds the base classes. `--release 17` places subsequent files into `META-INF/versions/17/`. `-C build/v17 demo/RuntimeFlavor.class` adds the Java 17 implementation.
 
-Kiểm tra cấu trúc:
+Inspect structure:
 
 ~~~bash
 jar --list --file demo-mr.jar
 ~~~
 
-Các entry quan trọng:
+Key entries:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -362,57 +362,57 @@ demo/RuntimeFlavor.class
 META-INF/versions/17/demo/RuntimeFlavor.class
 ~~~
 
-### 8.4. Chạy ứng dụng
+### 8.4. Running the Application
 
 ~~~bash
 java -cp demo-mr.jar demo.Main
 ~~~
 
-Trên JDK 17 trở lên, nếu không có versioned entry mới hơn phù hợp, runtime chọn implementation Java 17.
+On JDK 17 or higher, if no newer matching versioned entry exists, the runtime selects the Java 17 implementation.
 
-Stdout trên JDK 17+:
+Stdout on JDK 17+:
 
 ~~~text
 java17:java.net.http
 ~~~
 
-Nếu chạy trên runtime có feature version 9 đến 16, runtime dùng base implementation:
+When running on a runtime with feature version 9 through 16, the runtime uses the base implementation:
 
 ~~~text
 base
 ~~~
 
-Nếu manifest không có `Multi-Release: true`, runtime cũng dùng base implementation dù entry Java 17 vẫn còn trong archive.
+If the manifest lacks `Multi-Release: true`, the runtime also uses the base implementation even though the Java 17 entry is still inside the archive.
 
-### 8.5. Đối chiếu dependency theo release
+### 8.5. Comparing Dependencies by Release
 
-Phân tích base:
+Analyze base:
 
 ~~~bash
 jdeps --multi-release base --print-module-deps demo-mr.jar
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 java.base
 ~~~
 
-Phân tích Java 17:
+Analyze Java 17:
 
 ~~~bash
 jdeps --multi-release 17 --print-module-deps demo-mr.jar
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 java.base,java.net.http
 ~~~
 
-Kết quả cho thấy cùng một file JAR có dependency module khác nhau theo view được chọn. Nếu ứng dụng chạy trên Java 17 và sử dụng implementation Java 17, báo cáo base không đủ để xác định toàn bộ module cần thiết.
+The output demonstrates that the same JAR file has different module dependencies depending on the selected view. If the application runs on Java 17 and uses the Java 17 implementation, the base report is insufficient to determine all required modules.
 
-### 8.6. Xem bytecode của hai view
+### 8.6. Inspecting Bytecode of Both Views
 
 Base view:
 
@@ -420,7 +420,7 @@ Base view:
 javap --multi-release 9 -classpath demo-mr.jar -c demo.RuntimeFlavor
 ~~~
 
-Trong bytecode, method `selected()` trả về hằng chuỗi `base`.
+In bytecode, `selected()` returns the string constant `base`.
 
 Java 17 view:
 
@@ -428,40 +428,40 @@ Java 17 view:
 javap --multi-release 17 -classpath demo-mr.jar -c demo.RuntimeFlavor
 ~~~
 
-Trong bytecode, method `selected()` tham chiếu đến `java/net/http/HttpClient`.
+In bytecode, `selected()` references `java/net/http/HttpClient`.
 
-Cuối cùng kiểm tra tính nhất quán API:
+Finally, verify API consistency:
 
 ~~~bash
 jar --validate --file demo-mr.jar
 ~~~
 
-Ví dụ này đã được chạy trên JDK 24.0.2. Kết quả runtime là `java17:java.net.http`; JAR không có manifest multi-release trả về `base`; `jdeps` cho base view trả về `java.base`, còn Java 17 view trả về `java.base,java.net.http`.
+This example was executed on JDK 24.0.2. The runtime output is `java17:java.net.http`; a JAR without the multi-release manifest returns `base`; `jdeps` for the base view returns `java.base`, whereas the Java 17 view returns `java.base,java.net.http`.
 
-## 9. Module descriptor trong MR-JAR
+## 9. Module Descriptors in MR-JARs
 
-Một MR-JAR cũng có thể cung cấp module descriptor theo phiên bản, ví dụ:
+An MR-JAR can also provide a versioned module descriptor, for example:
 
 ~~~text
 META-INF/versions/9/module-info.class
 ~~~
 
-Điều này cho phép cùng artifact có thể được nhìn nhận theo quy tắc module system trên runtime hỗ trợ JPMS. Khi phân tích một thư viện modular, hãy kiểm tra module descriptor trong đúng release view, đặc biệt khi descriptor chỉ xuất hiện ở thư mục versioned.
+This allows the same artifact to be recognized under module system rules on runtimes supporting JPMS. When analyzing a modular library, inspect the module descriptor in the right release view, especially when the descriptor exists only inside a versioned directory.
 
-Các công cụ hữu ích:
+Useful commands:
 
 ~~~bash
 jar --describe-module --file library.jar
 jdeps --multi-release 17 --print-module-deps library.jar
 ~~~
 
-Nếu JAR có versioned `module-info.class`, hãy dùng công cụ JDK phù hợp với release mục tiêu để xem descriptor và dependency. Đừng chỉ nhìn tên file hoặc manifest rồi suy ra module name.
+If the JAR contains a versioned `module-info.class`, use JDK tools compatible with the target release to inspect the descriptor and dependencies. Do not infer the module name just by looking at the filename or manifest.
 
-## 10. Chọn phiên bản trong pipeline phân tích dependency
+## 10. Selecting Versions in a Dependency Analysis Pipeline
 
-Một pipeline phân tích nên lấy runtime mục tiêu làm đầu vào thay vì mặc định dùng phiên bản mới nhất của JDK cài trên máy build.
+An analysis pipeline should take the target runtime as an input rather than defaulting to the latest JDK version installed on the build machine.
 
-Ví dụ ứng dụng triển khai trên Java 17:
+Example for an application deployed on Java 17:
 
 ~~~bash
 jdeps --multi-release 17 --print-module-deps app.jar
@@ -469,87 +469,87 @@ jar --validate --file library-mr.jar
 javap --multi-release 17 -classpath library-mr.jar -c demo.RuntimeFlavor
 ~~~
 
-Nếu cùng artifact phải hỗ trợ cả Java 17 và Java 21, hãy chạy phân tích riêng cho từng view:
+If the same artifact must support both Java 17 and Java 21, run separate analyses for each view:
 
 ~~~bash
 jdeps --multi-release 17 --print-module-deps library-mr.jar
 jdeps --multi-release 21 --print-module-deps library-mr.jar
 ~~~
 
-Lưu lại kết quả theo từng runtime. Nếu hai view có module dependency khác nhau, runtime image hoặc cấu hình module có thể cần được tạo riêng cho từng nền tảng triển khai.
+Record the results per runtime. If the two views have different module dependencies, runtime images or module configurations may need to be built separately for each deployment platform.
 
-Một bảng báo cáo nên ghi rõ:
+A report table should clearly record:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
 | Artifact | `library-mr.jar` |
-| Runtime mục tiêu | Java 17 |
-| Góc nhìn phân tích | `--multi-release 17` |
-| Module dependency | `java.base,java.net.http` |
-| Kiểm tra API | `jar --validate` |
-| Class đã kiểm tra | `demo.RuntimeFlavor` |
-| Công cụ/JDK phân tích | JDK 24.0.2 |
+| Target runtime | Java 17 |
+| Analysis view | `--multi-release 17` |
+| Module dependencies | `java.base,java.net.http` |
+| API validation | `jar --validate` |
+| Inspected class | `demo.RuntimeFlavor` |
+| Analysis tool/JDK | JDK 24.0.2 |
 
-Nếu không ghi release được chọn, người review khó biết kết quả dependency phản ánh base hay implementation của runtime đang triển khai.
+Without recording the selected release, reviewers cannot easily tell whether dependency results reflect the base or the deployed runtime's implementation.
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-### Có thư mục versions nhưng thiếu manifest attribute
+### Versions directory exists but manifest attribute is missing
 
-Runtime không áp dụng cơ chế MR-JAR. Kiểm tra main manifest section và đảm bảo `Multi-Release: true`.
+The runtime does not apply the MR-JAR mechanism. Inspect the main manifest section and ensure `Multi-Release: true` is present.
 
-### Dùng sai số phiên bản thư mục
+### Using wrong directory version numbers
 
-Thư mục phải dùng feature release từ 9 trở lên. Dùng `17`, không dùng `1.17` hoặc `1.8`.
+Directories must use feature releases starting from 9. Use `17`, not `1.17` or `1.8`.
 
-### Phân tích base trong khi triển khai runtime mới
+### Analyzing base while deploying on a newer runtime
 
-Báo cáo có thể bỏ sót dependency mà implementation mới sử dụng. Đặt `jdeps --multi-release N` theo runtime mục tiêu.
+The report may miss dependencies used by the newer implementation. Set `jdeps --multi-release N` according to the target runtime.
 
-### Dùng góc nhìn mới nhất cho mọi môi trường
+### Using the latest view for every environment
 
-Nếu ứng dụng còn hỗ trợ runtime cũ, phân tích release mới nhất không đại diện cho các runtime đó. Chạy phân tích riêng cho từng release được hỗ trợ.
+If the application still supports older runtimes, analyzing the newest release does not represent those runtimes. Run separate analyses for each supported release.
 
-### Nhầm javac --release với jar --release
+### Confusing javac --release with jar --release
 
-`javac --release` chọn API và bytecode target. `jar --release` chọn thư mục versioned trong archive. Cả hai có thể cần dùng trong cùng quy trình tạo MR-JAR.
+`javac --release` selects the API and bytecode target. `jar --release` selects the versioned directory inside the archive. Both may be needed in the same MR-JAR build workflow.
 
-### Cho rằng runtime luôn lấy entry có số lớn nhất
+### Assuming the runtime always picks the highest-numbered entry
 
-Runtime chỉ lấy versioned entry cao nhất không vượt quá feature version hiện tại. Entry dành cho Java 21 không được chọn trên Java 17.
+The runtime only picks the highest versioned entry that does not exceed the current feature version. An entry for Java 21 is not selected on Java 17.
 
-### Quên kiểm tra tính nhất quán API
+### Forgetting to check API consistency
 
-Versioned implementation phải duy trì hợp đồng public API phù hợp. Dùng `jar --validate` và kiểm thử tương thích để phát hiện sai khác.
+Versioned implementations must maintain a compatible public API contract. Use `jar --validate` and compatibility tests to catch discrepancies.
 
-### Nghĩ mọi dependency xuất hiện trong JAR đều được dùng
+### Assuming every dependency appearing in the JAR is used
 
-Một versioned entry có thể không được chọn trên runtime mục tiêu. Phân tích theo đúng release giúp tách dependency của base khỏi dependency của implementation đang chạy.
+A versioned entry might not be selected on the target runtime. Analyzing by the exact release separates base dependencies from those of the active implementation.
 
-### Chỉ kiểm tra bằng cách chạy trên JDK build
+### Verifying only by running on the build JDK
 
-JDK build có thể mới hơn runtime production. Dùng `jdeps --multi-release N` và `javap --multi-release N` để chọn view mục tiêu; nếu có thể, bổ sung chạy integration test trên đúng JDK production.
+The build JDK may be newer than the production runtime. Use `jdeps --multi-release N` and `javap --multi-release N` to select the target view; where possible, add integration tests running on the exact production JDK.
 
-## 12. Checklist trước khi kết luận dependency
+## 12. Checklist Before Concluding Dependencies
 
-- [ ] Artifact có phải MR-JAR không?
-- [ ] Manifest có main attribute `Multi-Release: true` không?
-- [ ] Các versioned entry nằm đúng `META-INF/versions/N/` với N từ 9 trở lên không?
-- [ ] Runtime mục tiêu có feature version nào?
-- [ ] Entry được chọn cho class/resource quan trọng đã được xác định chưa?
-- [ ] Đã chạy `jdeps --multi-release N` theo runtime mục tiêu chưa?
-- [ ] Nếu cần base view, đã dùng `jdeps --multi-release base` chưa?
-- [ ] Đã dùng `javap --multi-release N` để xác nhận implementation quan trọng chưa?
-- [ ] Đã chạy `jar --validate` để kiểm tra API nhất quán chưa?
-- [ ] Nếu có versioned `module-info.class`, đã kiểm tra module descriptor theo release chưa?
-- [ ] Nếu hỗ trợ nhiều runtime, đã phân tích từng view riêng chưa?
-- [ ] Báo cáo đã ghi rõ JDK chạy công cụ và release được chọn chưa?
+- [ ] Is the artifact an MR-JAR?
+- [ ] Does the manifest contain the main attribute `Multi-Release: true`?
+- [ ] Are versioned entries placed properly under `META-INF/versions/N/` with N >= 9?
+- [ ] What is the feature version of the target runtime?
+- [ ] Have the selected entries for key classes/resources been identified?
+- [ ] Was `jdeps --multi-release N` run matching the target runtime?
+- [ ] If the base view is needed, was `jdeps --multi-release base` used?
+- [ ] Was `javap --multi-release N` used to verify key implementations?
+- [ ] Was `jar --validate` run to check API consistency?
+- [ ] If there is a versioned `module-info.class`, was the module descriptor checked per release?
+- [ ] If multiple runtimes are supported, was each view analyzed separately?
+- [ ] Does the report clearly state the JDK running the tool and the selected release?
 
-## Tóm tắt
+## Summary
 
-MR-JAR đóng gói base entry và các entry thay thế dưới `META-INF/versions/N/`; manifest phải có `Multi-Release: true`. Runtime chọn versioned entry cao nhất không vượt quá feature version hiện tại, nếu không có thì dùng base. Khi phân tích dependency, `jdeps --multi-release N` phải khớp runtime mục tiêu; dùng `base` khi cần xem implementation gốc. `javap --multi-release N` giúp kiểm tra bytecode được chọn, còn `jar --validate` kiểm tra tính nhất quán API giữa các release. Một file JAR có thể có module dependency khác nhau ở các view khác nhau, vì vậy báo cáo phải ghi rõ phiên bản được phân tích.
+An MR-JAR packages base entries alongside alternative entries under `META-INF/versions/N/`; the manifest must contain `Multi-Release: true`. The runtime selects the highest versioned entry not exceeding the current feature version, falling back to base if none exists. During dependency analysis, `jdeps --multi-release N` must match the target runtime; use `base` when inspecting the baseline implementation. `javap --multi-release N` inspects the selected bytecode, and `jar --validate` verifies API consistency across releases. A single JAR can have different module dependencies across different views, so reports must state the analyzed version.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [JEP 238 — Multi-Release JAR Files](https://openjdk.org/jeps/238)
 - [The JAR File Specification — Multi-Release JAR Files](https://docs.oracle.com/en/java/javase/26/docs/specs/jar/jar.html)

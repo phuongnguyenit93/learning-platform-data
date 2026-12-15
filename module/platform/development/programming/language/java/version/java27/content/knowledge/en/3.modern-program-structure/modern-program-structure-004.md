@@ -1,27 +1,27 @@
-# Package, import kiểu dữ liệu và quy tắc đặt tên
+# Packages, Type Imports, and Naming Conventions
 
-Trong Java, package tổ chức các kiểu dữ liệu thành những không gian tên có cấu trúc; `import` giúp mã nguồn tham chiếu kiểu hoặc thành viên bằng tên ngắn; quy tắc đặt tên giúp dự án tránh xung đột và giữ mã dễ đọc. Ba khái niệm này liên quan với nhau nhưng có vai trò riêng: package xác định nơi một kiểu được khai báo, import hỗ trợ cách viết tên trong một file nguồn, còn quy ước đặt tên giúp con người và công cụ nhận diện cấu trúc chương trình.
+In Java, packages organize data types into structured namespaces; `import` lets source code refer to types or members by short names; naming conventions help projects avoid conflicts and keep code readable. These three concepts are related but serve distinct roles: packages determine where a type is declared, imports assist how names are written within a source file, and naming conventions help humans and tools recognize program structure.
 
-Bài viết bám theo Java Language Specification (JLS) của Java SE 27. Các ví dụ dùng cú pháp đã là tính năng chuẩn trong Java 27; đặc biệt, `import module` đã trở thành tính năng chính thức từ Java 25, không còn là preview.
+This article follows the Java Language Specification (JLS) for Java SE 27. The examples use syntax that is already standard in Java 27; in particular, `import module` became an official feature in Java 25 and is no longer preview.
 
-## 1. Package là gì?
+## 1. What Is a Package?
 
-Package là không gian tên dùng để nhóm các class, interface, enum, record và các kiểu cấp cao nhất có liên quan. Một kiểu có tên đầy đủ (fully qualified name) gồm tên package và tên kiểu, phân tách bằng dấu chấm.
+A package is a namespace used to group related classes, interfaces, enums, records, and top-level types. A type has a fully qualified name consisting of the package name and the type name, separated by a dot.
 
-Ví dụ, kiểu `Order` trong package `com.example.billing` có tên đầy đủ là `com.example.billing.Order`. Một package khác vẫn có thể khai báo kiểu `Order`; hai kiểu không trùng nhau vì tên đầy đủ của chúng khác nhau.
+For example, the `Order` type in the `com.example.billing` package has the fully qualified name `com.example.billing.Order`. Another package can still declare an `Order` type; the two types do not collide because their fully qualified names differ.
 
-Package mang lại các lợi ích sau:
+Packages provide the following benefits:
 
-- **Tổ chức mã nguồn:** nhóm các kiểu theo miền nghiệp vụ hoặc trách nhiệm, chẳng hạn `billing`, `customer`, `inventory`.
-- **Tránh trùng tên:** hai package khác nhau có thể chứa các kiểu cùng tên đơn giản như `Order` hoặc `Date`.
-- **Kiểm soát truy cập:** thành viên không có modifier truy cập (package-private) chỉ có thể được truy cập từ các kiểu thuộc cùng package, nếu các điều kiện truy cập khác cũng thỏa mãn.
-- **Tạo ranh giới API:** khi dùng Java Platform Module System, module có thể chỉ export những package tạo thành API công khai.
+- **Code organization:** group types by business domain or responsibility, such as `billing`, `customer`, `inventory`.
+- **Avoiding name collisions:** two different packages can contain types with the same simple name such as `Order` or `Date`.
+- **Access control:** members without an access modifier (package-private) can only be accessed from types in the same package, provided other access conditions are also met.
+- **Creating API boundaries:** when using the Java Platform Module System, a module can export only the packages that form its public API.
 
-Một package con là một package độc lập. Ví dụ `com.example.billing` và `com.example.billing.internal` có tên liên quan về mặt cấu trúc, nhưng không có quan hệ kế thừa quyền truy cập. Class package-private trong `com.example.billing` không tự động truy cập được từ `com.example.billing.internal`.
+A subpackage is an independent package. For example, `com.example.billing` and `com.example.billing.internal` have structurally related names, but have no access inheritance relationship. A package-private class in `com.example.billing` is not automatically accessible from `com.example.billing.internal`.
 
-## 2. Khai báo package trong file Java
+## 2. Declaring a Package in a Java File
 
-Với một ordinary compilation unit, khai báo `package` xác định package của các kiểu cấp cao nhất được khai báo trong file đó. Nếu có khai báo package, nó xuất hiện trước các khai báo `import` và các khai báo kiểu.
+In an ordinary compilation unit, the `package` declaration determines the package of the top-level types declared in that file. If present, the package declaration appears before `import` declarations and type declarations.
 
 ```java
 package com.example.billing;
@@ -32,9 +32,9 @@ public record Invoice(String number, BigDecimal total) {
 }
 ```
 
-Trong ví dụ này, tên đầy đủ của record là `com.example.billing.Invoice`. `BigDecimal` được dùng qua tên đơn giản vì đã được import.
+In this example, the record's fully qualified name is `com.example.billing.Invoice`. `BigDecimal` is used via its simple name because it has been imported.
 
-Một dự án có thể sắp xếp source directory theo cấu trúc package quen thuộc:
+A project can organize its source directory following the familiar package structure:
 
 ```text
 src/main/java/
@@ -47,11 +47,11 @@ src/main/java/
                 └── InvoiceNumberGenerator.java
 ```
 
-Trong các build tool và compiler dùng file system, đường dẫn thư mục thường phản ánh các thành phần package: `com.example.billing` tương ứng với `com/example/billing`. Đây là cách tổ chức phổ biến và dễ quản lý. Về mặt đặc tả ngôn ngữ, host system quyết định cách lưu trữ và ánh xạ compilation unit; package không phải là một lệnh đọc thư mục ở runtime.
+In file-system-based build tools and compilers, directory paths usually mirror package components: `com.example.billing` corresponds to `com/example/billing`. This is a widespread and easy-to-manage organization convention. From the language specification standpoint, the host system determines how compilation units are stored and mapped; a package is not a runtime directory-reading instruction.
 
-Nếu file nguồn không khai báo `package`, các khai báo của nó thuộc unnamed package. Unnamed package tiện cho ví dụ nhỏ, thử nghiệm hoặc chương trình tạm thời. Một chương trình được tổ chức thành nhiều package nên dùng named package; kiểu trong unnamed package không thể được import vào một named package theo quy tắc import kiểu thông thường.
+If a source file does not declare a `package`, its declarations belong to the unnamed package. The unnamed package is convenient for small examples, experiments, or temporary programs. A program organized into multiple packages should use named packages; types in the unnamed package cannot be imported into a named package under standard type import rules.
 
-### Package và quyền truy cập
+### Packages and Access Privileges
 
 ```java
 // File: com/example/billing/InvoiceRules.java
@@ -64,9 +64,9 @@ final class InvoiceRules {
 }
 ```
 
-`InvoiceRules` không có modifier `public`, vì vậy đây là kiểu package-private. Các kiểu trong `com.example.billing` có thể truy cập nó nếu thỏa mãn các quy tắc khác. Một kiểu thuộc `com.example.billing.internal` không thể truy cập `InvoiceRules` chỉ vì package của nó có cùng tiền tố.
+`InvoiceRules` has no `public` modifier, so it is a package-private type. Types in `com.example.billing` can access it if other rules are satisfied. A type in `com.example.billing.internal` cannot access `InvoiceRules` merely because its package shares the same prefix.
 
-Với một module có tên, `public` cũng chưa chắc đủ để cho phép module khác sử dụng kiểu. Package chứa kiểu đó phải được module export. Ví dụ:
+With a named module, `public` alone is not necessarily enough to allow another module to use a type. The package containing that type must be exported by the module. Example:
 
 ```java
 // File: module-info.java
@@ -75,17 +75,17 @@ module com.example.billing {
 }
 ```
 
-Chỉ package `com.example.billing.api` được export trong khai báo này. Những package khác của module vẫn có thể được dùng nội bộ nhưng không trở thành API truy cập thông thường của module khác. `exports` là quy tắc ở mức module; nó không thay thế modifier truy cập của class và member.
+Only the `com.example.billing.api` package is exported in this declaration. Other packages in the module can still be used internally, but do not become generally accessible APIs for other modules. `exports` is a module-level rule; it does not replace class and member access modifiers.
 
-## 3. `import` kiểu dữ liệu
+## 3. Importing Types
 
-Khai báo `import` cho phép dùng tên đơn giản của class hoặc interface từ package khác, hoặc của thành viên `static` từ một class/interface khác. Import chỉ có hiệu lực trong compilation unit chứa nó. Việc import không sao chép mã, không khởi tạo đối tượng và không làm thay đổi dependency runtime.
+An `import` declaration allows using the simple name of a class or interface from another package, or of a `static` member from another class/interface. Imports take effect only within the compilation unit containing them. Importing does not copy code, instantiate objects, or alter runtime dependencies.
 
-Các kiểu trong cùng package có thể được tham chiếu bằng tên đơn giản mà không cần import. Các kiểu `public` trong package `java.lang` cũng được import ngầm trong ordinary compilation unit, vì vậy thường có thể viết `String`, `Object`, `Math` mà không cần `import java.lang.*;`.
+Types in the same package can be referenced by their simple names without an import. `public` types in the `java.lang` package are also implicitly imported in an ordinary compilation unit, so you can normally write `String`, `Object`, `Math` without `import java.lang.*;`.
 
-Với compact compilation unit (cú pháp source file gọn đã trở thành tính năng chuẩn từ Java 25), quy tắc ngầm import rộng hơn: JLS 27 xem như có `import module java.base;` ở đầu file. Không áp dụng quy tắc riêng này cho ordinary compilation unit thông thường.
+For compact compilation units (the compact source file syntax that became standard in Java 25), the implicit import rule is broader: JLS 27 treats the file as if `import module java.base;` were at the top. This special rule does not apply to regular ordinary compilation units.
 
-### 3.1. Import một kiểu cụ thể
+### 3.1. Importing a Specific Type
 
 ```java
 import java.time.LocalDate;
@@ -97,11 +97,11 @@ class Schedule {
 }
 ```
 
-Đây là single-type import. Mỗi khai báo chỉ định một class hoặc interface bằng tên đầy đủ. Kiểu được import có thể được dùng bằng tên đơn giản trong file hiện tại.
+This is a single-type import. Each declaration specifies a single class or interface by its fully qualified name. The imported type can be used by its simple name in the current file.
 
-Import cũng có thể chỉ định một kiểu thành viên (nested type), ví dụ `import java.util.Map.Entry;`. Một package không phải là một kiểu, do đó `import java.util;` không phải cú pháp hợp lệ để import package.
+An import can also specify a member type (nested type), for example `import java.util.Map.Entry;`. A package is not a type, so `import java.util;` is not valid syntax for importing a package.
 
-### 3.2. Import theo package bằng `*`
+### 3.2. Importing a Package with `*`
 
 ```java
 import java.time.*;
@@ -112,15 +112,15 @@ class Schedule {
 }
 ```
 
-Đây là type-import-on-demand. Dấu `*` làm các class và interface có thể truy cập được khai báo trực tiếp trong package trở nên khả dụng theo nhu cầu.
+This is a type-import-on-demand. The `*` makes accessible classes and interfaces declared directly in the package available on demand.
 
-`import java.util.*;` không import các package con như `java.util.concurrent` hoặc `java.util.stream`. Nếu cần kiểu `Stream`, phải import `java.util.stream.Stream` hoặc dùng một khai báo import phù hợp với module chứa package đó. Dấu `*` không có nghĩa là quét đệ quy toàn bộ cây thư mục.
+`import java.util.*;` does not import subpackages such as `java.util.concurrent` or `java.util.stream`. If you need the `Stream` type, you must import `java.util.stream.Stream` or use an appropriate import declaration for the module containing that package. The `*` does not mean recursively scanning the entire directory tree.
 
-Import theo package không nhất thiết gây lỗi chỉ vì package khác cũng có một kiểu cùng tên. Tuy nhiên, nếu mã dùng tên đơn giản mà hai khai báo import đều có thể cung cấp kiểu đó, tên sẽ trở nên mơ hồ và cần được giải quyết. Khi hai single-type import cùng đưa vào một tên đơn giản nhưng trỏ tới hai kiểu khác nhau, compiler báo lỗi.
+Package imports do not necessarily cause an error merely because another package also has a type with the same name. However, if the code uses a simple name that two import declarations could both provide, the name becomes ambiguous and must be resolved. When two single-type imports introduce the same simple name pointing to two different types, the compiler reports an error.
 
-### 3.3. Static import
+### 3.3. Static Import
 
-Static import cho phép gọi hoặc tham chiếu thành viên `static` bằng tên đơn giản. Có thể import một thành viên cụ thể:
+Static import allows calling or referencing `static` members by their simple names. You can import a specific member:
 
 ```java
 import static java.lang.Math.PI;
@@ -137,7 +137,7 @@ class Circle {
 }
 ```
 
-Hoặc import theo nhu cầu tất cả thành viên `static` có thể truy cập của một kiểu:
+Or import on demand all accessible `static` members of a type:
 
 ```java
 import static java.util.Objects.*;
@@ -151,11 +151,11 @@ class Customer {
 }
 ```
 
-Static import có thể áp dụng cho field, method và các kiểu thành viên `static`. Dùng import cụ thể thường giúp người đọc nhận ra nguồn gốc của tên ngắn. Dùng `import static SomeType.*;` quá rộng có thể khiến mã khó hiểu hoặc tạo ra tên mơ hồ khi dự án lớn lên.
+Static import can apply to `static` fields, methods, and member types. Using specific imports usually helps readers identify the origin of short names. Overusing `import static SomeType.*;` can make code harder to understand or introduce ambiguous names as a project grows.
 
-### 3.4. Module import trong Java 27
+### 3.4. Module Import in Java 27
 
-Từ Java 25, module import là tính năng chính thức theo JEP 511. Cú pháp:
+Since Java 25, module import is an official feature under JEP 511. Syntax:
 
 ```java
 import module java.base;
@@ -166,16 +166,16 @@ class CollectionExample {
 }
 ```
 
-Khai báo `import module java.base;` đưa vào phạm vi tên đơn giản của compilation unit các class và interface cấp cao nhất có thể truy cập trong những package được module `java.base` export. Vì `java.util` thuộc `java.base`, ví dụ có thể dùng `List` và `Map` mà không cần các import riêng cho từng package.
+The declaration `import module java.base;` brings into the simple-name scope of the compilation unit the accessible top-level classes and interfaces in packages exported by the `java.base` module. Because `java.util` belongs to `java.base`, the example can use `List` and `Map` without separate imports for each package.
 
-Module import không có nghĩa là import mọi kiểu trong mọi module của JDK. Nó áp dụng cho các kiểu `public` cấp cao nhất thuộc package mà module được chỉ định export cho module hiện tại, cùng các package được export bởi những module mà module hiện tại đọc được thông qua module đó. Kiểu không `public`, package không export hoặc module không đọc được không trở nên khả dụng chỉ nhờ câu lệnh này.
+Module import does not mean importing every type in every JDK module. It applies to `public` top-level types in packages that the specified module exports to the current module, along with packages exported by modules that the current module reads through that module. Non-`public` types, non-exported packages, or unread modules do not become available solely via this statement.
 
-Trong dự án modular, `requires` và `import module` giải quyết hai việc khác nhau:
+In a modular project, `requires` and `import module` solve two different tasks:
 
-- `requires java.sql;` trong `module-info.java` khai báo module hiện tại phụ thuộc và đọc module `java.sql`.
-- `import module java.sql;` trong file nguồn cho phép dùng tên đơn giản của các kiểu được export từ module đó.
+- `requires java.sql;` in `module-info.java` declares that the current module depends on and reads the `java.sql` module.
+- `import module java.sql;` in a source file allows using simple names of types exported from that module.
 
-Ví dụ:
+Example:
 
 ```java
 // File: module-info.java
@@ -195,15 +195,15 @@ final class DatabaseReport {
 }
 ```
 
-Module import không thay thế khai báo `requires`. JLS cũng cho phép dùng module import trong source file không thuộc named module, miễn là module được import có thể được đọc trong ngữ cảnh biên dịch đó.
+Module import does not replace a `requires` declaration. The JLS also allows using module import in source files not belonging to a named module, provided the imported module is readable in that compilation context.
 
-Một module có thể export nhiều package có các kiểu cùng tên đơn giản. Khi đó, module import có thể khiến một tham chiếu như `Element` trở nên mơ hồ. Hãy dùng single-type import hoặc tên đầy đủ để chỉ rõ kiểu cần dùng. Khi muốn import toàn bộ API Java SE, module `java.se` có thể được dùng trong môi trường đã đưa module này vào module graph; với một số cách chạy classpath cần bật root module bằng `--add-modules java.se`.
+A module may export multiple packages containing types with the same simple name. In that case, module import can make a reference such as `Element` ambiguous. Use a single-type import or a fully qualified name to disambiguate the intended type. When wanting to import the entire Java SE API, the `java.se` module can be used in an environment where it is included in the module graph; with some classpath execution setups, the root module needs to be enabled with `--add-modules java.se`.
 
-### 3.5. Phạm vi và cách giải quyết tên
+### 3.5. Scope and Name Resolution
 
-Import chỉ áp dụng cho file đang chứa nó. Ví dụ `InvoiceService.java` import `java.time.Instant` không làm cho `Invoice.java` trong cùng package tự động có thể dùng tên `Instant`.
+An import applies only to the file containing it. For instance, `InvoiceService.java` importing `java.time.Instant` does not automatically allow `Invoice.java` in the same package to use the name `Instant`.
 
-Khi hai kiểu có cùng tên đơn giản, dùng tên đầy đủ cho ít nhất một kiểu:
+When two types share the same simple name, use the fully qualified name for at least one of them:
 
 ```java
 class DateConverter {
@@ -212,75 +212,75 @@ class DateConverter {
 }
 ```
 
-Ví dụ này dùng hai kiểu `Date` khác nhau mà không cần import cả hai dưới cùng tên đơn giản. `java.sql.Date` vẫn là API Java SE hiện hành; tiền tố `javax` hoặc `java.sql` không tự động cho biết một API đã lỗi thời. Hãy xác định trạng thái của chính API cụ thể thay vì kết luận chỉ từ tiền tố package.
+This example uses two different `Date` types without importing both under the same simple name. `java.sql.Date` remains a current Java SE API; a `javax` or `java.sql` prefix does not automatically indicate that an API is obsolete. Determine the status of the specific API itself rather than concluding solely from the package prefix.
 
-## 4. Quy tắc hợp lệ của identifier
+## 4. Identifier Validity Rules
 
-Tên package, class, interface, record, enum, method, field và biến được hình thành từ identifier theo quy tắc của ngôn ngữ. Java phân biệt chữ hoa và chữ thường, vì vậy `Order`, `order` và `ORDER` là ba tên khác nhau.
+Package, class, interface, record, enum, method, field, and variable names are formed from identifiers according to the language rules. Java is case-sensitive, so `Order`, `order`, and `ORDER` are three distinct names.
 
-Theo JLS:
+According to the JLS:
 
-- Ký tự đầu tiên của identifier phải là một Java letter.
-- Các ký tự tiếp theo có thể là Java letter hoặc Java digit.
-- Java letter bao gồm các chữ cái Unicode; vì thế ngôn ngữ cho phép identifier dùng nhiều hệ chữ.
-- Identifier không được trùng reserved keyword, boolean literal (`true`, `false`) hoặc null literal (`null`).
-- Dấu `$` được chấp nhận về mặt cú pháp nhưng nên dành cho mã được sinh tự động hoặc tình huống tương thích đặc biệt.
-- Dấu gạch dưới `_` là keyword riêng lẻ từ Java 9. Java hiện cho phép `_` làm tên biến cục bộ, tham số lambda hoặc tham số `catch` không sử dụng trong những ngữ cảnh khai báo unnamed variable được quy định, nhưng không thể dùng `_` làm tên package, class hoặc identifier thông thường.
+- The first character of an identifier must be a Java letter.
+- Subsequent characters may be Java letters or Java digits.
+- Java letters include Unicode letters; thus the language allows identifiers using multiple scripts.
+- An identifier must not match a reserved keyword, boolean literal (`true`, `false`), or the null literal (`null`).
+- The `$` character is syntactically accepted but should be reserved for auto-generated code or special compatibility scenarios.
+- The underscore `_` has been a standalone keyword since Java 9. Java currently allows `_` as the name of an unused local variable, lambda parameter, or `catch` parameter in specified unnamed-variable declaration contexts, but `_` cannot be used as a package name, class name, or general identifier.
 
-Một số từ như `record`, `sealed`, `permits`, `var` và `yield` là contextual keyword. Chúng được hiểu như keyword trong ngữ cảnh cú pháp tương ứng; riêng quy tắc `TypeIdentifier` không cho phép dùng các từ này làm tên class, interface hoặc type parameter. Khi đặt tên kiểu, hãy tránh các từ khóa và contextual keyword để mã dễ đọc, ít phụ thuộc ngữ cảnh.
+Certain words such as `record`, `sealed`, `permits`, `var`, and `yield` are contextual keywords. They are interpreted as keywords in their respective syntactic contexts; specifically, the `TypeIdentifier` rule disallows using these words as class, interface, or type parameter names. When naming types, avoid keywords and contextual keywords to keep code readable and less context-dependent.
 
-Ví dụ:
+Example:
 
 ```java
-class OrderItem {          // Hợp lệ
-    private String itemId; // Hợp lệ
-    private int quantity;  // Hợp lệ
+class OrderItem {          // Valid
+    private String itemId; // Valid
+    private int quantity;  // Valid
 }
 ```
 
 ```java
-class record { } // Không hợp lệ: record không phải TypeIdentifier
-class _ { }      // Không hợp lệ: _ là keyword
+class record { } // Invalid: record is not a TypeIdentifier
+class _ { }      // Invalid: _ is a keyword
 ```
 
-Unicode trong identifier hợp lệ theo đặc tả, nhưng với dự án nhiều nhóm, nhiều hệ điều hành hoặc nhiều công cụ, nên thống nhất cách viết tên bằng ký tự Latin ASCII để dễ tìm kiếm, review và tích hợp. Đây là quy ước của dự án, không phải giới hạn cú pháp của Java.
+Unicode in identifiers is valid per the specification, but for projects spanning multiple teams, operating systems, or tools, standardize on Latin ASCII characters for names to simplify searching, code review, and integration. That is a project convention, not a Java syntax limitation.
 
-## 5. Quy ước đặt tên package, kiểu và thành viên
+## 5. Naming Conventions for Packages, Types, and Members
 
-Compiler kiểm tra identifier có hợp lệ hay không, nhưng phần lớn quy tắc đặt tên dưới đây là convention nhằm giúp code nhất quán. JLS §6.1 khuyến nghị các convention này cho chương trình Java.
+The compiler checks whether an identifier is valid, while most of the naming rules below are conventions aimed at keeping code consistent. JLS §6.1 recommends these conventions for Java programs.
 
-| Thành phần | Quy ước thường dùng | Ví dụ |
+| Element | Common Convention | Example |
 | --- | --- | --- |
-| Package | Chữ thường; với thư viện hoặc ứng dụng phân phối rộng, dùng tên miền đảo ngược làm tiền tố | `com.example.billing`, `org.example.catalog` |
-| Module | Tên có tính duy nhất, thường tương ứng package API chính và dùng tiền tố tên miền đảo ngược | `com.example.billing` |
-| Class | UpperCamelCase; danh từ hoặc cụm danh từ mô tả trách nhiệm | `InvoiceService`, `PaymentRequest` |
-| Interface | UpperCamelCase; tên mô tả vai trò hoặc khả năng | `PaymentGateway`, `Closeable` |
-| Record | UpperCamelCase; danh từ mô tả dữ liệu | `InvoiceLine`, `CustomerAddress` |
-| Enum | UpperCamelCase; tên mô tả nhóm trạng thái hoặc lựa chọn | `InvoiceStatus`, `PaymentMethod` |
-| Annotation interface | UpperCamelCase; tên mô tả ý nghĩa metadata | `Audited`, `Retryable` |
-| Method | lowerCamelCase; thường là động từ hoặc cụm động từ | `calculateTotal()`, `findById()` |
-| Field, local variable, parameter | lowerCamelCase; danh từ hoặc cụm danh từ có ý nghĩa | `createdAt`, `customerName` |
-| Constant | UPPER_SNAKE_CASE cho hằng số được quy ước của class | `MAX_RETRY_COUNT`, `DEFAULT_TIMEOUT` |
+| Package | Lowercase; for widely distributed libraries or apps, use reversed domain name as prefix | `com.example.billing`, `org.example.catalog` |
+| Module | Unique name, typically matching the primary API package and using a reversed domain prefix | `com.example.billing` |
+| Class | UpperCamelCase; noun or noun phrase describing responsibility | `InvoiceService`, `PaymentRequest` |
+| Interface | UpperCamelCase; name describing role or capability | `PaymentGateway`, `Closeable` |
+| Record | UpperCamelCase; noun describing data | `InvoiceLine`, `CustomerAddress` |
+| Enum | UpperCamelCase; name describing a group of states or choices | `InvoiceStatus`, `PaymentMethod` |
+| Annotation interface | UpperCamelCase; name describing metadata meaning | `Audited`, `Retryable` |
+| Method | lowerCamelCase; usually a verb or verb phrase | `calculateTotal()`, `findById()` |
+| Field, local variable, parameter | lowerCamelCase; meaningful noun or noun phrase | `createdAt`, `customerName` |
+| Constant | UPPER_SNAKE_CASE for conventional class constants | `MAX_RETRY_COUNT`, `DEFAULT_TIMEOUT` |
 | Enum constant | UPPER_SNAKE_CASE | `PENDING`, `PAID`, `CANCELLED` |
-| Type parameter | Một chữ in hoa khi tên kiểu tổng quát; dùng ký hiệu có nghĩa theo vai trò | `T`, `E`, `K`, `V` |
+| Type parameter | Single uppercase letter when generic; use a meaningful symbol by role | `T`, `E`, `K`, `V` |
 
-Với package được phát hành cho bên ngoài, JLS đề xuất dùng domain của tổ chức theo thứ tự đảo ngược để giảm nguy cơ trùng tên. Ví dụ tổ chức sở hữu `example.com` có thể dùng tiền tố `com.example`. Tên miền chỉ là cơ sở tạo namespace duy nhất; nó không có nghĩa package phải được tải từ máy chủ web có cùng tên.
+For externally published packages, the JLS suggests using the organization's domain name in reverse order to reduce collision risks. For example, an organization owning `example.com` can use the `com.example` prefix. The domain name is solely a basis for creating a unique namespace; it does not mean the package must be downloaded from a web server of the same name.
 
-Thành phần đầu tiên của tên package hoặc module không được là identifier `java`; namespace bắt đầu bằng `java` được dành riêng cho Java SE Platform. Không tạo package hoặc module ứng dụng như `java.example`; hãy dùng namespace của tổ chức như `com.example` hoặc `org.example`.
+The first component of a package or module name must not be the identifier `java`; namespaces starting with `java` are reserved for the Java SE Platform. Do not create application packages or modules like `java.example`; use an organization namespace such as `com.example` or `org.example`.
 
-Các quy tắc thực hành:
+Practical rules:
 
-1. Chọn tên package theo miền nghiệp vụ hoặc ranh giới thành phần, không theo tên cá nhân hay máy phát triển.
-2. Giữ tên package viết thường để phân biệt trực quan với tên kiểu.
-3. Dùng tên class/interface cụ thể, có ý nghĩa; tránh tên chung chung như `Data`, `Manager`, `Helper` nếu không mô tả được trách nhiệm.
-4. Đặt tên method theo hành động; tên boolean thường có thể bắt đầu bằng `is`, `has` hoặc `can`.
-5. Dùng tên biến mô tả giá trị mà nó giữ; chỉ dùng tên một ký tự cho biến đếm hoặc phạm vi rất ngắn khi ý nghĩa đã rõ.
-6. Chỉ dùng UPPER_SNAKE_CASE cho hằng số theo convention; không phải mọi biến `final` đều là constant. Một reference `final` vẫn có thể trỏ tới object mutable.
-7. Dùng formatter và quy tắc import thống nhất của repository để sắp xếp import; thứ tự import không làm thay đổi ý nghĩa chương trình.
+1. Choose package names by business domain or component boundary, not by individual names or development machines.
+2. Keep package names lowercase to visually distinguish them from type names.
+3. Use specific, meaningful class/interface names; avoid generic names like `Data`, `Manager`, `Helper` if they do not describe responsibility.
+4. Name methods after actions; boolean-returning names can often begin with `is`, `has`, or `can`.
+5. Use variable names that describe the value they hold; only use single-character names for loop counters or very short scopes where the meaning is clear.
+6. Use UPPER_SNAKE_CASE only for conventional constants; not every `final` variable is a constant. A `final` reference can still point to a mutable object.
+7. Use a consistent repository formatter and import ordering rules to sort imports; import order does not alter program semantics.
 
-## 6. Ví dụ tổng hợp
+## 6. Comprehensive Example
 
-Ví dụ dưới đây kết hợp package, import kiểu, static import, record và quy ước đặt tên:
+The example below combines packages, type imports, static import, records, and naming conventions:
 
 ```java
 package com.example.billing;
@@ -306,44 +306,44 @@ public record Invoice(
 }
 ```
 
-Có thể đọc cấu trúc này như sau:
+This structure can be read as follows:
 
-- `com.example.billing` là package của record `Invoice`.
-- `BigDecimal`, `Instant` và `List` được import theo từng kiểu cụ thể.
-- `requireNonNull` là static method được import từ `java.util.Objects`.
-- `Invoice` dùng UpperCamelCase; các component `number`, `total`, `createdAt`, `itemIds` dùng lowerCamelCase.
-- `List.copyOf` tạo danh sách không sửa đổi được từ đầu vào, tránh giữ trực tiếp một danh sách mutable do caller truyền vào.
+- `com.example.billing` is the package of the `Invoice` record.
+- `BigDecimal`, `Instant`, and `List` are imported via single-type imports.
+- `requireNonNull` is a static method imported from `java.util.Objects`.
+- `Invoice` uses UpperCamelCase; the components `number`, `total`, `createdAt`, `itemIds` use lowerCamelCase.
+- `List.copyOf` creates an unmodifiable list from the input, avoiding holding onto a mutable list passed in by the caller.
 
-Nếu một file khác trong cùng package cần dùng `Invoice`, nó có thể tham chiếu `Invoice` mà không phải import. Nếu file thuộc package khác, kiểu `Invoice` cần được truy cập hợp lệ (ở đây record là `public`) và được import hoặc tham chiếu bằng tên đầy đủ. Nếu package `com.example.billing` nằm trong named module và được module khác sử dụng, module sở hữu nó còn phải export package đó.
+If another file in the same package needs to use `Invoice`, it can reference `Invoice` without importing it. If a file belongs to a different package, the `Invoice` type must be validly accessible (here the record is `public`) and either imported or referenced by its fully qualified name. If the `com.example.billing` package resides in a named module and is used by another module, the owning module must also export that package.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common Mistakes and Resolutions
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Situation | Cause | Resolution |
 | --- | --- | --- |
-| Viết `import java.util;` | Import type cần chỉ định kiểu hoặc dùng `.*` cho import-on-demand | Dùng `import java.util.List;` hoặc `import java.util.*;` |
-| Nghĩ `import java.util.*;` bao gồm `java.util.stream` | Import theo package không đệ quy vào package con | Import `java.util.stream.Stream` hoặc dùng module import thích hợp |
-| File A import một kiểu nhưng file B cùng package vẫn không nhận ra tên ngắn | Import chỉ có phạm vi trong compilation unit chứa nó | Thêm import cần thiết vào file B hoặc dùng tên đầy đủ |
-| Import hai kiểu cùng tên đơn giản | Hai tên không thể được phân biệt qua cùng một simple name | Chỉ import một kiểu và dùng tên đầy đủ cho kiểu còn lại |
-| Class ở package con không truy cập được member package-private | Package con là package độc lập | Chuyển kiểu vào cùng package, thay đổi API có chủ đích hoặc thiết kế lại ranh giới |
-| `import module` nhưng compiler báo module không đọc được | Module import không tạo dependency trong module graph | Khai báo `requires` phù hợp trong `module-info.java` hoặc cấu hình module path/module graph |
-| Import được một kiểu nhưng vẫn báo không truy cập được | Import không vượt qua modifier truy cập hoặc ranh giới `exports` | Kiểm tra `public`, package export và module readability |
-| Dùng `_` làm tên biến thông thường | `_` là keyword dành cho khai báo unnamed variable ở các ngữ cảnh được phép | Đặt tên có ý nghĩa như `unusedValue` hoặc dùng `_` đúng ngữ cảnh unnamed variable |
+| Writing `import java.util;` | Type imports must specify a type or use `.*` for import-on-demand | Use `import java.util.List;` or `import java.util.*;` |
+| Thinking `import java.util.*;` includes `java.util.stream` | Package imports do not recurse into subpackages | Import `java.util.stream.Stream` or use an appropriate module import |
+| File A imports a type, yet File B in the same package still does not recognize the short name | Imports are scoped only to the compilation unit containing them | Add the needed import to File B or use the fully qualified name |
+| Importing two types with the same simple name | Two names cannot be distinguished through the same simple name | Import only one type and use the fully qualified name for the other |
+| A class in a subpackage cannot access a package-private member | A subpackage is an independent package | Move the type into the same package, intentionally adjust the API, or redesign boundaries |
+| Using `import module` but compiler reports module is not readable | Module import does not create a dependency in the module graph | Declare an appropriate `requires` in `module-info.java` or configure module path/module graph |
+| A type is imported yet still reported as inaccessible | Imports do not bypass access modifiers or `exports` boundaries | Check `public`, package exports, and module readability |
+| Using `_` as an ordinary variable name | `_` is a keyword reserved for unnamed variable declarations in permitted contexts | Choose a meaningful name such as `unusedValue`, or use `_` in a valid unnamed variable context |
 
-## 8. Checklist khi tạo package và import
+## 8. Checklist for Creating Packages and Imports
 
-- Chọn package theo miền nghiệp vụ hoặc thành phần, dùng namespace duy nhất cho thư viện được phân phối rộng.
-- Đặt khai báo package nhất quán trong mọi file thuộc cùng package.
-- Dùng named package cho mã ứng dụng có cấu trúc; để unnamed package cho thử nghiệm nhỏ.
-- Chọn single-type import khi muốn thể hiện rõ dependency; dùng wildcard hoặc module import khi phạm vi được hiểu rõ và phù hợp với quy ước dự án.
-- Nhớ rằng package wildcard không import package con và import không chia sẻ giữa các file.
-- Kiểm tra modifier truy cập và `exports` khi một kiểu được dùng từ package hoặc module khác.
-- Dùng identifier hợp lệ và tuân thủ convention thống nhất cho package, kiểu, method, field, constant và type parameter.
-- Dùng tên đầy đủ khi cần loại bỏ mơ hồ giữa các kiểu cùng tên.
+- Choose packages by business domain or component, using a unique namespace for widely distributed libraries.
+- Place consistent package declarations in all files belonging to the same package.
+- Use named packages for structured application code; reserve the unnamed package for small experiments.
+- Choose single-type imports when wanting to make dependencies explicit; use wildcard or module imports when the scope is well understood and aligns with project conventions.
+- Remember that package wildcards do not import subpackages and imports are not shared across files.
+- Check access modifiers and `exports` when a type is used from another package or module.
+- Use valid identifiers and adhere to consistent conventions for packages, types, methods, fields, constants, and type parameters.
+- Use fully qualified names when needing to eliminate ambiguity between types sharing a name.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Java Language Specification, Java SE 27 — Chapter 3: Lexical Structure](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-3.html) — identifier, Unicode, reserved keyword và contextual keyword.
-- [Java Language Specification, Java SE 27 — Chapter 6: Names](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-6.html) — tên đầy đủ, phạm vi, quy ước đặt tên package, module, class, method, field và type parameter.
-- [Java Language Specification, Java SE 27 — Chapter 7: Packages and Modules](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html) — package declaration, unnamed package, import declaration, module import và module export.
-- [Java Language Changes for Java SE 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — trạng thái tính năng ngôn ngữ theo từng bản phát hành.
-- [JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — thiết kế và trạng thái chính thức của module import từ Java 25.
+- [Java Language Specification, Java SE 27 — Chapter 3: Lexical Structure](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-3.html) — identifiers, Unicode, reserved keywords, and contextual keywords.
+- [Java Language Specification, Java SE 27 — Chapter 6: Names](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-6.html) — fully qualified names, scope, and naming conventions for packages, modules, classes, methods, fields, and type parameters.
+- [Java Language Specification, Java SE 27 — Chapter 7: Packages and Modules](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html) — package declarations, unnamed package, import declarations, module imports, and module exports.
+- [Java Language Changes for Java SE 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-release.html) — status of language features by release.
+- [JEP 511: Module Import Declarations](https://openjdk.org/jeps/511) — design and official status of module imports since Java 25.

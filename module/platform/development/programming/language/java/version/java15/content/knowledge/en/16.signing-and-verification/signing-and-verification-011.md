@@ -1,81 +1,81 @@
-# Tránh chia sẻ `Signature` khả biến giữa nhiều luồng trong Java
+# Avoiding Sharing a Mutable `Signature` Across Multiple Threads in Java
 
-## 1. Vì sao đây là vấn đề bảo mật, không chỉ là tối ưu hiệu năng?
+## 1. Why Is This a Security Issue, Not Just a Performance Optimization?
 
-`java.security.Signature` là API của Java Cryptography Architecture (JCA) dùng **ký số** bằng khóa riêng và **xác minh chữ ký** bằng khóa công khai. Đây là một đối tượng **có trạng thái thay đổi được** (*mutable, stateful*), vì các lệnh `initSign`, `initVerify`, `update`, `setParameter`, `sign` và `verify` tác động đến cùng một phiên tính toán.
+`java.security.Signature` is the Java Cryptography Architecture (JCA) API for **digital signing** with a private key and **signature verification** with a public key. It is a **mutable, stateful** object, because `initSign`, `initVerify`, `update`, `setParameter`, `sign`, and `verify` all mutate the same computation session.
 
-Khi ứng dụng web hoặc service xử lý đồng thời nhiều yêu cầu, một lỗi nguy hiểm là **tái sử dụng cùng một instance `Signature` cho các request chạy song song**. Kết quả có thể là:
+When a web application or service processes multiple requests concurrently, a dangerous mistake is **reusing the same `Signature` instance across parallel requests**. The consequences can include:
 
-- Byte của request này bị ghép vào luồng dữ liệu đang ký của request khác.
-- Một luồng khởi tạo lại key hoặc chuyển từ SIGN sang VERIFY trong lúc luồng khác đang thao tác.
-- Chữ ký phát hành cho **thông điệp khác** với thông điệp mà business logic dự định xác nhận.
-- Xác minh thất bại, phát sinh `SignatureException`/lỗi provider, hoặc xuất hiện lỗi không ổn định khó tái hiện.
-- Trong trường hợp có nhiều tenant, **trộn dữ liệu giữa các giao dịch/định danh**, dẫn tới hậu quả bảo mật và tính đúng đắn của nghiệp vụ.
+- Bytes from one request getting appended to another request's signing stream.
+- One thread reinitializing the key or switching from SIGN to VERIFY while another thread is mid-operation.
+- Issuing a signature for a **different message** than the one business logic intended to authenticate.
+- Failed verifications, `SignatureException`/provider errors, or intermittent bugs that are hard to reproduce.
+- In multi-tenant setups, **cross-mixing data between transactions/identities**, causing security and business correctness failures.
 
-**Quy tắc mặc định:** **mỗi thao tác ký hoặc xác minh độc lập nên dùng một `Signature` instance riêng**, được tạo/khởi tạo/cập nhật/kết thúc hoàn toàn trong phạm vi thao tác. Một cặp khóa có thể được quản lý tập trung theo chính sách/provider, nhưng **không chia sẻ phiên `Signature` khả biến** giữa các tác vụ.
+**Default rule:** **each independent signing or verification operation should use its own dedicated `Signature` instance**, created/initialized/updated/finished entirely within the operation's scope. A key pair may be managed centrally per policy/provider, yet **never share a mutable `Signature` session** across tasks.
 
-Bài dùng **Ed25519 và Ed448**, được Java hỗ trợ chính thức từ Java 15 theo **JEP 339**, và các quy tắc quản lý trạng thái `Signature` vẫn đúng cho Java hiện hành. API `Signature` tồn tại từ trước Java 15; **EdDSA** mới là phần liên hệ đến module Java 15. Nguyên tắc áp dụng tương tự cho các chữ ký JCA hiện đại khác nếu ứng dụng cần dùng chúng.
+This lesson uses **Ed25519 and Ed448**, officially supported by Java since Java 15 under **JEP 339**, and `Signature` state-management rules remain valid in modern Java. The `Signature` API predates Java 15; **EdDSA** is the part tied to the Java 15 module. Similar principles apply to other modern JCA signatures when an application uses them.
 
-## 2. `Signature` thực sự lưu những trạng thái gì?
+## 2. What State Does `Signature` Actually Store?
 
-Theo tài liệu Java SE, mỗi phiên `Signature` có ba trạng thái khái niệm:
+Per Java SE documentation, each `Signature` session has three conceptual states:
 
-| Trạng thái | Cách đi vào | Phép xử lý dự kiến |
+| State | How Entered | Expected Operations |
 | --- | --- | --- |
-| **UNINITIALIZED** | Mới `Signature.getInstance(...)` | Chưa thể `update` để ký/xác minh đúng quy trình |
-| **SIGN** | `initSign(PrivateKey)` | `update(...)` rồi `sign()` |
-| **VERIFY** | `initVerify(PublicKey)` | `update(...)` rồi `verify(signatureBytes)` |
+| **UNINITIALIZED** | Fresh `Signature.getInstance(...)` | Cannot yet `update` to sign/verify properly |
+| **SIGN** | `initSign(PrivateKey)` | `update(...)` then `sign()` |
+| **VERIFY** | `initVerify(PublicKey)` | `update(...)` then `verify(signatureBytes)` |
 
-Pipeline ký:
+Signing pipeline:
 
 ~~~text
 Signature.getInstance("Ed25519")
        │
        ▼
-initSign(privateKey)     chọn khóa riêng và chế độ SIGN
+initSign(privateKey)     selects private key and SIGN mode
        │
        ▼
 update(bytes1)
-update(bytes2)          đưa dữ liệu vào CÙNG MỘT phiên ký
+update(bytes2)          feeds data into the SAME signing session
        │
        ▼
-sign()                  trả byte chữ ký trên toàn bộ dữ liệu đã update
+sign()                  returns signature bytes over all updated data
        │
        ▼
-trở về trạng thái sau initSign (có thể dùng tiếp tuần tự)
+returns to state after initSign (can be reused sequentially)
 ~~~
 
-Pipeline xác minh:
+Verification pipeline:
 
 ~~~text
 Signature.getInstance("Ed25519")
        │
        ▼
-initVerify(publicKey)   chọn khóa công khai và chế độ VERIFY
+initVerify(publicKey)   selects public key and VERIFY mode
        │
        ▼
-update(messageBytes)    đưa chính byte thông điệp cần kiểm chứng
+update(messageBytes)    feeds the exact message bytes to check
        │
        ▼
-verify(signatureBytes)  true/false hoặc exception theo trường hợp
+verify(signatureBytes)  true/false or exception depending on case
        │
        ▼
-trở về trạng thái sau initVerify (có thể dùng tiếp tuần tự)
+returns to state after initVerify (can be reused sequentially)
 ~~~
 
-**Hai chi tiết quan trọng:**
+**Two crucial details:**
 
-1. `update` **tích lũy byte** cho lần ký/xác minh hiện tại. Nhiều lời gọi `update` trong cùng phiên là hợp lệ **nếu chúng là các phần liên tiếp của một thông điệp duy nhất**. Nó trở thành lỗi khi các lời gọi ấy đến từ những request khác nhau mà không có cơ chế cô lập.
-2. `sign()` và `verify(...)` được đặc tả **reset phiên về trạng thái sau lần khởi tạo tương ứng**, cho phép tái sử dụng **tuần tự** với cùng key. **Reset sau khi hoàn thành không bảo đảm thread safety trong khi hai luồng cùng thao tác.**
+1. `update` **accumulates bytes** for the current signing/verification pass. Multiple `update` calls within the same session are valid **if they are consecutive parts of a single message**. It becomes a bug when those calls come from different requests without isolation.
+2. `sign()` and `verify(...)` are specified to **reset the session back to the state after the corresponding initialization**, allowing **sequential** reuse with the same key. **Resetting after completion does not guarantee thread safety while two threads operate concurrently.**
 
-Đây là khác biệt giữa **tái sử dụng lần lượt** và **chia sẻ cùng lúc**: cái đầu được API hỗ trợ trong một số điều kiện, cái sau không nên được giả định là an toàn.
+This is the difference between **sequential reuse** and **concurrent sharing**: the former is supported by the API under certain conditions; the latter must never be assumed safe.
 
-## 3. Race condition: byte của hai request bị trộn
+## 3. Race Condition: Bytes from Two Requests Get Mixed
 
-Giả sử service có một `Signature shared`:
+Suppose a service holds a `Signature shared`:
 
 ~~~java
-// ĐOẠN MÃ MINH HỌA KIỂU THIẾT KẾ SAI, không phải chương trình độc lập.
+// SNIPPET ILLUSTRATING A FLAWED DESIGN, not a standalone program.
 class BadSigner {
     private final Signature shared;
 
@@ -91,9 +91,9 @@ class BadSigner {
 }
 ~~~
 
-Nếu một instance `BadSigner` được singleton service chia sẻ cho Thread A và Thread B, ba lời gọi trong `sign(...)` **không phải một giao dịch nguyên tử**.
+If one `BadSigner` instance is shared by a singleton service across Thread A and Thread B, the three calls inside `sign(...)` are **not an atomic transaction**.
 
-Lịch thực thi có thể xảy ra:
+An execution schedule can occur like this:
 
 ~~~text
 Thread A                           Thread B
@@ -104,40 +104,40 @@ shared.update("message-A")
 shared.sign()
        │
        ▼
-Signature chứa "message-Amessage-B"
-thay vì chỉ "message-A"
+Signature covers "message-Amessage-B"
+instead of only "message-A"
 ~~~
 
-Ví dụ cụ thể ở mục 8 mô phỏng chính xác thứ tự này bằng **một thread** để dễ kiểm tra. Đây không phải benchmark hay thử nghiệm dựa vào xác suất; nó chứng minh **về mặt logic**, chỉ cần hai chuỗi `update` của hai tác vụ xen vào nhau là phiên ký đã mang **dữ liệu ghép ngoài ý muốn**.
+The concrete example in Section 9 reproduces this exact ordering in **a single thread** for easy verification. This is neither a benchmark nor a probabilistic test; it proves **logically** that simply interleaving two tasks' `update` calls causes the signing session to cover **unintentionally concatenated data**.
 
-Cùng vấn đề xảy ra khi một task gọi `initSign(keyB)` hoặc `initVerify(pubB)` trong lúc task khác đang xử lý. Chúng đang tác động đến **cùng trạng thái**; khóa, chế độ và dữ liệu tích lũy có thể không còn tương ứng với request.
+The same issue occurs when one task calls `initSign(keyB)` or `initVerify(pubB)` while another task is running. They are mutating **the same state**; key, mode, and accumulated data may no longer correspond to the request.
 
-**Không nên viết test “chạy nhiều luồng rồi chờ có lỗi” làm bằng chứng duy nhất:** race có thể không lộ ra trên một máy hoặc trong một lần chạy, và hành vi cụ thể tùy lịch thực thi/provider. **Sự vắng mặt của lỗi không chứng minh thiết kế chia sẻ đúng.**
+**Do not write a "spawn many threads and wait for a failure" test as sole proof:** a race might not trigger on a given machine or run, and exact behavior varies by scheduling/provider. **Absence of observed failure does not prove a shared design is correct.**
 
-## 4. Thread safety của API khác với tính nguyên tử của cả thao tác
+## 4. API Thread Safety vs. Atomicity of the Whole Operation
 
-Java SE mô tả các trạng thái của `Signature`, cách reset sau `sign/verify` và hợp đồng của từng phương thức. **Không có bảo đảm tổng quát** rằng một instance `Signature` có thể được gọi đồng thời tùy ý bởi nhiều thread để ký nhiều message độc lập.
+Java SE specifies `Signature` states, post-`sign/verify` reset behavior, and individual method contracts. **There is no general guarantee** that a single `Signature` instance can be called concurrently by multiple threads to sign independent messages.
 
-Ngay cả khi một provider nào đó có khóa nội bộ khiến **mỗi lời gọi phương thức đơn lẻ** không phá cấu trúc dữ liệu, bài toán vẫn chưa được giải quyết:
+Even if some provider had an internal lock so **each individual method call** did not corrupt data structures, the problem would still remain unsolved:
 
 ~~~text
-initSign → update → [update thêm nhiều lần] → sign
+initSign → update → [more update calls] → sign
 ~~~
 
-Toàn bộ chuỗi ở trên phải thuộc **cùng một request**. Thread-safety ở mức phương thức **không tự làm toàn bộ chuỗi trở thành atomic transaction**.
+The entire sequence above must belong to **the same request**. Method-level thread safety **does not turn the whole sequence into an atomic transaction**.
 
-Có thể phân biệt:
+Distinguish clearly:
 
-- **`Signature` instance:** mang state phiên tính toán, tránh chia sẻ đồng thời.
-- **`KeyPair` / `PublicKey` / `PrivateKey`:** đại diện vật liệu hoặc handle tới khóa; nhiều thao tác có thể dùng cùng khóa khi provider, chính sách bảo mật và môi trường cho phép. Đây **không phải** lý do để dùng chung `Signature`.
-- **Byte array của message:** `byte[]` **cũng mutable**. Không cho thread khác sửa mảng trong lúc đang `update`/ký/xác minh; tạo snapshot bất biến theo cách quản lý dữ liệu của ứng dụng khi cần.
-- **Đối tượng provider/HSM:** có thể có quota phiên, quy tắc đồng thời và giới hạn khác. Hãy tuân theo tài liệu của provider; việc tạo mỗi `Signature` riêng không thay thế kiểm soát concurrency của thiết bị phần cứng.
+- **`Signature` instance:** carries computation session state; avoid concurrent sharing.
+- **`KeyPair` / `PublicKey` / `PrivateKey`:** represent key material or handles; multiple operations may use the same key when permitted by the provider, security policy, and environment. That is **not** a reason to share a `Signature`.
+- **Message byte array:** `byte[]` is **also mutable**. Do not let another thread mutate the array during `update`/signing/verification; create an immutable snapshot per the application's data management when needed.
+- **Provider/HSM objects:** may have session quotas, concurrency rules, and other limits. Follow the provider's documentation; creating a separate `Signature` per call does not replace hardware-device concurrency control.
 
-**Chia sẻ public/private key có chính sách phù hợp không đồng nghĩa chia sẻ một phiên ký.** Đây là hai trục thiết kế khác nhau.
+**Sharing public/private keys under an appropriate policy does not imply sharing a signing session.** Those are two separate design axes.
 
-## 5. Mẫu đúng: mỗi thao tác một `Signature`
+## 5. Right Pattern: One `Signature` per Operation
 
-### 5.1. Hàm ký Ed25519
+### 5.1. Ed25519 Signing Helper
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -153,9 +153,9 @@ static byte[] signEd25519(PrivateKey privateKey, byte[] message)
 }
 ~~~
 
-Đây là **đoạn minh họa hàm thành viên**, cần đặt trong class phù hợp. Mỗi lần gọi tạo instance riêng; caller chỉ nhận **mảng byte chữ ký**, không nhận đối tượng có trạng thái bên trong.
+This is an **illustrative member method snippet**, to be placed inside an appropriate class. Every call creates its own instance; the caller receives only the **signature byte array**, never an internal stateful object.
 
-### 5.2. Hàm xác minh Ed25519
+### 5.2. Ed25519 Verification Helper
 
 ~~~java
 import java.security.GeneralSecurityException;
@@ -172,42 +172,42 @@ static boolean verifyEd25519(
 }
 ~~~
 
-Cả hai hàm giữ trọn *lifecycle* của phiên bên trong một lời gọi, tránh lộ đối tượng `Signature` ra nơi có thể dùng đồng thời.
+Both functions keep the entire session *lifecycle* inside a single call, preventing the `Signature` object from escaping where it might be used concurrently.
 
-**Chú ý:** `verify(...)` trả `false` khi chữ ký không khớp, nhưng cũng **có thể ném `SignatureException`** nếu chữ ký có cấu trúc sai hoặc provider không xử lý được đầu vào. Đừng gom mọi lỗi vận hành của provider thành “signature sai” mà không phân biệt và ghi nhận.
+**Note:** `verify(...)` returns `false` when the signature mismatches, yet can also **throw `SignatureException`** if the signature is structurally malformed or the provider cannot process the input. Never collapse all provider operational failures into "invalid signature" without distinguishing and logging them.
 
-### 5.3. Cô lập theo yêu cầu, không chỉ theo thread
+### 5.3. Isolate by Request, Not Only by Thread
 
-Trong server nhận request, nên giữ một cách tổ chức như:
+In a request-handling server, keep an organization such as:
 
 ~~~text
-Request A ─→ sign(privateKey, bytesA) ─→ Signature riêng A ─→ sigA
-Request B ─→ sign(privateKey, bytesB) ─→ Signature riêng B ─→ sigB
-Request C ─→ verify(pubKey, bytesC, sigC) ─→ Signature riêng C ─→ true/false
+Request A ─→ sign(privateKey, bytesA) ─→ dedicated Signature A ─→ sigA
+Request B ─→ sign(privateKey, bytesB) ─→ dedicated Signature B ─→ sigB
+Request C ─→ verify(pubKey, bytesC, sigC) ─→ dedicated Signature C ─→ true/false
 ~~~
 
-Các tác vụ có thể được chạy trên cùng hoặc khác thread; quyền sở hữu ở đây là **một thao tác**, không phụ thuộc việc thread pool tái sử dụng thread sau đó.
+Tasks may execute on the same thread or different threads; ownership here belongs to **one operation**, independent of how a thread pool later reuses threads.
 
-Trong mã bất đồng bộ/`CompletableFuture`/reactive pipeline, **đừng giữ một `Signature` chung làm field rồi rải các lệnh `update` ở nhiều callback**. Hoặc biến thao tác ký thành một hàm hoàn chỉnh, hoặc sở hữu state riêng theo request với điều phối rõ ràng, không cho cập nhật đan xen.
+In asynchronous/`CompletableFuture`/reactive pipelines, **do not hold a shared `Signature` as a field and scatter `update` calls across multiple callbacks**. Either turn signing into a self-contained call or assign per-request owned state with strict coordination that forbids interleaved updates.
 
-## 6. Tái sử dụng tuần tự: hợp lệ nhưng khác chia sẻ nhiều luồng
+## 6. Sequential Reuse: Valid, Yet Different from Multi-Thread Sharing
 
-Tài liệu `Signature.sign()` quy định đối tượng được reset về trạng thái sau `initSign` khi kết thúc ký. Tương tự `verify(...)` reset về trạng thái sau `initVerify`. Ví dụ một thread làm lần lượt:
+The `Signature.sign()` documentation specifies that the object resets to the state after `initSign` once signing finishes. Similarly, `verify(...)` resets to the state after `initVerify`. For instance, one thread running sequentially:
 
 ~~~java
 Signature signer = Signature.getInstance("Ed25519");
 signer.initSign(privateKey);
 
 signer.update(messageA);
-byte[] signatureA = signer.sign(); // kết thúc phiên A
+byte[] signatureA = signer.sign(); // ends session A
 
 signer.update(messageB);
-byte[] signatureB = signer.sign(); // kết thúc phiên B
+byte[] signatureB = signer.sign(); // ends session B
 ~~~
 
-Đây là **mã minh họa**, `privateKey`, `messageA` và `messageB` là đầu vào đã biết. Hoàn toàn khác cách một thread cập nhật `messageB` **trước** khi phiên A gọi `sign()`.
+This is **illustrative code**, where `privateKey`, `messageA`, and `messageB` are known inputs. It is completely different from another thread updating `messageB` **before** session A calls `sign()`.
 
-Tương tự:
+Similarly:
 
 ~~~java
 Signature verifier = Signature.getInstance("Ed25519");
@@ -220,36 +220,36 @@ verifier.update(messageB);
 boolean bOK = verifier.verify(signatureB);
 ~~~
 
-Đây cũng chỉ nên là quy trình **tuần tự có một chủ sở hữu**; không truyền `verifier` cho thread khác giữa các bước. Nếu cần đổi khóa, đổi thuật toán hoặc context, **khởi tạo/configure theo đúng thao tác**, tránh dựa vào state còn lại.
+This too should only be a **single-owner sequential** workflow; never hand `verifier` off to another thread mid-flight. If you must change keys, algorithms, or context, **initialize/configure for the exact operation** rather than relying on leftover state.
 
-### Vì sao vẫn nên ưu tiên instance mới theo request?
+### Why Still Prefer a New Instance per Request?
 
-- Dễ chứng minh dữ liệu không bị trộn giữa các request/tenant.
-- Giảm lỗi logic do quên `initSign/initVerify`, cấu hình context và các bước `update`.
-- Dễ ghi unit test và thay provider.
-- Hành vi rõ ràng khi code sau này chuyển từ tuần tự sang song song.
+- Easy to prove data never mixes across requests/tenants.
+- Reduces logic bugs from forgetting `initSign/initVerify`, context setup, or `update` steps.
+- Easier unit testing and provider swapping.
+- Clear behavior when code later evolves from sequential to parallel.
 
-Việc tạo instance mới có chi phí khởi tạo provider nhưng **không phải nguyên nhân đủ để hy sinh đúng đắn của chữ ký**. Nếu cần tối ưu, đo hiệu năng thực tế, theo dõi áp lực provider/HSM và lựa chọn giải pháp có kiểm soát sau khi đã chứng minh an toàn.
+Creating a new instance incurs provider initialization cost, yet **that is not sufficient reason to sacrifice signature correctness**. If optimization is needed, benchmark real performance, monitor provider/HSM pressure, and choose a controlled solution after proving safety.
 
-## 7. Các phương án thiết kế và rủi ro
+## 7. Design Options and Risks
 
-| Cách làm | Đánh giá | Lưu ý |
+| Approach | Assessment | Notes |
 | --- | --- | --- |
-| **Tạo `Signature` mới trong mỗi thao tác** | **Khuyến nghị mặc định** | Đơn giản, cô lập state, dễ audit |
-| **Một instance theo request** | Tốt nếu request là chủ sở hữu duy nhất | Không chuyển state đó qua luồng song song bất kiểm soát |
-| **Một instance theo thread bằng `ThreadLocal`** | Có thể dùng khi đo hiệu năng và quản lý chặt | Thread pool tái sử dụng thread; phải reset/reinit đúng key/params và `remove` theo vòng đời |
-| **Một singleton chung với `synchronized`** | Chỉ có thể an toàn nếu khóa trọn *init → update → sign/verify* | Tạo nút cổ chai, khó tránh sơ suất, dễ lộ state |
-| **Chỉ `synchronized(update)`** | **Không đủ** | Các thao tác của hai request vẫn có thể xen kẽ giữa các lần update |
-| **Chỉ `synchronized(sign)`** | **Không đủ** | Dữ liệu/khóa có thể bị thay trước lúc sign |
-| **Clone `Signature` rồi phát cho từng thread** | Không phải giải pháp chung | `clone()` phụ thuộc provider, có thể không được hỗ trợ; vẫn phải cấu hình riêng |
-| **Dùng một instance cho mọi thread vì EdDSA deterministic** | **Sai** | Deterministic chỉ nói về đầu ra cùng khóa/message/mode, không nói về thread safety |
+| **Create a new `Signature` per operation** | **Default recommendation** | Simple, state-isolated, easy to audit |
+| **One instance per request** | Good if the request is the sole owner | Never pass that state across uncontrolled parallel flows |
+| **One instance per thread via `ThreadLocal`** | Usable after profiling and under strict management | Thread pools reuse threads; must reset/reinit right key/params and `remove` per lifecycle |
+| **Shared singleton with `synchronized`** | Safe only if locking the entire *init → update → sign/verify* | Creates a bottleneck, error-prone, risks leaking state |
+| **Only `synchronized(update)`** | **Insufficient** | Operations from two requests can still interleave between `update` calls |
+| **Only `synchronized(sign)`** | **Insufficient** | Data/key can still be altered before `sign` |
+| **Clone `Signature` per thread** | Not a universal solution | `clone()` depends on provider and may be unsupported; still needs independent configuration |
+| **Use one instance across threads because EdDSA is deterministic** | **Wrong** | Determinism describes output for identical key/message/mode, not thread safety |
 
-### 7.1. Nếu buộc phải dùng synchronized
+### 7.1. If Forced to Use `synchronized`
 
-Cần khóa bao trùm **toàn bộ** phiên:
+You must lock across the **entire** session:
 
 ~~~java
-// Minh họa lựa chọn bất đắc dĩ, KHÔNG phải mẫu mặc định.
+// Illustrates a last-resort option, NOT the default pattern.
 synchronized (sharedSignature) {
     sharedSignature.initSign(privateKey);
     sharedSignature.update(message);
@@ -257,25 +257,25 @@ synchronized (sharedSignature) {
 }
 ~~~
 
-Đây là đoạn code **trong một phương thức trả `byte[]`**, không phải chương trình đầy đủ. Mọi đường đi sử dụng `sharedSignature` phải nhất quán với cùng khóa đồng bộ. Nếu có code khác gọi `setParameter`, `initVerify`, `update` hay `sign` **ngoài cùng khóa**, vẫn có race. Ngoài ra, ký tuần tự dưới khóa làm mất tính song song của worker pool.
+This snippet sits **inside a method returning `byte[]`**, not a complete program. Every code path touching `sharedSignature` must consistently use the exact same synchronization lock. If other code calls `setParameter`, `initVerify`, `update`, or `sign` **outside the same lock**, a race still exists. Furthermore, serializing signing under a lock eliminates worker-pool parallelism.
 
-**Không dùng khóa đồng bộ trên từng phương thức riêng lẻ** rồi cho rằng phiên ký đã an toàn: bản thân chuỗi thao tác mới là đơn vị cần bảo vệ.
+**Never synchronize individual methods separately** and assume the signing session is safe: the sequence of operations itself is the unit requiring protection.
 
-### 7.2. `ThreadLocal` không luôn là câu trả lời tốt
+### 7.2. `ThreadLocal` Is Not Always a Good Answer
 
-`ThreadLocal<Signature>` tạo một phiên riêng cho mỗi thread, nhưng thread pool có thể giữ phiên lâu hơn request. Các trường hợp dễ sai:
+`ThreadLocal<Signature>` creates one session per thread, yet thread pools can outlive requests. Common failure modes:
 
-- Lần trước dùng private key A, lần sau dùng private key B nhưng quên `initSign(keyB)`.
-- Lần trước dùng context Ed25519ctx, lần sau cần pure mode nhưng quên cấu hình đúng.
-- Thread pool bị tái sử dụng giữa tenant với thông tin cấu hình cũ.
-- Không gọi `ThreadLocal.remove()` ở điểm kết thúc thích hợp gây giữ reference không cần thiết.
-- Ứng dụng async chuyển một request qua **nhiều thread**; thread-local không đồng nhất với request-local.
+- Previous task used private key A, next task needs private key B and forgets `initSign(keyB)`.
+- Previous task used Ed25519ctx context, next task needs pure mode and forgets proper reconfiguration.
+- Thread pool is reused across tenants with stale configuration.
+- Failing to call `ThreadLocal.remove()` at the right boundary retains unnecessary references.
+- Async apps move one request across **multiple threads**; thread-local is not request-local.
 
-Vì thế `ThreadLocal` chỉ nên xem như **tối ưu sau benchmark**, đi kèm chính sách reset/reinit/cleanup chặt chẽ và kiểm thử với provider cụ thể.
+Hence `ThreadLocal` should be viewed only as a **post-benchmark optimization**, paired with strict reset/reinit/cleanup policy and provider-specific testing.
 
-## 8. Java 15+: EdDSA có context/prehash càng cần tách state
+## 8. Java 15+: EdDSA with Context/Prehash Needs State Isolation Even More
 
-Java 15 mang `EdDSAParameterSpec` để chọn chế độ ký theo RFC 8032, ví dụ pure Ed25519, Ed25519ctx hoặc Ed25519ph. Những tham số này là **cấu hình của `Signature`**, cũng không nên bị trộn giữa các request.
+Java 15 introduced `EdDSAParameterSpec` to select RFC 8032 signing modes such as pure Ed25519, Ed25519ctx, or Ed25519ph. These parameters are **configuration of the `Signature`**, which also must not mix across requests.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -290,7 +290,7 @@ signer.update(message);
 byte[] signed = signer.sign();
 ~~~
 
-Đây là **đoạn minh họa**, giả định `privateKey` và `message` hợp lệ. Bên verify phải cấu hình **đúng cùng mode và byte context** trên một `Signature` **khác**:
+This is an **illustrative snippet**, assuming valid `privateKey` and `message`. The verifier must configure **the exact same mode and context bytes** on a **separate** `Signature`:
 
 ~~~java
 Signature verifier = Signature.getInstance("Ed25519");
@@ -300,21 +300,21 @@ verifier.update(message);
 boolean valid = verifier.verify(signed);
 ~~~
 
-**Không đồng bộ cấu hình bằng cách thay `setParameter` trên một singleton** khi các request cần nhiều context; lời gọi từ tác vụ khác có thể thay đổi state của phiên đang chạy.
+**Never coordinate configuration by mutating `setParameter` on a singleton** when requests need varying contexts; calls from another task can overwrite the active session's state.
 
-Lưu ý liên quan bảo mật:
+Security-related notes:
 
-- `Ed25519` dùng khóa chữ ký; `Ed448` cũng là EdDSA, với kích thước chữ ký khác. Chọn thuật toán cụ thể theo protocol.
-- Chế độ **pure**, **ctx**, **ph** phải được thống nhất ở bên ký và bên verify. Prehash không được tự mô phỏng bằng cách băm ngoài rồi ký pure.
-- **EdDSA deterministic** không có nghĩa một `Signature` có thể được chia sẻ cho nhiều luồng.
-- Message và context đều được xử lý theo **byte**; dùng encoding/canonicalization nhất quán, không suy luận từ cách hiển thị `String`.
-- Không ghi private key, private seed hoặc payload nhạy cảm vào log để “debug race”.
+- `Ed25519` uses signing keys; `Ed448` is also EdDSA with a different signature size. Pick the exact algorithm per protocol.
+- **Pure**, **ctx**, and **ph** modes must agree between signer and verifier. Prehash must never be simulated by hashing externally and calling pure mode.
+- **Deterministic EdDSA** does not mean a `Signature` can be shared across threads.
+- Both message and context are processed as **bytes**; use consistent encoding/canonicalization rather than inferring from `String` rendering.
+- Never log private keys, private seeds, or sensitive payloads to "debug races."
 
-## 9. Chương trình Java đầy đủ, có test đồng thời và đối chứng lỗi
+## 9. Complete Java Program with Concurrency Test and Failure Control
 
-Ví dụ này cố ý **không phát sinh race bất định** để chứng minh sai: nó dựng một lịch thực thi xác định trong một thread, cho thấy một `Signature` nếu bị hai tác vụ `update` xen vào sẽ ký sai mục tiêu. Sau đó tạo **24 task trên pool bốn thread**, mỗi thao tác tạo `Signature` mới, cùng dùng cặp khóa Ed25519 để ký/xác minh. Cuối cùng minh họa Ed448.
+This example intentionally **does not rely on a nondeterministic race** to demonstrate failure: it constructs a deterministic interleaving on one thread showing that one `Signature` interleaved by two `update` calls signs the wrong target. It then submits **24 tasks on a four-thread pool**, each operation creating a fresh `Signature` while sharing the Ed25519 key pair to sign/verify. Finally, it demonstrates Ed448.
 
-Lưu thành file **`SignatureThreadSafetyDemo.java`**:
+Save as **`SignatureThreadSafetyDemo.java`**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -346,7 +346,7 @@ public class SignatureThreadSafetyDemo {
         byte[] first = "message-A".getBytes(StandardCharsets.UTF_8);
         byte[] second = "message-B".getBytes(StandardCharsets.UTF_8);
 
-        // Mô phỏng SAI: request B update cùng Signature trước khi A gọi sign().
+        // WRONG simulation: request B updates the same Signature before A calls sign().
         Signature shared = Signature.getInstance("Ed25519");
         shared.initSign(pair.getPrivate());
         shared.update(first);   // Request A has started.
@@ -364,7 +364,7 @@ public class SignatureThreadSafetyDemo {
         System.out.println("mixedVerifiesConcatenation=" +
                 verify("Ed25519", pair.getPublic(), combined, mixedSignature));
 
-        // ĐÚNG: có thể dùng tuần tự, không xen kẽ, với cùng key.
+        // RIGHT: sequential reuse, non-interleaved, with the same key.
         Signature sequentialSigner = Signature.getInstance("Ed25519");
         sequentialSigner.initSign(pair.getPrivate());
         sequentialSigner.update(first);
@@ -383,7 +383,7 @@ public class SignatureThreadSafetyDemo {
         boolean secondValid = sequentialVerifier.verify(secondSignature);
         System.out.println("sequentialVerifyReusable=" + (firstValid && secondValid));
 
-        // ĐÚNG: các tác vụ song song tạo Signature riêng theo thao tác.
+        // RIGHT: concurrent tasks create their own Signature per operation.
         final int taskCount = 24;
         ExecutorService pool = Executors.newFixedThreadPool(4);
         List<Future<Boolean>> futures = new ArrayList<>();
@@ -430,14 +430,14 @@ public class SignatureThreadSafetyDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SignatureThreadSafetyDemo.java
 java SignatureThreadSafetyDemo
 ~~~
 
-Chương trình dùng API có sẵn từ Java 15, nên cũng biên dịch được với `javac --release 15`. Đã kiểm chứng bằng `--release 15` và `--release 17`, thực thi trên JDK 24 với provider EdDSA của JDK. **Đầu ra thực tế:**
+The program uses APIs available since Java 15, so it also compiles with `javac --release 15`. Verified with `--release 15` and `--release 17`, executing on JDK 24 with the JDK's EdDSA provider. **Actual output:**
 
 ~~~text
 mixedVerifiesFirst=false
@@ -452,27 +452,27 @@ ed448Valid=true
 checks=true
 ~~~
 
-### Phân tích đầu ra quan trọng
+### Analysis of Key Output
 
-- `mixedVerifiesFirst=false`: chữ ký “A” đã bị lẫn dữ liệu của B, nên không còn khớp thông điệp A.
-- `mixedVerifiesSecond=false`: chữ ký đó cũng không khớp riêng B.
-- `mixedVerifiesConcatenation=true`: chữ ký thật sự khớp **A nối B**. Đây là bằng chứng rõ nhất về lỗi trộn `update`, không phụ thuộc scheduling của JVM.
-- `sequentialSignaturesValid=true`: tái sử dụng **tuần tự** với cùng private key vẫn hợp lệ sau khi `sign()` reset phiên.
-- `sequentialVerifyReusable=true`: tương tự, `verify(...)` có thể được dùng tuần tự trên một đối tượng verifier đã khởi tạo.
-- `concurrentTasks=24` và `concurrentPassed=24`: các thao tác đồng thời độc lập thành công; từng task tạo một `Signature` signer và một `Signature` verifier riêng.
-- `ed448SignatureBytes=114`, `ed448Valid=true`: cùng mẫu thiết kế áp dụng cho Ed448. Ed25519 có chữ ký raw 64 byte.
-- `checks=true`: chương trình đối chiếu các điều kiện ký/xác minh chính.
+- `mixedVerifiesFirst=false`: signature "A" was contaminated with B's data, so it no longer matches message A.
+- `mixedVerifiesSecond=false`: that signature does not match B alone either.
+- `mixedVerifiesConcatenation=true`: the signature actually matches **A concatenated with B**. This is the clearest proof of interleaved `update` corruption, independent of JVM scheduling.
+- `sequentialSignaturesValid=true`: **sequential** reuse with the same private key remains valid after `sign()` resets the session.
+- `sequentialVerifyReusable=true`: likewise, `verify(...)` can be used sequentially on an initialized verifier object.
+- `concurrentTasks=24` and `concurrentPassed=24`: independent concurrent operations succeed; each task creates its own `Signature` signer and `Signature` verifier.
+- `ed448SignatureBytes=114`, `ed448Valid=true`: the same design pattern applies to Ed448. Ed25519 has a 64-byte raw signature.
+- `checks=true`: the program cross-checks the primary signing/verification assertions.
 
-Ví dụ này **không sử dụng private key cố định**; cặp khóa được tạo mới khi chạy. Byte của chữ ký sẽ thay đổi theo cặp khóa, vì vậy output chỉ in những thuộc tính ổn định và kết quả boolean. Trong ví dụ, request data là mảng riêng của từng task, không có thread khác cùng chỉnh sửa.
+This example **does not use fixed private keys**; key pairs are newly generated at runtime. Signature bytes vary with the key pair, so output prints only stable properties and boolean outcomes. In the example, request data is each task's own array, with no other thread mutating it.
 
-**Giới hạn kiểm chứng:** test 24 task chứng tỏ *cách cài đặt minh họa* chạy đúng trên provider/JDK đã nêu; nó không chứng minh tất cả provider/HSM hỗ trợ số lượng phiên đồng thời không giới hạn. Thiết kế ứng dụng phải tách state và tôn trọng tài liệu provider.
+**Scope of verification:** the 24-task test demonstrates the *illustrative setup* works properly on the cited provider/JDK; it does not prove every provider/HSM supports unlimited concurrent sessions. Application design must isolate state and respect provider documentation.
 
-## 10. Trường hợp xử lý dữ liệu lớn: nhiều `update` là đúng nếu cùng một request
+## 10. Handling Large Data: Multiple `update` Calls Are Right Within One Request
 
-Không nên nhầm lệnh `Signature.update(...)` nhiều lần là lỗi. Với một file lớn, có thể stream từng chunk **trong cùng một thao tác riêng**:
+Do not confuse calling `Signature.update(...)` multiple times with a bug. For a large file, you can stream chunks **within the same dedicated operation**:
 
 ~~~java
-// Đoạn minh họa, path/privateKey đã được xác định theo ứng dụng.
+// Illustrative snippet; path/privateKey are determined by the application.
 Signature signer = Signature.getInstance("Ed25519");
 signer.initSign(privateKey);
 try (var in = java.nio.file.Files.newInputStream(path)) {
@@ -485,102 +485,102 @@ try (var in = java.nio.file.Files.newInputStream(path)) {
 byte[] signature = signer.sign();
 ~~~
 
-Vẫn là cùng một phiên, nên hợp lệ: byte của các chunk giữ đúng thứ tự của **một file**. Cái cần tránh là request khác đồng thời gọi `update` vào `signer`.
+It is still the same session, so it is valid: chunk bytes preserve the exact order of **one file**. What must be avoided is another request concurrently calling `update` on `signer`.
 
-Khi xử lý streaming asynchronous, hai lựa chọn đáng tin:
+When handling asynchronous streaming, two reliable options:
 
-1. Đảm bảo **một tác vụ điều khiển toàn bộ trình tự update** và không expose `Signature` ra nhiều callback chạy song song.
-2. Hoặc thiết kế bộ gom/luồng byte có thứ tự rõ ràng, đưa đến **một signer riêng cho một message**.
+1. Ensure **one task controls the entire update sequence** and never expose `Signature` to parallel callbacks.
+2. Or build an explicitly ordered byte collector/stream feeding into **one dedicated signer per message**.
 
-Không lấy các chunk của hai file khác nhau rồi cập nhật xen kẽ vào cùng `Signature` trừ khi **định dạng message thực sự quy định một payload ghép và bên xác minh ký đúng các byte ấy**.
+Never take chunks from two different files and interleave updates into the same `Signature` unless **the message format genuinely specifies a combined payload and the verifier signs those exact bytes**.
 
-## 11. Lỗi thường gặp khi triển khai production
+## 11. Common Mistakes in Production Deployments
 
-### 11.1. Singleton `Signature` trong dependency injection container
+### 11.1. Singleton `Signature` in a Dependency Injection Container
 
 ~~~java
-// Sai ở service đồng thời: field mutable được mọi request dùng chung.
+// WRONG in a concurrent service: mutable field shared by every request.
 private final Signature signature = Signature.getInstance("Ed25519");
 ~~~
 
-Đây là **mã minh họa bên trong class**; ngoài vấn đề checked exception khi khởi tạo field trong ứng dụng thực tế, điều sai chủ yếu là **phạm vi sống của `Signature` trùng service singleton**, không trùng thao tác.
+This is an **illustrative snippet inside a class**; aside from checked-exception handling on field initialization in real apps, the main flaw is that the **`Signature` lifetime matches the singleton service**, not the operation.
 
-**Nên làm:** singleton service chỉ giữ configuration, identifier, provider policy và quyền truy cập key; trong mỗi lời gọi method tạo/khởi tạo `Signature` mới.
+**Better practice:** a singleton service holds only configuration, identifiers, provider policy, and key access; inside each method call, create/initialize a fresh `Signature`.
 
-### 11.2. Chỉ khóa phương thức `sign`, quên `update` và `initSign`
+### 11.2. Locking Only `sign`, Forgetting `update` and `initSign`
 
-Ngay cả nếu `sign()` được gọi trong `synchronized`, dữ liệu `update` vẫn có thể xen kẽ trước đó. Cần bảo vệ **trọn pipeline** nếu quyết định dùng một instance chung.
+Even if `sign()` is called inside `synchronized`, `update` data can still interleave beforehand. You must protect the **entire pipeline** if choosing a shared instance.
 
-### 11.3. Chuyển một `Signature` giữa các task của thread pool
+### 11.3. Passing a `Signature` Across Thread-Pool Tasks
 
-Một `Future` hoặc callback có thể chạy trên thread khác. Nếu toàn bộ `Signature` được share giữa nhiều callback mà không có owner duy nhất, request dễ mất kiểm soát. **Đừng dùng thread name làm định danh của giao dịch ký.**
+A `Future` or callback may run on another thread. If an entire `Signature` is shared across multiple callbacks without a single owner, requests easily lose control. **Never use thread names as signing transaction identifiers.**
 
-### 11.4. Tái sử dụng verifier khi đổi public key
+### 11.4. Reusing a Verifier When Switching Public Keys
 
-Một verifier đã `initVerify(keyA)` sẽ tiếp tục được cấu hình cho key A sau `verify(...)`. Nếu request sau phải dùng key B, không được chỉ gọi `update` và `verify` với chữ ký B. Việc tạo instance mới và `initVerify(keyB)` cho request B tránh lỗi.
+A verifier that called `initVerify(keyA)` remains configured for key A after `verify(...)`. If the next request needs key B, never simply call `update` and `verify` with signature B. Creating a fresh instance and calling `initVerify(keyB)` for request B avoids bugs.
 
-### 11.5. Bỏ qua `EdDSAParameterSpec`
+### 11.5. Ignoring `EdDSAParameterSpec`
 
-Ngay cả khi hai request có cùng private key Ed25519, context khác nhau có thể tạo chữ ký khác nhau. Nếu dùng chung instance và thay `setParameter` đan xen, chữ ký có thể gắn sai domain. **Mỗi phiên nên chứa trọn bộ thuật toán, key, mode, context và message bytes thuộc request đó.**
+Even when two requests share the same Ed25519 private key, different contexts produce different signatures. Sharing an instance and interleaving `setParameter` calls can bind signatures to the wrong domain. **Each session should hold the complete algorithm, key, mode, context, and message bytes of that request.**
 
-### 11.6. Trộn `String` với byte mà không quy định encoding
+### 11.6. Mixing `String` and Bytes Without Specifying Encoding
 
-Chữ ký kiểm tra **byte**. Nếu request A encode UTF-8, request B lại thay đổi normalization/canonical JSON, signature có thể không khớp dù nội dung nhìn giống nhau. Định rõ encoding, định dạng dữ liệu được ký và phiên bản canonicalization; đây là lỗi độc lập với race và cũng cần được kiểm thử.
+Signatures check **bytes**. If request A encodes UTF-8 and request B alters normalization/canonical JSON, signatures may mismatch even when content looks identical. Explicitly define encoding, signed data format, and canonicalization version; this bug is independent of races and must also be tested.
 
-### 11.7. Dùng `Signature` cùng lúc vì Ed25519 “deterministic”
+### 11.7. Sharing `Signature` Concurrently Because Ed25519 Is "Deterministic"
 
-EdDSA deterministic nghĩa là **cùng key + cùng message bytes + cùng biến thể/context → cùng signature**; không nghĩa instance `Signature` trở thành bất biến hoặc tự hỗ trợ concurrency. Chỉ sử dụng deterministic property cho kiểm chứng/troubleshooting phù hợp.
+Deterministic EdDSA means **same key + same message bytes + same variant/context → same signature**; it does not make a `Signature` instance immutable or thread-safe. Only rely on determinism for appropriate verification/troubleshooting.
 
-### 11.8. Xem mọi lần `verify=false` là lỗi race
+### 11.8. Treating Every `verify=false` as a Race Bug
 
-`verify=false` có thể do message bị sửa, sai public key, sai context, sai encoding, không khớp thuật toán hoặc đơn giản là chữ ký không hợp lệ. **Không kết luận race chỉ từ `false`**. Cần xác nhận sự cô lập phiên, kiểm tra byte đầu vào và các thành phần giao thức. Đồng thời không in khóa riêng hoặc dữ liệu bí mật ra log để debug.
+`verify=false` can stem from modified messages, wrong public keys, wrong contexts, wrong encoding, algorithm mismatch, or simply an invalid signature. **Do not diagnose a race from `false` alone.** Confirm session isolation, inspect input bytes, and check protocol components. Also never print private keys or secret data to logs while debugging.
 
-## 12. Kiểm thử thiết kế nhiều luồng và khả năng quan sát
+## 12. Testing Multi-Threaded Designs and Observability
 
-**Bộ kiểm thử nên có:**
+**Recommended test suite:**
 
-| Nhóm test | Kỳ vọng |
+| Test Group | Expectation |
 | --- | --- |
-| Ký/xác minh một request | Kết quả `true` với public key đúng |
-| Sửa một byte message | `verify` trả `false` (hoặc xử lý lỗi định dạng theo provider) |
-| Dùng sai public key | Không xác minh thành công |
-| Ký nhiều request **song song** | Mỗi chữ ký chỉ xác minh đối với đúng dữ liệu của request đó |
-| Mô phỏng xen kẽ `update` trên **instance chung** | Chứng minh dữ liệu ghép có thể tạo chữ ký sai mục tiêu |
-| Ký rồi ký tiếp **tuần tự** | Hợp lệ nếu dùng đúng reset/reinit |
-| Verify rồi verify tiếp **tuần tự** | Hợp lệ với cùng key và mỗi message được update riêng |
-| Đổi thuật toán, key, mode, context | Không có state cũ ảnh hưởng thao tác mới |
-| HSM/provider giới hạn phiên | Có chính sách queue, backpressure, timeout và error handling |
-| Message đa byte Unicode | Encoding và các byte được ký phải xác định |
+| Sign/verify single request | Returns `true` with the matching public key |
+| Modify one message byte | `verify` returns `false` (or provider format error handling) |
+| Wrong public key | Does not verify successfully |
+| Sign multiple requests **in parallel** | Each signature verifies only against its own request's data |
+| Simulate interleaved `update` on a **shared instance** | Proves concatenated data can produce a signature for the wrong target |
+| Sign then sign again **sequentially** | Valid when using proper reset/reinit |
+| Verify then verify again **sequentially** | Valid with same key and each message updated separately |
+| Switch algorithm, key, mode, context | No stale state leaks into the new operation |
+| HSM/provider session limits | Queueing, backpressure, timeout, and error-handling policies in place |
+| Multi-byte Unicode messages | Encoding and signed bytes are deterministic |
 
-**Dấu hiệu quan sát** hữu ích: mã yêu cầu không nhạy cảm, key ID *không chứa khóa bí mật*, thuật toán, mode/context ID, số byte message, loại lỗi/latency, provider name. Không lưu private seed, nội dung nhạy cảm hoặc toàn bộ signature theo mặc định nếu không có chính sách thích hợp.
+**Useful observability signals:** non-sensitive request ID, *non-secret* key ID, algorithm, mode/context ID, message byte count, error type/latency, provider name. Never store private seeds, sensitive payloads, or full signatures by default without an appropriate policy.
 
-Nếu nghi có race, có thể thêm test interleaving **có điều khiển** ở layer nghiệp vụ (latch/barrier chỉ để xác định thứ tự), nhưng **không** thiết kế test dựa vào provider phải phát sinh kết quả hỏng trong một lần race: kết quả không được Java SE bảo đảm và có thể khác trên các máy.
+If a race is suspected, add **controlled** interleaving tests at the business layer (latch/barrier solely to establish ordering), yet **do not** write tests relying on a provider to produce corrupted output during a live race: Java SE makes no such guarantee and behavior can vary across machines.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** Hai task dùng cùng `Signature`, mỗi task gọi tuần tự `initSign → update → sign`. Có an toàn nếu các task thực thi đồng thời?  
-**Đáp án:** **không thể giả định**. Các lệnh của hai task có thể xen kẽ; cả chuỗi không atomic.
+**Question 1.** Two tasks share one `Signature`, each sequentially calling `initSign → update → sign`. Is this safe if the tasks execute concurrently?  
+**Answer:** **cannot be assumed safe**. Calls from the two tasks can interleave; the full sequence is not atomic.
 
-**Câu 2.** Có thể dùng một `Signature` để ký nhiều message không?  
-**Đáp án:** **có, theo thứ tự tuần tự và đúng trạng thái**. `sign()` reset phiên về trạng thái sau `initSign`, sau đó có thể `update` message mới. Điều này **không cấp quyền dùng chung đồng thời**.
+**Question 2.** Can one `Signature` be used to sign multiple messages?  
+**Answer:** **yes, sequentially and with proper state management**. `sign()` resets the session back to the state after `initSign`, after which you can `update` a new message. This **does not permit concurrent sharing**.
 
-**Câu 3.** Chỉ thêm `synchronized` quanh `sign()` có đủ không?  
-**Đáp án:** **không**. Phải bảo vệ `initSign`, mọi `update`, cấu hình và `sign` như **một giao dịch duy nhất**, nếu vẫn dùng instance chung.
+**Question 3.** Is adding `synchronized` around `sign()` alone sufficient?  
+**Answer:** **no**. You must protect `initSign`, all `update` calls, configuration, and `sign` as **a single transaction**, if still sharing an instance.
 
-**Câu 4.** `ThreadLocal<Signature>` có tự bảo đảm không lẫn context giữa hai request không?  
-**Đáp án:** **không**. Thread pool có thể tái sử dụng thread; cần reinit/reset và xử lý mọi tham số/cleanup đúng cách.
+**Question 4.** Does `ThreadLocal<Signature>` automatically prevent context leakage between two requests?  
+**Answer:** **no**. Thread pools reuse threads; you must reinitialize/reset and handle all parameters/cleanup properly.
 
-**Câu 5.** Có thể chia sẻ cặp khóa Ed25519 giữa nhiều thao tác song song nhưng tạo `Signature` riêng cho mỗi thao tác không?  
-**Đáp án:** **có trong môi trường/provider hỗ trợ việc đó**, và đó là mẫu được ví dụ áp dụng. Với HSM/provider đặc thù, phải tuân thủ chính sách concurrency của chúng.
+**Question 5.** Can an Ed25519 key pair be shared across parallel operations while creating a separate `Signature` per operation?  
+**Answer:** **yes in environments/providers that support it**, which is the pattern used in the example. For specialized HSMs/providers, follow their concurrency policies.
 
-**Câu 6.** Vì sao ví dụ in `mixedVerifiesConcatenation=true` trong khi riêng A và B đều `false`?  
-**Đáp án:** cả hai lượt `update` đã tích lũy vào **cùng một `Signature` trước khi gọi `sign`**, nên chữ ký thuộc byte `A||B`, không thuộc A hay B.
+**Question 6.** Why did the example print `mixedVerifiesConcatenation=true` while both A and B individually printed `false`?  
+**Answer:** both `update` passes accumulated into **the same `Signature` before `sign` was called**, so the signature covers bytes `A||B`, not A or B alone.
 
-## Tài liệu chính thức còn áp dụng
+## Official, Currently Applicable References
 
-- **Oracle Java SE 26 — `java.security.Signature`**: trạng thái UNINITIALIZED/SIGN/VERIFY; `initSign`, `initVerify`, `update`, `sign`, `verify` và reset sau sign/verify. https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html
-- **Oracle Java SE 25 — Security Developer's Guide**, cơ chế trạng thái của đối tượng `Signature` và quy trình ký/xác minh: https://docs.oracle.com/en/java/javase/25/security/security-developer-guide.pdf
-- **OpenJDK JEP 339 — EdDSA**, hỗ trợ `Ed25519`/`Ed448` được đưa vào Java 15: https://openjdk.org/jeps/339
-- **Oracle Java SE 26 — `EdDSAParameterSpec`**, cấu hình prehash/context theo RFC 8032: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html
-- **Oracle Java SE 26 — `ExecutorService`**, các mẫu thực thi tác vụ song song: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html
-- **RFC 8032**, chuẩn Ed25519/Ed448, chữ ký deterministic và các biến thể context/prehash: https://www.rfc-editor.org/rfc/rfc8032
+- **Oracle Java SE 26 — `java.security.Signature`**: UNINITIALIZED/SIGN/VERIFY states; `initSign`, `initVerify`, `update`, `sign`, `verify`, and reset after sign/verify. https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html
+- **Oracle Java SE 25 — Security Developer's Guide**, `Signature` object state mechanism and signing/verification workflow: https://docs.oracle.com/en/java/javase/25/security/security-developer-guide.pdf
+- **OpenJDK JEP 339 — EdDSA**, `Ed25519`/`Ed448` support introduced in Java 15: https://openjdk.org/jeps/339
+- **Oracle Java SE 26 — `EdDSAParameterSpec`**, prehash/context configuration per RFC 8032: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html
+- **Oracle Java SE 26 — `ExecutorService`**, parallel task execution patterns: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html
+- **RFC 8032**, Ed25519/Ed448 specification, deterministic signatures, and context/prehash variants: https://www.rfc-editor.org/rfc/rfc8032

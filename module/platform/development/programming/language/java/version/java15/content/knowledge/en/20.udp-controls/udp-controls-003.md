@@ -1,36 +1,36 @@
-# Phân biệt I/O chặn và không chặn khi điều khiển UDP (Java 15+)
+# Distinguishing blocking and non-blocking I/O when controlling UDP (Java 15+)
 
-## 1. Bài toán: cùng là UDP nhưng luồng xử lý có thể rất khác
+## 1. The problem: same UDP, very different processing flows
 
-Khi viết chương trình Java gửi/nhận UDP, lập trình viên thường gặp hai kiểu API:
+When writing Java programs to send/receive UDP, developers commonly encounter two API styles:
 
-- **`java.net.DatagramSocket` / `DatagramPacket`:** lập trình theo kiểu socket truyền thống, điển hình là lời gọi `receive(...)` **chặn** luồng khi chưa có datagram.
-- **`java.nio.channels.DatagramChannel`:** API NIO có thể chạy ở chế độ **chặn** (*blocking*) hoặc **không chặn** (*non-blocking*). Ở chế độ không chặn, nó có thể phối hợp với `Selector` để phục vụ nhiều socket qua một hoặc vài event-loop thread.
+- **`java.net.DatagramSocket` / `DatagramPacket`:** traditional socket-style programming, typically with a `receive(...)` call that **blocks** the thread when no datagram is available yet.
+- **`java.nio.channels.DatagramChannel`:** an NIO API that can run in **blocking** or **non-blocking** mode. In non-blocking mode, it can work with a `Selector` to serve many sockets across one or a few event-loop threads.
 
-**Điểm quan trọng nhất: UDP không tự quyết định I/O là chặn hay không chặn.** UDP là giao thức vận chuyển datagram; trạng thái chặn/không chặn nằm ở **API và cấu hình I/O của chương trình**.
+**The most important point: UDP itself does not determine whether I/O is blocking or non-blocking.** UDP is a datagram transport protocol; blocking/non-blocking behavior belongs to the **API and the program's I/O configuration**.
 
-Bài này sẽ làm rõ:
+This lesson clarifies:
 
-1. `DatagramSocket.receive` có chờ không, và `setSoTimeout` khác non-blocking như thế nào.
-2. Vì sao **`DatagramChannel` mặc định vẫn là blocking**, dù thuộc NIO.
-3. `configureBlocking(false)` thay đổi kết quả `DatagramChannel.receive` ra sao.
-4. `Selector`, `SelectionKey.OP_READ`, `select(timeout)` và vòng lặp xử lý sự kiện hoạt động thế nào.
-5. Cách kiểm tra dữ liệu bằng `ByteBuffer`, giữ đúng ranh giới datagram và tránh vòng lặp chiếm CPU.
-6. Chọn giữa blocking và non-blocking theo số socket, mô hình luồng, độ phức tạp, đo đạc hiệu năng.
+1. Whether `DatagramSocket.receive` waits, and how `setSoTimeout` differs from non-blocking.
+2. Why **`DatagramChannel` is still blocking by default**, even though it belongs to NIO.
+3. How `configureBlocking(false)` changes the result of `DatagramChannel.receive`.
+4. How `Selector`, `SelectionKey.OP_READ`, `select(timeout)`, and the event loop work.
+5. How to inspect data using `ByteBuffer`, preserve datagram boundaries, and avoid CPU-spinning loops.
+6. Choosing between blocking and non-blocking based on socket count, threading model, complexity, and performance measurement.
 
-Đây là các API **còn áp dụng trong Java hiện đại**, tương thích Java 15. `DatagramSocket` vẫn là API hợp lệ; không nên tuyên bố nó đã bị thay thế hoặc deprecated chỉ vì NIO tồn tại. Java 15 cũng có **JEP 373**, cải tiến cách triển khai nền cho các API DatagramSocket cũ mà không bắt ứng dụng phải viết lại sang `DatagramChannel`.
+These are APIs **that still apply in modern Java**, compatible with Java 15. `DatagramSocket` remains a valid API; do not claim it has been replaced or deprecated merely because NIO exists. Java 15 also introduced **JEP 373**, improving the underlying implementation of the legacy DatagramSocket APIs without forcing applications to rewrite to `DatagramChannel`.
 
-## 2. UDP truyền datagram, không truyền một luồng byte như TCP
+## 2. UDP transmits datagrams, not a byte stream like TCP
 
-Trước khi so sánh hai kiểu I/O, phải nhớ đặc điểm UDP:
+Before comparing the two I/O styles, remember UDP's characteristics:
 
-- **Không có kết nối vận chuyển bảo đảm** giống TCP handshake. Mỗi datagram có địa chỉ đích, cổng đích, payload; phía nhận có thể nhận địa chỉ/cổng nguồn.
-- **Không bảo đảm datagram đến đích**, không bảo đảm đúng thứ tự và không tự loại trừ datagram trùng lặp.
-- **Giữ ranh giới thông điệp:** một lần nhận xử lý **một datagram**, không phải một dòng byte kéo dài như TCP. Nếu bộ đệm quá nhỏ, phần dư của datagram có thể **bị cắt bỏ**, không phải đợi lần `receive` kế tiếp để đọc tiếp.
-- UDP không tự cung cấp retry, acknowledgment, backpressure đáng tin cậy, flow control hay mã hóa. Nếu nghiệp vụ cần các thuộc tính đó, thiết kế protocol tầng ứng dụng hoặc chọn transport phù hợp.
-- `DatagramChannel.connect(remote)` **không thực hiện TCP handshake**. Nó đặt địa chỉ peer mặc định/điều kiện nhận-gửi và cho phép dùng `read/write` trên channel đã connect, nhưng không biến UDP thành TCP.
+- **No guaranteed transport connection** like a TCP handshake. Each datagram has a destination address, destination port, and payload; the receiver can obtain the source address/port.
+- **No guarantee datagrams arrive**, no ordering guarantee, and no automatic duplicate elimination.
+- **Message boundaries are preserved:** one receive processes **one datagram**, not a continuous byte stream like TCP. If the buffer is too small, the excess portion of the datagram may be **truncated**, rather than waiting for the next `receive` to read the rest.
+- UDP does not automatically provide retries, acknowledgments, reliable backpressure, flow control, or encryption. If the business requirements need those properties, design an application-layer protocol or choose an appropriate transport.
+- `DatagramChannel.connect(remote)` **does not perform a TCP handshake**. It sets a default peer address / send-receive filter and enables `read/write` on the connected channel, but does not turn UDP into TCP.
 
-Ví dụ một datagram:
+Example of a datagram:
 
 ~~~text
 Sender: 127.0.0.1:53001
@@ -39,31 +39,31 @@ Sender: 127.0.0.1:53001
     v
 Receiver: 127.0.0.1:53002
     |
-    +-- Được nhận => một thao tác receive lấy datagram đó
+    +-- Received => one receive operation retrieves that datagram
     |
-    +-- Chưa có datagram => lời gọi có thể chờ hoặc trả về ngay
-        tùy BLOCKING MODE của API
+    +-- No datagram yet => the call may wait or return immediately
+        depending on the API's BLOCKING MODE
 ~~~
 
-**Blocking/non-blocking nói về hành vi gọi I/O của thread**, không nói về khả năng datagram đến đích, tính tin cậy hay tính thứ tự của UDP.
+**Blocking/non-blocking describes the thread's I/O call behavior**, not UDP's delivery likelihood, reliability, or ordering.
 
-## 3. I/O chặn (blocking) nghĩa là gì?
+## 3. What does blocking I/O mean?
 
-**Blocking I/O** là kiểu lời gọi có thể khiến thread đang thực thi **đợi** cho tới khi có điều kiện tiến hành, hoặc xuất hiện timeout/lỗi/ngắt do đóng socket hay nguyên nhân khác.
+**Blocking I/O** is a style of call that can make the executing thread **wait** until a condition to proceed occurs, or a timeout/error/interruption from closing the socket or another cause happens.
 
-Với UDP, ví dụ kinh điển:
+With UDP, the classic example:
 
 ~~~java
 DatagramSocket socket = new DatagramSocket(9999);
 byte[] bytes = new byte[2048];
 DatagramPacket packet = new DatagramPacket(bytes, bytes.length);
 
-socket.receive(packet); // CHO den khi co datagram hoac loi/timeout.
+socket.receive(packet); // WAITS until a datagram arrives or an error/timeout occurs.
 ~~~
 
-Nếu chưa có UDP datagram phù hợp, thread gọi `receive` không được trả lại ngay để tự xử lý việc khác. Khi datagram đến, `DatagramPacket` chứa payload, độ dài thực nhận, địa chỉ và cổng nguồn.
+If no matching UDP datagram is available yet, the thread calling `receive` does not return immediately to do other work. When a datagram arrives, `DatagramPacket` holds the payload, actual received length, source address, and source port.
 
-Trong code thật cần đóng socket khi không dùng nữa:
+In real code, close the socket when no longer needed:
 
 ~~~java
 try (DatagramSocket socket = new DatagramSocket(9999)) {
@@ -74,19 +74,19 @@ try (DatagramSocket socket = new DatagramSocket(9999)) {
 }
 ~~~
 
-Đây là **minh họa socket nghe cổng 9999**, không phải chương trình đầy đủ có sender. Nếu không có datagram gửi đến, lệnh `receive` có thể chờ rất lâu.
+This **illustrates a socket listening on port 9999**, not a complete program with a sender. If no datagram is sent, `receive` can wait a very long time.
 
-### 3.1. `DatagramSocket.setSoTimeout`: giới hạn thời gian chờ, không chuyển thành NIO
+### 3.1. `DatagramSocket.setSoTimeout`: limits wait time, does not switch to NIO
 
-`DatagramSocket` có API:
+`DatagramSocket` provides the API:
 
 ~~~java
 socket.setSoTimeout(1000);
 ~~~
 
-Giá trị là **milliseconds**. Khi `SO_TIMEOUT > 0`, một `receive` đang chờ có thể ném `SocketTimeoutException` nếu hết thời hạn mà không nhận được datagram phù hợp. `SO_TIMEOUT == 0` có nghĩa **chờ vô hạn** cho đến khi có dữ liệu, đóng socket hoặc lỗi khác.
+The value is in **milliseconds**. When `SO_TIMEOUT > 0`, a waiting `receive` may throw `SocketTimeoutException` if the deadline expires without receiving a matching datagram. `SO_TIMEOUT == 0` means **wait indefinitely** until data arrives, the socket is closed, or another error occurs.
 
-Ví dụ trong ngữ cảnh đã có socket:
+Example given an existing socket:
 
 ~~~java
 try {
@@ -97,26 +97,26 @@ try {
 }
 ~~~
 
-**`setSoTimeout(1000)` vẫn là blocking I/O**: thread có thể **chờ tới 1000 ms**. Timeout không làm `receive` lập tức trả “chưa có packet” như một channel non-blocking.
+**`setSoTimeout(1000)` is still blocking I/O**: the thread can **wait up to 1000 ms**. A timeout does not make `receive` immediately return "no packet yet" like a non-blocking channel.
 
-Sau khi ném `SocketTimeoutException`, socket vẫn hợp lệ nếu không có nguyên nhân lỗi khác; bạn có thể tiếp tục nhận datagram hoặc thực hiện logic timeout.
+After throwing `SocketTimeoutException`, the socket remains valid if no other error occurred; you can keep receiving datagrams or run timeout logic.
 
-### 3.2. Khi nào blocking phù hợp?
+### 3.2. When is blocking suitable?
 
-Blocking UDP thường phù hợp với:
+Blocking UDP is often suitable for:
 
-- Chương trình nhỏ, một hoặc ít socket UDP, lưu lượng vừa phải.
-- Công cụ chẩn đoán, tác vụ nền đơn giản, client gửi rồi đợi response.
-- Một thread chuyên nhận datagram, đẩy dữ liệu sang hàng đợi/worker pool.
-- Server có ít đầu vào và cần code dễ hiểu, dễ debug hơn một event loop.
+- Small programs, one or a few UDP sockets, moderate traffic.
+- Diagnostic tools, simple background tasks, clients sending a request and waiting for a response.
+- One dedicated thread receiving datagrams and pushing data to a queue/worker pool.
+- Servers with few inputs needing code that is easier to understand and debug than an event loop.
 
-**Chặn thread không tự động đồng nghĩa “chậm”.** JVM/OS có thể ngủ thread hiệu quả khi chờ dữ liệu. Với số socket và số thread phù hợp, blocking design có thể đơn giản, ổn định và đủ hiệu năng.
+**Blocking a thread does not automatically mean "slow".** The JVM/OS can efficiently park a thread while waiting for data. With an appropriate number of sockets and threads, a blocking design can be simple, stable, and performant enough.
 
-## 4. `DatagramChannel`: NIO nhưng mặc định vẫn chặn
+## 4. `DatagramChannel`: NIO, yet still blocking by default
 
-Một ngộ nhận phổ biến: “Dùng `java.nio` thì tự động non-blocking.” **Sai.**
+A common misconception: "Using `java.nio` is automatically non-blocking." **False.**
 
-`DatagramChannel.open(...)` tạo một channel **ở blocking mode theo mặc định**. Có thể kiểm tra `channel.isBlocking()`.
+`DatagramChannel.open(...)` creates a channel **in blocking mode by default**. You can check `channel.isBlocking()`.
 
 ~~~java
 import java.net.InetSocketAddress;
@@ -129,9 +129,9 @@ try (DatagramChannel channel = DatagramChannel.open()) {
 }
 ~~~
 
-Một `DatagramChannel` ở blocking mode sẽ có `receive(ByteBuffer)` **chờ** nếu chưa có datagram phù hợp, giống ý nghĩa chờ dữ liệu của socket thông thường.
+A `DatagramChannel` in blocking mode has `receive(ByteBuffer)` **wait** if no matching datagram is available yet, similar to waiting for data on an ordinary socket.
 
-Khác biệt trong API là dữ liệu được ghi vào `ByteBuffer` và `receive` trả về `SocketAddress` của nguồn:
+The API difference is that data is written into a `ByteBuffer` and `receive` returns the source's `SocketAddress`:
 
 ~~~java
 ByteBuffer buffer = ByteBuffer.allocate(2048);
@@ -139,66 +139,66 @@ SocketAddress sender = channel.receive(buffer);
 buffer.flip();
 ~~~
 
-Đoạn trên là **minh họa trong ngữ cảnh có `channel`**, chưa phải chương trình đầy đủ. Nếu chưa có datagram, `receive` có thể chặn lâu. `buffer.flip()` chuẩn bị vùng bytes vừa ghi để đọc.
+The snippet above is **illustrative in a context with `channel`**, not a complete program. If no datagram is available, `receive` can block for a long time. `buffer.flip()` prepares the written bytes for reading.
 
-### 4.1. `ByteBuffer` có state: position, limit, capacity
+### 4.1. `ByteBuffer` has state: position, limit, capacity
 
-Quy trình đọc đúng thường là:
+The proper reading workflow is typically:
 
 ~~~java
 buffer.clear();                 // position = 0, limit = capacity
-SocketAddress source = channel.receive(buffer); // ghi bytes
+SocketAddress source = channel.receive(buffer); // write bytes
 if (source != null) {
-    buffer.flip();              // position = 0, limit = bytes da ghi
+    buffer.flip();              // position = 0, limit = bytes written
     String text = StandardCharsets.UTF_8.decode(buffer).toString();
 }
 ~~~
 
-Trong đoạn minh họa, cần import `java.nio.ByteBuffer`, `java.net.SocketAddress` và `java.nio.charset.StandardCharsets`. Không phải ví dụ độc lập nếu chưa có `channel`/`buffer`.
+In the illustrative snippet, imports for `java.nio.ByteBuffer`, `java.net.SocketAddress`, and `java.nio.charset.StandardCharsets` are needed. It is not standalone without `channel`/`buffer`.
 
-- `clear()` **không xóa byte thật** trong bộ đệm; nó đặt lại chỉ số để ghi dữ liệu mới.
-- `receive` đẩy bytes vào `ByteBuffer` tại `position` hiện tại, tăng position.
-- `flip()` chuyển buffer từ trạng thái ghi sang đọc.
-- Nếu quên `clear` trước lần nhận tiếp theo, buffer có thể không còn chỗ ghi.
-- Nếu quên `flip`, decoder có thể đọc phần vùng rỗng hoặc dữ liệu sai.
+- `clear()` **does not erase actual bytes** in the buffer; it resets indices for writing new data.
+- `receive` writes bytes into `ByteBuffer` at the current `position`, advancing position.
+- `flip()` switches the buffer from writing state to reading state.
+- If you forget `clear` before the next receive, the buffer may have no space left to write.
+- If you forget `flip`, the decoder may read empty space or wrong data.
 
-Với UDP, **mỗi datagram phải được xử lý theo đúng độ dài**. Không giả định một lần nhận luôn đủ toàn bộ datagram nếu capacity nhỏ hơn payload.
+With UDP, **each datagram must be processed according to its exact length**. Do not assume one receive always captures the entire datagram if capacity is smaller than the payload.
 
-## 5. I/O không chặn: `configureBlocking(false)`
+## 5. Non-blocking I/O: `configureBlocking(false)`
 
-Để đưa `DatagramChannel` sang non-blocking mode, gọi:
+To put a `DatagramChannel` into non-blocking mode, call:
 
 ~~~java
 channel.configureBlocking(false);
 System.out.println(channel.isBlocking()); // false
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 buffer.clear();
 SocketAddress source = channel.receive(buffer);
 if (source == null) {
-    // Khong co datagram san sang o thoi diem nay.
-    // Thread KHONG bi giu cho packet.
+    // No datagram is ready at this moment.
+    // Thread is NOT held waiting for a packet.
 } else {
     buffer.flip();
-    // Xu ly mot datagram duoc nhan.
+    // Process one received datagram.
 }
 ~~~
 
-**Ngữ nghĩa cốt lõi:**
+**Core semantics:**
 
-- Ở blocking mode, `receive` có thể **chờ tới khi có datagram**.
-- Ở non-blocking mode, nếu chưa có datagram, `receive` **trả `null` ngay** thay vì chờ.
-- Nếu có datagram, nó ghi bytes vào buffer và trả `SocketAddress` nguồn.
-- `null` **không** có nghĩa kết nối đóng, peer offline hoặc UDP “đã kết thúc”. Nó chỉ có nghĩa **chưa có datagram khả dụng ngay lúc đó**.
-- `receive` có thể ném `IOException` hoặc lỗi khi channel đã đóng/operation không hợp lệ. Phải xử lý exception riêng, không biến tất cả exception thành trạng thái “chưa có dữ liệu”.
+- In blocking mode, `receive` may **wait until a datagram arrives**.
+- In non-blocking mode, if no datagram is available yet, `receive` **returns `null` immediately** instead of waiting.
+- If a datagram is available, it writes bytes into the buffer and returns the source `SocketAddress`.
+- `null` does **not** mean the connection closed, the peer is offline, or UDP "ended". It only means **no datagram is available at that exact moment**.
+- `receive` can throw `IOException` or errors when the channel is closed or an operation is invalid. Handle exceptions separately; do not collapse all exceptions into "no data yet".
 
-Không đặt trong vòng lặp liên tục kiểu sau mà không có cơ chế chờ:
+Do not put it in a tight loop like this without a waiting mechanism:
 
 ~~~java
-// BUG: CPU co the bi su dung cao khi socket rong.
+// BUG: CPU usage can spike high when the socket is empty.
 while (true) {
     buffer.clear();
     SocketAddress source = channel.receive(buffer);
@@ -209,25 +209,25 @@ while (true) {
 }
 ~~~
 
-Đây là **pseudocode minh họa lỗi**, `processDatagram` không phải API JDK. Lặp liên tục khi `receive==null` sẽ khiến thread quay vòng, tốn CPU mà không có dữ liệu.
+This is **bug-illustrating pseudocode**; `processDatagram` is not a JDK API. Looping continuously when `receive==null` causes the thread to spin and burn CPU with no data.
 
-Giải pháp phổ biến là **`Selector` chờ sự kiện readiness**, hoặc dùng lịch poll có kiểm soát khi bài toán rất nhỏ.
+Common solutions are a **`Selector` waiting for readiness events**, or a controlled polling schedule for very small tasks.
 
-### 5.1. Không chặn ≠ không bao giờ đợi ở mọi nơi
+### 5.1. Non-blocking != never waiting anywhere
 
-Ở event loop, **channel được cấu hình non-blocking** để mỗi thao tác `receive` không giữ thread quá lâu. Tuy nhiên, chính event loop vẫn có thể **chờ** trong `selector.select()` để tránh chiếm CPU.
+In an event loop, **channels are configured non-blocking** so each `receive` operation never holds the thread long. However, the event loop itself can still **wait** inside `selector.select()` to avoid consuming CPU.
 
-Đây không phải mâu thuẫn:
+This is not a contradiction:
 
-- `DatagramChannel.receive` không chặn.
-- `Selector.select(timeout)` **có thể chặn thread event loop** cho tới khi có channel sẵn sàng hoặc timeout.
-- Khi `select` báo sẵn sàng, event loop xử lý nhanh những datagram đang chờ.
+- `DatagramChannel.receive` does not block.
+- `Selector.select(timeout)` **can block the event-loop thread** until a channel is ready or the timeout expires.
+- When `select` reports readiness, the event loop quickly processes the pending datagrams.
 
-**Non-blocking I/O không nhất thiết là “không có thread chờ”.** Nó là cách tổ chức chờ **sự kiện tập trung** thay vì tạo một thread blocking trên mỗi socket.
+**Non-blocking I/O does not necessarily mean "no thread waits".** It is a way of organizing **centralized waiting on events** rather than creating one blocking thread per socket.
 
-## 6. `Selector` và `OP_READ`: chờ có khả năng nhận
+## 6. `Selector` and `OP_READ`: waiting for readability
 
-`Selector` theo dõi nhiều `SelectableChannel` qua các `SelectionKey`. `DatagramChannel` hỗ trợ đăng ký readiness khi **đang ở non-blocking mode**.
+`Selector` monitors multiple `SelectableChannel`s via `SelectionKey`s. `DatagramChannel` supports readiness registration when **in non-blocking mode**.
 
 ~~~java
 channel.configureBlocking(false);
@@ -237,34 +237,34 @@ try (Selector selector = Selector.open()) {
 
     int selected = selector.select(1000);
     if (selected > 0) {
-        // Co it nhat mot key bao readiness.
-        // Duyet selector.selectedKeys() va receive(...)
+        // At least one key reported readiness.
+        // Iterate selector.selectedKeys() and receive(...)
     }
 }
 ~~~
 
-**Điều kiện bắt buộc:** Channel đã đăng ký với một selector phải ở non-blocking mode; cố đăng ký channel đang blocking có thể ném `IllegalBlockingModeException`.
+**Mandatory requirement:** A channel registered with a selector must be in non-blocking mode; attempting to register a blocking channel may throw `IllegalBlockingModeException`.
 
-Các khái niệm:
+Key concepts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `channel.configureBlocking(false)` | Cho phép các thao tác I/O channel trả về ngay khi chưa thể hoàn thành. |
-| `selector.register(channel, OP_READ)` hoặc `channel.register(selector, OP_READ)` | Yêu cầu selector theo dõi khả năng đọc của channel. |
-| `selector.select(timeout)` | Chờ tối đa khoảng thời gian được chỉ định để có readiness; có thể trả `0` khi hết thời gian. |
-| `selector.selectNow()` | Kiểm tra readiness **không chờ**. |
-| `selector.selectedKeys()` | Các key đã được chọn trong lượt xử lý; ứng dụng phải xử lý và loại key khỏi selected set. |
-| `key.isReadable()` | Channel được báo khả năng đọc theo `OP_READ`. |
-| `channel.receive(buffer)` | Thực sự đọc datagram nếu có; trong non-blocking mode có thể vẫn trả `null`. |
-| `key.cancel()` | Hủy registration khi không còn cần theo dõi channel. |
+| `channel.configureBlocking(false)` | Allows channel I/O operations to return immediately when unable to complete yet. |
+| `selector.register(channel, OP_READ)` or `channel.register(selector, OP_READ)` | Asks the selector to monitor the channel for readability. |
+| `selector.select(timeout)` | Waits at most the specified duration for readiness; may return `0` on timeout. |
+| `selector.selectNow()` | Checks readiness **without waiting**. |
+| `selector.selectedKeys()` | The keys selected in this pass; the application must process and remove keys from the selected set. |
+| `key.isReadable()` | The channel is reported readable under `OP_READ`. |
+| `channel.receive(buffer)` | Actually reads a datagram if present; in non-blocking mode may still return `null`. |
+| `key.cancel()` | Cancels the registration when the channel no longer needs monitoring. |
 
-**Readiness là một gợi ý rằng operation có thể tiến hành, không phải một cam kết nghiệp vụ.** Một thread khác có thể đọc mất datagram trước khi event loop gọi `receive`; non-blocking `receive` phải luôn xử lý được kết quả `null`.
+**Readiness is a hint that an operation may proceed, not a business guarantee.** Another thread might read the datagram before the event loop calls `receive`; non-blocking `receive` must always handle a `null` result.
 
-### 6.1. Vì sao nên remove/clear selected keys?
+### 6.1. Why remove/clear selected keys?
 
-Sau `select`, `Selector.selectedKeys()` là một tập các key mà selector đã chọn. Nếu không loại bỏ key sau khi xử lý, event loop có thể tiếp tục xử lý lại một key đã chọn và tạo logic lặp không mong muốn.
+After `select`, `Selector.selectedKeys()` is the set of keys selected by the selector. If you do not remove a key after handling it, the event loop may keep reprocessing an already-selected key and cause unwanted repeated logic.
 
-Một pattern phổ biến:
+A common pattern:
 
 ~~~java
 Iterator<SelectionKey> iterator = selector.selectedKeys().iterator();
@@ -281,30 +281,30 @@ while (iterator.hasNext()) {
         SocketAddress source = dc.receive(buffer);
         if (source != null) {
             buffer.flip();
-            // Xu ly datagram.
+            // Process datagram.
         }
     }
 }
 ~~~
 
-Đây là **mảnh mã minh họa trong event loop**, chưa phải class độc lập. Cần các biến và imports phù hợp.
+This is an **illustrative code snippet inside an event loop**, not a standalone class. Appropriate variables and imports are required.
 
-### 6.2. `OP_WRITE` và nguy cơ busy loop
+### 6.2. `OP_WRITE` and the risk of a busy loop
 
-`DatagramChannel` hỗ trợ hoạt động gửi; với non-blocking mode, `send(ByteBuffer, SocketAddress)` có thể **trả 0** khi hệ thống không thể gửi datagram ngay. Một event loop có thể theo dõi `OP_WRITE` khi có dữ liệu cần gửi lại.
+`DatagramChannel` supports sending; in non-blocking mode, `send(ByteBuffer, SocketAddress)` may **return 0** when the system cannot send the datagram immediately. An event loop can monitor `OP_WRITE` when there is pending data to retry sending.
 
-Tuy nhiên, ở nhiều môi trường, socket UDP thường **luôn được đánh dấu writable**. Nếu đăng ký `OP_WRITE` không điều kiện trong mọi vòng lặp, `select` có thể trả ngay liên tục và làm CPU cao. Vì vậy:
+However, in many environments, a UDP socket is often **always marked writable**. If `OP_WRITE` is registered unconditionally on every loop iteration, `select` may return immediately in a tight loop and spike CPU. Therefore:
 
-1. Chỉ quan tâm `OP_WRITE` khi có lý do thực sự cần gửi lại/buffer pending.
-2. Xử lý `send` và kết quả số byte gửi một cách chính xác.
-3. Bỏ `OP_WRITE` khỏi interest set khi không còn việc gửi đang chờ.
-4. Không giả định OS cung cấp congestion/backpressure đáng tin cậy cho UDP giống TCP.
+1. Only show interest in `OP_WRITE` when there is an actual pending send/retry buffer.
+2. Handle `send` and its returned byte count accurately.
+3. Remove `OP_WRITE` from the interest set when no sends remain pending.
+4. Do not assume the OS provides reliable congestion/backpressure for UDP like TCP.
 
-Đối với bài học nhận UDP, `OP_READ` là event quan trọng nhất.
+For a lesson on receiving UDP, `OP_READ` is the most important event.
 
-### 6.3. Selector theo dõi nhiều channel, không phải từng datagram
+### 6.3. A Selector monitors multiple channels, not individual datagrams
 
-Một selector có thể đăng ký nhiều `DatagramChannel`, mỗi channel bind vào một cổng/interface khác nhau. **Một key tương ứng một channel**, không phải từng datagram. Khi channel readable, ứng dụng có thể nhận **nhiều datagram đang chờ** trong một lượt:
+One selector can register many `DatagramChannel`s, each bound to a different port/interface. **One key corresponds to one channel**, not one datagram. When a channel is readable, the application can receive **multiple queued datagrams** in one turn:
 
 ~~~java
 for (int n = 0; n < 32; n++) {
@@ -314,22 +314,22 @@ for (int n = 0; n < 32; n++) {
         break;
     }
     buffer.flip();
-    // Xu ly datagram nay.
+    // Process this datagram.
 }
 ~~~
 
-Số `32` là **giới hạn batch minh họa**, giúp event loop không để một socket có lưu lượng lớn chiếm hết CPU của các socket khác. Phần xử lý datagram cần đầy đủ, thường đẩy công việc nặng sang worker/queue riêng.
+The number `32` is an **illustrative batch cap**, preventing the event loop from letting one high-traffic socket starve other sockets of CPU. Datagram processing should be complete, typically offloading heavy work to a separate worker/queue.
 
-## 7. Ví dụ Java hoàn chỉnh: blocking, non-blocking và Selector trong một chương trình
+## 7. Complete Java example: blocking, non-blocking, and Selector in one program
 
-Chương trình sau dùng **localhost IPv4 `127.0.0.1`** để không cần server bên ngoài. Nó minh họa:
+The following program uses **IPv4 localhost `127.0.0.1`** so no external server is needed. It demonstrates:
 
-- `DatagramSocket.receive` với `SO_TIMEOUT=120ms`.
-- `DatagramChannel` mặc định **blocking=true**.
-- Gửi datagram trước rồi nhận bằng blocking channel.
-- Chuyển channel sang **non-blocking** và xác minh `receive` trả `null` khi hàng đợi trống.
-- Đăng ký `OP_READ` với `Selector`, gửi datagram thứ hai và đọc sau readiness.
-- Quản lý `ByteBuffer.clear/flip` và đóng tài nguyên bằng try-with-resources.
+- `DatagramSocket.receive` with `SO_TIMEOUT=120ms`.
+- `DatagramChannel` defaulting to **blocking=true**.
+- Sending a datagram first and receiving via a blocking channel.
+- Switching the channel to **non-blocking** and verifying `receive` returns `null` when the queue is empty.
+- Registering `OP_READ` with a `Selector`, sending a second datagram, and reading after readiness.
+- Managing `ByteBuffer.clear/flip` and closing resources with try-with-resources.
 
 ### 7.1. File `UdpBlockingNonBlockingDemo.java`
 
@@ -425,18 +425,18 @@ public class UdpBlockingNonBlockingDemo {
 }
 ~~~
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compile and run
 
-Lưu đúng tên file rồi chạy trong terminal, không cần thư viện ngoài JDK:
+Save with the exact filename and run in a terminal, with no libraries outside the JDK:
 
 ~~~bash
 javac --release 15 -encoding UTF-8 UdpBlockingNonBlockingDemo.java
 java UdpBlockingNonBlockingDemo
 ~~~
 
-Lệnh `--release 15` cho phép biên dịch API/cú pháp phù hợp Java 15 khi dùng JDK mới hơn. Chương trình này **đã được biên dịch và chạy trên JDK 24**.
+The `--release 15` option compiles with Java 15 API/syntax compatibility when using a newer JDK. This program **has been compiled and run on JDK 24**.
 
-**Đầu ra quan sát được ở lần kiểm thử trên JDK 24/localhost:**
+**Output observed in the test run on JDK 24/localhost:**
 
 ~~~text
 socketTimeoutMs=120
@@ -451,126 +451,126 @@ selectorReceived=event
 readViaSelector=true
 ~~~
 
-**Lưu ý về UDP và scheduler:** đây là kết quả đã kiểm thử trong môi trường loopback, **không phải bảo đảm mạng và thời gian luôn cho kết quả y hệt**. `Selector.select(2000)` có thể trả `0` nếu không có readiness trong 2 giây. UDP có thể mất datagram ngay cả ở môi trường bất thường. Trong ứng dụng production phải có xử lý timeout và không giả định packet chắc chắn đến.
+**Note on UDP and the scheduler:** this is a tested result in a loopback environment, **not a guarantee that networking and timing will always produce identical output**. `Selector.select(2000)` may return `0` if there is no readiness within 2 seconds. UDP can drop datagrams even in abnormal environments. In production applications, handle timeouts and do not assume packets will definitely arrive.
 
-Giải thích từng dòng:
+Line-by-line explanation:
 
-1. `socketTimeoutMs=120`: socket blocking được cấu hình thời hạn tối đa cho `receive` là 120 ms.
-2. `socketTimeout=true`: không ai gửi UDP tới cổng socket ấy nên `receive` chờ rồi ném `SocketTimeoutException`.
-3. `defaultBlocking=true`: `DatagramChannel` vừa mở **chưa** phải non-blocking.
-4. `blockingSourcePresent=true` và `blockingReceived=blocking`: channel đã nhận một datagram gửi nội bộ.
-5. `nonBlocking=true`: sau `configureBlocking(false)`, channel không còn ở blocking mode.
-6. `noPacketReturnsNull=true`: khi chưa có datagram kế tiếp, `receive` trả `null` ngay.
-7. `selectorReady=true`: `OP_READ` được báo có thể nhận sau khi sender gửi datagram `event`.
-8. `selectorReceived=event`: event loop nhận được datagram bằng non-blocking `receive`.
-9. `readViaSelector=true`: xác nhận trong vòng xử lý selected keys đã đọc được datagram.
+1. `socketTimeoutMs=120`: the blocking socket is configured with a maximum receive wait of 120 ms.
+2. `socketTimeout=true`: nobody sends UDP to that socket's port, so `receive` waits and throws `SocketTimeoutException`.
+3. `defaultBlocking=true`: a newly opened `DatagramChannel` is **not** non-blocking yet.
+4. `blockingSourcePresent=true` and `blockingReceived=blocking`: the channel received an internally sent datagram.
+5. `nonBlocking=true`: after `configureBlocking(false)`, the channel is no longer in blocking mode.
+6. `noPacketReturnsNull=true`: when no next datagram is present, `receive` returns `null` immediately.
+7. `selectorReady=true`: `OP_READ` is reported ready to receive after the sender sends the `event` datagram.
+8. `selectorReceived=event`: the event loop receives the datagram using non-blocking `receive`.
+9. `readViaSelector=true`: confirms that the datagram was read during the selected-keys processing loop.
 
-Chương trình **gửi trước khi gọi `receive`** trong trường hợp blocking để tránh làm bài học phụ thuộc thời gian một thread khác phải đến đúng lúc. Mục đích là kiểm tra **chế độ và kết quả của API**, không cố chứng minh một thread bị block đúng bao nhiêu milliseconds.
+The program **sends before calling `receive`** in the blocking case to avoid making the lesson depend on timing when another thread arrives. The goal is to test **API modes and results**, not to prove a thread blocks for an exact number of milliseconds.
 
-## 8. Các trạng thái và giá trị trả về không nên nhầm lẫn
+## 8. States and return values that should not be confused
 
-| API / tình huống | Khi có dữ liệu/sẵn sàng | Khi chưa có dữ liệu | Điều cần nhớ |
+| API / situation | When data/readiness exists | When no data yet | Thing to remember |
 | --- | --- | --- | --- |
-| `DatagramSocket.receive(DatagramPacket)` | Điền thông tin packet và trả về kiểu `void`. | Chờ; có thể `SocketTimeoutException` nếu `SO_TIMEOUT>0`. | Timeout vẫn là blocking I/O. |
-| `DatagramChannel.receive(ByteBuffer)` **blocking** | Trả `SocketAddress` nguồn. | Chờ datagram hoặc lỗi. | `DatagramChannel` mặc định ở chế độ này. |
-| `DatagramChannel.receive(ByteBuffer)` **non-blocking** | Trả `SocketAddress` nguồn. | Trả **`null` ngay**. | `null` không phải EOF. |
-| `DatagramChannel.send(ByteBuffer, target)` non-blocking | Trả số byte đã gửi. | Có thể trả **`0`** nếu không gửi được ngay. | Không dùng retry nóng không giới hạn; UDP không cam kết delivery. |
-| `Selector.select(timeout)` | Trả số key được chọn khi readiness. | Có thể trả **0** khi hết thời hạn. | Selector có thể chặn thread dù channel không chặn. |
-| `Selector.selectNow()` | Trả kết quả kiểm tra ngay. | Trả 0 nếu chưa sẵn sàng. | Poll liên tục không nghỉ dễ gây busy loop. |
+| `DatagramSocket.receive(DatagramPacket)` | Fills packet info and returns `void`. | Waits; may throw `SocketTimeoutException` if `SO_TIMEOUT>0`. | Timeout is still blocking I/O. |
+| **Blocking** `DatagramChannel.receive(ByteBuffer)` | Returns source `SocketAddress`. | Waits for datagram or error. | `DatagramChannel` defaults to this mode. |
+| **Non-blocking** `DatagramChannel.receive(ByteBuffer)` | Returns source `SocketAddress`. | Returns **`null` immediately**. | `null` is not EOF. |
+| Non-blocking `DatagramChannel.send(ByteBuffer, target)` | Returns bytes sent. | May return **`0`** if unable to send right away. | Do not spin-retry without limits; UDP does not guarantee delivery. |
+| `Selector.select(timeout)` | Returns count of selected keys on readiness. | May return **0** when deadline expires. | Selector can block the thread even though channels are non-blocking. |
+| `Selector.selectNow()` | Returns check result immediately. | Returns 0 if none ready. | Tight unthrottled polling easily causes a busy loop. |
 
-### 8.1. `receive==null` không phải đóng socket hay EOF
+### 8.1. `receive==null` is not socket closure or EOF
 
-Đối với `DatagramChannel` non-blocking, `null` là câu trả lời “không có datagram để nhận ngay lúc này”. Không phải:
+For a non-blocking `DatagramChannel`, `null` means "no datagram to receive right now". It does **not** mean:
 
-- Remote đã đóng kết nối TCP (UDP không có EOF kiểu TCP).
-- Dịch vụ nguồn vĩnh viễn offline.
-- Packet trước đó chắc chắn bị mất.
-- Có thể bỏ qua xử lý socket vĩnh viễn.
+- The remote closed a TCP connection (UDP has no TCP-style EOF).
+- The source service is permanently offline.
+- The previous packet was definitely lost.
+- The socket can be permanently ignored.
 
-Một datagram hoàn toàn có thể đến **ngay sau khi `receive` trả `null`**, đó là lý do cần `Selector` hoặc cơ chế poll hợp lý.
+A datagram can arrive **right after `receive` returns `null`**, which is why you need `Selector` or an appropriate polling mechanism.
 
-### 8.2. `send` thành công không chứng minh peer đã nhận
+### 8.2. Successful `send` does not prove the peer received it
 
-`DatagramChannel.send` trả số byte được gửi từ buffer/được chấp nhận ở phía hệ thống cục bộ, **không phải acknowledgment của remote**. Một datagram có thể bị rơi do firewall, bộ đệm, mạng hoặc ứng dụng bên nhận.
+`DatagramChannel.send` returns the number of bytes sent from the buffer / accepted locally by the system, **not a remote acknowledgment**. A datagram can be dropped by a firewall, buffers, the network, or the receiving application.
 
-Nếu cần truyền tin đáng tin cậy, phải có protocol tầng ứng dụng cho sequence, acknowledgment, retransmission, duplicate detection và timeout, hoặc chọn transport cung cấp các tính chất cần thiết.
+If reliable delivery is needed, there must be an application-layer protocol for sequence numbers, acknowledgments, retransmission, duplicate detection, and timeouts, or a transport that provides the required properties.
 
-## 9. Khi nào dùng blocking, khi nào dùng non-blocking?
+## 9. When to use blocking, when to use non-blocking?
 
-| Tiêu chí | Blocking `DatagramSocket` hoặc `DatagramChannel` | Non-blocking `DatagramChannel` + `Selector` |
+| Criterion | Blocking `DatagramSocket` or `DatagramChannel` | Non-blocking `DatagramChannel` + `Selector` |
 | --- | --- | --- |
-| Đơn giản, dễ đọc | **Rất phù hợp**, code nhận datagram tuần tự. | Cần event loop, interest set và quản lý state. |
-| Ít socket, khối lượng vừa | Thường đủ tốt. | Có thể là phức tạp không cần thiết. |
-| Nhiều socket độc lập | Có thể cần nhiều thread nhận. | **Một selector có thể multiplex nhiều channel.** |
-| Chờ khi không có packet | Thread gọi `receive` chờ. | Event loop chờ tập trung ở `select`; `receive` không chờ. |
-| CPU khi không có packet | Thường tốt: thread ngủ chờ. | Tốt nếu dùng `select`; tệ nếu busy-spin `receive==null`. |
-| Xử lý tác vụ chậm | Có thể giao cho worker pool; tránh làm nghẽn receiver. | **Càng cần** tránh chạy tác vụ dài trên event-loop thread. |
-| Debug và tư duy điều khiển | Dễ theo từng bước request/response. | Cần quan sát key state, buffers, registration, concurrency. |
-| Hiệu năng tổng thể | Phụ thuộc tải, JVM, OS, mô hình thread. | Không mặc nhiên nhanh hơn; có overhead selector và event loop. |
+| Simplicity, readability | **Very suitable**, sequential datagram-receiving code. | Requires event loop, interest set, and state management. |
+| Few sockets, moderate volume | Often good enough. | May be unnecessary complexity. |
+| Many independent sockets | May require many receiving threads. | **One selector can multiplex many channels.** |
+| Waiting when no packets arrive | Thread calling `receive` waits. | Event loop waits centrally in `select`; `receive` does not wait. |
+| CPU when idle | Usually good: thread sleeps waiting. | Good with `select`; bad if busy-spinning `receive==null`. |
+| Slow task processing | Can hand off to a worker pool; avoid stalling the receiver. | **Even more critical** to avoid running long tasks on the event-loop thread. |
+| Debugging and control flow | Easy to follow step-by-step request/response. | Must inspect key state, buffers, registration, concurrency. |
+| Overall performance | Depends on load, JVM, OS, threading model. | Not automatically faster; incurs selector and event-loop overhead. |
 
-Một cách chọn thực tế:
+A practical guideline:
 
-- **Một UDP client gửi request và chờ response:** `DatagramSocket` với `setSoTimeout` có thể đủ.
-- **Một server UDP chuyên nhận packet ở một cổng:** một blocking receiver thread + queue cũng có thể phù hợp.
-- **Gateway nhiều cổng/luồng UDP hoặc cần multiplex nhiều socket:** `DatagramChannel` non-blocking + `Selector` thường có lợi về số thread.
-- **Xử lý mỗi packet phải truy cập database/HTTP chậm:** dù dùng API nào, nên tách I/O khỏi business work, có queue/backpressure và giới hạn số task đồng thời.
+- **One UDP client sending a request and waiting for a response:** `DatagramSocket` with `setSoTimeout` may suffice.
+- **One UDP server dedicated to receiving packets on one port:** one blocking receiver thread + queue can also fit well.
+- **Gateway with many UDP ports/streams or needing to multiplex many sockets:** non-blocking `DatagramChannel` + `Selector` often saves threads.
+- **Processing each packet requires slow database/HTTP calls:** regardless of API, separate I/O from business work, with queues/backpressure and concurrency limits.
 
-Không đoán hiệu năng bằng tên API. Hãy đo throughput, latency p95/p99, CPU, memory, packet drops, context switches và số thread theo workload thực tế.
+Do not guess performance from the API name. Measure throughput, p95/p99 latency, CPU, memory, packet drops, context switches, and thread count under realistic workloads.
 
-## 10. Buffer size, datagram truncation và địa chỉ nguồn
+## 10. Buffer size, datagram truncation, and source address
 
-### 10.1. Một datagram không được chia thành nhiều lần receive
+### 10.1. One datagram is not split across multiple receive calls
 
-Giả sử client gửi một datagram có payload dài 2.000 bytes, nhưng server cấp:
+Suppose a client sends a datagram with a 2,000-byte payload, while the server allocates:
 
 ~~~java
 ByteBuffer buffer = ByteBuffer.allocate(128);
 ~~~
 
-Nếu datagram được nhận, phần vượt capacity có thể **bị bỏ**, và lần `receive` kế tiếp không tiếp tục đọc nốt 1.872 bytes còn lại. UDP giữ biên datagram, không hoạt động như stream TCP.
+If the datagram is received, the portion exceeding capacity may be **discarded**, and the next `receive` does not continue reading the remaining 1,872 bytes. UDP preserves datagram boundaries rather than operating like a TCP stream.
 
-Do đó:
+Therefore:
 
-- Xác định **maximum UDP payload** mà protocol của bạn cho phép.
-- Cấp buffer đủ chứa datagram hợp lệ, kiểm tra length và version.
-- Giới hạn kích thước để phòng DoS.
-- Tránh gửi datagram quá lớn gây **IP fragmentation**, dễ tăng rủi ro mất packet.
-- Nếu cần payload lớn, thiết kế fragmentation/reassembly có giới hạn và chống duplicate, hoặc dùng transport khác.
+- Define the **maximum UDP payload** allowed by your protocol.
+- Allocate buffers large enough for valid datagrams; check length and version.
+- Cap sizes to guard against DoS.
+- Avoid sending oversized datagrams that cause **IP fragmentation**, increasing packet-loss risk.
+- If large payloads are needed, design bounded, duplicate-resistant fragmentation/reassembly, or use another transport.
 
-`DatagramPacket` còn có offset và length. Nếu tái sử dụng cùng một đối tượng `DatagramPacket` qua nhiều lần `receive`, phải **reset length về capacity cho lần nhận tiếp theo** khi cần, vì giá trị length sau receive phản ánh dữ liệu đã nhận.
+`DatagramPacket` also has offset and length. When reusing the same `DatagramPacket` across multiple `receive` calls, you must **reset length to capacity for the next receive** as needed, because length after receive reflects the received data.
 
-### 10.2. `SocketAddress` trả về giúp xác định nguồn
+### 10.2. Returned `SocketAddress` identifies the source
 
-`DatagramChannel.receive` trả `SocketAddress` nguồn của datagram được nhận:
+`DatagramChannel.receive` returns the source `SocketAddress` of the received datagram:
 
 ~~~java
 SocketAddress source = channel.receive(buffer);
 if (source != null) {
-    // source la dia chi/port nguon cua datagram.
+    // source is the source address/port of the datagram.
 }
 ~~~
 
-**Nguồn UDP không phải chứng thực danh tính.** Địa chỉ và cổng nguồn có thể bị giả mạo tùy topology; nếu request có tác động nhạy cảm, cần cơ chế xác thực/chữ ký/MAC hoặc giao thức bảo mật phù hợp.
+**UDP source is not identity authentication.** Source address and port can be spoofed depending on topology; if a request has sensitive effects, use authentication/signatures/MAC or an appropriate security protocol.
 
-Không tự gửi phản hồi chứa dữ liệu nhạy cảm tới địa chỉ nguồn không tin cậy. Bảo vệ hệ thống khỏi UDP reflection/amplification bằng rate limit, giới hạn response size và điều kiện xác thực khi cần.
+Do not send replies containing sensitive data to an untrusted source address. Protect the system from UDP reflection/amplification with rate limits, response-size limits, and authentication checks when needed.
 
-### 10.3. `connect` không tạo tính tin cậy
+### 10.3. `connect` does not create reliability
 
-`DatagramChannel.connect(remote)` chỉ liên kết channel với một peer và cho phép dùng `read`/`write` như thao tác với peer mặc định; nó **không bảo đảm** peer tồn tại, không tự xác minh người nhận, không tạo một kết nối TCP.
+`DatagramChannel.connect(remote)` only binds the channel to a peer and allows using `read`/`write` against that default peer; it **does not guarantee** the peer exists, does not verify the recipient, and does not create a TCP connection.
 
-Khi non-blocking, `read/write` của channel đã connect cũng tuân theo mode non-blocking. Nhưng vẫn là UDP: packet có thể mất, sai thứ tự, trùng lặp; việc xử lý retry và xác thực vẫn cần thiết.
+When non-blocking, `read/write` on a connected channel also follow non-blocking mode. Yet it is still UDP: packets can be lost, reordered, or duplicated; retry and authentication handling remain necessary.
 
-### 10.4. IPv4 và IPv6
+### 10.4. IPv4 and IPv6
 
-Ví dụ dùng `StandardProtocolFamily.INET` và `127.0.0.1` để rõ ràng IPv4. Nếu hệ thống dùng IPv6, cấu hình địa chỉ/protocol family tương ứng, ví dụ `INET6`, theo yêu cầu môi trường.
+The example uses `StandardProtocolFamily.INET` and `127.0.0.1` to be explicit about IPv4. If the system uses IPv6, configure the corresponding address/protocol family, such as `INET6`, per environment requirements.
 
-Không mặc định `localhost` luôn phân giải thành IPv4; một số máy dùng IPv6 loopback `::1` trước. Khi thử nghiệm đa môi trường, chọn family/address nhất quán và không hard-code network interface production vào ví dụ.
+Do not assume `localhost` always resolves to IPv4; some machines use IPv6 loopback `::1` first. When testing across environments, pick consistent family/addresses and do not hard-code production network interfaces into examples.
 
-## 11. Event loop đúng không nên làm các việc nặng ngay trong vòng đọc
+## 11. A proper event loop should not do heavy work inside the read loop
 
-Non-blocking I/O cho phép một thread quản lý nhiều channel, nhưng nếu xử lý một datagram mất nhiều thời gian ngay trong event loop, các socket khác sẽ không được phục vụ kịp thời.
+Non-blocking I/O lets one thread manage many channels, but if processing one datagram takes a long time directly inside the event loop, other sockets will not be served in time.
 
-Mô hình tham khảo:
+Reference model:
 
 ~~~text
 Selector thread
@@ -579,136 +579,136 @@ Selector thread
     |
     +-- selected OP_READ
     |
-    +-- receive ByteBuffer, copy bytes can thiet
+    +-- receive ByteBuffer, copy necessary bytes
     |
-    +-- validate size/header nhanh
+    +-- fast size/header validation
     |
-    +-- queue co gioi han -> worker pool / business handlers
+    +-- bounded queue -> worker pool / business handlers
     |
-    +-- tiep tuc doc socket khac
+    +-- continue reading other sockets
 ~~~
 
-Worker có thể phân tích payload, gọi database hoặc thực hiện tính toán phức tạp; event loop tiếp tục I/O. **Phải sao chép payload trước khi tái sử dụng `ByteBuffer`** nếu worker xử lý bất đồng bộ; nếu không, worker có thể đọc nhầm bytes của datagram kế tiếp.
+Workers can parse payloads, query databases, or run complex computations; the event loop continues I/O. **You must copy the payload before reusing `ByteBuffer`** if workers process asynchronously; otherwise, a worker could accidentally read bytes from the next datagram.
 
-Các điểm kỹ thuật quan trọng:
+Important technical points:
 
-- Giới hạn kích thước queue, số concurrent tasks và chính sách khi queue đầy. UDP không cung cấp backpressure end-to-end mặc định.
-- Tránh dùng `ByteBuffer` mutable chung giữa nhiều threads nếu không có đồng bộ hoặc tách ownership.
-- Dùng `SelectionKey.attach(...)` để giữ state per-channel khi cần, nhưng không giữ tài nguyên mãi.
-- Khi thay interest ops hoặc đăng ký channel từ thread khác, dùng `Selector.wakeup()` phù hợp để event loop sớm xử lý thay đổi.
-- Xử lý hủy key, đóng socket, exception và shutdown; không tạo vòng vô hạn nuốt lỗi.
-- Nếu một channel luôn readable vì nhiều datagram, giới hạn số packet xử lý mỗi lần để socket khác không đói tài nguyên.
+- Bound queue sizes, concurrent tasks, and full-queue policies. UDP does not provide default end-to-end backpressure.
+- Avoid sharing a mutable `ByteBuffer` across multiple threads without synchronization or ownership transfer.
+- Use `SelectionKey.attach(...)` to hold per-channel state when needed, without retaining resources forever.
+- When changing interest ops or registering channels from another thread, use `Selector.wakeup()` appropriately so the event loop sees changes promptly.
+- Handle key cancellation, socket closure, exceptions, and shutdown; do not create an infinite loop swallowing errors.
+- If one channel is always readable due to heavy datagram traffic, cap packets processed per pass so other sockets do not starve.
 
-**Một selector có thể theo dõi nhiều socket, nhưng không biến một DatagramChannel thành nhiều datagram được xử lý song song an toàn tự động.** Đồng thời nhận nhiều thread trên cùng channel cần thiết kế ownership và buffer đúng.
+**One selector can monitor many sockets, but does not automatically make concurrent processing of one DatagramChannel's datagrams thread-safe.** Concurrent reads by multiple threads on the same channel require proper ownership and buffer design.
 
-## 12. Timeout, lỗi và đóng tài nguyên
+## 12. Timeouts, errors, and closing resources
 
-### 12.1. Timeout ở blocking và non-blocking
+### 12.1. Timeouts in blocking and non-blocking modes
 
-Với `DatagramSocket`:
+With `DatagramSocket`:
 
 ~~~java
 socket.setSoTimeout(3000);
-socket.receive(packet); // Co the cho toi 3 giay.
+socket.receive(packet); // May wait up to 3 seconds.
 ~~~
 
-Nếu hết thời gian, có thể ném `SocketTimeoutException`, nên caller có thể retry, báo deadline hoặc dừng operation. Đây là **thời hạn của receive**, không phải xác nhận UDP đã mất packet chắc chắn.
+If the timeout expires, `SocketTimeoutException` may be thrown so the caller can retry, report a deadline, or stop the operation. This is a **receive deadline**, not confirmation that UDP definitely lost a packet.
 
-Với `DatagramChannel` non-blocking + `Selector`:
+With non-blocking `DatagramChannel` + `Selector`:
 
 ~~~java
 int count = selector.select(3000);
 if (count == 0) {
-    // Khong co ready key trong thoi gian cho.
+    // No ready keys within the wait window.
 }
 ~~~
 
-**Không xem timeout của selector như timeout của từng request nghiệp vụ.** Một selector theo dõi nhiều channel; một key khác có readiness không có nghĩa request bạn quan tâm đã nhận được response. Deadline của từng pending request cần được ứng dụng quản lý riêng.
+**Do not treat the selector timeout as the timeout of each individual business request.** One selector monitors many channels; another key becoming ready does not mean the request you care about received a response. Each pending request's deadline must be managed separately by the application.
 
-### 12.2. Đóng socket/channel
+### 12.2. Closing sockets/channels
 
-`DatagramSocket` và `DatagramChannel` triển khai `AutoCloseable` hoặc `Closeable`, nên dùng try-with-resources. Đóng socket/channel có thể khiến các thao tác đang chờ kết thúc qua exception/hành vi API phù hợp; không dựa vào đó thay cho cancellation protocol nghiệp vụ.
+`DatagramSocket` and `DatagramChannel` implement `AutoCloseable` or `Closeable`, so use try-with-resources. Closing a socket/channel can cause pending waits to terminate via appropriate API exceptions/behavior; do not rely on that instead of a business cancellation protocol.
 
-Ví dụ trên dùng:
+The example above uses:
 
 ~~~java
 try (DatagramChannel receiver = DatagramChannel.open();
      DatagramChannel sender = DatagramChannel.open()) {
-    // Thao tac
+    // Operations
 }
 ~~~
 
-Khi selector có nhiều registrations, cần đóng resources trong thứ tự hợp lý, cancel keys khi cần và bảo đảm event loop dừng. Không để thread sống mãi sau khi service shutdown.
+When a selector has multiple registrations, close resources in a sensible order, cancel keys as needed, and ensure the event loop stops. Do not leave threads alive indefinitely after service shutdown.
 
-## 13. Những nhầm lẫn phổ biến
+## 13. Common misconceptions
 
-| Nhận định sai | Vấn đề | Hiểu đúng |
+| Misconception | Issue | Correct understanding |
 | --- | --- | --- |
-| “UDP là non-blocking.” | UDP là transport, không quyết định hành vi thread. | Mode tùy `DatagramSocket` hoặc `DatagramChannel`. |
-| “Có `DatagramChannel` là non-blocking.” | Channel mặc định **blocking=true**. | Gọi `configureBlocking(false)` khi cần. |
-| “`setSoTimeout` chuyển DatagramSocket sang non-blocking.” | Nó vẫn chờ đến data/timeout. | Timeout chỉ giới hạn thời gian blocking receive. |
-| “`receive==null` nghĩa peer đóng.” | UDP không có EOF TCP; non-blocking có thể chưa có datagram. | Cứ theo dõi readiness và xử lý packet sau. |
-| “`Selector.select` không bao giờ chặn.” | `select(timeout)` có thể chờ. | Channel operations non-blocking; selector là chỗ chờ readiness. |
-| “Cứ poll `receive` trong while(true) là nhanh nhất.” | Busy spin tốn CPU khi không có packet. | Dùng `Selector` hoặc lịch poll có giới hạn. |
-| “Selector có thể register channel blocking.” | `register` có thể ném `IllegalBlockingModeException`. | Chuyển sang non-blocking trước. |
-| “Một selected key là một packet.” | Key gắn với channel. | Có thể có nhiều datagram chờ trên một channel. |
-| “Quên `flip` vẫn decode đúng.” | Buffer position/limit chưa ở trạng thái đọc. | `clear` trước nhận, `flip` trước xử lý. |
-| “Buffer nhỏ thì lần receive sau đọc phần còn lại.” | UDP datagram có ranh giới; phần dư có thể bị loại. | Cấp buffer đúng kích thước protocol. |
-| “send trả số byte nghĩa remote chắc chắn nhận.” | UDP không có acknowledgment. | Có cơ chế app-level ack/retry khi cần. |
-| “connect UDP là TCP handshake.” | UDP connect chỉ thiết lập peer mặc định/filter. | Không tự bảo đảm delivery hay xác thực peer. |
-| “Đăng ký `OP_WRITE` mọi lúc sẽ tốt hơn.” | Có thể luôn writable, tạo busy loop. | Theo dõi writability chỉ khi thực sự cần. |
-| “NIO luôn nhanh hơn DatagramSocket.” | Performance phụ thuộc tải và thiết kế. | Đo workload thật, chọn mức phức tạp hợp lý. |
-| “DatagramSocket đã bị deprecated trong Java 15.” | API vẫn hợp lệ và có cải tiến triển khai nền trong JDK 15. | Chọn API theo nhu cầu, không dựa trên quan niệm lỗi thời. |
+| "UDP is non-blocking." | UDP is a transport; it does not decide thread behavior. | Mode depends on `DatagramSocket` or `DatagramChannel`. |
+| "Having `DatagramChannel` means non-blocking." | Channel defaults to **blocking=true**. | Call `configureBlocking(false)` when needed. |
+| "`setSoTimeout` switches DatagramSocket to non-blocking." | It still waits until data/timeout. | Timeout only bounds blocking receive duration. |
+| "`receive==null` means peer closed." | UDP has no TCP EOF; non-blocking may simply have no datagram yet. | Keep monitoring readiness and process packets later. |
+| "`Selector.select` never blocks." | `select(timeout)` can wait. | Channel operations are non-blocking; selector is where readiness is awaited. |
+| "Polling `receive` in `while(true)` is fastest." | Busy spin burns CPU when no packets arrive. | Use `Selector` or a bounded polling schedule. |
+| "Selector can register a blocking channel." | `register` may throw `IllegalBlockingModeException`. | Switch to non-blocking first. |
+| "One selected key equals one packet." | Key is tied to a channel. | Multiple datagrams may be waiting on one channel. |
+| "Forgetting `flip` still decodes properly." | Buffer position/limit are not in read state. | `clear` before receive, `flip` before processing. |
+| "With a small buffer, the next receive reads the rest." | UDP datagrams have boundaries; excess may be discarded. | Allocate buffers sized for the protocol. |
+| "`send` returning bytes means remote definitely received it." | UDP has no acknowledgment. | Implement app-level ack/retry when needed. |
+| "UDP connect is a TCP handshake." | UDP connect only sets default peer/filter. | Does not guarantee delivery or authenticate the peer. |
+| "Registering `OP_WRITE` all the time is better." | Can always be writable, causing a busy loop. | Monitor writability only when actually needed. |
+| "NIO is always faster than DatagramSocket." | Performance depends on load and design. | Measure real workloads; choose appropriate complexity. |
+| "`DatagramSocket` was deprecated in Java 15." | The API remains valid and got underlying implementation improvements in JDK 15. | Choose the API by need, not outdated assumptions. |
 
-## 14. Bài tập nhỏ
+## 14. Mini exercises
 
-**Bài 1.** Một chương trình gọi `DatagramChannel.open()` rồi ngay lập tức `receive(buffer)` khi chưa có datagram. Điều gì có thể xảy ra?
+**Exercise 1.** A program calls `DatagramChannel.open()` and immediately calls `receive(buffer)` when no datagram is present. What can happen?
 
-**Đáp án:** Channel mặc định blocking; thread có thể **chờ** cho tới khi nhận datagram, channel đóng hoặc có lỗi. Không mặc định trả `null`.
+**Answer:** The channel is blocking by default; the thread can **wait** until it receives a datagram, the channel closes, or an error occurs. It does not return `null` by default.
 
-**Bài 2.** Sau `configureBlocking(false)`, `receive(buffer)` trả `null`. Có phải server UDP đã mất kết nối?
+**Exercise 2.** After `configureBlocking(false)`, `receive(buffer)` returns `null`. Has the UDP server lost connection?
 
-**Đáp án:** Không. Lúc đó chưa có datagram khả dụng; UDP không có “peer EOF” như TCP. Có thể nhận sau khi có readiness.
+**Answer:** No. No datagram was available at that moment; UDP has no "peer EOF" like TCP. It can still receive after readiness arrives.
 
-**Bài 3.** Sự khác nhau giữa `setSoTimeout(1000)` và `configureBlocking(false)`?
+**Exercise 3.** What is the difference between `setSoTimeout(1000)` and `configureBlocking(false)`?
 
-**Đáp án:** Timeout làm blocking receive **chờ tối đa khoảng 1 giây**; non-blocking receive **không chờ** nếu chưa có dữ liệu, thường trả `null`.
+**Answer:** Timeout makes a blocking receive **wait up to roughly 1 second**; non-blocking receive **does not wait** if no data is available, usually returning `null`.
 
-**Bài 4.** Vì sao `selector.select(1000)` có thể chờ dù channel non-blocking?
+**Exercise 4.** Why can `selector.select(1000)` wait even though channels are non-blocking?
 
-**Đáp án:** Selector là cơ chế chờ **readiness**, còn non-blocking mode áp dụng cho thao tác I/O channel. Chờ tập trung giúp tránh bận CPU.
+**Answer:** Selector is a mechanism to wait for **readiness**, whereas non-blocking mode applies to channel I/O operations. Centralized waiting avoids burning CPU.
 
-**Bài 5.** Một datagram UDP 2.000 bytes đến `ByteBuffer.allocate(128)`. Có thể gọi `receive` tiếp để đọc 1.872 bytes còn lại không?
+**Exercise 5.** A 2,000-byte UDP datagram arrives at `ByteBuffer.allocate(128)`. Can you call `receive` again to read the remaining 1,872 bytes?
 
-**Đáp án:** Không. Ranh giới datagram được xử lý trong một lần nhận; phần không vừa buffer có thể bị bỏ. Cần buffer đủ lớn hoặc thay đổi protocol.
+**Answer:** No. Datagram boundaries are handled in a single receive; what does not fit in the buffer may be discarded. Use a large enough buffer or change the protocol.
 
-**Bài 6.** Chương trình theo dõi 40 UDP socket có nên tạo 40 blocking threads hay một selector?
+**Exercise 6.** Should a program monitoring 40 UDP sockets create 40 blocking threads or one selector?
 
-**Đáp án:** Không có đáp án cố định. Một selector thường có lợi khi multiplex nhiều channel với ít thread, nhưng blocking receiver threads vẫn có thể phù hợp tùy workload. Cần đo hiệu năng, vận hành và độ phức tạp.
+**Answer:** There is no fixed answer. One selector is often advantageous when multiplexing many channels with few threads, though blocking receiver threads can still fit depending on workload. Measure performance, operations, and complexity.
 
-**Bài 7.** Một thread event loop nhận packet rồi truy vấn database mất 200 ms ngay tại chỗ. Có ảnh hưởng gì?
+**Exercise 7.** An event-loop thread receives a packet and immediately runs a 200 ms database query inline. What is the impact?
 
-**Đáp án:** Trong 200 ms đó event loop có thể không xử lý các channel khác. Nên chuyển xử lý chậm sang worker pool, có queue giới hạn và copy payload trước khi tái sử dụng buffer.
+**Answer:** During those 200 ms, the event loop cannot serve other channels. Offload slow work to a worker pool with a bounded queue and copy the payload before reusing the buffer.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-- **UDP là datagram transport; blocking/non-blocking là chế độ của API I/O.**
-- **`DatagramSocket.receive` chặn luồng khi chờ datagram.** `setSoTimeout` chỉ đặt thời hạn chờ, không chuyển sang non-blocking.
-- **`DatagramChannel` mặc định chặn.** Gọi `configureBlocking(false)` để `receive` trả `null` khi chưa có packet.
-- **`Selector` cho phép multiplex nhiều non-blocking channels.** `select` có thể chờ readiness, không mâu thuẫn với non-blocking receive.
-- **Dùng `ByteBuffer.clear` và `flip` đúng;** một datagram không được đọc thành stream qua nhiều receive.
-- **Không busy-spin `receive==null`, không luôn đăng ký `OP_WRITE` và không làm việc nặng trên event-loop thread.**
-- **Không có API nào làm UDP trở thành TCP:** delivery, ordering, duplicates, auth và retry là vấn đề riêng.
-- **`DatagramSocket` vẫn hiện hành trong Java 15+**; chọn blocking hay non-blocking theo nhu cầu, đo đạc và độ phức tạp ứng dụng.
+- **UDP is a datagram transport; blocking/non-blocking is a mode of the I/O API.**
+- **`DatagramSocket.receive` blocks the thread while waiting for a datagram.** `setSoTimeout` only sets a wait limit; it does not switch to non-blocking.
+- **`DatagramChannel` is blocking by default.** Call `configureBlocking(false)` so `receive` returns `null` when no packet is available.
+- **`Selector` lets you multiplex many non-blocking channels.** `select` may wait for readiness without contradicting non-blocking receive.
+- **Use `ByteBuffer.clear` and `flip` properly;** a datagram is not read as a stream across multiple receives.
+- **Do not busy-spin `receive==null`, do not always register `OP_WRITE`, and do not do heavy work on the event-loop thread.**
+- **No API turns UDP into TCP:** delivery, ordering, duplicates, auth, and retries are separate concerns.
+- **`DatagramSocket` remains current in Java 15+**; choose blocking or non-blocking based on needs, measurement, and application complexity.
 
-### Tài liệu chính thức và tiêu chuẩn còn áp dụng
+### Applicable official documentation and standards
 
-- [Oracle Java 15 – DatagramSocket](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/DatagramSocket.html): `receive`, `setSoTimeout`, và hành vi socket UDP.
-- [Oracle Java 15 – DatagramPacket](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/DatagramPacket.html): ranh giới packet, length và địa chỉ nguồn/đích.
-- [Oracle Java 15 – DatagramChannel](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/DatagramChannel.html): blocking/non-blocking, `receive`/`send`, `bind` và `connect`.
-- [Oracle Java 25 – DatagramChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html): API NIO hiện đại và ngữ nghĩa channel.
-- [Oracle Java 25 – Selector](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Selector.html): `select`, `selectNow` và selected-key set.
-- [Oracle Java 25 – SelectionKey](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SelectionKey.html): `OP_READ`/`OP_WRITE` và trạng thái interest/ready ops.
+- [Oracle Java 15 – DatagramSocket](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/DatagramSocket.html): `receive`, `setSoTimeout`, and UDP socket behavior.
+- [Oracle Java 15 – DatagramPacket](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/net/DatagramPacket.html): packet boundaries, length, and source/destination addresses.
+- [Oracle Java 15 – DatagramChannel](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/channels/DatagramChannel.html): blocking/non-blocking, `receive`/`send`, `bind`, and `connect`.
+- [Oracle Java 25 – DatagramChannel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/DatagramChannel.html): modern NIO API and channel semantics.
+- [Oracle Java 25 – Selector](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/Selector.html): `select`, `selectNow`, and the selected-key set.
+- [Oracle Java 25 – SelectionKey](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/SelectionKey.html): `OP_READ`/`OP_WRITE` and interest/ready ops state.
 - [Oracle Java 25 – ByteBuffer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/ByteBuffer.html): buffer position/limit, `clear`, `flip`.
-- [OpenJDK JEP 373 – Reimplement the Legacy DatagramSocket API](https://openjdk.org/jeps/373): cải tiến implementation của DatagramSocket trong Java 15, không phải tuyên bố API không còn dùng được.
-- [RFC 768 – User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): mô hình UDP datagram.
+- [OpenJDK JEP 373 – Reimplement the Legacy DatagramSocket API](https://openjdk.org/jeps/373): implementation improvement for DatagramSocket in Java 15, not a statement that the API is unusable.
+- [RFC 768 – User Datagram Protocol](https://www.rfc-editor.org/rfc/rfc768): UDP datagram model.

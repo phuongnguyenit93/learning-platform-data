@@ -1,83 +1,83 @@
-# Phối hợp các khóa `ca`, `nu`, `rg` và `tz` trong Java Locale
+# Combining the `ca`, `nu`, `rg`, and `tz` keys in Java Locale
 
-*Chủ đề: Java 10 — Locale trong ứng dụng. Nội dung tập trung vào cách dùng **đồng thời** các Unicode locale extension `ca`, `nu`, `rg` và `tz`, cách chúng ảnh hưởng đến formatter hiện đại, thứ tự ưu tiên, giới hạn hỗ trợ, kiểm thử, cùng những sai lầm thường gặp. Các ví dụ được biên dịch với Java 17 và chỉ sử dụng API vẫn áp dụng trên JDK hiện nay.*
+*Topic: Java 10 — Locale in applications. Content focuses on using the Unicode locale extensions `ca`, `nu`, `rg`, and `tz` **together**, how they affect modern formatters, precedence order, support limits, testing, and common mistakes. Examples are compiled with Java 17 and use only APIs still applicable on current JDKs.*
 
-## 1. Bài toán: một Locale có thể mang nhiều lựa chọn khác nhau
+## 1. Problem: a single Locale can carry multiple distinct preferences
 
-Giả sử người dùng muốn:
+Suppose a user wants:
 
-- Tên ngày/tháng bằng **tiếng Anh**, thay vì cần đổi ngôn ngữ giao diện.
-- Hiển thị ngày theo **lịch Phật giáo Thái Lan** (*Buddhist calendar*).
-- Hiển thị chữ số theo **hệ số Ả Rập-Indic**.
-- Áp dụng một số **quy ước vùng Anh (GB)** dù locale cơ sở là `en-US`.
-- Định dạng thời điểm theo **múi giờ Los Angeles**.
+- Day/month names in **English**, rather than switching the UI language.
+- Dates displayed in the **Thai Buddhist calendar**.
+- Digits displayed in the **Arabic-Indic numbering system**.
+- Certain **UK (GB) regional conventions** even though the base locale is `en-US`.
+- Timestamps formatted in the **Los Angeles time zone**.
 
-Bốn yêu cầu sau cùng không phải một khái niệm duy nhất. Trong Java, ta có thể biểu diễn bằng một **BCP 47 language tag có Unicode locale extension**:
+The last four requirements are not a single concept. In Java, we can express them with one **BCP 47 language tag containing Unicode locale extensions**:
 
 ~~~text
 en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax
 ~~~
 
-Tạo đối tượng:
+Creating the object:
 
 ~~~java
 Locale options = Locale.forLanguageTag(
         "en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax");
 ~~~
 
-Trong tag này:
+In this tag:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| `en` | Ngôn ngữ cơ sở | Tiếng Anh |
-| `US` | Vùng cơ sở của Locale | Hoa Kỳ |
-| `u` | Mở đầu nhóm Unicode locale extension | `-u-` |
-| `ca-buddhist` | Calendar type | Lịch Buddhist |
-| `nu-arab` | Numbering system | Chữ số Arabic-Indic |
-| `rg-gbzzzz` | Region override | Dùng quy ước vùng GB ở API hỗ trợ |
-| `tz-uslax` | Time-zone type | Định danh Unicode tương ứng vùng Los Angeles |
+| `en` | Base language | English |
+| `US` | Base region of Locale | United States |
+| `u` | Starts the Unicode locale extension group | `-u-` |
+| `ca-buddhist` | Calendar type | Buddhist calendar |
+| `nu-arab` | Numbering system | Arabic-Indic digits |
+| `rg-gbzzzz` | Region override | Use GB regional conventions in supporting APIs |
+| `tz-uslax` | Time-zone type | Unicode identifier corresponding to the Los Angeles region |
 
-Đây là **một Locale**, nhưng mỗi key có một chức năng khác. Không phải cả bốn key đều đổi cùng một giá trị, và không phải mọi API Java sử dụng đủ bốn.
+This is **one Locale**, yet each key serves a different function. Not all four keys modify the same value, and not every Java API uses all four.
 
-**Nguyên tắc:** Locale vừa là tập metadata vừa là **yêu cầu đối với dịch vụ i18n**. Việc một key được lưu trong tag không tự bảo đảm mọi formatter phải hiểu và áp dụng key đó.
+**Principle:** A Locale is both metadata and a **request to i18n services**. Storing a key in a tag does not automatically guarantee every formatter understands and applies that key.
 
-## 2. Bối cảnh Java 10 và phạm vi hiện hành
+## 2. Java 10 context and current scope
 
-Java đã hỗ trợ BCP 47 và Unicode locale extension từ trước Java 10. Hai key cơ bản:
+Java supported BCP 47 and Unicode locale extensions before Java 10. Two foundational keys:
 
 - `ca` — calendar type.
 - `nu` — numbering system.
 
-Đã có hỗ trợ ở các API quốc tế hóa trước Java 10. **JEP 314, phát hành cùng Java 10**, tăng hỗ trợ thêm các key:
+were already supported in internationalization APIs prior to Java 10. **JEP 314, released with Java 10**, expanded support for additional keys:
 
 - `cu` — currency type.
 - `fw` — first day of week.
 - `rg` — region override.
 - `tz` — time zone.
 
-Đề bài này tập trung vào **phối hợp `ca`, `nu`, `rg` và `tz`**: hai key có từ trước kết hợp với hai extension được mở rộng hỗ trợ trong Java 10.
+This lesson focuses on **combining `ca`, `nu`, `rg`, and `tz`**: two pre-existing keys combined with two extensions whose support expanded in Java 10.
 
-Một API đặc biệt quan trọng là:
+An especially important API is:
 
 ~~~java
 DateTimeFormatter.localizedBy(Locale locale)
 ~~~
 
-Phương thức có từ **Java 10** này cho phép áp dụng locale cùng những extension hỗ trợ để cập nhật các thiết lập có liên quan như **chronology**, **numbering/decimal style**, **region** và **time zone**. Khác với phương thức `withLocale(locale)` vốn chủ yếu đặt locale phục vụ text và pattern được bản địa hóa.
+Introduced in **Java 10**, this method applies the locale along with supported extensions to update relevant settings such as **chronology**, **numbering/decimal style**, **region**, and **time zone**—unlike `withLocale(locale)`, which primarily sets the locale for localized text and patterns.
 
-Các API cốt lõi như `Locale.forLanguageTag`, `Locale.Builder`, `DateTimeFormatter.localizedBy`, `WeekFields.of`, `Currency.getInstance`, `NumberFormat`, `Chronology` và `ZoneId` vẫn hữu dụng trên Java 17+; đây không phải bài về API đã lỗi thời.
+Core APIs such as `Locale.forLanguageTag`, `Locale.Builder`, `DateTimeFormatter.localizedBy`, `WeekFields.of`, `Currency.getInstance`, `NumberFormat`, `Chronology`, and `ZoneId` remain useful on Java 17+; this is not a lesson about deprecated APIs.
 
-## 3. Quy tắc biểu diễn Unicode locale extension
+## 3. Rules for expressing Unicode locale extensions
 
-### 3.1. Dấu `-u-` và cặp key–type
+### 3.1. The `-u-` marker and key–type pairs
 
-Định dạng khái quát:
+General format:
 
 ~~~text
 language[-Script][-REGION]-u-key-type[-key-type...]
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 en-US-u-ca-buddhist
@@ -87,14 +87,14 @@ en-US-u-tz-uslax
 en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax
 ~~~
 
-Trong nhóm này, `ca`, `nu`, `rg` và `tz` là các key hai ký tự; phần theo sau là type tương ứng.
+In this group, `ca`, `nu`, `rg`, and `tz` are two-letter keys; what follows is the corresponding type.
 
-- Không tự tạo chuỗi `ca=buddhist,nu=arab` rồi đưa vào `Locale.forLanguageTag` với kỳ vọng được hiểu là BCP 47.
-- Không tự đặt type không tồn tại, sau đó cho rằng mọi formatter phải thực hiện đúng ý nghĩa bạn dự định.
-- Không dùng lẫn `rg-gbzzzz` và `rg-gb`: với region override cần dạng type được đặc tả cho vùng tương ứng.
-- Không dùng `tz-America/Los_Angeles` trong language tag: dấu gạch chéo và tên IANA trực tiếp **không phải** type Unicode `tz` phù hợp. Ví dụ hợp lệ ở đây dùng `tz-uslax`.
+- Do not construct strings like `ca=buddhist,nu=arab` and pass them to `Locale.forLanguageTag` expecting BCP 47 parsing.
+- Do not invent nonexistent types and expect formatters to carry out your intended meaning.
+- Do not mix up `rg-gbzzzz` and `rg-gb`: region override requires the specified type form for the corresponding region.
+- Do not write `tz-America/Los_Angeles` in a language tag: slashes and raw IANA names **are not** valid Unicode `tz` types. The valid form here uses `tz-uslax`.
 
-Có thể dùng `Locale.forLanguageTag` để parse tag chuẩn hóa:
+You can use `Locale.forLanguageTag` to parse a normalized tag:
 
 ~~~java
 Locale locale = Locale.forLanguageTag(
@@ -104,9 +104,9 @@ System.out.println(locale.toLanguageTag());
 // en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax
 ~~~
 
-Kết quả `toLanguageTag()` có thể **chuẩn hóa thứ tự hoặc kiểu viết** của các thành phần tag; khi so sánh các locale dùng `Locale.equals` hoặc các giá trị có ý nghĩa, đừng gắn logic vào thứ tự gõ ban đầu của key.
+`toLanguageTag()` output can **canonicalize the ordering or casing** of tag components; when comparing locales, use `Locale.equals` or semantic values rather than relying on the original typed key order.
 
-### 3.2. Đọc từng key đã parse
+### 3.2. Reading each parsed key
 
 ~~~java
 System.out.println(locale.getUnicodeLocaleType("ca")); // buddhist
@@ -115,11 +115,11 @@ System.out.println(locale.getUnicodeLocaleType("rg")); // gbzzzz
 System.out.println(locale.getUnicodeLocaleType("tz")); // uslax
 ~~~
 
-`getUnicodeLocaleType(key)` trả type đã lưu với key tương ứng hoặc `null` nếu key không có. **Đọc được type không đồng nghĩa formatter hỗ trợ type đó.** Ứng dụng cần kiểm tra API đích cùng tập calendar/numbering/time-zone type thực sự hỗ trợ.
+`getUnicodeLocaleType(key)` returns the stored type for that key, or `null` if absent. **Reading a type does not mean a formatter supports that type.** The application must verify target APIs and which calendar/numbering/time-zone types are actually supported.
 
-### 3.3. Tạo bằng `Locale.Builder`
+### 3.3. Building with `Locale.Builder`
 
-Khi xây động từ các lựa chọn cấu hình đã được kiểm tra:
+When constructing dynamically from validated configuration choices:
 
 ~~~java
 Locale options = new Locale.Builder()
@@ -132,24 +132,24 @@ Locale options = new Locale.Builder()
         .build();
 ~~~
 
-`Locale.Builder` giúp kiểm tra **cú pháp** tốt hơn so với việc ghép string tùy ý, nhưng bản thân nó **không phải registry xác nhận mọi type sẽ được mọi provider hỗ trợ**. Nếu ứng dụng nhận tùy chọn người dùng từ API, vẫn cần danh sách các giá trị hợp lệ cho sản phẩm.
+`Locale.Builder` checks **syntax** far better than arbitrary string concatenation, but it **is not a registry confirming every type is supported by all providers**. If an application accepts user options from an API, it still needs an allowlist of valid product values.
 
-### 3.4. Không cần thay JVM default Locale
+### 3.4. No need to alter the JVM default Locale
 
 ~~~java
-// Nên làm:
+// Recommended:
 var formatter = DateTimeFormatter
         .ofLocalizedDateTime(FormatStyle.SHORT)
         .localizedBy(options);
 ~~~
 
-Không nên gọi `Locale.setDefault(...)` mỗi request để thay ca/nu/rg/tz cho người dùng hiện tại: default locale là trạng thái **cấp tiến trình** và dễ gây xung đột giữa các request. Chuyển `Locale` như một tham số hoặc cấu hình của formatter bất biến sẽ rõ và an toàn hơn.
+Never call `Locale.setDefault(...)` per request to change `ca`/`nu`/`rg`/`tz` for the current user: the default locale is **process-wide** state and easily causes cross-request conflicts. Passing `Locale` as a parameter or into an immutable formatter is clearer and safer.
 
-## 4. `ca` — calendar type là quy tắc lịch, không phải múi giờ
+## 4. `ca` — calendar type is a calendar rule, not a time zone
 
-### 4.1. Ý nghĩa
+### 4.1. Meaning
 
-`ca` (*calendar*) chỉ định hệ lịch, ví dụ:
+`ca` (*calendar*) specifies the calendar system, e.g.:
 
 ~~~text
 en-US-u-ca-buddhist
@@ -157,13 +157,13 @@ en-US-u-ca-japanese
 en-US-u-ca-gregory
 ~~~
 
-- `buddhist`: hệ lịch Phật giáo Thái Lan.
-- `japanese`: lịch Nhật với era.
-- `gregory`: lịch Gregorian, thường tương ứng ISO chronology trong java.time.
+- `buddhist`: Thai Buddhist calendar system.
+- `japanese`: Japanese calendar with eras.
+- `gregory`: Gregorian calendar, typically aligning with ISO chronology in `java.time`.
 
-Không có nghĩa mọi tên calendar từ CLDR đều có một implementation `Chronology` trong JDK. Hãy xem các chronology mà phiên bản/runtime đang hỗ trợ; `java.time.chrono.Chronology` và những chronology cụ thể có contract riêng.
+This does not mean every CLDR calendar name has a `Chronology` implementation in the JDK. Check which chronologies your runtime/version supports; `java.time.chrono.Chronology` and individual chronologies have their own contracts.
 
-Trong ví dụ đã kiểm chứng:
+In the verified example:
 
 ~~~java
 Locale calendarLocale =
@@ -177,11 +177,11 @@ System.out.println(formatter.getChronology().getId());
 // ThaiBuddhist
 ~~~
 
-`DateTimeFormatter.localizedBy` kết hợp locale và calendar extension để tạo formatter dùng `ThaiBuddhistChronology` ở nơi phù hợp. `getChronology()` cho biết chronology override của formatter.
+`DateTimeFormatter.localizedBy` combines the locale and calendar extension to produce a formatter using `ThaiBuddhistChronology` where appropriate. `getChronology()` reports the formatter's chronology override.
 
-### 4.2. Chuyển cùng ngày thực tế sang chronology khác
+### 4.2. Converting the same actual date to another chronology
 
-Ví dụ cùng ngày theo ISO:
+Example for the same ISO date:
 
 ~~~java
 LocalDate iso = LocalDate.of(2026, 11, 7);
@@ -193,19 +193,19 @@ System.out.println(iso.getYear()); // 2026
 System.out.println(buddhistDate.get(ChronoField.YEAR)); // 2569
 ~~~
 
-Đoạn này dùng `LocalDate`, `ChronoField` và một formatter đã `localizedBy` ở ví dụ trước. **Cả hai biểu diễn cùng ngày trong dòng thời gian**, nhưng thuộc hai hệ lịch có số năm khác nhau.
+This snippet uses `LocalDate`, `ChronoField`, and the `localizedBy` formatter from the previous example. **Both represent the same day on the timeline**, belonging to two calendar systems with different year numbers.
 
-**Sai lầm quan trọng:** Đừng gọi `ThaiBuddhistChronology.date(2026,11,7)` rồi nghĩ đây là “chuyển ngày ISO 2026 sang Buddhist”. Overload nhận số nguyên năm/tháng/ngày hiểu **2026 là năm trong chính chronology ấy**. Muốn chuyển cùng ngày ISO, dùng `chronology.date(isoDate)` hoặc chuyển dựa trên epoch day/temporal thích hợp.
+**Critical mistake:** Do not call `ThaiBuddhistChronology.date(2026,11,7)` thinking it "converts ISO 2026 to Buddhist." The integer year/month/day overload interprets **2026 as a year in that target chronology**. To convert the same ISO date, use `chronology.date(isoDate)` or convert via epoch day / temporal accessor.
 
-### 4.3. `ca` không chọn vùng thời gian
+### 4.3. `ca` does not select a time zone
 
-`ca=buddhist` có thể thay cách biểu diễn năm/lịch, nhưng không tự đặt múi giờ. Khi hiển thị **một Instant**, cần xác định zone riêng qua `ZoneId` hoặc extension `tz` nếu API có hỗ trợ. Calendar và time zone là hai khía cạnh khác nhau.
+`ca=buddhist` can change how years/calendars render, yet it never sets a time zone. When displaying **an `Instant`**, specify the zone separately via `ZoneId` or a `tz` extension when supported by the API. Calendar and time zone are two distinct dimensions.
 
-## 5. `nu` — hệ chữ số và DecimalStyle, không đổi giá trị toán học
+## 5. `nu` — numbering system and `DecimalStyle`, without changing mathematical values
 
-### 5.1. Ý nghĩa
+### 5.1. Meaning
 
-`nu` (*numbering system*) được dùng để chọn tập ký hiệu chữ số hoặc quy tắc biểu diễn số ở những dịch vụ có hỗ trợ:
+`nu` (*numbering system*) selects a digit symbol set or number rendering rules in supporting services:
 
 ~~~text
 en-US-u-nu-latn
@@ -213,11 +213,11 @@ en-US-u-nu-arab
 en-US-u-nu-thai
 ~~~
 
-- `latn` thường biểu thị chữ số Latin `0–9`.
-- `arab` biểu thị hệ chữ số Arabic-Indic.
-- `thai` có thể được các dịch vụ hỗ trợ như hệ chữ số Thái.
+- `latn` typically denotes Latin digits `0–9`.
+- `arab` denotes Arabic-Indic digits.
+- `thai` may be supported by services as the Thai numbering system.
 
-Ở Java, `DateTimeFormatter` sử dụng `DecimalStyle` cho các ký hiệu chữ số và dấu phân cách số phù hợp. Ví dụ:
+In Java, `DateTimeFormatter` uses `DecimalStyle` for numeric digits and separators where appropriate. Example:
 
 ~~~java
 Locale digitsLocale = Locale.forLanguageTag("en-US-u-nu-arab");
@@ -231,9 +231,9 @@ char zero = formatter.getDecimalStyle().getZeroDigit();
 System.out.println(Integer.toHexString(zero)); // 660
 ~~~
 
-`0x0660` là code point Unicode của Arabic-Indic Digit Zero (U+0660). Một `nu` phù hợp sẽ khiến phần số của chuỗi ngày được format dùng hệ số tương ứng trên runtime hỗ trợ.
+`0x0660` is the Unicode code point for Arabic-Indic Digit Zero (`U+0660`). An appropriate `nu` causes numeric parts of formatted date strings to use the matching digit set on supporting runtimes.
 
-### 5.2. Giá trị số không đổi
+### 5.2. Numeric values stay unchanged
 
 ~~~java
 String formatted = NumberFormat
@@ -241,30 +241,30 @@ String formatted = NumberFormat
         .format(1234.5);
 ~~~
 
-Dữ liệu số Java vẫn là giá trị `1234.5`. Chỉ cách hiển thị (ký hiệu chữ số và có thể các dấu) thay đổi. Đối với số trong protocol hoặc các field lưu trữ máy đọc, không nên dùng chuỗi localized để thay cho dữ liệu số gốc.
+Java's numeric data remains the value `1234.5`. Only presentation (digit glyphs and possibly separators) changes. For protocol numbers or machine-readable storage fields, do not substitute localized strings for raw numeric values.
 
-Trong JDK kiểm thử, chữ số đầu tiên của chuỗi `NumberFormat` với `en-US-u-nu-arab` là code point `U+0661`, khác `U+0031` của chữ số Latin `1`.
+On the tested JDK, the first digit of the `NumberFormat` string with `en-US-u-nu-arab` has code point `U+0661`, distinct from `U+0031` for Latin digit `1`.
 
-### 5.3. Không nhầm chữ số với ngôn ngữ
+### 5.3. Do not confuse digits with language
 
-`en-US-u-nu-arab` vẫn có:
+`en-US-u-nu-arab` still has:
 
 ~~~java
 locale.getLanguage(); // "en"
 locale.getCountry();  // "US"
 ~~~
 
-Ứng dụng có thể hiển thị ngày/tháng bằng tiếng Anh nhưng phần chữ số là Arabic-Indic. `nu` không dịch nội dung văn bản tùy ý sang tiếng Ả Rập.
+An application can display day/month names in English while digits are Arabic-Indic. `nu` does not translate arbitrary text content into Arabic.
 
-**Kiểm thử đúng:** dùng `getDecimalStyle().getZeroDigit()`, mã Unicode hoặc dữ liệu locale chính thức; không chỉ so sánh screenshot, vì font có thể render glyph khác nhau.
+**Proper testing:** inspect `getDecimalStyle().getZeroDigit()`, Unicode code points, or official locale data; do not rely solely on screenshots, as fonts can render glyphs differently.
 
-## 6. `rg` — ghi đè vùng quy ước, không đổi trường Country
+## 6. `rg` — regional convention override without changing the Country field
 
-### 6.1. Ngữ nghĩa
+### 6.1. Semantics
 
-`rg` là **region override**. Nó hướng dẫn một số API lấy quy ước văn hóa/định dạng theo vùng khác với vùng cơ sở của Locale.
+`rg` is **region override**. It instructs supporting APIs to draw cultural/formatting conventions from a region other than the Locale's base region.
 
-Ví dụ:
+Example:
 
 ~~~java
 Locale regionOverride =
@@ -274,9 +274,9 @@ System.out.println(regionOverride.getLanguage()); // en
 System.out.println(regionOverride.getCountry());  // US
 ~~~
 
-Hai thành phần cơ sở **vẫn là en và US**. Nhưng dịch vụ có hỗ trợ `rg` có thể áp dụng **quy ước GB** cho những khía cạnh được quy định.
+The two base fields **remain `en` and `US`**. Yet services supporting `rg` can apply **GB conventions** for specified aspects.
 
-Trong thử nghiệm:
+In testing:
 
 ~~~java
 System.out.println(
@@ -284,58 +284,58 @@ System.out.println(
 // GBP
 ~~~
 
-`Currency.getInstance(locale)` ở đây dùng region override để lấy mã tiền tệ mặc định theo vùng GB, mặc dù `getCountry()` vẫn trả `US`.
+Here `Currency.getInstance(locale)` uses the region override to look up the default currency code for GB, even though `getCountry()` still returns `US`.
 
-**Không nhầm:** đây không phải phép đổi tỷ giá USD sang GBP. Trong giao dịch thực tế, mã tiền tệ phải đến từ dữ liệu nghiệp vụ hoặc một lựa chọn được người dùng xác nhận, không tự suy luận giá trị thanh toán chỉ từ locale.
+**Do not confuse:** this is not a USD-to-GBP exchange-rate conversion. In real transactions, the currency code must come from business data or an explicit user-confirmed choice, never inferred as a settlement value from locale alone.
 
-### 6.2. Region override ảnh hưởng cả quy tắc tuần
+### 6.2. Region override also affects week rules
 
 ~~~java
 Locale base = Locale.forLanguageTag("en-US");
 Locale withRegion = Locale.forLanguageTag("en-US-u-rg-gbzzzz");
 
 System.out.println(WeekFields.of(base).getFirstDayOfWeek());
-// SUNDAY trên JDK kiểm thử
+// SUNDAY on tested JDK
 
 System.out.println(WeekFields.of(withRegion).getFirstDayOfWeek());
-// MONDAY trên JDK kiểm thử
+// MONDAY on tested JDK
 ~~~
 
-Tuy nhiên, `WeekFields` còn có Unicode key `fw` dành riêng cho ngày đầu tuần. Nếu cả `rg` và `fw` xuất hiện, phải kiểm tra quy tắc ưu tiên của service; không giả định một key luôn ghi đè mọi lựa chọn khác.
+Note, however, that `WeekFields` also has a dedicated Unicode key `fw` for first day of the week. If both `rg` and `fw` appear, check the service's precedence rules; do not assume one key always overrides every other choice.
 
-Ở bài này, ta chỉ phối hợp bốn key `ca`, `nu`, `rg` và `tz`, nên ví dụ chọn region override mà không thêm `fw` để tách quan hệ dễ quan sát.
+In this lesson, we combine the four keys `ca`, `nu`, `rg`, and `tz`, so the example uses region override without adding `fw` to keep interactions clear to observe.
 
-### 6.3. `rg` không xác định địa điểm thật
+### 6.3. `rg` does not identify physical location
 
-Locale `en-US-u-rg-gbzzzz` **không** cho biết người dùng đang ở Anh, sử dụng luật thuế Anh hay có địa chỉ giao hàng ở Anh. Nó chỉ là lựa chọn format locale.
+Locale `en-US-u-rg-gbzzzz` **does not** indicate the user is located in the UK, subject to UK tax law, or has a UK shipping address. It is solely a locale formatting preference.
 
-Không dùng `rg` thay cho dữ liệu địa lý, tư cách cư trú, phân vùng pháp lý, tax region hay trạng thái quyền hạn. Đó là những trường dữ liệu cần nguồn xác thực riêng.
+Never use `rg` in place of geographic location, residency status, legal jurisdiction, tax region, or authorization state. Those fields require verified sources of truth.
 
-## 7. `tz` — mã múi giờ Unicode, không phải trực tiếp IANA ZoneId
+## 7. `tz` — Unicode time-zone code, not directly an IANA `ZoneId`
 
-### 7.1. Cách biểu diễn
+### 7.1. Representation
 
 ~~~text
 en-US-u-tz-uslax
 ~~~
 
-`uslax` là một **Unicode time-zone type** trong language tag; trên JDK hỗ trợ, nó tương ứng với vùng múi giờ **America/Los_Angeles**.
+`uslax` is a **Unicode time-zone type** in a language tag; on supporting JDKs, it corresponds to time zone **America/Los_Angeles**.
 
-Không viết:
+Do not write:
 
 ~~~text
 en-US-u-tz-America/Los_Angeles
 ~~~
 
-Đó không phải BCP 47 Unicode locale extension phù hợp. Với code Java xử lý thời gian thông thường, có thể và thường nên dùng trực tiếp:
+That is not a proper BCP 47 Unicode locale extension. In standard Java time-handling code, you can and usually should use directly:
 
 ~~~java
 ZoneId zone = ZoneId.of("America/Los_Angeles");
 ~~~
 
-Còn `tz` thích hợp khi nhận các **tùy chọn i18n đã được mã hóa trong Locale**, và một service có thể áp dụng lựa chọn ấy.
+Meanwhile, `tz` is suitable when receiving **i18n preferences encoded in a Locale** that a supporting service can apply.
 
-### 7.2. Tác động khi dùng `localizedBy`
+### 7.2. Effect when using `localizedBy`
 
 ~~~java
 Locale timeLocale =
@@ -346,83 +346,83 @@ var formatter = DateTimeFormatter
         .localizedBy(timeLocale);
 
 System.out.println(formatter.getZone());
-// America/Los_Angeles trên JDK kiểm thử
+// America/Los_Angeles on tested JDK
 ~~~
 
-Múi giờ ảnh hưởng **giờ địa phương được hiển thị cho một thời điểm**. Nó không thay đổi chính `Instant` đang được lưu.
+The time zone affects the **local clock time displayed for an instant**. It does not alter the stored `Instant` itself.
 
-Ví dụ `Instant.parse("2026-11-07T12:00:00Z")` vẫn là cùng một thời điểm dù ta format tại UTC, Los Angeles hay Việt Nam. Có thể hiển thị ngày/giờ khác nhau sau quy đổi zone.
+For instance, `Instant.parse("2026-11-07T12:00:00Z")` remains the exact same instant whether formatted in UTC, Los Angeles, or Vietnam. Different dates/times may be displayed after zone conversion.
 
-### 7.3. `tz` không có nghĩa đổi TimeZone mặc định toàn JVM
+### 7.3. `tz` does not change the JVM-wide default `TimeZone`
 
-Chỉ vì một Locale chứa `tz=uslax` không có nghĩa JVM, các thread, database connection hay toàn bộ chương trình tự đổi time zone mặc định sang Los Angeles. Formatter chỉ áp dụng extension ở API thực sự có hỗ trợ.
+Merely because a Locale contains `tz=uslax` does not mean the JVM, other threads, database connections, or the entire program automatically switch their default time zone to Los Angeles. The formatter applies the extension only in APIs that actually support it.
 
-Với một hệ thống lưu giao dịch, lịch hẹn hay timestamp, nên lưu `Instant` hoặc kiểu thời gian phù hợp và một `ZoneId` riêng khi cần xác định local time. Không suy zone từ mỗi `Locale.getCountry()`: một vùng quốc gia có thể có nhiều múi giờ.
+When storing transactions, appointments, or timestamps, store an `Instant` or appropriate temporal type plus a separate `ZoneId` when local time must be determined. Never infer a zone solely from `Locale.getCountry()`: a single country can span multiple time zones.
 
-## 8. Phối hợp bốn key trên cùng một Locale
+## 8. Combining all four keys on one Locale
 
-Ta xét:
+Consider:
 
 ~~~java
 Locale options = Locale.forLanguageTag(
         "en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax");
 ~~~
 
-Kỳ vọng ở các API được hỗ trợ:
+Expectations in supporting APIs:
 
-| Thành phần | Lựa chọn | Ảnh hưởng cụ thể |
+| Component | Choice | Specific effect |
 | --- | --- | --- |
-| Language | `en` | Tên tháng/ngày và nhãn được bản địa hóa có thể dùng tiếng Anh |
-| Base region | `US` | Vẫn trả bởi `getCountry()` |
-| `ca=buddhist` | Lịch Buddhist | `DateTimeFormatter.localizedBy` dùng chronology Buddhist |
-| `nu=arab` | Chữ số Arabic-Indic | `DecimalStyle`/`NumberFormat` dùng chữ số Arabic-Indic |
-| `rg=gbzzzz` | Quy ước vùng GB | Các dịch vụ có hỗ trợ region override có thể dùng GB, ví dụ Currency/WeekFields |
-| `tz=uslax` | Los Angeles | Formatter có hỗ trợ chọn zone `America/Los_Angeles` |
+| Language | `en` | Localized month/day names and labels can use English |
+| Base region | `US` | Still returned by `getCountry()` |
+| `ca=buddhist` | Buddhist calendar | `DateTimeFormatter.localizedBy` uses Buddhist chronology |
+| `nu=arab` | Arabic-Indic digits | `DecimalStyle`/`NumberFormat` use Arabic-Indic digits |
+| `rg=gbzzzz` | GB regional conventions | Services supporting region overrides can use GB, e.g., `Currency`/`WeekFields` |
+| `tz=uslax` | Los Angeles | Supporting formatters select zone `America/Los_Angeles` |
 
-Điểm cốt lõi: chúng thay đổi **những lớp hiển thị khác nhau**.
+Core insight: they change **different presentation layers**.
 
-- Lịch quyết định cấu trúc/số năm khi biểu diễn ngày.
-- Numbering system quyết định cách viết chữ số.
-- Region override định hướng dữ liệu locale cho một số quy ước vùng.
-- Time zone quyết định cách ánh xạ một thời điểm sang ngày/giờ địa phương.
-- Language của locale cơ sở vẫn phục vụ nội dung ngôn ngữ có liên quan, không bị tự động chuyển thành ngôn ngữ khác.
+- Calendar determines year numbering/structure when rendering dates.
+- Numbering system determines how digits are written.
+- Region override guides locale data for certain regional conventions.
+- Time zone determines how an instant maps to local date/time.
+- Base locale language continues serving relevant linguistic content without switching languages automatically.
 
-### 8.1. Thứ tự ưu tiên khi `ca` hoặc `nu` cùng có mặt với `rg`
+### 8.1. Precedence order when `ca` or `nu` coexists with `rg`
 
-Javadoc `DateTimeFormatter.localizedBy` nêu quy tắc cụ thể:
+The `DateTimeFormatter.localizedBy` Javadoc specifies clear rules:
 
-- Nếu **`ca` và `rg`** cùng được chỉ định, chronology từ **`ca` được ưu tiên** hơn chronology ngầm suy ra theo `rg`.
-- Nếu **`nu` và `rg`** cùng được chỉ định, numbering system từ **`nu` được ưu tiên** hơn numbering system ngầm suy ra theo `rg`.
+- If **both `ca` and `rg`** are specified, chronology from **`ca` takes precedence** over any chronology implicitly inferred from `rg`.
+- If **both `nu` and `rg`** are specified, numbering system from **`nu` takes precedence** over any numbering system implicitly inferred from `rg`.
 
-Vì vậy, `rg=gbzzzz` không xóa các lựa chọn rõ ràng `ca=buddhist` và `nu=arab`. Thử nghiệm cho thấy chronology vẫn là `ThaiBuddhist` và zero digit là U+0660.
+Therefore, `rg=gbzzzz` does not erase explicit choices `ca=buddhist` and `nu=arab`. Experiments confirm chronology remains `ThaiBuddhist` and zero digit is `U+0660`.
 
-Điều này **không** có nghĩa `ca` hay `nu` luôn chi phối **mọi** khía cạnh khác. Chúng chỉ ưu tiên trong những phần mà mỗi key có ý nghĩa. `rg` vẫn có thể ảnh hưởng Currency, quy tắc tuần và định dạng vùng; `tz` vẫn đặt zone khi được hỗ trợ.
+This **does not** mean `ca` or `nu` dominates **all** other aspects. Each takes precedence within the scope where that key applies. `rg` can still affect `Currency`, week rules, and regional formatting; `tz` still sets zone when supported.
 
-### 8.2. Mô hình thứ tự xử lý dễ hiểu
+### 8.2. Easy-to-follow processing model
 
 ~~~text
-Locale cơ sở: en-US
+Base locale: en-US
   |
   +-- ca=buddhist ------> Chronology: ThaiBuddhist
   |
   +-- nu=arab ----------> DecimalStyle: Arabic-Indic digits
   |
-  +-- rg=gbzzzz --------> Quy ước vùng GB ở API có hỗ trợ
+  +-- rg=gbzzzz --------> GB regional conventions in supporting APIs
   |
   +-- tz=uslax ---------> Zone: America/Los_Angeles
   |
   v
 DateTimeFormatter.localizedBy(options)
   |
-  +-- formatter chronology/decimal style/zone đã chọn
-  +-- định dạng cùng một Instant theo các quy ước đó
+  +-- formatter chronology/decimal style/zone selected
+  +-- formats the same Instant under those conventions
 ~~~
 
-Sơ đồ này thể hiện **các trách nhiệm**, không phải lời cam kết về thứ tự các hàm nội bộ của JVM.
+This diagram illustrates **responsibilities**, not a guarantee of internal JVM execution ordering.
 
-## 9. `withLocale` khác `localizedBy` như thế nào?
+## 9. How does `withLocale` differ from `localizedBy`?
 
-Đây là điểm dễ sai khi phối hợp nhiều key.
+This is a common pitfall when combining multiple keys.
 
 ### 9.1. `withLocale(locale)`
 
@@ -434,9 +434,9 @@ var template = DateTimeFormatter
 var byLocale = template.withLocale(options);
 ~~~
 
-`withLocale` tạo một formatter mới với locale để tra cứu localized text/pattern. Nó **không tự động áp dụng tất cả `ca`/`nu`/`tz` thành chronology/decimalStyle/zone overrides**.
+`withLocale` creates a new formatter with the locale for localized text/pattern lookups. It **does not automatically apply all `ca`/`nu`/`tz` as chronology/decimalStyle/zone overrides**.
 
-Trong ví dụ đã kiểm thử:
+In the verified example:
 
 ~~~text
 withLocale chronology = ISO
@@ -444,15 +444,15 @@ withLocale zone = UTC
 withLocale zero digit = U+30
 ~~~
 
-Không nên phát biểu `withLocale` hoàn toàn “bỏ qua Unicode extensions”: tài liệu cho biết các extension vẫn có thể được dùng khi tra cứu text/localized pattern. Nhưng nó **không làm các override chronology, zone và decimal style tương ứng** như `localizedBy`.
+Do not claim `withLocale` completely "ignores Unicode extensions": documentation notes extensions may still be used when looking up text/localized patterns. However, it **does not perform the corresponding chronology, zone, and decimal-style overrides** that `localizedBy` performs.
 
-### 9.2. `localizedBy(locale)` — API từ Java 10
+### 9.2. `localizedBy(locale)` — API since Java 10
 
 ~~~java
 var localized = template.localizedBy(options);
 ~~~
 
-Trên JDK thử nghiệm:
+On the tested JDK:
 
 ~~~text
 localizedBy chronology = ThaiBuddhist
@@ -460,11 +460,11 @@ localizedBy zone = America/Los_Angeles
 localizedBy zero digit = U+660
 ~~~
 
-`localizedBy` không chỉ đổi language của nhãn. Nó áp dụng các lựa chọn calendar/region/numbering/time zone ở những phần formatter hỗ trợ và **có thể thay thế các thiết lập trước đó**.
+`localizedBy` does more than switch label language. It applies calendar/region/numbering/time-zone choices where supported by the formatter and **can supersede prior settings**.
 
-### 9.3. Formatter gốc không bị sửa
+### 9.3. Original formatter is not mutated
 
-`DateTimeFormatter` là bất biến:
+`DateTimeFormatter` is immutable:
 
 ~~~java
 var original = DateTimeFormatter
@@ -473,17 +473,17 @@ var original = DateTimeFormatter
 
 var changed = original.localizedBy(options);
 
-// original vẫn giữ ISO chronology và zone UTC.
-// changed có thể dùng ThaiBuddhist chronology và zone Los Angeles.
+// original still retains ISO chronology and UTC zone.
+// changed can use ThaiBuddhist chronology and Los Angeles zone.
 ~~~
 
-Không cần lock khi tái sử dụng các instance `DateTimeFormatter` bất biến trong nhiều luồng, nhưng không nên mutate global locale settings per request. Từng request chọn hoặc cache formatter theo **đúng bộ cấu hình locale/zone** của nó.
+No locks are needed when reusing immutable `DateTimeFormatter` instances across threads, yet you must never mutate global locale settings per request. Each request selects or caches a formatter for its **exact locale/zone configuration**.
 
-## 10. Thứ tự gọi `localizedBy` và `withXxx` có thể thay đổi kết quả
+## 10. Call order of `localizedBy` and `withXxx` can change the result
 
-`DateTimeFormatter.localizedBy` có thể **ghi đè** chronology, numbering và zone được thiết lập trước. Vì vậy thứ tự chaining có ý nghĩa.
+`DateTimeFormatter.localizedBy` can **overwrite** previously configured chronology, numbering, and zone. Hence chaining order matters.
 
-### 10.1. Đặt zone trước rồi áp dụng Locale
+### 10.1. Setting zone first, then applying Locale
 
 ~~~java
 var formatter = DateTimeFormatter
@@ -495,9 +495,9 @@ System.out.println(formatter.getZone());
 // America/Los_Angeles
 ~~~
 
-`tz=uslax` được áp dụng ở bước `localizedBy` sau và đã thay đổi zone.
+`tz=uslax` is applied in the later `localizedBy` step and replaces the zone.
 
-### 10.2. Áp dụng Locale rồi đặt zone riêng
+### 10.2. Applying Locale first, then setting an explicit zone
 
 ~~~java
 var formatter = DateTimeFormatter
@@ -508,11 +508,11 @@ var formatter = DateTimeFormatter
 System.out.println(formatter.getZone()); // UTC
 ~~~
 
-Bây giờ `withZone(UTC)` được gọi **sau cùng**, nên quyết định zone cuối cùng của formatter.
+Now `withZone(UTC)` is called **last**, determining the formatter's final zone.
 
-Đây là điểm quan trọng khi một người dùng có locale chứa `tz`, nhưng nghiệp vụ muốn **format tất cả dữ liệu của một báo cáo theo UTC**: phải áp dụng zone riêng như một lựa chọn có chủ đích và kiểm thử thứ tự các lệnh.
+This matters when a user's locale includes `tz`, yet business rules mandate **formatting all report data in UTC**: apply the explicit zone deliberately and test call ordering.
 
-### 10.3. Tương tự với chronology
+### 10.3. Same for chronology
 
 ~~~java
 var isoFormatter = DateTimeFormatter
@@ -521,13 +521,13 @@ var isoFormatter = DateTimeFormatter
         .withChronology(IsoChronology.INSTANCE);
 ~~~
 
-Dòng `withChronology(IsoChronology.INSTANCE)` sau cùng ghi đè chronology được chọn theo `ca=buddhist`; kết quả `getChronology().getId()` trở lại `ISO`.
+The trailing `withChronology(IsoChronology.INSTANCE)` overwrites the chronology chosen from `ca=buddhist`; `getChronology().getId()` returns `ISO`.
 
-Không nên dùng `localizedBy` sau khi đã đặt các override khác rồi giả định các override đó luôn thắng. Muốn một quy tắc rõ ràng: xác định **nguồn quyết định cuối** cho lịch, chữ số và múi giờ, sau đó cấu hình formatter theo thứ tự có chủ đích.
+Do not call `localizedBy` after other overrides assuming those earlier overrides will always win. Establish a clear rule: determine the **final source of authority** for calendar, digits, and time zone, then chain formatter configuration intentionally.
 
-## 11. Chương trình Java 17+ hoàn chỉnh, có output đã kiểm chứng
+## 11. Complete Java 17+ program with verified output
 
-Chương trình sau dùng **một tag chứa đồng thời `ca`, `nu`, `rg`, `tz`**, kiểm tra từng khía cạnh qua API có ý nghĩa, so sánh `withLocale` với `localizedBy`, kiểm tra ưu tiên khi override và dùng cùng ngày ISO để lấy năm theo lịch Buddhist.
+The following program uses **one tag containing `ca`, `nu`, `rg`, `tz` simultaneously**, inspects each dimension via meaningful APIs, compares `withLocale` vs. `localizedBy`, tests override precedence, and uses the same ISO date to obtain the Buddhist calendar year.
 
 ~~~java
 // File: LocaleExtensionCombinationDemo.java
@@ -626,14 +626,14 @@ public class LocaleExtensionCombinationDemo {
 }
 ~~~
 
-Chạy trên JDK 17 trở lên:
+Run on JDK 17 or later:
 
 ~~~bash
 javac --release 17 LocaleExtensionCombinationDemo.java
 java LocaleExtensionCombinationDemo
 ~~~
 
-**Stdout đã kiểm chứng với JDK 24**:
+**Stdout verified on JDK 24**:
 
 ~~~text
 tag = en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax
@@ -667,41 +667,41 @@ builder equals parsed = true
 base unchanged = en-US
 ~~~
 
-### 11.1. Phân tích chi tiết
+### 11.1. Detailed analysis
 
-**Khối 1 — Parse tag:** `getLanguage` là `en`, `getCountry` là `US`, còn `getUnicodeLocaleType` đọc đúng bốn type. Các extension không sửa trường language/country cơ sở.
+**Block 1 — Tag parsing:** `getLanguage` is `en`, `getCountry` is `US`, and `getUnicodeLocaleType` reads all four types properly. Extensions do not mutate the base language/country fields.
 
-**Khối 2 — Region override:** `Currency.getInstance(base)` chọn USD; `Currency.getInstance(options)` chọn GBP do `rg=gbzzzz` trên JDK thử. Tương tự, `WeekFields` chọn Monday cho vùng GB trong khi base US là Sunday. Những quan sát này giúp thấy `rg` có hiệu lực **đồng thời với các key khác**.
+**Block 2 — Region override:** `Currency.getInstance(base)` picks USD; `Currency.getInstance(options)` picks GBP due to `rg=gbzzzz` on the tested JDK. Similarly, `WeekFields` picks Monday for GB while base US is Sunday. These observations confirm `rg` takes effect **alongside the other keys**.
 
-**Khối 3 — Locale và chronology:** `withLocale(options)` giữ chronology/zone/decimal style đã được xác định trên template, còn `localizedBy(options)` áp dụng Buddhist, Los Angeles và chữ số Arabic-Indic. `original chronology`/`original zone` xác nhận formatter gốc không bị mutate.
+**Block 3 — Locale and chronology:** `withLocale(options)` keeps the chronology/zone/decimal style already configured on the template, whereas `localizedBy(options)` applies Buddhist, Los Angeles, and Arabic-Indic digits. `original chronology`/`original zone` confirm the original formatter was not mutated.
 
-**Khối 4 — Chữ số:** `number first digit = U+661` là code point của Arabic-Indic Digit One (U+0661) trong chuỗi `NumberFormat`. `localizedBy zero digit = U+660` là Arabic-Indic Digit Zero. Không in trực tiếp số có glyph khác nhau để tránh phụ thuộc font console.
+**Block 4 — Digits:** `number first digit = U+661` is the code point for Arabic-Indic Digit One (`U+0661`) in the `NumberFormat` string. `localizedBy zero digit = U+660` is Arabic-Indic Digit Zero. Avoiding direct printing of varying digit glyphs prevents console font dependencies.
 
-**Khối 5 — Lịch:** một `LocalDate` ISO có năm 2026, nhưng khi chuyển **cùng ngày** sang chronology Buddhist, số năm là 2569. Đó là **hai cách biểu diễn cùng một ngày**, không phải dữ liệu đầu vào bị cộng vô điều kiện 543 trong mọi lịch.
+**Block 5 — Calendar:** an ISO `LocalDate` has year 2026, yet converting **the same date** to Buddhist chronology gives year 2569. Those are **two representations of the same day**, not unconditional addition of 543 to input data across all calendars.
 
-**Khối 6 — Zone:** `localizedBy` chọn zone Los Angeles. Chương trình format một `Instant` có thật và chỉ kiểm tra có chữ số trong output, tránh gắn tài liệu vào một localized date/time pattern cụ thể có thể đổi theo dữ liệu locale.
+**Block 6 — Zone:** `localizedBy` picks the Los Angeles zone. The program formats a real `Instant` and only checks that digits exist in output, avoiding tying documentation to a specific localized date/time pattern that can change across locale datasets.
 
-**Khối 7 — Thứ tự override:** gọi `withZone(UTC)` hoặc `withChronology(ISO)` sau `localizedBy` thay đổi một lựa chọn cụ thể. Khi `localizedBy` đến sau `withZone`, `tz=uslax` lấy lại zone LA.
+**Block 7 — Override order:** calling `withZone(UTC)` or `withChronology(ISO)` after `localizedBy` changes that single setting. When `localizedBy` comes after `withZone`, `tz=uslax` re-applies the LA zone.
 
-**Khối 8 — Builder:** hai cách khởi tạo cùng biểu diễn một locale. Chương trình không thay đổi default JVM và không gán giá trị locale vào bất kỳ trạng thái dùng chung nào.
+**Block 8 — Builder:** both construction approaches represent the exact same locale. The program does not alter JVM defaults and assigns no locale values to shared state.
 
-### 11.2. Giới hạn của stdout
+### 11.2. Limits of stdout
 
-Kết quả được xác minh với JDK 24 có dữ liệu locale phù hợp; các mã chronology, zone và code point là những quan sát cụ thể. Một runtime đóng gói tối giản, cấu hình locale provider khác hoặc bộ dữ liệu CLDR được nâng cấp có thể làm **chi tiết hiển thị** khác nhau. Trong production, test bộ runtime mà hệ thống thực sự dùng; không cố định toàn bộ chuỗi đã bản địa hóa như một protocol vĩnh viễn.
+Results were verified on JDK 24 with matching locale data; chronology IDs, zone IDs, and code points are concrete observations. A minimal custom runtime image, different locale provider settings, or an updated CLDR dataset may alter **display details**. In production, test against the actual runtime your system deploys; never freeze full localized strings as permanent protocol contracts.
 
-## 12. `rg`, `ca`, `nu` và `tz` không thay thế thông tin nghiệp vụ riêng
+## 12. `rg`, `ca`, `nu`, and `tz` do not replace dedicated business data
 
-Có ba lớp cần phân biệt rõ:
+Three layers must be kept clearly separate:
 
-| Dữ liệu | Dùng để làm gì? | Không được nhầm với |
+| Data | Purpose | Do not confuse with |
 | --- | --- | --- |
-| `Locale` với Unicode extensions | Quy ước hiển thị và những lựa chọn i18n | Quốc tịch, địa điểm thật, quyền truy cập |
-| `ZoneId`/`Instant` | Thời gian có ý nghĩa chính xác | Tên quốc gia hoặc ngôn ngữ UI |
-| `Currency`/amount | Loại tiền và giá trị giao dịch | `rg` hoặc `cu` chỉ để mặc định hiển thị |
-| `Chronology`/`LocalDate` | Hệ lịch và ngày lịch | Timestamp cụ thể khi không có time zone |
-| `NumberFormat`/`DecimalStyle` | Quy tắc biểu diễn số | Giá trị số Java hoặc format của JSON number |
+| `Locale` with Unicode extensions | Display conventions and i18n preferences | Citizenship, physical location, access rights |
+| `ZoneId`/`Instant` | Exact point-in-time semantics | Country name or UI language |
+| `Currency`/amount | Transaction currency and monetary value | `rg` or `cu` used only for display defaults |
+| `Chronology`/`LocalDate` | Calendar system and calendar date | Concrete timestamp when lacking a time zone |
+| `NumberFormat`/`DecimalStyle` | Numeric formatting rules | Java numeric value or JSON number format |
 
-Ví dụ một người dùng chọn hiển thị lịch Buddhist, chữ số Arabic-Indic và region override GB; giao dịch của họ vẫn có thể có:
+Suppose a user chooses Buddhist calendar display, Arabic-Indic digits, and GB region override; their transaction can still have:
 
 ~~~text
 amount = 100.00
@@ -710,33 +710,33 @@ instant = 2026-11-07T12:00:00Z
 business time zone = Asia/Ho_Chi_Minh
 ~~~
 
-Các trường này không tự thay đổi chỉ vì form đang hiển thị `en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax`. Nếu hệ thống dùng `tz=uslax` để **hiển thị** báo cáo, đó là lựa chọn presentation. Muốn đổi múi giờ nghiệp vụ của lịch hẹn, phải có chính sách riêng, không suy từ cú pháp Locale.
+These fields do not automatically change simply because the display form carries `en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax`. If the system uses `tz=uslax` to **display** a report, that is a presentation choice. Changing the business time zone of an appointment requires an explicit policy, not inference from Locale syntax.
 
-### 12.1. Không dùng calendar type để lưu ngày chuẩn
+### 12.1. Do not use calendar type to store canonical dates
 
-Một ứng dụng có thể lưu ngày dưới dạng `LocalDate` ISO hoặc một mô hình ngày theo chronology cần thiết, rồi chuyển sang lịch khác **khi hiển thị**. Không ghi chuỗi ngày Buddhist đã bản địa hóa vào một field mà parser bên khác kỳ vọng ISO-8601.
+An application can store dates as ISO `LocalDate` or a calendar-specific date model as required, and convert to another calendar **on display**. Never write a localized Buddhist date string into a field where another parser expects ISO-8601.
 
-Khi cần truyền thời điểm giữa các service, nên dùng `Instant` hoặc định dạng thời gian chuẩn có zone/offset rõ ràng. Định dạng theo `ca/nu/tz` phục vụ người dùng cuối, không phải giao thức thay thế dữ liệu thời gian chuẩn.
+When transmitting timestamps between services, use `Instant` or a standard time format with an explicit zone/offset. Formatting by `ca/nu/tz` serves end users, not a replacement protocol for canonical time data.
 
-### 12.2. Không để `nu` đổi representation của API số máy-máy
+### 12.2. Do not let `nu` alter machine-to-machine numeric representation
 
-Một chuỗi số có Arabic-Indic digits không nhất thiết được mọi parser của JSON, CSV hoặc giao thức nội bộ chấp nhận. Nếu API yêu cầu JSON number, hãy dùng serializer chuẩn; để `NumberFormat` phục vụ UI và báo cáo dành cho con người.
+A numeric string with Arabic-Indic digits is not necessarily accepted by JSON, CSV, or internal protocol parsers. If an API requires JSON numbers, use a standard serializer; reserve `NumberFormat` for UIs and human-readable reports.
 
-### 12.3. Không dùng `rg` để xác minh vùng pháp lý
+### 12.3. Do not use `rg` to verify legal jurisdiction
 
-`rg=gbzzzz` là **quy tắc vùng của một formatter**. Nó không chứng minh người dùng cư trú tại GB, chịu thuế GB hay được phép xem một nội dung bị giới hạn vùng. Dùng nguồn dữ liệu pháp lý/xác thực tương ứng, tránh lấy locale làm điều kiện authorization.
+`rg=gbzzzz` is **a formatter's regional rule**. It does not prove a user resides in GB, owes GB taxes, or is authorized to view region-restricted content. Use verified legal/authentication data sources rather than treating locale as an authorization condition.
 
-## 13. Kiểm tra support: parse hợp lệ khác với áp dụng được extension
+## 13. Checking support: valid parsing differs from effective extension application
 
-Các hàm xây/parse `Locale` có thể giữ các key/type trong language tag, nhưng:
+`Locale` construction/parsing methods preserve keys/types in language tags, yet:
 
-- Một calendar type có thể không có chronology tương ứng trong Java runtime.
-- Một numbering system type có thể không được formatter/provider hiểu.
-- Một region override có thể không được một API cụ thể dùng để chọn rule.
-- Một Unicode time-zone type có thể không ánh xạ được tới zone mà runtime hỗ trợ.
-- Dữ liệu tên tháng, quy tắc vùng và pattern ngày/giờ có thể phụ thuộc provider.
+- A calendar type may lack a matching chronology in the Java runtime.
+- A numbering system type may not be understood by a formatter/provider.
+- A region override may not be consulted by a given API for rule selection.
+- A Unicode time-zone type may not map to a zone supported by the runtime.
+- Month names, regional rules, and date/time patterns can vary by provider.
 
-Vì thế, **đọc lại các thuộc tính thực sự được áp dụng trên formatter**:
+Therefore, **inspect the actual properties applied to the formatter**:
 
 ~~~java
 var formatter = DateTimeFormatter
@@ -748,15 +748,15 @@ var digits = formatter.getDecimalStyle().getZeroDigit();
 var zone = formatter.getZone();
 ~~~
 
-Không chỉ kiểm tra:
+Do not merely check:
 
 ~~~java
 options.getUnicodeLocaleType("ca") != null
 ~~~
 
-Biểu thức trên chỉ chứng minh key được lưu, **không** chứng minh chronology đã được chọn.
+That expression proves only that the key was stored, **not** that the chronology was selected.
 
-Trong hệ thống có ràng buộc mạnh, nên kiểm tra tại cấu hình ứng dụng:
+In systems with strict constraints, check at application configuration time:
 
 ~~~java
 if (!"ThaiBuddhist".equals(chronology.getId())) {
@@ -764,36 +764,36 @@ if (!"ThaiBuddhist".equals(chronology.getId())) {
 }
 ~~~
 
-Đoạn này minh họa chính sách **khi hệ thống yêu cầu cụ thể lịch Buddhist**; nếu chính sách chấp nhận fallback, thay vì ném lỗi hãy dùng một lựa chọn dự phòng rõ ràng và thông báo phù hợp. Không tự giả định tất cả locale đều được hỗ trợ như nhau.
+This snippet illustrates a policy **when the system specifically requires the Buddhist calendar**; if policy permits fallback, select an explicit fallback and report appropriately instead of throwing. Never assume all locales are supported identically.
 
-## 14. Các API liên quan và trách nhiệm của mỗi API
+## 14. Related APIs and each API's responsibility
 
-| API | Vai trò chính | Key liên quan trong bối cảnh này |
+| API | Primary role | Relevant keys in this context |
 | --- | --- | --- |
-| `Locale.forLanguageTag` | Parse language tag/Unicode extensions | Lưu `ca`, `nu`, `rg`, `tz` |
-| `Locale.getUnicodeLocaleType` | Đọc type của key | Bất kỳ key Unicode có trong tag |
-| `Locale.Builder.setUnicodeLocaleKeyword` | Tạo tag theo cấu trúc | Các key được truyền |
-| `DateTimeFormatter.localizedBy` | Áp dụng localization và các override thích hợp | `ca`, `nu`, `rg`, `tz` |
-| `DateTimeFormatter.withLocale` | Thay locale dùng cho text/pattern | Không tự áp dụng đầy đủ chronology/zone/decimal style overrides |
-| `DateTimeFormatter.withChronology` | Chọn chronology tường minh | Có thể ghi đè kết quả từ `ca` nếu gọi sau |
-| `DateTimeFormatter.withDecimalStyle` | Chọn decimal symbols tường minh | Có thể ghi đè kết quả từ `nu` nếu gọi sau |
-| `DateTimeFormatter.withZone` | Chọn ZoneId tường minh | Có thể ghi đè kết quả từ `tz` nếu gọi sau |
-| `NumberFormat.getNumberInstance(locale)` | Định dạng số theo locale | `nu` và `rg` khi được hỗ trợ |
-| `DecimalStyle.of(locale)` | Ký hiệu số cho java.time formatter | `nu` và `rg` khi được hỗ trợ |
-| `Currency.getInstance(locale)` | Mã tiền tệ mặc định theo locale | `rg` (và key `cu` nếu có) |
-| `WeekFields.of(locale)` | Quy tắc tuần | `rg` (và key `fw` nếu có) |
-| `Chronology.ofLocale(locale)` | Tra cứu chronology có hỗ trợ | `ca` khi tương ứng chronology được hỗ trợ |
-| `ZoneId.of(...)` | Chọn IANA ZoneId rõ ràng | Không cần Unicode `tz` để dùng |
+| `Locale.forLanguageTag` | Parses language tags/Unicode extensions | Stores `ca`, `nu`, `rg`, `tz` |
+| `Locale.getUnicodeLocaleType` | Reads a key's type | Any Unicode key present in the tag |
+| `Locale.Builder.setUnicodeLocaleKeyword` | Constructs structured tags | Passed keys |
+| `DateTimeFormatter.localizedBy` | Applies localization and matching overrides | `ca`, `nu`, `rg`, `tz` |
+| `DateTimeFormatter.withLocale` | Sets locale used for text/patterns | Does not fully apply chronology/zone/decimal style overrides |
+| `DateTimeFormatter.withChronology` | Selects explicit chronology | Can overwrite `ca` result if called after |
+| `DateTimeFormatter.withDecimalStyle` | Selects explicit decimal symbols | Can overwrite `nu` result if called after |
+| `DateTimeFormatter.withZone` | Selects explicit `ZoneId` | Can overwrite `tz` result if called after |
+| `NumberFormat.getNumberInstance(locale)` | Formats numbers per locale | `nu` and `rg` when supported |
+| `DecimalStyle.of(locale)` | Numeric symbols for `java.time` formatters | `nu` and `rg` when supported |
+| `Currency.getInstance(locale)` | Default currency code per locale | `rg` (and `cu` key if present) |
+| `WeekFields.of(locale)` | Week rules | `rg` (and `fw` key if present) |
+| `Chronology.ofLocale(locale)` | Looks up supported chronology | `ca` when matching chronology is supported |
+| `ZoneId.of(...)` | Selects explicit IANA `ZoneId` | Does not require Unicode `tz` |
 
-**Không phải mọi method đều áp dụng mọi key.** JEP 314 liệt kê rõ các API được mở rộng với từng key. Việc dùng một API không được liệt kê không mặc nhiên có nghĩa nó hiểu toàn bộ Unicode locale extensions.
+**Not every method applies every key.** JEP 314 lists the exact APIs extended for each key. Using an unlisted API does not imply it understands all Unicode locale extensions.
 
-### 14.1. Tập trung vào `java.time` hiện đại
+### 14.1. Focusing on modern `java.time`
 
-Bài học dùng `java.time` vì mô hình `Instant`, `LocalDate`, `ZoneId`, `Chronology` và `DateTimeFormatter` giúp tách thời điểm, ngày lịch, múi giờ và hiển thị. Các API i18n `java.text` và `java.util.Currency` vẫn có ích ở tình huống tương ứng, nhưng đừng dùng kiểu ngày/giờ cũ chỉ vì một ví dụ lịch sử khi `java.time` đáp ứng yêu cầu hiện tại tốt hơn.
+This lesson uses `java.time` because `Instant`, `LocalDate`, `ZoneId`, `Chronology`, and `DateTimeFormatter` cleanly separate instant, calendar date, time zone, and display. The i18n APIs `java.text` and `java.util.Currency` remain useful in their domains, but avoid legacy date/time types from older examples when `java.time` serves modern needs better.
 
-## 15. Thiết kế UI nhiều lựa chọn
+## 15. Designing UIs with multiple preferences
 
-Một cấu hình mẫu cho application:
+A sample configuration for an application:
 
 ~~~java
 record PresentationOptions(
@@ -811,9 +811,9 @@ record PresentationOptions(
 }
 ~~~
 
-Đây là **đoạn mã minh họa**, cần import `Locale`, `ZoneId`, `Currency`, `Objects`; đặt nó trong một lớp/nguồn Java riêng theo thiết kế dự án. Vì toàn bộ thành phần ở đây là value-like object thích hợp, record giúp cấu hình dễ kiểm tra hơn; không nên xem record là deep-immutable với mọi kiểu field có thể thêm sau này.
+This is an **illustrative snippet** requiring imports for `Locale`, `ZoneId`, `Currency`, `Objects`; place it in an appropriate Java class/file per project layout. Because all components here are suitable value-like objects, a record makes configuration easier to inspect; do not assume a record is deeply immutable for arbitrary mutable fields added later.
 
-Sử dụng:
+Usage:
 
 ~~~java
 var prefs = new PresentationOptions(
@@ -825,91 +825,91 @@ var prefs = new PresentationOptions(
 );
 ~~~
 
-Bốn field giải quyết **bốn lớp**:
+Four fields address **four layers**:
 
-1. `uiLocale=vi-VN` chọn ngôn ngữ tài nguyên UI. Language của formatter cho ngày vẫn có thể là `en`.
-2. `dateTimeLocale` chứa các extension biểu diễn ngày/số/vùng/zone theo cấu hình.
-3. `businessZone` là múi giờ riêng dùng cho tính toán/lịch hẹn khi doanh nghiệp yêu cầu; nó có thể khác `tz` trong locale.
-4. `transactionCurrency` ghi đơn vị tiền thực tế của dữ liệu giao dịch; nó có thể khác currency mặc định gợi ý bởi `rg`.
+1. `uiLocale=vi-VN` chooses UI resource language. Date-formatter language can still be `en`.
+2. `dateTimeLocale` carries extensions for date/digit/region/zone presentation per config.
+3. `businessZone` is the dedicated time zone for business calculations/scheduling when required by the enterprise; it may differ from `tz` in the locale.
+4. `transactionCurrency` records the actual currency of transaction data; it may differ from the default currency suggested by `rg`.
 
-Một quy tắc rõ ràng cần xác định: **khi presentation locale có `tz` nhưng businessZone có giá trị khác, nguồn nào thắng khi format báo cáo?** Nếu người dùng xem thời gian theo zone locale thì dùng `localizedBy`; nếu ứng dụng bắt buộc zone nghiệp vụ, hãy gọi `withZone(prefs.businessZone())` **sau** `localizedBy`. Điều này tránh một sai lầm tinh vi do thứ tự chaining.
+A clear rule must be decided: **when the presentation locale carries `tz` while `businessZone` holds a different value, which source wins when formatting reports?** If users view times in their locale zone, use `localizedBy`; if the application enforces the business zone, call `withZone(prefs.businessZone())` **after** `localizedBy`. This prevents subtle bugs caused by chaining order.
 
-### 15.1. Không tự đổi default `Locale` trong server
+### 15.1. Never mutate the default `Locale` on servers
 
-Tránh:
+Avoid:
 
 ~~~java
 Locale.setDefault(localeForCurrentUser);
 ~~~
 
-trên mỗi HTTP request. `Locale.setDefault` ảnh hưởng **toàn JVM**, không phải chỉ một request. Các request chạy song song có thể ảnh hưởng lẫn nhau. Truyền locale/zone trực tiếp vào formatter hoặc lấy từ immutable per-user preferences.
+on each HTTP request. `Locale.setDefault` affects the **entire JVM**, not just one request. Concurrent requests will interfere with one another. Pass locale/zone directly into formatters or obtain them from immutable per-user preferences.
 
-### 15.2. Không dùng một chuỗi locale làm nguồn duy nhất cho mọi thứ
+### 15.2. Never use a single locale string as the sole source for everything
 
-Có thể lưu tag `"en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax"` để ghi nhớ lựa chọn giao diện thời gian. Nhưng về mô hình, time zone giao dịch và currency vẫn cần được lưu rõ theo nhu cầu nghiệp vụ. Một tag i18n không thay thế thiết kế domain data.
+You can persist the tag `"en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax"` to remember date-time UI preferences. Yet in the domain model, transaction time zone and currency still must be stored explicitly per business needs. One i18n tag does not replace domain data modeling.
 
-## 16. Trường hợp bất đồng bộ, caching và tính bất biến
+## 16. Concurrency, caching, and immutability
 
-`Locale`, `DateTimeFormatter` và `ZoneId` có mô hình giá trị phù hợp cho việc chia sẻ khi được tạo xong. Không cần tạo lại formatter trong mọi vòng lặp chỉ để đổi một ký tự; có thể cache theo **đúng key cấu hình**.
+`Locale`, `DateTimeFormatter`, and `ZoneId` follow value semantics well suited for sharing once constructed. You do not need to recreate formatters inside every loop just to format a single token; you can cache them by **the full configuration key**.
 
-Tuy nhiên, key của cache phải phản ánh toàn bộ thông tin làm thay đổi output:
+However, cache keys must capture all information that alters output:
 
-- Language và region của locale cơ sở.
-- Extension `ca`, `nu`, `rg` và `tz`.
-- Style hoặc pattern của `DateTimeFormatter`.
-- Các override `withZone`/`withChronology`/`withDecimalStyle` được áp dụng sau cùng.
-- Những chính sách nghiệp vụ khác nếu cần.
+- Base locale language and region.
+- `ca`, `nu`, `rg`, and `tz` extensions.
+- `DateTimeFormatter` style or pattern.
+- Any `withZone`/`withChronology`/`withDecimalStyle` overrides applied last.
+- Other business policies if applicable.
 
-**Không cache chung** cho `en-US` và `en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax` chỉ vì `getLanguage()` đều là `en`. Hai formatter có thể cho khác chronology, ký hiệu số, region pattern và time zone.
+**Do not share a cache entry** between `en-US` and `en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax` just because `getLanguage()` is `en` for both. The two formatters can produce different chronologies, digit symbols, region patterns, and time zones.
 
-Nếu JDK/CLDR data thay đổi khi nâng cấp runtime, kết quả trình bày có thể đổi; không giữ các snapshot định dạng trong database như giá trị giao thức nếu yêu cầu hệ thống là có thể tính toán/đọc trở lại ổn định.
+If JDK/CLDR data changes on a runtime upgrade, presentation results may change; never store formatted snapshots in a database as canonical protocol values when the system needs stable computation or re-parsing.
 
-## 17. Những bẫy phổ biến khi phối hợp key
+## 17. Common pitfalls when combining keys
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Một locale chỉ chứa được một Unicode key.” | Có thể kết hợp nhiều key sau `-u-`. |
-| “Có `ca`, `nu`, `rg`, `tz` thì mọi API Java hiểu cả bốn.” | Mỗi API/provider áp dụng các key phù hợp theo hợp đồng. |
-| “`ca=buddhist` tự đổi Instant đang lưu.” | Không; nó thay cách biểu diễn ngày trong chronology được chọn. |
-| “Ngày ISO 2026 được chuyển sang Buddhist bằng `date(2026,11,7)`.” | Sai; overload số nguyên hiểu năm trong chronology đích. Chuyển từ cùng `LocalDate`. |
-| “`nu=arab` làm giá trị `1234.5` thành số khác.” | Không; nó thay ký hiệu hiển thị, không sửa giá trị toán học. |
-| “`rg=gbzzzz` làm `getCountry()` trở thành GB.” | Không; country cơ sở vẫn US. |
-| “`rg` chứng minh người dùng ở GB.” | Không; region override là lựa chọn format locale. |
-| “`tz=uslax` là một IANA ZoneId có thể đưa thẳng vào `ZoneId.of`.” | Không; Unicode type và IANA ID có cách đặt tên khác. |
-| “Locale tự chọn múi giờ chính xác chỉ nhờ country.” | Không; vùng địa lý có thể có nhiều zone. |
-| “`withLocale` và `localizedBy` luôn giống nhau.” | Không; `localizedBy` áp dụng chronology/decimal style/zone khi hỗ trợ. |
-| “Đặt `withZone(UTC)` trước `localizedBy` là zone cuối không đổi.” | `localizedBy` sau đó có thể áp dụng `tz` và thay zone. |
-| “Nếu `rg` tồn tại, `ca` và `nu` đều bị bỏ qua.” | Ngược lại: `ca`/`nu` tường minh ưu tiên trong phần tương ứng so với giá trị ngầm từ `rg`. |
-| “Locale.format number trả mã số chuẩn lưu trong JSON.” | Format hiển thị không phải serializer JSON hoặc giá trị số chuẩn. |
-| “Tạo Locale có tag hợp cú pháp chắc chắn áp dụng đúng extension.” | Cần kiểm tra service/provider và giá trị hiệu lực. |
-| “Muốn UI tiếng Việt thì các format locale phải đều là vi-VN.” | Có thể chọn ngôn ngữ UI và các quy ước format độc lập. |
-| “`DateTimeFormatter` bị sửa tại chỗ bởi `localizedBy`.” | Nó bất biến; các method trả formatter khác. |
-| “Một Formatter có thể được cache chỉ theo `getLanguage()`.” | Sai khi các extension/region/zone làm thay đổi cách hiển thị. |
-| “`tz` thay đổi timezone default toàn JVM.” | Không; nó áp dụng ở những API i18n có hỗ trợ. |
-| “Currency lấy từ `rg` đã là đơn vị tiền giao dịch.” | Chỉ là gợi ý/quy ước; dữ liệu nghiệp vụ quyết định currency thực. |
+| "A locale can hold only one Unicode key." | Multiple keys can be combined after `-u-`. |
+| "Having `ca`, `nu`, `rg`, `tz` means every Java API understands all four." | Each API/provider applies relevant keys per contract. |
+| "`ca=buddhist` modifies the stored `Instant`." | No; it changes date representation in the selected chronology. |
+| "ISO date 2026 converts to Buddhist via `date(2026,11,7)`." | Wrong; the integer overload interprets the year in the target chronology. Convert from the same `LocalDate`. |
+| "`nu=arab` turns the value `1234.5` into a different number." | No; it changes display glyphs without altering mathematical value. |
+| "`rg=gbzzzz` makes `getCountry()` return `GB`." | No; base country remains `US`. |
+| "`rg` proves the user is in GB." | No; region override is a locale formatting preference. |
+| "`tz=uslax` is an IANA `ZoneId` you can pass straight to `ZoneId.of`." | No; Unicode types and IANA IDs have different naming rules. |
+| "Locale selects the exact time zone solely from country." | No; a geographic region can span multiple zones. |
+| "`withLocale` and `localizedBy` always behave identically." | No; `localizedBy` applies chronology/decimal style/zone when supported. |
+| "Calling `withZone(UTC)` before `localizedBy` guarantees UTC stays final." | `localizedBy` afterward can apply `tz` and replace the zone. |
+| "If `rg` is present, `ca` and `nu` are ignored." | The opposite: explicit `ca`/`nu` take precedence in their scopes over implicit values from `rg`. |
+| "`Locale.format` numbers return canonical JSON numbers." | Display formatting is neither a JSON serializer nor canonical numeric representation. |
+| "Creating a Locale with a syntactically valid tag guarantees extensions take effect." | You must verify service/provider support and effective values. |
+| "To have a Vietnamese UI, all formatting locales must be `vi-VN`." | UI language and formatting conventions can be chosen independently. |
+| "`DateTimeFormatter` is mutated in place by `localizedBy`." | It is immutable; methods return another formatter. |
+| "A Formatter can be cached by `getLanguage()` alone." | Wrong when extensions/region/zone alter formatting. |
+| "`tz` changes the JVM-wide default timezone." | No; it applies only in supporting i18n APIs. |
+| "Currency obtained from `rg` is the transaction's currency." | It is only a hint/convention; business data determines the actual currency. |
 
-## 18. Bài tập có đáp án
+## 18. Exercises with answers
 
-### Bài 1 — Đọc tag phức hợp
+### Exercise 1 — Reading a composite tag
 
 ~~~java
 Locale loc = Locale.forLanguageTag(
         "en-US-u-ca-buddhist-nu-arab-rg-gbzzzz-tz-uslax");
 ~~~
 
-**Hỏi:** `loc.getLanguage()` và `loc.getCountry()` là gì?
+**Question:** What are `loc.getLanguage()` and `loc.getCountry()`?
 
-**Đáp án:** `en` và `US`. Bốn Unicode extensions là metadata bổ sung, không tự thay đổi hai trường cơ sở.
+**Answer:** `en` and `US`. The four Unicode extensions are additional metadata and do not modify the two base fields.
 
-### Bài 2 — Đọc key
+### Exercise 2 — Reading a key
 
 ~~~java
 loc.getUnicodeLocaleType("nu")
 ~~~
 
-**Đáp án:** `"arab"`. Đây là type được lưu, không phải số Ả Rập đã format.
+**Answer:** `"arab"`. This is the stored type, not formatted Arabic digits.
 
-### Bài 3 — Chọn lịch
+### Exercise 3 — Selecting a calendar
 
 ~~~java
 var formatter = DateTimeFormatter
@@ -917,46 +917,46 @@ var formatter = DateTimeFormatter
         .localizedBy(loc);
 ~~~
 
-**Đáp án:** Trên runtime hỗ trợ `ca=buddhist`, `getChronology().getId()` là `ThaiBuddhist`.
+**Answer:** On a runtime supporting `ca=buddhist`, `getChronology().getId()` is `ThaiBuddhist`.
 
-### Bài 4 — Chuyển cùng ngày ISO
+### Exercise 4 — Converting the same ISO date
 
 ~~~java
 LocalDate iso = LocalDate.of(2026, 11, 7);
 var buddhist = formatter.getChronology().date(iso);
 ~~~
 
-**Đáp án:** Với lịch Thai Buddhist, `buddhist.get(ChronoField.YEAR)` là `2569`. Không dùng `date(2026,11,7)` để biểu diễn “chuyển từ ISO” vì tham số năm đó được diễn giải theo chronology đích.
+**Answer:** In the Thai Buddhist calendar, `buddhist.get(ChronoField.YEAR)` is `2569`. Do not call `date(2026,11,7)` to represent "converting from ISO" because those year parameters are interpreted in the target chronology.
 
-### Bài 5 — Chữ số
+### Exercise 5 — Digits
 
-`getDecimalStyle().getZeroDigit()` trả U+0660. Chữ số này từ extension nào?
+`getDecimalStyle().getZeroDigit()` returns `U+0660`. Which extension produced this digit?
 
-**Đáp án:** `nu=arab`. Nó ảnh hưởng ký hiệu số ở formatter hỗ trợ, không thay language `en`.
+**Answer:** `nu=arab`. It affects numeric glyphs in supporting formatters without changing language `en`.
 
-### Bài 6 — Region override
+### Exercise 6 — Region override
 
 ~~~java
 Locale loc = Locale.forLanguageTag("en-US-u-rg-gbzzzz");
 ~~~
 
-**Hỏi:** `loc.getCountry()` có phải `GB` không?
+**Question:** Is `loc.getCountry()` equal to `GB`?
 
-**Đáp án:** Không, vẫn `US`. Nhưng `Currency.getInstance(loc)` có thể chọn GBP dựa `rg` ở runtime hỗ trợ.
+**Answer:** No, still `US`. However, `Currency.getInstance(loc)` can select GBP based on `rg` on supporting runtimes.
 
-### Bài 7 — Priority giữa `ca` và `rg`
+### Exercise 7 — Precedence between `ca` and `rg`
 
-Locale gồm cả `ca=buddhist` và `rg=gbzzzz`. Chronology theo cái nào?
+A Locale contains both `ca=buddhist` and `rg=gbzzzz`. Which determines chronology?
 
-**Đáp án:** `DateTimeFormatter.localizedBy` ưu tiên chronology từ `ca` tường minh hơn chronology ngầm từ `rg`.
+**Answer:** `DateTimeFormatter.localizedBy` gives precedence to chronology from explicit `ca` over chronology implicitly derived from `rg`.
 
-### Bài 8 — Priority giữa `nu` và `rg`
+### Exercise 8 — Precedence between `nu` and `rg`
 
-Locale gồm cả `nu=arab` và `rg=gbzzzz`. Numbering system theo cái nào?
+A Locale contains both `nu=arab` and `rg=gbzzzz`. Which determines the numbering system?
 
-**Đáp án:** `localizedBy` ưu tiên numbering system được chỉ định bởi `nu` trong phần tương ứng; region override vẫn có thể ảnh hưởng các quy tắc vùng khác.
+**Answer:** `localizedBy` gives precedence to the numbering system specified by `nu` within its scope; region override can still affect other regional rules.
 
-### Bài 9 — Zone
+### Exercise 9 — Zone
 
 ~~~java
 Locale loc = Locale.forLanguageTag("en-US-u-tz-uslax");
@@ -965,92 +965,92 @@ var f = DateTimeFormatter
         .localizedBy(loc);
 ~~~
 
-**Đáp án:** Trên JDK thử, `f.getZone()` là `America/Los_Angeles`. Đây là zone của formatter, không thay default JVM time zone.
+**Answer:** On the tested JDK, `f.getZone()` is `America/Los_Angeles`. That is the formatter's zone; it does not alter the JVM default time zone.
 
-### Bài 10 — Chaining order
+### Exercise 10 — Chaining order
 
 ~~~java
 var a = template.withZone(ZoneId.of("UTC")).localizedBy(loc);
 var b = template.localizedBy(loc).withZone(ZoneId.of("UTC"));
 ~~~
 
-Với `loc` chứa `tz=uslax`, **đáp án:** `a` có thể có zone Los Angeles, còn `b` có zone UTC do lệnh `withZone` sau cùng.
+With `loc` containing `tz=uslax`, **answer:** `a` can receive the Los Angeles zone, whereas `b` has zone UTC due to the trailing `withZone` call.
 
-### Bài 11 — `withLocale`
+### Exercise 11 — `withLocale`
 
-Cùng một template, tại sao `withLocale(loc)` và `localizedBy(loc)` có thể khác nhau?
+Starting from the same template, why can `withLocale(loc)` and `localizedBy(loc)` behave differently?
 
-**Đáp án:** `withLocale` chủ yếu lưu locale cho text/pattern, còn `localizedBy` còn có thể áp dụng chronology, decimal style và zone từ Unicode extensions. Không coi hai method là alias.
+**Answer:** `withLocale` primarily stores the locale for text/patterns, whereas `localizedBy` can additionally apply chronology, decimal style, and zone from Unicode extensions. Never treat the two methods as aliases.
 
-### Bài 12 — Currency
+### Exercise 12 — Currency
 
-`rg` chọn GBP, nhưng giao dịch lưu `currency="USD"`. Khi thanh toán, có được tự chuyển giá trị số sang GBP không?
+`rg` selects GBP, yet the transaction stores `currency="USD"`. At checkout, may the numeric value automatically be labeled GBP?
 
-**Đáp án:** Không. Currency trong locale là quy ước/gợi ý; chuyển tiền phải dùng quy tắc nghiệp vụ/tỷ giá minh bạch và dữ liệu tiền thực của giao dịch.
+**Answer:** No. Currency in a locale is a convention/hint; currency conversion requires transparent business/FX rules and the transaction's real currency data.
 
-### Bài 13 — Giao thức dữ liệu
+### Exercise 13 — Data protocol
 
-Một API nhận ISO date, JSON number và UTC instant. Có nên gửi kết quả formatter Buddhist/Arabic numerals làm field máy đọc không?
+An API expects ISO dates, JSON numbers, and UTC instants. Should you send Buddhist/Arabic-numeral formatter output as machine-readable fields?
 
-**Đáp án:** Không, trừ khi giao thức quy định rõ như vậy. Giữ dữ liệu tiêu chuẩn; chỉ dùng extension cho phần hiển thị theo người đọc.
+**Answer:** No, unless the protocol explicitly specifies that format. Keep standard data formats; use extensions only for human-facing display.
 
-### Bài 14 — Test ở JDK khác
+### Exercise 14 — Testing across JDKs
 
-Một test hardcode cả chuỗi tên tháng/tên múi giờ và bị sai khi nâng cấp CLDR. Có thể viết test tốt hơn thế nào?
+A test hardcoded full month-name and time-zone display strings and broke after a CLDR upgrade. How can the test be written better?
 
-**Đáp án:** Kiểm tra chronology, `ZoneId`, code point chữ số và các invariant nghiệp vụ thay vì đóng băng mọi chuỗi dịch. Nếu cần snapshot UI chính xác, chạy test trên provider/runtime cố định đã công bố và có chính sách cập nhật ảnh chụp.
+**Answer:** Assert chronology, `ZoneId`, digit code points, and business invariants instead of freezing all translated strings. When exact UI snapshots are needed, run tests on a pinned, documented provider/runtime with a snapshot-update policy.
 
-### Bài 15 — Dùng sai type `tz`
+### Exercise 15 — Wrong `tz` type
 
-Đưa `en-US-u-tz-America/Los_Angeles` vào `Locale.forLanguageTag` và kỳ vọng có zone LA. Vì sao sai?
+Passing `en-US-u-tz-America/Los_Angeles` to `Locale.forLanguageTag` expecting the LA zone. Why is this wrong?
 
-**Đáp án:** Unicode locale type không phải cú pháp IANA ZoneId. Dùng type đã được quy định như `uslax` hoặc giữ `ZoneId.of("America/Los_Angeles")` như cấu hình riêng.
+**Answer:** Unicode locale types do not use IANA `ZoneId` syntax. Use the specified type such as `uslax`, or keep `ZoneId.of("America/Los_Angeles")` as a separate config field.
 
-### Bài 16 — Parse nhưng provider không áp dụng
+### Exercise 16 — Parsed tag but provider does not apply it
 
-`getUnicodeLocaleType("ca")` trả giá trị mong đợi, nhưng formatter không có chronology mong đợi. Vì sao?
+`getUnicodeLocaleType("ca")` returns the expected value, yet the formatter lacks the expected chronology. Why?
 
-**Đáp án:** Parse tag và runtime support là hai tầng khác nhau. Kiểm tra Javadoc, `Chronology` được hỗ trợ, loại formatter, locale provider và fallback. Không giả định việc lưu type buộc mọi formatter phải áp dụng.
+**Answer:** Tag parsing and runtime support are two separate layers. Check Javadoc, supported `Chronology` instances, formatter kind, locale providers, and fallback behavior. Never assume storing a type forces every formatter to apply it.
 
-## 19. Checklist code review
+## 19. Code review checklist
 
-- [ ] Language tag có cú pháp BCP 47 hợp lệ và có `-u-` khi dùng Unicode keys không?
-- [ ] Đã phân biệt language/region cơ sở với `rg` region override chưa?
-- [ ] `ca` có tương ứng một chronology được JDK hỗ trợ không?
-- [ ] Nếu chuyển ngày ISO sang calendar khác, có dùng đúng API chuyển cùng ngày thay vì nhập lại năm cũ không?
-- [ ] `nu` có tác động đến formatter thực sự dùng để hiển thị số/ngày chưa?
-- [ ] Có kiểm tra ký hiệu chữ số bằng `DecimalStyle`/code point thay vì chỉ nhìn font không?
-- [ ] `rg` có được dùng như quy tắc vùng, không như quốc gia xác thực hoặc dữ liệu thuế không?
-- [ ] `tz` có đúng Unicode time-zone type, không nhầm với IANA ID không?
-- [ ] Có phân biệt zone định dạng với múi giờ nghiệp vụ của một timestamp không?
-- [ ] Có dùng `localizedBy` khi cần áp dụng ca/nu/rg/tz, không chỉ `withLocale` không?
-- [ ] Có xác định thứ tự `localizedBy` với `withZone`, `withChronology` và `withDecimalStyle` không?
-- [ ] Nếu cả `ca` và `rg` có mặt, đã áp dụng precedence của `ca` theo Javadoc chưa?
-- [ ] Nếu cả `nu` và `rg` có mặt, đã áp dụng precedence của `nu` theo Javadoc chưa?
-- [ ] Có kiểm tra các values hiệu lực `getChronology`, `getDecimalStyle`, `getZone` không?
-- [ ] Có kiểm tra runtime locale provider/CLDR support và fallback khi không được hỗ trợ không?
-- [ ] Có tránh `Locale.setDefault` mỗi HTTP request không?
-- [ ] Có giữ các dữ liệu giao dịch như currency, số tiền, Instant và business ZoneId riêng không?
-- [ ] Có tránh localized number/date text trong các field API máy-máy yêu cầu định dạng chuẩn không?
-- [ ] Có không dùng locale làm bằng chứng vị trí địa lý, quốc tịch hoặc quyền truy cập không?
-- [ ] Có test kết hợp bốn key trên cùng một Locale, không chỉ test từng key riêng không?
-- [ ] Có lưu đúng key của cache formatter theo toàn bộ Locale/zone/chronology không?
-- [ ] Có test một Instant ở hai zone và một LocalDate ở hai chronology để tránh nhầm về chuyển đổi không?
+- [ ] Does the language tag have valid BCP 47 syntax and `-u-` when using Unicode keys?
+- [ ] Are base language/region clearly separated from the `rg` region override?
+- [ ] Does `ca` correspond to a chronology supported by the JDK?
+- [ ] When converting an ISO date to another calendar, is the same-date conversion API used rather than re-entering the old year number?
+- [ ] Does `nu` affect the formatter actually used to display numbers/dates?
+- [ ] Are digit glyphs verified via `DecimalStyle`/code points rather than visual font inspection alone?
+- [ ] Is `rg` used strictly for regional formatting rules, never as verified country or tax data?
+- [ ] Does `tz` use a valid Unicode time-zone type, never confused with an IANA ID?
+- [ ] Is formatting zone separated from the business time zone of a timestamp?
+- [ ] Is `localizedBy` used when `ca`/`nu`/`rg`/`tz` need to be applied, rather than `withLocale` alone?
+- [ ] Is the call order of `localizedBy` relative to `withZone`, `withChronology`, and `withDecimalStyle` explicit?
+- [ ] If both `ca` and `rg` are present, is `ca` precedence honored per Javadoc?
+- [ ] If both `nu` and `rg` are present, is `nu` precedence honored per Javadoc?
+- [ ] Are effective values `getChronology`, `getDecimalStyle`, and `getZone` inspected?
+- [ ] Are runtime locale provider/CLDR support and fallback checked when unsupported?
+- [ ] Is `Locale.setDefault` avoided per HTTP request?
+- [ ] Are transaction data such as currency, monetary amount, `Instant`, and business `ZoneId` stored separately?
+- [ ] Are localized number/date strings kept out of machine-to-machine API fields expecting standard formats?
+- [ ] Is locale never used as proof of geographic location, citizenship, or access permissions?
+- [ ] Are all four keys tested together on one Locale, not solely in isolation?
+- [ ] Do formatter cache keys include the full Locale/zone/chronology configuration?
+- [ ] Are one `Instant` in two zones and one `LocalDate` in two chronologies tested to prevent conversion misconceptions?
 
-## 20. Tài liệu chính thức vẫn áp dụng
+## 20. Official documentation still applicable
 
-- [JEP 314 — Additional Unicode Language-Tag Extensions (Java 10)](https://openjdk.org/jeps/314): tài liệu gốc về việc mở rộng `cu`, `fw`, `rg`, `tz` và danh sách API chịu ảnh hưởng. `ca`/`nu` đã được hỗ trợ từ trước.
-- [Java SE 25 API — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html): chi tiết `localizedBy(Locale)` (Since: 10), `withLocale`, ưu tiên `ca/nu` với `rg`, chronology, decimal style và zone.
-- [Java SE 17 API — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html): xác nhận API dùng được với `--release 17`, gồm `localizedBy`.
-- [Java SE API — `Locale`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): BCP 47/Unicode locale extensions, `getUnicodeLocaleType`, `forLanguageTag` và `Locale.Builder`.
-- [Java SE API — `NumberFormat`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html): support `nu`/`rg`, giới hạn theo locale provider.
-- [Java SE API — `DecimalStyle`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DecimalStyle.html): ký hiệu chữ số phù hợp locale/number system.
-- [Java SE API — `Chronology`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/chrono/Chronology.html): calendar systems, `ofLocale` và chuyển đổi ngày.
-- [Java SE API — `ThaiBuddhistChronology`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/chrono/ThaiBuddhistChronology.html): hệ lịch Buddhist và cách biểu diễn năm.
-- [Java SE API — `WeekFields`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html): quy tắc tuần và region override.
-- [Java SE API — `Currency`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html): tác động của region override đối với currency default khi được hỗ trợ.
-- [Java SE API — `ZoneId`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html): IANA time zone và cách sử dụng rõ ràng trong xử lý thời điểm.
-- [Unicode LDML / UTS #35](https://unicode.org/reports/tr35/): định nghĩa các Unicode locale key/type và cách ứng dụng quốc tế hóa diễn giải chúng.
-- [BCP 47 — RFC 5646](https://www.rfc-editor.org/rfc/rfc5646.html): quy tắc language tag.
+- [JEP 314 — Additional Unicode Language-Tag Extensions (Java 10)](https://openjdk.org/jeps/314): original specification expanding `cu`, `fw`, `rg`, `tz` and the list of affected APIs. `ca`/`nu` were already supported earlier.
+- [Java SE 25 API — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html): details of `localizedBy(Locale)` (Since: 10), `withLocale`, `ca/nu` vs. `rg` precedence, chronology, decimal style, and zone.
+- [Java SE 17 API — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/time/format/DateTimeFormatter.html): confirms API availability with `--release 17`, including `localizedBy`.
+- [Java SE API — `Locale`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): BCP 47/Unicode locale extensions, `getUnicodeLocaleType`, `forLanguageTag`, and `Locale.Builder`.
+- [Java SE API — `NumberFormat`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html): `nu`/`rg` support and limits by locale provider.
+- [Java SE API — `DecimalStyle`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DecimalStyle.html): digit symbols appropriate for locale/numbering system.
+- [Java SE API — `Chronology`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/chrono/Chronology.html): calendar systems, `ofLocale`, and date conversion.
+- [Java SE API — `ThaiBuddhistChronology`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/chrono/ThaiBuddhistChronology.html): Buddhist calendar system and year representation.
+- [Java SE API — `WeekFields`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/temporal/WeekFields.html): week rules and region override.
+- [Java SE API — `Currency`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Currency.html): effect of region override on default currency when supported.
+- [Java SE API — `ZoneId`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html): IANA time zones and explicit usage when handling instants.
+- [Unicode LDML / UTS #35](https://unicode.org/reports/tr35/): definitions of Unicode locale keys/types and how internationalized applications interpret them.
+- [BCP 47 — RFC 5646](https://www.rfc-editor.org/rfc/rfc5646.html): language tag rules.
 
-**Tổng kết:** Có thể phối hợp `ca=buddhist`, `nu=arab`, `rg=gbzzzz` và `tz=uslax` trong cùng một BCP 47 `Locale`. Java 10 bổ sung `DateTimeFormatter.localizedBy(locale)` và hỗ trợ thêm các extension liên quan để formatter áp dụng chronology, chữ số, vùng quy ước và zone khi phù hợp. **`ca` và `nu` tường minh được ưu tiên** trong phần tương ứng trước giá trị ngầm từ `rg`. **Thứ tự gọi `localizedBy` và `withZone/withChronology` quan trọng**. Locale dùng cho presentation không thay thế các dữ liệu nghiệp vụ như Instant, ZoneId, mã tiền tệ hoặc địa chỉ thực.
+**Summary:** You can combine `ca=buddhist`, `nu=arab`, `rg=gbzzzz`, and `tz=uslax` in a single BCP 47 `Locale`. Java 10 added `DateTimeFormatter.localizedBy(locale)` and expanded support for related extensions so formatters can apply chronology, digits, regional conventions, and zone where appropriate. **Explicit `ca` and `nu` take precedence** in their respective domains over implicit values from `rg`. **The call order of `localizedBy` relative to `withZone`/`withChronology` matters.** A Locale used for presentation never replaces business data such as `Instant`, `ZoneId`, currency code, or physical address.

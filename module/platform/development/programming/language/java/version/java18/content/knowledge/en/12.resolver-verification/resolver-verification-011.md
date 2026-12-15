@@ -1,63 +1,63 @@
-# Thiết lập TTL trong môi trường kiểm thử riêng mà không phụ thuộc thao tác xóa cache nội bộ
+# Configuring TTL in an Isolated Test Environment Without Relying on Internal Cache Clearing
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objective and Context
 
-Từ Java 18, **Internet-Address Resolution SPI** (JEP 418) cho phép ứng dụng cung cấp `InetAddressResolverProvider` để `InetAddress` sử dụng một resolver tùy biến. Cơ chế này vẫn hữu ích trên JDK hiện đại để kiểm thử hợp đồng của trình phân giải tên.
+Since Java 18, the **Internet-Address Resolution SPI** (JEP 418) has allowed applications to supply an `InetAddressResolverProvider` so `InetAddress` uses a custom resolver. This mechanism remains useful on modern JDKs for testing name resolution contracts.
 
-Khi kiểm thử cache của `InetAddress`, một khó khăn thường gặp là: **lần tra cứu thứ hai cùng hostname có thể nhận kết quả đã lưu**, nên thay đổi fixture hay gọi resolver lại không nhất thiết làm kết quả đổi ngay. Dùng reflection để xóa các trường cache private của JDK sẽ khiến test mong manh vì chi tiết triển khai có thể thay đổi.
+When testing `InetAddress` caching, a common difficulty is that **a second lookup of the same hostname can return a cached result**, so mutating a fixture or invoking the resolver again may not immediately change the outcome. Using reflection to clear private JDK cache fields makes tests brittle because internal implementation details can change.
 
-Bài này xây dựng môi trường kiểm thử có thể lặp lại bằng cách **khởi động JVM mới cho từng cấu hình TTL**. Mỗi JVM nạp file security properties của riêng mình và dùng provider mô phỏng; mọi tra cứu đều qua `InetAddress.getAllByName`, là đường API có cache cần kiểm tra.
+This lesson builds a repeatable test environment by **starting a fresh JVM for each TTL configuration**. Each JVM loads its own security properties file and uses a mock provider; all lookups go through `InetAddress.getAllByName`, which is the cached API path under test.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết lập **positive TTL** và **negative TTL** bằng Java security properties.
-- Phân biệt một lần `InetAddressResolverProvider.get(Configuration)` với nhiều lần `InetAddressResolver.lookupByName(...)`.
-- Kiểm chứng cache bật và cache tắt bằng số lần resolver thực sự được gọi.
-- Chạy hai trạng thái cache trong **hai tiến trình JVM độc lập**, không dựa vào xóa cache nội bộ, Java agent, reflection hoặc `--add-opens`.
-- Hiểu vì sao kiểm tra TTL theo thời gian thực cần lưu ý độ trễ và timer.
+- Configure **positive TTL** and **negative TTL** using Java security properties.
+- Distinguish a single `InetAddressResolverProvider.get(Configuration)` call from multiple `InetAddressResolver.lookupByName(...)` calls.
+- Verify cache-enabled and cache-disabled behavior via actual resolver invocation counts.
+- Run both cache states in **two independent JVM processes**, without relying on internal cache clearing, Java agents, reflection, or `--add-opens`.
+- Understand why wall-clock TTL expiration tests require attention to latency and timers.
 
-> Phạm vi: chỉ sử dụng API công khai còn hỗ trợ trên JDK hiện đại. Các ví dụ dựa trên hợp đồng SPI có từ Java 18 và các security properties hiện hành.
+> Scope: uses only public APIs still supported on modern JDKs. Examples rely on the SPI contract introduced in Java 18 and current security properties.
 
-## 2. TTL là security property
+## 2. TTL Is a Security Property
 
-`InetAddress` cache cả kết quả phân giải hostname **thành công** và **thất bại**. Các Java security properties sau điều khiển thời gian giữ kết quả:
+`InetAddress` caches both **positive** and **negative** hostname resolution results. The following Java security properties control retention duration:
 
-| Thuộc tính | Ý nghĩa | Giá trị bài học |
+| Property | Meaning | Lesson Values |
 | --- | --- | --- |
-| `networkaddress.cache.ttl` | Thời gian giữ kết quả phân giải tên thành công | `120` giây khi bật; `0` khi tắt |
-| `networkaddress.cache.negative.ttl` | Thời gian giữ kết quả thất bại (`UnknownHostException`) | `120` giây khi bật; `0` khi tắt |
-| `networkaddress.cache.stale.ttl` | Thời gian giữ bản ghi positive cũ sau khi hết TTL và refresh thất bại | `0` để loại bỏ biến số stale |
+| `networkaddress.cache.ttl` | Duration to retain positive name resolution results | `120` seconds when enabled; `0` when disabled |
+| `networkaddress.cache.negative.ttl` | Duration to retain failed results (`UnknownHostException`) | `120` seconds when enabled; `0` when disabled |
+| `networkaddress.cache.stale.ttl` | Duration to retain an expired positive entry when refresh fails | `0` to eliminate stale-entry variables |
 
-Với positive/negative TTL, giá trị `0` nghĩa là không cache và giá trị âm theo tài liệu networking properties nghĩa là cache vô hạn. Các giá trị dương được tính bằng **giây**. Giá trị positive TTL mặc định có thể phụ thuộc JDK; negative TTL mặc định trong tài liệu Java SE 25 là 10 giây. Bài này đặt giá trị tường minh để không phụ thuộc mặc định.
+For positive/negative TTLs, `0` disables caching and negative values, per the networking properties documentation, cache forever. Positive values are measured in **seconds**. The default positive TTL may depend on the JDK; the default negative TTL in Java SE 25 documentation is 10 seconds. This lesson sets explicit values so it does not depend on defaults.
 
-`networkaddress.cache.stale.ttl` cũng là security property hiện hành. Khi bằng `0` hoặc không đặt, không dùng stale names. Nếu stale TTL lớn hơn positive TTL, positive TTL có thể là khoảng thời gian thử refresh; đó là phép thử riêng, nên bài chính đặt stale TTL bằng `0`.
+`networkaddress.cache.stale.ttl` is also a current security property. When `0` or unset, stale names are not used. If stale TTL exceeds positive TTL, positive TTL can act as a refresh interval; that is a separate test, so the main lesson sets stale TTL to `0`.
 
-**Security property khác system property:**
+**Security property vs. system property:**
 
 ```text
-# Đúng: tham số JVM để nạp một file security properties.
+# Correct: JVM argument to load a security properties file.
 -Djava.security.properties=file:/.../cache-enabled.security
 
-# Sai mục đích: chỉ tạo system property, không thay đổi security property TTL.
+# Wrong for this purpose: only sets a system property, does not change the TTL security property.
 -Dnetworkaddress.cache.ttl=120
 ```
 
-`System.setProperty("networkaddress.cache.ttl", "120")` cũng không cấu hình được cache TTL. `Security.setProperty(...)` có thể cấu hình security property trước khi JDK đọc chính sách, nhưng dễ bị phụ thuộc thời điểm khởi tạo. File security properties được nạp **trước khi chạy main** giúp phép thử tái lập hơn.
+`System.setProperty("networkaddress.cache.ttl", "120")` also fails to configure the cache TTL. `Security.setProperty(...)` can set a security property before the JDK reads the policy, but it is sensitive to initialization timing. Loading a security properties file **before `main` runs** makes the test more reproducible.
 
-Theo tài liệu Oracle, `-Djava.security.properties=<URL>` **bổ sung** file vào cấu hình security mặc định và cho phép tên trùng trong file bổ sung ghi đè giá trị trước đó. Không dùng dạng hai dấu bằng (`java.security.properties==<URL>`) vì nó thay thế toàn bộ cấu hình security gốc.
+Per Oracle documentation, `-Djava.security.properties=<URL>` **appends** the file to the default security configuration and lets duplicate keys in the extra file override earlier values. Do not use the double-equals form (`java.security.properties==<URL>`), as it replaces the entire master security configuration.
 
-## 3. Thiết kế môi trường kiểm thử cô lập
+## 3. Designing an Isolated Test Environment
 
-Ví dụ dùng hai hostname dưới `.invalid` và địa chỉ IPv4 trong dải `192.0.2.0/24` dành cho tài liệu:
+The example uses two hostnames under `.invalid` and an IPv4 address in the `192.0.2.0/24` documentation range:
 
-| Hostname | Hành vi fixture | Kiểm thử |
+| Hostname | Fixture Behavior | Tests |
 | --- | --- | --- |
-| `hit.ttl-test.invalid` | Trả IPv4 `192.0.2.17` | Cache kết quả thành công |
-| `miss.ttl-test.invalid` | Ném `UnknownHostException` | Cache kết quả thất bại |
+| `hit.ttl-test.invalid` | Returns IPv4 `192.0.2.17` | Positive result caching |
+| `miss.ttl-test.invalid` | Throws `UnknownHostException` | Negative result caching |
 
-Resolver fixture xử lý tên trực tiếp, không cần DNS công cộng hay truy cập endpoint thật.
+The fixture resolver handles names directly, requiring no public DNS or access to real endpoints.
 
-Cấu trúc dự án:
+Project layout:
 
 ```text
 ttl-isolation-demo/
@@ -92,27 +92,27 @@ networkaddress.cache.negative.ttl=0
 networkaddress.cache.stale.ttl=0
 ```
 
-Chương trình cha `TtlIsolatedRunner` chạy hai JVM con:
+The parent program `TtlIsolatedRunner` launches two child JVMs:
 
 ```mermaid
 flowchart TD
-    A[TtlIsolatedRunner] --> B["JVM con A: TTL 120/120"]
-    A --> C["JVM con B: TTL 0/0"]
+    A[TtlIsolatedRunner] --> B["Child JVM A: TTL 120/120"]
+    A --> C["Child JVM B: TTL 0/0"]
     B --> D["TtlChildCheck cached"]
     C --> E["TtlChildCheck uncached"]
-    D --> F["Provider + resolver + cache của JVM A"]
-    E --> G["Provider + resolver + cache của JVM B"]
+    D --> F["JVM A's own provider + resolver + cache"]
+    E --> G["JVM B's own provider + resolver + cache"]
 ```
 
-Mỗi JVM có cache, provider instance và static counters riêng. Hai phép thử chỉ khác **TTL bật/tắt**; hostname, resolver, số lần gọi và API gọi được giữ giống nhau.
+Each JVM has its own cache, provider instance, and static counters. The two runs differ only in **TTL enabled/disabled**; hostnames, resolver, invocation counts, and API calls stay identical.
 
-## 4. Provider và resolver kiểm thử có bộ đếm
+## 4. Test Provider and Resolver with Counters
 
-Để đo hành vi thật qua `InetAddress`, cần bộ đếm cho **giai đoạn cài provider** và **giai đoạn resolver xử lý từng hostname**. Không dùng `System.setProperty` để giữ dữ liệu đo vì tất cả mã chạy trong cùng classpath của một JVM con; static counters là đủ.
+To measure real behavior through `InetAddress`, we need counters for **the provider installation phase** and **the resolver per-hostname handling phase**. We do not need `System.setProperty` to store measurement data because all code runs on the same classpath inside one child JVM; static counters suffice.
 
-### 4.1. Bộ đếm
+### 4.1. Counters
 
-Tạo `src/demo/ttl/ProbeCounters.java`:
+Create `src/demo/ttl/ProbeCounters.java`:
 
 ```java
 package demo.ttl;
@@ -130,11 +130,11 @@ final class ProbeCounters {
 }
 ```
 
-`AtomicInteger` giúp mỗi phép tăng được thực hiện nguyên tử; bài học sẽ chạy các lookup tuần tự để không phụ thuộc lịch chạy của nhiều luồng. Mỗi JVM con có riêng một phiên bản `ProbeCounters` với các giá trị khởi đầu bằng 0.
+`AtomicInteger` makes each increment atomic; the lesson runs lookups sequentially so it does not depend on multi-thread scheduling. Each child JVM gets its own `ProbeCounters` copy initialized to 0.
 
-### 4.2. Resolver trả kết quả thành công hoặc thất bại có chủ đích
+### 4.2. Resolver Returning Intentional Success or Failure
 
-Tạo `src/demo/ttl/TtlFixtureResolver.java`:
+Create `src/demo/ttl/TtlFixtureResolver.java`:
 
 ```java
 package demo.ttl;
@@ -161,19 +161,19 @@ public final class TtlFixtureResolver implements InetAddressResolver {
             ProbeCounters.POSITIVE_LOOKUPS.incrementAndGet();
             if ((policy.characteristics() & LookupPolicy.IPV4) == 0) {
                 throw new UnknownHostException(
-                        "Policy không cho phép IPv4 của fixture");
+                        "Policy does not allow fixture IPv4");
             }
-            // Không tra cứu lồng nhau: tạo InetAddress trực tiếp từ byte.
+            // No nested lookup: construct InetAddress directly from bytes.
             return Stream.of(InetAddress.getByAddress(host, FIXTURE_IP));
         }
 
         if (MISS.equals(host)) {
             ProbeCounters.NEGATIVE_LOOKUPS.incrementAndGet();
             throw new UnknownHostException(
-                    "Fixture không có địa chỉ cho " + host);
+                    "Fixture has no address for " + host);
         }
 
-        throw new UnknownHostException("Host ngoài fixture: " + host);
+        throw new UnknownHostException("Host outside fixture: " + host);
     }
 
     @Override
@@ -182,19 +182,19 @@ public final class TtlFixtureResolver implements InetAddressResolver {
         Objects.requireNonNull(addr, "addr");
         if (addr.length != 4 && addr.length != 16) {
             throw new IllegalArgumentException(
-                    "IPv4 phải có 4 byte, IPv6 phải có 16 byte");
+                    "IPv4 must have 4 bytes, IPv6 must have 16 bytes");
         }
         throw new UnknownHostException(
-                "Fixture này không có reverse mapping");
+                "This fixture has no reverse mapping");
     }
 }
 ```
 
-Resolver không truy cập DNS hay mạng. Hai counter chỉ tăng khi phương thức `lookupByName` **được gọi thật sự** cho đúng hostname fixture. Positive lookup trả một `InetAddress`, còn negative lookup ném `UnknownHostException`; đây chính là hai loại kết quả mà cache của `InetAddress` có thể lưu.
+The resolver accesses neither DNS nor the network. The two counters increment only when `lookupByName` **is actually called** for the corresponding fixture hostname. A positive lookup returns an `InetAddress`, while a negative lookup throws `UnknownHostException`; these are precisely the two result types that `InetAddress`'s cache can store.
 
-### 4.3. Provider được JDK discovery qua ServiceLoader
+### 4.3. Provider Discovered by the JDK via ServiceLoader
 
-Tạo `src/demo/ttl/TtlFixtureProvider.java`:
+Create `src/demo/ttl/TtlFixtureProvider.java`:
 
 ```java
 package demo.ttl;
@@ -222,23 +222,23 @@ public final class TtlFixtureProvider extends InetAddressResolverProvider {
 }
 ```
 
-Đăng ký provider bằng file không có phần mở rộng:
+Register the provider with a file having no extension:
 
 ```text
 out/META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Nội dung chính xác một dòng:
+Exact single-line content:
 
 ```text
 demo.ttl.TtlFixtureProvider
 ```
 
-Với ví dụ chạy trên classpath, descriptor phải ở **gốc classpath output**. Theo hợp đồng `InetAddressResolverProvider`, JDK tìm provider bằng system class loader, cài resolver từ provider đầu tiên được chọn, và các lần lookup tiếp theo sử dụng resolver hệ thống này. Vì thế `PROVIDER_GETS` và `POSITIVE_LOOKUPS`/`NEGATIVE_LOOKUPS` đo **hai giai đoạn khác nhau**.
+For classpath execution, the descriptor must reside at the **root of the classpath output**. Per the `InetAddressResolverProvider` contract, the JDK discovers providers via the system class loader, installs the resolver from the first provider selected, and routes subsequent lookups to this system-wide resolver. Consequently, `PROVIDER_GETS` and `POSITIVE_LOOKUPS`/`NEGATIVE_LOOKUPS` measure **two distinct phases**.
 
-## 5. JVM con kiểm tra cache bật và cache tắt
+## 5. Child JVM Verifying Cache-Enabled and Cache-Disabled States
 
-Tạo `src/demo/ttl/TtlChildCheck.java`:
+Create `src/demo/ttl/TtlChildCheck.java`:
 
 ```java
 package demo.ttl;
@@ -262,34 +262,34 @@ public final class TtlChildCheck {
         String ttl = cacheEnabled ? "120" : "0";
 
         require(ttl.equals(Security.getProperty("networkaddress.cache.ttl")),
-                "Positive TTL không đúng: "
+                "Wrong positive TTL: "
                 + Security.getProperty("networkaddress.cache.ttl"));
 
         require(ttl.equals(
                         Security.getProperty("networkaddress.cache.negative.ttl")),
-                "Negative TTL không đúng: "
+                "Wrong negative TTL: "
                 + Security.getProperty("networkaddress.cache.negative.ttl"));
 
         require("0".equals(
                         Security.getProperty("networkaddress.cache.stale.ttl")),
-                "Stale TTL phải bằng 0 trong bài test");
+                "Stale TTL must be 0 in this test");
     }
 
     private static void verifyPositive(boolean cacheEnabled)
             throws Exception {
         for (int attempt = 1; attempt <= REPEATS; attempt++) {
             InetAddress[] results = InetAddress.getAllByName(HIT);
-            require(results.length == 1, "Fixture phải có đúng một IPv4");
+            require(results.length == 1, "Fixture must have exactly one IPv4");
             require("192.0.2.17".equals(results[0].getHostAddress()),
-                    "Sai địa chỉ của fixture");
+                    "Wrong fixture address");
 
             int expected = cacheEnabled ? 1 : attempt;
             require(ProbeCounters.POSITIVE_LOOKUPS.get() == expected,
-                    "Sai số lookup positive tại lần " + attempt);
+                    "Wrong positive lookup count at attempt " + attempt);
             require(ProbeCounters.PROVIDER_GETS.get() == 1,
-                    "Provider.get phải được gọi một lần");
+                    "Provider.get must be called once");
             require(ProbeCounters.PROVIDER_CREATED.get() == 1,
-                    "Provider constructor phải được gọi một lần");
+                    "Provider constructor must be called once");
         }
     }
 
@@ -298,47 +298,47 @@ public final class TtlChildCheck {
         for (int attempt = 1; attempt <= REPEATS; attempt++) {
             try {
                 InetAddress.getAllByName(MISS);
-                throw new AssertionError("Fixture phải ném UnknownHostException");
+                throw new AssertionError("Fixture must throw UnknownHostException");
             } catch (UnknownHostException expectedFailure) {
-                // Cùng một loại lỗi dù trả từ resolver hay negative cache.
+                // Same exception type whether from resolver or negative cache.
             }
 
             int expected = cacheEnabled ? 1 : attempt;
             require(ProbeCounters.NEGATIVE_LOOKUPS.get() == expected,
-                    "Sai số lookup negative tại lần " + attempt);
+                    "Wrong negative lookup count at attempt " + attempt);
             require(ProbeCounters.PROVIDER_GETS.get() == 1,
-                    "Cache không được khiến JDK cài lại provider");
+                    "Cache must not cause JDK to reinstall provider");
         }
     }
 
     public static void main(String[] args) throws Exception {
         require(args.length == 1,
-                "Cách chạy: TtlChildCheck cached | uncached");
+                "Usage: TtlChildCheck cached | uncached");
         require("cached".equals(args[0]) || "uncached".equals(args[0]),
-                "Mode phải là cached hoặc uncached");
+                "Mode must be cached or uncached");
 
         boolean cacheEnabled = "cached".equals(args[0]);
 
-        // Đọc cấu hình thật trước khi gọi InetAddress lần đầu.
+        // Read actual configuration before calling InetAddress for the first time.
         verifySecurityProperties(cacheEnabled);
 
         require(ProbeCounters.PROVIDER_CREATED.get() == 0,
-                "Provider đã khởi tạo trước ca kiểm tra");
+                "Provider already initialized before test");
         require(ProbeCounters.PROVIDER_GETS.get() == 0,
-                "Resolver đã được cài trước ca kiểm tra");
+                "Resolver already installed before test");
         require(ProbeCounters.POSITIVE_LOOKUPS.get() == 0,
-                "Positive resolver counter chưa bắt đầu ở 0");
+                "Positive resolver counter did not start at 0");
         require(ProbeCounters.NEGATIVE_LOOKUPS.get() == 0,
-                "Negative resolver counter chưa bắt đầu ở 0");
+                "Negative resolver counter did not start at 0");
 
         verifyPositive(cacheEnabled);
         verifyNegative(cacheEnabled);
 
         int expectedLookups = cacheEnabled ? 1 : REPEATS;
         require(ProbeCounters.POSITIVE_LOOKUPS.get() == expectedLookups,
-                "Tổng lookup positive không đúng");
+                "Wrong total positive lookups");
         require(ProbeCounters.NEGATIVE_LOOKUPS.get() == expectedLookups,
-                "Tổng lookup negative không đúng");
+                "Wrong total negative lookups");
 
         System.out.println("Mode: " + args[0]);
         System.out.println("Provider created: "
@@ -354,19 +354,19 @@ public final class TtlChildCheck {
 }
 ```
 
-Chương trình kiểm tra **security properties thực tế** bằng `Security.getProperty`; việc nhìn vào tên file config hoặc biến command-line là chưa đủ. Nếu file không được nạp, phép thử dừng ngay với `AssertionError`, không âm thầm sử dụng TTL mặc định.
+The program checks the **effective security properties** via `Security.getProperty`; simply checking the config filename or command-line variables is insufficient. If the file failed to load, the test stops immediately with `AssertionError` rather than silently using the default TTL.
 
-Số lần resolver chạy được kiểm tra sau **từng lần** gọi:
+Resolver execution counts are checked after **each** call:
 
-- Mode `cached`: lần đầu có một lookup positive hoặc negative; ba lần sau dùng cache, nên counter vẫn là 1.
-- Mode `uncached`: mỗi lần đều tới resolver; counter tăng 1, 2, 3, 4.
-- Hai mode đều kỳ vọng `PROVIDER_CREATED == 1` và `PROVIDER_GETS == 1` sau khi bắt đầu lookup.
+- `cached` mode: one positive and one negative lookup on the first call; the next three calls hit the cache, so the counters remain 1.
+- `uncached` mode: every call reaches the resolver; counters increment 1, 2, 3, 4.
+- Both modes expect `PROVIDER_CREATED == 1` and `PROVIDER_GETS == 1` once lookups begin.
 
-Test gọi tuần tự để tránh biến số đồng thời. TTL 120 giây được chọn để bốn lời gọi hoàn tất trước khi entry hết hạn; không cần `Thread.sleep` hay thao tác xóa cache.
+The test runs calls sequentially to avoid concurrency variables. A 120-second TTL is chosen so all four calls complete well before entry expiration; no `Thread.sleep` or cache clearing is needed.
 
-## 6. Chương trình cha khởi chạy hai JVM độc lập
+## 6. Parent Program Launching Two Independent JVMs
 
-Để tránh việc một bài test vô tình dùng lại cache của bài khác, tạo `src/demo/ttl/TtlIsolatedRunner.java`. Lớp này không gọi `InetAddress` để phân giải; nó chỉ chuẩn bị hai lệnh Java rồi khởi chạy từng JVM con:
+To prevent one test from inadvertently reusing another test's cache, create `src/demo/ttl/TtlIsolatedRunner.java`. This class does not call `InetAddress` to resolve anything; it simply prepares two Java commands and launches each child JVM:
 
 ```java
 package demo.ttl;
@@ -391,7 +391,7 @@ public final class TtlIsolatedRunner {
                 .toAbsolutePath().normalize();
         if (!Files.isRegularFile(securityFile)) {
             throw new IllegalStateException(
-                    "Thiếu file cấu hình: " + securityFile);
+                    "Missing config file: " + securityFile);
         }
 
         List<String> command = List.of(
@@ -425,19 +425,19 @@ public final class TtlIsolatedRunner {
 }
 ```
 
-Ba chi tiết bảo đảm phép thử cô lập:
+Three details ensure test isolation:
 
-1. `securityFile.toUri()` tạo URL `file:` hợp lệ từ đường dẫn trên hệ điều hành đang chạy. Không cần tự ghép dấu phân cách đường dẫn.
-2. `new ProcessBuilder(command)` khởi chạy **tiến trình hệ điều hành mới**. Nó không phải lời gọi hàm Java trong cùng class loader; các static counter và cache trong JVM con trước không tồn tại trong JVM con sau.
-3. `process.waitFor()` kiểm tra exit code. Nếu JVM con báo lỗi cấu hình TTL hoặc assertion thất bại, runner báo lỗi thay vì coi toàn bộ suite đã PASS.
+1. `securityFile.toUri()` produces a valid `file:` URL from the path on the running OS. There is no manual path-separator concatenation.
+2. `new ProcessBuilder(command)` launches a **new OS process**. It is not a Java method call in the same class loader; static counters and caches from the first child JVM do not exist in the second.
+3. `process.waitFor()` checks the exit code. If a child JVM reports a TTL configuration error or assertion failure, the runner fails rather than treating the whole suite as PASS.
 
-Hai JVM con được chạy tuần tự để kết quả console có thứ tự rõ ràng; thời gian tiến trình con đầu tiên sống không ảnh hưởng đến TTL của tiến trình thứ hai.
+The two child JVMs run sequentially so console output is ordered cleanly; the lifetime of the first child process has no effect on the TTL of the second.
 
-## 7. Biên dịch và chạy
+## 7. Compiling and Running
 
-Các ví dụ dùng `javac --release 18` để giới hạn API có từ Java 18, tương thích với nền tảng Java 18 trở lên. Không cần Gradle, thư viện bên thứ ba hoặc quyền mở module nội bộ.
+The examples use `javac --release 18` to restrict APIs to Java 18, remaining compatible with Java 18 and newer platforms. No Gradle, third-party libraries, or internal module opens are required.
 
-Từ thư mục `ttl-isolation-demo`, trên **Windows PowerShell**:
+From the `ttl-isolation-demo` directory, on **Windows PowerShell**:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path out, config, "out/META-INF/services" | Out-Null
@@ -480,11 +480,11 @@ printf '%s\n' 'networkaddress.cache.ttl=0' 'networkaddress.cache.negative.ttl=0'
 java -cp out demo.ttl.TtlIsolatedRunner
 ```
 
-Service descriptor được ghi UTF-8 không BOM. PowerShell 5.1 có thể tạo BOM với một số cách ghi UTF-8, vì vậy ví dụ dùng `UTF8Encoding(false)`. Hai file security properties chỉ chứa ký tự ASCII; `Set-Content -Encoding Ascii` phù hợp cho dữ liệu cấu hình này.
+The service descriptor is written as UTF-8 without BOM. PowerShell 5.1 can emit a BOM with some UTF-8 write methods, so the example uses `UTF8Encoding(false)`. Both security properties files contain only ASCII characters; `Set-Content -Encoding Ascii` is suitable for this configuration data.
 
-## 8. Kết quả kỳ vọng và ý nghĩa
+## 8. Expected Output and Significance
 
-Khi chạy `java -cp out demo.ttl.TtlIsolatedRunner`, hai JVM con lần lượt in các kết quả:
+When running `java -cp out demo.ttl.TtlIsolatedRunner`, the two child JVMs print in turn:
 
 ```text
 Running isolated JVM: cached
@@ -504,29 +504,29 @@ PASS: isolated TTL verification
 PASS: both child JVMs
 ```
 
-Ma trận quan sát:
+Observation matrix:
 
-| Phép đo sau 4 lần hỏi cùng hostname | TTL 120 giây | TTL 0 giây |
+| Measurement After 4 Queries for the Same Hostname | TTL 120 Seconds | TTL 0 Seconds |
 | --- | ---: | ---: |
-| Số JVM con | 1 | 1 |
-| Số instance provider được tạo | 1 | 1 |
-| Số lần `get(Configuration)` của provider | 1 | 1 |
-| Số lần `lookupByName` cho hostname thành công | 1 | 4 |
-| Số lần `lookupByName` cho hostname thất bại | 1 | 4 |
-| Số lần caller nhận địa chỉ thành công | 4 | 4 |
-| Số lần caller nhận `UnknownHostException` | 4 | 4 |
+| Number of child JVMs | 1 | 1 |
+| Number of provider instances created | 1 | 1 |
+| Number of `provider.get(Configuration)` calls | 1 | 1 |
+| Number of `lookupByName` calls for successful hostname | 1 | 4 |
+| Number of `lookupByName` calls for failing hostname | 1 | 4 |
+| Number of times caller receives address successfully | 4 | 4 |
+| Number of times caller receives `UnknownHostException` | 4 | 4 |
 
-**Điểm quan trọng:** TTL thay đổi số lần `lookupByName` được gọi, nhưng không làm provider được khởi tạo lại mỗi lần cache miss. Provider có nhiệm vụ cài resolver cấp JVM, còn resolver thực hiện các lần phân giải tên. Với cache hit, kết quả được trả trước khi resolver phải xử lý lần nữa.
+**Key point:** TTL changes how many times `lookupByName` is called, but it does not cause the provider to be reinitialized on every cache miss. The provider's job is to install the JVM-wide resolver, while the resolver performs individual name resolutions. On a cache hit, the result is returned before the resolver has to process another lookup.
 
-Hai nhóm địa chỉ thành công/thất bại được hỏi với **cùng hostname chính xác** trong từng nhóm. Vì vậy, khác biệt về bộ đếm bắt nguồn từ chính sách cache, không phải do đổi cache key.
+Both the positive and negative groups query the **exact same hostname** within each group. Thus, the difference in counters comes from cache policy, not from changing the cache key.
 
-Trường hợp negative cache dễ gây nhầm: cả bốn lời gọi đều ném `UnknownHostException`, dù thực tế resolver chỉ ném một lần ở mode cached. Việc caller nhận lỗi bốn lần không có nghĩa resolver đã xử lý bốn lần.
+The negative cache case can be misleading: all four calls throw `UnknownHostException`, even though the resolver actually threw only once in cached mode. The caller observing four errors does not mean the resolver handled four lookups.
 
-## 9. Nếu muốn kiểm tra đúng thời điểm TTL hết hạn
+## 9. When You Need to Test Exact TTL Expiration Timing
 
-Hai mode `120` và `0` phù hợp để kiểm chứng **có cache / không cache** mà không cần dùng đồng hồ. Muốn kiểm tra quá trình hết hạn và refresh, cần một phép thử riêng và lưu ý sai số thời gian.
+The `120` and `0` modes are well suited for verifying **cached vs. uncached** without relying on clocks. Testing expiration and refresh requires a separate test with careful attention to timing variance.
 
-Ví dụ mở rộng: tạo file `config/cache-short.security` trong **một JVM con mới**:
+Extension example: create `config/cache-short.security` in a **new child JVM**:
 
 ```properties
 networkaddress.cache.ttl=1
@@ -534,54 +534,54 @@ networkaddress.cache.negative.ttl=1
 networkaddress.cache.stale.ttl=0
 ```
 
-Trong biến thể của `TtlChildCheck` dành cho TTL ngắn, có thể làm:
+In a variant of `TtlChildCheck` for short TTLs, you could do:
 
 ```java
 InetAddress.getAllByName("hit.ttl-test.invalid");
-// Ngay sau lần đầu: positive resolver counter = 1.
+// Immediately after the first call: positive resolver counter = 1.
 
 Thread.sleep(2_000L);
 
 InetAddress.getAllByName("hit.ttl-test.invalid");
-// Sau khi TTL 1 giây hết hạn: kỳ vọng resolver được gọi lần nữa.
+// After the 1-second TTL expires: expect resolver to be called again.
 ```
 
-Đây là bài tập kiểm tra hết hạn chứ **không phải** đoạn chạy trực tiếp trong hai mode chính, vì `TtlChildCheck` hiện tại chỉ chấp nhận `cached` hoặc `uncached`. Cần bổ sung mode `expires` và kiểm tra `Security.getProperty` tương ứng nếu muốn tự động hóa.
+This is an expiration test exercise and **not** a snippet to run directly inside the two main modes, because `TtlChildCheck` currently accepts only `cached` or `uncached`. Add an `expires` mode and corresponding `Security.getProperty` checks if you want to automate it.
 
-Đối với test dựa vào thời gian thực:
+For wall-clock-based tests:
 
-- Đo khoảng thời gian bằng `System.nanoTime()` nếu cần chẩn đoán thời gian đã trôi qua.
-- Dùng khoảng chờ dài hơn TTL để tránh sát biên giới hết hạn; không suy luận từ `Thread.sleep(1_000)` rằng chính xác một giây đã trôi qua và mọi scheduler đã thực hiện như mong muốn.
-- Chạy một JVM mới và một hostname fixture mới để cô lập trạng thái; không cố tác động trực tiếp vào map cache của `InetAddress`.
-- Nếu kiểm tra stale TTL, phải mô phỏng cả **refresh thất bại** và chính sách giữ bản ghi cũ; đó là hành vi bổ sung so với positive/negative cache thông thường.
+- Measure elapsed intervals with `System.nanoTime()` if elapsed-time diagnostics are needed.
+- Use a wait longer than the TTL to avoid boundary races; do not deduce from `Thread.sleep(1_000)` that exactly one second elapsed and every scheduler behaved as desired.
+- Run a fresh JVM and use a fresh fixture hostname to isolate state; do not attempt to mutate `InetAddress`'s cache map directly.
+- When testing stale TTL, simulate both a **failed refresh** and the stale-retention policy; that is additional behavior beyond standard positive/negative caching.
 
-Với kiểm thử tích hợp có yêu cầu ổn định cao, ưu tiên bài cơ bản TTL 120/0 cho assert chính xác và để kiểm tra hết hạn theo thời gian ở bộ test riêng có biên độ thời gian phù hợp.
+For integration tests requiring high stability, prefer the basic 120/0 TTL checks for exact assertions and isolate time-based expiration checks in a separate suite with generous timing margins.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 | --- | --- |
-| `Security.getProperty("networkaddress.cache.ttl")` trả giá trị khác file | Tham số `java.security.properties` có thể thiếu, URL file sai, hoặc file không được nạp |
-| Đã đặt `-Dnetworkaddress.cache.ttl=0` nhưng vẫn cache | Đây là **system property**; JVM cần **security property** |
-| Chạy cached rồi uncached trong cùng JVM và kết quả không đổi | Hai ca đang dùng lại cache, policy hoặc resolver đã khởi tạo |
-| `PROVIDER_GETS == 0` sau khi gọi hostname | Thiếu service descriptor tại gốc classpath, tên provider sai hoặc provider khác được chọn |
-| `POSITIVE_LOOKUPS == 0` dù API trả địa chỉ | Có thể đã hỏi IP literal, nhận kết quả cache sẵn, hoặc chưa dùng provider fixture |
-| Cache bật nhưng số lookup luôn tăng | TTL chưa nạp, hostname đổi giữa các lần, entry hết hạn hoặc môi trường có đường tra cứu khác |
-| Cache tắt nhưng số lookup không tăng | Chưa thực sự dùng TTL `0` hoặc đang gọi API khác đường phân giải hostname |
-| Lỗi `UnknownHostException` xuất hiện bốn lần | Chỉ cho biết caller nhận lỗi bốn lần; xem `NEGATIVE_LOOKUPS` để biết resolver chạy bao nhiêu lần |
-| Kết quả sai khi chạy nhiều test song song | Các test có thể chia sẻ một JVM/cache và chồng chéo lookup; hãy dùng JVM riêng và các fixture riêng |
-| `ProcessBuilder` không chạy được JVM con | Kiểm tra `java.home/bin/java`, classpath và file security property có tồn tại |
+| `Security.getProperty("networkaddress.cache.ttl")` differs from file | `java.security.properties` argument may be missing, file URL malformed, or file not loaded |
+| Set `-Dnetworkaddress.cache.ttl=0` yet still caching | That is a **system property**; the JVM needs a **security property** |
+| Ran cached then uncached in same JVM and results did not change | Both cases are reusing the already-initialized cache, policy, or resolver |
+| `PROVIDER_GETS == 0` after querying hostname | Missing service descriptor at classpath root, wrong provider name, or another provider selected |
+| `POSITIVE_LOOKUPS == 0` even though API returned an address | May have queried an IP literal, received a cached result, or not used the fixture provider |
+| Cache enabled yet lookup count always increases | TTL not loaded, hostname changed between calls, entry expired, or environment uses a different path |
+| Cache disabled yet lookup count does not increase | TTL `0` not actually in effect or calling an API outside the hostname resolution path |
+| `UnknownHostException` appears four times | Only shows the caller received the error four times; check `NEGATIVE_LOOKUPS` to see how often the resolver ran |
+| Wrong results when running multiple tests in parallel | Tests may be sharing one JVM/cache and overlapping lookups; use separate JVMs and separate fixtures |
+| `ProcessBuilder` fails to launch child JVM | Check `java.home/bin/java`, classpath, and existence of the security property file |
 
-### 10.1. Đừng xóa cache bằng reflection
+### 10.1. Do Not Clear the Cache via Reflection
 
-Một số mã cũ thử truy cập trường private của `InetAddress` hoặc mở module bằng `--add-opens` để xóa map cache. Điều đó phụ thuộc cách một JDK cụ thể tổ chức nội bộ, có thể bị strong encapsulation chặn và có nguy cơ xóa trạng thái dùng chung với các test khác.
+Some legacy code attempts to access private fields on `InetAddress` or open modules via `--add-opens` to clear the cache map. That depends on a specific JDK's internal layout, is blocked by strong encapsulation, and risks clearing state shared with other tests.
 
-Với bài này, chỉ cần hai lần khởi động JVM mới. Các lớp cache cũ, entry negative và static resolver của JVM trước đều kết thúc cùng tiến trình đó.
+In this lesson, simply launching two fresh JVMs suffices. Old cache layers, negative entries, and static resolvers from the previous JVM terminate with that process.
 
-### 10.2. Đừng gọi resolver trực tiếp khi đo cache của InetAddress
+### 10.2. Do Not Call the Resolver Directly When Measuring InetAddress Caching
 
 ```java
-// Kiểm tra logic resolver, KHÔNG đo cache của InetAddress.
+// Tests resolver logic, DOES NOT measure InetAddress caching.
 TtlFixtureResolver resolver = new TtlFixtureResolver();
 resolver.lookupByName(
         "hit.ttl-test.invalid",
@@ -589,51 +589,51 @@ resolver.lookupByName(
                 InetAddressResolver.LookupPolicy.IPV4));
 ```
 
-Lời gọi trực tiếp không đi qua cache của `InetAddress`. Khi muốn đo TTL cấp JDK, phải gọi `InetAddress.getByName` hoặc `InetAddress.getAllByName` với hostname thật.
+Direct calls bypass `InetAddress`'s cache. To measure JDK-level TTL, call `InetAddress.getByName` or `InetAddress.getAllByName` with a real hostname.
 
-Tương tự, `InetAddress.getByAddress(bytes)` chỉ tạo đối tượng từ byte IP, còn `InetAddress.getByName("192.0.2.17")` nhận một IPv4 literal và được parse trực tiếp; chúng không phù hợp để chứng minh rằng forward resolver được gọi.
+Likewise, `InetAddress.getByAddress(bytes)` only constructs an object from IP bytes, and `InetAddress.getByName("192.0.2.17")` takes an IPv4 literal that is parsed directly; neither is suitable for proving the forward resolver ran.
 
-### 10.3. Đừng đổi cấu hình sau khi cache đã được khởi tạo
+### 10.3. Do Not Change Configuration After the Cache Has Initialized
 
-Ngay cả khi `Security.setProperty` cập nhật giá trị có thể đọc được qua `Security.getProperty`, một cache policy hoặc đối tượng cache đã khởi tạo không nhất thiết đọc lại nó. Việc đổi thuộc tính rồi gọi cùng hostname trong cùng JVM không chứng minh rằng TTL mới đã được áp dụng.
+Even if `Security.setProperty` updates a value readable via `Security.getProperty`, an already-initialized cache policy or cache object does not necessarily re-read it. Changing the property and calling the same hostname in the same JVM does not prove the new TTL took effect.
 
-Khi cần thử một TTL khác, thay file security property và **khởi động JVM con mới**.
+When testing a different TTL, swap the security property file and **start a fresh child JVM**.
 
-### 10.4. Đừng nhầm cache của JDK với cache mạng
+### 10.4. Do Not Confuse JDK Caching with Network Caching
 
-Fixture của bài không truy vấn DNS công cộng, nên bộ đếm chỉ đo số lần JDK gọi resolver SPI. Trong hệ thống thực, resolver tùy biến có thể gọi thêm built-in resolver, OS, DNS server hoặc service discovery; mỗi tầng có thể có chính sách cache riêng.
+The lesson's fixture does not query public DNS, so the counters measure strictly how many times the JDK called the resolver SPI. In a real system, a custom resolver may also call the built-in resolver, OS, DNS server, or service discovery; each layer may have its own caching policy.
 
-Nếu bộ đếm ở provider không đổi nhưng DNS thực tế có traffic, cần xác định tầng nào khởi tạo request. Bài học chỉ chứng minh hành vi cache của `InetAddress` trên đường gọi hostname tới custom resolver.
+If provider counters stay unchanged while real DNS traffic occurs, identify which layer initiated the request. This lesson proves only `InetAddress` caching behavior along the hostname-to-custom-resolver path.
 
-## 11. Checklist và bài tập mở rộng
+## 11. Checklist and Extension Exercises
 
-- [ ] Mỗi ca TTL chạy trong **một JVM mới** và có security properties riêng.
-- [ ] File cache-enabled đặt positive/negative TTL bằng `120` và stale TTL bằng `0`.
-- [ ] File cache-disabled đặt positive/negative TTL bằng `0`.
-- [ ] JVM con xác nhận TTL đang dùng bằng `Security.getProperty` trước lookup.
-- [ ] Service descriptor nằm ở `out/META-INF/services` với đúng tên provider.
-- [ ] Mỗi JVM tạo một provider và gọi `get(Configuration)` một lần.
-- [ ] Trong mode cached, bốn lần hỏi hostname thành công chỉ gọi resolver một lần.
-- [ ] Trong mode cached, bốn lần hỏi hostname thất bại chỉ gọi resolver một lần.
-- [ ] Trong mode uncached, mỗi hostname được resolver xử lý bốn lần.
-- [ ] Tất cả ca negative đều ném `UnknownHostException` ra caller.
-- [ ] Không dùng reflection, truy cập cache private, `--add-opens` hoặc thao tác clear cache.
-- [ ] Không yêu cầu DNS công cộng, không chạy phụ thuộc mạng.
+- [ ] Each TTL case runs in **a fresh JVM** with its own security properties.
+- [ ] The cache-enabled file sets positive/negative TTL to `120` and stale TTL to `0`.
+- [ ] The cache-disabled file sets positive/negative TTL to `0`.
+- [ ] The child JVM verifies the active TTL via `Security.getProperty` before lookups.
+- [ ] The service descriptor is at `out/META-INF/services` with the exact provider name.
+- [ ] Each JVM instantiates one provider and calls `get(Configuration)` once.
+- [ ] In cached mode, four queries for the positive hostname call the resolver once.
+- [ ] In cached mode, four queries for the negative hostname call the resolver once.
+- [ ] In uncached mode, each hostname is processed by the resolver four times.
+- [ ] All negative cases throw `UnknownHostException` to the caller.
+- [ ] No reflection, private cache access, `--add-opens`, or cache-clearing hacks are used.
+- [ ] No public DNS is required, and no network-dependent runs occur.
 
-**Bài tập 1:** Thêm một mode thứ ba `expires` với cả positive/negative TTL bằng 1 giây. Trong JVM con riêng, tra cứu một hostname, chờ đủ thời gian rồi tra cứu lại. Ghi bộ đếm trước và sau; giải thích vì sao test này cần biên độ thời gian và không nên thay thế toàn bộ suite kiểm tra cache-on/cache-off.
+**Exercise 1:** Add a third mode `expires` with both positive/negative TTL set to 1 second. In a separate child JVM, look up a hostname, wait long enough, and look it up again. Record the counters before and after; explain why this test needs timing margins and should not replace the entire cache-on/cache-off suite.
 
-**Bài tập 2:** Viết một test có hai hostname positive khác nhau. Lặp lại một hostname nhiều lần trong mode cached và tra hostname còn lại một lần. Giải thích cache key theo hostname, đồng thời xác nhận số lần provider được cài vẫn không tăng vì thêm hostname mới.
+**Exercise 2:** Write a test with two distinct positive hostnames. Repeat one hostname several times in cached mode and query the other hostname once. Explain cache keying by hostname, and confirm the provider installation count still does not increase for the second hostname.
 
-**Bài tập 3:** Thêm kiểm tra `Security.getProperty("networkaddress.cache.ttl")` và `System.getProperty("networkaddress.cache.ttl")` trong JVM con. Giải thích vì sao chỉ kết quả đầu mới phản ánh security property điều khiển cache.
+**Exercise 3:** Add checks for both `Security.getProperty("networkaddress.cache.ttl")` and `System.getProperty("networkaddress.cache.ttl")` in the child JVM. Explain why only the first reflects the security property governing the cache.
 
-**Tiêu chí hoàn thành:** Có thể thay TTL mà không cần chạm vào internals của JDK; chạy mỗi cấu hình trong JVM riêng; kiểm chứng được cả positive và negative cache qua resolver counters; và phân biệt việc cài provider với số lần xử lý hostname thực sự.
+**Completion Criteria:** You can swap TTLs without touching JDK internals; run each configuration in an isolated JVM; verify both positive and negative caching via resolver counters; and distinguish provider installation from actual hostname resolution counts.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): cơ chế resolver SPI được giới thiệu từ Java 18.
-- [InetAddress – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html): cache thành công/thất bại, các TTL và API phân giải tên.
-- [Networking Properties – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/doc-files/net-properties.html): positive, negative, stale address cache security properties.
-- [The Security Properties File – Java SE 25](https://docs.oracle.com/en/java/javase/25/security/security-properties-file.html): nạp file qua `java.security.properties`, cú pháp append/override và giá trị security properties.
-- [InetAddressResolver – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html): hợp đồng `lookupByName`/`lookupByAddress`.
-- [InetAddressResolverProvider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): provider SPI, discovery và `get(Configuration)`.
-- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606) và [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737): miền `.invalid` và IPv4 TEST-NET dành cho ví dụ.
+- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): resolver SPI mechanism introduced in Java 18.
+- [InetAddress – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/InetAddress.html): positive/negative caching, TTLs, and name resolution APIs.
+- [Networking Properties – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/doc-files/net-properties.html): positive, negative, and stale address cache security properties.
+- [The Security Properties File – Java SE 25](https://docs.oracle.com/en/java/javase/25/security/security-properties-file.html): loading files via `java.security.properties`, append/override syntax, and security property values.
+- [InetAddressResolver – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolver.html): `lookupByName`/`lookupByAddress` contract.
+- [InetAddressResolverProvider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): provider SPI, discovery, and `get(Configuration)`.
+- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606) and [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737): `.invalid` domain and TEST-NET IPv4 addresses for examples.

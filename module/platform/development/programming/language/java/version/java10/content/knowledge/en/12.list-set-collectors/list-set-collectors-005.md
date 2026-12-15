@@ -1,8 +1,8 @@
-# `Collectors.toUnmodifiableSet` và tính không có thứ tự (Java 10+)
+# `Collectors.toUnmodifiableSet` and Unordered Behavior (Java 10+)
 
-## 1. Vấn đề cốt lõi
+## 1. The Core Problem
 
-Khi một luồng dữ liệu (*Stream*) chứa các phần tử, `Collectors.toUnmodifiableSet()` gom chúng thành **một `Set` không cho sửa đổi**, loại bỏ các phần tử trùng nhau theo quan hệ `equals`. Collector này xuất hiện từ **Java 10** và vẫn là API hiện hành trong Java hiện đại.
+When a data stream (*Stream*) contains elements, `Collectors.toUnmodifiableSet()` gathers them into an **unmodifiable `Set`**, removing duplicate elements under the `equals` relation. This collector was introduced in **Java 10** and remains a current API in modern Java.
 
 ```java
 import java.util.List;
@@ -14,38 +14,38 @@ Set<String> uniqueNames =
         names.stream().collect(Collectors.toUnmodifiableSet());
 
 // uniqueNames.size() == 3
-// uniqueNames chứa An, Binh, Chi; không hứa thứ tự duyệt.
+// uniqueNames contains An, Binh, Chi; iteration order is not promised.
 ```
 
-Đây là các lệnh minh họa cần đặt trong một phương thức Java thích hợp. Những điều cần nhớ đồng thời:
+These are illustrative statements that belong inside a suitable Java method. Remember these rules together:
 
-1. **Không sửa được kết quả:** không thể thêm, xóa hoặc thay phần tử qua `Set` trả về.
-2. **Không có phần tử `null`:** collector từ chối `null` bằng `NullPointerException`.
-3. **Tự loại trùng theo `equals`:** mỗi nhóm phần tử được coi là bằng nhau chỉ đóng góp tối đa một phần tử.
-4. **Không có bảo đảm về thứ tự:** collector được đặc tả là **`UNORDERED`** và kết quả không cam kết thứ tự khi duyệt hay in ra.
+1. **Unmodifiable result:** you cannot add, remove, or replace elements through the returned `Set`.
+2. **No `null` elements:** the collector rejects `null` with `NullPointerException`.
+3. **Automatic deduplication by `equals`:** each group of elements considered equal contributes at most one element.
+4. **No ordering guarantee:** the collector is specified as **`UNORDERED`** and the result makes no promise on iteration or printing order.
 
-**“Unordered” không có nghĩa “random mỗi lần gọi”, cũng không có nghĩa dữ liệu bị thất lạc.** Nó có nghĩa chương trình **không được dựa vào một thứ tự cụ thể** như thứ tự đầu vào, thứ tự chèn, thứ tự tự nhiên hoặc thứ tự thấy trên một bản JDK.
+**“Unordered” does not mean “randomized on every call”, nor does it mean data is lost.** It means the program **must not rely on any particular order** such as input order, insertion order, natural order, or an order observed on a specific JDK version.
 
-## 2. Cách dùng với Stream
+## 2. Usage with Stream
 
-Chữ ký của factory collector:
+Signature of the collector factory:
 
 ```java
 public static <T> Collector<T, ?, Set<T>> toUnmodifiableSet()
 ```
 
-Đây là **chữ ký trong API `java.util.stream.Collectors`**, không phải phương thức do ứng dụng tự viết. Phương thức `collect` dùng collector để tích lũy các phần tử trong pipeline:
+This is a **signature in the `java.util.stream.Collectors` API**, not an application-written method. The `collect` method uses the collector to accumulate elements in the pipeline:
 
 ```java
 var result = List.of(3, 1, 2, 3, 2)
         .stream()
         .collect(Collectors.toUnmodifiableSet());
 
-// Kiểu tĩnh của result: Set<Integer>
-// Các phần tử theo giá trị: 1, 2, 3
+// Static type of result: Set<Integer>
+// Elements by value: 1, 2, 3
 ```
 
-Nếu muốn lọc/chuyển đổi trước khi gom:
+If you want to filter/transform before collecting:
 
 ```java
 var tokens = List.of("  JAVA  ", "API", "java", "stream");
@@ -55,15 +55,15 @@ var normalized = tokens.stream()
         .map(String::toLowerCase)
         .collect(Collectors.toUnmodifiableSet());
 
-// Các giá trị: "java", "api", "stream"
-// Không giả định chúng sẽ được duyệt theo thứ tự xuất hiện.
+// Values: "java", "api", "stream"
+// Do not assume they will be iterated in appearance order.
 ```
 
-Trong pipeline này, bước `map` xác định nội dung đầu ra; collector đảm nhận việc loại trùng và tạo kết quả không sửa được. Việc sử dụng `var` chỉ suy luận kiểu `Set<String>` của biểu thức và **không thay đổi** hợp đồng của collector.
+In this pipeline, the `map` steps determine the output content; the collector handles deduplication and creates an unmodifiable result. Using `var` only infers the expression's `Set<String>` type and **does not alter** the collector's contract.
 
-## 3. `UNORDERED` thực sự có nghĩa gì?
+## 3. What Does `UNORDERED` Actually Mean?
 
-Tài liệu Javadoc ghi rõ `Collectors.toUnmodifiableSet()` là một **unordered collector**. Có thể kiểm tra characteristic của collector:
+The Javadoc states that `Collectors.toUnmodifiableSet()` is an **unordered collector**. You can inspect the collector's characteristics:
 
 ```java
 import java.util.stream.Collector;
@@ -75,15 +75,15 @@ boolean unordered = Collectors.toUnmodifiableSet()
 // unordered == true
 ```
 
-Các dòng trên minh họa mã trong một phương thức.
+The lines above illustrate code inside a method.
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Encounter order của nguồn:** một `List` đưa vào `stream()` có thứ tự phần tử theo danh sách, còn nhiều nguồn dữ liệu khác không bảo đảm encounter order.
-- **Characteristic `UNORDERED` của collector:** kết quả của phép gom không bị ràng buộc bởi một thứ tự encounter cố định. Collector có thể xử lý và kết hợp các phần tử mà không phải bảo toàn thứ tự đầu vào.
-- **Iteration order của Set kết quả:** thứ tự mà `iterator()`, vòng `for` hoặc `toString()` thể hiện. `toUnmodifiableSet` **không cam kết** thứ tự này.
+- **Source encounter order:** a `List` passed to `stream()` has an element order matching the list, whereas many other data sources do not guarantee encounter order.
+- **Collector `UNORDERED` characteristic:** the collection result is not constrained to a fixed encounter order. The collector may process and combine elements without preserving input order.
+- **Iteration order of the resulting Set:** the order exposed by `iterator()`, a `for` loop, or `toString()`. `toUnmodifiableSet` **does not guarantee** this order.
 
-Do đó, ngay cả khi nguồn được sắp xếp:
+Therefore, even when the source is sorted:
 
 ```java
 var set = List.of("c", "a", "b")
@@ -91,16 +91,16 @@ var set = List.of("c", "a", "b")
         .sorted()
         .collect(Collectors.toUnmodifiableSet());
 
-// Không được khẳng định set in thành [a, b, c].
+// You must not assert that set prints as [a, b, c].
 ```
 
-Bước `sorted()` chỉ làm các phần tử stream đi qua một thứ tự sắp xếp trong giai đoạn pipeline. Bước cuối thu thành một `Set` không có thứ tự được bảo đảm, nên không thể dùng `sorted()` để thiết lập iteration order lâu dài cho kết quả.
+The `sorted()` step only passes stream elements in sorted order during that pipeline stage. The final step collects into a Set with no guaranteed order, so `sorted()` cannot establish a lasting iteration order on the result.
 
-**Lưu ý:** `UNORDERED` **không đồng nghĩa với** `CONCURRENT`, không phải lời hứa collector xử lý dữ liệu song song, và không phải một yêu cầu phải gọi `parallelStream()`. Đó là thông tin đặc tính của collector về ràng buộc thứ tự kết quả.
+**Note:** `UNORDERED` **does not mean** `CONCURRENT`, is not a promise that the collector processes data in parallel, and is not a requirement to call `parallelStream()`. It is characteristic metadata describing the collector's ordering constraint on the result.
 
-## 4. Vì sao không nên in trực tiếp Set để so sánh output?
+## 4. Why Should You Not Print a Set Directly to Compare Output?
 
-Ví dụ:
+Example:
 
 ```java
 var set = List.of("b", "a", "c")
@@ -110,9 +110,9 @@ var set = List.of("b", "a", "c")
 System.out.println(set);
 ```
 
-Dù set chứa đúng ba giá trị, **không thể cam kết chuỗi in ra** sẽ là `[a, b, c]`, `[b, a, c]` hay một hoán vị nào khác. Tài liệu Java Core Libraries còn mô tả khả năng thứ tự duyệt được *randomize* giữa những lần chạy JVM đối với các tập tạo bởi những factory không sửa được.
+Even though the set contains the exact three values, **there is no guarantee the printed string** will be `[a, b, c]`, `[b, a, c]`, or another permutation. Java Core Libraries documentation also notes that iteration order may be *randomized* across JVM runs for sets created by unmodifiable factories.
 
-Nếu cần **in ra có thứ tự xác định để kiểm thử hoặc tạo báo cáo**, hãy sắp xếp **tại thời điểm xuất**:
+If you need **deterministic sorted output for testing or reporting**, sort **at output time**:
 
 ```java
 var result = List.of("b", "a", "c")
@@ -120,21 +120,21 @@ var result = List.of("b", "a", "c")
         .collect(Collectors.toUnmodifiableSet());
 
 System.out.println(new java.util.TreeSet<>(result));
-// [a, b, c] với String theo thứ tự tự nhiên
+// [a, b, c] for String in natural order
 ```
 
-`TreeSet` ở đây chỉ được dùng để **hiển thị theo thứ tự**, không làm collector gốc trở thành ordered. Với kiểu phần tử không có natural ordering, cần cung cấp một `Comparator` phù hợp hoặc sắp xếp một `List` riêng khi hiển thị.
+Here `TreeSet` is used solely for **ordered display**; it does not make the original collector ordered. For element types without natural ordering, supply an appropriate `Comparator` or sort a separate `List` when displaying.
 
-Trong unit test:
+In unit tests:
 
-- **Nên:** `assertEquals(Set.of("a", "b"), result)`, vì `Set.equals` so sánh **thành viên**.
-- **Không nên:** `assertEquals("[a, b]", result.toString())`, vì `toString()` phụ thuộc iteration order không được bảo đảm.
+- **Do:** `assertEquals(Set.of("a", "b"), result)`, because `Set.equals` compares **membership**.
+- **Do not:** `assertEquals("[a, b]", result.toString())`, because `toString()` depends on an unguaranteed iteration order.
 
-## 5. Loại trùng: giữ một phần tử bất kỳ trong nhóm bằng nhau
+## 5. Deduplication: Keeping an Arbitrary Element in Equal Groups
 
-`Set` không chứa hai phần tử được coi là trùng nhau theo `equals`. Javadoc `Collectors.toUnmodifiableSet` nói rõ: nếu đầu vào có phần tử trùng, collector có quyền giữ **một phần tử bất kỳ** trong nhóm trùng đó.
+A `Set` does not contain two elements considered duplicates under `equals`. The `Collectors.toUnmodifiableSet` Javadoc explicitly states: if the input has duplicate elements, the collector is free to preserve **an arbitrary element** from the duplicate group.
 
-Với giá trị bất biến phổ biến:
+With common immutable values:
 
 ```java
 var result = List.of("A", "B", "A", "C")
@@ -142,42 +142,42 @@ var result = List.of("A", "B", "A", "C")
         .collect(Collectors.toUnmodifiableSet());
 
 // result.size() == 3
-// result.contains("A"), "B", "C" đều true
+// result.contains("A"), "B", "C" are all true
 ```
 
-Với `String`, giữ một trong hai giá trị bằng `"A"` không thay đổi nội dung theo `equals`. Nhưng nếu đối tượng nghiệp vụ có:
+For `String`, keeping either of two `"A"` values does not change content under `equals`. However, if business objects have:
 
-- `equals` và `hashCode` dựa trên `id`;
-- trong khi một thuộc tính khác như `displayName` khác nhau giữa hai instance có cùng `id`,
+- `equals` and `hashCode` based on `id`;
+- while another attribute such as `displayName` differs between two instances sharing the same `id`,
 
-thì **không được dựa vào collector để chọn bản ghi đến trước, đến sau, hay có dữ liệu mới nhất**. Kết quả có thể giữ một đại diện bất kỳ của nhóm tương đương. Nếu nghiệp vụ cần ưu tiên bản ghi mới nhất hoặc đầu tiên, phải thiết kế một bước chọn/merge rõ ràng, ví dụ gom theo key với merger có chủ ý trước khi tạo tập kết quả.
+then **you must not rely on the collector to pick the first, last, or newest record**. The result may keep an arbitrary representative of the equivalence group. If business logic must prefer the latest or first record, design an explicit selection/merge step—such as grouping by key with an intentional merger—before building the result set.
 
-**Quan trọng:** không đồng nhất kết quả của `toUnmodifiableSet` với `Set.of(...)` về cách xử lý trùng:
+**Important:** do not equate `toUnmodifiableSet` with `Set.of(...)` regarding duplicate handling:
 
 ```java
 var collected = List.of("A", "A")
         .stream()
-        .collect(Collectors.toUnmodifiableSet()); // hợp lệ, 1 phần tử
+        .collect(Collectors.toUnmodifiableSet()); // valid, 1 element
 
-var copied = Set.copyOf(List.of("A", "A")); // hợp lệ, 1 phần tử
+var copied = Set.copyOf(List.of("A", "A")); // valid, 1 element
 
-// var direct = Set.of("A", "A"); // IllegalArgumentException khi chạy
+// var direct = Set.of("A", "A"); // IllegalArgumentException at runtime
 ```
 
-`Set.of` nhận các đối số trùng nhau sẽ ném `IllegalArgumentException`. Còn `toUnmodifiableSet` và `Set.copyOf` xử lý trùng theo hợp đồng riêng của chúng bằng cách giữ một phần tử đại diện.
+Passing duplicate arguments to `Set.of` throws `IllegalArgumentException`. By contrast, `toUnmodifiableSet` and `Set.copyOf` handle duplicates under their own contracts by keeping one representative element.
 
-## 6. Quy tắc với `null`: không lọc tự động
+## 6. The `null` Rule: No Automatic Filtering
 
-Factory `toUnmodifiableSet` **không cho phép phần tử `null`**. Nó ném `NullPointerException` nếu stream đưa `null` tới collector:
+The `toUnmodifiableSet` factory **does not allow `null` elements**. It throws `NullPointerException` if the stream feeds `null` into the collector:
 
 ```java
 var values = java.util.Arrays.asList("A", null, "B");
 
-// Lệnh sau sẽ ném NullPointerException khi collect:
+// The following throws NullPointerException when collecting:
 // var result = values.stream().collect(Collectors.toUnmodifiableSet());
 ```
 
-Một cách xử lý khi nghiệp vụ cho phép **bỏ các giá trị null**:
+One approach when business rules permit **dropping null values**:
 
 ```java
 var safe = java.util.Arrays.asList("A", null, "B")
@@ -185,31 +185,31 @@ var safe = java.util.Arrays.asList("A", null, "B")
         .filter(java.util.Objects::nonNull)
         .collect(Collectors.toUnmodifiableSet());
 
-// safe chứa "A" và "B", không có null
+// safe contains "A" and "B", no null
 ```
 
-Tuy nhiên, việc bỏ `null` phải là **quyết định nghiệp vụ**, không nên làm chỉ để né ngoại lệ nếu dữ liệu có ý nghĩa khi mang giá trị `null`. Nếu cần lưu `null`, phải chọn một cấu trúc và hợp đồng khác (và cân nhắc tại sao `null` là một phần tử hợp lệ).
+However, dropping `null` must be a **business decision**, not something done merely to dodge an exception if `null` carries meaning. If `null` must be stored, choose a different structure and contract (and evaluate why `null` is a valid element).
 
-`Collectors.toSet()` không phải sự thay thế tương đương để đảm bảo mọi `null` được chấp nhận. Javadoc của `toSet` không bảo đảm implementation, tính sửa được hoặc các thuộc tính liên quan. Nếu ứng dụng cần một `Set` cụ thể với hợp đồng về `null`, hãy chỉ định implementation phù hợp.
+`Collectors.toSet()` is not an equivalent substitute guaranteeing `null` acceptance. The `toSet` Javadoc guarantees neither implementation, mutability, nor related properties. If an application needs a concrete `Set` with a specific `null` contract, specify the appropriate implementation explicitly.
 
-## 7. So sánh các collector và các cách tạo Set khác
+## 7. Comparing Collectors and Other Set Creation Methods
 
-| Cách viết | Kết quả chính | Có bảo đảm thứ tự duyệt? | Có bảo đảm không sửa? |
+| Approach | Primary Result | Iteration order guaranteed? | Unmodifiability guaranteed? |
 | --- | --- | --- | --- |
-| `stream.collect(Collectors.toUnmodifiableSet())` | Set loại trùng, cấm `null` | **Không; UNORDERED** | **Có** |
-| `stream.collect(Collectors.toSet())` | Set loại trùng, loại cụ thể không được bảo đảm | **Không; UNORDERED** | **Không có bảo đảm** |
-| `stream.collect(Collectors.toCollection(LinkedHashSet::new))` | `LinkedHashSet` loại trùng | **Giữ thứ tự chèn**; với nguồn ordered tuần tự, phản ánh encounter order | **Không**, kết quả sửa được |
-| `stream.collect(Collectors.toUnmodifiableList())` | List giữ cả phần tử trùng | **Có**, theo encounter order của nguồn nếu có | **Có** |
-| `Set.copyOf(collection)` | Set không sửa, loại trùng, cấm `null` | **Không** | **Có** |
-| `Set.of("A", "B")` | Set không sửa, cấm `null`, **từ chối đối số trùng** | **Không** | **Có** |
+| `stream.collect(Collectors.toUnmodifiableSet())` | Deduplicated Set, forbids `null` | **No; UNORDERED** | **Yes** |
+| `stream.collect(Collectors.toSet())` | Deduplicated Set, concrete type not guaranteed | **No; UNORDERED** | **No guarantee** |
+| `stream.collect(Collectors.toCollection(LinkedHashSet::new))` | Deduplicated `LinkedHashSet` | **Preserves insertion order**; for sequential ordered sources, reflects encounter order | **No**, result is modifiable |
+| `stream.collect(Collectors.toUnmodifiableList())` | List keeping duplicate elements | **Yes**, following source encounter order if present | **Yes** |
+| `Set.copyOf(collection)` | Unmodifiable Set, deduplicated, forbids `null` | **No** | **Yes** |
+| `Set.of("A", "B")` | Unmodifiable Set, forbids `null`, **rejects duplicate arguments** | **No** | **Yes** |
 
-**Đặc biệt về `toSet()`:** dù một JDK cụ thể thường trả về loại Set có thể sửa, chương trình đúng không nên phụ thuộc vào điều này vì tài liệu API không cam kết loại cụ thể hoặc khả năng sửa của kết quả. Dùng `toUnmodifiableSet()` khi mục tiêu là **một Set không thể sửa**, không phải dựa vào hành vi hiện tại của `toSet()`.
+**Specifically on `toSet()`:** even though a particular JDK often returns a mutable Set type, correct programs must not rely on it because the API documentation does not promise a concrete type or mutability. Use `toUnmodifiableSet()` when the goal is an **unmodifiable Set**, rather than relying on `toSet()`'s current behavior.
 
-## 8. Nếu cần thứ tự, chọn hợp đồng khác
+## 8. If Order Is Needed, Choose a Different Contract
 
-### 8.1. Cần duy nhất và giữ encounter order
+### 8.1. Need Uniqueness While Preserving Encounter Order
 
-Nếu muốn loại trùng **nhưng vẫn giữ thứ tự xuất hiện lần đầu**, với một stream ordered tuần tự bạn có thể thu vào `LinkedHashSet`:
+If you want to remove duplicates **yet keep first-appearance order**, from a sequential ordered stream you can collect into a `LinkedHashSet`:
 
 ```java
 var words = List.of("kiwi", "pear", "kiwi", "apple");
@@ -220,20 +220,20 @@ var ordered = words.stream()
 System.out.println(ordered); // [kiwi, pear, apple]
 ```
 
-Đoạn trên cần import `java.util.LinkedHashSet` và `java.util.stream.Collectors`. `LinkedHashSet` có iteration order theo thứ tự chèn; việc thêm lại `kiwi` đã tồn tại không đẩy nó ra cuối. Khác với `toUnmodifiableSet`, kết quả ở đây **có thể sửa**.
+This snippet requires importing `java.util.LinkedHashSet` and `java.util.stream.Collectors`. `LinkedHashSet` has insertion-order iteration; re-adding an existing `"kiwi"` does not move it to the end. Unlike `toUnmodifiableSet`, this result **is modifiable**.
 
-Nếu cần một **snapshot không sửa được** mà vẫn có iteration order của `LinkedHashSet`, sao chép sang một backing set riêng rồi bọc:
+If you need an **unmodifiable snapshot** that still keeps `LinkedHashSet` iteration order, copy into a private backing set and wrap it:
 
 ```java
 var orderedSnapshot = Collections.unmodifiableSet(
         new LinkedHashSet<>(ordered));
 ```
 
-Với `ordered` là `LinkedHashSet` và backing copy không bị lộ, kết quả là unmodifiable view trên bản sao mới, có iteration order của backing `LinkedHashSet`. **Đừng thay bằng `Set.copyOf(ordered)` rồi kỳ vọng thứ tự còn giữ**, vì `Set.copyOf` không cam kết iteration order.
+With `ordered` as a `LinkedHashSet` and the backing copy unexposed, the result is an unmodifiable view over the fresh copy, keeping the backing `LinkedHashSet`'s iteration order. **Do not replace it with `Set.copyOf(ordered)` expecting order to remain**, because `Set.copyOf` does not guarantee iteration order.
 
-### 8.2. Cần thứ tự và vẫn giữ phần tử trùng
+### 8.2. Need Order and Still Keep Duplicates
 
-Khi mục tiêu là hiển thị mọi bản ghi đúng encounter order, dùng `List`:
+When the goal is displaying all records in exact encounter order, use a `List`:
 
 ```java
 var orderedList = words.stream()
@@ -242,11 +242,11 @@ var orderedList = words.stream()
 // [kiwi, pear, kiwi, apple]
 ```
 
-`toUnmodifiableList` là collector hiện hành từ Java 10: kết quả không sửa được, giữ phần tử trùng và có encounter order nếu nguồn có. Không dùng `Set` nếu bài toán thực sự cần giữ từng lần xuất hiện của một giá trị.
+`toUnmodifiableList` is the current collector since Java 10: the result is unmodifiable, preserves duplicates, and keeps encounter order if the source has one. Do not use a `Set` if the problem genuinely requires preserving each occurrence of a value.
 
-### 8.3. Cần một thứ tự được sắp xếp
+### 8.3. Need a Sorted Order
 
-Nếu muốn xuất kết quả theo thứ tự tự nhiên hoặc comparator, có thể:
+If you want output in natural or comparator order, you can do:
 
 ```java
 var set = words.stream().collect(Collectors.toUnmodifiableSet());
@@ -254,36 +254,36 @@ var sortedForDisplay = new java.util.TreeSet<>(set);
 System.out.println(sortedForDisplay); // [apple, kiwi, pear]
 ```
 
-`TreeSet` mặc định sửa được và dùng comparator/natural ordering. Nếu cần một giao diện đọc không sửa, có thể bọc kết quả riêng:
+`TreeSet` is modifiable by default and uses natural ordering or a comparator. If you need a read-only view, wrap the result separately:
 
 ```java
 var orderedReadOnly = Collections.unmodifiableSortedSet(
         new java.util.TreeSet<>(set));
 ```
 
-Đây là một lựa chọn thiết kế có thêm bước sắp xếp và lưu cấu trúc phù hợp, không phải đặc tính có sẵn của `Collectors.toUnmodifiableSet()`.
+This is a design choice adding a sorting step and storing in an appropriate structure, not a built-in property of `Collectors.toUnmodifiableSet()`.
 
-## 9. Ngữ nghĩa khi xử lý stream song song
+## 9. Semantics in Parallel Stream Processing
 
-`toUnmodifiableSet` hoạt động với cả stream tuần tự lẫn stream song song, nhưng vẫn là **unordered collector**. Không được coi việc thu thập song song là cách giữ thứ tự chèn:
+`toUnmodifiableSet` works with both sequential and parallel streams, yet remains an **unordered collector**. Do not treat parallel collection as a way to preserve insertion order:
 
 ```java
 var unique = List.of("A", "B", "A", "C")
         .parallelStream()
         .collect(Collectors.toUnmodifiableSet());
 
-// Set chứa A, B, C; không có đảm bảo về iteration order
+// Set contains A, B, C; no guarantee on iteration order
 ```
 
-Collector `UNORDERED` không cho phép người lập trình khẳng định một phần tử trùng cụ thể được giữ lại. Khi các object bằng nhau theo `equals` nhưng có trường dữ liệu khác, việc chọn đại diện không được dựa trên thứ tự stream hoặc cách chia nhóm giữa các luồng.
+An `UNORDERED` collector does not allow the programmer to assert which specific duplicate element is preserved. When objects are equal by `equals` yet differ in other fields, representative choice must not rely on stream order or thread partitioning.
 
-Một collector không mang characteristic `CONCURRENT` vẫn có thể được sử dụng trong pipeline song song với cơ chế tích lũy/kết hợp phù hợp do stream framework quản lý. **Đừng suy luận rằng `UNORDERED` đồng nghĩa với việc các luồng cùng ghi vào một mutable Set dùng chung**.
+A collector without the `CONCURRENT` characteristic can still be used in a parallel pipeline with appropriate accumulation/combining managed by the stream framework. **Do not infer that `UNORDERED` means multiple threads concurrently write into a single shared mutable Set.**
 
-Nếu cần quyết định nghiệp vụ phụ thuộc vào thứ tự hoặc đại diện cụ thể, hãy triển khai phép chọn/merge có ràng buộc rõ thay vì trông đợi vào iteration order của kết quả.
+If business decisions depend on a specific order or specific representative, implement explicit selection/merge logic with clear constraints rather than relying on result iteration order.
 
-## 10. Không thể sửa Set không đồng nghĩa deep immutable
+## 10. Unmodifiable Set Does Not Mean Deeply Immutable
 
-`toUnmodifiableSet` chặn các thao tác làm thay đổi cấu trúc tập kết quả, nhưng **không tự sao chép sâu mọi object phần tử**:
+`toUnmodifiableSet` blocks operations that mutate the structure of the resulting set, yet **does not automatically deep-copy element objects**:
 
 ```java
 var note = new StringBuilder("draft");
@@ -294,15 +294,15 @@ note.append("-done");
 System.out.println(set.iterator().next()); // draft-done
 ```
 
-Trong ví dụ chỉ có một phần tử nên việc chọn `iterator().next()` không phụ thuộc iteration order giữa nhiều giá trị. Đối tượng `StringBuilder` bên trong vẫn mutable.
+In this example there is only one element, so calling `iterator().next()` does not depend on iteration order across multiple values. The `StringBuilder` inside remains mutable.
 
-Nghiêm trọng hơn, nếu `equals` hoặc `hashCode` của phần tử phụ thuộc vào các trường có thể sửa và những trường ấy bị đổi khi phần tử đang nằm trong Set dựa trên hash, việc tra cứu `contains` hoặc logic duy nhất có thể trở nên không ổn định theo hợp đồng của Set. **Không thay đổi các thuộc tính ảnh hưởng `equals`/`hashCode` khi object đang làm phần tử Set**.
+More seriously, if an element's `equals` or `hashCode` depends on mutable fields and those fields change while the element sits inside a hash-based Set, `contains` lookups or uniqueness logic can behave inconsistently with the Set contract. **Do not mutate properties affecting `equals`/`hashCode` while an object is an element of a Set.**
 
-Những Set không sửa đổi được của nhóm factory mang ngữ nghĩa **value-based**; không sử dụng identity của instance Set để phối hợp đa luồng qua `synchronized`, cũng không dựa vào `==` để suy ra hai Set có cùng giá trị hay không. Dùng `equals` để so sánh tập phần tử và dùng một khóa riêng khi cần đồng bộ.
+Unmodifiable Sets from this factory family carry **value-based** semantics; do not use the Set instance's identity for multithreaded coordination via `synchronized`, nor rely on `==` to infer whether two Sets have the same values. Use `equals` to compare set elements and use a dedicated lock object when synchronization is needed.
 
-## 11. Ví dụ Java 17+ hoàn chỉnh, có output xác định
+## 11. Complete Java 17+ Example with Deterministic Output
 
-Tạo tệp `UnmodifiableSetOrderDemo.java`:
+Create the file `UnmodifiableSetOrderDemo.java`:
 
 ```java
 import java.util.Collections;
@@ -356,14 +356,14 @@ public class UnmodifiableSetOrderDemo {
 }
 ```
 
-Chạy với Java 17 trở lên:
+Run with Java 17 or later:
 
 ```bash
 javac UnmodifiableSetOrderDemo.java
 java UnmodifiableSetOrderDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 size=3
@@ -378,35 +378,35 @@ orderedSnapshot=[kiwi, pear, apple]
 list=[kiwi, pear, kiwi, apple]
 ```
 
-**Vì sao output xác định?**
+**Why is the output deterministic?**
 
-- `snapshot.size()` chỉ phụ thuộc số giá trị khác nhau, không phụ thuộc iteration order.
-- `new TreeSet<>(snapshot)` sắp xếp `String` trước khi in ra, nên không dựa vào thứ tự ngẫu nhiên/không bảo đảm của set gốc.
-- `snapshot.contains("kiwi")` kiểm tra tư cách thành viên theo giá trị.
-- Characteristic `UNORDERED` trả về `true` theo hợp đồng collector.
-- `snapshot.add(...)` và trường hợp đưa `null` vào collector lần lượt gây `UnsupportedOperationException` và `NullPointerException`.
-- `LinkedHashSet` trong pipeline tuần tự giữ thứ tự chèn của input, còn `orderedSnapshot` là một wrapper trên bản sao riêng nên không đổi khi `ordered.add("plum")`.
-- `toUnmodifiableList` giữ cả `kiwi` lặp lại và encounter order, nên là giải pháp khác khi thứ tự và số lần xuất hiện đều quan trọng.
+- `snapshot.size()` depends only on the number of distinct values, not iteration order.
+- `new TreeSet<>(snapshot)` sorts the `String` elements before printing, avoiding any reliance on random/unguaranteed set ordering.
+- `snapshot.contains("kiwi")` checks membership by value.
+- The `UNORDERED` characteristic returns `true` per the collector contract.
+- `snapshot.add(...)` and passing `null` to the collector produce `UnsupportedOperationException` and `NullPointerException`, respectively.
+- `LinkedHashSet` in a sequential pipeline preserves input insertion order, while `orderedSnapshot` is a wrapper over a separate copy and thus does not change when `ordered.add("plum")` executes.
+- `toUnmodifiableList` retains both repeated `"kiwi"` occurrences and encounter order, serving as the right alternative when order and occurrence counts both matter.
 
-Chương trình cố ý **không in trực tiếp `snapshot`** để không tạo một “đầu ra chuẩn” phụ thuộc thứ tự chưa được Javadoc bảo đảm.
+The program intentionally **does not print `snapshot` directly** so it does not imply a “canonical output” depending on an order not guaranteed by the Javadoc.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Cách hiểu sai | Vì sao sai? | Cách xử lý |
+| Misconception | Why Is It Wrong? | How to Handle |
 | --- | --- | --- |
-| “Stream đầu vào có thứ tự nên Set cũng theo thứ tự.” | Collector là `UNORDERED`; không hứa iteration order. | Dùng `LinkedHashSet` hoặc List theo nhu cầu. |
-| “Gọi `sorted()` trước `toUnmodifiableSet()` sẽ có Set sắp xếp.” | Set kết quả vẫn không bảo đảm iteration order. | Sắp xếp khi xuất hoặc dùng collection có thứ tự. |
-| “`toUnmodifiableSet()` giữ phần tử trùng đầu tiên.” | Collector chỉ hứa giữ **một đại diện tùy ý**. | Nếu đại diện quan trọng, triển khai quy tắc chọn rõ ràng. |
-| “`toUnmodifiableSet()` chấp nhận `null` như một số HashSet.” | Đặc tả từ chối `null`, ném `NullPointerException`. | Kiểm tra/chuẩn hóa dữ liệu hoặc đổi hợp đồng. |
-| “`toSet()` chắc chắn trả về `HashSet` có thể sửa.” | Javadoc không bảo đảm implementation hoặc tính sửa được. | Dùng `toCollection(HashSet::new)` hoặc factory cụ thể khi cần. |
-| “`Set.copyOf(ordered)` giữ thứ tự của `LinkedHashSet`.” | `Set.copyOf` không cam kết thứ tự duyệt. | Bọc bản sao `LinkedHashSet` khi cần cả thứ tự và không sửa. |
-| “`Set.of("A", "A")` xử lý trùng như collector.” | `Set.of` từ chối phần tử trùng khi tạo. | Dùng `toUnmodifiableSet` / `Set.copyOf` khi muốn loại trùng. |
-| “Kết quả không sửa được nên phần tử bên trong immutable.” | Factory chỉ bảo vệ cấu trúc tập, không deep copy. | Dùng value object bất biến. |
-| “Kết quả in ở máy tôi có thứ tự, vậy có thể assert chuỗi đó.” | Hành vi một JDK không tạo bảo đảm API. | So sánh tập bằng `Set.equals` hoặc sắp xếp trước khi in. |
+| “The input Stream is ordered, so the Set is also ordered.” | The collector is `UNORDERED`; it promises no iteration order. | Use `LinkedHashSet` or List according to requirements. |
+| “Calling `sorted()` before `toUnmodifiableSet()` gives a sorted Set.” | The resulting Set still does not guarantee iteration order. | Sort at output time or use an ordered collection. |
+| “`toUnmodifiableSet()` keeps the first duplicate element.” | The collector only promises to keep **an arbitrary representative**. | If the representative matters, implement an explicit selection rule. |
+| “`toUnmodifiableSet()` accepts `null` like some HashSets.” | The specification rejects `null`, throwing `NullPointerException`. | Validate/normalize data or change the contract. |
+| “`toSet()` definitely returns a mutable `HashSet`.” | Javadoc guarantees neither implementation nor mutability. | Use `toCollection(HashSet::new)` or a specific factory when needed. |
+| “`Set.copyOf(ordered)` preserves `LinkedHashSet`'s order.” | `Set.copyOf` does not guarantee iteration order. | Wrap a `LinkedHashSet` copy when both order and unmodifiability are needed. |
+| “`Set.of("A", "A")` handles duplicates like the collector.” | `Set.of` rejects duplicate elements upon creation. | Use `toUnmodifiableSet` / `Set.copyOf` when deduplication is desired. |
+| “Since the result is unmodifiable, elements inside are immutable.” | The factory only protects set structure, not deep copy. | Use immutable value objects. |
+| “Output printed in order on my machine, so I can assert that string.” | One JDK's behavior does not create an API guarantee. | Compare sets with `Set.equals` or sort before printing. |
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-Cho đoạn mã sau:
+Given the following code snippet:
 
 ```java
 var words = List.of("b", "a", "b", "c");
@@ -416,50 +416,50 @@ var ordered = words.stream()
         .collect(Collectors.toCollection(LinkedHashSet::new));
 ```
 
-**Câu 1:** `set.size()` và `list.size()` là bao nhiêu?
+**Question 1:** What are `set.size()` and `list.size()`?
 
-**Đáp án:** `set.size() == 3` vì giá trị `"b"` lặp bị loại. `list.size() == 4` vì List giữ các lần xuất hiện.
+**Answer:** `set.size() == 3` because the duplicate `"b"` is removed. `list.size() == 4` because List preserves all occurrences.
 
-**Câu 2:** `set` có được bảo đảm duyệt theo thứ tự `b, a, c` không?
+**Question 2:** Is `set` guaranteed to iterate in the order `b, a, c`?
 
-**Đáp án:** Không. `toUnmodifiableSet` là collector `UNORDERED` và Set kết quả không hứa iteration order. `ordered` mới có thứ tự chèn `b, a, c` từ stream List tuần tự.
+**Answer:** No. `toUnmodifiableSet` is an `UNORDERED` collector and the resulting Set promises no iteration order. Only `ordered` has insertion order `b, a, c` from the sequential List stream.
 
-**Câu 3:** `set.add("d")` và `ordered.add("d")` có kết quả gì?
+**Question 3:** What happens with `set.add("d")` and `ordered.add("d")`?
 
-**Đáp án:** Lệnh thứ nhất ném `UnsupportedOperationException` khi chạy. Lệnh thứ hai thành công vì kết quả của `toCollection(LinkedHashSet::new)` là một `LinkedHashSet` mutable.
+**Answer:** The first statement throws `UnsupportedOperationException` at runtime. The second succeeds because the result of `toCollection(LinkedHashSet::new)` is a mutable `LinkedHashSet`.
 
-**Câu 4:** Nếu input có một `null` thì `toUnmodifiableSet` xử lý thế nào?
+**Question 4:** If the input contains a `null`, how does `toUnmodifiableSet` handle it?
 
-**Đáp án:** `NullPointerException`. Cần quyết định chính sách null trước khi collect, không kỳ vọng collector tự bỏ qua `null`.
+**Answer:** `NullPointerException`. Decide the null policy before collecting; do not expect the collector to silently skip `null`.
 
-**Câu 5:** Nếu hai đối tượng khác nhau nhưng `equals` coi là bằng nhau, collector giữ đối tượng nào?
+**Question 5:** If two objects are distinct instances yet equal by `equals`, which object does the collector keep?
 
-**Đáp án:** Có thể giữ một đối tượng bất kỳ trong nhóm bằng nhau; không bảo đảm giữ bản đầu tiên. Nếu dự án cần quy tắc chọn đại diện, phải diễn đạt nó bằng logic riêng.
+**Answer:** It may keep any arbitrary object in the equal group; there is no guarantee to keep the first one. If the project requires a deterministic representative selection rule, express it with explicit logic.
 
-## 14. Checklist áp dụng thực tế
+## 14. Practical Application Checklist
 
-Trước khi dùng `Collectors.toUnmodifiableSet()`, hãy xác nhận:
+Before using `Collectors.toUnmodifiableSet()`, confirm:
 
-1. **Nghiệp vụ cần tập các giá trị duy nhất, không cần thứ tự?** Nếu đúng, collector này phù hợp.
-2. **Kết quả phải không cho sửa?** Nếu đúng, đây là bảo đảm rõ ràng mà `Collectors.toSet()` không hứa.
-3. **Nguồn có thể có `null`?** Nếu có, kiểm tra hay xử lý theo nghiệp vụ trước khi collect.
-4. **Có thể có những đối tượng `equals` nhau nhưng dữ liệu phụ khác nhau?** Nếu có, xác định có chấp nhận đại diện bất kỳ hay phải dùng quy tắc merge.
-5. **Có yêu cầu output/test ổn định?** Đừng assert `toString()`; hãy so sánh Set theo giá trị hoặc sắp xếp riêng.
-6. **Thứ tự xuất hiện có phải một phần hợp đồng API?** Nếu có, chọn `LinkedHashSet` với nguồn ordered hoặc dùng List.
-7. **Phần tử có mutable không?** Cân nhắc việc thay đổi `equals`/`hashCode` và nhu cầu snapshot bất biến sâu.
-8. **Có pipeline song song không?** Không phụ thuộc vị trí encounter hoặc thứ tự giữ đại diện trong quá trình gom.
-9. **Có đang dùng kết quả làm khóa dựa vào identity không?** Nếu có, tách khóa khỏi tập dữ liệu value-based.
+1. **Does business logic need a set of unique values without ordering?** If yes, this collector fits.
+2. **Must the result be unmodifiable?** If yes, this provides the explicit guarantee that `Collectors.toSet()` does not promise.
+3. **Can the source contain `null`?** If yes, check or handle according to business rules before collecting.
+4. **Can there be objects that are `equals` yet differ in auxiliary fields?** If yes, decide whether an arbitrary representative is acceptable or a merge rule is required.
+5. **Are stable outputs/tests required?** Do not assert `toString()`; compare Sets by value or sort separately.
+6. **Is appearance order part of the API contract?** If yes, choose `LinkedHashSet` with an ordered source or use a List.
+7. **Are elements mutable?** Consider mutations affecting `equals`/`hashCode` and the need for a deeply immutable snapshot.
+8. **Is there a parallel pipeline?** Do not depend on encounter position or representative choice order during collection.
+9. **Is the result used as an identity-based key?** If so, separate keys from value-based collections.
 
-## Kết luận
+## Conclusion
 
-`Collectors.toUnmodifiableSet()` là collector Java 10+ để chuyển một stream thành **Set không sửa đổi, không chứa `null`, loại trùng và không có thứ tự được bảo đảm**. Đặc tính **`UNORDERED`** mô tả rằng thứ tự đầu vào không phải là hợp đồng của phép thu thập.
+`Collectors.toUnmodifiableSet()` is the Java 10+ collector for turning a stream into an **unmodifiable, `null`-free, deduplicated Set with no guaranteed order**. The **`UNORDERED`** characteristic states that input ordering is not part of the collection contract.
 
-Khi cần **thứ tự xuất hiện**, dùng collector cho `LinkedHashSet`; khi cần **giữ cả phần tử trùng**, dùng `toUnmodifiableList`; khi chỉ cần **giá trị duy nhất và kết quả không thể sửa**, `toUnmodifiableSet` là lựa chọn trực tiếp.
+When you need **appearance order**, use a collector for `LinkedHashSet`; when you need to **keep duplicates**, use `toUnmodifiableList`; when you only need **unique values and an unmodifiable result**, `toUnmodifiableSet` is the direct choice.
 
-## Tài liệu chính thức và nguồn học thêm
+## Official Documentation and Further Reading
 
-- [Java SE 26 — `Collectors.toUnmodifiableSet()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableSet()): collector `UNORDERED`, từ chối null, giữ một phần tử bất kỳ trong các phần tử bằng nhau, có từ Java 10.
-- [Java SE 26 — `Collector.Characteristics`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.Characteristics.html): ý nghĩa `UNORDERED`, `CONCURRENT` và `IDENTITY_FINISH`.
-- [Java SE 26 — `Set`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html): hợp đồng loại trùng, `equals`, iterator và các tập không sửa đổi.
-- [Java SE 26 — `Collectors.toCollection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toCollection(java.util.function.Supplier)): lựa chọn implementation cụ thể như `LinkedHashSet`.
-- [Oracle Java SE 26 Core Libraries — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/26/core/creating-immutable-lists-sets-and-maps.html): so sánh các collector và lưu ý iteration order không được bảo đảm.
+- [Java SE 26 — `Collectors.toUnmodifiableSet()`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toUnmodifiableSet()): `UNORDERED` collector, rejects null, retains an arbitrary element among equal elements, available since Java 10.
+- [Java SE 26 — `Collector.Characteristics`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collector.Characteristics.html): meanings of `UNORDERED`, `CONCURRENT`, and `IDENTITY_FINISH`.
+- [Java SE 26 — `Set`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Set.html): deduplication contract, `equals`, iterators, and unmodifiable sets.
+- [Java SE 26 — `Collectors.toCollection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html#toCollection(java.util.function.Supplier)): choosing a specific implementation such as `LinkedHashSet`.
+- [Oracle Java SE 26 Core Libraries — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/26/core/creating-immutable-lists-sets-and-maps.html): comparing collectors and noting unguaranteed iteration order.

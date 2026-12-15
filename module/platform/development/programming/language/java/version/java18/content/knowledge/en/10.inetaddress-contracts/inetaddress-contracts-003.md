@@ -1,84 +1,84 @@
-# InetAddress.getByName() và getAllByName(): kết quả một địa chỉ hoặc toàn bộ địa chỉ
+# InetAddress.getByName() and getAllByName(): Single-Address or All-Address Results
 
-> **Chương:** Hợp đồng `InetAddress` — **mô-đun:** `JAVA_VERSION_JAVA18`. Bài học tập trung vào hai phương thức phân giải tên vẫn được dùng trong các JDK hiện đại: `InetAddress.getByName(String)` và `InetAddress.getAllByName(String)`. Mã thực hành chính chạy từ **Java 18 trở lên**; phần lưu ý về API mới hơn sẽ ghi rõ phiên bản.
+> **Chapter:** `InetAddress` Contracts — **Module:** `JAVA_VERSION_JAVA18`. This lesson focuses on two name resolution methods still used in modern JDKs: `InetAddress.getByName(String)` and `InetAddress.getAllByName(String)`. Main practice code runs on **Java 18 and later**; notes on newer APIs explicitly state the version.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt đúng **một kết quả** của `getByName` và **mảng kết quả** của `getAllByName`.
-2. Giải thích “toàn bộ địa chỉ” có nghĩa là **toàn bộ địa chỉ mà resolver đang sử dụng trả về cho lần tra cứu**, chứ không phải danh sách IP bất biến hoặc mọi máy chủ của dịch vụ trên thế giới.
-3. Quan sát IPv4/IPv6, thứ tự địa chỉ, trường hợp IP literal, hostname rỗng và lỗi `UnknownHostException`.
-4. Chọn API phù hợp để hiển thị thông tin mạng, kết nối dịch vụ nhiều địa chỉ và xây dựng phép thử lặp lại được.
-5. Nhận biết ảnh hưởng của cache JVM, chính sách IPv4/IPv6 và resolver tùy biến từ Java 18.
+1. Properly distinguish the **single result** of `getByName` from the **result array** of `getAllByName`.
+2. Explain that "all addresses" means **all addresses returned by the active resolver for that lookup**, not an immutable list of IPs or every server of a service worldwide.
+3. Observe IPv4/IPv6, address ordering, IP literal cases, empty hostnames, and `UnknownHostException` errors.
+4. Choose the appropriate API for displaying network info, connecting to multi-address services, and building repeatable tests.
+5. Recognize the effects of the JVM cache, IPv4/IPv6 policies, and custom resolvers introduced in Java 18.
 
-## 2. Đặt hai chữ ký cạnh nhau
+## 2. Placing the Two Signatures Side by Side
 
 ```java
 public static InetAddress   getByName(String host) throws UnknownHostException;
 public static InetAddress[] getAllByName(String host) throws UnknownHostException;
 ```
 
-| Tiêu chí | `getByName(host)` | `getAllByName(host)` |
+| Criterion | `getByName(host)` | `getAllByName(host)` |
 |---|---|---|
-| Kiểu trả về | `InetAddress` | `InetAddress[]` |
-| Số lượng địa chỉ quan sát được | **Một** địa chỉ | **Tất cả địa chỉ mà resolver trả về**, thường từ một trở lên |
-| Khi hostname có cả A và AAAA | Nhận một trong các địa chỉ phù hợp chính sách resolver/JVM | Có thể nhận cả IPv4 và IPv6 nếu được hỗ trợ và resolver trả về |
-| Khi hostname có nhiều IP | Không cho ứng dụng thấy các địa chỉ còn lại | Cho ứng dụng duyệt các địa chỉ được trả về |
-| Khi đầu vào là IP literal hợp lệ | Trả đối tượng địa chỉ tương ứng | Trả mảng chứa địa chỉ literal tương ứng |
-| Khi `host == null` hoặc `host.isEmpty()` | Trả địa chỉ loopback | Trả mảng chứa địa chỉ loopback |
-| Khi không thể phân giải hostname | Ném `UnknownHostException` | Ném `UnknownHostException` |
-| Phù hợp | Cần một địa chỉ để quan sát/tiêu thụ | Muốn biết tập kết quả và tự quyết định cách thử, phân loại hoặc lựa chọn |
+| Return type | `InetAddress` | `InetAddress[]` |
+| Number of observed addresses | **One** address | **All addresses returned by the resolver**, typically one or more |
+| When hostname has both A and AAAA | Receives one address matching resolver/JVM policy | May receive both IPv4 and IPv6 if supported and returned by the resolver |
+| When hostname has multiple IPs | Does not expose remaining addresses to the application | Allows the application to iterate over the returned addresses |
+| When input is a valid IP literal | Returns the corresponding address object | Returns an array containing the corresponding literal address |
+| When `host == null` or `host.isEmpty()` | Returns the loopback address | Returns an array containing the loopback address |
+| When hostname cannot be resolved | Throws `UnknownHostException` | Throws `UnknownHostException` |
+| Suitable for | Needing a single address to observe/consume | Wanting to see the result set and decide how to try, classify, or select |
 
-Một đối tượng `InetAddress` đại diện cho **địa chỉ IP** và có thể lưu thêm tên host; nó không đại diện cho socket đang kết nối. Hai phương thức **không tạo kết nối TCP, không xác minh TLS và không kiểm tra sức khỏe dịch vụ**.
+An `InetAddress` object represents an **IP address** and may additionally store a hostname; it does not represent an open socket. Neither method **creates a TCP connection, verifies TLS, or checks service health**.
 
-Để hiểu rõ hơn, giả sử resolver trả về hai địa chỉ cho `api.example.test`:
+To understand this better, suppose the resolver returns two addresses for `api.example.test`:
 
 ```text
 api.example.test
   ├─ 192.0.2.10   (IPv4)
   └─ 2001:db8::10 (IPv6)
 
-getByName(host)    → một InetAddress
-getAllByName(host) → InetAddress[] gồm các địa chỉ được trả về
+getByName(host)    → one InetAddress
+getAllByName(host) → InetAddress[] containing the returned addresses
 ```
 
-`192.0.2.0/24` (IPv4) và `2001:db8::/32` (IPv6) là các dải **dành cho tài liệu**, không phải các đích Internet công cộng dùng để kiểm thử kết nối thật.
+`192.0.2.0/24` (IPv4) and `2001:db8::/32` (IPv6) are ranges **reserved for documentation**, not public Internet targets for testing real connectivity.
 
-## 3. “Toàn bộ địa chỉ” phụ thuộc resolver hiện tại
+## 3. "All Addresses" Depends on the Active Resolver
 
-Khi truyền **hostname** (chẳng hạn `example.com`), hai phương thức yêu cầu resolver của JVM chuyển tên thành IP. Java 18 giới thiệu `java.net.spi.InetAddressResolverProvider` (JEP 418), cho phép thay resolver mặc định bằng provider tùy biến. Nếu ứng dụng không dùng provider phù hợp, Java sử dụng resolver tích hợp dựa trên cấu hình và dịch vụ tên của môi trường chạy.
+When passed a **hostname** (such as `example.com`), both methods ask the JVM's resolver to translate the name into IPs. Java 18 introduced `java.net.spi.InetAddressResolverProvider` (JEP 418), allowing the default resolver to be replaced by a custom provider. If the application does not configure a suitable provider, Java uses the built-in resolver based on the runtime environment's configuration and naming services.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng truyền hostname"] --> B["Cache phân giải tên của InetAddress"]
-    B -->|"Có dữ liệu còn hợp lệ"| C["Kết quả đã cache"]
-    B -->|"Cần tra cứu"| D["Resolver được chọn cho JVM"]
-    D -->|"Mặc định"| E["Cấu hình hệ điều hành, hosts, dịch vụ tên..."]
-    D -->|"Tùy biến"| F["InetAddressResolverProvider / InetAddressResolver"]
-    E --> G["Các IP tìm được theo chính sách tra cứu"]
+    A["Application passes hostname"] --> B["InetAddress name resolution cache"]
+    B -->|"Valid cached data"| C["Cached result"]
+    B -->|"Lookup needed"| D["Resolver selected for JVM"]
+    D -->|"Default"| E["OS config, hosts, naming services..."]
+    D -->|"Custom"| F["InetAddressResolverProvider / InetAddressResolver"]
+    E --> G["IPs found per lookup policy"]
     F --> G
-    G --> H["Cache và tạo kết quả"]
+    G --> H["Cache and build result"]
     C --> H
-    H --> I{"Phương thức gọi?"}
-    I -->|"getByName"| J["Một InetAddress"]
+    H --> I{"Method called?"}
+    I -->|"getByName"| J["One InetAddress"]
     I -->|"getAllByName"| K["InetAddress[]"]
 ```
 
-Sơ đồ mô tả đường đi khái quát cho **hostname**. Với **IP literal hợp lệ** (ví dụ `192.0.2.10`), JDK kiểm tra định dạng IP và tạo địa chỉ tương ứng mà không cần phân giải hostname qua DNS.
+The diagram outlines the general path for a **hostname**. With a **valid IP literal** (e.g., `192.0.2.10`), the JDK checks the IP format and creates the corresponding address without needing hostname resolution through DNS.
 
-### Vì sao cùng một tên có thể cho kết quả khác nhau?
+### Why Can the Same Name Yield Different Results?
 
-- Tệp `hosts`, DNS, VPN, mạng doanh nghiệp, chính sách trong container hoặc resolver tùy biến có thể trả dữ liệu khác nhau.
-- DNS có thể trả nhiều bản ghi A (IPv4) và AAAA (IPv6), thay đổi theo vùng, thời điểm hoặc chính sách cân bằng tải.
-- JVM có **cache kết quả thành công và thất bại**; hai lần gọi không nhất thiết phát sinh hai truy vấn mới.
-- Cấu hình IPv4/IPv6 của JVM và hệ điều hành có thể ảnh hưởng các họ địa chỉ được phép dùng và thứ tự của chúng.
+- The `hosts` file, DNS, VPN, corporate network, container policies, or a custom resolver may return different data.
+- DNS may return multiple A (IPv4) and AAAA (IPv6) records, varying by region, time, or load-balancing policy.
+- The JVM has a **cache for successful and failed results**; two calls do not necessarily trigger two new queries.
+- JVM and OS IPv4/IPv6 configurations can affect which address families are permitted and their ordering.
 
-Vì vậy, `getAllByName` chỉ phản ánh **mảng địa chỉ tại thời điểm quan sát theo resolver và chính sách của JVM**. Nó không đảm bảo thấy mọi endpoint, mọi IP DNS từng công bố, hoặc địa chỉ sẽ giữ nguyên về sau.
+Therefore, `getAllByName` only reflects **the address array at the moment of observation according to the JVM's resolver and policy**. It does not guarantee seeing every endpoint, every IP DNS has ever published, or that addresses will remain unchanged later.
 
-## 4. Ví dụ đầy đủ: cùng hostname, hai cách quan sát
+## 4. Complete Example: Same Hostname, Two Ways to Observe
 
-Tạo tệp `AddressLookup.java`:
+Create the file `AddressLookup.java`:
 
 ```java
 import java.net.Inet4Address;
@@ -90,11 +90,11 @@ public class AddressLookup {
     public static void main(String[] args) {
         String host = args.length > 0 ? args[0] : "localhost";
         if (host == null || host.isBlank()) {
-            throw new IllegalArgumentException("Hostname không được rỗng");
+            throw new IllegalArgumentException("Hostname must not be blank");
         }
 
         try {
-            // Mỗi phương thức là một lời gọi API riêng.
+            // Each method is a separate API call.
             InetAddress one = InetAddress.getByName(host);
             InetAddress[] all = InetAddress.getAllByName(host);
 
@@ -102,14 +102,14 @@ public class AddressLookup {
             System.out.printf("getByName: %s (%s)%n",
                     one.getHostAddress(), family(one));
 
-            System.out.printf("getAllByName: %d địa chỉ%n", all.length);
+            System.out.printf("getAllByName: %d address(es)%n", all.length);
             for (int i = 0; i < all.length; i++) {
                 System.out.printf("  [%d] %s (%s)%n",
                         i, all[i].getHostAddress(), family(all[i]));
             }
         } catch (UnknownHostException e) {
-            System.err.println("Resolver không trả được địa chỉ cho: " + host);
-            System.err.println("Chi tiết: " + e.getMessage());
+            System.err.println("Resolver could not return an address for: " + host);
+            System.err.println("Details: " + e.getMessage());
         }
     }
 
@@ -121,7 +121,7 @@ public class AddressLookup {
 }
 ```
 
-Chạy bằng Java source-file launcher có từ trước Java 18:
+Run using the Java source-file launcher available prior to Java 18:
 
 ```text
 java AddressLookup.java localhost
@@ -129,35 +129,35 @@ java AddressLookup.java example.com
 java AddressLookup.java 192.0.2.10
 ```
 
-**Cách đọc kết quả:**
+**How to interpret the output:**
 
-- Với `localhost`, máy có thể trả `127.0.0.1`, `::1` hoặc cả hai. Không áp đặt kết quả giống nhau trên Windows, Linux và macOS.
-- Với `example.com`, nếu máy có khả năng phân giải tên ngoài Internet, có thể nhận nhiều địa chỉ, nhưng **số lượng, họ IP và thứ tự không cố định**.
-- Với `192.0.2.10`, đây là IP literal: `getByName` trả `192.0.2.10`; `getAllByName` trả một mảng chứa địa chỉ đó. Việc tạo đối tượng không chứng minh IP đó có thể truy cập.
+- For `localhost`, the machine may return `127.0.0.1`, `::1`, or both. Do not expect identical output across Windows, Linux, and macOS.
+- For `example.com`, if the machine can resolve external Internet names, multiple addresses may be returned, but **the count, IP family, and order are not fixed**.
+- For `192.0.2.10`, this is an IP literal: `getByName` returns `192.0.2.10`; `getAllByName` returns an array containing that address. Creating the object does not prove that IP is reachable.
 
-Không nên viết kiểm thử kiểu `assertEquals("93.184.215.14", InetAddress.getByName("example.com").getHostAddress())`: bản ghi thật có thể thay đổi và môi trường kiểm thử có thể dùng resolver khác.
+Do not write tests like `assertEquals("93.184.215.14", InetAddress.getByName("example.com").getHostAddress())`: real records can change and the test environment may use a different resolver.
 
-### Có được khẳng định one bằng all[0] không?
+### Can You Assert That `one` Equals `all[0]`?
 
-Trong một tập kết quả ổn định, `getByName` thường chọn một địa chỉ theo thứ tự mà resolver/JVM cung cấp. Tuy nhiên, **hai lời gọi riêng biệt** ở ví dụ trên có thể quan sát kết quả khác nếu dữ liệu hoặc cache thay đổi, nên không biến phép so sánh `one.equals(all[0])` thành một bất biến của hệ thống. Nếu cần dùng **chính xác tập kết quả đã quan sát**, chỉ gọi `getAllByName` một lần rồi làm việc với mảng được trả về.
+In a stable result set, `getByName` typically picks an address according to the order provided by the resolver/JVM. However, **two separate calls** in the example above can observe different results if data or cache changes, so do not turn `one.equals(all[0])` into a system invariant. If you need to use **the exact observed result set**, call `getAllByName` once and work with the returned array.
 
 ```java
 InetAddress[] addresses = InetAddress.getAllByName(host);
-InetAddress selected = addresses[0]; // Địa chỉ đầu tiên trong lần tra cứu này
+InetAddress selected = addresses[0]; // First address in this lookup
 ```
 
-Cách lấy `[0]` ở đây đảm bảo **nhất quán với mảng đã nhận**, nhưng không đảm bảo địa chỉ đó là IPv4, khả dụng nhất, gần nhất hay được giữ nguyên theo thời gian.
+Taking `[0]` here ensures **consistency with the received array**, but does not guarantee that address is IPv4, most available, closest, or unchanged over time.
 
-## 5. IPv4/IPv6: nhiều IP không đồng nghĩa chỉ một họ địa chỉ
+## 5. IPv4/IPv6: Multiple IPs Do Not Mean Only One Address Family
 
-`InetAddress` có hai lớp con thường gặp:
+`InetAddress` has two common subclasses:
 
-| Lớp con | Kiểu IP | Ví dụ literal | Số byte từ `getAddress()` |
+| Subclass | IP Type | Literal Example | Byte count from `getAddress()` |
 |---|---|---|---|
 | `Inet4Address` | IPv4 | `192.0.2.10` | 4 |
 | `Inet6Address` | IPv6 | `2001:db8::10` | 16 |
 
-Khi ứng dụng cần xem **mọi địa chỉ mà resolver cung cấp**, nên gọi `getAllByName` và phân loại theo kiểu:
+When an application needs to inspect **every address provided by the resolver**, call `getAllByName` and classify by type:
 
 ```java
 import java.net.Inet4Address;
@@ -169,7 +169,7 @@ import java.util.List;
 public class AddressFamilies {
     public static void main(String[] args) throws Exception {
         String host = args.length > 0 ? args[0] : "localhost";
-        if (host.isBlank()) throw new IllegalArgumentException("Host rỗng");
+        if (host.isBlank()) throw new IllegalArgumentException("Empty host");
 
         InetAddress[] addresses = InetAddress.getAllByName(host);
         List<Inet4Address> ipv4 = new ArrayList<>();
@@ -183,8 +183,8 @@ public class AddressFamilies {
             }
         }
 
-        System.out.println("Số IPv4: " + ipv4.size());
-        System.out.println("Số IPv6: " + ipv6.size());
+        System.out.println("IPv4 count: " + ipv4.size());
+        System.out.println("IPv6 count: " + ipv6.size());
         for (InetAddress address : addresses) {
             System.out.println(address.getHostAddress());
         }
@@ -192,33 +192,33 @@ public class AddressFamilies {
 }
 ```
 
-### Chính sách ưu tiên địa chỉ của JVM
+### JVM Address Preference Policy
 
-Hai **system properties** còn hữu ích trên JDK hiện đại:
+Two **system properties** remain useful on modern JDKs:
 
-| Property | Ý nghĩa thực hành |
+| Property | Practical meaning |
 |---|---|
-| `java.net.preferIPv6Addresses=false` (mặc định) | Khi có cả hai họ địa chỉ, thông thường ưu tiên địa chỉ IPv4 trong danh sách kết quả. |
-| `java.net.preferIPv6Addresses=true` | Ưu tiên địa chỉ IPv6 khi khả dụng. |
-| `java.net.preferIPv6Addresses=system` | Giữ thứ tự mà resolver hệ thống trả về. |
-| `java.net.preferIPv4Stack=true` | Yêu cầu sử dụng IPv4 stack; không thích hợp với đích chỉ có IPv6. |
+| `java.net.preferIPv6Addresses=false` (default) | When both address families are present, normally prioritizes IPv4 addresses in the result list. |
+| `java.net.preferIPv6Addresses=true` | Prioritizes IPv6 addresses when available. |
+| `java.net.preferIPv6Addresses=system` | Preserves the order returned by the system resolver. |
+| `java.net.preferIPv4Stack=true` | Requests using the IPv4 stack; unsuitable for IPv6-only targets. |
 
-Chúng được đọc **khi JVM khởi động**. Thử mỗi cấu hình trong tiến trình mới:
+They are read **when the JVM starts**. Test each configuration in a fresh process:
 
 ```text
 java -Djava.net.preferIPv6Addresses=true AddressLookup.java localhost
 java -Djava.net.preferIPv6Addresses=system AddressLookup.java localhost
 ```
 
-Thứ tự có thể không khác nếu resolver chỉ trả một họ địa chỉ hoặc môi trường không hỗ trợ IPv6. Không được kỳ vọng rằng `getByName` sẽ luôn chọn IPv4 hay `getAllByName` sẽ luôn trả cả A và AAAA.
+The order may not differ if the resolver only returns one address family or the environment does not support IPv6. Do not expect `getByName` to always pick IPv4 or `getAllByName` to always return both A and AAAA.
 
-Nếu cần tuân theo một quy tắc lựa chọn cụ thể, hãy nhận mảng rồi lọc/ưu tiên địa chỉ theo tiêu chí rõ ràng. Dù vậy, lựa chọn IP để **kết nối thực tế** còn cần xử lý trường hợp backend không khả dụng và timeout ở tầng TCP; việc phân giải tên chưa xác nhận kết nối đã thành công.
+If you need to follow a specific selection rule, take the array and filter/prioritize addresses according to clear criteria. Even so, selecting an IP for an **actual connection** must also handle unreachable backends and TCP-layer timeouts; name resolution does not confirm that a connection will succeed.
 
-## 6. Các trường hợp biên quan trọng
+## 6. Important Edge Cases
 
-### 6.1. `null` và chuỗi rỗng đều cho loopback
+### 6.1. `null` and Empty Strings Both Yield Loopback
 
-Theo hợp đồng Javadoc, hai phương thức không coi `null` hoặc `""` là lỗi hostname:
+According to the Javadoc contract, neither method treats `null` or `""` as a hostname error:
 
 ```java
 InetAddress a = InetAddress.getByName(null);
@@ -232,23 +232,23 @@ System.out.println(c.length);              // 1
 System.out.println(d[0].isLoopbackAddress()); // true
 ```
 
-Địa chỉ loopback có thể là `127.0.0.1` hoặc `::1`. **Bắt buộc tự kiểm tra đầu vào** khi hàm nghiệp vụ yêu cầu hostname thật:
+The loopback address may be `127.0.0.1` or `::1`. **Always validate input yourself** when business logic requires a real hostname:
 
 ```java
 static InetAddress[] resolveRequiredHost(String host)
         throws UnknownHostException {
     if (host == null || host.isBlank()) {
-        throw new IllegalArgumentException("host phải có nội dung");
+        throw new IllegalArgumentException("host must have content");
     }
     return InetAddress.getAllByName(host);
 }
 ```
 
-`String.isBlank()` còn bắt các chuỗi chỉ gồm khoảng trắng; đối với chuỗi như `"  example.com  "`, ứng dụng cần đặt quy tắc chuẩn hóa rõ ràng trước khi phân giải. Đừng vô tình chuyển đầu vào rỗng thành một thao tác đến **máy cục bộ**.
+`String.isBlank()` also catches whitespace-only strings; for strings like `"  example.com  "`, the application should establish explicit normalization rules before resolving. Never accidentally turn an empty input into an operation targeting the **local machine**.
 
-### 6.2. IP literal hợp lệ là trường hợp đặc biệt
+### 6.2. Valid IP Literals Are a Special Case
 
-Hai phương thức chấp nhận hostname **hoặc** chuỗi biểu diễn địa chỉ IPv4/IPv6. Nếu đầu vào là IP literal hợp lệ, JDK chỉ kiểm tra dạng địa chỉ; không cần đi qua tra cứu hostname.
+Both methods accept a hostname **or** a string representation of an IPv4/IPv6 address. If the input is a valid IP literal, the JDK only checks the address format; it does not need to go through hostname lookup.
 
 ```java
 InetAddress ipv4 = InetAddress.getByName("192.0.2.10");
@@ -259,16 +259,16 @@ System.out.println(ipv6.length);            // 1
 System.out.println(ipv6[0] instanceof java.net.Inet6Address); // true
 ```
 
-Nếu bạn chỉ muốn **parse IP literal**, hãy dùng API chuyên biệt khi phù hợp:
+If you only want to **parse an IP literal**, use a dedicated API when appropriate:
 
-- Trên **Java 18**, `InetAddress.getByAddress(byte[])` tạo địa chỉ từ đúng 4 hoặc 16 byte và không thực hiện tra cứu tên.
-- Từ **Java 22 trở lên**, `InetAddress.ofLiteral(String)` chỉ parse IPv4/IPv6 literal, ném `IllegalArgumentException` nếu không hợp lệ và không thực hiện reverse lookup. **Không dùng phương thức này khi mã nguồn cần biên dịch trên Java 18.**
+- On **Java 18**, `InetAddress.getByAddress(byte[])` creates an address from exactly 4 or 16 bytes and performs no name lookup.
+- Starting in **Java 22 and later**, `InetAddress.ofLiteral(String)` only parses IPv4/IPv6 literals, throws `IllegalArgumentException` if invalid, and performs no reverse lookup. **Do not use this method when source code must compile on Java 18.**
 
-Không dùng `getByName(input)` làm bộ kiểm tra “input chỉ được phép là IP”: một hostname hợp lệ cũng có thể được phân giải thành công.
+Do not use `getByName(input)` as a check for "input must only be an IP": a valid hostname can also resolve successfully.
 
-### 6.3. Khi hostname không phân giải được
+### 6.3. When a Hostname Cannot Be Resolved
 
-Với tên không tồn tại hoặc resolver không trả được địa chỉ, cả hai phương thức ném `UnknownHostException`:
+For nonexistent names or when the resolver cannot return an address, both methods throw `UnknownHostException`:
 
 ```java
 import java.net.InetAddress;
@@ -279,35 +279,35 @@ public class UnknownHostDemo {
         String host = "no-such-host.invalid";
         try {
             InetAddress[] addresses = InetAddress.getAllByName(host);
-            System.out.println("Số địa chỉ: " + addresses.length);
+            System.out.println("Address count: " + addresses.length);
         } catch (UnknownHostException e) {
-            System.out.println("Không có kết quả phân giải: " + host);
+            System.out.println("No resolution result: " + host);
         }
     }
 }
 ```
 
-`.invalid` là miền được dành riêng cho tên không hợp lệ theo quy ước DNS, phù hợp để minh họa lỗi thông thường. Tuy nhiên, một **resolver tùy biến** hoặc cấu hình tên cục bộ về lý thuyết vẫn có thể gán địa chỉ cho một tên như vậy. Không khẳng định `UnknownHostException` chỉ có một nguyên nhân: tên sai, cấu hình VPN/DNS, dịch vụ tên không hoạt động hoặc cache lookup thất bại đều có thể ảnh hưởng.
+`.invalid` is a domain reserved for invalid names by DNS convention, suitable for illustrating normal errors. However, a **custom resolver** or local name configuration could theoretically assign an address to such a name. Do not assert that `UnknownHostException` has only one cause: misspelled names, VPN/DNS configuration, inactive naming services, or cached lookup failures can all contribute.
 
-### 6.4. Tên host và kết quả không đồng nghĩa nhau
+### 6.4. Hostname and Result Are Not Synonymous
 
-`getHostAddress()` cho chuỗi IP để quan sát. `getHostName()` có thể trả tên đã biết hoặc thực hiện reverse lookup trong một số tình huống; `getCanonicalHostName()` có thể tra cứu tên đầy đủ theo resolver. Cả hai thao tác tên ngược **không dùng để khẳng định rằng một IP thuộc sở hữu của hostname ban đầu**.
+`getHostAddress()` yields the IP string for observation. `getHostName()` may return the known name or perform a reverse lookup in some situations; `getCanonicalHostName()` may look up the fully qualified name via the resolver. Neither reverse-name operation **should be used to assert that an IP is owned by the original hostname**.
 
-Nếu mục tiêu là xem kết quả của `getByName`/`getAllByName`, hãy in `getHostAddress()` và `getClass().getSimpleName()`; đừng vô tình biến thử nghiệm thành bài kiểm tra reverse DNS.
+If the goal is to inspect the result of `getByName`/`getAllByName`, print `getHostAddress()` and `getClass().getSimpleName()`; do not inadvertently turn an experiment into a reverse DNS test.
 
-## 7. Kết quả có thể được cache: gọi hai lần chưa chắc tra cứu hai lần
+## 7. Results Can Be Cached: Two Calls Do Not Guarantee Two Lookups
 
-`InetAddress` có cache cho cả kết quả **thành công** và **không thành công**. TTL được quyết định bởi các **Java security properties**; một resolver hoặc hệ điều hành phía dưới cũng có thể có cache riêng.
+`InetAddress` caches both **successful** and **unsuccessful** results. TTLs are governed by **Java security properties**; an underlying resolver or operating system may also maintain its own cache.
 
-| Security property | Ý nghĩa |
+| Security property | Meaning |
 |---|---|
-| `networkaddress.cache.ttl` | Thời gian cache kết quả phân giải tên thành công (giây); `0` để không cache, `-1` để giữ vô hạn. Mặc định phụ thuộc triển khai/cấu hình. |
-| `networkaddress.cache.negative.ttl` | Thời gian cache lỗi phân giải tên (giây); mặc định thường là 10 giây theo tài liệu JDK. |
-| `networkaddress.cache.stale.ttl` | Trên JDK hỗ trợ, có thể cho phép dùng kết quả thành công đã cũ trong một thời gian khi lần làm mới thất bại. Cần kiểm tra chính sách của JDK đang chạy. |
+| `networkaddress.cache.ttl` | Cache duration for successful name resolution results (seconds); `0` for no caching, `-1` to cache forever. Default depends on implementation/configuration. |
+| `networkaddress.cache.negative.ttl` | Cache duration for failed name resolution results (seconds); default is typically 10 seconds per JDK documentation. |
+| `networkaddress.cache.stale.ttl` | On supporting JDKs, may allow using an old successful result for a period when refresh fails. Check the policy of the running JDK. |
 
-Đây là **security properties**, không phải các property hệ thống mà bạn có thể giả định sẽ được thay bằng `System.setProperty("networkaddress.cache.ttl", ...)` hoặc `-Dnetworkaddress.cache.ttl=...`. Hãy cấu hình qua `java.security` hoặc file security properties được nạp **lúc khởi động**, và xác nhận lại bằng API/cấu hình ở đúng JDK bạn sử dụng.
+These are **security properties**, not system properties that you can assume will be changed by `System.setProperty("networkaddress.cache.ttl", ...)` or `-Dnetworkaddress.cache.ttl=...`. Configure them via `java.security` or a security properties file loaded **at startup**, and verify using the API/configuration on the exact JDK you are using.
 
-Ví dụ file cấu hình dành cho **thử nghiệm**, không phải mặc định khuyến nghị:
+Example configuration file for **testing**, not a recommended default:
 
 ```properties
 networkaddress.cache.ttl=30
@@ -318,22 +318,22 @@ networkaddress.cache.negative.ttl=5
 java -Djava.security.properties=lookup-security.properties AddressLookup.java example.com
 ```
 
-`lookup-security.properties` là tệp chứa hai dòng properties ở trên và phải nằm trong thư mục chạy lệnh (hoặc dùng đường dẫn tuyệt đối). Khi so sánh các lần lookup, lưu ý **TTL JVM không đồng nghĩa TTL DNS** từ máy chủ DNS.
+`lookup-security.properties` is a file containing the two property lines above and must be located in the directory where the command is run (or specified with an absolute path). When comparing lookups, note that the **JVM TTL is not the same as the DNS TTL** from a DNS server.
 
-### Điều gì xảy ra nếu DNS đổi từ A sang B?
+### What Happens If DNS Changes from A to B?
 
-1. Tiến trình Java có thể vẫn nhận **A** vì cache còn hiệu lực.
-2. Khi cache cần làm mới, resolver có thể trả **B** hoặc tập địa chỉ đã thay đổi.
-3. Lời gọi `getByName` tiếp theo vẫn chỉ lộ **một** địa chỉ theo dữ liệu mới.
-4. `getAllByName` tiếp theo có thể lộ **nhiều** địa chỉ mới, nhưng chỉ sau khi JVM/resolver thực sự nhìn thấy thay đổi.
+1. The Java process may still receive **A** because the cache is still valid.
+2. When the cache needs refreshing, the resolver may return **B** or the updated address set.
+3. A subsequent `getByName` call still reveals only **one** address according to the new data.
+4. A subsequent `getAllByName` call may reveal **multiple** new addresses, but only after the JVM/resolver actually observes the change.
 
-Do đó, không thể chứng minh resolver “đang luôn gọi DNS” chỉ bằng cách đặt hai lời gọi liên tiếp trong một vòng lặp.
+Therefore, you cannot prove a resolver is "always calling DNS" merely by placing two consecutive calls in a loop.
 
-## 8. Kiểm thử có kiểm soát bằng jdk.net.hosts.file
+## 8. Controlled Testing Using `jdk.net.hosts.file`
 
-Để học hành vi **một IP so với nhiều IP** mà không phụ thuộc DNS ngoài Internet, JDK hỗ trợ `jdk.net.hosts.file`. Khi bật property hệ thống này, bộ phân giải tên tích hợp lấy mapping từ **một tệp hosts được chỉ định** thay vì cơ chế resolver hệ điều hành thông thường. Cơ chế này đặc biệt hữu ích trong kiểm thử, không nhằm thay thế DNS trong triển khai thông thường.
+To study **one IP versus multiple IPs** without relying on external Internet DNS, the JDK supports `jdk.net.hosts.file`. When this system property is enabled, the built-in name resolver reads mappings from a **specified hosts file** instead of the normal OS resolver mechanism. This mechanism is particularly useful in testing and is not intended to replace DNS in normal deployments.
 
-Tạo tệp văn bản `lab-hosts`:
+Create a text file `lab-hosts`:
 
 ```text
 # IP               Hostname
@@ -343,68 +343,68 @@ Tạo tệp văn bản `lab-hosts`:
 192.0.2.20         single.example.test
 ```
 
-Chạy hai trường hợp bằng JVM mới:
+Run both cases using fresh JVMs:
 
 ```text
 java -Djdk.net.hosts.file=lab-hosts AddressLookup.java multi.example.test
 java -Djdk.net.hosts.file=lab-hosts AddressLookup.java single.example.test
 ```
 
-Kết quả mong đợi về **số lượng** là `getByName` chỉ hiển thị một IP, còn `getAllByName` có thể liệt kê các mapping phù hợp với địa chỉ và chính sách của JDK. Đừng cố định thứ tự IP hoặc giả định IPv6 luôn được trả về nếu nền tảng/chính sách không cho phép. Tệp hosts thử nghiệm này không làm các địa chỉ tài liệu trở thành máy chủ có thể kết nối.
+The expected outcome regarding **count** is that `getByName` displays only one IP, whereas `getAllByName` can list the mappings matching the addresses and JDK policy. Do not hardcode IP order or assume IPv6 is always returned if the platform/policy does not allow it. This test hosts file does not make documentation addresses reachable servers.
 
-Nếu tệp `lab-hosts` không tồn tại, hoặc tên truy vấn không nằm trong mapping và không có đường phân giải thích hợp, lookup có thể ném `UnknownHostException`. Khi dùng `jdk.net.hosts.file`, đừng kỳ vọng lời gọi sẽ tự động fallback sang DNS bên ngoài.
+If the `lab-hosts` file does not exist, or the queried name is not in the mapping and has no suitable resolution path, the lookup may throw `UnknownHostException`. When using `jdk.net.hosts.file`, do not expect calls to automatically fall back to external DNS.
 
-**Lưu ý Java 18+:** khi `jdk.net.hosts.file` được đặt, JDK dùng cơ chế tệp hosts thay cho việc lựa chọn `InetAddressResolverProvider` thông thường. Hãy tách riêng bài kiểm thử tệp hosts và bài kiểm thử provider tùy biến.
+**Java 18+ note:** when `jdk.net.hosts.file` is set, the JDK uses the hosts file mechanism instead of normal `InetAddressResolverProvider` selection. Keep hosts-file tests separate from custom provider tests.
 
-## 9. Nên chọn API nào khi lập trình?
+## 9. Which API Should You Choose When Programming?
 
-| Bài toán | API nên ưu tiên | Lý do |
+| Problem | Preferred API | Reason |
 |---|---|---|
-| Hiển thị một địa chỉ minh họa | `getByName` | Giao diện đơn giản khi chỉ cần một kết quả. |
-| Liệt kê IP của host để chẩn đoán | `getAllByName` | Có thể in hết mảng IPv4/IPv6 thực tế. |
-| Lựa chọn ưu tiên IPv4/IPv6 theo chính sách riêng | `getAllByName` rồi lọc/đánh giá | Không khóa vào một lựa chọn duy nhất của JVM. |
-| Có nhiều địa chỉ và cần thử kết nối dự phòng | `getAllByName` kết hợp logic kết nối có timeout | Có thể thử địa chỉ khác khi địa chỉ đã chọn không kết nối được. |
-| Tạo địa chỉ từ 4/16 byte IP mà không hỏi DNS | `getByAddress(byte[])` trên Java 18 | Nhận byte IP, kiểm tra độ dài và tạo đối tượng; không xử lý cú pháp chuỗi. |
-| Chỉ parse chuỗi IP literal, từ chối hostname | `ofLiteral(String)` từ Java 22; trên Java 18 cần tự kiểm tra cú pháp literal trước khi sử dụng API thích hợp | Tránh nhầm việc phân giải được hostname với việc chuỗi đầu vào vốn là IP literal. |
-| Gọi dịch vụ HTTPS | `HttpClient`/client phù hợp giao thức | Client phải xử lý kết nối TCP, TLS, HTTP và proxy; chỉ phân giải tên không đủ. |
+| Display a single illustrative address | `getByName` | Simple interface when only one result is needed. |
+| List a host's IPs for diagnostics | `getAllByName` | Can print the entire actual IPv4/IPv6 array. |
+| Prioritize IPv4/IPv6 under custom policy | `getAllByName` then filter/evaluate | Avoids locking into a single JVM choice. |
+| Multiple addresses exist and fallback connections are needed | `getAllByName` combined with timeout-bounded connection logic | Can try another address when the chosen address fails to connect. |
+| Create address from 4/16 IP bytes without querying DNS | `getByAddress(byte[])` on Java 18 | Accepts IP bytes, checks length, and creates object; does not parse string syntax. |
+| Parse only IP literal strings, rejecting hostnames | `ofLiteral(String)` from Java 22; on Java 18 you must validate literal syntax yourself before calling the appropriate API | Avoids confusing successful hostname resolution with the input string actually being an IP literal. |
+| Call an HTTPS service | `HttpClient` / protocol-appropriate client | The client must handle TCP, TLS, HTTP, and proxies; resolving the name alone is insufficient. |
 
-### Sai lầm hay gặp
+### Common Misconceptions
 
-- **“`getByName` trả IP chính của website.”** Không có một “IP chính” được bảo đảm cho mọi môi trường; thứ tự địa chỉ có thể bị chính sách resolver ảnh hưởng.
-- **“`getAllByName` trả mọi IP của dịch vụ.”** Nó chỉ trả tập địa chỉ từ resolver/JVM ở thời điểm đó, có thể không bao trùm tất cả backend.
-- **“Chọn `getAllByName()[0]` là đã có failover.”** Chưa có. Ứng dụng vẫn cần chiến lược kết nối, thời hạn chờ, thử lại có kiểm soát và xử lý lỗi phù hợp.
-- **“Hostname phân giải được tức server đang sống.”** Phân giải tên không mở kết nối hoặc kiểm tra TLS/HTTP.
-- **“Luôn gọi `getByName` trước `getAllByName` để cache.”** Không có yêu cầu như vậy; gọi thêm có thể làm tăng công việc và có thể quan sát dữ liệu ở thời điểm khác nhau.
-- **“Đã phân giải được IP thì URL HTTPS có danh tính hợp lệ.”** Sai. Danh tính TLS phải được xác thực theo hostname/certificate trong quá trình thiết lập kết nối bảo mật.
+- **"`getByName` returns the website's primary IP."** There is no guaranteed "primary IP" across all environments; address order can be affected by resolver policy.
+- **"`getAllByName` returns every IP of the service."** It only returns the address set from the resolver/JVM at that moment, which may not cover all backends.
+- **"Picking `getAllByName()[0]` gives you failover."** It does not. The application still needs a connection strategy, timeouts, controlled retries, and proper error handling.
+- **"Hostname resolves means the server is alive."** Name resolution does not open a connection or check TLS/HTTP.
+- **"Always call `getByName` before `getAllByName` to warm the cache."** There is no such requirement; an extra call adds work and could observe data at different times.
+- **"Resolving the IP means the HTTPS URL has a valid identity."** False. TLS identity must be verified against the hostname/certificate while establishing the secure connection.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercises
 
-**Bài 1 — Quan sát hai phương thức.** Chạy `AddressLookup.java` với `localhost`, `192.0.2.10` và `example.com`. Ghi lại số lượng, kiểu IPv4/IPv6 và thứ tự. Vì sao không nên ghi cứng tập IP của `example.com` trong bài kiểm tra tự động?
+**Exercise 1 — Observing the two methods.** Run `AddressLookup.java` with `localhost`, `192.0.2.10`, and `example.com`. Record the counts, IPv4/IPv6 types, and ordering. Why should you not hardcode `example.com`'s IP set in automated tests?
 
-**Bài 2 — Đầu vào đặc biệt.** Tự thử gọi `getByName(null)`, `getByName("")`, `getAllByName(null)` và `getAllByName("")`. Kết quả có báo lỗi không? Vì sao chương trình nghiệp vụ vẫn nên chặn đầu vào trống?
+**Exercise 2 — Special inputs.** Try calling `getByName(null)`, `getByName("")`, `getAllByName(null)`, and `getAllByName("")`. Do the calls throw errors? Why should business programs still block empty inputs?
 
-**Bài 3 — IPv4/IPv6.** Chạy `AddressFamilies.java` cùng `java.net.preferIPv6Addresses` ở các chế độ `false`, `true` và `system`. Trình bày điều kiện nào khiến bạn không quan sát được khác biệt.
+**Exercise 3 — IPv4/IPv6.** Run `AddressFamilies.java` with `java.net.preferIPv6Addresses` set to `false`, `true`, and `system`. State which conditions would prevent you from observing any difference.
 
-**Bài 4 — Resolver cục bộ.** Sử dụng `lab-hosts` ở mục 8 với `multi.example.test`. Thử đổi một địa chỉ và tạo **JVM mới** trước khi đo lại; giải thích tại sao làm việc trong cùng JVM có thể gây nhầm lẫn vì cache.
+**Exercise 4 — Local resolver.** Use `lab-hosts` from section 8 with `multi.example.test`. Try changing an address and starting a **new JVM** before measuring again; explain why working in the same JVM can be misleading due to caching.
 
-**Bài 5 — Quyết định thiết kế.** Một hostname trả về 4 IP nhưng hai trong số đó không thể kết nối TCP. Tại sao chỉ dùng `getByName` có thể che khuất các lựa chọn khác? `getAllByName` đã đủ để đảm bảo kết nối thành công chưa? Nêu các thành phần còn thiếu.
+**Exercise 5 — Design decision.** A hostname returns 4 IPs, two of which cannot connect over TCP. Why might using only `getByName` hide the other options? Is `getAllByName` alone enough to guarantee connection success? Name the missing components.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `getByName` và `getAllByName` khác nhau ở **kiểu dữ liệu** và **số lượng địa chỉ** như thế nào?
-2. Với `InetAddress.getAllByName("2001:db8::10")`, có cần truy vấn DNS không?
-3. Vì sao một lần gọi `getAllByName` có thể chỉ trả **một** địa chỉ ngay cả khi tên đó dùng cho một hệ thống phân tán?
-4. Điều gì xảy ra khi một trong hai hàm nhận `null` hoặc chuỗi rỗng?
-5. Có nên kỳ vọng `getByName(host)` luôn trả IPv4 trước IPv6 không?
-6. Vì sao cập nhật bản ghi DNS không nhất thiết làm kết quả trong JVM thay đổi ngay?
+1. How do `getByName` and `getAllByName` differ in **return type** and **address count**?
+2. For `InetAddress.getAllByName("2001:db8::10")`, is a DNS query needed?
+3. Why might a call to `getAllByName` return only **one** address even when the name is used for a distributed system?
+4. What happens when either function receives `null` or an empty string?
+5. Should you expect `getByName(host)` to always return IPv4 before IPv6?
+6. Why does updating a DNS record not necessarily change the result inside the JVM immediately?
 
-**Tiêu chí đạt:** Bạn giải thích được chính xác `getByName` trả **một `InetAddress`**, còn `getAllByName` trả **mảng các `InetAddress` theo resolver được chọn**, biết xử lý các trường hợp đặc biệt và tự quan sát kết quả trên JDK đang dùng mà không dựa vào địa chỉ cố định của dịch vụ công cộng.
+**Pass criterion:** You can accurately explain that `getByName` returns **one `InetAddress`**, while `getAllByName` returns an **array of `InetAddress` objects per the selected resolver**, handle edge cases properly, and observe results on your current JDK without relying on fixed addresses of public services.
 
-## 11. Tài liệu chuẩn để đối chiếu
+## 11. Authoritative References
 
-- [`InetAddress` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): hợp đồng `getByName`, `getAllByName`, `getByAddress`, `ofLiteral` và cache.
-- [`InetAddress` — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/InetAddress.html): đối chiếu những gì biên dịch/chạy được ngay từ Java 18.
-- [`InetAddressResolver` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.html): cơ chế resolver Java 18+ và chính sách địa chỉ.
-- [Networking Properties — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/doc-files/net-properties.html): `java.net.preferIPv6Addresses` và `java.net.preferIPv4Stack`.
-- [Java Networking — Java SE 18](https://docs.oracle.com/en/java/javase/18/core/java-networking.html): cách cấu hình `jdk.net.hosts.file` cho kiểm thử.
-- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): cơ chế provider phân giải tên được giới thiệu ở Java 18 và tiếp tục sử dụng.
+- [`InetAddress` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): `getByName`, `getAllByName`, `getByAddress`, `ofLiteral`, and caching contract.
+- [`InetAddress` — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/InetAddress.html): verify what compiles/runs directly from Java 18.
+- [`InetAddressResolver` — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.html): Java 18+ resolver mechanism and address policies.
+- [Networking Properties — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/doc-files/net-properties.html): `java.net.preferIPv6Addresses` and `java.net.preferIPv4Stack`.
+- [Java Networking — Java SE 18](https://docs.oracle.com/en/java/javase/18/core/java-networking.html): how to configure `jdk.net.hosts.file` for testing.
+- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): name resolution provider mechanism introduced in Java 18 and continuing in use.

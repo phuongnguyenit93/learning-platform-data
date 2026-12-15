@@ -1,92 +1,92 @@
-# Xây dựng kho fixture UTF-8 với tiếng Việt, emoji, byte lỗi và kết quả kiểm chứng round-trip
+# Building a UTF-8 Fixture Bank with Vietnamese, Emoji, Invalid Bytes, and Round-Trip Verification Results
 
-> **Chương:** Thực hành tổng hợp  
-> **Phạm vi:** Java 18 trở lên; JEP 400 đặt UTF-8 làm charset mặc định trên các bản triển khai JDK phù hợp, nhưng bài thực hành luôn chỉ định `StandardCharsets.UTF_8` để kết quả độc lập với cấu hình môi trường. Chỉ sử dụng API Java còn được hỗ trợ trên JDK hiện đại.
+> **Chapter:** Integrated Practice  
+> **Scope:** Java 18 and later; JEP 400 sets UTF-8 as the default charset on conforming JDK implementations, but this exercise always specifies `StandardCharsets.UTF_8` so that results are independent of environment configuration. Only Java APIs still supported on modern JDKs are used.
 
-## 1. Bài toán và kết quả cần bàn giao
+## 1. Problem Statement and Deliverables
 
-Nhóm phát triển cần một **kho fixture có dữ liệu byte xác định** để kiểm thử xử lý văn bản trong API, file storage, import/export và pipeline dữ liệu. Nếu chỉ kiểm tra chuỗi ASCII như `hello`, nhiều lỗi mã hóa sẽ không lộ ra. Nếu chỉ đọc một file được hệ điều hành tạo sẵn, rất khó chứng minh đầu vào là UTF-8 hợp lệ hay một chuỗi byte lỗi có chủ đích.
+The development team needs a **fixture bank with deterministic byte data** to test text processing in APIs, file storage, import/export, and data pipelines. If you only test ASCII strings like `hello`, many encoding bugs will remain hidden. If you only read a pre-created file from the operating system, it is hard to prove whether the input is valid UTF-8 or an intentionally malformed byte sequence.
 
-Bài này xây dựng kho fixture bằng **một chương trình Java thuần**. Chương trình tạo các file dưới thư mục `fixtures/`, đọc lại byte đã lưu, kiểm tra giải mã UTF-8 bằng bộ giải mã nghiêm ngặt, thử round-trip qua `String`, rồi ghi `report.tsv` có SHA-256 và trạng thái của từng ca.
+This exercise builds the fixture bank using **a pure Java program**. The program creates files under the `fixtures/` directory, reads back the stored bytes, verifies UTF-8 decoding with a strict decoder, tests round-tripping through `String`, and then writes `report.tsv` containing the SHA-256 hash and status of each case.
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-- Tạo fixture tiếng Việt có dấu, emoji dùng nhiều code point, văn bản NFC/NFD và file có UTF-8 BOM.
-- Tạo file nhị phân chứa byte UTF-8 không hợp lệ mà không phụ thuộc trình soạn thảo hoặc encoding hệ điều hành.
-- Phân biệt giải mã **báo lỗi** (`CodingErrorAction.REPORT`) với giải mã **thay thế ký tự lỗi** (`U+FFFD`).
-- Chứng minh round-trip với dữ liệu hợp lệ bằng **hai tiêu chí**: chuỗi không đổi và byte không đổi.
-- Phát hiện rằng round-trip sau khi thay thế dữ liệu lỗi **không giữ nguyên byte nguồn**.
-- Ghi báo cáo có thể đối chiếu trên các JDK khác nhau, không tự bịa kết quả hoặc benchmark.
+- Create fixtures containing accented Vietnamese text, multi-code-point emoji, NFC/NFD text, and a file with a UTF-8 BOM.
+- Create binary files containing invalid UTF-8 bytes without depending on a text editor or operating system encoding.
+- Distinguish between **error-reporting** decoding (`CodingErrorAction.REPORT`) and **character-replacing** decoding (`U+FFFD`).
+- Prove round-tripping for valid data using **two criteria**: unchanged string and unchanged bytes.
+- Observe that round-tripping after replacing invalid data **does not preserve source bytes**.
+- Write a report that can be compared across different JDKs without fabricating results or benchmarks.
 
-## 2. Mô hình round-trip và các giới hạn
+## 2. Round-Trip Model and Boundaries
 
-Với một tệp UTF-8 hợp lệ, ta kiểm chứng:
+For a valid UTF-8 file, we verify:
 
 ```text
-String đầu vào
+Input String
    |  encode UTF-8
    v
-byte[] ghi ra file
-   |  đọc byte[]
+byte[] written to file
+   |  read byte[]
    v
 decode UTF-8 (REPORT)
    |
    v
-String đã giải mã -- so với String đầu vào
+Decoded String -- compared to input String
    |  encode UTF-8
    v
-byte[] sau round-trip -- so với byte[] trong file
+byte[] after round-trip -- compared to byte[] in file
 ```
 
-Đối với UTF-8 hợp lệ, phép giải mã và mã hóa lại theo cùng charset phải bảo toàn chuỗi Unicode và chính dãy byte hợp lệ ban đầu. Hai kiểm tra có mục đích khác nhau:
+For valid UTF-8, decoding and re-encoding with the same charset must preserve the Unicode string and the exact original valid byte sequence. The two checks serve different purposes:
 
-| Kiểm chứng | Cách kiểm tra | Lỗi giúp phát hiện |
+| Verification | How to Check | Bugs Detected |
 | --- | --- | --- |
-| **Text round-trip** | `expected.equals(decoded)` | Mất, thêm, đổi hoặc chuẩn hóa ngoài ý muốn ký tự Unicode |
-| **Byte round-trip** | `Arrays.equals(original, decoded.getBytes(UTF_8))` | Mất byte, thay đổi dấu BOM, line ending hoặc biến đổi encoding không mong muốn |
-| **Giải mã nghiêm ngặt** | Decoder có `onMalformedInput(REPORT)` | Chuỗi byte UTF-8 không hợp lệ, bị cắt cụt hoặc mã hóa Unicode sai |
-| **Kiểm tra toàn vẹn fixture** | Hash SHA-256 của byte trên đĩa | Tệp bị đổi trong quá trình lưu, chuyển hoặc commit |
+| **Text round-trip** | `expected.equals(decoded)` | Dropped, added, altered, or unintentionally normalized Unicode characters |
+| **Byte round-trip** | `Arrays.equals(original, decoded.getBytes(UTF_8))` | Lost bytes, altered BOM, line endings, or unintended encoding transformations |
+| **Strict decoding** | Decoder with `onMalformedInput(REPORT)` | Invalid, truncated, or improperly encoded Unicode UTF-8 byte sequences |
+| **Fixture integrity check** | SHA-256 hash of bytes on disk | File modified during saving, transfer, or commit |
 
-Với dãy byte **không hợp lệ**, không có một round-trip Unicode bảo toàn dữ liệu theo đường giải mã thay thế: byte lỗi có thể biến thành ký tự `U+FFFD` (replacement character), rồi được mã hóa thành một dãy byte UTF-8 khác. Đó là hành vi xử lý lỗi hữu ích cho hiển thị, **không phải cơ chế giữ nguyên dữ liệu nhị phân**.
+For **invalid** byte sequences, there is no data-preserving Unicode round-trip along the replacement decoding path: invalid bytes may turn into the `U+FFFD` (replacement character) and then be encoded into a different UTF-8 byte sequence. That is useful error-handling behavior for display, **not a mechanism for preserving binary data**.
 
-Phân biệt kết quả kiểm thử: một ca byte lỗi được đánh dấu **PASS khi decoder nghiêm ngặt từ chối nó đúng như dự kiến**. `PASS` ở đây không đồng nghĩa file đó là văn bản UTF-8 hợp lệ.
+Distinguish test outcomes carefully: an invalid-byte case is marked **PASS when the strict decoder rejects it as expected**. Here, `PASS` does not mean the file is valid UTF-8 text.
 
-## 3. Thiết kế danh mục fixture
+## 3. Designing the Fixture Catalog
 
-Kho fixture dùng tên file và chính sách cố định để dễ dùng lại:
+The fixture bank uses fixed filenames and policies for easy reuse:
 
-| File | Đầu vào | Tính hợp lệ | Điều cần chứng minh |
+| File | Input | Validity | What to Prove |
 | --- | --- | --- | --- |
-| `01-vietnamese-nfc.txt` | `Tiếng Việt: Xin chào, Hà Nội, Đắk Lắk, cà phê.` và LF | Hợp lệ | Dấu tiếng Việt và UTF-8 nhiều byte được giữ nguyên |
-| `02-vietnamese-nfd.txt` | Cùng nội dung nhưng ở Unicode NFD | Hợp lệ | Chuỗi tương đương về chuẩn hóa vẫn có byte khác NFC; mỗi file round-trip độc lập |
-| `03-emoji.txt` | `😀 🚀 👩‍💻 🇻🇳` cùng văn bản | Hợp lệ | Code point ngoài BMP, chuỗi emoji ZWJ, cặp regional indicators |
-| `04-mixed.txt` | Ghép tiếng Việt NFC và emoji | Hợp lệ | Không mất ký tự hoặc dấu xuống dòng LF trong văn bản hỗn hợp |
-| `05-bom.txt` | Ký tự `U+FEFF` đầu chuỗi và tiếng Việt | Hợp lệ | BOM được giữ như một code point/ba byte ở đầu fixture |
-| `06-invalid-leading.bin` | `FF` | Không hợp lệ | Byte mở đầu không thuộc UTF-8 hợp lệ |
-| `07-invalid-continuation.bin` | `C3 28` | Không hợp lệ | Byte sau byte dẫn không phải continuation byte |
-| `08-truncated.bin` | `E2 82` | Không hợp lệ | Chuỗi ba byte bị thiếu byte cuối |
-| `09-overlong.bin` | `C0 AF` | Không hợp lệ | Biểu diễn overlong bị UTF-8 hiện đại từ chối |
-| `10-surrogate.bin` | `ED A0 80` | Không hợp lệ | Mã hóa trực tiếp một surrogate không hợp lệ trong UTF-8 |
+| `01-vietnamese-nfc.txt` | `Tiếng Việt: Xin chào, Hà Nội, Đắk Lắk, cà phê.` and LF | Valid | Vietnamese diacritics and multi-byte UTF-8 are preserved |
+| `02-vietnamese-nfd.txt` | Same content in Unicode NFD | Valid | Canonically equivalent strings still have different bytes from NFC; each file round-trips independently |
+| `03-emoji.txt` | `😀 🚀 👩‍💻 🇻🇳` with text | Valid | Non-BMP code points, ZWJ emoji sequences, regional indicator pairs |
+| `04-mixed.txt` | Combined NFC Vietnamese and emoji | Valid | No lost characters or LF line breaks in mixed text |
+| `05-bom.txt` | Leading `U+FEFF` character and Vietnamese text | Valid | BOM is preserved as a single code point / three bytes at the start of the fixture |
+| `06-invalid-leading.bin` | `FF` | Invalid | Leading byte not valid in UTF-8 |
+| `07-invalid-continuation.bin` | `C3 28` | Invalid | Byte after leading byte is not a continuation byte |
+| `08-truncated.bin` | `E2 82` | Invalid | Three-byte sequence missing its final byte |
+| `09-overlong.bin` | `C0 AF` | Invalid | Overlong representation rejected by modern UTF-8 |
+| `10-surrogate.bin` | `ED A0 80` | Invalid | Direct encoding of an invalid surrogate in UTF-8 |
 
-Chọn đuôi `.bin` cho byte lỗi để hạn chế công cụ xem file mặc định coi chúng là văn bản. `report.tsv` là **bản ghi kiểm chứng**, không phải dữ liệu đầu vào. Với kho fixture thuộc source control, giữ cả các file dữ liệu và báo cáo (nếu cần lưu bằng chứng), kiểm tra thay đổi hash khi nâng cấp hoặc chuyển môi trường.
+Choosing the `.bin` extension for invalid bytes discourages default viewers from treating them as text. `report.tsv` is a **verification record**, not input data. For a fixture bank under source control, keep both the data files and the report (if evidence needs to be stored), and check for hash changes when upgrading or switching environments.
 
-### 3.1. Vì sao cần NFC và NFD?
+### 3.1. Why Are Both NFC and NFD Needed?
 
-Unicode cho phép một số ký tự có dấu được biểu diễn bằng **một code point đã ghép** hoặc **một chuỗi code point cơ sở và dấu kết hợp**. Ví dụ chữ `é` có thể là `U+00E9` hoặc `U+0065 U+0301`.
+Unicode allows certain accented characters to be represented as either **a precomposed code point** or **a sequence of a base code point and combining marks**. For example, the letter `é` can be `U+00E9` or `U+0065 U+0301`.
 
-`Normalizer.normalize(text, Normalizer.Form.NFC)` và `NFD` chuyển biểu diễn Unicode theo quy tắc chuẩn hóa. Hai chuỗi có thể tương đương sau chuẩn hóa nhưng **không bằng nhau theo `String.equals` và không có cùng byte UTF-8**. Encode/decode UTF-8 tự nó không chuẩn hóa Unicode.
+`Normalizer.normalize(text, Normalizer.Form.NFC)` and `NFD` convert Unicode representations according to normalization rules. Two strings may be canonically equivalent after normalization yet **not equal according to `String.equals` and not share the same UTF-8 bytes**. UTF-8 encoding/decoding by itself does not normalize Unicode.
 
-Trong bài, mỗi fixture được đối chiếu với **chính chuỗi đầu vào của nó**, thay vì ép mọi file về NFC trước khi so sánh. Nếu ứng dụng cần chuẩn hóa, hãy định nghĩa nó như một bước biến đổi riêng rồi kiểm thử riêng.
+In this exercise, each fixture is compared against **its own input string**, rather than forcing every file to NFC before comparison. If an application requires normalization, define it as a separate transformation step and test it separately.
 
-### 3.2. Emoji và `String.length()`
+### 3.2. Emoji and `String.length()`
 
-Trong Java, `String.length()` đếm **UTF-16 code units**, còn `String.codePointCount(0, text.length())` đếm **Unicode code points**. Một emoji ngoài BMP thường chiếm hai UTF-16 code units; chuỗi `👩‍💻` chứa nhiều code point nối bởi `U+200D` (ZWJ). Vì vậy đừng dùng `length()` làm số lượng emoji, số ký tự người dùng nhìn thấy hay số byte UTF-8.
+In Java, `String.length()` counts **UTF-16 code units**, whereas `String.codePointCount(0, text.length())` counts **Unicode code points**. A non-BMP emoji typically occupies two UTF-16 code units; the sequence `👩‍💻` contains multiple code points joined by `U+200D` (ZWJ). Therefore, do not use `length()` as the count of emoji, user-perceived characters, or UTF-8 bytes.
 
-Để đếm byte thực, dùng `text.getBytes(StandardCharsets.UTF_8).length`. Để tính các cụm ký tự (grapheme clusters), cần quy tắc Unicode phù hợp với ứng dụng; không mặc định rằng một code point tương đương một emoji hiển thị.
+To count actual bytes, use `text.getBytes(StandardCharsets.UTF_8).length`. To count grapheme clusters, you need Unicode rules appropriate to the application; do not assume one code point corresponds to one displayed emoji.
 
-## 4. Chương trình tạo fixture và báo cáo
+## 4. Program to Generate Fixtures and Report
 
-Tạo file duy nhất `Utf8FixtureBank.java` theo nội dung dưới đây. Lưu **chính file nguồn** dưới UTF-8; lệnh biên dịch sẽ dùng `-encoding UTF-8`. Chương trình không cần thư viện bên ngoài và chỉ ghi thư mục `fixtures/` tương đối với nơi chạy.
+Create a single file `Utf8FixtureBank.java` with the contents below. Save the **source file itself** as UTF-8; the compile command will use `-encoding UTF-8`. The program requires no external libraries and only writes to the `fixtures/` directory relative to where it is run.
 
 ```java
 import java.nio.ByteBuffer;
@@ -109,7 +109,7 @@ public final class Utf8FixtureBank {
     private static final List<String> REPORT = new ArrayList<>();
     private static int failures;
 
-    // Decoder mới cho mỗi lần kiểm chứng để tránh chia sẻ trạng thái.
+    // Fresh decoder for each verification to avoid sharing state.
     private static String strictDecode(byte[] input)
             throws CharacterCodingException {
         return UTF8.newDecoder()
@@ -149,7 +149,7 @@ public final class Utf8FixtureBank {
         Files.writeString(file, expected, UTF8);
         byte[] stored = Files.readAllBytes(file);
 
-        // Decode nghiêm ngặt; lỗi ở ca VALID làm bài thực hành thất bại.
+        // Strict decode; failure on a VALID case fails the exercise.
         String decoded = strictDecode(stored);
         boolean textEqual = expected.equals(decoded)
                 && expected.equals(Files.readString(file, UTF8));
@@ -177,14 +177,14 @@ public final class Utf8FixtureBank {
             rejected = true;
         }
 
-        // Constructor này thay thế chuỗi byte hỏng bằng U+FFFD.
+        // This constructor replaces broken byte sequences with U+FFFD.
         String lenient = new String(stored, UTF8);
         boolean replacement = lenient.indexOf('\uFFFD') >= 0;
         boolean byteEqual = Arrays.equals(
                 stored, lenient.getBytes(UTF8));
         boolean storedUnchanged = Arrays.equals(stored, expectedBytes);
 
-        // PASS = từ chối đúng dữ liệu sai, có replacement, mất byte identity.
+        // PASS = invalid data properly rejected, replacement present, byte identity lost.
         boolean passed = rejected && replacement
                 && !byteEqual && storedUnchanged;
         addResult(name, "INVALID", stored,
@@ -206,7 +206,7 @@ public final class Utf8FixtureBank {
                 vietnamese, Normalizer.Form.NFD);
         String emoji = "Emoji: 😀 🚀 👩‍💻 🇻🇳\n";
 
-        // Tự kiểm tra rằng cặp NFC/NFD phục vụ đúng mục đích.
+        // Self-check that the NFC/NFD pair serves its intended purpose.
         if (Arrays.equals(nfc.getBytes(UTF8), nfd.getBytes(UTF8))
                 || !Normalizer.normalize(
                         nfd, Normalizer.Form.NFC).equals(nfc)) {
@@ -249,15 +249,15 @@ public final class Utf8FixtureBank {
 }
 ```
 
-### 4.1. Vì sao đoạn mã cố ý không dùng charset mặc định?
+### 4.1. Why Does the Code Intentionally Avoid the Default Charset?
 
-JEP 400 chuẩn hóa UTF-8 thành charset mặc định từ Java 18 trong cấu hình thông thường, nhưng mã kiểm chứng phải thể hiện rõ giả định dữ liệu. `Files.writeString(file, text, UTF8)`, `Files.readString(file, UTF8)`, `getBytes(UTF8)` và `new String(bytes, UTF8)` dùng **cùng charset được chỉ định tường minh**. Điều này giúp tài liệu và fixture có ý nghĩa ngay cả khi chương trình chạy trong môi trường có điều chỉnh charset mặc định.
+JEP 400 standardizes UTF-8 as the default charset starting in Java 18 under normal configurations, but verification code must make its data assumptions explicit. `Files.writeString(file, text, UTF8)`, `Files.readString(file, UTF8)`, `getBytes(UTF8)`, and `new String(bytes, UTF8)` use **the same explicitly specified charset**. This keeps the documentation and fixtures meaningful even when the program runs in an environment with a customized default charset.
 
-Thông tin `defaultCharset` trong report chỉ giúp **quan sát môi trường**; tính đúng đắn của các ca không được tính dựa trên giá trị này. Không cần thay đổi locale hoặc dùng thuộc tính JVM tùy biến để ép một kết quả PASS.
+The `defaultCharset` info in the report is only for **observing the environment**; case correctness is never evaluated based on this value. There is no need to change the locale or use custom JVM properties to force a PASS result.
 
-### 4.2. Vì sao decoder phải ở chế độ `REPORT`?
+### 4.2. Why Must the Decoder Be in `REPORT` Mode?
 
-`new String(bytes, UTF8)` chọn cách thay thế chuỗi lỗi; nó **không** phù hợp khi nhiệm vụ là xác thực dữ liệu đầu vào có đúng UTF-8 hay không. Với kiểm chứng nghiêm ngặt, sử dụng:
+`new String(bytes, UTF8)` chooses to replace invalid sequences; it is **not** suitable when the task is to validate whether input data is valid UTF-8. For strict verification, use:
 
 ```java
 String decoded = StandardCharsets.UTF_8.newDecoder()
@@ -267,24 +267,24 @@ String decoded = StandardCharsets.UTF_8.newDecoder()
         .toString();
 ```
 
-Ở đây `bytes` là mảng byte được đọc từ file. Decoder sẽ ném `CharacterCodingException` (chẳng hạn `MalformedInputException`) khi gặp dữ liệu không hợp lệ. Với các fixture byte lỗi, **việc ném ngoại lệ** là hành vi đúng và được tính là ca PASS. Không so sánh nguyên văn thông điệp ngoại lệ, vì cách diễn đạt có thể khác theo phiên bản JDK.
+Here `bytes` is the byte array read from the file. The decoder will throw `CharacterCodingException` (such as `MalformedInputException`) when encountering invalid data. For invalid-byte fixtures, **throwing the exception** is the right behavior and counts as a PASS case. Do not compare exception messages verbatim, because the wording may vary across JDK versions.
 
-### 4.3. Vì sao cần `sha256` trong báo cáo?
+### 4.3. Why Include `sha256` in the Report?
 
-SHA-256 cho phép xác nhận byte thật của fixture sau khi lưu hoặc chuyển hệ thống có giữ nguyên hay không. Hash chỉ có ý nghĩa khi tính trên **byte của file**, không phải một chuỗi đã giải mã rồi chuẩn hóa. Hai file NFC và NFD có thể biểu diễn văn bản tương đương, nhưng có hash khác do dãy byte khác nhau.
+SHA-256 lets you confirm whether the actual bytes of a fixture remain unchanged after saving or transferring across systems. A hash is only meaningful when computed on the **bytes of the file**, not on a decoded and normalized string. Two NFC and NFD files can represent equivalent text yet have different hashes due to differing byte sequences.
 
-Không suy rằng hai file có hash giống nhau thì chúng chắc chắn đến từ cùng nguồn nghiệp vụ; hash phục vụ kiểm tra toàn vẹn dữ liệu và không thay thế các kiểm thử hợp đồng Unicode.
+Do not assume that two files having the same hash necessarily came from the same business source; hashes serve data integrity checks and do not replace Unicode contract tests.
 
-## 5. Biên dịch, chạy và kiểm tra tệp sinh ra
+## 5. Compiling, Running, and Inspecting Generated Files
 
-Yêu cầu JDK 18 trở lên và một thư mục làm việc bạn có quyền ghi. Lưu nguồn Java ở định dạng UTF-8 vì trong source có tiếng Việt và emoji thực.
+JDK 18 or later and a writable working directory are required. Save the Java source in UTF-8 format because the source contains actual Vietnamese characters and emoji.
 
 ```bash
 javac -encoding UTF-8 Utf8FixtureBank.java
 java Utf8FixtureBank
 ```
 
-Trong Windows PowerShell, hai lệnh `javac` và `java` vẫn dùng như trên. Chương trình tạo thư mục `fixtures` tương đối với **thư mục đang chạy lệnh**; không cần Gradle, Maven, network hoặc thư viện ngoài.
+In Windows PowerShell, the same `javac` and `java` commands work as shown above. The program creates the `fixtures` directory relative to **the directory where the command is run**; no Gradle, Maven, network, or external libraries are needed.
 
 ```text
 fixtures/
@@ -301,27 +301,27 @@ fixtures/
   report.tsv
 ```
 
-**Chú ý:** chạy lại chương trình sẽ ghi đè các file cùng tên trong thư mục `fixtures/` bằng dữ liệu chuẩn xác của bài thực hành. Hãy dùng một thư mục làm việc riêng khi cần bảo toàn các fixture do người khác thêm vào. Trong repo thật, có thể giới hạn tập tệp đầu ra hoặc thêm kiểm tra để tránh ghi đè ngoài ý muốn.
+**Note:** Re-running the program overwrites files of the same name in `fixtures/` with the exact exercise data. Use a separate working directory if you need to preserve fixtures added by someone else. In a real repository, you can restrict the output file set or add checks to avoid accidental overwrites.
 
-### 5.1. Ý nghĩa các cột `report.tsv`
+### 5.1. Meaning of `report.tsv` Columns
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| `file` | Tên fixture, là khóa để tìm tệp cần kiểm tra |
-| `kind` | `VALID` hoặc `INVALID` theo mục tiêu của ca |
-| `bytes` | Kích thước file tính bằng byte, không phải độ dài `String` |
-| `strict_utf8` | `OK` nếu giải mã nghiêm ngặt thành công; `REJECTED` nếu decoder từ chối; `UNEXPECTED_OK` nếu dữ liệu lỗi bị chấp nhận |
-| `text_equal` | Chuỗi sau giải mã có đúng bằng đầu vào mong đợi hay không; `N/A` với dữ liệu lỗi |
-| `byte_equal` | Byte của file có bằng byte sau giải mã rồi mã hóa lại hay không |
-| `replacement` | Với file lỗi, kết quả giải mã thay thế có chứa `U+FFFD` không; `NO` ở các file hợp lệ được tạo trong bài |
-| `sha256` | Hash của byte đọc từ file |
-| `status` | `PASS` nếu kết quả khớp hợp đồng của loại fixture; `FAIL` nếu sai |
+| `file` | Fixture name, the key for locating the file under test |
+| `kind` | `VALID` or `INVALID` according to the case's objective |
+| `bytes` | File size in bytes, not `String` length |
+| `strict_utf8` | `OK` if strict decoding succeeded; `REJECTED` if the decoder rejected it; `UNEXPECTED_OK` if invalid data was accepted |
+| `text_equal` | Whether the decoded string exactly equals the expected input; `N/A` for invalid data |
+| `byte_equal` | Whether the file bytes equal the bytes after decoding and re-encoding |
+| `replacement` | For invalid files, whether replacement decoding produced `U+FFFD`; `NO` for the valid files generated in this exercise |
+| `sha256` | Hash of the bytes read from the file |
+| `status` | `PASS` if the result matches the fixture type's contract; `FAIL` if wrong |
 
-Dòng `# java=...` và `# defaultCharset=...` ghi môi trường; toàn bộ phần sau dùng dấu tab. Có thể mở file bằng text editor hoặc công cụ đọc TSV để đối chiếu từng ca.
+The `# java=...` and `# defaultCharset=...` lines record the environment; everything after them is tab-delimited. You can open the file in a text editor or TSV viewer to inspect each case.
 
-### 5.2. Bảng kết quả dự kiến
+### 5.2. Expected Results Table
 
-Đây là **kỳ vọng lý thuyết**, không phải kết quả được thực thi khi biên soạn bài. Số byte và SHA-256 của mỗi file sẽ do chương trình tính từ dữ liệu thực tế:
+This is the **theoretical expectation**, not execution output captured while authoring the lesson. Byte counts and SHA-256 values for each file will be computed by the program from actual data:
 
 | Fixture | `strict_utf8` | `text_equal` | `byte_equal` | `replacement` | `status` |
 | --- | --- | --- | --- | --- | --- |
@@ -336,37 +336,37 @@ Dòng `# java=...` và `# defaultCharset=...` ghi môi trường; toàn bộ ph�
 | `09-overlong.bin` | REJECTED | N/A | NO | YES | PASS |
 | `10-surrogate.bin` | REJECTED | N/A | NO | YES | PASS |
 
-Với bộ fixture chưa bị sửa, chương trình **dự kiến** kết thúc bằng `TOTAL=10 PASS=10 FAIL=0` và mã thoát `0`. Nếu phát hiện ca lệch, chương trình ghi `FAIL` và kết thúc với mã thoát `1`. Trường hợp chương trình dừng sớm vì ngoại lệ I/O hoặc bất thường trong một ca `VALID`, cần xử lý ngoại lệ đó trước khi coi báo cáo là đầy đủ.
+With an unmodified fixture set, the program is **expected** to finish with `TOTAL=10 PASS=10 FAIL=0` and exit code `0`. If a discrepancy is detected, the program records `FAIL` and exits with code `1`. If the program terminates early due to an I/O exception or an anomaly in a `VALID` case, resolve that exception before treating the report as complete.
 
-## 6. Phân tích các trường hợp dễ gây hiểu nhầm
+## 6. Analyzing Misleading Edge Cases
 
-### 6.1. NFD/NFC: tương đương sau chuẩn hóa nhưng byte khác nhau
+### 6.1. NFD/NFC: Equivalent After Normalization, Different Bytes
 
-Đầu vào `02-vietnamese-nfd.txt` được chuẩn hóa bằng `Normalizer.Form.NFD`. Nếu tự ý gọi `Normalizer.normalize(decoded, NFC)` trước khi so byte thì kết quả sẽ khác dữ liệu của fixture NFD. Đó là **thay đổi văn bản có chủ đích**, không phải lỗi của UTF-8. Khi kiểm chứng encoding, giữ nguyên chuỗi đầu vào; khi kiểm chứng normalize, viết ca riêng và mô tả chính xác tiêu chí.
+The input `02-vietnamese-nfd.txt` is normalized using `Normalizer.Form.NFD`. If you arbitrarily call `Normalizer.normalize(decoded, NFC)` before comparing bytes, the result will differ from the NFD fixture data. That is an **intentional text transformation**, not a UTF-8 bug. When verifying encoding, keep the input string as-is; when verifying normalization, write a separate case and state the exact criteria.
 
-### 6.2. BOM: ba byte đầu không phải lỗi
+### 6.2. BOM: The Leading Three Bytes Are Not an Error
 
-Ở file `05-bom.txt`, `U+FEFF` đứng đầu chuỗi. Khi mã hóa bằng UTF-8, ký tự này có dãy byte `EF BB BF`. Trong đường xử lý của ví dụ, dữ liệu được giải mã thành ký tự `U+FEFF` và được mã hóa lại thành ba byte ban đầu.
+In `05-bom.txt`, `U+FEFF` appears at the beginning of the string. When encoded as UTF-8, this character has the byte sequence `EF BB BF`. In the example's processing path, the data is decoded into the `U+FEFF` character and re-encoded into the original three bytes.
 
-Không mặc định loại BOM trong chương trình rồi vẫn so byte với file gốc; nếu yêu cầu sản phẩm **phải bỏ BOM**, đó là một phép biến đổi phải có đặc tả, dữ liệu kỳ vọng và bài test riêng.
+Do not strip the BOM by default in your program and still compare bytes against the original file; if the product requires **stripping the BOM**, that is a transformation that must have its own specification, expected data, and separate test.
 
-### 6.3. Replacement không phải round-trip byte
+### 6.3. Replacement Is Not a Byte Round-Trip
 
-Với file `07-invalid-continuation.bin`, dữ liệu `C3 28` có một byte dẫn UTF-8 bị theo sau bởi dấu ngoặc `(` thay vì một continuation byte. Decoder dùng `REPORT` từ chối input. Khi dùng `new String(bytes, UTF8)`, phần lỗi có thể được thay bằng `U+FFFD`, sau đó mã hóa ra byte của replacement character. Đầu ra **không** bằng hai byte gốc.
+For `07-invalid-continuation.bin`, the data `C3 28` has a UTF-8 leading byte followed by `(` instead of a continuation byte. A decoder using `REPORT` rejects the input. When using `new String(bytes, UTF8)`, the invalid portion may be replaced with `U+FFFD` and then encoded into the replacement character's bytes. The output is **not** equal to the original two bytes.
 
-Không suy luận số lượng ký tự thay thế từ một trường hợp rồi coi đó là cam kết cho mọi dãy byte hỏng. Kiểm thử ở đây yêu cầu hai bằng chứng bền vững: decoder nghiêm ngặt **từ chối**, và đường thay thế **không giữ byte identity**.
+Do not extrapolate the number of replacement characters from a single case and treat it as a guarantee for all broken byte sequences. Verification here requires two durable pieces of evidence: the strict decoder **rejects** it, and the replacement path **does not preserve byte identity**.
 
-### 6.4. Dữ liệu lỗi không thể tự sửa bằng đổi charset
+### 6.4. Invalid Data Cannot Be Fixed by Switching Charsets
 
-Một tệp `.bin` cố ý chứa byte lỗi là một fixture âm tính. Thay UTF-8 bằng một charset khác chỉ để đọc được file có thể che mất vấn đề hoặc tạo ký tự sai. Với dữ liệu người dùng thực, chính sách xử lý cần được nêu rõ: từ chối import, trả lỗi có vị trí, hoặc dùng replacement nếu nghiệp vụ cho phép mất dữ liệu.
+A `.bin` file intentionally containing invalid bytes is a negative fixture. Replacing UTF-8 with another charset just to make the file readable can hide the problem or produce wrong characters. For real user data, the handling policy must be stated explicitly: reject the import, return an error with position, or use replacement if the business rules tolerate data loss.
 
-### 6.5. Dấu xuống dòng, clipboard và công cụ chỉnh sửa
+### 6.5. Line Endings, Clipboard, and Editing Tools
 
-Trình soạn thảo có thể đổi LF thành CRLF, tự thêm/bỏ BOM hoặc tự chuẩn hóa Unicode. Với kho fixture kiểm chứng byte, các thao tác đó sẽ làm `sha256` đổi. Nên giữ dữ liệu fixture nhị phân trong kiểm soát phiên bản và so hash, thay vì sửa thủ công file rồi suy rằng văn bản vẫn 'trông giống nhau' là đủ.
+Editors can convert LF to CRLF, automatically add/remove BOMs, or auto-normalize Unicode. For a byte-verified fixture bank, such operations will alter `sha256`. Keep binary fixture data under version control and compare hashes, rather than editing files manually and assuming text that "looks the same" is sufficient.
 
-## 7. Mở rộng phép thử cho lỗi ở phía `String`
+## 7. Extending Tests for `String`-Side Errors
 
-Kho ở trên kiểm chứng **byte đầu vào không hợp lệ**. Một vấn đề khác là Java `String` có thể chứa một UTF-16 surrogate đơn lẻ, ví dụ `"\uD83D"`, mà không tạo thành Unicode scalar value hợp lệ. Nếu muốn kiểm tra encoding đầu ra theo chế độ nghiêm ngặt, sử dụng `CharsetEncoder` riêng:
+The bank above verifies **invalid input bytes**. Another issue is that a Java `String` can contain an unpaired UTF-16 surrogate, such as `"\uD83D"`, without forming a valid Unicode scalar value. To verify output encoding in strict mode, use a dedicated `CharsetEncoder`:
 
 ```java
 import java.nio.CharBuffer;
@@ -374,7 +374,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 
-String brokenUtf16 = "\uD83D"; // high surrogate không có low surrogate
+String brokenUtf16 = "\uD83D"; // high surrogate without low surrogate
 try {
     StandardCharsets.UTF_8.newEncoder()
             .onMalformedInput(CodingErrorAction.REPORT)
@@ -382,15 +382,15 @@ try {
             .encode(CharBuffer.wrap(brokenUtf16));
     throw new AssertionError("Expected malformed input");
 } catch (MalformedInputException expected) {
-    // PASS: từ chối chuỗi UTF-16 sai thay vì làm mất dữ liệu âm thầm.
+    // PASS: reject invalid UTF-16 string instead of silently losing data.
 }
 ```
 
-Đây là **đoạn minh họa đặt bên trong một method/test có xử lý ngoại lệ phù hợp**, không phải tệp Java độc lập. `String.getBytes(UTF_8)` sử dụng chính sách thay thế cho input lỗi; nếu hợp đồng đòi hỏi không chấp nhận mất dữ liệu, hãy chọn `CharsetEncoder` với `REPORT` và xử lý lỗi rõ ràng.
+This is an **illustrative snippet placed inside a method/test with appropriate exception handling**, not a standalone Java file. `String.getBytes(UTF_8)` uses the replacement policy for invalid input; if the contract forbids data loss, choose `CharsetEncoder` with `REPORT` and handle errors explicitly.
 
-## 8. Tích hợp fixture vào kiểm thử ứng dụng
+## 8. Integrating Fixtures into Application Tests
 
-Khi đưa kho fixture vào một suite kiểm thử, đọc file dưới dạng **byte** trước và quyết định chính sách giải mã sau:
+When bringing the fixture bank into a test suite, read the file as **bytes** first and decide the decoding policy afterward:
 
 ```java
 Path fixture = Path.of("fixtures", "07-invalid-continuation.bin");
@@ -402,39 +402,39 @@ try {
             .decode(ByteBuffer.wrap(raw));
     throw new AssertionError("Must reject malformed UTF-8");
 } catch (CharacterCodingException expected) {
-    // PASS cho ca âm tính.
+    // PASS for the negative case.
 }
 ```
 
-Trong đoạn trên, cần import `Path`, `Files`, `ByteBuffer`, `StandardCharsets`, `CodingErrorAction` và `CharacterCodingException` theo API Java chuẩn. Khi kiểm thử thật, nên để framework test kiểm tra ngoại lệ và message lỗi do **chính ứng dụng** phát sinh, thay vì chỉ dựa vào ví dụ độc lập.
+In the snippet above, import `Path`, `Files`, `ByteBuffer`, `StandardCharsets`, `CodingErrorAction`, and `CharacterCodingException` from the standard Java API. In real testing, let the test framework verify the exception and error message produced by **the application itself**, rather than relying solely on a standalone example.
 
-Với tệp hợp lệ, gọi `Files.readString(fixture, UTF_8)` và đối chiếu với chuỗi mong đợi; khi cần giữ nguyên BOM, normalization hoặc line ending, sử dụng kiểm tra byte trong report hoặc đối chiếu `Files.readAllBytes` với snapshot đã xác nhận.
+For valid files, call `Files.readString(fixture, UTF_8)` and compare against the expected string; when BOM, normalization, or line endings must be preserved, use the byte checks in the report or compare `Files.readAllBytes` against a verified snapshot.
 
-## 9. Bảng tiêu chí nghiệm thu
+## 9. Acceptance Criteria Table
 
-| ID | Tiêu chí | Minh chứng mong đợi |
+| ID | Criterion | Expected Evidence |
 | --- | --- | --- |
-| U01 | Tạo được 10 fixture đúng tên, không cần mạng | Có 5 file text hợp lệ và 5 file byte lỗi |
-| U02 | UTF-8 được chỉ định tường minh ở mọi thao tác chuyển đổi | Dùng `StandardCharsets.UTF_8`, không phụ thuộc default charset |
-| U03 | Tiếng Việt và emoji round-trip | Text và byte đều `YES` |
-| U04 | NFC và NFD được phân biệt | Hai bộ byte khác nhau nhưng normalize về NFC cho cùng chuỗi |
-| U05 | BOM được kiểm chứng | Byte `EF BB BF` ở đầu được bảo toàn trong round-trip |
-| U06 | Byte lỗi bị decoder nghiêm ngặt từ chối | `strict_utf8=REJECTED` |
-| U07 | Replacement cho dữ liệu lỗi không giữ byte nguồn | `replacement=YES`, `byte_equal=NO` |
-| U08 | Ghi được checksum từng tệp | Cột SHA-256 không rỗng cho mọi fixture |
-| U09 | Báo cáo tổng hợp đủ 10 ca | `TOTAL=10 PASS=10 FAIL=0` với dữ liệu chưa bị sửa |
-| U10 | Có thể chạy lại trên JDK đích | Ghi `java -version`, lưu `report.tsv` và đối chiếu hash |
+| U01 | All 10 fixtures created with exact names, no network needed | 5 valid text files and 5 invalid byte files exist |
+| U02 | UTF-8 specified explicitly in every conversion operation | Uses `StandardCharsets.UTF_8`, independent of default charset |
+| U03 | Vietnamese and emoji round-trip | Both text and byte are `YES` |
+| U04 | NFC and NFD are distinguished | Two different byte sets that normalize to the same NFC string |
+| U05 | BOM is verified | Leading `EF BB BF` bytes preserved in round-trip |
+| U06 | Invalid bytes rejected by strict decoder | `strict_utf8=REJECTED` |
+| U07 | Replacement for invalid data does not preserve source bytes | `replacement=YES`, `byte_equal=NO` |
+| U08 | Per-file checksum recorded | Non-empty SHA-256 column for every fixture |
+| U09 | Summary report covers all 10 cases | `TOTAL=10 PASS=10 FAIL=0` with unmodified data |
+| U10 | Re-runnable on target JDK | Record `java -version`, save `report.tsv`, and compare hashes |
 
-Để sử dụng báo cáo làm bằng chứng nâng cấp JDK, lưu lệnh chạy, phiên bản JDK, `report.tsv` và trạng thái thoát của tiến trình. **Không** kết luận hai JDK có hành vi khác nhau chỉ vì `defaultCharset` hoặc metadata khác: trước tiên phải xem các trường `strict_utf8`, `text_equal`, `byte_equal` và hash của cùng fixture.
+To use the report as JDK upgrade evidence, save the run command, JDK version, `report.tsv`, and process exit status. Do **not** conclude that two JDKs behave differently solely because `defaultCharset` or metadata differs: first examine `strict_utf8`, `text_equal`, `byte_equal`, and the hash of the same fixture.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Vì sao `new String(bytes, UTF_8)` chưa đủ để chứng minh một file chứa UTF-8 hợp lệ?
-2. Khi nào text round-trip có thể đúng nhưng việc so hash cho thấy dữ liệu nguồn đã bị thay đổi ở một bước khác?
-3. Vì sao hai chuỗi tiếng Việt nhìn giống nhau vẫn có thể khác nhau theo `String.equals` và theo byte?
-4. Vì sao `String.length()`, số code point và kích thước byte UTF-8 không phải lúc nào cũng bằng nhau?
-5. Một file byte lỗi được đánh dấu `PASS` có nghĩa gì? Nó có phải file UTF-8 hợp lệ hay không?
-6. Khi nào cần `CharsetEncoder` với `REPORT` thay vì chỉ `String.getBytes(UTF_8)`?
-7. Nếu công cụ Git hoặc editor đổi line ending/BOM, phần nào của báo cáo sẽ giúp phát hiện?
+1. Why is `new String(bytes, UTF_8)` not enough to prove a file contains valid UTF-8?
+2. When can text round-tripping succeed while hash comparison reveals that the source data was altered at another step?
+3. Why can two Vietnamese strings that look identical still differ under `String.equals` and at the byte level?
+4. Why are `String.length()`, code point count, and UTF-8 byte size not always equal?
+5. What does it mean when an invalid-byte file is marked `PASS`? Is it a valid UTF-8 file?
+6. When is `CharsetEncoder` with `REPORT` needed instead of just `String.getBytes(UTF_8)`?
+7. If Git or an editor changes line endings or BOM, which part of the report helps detect it?
 
-**Ghi nhớ:** Hãy coi fixture là **dãy byte có hợp đồng rõ ràng**, kiểm chứng riêng đầu vào hợp lệ và đầu vào lỗi. Giải mã nghiêm ngặt, so sánh text, so sánh byte và SHA-256 cho những bằng chứng bổ sung nhau; UTF-8 mặc định theo JEP 400 không thay thế việc khai báo charset tường minh khi dữ liệu phải tái lập. Tài liệu nên đối chiếu trên JDK đang dùng: JEP 400, Javadoc của `StandardCharsets`, `CharsetDecoder`, `CharsetEncoder`, `Files`, `Normalizer` và `String`.
+**Takeaway:** Treat fixtures as **byte sequences with explicit contracts**, verifying valid and invalid inputs separately. Strict decoding, text comparison, byte comparison, and SHA-256 provide complementary evidence; default UTF-8 under JEP 400 does not replace explicit charset declarations when data must be reproducible. References to consult on your current JDK: JEP 400, Javadoc for `StandardCharsets`, `CharsetDecoder`, `CharsetEncoder`, `Files`, `Normalizer`, and `String`.

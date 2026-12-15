@@ -1,25 +1,25 @@
-# Thay thế mã xử lý phần tử đầu cuối bằng API biểu đạt đúng ý định
+# Replacing first/last element handling code with intent-expressing APIs
 
-Java 21 bổ sung `SequencedCollection<E>` và các API hai đầu để mã nguồn thể hiện trực tiếp ý định lấy, thêm hoặc xóa phần tử ở đầu/cuối của một collection có encounter order. Thay vì tự dùng chỉ số `0`, `size() - 1` hoặc duyệt iterator để tìm phần tử cuối, có thể dùng `getFirst()` và `getLast()` khi kiểu dữ liệu hỗ trợ.
+Java 21 adds `SequencedCollection<E>` and two-ended APIs so source code can directly express the intent to retrieve, add, or remove an element at the beginning or end of a collection with an encounter order. Instead of manually using index `0`, `size() - 1`, or iterating through an iterator to find the last element, you can use `getFirst()` and `getLast()` when the data type supports them.
 
-Việc refactor cần giữ đúng ngữ nghĩa của chương trình: collection phải có thứ tự xác định; hành vi khi rỗng phải được xử lý; và cần phân biệt thao tác đọc với thao tác lấy ra đồng thời xóa. Các API cũ như `List.get(index)` vẫn hợp lệ và không bị deprecated. Chỉ chuyển đổi khi cách viết mới làm rõ ý định và phù hợp với kiểu collection.
+Refactoring should preserve the program's exact semantics: the collection must have a well-defined order; empty-state behavior must be handled; and read operations must be distinguished from retrieve-and-remove operations. Older APIs such as `List.get(index)` remain valid and are not deprecated. Convert only when the new style clarifies intent and matches the collection type.
 
-## 1. Xác định collection có thứ tự trước khi refactor
+## 1. Verify an ordered collection before refactoring
 
-`getFirst()` và `getLast()` có trên `SequencedCollection<E>`. Trong Java 21, các kiểu quen thuộc sau hỗ trợ API sequenced:
+`getFirst()` and `getLast()` are defined on `SequencedCollection<E>`. In Java 21, the following familiar types support the sequenced API:
 
-- `List<E>`: thứ tự theo vị trí trong danh sách.
-- `Deque<E>`: thứ tự từ head đến tail.
-- `SequencedSet<E>`: tập hợp không trùng phần tử nhưng có encounter order.
-- `SortedSet<E>` và `NavigableSet<E>`: thứ tự theo natural ordering hoặc comparator.
+- `List<E>`: order by position in the list.
+- `Deque<E>`: order from head to tail.
+- `SequencedSet<E>`: a set with no duplicates and a defined encounter order.
+- `SortedSet<E>` and `NavigableSet<E>`: order by natural ordering or a comparator.
 
-Không phải mọi `Collection` hoặc `Set` đều có thứ tự xác định. Ví dụ, `HashSet` không triển khai `SequencedSet`, vì vậy không có ý nghĩa ổn định để gọi phần tử đầu/cuối. Nếu nghiệp vụ cần phần tử nhỏ nhất hoặc lớn nhất, hãy dùng API theo thứ tự sắp xếp như `SortedSet.first()`/`last()` hoặc phép tìm min/max theo comparator, thay vì coi encounter order tùy ý là thứ tự nghiệp vụ.
+Not every `Collection` or `Set` has a well-defined order. For example, `HashSet` does not implement `SequencedSet`, so calling for a first or last element has no stable meaning. If business logic requires the smallest or largest element, use a sorting-order API such as `SortedSet.first()`/`last()` or comparator-based min/max lookup, rather than treating an arbitrary encounter order as a business order.
 
-Kiểu khai báo cũng quyết định API compiler cho phép gọi. Một đối tượng thực tế là `LinkedHashSet` nhưng được khai báo bằng `Set<E>` thì biến đó không có `getFirst()`/`getLast()` trong kiểu tĩnh. Khi hợp đồng phương thức yêu cầu thứ tự, khai báo bằng `SequencedCollection<E>` hoặc `SequencedSet<E>` phù hợp.
+The declared type also determines which APIs the compiler allows you to call. An object that is actually a `LinkedHashSet` but declared as `Set<E>` will not have `getFirst()`/`getLast()` on its static type. When a method contract requires ordering, declare the parameter or variable with an appropriate `SequencedCollection<E>` or `SequencedSet<E>` type.
 
-## 2. Thay thế truy cập đầu/cuối bằng chỉ số của List
+## 2. Replacing index-based first/last access on List
 
-Mã cũ thường dùng `get(0)` để lấy phần tử đầu và `get(size() - 1)` để lấy phần tử cuối:
+Legacy code often uses `get(0)` to read the first element and `get(size() - 1)` to read the last element:
 
 ```java
 List<String> names = new ArrayList<>(List.of("An", "Binh", "Chi"));
@@ -28,7 +28,7 @@ String first = names.get(0);
 String last = names.get(names.size() - 1);
 ```
 
-Với Java 21, có thể viết rõ ý định hơn:
+In Java 21, intent can be expressed more clearly:
 
 ```java
 List<String> names = new ArrayList<>(List.of("An", "Binh", "Chi"));
@@ -37,23 +37,23 @@ String first = names.getFirst();
 String last = names.getLast();
 ```
 
-Hai cách đều đọc phần tử và giữ nguyên list. `getFirst()`/`getLast()` không tự sắp xếp danh sách, cũng không đảm bảo phần tử đầu là nhỏ nhất hay phần tử cuối là lớn nhất; chúng chỉ dùng vị trí hiện tại trong encounter order.
+Both approaches read the elements and leave the list unchanged. `getFirst()`/`getLast()` do not sort the list, nor do they guarantee that the first element is the smallest or the last element is the largest; they simply use the current position in encounter order.
 
-### Thay đổi hành vi exception khi list rỗng
+### Exception behavior change on an empty list
 
-Đây là điểm cần xem xét khi refactor. Với list rỗng:
+This is an important detail to examine when refactoring. On an empty list:
 
-| Cách cũ | Kết quả khi rỗng | Cách Java 21 |
+| Old approach | Result when empty | Java 21 approach |
 |---|---|---|
-| `list.get(0)` | `IndexOutOfBoundsException` | `list.getFirst()` ném `NoSuchElementException` |
-| `list.get(list.size() - 1)` | `IndexOutOfBoundsException` | `list.getLast()` ném `NoSuchElementException` |
+| `list.get(0)` | `IndexOutOfBoundsException` | `list.getFirst()` throws `NoSuchElementException` |
+| `list.get(list.size() - 1)` | `IndexOutOfBoundsException` | `list.getLast()` throws `NoSuchElementException` |
 
-Nếu collection rỗng là trạng thái bình thường, kiểm tra `isEmpty()` trước khi lấy phần tử:
+If an empty collection is a normal state, check `isEmpty()` before retrieving an element:
 
 ```java
 static void printLast(List<String> values) {
     if (values.isEmpty()) {
-        System.out.println("Chưa có dữ liệu");
+        System.out.println("No data yet");
         return;
     }
 
@@ -61,18 +61,18 @@ static void printLast(List<String> values) {
 }
 ```
 
-Nếu list bắt buộc phải có phần tử, có thể để `NoSuchElementException` thể hiện vi phạm điều kiện hoặc chuyển thành exception nghiệp vụ ở ranh giới phù hợp. Không giữ `catch (IndexOutOfBoundsException)` cũ với giả định rằng API mới sẽ ném cùng loại exception.
+If the list is required to have elements, you can let `NoSuchElementException` represent the precondition violation or translate it into a domain exception at an appropriate boundary. Do not keep an old `catch (IndexOutOfBoundsException)` assuming the new API throws the same exception type.
 
-## 3. Thay thế việc duyệt iterator để lấy phần tử đầu/cuối
+## 3. Replacing iterator traversal to get the first/last element
 
-Một số đoạn mã lấy phần tử đầu bằng `iterator().next()`:
+Some code obtains the first element via `iterator().next()`:
 
 ```java
 Collection<String> values = getValues();
 String first = values.iterator().next();
 ```
 
-Cách này chỉ có ý nghĩa khi collection có encounter order mà chương trình thực sự muốn sử dụng. Với một collection có thứ tự, hãy thể hiện yêu cầu đó qua kiểu `SequencedCollection`:
+This only makes sense when the collection has an encounter order that the program genuinely intends to rely on. For an ordered collection, express that requirement via the `SequencedCollection` type:
 
 ```java
 static String firstValue(SequencedCollection<String> values) {
@@ -83,7 +83,7 @@ static String firstValue(SequencedCollection<String> values) {
 }
 ```
 
-Lấy phần tử cuối bằng cách duyệt toàn bộ iterator thường dài dòng hơn:
+Obtaining the last element by traversing the entire iterator is usually more verbose:
 
 ```java
 static <E> E lastByIteration(Iterable<E> values) {
@@ -95,7 +95,7 @@ static <E> E lastByIteration(Iterable<E> values) {
 }
 ```
 
-Đoạn mã này còn nhập nhằng giữa iterable rỗng và iterable có phần tử cuối là null. Nếu đầu vào có hợp đồng encounter order, đổi kiểu tham số sang `SequencedCollection<E>` rồi xử lý trạng thái rỗng rõ ràng:
+This snippet is also ambiguous between an empty iterable and an iterable whose last element is null. If the input has an encounter-order contract, change the parameter type to `SequencedCollection<E>` and handle the empty state explicitly:
 
 ```java
 import java.util.NoSuchElementException;
@@ -109,26 +109,26 @@ static <E> E lastValue(SequencedCollection<E> values) {
 }
 ```
 
-Đoạn mã mới phân biệt được collection rỗng với phần tử cuối có thể null. Hiệu năng cụ thể vẫn phụ thuộc implementation; không nên khẳng định mọi `getLast()` luôn có độ phức tạp O(1). Lợi ích trực tiếp của refactor là biểu đạt đúng yêu cầu và tránh tự viết vòng lặp xử lý biên.
+The new code distinguishes an empty collection from a potentially null last element. Concrete performance still depends on the implementation; do not claim every `getLast()` always has O(1) complexity. The direct benefit of refactoring is expressing the requirement accurately and avoiding handwritten boundary loops.
 
-## 4. Chọn get, peek hay remove cho Deque
+## 4. Choosing get, peek, or remove for Deque
 
-`Deque<E>` đã có `getFirst()` và `getLast()` trước Java 21. Khi refactor mã dùng deque, điều cần làm là chọn phương thức theo hành vi mong muốn:
+`Deque<E>` already had `getFirst()` and `getLast()` before Java 21. When refactoring deque code, the goal is to pick the method matching the desired behavior:
 
-| Ý định | API | Khi deque rỗng |
+| Intent | API | When deque is empty |
 |---|---|---|
-| Đọc phần tử đầu | `getFirst()` | Ném `NoSuchElementException` |
-| Đọc phần tử cuối | `getLast()` | Ném `NoSuchElementException` |
-| Đọc đầu, chấp nhận không có phần tử | `peekFirst()` | Trả về `null` |
-| Đọc cuối, chấp nhận không có phần tử | `peekLast()` | Trả về `null` |
-| Lấy và xóa phần tử đầu | `removeFirst()` | Ném `NoSuchElementException` |
-| Lấy và xóa phần tử cuối | `removeLast()` | Ném `NoSuchElementException` |
-| Lấy và xóa đầu, chấp nhận deque rỗng | `pollFirst()` | Trả về `null` |
-| Lấy và xóa cuối, chấp nhận deque rỗng | `pollLast()` | Trả về `null` |
+| Read the first element | `getFirst()` | Throws `NoSuchElementException` |
+| Read the last element | `getLast()` | Throws `NoSuchElementException` |
+| Read first, tolerating no element | `peekFirst()` | Returns `null` |
+| Read last, tolerating no element | `peekLast()` | Returns `null` |
+| Retrieve and remove the first element | `removeFirst()` | Throws `NoSuchElementException` |
+| Retrieve and remove the last element | `removeLast()` | Throws `NoSuchElementException` |
+| Retrieve and remove first, tolerating empty deque | `pollFirst()` | Returns `null` |
+| Retrieve and remove last, tolerating empty deque | `pollLast()` | Returns `null` |
 
-Hợp đồng `Deque` khuyến khích implementation không chấp nhận phần tử null để có thể dùng null làm giá trị báo deque rỗng. Tuy nhiên, nếu một implementation cho phép null, kết quả null từ `peek` hoặc `poll` có thể nhập nhằng giữa deque rỗng và phần tử đầu/cuối là null; hãy kiểm tra chính sách của implementation đó.
+The `Deque` contract recommends that implementations reject null elements so that null can serve as the sentinel indicating an empty deque. However, if an implementation allows null, a null result from `peek` or `poll` can be ambiguous between an empty deque and a null first/last element; check that implementation's policy.
 
-Ví dụ, nếu chỉ muốn xem tác vụ tiếp theo, không xóa nó khỏi deque:
+For example, if you only want to inspect the next task without removing it from the deque:
 
 ```java
 Deque<String> tasks = new ArrayDeque<>();
@@ -140,11 +140,11 @@ System.out.println(next);        // compile
 System.out.println(tasks.size()); // 2
 ```
 
-Nếu xử lý tác vụ và cần loại nó khỏi hàng đợi, dùng `pollFirst()` hoặc `removeFirst()` tùy hợp đồng khi rỗng. Không thay một lời gọi `pollFirst()` bằng `getFirst()` chỉ vì hai phương thức cùng truy cập đầu deque: việc đó sẽ thay đổi cả hành vi xóa và hành vi khi rỗng.
+If processing a task requires removing it from the queue, use `pollFirst()` or `removeFirst()` depending on the empty-state contract. Do not replace a `pollFirst()` call with `getFirst()` simply because both access the head of the deque: doing so changes both the removal behavior and the empty-state behavior.
 
-## 5. Thay thế xử lý đầu/cuối của Set có thứ tự
+## 5. Replacing first/last handling on ordered Sets
 
-Trước Java 21, mã dùng `LinkedHashSet` đôi khi phải lấy iterator hoặc chuyển set thành list để truy cập phần tử đầu/cuối. Java 21 cung cấp `SequencedSet<E>` để thể hiện trực tiếp thứ tự hai đầu:
+Before Java 21, code using `LinkedHashSet` sometimes had to obtain an iterator or convert the set into a list to access the first or last element. Java 21 provides `SequencedSet<E>` to express two-ended ordering directly:
 
 ```java
 import java.util.LinkedHashSet;
@@ -159,28 +159,28 @@ String first = tags.getFirst();
 String last = tags.getLast();
 ```
 
-Nếu code hiện khai báo biến bằng `Set<String>`, hãy cân nhắc đổi kiểu khai báo khi thứ tự là một phần của hợp đồng:
+If existing code declares the variable as `Set<String>`, consider updating the declared type when order is part of the contract:
 
 ```java
-// Kiểu Set không công bố API truy cập hai đầu.
+// Set type does not expose two-ended access APIs.
 Set<String> oldTags = new LinkedHashSet<>();
 
-// Kiểu sequenced thể hiện rõ yêu cầu về encounter order.
+// Sequenced type explicitly expresses the encounter-order requirement.
 SequencedSet<String> orderedTags = new LinkedHashSet<>();
 ```
 
-Không đổi `HashSet` thành `SequencedSet` bằng cách ép kiểu. `HashSet` không triển khai interface này và không đảm bảo encounter order. Nếu cần thứ tự thêm, dùng `LinkedHashSet`; nếu cần thứ tự sắp xếp, dùng `TreeSet`/`SortedSet` theo hợp đồng phù hợp.
+Do not turn a `HashSet` into a `SequencedSet` via casting. `HashSet` does not implement this interface and does not guarantee an encounter order. If insertion order is needed, use `LinkedHashSet`; if sorted order is needed, use `TreeSet`/`SortedSet` under the appropriate contract.
 
-## 6. Dùng SequencedCollection trong API dùng chung
+## 6. Using SequencedCollection in shared APIs
 
-Nếu một hàm chỉ cần đọc hai đầu và có thể nhận list, deque hoặc sequenced set, khai báo tham số bằng interface chung:
+If a function only needs to read both ends and may receive a list, deque, or sequenced set, declare the parameter with the common interface:
 
 ```java
 import java.util.SequencedCollection;
 
 static <E> void reportEnds(SequencedCollection<E> values) {
     if (values.isEmpty()) {
-        System.out.println("Không có phần tử");
+        System.out.println("No elements");
         return;
     }
 
@@ -189,27 +189,27 @@ static <E> void reportEnds(SequencedCollection<E> values) {
 }
 ```
 
-Kiểu tham số này diễn đạt chính xác yêu cầu: đầu vào phải có encounter order và hỗ trợ truy cập hai đầu. Một tham số `Collection<E>` không thể cung cấp bảo đảm đó. Nếu hàm cần sửa thứ tự hoặc thêm/xóa hai đầu, cần xem xét khả năng mutability và các phương thức tương ứng; interface sequenced không tự đảm bảo implementation có thể sửa đổi.
+This parameter type expresses the exact requirement: the input must have an encounter order and support access at both ends. A `Collection<E>` parameter cannot provide that guarantee. If the function needs to modify order or add/remove at either end, consider mutability and the corresponding methods; a sequenced interface does not by itself guarantee that the implementation is modifiable.
 
-## 7. Không thay getFirst/getLast cho mọi tình huống
+## 7. Do not replace everything with getFirst/getLast
 
-Các API mới không thay thế mọi thao tác truy cập phần tử:
+The new APIs do not replace every element-access operation:
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable approach |
 |---|---|
-| Lấy phần tử ở vị trí bất kỳ trong `List` | `list.get(index)` |
-| Lấy phần tử đầu/cuối theo encounter order | `getFirst()` / `getLast()` |
-| Lấy giá trị nhỏ nhất/lớn nhất theo comparator | `min`/`max` với comparator hoặc API của `SortedSet` |
-| Lấy một phần tử bất kỳ từ collection không có thứ tự | Xác định rõ nghiệp vụ; không giả định phần tử đầu/cuối ổn định |
-| Đọc đầu deque và nhận null khi rỗng | `peekFirst()` |
-| Lấy đồng thời xóa đầu/cuối | `removeFirst()` / `removeLast()` hoặc `pollFirst()` / `pollLast()` |
-| Lấy phần tử đầu của stream theo encounter order | `stream.findFirst()` nếu cần kết quả dạng `Optional` và stream có encounter order |
+| Get an element at an arbitrary position in a `List` | `list.get(index)` |
+| Get the first/last element in encounter order | `getFirst()` / `getLast()` |
+| Get the smallest/largest value by comparator | `min`/`max` with comparator or `SortedSet` APIs |
+| Get an arbitrary element from an unordered collection | Define business logic clearly; do not assume stable first/last elements |
+| Read deque head and receive null when empty | `peekFirst()` |
+| Retrieve and remove first/last | `removeFirst()` / `removeLast()` or `pollFirst()` / `pollLast()` |
+| Get the first element of a stream in encounter order | `stream.findFirst()` if an `Optional` result is needed and the stream has an encounter order |
 
-`Stream.findFirst()` trả về `Optional<T>` và có semantics khác với `getFirst()`: nó không sửa collection, nhưng yêu cầu xử lý Optional và không biểu diễn được phần tử null; nếu phần tử được chọn là null, phương thức ném `NullPointerException`. Nếu stream không có encounter order, phần tử được chọn không nhất thiết có thứ tự ổn định. Không đổi máy móc từ `findFirst()` sang `getFirst()` nếu hợp đồng Optional hoặc nguồn dữ liệu stream là một phần của thiết kế.
+`Stream.findFirst()` returns `Optional<T>` and has different semantics from `getFirst()`: it does not modify the collection, requires handling an Optional, and cannot represent a null element; if the selected element is null, the method throws `NullPointerException`. If the stream lacks an encounter order, the chosen element is not guaranteed to follow a stable order. Do not mechanically convert `findFirst()` into `getFirst()` if the Optional contract or stream source is part of the design.
 
-## 8. Lưu ý về null và trạng thái rỗng
+## 8. Notes on null and empty state
 
-`getFirst()` và `getLast()` của `SequencedCollection` ném `NoSuchElementException` khi collection rỗng. Nếu implementation cho phép null, phương thức vẫn có thể trả về null khi phần tử đầu/cuối thực sự là null. Vì vậy, không dùng giá trị trả về null làm dấu hiệu chung cho collection rỗng.
+`getFirst()` and `getLast()` on `SequencedCollection` throw `NoSuchElementException` when the collection is empty. If the implementation allows null, these methods can still return null when the first or last element is actually null. Therefore, do not use a null return value as a general indicator of an empty collection.
 
 ```java
 List<String> values = new ArrayList<>();
@@ -219,31 +219,31 @@ System.out.println(values.isEmpty()); // false
 System.out.println(values.getFirst()); // null
 ```
 
-Nếu cần biểu diễn kết quả tùy chọn bằng `Optional`, hãy bảo đảm phần tử không null trước khi dùng `Optional.of(...)`. `Optional.ofNullable(...)` sẽ gộp hai trạng thái “không có phần tử” và “có phần tử null” thành cùng một `Optional.empty()`, nên chỉ dùng khi nghiệp vụ chấp nhận mất phân biệt đó.
+If an optional result must be represented with `Optional`, ensure the element is non-null before using `Optional.of(...)`. `Optional.ofNullable(...)` collapses both states—"no element" and "a null element exists"—into the same `Optional.empty()`, so use it only when the business logic accepts losing that distinction.
 
-## 9. Quy trình refactor an toàn
+## 9. Safe refactoring workflow
 
-Khi thay mã cũ, thực hiện theo thứ tự:
+When replacing legacy code, follow these steps in order:
 
-1. Xác định kiểu thực tế và kiểu khai báo của collection; kiểm tra nó có encounter order xác định không.
-2. Xác định ý định là đọc, đọc tùy chọn, hay lấy và xóa phần tử.
-3. Thay `get(0)`/`get(size() - 1)` hoặc vòng lặp đầu/cuối bằng API sequenced nếu kiểu phù hợp.
-4. Xem lại hành vi collection rỗng: `IndexOutOfBoundsException`, `NoSuchElementException` hay giá trị `null` có được xử lý đúng không.
-5. Xem lại chính sách phần tử null và khả năng sửa đổi của collection.
-6. Giữ `get(index)` khi cần truy cập vị trí bất kỳ; không đổi sang API hai đầu nếu ý định khác.
+1. Identify the runtime type and declared type of the collection; check whether it has a well-defined encounter order.
+2. Determine whether the intent is reading, optional reading, or retrieving and removing an element.
+3. Replace `get(0)`/`get(size() - 1)` or first/last loops with sequenced APIs if the type is suitable.
+4. Review empty-collection behavior: ensure `IndexOutOfBoundsException`, `NoSuchElementException`, or `null` values are handled properly.
+5. Review the collection's null-element policy and modifiability.
+6. Keep `get(index)` when arbitrary positional access is needed; do not switch to two-ended APIs if the intent differs.
 
-Các API trước Java 21 vẫn có giá trị và không bị loại bỏ. Mục tiêu là chọn phương thức có tên thể hiện đúng thao tác và dùng kiểu khai báo phản ánh đúng hợp đồng thứ tự của dữ liệu.
+Pre-Java 21 APIs remain valid and have not been removed. The goal is to choose methods whose names accurately convey the operation and use declared types that reflect the data's ordering contract.
 
-## 10. Checklist sau khi refactor
+## 10. Post-refactoring checklist
 
-- Kiểu collection bảo đảm encounter order và cung cấp API hai đầu.
-- Không dùng `getFirst()`/`getLast()` trên biến có kiểu chỉ là `Collection` hoặc `Set` không sequenced.
-- Không giả định `HashSet` có phần tử đầu/cuối ổn định.
-- Phân biệt đọc (`get`), đọc tùy chọn (`peek`) và lấy kèm xóa (`remove`/`poll`).
-- Cập nhật cách xử lý exception khi collection rỗng.
-- Phân biệt collection rỗng với phần tử null nếu implementation cho phép null.
-- Không giả định mọi implementation có cùng độ phức tạp cho thao tác đầu/cuối.
-- Giữ API chỉ số khi thực sự cần vị trí bất kỳ.
-- Không coi `get(index)` hoặc các API cũ là lỗi thời hay deprecated chỉ vì có API sequenced.
+- The collection type guarantees encounter order and exposes two-ended APIs.
+- `getFirst()`/`getLast()` are not used on variables typed only as non-sequenced `Collection` or `Set`.
+- `HashSet` is not assumed to have stable first/last elements.
+- Read (`get`), optional read (`peek`), and retrieve-with-removal (`remove`/`poll`) are clearly distinguished.
+- Exception handling for empty collections has been updated.
+- Empty collections are distinguished from null elements when the implementation allows null.
+- Not all implementations are assumed to have the same complexity for first/last operations.
+- Index APIs are kept when arbitrary positions are genuinely needed.
+- `get(index)` or older APIs are not treated as obsolete or deprecated merely because sequenced APIs exist.
 
-Sử dụng API sequenced khi thao tác thực sự nhắm đến đầu hoặc cuối của collection có encounter order. Cách viết này làm rõ ý định, giảm mã thủ công và giúp hợp đồng về thứ tự, trạng thái rỗng và thao tác xóa được thể hiện ngay trong API được gọi.
+Use sequenced APIs when an operation genuinely targets the beginning or end of a collection with an encounter order. This style clarifies intent, reduces boilerplate, and makes the ordering contract, empty-state handling, and removal semantics visible directly in the called API.

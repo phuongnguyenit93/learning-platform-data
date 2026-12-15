@@ -1,25 +1,25 @@
-# Bản đồ tính năng Java 21 đã hoàn thiện và dùng không cần bật Preview
+# Map of Finalized Java 21 Features Usable Without Enabling Preview
 
-Java 21 (JDK 21) bổ sung một nhóm tính năng đã được hoàn thiện và có thể dùng trực tiếp trong chương trình Java SE 21. Bản đồ này tập trung vào sáu hạng mục chính: hai tính năng ngôn ngữ, ba API thư viện và một cải tiến bộ thu gom rác. Các ví dụ bên dưới không yêu cầu `--enable-preview`.
+Java 21 (JDK 21) introduces a set of finalized features that can be used directly in Java SE 21 programs. This map focuses on six main items: two language features, three library APIs, and one garbage collector improvement. The examples below do not require `--enable-preview`.
 
-Phạm vi được giới hạn ở những tính năng đã final trong Java 21. Các mục được phát hành dưới trạng thái Preview hoặc Incubator không được xem là tính năng hoàn thiện trong bài này. Một thay đổi vận hành liên quan đến nạp Java agent được trình bày riêng vì nó ảnh hưởng đến việc chạy và giám sát ứng dụng.
+The scope is limited to features that are final in Java 21. Items released in Preview or Incubator status are not treated as finalized features in this article. One operational change related to dynamic loading of Java agents is presented separately because it affects running and monitoring applications.
 
-## 1. Bản đồ tổng quan
+## 1. Overview Map
 
-| Nhóm | Tính năng | JEP | Giá trị chính |
+| Category | Feature | JEP | Primary Value |
 |---|---|---:|---|
-| Ngôn ngữ | Record Patterns | 440 | Tách dữ liệu từ record ngay trong điều kiện kiểm tra kiểu |
-| Ngôn ngữ | Pattern Matching for `switch` | 441 | Rẽ nhánh theo kiểu và mẫu dữ liệu, hỗ trợ kiểm tra đầy đủ các nhánh |
-| Đồng thời | Virtual Threads | 444 | Xử lý nhiều tác vụ chờ I/O với chi phí mỗi luồng thấp |
-| Collections | Sequenced Collections | 431 | API thống nhất cho phần tử đầu, cuối và thứ tự đảo ngược |
-| Bảo mật | Key Encapsulation Mechanism API | 452 | Trao đổi khóa bí mật dùng mật mã khóa công khai |
-| Hiệu năng JVM | Generational ZGC | 439 | Thu gom đối tượng trẻ và đối tượng sống lâu theo hai thế hệ |
+| Language | Record Patterns | 440 | Deconstructs data from records directly inside type-check conditions |
+| Language | Pattern Matching for `switch` | 441 | Branches by type and data pattern, supporting exhaustiveness checks |
+| Concurrency | Virtual Threads | 444 | Handles many I/O-bound concurrent tasks with low per-thread overhead |
+| Collections | Sequenced Collections | 431 | Unified API for first/last elements and reversed order |
+| Security | Key Encapsulation Mechanism API | 452 | Exchanges secret keys using public-key cryptography |
+| JVM Performance | Generational ZGC | 439 | Collects young and old objects separately across two generations |
 
 ## 2. Record Patterns — JEP 440
 
-Record pattern cho phép kiểm tra một giá trị có thuộc kiểu record hay không và lấy các component của record ngay trong cùng biểu thức. Có thể lồng nhiều record pattern để đi sâu vào cấu trúc dữ liệu.
+A record pattern lets you test whether a value belongs to a record type and extract its components in the same expression. Multiple record patterns can be nested to drill down into data structures.
 
-Ví dụ, một yêu cầu có thông tin khách hàng và địa chỉ:
+For example, a request containing customer and address information:
 
 ```java
 record Address(String city) {}
@@ -32,13 +32,13 @@ static void printCity(Object value) {
 }
 ```
 
-Khi `value` khớp với `Customer`, Java tự gọi các accessor của record và gán giá trị component vào `name` và `city`. Đoạn mã không cần ép kiểu `Customer`, gọi `address()` rồi gọi tiếp `city()`.
+When `value` matches `Customer`, Java automatically invokes the record's accessors and assigns the component values to `name` and `city`. The code does not need to cast to `Customer`, call `address()`, and then call `city()`.
 
-Record pattern hữu ích khi xử lý DTO, kết quả truy vấn, sự kiện hoặc cấu trúc dữ liệu bất biến. Có thể kết hợp nó với pattern matching for `switch` để biểu diễn việc phân loại và tách dữ liệu trong cùng một cấu trúc.
+Record patterns are useful when processing DTOs, query results, events, or immutable data structures. They can be combined with pattern matching for `switch` to express classification and data extraction in a single construct.
 
 ## 3. Pattern Matching for switch — JEP 441
 
-Java 21 hoàn thiện việc mở rộng `switch` để các nhãn `case` có thể dùng pattern. Nhờ đó, `switch` có thể phân nhánh theo kiểu dữ liệu, kết hợp record pattern và dùng mệnh đề `when` để đặt điều kiện bổ sung.
+Java 21 finalizes the extension of `switch` so `case` labels can use patterns. As a result, `switch` can branch by data type, combine record patterns, and use a `when` clause to specify additional conditions.
 
 ```java
 static String describe(Object value) {
@@ -52,14 +52,14 @@ static String describe(Object value) {
 }
 ```
 
-Điểm cần nhớ:
+Key points to remember:
 
-- `case String text` vừa kiểm tra kiểu vừa tạo biến `text` có kiểu `String` trong nhánh tương ứng.
-- `when` là guard: nhánh chỉ khớp khi pattern đúng và biểu thức điều kiện trả về `true`.
-- `case null` xử lý tường minh giá trị `null`. Nếu không có nhãn `case null`, `switch` trên giá trị `null` vẫn ném `NullPointerException`.
-- Các nhánh phải được sắp xếp để pattern tổng quát không che khuất pattern cụ thể phía sau. Với hierarchy `sealed` hoặc enum, compiler có thể kiểm tra tính đầy đủ của các nhánh.
+- `case String text` both tests the type and declares a variable `text` of type `String` in that branch.
+- `when` is a guard: the branch matches only when the pattern matches and the boolean expression evaluates to `true`.
+- `case null` explicitly handles `null` values. Without a `case null` label, switching on `null` still throws a `NullPointerException`.
+- Branches must be ordered so a general pattern does not dominate a more specific pattern after it. With a `sealed` hierarchy or enum, the compiler can check branch exhaustiveness.
 
-Khi `switch` trả về giá trị, dùng switch expression giúp tránh biến tạm và giảm nguy cơ bỏ sót trường hợp. Với record pattern, có thể phân tích trực tiếp cấu trúc của từng loại dữ liệu:
+When `switch` returns a value, using a switch expression avoids temporary variables and reduces the risk of missing cases. With record patterns, you can inspect the structure of each data type directly:
 
 ```java
 sealed interface Shape permits Circle, Rectangle {}
@@ -74,13 +74,13 @@ static double area(Shape shape) {
 }
 ```
 
-`Shape` là sealed interface với danh sách kiểu con được khai báo rõ ràng, vì vậy `switch` có thể bao phủ mọi kiểu con mà không cần `default`.
+`Shape` is a sealed interface with an explicitly declared list of permitted subtypes, so `switch` can cover every subtype without requiring a `default` branch.
 
 ## 4. Virtual Threads — JEP 444
 
-Virtual thread là luồng do Java runtime quản lý. Khi một virtual thread chờ một thao tác I/O có khả năng block, runtime thường có thể tạm dừng virtual thread đó và dùng lại platform thread làm carrier cho một virtual thread khác. Nhờ vậy, ứng dụng có thể duy trì nhiều tác vụ đồng thời mà không cần tạo một OS thread cho mỗi tác vụ.
+A virtual thread is a thread managed by the Java runtime. When a virtual thread waits on a blocking I/O operation, the runtime can typically suspend that virtual thread and reuse the underlying platform thread as a carrier for another virtual thread. As a result, an application can sustain many concurrent tasks without creating one OS thread per task.
 
-Ví dụ dùng một virtual thread cho mỗi tác vụ:
+Example using one virtual thread per task:
 
 ```java
 import java.util.concurrent.Executors;
@@ -96,27 +96,27 @@ static void loadDashboard() throws Exception {
 }
 ```
 
-`newVirtualThreadPerTaskExecutor()` tạo một virtual thread cho mỗi tác vụ được gửi vào executor. `try` with resources đóng executor và chờ các tác vụ đã gửi hoàn tất. Đây là cách phù hợp khi các tác vụ chủ yếu chờ database, HTTP hoặc I/O khác.
+`newVirtualThreadPerTaskExecutor()` creates one virtual thread for each task submitted to the executor. The `try`-with-resources block closes the executor and waits for submitted tasks to complete. This pattern fits when tasks primarily wait on databases, HTTP calls, or other I/O.
 
-Các nguyên tắc sử dụng:
+Usage guidelines:
 
-- Dùng virtual thread cho nhiều tác vụ đồng thời có thời gian chờ I/O đáng kể, đặc biệt với mô hình thread-per-request.
-- Virtual thread không làm phép tính CPU chạy nhanh hơn. Với tác vụ CPU-bound, số lõi CPU vẫn là giới hạn chính.
-- Không tạo pool để tái sử dụng virtual thread. Hãy tạo virtual thread theo từng tác vụ; nếu cần giới hạn số lời gọi đến dịch vụ ngoài, dùng semaphore hoặc giới hạn sẵn có của connection pool.
-- Tránh dùng `ThreadLocal` để cache đối tượng đắt đỏ dùng lại giữa nhiều tác vụ: mỗi tác vụ có virtual thread riêng nên cách cache này có thể làm tăng số đối tượng và bộ nhớ.
-- Trong JDK 21, virtual thread có thể bị pin vào carrier khi thực hiện thao tác blocking bên trong `synchronized` hoặc native method. Nếu ứng dụng không đạt mức đồng thời mong muốn, cần đo và kiểm tra các đoạn code này.
+- Use virtual threads for many concurrent tasks with significant I/O wait time, especially in a thread-per-request model.
+- Virtual threads do not make CPU computation run faster. For CPU-bound tasks, CPU core count remains the primary bottleneck.
+- Do not pool virtual threads to reuse them. Create a virtual thread per task; if you need to limit concurrent calls to an external service, use a semaphore or existing connection pool limits.
+- Avoid using `ThreadLocal` to cache expensive objects shared across tasks: each task has its own virtual thread, so this caching pattern can increase object count and memory usage.
+- In JDK 21, a virtual thread can become pinned to its carrier when executing a blocking operation inside `synchronized` or a native method. If the application does not achieve expected concurrency, measure and inspect these code paths.
 
-Virtual thread giúp tăng khả năng mở rộng và thông lượng của ứng dụng I/O-bound; không nên hiểu nó là cơ chế giảm độ trễ của từng tác vụ hoặc thay thế giới hạn tài nguyên bên ngoài.
+Virtual threads improve scalability and throughput for I/O-bound applications; they should not be thought of as a mechanism to reduce individual task latency or replace external resource limits.
 
 ## 5. Sequenced Collections — JEP 431
 
-Java 21 thêm ba interface vào Collections Framework:
+Java 21 adds three interfaces to the Collections Framework:
 
-- `SequencedCollection<E>`: collection có thứ tự duyệt xác định.
-- `SequencedSet<E>`: set có thứ tự duyệt xác định.
-- `SequencedMap<K, V>`: map có thứ tự duyệt xác định.
+- `SequencedCollection<E>`: a collection with a defined encounter order.
+- `SequencedSet<E>`: a set with a defined encounter order.
+- `SequencedMap<K, V>`: a map with a defined encounter order.
 
-Các interface này cung cấp cách thao tác thống nhất ở hai đầu của collection. Với `SequencedCollection`, những phương thức chính là `addFirst`, `addLast`, `getFirst`, `getLast`, `removeFirst`, `removeLast` và `reversed`.
+These interfaces provide a uniform way to operate on both ends of a collection. For `SequencedCollection`, the main methods are `addFirst`, `addLast`, `getFirst`, `getLast`, `removeFirst`, `removeLast`, and `reversed`.
 
 ```java
 import java.util.ArrayList;
@@ -137,9 +137,9 @@ static void showSequence() {
 }
 ```
 
-`reversed()` trả về view có thứ tự ngược của collection. Với implementation hỗ trợ cập nhật, thao tác qua view sẽ được phản ánh vào collection gốc. Đây là view, không phải một bản sao độc lập.
+`reversed()` returns a reverse-ordered view of the collection. For implementations that support updates, modifications made through the view are reflected in the backing collection. This is a view, not an independent copy.
 
-`SequencedMap` bổ sung các thao tác tương ứng như `firstEntry`, `lastEntry`, `pollFirstEntry`, `pollLastEntry`, `putFirst`, `putLast` và `reversed`. Ví dụ:
+`SequencedMap` adds corresponding operations such as `firstEntry`, `lastEntry`, `pollFirstEntry`, `pollLastEntry`, `putFirst`, `putLast`, and `reversed`. Example:
 
 ```java
 import java.util.LinkedHashMap;
@@ -155,13 +155,13 @@ static void showMapOrder() {
 }
 ```
 
-Các thao tác thêm hoặc xóa ở hai đầu là optional operation. Collection bất biến hoặc implementation không hỗ trợ thay đổi có thể ném `UnsupportedOperationException`; hãy kiểm tra khả năng sửa đổi của collection đang dùng.
+Operations that add or remove at either end are optional operations. Immutable collections or implementations that do not support modification may throw `UnsupportedOperationException`; check the mutability of the collection in use.
 
 ## 6. Key Encapsulation Mechanism API — JEP 452
 
-Key Encapsulation Mechanism (KEM) là kỹ thuật dùng khóa công khai để hai bên cùng thiết lập một khóa bí mật đối xứng. Bên gửi dùng public key của bên nhận để tạo secret key và một encapsulation message. Bên nhận dùng private key tương ứng cùng message đó để khôi phục cùng secret key.
+A Key Encapsulation Mechanism (KEM) is a technique that uses public-key cryptography so two parties can establish a shared symmetric secret key. The sender uses the receiver's public key to generate a secret key and an encapsulation message. The receiver uses the corresponding private key along with that message to recover the same secret key.
 
-Java 21 cung cấp API `javax.crypto.KEM`. Ví dụ dưới đây dùng thuật toán `DHKEM` với cặp khóa `X25519` để minh họa quá trình đóng gói và giải đóng gói khóa:
+Java 21 provides the `javax.crypto.KEM` API. The example below uses the `DHKEM` algorithm with an `X25519` key pair to illustrate key encapsulation and decapsulation:
 
 ```java
 import java.security.KeyPairGenerator;
@@ -172,13 +172,13 @@ static void exchangeSecret() throws Exception {
     var keyPairGenerator = KeyPairGenerator.getInstance("X25519");
     var receiverKeys = keyPairGenerator.generateKeyPair();
 
-    // Sender: tạo shared secret và gửi encapsulation message.
+    // Sender: creates a shared secret and sends the encapsulation message.
     var senderKem = KEM.getInstance("DHKEM");
     var encapsulated = senderKem.newEncapsulator(receiverKeys.getPublic())
             .encapsulate();
     var senderSecret = encapsulated.key();
 
-    // Receiver: dùng private key để khôi phục shared secret.
+    // Receiver: uses the private key to recover the shared secret.
     var receiverKem = KEM.getInstance("DHKEM");
     var receiverSecret = receiverKem.newDecapsulator(receiverKeys.getPrivate())
             .decapsulate(encapsulated.encapsulation());
@@ -188,51 +188,51 @@ static void exchangeSecret() throws Exception {
 }
 ```
 
-Trong ví dụ, hai bên nhận được cùng một secret key. Ứng dụng thực tế cần xác thực public key và tích hợp KEM vào một giao thức bảo mật được thiết kế, kiểm thử phù hợp. KEM không tự cung cấp toàn bộ giao thức xác thực, quản lý khóa hay mã hóa dữ liệu; không tự xây dựng thuật toán mật mã từ các primitive riêng lẻ.
+In the example, both parties obtain the same secret key. Real-world applications must authenticate public keys and integrate KEM into an appropriately designed and tested security protocol. KEM alone does not provide a complete authentication protocol, key management, or data encryption; do not build custom cryptographic protocols from standalone primitives.
 
 ## 7. Generational ZGC — JEP 439
 
-Generational ZGC mở rộng Z Garbage Collector bằng cách quản lý heap thành hai thế hệ: young generation cho đối tượng mới tạo và old generation cho đối tượng đã sống lâu hơn. Vì phần lớn đối tượng thường có vòng đời ngắn, ZGC có thể thu gom young generation thường xuyên hơn và xử lý old generation theo nhịp phù hợp.
+Generational ZGC extends the Z Garbage Collector by managing the heap in two generations: a young generation for newly allocated objects and an old generation for longer-lived objects. Because most objects are short-lived, ZGC can collect the young generation more frequently and process the old generation at an appropriate cadence.
 
-Trong JDK 21, có thể bật Generational ZGC bằng các tùy chọn:
+In JDK 21, Generational ZGC can be enabled with these options:
 
 ```bash
 java -XX:+UseZGC -XX:+ZGenerational -Xms4g -Xmx4g -jar service.jar
 ```
 
-ZGC hướng đến ứng dụng cần thời gian tạm dừng GC rất thấp. Đổi lại, mức tiêu thụ CPU và thông lượng tổng thể phụ thuộc workload. Hãy so sánh với collector hiện tại bằng tải đại diện, GC log, độ trễ p95/p99, CPU và bộ nhớ trước khi chọn cho production.
+ZGC targets applications that require very low GC pause times. In exchange, CPU consumption and overall throughput depend on the workload. Compare it against your current collector using representative load, GC logs, p95/p99 latency, CPU, and memory before adopting it in production.
 
-Tùy chọn `-XX:+ZGenerational` trong ví dụ là cấu hình của JDK 21. Không sao chép nguyên cấu hình này sang JDK khác mà chưa kiểm tra tài liệu của đúng phiên bản, vì mặc định và tùy chọn ZGC đã thay đổi ở các bản JDK mới hơn.
+The `-XX:+ZGenerational` option in the example is a JDK 21 configuration. Do not copy this configuration verbatim to another JDK without checking the documentation for that exact version, because ZGC defaults and options changed in newer JDK releases.
 
-## 8. Lưu ý vận hành: nạp Java agent động — JEP 451
+## 8. Operational Note: Dynamic Loading of Java Agents — JEP 451
 
-JDK 21 phát cảnh báo khi một Java agent được nạp động vào JVM đang chạy, chẳng hạn qua cơ chế attach của công cụ giám sát hoặc chẩn đoán. Thay đổi này chuẩn bị cho việc siết quyền nạp agent động ở các bản JDK tương lai.
+JDK 21 issues a warning when a Java agent is dynamically loaded into a running JVM, such as through the attach mechanism of monitoring or diagnostic tools. This change prepares for restricting dynamic agent loading in future JDK releases.
 
-Agent được nạp ngay lúc khởi động bằng tùy chọn `-javaagent` không tạo ra cảnh báo này. Khi nâng ứng dụng lên JDK 21, hãy kiểm tra APM, profiler, công cụ kiểm thử và công cụ chẩn đoán có attach agent vào tiến trình đang chạy hay không; cập nhật cách cấu hình theo hướng dẫn của nhà cung cấp.
+Agents loaded at startup using the `-javaagent` option do not produce this warning. When upgrading an application to JDK 21, check whether your APM, profiler, testing tools, or diagnostic tools attach agents to a running process, and update their configuration according to the vendor's guidance.
 
-JEP 451 là thay đổi về hành vi và cảnh báo của JVM, không phải một API Preview. Nó được ghi riêng để người vận hành nhận biết ảnh hưởng khi triển khai Java 21.
+JEP 451 is a change in JVM behavior and warnings, not a Preview API. It is listed separately so operators are aware of its impact when deploying Java 21.
 
-## 9. Dùng các tính năng này mà không bật Preview
+## 9. Using These Features Without Enabling Preview
 
-Với các tính năng trong bản đồ này, có thể biên dịch và chạy bằng Java 21 mà không thêm `--enable-preview`. Ví dụ:
+All features in this map can be compiled and run with Java 21 without adding `--enable-preview`. Example:
 
 ```bash
 javac --release 21 -d out src/Main.java
 java -cp out Main
 ```
 
-Kiểm tra phiên bản compiler và runtime bằng `javac -version` và `java -version`. Nếu dự án dùng Maven hoặc Gradle, cấu hình toolchain/compiler release về 21 để mã nguồn và API mục tiêu nhất quán. Không thêm `--enable-preview` cho các tính năng đã final được liệt kê ở trên.
+Check compiler and runtime versions with `javac -version` and `java -version`. If the project uses Maven or Gradle, configure the toolchain/compiler release to 21 so source code and target APIs remain consistent. Do not add `--enable-preview` for the finalized features listed above.
 
-| Nhu cầu | Tính năng nên xem xét |
+| Need | Feature to Consider |
 |---|---|
-| Phân loại dữ liệu theo kiểu và tách component record | Record Patterns, Pattern Matching for `switch` |
-| Xử lý đồng thời nhiều request chờ I/O | Virtual Threads |
-| Thao tác phần tử đầu/cuối hoặc duyệt ngược collection | Sequenced Collections |
-| Thiết lập khóa đối xứng bằng mật mã khóa công khai | KEM API |
-| Giảm thời gian tạm dừng GC cho workload phù hợp | Generational ZGC |
-| Điều tra cảnh báo agent được attach vào JVM đang chạy | JEP 451 và cấu hình công cụ giám sát |
+| Classify data by type and extract record components | Record Patterns, Pattern Matching for `switch` |
+| Handle many concurrent I/O-waiting requests | Virtual Threads |
+| Operate on first/last elements or iterate a collection in reverse | Sequenced Collections |
+| Establish a symmetric key using public-key cryptography | KEM API |
+| Reduce GC pause times for suitable workloads | Generational ZGC |
+| Investigate warnings about agents attached to a running JVM | JEP 451 and monitoring tool configuration |
 
-## 10. Tài liệu tham khảo
+## 10. References
 
 - [Oracle — Java Language Changes for Java SE 21](https://docs.oracle.com/en/java/javase/21/language/java-language-changes-release.html)
 - [Oracle — Virtual Threads in Java SE 21](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)

@@ -1,42 +1,42 @@
-# Cache, reference và nguy cơ giữ hidden class lâu hơn dự kiến (Java 15+)
+# Caches, References, and the Risk of Retaining Hidden Classes Longer Than Expected (Java 15+)
 
-## 1. Tại sao vòng đời của hidden class quan trọng?
+## 1. Why does the lifecycle of a hidden class matter?
 
-Một **hidden class** là lớp được định nghĩa động, thường qua `MethodHandles.Lookup.defineHiddenClass(...)`. Tính năng xuất hiện từ **Java 15** và vẫn được hỗ trợ trong Java hiện hành. Nó phù hợp với framework sinh lớp tạm thời, trình thông dịch, proxy, adapter hoặc mã tạo ra khi chạy mà không cần một binary name có thể nạp như lớp Java thông thường.
+A **hidden class** is a dynamically defined class, typically created via `MethodHandles.Lookup.defineHiddenClass(...)`. Introduced in **Java 15** and still supported in current Java, it suits frameworks generating temporary classes, interpreters, proxies, adapters, or runtime-generated code that do not need a binary name loadable like an ordinary Java class.
 
-Điểm đáng chú ý của hidden class không chỉ là “không thể dùng `Class.forName` để tìm lớp theo tên runtime”. Nó còn có **quan hệ vòng đời với class loader khác lớp thông thường**. Nếu hệ thống tạo rất nhiều hidden class, cơ chế giữ tham chiếu và cache sẽ quyết định liệu chúng có thể đủ điều kiện được JVM thu hồi hay cứ tồn tại lâu hơn mong đợi.
+What makes hidden classes notable is not only that "you cannot use `Class.forName` to look up the class by its runtime name." They also have a **different lifecycle relationship with the class loader than ordinary classes**. If a system creates many hidden classes, reference-holding and caching mechanisms determine whether they can become eligible for JVM reclamation or stay alive longer than expected.
 
-Một hệ thống có thể:
-- Tạo **hàng nghìn định nghĩa hidden class** từ cùng một tập bytecode hoặc từ các phiên bản mã sinh khác nhau.
-- Lưu `Class<?>`, `MethodHandles.Lookup`, `MethodHandle`, instance hoặc callback vào cache để tái sử dụng.
-- Không còn yêu cầu nghiệp vụ đối với lớp cũ nhưng vẫn giữ một **đường tham chiếu mạnh** từ static field, singleton, thread, task queue hoặc cache.
-- Tăng mức sử dụng **class metadata/metaspace** và tài nguyên liên quan mà heap dump thông thường không phản ánh đầy đủ.
+A system may:
+- Create **thousands of hidden class definitions** from the same bytecode set or from different generated code versions.
+- Store `Class<?>`, `MethodHandles.Lookup`, `MethodHandle`, instances, or callbacks in caches for reuse.
+- Have no further business need for an old class yet still keep a **strong reference path** from a static field, singleton, thread, task queue, or cache.
+- Increase **class metadata/metaspace** usage and related resources that a typical heap dump does not fully reflect.
 
-Mấu chốt: **hidden** không có nghĩa là **tự giải phóng**, `WeakReference` không bảo đảm class được thu hồi, và việc xóa một entry cache không bảo đảm JVM lập tức unload lớp.
+The crux: **hidden** does not mean **self-freeing**, `WeakReference` does not guarantee a class will be reclaimed, and deleting a cache entry does not guarantee the JVM will immediately unload the class.
 
-## 2. Hai quan hệ với defining class loader: mặc định và STRONG
+## 2. Two relationships with the defining class loader: default and STRONG
 
-`defineHiddenClass` nhận một số tùy chọn trong `MethodHandles.Lookup.ClassOption`. Đối với **vòng đời**, tùy chọn quan trọng là **`STRONG`**.
+`defineHiddenClass` accepts options in `MethodHandles.Lookup.ClassOption`. For **lifecycle**, the key option is **`STRONG`**.
 
-### 2.1. Mặc định: hidden class có quan hệ yếu với defining loader
+### 2.1. Default: the hidden class has a weak relationship with its defining loader
 
 ```java
-// Minh họa trong code có Lookup đủ quyền và byte[] bytes hợp lệ:
+// Illustrative snippet in code with a sufficiently privileged Lookup and valid byte[] bytes:
 MethodHandles.Lookup hiddenLookup =
         MethodHandles.lookup().defineHiddenClass(bytes, true);
 Class<?> hiddenType = hiddenLookup.lookupClass();
 ```
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập. Với lựa chọn mặc định, hidden class **có thể được unload ngay cả khi defining class loader vẫn còn reachable**, miễn JVM thấy lớp đó không còn các tham chiếu sống cần thiết và quyết định thực hiện class unloading.
+This is an **illustrative snippet**, not a standalone program. With the default choice, a hidden class **can be unloaded even when its defining class loader remains reachable**, provided the JVM determines that the class no longer has necessary live references and decides to perform class unloading.
 
-Điểm này khác lớp Java thông thường: một lớp thường được nạp bởi loader có quan hệ mạnh với loader; theo quy tắc chung của JLS, nó chỉ đủ điều kiện unload khi **defining class loader** có thể bị thu hồi. Hidden class mặc định được phép có vòng đời ngắn hơn.
+This differs from an ordinary Java class: an ordinary class loaded by a loader has a strong relationship with that loader; under general JLS rules, it only becomes eligible for unloading when its **defining class loader** can be reclaimed. Default hidden classes are permitted to have a shorter lifetime.
 
-**“Có thể” không đồng nghĩa “sẽ xảy ra ngay”**. Việc unload là hoạt động do JVM/GC quyết định; có khả năng class vẫn nằm trong bộ nhớ một thời gian sau khi không còn được sử dụng.
+**"Can" does not mean "will happen immediately."** Unloading is an activity decided by the JVM/GC; a class may remain in memory for some time after it is no longer used.
 
-### 2.2. `STRONG`: gắn vòng đời với defining loader
+### 2.2. `STRONG`: tying lifecycle to the defining loader
 
 ```java
-// Minh họa trong code có Lookup đủ quyền và byte[] bytes hợp lệ:
+// Illustrative snippet in code with a sufficiently privileged Lookup and valid byte[] bytes:
 MethodHandles.Lookup hiddenLookup = MethodHandles.lookup()
         .defineHiddenClass(
                 bytes,
@@ -44,24 +44,24 @@ MethodHandles.Lookup hiddenLookup = MethodHandles.lookup()
                 MethodHandles.Lookup.ClassOption.STRONG);
 ```
 
-`STRONG` yêu cầu hidden class có **quan hệ mạnh với loader được đánh dấu là defining loader**, tương tự lớp thông thường. Theo tài liệu API, hidden class này chỉ có thể unload khi defining loader không còn reachable và có thể được GC thu hồi. Nếu defining loader sống lâu (chẳng hạn loader ứng dụng tồn tại suốt quá trình), hidden class dùng `STRONG` thường sẽ không đủ điều kiện unload riêng chỉ vì cache ứng dụng đã bị xóa.
+`STRONG` requires the hidden class to have a **strong relationship with the loader recorded as its defining loader**, similar to an ordinary class. According to the API documentation, this hidden class can only be unloaded when the defining loader becomes unreachable and can be reclaimed by GC. If the defining loader is long-lived (such as an application loader existing for the entire process), a hidden class using `STRONG` will generally not become eligible for independent unloading merely because an application cache was cleared.
 
-| Thuộc tính | Không có `STRONG` (mặc định) | Có `ClassOption.STRONG` |
+| Property | Without `STRONG` (default) | With `ClassOption.STRONG` |
 |---|---|---|
-| Có phải hidden class không? | Có | Có |
+| Is it a hidden class? | Yes | Yes |
 | `Class.isHidden()` | `true` | `true` |
-| Có thể tìm bằng `Class.forName(runtimeName)`? | Không | Không |
-| Có thể unload khi defining loader còn reachable? | **Có thể**, nếu các điều kiện khác cho phép và JVM thực hiện unloading | **Không**, theo hợp đồng quan hệ mạnh với loader |
-| Còn nhiều reference mạnh tới class/instance/handle? | Chúng có thể ngăn unloading | Chúng cũng có thể kéo dài thời gian sống |
-| Dùng khi nào? | Lớp triển khai sinh tạm, cần khả năng được thu hồi độc lập với loader | Lớp cần cùng vòng đời với loader hoặc lớp thông thường liên quan |
+| Can be found via `Class.forName(runtimeName)`? | No | No |
+| Can it unload while the defining loader is still reachable? | **Yes, it can**, if other conditions permit and the JVM performs unloading | **No**, under the strong loader relationship contract |
+| Many strong references to class/instance/handle remain? | They can prevent unloading | They can also prolong lifetime |
+| When to use? | Temporarily generated implementation classes needing loader-independent reclamation | Classes needing the same lifetime as the loader or related ordinary classes |
 
-**Quan trọng:** `STRONG` là **tùy chọn khi định nghĩa lớp**, không phải đặc tính có thể bật/tắt cho một hidden class đã tồn tại. `Class.isHidden()` **không cho biết** class đã được tạo với tùy chọn `STRONG` hay chưa.
+**Important:** `STRONG` is a **class-definition-time option**, not a property that can be toggled on an existing hidden class. `Class.isHidden()` **does not tell you** whether a class was created with the `STRONG` option.
 
-`ClassOption.NESTMATE` là lựa chọn khác, chủ yếu về **quan hệ nest và quyền truy cập private**, không thay thế `STRONG` và không phải cơ chế dọn cache.
+`ClassOption.NESTMATE` is a separate option, primarily about **nest membership and private access**, not a substitute for `STRONG` and not a cache-cleanup mechanism.
 
-## 3. Reachability: đường tham chiếu nào giữ lớp sống?
+## 3. Reachability: which reference paths keep a class alive?
 
-Để suy luận việc thu hồi, cần phân biệt **đối tượng tham chiếu** và **nơi tạo ra đường tham chiếu mạnh đến nó**.
+To reason about reclamation, distinguish the **referenced object** from **what creates a strong reference path to it**.
 
 ```text
 GC root: static field / thread / singleton / registry / task queue
@@ -72,40 +72,40 @@ GC root: static field / thread / singleton / registry / task queue
       |
       +--> Map<String, MethodHandle> -----> MethodHandle
       |                                      |
-      |                                      +--> target hoặc MethodType liên quan hidden class
-      |                                      +--> receiver nếu đã bindTo(instance)
+      |                                      +--> target or MethodType related to hidden class
+      |                                      +--> receiver if bound via bindTo(instance)
       |
-      +--> Map<String, Object> -----------> instance của hidden class
+      +--> Map<String, Object> -----------> instance of hidden class
       |
       +--> listener/callback ------------> captured instance / bound handle
 ```
 
-Đây là sơ đồ **các khả năng giữ tham chiếu**, không phải mô tả chi tiết một cấu trúc dữ liệu bắt buộc duy nhất của JVM. Nếu có đường reference mạnh từ GC root tới metadata hoặc object của hidden class, lớp có thể bị giữ lại lâu hơn dự tính.
+This is a diagram of **possible reference-retention paths**, not a specification of a single mandatory JVM data structure. If a strong reference path exists from a GC root to metadata or an object of a hidden class, the class may be retained longer than intended.
 
-### Những đối tượng thường bị quên
+### Commonly forgotten objects
 
-| Giá trị còn được giữ | Vì sao có thể giữ lớp hidden? | Chỗ dễ phát sinh reference |
+| Retained value | Why can it keep the hidden class alive? | Where references commonly arise |
 |---|---|---|
-| **Instance** của hidden class | Object đang sống cần class runtime của nó | Factory, listener, callback, session, queue |
-| **`Class<?>`** của hidden class | Một tham chiếu mạnh trực tiếp tới class object | `Map<String, Class<?>>`, reflection registry |
-| **`MethodHandles.Lookup`** trả về bởi `defineHiddenClass` | Lookup gắn với lookup class là hidden class | Cache lookup hoặc giữ trong singleton |
-| **`MethodHandle`** tới constructor/method | Handle có target và/hoặc `MethodType` liên quan hidden class; handle đã bind còn có receiver | Cache delegate, callback, adapter |
-| **Lambda/closure** giữ instance hoặc handle | Closure có thể capture reference tới object/handle | Scheduler, event bus, executor, stream callback |
-| **`ThreadLocal`** hoặc task còn nằm trong queue | Thread sống lâu có thể giữ value/task | Thread pool, executor, xử lý request |
-| **Static field** của class sống lâu | Static registry trở thành điểm xuất phát của đường reference | Cache toàn cục, plugin manager |
+| **Instance** of the hidden class | A live object needs its runtime class | Factories, listeners, callbacks, sessions, queues |
+| **`Class<?>`** of the hidden class | A direct strong reference to the class object | `Map<String, Class<?>>`, reflection registries |
+| **`MethodHandles.Lookup`** returned by `defineHiddenClass` | The lookup is tied to the hidden class as its lookup class | Lookup caches or retention in singletons |
+| **`MethodHandle`** to a constructor/method | The handle has a target and/or `MethodType` involving the hidden class; a bound handle also holds its receiver | Delegate, callback, and adapter caches |
+| **Lambda/closure** holding an instance or handle | A closure can capture references to objects/handles | Schedulers, event buses, executors, stream callbacks |
+| **`ThreadLocal`** or task remaining in a queue | Long-lived threads can retain values/tasks | Thread pools, executors, request handlers |
+| **Static field** of a long-lived class | A static registry becomes the starting point of a reference path | Global caches, plugin managers |
 
-Một **bound method handle** được tạo bằng `someHandle.bindTo(instance)` đặc biệt dễ bị bỏ sót: nhìn từ API, nó giống một callback gọi được mà không cần truyền receiver, nhưng **receiver đã được gắn bên trong handle**. Giữ bound handle cũng có thể giữ instance và hidden class.
+A **bound method handle** created with `someHandle.bindTo(instance)` is especially easy to overlook: at the API surface, it looks like a callable callback requiring no receiver argument, yet **the receiver is bound inside the handle**. Keeping a bound handle can also retain the instance and the hidden class.
 
-Cần lưu ý rằng bản thân **tên chuỗi** của hidden class không phải yếu tố giữ class; lưu chuỗi `getName()` khác hẳn lưu `Class<?>`, `Lookup` hoặc `MethodHandle`. Tuy nhiên, tên runtime của hidden class cũng **không phải ID ổn định** thích hợp làm cache key lâu dài.
+Note that the **string name** of a hidden class itself does not keep the class alive; storing the `getName()` string is completely different from storing `Class<?>`, `Lookup`, or `MethodHandle`. However, a hidden class's runtime name is **not a stable ID** suitable as a long-term cache key either.
 
-## 4. Cache đúng chức năng nhưng sai vòng đời
+## 4. Functionally correct caches with the wrong lifecycle
 
-### 4.1. Static `HashMap` có thể vô tình tạo retention dài hạn
+### 4.1. A static `HashMap` can inadvertently cause long-term retention
 
-Giả sử framework tạo hidden class cho mỗi quy tắc xử lý và lưu handle:
+Suppose a framework generates a hidden class per processing rule and stores its handle:
 
 ```java
-// Minh họa trong một lớp có quyền truy cập, không phải chương trình độc lập.
+// Illustrative snippet in a class with access privileges, not a standalone program.
 static final java.util.Map<String, java.lang.invoke.MethodHandle> CACHE =
         new java.util.HashMap<>();
 
@@ -114,40 +114,40 @@ static void remember(String id, java.lang.invoke.MethodHandle handle) {
 }
 ```
 
-Nếu `id` luôn mới và không có bước `remove`/eviction, số entry tăng không giới hạn. Mỗi handle có thể duy trì một đường tham chiếu tới hidden class, do đó hidden class **mặc định** cũng có thể không đủ điều kiện để unload dù quan hệ với loader là yếu.
+If `id` is always new and there is no `remove`/eviction step, the entry count grows without bound. Each handle can maintain a reference path to the hidden class, so even a **default** hidden class may not become eligible for unloading despite its weak relationship with the loader.
 
-Đây không nhất thiết là **heap leak của toàn bộ object graph** theo nghĩa mọi object đều không mong muốn; nó có thể là **retention của class metadata, method handles và các đối tượng do runtime sinh** do thiết kế cache.
+This is not necessarily a **heap leak of the entire object graph** in the sense that every object is unwanted; it can be **retention of class metadata, method handles, and runtime-generated objects** caused by cache design.
 
-### 4.2. `clear()` chỉ xóa reference của cache đó
+### 4.2. `clear()` only removes that cache's own references
 
 ```java
-CACHE.remove(ruleId);  // Xóa một mapping cụ thể.
-CACHE.clear();          // Xóa toàn bộ mapping của cache này.
+CACHE.remove(ruleId);  // Removes one specific mapping.
+CACHE.clear();          // Removes all mappings in this cache.
 ```
 
-Hai lệnh trên chỉ giải phóng các **cạnh tham chiếu do chính cache giữ**. Chúng không:
-- Xóa các local variable còn sống như `instance`, `hiddenLookup`, `Class<?> hiddenType`.
-- Xóa handle đã được đưa tới registry hoặc callback ở chỗ khác.
-- Làm `MethodHandle` trở thành một đối tượng có thể `close()`.
-- Bắt buộc GC chạy hay buộc JVM thực hiện class unloading.
-- Bỏ hiệu lực `STRONG` đã được chọn khi class được định nghĩa.
+These two calls only release **reference edges held by the cache itself**. They do not:
+- Clear live local variables such as `instance`, `hiddenLookup`, or `Class<?> hiddenType`.
+- Remove handles passed to registries or callbacks elsewhere.
+- Make `MethodHandle` an object that can be `close()`d.
+- Force GC to run or force the JVM to perform class unloading.
+- Undo `STRONG` chosen when the class was defined.
 
-Do đó, câu “đã `clear` cache nên lớp chắc chắn được thu hồi” là **không được bảo đảm**.
+Therefore, the claim "we called `clear` on the cache, so the class is guaranteed to be reclaimed" is **not guaranteed**.
 
-### 4.3. Cùng một bytecode có thể tạo nhiều class runtime khác nhau
+### 4.3. Identical bytecode can produce multiple distinct runtime classes
 
-Mỗi lần gọi `defineHiddenClass` có thể tạo **một định nghĩa class mới**, dù `byte[]` đầu vào giống hệt. Hai `Class<?>` có thể:
-- Đều `isHidden() == true`.
-- Có cùng defining class loader.
-- Nhưng **không cùng class identity** (so sánh `==` cho `false`).
+Each call to `defineHiddenClass` can create **a new class definition**, even when the input `byte[]` is identical. Two `Class<?>` objects can:
+- Both have `isHidden() == true`.
+- Share the same defining class loader.
+- Yet **not have the same class identity** (`==` evaluates to `false`).
 
-Vì vậy, cache theo khóa nghiệp vụ nên cân nhắc **tái sử dụng implementation đang còn hợp lệ**, thay vì cứ tạo lớp mới trên mỗi request. Nếu phải tạo mới do thay đổi mã sinh, cần có cơ chế invalidation cho phiên bản cũ.
+Hence, caches keyed by business key should consider **reusing an implementation that is still valid**, rather than creating a new class on every request. When a new one must be generated due to generated-code changes, an invalidation mechanism is needed for the old version.
 
-## 5. Ví dụ Java 17+: class được định nghĩa mặc định/STRONG, handle được cache
+## 5. Java 17+ example: default/STRONG defined classes and cached handle
 
-Ví dụ hoàn chỉnh sau phân biệt **class identity**, **cache handle** và **weak observer**, nhưng cố ý không chờ GC hay khẳng định thời điểm unload.
+The following complete example distinguishes **class identity**, **handle caching**, and **weak observers**, while intentionally not waiting for GC or asserting unloading timing.
 
-Chuẩn bị **ba tệp** trong cùng một thư mục. Hai tệp đầu sẽ được biên dịch thành classfile; file implementation được đổi đuôi thành `.bytes` để chương trình thứ ba nạp bytecode làm hidden class.
+Prepare **three files** in the same directory. The first two will be compiled into classfiles; the implementation file is renamed with a `.bytes` extension so the third program loads the bytecode as a hidden class.
 
 ### 5.1. `Task.java`
 
@@ -168,7 +168,7 @@ final class GeneratedTask implements Task {
 }
 ```
 
-Tệp này chỉ tạo **classfile đầu vào**. Việc class trong source là package-private không tự làm nó thành hidden class; **`defineHiddenClass` tại runtime** mới thực hiện điều đó.
+This file merely produces the **input classfile**. Having a package-private class in source does not by itself make it a hidden class; **`defineHiddenClass` at runtime** is what does that.
 
 ### 5.3. `HiddenCacheDemo.java`
 
@@ -225,13 +225,13 @@ public class HiddenCacheDemo {
 }
 ```
 
-Vì `HiddenCacheDemo` và classfile `GeneratedTask` nằm **cùng package mặc định** trong ví dụ, `MethodHandles.lookup()` tại vị trí này có quyền để gọi `defineHiddenClass` cho classfile đó. Trong code ứng dụng thực, nên dùng một **named package** và bảo đảm lookup class/classfile cùng runtime package, có đủ full privilege access; không thể thay bằng `publicLookup()` tùy tiện.
+Because `HiddenCacheDemo` and the `GeneratedTask` classfile are in the **same default package** in this example, `MethodHandles.lookup()` at this call site has the privileges to call `defineHiddenClass` for that classfile. In real application code, use a **named package** and ensure the lookup class and classfile share the same runtime package with full privilege access; `publicLookup()` cannot be substituted arbitrarily.
 
-Phương thức `define` tạo một hidden class mặc định hoặc một hidden class có `ClassOption.STRONG`, không tạo ordinary class bằng `ClassLoader.defineClass`. Cả hai cùng là hidden class.
+The `define` method creates either a default hidden class or a hidden class with `ClassOption.STRONG`, rather than creating an ordinary class via `ClassLoader.defineClass`. Both are hidden classes.
 
-### 5.4. Biên dịch và chạy
+### 5.4. Compile and run
 
-Dùng JDK 17 trở lên. Trên macOS/Linux:
+Use JDK 17 or newer. On macOS/Linux:
 
 ```bash
 javac --release 17 -encoding UTF-8 Task.java GeneratedTask.java HiddenCacheDemo.java
@@ -239,7 +239,7 @@ mv GeneratedTask.class GeneratedTask.bytes
 java -cp . HiddenCacheDemo
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 javac --release 17 -encoding UTF-8 Task.java GeneratedTask.java HiddenCacheDemo.java
@@ -247,9 +247,9 @@ Rename-Item GeneratedTask.class GeneratedTask.bytes
 java -cp . HiddenCacheDemo
 ```
 
-Bước đổi đuôi **không thay đổi bytecode**; nó giúp tránh việc loader tự nạp `GeneratedTask.class` như ordinary class bằng tên trên classpath trong thí nghiệm. Lúc chương trình chạy, `Files.readAllBytes(Path.of("GeneratedTask.bytes"))` phụ thuộc working directory; khi triển khai trong JAR nên đọc bytecode bằng resource API phù hợp.
+Renaming the extension **does not alter the bytecode**; it prevents the loader from automatically loading `GeneratedTask.class` by name as an ordinary class on the classpath during the experiment. At runtime, `Files.readAllBytes(Path.of("GeneratedTask.bytes"))` depends on the working directory; when deploying in a JAR, read bytecode using an appropriate resource API.
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 hidden=true
@@ -262,26 +262,26 @@ cache-before=1
 cache-after=0
 ```
 
-Các kết luận **có thể kiểm chứng trực tiếp** từ stdout:
+Conclusions **directly verifiable** from stdout:
 
-- `hidden=true`: class default đã được định nghĩa là hidden class.
-- `different-definitions=true`: hai lần định nghĩa từ cùng bytecode tạo **hai Class identity khác nhau**.
-- `same-loader=true`: ở ví dụ, hai class có cùng defining loader; **không** có nghĩa chúng cùng class identity.
-- `via-interface=ok`: đối tượng của hidden class dùng được qua `Task`.
-- `via-handle=ok`: một **bound MethodHandle** trong cache vẫn gọi được phương thức của instance.
-- `weak-observer-with-strong-ref=true`: `WeakReference` **không cản** việc đọc class object khi `weakType` vẫn đang được tham chiếu mạnh trong cùng biểu thức.
-- `cache-before=1` và `cache-after=0`: xóa mapping hoạt động, **không chứng minh class đã unload**.
+- `hidden=true`: the default class was defined as a hidden class.
+- `different-definitions=true`: two definitions from identical bytecode produce **two distinct `Class` identities**.
+- `same-loader=true`: in the example, both classes share the same defining loader; this does **not** mean they share the same class identity.
+- `via-interface=ok`: an object of the hidden class works through `Task`.
+- `via-handle=ok`: a **bound `MethodHandle`** in the cache still invokes the instance's method.
+- `weak-observer-with-strong-ref=true`: `WeakReference` **does not prevent** reading the class object while `weakType` is still strongly referenced in the same expression.
+- `cache-before=1` and `cache-after=0`: clearing mappings works, **without proving the class has unloaded**.
 
-**Đừng diễn giải nhầm:** Sau khi `HANDLES.clear()`, phương thức `main` vẫn có các local variable như `weakLookup`, `weakType`, `constructor`, `task`, `bound`, và `strongLookup`. Ngay cả khi một số biến không còn được JIT coi là live ở điểm cuối, việc xóa cache **không tạo bảo đảm** rằng mọi reference đã mất hoặc lớp đã được unload. Ngoài ra, class dùng `STRONG` bị ràng buộc với defining loader cho dù cache đã bị xóa.
+**Do not misinterpret:** After `HANDLES.clear()`, `main` still has local variables such as `weakLookup`, `weakType`, `constructor`, `task`, `bound`, and `strongLookup`. Even if the JIT considers some variables no longer live near the end, clearing the cache **creates no guarantee** that all references are gone or that the class was unloaded. Moreover, the `STRONG` class remains bound to the defining loader even after the cache is cleared.
 
-Chương trình **không gọi `System.gc()`** và không in những dự đoán về thời điểm GC, vì kết quả đó không đáng tin để làm stdout cố định.
+The program **does not call `System.gc()`** and does not print predictions about GC timing, because such results are not reliable as fixed stdout.
 
-## 6. Strong reference, WeakReference và ReferenceQueue
+## 6. Strong references, `WeakReference`, and `ReferenceQueue`
 
-### 6.1. `WeakReference<T>` chỉ giữ yếu đối tượng được theo dõi
+### 6.1. `WeakReference<T>` only weakly holds the tracked object
 
 ```java
-// Minh họa trong phương thức đã có Class<?> hiddenType.
+// Illustrative snippet in a method that already has Class<?> hiddenType.
 java.lang.ref.WeakReference<Class<?>> probe =
         new java.lang.ref.WeakReference<>(hiddenType);
 
@@ -291,68 +291,68 @@ if (current != null) {
 }
 ```
 
-`WeakReference` không giữ `Class<?>` sống bằng một **strong reference của chính nó**. Khi class không còn được strong/soft reachable theo quy tắc GC, GC có thể xóa weak reference. Nhưng nếu có **bất kỳ đường strong reference khác** tới class, `probe.get()` vẫn có thể trả đối tượng.
+`WeakReference` does not keep `Class<?>` alive via a **strong reference of its own**. When the class is no longer strongly/softly reachable under GC rules, GC can clear the weak reference. However, if **any other strong reference path** to the class exists, `probe.get()` can still return the object.
 
-Hãy chép kết quả `get()` sang **local strong variable `current`** trước khi dùng để tránh kiểm tra `get() != null` rồi đọc `get()` lần thứ hai và gặp `null` do GC ở giữa. Việc tham chiếu yếu bị xóa cũng không có nghĩa bạn có thể biết thời điểm JVM đã giải phóng toàn bộ class metadata.
+Copy the result of `get()` into a **local strong variable `current`** before using it to avoid checking `get() != null` and then reading `get()` a second time only to encounter `null` due to GC in between. Having a weak reference cleared also does not tell you when the JVM has freed all class metadata.
 
-Nếu một thao tác cần giữ đối tượng sống đến đúng một điểm, `java.lang.ref.Reference.reachabilityFence(object)` là API hiện hành để biểu đạt ranh giới strong reachability đó; nó **không phải lệnh GC/cleanup**.
+If an operation needs to keep an object alive up to an exact point, `java.lang.ref.Reference.reachabilityFence(object)` is the current API to express that strong reachability boundary; it is **not a GC/cleanup command**.
 
-### 6.2. `ReferenceQueue` dùng để nhận thông báo bất đồng bộ
+### 6.2. `ReferenceQueue` is for receiving asynchronous notifications
 
-Có thể đăng ký weak reference với một `ReferenceQueue<Class<?>>` để **quan sát** khi tham chiếu bị GC xóa và enqueue. Nhưng:
+A weak reference can be registered with a `ReferenceQueue<Class<?>>` to **observe** when the reference is cleared and enqueued by GC. However:
 
-- Không có cam kết rằng GC sẽ xảy ra vào thời điểm định trước.
-- Không có cam kết rằng một hidden class không còn dùng sẽ được unload ngay lập tức.
-- `poll()` có thể trả `null` vì queue chưa có phần tử.
-- Một test dựa trên “sau 100 ms hoặc sau một `System.gc()` thì queue phải có phần tử” là **flaky**.
+- There is no guarantee that GC will occur at a predetermined time.
+- There is no guarantee that an unused hidden class will be unloaded immediately.
+- `poll()` may return `null` because the queue does not yet have an element.
+- A test based on "after 100 ms or after one `System.gc()` the queue must contain an element" is **flaky**.
 
-`ReferenceQueue` giúp cleanup bookkeeping khi có tín hiệu; chính sách dọn dẹp nghiệp vụ, TTL, giới hạn kích thước và shutdown vẫn cần thiết độc lập.
+`ReferenceQueue` helps perform cleanup bookkeeping once signaled; business cleanup policies, TTL, size bounds, and shutdown handling are still needed independently.
 
-### 6.3. Bẫy của `WeakHashMap`: weak keys, strong values
+### 6.3. The `WeakHashMap` trap: weak keys, strong values
 
-Một cách sửa cache dễ tưởng nhầm là:
+An easily mistaken cache fix is:
 
 ```java
-// Minh họa nguy hiểm, không khuyến nghị áp dụng nguyên trạng:
+// Dangerous illustration, not recommended as-is:
 java.util.Map<Class<?>, java.lang.invoke.MethodHandle> cache =
         new java.util.WeakHashMap<>();
 cache.put(hiddenType, boundHandle);
 ```
 
-`WeakHashMap` giữ **key yếu**, nhưng **value mạnh**. Nếu `boundHandle` có target/reference/receiver giữ lại chính `hiddenType`, sơ đồ có thể trở thành:
+`WeakHashMap` holds **weak keys**, but **strong values**. If `boundHandle` has a target/reference/receiver that retains `hiddenType` itself, the graph can become:
 
 ```text
-WeakHashMap -> value MethodHandle (strong) -> class hoặc instance
+WeakHashMap -> value MethodHandle (strong) -> class or instance
       ^                                      |
       |---------- key Class<?> (weak) <------+
 ```
 
-Value làm class/key vẫn strong reachable qua đường khác, nên entry **không tự biến mất chỉ nhờ key được khai báo là weak**. Oracle Javadoc của `WeakHashMap` cảnh báo trực tiếp về values tham chiếu trở lại keys (trực tiếp hoặc gián tiếp).
+The value keeps the class/key strongly reachable through another path, so the entry **does not automatically disappear merely because the key is declared weak**. The Oracle Javadoc for `WeakHashMap` explicitly warns about values referring back to keys (directly or indirectly).
 
-Với cache chứa các method handle gắn tới hidden class, **không được coi `WeakHashMap<Class<?>, MethodHandle>` là giải pháp chống retention mặc định**. Hãy kiểm tra toàn bộ đồ thị tham chiếu; cân nhắc giới hạn cache/invalidate theo vòng đời hoặc cấu trúc trong đó value không giữ key, thay vì chỉ đổi `HashMap` sang `WeakHashMap`.
+For caches holding method handles bound to hidden classes, **do not treat `WeakHashMap<Class<?>, MethodHandle>` as a default anti-retention solution**. Inspect the entire reference graph; consider bounding the cache/invalidating by lifecycle or using structures where values do not retain keys, instead of simply swapping `HashMap` for `WeakHashMap`.
 
-**`SoftReference` cũng không phải giải pháp TTL đáng tin:** nó cho GC quyền quyết định thời điểm xóa theo chính sách bộ nhớ, không tạo hợp đồng “hết hạn sau N phút”.
+**`SoftReference` is not a reliable TTL solution either:** it lets GC decide when to clear based on memory policy rather than creating an "expire after N minutes" contract.
 
-## 7. Thiết kế cache để không giữ lớp vô hạn
+## 7. Designing caches so they do not retain classes indefinitely
 
-### 7.1. Chỉ cache khi lợi ích lớn hơn chi phí sinh lớp
+### 7.1. Cache only when the benefit outweighs class-generation cost
 
-Nếu một lớp sinh từ template ổn định và nhiều request dùng cùng hành vi, việc tạo hidden class mới cho mỗi request có thể tốn class metadata và CPU. Có thể cache **theo khóa nghiệp vụ ổn định** (ví dụ mã template + phiên bản, cấu hình sinh code), tái sử dụng cùng handle hoặc instance nếu chúng đúng hợp đồng và an toàn giữa các luồng.
+If a class is generated from a stable template and many requests share the same behavior, creating a new hidden class per request can waste class metadata and CPU. You can cache **by a stable business key** (e.g., template ID + version, codegen configuration) and reuse the same handle or instance if they match the contract and are thread-safe.
 
-Ngược lại, cache toàn cục với khóa duy nhất trên mỗi request không có tái sử dụng thực sự, lại tăng số lớp và reference sống. Khi không cần tái sử dụng, tránh cho instance, handle hoặc `Lookup` thoát ra khỏi phạm vi xử lý.
+Conversely, a global cache with a unique key per request achieves no real reuse while increasing live class count and references. When reuse is unnecessary, avoid letting instances, handles, or `Lookup` escape the processing scope.
 
-### 7.2. Giới hạn dung lượng và có chính sách invalidation
+### 7.2. Bound capacity and define an invalidation policy
 
-Một cache production cần ít nhất các đặc tính thích hợp với nghiệp vụ:
+A production cache needs at least properties appropriate to the business domain:
 
-- **Giới hạn kích thước** (maximum entries/weight) hoặc eviction phù hợp; đừng dùng `ConcurrentHashMap` vô hạn chỉ vì thread-safe.
-- **TTL/idle expiry** nếu các phiên bản không còn dùng theo thời gian; hết hạn cần được triển khai bằng cache/library phù hợp, không phải đặc tính sẵn có của `HashMap`.
-- **Invalidation khi cập nhật plugin/template**, hủy tenant/session hoặc shutdown module.
-- **Không leak scope**: cache thuộc một module/tenant nên hết vòng đời cùng module/tenant, không bị singleton toàn tiến trình giữ.
-- **Không giữ `Lookup` full-privilege lâu hơn cần thiết**; có thể giữ handle đã giảm quyền/phạm vi nếu thiết kế cho phép.
-- **Đồng bộ với thao tác còn đang chạy**: eviction không tự “hủy” một lời gọi đang sử dụng handle/instance. Cần tách chính sách ngừng nhận công việc mới khỏi reference của tác vụ đang thực thi.
+- **Size bounds** (maximum entries/weight) or appropriate eviction; do not use an unbounded `ConcurrentHashMap` merely because it is thread-safe.
+- **TTL/idle expiry** if versions stop being used over time; expiration must be implemented by an appropriate cache/library, not as a built-in feature of `HashMap`.
+- **Invalidation on plugin/template update**, tenant/session destruction, or module shutdown.
+- **No scope leakage**: a cache belonging to a module/tenant should end its lifecycle with that module/tenant, not be retained by a process-wide singleton.
+- **Do not keep a full-privilege `Lookup` longer than necessary**; keep narrowed/scoped handles if the design allows.
+- **Coordinate with in-flight operations**: eviction does not automatically "cancel" an active call using a handle/instance. Separate the policy for rejecting new work from references held by currently executing tasks.
 
-Ví dụ một helper **minh họa** (không phải cơ chế GC hay cache production hoàn chỉnh):
+Example of an **illustrative** helper (not a GC mechanism or a complete production cache):
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -380,63 +380,63 @@ final class HandleRegistry {
 }
 ```
 
-Helper trên không thread-safe, không giới hạn dung lượng và không có TTL; **chỉ minh họa explicit invalidation**. Khi dùng thật, bổ sung điều khiển đồng thời và giới hạn theo mức truy cập; xóa entry chỉ bỏ reference do registry sở hữu, không phải lệnh unload class.
+This helper is not thread-safe, has no capacity bound, and has no TTL; **it only illustrates explicit invalidation**. In real usage, add concurrency control and access-based bounds; removing an entry only drops the reference owned by the registry, not a command to unload the class.
 
-### 7.3. Khi cache dữ liệu gắn với `Class<?>`
+### 7.3. When caching data associated with `Class<?>`
 
-`ClassValue<T>` là API hiện hành cho giá trị tính theo một `Class<?>` và thường là lựa chọn đáng cân nhắc hơn một global map thủ công nếu bài toán thực sự là **metadata gắn với class**. Tuy nhiên, nó không thay thế việc phân tích đồ thị tham chiếu của method handle/instance hoặc giải quyết tùy chọn `STRONG`. Chỉ chọn `ClassValue` khi mô hình sở hữu và việc invalidate/compute phù hợp với API.
+`ClassValue<T>` is the current API for computing values associated with a `Class<?>` and is often worth considering over a manual global map when the problem is genuinely **class-attached metadata**. However, it does not replace analyzing the reference graph of method handles/instances or address the `STRONG` option. Choose `ClassValue` only when ownership and invalidation/computation semantics fit the API.
 
-Tương tự, một `WeakReference<MethodHandle>` có thể để handle biến mất trước lúc tái sử dụng; code phải xử lý cache miss và tái tạo an toàn. Weak caching không mặc nhiên tối ưu: có thể làm mất hiệu năng, tăng số lần sinh lớp và tạo thêm metadata tạm.
+Similarly, a `WeakReference<MethodHandle>` can let a handle disappear before reuse; code must handle cache misses and regenerate safely. Weak caching is not automatically optimal: it can hurt performance, increase class generations, and create extra temporary metadata.
 
-## 8. `STRONG` không thay thế quản lý cache
+## 8. `STRONG` is no substitute for cache management
 
-Một hiểu nhầm phổ biến: bật `STRONG` để “giữ lớp ổn định”, sau đó hy vọng xóa cache sẽ cho lớp unload. Hai bước đó mâu thuẫn nếu defining loader vẫn còn reachable.
+A common misunderstanding: enabling `STRONG` to "keep the class stable," then hoping clearing the cache will let the class unload. Those two steps conflict if the defining loader remains reachable.
 
-**Với hidden class mặc định:**
-- Xóa các strong reference từ cache và các scope khác **có thể** khiến lớp đủ điều kiện unload ngay cả khi loader vẫn sống.
-- Điều kiện “đủ điều kiện” không buộc JVM chạy class unloading hay đặt thời hạn thu hồi.
-- Giữ một live instance hoặc method handle là lý do đủ để lớp tiếp tục cần tồn tại.
+**With default hidden classes:**
+- Removing strong references from caches and other scopes **can** make the class eligible for unloading even while the loader remains alive.
+- Eligibility does not force the JVM to run class unloading or set a reclamation deadline.
+- Keeping a live instance or method handle is a sufficient reason for the class to remain alive.
 
-**Với hidden class `STRONG`:**
-- Tính đủ điều kiện unload **gắn với khả năng thu hồi defining loader** theo hợp đồng API.
-- Nếu loader là loader ứng dụng sống suốt tiến trình, việc tạo lặp lại nhiều hidden class `STRONG` có nguy cơ kéo dài class metadata tới khi loader kết thúc vòng đời.
-- Giải pháp không phải gọi `System.gc()` liên tục mà là **chọn tùy chọn định nghĩa đúng**, tránh tạo class trùng lặp, quản lý loader/module và thiết kế cache có vòng đời rõ.
+**With `STRONG` hidden classes:**
+- Unloading eligibility is **tied to the reclaimability of the defining loader** per the API contract.
+- If the loader is an application loader living for the entire process, repeatedly creating many `STRONG` hidden classes risks keeping class metadata until the loader's lifecycle ends.
+- The solution is not calling `System.gc()` repeatedly, but **choosing the right definition option**, avoiding duplicate class creation, managing loaders/modules, and designing caches with clear lifecycles.
 
-Nếu mục đích là sinh lớp ngắn hạn độc lập với loader, mặc định **không cần `STRONG`**. Nếu hidden class có quan hệ vòng đời chặt với một ordinary class/loader và phải tồn tại tương ứng, `STRONG` có thể là lựa chọn hợp lý. Hãy dựa trên yêu cầu runtime cụ thể, không bật chỉ vì tên nghe “an toàn hơn”.
+If the goal is generating short-lived classes independent of the loader, by default **`STRONG` is unnecessary**. If the hidden class has a tight lifecycle relationship with an ordinary class/loader and must coexist accordingly, `STRONG` may be justified. Base the decision on concrete runtime requirements, not on the name sounding "safer."
 
-## 9. Giám sát: đừng dùng một lần GC làm bằng chứng
+## 9. Monitoring: do not use a single GC run as proof
 
-### 9.1. Phân biệt heap memory và class metadata
+### 9.1. Distinguish heap memory from class metadata
 
-Một dịch vụ Java động có thể gặp:
-- Heap tăng do cache key, value, handle, instance hoặc dữ liệu capture.
-- Metaspace/class metadata tăng vì nhiều class definitions còn sống.
-- Thời gian CPU tăng do define/verify/link/initialize nhiều lớp lặp lại.
-- Thông số class loading/unloading tăng nhưng **không chỉ ra nguyên nhân retention** nếu không kết hợp dấu vết tham chiếu và đặc tả của JVM.
+A dynamic Java service can experience:
+- Heap growth due to cache keys, values, handles, instances, or captured data.
+- Metaspace/class metadata growth due to many live class definitions.
+- CPU time growth from repeatedly defining/verifying/linking/initializing many classes.
+- Rising class loading/unloading counts that **do not identify the cause of retention** without combining reference traces and JVM specifics.
 
-Nhìn riêng `Runtime.getRuntime().totalMemory()`/heap usage không đủ để khẳng định lớp hidden đã được unload hoặc metaspace khỏe mạnh.
+Looking solely at `Runtime.getRuntime().totalMemory()`/heap usage is insufficient to conclude that hidden classes have unloaded or that metaspace is healthy.
 
-### 9.2. Các nguồn quan sát thực tế
+### 9.2. Practical observation sources
 
-Với **HotSpot JDK 17+**, có thể thử logging của JVM:
+With **HotSpot JDK 17+**, you can use JVM logging:
 
 ```bash
 java -Xlog:class+load=info,class+unload=info -cp . HiddenCacheDemo
 ```
 
-Đây là lệnh dùng để **quan sát class load/unload events**, không phải biến nó thành kết quả phải xuất hiện ngay. Một lần chạy ngắn có thể không có sự kiện unload, và số lượng dòng log phụ thuộc JVM/JDK nên **không được đưa vào stdout mẫu** của chương trình phần 5.
+This command is for **observing class load/unload events**, not turning them into output that must appear immediately. A short run may have no unload events, and log line counts depend on the JVM/JDK, so **they were not included in the sample stdout** of section 5.
 
-Trong một dịch vụ lâu dài, có thể kết hợp:
-- Số lượng class load/unload và class count từ JVM management/JMX, theo thời gian chứ không chỉ một lần chụp.
-- Flight Recorder/JFR hoặc công cụ chẩn đoán JVM mà môi trường thực tế hỗ trợ.
-- Giám sát metaspace, heap cache size/hit/miss/eviction, số lần gọi `defineHiddenClass`, số phiên bản template/plugin đang active.
-- Phân tích retention path từ GC roots (static fields, thread-local, event registrations, method handles) khi có hiện tượng tăng trưởng bất thường.
+In a long-running service, you can combine:
+- Class load/unload counts and live class counts from JVM management/JMX over time rather than a single snapshot.
+- Flight Recorder/JFR or JVM diagnostic tools supported in your actual environment.
+- Monitoring metaspace, heap cache size/hit/miss/eviction, `defineHiddenClass` call counts, and active template/plugin versions.
+- Analyzing retention paths from GC roots (static fields, thread-locals, event registrations, method handles) when abnormal growth appears.
 
-**Giới hạn:** số lượng unloading và độ chi tiết event có thể khác giữa các triển khai JVM hoặc cấu hình GC; không xây dựng logic nghiệp vụ dựa vào một con số log cụ thể.
+**Limitation:** unloading counts and event granularity can vary across JVM implementations or GC configurations; do not build business logic around a specific log count.
 
-### 9.3. Đừng test GC theo timeout
+### 9.3. Do not test GC with timeouts
 
-Các kiểm thử kiểu:
+Tests like:
 
 ```java
 System.gc();
@@ -444,55 +444,55 @@ Thread.sleep(100);
 assert weakReference.get() == null;
 ```
 
-**không đáng tin**: `System.gc()` là yêu cầu/gợi ý, không bảo đảm class unloading; thời gian ngủ không tạo hợp đồng. Ngoài ra, compiler/JIT có thể tối ưu liveness của local variables khác điều người đọc source nghĩ.
+are **unreliable**: `System.gc()` is a request/hint, not a guarantee of class unloading; sleeping creates no contract. Furthermore, the compiler/JIT may optimize local variable liveness differently than a source reader expects.
 
-Đối với unit test, hãy kiểm tra **hành vi quyết định được**:
-- Cache `put/get/invalidate/clear` trả đúng kích thước và kết quả.
-- Hai định nghĩa hidden class từ một bytecode là hai `Class<?> identity` khác nhau.
-- Interface/MethodHandle hoạt động trước khi xóa cache.
-- Không còn mục lưu giữ ngoài ý muốn trong các registry do ứng dụng quản lý.
-- Close/shutdown dọn đúng các bảng đăng ký, callback và thread-local được thiết kế.
+For unit tests, test **deterministic behavior**:
+- Cache `put/get/invalidate/clear` returns expected sizes and results.
+- Two hidden class definitions from the same bytecode have distinct `Class<?>` identities.
+- Interfaces/`MethodHandle`s work before clearing the cache.
+- No unintended retained entries remain in application-managed registries.
+- Close/shutdown properly cleans up designed registrations, callbacks, and thread-locals.
 
-Còn khả năng thực tế class unload và metaspace ổn định nên được đánh giá bằng **integration/soak test**, quan sát xu hướng và instrumentation phù hợp; không kết luận tuyệt đối từ một lần gọi GC.
+Meanwhile, actual class unloading capability and metaspace stability should be evaluated through **integration/soak tests**, observing trends with appropriate instrumentation rather than drawing absolute conclusions from a single GC call.
 
-## 10. Tình huống dễ mắc lỗi
+## 10. Failure-prone scenarios
 
-| Triệu chứng | Nguyên nhân cần xem xét | Biện pháp có cơ sở |
+| Symptom | Causes to inspect | Well-founded remediation |
 |---|---|---|
-| Metaspace tăng đều khi sinh nhiều lớp | `defineHiddenClass` lặp lại, cache giữ class/handle; có thể có `STRONG` | Kiểm kê số định nghĩa mỗi key, lựa chọn class options, cache entries, retention path |
-| `WeakReference<Class<?>>.get()` không trả null | Vẫn có class/Lookup/instance/handle sống ở chỗ khác; hoặc chưa có GC thích hợp | Tìm GC roots và loại bỏ reference do ứng dụng sở hữu; không ép thời hạn |
-| `WeakHashMap` không tự giảm số phần tử | Value mạnh tham chiếu ngược tới key hoặc có reference mạnh ngoài map | Kiểm tra đồ thị key-value; không nhầm weak key với weak value |
-| Đã `cache.clear()` nhưng lớp vẫn còn | Local variable, registry khác, task đang chạy, hoặc `STRONG` gắn loader | Kiểm tra toàn bộ scope; riêng `STRONG` cần xem vòng đời loader |
-| Plugin đã tắt nhưng classloader chưa thu hồi | Callback/static/thread-local/task giữ plugin loader hoặc class | Cleanup đăng ký, task và các handle; theo dõi đường strong reference |
-| Nhiều định nghĩa từ cùng `byte[]` | Không cache/reuse theo khóa nghiệp vụ, hoặc cache miss liên tục | Thiết kế reuse, bounded cache và invalidation khi phiên bản thay đổi |
-| Kiểm thử unload lúc pass lúc fail | Dựa vào GC timing, sleep, `System.gc()` | Chuyển sang test deterministic; đo lifecycle bằng soak test |
-| `Class.isHidden()` là `true` nhưng không rõ `STRONG` | `isHidden()` không bộc lộ class option | Ghi nhận tùy chọn tại thời điểm factory define; đừng đoán qua tên/class |
-| Cache mới dùng weak value liên tục miss | Handle bị GC thu hồi trước khi có reuse, phải sinh lại class | Đánh đổi hit rate, số lần define và bộ nhớ bằng đo lường thực tế |
-| Dùng tên runtime của hidden class làm cache key | Tên không là binary name có thể liên kết và không ổn định giữa lần define | Dùng ID/template/version nghiệp vụ, quản lý class identity riêng khi cần |
+| Metaspace grows steadily while generating classes | Repeated `defineHiddenClass`, caches retaining classes/handles; possibly `STRONG` | Audit definitions per key, chosen class options, cache entries, retention paths |
+| `WeakReference<Class<?>>.get()` does not return null | Class/`Lookup`/instance/handle still alive elsewhere; or no appropriate GC yet | Find GC roots and remove application-owned references; do not force deadlines |
+| `WeakHashMap` does not shrink automatically | Strong value references back to key or external strong references exist | Inspect the key-value graph; do not confuse weak keys with weak values |
+| Called `cache.clear()` but class still remains | Local variables, other registries, running tasks, or `STRONG` bound to loader | Check all scopes; for `STRONG`, examine loader lifecycle |
+| Plugin stopped but classloader not reclaimed | Callbacks/statics/thread-locals/tasks holding the plugin loader or classes | Clean up registrations, tasks, and handles; trace strong reference paths |
+| Multiple definitions from identical `byte[]` | Not caching/reusing by business key, or constant cache misses | Design reuse, bounded caching, and version-change invalidation |
+| Unload tests pass sometimes and fail sometimes | Relying on GC timing, sleep, `System.gc()` | Switch to deterministic tests; measure lifecycle with soak tests |
+| `Class.isHidden()` is `true` but unclear if `STRONG` | `isHidden()` does not expose class options | Record options at factory definition time; do not guess from name/class |
+| New weak-value cache constantly misses | Handles reclaimed by GC before reuse, forcing class regeneration | Measure hit rate, define counts, and memory trade-offs in practice |
+| Using hidden class runtime name as cache key | Name is not a linkable binary name and is unstable across definitions | Use business ID/template/version, managing class identity separately when needed |
 
-## 11. Quy trình thiết kế và kiểm tra vòng đời
+## 11. Lifecycle design and verification workflow
 
-1. **Xác định ai sở hữu việc tạo lớp:** một request, một phiên plugin, một tenant hay toàn ứng dụng? Đừng đặt cache toàn cục nếu class chỉ có vòng đời một request.
-2. **Xác định `STRONG` có thật sự cần không:** lớp tạm được sinh hàng loạt thường nên giữ khả năng unload độc lập với loader; lớp cần gắn chặt loader có thể có lý do dùng `STRONG`.
-3. **Liệt kê mọi đường tham chiếu:** `Class<?>`, `Lookup`, `MethodHandle`, instance, callback, `ThreadLocal`, queue, static registry, lambda capture.
-4. **Chọn khóa cache đúng:** khóa nghiệp vụ ổn định + version; tránh dùng tên runtime hidden class như ID ngoài hệ thống.
-5. **Đặt bound rõ:** maximum entries/weight, TTL hoặc eviction, hành vi khi plugin đổi phiên bản và shutdown.
-6. **Thiết kế invalidation:** dỡ đăng ký sự kiện, ngừng queue/task khi cần, dọn thread-local, xóa cache đúng owner. Hiểu rằng những caller đang dùng object có quyền giữ reference cho tới khi hoàn tất.
-7. **Đo và kiểm thử:** xác nhận cache sizing/hit/miss, số lần define và số lớp còn live; quan sát heap/metaspace và class-unloading trong môi trường lâu dài.
-8. **Không hứa hẹn GC determinism:** chỉ kiểm tra những bất biến nghiệp vụ có thể xác nhận; mọi diễn giải thời điểm unload phải tôn trọng đặc tả JVM.
+1. **Determine who owns class creation:** one request, one plugin session, one tenant, or the entire application? Do not put a class in a global cache if it only has a per-request lifetime.
+2. **Determine whether `STRONG` is truly needed:** short-lived classes generated in bulk should usually preserve loader-independent unloading; classes needing tight coupling to a loader may have a reason for `STRONG`.
+3. **Inventory all reference paths:** `Class<?>`, `Lookup`, `MethodHandle`, instances, callbacks, `ThreadLocal`, queues, static registries, lambda captures.
+4. **Choose the right cache key:** stable business key + version; avoid using hidden class runtime names as external IDs.
+5. **Set explicit bounds:** maximum entries/weight, TTL or eviction, behavior on plugin version changes and shutdown.
+6. **Design invalidation:** unregister event listeners, stop queues/tasks when needed, clear thread-locals, remove from cache by the proper owner. Recognize that callers actively using an object are entitled to hold references until finished.
+7. **Measure and test:** verify cache sizing/hit/miss, define counts, and live class counts; observe heap/metaspace and class unloading in long-running environments.
+8. **Do not promise GC determinism:** only assert verifiable business invariants; any interpretation of unloading timing must respect the JVM specification.
 
-## 12. Ghi nhớ
+## 12. Key takeaways
 
-**Hidden class mặc định** có thể được JVM unload độc lập với defining loader, nhưng chỉ khi các điều kiện về reachability cho phép và JVM thực sự quyết định unload. `ClassOption.STRONG` thay đổi điều kiện đó để gắn vòng đời với defining loader, **không** giúp cache tự dọn.
+A **default hidden class** can be unloaded by the JVM independently of its defining loader, but only when reachability conditions permit and the JVM actually decides to unload it. `ClassOption.STRONG` changes that condition to tie lifecycle to the defining loader; it does **not** make caches clean themselves up.
 
-Trong thực tế, nguồn gốc của retention thường là **một reference mạnh mà lập trình viên không còn nghĩ tới**: cache `MethodHandle`, `Lookup`, `Class<?>`, bound callback, instance hoặc registry lâu đời. `WeakReference`, `WeakHashMap`, `clear()` và `System.gc()` đều có phạm vi tác dụng riêng; không cái nào là cam kết “giải phóng class ngay bây giờ”.
+In practice, the source of retention is usually **a strong reference the developer stopped thinking about**: a `MethodHandle` cache, `Lookup`, `Class<?>`, bound callback, instance, or long-lived registry. `WeakReference`, `WeakHashMap`, `clear()`, and `System.gc()` each have specific scopes of effect; none of them is a guarantee to "free the class right now."
 
-Thiết kế đáng tin cậy là **chọn class option theo vòng đời**, **quản lý cache có giới hạn và cách hủy rõ ràng**, **xác định mọi reference owner**, và **đo lường bằng tín hiệu JVM thay vì suy diễn từ một test GC**.
+Reliable design means **choosing class options according to lifecycle**, **managing bounded caches with explicit cancellation**, **identifying every reference owner**, and **measuring with JVM signals rather than inferring from a single GC test**.
 
-### Tài liệu chính thức còn hiệu lực
+### Applicable official documentation
 
 - [Oracle Java SE 26 — `MethodHandles.Lookup` (hidden class, class loader relationship)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html).
 - [Oracle Java SE 26 — `MethodHandles.Lookup.ClassOption.STRONG`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html).
 - [Oracle Java SE 26 — `WeakReference`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ref/WeakReference.html), [`ReferenceQueue`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ref/ReferenceQueue.html), [`Reference.reachabilityFence`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ref/Reference.html).
 - [Oracle Java SE 26 — `WeakHashMap`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/WeakHashMap.html), [`ClassValue`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassValue.html).
-- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371) (tính năng được giới thiệu ở Java 15; các API đang được dùng trong Java hiện hành).
+- [JEP 371 — Hidden Classes](https://openjdk.org/jeps/371) (feature introduced in Java 15; APIs actively used in current Java).

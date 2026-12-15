@@ -1,65 +1,65 @@
-# Kiểm thử TLS, múi giờ, font và provider thực sự được ứng dụng sử dụng
+# Testing TLS, Time Zones, Fonts, and Providers Actually Used by the Application
 
-## 1. Vì sao phải kiểm thử trên runtime image cuối?
+## 1. Why Must You Test on the Final Runtime Image?
 
-`jlink` cho phép tạo runtime image chỉ chứa module và tài nguyên mà ứng dụng cần. Một ứng dụng có thể chạy tốt trên JDK đầy đủ của máy phát triển nhưng lỗi sau khi tạo runtime image tối giản. JDK đầy đủ chứa nhiều module, dữ liệu locale, provider và công cụ hơn cấu hình runtime được phân phối. Những thành phần bị lược bỏ chỉ bộc lộ khi ứng dụng chạy đúng tính năng phụ thuộc vào chúng.
+`jlink` allows creating a runtime image containing only the modules and resources an application needs. An application can run fine on a development machine's full JDK yet fail after creating a minimal runtime image. A full JDK includes more modules, locale data, providers, and tools than a distributed runtime configuration. Omitted components surface only when the application runs the exact feature that depends on them.
 
-Các chức năng thường bị bỏ sót trong kiểm thử đóng gói gồm:
+Features frequently missed in packaging tests include:
 
-- **TLS:** chứng chỉ, truststore, thuật toán mật mã, provider và cấu hình TLS.
-- **Múi giờ:** dữ liệu timezone, quy tắc daylight saving time (DST) và vùng giờ mà ứng dụng sử dụng.
-- **Font:** font vật lý trên máy đích, font fallback, khả năng hiển thị ký tự và thư viện đồ họa native.
-- **Provider:** JDBC driver, charset provider, locale provider, timezone provider, security provider và SPI/plugin riêng.
+- **TLS:** certificates, truststores, cryptographic algorithms, providers, and TLS configuration.
+- **Time zones:** timezone data, daylight saving time (DST) rules, and time zones used by the application.
+- **Fonts:** physical fonts on the target machine, font fallback, character rendering capability, and native graphics libraries.
+- **Providers:** JDBC drivers, charset providers, locale providers, timezone providers, security providers, and custom SPIs/plugins.
 
-Kiểm thử cần chạy bằng chính Java executable nằm trong runtime image hoặc launcher của application image. Việc chỉ chạy test trên JDK đầy đủ không chứng minh runtime tối giản đã đóng gói đủ thành phần.
+Tests must run using the `java` executable inside the runtime image itself or the application image launcher. Running tests only on a full JDK does not prove a minimal runtime packages all required components.
 
-## 2. Lập danh sách capability trước khi tạo runtime
+## 2. Listing Capabilities Before Creating the Runtime
 
-Trước khi chọn module, hãy ghi lại tính năng ứng dụng thực sự dùng và cách kiểm chứng:
+Before selecting modules, record the features the application actually uses and how to verify them:
 
-| Capability | Câu hỏi cần trả lời | Ví dụ kiểm thử |
+| Capability | Question to answer | Verification example |
 | --- | --- | --- |
-| TLS/HTTPS | Ứng dụng kết nối tới endpoint nào, dùng truststore và thuật toán nào? | HTTPS request, xác minh hostname và certificate chain |
-| Múi giờ | Ứng dụng xử lý những vùng giờ và thời điểm DST nào? | Chuyển đổi instant sang zoned date-time, kiểm tra DST |
-| Font | Ứng dụng render ký tự và font family nào? | Kiểm tra font family, glyph và ảnh render |
-| Provider | Ứng dụng nạp implementation nào qua SPI hoặc cấu hình bảo mật? | Kiểm tra provider đã đăng ký và gọi chức năng thực tế |
+| TLS/HTTPS | Which endpoints does the app connect to, using which truststore and algorithms? | HTTPS request, hostname and certificate chain verification |
+| Time zones | Which regions and DST transitions does the app process? | Converting instants to zoned date-times, checking DST |
+| Fonts | Which characters and font families does the app render? | Checking font families, glyphs, and rendered images |
+| Providers | Which implementations does the app load via SPI or security config? | Checking registered providers and calling actual functionality |
 
-Đồng thời phân biệt ba nguồn thành phần:
+Also distinguish three sources of components:
 
-1. **Module JDK:** ví dụ `java.net.http`, `java.desktop`, `jdk.crypto.ec`, `jdk.localedata`.
-2. **Tài nguyên bên ngoài JDK:** truststore riêng, font hệ điều hành, thư viện native hoặc file cấu hình.
-3. **Dependency ứng dụng:** JDBC driver, provider JAR, plugin và service implementation.
+1. **JDK modules:** e.g., `java.net.http`, `java.desktop`, `jdk.crypto.ec`, `jdk.localedata`.
+2. **Resources external to the JDK:** custom truststores, OS fonts, native libraries, or configuration files.
+3. **Application dependencies:** JDBC drivers, provider JARs, plugins, and service implementations.
 
-`jlink` chỉ liên kết module JDK và named module hợp lệ trên module path. Công cụ không tự đóng gói mọi truststore tùy chỉnh, font hệ điều hành hoặc JAR classpath chỉ vì ứng dụng có tham chiếu tới chúng.
+`jlink` only links JDK modules and valid named modules on the module path. The tool does not automatically package custom truststores, OS fonts, or classpath JARs simply because the application references them.
 
-## 3. Kiểm thử TLS và HTTPS
+## 3. Testing TLS and HTTPS
 
-### 3.1. Các thành phần TLS cần xác nhận
+### 3.1. TLS Components to Confirm
 
-API JSSE như `javax.net.ssl` nằm trong nền tảng Java. Khi tạo runtime, cần kiểm tra cả module và cấu hình liên quan:
+JSSE APIs such as `javax.net.ssl` are part of the Java platform. When creating a runtime, verify both modules and related configuration:
 
-- Module ứng dụng có dependency cần thiết, chẳng hạn `java.net.http` nếu dùng Java HTTP Client.
-- Provider mật mã có thuật toán mà chứng chỉ hoặc TLS handshake cần. `jdk.crypto.ec` thường cần khi dùng thuật toán elliptic curve (EC), ECDSA hoặc ECDH.
-- Nếu tích hợp HSM qua PKCS#11, xem xét `jdk.crypto.cryptoki` và cấu hình native library/token tương ứng.
-- Trên Windows, nếu ứng dụng dùng Microsoft Crypto API provider, xem xét `jdk.crypto.mscapi`.
-- Truststore chứa CA tin cậy phải có trong runtime hoặc được cung cấp từ cấu hình triển khai.
-- Các thiết lập trong `conf/security/java.security` và thuộc tính JSSE phải phù hợp với chính sách bảo mật.
+- The application module has required dependencies, such as `java.net.http` if using the Java HTTP Client.
+- Cryptographic providers include the algorithms required by certificates or the TLS handshake. `jdk.crypto.ec` is often required when using elliptic curve (EC), ECDSA, or ECDH algorithms.
+- If integrating with an HSM via PKCS#11, consider `jdk.crypto.cryptoki` and the corresponding native library/token configuration.
+- On Windows, if the application uses the Microsoft Crypto API provider, consider `jdk.crypto.mscapi`.
+- The truststore containing trusted CAs must be present in the runtime or supplied by deployment configuration.
+- Settings in `conf/security/java.security` and JSSE properties must conform to security policy.
 
-Không phải ứng dụng HTTPS nào cũng cần thêm mọi module crypto. Hãy xác định thuật toán, provider và loại khóa thực tế từ hệ thống tích hợp. `jdk.crypto.ec` là module riêng thường bị thiếu khi runtime tối giản cần các thuật toán EC.
+Not every HTTPS application needs all crypto modules added. Determine the actual algorithms, providers, and key types from the integrated systems. `jdk.crypto.ec` is a separate module frequently missing when a minimal runtime needs EC algorithms.
 
-### 3.2. Tạo runtime có HTTP Client và EC provider
+### 3.2. Creating a Runtime with HTTP Client and EC Provider
 
-Ví dụ ứng dụng modular dùng Java HTTP Client và kết nối endpoint HTTPS có thể cần các module sau:
+For example, a modular application using Java HTTP Client and connecting to HTTPS endpoints may need these modules:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.example.client,java.net.http,jdk.crypto.ec --strip-debug --no-header-files --no-man-pages --output build\tls-runtime
 ~~~
 
-Danh sách này chỉ là ví dụ. Module ứng dụng có thể đã kéo `java.net.http` qua `requires`; `jdk.crypto.ec` chỉ nên thêm khi ứng dụng hoặc TLS configuration cần các thuật toán EC. Nếu dùng PKCS#11 hoặc Windows Crypto API, xác định và thêm module tương ứng.
+This list is only an example. The application module may already pull in `java.net.http` via `requires`; `jdk.crypto.ec` should be added only when the application or TLS configuration needs EC algorithms. If using PKCS#11 or Windows Crypto API, identify and add the corresponding module.
 
-### 3.3. Smoke test HTTPS bằng Java HttpClient
+### 3.3. HTTPS Smoke Test with Java HttpClient
 
-Dùng Java HTTP Client để kiểm tra TLS theo cấu hình mặc định của runtime:
+Use the Java HTTP Client to verify TLS under the runtime's default configuration:
 
 ~~~java
 import java.net.URI;
@@ -89,39 +89,39 @@ public class TlsSmokeTest {
 }
 ~~~
 
-Chạy test bằng Java trong runtime image. Thay endpoint minh họa bằng endpoint test do tổ chức kiểm soát để kiểm tra đúng certificate chain, hostname, TLS version và cipher suite của hệ thống thật.
+Run the test using `java` inside the runtime image. Replace the illustrative endpoint with a test endpoint controlled by your organization to verify the real certificate chain, hostname, TLS version, and cipher suite.
 
-Không tắt certificate validation hoặc hostname verification để làm test pass. Một kết nối chỉ thành công khi xác minh chứng chỉ, hostname và chính sách TLS vẫn được thực hiện.
+Do not disable certificate validation or hostname verification to make a test pass. A connection succeeds validly only when certificate verification, hostname checks, and TLS policy remain enforced.
 
-### 3.4. Truststore và certificate
+### 3.4. Truststores and Certificates
 
-JSSE thường sử dụng truststore mặc định của runtime. Ứng dụng có thể chỉ định truststore riêng qua các thuộc tính:
+JSSE typically uses the runtime's default truststore. An application can specify a custom truststore via properties:
 
 ~~~powershell
 .\build\tls-runtime\bin\java.exe -Djavax.net.ssl.trustStore="config\company-truststore.p12" -Djavax.net.ssl.trustStoreType=PKCS12 -m com.example.client/com.example.client.Main
 ~~~
 
-Đảm bảo file truststore được phân phối an toàn và launcher trỏ tới đúng đường dẫn. Không nhúng mật khẩu truststore hoặc private key vào source code, script đóng gói hay image công khai; lấy bí mật từ cơ chế quản lý secret của môi trường triển khai.
+Ensure the truststore file is distributed securely and the launcher points to the right path. Do not embed truststore passwords or private keys in source code, packaging scripts, or public images; obtain secrets from the deployment environment's secret management mechanism.
 
-Khi dùng truststore mặc định, có thể kiểm tra danh sách CA bằng `keytool -list -cacerts` từ JDK tương ứng. Khi dùng truststore tùy chỉnh, kiểm tra alias, thời hạn và certificate chain của CA cần tin cậy.
+When using the default truststore, you can inspect the CA list using `keytool -list -cacerts` from the corresponding JDK. When using a custom truststore, check the aliases, expiration dates, and certificate chains of trusted CAs.
 
-Nếu TLS thất bại, bật log chẩn đoán có kiểm soát:
+If TLS fails, enable diagnostic logging in a controlled manner:
 
 ~~~powershell
 .\build\tls-runtime\bin\java.exe -Djavax.net.debug=ssl,handshake -m com.example.client/com.example.client.Main
 ~~~
 
-Log TLS có thể chứa thông tin endpoint, certificate và chi tiết kết nối; chỉ thu thập trong môi trường phù hợp và xử lý theo chính sách bảo mật.
+TLS logs can contain endpoint details, certificates, and connection information; collect them only in appropriate environments and handle them according to security policy.
 
-## 4. Kiểm thử dữ liệu múi giờ
+## 4. Testing Time Zone Data
 
-### 4.1. Dữ liệu timezone nằm ở đâu?
+### 4.1. Where Does Timezone Data Reside?
 
-API thời gian hiện đại như `java.time.ZoneId` và `ZoneRules` thuộc module `java.base`. Dữ liệu timezone (tzdb) được cung cấp cùng runtime Java; không có một module JDK riêng mang tên `jdk.timezone` cần thêm bằng `jlink`.
+Modern time APIs such as `java.time.ZoneId` and `ZoneRules` belong to the `java.base` module. Timezone data (tzdb) is provided with the Java runtime; there is no separate JDK module named `jdk.timezone` that needs to be added with `jlink`.
 
-`jdk.localedata` chủ yếu cung cấp dữ liệu locale như định dạng số, ngày, tên tháng và quy tắc ngôn ngữ. Không nhầm module này với dữ liệu quy tắc timezone. Nếu ứng dụng cần định dạng ngày theo tiếng Việt, có thể cần locale data; nếu cần quy tắc DST của một vùng, phải kiểm tra tzdb trong runtime.
+`jdk.localedata` primarily provides locale data such as number/date formatting, month names, and language rules. Do not confuse this module with timezone rule data. If the application needs Vietnamese date formatting, it may need locale data; if it needs DST rules for a region, verify tzdb in the runtime.
 
-### 4.2. Kiểm tra zone ID và phiên bản quy tắc
+### 4.2. Checking Zone IDs and Rule Versions
 
 ~~~java
 import java.time.Instant;
@@ -149,11 +149,11 @@ public class TimeZoneSmokeTest {
 }
 ~~~
 
-Kiểm tra các vùng giờ mà ứng dụng thực sự dùng, ví dụ `Asia/Ho_Chi_Minh`, `Asia/Tokyo`, `Europe/Paris` hoặc `America/New_York`. Danh sách ví dụ không thay thế việc xác định zone ID từ dữ liệu nghiệp vụ.
+Verify the time zones the application actually uses, such as `Asia/Ho_Chi_Minh`, `Asia/Tokyo`, `Europe/Paris`, or `America/New_York`. An illustrative list does not replace identifying zone IDs from business data.
 
-### 4.3. Kiểm tra thời điểm DST chuyển tiếp
+### 4.3. Checking DST Transition Points
 
-Một lỗi phổ biến là giả định mọi ngày có 24 giờ hoặc mọi local date-time đều ánh xạ tới đúng một instant. Ở vùng có DST, local time có thể không tồn tại trong lúc đồng hồ nhảy tới hoặc xuất hiện hai lần khi đồng hồ quay lùi.
+A common mistake is assuming every day has 24 hours or every local date-time maps to exactly one instant. In regions with DST, a local time may not exist during a spring-forward gap or may occur twice during a fall-back overlap.
 
 ~~~java
 import java.time.LocalDateTime;
@@ -175,33 +175,33 @@ public class DstSmokeTest {
 }
 ~~~
 
-Danh sách offset rỗng nghĩa là local time nằm trong khoảng bị bỏ qua; hai offset nghĩa là thời điểm bị lặp. Hãy chọn thời điểm kiểm thử theo quy tắc DST của năm và vùng giờ cần hỗ trợ, vì lịch chuyển đổi có thể thay đổi theo luật địa phương.
+An empty list of offsets means the local time falls inside a skipped gap; two offsets mean the timestamp is repeated. Choose test timestamps matching the DST rules for the supported years and regions, because transition schedules can change under local laws.
 
-Không nên tự cộng cố định 24 giờ để tính ngày nghiệp vụ theo vùng giờ. Dùng `ZonedDateTime`, `LocalDate` và `ZoneId` phù hợp với ý nghĩa nghiệp vụ; lưu instant hoặc offset rõ ràng khi trao đổi dữ liệu giữa hệ thống.
+Do not manually add a fixed 24 hours to compute business days across time zones. Use `ZonedDateTime`, `LocalDate`, and `ZoneId` matching business semantics; store instants or explicit offsets when exchanging data between systems.
 
-## 5. Kiểm thử font và khả năng render ký tự
+## 5. Testing Fonts and Character Rendering
 
-### 5.1. Module Java và font hệ điều hành
+### 5.1. Java Modules and Operating System Fonts
 
-API font, AWT và Java 2D thuộc module `java.desktop`. Nếu ứng dụng dùng `Font`, `Graphics2D`, `BufferedImage` hoặc render PDF/image qua Java2D, runtime cần module này.
+Font, AWT, and Java 2D APIs belong to the `java.desktop` module. If the application uses `Font`, `Graphics2D`, `BufferedImage`, or renders PDFs/images via Java2D, the runtime needs this module.
 
-Tuy nhiên, thêm `java.desktop` không có nghĩa `jlink` sẽ đóng gói toàn bộ font hệ điều hành. Java thường sử dụng font vật lý được cài trên máy và cơ chế font configuration của nền tảng:
+However, adding `java.desktop` does not mean `jlink` packages all operating system fonts. Java typically uses physical fonts installed on the machine and the platform's font configuration mechanism:
 
-- Windows dùng các font có sẵn trong hệ điều hành.
-- Linux thường cần fontconfig, FreeType và font package phù hợp.
-- macOS sử dụng font và cơ chế font của hệ điều hành.
+- Windows uses fonts available in the operating system.
+- Linux typically needs fontconfig, FreeType, and appropriate font packages.
+- macOS uses the operating system's fonts and font mechanisms.
 
-Nếu ứng dụng chạy trên Linux container tối giản, cần kiểm tra thư viện native font và font file thực tế trong image/container. Logical font như `SansSerif` hoặc `Dialog` có thể fallback sang font khác; không bảo đảm mọi ký tự tiếng Việt, CJK hoặc emoji đều được hiển thị như mong muốn.
+If the application runs in a minimal Linux container, check native font libraries and actual font files inside the image/container. Logical fonts such as `SansSerif` or `Dialog` may fall back to other fonts; not all Vietnamese, CJK, or emoji characters are guaranteed to display as desired.
 
-### 5.2. Thêm java.desktop khi ứng dụng cần render
+### 5.2. Adding java.desktop When the Application Needs Rendering
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods" --add-modules com.example.report,java.desktop --strip-debug --no-header-files --no-man-pages --output build\font-runtime
 ~~~
 
-Chỉ thêm `java.desktop` khi ứng dụng dùng API desktop/Java2D hoặc thư viện phụ thuộc vào các API này. Ứng dụng server không render font, ảnh hoặc PDF có thể không cần module.
+Add `java.desktop` only when the application uses desktop/Java2D APIs or libraries depending on those APIs. Server applications that do not render fonts, images, or PDFs may not need the module.
 
-### 5.3. Kiểm tra font family và glyph
+### 5.3. Checking Font Families and Glyphs
 
 ~~~java
 import java.awt.Font;
@@ -227,18 +227,18 @@ public class FontSmokeTest {
 }
 ~~~
 
-Test cần chạy trên đúng OS/container sẽ phân phối. Trên Linux, có thể dùng `fc-match` và `fc-list` để kiểm tra fontconfig nhìn thấy font family nào:
+Tests must run on the exact OS/container to be distributed. On Linux, you can use `fc-match` and `fc-list` to inspect which font families fontconfig sees:
 
 ~~~bash
 fc-match "Noto Sans"
 fc-list : family | sort -u
 ~~~
 
-Nếu font không có trên máy đích, hãy cài font package cần thiết vào image/container hoặc phân phối font theo giấy phép và cấu hình được phép. Không giả định runtime image Java tự mang theo font mà ứng dụng cần.
+If fonts are missing on the target machine, install the required font packages into the image/container or distribute fonts according to allowed licenses and configuration. Do not assume the Java runtime image brings the fonts the application needs by itself.
 
-### 5.4. Kiểm tra ảnh render thực tế
+### 5.4. Inspecting Actual Rendered Images
 
-Kiểm tra font family và glyph chưa bảo đảm layout cuối cùng đúng. Với ứng dụng xuất báo cáo hoặc ảnh, hãy render một ảnh mẫu bằng `Graphics2D`:
+Checking font families and glyphs does not yet guarantee the final layout is right. For applications exporting reports or images, render a sample image using `Graphics2D`:
 
 ~~~java
 import java.awt.Font;
@@ -264,27 +264,27 @@ public class FontRenderSmokeTest {
 }
 ~~~
 
-Mở ảnh đầu ra để xác nhận dấu tiếng Việt, khoảng cách, font fallback và bố cục. Nếu ứng dụng tạo PDF hoặc ảnh bằng thư viện riêng, hãy chạy test bằng chính pipeline render đó thay vì chỉ dựa vào ví dụ Java2D.
+Open the output image to verify Vietnamese diacritics, spacing, font fallback, and layout. If the application generates PDFs or images with a dedicated library, run tests through that actual rendering pipeline rather than relying solely on a Java2D example.
 
-## 6. Kiểm thử provider và SPI mà ứng dụng dùng
+## 6. Testing Providers and SPIs Used by the Application
 
-### 6.1. Không phải mọi provider đều được nạp cùng một cách
+### 6.1. Not Every Provider Is Loaded the Same Way
 
-Java có nhiều cơ chế provider. Cần xác định API cụ thể trước khi quyết định module:
+Java has several provider mechanisms. Identify the specific API before deciding on modules:
 
-| Loại provider | Cơ chế phát hiện/cấu hình | Ví dụ kiểm tra |
+| Provider type | Discovery/configuration mechanism | Verification example |
 | --- | --- | --- |
-| SPI module | `uses`/`provides`, `ServiceLoader` và service binding | Kiểm tra provider type được tìm thấy |
-| SPI trên classpath | `META-INF/services` và class loader | Kiểm tra JAR cùng file service config |
-| JDBC driver | `java.sql`, `DriverManager` và service provider | Mở kết nối bằng driver thực tế |
-| JCA/JSSE security provider | Danh sách provider trong cấu hình security và `java.security.Security` | Liệt kê provider, kiểm tra thuật toán |
-| Charset provider | `CharsetProvider` và provider module/JAR | `Charset.isSupported` và round-trip dữ liệu |
-| Timezone provider | `ZoneRulesProvider` | Kiểm tra zone ID và rules |
-| Locale provider | Locale SPI và `jdk.localedata` | Định dạng dữ liệu theo locale thực tế |
+| Modular SPI | `uses`/`provides`, `ServiceLoader`, and service binding | Verify provider type is found |
+| Classpath SPI | `META-INF/services` and class loader | Check JAR along with service config file |
+| JDBC driver | `java.sql`, `DriverManager`, and service provider | Open connection using actual driver |
+| JCA/JSSE security provider | Provider list in security config and `java.security.Security` | List providers, test algorithms |
+| Charset provider | `CharsetProvider` and provider module/JAR | `Charset.isSupported` and data round-trip |
+| Timezone provider | `ZoneRulesProvider` | Verify zone IDs and rules |
+| Locale provider | Locale SPI and `jdk.localedata` | Format data for actual locales |
 
-`jlink --bind-services` phục vụ service binding của JPMS đối với các module khai báo service. Nó không thay thế cấu hình riêng của mọi provider registry. Đặc biệt, security provider còn phụ thuộc cấu hình `java.security` và thứ tự provider; phải kiểm tra bằng API bảo mật thực tế.
+`jlink --bind-services` handles JPMS service binding for modules declaring services. It does not replace individual configuration for every provider registry. In particular, security providers also depend on `java.security` configuration and provider ordering; test using the actual security APIs.
 
-### 6.2. Kiểm tra JCA security providers và thuật toán
+### 6.2. Checking JCA Security Providers and Algorithms
 
 ~~~java
 import java.security.Provider;
@@ -305,11 +305,11 @@ public class SecurityProviderSmokeTest {
 }
 ~~~
 
-Ví dụ ECDSA chỉ phù hợp nếu ứng dụng thực sự cần thuật toán này. Nếu hệ thống dùng RSA, EdDSA hoặc HSM, hãy thay bằng thuật toán và provider thực tế. Không giả định provider có mặt chỉ vì module đã được thêm; kiểm tra `Security.getProviders()` và khởi tạo thuật toán.
+The ECDSA example applies only if the application actually requires that algorithm. If the system uses RSA, EdDSA, or an HSM, substitute the real algorithm and provider. Do not assume a provider is available merely because a module was added; check `Security.getProviders()` and instantiate the algorithm.
 
-### 6.3. Kiểm tra JDBC provider
+### 6.3. Checking JDBC Providers
 
-Với JDBC driver, xác nhận driver JAR hoặc module được đóng gói cùng ứng dụng và có thể mở kết nối tới database test:
+For JDBC drivers, verify the driver JAR or module is packaged with the application and can open a connection to a test database:
 
 ~~~java
 import java.sql.Connection;
@@ -331,65 +331,65 @@ public class JdbcSmokeTest {
 }
 ~~~
 
-Thông tin kết nối được truyền từ biến môi trường hoặc secret manager; không ghi thông tin xác thực vào code hoặc file Markdown. Nếu driver là named module, kiểm tra module path và khai báo service provider. Nếu driver là JAR classpath, giữ file `META-INF/services/java.sql.Driver` và bảo đảm launcher có JAR trong classpath.
+Connection credentials are passed via environment variables or a secret manager; do not hard-code credentials in code or Markdown files. If the driver is a named module, check the module path and service provider declarations. If the driver is a classpath JAR, preserve `META-INF/services/java.sql.Driver` and ensure the launcher places the JAR on the classpath.
 
-## 7. Chọn module theo tính năng thực tế
+## 7. Selecting Modules Based on Actual Features
 
-Ví dụ runtime cho ứng dụng báo cáo modular cần HTTPS, font render, locale tiếng Việt và provider EC:
+Example runtime for a modular reporting application requiring HTTPS, font rendering, Vietnamese locale, and the EC provider:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods;mods;providers" --add-modules com.example.report,java.net.http,java.desktop,jdk.crypto.ec,jdk.localedata --include-locales=vi-VN,en-US --compress=zip-6 --no-header-files --no-man-pages --output build\report-runtime
 ~~~
 
-Đây là tập module minh họa, không phải danh sách mặc định cho mọi ứng dụng. Hãy bỏ module không dùng và bổ sung module provider thực tế sau khi kiểm tra dependency, security configuration và service contract.
+This is an illustrative module set, not a default list for every application. Remove unused modules and add actual provider modules after checking dependencies, security configuration, and service contracts.
 
-Múi giờ cơ bản được cung cấp bởi `java.base`, vốn luôn có trong runtime image; không cần thêm module timezone riêng. Nếu dùng PKCS#11, Windows Crypto API, charset mở rộng hoặc công cụ chẩn đoán, bổ sung module tương ứng theo nhu cầu đã xác minh.
+Core time zones are supplied by `java.base`, which is always present in a runtime image; no separate timezone module is needed. If using PKCS#11, Windows Crypto API, extended charsets, or diagnostic tools, add the corresponding modules based on verified needs.
 
-## 8. Kiểm thử theo đúng runtime và nền tảng phát hành
+## 8. Testing Against the Exact Release Runtime and Platform
 
-Một quy trình kiểm thử hiệu quả nên có các bước:
+An effective verification process should include these steps:
 
-1. Tạo runtime image bằng đúng JDK/toolchain dùng trong pipeline phát hành.
-2. Kiểm tra module bằng `java --list-modules` trong image.
-3. Chạy TLS smoke test với endpoint test, certificate chain và hostname thật.
-4. Chạy timezone test với zone ID và các mốc DST nghiệp vụ.
-5. Chạy font/glyph/render test trên đúng OS hoặc container image.
-6. Kiểm tra từng provider bằng API thực tế: `ServiceLoader`, `Security`, `Charset`, `ZoneRulesProvider` hoặc `DriverManager`.
-7. Tạo application image bằng `jpackage` và chạy launcher, vì launcher có thể dùng Java options, module path hoặc classpath khác lệnh test thủ công.
-8. Chạy lại smoke/integration test trên máy sạch không cài JDK đầy đủ.
+1. Create the runtime image using the exact JDK/toolchain used in the release pipeline.
+2. Check modules with `java --list-modules` inside the image.
+3. Run TLS smoke tests against a real test endpoint, certificate chain, and hostname.
+4. Run timezone tests with business zone IDs and DST transition points.
+5. Run font/glyph/rendering tests on the exact target OS or container image.
+6. Verify each provider through actual APIs: `ServiceLoader`, `Security`, `Charset`, `ZoneRulesProvider`, or `DriverManager`.
+7. Create the application image with `jpackage` and run the launcher, because the launcher may use different Java options, module path, or classpath than manual test commands.
+8. Re-run smoke/integration tests on a clean machine without a full JDK installed.
 
-Runtime image gắn với nền tảng hệ điều hành và kiến trúc CPU nơi nó được tạo. Font, thư viện native, crypto provider và installer cũng phụ thuộc nền tảng. Build và kiểm thử riêng cho từng target platform; không lấy kết quả Windows để kết luận Linux hoặc macOS hoạt động giống hệt.
+A runtime image is tied to the OS and CPU architecture on which it is built. Fonts, native libraries, crypto providers, and installers are also platform-dependent. Build and test separately for each target platform; do not use Windows results to conclude Linux or macOS behave identically.
 
-## 9. Ma trận lỗi thường gặp
+## 9. Common Failure Matrix
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| HTTPS lỗi trust path | Thiếu CA hoặc truststore sai | Kiểm tra truststore và certificate chain |
-| TLS không chọn được cipher/algorithm | Provider hoặc thuật toán không có/không được phép | Kiểm tra `Security.getProviders()`, `jdk.crypto.ec` và security properties |
-| TLS handshake lỗi sau khi nâng JDK | Chính sách TLS, certificate hoặc thuật toán bị thay đổi | Kiểm tra handshake log và cấu hình `java.security` |
-| Không tìm thấy ZoneId | Zone ID sai hoặc provider/tzdb không có | Kiểm tra `ZoneId.getAvailableZoneIds()` và zone ID chuẩn |
-| DST tính sai | Dùng offset cố định hoặc dữ liệu timezone cũ | Dùng `ZoneRules` và cập nhật runtime có tzdb mới |
-| Font bị thay thế hoặc mất dấu | Font không có trên máy, fontconfig/native dependency thiếu | Kiểm tra font family, glyph và ảnh render |
-| JDBC driver không được tìm thấy | Thiếu JAR/module hoặc service descriptor | Kiểm tra classpath, module path và `META-INF/services` |
-| Security provider không xuất hiện | Thiếu module, sai `java.security` hoặc provider không được đăng ký | Kiểm tra `Security.getProviders()` và security configuration |
-| Chỉ lỗi trong application image | Launcher hoặc resource path khác môi trường test | Kiểm tra launcher options, classpath và thư mục làm việc |
+| HTTPS trust path error | Missing CA or wrong truststore | Check truststore and certificate chain |
+| TLS cannot select cipher/algorithm | Provider or algorithm absent or disallowed | Check `Security.getProviders()`, `jdk.crypto.ec`, and security properties |
+| TLS handshake error after JDK upgrade | TLS policy, certificate, or algorithm changed | Check handshake logs and `java.security` configuration |
+| ZoneId not found | Wrong zone ID or missing provider/tzdb | Check `ZoneId.getAvailableZoneIds()` and standard zone IDs |
+| Incorrect DST calculation | Using fixed offsets or outdated timezone data | Use `ZoneRules` and update runtime with newer tzdb |
+| Font substituted or missing diacritics | Font absent on machine, missing fontconfig/native dependencies | Check font families, glyphs, and rendered image |
+| JDBC driver not found | Missing JAR/module or service descriptor | Check classpath, module path, and `META-INF/services` |
+| Security provider missing | Missing module, wrong `java.security`, or provider not registered | Check `Security.getProviders()` and security configuration |
+| Fails only inside application image | Launcher or resource path differs from test environment | Check launcher options, classpath, and working directory |
 
-## 10. Checklist phát hành
+## 10. Release Checklist
 
-- Xác định endpoint TLS, truststore, certificate chain, TLS version và thuật toán cần hỗ trợ.
-- Thêm `jdk.crypto.ec`, `jdk.crypto.cryptoki` hoặc `jdk.crypto.mscapi` chỉ khi provider tương ứng được sử dụng.
-- Xác nhận truststore mặc định hoặc truststore riêng có trong môi trường triển khai.
-- Kiểm tra timezone ID, tzdb version và các mốc DST nghiệp vụ; không nhầm timezone data với locale data.
-- Thêm `java.desktop` khi ứng dụng render font/ảnh/PDF bằng Java desktop APIs.
-- Cài và kiểm tra font vật lý, fontconfig và native dependencies trên OS/container đích.
-- Kiểm tra các provider cụ thể: SPI, JDBC, JCA/JSSE, charset, locale và timezone.
-- Dùng `--bind-services` cho provider module theo JPMS khi cần; kiểm tra cấu hình riêng của security provider.
-- Chạy smoke test trên runtime image, sau đó chạy lại qua application launcher.
-- Lặp lại kiểm thử trên từng OS/CPU target trước khi phát hành.
+- Identify TLS endpoints, truststores, certificate chains, TLS versions, and algorithms to support.
+- Add `jdk.crypto.ec`, `jdk.crypto.cryptoki`, or `jdk.crypto.mscapi` only when the corresponding provider is used.
+- Confirm the default or custom truststore is present in the deployment environment.
+- Test timezone IDs, tzdb version, and business DST points; do not confuse timezone data with locale data.
+- Add `java.desktop` when the application renders fonts/images/PDFs via Java desktop APIs.
+- Install and verify physical fonts, fontconfig, and native dependencies on the target OS/container.
+- Verify specific providers: SPI, JDBC, JCA/JSSE, charset, locale, and timezone.
+- Use `--bind-services` for JPMS provider modules when needed; verify security provider configuration separately.
+- Run smoke tests on the runtime image, then re-run via the application launcher.
+- Repeat testing on each target OS/CPU before releasing.
 
-**Ghi nhớ:** Runtime image chỉ đủ dùng khi các capability thực tế đều hoạt động trên môi trường đích. TLS phụ thuộc truststore, thuật toán và provider; timezone dựa vào tzdb trong `java.base`; font cần `java.desktop` cùng font hệ điều hành; provider có nhiều cơ chế đăng ký khác nhau. Hãy kiểm thử chức năng thực tế trên runtime image và launcher cuối, không chỉ kiểm tra danh sách module.
+**Remember:** A runtime image is sufficient only when all real capabilities work in the target environment. TLS depends on truststores, algorithms, and providers; time zones rely on tzdb in `java.base`; fonts need `java.desktop` plus OS fonts; providers use diverse registration mechanisms. Test real functionality on the final runtime image and launcher, not just the module list.
 
-## Nguồn tham khảo chính thức
+## Official References
 
 - [The jlink Command — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html)
 - [Java Secure Socket Extension (JSSE) Reference Guide — JDK 26](https://docs.oracle.com/en/java/javase/26/security/java-secure-socket-extension-jsse-reference-guide.html)

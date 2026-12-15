@@ -1,33 +1,33 @@
-# Heap dump, allocation profiling và tìm memory leak trong Java 27
+# Heap Dumps, Allocation Profiling, and Finding Memory Leaks in Java 27
 
-Một tiến trình Java có thể tăng bộ nhớ sau nhiều giờ hoạt động, GC chạy thường xuyên hơn, độ trễ tăng hoặc kết thúc với `OutOfMemoryError`. Tuy nhiên, **bộ nhớ tăng chưa chắc là memory leak**: JVM có thể đang mở rộng heap, ứng dụng có thể đang xử lý tải lớn, cache có thể hoạt động theo thiết kế hoặc bộ nhớ tăng nằm ngoài Java heap.
+A Java process may grow in memory after hours of operation, trigger GC more frequently, suffer higher latency, or terminate with `OutOfMemoryError`. However, **rising memory does not automatically mean a memory leak**: the JVM may simply be expanding the heap, the application may be handling higher load, caches may be filling as designed, or memory growth may sit outside the Java heap.
 
-Muốn chẩn đoán đúng, cần trả lời ba câu hỏi **khác nhau**:
+To diagnose accurately, answer three **separate** questions:
 
-1. **Bộ nhớ nào tăng?** Java heap, metaspace, direct/native memory hay toàn bộ resident memory của tiến trình?
-2. **Đối tượng nào còn được giữ?** Heap dump, GC roots và retained heap giúp xác định đối tượng hoặc cấu trúc giữ dữ liệu sống lâu.
-3. **Đối tượng nào được tạo nhiều?** Allocation profiling, đặc biệt qua Java Flight Recorder (JFR), giúp tìm vị trí mã tạo object và chi phí cấp phát.
+1. **Which memory is growing?** Java heap, metaspace, direct/native memory, or overall process resident memory?
+2. **Which objects are still retained?** Heap dumps, GC roots, and retained heap identify objects or structures keeping long-lived data alive.
+3. **Which objects are being allocated heavily?** Allocation profiling—especially via Java Flight Recorder (JFR)—pinpoints code sites creating objects and allocation cost.
 
-Bài thuộc chương **Chẩn đoán và hiệu năng** của module **Java 27 và các kiến thức liên quan** (`JAVA_VERSION_JAVA27`). Nội dung chỉ sử dụng những công cụ và API Java hiện hành, chẳng hạn `jcmd`, `jfr`, Java Flight Recorder, `java.lang.management`, Eclipse Memory Analyzer (MAT) và Java Mission Control (JMC). Những công cụ từng phổ biến trong lịch sử nhưng không còn là lựa chọn ưu tiên không được dùng làm quy trình chính.
+This lesson belongs to the **Diagnostics and Performance** chapter of **Java 27 and Related Knowledge** (`JAVA_VERSION_JAVA27`). It uses current Java tools and APIs, such as `jcmd`, `jfr`, Java Flight Recorder, `java.lang.management`, Eclipse Memory Analyzer (MAT), and Java Mission Control (JMC). Historically popular tools that are no longer preferred choices are not used as primary workflows.
 
-> **An toàn dữ liệu:** Heap dump và JFR có thể chứa thông tin người dùng, chuỗi xác thực, dữ liệu nghiệp vụ và đường dẫn nội bộ. Chỉ ghi/đọc những tệp này trong môi trường được phép, áp dụng phân quyền, thời hạn lưu và quy trình xóa thích hợp.
+> **Data safety:** Heap dumps and JFR files can contain user data, auth tokens, business data, and internal paths. Write/read these files only in authorized environments with proper permissions, retention limits, and deletion procedures.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **heap usage**, **committed heap**, **RSS**, **native memory**, **metaspace** và **direct buffers**.
-- Giải thích memory leak trong ứng dụng có garbage collector.
-- Phân biệt **allocation rate** với **object retention**; không kết luận "cấp phát nhiều là rò rỉ".
-- Dùng `jcmd` để kiểm tra heap và tạo HPROF heap dump.
-- Cấu hình heap dump khi gặp `OutOfMemoryError`, biết giới hạn của cơ chế này.
-- Ghi JFR và phân tích mẫu allocation theo loại object, stack trace và thời gian.
-- Dùng histogram, dominator tree, retained heap và đường tham chiếu tới GC roots trong MAT.
-- Nhận diện leak thường gặp ở static collections, cache, listener, ThreadLocal, task queue và class loader.
-- Viết ví dụ Java an toàn để so sánh dữ liệu được giữ ngoài ý muốn với dữ liệu có giới hạn.
-- Thiết kế quy trình xác minh bản sửa bằng số liệu lặp lại được, tránh đoán từ một lần chụp.
+- Distinguish **heap usage**, **committed heap**, **RSS**, **native memory**, **metaspace**, and **direct buffers**.
+- Explain memory leaks in a garbage-collected application.
+- Distinguish **allocation rate** from **object retention**; avoid concluding "high allocation equals a leak."
+- Use `jcmd` to inspect the heap and capture HPROF heap dumps.
+- Configure heap dumps on `OutOfMemoryError` and understand the limits of that mechanism.
+- Record JFR and analyze allocation samples by object type, stack trace, and time.
+- Use histograms, dominator trees, retained heap, and paths to GC roots in MAT.
+- Recognize common leaks in static collections, caches, listeners, `ThreadLocal`, task queues, and class loaders.
+- Write safe Java examples comparing unintended retention against bounded retention.
+- Design a verification workflow using reproducible metrics rather than guessing from a single snapshot.
 
-## 2. Sơ đồ bộ nhớ JVM: điều gì có thể tăng?
+## 2. JVM Memory Map: What Can Grow?
 
 ```text
                        JVM process
@@ -48,44 +48,44 @@ Sau bài này, bạn có thể:
           Process RSS / memory observed by OS
 ```
 
-Bảng phân biệt:
+Comparison table:
 
-| Khái niệm | Ý nghĩa | Công cụ quan sát phù hợp |
+| Concept | Meaning | Suitable observation tool |
 |---|---|---|
-| **Heap used** | Phần Java heap đang dùng theo thước đo JVM | JMX/`MemoryMXBean`, GC logs, `jcmd` |
-| **Heap committed** | Phần heap JVM đã cam kết với hệ điều hành | JVM metrics, JMX |
-| **Heap max** | Giới hạn heap theo cấu hình/ergonomics | `MemoryMXBean`, JVM flags |
-| **RSS** | Các trang bộ nhớ resident của tiến trình do OS đo | OS/container metrics |
-| **Metaspace** | Bộ nhớ native quản lý metadata class | JVM pool metrics, Native Memory Tracking |
-| **Direct buffer memory** | Bộ nhớ ngoài heap gắn với một số NIO buffer | `BufferPoolMXBean`, native metrics |
-| **Other native memory** | Thread stacks, JNI/FFM, C library, runtime | NMT khi phù hợp, OS/native profiler |
+| **Heap used** | Portion of Java heap currently in use per JVM metrics | JMX/`MemoryMXBean`, GC logs, `jcmd` |
+| **Heap committed** | Portion of heap the JVM has committed with the OS | JVM metrics, JMX |
+| **Heap max** | Maximum heap limit per config/ergonomics | `MemoryMXBean`, JVM flags |
+| **RSS** | Resident memory pages of the process measured by the OS | OS/container metrics |
+| **Metaspace** | Native memory managing class metadata | JVM pool metrics, Native Memory Tracking |
+| **Direct buffer memory** | Off-heap memory tied to certain NIO buffers | `BufferPoolMXBean`, native metrics |
+| **Other native memory** | Thread stacks, JNI/FFM, C libraries, runtime | NMT where applicable, OS/native profilers |
 
-**RSS không bằng heap used.** Một JVM có heap used tương đối ổn định nhưng RSS vẫn tăng vì native memory, metadata, thread stacks, memory mappings hoặc đặc tính cấp phát/trả bộ nhớ của OS.
+**RSS does not equal heap used.** A JVM can have relatively stable heap used while RSS climbs due to native memory, metadata, thread stacks, memory mappings, or OS allocator release behavior.
 
-### 2.1. Đừng nhầm used với committed
+### 2.1. Do not confuse `used` with `committed`
 
-JVM có thể commit một lượng heap để sử dụng về sau. Sau khi GC thu hồi nhiều object, số byte **used** có thể giảm trong khi **committed** vẫn giữ ở mức cao. Đây không nhất thiết là leak.
+The JVM may commit a chunk of heap for future use. After GC reclaims many objects, **used** bytes can drop while **committed** stays high. This is not necessarily a leak.
 
-Ví dụ một service khởi động với `-Xms512m -Xmx2g` có thể giữ một vùng heap committed lớn tùy chính sách GC; chỉ nhìn RSS hoặc committed mà không xem live objects sẽ gây hiểu lầm.
+For instance, a service started with `-Xms512m -Xmx2g` may keep a large committed heap depending on GC policy; looking only at RSS or committed without checking live objects can mislead you.
 
-### 2.2. OOM cũng có nhiều nguyên nhân
+### 2.2. OOM has multiple causes too
 
-| Tình huống | Hướng nghi vấn |
+| Situation | Suspect direction |
 |---|---|
-| `OutOfMemoryError: Java heap space` | Heap không đủ cho các object đang/đã được giữ |
-| `OutOfMemoryError: Metaspace` | Metadata class/class loader, giới hạn metaspace |
-| `OutOfMemoryError: Direct buffer memory` | Bộ nhớ direct buffer hoặc giới hạn liên quan |
-| Không tạo được native thread | Thread stacks/tài nguyên OS, giới hạn tiến trình |
-| Tiến trình bị container/OOM killer kết thúc | Tổng bộ nhớ vượt giới hạn; có thể không kịp tạo Java heap dump |
-| RSS tăng nhưng heap used sau GC tương đối ổn định | Cần điều tra native/mapped memory trước khi quy leak vào heap |
+| `OutOfMemoryError: Java heap space` | Heap too small for live/retained objects |
+| `OutOfMemoryError: Metaspace` | Class/class-loader metadata or metaspace limit |
+| `OutOfMemoryError: Direct buffer memory` | Direct buffer usage or related limit |
+| Unable to create new native thread | Thread stacks/OS resources or process limits |
+| Process killed by container/OOM killer | Total memory exceeded limit; Java heap dump may not be written in time |
+| RSS rises while post-GC heap used is steady | Investigate native/mapped memory before blaming a heap leak |
 
-Thông báo lỗi là **manh mối**, không thay thế việc kiểm tra metrics và sự kiện thực tế. Một OOM do tải vượt thiết kế khác với leak khi lưu giữ đối tượng không còn cần thiết.
+Error messages are **clues**, not substitutes for inspecting metrics and actual events. An OOM from load exceeding capacity differs from a leak retaining unneeded objects.
 
-## 3. Memory leak trong ứng dụng có garbage collector là gì?
+## 3. What Is a Memory Leak in a Garbage-Collected Application?
 
-Java garbage collector (GC) có thể thu hồi những object **không còn reachable** từ GC roots. Memory leak ở Java heap thường xảy ra khi object **vẫn reachable nhưng nghiệp vụ đã không cần đến chúng**.
+A Java garbage collector (GC) can reclaim objects that are **no longer reachable** from GC roots. A Java heap memory leak typically occurs when objects **remain reachable even though business logic no longer needs them**.
 
-Ví dụ:
+Example:
 
 ```java
 final class RequestArchive {
@@ -93,28 +93,28 @@ final class RequestArchive {
             new java.util.ArrayList<>();
 
     static void handleRequest(byte[] payload) {
-        SAVED.add(payload); // Giữ payload mãi nếu không có chính sách xóa.
+        SAVED.add(payload); // Retains payload forever without an eviction policy.
     }
 }
 ```
 
-GC không thể đoán rằng lịch sử request trong `SAVED` đã hết giá trị. Vì static field còn trỏ tới danh sách, các phần tử vẫn reachable và được coi là sống.
+The GC cannot guess that request history in `SAVED` is no longer needed. Because the `static` field still references the list, its elements remain reachable and are treated as live.
 
-### 3.1. Leak không nhất thiết là "bộ nhớ không được free" ở C
+### 3.1. A leak is not necessarily "un-freed memory" as in C
 
-Trong Java, leak thường là **giữ tham chiếu ngoài dự kiến**, không phải quên gọi `free()` trên heap Java. Vì thế cách khắc phục điển hình là **chỉnh ownership, giới hạn, vòng đời và cleanup**, không phải gọi `System.gc()`.
+In Java, leaks are usually **unintended reference retention**, not forgetting to call `free()` on the Java heap. Consequently, typical fixes involve **fixing ownership, bounds, lifecycle, and cleanup**, not calling `System.gc()`.
 
-### 3.2. Ba loại tăng bộ nhớ nên phân biệt
+### 3.2. Three kinds of memory growth to distinguish
 
-1. **Expected growth:** dữ liệu hợp lệ tăng theo lưu lượng hay kích thước input, ví dụ cache 1000 mục rồi ổn định.
-2. **High allocation churn:** object ngắn hạn được tạo nhiều nhưng nhanh chóng chết, gây áp lực GC.
-3. **Unintended retention:** số object sống tăng mãi hoặc vượt giới hạn thiết kế dù workload đã trở về trạng thái ổn định.
+1. **Expected growth:** legitimate data growing with traffic or input size, e.g., a cache filling up to 1,000 entries and plateauing.
+2. **High allocation churn:** short-lived objects created rapidly and dying quickly, creating GC pressure.
+3. **Unintended retention:** live objects keep increasing or exceed design bounds even after the workload returns to steady state.
 
-Một ứng dụng có thể đồng thời có cả allocation churn lẫn retention leak. Cần bằng chứng riêng cho mỗi giả thuyết.
+An application can suffer from both allocation churn and a retention leak simultaneously. Gather separate evidence for each hypothesis.
 
-## 4. GC roots và tính reachable
+## 4. GC Roots and Reachability
 
-GC roots là các điểm bắt đầu để collector xác định những object còn reachable, chẳng hạn những tham chiếu từ Java stack, static fields, JNI references hoặc cấu trúc runtime khác.
+GC roots are the starting points the collector uses to trace reachable objects—such as references on Java stacks, `static` fields, JNI references, or other runtime structures.
 
 ```text
 GC Root
@@ -130,9 +130,9 @@ ConcurrentHashMap
    └───── key-3 → Session C → Large byte[]
 ```
 
-Nếu registry có vòng đời toàn ứng dụng và không xóa session đã hết hạn, toàn bộ chuỗi tham chiếu có thể khiến các byte array tiếp tục sống.
+If the registry lives for the lifetime of the application and never removes expired sessions, the entire reference chain keeps those byte arrays alive.
 
-### 4.1. Java GC xử lý được chu trình tham chiếu
+### 4.1. Java GC handles reference cycles
 
 ```text
 Object A → Object B
@@ -140,25 +140,25 @@ Object A → Object B
    └──────────┘
 ```
 
-Một chu trình A↔B **không phải leak chỉ vì có chu trình**. Nếu chu trình không reachable từ GC roots, GC vẫn có thể thu hồi. Leak xảy ra khi còn một đường tham chiếu hợp lệ từ root tới object không còn cần thiết.
+An A↔B cycle **is not a leak just because it is cyclic**. If the cycle is unreachable from GC roots, GC can still collect it. A leak happens when a valid reference path from a root still reaches objects that are no longer needed.
 
-### 4.2. Đường tới root không tự chứng minh lỗi
+### 4.2. A path to a root does not prove a bug
 
-Một class loader, executor hoặc singleton có thể giữ object **có chủ đích**. Bạn phải so sánh đường tham chiếu với **vòng đời nghiệp vụ mong muốn** trước khi kết luận đó là rò rỉ.
+A class loader, executor, or singleton may hold objects **intentionally**. Compare the reference path against the **intended business lifecycle** before declaring it a leak.
 
-## 5. Shallow heap, retained heap và dominator tree
+## 5. Shallow Heap, Retained Heap, and Dominator Tree
 
-Đây là những khái niệm trọng tâm khi xem heap dump bằng Memory Analyzer:
+These are core concepts when inspecting a heap dump in Memory Analyzer:
 
-| Khái niệm | Diễn giải |
+| Concept | Interpretation |
 |---|---|
-| **Shallow heap** | Bộ nhớ chiếm bởi chính một object, không cộng kích thước object nó tham chiếu tới |
-| **Retained heap** | Ước lượng phần bộ nhớ có thể được giải phóng nếu một object hoặc nhóm object không còn giữ những object bị nó chi phối |
-| **Dominator** | Object A dominates B nếu mọi đường từ GC roots tới B đều đi qua A (theo đồ thị phân tích) |
-| **Dominator tree** | Cấu trúc giúp tìm những điểm giữ lượng lớn object gián tiếp |
-| **Path to GC roots** | Một hoặc nhiều đường tham chiếu giải thích vì sao object vẫn reachable |
+| **Shallow heap** | Memory occupied by the object itself, excluding objects it references |
+| **Retained heap** | Estimate of memory that would be freed if an object or group no longer held its dominated objects |
+| **Dominator** | Object A dominates B if every path from GC roots to B passes through A (in the analysis graph) |
+| **Dominator tree** | Structure that highlights points retaining large amounts of objects indirectly |
+| **Path to GC roots** | One or more reference chains explaining why an object stays reachable |
 
-Ví dụ:
+Example:
 
 ```text
 GC root → static List → Object[] backing array
@@ -167,25 +167,25 @@ GC root → static List → Object[] backing array
                          └→ byte[65536]
 ```
 
-`List` có thể có shallow heap rất nhỏ nhưng lại **gián tiếp giữ nhiều megabyte**. Xem histogram theo object count mà không xem retained heap dễ bỏ sót vấn đề này.
+The `List` has tiny shallow heap yet **indirectly retains many megabytes**. Checking only a histogram by object count without checking retained heap easily misses this.
 
-### 5.1. Đừng cộng retained heap một cách tùy ý
+### 5.1. Do not sum retained heaps arbitrarily
 
-Retained heap dựa trên quan hệ chi phối trong **đồ thị tham chiếu** và cách công cụ mô hình hóa đối tượng. Hai object có thể cùng tham chiếu một vùng dữ liệu; không thể cứ cộng mọi retained size rồi khẳng định đó là tổng bộ nhớ đang bị giữ ngoài ý muốn.
+Retained heap relies on dominance relationships in the **reference graph** and how the tool models objects. Two objects may share references to a data region; you cannot simply add every retained size together and claim that sum is the total unintended retention.
 
-### 5.2. Ý nghĩa nghiệp vụ quan trọng hơn tên class
+### 5.2. Business meaning matters more than class names
 
-Nếu dominator top là một `HashMap` hoặc `ArrayList`, câu hỏi tiếp theo không phải "HashMap có lỗi không?" mà là:
+If the top dominator is a `HashMap` or `ArrayList`, the next question is not "is `HashMap` buggy?" but rather:
 
-- Ai tạo collection?
-- Vì sao nó sống lâu?
-- Ai thêm phần tử?
-- Khi nào phần tử cần được xóa?
-- Giới hạn kích thước được định nghĩa ở đâu?
+- Who created this collection?
+- Why is it long-lived?
+- Who adds entries to it?
+- When should entries be removed?
+- Where is its size bound defined?
 
-## 6. Allocation profiling giải quyết câu hỏi khác
+## 6. Allocation Profiling Answers a Different Question
 
-**Allocation profiling** tìm những vị trí mã **tạo object**:
+**Allocation profiling** finds which code locations **create objects**:
 
 ```text
 RequestHandler.handle()
@@ -194,141 +194,141 @@ RequestHandler.handle()
       → new String(...)
 ```
 
-Nếu phương thức này tạo 100 MB/giây nhưng object chết ngay sau mỗi request, đó có thể là **allocation pressure**, không phải memory leak.
+If this path allocates 100 MB/second whose objects die right after each request, that is **allocation pressure**, not a memory leak.
 
-Ngược lại, một leak đáng kể có thể chỉ tạo object tương đối chậm, nhưng cứ giữ lại 1 MB mỗi phút trong hàng tuần. Allocation profiler có thể không xếp vị trí đó ở đầu danh sách.
+Conversely, a serious leak might allocate relatively slowly—retaining 1 MB per minute over weeks. An allocation profiler may not rank that site at the top of the list.
 
-### 6.1. Ghép hai góc nhìn
+### 6.1. Combining both perspectives
 
-- **JFR allocation:** object được tạo *ở đâu*, bao nhiêu mẫu, call stack ra sao?
-- **Heap dump:** object vẫn sống *vì đâu*, ai giữ nó?
-- **Metrics theo thời gian:** tình trạng có tăng sau những chu kỳ workload tương đương không?
+- **JFR allocations:** *where* are objects created, how many samples, what call stacks?
+- **Heap dump:** *why* are objects still alive, who holds them?
+- **Metrics over time:** does usage grow across equivalent workload cycles?
 
-Kết luận tốt thường được củng cố bởi **cả ba** thay vì chỉ một phép đo.
+Strong conclusions are usually backed by **all three**, not a single measurement.
 
-## 7. Quy trình điều tra tổng quát
+## 7. General Investigation Workflow
 
 ```mermaid
 flowchart TD
-    A["Bộ nhớ tăng / GC chậm / OOM"] --> B{"Java heap used sau GC tăng?"}
-    B -->|Có| C["Đo live heap, chụp heap dump"]
-    B -->|Không rõ| D["Xem heap, RSS, native metrics"]
-    B -->|Không| E["Điều tra direct/native/metaspace"]
+    A["Memory growth / slow GC / OOM"] --> B{"Post-GC Java heap used growing?"}
+    B -->|Yes| C["Measure live heap, capture heap dump"]
+    B -->|Unclear| D["Check heap, RSS, native metrics"]
+    B -->|No| E["Investigate direct/native/metaspace"]
     C --> F["Histogram + dominator + GC roots"]
     D --> F
-    F --> G["Xác định owner và vòng đời object"]
-    G --> H["Dùng JFR tìm allocation site liên quan"]
-    H --> I["Giới hạn retention / cleanup / sửa logic"]
-    I --> J["Đo lặp lại cùng workload và xác minh"]
+    F --> G["Identify owner and object lifecycle"]
+    G --> H["Use JFR to find related allocation sites"]
+    H --> I["Bound retention / cleanup / fix logic"]
+    I --> J["Re-run same workload and verify"]
 ```
 
-Thứ tự có thể đổi tùy triệu chứng. Chẳng hạn nếu RSS tăng nhưng Java heap used không tăng, đừng chụp hàng chục heap dump trước khi kiểm tra native memory.
+The sequence can shift depending on symptoms. For example, if RSS climbs while Java heap used stays flat, do not take dozens of heap dumps before checking native memory.
 
-## 8. Bằng chứng ban đầu: đừng chụp dump ngay theo phản xạ
+## 8. Initial Evidence: Do Not Dump Reflexively
 
-Trước khi tạo heap dump nặng, ghi lại:
+Before capturing a heavy heap dump, record:
 
-1. **Triệu chứng:** OOM, RSS tăng, heap used sau GC tăng, GC pause, throughput giảm?
-2. **Thời gian và tải:** tăng theo số request, số session, số job hay thời gian uptime?
-3. **Giới hạn:** `-Xmx`, container limit, native/direct memory constraints.
-4. **GC:** heap used trước/sau GC, thời gian GC, mức committed.
-5. **Thread/class loading:** số thread, số class loader, pool/queue/cache sizes.
-6. **Điểm đổi:** bản deploy, feature flag, sự kiện tải hoặc thư viện mới.
+1. **Symptom:** OOM, rising RSS, rising post-GC heap used, GC pauses, dropping throughput?
+2. **Time and load:** does growth scale with requests, sessions, jobs, or uptime?
+3. **Limits:** `-Xmx`, container limit, native/direct memory constraints.
+4. **GC:** pre/post-GC heap used, GC time, committed heap.
+5. **Threads/class loading:** thread count, class loader count, pool/queue/cache sizes.
+6. **Recent changes:** deployments, feature flags, traffic shifts, or new libraries.
 
-Ví dụ bảng theo dõi:
+Example tracking table:
 
-| Thời điểm | Tải tương đương? | Heap used sau GC | RSS | Nhận xét |
+| Timestamp | Equivalent load? | Post-GC heap used | RSS | Notes |
 |---|---|---|---|---|
-| T0 | Có | 380 MiB | 820 MiB | Sau warm-up |
-| T1 | Có | 520 MiB | 960 MiB | Sau 1 vòng xử lý |
-| T2 | Có | 690 MiB | 1.13 GiB | Sau 2 vòng xử lý |
-| T3 | Có | 840 MiB | 1.28 GiB | Sau 3 vòng xử lý |
+| T0 | Yes | 380 MiB | 820 MiB | After warm-up |
+| T1 | Yes | 520 MiB | 960 MiB | After 1 workload cycle |
+| T2 | Yes | 690 MiB | 1.13 GiB | After 2 workload cycles |
+| T3 | Yes | 840 MiB | 1.28 GiB | After 3 workload cycles |
 
-Đây là **dữ liệu minh họa**, không phải số đo thật của hệ thống. Một xu hướng live heap tăng qua những chu kỳ tương tự đáng điều tra, nhưng phải xét thêm cache warm-up, request in-flight, GC timing và cấu hình heap.
+These are **illustrative numbers**, not real measurements. An upward live-heap trend across similar cycles merits investigation, while also checking cache warm-up, in-flight requests, GC timing, and heap settings.
 
-## 9. Các công cụ hiện hành và vai trò
+## 9. Current Tools and Their Roles
 
-| Công cụ | Tác dụng chính | Điểm cần nhớ |
+| Tool | Primary role | Notes |
 |---|---|---|
-| **`jcmd`** | Gửi lệnh chẩn đoán tới JVM đang chạy | Một số lệnh như heap dump có tác động cao |
-| **JFR** | Thu thập sự kiện theo thời gian, gồm allocation sample, GC, thread, CPU | Lựa chọn recording settings hợp lý |
-| **`jfr` CLI** | Xem summary hoặc in các event trong tệp `.jfr` | Không thay thế phân tích heap graph |
-| **Java Mission Control (JMC)** | Phân tích bản ghi JFR trực quan | Xem hot allocation sites/stacks, GC |
-| **Eclipse Memory Analyzer (MAT)** | Phân tích HPROF: histogram, dominator, GC roots | Công cụ phù hợp để tìm retained objects |
-| **JMX / `MemoryMXBean`** | Theo dõi sử dụng heap và non-heap | Dùng để so sánh trước/sau |
-| **Native Memory Tracking (NMT)** | Tổng hợp các vùng native do HotSpot quản lý | Không bao phủ toàn bộ `malloc` từ thư viện ngoài |
-| **OS/container metrics** | RSS, giới hạn bộ nhớ và tình trạng kill process | Cần kết hợp với dữ liệu JVM |
+| **`jcmd`** | Send diagnostic commands to a running JVM | Commands like heap dump are high impact |
+| **JFR** | Collect time-series events including allocation samples, GC, threads, CPU | Pick appropriate recording settings |
+| **`jfr` CLI** | Summarize or print events from `.jfr` files | Does not replace heap graph analysis |
+| **Java Mission Control (JMC)** | Visually analyze JFR recordings | Inspect hot allocation sites/stacks and GC |
+| **Eclipse Memory Analyzer (MAT)** | Analyze HPROF: histograms, dominators, GC roots | Suitable tool for finding retained objects |
+| **JMX / `MemoryMXBean`** | Track heap and non-heap usage | Useful for before/after comparisons |
+| **Native Memory Tracking (NMT)** | Summarize HotSpot-managed native regions | Does not cover all `malloc` calls from external libraries |
+| **OS/container metrics** | RSS, memory limits, and OOM-kill events | Must be correlated with JVM data |
 
-### 9.1. Không tìm "một công cụ làm mọi việc"
+### 9.1. Do not look for "one tool to do everything"
 
-Một HPROF có thể cho biết vì sao một cache giữ object nhưng **không nhất thiết lưu stack trace tại nơi mọi object đã được cấp phát**. JFR allocation profiling giúp tìm stack tạo object nhưng không chứng minh chúng vẫn đang sống.
+An HPROF shows why a cache retains objects, yet **does not necessarily record the stack trace where every object was allocated**. JFR allocation profiling finds allocation stacks, but does not prove those objects remain alive.
 
-## 10. Cảnh báo khi thu thập dữ liệu từ production
+## 10. Production Collection Precautions
 
-### 10.1. Heap dump có thể dừng ứng dụng
+### 10.1. Heap dumps can pause the application
 
-Tạo heap dump thường là thao tác **high impact**; có thể gây pause dài và sử dụng nhiều CPU/I/O và dung lượng đĩa. Tùy lệnh/tùy chọn, JVM có thể yêu cầu full GC trước khi xuất dump.
+Creating a heap dump is typically a **high-impact** operation; it can trigger long pauses and consume substantial CPU, I/O, and disk space. Depending on command/options, the JVM may run a full GC before writing the dump.
 
-Trước khi chụp dump:
+Before taking a dump:
 
-- Chọn thời điểm/instance phù hợp với khả năng chấp nhận pause.
-- Kiểm tra dung lượng đĩa trống và quyền ghi.
-- Không ghi dump vào filesystem có nguy cơ làm đầy volume dữ liệu quan trọng.
-- Có kế hoạch bảo mật vì HPROF có thể chứa PII, token, mật khẩu và dữ liệu nghiệp vụ.
-- Ghi lại PID, thời điểm, phiên bản JDK, cấu hình JVM và mức tải.
-- Giới hạn số dump cần thu; không làm định kỳ dày đặc mà chưa đánh giá tác động.
+- Pick a time/instance able to tolerate the pause.
+- Verify free disk space and write permissions.
+- Never write dumps onto a filesystem where filling it threatens critical volumes.
+- Plan for security because HPROF files can contain PII, tokens, passwords, and business data.
+- Record PID, timestamp, JDK version, JVM flags, and current load.
+- Limit how many dumps you capture; never schedule frequent dumps without impact assessment.
 
-### 10.2. JFR ít xâm lấn hơn trong nhiều tình huống, nhưng không miễn phí
+### 10.2. JFR is less intrusive in many scenarios, but not free
 
-JFR được thiết kế để có chi phí tương đối thấp ở cấu hình phù hợp. Tuy vậy, bật các event chi tiết hoặc stack traces với tần suất lớn vẫn có overhead. Hãy chọn sự kiện phù hợp, thời gian ghi và nơi lưu recording.
+JFR is designed for relatively low cost under suitable settings. Even so, enabling detailed events or frequent stack traces still carries overhead. Choose events, recording duration, and storage locations carefully.
 
-### 10.3. Không đưa heap dump lên dịch vụ phân tích công khai tùy tiện
+### 10.3. Never upload heap dumps to untrusted public analyzers
 
-Trong môi trường tổ chức, heap dump thường có mức nhạy cảm gần với bản sao dữ liệu đang xử lý. Chỉ dùng công cụ và máy phân tích được phê duyệt; áp dụng mã hóa, least privilege và xóa dữ liệu sau điều tra.
+In organizational environments, heap dumps often have sensitivity close to a copy of live processed data. Use approved tools and analysis hosts only; enforce encryption, least privilege, and deletion after investigation.
 
-## 11. Xác định JVM cần chẩn đoán
+## 11. Identifying the Target JVM
 
-`jcmd` là công cụ thuộc JDK, nên chạy từ môi trường có quyền tương thích để attach tới JVM đích.
+`jcmd` belongs to the JDK and should run from an environment with compatible permissions to attach to the target JVM.
 
-Liệt kê tiến trình Java có thể attach:
+List attachable Java processes:
 
 ```bash
 jcmd -l
 ```
 
-Ví dụ kết quả minh họa:
+Illustrative output example:
 
 ```text
 12345 com.example.Main
 23456 jdk.jcmd/sun.tools.jcmd.JCmd -l
 ```
 
-Ở các ví dụ tiếp theo, **12345 chỉ là PID giả định**. Thay bằng PID thực tế từ môi trường được phép; không gõ dấu ngoặc nhọn `<pid>` trong shell vì chúng có thể được hiểu là ký hiệu chuyển hướng.
+In the following examples, **12345 is only a placeholder PID**. Replace it with a real authorized PID; do not type angle brackets `<pid>` literally in shells, as shells interpret them as redirection operators.
 
-### 11.1. Giới hạn của attach
+### 11.1. Limitations of attach
 
-Attach có thể không hoạt động nếu:
+Attach may fail if:
 
-- PID thuộc user hoặc container namespace khác.
-- JVM không cho phép attach trong cấu hình hiện tại.
-- Ứng dụng chạy với quyền/điều kiện bảo mật hạn chế.
-- Công cụ JDK/JVM đích có phiên bản hoặc kiến trúc không tương thích.
-- JVM đang trong tình trạng treo hoặc thiếu tài nguyên nghiêm trọng.
+- The PID belongs to a different user or container namespace.
+- The JVM disables attach in its current configuration.
+- The application runs with restricted permissions/security constraints.
+- The JDK tool and target JVM have incompatible versions or architectures.
+- The JVM is hung or severely starved of resources.
 
-Không tự động kết luận "không tìm thấy PID" nghĩa tiến trình Java không còn chạy; xác minh theo process/container metrics và quyền truy cập.
+Do not automatically assume "PID not found" means the Java process died; verify via process/container metrics and permissions.
 
-## 12. Dùng jcmd kiểm tra heap trước khi dump
+## 12. Inspecting the Heap with `jcmd` Before Dumping
 
-Các lệnh minh họa cho JVM PID 12345:
+Illustrative commands for JVM PID 12345:
 
 ```bash
 jcmd 12345 GC.heap_info
 jcmd 12345 GC.class_histogram
 ```
 
-**`GC.heap_info`** cung cấp thông tin vùng heap tùy GC. **`GC.class_histogram`** thống kê số instance và tổng shallow bytes theo class trong heap tại thời điểm quan sát.
+**`GC.heap_info`** reports heap region details depending on the GC. **`GC.class_histogram`** tabulates instance counts and total shallow bytes by class in the heap at observation time.
 
-Ví dụ bảng histogram rút gọn:
+Abbreviated illustrative histogram:
 
 ```text
 #instances       #bytes     Class
@@ -337,136 +337,136 @@ Ví dụ bảng histogram rút gọn:
    40000           1920000  java.util.HashMap$Node
 ```
 
-Đây là số liệu **minh họa**, không phải format cố định cho mọi JDK. `[B` là tên descriptor của mảng `byte[]`.
+These numbers are **illustrative**, not a fixed format across all JDKs. `[B` is the internal descriptor for a `byte[]` array.
 
-### 12.1. Histogram không cho biết ai giữ object
+### 12.1. A histogram does not reveal who retains the objects
 
-Histogram có thể nói "có nhiều `byte[]`", nhưng không tự xác định:
+A histogram can report "many `byte[]` exist," but cannot determine by itself:
 
-- Mảng nào thuộc cache?
-- Ai giữ mảng?
-- Có bao nhiêu mảng còn sống vì request đang xử lý?
-- Có phải những mảng đó đã hết hữu ích?
+- Which arrays belong to a cache?
+- Who holds references to them?
+- How many arrays are alive solely for in-flight requests?
+- Whether those arrays are already obsolete?
 
-Để xác định owner, cần **heap dump + reference graph**.
+To identify owners, you need a **heap dump + reference graph**.
 
-### 12.2. Histogram cũng có chi phí
+### 12.2. Histograms also have a cost
 
-`GC.class_histogram` có thể yêu cầu quét heap và tùy chọn liên quan có thể tác động tới GC/pause. Không xem đây là lệnh đo "miễn phí" có thể gọi liên tục trên production.
+`GC.class_histogram` may scan the heap and related options can impact GC/pauses. Do not treat it as a "free" command safe to poll continuously in production.
 
-## 13. Tạo HPROF heap dump bằng jcmd
+## 13. Creating an HPROF Heap Dump with `jcmd`
 
-Với JVM PID 12345:
+For JVM PID 12345:
 
 ```bash
 jcmd 12345 GC.heap_dump /secure/dumps/heap-t1.hprof
 ```
 
-Chuẩn bị **thư mục đích tồn tại, đủ dung lượng và chỉ user được phép đọc** trước khi chạy. Đường dẫn phải là đường mà **tiến trình JVM đích có thể ghi**; với container, đường dẫn nhìn từ host không nhất thiết giống đường dẫn trong container.
+Ensure **the destination directory exists, has enough space, and is readable only by authorized users** before running. The path must be writable by the **target JVM process**; in containers, host paths do not necessarily match container paths.
 
-### 13.1. Full GC và tùy chọn -all
+### 13.1. Full GC and the `-all` option
 
-Mặc định, `GC.heap_dump` thường yêu cầu full GC trước khi dump, nên dump tập trung vào dữ liệu còn sống sau khi collector có cơ hội thu hồi object không còn reachable. Tùy chọn `-all` yêu cầu đưa cả object không còn reachable vào dump và tránh yêu cầu full GC trước khi tạo dump theo contract hiện hành của công cụ:
+By default, `GC.heap_dump` generally requests a full GC before dumping, focusing the dump on live data remaining after the collector can reclaim unreachable objects. The `-all` option includes unreachable objects in the dump and avoids requesting a full GC beforehand per the tool's current contract:
 
 ```bash
 jcmd 12345 GC.heap_dump -all /secure/dumps/heap-all.hprof
 ```
 
-**Hai cách thu thập trả lời những câu hỏi khác nhau**:
+**These two modes answer different questions**:
 
-| Dump mặc định | Dump dùng `-all` |
+| Default dump | Dump with `-all` |
 |---|---|
-| Có thể kích hoạt full GC trước khi dump | Bao gồm cả object không còn reachable |
-| Thường phù hợp khi phân tích live retention | Hữu ích cho một số phân tích object trước GC |
-| Có pause/chi phí GC và I/O | Vẫn có chi phí lớn; nhiều object không còn sống có thể gây nhiễu |
-| Không phải ảnh chụp "chưa từng có GC" | Không nên xem mọi object trong dump là leak |
+| May trigger a full GC before dumping | Includes unreachable objects as well |
+| Often better suited for live-retention analysis | Useful for certain pre-GC object analyses |
+| Incurs GC pause/cost and I/O | Still incurs heavy cost; dead objects can add noise |
+| Not a "never-collected" snapshot | Not every object in the dump represents a leak |
 
-Khi điều tra đối tượng **bị giữ lâu**, dump sau GC thường dễ diễn giải hơn, nhưng tác động của full GC cần được cân nhắc.
+When investigating **long-retained objects**, a post-GC dump is usually easier to interpret, though the full GC pause must be weighed.
 
-### 13.2. HPROF không phải định dạng text
+### 13.2. HPROF is not a text format
 
-Heap dump là tệp nhị phân, có thể rất lớn. Không mở bằng editor rồi tự suy object graph. Dùng MAT hoặc công cụ heap viewer tương thích với định dạng dump và JDK.
+A heap dump is a binary file that can be huge. Do not open it in a text editor and guess at the object graph. Use MAT or a heap viewer compatible with the dump format and JDK.
 
-### 13.3. Dump không nhất thiết bằng -Xmx
+### 13.3. Dump size does not necessarily equal `-Xmx`
 
-Kích thước tệp HPROF phụ thuộc lượng object, thông tin dump và định dạng/khả năng nén của công cụ. Không suy rằng `-Xmx2g` thì tệp dump luôn đúng 2 GiB. Phải kiểm tra disk space theo trường hợp xấu có dự phòng.
+HPROF file size depends on object volume, dump metadata, and tool compression/formatting. Do not assume `-Xmx2g` guarantees a 2 GiB dump file. Check disk space with headroom for worst-case scenarios.
 
-## 14. Tự động ghi heap dump khi Java heap OOM
+## 14. Automatically Writing a Heap Dump on Java Heap OOM
 
-Thêm vào **JVM startup options** khi triển khai ứng dụng:
+Add to **JVM startup options** when deploying the application:
 
 ```bash
 -XX:+HeapDumpOnOutOfMemoryError
 -XX:HeapDumpPath=/secure/dumps
 ```
 
-Ví dụ lệnh chạy một ứng dụng minh họa:
+Illustrative launch command:
 
 ```bash
 java -Xmx256m -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/secure/dumps -jar my-app.jar
 ```
 
-`my-app.jar` chỉ là tên minh họa. Thư mục `/secure/dumps` cần tồn tại và có quyền ghi.
+`my-app.jar` is just an example name. `/secure/dumps` must exist and be writable.
 
-### 14.1. Vì sao không chỉ bật flag này là đủ?
+### 14.1. Why enabling this flag alone is not enough
 
-- JVM có thể bị OS/container OOM killer chấm dứt trước khi ghi dump.
-- Đĩa có thể không đủ chỗ.
-- Một số lỗi native/resource không cho phép thu được Java heap dump hữu ích.
-- Dump tạo đúng lúc OOM có thể chứa nhiều object từ trạng thái bất thường, cần so sánh với tình huống bình thường.
-- Dump có thể tiết lộ dữ liệu nhạy cảm và phải được quản lý.
+- The OS/container OOM killer may terminate the JVM before the dump finishes writing.
+- Disk space may be exhausted.
+- Native/resource exhaustion errors may prevent writing a useful Java heap dump.
+- A dump captured at OOM may contain abnormal transient objects and needs comparison against normal operation.
+- Dumps can expose sensitive data and must be managed securely.
 
-Với sự cố có thể tái hiện trong môi trường thử nghiệm, đôi khi tốt hơn là thu một dump **trước khi OOM** và một dump sau vài vòng workload để xác định xu hướng.
+For issues reproducible in test environments, it is often better to capture one dump **before OOM** and another after several workload cycles to confirm the growth trend.
 
-## 15. Quy trình hai hoặc ba snapshot để tìm retained growth
+## 15. Two- or Three-Snapshot Workflow for Finding Retained Growth
 
-Một ảnh chụp tại T1 giúp biết object graph lúc đó, nhưng **không tự chứng minh tăng trưởng theo thời gian**.
+A snapshot at T1 reveals the object graph at that instant, yet **cannot by itself prove growth over time**.
 
-Quy trình tốt:
+Solid workflow:
 
-1. **T0 — sau warm-up:** ứng dụng đã qua khởi tạo và bắt đầu ở trạng thái ổn định. Thu metrics và nếu được phép, dump baseline.
-2. **T1 — sau một vòng workload chuẩn:** chạy cùng loại request/batch, chờ tác vụ in-flight kết thúc, thu metrics và dump.
-3. **T2 — sau nhiều vòng tương đương:** lặp workload, thu metrics/dump lần nữa.
-4. So sánh số instance, shallow/retained size của các object liên quan và **đường giữ từ GC roots**.
-5. Đối chiếu biến động với số session/job hợp lệ còn đang hoạt động.
+1. **T0 — post-warm-up:** the application is initialized and at steady state. Collect metrics and, if permitted, a baseline dump.
+2. **T1 — after one standard workload cycle:** run the same request/batch mix, wait for in-flight work to drain, collect metrics and dump.
+3. **T2 — after multiple equivalent cycles:** repeat the workload and capture metrics/dump again.
+4. Compare instance counts, shallow/retained sizes of suspect classes, and **retaining paths from GC roots**.
+5. Cross-check changes against the count of legitimate active sessions or jobs.
 
-### 15.1. Đảm bảo điều kiện so sánh
+### 15.1. Ensuring comparable conditions
 
-So sánh dễ sai khi:
+Comparisons go wrong when:
 
-- T0 còn trong warm-up, T2 đã load toàn bộ cache.
-- T0 có 10 request/s, T2 có 1000 request/s.
-- T1 còn nhiều request đang chạy, T2 đã idle.
-- Một dump được thực hiện sau full GC, dump kia dùng `-all`.
-- Ứng dụng vừa deploy phiên bản khác hoặc thay đổi `-Xmx`/GC.
-- Dữ liệu nghiệp vụ hợp lệ thực sự tăng.
+- T0 was still warming up, while T2 had populated full caches.
+- T0 ran 10 requests/s, while T2 ran 1,000 requests/s.
+- T1 had many in-flight requests, while T2 was idle.
+- One dump ran after full GC while the other used `-all`.
+- A different version was deployed or `-Xmx`/GC settings changed between snapshots.
+- Legitimate business data actually grew.
 
-Các bản ghi nên đi kèm **cùng thông số tải, trạng thái và cấu hình**. Nếu không thể tạo điều kiện tương đương, báo rõ giới hạn của kết luận.
+Recordings should carry **matching load, state, and configuration metadata**. If identical conditions are impossible, state the limitations of your conclusion explicitly.
 
-### 15.2. Đừng gọi System.gc() như một cách sửa leak
+### 15.2. Do not call `System.gc()` as a leak fix
 
-`System.gc()` là yêu cầu GC, không phải bảo đảm thu hồi một object còn reachable. Gọi nó định kỳ có thể ảnh hưởng latency và che giấu vấn đề thực.
+`System.gc()` is a hint requesting GC, not a guarantee, and cannot reclaim reachable objects. Calling it periodically hurts latency and masks real issues.
 
-Trong môi trường thử nghiệm, GC có chủ đích đôi khi giúp so sánh live heap, nhưng cần hiểu chính sách JVM và không áp dụng đại trà ở production.
+In test environments, deliberate GC sometimes helps compare live heap, provided you understand JVM policies and never ship it indiscriminately to production.
 
-## 16. Phân tích HPROF trong Eclipse Memory Analyzer
+## 16. Analyzing HPROF in Eclipse Memory Analyzer
 
-Sau khi lấy HPROF, quy trình thường dùng trong **Eclipse MAT**:
+After obtaining an HPROF file, the typical workflow in **Eclipse MAT** is:
 
-1. Mở tệp dump trong môi trường phân tích được phép.
-2. Đọc phần tổng quan (heap overview).
-3. Xem **Histogram** để xác định các class có instance count/shallow heap cao.
-4. Xem **Dominator Tree** để tìm owner giữ retained heap lớn.
-5. Chọn object/collection nghi vấn và xem **Path to GC Roots**.
-6. Nếu hữu ích, loại những loại reference không phải strong trong một phép phân tích phù hợp để xem giữ thực tế.
-7. So sánh với dump baseline hoặc cùng workload ở thời điểm khác.
-8. Truy ngược owner tới code chịu trách nhiệm giữ/xóa dữ liệu.
+1. Open the dump in an authorized analysis environment.
+2. Review the heap overview.
+3. Open the **Histogram** to spot classes with high instance counts or shallow heap.
+4. Open the **Dominator Tree** to find owners retaining large retained heaps.
+5. Select suspect objects/collections and inspect **Path to GC Roots**.
+6. Where helpful, exclude non-strong references in an appropriate query to focus on true strong retention.
+7. Compare against a baseline dump or another point under identical workload.
+8. Trace the owner back to source code responsible for storing/removing data.
 
-Tên menu cụ thể có thể thay đổi theo phiên bản MAT; cốt lõi là **Histogram → Dominator → GC roots → ownership**.
+Exact menu labels vary across MAT versions; the core pattern is **Histogram → Dominator → GC roots → ownership**.
 
-### 16.1. Ví dụ từ kết quả điều tra
+### 16.1. Example investigation outcome
 
-Giả sử MAT cho thấy:
+Suppose MAT reports:
 
 ```text
 Class                                  Shallow Heap   Retained Heap
@@ -475,7 +475,7 @@ java.util.ArrayList                          24 B           85 MiB
 byte[65536] x 1300                         ~85 MiB          ...
 ```
 
-Những số trên chỉ minh họa. Nếu path to GC roots là:
+Those figures are illustrative. If the path to GC roots shows:
 
 ```text
 System ClassLoader
@@ -485,21 +485,21 @@ System ClassLoader
    -> byte[] payload
 ```
 
-thì giả thuyết hợp lý là một **static collection giữ payload lâu hơn vòng đời request**. Bước tiếp theo là kiểm tra yêu cầu nghiệp vụ và chính sách eviction, không phải sửa `ArrayList`.
+then a reasonable hypothesis is a **static collection retaining payloads longer than the request lifecycle**. Next, verify business requirements and eviction policy—do not try to "fix `ArrayList`."
 
-### 16.2. Leak Suspects là manh mối, không phải kết luận
+### 16.2. Leak Suspects are clues, not verdicts
 
-MAT có thể đưa ra các nghi vấn tự động. Hãy xác minh:
+MAT can generate automated Leak Suspects reports. Verify:
 
-- Có phải cache/chương trình cố ý giữ object?
-- Có giới hạn hoặc TTL không?
-- Object lẽ ra sống đến lúc nào?
-- Retained size có tăng sau workload lặp lại?
-- Có root path tương ứng với logic lưu giữ ngoài dự kiến không?
+- Is this cache/structure supposed to retain objects intentionally?
+- Is there a size bound or TTL?
+- How long were the objects expected to live?
+- Does retained size grow across repeated workload cycles?
+- Does the root path correspond to unintended retention logic?
 
-Một cache hợp lệ cũng có thể đứng đầu dominator tree.
+A completely legitimate cache can still sit at the top of the dominator tree.
 
-## 17. Các kiểu leak thường gặp: static collection và cache không giới hạn
+## 17. Common Leak Patterns: Static Collections and Unbounded Caches
 
 Anti-pattern:
 
@@ -514,22 +514,22 @@ final class Cache {
 }
 ```
 
-`ConcurrentHashMap` thread-safe cho các thao tác nó hỗ trợ, nhưng **không có giới hạn tự động**. Nếu key mới được thêm mãi mà không xóa, số phần tử và memory retention có thể tăng vô hạn.
+`ConcurrentHashMap` is thread-safe for its supported operations, yet **has no automatic capacity limit**. If new keys keep arriving without eviction, entry count and retained memory can grow indefinitely.
 
-Cách sửa tùy nghiệp vụ:
+Fixes depend on business needs:
 
-- Giới hạn số entry và/hoặc tổng trọng lượng byte.
-- TTL, idle expiry hoặc eviction policy.
-- Quy tắc invalidation trên sự kiện dữ liệu thay đổi.
-- Đặt cache theo vòng đời component phù hợp.
-- Đo cache hit rate, số phần tử và trọng lượng.
-- Dùng thư viện cache có cơ chế giới hạn được kiểm chứng nếu ứng dụng cần chính sách phức tạp.
+- Bound entry count and/or total byte weight.
+- Configure TTL, idle expiry, or an eviction policy.
+- Define invalidation rules on data-change events.
+- Scope the cache to an appropriate component lifecycle.
+- Track cache hit rate, entry count, and weight metrics.
+- Use a proven bounded caching library if complex policies are needed.
 
-**Không phải cứ dùng WeakReference là sửa được mọi cache leak.** Weak/soft references có ngữ nghĩa GC riêng, không thay thế chính sách kích thước, tính nhất quán và vòng đời nghiệp vụ.
+**Simply switching to `WeakReference` does not fix every cache leak.** Weak/soft references carry specific GC semantics and do not replace size bounds, consistency guarantees, and business lifecycles.
 
-## 18. Runnable demo: object bị giữ ngoài dự kiến và biến thể có giới hạn
+## 18. Runnable Demo: Unintended Retention vs. Bounded Variant
 
-Tạo file `HeapRetentionDemo.java`. Chương trình **cố ý giữ một lượng bộ nhớ có giới hạn nhỏ** để minh họa khác biệt giữa trạng thái tích lũy và trạng thái được thay thế theo từng lượt. Nó **không cố tạo OutOfMemoryError**.
+Create `HeapRetentionDemo.java`. The program **intentionally retains a small bounded amount of memory** to illustrate the difference between accumulating state and replacing state per round. It **does not attempt to trigger `OutOfMemoryError`**.
 
 ```java
 import java.lang.management.ManagementFactory;
@@ -562,14 +562,14 @@ public final class HeapRetentionDemo {
 
         for (int round = 1; round <= ROUNDS; round++) {
             if (bounded) {
-                // Không giữ payload của vòng workload trước.
+                // Do not retain payloads from previous workload rounds.
                 RETAINED.clear();
             }
 
             for (int i = 0; i < BLOCKS_PER_ROUND; i++) {
                 byte[] block = new byte[BLOCK_SIZE];
 
-                // Ghi thử để dữ liệu có thật trong workload mô phỏng.
+                // Touch data so the simulated workload uses real memory.
                 block[0] = (byte) round;
                 RETAINED.add(block);
             }
@@ -585,7 +585,7 @@ public final class HeapRetentionDemo {
                     used / 1024
             );
 
-            // Khoảng dừng để người học quan sát/chụp snapshot.
+            // Pause so the learner can observe or capture snapshots.
             Thread.sleep(2_000L);
         }
 
@@ -594,80 +594,80 @@ public final class HeapRetentionDemo {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac HeapRetentionDemo.java
 ```
 
-Chạy chế độ giữ toàn bộ payload:
+Run the mode that retains all payloads:
 
 ```bash
 java -Xms128m -Xmx128m HeapRetentionDemo retained
 ```
 
-Chạy chế độ có giới hạn theo từng lượt:
+Run the bounded per-round mode:
 
 ```bash
 java -Xms128m -Xmx128m HeapRetentionDemo bounded
 ```
 
-**Hai lệnh là hai lần chạy riêng biệt.** Chương trình in PID để có thể dùng `jcmd` từ phiên terminal khác trên cùng môi trường được phép.
+**The two commands are two separate runs.** The program prints its PID so you can run `jcmd` from another terminal in the same authorized environment.
 
-### 18.1. Kỳ vọng đối với chế độ retained
+### 18.1. Expectations for `retained` mode
 
-Sau 12 vòng, danh sách chứa `12 × 48 = 576` mảng, mỗi mảng khoảng 64 KiB payload. Tổng dung lượng payload xấp xỉ **36 MiB** chưa kể overhead đối tượng/mảng.
+After 12 rounds, the list holds `12 × 48 = 576` arrays, each with 64 KiB of payload—roughly **36 MiB** of payload excluding object/array headers.
 
-`RETAINED` là static root giữ danh sách, vì vậy những mảng này không thể được thu hồi khi chương trình đang chạy.
+`RETAINED` is a static root holding the list, so these arrays cannot be collected while the program is running.
 
-### 18.2. Kỳ vọng đối với chế độ bounded
+### 18.2. Expectations for `bounded` mode
 
-Mỗi vòng gọi `RETAINED.clear()` trước khi thêm 48 mảng mới. Danh sách chỉ giữ khoảng **3 MiB** payload ở cuối mỗi vòng; mảng của vòng trước trở nên eligible for GC nếu không còn đường tham chiếu nào khác.
+Each round calls `RETAINED.clear()` before adding 48 new arrays. The list retains only about **3 MiB** of payload at the end of each round; arrays from earlier rounds become eligible for GC if no other reference paths exist.
 
-### 18.3. Vì sao usedHeap không luôn giảm ngay?
+### 18.3. Why doesn't `usedHeap` always drop immediately?
 
-`getHeapMemoryUsage().getUsed()` đo heap used tại thời điểm gọi, **không yêu cầu GC chạy ngay**. Ở chế độ bounded, các object không còn reachable vẫn có thể chiếm vùng heap chưa được GC dọn. Do đó log usedHeap có thể tăng và sau GC mới giảm.
+`getHeapMemoryUsage().getUsed()` reads heap used at call time and **does not force GC to run immediately**. In `bounded` mode, unreachable objects may still occupy heap space until GC reclaims them. Thus `usedHeap` may climb temporarily and drop after GC runs.
 
-Đó là lý do phải đối chiếu **live retention**, GC timing và heap dump thay vì kết luận chỉ từ một chuỗi usedHeap tức thời.
+That is why you must examine **live retention**, GC timing, and heap dumps rather than concluding from raw instantaneous `usedHeap` numbers alone.
 
-### 18.4. Giới hạn của mô phỏng
+### 18.4. Simulation limits
 
-Đây là workload có giới hạn, không phải memory leak production. Trong ứng dụng thật, hệ thống có thể giữ dữ liệu hợp lệ lâu hơn hoặc có cách quản lý cache khác. Ví dụ chỉ cho thấy **cơ chế retention qua static root** và cách giải phóng tham chiếu làm dữ liệu đủ điều kiện được GC thu hồi.
+This is a bounded workload, not a production memory leak. Real applications may legitimately hold data longer or use different cache strategies. The example isolates **retention via a static root** and how releasing references makes data eligible for GC reclamation.
 
-## 19. Chụp heap dump và phân tích demo
+## 19. Capturing a Heap Dump and Analyzing the Demo
 
-Khi demo đang chạy, ghi lại PID thực. Giả sử chương trình in `PID: 12345`.
+While the demo runs, note the real PID. Suppose it prints `PID: 12345`.
 
-Ở terminal thứ hai:
+In a second terminal:
 
 ```bash
 jcmd 12345 GC.heap_info
 jcmd 12345 GC.class_histogram
 ```
 
-Nếu được phép và có đường dẫn trống phù hợp:
+If authorized and a suitable writable path is available:
 
 ```bash
 jcmd 12345 GC.heap_dump /secure/dumps/demo-retained.hprof
 ```
 
-Thay `/secure/dumps` bằng một thư mục thực sự tồn tại và có quyền ghi; đường dẫn chỉ là minh họa.
+Replace `/secure/dumps` with an existing writable directory; the path is illustrative.
 
-### 19.1. Những điều cần tìm trong MAT
+### 19.1. What to look for in MAT
 
-- Có bao nhiêu `byte[]`?
-- Tổng shallow heap của `byte[]` là bao nhiêu?
-- Có object `HeapRetentionDemo.RETAINED` hoặc backing array của `ArrayList` giữ mảng không?
-- Đường từ static field đến những mảng lớn có hợp lý không?
-- Sự khác nhau giữa `retained` và `bounded` khi tiến hành những vòng workload tương đương là gì?
+- How many `byte[]` instances exist?
+- What is the total shallow heap of `byte[]`?
+- Does `HeapRetentionDemo.RETAINED` or the `ArrayList` backing array retain those arrays?
+- Is the reference path from the static field to the large arrays expected?
+- How do `retained` and `bounded` differ across equivalent workload rounds?
 
-### 19.2. Không cần cố ý làm JVM crash để học
+### 19.2. You do not need to crash the JVM to learn
 
-Không tăng vòng lặp tới vô hạn hay giảm `-Xmx` quá thấp chỉ để tạo OOM. Mục tiêu là quan sát **ownership/retention** với lượng dữ liệu kiểm soát được.
+Do not raise the loop count infinitely or shrink `-Xmx` solely to provoke OOM. The goal is observing **ownership and retention** with controlled data.
 
-## 20. Bản sửa minh họa: một cache giới hạn số entry
+## 20. Illustrative Fix: An Entry-Bounded Cache
 
-Một chiến lược đơn giản cho dữ liệu nhỏ là cache LRU bằng `LinkedHashMap` có giới hạn phần tử. Tạo file `BoundedCacheDemo.java`:
+A simple strategy for small datasets is an LRU cache built with a bounded `LinkedHashMap`. Create `BoundedCacheDemo.java`:
 
 ```java
 import java.util.Collections;
@@ -714,30 +714,30 @@ public final class BoundedCacheDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac BoundedCacheDemo.java
 java BoundedCacheDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Cache entries: 100
 ```
 
-### 20.1. Giới hạn theo count chưa phải giới hạn bytes
+### 20.1. Bounding by count is not bounding by bytes
 
-Nếu mỗi entry có dung lượng khác nhau, `MAX_ENTRIES=100` vẫn có thể giữ hàng gigabyte dữ liệu. Một cache production có thể cần giới hạn **weight theo byte**, TTL, eviction metrics và xử lý giá trị lớn. `LinkedHashMap` trong ví dụ là giải pháp minh họa, không phải thay thế mọi chức năng của cache chuyên dụng.
+If entries vary in size, `MAX_ENTRIES=100` could still retain gigabytes of data. Production caches often need **byte-weight bounds**, TTLs, eviction metrics, and large-value handling. The `LinkedHashMap` example is illustrative, not a full replacement for dedicated caching libraries.
 
-### 20.2. Lưu ý về tính đồng thời
+### 20.2. Concurrency note
 
-`LinkedHashMap` không tự thread-safe. Ví dụ bọc trong `Collections.synchronizedMap` để các thao tác đơn giản như `put` và `size` được đồng bộ qua wrapper. Khi duyệt collection views hoặc thực hiện nhiều thao tác liên quan, vẫn cần theo hợp đồng đồng bộ của wrapper.
+`LinkedHashMap` is not inherently thread-safe. The example wraps it in `Collections.synchronizedMap` so simple operations like `put` and `size` synchronize on the wrapper. When iterating collection views or performing compound operations, follow the wrapper's synchronization contract.
 
-## 21. Leak do listener/callback không hủy đăng ký
+## 21. Leaks from Unregistered Listeners/Callbacks
 
-Một registry có thể giữ toàn bộ listener và những object được listener capture:
+A registry can retain all listeners and everything captured by those listeners:
 
 ```java
 final class EventBus {
@@ -754,13 +754,13 @@ final class EventBus {
 }
 ```
 
-Nếu component ngắn hạn đăng ký listener tới event bus sống toàn ứng dụng mà không unsubscribe, listener có thể kéo theo:
+If a short-lived component registers a listener on an application-wide event bus without unsubscribing, the listener can keep alive:
 
-- Component, view hoặc request context.
-- Dữ liệu trong lambda capture.
-- Kết nối tới những object khác trong graph.
+- The component, view, or request context.
+- Data captured inside lambdas.
+- Connections to other objects in the graph.
 
-Mẫu thiết kế tốt hơn là subscription có `close()`:
+A cleaner design returns a closeable subscription:
 
 ```java
 interface Subscription extends AutoCloseable {
@@ -769,13 +769,13 @@ interface Subscription extends AutoCloseable {
 }
 ```
 
-Lưu lại subscription, đóng khi component không còn dùng. Nếu nhiều thread cùng đăng ký/phát sự kiện/hủy đăng ký, registry cần thread-safety và ngữ nghĩa đồng bộ phù hợp.
+Keep the subscription and close it when the component is disposed. If multiple threads register, emit events, or unsubscribe concurrently, the registry needs proper thread-safety and synchronization semantics.
 
-## 22. Leak do ThreadLocal và long-lived worker
+## 22. Leaks from `ThreadLocal` and Long-Lived Workers
 
-`ThreadLocal` gắn dữ liệu theo thread, không theo request. Với platform-thread pool, worker có thể sống rất lâu.
+`ThreadLocal` binds data to a thread, not to a request. In a platform-thread pool, workers can live for a very long time.
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```java
 private static final ThreadLocal<byte[]> SCRATCH =
@@ -784,173 +784,173 @@ private static final ThreadLocal<byte[]> SCRATCH =
 static void process() {
     SCRATCH.set(new byte[1024 * 1024]);
 
-    // Nếu không remove, dữ liệu có thể còn gắn với worker
-    // sau khi request đã xong.
+    // Without remove(), data can stay attached to the worker
+    // after the request finishes.
 }
 ```
 
-Nếu dữ liệu chỉ cần trong phạm vi xử lý:
+If data is only needed within the processing scope:
 
 ```java
 static void processSafely() {
     SCRATCH.set(new byte[1024 * 1024]);
 
     try {
-        // Xử lý request bằng scratch buffer.
+        // Process request using the scratch buffer.
     } finally {
         SCRATCH.remove();
     }
 }
 ```
 
-**Chú ý:** `ThreadLocal.remove()` giải phóng binding của current thread; GC vẫn phụ thuộc các tham chiếu khác. Không mặc định mọi object trong ThreadLocal đều là leak; vấn đề nằm ở **vòng đời không phù hợp**.
+**Note:** `ThreadLocal.remove()` clears the current thread's binding; GC still depends on other references. Do not assume every `ThreadLocal` object is a leak; the issue is **mismatched lifecycle**.
 
-Virtual threads hiện hành cũng có ThreadLocal, nhưng mô hình thread-per-task thường làm vòng đời thread ngắn hơn. Điều đó không thay thế việc tránh giữ dữ liệu lớn hoặc secret trong ThreadLocal khi không cần.
+Modern virtual threads also support `ThreadLocal`, though the thread-per-task model typically shortens thread lifetimes. Even so, avoid storing large data or secrets in `ThreadLocal` unnecessarily.
 
-## 23. Leak do task queue và CompletableFuture graph
+## 23. Leaks from Task Queues and `CompletableFuture` Graphs
 
-Một executor hữu hạn có thể bị quá tải vì producer gửi nhanh hơn worker xử lý:
+A bounded executor can be overwhelmed when producers submit faster than workers process:
 
 ```java
 java.util.concurrent.ExecutorService executor =
         java.util.concurrent.Executors.newFixedThreadPool(4);
 
-// Nếu cứ submit nhanh mà không có backpressure, hàng đợi
-// của fixed thread pool có thể tăng rất lớn.
+// Submitting rapidly without backpressure can cause a fixed thread pool's
+// unbounded queue to grow enormously.
 ```
 
-Mỗi task bị xếp hàng có thể capture:
+Each queued task can capture:
 
-- Payload lớn.
-- Request context.
-- References tới domain object.
-- Chuỗi `CompletableFuture` chưa hoàn tất.
-- Exception hoặc kết quả của các stage.
+- Large payloads.
+- Request contexts.
+- References to domain objects.
+- Uncompleted `CompletableFuture` chains.
+- Exceptions or intermediate stage results.
 
-Trong heap dump, dominator có thể là **work queue** hoặc một future chain, không phải cache.
+In a heap dump, the dominator may be a **work queue** or future chain rather than a cache.
 
-Hướng xử lý:
+Mitigations:
 
-- Hạn chế admission/task queue.
-- Dùng bounded executor/queue hoặc semaphore khi phù hợp.
-- Không capture cả request nếu task chỉ cần một ID.
-- Hủy/hoàn tất task đúng vòng đời, không để future pending vô hạn.
-- Xử lý timeout và cleanup tài nguyên ngoài.
+- Bound admission/task queues.
+- Use bounded executors/queues or semaphores where appropriate.
+- Do not capture an entire request object when the task only needs an ID.
+- Complete or cancel tasks cleanly within lifecycle bounds; avoid leaving futures pending forever.
+- Handle timeouts and clean up external resources.
 
-Không phải mọi `CompletableFuture` chain đều leak. Cần xác định ai đang giữ future chưa dùng và vì sao completion không xảy ra.
+Not every `CompletableFuture` chain is a leak. Identify who holds unused futures and why completion never occurred.
 
-## 24. Class loader leak và metaspace
+## 24. Class Loader Leaks and Metaspace
 
-Một server hỗ trợ redeploy/plugin có thể tạo nhiều class loader. Nếu class loader cũ vẫn được giữ bởi:
+A server supporting redeploys or plugins can create multiple class loaders. If an old class loader remains retained by:
 
-- Static registry ở vùng sống lâu.
-- Thread còn chạy.
-- ThreadLocal trên worker thuộc loader khác.
-- Listener hoặc callback không unregister.
-- JMX MBean hoặc resource chưa cleanup.
+- A static registry in a long-lived area.
+- A still-running thread.
+- A `ThreadLocal` on a worker belonging to another loader.
+- An unregistered listener or callback.
+- An uncleaned JMX MBean or resource.
 
-... thì các class và object liên quan có thể không được giải phóng đúng kỳ vọng.
+...then its classes and associated objects may fail to unload as expected.
 
-Triệu chứng có thể gồm:
+Symptoms can include:
 
-- Nhiều class loader tương tự còn sống qua các lần redeploy.
-- Metaspace tăng.
-- Heap dump có graph từ root tới class loader cũ.
+- Multiple similar class loaders remaining alive across redeploys.
+- Growing Metaspace usage.
+- Heap dump paths from GC roots to old class loaders.
 
-Đừng kết luận class loader leak chỉ từ `Metaspace committed` tăng; cần xem số class loaders/classes còn sống, GC/unloading activity và root paths.
+Do not diagnose a class loader leak solely from rising `Metaspace committed`; inspect live class loader/class counts, GC/unloading activity, and root paths.
 
-Với class loader leak, giải pháp thường là **dừng worker, xóa registry/ThreadLocal, đóng tài nguyên hoặc sửa ownership của plugin**, không tăng `-XX:MaxMetaspaceSize` một cách máy móc.
+For class loader leaks, the fix is usually **stopping workers, clearing registries/`ThreadLocal`s, closing resources, or fixing plugin ownership**—not blindly raising `-XX:MaxMetaspaceSize`.
 
-## 25. JFR: ghi allocation profiling theo thời gian
+## 25. JFR: Recording Allocation Profiling Over Time
 
-**Java Flight Recorder (JFR)** thu thập sự kiện từ JVM và ứng dụng. Đối với memory investigation, JFR có thể cung cấp:
+**Java Flight Recorder (JFR)** collects events from the JVM and application. For memory investigations, JFR can provide:
 
-- Allocation samples và các stack trace liên quan.
-- GC activity, heap statistics và pause timeline.
-- Thread events, CPU và những dấu hiệu workload khác.
-- Trong một số cấu hình, thông tin old object/retention sampling.
+- Allocation samples and associated stack traces.
+- GC activity, heap statistics, and pause timelines.
+- Thread events, CPU, and workload signals.
+- In certain configurations, old-object/retention sampling data.
 
-JFR **không giống HPROF**: recording là các event theo thời gian, không phải một bản sao hoàn chỉnh của đồ thị heap.
+JFR **is not the same as HPROF**: a recording is a time series of events, not a complete snapshot of the entire heap graph.
 
-### 25.1. Khởi chạy recording trên JVM đang chạy
+### 25.1. Starting a recording on a running JVM
 
-Ví dụ với JVM PID 12345 và thư mục recording được phép:
+Example with JVM PID 12345 and an authorized recording directory:
 
 ```bash
 jcmd 12345 JFR.start name=memory-check settings=profile
 jcmd 12345 JFR.check
 ```
 
-Sau một khoảng hoạt động đại diện, lấy bản ghi:
+After a representative operating interval, capture the recording:
 
 ```bash
 jcmd 12345 JFR.dump name=memory-check filename=/secure/recordings/memory-check.jfr
 jcmd 12345 JFR.stop name=memory-check
 ```
 
-Trong đó:
+Where:
 
-- `JFR.start` khởi tạo recording có tên.
-- `settings=profile` yêu cầu cấu hình profile, thường thu thập dữ liệu chi tiết hơn cấu hình default.
-- `JFR.check` giúp xác minh recording hiện có.
-- `JFR.dump` ghi dữ liệu ra file tại thời điểm gọi.
-- `JFR.stop` kết thúc recording được chỉ định.
+- `JFR.start` starts a named recording.
+- `settings=profile` selects the profile configuration, generally capturing more detail than `default`.
+- `JFR.check` verifies active recordings.
+- `JFR.dump` writes collected data to a file at call time.
+- `JFR.stop` ends the specified recording.
 
-**Không mặc định rằng mọi event allocation cần thiết đều bật trong `profile` ở mọi JDK/cấu hình.** Xác minh nội dung tệp, sampling rate và recording settings trước khi diễn giải.
+**Do not assume every needed allocation event is enabled in `profile` on every JDK/configuration.** Verify file contents, sampling rate, and recording settings before interpreting.
 
-### 25.2. Khởi động JVM với recording
+### 25.2. Starting the JVM with a recording
 
-Có thể cấu hình recording từ đầu phiên chạy:
+You can also configure a recording from launch:
 
 ```bash
 java -XX:StartFlightRecording=name=memory-check,settings=profile,filename=/secure/recordings/startup.jfr,duration=5m -jar my-app.jar
 ```
 
-Đường dẫn và tên JAR là ví dụ. Chọn dung lượng ghi, giới hạn retention và storage dựa trên môi trường thực tế. Không ghi toàn bộ dữ liệu profiling liên tục vào volume có giới hạn mà không có cơ chế quản lý.
+The path and JAR name are examples. Choose recording size, retention limits, and storage based on your environment. Never write continuous profiling data onto a constrained volume without cleanup management.
 
-## 26. Phân tích JFR với jfr CLI và JMC
+## 26. Analyzing JFR with `jfr` CLI and JMC
 
-JDK cung cấp CLI `jfr` để kiểm tra một recording:
+The JDK includes the `jfr` CLI to inspect a recording:
 
 ```bash
 jfr summary /secure/recordings/memory-check.jfr
 ```
 
-Nếu recording có sự kiện `jdk.ObjectAllocationSample`, có thể in chúng:
+If the recording contains `jdk.ObjectAllocationSample` events, you can print them:
 
 ```bash
 jfr print --events jdk.ObjectAllocationSample /secure/recordings/memory-check.jfr
 ```
 
-Lệnh in event có thể tạo rất nhiều output. Trong thực tế, **JMC** thuận tiện hơn khi cần tổng hợp stack và so sánh allocation sites.
+Printing raw events can produce huge output. In practice, **JMC** is much handier for aggregating stacks and comparing allocation sites.
 
-### 26.1. Các trường thông tin cần chú ý
+### 26.1. Key fields to inspect
 
-| Trường thông tin | Ý nghĩa khi điều tra |
+| Field | Investigative meaning |
 |---|---|
-| Object class | Loại object được sample |
-| Allocation stack trace | Đường gọi tạo object |
-| Allocation weight/size | Ước lượng lượng cấp phát liên quan mẫu |
-| Event timestamp | Thời điểm allocation xảy ra |
-| Thread | Ngữ cảnh đang cấp phát |
-| GC/heap timeline | Ứng dụng có đang thu hồi object hiệu quả không |
+| Object class | Type of sampled object |
+| Allocation stack trace | Call path creating the object |
+| Allocation weight/size | Estimated allocation volume associated with the sample |
+| Event timestamp | When the allocation occurred |
+| Thread | Allocating execution context |
+| GC/heap timeline | Whether the application is reclaiming objects effectively |
 
-**Allocation sampling là phép lấy mẫu, không phải bộ đếm mọi lần `new`.** Không suy total number of allocations chính xác chỉ từ số event.
+**Allocation sampling is sampling, not an exact counter of every `new`.** Never infer exact total allocation counts solely from event counts.
 
-### 26.2. Event có thể khác theo cấu hình
+### 26.2. Events vary by configuration
 
-Các event liên quan có thể gồm:
+Relevant events can include:
 
-- `jdk.ObjectAllocationSample`: mẫu allocation có stack.
-- `jdk.ObjectAllocationInNewTLAB` và `jdk.ObjectAllocationOutsideTLAB`: nhóm sự kiện allocation theo TLAB khi được bật/cấu hình.
-- `jdk.GarbageCollection` và các sự kiện GC/heap liên quan.
-- `jdk.OldObjectSample` khi được cấu hình và có điều kiện thu mẫu thích hợp.
+- `jdk.ObjectAllocationSample`: sampled allocations with stacks.
+- `jdk.ObjectAllocationInNewTLAB` and `jdk.ObjectAllocationOutsideTLAB`: TLAB-based allocation events when enabled/configured.
+- `jdk.GarbageCollection` and related GC/heap events.
+- `jdk.OldObjectSample` when configured with appropriate sampling conditions.
 
-Đừng bật tất cả event chi tiết ở mức tối đa trên production mà chưa đo overhead. Với một custom `.jfc`, hãy kiểm tra đúng event name và event settings bằng JDK/JMC đang dùng.
+Do not enable all detailed events at maximum rate in production without measuring overhead. For custom `.jfc` configs, verify exact event names and settings with your target JDK/JMC.
 
-## 27. Allocation hot spot khác retained leak
+## 27. Allocation Hot Spots Differ from Retained Leaks
 
-Giả sử JMC hiển thị:
+Suppose JMC displays:
 
 ```text
 Allocation site                           Estimated allocation
@@ -959,38 +959,38 @@ StringBuilder.toString()                   1.1 GiB
 RequestArchive.handle()                    90 MiB
 ```
 
-Đây là ví dụ giả định. `JsonDecoder` có thể đứng đầu vì tạo rất nhiều object tạm, nhưng sau GC chúng không còn sống. `RequestArchive` có thể tạo ít hơn nhiều, nhưng tất cả byte[] vẫn được giữ trong static registry.
+This is a hypothetical example. `JsonDecoder` may rank first because it creates vast short-lived objects that die before the next GC. `RequestArchive` allocates far less, yet keeps every `byte[]` in a static registry.
 
-Cách điều tra:
+How to investigate:
 
-1. Dùng JFR xem stack nào tạo object nhiều.
-2. Chọn class đáng ngờ từ heap dump và xem retained size.
-3. Tìm owner từ GC roots.
-4. Đối chiếu với tuổi đời mong muốn của object và xu hướng qua các snapshot.
+1. Use JFR to see which stacks allocate heavily.
+2. Pick suspect classes from a heap dump and check retained sizes.
+3. Trace owners from GC roots.
+4. Compare against expected object lifetimes and trends across snapshots.
 
-Không tối ưu `StringBuilder` chỉ vì nó đứng đầu allocation profile nếu bài toán thực sự là một registry giữ session.
+Do not optimize `StringBuilder` just because it tops an allocation profile if the real issue is a registry leaking sessions.
 
-## 28. Old object sampling: hỗ trợ nhưng không thay heap dump
+## 28. Old Object Sampling: Helpful, Not a Heap Dump Replacement
 
-JFR có cơ chế thu thập thông tin về một số object tồn tại lâu, thường được gọi là **old object sampling**. Khi được bật phù hợp, dữ liệu có thể giúp nối một object lâu sống với thông tin về allocation và đường tới roots trong một số tình huống.
+JFR has a mechanism for sampling long-lived objects, commonly called **old object sampling**. When enabled appropriately, it can connect a long-lived object to allocation info and root paths in certain scenarios.
 
-Điểm cần lưu ý:
+Points to remember:
 
-- Đây là **lấy mẫu**, không phải danh sách toàn bộ object còn sống.
-- Việc thu đường tới GC roots có thể có chi phí đáng kể; cần chọn thời điểm/cấu hình phù hợp.
-- Một object được sample không tự là memory leak.
-- Không dùng thiếu event trong JFR làm bằng chứng không có leak.
-- Khi cần phân tích toàn bộ object graph và retained heap, vẫn ưu tiên HPROF + MAT.
+- It is **sampling**, not an exhaustive list of every live object.
+- Capturing paths to GC roots can incur substantial pause/time cost; choose timing and settings carefully.
+- A sampled object is not automatically a memory leak.
+- Do not treat the absence of JFR events as proof that no leak exists.
+- When full object-graph and retained-heap analysis is needed, still prefer HPROF + MAT.
 
-Hãy tham khảo tài liệu `jcmd JFR.dump`, `jfr` và JMC của đúng JDK đang dùng khi bật tùy chọn root path, vì chi tiết recording/settings có thể khác theo phiên bản.
+Consult the `jcmd JFR.dump`, `jfr`, and JMC documentation for your exact JDK version before enabling root-path options, as settings and behavior vary across releases.
 
-## 29. Không phải heap leak: direct buffer và native memory
+## 29. Not a Heap Leak: Direct Buffers and Native Memory
 
-Nếu **RSS tăng** nhưng heap used sau GC tương đối ổn định, thử kiểm tra direct buffers, metaspace, thread stacks hoặc native allocations.
+If **RSS rises** while post-GC heap used remains fairly stable, inspect direct buffers, metaspace, thread stacks, or native allocations.
 
-### 29.1. BufferPoolMXBean
+### 29.1. `BufferPoolMXBean`
 
-Java cung cấp API đo một số buffer pools:
+Java exposes an API to measure certain buffer pools:
 
 ```java
 import java.lang.management.BufferPoolMXBean;
@@ -1015,68 +1015,68 @@ public class BufferPoolStatsDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac BufferPoolStatsDemo.java
 java BufferPoolStatsDemo
 ```
 
-Các pool như `direct` hoặc `mapped` có thể xuất hiện tùy runtime. API này **không đo mọi loại native memory**, nhất là vùng cấp phát bởi thư viện C/JNI không đi qua buffer pool của JDK.
+Pools such as `direct` or `mapped` may appear depending on the runtime. This API **does not measure every kind of native memory**, especially memory allocated by C/JNI libraries outside JDK buffer pools.
 
-### 29.2. HPROF chỉ phản ánh một phần vấn đề ngoài heap
+### 29.2. HPROF reflects only part of off-heap issues
 
-Heap dump có thể cho thấy Java object `DirectByteBuffer` hoặc những reference đang giữ direct buffer, nhưng **không chụp toàn bộ byte của vùng native được cấp phát**. Khi nghi vấn nằm ở native memory, phải dùng thêm công cụ khác.
+A heap dump can show Java `DirectByteBuffer` objects or references holding direct buffers, but **does not dump all bytes inside native allocated regions**. When native memory is suspected, use additional tools.
 
 ## 30. Native Memory Tracking (NMT)
 
-HotSpot Native Memory Tracking có thể cung cấp thông tin các nhóm cấp phát native **do HotSpot theo dõi**.
+HotSpot Native Memory Tracking reports native allocation categories **tracked by HotSpot**.
 
-Thường cần bật NMT khi JVM khởi động:
+NMT generally must be enabled at JVM startup:
 
 ```bash
 java -XX:NativeMemoryTracking=summary -jar my-app.jar
 ```
 
-Sau khi biết PID:
+Once you have the PID:
 
 ```bash
 jcmd 12345 VM.native_memory summary
 ```
 
-Để theo dõi chênh lệch sau baseline:
+To track deltas after a baseline:
 
 ```bash
 jcmd 12345 VM.native_memory baseline
 jcmd 12345 VM.native_memory summary.diff
 ```
 
-`summary.diff` cần được đọc sau một khoảng workload đại diện. Có thể dùng mức chi tiết hơn nếu startup đã cấu hình phù hợp và chi phí chấp nhận được.
+Read `summary.diff` after a representative workload interval. Higher detail levels can be used if enabled at startup and overhead is acceptable.
 
-### 30.1. Hạn chế cần ghi nhớ
+### 30.1. Limitations to keep in mind
 
-- NMT phải được bật ở startup để có dữ liệu phù hợp.
-- NMT có overhead; mức `detail` thường tốn hơn `summary`.
-- NMT **không theo dõi mọi `malloc` của thư viện native bên thứ ba**.
-- Một số vùng OS mappings/resident behavior cần công cụ hệ điều hành bổ sung.
-- NMT tăng ở một nhóm không tự chứng minh bug; đối chiếu với hoạt động hợp lệ.
+- NMT must be enabled at startup to capture complete data.
+- NMT has overhead; `detail` costs more than `summary`.
+- NMT **does not track all `malloc` calls made by third-party native libraries**.
+- Certain OS mappings/resident behaviors require OS-level tools.
+- Growth in one NMT category does not automatically prove a bug; correlate with valid activity.
 
-### 30.2. Hướng phân biệt nhanh
+### 30.2. Quick triage guide
 
-| Dấu hiệu | Hướng tiếp cận |
+| Symptom | Investigation direction |
 |---|---|
-| Live heap tăng, histogram cho thấy `byte[]` nhiều | HPROF/MAT tìm owner |
-| Allocation rate cao, live heap ổn định | JFR allocation + GC tuning/code allocation |
-| Direct pool memory tăng | BufferPoolMXBean, lifecycle direct/mapped resources |
-| Metaspace tăng theo redeploy | ClassLoader roots, class unloading, NMT |
-| RSS tăng mạnh, các metric trên ít đổi | NMT + OS/container/native profiler |
-| OOM killer chấm dứt JVM, không có HPROF | Theo dõi container RSS/cgroup/event trước |
+| Live heap rises, histogram shows many `byte[]` | HPROF/MAT to find the owner |
+| High allocation rate, stable live heap | JFR allocations + GC tuning/code allocations |
+| Direct pool memory rises | `BufferPoolMXBean`, lifecycle of direct/mapped resources |
+| Metaspace grows across redeploys | ClassLoader roots, class unloading, NMT |
+| RSS surges while the metrics above barely change | NMT + OS/container/native profilers |
+| OOM killer terminates JVM with no HPROF | Monitor container RSS/cgroup/events beforehand |
 
-## 31. Đọc kết quả mà không gây nhầm lẫn về GC
+## 31. Reading Results Without GC Confusion
 
-### 31.1. Sawtooth là hiện tượng thường gặp
+### 31.1. Sawtooth pattern is normal
 
-Heap used thường có dạng tăng rồi giảm:
+Heap used typically rises and falls:
 
 ```text
 Heap used
@@ -1086,9 +1086,9 @@ Heap used
                GC       GC
 ```
 
-Đây có thể là hành vi bình thường: object được cấp phát, sau đó GC thu hồi.
+This is normal behavior: objects are allocated, then reclaimed by GC.
 
-### 31.2. Leak có thể làm đáy của sawtooth tăng
+### 31.2. A leak can raise the floor of the sawtooth
 
 ```text
 Heap used
@@ -1099,159 +1099,159 @@ Heap used
          after-GC baseline ↑
 ```
 
-Nếu lượng live data **sau GC** tăng liên tục với cùng workload và không có tăng trưởng dữ liệu hợp lệ tương ứng, đó là dấu hiệu nghi vấn retention leak.
+If **post-GC** live data climbs steadily under identical workload without corresponding legitimate data growth, that is a strong sign of a retention leak.
 
-### 31.3. Nhưng không dùng một chỉ số duy nhất
+### 31.3. Never rely on a single metric
 
-Tỷ lệ GC, pause time, after-GC live bytes, allocation rate, số object, cache size và RSS cần được đặt cùng bối cảnh. Đặc biệt, JVM có thể thay đổi vùng heap/GC policy khiến đồ thị không giống ví dụ lý tưởng.
+GC frequency, pause times, post-GC live bytes, allocation rate, object counts, cache sizes, and RSS must be evaluated together. Moreover, JVM heap resizing and GC ergonomics can make graphs look different from idealized textbook curves.
 
-## 32. Vòng khắc phục: từ bằng chứng tới thay đổi code
+## 32. Remediation Loop: From Evidence to Code Changes
 
-Một workflow kỹ thuật:
+An engineering workflow:
 
-1. **Tái hiện** tình trạng bằng workload có thể lặp lại.
-2. **Định vị** object retention qua MAT hoặc allocation pressure qua JFR.
-3. **Chỉ ra owner** trong code và vòng đời mong muốn.
-4. **Tạo thay đổi nhỏ**: giới hạn cache, hủy listener, remove ThreadLocal, giảm capture, làm bounded queue.
-5. **Viết test về invariant**, ví dụ cache không vượt trọng lượng/số phần tử, subscription được đóng, queue không tăng vô hạn.
-6. **Chạy lại workload giống nhau** và so sánh after-GC live heap, histogram hoặc retained graph.
-7. **Quan sát độ trễ và throughput**: bản sửa memory không được khiến hệ thống chậm bất hợp lý.
-8. **Giữ monitoring** để phát hiện regression khi triển khai.
+1. **Reproduce** the issue with a repeatable workload.
+2. **Locate** object retention via MAT or allocation pressure via JFR.
+3. **Identify the owner** in source code and its intended lifecycle.
+4. **Make a focused fix:** bound caches, unregister listeners, clear `ThreadLocal`, reduce lambda captures, or bound queues.
+5. **Write invariant tests** verifying, e.g., cache stays within weight/entry limits, subscriptions close, queues stay bounded.
+6. **Re-run the same workload** and compare post-GC live heap, histograms, or retained graphs.
+7. **Monitor latency and throughput:** a memory fix must not degrade performance unacceptably.
+8. **Keep monitoring** to catch regressions in production.
 
-Đừng coi "OOM không xuất hiện trong 5 phút" là bằng chứng đã giải quyết một leak vốn chỉ biểu hiện sau nhiều giờ hoặc khi số session lớn.
+Do not treat "no OOM in 5 minutes" as proof you fixed a leak that only manifests after hours or at large session counts.
 
-### 32.1. Xác minh trạng thái ổn định
+### 32.1. Verifying steady state
 
-Một cache có giới hạn sẽ tăng tới vùng kích thước thiết kế rồi **ổn định**. Không nhất thiết live heap quay về đúng mức lúc khởi động. Tiêu chí là tăng trưởng có giới hạn và phù hợp với workload/retention policy.
+A bounded cache grows until reaching its configured capacity and then **plateaus**. Live heap does not have to drop all the way back to startup baseline. The criterion is bounded growth aligned with workload and retention policy.
 
-## 33. Sai lầm và hiểu lầm thường gặp
+## 33. Common Mistakes and Misconceptions
 
-| Hiểu lầm | Vấn đề | Cách xử lý |
+| Misconception | Problem | Better approach |
 |---|---|---|
-| RSS tăng tức là Java heap leak | RSS còn bao gồm native/mapped memory | So heap used, NMT, OS metrics |
-| Heap committed cao là leak | Committed không bằng live object bytes | Theo dõi used và sau GC |
-| Một histogram đủ chứng minh leak | Không cho biết owner/lifetime | Domination và GC roots |
-| Object có shallow size lớn nhất là thủ phạm | Owner nhỏ có thể giữ nhiều object | Xem retained heap |
-| Top allocation site là leak | Có thể cấp phát ngắn hạn | So JFR với live retention |
-| Một object có path tới root là lỗi | Nhiều reference là hợp lệ | Đối chiếu nghiệp vụ |
-| Chu trình reference luôn leak | GC xử lý chu trình unreachable | Xem reachable từ roots |
-| Gọi `System.gc()` sẽ sửa leak | Object còn reachable vẫn sống | Xóa reference/đúng lifecycle |
-| `WeakReference` giải quyết mọi cache leak | Không thay thế eviction policy | Giới hạn size/weight/TTL |
-| ConcurrentHashMap không thể leak | Thread-safety không giới hạn entries | Bounded cache/invalidation |
-| Heap dump miễn phí | Có thể gây pause và I/O lớn | Chọn thời điểm và quyền |
-| HPROF không chứa dữ liệu nhạy cảm | Dump có thể chứa secrets/PII | Hạn chế truy cập/lưu giữ |
-| `-all` chỉ lấy live objects | Bao gồm object không còn reachable | Chọn mục đích dump |
-| JFR ghi mọi allocation chính xác | Allocation events thường sampling | Đọc event settings/weight |
-| Không có JFR sample nghĩa không có leak | Sample có thể bỏ sót nguồn hiếm | Heap dump và timeline |
-| Cứ OOM sẽ tạo được HPROF | OS kill/disk/nguồn lỗi khác có thể ngăn | Kết hợp monitoring |
-| NMT đo mọi memory native | Không bao phủ mọi thư viện C ngoài JVM | OS/native tools |
-| ThreadLocal tồn tại thì luôn leak | Phụ thuộc scope/vòng đời | Remove khi scope kết thúc |
-| Nhiều virtual threads không gây vấn đề memory | Task/context vẫn có thể giữ dữ liệu | Admission control và cleanup |
-| Sau sửa, heap used phải về 0 | Runtime/cache hợp lệ vẫn dùng heap | So steady-state và SLO |
+| Rising RSS means a Java heap leak | RSS includes native/mapped memory | Compare heap used, NMT, OS metrics |
+| High committed heap means a leak | Committed does not equal live object bytes | Track used and post-GC values |
+| A histogram proves a leak | Doesn't show owners or lifetimes | Inspect dominators and GC roots |
+| Largest shallow-size class is the culprit | A tiny owner may retain huge graphs | Inspect retained heap |
+| Top allocation site is the leak | May be short-lived allocations | Compare JFR with live retention |
+| Any path to root is a bug | Many references are intentional | Check against business lifecycle |
+| Reference cycles always leak | GC collects unreachable cycles | Check reachability from roots |
+| Calling `System.gc()` fixes leaks | Reachable objects still stay alive | Remove references / fix lifecycle |
+| `WeakReference` solves every cache leak | Does not replace eviction policies | Bound size/weight/TTL |
+| `ConcurrentHashMap` cannot leak | Thread-safety does not bound entries | Use bounded caches/invalidation |
+| Heap dumps are free | Can cause large pauses and I/O | Choose timing and permissions carefully |
+| HPROF has no sensitive data | Dumps can hold secrets and PII | Restrict access and retention |
+| `-all` dumps only live objects | Includes unreachable objects too | Pick dump mode per goal |
+| JFR records every single allocation | Allocation events are typically sampled | Inspect event settings/weights |
+| No JFR sample means no leak | Sampling can miss rare leaks | Combine heap dumps and timelines |
+| Every OOM produces an HPROF | OS kill/disk/native errors can prevent it | Combine with external monitoring |
+| NMT tracks all native memory | Misses non-JVM C library allocations | Use OS/native tools |
+| Any `ThreadLocal` is a leak | Depends on scope and lifetime | Call `remove()` at scope end |
+| Virtual threads never cause memory issues | Tasks/contexts still hold data | Apply admission control and cleanup |
+| After fixing, heap used must drop to 0 | Runtime and valid caches use heap | Verify steady state and SLOs |
 
-## 34. Checklist điều tra thực tế
+## 34. Practical Investigation Checklist
 
-### 34.1. Phân loại triệu chứng
+### 34.1. Symptom classification
 
-- Tăng là Java heap used, committed, RSS hay direct/metaspace?
-- Có đồ thị sau GC qua nhiều chu kỳ không?
-- Mức tải và dữ liệu nghiệp vụ hợp lệ có tăng tương ứng không?
-- Có phiên bản deploy hoặc thay đổi cấu hình mới không?
-- Có giới hạn container, `-Xmx` và dung lượng đĩa phù hợp không?
+- Is the growth in Java heap used, committed, RSS, or direct/metaspace?
+- Do you have post-GC graphs across multiple cycles?
+- Did load and legitimate business data grow proportionally?
+- Was there a recent deployment or configuration change?
+- Are container limits, `-Xmx`, and disk space properly sized?
 
-### 34.2. Thu thập dữ liệu an toàn
+### 34.2. Safe data collection
 
-- Có quyền attach JVM và thu dump không?
-- Có chấp nhận pause do `GC.heap_dump` hoặc `class_histogram` không?
-- Có thư mục dump đủ dung lượng với quyền truy cập hạn chế không?
-- Có ghi timestamp/PID/workload/GC mode cho từng artifact không?
-- Có chính sách xóa/retention của HPROF/JFR không?
-- JFR đã ghi những allocation events cần thiết chưa?
+- Do you have authorization to attach to the JVM and capture dumps?
+- Can the instance tolerate pauses from `GC.heap_dump` or `class_histogram`?
+- Does the dump directory have enough space and restricted permissions?
+- Did you record timestamp/PID/workload/GC mode for each artifact?
+- Is there a deletion/retention policy for HPROF/JFR files?
+- Did JFR capture the needed allocation events?
 
-### 34.3. Phân tích và xác minh
+### 34.3. Analysis and verification
 
-- Histogram class nào tăng đáng kể giữa các snapshot?
-- Dominator nào giữ retained heap lớn?
-- GC root path cho thấy owner nào?
-- Object sống lâu có hợp lý theo vòng đời nghiệp vụ không?
-- Allocation site tương ứng nằm ở đâu?
-- Bản sửa có giới hạn owner, cleanup hoặc load phù hợp không?
-- Chạy lại dưới workload tương đương đã chứng minh xu hướng ổn định chưa?
+- Which histogram classes grew markedly across snapshots?
+- Which dominators hold large retained heap?
+- Which owners appear on the GC root paths?
+- Are those long-lived objects justified by the business lifecycle?
+- Where are the corresponding allocation sites?
+- Does the fix properly bound ownership, cleanup, or admission?
+- Did re-running under equivalent workload demonstrate stable memory trends?
 
-## 35. Bài tập thực hành
+## 35. Hands-On Exercises
 
-### Bài 1. Phân loại bộ nhớ
+### Exercise 1. Classifying memory
 
-Một JVM có heap used sau GC ổn định ở 600 MiB, heap committed 1.5 GiB nhưng RSS tăng từ 1.8 GiB tới 3 GiB. Nêu các hướng kiểm tra và giải thích vì sao chưa nên kết luận có Java heap leak.
+A JVM shows steady post-GC heap used at 600 MiB and committed heap at 1.5 GiB, while RSS climbs from 1.8 GiB to 3 GiB. List investigation directions and explain why you should not immediately conclude a Java heap leak.
 
-### Bài 2. Tạo heap dump
+### Exercise 2. Creating a heap dump
 
-Dùng một ứng dụng thử nghiệm được phép, chạy `jcmd -l` để tìm PID, thực hiện `GC.heap_info` và `GC.heap_dump` vào thư mục an toàn. Nêu tác động hiệu năng và nguy cơ dữ liệu nhạy cảm.
+On an authorized test application, run `jcmd -l` to find the PID, then run `GC.heap_info` and `GC.heap_dump` into a secure directory. Describe the performance impact and sensitive-data risks.
 
-### Bài 3. So sánh -all
+### Exercise 3. Comparing `-all`
 
-Giải thích sự khác nhau giữa `jcmd PID GC.heap_dump file.hprof` và `GC.heap_dump -all file.hprof`. Dump nào phù hợp hơn nếu muốn xem **retained objects** sau khi collector có cơ hội thu hồi object chết? Đưa ra điều kiện về pause.
+Explain the difference between `jcmd PID GC.heap_dump file.hprof` and `GC.heap_dump -all file.hprof`. Which dump is better suited for inspecting **retained objects** after the collector has had a chance to reclaim dead objects? Note the pause trade-off.
 
-### Bài 4. Phân tích static retention
+### Exercise 4. Analyzing static retention
 
-Chạy `HeapRetentionDemo retained` và `bounded` ở hai phiên riêng. Quan sát entries, heap used và hai bản dump thu tại những thời điểm tương đương. Dùng MAT tìm đường từ static field `RETAINED` tới các `byte[]`.
+Run `HeapRetentionDemo retained` and `bounded` in two separate sessions. Observe entry counts, heap used, and two dumps taken at comparable points. Use MAT to trace from the static field `RETAINED` to the `byte[]` arrays.
 
-### Bài 5. Dominator và shallow heap
+### Exercise 5. Dominators and shallow heap
 
-Một `ArrayList` chỉ chiếm vài chục byte nhưng retained heap 400 MiB. Giải thích sự khác nhau và nêu tối thiểu ba bước để xác định liệu đây là leak hay cache hợp lệ.
+An `ArrayList` occupies only tens of bytes of shallow heap yet has 400 MiB of retained heap. Explain the difference and name at least three steps to decide whether this is a leak or a valid cache.
 
-### Bài 6. Allocation pressure hay leak?
+### Exercise 6. Allocation pressure or leak?
 
-Một JFR recording cho thấy `StringBuilder.toString` cấp phát 2 GiB trong 10 phút, nhưng after-GC heap ổn định. Bạn sẽ kết luận gì, và cần thêm số liệu nào nếu latency GC vẫn cao?
+A JFR recording shows `StringBuilder.toString` allocated 2 GiB over 10 minutes, while post-GC heap remains steady. What would you conclude, and what extra metrics would you gather if GC latency is still high?
 
-### Bài 7. JFR allocation profiling
+### Exercise 7. JFR allocation profiling
 
-Ghi JFR trong một khoảng workload đại diện. Dùng `jfr summary` và JMC xác định ít nhất hai allocation sites. So sánh allocation samples với object histogram trong HPROF; giải thích vì sao hai top-list có thể khác nhau.
+Record JFR during a representative workload window. Use `jfr summary` and JMC to locate at least two allocation sites. Compare allocation samples against an HPROF object histogram; explain why the two top lists can differ.
 
-### Bài 8. ThreadLocal leak
+### Exercise 8. `ThreadLocal` leak
 
-Một server dùng platform thread pool 40 worker, mỗi request đặt byte array 2 MiB vào `ThreadLocal` nhưng không remove. Phân tích retained heap và cách sửa bằng `try/finally`. Mở rộng thảo luận về việc giữ dữ liệu nhạy cảm trên thread lâu sống.
+A server uses a 40-worker platform thread pool where every request puts a 2 MiB byte array into a `ThreadLocal` without removing it. Analyze the retained heap and show how to fix it with `try/finally`. Extend the discussion to storing sensitive data on long-lived threads.
 
-### Bài 9. Listener leak
+### Exercise 9. Listener leak
 
-Một component tạo 10.000 listener, registry sống toàn ứng dụng và không có unsubscribe. Thiết kế `Subscription implements AutoCloseable` để cleanup; nêu cách xác minh object component cũ không còn reachable qua registry.
+A component registers 10,000 listeners on an application-wide registry lacking unsubscribe support. Design `Subscription implements AutoCloseable` for cleanup; describe how to verify old component instances are no longer reachable via the registry.
 
-### Bài 10. Task queue retention
+### Exercise 10. Task queue retention
 
-Một executor chỉ xử lý 100 task/s nhưng producer gửi 500 task/s, mỗi task capture payload 100 KiB. Phân tích nguy cơ memory growth và đề xuất queue limit, backpressure và bỏ capture không cần thiết.
+An executor processes only 100 tasks/s while a producer submits 500 tasks/s, each capturing a 100 KiB payload. Analyze memory growth risks and propose queue limits, backpressure, and removing unnecessary captures.
 
-### Bài 11. Native memory
+### Exercise 11. Native memory
 
-RSS tăng nhưng HPROF không thấy live heap tăng. Viết kế hoạch dùng `BufferPoolMXBean`, `VM.native_memory summary` và OS metrics. Nêu rõ giới hạn NMT đối với thư viện native bên thứ ba.
+RSS increases while HPROF shows no live heap growth. Write an investigation plan using `BufferPoolMXBean`, `VM.native_memory summary`, and OS metrics. Explicitly state NMT's limitation regarding third-party native libraries.
 
-### Bài 12. Xác minh bản sửa
+### Exercise 12. Verifying a fix
 
-Bạn đã thêm giới hạn 1000 entry và TTL cho cache. Thiết kế bài stress test so sánh T0/T1/T2, gồm load, after-GC heap, MAT dominator, cache size, GC pause và throughput. Xác định điều kiện nào đủ để tin rằng bộ nhớ đã ổn định và còn những rủi ro nào.
+You added a 1,000-entry bound and TTL to a cache. Design a stress test comparing T0/T1/T2, covering load, post-GC heap, MAT dominators, cache size, GC pauses, and throughput. Define the criteria sufficient to trust memory stability and list remaining risks.
 
-## 36. Tóm tắt
+## 36. Summary
 
-Trong Java 27, điều tra bộ nhớ hiệu quả bắt đầu từ **phân loại vấn đề**:
+In Java 27, effective memory investigation starts by **classifying the problem**:
 
-- **Heap dump** trả lời "object nào còn được giữ và **ai đang giữ nó**?".
-- **Allocation profiling bằng JFR** trả lời "object được tạo **ở đâu** và với nhịp độ nào?".
-- **Heap/GC/RSS/NMT metrics** giúp xác định tăng trưởng là Java heap, native memory hay hoạt động hợp lệ của JVM.
+- **Heap dumps** answer "which objects remain retained and **who is retaining them**?"
+- **Allocation profiling with JFR** answers "**where** are objects allocated and at what rate?"
+- **Heap/GC/RSS/NMT metrics** determine whether growth comes from the Java heap, native memory, or normal JVM operation.
 
-Với **HPROF**, hãy dùng histogram để tìm class đáng chú ý, dominator tree để tìm owner chi phối retained heap, rồi path to GC roots để giải thích vòng đời tham chiếu. Với **JFR**, tập trung vào stack trace allocation và không đồng nhất allocation hot spot với leak.
+With **HPROF**, use histograms to find notable classes, the dominator tree to locate dominant owners, and paths to GC roots to explain reference lifetimes. With **JFR**, inspect allocation stack traces without confusing allocation hot spots with leaks.
 
-Một leak Java heap thường bắt nguồn từ **tham chiếu còn sống lâu hơn nhu cầu nghiệp vụ**: static cache không giới hạn, listener chưa hủy đăng ký, ThreadLocal trên worker lâu sống, queue tích lũy task, class loader cũ hoặc future chưa được cleanup. GC không thể thu hồi những object vẫn reachable, cho dù application không còn dùng chúng.
+A Java heap leak typically stems from **references outliving business need**: unbounded static caches, unregistered listeners, `ThreadLocal`s on long-lived workers, growing task queues, uncollected class loaders, or uncleaned futures. GC cannot reclaim reachable objects even when the application no longer uses them.
 
-Cuối cùng, **một snapshot đơn lẻ hiếm khi đủ chứng minh rò rỉ**. Thu thập ở thời điểm tương đương, kiểm soát overhead và bảo mật, sửa ownership/giới hạn, rồi lặp workload để xác minh live heap ổn định. Mục tiêu là hiểu nguyên nhân và chứng minh bản sửa, không phải chỉ tăng `-Xmx` hoặc ép GC để che giấu triệu chứng.
+Finally, **a single snapshot rarely proves a leak**. Capture at comparable points, control overhead and security, fix ownership/bounds, and repeat the workload to verify a flat live-heap trend. The goal is understanding the root cause and proving the fix—not merely bumping `-Xmx` or forcing GC to mask symptoms.
 
-## Tài liệu tham khảo
+## References
 
-- [JDK 27 — jcmd command reference](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html)
-- [JDK 27 — jfr command reference](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html)
-- [JDK 27 — java launcher options](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)
-- [Java SE 27 — MemoryMXBean API](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryMXBean.html)
-- [Java SE 27 — BufferPoolMXBean API](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/BufferPoolMXBean.html)
-- [Java SE 27 — ManagementFactory API](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ManagementFactory.html)
-- [Java SE 27 — ThreadLocal API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ThreadLocal.html)
-- [Java SE 27 — FlightRecorder API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.jfr/jdk/jfr/FlightRecorder.html)
+- [JDK 27 — `jcmd` command reference](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jcmd.html)
+- [JDK 27 — `jfr` command reference](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jfr.html)
+- [JDK 27 — `java` launcher options](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html)
+- [Java SE 27 — `MemoryMXBean` API](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/MemoryMXBean.html)
+- [Java SE 27 — `BufferPoolMXBean` API](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/BufferPoolMXBean.html)
+- [Java SE 27 — `ManagementFactory` API](https://docs.oracle.com/en/java/javase/27/docs/api/java.management/java/lang/management/ManagementFactory.html)
+- [Java SE 27 — `ThreadLocal` API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ThreadLocal.html)
+- [Java SE 27 — `FlightRecorder` API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.jfr/jdk/jfr/FlightRecorder.html)
 - [Eclipse Memory Analyzer (MAT)](https://eclipse.dev/mat/)
 - [Java Mission Control](https://www.oracle.com/java/technologies/jdk-mission-control.html)
 - [OpenJDK JEP 331 — Low-Overhead Heap Profiling](https://openjdk.org/jeps/331)

@@ -1,8 +1,8 @@
-# Functional interface và annotation @FunctionalInterface
+# Functional Interfaces and the `@FunctionalInterface` Annotation
 
-Trong Java 27, **functional interface** là một interface biểu diễn một hợp đồng hành vi có thể được triển khai bằng **lambda expression** hoặc **method reference**. Thay vì buộc mã gọi tạo một lớp chỉ để định nghĩa một thao tác nhỏ như lọc, biến đổi, kiểm tra hay xử lý sự kiện, API có thể nhận một giá trị mang hành vi đó.
+In Java 27, a **functional interface** is an interface that represents a behavioral contract that can be implemented with a **lambda expression** or a **method reference**. Instead of forcing callers to create a class just to define a small operation such as filtering, transforming, checking, or handling an event, an API can accept a value carrying that behavior.
 
-Ví dụ, phương thức lọc một danh sách chỉ cần biết cách kiểm tra từng phần tử:
+For example, a method that filters a list only needs to know how to test each element:
 
 ```java
 import java.util.List;
@@ -18,15 +18,15 @@ List<String> selected = languages.stream()
 System.out.println(selected); // [Java, Kotlin]
 ```
 
-`Predicate<String>` là một functional interface có một thao tác cốt lõi là `boolean test(String value)`. Lambda `s -> s.length() > 3` cung cấp phần triển khai hành vi đó.
+`Predicate<String>` is a functional interface with a single core operation, `boolean test(String value)`. The lambda `s -> s.length() > 3` provides the implementation for that behavior.
 
-Bài học thuộc chương **Lambda và interface hàm** của module **JAVA_VERSION_JAVA27 – Java 27 và các kiến thức liên quan**. Nội dung dựa trên các quy tắc vẫn áp dụng trong Java SE 27, tập trung vào định nghĩa functional interface, vai trò của annotation `@FunctionalInterface`, việc dùng lambda/method reference và cách thiết kế API an toàn. Không cần bật preview để dùng những tính năng này.
+This lesson belongs to the **Lambdas and Functional Interfaces** chapter of the **JAVA_VERSION_JAVA27 – Java 27 and Related Knowledge** module. The content is based on the rules that still apply in Java SE 27, focusing on the definition of functional interfaces, the role of the `@FunctionalInterface` annotation, using lambdas/method references, and safe API design. No preview features need to be enabled to use these features.
 
-## 1. Functional interface là gì?
+## 1. What is a functional interface?
 
-Theo Java Language Specification (JLS) 9.8, functional interface là một interface **không được khai báo `sealed`** và có **một phương thức trừu tượng về mặt hợp đồng chức năng**, sau khi áp dụng các quy tắc dành cho những phương thức `public` của `Object` và các phương thức kế thừa có chữ ký tương đương.
+According to the Java Language Specification (JLS) 9.8, a functional interface is an interface that is **not declared `sealed`** and has **one abstract method in terms of its functional contract**, after applying the rules for `public` methods of `Object` and inherited methods with equivalent signatures.
 
-Một ví dụ tối giản:
+A minimal example:
 
 ```java
 @FunctionalInterface
@@ -35,7 +35,7 @@ interface TextRule {
 }
 ```
 
-Đây là một **Single Abstract Method interface (SAM)**. Trong Java, phương thức không có body trong một interface thông thường được coi là `public abstract` nếu không có khai báo đặc biệt khác. Vì vậy, `TextRule` mô tả một thao tác:
+This is a **Single Abstract Method interface (SAM)**. In Java, a method without a body in a regular interface is implicitly `public abstract` unless declared otherwise. Therefore, `TextRule` describes a single operation:
 
 ```text
 Input: String
@@ -47,7 +47,7 @@ Input: String
 Output: boolean
 ```
 
-Có thể triển khai hợp đồng đó bằng lambda:
+That contract can be implemented with a lambda:
 
 ```java
 TextRule nonBlank = text -> text != null && !text.isBlank();
@@ -56,30 +56,30 @@ System.out.println(nonBlank.test("Java")); // true
 System.out.println(nonBlank.test("   "));  // false
 ```
 
-Điểm quan trọng là **functional interface vẫn là một interface Java bình thường**. Nó có thể được triển khai bằng class, bằng lambda hoặc bằng method reference phù hợp. Lambda không khai báo thêm phương thức mới; nó cung cấp cách triển khai phương thức chức năng mà interface yêu cầu.
+The key point is that **a functional interface is still an ordinary Java interface**. It can be implemented by a class, a lambda, or a compatible method reference. A lambda does not declare a new method; it provides an implementation for the functional method required by the interface.
 
-## 2. Quy tắc đếm phương thức trừu tượng: không chỉ đếm dòng code
+## 2. Rules for counting abstract methods: do not just count lines of code
 
-Cách nói “functional interface có đúng một abstract method” là quy tắc ghi nhớ hữu ích, nhưng phải hiểu đúng phương thức nào được tính và cách xử lý kế thừa.
+Saying "a functional interface has exactly one abstract method" is a helpful rule of thumb, but you must understand which methods count and how inheritance is handled.
 
-| Loại thành viên | Có tính là phương thức trừu tượng chức năng? | Ghi chú |
+| Member kind | Counts as a functional abstract method? | Notes |
 | --- | --- | --- |
-| Một phương thức `abstract` không thuộc nhóm phương thức công khai của `Object` | **Có** | Ví dụ `boolean test(T value)` |
-| Phương thức `default` có body | Không | Cung cấp hành vi dùng chung cho các implementation |
-| Phương thức `static` trong interface | Không | Gọi qua tên interface, không phải contract instance |
-| Phương thức `private` trong interface | Không | Có body, làm helper nội bộ cho interface |
-| `boolean equals(Object)` tương ứng với public method của `Object` | Không | Không làm tăng số SAM |
-| Hai abstract methods kế thừa có chữ ký tương đương và return type tương thích | Có thể chỉ tính thành một hợp đồng | Phải thỏa quy tắc subsignature và return-type-substitutability |
-| Abstract method mới, khác chữ ký và không tương đương | Có | Thường làm interface không còn functional |
+| An `abstract` method not matching a public method of `Object` | **Yes** | For example `boolean test(T value)` |
+| A `default` method with a body | No | Provides shared behavior for implementations |
+| A `static` method in the interface | No | Invoked via the interface name, not the instance contract |
+| A `private` method in the interface | No | Has a body, serves as an internal helper for the interface |
+| `boolean equals(Object)` matching a public method of `Object` | No | Does not increase the SAM count |
+| Two inherited abstract methods with equivalent signatures and compatible return types | Can count as a single contract | Must satisfy subsignature and return-type-substitutability rules |
+| A new abstract method with a different, non-equivalent signature | Yes | Usually makes the interface no longer functional |
 
-### 2.1. `default`, `static` và `private` không phá SAM
+### 2.1. `default`, `static`, and `private` methods do not break SAM
 
 ```java
 import java.util.Objects;
 
 @FunctionalInterface
 interface MessageRule {
-    boolean test(String text); // Một SAM
+    boolean test(String text); // One SAM
 
     default boolean testTrimmed(String text) {
         return test(normalize(text));
@@ -98,9 +98,9 @@ interface MessageRule {
 }
 ```
 
-`MessageRule` vẫn là functional interface dù có bốn method được khai báo. Chỉ `test` là abstract instance method cần implementation; `default` có body, `static` có body và `private static` cũng có body.
+`MessageRule` is still a functional interface even though four methods are declared. Only `test` is an abstract instance method requiring an implementation; `default` has a body, `static` has a body, and `private static` also has a body.
 
-Sử dụng:
+Usage:
 
 ```java
 MessageRule rule = MessageRule.minLength(3);
@@ -108,11 +108,11 @@ System.out.println(rule.testTrimmed("  Java  ")); // true
 System.out.println(rule.testTrimmed(" Go "));     // false
 ```
 
-Điều kiện đáng nhớ: `private` interface methods phải có implementation, không thể là abstract method public dành cho mã gọi triển khai. Tính năng private interface methods và default methods đều đã ổn định trong Java hiện đại; chúng không biến interface thành class.
+A condition worth remembering: `private` interface methods must have an implementation; they cannot be public abstract methods meant for callers to implement. Both private interface methods and default methods are stable in modern Java; they do not turn an interface into a class.
 
-### 2.2. Phương thức `Object` công khai không được tính
+### 2.2. Public `Object` methods are not counted
 
-Ví dụ này vẫn hợp lệ:
+This example is still valid:
 
 ```java
 @FunctionalInterface
@@ -125,13 +125,13 @@ interface Matcher {
 Matcher containsJava = text -> text.contains("Java");
 ```
 
-`equals(Object)` có chữ ký khớp public instance method của `Object` nên không được tính như một hành vi chức năng thứ hai. Tương tự, các khai báo tương ứng `hashCode()` hoặc `toString()` không làm tăng số SAM.
+`equals(Object)` has a signature matching a public instance method of `Object`, so it is not counted as a second functional behavior. Similarly, declarations corresponding to `hashCode()` or `toString()` do not increase the SAM count.
 
-Ngược lại, các method không công khai của `Object`, chẳng hạn `clone()`, **không** thuộc ngoại lệ này. Nếu một interface công khai thêm `Object clone()` làm abstract method bên cạnh `test()`, interface đó không còn là functional interface.
+By contrast, non-public methods of `Object`, such as `clone()`, are **not** included in this exception. If a public interface adds `Object clone()` as an abstract method alongside `test()`, that interface is no longer a functional interface.
 
-### 2.3. Kế thừa hai khai báo nhưng chỉ có một hành vi
+### 2.3. Inheriting two declarations that represent a single behavior
 
-Hai superinterfaces có thể cùng mô tả một phương thức:
+Two superinterfaces can both describe the same method:
 
 ```java
 interface TaskA {
@@ -150,9 +150,9 @@ CombinedTask task = () -> System.out.println("done");
 task.execute(); // done
 ```
 
-Mặc dù `CombinedTask` kế thừa hai khai báo `execute()`, chúng có cùng chữ ký và diễn đạt một phương thức cần triển khai. Với trường hợp chữ ký không trùng hoàn toàn, JLS còn xét **subsignature** và kiểu trả về có thể thay thế cho nhau (*return-type-substitutability*).
+Even though `CombinedTask` inherits two `execute()` declarations, they share the same signature and express a single method to implement. When signatures are not completely identical, the JLS also considers **subsignature** and *return-type-substitutability*.
 
-Ví dụ kiểu trả về hiệp biến:
+Example with covariant return types:
 
 ```java
 interface GeneralSource {
@@ -171,23 +171,23 @@ UnifiedSource source = () -> "Java 27";
 String text = source.read();
 ```
 
-`String` là subtype của `CharSequence`, nên khai báo trả về `String` phù hợp với cả hai hợp đồng. Nhưng nếu hai method kế thừa có kiểu trả về không tương thích, interface có thể bị lỗi biên dịch hoặc không thỏa quy tắc functional interface. Đừng chỉ đếm số dòng có từ khóa `abstract`.
+`String` is a subtype of `CharSequence`, so the declaration returning `String` satisfies both contracts. However, if two inherited methods have incompatible return types, the interface may fail to compile or fail to satisfy the functional interface rules. Do not simply count lines containing the `abstract` keyword.
 
-## 3. Interface nào **không** phải functional interface?
+## 3. Which interfaces are **not** functional interfaces?
 
-### 3.1. Không có SAM
+### 3.1. No SAM
 
 ```java
 interface Marker {
-    // Không có phương thức trừu tượng chức năng
+    // No functional abstract method
 }
 ```
 
-`Marker` có thể là marker interface thông thường, nhưng không phải một functional interface. Gắn `@FunctionalInterface` vào nó sẽ gây lỗi biên dịch.
+`Marker` can be an ordinary marker interface, but it is not a functional interface. Applying `@FunctionalInterface` to it causes a compile-time error.
 
-Khai báo chỉ có `boolean equals(Object value);` cũng không có SAM vì phương thức đó thuộc nhóm public methods của `Object` và không được tính.
+An interface declaring only `boolean equals(Object value);` also has no SAM because that method belongs to the public methods of `Object` and is not counted.
 
-### 3.2. Có hai phương thức abstract độc lập
+### 3.2. Having two independent abstract methods
 
 ```java
 interface Operation {
@@ -196,11 +196,11 @@ interface Operation {
 }
 ```
 
-`start()` và `stop()` khác chữ ký, nên không thể triển khai toàn bộ `Operation` bằng một lambda. Annotation `@FunctionalInterface` không hợp lệ với interface như vậy.
+`start()` and `stop()` have different signatures, so the entire `Operation` interface cannot be implemented by a single lambda. The `@FunctionalInterface` annotation is invalid on such an interface.
 
-### 3.3. Khai báo `sealed`
+### 3.3. Declared `sealed`
 
-Trong JLS Java SE 27, một interface **được khai báo `sealed` không phải functional interface**, ngay cả khi chỉ có một abstract method:
+In the Java SE 27 JLS, an interface **declared `sealed` is not a functional interface**, even if it has only one abstract method:
 
 ```java
 sealed interface RestrictedAction permits SaveAction {
@@ -215,11 +215,11 @@ final class SaveAction implements RestrictedAction {
 }
 ```
 
-`RestrictedAction` dùng cơ chế hạn chế các kiểu triển khai trực tiếp. Không được đặt `@FunctionalInterface` trên interface `sealed` này, cũng không thể dùng lambda làm instance của nó. Nếu cần nhận lambda, hãy sử dụng một functional interface không `sealed` để mô tả callback, rồi đưa callback đó vào mô hình phân cấp nếu cần.
+`RestrictedAction` restricts its direct implementation types. You cannot place `@FunctionalInterface` on this `sealed` interface, nor can you use a lambda as an instance of it. If you need to accept a lambda, use a non-`sealed` functional interface to describe the callback, and pass that callback into the hierarchy if needed.
 
-## 4. Annotation `@FunctionalInterface` có vai trò gì?
+## 4. What is the role of the `@FunctionalInterface` annotation?
 
-`java.lang.FunctionalInterface` là annotation được cung cấp sẵn trong `java.lang`. Nó tuyên bố **ý định thiết kế**: interface này phải giữ một hợp đồng chức năng hợp lệ.
+`java.lang.FunctionalInterface` is a built-in annotation in `java.lang`. It declares **design intent**: this interface must maintain a valid functional contract.
 
 ```java
 @FunctionalInterface
@@ -228,19 +228,19 @@ public interface PriceRule {
 }
 ```
 
-Compiler kiểm tra interface có đáp ứng định nghĩa functional interface không. Nếu sau này ai đó thêm một abstract method độc lập:
+The compiler checks whether the interface meets the definition of a functional interface. If someone later adds an independent abstract method:
 
 ```java
 @FunctionalInterface
 interface PriceRule {
     boolean allowed(long priceCents);
-    // String description(); // Nếu bỏ comment, lỗi biên dịch
+    // String description(); // If uncommented, compile-time error
 }
 ```
 
-Việc kiểm tra xảy ra **khi biên dịch**, giúp phát hiện sớm thay đổi phá hợp đồng SAM mà mã gọi đang sử dụng.
+The check happens **at compile time**, helping detect changes early that would break the SAM contract callers rely on.
 
-### 4.1. Annotation không phải điều kiện để lambda hoạt động
+### 4.1. The annotation is not required for lambdas to work
 
 ```java
 interface Adder {
@@ -251,25 +251,25 @@ Adder adder = (left, right) -> Math.addExact(left, right);
 System.out.println(adder.add(2, 3)); // 5
 ```
 
-`Adder` vẫn là functional interface dù không ghi `@FunctionalInterface`. Ngược lại, annotation **không thể ép** một interface có hai abstract methods độc lập thành functional interface.
+`Adder` is still a functional interface even without `@FunctionalInterface`. Conversely, the annotation **cannot force** an interface with two independent abstract methods to become a functional interface.
 
-**Khuyến nghị:** dùng `@FunctionalInterface` cho interface do ứng dụng hoặc thư viện tự thiết kế và thực sự có ý định làm SAM công khai. Nó vừa truyền đạt mục đích cho người đọc vừa buộc compiler bảo vệ cấu trúc hợp đồng.
+**Recommendation:** use `@FunctionalInterface` for application- or library-designed interfaces genuinely intended to serve as a public SAM. It both communicates intent to readers and forces the compiler to guard the contract structure.
 
-### 4.2. Phạm vi và thời gian tồn tại của annotation
+### 4.2. Scope and retention of the annotation
 
-Trong Java SE 27, `@FunctionalInterface` được khai báo với các meta-annotations `@Target(TYPE)`, `@Retention(RUNTIME)` và `@Documented`.
+In Java SE 27, `@FunctionalInterface` is declared with the meta-annotations `@Target(TYPE)`, `@Retention(RUNTIME)`, and `@Documented`.
 
-- Có thể đặt nó trên **khai báo interface hợp lệ**, không phải trên một method, class thường hay bản thân lambda.
-- Thông tin annotation có thể được nhìn thấy bằng reflection tại runtime vì retention là `RUNTIME`.
-- **Ý nghĩa chính** vẫn là kiểm tra hợp lệ ở compile time. Nó không khiến JVM tự chọn một method khác, không thay đổi quyền truy cập, và không bật một cơ chế thực thi đặc biệt khi gọi lambda.
+- It can be placed on a **valid interface declaration**, not on a method, regular class, or lambda itself.
+- The annotation metadata is visible via reflection at runtime because its retention is `RUNTIME`.
+- Its **primary purpose** remains compile-time validation. It does not make the JVM pick a different method, does not alter access permissions, and does not enable any special runtime execution mechanism when calling a lambda.
 
-Không cần tự kiểm tra annotation bằng reflection để quyết định một interface có dùng được với lambda hay không. Việc đó là trách nhiệm của type system/compiler theo quy tắc JLS.
+You do not need to inspect this annotation with reflection to decide whether an interface can be used with a lambda. That is the responsibility of the type system and compiler under JLS rules.
 
-## 5. SAM và target typing của lambda
+## 5. SAM and lambda target typing
 
-Lambda không tự mang một class hoặc functional interface cố định chỉ dựa vào cú pháp. Java xác định **target type** từ ngữ cảnh và kiểm tra body của lambda với **function type** tương ứng của SAM.
+A lambda does not carry a fixed class or functional interface solely from its syntax. Java determines the **target type** from context and checks the lambda body against the SAM's corresponding **function type**.
 
-Ví dụ:
+For example:
 
 ```java
 import java.util.function.*;
@@ -277,13 +277,13 @@ import java.util.function.*;
 Predicate<String> nonEmpty = text -> !text.isEmpty();
 Function<String, Integer> length = text -> text.length();
 Consumer<String> printer = text -> System.out.println(text);
-Supplier<String> greeting = () -> "Xin chào";
+Supplier<String> greeting = () -> "Hello";
 Runnable job = () -> System.out.println("Running");
 ```
 
-Cùng một cú pháp lambda tổng quát nhưng ý nghĩa phụ thuộc vào kiểu đích:
+The same general lambda syntax takes its meaning from the target type:
 
-| Target type | SAM | Dạng lambda phù hợp |
+| Target type | SAM | Matching lambda form |
 | --- | --- | --- |
 | `Predicate<String>` | `boolean test(String)` | `text -> !text.isBlank()` |
 | `Function<String, Integer>` | `Integer apply(String)` | `text -> text.length()` |
@@ -291,40 +291,40 @@ Cùng một cú pháp lambda tổng quát nhưng ý nghĩa phụ thuộc vào ki
 | `Supplier<String>` | `String get()` | `() -> "hello"` |
 | `Runnable` | `void run()` | `() -> doWork()` |
 
-Kiểu tham số và kiểu kết quả của lambda phải phù hợp với SAM (bao gồm các quy tắc tương thích kiểu, boxing/unboxing và checked exceptions).
+The lambda's parameter types and result type must conform to the SAM (including type compatibility, boxing/unboxing, and checked exception rules).
 
-### 5.1. Lambda cần target type phù hợp
+### 5.1. Lambdas require a suitable target type
 
-Các ngữ cảnh thường tạo target type:
+Common contexts that provide a target type:
 
 ```java
-// Ngữ cảnh gán
+// Assignment context
 Predicate<String> present = s -> s != null;
 
-// Ngữ cảnh đối số phương thức
+// Method invocation argument context
 List<String> values = List.of("Java", "Go", "Kotlin");
 List<String> result = values.stream()
         .filter(s -> s.length() > 2)
         .toList();
 
-// Ngữ cảnh ép kiểu
+// Cast context
 Object action = (Runnable) () -> System.out.println("Run");
 ```
 
-Không thể viết:
+You cannot write:
 
 ```java
-// var action = () -> System.out.println("Run"); // Lỗi biên dịch
+// var action = () -> System.out.println("Run"); // Compile-time error
 ```
 
-`var` không tự cung cấp đủ target type cho một lambda đứng riêng. Cách dùng hợp lệ là khai báo target interface trước:
+`var` does not on its own supply enough target-type information for a standalone lambda. The valid approach is to declare the target interface first:
 
 ```java
 Runnable action = () -> System.out.println("Run");
-var copy = action; // Hợp lệ: kiểu của expression action đã biết
+var copy = action; // Valid: the type of the expression action is already known
 ```
 
-### 5.2. Khớp số lượng tham số, kiểu trả về và body
+### 5.2. Matching parameter count, return type, and body
 
 ```java
 @FunctionalInterface
@@ -336,9 +336,9 @@ Difference difference = (left, right) -> left - right;
 System.out.println(difference.between(9, 4)); // 5
 ```
 
-Lambda dành cho `Difference` phải có **hai tham số** và trả về một giá trị tương thích với `long`. Một lambda không có tham số hoặc chỉ có một tham số không phù hợp.
+A lambda for `Difference` must take **two parameters** and return a value compatible with `long`. A lambda with zero or one parameter does not match.
 
-Với block body, cần `return` trên đường thực thi tạo kết quả:
+With a block body, a `return` statement is needed on execution paths that produce a result:
 
 ```java
 Difference checked = (left, right) -> {
@@ -347,7 +347,7 @@ Difference checked = (left, right) -> {
 };
 ```
 
-Với `void` SAM, lambda có thể gồm statements không trả kết quả:
+For a `void` SAM, the lambda can consist of statements that do not return a value:
 
 ```java
 Consumer<String> log = text -> {
@@ -356,11 +356,11 @@ Consumer<String> log = text -> {
 };
 ```
 
-Lambda không thực thi body ngay khi tạo; body chỉ chạy khi method của functional interface được gọi (trực tiếp hay gián tiếp bởi API).
+A lambda does not execute its body immediately when created; the body runs only when the functional interface method is invoked (directly or indirectly by an API).
 
-## 6. Method reference và constructor reference cũng dùng SAM
+## 6. Method references and constructor references also use SAMs
 
-Ngoài lambda, Java hỗ trợ cú pháp `::` để chỉ tới một method hoặc constructor phù hợp:
+In addition to lambdas, Java supports the `::` syntax to refer to a matching method or constructor:
 
 ```java
 import java.util.ArrayList;
@@ -372,41 +372,41 @@ Supplier<ArrayList<String>> create = ArrayList::new;
 
 System.out.println(length.apply("Java")); // 4
 log.accept("hello");                     // hello
-ArrayList<String> list = create.get();   // Một ArrayList mới
+ArrayList<String> list = create.get();   // A new ArrayList
 ```
 
-Ba hình thức trong ví dụ:
+Three forms in the example:
 
-1. `String::length`: tham chiếu tới instance method của một đối tượng sẽ được truyền vào tại lời gọi `Function.apply`.
-2. `System.out::println`: tham chiếu tới method trên một đối tượng nhận đã xác định.
-3. `ArrayList::new`: constructor reference, dùng làm nguồn tạo object.
+1. `String::length`: reference to an instance method of an object that will be passed in when `Function.apply` is called.
+2. `System.out::println`: reference to a method on a specific receiver object.
+3. `ArrayList::new`: constructor reference, used as a factory for creating objects.
 
-Method reference được kiểm tra tương thích với **target functional interface**, không phải chỉ dựa vào tên method. Khi method bị overload, compiler phải chọn overload thích hợp từ target type và quy tắc suy luận kiểu.
+A method reference is checked for compatibility against the **target functional interface**, not merely by method name. When a method is overloaded, the compiler must select the appropriate overload using the target type and type inference rules.
 
-Khi phần triển khai chỉ chuyển tiếp nguyên một method có sẵn, `::` thường ngắn gọn hơn lambda; khi cần điều kiện, nhiều bước hoặc log xử lý lỗi, lambda thường rõ ràng hơn.
+When the implementation simply forwards directly to an existing method, `::` is often more concise than a lambda; when conditions, multiple steps, or error handling/logging are needed, a lambda is usually clearer.
 
-## 7. Những functional interfaces chuẩn nên biết trong Java 27
+## 7. Standard functional interfaces to know in Java 27
 
-Trước khi tự tạo interface mới, hãy kiểm tra những kiểu chuẩn phù hợp trong `java.util.function` và các package liên quan.
+Before creating a new interface, check the standard types available in `java.util.function` and related packages.
 
-| Interface | SAM chính | Trường hợp dùng |
+| Interface | Primary SAM | Use case |
 | --- | --- | --- |
-| `Runnable` | `void run()` | Hành động không nhận tham số, không trả kết quả |
-| `Callable<V>` | `V call() throws Exception` | Tác vụ trả kết quả, cho phép checked exception |
-| `Supplier<T>` | `T get()` | Cung cấp/lười tạo giá trị |
-| `Consumer<T>` | `void accept(T)` | Nhận và xử lý giá trị |
-| `BiConsumer<T,U>` | `void accept(T,U)` | Xử lý hai giá trị |
-| `Predicate<T>` | `boolean test(T)` | Kiểm tra điều kiện |
-| `BiPredicate<T,U>` | `boolean test(T,U)` | Kiểm tra hai giá trị |
-| `Function<T,R>` | `R apply(T)` | Biến đổi `T` thành `R` |
-| `BiFunction<T,U,R>` | `R apply(T,U)` | Biến đổi hai đối số thành kết quả |
-| `UnaryOperator<T>` | `T apply(T)` | Biến đổi kiểu `T` thành chính `T` |
-| `BinaryOperator<T>` | `T apply(T,T)` | Kết hợp hai giá trị cùng kiểu |
-| `Comparator<T>` | `int compare(T,T)` | Định nghĩa thứ tự sắp xếp |
+| `Runnable` | `void run()` | Action taking no parameters and returning no result |
+| `Callable<V>` | `V call() throws Exception` | Task returning a result, allowing checked exceptions |
+| `Supplier<T>` | `T get()` | Supplying/lazily creating a value |
+| `Consumer<T>` | `void accept(T)` | Accepting and processing a value |
+| `BiConsumer<T,U>` | `void accept(T,U)` | Processing two values |
+| `Predicate<T>` | `boolean test(T)` | Testing a condition |
+| `BiPredicate<T,U>` | `boolean test(T,U)` | Testing two values |
+| `Function<T,R>` | `R apply(T)` | Transforming `T` into `R` |
+| `BiFunction<T,U,R>` | `R apply(T,U)` | Transforming two arguments into a result |
+| `UnaryOperator<T>` | `T apply(T)` | Transforming a `T` into a `T` |
+| `BinaryOperator<T>` | `T apply(T,T)` | Combining two values of the same type |
+| `Comparator<T>` | `int compare(T,T)` | Defining sort order |
 
-`Runnable` ở `java.lang`; `Callable` ở `java.util.concurrent`; `Comparator` ở `java.util`; các interface `Supplier`/`Consumer`/`Predicate`/`Function` thuộc `java.util.function`.
+`Runnable` is in `java.lang`; `Callable` is in `java.util.concurrent`; `Comparator` is in `java.util`; the `Supplier`/`Consumer`/`Predicate`/`Function` interfaces belong to `java.util.function`.
 
-Ví dụ dùng API chuẩn:
+Example using standard APIs:
 
 ```java
 import java.util.List;
@@ -428,9 +428,9 @@ System.out.println(result);    // [JAVA, GO]
 System.out.println(max.apply(3, 8)); // 8
 ```
 
-### 7.1. Các dạng chuyên biệt cho primitive
+### 7.1. Primitive specializations
 
-Với dữ liệu primitive và các tác vụ tính toán lớn, hãy cân nhắc những functional interfaces chuyên biệt như `IntPredicate`, `IntConsumer`, `IntSupplier`, `IntUnaryOperator`, `ToIntFunction<T>`, `LongUnaryOperator` hoặc `DoubleUnaryOperator`.
+For primitive data and computation-heavy tasks, consider specialized functional interfaces such as `IntPredicate`, `IntConsumer`, `IntSupplier`, `IntUnaryOperator`, `ToIntFunction<T>`, `LongUnaryOperator`, or `DoubleUnaryOperator`.
 
 ```java
 import java.util.function.IntPredicate;
@@ -443,13 +443,13 @@ System.out.println(even.test(8));        // true
 System.out.println(twice.applyAsInt(7)); // 14
 ```
 
-Những kiểu này tránh phải biểu diễn mọi phép tính primitive bằng đối tượng wrapper `Integer`/`Long`/`Double` và có thể giảm boxing/unboxing không cần thiết. Đừng tự định nghĩa `@FunctionalInterface` giống hệt một kiểu chuẩn khi không cần hợp đồng nghiệp vụ riêng.
+These types avoid representing every primitive calculation with `Integer`/`Long`/`Double` wrapper objects and can reduce unnecessary boxing/unboxing. Do not define a custom `@FunctionalInterface` identical to a standard type when no domain-specific contract is needed.
 
-## 8. Khi nào nên tạo functional interface riêng?
+## 8. When should you create a custom functional interface?
 
-Tạo kiểu riêng khi **tên và hợp đồng nghiệp vụ** quan trọng hơn việc chỉ mô tả hình dạng input/output. Một interface tên `EligibilityRule` có thể truyền đạt yêu cầu tốt hơn `Predicate<Customer>` nếu codebase cần một abstraction với tài liệu, phương thức kết hợp và quy ước lỗi riêng.
+Create a custom type when **domain name and contract** matter more than merely describing input/output shape. An interface named `EligibilityRule` can communicate requirements better than `Predicate<Customer>` if the codebase needs an abstraction with its own documentation, combinator methods, and error conventions.
 
-Ví dụ một quy tắc xác thực chuỗi có khả năng kết hợp:
+Example of a composable string validation rule:
 
 ```java
 import java.util.Objects;
@@ -472,7 +472,7 @@ interface TextRule {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 TextRule nonBlank = s -> s != null && !s.isBlank();
@@ -484,19 +484,19 @@ System.out.println(valid.test("Go"));   // false
 System.out.println(valid.test(null));   // false
 ```
 
-Vì `and` dùng toán tử `&&`, quy tắc thứ hai chỉ được kiểm tra khi quy tắc thứ nhất trả `true`. Điều này có thể hữu ích cho kiểm tra tốn chi phí, nhưng API nên mô tả rõ thứ tự và việc **short-circuit** nếu điều đó ảnh hưởng tới kết quả hoặc side effects.
+Because `and` uses the `&&` operator, the second rule is evaluated only when the first rule returns `true`. This can be useful for expensive checks, though the API should clearly document evaluation order and **short-circuiting** if that affects results or side effects.
 
-Khi định nghĩa functional interface riêng, nên xác định rõ:
+When defining a custom functional interface, clearly specify:
 
-- Ý nghĩa tên method và giá trị trả về: `true` có nghĩa “hợp lệ”, “được phép” hay “khớp”?
-- Chính sách `null`: từ chối bằng `false` hay ném exception?
-- Checked exceptions có được phép hay không?
-- Hành vi gọi lại nhiều lần có cần idempotent/thread-safe không?
-- Default methods có duy trì đúng ngữ nghĩa của SAM ban đầu không?
+- Meaning of the method name and return value: does `true` mean "valid", "allowed", or "matched"?
+- `null` policy: reject with `false` or throw an exception?
+- Are checked exceptions permitted?
+- Must repeated invocations be idempotent/thread-safe?
+- Do default methods preserve the semantics of the underlying SAM?
 
-## 9. Generic functional interfaces và kiểu phương thức chức năng
+## 9. Generic functional interfaces and functional method types
 
-Functional interface có thể được parameterized bằng generics:
+A functional interface can be parameterized with generics:
 
 ```java
 @FunctionalInterface
@@ -511,11 +511,11 @@ System.out.println(length.convert("Java")); // 4
 System.out.println(render.convert(27));      // 27
 ```
 
-Kiểu `Converter<String, Integer>` có function type tương ứng `(String) -> Integer`. Kiểu `Converter<Integer, String>` lại có function type `(Integer) -> String`. Generic type parameters ở **cấp interface** được thay bởi type arguments tại nơi sử dụng.
+The type `Converter<String, Integer>` has the corresponding function type `(String) -> Integer`. The type `Converter<Integer, String>` has the function type `(Integer) -> String`. Generic type parameters at the **interface level** are replaced by type arguments at the use site.
 
-### 9.1. Generic SAM và generic abstract method là hai chuyện khác nhau
+### 9.1. Generic SAM vs. generic abstract method
 
-Ví dụ khai báo sau thỏa tiêu chí về **một abstract method**:
+For instance, the following declaration satisfies the criterion of **a single abstract method**:
 
 ```java
 @FunctionalInterface
@@ -524,9 +524,9 @@ interface GenericIdentity {
 }
 ```
 
-Tuy nhiên, một lambda thông thường **không** thể dùng làm implementation cho function type có chính các **type parameters của phương thức SAM**; JLS 15.27.3 yêu cầu function type của lambda không có type parameters. Một class triển khai thông thường có thể cài đặt generic abstract method đó.
+However, a regular lambda **cannot** be used to implement a function type whose **SAM itself declares type parameters**; JLS 15.27.3 requires a lambda's function type to have no type parameters. A normal implementing class can implement such a generic abstract method.
 
-Nếu mục tiêu chỉ là chuyển đổi một kiểu `T` đã biết ở call site, thiết kế với type parameter của interface thường dễ dùng cho lambda hơn:
+If the goal is simply to transform a type `T` already known at the call site, designing with an interface-level type parameter is usually much easier to use with lambdas:
 
 ```java
 @FunctionalInterface
@@ -537,11 +537,11 @@ interface Identity<T> {
 Identity<String> identity = value -> value;
 ```
 
-Đây là khác biệt giữa **functional interface declaration** và việc một **functional interface type cụ thể** có thể làm target của một lambda hay không.
+This is the difference between a **functional interface declaration** and whether a **specific functional interface type** can serve as the target of a lambda.
 
-### 9.2. Wildcards giúp nhận callback linh hoạt
+### 9.2. Wildcards make callbacks more flexible
 
-Ví dụ, API lọc danh sách có thể chấp nhận predicate dùng một supertype của `T`:
+For example, a list-filtering API can accept a predicate operating on a supertype of `T`:
 
 ```java
 import java.util.List;
@@ -556,15 +556,15 @@ Predicate<CharSequence> hasText = s -> !s.isEmpty();
 List<String> result = select(List.of("A", "BC"), hasText);
 ```
 
-`Predicate<? super T>` phù hợp vì predicate **nhận** các giá trị `T`. Trong các API chuyển đổi, mẫu `Function<? super T, ? extends R>` thể hiện cả chiều nhận dữ liệu lẫn chiều tạo kết quả.
+`Predicate<? super T>` fits because the predicate **consumes** `T` values. In transformation APIs, the pattern `Function<? super T, ? extends R>` expresses both the input-consuming side and the output-producing side.
 
-Tuy nhiên, không nên biến mọi API thành một tập wildcard khó đọc. Nếu một callback chỉ nhận và trả cùng kiểu, hoặc nhiều tham số phải gắn với nhau, hãy dùng named type parameter để diễn đạt ràng buộc đó rõ ràng.
+However, do not turn every API into hard-to-read wildcards. If a callback takes and returns the same type, or multiple parameters must be tied together, use a named type parameter to express that constraint clearly.
 
-## 10. Checked exceptions và hợp đồng của SAM
+## 10. Checked exceptions and the SAM contract
 
-Phương thức chức năng có thể khai báo `throws` clause. Điều này ảnh hưởng trực tiếp tới checked exceptions mà body lambda hoặc method reference được phép phát sinh.
+A functional method can declare a `throws` clause. This directly affects which checked exceptions a lambda body or method reference is permitted to throw.
 
-Ví dụ:
+For example:
 
 ```java
 import java.io.IOException;
@@ -579,22 +579,22 @@ interface PathReader {
 PathReader reader = Files::readString;
 ```
 
-`Files.readString(Path)` có thể ném `IOException`; vì `PathReader.read` khai báo `throws IOException`, method reference này tương thích.
+`Files.readString(Path)` can throw `IOException`; because `PathReader.read` declares `throws IOException`, this method reference is compatible.
 
-Ngược lại, `Function<Path, String>` có SAM `apply` **không** khai báo checked exception:
+By contrast, `Function<Path, String>` has SAM `apply`, which **does not** declare any checked exceptions:
 
 ```java
 // Function<Path, String> reader = Files::readString;
-// Lỗi biên dịch: checked IOException không được khai báo bởi Function.apply
+// Compile error: checked IOException is not declared by Function.apply
 ```
 
-Có thể xử lý checked exception bên trong lambda, hoặc dùng một functional interface có `throws` phù hợp. Không nên tùy tiện bắt exception rồi trả `null` hoặc bỏ qua lỗi, bởi điều đó che khuất sự cố I/O và có thể làm sai hợp đồng.
+You can handle the checked exception inside the lambda, or use a functional interface with an appropriate `throws` clause. Avoid arbitrarily catching an exception and returning `null` or ignoring the error, as that hides I/O failures and can break the contract.
 
-Với tác vụ gọi `Callable<V>`, SAM `V call() throws Exception` cho phép checked exception. Nhưng `Callable` có hợp đồng rộng hơn và thường gắn với tác vụ có kết quả; không phải lúc nào nó cũng là thay thế tốt cho một interface mang ngữ nghĩa nghiệp vụ cụ thể.
+For tasks using `Callable<V>`, the SAM `V call() throws Exception` allows checked exceptions. However, `Callable` has a broader contract and is typically tied to result-producing tasks; it is not always a good substitute for an interface carrying specific domain semantics.
 
-## 11. Lambda capture: biến cục bộ phải final hoặc effectively final
+## 11. Lambda capture: local variables must be final or effectively final
 
-Lambda có thể tham chiếu tới các local variables trong phạm vi bao quanh. Những biến đó phải là `final` hoặc **effectively final** (được gán theo quy tắc sao cho không bị gán lại sau khi xác định giá trị).
+A lambda can reference local variables from the enclosing scope. Those variables must be `final` or **effectively final** (assigned in such a way that they are never reassigned after their value is established).
 
 ```java
 int minimum = 3;
@@ -602,10 +602,10 @@ Predicate<String> enough = s -> s.length() >= minimum;
 
 System.out.println(enough.test("Java")); // true
 
-// minimum = 5; // Nếu bỏ comment: lỗi vì minimum không còn effectively final
+// minimum = 5; // If uncommented: error because minimum is no longer effectively final
 ```
 
-Quy tắc này không có nghĩa mọi object mà lambda giữ tham chiếu đều immutable:
+This rule does not mean every object referenced by a lambda is immutable:
 
 ```java
 import java.util.ArrayList;
@@ -620,23 +620,23 @@ save.accept("second");
 System.out.println(messages); // [first, second]
 ```
 
-Biến `messages` không bị gán lại, nhưng **nội dung list** vẫn bị thay đổi. Điều này tạo ra side effects và yêu cầu xem xét riêng khi callback chạy đồng thời hoặc bị gọi lại nhiều lần.
+The variable `messages` is not reassigned, yet the **contents of the list** still change. This introduces side effects and requires careful consideration when callbacks run concurrently or are invoked multiple times.
 
-### 11.1. Lambda không bảo đảm thread safety hay phép gọi đúng một lần
+### 11.1. Lambdas do not guarantee thread safety or single execution
 
-Một API nhận `Runnable`, `Consumer` hay `Predicate` có thể gọi callback một lần, nhiều lần, không gọi, hoặc chạy trên thread khác tùy hợp đồng API. Lambda chỉ là cách cung cấp implementation của method chức năng; nó **không** tự định nghĩa chính sách concurrency hoặc retry.
+An API accepting `Runnable`, `Consumer`, or `Predicate` may invoke the callback once, multiple times, zero times, or on another thread depending on the API's contract. A lambda is only a way to provide an implementation of a functional method; it does **not** itself define concurrency or retry policies.
 
-Nếu callback cập nhật state dùng chung, cần đồng bộ hoặc dùng dữ liệu immutable/phương án thread-safe thích hợp. Với pipeline Stream, ưu tiên các phép biến đổi ít side effects, đặc biệt khi cân nhắc parallel stream.
+If a callback updates shared state, synchronize appropriately or use immutable data / thread-safe approaches. In Stream pipelines, prefer transformations with minimal side effects, especially when considering parallel streams.
 
-### 11.2. `this` và danh tính đối tượng lambda
+### 11.2. `this` and lambda object identity
 
-`this` bên trong lambda tham chiếu tới **enclosing instance** theo quy tắc phạm vi từ vựng của Java, không phải một “this” riêng đại diện cho một anonymous class mới. Đây là khác biệt đáng chú ý khi chuyển code sử dụng anonymous class sang lambda.
+Inside a lambda, `this` refers to the **enclosing instance** according to Java's lexical scoping rules, not a separate `this` representing a new anonymous class. This is a notable difference when migrating code from anonymous classes to lambdas.
 
-Ngoài ra, không nên dựa vào tên class sinh ra, `==`, `System.identityHashCode` hoặc object monitor của lambda để xác định ý nghĩa nghiệp vụ. Java không hứa mỗi lần đánh giá lambda sẽ sinh ra một đối tượng mới; chi tiết instance có thể được runtime tái sử dụng.
+Furthermore, do not rely on a lambda's generated class name, `==`, `System.identityHashCode`, or object monitor for business logic. Java does not promise that each evaluation of a lambda produces a brand-new object; instance details may be reused by the runtime.
 
-## 12. Functional interface và method overloading
+## 12. Functional interfaces and method overloading
 
-Nếu có nhiều overload nhận các functional interfaces khác nhau, một lambda có thể thiếu target type đủ rõ hoặc cần compiler xét thêm hình dạng body và kiểu trả về:
+If multiple overloads accept different functional interfaces, a lambda may lack a sufficiently clear target type or require the compiler to inspect body shape and return type further:
 
 ```java
 import java.util.function.Consumer;
@@ -651,7 +651,7 @@ static void applyText(Function<String, String> transform) {
 }
 ```
 
-Cách truyền có target type rõ ràng:
+Passing values with an explicit target type:
 
 ```java
 Function<String, String> trim = String::strip;
@@ -661,32 +661,32 @@ Consumer<String> print = System.out::println;
 applyText(print);
 ```
 
-Với lambda làm đối số trực tiếp, đừng đoán overload chỉ dựa vào tên method hay cho rằng mọi lambda khớp kiểu đầu vào đều có thể dùng. Khi thông báo compiler chỉ ra overload không rõ ràng, hãy gán lambda cho biến có functional interface cụ thể, dùng một cast phù hợp hoặc thiết kế API có tên method phân biệt hơn.
+When passing a lambda directly as an argument, do not guess overload selection solely from method names or assume every lambda matching the input type can be used. When the compiler reports an ambiguous overload, assign the lambda to a variable of a specific functional interface type, use an appropriate cast, or design the API with more distinct method names.
 
-Chữ ký SAM gồm **số tham số, kiểu tham số, kiểu trả về và `throws` tương thích**. Annotation `@FunctionalInterface` không tham gia vào việc “ưu tiên” overload nào.
+A SAM signature includes **parameter count, parameter types, return type, and compatible `throws` clauses**. The `@FunctionalInterface` annotation plays no part in "prioritizing" one overload over another.
 
-## 13. Sai lầm thường gặp
+## 13. Common mistakes
 
-| Nhận định/cách làm | Vì sao chưa đúng | Cách xử lý |
+| Assumption / Practice | Why it is wrong | How to handle it |
 | --- | --- | --- |
-| “Có một method trong source nên chắc chắn là functional” | Kế thừa và phương thức của `Object` có quy tắc riêng | Xét toàn bộ abstract methods hữu hiệu theo JLS 9.8 |
-| “Có `@FunctionalInterface` mới dùng lambda được” | Annotation không bắt buộc | Dùng annotation để bảo vệ ý định thiết kế |
-| “Gắn annotation sẽ biến interface hai SAM thành một SAM” | Compiler báo lỗi | Chỉ giữ một hợp đồng abstract hợp lệ |
-| “Có `default` method là không còn functional” | `default` có body, không được tính như SAM | Dùng default method khi cần hành vi dùng chung |
-| “`equals(Object)` là một SAM thứ hai” | Public `Object.equals` bị loại khỏi tập đếm | Chỉ xét các abstract methods có ý nghĩa chức năng |
-| “`sealed interface` một method vẫn nhận lambda” | JLS 9.8 loại interface khai báo `sealed` | Dùng callback interface không sealed |
-| “Lambda luôn tự suy ra kiểu khi viết `var`” | Lambda cần target functional interface | Khai báo `Predicate<T>`, `Runnable`, v.v. |
-| “Mọi method reference đều khớp mọi SAM cùng số tham số” | Còn kiểu tham số/kết quả/checked exception | Đọc chữ ký method và target type |
-| “Lambda chạy ngay khi gán” | Body chỉ chạy khi SAM được gọi | Phân biệt tạo callback và gọi callback |
-| “Lambda luôn tạo object mới” | Runtime có quyền tái sử dụng instance | Không dựa vào identity của lambda |
-| “Bắt checked exception rồi bỏ qua cho vừa `Function`” | Che giấu lỗi, phá hợp đồng xử lý | Dùng SAM `throws` hoặc xử lý lỗi rõ ràng |
-| “Lambda capture biến local sửa tự do được” | Local captured phải final/effectively final | Giữ giá trị local ổn định; quản lý mutable state riêng |
-| “Predicate/Consumer tự thread-safe” | Callback có thể chứa side effects | Tuân thủ hợp đồng gọi và đồng bộ khi cần |
-| “Tự tạo interface mới cho mọi lambda” | Trùng lặp API chuẩn, tăng số type không cần thiết | Ưu tiên `java.util.function` nếu đủ diễn đạt |
+| "There is one method in source so it must be functional" | Inheritance and `Object` methods have special rules | Evaluate all effective abstract methods per JLS 9.8 |
+| "`@FunctionalInterface` is required to use lambdas" | The annotation is optional | Use the annotation to protect design intent |
+| "Adding the annotation turns a two-SAM interface into one SAM" | The compiler reports an error | Keep only one valid abstract contract |
+| "Having a `default` method makes it non-functional" | `default` has a body and is not counted as a SAM | Use default methods for shared behavior |
+| "`equals(Object)` is a second SAM" | Public `Object.equals` is excluded from the count | Consider only functional abstract methods |
+| "A single-method `sealed interface` still accepts lambdas" | JLS 9.8 excludes `sealed` interfaces | Use a non-sealed callback interface |
+| "Lambdas always infer their type with `var`" | Lambdas need a target functional interface | Declare `Predicate<T>`, `Runnable`, etc. |
+| "Any method reference matches any SAM with the same parameter count" | Parameter/return types and checked exceptions also matter | Check the method signature and target type |
+| "A lambda executes immediately when assigned" | The body runs only when the SAM is called | Distinguish creating a callback from invoking it |
+| "A lambda always allocates a new object" | The runtime may reuse instances | Do not rely on lambda identity |
+| "Swallow checked exceptions so a method fits `Function`" | Hides errors and breaks error-handling contracts | Use a `throws`-capable SAM or explicit error handling |
+| "A lambda can freely mutate captured local variables" | Captured locals must be final/effectively final | Keep local values stable; manage mutable state separately |
+| "`Predicate`/`Consumer` are inherently thread-safe" | Callbacks can contain side effects | Follow the invocation contract and synchronize when needed |
+| "Create a new interface for every lambda" | Duplicates standard APIs and adds unnecessary types | Prefer `java.util.function` when expressive enough |
 
-## 14. Ví dụ chạy được: kết hợp SAM, default, static và method reference
+## 14. Runnable example: combining SAM, default, static, and method references
 
-Tạo file `Demo.java` với nội dung sau. Ví dụ sử dụng **một nested functional interface** để code tự chứa, các giá trị đầu vào an toàn và không cần bất kỳ framework bên ngoài nào.
+Create a file `Demo.java` with the following content. The example uses **a nested functional interface** to keep the code self-contained, safe inputs, and no external framework dependencies.
 
 ```java
 import java.util.List;
@@ -742,52 +742,52 @@ public class Demo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 27:
+Compile and run with JDK 27:
 
 ```shell
 javac Demo.java
 java Demo
 ```
 
-Điểm cần quan sát:
+Points to observe:
 
-1. `@FunctionalInterface` được đặt trên `TextRule`; method `test` là SAM duy nhất.
-2. `and` và `testTrimmed` là `default methods`; `minimumLength` là `static`; `normalize` là `private static` — chúng không tạo thêm abstract methods.
-3. `nonBlank` là lambda triển khai `test`. `valid` là kết quả của một default method trả về lambda mới.
-4. `valid::test` là method reference dùng làm `Predicate<? super String>` cho `Stream.filter`.
-5. `String::length` là method reference dùng làm `Function<String,Integer>`.
-6. `Stream.toList()` trả list không sửa được; ví dụ chỉ in kết quả, không tìm cách thêm phần tử.
+1. `@FunctionalInterface` is placed on `TextRule`; `test` is the sole SAM.
+2. `and` and `testTrimmed` are `default` methods; `minimumLength` is `static`; `normalize` is `private static` — none of them add abstract methods.
+3. `nonBlank` is a lambda implementing `test`. `valid` is the result of a default method returning a new lambda.
+4. `valid::test` is a method reference used as `Predicate<? super String>` for `Stream.filter`.
+5. `String::length` is a method reference used as `Function<String,Integer>`.
+6. `Stream.toList()` returns an unmodifiable list; the example only prints the result and does not attempt to add elements.
 
-## 15. Checklist khi thiết kế functional interface trong ứng dụng
+## 15. Checklist when designing functional interfaces in an application
 
-1. **Có thực sự đúng một hợp đồng hành vi trừu tượng không?** Tính cả phương thức kế thừa và loại các public methods của `Object` theo JLS.
-2. **Interface có được khai báo `sealed` không?** Nếu có, không dùng nó như functional interface.
-3. **`@FunctionalInterface` đã được thêm cho SAM tự thiết kế chưa?** Annotation giúp phát hiện các sửa đổi vô ý phá hợp đồng.
-4. **API chuẩn đã có loại phù hợp chưa?** Xem `Predicate`, `Function`, `Supplier`, `Consumer`, `Runnable`, `Callable` và các dạng primitive.
-5. **Tên SAM nói đúng ý nghĩa nghiệp vụ chưa?** Ví dụ `isEligible` hay `validate` có thể rõ hơn một `apply` chung chung trong domain API.
-6. **Input/output/generics có khớp target type không?** Đặc biệt khi method reference bị overload hoặc sử dụng wildcard.
-7. **Checked exceptions có được mô tả rõ trong SAM không?** Đừng cố nhét callback có I/O vào `Function` bằng cách nuốt lỗi.
-8. **`null` được xử lý thế nào?** Chọn trả giá trị, ném exception hoặc yêu cầu non-null theo hợp đồng rõ ràng.
-9. **Có side effects không?** Nếu có, cần quy định số lần gọi, thứ tự gọi, retry và khả năng chạy đồng thời.
-10. **Các default methods có giữ đúng semantics không?** Đặc biệt với `and`, `or`, `negate`, chaining và short-circuit.
-11. **Có đang dựa vào identity/class name của lambda không?** Nếu có, hãy thiết kế lại để dựa vào dữ liệu/hợp đồng thay vì chi tiết runtime.
-12. **Đã có test cho hành vi cơ bản và trường hợp lỗi chưa?** Tách kiểm thử callback và kiểm thử API gọi callback khi cần.
+1. **Is there genuinely a single abstract behavioral contract?** Account for inherited methods and exclude public `Object` methods per the JLS.
+2. **Is the interface declared `sealed`?** If so, do not use it as a functional interface.
+3. **Has `@FunctionalInterface` been added to custom SAMs?** The annotation catches accidental edits that break the contract.
+4. **Does the standard API already offer a suitable type?** Check `Predicate`, `Function`, `Supplier`, `Consumer`, `Runnable`, `Callable`, and their primitive variants.
+5. **Does the SAM name clearly state the business meaning?** For example, `isEligible` or `validate` can be clearer than a generic `apply` in a domain API.
+6. **Do input/output/generics match the target type?** Especially when method references are overloaded or wildcards are used.
+7. **Are checked exceptions clearly expressed in the SAM?** Do not force an I/O callback into `Function` by swallowing errors.
+8. **How is `null` handled?** Choose whether to return a value, throw an exception, or require non-null under an explicit contract.
+9. **Are there side effects?** If so, specify invocation count, call order, retry behavior, and concurrency expectations.
+10. **Do default methods preserve semantics?** Especially for `and`, `or`, `negate`, chaining, and short-circuiting.
+11. **Is anything relying on lambda identity or class names?** If so, redesign to depend on data and contracts rather than runtime details.
+12. **Are basic behavior and failure cases tested?** Separate tests for the callback and tests for the API invoking the callback when appropriate.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Functional interface** là cách Java biểu diễn một hợp đồng hành vi có thể sử dụng làm target type cho lambda và method reference. Định nghĩa chính xác hơn việc “đếm đúng một dòng abstract”: cần xét phương thức kế thừa, loại những public methods tương ứng của `Object` và bảo đảm interface **không `sealed`**.
+A **functional interface** is Java's way of representing a behavioral contract that can serve as the target type for lambdas and method references. The exact definition goes beyond "counting one `abstract` line": you must account for inherited methods, exclude matching public `Object` methods, and ensure the interface is **not `sealed`**.
 
-**`@FunctionalInterface`** là annotation khuyến nghị cho những interface cố ý được thiết kế làm SAM. Nó **không bắt buộc** để lambda hoạt động và không thêm semantics runtime cho lambda; giá trị chính là giúp compiler kiểm tra hợp đồng khi code thay đổi.
+**`@FunctionalInterface`** is the recommended annotation for interfaces intentionally designed as SAMs. It is **not required** for lambdas to work and adds no runtime semantics to lambdas; its main value is letting the compiler verify the contract as code evolves.
 
-Trong Java 27, hãy ưu tiên các interface chuẩn như `Predicate`, `Function`, `Consumer` và `Supplier` cho các callback thông dụng. Tạo interface riêng khi cần truyền đạt ý nghĩa nghiệp vụ, quy tắc lỗi hoặc hành vi kết hợp rõ ràng. Một API tốt làm rõ **target type, input/output, exception và side effects**, thay vì chỉ cố viết lambda ngắn nhất.
+In Java 27, prefer standard interfaces like `Predicate`, `Function`, `Consumer`, and `Supplier` for common callbacks. Create a custom interface when you need to convey domain meaning, error rules, or explicit composition behavior. A good API makes **target type, inputs/outputs, exceptions, and side effects** explicit rather than merely trying to write the shortest lambda.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Specification, Java SE 27 — JLS 9.8 Functional Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.8) — định nghĩa functional interface, ngoại lệ phương thức `Object`, kế thừa và giới hạn với `sealed`.
-- [Java Language Specification, Java SE 27 — JLS 9.9 Function Types](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.9) — function type và các ràng buộc tham số, kiểu trả về, `throws`.
-- [Java Language Specification, Java SE 27 — JLS 9.6.4.9 @FunctionalInterface](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.4.9) — kiểm tra annotation ở compile time.
-- [Java Language Specification, Java SE 27 — JLS 15.27 Lambda Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27) — cú pháp, target typing, captured variables và runtime evaluation.
-- [Java Language Specification, Java SE 27 — JLS 15.13 Method Reference Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.13) — method/constructor reference.
-- [FunctionalInterface (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/FunctionalInterface.html) — `@Target(TYPE)`, `@Retention(RUNTIME)`, `@Documented` và ý nghĩa annotation.
-- [Package java.util.function (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/package-summary.html) — `Predicate`, `Function`, `Consumer`, `Supplier` và các kiểu chuyên biệt.
-- [Stream (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html) — `filter`, `map` và `toList`.
+- [Java Language Specification, Java SE 27 — JLS 9.8 Functional Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.8) — definition of functional interfaces, `Object` method exceptions, inheritance, and `sealed` restrictions.
+- [Java Language Specification, Java SE 27 — JLS 9.9 Function Types](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.9) — function types and parameter, return type, and `throws` constraints.
+- [Java Language Specification, Java SE 27 — JLS 9.6.4.9 @FunctionalInterface](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.6.4.9) — compile-time annotation checking.
+- [Java Language Specification, Java SE 27 — JLS 15.27 Lambda Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.27) — syntax, target typing, captured variables, and runtime evaluation.
+- [Java Language Specification, Java SE 27 — JLS 15.13 Method Reference Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.13) — method and constructor references.
+- [FunctionalInterface (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/FunctionalInterface.html) — `@Target(TYPE)`, `@Retention(RUNTIME)`, `@Documented`, and annotation purpose.
+- [Package java.util.function (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/package-summary.html) — `Predicate`, `Function`, `Consumer`, `Supplier`, and specialized types.
+- [Stream (Java SE 27 API)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html) — `filter`, `map`, and `toList`.

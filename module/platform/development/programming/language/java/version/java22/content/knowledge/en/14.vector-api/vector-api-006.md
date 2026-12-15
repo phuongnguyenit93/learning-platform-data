@@ -1,25 +1,25 @@
-# VectorMask và xử lý phần đuôi khi độ dài dữ liệu không chia hết cho số lane
+# VectorMask and Handling the Tail When Data Length Is Not Divisible by Lane Count
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Vector API xử lý dữ liệu theo từng nhóm phần tử gọi là **lane**. Khi số phần tử không chia hết cho số lane, lần xử lý cuối chỉ còn một phần dữ liệu. Nếu vẫn đọc hoặc ghi cả vector, chương trình có thể vượt biên mảng hoặc sửa phần tử nằm ngoài phạm vi cần xử lý.
+The Vector API processes data in groups of elements called **lanes**. When the element count is not divisible by the lane count, the final iteration has only partial data left. Reading or writing a full vector anyway can exceed array bounds or overwrite elements outside the intended range.
 
-`VectorMask` cho phép chọn các lane hợp lệ trong nhóm cuối. Mục tiêu của bài là xây dựng một vòng lặp vừa xử lý đủ dữ liệu, vừa giữ đúng giới hạn đọc và ghi.
+`VectorMask` lets you select the valid lanes in the final chunk. The goal of this lesson is to build a loop that processes all data while respecting read and write bounds.
 
-Trong Java 22, Vector API là **incubator lần thứ bảy**. Tại thời điểm đối chiếu 25/11/2026, Java 27 vẫn cung cấp Vector API dưới dạng **incubator lần thứ mười hai**. Không coi đây là API chuẩn đã hoàn tất. Xem [ghi chú phát hành Java 22](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) và [ghi chú phát hành Java 27](https://www.oracle.com/java/technologies/javase/27all-relnotes.html).
+In Java 22, the Vector API is in its **seventh incubator**. At the reference point of November 25, 2026, Java 27 still provides the Vector API as the **twelfth incubator**. Do not treat it as a finalized standard API. See the [Java 22 release notes](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) and [Java 27 release notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html).
 
-Bài sử dụng các thao tác `FloatVector`, `VectorSpecies`, `loopBound`, `indexInRange` và masked load/store có ở Java 22 và còn áp dụng trong Java hiện đại.
+This lesson uses `FloatVector`, `VectorSpecies`, `loopBound`, `indexInRange`, and masked load/store operations present in Java 22 and still applicable in modern Java.
 
-## 2. Vì sao xuất hiện phần đuôi?
+## 2. Why Does a Tail Occur?
 
-Ký hiệu:
+Notation:
 
-- `n`: số phần tử cần xử lý.
-- `L`: số lane của species, lấy bằng `SPECIES.length()`.
-- `bound`: số phần tử có thể xử lý bằng các vector đầy đủ.
-- `r`: số phần tử còn lại ở phần đuôi.
+- `n`: number of elements to process.
+- `L`: lane count of the species, obtained via `SPECIES.length()`.
+- `bound`: number of elements processable using full vectors.
+- `r`: number of remaining elements in the tail.
 
-Với `n >= 0`:
+For `n >= 0`:
 
 ```text
 bound = n - n % L
@@ -27,42 +27,42 @@ r     = n - bound
 0 <= r < L
 ```
 
-Dùng API thay vì tự mã hóa một độ rộng cố định:
+Use the API instead of hardcoding a fixed width:
 
 ```java
 int bound = SPECIES.loopBound(n);
 ```
 
-Ví dụ minh họa với `L = 8`, `n = 19`:
+Illustrative example with `L = 8`, `n = 19`:
 
-| Vị trí bắt đầu | Chỉ số dữ liệu | Cách xử lý |
+| Start position | Data indices | Handling |
 | --- | --- | --- |
-| 0 | 0 đến 7 | Một vector đầy đủ |
-| 8 | 8 đến 15 | Một vector đầy đủ |
-| 16 | 16 đến 18 | Ba lane hợp lệ trong vector cuối |
+| 0 | 0 to 7 | One full vector |
+| 8 | 8 to 15 | One full vector |
+| 16 | 16 to 18 | Three valid lanes in the final vector |
 
 ```text
-dữ liệu: [0 1 2 3 4 5 6 7] [8 9 10 11 12 13 14 15] [16 17 18]
-                                                        phần đuôi
+data: [0 1 2 3 4 5 6 7] [8 9 10 11 12 13 14 15] [16 17 18]
+                                                    tail
 ```
 
-`loopBound(n)` trả về bội lớn nhất của số lane không vượt quá `n`. `indexInRange(offset, limit)` tạo mask theo giới hạn chỉ số, trong đó `limit` là cận trên không bao gồm. Xem [VectorSpecies](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
+`loopBound(n)` returns the largest multiple of the lane count not exceeding `n`. `indexInRange(offset, limit)` creates a mask based on index bounds, where `limit` is an exclusive upper bound. See [`VectorSpecies`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html).
 
-Số lane phụ thuộc species. Ví dụ, vector chứa `float` rộng 256 bit có tám lane vì mỗi `float` chiếm 32 bit. Tuy nhiên, không nên mặc định mọi máy đều dùng tám lane.
+Lane count depends on the species. For example, a 256-bit `float` vector has eight lanes because each `float` occupies 32 bits. However, do not assume every machine uses eight lanes.
 
-## 3. VectorMask chọn lane, không làm vector ngắn lại
+## 3. VectorMask Selects Lanes Without Shortening the Vector
 
-`VectorMask<E>` là một dãy boolean bất biến có số phần tử bằng số lane của species tương ứng. Mask và vector phải tương thích về kiểu phần tử và hình dạng.
+`VectorMask<E>` is an immutable sequence of booleans whose length equals the lane count of the corresponding species. Masks and vectors must be compatible in element type and shape.
 
-Với phần đuôi ở ví dụ trên:
+For the tail in the example above:
 
 ```java
 VectorMask<Float> tail = SPECIES.indexInRange(16, 19);
 ```
 
-Ý nghĩa theo từng lane:
+Lane-by-lane meaning:
 
-| Lane | Chỉ số mảng tương ứng | Mask |
+| Lane | Corresponding array index | Mask |
 | --- | --- | --- |
 | 0 | 16 | true |
 | 1 | 17 | true |
@@ -78,42 +78,42 @@ lane:      0 1 2 3 4 5 6 7
 tail mask: T T T F F F F F
 ```
 
-Vector vẫn có tám lane trong minh họa này. Mask chỉ điều khiển tác dụng của thao tác chấp nhận mask; nó không thay đổi độ dài vector hay mảng.
+The vector still has eight lanes in this illustration. The mask only controls the effect of operations that accept a mask; it does not alter the vector length or array length.
 
-Các phương thức như `trueCount()`, `anyTrue()` và `allTrue()` giúp quan sát mask. Ví dụ, `tail.trueCount()` ở đây bằng 3. Xem [VectorMask](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html).
+Methods such as `trueCount()`, `anyTrue()`, and `allTrue()` let you inspect a mask. For instance, `tail.trueCount()` is 3 here. See [`VectorMask`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html).
 
-## 4. Masked load, phép toán và masked store có ngữ nghĩa riêng
+## 4. Masked Loads, Operations, and Masked Stores Have Distinct Semantics
 
-Không nên suy rằng “lane false luôn được gán 0” cho mọi thao tác.
+Do not assume that "a false lane is always set to 0" for every operation.
 
-| Thao tác | Khi lane được bật | Khi lane bị tắt |
+| Operation | When lane is active | When lane is inactive |
 | --- | --- | --- |
-| `FloatVector.fromArray(species, a, i, mask)` | Đọc phần tử `a[i + lane]` | Lane kết quả nhận `+0.0f` |
-| `va.add(vb, mask)` | Cộng hai lane tương ứng | Giữ giá trị lane của `va` |
-| `result.intoArray(out, i, mask)` | Ghi vào `out[i + lane]` | Không ghi vào phần tử tương ứng |
-| `reduceLanes(op, mask)` | Cho lane tham gia reduction | Loại lane khỏi reduction |
+| `FloatVector.fromArray(species, a, i, mask)` | Reads element `a[i + lane]` | Result lane receives `+0.0f` |
+| `va.add(vb, mask)` | Adds corresponding lanes | Keeps `va`'s lane value |
+| `result.intoArray(out, i, mask)` | Writes to `out[i + lane]` | Does not write to corresponding element |
+| `reduceLanes(op, mask)` | Includes lane in reduction | Excludes lane from reduction |
 
-Với masked load/store, việc kiểm tra biên mảng áp dụng cho các lane được bật. Lane bị tắt không cần tương ứng với một phần tử tồn tại trong mảng. Mask không miễn yêu cầu rằng mảng phải khác `null`.
+For masked loads and stores, array bounds checking applies only to active lanes. Inactive lanes do not need to correspond to existing elements in the array. A mask does not waive the requirement that the array must be non-`null`.
 
-Đây là hợp đồng của từng thao tác trong [FloatVector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html), không phải một cơ chế tự bảo vệ mọi lệnh xuất hiện sau khi tạo mask.
+These are contracts of individual operations in [`FloatVector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html), not an automatic guard applied to every instruction following mask creation.
 
-Một điểm quan trọng: **tạo mask không làm phép đọc không mask trở nên an toàn**. Muốn giới hạn một thao tác bộ nhớ, phải truyền mask vào chính thao tác đó.
+A key point: **creating a mask does not make an unmasked read safe**. To constrain a memory operation, pass the mask to that exact operation.
 
-## 5. Ví dụ hoàn chỉnh: khối đầy đủ và một phần đuôi có mask
+## 5. Complete Example: Full Batches and One Masked Tail
 
-Bài toán là cộng từng cặp phần tử:
+The task is pairwise addition:
 
 ```text
 out[k] = a[k] + b[k]
 ```
 
-Hợp đồng của ví dụ:
+Contract for the example:
 
-- Ba mảng khác `null` và có cùng độ dài.
-- Mọi phần tử của hai đầu vào được xử lý đúng một lần.
-- Phần đuôi không đọc hay ghi qua cuối mảng.
+- All three arrays are non-`null` and have equal length.
+- Every element of both inputs is processed exactly once.
+- The tail never reads or writes past the end of the array.
 
-Lưu mã thành `TailMaskDemo.java` nếu muốn thực hành:
+Save the code as `TailMaskDemo.java` to practice:
 
 ```java
 import java.util.Arrays;
@@ -179,75 +179,75 @@ public class TailMaskDemo {
 }
 ```
 
-`SPECIES_PREFERRED` chọn species ưu tiên của nền tảng Java đang chạy. Mã lấy bước nhảy và mask từ cùng species nên không phụ thuộc giả định tám hay mười sáu lane. Khái niệm lane và species được mô tả trong [Vector](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html).
+`SPECIES_PREFERRED` selects the preferred species of the current Java platform. The code derives both the loop stride and the mask from the same species, avoiding assumptions about eight or sixteen lanes. Lanes and species are described in [`Vector`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html).
 
-Nếu nền tảng chọn tám lane, dữ liệu minh họa có 17 phần tử và một phần tử đuôi. Kết quả dự kiến:
+If the platform selects eight lanes, the sample data has 17 elements and a 1-element tail. Expected output:
 
 ```text
 lanes=8, n=17, tail=1
 [100.0, 102.0, 104.0, 106.0, 108.0, 110.0, 112.0, 114.0, 116.0, 118.0, 120.0, 122.0, 124.0, 126.0, 128.0, 130.0, 132.0]
 ```
 
-Số lane và độ dài mảng in ra có thể khác trên máy khác.
+The printed lane count and array length may differ on other machines.
 
-### 5.1. Biên dịch và chạy
+### 5.1. Compiling and Running
 
-Dùng bộ công cụ JDK tương ứng với môi trường muốn thực hành, chẳng hạn JDK 22 hoặc JDK 27:
+Use the JDK toolchain matching the environment you want to practice on, such as JDK 22 or JDK 27:
 
 ```shell
 javac --add-modules jdk.incubator.vector TailMaskDemo.java
 java --add-modules jdk.incubator.vector TailMaskDemo
 ```
 
-Ví dụ chỉ dùng Vector API incubator, nên cần đưa module `jdk.incubator.vector` vào quá trình biên dịch và chạy. Riêng các thao tác này không đòi hỏi `--enable-preview`. Cảnh báo sử dụng module incubator là bình thường.
+The example uses only the incubating Vector API, so `jdk.incubator.vector` must be added at both compile time and runtime. These operations alone do not require `--enable-preview`. Warnings about using an incubator module are normal.
 
-Đối chiếu [module Vector API của Java 22](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html), [module Java 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html) và tùy chọn `--add-modules` trong [lệnh java](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
+Compare with the [Java 22 Vector API module](https://docs.oracle.com/en/java/javase/22/docs/api/jdk.incubator.vector/module-summary.html), [Java 27 module](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/module-summary.html), and the `--add-modules` option in the [`java` command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html).
 
-## 6. Vì sao vòng lặp trên không bỏ sót hoặc vượt biên?
+## 6. Why Does This Loop Neither Miss Elements Nor Go Out of Bounds?
 
-Có thể kiểm tra bằng các khoảng chỉ số.
+You can verify this using index intervals.
 
-### 6.1. Phần đầy đủ
+### 6.1. Full-Vector Section
 
-`bound` là bội của `L`. Mỗi vòng lặp xử lý đoạn:
+`bound` is a multiple of `L`. Each iteration processes the range:
 
 ```text
 [i, i + L)
 ```
 
-Lần cuối bắt đầu tại `bound - L`, nên chỉ số lớn nhất được đọc hoặc ghi là `bound - 1`. Vì `bound <= n`, các thao tác không mask trong phần này hợp lệ.
+The last full iteration begins at `bound - L`, so the highest index read or written is `bound - 1`. Since `bound <= n`, unmasked operations in this section are valid.
 
-Sau vòng lặp, `i == bound`.
+After the loop, `i == bound`.
 
-### 6.2. Phần đuôi
+### 6.2. Tail Section
 
-Nếu `i < n`, số phần tử còn lại là `n - i`, nhỏ hơn `L`. Mask bật đúng các lane có:
+If `i < n`, the remaining element count is `n - i`, which is strictly less than `L`. The mask enables exactly the lanes satisfying:
 
 ```text
 0 <= i + lane < n
 ```
 
-Cả hai phép đọc và phép ghi đều dùng mask này. Do ba mảng có cùng độ dài, một lane được bật có chỉ số hợp lệ cho cả ba.
+Both loads and the store use this mask. Because all three arrays have equal length, an enabled lane has a valid index across all three.
 
-Mẫu chỉ xử lý phần đuôi một lần. Không cần tạo mảng phụ, thêm phần tử đệm hay sao chép dữ liệu sang vùng tạm.
+This pattern processes the tail once. There is no need to allocate auxiliary arrays, pad elements, or copy data into temporary buffers.
 
-### 6.3. Các trường hợp không có phần đuôi
+### 6.3. Cases Without a Tail
 
-- `n == 0`: vòng lặp và khối đuôi đều không chạy.
-- `n < L`: không có khối đầy đủ; toàn bộ dữ liệu được xử lý như phần đuôi.
-- `n % L == 0`: vòng lặp đầy đủ xử lý hết; điều kiện `i < n` là false.
+- `n == 0`: neither the loop nor the tail block runs.
+- `n < L`: there are no full chunks; the entire dataset is handled as the tail.
+- `n % L == 0`: the full loop processes everything; `i < n` is false.
 
-Điều kiện của vòng đầy đủ là `i < bound`, không phải `i <= bound`.
+The condition for the full-vector loop is `i < bound`, not `i <= bound`.
 
-## 7. Ba cách tổ chức phần đuôi
+## 7. Three Ways to Structure the Tail
 
-| Cách tổ chức | Đặc điểm | Điều cần cân nhắc |
+| Structure | Characteristics | Considerations |
 | --- | --- | --- |
-| Vector đầy đủ rồi scalar tail | Các phần tử cuối được xử lý từng phần tử | Dễ đối chiếu với vòng lặp scalar |
-| Vector đầy đủ rồi masked tail | Một mask cho khối cuối không đầy đủ | Mẫu chính của bài |
-| Mỗi vòng đều dùng mask | Mỗi khối tính mask theo giới hạn | Mã thống nhất nhưng có thể phát sinh thêm chi phí |
+| Full vectors then scalar tail | Trailing elements processed one by one | Easy to compare against a scalar loop |
+| Full vectors then masked tail | One mask for the incomplete final chunk | Primary pattern in this lesson |
+| Masked in every iteration | Each chunk computes a mask against the limit | Uniform code, but may incur extra overhead |
 
-Nếu chọn scalar tail, giữ nguyên phần vector đầy đủ rồi thay khối `if` bằng:
+If you choose a scalar tail, keep the full-vector loop and replace the `if` block with:
 
 ```java
 for (; i < n; i++) {
@@ -255,17 +255,17 @@ for (; i < n; i++) {
 }
 ```
 
-Cả scalar tail và masked tail đều là cách xử lý còn phù hợp. Không thể kết luận một cách luôn nhanh hơn trên mọi CPU, kích thước dữ liệu và JDK.
+Both scalar tail and masked tail remain valid patterns. You cannot conclude one is always faster across all CPUs, data sizes, and JDKs.
 
-Tài liệu [package Vector API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) minh họa dùng mask trong mọi vòng và lưu ý cách đó có thể chưa tối ưu cho mảng lớn. Việc sinh lệnh SIMD còn phụ thuộc khả năng của runtime và phần cứng; một API có ngữ nghĩa vector không phải bằng chứng về tốc độ thực tế của toàn bộ thuật toán.
+The [Vector API package documentation](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/package-summary.html) illustrates using a mask in every iteration and notes that approach can be suboptimal for large arrays. SIMD instruction emission also depends on runtime and hardware capabilities; an API with vector semantics is not proof of actual whole-algorithm speed.
 
-## 8. Xử lý một khoảng con: phân biệt biên mảng và biên nghiệp vụ
+## 8. Processing a Subrange: Distinguish Array Bounds from Business Bounds
 
-Giả sử mảng có 100 phần tử nhưng chỉ được sửa đoạn `[from, to)`. Nếu tạo mask bằng `a.length`, các lane sau `to` vẫn có thể được bật vì chúng còn nằm trong mảng.
+Suppose an array has 100 elements, but only the range `[from, to)` should be modified. If you build the mask using `a.length`, lanes after `to` could still be enabled because they lie within the array.
 
-Đọc không vượt biên vật lý chưa đủ; phép ghi còn phải tôn trọng phạm vi mà bên gọi yêu cầu.
+Avoidance of physical out-of-bounds reads is not enough; writes must also respect the range requested by the caller.
 
-Phương thức dưới đây có thể thêm vào lớp `TailMaskDemo`, dùng lại `SPECIES` và `checkLengths`:
+The method below can be added to `TailMaskDemo`, reusing `SPECIES` and `checkLengths`:
 
 ```java
 public static void addRange(
@@ -291,27 +291,27 @@ public static void addRange(
 }
 ```
 
-Ở đây:
+Here:
 
-- `to - from` là số phần tử cần xử lý, dùng để tính số khối đầy đủ.
-- `i` là chỉ số tuyệt đối trong mảng, nên mask dùng cận trên tuyệt đối `to`.
-- Các phần tử của `out` trước `from` và từ `to` trở đi được giữ nguyên.
+- `to - from` is the number of elements to process, used to compute full chunks.
+- `i` is an absolute index in the array, so the mask uses the absolute upper bound `to`.
+- Elements of `out` before `from` and from `to` onward remain untouched.
 
-Ví dụ, với `from = 3`, `to = 14`, `L = 8`, khối đầy đủ bắt đầu ở 3, còn khối đuôi bắt đầu ở 11 và chỉ bật các chỉ số 11, 12, 13.
+For example, with `from = 3`, `to = 14`, `L = 8`, the full chunk begins at 3, and the tail chunk begins at 11 and enables only indices 11, 12, and 13.
 
-Không thay `indexInRange(i, to)` bằng `indexInRange(i, to - from)` khi `i` vẫn là chỉ số tuyệt đối. Hai đối số của mask phải được hiểu trong cùng hệ tọa độ.
+Do not replace `indexInRange(i, to)` with `indexInRange(i, to - from)` while `i` remains an absolute index. Both arguments to the mask factory must be in the same coordinate space.
 
-## 9. Kết hợp mask giới hạn và mask điều kiện dữ liệu
+## 9. Combining Bounds Masks and Data-Condition Masks
 
-Mask phần đuôi trả lời “lane này có thuộc phạm vi dữ liệu không?”. Mask điều kiện trả lời “giá trị của lane này có thỏa điều kiện không?”. Hai câu hỏi khác nhau.
+A tail mask answers "does this lane belong to the data range?". A condition mask answers "does this lane's value satisfy the condition?". Those are two different questions.
 
-Các đoạn minh họa điều kiện và reduction dưới đây dùng thêm import:
+The condition and reduction snippets below add the import:
 
 ```java
 import jdk.incubator.vector.VectorOperators;
 ```
 
-Giả sử đang ở vị trí `i` trong phạm vi `[0, n)`, hai mảng `input` và `out` đủ dài. Muốn chỉ ghi những phần tử không âm:
+Suppose we are at position `i` within `[0, n)`, and `input` and `out` are long enough. To write only non-negative elements:
 
 ```java
 VectorMask<Float> inRange = SPECIES.indexInRange(i, n);
@@ -324,37 +324,37 @@ VectorMask<Float> selected = inRange.and(nonNegative);
 value.intoArray(out, i, selected);
 ```
 
-Phép so sánh `GE` kiểm tra lớn hơn hoặc bằng; các operator so sánh được định nghĩa trong [VectorOperators](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
+The `GE` comparison checks greater than or equal to; comparison operators are defined in [`VectorOperators`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html).
 
-Vì masked load điền `+0.0f` vào lane bị tắt, các lane không có dữ liệu cũng có thể vượt qua điều kiện “không âm”. Phép `and(inRange)` loại chúng trước khi ghi.
+Because a masked load fills disabled lanes with `+0.0f`, lanes without real data can also pass the "non-negative" condition. Intersecting with `and(inRange)` filters them out before writing.
 
-Nếu chỉ dùng `nonNegative` làm mask ghi, chương trình có thể bật lại các lane vượt phạm vi. Tương tự, khi phủ định một điều kiện bằng `not()`, vẫn phải giao với mask giới hạn.
+Using `nonNegative` alone as the store mask could re-enable out-of-range lanes. Likewise, when negating a condition with `not()`, you must still intersect with the bounds mask.
 
-Ví dụ trên giữ nguyên phần tử đích khi dữ liệu không thỏa điều kiện. Nó không tạo danh sách được nén và không dồn các phần tử được chọn về đầu mảng.
+The snippet above leaves destination elements unchanged when the input fails the condition. It does not produce a compacted list or pack selected elements toward the start of the array.
 
-## 10. Reduction: lane được nạp thành 0 vẫn có thể làm sai kết quả
+## 10. Reductions: Zero-Filled Lanes Can Still Corrupt Results
 
-Với phép cộng từng cặp trong ví dụ chính, có thể dùng `va.add(vb)` không mask sau hai masked load, vì:
+For the pairwise addition in the main example, unmasked `va.add(vb)` works after two masked loads because:
 
-- Mỗi lane được tính độc lập.
-- Các lane không hợp lệ không được ghi ra nhờ masked store.
-- Không có thao tác trộn lane không hợp lệ vào lane hợp lệ.
+- Each lane is computed independently.
+- Invalid lanes are not written out thanks to the masked store.
+- No operation mixes invalid lanes into valid lanes.
 
-Không áp dụng suy luận đó một cách máy móc cho reduction hoặc thao tác chéo lane.
+Do not apply that reasoning mechanically to reductions or cross-lane operations.
 
-### 10.1. Ví dụ tìm min của phần đuôi
+### 10.1. Example: Finding the Minimum of a Tail
 
-Giả sử một vector tám lane được nạp từ ba giá trị dương:
+Suppose an eight-lane vector is loaded from three positive values:
 
 ```text
-dữ liệu thật:   [5, 7, 9]
-masked load:   [5, 7, 9, 0, 0, 0, 0, 0]
-mask hợp lệ:   [T, T, T, F, F, F, F, F]
+real data:    [5, 7, 9]
+masked load:  [5, 7, 9, 0, 0, 0, 0, 0]
+valid mask:   [T, T, T, F, F, F, F, F]
 ```
 
-Nếu giảm tất cả lane bằng `MIN`, các số 0 được điền vào làm kết quả trở thành 0, trong khi min của dữ liệu thật là 5.
+If you reduce all lanes with `MIN`, the zero-padded lanes make the result 0, whereas the true minimum of the real data is 5.
 
-Ở khối đuôi, dùng reduction có mask:
+In the tail chunk, use a masked reduction:
 
 ```java
 VectorMask<Float> tail = SPECIES.indexInRange(i, n);
@@ -363,66 +363,66 @@ FloatVector value = FloatVector.fromArray(SPECIES, input, i, tail);
 float tailMinimum = value.reduceLanes(VectorOperators.MIN, tail);
 ```
 
-Đoạn này chỉ tính min của khối đuôi; bên gọi còn cần kết hợp với kết quả của các khối trước theo thuật toán tương ứng.
+This snippet computes only the tail chunk's minimum; the caller still needs to combine it with the results of prior chunks according to the algorithm.
 
-Đối chiếu [reduceLanes với mask](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html#reduceLanes(jdk.incubator.vector.VectorOperators.Associative,jdk.incubator.vector.VectorMask)).
+See [masked `reduceLanes`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html#reduceLanes(jdk.incubator.vector.VectorOperators.Associative,jdk.incubator.vector.VectorMask)).
 
-### 10.2. Không coi 0 là giá trị trung tính cho mọi phép toán
+### 10.2. Do Not Treat 0 as the Identity Value for Every Operation
 
-Với các giá trị hữu hạn thông thường:
+For ordinary finite values:
 
-| Phép kết hợp | Giá trị trung tính về mặt toán học | Nguy cơ nếu đưa thêm 0 |
+| Associative operation | Mathematical identity value | Risk if padding 0s are included |
 | --- | --- | --- |
-| Cộng | 0 | Cần tiếp tục xét quy tắc số thực của thuật toán |
-| Nhân | 1 | Có thể làm tích trở thành 0 |
-| Min | Dương vô cực | Có thể làm giảm sai min của dữ liệu dương |
-| Max | Âm vô cực | Có thể làm tăng sai max của dữ liệu âm |
+| Addition | 0 | Still need to check floating-point rules of the algorithm |
+| Multiplication | 1 | Can turn the product into 0 |
+| Min | Positive infinity | Can falsely lower the min of positive data |
+| Max | Negative infinity | Can falsely raise the max of negative data |
 
-Dùng overload reduction có mask giúp biểu đạt trực tiếp lane nào được tính. Với mask không có lane được bật, API trả giá trị identity theo phép reduction; bên gọi vẫn cần định nghĩa ý nghĩa nghiệp vụ của đầu vào rỗng.
+Using the masked reduction overload explicitly states which lanes are evaluated. When a mask has no active lanes, the API returns the identity value for the reduction operator; the caller still needs to define the business meaning of an empty input.
 
-Khi cộng hoặc nhân số thực qua reduction, thứ tự kết hợp có thể khác vòng lặp scalar. Cần có tiêu chí sai số và quy tắc cho `NaN`, vô cực, số 0 có dấu phù hợp; xem phần reduction của `FloatVector`.
+When adding or multiplying floating-point numbers via reduction, evaluation order can differ from a scalar loop. Appropriate error tolerances and rules for `NaN`, infinities, and signed zero are required; see the reduction section of `FloatVector`.
 
-### 10.3. Phép toán có điều kiện hợp lệ riêng
+### 10.3. Operations with Their Own Validity Preconditions
 
-Ví dụ, khi chuyển sang phép chia `IntVector`, lane mẫu số được masked load thành 0 có thể gây lỗi nếu sau đó dùng phép chia không mask trên toàn bộ vector.
+For instance, when switching to `IntVector` division, lanes filled with 0 by a masked load can cause an error if an unmasked division is later run across the whole vector.
 
-Cần chọn phép chia có mask để loại lane không hợp lệ khỏi phép toán, đồng thời vẫn xử lý mẫu số 0 ở lane dữ liệu thật theo hợp đồng ứng dụng. Xem [IntVector.div](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html).
+Choose masked division to exclude invalid lanes from the operation while still handling real zero denominators according to the application contract. See [`IntVector.div`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html).
 
-Mask ở phép ghi không sửa được một lỗi đã phát sinh trong phép toán trước đó.
+A mask on the store cannot repair an error already triggered in an earlier computation.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Mẫu sai hoặc thiếu | Hậu quả | Cách tổ chức đúng |
+| Wrong or incomplete pattern | Consequence | Proper organization |
 | --- | --- | --- |
-| Chạy full load khi `i < n` mà không xét số lane còn lại | Đọc vượt biên ở khối cuối | Giới hạn phần đầy đủ bằng `loopBound` hoặc dùng masked load |
-| Masked load nhưng store không mask | Có thể ghi vượt biên hoặc ghi ngoài khoảng cần sửa | Truyền mask giới hạn vào store |
-| Chỉ mask phép toán, còn load không mask | Lỗi đọc xảy ra trước khi tính toán | Bảo vệ từng thao tác bộ nhớ |
-| Dùng `i <= bound` cho vòng đầy đủ | Thêm một khối không hợp lệ | Dùng `i < bound` |
-| Ghi cứng bước nhảy là 8 | Mất đúng đắn khi species khác | Lấy bước từ `SPECIES.length()` |
-| Tạo mask từ độ dài một đầu vào nhưng mảng khác ngắn hơn | Lane được bật không hợp lệ với mảng còn lại | Kiểm tra hợp đồng độ dài hoặc xác định phạm vi chung rõ ràng |
-| Dùng chiều dài mảng làm cận khi chỉ xử lý khoảng con | Sửa dữ liệu ngoài phạm vi bên gọi yêu cầu | Dùng cận logic của khoảng |
-| Dùng riêng mask điều kiện sau masked load | Có thể chọn cả lane không có dữ liệu | Kết hợp điều kiện với mask giới hạn |
-| Reduce mọi lane sau masked load | Giá trị điền vào tham gia kết quả | Dùng reduction có mask hoặc thiết kế giá trị trung tính đúng |
+| Running full load whenever `i < n` without checking remaining lanes | Out-of-bounds read on the last chunk | Bound full section with `loopBound` or use masked loads |
+| Masked load with unmasked store | Can write past bounds or outside the target subrange | Pass the bounds mask to the store |
+| Masking only the arithmetic operation, leaving load unmasked | Read error happens before computation | Guard every memory operation |
+| Using `i <= bound` for the full-vector loop | Adds an invalid iteration | Use `i < bound` |
+| Hardcoding stride as 8 | Breaks correctness on other species | Take stride from `SPECIES.length()` |
+| Creating mask from one input's length when another array is shorter | Active lanes invalid for the other array | Enforce length contract or establish an explicit shared range |
+| Using array length as bound when processing a subrange | Modifies data outside caller-requested bounds | Use the subrange's logical bound |
+| Using only the condition mask after a masked load | May select padded zero lanes | Combine condition mask with bounds mask |
+| Reducing all lanes after a masked load | Padded values enter the result | Use masked reduction or design proper identity values |
 
-Không lấy `Math.min` độ dài các mảng chỉ để tránh ngoại lệ nếu hợp đồng yêu cầu ba mảng bằng nhau. Cách đó có thể che giấu dữ liệu đầu vào thiếu hoặc kết quả bị bỏ sót.
+Do not take `Math.min` of array lengths just to avoid exceptions if the contract requires the three arrays to have equal length. That can silently mask missing input data or dropped results.
 
-## 12. Các ca biên cần đối chiếu khi áp dụng
+## 12. Edge Cases to Verify When Applying
 
-Với `L = SPECIES.length()`, những độ dài sau giúp quan sát cả hai nhánh xử lý:
+With `L = SPECIES.length()`, these lengths exercise both processing paths:
 
-| Độ dài | Điều cần kiểm tra |
+| Length | What to check |
 | --- | --- |
-| 0 | Không truy cập dữ liệu |
-| 1 | Xử lý dữ liệu rất ngắn |
-| `L - 1` nếu dương | Toàn bộ dữ liệu là phần đuôi |
-| `L` | Một khối đầy đủ, không có đuôi |
-| `L + 1` | Một khối đầy đủ và một lane đuôi |
-| `2 * L - 1` | Khối cuối thiếu một lane |
-| `2 * L` | Nhiều khối đầy đủ, không có đuôi |
-| `2 * L + 3` | Nhiều khối và phần dư theo species thực tế |
+| 0 | No data accesses |
+| 1 | Very short input handling |
+| `L - 1` if positive | Entire input is a tail |
+| `L` | One full chunk, no tail |
+| `L + 1` | One full chunk and one tail lane |
+| `2 * L - 1` | Final chunk missing one lane |
+| `2 * L` | Multiple full chunks, no tail |
+| `2 * L + 3` | Multiple chunks and a remainder matching real species |
 
-Với `addRange`, bổ sung khoảng rỗng, điểm bắt đầu khác 0 và điểm kết thúc trước cuối mảng. Có thể điền một giá trị đánh dấu vào `out` rồi kiểm tra phần trước `from` và từ `to` trở đi không thay đổi.
+For `addRange`, also include empty ranges, non-zero start indices, and end indices before the end of the array. You can pre-fill `out` with a sentinel value and check that elements before `from` and from `to` onward remain unchanged.
 
-Đối chiếu với một vòng lặp scalar có cùng hợp đồng. Với ví dụ cộng từng cặp, các số nguyên nhỏ biểu diễn chính xác bằng `float` giúp xác định giá trị mong đợi dễ dàng. Với thuật toán số thực phức tạp hơn, cần tiêu chí so sánh theo chính thuật toán.
+Cross-check against a scalar loop with the same contract. For pairwise addition, small integers exactly representable in `float` make expected values easy to verify. For more complex floating-point algorithms, establish comparison criteria tailored to the algorithm.
 
-Khi đọc mã xử lý đuôi, hãy theo đường đi của từng lane: chỉ số nào tồn tại, lệnh nào thật sự nhận mask, giá trị nào được điền vào lane tắt và liệu giá trị đó có thể tham gia kết quả cuối hay không.
+When reading tail-handling code, trace each lane's path: which indices exist, which instructions actually receive a mask, what values fill disabled lanes, and whether those values can enter the final result.

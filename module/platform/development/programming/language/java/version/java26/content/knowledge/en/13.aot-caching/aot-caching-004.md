@@ -1,116 +1,116 @@
-# Quan hệ giữa CDS, lớp đã liên kết và đối tượng được lưu
+# Relationship between CDS, linked classes, and archived objects
 
-**Class Data Sharing (CDS)** là nền tảng lưu trữ và tái sử dụng dữ liệu lớp giữa các lần chạy JVM. Project Leyden mở rộng nền tảng đó thành **Ahead-of-Time (AOT) cache**: thay vì chỉ lưu dữ liệu lớp đã được phân tích, cache còn có thể lưu lớp đã được nạp và liên kết trước, cùng một số đối tượng Java trên heap được JVM xác định là có thể lưu trữ và tái sử dụng.
+**Class Data Sharing (CDS)** is the foundation for storing and reusing class data across JVM runs. Project Leyden extends that foundation into the **Ahead-of-Time (AOT) cache**: instead of storing only parsed class data, the cache can also store pre-loaded and pre-linked classes, along with selected Java heap objects that the JVM determines can be archived and reused.
 
-Trong Java 26, JEP 516 hoàn thiện phần lưu đối tượng để AOT cache dùng được với mọi garbage collector, bao gồm ZGC. Với định dạng GC-agnostic, JVM nạp và materialize các đối tượng từ cache vào heap theo cách tương thích với collector đang chạy, thay vì phụ thuộc vào bố cục object/reference của một GC cụ thể. Mục tiêu là giảm công việc khởi động và warm-up, không phải chụp toàn bộ heap của ứng dụng hay tạo một executable native.
+In Java 26, JEP 516 completes object caching so the AOT cache works with any garbage collector, including ZGC. With the GC-agnostic format, the JVM loads and materializes objects from the cache into the heap in a way compatible with the running collector, rather than depending on the object/reference layout of a specific GC. The goal is to reduce startup and warm-up work, not to snapshot the entire application heap or create a native executable.
 
-**Trạng thái:** AOT cache, CDS và các tối ưu của JEP 483/JEP 516 là tính năng runtime của HotSpot đã được đưa vào JDK 24 và JDK 26; không phải preview feature hoặc incubator API. Java 26 dùng quy trình ba giai đoạn Training, Assembly và Production. [JEP 483](https://openjdk.org/jeps/483) · [JEP 516](https://openjdk.org/jeps/516) · [JDK 26 Significant Changes](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html).
+**Status:** AOT cache, CDS, and the optimizations of JEP 483/JEP 516 are HotSpot runtime features shipped in JDK 24 and JDK 26; they are not preview features or incubator APIs. Java 26 uses the three-phase workflow of Training, Assembly, and Production. [JEP 483](https://openjdk.org/jeps/483) · [JEP 516](https://openjdk.org/jeps/516) · [JDK 26 Significant Changes](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html).
 
-## 1. Ba lớp khái niệm cần phân biệt
+## 1. Three conceptual layers to distinguish
 
-CDS, AOT class loading/linking và AOT object caching có quan hệ với nhau, nhưng mỗi phần lưu một loại dữ liệu và giảm một nhóm công việc khác nhau.
+CDS, AOT class loading/linking, and AOT object caching are related, but each stores a different kind of data and reduces a different group of tasks.
 
-| Thành phần | Dữ liệu được lưu | Công việc được giảm khi JVM khởi động |
+| Component | Stored data | Work reduced at JVM startup |
 |---|---|---|
-| **CDS** | Dữ liệu lớp đã được xử lý trước, metadata của lớp; có thể kèm một số heap object được phép archive. | Đọc và phân tích lại class file, tạo lại một phần metadata; các archive dùng chung có thể được memory-map giữa nhiều JVM. |
-| **AOT class loading & linking** (JEP 483) | Các lớp mà JVM đã quan sát trong lần Training, ở trạng thái đã nạp và đã liên kết; có thể bao gồm thông tin module graph và các tham chiếu đã được giải quyết trước. | Nạp và liên kết lại các lớp đó trong mỗi lần chạy; giảm công việc phân tích, xác minh, chuẩn bị và giải quyết tham chiếu. |
-| **AOT heap object caching** (JEP 483, được mở rộng bởi JEP 516) | Một số đối tượng Java trên heap và các tham chiếu giữa chúng, chẳng hạn `Class` object cùng các `String` hoặc byte array mà chúng tham chiếu. | Tạo lại các đối tượng runtime có thể tái sử dụng và dựng lại một phần object graph trong giai đoạn khởi động. |
+| **CDS** | Pre-processed class data and class metadata; may include certain archivable heap objects. | Re-reading and re-parsing class files, rebuilding part of the metadata; shared archives can be memory-mapped across multiple JVMs. |
+| **AOT class loading & linking** (JEP 483) | Classes observed by the JVM during Training, in loaded and linked state; may include module graph data and pre-resolved references. | Reloading and relinking those classes on every run; reduces parsing, verification, preparation, and reference resolution work. |
+| **AOT heap object caching** (JEP 483, extended by JEP 516) | Selected Java heap objects and references between them, such as `Class` objects along with the `String`s or byte arrays they reference. | Recreating reusable runtime objects and rebuilding part of the object graph during startup. |
 
-Có thể hình dung mối quan hệ như sau:
+You can visualize the relationship as follows:
 
 ```text
 CDS archive
-  └─ Dữ liệu lớp và metadata đã xử lý
+  └─ Processed class data and metadata
        |
        v
-AOT cache (JDK 24+, dựa trên CDS)
-  ├─ Các lớp đã nạp và liên kết (JEP 483)
-  └─ Các heap object đủ điều kiện archive
+AOT cache (JDK 24+, built on CDS)
+  ├─ Loaded and linked classes (JEP 483)
+  └─ Eligible archived heap objects
        ├─ Class objects / class mirrors
-       ├─ String, byte array và object được tham chiếu
-       └─ Một số object graph nội bộ của JDK
+       ├─ Strings, byte arrays, and referenced objects
+       └─ Selected internal JDK object graphs
               |
               v
-      Nạp vào JVM mới và liên kết với runtime heap
+      Load into new JVM and link with runtime heap
               |
               v
-       JEP 516: định dạng object GC-agnostic
-       để dùng được với G1, Parallel, Serial, ZGC...
+       JEP 516: GC-agnostic object format
+       for use with G1, Parallel, Serial, ZGC...
 ```
 
-CDS là cơ chế lưu trữ và chia sẻ dữ liệu lớp. AOT cache dùng nền tảng đó để lưu thêm trạng thái đã nạp/liên kết và heap objects. JEP 516 xử lý vấn đề bố cục object khi tái tạo các đối tượng đã archive dưới những garbage collector khác nhau.
+CDS is the mechanism for storing and sharing class data. AOT cache uses that foundation to additionally store loaded/linked state and heap objects. JEP 516 handles the object-layout problem when recreating archived objects under different garbage collectors.
 
-## 2. CDS lưu gì và vì sao có ích?
+## 2. What does CDS store and why is it useful?
 
-Khi JVM khởi động, nó cần tìm class file, đọc bytecode, phân tích cấu trúc lớp và tạo các cấu trúc nội bộ trong Metaspace. Những lớp nền tảng như `java.lang.String`, `java.lang.Object`, collection classes và nhiều lớp khác thường xuất hiện trong hầu hết ứng dụng.
+When a JVM starts, it needs to locate class files, read bytecode, parse class structures, and create internal structures in Metaspace. Foundational classes such as `java.lang.String`, `java.lang.Object`, collection classes, and many others appear in nearly every application.
 
-CDS cho phép chuẩn bị dữ liệu của các lớp dùng chung trước. Khi một JVM mới khởi động, archive có thể được memory-map để tái sử dụng phần dữ liệu đã chuẩn bị. Điều này giảm công việc đọc/phân tích class và có thể giảm footprint khi nhiều tiến trình JVM cùng dùng archive.
+CDS allows data for shared classes to be prepared ahead of time. When a new JVM starts, the archive can be memory-mapped to reuse the prepared data. This reduces class reading/parsing work and can reduce footprint when multiple JVM processes share the archive.
 
-Trong phần lớn bản phân phối JDK, một default CDS archive được đóng gói sẵn và được bật mặc định, trừ khi ứng dụng tắt bằng `-Xshare:off`. Ứng dụng cũng có thể tạo dynamic CDS archive chứa các lớp ứng dụng đã được nạp trong một lần chạy. CDS hiện đại còn hỗ trợ archive một số heap object tĩnh, ví dụ dữ liệu module graph; vì vậy, không nên hiểu CDS chỉ chứa bytecode thô.
+In most JDK distributions, a default CDS archive is bundled and enabled by default unless the application disables it with `-Xshare:off`. Applications can also create a dynamic CDS archive containing application classes loaded during a run. Modern CDS also supports archiving certain static heap objects, such as module graph data; therefore, CDS should not be understood as containing only raw bytecode.
 
-Ví dụ tạo dynamic CDS archive cho một ứng dụng:
+Example of creating a dynamic CDS archive for an application:
 
 ```bash
-# Chạy ứng dụng và tạo archive từ các lớp được nạp trong lần chạy
+# Run the application and create an archive from classes loaded during the run
 java -XX:ArchiveClassesAtExit=app-cds.jsa -cp app.jar com.example.Main
 
-# Dùng archive trong lần chạy sau
+# Use the archive on subsequent runs
 java -XX:SharedArchiveFile=app-cds.jsa -cp app.jar com.example.Main
 ```
 
-Đây là luồng CDS truyền thống, vẫn được hỗ trợ trong JDK 26. Nó hữu ích khi mục tiêu là chia sẻ class data và giảm chi phí nạp lớp. Khi cần cả lớp đã liên kết và AOT heap objects theo quy trình Leyden, dùng AOT cache.
+This is the traditional CDS flow, still supported in JDK 26. It is useful when the goal is sharing class data and reducing class-loading cost. When you need both linked classes and AOT heap objects under the Leyden workflow, use the AOT cache.
 
-## 3. AOT class loading và linking bổ sung điều gì?
+## 3. What do AOT class loading and linking add?
 
-JEP 483 đưa thêm bước xử lý lớp về trước thời điểm production. Trong lần Training, JVM chạy ứng dụng và ghi nhận các lớp được nạp. Ở giai đoạn Assembly, JDK tạo AOT cache chứa các lớp phù hợp ở trạng thái đã nạp và liên kết. Khi production JVM khởi động, nó có thể khôi phục trạng thái đó thay vì lặp lại toàn bộ công việc.
+JEP 483 shifts additional class-processing steps ahead of production time. During Training, the JVM runs the application and records which classes are loaded. In the Assembly phase, the JDK creates an AOT cache containing eligible classes in a loaded and linked state. When the production JVM starts, it can restore that state instead of repeating all the work.
 
-Trong JVM, linking bao gồm các bước xác minh, chuẩn bị và giải quyết tham chiếu. Chẳng hạn, một class file có symbolic reference tới class, field hoặc method khác. Khi tham chiếu được resolve, JVM xác định thực thể đích và lưu thông tin cần thiết để lần sử dụng sau không phải thực hiện lại cùng một công việc. Với AOT class linking, JDK có thể làm trước một số công việc như resolution của `invokedynamic` instructions.
+In the JVM, linking includes verification, preparation, and reference resolution. For instance, a class file has symbolic references to other classes, fields, or methods. When a reference is resolved, the JVM determines the target entity and stores the necessary information so future uses do not repeat the same work. With AOT class linking, the JDK can perform some work in advance, such as resolving `invokedynamic` instructions.
 
-`-XX:+AOTClassLinking` là tùy chọn liên quan đến phần tối ưu này. Trong JDK 26, khi dùng `-XX:AOTMode`, AOT class linking được bật tự động. Nếu không dùng `AOTMode`, AOT class linking mặc định tắt để giữ tương thích với luồng CDS truyền thống như `-Xshare:dump`.
+`-XX:+AOTClassLinking` is the option associated with this optimization. In JDK 26, when `-XX:AOTMode` is used, AOT class linking is enabled automatically. If `AOTMode` is not used, AOT class linking is disabled by default to preserve compatibility with traditional CDS flows such as `-Xshare:dump`.
 
-### Linking không đồng nghĩa với class initialization
+### Linking does not mean class initialization
 
-Nạp và liên kết lớp không có nghĩa là JVM chạy toàn bộ static initializer của ứng dụng trong giai đoạn Assembly. Class initialization (`<clinit>`) là giai đoạn riêng theo vòng đời lớp. AOT cache lưu các trạng thái mà JVM cho phép archive; khi production khởi động, những lớp hoặc trạng thái chưa có trong cache vẫn được xử lý theo cơ chế runtime thông thường.
+Loading and linking classes does not mean the JVM runs every application static initializer during the Assembly phase. Class initialization (`<clinit>`) is a separate phase in the class lifecycle. The AOT cache stores states that the JVM permits to be archived; when production starts, classes or states not in the cache are still handled via normal runtime mechanisms.
 
-Nếu một lớp chưa được nạp trong Training, JVM có thể phải nạp và liên kết lớp đó khi ứng dụng thực sự cần. Vì vậy, workload Training cần đại diện cho những luồng nghiệp vụ mà ứng dụng thường sử dụng.
+If a class was not loaded during Training, the JVM may need to load and link that class when the application actually needs it. Therefore, the Training workload needs to represent the business flows the application commonly uses.
 
-## 4. Đối tượng được lưu là gì?
+## 4. What are the archived objects?
 
-Java 26 AOT cache hiện lưu Java classes và heap objects. Các object được archive là những đối tượng runtime mà JVM có thể tái tạo an toàn từ trạng thái đã ghi nhận. Ví dụ thường gặp là `java.lang.Class` object (class mirror) và những `String`, byte array hoặc object được chúng tham chiếu.
+The Java 26 AOT cache currently stores Java classes and heap objects. Archived objects are runtime objects that the JVM can safely recreate from recorded state. Common examples are `java.lang.Class` objects (class mirrors) and the `String`s, byte arrays, or objects they reference.
 
-Khi một class đã được nạp, JVM tạo một `Class` object đại diện cho class đó. Object này có liên hệ với metadata của lớp trong JVM. Nó cũng có thể tham chiếu tới các đối tượng khác như tên lớp, chuỗi hằng, dữ liệu byte hoặc cấu trúc nội bộ. AOT cache có thể lưu cả object graph phù hợp, nhờ đó JVM mới không phải tạo lại mọi object từ đầu.
+When a class is loaded, the JVM creates a `Class` object representing that class. This object is associated with the class's metadata in the JVM. It may also reference other objects such as the class name, constant strings, byte data, or internal structures. The AOT cache can store eligible object graphs as well, so the new JVM does not have to recreate every object from scratch.
 
 ```text
-Class metadata đã archive
+Archived class metadata
           |
           v
    java.lang.Class object
           |
-          +------> String: tên lớp
+          +------> String: class name
           |
-          +------> byte[]: dữ liệu liên quan
+          +------> byte[]: related data
           |
-          +------> các object runtime được tham chiếu
+          +------> referenced runtime objects
 ```
 
-Điểm quan trọng: đây không phải snapshot toàn bộ Java heap. AOT cache không tự lưu session người dùng, request đang chạy, transaction, dữ liệu mutable trong cache nghiệp vụ hoặc mọi instance của các class ứng dụng. Chỉ các đối tượng và object graph đủ điều kiện do cơ chế archiving của JVM lựa chọn mới được lưu. Ứng dụng vẫn khởi tạo trạng thái nghiệp vụ theo cách thông thường.
+Important point: this is not a snapshot of the entire Java heap. AOT cache does not automatically save user sessions, in-flight requests, transactions, mutable business cache data, or every instance of application classes. Only eligible objects and object graphs selected by the JVM's archiving mechanism are stored. The application still initializes business state in the usual way.
 
-Việc object có thể được lưu hay không phụ thuộc quy tắc archiving và cách JVM tái tạo object graph; không dùng AOT cache như một cơ chế persistence cho dữ liệu nghiệp vụ hoặc để khôi phục trạng thái ứng dụng giữa các lần chạy.
+Whether an object can be archived depends on archiving rules and how the JVM reconstructs the object graph; do not use AOT cache as a persistence mechanism for business data or to restore application state across runs.
 
-## 5. JEP 516: lưu object độc lập với garbage collector
+## 5. JEP 516: storing objects independently of the garbage collector
 
-Trước JEP 516, heap object trong AOT cache được lưu theo định dạng phụ thuộc garbage collector. JVM có thể memory-map nội dung archive trực tiếp vào vùng heap khi bố cục object và reference tương thích. Cách này rất nhanh khi dữ liệu cache đã nằm trong filesystem page cache, nhưng tạo ràng buộc về cách từng GC biểu diễn object và reference.
+Before JEP 516, heap objects in an AOT cache were stored in a garbage-collector-dependent format. The JVM could memory-map archive contents directly into the heap when object and reference layouts were compatible. This is very fast when cache data is already in the filesystem page cache, but imposes constraints on how each GC represents objects and references.
 
-ZGC có bố cục object/reference khác với các collector dùng định dạng archive cũ. Do đó, các tối ưu AOT cần archived heap objects trước JDK 26 không dùng được đầy đủ với ZGC. JEP 516 bổ sung định dạng object **GC-agnostic** để tách nội dung archive khỏi bố cục heap riêng của collector.
+ZGC has a different object/reference layout from collectors that used the older archive format. Consequently, AOT optimizations requiring archived heap objects could not be fully used with ZGC before JDK 26. JEP 516 adds a **GC-agnostic** object format to decouple archive contents from a collector's specific heap layout.
 
-| Định dạng | Cách nạp | Ưu điểm | Đánh đổi |
+| Format | Loading mechanism | Advantages | Trade-offs |
 |---|---|---|---|
-| **GC-specific / mappable** | Memory-map object data trực tiếp vào heap khi định dạng tương thích với GC. | Rất nhanh khi archive đã nằm trong filesystem cache; ít công việc materialize object. | Phụ thuộc bố cục object/reference của GC và cấu hình heap. |
-| **GC-agnostic / streamable** | Đọc dữ liệu archive theo luồng và materialize object vào heap theo bố cục mà GC hiện tại yêu cầu. Công việc có thể chạy nền song song với startup. | Dùng được với các GC khác nhau, bao gồm ZGC; có thể che bớt độ trễ đọc archive trên cold start. | Cần CPU và công việc tạo object/reference trong lúc khởi động. |
+| **GC-specific / mappable** | Memory-maps object data directly into the heap when the format is GC-compatible. | Very fast when the archive is already in the filesystem cache; little object materialization work. | Depends on GC object/reference layout and heap configuration. |
+| **GC-agnostic / streamable** | Reads archive data as a stream and materializes objects into the heap in the layout required by the current GC. Work can run in the background concurrently with startup. | Works across different GCs, including ZGC; can hide archive read latency on cold starts. | Requires CPU and object/reference creation work during startup. |
 
-Trong định dạng streamable, archive không thể đơn giản đưa nguyên byte của object vào heap như memory mapping. JVM đọc dữ liệu, tạo object theo quy tắc của collector đang chạy và khôi phục các liên kết tham chiếu giữa object. Cách làm này cho phép G1, Parallel, Serial và ZGC quản lý các object sau khi chúng được materialize theo định dạng heap phù hợp.
+In the streamable format, the archive cannot simply place raw object bytes into the heap via memory mapping. The JVM reads the data, creates objects according to the active collector's rules, and restores reference links between objects. This allows G1, Parallel, Serial, and ZGC to manage the objects once they are materialized in the appropriate heap format.
 
-JDK 26 có thể lựa chọn định dạng phù hợp theo cấu hình và quá trình Training. `-XX:+AOTStreamableObjects` là tùy chọn chẩn đoán nâng cao để yêu cầu định dạng streamable khi tạo cache; cần mở nhóm diagnostic options trước khi dùng:
+JDK 26 can choose the appropriate format based on configuration and the Training run. `-XX:+AOTStreamableObjects` is an advanced diagnostic option to request the streamable format when creating the cache; diagnostic options must be unlocked before use:
 
 ```bash
 java -XX:+UnlockDiagnosticVMOptions \
@@ -121,25 +121,25 @@ java -XX:+UnlockDiagnosticVMOptions \
      -cp app.jar com.example.Main
 ```
 
-Tùy chọn này tác động tới định dạng khi ghi archive trong giai đoạn Assembly, không phải cờ bật GC-agnostic cho mọi lần production. Chỉ cân nhắc điều chỉnh khi đã đo trên JDK/GC và môi trường triển khai thực tế. Với cấu hình thông thường, nên để JVM chọn định dạng thay vì mặc định rằng streamable luôn nhanh hơn memory mapping.
+This option affects the format written during the Assembly phase, not a flag to enable GC-agnostic mode on every production run. Only consider tuning it after measuring on the actual JDK/GC and deployment environment. For typical configurations, let the JVM choose the format rather than assuming streamable is always faster than memory mapping.
 
-### Tại sao streamable có thể nhanh hơn dù phải tạo object?
+### Why can streamable be faster even though it has to create objects?
 
-Memory mapping có lợi khi cache đã nóng trong filesystem cache. Nhưng nếu cache phải đọc từ storage chậm, startup có thể chờ dữ liệu được fault-in vào bộ nhớ. Với streamable format, JVM có thể đọc và materialize object bằng thread nền trong lúc ứng dụng bắt đầu chạy. Phần công việc này dùng thêm CPU, nhưng có thể che một phần thời gian I/O và cải thiện cold start.
+Memory mapping is advantageous when the cache is already warm in the filesystem cache. However, if the cache must be read from slow storage, startup may stall waiting for pages to fault into memory. With the streamable format, the JVM can read and materialize objects on background threads while the application begins running. This work uses extra CPU, but can hide part of the I/O time and improve cold start.
 
-Đánh giá hai định dạng cần tách ít nhất hai tình huống: warm start (archive đã có trong page cache) và cold start (archive phải đọc từ storage). Cùng một định dạng không nhất thiết tối ưu cho cả hai.
+Evaluating the two formats requires separating at least two scenarios: warm start (archive already in the page cache) and cold start (archive must be read from storage). The same format is not necessarily optimal for both.
 
-## 6. Quy trình tạo và dùng AOT cache trong Java 26
+## 6. Workflow to create and use an AOT cache in Java 26
 
-Quy trình AOT cache gồm ba giai đoạn:
+The AOT cache workflow consists of three phases:
 
-1. **Training:** chạy ứng dụng với workload đại diện. JVM ghi thông tin vào AOT Configuration file (`.aotconfig`).
-2. **Assembly:** dùng file cấu hình để tạo AOT cache (`.aot`). Ở giai đoạn này ứng dụng không được thực thi; JVM đọc lịch sử/thống kê và tạo artifact tối ưu.
-3. **Production:** khởi chạy ứng dụng với AOT cache để giảm startup và warm-up.
+1. **Training:** Run the application with a representative workload. The JVM writes information to an AOT Configuration file (`.aotconfig`).
+2. **Assembly:** Use the configuration file to create the AOT cache (`.aot`). In this phase the application does not execute; the JVM reads the history/statistics and produces the optimized artifact.
+3. **Production:** Launch the application with the AOT cache to reduce startup and warm-up.
 
-Giả sử ứng dụng được đóng gói trong `app.jar`, main class là `com.example.Main`.
+Assume the application is packaged in `app.jar`, with main class `com.example.Main`.
 
-### Bước 1: Training
+### Step 1: Training
 
 ```bash
 java -XX:AOTMode=record \
@@ -147,11 +147,11 @@ java -XX:AOTMode=record \
      -cp app.jar com.example.Main
 ```
 
-Chạy các luồng nghiệp vụ đại diện trong lần này: khởi tạo dependency, mở kết nối cần thiết, thực hiện các tác vụ thường dùng và tải các module/lớp liên quan. Sau khi workload hoàn tất, kết thúc tiến trình để file `app.aotconfig` được ghi hoàn chỉnh.
+Exercise representative business flows during this run: initialize dependencies, open needed connections, perform common tasks, and load relevant modules/classes. After the workload completes, terminate the process so `app.aotconfig` is written completely.
 
-Training quá ngắn hoặc chỉ chạy startup có thể bỏ sót lớp được nạp muộn. Training bằng dữ liệu thử nghiệm không đại diện có thể khiến cache chứa lớp không cần thiết hoặc thiếu lớp quan trọng. Không đưa dữ liệu bí mật hay dữ liệu production nhạy cảm vào quy trình Training nếu không cần thiết.
+Training that is too short or only runs startup may miss lazily loaded classes. Training with unrepresentative test data can cause the cache to include unnecessary classes or miss important ones. Do not put secrets or sensitive production data into the Training workflow unless necessary.
 
-### Bước 2: Assembly
+### Step 2: Assembly
 
 ```bash
 java -XX:AOTMode=create \
@@ -160,9 +160,9 @@ java -XX:AOTMode=create \
      -cp app.jar com.example.Main
 ```
 
-JVM đọc `app.aotconfig` và ghi `app.aot`. Ứng dụng không chạy `main()` trong giai đoạn Assembly. File `.aot` là AOT cache được production JVM sử dụng.
+The JVM reads `app.aotconfig` and writes `app.aot`. The application does not run `main()` during the Assembly phase. The `.aot` file is the AOT cache used by the production JVM.
 
-### Bước 3: Production
+### Step 3: Production
 
 ```bash
 java -XX:AOTMode=auto \
@@ -170,64 +170,64 @@ java -XX:AOTMode=auto \
      -cp app.jar com.example.Main
 ```
 
-`auto` là chế độ mặc định của Java 26. Nếu cache tương thích, JVM dùng cache. Nếu cache không thể được nạp, JVM tiếp tục chạy mà không dùng cache; ứng dụng vẫn hoạt động nhưng không nhận được lợi ích AOT. Đây là chế độ phù hợp cho production khi không thể kiểm soát hoàn toàn mọi JVM argument được thêm vào môi trường triển khai.
+`auto` is the default mode in Java 26. If the cache is compatible, the JVM uses the cache. If the cache cannot be loaded, the JVM continues running without using the cache; the application still works, though without AOT benefits. This is the appropriate mode for production when you cannot fully control every JVM argument injected by the deployment environment.
 
-Khi cần kiểm tra fail-fast, có thể dùng `-XX:AOTMode=on`. Nếu cache không thể được nạp, JVM báo lỗi và thoát. Không nên chọn `on` làm mặc định cho môi trường mà command line có thể bị agent hoặc nền tảng triển khai thay đổi ngoài dự kiến.
+When fail-fast verification is needed, you can use `-XX:AOTMode=on`. If the cache cannot be loaded, the JVM reports an error and exits. Do not choose `on` as the default in environments where the command line can be modified unexpectedly by agents or the deployment platform.
 
-### Các tùy chọn cần nhớ
+### Options to remember
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 |---|---|
-| `-XX:AOTMode=auto` | Chế độ mặc định; tự chọn record/on/off theo việc có cache đầu ra hoặc cache có thể nạp được hay không. |
-| `-XX:AOTMode=record` | Chạy ứng dụng để Training và ghi `.aotconfig`. |
-| `-XX:AOTMode=create` | Assembly cache từ `.aotconfig`; không chạy ứng dụng. |
-| `-XX:AOTMode=on` | Production và yêu cầu nạp cache; không nạp được thì JVM thoát. |
-| `-XX:AOTMode=off` | Không dùng AOT cache. |
-| `-XX:AOTConfiguration=file.aotconfig` | File cấu hình Training/Assembly. |
-| `-XX:AOTCacheOutput=file.aot` | Đường dẫn AOT cache được tạo trong Assembly. |
-| `-XX:AOTCache=file.aot` | Đường dẫn cache được nạp trong Production. |
-| `-Xlog:aot` | Ghi log chẩn đoán việc sử dụng AOT cache và lý do cache không được dùng. |
+| `-XX:AOTMode=auto` | Default mode; automatically selects record/on/off depending on whether an output cache is specified or a cache can be loaded. |
+| `-XX:AOTMode=record` | Runs the application for Training and writes `.aotconfig`. |
+| `-XX:AOTMode=create` | Assembles the cache from `.aotconfig`; does not run the application. |
+| `-XX:AOTMode=on` | Production and requires loading the cache; JVM exits if it cannot load. |
+| `-XX:AOTMode=off` | Does not use AOT cache. |
+| `-XX:AOTConfiguration=file.aotconfig` | Training/Assembly configuration file. |
+| `-XX:AOTCacheOutput=file.aot` | Path of the AOT cache created during Assembly. |
+| `-XX:AOTCache=file.aot` | Path of the cache loaded in Production. |
+| `-Xlog:aot` | Logs diagnostics on AOT cache usage and why a cache was not used. |
 
-`-XX:AOTCache` và `-XX:AOTCacheOutput` không được dùng đồng thời trong cùng một invocation. Nếu đặt `-XX:AOTCacheOutput` trong chế độ `auto`, JVM chuyển sang Training và thực hiện Assembly bằng một JVM thứ hai để tạo cache.
+`-XX:AOTCache` and `-XX:AOTCacheOutput` must not be used simultaneously in the same invocation. If `-XX:AOTCacheOutput` is set in `auto` mode, the JVM switches to Training and performs Assembly using a second JVM to create the cache.
 
-## 7. Quan hệ giữa AOT class linking và archived object graph
+## 7. Relationship between AOT class linking and the archived object graph
 
-Lớp đã nạp/liên kết và heap objects có quan hệ tham chiếu với nhau. Một `Class` object đại diện cho lớp đã nạp; các object runtime có thể giữ tham chiếu tới class mirror hoặc metadata liên quan. Nếu chỉ archive metadata lớp mà không xử lý các object graph phụ thuộc, JVM vẫn cần tạo lại một phần đối tượng và nối lại tham chiếu trong startup.
+Loaded/linked classes and heap objects reference each other. A `Class` object represents a loaded class; runtime objects may hold references to the class mirror or associated metadata. If only class metadata were archived without handling dependent object graphs, the JVM would still need to recreate part of the objects and relink references during startup.
 
-AOT cache có thể lưu cả hai phần: class metadata ở trạng thái đã xử lý và các heap objects phù hợp. Khi production JVM nạp cache, các lớp được khôi phục cùng các object liên quan. Với GC-specific format, object data có thể được memory-map khi layout tương thích. Với GC-agnostic format của JEP 516, JVM materialize object và phục hồi các tham chiếu để collector hiện tại quản lý chúng.
+The AOT cache can store both parts: class metadata in a processed state and eligible heap objects. When the production JVM loads the cache, classes are restored along with their associated objects. With the GC-specific format, object data can be memory-mapped when layouts match. With JEP 516's GC-agnostic format, the JVM materializes objects and restores references so the active collector can manage them.
 
-Trong JDK 26, nội dung được tài liệu hóa của AOT cache là Java classes và heap objects. File `.aotconfig` chứa dữ liệu Training để quyết định nội dung nào nên đưa vào cache; điều đó không có nghĩa cache production đã chứa mã máy của mọi method. JIT vẫn biên dịch và tối ưu các method nóng trong runtime.
+In JDK 26, the documented contents of the AOT cache are Java classes and heap objects. The `.aotconfig` file holds Training data to decide what content should go into the cache; that does not mean the production cache already contains machine code for every method. The JIT still compiles and optimizes hot methods at runtime.
 
-Vì vậy, ba phần bổ sung cho nhau:
+Thus, the three parts complement each other:
 
-- CDS giảm công việc phân tích và chia sẻ class data.
-- AOT class loading/linking giảm công việc nạp, xác minh, chuẩn bị và resolve lớp.
-- AOT object caching giảm việc tạo lại các heap object đủ điều kiện và tái lập các object reference liên quan.
+- CDS reduces parsing work and shares class data.
+- AOT class loading/linking reduces loading, verification, preparation, and class resolution work.
+- AOT object caching reduces recreating eligible heap objects and re-establishing associated object references.
 
-Không phần nào thay thế hoàn toàn các bước runtime. Lớp chưa được Training quan sát, object không đủ điều kiện archive, hoặc trạng thái nghiệp vụ phát sinh sau startup vẫn được tạo và xử lý trong tiến trình production bình thường.
+None of these completely replaces runtime steps. Classes not observed during Training, objects ineligible for archiving, or business state arising after startup are still created and processed in the normal production process.
 
-## 8. Điều kiện tương thích của cache
+## 8. Cache compatibility conditions
 
-AOT cache gắn với ứng dụng và môi trường tạo cache. Theo tài liệu Java 26, cần tạo lại cache khi thay đổi một trong các thành phần quan trọng sau:
+An AOT cache is tied to the application and the environment that created it. According to Java 26 documentation, the cache must be regenerated when any of the following key components change:
 
-- Ứng dụng được xác định bằng `-classpath`, `-jar` hoặc `--module-path`.
-- JDK release dùng để tạo cache.
-- Hệ điều hành hoặc CPU architecture.
-- Nội dung JAR/class path hoặc các tùy chọn module/JVM làm thay đổi môi trường nạp và liên kết.
+- The application identified by `-classpath`, `-jar`, or `--module-path`.
+- The JDK release used to create the cache.
+- The operating system or CPU architecture.
+- JAR/class path contents or module/JVM options that alter the loading and linking environment.
 
-Một số quy tắc CDS cũng áp dụng cho AOT cache:
+Several CDS rules also apply to AOT cache:
 
-- Class path lúc tạo archive cần tương thích với class path lúc chạy; các JAR trong class path hoặc module path không được sửa sau khi archive được tạo.
-- Những module options như `--module-path`, `--module`, `--add-modules` và `--enable-native-access`, nếu dùng khi tạo cache, cần có giá trị tương ứng khi production sử dụng cache.
-- Nếu AOT class linking được bật khi tạo archive, archive yêu cầu archived full module graph tương thích. Nếu full module graph không được sử dụng, JVM có thể từ chối archive với thông báo `CDS archive has aot-linked classes. It cannot be used when archived full module graph is not used`.
-- Các tùy chọn `--upgrade-module-path`, `--patch-module` và `--limit-modules` làm CDS bị vô hiệu hóa trong JDK 26.
-- Một số JVM options hoặc JVMTI agents có thể khiến cache không tương thích. Không thể giả định mọi tổ hợp agent, instrumentation và class transformation đều dùng được AOT cache.
+- The class path at archive creation must be compatible with the class path at runtime; JARs in the class path or module path must not be modified after the archive is created.
+- Module options such as `--module-path`, `--module`, `--add-modules`, and `--enable-native-access`, if used when creating the cache, must have matching values when production uses the cache.
+- If AOT class linking was enabled when creating the archive, the archive requires a compatible archived full module graph. If the full module graph is not used, the JVM may reject the archive with the message `CDS archive has aot-linked classes. It cannot be used when archived full module graph is not used`.
+- Options `--upgrade-module-path`, `--patch-module`, and `--limit-modules` disable CDS in JDK 26.
+- Certain JVM options or JVMTI agents can make the cache incompatible. You cannot assume every combination of agents, instrumentation, and class transformation works with AOT cache.
 
-Khi dùng `-XX:AOTMode`, AOT class linking được bật tự động. Nếu chủ động tắt bằng `-XX:-AOTClassLinking`, cần hiểu rằng cache sẽ không có các tối ưu class linking tương ứng. Không thêm hoặc bỏ các cờ này tùy tiện giữa Training, Assembly và Production.
+When `-XX:AOTMode` is used, AOT class linking is enabled automatically. If you explicitly disable it with `-XX:-AOTClassLinking`, understand that the cache will lack the corresponding class-linking optimizations. Do not arbitrarily add or remove these flags between Training, Assembly, and Production.
 
-## 9. Chẩn đoán khi AOT cache không được dùng
+## 9. Diagnosing when the AOT cache is not used
 
-Nếu JVM khởi động bình thường nhưng không có lợi ích AOT, hãy kiểm tra log:
+If the JVM starts normally but shows no AOT benefit, check the logs:
 
 ```bash
 java -Xlog:aot \
@@ -236,75 +236,75 @@ java -Xlog:aot \
      -cp app.jar com.example.Main
 ```
 
-`-Xlog:aot` giúp quan sát việc nạp cache, mismatch giữa tùy chọn module lúc dump và runtime, hoặc lý do archive không thể sử dụng. Nếu cần xác nhận cache có bắt buộc phải nạp được hay không, chạy staging với `-XX:AOTMode=on` để JVM fail-fast thay vì âm thầm fallback.
+`-Xlog:aot` lets you observe cache loading, mismatches between dump-time and runtime module options, or why the archive could not be used. To confirm whether the cache strictly loads, run staging with `-XX:AOTMode=on` so the JVM fails fast rather than silently falling back.
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| JVM chạy bình thường nhưng startup không cải thiện | `AOTMode=auto` fallback vì cache không tương thích hoặc không tồn tại. | Bật `-Xlog:aot`, kiểm tra đường dẫn và lý do cache bị bỏ qua. |
-| Cache không nạp sau khi nâng JDK | Cache được tạo bởi JDK release khác. | Training và Assembly lại bằng JDK release production. |
-| Cache không nạp sau khi đổi container/base image | OS hoặc CPU architecture khác; JDK build khác; file JAR thay đổi. | Tạo cache trong môi trường tương ứng với production. |
-| Lỗi archived full module graph | AOT-linked classes được tạo với module graph khác runtime. | Giữ module options nhất quán và tạo lại cache. |
-| CDS bị tắt | Có `--patch-module`, `--upgrade-module-path` hoặc `--limit-modules`. | Đánh giá lại cấu hình module; loại bỏ option không cần hoặc chấp nhận không dùng cache. |
-| Lớp nghiệp vụ vẫn được nạp lúc runtime | Lớp không được load trong Training. | Chạy lại Training với workload đại diện có sử dụng luồng nghiệp vụ đó. |
-| Startup cold không nhanh như kỳ vọng | Đọc cache từ storage chậm, materialization object hoặc workload chưa phù hợp. | Đo cold/warm start riêng, kiểm tra loại cache và tài nguyên CPU/I/O. |
+| JVM runs normally but startup does not improve | `AOTMode=auto` fell back because the cache is incompatible or missing. | Enable `-Xlog:aot`, check the path and why the cache was skipped. |
+| Cache fails to load after JDK upgrade | Cache was created with a different JDK release. | Re-run Training and Assembly with the production JDK release. |
+| Cache fails to load after changing container/base image | Different OS or CPU architecture; different JDK build; changed JAR files. | Build the cache in an environment matching production. |
+| Archived full module graph error | AOT-linked classes were created with a different module graph than runtime. | Keep module options consistent and regenerate the cache. |
+| CDS is disabled | `--patch-module`, `--upgrade-module-path`, or `--limit-modules` is present. | Re-evaluate module configuration; remove unneeded options or accept no cache. |
+| Business classes are still loaded at runtime | Classes were not loaded during Training. | Re-run Training with a representative workload that exercises that business flow. |
+| Cold startup is not as fast as expected | Reading cache from slow storage, object materialization, or unsuitable workload. | Measure cold/warm start separately, check cache type and CPU/I/O resources. |
 
-## 10. Đo hiệu quả đúng cách
+## 10. Measuring effectiveness properly
 
-AOT cache chủ yếu giảm startup và warm-up. Nó không bảo đảm tăng throughput lâu dài cho mọi ứng dụng. Sau khi startup, JIT vẫn tiếp tục tối ưu các method nóng theo hành vi runtime. Nếu workload chạy liên tục nhiều giờ, chi phí startup có thể ít quan trọng hơn so với throughput, GC pause hoặc latency của request.
+AOT cache primarily reduces startup and warm-up. It does not guarantee long-term throughput gains for every application. After startup, the JIT continues optimizing hot methods based on runtime behavior. If a workload runs continuously for many hours, startup cost may matter less than throughput, GC pauses, or request latency.
 
-Khi benchmark, nên đo riêng:
+When benchmarking, measure separately:
 
-1. **Cold start:** lần chạy khi cache file chưa nằm trong filesystem page cache.
-2. **Warm start:** lần chạy khi cache đã nằm trong page cache.
-3. **Time to readiness:** thời gian từ lúc khởi động JVM đến khi ứng dụng thực sự sẵn sàng nhận traffic.
-4. **Warm-up:** thời gian để latency/throughput ổn định sau khi nhận workload.
-5. **Tài nguyên:** CPU, RSS, heap, I/O và thời gian GC trong lúc materialize archived objects.
+1. **Cold start:** Run when the cache file is not yet in the filesystem page cache.
+2. **Warm start:** Run when the cache is already in the page cache.
+3. **Time to readiness:** Time from JVM start until the application is truly ready to serve traffic.
+4. **Warm-up:** Time for latency/throughput to stabilize after receiving workload.
+5. **Resources:** CPU, RSS, heap, I/O, and GC time while materializing archived objects.
 
-So sánh cùng JDK build, cùng container/CPU, cùng classpath/module path và cùng workload. Chạy nhiều lần và tách cold/warm start; không kết luận từ một lần đo. Nếu ứng dụng có agent, profiling hoặc instrumentation trong production, kiểm tra tương thích cache trong đúng cấu hình đó.
+Compare the same JDK build, same container/CPU, same classpath/module path, and same workload. Run multiple iterations and separate cold/warm starts; do not draw conclusions from a single measurement. If the application has agents, profiling, or instrumentation in production, verify cache compatibility in that exact configuration.
 
-### Khi nào nên dùng?
+### When should it be used?
 
-- Dịch vụ khởi động thường xuyên, autoscaling hoặc scale-to-zero và cần giảm thời gian sẵn sàng.
-- CLI hoặc worker được khởi tạo nhiều lần trong thời gian ngắn.
-- Ứng dụng có nhiều lớp nền tảng/thư viện được nạp lặp lại giữa các lần chạy.
-- Dịch vụ muốn sử dụng ZGC nhưng vẫn hưởng lợi từ AOT object caching trong JDK 26.
+- Services that start frequently, autoscale, or scale-to-zero and need reduced readiness time.
+- CLIs or workers instantiated many times over short periods.
+- Applications with many foundational/library classes loaded repeatedly across runs.
+- Services wanting to use ZGC while still benefiting from AOT object caching in JDK 26.
 
-### Khi nào lợi ích có thể nhỏ?
+### When may the benefit be small?
 
-- Ứng dụng chạy liên tục lâu dài và startup không nằm trên đường latency quan trọng.
-- Workload Training không đại diện hoặc lớp được dùng chủ yếu chỉ xuất hiện ở một luồng hiếm.
-- Môi trường triển khai thay đổi liên tục khiến cache phải tạo lại thường xuyên.
-- Phần lớn startup time đến từ kết nối mạng, đọc cấu hình ngoài, migration database hoặc công việc nghiệp vụ không thể archive.
+- Long-running applications where startup is not on a critical latency path.
+- Unrepresentative Training workloads or classes used primarily on rare paths.
+- Deployment environments that change constantly, forcing frequent cache regeneration.
+- Most startup time is spent on network connections, reading external configuration, database migrations, or unarchivable business work.
 
-## 11. Những nhầm lẫn thường gặp
+## 11. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| CDS và AOT cache là hai tên của cùng một file cache. | CDS là nền tảng chia sẻ class data; AOT cache mở rộng nền tảng đó để chứa trạng thái lớp đã liên kết và heap objects. |
-| AOT cache lưu toàn bộ heap của lần Training. | Chỉ các đối tượng đủ điều kiện archive do JVM lựa chọn; không phải snapshot session/request hoặc toàn bộ trạng thái nghiệp vụ. |
-| AOT class linking nghĩa là JVM đã chạy static initializer của mọi class. | Linking và class initialization là các giai đoạn khác nhau. Không mặc định `<clinit>` đã được chạy chỉ vì class được archive ở trạng thái linked. |
-| JEP 516 biến mọi object thành GC-independent ngay trong heap. | JEP 516 bổ sung định dạng archive GC-agnostic; object vẫn được materialize vào heap theo quy tắc của collector đang chạy. |
-| AOT cache là native image hoặc đã biên dịch mọi method thành mã máy. | JDK 26 AOT cache chứa class data và heap objects; JIT vẫn tối ưu method nóng trong runtime. |
-| Dùng ZGC thì không thể dùng AOT cache. | JEP 516 mở khả năng dùng AOT object caching với mọi GC, bao gồm ZGC, nhờ định dạng GC-agnostic. |
-| `AOTMode=on` là chế độ an toàn nhất cho mọi production. | `on` fail-fast khi cache không nạp được; `auto` fallback và được khuyến nghị cho production khi command line có thể thay đổi. |
-| Chỉ cần tạo cache một lần cho mọi máy và mọi JDK. | Cache phụ thuộc ứng dụng, JDK release, OS/CPU và các tùy chọn nạp lớp liên quan; thay đổi môi trường cần tạo lại. |
+| CDS and AOT cache are two names for the same cache file. | CDS is the foundation for sharing class data; AOT cache extends that foundation to contain linked class state and heap objects. |
+| AOT cache saves the entire heap of the Training run. | Only archivable objects selected by the JVM; not a snapshot of sessions/requests or full business state. |
+| AOT class linking means the JVM ran static initializers of every class. | Linking and class initialization are distinct phases. Do not assume `<clinit>` ran just because a class was archived in the linked state. |
+| JEP 516 makes every object GC-independent inside the heap. | JEP 516 adds a GC-agnostic archive format; objects are still materialized into the heap under the running collector's rules. |
+| AOT cache is a native image or has compiled every method to machine code. | The JDK 26 AOT cache holds class data and heap objects; the JIT still optimizes hot methods at runtime. |
+| Using ZGC means you cannot use AOT cache. | JEP 516 enables AOT object caching with any GC, including ZGC, via the GC-agnostic format. |
+| `AOTMode=on` is the safest mode for every production setup. | `on` fails fast if the cache cannot load; `auto` falls back and is recommended for production when the command line may vary. |
+| You only need to build the cache once for all machines and JDKs. | The cache depends on the application, JDK release, OS/CPU, and related class-loading options; environment changes require regeneration. |
 
-## 12. Checklist triển khai
+## 12. Deployment checklist
 
-- [ ] Đã phân biệt CDS, AOT class loading/linking và AOT heap object caching.
-- [ ] Đã xác định mục tiêu là giảm startup/warm-up, không kỳ vọng AOT cache thay thế JIT hoặc native image.
-- [ ] Đã chọn workload Training đại diện cho các lớp và luồng nghiệp vụ cần thiết.
-- [ ] Đã hoàn tất đủ Training (`.aotconfig`), Assembly (`.aot`) và Production.
-- [ ] Đã giữ JDK release, OS, CPU architecture và application classpath/module path tương thích.
-- [ ] Đã giữ module options nhất quán và kiểm tra yêu cầu archived full module graph khi AOT class linking được bật.
-- [ ] Đã kiểm tra agent, JVMTI, class transformation và JVM options có thể làm cache không tương thích.
-- [ ] Đã dùng `-XX:AOTMode=auto` cho production nếu cần fallback an toàn.
-- [ ] Đã dùng `-Xlog:aot` để xác minh cache thực sự được nạp.
-- [ ] Đã đo cold start, warm start, time-to-readiness, warm-up và tài nguyên CPU/I/O.
-- [ ] Nếu dùng ZGC, đã xác minh AOT object cache được nạp bằng định dạng GC-agnostic trên JDK 26 build triển khai.
-- [ ] Đã có bước tạo lại cache khi JDK, JAR, OS, CPU hoặc module configuration thay đổi.
+- [ ] Distinguished CDS, AOT class loading/linking, and AOT heap object caching.
+- [ ] Set the goal to reducing startup/warm-up, not expecting AOT cache to replace the JIT or native image.
+- [ ] Selected a Training workload representative of required classes and business flows.
+- [ ] Completed Training (`.aotconfig`), Assembly (`.aot`), and Production fully.
+- [ ] Kept JDK release, OS, CPU architecture, and application classpath/module path compatible.
+- [ ] Kept module options consistent and verified the archived full module graph requirement when AOT class linking is enabled.
+- [ ] Checked agents, JVMTI, class transformation, and JVM options that could make the cache incompatible.
+- [ ] Used `-XX:AOTMode=auto` for production if safe fallback is needed.
+- [ ] Used `-Xlog:aot` to verify the cache is actually loaded.
+- [ ] Measured cold start, warm start, time-to-readiness, warm-up, and CPU/I/O resources.
+- [ ] If using ZGC, verified the AOT object cache loads using the GC-agnostic format on the deployed JDK 26 build.
+- [ ] Established a step to regenerate the cache when the JDK, JARs, OS, CPU, or module configuration changes.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [JEP 483: Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483)
 - [JEP 516: Ahead-of-Time Object Caching with Any GC](https://openjdk.org/jeps/516)
@@ -314,4 +314,4 @@ So sánh cùng JDK build, cùng container/CPU, cùng classpath/module path và c
 - [Consolidated JDK 26 Release Notes — JEP 516](https://www.oracle.com/java/technologies/javase/26all-relnotes.html)
 - [Performance Improvements in JDK 26 — Inside.java](https://inside.java/2026/06/09/jdk-26-performance-improvements/)
 
-*Cập nhật nội dung: 27-11-2026. JEP 516 là cải tiến đã tích hợp trong JDK 26, cho phép AOT object caching với mọi GC, gồm ZGC. Luôn tạo lại cache theo JDK release và môi trường triển khai thực tế.*
+*Content updated: 27-11-2026. JEP 516 is an enhancement integrated into JDK 26, enabling AOT object caching with any GC, including ZGC. Always regenerate the cache for the actual JDK release and deployment environment.*

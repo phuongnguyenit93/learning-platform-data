@@ -1,59 +1,59 @@
-# CompletableFuture.get(), join() và sự khác biệt ngoại lệ trong Java 8
+# CompletableFuture.get(), join(), and Exception Differences in Java 8
 
-Trong Java 8, `CompletableFuture<T>` biểu diễn một kết quả có thể hoàn thành **về sau**. Hai phương thức quen thuộc để lấy kết quả là `get()` và `join()`. Cả hai trả về cùng giá trị khi tác vụ hoàn thành bình thường và đều có thể **chặn luồng đang gọi** cho đến khi tương lai hoàn thành. Nhưng khi tác vụ thất bại, bị hủy hoặc luồng bị ngắt, **hợp đồng ngoại lệ khác nhau**, ảnh hưởng trực tiếp đến cách thiết kế API, xử lý lỗi và viết kiểm thử.
+In Java 8, `CompletableFuture<T>` represents a result that may complete **later**. Two familiar methods for retrieving the result are `get()` and `join()`. Both return the same value when the task completes normally and both can **block the calling thread** until the future completes. However, when a task fails, is cancelled, or the thread is interrupted, **their exception contracts differ**, directly affecting API design, error handling, and writing tests.
 
-Ví dụ, một future bị hoàn thành lỗi bằng `IOException("remote-down")`:
+For example, for a future completed exceptionally with `IOException("remote-down")`:
 
-- `future.get()` ném **`ExecutionException`**, bên trong `getCause()` là `IOException`.
-- `future.join()` ném **`CompletionException`**, bên trong `getCause()` cũng là `IOException`.
-- `get()` có checked exceptions, nên mã Java phải khai báo hoặc bắt `InterruptedException` và `ExecutionException`.
-- `join()` dùng unchecked exceptions, nên cú pháp ngắn hơn nhưng **không có nghĩa lỗi ít nghiêm trọng hơn**.
-- Khi future **bị hủy trực tiếp**, cả `get()` lẫn `join()` có thể ném **`CancellationException` trực tiếp**, không nhất thiết thông qua wrapper trên.
+- `future.get()` throws **`ExecutionException`**, whose `getCause()` is `IOException`.
+- `future.join()` throws **`CompletionException`**, whose `getCause()` is also `IOException`.
+- `get()` has checked exceptions, so Java code must declare or catch `InterruptedException` and `ExecutionException`.
+- `join()` uses unchecked exceptions, making syntax shorter, which **does not mean errors are less serious**.
+- When a future **is cancelled directly**, both `get()` and `join()` may throw **`CancellationException` directly**, not necessarily through the wrappers above.
 
-Bài thuộc nhóm **CompletableFuture** của module **Java 8**. Tất cả ví dụ chỉ dùng những API Java 8 vẫn được hỗ trợ trong Java hiện đại, tuân thủ yêu cầu tránh kiến thức lỗi thời. Nội dung phân biệt **checked/unchecked**, ngoại lệ gốc và wrapper, timeout, interruption, cancellation, `getNow`, `exceptionally`/`handle`/`whenComplete`, `thenCompose` và những lựa chọn xử lý lỗi an toàn ở ranh giới đồng bộ–bất đồng bộ. Có **5 chương trình Java độc lập**, đã biên dịch với mức Java 8 và chạy để đối chiếu đầu ra.
+This article belongs to the **CompletableFuture** section of the **Java 8** module. All examples use only Java 8 APIs that remain supported in modern Java, adhering to the requirement to avoid deprecated knowledge. The content distinguishes **checked/unchecked**, root exceptions and wrappers, timeouts, interruption, cancellation, `getNow`, `exceptionally`/`handle`/`whenComplete`, `thenCompose`, and safe error-handling choices at synchronous–asynchronous boundaries. There are **5 standalone Java programs**, compiled targeting Java 8 and run to verify output.
 
-## 1. CompletableFuture có thể kết thúc theo những trạng thái nào?
+## 1. What States Can a CompletableFuture End In?
 
-Một `CompletableFuture<T>` có thể đang **chưa hoàn thành**, hoàn thành **thành công**, hoàn thành **ngoại lệ** hoặc được **hủy**. Những trạng thái này quyết định hành vi của cả `get`, `join` và các callback phụ thuộc.
+A `CompletableFuture<T>` can be **uncompleted**, completed **successfully**, completed **exceptionally**, or **cancelled**. These states govern the behavior of `get`, `join`, and dependent callbacks.
 
-| Trạng thái | Ví dụ tạo | `get()` | `join()` |
+| State | Example creation | `get()` | `join()` |
 | --- | --- | --- | --- |
-| Chưa hoàn thành | `new CompletableFuture<>()` | Chờ; có thể bị ngắt | Chờ; không khai báo `InterruptedException` |
-| Thành công | `completedFuture("OK")` | Trả `"OK"` | Trả `"OK"` |
-| Thất bại vì một exception | `completeExceptionally(new IOException(...))` | `ExecutionException` có cause | `CompletionException` có cause |
-| Hủy trực tiếp | `cancel(true)` | `CancellationException` | `CancellationException` |
-| Dependent stage thất bại do source bị hủy | `cancelled.thenApply(...)` | Thường `ExecutionException`, cause liên quan cancellation | Thường `CompletionException`, cause liên quan cancellation |
+| Uncompleted | `new CompletableFuture<>()` | Waits; interruptible | Waits; does not declare `InterruptedException` |
+| Succeeded | `completedFuture("OK")` | Returns `"OK"` | Returns `"OK"` |
+| Failed with an exception | `completeExceptionally(new IOException(...))` | `ExecutionException` with cause | `CompletionException` with cause |
+| Directly cancelled | `cancel(true)` | `CancellationException` | `CancellationException` |
+| Dependent stage failed due to cancelled source | `cancelled.thenApply(...)` | Typically `ExecutionException`, cancellation-related cause | Typically `CompletionException`, cancellation-related cause |
 
-Một future **đã hoàn thành ngoại lệ** vẫn được xem là **done**. `isDone()` chỉ cho biết kết quả đã được quyết định, **không chứng minh thành công**. `isCompletedExceptionally()` có thể đúng với cả trường hợp bị hủy.
+An **exceptionally completed** future is still considered **done**. `isDone()` only indicates a result has been decided, **not proving success**. `isCompletedExceptionally()` can be true for cancelled cases as well.
 
-### Completion có tính một lần
+### Completion happens once
 
-Khi `complete(value)` hoặc `completeExceptionally(error)` quyết định kết quả trước, những lần hoàn thành cạnh tranh sau sẽ không thay thế được kết quả bằng các phương thức complete thông thường. Giá trị boolean trả về từ `complete`/`completeExceptionally` giúp xác định lượt gọi có thật sự hoàn thành future hay không.
+Once `complete(value)` or `completeExceptionally(error)` decides the outcome first, subsequent competing completion calls cannot replace the result via normal completion methods. The boolean returned by `complete`/`completeExceptionally` tells you whether that call actually completed the future.
 
-Đây không phải lời mời dùng `complete` để điều khiển tùy tiện một pipeline đang chạy. Cần có cơ chế ownership của future và quy tắc ai được phép hoàn thành nó.
+This is not an invitation to use `complete` to arbitrarily steer a running pipeline. Clear future ownership and rules on who is permitted to complete it are needed.
 
-## 2. API cốt lõi: get, get(timeout), join và getNow
+## 2. Core APIs: get, get(timeout), join, and getNow
 
 ### `get()`
 
-`CompletableFuture` implements `Future<T>`. Vì vậy `get()` là API Future có hợp đồng checked exceptions:
+`CompletableFuture` implements `Future<T>`. Thus `get()` is the Future API with a checked-exception contract:
 
 ```java
-// Minh họa bên trong phương thức có throws hoặc try/catch.
+// Illustrated inside a method with throws or try/catch.
 String result = future.get();
 ```
 
-Khi future chưa xong, luồng gọi có thể chờ vô thời hạn nếu không có cơ chế hoàn thành/cancel từ nơi khác. Khi tác vụ thất bại, `get()` ném `ExecutionException`; khi luồng đang chờ bị ngắt, nó ném `InterruptedException`.
+When the future is unfinished, the calling thread may wait indefinitely if nothing completes or cancels it elsewhere. When the task fails, `get()` throws `ExecutionException`; when the waiting thread is interrupted, it throws `InterruptedException`.
 
 ### `get(long timeout, TimeUnit unit)`
 
-Phiên bản có timeout hạn chế **thời gian chờ của người gọi**:
+The timed version bounds **the caller's wait time**:
 
 ```java
 String result = future.get(250, TimeUnit.MILLISECONDS);
 ```
 
-Ngoài `InterruptedException` và `ExecutionException`, phương thức có thể ném **`TimeoutException`** nếu chưa có kết quả trước khi hết thời gian chờ. **Timeout của get không tự làm future thất bại hay bị hủy**. Future có thể hoàn thành bình thường sau khi người gọi hết thời gian chờ.
+In addition to `InterruptedException` and `ExecutionException`, the method can throw **`TimeoutException`** if no result arrives before the wait time expires. **A `get` timeout does not automatically fail or cancel the future**. The future may complete normally after the caller times out.
 
 ### `join()`
 
@@ -61,9 +61,9 @@ Ngoài `InterruptedException` và `ExecutionException`, phương thức có th�
 String result = future.join();
 ```
 
-`join()` không khai báo checked exceptions. Nếu future hoàn thành lỗi, nó thường ném **`CompletionException`**. Nếu future bị hủy, nó có thể ném **`CancellationException` trực tiếp**. Việc không phải viết `throws` hay `catch` không làm lỗi biến mất.
+`join()` declares no checked exceptions. If the future completes with an error, it typically throws **`CompletionException`**. If the future is cancelled, it may throw **`CancellationException` directly**. Not having to write `throws` or `catch` does not make errors disappear.
 
-Trong Java 8 **không có overload `join(timeout, unit)`**. Nếu cần hạn thời gian chờ của luồng gọi trong Java 8, dùng `get(timeout, unit)` hoặc thiết kế timeout ở pipeline/scheduler của ứng dụng; không dùng API mới hơn rồi tuyên bố ví dụ chạy trên Java 8.
+In Java 8 **there is no `join(timeout, unit)` overload**. If you need to bound caller wait time in Java 8, use `get(timeout, unit)` or design timeouts in your pipeline/scheduler; do not use newer APIs and claim the example runs on Java 8.
 
 ### `getNow(valueIfAbsent)`
 
@@ -71,31 +71,31 @@ Trong Java 8 **không có overload `join(timeout, unit)`**. Nếu cần hạn th
 String current = future.getNow("NOT_READY");
 ```
 
-Đây là thao tác **không chờ**. Nếu chưa hoàn thành, trả ngay giá trị dự phòng. Nếu đã hoàn thành bình thường, trả kết quả. Nếu đã hoàn thành ngoại lệ, `getNow` **ném exception giống đường lỗi unchecked** (thường là CompletionException; hủy trực tiếp là CancellationException), **không dùng giá trị dự phòng để nuốt lỗi**.
+This is a **non-waiting** operation. If uncompleted, it immediately returns the fallback value. If completed normally, it returns the result. If completed exceptionally, `getNow` **throws an unchecked-path exception** (typically `CompletionException`; direct cancellation throws `CancellationException`), **without using the fallback value to swallow errors**.
 
-**Lưu ý:** `getNow` không đồng nghĩa `exceptionally`. Nó chỉ cung cấp giá trị khi **chưa hoàn thành**, không phải phương án xử lý thất bại đã xảy ra.
+**Note:** `getNow` is not equivalent to `exceptionally`. It only provides a value when **not yet completed**, not a recovery mechanism for failures that have occurred.
 
-## 3. Bảng so sánh ngắn gọn
+## 3. Concise Comparison Table
 
-| Tiêu chí | `get()` | `join()` |
+| Criterion | `get()` | `join()` |
 | --- | --- | --- |
-| Thuộc hợp đồng | `Future.get` | Phương thức `CompletableFuture` |
-| Có thể block? | Có | Có |
-| Kết quả thành công | Giá trị T | Giá trị T |
-| Thất bại bình thường | `ExecutionException` | `CompletionException` |
-| Exception gốc | Trong `getCause()` | Trong `getCause()` |
-| Checked exception? | Có, `InterruptedException` và `ExecutionException` | Không |
-| Hủy chính future | `CancellationException` unchecked | `CancellationException` unchecked |
-| Hỗ trợ timeout chờ trực tiếp? | Có, `get(long,TimeUnit)` | Không trong Java 8 |
-| Khi luồng chờ bị interrupt | Có thể ném `InterruptedException` | Thường tiếp tục chờ, không ném checked InterruptedException; cờ interrupt được giữ/đặt lại |
-| Tương tác với code legacy yêu cầu Future | Phù hợp | Không phải phương thức của interface Future |
-| Thuận tiện trong pipeline/biên đồng bộ | Cần quản lý checked exceptions | Cú pháp ngắn nhưng vẫn phải quản lý lỗi |
+| Contract membership | `Future.get` | `CompletableFuture` method |
+| Can block? | Yes | Yes |
+| Success result | Value T | Value T |
+| Normal failure | `ExecutionException` | `CompletionException` |
+| Root exception | Inside `getCause()` | Inside `getCause()` |
+| Checked exceptions? | Yes, `InterruptedException` and `ExecutionException` | No |
+| Direct future cancellation | Unchecked `CancellationException` | Unchecked `CancellationException` |
+| Direct waiting timeout support? | Yes, `get(long,TimeUnit)` | No in Java 8 |
+| When waiting thread is interrupted | May throw `InterruptedException` | Usually keeps waiting, does not throw checked `InterruptedException`; interrupt flag is preserved/re-set |
+| Interacting with legacy code requiring Future | Suitable | Not a method on the `Future` interface |
+| Convenience in pipelines/sync boundaries | Requires managing checked exceptions | Shorter syntax, yet errors must still be managed |
 
-Từ bảng trên không thể kết luận `join` luôn “tốt hơn” `get`. Chọn phương thức dựa vào **hợp đồng exception**, **chính sách ngắt**, **timeout** và **kiểu giao diện gọi**.
+From the table above, you cannot conclude `join` is always “better” than `get`. Choose based on **exception contract**, **interruption policy**, **timeouts**, and **calling interface type**.
 
-## 4. Ngoại lệ gốc và wrapper: đừng bắt nhầm lớp
+## 4. Root Exceptions and Wrappers: Do Not Catch the Wrong Class
 
-Giả sử tác vụ xử lý file hoặc mạng thất bại với:
+Suppose a file or network task fails with:
 
 ```java
 IOException root = new IOException("remote-down");
@@ -103,43 +103,43 @@ CompletableFuture<String> f = new CompletableFuture<>();
 f.completeExceptionally(root);
 ```
 
-Với `get()`:
+With `get()`:
 
 ```java
 try {
     f.get();
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Trả về / lan truyền trạng thái hủy do ngắt.
+    // Return / propagate cancellation status due to interruption.
 } catch (ExecutionException e) {
     Throwable rootCause = e.getCause();
-    // rootCause là IOException trong trường hợp này.
+    // rootCause is IOException in this case.
 }
 ```
 
-Với `join()`:
+With `join()`:
 
 ```java
 try {
     f.join();
 } catch (CompletionException e) {
     Throwable rootCause = e.getCause();
-    // rootCause là IOException trong trường hợp này.
+    // rootCause is IOException in this case.
 }
 ```
 
-Hai đoạn **không hoàn toàn thay thế nhau**: `get` cho nhánh xử lý interruption tường minh, trong khi `join` không đưa `InterruptedException` vào hợp đồng checked. Cả hai cần cách nhận diện nguyên nhân và ánh xạ thành lỗi nghiệp vụ hoặc vận hành.
+The two snippets are **not wholly interchangeable**: `get` provides an explicit interruption-handling branch, whereas `join` omits `InterruptedException` from a checked contract. Both require identifying the cause and mapping it to a business or operational error.
 
-**Phân biệt hai tầng:**
+**Distinguish two layers:**
 
-- **Wrapper** `ExecutionException`/`CompletionException` cho biết lỗi xảy ra trong một kết quả bất đồng bộ được quan sát ở ranh giới.
-- **Cause** như `IOException`, `IllegalArgumentException`, `TimeoutException` nghiệp vụ hoặc `IllegalStateException` mới mô tả nguyên nhân ban đầu (nếu nó được giữ lại).
+- **Wrapper** `ExecutionException`/`CompletionException` indicates an error occurred inside an asynchronous result observed at a boundary.
+- **Cause** such as `IOException`, `IllegalArgumentException`, a business `TimeoutException`, or `IllegalStateException` describes the original root cause (if preserved).
 
-Không nên hiển thị nguyên văn toàn bộ stacktrace của wrapper cho người dùng cuối. Nhưng cũng không được xóa cause khỏi log/trace, vì sẽ mất đường dẫn gốc để chẩn đoán.
+Do not expose the raw full stack trace of the wrapper to end users. At the same time, never strip the cause from logs/traces, or you lose the root trail for diagnostics.
 
-## 5. Chương trình 1 — get ném ExecutionException, join ném CompletionException
+## 5. Program 1 — `get` Throws `ExecutionException`, `join` Throws `CompletionException`
 
-Tệp **`GetJoinExceptionsDemo.java`** sau đây là chương trình đầy đủ. Nó kiểm thành công, thất bại với IOException và lỗi từ một `thenApply`.
+The file **`GetJoinExceptionsDemo.java`** below is a complete program. It verifies success, failure with `IOException`, and an error from a `thenApply`.
 
 ```java
 import java.io.IOException;
@@ -215,21 +215,21 @@ public class GetJoinExceptionsDemo {
 }
 ```
 
-Chạy với JDK 8:
+Run with JDK 8:
 
 ```bash
 javac -encoding UTF-8 GetJoinExceptionsDemo.java
 java GetJoinExceptionsDemo
 ```
 
-Hoặc với JDK mới nhưng chỉ dùng API Java 8:
+Or with a newer JDK using only Java 8 APIs:
 
 ```bash
 javac --release 8 -encoding UTF-8 GetJoinExceptionsDemo.java
 java GetJoinExceptionsDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 getOK=OK
@@ -242,39 +242,39 @@ stageCause=IllegalArgumentException:invalid-7
 PASS
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Khi future hoàn thành thành công, `get` và `join` trả cùng `"OK"`.
-2. Cùng lỗi IOException được bọc khác nhau theo phương thức quan sát kết quả.
-3. Ngoại lệ xuất hiện trong lambda của `thenApply` làm **dependent stage** hoàn thành ngoại lệ; `join` trên stage đó báo `CompletionException` với cause `IllegalArgumentException`.
-4. Mã dùng `completeExceptionally` để tạo trạng thái lỗi **xác định**, không cần mạng thật hay sleep, nên stdout ổn định.
-5. Test kiểm cả **kiểu wrapper** lẫn **nguyên nhân gốc**, thay vì chỉ assert “có bất kỳ exception nào”.
+1. When the future completes successfully, `get` and `join` return the same `"OK"`.
+2. The same `IOException` error is wrapped differently depending on the result-retrieval method.
+3. An exception thrown inside `thenApply`'s lambda causes the **dependent stage** to complete exceptionally; `join` on that stage throws `CompletionException` with cause `IllegalArgumentException`.
+4. The code uses `completeExceptionally` to produce a **deterministic** failure state without real networking or sleeps, so stdout is stable.
+5. The test checks both the **wrapper type** and the **root cause**, rather than merely asserting “some exception occurred.”
 
-## 6. Vì sao có ExecutionException và CompletionException?
+## 6. Why Do Both `ExecutionException` and `CompletionException` Exist?
 
-Lý do nằm ở thiết kế API:
+The reason lies in API design:
 
-- `Future.get` của Java dùng `ExecutionException` là checked exception để báo **kết quả tác vụ thất bại**. Code gọi phải khai báo hoặc bắt.
-- `CompletableFuture.join` dùng `CompletionException` là unchecked exception (một `RuntimeException`), thuận tiện ở ranh giới nơi không muốn khai báo checked exceptions.
-- `CompletableFuture.get` vẫn tuân theo hợp đồng Future; nó không chuyển thành join chỉ vì đối tượng là CompletableFuture.
-- Hai kiểu đều hỗ trợ `getCause()` để xem nguyên nhân.
+- Java's `Future.get` uses `ExecutionException` as a checked exception to signal **a failed task result**. Calling code must declare or catch it.
+- `CompletableFuture.join` uses `CompletionException` as an unchecked exception (a `RuntimeException`), convenient at boundaries where declaring checked exceptions is undesired.
+- `CompletableFuture.get` still honors the `Future` contract; it does not turn into `join` merely because the object is a `CompletableFuture`.
+- Both types support `getCause()` to inspect the underlying cause.
 
-**Checked không đồng nghĩa “lỗi do người dùng sửa được”**, cũng như unchecked không đồng nghĩa “có thể bỏ qua”. Cách xử lý dựa trên **loại cause và contract** của tầng ứng dụng.
+**Checked does not mean “recoverable user error,”** just as unchecked does not mean “safe to ignore.” Handling depends on **the cause type and contract** of the application layer.
 
-Ví dụ một `IOException` do hệ thống lưu trữ tạm không sẵn sàng có thể dẫn đến retry có kiểm soát; một `IllegalArgumentException` do dữ liệu đầu vào sai có thể là validation error; còn lỗi lập trình cần được ghi log và sửa. Đừng quyết định retry chỉ vì wrapper là CompletionException hoặc ExecutionException.
+For instance, an `IOException` due to temporarily unavailable storage may lead to a controlled retry; an `IllegalArgumentException` from bad input may be a validation error; while programming bugs should be logged and fixed. Do not decide to retry simply because the wrapper is `CompletionException` or `ExecutionException`.
 
-### Nếu lỗi gốc là CompletionException thì sao?
+### What if the root error is already a `CompletionException`?
 
-Một stage có thể đã hoàn thành ngoại lệ với chính một `CompletionException`, ví dụ thư viện hoặc một bước phụ thuộc trước đó đã bọc lỗi. Trong trường hợp đó:
+A stage may have completed exceptionally with a `CompletionException` itself, e.g., when a library or an earlier dependent step already wrapped the error. In that case:
 
-- `join()` có thể ném lại **chính instance CompletionException đã lưu**.
-- `get()` thông thường tạo `ExecutionException` có cause là **nguyên nhân bên trong CompletionException**, chứ không chồng thêm một tầng wrapper theo cùng cách `join`.
+- `join()` may rethrow **that exact stored `CompletionException` instance**.
+- `get()` typically creates an `ExecutionException` whose cause is **the inner cause inside the `CompletionException`**, rather than stacking another wrapper layer in the same way `join` preserves it.
 
-Vì vậy trong những pipeline phức tạp không nên mặc định cause chain luôn chỉ sâu đúng một tầng, hoặc bất kỳ thư viện nào cũng bọc y hệt. Khi cần chẩn đoán, duyệt chain có kiểm soát và giữ thông tin ban đầu.
+Therefore, in complex pipelines do not assume the cause chain is always exactly one level deep, or that every library wraps identically. When diagnosing, traverse the chain carefully and retain the original information.
 
-## 7. Chương trình 2 — thenCompose và CompletionException đã được bọc sẵn
+## 7. Program 2 — `thenCompose` and a Pre-Wrapped `CompletionException`
 
-Tệp **`CauseAndCompositionDemo.java`** minh họa một tác vụ bất đồng bộ trả về một future khác, sử dụng `thenCompose` thay vì chặn bằng join trong lambda.
+The file **`CauseAndCompositionDemo.java`** illustrates an async task returning another future, using `thenCompose` instead of blocking with `join` inside a lambda.
 
 ```java
 import java.io.IOException;
@@ -362,7 +362,7 @@ javac -encoding UTF-8 CauseAndCompositionDemo.java
 java CauseAndCompositionDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 composedSuccess=5
@@ -373,18 +373,18 @@ joinPreservesPrewrappedException=true
 PASS
 ```
 
-**Tại sao dùng thenCompose?** Hàm `lengthLookup` trả về một `CompletableFuture<Integer>`. Nếu dùng `thenApply`, kiểu kết quả sẽ là `CompletableFuture<CompletableFuture<Integer>>`, tức future lồng. `thenCompose` **nối phẳng hai công đoạn bất đồng bộ** thành một future kết quả mà không bắt buộc chặn một worker thread để lấy dữ liệu từ future con.
+**Why use `thenCompose`?** `lengthLookup` returns a `CompletableFuture<Integer>`. Using `thenApply` would produce `CompletableFuture<CompletableFuture<Integer>>`, a nested future. `thenCompose` **flattens two asynchronous stages** into one result future without forcing a worker thread to block extracting data from the child future.
 
-Ví dụ này hoàn thành đồng bộ bằng fixture để có output đáng tin. Trong ứng dụng thật, `lengthLookup` có thể triển khai trên I/O bất đồng bộ hoặc executor chuyên dụng, nhưng hợp đồng lỗi của các stage và `get`/`join` vẫn có ý nghĩa tương tự.
+This example completes synchronously via fixtures for reliable output. In real applications, `lengthLookup` may run on async I/O or a dedicated executor, while the stage and `get`/`join` error contracts behave identically.
 
-## 8. get(timeout) không giống timeout của tác vụ
+## 8. `get(timeout)` Is Not the Task's Timeout
 
-Hãy tách hai vấn đề:
+Separate two concerns:
 
-- **Thời gian chờ của caller**: quá 250 ms mà kết quả chưa xong, `future.get(250,TimeUnit.MILLISECONDS)` có thể ném `TimeoutException`.
-- **Deadline của chính tác vụ**: công việc nền phải có cơ chế time budget, cancel hoặc dừng I/O tương ứng. Chỉ timeout tại phương thức get **không tự triển khai** deadline ấy.
+- **Caller wait time**: if 250 ms pass without a result, `future.get(250,TimeUnit.MILLISECONDS)` can throw `TimeoutException`.
+- **The task's own deadline**: background work must have a corresponding time budget, cancellation, or I/O stop mechanism. Timing out at `get` **does not automatically enforce** that deadline.
 
-Ví dụ:
+Example:
 
 ```java
 CompletableFuture<String> future = new CompletableFuture<>();
@@ -392,36 +392,36 @@ CompletableFuture<String> future = new CompletableFuture<>();
 try {
     future.get(100, TimeUnit.MILLISECONDS);
 } catch (TimeoutException e) {
-    // Người gọi hết thời gian chờ.
-    // Future vẫn có thể pending, rồi hoàn thành sau đó.
+    // Caller timed out waiting.
+    // Future may still be pending, and complete later.
 }
 ```
 
-Nếu bạn cần xử lý tiếp sau timeout, nên quyết định:
+If further handling is needed after timeout, decide:
 
-1. Caller có thể trả trạng thái “đang xử lý” cho người dùng hay không?
-2. Có được phép hủy công việc không? Ai thực sự có khả năng dừng I/O?
-3. Kết quả hoàn thành muộn sẽ được lưu, bỏ qua hay gửi thông báo?
-4. Retry có thể tạo **hai tác vụ cùng thực hiện** không? Có cần idempotency key?
-5. Thời gian timeout lấy từ SLA nghiệp vụ hay cấu hình, không chỉ từ một con số đặt tùy tiện?
+1. Can the caller return an “in progress” status to the user?
+2. Is cancelling the work permitted? Who actually has the capability to stop the I/O?
+3. Will a late-arriving result be stored, ignored, or trigger a notification?
+4. Could a retry create **two concurrently executing tasks**? Is an idempotency key needed?
+5. Is the timeout duration taken from a business SLA or configuration rather than an arbitrary hardcoded number?
 
-**Quan trọng:** trong Java 8, `CompletableFuture` không có các convenience methods `orTimeout` và `completeOnTimeout` vốn xuất hiện ở các phiên bản Java mới hơn. Không đưa chúng vào mã được yêu cầu biên dịch ở mức Java 8. Có thể dùng `ScheduledExecutorService` hoặc cơ chế timeout của thư viện, nhưng phải quản lý tài nguyên và kết quả muộn đúng cách.
+**Important:** in Java 8, `CompletableFuture` does not have convenience methods `orTimeout` and `completeOnTimeout` introduced in newer Java versions. Do not put them into code required to compile at Java 8 level. You can use `ScheduledExecutorService` or a library timeout mechanism, provided resources and late results are managed properly.
 
-### Phân biệt TimeoutException ở get với lỗi gốc
+### Distinguishing `TimeoutException` from `get` vs. a root error
 
-Một `TimeoutException` do `get(timeout)` ném trực tiếp thể hiện **caller đã đợi quá lâu**. Còn nếu tác vụ tự hoàn thành ngoại lệ bằng một `TimeoutException`, khi bạn gọi `get()` nó thường nằm **bên trong ExecutionException**, hoặc bên trong `CompletionException` nếu gọi `join()`. Hai nguồn lỗi này cần được phân biệt trong telemetry và retry policy.
+A `TimeoutException` thrown directly by `get(timeout)` indicates **the caller waited too long**. By contrast, if the task itself completed exceptionally with a `TimeoutException`, calling `get()` wraps it **inside `ExecutionException`**, or inside `CompletionException` when calling `join()`. These two error sources must be distinguished in telemetry and retry policies.
 
-## 9. Interruption: get có thể bị ngắt, join không khai báo InterruptedException
+## 9. Interruption: `get` Is Interruptible, `join` Does Not Declare `InterruptedException`
 
-Khi một luồng đang chờ `get()` trên future chưa hoàn thành, `Thread.interrupt()` có thể làm lời gọi chấm dứt bằng **`InterruptedException`**. Khi exception được ném, cờ interrupt thường đã bị xóa bởi cơ chế chờ ngắt được.
+When a thread is waiting in `get()` on an uncompleted future, `Thread.interrupt()` can terminate the call with **`InterruptedException`**. When that exception is thrown, the interrupt flag is typically cleared by the interruptible wait mechanism.
 
-`join()`, ngược lại, chờ theo cơ chế **không ném checked InterruptedException**. Nếu luồng bị interrupt trong lúc join đang chờ, nó thường **vẫn chờ kết quả**, sau đó giữ/đặt lại cờ interrupt.
+`join()`, conversely, waits in a way that **does not throw checked `InterruptedException`**. If the thread is interrupted while `join` is waiting, it normally **keeps waiting for the result**, and then preserves/re-sets the interrupt flag.
 
-Đừng hiểu điều đó thành “join an toàn hơn với việc hủy yêu cầu”. Việc không phản ứng bằng checked exception có thể khiến một luồng phục vụ request **chờ lâu hơn** mong muốn. Nếu luồng cần hỗ trợ shutdown/cancellation theo interruption, `get` hoặc một thiết kế không chặn thường phù hợp hơn.
+Do not misinterpret this as “`join` is safer against request cancellation.” Not reacting with a checked exception can make a request-serving thread **wait longer** than desired. If a thread must support shutdown/cancellation via interruption, `get` or a non-blocking design is usually more suitable.
 
-### Quy tắc phục hồi cờ interrupt
+### Rule for restoring the interrupt flag
 
-Trong code production bắt `InterruptedException` mà không thể khai báo/ném tiếp, thường nên:
+In production code catching `InterruptedException` that cannot declare/rethrow it, the standard pattern is:
 
 ```java
 try {
@@ -435,13 +435,13 @@ try {
 }
 ```
 
-Đây là **đoạn minh họa**, không phải chính sách bắt buộc rằng mọi interruption cần đổi thành IllegalStateException. Trong service thực tế, hãy áp loại exception/hợp đồng cancel thích hợp. Điều quan trọng là **không nuốt interruption một cách âm thầm**, nhất là khi hệ thống cần ngắt luồng để dừng tác vụ.
+This is an **illustrative snippet**, not a mandatory rule that every interruption must be converted into `IllegalStateException`. In real services, apply the appropriate exception type/cancellation contract. The crucial rule is **never swallow interruption silently**, especially when the system relies on thread interruption to stop tasks.
 
-**Lưu ý:** `Thread.join()` là phương thức chờ một Java Thread kết thúc; nó **khác** `CompletableFuture.join()`, dù trùng tên. Trong các test dưới đây cả hai đều xuất hiện ở các vai trò riêng.
+**Note:** `Thread.join()` waits for a Java `Thread` to terminate; it **differs** from `CompletableFuture.join()`, despite sharing the name. In the tests below, both appear in their distinct roles.
 
-## 10. Chương trình 3 — timeout, ngắt get và trạng thái interrupt khi join
+## 10. Program 3 — Timeout, Interrupting `get`, and Interrupt State on `join`
 
-Tệp **`TimeoutInterruptionDemo.java`** dùng CountDownLatch và future chưa hoàn thành để kiểm hành vi không phụ thuộc sleep. Mọi luồng phụ được chờ kết thúc trước khi chương trình thoát.
+The file **`TimeoutInterruptionDemo.java`** uses `CountDownLatch` and uncompleted futures to verify behavior without depending on sleeps. Every auxiliary thread is awaited before the program exits.
 
 ```java
 import java.util.concurrent.*;
@@ -525,7 +525,7 @@ javac -encoding UTF-8 TimeoutInterruptionDemo.java
 java TimeoutInterruptionDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 timeoutException=true
@@ -536,51 +536,51 @@ joinInterruptFlagRetained=true
 PASS
 ```
 
-**Diễn giải:**
+**Interpretation:**
 
-- `get(0, MILLISECONDS)` trên pending future ném TimeoutException ngay vì không có thời gian chờ.
-- Một thread khác đang chờ `get()` bị interrupt và đi vào nhánh `InterruptedException`.
-- Cờ interrupt của get-waiter sau khi nhận exception đã bị xóa; ở test này chủ đích **đo hành vi**, không phải mẫu xử lý production.
-- Join-waiter bị interrupt trước khi future hoàn thành, nhưng `join()` vẫn trả `"READY"` khi kết quả có sẵn, và trạng thái interrupt vẫn được ghi nhận.
-- Test không dùng thời gian ngủ để chứng minh trạng thái, nên tránh phụ thuộc vào scheduler theo mức mili giây.
+- `get(0, MILLISECONDS)` on a pending future throws `TimeoutException` immediately because there is zero wait budget.
+- Another thread waiting in `get()` is interrupted and enters the `InterruptedException` branch.
+- `get-waiter`'s interrupt flag after receiving the exception is cleared; in this test that intentionally **measures behavior**, not a production handling pattern.
+- `join-waiter` is interrupted before the future completes, yet `join()` still returns `"READY"` once the result is available, and the interrupt status remains recorded.
+- The test uses no sleep durations to prove state, avoiding millisecond-level scheduler dependencies.
 
-## 11. CancellationException: trường hợp đặc biệt không bọc như lỗi thông thường
+## 11. `CancellationException`: Special Case Not Wrapped Like Regular Errors
 
-`CompletableFuture.cancel(mayInterruptIfRunning)` cố gắng hoàn thành future theo kiểu cancellation. Với `CompletableFuture`, hủy được thể hiện như **exceptional completion với CancellationException**.
+`CompletableFuture.cancel(mayInterruptIfRunning)` attempts to complete the future in cancelled state. For `CompletableFuture`, cancellation is represented as **exceptional completion with `CancellationException`**.
 
-Khi gọi `get` hoặc `join` trực tiếp trên chính future bị hủy, ngoại lệ có thể là **`CancellationException` trực tiếp**, không phải bắt buộc `ExecutionException` hay `CompletionException`. Do đó:
+When calling `get` or `join` directly on the cancelled future itself, the exception can be **`CancellationException` directly**, not necessarily `ExecutionException` or `CompletionException`. Therefore:
 
 ```java
 try {
     future.join();
 } catch (CancellationException cancel) {
-    // Future đã bị hủy.
+    // Future was cancelled.
 } catch (CompletionException failure) {
-    // Failure khác, có thể xem failure.getCause().
+    // Other failure; inspect failure.getCause().
 }
 ```
 
-**Một dependent stage lại khác.** Nếu future cha bị hủy, một stage như `cancelled.thenApply(...)` thường hoàn thành **ngoại lệ với CompletionException mà cause là CancellationException**. Vì vậy không thể luôn khẳng định “nếu source bị hủy thì join trên mọi stage sẽ ném CancellationException trực tiếp”.
+**A dependent stage behaves differently.** If the parent future is cancelled, a stage such as `cancelled.thenApply(...)` typically completes **exceptionally with `CompletionException` whose cause is `CancellationException`**. Thus you cannot always claim “if the source is cancelled, `join` on every stage throws `CancellationException` directly.”
 
-### cancel(true) có dừng computation đang chạy không?
+### Does `cancel(true)` stop a running computation?
 
-**Không nên tin rằng `cancel(true)` chắc chắn interrupt tác vụ nền.** JavaDoc của `CompletableFuture.cancel` cho biết tham số `mayInterruptIfRunning` **không có tác dụng với implementation này**, vì interruption không được dùng làm cơ chế kiểm soát quá trình xử lý. Việc hủy **trạng thái future** không nhất thiết dừng được I/O/CPU do một thư viện hoặc thread khác đang thực hiện.
+**Do not believe `cancel(true)` definitely interrupts the background task.** The JavaDoc for `CompletableFuture.cancel` states that the `mayInterruptIfRunning` parameter **has no effect in this implementation**, because interruption is not used to control processing. Cancelling the **future state** does not necessarily stop I/O or CPU work being performed by another library or thread.
 
-Nếu nghiệp vụ yêu cầu dừng công việc thật, cần một cancellation token, timeout phía I/O, Future/Executor phù hợp hoặc cơ chế dừng có cộng tác. Không coi việc `isCancelled() == true` là bằng chứng một giao dịch nền đã ngừng.
+If business logic requires stopping real work, you need a cancellation token, I/O-side timeouts, an appropriate Future/Executor, or cooperative cancellation. Do not treat `isCancelled() == true` as proof that a background transaction has stopped.
 
-### isDone và isCompletedExceptionally sau khi cancel
+### `isDone` and `isCompletedExceptionally` after cancel
 
-Một future trực tiếp bị cancel có thể đồng thời:
+A directly cancelled future can simultaneously satisfy:
 
 - `isDone() == true`.
 - `isCancelled() == true`.
 - `isCompletedExceptionally() == true`.
 
-Những trạng thái này không mâu thuẫn. `isDone` nghĩa là đã hoàn thành ở bất kỳ dạng nào; `isCompletedExceptionally` bao gồm cả cancellation.
+These states do not contradict each other. `isDone` means completed in any form; `isCompletedExceptionally` includes cancellation.
 
-## 12. Chương trình 4 — cancel, getNow và dependent failure
+## 12. Program 4 — `cancel`, `getNow`, and Dependent Failure
 
-Tệp **`CancellationAndGetNowDemo.java`** kiểm rõ trường hợp giá trị dự phòng khi pending và exception khi canceled.
+The file **`CancellationAndGetNowDemo.java`** explicitly checks the fallback case while pending and exceptions when cancelled.
 
 ```java
 import java.util.concurrent.*;
@@ -663,7 +663,7 @@ javac -encoding UTF-8 CancellationAndGetNowDemo.java
 java CancellationAndGetNowDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 getNowPending=NOT_READY
@@ -678,31 +678,31 @@ dependentCompletionCauseCancellation=true
 PASS
 ```
 
-**Giải thích theo ba trường hợp riêng:**
+**Explanation across three distinct cases:**
 
-1. Future **pending**: `getNow("NOT_READY")` trả giá trị dự phòng.
-2. Future **completed bình thường**: `getNow` trả `"READY"`.
-3. Future **cancelled**: `getNow` không trả fallback mà ném CancellationException. `get`/`join` trên chính future bị hủy cũng ném CancellationException trực tiếp.
-4. Dependent stage trên future bị hủy có thể báo lỗi qua CompletionException với cause CancellationException, cho thấy **vị trí trong pipeline** ảnh hưởng lớp wrapper quan sát được.
+1. **Pending** future: `getNow("NOT_READY")` returns the fallback value.
+2. **Normally completed** future: `getNow` returns `"READY"`.
+3. **Cancelled** future: `getNow` does not return the fallback, throwing `CancellationException` instead. `get`/`join` on the cancelled future itself also throw `CancellationException` directly.
+4. A dependent stage on the cancelled future can report the failure via `CompletionException` with cause `CancellationException`, showing that **pipeline position** affects the observed wrapper layer.
 
-Đừng chuyển mọi `CancellationException` thành “lỗi mạng” hoặc tự retry. Cancellation có thể là tín hiệu do người dùng, request hoặc hệ thống chủ động tạo ra.
+Do not convert every `CancellationException` into a “network error” or retry automatically. Cancellation can be a signal intentionally triggered by a user, request, or system.
 
-## 13. Xử lý lỗi trong pipeline mà không block: exceptionally, handle, whenComplete
+## 13. Handling Errors in the Pipeline Without Blocking: `exceptionally`, `handle`, `whenComplete`
 
-Không phải lúc nào cũng cần chờ rồi mới xử lý lỗi. `CompletableFuture` có các phép biến đổi stage để **phục hồi**, **ghi nhận** hoặc **ánh xạ** thất bại.
+You do not always need to block first and then handle errors. `CompletableFuture` has stage transformations to **recover**, **record**, or **map** failures.
 
-### exceptionally: phục hồi nếu lỗi
+### `exceptionally`: recover on error
 
 ```java
 CompletableFuture<Integer> safe =
     upstream.exceptionally(error -> -1);
 ```
 
-Nếu `upstream` hoàn thành bình thường, giá trị được truyền qua. Nếu upstream hoàn thành ngoại lệ, callback được gọi và có thể trả giá trị dự phòng cùng kiểu T. Đây là **một stage mới**; không làm upstream đã thất bại bỗng trở thành thành công.
+If `upstream` completes normally, the value passes through. If upstream completes exceptionally, the callback is invoked and can return a fallback value of the same type T. This is **a new stage**; it does not turn an already-failed upstream into a success.
 
-Không dùng một fallback như `-1` trong ứng dụng thật nếu `-1` có thể bị hiểu là kết quả hợp lệ hoặc gây mất thông tin. Nên chọn một biểu diễn kết quả có ý nghĩa domain.
+Do not use a fallback like `-1` in real applications if `-1` could be mistaken for a valid result or lose information. Choose a domain-meaningful result representation.
 
-### handle: ánh xạ cả thành công lẫn lỗi
+### `handle`: map both success and error
 
 ```java
 CompletableFuture<String> normalized =
@@ -710,38 +710,38 @@ CompletableFuture<String> normalized =
         error == null ? "OK:" + value : "FAILED");
 ```
 
-Callback của `handle` nhận **giá trị nếu thành công** và **exception nếu thất bại**. Nó trả kết quả mới và có thể chuyển sang **kiểu khác**. Đây là điểm khác với `exceptionally` chủ yếu dùng khi lỗi và trả cùng loại T.
+The `handle` callback receives **the value on success** and **the exception on failure**. It returns a new result and can change to **a different type**. This differs from `exceptionally`, which runs only on error and returns the same type T.
 
-### whenComplete: quan sát side effect, không tự phục hồi
+### `whenComplete`: observe side effects without automatically recovering
 
 ```java
 CompletableFuture<Integer> observed =
     upstream.whenComplete((value, error) -> {
         if (error != null) {
-            // Ghi log/metrics, không trả giá trị fallback ở đây.
+            // Record logs/metrics; do not return a fallback value here.
         }
     });
 ```
 
-`whenComplete` phục vụ quan sát, không phải hàm biến đổi kết quả. Khi upstream lỗi, stage từ `whenComplete` thường **tiếp tục lỗi**. Nếu callback `whenComplete` tự ném exception trong lúc upstream thành công, stage mới có thể thất bại vì exception đó. Nếu upstream vốn đã lỗi thì lỗi upstream có quyền ưu tiên theo hợp đồng method.
+`whenComplete` is for observation, not transforming results. When upstream fails, the stage from `whenComplete` generally **continues failing**. If the `whenComplete` callback itself throws an exception while upstream succeeded, the new stage can fail with that exception. If upstream already failed, the upstream error takes precedence per the method contract.
 
-### Chọn đúng mục tiêu
+### Choosing the right goal
 
-| Mục tiêu | Toán tử |
+| Goal | Operator |
 | --- | --- |
-| Chuyển dữ liệu khi thành công | `thenApply` |
-| Bắt đầu một công đoạn async khác | `thenCompose` |
-| Thay thế giá trị khi lỗi | `exceptionally` |
-| Dùng cả value và error để tạo kết quả mới | `handle` |
-| Ghi nhận kết quả/lỗi, giữ semantics chính | `whenComplete` |
-| Chờ kết quả tại điểm đồng bộ | `get` hoặc `join` |
-| Chờ với timeout tại điểm đồng bộ | `get(timeout,unit)` |
+| Transform data on success | `thenApply` |
+| Start another async step | `thenCompose` |
+| Substitute a value on error | `exceptionally` |
+| Use both value and error to build a new result | `handle` |
+| Record result/error, preserve primary semantics | `whenComplete` |
+| Await result at synchronous boundary | `get` or `join` |
+| Await with timeout at synchronous boundary | `get(timeout,unit)` |
 
-**Quan trọng:** các callback có thể chạy trên luồng hoàn thành stage hoặc executor tùy biến thể và trạng thái pipeline. Không thực hiện blocking I/O kéo dài ngay trong callback đồng bộ mà không hiểu executor, nhất là khi dùng ForkJoin common pool.
+**Important:** callbacks may run on the stage-completing thread or an executor depending on the variant and pipeline state. Do not run long blocking I/O inside synchronous callbacks without understanding the executor, especially when using the ForkJoin common pool.
 
-## 14. Chương trình 5 — whenComplete không phục hồi, exceptionally và handle có thể phục hồi
+## 14. Program 5 — `whenComplete` Does Not Recover, `exceptionally` and `handle` Can Recover
 
-Tệp **`FailureRecoveryDemo.java`** kiểm cả ba phương thức trên.
+The file **`FailureRecoveryDemo.java`** verifies all three methods above.
 
 ```java
 import java.util.concurrent.*;
@@ -799,7 +799,7 @@ javac -encoding UTF-8 FailureRecoveryDemo.java
 java FailureRecoveryDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 observedFailure=true
@@ -810,18 +810,18 @@ healthyPipeline=16
 PASS
 ```
 
-**Các điểm cần hiểu:**
+**Key points to understand:**
 
-- Upstream thất bại vì `IllegalStateException` ném từ `thenApply`.
-- `whenComplete` được gọi, ghi nhận có lỗi, nhưng `observedOnly.join()` vẫn ném CompletionException.
-- `exceptionally` trên upstream tạo stage mới có kết quả `-1`.
-- `handle` cũng tạo kết quả mới `0` theo logic cụ thể.
-- Một pipeline thành công không kích hoạt fallback, vẫn cho giá trị `16`.
-- Việc phục hồi có **chủ đích và có kiểu trả về**, không phải dùng try/catch bắt tất cả exceptions rồi trả null.
+- Upstream fails because `IllegalStateException` is thrown from `thenApply`.
+- `whenComplete` is invoked, recording the error, yet `observedOnly.join()` still throws `CompletionException`.
+- `exceptionally` on upstream creates a new stage yielding `-1`.
+- `handle` also creates a new result `0` per its specific logic.
+- A healthy pipeline does not trigger fallbacks, still yielding `16`.
+- Recovery is **intentional and typed**, not a `try/catch` catching all exceptions and returning null.
 
-## 15. Cẩn trọng với nguyên nhân ngoại lệ nhiều tầng
+## 15. Being Careful with Multi-Layered Exception Causes
 
-Một ứng dụng có thể nhận chuỗi wrapper:
+An application may receive a wrapper chain:
 
 ```text
 ExecutionException
@@ -829,22 +829,22 @@ ExecutionException
          -> IOException
 ```
 
-hoặc:
+or:
 
 ```text
 CompletionException
     -> IllegalArgumentException
 ```
 
-Cấu trúc cụ thể phụ thuộc vào việc thư viện tạo future như thế nào, có hoàn thành với CompletionException sẵn hay không, và stage bị quan sát ở đâu.
+The exact structure depends on how the library creates the future, whether it completed with a `CompletionException` already, and where in the pipeline the stage is observed.
 
-### Nguyên tắc unwrap có kiểm soát
+### Controlled unwrapping principle
 
-Nếu cần phân loại nguyên nhân, có thể loại bỏ **những wrapper thực sự biết** và giữ nguyên toàn bộ exception làm dữ liệu chẩn đoán:
+If you need to classify causes, you can unwrap **only the wrappers you actually know** while retaining the full exception for diagnostics:
 
 ```java
-// Đoạn minh họa độc lập về thao tác Throwable, không phải
-// một chương trình có main().
+// Standalone illustrative snippet on Throwable manipulation, not
+// a program with main().
 static Throwable rootOfCompletion(Throwable error) {
     Throwable current = error;
     while ((current instanceof ExecutionException
@@ -856,16 +856,16 @@ static Throwable rootOfCompletion(Throwable error) {
 }
 ```
 
-Đây là **mẫu minh họa cho exception bất đồng bộ**, không phải hàm “lấy root cause chung” cho mọi trường hợp có thể tồn tại trên JVM. Trong code production, cần lưu exception gốc để truy vết và giới hạn việc unwrap theo ranh giới của lớp ứng dụng.
+This is an **illustrative pattern for async exceptions**, not a universal “get root cause” function for every possible situation on the JVM. In production code, retain the original exception for tracing and restrict unwrapping to application-layer boundaries.
 
-**Không tự động unwrap `CancellationException` thành error rồi retry.** Cancellation là trạng thái có thể do người dùng hoặc hệ thống chủ động yêu cầu. Cần xử lý nó như một tín hiệu điều khiển khi hợp đồng có phân biệt hủy.
+**Do not automatically unwrap `CancellationException` into an error and retry.** Cancellation is a state that may have been intentionally requested by a user or system. Handle it as a control signal when the contract distinguishes cancellation.
 
-### Không nuốt lỗi bằng catch Exception
+### Do not swallow errors by catching `Exception`
 
-Mẫu code sau là anti-pattern:
+The following pattern is an anti-pattern:
 
 ```java
-// Mã sai về mặt thiết kế trong phần lớn trường hợp.
+// Flawed design in the vast majority of cases.
 try {
     return future.join();
 } catch (Exception ignored) {
@@ -873,266 +873,266 @@ try {
 }
 ```
 
-Nó có thể biến một lỗi nghiêm trọng thành giá trị null hợp lệ và che giấu sự khác nhau giữa “không tìm thấy”, “tác vụ lỗi”, “tác vụ bị hủy”. Hãy thiết kế một kiểu kết quả tường minh hoặc ánh xạ exception sang domain error đúng nghĩa.
+It can turn a severe error into an apparently valid `null` and hide the distinction between “not found,” “task failed,” and “task cancelled.” Design an explicit result type or map exceptions to genuine domain errors.
 
-## 16. Ở vị trí nào nên gọi get/join?
+## 16. Where Should `get`/`join` Be Called?
 
-Trong kiến trúc bất đồng bộ, gọi `get/join` ở **mọi stage** làm mất lợi ích của CompletableFuture:
+In an asynchronous architecture, calling `get/join` at **every stage** defeats the purpose of `CompletableFuture`:
 
 ```java
-// Không khuyến khích: chặn ngay trong callback.
+// Discouraged: blocking right inside a callback.
 CompletableFuture<Integer> result =
     CompletableFuture.completedFuture("key")
         .thenApply(key -> lookupAsync(key).join());
 ```
 
-Đoạn trên có thể chặn thread đang thực thi callback. Nếu `lookupAsync` cũng phải chờ một executor giới hạn số luồng, có nguy cơ cạn thread, nghẽn hoặc deadlock theo thiết kế executor.
+The snippet above can block the thread executing the callback. If `lookupAsync` also needs a thread-bounded executor, there is a risk of thread exhaustion, stalls, or deadlock depending on executor design.
 
-Thay bằng composition:
+Replace with composition:
 
 ```java
-// Phù hợp khi lookupAsync trả CompletableFuture<Integer>.
+// Appropriate when lookupAsync returns CompletableFuture<Integer>.
 CompletableFuture<Integer> result =
     CompletableFuture.completedFuture("key")
         .thenCompose(key -> lookupAsync(key));
 ```
 
-**Lưu ý:** hai snippet giả định có phương thức `lookupAsync` trong code ứng dụng; chúng không phải chương trình chạy độc lập. Demo có thể chạy đầy đủ về `thenCompose` đã nằm ở mục 7.
+**Note:** both snippets assume `lookupAsync` exists in application code; they are not standalone runnable programs. A full runnable demo for `thenCompose` appeared in section 7.
 
-Có ba vùng dùng get/join hợp lý:
+There are three reasonable places to use `get/join`:
 
-1. **Biên đồng bộ thực sự:** hàm `main`, CLI hoặc test cần chờ kết quả cuối.
-2. **Lớp adapter bắt buộc trả giá trị đồng bộ:** có chính sách timeout, interruption và exception rõ.
-3. **Test xác minh stage:** chờ future hoàn thành để assert kết quả/cause, luôn có cơ chế bảo đảm stage có thể kết thúc hoặc có timeout ở các test thực thi async không xác định.
+1. **True synchronous boundaries:** `main`, CLI tools, or tests needing to await the final result.
+2. **Adapter layers required to return synchronous values:** with explicit timeout, interruption, and exception policies.
+3. **Stage verification tests:** waiting for a future to complete to assert results/causes, always ensuring the stage can finish or setting timeouts in non-deterministic async tests.
 
-Ở lớp web/event loop hoặc executor phục vụ nhiều request, tránh block kéo dài. Nếu framework hỗ trợ trả CompletionStage hay xử lý callback, ưu tiên chuyển tiếp kết quả bất đồng bộ theo contract.
+In web/event-loop layers or request-serving executors, avoid prolonged blocking. If the framework supports returning `CompletionStage` or async callbacks, prefer forwarding the asynchronous result per contract.
 
-### get/join không làm công việc async biến thành đồng bộ tuyệt đối
+### `get`/`join` do not turn async work completely synchronous
 
-Một stage có thể đã chạy nền trước đó, và `join` chỉ chờ kết quả. Sự khác biệt giữa `get`/`join` nằm chủ yếu ở **hợp đồng chờ và ngoại lệ**, không phải một phương thức “chạy task” còn phương thức kia “không chạy task”.
+A stage may have already been running in the background, and `join` merely waits for its outcome. The difference between `get`/`join` lies primarily in **waiting and exception contracts**, not that one method “runs the task” and the other “does not run the task.”
 
-## 17. Quản lý timeout, interruption và cancellation trong service
+## 17. Managing Timeouts, Interruption, and Cancellation in Services
 
-Một service đồng bộ gọi vào CompletableFuture cần ba quyết định riêng biệt:
+A synchronous service calling into a `CompletableFuture` needs three separate decisions:
 
-### Thời gian chờ tối đa
+### Maximum wait duration
 
-Dùng `get(timeout)` khi caller phải trả lời trong một deadline. Nếu timeout, quyết định công việc nền được tiếp tục hay hủy; không ngầm khẳng định TimeoutException nghĩa là tác vụ đã dừng.
+Use `get(timeout)` when the caller must respond within a deadline. On timeout, decide whether background work continues or is cancelled; never implicitly assume `TimeoutException` means the task stopped.
 
-### Yêu cầu dừng do interruption
+### Stop requests via interruption
 
-Khi `InterruptedException` xuất hiện, bảo toàn tín hiệu hủy và cờ interrupt nếu không ném tiếp. Đừng chạy lại `get()` vô hạn trong catch, vì có thể làm mất khả năng shutdown thread.
+When `InterruptedException` occurs, preserve the cancellation signal and interrupt flag if not rethrowing. Never loop calling `get()` endlessly inside a `catch`, as that can defeat thread shutdown.
 
-### Yêu cầu hủy của chính future
+### Cancellation requests on the future itself
 
-`CancellationException` có thể đi trực tiếp qua `get`/`join` trên canceled future, hoặc nằm trong cause của wrapper trên dependent. Cần mapping rõ sang trạng thái “canceled” thay vì cùng nhãn với lỗi tính toán.
+`CancellationException` may surface directly from `get`/`join` on a cancelled future, or inside a wrapper's cause on a dependent. Map it explicitly to a “cancelled” status instead of labelling it identically to a computation failure.
 
-### Retry phải cẩn thận
+### Retrying carefully
 
-Chỉ retry với loại lỗi và nghiệp vụ cho phép. Nếu tác vụ bị timeout ở caller nhưng vẫn chạy, một retry mới có thể tạo công việc trùng. Với thao tác có side effect (thanh toán, tạo đơn, gửi email), cần idempotency và trạng thái kết quả nền rõ ràng.
+Retry only for error types and business operations that permit it. If a task timed out at the caller yet kept running, a new retry can cause duplicate work. For side-effecting operations (payments, creating orders, sending emails), require idempotency and clear background outcome states.
 
-### Không làm mất stacktrace và cause
+### Do not lose stack traces and causes
 
-Khi ánh xạ lỗi, truyền cause vào exception mới hoặc lưu trace ID/stacktrace ở nơi quan sát được. Trả cho người dùng thông báo an toàn, không tiết lộ chi tiết nội bộ nhạy cảm; nhưng không xóa dữ liệu chẩn đoán khỏi hệ thống.
+When mapping errors, pass the cause into the new exception or record trace IDs/stack traces where observable. Return safe messages to users without leaking sensitive internal details, while never erasing diagnostic data from the system.
 
-## 18. Bảng quyết định cho những tình huống thực tế
+## 18. Decision Table for Practical Scenarios
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 | --- | --- |
-| Chờ kết quả cuối ở CLI/test đơn giản, muốn cú pháp gọn | `join()` + xử lý CompletionException/CancellationException tại boundary |
-| Gọi thư viện qua interface `Future<T>` | `get()` |
-| Cần checked exception và chính sách ngắt rõ | `get()` |
-| Cần timeout chờ của caller bằng API Java 8 | `get(timeout,TimeUnit)` |
-| Cần kiểm ngay trạng thái không block | `getNow(default)`, nhưng hiểu rõ lỗi vẫn được ném |
-| Cần xử lý fallback khi future lỗi | `exceptionally` |
-| Cần transform cả success và failure | `handle` |
-| Cần ghi log/metrics khi hoàn thành | `whenComplete` |
-| Cần nối các phép async trả CompletableFuture | `thenCompose` |
-| Cần xử lý tác vụ bị hủy | Nhận diện CancellationException và stage cha/con |
-| Cần deadline thực cho I/O | Timeout/cancellation ở tầng I/O hoặc scheduler; không chỉ get(timeout) |
-| Cần tránh chặn executor | Dùng pipeline non-blocking và chỉ đồng bộ ở boundary |
-| Cần xác minh exception gốc | Kiểm `getCause()`, có thể unwrap wrapper được biết |
-| Cần giữ Java 8 compatibility | Dùng API Java 8, không dùng convenience API của bản mới hơn |
+| Await final result in simple CLI/test, wanting concise syntax | `join()` + handle `CompletionException`/`CancellationException` at boundary |
+| Call library via `Future<T>` interface | `get()` |
+| Need checked exceptions and explicit interrupt policy | `get()` |
+| Need caller wait timeout using Java 8 APIs | `get(timeout,TimeUnit)` |
+| Need immediate non-blocking check | `getNow(default)`, understanding errors are still thrown |
+| Handle fallback when future fails | `exceptionally` |
+| Transform both success and failure | `handle` |
+| Log/record metrics on completion | `whenComplete` |
+| Chain async operations returning `CompletableFuture` | `thenCompose` |
+| Handle cancelled tasks | Recognize `CancellationException` and parent/child stages |
+| Need real deadline for I/O | Timeout/cancellation at I/O layer or scheduler; not just `get(timeout)` |
+| Avoid blocking executors | Use non-blocking pipelines and synchronize only at boundaries |
+| Identify root exception | Inspect `getCause()`, optionally unwrap known wrappers |
+| Maintain Java 8 compatibility | Use Java 8 APIs; avoid convenience APIs from newer versions |
 
-### So với Future truyền thống
+### Compared to traditional `Future`
 
-`Future.get` cung cấp một cửa chờ kết quả. `CompletableFuture` thêm khả năng **compose** stage, xử lý kết quả/lỗi bằng callback và đồng bộ nhiều công đoạn. Vì thế khi dùng CompletableFuture, điểm mạnh không chỉ là thay `get` bằng `join`: điểm mạnh là **tổ chức luồng xử lý bất đồng bộ** và chỉ quyết định cách chờ tại đúng ranh giới cần thiết.
+`Future.get` provides one waiting gate for a result. `CompletableFuture` adds the ability to **compose** stages, handle results/errors via callbacks, and coordinate multiple steps. Thus, when using `CompletableFuture`, the strength is not merely swapping `get` for `join`: the strength is **structuring asynchronous processing flows** and deciding how to wait only at the exact necessary boundary.
 
-## 19. Ma trận kiểm thử cần có
+## 19. Essential Test Matrix
 
-| Test | Thiết lập | Kỳ vọng |
+| Test | Setup | Expected |
 | --- | --- | --- |
-| Completed normal | `completedFuture("OK")` | get/join trả OK |
-| Root IOException | `completeExceptionally(new IOException(...))` | get: ExecutionException; join: CompletionException |
-| Error cause | Kiểm `getCause()` của wrapper | Root IOException được bảo toàn |
-| Lambda failure | `thenApply` ném IllegalArgumentException | Dependent stage hoàn thành lỗi |
-| Prewrapped error | `completeExceptionally(new CompletionException(root))` | get nhìn thấy ExecutionException với root; join có thể giữ wrapper |
-| getNow pending | Chưa complete | Trả fallback ngay |
-| getNow completed | Complete bình thường | Trả giá trị thực |
-| getNow cancelled | Canceled future | Ném CancellationException, không fallback |
-| Direct cancellation | `cancel(true)` | get/join ném CancellationException trực tiếp |
-| Dependent of cancelled stage | `thenApply` nối future bị hủy | join có thể ném CompletionException, cause cancellation |
-| isDone on cancel | Future bị cancel | true |
-| isCompletedExceptionally on cancel | Future bị cancel | true |
-| Timeout pending | `get(0, MILLISECONDS)` | TimeoutException |
-| Completion after timeout | Future complete sau caller timeout | Future vẫn có thể thành công |
-| get interrupted | Thread chờ pending get bị interrupt | InterruptedException |
-| Interrupt flag after get | Catch InterruptedException | Cờ đã bị xóa trong test |
-| join while interrupted | Thread bị interrupt, future sau đó complete | join trả kết quả, trạng thái interrupt được giữ |
-| exceptionally | Failure + fallback | Tạo stage với giá trị fallback |
-| handle | Failure + mapping | Tạo stage recovered |
-| whenComplete | Failure + observer | Ghi nhận lỗi, vẫn failure |
-| Healthy chain | thenApply trên completedFuture | Kết quả transform đúng |
-| thenCompose | Hàm callback trả CompletableFuture | Không tạo future lồng |
-| Service mapping | Root error vs cancellation | Không lẫn loại nghiệp vụ |
-| Async executor | Blocking join trong callback | Được xem xét tránh nghẽn/starvation |
-| Java 8 compatibility | Biên dịch `--release 8` | Không gọi API Java 9+ |
+| Completed normal | `completedFuture("OK")` | `get`/`join` return OK |
+| Root IOException | `completeExceptionally(new IOException(...))` | `get`: `ExecutionException`; `join`: `CompletionException` |
+| Error cause | Inspect wrapper's `getCause()` | Root `IOException` preserved |
+| Lambda failure | `thenApply` throws `IllegalArgumentException` | Dependent stage fails exceptionally |
+| Prewrapped error | `completeExceptionally(new CompletionException(root))` | `get` sees `ExecutionException` with root; `join` may preserve wrapper |
+| getNow pending | Not yet completed | Returns fallback immediately |
+| getNow completed | Completed normally | Returns actual value |
+| getNow cancelled | Cancelled future | Throws `CancellationException`, no fallback |
+| Direct cancellation | `cancel(true)` | `get`/`join` throw `CancellationException` directly |
+| Dependent of cancelled stage | `thenApply` attached to cancelled future | `join` may throw `CompletionException`, cause cancellation |
+| isDone on cancel | Cancelled future | true |
+| isCompletedExceptionally on cancel | Cancelled future | true |
+| Timeout pending | `get(0, MILLISECONDS)` | `TimeoutException` |
+| Completion after timeout | Future completes after caller timeout | Future can still succeed |
+| get interrupted | Thread waiting on pending `get` interrupted | `InterruptedException` |
+| Interrupt flag after get | Catch `InterruptedException` | Flag was cleared in test |
+| join while interrupted | Thread interrupted, future later completes | `join` returns result, interrupt status retained |
+| exceptionally | Failure + fallback | Creates stage with fallback value |
+| handle | Failure + mapping | Creates recovered stage |
+| whenComplete | Failure + observer | Records error, remains failed |
+| Healthy chain | `thenApply` on `completedFuture` | Correct transformed result |
+| thenCompose | Callback returns `CompletableFuture` | Does not create nested future |
+| Service mapping | Root error vs cancellation | Does not conflate business categories |
+| Async executor | Blocking `join` inside callback | Reviewed to avoid stalls/starvation |
+| Java 8 compatibility | Compile with `--release 8` | No calls to Java 9+ APIs |
 
-**Đừng chỉ kiểm `assertThrows(Exception.class)`**. Mục tiêu bài học là phân biệt chính xác **lớp ngoại lệ, cause và trạng thái future**. Dùng các future hoàn thành bằng fixture để test deterministic; với test concurrency thực, dùng latch/synchronization thay vì sleep tùy ý.
+**Do not just test `assertThrows(Exception.class)`**. The lesson's goal is accurately distinguishing **exception classes, causes, and future states**. Use fixture-completed futures for deterministic tests; for real concurrency tests, use latches/synchronization instead of arbitrary sleeps.
 
-## 20. Những anti-pattern thường gặp
+## 20. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ join không ném lỗi vì không khai báo throws | Runtime exception vẫn làm flow thất bại | Catch/propagate theo contract |
-| Catch chỉ `ExecutionException` khi gọi join | Bỏ lỡ CompletionException | Bắt wrapper đúng API |
-| Catch chỉ `CompletionException` khi future canceled | Bỏ lỡ CancellationException trực tiếp | Xử lý cancel riêng |
-| Catch InterruptedException rồi lờ đi | Thread không shutdown đúng | Restore flag hoặc propagate |
-| Dùng `get()` không có deadline trong request có SLA | Có thể chờ vô hạn | get(timeout) và policy deadline |
-| Coi get(timeout) tự hủy tác vụ | Work vẫn có thể chạy | Thiết kế cancellation/IO timeout |
-| Dùng `getNow(default)` như error recovery | Exceptional completion vẫn ném lỗi | exceptionally/handle |
-| Dùng `whenComplete` như phép thay giá trị khi lỗi | Error vẫn được truyền | exceptionally hoặc handle |
-| Dùng `exceptionally` và nuốt mọi Throwable | Che lỗi lập trình/cancel | Phân loại rõ cause |
-| Dùng `cancel(true)` như bằng chứng worker đã dừng | CompletableFuture không bắt buộc interrupt task | Cooperative cancellation/IO timeout |
-| Gọi `join()` trong callback của pool nhỏ | Nghẽn hoặc deadlock | thenCompose/non-blocking |
-| Retry mọi TimeoutException | Có thể nhân đôi side effect | Idempotency + chính sách retry |
-| Không lưu cause khi chuyển exception | Mất thông tin debug | Bọc kèm cause hoặc trace |
-| Dùng `failedFuture` trong mã Java 8 | API đó có từ Java 9 | new CompletableFuture + completeExceptionally |
-| Dùng `orTimeout` trong mã Java 8 | API có từ Java 9 | get(timeout) / scheduler phù hợp |
-| Nói mọi lỗi async luôn có đúng một wrapper | Cấu trúc wrapper có thể khác | Kiểm chain thực và unit tests |
-| Chỉ kiểm isDone trước get rồi tin thành công | isDone cũng đúng khi lỗi/cancel | Kiểm kết quả hoặc completion status |
-| Tự đoán task backend đã dừng khi future canceled | Side effect vẫn có thể diễn ra | Thiết kế lifecycle work riêng |
+| Thinking `join` throws no errors because it lacks `throws` | Runtime exceptions still fail the flow | Catch/propagate per contract |
+| Catching only `ExecutionException` when calling `join` | Misses `CompletionException` | Catch the wrapper matching the API |
+| Catching only `CompletionException` when future is cancelled | Misses direct `CancellationException` | Handle cancellation separately |
+| Catching `InterruptedException` and ignoring it | Thread fails to shut down properly | Restore flag or propagate |
+| Using `get()` without a deadline in SLA requests | Can wait forever | `get(timeout)` and deadline policy |
+| Assuming `get(timeout)` cancels the task | Work can still keep running | Design cancellation/I/O timeouts |
+| Using `getNow(default)` as error recovery | Exceptional completion still throws | `exceptionally`/`handle` |
+| Using `whenComplete` to substitute a value on error | Error still propagates | `exceptionally` or `handle` |
+| Using `exceptionally` and swallowing every `Throwable` | Masks programming/cancel errors | Classify causes explicitly |
+| Using `cancel(true)` as proof the worker stopped | `CompletableFuture` does not force-interrupt tasks | Cooperative cancellation/I/O timeouts |
+| Calling `join()` inside callbacks on small pools | Stalls or deadlock | `thenCompose`/non-blocking |
+| Retrying every `TimeoutException` | Can duplicate side effects | Idempotency + retry policy |
+| Dropping cause when translating exceptions | Loses debugging context | Wrap cause or trace |
+| Using `failedFuture` in Java 8 code | API exists from Java 9 | `new CompletableFuture` + `completeExceptionally` |
+| Using `orTimeout` in Java 8 code | API exists from Java 9 | `get(timeout)` / suitable scheduler |
+| Claiming every async error always has one wrapper | Wrapper depth can vary | Inspect actual chain and unit tests |
+| Checking only `isDone` before `get` and assuming success | `isDone` is also true on error/cancel | Check result or completion status |
+| Guessing backend task stopped when future is cancelled | Side effects can still occur | Design task lifecycle separately |
 
-## 21. Bài tập thực hành có đáp án
+## 21. Practical Exercises with Answers
 
-### Bài 1 — Checked vs unchecked
+### Exercise 1 — Checked vs. unchecked
 
-**Đề:** một `CompletableFuture<Integer>` đã hoàn thành ngoại lệ bằng `IllegalStateException("bad")`. Phân biệt exception của `get()` và `join()`.
+**Prompt:** A `CompletableFuture<Integer>` was completed exceptionally with `IllegalStateException("bad")`. Distinguish the exceptions from `get()` and `join()`.
 
-**Đáp án:** get ném `ExecutionException` và `getCause()` là IllegalStateException; join ném `CompletionException` và `getCause()` cũng là IllegalStateException. Không bắt trực tiếp IllegalStateException như ngoại lệ top-level từ hai API này trong trường hợp thông thường.
+**Answer:** `get` throws `ExecutionException` whose `getCause()` is `IllegalStateException`; `join` throws `CompletionException` whose `getCause()` is also `IllegalStateException`. Do not catch `IllegalStateException` directly as the top-level exception from either API in normal cases.
 
-### Bài 2 — Future bị cancel
+### Exercise 2 — Cancelled future
 
-**Đề:** gọi `cancel(true)` trên future chưa hoàn thành, rồi gọi get và join trên chính future đó. Hai phương thức có nhất thiết ném các wrapper như bài 1 không?
+**Prompt:** Call `cancel(true)` on an uncompleted future, then call `get` and `join` on that future itself. Do both necessarily throw the wrappers from Exercise 1?
 
-**Đáp án:** không. Cả hai có thể ném `CancellationException` trực tiếp. `cancel(true)` không chứng minh computation bên dưới đã bị interrupt.
+**Answer:** No. Both may throw `CancellationException` directly. `cancel(true)` does not prove the underlying computation was interrupted.
 
-### Bài 3 — getNow
+### Exercise 3 — `getNow`
 
-**Đề:** future chưa hoàn thành; gọi `getNow(99)` thì được gì? Nếu future đã hoàn thành lỗi thì sao?
+**Prompt:** Future is not yet completed; what does `getNow(99)` return? What if the future completed exceptionally?
 
-**Đáp án:** pending trả 99 ngay. Nếu future hoàn thành ngoại lệ thì có thể ném unchecked exception, không dùng 99 làm error fallback.
+**Answer:** Pending returns `99` immediately. If the future completed exceptionally, it may throw an unchecked exception rather than using `99` as an error fallback.
 
-### Bài 4 — Timeout
+### Exercise 4 — Timeout
 
-**Đề:** gọi `get(100, MILLISECONDS)` và bắt TimeoutException. Future chắc chắn đã bị cancel chưa?
+**Prompt:** Call `get(100, MILLISECONDS)` and catch `TimeoutException`. Is the future guaranteed to be cancelled?
 
-**Đáp án:** chưa. Chỉ có caller hết thời gian đợi; trạng thái future vẫn có thể pending. Cần chính sách riêng cho work chạy tiếp/hủy/retry.
+**Answer:** No. Only the caller ran out of wait time; the future's state may still be pending. A separate policy is needed for continuing/cancelling/retrying work.
 
-### Bài 5 — Interruption
+### Exercise 5 — Interruption
 
-**Đề:** thread đang chờ get bị interrupt. Nếu bắt InterruptedException và không thể throw tiếp, nên làm gì?
+**Prompt:** A thread waiting on `get` is interrupted. If catching `InterruptedException` and unable to throw further, what should be done?
 
-**Đáp án:** thường cần gọi `Thread.currentThread().interrupt()` rồi xử lý/lan truyền trạng thái hủy theo contract của service, tránh nuốt tín hiệu.
+**Answer:** Typically call `Thread.currentThread().interrupt()` and then handle/propagate the cancellation state per service contract, avoiding swallowing the signal.
 
-### Bài 6 — Khi nào dùng exceptionally?
+### Exercise 6 — When to use `exceptionally`?
 
-**Đề:** một stage lỗi nhưng business cho phép trả kết quả dự phòng. `whenComplete` có thay được `exceptionally` không?
+**Prompt:** A stage fails, but business rules allow returning a fallback result. Can `whenComplete` replace `exceptionally`?
 
-**Đáp án:** không. `whenComplete` quan sát completion, còn `exceptionally` có thể tạo một stage thành công bằng cách trả fallback phù hợp.
+**Answer:** No. `whenComplete` observes completion, whereas `exceptionally` can produce a successful stage by returning an appropriate fallback.
 
-### Bài 7 — thenCompose hay thenApply?
+### Exercise 7 — `thenCompose` or `thenApply`?
 
-**Đề:** `lookupAsync(id)` trả `CompletableFuture<Order>`. Muốn có một `CompletableFuture<Order>` ở kết quả cuối thay vì một future lồng, chọn gì?
+**Prompt:** `lookupAsync(id)` returns `CompletableFuture<Order>`. Wanting a `CompletableFuture<Order>` as the final result instead of a nested future, which should be chosen?
 
-**Đáp án:** dùng `thenCompose(id -> lookupAsync(id))`. Không gọi join bên trong callback nếu có thể nối bất đồng bộ.
+**Answer:** Use `thenCompose(id -> lookupAsync(id))`. Never call `join` inside the callback when asynchronous composition is possible.
 
-### Bài 8 — Cancellation trên dependent
+### Exercise 8 — Cancellation on a dependent
 
-**Đề:** stage A bị hủy; stage B được tạo bằng `A.thenApply(...)`. Vì sao `B.join()` có thể ném CompletionException thay vì CancellationException trực tiếp?
+**Prompt:** Stage A is cancelled; stage B was created via `A.thenApply(...)`. Why can `B.join()` throw `CompletionException` instead of `CancellationException` directly?
 
-**Đáp án:** B là một **dependent stage đã hoàn thành ngoại lệ** do upstream cancellation, và lỗi có thể được bọc trong CompletionException; cần quan sát cause.
+**Answer:** B is a **dependent stage completed exceptionally** due to upstream cancellation, and the error may be wrapped in `CompletionException`; inspect the cause.
 
-### Bài 9 — API cần timeout trên Java 8
+### Exercise 9 — API needing timeout on Java 8
 
-**Đề:** một hàm đồng bộ phải chờ tối đa 300 ms để đọc kết quả của CompletableFuture. Có thể dùng `join(300, MILLISECONDS)` không?
+**Prompt:** A synchronous function must wait at most 300 ms to read a `CompletableFuture`'s result. Can `join(300, MILLISECONDS)` be used?
 
-**Đáp án:** không có overload ấy trong Java 8. Dùng `get(300, TimeUnit.MILLISECONDS)` và xử lý TimeoutException, InterruptedException, ExecutionException, CancellationException.
+**Answer:** No such overload exists in Java 8. Use `get(300, TimeUnit.MILLISECONDS)` and handle `TimeoutException`, `InterruptedException`, `ExecutionException`, and `CancellationException`.
 
-### Bài 10 — Chuyển exception cho tầng controller
+### Exercise 10 — Translating exceptions for controller layer
 
-**Đề:** controller gọi một future thất bại do IOException. Có nên trả nguyên stacktrace CompletionException cho client?
+**Prompt:** A controller calls a future that failed due to `IOException`. Should the raw `CompletionException` stack trace be returned to the client?
 
-**Đáp án:** không. Phân loại cause, trả mã lỗi và thông báo an toàn theo contract; ghi log/trace có context và cause cho hệ thống chẩn đoán.
+**Answer:** No. Classify the cause, return a safe error code and message per contract; log/trace with context and cause for system diagnostics.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**1. get() của CompletableFuture kế thừa hợp đồng từ interface nào?**  
+**1. Which interface does `CompletableFuture`'s `get()` inherit its contract from?**  
 `Future<T>`.
 
-**2. Khi thành công, get và join có trả khác giá trị không?**  
-Không; chúng đều trả kết quả T.
+**2. On success, do `get` and `join` return different values?**  
+No; both return result T.
 
-**3. get ném wrapper nào khi tác vụ thất bại?**  
-`ExecutionException` trong trường hợp thất bại thông thường.
+**3. Which wrapper does `get` throw when a task fails?**  
+`ExecutionException` in normal failure cases.
 
-**4. join ném wrapper nào khi tác vụ thất bại?**  
-`CompletionException` trong trường hợp thất bại thông thường.
+**4. Which wrapper does `join` throw when a task fails?**  
+`CompletionException` in normal failure cases.
 
-**5. Vì sao checked và unchecked ở đây không chứng minh lỗi nặng hay nhẹ?**  
-Chúng phản ánh thiết kế hợp đồng API; phải xem nguyên nhân gốc và ngữ cảnh nghiệp vụ.
+**5. Why do checked vs. unchecked here not indicate error severity?**  
+They reflect API contract design; you must inspect the root cause and business context.
 
-**6. get có overload chờ timeout không?**  
-Có: `get(long, TimeUnit)`.
+**6. Does `get` have a waiting-timeout overload?**  
+Yes: `get(long, TimeUnit)`.
 
-**7. join Java 8 có overload timeout không?**  
-Không.
+**7. Does Java 8 `join` have a timeout overload?**  
+No.
 
-**8. TimeoutException từ get(timeout) có tự cancel future không?**  
-Không.
+**8. Does `TimeoutException` from `get(timeout)` automatically cancel the future?**  
+No.
 
-**9. Bị cancel trực tiếp thì get/join nhất thiết ném wrapper thông thường không?**  
-Không, có thể ném `CancellationException` trực tiếp.
+**9. When directly cancelled, do `get`/`join` always throw the standard wrappers?**  
+No, they may throw `CancellationException` directly.
 
-**10. getNow(default) dùng default để xử lý lỗi đã xảy ra không?**  
-Không; default áp dụng khi future chưa hoàn thành.
+**10. Does `getNow(default)` use `default` to handle an error that already happened?**  
+No; `default` applies when the future has not yet completed.
 
-**11. whenComplete có tự recovery không?**  
-Không, nó chủ yếu quan sát completion.
+**11. Does `whenComplete` automatically recover?**  
+No, it primarily observes completion.
 
-**12. exceptionally khác handle ra sao?**  
-exceptionally chạy khi lỗi để cung cấp fallback cùng kiểu; handle nhận cả value và error, có thể tạo kiểu mới.
+**12. How does `exceptionally` differ from `handle`?**  
+`exceptionally` runs on error to provide a fallback of the same type; `handle` receives both value and error and can produce a new type.
 
-**13. Khi future phụ thuộc bị lỗi từ source, cause có thể đi qua nhiều wrapper không?**  
-Có. Cần kiểm chain có kiểm soát, không giả định độ sâu cố định.
+**13. When a dependent future fails from source, can the cause pass through multiple wrappers?**  
+Yes. Inspect the chain carefully without assuming fixed depth.
 
-**14. cancel(true) của CompletableFuture có đảm bảo interrupt tác vụ đang chạy không?**  
-Không.
+**14. Does `CompletableFuture.cancel(true)` guarantee interrupting a running task?**  
+No.
 
-**15. Khi nào chọn thenCompose?**  
-Khi callback trả một CompletableFuture/CompletionStage khác và muốn nối phẳng pipeline bất đồng bộ.
+**15. When should `thenCompose` be chosen?**  
+When a callback returns another `CompletableFuture`/`CompletionStage` and you want to flatten the async pipeline.
 
-## Tài liệu Java SE 8 chính thức
+## Official Java SE 8 Documentation
 
-- [CompletableFuture](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletableFuture.html) — `get`, `join`, `getNow`, `completeExceptionally`, `cancel`, `exceptionally`, `handle`, `whenComplete` và `thenCompose`.
-- [CompletionStage](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletionStage.html) — hợp đồng composition và callback xử lý kết quả/lỗi.
-- [Future](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/Future.html) — `get()`, `get(timeout)` và cancellation.
-- [ExecutionException](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ExecutionException.html) — checked wrapper của Future.get.
-- [CompletionException](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletionException.html) — unchecked wrapper của CompletableFuture.
-- [CancellationException](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CancellationException.html) — trạng thái hủy.
-- [TimeoutException](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/TimeoutException.html) — thời gian chờ hết hạn.
-- [TimeUnit](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/TimeUnit.html) — đơn vị thời gian cho get(timeout).
-- [InterruptedException](https://docs.oracle.com/javase/8/docs/api/java/lang/InterruptedException.html) và [Thread](https://docs.oracle.com/javase/8/docs/api/java/lang/Thread.html) — tín hiệu ngắt và cờ interrupt.
-- [CountDownLatch](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CountDownLatch.html) — phối hợp test concurrency mà không đoán lịch thread.
+- [CompletableFuture](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletableFuture.html) — `get`, `join`, `getNow`, `completeExceptionally`, `cancel`, `exceptionally`, `handle`, `whenComplete`, and `thenCompose`.
+- [CompletionStage](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletionStage.html) — composition contracts and result/error-handling callbacks.
+- [Future](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/Future.html) — `get()`, `get(timeout)`, and cancellation.
+- [ExecutionException](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/ExecutionException.html) — checked wrapper of `Future.get`.
+- [CompletionException](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CompletionException.html) — unchecked wrapper of `CompletableFuture`.
+- [CancellationException](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CancellationException.html) — cancellation status.
+- [TimeoutException](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/TimeoutException.html) — wait timeout expiration.
+- [TimeUnit](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/TimeUnit.html) — time units for `get(timeout)`.
+- [InterruptedException](https://docs.oracle.com/javase/8/docs/api/java/lang/InterruptedException.html) and [Thread](https://docs.oracle.com/javase/8/docs/api/java/lang/Thread.html) — interrupt signal and interrupt flag.
+- [CountDownLatch](https://docs.oracle.com/javase/8/docs/api/java/util/concurrent/CountDownLatch.html) — coordinating concurrency tests without guessing thread scheduling.
 
-**Ghi nhớ:** `get` và `join` đều chờ kết quả nhưng khác **hợp đồng ngoại lệ**: lỗi thông thường qua `ExecutionException` (checked) hoặc `CompletionException` (unchecked), còn cancellation có thể ném `CancellationException` trực tiếp. `get(timeout)` giới hạn **thời gian chờ**, không tự dừng tác vụ; `get` có thể phản ứng với interruption còn `join` không khai báo InterruptedException. Trong ứng dụng bất đồng bộ, ưu tiên `thenCompose` và các stage xử lý lỗi khi thích hợp; chỉ block tại ranh giới có chủ đích và luôn giữ nguyên nhân gốc để chẩn đoán.
+**Remember:** `get` and `join` both await results yet differ in **exception contracts**: normal errors come via `ExecutionException` (checked) or `CompletionException` (unchecked), whereas cancellation may throw `CancellationException` directly. `get(timeout)` bounds **wait time** without automatically stopping tasks; `get` responds to interruption while `join` declares no `InterruptedException`. In async applications, prefer `thenCompose` and error-handling stages where appropriate; block only at intentional boundaries and always preserve root causes for diagnostics.

@@ -1,24 +1,24 @@
-# Java 11+ — HTTP Response: Kiểm thử lỗi mã hóa, response rỗng và dữ liệu sai cấu trúc
+# Java 11+ — HTTP Response: Testing Encoding Errors, Empty Responses, and Malformed Data
 
-## 1. Mục tiêu và ba nhóm lỗi phải phân biệt
+## 1. Objectives and three error groups to distinguish
 
-Java 11 đưa `java.net.http.HttpClient` và `HttpResponse` vào API chuẩn. Một response có ít nhất ba lớp thông tin cần kiểm thử độc lập:
+Java 11 promoted `java.net.http.HttpClient` and `HttpResponse` into the standard API. A response has at least three layers of information that must be tested independently:
 
-1. **Giao thức HTTP:** `statusCode()` và headers cho biết phía server trả trạng thái gì; mã `2xx`, `4xx` hay `5xx` không nói đầy đủ nội dung body có hợp lệ với nghiệp vụ hay không.
-2. **Byte và charset:** body đến từ mạng là **byte**. Nếu chọn `BodyHandlers.ofString(...)`, Java phải giải mã byte thành `String` theo charset. Byte sai hoặc charset khai báo sai có thể tạo ký tự không mong muốn, trong khi việc nhận HTTP vẫn thành công.
-3. **Cấu trúc dữ liệu ứng dụng:** một chuỗi có thể giải mã UTF-8 hoàn toàn hợp lệ nhưng **không tuân thủ format/schema**, chẳng hạn thiếu trường bắt buộc, sai kiểu, thiếu dấu phân cách, giá trị quá giới hạn hoặc không phải JSON hợp lệ.
+1. **HTTP protocol:** `statusCode()` and headers tell what status the server returned; a `2xx`, `4xx`, or `5xx` code does not completely tell whether the body content is valid for business logic.
+2. **Bytes and charsets:** the body arriving from the network is **bytes**. If you choose `BodyHandlers.ofString(...)`, Java must decode bytes into a `String` using a charset. Invalid bytes or a misdeclared charset can produce unwanted characters while the HTTP receipt still succeeds.
+3. **Application data structure:** a string can be completely valid UTF-8 yet **violate the format/schema**, such as missing required fields, wrong types, missing delimiters, out-of-range values, or invalid JSON.
 
-Ngoài ra, response có **body rỗng** có thể hoàn toàn hợp lệ (ví dụ HTTP `204 No Content`), hoặc là lỗi nghiệp vụ (ví dụ endpoint bắt buộc trả tài liệu). Vì vậy đừng coi tất cả response rỗng, tất cả body có dấu lỗi mã hóa và tất cả status lỗi là cùng một loại ngoại lệ.
+In addition, a response with an **empty body** can be completely valid (such as HTTP `204 No Content`) or a business error (such as an endpoint required to return a document). Therefore, do not treat all empty responses, all encoding-corrupted bodies, and all error statuses as the same exception type.
 
-Bài này dùng API còn phù hợp với Java hiện đại: `HttpClient`, `HttpRequest`, `HttpResponse.BodyHandlers`, `StandardCharsets`, `CharsetDecoder` và kiểm thử bằng HTTP server chạy cục bộ. Chương trình chính tương thích **Java 11**; không cần thư viện bên thứ ba, Internet hay một dịch vụ production.
+This lesson uses APIs that remain suitable for modern Java: `HttpClient`, `HttpRequest`, `HttpResponse.BodyHandlers`, `StandardCharsets`, `CharsetDecoder`, and testing with a locally running HTTP server. The main program is compatible with **Java 11**; it requires no third-party libraries, Internet access, or production service.
 
-## 2. `BodyHandler` quyết định cách nhận response body
+## 2. `BodyHandler` determines how the response body is received
 
-Một request thực tế thường được gửi như sau:
+A real request is typically sent like this:
 
 ```java
-// Minh họa trong phương thức đã khai báo/khởi tạo client, request.
-// Cần bắt hoặc khai báo IOException và InterruptedException.
+// Illustrative snippet inside a method declaring/initializing client and request.
+// Must catch or declare IOException and InterruptedException.
 HttpResponse<String> response = client.send(
         request, HttpResponse.BodyHandlers.ofString());
 
@@ -26,29 +26,29 @@ int status = response.statusCode();
 String body = response.body();
 ```
 
-`HttpResponse.BodyHandlers` cung cấp những cách nhận body có mục đích khác nhau:
+`HttpResponse.BodyHandlers` offers ways to receive the body for different purposes:
 
-| BodyHandler | Kiểu trả về | Dùng khi nào? |
+| BodyHandler | Return type | When to use? |
 | --- | --- | --- |
-| `BodyHandlers.ofString()` | `HttpResponse<String>` | Response văn bản; dùng charset khai báo trong `Content-Type` nếu hỗ trợ, nếu vắng hoặc không hỗ trợ thì dùng UTF-8. |
-| `BodyHandlers.ofString(StandardCharsets.UTF_8)` | `HttpResponse<String>` | Giao thức phía ứng dụng **quy định** response là UTF-8; không dựa vào charset từ header. |
-| `BodyHandlers.ofByteArray()` | `HttpResponse<byte[]>` | Cần kiểm tra **byte chính xác**, phân tích lỗi giải mã nghiêm ngặt hoặc lưu fixture nhị phân. |
-| `BodyHandlers.discarding()` | `HttpResponse<Void>` | Chủ động bỏ body; không thể xác nhận nội dung sau khi bỏ. |
-| `BodyHandlers.ofInputStream()` | `HttpResponse<InputStream>` | Đọc body theo luồng khi không muốn giữ toàn bộ trong RAM; người gọi phải đọc/đóng stream. |
+| `BodyHandlers.ofString()` | `HttpResponse<String>` | Text responses; uses charset declared in `Content-Type` if supported, otherwise falls back to UTF-8. |
+| `BodyHandlers.ofString(StandardCharsets.UTF_8)` | `HttpResponse<String>` | Application protocol **mandates** UTF-8 responses; does not rely on charset from headers. |
+| `BodyHandlers.ofByteArray()` | `HttpResponse<byte[]>` | Need to inspect **exact bytes**, enforce strict decoding error checks, or save binary fixtures. |
+| `BodyHandlers.discarding()` | `HttpResponse<Void>` | Intentionally discard the body; cannot validate content afterward. |
+| `BodyHandlers.ofInputStream()` | `HttpResponse<InputStream>` | Stream the body when avoiding holding all of it in RAM; caller must read/close the stream. |
 
-**Điểm quan trọng:** các predefined body handler thông thường **không tự bác response chỉ vì status là 4xx/5xx**. Một `HttpResponse<String>` có thể chứa HTTP `422` và body mô tả lỗi; tự kiểm tra `statusCode()` mới là trách nhiệm của code ứng dụng. Đây là điều quan trọng khi viết test: đừng chỉ `assertDoesNotThrow(client.send(...))` rồi cho là yêu cầu thành công.
+**Important point:** standard predefined body handlers **do not automatically reject a response just because the status is 4xx/5xx**. An `HttpResponse<String>` can contain HTTP `422` and a body describing the error; checking `statusCode()` is the application code's responsibility. This is crucial when writing tests: do not just write `assertDoesNotThrow(client.send(...))` and assume the request succeeded.
 
-## 3. Kiểm thử lỗi mã hóa: khai báo charset và byte thật
+## 3. Testing encoding errors: declared charset vs. actual bytes
 
-### 3.1. `ofString()` và `ofString(Charset)` khác nhau
+### 3.1. `ofString()` and `ofString(Charset)` differ
 
-Theo Javadoc Java 11:
+Per the Java 11 Javadoc:
 
-- `BodyHandlers.ofString()` chọn charset từ `Content-Type` của response. Nếu không có header phù hợp hoặc charset không được hỗ trợ, mặc định là **UTF-8**.
-- `BodyHandlers.ofString(StandardCharsets.UTF_8)` dùng charset **tường minh do caller chỉ định**, ngay cả khi server khai báo charset khác.
-- `BodyHandlers.ofByteArray()` **không giải mã**; byte vẫn nguyên vẹn để ứng dụng kiểm tra sau.
+- `BodyHandlers.ofString()` picks the charset from the response's `Content-Type`. If no suitable header exists or the charset is unsupported, it defaults to **UTF-8**.
+- `BodyHandlers.ofString(StandardCharsets.UTF_8)` uses the charset **explicitly specified by the caller**, even if the server declares another charset.
+- `BodyHandlers.ofByteArray()` **does not decode**; bytes remain intact for the application to inspect later.
 
-Ví dụ server thực sự phát `Café` theo ISO-8859-1: chữ `é` có byte `E9`, nhưng trong UTF-8 phải là `C3 A9`. Nếu header là `Content-Type: text/plain; charset=ISO-8859-1`, `ofString()` có thể giải mã đúng, còn ép UTF-8 sẽ xem byte `E9` không hợp lệ và có thể tạo ký tự thay thế `U+FFFD`.
+For example, suppose the server actually emits `Café` in ISO-8859-1: the letter `é` is byte `E9`, whereas in UTF-8 it must be `C3 A9`. If the header is `Content-Type: text/plain; charset=ISO-8859-1`, `ofString()` can decode it properly, whereas forcing UTF-8 treats byte `E9` as invalid and can produce the replacement character `U+FFFD`.
 
 ```java
 HttpResponse<String> fromHeader = client.send(
@@ -58,24 +58,24 @@ HttpResponse<String> forcedUtf8 = client.send(
         request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ```
 
-Hai dòng chỉ là **minh họa cú pháp**; `client`/`request` phải được định nghĩa, và mỗi lời gọi tạo một HTTP request riêng. Nếu nghiệp vụ quy định “mọi response đều UTF-8” thì **ép UTF-8 và kiểm tra tính hợp lệ** thường tốt hơn việc tự tin rằng header không thể sai.
+These two lines are only **syntax illustrations**; `client`/`request` must be defined, and each call makes a separate HTTP request. If business rules specify "all responses are UTF-8", **forcing UTF-8 and checking validity** is usually better than trusting that headers can never be wrong.
 
-**Không tin charset header một cách mù quáng:** header nói định dạng *được khai báo*, chưa chứng minh byte thật khớp. Cũng không tự suy đoán bảng mã từ ngôn ngữ hiển thị, tên tệp hoặc kết quả “trông có vẻ đúng”.
+**Never blindly trust a charset header:** the header states the *declared* format, not proof that the actual bytes match. Also do not guess encodings from display language, filenames, or output that "looks right".
 
-### 3.2. Byte UTF-8 bị cắt/hỏng có thể được thay bằng `U+FFFD`
+### 3.2. Truncated/corrupted UTF-8 bytes can be replaced with `U+FFFD`
 
-Ví dụ hai byte `C3 28` **không phải UTF-8 hợp lệ**: sau `C3` phải là một continuation byte, nhưng `28` không thỏa điều kiện. Khi dùng `ofString()` trong JDK, quá trình giải mã có thể **thay byte lỗi bằng ký tự `U+FFFD`** để hoàn thành `String`; nó không nhất thiết ném `MalformedInputException` đến caller.
+For example, the two bytes `C3 28` **are not valid UTF-8**: after `C3`, a continuation byte is required, which `28` is not. When using `ofString()` in the JDK, decoding may **replace invalid bytes with `U+FFFD`** to complete the `String`; it does not necessarily throw `MalformedInputException` to the caller.
 
-Vì thế các phép kiểm tra sau có ý nghĩa khác nhau:
+Therefore, the following checks mean different things:
 
-- `response.statusCode() == 200`: server đã gửi status 200.
-- `response.body().contains("\uFFFD")`: chuỗi **có ký tự replacement** — một dấu hiệu đáng kiểm tra; nhưng cũng có thể `U+FFFD` được gửi hợp lệ như một ký tự Unicode thật.
-- **Giải mã nghiêm ngặt các byte gốc:** xác nhận bytes có/không tuân thủ charset bằng `CharsetDecoder` cấu hình `CodingErrorAction.REPORT`.
+- `response.statusCode() == 200`: the server sent status 200.
+- `response.body().contains("\uFFFD")`: the string **contains the replacement character** — a clue worth checking; however, `U+FFFD` could also have been validly sent as a genuine Unicode character.
+- **Strictly decoding the raw bytes:** confirming whether bytes conform to the charset using a `CharsetDecoder` configured with `CodingErrorAction.REPORT`.
 
-Nếu phải phát hiện **chắc chắn byte UTF-8 không hợp lệ**, đừng chỉ tìm `U+FFFD` sau khi đã giải mã. Hãy nhận `byte[]` và dùng decoder strict:
+If you must **reliably** detect invalid UTF-8 bytes, do not just look for `U+FFFD` after decoding. Receive `byte[]` and use a strict decoder:
 
 ```java
-// Đoạn mã minh họa trong phương thức có throws IOException/InterruptedException.
+// Illustrative snippet inside a method with throws IOException/InterruptedException.
 HttpResponse<byte[]> raw = client.send(
         request, HttpResponse.BodyHandlers.ofByteArray());
 
@@ -87,48 +87,48 @@ try {
             .decode(ByteBuffer.wrap(raw.body()))
             .toString();
 } catch (CharacterCodingException ex) {
-    // Lỗi giải mã: phản hồi không phải UTF-8 hợp lệ theo hợp đồng.
+    // Decoding error: response is not valid UTF-8 per contract.
     throw new IllegalArgumentException("Invalid UTF-8 response", ex);
 }
 ```
 
-Các import cần thiết gồm `java.nio.ByteBuffer`, `java.nio.charset.StandardCharsets`, `CodingErrorAction` và `CharacterCodingException`. Đoạn mã trên không phải chương trình hoàn chỉnh, nhưng chương trình mục 7 triển khai chính xác cùng quy tắc.
+Required imports include `java.nio.ByteBuffer`, `java.nio.charset.StandardCharsets`, `CodingErrorAction`, and `CharacterCodingException`. The snippet above is not a complete program, but the program in section 7 implements the exact same rule.
 
-**Không nhầm lỗi network với lỗi charset:** khi kết nối đứt hoặc HTTP bị lỗi trong lúc nhận body, `HttpClient.send` có thể ném `IOException`. Một `CharacterCodingException` sinh ra khi bạn chủ động decode bytes theo charset nghiêm ngặt là lỗi **nội dung**; chúng cần thông báo và cách xử lý khác nhau.
+**Do not confuse network errors with charset errors:** when a connection drops or HTTP fails while receiving the body, `HttpClient.send` can throw `IOException`. A `CharacterCodingException` thrown when you actively decode bytes strictly is a **content** error; they require different messages and handling.
 
-### 3.3. Header charset không hỗ trợ
+### 3.3. Unsupported charset header
 
-`BodyHandlers.ofString()` được tài liệu Java 11 quy định dùng UTF-8 khi charset từ `Content-Type` **vắng hoặc không được hỗ trợ**. Điều này hữu ích để có mặc định nhất quán nhưng **không có nghĩa response đã thỏa hợp đồng**.
+`BodyHandlers.ofString()` is documented in Java 11 to use UTF-8 when the charset from `Content-Type` is **absent or unsupported**. That provides a consistent default, yet **does not mean the response satisfied the contract**.
 
-Nếu API bắt buộc `application/json; charset=UTF-8` mà server trả `charset=not-a-real-charset`, test nên phát hiện sai header/contract chứ không chỉ nhìn chuỗi UTF-8 đã được giải mã. Ngoài charset, cũng kiểm tra **media type** nếu giao thức yêu cầu JSON hoặc định dạng khác.
+If an API requires `application/json; charset=UTF-8` and the server returns `charset=not-a-real-charset`, tests should catch the contract/header violation rather than merely inspecting the UTF-8-decoded string. Besides charset, check **media type** too when the protocol requires JSON or another format.
 
-## 4. Response rỗng: phân biệt status, số byte và quy tắc nghiệp vụ
+## 4. Empty responses: distinguishing status, byte count, and business rules
 
-Một response có body rỗng không nhất thiết là bất thường:
+A response with an empty body is not necessarily abnormal:
 
-| Tình huống | Ý nghĩa thường gặp | Cần test gì? |
+| Scenario | Common meaning | What to test? |
 | --- | --- | --- |
-| HTTP `204 No Content` | Phản hồi thành công **không có body** theo ngữ nghĩa HTTP. | `statusCode() == 204`, body rỗng; client không cố parse dữ liệu. |
-| HTTP `200 OK` với body 0 byte | Kết nối thành công nhưng nội dung rỗng. | Chấp nhận hay báo lỗi tùy **contract endpoint**; không đánh đồng với `204`. |
-| HTTP `200` với `""` hợp lệ | Endpoint có thể cho phép chuỗi rỗng. | Kiểm tra điều kiện nghiệp vụ, không tự ép dữ liệu rỗng thành lỗi. |
-| HTTP `200` với JSON bắt buộc | 0 byte thường **không** phải một JSON document hợp lệ. | Parse/validate báo thiếu dữ liệu, không coi `""` là object hoặc `null`. |
-| HTTP `404` hoặc `422` với error body | Body chứa mô tả lỗi, có thể rỗng hoặc không. | Kiểm tra status và schema của **error payload**, không parse như success payload. |
+| HTTP `204 No Content` | Successful response **without a body** per HTTP semantics. | `statusCode() == 204`, empty body; client does not attempt to parse data. |
+| HTTP `200 OK` with 0-byte body | Connection succeeded, yet content is empty. | Accept or error per **endpoint contract**; do not equate with `204`. |
+| HTTP `200` where `""` is valid | Endpoint may permit an empty string. | Check business conditions; do not automatically force empty data into an error. |
+| HTTP `200` with mandatory JSON | 0 bytes is normally **not** a valid JSON document. | Parse/validate reports missing data; do not treat `""` as an object or `null`. |
+| HTTP `404` or `422` with error body | Body carries error description, may be empty or non-empty. | Check status and **error payload** schema; do not parse as success payload. |
 
-Với `BodyHandlers.ofString()`, body rỗng bình thường là `""`, nên có thể kiểm tra `response.body().isEmpty()`. Với `BodyHandlers.ofByteArray()`, kiểm tra `response.body().length == 0`. Với `BodyHandlers.discarding()`, body là kiểu `Void` (thường trả `null`), không phải bằng chứng server phát 0 byte vì **caller đã chủ động bỏ body**.
+With `BodyHandlers.ofString()`, a normal empty body is `""`, so you can check `response.body().isEmpty()`. With `BodyHandlers.ofByteArray()`, check `response.body().length == 0`. With `BodyHandlers.discarding()`, the body is `Void` (normally `null`), which is not proof the server sent 0 bytes because **the caller actively discarded the body**.
 
-Không dùng `trim().isEmpty()` hoặc `strip().isEmpty()` nếu giao thức phân biệt **0 byte** với chuỗi chứa spaces/newline. Một body `"   "` có ba ký tự dù `strip()` cho chuỗi rỗng.
+Do not use `trim().isEmpty()` or `strip().isEmpty()` if the protocol distinguishes **0 bytes** from whitespace/newline strings. A body `"   "` has three characters even though `strip()` yields an empty string.
 
-Đối với `HEAD` và một số status không mang nội dung như `204`, cần áp dụng quy tắc HTTP cụ thể. **`Content-Length: 0` và body thực sự có 0 byte không phải lúc nào cùng mang một ý nghĩa** đối với tất cả phương thức/status. Vì vậy kiểm thử response phải phối hợp status, headers, bytes nhận được và contract.
+For `HEAD` and certain bodyless statuses like `204`, apply the specific HTTP rules. **`Content-Length: 0` and an actually 0-byte body do not always mean the exact same thing** across all methods and statuses. Thus testing responses must combine status, headers, received bytes, and contract.
 
-## 5. Dữ liệu sai cấu trúc: decode thành công chưa đồng nghĩa hợp lệ
+## 5. Malformed data: successful decoding does not mean valid
 
-Giả sử endpoint trả định dạng văn bản rất đơn giản:
+Suppose an endpoint returns a very simple text format:
 
 ```text
 count=42
 ```
 
-Ứng dụng yêu cầu **chính xác** `count=` theo sau bởi một số nguyên không âm nằm trong giới hạn `int`, không có ký tự thừa. Các response sau không hợp lệ theo contract minh họa:
+The application requires **exact** `count=` followed by a non-negative integer within `int` bounds, with no trailing characters. The following responses are invalid per the illustrative contract:
 
 ```text
 count=abc
@@ -142,7 +142,7 @@ count=-1
 count=999999999999999999999999
 ```
 
-Đây là **lỗi cấu trúc hoặc giá trị**, không phải lỗi charset: những chuỗi này đều có thể là UTF-8 hoàn toàn hợp lệ. Một parser cho *định dạng minh họa chính xác này* có thể dùng `Pattern` và `Integer.parseInt`:
+These are **structure or value errors**, not charset errors: all of these strings can be completely valid UTF-8. A parser for *this exact illustrative format* can use `Pattern` and `Integer.parseInt`:
 
 ```java
 private static final Pattern COUNT = Pattern.compile("count=([0-9]+)");
@@ -160,16 +160,16 @@ static int parseCount(String text) {
 }
 ```
 
-Đoạn này cần `java.util.regex.Pattern` và `Matcher`, phải đặt trong một lớp. `matches()` buộc **toàn chuỗi** phù hợp; nhánh `parseInt` từ chối số vượt miền `int`. Nó chỉ là parser của giao thức một trường `count=...`, **không phải JSON parser**.
+This snippet requires `java.util.regex.Pattern` and `Matcher` and must live inside a class. `matches()` enforces that the **entire string** conforms; the `parseInt` branch rejects numbers exceeding `int` range. It is solely a parser for the single-field `count=...` protocol, **not a JSON parser**.
 
-Với dữ liệu JSON thật, không thay việc parse bằng regex/`contains`/`startsWith("{")`. Hãy dùng thư viện JSON hiện đại được dự án quản lý (ví dụ Jackson hoặc JSON-B) để parse, sau đó validate **schema và nghiệp vụ**:
+For real JSON data, do not replace parsing with regex/`contains`/`startsWith("{")`. Use a modern JSON library managed by the project (such as Jackson or JSON-B) to parse, then validate **schema and business rules**:
 
-- JSON cú pháp hỏng: thiếu dấu ngoặc, dấu phẩy thừa, escape sai.
-- Đúng cú pháp nhưng sai schema: `{"count":"42"}` khi contract đòi **số**, không phải chuỗi; trường bắt buộc bị thiếu.
-- Đúng schema hình thức nhưng giá trị không hợp lệ: số ngoài phạm vi, trạng thái không được hỗ trợ, dữ liệu vô lý.
-- Status lỗi trả JSON với schema **error** khác schema **success**.
+- Syntactically broken JSON: missing braces, trailing commas, invalid escapes.
+- Syntactically valid yet wrong schema: `{"count":"42"}` when the contract requires a **number**, not a string; required fields missing.
+- Formally valid schema yet invalid values: out-of-range numbers, unsupported statuses, nonsensical data.
+- Error statuses returning JSON with an **error** schema differing from the **success** schema.
 
-Ví dụ fixtures minh họa (không phải output của chương trình chạy bên dưới):
+Illustrative fixture examples (not outputs of the program running below):
 
 ```json
 {"count":42}
@@ -177,35 +177,35 @@ Ví dụ fixtures minh họa (không phải output của chương trình chạy 
 {"count":
 ```
 
-Đây là ba mẫu rời: mẫu thứ nhất có thể hợp lệ, mẫu thứ hai sai kiểu theo contract `count` là số, mẫu thứ ba lỗi cú pháp JSON. Test cần khẳng định **đúng loại lỗi** và nội dung lỗi hữu ích, không chỉ khẳng định parser “ném exception nào đó”.
+These are three separate samples: the first can be valid, the second has the wrong type per a numeric `count` contract, and the third has broken JSON syntax. Tests should assert the **exact error kind** and useful error details, rather than only asserting that the parser "throws some exception".
 
-## 6. Phân tầng kiểm tra response một cách có kiểm soát
+## 6. Layering response validation in a controlled way
 
-Một pipeline validation dễ kiểm thử nên giữ trình tự:
+An easily testable validation pipeline should keep this order:
 
-1. **Kiểm tra vận chuyển:** `client.send(...)` trả response hay ném `IOException`/`InterruptedException`? Nếu request thất bại trước khi có response, đừng giả lập HTTP `500`.
-2. **Kiểm tra status:** nếu mã không thuộc nhóm thành công được endpoint chấp nhận, xử lý như error response. Không tự parse error body bằng success schema.
-3. **Kiểm tra Content-Type và charset contract:** nếu yêu cầu văn bản UTF-8, biết rõ charset phải là gì; không mặc định mọi binary body có thể dùng `ofString()`.
-4. **Đọc byte hoặc giải mã strict:** khi cần từ chối byte sai, dùng `ofByteArray()` rồi `CharsetDecoder` có `REPORT`; nếu chính sách cho phép replacement, dùng chuỗi với đánh giá phù hợp.
-5. **Kiểm tra body rỗng:** áp dụng riêng cho `204`, `200` hoặc endpoint cụ thể; quyết định `""` có hợp lệ không.
-6. **Parse đúng định dạng:** JSON/XML/CSV/Protobuf có parser tương ứng; minh họa tại mục 5 chỉ áp dụng giao thức `count=...`.
-7. **Validate schema và giá trị:** bắt buộc các trường quan trọng, đúng kiểu, đúng phạm vi, đúng quan hệ.
-8. **Chuyển thành kết quả có kiểu:** ứng dụng có thể trả `Success<T>` / `DomainError` hoặc ném ngoại lệ domain có cấu trúc; không dùng chuỗi lỗi mơ hồ làm dữ liệu thành công.
+1. **Check transport:** did `client.send(...)` return a response or throw `IOException`/`InterruptedException`? If the request failed before getting a response, do not fabricate HTTP `500`.
+2. **Check status:** if the code is outside the endpoint's accepted success group, handle it as an error response. Never parse an error body with the success schema.
+3. **Check Content-Type and charset contract:** if UTF-8 text is required, know what charset must be used; do not assume every binary body can use `ofString()`.
+4. **Read bytes or decode strictly:** when invalid bytes must be rejected, use `ofByteArray()` followed by a `CharsetDecoder` with `REPORT`; if policy allows replacement, use strings with proper checks.
+5. **Check empty body:** apply rules per `204`, `200`, or specific endpoint; decide whether `""` is valid.
+6. **Parse with the proper format parser:** JSON/XML/CSV/Protobuf each need their own parser; the illustration in section 5 applies only to the `count=...` protocol.
+7. **Validate schema and values:** require mandatory fields, types, ranges, and relationships.
+8. **Map to a typed result:** the application can return `Success<T>` / `DomainError` or throw a structured domain exception; avoid treating ambiguous error strings as success data.
 
-Cách phân tầng giúp unit/integration test chỉ ra **đang sai ở đâu**: HTTP status, encoding, empty body, syntax, schema hay dữ liệu nghiệp vụ.
+Layering helps unit and integration tests pinpoint **where something went wrong**: HTTP status, encoding, empty body, syntax, schema, or business data.
 
-## 7. Chương trình Java 11 hoàn chỉnh: mô phỏng response qua HTTP server cục bộ
+## 7. Complete Java 11 program: simulating responses via a local HTTP server
 
-Chương trình sau dùng `com.sun.net.httpserver.HttpServer` trong module JDK `jdk.httpserver` để tạo **server trên loopback** với cổng được hệ điều hành cấp phát. Nó không truy cập Internet hay API bên ngoài. Client gửi request HTTP thật đến các endpoint thử nghiệm, bao gồm:
+The following program uses `com.sun.net.httpserver.HttpServer` in JDK module `jdk.httpserver` to spin up a **loopback server** on an OS-assigned port. It accesses neither the Internet nor external APIs. The client sends real HTTP requests to test endpoints covering:
 
-- Header ISO-8859-1 khớp byte;
-- Ép sai charset UTF-8;
-- Byte UTF-8 không hợp lệ, giải mã mặc định và giải mã strict;
-- Response `204` rỗng và `200` rỗng;
-- Payload `count=42` hợp lệ và `count=abc` sai format;
-- HTTP `422` có error body.
+- ISO-8859-1 header matching bytes;
+- Wrongly forcing UTF-8 charset;
+- Invalid UTF-8 bytes, default decoding vs. strict decoding;
+- Empty `204` and empty `200` responses;
+- Valid `count=42` and malformed `count=abc` payloads;
+- HTTP `422` with an error body.
 
-Lưu thành **`HttpResponseEdgeCasesDemo.java`**:
+Save as **`HttpResponseEdgeCasesDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -347,14 +347,14 @@ public final class HttpResponseEdgeCasesDemo {
 }
 ```
 
-Chương trình dùng **module `jdk.httpserver`** để tạo fixture; cần JDK có module này. Biên dịch và chạy:
+The program uses **module `jdk.httpserver`** to build the fixture; a JDK containing this module is required. Compile and run:
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver HttpResponseEdgeCasesDemo.java
 java --add-modules jdk.httpserver HttpResponseEdgeCasesDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 declared-charset-correct=true
@@ -369,45 +369,45 @@ http-error-status=422
 http-error-body-nonempty=true
 ```
 
-Giải thích:
+Explanation:
 
-- Hai dòng đầu so sánh giải mã theo `Content-Type` và cố tình ép charset sai, cho thấy việc nhận HTTP thành công không chứng minh chuỗi đã được giải mã đúng.
-- `malformed-default-replacement=true` là biểu hiện của byte `C3 28` sai UTF-8 khi giải mã thành `String`.
-- `strict-utf8=CharacterCodingException` là phép xác nhận **byte nguyên bản không hợp lệ**, không dựa vào việc chuỗi có `U+FFFD`.
-- `204-empty=true` và `200-empty=true` đều cho body rỗng nhưng mang **status khác nhau**; nghiệp vụ phải quyết định phản hồi 200 rỗng có hợp lệ không.
-- `parsed-count=42` và `bad-structure=IllegalArgumentException` xác minh cả trường hợp format hợp lệ và sai cấu trúc sau khi decode.
-- `http-error-status=422` và `http-error-body-nonempty=true` chứng minh `BodyHandlers.ofString()` vẫn nhận error body; chỉ đọc `body()` là chưa đủ để biết request thành công.
-- Server chỉ nghe trên loopback và `server.stop(0)` trong `finally` giải phóng server sau kiểm thử. Cổng được chọn tự động, tránh hard-code port thường đã có ứng dụng khác sử dụng.
+- The first two lines compare decoding via `Content-Type` against deliberately forcing the wrong charset, showing that HTTP receipt succeeding does not prove the string was decoded properly.
+- `malformed-default-replacement=true` reflects invalid UTF-8 bytes `C3 28` decoded into a `String`.
+- `strict-utf8=CharacterCodingException` confirms **the raw bytes are invalid**, without relying on checking whether the string contains `U+FFFD`.
+- `204-empty=true` and `200-empty=true` both yield empty bodies yet carry **different statuses**; business rules must decide whether an empty 200 response is valid.
+- `parsed-count=42` and `bad-structure=IllegalArgumentException` verify both valid formatting and structural failure after decoding.
+- `http-error-status=422` and `http-error-body-nonempty=true` prove `BodyHandlers.ofString()` still receives the error body; reading `body()` alone is not enough to know the request succeeded.
+- The server listens only on loopback and `server.stop(0)` in `finally` shuts down the server after testing. The port is assigned dynamically, avoiding hard-coded ports that may already be in use.
 
-Nếu chạy trong môi trường sandbox chặn socket loopback, chương trình có thể gặp lỗi mở server/kết nối **do môi trường**, không phải do cú pháp Java; khi đó nên tách kiểm thử byte/parser hoặc dùng mock HTTP client được dự án hỗ trợ. Chương trình không kết nối Internet.
+If executed in a sandboxed environment that blocks loopback sockets, the program may encounter server-open/connect errors **due to environment restrictions**, not Java syntax; in that case, separate byte/parser unit tests or use a project-supported mock HTTP client. The program does not connect to the Internet.
 
-## 8. Thiết kế test: khẳng định điều gì và không khẳng định điều gì?
+## 8. Designing tests: what to assert and what NOT to assert?
 
-Có thể chia bộ test theo từng tầng:
+You can organize the test suite by layer:
 
-| Test | Fixture | Assertion nên có |
+| Test | Fixture | Recommended assertion |
 | --- | --- | --- |
-| **Charset đúng** | Byte ISO-8859-1 và header phù hợp | Chuỗi kết quả bằng giá trị mong đợi, không chỉ kiểm tra status 200. |
-| **Charset khai báo sai** | Header không đúng byte thực | Phát hiện sai theo hợp đồng format; không tin việc không ném exception. |
-| **UTF-8 malformed** | Byte `C3 28` | Decoder strict ném `CharacterCodingException`; lưu byte gốc để phân tích. |
-| **UTF-8 rỗng** | Body 0 byte | String rỗng hoặc byte[] dài 0 theo handler; quyết định status cho phép. |
-| **`204 No Content`** | Server trả 204 không body | Status 204 và body rỗng; không gọi parser thành công vô điều kiện. |
-| **`200` rỗng nhưng bắt buộc payload** | Server trả 200 và 0 byte | Báo lỗi thiếu payload theo nghiệp vụ; không trả object giả. |
-| **Sai cấu trúc** | Chuỗi giải mã đúng, `count=abc` | Validator/parser báo sai format/type; không quy thành lỗi charset. |
-| **Sai giới hạn dữ liệu** | Chuỗi `count=999999999999999` | Parse số báo giá trị ngoài miền; không cắt bớt mặc định. |
-| **HTTP error với body** | `422` và thông điệp lỗi | Client vẫn cung cấp status và body; xử lý theo error contract. |
-| **Binary payload bị đọc thành String** | Byte ngẫu nhiên/một file ảnh | Chọn `ofByteArray`; không coi một chuỗi có replacement là dữ liệu chính xác. |
+| **Correct charset** | ISO-8859-1 bytes and matching header | Resulting string equals expected value, not just checking status 200. |
+| **Wrong declared charset** | Header mismatches actual bytes | Detect mismatch per format contract; do not rely on no exception being thrown. |
+| **Malformed UTF-8** | Bytes `C3 28` | Strict decoder throws `CharacterCodingException`; preserve raw bytes for analysis. |
+| **Empty UTF-8** | 0-byte body | Empty string or 0-length `byte[]` per handler; decide permitted statuses. |
+| **`204 No Content`** | Server returns 204 without body | Status 204 and empty body; do not unconditionally invoke success parser. |
+| **Empty `200` with mandatory payload** | Server returns 200 and 0 bytes | Report missing-payload error per business logic; do not return a dummy object. |
+| **Malformed structure** | Correctly decoded string, `count=abc` | Validator/parser reports wrong format/type; do not misclassify as charset error. |
+| **Value out of bounds** | String `count=999999999999999` | Numeric parser reports out-of-range value; do not truncate silently. |
+| **HTTP error with body** | `422` and error message | Client still exposes status and body; handle per error contract. |
+| **Binary payload read as String** | Random bytes / an image file | Use `ofByteArray`; never treat a string with replacement characters as accurate data. |
 
-Đối với test thực tế, **assert kết quả/exception cụ thể**, không chỉ in dòng. Ví dụ với JUnit 5, có thể dùng `assertEquals`, `assertThrows`, `assertArrayEquals`. Các ví dụ ở mục 7 dùng `System.out.println` để người học chạy bằng Java 11 nguyên bản, không cần thiết lập dependency. Khi triển khai CI, chuyển kết quả kiểm tra thành assertion để test **thất bại thật sự** khi điều kiện không đúng.
+In real tests, **assert exact values or exceptions**, rather than just printing lines. With JUnit 5, for instance, use `assertEquals`, `assertThrows`, and `assertArrayEquals`. The examples in section 7 use `System.out.println` so learners can run them on plain Java 11 without configuring dependencies. When integrating into CI, convert checks into assertions so tests **genuinely fail** when conditions are unmet.
 
-Nếu test dữ liệu JSON, hãy thêm ca thiếu field, field sai kiểu, JSON hỏng cú pháp, `null` JSON (khác body rỗng), object rỗng `{}`, array thay vì object, encoding sai và response có error schema. Đừng dùng một kết quả `isEmpty()` cho tất cả các trường hợp đó.
+When testing JSON data, include cases for missing fields, mistyped fields, malformed JSON syntax, JSON `null` (distinct from an empty body), empty object `{}`, array instead of object, wrong encoding, and responses with an error schema. Never use a single `isEmpty()` check across all those cases.
 
-## 9. Những lưu ý khi dùng `sendAsync` và HTTP lỗi
+## 9. Notes on `sendAsync` and HTTP errors
 
-Khi gọi `HttpClient.sendAsync(...)`, bạn nhận `CompletableFuture<HttpResponse<T>>`. Lỗi network hoặc body subscriber có thể khiến future **hoàn tất ngoại lệ**, còn status HTTP `422` hay `500` vẫn là response bình thường ở mức HTTP:
+When calling `HttpClient.sendAsync(...)`, you get a `CompletableFuture<HttpResponse<T>>`. Network or body-subscriber errors can cause the future to **complete exceptionally**, whereas HTTP statuses `422` or `500` are still normal responses at the HTTP level:
 
 ```java
-// Đoạn minh họa, cần client và request.
+// Illustrative snippet, requires client and request.
 CompletableFuture<HttpResponse<String>> future =
         client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
 
@@ -420,64 +420,64 @@ future.thenApply(response -> {
 });
 ```
 
-Cần import `java.util.concurrent.CompletableFuture`. Đoạn trên minh họa **chuyển HTTP status thất bại thành lỗi ứng dụng**, chứ `sendAsync` tự nó **không** làm việc này. Đối với pipeline bất đồng bộ thực tế, cần giữ tham chiếu future kết quả, xử lý completion exception, timeout/cancellation và tránh để exception bị bỏ qua.
+Requires `import java.util.concurrent.CompletableFuture`. The snippet above illustrates **turning a failed HTTP status into an application error**, whereas `sendAsync` itself **does not** do that. In real async pipelines, retain the resulting future reference, handle completion exceptions, timeouts/cancellations, and avoid swallowing exceptions.
 
-Đừng retry vô hạn chỉ vì gặp exception: retry phụ thuộc việc request có idempotent không, liệu server đã nhận body chưa, mã trạng thái, chính sách backoff và hạn mức retry. Lỗi **parse schema** thường không được chữa bằng retry ngay lập tức; cần sửa data contract hoặc đối tác cung cấp.
+Do not retry infinitely just because an exception occurred: retries depend on whether the request is idempotent, whether the server may already have received the body, status code, backoff policy, and retry budget. **Schema parsing** errors are rarely fixed by immediate retries; fix the data contract or coordinate with the provider.
 
-## 10. Bộ quy tắc lỗi trong ứng dụng production
+## 10. Error taxonomy in production applications
 
-Một mô hình phân loại dễ giám sát có thể gồm:
+An easily observable classification scheme might include:
 
-- `TRANSPORT_ERROR` — DNS, connection reset, timeout hoặc lỗi nhận body; thường gắn với `IOException`/future failure.
-- `HTTP_STATUS_ERROR` — nhận được response nhưng status ngoài chính sách chấp nhận.
-- `UNSUPPORTED_MEDIA_TYPE` hoặc `CHARSET_CONTRACT_ERROR` — header/format không đúng hợp đồng.
-- `INVALID_ENCODING` — byte không giải mã được theo charset bắt buộc với decoder strict.
-- `EMPTY_BODY_ERROR` — body rỗng nhưng endpoint phải có payload.
-- `SYNTAX_ERROR` — văn bản giải mã được nhưng định dạng (ví dụ JSON) không parse được.
-- `SCHEMA_ERROR` — parse thành công nhưng thiếu field/sai kiểu/sai quan hệ.
-- `DOMAIN_VALIDATION_ERROR` — đúng cấu trúc nhưng giá trị không hợp lệ theo nghiệp vụ.
+- `TRANSPORT_ERROR` — DNS, connection reset, timeout, or body-receipt error; typically tied to `IOException`/future failure.
+- `HTTP_STATUS_ERROR` — response received, yet status is outside the accepted policy.
+- `UNSUPPORTED_MEDIA_TYPE` or `CHARSET_CONTRACT_ERROR` — header/format violates the contract.
+- `INVALID_ENCODING` — bytes cannot be decoded under the required charset with a strict decoder.
+- `EMPTY_BODY_ERROR` — body is empty, yet the endpoint must provide a payload.
+- `SYNTAX_ERROR` — decoded text is readable, yet format (e.g., JSON) fails to parse.
+- `SCHEMA_ERROR` — parsed successfully, yet missing fields, wrong types, or invalid relationships.
+- `DOMAIN_VALIDATION_ERROR` — structurally valid, yet values violate business rules.
 
-Các nhãn trên chỉ là **đề xuất thiết kế ứng dụng**, không phải tên exception chính thức của Java HttpClient. Mỗi nhóm nên có thông điệp chẩn đoán và dữ liệu quan sát phù hợp, nhưng **không ghi nguyên body chứa token, mật khẩu hay thông tin cá nhân vào log**. Có thể log status, endpoint đã làm sạch, media type, số byte, loại lỗi, trace ID và mẫu dữ liệu đã được kiểm soát, tùy chính sách bảo mật.
+These labels are solely **application-design suggestions**, not official Java HttpClient exception names. Each category should produce clear diagnostic messages and observability metrics, while **never logging raw bodies containing tokens, passwords, or personal data**. You may log status, sanitized endpoint, media type, byte count, error category, trace ID, and controlled samples per security policy.
 
-Với body rất lớn, `BodyHandlers.ofByteArray()` và `ofString()` có thể giữ toàn bộ trong RAM. Đối với payload không tin cậy hoặc kích thước quá lớn, dùng `BodyHandlers.ofInputStream()` hoặc cách đọc theo luồng khác và thiết lập giới hạn byte/thời gian. Nhớ đóng `InputStream` nếu dùng handler này; `Content-Length` có thể không hiện diện hoặc không đúng thực tế, vì vậy không dùng header như bảo đảm duy nhất về kích thước an toàn.
+For very large bodies, `BodyHandlers.ofByteArray()` and `ofString()` can hold the entire payload in RAM. For untrusted or overly large payloads, use `BodyHandlers.ofInputStream()` or another streaming approach and enforce byte and time limits. Remember to close `InputStream` when using this handler; `Content-Length` may be absent or inaccurate, so never rely on that header as the sole guarantee of safe size.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Status 200 nghĩa là body đã giải mã đúng và hợp schema.” | Không: status, encoding và schema cần kiểm tra độc lập. |
-| “`ofString()` luôn dùng UTF-8 dù server khai báo charset.” | Không: overload mặc định lấy charset trong `Content-Type` nếu hỗ trợ, rồi mới fallback UTF-8. |
-| “`ofString(StandardCharsets.UTF_8)` nghe theo `Content-Type`.” | Không: overload này dùng charset đã chỉ định. |
-| “Byte UTF-8 hỏng luôn ném exception từ `client.send(... ofString())`.” | Không chắc: chuỗi có thể chứa `U+FFFD` do replacement. |
-| “Chuỗi có `U+FFFD` chắc chắn là byte hỏng.” | Không chắc: ký tự này có thể xuất hiện hợp lệ; decoder `REPORT` mới kiểm chứng byte. |
-| “Body rỗng và lỗi mạng cùng là `null`.” | Không: body rỗng có thể là `""`/mảng rỗng; lỗi mạng được báo qua ngoại lệ/future. |
-| “`204` và `200` rỗng tương đương hoàn toàn.” | Không: status mang ngữ nghĩa HTTP khác nhau; contract quyết định xử lý. |
-| “`BodyHandlers.discarding()` trả `null` nghĩa là server không gửi byte.” | Không: chính client đã bỏ body nên không còn nội dung để xác minh. |
-| “Body là chuỗi UTF-8 hợp lệ tức là JSON hợp lệ.” | Không: cần parse cú pháp JSON. |
-| “JSON đúng cú pháp nghĩa là mọi trường đúng kiểu và giá trị.” | Không: cần schema + domain validation. |
-| “Có thể dùng regex `count` làm JSON parser.” | Không: regex ở mục 5 dành cho giao thức ví dụ một trường, không áp dụng JSON tổng quát. |
-| “`HttpClient.send` tự ném exception cho mọi HTTP 4xx/5xx.” | Không: thường nhận `HttpResponse` cùng status và body. |
-| “Header `Content-Length` bảo đảm kích thước body tuyệt đối.” | Không: nguồn không tin cậy có thể thiếu/sai header, cần giới hạn byte thực sự. |
-| “Test tích hợp cần gọi API production.” | Không: local fixture server với payload xác định trước thường đủ và ít rủi ro hơn. |
+| "Status 200 means the body decoded properly and matches the schema." | No: status, encoding, and schema must be verified independently. |
+| "`ofString()` always uses UTF-8 even when the server declares a charset." | No: the default overload uses the charset in `Content-Type` if supported, falling back to UTF-8 only otherwise. |
+| "`ofString(StandardCharsets.UTF_8)` obeys `Content-Type`." | No: this overload uses the explicitly specified charset. |
+| "Corrupted UTF-8 bytes always throw an exception from `client.send(... ofString())`." | Not guaranteed: the string may contain `U+FFFD` from replacement. |
+| "A string containing `U+FFFD` definitely means corrupted bytes." | Not guaranteed: that character can appear legitimately; a `REPORT` decoder verifies the bytes. |
+| "Empty body and network error are both `null`." | No: an empty body can be `""`/empty array; network errors are reported via exceptions/futures. |
+| "`204` and an empty `200` are completely equivalent." | No: the statuses carry different HTTP semantics; the contract dictates handling. |
+| "`BodyHandlers.discarding()` returning `null` means the server sent zero bytes." | No: the client itself discarded the body, leaving no content to inspect. |
+| "A body being valid UTF-8 string means it is valid JSON." | No: JSON syntax must be parsed. |
+| "Syntactically valid JSON means all fields have right types and values." | No: schema + domain validation are still needed. |
+| "You can use the `count` regex as a JSON parser." | No: the regex in section 5 is for a single-field example protocol, not general JSON. |
+| "`HttpClient.send` automatically throws an exception for all HTTP 4xx/5xx." | No: it normally returns an `HttpResponse` with status and body. |
+| "The `Content-Length` header guarantees exact body size." | No: untrusted sources can omit or misstate the header; enforce actual byte limits. |
+| "Integration tests must call production APIs." | No: a local fixture server with deterministic payloads is usually sufficient and far safer. |
 
-## 12. Checklist thực hành
+## 12. Practical checklist
 
-1. **Khẳng định status trước:** xác định endpoint chấp nhận `200`, `201`, `204` hay mã nào; error body có schema riêng.
-2. **Chọn body handler đúng:** văn bản thường dùng `ofString`, byte cần chính xác dùng `ofByteArray`, payload lớn dùng streaming.
-3. **Xác nhận charset contract:** header `Content-Type` có thể sai; nếu bắt buộc UTF-8, giải mã strict khi cần từ chối byte không hợp lệ.
-4. **Phân biệt body rỗng:** `204` hợp lệ theo HTTP; `200` rỗng có thể hợp lệ hoặc là lỗi tùy API. Không coi `""` và JSON `null` tương đương.
-5. **Parse bằng parser phù hợp:** JSON cần thư viện JSON, không dùng `contains`/regex để “kiểm chứng” JSON.
-6. **Validate schema và nghiệp vụ:** kiểm tra field bắt buộc, type, range, giá trị hợp lệ và error schema.
-7. **Test cả positive và negative:** byte charset chuẩn/sai, malformed UTF-8, empty 200/204, invalid syntax/schema và HTTP 4xx có body.
-8. **Không rò dữ liệu nhạy cảm trong log:** ghi loại lỗi và metadata có kiểm soát, tránh ghi nguyên payload.
-9. **Giới hạn tài nguyên:** với response lớn dùng streaming, kích thước tối đa và timeout; không tin Content-Length làm quota.
-10. **Tách mã production và test fixture:** dùng HTTP server cục bộ hoặc mock phù hợp để test ổn định mà không phụ thuộc Internet.
+1. **Verify status first:** define whether the endpoint accepts `200`, `201`, `204`, or other codes; error bodies have their own schema.
+2. **Pick the right body handler:** use `ofString` for text, `ofByteArray` when exact bytes matter, streaming for large payloads.
+3. **Verify charset contract:** `Content-Type` headers can be wrong; if UTF-8 is mandatory, decode strictly when invalid bytes must be rejected.
+4. **Distinguish empty bodies:** `204` is valid per HTTP; an empty `200` may be valid or an error depending on the API. Do not treat `""` and JSON `null` as equivalent.
+5. **Parse with an appropriate parser:** JSON needs a JSON library, not `contains` or regexes to "validate" JSON.
+6. **Validate schema and business rules:** check required fields, types, ranges, valid values, and error schemas.
+7. **Test both positive and negative cases:** matching/mismatched charset bytes, malformed UTF-8, empty 200/204, invalid syntax/schema, and HTTP 4xx with bodies.
+8. **Prevent leaking sensitive data in logs:** log error categories and controlled metadata instead of raw payloads.
+9. **Bound resources:** for large responses use streaming, max byte limits, and timeouts; do not trust `Content-Length` as a quota.
+10. **Separate production code from test fixtures:** use a local HTTP server or suitable mocks for deterministic tests without Internet dependency.
 
-### Tài liệu chính thức và hiện hành
+### Official, current documentation
 
-- [Oracle Java SE 11 — `HttpResponse.BodyHandlers`: `ofString`, `ofByteArray`, `discarding` và charset](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)
-- [Oracle Java SE 25 — `HttpResponse.BodyHandlers`: hợp đồng vẫn được duy trì](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)
-- [Oracle Java SE 11 — `HttpResponse.BodyHandler` và `ResponseInfo`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandler.html)
-- [Oracle Java SE 11 — `CharsetDecoder` và `CodingErrorAction.REPORT`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/CharsetDecoder.html)
-- [Oracle Java SE 11 — `HttpClient`: `send` và `sendAsync`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
-- [Oracle Java SE 11 — `HttpServer` dùng cho HTTP fixture cục bộ](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html)
+- [Oracle Java SE 11 — `HttpResponse.BodyHandlers`: `ofString`, `ofByteArray`, `discarding`, and charset](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)
+- [Oracle Java SE 25 — `HttpResponse.BodyHandlers`: contracts continue to be maintained](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)
+- [Oracle Java SE 11 — `HttpResponse.BodyHandler` and `ResponseInfo`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandler.html)
+- [Oracle Java SE 11 — `CharsetDecoder` and `CodingErrorAction.REPORT`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/charset/CharsetDecoder.html)
+- [Oracle Java SE 11 — `HttpClient`: `send` and `sendAsync`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
+- [Oracle Java SE 11 — `HttpServer` for local HTTP fixtures](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html)

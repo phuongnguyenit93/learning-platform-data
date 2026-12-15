@@ -1,74 +1,74 @@
-# Phân biệt luồng ký tự với luồng byte khi sử dụng `Reader.transferTo`
+# Distinguishing Character Streams from Byte Streams When Using `Reader.transferTo`
 
-*Chủ đề Java 10 — `Reader.transferTo`. Bài Knowledge này dùng các API Java hiện đại vẫn áp dụng trên Java 17+ và những phiên bản JDK mới. Mục tiêu: biết khi nào chuyển **ký tự**, khi nào chuyển **byte**, vì sao số lượng chuyển khác nhau và cách dùng đúng charset để không làm hỏng dữ liệu.*
+*Java 10 Topic — `Reader.transferTo`. This Knowledge article uses modern Java APIs that still apply on Java 17+ and newer JDK versions. Goal: know when to transfer **characters**, when to transfer **bytes**, why transfer counts differ, and how to use the right charset so data is not corrupted.*
 
-## 1. Câu trả lời ngắn gọn
+## 1. Short Answer
 
-Java cung cấp hai họ API đọc/ghi dữ liệu có mục đích khác nhau:
+Java provides two families of I/O APIs with distinct purposes:
 
-- **Luồng byte**: `InputStream` đọc các byte, `OutputStream` ghi các byte. Dùng khi cần giữ nguyên dữ liệu nhị phân hoặc cần kiểm soát chính xác từng byte.
-- **Luồng ký tự**: `Reader` đọc các đơn vị ký tự Java (giá trị `char`, tương ứng đơn vị mã UTF-16), `Writer` ghi các đơn vị ký tự. Dùng khi dữ liệu được hiểu là **văn bản** và việc giải mã/mã hóa có ý nghĩa.
-- **Cầu nối giữa hai loại**: `InputStreamReader` giải mã **byte → ký tự** bằng một `Charset`; `OutputStreamWriter` mã hóa **ký tự → byte** bằng một `Charset`.
+- **Byte streams**: `InputStream` reads bytes, `OutputStream` writes bytes. Use when you need to preserve binary data verbatim or need exact byte-level control.
+- **Character streams**: `Reader` reads Java character units (`char` values, corresponding to UTF-16 code units), `Writer` writes character units. Use when data is interpreted as **text** and decoding/encoding is meaningful.
+- **Bridges between the two**: `InputStreamReader` decodes **bytes → characters** using a `Charset`; `OutputStreamWriter` encodes **characters → bytes** using a `Charset`.
 
-Java 10 bổ sung phương thức:
+Java 10 added the method:
 
 ~~~java
 long numberOfChars = reader.transferTo(writer);
 ~~~
 
-`Reader.transferTo(Writer)` **đọc tất cả ký tự còn lại** từ một `Reader` rồi ghi chúng vào một `Writer` **theo thứ tự đọc**. Giá trị `long` trả về là **số đơn vị ký tự được chuyển**, **không phải số byte**. Khi hoàn tất thành công, reader ở vị trí cuối luồng. Phương thức **không tự đóng reader hoặc writer**.
+`Reader.transferTo(Writer)` **reads all remaining characters** from a `Reader` and writes them to a `Writer` **in the order read**. The returned `long` value is the **number of character units transferred**, **not the byte count**. Upon normal completion, the reader is at end of stream. The method **does not automatically close the reader or writer**.
 
-Đối chiếu với API byte:
+Contrast with the byte API:
 
 ~~~java
 long numberOfBytes = inputStream.transferTo(outputStream);
 ~~~
 
-`InputStream.transferTo(OutputStream)` có từ Java 9, đọc/ghi **byte** và trả **số byte** được chuyển. Hai phương thức giống tên nhưng khác đối tượng, kiểu dữ liệu và ý nghĩa số đếm.
+`InputStream.transferTo(OutputStream)` exists since Java 9, reads/writes **bytes**, and returns the **byte count** transferred. Both methods share a name yet differ in targets, data types, and count semantics.
 
-**Quy tắc lựa chọn:** Nếu phải bảo toàn chính xác file ZIP, ảnh, PDF, dữ liệu mã hóa hay nội dung binary bất kỳ, dùng luồng **byte**. Nếu đang xử lý nội dung **text** và muốn chuyển giữa Reader/Writer hoặc đổi charset một cách có chủ đích, dùng luồng **ký tự**.
+**Selection rule:** If you must preserve exact ZIP files, images, PDFs, encrypted data, or any binary content, use **byte** streams. If you are processing **text** content and want to transfer between Reader/Writer or intentionally convert charsets, use **character** streams.
 
-## 2. Bảng so sánh trực tiếp
+## 2. Direct Comparison Table
 
-| Thuộc tính | Luồng byte | Luồng ký tự |
+| Property | Byte stream | Character stream |
 | --- | --- | --- |
-| Lớp đầu vào | `InputStream` | `Reader` |
-| Lớp đầu ra | `OutputStream` | `Writer` |
-| Đơn vị dữ liệu | Byte 8 bit | `char` Java, một đơn vị mã UTF-16 16 bit |
+| Input class | `InputStream` | `Reader` |
+| Output class | `OutputStream` | `Writer` |
+| Data unit | 8-bit byte | Java `char`, a 16-bit UTF-16 code unit |
 | Transfer API | `InputStream.transferTo(OutputStream)` | `Reader.transferTo(Writer)` |
-| Mốc có API `transferTo` | Java 9 | Java 10 |
-| Giá trị trả về | `long`, số byte được chuyển | `long`, số đơn vị ký tự được chuyển |
-| Charset | Không tự giải mã/mã hóa nội dung | Cần chú ý charset tại điểm nối byte/ký tự |
-| Bảo toàn dữ liệu binary | Phù hợp | Không phù hợp vì giải mã/mã hóa có thể đổi byte |
-| Tình huống điển hình | Sao chép ảnh, ZIP, payload binary | Chuyển văn bản, đọc chuỗi, ghi tài liệu text |
-| Kết thúc transfer | Đọc đến EOF, không tự đóng hai luồng | Đọc đến EOF, không tự đóng hai luồng |
-| Ví dụ nguồn trong bộ nhớ | `ByteArrayInputStream` | `StringReader` |
-| Ví dụ đích trong bộ nhớ | `ByteArrayOutputStream` | `StringWriter` |
+| Release adding `transferTo` | Java 9 | Java 10 |
+| Return value | `long`, number of bytes transferred | `long`, number of character units transferred |
+| Charset | Does not decode/encode content automatically | Must mind charset at the byte/character boundary |
+| Preserves binary data | Suitable | Unsuitable because decoding/encoding can alter bytes |
+| Typical scenario | Copying images, ZIPs, binary payloads | Transferring text, reading strings, writing text documents |
+| Transfer completion | Reads until EOF, does not auto-close either stream | Reads until EOF, does not auto-close either stream |
+| In-memory source example | `ByteArrayInputStream` | `StringReader` |
+| In-memory destination example | `ByteArrayOutputStream` | `StringWriter` |
 
-Đừng nhầm `java.io.Reader`/`Writer` với `java.util.stream.Stream`. Java Stream API (`map`, `filter`, `collect`) phục vụ xử lý chuỗi phần tử; nó không phải một lớp thay thế trực tiếp cho I/O stream đọc/ghi tệp.
+Do not confuse `java.io.Reader`/`Writer` with `java.util.stream.Stream`. The Java Stream API (`map`, `filter`, `collect`) is for processing sequences of elements; it is not a direct replacement class for I/O streams reading/writing files.
 
-## 3. Vì sao số ký tự không bằng số byte?
+## 3. Why Does Character Count Not Equal Byte Count?
 
-Đây là điểm quan trọng nhất của đề bài. Một ký tự Unicode có thể cần nhiều byte khi được mã hóa bằng UTF-8. Trong Java, kiểu `char` biểu diễn **một đơn vị mã UTF-16**, nên một code point ngoài Basic Multilingual Plane (ví dụ emoji) dùng **hai** giá trị `char` (một surrogate pair).
+This is the most important point of this topic. A single Unicode character can require multiple bytes when encoded in UTF-8. In Java, the `char` type represents **one UTF-16 code unit**, so a code point outside the Basic Multilingual Plane (e.g., an emoji) uses **two** `char` values (a surrogate pair).
 
-Ví dụ chuỗi gồm:
+Consider a string comprising:
 
-- `A`: một code point, một `char`, một byte UTF-8.
-- `é`: một code point, một `char`, hai byte UTF-8.
-- `你`: một code point, một `char`, ba byte UTF-8.
-- `😀`: một code point, **hai `char`**, bốn byte UTF-8.
+- `A`: one code point, one `char`, one UTF-8 byte.
+- `é`: one code point, one `char`, two UTF-8 bytes.
+- `你`: one code point, one `char`, three UTF-8 bytes.
+- `😀`: one code point, **two `char`s**, four UTF-8 bytes.
 
-Tổng:
+Totals:
 
-| Chỉ số đo | Kết quả |
+| Metric | Result |
 | --- | ---: |
-| Số Unicode code point | 4 |
-| Số đơn vị UTF-16 (`String.length()`) | 5 |
-| Số byte khi mã hóa UTF-8 | 10 |
-| Kết quả `Reader.transferTo` trên chuỗi đó | 5 |
-| Kết quả `InputStream.transferTo` trên byte UTF-8 của chuỗi | 10 |
+| Unicode code points | 4 |
+| UTF-16 code units (`String.length()`) | 5 |
+| Bytes when encoded as UTF-8 | 10 |
+| `Reader.transferTo` result on that string | 5 |
+| `InputStream.transferTo` result on UTF-8 bytes of that string | 10 |
 
-Đoạn code dùng Unicode escapes để nguồn Java không phụ thuộc việc trình soạn thảo đang hiển thị đúng các ký tự ngoài ASCII:
+Code snippet using Unicode escapes so Java source does not depend on whether an editor displays non-ASCII characters properly:
 
 ~~~java
 String text = "A\u00E9\u4F60\uD83D\uDE00";
@@ -79,25 +79,25 @@ System.out.println(text.codePointCount(0, text.length())); // 4
 System.out.println(utf8.length);                           // 10
 ~~~
 
-Đây là **đoạn trích trong một phương thức**, cần import `StandardCharsets`. Tệp Java chạy đầy đủ được trình bày tại mục 8.
+This is an **excerpt inside a method**, requiring import of `StandardCharsets`. A complete runnable Java file is presented in Section 8.
 
-**Không đồng nhất ba phép đếm:**
+**Do not equate these three counts:**
 
-1. **Byte**: kích thước dữ liệu đã mã hóa (ở đây là UTF-8).
-2. **UTF-16 code unit / Java `char`**: đơn vị mà `Reader` và `Writer` trao đổi.
-3. **Unicode code point**: đơn vị ký tự Unicode trừu tượng, có thể tương ứng một hoặc hai `char` Java.
+1. **Byte**: size of encoded data (here UTF-8).
+2. **UTF-16 code unit / Java `char`**: the unit exchanged by `Reader` and `Writer`.
+3. **Unicode code point**: an abstract Unicode character unit, which may correspond to one or two Java `char`s.
 
-Ngoài ra, “ký tự người dùng nhìn thấy” (*grapheme cluster*) có thể chứa nhiều code point, ví dụ chữ cái kết hợp dấu. Vì vậy số ký tự hiển thị cũng không phải lúc nào bằng số code point. `Reader.transferTo` **không** đếm grapheme cluster.
+Additionally, a "user-perceived character" (*grapheme cluster*) can contain multiple code points, such as a base letter combined with a diacritic. Hence visible character count does not always equal code point count either. `Reader.transferTo` **does not** count grapheme clusters.
 
-## 4. `Reader.transferTo(Writer)` hoạt động ra sao?
+## 4. How Does `Reader.transferTo(Writer)` Work?
 
-Chữ ký chính:
+Primary signature:
 
 ~~~java
 public long transferTo(Writer out) throws IOException
 ~~~
 
-Cách dùng:
+Usage:
 
 ~~~java
 try (var reader = new StringReader("Hello Java");
@@ -108,57 +108,57 @@ try (var reader = new StringReader("Hello Java");
 }
 ~~~
 
-Đoạn này cần import `StringReader`, `StringWriter` và đặt trong phương thức có xử lý `IOException`. `StringReader` là đầu vào ký tự từ một `String`; `StringWriter` gom ký tự thành một bộ đệm trong bộ nhớ.
+This snippet requires importing `StringReader`, `StringWriter` and placing it in a method that handles `IOException`. `StringReader` is character input from a `String`; `StringWriter` collects characters into an in-memory buffer.
 
-Hành vi chính của `transferTo`:
+Key behaviors of `transferTo`:
 
-1. Bắt đầu ở **vị trí đọc hiện tại** của reader; không tự reset về đầu.
-2. Đọc các ký tự còn lại tới EOF của reader.
-3. Ghi chúng sang writer theo đúng thứ tự đọc.
-4. Trả `long` là số đơn vị ký tự đã chuyển.
-5. Khi thành công, reader nằm ở cuối luồng.
-6. Không tự đóng reader hay writer.
-7. Có thể chặn khi cần đợi đầu vào hoặc đích ghi; với nguồn vô hạn không có EOF, lời gọi có thể tiếp tục chờ vô hạn.
-8. Có thể ném `IOException` nếu xảy ra lỗi I/O. Trong trường hợp lỗi giữa chừng, một phần nội dung có thể đã được ghi; không bảo đảm rollback.
+1. Starts at the reader's **current read position**; does not auto-reset to the start.
+2. Reads remaining characters until the reader's EOF.
+3. Writes them to the writer in the exact order read.
+4. Returns `long` as the number of character units transferred.
+5. On success, the reader is at end of stream.
+6. Does not auto-close the reader or writer.
+7. May block waiting for input or output; on an unbounded source without EOF, the call may wait indefinitely.
+8. May throw `IOException` if an I/O error occurs. On mid-transfer failure, part of the content may already be written; rollback is not guaranteed.
 
-Nếu đối số `out` bằng `null`, phương thức ném `NullPointerException`. Dùng một writer thực sự, không dùng `reader.transferTo(null)` với kỳ vọng bỏ qua dữ liệu.
+If the `out` argument is `null`, the method throws `NullPointerException`. Pass an actual writer; do not call `reader.transferTo(null)` expecting to discard data.
 
-### 4.1. Đọc từ vị trí hiện tại, không phải luôn toàn bộ nguồn
+### 4.1. Reads from current position, not always the entire source
 
 ~~~java
 var reader = new StringReader("ABCDE");
-reader.read();                   // Đã đọc A.
+reader.read();                   // Already read A.
 var writer = new StringWriter();
 
 long count = reader.transferTo(writer);
 // count == 4; writer.toString().equals("BCDE")
 ~~~
 
-`transferTo` không mở lại nguồn, không đọc lại những ký tự đã bị tiêu thụ. Điều này đặc biệt quan trọng khi reader được chia sẻ với một parser khác: nếu parser đọc trước một đoạn, transfer chỉ chuyển phần **còn lại**.
+`transferTo` does not reopen the source and does not re-read characters already consumed. This is especially important when a reader is shared with another parser: if the parser read a prefix beforehand, the transfer only moves the **remaining** portion.
 
-### 4.2. Không tự đóng hoặc flush writer
+### 4.2. Does not auto-close or flush the writer
 
 ~~~java
 var reader = new StringReader("Hi");
 var writer = new StringWriter();
 reader.transferTo(writer);
 writer.write("!");
-// writer.toString() là "Hi!"
+// writer.toString() is "Hi!"
 ~~~
 
-Trong ví dụ này writer vẫn dùng tiếp được vì `transferTo` không đóng nó. Tuy nhiên, việc chuyển dữ liệu sang một `BufferedWriter` hay `OutputStreamWriter` có **đệm đầu ra** không đồng nghĩa các byte đã lập tức được đẩy ra thiết bị/tệp/đường truyền. Nếu tiếp tục giữ writer mở và cần đích nhận dữ liệu ngay, hãy gọi `writer.flush()` theo hợp đồng của writer.
+In this example, the writer remains usable because `transferTo` did not close it. However, transferring data into a `BufferedWriter` or `OutputStreamWriter` that has **output buffering** does not mean bytes were immediately pushed out to the device/file/channel. If you keep the writer open and need the destination to receive data right away, call `writer.flush()` per the writer's contract.
 
-Nếu writer sở hữu tài nguyên, nên sử dụng **try-with-resources** để tự động đóng đúng chỗ; khi đóng, writer cụ thể có thể flush dữ liệu còn trong bộ đệm trước khi giải phóng tài nguyên.
+If your code owns the writer resource, use **try-with-resources** to close it properly; upon closing, a specific writer may flush remaining buffered data before releasing resources.
 
-### 4.3. Lỗi giữa chừng không phải một transaction
+### 4.3. Mid-transfer failure is not a transaction
 
-Giả sử reader đọc được 100 ký tự rồi đích ghi gặp lỗi mạng. `transferTo` có thể ném `IOException` **sau khi đã ghi một phần**. Không có bảo đảm rollback nội dung đích. Phải định nghĩa chiến lược xử lý thất bại như xóa tệp đích chưa hoàn thành, ghi ra tệp tạm rồi đổi tên sau khi copy thành công, hoặc đánh dấu job thất bại để làm lại theo giao thức có kiểm soát.
+Suppose the reader reads 100 characters and then the write destination hits a network error. `transferTo` can throw `IOException` **after partially writing**. There is no rollback guarantee on the destination content. You must define a failure-handling strategy such as deleting the incomplete target file, writing to a temporary file and renaming after a successful copy, or marking the job failed for controlled retry.
 
-Với nguồn/đích có đóng bất đồng bộ hay thread bị interrupt khi đang chuyển, cách hành xử có thể phụ thuộc implementation reader/writer. Không dùng `interrupt` làm cơ chế hủy luôn đáng tin cậy cho mọi loại I/O; thiết kế timeout/cancellation theo loại kết nối thực tế.
+With asynchronous closing of source/destination or thread interruption during transfer, behavior can depend on the reader/writer implementation. Do not use `interrupt` as an always-reliable cancellation mechanism for every kind of I/O; design timeout/cancellation according to the actual connection type.
 
-## 5. `InputStream.transferTo(OutputStream)` khác ở đâu?
+## 5. How Is `InputStream.transferTo(OutputStream)` Different?
 
-Một API tương ứng cho dữ liệu thô:
+An analogous API for raw data:
 
 ~~~java
 byte[] original = {0, 1, (byte) 0xFF};
@@ -171,15 +171,15 @@ try (var input = new ByteArrayInputStream(original);
 }
 ~~~
 
-Đoạn code trên cần import `ByteArrayInputStream`, `ByteArrayOutputStream` và `Arrays`. Không có bước giải mã thành Unicode: byte `0xFF` được sao chép nguyên trạng dù nó **không phải một byte UTF-8 hợp lệ đứng một mình**.
+The code above requires importing `ByteArrayInputStream`, `ByteArrayOutputStream`, and `Arrays`. There is no decoding step into Unicode: the byte `0xFF` is copied verbatim even though it is **not a valid standalone UTF-8 byte**.
 
-Vì vậy, với file có format binary hoặc cần bảo toàn **byte-for-byte**, chọn `InputStream`/`OutputStream` hoặc API sao chép byte khác như `Files.copy`. `Reader`/`Writer` không phù hợp với việc sao chép tệp ZIP, ảnh JPEG/PNG, các bản ghi binary, tệp nén hay payload mã hóa.
+Therefore, for binary-formatted files or when **byte-for-byte** preservation is needed, choose `InputStream`/`OutputStream` or another byte-copy API such as `Files.copy`. `Reader`/`Writer` are unsuitable for copying ZIP files, JPEG/PNG images, binary records, compressed archives, or encrypted payloads.
 
-### 5.1. Tại sao không dùng `Reader` cho ZIP hoặc ảnh?
+### 5.1. Why not use `Reader` for ZIPs or images?
 
-Khi đưa byte vào `InputStreamReader`, nó áp dụng một bộ giải mã ký tự theo charset. Một dãy byte bất kỳ có thể không hợp lệ theo charset đó. Decoder có thể thay byte lỗi bằng ký tự thay thế hoặc ném lỗi, tùy cấu hình. Khi đưa các ký tự thu được vào `OutputStreamWriter`, encoder tạo ra byte mới. Dữ liệu có thể **không còn trùng** với byte ban đầu.
+When bytes are fed into `InputStreamReader`, it applies a character decoder per the charset. An arbitrary byte sequence may be invalid under that charset. The decoder may replace malformed bytes with a replacement character or throw an error, depending on configuration. When the resulting characters go into `OutputStreamWriter`, the encoder generates new bytes. The data may **no longer match** the original bytes.
 
-Ví dụ:
+Example:
 
 ~~~java
 byte[] binary = {0, (byte) 0xFF, 1};
@@ -189,37 +189,37 @@ byte[] roundTrip = new String(binary, StandardCharsets.UTF_8)
 System.out.println(Arrays.equals(binary, roundTrip)); // false
 ~~~
 
-`0xFF` là byte đơn lẻ không hợp lệ trong UTF-8. `new String(byte[], charset)` thay thế nội dung không hợp lệ theo hợp đồng của nó, nên mã hóa lại không tạo byte gốc. Dữ liệu nhị phân bị biến đổi ngay cả khi **đọc và ghi cùng một tên charset UTF-8**.
+`0xFF` is an invalid standalone byte in UTF-8. `new String(byte[], charset)` replaces invalid content per its contract, so re-encoding does not reproduce the original bytes. Binary data is altered even when **reading and writing with the exact same UTF-8 charset name**.
 
-### 5.2. Đừng dùng binary round-trip như một cách kiểm tra text
+### 5.2. Do not use a binary round-trip as a text check
 
-Nếu đầu vào là văn bản UTF-8 hợp lệ và cả hai đầu dùng đúng UTF-8, pipeline decode → encode có thể trả đúng byte gốc cho ví dụ cơ bản. Nhưng **mục tiêu của Writer là tạo biểu diễn byte theo charset**, không phải cam kết mọi dãy byte đầu vào sẽ được bảo toàn.
+If the input is valid UTF-8 text and both ends use UTF-8 properly, a decode → encode pipeline can return the exact original bytes for basic examples. However, **the goal of Writer is to produce a byte representation per a charset**, not to promise every input byte sequence will be preserved.
 
-Các trường hợp phải xét riêng bao gồm byte lỗi, BOM, charset khác nhau, lựa chọn chính sách decoder/encoder, ký tự không được hỗ trợ ở đích và các bước xử lý text khác (chuẩn hóa, thay dòng, bỏ dấu...). Muốn hợp đồng bảo toàn byte, không đi qua tầng ký tự.
+Cases requiring separate consideration include malformed bytes, BOM, differing charsets, decoder/encoder policy choices, characters unsupported by the destination, and other text-processing steps (normalization, line-ending replacement, diacritic stripping, etc.). When you want a byte-preservation contract, do not go through the character layer.
 
-## 6. Hai cầu nối giữa byte và ký tự
+## 6. Two Bridges Between Bytes and Characters
 
-Java có hai lớp quan trọng để chuyển giữa hai miền:
+Java has two key classes to convert between the two domains:
 
 ~~~text
-             ĐỌC VĂN BẢN TỪ BYTE
+             READING TEXT FROM BYTES
   byte[] / InputStream
             |
             | InputStreamReader(..., charset)
             v
-     Reader / ký tự Java
+     Reader / Java characters
             |
             | Reader.transferTo(...)
             v
-     Writer / ký tự Java
+     Writer / Java characters
             |
             | OutputStreamWriter(..., charset)
             v
      OutputStream / byte[]
-             GHI VĂN BẢN RA BYTE
+             WRITING TEXT TO BYTES
 ~~~
 
-### 6.1. `InputStreamReader`: byte → ký tự
+### 6.1. `InputStreamReader`: bytes → characters
 
 ~~~java
 var reader = new InputStreamReader(
@@ -227,11 +227,11 @@ var reader = new InputStreamReader(
         StandardCharsets.UTF_8);
 ~~~
 
-`InputStreamReader` giải mã byte theo `UTF_8` thành các `char` mà Reader cung cấp. Reader **không thể tự suy ra charset chính xác từ mọi luồng byte**. Hãy lấy charset từ định dạng file, HTTP header có ý nghĩa, protocol hoặc hợp đồng dữ liệu, thay vì đoán bừa.
+`InputStreamReader` decodes bytes per `UTF_8` into `char`s provided by the Reader. A Reader **cannot reliably deduce the correct charset from any arbitrary byte stream**. Obtain the charset from the file format, meaningful HTTP headers, protocol, or data contract, rather than guessing blindly.
 
-Nhiều reader có thể đọc trước (*read-ahead*) thêm byte từ input để giải mã hiệu quả. Nếu đang dùng `InputStreamReader`, không nên đan xen tự tiện việc đọc trực tiếp từ chính underlying `InputStream` rồi quay lại đọc reader; vị trí và bộ đệm decoder có thể khiến kết quả khó dự đoán.
+Many readers may read ahead extra bytes from input for efficient decoding. When using `InputStreamReader`, avoid arbitrarily interleaving direct reads from the underlying `InputStream` and then returning to read the reader; decoder position and buffering can make results unpredictable.
 
-### 6.2. `OutputStreamWriter`: ký tự → byte
+### 6.2. `OutputStreamWriter`: characters → bytes
 
 ~~~java
 var writer = new OutputStreamWriter(
@@ -239,11 +239,11 @@ var writer = new OutputStreamWriter(
         StandardCharsets.UTF_8);
 ~~~
 
-`OutputStreamWriter` nhận `char` Java, chuyển thành byte UTF-8 rồi ghi sang `OutputStream`. Nếu muốn tạo văn bản UTF-16LE ở đích, thay bằng `StandardCharsets.UTF_16LE`; **số đơn vị ký tự mà `Reader.transferTo` trả về có thể vẫn bằng nhau**, nhưng số byte/định dạng byte của tệp đích sẽ khác.
+`OutputStreamWriter` accepts Java `char`s, converts them to UTF-8 bytes, and writes them to `OutputStream`. If you want to produce UTF-16LE text at the destination, substitute `StandardCharsets.UTF_16LE`; **the number of character units returned by `Reader.transferTo` may remain the same**, yet the byte count and byte format of the target file will differ.
 
-### 6.3. Về `BufferedReader` và `BufferedWriter`
+### 6.3. About `BufferedReader` and `BufferedWriter`
 
-Có thể bọc các cầu nối để đọc/ghi văn bản thuận tiện và giảm số thao tác I/O:
+You can wrap the bridges to read/write text conveniently and reduce I/O operations:
 
 ~~~java
 var reader = new BufferedReader(
@@ -255,35 +255,35 @@ long chars = reader.transferTo(writer);
 writer.flush();
 ~~~
 
-Đoạn này giả định `sourceBytes` là `InputStream`, `targetBytes` là `OutputStream` đã được cung cấp và tài nguyên được đóng ở scope sở hữu chúng. Dùng try-with-resources khi tạo reader/writer trong method thực tế.
+This snippet assumes `sourceBytes` is an `InputStream` and `targetBytes` is an `OutputStream` already supplied, and resources are closed in the scope owning them. Use try-with-resources when creating readers/writers in actual methods.
 
-`BufferedReader` và `BufferedWriter` vẫn thuộc **luồng ký tự**. Bọc buffer không biến chúng thành luồng byte và cũng không thay đổi ý nghĩa `chars` — vẫn là số đơn vị ký tự.
+`BufferedReader` and `BufferedWriter` still belong to **character streams**. Wrapping with a buffer does not turn them into byte streams and does not change the meaning of `chars` — it remains the count of character units.
 
-## 7. Charset nên luôn được nêu rõ ở ranh giới I/O
+## 7. Charset Should Always Be Specified Explicitly at I/O Boundaries
 
-### 7.1. Vì sao charset mặc định có thể nguy hiểm?
+### 7.1. Why can the default charset be dangerous?
 
-Các overload không truyền charset có thể phụ thuộc cấu hình JVM/môi trường. Java 18 trở đi chuẩn hóa default charset về UTF-8 trong phần lớn tình huống thông thường theo JEP 400; các hệ thống chạy Java 17 trở xuống có thể có default charset phụ thuộc môi trường. Trong cả hai trường hợp, **giao thức/tệp có định dạng xác định vẫn nên chỉ rõ charset**.
+Overloads that omit a charset can depend on JVM/environment configuration. Java 18 onward standardized the default charset to UTF-8 in most normal situations under JEP 400; systems running Java 17 or earlier may have environment-dependent default charsets. In both cases, **protocols/files with a defined format should still specify the charset explicitly**.
 
-Đúng khi hợp đồng dữ liệu là UTF-8:
+Correct when the data contract is UTF-8:
 
 ~~~java
 new InputStreamReader(input, StandardCharsets.UTF_8)
 new OutputStreamWriter(output, StandardCharsets.UTF_8)
 ~~~
 
-Cẩn trọng:
+Be cautious with:
 
 ~~~java
-new InputStreamReader(input)  // Không nêu rõ charset.
-new OutputStreamWriter(output) // Không nêu rõ charset.
+new InputStreamReader(input)  // Does not specify charset explicitly.
+new OutputStreamWriter(output) // Does not specify charset explicitly.
 ~~~
 
-Không mặc định một file có phần mở rộng `.txt` chắc chắn UTF-8. Kiểm tra tài liệu định dạng hoặc siêu dữ liệu đáng tin cậy. Với byte không phải UTF-8, dùng charset đúng được chỉ định; nếu không biết mã hóa, có thể cần quy trình phát hiện/trao đổi charset có kiểm soát, không đơn giản “cứ thử UTF-8”.
+Do not assume a file with a `.txt` extension is definitely UTF-8. Check format documentation or reliable metadata. For non-UTF-8 bytes, use the exact specified charset; if the encoding is unknown, a controlled charset detection/negotiation workflow may be required rather than simply "trying UTF-8."
 
-### 7.2. Khi chuyển mã (transcoding)
+### 7.2. When transcoding
 
-Một trường hợp có chủ đích:
+An intentional case:
 
 ~~~java
 try (var reader = new InputStreamReader(input, StandardCharsets.ISO_8859_1);
@@ -292,27 +292,27 @@ try (var reader = new InputStreamReader(input, StandardCharsets.ISO_8859_1);
 }
 ~~~
 
-Đây là **đoạn trích trong phương thức** có `input` và `output` là các byte streams đã được khởi tạo. Nó giải mã văn bản Latin-1 thành ký tự Java, rồi mã hóa sang UTF-8. Giá trị trả về `chars` là **số đơn vị UTF-16 đã chuyển**, không phải kích thước byte Latin-1 đầu vào và cũng không phải kích thước byte UTF-8 đầu ra.
+This is an **excerpt inside a method** where `input` and `output` are initialized byte streams. It decodes Latin-1 text into Java characters, then encodes to UTF-8. The return value `chars` is the **number of UTF-16 units transferred**, neither the input Latin-1 byte size nor the output UTF-8 byte size.
 
-Trong ví dụ này, try-with-resources đóng các wrapper và theo đó đóng underlying streams. Nếu underlying stream do code khác sở hữu (ví dụ socket/protocol stream cần tiếp tục dùng), cần thiết kế rõ trách nhiệm đóng và giới hạn dữ liệu trước khi bọc; không vô tình đóng tài nguyên do bên khác quản lý.
+In this example, try-with-resources closes the wrappers and thereby closes the underlying streams. If the underlying streams are owned by other code (e.g., socket/protocol streams that must remain usable), clearly design closing responsibility and data bounds before wrapping; do not accidentally close a resource managed elsewhere.
 
-### 7.3. Khi muốn báo lỗi thay vì thay ký tự hỏng
+### 7.3. When you want to report errors instead of replacing corrupted characters
 
-Một số convenience decoding API có thể dùng chính sách **thay thế** chuỗi byte không hợp lệ bằng ký tự replacement. Với dữ liệu quan trọng, có thể yêu cầu báo lỗi:
+Some convenience decoding APIs may use a policy of **replacing** invalid byte sequences with a replacement character. For critical data, reporting errors may be required:
 
 ~~~java
 var decoder = StandardCharsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT);
 
-decoder.decode(ByteBuffer.wrap(binaryBytes)); // Có thể ném CharacterCodingException.
+decoder.decode(ByteBuffer.wrap(binaryBytes)); // May throw CharacterCodingException.
 ~~~
 
-Đoạn này giả định `binaryBytes` là `byte[]`, cần import `StandardCharsets`, `CodingErrorAction` và `ByteBuffer`; code gọi cần xử lý `CharacterCodingException`. Đối với I/O đọc streaming, có thể truyền `CharsetDecoder` đã cấu hình vào constructor `InputStreamReader` và xử lý lỗi giải mã phát sinh. Cần lựa chọn rõ: **báo lỗi**, **thay thế ký tự** hay chiến lược phù hợp khác. Đừng âm thầm thay byte hỏng nếu hợp đồng yêu cầu toàn vẹn văn bản.
+This snippet assumes `binaryBytes` is a `byte[]` and requires importing `StandardCharsets`, `CodingErrorAction`, and `ByteBuffer`; calling code must handle `CharacterCodingException`. For streaming I/O reads, you can pass the configured `CharsetDecoder` to the `InputStreamReader` constructor and handle decoding errors that arise. Choose explicitly between **reporting errors**, **replacing characters**, or another suitable strategy. Never silently replace malformed bytes if the contract requires text integrity.
 
-## 8. Chương trình Java 17+ hoàn chỉnh, đã kiểm thử
+## 8. Complete, Tested Java 17+ Program
 
-Chương trình dưới đây minh họa trên một chuỗi chứa ASCII, ký tự có dấu, ký tự CJK và emoji. Nó so sánh **số code unit**, **code point**, **byte UTF-8**, hai overload `transferTo`, pipeline Reader/Writer qua charset bridge, dữ liệu binary không hợp lệ và quyền sở hữu writer.
+The program below demonstrates a string containing ASCII, an accented character, a CJK character, and an emoji. It compares **code unit count**, **code points**, **UTF-8 bytes**, both `transferTo` overloads, a Reader/Writer pipeline across a charset bridge, invalid binary data, and writer ownership.
 
 ~~~java
 // File: ReaderVsByteTransferDemo.java
@@ -393,14 +393,14 @@ public class ReaderVsByteTransferDemo {
 }
 ~~~
 
-Lưu file dưới tên chính xác `ReaderVsByteTransferDemo.java`, rồi chạy từ thư mục chứa file:
+Save the file under the exact name `ReaderVsByteTransferDemo.java`, then run from the directory containing the file:
 
 ~~~bash
 javac --release 17 ReaderVsByteTransferDemo.java
 java ReaderVsByteTransferDemo
 ~~~
 
-Đầu ra chính xác đã kiểm chứng với JDK 24 và target Java 17:
+Exact output verified with JDK 24 targeting Java 17:
 
 ~~~text
 UTF-16 code units = 5
@@ -418,24 +418,24 @@ Strict UTF-8 rejected = true
 Writer still usable = true
 ~~~
 
-**Phân tích đầu ra theo từng phần:**
+**Part-by-part output analysis:**
 
-1. `text.length()` trả `5` vì emoji được biểu diễn bằng hai UTF-16 code unit. `codePointCount(...)` trả `4` vì chuỗi có bốn code point Unicode.
-2. `utf8.length` là `10` vì số byte của các ký tự khi mã hóa UTF-8 lần lượt là `1 + 2 + 3 + 4`.
-3. `StringReader.transferTo(StringWriter)` trả `5`, viết đúng các đơn vị ký tự; sau khi thành công, đọc tiếp trả `-1` (EOF). Kết quả Writer có cùng nội dung ký tự với nguồn.
-4. `ByteArrayInputStream.transferTo(ByteArrayOutputStream)` trả `10` và mảng byte đích khớp chính xác byte nguồn.
-5. Khi đi qua `InputStreamReader`/`OutputStreamWriter` cùng UTF-8, `Reader.transferTo` ở giữa vẫn đếm **5 đơn vị ký tự**. File/byte đích có thể gồm **10 byte**; ví dụ văn bản UTF-8 hợp lệ này round-trip chính xác.
-6. `0xFF` trong mảng binary không phải UTF-8 hợp lệ; giải mã rồi mã hóa lại không bảo toàn các byte. Cấu hình decoder ở chế độ `REPORT` phát hiện lỗi thay vì âm thầm biến đổi nội dung.
-7. `Reader.transferTo` không đóng `StringWriter`; ví dụ ghi thêm `!` sau khi transfer thành công.
+1. `text.length()` returns `5` because the emoji is represented by two UTF-16 code units. `codePointCount(...)` returns `4` because the string has four Unicode code points.
+2. `utf8.length` is `10` because the byte counts of the characters in UTF-8 are `1 + 2 + 3 + 4`, respectively.
+3. `StringReader.transferTo(StringWriter)` returns `5`, writing the exact character units; after succeeding, a further read returns `-1` (EOF). The Writer result has the same character content as the source.
+4. `ByteArrayInputStream.transferTo(ByteArrayOutputStream)` returns `10` and the destination byte array matches the source bytes exactly.
+5. Passing through `InputStreamReader`/`OutputStreamWriter` both using UTF-8, `Reader.transferTo` in the middle still counts **5 character units**. The destination file/bytes can comprise **10 bytes**; this valid UTF-8 text example round-trips accurately.
+6. `0xFF` in the binary array is not valid UTF-8; decoding then re-encoding does not preserve the bytes. Configuring the decoder in `REPORT` mode detects the error instead of silently altering content.
+7. `Reader.transferTo` does not close `StringWriter`; the example appends `!` after the transfer succeeds.
 
-**Lưu ý về kết quả tái lập:** Chương trình chỉ in số, boolean và chữ ASCII, nên không phụ thuộc khả năng hiển thị emoji/tiếng Việt của console. Nội dung Unicode vẫn được kiểm tra bằng `equals` và `Arrays.equals`.
+**Note on reproducible output:** The program prints only numbers, booleans, and ASCII text, so it does not depend on console emoji/Vietnamese rendering capabilities. Unicode content is still verified using `equals` and `Arrays.equals`.
 
-## 9. Sao chép tệp văn bản bằng `Reader.transferTo`
+## 9. Copying Text Files Using `Reader.transferTo`
 
-Nếu input là văn bản UTF-8 và cần xuất ra văn bản UTF-8 ở tệp khác:
+If input is UTF-8 text and needs to be written as UTF-8 text to another file:
 
 ~~~java
-// Đoạn code đặt trong phương thức throws IOException.
+// Code placed inside a method with throws IOException.
 Path source = Path.of("input.txt");
 Path destination = Path.of("output.txt");
 
@@ -446,18 +446,18 @@ try (var reader = Files.newBufferedReader(source, StandardCharsets.UTF_8);
 }
 ~~~
 
-Cần import `java.nio.file.Path`, `java.nio.file.Files` và `java.nio.charset.StandardCharsets`. `Files.newBufferedReader` trả `BufferedReader`, `Files.newBufferedWriter` trả `BufferedWriter`, cả hai xử lý ký tự. Đây là cách gọn dùng API vẫn hiện hành trên Java 17+.
+Requires importing `java.nio.file.Path`, `java.nio.file.Files`, and `java.nio.charset.StandardCharsets`. `Files.newBufferedReader` returns a `BufferedReader`, and `Files.newBufferedWriter` returns a `BufferedWriter`, both handling characters. This is a concise approach using APIs current in Java 17+.
 
-Các điểm phải kiểm tra khi chuyển sang production:
+Items to check before moving to production:
 
-- **Charset nguồn và đích**: dùng đúng charset định dạng file yêu cầu.
-- **Tệp đích**: `newBufferedWriter` với các tùy chọn mặc định có thể tạo hoặc ghi đè/truncate nội dung tệp đích; chỉ dùng khi bạn thực sự muốn hành vi đó.
-- **Ngắt dòng**: `Reader.transferTo` chuyển các ký tự theo thứ tự; không tự tách dòng, không tự loại `\r` hoặc `\n`. Nếu muốn chuẩn hóa line ending, cần logic text riêng.
-- **Lỗi giữa chừng**: writer có thể đã ghi một phần. Với dữ liệu quan trọng, cân nhắc ghi tệp tạm trong cùng filesystem, đóng/flush thành công rồi chuyển/đổi tên theo giao thức phù hợp để tránh công bố tệp nửa chừng.
-- **Tệp lớn**: không cần gọi `Files.readString` để nạp toàn bộ file vào một `String` trước khi transfer. API Reader/Writer có thể xử lý theo luồng, nhưng bộ nhớ và hiệu năng thực tế tùy các wrapper/implementation.
-- **Không biến đổi nội dung**: nếu mục đích là bản sao byte-for-byte của tệp văn bản, `Files.copy` hoặc luồng byte là lựa chọn rõ hơn. Dùng Reader/Writer khi việc giải mã/mã hóa **là chủ đích**.
+- **Source and destination charsets**: use the exact charsets required by the file format.
+- **Destination file**: `newBufferedWriter` with default options can create or overwrite/truncate destination file contents; use only when you genuinely want that behavior.
+- **Line breaks**: `Reader.transferTo` transfers characters in order; it does not automatically split lines or strip `\r` or `\n`. If you want to normalize line endings, dedicated text logic is needed.
+- **Mid-transfer failure**: the writer may have partially written. For critical data, consider writing to a temporary file on the same filesystem, closing/flushing successfully, and then moving/renaming under an appropriate protocol to avoid publishing half-written files.
+- **Large files**: there is no need to call `Files.readString` to load the whole file into a `String` before transferring. Reader/Writer APIs can process in a streaming manner, though actual memory and performance depend on the wrappers/implementations.
+- **No content transformation**: if the goal is a byte-for-byte copy of a text file, `Files.copy` or byte streams are clearer choices. Use Reader/Writer when decoding/encoding **is intentional**.
 
-### 9.1. Nếu cần bảo toàn byte
+### 9.1. If byte preservation is required
 
 ~~~java
 try (var input = Files.newInputStream(source);
@@ -467,15 +467,15 @@ try (var input = Files.newInputStream(source);
 }
 ~~~
 
-Đoạn này vẫn cần import `Files`, `Path` và phương thức có xử lý `IOException`. Nó hoạt động trên byte, không áp dụng charset, nên thích hợp với tệp binary và trường hợp bắt buộc giữ nguyên từng byte. Cân nhắc policy ghi đè đích giống phần trên.
+This snippet still requires importing `Files`, `Path`, and a method handling `IOException`. It operates on bytes, applies no charset, and is therefore suited to binary files and cases requiring exact byte preservation. Consider the same destination-overwrite policy as above.
 
-Trong nhiều use case sao chép file thuần túy, `Files.copy(source, destination, ...)` còn thể hiện ý định rõ hơn và tránh viết vòng đời stream thủ công. API này cũng xử lý dữ liệu **byte**, không yêu cầu chuyển thành `Reader`.
+In many pure file-copy use cases, `Files.copy(source, destination, ...)` expresses intent even more clearly and avoids manual stream lifecycle code. This API also handles **byte** data, without requiring conversion into a `Reader`.
 
-## 10. Không nhầm `transferTo` với `readLine` hoặc biến đổi text
+## 10. Do Not Confuse `transferTo` with `readLine` or Text Transformation
 
-`Reader.transferTo` **chuyển nguyên chuỗi đơn vị ký tự còn lại**, không phân tích nội dung ở cấp dòng. `BufferedReader.readLine` lại là một thao tác khác: nó đọc một dòng và **không trả lại** dấu kết thúc dòng trong chuỗi kết quả.
+`Reader.transferTo` **transfers the exact remaining sequence of character units**, without parsing content at the line level. `BufferedReader.readLine` is a different operation: it reads one line and **does not return** the line-ending characters in the resulting string.
 
-Ví dụ:
+Example:
 
 ~~~java
 var text = "A\r\nB\n";
@@ -485,27 +485,27 @@ reader.transferTo(writer);
 // writer.toString().equals(text) == true
 ~~~
 
-`transferTo` giữ `\r\n` và `\n` như các ký tự trong chuỗi được chuyển. Trái lại, nếu code tự duyệt `readLine()` và viết lại mỗi dòng bằng `newLine()`, output có thể đổi line ending theo nền tảng hoặc logic của ứng dụng. Vì vậy:
+`transferTo` preserves `\r\n` and `\n` as characters in the transferred string. Conversely, if code iterates with `readLine()` and writes each line back using `newLine()`, output can change line endings depending on the platform or application logic. Therefore:
 
-- Cần chuyển **text giữ nguyên các ký tự đang có** → `Reader.transferTo`.
-- Cần phân tích và chuẩn hóa từng dòng → `BufferedReader.readLine` + logic xử lý rõ ràng.
-- Cần giữ **nguyên từng byte** kể cả encoding và BOM → `InputStream`/`OutputStream` hoặc `Files.copy`.
+- Need to transfer **text keeping existing characters intact** → `Reader.transferTo`.
+- Need to parse and normalize line by line → `BufferedReader.readLine` + explicit processing logic.
+- Need to preserve **exact bytes** including encoding and BOM → `InputStream`/`OutputStream` or `Files.copy`.
 
-Ngoài ra, `transferTo` không tự chuẩn hóa Unicode NFC/NFD; hai cách biểu diễn Unicode khác nhau có thể nhìn giống nhau trên màn hình nhưng là các chuỗi code unit khác nhau. Chuẩn hóa Unicode là một bước nghiệp vụ riêng, ví dụ dùng `java.text.Normalizer` khi thật sự cần.
+Additionally, `transferTo` does not automatically normalize Unicode NFC/NFD; two different Unicode representations can look identical on screen yet be different code unit sequences. Unicode normalization is a separate business step, such as using `java.text.Normalizer` when truly needed.
 
-## 11. Charset, BOM và giới hạn của “copy text”
+## 11. Charset, BOM, and Limits of "Copying Text"
 
 ### 11.1. Byte Order Mark
 
-Một số định dạng UTF có thể có BOM (*byte-order mark*). BOM là thông tin ở **mức byte/encoding**, không phải một khái niệm tương đương “một ký tự nội dung người dùng nhìn thấy” trong mọi charset. Cách encoder/decoder xử lý BOM tùy charset cụ thể: `UTF-16`, `UTF-16BE`, `UTF-16LE` có hành vi khác nhau; UTF-8 có thể chứa BOM trong input.
+Some UTF formats may include a BOM (*byte-order mark*). A BOM is **byte/encoding-level** information, not equivalent to "a user-visible content character" in every charset. How encoders/decoders handle BOM varies by specific charset: `UTF-16`, `UTF-16BE`, `UTF-16LE` behave differently; UTF-8 may contain a BOM in input.
 
-Nếu mục tiêu là **giữ byte gốc không thay đổi**, Reader/Writer không đủ để cam kết giữ BOM y hệt. Nếu mục tiêu là chuyển đổi encoding theo quy tắc, phải quy định rõ xử lý BOM, không chỉ cùng gọi `transferTo`.
+If the goal is **keeping original bytes unchanged**, Reader/Writer are insufficient to promise preserving the BOM identically. If the goal is rule-based encoding conversion, BOM handling must be explicitly specified rather than merely calling `transferTo`.
 
-### 11.2. Charset không hỗ trợ một ký tự
+### 11.2. Charset does not support a character
 
-Giả sử đầu vào có emoji nhưng writer đích dùng charset hạn chế như `US_ASCII`. Charset đó không biểu diễn trực tiếp emoji. Encoder có thể báo lỗi hoặc dùng ký tự thay thế theo chính sách. Vì thế việc `Reader.transferTo` chuyển “đúng số `char`” **không có nghĩa output byte biểu diễn đầy đủ mọi ký tự gốc**.
+Suppose input contains an emoji, yet the destination writer uses a restricted charset like `US_ASCII`. That charset cannot represent emojis directly. The encoder may report an error or insert a replacement character depending on policy. Hence `Reader.transferTo` transferring "the exact `char` count" **does not mean the output bytes represent every original character fully**.
 
-Với dữ liệu cần toàn vẹn, dùng encoder với chính sách `CodingErrorAction.REPORT` khi phù hợp:
+For data requiring integrity, use an encoder with `CodingErrorAction.REPORT` where appropriate:
 
 ~~~java
 var encoder = StandardCharsets.US_ASCII.newEncoder()
@@ -515,61 +515,61 @@ var encoder = StandardCharsets.US_ASCII.newEncoder()
 var writer = new OutputStreamWriter(outputStream, encoder);
 ~~~
 
-Đoạn này giả định `outputStream` đã tồn tại và sẽ được đóng theo scope sở hữu; import `StandardCharsets`, `CodingErrorAction`, `OutputStreamWriter`. Việc báo lỗi khi mã hóa ký tự không biểu diễn được làm rõ chất lượng dữ liệu và tránh âm thầm thay thế.
+This snippet assumes `outputStream` already exists and will be closed per its owning scope; import `StandardCharsets`, `CodingErrorAction`, `OutputStreamWriter`. Reporting errors when encoding unrepresentable characters makes data quality explicit and avoids silent substitution.
 
-### 11.3. Khi nào cần quan tâm surrogate pair?
+### 11.3. When should you care about surrogate pairs?
 
-Java `Reader` và `Writer` làm việc với `char`; một code point có thể cần hai `char`. `transferTo` đếm đủ **hai** đơn vị cho một surrogate pair. Không tự cắt `char[]` thành từng ký tự rồi giả định mỗi `char` là một Unicode code point hoàn chỉnh.
+Java `Reader` and `Writer` operate on `char`; one code point may take two `char`s. `transferTo` counts both **two** units for a surrogate pair. Do not slice `char[]` character by character and assume each `char` is a complete Unicode code point.
 
-Nếu muốn thao tác theo code point (ví dụ đếm số ký tự Unicode trừu tượng), hãy giải mã nội dung thành chuỗi/code point và dùng API phù hợp như `String.codePoints()` hoặc `codePointCount()`. Đây là lớp xử lý khác với API chuyển I/O.
+If you want to operate by code point (e.g., counting abstract Unicode characters), decode content into strings/code points and use appropriate APIs like `String.codePoints()` or `codePointCount()`. That is a different processing layer from the I/O transfer API.
 
-Đối với giao diện người dùng, một grapheme cluster còn có thể gồm nhiều code point, nên không dùng `Reader.transferTo` để đếm “số chữ người dùng nhìn thấy”.
+For user interfaces, a grapheme cluster can span even multiple code points, so do not use `Reader.transferTo` to count "how many characters the user sees."
 
-## 12. Xử lý ngoại lệ, trách nhiệm đóng và quyền sở hữu tài nguyên
+## 12. Exception Handling, Closing Responsibility, and Resource Ownership
 
-### 12.1. Dùng try-with-resources để không rò rỉ tài nguyên
+### 12.1. Use try-with-resources to avoid resource leaks
 
 ~~~java
 try (Reader reader = Files.newBufferedReader(source, StandardCharsets.UTF_8);
      Writer writer = Files.newBufferedWriter(destination, StandardCharsets.UTF_8)) {
     long chars = reader.transferTo(writer);
-    // Có thể dùng giá trị chars cho metric hoặc kiểm tra logic.
+    // You may use the chars value for metrics or logic checks.
 }
 ~~~
 
-Đoạn code cần import `Reader`, `Writer`, `Files`, `StandardCharsets` và `Path`; đặt trong method có xử lý `IOException`.
+The code requires importing `Reader`, `Writer`, `Files`, `StandardCharsets`, and `Path`; placed inside a method handling `IOException`.
 
-Thứ tự đóng theo try-with-resources là ngược thứ tự khai báo (writer đóng trước reader). Khi có exception, cơ chế này vẫn cố đóng tài nguyên, giúp hạn chế rò rỉ. Không phải `transferTo` tự đóng tài nguyên: **scope try-with-resources** mới chịu trách nhiệm đó.
+Closing order in try-with-resources is the reverse of declaration order (writer closes before reader). When an exception occurs, this mechanism still attempts to close resources, helping prevent leaks. It is not `transferTo` closing the resources: **the try-with-resources scope** bears that responsibility.
 
-### 12.2. Không vô tình đóng stream do bên khác sở hữu
+### 12.2. Do not accidentally close streams owned elsewhere
 
-Một ví dụ dễ gặp là nhận một `OutputStream` từ HTTP response hoặc một đối tượng được framework quản lý. Nếu bạn bọc nó bằng `OutputStreamWriter` rồi dùng try-with-resources, đóng wrapper có thể đóng cả underlying stream, đôi khi sớm hơn mong muốn của framework. Cần tuân thủ hợp đồng sở hữu tài nguyên: code tạo stream có chịu trách nhiệm đóng không? Framework có quản lý lifecycle không?
+A common pitfall is receiving an `OutputStream` from an HTTP response or a framework-managed object. If you wrap it in `OutputStreamWriter` and place it in try-with-resources, closing the wrapper can close the underlying stream too, sometimes earlier than the framework expects. Follow the resource ownership contract: is the code creating the stream responsible for closing it? Does the framework manage its lifecycle?
 
-Không có một quy tắc “luôn đóng” áp dụng cho mọi stream được truyền vào. `Reader.transferTo` cố ý **không đóng** nguồn/đích để caller kiểm soát vòng đời.
+There is no single "always close" rule for every passed-in stream. `Reader.transferTo` intentionally **does not close** source/destination so the caller controls the lifecycle.
 
-### 12.3. Xử lý `IOException` có thể xuất hiện sau một phần transfer
+### 12.3. Handling `IOException` that may occur after a partial transfer
 
 ~~~java
 try (var reader = Files.newBufferedReader(source, StandardCharsets.UTF_8);
      var writer = Files.newBufferedWriter(destination, StandardCharsets.UTF_8)) {
     reader.transferTo(writer);
 } catch (IOException failure) {
-    // Ghi nhận lỗi, xử lý file đích có thể chưa hoàn chỉnh theo chính sách ứng dụng.
+    // Record the error and handle the potentially incomplete destination file per application policy.
     throw failure;
 }
 ~~~
 
-Đây là đoạn minh họa trong method khai báo `throws IOException`, không phải file Java độc lập. Đừng khẳng định đích luôn rỗng hay luôn được rollback sau exception. Với nguồn mạng, vấn đề có thể phức tạp hơn vì đã có dữ liệu ghi ra bên ngoài.
+This is an illustrative snippet inside a method declaring `throws IOException`, not a standalone Java file. Do not assert that the destination is always empty or rolled back after an exception. With network sources, the issue can be more complex because data has already been written externally.
 
-### 12.4. Không dùng `transferTo` với nguồn vô hạn nếu không có giới hạn
+### 12.4. Do not use `transferTo` on unbounded sources without limits
 
-`transferTo` đọc **đến EOF**. Với một socket, một reader cung cấp dữ liệu liên tục, hoặc giao thức không có ranh giới kết thúc, lời gọi có thể chặn lâu hoặc không kết thúc. Nếu cần “chỉ đọc 1.000 ký tự”, “chỉ copy một bản tin” hoặc có deadline, nên dùng giao thức khung dữ liệu/giới hạn và vòng lặp đọc phù hợp; `transferTo` đơn thuần không có tham số maxChars hay timeout riêng.
+`transferTo` reads **until EOF**. With a socket, a continuously feeding reader, or a protocol lacking end boundaries, the call can block long or never terminate. If you need to "read only 1,000 characters," "copy just one message," or enforce a deadline, use a framed/bounded protocol and an appropriate read loop; `transferTo` itself has no `maxChars` or timeout parameter.
 
-## 13. Hiệu năng và phân bổ bộ nhớ
+## 13. Performance and Memory Allocation
 
-`Reader.transferTo` làm giảm code lặp kiểu đọc buffer rồi ghi buffer, chứ không phải lời cam kết “luôn nhanh nhất” hoặc “sao chép zero-copy”.
+`Reader.transferTo` reduces boilerplate read-buffer-write-buffer code, rather than promising "always fastest" or "zero-copy copying."
 
-Vòng lặp thủ công tương đương về mặt ý tưởng:
+Conceptually equivalent manual loop:
 
 ~~~java
 char[] buffer = new char[8192];
@@ -579,51 +579,51 @@ while ((n = reader.read(buffer)) != -1) {
 }
 ~~~
 
-Đây là **đoạn minh họa trong method có Reader/Writer và xử lý IOException**. Với implementation chuẩn, `Reader.transferTo` cũng chuyển dữ liệu qua các lần đọc/ghi mà không yêu cầu người dùng tự giữ một `String` chứa toàn bộ nội dung.
+This is an **illustrative snippet inside a method with Reader/Writer and IOException handling**. Under standard implementations, `Reader.transferTo` similarly moves data through read/write passes without requiring the user to hold a `String` containing the entire content.
 
-Nhưng không nên suy ra mỗi tùy chọn đều có cùng chi phí:
+However, do not deduce that every option has the same cost:
 
-- `StringReader`/`StringWriter` là các đối tượng trong bộ nhớ, phù hợp cho ví dụ, nhưng `StringWriter` tích lũy toàn bộ output thành chuỗi/buffer.
-- Với file lớn, một pipeline `BufferedReader` → `BufferedWriter` có thể tránh nạp toàn bộ nội dung vào RAM, nhưng vẫn phụ thuộc bộ đệm và triển khai cụ thể.
-- Khi chỉ copy byte, `InputStream.transferTo` hoặc `Files.copy` thường tránh được bước giải mã/mã hóa cần thiết cho Reader/Writer.
-- Khi thực sự **chuyển charset**, chi phí decode/encode là chủ đích; không coi nó là “lãng phí” nếu định dạng đích yêu cầu.
-- Với byte stream, một số hệ thống có thể tối ưu bằng cơ chế chuyên biệt ở tầng OS/API; không tự suy ra `Reader.transferTo` có cơ chế zero-copy tương tự.
-- Muốn kết luận phương án nào nhanh hơn, benchmark đúng kích thước dữ liệu, thiết bị, charset, buffer và mẫu workload của hệ thống.
+- `StringReader`/`StringWriter` are in-memory objects suitable for examples, yet `StringWriter` accumulates the entire output into a string/buffer.
+- For large files, a `BufferedReader` → `BufferedWriter` pipeline can avoid loading all content into RAM, though it still depends on buffers and concrete implementations.
+- When merely copying bytes, `InputStream.transferTo` or `Files.copy` typically avoid the decoding/encoding steps needed for Reader/Writer.
+- When actually **converting charsets**, the decode/encode cost is intentional; do not regard it as "waste" if the target format requires it.
+- For byte streams, some systems can optimize using specialized OS/API mechanisms; do not assume `Reader.transferTo` has a comparable zero-copy mechanism.
+- To determine which approach is faster, benchmark with the actual data sizes, devices, charsets, buffers, and workload patterns of your system.
 
-Giá trị `long` trả về không phải dung lượng bộ nhớ sử dụng. Nó đơn giản là số byte hoặc số code unit đã chuyển tùy API.
+The returned `long` is not memory consumed. It is simply the number of bytes or code units transferred depending on the API.
 
-## 14. Các lỗi dễ gặp
+## 14. Common Mistakes
 
-| Ngộ nhận | Điều đúng |
+| Misconception | Correct fact |
 | --- | --- |
-| “`Reader.transferTo` copy byte.” | Nó chuyển **ký tự** giữa Reader và Writer. |
-| “Giá trị trả về của `Reader.transferTo` là số byte file.” | Không; là số đơn vị ký tự UTF-16 đã chuyển. |
-| “Một Unicode code point luôn bằng một Java `char`.” | Sai; code point ngoài BMP cần surrogate pair gồm hai `char`. |
-| “Một Java `char` luôn tương đương một byte UTF-8.” | Không; encoding có độ dài biến đổi, chẳng hạn UTF-8. |
-| “`Reader` tự đoán chính xác encoding của mọi file.” | Không; phải chọn charset theo hợp đồng dữ liệu. |
-| “`Reader.transferTo` tự tạo byte đầu ra.” | Chỉ khi Writer đích là cầu nối sang byte; việc encode thuộc `OutputStreamWriter`. |
-| “`InputStream.transferTo` và `Reader.transferTo` luôn trả cùng số.” | Không; đếm các đơn vị khác nhau. |
-| “Có thể dùng Reader/Writer copy ảnh/ZIP an toàn.” | Không nên; byte binary có thể bị giải mã sai và mã hóa lại khác. |
-| “Chỉ cần hai đầu UTF-8 thì mọi file binary được giữ nguyên.” | Sai; byte đầu vào có thể không phải UTF-8 hợp lệ. |
-| “`transferTo` tự đóng cả hai luồng.” | Sai; caller quản lý close bằng try-with-resources hoặc hợp đồng riêng. |
-| “`transferTo` luôn flush writer trước khi trả về.” | Không nên dựa vào điều đó; flush/close theo yêu cầu writer. |
-| “`transferTo` luôn reset reader về đầu.” | Không; nó bắt đầu tại vị trí đọc hiện tại. |
-| “`Reader.transferTo` tự thay đổi line endings.” | Không; nó chuyển ký tự theo thứ tự. |
-| “`readLine` và `transferTo` cho output y hệt mọi lúc.” | Không; `readLine` bỏ dấu phân cách dòng trong chuỗi trả về. |
-| “Đọc và encode lại văn bản luôn cho byte gốc, kể cả BOM/lỗi charset.” | Không; muốn copy byte chính xác hãy dùng byte stream. |
-| “`transferTo` thất bại thì writer không có byte/ký tự nào.” | Sai; lỗi có thể xảy ra sau khi đã ghi một phần. |
-| “`Reader.transferTo` hiểu luôn số ký tự hiển thị.” | Không; nó đếm UTF-16 code units, không phải grapheme clusters. |
-| “Dùng `BufferedReader` làm kết quả trả về biến thành số byte.” | Không; buffer không đổi miền dữ liệu. |
+| "`Reader.transferTo` copies bytes." | It transfers **characters** between Reader and Writer. |
+| "Return value of `Reader.transferTo` is the file byte count." | No; it is the number of UTF-16 character units transferred. |
+| "One Unicode code point always equals one Java `char`." | False; non-BMP code points need a surrogate pair of two `char`s. |
+| "One Java `char` always equals one UTF-8 byte." | No; variable-length encodings exist, such as UTF-8. |
+| "`Reader` automatically guesses the exact encoding of any file." | No; you must select the charset per the data contract. |
+| "`Reader.transferTo` produces output bytes itself." | Only when the destination Writer bridges to bytes; encoding belongs to `OutputStreamWriter`. |
+| "`InputStream.transferTo` and `Reader.transferTo` always return the same number." | No; they count different units. |
+| "Reader/Writer can safely copy images/ZIPs." | Should not; binary bytes may be decoded incorrectly and re-encoded differently. |
+| "As long as both ends use UTF-8, any binary file is preserved." | False; input bytes may not be valid UTF-8. |
+| "`transferTo` automatically closes both streams." | False; the caller manages closing via try-with-resources or an explicit contract. |
+| "`transferTo` always flushes the writer before returning." | Do not rely on that; flush/close per writer requirements. |
+| "`transferTo` always resets the reader to the start." | No; it starts at the current read position. |
+| "`Reader.transferTo` changes line endings automatically." | No; it transfers characters in order. |
+| "`readLine` and `transferTo` always yield identical output." | No; `readLine` strips line separators from returned strings. |
+| "Reading and re-encoding text always preserves original bytes, including BOM/charset errors." | No; to copy exact bytes, use byte streams. |
+| "If `transferTo` fails, the writer contains zero bytes/characters." | False; errors can occur after partial writes. |
+| "`Reader.transferTo` knows visible character count." | No; it counts UTF-16 code units, not grapheme clusters. |
+| "Using `BufferedReader` turns the return value into byte count." | No; buffering does not change the data domain. |
 
-## 15. Tình huống áp dụng thực tế
+## 15. Practical Application Scenarios
 
-### 15.1. Sao chép file JSON có encoding xác định
+### 15.1. Copying a JSON file with a known encoding
 
-JSON trên mạng thường được phát dưới dạng UTF-8 theo quy tắc tương ứng. Khi cần đọc/viết **dữ liệu text** và có lý do xử lý ở mức ký tự, dùng Reader/Writer kèm charset rõ. Nhưng nếu nhiệm vụ chỉ là lưu lại đúng **payload byte** nhận được để đối chiếu chữ ký số/hash, hãy giữ bản gốc bằng byte stream. Decode rồi encode lại có thể không giữ đúng dữ liệu dùng để xác thực chữ ký.
+JSON over the network is usually transmitted as UTF-8 per its specification. When reading/writing **text data** and having a reason to process at the character level, use Reader/Writer with an explicit charset. However, if the task is merely to save the exact received **byte payload** for digital signature/hash verification, keep the original using a byte stream. Decoding and re-encoding may fail to preserve the exact bytes used to verify the signature.
 
-### 15.2. Chuyển đổi file từ một charset sang charset khác
+### 15.2. Converting a file from one charset to another
 
-Giả sử hệ thống cần đổi nội dung tệp từ ISO-8859-1 sang UTF-8. `Reader.transferTo` phù hợp làm bước chuyển các ký tự sau khi giải mã:
+Suppose a system needs to convert file content from ISO-8859-1 to UTF-8. `Reader.transferTo` fits well as the step transferring decoded characters:
 
 ~~~java
 try (var reader = new InputStreamReader(input, StandardCharsets.ISO_8859_1);
@@ -632,11 +632,11 @@ try (var reader = new InputStreamReader(input, StandardCharsets.ISO_8859_1);
 }
 ~~~
 
-Cần xác định input thực sự là Latin-1; nếu dữ liệu gốc không dùng charset ấy, quá trình sẽ sai nội dung. Nếu có ký tự không biểu diễn được ở charset đích, chọn chính sách báo lỗi hoặc thay thế như mục 7.3 và 11.2.
+You must confirm the input is truly Latin-1; if source data does not use that charset, the result will be corrupted. If characters cannot be represented in the destination charset, choose an error-reporting or replacement policy as in Sections 7.3 and 11.2.
 
-### 15.3. Sao chép tệp PNG
+### 15.3. Copying a PNG file
 
-Sử dụng:
+Use:
 
 ~~~java
 try (var in = Files.newInputStream(pngPath);
@@ -645,19 +645,19 @@ try (var in = Files.newInputStream(pngPath);
 }
 ~~~
 
-Đây là đoạn trích trong method với `pngPath` và `copyPath` là `Path`. Không dùng `InputStreamReader` và `OutputStreamWriter` cho PNG: đó là dữ liệu binary.
+This is an excerpt inside a method with `Path` variables `pngPath` and `copyPath`. Do not use `InputStreamReader` and `OutputStreamWriter` for PNGs: that is binary data.
 
-### 15.4. Đọc template text rồi xuất sang Writer
+### 15.4. Reading a text template and writing to a Writer
 
-Nếu đã có một `Reader` lấy từ template text và một `Writer` cho response text, `reader.transferTo(writer)` thể hiện đúng ý định chuyển toàn bộ phần ký tự còn lại. Nhưng nếu template cần thay biến, escape HTML, lọc dữ liệu hay biến đổi nội dung, `transferTo` đơn thuần **không thực hiện các xử lý đó**; phải chèn bước xử lý riêng và kiểm tra an toàn ở tầng nghiệp vụ.
+If you already have a `Reader` obtained from a text template and a `Writer` for a text response, `reader.transferTo(writer)` expresses the exact intent of transferring all remaining characters. However, if the template needs variable substitution, HTML escaping, data filtering, or content transformation, `transferTo` alone **does not perform those operations**; you must insert separate processing and security checks at the business layer.
 
-### 15.5. Copy response trên socket
+### 15.5. Copying responses over a socket
 
-Cần cân nhắc ranh giới message và EOF. `transferTo` tiếp tục đọc cho đến khi Reader hết dữ liệu; trên kết nối persistent có nhiều bản tin, một stream có thể không EOF ngay sau bản tin hiện tại. Nếu protocol dùng chiều dài hoặc delimiter, cần cơ chế đọc theo frame; không gọi `transferTo` cho toàn socket với suy nghĩ “nó sẽ tự dừng sau một JSON”.
+Message boundaries and EOF must be considered. `transferTo` keeps reading until the Reader runs out of data; on a persistent connection carrying multiple messages, a stream may not reach EOF immediately after the current message. If the protocol uses a length prefix or delimiter, use a framed reading mechanism; do not call `transferTo` on the whole socket thinking "it will stop automatically after one JSON."
 
-## 16. Bài tập thực hành có đáp án
+## 16. Practical Exercises with Answers
 
-### Câu 1 — Đơn vị trả về
+### Question 1 — Return unit
 
 ~~~java
 var source = new StringReader("ABC");
@@ -665,36 +665,36 @@ var destination = new StringWriter();
 long transferred = source.transferTo(destination);
 ~~~
 
-**Đáp án:** `transferred == 3`. Nó là số đơn vị ký tự, không phải độ dài byte của một charset nào đó.
+**Answer:** `transferred == 3`. It is the number of character units, not the byte length in some charset.
 
-### Câu 2 — UTF-8 và ký tự có dấu
+### Question 2 — UTF-8 and accented characters
 
 ~~~java
 var text = "é";
 var bytes = text.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-**Đáp án:** `text.length() == 1` nhưng `bytes.length == 2`. Nếu truyền `text` qua `StringReader.transferTo(StringWriter)`, kết quả đếm là `1`.
+**Answer:** `text.length() == 1`, yet `bytes.length == 2`. If `text` is transferred via `StringReader.transferTo(StringWriter)`, the count is `1`.
 
-### Câu 3 — Emoji
+### Question 3 — Emoji
 
 ~~~java
 var text = "\uD83D\uDE00";
 ~~~
 
-**Đáp án:** `text.length() == 2`, `text.codePointCount(0,text.length()) == 1`, byte UTF-8 khi mã hóa có độ dài `4`. `Reader.transferTo` chuyển hai đơn vị `char`.
+**Answer:** `text.length() == 2`, `text.codePointCount(0,text.length()) == 1`, and UTF-8 encoded bytes have length `4`. `Reader.transferTo` transfers two `char` units.
 
-### Câu 4 — Byte stream
+### Question 4 — Byte stream
 
 ~~~java
 byte[] input = {0, (byte) 0xFF, 1};
 ~~~
 
-**Hỏi:** Cần copy byte chính xác sang đích, chọn API gì?
+**Question:** Need to copy the exact bytes to destination; which API should be chosen?
 
-**Đáp án:** `InputStream.transferTo(OutputStream)` hoặc API sao chép byte tương đương. Không dùng `Reader`/`Writer` vì `0xFF` không phải UTF-8 hợp lệ đứng riêng.
+**Answer:** `InputStream.transferTo(OutputStream)` or an equivalent byte-copy API. Do not use `Reader`/`Writer` because `0xFF` is not valid standalone UTF-8.
 
-### Câu 5 — Read sau transfer
+### Question 5 — Read after transfer
 
 ~~~java
 var reader = new StringReader("HELLO");
@@ -703,15 +703,15 @@ var out = new StringWriter();
 long n = reader.transferTo(out);
 ~~~
 
-**Đáp án:** `n == 4`, `out.toString().equals("ELLO")` và đọc tiếp từ reader trả EOF `-1` khi transfer hoàn tất thành công.
+**Answer:** `n == 4`, `out.toString().equals("ELLO")`, and reading further from the reader returns EOF `-1` when the transfer completes normally.
 
-### Câu 6 — Thay đổi charset
+### Question 6 — Changing charset
 
-Input mã hóa bằng ISO-8859-1 và output yêu cầu UTF-8. Hỏi: `Reader.transferTo` nên đặt ở đâu?
+Input is encoded in ISO-8859-1 and output requires UTF-8. Question: where should `Reader.transferTo` be placed?
 
-**Đáp án:** Giữa `InputStreamReader(input, ISO_8859_1)` và `OutputStreamWriter(output, UTF_8)`. Reader đếm ký tự đã giải mã; hai đầu byte có độ dài có thể khác.
+**Answer:** Between `InputStreamReader(input, ISO_8859_1)` and `OutputStreamWriter(output, UTF_8)`. The Reader counts decoded characters; the two byte ends may have different lengths.
 
-### Câu 7 — Writer đã đóng chưa?
+### Question 7 — Has the Writer closed yet?
 
 ~~~java
 var source = new StringReader("Hi");
@@ -720,65 +720,65 @@ source.transferTo(destination);
 destination.write("!");
 ~~~
 
-**Đáp án:** Thành công; `transferTo` không đóng Writer. Nếu đích được đệm và cần giao dữ liệu ra ngay, gọi `flush()` theo hợp đồng. Scope sở hữu tài nguyên phải đảm nhận đóng.
+**Answer:** Succeeds; `transferTo` does not close the Writer. If the destination is buffered and data must be delivered immediately, call `flush()` per contract. The scope owning the resources must take responsibility for closing.
 
-### Câu 8 — Dữ liệu binary lỗi charset
+### Question 8 — Binary data with charset error
 
-`new String(binary, UTF_8).getBytes(UTF_8)` không còn giống byte nguồn. Vì sao?
+`new String(binary, UTF_8).getBytes(UTF_8)` no longer matches the source bytes. Why?
 
-**Đáp án:** Byte nguồn có thể không giải mã được thành văn bản UTF-8 hợp lệ, dẫn tới replacement hoặc xử lý lỗi; round-trip ký tự không bảo toàn mọi dãy byte nhị phân.
+**Answer:** Source bytes may fail to decode into valid UTF-8 text, leading to replacement or error handling; character round-trips do not preserve arbitrary binary byte sequences.
 
-### Câu 9 — Copy và số dòng
+### Question 9 — Copying and line breaks
 
-Reader có hai dòng văn bản, một dòng kết thúc bằng CRLF, dòng kia kết thúc bằng LF. Hỏi `transferTo` có tự chuyển cả hai thành newline của hệ điều hành không?
+A Reader has two lines of text, one ending in CRLF and the other ending in LF. Does `transferTo` automatically convert both to the OS newline?
 
-**Đáp án:** Không. Nó chuyển các `char` như được đọc, giữ lại CR và LF. Nếu dùng `readLine` rồi `newLine` mới có khả năng viết lại line endings theo lựa chọn của chương trình.
+**Answer:** No. It transfers `char`s as read, keeping CR and LF. Only using `readLine` followed by `newLine` can rewrite line endings according to the program's choice.
 
-### Câu 10 — Hủy chuyển dữ liệu mạng
+### Question 10 — Canceling network data transfer
 
-`reader.transferTo(writer)` trên socket không có EOF và tiếp tục chặn. Nguyên nhân là gì?
+`reader.transferTo(writer)` on a socket without EOF keeps blocking. What is the cause?
 
-**Đáp án:** Phương thức đọc đến EOF, không có giới hạn byte/char hay timeout riêng. Thiết kế ranh giới message, timeout và cách hủy theo contract của protocol/transport, hoặc vòng lặp đọc có giới hạn.
+**Answer:** The method reads until EOF and has no byte/char limit or built-in timeout. Design message framing, timeouts, and cancellation per the protocol/transport contract, or a bounded read loop.
 
-### Câu 11 — Kết quả khi IOException
+### Question 11 — Result on IOException
 
-Writer đã nhận một phần ký tự rồi ném `IOException`. Có thể tiếp tục và khẳng định file đích còn rỗng không?
+A Writer received some characters and then threw `IOException`. Can you proceed and assert the destination file is still empty?
 
-**Đáp án:** Không. Output có thể đã ghi một phần; cần cleanup hoặc cơ chế xuất bản tệp chỉ khi hoàn thành.
+**Answer:** No. Output may have been partially written; cleanup or a mechanism to publish the file only on completion is required.
 
-### Câu 12 — `String.length` có đo số chữ đang nhìn thấy?
+### Question 12 — Does `String.length` measure visible letters?
 
-**Đáp án:** Không. `String.length` đếm UTF-16 code units, có thể khác code point và số grapheme cluster. `Reader.transferTo` dùng cùng đơn vị đếm ký tự Java trong trường hợp minh họa.
+**Answer:** No. `String.length` counts UTF-16 code units, which can differ from code points and grapheme cluster count. `Reader.transferTo` uses the same Java character counting unit in the illustrated cases.
 
-## 17. Checklist khi review code `Reader.transferTo`
+## 17. Code Review Checklist for `Reader.transferTo`
 
-- [ ] Nguồn là **text** hay **binary**? Nếu binary, có đang dùng sai Reader/Writer không?
-- [ ] Đã xác định charset thực tế của input và định dạng charset output chưa?
-- [ ] Reader/Writer có được khởi tạo và quản lý tài nguyên đúng không?
-- [ ] Có hiểu số `long` trả về của Reader là **số UTF-16 code unit**, không phải số byte/code point?
-- [ ] Có xử lý null, lỗi I/O, output ghi dở và tình huống writer không thể mã hóa ký tự không?
-- [ ] Có dùng charset explicit thay vì vô tình dựa vào default không?
-- [ ] Dữ liệu có chứa emoji/ký tự Unicode ngoài BMP? Có kiểm thử surrogate pair không?
-- [ ] Nếu dữ liệu binary, có kiểm tra bằng `Arrays.equals` hoặc hash byte chứ không kiểm tra chuỗi decode/encode không?
-- [ ] Nếu dùng `BufferedWriter` và còn giữ mở, đã flush khi cần chưa?
-- [ ] Nếu dùng try-with-resources, có rõ ai sở hữu underlying streams không?
-- [ ] Nguồn có EOF xác định không? Có cần timeout/giới hạn kích thước để tránh chuyển vô tận không?
-- [ ] Có cần giữ nguyên BOM, line endings hay byte representation để xác thực chữ ký số không?
-- [ ] Nếu cần chuyển mã, đã chọn policy `REPORT`/`REPLACE` cho dữ liệu lỗi và ký tự đích không hỗ trợ chưa?
-- [ ] Nếu cần chuẩn hóa nội dung, có triển khai bước biến đổi text riêng thay vì kỳ vọng `transferTo` tự xử lý không?
-- [ ] Với file lớn, đã tránh nạp toàn bộ vào `String` khi không cần và đo hiệu năng theo workload chưa?
+- [ ] Is the source **text** or **binary**? If binary, is Reader/Writer being misused?
+- [ ] Have the actual input charset and output format charset been identified?
+- [ ] Are Reader/Writer initialized and resource-managed properly?
+- [ ] Is it understood that the `long` returned by Reader is the **UTF-16 code unit count**, not byte/code point count?
+- [ ] Are null, I/O errors, partially written output, and unencodable-character scenarios handled?
+- [ ] Is an explicit charset used instead of accidentally relying on a default?
+- [ ] Does the data contain emojis/non-BMP Unicode characters? Are surrogate pairs tested?
+- [ ] For binary data, are checks done with `Arrays.equals` or byte hashes rather than decode/encode string comparisons?
+- [ ] If using `BufferedWriter` and keeping it open, is it flushed when needed?
+- [ ] If using try-with-resources, is it clear who owns the underlying streams?
+- [ ] Does the source have a deterministic EOF? Are timeouts/size limits needed to prevent infinite transfers?
+- [ ] Do BOM, line endings, or byte representation need to be preserved intact for digital signature verification?
+- [ ] If transcoding is needed, has a `REPORT`/`REPLACE` policy been chosen for malformed data and unsupported target characters?
+- [ ] If content normalization is required, is a dedicated text-transformation step implemented instead of expecting `transferTo` to handle it?
+- [ ] For large files, have you avoided loading everything into a `String` unnecessarily and benchmarked under the actual workload?
 
-## 18. Tài liệu chính thức còn hiệu lực
+## 18. Authoritative Official References
 
-- [Java SE API — `Reader.transferTo(Writer)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer)): chuyển toàn bộ ký tự còn lại, trả số ký tự, không đóng đầu vào/đầu ra; có từ Java 10.
-- [Java SE API — `InputStream.transferTo(OutputStream)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStream.html#transferTo(java.io.OutputStream)): chuyển các byte, trả số byte; có từ Java 9.
-- [Java SE API — `InputStreamReader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStreamReader.html): cầu nối byte → ký tự, giải mã theo charset.
-- [Java SE API — `OutputStreamWriter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStreamWriter.html): cầu nối ký tự → byte, mã hóa theo charset.
-- [Java SE API — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): các hằng charset chuẩn như UTF-8, ISO-8859-1, UTF-16LE.
-- [Java SE API — `CharsetDecoder` và `CodingErrorAction`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): báo lỗi/thay thế với byte không hợp lệ.
-- [Java SE API — `Files.newBufferedReader` và `newBufferedWriter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): đọc/ghi file văn bản bằng charset xác định.
-- [Java SE API — `Files.copy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): sao chép file byte, không đi qua tầng ký tự.
-- [Java Language Specification — Unicode, Characters và `char`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.1): Java dùng UTF-16 code units cho `char` và source text processing.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): bối cảnh charset mặc định ở JDK 18+, lý do vẫn nên chỉ rõ charset cho định dạng dữ liệu.
+- [Java SE API — `Reader.transferTo(Writer)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Reader.html#transferTo(java.io.Writer)): transfers all remaining characters, returns character count, does not close input/output; since Java 10.
+- [Java SE API — `InputStream.transferTo(OutputStream)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStream.html#transferTo(java.io.OutputStream)): transfers bytes, returns byte count; since Java 9.
+- [Java SE API — `InputStreamReader`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStreamReader.html): byte → character bridge, decoding per charset.
+- [Java SE API — `OutputStreamWriter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStreamWriter.html): character → byte bridge, encoding per charset.
+- [Java SE API — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): standard charset constants such as UTF-8, ISO-8859-1, UTF-16LE.
+- [Java SE API — `CharsetDecoder` and `CodingErrorAction`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html): reporting/replacing malformed bytes.
+- [Java SE API — `Files.newBufferedReader` and `newBufferedWriter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): reading/writing text files with a specified charset.
+- [Java SE API — `Files.copy`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): copying file bytes without passing through the character layer.
+- [Java Language Specification — Unicode, Characters, and `char`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-3.html#jls-3.1): Java uses UTF-16 code units for `char` and source text processing.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): context on default charset in JDK 18+, and why data formats should still specify charset explicitly.
 
-**Tóm lại:** `Reader.transferTo(Writer)` thuộc miền **ký tự** và trả số **UTF-16 code units** được chuyển, còn `InputStream.transferTo(OutputStream)` thuộc miền **byte** và trả số **byte**. Dùng cầu nối `InputStreamReader`/`OutputStreamWriter` khi cần decode/encode có chủ đích, luôn nêu rõ charset, quản lý close/flush và lỗi I/O. Nếu yêu cầu giữ nguyên dữ liệu binary hoặc byte-for-byte, **không đưa dữ liệu qua Reader/Writer**.
+**In summary:** `Reader.transferTo(Writer)` belongs to the **character** domain and returns the number of **UTF-16 code units** transferred, whereas `InputStream.transferTo(OutputStream)` belongs to the **byte** domain and returns the number of **bytes**. Use `InputStreamReader`/`OutputStreamWriter` bridges when intentional decoding/encoding is needed, always specify charsets explicitly, and manage close/flush and I/O errors. If preserving binary data or byte-for-byte fidelity is required, **do not pass the data through Reader/Writer**.

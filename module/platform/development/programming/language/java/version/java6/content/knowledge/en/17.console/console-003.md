@@ -1,171 +1,171 @@
-# Console.readLine: nhập chuỗi có lời nhắc trong Java
+# Console.readLine: Reading Prompted Strings in Java
 
-## 1. Bài toán và ý tưởng
+## 1. Problem and Idea
 
-Ứng dụng dòng lệnh thường cần đặt một câu hỏi trước khi đọc câu trả lời:
+Command-line applications often need to ask a question before reading an answer:
 
 ~~~text
-Tên của bạn: An
-Bạn An ở thành phố nào? Hue
-Xin chào An từ Hue!
+Your name: An
+Which city do you live in, An? Hue
+Hello An from Hue!
 ~~~
 
-Để thực hiện với terminal tương tác, Java cung cấp `java.io.Console`. Hai khả năng cần nắm:
+To work with an interactive terminal, Java provides `java.io.Console`. Two capabilities to master:
 
-- `console.readLine()`: đọc **một dòng** từ console mà **không tự in lời nhắc**.
-- `console.readLine(String format, Object... args)`: **hiển thị một lời nhắc được định dạng**, rồi đọc một dòng trong cùng thao tác ở cấp `Console`.
+- `console.readLine()`: reads **one line** from the console **without printing a prompt**.
+- `console.readLine(String format, Object... args)`: **displays a formatted prompt**, then reads one line within the same `Console`-level operation.
 
-Console được lấy qua `System.console()`, không tạo bằng `new Console()`. Khi JVM không có console thích hợp, `System.console()` có thể trả `null`. Vì thế phải kiểm tra tồn tại console trước khi gọi `readLine` và cần một chính sách rõ ràng cho IDE, file input hoặc pipeline.
+Console is obtained via `System.console()`, never created with `new Console()`. When the JVM lacks a suitable console, `System.console()` can return `null`. You must therefore check console availability before calling `readLine` and define an explicit policy for IDEs, file input, or pipelines.
 
-**Ví dụ nhanh (mã đặt trong `main` hoặc method, không phải file độc lập):**
+**Quick example (code inside `main` or a method, not a standalone file):**
 
 ~~~java
 Console console = System.console();
 if (console == null) {
-    System.err.println("Không có console tương tác.");
+    System.err.println("No interactive console available.");
     return;
 }
 
-String name = console.readLine("Tên của bạn: ");
+String name = console.readLine("Your name: ");
 if (name == null) {
-    System.out.println("Đã hết dữ liệu đầu vào.");
+    System.out.println("End of input reached.");
 } else {
-    System.out.println("Xin chào " + name + "!");
+    System.out.println("Hello " + name + "!");
 }
 ~~~
 
-Cần `import java.io.Console;` và nằm trong method có thể `return`. Khi người dùng gõ `An` rồi nhấn Enter, chuỗi kết quả là `"An"`, **không chứa** ký tự kết thúc dòng.
+This requires `import java.io.Console;` and must be inside a method that can `return`. When the user types `An` and presses Enter, the resulting string is `"An"`, **excluding** line-termination characters.
 
-Bài tập trung vào Java 17+ với hành vi/API còn áp dụng hiện nay. Khi chạy trên toolchain có console provider khác nhau, khả năng có console hoặc echo đầu vào cũng phải được xem xét riêng.
+This lesson focuses on Java 17+ with behaviors and APIs still applicable today. When running on toolchains with different console providers, console availability or input echo must also be considered separately.
 
-## 2. Ba thứ phải phân biệt
+## 2. Three Things to Distinguish
 
-| Thành phần | Vai trò | Điểm cần nhớ |
+| Component | Role | Key Point |
 | --- | --- | --- |
-| `System.console()` | Lấy `Console` gắn với JVM, nếu có | **Có thể là `null`**; không dùng `console.readLine` khi chưa kiểm tra |
-| `Console.readLine()` | Đọc một dòng và trả `String` | Không in prompt; trả `null` nếu EOF |
-| `Console.readLine("Hỏi: ")` | In prompt rồi đọc một dòng | Prompt không tự thêm newline nếu không có `%n` trong format |
-| `Console.readLine("Hỏi %s: ", value)` | In prompt với `Formatter`, rồi đọc | `%s` được thay từ arguments; kiểu và số tham số phải hợp lệ |
-| `System.out.print(...)` rồi `Console.readLine()` | In và đọc qua hai thao tác | Có thể cần `flush()` và không gom thành một thao tác đồng bộ |
-| `BufferedReader.readLine()` | Đọc dòng từ một `Reader` | Hữu ích khi stdin đến từ file/pipe, nhưng không tự in prompt |
-| `Console.readPassword(...)` | Nhập dữ liệu bí mật mà không echo | Trả `char[]`, **không** nên thay bằng `readLine` cho mật khẩu |
+| `System.console()` | Gets the `Console` attached to the JVM, if any | **Can be `null`**; do not call `console.readLine` before checking |
+| `Console.readLine()` | Reads one line and returns `String` | Prints no prompt; returns `null` on EOF |
+| `Console.readLine("Ask: ")` | Prints prompt then reads one line | Prompt does not automatically append a newline unless `%n` is in the format |
+| `Console.readLine("Ask %s: ", value)` | Prints prompt via `Formatter`, then reads | `%s` is substituted from arguments; argument types and count must match |
+| `System.out.print(...)` then `Console.readLine()` | Prints and reads in two separate operations | May require `flush()` and is not combined into one synchronized operation |
+| `BufferedReader.readLine()` | Reads a line from a `Reader` | Useful when stdin comes from a file/pipe, but does not print prompts automatically |
+| `Console.readPassword(...)` | Reads sensitive data without echo | Returns `char[]`, **should not** be replaced by `readLine` for passwords |
 
-Những phương thức `Console.readLine()` và `Console.readLine(String, Object...)` đã tồn tại lâu và vẫn thuộc API chính thức ở Java SE 25; không phải API lỗi thời. `Console.readLine(Locale, String, Object...)` là overload mới hơn **từ JDK 23**, không có trên API `--release 17`; ví dụ chạy trên Java 17 sẽ không dùng overload này.
+`Console.readLine()` and `Console.readLine(String, Object...)` have existed for a long time and remain official APIs in Java SE 25; they are not deprecated. `Console.readLine(Locale, String, Object...)` is a newer overload **from JDK 23**, unavailable on the `--release 17` API; examples targeting Java 17 will not use this overload.
 
-### Dòng kết thúc ở đâu?
+### Where does a line end?
 
-`readLine` đọc tới ranh giới dòng hoặc EOF, bỏ ký tự kết thúc dòng như `\n`, `\r` hoặc `\r\n` khỏi chuỗi trả về. Nó **không tự bỏ** các khoảng trắng bên trái/phải nội dung. Ví dụ người dùng gõ hai dấu cách, chữ `An`, rồi hai dấu cách thì dữ liệu nhận được là `"  An  "`.
+`readLine` reads until a line boundary or EOF, stripping line terminators such as `\n`, `\r`, or `\r\n` from the returned string. It **does not automatically strip** leading or trailing spaces around the content. For instance, if the user types two spaces, `An`, and two spaces, the received data is `"  An  "`.
 
-- Người dùng nhấn **Enter ngay**: thường nhận `""` (chuỗi rỗng), **không phải `null`**.
-- Người dùng chỉ gõ dấu cách: nhận chuỗi không rỗng gồm khoảng trắng, ví dụ `"   "`.
-- Luồng đầu vào đã hết trước khi nhận dòng mới: `null` (EOF).
-- Người dùng nhập `An` và Enter: `"An"`, không có dấu Enter ở cuối.
-- Một lời nhắc không phải phần của dữ liệu trả về; nó được **in ra**, còn input chỉ chứa nội dung người dùng nhập.
+- User presses **Enter immediately**: typically receives `""` (empty string), **not `null`**.
+- User types only spaces: receives a non-empty string of whitespace, e.g., `"   "`.
+- Input stream ends before a new line begins: `null` (EOF).
+- User enters `An` and Enter: `"An"`, with no trailing Enter character.
+- A prompt is not part of the returned data; it is **printed out**, while input contains only what the user entered.
 
-**Không dùng** `if (name == "")` để kiểm tra rỗng: so sánh chuỗi Java cần `name.isEmpty()` hoặc `name.isBlank()` theo yêu cầu nghiệp vụ; luôn xử lý `null` trước.
+**Do not use** `if (name == "")` to check for emptiness: Java string checks require `name.isEmpty()` or `name.isBlank()` depending on business rules; always handle `null` first.
 
-## 3. Cách in lời nhắc bằng overload `readLine(format, args)`
+## 3. Printing Prompts with `readLine(format, args)`
 
 ~~~java
-String user = console.readLine("Tên người dùng: ");
-String project = console.readLine("Dự án của %s: ", user);
-String answer = console.readLine("Mức %d%% mục tiêu: ", 80);
+String user = console.readLine("Username: ");
+String project = console.readLine("%s's project: ", user);
+String answer = console.readLine("Target %d%% level: ", 80);
 ~~~
 
-Đây là **mã minh họa** với `console` đã khác `null`; chương trình thật cần kiểm tra EOF giữa các lần đọc.
+This is **illustrative code** assuming `console` is already non-`null`; real programs must check for EOF between reads.
 
-`format` là chuỗi theo cú pháp `java.util.Formatter`:
+`format` is a string following `java.util.Formatter` syntax:
 
-- `%s`: chèn giá trị dưới dạng chuỗi. Ví dụ `readLine("Xin chào %s, nhập mã: ", "Lan")` hiển thị `Xin chào Lan, nhập mã: `.
-- `%d`: chèn một giá trị số nguyên tương thích với `Formatter`.
-- `%%`: hiển thị **một dấu phần trăm**. Nếu chuỗi format chứa `100%` không được escape, ký tự `%` có thể bị hiểu là mở đầu format specifier và gây lỗi.
-- `%n`: xuống dòng theo hệ điều hành nếu muốn lời nhắc chiếm dòng riêng; với prompt thông thường, nên để dấu cách ở cuối và không thêm `%n` để con trỏ nằm cùng dòng.
-- `args` là `Object...`; số lượng và kiểu argument phải hợp lệ với các format specifier.
+- `%s`: inserts a value as a string. For example, `readLine("Hello %s, enter code: ", "Lan")` displays `Hello Lan, enter code: `.
+- `%d`: inserts an integer value compatible with `Formatter`.
+- `%%`: displays **a literal percent sign**. If a format string contains an unescaped `100%`, the `%` character may be parsed as starting a format specifier and cause an error.
+- `%n`: platform-specific line break if the prompt should occupy its own line; for typical prompts, leave a trailing space without `%n` so the cursor stays on the same line.
+- `args` is `Object...`; argument count and types must match the format specifiers.
 
-### Prompt cố định tốt hơn format do người dùng nhập
+### Fixed Prompts Are Better Than User-Supplied Formats
 
-Không lấy dữ liệu không tin cậy dùng **trực tiếp làm format string**:
+Never pass untrusted data **directly as the format string**:
 
 ~~~java
-// Sai: dữ liệu do người dùng đưa có thể chứa %d, %s hoặc cú pháp format lỗi.
+// Wrong: user-supplied data may contain %d, %s, or malformed format syntax.
 String result = console.readLine(userSuppliedPrompt);
 ~~~
 
-Dùng format **được ứng dụng kiểm soát**, dữ liệu động là argument:
+Use an **application-controlled** format and pass dynamic data as an argument:
 
 ~~~java
-// Tốt hơn: dấu % trong promptValue không bị phân tích như format specifier.
+// Better: % characters inside promptValue will not be parsed as format specifiers.
 String result = console.readLine("%s: ", promptValue);
 ~~~
 
-Hai đoạn là **mã ghép vào ngữ cảnh**. Ngoài việc dùng `%s`, vẫn cần giới hạn và kiểm soát các ký tự xuống dòng/control/escape trong `promptValue` khi đến từ bên ngoài, vì chúng có thể làm rối giao diện terminal hoặc log.
+Both snippets are **context-dependent fragments**. Even when using `%s`, you should still restrict and sanitize newlines/control/escape characters in `promptValue` when it comes from external input, as they can corrupt terminal UI or logs.
 
-**Lỗi format** như thiếu argument cho `%s` hoặc dùng sai conversion có thể ném `IllegalFormatException` **trước khi có dữ liệu nhập**. Đừng nhầm exception của format với `null` (EOF) hoặc chuỗi rỗng.
+**Format errors** such as missing an argument for `%s` or an invalid conversion can throw `IllegalFormatException` **before any input is read**. Do not confuse a formatting exception with `null` (EOF) or an empty string.
 
-### So sánh với `printf` rồi `readLine()`
+### Comparing with `printf` followed by `readLine()`
 
-Cách sau vẫn hợp lệ:
+The following remains valid:
 
 ~~~java
-console.printf("Tên của bạn: ");
+console.printf("Your name: ");
 String user = console.readLine();
 ~~~
 
-Tuy nhiên hai lời gọi là hai thao tác riêng biệt, nên nếu nhiều thread cùng tương tác trên một console, prompt và thao tác đọc có thể bị xen kẽ với những thao tác khác. Overload `console.readLine("Tên của bạn: ")` thường rõ ràng và thuận tiện hơn, vì nó tạo lời nhắc rồi đọc trong một lời gọi. Javadoc mô tả các thao tác đọc/ghi/format của `Console` được đồng bộ để hoàn tất các thao tác quan trọng; điều này **không** biến cả hội thoại nhiều câu hỏi thành một transaction.
+However, the two calls are separate operations, so if multiple threads interact with the same console, the prompt and read could interleave with other operations. The `console.readLine("Your name: ")` overload is usually clearer and more convenient because it formats the prompt and reads in a single call. The Javadoc notes that `Console` read/write/format operations are synchronized to ensure critical operations complete atomically; this does **not** make an entire multi-question conversation a single transaction.
 
-## 4. Lấy console và chính sách khi không có terminal
+## 4. Obtaining Console and Policy When No Terminal Exists
 
 ~~~java
 Console console = System.console();
 if (console == null) {
-    // Chọn một trong hai: thông báo cần terminal, hoặc đọc từ System.in.
-    System.err.println("Ứng dụng này cần terminal tương tác.");
+    // Choose one: report that a terminal is required, or read from System.in.
+    System.err.println("This application requires an interactive terminal.");
     return;
 }
-String input = console.readLine("Nhập mã: ");
+String input = console.readLine("Enter code: ");
 ~~~
 
-Đây là đoạn minh họa, `return` yêu cầu nó ở trong method.
+This is an illustrative snippet; `return` requires it to be inside a method.
 
-### Tại sao `System.console()` lại có thể bằng `null`?
+### Why can `System.console()` be `null`?
 
-Console phụ thuộc vào **cách JVM được khởi chạy và nhà cung cấp console**. Chương trình chạy từ terminal có stdin/stdout thực có cơ hội nhận `Console`. Chạy trong IDE, automated tests, server, scheduler, container không có terminal, hoặc khi chuyển hướng input/output có thể cho kết quả khác.
+Console availability depends on **how the JVM was launched and the console provider**. Running from a terminal with real stdin/stdout has a chance of obtaining a `Console`. Running in IDEs, automated tests, servers, schedulers, terminal-less containers, or with redirected input/output can yield a different outcome.
 
-**Chi tiết phiên bản đáng chú ý:**
+**Notable version details:**
 
-- Với API Java 17, code phải kiểm tra `System.console() != null` trước khi gọi `readLine`; tuy vậy không dùng kết quả đó làm bằng chứng bảo mật rằng chắc chắn có một terminal thật.
-- Từ **JDK 22**, API có `Console.isTerminal()` để hỏi rõ đối tượng `Console` có gắn với terminal hay không. Phương thức này **không tồn tại khi compile với `--release 17`**.
-- Một số triển khai **JDK 22–24** dùng console provider dựa trên JLine và có thể trả `Console` ngay cả khi I/O đã chuyển hướng. Vì vậy `console != null` không bảo đảm đang có người gõ trực tiếp.
-- **JDK 25 mặc định** chuyển khỏi JLine provider; hành vi khi redirect thường quay về `System.console() == null`. Tuy nhiên có thể có provider được cấu hình riêng, nên đừng dựa vào sự khác nhau về bản JDK để suy luận thay cho test môi trường thực.
-- Với script/CI, nên có đường chạy qua `System.in` hoặc một lựa chọn CLI như `--stdin`, tránh phụ thuộc vào cách JVM quyết định tạo `Console`.
+- With Java 17 APIs, code must check `System.console() != null` before calling `readLine`; however, do not use that check as security proof that a real terminal is present.
+- Since **JDK 22**, the API includes `Console.isTerminal()` to explicitly query whether the `Console` object is attached to a terminal. This method **does not exist when compiling with `--release 17`**.
+- Some **JDK 22–24** implementations use a JLine-based console provider and may return a `Console` even when I/O is redirected. Thus `console != null` does not guarantee a human is typing directly.
+- **JDK 25 by default** moved away from the JLine provider; behavior under redirection generally returns to `System.console() == null`. However, custom providers can be configured, so do not rely on JDK version differences instead of testing the actual environment.
+- For scripts/CI, provide a path using `System.in` or a CLI option like `--stdin`, avoiding reliance on how the JVM decides to create `Console`.
 
-Nếu môi trường bắt buộc **terminal thật** và ứng dụng chỉ hỗ trợ JDK 22+, có thể kiểm tra `console != null && console.isTerminal()`; nhưng không copy dòng gọi `isTerminal()` vào chương trình nhắm `--release 17` vì nó không biên dịch với API target ấy.
+If an environment strictly requires a **real terminal** and the app only supports JDK 22+, you can check `console != null && console.isTerminal()`; however, never copy a call to `isTerminal()` into a program targeting `--release 17` because it will not compile against that API target.
 
-### Đọc từ stdin khi không có Console
+### Reading from stdin When Console Is Unavailable
 
 ~~~java
 BufferedReader reader = new BufferedReader(
         new InputStreamReader(System.in, StandardCharsets.UTF_8));
 
-System.out.print("Tên: ");
+System.out.print("Name: ");
 System.out.flush();
-String name = reader.readLine();  // có thể null khi EOF
+String name = reader.readLine();  // may be null on EOF
 ~~~
 
-Đây là mã minh họa cần import `java.io.BufferedReader`, `java.io.InputStreamReader`, `java.nio.charset.StandardCharsets` và xử lý/khai báo `IOException`. Nó đọc được input từ file/pipe; `BufferedReader` **không in prompt hộ bạn**. Việc cố định UTF-8 ở đây giả định đầu vào có encoding UTF-8; với chương trình triển khai thực, phải đồng bộ encoding với nguồn dữ liệu, không tự tin mọi terminal/file đều UTF-8. Java `Console` tự sử dụng encoding do môi trường cung cấp cho console; `Console.charset()` trả charset cho **output**, không phải lời hứa rằng mọi stdin đều có cùng encoding.
+This illustrative snippet requires importing `java.io.BufferedReader`, `java.io.InputStreamReader`, `java.nio.charset.StandardCharsets` and handling/declaring `IOException`. It reads input from files/pipes; `BufferedReader` **does not print a prompt for you**. Hardcoding UTF-8 here assumes the input is UTF-8 encoded; in production programs, align the encoding with the data source rather than assuming every terminal/file is UTF-8. Java's `Console` automatically uses the encoding provided by the environment for the console; `Console.charset()` returns the charset for **output**, not a promise that all stdin uses the same encoding.
 
-Khi dùng `System.in`, **tạo một BufferedReader và dùng thống nhất**. Đừng tạo lại nhiều buffered reader hoặc trộn với `Scanner`/`System.in.read()` cho cùng input mà không có chủ đích: buffer có thể đã đọc trước dữ liệu làm những lời gọi sau có vẻ “mất input”. Trong ứng dụng nhỏ, thường không cần đóng `System.in` vì nó thuộc quyền quản lý của runtime/quy trình gọi.
+When using `System.in`, **create one `BufferedReader` and use it consistently**. Do not recreate multiple buffered readers or mix with `Scanner`/`System.in.read()` on the same input unintentionally: buffering can read ahead and make subsequent calls appear to "lose input". In small apps, you normally do not need to close `System.in` as it is owned by the runtime/caller process.
 
-## 5. Chương trình Java 17+ đầy đủ: nhập hai chuỗi có lời nhắc
+## 5. Complete Java 17+ Program: Reading Two Prompted Strings
 
-Mã dưới đây hỗ trợ **hai chế độ**:
+The code below supports **two modes**:
 
-1. Mặc định: thử `System.console()` và dùng `console.readLine(format, args)` nếu có.
-2. Khi `Console` không có, hoặc truyền `--stdin`: in lời nhắc bằng `System.out.printf`, đọc bằng **một** `BufferedReader` trên `System.in`. `--stdin` là **tham số riêng của chương trình ví dụ**, không phải option của JVM hay của `java.io.Console`. Nó giúp kiểm thử bằng file/pipe mà không phụ thuộc khác biệt giữa console providers/JDK.
+1. Default: tries `System.console()` and uses `console.readLine(format, args)` if present.
+2. When `Console` is absent, or `--stdin` is passed: prints the prompt using `System.out.printf`, and reads using **a single** `BufferedReader` on `System.in`. `--stdin` is an **example-specific flag**, not a JVM or `java.io.Console` option. It helps test via files/pipes independent of differences across console providers and JDKs.
 
-Ở chế độ đọc stdin, chương trình tự thêm một dòng mới **sau mỗi lượt đọc**, vì dữ liệu từ pipe không được terminal echo; vì thế output được trình bày thành từng dòng rõ ràng. Với console tương tác, nó **không** thêm dòng mới: khi người dùng nhấn Enter, terminal thông thường đã đưa con trỏ sang dòng tiếp theo.
+In stdin mode, the program adds a newline **after each read**, because piped data is not echoed by a terminal; this keeps output cleanly separated into lines. With an interactive console, it does **not** add a newline: when the user presses Enter, a normal terminal already moves the cursor to the next line.
 
-Tạo file **`ConsolePromptDemo.java`** với **toàn bộ nội dung**:
+Create the file **`ConsolePromptDemo.java`** with the **full contents**:
 
 ~~~java
 import java.io.BufferedReader;
@@ -196,113 +196,113 @@ public final class ConsolePromptDemo {
                         System.in, StandardCharsets.UTF_8))
                 : null;
 
-        String rawName = ask(console, stdin, "Tên của bạn: ");
+        String rawName = ask(console, stdin, "Your name: ");
         if (rawName == null) {
-            System.out.println("EOF: không có tên.");
+            System.out.println("EOF: no name.");
             return;
         }
         String name = rawName.strip();
         if (name.isEmpty()) {
-            System.out.println("Tên không được để trống.");
+            System.out.println("Name cannot be blank.");
             return;
         }
 
-        String rawCity = ask(console, stdin, "Bạn %s ở thành phố nào? ", name);
+        String rawCity = ask(console, stdin, "Which city do you live in, %s? ", name);
         if (rawCity == null) {
-            System.out.println("EOF: không có thành phố.");
+            System.out.println("EOF: no city.");
             return;
         }
         String city = rawCity.strip();
         if (city.isEmpty()) {
-            System.out.println("Thành phố không được để trống.");
+            System.out.println("City cannot be blank.");
             return;
         }
-        System.out.printf("Xin chào %s từ %s!%n", name, city);
+        System.out.printf("Hello %s from %s!%n", name, city);
     }
 }
 ~~~
 
-**Giải thích cơ chế:**
+**Mechanism explanation:**
 
-1. `System.console()` trả `Console` nếu provider và môi trường cung cấp. Với tham số `--stdin`, chương trình **chủ động không sử dụng console**.
-2. `ask(...)` là một helper gom logic tạo prompt. Nhánh console dùng đúng `readLine(format, args)`; nhánh stdin dùng `System.out.printf + flush + BufferedReader.readLine`.
-3. `stdin` chỉ được tạo khi không dùng console. Do đó chương trình **không đọc chéo hai reader** trên cùng luồng input.
-4. `rawName == null` biểu thị EOF. Dòng rỗng sau khi `strip()` thì được báo là dữ liệu không hợp lệ. `String.strip()` có trên Java 11+, vì vậy hợp lệ với Java 17.
-5. Prompt thứ hai truyền `name` qua `%s`, là ví dụ cụ thể của lời nhắc có argument. Nó không biến tên user thành format string.
-6. Không có cách làm nào trong đây bắt buộc class `Console` tồn tại lúc chạy; khi không có, chương trình vẫn có thể đọc stdin. Việc console đọc/ghi có thể ném `IOError`; stdin fallback có thể ném `IOException`.
-7. Đây là **chương trình minh họa để học**, chưa phải form production có giới hạn độ dài input, rate limit, retry hay lọc terminal control characters.
+1. `System.console()` returns a `Console` if the provider and environment supply one. With `--stdin`, the program **intentionally skips using the console**.
+2. `ask(...)` is a helper consolidating prompt creation. The console branch calls `readLine(format, args)` directly; the stdin branch uses `System.out.printf + flush + BufferedReader.readLine`.
+3. `stdin` is only created when console is not used. Therefore the program **never reads across two readers** on the same input stream.
+4. `rawName == null` indicates EOF. A line that is empty after `strip()` is reported as invalid input. `String.strip()` exists in Java 11+, making it valid in Java 17.
+5. The second prompt passes `name` via `%s`, giving a concrete example of a prompt with an argument. It does not turn the username into a format string.
+6. Nothing here requires `Console` to exist at runtime; when absent, the program can still read stdin. Console read/write can throw `IOError`; stdin fallback can throw `IOException`.
+7. This is a **learning demo**, not a production form with input length limits, rate limiting, retries, or terminal control-character filtering.
 
-### 5.1. Biên dịch và chạy tương tác
+### 5.1. Compiling and Running Interactively
 
-Dùng JDK 17+ trong terminal của hệ điều hành:
+Using JDK 17+ in the OS terminal:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 ConsolePromptDemo.java
 java ConsolePromptDemo
 ~~~
 
-**Ví dụ tương tác minh họa** khi người dùng tự gõ `An` và `Hue` (dòng user nhập được terminal echo nếu console thực có hỗ trợ echo):
+**Illustrative interactive run** when the user types `An` and `Hue` (user-typed lines are echoed by the terminal if the real console supports echo):
 
 ~~~text
-Tên của bạn: An
-Bạn An ở thành phố nào? Hue
-Xin chào An từ Hue!
+Your name: An
+Which city do you live in, An? Hue
+Hello An from Hue!
 ~~~
 
-Ba dòng trên là **transcript màn hình**, không phải stdout cố định khi không có input; lời nhắc là phần ứng dụng in, còn `An` và `Hue` do người dùng gõ. Trên terminal, cách hiển thị ký tự có thể khác nhau tùy platform/console provider.
+Those three lines are a **screen transcript**, not fixed stdout when no input is given; prompts are printed by the application, while `An` and `Hue` are typed by the user. In terminals, character rendering can vary by platform and console provider.
 
-### 5.2. Chạy tự động bằng input qua pipe hoặc file
+### 5.2. Automated Execution Using Pipe or File Input
 
-Ở Bash/Linux/macOS, để cung cấp hai dòng bằng pipeline, ghi:
+In Bash/Linux/macOS, to supply two lines via pipeline, run:
 
 ~~~bash
 printf 'An\nHue\n' | java ConsolePromptDemo --stdin
 ~~~
 
-**Stdout chính xác** trong chế độ `--stdin` với input trên:
+**Exact stdout** in `--stdin` mode with the input above:
 
 ~~~text
-Tên của bạn: 
-Bạn An ở thành phố nào? 
-Xin chào An từ Hue!
+Your name: 
+Which city do you live in, An? 
+Hello An from Hue!
 ~~~
 
-Trên PowerShell/Windows, cách dễ kiểm soát encoding là tạo file văn bản UTF-8 không BOM có **đúng hai dòng** `An` và `Hue`, sau đó chạy qua `cmd.exe` redirection hoặc bằng cơ chế redirect input thích hợp. Cú pháp `<` trong lệnh sau thuộc **cmd.exe**, không phải cú pháp redirection của Windows PowerShell 5.1:
+On PowerShell/Windows, an easy way to control encoding is creating a UTF-8 text file without BOM containing **exactly two lines** `An` and `Hue`, then running via `cmd.exe` redirection or an appropriate input-redirection mechanism. The `<` syntax in the command below belongs to **cmd.exe**, not Windows PowerShell 5.1 redirection syntax:
 
 ~~~bat
 java ConsolePromptDemo --stdin < input.txt
 ~~~
 
-Đây là cơ chế đặc biệt hữu ích khi chạy unit/integration test hoặc CI vì không phụ thuộc có console thật. Với file input, `readLine` không echo nội dung file, nên chương trình thêm newline sau mỗi prompt.
+This mechanism is especially useful in unit/integration tests or CI since it does not depend on having a real console. With file input, `readLine` does not echo file contents, so the program adds a newline after each prompt.
 
-### 5.3. Những trường hợp biên cần kiểm thử
+### 5.3. Edge Cases to Test
 
-**Chỉ có một dòng trống** (tức file chứa đúng một newline) → stdout:
-
-~~~text
-Tên của bạn: 
-Tên không được để trống.
-~~~
-
-**Input rỗng hoàn toàn** (EOF ngay) → stdout:
+**Only one blank line** (i.e., file contains a single newline) -> stdout:
 
 ~~~text
-Tên của bạn: 
-EOF: không có tên.
+Your name: 
+Name cannot be blank.
 ~~~
 
-**Hai dòng hợp lệ** (`An` rồi `Hue`) → có câu chào như phần 5.2.
+**Completely empty input** (immediate EOF) -> stdout:
 
-Ba trường hợp trên đã được thử với **JDK 24, biên dịch `--release 17`**, sử dụng input file trong chế độ `--stdin`. Các dòng **không** chứa nội dung người nhập sau prompt vì đây là output của đường pipe chứ không phải phiên terminal echo.
+~~~text
+Your name: 
+EOF: no name.
+~~~
 
-Trong ứng dụng thật, có thể muốn hỏi lại nếu người dùng nhập rỗng, nhưng cần đặt giới hạn số lần và xử lý EOF để tránh vòng lặp vô hạn:
+**Two valid lines** (`An` then `Hue`) -> prints the greeting shown in section 5.2.
+
+All three cases above were tested on **JDK 24, compiled with `--release 17`**, using input files in `--stdin` mode. The lines do **not** show user-entered text after the prompt because this is pipe-path output rather than an echoing terminal session.
+
+In a real application, you may want to re-prompt if the user enters blank input, while enforcing an attempt limit and handling EOF to avoid an infinite loop:
 
 ~~~java
-// Mã minh họa trong ngữ cảnh có helper ask(...) và biến console/stdin.
+// Illustrative code in a context with helper ask(...) and console/stdin variables.
 String value = null;
 for (int attempt = 0; attempt < 3; attempt++) {
-    String line = ask(console, stdin, "Nhập mã: ");
-    if (line == null) break;            // EOF: không hỏi lại mãi
+    String line = ask(console, stdin, "Enter code: ");
+    if (line == null) break;            // EOF: do not loop forever
     if (!line.isBlank()) {
         value = line.strip();
         break;
@@ -310,124 +310,124 @@ for (int attempt = 0; attempt < 3; attempt++) {
 }
 ~~~
 
-Đây là **đoạn rời**, không copy trực tiếp ngoài method nếu chưa khai báo các biến. Tùy yêu cầu, đừng dùng `strip()` nếu khoảng trắng đầu/cuối là **dữ liệu có ý nghĩa**, ví dụ tên tệp có khoảng trắng hoặc câu trả lời cần giữ nguyên.
+This is an **excerpt**, not meant to be copied outside a method without declaring variables. Depending on requirements, do not call `strip()` if leading/trailing spaces are **meaningful data**, such as filenames with spaces or answers that must be preserved verbatim.
 
-## 6. Dữ liệu nhạy cảm: `readLine` không thay thế `readPassword`
+## 6. Sensitive Data: `readLine` Does Not Replace `readPassword`
 
-`Console.readLine()` thường cho phép **echo ký tự nhập** lên terminal. Với mật khẩu, token hoặc passphrase, hãy dùng `readPassword`, được thiết kế để đọc khi echo tắt và trả về `char[]`. Không đưa password vào `readLine` rồi chỉ “ẩn khi in ra”, vì input có thể đã hiển thị trước đó.
+`Console.readLine()` usually allows **typed characters to echo** on the terminal. For passwords, tokens, or passphrases, use `readPassword`, which is designed to read with echo disabled and return `char[]`. Do not read a password with `readLine` and merely "hide it when printing", since input may already have been displayed while typing.
 
 ~~~java
 Console console = System.console();
 if (console == null) {
-    throw new IllegalStateException("Cần terminal để nhập mật khẩu an toàn.");
+    throw new IllegalStateException("Terminal required for secure password entry.");
 }
 
-char[] password = console.readPassword("Mật khẩu: ");
+char[] password = console.readPassword("Password: ");
 if (password == null) {
-    throw new IllegalStateException("EOF khi nhập mật khẩu.");
+    throw new IllegalStateException("EOF while reading password.");
 }
 try {
-    // Xác thực thông qua cơ chế phù hợp; không in hoặc ghi log password.
+    // Authenticate through an appropriate mechanism; never print or log password.
 } finally {
     java.util.Arrays.fill(password, '\0');
 }
 ~~~
 
-Đây là **mã minh họa tích hợp vào ứng dụng**, phần xác thực phải được triển khai riêng theo yêu cầu bảo mật. Xóa nội dung mảng ký tự giúp giảm thời gian dữ liệu nhạy cảm còn hiện diện trong memory; nó không bảo đảm mọi bản sao nội bộ của dữ liệu đều đã bị loại bỏ. Không tạo `new String(password)` một cách không cần thiết vì `String` là immutable và khó xóa khỏi memory có chủ đích.
+This is **illustrative integration code**; actual authentication must be implemented separately per security requirements. Clearing the character array reduces how long sensitive data remains in memory; it does not guarantee every internal copy of the data has been purged. Do not unnecessarily create `new String(password)`, as `String` is immutable and hard to erase deliberately from memory.
 
-Nếu `System.console() == null`, **không** tự động fallback sang `System.in`/`BufferedReader` cho mật khẩu rồi tuyên bố vẫn có no-echo. Với stdin redirect, bí mật có thể đã nằm trong script/file/log hoặc hệ thống shell; dùng giải pháp secure secret provisioning phù hợp.
+If `System.console() == null`, **do not** automatically fall back to `System.in`/`BufferedReader` for passwords and claim no-echo still holds. With redirected stdin, the secret may already sit in scripts/files/logs or shell history; use an appropriate secure secret-provisioning solution.
 
-## 7. Ngoại lệ và lỗi thường gặp
+## 7. Exceptions and Common Errors
 
-### Hai loại lỗi khác nhau
+### Two Distinct Error Types
 
-`Console.readLine(format, args)` có thể gây:
+`Console.readLine(format, args)` can trigger:
 
-- **`IllegalFormatException`**: format specifier không hợp lệ, sai kiểu hoặc thiếu argument; đây là lỗi **lập trình lời nhắc**, không phải user nhập sai.
-- **`IOError`**: có lỗi I/O trong quá trình đọc console. Đây là `Error` thuộc Java I/O API, không phải `IOException` checked exception. Đừng biến mọi lỗi I/O thành dòng trống và tiếp tục vô hạn.
+- **`IllegalFormatException`**: invalid format specifier, wrong type, or missing argument; this is a **prompt-programming bug**, not invalid user input.
+- **`IOError`**: an I/O error occurred while reading the console. This is an `Error` in the Java I/O API, not a checked `IOException`. Do not turn every I/O error into an empty line and loop forever.
 
-`BufferedReader.readLine()` trong nhánh fallback có thể ném **`IOException`** (checked) và cũng trả `null` khi EOF. Vì vậy helper trong ví dụ khai báo `throws IOException` nhưng `Console.readLine` vẫn có khả năng ném `IOError` unchecked khi backend console gặp sự cố.
+`BufferedReader.readLine()` in the fallback branch can throw **`IOException`** (checked) and also returns `null` on EOF. Thus the helper in the example declares `throws IOException`, while `Console.readLine` can still throw unchecked `IOError` if the console backend fails.
 
-### Lỗi phổ biến và cách sửa
+### Common Mistakes and Fixes
 
-| Sai lầm | Điều xảy ra | Cách sửa |
+| Mistake | What Happens | Fix |
 | --- | --- | --- |
-| `System.console().readLine("Tên: ")` không kiểm tra | `NullPointerException` khi JVM không có console | Lấy console và kiểm tra `null` trước |
-| Nghĩ `readLine()` tự in câu hỏi | Chương trình chờ input mà không có prompt | Dùng `readLine("Câu hỏi: ")` |
-| Dùng `readLine("Tỷ lệ 100%: ")` | `%` có thể bị phân tích là format specifier không hợp lệ | Viết `100%%` |
-| Đọc `null` rồi gọi `strip()` hoặc `length()` | `NullPointerException` khi EOF | Kiểm tra `null` trước |
-| Dùng `name == ""` | So sánh object reference, không so sánh nội dung | `name.isEmpty()` / `isBlank()` sau null check |
-| Hiểu `""` là EOF | Bỏ qua trường hợp chỉ nhấn Enter | Phân biệt `null` và chuỗi rỗng |
-| Bảo đảm console tồn tại trong IDE/CI | Chương trình lỗi hoặc chờ input mãi | Có đường stdin fallback, hoặc thông báo cần terminal |
-| Dùng `console != null` làm phép kiểm terminal tuyệt đối trên mọi JDK | JDK 22–24 có provider trả console cả khi redirect | Nếu chỉ nhắm JDK 22+, dùng `isTerminal()` khi cần; thử môi trường thực |
-| Mix `Scanner` và `BufferedReader` trên cùng `System.in` | Đệm dữ liệu có thể làm những lần đọc sau không như dự kiến | Dùng một reader nhất quán |
-| Không `flush()` sau `System.out.print` | Lời nhắc có thể chưa hiện trước khi chương trình chờ input | Flush đầu ra khi dùng print + read riêng |
-| Dùng `readLine` đọc mật khẩu | Input có thể được echo | Dùng `readPassword` và xóa `char[]` |
-| Gọi `Integer.parseInt(console.readLine(...))` mà không kiểm tra | Null, rỗng hoặc chữ không phải số gây exception | Kiểm tra null/blank và bắt `NumberFormatException` phù hợp |
-| Xem input là dữ liệu tin cậy | Có thể có control characters hoặc input rất dài | Kiểm tra size, chuẩn hóa theo mục đích và không log bí mật |
+| Unchecked `System.console().readLine("Name: ")` | `NullPointerException` when the JVM has no console | Get console and check `null` first |
+| Assuming `readLine()` prints a question automatically | Program waits for input without any prompt | Use `readLine("Question: ")` |
+| Using `readLine("Rate 100%: ")` | `%` may be parsed as an invalid format specifier | Write `100%%` |
+| Reading `null` then calling `strip()` or `length()` | `NullPointerException` on EOF | Check `null` first |
+| Using `name == ""` | Compares object references, not content | `name.isEmpty()` / `isBlank()` after null check |
+| Treating `""` as EOF | Skips the case where user simply pressed Enter | Distinguish `null` from empty string |
+| Assuming console exists in IDE/CI | Program fails or hangs waiting for input | Provide an stdin fallback path or report terminal requirement |
+| Using `console != null` as an absolute terminal check across all JDKs | JDK 22–24 includes a provider returning console even when redirected | If targeting JDK 22+ only, use `isTerminal()` when needed; test real environments |
+| Mixing `Scanner` and `BufferedReader` on the same `System.in` | Buffering can make subsequent reads behave unexpectedly | Use one consistent reader |
+| Missing `flush()` after `System.out.print` | Prompt may not appear before waiting for input | Flush output when print and read are separate |
+| Using `readLine` to read passwords | Input may echo | Use `readPassword` and clear `char[]` |
+| Calling `Integer.parseInt(console.readLine(...))` unchecked | Null, empty, or non-numeric text throws exceptions | Check null/blank and catch `NumberFormatException` properly |
+| Treating input as trusted data | May contain control characters or excessive length | Validate size, normalize for purpose, never log secrets |
 
-### Không dùng format string động tùy tiện
+### Never Use Arbitrary Dynamic Format Strings
 
-Ví dụ người dùng đặt nhãn `"100% hoàn thành"` rồi ứng dụng gọi:
+For instance, if a user sets a label `"100% complete"` and the app calls:
 
 ~~~java
 String answer = console.readLine(userLabel);
 ~~~
 
-Có thể gây format error vì dấu `%` trong nhãn. Dùng `console.readLine("%s", userLabel)` nếu muốn in chính giá trị label mà không để `Formatter` diễn giải các ký hiệu `%`. Nhưng vẫn phải xử lý việc nhãn có thể chứa newline hoặc ký tự điều khiển terminal.
+This can cause a format error due to `%` in the label. Use `console.readLine("%s", userLabel)` to print the exact label value without `Formatter` interpreting `%` signs. Still, you must handle the possibility of newlines or terminal control characters in the label.
 
-## 8. Khi nào chọn Console, BufferedReader hoặc Scanner?
+## 8. When to Choose Console, BufferedReader, or Scanner?
 
-| Nhu cầu | API thường phù hợp | Lý do |
+| Need | Typically Suitable API | Reason |
 | --- | --- | --- |
-| CLI hỏi từng dòng với prompt và terminal thật | `Console.readLine(format, args)` | Một lời gọi cho prompt và input |
-| CLI cần nhập password không echo | `Console.readPassword(format, args)` | API chuyên biệt cho dữ liệu nhạy cảm |
-| File, pipe, subprocess, batch script, CI | `BufferedReader` trên `System.in` | Không phụ thuộc console terminal |
-| Nhập token/số/phân tách theo delimiter | `Scanner` nếu cần khả năng parse | Nhiều thao tác parsing hơn so với line-based read |
-| Command-line options không cần prompt | `main(String[] args)` / parser CLI | Không yêu cầu tương tác |
-| HTTP service / GUI | Framework/API input của môi trường | Console thường không có và có thể block server thread |
+| CLI asking line-by-line with prompts on a real terminal | `Console.readLine(format, args)` | Single call for prompt and input |
+| CLI needing non-echoing password input | `Console.readPassword(format, args)` | Dedicated API for sensitive data |
+| Files, pipes, subprocesses, batch scripts, CI | `BufferedReader` on `System.in` | Independent of console terminal |
+| Reading delimiter-separated tokens/numbers | `Scanner` if parsing features are needed | More parsing helpers than line-based reads |
+| Command-line options needing no prompts | `main(String[] args)` / CLI parser | Non-interactive |
+| HTTP service / GUI | Environment's framework/input API | Console is usually absent and would block server threads |
 
-Một chương trình Java có thể hỗ trợ **cả chế độ tương tác lẫn chế độ batch**; quan trọng là chính sách được nói rõ. Tránh bắt người dùng automation gõ câu trả lời cho prompt, và tránh coi mỗi process có stdin như đang có console tương tác.
+A Java program can support **both interactive and batch modes**; the key is making the policy explicit. Avoid forcing automation users to answer prompts, and avoid assuming every process with stdin has an interactive console.
 
-### Đồng thời và blocking
+### Concurrency and Blocking
 
-`Console.readLine` là thao tác **blocking** cho đến khi có dòng/EOF hoặc lỗi I/O. Nhiều thread cùng dùng console dễ gây trải nghiệm khó hiểu dù API có đồng bộ nội bộ. Nên dùng **một luồng điều phối hội thoại**; nếu cần timeout/cancel, phải thiết kế theo cách kiểm soát input phù hợp thay vì giả định interrupt lúc nào cũng ngắt được mọi lệnh đọc terminal.
+`Console.readLine` is a **blocking** operation until a line/EOF or I/O error arrives. Multiple threads sharing the console create confusing UX even though the API synchronizes internally. Use **one thread to coordinate dialog**; if timeout/cancellation is required, design an input-control architecture rather than assuming interrupt will cleanly unblock every terminal read.
 
-Một prompt không tự đảm bảo dữ liệu được nhập đúng. Ở mức ứng dụng cần đặt validation, giới hạn độ dài, số lần thử và xử lý EOF/exit rõ ràng. Với input do người dùng cung cấp, tránh in lại trực tiếp nội dung chứa ANSI escape/control characters khi hiển thị kết quả trong terminal/log không tin cậy.
+A prompt alone does not guarantee valid input. At the application level, add validation, length bounds, attempt limits, and explicit EOF/exit handling. For user-supplied input, avoid printing raw content containing ANSI escape/control characters into untrusted terminals or logs.
 
-## 9. Checklist áp dụng
+## 9. Application Checklist
 
-1. **Đúng môi trường?** Xác định chương trình chạy tại terminal, IDE, scheduler hay pipeline.
-2. **Chọn đúng overload?** `readLine()` chỉ đọc; `readLine(format, args)` in lời nhắc rồi đọc.
-3. **Kiểm tra console?** `System.console()` có thể `null`; nhớ khác biệt provider/JDK nếu cần xác nhận terminal thật.
-4. **Format an toàn?** Prompt format là chuỗi cố định, dùng `%s`/`%d` và escape `%%`; không lấy input bên ngoài làm format.
-5. **Xử lý EOF?** `null` khác chuỗi rỗng, khác khoảng trắng.
-6. **Xử lý user input?** Validate/canonicalize tùy bài toán trước khi sử dụng; không strip dữ liệu nếu dấu cách có ý nghĩa.
-7. **Đọc nhiều dòng?** Cần gọi `readLine` nhiều lần; một lời gọi chỉ đọc một dòng.
-8. **Automation?** Dùng `--stdin` hay đường batch input đã thiết kế và encoding thống nhất.
-9. **Bí mật?** Dùng `readPassword` thay vì `readLine`, không log, xóa `char[]` sớm.
-10. **Chạy thử?** Kiểm tra phiên terminal thực, pipe/file, input rỗng và EOF riêng.
+1. **Right environment?** Know whether the program runs in a terminal, IDE, scheduler, or pipeline.
+2. **Right overload?** `readLine()` only reads; `readLine(format, args)` prints a prompt then reads.
+3. **Console checked?** `System.console()` can be `null`; keep provider/JDK differences in mind if verifying a real terminal.
+4. **Safe formatting?** Prompt format is a fixed string using `%s`/`%d` and escaped `%%`; never use external input as the format string.
+5. **EOF handled?** `null` is distinct from empty strings and whitespace.
+6. **User input handled?** Validate/canonicalize per problem requirements before use; do not strip data if spaces are meaningful.
+7. **Reading multiple lines?** Call `readLine` repeatedly; one call reads only one line.
+8. **Automation?** Use `--stdin` or a designed batch input path with a consistent encoding.
+9. **Secrets?** Use `readPassword` instead of `readLine`, do not log, clear `char[]` early.
+10. **Testing?** Test real terminal sessions, pipes/files, blank input, and EOF separately.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. **`Console.readLine("Tên: ")` làm gì khác `Console.readLine()`?** Cái đầu in prompt rồi đọc; cái sau chỉ đọc.
-2. **Người dùng nhấn Enter không gõ gì thì kết quả là `null` hay `""`?** Thường là `""`; `null` dành cho EOF.
-3. **`readLine` có xóa whitespace và newline không?** Loại bỏ line-termination chars, **không** tự trim whitespace.
-4. **Vì sao `System.console()` phải kiểm tra `null`?** JVM có thể không có console tùy cách khởi chạy và provider.
-5. **Với JDK 22–24, `console != null` có luôn chứng minh có terminal thật không?** Không; có thể có console từ provider dù I/O redirect. `isTerminal()` chỉ có từ JDK 22.
-6. **Muốn in prompt `"Mức 80%"` bằng formatter thì viết sao?** `console.readLine("Mức %d%%: ", 80)`.
-7. **Có nên nhận input từ pipe bằng `Console` rồi xem output/echo tương tự terminal thật không?** Không; đường `System.in`/`BufferedReader` rõ ràng hơn cho batch tests.
-8. **Vì sao main ví dụ nhận `--stdin`?** Đó là flag của **ứng dụng demo** buộc đường fallback để test nhất quán trên các JDK/provider.
-9. **Trong bài nhập mật khẩu nên dùng `readLine` hay `readPassword`?** `readPassword`; kiểm tra `null` và xóa `char[]` khi xong.
-10. **Nếu chuỗi format có `%q` thì chuyện gì xảy ra?** Format không hợp lệ và có thể ném `IllegalFormatException`, không phải lỗi do dòng user vừa nhập.
+1. **How does `Console.readLine("Name: ")` differ from `Console.readLine()`?** The first prints a prompt then reads; the second only reads.
+2. **If the user presses Enter without typing anything, is the result `null` or `""`?** Usually `""`; `null` is reserved for EOF.
+3. **Does `readLine` strip whitespace and newlines?** It strips line-termination chars, and does **not** automatically trim whitespace.
+4. **Why must `System.console()` be checked for `null`?** The JVM may lack a console depending on how it was launched and the provider.
+5. **In JDK 22–24, does `console != null` always prove a real terminal exists?** No; a provider can supply a console even when I/O is redirected. `isTerminal()` exists only since JDK 22.
+6. **How do you print `"Target 80%"` using the formatter?** `console.readLine("Target %d%%: ", 80)`.
+7. **Should you read pipe input with `Console` and expect output/echo to match a real terminal?** No; a `System.in`/`BufferedReader` path is clearer for batch tests.
+8. **Why does the example `main` accept `--stdin`?** It is a **demo application** flag forcing the fallback path for consistent testing across JDKs and providers.
+9. **For password input, should you use `readLine` or `readPassword`?** `readPassword`; check for `null` and clear `char[]` when finished.
+10. **What happens if the format string contains `%q`?** The format is invalid and can throw `IllegalFormatException`, which is not an error caused by the user's typed line.
 
-## 11. Tài liệu chính thức và tham khảo còn hiệu lực
+## 11. Current Official Documentation and References
 
-- [Java SE 25 — java.io.Console](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html): `readLine()`, `readLine(String, Object...)`, EOF, định dạng prompt, `IOError`, `readPassword`, `isTerminal()` và charset.
-- [Java SE 25 — java.lang.System.console()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#console()): lấy console gắn với JVM, có thể trả `null`.
-- [Java SE 25 — java.io.BufferedReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): `readLine()` cho đầu vào dòng từ reader.
-- [Java SE 25 — java.util.Formatter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Formatter.html): `%s`, `%d`, `%%`, `%n` và lỗi format.
-- [Oracle JDK 25 Release Notes — Default Console Implementation No Longer Based on JLine](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): hành vi hiện hành của console provider.
-- [Inside Java — JLine is now the Default Console Provider (bối cảnh JDK 22–24)](https://inside.java/2023/07/31/quality-heads-up/): bối cảnh thay đổi provider và lý do `console != null` không phải phép thử terminal độc lập. Bài chỉ dùng thông tin này để giải thích khác biệt còn gặp trên các JDK được sử dụng, không đề xuất quay lại cấu hình cũ.
+- [Java SE 25 — java.io.Console](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html): `readLine()`, `readLine(String, Object...)`, EOF, prompt formatting, `IOError`, `readPassword`, `isTerminal()`, and charset.
+- [Java SE 25 — java.lang.System.console()](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#console()): gets the console attached to the JVM, may return `null`.
+- [Java SE 25 — java.io.BufferedReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/BufferedReader.html): `readLine()` for line input from a reader.
+- [Java SE 25 — java.util.Formatter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Formatter.html): `%s`, `%d`, `%%`, `%n`, and formatting errors.
+- [Oracle JDK 25 Release Notes — Default Console Implementation No Longer Based on JLine](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): current console provider behavior.
+- [Inside Java — JLine is now the Default Console Provider (JDK 22–24 context)](https://inside.java/2023/07/31/quality-heads-up/): context on the provider change and why `console != null` is not a standalone terminal test. This lesson uses this information solely to explain differences still encountered across active JDKs, not to recommend reverting to old configurations.
 
-**Ghi nhớ:** `Console.readLine(format, args)` là cách tự nhiên nhất để **hỏi một câu và đọc một dòng** trên terminal, nhưng không tồn tại console ở mọi nơi. Luôn phân biệt **prompt**, **chuỗi người dùng nhập**, **EOF**, và **chế độ input của môi trường**, rồi chọn `Console` hoặc `BufferedReader` đúng nhu cầu.
+**Takeaway:** `Console.readLine(format, args)` is the most natural way to **ask a question and read a line** on a terminal, but a console does not exist everywhere. Always distinguish **prompt**, **user-entered string**, **EOF**, and **the environment's input mode**, then choose `Console` or `BufferedReader` according to need.

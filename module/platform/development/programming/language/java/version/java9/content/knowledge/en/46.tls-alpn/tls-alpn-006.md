@@ -1,133 +1,133 @@
-# OCSP stapling và thông tin thu hồi chứng thư trong TLS/Java
+# OCSP Stapling and Certificate Revocation Information in TLS/Java
 
-## 1. Vấn đề: chứng thư hợp lệ theo thời hạn nhưng vẫn có thể bị thu hồi
+## 1. Problem: a certificate within its validity period can still be revoked
 
-Trong TLS, máy khách dùng chứng thư số X.509 để xác thực danh tính máy chủ (và có thể xác thực máy khách khi dùng mutual TLS). Xây dựng được đường dẫn tin cậy tới CA, kiểm tra chữ ký, hostname, mục đích sử dụng và khoảng `notBefore/notAfter` là các phần quan trọng, nhưng **chưa trả lời đầy đủ liệu CA đã thu hồi chứng thư trước ngày hết hạn hay chưa**.
+In TLS, the client uses X.509 certificates to verify server identity (and may verify the client when mutual TLS is used). Building a trusted path to a CA and checking signatures, hostname, intended usage, and the `notBefore/notAfter` interval are essential steps, yet they **do not completely answer whether the CA has revoked the certificate before its expiration date**.
 
-Ví dụ: khóa riêng của một website bị lộ hôm nay; chứng thư của nó còn hạn trong vài tuần. CA có thể đánh dấu chứng thư là **revoked** để các bên kiểm tra trạng thái từ chối nó sớm. Cũng có trường hợp CA thu hồi chứng thư vì cấp sai, thay đổi thông tin hoặc lý do quản trị khác.
+For example, a website's private key is compromised today while its certificate remains valid for several more weeks. The CA can mark the certificate as **revoked** so status-checking parties reject it early. A CA may also revoke a certificate due to misissuance, changed details, or other administrative reasons.
 
-Ba khái niệm cần phân biệt ngay:
+Three concepts to distinguish immediately:
 
-- **Certificate expiry:** chứng thư hết hạn theo `notAfter`, thường xác định trực tiếp từ chứng thư.
-- **Certificate revocation:** CA hoặc nguồn được ủy quyền thông báo chứng thư không còn được chấp nhận trước khi hết hạn; cần dữ liệu trạng thái từ một nguồn được tin cậy.
-- **OCSP stapling:** cơ chế **máy chủ đính kèm phản hồi OCSP đã được ký** trong TLS handshake, giúp máy khách nhận thông tin thu hồi mà thường không phải tự hỏi OCSP responder của CA.
+- **Certificate expiry:** the certificate expires per `notAfter`, typically determined directly from the certificate.
+- **Certificate revocation:** the CA or an authorized source announces that a certificate is no longer accepted before expiry; requires status data from a trusted source.
+- **OCSP stapling:** a mechanism where **the server attaches a signed OCSP response** in the TLS handshake, giving the client revocation information without usually having to query the CA's OCSP responder itself.
 
-OCSP là viết tắt của **Online Certificate Status Protocol**; “stapling” không phải một thuật toán mật mã mới và không thay thế kiểm tra chuỗi chứng thư. Phần lớn chi tiết cơ chế thuộc RFC 6960; TLS 1.3 hiện hành được mô tả bởi **RFC 9846 (tháng 7/2026)**.
+OCSP stands for **Online Certificate Status Protocol**; "stapling" is not a new cryptographic algorithm and does not replace certificate chain checks. Most mechanism details belong to RFC 6960; current TLS 1.3 is specified by **RFC 9846 (July 2026)**.
 
-Bài thuộc nhóm **TLS và ALPN**, nhưng OCSP stapling và ALPN giải quyết **hai câu hỏi độc lập**: OCSP hỗ trợ kiểm tra tình trạng chứng thư, còn ALPN thương lượng giao thức ứng dụng trên TLS như `h2` hoặc `http/1.1`. Bật ALPN không tự động bật revocation checking.
+This lesson belongs to the **TLS and ALPN** group, though OCSP stapling and ALPN solve **two independent questions**: OCSP supports certificate status checking, whereas ALPN negotiates the application protocol over TLS such as `h2` or `http/1.1`. Enabling ALPN does not automatically enable revocation checking.
 
-## 2. Ba nguồn thông tin trạng thái cần biết
+## 2. Three sources of status information to know
 
-| Cách kiểm tra | Ai lấy thông tin? | Dữ liệu nhận được | Điểm mạnh | Giới hạn |
+| Checking method | Who fetches the info? | Data received | Strengths | Limitations |
 | --- | --- | --- | --- | --- |
-| **CRL (Certificate Revocation List)** | Máy khách hoặc hệ thống PKI | Danh sách chứng thư đã thu hồi, ký bởi nguồn có thẩm quyền | Có thể cache/phân phối tập trung, phù hợp môi trường nội bộ | Danh sách có thể lớn, khoảng cập nhật quyết định độ trễ phát hiện |
-| **Client-driven OCSP** | Máy khách trực tiếp hỏi OCSP responder | Phản hồi trạng thái cho chứng thư cụ thể | Nhỏ gọn, trực tiếp từ responder được ủy quyền | Thêm truy cập mạng/độ trễ, có thể lộ thông tin kiểm tra của máy khách cho responder |
-| **OCSP stapling** | Máy chủ TLS lấy và cache phản hồi, rồi gửi kèm handshake | Phản hồi OCSP ký sẵn, thường dành cho chứng thư máy chủ | Giảm lượt hỏi của từng client, giảm tải responder, cải thiện riêng tư so với hỏi trực tiếp | Phụ thuộc máy chủ cung cấp đáp ứng còn hạn và máy khách thực sự kiểm tra nó |
+| **CRL (Certificate Revocation List)** | Client or PKI system | List of revoked certificates signed by an authoritative source | Can be cached/distributed centrally; suits internal environments | List can grow large; update interval governs detection latency |
+| **Client-driven OCSP** | Client directly queries the OCSP responder | Status response for a specific certificate | Compact, directly from an authorized responder | Adds network requests/latency; can expose client lookup activity to the responder |
+| **OCSP stapling** | TLS server fetches and caches the response, then sends it during the handshake | Pre-signed OCSP response, typically for the server's certificate | Reduces per-client queries, lowers responder load, improves privacy over direct queries | Depends on the server supplying a fresh response and the client actually checking it |
 
-CRL và OCSP là **nguồn dữ liệu** cho revocation checking; stapling là **cách vận chuyển phản hồi OCSP trong TLS**. Nó không làm thay đổi giá trị trạng thái do CA/responder cung cấp.
+CRL and OCSP are **data sources** for revocation checking; stapling is a **transport method for delivering an OCSP response inside TLS**. It does not alter the status value supplied by the CA/responder.
 
-Một đường kiểm tra thực tế có thể kết hợp các nguồn. Khi không có stapled response, thư viện PKIX tùy cấu hình có thể thử OCSP trực tiếp, CRL hoặc kết thúc bắt tay với lỗi. Không được mặc định mọi TLS client đều luôn thực hiện bước này.
+A real verification path can combine sources. When no stapled response is present, a PKIX library may, depending on configuration, try direct OCSP, CRL, or fail the handshake. You must not assume every TLS client always performs this step.
 
-**Chứng thư ngắn hạn** cũng là một chiến lược giảm thời gian khóa bị lộ còn có thể được dùng. Nó không làm OCSP stapling “vô ích” trong mọi hệ thống và không thay thế các yêu cầu thu hồi riêng của môi trường tổ chức.
+**Short-lived certificates** are also a strategy to shrink the window during which a compromised key remains usable. They do not render OCSP stapling "useless" in every system, nor do they replace organization-specific revocation requirements.
 
-## 3. OCSP responder trả lại những gì?
+## 3. What does an OCSP responder return?
 
-Một OCSP request xác định chứng thư cần kiểm tra bằng thông tin về CA cấp và serial number, thay vì gửi mật khẩu hoặc khóa riêng. Địa chỉ responder thường được CA công bố trong phần **Authority Information Access (AIA)** của chứng thư, hoặc do chính sách PKI cấu hình.
+An OCSP request identifies the certificate to check using information about the issuing CA and the serial number, rather than sending passwords or private keys. The responder address is commonly published by the CA in the certificate's **Authority Information Access (AIA)** extension, or configured via PKI policy.
 
-Theo RFC 6960, mỗi `SingleResponse` gồm định danh chứng thư, trạng thái và các mốc thời gian có ý nghĩa:
+Under RFC 6960, each `SingleResponse` includes the certificate identifier, status, and meaningful timestamps:
 
-| Trường/trạng thái | Ý nghĩa chính | Kết luận đúng |
+| Field/status | Core meaning | Proper conclusion |
 | --- | --- | --- |
-| `good` | Responder khẳng định không thấy chứng thư bị thu hồi ở thời điểm trạng thái được biết | **Không có thông báo thu hồi**; chưa đủ để tuyên bố chứng thư hợp lệ về mọi mặt |
-| `revoked` | Đã bị thu hồi; có thể kèm `revocationTime` và `revocationReason` | Phải từ chối chứng thư khi chính sách yêu cầu xác thực hợp lệ |
-| `unknown` | Responder không có thông tin đủ tin cậy về chứng thư đó | Không được xem là `good` |
-| `thisUpdate` | Thời điểm mà trạng thái được biết là chính xác | Kiểm tra phản hồi không chứa thông tin quá cũ |
-| `nextUpdate` (có thể vắng) | Mốc mà tại hoặc trước đó dự kiến sẽ có thông tin trạng thái mới | Xem phản hồi có còn nằm trong giới hạn freshness theo chính sách |
-| `producedAt` | Thời điểm responder ký/sản sinh phản hồi | Cần xét cùng thời gian hiệu lực, chữ ký và chính sách |
+| `good` | Responder asserts the certificate is not known to be revoked at the time the status is known | **No revocation reported**; not sufficient alone to declare the certificate valid in all respects |
+| `revoked` | Revoked; may include `revocationTime` and `revocationReason` | Must reject the certificate when policy requires valid status |
+| `unknown` | Responder lacks sufficiently reliable information about that certificate | Must not be treated as `good` |
+| `thisUpdate` | Time at which the status is known to be accurate | Verify the response does not contain stale info |
+| `nextUpdate` (optional) | Time at or before which newer status information is expected | Check whether the response remains within policy freshness bounds |
+| `producedAt` | Time the responder signed/generated the response | Must be evaluated alongside validity times, signature, and policy |
 
-**Hai lớp kết quả khác nhau:** phản hồi giao thức OCSP bên ngoài có thể báo xử lý thành công hoặc lỗi (ví dụ responder unavailable), trong khi một phản hồi thành công mới có `SingleResponse.certStatus = good/revoked/unknown`. Vì vậy **“OCSP response status: successful” không đồng nghĩa “Cert Status: good”**.
+**Two distinct result layers:** the outer OCSP protocol response may report processing success or error (e.g., responder unavailable), whereas only a successful response contains `SingleResponse.certStatus = good/revoked/unknown`. Thus **"OCSP response status: successful" does not mean "Cert Status: good"**.
 
-Một phản hồi stapled ở dạng DER/ASN.1 phải được kiểm tra: chữ ký, chứng thư được hỏi, thẩm quyền ký của CA hoặc delegated responder, mốc thời gian/freshness và quy tắc của PKIX. Một chuỗi byte “trông giống OCSP” không đủ làm bằng chứng. Chứng thư của delegated OCSP responder phải có thẩm quyền và sử dụng khóa thích hợp theo cấu trúc PKI.
+A stapled DER/ASN.1 response must be verified for: signature, queried certificate, signing authority of the CA or delegated responder, timestamps/freshness, and PKIX rules. A byte sequence that "looks like OCSP" is not enough proof. A delegated OCSP responder's certificate must carry proper authority and key usage under the PKI structure.
 
-Lưu ý chính xác: RFC 6960 nêu rằng `good` ít nhất cho biết số serial được hỏi không nằm trong danh sách thu hồi trong thời điểm trạng thái; riêng giá trị này **không bảo đảm chứng thư từng được phát hành**. Máy khách vẫn cần kiểm tra chuỗi chứng thư tới trust anchor, chữ ký, thời hạn, tên máy chủ, key usage/extended key usage và các chính sách áp dụng.
+Exact nuance: RFC 6960 notes that `good` indicates at minimum that the queried serial number is not on the revocation list at the status time; this value alone **does not guarantee the certificate was ever issued**. The client must still validate the certificate chain to a trust anchor, signatures, validity period, hostname, key usage/extended key usage, and applicable policies.
 
-## 4. OCSP stapling diễn ra trong TLS handshake như thế nào?
+## 4. How does OCSP stapling occur in a TLS handshake?
 
-Một luồng lý tưởng:
+An ideal flow:
 
 ```text
-             Trước/giữa các lần kết nối
+             Before/between connections
              ┌──────────────────────────────┐
              │ TLS server                   │
-             │ lấy OCSP response từ CA      │
-             │ kiểm tra/cất vào cache       │
+             │ fetches OCSP response from CA│
+             │ validates/stores in cache    │
              └──────────────┬───────────────┘
-                            │   signed OCSP response (còn hạn)
+                            │   signed OCSP response (valid)
                             ▼
 TLS client                                     TLS server
     │                                             │
     ├── ClientHello + status_request ────────────>│
     │                                             │
-    │<── ServerHello / handshake messages ───────┤
-    │<── certificate + stapled OCSP response ────┤
+    │<── ServerHello / handshake messages ────────┤
+    │<── certificate + stapled OCSP response ─────┤
     │                                             │
-    │ kiểm tra chuỗi chứng thư, hostname,         │
-    │ chữ ký OCSP, trạng thái, freshness          │
-    │ theo chính sách PKIX                        │
+    │ verifies cert chain, hostname,              │
+    │ OCSP signature, status, freshness           │
+    │ per PKIX policy                             │
     │                                             │
-    ├── handshake hoàn tất nếu hợp lệ ───────────>│
-    │<────────── dữ liệu ứng dụng ───────────────>│
+    ├── handshake completes if valid ────────────>│
+    │<────────── application data ───────────────>│
 ```
 
-Ở bước đầu, server có thể lấy và cache phản hồi từ OCSP responder do CA chỉ định. Khi client gửi TLS extension `status_request`, server có thể trả phản hồi đã cache. Client không cần truy vấn responder riêng **nếu đã có phản hồi phù hợp và chính sách chấp nhận được**.
+Initially, the server can fetch and cache responses from the CA-designated OCSP responder. When the client sends the `status_request` TLS extension, the server can return the cached response. The client does not need to query the responder separately **if a suitable response is present and accepted by policy**.
 
-**Định dạng theo phiên bản TLS đang dùng:**
+**Format by TLS version in use:**
 
-- Với **TLS 1.3**, phản hồi OCSP stapled được truyền dưới dạng extension `status_request` của `CertificateEntry` tương ứng trong thông điệp `Certificate`. Đây là quy tắc hiện hành tại **RFC 9846 §4.5.1.1**.
-- Trong trường hợp vận hành hệ thống còn dùng **TLS 1.2**, phản hồi OCSP được vận chuyển bằng thông điệp riêng `CertificateStatus`. Chi tiết này chỉ để nhận biết packet capture/lưu lượng tương thích, không phải lời khuyên chọn phiên bản cũ hơn.
-- `status_request_v2`/“multiple certificate status request” đã bị **deprecated cho TLS 1.3**. Không xây dựng kiến trúc TLS 1.3 mới dựa vào `status_request_v2` hoặc RFC 6961. RFC 9846 thay thế RFC 8446 và obsoletes RFC 6961.
+- With **TLS 1.3**, the stapled OCSP response is carried as a `status_request` extension of the corresponding `CertificateEntry` inside the `Certificate` message. This is the current rule in **RFC 9846 §4.5.1.1**.
+- When operating systems still using **TLS 1.2**, the OCSP response is transported via a dedicated `CertificateStatus` message. This detail is only for recognizing packet captures/compatibility traffic, not a recommendation to pick an older version.
+- `status_request_v2` / "multiple certificate status request" has been **deprecated for TLS 1.3**. Do not build new TLS 1.3 architectures on `status_request_v2` or RFC 6961. RFC 9846 replaces RFC 8446 and obsoletes RFC 6961.
 
-OCSP stapling **không mã hóa riêng nội dung phản hồi**; tính xác thực của thông tin dựa vào chữ ký OCSP và xác thực TLS/PKIX. Việc server giữ bản sao OCSP ký sẵn không trao cho server khả năng tự tạo “good” hợp lệ nếu CA/responder không ký.
+OCSP stapling **does not separately encrypt the response content**; information authenticity rests on the OCSP signature and TLS/PKIX verification. Having the server hold a pre-signed OCSP copy does not grant the server the ability to forge a valid `good` status without the CA/responder's signature.
 
-## 5. Khi thiếu, hết hạn hoặc báo revoked: phải hiểu chính sách
+## 5. When missing, expired, or reporting revoked: understanding policy
 
-Đừng chỉ hỏi “server có gửi staple không?”; cần hỏi **máy khách có kiểm tra, kiểm tra tới đâu và sẽ xử lý lỗi thế nào?**
+Do not only ask "did the server send a staple?"; you must ask **whether the client checks it, how thoroughly it checks, and how it handles errors**.
 
-| Tình huống | Điều nhận được | Hướng xử lý an toàn |
+| Situation | What is received | Safe handling |
 | --- | --- | --- |
-| Có phản hồi `good`, chữ ký đúng, khớp cert, thời gian phù hợp | Bằng chứng chưa bị thu hồi theo nguồn được ủy quyền trong thời hạn chấp nhận | Tiếp tục các kiểm tra PKIX/hostname khác |
-| Có phản hồi `revoked` hợp lệ | Chứng thư đã bị thu hồi | Từ chối |
-| Có phản hồi `unknown` | Không kết luận tốt/xấu | Xử lý theo chính sách xác thực; không mặc định là tốt |
-| Phản hồi bị sửa/chữ ký sai/không đúng chứng thư | Không đáng tin | Không chấp nhận là bằng chứng OCSP hợp lệ |
-| `nextUpdate` đã qua hoặc thời gian sai | Dữ liệu cũ/chưa đến kỳ hợp lệ | Không lấy response cũ làm bằng chứng mới; áp dụng fallback hoặc fail theo chính sách |
-| Server không staple gì | Chưa có dữ liệu trạng thái từ đường stapling | Có thể hỏi OCSP/CRL nếu đã cấu hình; không suy ra cert “revoked” |
-| OCSP responder hoặc mạng không truy cập được | Không thể lấy trạng thái mới | Phân biệt lỗi hạ tầng với trạng thái `revoked`; định nghĩa fail-open/fail-closed một cách có chủ đích |
+| `good` response, valid signature, matching cert, valid times | Evidence of non-revocation from an authorized source within acceptable freshness | Continue remaining PKIX/hostname checks |
+| Valid `revoked` response | Certificate has been revoked | Reject |
+| `unknown` response | Neither good nor bad concluded | Handle per validation policy; do not default to good |
+| Tampered response / bad signature / wrong certificate | Untrustworthy | Do not accept as valid OCSP evidence |
+| `nextUpdate` passed or invalid times | Stale / not-yet-valid data | Do not use a stale response as fresh evidence; apply fallback or fail per policy |
+| Server staples nothing | No status data from stapling channel | May query OCSP/CRL if configured; do not infer the cert is "revoked" |
+| OCSP responder or network unreachable | Cannot obtain fresh status | Distinguish infrastructure failure from `revoked` status; define fail-open/fail-closed deliberately |
 
-**Soft-fail** là chấp nhận tiếp tục trong một số lỗi không xác định được trạng thái (như responder tạm thời không truy cập). **Hard-fail** là từ chối khi trạng thái yêu cầu không xác minh được. Hai lựa chọn có đánh đổi về tính sẵn sàng và rủi ro; trong môi trường đòi hỏi thu hồi bắt buộc, phải cấu hình PKIX và đường dự phòng phù hợp để tránh fail-open ngoài ý muốn.
+**Soft-fail** means allowing continuation on certain status-undetermined errors (like a temporarily unreachable responder). **Hard-fail** means rejecting whenever the required status cannot be verified. Both choices carry trade-offs between availability and risk; in environments requiring mandatory revocation, configure PKIX and fallback paths carefully to prevent unintended fail-open behavior.
 
-Không được tự suy rằng một trình duyệt, proxy hoặc phiên bản JDK nào cũng hard-fail khi thiếu staple. Hành vi phụ thuộc implementation, trust manager, policy và cấu hình. Chứng thư có TLS Feature/“Must-Staple” theo RFC 7633 có thể đưa ra yêu cầu bảo đảm sự hiện diện của status request ở một số máy khách, **nhưng không được giả định mọi client đều thực thi yêu cầu đó**.
+Do not assume a given browser, proxy, or JDK version always hard-fails when a staple is missing. Behavior depends on the implementation, trust manager, policy, and configuration. Certificates carrying the TLS Feature / "Must-Staple" extension per RFC 7633 may express a requirement to guarantee `status_request` presence on some clients, **but do not assume every client enforces it**.
 
-Về vận hành máy chủ: theo dõi thời điểm làm mới response, giới hạn cache theo `nextUpdate` và TTL, đồng bộ thời gian, theo dõi cảnh báo responder, và tránh phục vụ response quá hạn. Nếu TLS kết thúc tại ingress, load balancer hoặc reverse proxy, **đó chính là nơi cần cấu hình stapling**; không chỉ cấu hình trên ứng dụng ở phía sau.
+In server operations: monitor response refresh times, cap cache lifetime by `nextUpdate` and TTL, keep clocks synchronized, monitor responder alerts, and avoid serving expired responses. If TLS terminates at an ingress, load balancer, or reverse proxy, **that is where stapling must be configured**, not merely on a backend application behind it.
 
-## 6. Java JSSE hiện đại: ba công tắc cần phân biệt
+## 6. Modern Java JSSE: three switches to distinguish
 
-Java hỗ trợ TLS thông qua **JSSE** (thư viện `javax.net.ssl`). JDK đã có hỗ trợ OCSP stapling và `ExtendedSSLSession.getStatusResponses()` từ Java 9. Với provider SunJSSE/OpenJDK thông dụng, các cài đặt chính hiện được nêu trong tài liệu JSSE của Oracle:
+Java supports TLS through **JSSE** (`javax.net.ssl`). The JDK has supported OCSP stapling and `ExtendedSSLSession.getStatusResponses()` since Java 9. With the common SunJSSE/OpenJDK provider, the main settings currently documented in Oracle's JSSE guide are:
 
-| Thuộc tính | Đặt ở đâu? | Vai trò | Mặc định theo tài liệu Oracle |
+| Property | Where set? | Role | Default per Oracle docs |
 | --- | --- | --- | --- |
-| `jdk.tls.client.enableStatusRequestExtension` | Java system property ở **client** | Cho phép gửi extension hỏi OCSP stapling | `true` |
-| `com.sun.net.ssl.checkRevocation` | Java system property ở **client** | Bật kiểm tra thu hồi khi dùng cấu hình trust manager PKIX mặc định | Không bật mặc định trong trường hợp thông dụng |
-| `ocsp.enable` | **Java security property**, không phải system property thông thường | Cho phép client-driven OCSP, gồm dự phòng khi không có response stapled phù hợp | Cần bật khi muốn dùng đường OCSP trực tiếp |
-| `jdk.tls.server.enableStatusRequestExtension` | Java system property ở **server** | Cho phép JSSE server tạo và gửi response stapled | `false` |
-| `jdk.tls.stapling.cacheLifetime` | Java system property ở server | Giới hạn vòng đời response trong cache | 3.600 giây |
-| `jdk.tls.stapling.responseTimeout` | Java system property ở server | Thời gian chờ lấy OCSP response | 5.000 ms |
-| `jdk.tls.stapling.responderURI` | Java system property ở server | URI responder dự phòng nếu cert không có AIA | Không có sẵn |
+| `jdk.tls.client.enableStatusRequestExtension` | Java system property on **client** | Enables sending the extension requesting OCSP stapling | `true` |
+| `com.sun.net.ssl.checkRevocation` | Java system property on **client** | Enables revocation checking when using the default PKIX trust manager configuration | Not enabled by default in common setups |
+| `ocsp.enable` | **Java security property**, not an ordinary system property | Enables client-driven OCSP, including fallback when no suitable stapled response exists | Must be enabled when direct OCSP path is desired |
+| `jdk.tls.server.enableStatusRequestExtension` | Java system property on **server** | Lets the JSSE server fetch and send stapled responses | `false` |
+| `jdk.tls.stapling.cacheLifetime` | Java system property on server | Limits response lifetime in cache | 3,600 seconds |
+| `jdk.tls.stapling.responseTimeout` | Java system property on server | Timeout fetching an OCSP response | 5,000 ms |
+| `jdk.tls.stapling.responderURI` | Java system property on server | Fallback responder URI if cert lacks AIA | None preset |
 
-Chú ý: **gửi `status_request` không tự động bắt buộc từ chối chứng thư revoked**. Để JSSE sử dụng stapled OCSP response trong đường xác minh, phải bật revocation checking. Theo hướng dẫn Oracle, có thể bật qua `com.sun.net.ssl.checkRevocation=true` hoặc cấu hình `PKIXParameters.setRevocationEnabled(true)` trong trust manager được dùng thật sự. Khi fallback sang OCSP trực tiếp, `ocsp.enable` phải là **security property**.
+Note: **sending `status_request` does not automatically enforce rejecting revoked certificates**. For JSSE to use the stapled OCSP response during verification, revocation checking must be enabled. Per Oracle's guide, you can enable it via `com.sun.net.ssl.checkRevocation=true` or by configuring `PKIXParameters.setRevocationEnabled(true)` in the trust manager actually in use. When falling back to direct OCSP, `ocsp.enable` must be set as a **security property**.
 
-### 6.1. Client: cấu hình bằng JVM options
+### 6.1. Client: configuring via JVM options
 
-Với ứng dụng dùng trust manager mặc định và SunJSSE, có thể khởi chạy (ví dụ; lớp chạy do ứng dụng cung cấp):
+For an application using the default trust manager and SunJSSE, you can launch as (example; runnable class provided by the app):
 
 ```bash
 java -Djdk.tls.client.enableStatusRequestExtension=true \
@@ -135,13 +135,13 @@ java -Djdk.tls.client.enableStatusRequestExtension=true \
      -jar app.jar
 ```
 
-Dấu `\` để xuống dòng là cú pháp shell kiểu Unix; trên PowerShell/Windows, đặt các tùy chọn `-D...` trên **một dòng**, hoặc dùng cú pháp nối dòng tương ứng. Hai system properties nên được cấu hình **trước khi tạo SSLContext/TLS client**; thư viện HTTP dùng trust manager riêng có thể bỏ qua cài đặt mặc định. Để bật đường OCSP trực tiếp trong ứng dụng Java, đặt security property `ocsp.enable=true` qua file cấu hình security của JDK hoặc gọi `Security.setProperty("ocsp.enable", "true")` đủ sớm trong vòng đời tiến trình.
+Line continuation with `\` is Unix shell syntax; on PowerShell/Windows, place `-D...` options on **one line** or use the corresponding line continuation syntax. Both system properties should be configured **before creating `SSLContext`/TLS clients**; HTTP libraries using their own trust manager may ignore default settings. To enable direct OCSP in a Java app, set the security property `ocsp.enable=true` in the JDK security config file or call `Security.setProperty("ocsp.enable", "true")` early enough in the process lifecycle.
 
-Không dùng tùy chọn `-Docsp.enable=true` rồi tưởng đó chắc chắn là cách bật security property. Thư viện/ứng dụng thực tế phải được thử với provider và cấu hình thật.
+Do not pass `-Docsp.enable=true` and assume it reliably sets the security property. Real libraries/applications must be tested with the actual provider and configuration.
 
-### 6.2. Server JSSE: cấu hình stapling
+### 6.2. JSSE server: configuring stapling
 
-Khi chính **Java server/SunJSSE trực tiếp chấm dứt TLS**, cấu hình trước khi SSLContext khởi tạo:
+When a **Java server/SunJSSE directly terminates TLS**, configure before `SSLContext` initialization:
 
 ```bash
 java -Djdk.tls.server.enableStatusRequestExtension=true \
@@ -149,17 +149,17 @@ java -Djdk.tls.server.enableStatusRequestExtension=true \
      -jar server.jar
 ```
 
-Server còn phải có chứng thư/khóa riêng hợp lệ, chuỗi chứng thư đầy đủ và OCSP responder có thể truy cập. Bật property chỉ mở tính năng, **không bảo đảm** server sẽ luôn có một response để đính kèm. Nếu HTTPS được xử lý bởi Nginx, Envoy, CDN hoặc ingress, hãy cấu hình **thành phần terminate TLS thực tế** theo tài liệu của nó; thuộc tính của JVM phía sau không thay đổi handshake bên ngoài.
+The server must also have a valid certificate/private key, complete certificate chain, and reachable OCSP responder. Enabling the property turns the feature on, **without guaranteeing** the server will always have a response to attach. If HTTPS is handled by Nginx, Envoy, a CDN, or an ingress, configure the **actual TLS-terminating component** per its documentation; JVM properties behind it do not alter the external handshake.
 
-Không tùy tiện kéo dài cache quá hạn `nextUpdate`; khi gặp chứng thư mới hoặc CA/responder thay đổi, cache cần phản ánh trạng thái mới đúng hạn.
+Do not arbitrarily extend caching past `nextUpdate`; when certificates rotate or the CA/responder changes, the cache must reflect fresh status in a timely manner.
 
-## 7. Ví dụ Java 17+: kiểm tra cấu hình và quan sát stapled response
+## 7. Java 17+ example: checking configuration and observing stapled responses
 
-Ví dụ chạy độc lập dưới đây **không giả tạo phản hồi OCSP**. Khi chạy **không có đối số**, nó chỉ xác minh khả năng TLS 1.3 và các property đã thiết lập; không yêu cầu mạng, nên stdout cố định trên JDK hỗ trợ TLS 1.3. Khi truyền hostname, chương trình sẽ thực hiện TLS handshake thật, bật **hostname verification**, sử dụng trust manager mặc định với revocation checking, rồi truy xuất số phản hồi DER từ `ExtendedSSLSession.getStatusResponses()` nếu provider hỗ trợ.
+The standalone example below **does not fake OCSP responses**. When run **with no arguments**, it only verifies TLS 1.3 capability and configured properties; it needs no network, so stdout is deterministic on JDKs supporting TLS 1.3. When passed a hostname, the program runs a real TLS handshake, enables **hostname verification**, uses the default trust manager with revocation checking, and retrieves the count of DER responses from `ExtendedSSLSession.getStatusResponses()` if the provider supports it.
 
-**Điều quan trọng:** số phản hồi OCSP **không phải kết quả `good/revoked`**; không in ra byte DER rồi tự kết luận hợp lệ. Khi server không staple hoặc provider không cung cấp response, số lượng có thể bằng 0; khi xác thực/revocation thất bại, TLS handshake có thể ném exception trước khi in ra kết quả.
+**Crucial point:** the number of OCSP responses **is not a `good/revoked` result**; do not print DER bytes and declare validity yourself. When a server does not staple or the provider supplies no response, the count can be 0; when authentication/revocation fails, the TLS handshake may throw an exception before printing results.
 
-Lưu thành `OcspStaplingDemo.java`:
+Save as `OcspStaplingDemo.java`:
 
 ```java
 import java.security.Security;
@@ -172,7 +172,7 @@ import javax.net.ssl.SSLSocket;
 
 public class OcspStaplingDemo {
     public static void main(String[] args) throws Exception {
-        // Đặt các cấu hình trước khi tạo SSLContext.
+        // Set configurations before creating SSLContext.
         System.setProperty("jdk.tls.client.enableStatusRequestExtension", "true");
         System.setProperty("com.sun.net.ssl.checkRevocation", "true");
         Security.setProperty("ocsp.enable", "true");
@@ -217,14 +217,14 @@ public class OcspStaplingDemo {
 }
 ```
 
-Biên dịch/chạy offline:
+Compile/run offline:
 
 ```bash
 javac -encoding UTF-8 OcspStaplingDemo.java
 java OcspStaplingDemo
 ```
 
-Kết quả khi chạy trên JDK 24 đã kiểm chứng:
+Verified output when run on JDK 24:
 
 ```text
 tls13Supported=true
@@ -234,21 +234,21 @@ ocspFallback=true
 networkHandshake=SKIPPED
 ```
 
-Nếu muốn thử với server **do bạn quản lý hoặc được phép kiểm thử**, có thể chạy:
+If you want to test against a server **you manage or are authorized to test**, run:
 
 ```bash
 java OcspStaplingDemo tls.example.test 443
 ```
 
-Thay `tls.example.test` bằng hostname hợp lệ có chứng thư được truststore tin cậy, AIA/OCSP hoặc CRL có thể truy cập theo policy và endpoint đang phục vụ TLS. Kết quả `negotiatedTls=...` và `stapledResponses=...` **phụ thuộc server, phiên bản TLS, truststore, thời điểm, provider** nên không được hardcode thành một stdout “chắc chắn”.
+Replace `tls.example.test` with a valid hostname whose certificate is trusted by the truststore, with AIA/OCSP or CRL accessible per policy and an endpoint serving TLS. Results `negotiatedTls=...` and `stapledResponses=...` **depend on the server, TLS version, truststore, time, and provider**, so they cannot be hardcoded as one "guaranteed" stdout.
 
-**Lưu ý kiểm thử:** `SSLContext.getSupportedSSLParameters()` chỉ cho biết phiên bản được runtime hỗ trợ, không có nghĩa kết nối đã thương lượng TLS 1.3; muốn biết phiên bản của một kết nối, xem `SSLSession.getProtocol()`. Cũng vậy, `System.getProperty` cho thấy **cấu hình đã đặt**, không chứng minh rằng server gửi staple và client xác thực được trạng thái.
+**Testing note:** `SSLContext.getSupportedSSLParameters()` only reports versions supported by the runtime, not that a connection negotiated TLS 1.3; to know a connection's version, inspect `SSLSession.getProtocol()`. Likewise, `System.getProperty` shows **applied configuration**, not proof that a server sent a staple and the client validated status.
 
-Trong ứng dụng thực tế, đừng tắt hostname verification, đừng cài `TrustManager` “trust all certificates” và đừng bỏ qua `SSLHandshakeException` để ép kết nối đi tiếp. Ví dụ dùng `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` vì raw `SSLSocket` không mặc nhiên giống một HTTP client đã cấu hình đầy đủ.
+In real applications, never disable hostname verification, never install a "trust all certificates" `TrustManager`, and never swallow `SSLHandshakeException` to force a connection forward. The example calls `SSLParameters.setEndpointIdentificationAlgorithm("HTTPS")` because raw `SSLSocket` does not behave like a fully configured HTTP client by default.
 
-## 8. Tích hợp chính sách PKIX cho ứng dụng Java
+## 8. Integrating PKIX policy into a Java application
 
-Nếu muốn cấu hình theo từng TLS client thay vì thay đổi toàn JVM, hãy khởi tạo trust manager riêng dựa trên `PKIXBuilderParameters` và `CertPathTrustManagerParameters`. Đây là **mảnh tích hợp** minh họa API; giả sử biến `trustStore` là `KeyStore` đã được nạp với các CA gốc tin cậy theo chính sách ứng dụng, không phải file bất kỳ từ mạng:
+If you want per-TLS-client configuration rather than changing JVM-wide defaults, instantiate a dedicated trust manager based on `PKIXBuilderParameters` and `CertPathTrustManagerParameters`. This is an **integration snippet** illustrating the API; it assumes `trustStore` is a `KeyStore` already loaded with trusted root CAs per application policy, not an arbitrary file from the network:
 
 ```java
 PKIXBuilderParameters pkix = new PKIXBuilderParameters(
@@ -258,7 +258,7 @@ pkix.setRevocationEnabled(true);
 PKIXRevocationChecker checker =
         (PKIXRevocationChecker) CertPathValidator.getInstance("PKIX")
                 .getRevocationChecker();
-// Chỉ dùng nếu chính sách muốn ưu tiên OCSP và không fallback sang CRL.
+// Use only if policy prefers OCSP and disallows fallback to CRL.
 checker.setOptions(Set.of(PKIXRevocationChecker.Option.NO_FALLBACK));
 pkix.addCertPathChecker(checker);
 
@@ -269,75 +269,75 @@ SSLContext context = SSLContext.getInstance("TLS");
 context.init(null, tmf.getTrustManagers(), null);
 ```
 
-Các import tương ứng gồm `java.security.KeyStore`, `java.security.cert.PKIXBuilderParameters`, `java.security.cert.X509CertSelector`, `java.security.cert.CertPathValidator`, `java.security.cert.PKIXRevocationChecker`, `java.util.Set`, `javax.net.ssl.TrustManagerFactory`, `javax.net.ssl.CertPathTrustManagerParameters` và `javax.net.ssl.SSLContext`. Trước đoạn này, ứng dụng phải nạp truststore tin cậy riêng. Đây **không phải chương trình chạy độc lập**; đừng copy nguyên đoạn vào main khi chưa có truststore.
+Relevant imports include `java.security.KeyStore`, `java.security.cert.PKIXBuilderParameters`, `java.security.cert.X509CertSelector`, `java.security.cert.CertPathValidator`, `java.security.cert.PKIXRevocationChecker`, `java.util.Set`, `javax.net.ssl.TrustManagerFactory`, `javax.net.ssl.CertPathTrustManagerParameters`, and `javax.net.ssl.SSLContext`. Before this snippet, the application must load its own trusted truststore. This is **not a standalone runnable program**; do not copy it straight into `main` without a truststore.
 
-Ý nghĩa của `PKIXRevocationChecker.Option.NO_FALLBACK` rất cụ thể: không thử cơ chế revocation dự phòng (ví dụ CRL) nếu đường ưu tiên gặp lỗi. Nó **không** có nghĩa “bỏ qua lỗi”; các lựa chọn `SOFT_FAIL` và `PREFER_CRLS` có ý nghĩa khác nhau. Không bật/tắt các option bằng thử vận may: hãy quy định rõ dùng OCSP trực tiếp, CRL hay cả hai, và quyết định lỗi mạng có làm thất bại xác thực hay không. Khi hoạt động trong mạng kín, truststore và responder thường do tổ chức quản lý; cần cung cấp đường dữ liệu thu hồi hoạt động được.
+`PKIXRevocationChecker.Option.NO_FALLBACK` has a very specific meaning: do not try a fallback revocation mechanism (such as CRL) if the preferred path encounters an error. It does **not** mean "ignore errors"; options `SOFT_FAIL` and `PREFER_CRLS` mean different things. Do not toggle options by trial and error: specify clearly whether direct OCSP, CRL, or both are used, and decide whether network failures fail validation. When operating inside closed networks, truststores and responders are typically organization-managed; a working revocation data path must be provided.
 
-**Chưa đủ nếu chỉ tạo checker.** `PKIXRevocationChecker` chỉ phát huy hiệu lực khi được gắn vào tham số PKIX/trust manager thực sự dùng cho handshake hoặc pipeline `CertPathValidator` tương ứng. Không nên tạo một đối tượng checker rồi không truyền vào ai và tưởng revocation checking đã bật.
+**Creating the checker alone is not enough.** `PKIXRevocationChecker` takes effect only when attached to the PKIX parameters/trust manager actually used for the handshake or corresponding `CertPathValidator` pipeline. Never instantiate a checker without passing it anywhere and assume revocation checking is enabled.
 
-Với thư viện HTTP framework (ví dụ dùng SSLContext riêng), hãy kiểm tra nó dùng **đúng** context/trust manager bạn cấu hình. ALPN hoặc HTTP/2 vẫn vận hành theo một cơ chế khác; revocation được đánh giá ở lớp TLS/PKIX.
+With HTTP framework libraries (for instance, using a custom `SSLContext`), verify it uses the **exact** context/trust manager you configured. ALPN or HTTP/2 operates via a different mechanism; revocation is evaluated at the TLS/PKIX layer.
 
-## 9. Triển khai và giám sát trong production
+## 9. Deployment and monitoring in production
 
-Một thiết lập tốt nên có các bước vận hành sau:
+A sound setup should include these operational steps:
 
-1. **Xác định nơi terminate TLS.** Với reverse proxy/CDN, cấu hình OCSP stapling trên lớp TLS ngoài cùng; với Java JSSE trực tiếp thì cấu hình trên server JVM.
-2. **Kiểm tra đường dẫn PKI.** Đảm bảo leaf/intermediate, hostname, trust anchor, AIA OCSP URL và quyền truy cập từ máy chủ TLS tới responder là chính xác. Không lấy OCSP response của chứng thư cũ sau khi thay cert.
-3. **Bật stapling ở máy chủ và revocation checking ở máy khách cần xác thực nghiêm ngặt.** Kể cả khi client có `status_request`, việc xác thực còn lệ thuộc chính sách PKIX.
-4. **Làm mới response đúng hạn.** Theo dõi `thisUpdate/nextUpdate`, độ lệch đồng hồ, cache TTL, lỗi responder, response lỗi/chữ ký không hợp lệ và số handshake thất bại. Không coi response từ lần kiểm tra cũ là hợp lệ mãi mãi.
-5. **Thiết kế fallback và hành vi khi lỗi rõ ràng.** Định nghĩa fail-open hoặc fail-closed theo rủi ro và tính sẵn sàng; kiểm thử cả trường hợp revoked, unknown, no staple, response cũ và responder tắt.
-6. **Kiểm thử từ client thật.** Cấu hình TLS, truststore, JSSE provider, application proxy và chính sách chứng thư của client có thể khác môi trường dev. Theo dõi logs/metrics ở các tầng phù hợp mà không ghi dữ liệu nhạy cảm.
+1. **Identify where TLS terminates.** With a reverse proxy/CDN, configure OCSP stapling on the outermost TLS layer; with direct Java JSSE, configure it on the server JVM.
+2. **Validate the PKI path.** Ensure leaf/intermediate certificates, hostname, trust anchors, AIA OCSP URLs, and connectivity from the TLS server to the responder are accurate. Do not serve an old certificate's OCSP response after rotating certs.
+3. **Enable stapling on the server and revocation checking on clients needing strict authentication.** Even when a client sends `status_request`, actual verification depends on PKIX policy.
+4. **Refresh responses on time.** Monitor `thisUpdate/nextUpdate`, clock skew, cache TTL, responder errors, malformed/invalid-signature responses, and handshake failure counts. Never treat a response from an old check as valid forever.
+5. **Design fallback and failure behavior explicitly.** Define fail-open or fail-closed based on risk and availability; test revoked, unknown, no-staple, stale-response, and responder-down scenarios.
+6. **Test from real clients.** Client TLS settings, truststores, JSSE providers, application proxies, and certificate policies may differ from dev environments. Monitor logs/metrics at appropriate layers without recording sensitive data.
 
-Một cách quan sát trên máy có OpenSSL tương thích (phụ thuộc mạng/đích thật):
+One way to observe on a machine with a compatible OpenSSL (depends on real network/target):
 
 ```bash
 openssl s_client -connect host.example:443 \
   -servername host.example -status -tls1_3
 ```
 
-Thay `host.example` bằng hostname của server được phép kiểm tra. `-status` yêu cầu và hiển thị thông tin stapled OCSP nếu server gửi. Nếu kết quả có `OCSP response: no response sent`, đó là **không có response được staple**, chưa đủ để kết luận cert revoked. Nếu có response, đối chiếu `Cert Status`, thời gian và chữ ký; công cụ hiển thị riêng các trường và một kết nối thành công không thay thế đánh giá chính sách PKIX của ứng dụng.
+Replace `host.example` with a hostname of a server you are authorized to test. `-status` requests and displays stapled OCSP info if sent by the server. If the output shows `OCSP response: no response sent`, that means **no response was stapled**, which is not enough to conclude the cert is revoked. If a response is present, inspect `Cert Status`, timestamps, and signature; the tool displays fields separately, and a single successful connection does not replace evaluating the application's PKIX policy.
 
-## 10. Các nhầm lẫn hay gặp
+## 10. Common misconceptions
 
-| Nhận định sai | Sửa lại như thế nào |
+| Misconception | Correction |
 | --- | --- |
-| “Chứng thư còn hạn là chắc chắn an toàn.” | Còn hạn không loại trừ việc CA đã thu hồi hoặc private key bị lộ. |
-| “Có `good` là bỏ qua hostname và chain validation.” | `good` chỉ cung cấp một phần thông tin về revocation; cần kiểm tra đầy đủ PKIX. |
-| “Server gửi staple nghĩa là client chắc chắn kiểm tra.” | Client cần có chính sách revocation checking được bật và implementation hỗ trợ. |
-| “`jdk.tls.client.enableStatusRequestExtension=true` là đủ.” | Đó chỉ là yêu cầu hỏi staple, không đồng nghĩa bật kiểm tra thu hồi. |
-| “Đặt `-Docsp.enable=true` là giống security property.” | `ocsp.enable` là Java security property; cấu hình bằng cơ chế security phù hợp. |
-| “OCSP responder không trả lời nghĩa là cert revoked.” | Lỗi truy cập là trạng thái không xác định; chính sách fallback/failure quyết định hành vi. |
-| “Status response có `successful` nghĩa là chứng thư `good`.” | Trạng thái xử lý OCSP khác với `SingleResponse.certStatus`. |
-| “Stapled response không cần chữ ký vì do TLS server chuyển.” | Cần kiểm tra tính xác thực của responder, thông tin cert và thời gian. |
-| “Chỉ cần bật ở Java app sau load balancer.” | OCSP stapling phải đặt tại điểm kết thúc TLS thực tế. |
-| “TLS 1.3 gửi thông điệp `CertificateStatus` giống TLS 1.2.” | TLS 1.3 đặt OCSP vào extension của `CertificateEntry`. |
-| “Dùng `status_request_v2` để hỗ trợ TLS 1.3 tốt hơn.” | RFC 9846 đã deprecated `status_request_v2`; dùng `status_request`. |
-| “OCSP stapling và ALPN là một extension.” | Hai extension có vai trò và chính sách hoàn toàn khác nhau. |
-| “`getStatusResponses().size()==0` nghĩa là revoked.” | Danh sách rỗng có thể do không được staple hoặc provider không trả thông tin. |
+| "An unexpired certificate is definitely safe." | Being unexpired does not rule out CA revocation or private key compromise. |
+| "Having `good` lets you skip hostname and chain validation." | `good` only supplies part of revocation info; full PKIX validation is still required. |
+| "Server sends a staple, so the client definitely verifies it." | The client must have revocation checking enabled and a supporting implementation. |
+| "`jdk.tls.client.enableStatusRequestExtension=true` is enough." | That only asks for a staple; it does not turn on revocation checking. |
+| "Passing `-Docsp.enable=true` equals setting the security property." | `ocsp.enable` is a Java security property; configure it via the appropriate security mechanism. |
+| "OCSP responder not answering means the cert is revoked." | Reachability failure is an undetermined status; fallback/failure policy decides behavior. |
+| "Status response saying `successful` means the certificate is `good`." | OCSP processing status differs from `SingleResponse.certStatus`. |
+| "Stapled responses need no signature because the TLS server delivers them." | Responder authenticity, cert matching, and timestamps must still be verified. |
+| "Enabling it in a Java app behind a load balancer is enough." | OCSP stapling must be configured at the actual TLS termination point. |
+| "TLS 1.3 sends a `CertificateStatus` message like TLS 1.2." | TLS 1.3 places OCSP inside a `CertificateEntry` extension. |
+| "Use `status_request_v2` for better TLS 1.3 support." | RFC 9846 deprecated `status_request_v2`; use `status_request`. |
+| "OCSP stapling and ALPN are the same extension." | The two extensions have completely different roles and policies. |
+| "`getStatusResponses().size()==0` means revoked." | An empty list can result from no stapling or a provider not exposing the info. |
 
-## 11. Tự kiểm tra kiến thức
+## 11. Self-check questions
 
-**Câu 1.** Server gửi chứng thư còn hạn, chain ký đúng, nhưng OCSP response xác thực được báo `revoked`. Client có nên chấp nhận trong chính sách yêu cầu revocation hợp lệ? **Trả lời:** Không; phải từ chối chứng thư revoked.
+**Question 1.** Server sends an unexpired certificate with a valid signed chain, but a verified OCSP response reports `revoked`. Should the client accept it under a policy requiring valid revocation status? **Answer:** No; a revoked certificate must be rejected.
 
-**Câu 2.** Trên client Java, bạn bật `jdk.tls.client.enableStatusRequestExtension=true` nhưng không bật revocation checking. Bạn có thể khẳng định JSSE đã bác bỏ cert revoked nhờ staple không? **Trả lời:** Không. Extension xin thông tin và việc xác minh PKIX là hai việc khác nhau.
+**Question 2.** On a Java client, you set `jdk.tls.client.enableStatusRequestExtension=true` without enabling revocation checking. Can you assert JSSE rejected revoked certs thanks to stapling? **Answer:** No. Requesting the extension and performing PKIX verification are two separate things.
 
-**Câu 3.** Trong TLS 1.3, OCSP response stapled nằm ở đâu? **Trả lời:** Trong extension `status_request` gắn với `CertificateEntry` của chứng thư liên quan theo RFC 9846; không tìm `CertificateStatus` riêng như TLS 1.2.
+**Question 3.** In TLS 1.3, where does the stapled OCSP response reside? **Answer:** In the `status_request` extension attached to the relevant certificate's `CertificateEntry` per RFC 9846; do not look for a separate `CertificateStatus` message as in TLS 1.2.
 
-**Câu 4.** OCSP response cho biết `unknown` hoặc đã quá `nextUpdate`; có được coi tương đương `good`? **Trả lời:** Không. Cần áp dụng chính sách và fallback nếu cấu hình cho phép.
+**Question 4.** An OCSP response indicates `unknown` or is past `nextUpdate`; can it be treated as equivalent to `good`? **Answer:** No. Apply policy and fallback if configured to allow it.
 
-**Câu 5.** Dịch vụ Java chạy phía sau ingress thực hiện HTTPS. Ở đâu nên bật stapling cho client ngoài Internet? **Trả lời:** Trên ingress/thiết bị đang terminate TLS công khai.
+**Question 5.** A Java service runs behind an ingress handling HTTPS. Where should stapling be enabled for external Internet clients? **Answer:** On the ingress/device publicly terminating TLS.
 
-**Câu 6.** Một lập trình viên in `stapledResponses=1` và tuyên bố chứng thư hợp lệ. Điều gì sai? **Trả lời:** Đếm phản hồi không kiểm tra chữ ký, chứng thư, thời gian, status và chain/hostname. Phải dựa vào kiểm tra PKIX được cấu hình hợp lệ.
+**Question 6.** A developer prints `stapledResponses=1` and declares the certificate valid. What is wrong? **Answer:** Counting responses checks neither signature, certificate match, timestamps, status, nor chain/hostname. You must rely on properly configured PKIX verification.
 
-**Câu 7.** Tại sao stapling thường giảm ảnh hưởng riêng tư so với client-driven OCSP? **Trả lời:** Máy chủ lấy/cache phản hồi từ responder và chuyển cho nhiều máy khách, nên responder không cần nhận yêu cầu trực tiếp của từng máy khách.
+**Question 7.** Why does stapling generally reduce privacy exposure compared to client-driven OCSP? **Answer:** The server fetches/caches responses from the responder and delivers them to many clients, so the responder does not receive direct queries from each client.
 
-## Tài liệu chuẩn và hướng dẫn còn áp dụng
+## Maintained standards and guides
 
-- [RFC 9846 — The Transport Layer Security (TLS) Protocol Version 1.3, §4.5.1.1](https://www.rfc-editor.org/rfc/rfc9846.html): chuẩn TLS 1.3 hiện hành (2026), vị trí `status_request`, cập nhật và thay thế tài liệu TLS 1.3 trước đó.
-- [RFC 6960 — X.509 Online Certificate Status Protocol (OCSP)](https://www.rfc-editor.org/rfc/rfc6960.html): định dạng, xác minh và ý nghĩa `good/revoked/unknown`, `thisUpdate/nextUpdate`.
-- [RFC 7633 — X.509v3 TLS Feature Extension](https://www.rfc-editor.org/rfc/rfc7633.html): thông tin về chính sách TLS Feature/Must-Staple; mức thực thi khác nhau tùy client.
-- [Oracle JDK 27 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html): cấu hình stapling client/server, certificate revocation và cache/fallback của SunJSSE.
-- [Oracle Java SE 21 — ExtendedSSLSession.getStatusResponses()](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/ExtendedSSLSession.html#getStatusResponses()): API Java 9+ đọc danh sách OCSP responses DER khi provider hỗ trợ.
-- [Oracle Java SE 21 — PKIXRevocationChecker](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/PKIXRevocationChecker.html): lựa chọn kiểm tra thu hồi và phương pháp tích hợp PKIX.
+- [RFC 9846 — The Transport Layer Security (TLS) Protocol Version 1.3, §4.5.1.1](https://www.rfc-editor.org/rfc/rfc9846.html): current TLS 1.3 standard (2026), `status_request` placement, updating and superseding earlier TLS 1.3 documents.
+- [RFC 6960 — X.509 Online Certificate Status Protocol (OCSP)](https://www.rfc-editor.org/rfc/rfc6960.html): format, verification, and meaning of `good/revoked/unknown`, `thisUpdate/nextUpdate`.
+- [RFC 7633 — X.509v3 TLS Feature Extension](https://www.rfc-editor.org/rfc/rfc7633.html): details on TLS Feature/Must-Staple policy; enforcement varies by client.
+- [Oracle JDK 27 — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/27/security/java-secure-socket-extension-jsse-reference-guide.html): client/server stapling configuration, certificate revocation, and SunJSSE cache/fallback.
+- [Oracle Java SE 21 — ExtendedSSLSession.getStatusResponses()](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/ExtendedSSLSession.html#getStatusResponses()): Java 9+ API reading DER OCSP responses list when supported by the provider.
+- [Oracle Java SE 21 — PKIXRevocationChecker](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/PKIXRevocationChecker.html): revocation checking options and PKIX integration approach.
 
-**Điểm cốt lõi để áp dụng:** OCSP stapling giúp server chuyển thông tin thu hồi chứng thư đã được ký tới client trong TLS handshake; **việc máy khách thật sự từ chối chứng thư bị thu hồi phụ thuộc kiểm tra PKIX/JSSE được bật, chất lượng/freshness của phản hồi và chính sách khi không có dữ liệu**. Luôn kiểm tra nơi terminate TLS và cấu hình trust manager thực tế.
+**Core takeaway for practice:** OCSP stapling lets a server deliver signed certificate revocation information to clients during the TLS handshake; **whether a client actually rejects a revoked certificate depends on enabled PKIX/JSSE checks, response quality/freshness, and policy when data is unavailable**. Always inspect the actual TLS termination point and trust manager configuration.

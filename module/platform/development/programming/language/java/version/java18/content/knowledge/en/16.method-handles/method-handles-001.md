@@ -1,32 +1,32 @@
-# MethodHandle là tham chiếu thực thi có kiểu và mối liên hệ với cơ chế reflection từ Java 18
+# MethodHandle as a Typed Execution Reference and Its Relationship with Core Reflection Since Java 18
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chương **MethodHandle** của module `JAVA_VERSION_JAVA18`, chúng ta tìm hiểu một cách biểu diễn thao tác thực thi động nhưng có **kiểu lời gọi rõ ràng**: `java.lang.invoke.MethodHandle`. Kiến thức này vẫn áp dụng trên các JDK hiện đại, khi ứng dụng cần gọi phương thức, truy cập thành viên hoặc xây dựng bộ điều phối lời gọi theo kiểu dữ liệu tại runtime.
+In the **MethodHandle** chapter of the `JAVA_VERSION_JAVA18` module, we explore a way to represent dynamic execution operations with an **explicit invocation type**: `java.lang.invoke.MethodHandle`. This knowledge continues to apply on modern JDKs whenever an application needs to invoke methods, access members, or build call dispatchers based on runtime data types.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `MethodHandle` biểu diễn **một thao tác có thể gọi** và vì sao mỗi handle gắn với `MethodType`.
-- Tạo handle bằng `MethodHandles.Lookup` cho phương thức `static`, phương thức instance và getter; phân biệt kiểu phương thức khi tìm với kiểu của handle sau khi tìm.
-- So sánh `invokeExact`, `invoke`, `asType` và `bindTo` qua ví dụ chạy độc lập.
-- Phân biệt kiểm tra quyền khi **lấy handle** với lỗi **không khớp kiểu khi gọi handle**.
-- Hiểu chính xác mối liên hệ giữa `MethodHandle` và cơ chế core reflection được triển khai lại trong Java 18 (JEP 416).
+- Explain how a `MethodHandle` represents **an invocable operation** and why every handle is associated with a `MethodType`.
+- Create handles using `MethodHandles.Lookup` for `static` methods, instance methods, and getters; distinguish between the method type used during lookup and the resulting handle's type after lookup.
+- Compare `invokeExact`, `invoke`, `asType`, and `bindTo` through standalone runnable examples.
+- Distinguish access checks when **acquiring a handle** from **type mismatch errors when invoking a handle**.
+- Understand accurately the relationship between `MethodHandle` and core reflection reimplemented in Java 18 (JEP 416).
 
-**Điểm cần làm rõ về lịch sử:** `MethodHandle` xuất hiện từ Java 7. **Java 18 không giới thiệu API này lần đầu**; JEP 416 trong Java 18 triển khai lại các phần của core reflection dựa trên method handles và variable handles. Bài này chỉ sử dụng API công khai còn được hỗ trợ, tránh các kỹ thuật truy cập nội bộ hoặc giả định về chi tiết cài đặt của JDK.
+**Historical clarification:** `MethodHandle` has existed since Java 7. **Java 18 did not introduce this API for the first time**; JEP 416 in Java 18 reimplemented parts of core reflection on top of method handles and variable handles. This lesson uses only supported public APIs, avoiding internal access techniques or assumptions about JDK implementation details.
 
-## 2. Khái niệm: tham chiếu thực thi có kiểu
+## 2. Concept: A Typed Execution Reference
 
-Một `MethodHandle` là đối tượng có thể gọi, biểu diễn trực tiếp một thao tác nền như gọi phương thức, tạo đối tượng hoặc đọc/ghi trường tùy cách thu nhận handle. Không nên hình dung nó chỉ là tên phương thức dạng chuỗi: handle đã mang theo **thao tác đích** cùng với kiểu tham số và kết quả.
+A `MethodHandle` is an invocable object that directly represents an underlying operation such as invoking a method, instantiating an object, or reading/writing a field, depending on how the handle was obtained. Do not think of it merely as a string method name: the handle already carries the **target operation** along with parameter and return types.
 
-Ba khái niệm thường đi cùng nhau:
+Three concepts commonly appear together:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `MethodHandle` | Đối tượng biểu diễn thao tác có thể thực thi; gọi bằng `invokeExact`/`invoke` hoặc các phương thức kết hợp. |
-| `MethodType` | Mô tả kiểu trả về và danh sách kiểu tham số của một handle, ví dụ `(int,int)int` hoặc `(Counter,int)int`. |
-| `MethodHandles.Lookup` | Đối tượng dùng để tìm hoặc tạo handle trong phạm vi **quyền truy cập của lớp tạo lookup**. |
+| `MethodHandle` | An object representing an executable operation; invoked via `invokeExact`/`invoke` or combinator methods. |
+| `MethodType` | Describes the return type and parameter type list of a handle, for example `(int,int)int` or `(Counter,int)int`. |
+| `MethodHandles.Lookup` | An object used to find or create handles within the **access privileges of the class that created the lookup**. |
 
-Giả sử có phương thức:
+Suppose we have the method:
 
 ```java
 public static int add(int left, int right) {
@@ -34,7 +34,7 @@ public static int add(int left, int right) {
 }
 ```
 
-Để tìm phương thức đó, có thể dùng:
+To look up that method, you can use:
 
 ```java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -45,19 +45,19 @@ MethodHandle handle = lookup.findStatic(
         Example.class, "add", signature);
 ```
 
-Ở đây `Example` là tên lớp chứa `add` trong tình huống minh họa. `MethodType.methodType(int.class, int.class, int.class)` có nghĩa **trả về `int`, nhận hai tham số `int`**; tham số đầu tiên của `methodType` luôn là **kiểu trả về**, không phải receiver.
+Here `Example` is the name of the class containing `add` in this illustrative scenario. `MethodType.methodType(int.class, int.class, int.class)` means **returns `int`, takes two `int` parameters**; the first argument to `methodType` is always the **return type**, not the receiver.
 
-Bằng `handle.type()`, ta xem được hợp đồng lời gọi của handle:
+With `handle.type()`, we can inspect the handle's invocation contract:
 
 ```text
 (int,int)int
 ```
 
-`MethodType` mô tả **kiểu JVM**, không mang tên biến `left`/`right`, tên phương thức `add` hay thông tin generic như `List<String>`. Một handle có thể được áp dụng thêm bộ chuyển đổi, tạo ra handle mới với kiểu khác mà vẫn hướng tới thao tác gốc.
+`MethodType` describes **JVM types**, carrying neither variable names `left`/`right`, nor the method name `add`, nor generic information like `List<String>`. A handle can have adapters applied to it, producing a new handle with a different type while still targeting the underlying operation.
 
-## 3. Từ `Lookup` đến handle: static, instance và field
+## 3. From `Lookup` to Handle: Static, Instance, and Field
 
-### 3.1. Tìm một phương thức `static`
+### 3.1. Looking up a `static` method
 
 ```java
 MethodHandle add = MethodHandles.lookup().findStatic(
@@ -66,11 +66,11 @@ MethodHandle add = MethodHandles.lookup().findStatic(
         MethodType.methodType(int.class, int.class, int.class));
 ```
 
-Vì `add` là `static`, kiểu handle là `(int,int)int`. Khi gọi handle không cần một đối tượng `Example` làm receiver.
+Because `add` is `static`, the handle's type is `(int,int)int`. Invoking the handle does not require an `Example` instance as a receiver.
 
-### 3.2. Tìm một phương thức instance
+### 3.2. Looking up an instance method
 
-Giả sử trong lớp `Counter` có:
+Suppose the `Counter` class has:
 
 ```java
 int increase(int amount) {
@@ -78,7 +78,7 @@ int increase(int amount) {
 }
 ```
 
-Tìm handle:
+Looking up the handle:
 
 ```java
 MethodHandle increase = MethodHandles.lookup().findVirtual(
@@ -87,66 +87,66 @@ MethodHandle increase = MethodHandles.lookup().findVirtual(
         MethodType.methodType(int.class, int.class));
 ```
 
-`MethodType` truyền vào `findVirtual` mô tả **tham số khai báo của phương thức và kiểu trả về**, chưa gồm receiver. Nhưng kiểu **handle được trả về** bao gồm receiver ở vị trí đầu:
+The `MethodType` passed to `findVirtual` describes the **declared parameters of the method and its return type**, without the receiver. However, the **returned handle's type** includes the receiver in the first position:
 
 ```text
 (Counter,int)int
 ```
 
-Do đó, lời gọi tương ứng có dạng `increase.invokeExact(counter, 5)`, với `counter` là một instance của `Counter`.
+Therefore, the corresponding call has the form `increase.invokeExact(counter, 5)`, where `counter` is an instance of `Counter`.
 
-### 3.3. Truy cập field qua handle
+### 3.3. Accessing a field via a handle
 
-Các factory `findGetter`, `findSetter`, `findStaticGetter` và `findStaticSetter` tạo ra handle cho thao tác đọc/ghi trường, với chữ ký phản ánh receiver và kiểu trường.
+The factory methods `findGetter`, `findSetter`, `findStaticGetter`, and `findStaticSetter` create handles for field read/write operations, with signatures reflecting the receiver and field type.
 
-Ví dụ:
+For example:
 
 ```java
 MethodHandle getter = lookup.findGetter(
         Counter.class, "value", int.class);
 ```
 
-Nếu `value` là một trường instance kiểu `int`, handle có kiểu `(Counter)int`. Đây là kiểu **thực thi thao tác đọc**, khác với đối tượng metadata `java.lang.reflect.Field`.
+If `value` is an instance field of type `int`, the handle has type `(Counter)int`. This is an **executable read-operation** type, unlike the metadata object `java.lang.reflect.Field`.
 
-JDK hiện đại cũng có `VarHandle` để biểu diễn các chế độ truy cập biến. Khi bài toán cần thao tác truy cập field có ngữ nghĩa bộ nhớ hoặc đồng bộ rõ ràng, cần nghiên cứu `VarHandle` riêng; không suy diễn rằng mọi thao tác trên field nên dùng `MethodHandle`.
+Modern JDKs also provide `VarHandle` to represent variable access modes. When a problem requires field access operations with explicit memory or synchronization semantics, study `VarHandle` separately; do not assume every field operation should use `MethodHandle`.
 
-## 4. `invokeExact`: kiểm tra kiểu lời gọi đúng tuyệt đối
+## 4. `invokeExact`: Strict Invocation Type Checking
 
-`invokeExact` là một phương thức **signature-polymorphic**. Trình biên dịch Java xác định kiểu lời gọi từ **kiểu đối số tại điểm gọi** và **kiểu kết quả mà đoạn mã yêu cầu**. Để gọi thành công, kiểu đó phải khớp **chính xác** với `MethodHandle.type()`.
+`invokeExact` is a **signature-polymorphic** method. The Java compiler determines the invocation type from the **argument types at the call site** and the **result type expected by the calling code**. To succeed, that type must match `MethodHandle.type()` **exactly**.
 
-Ví dụ handle có kiểu `(int,int)int`:
+For example, given a handle with type `(int,int)int`:
 
 ```java
 int sum = (int) add.invokeExact(2, 3);  // OK: (int,int)int
 ```
 
-Trường hợp sau không yêu cầu cùng kiểu trả về:
+The following case does not require the same return type:
 
 ```java
 long sum = (long) add.invokeExact(2, 3); // WrongMethodTypeException
 ```
 
-Dù Java có phép widening `int → long`, `invokeExact` **không tự đổi** kiểu trả về của handle. Kiểu lời gọi ở câu thứ hai là `(int,int)long`, trong khi kiểu thật của handle là `(int,int)int`.
+Even though Java has widening conversion `int → long`, `invokeExact` **does not automatically adapt** the handle's return type. The call-site type in the second statement is `(int,int)long`, whereas the handle's actual type is `(int,int)int`.
 
-Tương tự, truyền `Integer` vào vị trí cần `int` không phải lời gọi khớp hoàn toàn theo nghĩa của `invokeExact`. Dùng đúng primitive hoặc chủ động thích nghi handle khi cần thay đổi kiểu.
+Similarly, passing `Integer` where `int` is required is not an exact match in the sense of `invokeExact`. Use the exact primitive or explicitly adapt the handle when type changes are needed.
 
-Cần nhớ cả **kiểu trả về** cũng được kiểm tra: lời gọi `add.invokeExact(2, 3);` như một statement không lấy kết quả sẽ yêu cầu kiểu trả về `void`, nên không hợp lệ cho handle trả `int`.
+Remember that the **return type** is also checked: calling `add.invokeExact(2, 3);` as a standalone statement discarding the result requests a `void` return type, so it is invalid for a handle returning `int`.
 
-## 5. `invoke`, `asType` và `bindTo`: thích nghi có kiểm soát
+## 5. `invoke`, `asType`, and `bindTo`: Controlled Adaptation
 
-### 5.1. `invoke` thích nghi kiểu lời gọi
+### 5.1. `invoke` adapts the invocation type
 
-`invoke` cũng là signature-polymorphic nhưng có thể áp dụng các chuyển đổi mà `MethodHandle.asType` cho phép. Ví dụ với `add` có kiểu `(int,int)int`:
+`invoke` is also signature-polymorphic, but it can apply conversions permitted by `MethodHandle.asType`. For example, with `add` having type `(int,int)int`:
 
 ```java
 long result = (long) add.invoke(2, 3); // 5L
 ```
 
-Ở đây điểm gọi mong `(int,int)long`; việc widening kết quả `int → long` có thể thực hiện theo quy tắc thích nghi. Không nên hiểu `invoke` là “thử mọi kiểu” hoặc có thể tự chuyển chuỗi `"3"` thành số `int`. Chuyển đổi không được hỗ trợ có thể dẫn đến `WrongMethodTypeException` hoặc lỗi kiểu tại runtime, tùy trường hợp.
+Here the call site expects `(int,int)long`; widening the result `int → long` can be performed according to adaptation rules. Do not treat `invoke` as "try any type" or assume it can automatically parse a string `"3"` into an `int`. Unsupported conversions can result in `WrongMethodTypeException` or runtime type errors, depending on the case.
 
-### 5.2. `asType` trả về handle thích nghi
+### 5.2. `asType` returns an adapted handle
 
-Để chủ động mô tả kiểu mong muốn, dùng `asType`:
+To explicitly specify the desired type, use `asType`:
 
 ```java
 MethodHandle asLong = add.asType(
@@ -156,11 +156,11 @@ System.out.println(asLong.type()); // (int,int)long
 long result = (long) asLong.invokeExact(4, 5); // 9
 ```
 
-`asType` **không đổi đối tượng `add` gốc**. Nó trả về một handle khác thực hiện phép thích nghi khi gọi. Nếu không có cách chuyển đổi hợp lệ giữa các kiểu, việc tạo handle thích nghi có thể ném `WrongMethodTypeException`. Một phép chuyển đổi hợp lệ về mặt kiểu vẫn có thể mất độ chính xác, ví dụ giá trị nguyên lớn sang số thực dấu phẩy động.
+`asType` **does not mutate the original `add` object**. It returns a different handle that performs the adaptation upon invocation. If no valid conversion exists between the types, creating the adapted handle may throw `WrongMethodTypeException`. A type-valid conversion can still lose precision, such as converting large integer values to floating-point numbers.
 
-### 5.3. `bindTo` gắn sẵn đối số tham chiếu đầu tiên
+### 5.3. `bindTo` pre-binds the first reference argument
 
-Nếu `increase` có kiểu `(Counter,int)int`, có thể cố định receiver:
+If `increase` has type `(Counter,int)int`, you can fix the receiver:
 
 ```java
 Counter counter = new Counter(10);
@@ -169,11 +169,11 @@ System.out.println(bound.type()); // (int)int
 int value = (int) bound.invokeExact(5);
 ```
 
-`bindTo` nhận một **reference argument** khớp với tham số đầu của handle. Trong ví dụ, `Counter` là tham chiếu nên hợp lệ. Sau khi bind, caller không cần truyền receiver nữa. Đối với các thao tác kết hợp phức tạp, `MethodHandles` còn có nhiều combinator khác như `insertArguments`, `filterArguments`, `guardWithTest` và `permuteArguments`; nên học chúng sau khi nắm chắc quy tắc kiểu cơ bản.
+`bindTo` takes a **reference argument** matching the handle's first parameter. In the example, `Counter` is a reference type, so this is valid. After binding, the caller no longer passes the receiver. For more complex compositions, `MethodHandles` provides additional combinators such as `insertArguments`, `filterArguments`, `guardWithTest`, and `permuteArguments`; learn those after mastering the basic type rules.
 
-## 6. Ví dụ đầy đủ có thể chạy: `MethodHandleIntro.java`
+## 6. Complete Runnable Example: `MethodHandleIntro.java`
 
-Ví dụ sau chỉ dùng thư viện chuẩn và cú pháp được hỗ trợ trên JDK 18+.
+The following example uses only the standard library and syntax supported on JDK 18+.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -254,7 +254,7 @@ public final class MethodHandleIntro {
         int fieldValue = (int) getter.invokeExact(counter);
         System.out.println("getter: " + fieldValue); // 17
 
-        // So sánh hình thức lời gọi core reflection.
+        // Compare with the core reflection invocation style.
         Method method = MethodHandleIntro.class.getDeclaredMethod(
                 "add", int.class, int.class);
         Object reflected = method.invoke(null, 2, 3);
@@ -265,7 +265,7 @@ public final class MethodHandleIntro {
 }
 ```
 
-Chạy từ thư mục chứa file:
+Run from the directory containing the file:
 
 ```shell
 java -version
@@ -274,7 +274,7 @@ javac -encoding UTF-8 MethodHandleIntro.java
 java MethodHandleIntro
 ```
 
-Các dòng trọng tâm cần thấy (phần phiên bản JDK phụ thuộc máy):
+Key output lines to observe (the JDK version depends on your machine):
 
 ```text
 add type: (int,int)int
@@ -291,29 +291,29 @@ Method.invoke result class: Integer
 Method.invoke value: 5
 ```
 
-Tên hiển thị của kiểu `Counter` bên trong `MethodType.toString()` có thể dùng dạng tên binary (`MethodHandleIntro$Counter`). Các phép thử cần khẳng định **số lượng/kiểu tham số, kiểu trả về và kết quả** thay vì phụ thuộc vào một chuỗi mô tả tên lớp được định dạng cứng.
+The displayed name of `Counter` inside `MethodType.toString()` may use its binary name form (`MethodHandleIntro$Counter`). Tests should assert **parameter counts/types, return type, and results** rather than relying on a hardcoded formatted class-name string.
 
-**Vì sao `Lookup` đọc được `private int value`?** `Counter` là lớp lồng trong `MethodHandleIntro`; chúng là **nestmates**, nên lookup được tạo trong lớp bao ngoài có quyền truy cập phù hợp đối với private member của lớp lồng. Trường hợp này không minh họa vượt qua ranh giới module.
+**Why can `Lookup` read `private int value`?** `Counter` is a nested class inside `MethodHandleIntro`; they are **nestmates**, so a lookup created in the enclosing class has appropriate access privileges for private members of the nested class. This case does not demonstrate crossing module boundaries.
 
-## 7. Quyền truy cập: `Lookup` không phải công tắc bỏ bảo vệ
+## 7. Access Privileges: `Lookup` Is Not a Protection Bypass Switch
 
-`MethodHandles.lookup()` tạo một `Lookup` mang quyền truy cập phù hợp với lớp caller. Khi gọi `findStatic`, `findVirtual`, `findGetter` hoặc `findConstructor`, JVM kiểm tra quyền của lookup đối với thành viên mục tiêu.
+`MethodHandles.lookup()` creates a `Lookup` carrying access privileges appropriate to the caller class. When calling `findStatic`, `findVirtual`, `findGetter`, or `findConstructor`, the JVM checks the lookup's access rights to the target member.
 
-- Nếu phương thức hoặc field không tồn tại với tên/chữ ký yêu cầu, thao tác tìm có thể ném `NoSuchMethodException` hoặc `NoSuchFieldException`.
-- Nếu lookup không có quyền truy cập mục tiêu, thao tác tìm có thể ném `IllegalAccessException`.
-- Nếu tìm được handle nhưng điểm gọi không khớp kiểu, `invokeExact` có thể ném `WrongMethodTypeException`.
-- Nếu chính thao tác đích ném ngoại lệ, lời gọi qua handle truyền ngoại lệ đó đến caller; mã gọi phải xử lý phù hợp.
+- If the method or field does not exist with the requested name/signature, the lookup operation may throw `NoSuchMethodException` or `NoSuchFieldException`.
+- If the lookup lacks access permission for the target, the lookup operation may throw `IllegalAccessException`.
+- If the handle is found but the call site mismatches its type, `invokeExact` may throw `WrongMethodTypeException`.
+- If the target operation itself throws an exception, invoking through the handle propagates that exception to the caller; calling code must handle it appropriately.
 
-Với named module, **`exports` và `opens` có vai trò khác nhau**:
+With named modules, **`exports` and `opens` serve different roles**:
 
-| Tình huống | API nên xem xét | Điều kiện tiêu biểu |
+| Scenario | API to Consider | Typical Conditions |
 | --- | --- | --- |
-| Gọi thành viên `public` của lớp `public` ở package được export | `MethodHandles.lookup().findVirtual(...)` hoặc `publicLookup()` khi phù hợp | Lớp/field/method phải thực sự có quyền truy cập công khai và package được export cho caller. |
-| Tìm private member của lớp trong **cùng module**, khi lookup có đủ quyền | `lookup` hoặc `privateLookupIn` khi phù hợp | Vẫn tuân theo quyền của lớp caller; không đồng nghĩa mọi lớp cùng module trực tiếp đọc được private member. |
-| Deep access vào package ở **module khác** | `MethodHandles.privateLookupIn(Target.class, lookup)` | Package đích phải được **opened** cho module caller và lookup nguồn cần có quyền thích hợp. |
-| Package của module khác không export/open đúng phạm vi | Không có phép tìm handle hợp lệ để bỏ qua bảo vệ một cách tùy ý | Cần API công khai hoặc điều chỉnh descriptor có chủ đích. |
+| Invoking a `public` member of a `public` class in an exported package | `MethodHandles.lookup().findVirtual(...)` or `publicLookup()` when appropriate | The class/field/method must actually be publicly accessible and the package exported to the caller. |
+| Finding a private member of a class in the **same module**, when the lookup has sufficient privileges | `lookup` or `privateLookupIn` when appropriate | Still governed by the caller class's access rights; does not mean every class in the same module can directly read private members. |
+| Deep access into a package in **another module** | `MethodHandles.privateLookupIn(Target.class, lookup)` | The target package must be **opened** to the caller module and the source lookup needs appropriate privileges. |
+| Package in another module not exported/opened in the right scope | No valid handle lookup exists to arbitrarily bypass protection | Requires a public API or intentional module descriptor configuration. |
 
-Ví dụ giả định một module `library` có khai báo:
+Suppose a module `library` has the declaration:
 
 ```java
 module library {
@@ -322,25 +322,25 @@ module library {
 }
 ```
 
-Module `tool` có `requires library;`, và có thể dùng `privateLookupIn` với lớp thuộc `lib.internal` khi có các điều kiện quyền cần thiết. `opens lib.internal to tool` là khả năng deep reflection cho module `tool`; **không** biến `lib.internal` thành package cho phép import API public từ `tool`. Không thêm tùy chọn mở module rộng rãi chỉ để ví dụ chạy.
+Module `tool` has `requires library;`, and can use `privateLookupIn` on classes in `lib.internal` when the required access conditions are satisfied. `opens lib.internal to tool` grants deep reflection capability to module `tool`; it does **not** make `lib.internal` a package from which public APIs can be imported by `tool`. Do not add broad module-opening flags just to make an example run.
 
-Một handle đã lấy thành công mang khả năng gọi tới mục tiêu trong phạm vi quyền được cấp khi tạo. Việc truyền handle cho mã khác có thể trao quyền thực thi thao tác đó; vì vậy tránh vô tình phát tán handle tới thành viên nhạy cảm trong thiết kế thư viện/plugin.
+A successfully acquired handle carries the capability to invoke its target within the privileges granted at creation time. Passing a handle to other code may grant execution capability for that operation; therefore avoid inadvertently leaking handles to sensitive members in library or plugin designs.
 
-## 8. So sánh `MethodHandle` với `Method.invoke`
+## 8. Comparing `MethodHandle` with `Method.invoke`
 
-Cùng là cơ chế gọi động, nhưng hai API có mục tiêu và hợp đồng khác nhau:
+Both are dynamic invocation mechanisms, but the two APIs have different goals and contracts:
 
-| Tiêu chí | `MethodHandle` | `java.lang.reflect.Method` |
+| Criterion | `MethodHandle` | `java.lang.reflect.Method` |
 | --- | --- | --- |
-| Biểu diễn chính | Một thao tác thực thi có kiểu `MethodType`. | Metadata của phương thức: tên, modifier, tham số, chú thích... |
-| Thu nhận | `MethodHandles.Lookup` và factory method phù hợp. | `Class.getMethod`/`getDeclaredMethod` và các API reflection. |
-| Kiểu lời gọi | `invokeExact` yêu cầu khớp chính xác; `invoke` cho phép thích nghi theo quy tắc. | `invoke(Object, Object...)` nhận đối số dưới dạng `Object`/`Object[]`; thực hiện kiểm tra, chuyển đổi theo hợp đồng reflection. |
-| Primitive result | Có thể trả thẳng primitive theo `MethodType`. | Kết quả primitive được boxing khi trả về `Object`. |
-| Ngoại lệ từ mã đích | Được truyền trực tiếp qua lời gọi handle. | Được gói trong `InvocationTargetException`. |
-| Truy cập member | Quyền của `Lookup` được kiểm tra khi tạo handle. | Quyền được xét theo hợp đồng reflection và cấu hình `AccessibleObject`. |
-| Thao tác kết hợp | `asType`, `bindTo` và các combinator tạo pipeline lời gọi. | Chủ yếu cung cấp metadata và giao diện gọi phản chiếu trực tiếp. |
+| Primary representation | An executable operation typed by `MethodType`. | Method metadata: name, modifiers, parameters, annotations, etc. |
+| Acquisition | `MethodHandles.Lookup` and appropriate factory methods. | `Class.getMethod`/`getDeclaredMethod` and reflection APIs. |
+| Invocation typing | `invokeExact` requires an exact match; `invoke` permits rule-based adaptation. | `invoke(Object, Object...)` takes arguments as `Object`/`Object[]`; performs checks and conversions per the reflection contract. |
+| Primitive result | Can return primitives directly according to `MethodType`. | Primitive results are boxed when returned as `Object`. |
+| Exceptions from target code | Propagated directly through the handle call. | Wrapped inside `InvocationTargetException`. |
+| Member access | `Lookup` privileges are checked when creating the handle. | Privileges are evaluated under the reflection contract and `AccessibleObject` configuration. |
+| Composition operations | `asType`, `bindTo`, and combinators build invocation pipelines. | Primarily provides metadata and a direct reflective invocation interface. |
 
-Ví dụ phân biệt ngoại lệ:
+Example distinguishing exception behavior:
 
 ```java
 public static void fail() {
@@ -348,85 +348,85 @@ public static void fail() {
 }
 ```
 
-Nếu tìm được handle cho `fail` và gọi đúng kiểu, `IllegalStateException` được truyền trực tiếp. Với `Method.invoke`, `IllegalStateException` của phương thức đích nằm trong `InvocationTargetException.getCause()`. Điều này ảnh hưởng tới cách thiết kế xử lý lỗi khi xây dựng framework.
+If a handle for `fail` is found and invoked with the right type, `IllegalStateException` is propagated directly. With `Method.invoke`, the target method's `IllegalStateException` is placed inside `InvocationTargetException.getCause()`. This affects how error handling is designed when building frameworks.
 
-Không nên mặc định `MethodHandle` luôn nhanh hơn reflection trong mọi phép đo. Hiệu năng phụ thuộc độ ổn định của call site, cách JIT tối ưu hóa, kiểu handle, chi phí chuyển đổi, điều kiện warmup và cách benchmark. Trên các JDK hiện đại, core reflection và method handles còn dùng chung một phần cơ chế nội bộ.
+Do not assume `MethodHandle` is always faster than reflection in every measurement. Performance depends on call-site stability, JIT optimizations, handle kind, conversion overhead, warmup conditions, and benchmarking methodology. On modern JDKs, core reflection and method handles even share parts of their internal machinery.
 
-## 9. Liên hệ chính xác với Java 18 và JEP 416
+## 9. Exact Relationship with Java 18 and JEP 416
 
-**JEP 416 — Reimplement Core Reflection with Method Handles** là thay đổi triển khai trong Java 18. Nó làm cho cơ chế `java.lang.reflect` bên trong JDK dựa vào các công cụ của `java.lang.invoke`: method handles cho các lời gọi phương thức và constructor, variable handles cho truy cập field.
+**JEP 416 — Reimplement Core Reflection with Method Handles** is an implementation change in Java 18. It makes `java.lang.reflect` internals inside the JDK rely on `java.lang.invoke` facilities: method handles for method and constructor invocations, and variable handles for field access.
 
-Điều này mang các hệ quả học thuật quan trọng:
+This carries important conceptual implications:
 
-1. **API reflection không bị thay bằng API mới.** Người dùng vẫn có `Method.invoke`, `Constructor.newInstance`, `Field.get`/`set` với hợp đồng công khai của chúng.
-2. **`MethodHandle` không phải tính năng được sinh ra từ Java 18.** JEP 416 thay đổi cách cài đặt core reflection để tận dụng nền tảng đã có.
-3. **Không suy diễn hợp đồng public từ chi tiết cài đặt.** Việc nội bộ dùng handle không làm `Method.invoke` có cùng kiểu trả về hoặc cơ chế bọc ngoại lệ như `invokeExact`.
-4. **Kiểm chứng trên đúng JDK sử dụng.** Đo hiệu năng hoặc hành vi trong một runtime không đại diện cho mọi JDK; dùng `java -version`, kiểm tra cấu hình module và viết test theo contract public.
+1. **The reflection API is not replaced by a new API.** Users still have `Method.invoke`, `Constructor.newInstance`, and `Field.get`/`set` with their public contracts.
+2. **`MethodHandle` was not created by Java 18.** JEP 416 changed core reflection's implementation to leverage existing infrastructure.
+3. **Do not infer public contracts from implementation details.** Using handles internally does not give `Method.invoke` the same return typing or exception wrapping behavior as `invokeExact`.
+4. **Verify on the actual JDK you use.** Measuring performance or behavior on one runtime does not represent every JDK; check `java -version`, inspect module configuration, and write tests against public contracts.
 
-Sơ đồ quan hệ khái quát:
+High-level relationship diagram:
 
 ```text
-Ứng dụng của bạn
+Your application
    |                                   |
    v                                   v
 java.lang.reflect                    java.lang.invoke
 Method / Constructor / Field          MethodHandle / VarHandle
    |                                   ^
-   |  JEP 416 (Java 18): tái triển khai |
+   |  JEP 416 (Java 18): reimplemented |
    +-----------------------------------+
                      |
                      v
-          Cơ chế thực thi của JVM/JDK
+          JVM/JDK execution mechanism
 ```
 
-Sơ đồ biểu diễn ý tưởng kiến trúc, không phải chi tiết cố định về toàn bộ pipeline tối ưu hóa của JVM.
+The diagram illustrates the architectural idea, not fixed details of the entire JVM optimization pipeline.
 
-## 10. Các sai lầm thường gặp và cách chẩn đoán
+## 10. Common Pitfalls and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `WrongMethodTypeException` tại `invokeExact` | Kiểu đối số hoặc **kiểu kết quả tại call site** không khớp `handle.type()`. | In `handle.type()`; kiểm tra cast của kết quả, primitive/reference và receiver. |
-| `WrongMethodTypeException` khi `asType` | Không có chuyển đổi được hỗ trợ giữa kiểu gốc và kiểu mới. | Đối chiếu từng tham số, kiểu trả về và quy tắc `asType`. |
-| `ClassCastException` khi `invoke` | Bộ chuyển đổi tham chiếu tồn tại về mặt kiểu nhưng giá trị runtime không thích hợp. | Kiểm tra kiểu thực của đối tượng và phép chuyển đổi đã yêu cầu. |
-| `NoSuchMethodException` từ `findStatic`/`findVirtual` | Sai tên, sai `MethodType`, hoặc chọn nhầm giữa static và instance. | Xem chữ ký thật; nhớ không ghi receiver trong `methodType` truyền cho `findVirtual`. |
-| `IllegalAccessException` khi tìm handle | `Lookup` không có quyền với member/module. | Kiểm tra lớp tạo lookup, visibility, `exports`, `opens` và JPMS. |
-| `ClassCastException` sau `Method.invoke` | Kết quả primitive đã boxing thành wrapper, cast sang sai wrapper. | Xem kiểu field/method trả về và kiểu wrapper thực tế. |
-| Handle gắn receiver nhưng vẫn truyền receiver lúc gọi | `bindTo` đã loại tham số đầu khỏi kiểu handle. | In lại `bound.type()` sau khi bind. |
+| `WrongMethodTypeException` at `invokeExact` | Argument types or **result type at the call site** do not match `handle.type()`. | Print `handle.type()`; check the result cast, primitive/reference types, and receiver. |
+| `WrongMethodTypeException` on `asType` | No supported conversion exists between the original type and the new type. | Compare each parameter, the return type, and `asType` rules. |
+| `ClassCastException` on `invoke` | A reference conversion exists at the type level, but the runtime value is incompatible. | Check the actual object type and the requested conversion. |
+| `NoSuchMethodException` from `findStatic`/`findVirtual` | Wrong name, wrong `MethodType`, or mixing up static and instance. | Inspect the actual signature; remember not to include the receiver in the `methodType` passed to `findVirtual`. |
+| `IllegalAccessException` during handle lookup | `Lookup` lacks permission for the member/module. | Check the class that created the lookup, visibility, `exports`, `opens`, and JPMS setup. |
+| `ClassCastException` after `Method.invoke` | Primitive result was boxed into a wrapper and cast to the wrong wrapper type. | Check the field/method return type and actual wrapper type. |
+| Handle has a bound receiver, yet caller still passes receiver | `bindTo` already removed the first parameter from the handle's type. | Print `bound.type()` again after binding. |
 
-Lưu ý thêm: `MethodHandle.invokeExact` và `invoke` có khai báo ném `Throwable`. Trong ví dụ học thuật, `main(...) throws Throwable` giữ mã ngắn. Trong ứng dụng thực tế, hãy bắt hoặc khai báo loại ngoại lệ phù hợp với thao tác đích thay vì che lấp các lỗi lập trình khi dùng handle.
+Additional note: `MethodHandle.invokeExact` and `invoke` are declared to throw `Throwable`. In pedagogical examples, `main(...) throws Throwable` keeps the code concise. In real applications, catch or declare exceptions appropriate to the target operation instead of masking programming errors when using handles.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. Chạy `MethodHandleIntro.java` trên JDK đang sử dụng, ghi lại `java -version`, `add.type()`, `increase.type()` và `bound.type()`.
-2. Đổi `int exact = (int) add.invokeExact(2, 3);` thành `long exact = (long) add.invokeExact(2, 3);`, chạy lại để xác nhận `WrongMethodTypeException`. Giải thích vì sao phép `int → long` hợp lệ ở `invoke` nhưng không áp dụng tự động với `invokeExact`.
-3. Tạo handle getter cho `Counter.value` và handle setter với `findSetter`, ghi giá trị `42`, sau đó đọc lại. Hãy dự đoán chữ ký `(Counter,int)void` của setter trước khi gọi.
-4. Dùng `MethodHandles.lookup().findStatic` để tìm một phương thức không tồn tại hoặc sai chữ ký. Phân biệt `NoSuchMethodException` tại thời điểm tìm với `WrongMethodTypeException` tại thời điểm gọi.
-5. Viết một phương thức `throw new IllegalStateException("boom")`, gọi qua `MethodHandle` và `Method.invoke`, so sánh dạng ngoại lệ mà caller quan sát.
-6. Giải thích vì sao việc dùng `MethodHandle` trong code ứng dụng không yêu cầu Java 18, nhưng khi nghiên cứu **cách JDK triển khai core reflection**, Java 18/JEP 416 là mốc quan trọng.
+1. Run `MethodHandleIntro.java` on your current JDK, recording `java -version`, `add.type()`, `increase.type()`, and `bound.type()`.
+2. Change `int exact = (int) add.invokeExact(2, 3);` to `long exact = (long) add.invokeExact(2, 3);`, and re-run to confirm `WrongMethodTypeException`. Explain why `int → long` works with `invoke` but is not applied automatically with `invokeExact`.
+3. Create a getter handle for `Counter.value` and a setter handle with `findSetter`, write the value `42`, and read it back. Predict the setter's `(Counter,int)void` signature before calling it.
+4. Use `MethodHandles.lookup().findStatic` to look up a nonexistent method or wrong signature. Contrast `NoSuchMethodException` at lookup time with `WrongMethodTypeException` at invocation time.
+5. Write a method that executes `throw new IllegalStateException("boom")`, invoke it via `MethodHandle` and `Method.invoke`, and compare the exception form observed by the caller.
+6. Explain why using `MethodHandle` in application code does not require Java 18, yet when studying **how the JDK implements core reflection**, Java 18/JEP 416 is a key milestone.
 
-### Tự kiểm tra
+### Self-Check
 
-**Câu 1.** `MethodHandle` có đơn giản là `Method` được đổi tên không?
+**Question 1.** Is `MethodHandle` simply a renamed `Method`?
 
-**Trả lời:** Không. `MethodHandle` là tham chiếu thực thi với kiểu lời gọi xác định; `Method` là metadata reflection có giao diện `invoke(Object, Object...)`. Các hợp đồng trả về, chuyển đổi và ngoại lệ khác nhau.
+**Answer:** No. `MethodHandle` is an execution reference with a specific invocation type; `Method` is reflection metadata with an `invoke(Object, Object...)` interface. Their return, conversion, and exception contracts differ.
 
-**Câu 2.** Với `findVirtual(Counter.class, "increase", methodType(int.class, int.class))`, kiểu handle nhận được là gì?
+**Question 2.** For `findVirtual(Counter.class, "increase", methodType(int.class, int.class))`, what is the resulting handle's type?
 
-**Trả lời:** `(Counter,int)int`. Receiver `Counter` được thêm vào trước tham số khai báo `int`.
+**Answer:** `(Counter,int)int`. The receiver `Counter` is prepended before the declared `int` parameter.
 
-**Câu 3.** `invokeExact` có tự widening kiểu kết quả `int` sang `long` không?
+**Question 3.** Does `invokeExact` automatically widen an `int` result type to `long`?
 
-**Trả lời:** Không. Lời gọi phải khớp hoàn toàn với `handle.type()`. Có thể dùng `invoke` khi phép thích nghi hợp lệ hoặc tạo handle mới qua `asType`.
+**Answer:** No. The call must match `handle.type()` exactly. You can use `invoke` when the adaptation is valid, or create a new handle via `asType`.
 
-**Câu 4.** Java 18 có giới thiệu `MethodHandle` lần đầu không?
+**Question 4.** Did Java 18 introduce `MethodHandle` for the first time?
 
-**Trả lời:** Không. API có từ Java 7; JEP 416 trong Java 18 thay đổi cách cài đặt core reflection dựa trên method handles và variable handles.
+**Answer:** No. The API dates back to Java 7; JEP 416 in Java 18 changed the implementation of core reflection to rely on method handles and variable handles.
 
-**Câu 5.** Có thể dùng `Lookup` để đọc private field của bất kỳ named module nào không?
+**Question 5.** Can `Lookup` be used to read a private field of any named module?
 
-**Trả lời:** Không. Lookup mang quyền của caller; deep access xuyên module còn phụ thuộc `opens` và điều kiện của `privateLookupIn`. Không dùng method handles để vượt qua kiểm soát truy cập.
+**Answer:** No. A lookup carries the caller's privileges; cross-module deep access also depends on `opens` and the conditions of `privateLookupIn`. Do not use method handles to bypass access control.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - OpenJDK JEP 416 — *Reimplement Core Reflection with Method Handles*: https://openjdk.org/jeps/416
 - Java SE API — `MethodHandle`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html
@@ -434,4 +434,4 @@ Lưu ý thêm: `MethodHandle.invokeExact` và `invoke` có khai báo ném `Throw
 - Java SE API — `MethodType`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html
 - Java SE API — `java.lang.reflect.Method`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html
 
-Các liên kết Java SE 25 minh họa tài liệu API của một JDK hiện đại. Khi chạy và kiểm chứng ví dụ, hãy đối chiếu với **Javadoc của đúng phiên bản JDK đang sử dụng**, đặc biệt khi đánh giá hiệu năng, quyền truy cập module hoặc chi tiết ngoại lệ.
+The Java SE 25 links illustrate the API documentation of a modern JDK. When running and verifying examples, cross-check against the **Javadoc for the exact JDK version you are using**, especially when evaluating performance, module access rules, or exception details.

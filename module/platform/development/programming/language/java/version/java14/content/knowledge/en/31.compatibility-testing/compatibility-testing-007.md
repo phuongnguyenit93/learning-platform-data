@@ -1,95 +1,95 @@
-# Đo chi phí JFR và tác động tùy chọn JVM trên tải đại diện (Java 14+)
+# Measuring JFR Overhead and JVM Option Impact on Representative Workloads (Java 14+)
 
-> **Mục tiêu:** biết xây phép đo công bằng giữa **JFR tắt**, **JFR `default`**, **JFR `profile`** và một cấu hình JVM thay đổi; kiểm tra tính đúng của kết quả, thu thập số liệu CPU/GC/latency/throughput và phân tích nhiễu đo. Hướng dẫn sử dụng các công cụ JDK 17+ đang được hỗ trợ: `java -XX:StartFlightRecording`, `jcmd JFR.*`, `jfr summary/print`, API `GarbageCollectorMXBean`. Ví dụ đã được biên dịch/chạy và xuất file `.jfr` trên OpenJDK 24. **Không dùng các cờ mở khóa JFR thương mại cũ hoặc kiến thức legacy.**
+> **Goal:** learn how to design a fair measurement comparing **JFR off**, **JFR `default`**, **JFR `profile`**, and a changed JVM configuration; verify result correctness, collect CPU/GC/latency/throughput metrics, and analyze measurement noise. The guide uses currently supported JDK 17+ tools: `java -XX:StartFlightRecording`, `jcmd JFR.*`, `jfr summary/print`, and the `GarbageCollectorMXBean` API. Examples were compiled, executed, and produced `.jfr` files on OpenJDK 24. **Do not use legacy commercial JFR unlock flags or obsolete practices.**
 
-## 1. Vì sao đo chi phí JFR thay vì tin một tỷ lệ cố định?
+## 1. Why measure JFR cost instead of trusting a fixed percentage?
 
-**Java Flight Recorder (JFR)** ghi lại các sự kiện runtime như GC, allocation, CPU load, thread scheduling, lock contention và I/O. Ghi dữ liệu có chi phí CPU, memory buffering và file I/O; bản thân việc quan sát có thể thay đổi hệ thống được quan sát (*observer effect*).
+**Java Flight Recorder (JFR)** records runtime events such as GC, allocations, CPU load, thread scheduling, lock contention, and I/O. Recording data incurs CPU, memory buffering, and file I/O costs; the act of observing can alter the observed system (*observer effect*).
 
-Oracle mô tả cấu hình `default.jfc` thường có overhead thấp và được thiết kế để ghi liên tục; `profile.jfc` thu nhiều dữ liệu hơn, hữu ích khi cần profiling nhưng có thể tạo thêm chi phí. Tài liệu có dẫn mức overhead điển hình thấp cho nhiều ứng dụng, **không phải cam kết tốc độ hoặc giới hạn cho mọi workload**. Chỉ có thí nghiệm với dữ liệu và điều kiện tương ứng mới trả lời được JFR tốn bao nhiêu trên ứng dụng của bạn.
+Oracle describes the `default.jfc` configuration as typically low-overhead and designed for continuous recording; `profile.jfc` captures more data, useful for profiling while potentially adding overhead. Documentation cites typical low overhead for many applications, **not a speed guarantee or upper bound for every workload**. Only an experiment with representative data and conditions answers how much JFR costs on your application.
 
-Các nguyên nhân khiến kết quả thay đổi:
+Reasons results vary:
 
-- Tỷ lệ event xảy ra, threshold/period, stack traces, custom events; profiling dày hơn có thể tốn thêm.
-- Ứng dụng CPU-bound, allocation-heavy, network-bound hoặc có nhiều lock contention cho chi phí khác nhau.
-- Cách dùng JFR: từ startup, attach vào JVM đã warm, dump định kỳ, disk buffering, storage chậm/nhanh.
-- Kích thước heap, GC, thread count, JDK vendor/build, CPU quota/cgroup, filesystem, container/VM.
-- Số liệu đang đo là **thời gian xử lý trong ứng dụng** hay **tổng thời gian tiến trình từ start tới exit**.
+- Event emission rates, thresholds/periods, stack traces, and custom events; denser profiling can cost more.
+- CPU-bound, allocation-heavy, network-bound, or lock-contention-heavy applications experience different overhead.
+- How JFR is used: enabled at startup, attached to a warm JVM, periodic dumps, disk buffering, slow vs fast storage.
+- Heap size, GC, thread count, JDK vendor/build, CPU quota/cgroups, filesystem, container/VM.
+- Whether the metric measures **in-application processing time** or **total process wall time from start to exit**.
 
-**Không kết luận “JFR luôn dưới 1%” chỉ vì một tài liệu nêu mức điển hình**, cũng không kết luận nó tăng overhead lớn chỉ dựa một vòng lặp chạy 30 ms.
+**Do not conclude “JFR is always under 1%”** merely because documentation quotes a typical number, and do not conclude it adds huge overhead based on a single 30 ms loop.
 
-## 2. Thế nào là tải đại diện khi kiểm thử tương thích?
+## 2. What counts as a representative workload for compatibility testing?
 
-Một phép đo có giá trị cần gắn với hoạt động thực tế: tỷ lệ các loại HTTP requests, thao tác cơ sở dữ liệu, batch jobs, cache hits/misses, payload sizes, concurrency, thông lượng và các dependency bên ngoài. Vòng lặp CPU đơn thuần chỉ là demo để kiểm tra cú pháp đo.
+A meaningful measurement must mirror real activity: the mix of HTTP request types, database operations, batch jobs, cache hits/misses, payload sizes, concurrency, throughput, and external dependencies. A pure CPU loop is only a demo to verify measurement syntax.
 
-| Thành phần | Cách đảm bảo đối chứng |
+| Component | How to keep controlled |
 |---|---|
-| Mã ứng dụng | Cùng build, commit, dependency và cùng input/dataset |
-| Máy/VM/container | Cùng vCPU, quota, RAM, storage, network và giới hạn |
-| JDK | Cùng vendor, version/build, OS/architecture |
-| JVM flags | Cùng GC, heap, JIT, logging; trừ duy nhất yếu tố muốn đo |
-| Tải đầu vào | Cùng request mix, concurrency, records/s, payload, warm cache |
-| Thời gian | Warmup riêng, đo đủ dài, timestamp và thời lượng cố định |
-| Nhiễu | Tránh background jobs, theo dõi throttling, nhiệt độ và I/O contention |
-| Kết quả | Checksum/response correctness, error rate, timeout luôn được xác minh |
+| Application code | Same build, commit, dependencies, and identical input/dataset |
+| Machine/VM/container | Same vCPU, quota, RAM, storage, network, and limits |
+| JDK | Same vendor, version/build, OS/architecture |
+| JVM flags | Same GC, heap, JIT, logging; varying only the factor under test |
+| Input load | Same request mix, concurrency, records/s, payload, warm cache |
+| Timing | Separate warmup, sufficient duration, fixed timestamps and window |
+| Noise | Avoid background jobs; monitor throttling, thermals, and I/O contention |
+| Correctness | Checksums/response correctness, error rates, and timeouts always verified |
 
-Chỉ đo CPU hoặc throughput trung bình là chưa đủ. Nếu có service thực, nên thu **p50/p95/p99 latency**, request errors, throughput, CPU utilization/time, GC pauses, allocation rate, heap/RSS và mức throttling. Khi có file `.jfr`, thêm số event/loại sự kiện, dung lượng recording và thời gian dump.
+Measuring only average CPU or throughput is not enough. For a real service, collect **p50/p95/p99 latency**, request errors, throughput, CPU utilization/time, GC pauses, allocation rate, heap/RSS, and throttling levels. When `.jfr` files are produced, also record event counts/types, recording size, and dump duration.
 
-**Với CLI chạy ngắn**, tổng thời gian startup/shutdown rất quan trọng. **Với dịch vụ chạy lâu**, steady-state latency và throughput thường quan trọng hơn phần startup; cần đo riêng hai góc nhìn.
+**For short-lived CLIs**, total startup/shutdown time matters heavily. **For long-running services**, steady-state latency and throughput usually matter more than startup; measure both views separately.
 
-## 3. Thiết kế ma trận thí nghiệm không lẫn yếu tố
+## 3. Designing an unconfounded experiment matrix
 
-| Case | JFR | JVM flags cố định/biến đổi | Trả lời câu hỏi |
+| Case | JFR | Fixed/varied JVM flags | Question answered |
 |---|---|---|---|
-| **A: off** | Không có active recording | `-Xms256m -Xmx256m -XX:+UseG1GC` | Baseline |
-| **B: default** | `settings=default` | Giống hệt A | JFR mặc định thêm chi phí bao nhiêu? |
-| **C: profile** | `settings=profile` | Giống hệt A | Profiling dày hơn ảnh hưởng thế nào? |
-| **D: heap128** | Off | `-Xms128m -Xmx128m -XX:+UseG1GC` | Hai cấu hình heap-size khác nhau ảnh hưởng ra sao? |
+| **A: off** | No active recording | `-Xms256m -Xmx256m -XX:+UseG1GC` | Baseline |
+| **B: default** | `settings=default` | Identical to A | How much overhead does default JFR add? |
+| **C: profile** | `settings=profile` | Identical to A | How does denser profiling affect performance? |
+| **D: heap128** | Off | `-Xms128m -Xmx128m -XX:+UseG1GC` | How do two different heap-size configs compare? |
 
-So **B/A** hoặc **C/A** mới cô lập được yếu tố JFR. So **D/A** đánh giá ảnh hưởng của **cấu hình heap-size 128 MB so với 256 MB** — vì cả `-Xms` và `-Xmx` đều thay đổi, không nói đây là thử nghiệm của đúng một *flag* đơn lẻ. Không so C với D rồi quy sai khác cho riêng JFR.
+Comparing **B/A** or **C/A** isolates the JFR factor. Comparing **D/A** evaluates the impact of **a 128 MB vs 256 MB heap-size configuration**—since both `-Xms` and `-Xmx` changed, do not describe this as testing a single *flag* alone. Never compare C directly with D and attribute the difference solely to JFR.
 
-Có thể mở rộng thành thử nghiệm **2 × 2** (heap 128/256 × JFR off/on) nếu cần kiểm tra *interaction effects*, nhưng phải lập ma trận và cách phân tích rõ ràng, không trộn ngẫu nhiên nhiều biến.
+You can expand into a **2 × 2** experiment (heap 128/256 × JFR off/on) when *interaction effects* must be measured, keeping the matrix and analysis explicit rather than mixing variables haphazardly.
 
-Chạy tối thiểu **vài lượt độc lập mỗi case**, ví dụ 5–10 lượt, có warmup thích hợp, xen kẽ A–B–C–D rồi D–C–B–A để tránh bias do thứ tự. Nếu variance lớn, cần nhiều lần đo và báo spread/độ tin cậy; không chọn run tốt nhất để quảng bá một phần trăm overhead.
+Run at least **several independent iterations per case**, e.g., 5–10 rounds, with proper warmup, alternating A–B–C–D then D–C–B–A to counter ordering bias. If variance is high, gather more samples and report spread/confidence; never cherry-pick the best run to advertise a single overhead percentage.
 
-## 4. Cách bật/tắt JFR đúng trên JDK hiện hành
+## 4. Enabling/disabling JFR properly on modern JDKs
 
-Java Flight Recorder hiện có trong JDK thông thường, không cần `-XX:+UnlockCommercialFeatures` hay flag `-XX:+FlightRecorder` từ tài liệu Java rất cũ. Các lệnh dưới đây là **minh họa Bash**, với `service.jar` phải được thay bằng artifact thật.
+Java Flight Recorder is built into standard JDKs without needing `-XX:+UnlockCommercialFeatures` or `-XX:+FlightRecorder` from very old Java documentation. The commands below are **Bash examples**, where `service.jar` must be replaced with a real artifact.
 
 ```bash
-# A: cùng JVM, không chạy recording JFR
+# A: same JVM, no JFR recording running
 java -Xms256m -Xmx256m -XX:+UseG1GC -jar service.jar
 
-# B: recording default; ghi file khi JVM kết thúc bình thường
+# B: default recording; writes file on normal JVM exit
 java -Xms256m -Xmx256m -XX:+UseG1GC \
   -XX:StartFlightRecording=filename=default.jfr,dumponexit=true,settings=default \
   -jar service.jar
 
-# C: recording profile (không đổi JVM heap/GC)
+# C: profile recording (no change to JVM heap/GC)
 java -Xms256m -Xmx256m -XX:+UseG1GC \
   -XX:StartFlightRecording=filename=profile.jfr,dumponexit=true,settings=profile \
   -jar service.jar
 ```
 
-`settings=default` và `settings=profile` chọn cấu hình chuẩn từ `JAVA_HOME/lib/jfr`. `filename=...` và `dumponexit=true` quyết định đường dẫn recording đầu ra lúc JVM thoát phù hợp. Cần cấp quyền ghi thư mục, kiểm tra không bị đầy đĩa, lưu `.jfr` an toàn và **xác minh file tồn tại**, không chỉ dựa vào startup log.
+`settings=default` and `settings=profile` select standard presets from `JAVA_HOME/lib/jfr`. `filename=...` and `dumponexit=true` determine the output recording path when the JVM exits cleanly. Ensure directory write permissions, sufficient disk space, secure `.jfr` storage, and **verify the file exists** rather than trusting startup logs alone.
 
-Đối với server đang chạy, có thể mở recording theo **giai đoạn đo** với `jcmd`:
+For a running server, open a recording for a **measurement window** using `jcmd`:
 
 ```bash
 jcmd -l
 jcmd 12345 JFR.check
 jcmd 12345 JFR.start name=load-sample settings=default
-# Phát tải đại diện và lấy metric trong cùng cửa sổ.
+# Drive representative load and collect metrics within the same window.
 jcmd 12345 JFR.dump name=load-sample filename=load-sample.jfr
 jcmd 12345 JFR.stop name=load-sample
 jcmd 12345 JFR.check
 ```
 
-`12345` chỉ là PID ví dụ: phải thay bằng PID thật. `JFR.dump` tạo snapshot file **không tự dừng recording**; `JFR.stop` mới dừng. `jcmd` cần quyền attach phù hợp và namespace PID đúng trong môi trường container.
+`12345` is only an example PID: substitute the real PID. `JFR.dump` writes a snapshot **without stopping the recording**; `JFR.stop` stops it. `jcmd` requires attach permissions and the right PID namespace inside containers.
 
-Khi muốn đo overhead của **việc ghi JFR** trong steady state, không nên bật `profile` chỉ sau một đoạn warmup cho riêng case C nhưng lại bật default từ startup cho B mà không ghi lại sự khác biệt; hãy thiết kế cùng phạm vi quan sát. Khi đánh giá chi phí **dump file định kỳ**, tính cả disk I/O/dump theo lịch tương đương production.
+When measuring steady-state **JFR recording** overhead, do not enable `profile` only after warmup in case C while enabling `default` from startup in case B without accounting for the difference; align the observation window. When evaluating **periodic file dumps**, include scheduled disk I/O/dumps matching production cadence.
 
-Kiểm tra file JFR sau chạy bằng công cụ hiện hành:
+Inspect JFR files afterward with current tools:
 
 ```bash
 jfr summary default.jfr
@@ -98,13 +98,13 @@ jfr print --events jdk.CPULoad,jdk.GarbageCollection default.jfr
 jfr view default.jfr
 ```
 
-`jfr summary` cho biết event types, counts và kích thước; `jfr print` hiển thị các event đã có, `jfr view` có các báo cáo tổng hợp. **Không dùng `jfr summary` trong vùng timed benchmark**, vì bản thân nó cũng tiêu thụ CPU và I/O. Một event không xuất hiện có thể do bị disabled, threshold, sampling, recording quá ngắn, chứ **không nhất thiết** hiện tượng ấy hoàn toàn vắng mặt.
+`jfr summary` reports event types, counts, and size; `jfr print` displays captured events; `jfr view` provides summary views. **Never run `jfr summary` inside the timed benchmark region**, because it also consumes CPU and I/O. An event's absence can mean it was disabled, filtered by threshold, sampled out, or the recording was too short—**not necessarily** that the phenomenon never occurred.
 
-## 5. Chương trình Java 17+ chạy được để kiểm tra quy trình
+## 5. Runnable Java 17+ program to test the workflow
 
-Đây là **workload tổng hợp** có CPU work và allocation, giữ 64 mảng byte, dùng biến `volatile` để tránh JIT đơn giản loại bỏ toàn bộ thao tác, cùng checksum để phát hiện case chạy sai. Nó chứng minh cách tạo phép đo kỹ thuật, **không đại diện** cho ứng dụng HTTP/DB/CI cụ thể.
+This is a **synthetic workload** mixing CPU work and allocations, retaining 64 byte arrays, using a `volatile` field so the JIT cannot simply eliminate all work, and computing a checksum to catch misbehaving runs. It demonstrates measurement mechanics, **not** a substitute for a specific HTTP/DB/CI application.
 
-Lưu mã sau thành **`JfrCostWorkload.java`**:
+Save the code below as **`JfrCostWorkload.java`**:
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -175,14 +175,14 @@ public final class JfrCostWorkload {
     }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac -encoding UTF-8 JfrCostWorkload.java
 java -Xms128m -Xmx128m -XX:+UseG1GC JfrCostWorkload 250000 2048
 ```
 
-Ba trường đầu ra sau đã kiểm tra **chính xác** trên OpenJDK 24 với lệnh smoke test:
+These three output fields were verified **verbatim** on OpenJDK 24 with the smoke test command:
 
 ```text
 iterations=250000
@@ -190,22 +190,22 @@ blockBytes=2048
 checksum=8223925148
 ```
 
-Chương trình còn in `gcCollections=...`, `elapsedMs=...` và `operationsPerSecond=...` bằng số cụ thể tại runtime; **những con số này thay đổi theo máy và lượt**, vì vậy không có một stdout thời gian “đúng” cho mọi lần chạy.
+The program also prints `gcCollections=...`, `elapsedMs=...`, and `operationsPerSecond=...` with runtime numbers; **those numbers vary by machine and run**, so there is no single “correct” timing stdout across runs.
 
-Cơ chế đo: `System.nanoTime()` lấy elapsed time của hàm `work` **sau ba vòng warmup ngắn**; `GarbageCollectorMXBean.getCollectionCount()` lấy chênh lệch số collection được JVM cung cấp; throughput tính `iterations / elapsedSeconds`. Đừng nhầm `gcCollections` với tổng pause time hoặc GC wall-time chuẩn hóa xuyên mọi collector.
+Measurement mechanics: `System.nanoTime()` measures elapsed time of `work` **after three short warmup loops**; `GarbageCollectorMXBean.getCollectionCount()` reads the JVM-reported collection count delta; throughput computes `iterations / elapsedSeconds`. Do not confuse `gcCollections` with total pause time or normalized GC wall-time across collectors.
 
-Đoạn warmup ngắn chỉ giúp trình diễn API, **không đủ** để kết luận JIT đã ổn định trong mọi workload. Đối với bài đo thật, tăng warmup, chạy lâu hơn, dùng nhiều JVM forks và xác nhận kết quả nghiệp vụ như throughput, p99 và error rate từ nguồn đo độc lập.
+The short warmup only demonstrates the API; it is **not enough** to conclude JIT has stabilized for all workloads. For real benchmarks, increase warmup, run longer, use multiple JVM forks, and verify business metrics such as throughput, p99, and error rate from an independent source.
 
-## 6. PowerShell đo nhiều case và xuất CSV
+## 6. PowerShell script to run multiple cases and export CSV
 
-Script này đã được thử trên **Windows PowerShell 5.1 và OpenJDK 24** với bản smoke test dùng `rounds=1`, `iterations=250000`; ba biến thể JFR off/default/profile cùng biến thể heap-size đều tạo được kết quả, JFR file tồn tại, và CSV có bốn dòng. Script đầy đủ bên dưới chạy **5 rounds** và nhiều iterations hơn để minh họa cách giảm nhiễu; điều chỉnh cho workload/máy thật trước khi dùng làm benchmark.
+This script was tested on **Windows PowerShell 5.1 and OpenJDK 24** in a smoke test with `rounds=1`, `iterations=250000`; all three JFR variants (off/default/profile) plus the heap-size variant produced results, `.jfr` files existed, and the CSV contained four rows. The full script below runs **5 rounds** with higher iterations to show noise reduction; tune it for your real workload/machine before benchmarking.
 
-Tạo file **`run-experiment.ps1`** trong thư mục đã có `JfrCostWorkload.class`:
+Create **`run-experiment.ps1`** in the directory containing `JfrCostWorkload.class`:
 
 ```powershell
 # run-experiment.ps1 - Windows PowerShell 5.1+
 $ErrorActionPreference = 'Stop'
-$iterations = 5000000   # Điều chỉnh để đo đủ dài trên máy của bạn
+$iterations = 5000000   # Tune to run long enough on your machine
 $blockBytes = 2048
 $rounds = 5
 $outDir = Join-Path (Get-Location) 'measurements'
@@ -272,7 +272,7 @@ for ($round = 1; $round -le $rounds; $round++) {
 $results | Export-Csv -Path (Join-Path $outDir 'runs.csv') -NoTypeInformation -Encoding UTF8
 $results | Format-Table Round,Mode,Checksum,InnerMs,WallMs,GcCollections,JfrBytes -AutoSize
 
-# Trung vị cho mỗi case: chỉ có ý nghĩa khi đủ nhiều rounds.
+# Median per case: only meaningful with enough rounds.
 $medians = @{}
 foreach ($group in ($results | Group-Object Mode)) {
     $sorted = @($group.Group | ForEach-Object { $_.InnerMs } | Sort-Object)
@@ -293,7 +293,7 @@ foreach ($mode in @('off', 'default', 'profile', 'heap128')) {
 }
 ```
 
-Chạy trong thư mục đó:
+Run in that directory:
 
 ```powershell
 javac -encoding UTF-8 .\JfrCostWorkload.java
@@ -303,37 +303,37 @@ Import-Csv .\measurements\runs.csv |
 jfr summary .\measurements\default-r1.jfr
 ```
 
-Mỗi vòng có thứ tự đảo chiều để giảm drift theo thời gian. Script kiểm tra `$LASTEXITCODE`, đủ sáu trường đầu ra, checksum **phải giống nhau**, recording `.jfr` **phải tồn tại** ở case được bật; lỗi làm dừng thử nghiệm thay vì báo số liệu sai. Với đường dẫn có dấu cách, toàn bộ tùy chọn JFR được thêm như **một tham số JVM**.
+Each round reverses case order to reduce time-drift bias. The script checks `$LASTEXITCODE`, all six output fields, checksum **equality**, and `.jfr` **existence** when enabled; failures abort the experiment instead of reporting invalid numbers. To handle paths with spaces, the entire JFR option is passed as **one JVM argument**.
 
-`measurements/runs.csv` lưu:
+`measurements/runs.csv` stores:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 |---|---|
-| `Round`, `Mode` | Nhận diện lượt và case |
-| `Checksum` | Kiểm tra kết quả các case thực sự tương đương |
-| `InnerMs` | Thời gian đoạn `work` **trong JVM**, không bao gồm startup/dump |
-| `WallMs` | Thời gian PowerShell chờ cả process từ start đến exit |
-| `GcCollections` | Chênh lệch các GC collection counts trong đoạn đo |
-| `JfrBytes` | Kích thước `.jfr` sau khi JVM thoát (0 với case off) |
+| `Round`, `Mode` | Identifies iteration and case |
+| `Checksum` | Verifies cases actually did equivalent work |
+| `InnerMs` | Time of `work` **inside the JVM**, excluding startup/dump |
+| `WallMs` | Time PowerShell waited for the entire process from start to exit |
+| `GcCollections` | Delta in GC collection counts during the measured window |
+| `JfrBytes` | Size of `.jfr` after JVM exit (0 for off case) |
 
-**Không suy ra rằng `JfrBytes=0` ở case off nghĩa là JVM chưa từng khởi tạo JFR**; đó chỉ là case script không chủ động ghi một recording. Muốn biết service thật có recording khác đang chạy không, dùng `jcmd PID JFR.check`.
+**Do not infer that `JfrBytes=0` in the off case means the JVM never initialized JFR**; it only means the script did not actively record one. To check whether a real service has other active recordings, run `jcmd PID JFR.check`.
 
-### Số liệu đã quan sát chỉ nhằm smoke test
+### Observed numbers from smoke test only
 
-Một lượt chạy ngắn với 250.000 iterations trên **OpenJDK 24 Windows**:
+A short run with 250,000 iterations on **OpenJDK 24 Windows**:
 
 | Case | Checksum | `gcCollections` | `elapsedMs` | JFR file |
 |---|---:|---:|---:|---|
-| off, heap 128 MB | 8.223.925.148 | 6 | 34,011 | Không |
-| default, heap 128 MB | 8.223.925.148 | 7 | 50,518 | Có |
-| profile, heap 128 MB | 8.223.925.148 | 7 | 48,758 | Có |
-| off, heap 256 MB | 8.223.925.148 | 4 | 43,029 | Không |
+| off, heap 128 MB | 8.223.925.148 | 6 | 34,011 | No |
+| default, heap 128 MB | 8.223.925.148 | 7 | 50,518 | Yes |
+| profile, heap 128 MB | 8.223.925.148 | 7 | 48,758 | Yes |
+| off, heap 256 MB | 8.223.925.148 | 4 | 43,029 | No |
 
-**Đây không phải phép đo overhead đáng tin:** thời gian chỉ vài chục ms, một run mỗi case, JIT/cache/OS noise chưa kiểm soát. Một lượt thử khác đã cho các thời gian khác hẳn dù checksum giống nhau. **Không tính hay công bố “JFR chậm X%” từ bảng đó.** Trong bảng smoke test này cấu hình heap mặc định của lần chạy ban đầu là **128 MB**; ma trận của script chính sử dụng **256 MB** cho A/B/C và 128 MB riêng cho D. Không được ghép tùy tiện các số của hai ma trận để tính chênh lệch.
+**This is not a reliable overhead measurement:** duration is only a few tens of milliseconds, one run per case, and JIT/cache/OS noise is uncontrolled. Another test run gave completely different times despite the same checksum. **Do not calculate or publish “JFR is X% slower” from that table.** In this smoke-test table the initial run's default heap config was **128 MB**; the main script's matrix uses **256 MB** for A/B/C and 128 MB specifically for D. Never mix numbers from two different matrices to compute deltas.
 
-## 7. Phân tích kết quả công bằng: thời gian, throughput, độ nhiễu
+## 7. Fair result analysis: time, throughput, and noise
 
-Với số lượng operations cố định và checksum bằng nhau:
+With a fixed operation count and identical checksums:
 
 ```text
 Runtime overhead (%) =
@@ -342,36 +342,36 @@ Runtime overhead (%) =
 Throughput loss (%) =
     100 * (1 - throughput_JFR / throughput_off)
 
-Ví dụ giả định: median off = 1000 ms, JFR = 1030 ms.
-Runtime overhead = 3,0%.
-Throughput loss (cùng số operations) ≈ 2,91%.
-Đây KHÔNG phải kết quả của máy thử.
+Hypothetical example: median off = 1000 ms, JFR = 1030 ms.
+Runtime overhead = 3.0%.
+Throughput loss (same operations) ≈ 2.91%.
+This is NOT a result from the test machine.
 ```
 
-**Chọn cùng một mẫu số:** so `InnerMs` của B với `InnerMs` của A, hoặc so `WallMs` của B với `WallMs` A. Không so `InnerMs` của một case với `WallMs` của case khác.
+**Keep denominators consistent:** compare `InnerMs` of B against `InnerMs` of A, or `WallMs` of B against `WallMs` of A. Never compare `InnerMs` of one case against `WallMs` of another.
 
-- `InnerMs` không tính Java startup, JFR initialization, shutdown và ghi dump lúc exit. Nó có ích để đánh giá khối lượng xử lý bên trong JVM, nhưng là cái nhìn **không đầy đủ** của CLI thời gian ngắn.
-- `WallMs` bao gồm startup, warmup, thực thi, in kết quả, flush/dump file `.jfr`, shutdown và chi phí khởi chạy process từ shell. Nếu cần tối ưu trải nghiệm chạy công cụ CLI, đây có thể là metric quan trọng hơn.
-- `JfrBytes` phản ánh dung lượng artifact, **không** quy đổi trực tiếp thành % CPU hoặc heap occupancy.
-- `GcCollections` từ nhiều MXBeans có thể được định nghĩa khác nhau theo GC implementation; nên đọc GC pause/duration qua log/JFR cùng các metrics ứng dụng.
+- `InnerMs` excludes Java startup, JFR initialization, shutdown, and writing the dump on exit. It helps evaluate in-JVM processing work, yet gives an **incomplete** picture for short-lived CLIs.
+- `WallMs` includes startup, warmup, execution, printing output, flushing/dumping the `.jfr` file, shutdown, and shell process-launch overhead. When optimizing CLI UX, this can be the more important metric.
+- `JfrBytes` reflects artifact size, **not** direct conversion to CPU % or heap occupancy.
+- `GcCollections` across different MXBeans may be defined differently by GC implementations; inspect GC pauses/durations via logs/JFR alongside application metrics.
 
-**Điều kiện bác bỏ kết luận:** checksum khác nhau, request mix lệch, error rate khác, thiếu file JFR, sample quá ngắn, CPU throttling, máy bị thermal throttling, GC/OOM bất thường hoặc chênh lệch bé hơn biến động giữa các run. Báo cả variance/percentiles, số lần đo, điều kiện đo, timestamp và các run bị loại kèm lý do.
+**Invalidation criteria:** differing checksums, skewed request mix, differing error rates, missing JFR file, overly short samples, CPU throttling, thermal throttling, abnormal GC/OOM, or differences smaller than run-to-run variance. Report variance/percentiles, sample counts, measurement conditions, timestamps, and excluded runs with reasons.
 
-Một trường hợp `median JFR - median off` nhỏ hơn dao động tự nhiên của baseline không đủ chứng minh JFR có overhead đáng kể. Nên tăng duration/repetitions và dùng cách làm thống kê thích hợp. **Không chọn kết quả có lợi nhất** hoặc xóa outlier thiếu tiêu chí trước đó.
+If `median JFR - median off` is smaller than baseline natural variance, it does not prove significant JFR overhead. Increase duration/repetitions and apply sound statistics. **Never cherry-pick favorable runs** or discard outliers without pre-established criteria.
 
-## 8. Kiểm tra nội dung recording để biết mình đang đo thứ gì
+## 8. Inspecting recording contents to know what you actually measured
 
-Sau khi có JFR, xem `jfr summary` và đối chiếu event config. Một số event hữu ích:
+Once `.jfr` files exist, inspect `jfr summary` and compare event configs. Useful events:
 
-| Nhóm | Các event có thể dùng | Cảnh báo diễn giải |
+| Category | Usable events | Interpretation warning |
 |---|---|---|
-| CPU | `jdk.CPULoad`, `jdk.ThreadCPULoad`, `jdk.ExecutionSample` | Sampling không biểu diễn chính xác thời gian CPU của mọi thread |
-| GC | `jdk.GarbageCollection` và events GC/heap tương ứng | Đọc pause/time theo đúng event, không suy từ size file |
-| Allocation | `jdk.ObjectAllocationSample` | Sample, không phải tổng số cấp phát nếu chưa hiểu weighting |
-| I/O | `jdk.FileRead`, `jdk.FileWrite`, `jdk.SocketRead`, `jdk.SocketWrite` | Threshold có thể lọc thao tác ngắn |
-| Contention | `jdk.JavaMonitorEnter`, `jdk.ThreadPark` | Không thấy event không tự chứng minh không có contention |
+| CPU | `jdk.CPULoad`, `jdk.ThreadCPULoad`, `jdk.ExecutionSample` | Sampling does not represent exact CPU time of every thread |
+| GC | `jdk.GarbageCollection` and corresponding GC/heap events | Read pause/time from the actual event, not from file size |
+| Allocation | `jdk.ObjectAllocationSample` | Sampled, not total allocations unless weighting is understood |
+| I/O | `jdk.FileRead`, `jdk.FileWrite`, `jdk.SocketRead`, `jdk.SocketWrite` | Thresholds can filter out short operations |
+| Contention | `jdk.JavaMonitorEnter`, `jdk.ThreadPark` | Absence of events does not prove absence of contention |
 
-`default.jfc` và `profile.jfc` là cấu hình có sẵn; nội dung chính xác và số lượng events phụ thuộc phiên bản JDK. Nếu cần tăng độ chi tiết một trường hợp, **tạo config `.jfc` riêng** bằng `jfr configure`, không sửa file cấu hình chuẩn trong JDK.
+`default.jfc` and `profile.jfc` are built-in configs; exact contents and event counts depend on JDK version. If finer detail is needed for one case, **create a custom `.jfc` config** via `jfr configure`; never edit the JDK's standard config files.
 
 ```bash
 jfr configure --input default.jfc --output custom.jfc
@@ -380,33 +380,33 @@ jfr summary measurements/default-r1.jfr
 jfr print --events jdk.GarbageCollection measurements/default-r1.jfr
 ```
 
-Các tùy chọn `eventName#enabled`, `eventName#threshold`, `eventName#period`, `eventName#stackTrace` có thể ảnh hưởng mạnh tới số lượng event và chi phí recording. **Giảm threshold hoặc tăng period sampling** là một thay đổi điều kiện đo, nên được thử riêng; không bật tất cả event/stack traces chỉ vì muốn “nhiều dữ liệu”.
+Options such as `eventName#enabled`, `eventName#threshold`, `eventName#period`, and `eventName#stackTrace` strongly affect event volume and recording cost. **Lowering thresholds or shortening sampling periods** changes measurement conditions and should be tested separately; do not enable every event/stack trace just to get “more data”.
 
-Nếu một recording có thời lượng quá ngắn, `jfr summary` có thể hiển thị duration được làm tròn thành `0 s` dù file hợp lệ. Kiểm tra thêm event count, file size, thời điểm start/end và thời gian workload, không tự kết luận JFR lỗi vì dòng duration tròn số này.
+If a recording has a very short duration, `jfr summary` may round its displayed duration to `0 s` even when the file is valid. Also check event count, file size, start/end timestamps, and workload duration instead of assuming JFR failed due to the rounded duration line.
 
-## 9. So sánh tác động của tùy chọn JVM mà không nhầm với JFR
+## 9. Comparing JVM option impact without confusing it with JFR
 
-Tùy chọn JVM cũng cần thiết kế đối chứng:
+JVM options also require controlled experiments:
 
-- `-Xms` và `-Xmx`: thay đổi heap có thể ảnh hưởng GC frequency, RSS, resizing, OOM, latency. Demo `heap128` thay **cả hai**, nên gọi là so **hai cấu hình heap-size**, không gọi “chỉ thay một flag”.
-- `-XX:+UseG1GC` hoặc collector hiện hành khác: có thể ảnh hưởng throughput và pause, nhưng số GC MXBeans giữa các loại collector không nhất thiết tương đương.
-- `-XX:MaxGCPauseMillis` là **mục tiêu heuristic** của G1, không phải bảo đảm tối đa pause. Đo p95/p99 và GC log để đánh giá.
-- `-XX:ActiveProcessorCount` làm thay đổi cách JVM nhìn số CPU cho ergonomics/GC; khi thử phải phù hợp CPU quota thực tế.
-- `-XX:StartFlightRecording`, `settings=default/profile/custom` và event threshold là một nhóm biến **riêng**, cần giữ nguyên khi đánh giá heap/GC.
+- `-Xms` and `-Xmx`: changing heap can affect GC frequency, RSS, resizing, OOM, and latency. The `heap128` demo changes **both**, so call it comparing **two heap-size configurations**, not “changing one flag”.
+- `-XX:+UseG1GC` or another current collector: affects throughput and pauses, yet GC MXBean counts are not directly comparable across collector types.
+- `-XX:MaxGCPauseMillis` is a G1 **heuristic target**, not a hard pause guarantee. Measure p95/p99 and GC logs to evaluate.
+- `-XX:ActiveProcessorCount` changes how the JVM sees CPU count for ergonomics/GC; when testing, match actual CPU quotas.
+- `-XX:StartFlightRecording`, `settings=default/profile/custom`, and event thresholds form a **separate** variable group that must remain constant when evaluating heap/GC.
 
-Đối chiếu các flags thực của JVM, không chỉ ghi lại script muốn chạy:
+Verify the JVM's actual active flags, not just the intended launch script:
 
 ```bash
-# Một JVM kiểm tra mới, KHÔNG phải process service hiện chạy:
+# A fresh test JVM, NOT a running production service process:
 java -Xms256m -Xmx256m -XX:+UseG1GC -XX:+PrintFlagsFinal -version
 
-# Nếu có PID thật và quyền attach:
+# With a real PID and attach permission:
 jcmd 12345 VM.command_line
 jcmd 12345 VM.flags -all
 jcmd 12345 JFR.check
 ```
 
-Nếu sử dụng Unified Logging để quan sát GC, dùng `-Xlog` hiện hành và giữ log options **giống nhau** giữa các case. Đừng bật `-Xlog:gc*=debug` chỉ cho JFR-on rồi quy mọi overhead cho JFR.
+When using Unified Logging to observe GC, use modern `-Xlog` and keep logging options **identical** across cases. Never enable `-Xlog:gc*=debug` only for JFR-on and blame all overhead on JFR.
 
 ```bash
 java -Xms256m -Xmx256m -XX:+UseG1GC \
@@ -414,74 +414,74 @@ java -Xms256m -Xmx256m -XX:+UseG1GC \
   -jar service.jar
 ```
 
-Đây là lệnh minh họa cho ứng dụng `service.jar` thực; file log, cường độ logging và đường dẫn cũng có chi phí. Tính tương thích nghĩa là **ứng dụng chạy đúng và có SLA chấp nhận được** ở cấu hình muốn triển khai; một flag làm ứng dụng nhanh hơn trong microbenchmark có thể làm p99 tệ hơn trên workload thực.
+This is an illustrative command for a real `service.jar` application; log files, verbosity, and paths also carry overhead. Compatibility means the **application runs accurately within acceptable SLAs** under the target config; a flag that speeds up a microbenchmark can worsen p99 on a real workload.
 
-## 10. Quy trình kiểm thử tương thích cho ứng dụng thật
+## 10. Compatibility testing workflow for real applications
 
-1. **Chốt baseline:** chọn cùng version ứng dụng, JDK, GC, heap, CPU quota, config, load generator và sample dataset; ghi `java -version`/startup args.
-2. **Functional check:** chạy test nghiệp vụ trước benchmark; mọi case phải cho kết quả đúng và không tăng lỗi. Với demo là checksum; với service là response codes, dữ liệu/transaction.
-3. **Warmup:** khởi động JVM, làm nóng JIT/cache/dependency. Không thu số liệu steady-state trong giai đoạn còn class loading/JIT bùng lên nếu bài toán không nhắm đo startup.
-4. **Case A:** đo không JFR recording. Ghi timestamp, request count, latency histogram, throughput, CPU/GC/memory.
-5. **Case B/C:** chạy chính tải ấy với `settings=default` rồi `settings=profile` trên instance/fork tương đương. Ghi file JFR và xác minh readback bằng `jfr summary`.
-6. **Case D:** tắt JFR rồi đổi riêng cấu hình heap (hoặc một JVM option được chọn) để đánh giá hệ quả của tuning.
-7. **Lặp & xen kẽ:** ít nhất vài lượt mỗi case; ghi variance. Với dịch vụ production, cân nhắc canary/isolated load test và thời gian đủ lâu; không chạy stress experiment gây ảnh hưởng người dùng.
-8. **Phân tích:** so p95/p99, throughput, resource utilization, JFR event count, GC stats và phần trăm chênh lệch với baseline.
-9. **Kết luận có điều kiện:** ghi JDK/OS/workload và confidence; không dùng kết quả này làm chân lý chung cho mọi app.
-10. **Rollback:** có cách tắt recording hoặc trả về flags gốc khi SLO/CPU/file footprint vượt ngưỡng.
+1. **Lock the baseline:** fix application version, JDK, GC, heap, CPU quota, config, load generator, and sample dataset; record `java -version`/startup args.
+2. **Functional check:** run business validation before benchmarking; every case must return valid results without elevated errors. For the demo this is the checksum; for a service, response codes and data/transactions.
+3. **Warmup:** start the JVM and warm JIT/caches/dependencies. Do not collect steady-state metrics while class loading/JIT compilation is still surging unless startup is what you are measuring.
+4. **Case A:** measure without JFR recording. Record timestamps, request counts, latency histograms, throughput, and CPU/GC/memory.
+5. **Case B/C:** drive the exact same load with `settings=default` then `settings=profile` on equivalent instances/forks. Capture `.jfr` files and verify readback with `jfr summary`.
+6. **Case D:** disable JFR and change only the selected heap configuration (or chosen JVM option) to evaluate tuning impact.
+7. **Repeat & alternate:** run multiple rounds per case; record variance. For production services, consider canary/isolated load tests of sufficient duration; never run stress experiments that harm users.
+8. **Analyze:** compare p95/p99, throughput, resource utilization, JFR event counts, GC stats, and percentage deltas against baseline.
+9. **Conditional conclusion:** state JDK/OS/workload and confidence; never treat the result as a universal law for all apps.
+10. **Rollback:** keep a way to stop recordings or revert flags when SLO/CPU/disk footprint thresholds are breached.
 
-Một kịch bản đo thực tế có thể dùng tải thông thường, gần saturation và spike ngắn; xác định request mix và mục tiêu của từng kịch bản trước, tránh trộn nhiều mức tải trong một số trung bình.
+A realistic test plan can cover normal load, near-saturation, and brief spikes; define each scenario's request mix and goal upfront instead of averaging multiple load levels into one number.
 
-## 11. Bảo mật và an toàn dữ liệu `.jfr`
+## 11. Security and safety of `.jfr` data
 
-Recording có thể chứa tên class/method, stack traces, thread names, file paths, JVM options, thông tin host hoặc event tự tạo. Nó không phải file vô hại khi chia sẻ:
+Recordings can contain class/method names, stack traces, thread names, file paths, JVM options, host details, or custom events. They are not harmless files to share publicly:
 
-- Giới hạn quyền đọc/ghi và vị trí lưu; tránh upload `.jfr` production vào kho công khai.
-- Đặt retention, `maxsize`/`maxage` hợp lý cho continuous recording, theo dõi dung lượng disk và vòng đời file.
-- Với nhu cầu chia sẻ, cân nhắc `jfr scrub` nếu phiên bản JDK hỗ trợ, **và tự rà soát file sau scrub**, không giả định mọi metadata nhạy cảm đã bị xóa.
-- Không bật `path-to-gc-roots=true` vô điều kiện: thu GC roots có thể tốn thời gian và gây pause.
-- Không giảm mọi event thresholds/periods hoặc bật stack traces dày tại production khi chưa đánh giá.
-- Giữ quyền `jcmd`/attach theo chính sách bảo mật của môi trường; không mở cổng diagnostic không có xác thực.
+- Restrict read/write permissions and storage locations; avoid uploading production `.jfr` files to public repositories.
+- Set sensible retention, `maxsize`/`maxage` for continuous recordings, and monitor disk usage and file lifecycle.
+- Before sharing, consider `jfr scrub` if your JDK supports it, **and inspect the file manually after scrubbing** rather than assuming all sensitive metadata was removed.
+- Never enable `path-to-gc-roots=true` unconditionally: tracing GC roots can take significant time and trigger pauses.
+- Never lower all event thresholds/periods or enable heavy stack traces in production without evaluating impact.
+- Restrict `jcmd`/attach permissions per environment security policy; never expose unauthenticated diagnostic ports.
 
-## 12. Những nhầm lẫn phổ biến
+## 12. Common misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách sửa |
+| Misconception | Why it is wrong | How to fix |
 |---|---|---|
-| “JFR luôn dưới 1%” | Overhead phụ thuộc workload/settings | Đo cùng ứng dụng và tải đại diện |
-| Chỉ chạy một lần trong 30–50 ms | JIT/GC/OS noise rất lớn | Warmup, đo đủ dài, nhiều rounds |
-| So profile/heap128 với baseline heap256 | Đổi hai yếu tố cùng lúc | So B/A, C/A; D/A là thí nghiệm heap riêng |
-| Ghi mảng tương đương workload HTTP thực | Thiếu network/DB/concurrency/queueing | Dùng workload E2E thật |
-| Checksum sai nhưng vẫn so runtime | Các case không làm cùng việc | Dừng benchmark, sửa đầu vào |
-| Lấy `JfrBytes` làm % CPU overhead | File size không đại diện trực tiếp CPU | Đo CPU, latency, throughput |
-| Không thấy event là không có vấn đề | Event có thể off/threshold/sampling | Xem config và recording coverage |
-| Tính `WallMs`/`InnerMs` thành một tỷ lệ overhead | Hai đồng hồ đo khác giai đoạn | So cùng loại metric |
-| Chỉ đo average, bỏ p99/error rate | Tail latency có thể xấu đáng kể | Theo dõi SLO và phân phối |
-| Thay JVM flags và bật JFR trong cùng case | Không biết thay đổi nào gây chênh lệch | Cô lập yếu tố hoặc lập thử nghiệm đa yếu tố |
-| Phân tích file bằng `jfr summary` trong lúc timed section | Tool phân tích dùng tài nguyên | Phân tích offline sau đo |
-| Chỉ tin flag command-line mà không kiểm tra recording | Start/dump/config có thể sai | `JFR.check` và file `jfr summary` |
-| Ghi `profile` liên tục trong production vô hạn | Có thể tăng overhead/đĩa | Đo theo SLO, đặt retention/limits |
-| Dùng cờ JFR thương mại cũ | Lỗi thời với JFR hiện đại | Dùng `-XX:StartFlightRecording` |
-| Chia sẻ `.jfr` chưa duyệt | Có thể chứa metadata nhạy cảm | Bảo vệ/quét/scrub trước chia sẻ |
+| “JFR is always under 1%” | Overhead depends on workload/settings | Measure on your app and representative load |
+| Running once for 30–50 ms | JIT/GC/OS noise dominates | Warm up, run longer, multiple rounds |
+| Comparing profile/heap128 against baseline heap256 | Changes two factors simultaneously | Compare B/A, C/A; D/A is a separate heap experiment |
+| Writing byte arrays equals real HTTP workload | Lacks network/DB/concurrency/queueing | Use realistic E2E workloads |
+| Checksums differ yet still comparing runtimes | Cases did not perform the same work | Abort benchmark, fix input/code |
+| Treating `JfrBytes` as CPU overhead % | File size does not directly represent CPU | Measure CPU, latency, throughput |
+| Missing events means no problem exists | Events may be off/thresholded/sampled | Inspect config and recording coverage |
+| Combining `WallMs`/`InnerMs` in one overhead ratio | Two clocks measure different phases | Compare matching metric types |
+| Measuring only averages, ignoring p99/error rate | Tail latency can degrade sharply | Track SLOs and distributions |
+| Changing JVM flags and enabling JFR in the same case | Cannot tell which change caused the delta | Isolate variables or design a factorial test |
+| Analyzing files with `jfr summary` during timed section | Analysis tools consume resources | Analyze offline after measurement |
+| Trusting CLI flags without checking the recording | Start/dump/config could be wrong | `JFR.check` and inspect `jfr summary` |
+| Recording `profile` continuously in prod without limits | Can increase overhead/disk usage | Measure against SLO, set retention/limits |
+| Using legacy commercial JFR flags | Obsolete on modern JFR | Use `-XX:StartFlightRecording` |
+| Sharing unreviewed `.jfr` files | Can contain sensitive metadata | Secure/scan/scrub before sharing |
 
-## 13. Checklist kết luận
+## 13. Closing checklist
 
-- [ ] Nguồn/bản JDK và JVM options đã được ghi chính xác.
-- [ ] Tải và input đại diện, checksum/đáp án nghiệp vụ giống nhau.
-- [ ] A/B/C thay duy nhất recording settings; D là cấu hình JVM riêng.
-- [ ] Có warmup, thời lượng đo đủ dài, nhiều rounds/forks và kiểm tra noise.
-- [ ] Có throughput, latency p50/p95/p99, error rate, GC và resource metrics.
-- [ ] So cùng loại thời gian, không trộn startup với steady-state.
-- [ ] `.jfr` tồn tại, đọc được và đúng events/settings cần phân tích.
-- [ ] Có số đo trung vị/spread, cách loại outlier và môi trường chi tiết.
-- [ ] Không phát biểu phần trăm overhead từ một smoke test ngắn.
-- [ ] Có chính sách dung lượng/bảo mật JFR và kế hoạch rollback.
-- [ ] Dùng các công cụ/flag còn hỗ trợ trong JDK hiện tại.
+- [ ] JDK source/version and JVM options are recorded accurately.
+- [ ] Load and inputs are representative, with identical checksums/business outcomes.
+- [ ] A/B/C vary only recording settings; D isolates the JVM configuration change.
+- [ ] Warmup, sufficient duration, multiple rounds/forks, and noise checks are included.
+- [ ] Throughput, p50/p95/p99 latency, error rate, GC, and resource metrics are collected.
+- [ ] Matching time metrics are compared, without mixing startup and steady state.
+- [ ] `.jfr` files exist, are readable, and contain expected events/settings.
+- [ ] Medians/spread, outlier exclusion rules, and environment details are documented.
+- [ ] No overhead percentage is claimed from a short smoke test.
+- [ ] JFR disk/security policies and a rollback plan are in place.
+- [ ] Only tools and flags supported in current JDKs are used.
 
-## Tài liệu chính thức
+## Official documentation
 
 - Oracle Java SE 25, **The java Command** — `-XX:StartFlightRecording`, `settings`, `dumponexit`, JVM options: https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
 - Oracle Java SE 25, **The jcmd Command** — `JFR.check`, `JFR.start`, `JFR.dump`, `JFR.stop`, `VM.flags`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html
 - Oracle Java SE 25, **The jfr Command** — `jfr summary`/`print`/`configure`: https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html
-- Oracle Java SE 25, **Troubleshoot Performance Issues Using Flight Recorder** — overhead tùy app, events, threshold: https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html
+- Oracle Java SE 25, **Troubleshoot Performance Issues Using Flight Recorder** — overhead depends on app, events, thresholds: https://docs.oracle.com/en/java/javase/25/troubleshoot/troubleshoot-performance-issues-using-jfr.html
 - Oracle Java SE 24, **Flight Recorder Configurations** — `default.jfc`/`profile.jfc`: https://docs.oracle.com/en/java/javase/24/jfapi/flight-recorder-configurations.html
 - Official Java Developer, **Configuring the JDK Flight Recorder**: https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/configure/
 - Oracle Java SE 25, **GarbageCollectorMXBean**: https://docs.oracle.com/en/java/javase/25/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html

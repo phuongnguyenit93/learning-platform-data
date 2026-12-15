@@ -1,19 +1,19 @@
-# Diamond trong Java: Tham số kiểu của lớp và của constructor
+# Diamond in Java: Class Type Parameters vs. Constructor Type Parameters
 
-## 1. Vì sao cần phân biệt hai loại tham số kiểu?
+## 1. Why Distinguish Two Kinds of Type Parameters?
 
-Trong Java, **generic class** (lớp có tham số kiểu) và **generic constructor** (hàm tạo có tham số kiểu riêng) là hai khái niệm độc lập. Chúng có thể xuất hiện cùng nhau trong một lớp, nhưng mỗi tham số kiểu có **nơi khai báo, phạm vi và mục đích riêng**.
+In Java, a **generic class** (a class with type parameters) and a **generic constructor** (a constructor with its own type parameters) are two independent concepts. They can appear together in the same class, but each type parameter has its **own declaration site, scope, and purpose**.
 
-- **Tham số kiểu của lớp** được khai báo ngay sau tên lớp: `class Box<T>`. Nó mô tả kiểu dữ liệu gắn với một đối tượng thuộc lớp đó, chẳng hạn `Box<String>`.
-- **Tham số kiểu của constructor** được khai báo ngay trước tên hàm tạo: `<U> Box(U input)`. Nó dành riêng cho lời gọi hàm tạo đó và không tự trở thành tham số kiểu của lớp.
-- **Diamond operator** `<>` trong `new Box<>(...)` yêu cầu trình biên dịch **suy luận tham số kiểu của lớp**. Nếu constructor cũng có tham số kiểu riêng, trình biên dịch có thể **suy luận tham số kiểu constructor một cách độc lập** từ các đối số.
-- `T`, `U` chỉ là tên theo quy ước của các *type variables* (biến kiểu). Tên này không phải giá trị runtime; chữ `T` thường viết cho kiểu của lớp, còn `U` để thể hiện kiểu độc lập của constructor.
+- A **class type parameter** is declared right after the class name: `class Box<T>`. It describes the data type associated with an instance of that class, such as `Box<String>`.
+- A **constructor type parameter** is declared right before the constructor name: `<U> Box(U input)`. It belongs exclusively to that constructor invocation and does not automatically become a class type parameter.
+- The **diamond operator** `<>` in `new Box<>(...)` asks the compiler to **infer the class's type parameters**. If the constructor also declares its own type parameter, the compiler can **infer the constructor type parameter independently** from the arguments.
+- `T` and `U` are merely conventional names for *type variables*. These names are not runtime values; `T` is commonly written for a class's type, while `U` indicates an independent constructor type.
 
-Diamond xuất hiện từ Java 7 và vẫn là cú pháp được dùng thường xuyên trong Java hiện đại, gồm Java 17+. Bài này tập trung vào cách nó tương tác với tham số kiểu của **lớp** và của **constructor**.
+Diamond was introduced in Java 7 and remains a frequently used syntax in modern Java, including Java 17+. This lesson focuses on how it interacts with **class** type parameters and **constructor** type parameters.
 
-## 2. Thuật ngữ: type parameter và type argument
+## 2. Terminology: Type Parameter and Type Argument
 
-Xét khai báo:
+Consider the declaration:
 
 ```java
 final class Box<T> {
@@ -29,35 +29,35 @@ final class Box<T> {
 }
 ```
 
-- `T` trong `class Box<T>` là **type parameter**: tham số kiểu do lớp khai báo.
-- `String` trong `Box<String>` là **type argument**: kiểu cụ thể được truyền vào khi sử dụng lớp.
-- `new Box<String>("hello")` chỉ định tường minh type argument `String`.
-- `new Box<>("hello")` dùng diamond: lập trình viên không viết lại `String` ở vế `new`, trình biên dịch phải suy luận kiểu tương ứng.
-- `Box(T value)` sử dụng `T` từ lớp. Constructor này **không khai báo tham số kiểu mới**, vì trước tên `Box` không có đoạn `<U>`.
+- `T` in `class Box<T>` is a **type parameter**: a type parameter declared by the class.
+- `String` in `Box<String>` is a **type argument**: a concrete type passed when using the class.
+- `new Box<String>("hello")` explicitly specifies the type argument `String`.
+- `new Box<>("hello")` uses diamond: the programmer does not repeat `String` on the `new` side, and the compiler must infer the corresponding type.
+- `Box(T value)` uses `T` from the class. This constructor **does not declare a new type parameter**, because there is no `<U>` before the name `Box`.
 
-Ví dụ:
+Example:
 
 ```java
 Box<String> text = new Box<>("hello");
 Box<Integer> number = new Box<>(42);
 
-String first = text.get();      // được kiểm tra kiểu ở lúc biên dịch
-Integer second = number.get();  // không cần ép kiểu thủ công
+String first = text.get();      // type-checked at compile time
+Integer second = number.get();  // no manual cast needed
 ```
 
-Trong hai lời gọi trên, `T` của đối tượng thứ nhất là `String`, của đối tượng thứ hai là `Integer`. Diamond chỉ thay thế cách viết type arguments ở vế phải; **không làm mất ràng buộc kiểu**.
+In the two calls above, `T` for the first object is `String`, and for the second object is `Integer`. Diamond only replaces writing type arguments on the right-hand side; **it does not remove type constraints**.
 
-**Phân biệt:** `Box<String>` là *parameterized type* (kiểu đã áp dụng type argument); `Box<T>` là biểu thức dùng type parameter trong phạm vi khai báo lớp.
+**Distinction:** `Box<String>` is a *parameterized type* (a type with an applied type argument); `Box<T>` is an expression using the type parameter within the class declaration's scope.
 
-## 3. Tham số kiểu của lớp: `class Box<T>`
+## 3. Class Type Parameters: `class Box<T>`
 
-Tham số kiểu `T` được khai báo tại lớp và dùng trong những thành phần thuộc phạm vi của lớp, chẳng hạn trường dữ liệu của đối tượng, kiểu tham số, giá trị trả về của phương thức instance và các constructor.
+The type parameter `T` is declared on the class and used in class-scoped members, such as instance fields, parameter types, return types of instance methods, and constructors.
 
 ```java
 final class Repository<T> {
     private T current;
 
-    Repository(T initial) { // dùng T của lớp; constructor này không generic riêng
+    Repository(T initial) { // uses the class's T; this constructor is not independently generic
         current = initial;
     }
 
@@ -76,12 +76,12 @@ Repository<String> names = new Repository<>("Lan");
 names.set("Minh");
 String value = names.get();
 
-// names.set(100); // lỗi biên dịch: cần String, không thể truyền int/Integer
+// names.set(100); // compile error: expects String, cannot pass int/Integer
 ```
 
-Với `Repository<String>`, trình biên dịch gắn các thao tác dùng `T` với kiểu `String`. **Không được khai báo tham số kiểu nguyên thủy** như `Repository<int>`; sử dụng wrapper `Integer` hoặc các kiểu tham chiếu khác. 
+With `Repository<String>`, the compiler binds operations using `T` to `String`. **Primitive type arguments cannot be declared**, such as `Repository<int>`; use the wrapper `Integer` or other reference types.
 
-Tham số kiểu của lớp cũng có thể có *bound*:
+A class type parameter can also have a *bound*:
 
 ```java
 class NumericBox<T extends Number> {
@@ -102,14 +102,14 @@ NumericBox<Integer> a = new NumericBox<>(42);
 NumericBox<Double> b = new NumericBox<>(3.5);
 
 // NumericBox<String> invalid = new NumericBox<>("abc");
-// Sai: String không thỏa ràng buộc T extends Number.
+// Error: String does not satisfy the bound T extends Number.
 ```
 
-Trong một lớp generic, `T` **không thể được dùng trực tiếp ở ngữ cảnh static** như `static T shared;`, bởi một thành viên static là chung cho mọi kiểu hiện thực hóa. Một phương thức static có thể **khai báo tham số kiểu riêng** (ví dụ `static <U> U identity(U value)`), nhưng `U` đó không phải `T` của lớp.
+Inside a generic class, `T` **cannot be used directly in a static context** such as `static T shared;`, because a static member is shared across all parameterized instantiations. A static method can **declare its own type parameter** (for example `static <U> U identity(U value)`), but that `U` is not the class's `T`.
 
-## 4. Tham số kiểu riêng của constructor: `<U> Box(...)`
+## 4. A Constructor's Own Type Parameter: `<U> Box(...)`
 
-Một constructor có thể tự khai báo type parameter ngay **trước tên constructor**; nếu có modifier như `public` thì modifier đứng trước danh sách type parameters.
+A constructor can declare its own type parameter right **before the constructor name**; if there is a modifier such as `public`, the modifier precedes the type parameter list.
 
 ```java
 final class Parcel<T> {
@@ -131,32 +131,32 @@ final class Parcel<T> {
 }
 ```
 
-Ở đây có hai biến kiểu độc lập:
+Here there are two independent type variables:
 
-| Biến kiểu | Nơi khai báo | Mục đích và phạm vi |
+| Type variable | Declaration site | Purpose and scope |
 | --- | --- | --- |
-| `T` | `class Parcel<T>` | Kiểu dữ liệu của `value`, dùng cho trường và phương thức instance của lớp |
-| `U` | `<U extends CharSequence> Parcel(...)` | Kiểu đối số `tag` trong **lần gọi constructor**, có ràng buộc `CharSequence` |
-| `String` / `Integer` | Tại chỗ dùng `Parcel<String>`, `Parcel<Integer>` | Type arguments cụ thể áp dụng cho `T` |
-| `String` / `StringBuilder` | Suy luận từ đối số `tag` khi gọi constructor | Type arguments khả dĩ áp dụng cho `U` |
+| `T` | `class Parcel<T>` | Data type of `value`, used for instance fields and methods of the class |
+| `U` | `<U extends CharSequence> Parcel(...)` | Type of the `tag` argument during the **constructor call**, bounded by `CharSequence` |
+| `String` / `Integer` | At usage `Parcel<String>`, `Parcel<Integer>` | Concrete type arguments applied to `T` |
+| `String` / `StringBuilder` | Inferred from the `tag` argument at constructor call | Possible type arguments applied to `U` |
 
-`<U extends CharSequence>` buộc đối số `tag` thuộc kiểu triển khai `CharSequence`, vì vậy bên trong constructor có thể gọi `toString()` và các thao tác tương ứng. Nhưng `U` **không tồn tại như type parameter của lớp** ngoài phạm vi constructor: không thể tạo trường cấp lớp `private U other;` chỉ nhờ constructor đã khai báo `U`.
+`<U extends CharSequence>` requires the `tag` argument to belong to a type implementing `CharSequence`, so inside the constructor you can call `toString()` and corresponding operations. However, `U` **does not exist as a class type parameter** outside the constructor's scope: you cannot declare a class-level field `private U other;` just because the constructor declared `U`.
 
-Hình dung ý nghĩa:
+Visualizing the meaning:
 
 ```java
 Parcel<Integer> p1 = new Parcel<>(42, "id");
 Parcel<String> p2 = new Parcel<>("book", new StringBuilder("v2"));
 ```
 
-- Đối với `p1`, **class type parameter** `T` được suy luận/ấn định là `Integer`; **constructor type parameter** `U` được suy luận phù hợp với `String`.
-- Đối với `p2`, `T` là `String`; `U` được suy luận phù hợp với `StringBuilder`.
-- `U` không buộc phải giống `T`. Constructor có thể đọc dữ liệu phụ trợ kiểu khác với dữ liệu mà đối tượng chứa.
-- Một constructor **không generic** chỉ đơn thuần dùng `T` từ lớp (như `Box(T value)`) vẫn làm việc được với diamond; **không phải mọi constructor của lớp generic đều là generic constructor**.
+- For `p1`, the **class type parameter** `T` is inferred/fixed as `Integer`; the **constructor type parameter** `U` is inferred as compatible with `String`.
+- For `p2`, `T` is `String`; `U` is inferred as compatible with `StringBuilder`.
+- `U` does not have to match `T`. A constructor can read auxiliary data of a different type from the data stored by the object.
+- A **non-generic constructor** that simply uses `T` from the class (like `Box(T value)`) still works with diamond; **not every constructor of a generic class is a generic constructor**.
 
-### 4.1. Lớp thường vẫn có thể có generic constructor
+### 4.1. Non-generic classes can still have generic constructors
 
-Generic constructor **không yêu cầu lớp chứa nó phải là generic**:
+A generic constructor **does not require its enclosing class to be generic**:
 
 ```java
 final class Printer {
@@ -173,15 +173,15 @@ final class Printer {
 ```
 
 ```java
-Printer one = new Printer(99);        // U được suy luận phù hợp với Integer
-Printer two = new Printer("hello");   // U được suy luận phù hợp với String
+Printer one = new Printer(99);        // U is inferred as compatible with Integer
+Printer two = new Printer("hello");   // U is inferred as compatible with String
 ```
 
-`Printer` không có tham số kiểu cấp lớp, nên không có chỗ để viết `new Printer<>()`. Constructor lại có `<U>` và trình biên dịch vẫn suy luận `U` từ đối số truyền vào. Điều này cho thấy **generic constructor** và **diamond** là hai cơ chế khác nhau.
+`Printer` has no class-level type parameters, so there is nowhere to write `new Printer<>()`. Yet its constructor has `<U>`, and the compiler still infers `U` from the passed argument. This demonstrates that **generic constructors** and **diamond** are two distinct mechanisms.
 
-### 4.2. Bounded type parameter của constructor
+### 4.2. Bounded constructor type parameters
 
-Có thể đặt bound riêng cho tham số kiểu constructor:
+You can place a separate bound on a constructor type parameter:
 
 ```java
 final class Measurement<T> {
@@ -199,14 +199,14 @@ final class Measurement<T> {
 Measurement<String> ok = new Measurement<>("A1", 12.5);
 
 // Measurement<String> invalid = new Measurement<>("A1", "12.5");
-// Lỗi: String không thỏa U extends Number.
+// Error: String does not satisfy U extends Number.
 ```
 
-Ở đây `T` là `String` từ đối tượng `Measurement<String>`, còn `U` phải thuộc họ `Number` theo khai báo của constructor. Diamond không bỏ qua được các ràng buộc kiểu này.
+Here `T` is `String` from `Measurement<String>`, while `U` must belong to the `Number` hierarchy per the constructor declaration. Diamond cannot bypass these type constraints.
 
-## 5. Diamond suy luận kiểu của lớp như thế nào?
+## 5. How Does Diamond Infer the Class Type?
 
-### 5.1. Nhìn vào kiểu đích của phép gán
+### 5.1. Looking at the assignment's target type
 
 ```java
 List<String> names = new ArrayList<>();
@@ -214,43 +214,43 @@ Map<String, Integer> counts = new HashMap<>();
 Parcel<Number> parcel = new Parcel<>(3.5, "decimal");
 ```
 
-Với `List<String> names = new ArrayList<>();`, kiểu đích từ vế trái giúp trình biên dịch biết type argument `E` của `ArrayList<E>` phải phù hợp với `String`. Do đó có thể viết `new ArrayList<>()` thay vì lặp lại `new ArrayList<String>()`.
+With `List<String> names = new ArrayList<>();`, the target type from the left-hand side tells the compiler that the type argument `E` of `ArrayList<E>` must match `String`. Thus you can write `new ArrayList<>()` instead of repeating `new ArrayList<String>()`.
 
-Với `Parcel<Number> parcel = new Parcel<>(3.5, "decimal");`:
+With `Parcel<Number> parcel = new Parcel<>(3.5, "decimal");`:
 
-- Kiểu đích đóng góp ràng buộc `T = Number` cho class `Parcel<T>`.
-- Đối số `3.5` (được boxing thành `Double`) tương thích với tham số `T` là `Number`.
-- Đối số `"decimal"` được dùng để suy luận type parameter `U` của constructor; nó thỏa `CharSequence`.
-- Kiểu tĩnh của `parcel.value()` là `Number`, không phải mặc nhiên `Double` chỉ vì giá trị được truyền là 3.5.
+- The target type contributes the constraint `T = Number` for class `Parcel<T>`.
+- The argument `3.5` (boxed to `Double`) is compatible with parameter `T` being `Number`.
+- The argument `"decimal"` is used to infer the constructor's type parameter `U`; it satisfies `CharSequence`.
+- The static type of `parcel.value()` is `Number`, not automatically `Double` just because the passed value was 3.5.
 
-Trình biên dịch kết hợp **ngữ cảnh kiểu đích**, **đối số constructor**, **type bounds** và các quy tắc suy luận của Java. Không có quy tắc đơn giản rằng diamond “luôn lấy kiểu từ đối số đầu tiên” hoặc “luôn lấy kiểu từ vế trái”.
+The compiler combines **target type context**, **constructor arguments**, **type bounds**, and Java's inference rules. There is no simplistic rule that diamond "always takes the type from the first argument" or "always takes the type from the left-hand side".
 
-### 5.2. Tại sao `var` có thể làm suy luận khác đi?
+### 5.2. Why can `var` change inference?
 
-`var` (có từ Java 10 và vẫn được dùng hiện nay) để trình biên dịch suy ra kiểu của biến local từ **biểu thức khởi tạo**. Nó không tự cung cấp kiểu đích cụ thể như `List<String>`.
+`var` (available since Java 10 and still used today) asks the compiler to infer the local variable's type from the **initializer expression**. It does not supply a specific target type like `List<String>`.
 
 ```java
-List<String> typed = new ArrayList<>(); // E là String
-var inferred = new ArrayList<>();       // E là Object trong ví dụ này
+List<String> typed = new ArrayList<>(); // E is String
+var inferred = new ArrayList<>();       // E is Object in this example
 
 typed.add("Lan");
 inferred.add("Lan");
-inferred.add(42);                      // hợp lệ: List<Object>
+inferred.add(42);                      // valid: List<Object>
 
-// List<String> other = inferred;       // lỗi: ArrayList<Object> không là List<String>
+// List<String> other = inferred;       // error: ArrayList<Object> is not List<String>
 ```
 
-Với `new ArrayList<>()` không có đối số nào ràng buộc `E` và không có target type xác định kiểu phần tử, trình biên dịch có thể suy luận `Object`. Ngược lại:
+With `new ArrayList<>()` having no arguments constraining `E` and no target type specifying the element type, the compiler can infer `Object`. By contrast:
 
 ```java
-var value = new Box<>(42); // class T suy luận thành Integer từ đối số 42
+var value = new Box<>(42); // class T inferred as Integer from argument 42
 ```
 
-Mục tiêu không phải tránh `var`, mà là **đừng cho rằng diamond luôn suy luận đúng kiểu nghiệp vụ nếu ngữ cảnh không cung cấp đủ thông tin**. Khi cần một kiểu chính xác, hãy viết rõ kiểu đích hoặc các type arguments.
+The goal is not to avoid `var`, but **not to assume diamond always infers the intended business type when context lacks sufficient information**. When an exact type is needed, write the target type or type arguments explicitly.
 
-### 5.3. Suy luận kiểu trong lời gọi phương thức và `return`
+### 5.3. Type inference in method calls and `return`
 
-Không chỉ phép gán, các ngữ cảnh target typing khác cũng có thể giúp suy luận kiểu:
+Beyond assignments, other target typing contexts also enable type inference:
 
 ```java
 static List<String> emptyNames() {
@@ -261,51 +261,51 @@ static void useStrings(List<String> names) {
     System.out.println(names.size());
 }
 
-// Khi gọi trong một phương thức:
+// When called inside a method:
 useStrings(new ArrayList<>());
 ```
 
-Đây là hành vi hiện hành của Java 17+; một số tình huống suy luận dựa trên target type đã được mở rộng qua các phiên bản Java. Bài học cốt lõi là **đánh giá kiểu theo ngữ cảnh đang biên dịch**, không dựa vào việc chương trình sẽ làm gì với đối tượng sau đó.
+This is standard Java 17+ behavior; certain target-type inference cases were expanded across Java versions. The key lesson is to **evaluate types from the context at the compilation site**, not from what the program later does with the object.
 
-## 6. Cách viết tường minh type arguments của constructor
+## 6. How to Write Constructor Type Arguments Explicitly
 
-Nếu constructor generic khai báo `<U>`, trình biên dịch thường suy luận được `U`, nên cách phổ biến nhất vẫn là:
+When a generic constructor declares `<U>`, the compiler can usually infer `U`, so the most common style remains:
 
 ```java
 Parcel<Integer> parcel = new Parcel<>(7, "tag");
 ```
 
-Khi cần chỉ định **tường minh type argument của constructor**, vị trí cú pháp là **ngay sau từ khóa `new`, trước tên lớp**:
+When you need to specify the **constructor's type argument explicitly**, the syntactic position is **immediately after the `new` keyword, before the class name**:
 
 ```java
 Parcel<Integer> explicit = new <String> Parcel<Integer>(7, "tag");
 ```
 
-Cách đọc:
+How to read it:
 
-- `<String>` **ngay sau `new`** là type argument cho tham số `U` của **constructor**.
-- `<Integer>` **sau `Parcel`** là type argument cho tham số `T` của **lớp**.
-- `7` là đối số thực tế cho tham số giá trị kiểu `T`; `"tag"` là đối số cho `U`.
-- Hai cặp dấu góc có **vị trí và nhiệm vụ khác nhau**.
+- `<String>` **right after `new`** is the type argument for the **constructor's** parameter `U`.
+- `<Integer>` **after `Parcel`** is the type argument for the **class's** parameter `T`.
+- `7` is the actual argument for the parameter of type `T`; `"tag"` is the argument for `U`.
+- The two pairs of angle brackets have **different positions and roles**.
 
-**Quy tắc rất quan trọng:** Trong một biểu thức tạo đối tượng, nếu bạn viết **tường minh type arguments của constructor** sau `new` thì **không được dùng diamond cho type arguments của lớp**.
+**Critical rule:** In an object creation expression, if you write **explicit constructor type arguments** after `new`, you **must not use diamond for the class's type arguments**.
 
 ```java
 Parcel<Integer> valid = new <String> Parcel<Integer>(7, "tag");
 
 // Parcel<Integer> invalid = new <String> Parcel<>(7, "tag");
-// Lỗi biên dịch: không được kết hợp explicit constructor type arguments với <>.
+// Compile error: cannot combine explicit constructor type arguments with <>.
 ```
 
-Nguyên nhân nằm ở quy tắc suy luận kiểu của Java: suy luận type arguments của lớp có thể ảnh hưởng ràng buộc với các type arguments constructor; ngữ pháp/ngữ nghĩa Java không cho tổ hợp trên. Với mã thông thường, **để trình biên dịch suy luận cả hai** bằng `new Parcel<>(7, "tag")` là lựa chọn ngắn gọn, rõ và giữ được an toàn kiểu.
+The reason lies in Java's type inference rules: inferring class type arguments can interact with constraints on constructor type arguments; Java grammar/semantics forbid that combination. In normal code, **letting the compiler infer both** via `new Parcel<>(7, "tag")` is concise, clear, and preserves type safety.
 
-Đừng nhầm `new <String> Parcel<Integer>(...)` với `new Parcel<String>(...)`: cùng chữ `String` nhưng nằm ở **vị trí khác**, nên tham gia **hệ tham số kiểu khác**.
+Do not confuse `new <String> Parcel<Integer>(...)` with `new Parcel<String>(...)`: both contain `String`, but in **different positions**, so they bind to **different type parameter lists**.
 
-## 7. Chương trình Java 17+ đầy đủ và kết quả
+## 7. Complete Java 17+ Program and Output
 
-Đây là một chương trình minh họa cùng lúc: class type parameter `T`, constructor type parameter `U`, diamond, constructor generic của lớp thường và type argument constructor tường minh.
+Here is a program demonstrating at once: class type parameter `T`, constructor type parameter `U`, diamond, a generic constructor in a non-generic class, and explicit constructor type arguments.
 
-Lưu thành tệp **`DiamondConstructorDemo.java`**:
+Save as **`DiamondConstructorDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -365,14 +365,14 @@ public class DiamondConstructorDemo {
 }
 ```
 
-Chạy bằng JDK 17 hoặc mới hơn:
+Run with JDK 17 or newer:
 
 ```bash
 javac DiamondConstructorDemo.java
 java DiamondConstructorDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 42:id
@@ -383,22 +383,22 @@ printer=99
 name=Lan
 ```
 
-Giải thích kết quả:
+Output explanation:
 
-1. `a`: kiểu lớp `T = Integer`, constructor nhận `tag` kiểu `String` phù hợp `U extends CharSequence`.
-2. `b`: kiểu lớp `T = String`, đối số `tag` dùng `StringBuilder`, vẫn hợp lệ vì `StringBuilder implements CharSequence`.
-3. `c`: kiểu đích `Parcel<Number>` giúp chọn `T = Number`; `Double` của 3.5 tương thích với `Number`.
-4. `explicit`: viết tường minh cả hai type arguments, gồm `U = String` ngay sau `new` và `T = Integer` sau tên `Parcel`.
-5. `Printer`: lớp không generic nhưng constructor generic, `U` được suy luận từ `99`.
-6. `ArrayList<>`: type argument `String` đến từ biến đích `List<String>`.
+1. `a`: class type `T = Integer`, constructor receives `tag` of type `String` satisfying `U extends CharSequence`.
+2. `b`: class type `T = String`, `tag` argument uses `StringBuilder`, still valid because `StringBuilder implements CharSequence`.
+3. `c`: target type `Parcel<Number>` helps select `T = Number`; `Double` from 3.5 is compatible with `Number`.
+4. `explicit`: explicitly specifies both type arguments, `U = String` right after `new` and `T = Integer` after `Parcel`.
+5. `Printer`: non-generic class with generic constructor; `U` is inferred from `99`.
+6. `ArrayList<>`: type argument `String` comes from the target variable `List<String>`.
 
-Chương trình trên đã dùng đúng dạng API và cú pháp vẫn được hỗ trợ trong Java hiện đại; không cần dependency hoặc thư viện ngoài JDK.
+This program uses the exact API forms and syntax still supported in modern Java; no external dependencies or libraries outside the JDK are needed.
 
-## 8. Phạm vi type parameter và tính an toàn kiểu
+## 8. Type Parameter Scope and Type Safety
 
-### 8.1. Class type parameter sống lâu hơn một lời gọi constructor
+### 8.1. Class type parameters outlive a single constructor call
 
-Type parameter `T` của lớp có thể xuất hiện ở chữ ký trường dữ liệu, constructor và phương thức instance:
+A class's type parameter `T` can appear in the signatures of fields, constructors, and instance methods:
 
 ```java
 final class Holder<T> {
@@ -414,25 +414,25 @@ final class Holder<T> {
 }
 ```
 
-`Holder<String>` bảo đảm `get()` có kiểu tĩnh `String`. Ngược lại, type parameter `U` của một constructor chỉ thuộc **phạm vi khai báo constructor đó**; nó không làm cho một lớp thường thành `Holder<U>` hoặc biến trường của lớp thành kiểu `U`.
+`Holder<String>` guarantees `get()` has static type `String`. Conversely, a constructor's type parameter `U` belongs only to **that constructor declaration's scope**; it does not turn a regular class into `Holder<U>` or give a class field the type `U`.
 
-Không viết `<T>` lại trước tên constructor trừ khi bạn **thực sự muốn khai báo một type parameter mới**: tên trùng với type parameter của lớp có thể che khuất tên cũ và khiến API khó hiểu. Dùng tên `U`, `V` cho tham số kiểu bổ sung sẽ giúp người đọc phân biệt.
+Do not write `<T>` again before the constructor name unless you **genuinely intend to declare a new type parameter**: reusing the class's type parameter name shadows the outer name and makes the API confusing. Using `U` or `V` for additional type parameters helps readers tell them apart.
 
-### 8.2. Generic type có tính bất biến
+### 8.2. Generic types are invariant
 
-Hai kiểu `Holder<String>` và `Holder<Object>` không có quan hệ kế thừa trực tiếp chỉ vì `String extends Object`:
+The two types `Holder<String>` and `Holder<Object>` have no direct inheritance relationship merely because `String extends Object`:
 
 ```java
 Holder<String> strings = new Holder<>("hello");
 
-// Holder<Object> objects = strings; // lỗi biên dịch: generic invariance
+// Holder<Object> objects = strings; // compile error: generic invariance
 ```
 
-Diamond không thay đổi tính bất biến đó. Khi thiết kế API nhận nhiều kiểu, sử dụng wildcard có bound (`? extends T` hoặc `? super T`) đúng vai trò; không ép kiểu bừa để né lỗi biên dịch.
+Diamond does not change that invariance. When designing an API that accepts multiple types, use bounded wildcards (`? extends T` or `? super T`) appropriately; do not cast blindly to bypass compile errors.
 
-### 8.3. Generics bị xóa kiểu tại runtime
+### 8.3. Generics undergo type erasure at runtime
 
-Java generics chủ yếu kiểm tra an toàn kiểu ở **lúc biên dịch**. Thông tin type argument không tạo ra lớp runtime riêng biệt cho từng `T`:
+Java generics check type safety primarily at **compile time**. Type argument information does not create a distinct runtime class for each `T`:
 
 ```java
 System.out.println(
@@ -440,25 +440,25 @@ System.out.println(
         == new ArrayList<Integer>().getClass()); // true
 ```
 
-Bởi vậy:
+Therefore:
 
-- `<>` **không tạo một loại đối tượng runtime mới**. Nó là cú pháp hỗ trợ suy luận kiểu tại compile time.
-- Không thể kiểm tra đối tượng bằng `instanceof ArrayList<String>` vì kiểu có type argument cụ thể đó không phải kiểu dùng được cho phép kiểm tra runtime như vậy. Khi cần kiểm tra dạng runtime, có thể dùng kiểu reifiable như `ArrayList<?>` rồi kiểm tra nội dung theo hợp đồng API.
-- Constructor generic cũng không lưu “kiểu `U` đã suy luận” như một giá trị runtime để truy vấn trực tiếp.
+- `<>` **does not create a new kind of runtime object**. It is syntax supporting compile-time type inference.
+- You cannot check an object using `instanceof ArrayList<String>` because a type with a concrete type argument is not reifiable for such a runtime check. When a runtime check is needed, you can use a reifiable type like `ArrayList<?>` and then validate contents per the API contract.
+- A generic constructor also does not store the "inferred type `U`" as a runtime value to query directly.
 
-## 9. Những lỗi thường gặp khi dùng diamond và constructor
+## 9. Common Mistakes When Using Diamond and Constructors
 
-### Lỗi 1: Nhầm `new Box()` với `new Box<>()`
+### Mistake 1: Confusing `new Box()` with `new Box<>()`
 
 ```java
 List<String> safe = new ArrayList<>();
 
-// List<String> raw = new ArrayList(); // raw type, có thể cảnh báo unchecked
+// List<String> raw = new ArrayList(); // raw type, may trigger unchecked warning
 ```
 
-`new ArrayList()` sử dụng **raw type**; thông tin type arguments bị bỏ qua ở lời gọi, có thể sinh cảnh báo từ `javac -Xlint:rawtypes,unchecked` và làm yếu kiểm tra kiểu. `new ArrayList<>()` yêu cầu suy luận kiểu và giữ cách dùng generic phù hợp với ngữ cảnh.
+`new ArrayList()` uses a **raw type**; type arguments are omitted at the call, which can trigger warnings from `javac -Xlint:rawtypes,unchecked` and weakens type checking. `new ArrayList<>()` requests type inference and preserves context-appropriate generic checking.
 
-### Lỗi 2: Tưởng constructor generic phải được định nghĩa trên generic class
+### Mistake 2: Thinking a generic constructor must be defined on a generic class
 
 ```java
 final class Report {
@@ -470,75 +470,75 @@ final class Report {
 Report report = new Report(42);
 ```
 
-Hợp lệ. `Report` không phải generic class; `U` chỉ là constructor type parameter. Vì lớp không có type parameters, **không viết** `new Report<>()`.
+Valid. `Report` is not a generic class; `U` is only a constructor type parameter. Because the class has no type parameters, **do not write** `new Report<>()`.
 
-### Lỗi 3: Viết diamond ở nơi khai báo kiểu hoặc cố dùng khi cần explicit constructor type
+### Mistake 3: Writing diamond at a type declaration or trying to use it with explicit constructor type arguments
 
 ```java
-// class Box<> { }                         // sai: khai báo generic cần tên tham số kiểu
-// Parcel<Integer> p = new <String> Parcel<>(7, "tag"); // sai: không thể kết hợp
+// class Box<> { }                         // wrong: generic declaration requires type parameter name
+// Parcel<Integer> p = new <String> Parcel<>(7, "tag"); // wrong: cannot combine
 ```
 
-Trong khai báo lớp dùng `class Box<T>`. Trong tạo đối tượng dùng `new Box<>(...)` khi muốn compiler suy luận class type arguments.
+In a class declaration, use `class Box<T>`. In object creation, use `new Box<>(...)` when you want the compiler to infer class type arguments.
 
-### Lỗi 4: Hiểu nhầm tên type parameter là tên kiểu cụ thể
+### Mistake 4: Mistaking a type parameter name for a concrete type name
 
-`<T>` và `<U>` trong khai báo là **biến kiểu**, không tự đại diện cho một lớp Java có tên `T` hay `U`. Còn `<String>` và `<Integer>` ở biểu thức sử dụng là **type arguments**.
+`<T>` and `<U>` in declarations are **type variables**, not references to Java classes named `T` or `U`. Meanwhile, `<String>` and `<Integer>` in usage expressions are **type arguments**.
 
-Việc đổi tên type parameter từ `T` thành `E` trong toàn bộ phạm vi khai báo không làm đổi ý nghĩa kiểu, nếu không gây xung đột.
+Renaming a type parameter from `T` to `E` throughout its declaration scope does not change type semantics, provided there are no name collisions.
 
-### Lỗi 5: Nghĩ kiểu constructor `U` phải trùng kiểu lớp `T`
+### Mistake 5: Thinking constructor type `U` must match class type `T`
 
-Trong `Parcel<T>`, constructor nhận `(T value, U tag)` và ràng buộc `U extends CharSequence`; `Parcel<Integer>` hoàn toàn có thể nhận chuỗi `"tag"`. Hai tham số kiểu có vai trò độc lập.
+In `Parcel<T>`, the constructor takes `(T value, U tag)` and constrains `U extends CharSequence`; `Parcel<Integer>` can perfectly well take a `"tag"` string. The two type parameters play independent roles.
 
-### Lỗi 6: Thiếu ngữ cảnh suy luận khi dùng diamond
+### Mistake 6: Missing inference context when using diamond
 
-`var list = new ArrayList<>();` không tự hiểu ý định chứa `String`. Nếu mong muốn một danh sách chuỗi, viết `List<String> list = new ArrayList<>();` hoặc cung cấp kiểu cụ thể như `new ArrayList<String>()`.
+`var list = new ArrayList<>();` does not automatically know you intend to store `String`. If you want a list of strings, write `List<String> list = new ArrayList<>();` or supply a concrete type like `new ArrayList<String>()`.
 
-### Lỗi 7: Cho rằng compiler cho phép tất cả sự kết hợp cú pháp
+### Mistake 7: Assuming the compiler permits every syntactic combination
 
-`new <String> Parcel<Integer>(7, "tag")` hợp lệ cho generic constructor; `new <String> Parcel<>(7, "tag")` không hợp lệ. Đây là lỗi compile-time do quy tắc Java, không phải hạn chế riêng của IDE.
+`new <String> Parcel<Integer>(7, "tag")` is valid for a generic constructor; `new <String> Parcel<>(7, "tag")` is invalid. This is a compile-time error due to Java's language rules, not an IDE-specific limitation.
 
-### Lỗi 8: Tưởng diamond suy luận kiểu dựa trên code chạy sau đó
+### Mistake 8: Thinking diamond infers types from code executed later
 
-Suy luận diễn ra tại **biểu thức khởi tạo**, sử dụng kiểu đích, đối số và các ràng buộc liên quan. Những lệnh xảy ra sau `new` không thay đổi kiểu đã suy luận cho đối tượng vừa tạo.
+Inference takes place at the **instantiation expression**, using target type, arguments, and relevant bounds. Statements executed after `new` do not alter the type already inferred for the newly created object.
 
-## 10. Bài tập và đáp án
+## 10. Exercises and Answers
 
-**Bài 1.** Trong `class Pair<K,V>`, đoạn `Pair<String,Integer> p = new Pair<>("age", 20);` có hai loại type parameter nào?  
-**Đáp án:** `K` và `V` **đều là type parameters của lớp `Pair`**; `String` và `Integer` là type arguments của lớp. Nếu constructor không tự khai báo `<U>`, nó không có type parameter riêng.
+**Exercise 1.** In `class Pair<K,V>`, what kinds of type parameters appear in `Pair<String,Integer> p = new Pair<>("age", 20);`?  
+**Answer:** `K` and `V` are **both class type parameters of `Pair`**; `String` and `Integer` are class type arguments. Unless the constructor declares its own `<U>`, it has no separate type parameter.
 
-**Bài 2.** `class C<T> { <U> C(U value) {} }` và `C<Integer> c = new C<>("hello");`: compiler suy luận gì?  
-**Đáp án:** `T` của lớp là `Integer` nhờ kiểu đích; `U` của constructor được suy luận phù hợp `String` từ `"hello"`. `T` không nhất thiết liên quan đến `U`.
+**Exercise 2.** Given `class C<T> { <U> C(U value) {} }` and `C<Integer> c = new C<>("hello");`: what does the compiler infer?  
+**Answer:** The class's `T` is `Integer` from the target type; the constructor's `U` is inferred as compatible with `String` from `"hello"`. `T` does not need to relate to `U`.
 
-**Bài 3.** Với `Parcel<T>` ở phần ví dụ, `new <String> Parcel<Integer>(7, "tag")` và `new Parcel<>(7, "tag")` có điều gì khác về mặt cú pháp?  
-**Đáp án:** Biểu thức đầu chỉ định tường minh `U = String` và `T = Integer`. Biểu thức sau để compiler suy luận type arguments từ ngữ cảnh và đối số; cả hai đều có thể tạo đối tượng `Parcel<Integer>` trong ngữ cảnh phù hợp.
+**Exercise 3.** With `Parcel<T>` from the example, how do `new <String> Parcel<Integer>(7, "tag")` and `new Parcel<>(7, "tag")` differ syntactically?  
+**Answer:** The first explicitly specifies `U = String` and `T = Integer`. The second lets the compiler infer type arguments from context and arguments; both can instantiate `Parcel<Integer>` in an appropriate context.
 
-**Bài 4.** `new <String> Parcel<>(7, "tag")` có hợp lệ không?  
-**Đáp án:** Không. Nếu đã truyền explicit constructor type arguments sau `new`, không được dùng `<>` thay class type arguments trong cùng biểu thức.
+**Exercise 4.** Is `new <String> Parcel<>(7, "tag")` valid?  
+**Answer:** No. Once explicit constructor type arguments are passed after `new`, `<>` cannot be used for class type arguments in the same expression.
 
-**Bài 5.** Tại sao `var items = new ArrayList<>();` không mang kiểu `ArrayList<String>` chỉ vì sau đó gọi `items.add("a")`?  
-**Đáp án:** Do suy luận diễn ra tại `new ArrayList<>()` mà không có ngữ cảnh kiểu đích `String` hoặc đối số constructor ràng buộc `E`; kết quả ở đây là `ArrayList<Object>`. Việc thêm phần tử sau không làm thay đổi kiểu của biến.
+**Exercise 5.** Why does `var items = new ArrayList<>();` not have type `ArrayList<String>` just because `items.add("a")` is called afterward?  
+**Answer:** Because inference occurs at `new ArrayList<>()` with no `String` target type context and no constructor argument constraining `E`; the result here is `ArrayList<Object>`. Adding an element later does not change the variable's type.
 
-**Bài 6.** Một lớp không khai báo `<T>` có thể khai báo `public <U> MyClass(U value)` không?  
-**Đáp án:** Có. Đây là generic constructor trong lớp không generic, `U` có phạm vi riêng của constructor.
+**Exercise 6.** Can a class without `<T>` declare `public <U> MyClass(U value)`?  
+**Answer:** Yes. That is a generic constructor in a non-generic class, where `U` has constructor-only scope.
 
-## 11. Tổng hợp kiến thức và tài liệu chính thức
+## 11. Summary and Official References
 
-| Vấn đề | Quy tắc chính |
+| Topic | Key rule |
 | --- | --- |
-| `class Container<T>` | `T` là type parameter của lớp; dùng trong chữ ký các thành phần instance và constructor |
-| `<U> Container(U input)` | `U` là type parameter riêng của constructor, chỉ tồn tại trong phạm vi constructor |
-| `Container<String> x` | `String` là type argument cụ thể cho `T` của lớp |
-| `new Container<>(...)` | `<>` yêu cầu suy luận type arguments của lớp từ ngữ cảnh; type arguments của constructor (nếu có) được suy luận riêng |
-| `new <String> Container<Integer>(...)` | `String` truyền cho generic constructor; `Integer` truyền cho generic class |
-| `new <String> Container<>(...)` | Không hợp lệ: explicit constructor type arguments không được kết hợp với diamond |
-| `new Container(...)` | Raw type khi `Container` là generic class; cần tránh vì làm mất kiểm tra kiểu |
-| Runtime | Type erasure: diamond/type arguments không tạo lớp runtime riêng cho từng kiểu |
+| `class Container<T>` | `T` is a class type parameter; used in signatures of instance members and constructors |
+| `<U> Container(U input)` | `U` is the constructor's own type parameter, existing only within constructor scope |
+| `Container<String> x` | `String` is the concrete type argument for the class's `T` |
+| `new Container<>(...)` | `<>` asks to infer class type arguments from context; constructor type arguments (if any) are inferred separately |
+| `new <String> Container<Integer>(...)` | `String` is passed to the generic constructor; `Integer` is passed to the generic class |
+| `new <String> Container<>(...)` | Invalid: explicit constructor type arguments cannot be combined with diamond |
+| `new Container(...)` | Raw type when `Container` is a generic class; avoid because it loses type checking |
+| Runtime | Type erasure: diamond/type arguments do not create separate runtime classes per type |
 
-**Ghi nhớ:** **Class type parameters** xác định kiểu của đối tượng, **constructor type parameters** mô tả phần kiểu chỉ thuộc lời gọi khởi tạo. **Diamond** giúp trình biên dịch suy luận type arguments của **lớp**; nếu constructor cũng generic, type arguments của nó được giải quyết độc lập theo cùng hệ thống kiểm tra kiểu. Dùng `<>` khi có đủ ngữ cảnh, và giữ khai báo generic rõ ràng để tận dụng an toàn kiểu của Java.
+**Takeaway:** **Class type parameters** define an object's type, while **constructor type parameters** describe type information belonging only to the instantiation call. **Diamond** helps the compiler infer **class** type arguments; if the constructor is also generic, its type arguments are resolved independently under the same type-checking system. Use `<>` when context is sufficient, and keep generic declarations clear to benefit from Java's type safety.
 
-Nguồn đặc tả hiện hành:
+Current specification sources:
 
 - [Java Language Specification, `8.8.4 — Generic Constructors](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.8.4).
 - [Java Language Specification, `15.9 — Class Instance Creation Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.9).

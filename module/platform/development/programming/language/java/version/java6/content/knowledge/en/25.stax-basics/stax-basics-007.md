@@ -1,25 +1,25 @@
-# XMLStreamException và thông tin vị trí lỗi trong StAX
+# `XMLStreamException` and Error Location Information in StAX
 
-## 1. Mục tiêu
+## 1. Objectives
 
-StAX (Streaming API for XML) là API đọc/ghi XML theo dòng sự kiện trong Java. Khi XML sai cấu trúc, thiếu thẻ đóng, có namespace không hợp lệ hoặc một thao tác trên parser bị lỗi, Java có thể ném **`javax.xml.stream.XMLStreamException`**. Khác với việc chỉ có một chuỗi thông báo lỗi, StAX còn cung cấp **`javax.xml.stream.Location`** để truy xuất vị trí gần nơi lỗi: dòng, cột, offset và định danh nguồn XML.
+StAX (Streaming API for XML) is Java's event-stream API for reading and writing XML. When XML is structurally invalid, missing a closing tag, using an invalid namespace, or when a parser operation fails, Java may throw **`javax.xml.stream.XMLStreamException`**. Rather than offering just a plain error message string, StAX also provides **`javax.xml.stream.Location`** to retrieve the approximate failure position: line, column, offset, and XML source identifier.
 
-Bài này thuộc **StAX cơ bản**, tập trung vào **“XMLStreamException và thông tin vị trí lỗi”**. Sau bài, bạn sẽ:
+This lesson belongs to **StAX Basics**, focusing on **"`XMLStreamException` and error location information"**. After this lesson, you will:
 
-- Hiểu exception thuộc loại checked, các constructor và nested cause.
-- Xử lý `getLocation()` có thể null; các giá trị line/column/offset có thể không được cung cấp.
-- Phân biệt `XMLStreamException.getLocation()`, `XMLStreamReader.getLocation()` và `XMLEvent.getLocation()`.
-- Giữ snapshot vị trí trước khi cursor di chuyển bằng `next()` hoặc `getElementText()`.
-- Nắm byte offset so với character offset, tránh lấy tọa độ để cắt chuỗi sai.
-- Gắn thông tin lỗi nghiệp vụ vào Location và giữ nguyên underlying cause.
-- Xử lý malformed XML, từ chối DTD/external entity, đóng parser và underlying input đúng quyền sở hữu.
-- Chạy chương trình Java 17+ với parser StAX thật và **35/35 kiểm thử PASS**.
+- Understand that the exception is checked, its constructors, and nested cause.
+- Handle `getLocation()` possibly returning `null`, and line/column/offset values possibly being unavailable.
+- Distinguish `XMLStreamException.getLocation()`, `XMLStreamReader.getLocation()`, and `XMLEvent.getLocation()`.
+- Capture a position snapshot before advancing the cursor with `next()` or `getElementText()`.
+- Understand byte offset vs. character offset to avoid slicing strings incorrectly with coordinates.
+- Attach business error details to a `Location` while preserving the underlying cause.
+- Handle malformed XML, reject DTD/external entities, and close the parser and underlying input with proper ownership.
+- Run a Java 17+ program with a real StAX parser and **35/35 checks PASS**.
 
-**Phạm vi:** Các API `javax.xml.stream` vẫn hiện hành trong Java SE 26, module `java.xml`. Ví dụ có thể biên dịch với `javac --release 17` và đã chạy thành công trên OpenJDK 24. Không yêu cầu thư viện XML bên ngoài.
+**Scope:** The `javax.xml.stream` APIs remain current in Java SE 26, module `java.xml`. The example compiles with `javac --release 17` and ran successfully on OpenJDK 24. No external XML libraries are required.
 
-## 2. `XMLStreamException` là gì?
+## 2. What Is `XMLStreamException`?
 
-`javax.xml.stream.XMLStreamException` kế thừa `java.lang.Exception`, không kế thừa `RuntimeException`. Nó là một **checked exception** dùng cho unexpected processing errors và XML well-formedness errors.
+`javax.xml.stream.XMLStreamException` extends `java.lang.Exception`, not `RuntimeException`. It is a **checked exception** used for unexpected processing errors and XML well-formedness errors.
 
 ```text
 java.lang.Throwable
@@ -27,50 +27,50 @@ java.lang.Throwable
         └── javax.xml.stream.XMLStreamException
 ```
 
-Trong chương trình xử lý StAX, những method có thể ném exception này bao gồm:
+In StAX-processing programs, methods that may throw this exception include:
 
-| API | Tình huống |
+| API | Situation |
 | --- | --- |
-| `XMLInputFactory.createXMLStreamReader(...)` | Parser khởi tạo input bị lỗi |
-| `XMLStreamReader.hasNext()` | Không thể xác định trạng thái tiếp theo |
-| `XMLStreamReader.next()` | Đọc token gặp XML không hợp lệ |
-| `XMLStreamReader.getElementText()` | Text-only element có nested element hoặc EOF bất thường |
-| `XMLStreamReader.require(...)` | Current event không đúng kỳ vọng |
-| `XMLStreamReader.close()` | Giải phóng parser gặp lỗi |
-| `XMLEventReader.nextEvent()` | Đọc event gặp XML không hợp lệ |
-| `XMLEventReader.close()` | Giải phóng event reader gặp lỗi |
+| `XMLInputFactory.createXMLStreamReader(...)` | Parser initialization from input fails |
+| `XMLStreamReader.hasNext()` | Cannot determine next state |
+| `XMLStreamReader.next()` | Encountered invalid XML while reading tokens |
+| `XMLStreamReader.getElementText()` | Text-only element contains a nested element or hits unexpected EOF |
+| `XMLStreamReader.require(...)` | Current event does not match expectations |
+| `XMLStreamReader.close()` | Error while releasing parser resources |
+| `XMLEventReader.nextEvent()` | Encountered invalid XML while reading events |
+| `XMLEventReader.close()` | Error while releasing event reader resources |
 
-Vì là checked exception, một method gọi những API đó phải `catch (XMLStreamException ex)` hoặc khai báo `throws XMLStreamException`.
+Because it is a checked exception, any method calling those APIs must `catch (XMLStreamException ex)` or declare `throws XMLStreamException`.
 
-### 2.1. Những ví dụ lỗi thường gặp
+### 2.1. Common Error Examples
 
 ```xml
-<!-- Thẻ đóng không khớp -->
+<!-- Mismatched closing tag -->
 <root>
   <item>Xin chào</wrong>
 </root>
 ```
 
 ```xml
-<!-- Thuộc tính bị trùng -->
+<!-- Duplicate attribute -->
 <root id="1" id="2"/>
 ```
 
 ```xml
-<!-- Prefix chưa được khai báo -->
+<!-- Undeclared prefix -->
 <p:root/>
 ```
 
 ```xml
-<!-- Kết thúc tài liệu quá sớm -->
+<!-- Premature end of document -->
 <root><item>unfinished</item>
 ```
 
-Với parser StAX thực, các ví dụ trên có thể gây `XMLStreamException` do XML không well-formed hoặc namespace không hợp lệ. Không phải mọi exception khi code thao tác với XML đều thuộc loại này: `IllegalStateException`, `IllegalArgumentException`, `IOException` hoặc exception nghiệp vụ có thể xuất hiện theo đúng từng API.
+With a real StAX parser, the examples above can trigger `XMLStreamException` due to non-well-formed XML or invalid namespaces. Not every exception thrown while interacting with XML is of this type: `IllegalStateException`, `IllegalArgumentException`, `IOException`, or business exceptions can occur depending on the specific API.
 
-### 2.2. Các constructor
+### 2.2. Constructors
 
-Javadoc Java SE 26 định nghĩa những constructor:
+The Java SE 26 Javadoc defines these constructors:
 
 ```java
 new XMLStreamException();
@@ -81,21 +81,21 @@ new XMLStreamException("message", location);
 new XMLStreamException("message", location, cause);
 ```
 
-Đây là các lời gọi minh họa, không phải một file Java độc lập. `location` có kiểu `javax.xml.stream.Location`; `cause` có kiểu `Throwable`.
+These are illustrative calls, not a standalone Java file. `location` has type `javax.xml.stream.Location`; `cause` has type `Throwable`.
 
-Thông tin có thể lấy từ exception:
+Information obtainable from the exception:
 
-- `getMessage()`: mô tả lỗi, nhưng format tùy parser.
-- `getLocation()`: nơi lỗi được xác định, **có thể null**.
-- `getNestedException()`: underlying Throwable nếu có.
-- `getCause()`: nguyên nhân theo chuẩn `Throwable`.
-- `getSuppressed()`: các exceptions phụ, ví dụ lỗi đóng reader sau một lỗi parse chính.
+- `getMessage()`: error description, though formatting varies by parser.
+- `getLocation()`: where the error was detected, **may be `null`**.
+- `getNestedException()`: underlying `Throwable`, if any.
+- `getCause()`: standard `Throwable` cause.
+- `getSuppressed()`: secondary exceptions, such as a failure closing the reader after a primary parse error.
 
-Không lấy dòng/cột bằng cách regex trên `getMessage()`: parser/provider/locale khác nhau có thể đổi nội dung. `Location` mới là contract chuẩn.
+Never extract line/column via regex on `getMessage()`: different parsers, providers, and locales may vary message wording. `Location` is the standard contract.
 
-## 3. Năm trường của `javax.xml.stream.Location`
+## 3. Five Fields of `javax.xml.stream.Location`
 
-`Location` là interface chứa:
+`Location` is an interface containing:
 
 ```java
 int getLineNumber();
@@ -105,71 +105,71 @@ String getPublicId();
 String getSystemId();
 ```
 
-Theo Javadoc Java SE 26, **toàn bộ thông tin vị trí đều tùy chọn**. Không được giả định mọi provider cung cấp đủ năm trường.
+Per the Java SE 26 Javadoc, **all location information is optional**. Never assume every provider populates all five fields.
 
-| Method | Ý nghĩa | Không có dữ liệu |
+| Method | Meaning | When Unavailable |
 | --- | --- | --- |
-| `getLineNumber()` | Số dòng gần vị trí event/lỗi, thường bắt đầu từ 1 | `-1` |
-| `getColumnNumber()` | Số cột gần vị trí event/lỗi | `-1` |
-| `getCharacterOffset()` | Byte hoặc character offset vào input | `-1` |
+| `getLineNumber()` | Line number near the event/error, usually 1-based | `-1` |
+| `getColumnNumber()` | Column number near the event/error | `-1` |
+| `getCharacterOffset()` | Byte or character offset into input | `-1` |
 | `getPublicId()` | XML public identifier | `null` |
-| `getSystemId()` | XML system identifier, thường URI hoặc nguồn tài liệu | `null` |
+| `getSystemId()` | XML system identifier, typically URI or document source | `null` |
 
-**Lưu ý về offset:** Mặc dù tên method là `getCharacterOffset()`, Javadoc nêu khi đầu vào là **file/byte stream**, offset có thể tính theo **bytes**; khi đầu vào là **character media/Reader**, offset tính theo **characters**. XML có tiếng Việt, emoji hoặc entity references có thể làm các cách đếm khác nhau. Không dùng offset như Java `String` index cho mọi loại input.
+**Note on offset:** Despite the method name `getCharacterOffset()`, the Javadoc states that when the input is a **file/byte stream**, the offset may be counted in **bytes**; when the input is a **character medium/`Reader`**, it is counted in **characters**. XML containing Vietnamese characters, emoji, or entity references can cause these counts to diverge. Never use this offset as a Java `String` index across all input types.
 
-Dòng/cột thường mô tả vị trí **event kết thúc hoặc điểm parser phát hiện lỗi**, không nhất thiết là ký tự đầu tiên tạo ra lỗi. Với thẻ sai `</wrong>`, parser có thể chỉ xác định lỗi khi đọc đến thẻ đóng. Do đó thông báo nên nói “gần dòng/cột”, không hứa chính xác mức ký tự trên mọi parser.
+Line/column usually denote **the end of the event or the point where the parser detected the error**, not necessarily the first character that caused it. For a mismatched tag `</wrong>`, the parser might detect the error only upon reading the closing tag. Hence messages should say "near line/column" rather than promising exact character precision across all parsers.
 
-### 3.1. Xử lý null và -1
+### 3.1. Handling `null` and `-1`
 
-Sai:
+Wrong:
 
 ```java
 catch (XMLStreamException ex) {
     int line = ex.getLocation().getLineNumber();
-    // Có thể NullPointerException.
+    // May throw NullPointerException.
 }
 ```
 
-Đúng:
+Right:
 
 ```java
 catch (XMLStreamException ex) {
     Location loc = ex.getLocation();
     String line = loc != null && loc.getLineNumber() > 0
             ? Integer.toString(loc.getLineNumber())
-            : "không rõ";
+            : "unknown";
     String column = loc != null && loc.getColumnNumber() > 0
             ? Integer.toString(loc.getColumnNumber())
-            : "không rõ";
+            : "unknown";
     System.err.println(
-            "XML không hợp lệ gần dòng " + line
-            + ", cột " + column);
+            "Invalid XML near line " + line
+            + ", column " + column);
 }
 ```
 
-Đây là snippet trong method Java có imports `javax.xml.stream.*`. Không nhầm `-1` với một dòng hợp lệ; nếu Location null hoặc có field không xác định thì hiển thị fallback.
+This is a snippet inside a Java method with `javax.xml.stream.*` imports. Do not mistake `-1` for a valid line number; if `Location` is `null` or a field is unknown, display a fallback.
 
-## 4. Phân biệt ba loại vị trí trong StAX
+## 4. Distinguishing the Three Location Types in StAX
 
-### 4.1. Vị trí trên exception
+### 4.1. Location on the Exception
 
-Khi parser ném `XMLStreamException`, gọi `ex.getLocation()` để lấy vị trí **của lỗi** nếu provider có. Cần kiểm tra null và các field `-1`. Nếu wrap exception ở tầng khác, giữ nguyên cause và location/diagnostic.
+When the parser throws `XMLStreamException`, call `ex.getLocation()` to obtain the **error's** position if supplied by the provider. Check for `null` and `-1` fields. When wrapping the exception at another layer, preserve the cause and location/diagnostics.
 
-### 4.2. Vị trí của current cursor
+### 4.2. Location of the Current Cursor
 
-`XMLStreamReader` bắt đầu ở `START_DOCUMENT`, rồi di chuyển theo `next()`. `reader.getLocation()` trả Location của **current state**.
+`XMLStreamReader` starts at `START_DOCUMENT` and advances via `next()`. `reader.getLocation()` returns the `Location` of the **current state**.
 
-**Vòng đời:** Javadoc của `XMLStreamReader.getLocation()` nói thông tin này chỉ hợp lệ **đến khi gọi `next()` tiếp theo**. Một implementation có thể cập nhật object Location đang được tham chiếu. Nếu muốn lưu vị trí cho việc xử lý sau, hãy **copy các giá trị** trước khi reader di chuyển.
+**Lifecycle:** The `XMLStreamReader.getLocation()` Javadoc notes this info is valid only **until the next `next()` call**. An implementation may mutate the referenced `Location` object in place. To save position for later use, **copy its fields** before advancing the reader.
 
-Sai:
+Wrong:
 
 ```java
 Location old = reader.getLocation();
 reader.next();
-System.out.println(old.getLineNumber()); // Không portable.
+System.out.println(old.getLineNumber()); // Not portable.
 ```
 
-Đúng:
+Right:
 
 ```java
 Location loc = reader.getLocation();
@@ -177,33 +177,33 @@ int line = loc == null ? -1 : loc.getLineNumber();
 int column = loc == null ? -1 : loc.getColumnNumber();
 String systemId = loc == null ? null : loc.getSystemId();
 reader.next();
-// line, column, systemId đã là snapshot.
+// line, column, systemId are now a snapshot.
 ```
 
-### 4.3. Vị trí của XMLEvent
+### 4.3. Location on `XMLEvent`
 
-`XMLEventReader` trả các `XMLEvent`. Javadoc `XMLEvent.getLocation()` nói Location **non-volatile**: event giữ vị trí của mình dù reader tiếp tục đọc.
+`XMLEventReader` returns `XMLEvent` objects. The `XMLEvent.getLocation()` Javadoc states the `Location` is **non-volatile**: the event retains its own position even as the reader continues parsing.
 
 ```java
 XMLEvent event = eventReader.nextEvent();
 Location atEvent = event.getLocation();
-// Có thể giữ event; location gắn với event ổn định.
+// Safe to retain event; its attached location remains stable.
 ```
 
-Đây là snippet có `eventReader` đã khai báo. Không nhầm contract của XMLEvent với current Location của cursor.
+This is a snippet with an already-declared `eventReader`. Do not confuse `XMLEvent`'s contract with the cursor's current `Location`.
 
-| API | Vị trí mô tả | Cần làm gì |
+| API | Position Described | What to Do |
 | --- | --- | --- |
-| `ex.getLocation()` | Lỗi parsing/processing | Kiểm tra nullable, hiển thị field khả dụng |
-| `reader.getLocation()` | Current cursor event | Snapshot trước khi next |
-| `event.getLocation()` | Event object cụ thể | Location non-volatile |
-| Record snapshot của app | Giá trị đã copy | Có thể lưu độc lập với reader |
+| `ex.getLocation()` | Parsing/processing error | Check nullable, display available fields |
+| `reader.getLocation()` | Current cursor event | Snapshot before calling `next` |
+| `event.getLocation()` | Specific event object | Non-volatile `Location` |
+| App snapshot record | Copied values | Safe to store independently of reader |
 
-## 5. Đọc parser XML an toàn và giữ lỗi
+## 5. Parsing XML Safely and Preserving Errors
 
-Với XML từ user hoặc dịch vụ bên ngoài, ứng dụng phải bảo vệ khỏi XXE, external entity resolution, DTD/entity expansion và tài nguyên đầu vào quá lớn. Chỉ bắt `XMLStreamException` không làm parser an toàn.
+For XML from users or external services, the application must defend against XXE, external entity resolution, DTD/entity expansion, and oversized inputs. Merely catching `XMLStreamException` does not make a parser secure.
 
-Một cấu hình Java 17+ còn hiện hành:
+A current Java 17+ configuration:
 
 ```java
 static XMLInputFactory secureFactory() {
@@ -222,13 +222,13 @@ static XMLInputFactory secureFactory() {
 }
 ```
 
-- Bật namespace-aware parsing.
-- Yêu cầu không xử lý DTD.
-- Tắt external parsed entities.
-- Dùng resolver **từ chối** external entity requests.
-- Nếu provider không hỗ trợ property, phải fail closed; không nuốt `IllegalArgumentException` rồi parse theo cấu hình nguy hiểm.
+- Enable namespace-aware parsing.
+- Request disabling DTD processing.
+- Disable external parsed entities.
+- Use a resolver that **rejects** external entity requests.
+- If a provider does not support a property, fail closed; never swallow `IllegalArgumentException` and parse with an unsafe configuration.
 
-**Quan trọng:** `SUPPORT_DTD=false` không nhất thiết khiến mọi parser lập tức ném khi gặp DOCTYPE. Một provider có thể vẫn trả event `XMLStreamConstants.DTD`. Nếu chính sách **cấm DOCTYPE**, hãy chủ động từ chối event đó:
+**Important:** `SUPPORT_DTD=false` does not necessarily force every parser to throw immediately upon seeing `DOCTYPE`. A provider might still emit an `XMLStreamConstants.DTD` event. If policy **forbids `DOCTYPE`**, explicitly reject that event:
 
 ```java
 if (type == XMLStreamConstants.DTD) {
@@ -238,13 +238,13 @@ if (type == XMLStreamConstants.DTD) {
 }
 ```
 
-Đoạn này nằm trong loop có `type` là `reader.next()`. Nó biến vi phạm security policy thành `XMLStreamException` có Location nếu có.
+This snippet sits inside the loop where `type` comes from `reader.next()`. It turns a security policy violation into an `XMLStreamException` with `Location` if available.
 
-### 5.1. Bảo toàn lỗi parse khi close cũng lỗi
+### 5.1. Preserving the Parse Error When `close` Also Fails
 
-`XMLStreamReader.close()` có thể ném `XMLStreamException`. Nếu bạn dùng `finally { reader.close(); }` đơn giản, exception close có thể che mất exception parse ban đầu.
+`XMLStreamReader.close()` can throw `XMLStreamException`. With a naive `finally { reader.close(); }`, a close exception can mask the original parse failure.
 
-Một pattern có chủ đích:
+A deliberate pattern:
 
 ```java
 XMLStreamException primary = null;
@@ -265,15 +265,15 @@ try {
 }
 ```
 
-Đây là snippet trong method có `reader` được tạo trước đó. Nếu creation thất bại thì chưa có reader để đóng; caller vẫn phải quản lý nguồn input.
+This is a snippet inside a method with a previously created `reader`. If creation itself failed, there is no reader to close; the caller still remains responsible for managing the input source.
 
-**Ownership:** Theo `XMLStreamReader.close()` Javadoc, việc close parser **không đóng underlying InputStream/Reader**. Nếu tự mở `InputStream` từ file hoặc HTTP body, hãy đóng nó bằng try-with-resources ở lớp sở hữu.
+**Ownership:** Per the `XMLStreamReader.close()` Javadoc, closing the parser **does not close the underlying `InputStream`/`Reader`**. If you opened an `InputStream` from a file or HTTP body, close it via try-with-resources in the owning layer.
 
-## 6. `getElementText()` làm thay đổi vị trí cursor
+## 6. `getElementText()` Changes Cursor Position
 
-`XMLStreamReader.getElementText()` chỉ dùng khi current event là `START_ELEMENT` và phần tử có text-only content. Khi thành công, current event trở thành **`END_ELEMENT` tương ứng**.
+`XMLStreamReader.getElementText()` should be used only when the current event is `START_ELEMENT` and the element has text-only content. On success, the current event becomes the **corresponding `END_ELEMENT`**.
 
-Ví dụ:
+Example:
 
 ```java
 if ("item".equals(reader.getLocalName())) {
@@ -281,17 +281,17 @@ if ("item".equals(reader.getLocalName())) {
     int startLine = before == null ? -1
             : before.getLineNumber();
     String text = reader.getElementText();
-    // reader đã chuyển đến END_ELEMENT của item.
+    // reader has moved to END_ELEMENT of item.
 }
 ```
 
-Không coi `getElementText()` là đọc text nhưng giữ nguyên cursor ở start tag. Nếu element có nested child elements, nó có thể ném `XMLStreamException` theo contract. Nếu cần xử lý mixed content, đọc các sự kiện `START_ELEMENT`, `CHARACTERS`, `CDATA` và `END_ELEMENT` một cách tuần tự.
+Do not assume `getElementText()` reads text while keeping the cursor at the start tag. If the element contains nested child elements, it throws `XMLStreamException` per contract. To handle mixed content, read `START_ELEMENT`, `CHARACTERS`, `CDATA`, and `END_ELEMENT` events sequentially.
 
-Điều này cũng liên quan việc lưu Location: nếu muốn báo nơi bắt đầu `<item>`, snapshot **trước** `getElementText()`, không đọc lại `reader.getLocation()` sau đó.
+This also relates to saving `Location`: if you want to report where `<item>` started, snapshot **before** calling `getElementText()`, not by reading `reader.getLocation()` afterward.
 
-## 7. Tự tạo `XMLStreamException` có vị trí và nguyên nhân
+## 7. Constructing `XMLStreamException` with Location and Cause
 
-Một XML có thể well-formed nhưng chứa giá trị nghiệp vụ sai, ví dụ số lượng âm. Ứng dụng có thể tạo lỗi giữ current location:
+An XML document can be well-formed yet contain invalid business values, such as a negative quantity. The application can throw an error preserving the current location:
 
 ```java
 if (quantity < 0) {
@@ -301,7 +301,7 @@ if (quantity < 0) {
 }
 ```
 
-Nếu underlying parsing/conversion failure đã có cause:
+When an underlying parsing/conversion failure already has a cause:
 
 ```java
 try {
@@ -314,9 +314,9 @@ try {
 }
 ```
 
-Đây là các snippets yêu cầu biến `reader`, `quantity`, `rawNumber` trong scope thích hợp. Khi xử lý tầng nghiệp vụ phức tạp, bạn cũng có thể dùng domain-specific exception chứa position record. Không cần dùng `XMLStreamException` cho mọi validation error; chỉ cần **không làm mất vị trí và nguyên nhân**.
+These snippets assume `reader`, `quantity`, and `rawNumber` exist in the proper scope. For complex business layers, you can also use a domain-specific exception carrying a position record. You do not need to use `XMLStreamException` for every validation error; just **avoid losing the position and root cause**.
 
-### 7.1. Immutable snapshot với record Java 17
+### 7.1. Immutable Snapshot with a Java 17 Record
 
 ```java
 record Position(
@@ -340,20 +340,20 @@ record Position(
 }
 ```
 
-Snapshot giúp lưu thông tin sau khi parser đã di chuyển. **Không** đưa `systemId` thẳng lên UI nếu có thể chứa đường dẫn nội bộ hoặc URL chứa thông tin nhạy cảm.
+A snapshot lets you retain position info after the parser advances. **Never** expose `systemId` directly to a UI if it could contain internal file paths or URLs with sensitive info.
 
-## 8. Ví dụ Java 17+ đầy đủ: 35 kiểm thử StAX thực
+## 8. Complete Java 17+ Example: 35 Real StAX Checks
 
-Chương trình `StaxLocationDemo.java` dùng `XMLInputFactory.newDefaultFactory()`, `XMLStreamReader` và `XMLEventReader` của JDK. Nó:
-- Đọc XML nhiều dòng chứa tiếng Việt và emoji.
-- Kiểm tra số lượng start/end elements và `getElementText()`.
-- Chụp Location theo current event, kiểm tra `systemId` khi được truyền.
-- Bắt lỗi mismatched tags, thiếu closing tag, duplicate attributes, undeclared prefix.
-- Cấm DOCTYPE và external entities.
-- Tạo `XMLStreamException` với custom Location và IOException cause.
-- Xử lý Location null, `-1` và optional IDs.
-- Kiểm chứng non-volatile `XMLEvent.getLocation()`.
-- Giữ parse failure khi reader cleanup lỗi.
+The program `StaxLocationDemo.java` uses the JDK's `XMLInputFactory.newDefaultFactory()`, `XMLStreamReader`, and `XMLEventReader`. It:
+- Reads multi-line XML containing Vietnamese text and an emoji.
+- Verifies start/end element counts and `getElementText()`.
+- Snapshots `Location` at the current event and checks `systemId` when passed.
+- Catches mismatched tags, missing closing tags, duplicate attributes, and undeclared prefixes.
+- Prohibits `DOCTYPE` and external entities.
+- Creates an `XMLStreamException` with a custom `Location` and an `IOException` cause.
+- Handles `null` `Location`, `-1` values, and optional IDs.
+- Verifies non-volatile `XMLEvent.getLocation()`.
+- Preserves parse failures when reader cleanup also fails.
 
 ### 8.1. File `StaxLocationDemo.java`
 
@@ -625,16 +625,16 @@ public final class StaxLocationDemo {
 }
 ```
 
-### 8.2. Lệnh biên dịch và chạy
+### 8.2. Compile and Run Commands
 
 ```bash
 javac --release 17 -encoding UTF-8 StaxLocationDemo.java
 java StaxLocationDemo
 ```
 
-Lệnh dùng được trên Linux/macOS hoặc Windows PowerShell với JDK 17+ trên PATH. Chương trình không cần database, H2 hay XML libraries bên ngoài.
+These commands work on Linux/macOS or Windows PowerShell with JDK 17+ on `PATH`. The program needs no database, H2, or external XML libraries.
 
-### 8.3. Stdout chính xác trên OpenJDK 24
+### 8.3. Exact Stdout on OpenJDK 24
 
 ```text
 PASS starts-count
@@ -675,39 +675,39 @@ PASS event-position-line-one
 passed=35
 ```
 
-**35/35 PASS** với `javac --release 17`, thực thi trên OpenJDK 24. Ví dụ dùng StAX parser thật, không mô phỏng exception bằng cách tự ném ở các test malformed XML (ngoại trừ policy tự chặn DTD). Tuy vậy, một provider khác có thể báo cột/offset khác, hoặc không cung cấp Location cho một số lỗi.
+**35/35 PASS** with `javac --release 17`, executed on OpenJDK 24. The example uses a real StAX parser without faking exceptions by manually throwing in the malformed XML tests (apart from the explicit policy blocking DTD). Still, another provider may report different columns/offsets or omit `Location` for certain errors.
 
-### 8.4. Giải thích nhóm kết quả
+### 8.4. Explaining Result Groups
 
-| Nhóm | Các phép kiểm tra | Ý nghĩa |
+| Group | Checks | Meaning |
 | --- | --- | --- |
-| Parsing XML cơ bản | `starts-count`, `ends-count` | Hai start elements và hai end elements |
-| Unicode | `unicode-item-text` | `getElementText` giữ tiếng Việt và emoji |
-| Position current | `root-location-reported`, `item-on-second-line` | Dòng/cột được provider hiện tại báo |
-| Source identity | `source-system-id` | Truyền URI đầu vào và đọc lại từ Location |
-| Snapshot | `snapshot-independent-root` | Vị trí root không bị thay đổi bởi bước đọc item |
-| Malformed tags | `mismatched-tags-throws`, `malformed-second-line` | Error StAX có line gần nơi sai |
-| Các lỗi XML khác | `missing-close-throws`, `duplicate-attribute-rejected`, `undeclared-prefix-rejected` | Phát hiện EOF, duplicate, namespace |
-| Security | `doctype-rejected` | DTD bị từ chối |
-| Custom exception | `custom-location-*` | Constructor với Location tùy chỉnh |
-| Causes | `nested-exception`, `cause-recoverable` | Giữ underlying IOException |
-| Missing fields | `location-may-be-null`, `unknown-values-are-optional` | Không báo lỗi khi không có vị trí |
-| Event API | `event-location-nonvolatile` | Event vị trí ổn định sau khi duyệt |
+| Basic XML parsing | `starts-count`, `ends-count` | Two start elements and two end elements |
+| Unicode | `unicode-item-text` | `getElementText` preserves Vietnamese text and emoji |
+| Current position | `root-location-reported`, `item-on-second-line` | Line/column reported by the current provider |
+| Source identity | `source-system-id` | Passes input URI and reads it back from `Location` |
+| Snapshot | `snapshot-independent-root` | Root position is unaffected by reading `item` |
+| Malformed tags | `mismatched-tags-throws`, `malformed-second-line` | StAX error includes line near the mistake |
+| Other XML errors | `missing-close-throws`, `duplicate-attribute-rejected`, `undeclared-prefix-rejected` | Detects EOF, duplicates, namespaces |
+| Security | `doctype-rejected` | DTD is rejected |
+| Custom exception | `custom-location-*` | Constructor with custom `Location` |
+| Causes | `nested-exception`, `cause-recoverable` | Preserves underlying `IOException` |
+| Missing fields | `location-may-be-null`, `unknown-values-are-optional` | Does not fail when position is absent |
+| Event API | `event-location-nonvolatile` | Event position stays stable after traversal |
 
-**Không tự kết luận** “parser nào cũng báo malformed XML ở dòng 2, cột X”. Đây là output đã test trên một provider/JDK cụ thể; code production vẫn phải xử lý Location null/-1 và khác biệt provider.
+**Do not conclude** "every parser reports malformed XML at line 2, column X." This is output tested on one specific provider/JDK; production code must still handle `null`/`-1` `Location` values and provider differences.
 
-## 9. Code tích hợp: xử lý InputStream thật
+## 9. Integration Code: Handling a Real `InputStream`
 
-Với XML từ HTTP upload, file, object storage hoặc message broker:
-1. Giới hạn **số bytes đầu vào** trước khi parse (không chỉ `Content-Length`).
-2. Tạo StAX factory đã cấu hình an toàn.
-3. Tạo parser từ `InputStream` hoặc `Reader`.
-4. Đọc tuần tự, kiểm soát số events/depth/total text.
-5. Catch `XMLStreamException`, lấy Location nếu có và trả domain diagnostic.
-6. Đóng parser riêng, đóng underlying input bằng owner scope.
-7. Không log nguyên XML chứa bí mật; không hiện raw systemId có đường dẫn nội bộ.
+For XML from HTTP uploads, files, object storage, or message brokers:
+1. Limit **input byte count** before parsing (not only `Content-Length`).
+2. Create a securely configured StAX factory.
+3. Create the parser from `InputStream` or `Reader`.
+4. Read sequentially, enforcing limits on event count, depth, and total text.
+5. Catch `XMLStreamException`, extract `Location` if available, and return a domain diagnostic.
+6. Close the parser separately, and close the underlying input via the owning scope.
+7. Never log raw XML containing secrets; never expose raw `systemId` containing internal paths.
 
-Ví dụ skeleton:
+Skeleton example:
 
 ```java
 import java.io.InputStream;
@@ -751,157 +751,157 @@ static void readUploadedXml(InputStream input)
 }
 ```
 
-**Đây là method minh họa**: giới hạn input bytes/events/depth phải được triển khai ở tầng ứng dụng. Caller chịu trách nhiệm đóng `input`, vì `XMLStreamReader.close()` không đóng underlying input source. Đừng đưa input từ URL không tin cậy vào resolver hoặc mở external entities.
+**This is an illustrative method**: byte/event/depth limits must be enforced at the application layer. The caller is responsible for closing `input`, since `XMLStreamReader.close()` does not close the underlying input source. Never pass input from untrusted URLs into a resolver or enable external entities.
 
-Khi XML error được đưa ra HTTP API, nên trả một code như `INVALID_XML`, một dòng/cột nếu có và tên tài liệu an toàn, không trả toàn bộ stacktrace, raw XML hoặc URI private.
+When returning an XML error from an HTTP API, return a code like `INVALID_XML`, a line/column if available, and a safe document identifier—never the full stacktrace, raw XML, or private URIs.
 
-## 10. Phân biệt StAX exception với SAX/DOM
+## 10. Distinguishing StAX Exceptions from SAX/DOM
 
-| API | Exception thường gặp | Cách lấy vị trí |
+| API | Common Exception | How to Get Position |
 | --- | --- | --- |
 | StAX cursor | `XMLStreamException` | `ex.getLocation()`, `reader.getLocation()` |
 | StAX event | `XMLStreamException` | `ex.getLocation()`, `XMLEvent.getLocation()` |
-| SAX | `SAXParseException` | `getLineNumber()`, `getColumnNumber()` trực tiếp |
-| DOM qua `DocumentBuilder` | `SAXException` / `SAXParseException` | Nếu là `SAXParseException`, đọc vị trí qua SAX |
+| SAX | `SAXParseException` | `getLineNumber()`, `getColumnNumber()` directly |
+| DOM via `DocumentBuilder` | `SAXException` / `SAXParseException` | If `SAXParseException`, read position via SAX |
 
-Không cast `XMLStreamException` sang `SAXParseException`. Nếu một dịch vụ có nhiều XML parsers, hãy chuẩn hóa chúng về **record diagnostic của ứng dụng**, thay vì cố dùng cùng các getters giữa hai exception classes khác nhau.
+Never cast `XMLStreamException` to `SAXParseException`. If a service uses multiple XML parsers, normalize them into an **application diagnostic record** instead of trying to invoke the same getters across unrelated exception classes.
 
-StAX có ưu điểm xử lý tuần tự theo sự kiện, nhưng nếu bạn thu mọi sự kiện vào một list hoặc nối mọi text vào StringBuilder, ứng dụng vẫn có thể dùng nhiều RAM. `Location` không phải cơ chế bảo vệ memory.
+StAX excels at sequential event-by-event processing, yet if you collect every event into a list or append all text into a `StringBuilder`, the application can still consume heavy RAM. `Location` is not a memory-protection mechanism.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-**1. Không kiểm tra null từ `getLocation()`.**  
-Dẫn tới NPE trong chính error handler. Luôn có fallback.
+**1. Not checking for `null` from `getLocation()`.**  
+Causes an NPE right inside the error handler. Always provide a fallback.
 
-**2. In số dòng `-1` như một vị trí hợp lệ.**  
-`-1` nghĩa là không có thông tin; hiển thị “không rõ”.
+**2. Printing line `-1` as a valid location.**  
+`-1` means no info is available; display "unknown."
 
-**3. Giả định `getCharacterOffset` luôn là index của Java String.**  
-Có thể là byte offset với InputStream hoặc character offset với Reader.
+**3. Assuming `getCharacterOffset` is always a Java `String` index.**  
+It may be a byte offset for `InputStream` or a character offset for `Reader`.
 
-**4. Lấy line/column bằng regex từ `XMLStreamException.getMessage`.**  
-Format message khác nhau theo provider; dùng `Location`.
+**4. Extracting line/column via regex from `XMLStreamException.getMessage`.**  
+Message formatting varies across providers; use `Location`.
 
-**5. Giữ reference tới current `reader.getLocation()` qua nhiều `next()`.**  
-Location current event chỉ có hiệu lực trước lần di chuyển kế tiếp. Copy fields.
+**5. Holding a reference to current `reader.getLocation()` across multiple `next()` calls.**  
+Current event `Location` is valid only before the next advance. Copy its fields.
 
-**6. Coi `XMLEvent.getLocation()` cũng biến đổi sau nextEvent.**  
-Không. Javadoc nói XMLEvent Location là non-volatile.
+**6. Assuming `XMLEvent.getLocation()` also mutates after `nextEvent`.**  
+No. The Javadoc specifies `XMLEvent` `Location` is non-volatile.
 
-**7. Quên `getElementText()` di chuyển reader tới matching END_ELEMENT.**  
-Dễ đếm thiếu/thừa hoặc bỏ qua events.
+**7. Forgetting `getElementText()` moves the reader to the matching `END_ELEMENT`.**  
+Easily causes off-by-one tag counting or skipped events.
 
-**8. Bắt XMLStreamException rồi tiếp tục xử lý một tài liệu đã malformed.**  
-Parser state có thể không còn tin cậy; nên fail fast.
+**8. Catching `XMLStreamException` and continuing to process a malformed document.**  
+Parser state may no longer be trustworthy; fail fast.
 
-**9. Coi mọi parser exception có line/column dương.**  
-Thông tin có thể thiếu hoặc được báo ở vị trí khác.
+**9. Assuming every parser exception has positive line/column numbers.**  
+Information may be missing or reported at a different position.
 
-**10. Hardcode cột lỗi trong golden test áp dụng mọi StAX implementations.**  
-Không portable; kiểm tra lỗi xảy ra, vị trí hợp lý khi được báo.
+**10. Hardcoding error column numbers in golden tests across all StAX implementations.**  
+Not portable; verify the error occurs and that location is reasonable when provided.
 
-**11. Tạo exception mới chỉ có message, bỏ mất cause.**  
-Dùng constructor có `Location` và `Throwable` khi thích hợp.
+**11. Creating a new exception with only a message, losing the cause.**  
+Use constructors taking `Location` and `Throwable` when appropriate.
 
-**12. Không gắn vị trí cho lỗi nghiệp vụ khi đang parse event.**  
-Snapshot current Location để người dùng sửa đúng trường.
+**12. Not attaching location to business errors while parsing events.**  
+Snapshot the current `Location` so users can fix the right field.
 
-**13. Dùng `catch (Exception)` rồi coi lỗi encoding, I/O và domain đều là XML syntax.**  
-Phân loại đúng lỗi và cause.
+**13. Using `catch (Exception)` and treating encoding, I/O, and domain failures all as XML syntax errors.**  
+Categorize failures and causes accurately.
 
-**14. Cho rằng `SUPPORT_DTD=false` luôn ném lỗi với DOCTYPE.**  
-Nó có thể chỉ tắt processing; thêm kiểm tra event `DTD` nếu muốn cấm.
+**14. Assuming `SUPPORT_DTD=false` always throws on `DOCTYPE`.**  
+It may only disable processing; add a `DTD` event check if you want outright rejection.
 
-**15. Không tắt external entities hoặc không có resolver chặn.**  
-XML từ nguồn không tin cậy có thể gây XXE/SSRF/local-file access.
+**15. Leaving external entities enabled or omitting a blocking resolver.**  
+XML from untrusted sources can trigger XXE/SSRF/local-file access.
 
-**16. Nuốt lỗi cấu hình security properties.**  
-Nếu provider không hỗ trợ setting, phải fail closed.
+**16. Swallowing security property configuration errors.**  
+If a provider does not support a setting, fail closed.
 
-**17. Không giới hạn kích thước/depth/event count.**  
-StAX streaming không tự chống mọi resource exhaustion.
+**17. Not bounding size/depth/event count.**  
+StAX streaming alone does not prevent every form of resource exhaustion.
 
-**18. Tưởng `reader.close()` cũng đóng FileInputStream.**  
-Javadoc quy định không đóng underlying source; caller phải đóng.
+**18. Assuming `reader.close()` also closes `FileInputStream`.**  
+Javadoc specifies it does not close the underlying source; the caller must close it.
 
-**19. Để close failure ghi đè parse failure.**  
-Giữ original exception, gắn close failure qua `addSuppressed`.
+**19. Letting a close failure overwrite a parse failure.**  
+Keep the original exception and attach the close failure via `addSuppressed`.
 
-**20. Trả raw systemId/stacktrace ra UI.**  
-Có thể lộ đường dẫn, URL nội bộ hoặc secrets. Redact và dùng document identifier an toàn.
+**20. Returning raw `systemId`/stacktraces to the UI.**  
+May leak internal paths, internal URLs, or secrets. Redact and use a safe document identifier.
 
-**21. Coi XMLStreamException là unchecked.**  
-Nó là checked exception extends Exception.
+**21. Treating `XMLStreamException` as unchecked.**  
+It is a checked exception extending `Exception`.
 
-**22. Coi StAX Location có thể dùng để seek/backtrack trong XMLStreamReader.**  
-Cursor API đọc tiến; Location chỉ là metadata.
+**22. Thinking StAX `Location` can seek/backtrack inside `XMLStreamReader`.**  
+The cursor API is forward-only; `Location` is metadata only.
 
-**23. So `getLineNumber()` với số dòng của file đã bị normalize/transform mà không mapping.**  
-Vị trí có thể tương ứng nguồn parser đã nhận, không nhất thiết file hiển thị ban đầu.
+**23. Comparing `getLineNumber()` against line numbers of a file after normalization/transformation without mapping.**  
+The position corresponds to the source fed to the parser, not necessarily the original displayed file.
 
-**24. Test chỉ valid XML.**  
-Cần mismatched tags, missing close, duplicates, undeclared namespace, DTD/external cases.
+**24. Testing only valid XML.**  
+Also test mismatched tags, missing closing tags, duplicates, undeclared namespaces, and DTD/external cases.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1. Lỗi chuẩn StAX có tên gì?**  
+**1. What is the standard StAX exception class?**  
 `javax.xml.stream.XMLStreamException`.
 
-**2. Đó có phải checked exception không?**  
-Có; nó extends `Exception`.
+**2. Is it a checked exception?**  
+Yes; it extends `Exception`.
 
-**3. Lấy dòng/cột từ XMLStreamException thế nào?**  
-Qua `Location loc = ex.getLocation()`, kiểm tra null, rồi gọi `loc.getLineNumber()/getColumnNumber()`.
+**3. How do you get line/column from `XMLStreamException`?**  
+Via `Location loc = ex.getLocation()`, checking for `null`, then calling `loc.getLineNumber()`/`getColumnNumber()`.
 
-**4. Nếu Location null thì sao?**  
-Hiển thị vị trí không rõ và vẫn giữ exception/cause.
+**4. What if `Location` is `null`?**  
+Display unknown position while preserving the exception/cause.
 
-**5. `-1` trong Location nghĩa là gì?**  
-Vị trí không được cung cấp.
+**5. What does `-1` in `Location` mean?**  
+The position is not provided.
 
-**6. Offset với Reader và InputStream khác thế nào?**  
-Character source dùng character offset; byte source có thể dùng byte offset.
+**6. How does offset differ between `Reader` and `InputStream`?**  
+Character sources use character offsets; byte sources may use byte offsets.
 
-**7. `XMLStreamReader.getLocation()` có ổn định khi parser gọi next tiếp không?**  
-Không được dựa vào. Chụp snapshot trước next.
+**7. Is `XMLStreamReader.getLocation()` stable once the parser calls `next` again?**  
+Do not rely on it. Snapshot before calling `next`.
 
-**8. `XMLEvent.getLocation()` thì sao?**  
-Non-volatile, gắn với event.
+**8. What about `XMLEvent.getLocation()`?**  
+Non-volatile, tied to the event.
 
-**9. Cách tạo lỗi nghiệp vụ có cause và Location?**  
+**9. How do you construct a business error with cause and `Location`?**  
 `new XMLStreamException(message, reader.getLocation(), cause)`.
 
-**10. Có nên parse exception message bằng regex để lấy tọa độ không?**  
-Không; dùng Location.
+**10. Should you regex-parse the exception message to obtain coordinates?**  
+No; use `Location`.
 
-**11. `getElementText()` để reader ở đâu khi thành công?**  
-Ở matching `END_ELEMENT`.
+**11. Where does `getElementText()` leave the reader on success?**  
+At the matching `END_ELEMENT`.
 
-**12. Tại sao phải từ chối DTD/external entities cho XML không tin cậy?**  
-Để ngăn XXE, file/network access không mong muốn và entity abuse.
+**12. Why must DTD/external entities be rejected for untrusted XML?**  
+To prevent XXE, unintended file/network access, and entity abuse.
 
-**13. `SUPPORT_DTD=false` có đủ để luôn từ chối DOCTYPE không?**  
-Không nhất thiết; check `DTD` event theo security policy.
+**13. Is `SUPPORT_DTD=false` enough to always reject `DOCTYPE`?**  
+Not necessarily; check `DTD` events per security policy.
 
-**14. `XMLStreamReader.close()` có đóng underlying InputStream không?**  
-Không. Input owner phải đóng.
+**14. Does `XMLStreamReader.close()` close the underlying `InputStream`?**  
+No. The input owner must close it.
 
-**15. Tại sao dùng `addSuppressed` nếu close cũng lỗi?**  
-Để giữ parse failure chính và vẫn ghi nhận lỗi cleanup.
+**15. Why use `addSuppressed` if `close` also throws?**  
+To preserve the primary parse failure while still recording the cleanup failure.
 
-**16. Tại sao 35 PASS của fixture không bảo đảm mọi provider báo cùng vị trí lỗi?**  
-Vì implementation có thể chọn vị trí phát hiện khác hoặc thiếu optional Location fields.
+**16. Why doesn't 35 PASS in the fixture guarantee all providers report identical error positions?**  
+Because implementations may detect errors at different positions or omit optional `Location` fields.
 
-## 13. Tài liệu chính thức còn hiệu lực
+## 13. Current Official Documentation
 
-- [Java SE 26 — `XMLStreamException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamException.html): constructors, getLocation, nested cause và checked exception.
-- [Java SE 26 — `Location`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/Location.html): optional line/column/offset/publicId/systemId, byte vs character offset.
-- [Java SE 26 — `XMLStreamReader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): current cursor, next, getElementText, Location lifecycle và close.
-- [Java SE 26 — `XMLInputFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): XML reader factories và DTD/external entity properties.
+- [Java SE 26 — `XMLStreamException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamException.html): constructors, `getLocation`, nested cause, and checked exception.
+- [Java SE 26 — `Location`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/Location.html): optional line/column/offset/`publicId`/`systemId`, byte vs. character offset.
+- [Java SE 26 — `XMLStreamReader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): current cursor, `next`, `getElementText`, `Location` lifecycle, and `close`.
+- [Java SE 26 — `XMLInputFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): XML reader factories and DTD/external entity properties.
 - [Java SE 26 — `XMLResolver`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLResolver.html): external reference resolution.
 - [Java SE 26 — `XMLEventReader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLEventReader.html): event reader.
 - [Java SE 26 — `XMLEvent`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/events/XMLEvent.html): non-volatile event location.
-- [Java SE 26 — `XMLStreamConstants`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamConstants.html): START_ELEMENT, END_ELEMENT, DTD và các loại events.
-- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): bảo vệ parser khỏi XXE và external resources.
+- [Java SE 26 — `XMLStreamConstants`](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamConstants.html): `START_ELEMENT`, `END_ELEMENT`, `DTD`, and event types.
+- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): protecting parsers against XXE and external resources.
 
-**Ghi nhớ:** Khi StAX ném `XMLStreamException`, dùng **`getLocation()`** để có thông tin dòng/cột/offset **nếu có**, không phân tích message và không giả định vị trí tuyệt đối trên mọi parser. Chụp snapshot `XMLStreamReader` trước khi gọi `next()`, giữ causes, từ chối external entities/DTD khi XML chưa tin cậy và đóng parser/input đúng ownership.
+**Remember:** When StAX throws `XMLStreamException`, use **`getLocation()`** for line/column/offset info **if available**, without parsing messages or assuming exact identical positions across all parsers. Snapshot `XMLStreamReader` before calling `next()`, preserve causes, reject external entities/DTDs for untrusted XML, and close parser/input with proper ownership.

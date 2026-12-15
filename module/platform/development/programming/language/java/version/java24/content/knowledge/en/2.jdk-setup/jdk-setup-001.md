@@ -1,75 +1,75 @@
-# Lựa chọn bản phân phối, hệ điều hành và kiến trúc hỗ trợ JDK 24
+# Choosing a JDK 24 Distribution, Operating System, and Architecture
 
-> **Phạm vi:** Môi trường JDK 24 · Java 24 · Cập nhật kiến thức đến **29/11/2026**. Bài học hướng dẫn chọn đúng bộ JDK cho hệ điều hành, CPU, thư viện hệ thống và mục đích sử dụng; các ví dụ dùng Java 24 để tái hiện và kiểm thử hành vi của phiên bản này.
+> **Scope:** JDK 24 environment · Java 24 · Knowledge updated through **November 29, 2026**. This lesson guides you in choosing the right JDK build for your operating system, CPU, system libraries, and intended use; the examples use Java 24 to reproduce and test the behavior of this release.
 
-## 1. Quyết định đầu tiên: Có thực sự cần chạy JDK 24?
+## 1. First Decision: Do You Really Need to Run JDK 24?
 
-**JDK 24 phát hành ngày 18/03/2025, là phiên bản sáu tháng (non-LTS), không phải bản hỗ trợ dài hạn.** Tại thời điểm biên soạn, nhánh Eclipse Temurin 24 đã kết thúc bảo trì vào tháng 9/2025; Amazon Corretto 24 kết thúc vòng đời vào tháng 10/2025. Oracle giữ các gói JDK 24 trong *Archive Downloads*, đồng thời nêu rõ gói lưu trữ không còn nhận các bản vá bảo mật mới và không được khuyến nghị cho production. Xem [lịch hỗ trợ Temurin](https://adoptium.net/support/), [lịch hỗ trợ Corretto](https://aws.amazon.com/corretto/faqs/) và [Oracle JDK 24 Archive](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html).
+**JDK 24 was released on March 18, 2025, as a six-month (non-LTS) feature release, not a Long-Term Support release.** At the time of writing, the Eclipse Temurin 24 branch reached End of Support Life in September 2025; Amazon Corretto 24 reached End of Life in October 2025. Oracle keeps JDK 24 packages in *Archive Downloads*, while explicitly noting that archived releases no longer receive new security patches and are not recommended for production. See the [Temurin support schedule](https://adoptium.net/support/), [Corretto support schedule](https://aws.amazon.com/corretto/faqs/), and [Oracle JDK 24 Archive](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html).
 
-Vì vậy, **khả năng tải được JDK 24 không đồng nghĩa JDK 24 vẫn được hỗ trợ**. Hãy phân biệt ba mục tiêu:
+Therefore, **being able to download JDK 24 does not mean JDK 24 is still supported**. Distinguish between three goals:
 
-| Mục tiêu | Lựa chọn phù hợp ở thời điểm 11/2026 | Lý do |
+| Goal | Appropriate choice as of November 2026 | Reason |
 | --- | --- | --- |
-| Xây mới hoặc triển khai dịch vụ cần cập nhật bảo mật lâu dài | Ưu tiên **JDK 25 LTS**; cân nhắc **JDK 21 LTS** nếu thư viện, framework hoặc hạ tầng chưa sẵn sàng | Chọn nhánh còn được cập nhật và lập lịch nâng cấp theo nhà cung cấp |
-| Nghiên cứu chính xác hành vi của JDK 24, kiểm thử hồi quy hoặc tái hiện lỗi từng xuất hiện | Dùng **JDK 24** đã xác minh nguồn gốc, cô lập môi trường thử nghiệm và ghi rõ bản dựng | Giữ được đúng ngữ nghĩa và công cụ của phiên bản mục tiêu |
-| Học các tính năng xuất hiện ở Java 24 và đã được duy trì trong Java mới | Dùng JDK đang được hỗ trợ nếu API/hành vi cần học vẫn còn tương ứng; dùng JDK 24 khi cần đối chiếu lịch sử | Tránh phụ thuộc runtime đã kết thúc cập nhật |
+| Building new services or deploying services that require long-term security updates | Prefer **JDK 25 LTS**; consider **JDK 21 LTS** if libraries, frameworks, or infrastructure are not yet ready | Choose a branch that still receives updates and follow a vendor-defined upgrade schedule |
+| Studying exact JDK 24 behavior, running regression tests, or reproducing a previously observed bug | Use a provenance-verified **JDK 24**, isolate the test environment, and record the exact build | Preserves the exact semantics and tooling of the target release |
+| Learning features introduced in Java 24 and retained in newer Java releases | Use a currently supported JDK if the API/behavior you want to learn still applies; use JDK 24 when historical comparison is needed | Avoids relying on a runtime that has reached end of updates |
 
-Java 24 là mốc quan trọng cho **Stream Gatherers (JEP 485)**, **Class-File API (JEP 484)**, **virtual threads với `synchronized` không còn pinning theo JEP 491**, **Ahead-of-Time Class Loading & Linking (JEP 483)** và **thuật toán mật mã hậu lượng tử ML-KEM/ML-DSA (JEP 496/497)**. Đây là lý do có thể cần môi trường Java 24 để chạy phép so sánh có kiểm soát. **Không suy ra mọi JEP đều ở trạng thái chuẩn hóa**: một số tính năng của JDK 24 vẫn là *preview*, *incubator* hoặc *experimental*; xem [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html).
+Java 24 is an important milestone for **Stream Gatherers (JEP 485)**, the **Class-File API (JEP 484)**, **virtual threads with `synchronized` without pinning under JEP 491**, **Ahead-of-Time Class Loading & Linking (JEP 483)**, and **post-quantum cryptographic algorithms ML-KEM/ML-DSA (JEP 496/497)**. This is why a Java 24 environment may be needed to run controlled comparisons. **Do not assume every JEP is standardized**: some JDK 24 features remain *preview*, *incubator*, or *experimental*; see the [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html).
 
-## 2. Phân biệt bản phát hành Java, bản phân phối JDK và bản dựng
+## 2. Distinguishing Java Release, JDK Distribution, and Build
 
-- **Java 24**: phiên bản của nền tảng Java SE, ngôn ngữ, thư viện và JVM theo đặc tả tương ứng.
-- **JDK 24**: bộ công cụ gồm `java`, `javac`, `jlink`, `jpackage`, `jar`, `javadoc`… để phát triển và chạy ứng dụng.
-- **Bản phân phối (distribution)**: bộ JDK do một tổ chức đóng gói, kiểm thử và phát hành, chẳng hạn Oracle JDK, Oracle OpenJDK, Eclipse Temurin, Amazon Corretto, Azul Zulu hoặc Oracle GraalVM.
-- **Bản dựng (build)**: gói cụ thể, thường ghi phiên bản cập nhật, nhà cung cấp, hệ điều hành, kiến trúc CPU và kiểu gói. Ví dụ `24.0.2` không đủ để nhận diện tệp nếu thiếu thông tin distribution/OS/CPU.
+- **Java 24**: the version of the Java SE platform, language, libraries, and JVM according to its specification.
+- **JDK 24**: the toolkit containing `java`, `javac`, `jlink`, `jpackage`, `jar`, `javadoc`, and related tools for developing and running applications.
+- **Distribution**: a JDK bundle packaged, tested, and published by an organization, such as Oracle JDK, Oracle OpenJDK, Eclipse Temurin, Amazon Corretto, Azul Zulu, or Oracle GraalVM.
+- **Build**: a specific package, typically identifying the update version, vendor, operating system, CPU architecture, and package format. For example, `24.0.2` is not enough to identify a file without distribution/OS/CPU details.
 
-Nhiều bản phân phối dựa trên OpenJDK và có mức độ tương thích Java SE cao, nhưng **khác nhau về lịch hỗ trợ, điều kiện giấy phép, danh sách hệ điều hành/CPU, gói cài đặt, công cụ tích hợp và phương án hỗ trợ doanh nghiệp**. Bản phân phối cũng không thay thế kiểm thử thực tế của ứng dụng, nhất là khi có thư viện JNI, driver native, cơ chế TLS, provider mật mã, agent hoặc yêu cầu chứng nhận.
+Many distributions are based on OpenJDK and provide high Java SE compatibility, but they **differ in support timelines, license terms, supported OS/CPU matrices, installer formats, bundled tools, and enterprise support options**. Nor does a distribution replace real-world testing of your application, especially when JNI libraries, native drivers, TLS mechanisms, cryptographic providers, agents, or certification requirements are involved.
 
-### Các lựa chọn đáng biết
+### Notable Options
 
-| Bản phân phối | Khi nào xem xét cho Java 24 | Điểm phải kiểm tra |
+| Distribution | When to consider for Java 24 | What to verify |
 | --- | --- | --- |
-| **Oracle JDK 24** | Tái hiện hành vi trên bản dựng Oracle, đọc tài liệu cài đặt chính thức, đối chiếu bản 24.0.2 được lưu trữ | Oracle **NFTC**; gói lưu trữ không được khuyến nghị cho production; chỉ dùng tổ hợp OS/CPU thực sự có tệp |
-| **Oracle OpenJDK 24** | Thực nghiệm với bản dựng OpenJDK do Oracle cung cấp | Giấy phép **GPLv2 với Classpath Exception**; tìm bản lưu trữ đúng hệ và kiểm tra checksum |
-| **Eclipse Temurin 24** | Tái hiện môi trường sử dụng Temurin; muốn bản dựng OpenJDK được kiểm thử theo Java SE TCK | Nhánh **24 đã EOSL**; kiểm tra đúng gói được lưu trữ, thay vì xem bảng hỗ trợ của bản Java mới rồi suy ngược |
-| **Amazon Corretto 24** | Đối chiếu ứng dụng trước đây dùng runtime Corretto/AWS | Nhánh **24 đã EOL**; kiểm tra nguồn gốc gói và chính sách của Amazon |
-| **Azul Zulu 24** | Hệ thống trước đây dùng Zulu hoặc cần khảo sát các kiến trúc được nhà cung cấp phát hành | Kiểm tra *đúng phiên bản 24*, OS, kiến trúc, loại JVM và vòng đời của gói; không suy từ phạm vi của nhánh LTS |
-| **Oracle GraalVM for JDK 24** | Cần so sánh chuyên biệt về GraalVM/Native Image | Là một lựa chọn riêng, không đồng nhất với Oracle JDK thông thường; xác minh kiến trúc, tính năng và vòng đời hỗ trợ |
+| **Oracle JDK 24** | Reproducing behavior on Oracle builds, following official installation docs, checking archived 24.0.2 builds | Oracle **NFTC**; archived builds are not recommended for production; use only OS/CPU combinations with an actual published file |
+| **Oracle OpenJDK 24** | Experimenting with OpenJDK builds provided by Oracle | **GPLv2 with Classpath Exception** license; locate the archived build for the right platform and verify the checksum |
+| **Eclipse Temurin 24** | Reproducing an environment that uses Temurin; wanting OpenJDK builds tested against the Java SE TCK | Branch **24 is EOSL**; verify the exact archived package instead of reading a newer Java release's support table and extrapolating backward |
+| **Amazon Corretto 24** | Comparing applications that previously ran on a Corretto/AWS runtime | Branch **24 is EOL**; verify package provenance and Amazon's policies |
+| **Azul Zulu 24** | Systems previously running Zulu or needing to check architectures published by the vendor | Verify *specifically version 24*, OS, architecture, JVM variant, and package lifecycle; do not infer from an LTS branch's coverage |
+| **Oracle GraalVM for JDK 24** | Needing specialized GraalVM/Native Image comparisons | A distinct option, not identical to standard Oracle JDK; verify supported architectures, features, and support lifecycle |
 
-Nguồn kiểm chứng: [Oracle JDK 24 Archive](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html), [Oracle Java SE Licensing FAQ](https://www.oracle.com/java/technologies/javase/jdk-faqs.html), [Adoptium Support](https://adoptium.net/support/), [Amazon Corretto FAQ](https://aws.amazon.com/corretto/faqs/), [Azul Java Versions](https://www.azul.com/glossary/java-versions/), [Oracle GraalVM for JDK 24](https://docs.oracle.com/en/graalvm/jdk/24/docs/support/).
+Verification sources: [Oracle JDK 24 Archive](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html), [Oracle Java SE Licensing FAQ](https://www.oracle.com/java/technologies/javase/jdk-faqs.html), [Adoptium Support](https://adoptium.net/support/), [Amazon Corretto FAQ](https://aws.amazon.com/corretto/faqs/), [Azul Java Versions](https://www.azul.com/glossary/java-versions/), [Oracle GraalVM for JDK 24](https://docs.oracle.com/en/graalvm/jdk/24/docs/support/).
 
-**Lưu ý về giấy phép:** Oracle JDK 24 phát hành theo *Oracle No-Fee Terms and Conditions* (NFTC); Oracle OpenJDK và nhiều bản OpenJDK khác sử dụng GPLv2 kèm Classpath Exception. Điều kiện dùng, phân phối lại và dịch vụ hỗ trợ không giống nhau. Hãy đọc điều khoản của **đúng gói** được sử dụng, nhất là khi đưa vào sản phẩm hoặc phân phối runtime bằng `jlink`.
+**License note:** Oracle JDK 24 is released under the *Oracle No-Fee Terms and Conditions* (NFTC); Oracle OpenJDK and many other OpenJDK builds use GPLv2 with the Classpath Exception. Terms of use, redistribution, and support services are not identical. Read the terms of the **exact package** you use, especially when embedding it in a product or distributing a runtime via `jlink`.
 
-## 3. Chọn hệ điều hành và kiến trúc: khớp cả hai, không chỉ nhìn “64-bit”
+## 3. Choosing Operating System and Architecture: Match Both, Not Just “64-bit”
 
-Một gói JDK native cần khớp ít nhất:
+A native JDK package must match at least:
 
-1. **Hệ điều hành**: Windows, Linux hoặc macOS; nếu nằm trong container, xét hệ điều hành và thư viện của **container**, không chỉ của máy chủ.
-2. **Kiến trúc CPU/chế độ thực thi**: `x64` (còn gọi `x86_64`/`amd64`) hoặc `AArch64` (còn gọi `arm64`) là hai nhóm phổ biến.
-3. **ABI và thư viện hệ thống**: trên Linux, phải phân biệt môi trường dùng **glibc** với **musl** (ví dụ Alpine); gói tạo cho glibc không mặc nhiên chạy được trên musl.
-4. **Phiên bản hệ điều hành và yêu cầu phần cứng**: chỉ được coi là hỗ trợ khi nằm trong danh sách nhà cung cấp chứng nhận hoặc đã kiểm thử theo tiêu chuẩn của dự án.
-5. **Định dạng gói**: `.msi`, `.exe`, `.zip`, `.dmg`, `.tar.gz`, `.deb`, `.rpm` phù hợp quy trình triển khai, đặc quyền và cơ chế quản lý gói.
+1. **Operating system**: Windows, Linux, or macOS; if running inside a container, evaluate the **container's** OS and libraries, not just the host's.
+2. **CPU architecture / execution mode**: `x64` (also called `x86_64`/`amd64`) or `AArch64` (also called `arm64`) are the two common families.
+3. **ABI and system libraries**: on Linux, distinguish environments using **glibc** from those using **musl** (such as Alpine); a package built for glibc will not automatically run on musl.
+4. **OS version and hardware requirements**: only treat a platform as supported if it appears on the vendor's certified list or has been tested to your project's standards.
+5. **Package format**: `.msi`, `.exe`, `.zip`, `.dmg`, `.tar.gz`, `.deb`, or `.rpm` matching your deployment workflow, privileges, and package management tooling.
 
-### Ma trận minh họa có thể kiểm chứng: Oracle JDK 24.0.2
+### Verifiable Reference Matrix: Oracle JDK 24.0.2
 
-Các dòng dưới đây là **gói thực sự liệt kê trong Oracle JDK 24 Archive**, không phải cam kết cho mọi bản phân phối hay mọi phiên bản hệ điều hành.
+The rows below reflect **packages actually listed in the Oracle JDK 24 Archive**, not a guarantee for every distribution or every OS version.
 
-| OS | CPU | Gói Oracle JDK 24.0.2 có trong kho lưu trữ | Cách dùng phổ biến |
+| OS | CPU | Oracle JDK 24.0.2 packages in the archive | Common usage |
 | --- | --- | --- | --- |
-| **Windows** | **x64** | `.zip`, `.exe`, `.msi` | `.msi`/`.exe` cho cài đặt; `.zip` khi muốn tự quản lý đường dẫn |
-| **macOS** | **x64 (Intel)** | `.tar.gz`, `.dmg` | `.dmg` tích hợp cài đặt macOS |
-| **macOS** | **AArch64 (Apple Silicon)** | `.tar.gz`, `.dmg` | Chạy bản ARM64 native trên Apple Silicon |
-| **Linux** | **x64** | `.tar.gz`, `.deb`, `.rpm` | Chọn theo distro hoặc dùng archive |
-| **Linux** | **AArch64** | `.tar.gz`, `.rpm` | Dùng archive cho trường hợp không có định dạng package phù hợp |
+| **Windows** | **x64** | `.zip`, `.exe`, `.msi` | `.msi`/`.exe` for installers; `.zip` when managing paths yourself |
+| **macOS** | **x64 (Intel)** | `.tar.gz`, `.dmg` | `.dmg` for macOS installer integration |
+| **macOS** | **AArch64 (Apple Silicon)** | `.tar.gz`, `.dmg` | Run native ARM64 build on Apple Silicon |
+| **Linux** | **x64** | `.tar.gz`, `.deb`, `.rpm` | Choose by distro or use the archive |
+| **Linux** | **AArch64** | `.tar.gz`, `.rpm` | Use the archive when no matching package format is available |
 
-Theo danh sách này, **không có bộ cài Oracle JDK 24 native cho Windows ARM64**, **không có `.deb` Oracle JDK 24 cho Linux AArch64**, và **không có gói x86 32-bit**. Đây là kết luận về **kho Oracle JDK 24.0.2**, không phải khẳng định toàn bộ Java hoặc mọi nhà cung cấp đều thiếu các bản dựng ấy. [Xem trực tiếp danh sách gói và SHA-256](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html).
+According to this list, **there is no native Oracle JDK 24 installer for Windows ARM64**, **no Oracle JDK 24 `.deb` for Linux AArch64**, and **no 32-bit x86 package**. This is a finding about the **Oracle JDK 24.0.2 archive**, not a claim that all of Java or all vendors lack those builds. [Inspect the package list and SHA-256 directly](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html).
 
-### Đọc kết quả phần cứng trên máy thực tế
+### Checking Hardware Details on the Actual Machine
 
 **Windows (PowerShell):**
 
 ```powershell
-# Kiến trúc OS; hữu ích hơn tên CPU khi chạy qua cơ chế tương thích.
+# OS architecture; more informative than CPU name when running under compatibility layers.
 [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
 Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, OSArchitecture
 ```
@@ -83,7 +83,7 @@ cat /etc/os-release
 ldd --version
 ```
 
-`uname -m` thường trả `x86_64` hoặc `aarch64`. Lệnh `ldd --version` giúp kiểm tra libc nhưng cách hiển thị khác nhau giữa glibc và musl. Nếu đang ở container, chạy lệnh **bên trong container**, vì kiến trúc host và nền userland có thể khác.
+`uname -m` typically returns `x86_64` or `aarch64`. `ldd --version` helps identify the libc implementation, though its output differs between glibc and musl. If you are inside a container, run commands **inside the container**, because the host architecture and container userland may differ.
 
 **macOS:**
 
@@ -92,59 +92,59 @@ uname -m
 sw_vers
 ```
 
-Mac Apple Silicon thường dùng `arm64`. Trình Terminal chạy bằng Rosetta có thể khiến thông tin tiến trình khác với phần cứng; xác định ứng dụng có chạy qua giả lập hay không trước khi tải gói `x64`. Ưu tiên bản `AArch64` khi chạy native trên Apple Silicon.
+Apple Silicon Macs normally use `arm64`. A Terminal running under Rosetta can make process information differ from the underlying hardware; verify whether applications are running under emulation before downloading an `x64` package. Prefer the `AArch64` build when running natively on Apple Silicon.
 
-**Hai nhầm lẫn phổ biến:**
+**Two common misconceptions:**
 
-- **Windows trên ARM** vẫn là Windows, không trở thành Linux AArch64. Khả năng chạy ứng dụng x64 qua giả lập không đảm bảo hiệu năng hoặc khả năng tương thích của JVM, agent và thư viện native; ưu tiên bản native được nhà cung cấp công bố.
-- **WSL2** chạy môi trường Linux riêng. JDK cài trong WSL phải là **gói Linux** theo kiến trúc môi trường WSL, không phải gói Windows; ngược lại, `JAVA_HOME` của Windows không tự biến thành JDK Linux.
+- **Windows on ARM** is still Windows—it does not become Linux AArch64. Being able to run x64 apps through emulation does not guarantee performance or compatibility for the JVM, agents, and native libraries; prefer a native build published by the vendor.
+- **WSL2** runs a separate Linux environment. A JDK installed inside WSL must be a **Linux package** matching the WSL environment's architecture, not a Windows package; conversely, Windows' `JAVA_HOME` does not automatically act as a Linux JDK.
 
-Với CPU khác như POWER, s390x, RISC-V hoặc ARM32, phải tra **bảng build của chính nhà cung cấp và đúng nhánh JDK 24**. Không suy từ việc OpenJDK có cổng cho kiến trúc đó rằng một nhà cung cấp nhất định có tệp JDK 24 sẵn dùng.
+For other CPUs such as POWER, s390x, RISC-V, or ARM32, consult **that specific vendor's build matrix for the exact JDK 24 branch**. Do not infer from OpenJDK having a port for an architecture that a given vendor has a JDK 24 binary available.
 
-## 4. Quy trình chọn và kiểm chứng bộ cài
+## 4. Installer Selection and Verification Workflow
 
 ```mermaid
 flowchart TD
-    A["Xác định mục đích"] --> B{"Cần chạy đúng Java 24?"}
-    B -- "Không" --> C["Chọn JDK còn được hỗ trợ (ưu tiên LTS)"]
-    B -- "Có" --> D["Ghi OS + phiên bản + CPU + libc/container"]
-    D --> E["Chọn distribution và kiểm tra lịch hỗ trợ"]
-    E --> F{"Có binary đúng tổ hợp?"}
-    F -- "Không" --> G["Chọn bản phân phối khác có gói phù hợp hoặc đổi môi trường thử nghiệm"]
-    F -- "Có" --> H["Tải đúng bản dựng từ nguồn chính thức"]
-    H --> I["Kiểm tra SHA-256/chữ ký và giấy phép"]
-    I --> J["Cài song song, pin version, xác nhận java/javac"]
-    J --> K["Chạy build + test trên đúng OS/CPU mục tiêu"]
+    A["Define the goal"] --> B{"Need to run specifically Java 24?"}
+    B -- "No" --> C["Choose a supported JDK (prefer LTS)"]
+    B -- "Yes" --> D["Record OS + version + CPU + libc/container"]
+    D --> E["Choose distribution and check support schedule"]
+    E --> F{"Binary exists for exact combo?"}
+    F -- "No" --> G["Pick another distribution with a matching package or change test environment"]
+    F -- "Yes" --> H["Download exact build from official source"]
+    H --> I["Verify SHA-256/signature and license"]
+    I --> J["Install side by side, pin version, verify java/javac"]
+    J --> K["Run build + tests on target OS/CPU"]
 ```
 
-**Bước 1 – Lập hồ sơ mục tiêu.** Ví dụ: `Ubuntu 24.04 LTS x86_64 dùng glibc`, `macOS Apple Silicon arm64` hoặc `Windows 11 x64`; thêm thông tin phiên bản image Docker, yêu cầu thư viện JNI, chính sách bản vá và giới hạn giấy phép.
+**Step 1 – Build a target profile.** For example: `Ubuntu 24.04 LTS x86_64 with glibc`, `macOS Apple Silicon arm64`, or `Windows 11 x64`; add Docker image version, JNI library requirements, patch policy, and license constraints.
 
-**Bước 2 – Tra đồng thời ba nguồn:** (a) trang tải/tài liệu tương thích của **đúng nhánh 24**, (b) lịch bảo trì/EOL của distribution, (c) trang checksum/chữ ký cho gói định tải. Bảng “supported platforms” hiện tại của nhà cung cấp có thể mặc định hiển thị các nhánh Java mới; cần kiểm tra bộ lọc phiên bản.
+**Step 2 – Check three sources together:** (a) the download page / compatibility documentation for **specifically branch 24**, (b) the distribution's maintenance/EOL schedule, and (c) the checksum/signature page for the package you plan to download. A vendor's current "supported platforms" table may default to showing newer Java branches; inspect the version filter.
 
-**Bước 3 – Ưu tiên một bản dựng xác định.** Chẳng hạn bản `24.0.2` được Oracle lưu trong archive; giữ lại tên tệp, URL nguồn, mã SHA-256 và thời điểm tải để truy vết. Không coi `24` là một version lock đủ chính xác cho CI hoặc thử nghiệm hồi quy.
+**Step 3 – Prefer an explicit build.** For instance, `24.0.2` archived by Oracle; record the filename, source URL, SHA-256 hash, and download timestamp for traceability. Do not treat `24` as a sufficiently precise version lock for CI or regression testing.
 
-**Bước 4 – Xác thực tải xuống.** So sánh mã SHA-256 tính cục bộ với **mã do chính nhà cung cấp công bố cho đúng tệp**:
+**Step 4 – Verify the download.** Compare the locally computed SHA-256 against the **hash published by the vendor for that exact file**:
 
 ```bash
 # Linux
-sha256sum ten-goi-jdk-da-tai.tar.gz
+sha256sum downloaded-jdk-package.tar.gz
 
 # macOS
-shasum -a 256 ten-goi-jdk-da-tai.tar.gz
+shasum -a 256 downloaded-jdk-package.tar.gz
 ```
 
 ```powershell
 # Windows PowerShell
-Get-FileHash -Algorithm SHA256 .\ten-goi-jdk-da-tai.zip
+Get-FileHash -Algorithm SHA256 .\downloaded-jdk-package.zip
 ```
 
-Chỉ đối chiếu với checksum lấy từ website chính thức; khi nhà cung cấp phát hành chữ ký và khóa công khai, kiểm tra chữ ký theo hướng dẫn của họ.
+Compare only against checksums from the official website; when the vendor publishes signatures and public keys, verify the signature following their instructions.
 
-**Bước 5 – Cài vào nơi có thể quản lý phiên bản.** Các gói archive thường cho phép cài song song nhiều JDK; gói `.msi`, `.deb`, `.rpm` có thể thay đổi lựa chọn `java` mặc định hoặc đăng ký `alternatives`. Kiểm tra tác động trước khi dùng trên máy phát triển chung.
+**Step 5 – Install where versions can be managed.** Archive packages usually allow installing multiple JDKs side by side; `.msi`, `.deb`, and `.rpm` packages may change the default `java` selection or register `alternatives`. Check the impact before using them on a shared development machine.
 
-### Ví dụ cấu hình tạm thời, không thay đổi JDK toàn hệ thống
+### Example Temporary Configuration Without Changing the System-Wide JDK
 
-**Linux (Bash), sau khi giải nén archive thành một thư mục JDK 24.0.2:**
+**Linux (Bash), after extracting the archive into a JDK 24.0.2 directory:**
 
 ```bash
 export JAVA_HOME="$HOME/jdks/jdk-24.0.2"
@@ -153,7 +153,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 "$JAVA_HOME/bin/javac" -version
 ```
 
-Thay đường dẫn trên bằng **đường dẫn thực tế** sau khi giải nén. Với macOS, nếu đã cài qua gói `.dmg` và JDK được đăng ký với hệ thống:
+Replace the path above with your **actual path** after extraction. On macOS, if installed via `.dmg` and the JDK is registered with the system:
 
 ```bash
 export JAVA_HOME="$(/usr/libexec/java_home -v 24)"
@@ -162,7 +162,7 @@ java -version
 javac -version
 ```
 
-**Windows (PowerShell), sau khi giải nén `.zip` vào thư mục đã chọn:**
+**Windows (PowerShell), after extracting the `.zip` into your chosen directory:**
 
 ```powershell
 $env:JAVA_HOME = 'C:\JDKs\jdk-24.0.2'
@@ -171,11 +171,11 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 & "$env:JAVA_HOME\bin\javac.exe" -version
 ```
 
-Các lệnh chỉ áp dụng trong **phiên shell hiện tại**. Tránh tự sửa `JAVA_HOME` của toàn hệ thống khi chỉ cần kiểm thử một dự án.
+These commands apply only to the **current shell session**. Avoid modifying the system-wide `JAVA_HOME` when you only need to test a single project.
 
-## 5. Xác nhận đang dùng đúng JDK, đúng nhà cung cấp và đúng kiến trúc
+## 5. Verifying the Active JDK, Vendor, and Architecture
 
-Ngay sau cài đặt, kiểm tra **cả Java runtime lẫn compiler**:
+Right after installation, check **both the Java runtime and the compiler**:
 
 ```text
 java -version
@@ -183,16 +183,16 @@ javac -version
 java -XshowSettings:properties -version
 ```
 
-Trong phần `-XshowSettings:properties`, xem ít nhất:
+In the `-XshowSettings:properties` output, inspect at least:
 
-- `java.version`: xác nhận thuộc nhánh `24` và patch mong muốn.
-- `java.vendor`, `java.vendor.version` (nếu có): nhận diện bản dựng/nhà cung cấp.
-- `java.home`: đường dẫn JDK thực sự đang chạy.
-- `os.name`, `os.arch`: OS/kiến trúc mà JVM nhìn thấy; kiểm tra thêm thông tin host nếu dùng giả lập.
+- `java.version`: confirms the `24` branch and expected patch level.
+- `java.vendor`, `java.vendor.version` (if present): identifies the build/vendor.
+- `java.home`: the actual JDK directory currently running.
+- `os.name`, `os.arch`: the OS/architecture seen by the JVM; also verify host details if using emulation.
 
-Trên Linux/macOS dùng `command -v java` và `command -v javac`; trên Windows dùng `Get-Command java` và `Get-Command javac` để tìm lệnh đang được `PATH` ưu tiên. **`java -version` trả 24 nhưng `javac -version` trả 25** là dấu hiệu môi trường đang trộn phiên bản.
+On Linux/macOS use `command -v java` and `command -v javac`; on Windows use `Get-Command java` and `Get-Command javac` to see which executable `PATH` resolves first. **`java -version` returning 24 while `javac -version` returns 25** is a sign that the environment is mixing versions.
 
-Có thể kiểm tra một ví dụ tối thiểu khi muốn xác minh build và runtime đều là 24:
+You can run a minimal check when you want to confirm both the build and runtime are 24:
 
 ```java
 // CheckJdk.java
@@ -211,15 +211,15 @@ javac --release 24 CheckJdk.java
 java CheckJdk
 ```
 
-Khi đang chạy đúng JDK 24, dòng đầu phải in `Java feature = 24`. Tùy chọn `--release 24` giới hạn API và mức ngôn ngữ trong quá trình biên dịch; **nó không tự chứng minh JVM runtime là 24**, vì JVM mới hơn cũng có thể chạy lớp biên dịch cho Java 24. Nếu phải thử tính năng `preview` của chính JDK 24, cần đúng JDK và các cờ `--enable-preview` tương ứng; không xem preview là hợp đồng API ổn định.
+When running on the right JDK 24, the first line must print `Java feature = 24`. The `--release 24` option restricts the API and language level during compilation; **it does not by itself prove the JVM runtime is 24**, because a newer JVM can also run classes compiled for Java 24. If you must test a `preview` feature of JDK 24 itself, use the exact JDK and the corresponding `--enable-preview` flags; do not treat preview features as a stable API contract.
 
-## 6. Tích hợp IDE, Maven, Gradle và container
+## 6. IDE, Maven, Gradle, and Container Integration
 
-### Build tool không tự động dùng cùng JDK với shell
+### Build Tools Do Not Automatically Use the Same JDK as Your Shell
 
-Một dự án có thể đồng thời có JDK của IDE, JDK chạy Maven/Gradle, JDK để biên dịch và JDK chạy kiểm thử. Trong môi trường dùng nhiều phiên bản, nên cấu hình rõ từng vai trò.
+A project can simultaneously involve an IDE JDK, a JDK running Maven/Gradle, a JDK used for compilation, and a JDK running tests. In a multi-version environment, configure each role explicitly.
 
-- **Gradle:** Bảng tương thích chính thức ghi **Java 24 được hỗ trợ cho cả toolchain và chạy Gradle từ Gradle 8.14 trở lên**. Dùng Gradle Wrapper của dự án, kiểm tra `./gradlew -version` (hoặc `gradlew.bat -version` trên Windows) và `./gradlew -q javaToolchains`. Với `build.gradle.kts` có thể yêu cầu:
+- **Gradle:** The official compatibility matrix states that **Java 24 is supported for both toolchains and running Gradle starting in Gradle 8.14**. Use the project's Gradle Wrapper, and check `./gradlew -version` (or `gradlew.bat -version` on Windows) and `./gradlew -q javaToolchains`. In `build.gradle.kts` you can request:
 
   ```kotlin
   java {
@@ -229,58 +229,58 @@ Một dự án có thể đồng thời có JDK của IDE, JDK chạy Maven/Grad
   }
   ```
 
-  Cấu hình toolchain chọn JDK để biên dịch/test khi task hỗ trợ; nó không đảm bảo mọi plugin bên thứ ba tương thích hay thay đổi JDK chạy daemon. Tham khảo [Gradle Java compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html).
+  Toolchain configuration selects the JDK for compilation/tests when tasks support it; it does not guarantee every third-party plugin is compatible or change the JDK running the daemon. See the [Gradle Java compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html).
 
-- **Maven:** Kiểm tra `mvn -version` để biết Maven thực sự chạy trên JVM nào; với nhiều JDK, sử dụng **Maven Toolchains** và cấu hình plugin compiler/test để tránh vô tình biên dịch bằng một JDK khác. `maven.compiler.release=24` chỉ thiết lập đích biên dịch khi compiler hỗ trợ; kiểm thử vẫn phải chạy trên đúng runtime. Xem [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/) và [Maven Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/).
-- **IDE:** Chọn đúng **Project SDK**, JDK của build tool, ngôn ngữ dự án và JDK chạy run configuration; cài JDK 24 vào máy không đồng nghĩa IDE sẽ tự chọn nó.
+- **Maven:** Check `mvn -version` to see which JVM Maven actually runs on; with multiple JDKs, use **Maven Toolchains** and configure the compiler/test plugins to avoid accidentally compiling with a different JDK. `maven.compiler.release=24` only sets the compilation target when the compiler supports it; tests must still run on the right runtime. See the [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/) and [Maven Toolchains Plugin](https://maven.apache.org/plugins/maven-toolchains-plugin/).
+- **IDE:** Select the right **Project SDK**, build tool JDK, project language level, and run configuration JDK; installing JDK 24 on the machine does not mean the IDE will automatically select it.
 
-### Container và CI
+### Containers and CI
 
-`linux/amd64` và `linux/arm64` là hai nền tảng khác nhau. Khi xây image đa kiến trúc, kiểm tra cả **manifest của image**, JDK thực có bên trong từng nền tảng và phụ thuộc native của ứng dụng. Ghim **distribution + Java update + image digest** khi cần kết quả tái lập; tránh tag động như `latest` cho thí nghiệm Java 24. Đối với hệ thống production, chọn image dựa trên JDK còn bảo trì và được cập nhật bản vá định kỳ.
+`linux/amd64` and `linux/arm64` are two distinct platforms. When building multi-architecture images, inspect the **image manifest**, the actual JDK inside each platform image, and the application's native dependencies. Pin **distribution + Java update + image digest** when reproducible results are needed; avoid moving tags like `latest` for Java 24 experiments. For production systems, choose images based on a maintained JDK that receives regular patches.
 
-Không dùng gói JDK Linux glibc trực tiếp cho Alpine musl chỉ vì đều có nhãn `amd64`/`arm64`; hãy chọn bản dựng được nhà cung cấp công bố tương thích với Alpine/musl hoặc thay đổi base image. Các tác vụ CI dùng JDK 24 nên được giới hạn cho test tương thích và ghi rõ rủi ro của runtime hết hỗ trợ.
+Do not use a Linux glibc JDK package directly on Alpine musl merely because both are labeled `amd64`/`arm64`; choose a build declared by the vendor as compatible with Alpine/musl or switch the base image. CI jobs using JDK 24 should be limited to compatibility testing, with the risk of an end-of-support runtime clearly documented.
 
-## 7. Ví dụ quyết định trong dự án thực tế
+## 7. Real-World Project Decision Scenarios
 
-**Tình huống A – MacBook Apple Silicon, học Stream Gatherers và Class-File API.** Nếu cần đối chiếu hành vi Java 24, dùng bản dựng `macOS AArch64` từ kho chính thức, cấu hình riêng trong IDE và lưu thông tin `java -version`. Nếu chỉ muốn xây ứng dụng mới dùng API chuẩn đã tồn tại trên một JDK LTS còn được hỗ trợ, ưu tiên nhánh LTS và kiểm tra API theo phiên bản đích.
+**Scenario A – Apple Silicon MacBook, learning Stream Gatherers and the Class-File API.** If you need to compare Java 24 behavior, use a `macOS AArch64` build from an official repository, configure it separately in your IDE, and record `java -version`. If you only want to build new applications using standard APIs that also exist on a supported LTS JDK, prefer the LTS branch and verify APIs against the target version.
 
-**Tình huống B – Dịch vụ container Linux x64, từng chạy Java 24.** Ghi chính xác bản phân phối, bản vá cuối đã cài, base image, glibc/musl và thư viện native. Lập kế hoạch nâng lên một nhánh đang được bảo trì, chạy unit/integration/load test, kiểm tra hành vi virtual threads và các provider bảo mật. Không giữ Java 24 cho production chỉ vì bản nhị phân vẫn chạy được.
+**Scenario B – Linux x64 container service previously running Java 24.** Record the exact distribution, last installed patch, base image, glibc/musl, and native libraries. Plan an upgrade to a maintained branch, run unit/integration/load tests, and verify virtual threads behavior and security providers. Do not keep Java 24 in production simply because the binary still runs.
 
-**Tình huống C – Máy Windows 11 ARM64, yêu cầu tái hiện Oracle JDK 24.** Kho Oracle JDK 24.0.2 không liệt kê bản Windows ARM64 native. Xác định có thể dùng môi trường **x64 thực hoặc ảo hóa tương thích** để tái hiện chính xác hay phải chọn bản phân phối khác có hỗ trợ ARM64 Windows đã được chứng thực. Không coi bản Oracle `windows-x64` là gói ARM64 native.
+**Scenario C – Windows 11 ARM64 machine, required to reproduce Oracle JDK 24.** The Oracle JDK 24.0.2 archive does not list a native Windows ARM64 build. Determine whether you can use a **real x64 environment or compatible virtualization** for an accurate reproduction, or whether to choose another distribution with certified Windows ARM64 support. Do not treat Oracle's `windows-x64` package as a native ARM64 build.
 
-**Tình huống D – Linux AArch64 cần gói `.deb`.** Kho Oracle JDK 24.0.2 liệt kê `.tar.gz` và `.rpm` cho Linux AArch64, không liệt kê `.deb`. Có thể dùng archive tại thư mục riêng khi đáp ứng yêu cầu thư viện hệ thống, hoặc tra distribution khác có gói phù hợp; không cài ép một `.deb` x64.
+**Scenario D – Linux AArch64 needing a `.deb` package.** The Oracle JDK 24.0.2 archive lists `.tar.gz` and `.rpm` for Linux AArch64, not `.deb`. You can install the archive into a dedicated directory if system library requirements are met, or check another distribution that provides a suitable package; do not force-install an x64 `.deb`.
 
-## 8. Sự cố thường gặp và cách định vị
+## 8. Common Issues and How to Locate Them
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| `java -version` không phải 24 | `PATH`, `JAVA_HOME`, shim hoặc `alternatives` ưu tiên JDK khác | Chạy trực tiếp `$JAVA_HOME/bin/java` (PowerShell: đường dẫn `java.exe` đầy đủ), kiểm tra nguồn lệnh và cấu hình IDE |
-| `Exec format error` hoặc không chạy được binary | Sai OS/CPU, ví dụ tải Linux x64 cho máy ARM64 | Xem tên gói, `uname -m`, loại image/container và bảng binary của vendor |
-| Lỗi `GLIBC_... not found` hay linker trên Alpine | Khác yêu cầu libc hoặc phiên bản thư viện hệ thống | Đối chiếu ABI/runtime requirements; dùng image/binary tương thích |
-| `UnsupportedClassVersionError` | Runtime cũ hơn mức class file đã biên dịch | Đối chiếu compiler, `--release`, JDK chạy test/deploy; không chỉ sửa `PATH` ở shell phát triển |
-| Build thành công nhưng test/production lỗi native hoặc TLS | JDK/CPU khác nhau; JNI, agent, provider, thuật toán bảo mật phụ thuộc nền tảng | Chạy integration test trên đúng OS/CPU/JDK vendor, kiểm tra logs và thư viện native |
-| Không còn gói Java 24 trong trình quản lý gói | Nhánh non-LTS đã EOL hoặc repo hiện tại chỉ phục vụ bản được hỗ trợ | Với bài lab, dùng archive chính thức có checksum; với production, nâng lên JDK đang bảo trì |
-| Gradle không chạy bằng JDK 24 | Wrapper Gradle quá cũ hoặc daemon khác toolchain | Dùng Gradle **8.14+** nếu chạy daemon trên Java 24; xác minh output `-version` và toolchain |
+| `java -version` is not 24 | `PATH`, `JAVA_HOME`, a shim, or `alternatives` gives priority to another JDK | Run `$JAVA_HOME/bin/java` directly (PowerShell: full `java.exe` path), check executable resolution and IDE settings |
+| `Exec format error` or binary fails to execute | Wrong OS/CPU, e.g., downloaded Linux x64 for an ARM64 machine | Check package name, `uname -m`, container/image type, and the vendor's binary table |
+| `GLIBC_... not found` or linker error on Alpine | Mismatched libc requirements or system library versions | Verify ABI/runtime requirements; use a compatible image/binary |
+| `UnsupportedClassVersionError` | Runtime is older than the compiled class file level | Check compiler, `--release`, and the JDK running tests/deployment; do not fix only `PATH` in your dev shell |
+| Build succeeds, but tests/production fail on native or TLS | Different JDK/CPU; JNI, agent, provider, or security algorithms are platform-dependent | Run integration tests on the target OS/CPU/JDK vendor, inspect logs and native libraries |
+| Java 24 package is no longer in the package manager | Non-LTS branch reached EOL or current repo only serves supported releases | For labs, use an official archive with checksum verification; for production, upgrade to a maintained JDK |
+| Gradle fails to run on JDK 24 | Gradle Wrapper is too old or daemon uses another toolchain | Use Gradle **8.14+** if running the daemon on Java 24; verify `-version` and toolchain output |
 
-## 9. Danh sách kiểm tra trước khi sử dụng
+## 9. Pre-Use Checklist
 
-- [ ] Mục đích dùng JDK 24 đã được giải thích (tái hiện/kiểm thử cụ thể), hoặc đã chọn JDK LTS còn được bảo trì.
-- [ ] Đã biết OS, phiên bản OS, CPU thực, môi trường container và libc nếu dùng Linux.
-- [ ] Đã tìm thấy **tệp JDK 24 chính thức đúng OS/CPU**, không suy từ khả năng hỗ trợ của phiên bản Java khác.
-- [ ] Đã xác nhận **nhà cung cấp, giấy phép, vòng đời hỗ trợ** và hash/chữ ký bản tải xuống.
-- [ ] `java`, `javac`, IDE và build tool chọn đúng phiên bản cần thử.
-- [ ] Build, unit test và integration test chạy trên hệ tương đương môi trường đích.
-- [ ] Nếu đây là kiểm thử với JDK đã EOL, môi trường thử nghiệm được cô lập và có kế hoạch chuyển sang bản JDK còn được cập nhật.
+- [ ] The purpose of using JDK 24 is justified (specific reproduction/testing), or a maintained LTS JDK has been chosen instead.
+- [ ] OS, OS version, actual CPU, container environment, and libc (on Linux) are known.
+- [ ] An **official JDK 24 file for the exact OS/CPU** has been found, rather than inferred from another Java version's support.
+- [ ] **Vendor, license, support lifecycle**, and download hash/signature have been verified.
+- [ ] `java`, `javac`, the IDE, and build tools all select the intended version to test.
+- [ ] Builds, unit tests, and integration tests run on an environment equivalent to the target environment.
+- [ ] If testing with an EOL JDK, the test environment is isolated and a migration plan to an actively updated JDK is in place.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — vòng đời Java SE, phân biệt nhánh LTS và non-LTS.
-2. [Oracle Java SE 24 Archive Downloads](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html) — các gói Oracle JDK 24.0.2 theo OS/kiến trúc, checksum, cảnh báo khi sử dụng bản lưu trữ.
-3. [Oracle JDK 24 Installation Guide](https://docs.oracle.com/en/java/javase/24/install/) — hướng dẫn cho Windows, macOS, Linux.
-4. [Oracle JDK Licensing FAQ](https://www.oracle.com/java/technologies/javase/jdk-faqs.html) — phân biệt NFTC và GPLv2 + Classpath Exception.
-5. [Adoptium Temurin Support](https://adoptium.net/support/) và [Supported Platforms](https://adoptium.net/supported-platforms) — lịch EOSL và cách tra tính tương thích theo nền tảng.
-6. [Amazon Corretto FAQ](https://aws.amazon.com/corretto/faqs/) và [Azul Java Versions](https://www.azul.com/glossary/java-versions/) — vòng đời của các bản phân phối khác.
-7. [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — mức hỗ trợ Java 24 của Gradle.
-8. [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html) — trạng thái các tính năng Java 24.
+1. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — Java SE lifecycle, distinguishing LTS and non-LTS branches.
+2. [Oracle Java SE 24 Archive Downloads](https://www.oracle.com/java/technologies/javase/jdk24-archive-downloads.html) — Oracle JDK 24.0.2 packages by OS/architecture, checksums, and archive usage warnings.
+3. [Oracle JDK 24 Installation Guide](https://docs.oracle.com/en/java/javase/24/install/) — instructions for Windows, macOS, and Linux.
+4. [Oracle JDK Licensing FAQ](https://www.oracle.com/java/technologies/javase/jdk-faqs.html) — distinguishing NFTC and GPLv2 + Classpath Exception.
+5. [Adoptium Temurin Support](https://adoptium.net/support/) and [Supported Platforms](https://adoptium.net/supported-platforms) — EOSL schedule and checking platform compatibility.
+6. [Amazon Corretto FAQ](https://aws.amazon.com/corretto/faqs/) and [Azul Java Versions](https://www.azul.com/glossary/java-versions/) — lifecycles of other distributions.
+7. [Gradle Compatibility Matrix](https://docs.gradle.org/current/userguide/compatibility.html) — Gradle's support level for Java 24.
+8. [Oracle JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html) — status of Java 24 features.
 
-> **Nguyên tắc áp dụng:** Luôn kiểm tra bản dựng, chứng nhận hệ điều hành và lịch hỗ trợ do nhà cung cấp công bố trước khi triển khai; một bảng từ thời điểm Java 24 mới ra mắt không đủ để kết luận hệ thống vẫn được cập nhật an toàn vào năm 2026.
+> **Guiding principle:** Always verify the vendor-published build, OS certification, and support schedule before deploying; a table from when Java 24 first launched is not sufficient to conclude a system is still safely updated in 2026.

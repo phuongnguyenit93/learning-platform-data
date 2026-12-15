@@ -1,57 +1,57 @@
-# Tra cứu qua hộp tìm kiếm và thẻ {@index ...} trong Javadoc mô-đun
+# Searching via the Search Box and `{@index ...}` Tag in Modular Javadoc
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Tài liệu API Java thường có nhiều mô-đun (module), package, lớp và phương thức. Người đọc cần tìm đúng khai báo hoặc thuật ngữ nghiệp vụ mà không phải lần theo toàn bộ cây điều hướng. **Standard Doclet** của công cụ `javadoc` tạo trang HTML kèm **hộp Search**, **chỉ mục chữ cái (A–Z Index)** và các mục tìm kiếm được tác giả khai báo bằng **inline tag `{@index ...}`**.
+Java API documentation often spans many modules, packages, classes, and methods. Readers need to locate the right declaration or domain term without walking the entire navigation tree. The `javadoc` tool's **Standard Doclet** produces HTML pages featuring a **Search box**, an **alphabetical Index (A–Z Index)**, and search entries declared by the author via the **`{@index ...}` inline tag**.
 
-Từ Java 9, hai khả năng liên quan đã được đưa vào Javadoc: tìm kiếm nội dung đã được lập chỉ mục và thẻ `{@index}` để thêm từ khóa không nhất thiết là tên class/method. Chúng vẫn được hỗ trợ trong JDK hiện đại.
+Since Java 9, two related capabilities have been built into Javadoc: searching indexed content and using the `{@index}` tag to add keywords that are not necessarily class or method names. Both remain supported in modern JDKs.
 
-Hoàn thành bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Biết Javadoc tìm được những loại mục nào, phân biệt search theo **chỉ mục** với tìm kiếm toàn bộ văn bản.
-- Sử dụng hộp Search để tìm module, package, type, member và thuật ngữ do `{@index}` đánh dấu.
-- Viết đúng hai dạng `{@index word description}` và `{@index "multi word phrase" description}`.
-- Gắn từ khóa vào Javadoc của `module-info.java`, lớp hoặc phương thức, tạo liên kết dẫn đến đúng vị trí giải thích.
-- Tạo tài liệu module với `javadoc --module-source-path ... --module ...`, kiểm tra chỉ mục và xử lý lỗi tìm kiếm.
-- Đặt ra quy tắc từ khóa nhất quán để người đọc tìm được khái niệm nghiệp vụ mà không làm chỉ mục bị nhiễu.
+- Know which kinds of items Javadoc can search and distinguish **index-based** search from full-text search.
+- Use the Search box to look up modules, packages, types, members, and terms marked with `{@index}`.
+- Write both `{@index word description}` and `{@index "multi word phrase" description}` forms correctly.
+- Attach keywords to Javadoc in `module-info.java`, classes, or methods, creating links straight to the exact explanation.
+- Generate module documentation with `javadoc --module-source-path ... --module ...`, verify the index, and troubleshoot search issues.
+- Establish consistent keyword conventions so readers find business concepts without polluting the index.
 
-**Phạm vi:** API và quy trình tạo tài liệu bằng JDK 17+ với Standard Doclet. Ví dụ được kiểm tra trên JDK 24. Không sử dụng cơ chế Javadoc cũ đã lỗi thời hoặc công cụ xử lý HTML không còn cần thiết.
+**Scope:** APIs and documentation workflows on JDK 17+ with the Standard Doclet. Examples were verified on JDK 24. Legacy Javadoc mechanisms or obsolete HTML post-processing tools are not used.
 
-## 2. Ba cách tìm tài liệu: điều hướng, Search và A–Z Index
+## 2. Three Ways to Find Documentation: Navigation, Search, and A–Z Index
 
-| Cơ chế | Cách dùng | Mục đích |
+| Mechanism | How to Use | Purpose |
 | --- | --- | --- |
-| Điều hướng module/package/class | Mở trang module rồi chọn package, class và member | Tìm theo cấu trúc API khi đã biết thành phần |
-| Hộp **Search** | Nhập tên hoặc một phần tên vào ô tìm kiếm trên trang tài liệu | Gợi ý và dẫn đến các **mục đã được lập chỉ mục**; sử dụng JavaScript ở trình duyệt |
-| **Index** / A–Z Index / **Search Tags** | Mở chỉ mục chữ cái hoặc trang danh sách Search Tags | Duyệt các tên API và mục thuật ngữ theo danh sách HTML, hữu ích khi chưa biết chính xác từ khóa |
+| Module/package/class navigation | Open a module page and drill down to package, class, and member | Browse by API structure when the component is already known |
+| **Search** box | Type a name or partial name in the search input on any doc page | Suggests and jumps to **indexed entries**; uses client-side JavaScript in the browser |
+| **Index** / A–Z Index / **Search Tags** | Open the alphabetical index or the Search Tags listing page | Browse API names and tagged terms in HTML lists, useful when the exact keyword is not yet known |
 
-**Điểm mấu chốt:** Search trong Javadoc là **tìm kiếm trên chỉ mục được tạo ra từ khai báo API và search tags**, không phải công cụ quét tùy ý mọi từ trong toàn bộ đoạn mô tả trên mọi trang. Chỉ viết chữ “order lookup” trong một đoạn văn không bảo đảm từ đó trở thành một **mục riêng** trong Search. Nếu bạn muốn người dùng tìm đúng cụm từ nghiệp vụ đó, đánh dấu nó bằng `{@index "order lookup"}`.
+**Key point:** Javadoc Search **queries an index built from API declarations and search tags**; it is not an arbitrary scan of every word in every prose paragraph across all pages. Simply writing "order lookup" inside a paragraph does not guarantee that phrase becomes a **distinct entry** in Search. If you want users to find that exact domain phrase, mark it with `{@index "order lookup"}`.
 
-Hộp Search sử dụng JavaScript và dữ liệu chỉ mục tĩnh được sinh cùng HTML. Nếu người xem tắt JavaScript, tìm kiếm tương tác có thể không dùng được; họ vẫn có thể duyệt chỉ mục chữ cái bằng HTML nếu trang Index được tạo. Đừng loại bỏ JavaScript hoặc các tài nguyên đi kèm trong quy trình xuất bản tài liệu.
+The Search box relies on JavaScript and static index data generated alongside the HTML. If a reader disables JavaScript, interactive search will not work, though they can still browse the alphabetical HTML index if index generation was enabled. Do not strip out JavaScript files or accompanying assets during documentation publishing.
 
-## 3. Những gì Javadoc có thể tìm
+## 3. What Javadoc Can Search
 
-Standard Doclet lập chỉ mục các đối tượng được đưa vào tài liệu:
+The Standard Doclet indexes the elements included in the documentation:
 
-| Đối tượng | Ví dụ cần tìm | Vị trí đích |
+| Element | Search Example | Target Location |
 | --- | --- | --- |
-| Module | `com.example.catalog` | Trang module summary |
-| Package | `com.example.catalog` trong module tương ứng | Trang package summary |
-| Type | `Catalog` | Trang class/interface/enum |
-| Member | `lookup(String)`, `lookup`, một trường/constructor cụ thể | Khu vực member trên trang type |
-| Search Tag | `order lookup`, `SKU`, `product id` | Vị trí đặt thẻ `{@index}` trong Javadoc |
+| Module | `com.example.catalog` | Module summary page |
+| Package | `com.example.catalog` in its module | Package summary page |
+| Type | `Catalog` | Class/interface/enum page |
+| Member | `lookup(String)`, `lookup`, a specific field/constructor | Member section on the type page |
+| Search Tag | `order lookup`, `SKU`, `product id` | Exact spot where `{@index}` is placed in Javadoc |
 
-Một phần tên có thể đủ để tìm, nhất là ở đầu tên hoặc ranh giới từ; tìm kiếm cũng hỗ trợ cách viết viết tắt theo CamelCase và nhiều từ cách nhau bằng khoảng trắng theo quy tắc của đặc tả phiên bản JDK. Ví dụ trong Java API chuẩn, `InpStr` có thể tìm `InputStream`. Khi cần phân biệt phương thức overload, nhập cả một phần tên chứa signature/kiểu tham số phù hợp.
+A partial name can suffice, especially at the start of a name or at word boundaries; search also supports CamelCase abbreviations and space-separated words according to the JDK version's search specification. For example, in the standard Java API, `InpStr` can find `InputStream`. When disambiguating overloaded methods, include enough of the signature or parameter types.
 
-Với tài liệu module, tìm theo tên module giúp đi đến module summary; tìm type/member giúp đi thẳng vào API. `{@index}` bổ sung **ngôn ngữ người đọc sử dụng**: ví dụ họ biết “SKU” nhưng chưa biết lớp Java nào xử lý mã hàng.
+With modular documentation, searching by module name takes you to the module summary; searching a type/member jumps directly to the API. `{@index}` adds **the vocabulary readers actually use**: for example, they know "SKU" but do not yet know which Java class handles item codes.
 
-Các quy tắc xếp hạng, ranh giới từ và chi tiết khớp chuỗi được mô tả trong **Javadoc Search Specification** của phiên bản JDK. Không xây ứng dụng phụ thuộc thứ tự gợi ý chính xác của một lần build; thứ tự và mô hình kết quả có thể thay đổi khi nâng JDK.
+Ranking rules, word boundaries, and string-matching details are defined in the **Javadoc Search Specification** for each JDK version. Do not build tooling that depends on exact suggestion ordering from a single build; ordering and result presentation can change across JDK upgrades.
 
-## 4. Cú pháp thẻ `{@index}`
+## 4. Syntax of the `{@index}` Tag
 
-`{@index}` là **inline tag**: nó nằm trong comment tài liệu bắt đầu bằng `/**` và kết thúc bằng `*/`, không phải annotation Java và cũng không phải block tag `@index` đặt riêng ở đầu dòng.
+`{@index}` is an **inline tag**: it appears inside a documentation comment starting with `/**` and ending with `*/`, not as a Java annotation and not as a standalone `@index` block tag at the start of a line.
 
-Hai cú pháp chuẩn:
+Two standard forms:
 
 ```text
 {@index word}
@@ -60,12 +60,12 @@ Hai cú pháp chuẩn:
 {@index "cụm từ nhiều chữ" mô tả ngắn}
 ```
 
-- **word**: thuật ngữ một token, chẳng hạn `SKU`. Viết `{@index SKU Stock Keeping Unit}` khi muốn thêm mô tả giải thích từ viết tắt.
-- **"cụm từ nhiều chữ"**: đặt trong dấu ngoặc kép để Javadoc hiểu toàn bộ cụm là một mục, ví dụ `{@index "order lookup" Tra cứu theo mã đơn}`.
-- **Mô tả** là tùy chọn. Khi có, nó giúp người đọc hiểu ý nghĩa của thuật ngữ trong danh sách kết quả. **Mô tả không phải một phần của từ khóa**.
-- Thẻ được xử lý tại **vị trí nó xuất hiện** trong comment. Standard Doclet tạo một mốc liên kết tại vị trí đó, và kết quả tìm kiếm có thể nhảy về đúng đoạn giải thích.
+- **word**: a single-token term, such as `SKU`. Write `{@index SKU Stock Keeping Unit}` when you want to add an explanation of the abbreviation.
+- **"multi-word phrase"**: wrap in double quotes so Javadoc treats the entire phrase as one entry, e.g. `{@index "order lookup" Tra cứu theo mã đơn}`.
+- **Description** is optional. When present, it helps readers understand the term in the search results list. **The description is not part of the search term**.
+- The tag is processed at the **exact spot where it appears** in the comment. The Standard Doclet creates an anchor at that location so clicking a search result jumps straight to that explanation.
 
-Ví dụ:
+Example:
 
 ```java
 /**
@@ -77,33 +77,33 @@ public final class Catalog {
 }
 ```
 
-Đây là đoạn minh họa, chưa phải chương trình có thể biên dịch độc lập. `SKU` và `product id` là hai mục tìm kiếm **riêng biệt**; “Stock Keeping Unit” và “mã định danh sản phẩm” là mô tả. Tên lớp `Catalog` vốn đã được Javadoc lập chỉ mục dưới mục type, nên không nhất thiết phải dùng `{@index Catalog}` chỉ để lặp lại tên lớp.
+This is an illustrative snippet, not a standalone compilable program. `SKU` and `product id` are two **separate** search entries; "Stock Keeping Unit" and "mã định danh sản phẩm" are descriptions. The class name `Catalog` is already indexed by Javadoc as a type, so you do not need `{@index Catalog}` just to repeat the class name.
 
-### 4.1. Vị trí đặt `{@index}`
+### 4.1. Where to Place `{@index}`
 
-Có thể đặt inline tag trong phần mô tả Javadoc của module, package, class/interface, constructor, method, field và các vị trí mô tả được standard doclet cho phép. Trong bài này ta minh họa ba vị trí:
+You can place the inline tag in the Javadoc description of a module, package, class/interface, constructor, method, field, and other descriptive locations supported by the Standard Doclet. In this lesson we illustrate three places:
 
-1. **`module-info.java`:** giới thiệu khái niệm ở phạm vi toàn module, giúp người đọc từ khóa đi tới module summary.
-2. **Javadoc của class:** mô tả khái niệm nghiệp vụ gắn với type.
-3. **Javadoc của method:** mô tả một thuật ngữ ngay trong phương thức có ý nghĩa liên quan.
+1. **`module-info.java`:** introduces module-wide concepts so readers searching a keyword land on the module summary.
+2. **Class Javadoc:** describes business concepts tied to a type.
+3. **Method Javadoc:** documents a term directly on the relevant method.
 
-Đặt tag **gần đoạn giải thích chính xác nhất**. Mục tiêu không chỉ là xuất hiện trong hộp gợi ý mà còn giúp người dùng đến đúng vị trí sau khi bấm vào kết quả.
+Place the tag **nearest the most accurate explanation**. The goal is not just appearing in the autocomplete list, but landing the reader at the exact explanation when they click the result.
 
-### 4.2. Phân biệt với `{@link}` và `@see`
+### 4.2. Comparing with `{@link}` and `@see`
 
-| Tag | Câu hỏi nó giải quyết | Kết quả |
+| Tag | Question It Answers | Result |
 | --- | --- | --- |
-| `{@index "order lookup"}` | “Người dùng gõ thuật ngữ này thì có tìm được không?” | Thêm mục search tag và mốc liên kết tại vị trí trong nội dung |
-| `{@link Catalog}` hoặc `{@link #lookup(String)}` | “Từ đoạn văn này, làm sao chuyển tới một khai báo Java?” | Tạo liên kết tới API được tham chiếu |
-| `@see Catalog` | “Có những API liên quan nào để xem thêm?” | Tạo mục liên quan trong phần See Also |
+| `{@index "order lookup"}` | "If a user types this term, can they find it?" | Adds a search tag entry and anchor at that point in the text |
+| `{@link Catalog}` or `{@link #lookup(String)}` | "From this paragraph, how do I jump to a Java declaration?" | Creates a link to the referenced API element |
+| `@see Catalog` | "Which related APIs should be checked next?" | Creates a related entry in the See Also section |
 
-`{@index}` không thay thế liên kết API giữa các trang. Có thể kết hợp một thuật ngữ đã lập chỉ mục với `{@link}` khi đoạn mô tả cần cả chức năng tra cứu và điều hướng.
+`{@index}` does not replace cross-page API links. You can combine an indexed term with `{@link}` when a description needs both searchability and navigation.
 
-## 5. Ví dụ hoàn chỉnh: tài liệu cho một Java module
+## 5. Complete Example: Documenting a Java Module
 
-Tạo một module tên `com.example.catalog` với lớp `Catalog`. Ví dụ dùng cú pháp Java module kể từ Java 9, và lệnh `javadoc` hiện đại. Các từ khóa được chọn sao cho bạn có thể xác minh sự hiện diện của chúng trong dữ liệu Javadoc sinh ra.
+Create a module named `com.example.catalog` with class `Catalog`. The example uses Java module syntax introduced in Java 9 and modern `javadoc` commands. Keywords are chosen so you can verify their presence in the generated Javadoc data.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ```text
 catalog-docs-demo/
@@ -116,9 +116,9 @@ catalog-docs-demo/
                     └── Catalog.java
 ```
 
-Lệnh dưới đây giả sử đang đứng trong thư mục `catalog-docs-demo`. Chú ý **thư mục module có tên trùng với tên module**, còn thư mục package nằm bên trong module.
+The commands below assume you are inside `catalog-docs-demo`. Note that **the module directory matches the module name**, while the package directories live inside the module directory.
 
-### 5.2. Tệp `src/com.example.catalog/module-info.java`
+### 5.2. File `src/com.example.catalog/module-info.java`
 
 ```java
 /**
@@ -131,12 +131,12 @@ module com.example.catalog {
 }
 ```
 
-- Javadoc nằm **ngay trước** khai báo `module`, vì vậy nội dung sẽ thuộc trang module summary.
-- `{@index "order lookup" Tra cứu theo đơn}` thêm thuật ngữ hai từ. Khi click kết quả, người đọc về vị trí này ở trang module.
-- `{@index SKU Stock Keeping Unit}` thêm từ khóa một token cùng mô tả.
-- `exports com.example.catalog;` cho phép API công khai của package được tiêu thụ từ module khác; đồng thời giúp ví dụ là một Java module hợp lệ.
+- The Javadoc sits **immediately before** the `module` declaration, so its content belongs to the module summary page.
+- `{@index "order lookup" Tra cứu theo đơn}` adds a two-word term. Clicking the result takes the reader to this spot on the module page.
+- `{@index SKU Stock Keeping Unit}` adds a single-token keyword with a description.
+- `exports com.example.catalog;` allows the package's public API to be consumed from other modules and makes the example a valid Java module.
 
-### 5.3. Tệp `src/com.example.catalog/com/example/catalog/Catalog.java`
+### 5.3. File `src/com.example.catalog/com/example/catalog/Catalog.java`
 
 ```java
 package com.example.catalog;
@@ -160,40 +160,40 @@ public final class Catalog {
 }
 ```
 
-- Search có thể tìm **`Catalog`** như một type và **`lookup(String)`** như member ngay cả khi ta không viết thêm `{@index}` cho hai identifier này.
-- `"product id"` chỉ đến phần mô tả class; `"stock keeping unit"` chỉ đến phần mô tả phương thức.
-- `@param` và `@return` là các block tag chuẩn của method, giúp thông tin API đầy đủ. `{@index}` vẫn là inline tag trong phần mô tả.
-- Phần thân `lookup` chỉ tạo một chuỗi minh họa; mục tiêu ví dụ là **tài liệu và chỉ mục**, không phải triển khai hệ thống danh mục thực.
+- Search can find **`Catalog`** as a type and **`lookup(String)`** as a member even without adding `{@index}` for those two identifiers.
+- `"product id"` points to the class description; `"stock keeping unit"` points to the method description.
+- `@param` and `@return` are standard method block tags that complete the API info. `{@index}` remains an inline tag within the description.
+- The body of `lookup` merely returns an illustrative string; the goal of the example is **documentation and indexing**, not a real catalog system implementation.
 
-### 5.4. Sinh HTML bằng Javadoc
+### 5.4. Generating HTML with Javadoc
 
-Trên Windows PowerShell, macOS hoặc Linux, có thể chạy nguyên dòng:
+On Windows PowerShell, macOS, or Linux, you can run this single line:
 
 ```bash
 javadoc -quiet -Xdoclint:all -encoding UTF-8 -charset UTF-8 -d docs --module-source-path src --module com.example.catalog
 ```
 
-Giải thích:
+Explanation:
 
-- `--module-source-path src` khai báo nơi chứa các module ở dạng source.
-- `--module com.example.catalog` chọn đúng module cần đưa vào tài liệu; module không nằm trong tập đầu vào sẽ không tự xuất hiện trong kết quả.
-- `-d docs` đặt HTML và tài nguyên tìm kiếm vào thư mục `docs`.
-- `-encoding UTF-8` cho parser đọc mã nguồn UTF-8; `-charset UTF-8` quy định charset HTML đầu ra.
-- `-Xdoclint:all` kiểm tra tài liệu nghiêm ngặt hơn, phát hiện nhiều lỗi cú pháp HTML/Javadoc và tham chiếu. `-quiet` giảm log thông thường, không có nghĩa đã tắt lỗi.
+- `--module-source-path src` declares where the module sources reside.
+- `--module com.example.catalog` selects the exact module to document; modules outside the input set will not appear automatically in the output.
+- `-d docs` writes the HTML and search assets into `docs`.
+- `-encoding UTF-8` tells the parser to read source files as UTF-8; `-charset UTF-8` sets the HTML output charset.
+- `-Xdoclint:all` checks documentation more strictly, catching many HTML/Javadoc syntax and reference errors. `-quiet` reduces normal log noise without suppressing errors.
 
-**Kết quả kiểm thử:** Lệnh trên chạy thành công với JDK 24 và không báo lỗi cho hai source file này. `javadoc` là công cụ **tạo tài liệu**, không chạy `main()`; do đó không có một stdout bài toán Java cố định. Dấu hiệu thành công là exit code 0 và các trang/tài nguyên được tạo.
+**Verification result:** The command above runs cleanly on JDK 24 with no errors on these two source files. `javadoc` is a **documentation-generation tool** and does not execute `main()`; therefore there is no fixed Java program stdout. Success is indicated by exit code 0 and the generated pages/assets.
 
-Bạn cũng có thể biên dịch module độc lập với việc sinh tài liệu:
+You can also compile the module independently of generating docs:
 
 ```bash
 javac -encoding UTF-8 -d out --module-source-path src --module com.example.catalog
 ```
 
-Lệnh `javac` kiểm tra mã Java. Lệnh `javadoc` kiểm tra và tạo HTML/Javadoc. Hai bước phục vụ những mục tiêu khác nhau; tài liệu có lỗi có thể cần sửa ngay cả khi Java source biên dịch được.
+`javac` checks Java code. `javadoc` checks and generates HTML/Javadoc. The two steps serve different purposes; documentation errors may still need fixing even when Java sources compile cleanly.
 
-### 5.5. Những tệp đầu ra cần tìm
+### 5.5. Output Files to Look For
 
-Với Standard Doclet trên JDK 24, các tệp quan trọng gồm:
+With the Standard Doclet on JDK 24, important files include:
 
 ```text
 docs/
@@ -209,51 +209,51 @@ docs/
                 └── Catalog.html
 ```
 
-Đây là **các đường dẫn đã quan sát ở JDK 24**. Những tên file JavaScript nội bộ và cách tổ chức tài nguyên có thể thay đổi giữa các phiên bản JDK; đừng xây công cụ phụ thuộc cứng vào cấu trúc file JS được sinh ra. Nên xác minh chức năng bằng UI/đường dẫn HTML public mà người dùng thực sự truy cập.
+These are **paths observed on JDK 24**. Internal JavaScript filenames and asset layouts may change across JDK releases; do not build tooling rigidly coupled to generated JS file structures. Verify functionality through the UI and public HTML paths that users actually visit.
 
-Các điểm kiểm tra đáng tin:
+Reliable checkpoints:
 
-- Trang module `com.example.catalog/module-summary.html` hiển thị `order lookup` và `SKU` tại vị trí mô tả.
-- Trang class `com.example.catalog/com/example/catalog/Catalog.html` hiển thị `product id` và `stock keeping unit`, cùng danh sách member.
-- `search-tags.html` cho phép duyệt các search tags riêng.
-- `index-all.html` là chỉ mục chữ cái HTML; trên bản dựng hiện đại, có mục cho những thuật ngữ được `{@index}` khai báo.
-- Dữ liệu tìm kiếm trong bản dựng kiểm tra ghi nhận chính xác **bốn nhãn**: `order lookup`, `SKU`, `product id`, `stock keeping unit`, với liên kết đến trang module/class/method tương ứng.
+- Module page `com.example.catalog/module-summary.html` displays `order lookup` and `SKU` at the description locations.
+- Class page `com.example.catalog/com/example/catalog/Catalog.html` displays `product id` and `stock keeping unit`, along with the member list.
+- `search-tags.html` lets readers browse search tags separately.
+- `index-all.html` is the HTML alphabetical index; on modern builds, it includes entries for terms declared with `{@index}`.
+- Search data in the verified build records **four exact labels**: `order lookup`, `SKU`, `product id`, `stock keeping unit`, linking to their respective module/class/method pages.
 
-**Không chỉnh tay** các JS/HTML đã tạo để thêm từ khóa; lần `javadoc` kế tiếp sẽ sinh lại chúng. Hãy sửa comment Javadoc trong mã nguồn rồi chạy lại công cụ.
+**Do not hand-edit** generated JS/HTML files to add keywords; the next `javadoc` run will regenerate them. Edit Javadoc comments in the source code and re-run the tool instead.
 
-## 6. Thực hành hộp Search
+## 6. Practicing with the Search Box
 
-Sau khi mở `docs/index.html` bằng một trình duyệt có JavaScript hoạt động, thực hiện theo thứ tự sau:
+After opening `docs/index.html` in a JavaScript-enabled browser, try these queries in order:
 
-| Nhập trong Search | Bạn muốn tìm | Điều cần xác minh |
+| Type in Search | What You Expect to Find | What to Verify |
 | --- | --- | --- |
-| `com.example.catalog` | Module hoặc package của ví dụ | Kết quả tương ứng với module/package và đường dẫn của chúng |
-| `Catalog` | Lớp `Catalog` | Mở trang class |
-| `lookup` | Phương thức `lookup(String)` | Đi đến member trên trang class |
-| `order lookup` | Search tag trong module documentation | Mở trang module tại đoạn giải thích thuật ngữ |
-| `SKU` | Search tag trong module documentation | Mở mục giải thích SKU của module |
-| `product id` | Search tag trong class documentation | Mở đoạn `product id` của class |
-| `stock keeping unit` | Search tag trong method documentation | Đi đến đoạn giải thích thuộc member `lookup` |
+| `com.example.catalog` | Example module or package | Results match the module/package and their paths |
+| `Catalog` | `Catalog` class | Opens the class page |
+| `lookup` | `lookup(String)` method | Jumps to the member on the class page |
+| `order lookup` | Search tag in module documentation | Opens the module page at the term's explanation |
+| `SKU` | Search tag in module documentation | Opens the module's SKU explanation entry |
+| `product id` | Search tag in class documentation | Opens the `product id` paragraph of the class |
+| `stock keeping unit` | Search tag in method documentation | Jumps to the explanation on the `lookup` member |
 
-Giao diện có thể phân loại hoặc xếp hạng kết quả khác nhau theo JDK và chuỗi đang nhập. Điều kiểm thử cần khẳng định là **mục được tìm thấy và liên kết trỏ đúng nội dung**; không chốt rằng mục đó luôn là gợi ý thứ nhất hay có màu sắc/vị trí chính xác.
+The UI may categorize or rank results differently depending on the JDK version and typed query. What tests should assert is that **the entry is found and its link points to the right content**; do not assert that it is always the first suggestion or has fixed styling/position.
 
-### 6.1. Hành vi nhập liệu và khớp kết quả
+### 6.1. Input Behavior and Result Matching
 
-Đặc tả tìm kiếm hiện đại hỗ trợ một số hành vi tiện dụng:
+The modern search specification supports several convenient behaviors:
 
-1. **Khớp tên hoặc phần đầu tên:** Khi nhập một tiền tố hợp lệ, Javadoc có thể trả type/member có tên tương ứng. Đừng kỳ vọng mọi đoạn con nằm giữa một từ đều khớp như full-text search.
-2. **CamelCase:** Với identifier Java như `InputStream`, có thể tìm bằng dạng viết tắt các ranh giới chữ hoa, ví dụ `InpStr`. Tính năng này hữu ích với tên API dài.
-3. **Dấu phân cấp:** Dấu `.` và `/` giúp truy vấn theo cấu trúc type/package/module khi cần phân biệt tên trùng.
-4. **Nhiều từ:** Search xét chuỗi truy vấn gồm nhiều từ theo quy tắc thứ tự và ranh giới từ. Ví dụ `order lookup` khớp nhãn search tag đã khai báo đúng cụm đó.
-5. **Chữ hoa/chữ thường:** Tìm kiếm có cơ chế ưu tiên cho cách viết khớp chính xác hơn; việc xếp hạng không nên được dùng như tiêu chí đúng/sai duy nhất.
+1. **Name or prefix matching:** Typing a valid prefix allows Javadoc to return matching type/member names. Do not expect arbitrary mid-word substrings to match like a full-text search engine.
+2. **CamelCase:** For Java identifiers like `InputStream`, you can search using uppercase boundary abbreviations such as `InpStr`. This helps with long API names.
+3. **Hierarchy separators:** `.` and `/` help qualify queries by type/package/module structure when disambiguating colliding names.
+4. **Multiple words:** Search evaluates multi-word queries according to ordering and word-boundary rules. For example, `order lookup` matches a search tag declared with that phrase.
+5. **Case sensitivity:** Search favors closer case matches in ranking; ranking should not be treated as a strict pass/fail criterion.
 
-Nếu một thuật ngữ không tìm thấy, hãy kiểm tra trước tiên xem nó có thực sự được khai báo bằng `{@index}` hay chỉ xuất hiện trong văn xuôi. Sau đó kiểm tra module/package chứa nó đã được đưa vào build hay chưa, và thử duyệt `search-tags.html`.
+If a term is missing, first check whether it was actually declared with `{@index}` rather than just written in prose. Next check whether the containing module/package was included in the build, and try browsing `search-tags.html`.
 
-### 6.2. Search không thay thế bộ lọc nội dung tùy ý
+### 6.2. Search Does Not Replace Arbitrary Content Filtering
 
-Search không mặc định tìm mọi từ trong mô tả, comment mã nguồn, bài README bên ngoài hay các file không thuộc bộ Javadoc được sinh. Nếu tài liệu cần tìm “mã đơn hàng” nhưng bạn chỉ có khai báo Java tên `OrderRepository` và không gắn thuật ngữ tương ứng, người đọc có thể không thấy kết quả trực tiếp khi gõ cụm nghiệp vụ đó.
+By default, Search does not index every word in prose descriptions, code comments, external READMEs, or files outside the generated Javadoc set. If readers need to look up "mã đơn hàng" ("order id") while you only have a Java declaration named `OrderRepository` without tagging the corresponding term, they may not see a direct hit when typing that business phrase.
 
-Dùng `{@index}` để tạo **entrypoint tìm kiếm có chủ đích**, ví dụ:
+Use `{@index}` to create **intentional search entry points**, for example:
 
 ```java
 /**
@@ -266,129 +266,129 @@ public final class InventoryReport {
 }
 ```
 
-Đây là **đoạn minh họa rời**, không phải một file/module hoàn chỉnh. Nếu “stock report” là tên người dùng thực sự nhập, index tag giúp họ đến đúng nơi giải thích thay vì phải biết trước tên `InventoryReport`.
+This is a **standalone illustrative snippet**, not a complete file or module. If "stock report" is what users actually type, the index tag guides them straight to the explanation without forcing them to guess `InventoryReport`.
 
-## 7. Quy tắc thiết kế search tags cho API mô-đun
+## 7. Designing Search Tags for Modular APIs
 
-Thêm càng nhiều `{@index}` không nhất thiết làm Search tốt hơn. Một chỉ mục hữu ích phải có từ khóa rõ nghĩa, vị trí giải thích đúng và ít trùng lặp.
+Adding more `{@index}` tags does not automatically improve Search. A useful index has clear keywords, accurate explanatory targets, and minimal duplication.
 
-### 7.1. Chọn từ khóa
+### 7.1. Choosing Keywords
 
-- **Từ vựng thực sự của người đọc:** “order lookup”, “product id”, “SKU”, “stock keeping unit”. Không buộc người đọc đoán tên class.
-- **Cụm từ đủ đặc trưng:** Ưu tiên `"order lookup"` hơn từ `lookup` chung chung nếu nhiều API đều có lookup.
-- **Viết tắt có chú giải:** `{@index SKU Stock Keeping Unit}` giúp người đọc hiểu một nhãn ngắn.
-- **Nhất quán với glossary:** Chọn một cách gọi chính cho cùng khái niệm; thêm alias khi người dùng có hai cách gọi phổ biến và cả hai đều có giá trị tra cứu.
-- **Không nhồi từ:** Mỗi term nên dẫn đến nội dung có giải thích thực sự, không lặp cùng từ khóa ở mọi class chỉ để tăng kết quả.
+- **Users' real vocabulary:** "order lookup", "product id", "SKU", "stock keeping unit". Do not force readers to guess class names.
+- **Specific phrases:** Prefer `"order lookup"` over a generic `lookup` if many APIs have lookup methods.
+- **Acronyms with explanations:** `{@index SKU Stock Keeping Unit}` helps readers understand a short label.
+- **Consistency with a glossary:** Pick one canonical phrasing per concept; add an alias when users commonly search two variants and both add value.
+- **Avoid keyword stuffing:** Each term should point to content that actually explains it, rather than repeating the same keyword across every class just to boost hits.
 
-### 7.2. Vị trí và quyền hiển thị
+### 7.2. Placement and Visibility
 
-| Nội dung giải thích | Nên đặt ở đâu? | Vì sao |
+| Explanatory Content | Where to Place | Why |
 | --- | --- | --- |
-| Ý nghĩa và phạm vi khái niệm chung | `module-info.java` | Người dùng tìm được thuật ngữ ngay từ tổng quan module |
-| Khái niệm đại diện bởi một kiểu | Javadoc của class/interface | Có bối cảnh type và liên kết member |
-| Hành vi cụ thể, tình huống hoặc thuật toán của method | Javadoc ngay trên method | Link dẫn đến chỗ áp dụng cụ thể |
-| Quy ước chung cho một package | `package-info.java` | Vừa đủ chi tiết, tránh dồn mọi thứ vào module |
+| General concept meaning and scope | `module-info.java` | Users find the term directly from the module overview |
+| Concept represented by a single type | Class/interface Javadoc | Provides type context and member links |
+| Specific behavior, scenario, or method algorithm | Javadoc on the method itself | Link goes straight to the concrete application |
+| Package-wide conventions | `package-info.java` | Appropriate granularity without crowding the module page |
 
-Nếu bạn ghi `{@index}` trong một khai báo không được đưa vào tài liệu do scope/visibility/build chọn, đừng kỳ vọng mục đó xuất hiện trong chỉ mục đã xuất. Ví dụ, module không được đưa vào `--module` hoặc API bị loại khỏi tài liệu sẽ không tự có search entry cho đoạn comment bị bỏ qua.
+If you put `{@index}` inside a declaration excluded by build scope or visibility filters, do not expect that entry to appear in the generated index. For example, a module omitted from `--module` or an API excluded from the docs will not emit search entries for skipped comments.
 
-### 7.3. Từ khóa nhiều ngôn ngữ
+### 7.3. Multilingual Keywords
 
-Với bộ tài liệu tiếng Việt, có thể đặt thuật ngữ tiếng Việt trong `{@index "tra cứu mã hàng" ...}` khi đó đúng là cách người đọc sẽ tìm. Nên kiểm tra thực tế khi nhập dấu tiếng Việt vì hành vi chuẩn hóa dấu, ký tự Unicode và phân tích truy vấn phụ thuộc đặc tả/cài đặt. Nếu tài liệu vận hành đồng thời tiếng Việt và tiếng Anh, ghi rõ từ khóa chuẩn và alias cần thiết, tránh chỉ dịch tên ngầm mà không đánh dấu chúng.
+For Vietnamese documentation, you can place Vietnamese terms inside `{@index "tra cứu mã hàng" ...}` when that is how readers will search. Test real input with Vietnamese diacritics, because accent normalization, Unicode characters, and query tokenization depend on the specification/implementation. If the documentation supports both Vietnamese and English, document the canonical keywords and needed aliases explicitly rather than leaving terms implicitly translated without tags.
 
-Không tạo “alias” bằng cách thay đổi tên class hoặc package chỉ để Search khớp. Dùng `{@index}` là cách thêm từ khóa mà **không phải thay đổi API nhị phân**.
+Do not create "aliases" by renaming classes or packages merely to satisfy Search. `{@index}` lets you add search keywords **without changing the binary API**.
 
-## 8. Kiểm tra chất lượng trước khi xuất bản
+## 8. Quality Checks Before Publishing
 
-Kiểm thử Javadoc có hai lớp khác nhau.
+Javadoc verification has two distinct layers.
 
-**Lớp 1 — build và kết quả tĩnh:**
+**Layer 1 — Build and static artifacts:**
 
-- Chạy `javadoc` với đúng module và kiểm tra exit code; xử lý warning/error của Javadoc.
-- Dùng `-Xdoclint:all` hoặc chính sách doclint phù hợp để phát hiện vấn đề cú pháp và tham chiếu.
-- Xác nhận tồn tại module summary, class page, `Index` và `Search Tags`.
-- Kiểm tra bốn term của bài thực sự có trong nội dung/chỉ mục sinh ra; dấu tiếng Việt không bị lỗi encoding.
-- Click liên kết từ trang chỉ mục để xác nhận về đúng **đoạn đặt `{@index}`**.
+- Run `javadoc` with the right modules and check the exit code; address Javadoc warnings and errors.
+- Use `-Xdoclint:all` or an appropriate doclint policy to catch syntax and reference issues.
+- Confirm that module summary, class pages, `Index`, and `Search Tags` exist.
+- Check that the lesson's four terms are present in the generated content/index and that Vietnamese diacritics have no encoding corruption.
+- Click links from the index page to verify they jump to the exact **paragraph containing `{@index}`**.
 
-**Lớp 2 — kiểm tra trên trình duyệt thật:**
+**Layer 2 — Real browser testing:**
 
-- Mở tài liệu với JavaScript đã bật.
-- Gõ tên module, class, member, và ít nhất hai custom search tags.
-- Kiểm tra kết quả điều hướng đúng, kể cả khi có overload hoặc nhiều module có tên tương tự.
-- Thử điều hướng bằng bàn phím và khả năng đọc trên màn hình cỡ nhỏ nếu là yêu cầu sản phẩm.
-- Thử một lần khi JavaScript bị tắt để bảo đảm chỉ mục HTML vẫn là cách duyệt hỗ trợ.
+- Open the documentation with JavaScript enabled.
+- Type a module name, class name, member name, and at least two custom search tags.
+- Verify navigation accuracy, including overloaded methods or similarly named modules.
+- Test keyboard navigation and readability on small screens if required by product standards.
+- Test once with JavaScript disabled to ensure the HTML index remains a viable fallback.
 
-Với bộ test tự động, có thể kiểm tra sự có mặt của từ khóa trong HTML/tài nguyên sinh ra, nhưng **đừng dùng đường dẫn `tag-search-index.js` và khóa JSON nội bộ như một API ổn định lâu dài**. Kiểm tra URL và trải nghiệm người dùng sẽ bền hơn qua các lần nâng JDK.
+In automated tests, you can check for the presence of keywords in generated HTML/assets, but **do not treat `tag-search-index.js` paths and internal JSON keys as a stable long-term API**. Checking public URLs and user-facing behavior holds up much better across JDK upgrades.
 
-### 8.1. Vì sao phải chạy `javadoc` trong CI?
+### 8.1. Why Run `javadoc` in CI?
 
-Source Java vẫn có thể biên dịch dù Javadoc chứa thuật ngữ sai, link hỏng, tag chưa đóng hoặc một package/module bị bỏ sót khỏi tập tài liệu. Biên dịch bằng `javac` giúp kiểm tra mã, còn tạo tài liệu trong CI giúp xác minh hành vi của **doclet** và scope tài liệu thực sự xuất bản.
+Java sources can still compile even when Javadoc contains wrong terms, broken links, unclosed tags, or an omitted package/module. Compiling with `javac` checks the code, while running documentation generation in CI verifies **doclet** behavior and the actually published documentation scope.
 
-Ví dụ yêu cầu nghiệm thu thực tế:
+Example acceptance test cases:
 
-| Ca kiểm tra | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Có `{@index "order lookup"}` ở module | Search Tags có nhãn `order lookup` dẫn tới trang module |
-| Có `{@index SKU ...}` ở module | Search Tags có nhãn `SKU` và mô tả liên quan |
-| Có `{@index "product id" ...}` ở class | Entry trỏ vào trang class `Catalog` |
-| Có `{@index "stock keeping unit" ...}` ở method | Entry trỏ tới đoạn method `lookup(String)` |
-| Gõ `Catalog` | Tìm được type, không cần index tag riêng cho tên class |
-| Gõ `lookup` | Tìm được phương thức public trong tài liệu |
-| Bỏ module khỏi input build | Module và những tag chỉ có trong module bị loại không xuất hiện |
-| Dùng browser với JS tắt | Hộp Search không hoạt động, nhưng Index HTML vẫn giúp duyệt |
-| Thay đổi JDK, rebuild | Các mục/đường dẫn người dùng cần vẫn hoạt động; không so sánh cố định cấu trúc JS |
+| `{@index "order lookup"}` on module | Search Tags lists `order lookup`, linking to the module page |
+| `{@index SKU ...}` on module | Search Tags lists `SKU` with its description |
+| `{@index "product id" ...}` on class | Entry points to the `Catalog` class page |
+| `{@index "stock keeping unit" ...}` on method | Entry points to the `lookup(String)` method section |
+| Typing `Catalog` | Finds the type without needing a separate index tag for the class name |
+| Typing `lookup` | Finds the public method in the docs |
+| Removing the module from build inputs | The module and tags unique to it no longer appear |
+| Browser with JS disabled | Search box does not work, but the HTML Index still allows browsing |
+| Upgrading JDK and rebuilding | User-facing entries and URLs still work; avoid brittle assertions on JS structure |
 
-## 9. Các lỗi phổ biến
+## 9. Common Mistakes
 
-| Vấn đề | Nguyên nhân | Hướng xử lý |
+| Issue | Cause | Resolution |
 | --- | --- | --- |
-| Gõ thuật ngữ có trong đoạn mô tả nhưng Search không ra | Text chưa tạo **search tag** và không phải tên API được lập chỉ mục | Thêm `{@index "thuật ngữ"}` gần vị trí giải thích |
-| Dùng `@index` đứng đầu dòng như block tag | Cú pháp không đúng với inline tag `{@index}` | Dùng đầy đủ cặp `{...}` nằm trong Javadoc |
-| Viết `{@index order lookup}` với ý định index cả hai từ | Không trích dẫn phrase, nên chỉ `order` là từ khóa, phần sau có thể thành description | Dùng `{@index "order lookup"}` |
-| Mô tả quá chung chung | Kết quả Search khó phân biệt các term | Viết mô tả ngắn có ý nghĩa, đặt tag đúng ngữ cảnh |
-| Có tag trong `//` hoặc `/* ... */` thường | Standard Doclet không xử lý nó như tài liệu API | Viết trong `/** ... */` gắn với khai báo |
-| Tag trong code của module khác không thấy trong HTML | Module/type không được đưa vào tập build Javadoc | Kiểm tra `--module`, source path và phạm vi API |
-| `{@index}` sinh link đến trang “không đúng” | Tag đặt ở vị trí quá rộng hoặc thiếu ngữ cảnh | Chuyển tag đến đoạn mô tả chính xác hơn |
-| Tìm kiếm trống sau triển khai trang web | JavaScript hoặc asset của Search thiếu/bị chặn; đường dẫn tài nguyên lỗi | Xuất bản toàn bộ thư mục `docs`, kiểm tra tab Console/Network và cấu hình CSP |
-| Search không hoạt động khi JS bị tắt | Tìm kiếm tương tác phụ thuộc JavaScript | Cho người đọc dùng chỉ mục A–Z HTML |
-| Chỉ kiểm tra file `tag-search-index.js` của một bản JDK | Đó là artifact implementation, không phải giao diện API ổn định | Kiểm tra chức năng và đường dẫn HTML từ bản dựng thực tế |
-| Các mục bị trùng và gây nhiễu | Lặp tag ở nhiều chỗ không có nội dung mới | Chọn vị trí chuẩn và quy tắc đặt term |
-| Thuật ngữ tiếng Việt bị sai dấu | Source/output charset hoặc cơ chế kiểm thử chưa nhất quán | Chốt UTF-8, chạy với `-encoding`/`-charset` và kiểm tra trình duyệt |
+| Typing a term present in a description yields no Search result | Prose does not create a **search tag** and is not an indexed API name | Add `{@index "term"}` near the explanation |
+| Writing `@index` at the start of a line like a block tag | Invalid syntax for the `{@index}` inline tag | Use the full `{...}` form inside Javadoc |
+| Writing `{@index order lookup}` intending to index both words | Without quotes, only `order` is the term and the rest becomes the description | Use `{@index "order lookup"}` |
+| Description is too vague | Hard to distinguish terms in Search results | Write a concise, meaningful description and place the tag in context |
+| Tag placed inside regular `//` or `/* ... */` comments | Standard Doclet does not process them as API documentation | Write inside `/** ... */` attached to a declaration |
+| Tag in another module's code does not appear in HTML | Module/type was not included in the Javadoc build set | Check `--module`, source path, and API scope |
+| `{@index}` links to the "wrong" page | Tag placed in too broad a scope or lacking context | Move the tag to the exact explanatory paragraph |
+| Search is empty after deploying the site | Search JavaScript or assets are missing/blocked; broken asset paths | Publish the entire `docs` directory, check Console/Network tabs and CSP |
+| Search fails when JS is disabled | Interactive search requires JavaScript | Direct readers to the HTML A–Z Index |
+| Testing only `tag-search-index.js` from one JDK version | That is an implementation artifact, not a stable API | Verify user-facing functionality and HTML paths from real builds |
+| Duplicate, noisy entries | Same tag repeated in multiple spots without adding new content | Pick a canonical location and establish term guidelines |
+| Corrupted diacritics in Vietnamese terms | Inconsistent source/output charsets or test tooling | Standardize on UTF-8, pass `-encoding`/`-charset`, and verify in a browser |
 
-**Lưu ý về `-noindex`:** tùy chọn của Standard Doclet này yêu cầu không sinh chỉ mục. Không dùng nó cho quy trình xuất bản cần Index và trải nghiệm tra cứu mặc định; nếu tài liệu thiếu trang Index, hãy kiểm tra tùy chọn build trước khi tìm lỗi ở `{@index}`.
+**Note on `-noindex`:** this Standard Doclet option disables index generation. Do not use it in publishing pipelines that need Index and default search functionality; if documentation lacks the Index page, check build flags before debugging `{@index}`.
 
-## 10. Bài tập thực hành
+## 10. Hands-On Exercises
 
-1. Tạo đúng cấu trúc module và hai source file của mục 5, chạy `javadoc`.
-2. Mở trang module, tìm `order lookup` và `SKU` bằng hộp Search; kiểm tra mỗi kết quả dẫn đến đoạn giải thích chính xác.
-3. Mở trang class, nhập `product id` và `stock keeping unit`; kiểm tra mốc liên kết và vị trí method.
-4. Thử nhập `Catalog` và `lookup`, so sánh kết quả tên API với kết quả custom search tags.
-5. Thêm một thuật ngữ nghiệp vụ khác bằng `{@index "catalog export" Xuất dữ liệu danh mục}` ở đoạn phù hợp, rebuild và kiểm tra chỉ mục.
-6. Xóa thử tag mới trong source rồi rebuild từ output sạch; xác minh mục mới không còn được lập chỉ mục, trong khi tên class/method vẫn tra được.
-7. Chạy test trong trình duyệt có JavaScript rồi tắt JavaScript; so sánh Search tương tác với A–Z Index.
+1. Create the exact module layout and two source files from Section 5, then run `javadoc`.
+2. Open the module page and search for `order lookup` and `SKU` using the Search box; verify that each result leads to the exact explanatory paragraph.
+3. Open the class page and type `product id` and `stock keeping unit`; verify the anchors and method position.
+4. Try typing `Catalog` and `lookup`, comparing API name results with custom search tag results.
+5. Add another business term using `{@index "catalog export" Xuất dữ liệu danh mục}` in an appropriate section, rebuild, and check the index.
+6. Remove the new tag from source and rebuild from a clean output directory; confirm the new entry is no longer indexed while class/method names remain searchable.
+7. Test in a browser with JavaScript enabled and then disabled; compare interactive Search with the A–Z Index.
 
-Không sửa trực tiếp HTML hay JS sinh ra để hoàn thành bài tập: đầu vào bền vững là **Javadoc comment trong source**.
+Do not edit generated HTML or JS directly to complete the exercises: the sustainable source of truth is **Javadoc comments in source files**.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Người dùng tìm `"order lookup"` nhưng source chỉ có method `lookup(String)`, chưa có `{@index}`. Vì sao không bảo đảm kết quả cho cả cụm từ?
+**Question 1.** A user searches for `"order lookup"`, but the source only has method `lookup(String)` with no `{@index}`. Why is a match for the full phrase not guaranteed?
 
-**Câu 2.** Viết thẻ lập chỉ mục chính xác cho cụm hai từ `product id`, có mô tả “Mã sản phẩm”.
+**Question 2.** Write the exact index tag for the two-word phrase `product id` with the description "Mã sản phẩm".
 
-**Câu 3.** Khác nhau giữa `{@index "product id"}` và `{@link Catalog}` là gì?
+**Question 3.** What is the difference between `{@index "product id"}` and `{@link Catalog}`?
 
-**Câu 4.** Nên đặt từ khóa dùng chung toàn module trong `module-info.java` hay phân tán ở mọi method?
+**Question 4.** Should a module-wide keyword be placed in `module-info.java` or scattered across every method?
 
-**Câu 5.** Khi Javadoc tìm thấy đúng thuật ngữ nhưng link đến đoạn không liên quan, nên sửa file JavaScript đã sinh hay sửa vị trí tag trong source?
+**Question 5.** When Javadoc finds the right term but links to an unrelated paragraph, should you edit the generated JavaScript file or move the tag in the source?
 
-**Câu 6.** Nếu người dùng tắt JavaScript thì còn cách nào để duyệt chỉ mục?
+**Question 6.** If a user disables JavaScript, how can they still browse the index?
 
-**Đáp án gợi ý:** (1) Search dùng chỉ mục API/search tags thay vì quét toàn văn; (2) `{@index "product id" Mã sản phẩm}`; (3) `{@index}` thêm mục tìm và mốc còn `{@link}` liên kết khai báo Java; (4) đặt ở module khi nội dung giải thích là tổng quan module; (5) sửa tag trong source rồi rebuild; (6) dùng A–Z Index HTML được tạo nếu build không vô hiệu hóa index.
+**Suggested answers:** (1) Search queries the API/search-tag index rather than performing full-text prose scanning; (2) `{@index "product id" Mã sản phẩm}`; (3) `{@index}` adds a search entry and anchor whereas `{@link}` links to a Java declaration; (4) place it on the module when the explanation covers the module overview; (5) fix the tag in the source code and rebuild; (6) use the generated HTML A–Z Index provided index generation was not disabled.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
 - [Oracle JDK 24 — Documentation Comment Specification: inline tag `{@index}`](https://docs.oracle.com/en/java/javase/24/docs/specs/javadoc/doc-comment-spec.html)
 - [Oracle JDK 24 — Javadoc Search Specification](https://docs.oracle.com/en/java/javase/24/docs/specs/javadoc/javadoc-search-spec.html)
 - [Oracle JDK 24 — Javadoc Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javadoc.html)
 - [Oracle JDK 24 — Javadoc API Help](https://docs.oracle.com/en/java/javase/24/docs/api/help-doc.html)
 
-Một tài liệu mô-đun dễ tra cứu cần hai lớp bổ sung cho nhau: **chỉ mục tự động theo tên khai báo Java** và **các từ khóa nghiệp vụ có chủ đích bằng `{@index}`**. Khi xây dựng tài liệu bằng Javadoc hiện đại và kiểm tra cả trang kết quả lẫn liên kết đích, người đọc có thể tìm được thông tin mà không cần biết trước cấu trúc package hoặc tên class.
+Easy-to-search module documentation needs two complementary layers: **automatic indexing of Java declaration names** and **deliberate domain keywords via `{@index}`**. When you build docs with modern Javadoc and verify both search results and destination anchors, readers can find information without knowing package layouts or class names in advance.

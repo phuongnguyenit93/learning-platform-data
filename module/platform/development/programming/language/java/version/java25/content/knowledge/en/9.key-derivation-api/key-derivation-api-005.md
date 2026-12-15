@@ -1,50 +1,50 @@
-# Phân biệt các bước extract, expand và kết hợp extract với expand
+# Distinguishing Extract, Expand, and Combined Extract-then-Expand Steps
 
-## 1. Vì sao cần hiểu ba cách dẫn xuất khóa?
+## 1. Why Understand the Three Key Derivation Modes?
 
-Một ứng dụng thường bắt đầu với một bí mật gốc (shared secret từ trao đổi khóa, material từ thiết bị bảo mật hoặc một nguồn khóa được quản lý). Từ nguồn đó, hệ thống cần tạo các khóa riêng cho từng mục đích: mã hóa dữ liệu, xác thực thông điệp, bảo vệ một phiên hoặc phân tách các thành phần trong một giao thức. Nếu tự cắt chuỗi byte, nối chuỗi tùy ý hoặc gọi HMAC theo cách không thống nhất, rất dễ tạo ra các khóa có quan hệ không mong muốn hoặc không tương thích với bên còn lại.
+An application often starts with a root secret (a shared secret from key exchange, material from a security device, or a managed key source). From that source, the system must create separate keys for each purpose: encrypting data, authenticating messages, protecting a session, or isolating components within a protocol. Manually slicing byte strings, concatenating strings arbitrarily, or calling HMAC inconsistently makes it easy to introduce unintended relationships between keys or break compatibility with the peer.
 
-Java 25 đưa **Key Derivation Function API** vào nền tảng qua **JEP 510**. API này đã là tính năng chính thức, không còn yêu cầu preview. Trong Java SE 25, thuật toán HKDF theo RFC 5869 có các tên chuẩn `HKDF-SHA256`, `HKDF-SHA384` và `HKDF-SHA512`. Với HKDF, quy trình được chia thành hai bước có mục đích khác nhau:
+Java 25 brings the **Key Derivation Function API** into the platform via **JEP 510**. This API is now an official feature and no longer requires preview flags. In Java SE 25, HKDF per RFC 5869 has the standard names `HKDF-SHA256`, `HKDF-SHA384`, and `HKDF-SHA512`. With HKDF, the process is divided into two steps with distinct purposes:
 
-- **Extract**: chuẩn hóa input keying material (IKM) thành một pseudorandom key (PRK).
-- **Expand**: dùng PRK và ngữ cảnh ứng dụng để sinh output keying material (OKM) với độ dài cần thiết.
-- **Extract-then-Expand**: thực hiện hai bước liên tiếp trong một lần gọi, là lựa chọn phổ biến khi bắt đầu từ shared secret hoặc IKM chưa được chuẩn hóa thành PRK.
+- **Extract**: normalizes input keying material (IKM) into a pseudorandom key (PRK).
+- **Expand**: uses PRK and application context to generate output keying material (OKM) of the required length.
+- **Extract-then-Expand**: executes both steps consecutively in a single call, the common choice when starting from a shared secret or IKM not yet normalized into a PRK.
 
-Bài **Phân biệt các bước extract, expand và kết hợp extract với expand** thuộc chương **API dẫn xuất khóa** của học phần **JAVA_VERSION_JAVA25**. Học phần khám phá các khả năng Java 25 còn áp dụng trong phát triển hiện đại, gồm compact source files, module imports, flexible constructor bodies, `ScopedValue`, KDF API, AOT cache, JFR và đánh giá nâng cấp JDK. Bài này tập trung vào cách lựa chọn đúng từng chế độ HKDF và cách gọi API Java 25 hiện hành.
+The lesson **Distinguishing Extract, Expand, and Combined Extract-then-Expand Steps** belongs to the **Key Derivation API** chapter of module **JAVA_VERSION_JAVA25**. The module explores Java 25 capabilities still applicable in modern development, including compact source files, module imports, flexible constructor bodies, `ScopedValue`, KDF API, AOT cache, JFR, and JDK upgrade evaluation. This lesson focuses on choosing the right HKDF mode and calling the current Java 25 API.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Can
 
-1. Giải thích vai trò của IKM, salt, PRK, info và OKM.
-2. Chọn `extractOnly` khi cần tạo PRK có thể tái sử dụng trong nhiều phép Expand.
-3. Chọn `expandOnly` khi đã có PRK đủ mạnh và chỉ cần tạo các khóa theo ngữ cảnh.
-4. Chọn `thenExpand` để thực hiện Extract và Expand liền nhau cho một mục đích.
-5. Sử dụng `KDF.getInstance`, `deriveKey`, `deriveData` và `HKDFParameterSpec` trong Java 25.
-6. Phân biệt key object với raw bytes, kiểm tra provider và giới hạn độ dài output.
-7. Tránh dùng HKDF như thuật toán băm mật khẩu hoặc tự thiết kế giao thức mật mã.
+1. Explain the roles of IKM, salt, PRK, info, and OKM.
+2. Choose `extractOnly` when creating a reusable PRK for multiple Expand operations.
+3. Choose `expandOnly` when a sufficiently strong PRK already exists and only context-bound keys are needed.
+4. Choose `thenExpand` to execute Extract and Expand back-to-back for a single purpose.
+5. Use `KDF.getInstance`, `deriveKey`, `deriveData`, and `HKDFParameterSpec` in Java 25.
+6. Distinguish key objects from raw bytes, verify providers, and check output length limits.
+7. Avoid using HKDF as a password hashing algorithm or designing custom cryptographic protocols.
 
-> **Phạm vi hiện hành:** các ví dụ dùng `javax.crypto.KDF` và `javax.crypto.spec.HKDFParameterSpec` đã final trong Java 25. Không sử dụng tên method từ bản preview cũ, không bật `--enable-preview` và không tự cài đặt HMAC/HKDF bằng vòng lặp trong mã ứng dụng.
+> **Current scope:** examples use `javax.crypto.KDF` and `javax.crypto.spec.HKDFParameterSpec`, finalized in Java 25. Do not use method names from older previews, do not enable `--enable-preview`, and do not implement HMAC/HKDF loops manually in application code.
 
-## 2. Nền tảng: KDF và HKDF giải quyết vấn đề gì?
+## 2. Background: What Do KDF and HKDF Solve?
 
-### 2.1. KDF không phải hàm băm thông thường
+### 2.1. A KDF Is Not an Ordinary Hash Function
 
-Một hàm băm như SHA-256 nhận dữ liệu và tạo digest. KDF có một mục tiêu khác: **dẫn xuất material cho khóa mật mã từ nguồn đầu vào và ngữ cảnh**, theo một quy trình có phân tích bảo mật.
+A hash function such as SHA-256 takes data and produces a digest. A KDF has a different goal: **deriving cryptographic keying material from an input source and context**, via a cryptographically analyzed process.
 
-Ví dụ, sau một phép trao đổi khóa Diffie–Hellman, hai bên có thể thu được cùng một shared secret. Shared secret đó là đầu vào quan trọng, nhưng giao thức thường không nên dùng trực tiếp cùng một byte sequence cho tất cả mục đích. KDF có thể tạo khóa mã hóa và khóa xác thực riêng, có ngữ cảnh rõ ràng.
+For example, after a Diffie–Hellman key exchange, two parties obtain the same shared secret. That shared secret is a critical input, yet protocols generally should not use the exact same byte sequence directly for all purposes. A KDF can generate separate encryption and authentication keys with explicit contexts.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| IKM (Input Keying Material) | Bí mật đầu vào cần xử lý | Shared secret từ ECDH/X25519, secret từ KEM |
-| Salt | Giá trị bổ trợ cho bước Extract; thường không cần bí mật | Salt ngẫu nhiên hoặc nonce công khai theo giao thức |
-| PRK (Pseudorandom Key) | Kết quả chuẩn hóa của Extract | Khóa trung gian có độ dài HashLen |
-| Info | Ngữ cảnh ứng dụng/giao thức cho Expand | `app-v1/encryption/aes-256-gcm` |
-| OKM (Output Keying Material) | Byte/key được dẫn xuất cho mục đích cuối | AES key 256-bit, HMAC key |
+| IKM (Input Keying Material) | Input secret to process | Shared secret from ECDH/X25519, secret from KEM |
+| Salt | Helper value for the Extract step; usually need not be secret | Random salt or public nonce per protocol |
+| PRK (Pseudorandom Key) | Normalized result of Extract | Intermediate key of length HashLen |
+| Info | Application/protocol context for Expand | `app-v1/encryption/aes-256-gcm` |
+| OKM (Output Keying Material) | Derived bytes/key for the final purpose | 256-bit AES key, HMAC key |
 
-**Không nhầm IKM với mật khẩu người dùng.** HKDF được thiết kế cho key material có entropy phù hợp, không làm chậm quá trình đoán mật khẩu và không phải password hashing/KDF chuyên dụng. Với mật khẩu, hãy dùng password hashing/password-based derivation phù hợp như Argon2id, scrypt hoặc PBKDF2 theo yêu cầu hệ thống; trong JCA, PBKDF2 được cung cấp qua `SecretKeyFactory` chứ không phải ba thuật toán HKDF của `KDF`.
+**Do not confuse IKM with a user password.** HKDF is designed for keying material with adequate entropy; it does not slow down password guessing and is not password hashing or a dedicated password KDF. For passwords, use appropriate password hashing/password-based derivation such as Argon2id, scrypt, or PBKDF2 per system requirements; in JCA, PBKDF2 is provided via `SecretKeyFactory` rather than `KDF`'s three HKDF algorithms.
 
-### 2.2. HKDF là một KDF hai giai đoạn
+### 2.2. HKDF Is a Two-Stage KDF
 
-RFC 5869 định nghĩa HKDF theo mô hình HMAC-based Extract-and-Expand:
+RFC 5869 defines HKDF according to the HMAC-based Extract-and-Expand model:
 
 ```mermaid
 flowchart LR
@@ -57,16 +57,16 @@ flowchart LR
     E --> OKM[Output Keying Material]
 ```
 
-Hai bước giải quyết hai việc khác nhau:
+The two steps solve two different tasks:
 
-- **Extract** tập trung entropy từ IKM thành PRK có định dạng/độ dài phù hợp với hàm băm HMAC đã chọn.
-- **Expand** tạo ra một hoặc nhiều đầu ra theo context, từ PRK đó.
+- **Extract** concentrates entropy from IKM into a PRK matching the format/length of the chosen HMAC hash function.
+- **Expand** generates one or more context-bound outputs from that PRK.
 
-RFC cho phép bỏ Extract khi đầu vào đã là một PRK đủ mạnh theo yêu cầu của giao thức. Tuy nhiên, không tự ý bỏ bước chỉ vì IKM “trông có vẻ ngẫu nhiên”; cần căn cứ vào đặc tả giao thức và nguồn tạo khóa.
+The RFC allows skipping Extract when the input is already a sufficiently strong PRK per protocol requirements. However, never skip the step arbitrarily just because IKM "looks random"; base that decision on the protocol specification and key generation source.
 
-### 2.3. Công thức để đọc kết quả đúng
+### 2.3. Formulas for Reading Results Accurately
 
-Với một hàm băm HMAC được chọn (ví dụ SHA-256), ký hiệu `HashLen` là số byte đầu ra của hàm băm. RFC 5869 mô tả:
+Given a selected HMAC hash function (e.g., SHA-256), let `HashLen` denote the hash output size in bytes. RFC 5869 describes:
 
 ```text
 HKDF-Extract(salt, IKM) -> PRK
@@ -79,43 +79,43 @@ N = ceil(L / HashLen)
 OKM = first L bytes of T(1) | T(2) | ... | T(N)
 ```
 
-Ở bước Extract, `salt` là khóa HMAC và `IKM` là dữ liệu được đưa vào HMAC. Không đảo hai đối số này. Ở bước Expand, `PRK` là khóa HMAC; `info` gắn kết quả với mục đích/ngữ cảnh cụ thể.
+In Extract, `salt` is the HMAC key and `IKM` is the data fed into HMAC. Do not swap these two arguments. In Expand, `PRK` is the HMAC key; `info` binds the result to a specific purpose/context.
 
-Các giới hạn quan trọng:
+Important bounds:
 
-- PRK đầu vào cho Expand phải có ít nhất `HashLen` byte.
-- `L` phải lớn hơn 0.
-- `L` không được vượt quá `255 × HashLen` theo RFC 5869.
-- Với HKDF-SHA256, `HashLen = 32` byte, nên giới hạn output là 8.160 byte.
-- `info` có thể rỗng theo RFC, nhưng trong ứng dụng thường nên cung cấp nhãn ngữ cảnh phân biệt mục đích.
+- Input PRK for Expand must be at least `HashLen` bytes.
+- `L` must be greater than 0.
+- `L` must not exceed `255 × HashLen` per RFC 5869.
+- With HKDF-SHA256, `HashLen = 32` bytes, so the output limit is 8,160 bytes.
+- `info` can be empty per the RFC, though applications should generally supply a context label separating purposes.
 
-### 2.4. Salt và info không có cùng vai trò
+### 2.4. Salt and Info Do Not Share the Same Role
 
-| Thuộc tính | Salt | Info |
+| Property | Salt | Info |
 |---|---|---|
-| Dùng ở bước | Extract | Expand |
-| Có phải bí mật? | Thường không; RFC định nghĩa salt là giá trị không bí mật | Không cần bí mật |
-| Mục tiêu | Hỗ trợ quá trình trích xuất PRK, tăng tính độc lập giữa các lần dùng | Phân tách kết quả theo ứng dụng, giao thức và mục đích |
-| Ví dụ | Nonce hoặc salt ngẫu nhiên theo giao thức | `service-A/v2/encryption-key` |
-| Có thể lặp? | Tùy thiết kế giao thức; không tự ý tái sử dụng nếu protocol quy định khác | Phải khác nhau giữa các mục đích cần tách biệt |
+| Step used in | Extract | Expand |
+| Secret? | Usually no; the RFC defines salt as a non-secret value | Does not need to be secret |
+| Purpose | Supports PRK extraction, increases independence across uses | Separates results by application, protocol, and purpose |
+| Example | Nonce or random salt per protocol | `service-A/v2/encryption-key` |
+| Repeatable? | Depends on protocol design; do not reuse arbitrarily if protocol states otherwise | Must differ between purposes needing separation |
 
-Salt không thay thế IKM và không phải “mật khẩu thứ hai”. Info không phải khóa bí mật; nó là dữ liệu context được đưa vào Expand để tạo domain separation. Nếu cùng một PRK được dùng để sinh AES key và HMAC key, phải dùng hai info label khác nhau.
+Salt does not replace IKM and is not a "second password." Info is not a secret key; it is context data fed into Expand to achieve domain separation. If the same PRK is used to generate an AES key and an HMAC key, two distinct info labels must be used.
 
-## 3. API dẫn xuất khóa trong Java 25
+## 3. Key Derivation Function API in Java 25
 
-### 3.1. Những kiểu chính
+### 3.1. Core Types
 
-| API | Package | Trách nhiệm |
+| API | Package | Responsibility |
 |---|---|---|
-| `KDF` | `javax.crypto` | Tạo đối tượng thực thi thuật toán KDF và gọi phép dẫn xuất |
-| `HKDFParameterSpec` | `javax.crypto.spec` | Mô tả chế độ Extract, Expand hoặc Extract-then-Expand |
-| `HKDFParameterSpec.Builder` | `javax.crypto.spec` | Tạo spec Extract hoặc ExtractThenExpand |
-| `HKDFParameterSpec.Extract` | `javax.crypto.spec` | Đầu vào cho Extract-only |
-| `HKDFParameterSpec.Expand` | `javax.crypto.spec` | PRK, info và độ dài cho Expand-only |
-| `HKDFParameterSpec.ExtractThenExpand` | `javax.crypto.spec` | Đầu vào cho cả hai bước |
-| `SecretKey` | `javax.crypto` | Đại diện key object được dẫn xuất hoặc dùng làm IKM/PRK |
+| `KDF` | `javax.crypto` | Instantiate a KDF algorithm implementation and invoke derivation |
+| `HKDFParameterSpec` | `javax.crypto.spec` | Describe Extract, Expand, or Extract-then-Expand mode |
+| `HKDFParameterSpec.Builder` | `javax.crypto.spec` | Build Extract or ExtractThenExpand specs |
+| `HKDFParameterSpec.Extract` | `javax.crypto.spec` | Inputs for Extract-only |
+| `HKDFParameterSpec.Expand` | `javax.crypto.spec` | PRK, info, and length for Expand-only |
+| `HKDFParameterSpec.ExtractThenExpand` | `javax.crypto.spec` | Inputs for both steps |
+| `SecretKey` | `javax.crypto` | Represents a derived key object or one used as IKM/PRK |
 
-Tạo đối tượng HKDF:
+Creating an HKDF instance:
 
 ```java
 import javax.crypto.KDF;
@@ -123,31 +123,31 @@ import javax.crypto.KDF;
 KDF hkdf = KDF.getInstance("HKDF-SHA256");
 ```
 
-Các tên thuật toán chuẩn trong Java SE 25:
+Standard algorithm names in Java SE 25:
 
-| Tên | HMAC/hash được dùng | HashLen |
+| Name | Underlying HMAC/Hash | HashLen |
 |---|---|---:|
-| `HKDF-SHA256` | HMAC-SHA-256 | 32 byte |
-| `HKDF-SHA384` | HMAC-SHA-384 | 48 byte |
-| `HKDF-SHA512` | HMAC-SHA-512 | 64 byte |
+| `HKDF-SHA256` | HMAC-SHA-256 | 32 bytes |
+| `HKDF-SHA384` | HMAC-SHA-384 | 48 bytes |
+| `HKDF-SHA512` | HMAC-SHA-512 | 64 bytes |
 
-Trong Oracle JDK 25, tài liệu provider liệt kê cả ba thuật toán HKDF trong `SunJCE`. Một Java implementation khác có thể cung cấp provider/thuật toán khác; hãy xác minh trên runtime thực tế bằng `KDF.getInstance(...)`. Không hard-code tên provider trong ứng dụng tổng quát nếu không có yêu cầu triển khai phần cứng/chính sách mật mã cụ thể.
+In Oracle JDK 25, provider documentation lists all three HKDF algorithms in `SunJCE`. Another Java implementation may offer different providers/algorithms; verify on the actual runtime using `KDF.getInstance(...)`. Do not hard-code a provider name in general-purpose applications unless there is a specific hardware deployment or cryptographic policy requirement.
 
-### 3.2. Hai cách nhận output
+### 3.2. Two Ways to Receive Output
 
 ```java
 SecretKey key = hkdf.deriveKey("AES", derivationSpec);
 byte[] raw = hkdf.deriveData(derivationSpec);
 ```
 
-- `deriveKey(alg, spec)` trả về `SecretKey` với thuật toán đích như `AES`, `HmacSHA256` hoặc `Generic`.
-- `deriveData(spec)` trả về byte array của output keying material. Phương thức có thể ném `UnsupportedOperationException` nếu material không thể trích xuất (ví dụ key được giữ trong phần cứng và không export được).
+- `deriveKey(alg, spec)` returns a `SecretKey` with a target algorithm such as `AES`, `HmacSHA256`, or `Generic`.
+- `deriveData(spec)` returns a byte array of output keying material. The method may throw `UnsupportedOperationException` if material cannot be extracted (e.g., keys held in hardware that cannot be exported).
 
-**Ưu tiên `deriveKey`** khi output là khóa sẽ dùng tiếp với `Cipher`, `Mac` hoặc một API JCA khác. Dạng `SecretKey` giúp provider giữ representation phù hợp, bao gồm trường hợp key không thể export. Chỉ dùng `deriveData` khi ứng dụng thực sự cần raw bytes và provider cho phép extract.
+**Prefer `deriveKey`** when the output is a key to be passed on to `Cipher`, `Mac`, or another JCA API. The `SecretKey` form allows the provider to retain an appropriate representation, including non-exportable keys. Only use `deriveData` when the application truly requires raw bytes and the provider permits extraction.
 
-### 3.3. Cách tạo parameter spec
+### 3.3. Creating Parameter Specs
 
-Java 25 cung cấp ba dạng đầu vào cho HKDF:
+Java 25 offers three input forms for HKDF:
 
 ```java
 // Extract-only
@@ -169,32 +169,32 @@ HKDFParameterSpec.ExtractThenExpand combinedSpec =
         .thenExpand(info, 32);
 ```
 
-`where`/`thenExpand` không thực hiện tính toán mật mã ngay; chúng xây dựng spec mô tả đầu vào. Phép dẫn xuất chỉ chạy khi truyền spec cho `deriveKey` hoặc `deriveData`.
+`extractOnly`/`thenExpand` do not perform cryptographic computation immediately; they build the spec describing the inputs. Derivation runs only when the spec is passed to `deriveKey` or `deriveData`.
 
-Builder cho phép gọi `addIKM` và `addSalt` nhiều lần, nhận cả `byte[]` và `SecretKey`. Cách này hữu ích khi IKM được ghép từ nhiều thành phần hoặc một phần đang nằm trong thiết bị mật mã không export được. Các phần được thêm vào được giữ theo thứ tự và implementation HKDF kết hợp chúng theo quy tắc của RFC.
+The builder allows calling `addIKM` and `addSalt` multiple times, accepting both `byte[]` and `SecretKey`. This is useful when IKM is assembled from multiple components or when part resides in a non-exportable cryptographic device. Added parts are preserved in order and the HKDF implementation combines them per RFC rules.
 
-## 4. Extract-only: chuẩn hóa IKM thành PRK
+## 4. Extract-only: Normalizing IKM into PRK
 
-### 4.1. Mục đích
+### 4.1. Purpose
 
-Extract-only thực hiện bước:
+Extract-only performs the step:
 
 ```text
 PRK = HMAC-Hash(salt, IKM)
 ```
 
-Kết quả PRK có độ dài bằng `HashLen` của thuật toán HKDF. Với HKDF-SHA256, PRK là 32 byte.
+The resulting PRK has length equal to `HashLen` of the HKDF algorithm. With HKDF-SHA256, PRK is 32 bytes.
 
-Chọn Extract-only khi:
+Choose Extract-only when:
 
-- IKM có thể chưa phân bố đồng đều hoặc được tạo từ một phép trao đổi khóa.
-- Bạn cần một PRK trung gian để thực hiện nhiều phép Expand với các info khác nhau.
-- Protocol định nghĩa rõ một giai đoạn Extract riêng và nhiều giai đoạn dẫn xuất con.
-- Bạn muốn giữ PRK dưới dạng `SecretKey` để tiếp tục sử dụng với provider mà không phải chuyển thành byte array.
+- IKM may not be uniformly distributed or came from a key exchange.
+- You need an intermediate PRK to run multiple Expand operations with different info values.
+- The protocol explicitly defines a separate Extract stage and multiple subkey derivation stages.
+- You want to keep PRK as a `SecretKey` for continued use with the provider without converting it into a byte array.
 
-Nếu IKM đã là một PRK đủ mạnh theo giao thức, có thể chỉ Expand. Đây là quyết định giao thức, không phải tối ưu hóa tùy tiện.
+If IKM is already a sufficiently strong PRK per protocol, Expand-only may be used. This is a protocol decision, not an arbitrary optimization.
 
-### 4.2. Java 25: tạo PRK bằng `extractOnly`
+### 4.2. Java 25: Creating PRK with `extractOnly`
 
 ```java
 import javax.crypto.KDF;
@@ -215,19 +215,19 @@ public final class ExtractExample {
                 .addSalt(salt)
                 .extractOnly();
 
-        // "Generic" là SecretKey algorithm dành cho key material tổng quát.
+        // "Generic" is the SecretKey algorithm for general-purpose keying material.
         return hkdf.deriveKey("Generic", params);
     }
 }
 ```
 
-`Generic` là tên thuật toán `SecretKey` tổng quát, thường dùng để biểu diễn key material đầu vào cho một phép dẫn xuất khác. Không dùng PRK này trực tiếp làm AES key hay HMAC key; PRK là **khóa trung gian** để Expand.
+`Generic` is a general-purpose `SecretKey` algorithm name, commonly used to represent keying material serving as input to another derivation. Do not use this PRK directly as an AES key or HMAC key; PRK is an **intermediate key** meant for Expand.
 
-Nếu chỉ cần raw bytes trong một test/lab, có thể gọi `hkdf.deriveData(params)` thay cho `deriveKey("Generic", params)`. Khi dùng raw bytes, ứng dụng phải tự chịu trách nhiệm lưu giữ và xóa bản sao phù hợp; key object không export được có thể khiến `deriveData` không khả dụng.
+If raw bytes are needed only in a test/lab, `hkdf.deriveData(params)` can be called instead of `deriveKey("Generic", params)`. When using raw bytes, the application is responsible for storing and clearing copies appropriately; non-exportable key objects may render `deriveData` unavailable.
 
-### 4.3. Salt có bắt buộc không?
+### 4.3. Is Salt Mandatory?
 
-RFC 5869 cho phép không cung cấp salt. Khi không có salt, HKDF-Extract sử dụng chuỗi zero có độ dài `HashLen`. Trong API, có thể tạo spec không gọi `addSalt`:
+RFC 5869 allows omitting salt. When no salt is given, HKDF-Extract uses a zero string of length `HashLen`. In the API, a spec can be built without calling `addSalt`:
 
 ```java
 HKDFParameterSpec.Extract params =
@@ -236,11 +236,11 @@ HKDFParameterSpec.Extract params =
         .extractOnly();
 ```
 
-Tuy vậy, nếu protocol có salt hoặc có thể tạo salt phù hợp, hãy tuân thủ protocol đó. Không tự bỏ salt chỉ vì API cho phép. Salt thường không cần giữ bí mật và có thể được truyền cùng dữ liệu phiên theo thiết kế.
+However, if the protocol defines a salt or can generate a suitable salt, follow that protocol. Do not drop salt merely because the API permits it. Salt usually does not need to be kept secret and can be transmitted alongside session data by design.
 
-### 4.4. Nhiều phần IKM và salt
+### 4.4. Multi-part IKM and Salt
 
-Builder cho phép ghép nhiều phần:
+The builder allows appending multiple parts:
 
 ```java
 HKDFParameterSpec.Extract params =
@@ -253,45 +253,45 @@ HKDFParameterSpec.Extract params =
         .extractOnly();
 ```
 
-Implementation HKDF kết hợp các IKM và salt theo thứ tự được thêm. Điều này đặc biệt hữu ích khi một phần IKM là `SecretKey` không export được từ hardware provider. Không tự ghép các thành phần theo một thứ tự tùy ý: thứ tự, label và encoding phải khớp với đặc tả giao thức của cả hai bên.
+The HKDF implementation combines IKM and salt parts in the order added. This is especially useful when part of the IKM is a non-exportable `SecretKey` from a hardware provider. Never assemble parts in an arbitrary order: order, labels, and encoding must match the protocol specification on both sides.
 
-### 4.5. Điều gì Extract không làm?
+### 4.5. What Does Extract Not Do?
 
-Extract không:
+Extract does not:
 
-- Mã hóa dữ liệu hoặc tạo ciphertext.
-- Tạo entropy mới từ nguồn đầu vào hoàn toàn không có entropy.
-- Thay thế một phép trao đổi khóa an toàn.
-- Tăng chi phí đoán mật khẩu theo kiểu password hashing.
-- Tự sinh một nhóm khóa cuối cùng cho từng mục đích.
+- Encrypt data or produce ciphertext.
+- Create new entropy from an input source with zero entropy.
+- Replace a secure key exchange.
+- Increase password-guessing cost like password hashing.
+- Directly produce a group of final purpose-specific keys.
 
-Extract chỉ tạo PRK từ IKM và salt theo HKDF. Nếu nguồn IKM bị lộ hoặc không đủ entropy, Extract không thể biến nó thành một bí mật mạnh hơn nguồn ban đầu.
+Extract only creates a PRK from IKM and salt per HKDF. If the IKM source is compromised or lacks sufficient entropy, Extract cannot make it stronger than the original source.
 
 
-## 5. Expand-only: tạo output từ một PRK đã có
+## 5. Expand-only: Creating Output from an Existing PRK
 
-### 5.1. Mục đích
+### 5.1. Purpose
 
-Expand-only thực hiện:
+Expand-only performs:
 
 ```text
 OKM = HKDF-Expand(PRK, info, L)
 ```
 
-Chế độ này phù hợp khi ứng dụng **đã có PRK** từ một bước Extract trước đó hoặc từ một giao thức đã quy định rõ cách tạo PRK. Nó không nhận IKM và salt; nó nhận PRK, info và độ dài output.
+This mode suits cases where the application **already has a PRK** from a prior Extract step or from a protocol that explicitly specifies PRK creation. It does not accept IKM or salt; it takes PRK, info, and output length.
 
-Dùng Expand-only khi:
+Use Expand-only when:
 
-- Một lần Extract đã tạo PRK, sau đó cần nhiều khóa con.
-- Hai bên đã có PRK theo đúng giao thức và cần dẫn xuất khóa theo label khác nhau.
-- IKM đầu vào đã là một pseudorandom key đủ mạnh theo contract giao thức, nên Extract không cần thiết.
-- Muốn tách bước chuẩn hóa secret khỏi bước tạo từng khóa mục đích.
+- A single Extract produced a PRK, and multiple subkeys are subsequently needed.
+- Both sides already share a PRK per the protocol and need to derive keys with different labels.
+- The input IKM is already a sufficiently strong pseudorandom key per the protocol contract, so Extract is unnecessary.
+- You want to separate the secret normalization step from generating individual purpose-bound keys.
 
-**Không truyền shared secret thô vào vị trí PRK chỉ để bỏ Extract.** PRK phải thỏa yêu cầu của HKDF Expand; thông thường nó là kết quả Extract.
+**Never pass a raw shared secret into the PRK position just to skip Extract.** PRK must meet HKDF Expand requirements; typically it is the output of Extract.
 
-### 5.2. Java 25: gọi `expandOnly`
+### 5.2. Java 25: Calling `expandOnly`
 
-Giả sử `prk` đã được tạo bằng Extract-only hoặc được cung cấp an toàn bởi một giao thức:
+Assuming `prk` was created via Extract-only or securely supplied by a protocol:
 
 ```java
 import javax.crypto.KDF;
@@ -314,13 +314,13 @@ public final class ExpandExample {
 }
 ```
 
-`HKDFParameterSpec.expandOnly(prk, info, 32)` mô tả phép Expand tạo 32 byte output. `deriveKey("AES", params)` yêu cầu kết quả được biểu diễn dưới dạng `SecretKey` thuật toán `AES`.
+`HKDFParameterSpec.expandOnly(prk, info, 32)` describes an Expand operation producing 32 output bytes. `deriveKey("AES", params)` requests the result represented as a `SecretKey` with algorithm `AES`.
 
-Nếu cần raw output bytes thay vì key object, dùng `deriveData(params)`. Với key không export được, phương thức raw data có thể không khả dụng; dùng `deriveKey` để giữ key ở dạng `SecretKey` nếu provider hỗ trợ.
+If raw output bytes are needed instead of a key object, use `deriveData(params)`. With non-exportable keys, the raw data method may be unavailable; use `deriveKey` to retain the key as a `SecretKey` if supported by the provider.
 
-### 5.3. `info` tạo domain separation
+### 5.3. `info` Creates Domain Separation
 
-Một PRK có thể tạo nhiều output. Để tránh sử dụng cùng một output cho nhiều mục đích, hãy đưa nhãn mục đích vào `info`:
+One PRK can produce multiple outputs. To avoid using the same output for multiple purposes, place purpose labels into `info`:
 
 ```java
 byte[] encryptionInfo =
@@ -340,41 +340,41 @@ SecretKey authenticationKey =
         HKDFParameterSpec.expandOnly(prk, authenticationInfo, 32));
 ```
 
-Hai phép Expand dùng chung PRK nhưng khác `info` và thuật toán đích. Điều này tạo các output theo ngữ cảnh riêng. Các nhãn trong ví dụ chỉ minh họa; trong giao thức thực, cả hai bên phải thống nhất **chính xác byte sequence** của info, bao gồm encoding, thứ tự trường, version và role nếu có.
+Both Expand calls share the same PRK but differ in `info` and target algorithm. This produces outputs bound to separate contexts. The labels in the example are illustrative; in a real protocol, both sides must agree on the **exact byte sequence** of info, including encoding, field order, version, and role if applicable.
 
-Không chỉ đặt nhãn “encryption” và “authentication” nếu protocol cần phân biệt thêm client/server, direction, epoch hoặc session. Domain separation phải theo đặc tả giao thức, không tự đặt một chuỗi tùy ý rồi kỳ vọng tương thích với implementation khác.
+Do not use only "encryption" and "authentication" labels if the protocol also needs to distinguish client/server, direction, epoch, or session. Domain separation must follow the protocol specification rather than inventing an arbitrary string and expecting compatibility with another implementation.
 
-### 5.4. Giới hạn độ dài Expand
+### 5.4. Expand Length Limits
 
-Với HKDF, độ dài output `L` phải:
+With HKDF, output length `L` must be:
 
-- Lớn hơn 0.
-- Không vượt quá `255 × HashLen`.
-- Phù hợp với kích thước khóa của thuật toán đích.
+- Greater than 0.
+- Not exceeding `255 × HashLen`.
+- Compatible with the key size of the target algorithm.
 
-Ví dụ HKDF-SHA256 có HashLen 32 byte, nên tối đa theo RFC là `255 × 32 = 8.160` byte. Điều đó **không có nghĩa** nên tạo một khóa AES dài 8.160 byte; mỗi thuật toán đích có kích thước key hợp lệ riêng. Với AES-256, yêu cầu 32 byte; với HMAC-SHA-256, độ dài khóa cần được chọn theo chính sách và đặc tả giao thức.
+For example, HKDF-SHA256 has HashLen 32 bytes, so the RFC maximum is `255 × 32 = 8,160` bytes. That **does not mean** you should create an 8,160-byte AES key; each target algorithm has its own valid key sizes. For AES-256, request 32 bytes; for HMAC-SHA-256, choose key length per policy and protocol specification.
 
-### 5.5. Khi nào không nên dùng Expand-only?
+### 5.5. When Should Expand-only Not Be Used?
 
-Không dùng Expand-only khi bạn chỉ có một mật khẩu hoặc một secret có entropy không rõ và chưa có quy trình chuẩn hóa phù hợp. Cũng không dùng nó để tự “bù” cho IKM ngắn hoặc yếu. Nếu đầu vào chưa phải PRK, hãy làm đúng Extract-then-Expand theo giao thức.
+Do not use Expand-only when you only have a password or a secret of unknown entropy without a proper normalization process. Also do not use it to "compensate" for a short or weak IKM. If the input is not already a PRK, perform proper Extract-then-Expand per the protocol.
 
-## 6. Extract-then-Expand: thực hiện hai bước trong một lần gọi
+## 6. Extract-then-Expand: Executing Both Steps in One Call
 
-### 6.1. Mục đích
+### 6.1. Purpose
 
-Extract-then-Expand là mô hình mặc định phổ biến khi bắt đầu từ IKM. Nó thực hiện:
+Extract-then-Expand is the common default pattern when starting from IKM. It performs:
 
 ```text
 PRK = HKDF-Extract(salt, IKM)
 OKM = HKDF-Expand(PRK, info, L)
 ```
 
-Chọn chế độ kết hợp khi:
+Choose the combined mode when:
 
-- Đầu vào là shared secret vừa thu được từ key agreement hoặc KEM.
-- Ứng dụng cần một khóa cuối cho một mục đích cụ thể.
-- Không cần giữ PRK làm trạng thái trung gian cho nhiều bước sau.
-- Muốn API diễn đạt rõ một phép dẫn xuất hoàn chỉnh với salt, info và output length.
+- The input is a shared secret just obtained from key agreement or KEM.
+- The application needs a final key for a specific purpose.
+- There is no need to retain PRK as intermediate state for multiple later steps.
+- You want the API to clearly express a complete derivation with salt, info, and output length.
 
 ### 6.2. Java 25: `thenExpand`
 
@@ -406,22 +406,22 @@ public final class CombinedExample {
 }
 ```
 
-Phân tích:
+Breakdown:
 
-1. `ofExtract()` tạo builder cho đầu vào Extract.
-2. `addIKM(ikm)` cung cấp input keying material.
-3. `addSalt(salt)` thêm salt.
-4. `thenExpand(info, 32)` hoàn tất spec Extract-then-Expand với context và output length.
-5. `deriveKey("AES", params)` thực hiện toàn bộ phép dẫn xuất và trả về key AES.
+1. `ofExtract()` creates the builder for Extract inputs.
+2. `addIKM(ikm)` supplies input keying material.
+3. `addSalt(salt)` adds salt.
+4. `thenExpand(info, 32)` finishes the Extract-then-Expand spec with context and output length.
+5. `deriveKey("AES", params)` executes the entire derivation and returns the AES key.
 
-Không cần tự gọi HMAC để lấy PRK rồi lại tự chạy HMAC vòng lặp Expand. API và provider chịu trách nhiệm triển khai HKDF theo thuật toán được chọn.
+There is no need to manually call HMAC to get PRK and manually run an HMAC loop for Expand. The API and provider take care of implementing HKDF for the chosen algorithm.
 
-### 6.3. Ví dụ hoàn chỉnh tạo khóa AES-256 trong lab
+### 6.3. Complete Lab Example Creating an AES-256 Key
 
-Đoạn dưới đây dùng byte ngẫu nhiên làm IKM để minh họa cách gọi API. Trong ứng dụng thực, IKM thường đến từ một nguồn secret đã được xác định như shared secret của key agreement/KEM hoặc key material do hệ thống bảo mật quản lý; không thay thế protocol bằng cách tạo một mảng ngẫu nhiên mới cho mỗi lần mã hóa.
+The snippet below uses random bytes as IKM to illustrate calling the API. In real applications, IKM usually comes from a defined secret source such as a key agreement/KEM shared secret or keying material managed by a security system; never replace a protocol by generating a fresh random array on every encryption.
 
 ```java
-// File: HkdfAesKeyDemo.java — Java 25, không cần preview.
+// File: HkdfAesKeyDemo.java — Java 25, no preview required.
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import javax.crypto.KDF;
@@ -433,11 +433,11 @@ public final class HkdfAesKeyDemo {
     public static void main(String[] args) throws Exception {
         SecureRandom random = new SecureRandom();
 
-        // Chỉ là IKM thử nghiệm; production cần nguồn key material đúng protocol.
+        // Test IKM only; production needs a protocol-compliant keying material source.
         byte[] ikm = new byte[32];
         random.nextBytes(ikm);
 
-        // Salt không cần bí mật; cần lưu/truyền nếu protocol phải dẫn xuất lại.
+        // Salt does not need secrecy; store/transmit if the protocol must re-derive.
         byte[] salt = new byte[32];
         random.nextBytes(salt);
 
@@ -457,53 +457,53 @@ public final class HkdfAesKeyDemo {
         System.out.println("KDF: " + hkdf.getAlgorithm());
         System.out.println("Derived key algorithm: " + aesKey.getAlgorithm());
         System.out.println("Derived AES key ready");
-        // Không in aesKey.getEncoded() hoặc giá trị secret ra log.
+        // Never print aesKey.getEncoded() or secret values to logs.
     }
 }
 ```
 
-Ví dụ chỉ xác minh rằng API có thể tạo một `SecretKey` AES. Nó chưa mã hóa dữ liệu, chưa chứng minh hai bên đồng bộ salt/info và chưa thay thế một giao thức quản lý khóa hoàn chỉnh. Trong production, salt, context và thông tin phiên phải được lưu/truyền theo protocol; không dùng một salt mới không được chia sẻ rồi mong hai bên dẫn xuất cùng khóa.
+This example only verifies that the API can produce an AES `SecretKey`. It does not encrypt data, does not prove two parties synchronize salt/info, and does not replace a full key management protocol. In production, salt, context, and session info must be stored/transmitted per the protocol; do not use an unshared fresh salt and expect both sides to derive the same key.
 
-### 6.4. Khi nào combined là lựa chọn phù hợp?
+### 6.4. When Is Combined Mode the Right Choice?
 
-Nếu mỗi lần handshake tạo một shared secret và cần một khóa phiên, Extract-then-Expand thường là cách diễn đạt dễ kiểm tra nhất. Nếu cùng một PRK cần tạo nhiều khóa con với context khác nhau, hãy tách Extract và thực hiện nhiều phép Expand. Hai cách cho cùng kết quả khi sử dụng **cùng thuật toán, IKM, salt, info và độ dài**.
+If each handshake yields a shared secret and needs one session key, Extract-then-Expand is usually the cleanest expression to audit. If the same PRK must generate multiple subkeys with different contexts, split Extract and run multiple Expand calls. Both approaches yield the exact same result when using **the same algorithm, IKM, salt, info, and length**.
 
-## 7. So sánh ba chế độ và cách chọn
+## 7. Comparing the Three Modes and How to Choose
 
-| Tiêu chí | Extract-only | Expand-only | Extract-then-Expand |
+| Criterion | Extract-only | Expand-only | Extract-then-Expand |
 |---|---|---|---|
-| Input chính | IKM, salt | PRK, info, L | IKM, salt, info, L |
+| Main inputs | IKM, salt | PRK, info, L | IKM, salt, info, L |
 | Output | PRK | OKM | OKM |
-| Số giai đoạn thực hiện | Chỉ Extract | Chỉ Expand | Cả hai |
-| Cần IKM? | Có | Không | Có |
-| Cần PRK sẵn? | Không | Có | Không |
-| Cần info? | Không | Có (có thể rỗng theo RFC) | Có (có thể rỗng theo RFC) |
-| Dùng khi | Chuẩn hóa secret trung gian | Đã có PRK, cần key theo mục đích | Tạo khóa cuối từ IKM trong một flow |
-| API Java | `extractOnly()` + `deriveKey/deriveData` | `expandOnly(...)` + `deriveKey/deriveData` | `thenExpand(...)` + `deriveKey/deriveData` |
+| Stages executed | Extract only | Expand only | Both |
+| Requires IKM? | Yes | No | Yes |
+| Requires existing PRK? | No | Yes | No |
+| Requires info? | No | Yes (can be empty per RFC) | Yes (can be empty per RFC) |
+| Use when | Normalizing intermediate secret | Already have PRK, need purpose-bound key | Creating final key from IKM in one flow |
+| Java API | `extractOnly()` + `deriveKey/deriveData` | `expandOnly(...)` + `deriveKey/deriveData` | `thenExpand(...)` + `deriveKey/deriveData` |
 
-Quyết định nhanh:
+Quick decision flow:
 
 ```mermaid
 flowchart TD
-    A[Bạn đang có đầu vào nào?] --> B{Đã có PRK hợp lệ?}
-    B -->|Có| C{Cần thêm key theo context?}
-    C -->|Có| D[Expand-only]
-    C -->|Không| E[Không cần dẫn xuất thêm]
-    B -->|Không| F{Cần giữ PRK để tạo nhiều key con?}
-    F -->|Có| G[Extract-only, sau đó nhiều Expand]
-    F -->|Không| H[Extract-then-Expand]
+    A[Which input do you have?] --> B{Already have valid PRK?}
+    B -->|Yes| C{Need additional context-bound keys?}
+    C -->|Yes| D[Expand-only]
+    C -->|No| E[No further derivation needed]
+    B -->|No| F{Need to keep PRK to derive multiple subkeys?}
+    F -->|Yes| G[Extract-only, then multiple Expand calls]
+    F -->|No| H[Extract-then-Expand]
 ```
 
-Không chọn chế độ chỉ vì nó có ít dòng code hơn. Căn cứ vào **trạng thái đầu vào** và **cấu trúc giao thức**: PRK đã có chưa, có cần tái sử dụng PRK cho nhiều nhãn hay không, và hai bên có thống nhất các tham số không.
+Do not pick a mode just because it has fewer lines of code. Base your choice on **input state** and **protocol structure**: whether a PRK already exists, whether PRK needs to be reused across multiple labels, and whether both sides agree on all parameters.
 
 
-## 8. Tách Extract một lần, Expand nhiều khóa con
+## 8. Splitting Extract Once, Expanding Multiple Subkeys
 
-Một lý do quan trọng để dùng Extract-only là **một PRK có thể làm gốc cho nhiều phép Expand**. Mỗi phép Expand nên có `info` riêng để tách mục đích của khóa.
+A primary reason to use Extract-only is that **one PRK can serve as the root for multiple Expand calls**. Each Expand call should have its own `info` to isolate the key's purpose.
 
-### 8.1. Tạo PRK rồi dẫn xuất hai khóa khác nhau
+### 8.1. Creating a PRK Then Deriving Two Distinct Keys
 
-Ví dụ dưới đây tạo khóa AES và HMAC từ cùng một PRK:
+The example below derives an AES key and an HMAC key from the same PRK:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -550,49 +550,49 @@ public final class MultipleDerivedKeys {
     }
 
     private static byte[] loadSharedSecretFromKeyAgreement() {
-        throw new UnsupportedOperationException("Thay bằng key agreement của ứng dụng");
+        throw new UnsupportedOperationException("Replace with application key agreement");
     }
 
     private static byte[] loadProtocolSalt() {
-        throw new UnsupportedOperationException("Thay bằng salt theo protocol");
+        throw new UnsupportedOperationException("Replace with protocol salt");
     }
 }
 ```
 
-Hai method `load...` là placeholder cho integration thực tế; ví dụ này tập trung vào phần dẫn xuất. Không copy nguyên class và kỳ vọng nó chạy độc lập. Trong production, lấy shared secret từ một key agreement/KEM đã được cấu hình đúng, và lấy salt theo protocol.
+The two `load...` methods are placeholders for real integration; this example focuses on the derivation logic. Do not copy the class verbatim expecting it to run standalone. In production, obtain the shared secret from a properly configured key agreement/KEM and obtain salt per the protocol.
 
-### 8.2. Tại sao hai khóa phải có `info` khác nhau?
+### 8.2. Why Must Two Keys Have Different `info`?
 
-Nếu cùng PRK, cùng `info`, cùng độ dài và cùng thuật toán HKDF, output sẽ giống nhau. Để tách khóa theo mục đích, info phải thể hiện đủ ngữ cảnh, chẳng hạn:
+With the same PRK, same `info`, same length, and same HKDF algorithm, the outputs will be identical. To separate keys by purpose, info must encode sufficient context, for example:
 
-| Khóa | Info gợi ý |
+| Key | Suggested Info |
 |---|---|
 | AES encryption | `orders/v1/key/encryption/aes-256-gcm` |
 | HMAC authentication | `orders/v1/key/authentication/hmac-sha256` |
 | Client-to-server | `orders/v1/direction/client-to-server` |
 | Server-to-client | `orders/v1/direction/server-to-client` |
-| Key cho epoch mới | `orders/v1/epoch/42` |
+| Key for new epoch | `orders/v1/epoch/42` |
 
-Trong protocol thực, cần thống nhất encoding và cách ghép các trường. Nếu các thành phần có độ dài thay đổi, không nối chuỗi tùy tiện theo kiểu `"ab" + "c"` vì có thể trùng biểu diễn với `"a" + "bc"`. Dùng cấu trúc được chuẩn hóa, length-prefix hoặc encoding có trường rõ ràng.
+In real protocols, encoding and field assembly must be standardized. If components have variable lengths, never concatenate strings arbitrarily like `"ab" + "c"` since it collides with `"a" + "bc"`. Use a standardized structure, length-prefixing, or an explicit field-delimited encoding.
 
-### 8.3. Không dùng lại khóa đầu ra cho mục đích khác
+### 8.3. Do Not Reuse an Output Key for Another Purpose
 
-HKDF cho phép tạo nhiều khóa con, nhưng không có nghĩa một khóa AES có thể dùng làm HMAC key hoặc ngược lại. Hãy chọn `alg` phù hợp trong `deriveKey` và tách `info` cho từng mục đích. Không đưa một output vào nhiều primitive chỉ để giảm số lần dẫn xuất.
+HKDF lets you generate multiple subkeys, which means there is no excuse to use an AES key as an HMAC key or vice versa. Pick the right `alg` in `deriveKey` and separate `info` per purpose. Do not feed a single output into multiple primitives just to save derivation calls.
 
-## 9. Kiểm thử kết quả theo RFC 5869
+## 9. Testing Results Against RFC 5869
 
-Kiểm thử mật mã nên có **test vector chuẩn**. Việc hai lần chạy cùng tham số cho cùng output chỉ chứng minh tính xác định của phép gọi; nó chưa đủ chứng minh triển khai tương thích RFC.
+Cryptographic tests should include **standard test vectors**. Running the same parameters twice and getting the same output only proves determinism of the call; it does not prove RFC compatibility.
 
-### 9.1. Test vector HKDF-SHA256 của RFC 5869
+### 9.1. RFC 5869 HKDF-SHA256 Test Vector
 
-RFC 5869, Appendix A.1, đưa ra một test vector SHA-256 với:
+RFC 5869, Appendix A.1, provides a SHA-256 test vector with:
 
-- IKM: byte `0b` lặp 22 lần.
+- IKM: byte `0b` repeated 22 times.
 - Salt: `000102030405060708090a0b0c`.
 - Info: `f0f1f2f3f4f5f6f7f8f9`.
-- Output length: 42 byte.
+- Output length: 42 bytes.
 
-Kết quả OKM mong đợi:
+Expected OKM result:
 
 ```text
 3cb25f25faacd57a90434f64d0362f2a
@@ -600,7 +600,7 @@ Kết quả OKM mong đợi:
 34007208d5b887185865
 ```
 
-Test JUnit 5:
+JUnit 5 test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -642,11 +642,11 @@ class HkdfRfc5869Test {
 }
 ```
 
-Test này dùng `deriveData` vì RFC vector được biểu diễn dưới dạng raw bytes. Nó phù hợp với test/lab trên provider cho phép export output. Nếu provider dùng key không extractable, hãy kiểm tra phần key object qua API thích hợp hoặc chạy test vector trên một provider software được phê duyệt; không thay thế bằng cách export bí mật từ HSM trái với chính sách.
+This test uses `deriveData` because RFC vectors are expressed as raw bytes. It suits tests/labs on providers that allow exporting output. If a provider uses non-extractable keys, verify the key object through the appropriate API or run test vectors on an approved software provider; never work around it by exporting HSM secrets in violation of policy.
 
-### 9.2. Kiểm thử tách bước và combined cho cùng kết quả
+### 9.2. Testing That Split Steps and Combined Mode Produce Identical Results
 
-Với cùng IKM, salt, info, thuật toán và độ dài, phép Extract-then-Expand phải cho cùng output với Extract-only rồi Expand-only:
+With identical IKM, salt, info, algorithm, and length, Extract-then-Expand must yield the same output as Extract-only followed by Expand-only:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -665,7 +665,7 @@ class HkdfModeEquivalenceTest {
         byte[] salt = new byte[32];
         byte[] info = "demo/v1/encryption".getBytes(StandardCharsets.UTF_8);
 
-        // Dữ liệu test cố định; không dùng làm secret production.
+        // Fixed test data; never use as a production secret.
         for (int i = 0; i < ikm.length; i++) {
             ikm[i] = (byte) (i + 1);
             salt[i] = (byte) (100 + i);
@@ -694,33 +694,33 @@ class HkdfModeEquivalenceTest {
             HKDFParameterSpec.expandOnly(prk, info, 32)
         );
 
-        // Chỉ đọc encoding trong test trên software provider extractable.
+        // Read encoding only in tests on an extractable software provider.
         assertArrayEquals(combined.getEncoded(), split.getEncoded());
     }
 }
 ```
 
-Trong production, không nên gọi `getEncoded()` chỉ để so sánh hoặc log key. Test trên giả định provider lab trả key software có thể export; key lưu trong hardware provider có thể không trả raw encoding.
+In production, avoid calling `getEncoded()` just to compare or log keys. The test above assumes a lab provider returning exportable software keys; keys stored in a hardware provider may not return raw encodings.
 
-### 9.3. Kiểm thử điều kiện biên
+### 9.3. Testing Boundary Conditions
 
-Bổ sung các ca kiểm thử cho:
+Add test cases for:
 
-- `length` bằng 0 hoặc âm: không hợp lệ.
-- `length` lớn hơn `255 × HashLen`: provider phải từ chối.
-- `prk` thiếu độ dài theo yêu cầu HMAC: Expand không hợp lệ.
-- Sai thuật toán hoặc provider không hỗ trợ: kiểm tra `NoSuchAlgorithmException` hoặc `InvalidAlgorithmParameterException`.
-- `info` khác nhau: output phải được tách theo context.
-- IKM/salt có nhiều phần: thứ tự `addIKM`/`addSalt` phải giống nhau ở hai bên.
+- `length` equal to 0 or negative: invalid.
+- `length` greater than `255 × HashLen`: provider must reject.
+- `prk` shorter than the HMAC requirement: invalid Expand.
+- Wrong algorithm or unsupported provider: verify `NoSuchAlgorithmException` or `InvalidAlgorithmParameterException`.
+- Different `info`: outputs must be separated by context.
+- Multi-part IKM/salt: `addIKM`/`addSalt` order must match on both sides.
 
-Không chỉ kiểm tra rằng “không ném exception”. Một ca test cần xác minh đúng thuật toán, đúng tham số, đúng output hoặc lỗi phù hợp.
-## 10. Provider, key object và khả năng tương thích
+Do not just check that "no exception is thrown." A test case must verify the right algorithm, right parameters, and right output or expected error.
+## 10. Providers, Key Objects, and Compatibility
 
-### 10.1. Tên thuật toán không đảm bảo mọi provider đều giống nhau
+### 10.1. Algorithm Names Do Not Guarantee All Providers Are Identical
 
-Java Cryptography Architecture (JCA) cho phép provider cung cấp implementation. Java SE 25 quy định tên chuẩn `HKDF-SHA256`, `HKDF-SHA384` và `HKDF-SHA512`. Tài liệu Oracle JDK 25 liệt kê ba thuật toán này trong `SunJCE`; một provider khác có thể không hỗ trợ tất cả.
+The Java Cryptography Architecture (JCA) allows providers to supply implementations. Java SE 25 defines standard names `HKDF-SHA256`, `HKDF-SHA384`, and `HKDF-SHA512`. Oracle JDK 25 documentation lists these three algorithms in `SunJCE`; another provider might not support all of them.
 
-Kiểm tra trên runtime thật:
+Check on the real runtime:
 
 ```java
 import javax.crypto.KDF;
@@ -729,231 +729,230 @@ KDF hkdf = KDF.getInstance("HKDF-SHA256");
 System.out.println(hkdf.getAlgorithm());
 ```
 
-Nếu không có provider hỗ trợ thuật toán, `getInstance` ném `NoSuchAlgorithmException`. Nếu provider tồn tại nhưng không hỗ trợ tham số/key material cụ thể, thao tác có thể ném `InvalidAlgorithmParameterException`.
+If no provider supports the algorithm, `getInstance` throws `NoSuchAlgorithmException`. If a provider exists but does not support the specific parameters/key material, the operation may throw `InvalidAlgorithmParameterException`.
 
-### 10.2. Không chỉ định provider một cách tùy tiện
+### 10.2. Do Not Pin Providers Arbitrarily
 
-Trong ứng dụng tổng quát, thường nên gọi:
+In general-purpose applications, typically call:
 
 ```java
 KDF hkdf = KDF.getInstance("HKDF-SHA256");
 ```
 
-thay vì cố định:
+instead of pinning:
 
 ```java
-// Không nên hard-code nếu không có yêu cầu triển khai cụ thể.
+// Avoid hard-coding unless there is an explicit deployment requirement.
 KDF hkdf = KDF.getInstance("HKDF-SHA256", "SunJCE");
 ```
 
-Việc chỉ định provider có thể cần thiết khi tổ chức yêu cầu một HSM, PKCS#11 token hoặc provider đã được kiểm định. Nếu không, hard-code provider làm giảm khả năng thay thế implementation và bỏ qua provider tối ưu hơn.
+Specifying a provider may be necessary when the organization requires an HSM, PKCS#11 token, or certified provider. Otherwise, hard-coding a provider reduces implementation portability and bypasses more optimal providers.
 
-### 10.3. Delayed provider selection
+### 10.3. Delayed Provider Selection
 
-Nếu không chỉ định provider, `KDF.getInstance` có thể trì hoãn việc chọn provider đến lúc gọi `deriveKey`/`deriveData`. Điều này giúp provider được chọn có khả năng xử lý key material thực tế, kể cả key không export được.
+When no provider is specified, `KDF.getInstance` can defer provider selection until `deriveKey`/`deriveData` is called. This helps select a provider capable of handling the actual key material, including non-extractable keys.
 
-Nếu gọi `getProviderName()` hoặc `getParameters()` quá sớm, provider có thể được chọn trước khi API nhìn thấy key material. Provider được chọn lúc đó có thể không hỗ trợ key được truyền vào sau này; vì vậy chỉ kiểm tra provider sau một phép dẫn xuất thực tế khi cần chẩn đoán.
+If `getProviderName()` or `getParameters()` is called too early, a provider may be selected before the API sees the key material. The provider selected at that time might not support keys passed later; therefore, inspect the provider only after an actual derivation when diagnosing.
 
-### 10.4. `KDF` và `HKDFParameterSpec.Builder` không thread-safe
+### 10.4. `KDF` and `HKDFParameterSpec.Builder` Are Not Thread-Safe
 
-Javadoc Java 25 ghi rõ các method trên `KDF` không được bảo đảm thread-safe; `HKDFParameterSpec.Builder` cũng không thread-safe. Với xử lý đồng thời:
+Java 25 Javadoc states clearly that methods on `KDF` are not guaranteed thread-safe; `HKDFParameterSpec.Builder` is also not thread-safe. For concurrent processing:
 
-- Tạo `KDF` instance riêng cho từng tác vụ/thread, hoặc đồng bộ hóa nếu dùng chung.
-- Tạo Builder riêng cho mỗi lần xây parameter spec.
-- Không chia sẻ một Builder đang được xây dở giữa nhiều thread.
-- `SecretKey` đầu ra có thể được truyền theo contract của API sử dụng, nhưng không biến object mutable khác trong ứng dụng thành thread-safe.
+- Create a separate `KDF` instance per task/thread, or synchronize if shared.
+- Create a separate Builder for each parameter spec construction.
+- Never share a partially built Builder across multiple threads.
+- Output `SecretKey` instances can be passed per the consuming API's contract, without making other mutable objects in the application thread-safe.
 
-### 10.5. Giữ key ở dạng `SecretKey` khi có thể
+### 10.5. Keep Keys as `SecretKey` When Possible
 
-`deriveKey` trả về `SecretKey` để các API mật mã tiếp tục sử dụng. `deriveData` xuất raw bytes và có thể không hoạt động với key không export được. Vì thế:
+`deriveKey` returns a `SecretKey` for cryptographic APIs to use directly. `deriveData` exports raw bytes and may fail for non-extractable keys. Therefore:
 
-- Dùng `deriveKey("AES", spec)` nếu output là khóa AES.
-- Dùng `deriveKey("HmacSHA256", spec)` nếu output là khóa HMAC.
-- Dùng `deriveKey("Generic", extractSpec)` để biểu diễn PRK trung gian trong flow Expand-only.
-- Chỉ dùng `deriveData` khi cần byte array và provider cho phép trích xuất.
+- Use `deriveKey("AES", spec)` if the output is an AES key.
+- Use `deriveKey("HmacSHA256", spec)` if the output is an HMAC key.
+- Use `deriveKey("Generic", extractSpec)` to represent intermediate PRK in an Expand-only flow.
+- Use `deriveData` only when a byte array is required and the provider allows extraction.
 
-Không in key ra log, không đưa key vào exception message, telemetry hoặc metric label. Không lưu khóa raw trong file cấu hình chỉ để tránh gọi lại KDF.
+Never print keys to logs, never include keys in exception messages, telemetry, or metric labels. Never store raw keys in config files just to avoid calling the KDF again.
 
-## 11. Ranh giới bảo mật: HKDF không phải password hashing
+## 11. Security Boundary: HKDF Is Not Password Hashing
 
-HKDF là KDF cho key material có entropy thích hợp. Nó được thiết kế nhanh, không có tham số work factor để làm chậm việc thử mật khẩu hàng loạt. Vì vậy, **không dùng HKDF-SHA256 trực tiếp với password người dùng** để tạo khóa lưu trữ mật khẩu hoặc thay thế password hashing.
+HKDF is a KDF for keying material with suitable entropy. It is designed to be fast and has no work-factor parameter to slow down bulk password guessing. Therefore, **never use HKDF-SHA256 directly on a user password** to create password-storage hashes or replace password hashing.
 
-| Nhu cầu | Cơ chế phù hợp |
+| Need | Appropriate Mechanism |
 |---|---|
-| Tạo khóa phiên từ shared secret ECDH/X25519/KEM | HKDF với tham số theo protocol |
-| Dẫn xuất các khóa con theo mục đích từ PRK | HKDF Expand với info tách biệt |
-| Lưu password đăng nhập | Password hashing như Argon2id hoặc scrypt; PBKDF2 khi chính sách/chuẩn yêu cầu |
-| Tạo số ngẫu nhiên hoặc nonce | `SecureRandom` theo yêu cầu primitive |
-| Mã hóa dữ liệu | `Cipher` với thuật toán/mode/nonce phù hợp |
-| Xác thực thông điệp | `Mac` hoặc AEAD theo protocol |
+| Creating session keys from ECDH/X25519/KEM shared secret | HKDF with protocol parameters |
+| Deriving purpose-bound subkeys from PRK | HKDF Expand with separated info |
+| Storing login passwords | Password hashing such as Argon2id or scrypt; PBKDF2 when required by policy/standards |
+| Generating random numbers or nonces | `SecureRandom` per primitive requirements |
+| Encrypting data | `Cipher` with appropriate algorithm/mode/nonce |
+| Authenticating messages | `Mac` or AEAD per protocol |
 
-JDK 25 có tên `PBKDF2WithHmacSHA256` trong `SecretKeyFactory` của provider phù hợp, nhưng đó là một API/thuật toán khác. Nếu hệ thống yêu cầu Argon2id, cần thư viện/provider hỗ trợ đã được đánh giá; không giả định JDK 25 `KDF` có sẵn Argon2.
+JDK 25 includes `PBKDF2WithHmacSHA256` in `SecretKeyFactory` of appropriate providers, which is a different API/algorithm. If the system requires Argon2id, an evaluated supporting library/provider is needed; do not assume JDK 25 `KDF` includes Argon2 out of the box.
 
-### 11.1. Quy tắc chọn IKM
+### 11.1. Rules for Choosing IKM
 
-IKM cần đến từ nguồn có entropy và lifecycle được xác định. Ví dụ:
+IKM must come from a source with entropy and a defined lifecycle. For example:
 
-- Shared secret tạo từ một phép key agreement đúng tham số.
-- Shared secret từ KEM đã được decapsulate thành công.
-- Secret do một HSM hoặc hệ thống quản lý khóa cung cấp.
-- Material tổng hợp theo một protocol đã đặc tả.
+- A shared secret generated from a properly parameterized key agreement.
+- A shared secret from a successfully decapsulated KEM.
+- A secret supplied by an HSM or key management system.
+- Material combined per a specified protocol.
 
-Không lấy một chuỗi tên người dùng, tenant ID, số điện thoại, timestamp hoặc một UUID không bí mật làm IKM để sinh khóa bảo mật. Các giá trị này có thể làm context/info, nhưng không thay thế nguồn secret.
+Never use a username, tenant ID, phone number, timestamp, or non-secret UUID as IKM to generate security keys. These values can serve as context/info, but never replace a secret source.
 
-### 11.2. Quy tắc chọn salt và info
+### 11.2. Rules for Choosing Salt and Info
 
-- Dùng salt theo protocol; nếu tự thiết kế ứng dụng, ưu tiên salt ngẫu nhiên hoặc nguồn salt phù hợp, không cần giữ bí mật.
-- Lưu hoặc truyền salt nếu cần bên kia dẫn xuất lại cùng khóa.
-- Dùng info để gắn kết quả với protocol/version/role/direction/purpose.
-- Cả hai phía phải sử dụng cùng encoding và byte sequence.
-- Không dùng cùng một info cho hai mục đích cần tách biệt.
-- Không nhét bí mật cần bảo vệ vào info; info không phải secret key.
+- Use salt per protocol; if designing an application from scratch, prefer random salt or an appropriate salt source, without needing secrecy.
+- Store or transmit salt if the other side needs to re-derive the same key.
+- Use info to bind results to protocol/version/role/direction/purpose.
+- Both sides must use identical encoding and byte sequences.
+- Never use the same info for two purposes that require separation.
+- Never stuff secrets needing protection into info; info is not a secret key.
 
-### 11.3. Quy tắc chọn độ dài và thuật toán đích
+### 11.3. Rules for Choosing Output Length and Target Algorithm
 
-Độ dài output của HKDF không tự quyết định khóa đó hợp lệ với thuật toán nào. Ví dụ:
+HKDF output length alone does not determine which algorithm a key is valid for. For example:
 
-| Output | Độ dài minh họa | Thuật toán đích |
+| Output | Illustrative Length | Target Algorithm |
 |---|---:|---|
-| AES-128 | 16 byte | `AES` |
-| AES-256 | 32 byte | `AES` |
-| HMAC-SHA-256 | Chọn theo policy/protocol; ví dụ 32 byte | `HmacSHA256` |
-| PRK HKDF-SHA256 | 32 byte | `Generic` trong flow trung gian |
+| AES-128 | 16 bytes | `AES` |
+| AES-256 | 32 bytes | `AES` |
+| HMAC-SHA-256 | Chosen per policy/protocol; e.g., 32 bytes | `HmacSHA256` |
+| HKDF-SHA256 PRK | 32 bytes | `Generic` in intermediate flow |
 
-Không yêu cầu output 8.160 byte chỉ vì đó là giới hạn RFC. Hãy sinh đúng độ dài mà primitive đích yêu cầu và protocol đã định nghĩa.
+Do not request 8,160 bytes of output just because that is the RFC limit. Generate the exact length required by the target primitive and defined by the protocol.
 
 
-## 12. Chẩn đoán lỗi khi dùng KDF API
+## 12. Diagnosing Errors When Using the KDF API
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Resolve |
 |---|---|---|
-| `NoSuchAlgorithmException: HKDF-SHA256` | Provider trên runtime không cung cấp thuật toán | Kiểm tra JDK/vendor/provider và tên thuật toán chuẩn |
-| `InvalidAlgorithmParameterException` | Spec không hợp lệ, PRK/length không được hỗ trợ hoặc provider không nhận dạng tham số | Kiểm tra loại `HKDFParameterSpec`, HashLen và output length |
-| `IllegalArgumentException` khi tạo spec | `length` bằng 0 hoặc âm | Đặt output length lớn hơn 0 |
-| Expand bị từ chối | PRK không đủ độ dài cho hash đã chọn | Dùng PRK hợp lệ từ Extract đúng thuật toán |
-| `UnsupportedOperationException` từ `deriveData` | Provider không cho export output keying material | Dùng `deriveKey` và giữ kết quả ở dạng `SecretKey` |
-| Hai bên tạo khóa khác nhau | Khác salt, info, IKM, algorithm, length hoặc encoding | So sánh từng byte parameter theo protocol |
-| AES key không dùng được với `Cipher` | Sai thuật toán đích, sai độ dài hoặc key provider không tương thích | Dùng `deriveKey("AES", ...)` và kiểm tra provider/cipher |
-| Output giống nhau cho hai mục đích | Tái sử dụng cùng PRK, info, độ dài và thuật toán | Thiết kế info label riêng cho từng mục đích |
-| Không thể dùng `getProviderName()` để kiểm tra key hardware | Provider bị chọn trước khi đưa key material vào | Thực hiện phép dẫn xuất trước rồi kiểm tra provider |
-| Lỗi trong môi trường HSM nhưng chạy trên máy dev | Provider software và hardware hỗ trợ key/parameter khác nhau | Test trên đúng token, provider, quyền và cấu hình production |
+| `NoSuchAlgorithmException: HKDF-SHA256` | Runtime provider does not supply the algorithm | Check JDK/vendor/provider and standard algorithm name |
+| `InvalidAlgorithmParameterException` | Invalid spec, unsupported PRK/length, or provider does not recognize parameters | Check `HKDFParameterSpec` type, HashLen, and output length |
+| `IllegalArgumentException` when creating spec | `length` is 0 or negative | Ensure output length is greater than 0 |
+| Expand rejected | PRK is shorter than required by selected hash | Use a valid PRK from Extract of the matching algorithm |
+| `UnsupportedOperationException` from `deriveData` | Provider disallows exporting output keying material | Use `deriveKey` and keep result as a `SecretKey` |
+| Two sides produce different keys | Mismatched salt, info, IKM, algorithm, length, or encoding | Compare parameter bytes per protocol |
+| AES key unusable with `Cipher` | Wrong target algorithm, wrong length, or incompatible key provider | Use `deriveKey("AES", ...)` and verify provider/cipher |
+| Identical outputs for two purposes | Reusing the same PRK, info, length, and algorithm | Design separate info labels per purpose |
+| Cannot use `getProviderName()` to check hardware key | Provider was selected before key material was supplied | Perform the derivation first, then inspect the provider |
+| Fails in HSM environment though works on dev laptop | Software and hardware providers differ in key/parameter support | Test against the real token, provider, permissions, and production config |
 
-### 12.1. Quy trình kiểm tra theo thứ tự
+### 12.1. Step-by-Step Troubleshooting Process
 
-1. Xác nhận runtime là JDK 25 hoặc Java implementation hỗ trợ `javax.crypto.KDF`.
-2. Kiểm tra `KDF.getInstance("HKDF-SHA256")` thành công.
-3. Xác nhận provider hỗ trợ dạng key material đang dùng: `byte[]` hay `SecretKey` không export được.
-4. Kiểm tra đúng chế độ spec: `extractOnly`, `expandOnly` hoặc `thenExpand`.
-5. Kiểm tra salt, info, IKM và PRK được cung cấp theo đúng protocol, đúng thứ tự.
-6. Xác minh output length và thuật toán đích.
-7. So sánh kết quả với RFC test vector hoặc một implementation đã được kiểm định.
-8. Nếu dùng HSM/PKCS#11, chạy test trên chính provider và thiết bị triển khai; không coi test trên SunJCE software là bằng chứng HSM tương thích.
+1. Confirm runtime is JDK 25 or a Java implementation supporting `javax.crypto.KDF`.
+2. Verify `KDF.getInstance("HKDF-SHA256")` succeeds.
+3. Confirm the provider supports the keying material form in use: `byte[]` or non-extractable `SecretKey`.
+4. Verify the correct spec mode: `extractOnly`, `expandOnly`, or `thenExpand`.
+5. Verify salt, info, IKM, and PRK are provided per protocol in the exact order.
+6. Verify output length and target algorithm.
+7. Compare output against an RFC test vector or an already verified implementation.
+8. If using HSM/PKCS#11, run tests on the actual deployment provider and device; do not treat SunJCE software tests as proof of HSM compatibility.
 
-Không tự sửa lỗi bằng cách đổi thuật toán xuống SHA-1 hoặc tắt policy bảo mật. Nếu provider không hỗ trợ thuật toán mong muốn, chọn một provider/implementation đã được phê duyệt và kiểm tra khả năng tương thích của toàn bộ hệ thống.
+Never fix errors by downgrading algorithms to SHA-1 or disabling security policies. If a provider lacks the desired algorithm, select an approved provider/implementation and check compatibility across the whole system.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Practice Exercises
 
-### 13.1. Bài A — So sánh Extract-only và Expand-only
+### 13.1. Exercise A — Comparing Extract-only and Expand-only
 
-Viết một chương trình thực hiện:
+Write a program that:
 
-1. Tạo IKM và salt cho môi trường lab.
-2. Dùng `extractOnly` để lấy `SecretKey prk` bằng `deriveKey("Generic", ...)`.
-3. Dùng `expandOnly(prk, info, 32)` để tạo AES-256 key.
-4. Thay info bằng một nhãn khác và tạo HMAC key.
-5. Ghi lại algorithm name và số lần dẫn xuất; không ghi raw key.
+1. Generates IKM and salt for a lab environment.
+2. Uses `extractOnly` to obtain `SecretKey prk` via `deriveKey("Generic", ...)`.
+3. Uses `expandOnly(prk, info, 32)` to create an AES-256 key.
+4. Changes info to a different label and creates an HMAC key.
+5. Logs the algorithm names and derivation count; never logs raw keys.
 
-Câu hỏi: vì sao hai khóa con có thể dùng chung PRK nhưng cần info khác nhau?
+Question: why can two subkeys share the same PRK while requiring different info?
 
-### 13.2. Bài B — So sánh combined với split flow
+### 13.2. Exercise B — Comparing Combined vs. Split Flow
 
-Dùng cùng một IKM, salt, info và output length:
+Using the same IKM, salt, info, and output length:
 
-- Nhánh 1: `ofExtract().addIKM(...).addSalt(...).thenExpand(...)`.
-- Nhánh 2: `extractOnly()` để lấy PRK, rồi `expandOnly(...)`.
+- Branch 1: `ofExtract().addIKM(...).addSalt(...).thenExpand(...)`.
+- Branch 2: `extractOnly()` to get PRK, then `expandOnly(...)`.
 
-So sánh output trong một test trên provider software có thể export key. Hai kết quả phải giống nhau khi tất cả tham số giống nhau.
+Compare outputs in a test on a software provider capable of exporting keys. Both results must match when all parameters are identical.
 
-### 13.3. Bài C — Xác minh RFC 5869
+### 13.3. Exercise C — Verifying RFC 5869
 
-Chạy test vector HKDF-SHA256 ở mục 9.1. Nếu kết quả khác:
+Run the HKDF-SHA256 test vector in Section 9.1. If the result differs:
 
-- Kiểm tra chính xác IKM có 22 byte `0b`.
-- Kiểm tra salt và info theo hex.
-- Kiểm tra output length là 42 byte.
-- Kiểm tra đang gọi `HKDF-SHA256`.
-- Kiểm tra không đảo `salt` và `IKM`.
+- Verify IKM has exactly 22 bytes of `0b`.
+- Verify salt and info in hex.
+- Verify output length is 42 bytes.
+- Verify `HKDF-SHA256` is being called.
+- Verify `salt` and `IKM` have not been swapped.
 
-Không chấp nhận test chỉ vì không có exception; phải so byte array với expected vector.
+Do not accept a test pass just because no exception was thrown; compare byte arrays against the expected vector.
 
-### 13.4. Bài D — Domain separation
+### 13.4. Exercise D — Domain Separation
 
-Từ một PRK, tạo ba khóa:
+From one PRK, derive three keys:
 
-| Khóa | Info | Output length |
+| Key | Info | Output Length |
 |---|---|---:|
-| AES encryption | `app/v1/key/encryption/aes-256-gcm` | 32 byte |
-| HMAC authentication | `app/v1/key/authentication/hmac-sha256` | 32 byte |
-| Client-to-server traffic | `app/v1/key/direction/client-to-server` | Theo protocol |
+| AES encryption | `app/v1/key/encryption/aes-256-gcm` | 32 bytes |
+| HMAC authentication | `app/v1/key/authentication/hmac-sha256` | 32 bytes |
+| Client-to-server traffic | `app/v1/key/direction/client-to-server` | Per protocol |
 
-Giải thích vì sao không dùng chung một info string cho cả ba. Đối chiếu cách mã hóa context để hai bên tạo ra cùng bytes.
+Explain why a single info string should not be shared across all three. Cross-check context encoding so both sides produce identical bytes.
 
-### 13.5. Bài E — IKM không export được
+### 13.5. Exercise E — Non-Exportable IKM
 
-Trong môi trường có HSM hoặc provider hỗ trợ non-extractable `SecretKey`:
+In an environment with an HSM or a provider supporting non-extractable `SecretKey`:
 
-1. Nhận IKM dưới dạng `SecretKey`.
-2. Gọi `addIKM(secretKey)` thay vì export bytes.
-3. Thử `deriveKey` để giữ output ở dạng key object.
-4. Thử `deriveData` và ghi nhận nếu provider từ chối export.
-5. So sánh hành vi trên provider software và hardware theo chính sách tổ chức.
+1. Receive IKM as a `SecretKey`.
+2. Call `addIKM(secretKey)` instead of exporting bytes.
+3. Try `deriveKey` to retain the output as a key object.
+4. Try `deriveData` and observe whether the provider rejects export.
+5. Compare behavior on software and hardware providers per organizational policy.
 
-Không giả lập “non-extractable key” bằng một object `SecretKey` tùy chỉnh trong production. Dùng cơ chế key handle của provider thực tế.
+Do not simulate a "non-extractable key" with a custom `SecretKey` object in production. Use the key-handle mechanism of the actual provider.
 
-### 13.6. Tiêu chí nghiệm thu
+### 13.6. Acceptance Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 |---|---|
-| API Java 25 | Dùng `javax.crypto.KDF` và `HKDFParameterSpec` chính thức, không preview |
-| Extract-only | Tạo được PRK từ IKM và salt |
-| Expand-only | Dùng PRK hợp lệ tạo output theo info/length |
-| Combined | Dẫn xuất được output trong một spec `thenExpand` |
-| Tương đương | Split flow và combined cho cùng kết quả với tham số giống nhau |
-| RFC vector | Test case 1 của RFC 5869 cho output đúng |
-| Domain separation | Các mục đích có info labels khác nhau |
-| Provider | Xác minh thuật toán trên runtime/provider đích |
-| Key handling | Không log hoặc export raw key ngoài nhu cầu test |
-| Password safety | Không dùng HKDF trực tiếp làm password hashing |
-| Protocol | Salt/info/encoding/length khớp đặc tả hai bên |
+| Java 25 API | Uses official `javax.crypto.KDF` and `HKDFParameterSpec`, no preview |
+| Extract-only | Successfully creates PRK from IKM and salt |
+| Expand-only | Uses valid PRK to create output per info/length |
+| Combined | Derives output in a single `thenExpand` spec |
+| Equivalence | Split flow and combined yield identical results with identical parameters |
+| RFC vector | RFC 5869 test case 1 produces exact output |
+| Domain separation | Distinct purposes use distinct info labels |
+| Provider | Algorithm verified on target runtime/provider |
+| Key handling | No logging or exporting raw keys outside test needs |
+| Password safety | HKDF is not used directly as password hashing |
+| Protocol | Salt/info/encoding/length match both sides' specification |
 
-## 14. Checklist áp dụng trong dự án thực tế
+## 14. Production Adoption Checklist
 
-Trước khi đưa HKDF vào một ứng dụng:
+Before introducing HKDF into an application:
 
-- [ ] Nguồn IKM là shared secret/key material phù hợp, không phải password có entropy thấp.
-- [ ] Đặc tả giao thức xác định rõ HKDF hash, salt, info và output length.
-- [ ] Chọn Extract-only, Expand-only hoặc Extract-then-Expand theo đúng trạng thái đầu vào.
-- [ ] Info phân biệt protocol, version, role, direction và mục đích khi cần.
-- [ ] Không tái sử dụng một output key cho nhiều primitive.
-- [ ] Output length hợp lệ theo cả HKDF và thuật toán đích.
-- [ ] Dùng `deriveKey` nếu cần giữ key trong `SecretKey`/provider.
-- [ ] Đã kiểm tra provider và phần cứng thực tế; không chỉ kiểm tra trên laptop.
-- [ ] Có test vector RFC và test tương đương giữa split/combined.
-- [ ] Không in key, PRK hoặc IKM ra log, exception, metrics hay trace.
-- [ ] Đã xem xét lifecycle, lưu trữ và xóa các byte array tạm theo chính sách.
-- [ ] Không tự triển khai HMAC/HKDF hoặc tự thiết kế protocol nếu có đặc tả chuẩn.
+- [ ] IKM source is a suitable shared secret/key material, not a low-entropy password.
+- [ ] Protocol specification clearly defines HKDF hash, salt, info, and output length.
+- [ ] Extract-only, Expand-only, or Extract-then-Expand is chosen to match input state.
+- [ ] Info separates protocol, version, role, direction, and purpose as needed.
+- [ ] One output key is never reused across multiple primitives.
+- [ ] Output length is valid for both HKDF and the target algorithm.
+- [ ] `deriveKey` is used when keys must remain in `SecretKey`/provider.
+- [ ] Actual provider and hardware have been tested; not only tested on a laptop.
+- [ ] RFC test vectors and split/combined equivalence tests exist.
+- [ ] Keys, PRK, or IKM are never printed in logs, exceptions, metrics, or traces.
+- [ ] Lifecycle, storage, and clearing of temporary byte arrays are reviewed per policy.
+- [ ] No custom HMAC/HKDF implementation or custom protocol design when standard specs exist.
 
-## 15. Tài liệu tham khảo và phạm vi phiên bản
+## 15. References and Version Scope
 
-Các nguồn dưới đây mô tả API đã final và chuẩn HKDF đang áp dụng:
+The sources below describe the finalized API and applicable HKDF standard:
 
-- [JEP 510 — Key Derivation Function API](https://openjdk.org/jeps/510): API KDF chính thức trong Java 25; xem lịch sử preview ở JDK 24 và trạng thái final ở JDK 25.
-- [Java SE 25 API — `javax.crypto.KDF`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html): `getInstance`, `deriveKey`, `deriveData`, delayed provider selection và lưu ý thread safety.
-- [Java SE 25 API — `HKDFParameterSpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/HKDFParameterSpec.html): các spec Extract, Expand và Extract-then-Expand.
-- [Java SE 25 API — `HKDFParameterSpec.Builder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/HKDFParameterSpec.Builder.html): `addIKM`, `addSalt`, `extractOnly` và `thenExpand`.
-- [Java Security Standard Algorithm Names — KDF](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html): tên chuẩn `HKDF-SHA256`, `HKDF-SHA384` và `HKDF-SHA512`.
-- [Oracle JDK Providers Documentation](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html): các thuật toán KDF được liệt kê trong `SunJCE` và hướng dẫn lựa chọn provider.
-- [RFC 5869 — HMAC-based Extract-and-Expand Key Derivation Function](https://www.rfc-editor.org/rfc/rfc5869): định nghĩa Extract, Expand, salt, info, giới hạn output và test vectors.
+- [JEP 510 — Key Derivation Function API](https://openjdk.org/jeps/510): official KDF API in Java 25; covers JDK 24 preview history and JDK 25 final status.
+- [Java SE 25 API — `javax.crypto.KDF`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/KDF.html): `getInstance`, `deriveKey`, `deriveData`, delayed provider selection, and thread safety notes.
+- [Java SE 25 API — `HKDFParameterSpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/HKDFParameterSpec.html): Extract, Expand, and Extract-then-Expand specs.
+- [Java SE 25 API — `HKDFParameterSpec.Builder`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/spec/HKDFParameterSpec.Builder.html): `addIKM`, `addSalt`, `extractOnly`, and `thenExpand`.
+- [Java Security Standard Algorithm Names — KDF](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html): standard names `HKDF-SHA256`, `HKDF-SHA384`, and `HKDF-SHA512`.
+- [Oracle JDK Providers Documentation](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html): KDF algorithms listed in `SunJCE` and provider selection guidance.
+- [RFC 5869 — HMAC-based Extract-and-Expand Key Derivation Function](https://www.rfc-editor.org/rfc/rfc5869): definition of Extract, Expand, salt, info, output limits, and test vectors.
 
-*Phạm vi đối chiếu: 27/11/2026.* `KDF` và `HKDFParameterSpec` là API chính thức của Java 25; ví dụ không yêu cầu `--enable-preview`. Danh sách thuật toán và provider phải được xác minh trên JDK/vendor thực tế, đặc biệt khi ứng dụng dùng HSM hoặc PKCS#11. Bài chỉ hướng dẫn HKDF cho key material; không dùng nó thay thế password hashing hoặc một giao thức trao đổi khóa hoàn chỉnh.
-
+*Verification scope: 27/11/2026.* `KDF` and `HKDFParameterSpec` are official APIs of Java 25; examples do not require `--enable-preview`. Algorithm lists and providers must be verified on the actual JDK/vendor, especially when the application uses an HSM or PKCS#11. This lesson only covers HKDF for keying material; do not use it in place of password hashing or a complete key exchange protocol.

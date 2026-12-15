@@ -1,35 +1,35 @@
-# Mã hóa từng khóa và giá trị trước khi ghép truy vấn
+# Encode Each Key and Value Before Joining a Query
 
-## 1. Tại sao phải mã hóa từng thành phần?
+## 1. Why must each component be encoded?
 
-Khi tạo chuỗi truy vấn (*query string*) hoặc phần thân biểu mẫu theo định dạng `application/x-www-form-urlencoded`, dữ liệu thường được biểu diễn thành các cặp:
+When building a *query string* or form body in the `application/x-www-form-urlencoded` format, data is typically represented as pairs:
 
 ~~~text
 key1=value1&key2=value2&key3=value3
 ~~~
 
-Trong định dạng này, ký tự `&` được dùng để ngăn cách các cặp; `=` ngăn cách khóa với giá trị. Nếu dữ liệu thực sự chứa `&`, `=`, khoảng trắng, dấu cộng `+`, dấu phần trăm `%` hoặc chữ Unicode, **không được ghép dữ liệu thô trực tiếp** vào cấu trúc trên.
+In this format, `&` is used to separate pairs; `=` separates a key from its value. If the actual data contains `&`, `=`, spaces, plus signs `+`, percent signs `%`, or Unicode letters, **you must not concatenate raw data directly** into the structure above.
 
-Ví dụ, người dùng nhập:
+For example, the user enters:
 
 ~~~text
-Khóa:  q
-Giá trị: Hà Nội & Java+?
+Key:   q
+Value: Hà Nội & Java+?
 ~~~
 
-**Cách sai:**
+**Wrong approach:**
 
 ~~~java
-// Ví dụ sai về mặt dữ liệu, không dùng trong ứng dụng thực:
+// Incorrect data example; do not use in real applications:
 String query = "q=" + "Hà Nội & Java+?";
 ~~~
 
-Kết quả chứa một `&` chưa được mã hóa. Một bộ xử lý tham số dạng form có thể hiểu nhầm `& Java+?` là phần tiếp theo của truy vấn thay vì thuộc **giá trị** của khóa `q`. Dấu cộng cũng dễ bị diễn giải thành dấu cách.
+The result contains an unencoded `&`. A form-style parameter processor may mistakenly interpret `& Java+?` as the next part of the query instead of belonging to the **value** of key `q`. Plus signs can also easily be interpreted as spaces.
 
-**Cách đúng:** mã hóa **mỗi khóa và mỗi giá trị**, sau đó mới ghép các dấu phân cách có nghĩa cấu trúc.
+**Right approach:** encode **each key and each value**, and only then join the structurally meaningful separators.
 
 ~~~java
-// Java 10+; mã minh họa trong một phương thức.
+// Java 10+; illustrative code inside a method.
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
@@ -44,9 +44,9 @@ System.out.println(query);
 // q=H%C3%A0+N%E1%BB%99i+%26+Java%2B%3F
 ~~~
 
-Hai dòng `import` trong khối trên là **minh họa các import cần dùng**; khi viết file Java thực tế, đặt import ở đầu file, không đặt bên trong phương thức. Mục 9 có chương trình hoàn chỉnh chạy được.
+The two `import` lines in the block above **illustrate the required imports**; when writing a real Java file, place imports at the top of the file, not inside a method. Section 9 has a complete runnable program.
 
-**Công thức cần nhớ:**
+**Formula to remember:**
 
 ~~~text
 encode(key1) + "=" + encode(value1)
@@ -55,20 +55,20 @@ encode(key2) + "=" + encode(value2)
        + "&" + ...
 ~~~
 
-Không dùng `encode(key1 + "=" + value1 + "&" + ...)`: khi mã hóa cả chuỗi đã ghép, các dấu `=` và `&` dùng làm **cấu trúc** cũng bị mã hóa, khiến bộ phân tích phía nhận không còn tách đúng các cặp.
+Do not use `encode(key1 + "=" + value1 + "&" + ...)`: when encoding the entire assembled string, the `=` and `&` signs serving as **structure** are also encoded, preventing the receiving parser from splitting pairs properly.
 
-## 2. API chuẩn từ Java 10: URLEncoder.encode(String, Charset)
+## 2. Standard API since Java 10: URLEncoder.encode(String, Charset)
 
-`java.net.URLEncoder` là lớp tiện ích để **mã hóa dữ liệu biểu mẫu HTML** theo định dạng `application/x-www-form-urlencoded`, không phải bộ mã hóa chung cho mọi phần của URL.
+`java.net.URLEncoder` is a utility class for **HTML form data encoding** in the `application/x-www-form-urlencoded` format, not a general-purpose encoder for all parts of a URL.
 
-Java 10 bổ sung overload:
+Java 10 added the overload:
 
 ~~~java
-// Chữ ký API, không phải phương thức cần tự khai báo:
+// API signature, not a method to declare yourself:
 public static String encode(String s, Charset charset)
 ~~~
 
-Ví dụ Java 17+:
+Java 17+ example:
 
 ~~~java
 String encoded = URLEncoder.encode(
@@ -79,47 +79,47 @@ String encoded = URLEncoder.encode(
 System.out.println(encoded); // a%26b%3Dc+%2B+100%25
 ~~~
 
-Theo quy tắc form encoding:
+According to form encoding rules:
 
-| Dữ liệu thô | Dữ liệu đã mã hóa bằng `URLEncoder` / UTF-8 | Giải thích |
+| Raw data | Encoded with `URLEncoder` / UTF-8 | Explanation |
 | --- | --- | --- |
-| `a b` | `a+b` | Dấu cách thành `+` |
-| `a+b` | `a%2Bb` | Dấu cộng thật phải được mã hóa thành `%2B` |
-| `a&b` | `a%26b` | `&` là dữ liệu, không phải dấu phân cách cặp |
-| `a=b` | `a%3Db` | `=` là dữ liệu, không phải dấu phân cách khóa–giá trị |
-| `100%` | `100%25` | `%` được mã hóa, tránh nhầm với chuỗi `%HH` |
-| `a/b` | `a%2Fb` | Dấu `/` được mã hóa theo quy tắc form |
-| `a?b#c` | `a%3Fb%23c` | `?` và `#` trở thành dữ liệu |
-| `Hà Nội` | `H%C3%A0+N%E1%BB%99i` | Chữ Unicode qua byte UTF-8 rồi percent-encoding |
+| `a b` | `a+b` | Space becomes `+` |
+| `a+b` | `a%2Bb` | Literal plus sign must be encoded as `%2B` |
+| `a&b` | `a%26b` | `&` is data, not a pair separator |
+| `a=b` | `a%3Db` | `=` is data, not a key–value separator |
+| `100%` | `100%25` | `%` is encoded to avoid confusion with `%HH` sequences |
+| `a/b` | `a%2Fb` | `/` is encoded per form rules |
+| `a?b#c` | `a%3Fb%23c` | `?` and `#` become data |
+| `Hà Nội` | `H%C3%A0+N%E1%BB%99i` | Unicode characters via UTF-8 bytes then percent-encoding |
 
-Trong form encoding, chữ/số ASCII và các ký tự `. - * _` được giữ nguyên. Phần lớn các ký tự khác được chuyển qua byte của charset, sau đó biểu diễn bằng `%` và hai chữ số hex trên mỗi byte. Vì thế, chữ Unicode nhiều byte thường tạo nhiều cụm `%HH`.
+In form encoding, ASCII letters/digits and the characters `. - * _` remain unchanged. Most other characters are converted to bytes of the charset, then represented by `%` and two hex digits per byte. Thus, multi-byte Unicode characters typically produce multiple `%HH` sequences.
 
-### Tại sao dùng StandardCharsets.UTF_8?
+### Why use StandardCharsets.UTF_8?
 
 ~~~java
 URLEncoder.encode(value, StandardCharsets.UTF_8);
 ~~~
 
-- `StandardCharsets.UTF_8` là hằng số chuẩn, sẵn có trên các JDK hiện đại.
-- UTF-8 phù hợp với văn bản Unicode, tiếng Việt và thông lệ xử lý biểu mẫu trên web.
-- Việc chỉ định charset giúp kết quả xác định trên cả Java 10, Java 17 và các JDK mới hơn.
-- Overload nhận `Charset` **không cần** xử lý `UnsupportedEncodingException` như overload nhận tên charset dưới dạng `String`.
-- `URLEncoder.encode(String, Charset)` ném `NullPointerException` nếu chuỗi cần mã hóa hoặc đối tượng Charset là `null`; cần có chính sách dữ liệu trước khi gọi.
+- `StandardCharsets.UTF_8` is a standard constant, readily available across modern JDKs.
+- UTF-8 suits Unicode text, Vietnamese, and web form handling conventions.
+- Specifying the charset makes results deterministic across Java 10, Java 17, and newer JDKs.
+- The `Charset` overload **does not require** handling `UnsupportedEncodingException` like the overload taking a charset name as a `String`.
+- `URLEncoder.encode(String, Charset)` throws `NullPointerException` if the string to encode or the `Charset` object is `null`; establish a data policy before calling.
 
-Overload cũ `URLEncoder.encode(String)` **không nên dùng**: nó đã được đánh dấu deprecated vì phụ thuộc default charset. Overload nhận `String encodingName` vẫn tồn tại, nhưng có thể yêu cầu xử lý `UnsupportedEncodingException` và dễ sai tên charset hơn. Dùng `StandardCharsets.UTF_8` khi giao thức quy định UTF-8.
+The older `URLEncoder.encode(String)` overload **should not be used**: it is marked deprecated because it depends on the default charset. The overload accepting `String encodingName` still exists, yet can require handling `UnsupportedEncodingException` and is more prone to typos in charset names. Use `StandardCharsets.UTF_8` when the protocol specifies UTF-8.
 
-## 3. Thứ tự thao tác đúng: mã hóa dữ liệu trước, ghép dấu phân cách sau
+## 3. Correct order of operations: encode data first, join separators later
 
-Với một danh sách cặp khóa–giá trị `(kᵢ, vᵢ)`, quy trình chuẩn gồm ba bước:
+Given a list of key–value pairs `(kᵢ, vᵢ)`, the standard process has three steps:
 
-1. Nhận khóa và giá trị **ở dạng dữ liệu gốc**, chưa được mã hóa.
-2. Gọi `URLEncoder.encode(kᵢ, UTF_8)` và `URLEncoder.encode(vᵢ, UTF_8)` **riêng biệt**.
-3. Ghép một cặp bằng ký tự `=` chưa mã hóa, sau đó ghép các cặp bằng `&` chưa mã hóa.
+1. Obtain keys and values in **original, unencoded form**.
+2. Call `URLEncoder.encode(kᵢ, UTF_8)` and `URLEncoder.encode(vᵢ, UTF_8)` **separately**.
+3. Join each pair with an unencoded `=`, then join pairs with an unencoded `&`.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Trong phương thức, có import URLEncoder, StandardCharsets.
+// Inside a method, with URLEncoder and StandardCharsets imported.
 String name = URLEncoder.encode("full name", StandardCharsets.UTF_8);
 String value = URLEncoder.encode("An & Bình", StandardCharsets.UTF_8);
 String tag = URLEncoder.encode("tag", StandardCharsets.UTF_8);
@@ -130,11 +130,11 @@ System.out.println(query);
 // full+name=An+%26+B%C3%ACnh&tag=a%2Bb
 ~~~
 
-Các phần `full+name`, `An+%26+B%C3%ACnh`, `tag` và `a%2Bb` đều đã được mã hóa riêng. Ký tự `&` nằm giữa **hai cặp** là dấu phân cách có chủ đích; ký tự `&` bên trong giá trị `An & Bình` được giữ dưới dạng `%26`.
+`full+name`, `An+%26+B%C3%ACnh`, `tag`, and `a%2Bb` have each been encoded separately. The `&` sitting between **the two pairs** is an intentional separator; the `&` inside the value `An & Bình` is preserved as `%26`.
 
-### Vì sao phải mã hóa cả khóa?
+### Why must keys be encoded too?
 
-Khóa thường có dạng đơn giản như `q` hoặc `page`, nhưng không có bảo đảm rằng mọi hệ thống chỉ dùng ký tự chữ/số:
+Keys often have simple forms like `q` or `page`, but there is no guarantee every system uses only alphanumeric characters:
 
 ~~~java
 String key = "filter[a&b]";
@@ -148,43 +148,43 @@ System.out.println(pair);
 // filter%5Ba%26b%5D=x%3Dy
 ~~~
 
-Nếu mã hóa **chỉ giá trị**, khóa có chứa `&` hoặc `=` vẫn có thể phá cấu trúc. Một số framework hỗ trợ khóa kiểu `filter[name]` hoặc mảng bằng các dấu ngoặc vuông; mã hóa khóa vẫn đúng với form encoding. Phía server cần giải mã trước khi áp dụng quy tắc đặt tên khóa của ứng dụng.
+If you encode **only the value**, a key containing `&` or `=` can still break the structure. Some frameworks support keys like `filter[name]` or arrays using square brackets; encoding the key still conforms to form encoding. The server needs to decode before applying the application's key naming rules.
 
-### Không mã hóa hai lần
+### Do not encode twice
 
 ~~~java
-// Đã mã hóa:
+// Already encoded:
 String once = URLEncoder.encode("a&b", StandardCharsets.UTF_8);
 System.out.println(once); // a%26b
 
-// Mã hóa LẦN NỮA làm dấu % trở thành %25:
+// Encoding AGAIN turns % into %25:
 String twice = URLEncoder.encode(once, StandardCharsets.UTF_8);
 System.out.println(twice); // a%2526b
 ~~~
 
-Nếu phía nhận chỉ giải mã một lần, `a%2526b` trở thành `a%26b` thay vì `a&b`. Đừng đưa giá trị đã mã hóa trở lại vào hàm encoding. Duy trì ranh giới rõ: **dữ liệu thô → encode đúng một lần → ghép form**.
+If the receiver only decodes once, `a%2526b` becomes `a%26b` instead of `a&b`. Do not pass an already encoded value back into the encoding function. Maintain a clear boundary: **raw data → encode exactly once → assemble form**.
 
-## 4. Đừng nhầm form encoding với việc mã hóa toàn bộ URL
+## 4. Do not confuse form encoding with encoding an entire URL
 
-`URLEncoder` thường được gọi là “URL encoder”, nhưng Javadoc nêu chính xác công dụng là **HTML form encoding**. Nó dùng quy tắc `space → +`, khác với nhiều cách percent-encode thành phần URI theo RFC 3986.
+`URLEncoder` is often called a "URL encoder", yet the Javadoc states its exact purpose is **HTML form encoding**. It uses the `space → +` rule, differing from many ways of percent-encoding URI components under RFC 3986.
 
-**Không dùng:**
+**Do not use:**
 
 ~~~java
 String baseUrl = "https://example.com/search";
 String entireUrl = baseUrl + "?q=Java & Kotlin";
 
-// Sai: biến cả scheme, dấu :, /, ?, &, = thành dữ liệu form.
+// Wrong: turns scheme, :, /, ?, &, = into form data as well.
 String wrong = URLEncoder.encode(
         entireUrl, StandardCharsets.UTF_8);
 ~~~
 
-Kết quả `wrong` sẽ không còn là URL với cấu trúc `https://.../search?q=...` ban đầu.
+The result `wrong` will no longer be a URL with the original `https://.../search?q=...` structure.
 
-**Cách đúng:** giữ nguyên phần URL đáng tin đã xác định, chỉ form-encode các key/value:
+**Right approach:** keep the known trusted URL portion intact, and form-encode only the keys/values:
 
 ~~~java
-String baseUrl = "https://example.com/search"; // Chưa có query/fragment.
+String baseUrl = "https://example.com/search"; // No query/fragment yet.
 String query = URLEncoder.encode("q", StandardCharsets.UTF_8)
         + "="
         + URLEncoder.encode("Java & Kotlin", StandardCharsets.UTF_8);
@@ -193,44 +193,44 @@ java.net.URI uri = java.net.URI.create(baseUrl + "?" + query);
 System.out.println(uri.getRawQuery().equals(query)); // true
 ~~~
 
-Ở đây `baseUrl` được đặt trước và **không chứa query hoặc fragment**. `URI.create(...)` nhận một URI string đã hoàn chỉnh, trong đó phần query đã được percent-encode hợp lệ. `getRawQuery()` cho phần query ở dạng đã mã hóa mà không giải mã các `%HH`.
+Here `baseUrl` is predefined and **contains no query or fragment**. `URI.create(...)` accepts a complete URI string in which the query part is validly percent-encoded. `getRawQuery()` returns the encoded query without decoding `%HH`.
 
-### Nếu URL gốc đã có query hoặc fragment
+### If the original URL already has a query or fragment
 
-Không nối `"?" + query` một cách mù quáng:
+Do not blindly append `"?" + query`:
 
-- URL đã có `?a=1` thì cần quy tắc ghép bằng `&` cho thêm tham số.
-- URL có fragment `#section` thì query phải nằm **trước dấu #**, không phải sau nó.
-- Tham số trong query cũ có thể đã được mã hóa; mã hóa lại toàn bộ `getRawQuery()` sẽ làm các ký hiệu `%` thành `%25`.
-- Một số phương thức tạo `URI` nhận **thành phần chưa mã hóa** và có thể tự escape `%`; không truyền bừa phần query **đã mã hóa** vào API rồi để nó encode thêm lần nữa.
+- A URL that already has `?a=1` needs the rule of joining additional parameters with `&`.
+- For a URL with a `#section` fragment, the query must sit **before the `#` sign**, not after it.
+- Parameters in the old query may already be encoded; re-encoding the entire `getRawQuery()` will turn `%` signs into `%25`.
+- Some `URI` construction methods take **unencoded components** and may auto-escape `%`; do not blindly pass an **already encoded** query into an API and let it encode a second time.
 
-Trong ứng dụng thật, ưu tiên một URI/query builder hiểu đúng **raw versus decoded components** và form encoding mà framework sử dụng. Nếu tự xây, phải phân biệt các phần scheme/authority/path/query/fragment, chọn quy tắc cho query đã tồn tại và viết test cho trường hợp chứa dấu `?`, `&`, `%` và `#`.
+In real applications, prefer a URI/query builder that properly understands **raw versus decoded components** and the form encoding used by the framework. If building manually, separate scheme/authority/path/query/fragment, choose rules for existing queries, and write tests for cases containing `?`, `&`, `%`, and `#`.
 
-### Không dùng URLEncoder cho đường dẫn URL
+### Do not use URLEncoder for URL paths
 
 ~~~text
 https://example.com/products/a/b?filter=x
                     ^^^^^ path     ^ query
 ~~~
 
-Dấu `/` trong đường dẫn thường có vai trò phân cách các segment. `URLEncoder.encode("a/b", UTF_8)` cho `a%2Fb`, nhưng quy tắc form `space → +` **không phải** quy tắc chung cho path segment. Các phương thức path/URI builder có hợp đồng percent-encoding riêng; chọn API đúng với **thành phần URI** đang xây.
+`/` signs in a path normally serve to separate segments. `URLEncoder.encode("a/b", UTF_8)` produces `a%2Fb`, yet the form rule `space → +` **is not** a general rule for path segments. Path/URI builder methods have their own percent-encoding contracts; choose the API matching the **URI component** being built.
 
-Đặc biệt, khi dữ liệu từ người dùng là path segment, không ghép thẳng ký tự `/`, `?`, `#` hoặc chuỗi `..` vào đường dẫn nếu chưa có quy tắc parse/validate phù hợp.
+Specifically, when user data is a path segment, do not concatenate `/`, `?`, `#`, or `..` directly into the path without proper parsing/validation rules.
 
-## 5. Tạo nhiều cặp: dùng cấu trúc lưu được khóa lặp
+## 5. Creating multiple pairs: use a structure that preserves repeated keys
 
-Trong các biểu mẫu, cùng một khóa có thể xuất hiện nhiều lần:
+In forms, the same key may appear multiple times:
 
 ~~~text
 tag=java&tag=unicode&tag=form
 ~~~
 
-Ví dụ bộ lọc cho nhiều tag hoặc form có nhiều giá trị cùng tên trường. Một `Map<String,String>` thông thường **không lưu nhiều entry có cùng key**. Nếu gọi `put("tag", ...)` nhiều lần, các giá trị cũ có thể bị ghi đè.
+For example, a filter for multiple tags or a form with multiple values for the same field name. A regular `Map<String,String>` **cannot store multiple entries with the same key**. Calling `put("tag", ...)` multiple times will overwrite older values.
 
-Muốn bảo toàn **thứ tự và số lần xuất hiện**, nên dùng một danh sách cặp:
+To preserve **order and number of occurrences**, use a list of pairs:
 
 ~~~java
-// Java 17+: record đơn giản cho dữ liệu chưa encode.
+// Java 17+: simple record for unencoded data.
 record Pair(String key, String value) {}
 
 var pairs = List.of(
@@ -240,12 +240,12 @@ var pairs = List.of(
 );
 ~~~
 
-`record Pair` là khai báo kiểu minh họa. Nó có thể là nested record trong class chứa hàm xử lý, như chương trình runnable ở mục 9.
+`record Pair` is an illustrative type declaration. It can be a nested record inside the class containing the handling method, as in the runnable program in section 9.
 
-### Dùng StringJoiner để ghép
+### Using StringJoiner to join
 
 ~~~java
-// Bên trong phương thức có List<Pair> pairs từ ví dụ trên.
+// Inside a method having List<Pair> pairs from the example above.
 var joiner = new java.util.StringJoiner("&");
 
 for (Pair pair : pairs) {
@@ -260,36 +260,36 @@ System.out.println(joiner.toString());
 // tag=Java+10&tag=UTF-8&sort=newest
 ~~~
 
-`StringJoiner("&")` chỉ thêm `&` **giữa** các cặp, không tự thêm `&` ở đầu/cuối. Dữ liệu giá trị không được chèn trực tiếp. Việc dùng `List<Pair>` giúp caller kiểm soát thứ tự cặp và giữ tên lặp; server/framework nào nhận tên lặp theo kiểu danh sách hay chọn một giá trị phải được kiểm tra ở phía nhận.
+`StringJoiner("&")` only adds `&` **between** pairs, without adding a leading/trailing `&`. Value data is not inserted raw. Using `List<Pair>` lets the caller control pair order and keep repeated names; whether a server/framework accepts repeated names as a list or picks a single value must be verified on the receiving side.
 
-**Không có quy tắc Java rằng giá trị đầu/giá trị cuối của khóa lặp sẽ được server giữ:** đó là chính sách của bộ giải mã request hoặc framework.
+**There is no Java rule guaranteeing whether the first or last value of a repeated key is kept by the server:** that is the policy of the request decoder or framework.
 
-### Giá trị rỗng và không có giá trị
+### Empty values and absent values
 
 ~~~java
 String emptyValue = URLEncoder.encode("", StandardCharsets.UTF_8);
 System.out.println("empty=" + emptyValue); // empty=
 ~~~
 
-`"empty="` thể hiện một cặp có khóa `empty` và **giá trị là chuỗi rỗng**. Nó có thể khác với việc không gửi tham số `empty`, và tùy parser có thể khác với một phần tử `"empty"` không có ký tự `=`.
+`"empty="` represents a pair with key `empty` and an **empty string value**. It can differ from not sending the `empty` parameter at all, and depending on the parser can differ from a bare `"empty"` element without an `=` sign.
 
-Do đó, nếu API cần phân biệt các trạng thái:
+Therefore, if the API needs to distinguish these states:
 
-- **Không có tham số:** không thêm cặp.
-- **Giá trị chuỗi rỗng:** thêm `encode(key) + "="`.
-- **Giá trị null:** cần chính sách rõ; `URLEncoder.encode(null, UTF_8)` ném `NullPointerException`. Không tùy tiện chuyển null thành `""` nếu nghiệp vụ coi đó là trạng thái khác.
+- **Absent parameter:** do not add a pair.
+- **Empty string value:** add `encode(key) + "="`.
+- **Null value:** requires an explicit policy; `URLEncoder.encode(null, UTF_8)` throws `NullPointerException`. Do not arbitrarily turn null into `""` if business logic treats it as a distinct state.
 
-## 6. Giải mã ở phía nhận: tách cặp trước, URLDecoder sau
+## 6. Decoding on the receiving side: split pairs first, URLDecoder later
 
-`java.net.URLDecoder.decode(String, Charset)` (cũng được bổ sung từ **Java 10**) thực hiện phép đảo ngược của `URLEncoder` đối với dữ liệu `application/x-www-form-urlencoded`:
+`java.net.URLDecoder.decode(String, Charset)` (also added in **Java 10**) performs the inverse of `URLEncoder` for `application/x-www-form-urlencoded` data:
 
-- `+` trong dữ liệu đã mã hóa → dấu cách.
-- `%HH` → byte rồi giải mã theo Charset.
-- `%2B` → dấu cộng thật.
-- `%26` → `&` bên trong key/value, không phải ký tự tách cặp.
+- `+` in encoded data → space.
+- `%HH` → byte, then decoded according to the Charset.
+- `%2B` → literal plus sign.
+- `%26` → `&` inside key/value, not a pair-splitting character.
 
 ~~~java
-// Trong phương thức với import java.net.URLDecoder.
+// Inside a method with import java.net.URLDecoder.
 String encodedValue = "H%C3%A0+N%E1%BB%99i+%26+Java%2B%3F";
 
 String decoded = URLDecoder.decode(
@@ -298,23 +298,23 @@ String decoded = URLDecoder.decode(
 System.out.println(decoded); // Hà Nội & Java+?
 ~~~
 
-### Thứ tự giải mã quan trọng
+### Decoding order matters
 
-**Sai:** giải mã toàn bộ raw query, rồi mới tách theo `&`:
+**Wrong:** decode the entire raw query, and only then split on `&`:
 
 ~~~java
-// Phản mẫu:
+// Anti-pattern:
 String query = "q=a%26b&tag=x+y";
 String prematurelyDecoded = URLDecoder.decode(
         query, StandardCharsets.UTF_8);
 // prematurelyDecoded = "q=a&b&tag=x y"
-// Nếu split("&") ở đây, giá trị "a&b" sẽ bị tách sai.
+// If split("&") is called here, the value "a&b" will be split wrongly.
 ~~~
 
-**Đúng:** tách raw query theo `&`, tìm **dấu `=` đầu tiên** trong mỗi cặp, sau đó decode riêng key và value:
+**Right:** split the raw query on `&`, find the **first `=` sign** in each pair, and then decode key and value separately:
 
 ~~~java
-// Trong phương thức, minh họa một cặp:
+// Inside a method, illustrating one pair:
 String rawPair = "q=a%26b";
 int equals = rawPair.indexOf('=');
 
@@ -327,9 +327,9 @@ System.out.println(key);   // q
 System.out.println(value); // a&b
 ~~~
 
-`indexOf('=')` tách ở dấu bằng cấu trúc **đầu tiên**. Những dấu `=` thuộc dữ liệu được mã hóa thành `%3D` nên không xung đột. Nếu parser chấp nhận raw dấu `=` trong value, cũng cần quyết định chính sách phù hợp; ví dụ code ở mục 9 yêu cầu mỗi cặp có ký tự `=`.
+`indexOf('=')` splits at the **first** structural equals sign. `=` signs belonging to data were encoded as `%3D` so they do not conflict. If a parser accepts raw `=` signs in values, an appropriate policy must also be chosen; the example code in section 9 requires each pair to have an `=` character.
 
-### Decode đúng một lần
+### Decode exactly once
 
 ~~~java
 String encoded = "q=100%25";
@@ -341,9 +341,9 @@ String value = URLDecoder.decode(
 System.out.println(value); // 100%
 ~~~
 
-Đừng tự động gọi `URLDecoder.decode` lần thứ hai trên `"100%"`: dấu `%` ở đây là **dữ liệu thật**, không còn là escape hợp lệ để decode tiếp. Double decoding có thể làm thay đổi ý nghĩa ký tự điều khiển và làm sai validation.
+Do not automatically call `URLDecoder.decode` a second time on `"100%"`: the `%` here is **literal data**, no longer a valid escape to decode further. Double decoding can alter control characters and break validation.
 
-### Dữ liệu escape sai phải được xử lý
+### Invalid escapes must be handled
 
 ~~~java
 try {
@@ -354,19 +354,19 @@ try {
 // invalid escape
 ~~~
 
-Một chuỗi `%` không đi cùng hai chữ số hex hợp lệ có thể làm `URLDecoder` ném `IllegalArgumentException`. Khi nhận dữ liệu từ HTTP request, hãy xử lý lỗi parse rõ ràng thay vì bỏ qua rồi cho rằng tham số vắng mặt.
+A `%` sequence not accompanied by two valid hex digits can cause `URLDecoder` to throw `IllegalArgumentException`. When receiving data from HTTP requests, handle parsing errors explicitly instead of ignoring them and treating the parameter as absent.
 
-## 7. Form body POST và query string GET: cùng cấu trúc, khác nơi truyền
+## 7. POST form bodies and GET query strings: same structure, different transport locations
 
-**Query string GET:**
+**GET query string:**
 
 ~~~text
 GET /search?q=Java+10&tag=UTF-8 HTTP/1.1
 ~~~
 
-Phần sau `?` trong URI mang các cặp truy vấn. Nếu server dùng quy ước biểu mẫu, nó giải mã `+` thành dấu cách và `%HH` thành byte tương ứng. Không tự động áp quy tắc form decoding lên **mọi URI query của mọi giao thức**: RFC 3986 không định nghĩa `+` có nghĩa là khoảng trắng chung cho mọi truy vấn.
+The part after `?` in the URI carries query pairs. If the server uses form conventions, it decodes `+` to space and `%HH` to corresponding bytes. Do not automatically apply form decoding rules to **every URI query of every protocol**: RFC 3986 does not define `+` as meaning space for all queries in general.
 
-**Form body POST:**
+**POST form body:**
 
 ~~~http
 POST /submit HTTP/1.1
@@ -375,12 +375,12 @@ Content-Type: application/x-www-form-urlencoded; charset=UTF-8
 name=An+%26+B%C3%ACnh&tag=Java+10
 ~~~
 
-Header `Content-Type` cho biết body có định dạng `application/x-www-form-urlencoded`. Phần body dùng cách ghép cặp tương tự như query form, nhưng **không** có dấu `?` hoặc fragment `#...`; nó là nội dung request body. Các thư viện HTTP/framework có thể tự mã hóa form khi bạn đưa dữ liệu cấu trúc vào API; không encode thủ công thêm một lần nếu thư viện đã làm việc đó.
+The `Content-Type` header indicates the body is in `application/x-www-form-urlencoded` format. The body uses the same pair-joining syntax as a form query, yet has **no** `?` or `#...` fragment; it is the request body content. HTTP libraries/frameworks may auto-encode forms when you pass structured data to an API; do not encode manually a second time if the library already does so.
 
-### Java 17 HttpClient: gửi đúng form body khi cần
+### Java 17 HttpClient: sending a form body properly when needed
 
 ~~~java
-// Đoạn minh họa, KHÔNG thực hiện network request ở đây.
+// Illustrative snippet; NO network request is executed here.
 String formBody = "name=An+%26+B%C3%ACnh&tag=Java+10";
 
 var request = java.net.http.HttpRequest.newBuilder(
@@ -392,15 +392,15 @@ var request = java.net.http.HttpRequest.newBuilder(
         .build();
 ~~~
 
-`BodyPublishers.ofString(..., UTF_8)` chuyển **chuỗi đã form-encode** thành byte UTF-8 để gửi. Nó không tự biến dữ liệu thô thành các cặp `key=value`. Vì vậy, chỉ mã hóa đúng một lần ở bước dựng form body. Ví dụ này **chỉ dựng HttpRequest**, không gọi `HttpClient.send`.
+`BodyPublishers.ofString(..., UTF_8)` converts the **already form-encoded string** into UTF-8 bytes for sending. It does not convert raw data into `key=value` pairs by itself. Therefore, encode only once when constructing the form body. This example **only builds the HttpRequest**, without calling `HttpClient.send`.
 
-### URL query không thích hợp cho dữ liệu nhạy cảm
+### URL queries are unsuitable for sensitive data
 
-Dữ liệu trong URL có thể xuất hiện trong lịch sử duyệt web, log máy chủ, hệ thống phân tích, thông tin diagnostic và các ngữ cảnh chia sẻ URL. Đừng đưa mật khẩu, token bí mật hoặc dữ liệu cá nhân nhạy cảm vào query string chỉ vì chúng đã được percent-encode. **Encoding không phải mã hóa bảo mật (encryption)** và không thay thế HTTPS, xác thực, phân quyền hoặc chính sách lưu log.
+Data in a URL can appear in browser history, server logs, analytics systems, diagnostic output, and URL-sharing contexts. Do not put passwords, secret tokens, or sensitive personal data into query strings simply because they are percent-encoded. **Encoding is not security encryption** and does not replace HTTPS, authentication, authorization, or log retention policies.
 
-## 8. Những lỗi thường gặp với dấu cộng, phần trăm và ký tự Unicode
+## 8. Common mistakes with plus signs, percent signs, and Unicode characters
 
-### Dấu cách khác dấu cộng thật
+### Spaces differ from literal plus signs
 
 ~~~java
 String space = URLEncoder.encode("a b", StandardCharsets.UTF_8);
@@ -410,9 +410,9 @@ System.out.println(space); // a+b
 System.out.println(plus);  // a%2Bb
 ~~~
 
-Nếu xây chuỗi form bằng cách nối trực tiếp `"a+b"` như giá trị, parser chuẩn sẽ giải mã dấu `+` thành **dấu cách**, dẫn tới `"a b"`. Muốn lưu dấu cộng thật phải gửi `%2B`.
+If you build a form string by directly concatenating `"a+b"` as a value, a standard parser will decode `+` into a **space**, resulting in `"a b"`. To preserve a literal plus sign, send `%2B`.
 
-### Dấu phần trăm phải được encode
+### Percent signs must be encoded
 
 ~~~java
 System.out.println(
@@ -420,9 +420,9 @@ System.out.println(
 ); // 100%25
 ~~~
 
-Khi `%25` được giải mã **một lần**, nó thành `%`. Không tự giải mã hai lần hoặc xem chuỗi `100%` là một giá trị còn encoded.
+When `%25` is decoded **once**, it becomes `%`. Do not decode twice or treat `"100%"` as a value that is still encoded.
 
-### Unicode mã hóa theo byte UTF-8
+### Unicode encodes as UTF-8 bytes
 
 ~~~java
 System.out.println(
@@ -430,11 +430,11 @@ System.out.println(
 ); // H%C3%A0+N%E1%BB%99i
 ~~~
 
-Ký tự `à` có hai byte UTF-8 (`C3 A0`), và `ộ` có ba byte (`E1 BB 99`); vì vậy chúng được thể hiện bằng nhiều cụm `%HH`. Dấu cách nằm giữa hai từ được form-encode thành `+`.
+`à` has two UTF-8 bytes (`C3 A0`), and `ộ` has three bytes (`E1 BB 99`); hence they are represented by multiple `%HH` groups. The space between the two words is form-encoded as `+`.
 
-Nếu đầu nhận dùng charset khác, có thể mất khả năng khôi phục dữ liệu. Chọn cùng charset hai đầu là điều kiện của round-trip. Với đầu vào chứa Unicode không hợp lệ (như surrogate bị lỗi), cần quy tắc validation/encoding riêng; không mặc nhiên khẳng định mọi chuỗi UTF-16 hỏng đều round-trip hoàn hảo.
+If the receiving side uses a different charset, data recovery can fail. Choosing the same charset on both sides is a prerequisite for round-trip. For inputs containing invalid Unicode (such as malformed surrogates), separate validation/encoding rules are needed; do not assume every broken UTF-16 string round-trips cleanly.
 
-### Ký tự có ý nghĩa trong URL phải là dữ liệu sau khi encode
+### Characters with URL meaning must be data after encoding
 
 ~~~java
 var special = "x=y&z+%#?";
@@ -444,20 +444,20 @@ var encoded = URLEncoder.encode(
 System.out.println(encoded); // x%3Dy%26z%2B%25%23%3F
 ~~~
 
-Mỗi `=`, `&`, `+`, `%`, `#`, `?` ở đây đều thuộc giá trị thật, nên đã được mã hóa. Sau khi ghép vào query, chỉ dấu `=` và `&` **do builder thêm** mới có vai trò phân cách.
+Every `=`, `&`, `+`, `%`, `#`, `?` here belongs to the actual value, so each was encoded. After joining into a query, only the `=` and `&` **added by the builder** serve as separators.
 
-## 9. Chương trình Java 17+ hoàn chỉnh: mã hóa, ghép và giải mã
+## 9. Complete Java 17+ program: encoding, joining, and decoding
 
-Chương trình này tự tạo nhiều cặp khóa–giá trị, bao gồm:
-- Khóa lặp `tag`.
-- Khóa chứa dấu `%`.
-- Giá trị chứa `&`, `=`, khoảng trắng, dấu cộng, dấu `/` và tiếng Việt.
-- Giá trị chuỗi rỗng.
-- Kiểm tra raw query của `URI`.
-- Giải mã đúng từng cặp theo thứ tự.
-- Thử bộ giải mã với dấu cộng và escape không hợp lệ.
+This program constructs multiple key–value pairs, including:
+- Repeated key `tag`.
+- A key containing `%`.
+- Values containing `&`, `=`, spaces, plus signs, `/`, and Vietnamese text.
+- An empty string value.
+- Checking `URI`'s raw query.
+- Decoding each pair properly in order.
+- Testing the decoder with plus signs and invalid escapes.
 
-Lưu tệp **`FormQueryPairsDemo.java`** dưới dạng UTF-8:
+Save the file **`FormQueryPairsDemo.java`** as UTF-8:
 
 ~~~java
 import java.net.URI;
@@ -575,14 +575,14 @@ public class FormQueryPairsDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 FormQueryPairsDemo.java
 java FormQueryPairsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 query=q=H%C3%A0+N%E1%BB%99i+%26+Java%2B%3F&tag=a%26b%3Dc&tag=x+y&empty=&100%25=5%2F10
@@ -603,149 +603,149 @@ nullRejected=true
 noPairs=true
 ~~~
 
-### Phân tích kết quả
+### Output analysis
 
-1. Phần `query=...` có dấu `&` chỉ để **ngăn năm cặp**, và mỗi cặp chỉ có một dấu `=` phân cách. Dấu `&`, `=` và `+` thuộc giá trị đầu vào đã được percent-encode riêng.
-2. Chữ tiếng Việt `"Hà Nội"` được mã hóa UTF-8. Dấu cách của form trở thành `+`, dấu cộng thật trong `"Java+?"` thành `%2B`, dấu hỏi thành `%3F`.
-3. Hai cặp `tag` được giữ nguyên thứ tự bởi `List<Param>`. Bộ giải mã không ghi đè giá trị đầu tiên như một `Map<String,String>` đơn giản.
-4. `empty=` giữ trạng thái giá trị chuỗi rỗng. `decodePairs` có quy tắc yêu cầu mỗi cặp có dấu bằng, vì vậy không tự đồng nhất `empty` không dấu bằng với `empty=`.
-5. `roundTrip=true` kiểm rằng sau khi encode, ghép, tách và decode, danh sách record giống hệt dữ liệu gốc (theo `record.equals`).
-6. `target.getRawQuery()` giữ phần raw query. Chương trình không dùng `getQuery()` để thử phân tích các cặp, tránh giải mã sớm các `%26` thành dấu `&` gây nhầm dấu phân cách.
-7. `decodeSpace` chứng minh dấu cộng thô của form được hiểu là khoảng trắng; `decodePlus` chứng minh `%2B` cho dấu cộng thật.
-8. Escape `%ZZ` không có hex hợp lệ nên `URLDecoder` báo `IllegalArgumentException`.
-9. `URLEncoder.encode` từ chối một value null, được hàm `encodePairs` kiểm rõ qua `Objects.requireNonNull`. Không âm thầm chuyển null thành chuỗi `"null"` hoặc giá trị trống.
-10. Với danh sách cặp rỗng, `StringJoiner` trả chuỗi rỗng. Khi tích hợp vào URI, chỉ thêm `?` khi thật sự có tham số và giao thức yêu cầu điều đó.
+1. `query=...` uses `&` solely to **separate five pairs**, and each pair has only one separating `=` sign. `&`, `=`, and `+` belonging to input values were percent-encoded individually.
+2. Vietnamese `"Hà Nội"` is UTF-8 encoded. Form space becomes `+`, literal plus in `"Java+?"` becomes `%2B`, question mark becomes `%3F`.
+3. Both `tag` pairs are preserved in order by `List<Param>`. The decoder does not overwrite the first value like a simple `Map<String,String>`.
+4. `empty=` preserves the empty string value state. `decodePairs` requires each pair to have an equals sign, so it does not equate bare `empty` without an equals sign with `empty=`.
+5. `roundTrip=true` verifies that after encoding, joining, splitting, and decoding, the record list matches the original data identically (via `record.equals`).
+6. `target.getRawQuery()` keeps the raw query. The program does not use `getQuery()` to try parsing pairs, avoiding prematurely decoding `%26` into `&` and misreading separators.
+7. `decodeSpace` proves a raw form plus sign is interpreted as a space; `decodePlus` proves `%2B` yields a literal plus sign.
+8. The escape `%ZZ` lacks valid hex digits, so `URLDecoder` throws `IllegalArgumentException`.
+9. `URLEncoder.encode` rejects a null value, which `encodePairs` checks explicitly via `Objects.requireNonNull`. It does not silently convert null into `"null"` or an empty value.
+10. With an empty pair list, `StringJoiner` returns an empty string. When integrating into a URI, add `?` only when parameters actually exist and the protocol calls for it.
 
-Chương trình chỉ tạo URI local trong bộ nhớ, không gửi HTTP request. Đầu ra ASCII ở những chỗ có percent-encoding là xác định bởi bộ mã hóa chuẩn; chương trình không dựa vào thời gian, mạng hoặc thứ tự của hash map.
+The program only constructs a local URI in memory and sends no HTTP requests. ASCII output in percent-encoded places is deterministic under the standard encoder; the program does not depend on time, network, or hash map iteration order.
 
-## 10. Quy trình đọc và viết truy vấn trong ứng dụng thực tế
+## 10. Workflow for reading and writing queries in real applications
 
-### 10.1. Phía tạo request
+### 10.1. Request-building side
 
-1. Lưu key/value dưới dạng dữ liệu thô có kiểu rõ ràng; không lưu một phần key đã mã hóa và phần value chưa mã hóa lẫn lộn.
-2. Validate ý nghĩa dữ liệu: kiểu ID, dải giá trị, độ dài, số lượng tham số và chính sách null.
-3. Dùng `URLEncoder.encode(key, StandardCharsets.UTF_8)` và `URLEncoder.encode(value, StandardCharsets.UTF_8)` cho từng cặp **theo quy ước form encoding**.
-4. Nối `=` giữa key/value, `&` giữa các cặp, giữ nguyên thứ tự hoặc các khóa lặp khi nghiệp vụ cần.
-5. Đặt chuỗi đã ghép vào vị trí phù hợp: query của URI hoặc body `application/x-www-form-urlencoded`.
-6. Dùng cùng chuẩn charset/format với bên nhận. Tránh mã hóa lặp bằng framework hoặc URI builder.
+1. Store keys/values as raw data with clear types; do not mix partially encoded keys with unencoded values.
+2. Validate data semantics: ID formats, value ranges, lengths, parameter count, and null policy.
+3. Use `URLEncoder.encode(key, StandardCharsets.UTF_8)` and `URLEncoder.encode(value, StandardCharsets.UTF_8)` for each pair **per form encoding conventions**.
+4. Join `=` between key/value, `&` between pairs, preserving order or repeated keys when business logic requires it.
+5. Place the assembled string in the proper location: URI query or `application/x-www-form-urlencoded` body.
+6. Use the same charset/format standard as the receiver. Avoid redundant encoding by frameworks or URI builders.
 
-### 10.2. Phía nhận request
+### 10.2. Request-receiving side
 
-1. Xác định đầu vào thật: raw query trong URI hay body form; đừng nối lẫn chúng nếu API không yêu cầu.
-2. Với raw query theo quy ước form, tách các cặp theo `&` **trước khi** giải mã.
-3. Với mỗi cặp, tách key/value ở dấu `=` đầu tiên, áp dụng chính sách cho cặp thiếu dấu bằng hoặc cặp rỗng.
-4. Gọi `URLDecoder.decode(key, UTF_8)` và `URLDecoder.decode(value, UTF_8)` **riêng**.
-5. Giữ các khóa lặp bằng danh sách hoặc multi-value map nếu cần, thay vì âm thầm chỉ giữ giá trị đầu/cuối.
-6. Validate **giá trị sau giải mã**: encoding không làm input an toàn để sử dụng trong SQL, HTML, lệnh shell, đường dẫn file hay điều kiện truy cập.
-7. Có giới hạn số cặp, tổng độ dài và kích thước giá trị để phòng việc parser phải xử lý dữ liệu quá lớn.
+1. Identify the real input: raw query in the URI vs. form body; do not mix them together unless the API requires it.
+2. For form-convention raw queries, split pairs on `&` **before** decoding.
+3. For each pair, split key/value at the first `=`, applying policies for pairs missing an equals sign or empty pairs.
+4. Call `URLDecoder.decode(key, UTF_8)` and `URLDecoder.decode(value, UTF_8)` **separately**.
+5. Keep repeated keys using a list or multi-value map if needed, instead of silently keeping only the first/last value.
+6. Validate **decoded values**: encoding does not make input safe for use in SQL, HTML, shell commands, file paths, or access checks.
+7. Enforce limits on pair count, total length, and value sizes to prevent the parser from having to process oversized data.
 
-**Quan trọng về framework:** một HTTP framework thường đã phân tích query/body và trả về các giá trị **đã giải mã**. Không tự động gọi `URLDecoder` lần nữa trên giá trị được framework trả về; việc giải mã hai lần là nguyên nhân thường gặp của lỗi xử lý dấu `%` hoặc ký tự phân cách.
+**Important regarding frameworks:** an HTTP framework usually already parses the query/body and returns **decoded** values. Do not automatically call `URLDecoder` again on values returned by the framework; double decoding is a common cause of `%` or separator handling bugs.
 
-## 11. Lỗi phổ biến và cách sửa
+## 11. Common errors and fixes
 
-| Cách làm sai | Tác hại | Cách đúng |
+| Wrong approach | Harm | Right approach |
 | --- | --- | --- |
-| Ghép `"q=" + rawValue` | `&`, `=`, `+`, `#` từ value có thể bị hiểu sai | `URLEncoder.encode(rawValue, UTF_8)` rồi ghép |
-| Mã hóa cả `"q=...&tag=..."` | Dấu phân cách cấu trúc thành `%3D`/`%26` | Mã hóa riêng key và value, để `&`/`=` giữa cặp |
-| Chỉ encode value, không encode key | Key chứa ký tự đặc biệt vẫn có thể phá query | Encode từng key và từng value |
-| Dùng `URLEncoder.encode(String)` không charset | Overload deprecated, kết quả phụ thuộc default charset | Dùng overload `(String, Charset)` với UTF-8 |
-| Dùng `URLEncoder` cho cả URL/path | Scheme/path/query delimiter bị biến thành dữ liệu | Chỉ form-encode các thành phần key/value của form |
-| Gửi dấu cộng thô trong giá trị | `+` bị URLDecoder hiểu thành khoảng trắng | Encode `+` thành `%2B` |
-| Encode lần nữa một value đã encoded | `%26` thành `%2526`, decode một lần không khôi phục | Encode đúng một lần |
-| Decode toàn raw query trước khi split | `%26` trở thành `&` rồi bị tách thành cặp sai | Split raw query trước, decode riêng từng thành phần |
-| Decode hai lần sau khi đã parse | Thay đổi ý nghĩa `%` và delimiter, có thể phá validation | Chỉ decode theo đúng một lớp encoding |
-| Dùng `Map<String,String>` cho tham số trùng | Mất các giá trị cũ theo cách put/parse | Dùng `List<Pair>` hoặc multi-value map |
-| Dùng `null` rồi mặc định thành `""` | Trộn trạng thái null, empty và missing | Đặt chính sách explicit cho mỗi trường hợp |
-| Ghép `?` vào URL đã có `?` hoặc `#` | URL sai ranh giới query/fragment | Dùng URI builder đúng hợp đồng hoặc xử lý thành phần |
-| Tin rằng URL encoding chặn mọi injection | Encoding chỉ bảo vệ cú pháp của form | Validate, dùng prepared statements, escaping theo ngữ cảnh output |
-| Đưa token bí mật vào query | URL dễ xuất hiện trong log/lịch sử | Chọn phương thức truyền phù hợp, không để secret trong URL |
-| Không kiểm charset của bên nhận | Unicode bị giải mã sai | Thỏa thuận UTF-8/charset giữa hai đầu |
+| Concatenating `"q=" + rawValue` | `&`, `=`, `+`, `#` from value can be misinterpreted | `URLEncoder.encode(rawValue, UTF_8)` then concatenate |
+| Encoding the whole `"q=...&tag=..."` | Structural separators become `%3D`/`%26` | Encode key and value separately, leave `&`/`=` between pairs |
+| Encoding only value, not key | Keys with special characters can still break the query | Encode each key and each value |
+| Using `URLEncoder.encode(String)` without charset | Deprecated overload, output depends on default charset | Use `(String, Charset)` overload with UTF-8 |
+| Using `URLEncoder` for an entire URL/path | Scheme/path/query delimiters turn into data | Form-encode only form key/value components |
+| Sending raw plus signs in values | `+` is interpreted by URLDecoder as a space | Encode `+` as `%2B` |
+| Re-encoding an already encoded value | `%26` becomes `%2526`; decoding once fails to restore | Encode exactly once |
+| Decoding the entire raw query before splitting | `%26` turns into `&` and splits into wrong pairs | Split raw query first, decode each component separately |
+| Decoding twice after parsing | Alters `%` and delimiter meaning; can break validation | Decode only the single encoding layer |
+| Using `Map<String,String>` for duplicate parameters | Drops older values on put/parse | Use `List<Pair>` or multi-value map |
+| Taking `null` and defaulting to `""` | Mixes null, empty, and missing states | Set an explicit policy for each case |
+| Appending `?` to a URL already having `?` or `#` | Breaks URI query/fragment boundaries | Use a properly contracted URI builder or process components |
+| Believing URL encoding blocks all injections | Encoding only protects form syntax | Validate, use prepared statements, escape for output context |
+| Putting secret tokens in queries | URLs easily appear in logs/history | Choose appropriate transport; keep secrets out of URLs |
+| Not verifying the receiver's charset | Unicode gets decoded incorrectly | Agree on UTF-8/charset between both ends |
 
-## 12. Checklist và bài tập tự kiểm tra
+## 12. Checklist and self-check exercises
 
-### Checklist code review
+### Code review checklist
 
-- [ ] Mỗi key và value đều được encode riêng trước khi ghép `=` / `&`?
-- [ ] Charset được chỉ định tường minh bằng `StandardCharsets.UTF_8` hoặc theo hợp đồng?
-- [ ] Biến đầu vào là raw text, chưa encode lần nào?
-- [ ] Có xử lý đúng dấu cách, `+`, `&`, `=`, `%` và Unicode?
-- [ ] Khóa lặp có được giữ khi cần? Giá trị rỗng có được phân biệt với missing/null?
-- [ ] URL base có query/fragment sẵn không? Có nguy cơ double encoding do URI builder không?
-- [ ] Phía nhận có tách raw query trước khi decode, và decode đúng một lần?
-- [ ] HTTP client/framework có tự form-encode hoặc decode rồi không?
-- [ ] Có validation, giới hạn kích thước và xử lý escape malformed?
-- [ ] Có dữ liệu nhạy cảm vô tình được đưa vào query hoặc log không?
-- [ ] Có test round-trip bằng văn bản tiếng Việt, ký tự phân cách và khóa lặp không?
+- [ ] Are each key and value encoded separately before joining `=` / `&`?
+- [ ] Is the charset explicitly specified via `StandardCharsets.UTF_8` or per contract?
+- [ ] Are input variables raw text, never encoded before?
+- [ ] Are spaces, `+`, `&`, `=`, `%`, and Unicode handled properly?
+- [ ] Are repeated keys preserved when needed? Are empty values distinguished from missing/null?
+- [ ] Does the base URL already have a query/fragment? Is there a risk of double encoding by a URI builder?
+- [ ] Does the receiver split raw query before decoding, and decode exactly once?
+- [ ] Does the HTTP client/framework auto-form-encode or decode already?
+- [ ] Are validation, size limits, and malformed escape handling present?
+- [ ] Is sensitive data accidentally placed into queries or logs?
+- [ ] Are there round-trip tests with Vietnamese text, separators, and repeated keys?
 
-### Câu 1
+### Question 1
 
-`URLEncoder.encode("a b", StandardCharsets.UTF_8)` trả gì?
+What does `URLEncoder.encode("a b", StandardCharsets.UTF_8)` return?
 
-**Đáp án:** `a+b`. Đây là quy tắc **form encoding**: dấu cách thành dấu cộng.
+**Answer:** `a+b`. This is a **form encoding** rule: spaces become plus signs.
 
-### Câu 2
+### Question 2
 
-Muốn lưu dấu cộng thật trong giá trị `"a+b"`, chuỗi đã mã hóa cần có gì?
+To store a literal plus sign in the value `"a+b"`, what must the encoded string contain?
 
-**Đáp án:** `a%2Bb`. Nếu ghi thô `a+b` thì `URLDecoder` sẽ giải mã thành `a b`.
+**Answer:** `a%2Bb`. If written raw as `a+b`, `URLDecoder` will decode it into `a b`.
 
-### Câu 3
+### Question 3
 
-Có nên gọi `URLEncoder.encode("a=1&b=2", UTF_8)` để tạo query cho hai tham số không?
+Should you call `URLEncoder.encode("a=1&b=2", UTF_8)` to build a query for two parameters?
 
-**Đáp án:** Không. Nó mã hóa cả `=` và `&` thành dữ liệu, làm mất cấu trúc hai cặp. Phải encode từng `a`, `1`, `b`, `2` rồi thêm dấu phân cách rõ.
+**Answer:** No. It encodes both `=` and `&` as data, losing the two-pair structure. Encode `a`, `1`, `b`, `2` individually and then add explicit separators.
 
-### Câu 4
+### Question 4
 
-Khóa `"x&y"` và giá trị `"a=b"` được ghép thế nào?
+How are key `"x&y"` and value `"a=b"` joined?
 
-**Đáp án:** `x%26y=a%3Db`. Dấu `&` bên trong khóa và `=` bên trong giá trị đều thuộc dữ liệu thật.
+**Answer:** `x%26y=a%3Db`. `&` inside the key and `=` inside the value both belong to literal data.
 
-### Câu 5
+### Question 5
 
-Tại sao không giải mã cả raw query trước khi `split("&")`?
+Why shouldn't you decode the entire raw query before `split("&")`?
 
-**Đáp án:** Vì `%26` bên trong giá trị sẽ trở thành `&`, có thể bị hiểu sai là dấu phân cách giữa cặp.
+**Answer:** Because `%26` inside a value will become `&`, which can be mistaken for a pair separator.
 
-### Câu 6
+### Question 6
 
-`URLEncoder.encode("100%", UTF_8)` trả gì và nên decode mấy lần?
+What does `URLEncoder.encode("100%", UTF_8)` return and how many times should it be decoded?
 
-**Đáp án:** `100%25`; decode **đúng một lần** cho giá trị `100%`.
+**Answer:** `100%25`; decode **exactly once** to get `"100%"`.
 
-### Câu 7
+### Question 7
 
-Vì sao `Map<String,String>` không phù hợp với `tag=java&tag=form` nếu cần giữ cả hai?
+Why is `Map<String,String>` unsuitable for `tag=java&tag=form` if both must be kept?
 
-**Đáp án:** Map chỉ chứa một value trên mỗi key; thao tác ghi key lặp có thể làm mất một giá trị. Dùng danh sách cặp hoặc multi-value map.
+**Answer:** A Map holds only one value per key; writing repeated keys can drop one value. Use a list of pairs or a multi-value map.
 
-### Câu 8
+### Question 8
 
-Có thể dùng `URLEncoder` để mã hóa nguyên `https://example.com/a/b?q=x` không?
+Can `URLEncoder` be used to encode an entire `https://example.com/a/b?q=x`?
 
-**Đáp án:** Không. Nó là form encoder, không phải phép encode toàn URL. Các dấu `:`, `/`, `?`, `=` của cấu trúc URL sẽ bị mã hóa không đúng mục đích.
+**Answer:** No. It is a form encoder, not a whole-URL encoder. Structural `:`, `/`, `?`, `=` of the URL will be encoded improperly.
 
-### Câu 9
+### Question 9
 
-Có nên gửi secret/token trong query sau khi percent-encode không?
+Should secrets/tokens be sent in a query after percent-encoding?
 
-**Đáp án:** Không chỉ vì đã encode. Percent-encoding có thể đảo ngược, **không** bảo vệ bí mật; cân nhắc cơ chế truyền và lưu log phù hợp.
+**Answer:** Not merely because they are encoded. Percent-encoding is reversible and **does not** protect confidentiality; consider appropriate transport and logging mechanisms.
 
-### Câu 10
+### Question 10
 
-Khi nào dùng `URLDecoder.decode(String, Charset)` thay vì parser của HTTP framework?
+When do you use `URLDecoder.decode(String, Charset)` instead of an HTTP framework's parser?
 
-**Đáp án:** Khi đang xử lý **dữ liệu raw** theo định dạng `application/x-www-form-urlencoded` và tự chịu trách nhiệm parsing. Nếu framework đã decode, không decode lần nữa.
+**Answer:** When processing **raw data** in `application/x-www-form-urlencoded` format and handling parsing directly. If the framework already decoded it, do not decode again.
 
-## 13. Tham khảo chính thức còn áp dụng
+## 13. Applicable official references
 
-- [Oracle Java SE 17 — `URLEncoder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URLEncoder.html): hợp đồng `application/x-www-form-urlencoded`, dấu cách thành `+`, escape `%HH`, overload `encode(String, Charset)` từ Java 10 và null handling.
-- [Oracle Java SE 26 — `URLEncoder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLEncoder.html): xác nhận API vẫn được hỗ trợ, khuyến nghị chỉ định UTF-8 và phân biệt overload deprecated không charset.
-- [Oracle Java SE 17 — `URLDecoder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URLDecoder.html): giải mã dấu cộng, các cụm `%HH`, xử lý escape không hợp lệ; overload `decode(String, Charset)` có từ Java 10.
-- [Oracle Java SE 17 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): hằng số UTF-8 luôn có sẵn.
-- [Oracle Java SE 17 — `URI`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URI.html): phân biệt scheme, path, query, fragment và raw query.
-- [Oracle Java SE 17 — `HttpRequest.BodyPublishers`](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): `ofString(String, Charset)` dùng để chuyển chuỗi body sang byte khi gửi HTTP.
-- [RFC 3986 — URI Generic Syntax, mục 2 và 3](https://www.rfc-editor.org/rfc/rfc3986): quy tắc percent-encoding, reserved characters và tách query khỏi những thành phần URI khác.
-- [WHATWG HTML Standard — Form submission](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#url-encoded-form-data): định dạng `application/x-www-form-urlencoded` trong ngữ cảnh biểu mẫu web.
+- [Oracle Java SE 17 — `URLEncoder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URLEncoder.html): `application/x-www-form-urlencoded` contract, space to `+`, `%HH` escapes, `encode(String, Charset)` overload since Java 10, and null handling.
+- [Oracle Java SE 26 — `URLEncoder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLEncoder.html): confirms the API remains supported, recommends specifying UTF-8, and distinguishes the deprecated no-charset overload.
+- [Oracle Java SE 17 — `URLDecoder`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URLDecoder.html): decoding plus signs, `%HH` sequences, handling invalid escapes; `decode(String, Charset)` overload available since Java 10.
+- [Oracle Java SE 17 — `StandardCharsets`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8 constant always available.
+- [Oracle Java SE 17 — `URI`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/URI.html): distinguishing scheme, path, query, fragment, and raw query.
+- [Oracle Java SE 17 — `HttpRequest.BodyPublishers`](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): `ofString(String, Charset)` used to convert a body string to bytes when sending HTTP.
+- [RFC 3986 — URI Generic Syntax, sections 2 and 3](https://www.rfc-editor.org/rfc/rfc3986): percent-encoding rules, reserved characters, and separating queries from other URI components.
+- [WHATWG HTML Standard — Form submission](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#url-encoded-form-data): `application/x-www-form-urlencoded` format in web form contexts.
 
-**Ghi nhớ:** **Mã hóa từng khóa và từng giá trị bằng `URLEncoder.encode(..., StandardCharsets.UTF_8)` trước; chỉ sau đó mới ghép `key=value` với `&` giữa các cặp.** Khi đọc raw query dạng form, làm ngược lại: **tách cặp trước, giải mã từng thành phần sau**, và chỉ giải mã đúng một lần. Cách này bảo vệ ranh giới dữ liệu có chứa `&`, `=`, `+`, `%` và Unicode, nhưng không thay thế validation hay các cơ chế bảo mật khác.
+**Key takeaway:** **Encode each key and each value with `URLEncoder.encode(..., StandardCharsets.UTF_8)` first; only then join `key=value` with `&` between pairs.** When reading a form-style raw query, do the reverse: **split pairs first, decode each component afterward**, and decode exactly once. This protects data boundaries containing `&`, `=`, `+`, `%`, and Unicode, though it does not replace validation or other security mechanisms.

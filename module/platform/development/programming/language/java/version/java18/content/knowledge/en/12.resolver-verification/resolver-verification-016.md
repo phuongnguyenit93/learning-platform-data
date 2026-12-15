@@ -1,64 +1,64 @@
-# Giữ nguyên hostname khi kết nối HTTPS để bảo toàn Host, SNI và xác minh chứng chỉ
+# Preserving the Hostname in HTTPS Connections to Preserve Host, SNI, and Certificate Verification
 
-## 1. Tình huống: resolver trả về IP, nhưng HTTPS cần tên miền
+## 1. Scenario: The Resolver Returns an IP, Yet HTTPS Needs a Domain Name
 
-Giả sử dịch vụ được gọi bằng địa chỉ:
+Suppose a service is called at:
 
 ~~~text
 https://service.example.test:8443/health
 ~~~
 
-Ứng dụng sử dụng một resolver tùy chỉnh, hoặc một bản ghi DNS phục vụ kiểm thử, để ánh xạ `service.example.test` đến `127.0.0.1`. Địa chỉ IP này xác định **đích kết nối TCP**. Nó **không thay thế danh tính HTTPS** mà ứng dụng định truy cập.
+The application uses a custom resolver, or a test DNS record, to map `service.example.test` to `127.0.0.1`. This IP address identifies the **TCP connection target**. It **does not replace the HTTPS identity** that the application intends to reach.
 
-Nếu lập trình viên đổi URI thành `https://127.0.0.1:8443/health` sau khi phân giải tên, ba tín hiệu quan trọng có thể thay đổi:
+If a developer rewrites the URI to `https://127.0.0.1:8443/health` after name resolution, three critical signals can change:
 
-- **HTTP Host** (với HTTP/1.1), hoặc **HTTP/2 `:authority`**, thường chuyển sang IP.
-- **TLS Server Name Indication (SNI)** có thể không còn gửi tên miền mong muốn.
-- **Xác minh hostname của chứng chỉ TLS** sẽ dựa trên IP trong URI thay vì tên miền ban đầu.
+- **HTTP `Host`** (in HTTP/1.1), or **HTTP/2 `:authority`**, typically switches to the IP.
+- **TLS Server Name Indication (SNI)** may no longer send the intended domain name.
+- **TLS certificate hostname verification** will check against the IP in the URI instead of the original domain name.
 
-Kết quả có thể là kết nối bị từ chối, được chuyển sang virtual host khác, hoặc thất bại khi kiểm tra chứng chỉ. Cố “sửa” bằng một HTTP `Host` header chưa giải quyết được TLS, vì TLS handshake diễn ra **trước** khi gửi HTTP request.
+The result may be a refused connection, routing to the wrong virtual host, or certificate verification failure. Trying to "fix" it with a manual HTTP `Host` header does not solve TLS, because the TLS handshake happens **before** the HTTP request is sent.
 
-Quy tắc trung tâm của bài: **giữ nguyên hostname trong URI HTTPS và trong thông tin peer host dùng cho TLS; chỉ để resolver quyết định địa chỉ IP kết nối**.
+Central rule of this lesson: **keep the hostname intact in the HTTPS URI and in the TLS peer host identity; let the resolver decide only the target IP address**.
 
-Đây là một tình huống kiểm chứng thực tế của module Java 18: từ Java 18, `InetAddressResolverProvider` có thể tham gia phân giải địa chỉ của `InetAddress`. Khi kiểm thử resolver trên JDK hiện đại, cần quan sát đồng thời cả đích mạng và danh tính HTTPS, thay vì chỉ kiểm tra kết quả `InetAddress.getByName(...)`.
+This is a practical verification scenario in the Java 18 module: since Java 18, `InetAddressResolverProvider` can participate in `InetAddress` address resolution. When testing a resolver on modern JDKs, observe both the network target and the HTTPS identity together, rather than checking only `InetAddress.getByName(...)`.
 
-## 2. Phân biệt bốn giá trị trong một kết nối
+## 2. Distinguishing Four Values in a Connection
 
-Ví dụ một yêu cầu tới `https://service.example.test:8443/health`, trong đó resolver ánh xạ tên miền sang loopback cho môi trường lab:
+Consider a request to `https://service.example.test:8443/health`, where the resolver maps the domain name to loopback for a lab environment:
 
-| Thuộc tính | Giá trị mong muốn | Mục đích |
+| Property | Desired Value | Purpose |
 | --- | --- | --- |
-| **Hostname logic** | `service.example.test` | Danh tính dịch vụ ứng dụng muốn truy cập. |
-| **IP đích** | `127.0.0.1` | Địa chỉ dùng để mở kết nối TCP trong bài kiểm thử. |
-| **TLS SNI** | `service.example.test` | Gợi ý cho server chọn cấu hình/chứng chỉ TLS theo tên máy. |
-| **TLS reference identity** | `service.example.test` | Tên dùng để kiểm tra chứng chỉ của server. |
-| **HTTP/1.1 Host** | `service.example.test:8443` | Authority mà ứng dụng HTTP yêu cầu; có kèm cổng không mặc định. |
-| **HTTP/2 `:authority`** | `service.example.test:8443` | Authority tương ứng trên HTTP/2. |
+| **Logical hostname** | `service.example.test` | Identity of the service the application intends to reach. |
+| **Target IP** | `127.0.0.1` | Address used to open the TCP connection in the test. |
+| **TLS SNI** | `service.example.test` | Hint for the server to choose the right TLS config/certificate by hostname. |
+| **TLS reference identity** | `service.example.test` | Name verified against the server's certificate. |
+| **HTTP/1.1 Host** | `service.example.test:8443` | Authority requested by HTTP; includes non-default port. |
+| **HTTP/2 `:authority`** | `service.example.test:8443` | Equivalent authority in HTTP/2. |
 
-Ở đây, hostname không có cổng, còn HTTP authority có thể có cổng. SNI cũng **không mang số cổng**. Chứng chỉ server cần khớp với tên DNS phù hợp trong Subject Alternative Name (SAN). Việc CA ký chứng chỉ đáng tin là điều kiện khác với việc SAN khớp hostname; một chứng chỉ có chuỗi tin cậy hợp lệ vẫn có thể **sai tên máy**.
+Here, the hostname excludes the port, whereas the HTTP authority may include the port. SNI **carries no port number** either. The server certificate must match the DNS name in its Subject Alternative Name (SAN). Having a trusted signing CA is separate from SAN matching; a certificate with a valid trust chain can still have the **wrong hostname**.
 
-SNI chỉ là thông tin định tuyến/cấu hình được gửi cho server trong TLS ClientHello; **SNI tự nó không xác thực server**. Bước xác minh chứng chỉ mới kiểm tra liệu server có thực sự đưa ra chứng chỉ hợp lệ cho hostname được yêu cầu hay không.
+SNI is merely routing/configuration information sent to the server in the TLS ClientHello; **SNI itself does not authenticate the server**. Certificate verification is what checks whether the server actually presents a valid certificate for the requested hostname.
 
 ~~~mermaid
 flowchart TD
     A["URI: https://service.example.test:8443/health"] --> B["Resolver: service.example.test → 127.0.0.1"]
-    B --> C["Kết nối TCP tới 127.0.0.1:8443"]
-    A --> D["Tên logic: service.example.test"]
+    B --> C["Open TCP connection to 127.0.0.1:8443"]
+    A --> D["Logical name: service.example.test"]
     D --> E["TLS SNI: service.example.test"]
-    D --> F["Xác minh chứng chỉ cho service.example.test"]
+    D --> F["Verify certificate for service.example.test"]
     C --> G["TLS handshake"]
     E --> G
     F --> G
-    G --> H{"TLS hợp lệ?"}
-    H -->|Có| I["Gửi HTTP Host hoặc :authority = service.example.test:8443"]
-    H -->|Không| J["Dừng kết nối, báo lỗi xác minh"]
+    G --> H{"TLS valid?"}
+    H -->|Yes| I["Send HTTP Host or :authority = service.example.test:8443"]
+    H -->|No| J["Abort connection, report verification error"]
 ~~~
 
-Sơ đồ minh họa trường hợp kết nối trực tiếp. Khi có proxy, đường đi và bên thực hiện phân giải tên có thể khác; ứng dụng vẫn phải giữ danh tính HTTPS của đích mong muốn.
+The diagram illustrates a direct connection. When a proxy is present, the path and the party performing name resolution may differ; the application must still preserve the target's HTTPS identity.
 
-## 3. Vì sao không được thay URI hostname bằng IP?
+## 3. Why Must You Not Replace the URI Hostname with an IP?
 
-Đoạn mã sau thể hiện một lỗi thiết kế thường thấy:
+The following code illustrates a common design mistake:
 
 ~~~java
 import java.net.InetAddress;
@@ -67,31 +67,31 @@ import java.net.URI;
 String hostname = "service.example.test";
 InetAddress resolved = InetAddress.getByName(hostname);
 
-// Sai ý tưởng: dùng IP đã resolve để tạo danh tính HTTPS mới.
+// Wrong idea: using the resolved IP to construct a new HTTPS identity.
 URI target = URI.create(
         "https://" + resolved.getHostAddress() + ":8443/health");
 ~~~
 
-Nếu resolver trả về `127.0.0.1` thì `target.getHost()` là `127.0.0.1`. Một HTTP client tiêu chuẩn sẽ xem **IP là host của URI**. Những hệ quả thường gặp:
+If the resolver returns `127.0.0.1`, then `target.getHost()` is `127.0.0.1`. A standard HTTP client will treat **the IP as the URI host**. Common consequences include:
 
-1. HTTP/1.1 `Host` hoặc HTTP/2 `:authority` có thể mang IP thay vì `service.example.test`.
-2. Với IP literal, client thường không phát SNI chứa hostname ban đầu; SNI hostname không được khôi phục tự động từ địa chỉ đã phân giải.
-3. Khi hostname verification được bật đúng cách, client kiểm tra chứng chỉ theo IP. Chứng chỉ chỉ có DNS SAN `service.example.test` sẽ **không khớp** với IP literal `127.0.0.1`.
+1. HTTP/1.1 `Host` or HTTP/2 `:authority` may carry the IP instead of `service.example.test`.
+2. With an IP literal, clients typically omit the original hostname from SNI; the SNI hostname is not automatically recovered from the resolved address.
+3. With hostname verification properly enabled, the client validates the certificate against the IP. A certificate having only DNS SAN `service.example.test` will **not match** the IP literal `127.0.0.1`.
 
-Thêm một HTTP header thủ công như `Host: service.example.test:8443` cũng không sửa được danh tính peer TLS. Thậm chí `java.net.http.HttpClient` có các ràng buộc đối với header do client quản lý; ứng dụng không nên dựa vào việc ghi đè `Host` để điều khiển kết nối. Việc tắt hostname verification để cho qua lỗi là cách làm không an toàn và che khuất nguyên nhân cần kiểm chứng.
+Manually adding an HTTP `Host: service.example.test:8443` header also cannot fix the TLS peer identity. Even `java.net.http.HttpClient` restricts client-managed headers; applications should not rely on overriding `Host` to steer connections. Disabling hostname verification to bypass the error is unsafe and hides the very cause needing verification.
 
-Cách đúng là giữ nguyên:
+The right approach is to leave it unchanged:
 
 ~~~java
 URI target = URI.create(
         "https://service.example.test:8443/health");
 ~~~
 
-Resolver quyết định IP đích dưới tầng mạng. URI vẫn chứa hostname logic để HTTP client thực hiện xác thực server và hình thành HTTP authority phù hợp.
+The resolver determines the destination IP at the network layer. The URI retains the logical hostname so the HTTP client performs server authentication and builds the proper HTTP authority.
 
-## 4. Dùng HttpClient hiện đại với URI chứa hostname
+## 4. Using Modern HttpClient with a Hostname-Bearing URI
 
-`java.net.http.HttpClient` có mặt từ Java 11, vẫn là API phù hợp trên các JDK hiện đại. Với use case thông thường, chỉ cần giữ hostname trong URI và sử dụng cơ chế kiểm tra TLS mặc định.
+`java.net.http.HttpClient`, available since Java 11, remains the appropriate API on modern JDKs. For standard use cases, simply keep the hostname in the URI and use default TLS verification.
 
 ~~~java
 import java.net.URI;
@@ -123,27 +123,27 @@ public final class HttpsHostnameCheck {
 }
 ~~~
 
-**Điều kiện để ví dụ chạy thành công:** hostname cần được phân giải đến một endpoint HTTPS có thật trong môi trường test; server phải có chứng chỉ phù hợp với `service.example.test` và chuỗi chứng chỉ phải được JVM tin cậy. Vì `.test` dành cho kiểm thử, ví dụ này không ngụ ý tên đó tồn tại trên Internet công cộng. Nếu dùng CA nội bộ cho lab, cấu hình truststore tin cậy **CA kiểm thử** thay vì bỏ xác minh chứng chỉ.
+**Preconditions for this example to succeed:** the hostname must resolve to a real HTTPS endpoint in the test environment; the server must present a certificate matching `service.example.test`, and the certificate chain must be trusted by the JVM. Because `.test` is reserved for testing, this example does not imply that name exists on the public Internet. If using an internal lab CA, configure a truststore trusting **the test CA** rather than disabling certificate verification.
 
-Điều cần quan sát:
+What to observe:
 
-- `uri.getHost()` vẫn là `service.example.test`.
-- Client kết nối tới địa chỉ được phân giải trong điều kiện chạy thực tế.
-- HTTP/1.1 dùng `Host`, HTTP/2 dùng `:authority` theo authority của URI.
-- TLS tiếp tục sử dụng hostname được yêu cầu để xác minh chứng chỉ khi endpoint identification được bật.
+- `uri.getHost()` remains `service.example.test`.
+- The client connects to the resolved address under real runtime conditions.
+- HTTP/1.1 sends `Host`, and HTTP/2 sends `:authority`, matching the URI's authority.
+- TLS continues to use the requested hostname for certificate verification when endpoint identification is enabled.
 
-`followRedirects(NEVER)` giúp lần kiểm tra đầu tiên chỉ tập trung vào đích ban đầu. Nếu cho phép redirect, client có thể chuyển sang URI với hostname mới; lúc ấy các giá trị SNI, HTTP authority và hostname verification phải được xác định theo URI **sau redirect**.
+`followRedirects(NEVER)` keeps the initial check focused on the original target. If redirects are enabled, the client can move to a URI with a new hostname; in that case, SNI, HTTP authority, and hostname verification are evaluated against the **post-redirect** URI.
 
-**Không thể kết luận từ HTTP status 200 rằng mọi điều kiện đã được xác minh.** Cần đối chiếu cấu hình TLS, log của server và địa chỉ kết nối. Ví dụ: một client đã bị cấu hình bỏ hostname verification có thể nhận HTTP 200 nhưng vẫn không đạt mục tiêu bảo mật.
+**You cannot conclude from HTTP status 200 alone that all conditions were verified.** Inspect TLS configuration, server logs, and the connected address. For example, a client configured to skip hostname verification can still receive HTTP 200 while failing the security requirement.
 
-## 5. Resolver tùy chỉnh nên thay địa chỉ, không thay danh tính
+## 5. Custom Resolvers Should Change Addresses, Not Identities
 
-SPI `java.net.spi.InetAddressResolverProvider`, được giới thiệu từ Java 18, cho phép cung cấp resolver cho `InetAddress` ở cấp JVM. Với bài toán ánh xạ tên trong môi trường test, việc thiết lập resolver được thực hiện ở tầng phân giải địa chỉ; mã gọi HTTPS vẫn xây dựng request từ hostname logic.
+The `java.net.spi.InetAddressResolverProvider` SPI, introduced in Java 18, allows supplying a JVM-wide resolver for `InetAddress`. For name-mapping tasks in test environments, resolver setup happens at the address resolution layer; HTTPS calling code still builds requests from the logical hostname.
 
-Tư duy luồng dữ liệu:
+Data flow model:
 
 ~~~text
-Mã ứng dụng:
+Application code:
   URI = https://service.example.test:8443/health
                    |
                    v
@@ -160,20 +160,20 @@ TLS:
                    |
                    v
 HTTP:
-  Host hoặc :authority = service.example.test:8443
+  Host or :authority = service.example.test:8443
 ~~~
 
-Nếu provider trả về một hoặc nhiều `InetAddress` cho `service.example.test`, tên mà ứng dụng dùng trong URI **không cần đổi**. Provider phải xử lý đúng các hợp đồng `InetAddressResolver`, bao gồm `LookupPolicy` (địa chỉ IPv4/IPv6), `UnknownHostException`, và tra cứu ngược `lookupByAddress(...)`. Nếu muốn ủy quyền cho resolver mặc định, sử dụng `InetAddressResolverProvider.Configuration.builtinResolver()`; tránh gọi ngược `InetAddress.getByName(...)` từ resolver tùy chỉnh vì có thể đi lại vào resolver của chính mình.
+If the provider returns one or more `InetAddress` objects for `service.example.test`, the name used by the application in the URI **does not need to change**. The provider must satisfy the `InetAddressResolver` contracts, including `LookupPolicy` (IPv4/IPv6 addresses), `UnknownHostException`, and reverse lookup `lookupByAddress(...)`. To delegate to the default resolver, use `InetAddressResolverProvider.Configuration.builtinResolver()`; avoid calling back into `InetAddress.getByName(...)` from inside a custom resolver because it can re-enter the resolver itself.
 
-Cũng cần nhớ: `InetAddress` phát hiện provider bằng `ServiceLoader` trong phạm vi **system class loader**, chọn provider tại quá trình thiết lập resolver dùng chung. Đặt implementation chỉ trong class loader của plugin, hoặc chỉ đổi thread context class loader, không bảo đảm `InetAddress` sẽ chọn provider đó. Khi kiểm thử thay đổi provider, hãy khởi động JVM mới.
+Also remember: `InetAddress` discovers providers via `ServiceLoader` in the **system class loader** scope, selecting the provider when installing the shared resolver. Placing an implementation only in a plugin class loader, or changing only the thread context class loader, does not guarantee `InetAddress` will pick that provider. When testing provider changes, launch a fresh JVM.
 
-Lưu ý về phạm vi: hợp đồng SPI áp dụng cho hoạt động phân giải của `InetAddress`. Mọi stack HTTP, proxy hoặc thư viện mạng đều có thể có cách chọn resolver riêng. Với `HttpClient` và môi trường chạy cụ thể, phải xác minh đường đi bằng log provider, log server hoặc công cụ quan sát kết nối; đừng suy đoán chỉ từ việc gọi `InetAddress.getByName(...)` riêng lẻ.
+Scope note: the SPI contract governs `InetAddress` resolution. Individual HTTP stacks, proxies, or networking libraries may have their own resolver mechanisms. For `HttpClient` in a specific runtime, verify the actual path using provider logs, server logs, or connection observation tools; do not extrapolate solely from standalone `InetAddress.getByName(...)` calls.
 
-## 6. Trường hợp phải kết nối tới IP đã biết: tách TCP khỏi TLS identity
+## 6. When You Must Connect to a Known IP: Separate TCP from TLS Identity
 
-Đôi khi bài kiểm thử cần ép kết nối tới một IP cụ thể mà không thay DNS toàn JVM. API TLS ở tầng thấp có thể làm điều đó, miễn là **hostname logic vẫn được chuyển vào lớp TLS**.
+Sometimes a test must force a connection to a specific IP without changing JVM-wide DNS. Low-level TLS APIs can do that, provided the **logical hostname is still passed to the TLS layer**.
 
-Ví dụ dưới đây dùng `SSLSocket` và gửi một yêu cầu HTTP/1.1 đơn giản. Nó phục vụ kiểm chứng từng tầng, không thay thế HTTP client tiêu chuẩn trong mã ứng dụng.
+The example below uses `SSLSocket` and sends a minimal HTTP/1.1 request. It serves for layer-by-layer verification, not as a replacement for a standard HTTP client in application code.
 
 ~~~java
 import java.io.BufferedReader;
@@ -200,7 +200,7 @@ public final class DirectIpWithHostname {
         try (Socket tcp = new Socket()) {
             tcp.connect(new InetSocketAddress(targetIp, port), 3_000);
 
-            // Bọc TCP socket, truyền hostname LOGIC cho tầng TLS.
+            // Wrap the TCP socket, passing the LOGICAL hostname to TLS.
             try (SSLSocket tls = (SSLSocket)
                     factory.createSocket(tcp, logicalHost, port, false)) {
 
@@ -210,7 +210,7 @@ public final class DirectIpWithHostname {
                 parameters.setEndpointIdentificationAlgorithm("HTTPS");
                 tls.setSSLParameters(parameters);
 
-                // Chỉ thành công khi TLS handshake và xác minh server đạt.
+                // Succeeds only when TLS handshake and server verification pass.
                 tls.startHandshake();
 
                 String request =
@@ -234,104 +234,104 @@ public final class DirectIpWithHostname {
 }
 ~~~
 
-Ba hành động riêng biệt trong ví dụ:
+Three distinct actions in the example:
 
-1. `tcp.connect(...)` chọn **IP đích** và cổng TCP.
-2. `createSocket(tcp, logicalHost, port, false)` kết hợp kết nối TCP đã mở với **hostname logic** dùng bởi TLS; `setServerNames(...)` chỉ rõ tên SNI. `setEndpointIdentificationAlgorithm("HTTPS")` bật kiểm tra danh tính HTTPS của peer đối với tên đó.
-3. Dòng `Host: service.example.test:8443` được gửi **sau** khi `tls.startHandshake()` hoàn thành.
+1. `tcp.connect(...)` selects the **target IP** and TCP port.
+2. `createSocket(tcp, logicalHost, port, false)` associates the open TCP connection with the **logical hostname** used by TLS; `setServerNames(...)` specifies the SNI name. `setEndpointIdentificationAlgorithm("HTTPS")` enables HTTPS peer identity verification against that name.
+3. The `Host: service.example.test:8443` line is sent **after** `tls.startHandshake()` completes.
 
-Ví dụ chỉ phù hợp với hostname DNS hợp lệ để tạo `SNIHostName` và server test có chứng chỉ được JVM tin cậy cho tên đó. Với IDN hoặc định dạng hostname đặc biệt, cần chuẩn hóa đúng trước khi tạo SNI. IP không được sử dụng làm DNS hostname trong `SNIHostName`.
+The example applies only to valid DNS hostnames for constructing `SNIHostName` and test servers with JVM-trusted certificates for that name. For IDNs or special hostname formats, normalize properly before constructing SNI. IPs must not be used as DNS hostnames inside `SNIHostName`.
 
-Cần phân biệt hai thiết lập:
+Distinguish two settings:
 
-- `parameters.setServerNames(...)` chỉ cấu hình SNI, **không đủ** để kiểm tra chứng chỉ.
-- `parameters.setEndpointIdentificationAlgorithm("HTTPS")` xác định việc xác minh danh tính server theo quy tắc HTTPS; **không phải** là thao tác ghi HTTP `Host`.
+- `parameters.setServerNames(...)` configures only SNI; it is **not sufficient** to verify certificates.
+- `parameters.setEndpointIdentificationAlgorithm("HTTPS")` enables server identity verification per HTTPS rules; it is **not** an HTTP `Host` writing operation.
 
-Đối với HTTPS thực tế, còn phải xử lý HTTP/2, redirect, timeout, proxy, pooling, lỗi, đóng kết nối và các yêu cầu giao thức khác. `HttpClient` được ưu tiên cho sản phẩm; ví dụ `SSLSocket` làm rõ quan hệ giữa IP kết nối và hostname TLS.
+For real HTTPS, you must also handle HTTP/2, redirects, timeouts, proxies, pooling, errors, connection closing, and other protocol requirements. `HttpClient` is preferred for production; the `SSLSocket` example clarifies the relationship between connection IP and TLS hostname.
 
-## 7. Thiết kế bài kiểm chứng ba lớp
+## 7. Designing a Three-Layer Verification Test
 
-Nên bố trí một endpoint HTTPS thử nghiệm với chứng chỉ chứa `DNS:service.example.test` trong Subject Alternative Name, và một resolver (hoặc mapping có kiểm soát) trỏ tên đó tới IP của máy chủ thử nghiệm. Hãy dùng CA nội bộ đã được trust trong JVM kiểm thử, đồng thời đảm bảo máy chủ thật sự nhận request. Không cần và không nên vô hiệu hóa xác minh chứng chỉ.
+Set up a test HTTPS endpoint with a certificate containing `DNS:service.example.test` in Subject Alternative Name, and a resolver (or controlled mapping) pointing that name to the test server's IP. Use an internal CA trusted in the test JVM, and ensure the server actually receives the request. You do not need to and should not disable certificate verification.
 
-### Lớp 1 — Kiểm tra phân giải và đích TCP
+### Layer 1 — Verify Resolution and TCP Target
 
-- Ghi nhận giá trị mà resolver trả về cho `service.example.test`, ví dụ `127.0.0.1`.
-- Quan sát IP và cổng của kết nối mạng được mở thực tế.
-- Kiểm tra việc ánh xạ xảy ra trước hoặc khi client tạo kết nối; HTTP client có thể tái sử dụng connection và cache kết quả DNS.
-- Nếu dùng provider SPI, xác minh provider đã được JVM phát hiện; test bằng một tiến trình JVM mới.
+- Record the value returned by the resolver for `service.example.test`, e.g., `127.0.0.1`.
+- Observe the IP and port of the network connection actually opened.
+- Verify the mapping occurs before or when the client opens a connection; HTTP clients can reuse connections and cache DNS results.
+- If using an SPI provider, verify the provider was discovered by the JVM; test in a fresh JVM process.
 
-Phép gọi `InetAddress.getAllByName("service.example.test")` chứng minh **đường tra cứu của InetAddress** cho một thời điểm, nhưng một mình nó chưa chứng minh request HTTPS đã đi qua provider hoặc đến đúng server.
+Calling `InetAddress.getAllByName("service.example.test")` proves the **`InetAddress` lookup path** at a given moment, yet alone does not prove the HTTPS request went through the provider or reached the right server.
 
-### Lớp 2 — Kiểm tra TLS SNI và chứng chỉ
+### Layer 2 — Verify TLS SNI and Certificate
 
-- Xem log SNI của TLS server (hoặc công cụ quan sát TLS ClientHello trong môi trường test được phép).
-- Với hostname DNS bình thường và cấu hình TLS phù hợp, kỳ vọng SNI là `service.example.test`.
-- Bảo đảm chứng chỉ do server trình bày có SAN khớp `service.example.test` và chuỗi tin cậy hợp lệ.
-- Tạo phép thử âm với một server/chứng chỉ **không khớp hostname**: handshake phải thất bại khi hostname verification hoạt động đúng.
+- Inspect the TLS server's SNI log (or TLS ClientHello observation tool in an authorized test environment).
+- With a normal DNS hostname and proper TLS setup, expect SNI to be `service.example.test`.
+- Ensure the certificate presented by the server has a SAN matching `service.example.test` and a valid trust chain.
+- Add a negative test with a server/certificate **not matching the hostname**: the handshake must fail when hostname verification works properly.
 
-SNI có thể phụ thuộc khả năng và cấu hình client/server; hãy đo thực tế. Một số trường hợp như IP literal sẽ không mang DNS SNI. SNI không thay thế kiểm tra SAN của chứng chỉ.
+SNI can depend on client/server capabilities and configuration; measure it in practice. Some cases such as IP literals will not carry a DNS SNI. SNI does not replace certificate SAN verification.
 
-### Lớp 3 — Kiểm tra HTTP authority
+### Layer 3 — Verify HTTP Authority
 
-- Nếu giao thức là **HTTP/1.1**, server ghi nhận `Host: service.example.test:8443`.
-- Nếu là **HTTP/2**, server ghi nhận `:authority = service.example.test:8443`.
-- Tránh áp đặt cách kiểm tra HTTP/1.1 `Host` lên HTTP/2 mà bỏ qua `:authority`.
-- Nếu cổng là mặc định của HTTPS, authority thường không cần hậu tố `:443`; với cổng `8443` thì cần bảo toàn cổng tương ứng trong URI/authority.
+- If the protocol is **HTTP/1.1**, the server records `Host: service.example.test:8443`.
+- If **HTTP/2**, the server records `:authority = service.example.test:8443`.
+- Avoid forcing HTTP/1.1 `Host` checks onto HTTP/2 while ignoring `:authority`.
+- If using HTTPS's default port, the authority usually omits `:443`; with port `8443`, preserve the matching port in the URI/authority.
 
-Kiểm tra giá trị tại **server** đáng tin cậy hơn việc chỉ in lại URI ở phía client: URI cho biết ý định của ứng dụng, còn log server cho biết request đã đến endpoint với authority nào.
+Checking the value at the **server** is more reliable than merely printing the URI on the client side: the URI reflects the application's intent, whereas server logs show which authority arrived at the endpoint.
 
-## 8. Ma trận kiểm thử đúng/sai
+## 8. Right/Wrong Test Matrix
 
-Dùng server có chứng chỉ tin cậy cho `service.example.test` và không có IP SAN cho `127.0.0.1`. Các dự đoán sau giả định HTTP client giữ kiểm tra TLS mặc định và kết nối được đến server test.
+Use a server with a trusted certificate for `service.example.test` and no IP SAN for `127.0.0.1`. The following predictions assume the HTTP client keeps default TLS verification and can reach the test server.
 
-| Kịch bản | URI ứng dụng | IP thực | Host / :authority | Kiểm tra TLS kỳ vọng |
+| Scenario | Application URI | Actual IP | Host / :authority | Expected TLS Check |
 | --- | --- | --- | --- | --- |
-| **A. Đúng** — hostname được phân giải sang IP lab | `https://service.example.test:8443/health` | `127.0.0.1` | `service.example.test:8443` | Thành công nếu cert SAN/CA hợp lệ. |
-| **B. Sai** — dùng IP sau khi resolve để dựng URI mới | `https://127.0.0.1:8443/health` | `127.0.0.1` | `127.0.0.1:8443` | Thất bại nếu cert không có IP SAN phù hợp. |
-| **C. Sai** — chỉ cố ghi đè HTTP Host | URI host là `127.0.0.1` | `127.0.0.1` | Có thể cố thay thành tên DNS | Không tự khôi phục SNI hoặc TLS reference identity. |
-| **D. Đúng khi cần kết nối trực tiếp** — TCP theo IP, TLS/HTTP theo hostname | Kết nối tầng thấp | `127.0.0.1` | `service.example.test:8443` | Thành công nếu TLS peer host, SNI và xác minh cert đều cấu hình đúng. |
+| **A. Right** — hostname resolved to lab IP | `https://service.example.test:8443/health` | `127.0.0.1` | `service.example.test:8443` | Succeeds if cert SAN/CA are valid. |
+| **B. Wrong** — resolved IP used to build new URI | `https://127.0.0.1:8443/health` | `127.0.0.1` | `127.0.0.1:8443` | Fails if cert lacks a matching IP SAN. |
+| **C. Wrong** — attempting only to override HTTP Host | URI host is `127.0.0.1` | `127.0.0.1` | May try replacing with DNS name | Does not automatically restore SNI or TLS reference identity. |
+| **D. Right when direct IP connection is required** — TCP by IP, TLS/HTTP by hostname | Low-level connection | `127.0.0.1` | `service.example.test:8443` | Succeeds if TLS peer host, SNI, and cert verification are all configured properly. |
 
-Với kịch bản B, việc thất bại khi kiểm tra chứng chỉ là **hành vi mong muốn**, vì đã thay danh tính HTTPS sang IP không có trong chứng chỉ. Nếu B vẫn thành công, trước tiên kiểm tra xem chứng chỉ có IP SAN hợp lệ hay không; sau đó mới xem liệu ứng dụng đã vô tình tắt hostname verification hoặc sử dụng trust manager không kiểm tra danh tính.
+In scenario B, certificate verification failure is the **expected behavior**, because the HTTPS identity was replaced with an IP not present in the certificate. If B still succeeds, first check whether the certificate has a valid IP SAN; then check whether the application accidentally disabled hostname verification or used a trust manager that skips identity checks.
 
-Không nên cố tạo tình huống thành công bằng cách tin tưởng mọi chứng chỉ hoặc đặt thuật toán endpoint identification thành rỗng. Làm vậy sẽ khiến bài kiểm chứng mất khả năng phát hiện lỗi bảo mật.
+Do not force a passing test by trusting all certificates or setting the endpoint identification algorithm to empty. Doing so strips the verification test of its ability to catch security bugs.
 
-## 9. Các yếu tố khiến kết quả kiểm thử dễ bị hiểu sai
+## 9. Factors That Commonly Cause Test Results to Be Misread
 
-| Hiện tượng | Diễn giải cần kiểm tra |
+| Observation | Interpretation to Check |
 | --- | --- |
-| `InetAddress` trả về đúng IP nhưng HTTP request không đến IP đó | Client dùng proxy, resolver riêng, connection pool, cache hoặc có redirect. |
-| Không thấy log của provider trong lượt gọi thứ hai | Kết nối hoặc kết quả phân giải đã được cache; cần JVM mới và quan sát thời điểm request đầu tiên. |
-| Server nhận đúng `Host` nhưng chứng chỉ vẫn lỗi | HTTP authority và hostname verification là các bước độc lập; cần xác minh TLS peer host và SAN. |
-| SNI đúng nhưng server trả response của virtual host khác | Kiểm tra cấu hình server và HTTP Host/:authority; SNI là gợi ý lựa chọn TLS, không thay thế HTTP routing. |
-| Gọi URL bằng IP mà chứng chỉ vẫn được chấp nhận | Chứng chỉ có thể có IP SAN đúng; không tự kết luận hostname verification đã bị tắt. |
-| Test chạy được với HTTP/1.1 nhưng khác khi chuyển HTTP/2 | Kiểm tra `:authority`, ALPN, connection pooling và cách framework ghi log. |
-| Chỉ lỗi trên môi trường proxy | Xem quy tắc CONNECT/tunnel và bên thực hiện phân giải tên; khác biệt với kết nối trực tiếp. |
-| Test dùng CA tự ký hoặc CA nội bộ bị lỗi trust | Nhập CA kiểm thử vào truststore đúng quy trình; vẫn giữ nguyên hostname verification. |
+| `InetAddress` returns the right IP yet HTTP requests do not reach that IP | Client uses a proxy, custom resolver, connection pool, cache, or redirect. |
+| Provider logs are missing on the second call | Connection or resolution result was cached; use a fresh JVM and observe the first request. |
+| Server receives right `Host` yet certificate still fails | HTTP authority and hostname verification are independent steps; verify TLS peer host and SAN. |
+| SNI is right yet server returns another virtual host's response | Check server config and HTTP `Host`/`:authority`; SNI hints TLS selection, not HTTP routing. |
+| Calling URL by IP still gets certificate accepted | Certificate may include a matching IP SAN; do not assume hostname verification is off. |
+| Test passes on HTTP/1.1 yet behaves differently on HTTP/2 | Check `:authority`, ALPN, connection pooling, and framework logging. |
+| Fails only in proxied environments | Check `CONNECT`/tunnel rules and which party resolves names; differs from direct connections. |
+| Test fails trust with self-signed or internal CA | Import test CA into truststore properly; keep hostname verification enabled. |
 
-Một lưu ý thêm: HTTPS có thể dùng lại kết nối cho nhiều request hợp lệ theo quy tắc của client/giao thức. Vì vậy một request sau có thể không tạo DNS lookup hoặc TLS handshake mới. Khi cần kiểm chứng một thay đổi resolver, nên dùng client/tiến trình riêng và ghi nhận chính xác request đầu tiên tạo kết nối mới.
+One additional note: HTTPS can reuse a connection across multiple valid requests per client/protocol rules. Consequently, a later request may trigger neither a new DNS lookup nor a new TLS handshake. When verifying a resolver change, use an isolated client/process and record the exact first request that opens a new connection.
 
-## 10. Checklist review mã trước khi triển khai
+## 10. Pre-Deployment Code Review Checklist
 
-- [ ] URI HTTPS trong mã nghiệp vụ chứa hostname logic của dịch vụ, không chứa IP đã phân giải dùng thay hostname.
-- [ ] Resolver chỉ cung cấp địa chỉ mạng; không viết lại hostname của request.
-- [ ] TLS được cấu hình xác minh hostname và chuỗi chứng chỉ hợp lệ; không có cơ chế `trust all` hoặc bỏ endpoint identification.
-- [ ] Nếu dùng socket tầng thấp, tên được truyền cho TLS peer host và SNI phù hợp với hostname logic.
-- [ ] Kiểm tra HTTP authority đúng cho phiên bản HTTP sử dụng: HTTP/1.1 `Host` hoặc HTTP/2 `:authority`.
-- [ ] Trường hợp test dùng cổng khác 443, authority và kết nối sử dụng đúng cổng.
-- [ ] Có kiểm tra âm cho chứng chỉ sai hostname; ứng dụng phải từ chối.
-- [ ] Có đối chiếu IP đích thực tế, TLS handshake và request được server tiếp nhận.
-- [ ] Test trong JVM mới khi thay SPI provider hoặc cấu hình resolver; đã xem xét cache, connection reuse và proxy.
+- [ ] HTTPS URIs in business code contain the service's logical hostname, never a resolved IP substituting for the hostname.
+- [ ] The resolver supplies network addresses only; it does not rewrite request hostnames.
+- [ ] TLS is configured for hostname verification and valid certificate chain checks; no `trust all` or disabled endpoint identification exists.
+- [ ] When using low-level sockets, the name passed for TLS peer host and SNI matches the logical hostname.
+- [ ] HTTP authority checks match the HTTP version in use: HTTP/1.1 `Host` or HTTP/2 `:authority`.
+- [ ] When testing on a non-443 port, both authority and connection target use the proper port.
+- [ ] Negative tests exist for mismatched-hostname certificates; the application must reject them.
+- [ ] Actual target IP, TLS handshake, and server-received request are cross-checked.
+- [ ] Tests run in a fresh JVM when switching SPI providers or resolver config; caching, connection reuse, and proxies are accounted for.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Resolver trả về IP `127.0.0.1` cho `service.example.test`. Những giá trị nào được phép thay đổi, những giá trị nào phải giữ nguyên để kết nối HTTPS đúng danh tính?
-2. Vì sao HTTP `Host` header không thể sửa một TLS handshake đã dùng SNI sai?
-3. Nếu server có chứng chỉ chứa `DNS:service.example.test` nhưng không có `IP:127.0.0.1`, vì sao URI dùng IP có thể thất bại dù TCP đã kết nối thành công?
-4. `SSLParameters.setServerNames(...)` và `setEndpointIdentificationAlgorithm("HTTPS")` giải quyết hai vấn đề khác nhau như thế nào?
-5. Vì sao kiểm tra `InetAddress.getAllByName(...)` chưa đủ để kết luận HTTP client thực sự dùng provider?
-6. Khi đổi từ HTTP/1.1 sang HTTP/2, nên quan sát trường nào của request để xác minh authority?
-7. Khi phép thử đầu tiên có log resolver nhưng phép thử thứ hai không có, làm thế nào xác định cache, pooling, proxy hoặc redirect có ảnh hưởng?
+1. The resolver returns IP `127.0.0.1` for `service.example.test`. Which values may change, and which values must remain intact to preserve HTTPS identity?
+2. Why can an HTTP `Host` header not fix a TLS handshake that already used the wrong SNI?
+3. If the server's certificate contains `DNS:service.example.test` without `IP:127.0.0.1`, why can a URI using the IP fail even after TCP connects successfully?
+4. How do `SSLParameters.setServerNames(...)` and `setEndpointIdentificationAlgorithm("HTTPS")` solve two different problems?
+5. Why is checking `InetAddress.getAllByName(...)` insufficient to conclude that an HTTP client actually used the provider?
+6. When switching from HTTP/1.1 to HTTP/2, which request field should you inspect to verify authority?
+7. When the first test shows resolver logs yet the second does not, how do you determine whether caching, pooling, proxy, or redirect is responsible?
 
-## 12. Kết luận
+## 12. Conclusion
 
-**DNS/resolver trả lời “kết nối đến IP nào”; HTTPS trả lời “đang kết nối an toàn với hostname nào”.** Hai thông tin có liên quan nhưng không được đánh đồng. Khi kiểm chứng resolver của Java 18 trên JDK hiện đại, hãy giữ hostname ban đầu trong URI và thông tin xác minh TLS; để resolver quyết định IP; xác nhận HTTP Host hoặc `:authority`, TLS SNI và chứng chỉ qua phép thử thực tế, kể cả phép thử chứng chỉ sai tên.
+**DNS/resolver answers "which IP to connect to"; HTTPS answers "which hostname are we securely connecting to".** The two pieces of information are related yet must never be conflated. When verifying Java 18's resolver on modern JDKs, keep the original hostname in the URI and TLS verification inputs; let the resolver determine the IP; and verify HTTP `Host` or `:authority`, TLS SNI, and certificates through real tests, including mismatched-name certificate tests.

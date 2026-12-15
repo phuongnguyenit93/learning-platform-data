@@ -1,10 +1,10 @@
-# Java 11+ — HTTP Client: Khởi tạo client bằng Builder
+# Java 11+ — HTTP Client: Initializing the Client with Builder
 
-## 1. `HttpClient.newBuilder()` giải quyết vấn đề gì?
+## 1. What Problem Does `HttpClient.newBuilder()` Solve?
 
-Từ **Java 11**, module `java.net.http` cung cấp API chuẩn để gửi yêu cầu HTTP đồng bộ (`send`) hoặc bất đồng bộ (`sendAsync`). Trọng tâm của bài này là **khởi tạo và cấu hình `HttpClient` bằng Builder**, trước khi tạo các `HttpRequest`.
+Starting in **Java 11**, the `java.net.http` module provides the standard API for sending synchronous (`send`) or asynchronous (`sendAsync`) HTTP requests. The focus of this lesson is **initializing and configuring `HttpClient` using Builder**, before creating `HttpRequest` instances.
 
-Cấu trúc phổ biến:
+Common structure:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -14,25 +14,25 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Cần import `java.net.http.HttpClient` và `java.time.Duration`. Quy trình gồm ba bước:
+You need to import `java.net.http.HttpClient` and `java.time.Duration`. The process consists of three steps:
 
-1. Gọi **`HttpClient.newBuilder()`** để lấy `HttpClient.Builder`.
-2. Gọi các phương thức cấu hình mong muốn; mỗi phương thức trả về **chính builder đó** để gọi nối tiếp (*fluent API*).
-3. Gọi **`build()`** để tạo một đối tượng `HttpClient` mới với cấu hình đã chọn.
+1. Call **`HttpClient.newBuilder()`** to obtain an `HttpClient.Builder`.
+2. Call the desired configuration methods; each method returns **the builder itself** for chained calls (*fluent API*).
+3. Call **`build()`** to create a new `HttpClient` object with the chosen configuration.
 
-Sau `build()`, `HttpClient` có cấu hình **bất biến** (immutable) và thường được **tái sử dụng** cho nhiều request, giúp chia sẻ quản lý kết nối và các tài nguyên liên quan. Không cần tạo một client mới cho mọi request. Ngược lại, **`HttpClient.Builder` có trạng thái thay đổi được và không thread-safe**: không dùng cùng một builder để cấu hình đồng thời từ nhiều luồng nếu không tự đồng bộ.
+After `build()`, `HttpClient` has an **immutable** configuration and is typically **reused** across many requests, helping share connection management and related resources. You do not need to create a new client for every request. By contrast, **`HttpClient.Builder` has mutable state and is not thread-safe**: do not use the same builder to configure concurrently from multiple threads without external synchronization.
 
-## 2. Khi nào cần Builder, khi nào dùng mặc định?
+## 2. When Do You Need Builder, and When Do You Use the Default?
 
-Nếu hoàn toàn chấp nhận thiết lập mặc định:
+If you fully accept the default settings:
 
 ```java
 HttpClient defaultClient = HttpClient.newHttpClient();
 ```
 
-Theo hợp đồng API, lệnh trên tương đương **`HttpClient.newBuilder().build()`**.
+By the API contract, the statement above is equivalent to **`HttpClient.newBuilder().build()`**.
 
-Dùng Builder khi ứng dụng cần **chính sách chung cho một client**: thời gian chờ **thiết lập kết nối**, chuyển hướng, phiên bản HTTP ưu tiên, proxy, cookie, xác thực, TLS hoặc executor. Ví dụ:
+Use Builder when the application needs **shared policies for a client**: **connection-establishment** timeout, redirects, preferred HTTP version, proxy, cookies, authentication, TLS, or executor. For example:
 
 ```java
 HttpClient apiClient = HttpClient.newBuilder()
@@ -42,29 +42,29 @@ HttpClient apiClient = HttpClient.newBuilder()
         .build();
 ```
 
-Ở đây `NO_PROXY` yêu cầu kết nối trực tiếp, hữu ích khi nghiệp vụ **cố ý** không cho đi qua proxy. Nếu không gọi `proxy(...)`, client có thể sử dụng **proxy selector mặc định của môi trường**, nên “không cấu hình proxy” **không đồng nghĩa** “chắc chắn không đi qua proxy”.
+Here `NO_PROXY` requests a direct connection, which is useful when business rules **deliberately** forbid going through a proxy. If you do not call `proxy(...)`, the client may use the **environment's default proxy selector**, so "not configuring a proxy" is **not synonymous** with "guaranteed not to go through a proxy."
 
-**Lưu ý tên dễ nhầm:** `HttpClient.newBuilder()` xây client. `HttpRequest.newBuilder()` xây **một request**; hai builder có vai trò khác nhau.
+**Easily confused names:** `HttpClient.newBuilder()` builds a client. `HttpRequest.newBuilder()` builds **a single request**; the two builders have different roles.
 
-## 3. Các tùy chọn cấu hình quan trọng của `HttpClient.Builder`
+## 3. Important Configuration Options of `HttpClient.Builder`
 
-| Phương thức | Tác dụng | Khi nào cần |
+| Method | Effect | When Needed |
 | --- | --- | --- |
-| `connectTimeout(Duration)` | Giới hạn thời gian **thiết lập kết nối mới**. | Muốn không chờ kết nối mạng quá lâu. |
-| `followRedirects(HttpClient.Redirect)` | Quy định có tự theo HTTP redirect không. | Cần kiểm soát chính sách chuyển hướng. |
-| `version(HttpClient.Version)` | Chọn phiên bản giao thức HTTP **ưu tiên**; không phải cam kết phiên bản cuối cùng. | Có yêu cầu tương thích HTTP/1.1 hoặc ưu tiên HTTP/2. |
-| `proxy(ProxySelector)` | Cấu hình cách chọn proxy; có hằng `NO_PROXY`. | Hạ tầng có proxy, hoặc ứng dụng buộc kết nối trực tiếp. |
-| `authenticator(Authenticator)` | Cấp cơ chế xác thực theo challenge HTTP khi phù hợp. | Dùng xác thực phía HTTP/proxy theo yêu cầu hệ thống. |
-| `cookieHandler(CookieHandler)` | Đọc/ghi cookie thông qua handler được chọn. | Cần quản lý phiên/cookie, hoặc muốn chính sách từ chối cookie rõ ràng. |
-| `sslContext(SSLContext)` | Chọn TLS context, trust/key material theo cấu hình ứng dụng. | mTLS, CA doanh nghiệp hoặc cấu hình TLS riêng có căn cứ. |
-| `sslParameters(SSLParameters)` | Chọn những tùy chọn TLS được hỗ trợ. | Cần tinh chỉnh TLS theo chính sách bảo mật. |
-| `executor(Executor)` | Chỉ định executor cho tác vụ bất đồng bộ/phụ thuộc. | Cần chính sách quản lý tài nguyên/luồng riêng. |
-| `priority(int)` | Thiết lập mức ưu tiên mặc định cho HTTP/2 từ **1 đến 256**. | Chỉ với trường hợp có yêu cầu HTTP/2 cụ thể. |
-| `build()` | Tạo **client mới** từ trạng thái builder. | Kết thúc bước cấu hình. |
+| `connectTimeout(Duration)` | Limits the time to **establish a new connection**. | When you do not want to wait too long for a network connection. |
+| `followRedirects(HttpClient.Redirect)` | Specifies whether to automatically follow HTTP redirects. | When you need to control the redirect policy. |
+| `version(HttpClient.Version)` | Chooses the **preferred** HTTP protocol version; not a guarantee of the final version. | When HTTP/1.1 compatibility or HTTP/2 preference is required. |
+| `proxy(ProxySelector)` | Configures how a proxy is selected; includes the `NO_PROXY` constant. | Infrastructure has a proxy, or the app enforces direct connections. |
+| `authenticator(Authenticator)` | Provides a mechanism for HTTP challenge authentication when appropriate. | Using HTTP/proxy authentication as required by the system. |
+| `cookieHandler(CookieHandler)` | Reads/writes cookies via the chosen handler. | Need session/cookie management, or want an explicit cookie-rejection policy. |
+| `sslContext(SSLContext)` | Chooses TLS context, trust/key material per application configuration. | mTLS, enterprise CA, or justified custom TLS configuration. |
+| `sslParameters(SSLParameters)` | Selects supported TLS options. | Need to fine-tune TLS per security policy. |
+| `executor(Executor)` | Specifies the executor for asynchronous/dependent tasks. | Need a custom thread/resource management policy. |
+| `priority(int)` | Sets the default HTTP/2 priority from **1 to 256**. | Only in cases with specific HTTP/2 requirements. |
+| `build()` | Creates a **new client** from the builder's state. | Ends the configuration step. |
 
-Đây là các cấu hình cốt lõi có mặt từ Java 11 và vẫn được hỗ trợ trong Java hiện đại. Các JDK mới có thể bổ sung tùy chọn Builder khác, nhưng ví dụ chính của bài chỉ sử dụng API tương thích Java 11.
+These are the core configurations present since Java 11 and still supported in modern Java. Newer JDKs may add other Builder options, but the main examples in this lesson only use Java 11-compatible APIs.
 
-### 3.1. `connectTimeout` không phải timeout của toàn bộ request
+### 3.1. `connectTimeout` Is Not the Timeout for the Entire Request
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -72,15 +72,15 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Giới hạn 5 giây chỉ áp dụng trong trường hợp client **cần thiết lập một kết nối mới**. Nếu đã tái sử dụng kết nối trước đó, giới hạn này có thể không phát huy tác dụng. Nếu thiết lập kết nối quá hạn, `send` có thể ném `HttpConnectTimeoutException` và `sendAsync` có thể hoàn tất exceptionally với ngoại lệ đó.
+The 5-second limit applies only when the client **needs to establish a new connection**. If a previous connection is reused, this limit may not take effect. If establishing a connection times out, `send` may throw `HttpConnectTimeoutException` and `sendAsync` may complete exceptionally with that exception.
 
-Giá trị `Duration` phải **lớn hơn 0**; `Duration.ZERO` hoặc giá trị âm sẽ gây `IllegalArgumentException` tại lúc cấu hình. Đừng dùng `connectTimeout` để tuyên bố thời hạn tổng của tất cả các bước gửi request/nhận response.
+The `Duration` value must be **greater than 0**; `Duration.ZERO` or a negative value will cause `IllegalArgumentException` at configuration time. Do not use `connectTimeout` to claim a total deadline for all steps of sending a request and receiving a response.
 
-Muốn đặt thêm timeout ở **mức request**, hãy cấu hình `HttpRequest.Builder.timeout(Duration)`:
+To add a timeout at the **request level**, configure `HttpRequest.Builder.timeout(Duration)`:
 
 ```java
-// Đoạn minh họa; URI là endpoint ứng dụng muốn gọi.
-// Không phát sinh kết nối chỉ bằng việc tạo request.
+// Illustrative snippet; the URI is the endpoint the app wants to call.
+// Creating a request does not open any connection.
 HttpRequest request = HttpRequest.newBuilder()
         .uri(URI.create("https://example.com/"))
         .timeout(Duration.ofSeconds(15))
@@ -88,19 +88,19 @@ HttpRequest request = HttpRequest.newBuilder()
         .build();
 ```
 
-Đoạn trên cần import `java.net.URI`, `java.net.http.HttpRequest` và `java.time.Duration`. Timeout request và timeout kết nối giải quyết **hai phạm vi khác nhau**. Chính sách retry, tổng hạn mức của chuỗi retry, DNS và chờ xử lý ở tầng ứng dụng vẫn cần được cân nhắc riêng.
+The snippet above requires importing `java.net.URI`, `java.net.http.HttpRequest`, and `java.time.Duration`. Request timeout and connect timeout address **two different scopes**. Retry policies, total timeout across a retry chain, DNS, and application-level waiting still need separate consideration.
 
-### 3.2. `followRedirects`: chính sách chuyển hướng
+### 3.2. `followRedirects`: Redirect Policy
 
-Có ba giá trị thường dùng:
+There are three commonly used values:
 
-- **`NEVER`:** không tự đi theo redirect; đây là mặc định trong Java 11.
-- **`NORMAL`:** đi theo redirect phù hợp nhưng **không tự chuyển từ HTTPS xuống HTTP**.
-- **`ALWAYS`:** cho phép đi theo redirect kể cả khi chuyển từ HTTPS sang HTTP, vì vậy cần cân nhắc kỹ rủi ro bảo mật.
+- **`NEVER`:** do not automatically follow redirects; this is the default in Java 11.
+- **`NORMAL`:** follow appropriate redirects, but **do not automatically downgrade from HTTPS to HTTP**.
+- **`ALWAYS`:** allow following redirects even when downgrading from HTTPS to HTTP, so security risks must be carefully weighed.
 
-`followRedirects` không có nghĩa tự động coi mọi HTTP 3xx là thành công. Khi chính sách không cho theo redirect, ứng dụng sẽ nhận response để tự xử lý. Nếu máy chủ chuyển đến domain khác, cần xem xét rò rỉ credential/header/cookie, chính sách xác thực và yêu cầu nghiệp vụ; không đơn giản bật `ALWAYS` chỉ để “cho khỏi lỗi”.
+`followRedirects` does not mean every HTTP 3xx is automatically treated as success. When the policy does not allow following a redirect, the application receives the response to handle it directly. If the server redirects to a different domain, you must review credential/header/cookie leakage, authentication policies, and business requirements; do not simply turn on `ALWAYS` just to "make errors go away."
 
-### 3.3. `version` là ưu tiên, không phải cam kết
+### 3.3. `version` Is a Preference, Not a Guarantee
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -108,38 +108,38 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Trong Java 11, các lựa chọn là `HTTP_1_1` và `HTTP_2`; mặc định client **ưu tiên HTTP/2**. Tuy nhiên, server, TLS, proxy và khả năng của implementation có thể khiến kết nối thực tế dùng HTTP/1.1 dù ưu tiên HTTP/2.
+In Java 11, the choices are `HTTP_1_1` and `HTTP_2`; by default, the client **prefers HTTP/2**. However, the server, TLS, proxy, and implementation capabilities can cause the actual connection to use HTTP/1.1 even when HTTP/2 is preferred.
 
-Phân biệt:
+Distinguish:
 
-- `client.version()` phản ánh **phiên bản ưu tiên cấu hình**.
-- `response.version()` phản ánh **phiên bản giao thức của response cụ thể**.
+- `client.version()` reflects the **configured preferred version**.
+- `response.version()` reflects the **protocol version of a specific response**.
 
-Không dùng `client.version() == HTTP_2` làm bằng chứng mọi response đều qua HTTP/2. Các Java hiện đại có thể bổ sung hỗ trợ giao thức mới, nhưng ứng dụng biên dịch với `--release 11` chỉ nên dùng tập API phiên bản Java 11.
+Do not use `client.version() == HTTP_2` as proof that every response went over HTTP/2. Modern Java versions may add support for newer protocols, but applications compiled with `--release 11` should only use the Java 11 API surface.
 
-## 4. Cấu hình mặc định: đọc đúng ý nghĩa getter
+## 4. Default Configuration: Reading the Meaning of Getters Correctly
 
-Trong Java 11, các giá trị quan trọng khi **không** gọi setter trên builder:
+In Java 11, the important values when setters are **not** called on the builder:
 
-| Thuộc tính | Mặc định/ý nghĩa |
+| Property | Default / Meaning |
 | --- | --- |
-| Chuyển hướng | `HttpClient.Redirect.NEVER`. |
-| Phiên bản HTTP ưu tiên | `HttpClient.Version.HTTP_2`. |
-| `connectTimeout()` | `Optional.empty()` khi không đặt thời hạn tường minh. **Không** có nghĩa kết nối thực tế sẽ chắc chắn chờ vô hạn. |
-| `proxy()` | Có thể là `Optional.empty()` khi không cấu hình **proxy selector tường minh**. Client vẫn có thể dùng selector mặc định của hệ thống. |
-| `executor()` | `Optional.empty()` khi không cung cấp executor. Implementation vẫn có executor nội bộ cho tác vụ cần thiết. |
-| `cookieHandler()` | `Optional.empty()` nếu không cấu hình cookie handler. |
-| `sslContext()` | Context TLS mặc định khi không đưa context riêng. |
+| Redirects | `HttpClient.Redirect.NEVER`. |
+| Preferred HTTP version | `HttpClient.Version.HTTP_2`. |
+| `connectTimeout()` | `Optional.empty()` when no explicit limit is set. Does **not** mean the actual connection is guaranteed to wait forever. |
+| `proxy()` | Can be `Optional.empty()` when no **explicit proxy selector** is configured. The client may still use the system default selector. |
+| `executor()` | `Optional.empty()` when no executor is supplied. The implementation still has an internal executor for needed tasks. |
+| `cookieHandler()` | `Optional.empty()` if no cookie handler is configured. |
+| `sslContext()` | Default TLS context when no custom context is provided. |
 
-**Lỗi logic thường gặp:** `client.proxy().isEmpty()` **không chứng minh** yêu cầu đi thẳng ra Internet; nó chỉ chứng minh client không có `ProxySelector` **được cấu hình tường minh trên Builder**. Nếu yêu cầu bảo đảm không proxy, dùng `proxy(HttpClient.Builder.NO_PROXY)`.
+**Common logical error:** `client.proxy().isEmpty()` **does not prove** requests go directly to the Internet; it only proves the client has no `ProxySelector` **explicitly configured on the Builder**. If you need to guarantee no proxy is used, pass `proxy(HttpClient.Builder.NO_PROXY)`.
 
-Tương tự, `client.executor().isEmpty()` không có nghĩa client thực hiện mọi thao tác bất đồng bộ trên luồng hiện tại.
+Similarly, `client.executor().isEmpty()` does not mean the client runs all asynchronous operations on the current thread.
 
-## 5. Ví dụ Java 11+ hoàn chỉnh và kết quả đã kiểm chứng
+## 5. Complete Java 11+ Example and Verified Output
 
-Ví dụ sau **không gửi request ra mạng**. Nó chỉ xây các HTTP client và kiểm tra cấu hình có thể đọc lại, vì vậy chạy được không cần Internet hoặc máy chủ.
+The following example **sends no network requests**. It only builds HTTP clients and inspects readable configuration, so it runs without needing Internet access or a server.
 
-Lưu thành tệp **`HttpClientBuilderDemo.java`**:
+Save to the file **`HttpClientBuilderDemo.java`**:
 
 ```java
 import java.net.CookieManager;
@@ -184,14 +184,14 @@ public final class HttpClientBuilderDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 11 trở lên**; cờ `--release 11` xác minh chương trình chỉ dùng API tương thích Java 11:
+Compile and run with **JDK 11 or later**; the `--release 11` flag verifies the program uses only Java 11-compatible APIs:
 
 ```bash
 javac -encoding UTF-8 --release 11 HttpClientBuilderDemo.java
 java HttpClientBuilderDemo
 ```
 
-Kết quả stdout:
+Stdout output:
 
 ```text
 configured-timeout-seconds=5
@@ -207,26 +207,26 @@ another-redirect=NEVER
 zero-timeout=IllegalArgumentException
 ```
 
-Giải thích:
+Explanation:
 
-1. **`configured-timeout-seconds=5`:** thời hạn kết nối được lưu trong client và đọc lại qua `Optional<Duration>`.
-2. **`configured-redirect=NORMAL`:** client thứ nhất có chính sách redirect do ứng dụng đặt, không phải mặc định `NEVER`.
-3. **`configured-version=HTTP_2`:** đây là phiên bản **ưu tiên**; chương trình không thực hiện HTTP handshake nên không chứng minh server nào hỗ trợ HTTP/2.
-4. **`configured-proxy-present=true`:** do đã chỉ định `NO_PROXY` tường minh; `Optional` có giá trị dù chính sách là **không dùng proxy**.
-5. **`configured-cookie-handler=true`:** đã gắn `CookieManager`. Chính sách `CookiePolicy.ACCEPT_NONE` chọn **không chấp nhận cookie**, khác với “không có handler”.
-6. **`default-redirect=NEVER`, `default-version=HTTP_2`, `default-timeout-present=false`:** phản ánh các mặc định của client được tạo bằng `newHttpClient()`.
-7. **`original-redirect=NORMAL` và `another-redirect=NEVER`:** thay đổi builder **sau lần `build()` đầu** không làm thay đổi cấu hình của client đã tạo. Lần `build()` tiếp tạo client mới.
-8. **`zero-timeout=IllegalArgumentException`:** thời hạn kết nối `Duration.ZERO` bị từ chối ngay ở bước cấu hình.
+1. **`configured-timeout-seconds=5`:** the connection timeout is stored in the client and read back via `Optional<Duration>`.
+2. **`configured-redirect=NORMAL`:** the first client has the redirect policy set by the application, not the `NEVER` default.
+3. **`configured-version=HTTP_2`:** this is the **preferred** version; the program performs no HTTP handshake, so it proves nothing about whether any server supports HTTP/2.
+4. **`configured-proxy-present=true`:** because `NO_PROXY` was explicitly specified; the `Optional` holds a value even though the policy is **no proxy**.
+5. **`configured-cookie-handler=true`:** a `CookieManager` was attached. The policy `CookiePolicy.ACCEPT_NONE` chooses **not to accept cookies**, which is different from "no handler."
+6. **`default-redirect=NEVER`, `default-version=HTTP_2`, `default-timeout-present=false`:** reflects the defaults of a client created with `newHttpClient()`.
+7. **`original-redirect=NORMAL` and `another-redirect=NEVER`:** modifying the builder **after the first `build()`** does not alter the configuration of the already-created client. The next `build()` creates a new client.
+8. **`zero-timeout=IllegalArgumentException`:** a connection timeout of `Duration.ZERO` is rejected immediately at configuration time.
 
-**Tính độc lập sau `build()` không có nghĩa builder trở thành bất biến.** Có thể dùng builder để tạo thêm client, nhưng mỗi lần `build()` tạo đối tượng client mới và có thể có tài nguyên riêng. Trong ứng dụng thông thường, nên xây client tại ranh giới cấu hình, rồi tái sử dụng client đó.
+**Independence after `build()` does not mean the builder becomes immutable.** You can use the builder to create additional clients, but each `build()` creates a new client object that may have its own resources. In a typical application, build the client at configuration boundaries and reuse that client.
 
-## 6. Phân tách `HttpClient.Builder` với `HttpRequest.Builder`
+## 6. Separating `HttpClient.Builder` from `HttpRequest.Builder`
 
-Một client có thể thực hiện **nhiều request khác nhau** mà không cần xây client mới:
+One client can execute **many different requests** without building a new client:
 
 ```java
-// Đoạn minh họa cho ứng dụng đã có HttpClient client.
-// Cần import URI, HttpRequest, HttpResponse, Duration và IOException.
+// Illustrative snippet for an app that already has HttpClient client.
+// Requires importing URI, HttpRequest, HttpResponse, Duration, and IOException.
 HttpRequest request = HttpRequest.newBuilder()
         .uri(URI.create("https://example.com/"))
         .timeout(Duration.ofSeconds(15))
@@ -234,27 +234,27 @@ HttpRequest request = HttpRequest.newBuilder()
         .GET()
         .build();
 
-// Lệnh dưới thực sự gọi mạng; KHÔNG thuộc ví dụ chạy offline ở mục 5.
+// The statement below actually makes a network call; it is NOT part of the offline example in Section 5.
 HttpResponse<String> response = client.send(
         request, HttpResponse.BodyHandlers.ofString());
 System.out.println(response.statusCode());
 ```
 
-`client.send(...)` là lệnh đồng bộ và có thể ném `IOException` hoặc `InterruptedException`; ví dụ cần nằm trong phương thức có `throws` phù hợp hoặc khối `try/catch`. `sendAsync(...)` trả `CompletableFuture<HttpResponse<T>>` và cần xử lý completion/error theo luồng bất đồng bộ.
+`client.send(...)` is synchronous and can throw `IOException` or `InterruptedException`; the example needs to be inside a method with an appropriate `throws` clause or a `try/catch` block. `sendAsync(...)` returns `CompletableFuture<HttpResponse<T>>` and requires handling completion/errors along an asynchronous flow.
 
-| Đặt ở đâu | Ví dụ thiết lập | Phạm vi |
+| Where to Place | Example Settings | Scope |
 | --- | --- | --- |
-| **`HttpClient.Builder`** | `connectTimeout`, `followRedirects`, `version`, `proxy`, `sslContext`, `executor`. | Chính sách chung của nhiều request cùng một client. |
-| **`HttpRequest.Builder`** | `uri`, `timeout`, `header`, `GET`, `POST`, request body. | Thuộc tính của một request cụ thể. |
+| **`HttpClient.Builder`** | `connectTimeout`, `followRedirects`, `version`, `proxy`, `sslContext`, `executor`. | Shared policies across multiple requests using the same client. |
+| **`HttpRequest.Builder`** | `uri`, `timeout`, `header`, `GET`, `POST`, request body. | Properties of one specific request. |
 
-Không đặt `connectTimeout` trên `HttpRequest.Builder` vì đó là API **của client**. Ngược lại, `HttpClient.Builder` không có phương thức `GET()` hoặc `uri(...)` để chỉ định endpoint gửi request.
+Do not put `connectTimeout` on `HttpRequest.Builder`, because that is a **client** API. Conversely, `HttpClient.Builder` has no `GET()` or `uri(...)` method to specify the target endpoint for sending a request.
 
-## 7. Proxy, xác thực và cookie: thiết lập đúng phạm vi
+## 7. Proxy, Authentication, and Cookies: Setting the Right Scope
 
 ### Proxy
 
 ```java
-// Dùng proxy HTTP cụ thể khi hạ tầng cho phép:
+// Use a specific HTTP proxy when infrastructure permits:
 ProxySelector fixedProxy =
         ProxySelector.of(new InetSocketAddress("proxy.example.com", 8080));
 
@@ -263,19 +263,19 @@ HttpClient throughProxy = HttpClient.newBuilder()
         .build();
 ```
 
-Đoạn này chỉ minh họa cách cấu hình, không kết nối thật; cần import `java.net.ProxySelector`, `java.net.InetSocketAddress` và `java.net.http.HttpClient`. Đừng đưa một proxy bất kỳ vào production nếu không thuộc hạ tầng thật. Nếu muốn nhận cấu hình proxy hệ thống, cân nhắc giữ mặc định thay vì chỉ định hằng `NO_PROXY`.
+This snippet only illustrates how to configure it and does not actually connect; it requires importing `java.net.ProxySelector`, `java.net.InetSocketAddress`, and `java.net.http.HttpClient`. Do not put an arbitrary proxy into production if it is not part of real infrastructure. If you want to pick up the system proxy configuration, consider keeping the default instead of specifying `NO_PROXY`.
 
 ### Authenticator
 
 ```java
 HttpClient client = HttpClient.newBuilder()
-        .authenticator(myAuthenticator) // một java.net.Authenticator được ứng dụng cấp
+        .authenticator(myAuthenticator) // an application-provided java.net.Authenticator
         .build();
 ```
 
-Đây là đoạn minh họa cần có biến `myAuthenticator` hợp lệ. `Authenticator` hỗ trợ cơ chế xác thực phù hợp với `HttpClient`/proxy của implementation. Nó không phải nơi đặt **Bearer token** cho mọi API; khi server yêu cầu Authorization header theo hợp đồng riêng, thiết lập chính sách phù hợp trên request và bảo vệ bí mật bằng cơ chế quản lý credential của ứng dụng. Không hard-code password/token vào bài kiểm thử hoặc nguồn production.
+This is an illustrative snippet requiring a valid `myAuthenticator` variable. `Authenticator` supports authentication mechanisms handled by the `HttpClient`/proxy implementation. It is not the place to put a **Bearer token** for every API; when a server requires an Authorization header per a custom contract, set the appropriate policy on requests and protect secrets using the application's credential management mechanism. Never hard-code passwords/tokens into tests or production source code.
 
-### Cookie
+### Cookies
 
 ```java
 CookieManager cookies = new CookieManager();
@@ -286,11 +286,11 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đoạn trên cần import `java.net.CookieManager`, `java.net.CookiePolicy`. Việc gắn `CookieManager` khiến client quản lý cookie theo chính sách được chọn. Nếu không cần lưu phiên/cookie, không nên tự động tạo kho cookie chung cho những hệ thống không tin cậy. Nếu ứng dụng cần tách phiên giữa nhiều tenant/tài khoản, **đừng chia sẻ** một handler chứa cookie giữa các ngữ cảnh mà dữ liệu phải cách ly.
+The snippet above requires importing `java.net.CookieManager` and `java.net.CookiePolicy`. Attaching a `CookieManager` causes the client to manage cookies according to the chosen policy. If you do not need to persist sessions/cookies, do not automatically create a shared cookie store for untrusted systems. If the application needs to isolate sessions across multiple tenants/accounts, **do not share** a single handler containing cookies across contexts whose data must remain isolated.
 
-## 8. TLS/HTTPS: giữ xác thực an toàn
+## 8. TLS/HTTPS: Keeping Validation Secure
 
-Builder có thể nhận:
+Builder can accept:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -299,69 +299,69 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đoạn minh họa cần `configuredSslContext` là `javax.net.ssl.SSLContext` đã cấu hình và `configuredSslParameters` là `javax.net.ssl.SSLParameters`. Phần lớn ứng dụng có thể dùng **SSLContext mặc định** mà không cần gọi hai setter trên. Chỉ cấu hình riêng khi có lý do thực tế như mutual TLS (mTLS), kho CA tổ chức hoặc chính sách giao thức được quản lý.
+The illustrative snippet requires `configuredSslContext` as a configured `javax.net.ssl.SSLContext` and `configuredSslParameters` as a `javax.net.ssl.SSLParameters`. Most applications can use the **default SSLContext** without calling these two setters. Configure them separately only when there is a real reason such as mutual TLS (mTLS), an organizational CA store, or a managed protocol policy.
 
-**Không** tạo một trust manager “tin tất cả certificate” hay tắt xác thực hostname chỉ để request chạy qua lỗi TLS. Cần xử lý certificate chain, hostname và truststore đúng cách. Một số `SSLParameters` có thể do implementation HTTP client kiểm soát hoặc bị bỏ qua; không giả định mọi tùy chọn TLS đều được áp dụng nguyên trạng.
+**Do not** create a "trust all certificates" trust manager or disable hostname verification just to make requests pass TLS errors. Certificate chains, hostnames, and truststores must be handled properly. Certain `SSLParameters` may be controlled or overridden by the HTTP client implementation; do not assume every TLS option is applied verbatim.
 
-Với `followRedirects(HttpClient.Redirect.ALWAYS)`, cũng cần xem xét chính sách HTTPS và việc theo đường dẫn chuyển hướng đến origin khác. Builder không thay thế quy tắc bảo vệ thông tin xác thực.
+With `followRedirects(HttpClient.Redirect.ALWAYS)`, you must also review HTTPS policy and following redirect paths to different origins. Builder does not replace rules for protecting credentials.
 
-## 9. Executor, đồng thời và vòng đời tài nguyên
+## 9. Executor, Concurrency, and Resource Lifecycle
 
-`executor(Executor)` hữu ích khi hệ thống cần kiểm soát riêng tài nguyên phục vụ công việc bất đồng bộ:
+`executor(Executor)` is useful when a system needs explicit control over resources serving asynchronous work:
 
 ```java
-// Đoạn minh họa trong ứng dụng quản lý executor ở cấp vòng đời.
+// Illustrative snippet in an app managing the executor at lifecycle level.
 ExecutorService pool = Executors.newFixedThreadPool(4);
 HttpClient client = HttpClient.newBuilder()
         .executor(pool)
         .build();
 
-// Ứng dụng sử dụng client...
-// Khi không còn request/tác vụ dùng executor, shutdown pool theo vòng đời ứng dụng.
+// Application uses client...
+// When no requests/tasks remain that use the executor, shut down the pool per app lifecycle.
 pool.shutdown();
 ```
 
-Cần import `java.util.concurrent.ExecutorService` và `java.util.concurrent.Executors`. Không gọi `pool.shutdown()` ngay khi vẫn còn request bất đồng bộ đang chạy: điều đó có thể làm gián đoạn khả năng thực thi tác vụ tiếp theo. Khi cần bảo đảm kết thúc, theo dõi các `CompletableFuture` và điều phối shutdown ở ranh giới lifecycle. Phần lớn trường hợp không cần tự đặt executor; có thể dùng executor mặc định do implementation quản lý.
+You need to import `java.util.concurrent.ExecutorService` and `java.util.concurrent.Executors`. Do not call `pool.shutdown()` immediately while asynchronous requests are still running: doing so can disrupt execution of subsequent tasks. When you need to ensure completion, track the `CompletableFuture`s and coordinate shutdown at lifecycle boundaries. In most cases you do not need to set your own executor; you can use the default executor managed by the implementation.
 
-**Tái sử dụng `HttpClient`:** client đã `build()` có thể gửi nhiều request, thường có pool kết nối và tài nguyên dùng chung, do đó tạo một client trên mỗi request có thể gây tốn tài nguyên và mất lợi thế tái sử dụng. Có thể cung cấp client qua dependency injection/configuration ở cấp service.
+**Reusing `HttpClient`:** a built client can send many requests and typically has a connection pool and shared resources, so creating one client per request can waste resources and forfeit the benefits of reuse. You can provide the client via dependency injection/configuration at the service level.
 
-**Khác biệt giữa Java 11 và phiên bản mới:** trong Java 11, `HttpClient` **không implements `AutoCloseable`**, vì vậy không viết `try (HttpClient client = ...)` trong ví dụ biên dịch `--release 11`. Từ **Java 21**, API bổ sung `close()` và các thao tác quản lý vòng đời client; trên JDK mới có thể dùng chúng khi quản lý tài nguyên. Kiến thức về Builder, client bất biến và tái sử dụng vẫn áp dụng; phần lifecycle phải dựa vào **JDK đích**. Trong mọi phiên bản, với HTTP response dạng stream, người gọi cần đọc/hủy/đóng tài nguyên response tương ứng theo hợp đồng body handler.
+**Difference between Java 11 and newer versions:** in Java 11, `HttpClient` **does not implement `AutoCloseable`**, so do not write `try (HttpClient client = ...)` in examples compiled with `--release 11`. Starting in **Java 21**, the API adds `close()` and lifecycle management operations; on newer JDKs you can use them when managing resources. Knowledge about Builder, immutable clients, and reuse still applies; the lifecycle part must match the **target JDK**. In all versions, with streaming HTTP responses, the caller must read/cancel/close the corresponding response resources per the body handler contract.
 
-## 10. Những lỗi thường gặp khi khởi tạo Client
+## 10. Common Mistakes When Initializing a Client
 
-| Sai lầm | Cách sửa |
+| Mistake | How to Fix |
 | --- | --- |
-| “`newBuilder()` trả ngay một `HttpClient` đã sẵn sàng gửi request.” | Nó trả `HttpClient.Builder`; phải gọi **`build()`**. |
-| “Chỉnh sửa builder sau `build()` cũng đổi client đã tạo.” | Không; mỗi client đã build có cấu hình bất biến. |
-| “Builder có thể dùng đồng thời trên nhiều thread.” | Builder không thread-safe; cấu hình trước khi công bố client. |
-| “`connectTimeout` giới hạn toàn bộ thời gian request.” | Nó giới hạn **mở kết nối mới**; dùng thêm `HttpRequest.timeout(...)` khi cần. |
-| “`connectTimeout(Duration.ZERO)` nghĩa là không đặt timeout.” | Không hợp lệ: ném `IllegalArgumentException`. Nếu muốn không đặt, đừng gọi setter. |
-| “`HTTP_2` bảo đảm response HTTP/2.” | Chỉ là lựa chọn ưu tiên; kiểm tra `response.version()` của request thực. |
-| “Không gọi `proxy(...)` tức là không có proxy.” | Có thể vẫn dùng proxy selector mặc định; dùng `NO_PROXY` khi yêu cầu kết nối trực tiếp. |
-| “`proxy().isEmpty()` chứng minh request đi trực tiếp.” | Chỉ nói client không có proxy selector được cấu hình tường minh. |
-| “`executor().isEmpty()` tức client không có executor.” | Implementation có thể dùng executor nội bộ. |
-| “`followRedirects(ALWAYS)` luôn là lựa chọn an toàn.” | Có thể theo redirect nhạy cảm, bao gồm HTTPS xuống HTTP; chọn chính sách phù hợp. |
-| “Mỗi request cần một client mới.” | Thường nên tạo ít client và tái sử dụng với cùng cấu hình, để hưởng lợi pool kết nối. |
-| “Trong Java 11, `HttpClient` dùng trực tiếp try-with-resources.” | Không tương thích Java 11; API quản lý `close()` được bổ sung từ Java 21. |
-| “Dùng `sslContext` tự tạo trust-all giúp kết nối an toàn.” | Việc bỏ kiểm tra chứng chỉ làm giảm bảo mật; dùng truststore/CA đúng chính sách. |
-| “Cấu hình client là đủ, không cần kiểm tra response.” | Vẫn phải xử lý status code, dữ liệu phản hồi, lỗi và timeout request phù hợp. |
+| "`newBuilder()` immediately returns an `HttpClient` ready to send requests." | It returns `HttpClient.Builder`; you must call **`build()`**. |
+| "Modifying the builder after `build()` also changes the already-created client." | No; every built client has an immutable configuration. |
+| "A builder can be used concurrently across multiple threads." | Builder is not thread-safe; configure it before publishing the client. |
+| "`connectTimeout` limits the entire request duration." | It limits **opening a new connection**; also use `HttpRequest.timeout(...)` when needed. |
+| "`connectTimeout(Duration.ZERO)` means no timeout." | Invalid: throws `IllegalArgumentException`. If you do not want to set one, omit the setter. |
+| "`HTTP_2` guarantees an HTTP/2 response." | It is only a preference; check `response.version()` on the actual request. |
+| "Not calling `proxy(...)` means no proxy." | It may still use the default proxy selector; use `NO_PROXY` when direct connection is required. |
+| "`proxy().isEmpty()` proves requests go directly." | It only says the client has no explicitly configured proxy selector. |
+| "`executor().isEmpty()` means the client has no executor." | The implementation may use an internal executor. |
+| "`followRedirects(ALWAYS)` is always a safe choice." | It can follow sensitive redirects, including HTTPS to HTTP; pick an appropriate policy. |
+| "Every request needs a new client." | You should usually create few clients and reuse them with the same configuration to benefit from connection pooling. |
+| "In Java 11, `HttpClient` works directly in try-with-resources." | Not Java 11-compatible; the `close()` management API was added in Java 21. |
+| "Using a custom trust-all `sslContext` makes connections safe." | Bypassing certificate checks reduces security; use a policy-compliant truststore/CA. |
+| "Configuring the client is enough; no need to check the response." | You still must handle status codes, response payloads, errors, and appropriate request timeouts. |
 
-## 11. Checklist thực hành
+## 11. Practice Checklist
 
-1. Xác định ứng dụng cần **cấu hình chung nào**: connect timeout, redirect, phiên bản ưu tiên, proxy, cookie, auth, TLS hay executor. Nếu không cần gì đặc biệt, `HttpClient.newHttpClient()` là đủ.
-2. Tạo `HttpClient.Builder` bằng `HttpClient.newBuilder()`, gọi các setter **trước** khi `build()`.
-3. Đặt thời hạn kết nối **dương**, đồng thời xem xét timeout cho **từng request** theo yêu cầu hệ thống.
-4. Không giả định ưu tiên HTTP/2 đồng nghĩa thực tế HTTP/2; không giả định proxy Optional rỗng đồng nghĩa đi trực tiếp.
-5. Chọn redirect có cân nhắc bảo mật; không mặc định cho phép HTTPS chuyển sang HTTP.
-6. Giữ TLS validation đúng; bảo vệ token, password và cookie, tách trạng thái người dùng/tenant theo chính sách.
-7. Xây client một lần hoặc một số ít lần theo **profile cấu hình**, sau đó tái sử dụng cho nhiều request; không chia sẻ builder chưa build giữa các luồng.
-8. Chỉ tự đặt executor khi cần và quản lý vòng đời pool sau khi các tác vụ liên quan kết thúc.
-9. Phân biệt code **biên dịch Java 11** với API được thêm vào JDK mới: không đưa `HttpClient.close()` vào ví dụ `--release 11`.
-10. Kiểm thử bằng getter của client để khẳng định cấu hình, và kiểm thử request thực tế riêng để khẳng định redirect, proxy, HTTP version thương lượng, TLS và hành vi mạng.
+1. Determine which **shared configuration** the app needs: connect timeout, redirects, preferred version, proxy, cookies, auth, TLS, or executor. If nothing special is needed, `HttpClient.newHttpClient()` suffices.
+2. Create an `HttpClient.Builder` via `HttpClient.newBuilder()`, calling setters **before** `build()`.
+3. Set a **positive** connection timeout, and also consider per-**request** timeouts according to system requirements.
+4. Do not assume preferring HTTP/2 means HTTP/2 in practice; do not assume an empty proxy `Optional` means direct routing.
+5. Choose redirects with security in mind; do not allow HTTPS-to-HTTP downgrades by default.
+6. Keep TLS validation intact; protect tokens, passwords, and cookies, isolating user/tenant state per policy.
+7. Build the client once or a small number of times per **configuration profile**, then reuse it across many requests; do not share an unbuilt builder across threads.
+8. Set a custom executor only when needed, and manage the pool lifecycle after dependent tasks complete.
+9. Distinguish code **compiled for Java 11** from APIs added in newer JDKs: do not put `HttpClient.close()` in `--release 11` examples.
+10. Test with client getters to assert configuration, and test real requests separately to verify redirects, proxy, negotiated HTTP version, TLS, and network behavior.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Java SE 11 — `HttpClient`: `newBuilder()`, `newHttpClient()`, cấu hình mặc định](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
-- [Java SE 11 — `HttpClient.Builder`: đầy đủ setter và `build()`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html)
-- [Java SE 11 — `HttpRequest.Builder`: cấu hình mức request](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html)
-- [Java SE 26 — `HttpClient`: API hiện đại và quản lý vòng đời (các API sau Java 11)](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html)
+- [Java SE 11 — `HttpClient`: `newBuilder()`, `newHttpClient()`, default configuration](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
+- [Java SE 11 — `HttpClient.Builder`: full setters and `build()`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html)
+- [Java SE 11 — `HttpRequest.Builder`: request-level configuration](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html)
+- [Java SE 26 — `HttpClient`: modern API and lifecycle management (post-Java 11 APIs)](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html)

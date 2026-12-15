@@ -1,25 +1,25 @@
-# Reflection trên đối tượng Class đã có: Hidden class trong Java 15+
+# Reflection on an Existing Class Object: Hidden Classes in Java 15+
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-**Hidden class** là một lớp được JVM định nghĩa để phục vụ mã sinh ra lúc chạy, chẳng hạn hạ tầng framework và runtime. Tính năng này được chính thức giới thiệu trong **Java 15 (JEP 371)** và vẫn tồn tại trong Java hiện đại. Đặc điểm cốt lõi: hidden class **không có binary name để các lớp khác tham chiếu trực tiếp trong constant pool**, nên không thể tìm nó bằng cách gọi `Class.forName(...)` thông thường.
+A **hidden class** is a class defined by the JVM to serve runtime-generated code, such as framework and runtime infrastructure. This feature was officially introduced in **Java 15 (JEP 371)** and remains present in modern Java. Its core characteristic: a hidden class **has no binary name for other classes to reference directly in their constant pools**, so it cannot be located by calling ordinary `Class.forName(...)`.
 
-Tuy nhiên, khi chương trình **đã có một đối tượng `Class<?>` trỏ tới hidden class**, đối tượng đó vẫn hỗ trợ những thao tác reflection quen thuộc: kiểm tra loại lớp, xem constructor, field và method, kiểm tra kiểu của instance và, khi được phép, tạo instance hoặc gọi method.
+However, once a program **already holds a `Class<?>` object pointing to a hidden class**, that object still supports familiar reflection operations: checking the class kind, inspecting constructors, fields, and methods, testing instance types, and—when permitted—instantiating objects or invoking methods.
 
-Bài này tập trung vào **reflection trên `Class<?>` đã có**, không yêu cầu tự xây dựng bytecode generator. Một ví dụ nhỏ sẽ tạo hidden class từ bytecode của lớp mẫu đã biên dịch để có dữ liệu chạy độc lập; sau khi nhận `Class<?>`, phần chính là **đọc metadata và thao tác reflection**.
+This lesson focuses on **reflection on an existing `Class<?>`**, without requiring you to build a bytecode generator. A small example creates a hidden class from the bytecode of a compiled template class so you have runnable data; once `Class<?>` is obtained, the main focus is **reading metadata and performing reflection**.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Dùng `Class.isHidden()` (Since 15) để nhận biết hidden class.
-- Hiểu `getName()` của hidden class khác binary name, còn `getCanonicalName()` trả `null`.
-- Dùng `getDeclaredMethods()`, `getDeclaredMethod(...)`, `getDeclaredFields()`, `getDeclaredField(...)` và `getDeclaredConstructor(...)` trên `Class<?>` đã nhận.
-- Hiểu khác biệt giữa **tìm metadata** và **có quyền truy cập / gọi member**.
-- Gọi constructor, gọi method bằng `java.lang.reflect` và kiểm tra `isInstance(...)` khi điều kiện truy cập cho phép.
-- Tránh dựa vào tên runtime không ổn định, không coi hidden class là một lớp có thể tải lại bằng tên.
+- Use `Class.isHidden()` (Since 15) to identify a hidden class.
+- Understand how a hidden class's `getName()` differs from a binary name, while `getCanonicalName()` returns `null`.
+- Use `getDeclaredMethods()`, `getDeclaredMethod(...)`, `getDeclaredFields()`, `getDeclaredField(...)`, and `getDeclaredConstructor(...)` on a received `Class<?>`.
+- Distinguish between **inspecting metadata** and **having permission to access or invoke a member**.
+- Invoke constructors, call methods using `java.lang.reflect`, and check `isInstance(...)` when access conditions permit.
+- Avoid relying on unstable runtime names and avoid treating a hidden class as a class reloadable by name.
 
-## 2. Hidden class khác lớp thông thường như thế nào?
+## 2. How Does a Hidden Class Differ from an Ordinary Class?
 
-Ví dụ với lớp thông thường:
+Example with an ordinary class:
 
 ```java
 Class<?> normal = String.class;
@@ -27,35 +27,35 @@ System.out.println(normal.isHidden()); // false
 System.out.println(normal.getName());  // java.lang.String
 ```
 
-Một lớp thông thường có **binary name** (ví dụ `java.lang.String`), nên thường có thể tra cứu qua `Class.forName("java.lang.String")` nếu lớp nằm trong phạm vi tải phù hợp.
+An ordinary class has a **binary name** (for example, `java.lang.String`), so it can generally be looked up via `Class.forName("java.lang.String")` if it is within the appropriate loading scope.
 
-Một hidden class được tạo bởi `MethodHandles.Lookup.defineHiddenClass(...)` lại có các đặc điểm:
+By contrast, a hidden class created by `MethodHandles.Lookup.defineHiddenClass(...)` has these characteristics:
 
-| Chủ đề | Lớp thông thường | Hidden class |
+| Topic | Ordinary Class | Hidden Class |
 | --- | --- | --- |
-| Có `Class<?>` đại diện | Có | **Có** |
+| Has a representative `Class<?>` | Yes | **Yes** |
 | `Class.isHidden()` | `false` | **`true`** |
-| `Class.getName()` | Binary name, ví dụ `pkg.Sample` | Tên có dạng `N/suffix`, có dấu `/` |
-| `Class.getCanonicalName()` | Có thể có canonical name | **`null`** |
-| Có thể tìm bằng `Class.forName(...)` | Thông thường có, tùy class loader | **Không** |
-| Xem field/method/constructor bằng reflection khi đã có `Class<?>` | Có | **Có** |
-| Gọi method bằng reflection nếu đủ quyền | Có | **Có** |
-| Có thể viết class literal `HiddenType.class` trong mã độc lập | Có đối với kiểu có tên truy cập được | Không thể gọi tên hidden class bằng cú pháp Java bình thường |
+| `Class.getName()` | Binary name, e.g., `pkg.Sample` | Form `N/suffix`, containing a `/` |
+| `Class.getCanonicalName()` | May have a canonical name | **`null`** |
+| Discoverable via `Class.forName(...)` | Usually yes, depending on class loader | **No** |
+| Inspect fields/methods/constructors via reflection once holding `Class<?>` | Yes | **Yes** |
+| Invoke methods via reflection if privileges allow | Yes | **Yes** |
+| Writable as a class literal `HiddenType.class` in standalone code | Yes for accessible named types | Cannot name the hidden class in ordinary Java syntax |
 
-Tên của hidden class mang một hậu tố do JVM gán, ví dụ ở dạng khái niệm `sample.Generated/0x...`. **Không hard-code hậu tố**: nó không phải tên ổn định để cấu hình, serialize hay gọi `Class.forName`. Hãy giữ và truyền **tham chiếu `Class<?>` thực tế**, hoặc truyền instance/handle được API sinh lớp cung cấp.
+A hidden class's name carries a JVM-assigned suffix, conceptually like `sample.Generated/0x...`. **Never hardcode the suffix**: it is not a stable name for configuration, serialization, or `Class.forName`. Keep and pass the **actual `Class<?>` reference**, or pass an instance/handle returned by the class-defining API.
 
-Đừng suy luận `isHidden()` từ tên `$`, `isSynthetic()`, `isAnonymousClass()` hay vị trí trong package. Đó là các khái niệm khác nhau. Phương thức trả lời đúng câu hỏi về hidden class là **`Class.isHidden()`**.
+Do not infer `isHidden()` from `$` in the name, `isSynthetic()`, `isAnonymousClass()`, or package placement. Those are distinct concepts. The method that accurately answers the hidden-class question is **`Class.isHidden()`**.
 
-## 3. Lấy đối tượng Class đã tồn tại từ đâu?
+## 3. Where Does an Existing Class Object Come From?
 
-Các đường nhận `Class<?>` vẫn đúng với Java hiện hành:
+Valid ways to obtain `Class<?>` in current Java:
 
-1. **Framework / code sinh lớp:** thành phần định nghĩa hidden class trả về `MethodHandles.Lookup`; `lookup.lookupClass()` là đối tượng `Class<?>` đại diện cho hidden class đó.
-2. **Đã có instance:** `instance.getClass()` trả `Class<?>` thực của đối tượng, kể cả khi kiểu runtime là hidden class.
-3. **API trả `Class<?>` hoặc `java.lang.reflect.Member`:** dùng trực tiếp class reference được cung cấp; không cần suy ngược tên rồi tải lại.
-4. **Thông tin reflection khác:** `Method.getDeclaringClass()`, `Field.getDeclaringClass()`, `Constructor.getDeclaringClass()` cho biết class thực sự khai báo thành viên.
+1. **Framework / code-generating code:** the component defining the hidden class returns a `MethodHandles.Lookup`; `lookup.lookupClass()` is the `Class<?>` representing that hidden class.
+2. **Existing instance:** `instance.getClass()` returns the object's real `Class<?>`, even when its runtime type is a hidden class.
+3. **APIs returning `Class<?>` or `java.lang.reflect.Member`:** use the supplied class reference directly; do not try to reverse-engineer a name and reload it.
+4. **Other reflection metadata:** `Method.getDeclaringClass()`, `Field.getDeclaringClass()`, and `Constructor.getDeclaringClass()` tell you which class actually declares the member.
 
-Mấu chốt là **đối tượng `Class<?>` đã có**. Nếu một API trả `Class<?> hiddenType`, bạn có thể sử dụng:
+The key is the **existing `Class<?>` object**. If an API returns `Class<?> hiddenType`, you can use:
 
 ```java
 boolean hidden = hiddenType.isHidden();
@@ -63,49 +63,49 @@ String runtimeName = hiddenType.getName();
 java.lang.reflect.Method[] declared = hiddenType.getDeclaredMethods();
 ```
 
-Đây là **mã trong ngữ cảnh đã có biến `hiddenType`**, không phải chương trình chạy độc lập. Không cần và không thể “khôi phục” hidden class bằng `Class.forName(runtimeName)`.
+This is **code in a context that already has a `hiddenType` variable**, not a standalone runnable program. You neither need to nor can "restore" the hidden class using `Class.forName(runtimeName)`.
 
-**Phân biệt hai việc:** định nghĩa hidden class từ bytecode bằng `Lookup.defineHiddenClass` là việc của thành phần sở hữu bytecode và quyền lookup. Reflection trên `Class<?>` đã được trả về chỉ cần Class reference, nhưng vẫn phải tuân theo kiểm tra quyền truy cập khi thao tác với member.
+**Distinguish two steps:** defining a hidden class from bytecode via `Lookup.defineHiddenClass` belongs to the component owning the bytecode and lookup privileges. Reflecting on a returned `Class<?>` requires only the Class reference, though member interactions must still pass access checks.
 
-## 4. Những phương thức reflection quan trọng trên Class
+## 4. Key Reflection Methods on Class
 
-### 4.1. Nhận dạng và đọc metadata
+### 4.1. Identification and Reading Metadata
 
-| API | Kết quả / ý nghĩa |
+| API | Result / Meaning |
 | --- | --- |
-| `type.isHidden()` | `true` nếu đối tượng đại diện hidden class |
-| `type.getName()` | Tên runtime, với hidden class dạng `N/suffix`, không phải binary name |
-| `type.getCanonicalName()` | `null` với hidden class |
-| `type.getPackageName()` | Tên package, khi cần kiểm tra ngữ cảnh |
-| `type.getModule()` | Module chứa class, hữu ích khi hiểu giới hạn truy cập |
-| `type.getClassLoader()` | Defining loader được liên kết với class; không biến tên hidden class thành tên có thể tải lại |
-| `type.isInstance(value)` | Kiểm tra một object có tương thích với type này hay không |
-| `type.isAssignableFrom(otherType)` | Kiểm tra quan hệ gán kiểu giữa hai đối tượng `Class<?>` |
+| `type.isHidden()` | `true` if the object represents a hidden class |
+| `type.getName()` | Runtime name; for hidden classes, `N/suffix`, not a binary name |
+| `type.getCanonicalName()` | `null` for hidden classes |
+| `type.getPackageName()` | Package name, useful for checking context |
+| `type.getModule()` | Module containing the class, useful for understanding access limits |
+| `type.getClassLoader()` | Defining loader bound to the class; does not make the hidden class name reloadable |
+| `type.isInstance(value)` | Checks whether an object is assignment-compatible with this type |
+| `type.isAssignableFrom(otherType)` | Checks type assignability between two `Class<?>` objects |
 
-`getName()` trên hidden class theo Javadoc là `N + "/" + suffix`, với `N` lấy từ tên trong class file dùng để định nghĩa. Ký tự `/` làm chuỗi kết quả **không phải binary name hợp lệ**. `getCanonicalName() == null` cũng đúng với **một số loại class khác** như local/anonymous class, vì vậy riêng kết quả `null` không chứng minh đó là hidden class; cần `isHidden()`.
+Per Javadoc, `getName()` on a hidden class is `N + "/" + suffix`, where `N` comes from the name in the defining class file. The `/` character makes the resulting string **not a valid binary name**. `getCanonicalName() == null` also holds for **some other class kinds** such as local and anonymous classes, so `null` alone does not prove a class is hidden; `isHidden()` is required.
 
-### 4.2. Method, field và constructor
+### 4.2. Methods, Fields, and Constructors
 
-| API | Phạm vi tra cứu |
+| API | Lookup Scope |
 | --- | --- |
-| `getDeclaredMethods()` | Các method **khai báo trực tiếp**, gồm public và non-public; không bao gồm method chỉ được kế thừa |
-| `getMethods()` | Các public method của type và các public method kế thừa |
-| `getDeclaredMethod("m", types...)` | Tìm method khai báo trực tiếp có tên và **kiểu tham số chính xác** |
-| `getDeclaredFields()` | Các field khai báo trực tiếp, kể cả private |
-| `getDeclaredField("f")` | Tìm field khai báo trực tiếp theo tên |
-| `getDeclaredConstructors()` | Các constructor được khai báo |
-| `getDeclaredConstructor(types...)` | Tìm constructor theo kiểu tham số |
-| `getInterfaces()`, `getSuperclass()` | Đọc quan hệ kiểu khi thích hợp |
+| `getDeclaredMethods()` | Methods **declared directly**, including public and non-public; excludes purely inherited methods |
+| `getMethods()` | Public methods of the type plus inherited public methods |
+| `getDeclaredMethod("m", types...)` | Finds a directly declared method matching name and **exact parameter types** |
+| `getDeclaredFields()` | Fields declared directly, including private fields |
+| `getDeclaredField("f")` | Finds a directly declared field by name |
+| `getDeclaredConstructors()` | Declared constructors |
+| `getDeclaredConstructor(types...)` | Finds a constructor by parameter types |
+| `getInterfaces()`, `getSuperclass()` | Reads type hierarchy relationships when appropriate |
 
-**Không nhầm việc lấy đối tượng `Method`/`Field` với quyền gọi hoặc đọc member.** Ví dụ, `getDeclaredField("secret")` có thể trả metadata của field `private`, nhưng `field.get(instance)` vẫn phải vượt qua các kiểm tra truy cập tương ứng. Với JDK có module system, cả strong encapsulation/module openness đều có thể ảnh hưởng đến `trySetAccessible()`.
+**Do not confuse obtaining a `Method`/`Field` object with permission to invoke or read the member.** For instance, `getDeclaredField("secret")` can return metadata for a `private` field, yet `field.get(instance)` must still pass access checks. In JDKs with the module system, strong encapsulation and module openness can also affect `trySetAccessible()`.
 
-Thứ tự phần tử trong các mảng từ `getDeclaredMethods()` hoặc `getDeclaredFields()` **không phải hợp đồng sắp xếp ổn định**. Nếu framework cần thứ tự để hiển thị, tự sort theo tiêu chí riêng; đừng dùng chỉ số `methods[0]` rồi mặc định đó là method mong đợi.
+The element order in arrays returned by `getDeclaredMethods()` or `getDeclaredFields()` **is not a stable ordering contract**. If a framework needs deterministic display order, sort explicitly by your own criteria rather than assuming `methods[0]` is a specific method.
 
-## 5. Ví dụ Java 15+ độc lập: đã có Class<?> rồi phản chiếu
+## 5. Standalone Java 15+ Example: Reflecting on an Existing Class<?>
 
-Chương trình sau dùng lớp `Template` làm nguồn bytecode đáng tin cậy. Phần tạo hidden class chỉ giúp bạn có một `Class<?>` để quan sát, không phải yêu cầu tự xây một bộ sinh bytecode. Mọi thao tác đọc và gọi sau đó đều dựa vào **`hiddenType`**.
+The following program uses a `Template` class as a trusted source of bytecode. Defining the hidden class simply provides a `Class<?>` to inspect, rather than requiring you to build a bytecode generator. All subsequent inspection and invocation operate on **`hiddenType`**.
 
-Lưu chương trình thành **`HiddenReflectionDemo.java`**:
+Save the program as **`HiddenReflectionDemo.java`**:
 
 ```java
 import java.io.InputStream;
@@ -126,7 +126,7 @@ public final class HiddenReflectionDemo {
     }
 
     public static void main(String[] args) throws Exception {
-        // Chỉ để tạo bytecode mẫu có thật, đã biên dịch cùng chương trình.
+        // Only to obtain real sample bytecode compiled alongside the program.
         byte[] bytes;
         try (InputStream stream = Template.class.getResourceAsStream(
                 "HiddenReflectionDemo$Template.class")) {
@@ -136,11 +136,11 @@ public final class HiddenReflectionDemo {
             bytes = stream.readAllBytes();
         }
 
-        // Java 15+: định nghĩa một hidden class từ bytecode đáng tin cậy.
+        // Java 15+: define a hidden class from trusted bytecode.
         MethodHandles.Lookup hiddenLookup =
                 MethodHandles.lookup().defineHiddenClass(bytes, false);
 
-        // Từ đây, giả sử hệ thống đã có Class<?> này.
+        // From here on, assume the system already holds this Class<?>.
         Class<?> hiddenType = hiddenLookup.lookupClass();
 
         System.out.println("isHidden: " + hiddenType.isHidden());
@@ -152,7 +152,7 @@ public final class HiddenReflectionDemo {
         System.out.println("sameType: "
                 + (hiddenType == Template.class));
 
-        // Reflection trên chính Class<?> đã được cung cấp.
+        // Reflection directly on the provided Class<?>.
         Constructor<?> constructor = hiddenType.getDeclaredConstructor();
         Method greet = hiddenType.getDeclaredMethod("greet", String.class);
         Field field = hiddenType.getDeclaredField("code");
@@ -166,7 +166,7 @@ public final class HiddenReflectionDemo {
                 + hiddenType.isInstance(object));
         System.out.println("invoke: " + greet.invoke(object, "Lan"));
 
-        // Hidden class không thể tìm lại theo getName().
+        // Hidden class cannot be looked up again by getName().
         try {
             Class.forName(hiddenType.getName());
             System.out.println("forName: unexpected");
@@ -177,14 +177,14 @@ public final class HiddenReflectionDemo {
 }
 ```
 
-Chạy với một JDK hỗ trợ target Java 15:
+Run with a JDK supporting target Java 15:
 
 ```bash
 javac --release 15 HiddenReflectionDemo.java
 java HiddenReflectionDemo
 ```
 
-**Stdout chính xác** (ví dụ đã được biên dịch bằng `javac --release 15` và chạy trên JDK hiện đại):
+**Exact stdout** (example compiled with `javac --release 15` and run on a modern JDK):
 
 ```text
 isHidden: true
@@ -200,52 +200,52 @@ invoke: Hello, Lan
 forName: ClassNotFoundException
 ```
 
-Chương trình tránh in toàn bộ `getName()` vì suffix hidden class do JVM gán có thể thay đổi qua mỗi lần chạy. Thay vì so sánh tên động với một chuỗi cụ thể, kiểm tra thuộc tính ổn định là **có dấu `/`** và `isHidden() == true`.
+The program avoids printing the full `getName()` because the JVM-assigned hidden class suffix can vary on every run. Instead of comparing a dynamic name against a fixed string, it checks stable properties: **containing `/`** and `isHidden() == true`.
 
-### 5.1. Giải thích kết quả và flow
+### 5.1. Explaining the Output and Flow
 
-1. `Template.class.getResourceAsStream(...)` đọc file `HiddenReflectionDemo$Template.class` mà `javac` đã tạo. Nếu thiếu file này, chương trình báo lỗi rõ ràng. `InputStream.readAllBytes()` là API có từ trước Java 15 và vẫn dùng được.
-2. `MethodHandles.lookup().defineHiddenClass(bytes, false)` tạo một **lớp mới** từ bytes và trả `Lookup` liên kết với lớp đó. `false` có nghĩa không yêu cầu khởi tạo ngay tại lời gọi định nghĩa; dùng constructor về sau sẽ dẫn đến khởi tạo phù hợp. Đây là dữ liệu bytecode của chương trình mẫu, không phải bytecode do người dùng tùy ý cung cấp.
-3. `hiddenLookup.lookupClass()` trả `Class<?> hiddenType`. Từ đây đối tượng Class là **nguồn thông tin thực**, không cần biết tên sinh động của lớp.
-4. `Template.class.isHidden() == false` nhưng `hiddenType.isHidden() == true`: cùng mẫu bytecode không có nghĩa hai kiểu là cùng một class runtime.
-5. `getDeclaredConstructor()` tìm constructor không tham số. `getDeclaredMethod("greet", String.class)` tìm method có tham số `String`. `getDeclaredField("code")` tìm field private và chỉ đọc **kiểu của field** (`int`).
-6. Vì constructor và method trong mẫu được khai báo `public` và quyền truy cập phù hợp, `constructor.newInstance()` tạo instance và `greet.invoke(object, "Lan")` trả `"Hello, Lan"`.
-7. `hiddenType.isInstance(object)` trả true, chứng minh object vừa tạo thuộc kiểu runtime hidden class.
-8. `Class.forName(hiddenType.getName())` ném `ClassNotFoundException` vì chuỗi từ `getName()` không phải binary name có thể dùng để tìm hidden class.
+1. `Template.class.getResourceAsStream(...)` reads the `HiddenReflectionDemo$Template.class` file emitted by `javac`. If missing, the program reports a clear error. `InputStream.readAllBytes()` has been available since before Java 15 and works here.
+2. `MethodHandles.lookup().defineHiddenClass(bytes, false)` creates a **new class** from the bytes and returns a `Lookup` bound to it. `false` means initialization is not requested immediately at definition time; using the constructor afterward triggers initialization appropriately. This is bytecode from the demo program, not arbitrary user-supplied bytecode.
+3. `hiddenLookup.lookupClass()` returns `Class<?> hiddenType`. From this point, the Class object is the **actual source of truth**, with no need to know the dynamically generated name.
+4. `Template.class.isHidden() == false` whereas `hiddenType.isHidden() == true`: sharing a bytecode template does not make the two types the same runtime class.
+5. `getDeclaredConstructor()` finds the no-arg constructor. `getDeclaredMethod("greet", String.class)` finds the method taking `String`. `getDeclaredField("code")` finds the private field and only reads the **field's type** (`int`).
+6. Because the constructor and method in the template are `public` with matching access, `constructor.newInstance()` creates an instance and `greet.invoke(object, "Lan")` returns `"Hello, Lan"`.
+7. `hiddenType.isInstance(object)` returns true, proving the created object belongs to the hidden class runtime type.
+8. `Class.forName(hiddenType.getName())` throws `ClassNotFoundException` because the string from `getName()` is not a binary name usable for hidden-class lookup.
 
-**Lưu ý khi chạy:** ví dụ được viết để biên dịch từ file nguồn và giữ cả file `.class` của lớp lồng nhau trong classpath; đừng chỉ sao chép file `HiddenReflectionDemo.class` mà bỏ `HiddenReflectionDemo$Template.class`. Thực thi trong dự án module hoặc framework cần tuân theo quy tắc đóng gói resource/class file tương ứng.
+**Run note:** this example is written to be compiled from source while keeping the nested `.class` file on the classpath; do not copy only `HiddenReflectionDemo.class` without `HiddenReflectionDemo$Template.class`. Running inside a modular project or framework must follow the corresponding resource/class-file packaging rules.
 
-## 6. Đã có instance thì dùng getClass(), không tìm theo tên
+## 6. Once You Have an Instance, Use `getClass()`, Not Name Lookup
 
-Trong ứng dụng thực tế, framework có thể trả cho bạn một object mà kiểu runtime là hidden class; bạn không nhất thiết thấy bước `defineHiddenClass`:
+In real applications, a framework may hand you an object whose runtime type is a hidden class; you do not necessarily see the `defineHiddenClass` step:
 
 ```java
-Object generatedInstance = getObjectFromFramework(); // Hàm minh họa.
+Object generatedInstance = getObjectFromFramework(); // Illustrative helper.
 Class<?> actualType = generatedInstance.getClass();
 
 if (actualType.isHidden()) {
     Method method = actualType.getDeclaredMethod("greet", String.class);
-    // Chỉ invoke khi chữ ký và quyền truy cập phù hợp.
+    // Invoke only when signature and access permissions allow.
 }
 ```
 
-Đoạn này **chỉ minh họa bên trong phương thức**, vì `getObjectFromFramework()` là tên mô tả, không phải API Java thật. Trong mã sản xuất, thay bằng phương thức thực tế của framework bạn dùng; không tự suy đoán API nào sẽ trả hidden class.
+This snippet **only illustrates code inside a method**, since `getObjectFromFramework()` is a descriptive placeholder, not a real Java API. In production code, replace it with the actual API of your framework; do not guess which APIs return hidden classes.
 
-Khi đã có `generatedInstance` và `actualType`, phương thức `isInstance` là cách kiểm tra khả năng gán kiểu. Nhưng `generatedInstance instanceof SomeKnownInterface` vẫn có thể phù hợp **nếu** hidden class triển khai interface có tên mà chương trình biết trước. Việc hidden class không thể bị gọi tên trực tiếp **không ngăn** object của nó được sử dụng qua interface/superclass hoặc reflection nếu hệ thống thiết kế như vậy.
+Once holding `generatedInstance` and `actualType`, `isInstance` checks type compatibility. However, `generatedInstance instanceof SomeKnownInterface` can still work **if** the hidden class implements a named interface the program already knows. The fact that a hidden class cannot be named directly **does not stop** its instances from being used through interfaces, superclasses, or reflection if the system is designed that way.
 
-Nếu framework chỉ trả một **chuỗi tên lớp**, mà không cung cấp `Class<?>`, instance hoặc một registry/API do framework quản lý, bạn không thể giả định việc gọi `Class.forName(name)` sẽ khôi phục lại hidden class đó. Thiết kế API nên chuyển một handle hoặc interface/đối tượng cụ thể khi cần tương tác tiếp.
+If a framework returns only a **class name string**, without providing `Class<?>`, an instance, or a framework-managed registry/API, you cannot assume `Class.forName(name)` will restore that hidden class. API design should pass a handle or concrete interface/object when further interaction is required.
 
-## 7. Tìm metadata không đồng nghĩa có quyền truy cập
+## 7. Finding Metadata Does Not Imply Access Permission
 
-Java Reflection vẫn thực hiện access checks. Thông thường:
+Java Reflection still enforces access checks. Typically:
 
-- `getDeclaredMethod`/`getDeclaredField` có thể cho bạn metadata của member non-public, nhưng `invoke`/`get`/`set` có thể ném `IllegalAccessException` khi thiếu quyền.
-- `Method.invoke` có thể ném `InvocationTargetException`, bọc ngoại lệ do chính method được gọi phát sinh. Khi xử lý lỗi, xem `getCause()` để nhận lỗi nghiệp vụ gốc.
-- `getDeclaredMethod` không thấy tên/chữ ký cần tìm thì ném `NoSuchMethodException`; `getDeclaredField` tương tự có `NoSuchFieldException`.
-- `Constructor.newInstance` có thể ném lỗi về kiểu abstract/constructor, argument hoặc ngoại lệ từ constructor; ví dụ trên có constructor công khai không tham số.
-- `trySetAccessible()` chỉ giúp mở quyền truy cập **nếu Java access/module policy cho phép**. Nó có thể trả `false`; không nên dựa vào can thiệp module bằng `--add-opens` trừ khi thực sự có hợp đồng vận hành hợp lệ.
+- `getDeclaredMethod`/`getDeclaredField` can return metadata for non-public members, yet `invoke`/`get`/`set` can throw `IllegalAccessException` when privileges are lacking.
+- `Method.invoke` can throw `InvocationTargetException`, wrapping an exception thrown by the target method itself. When handling errors, inspect `getCause()` to obtain the underlying business exception.
+- When `getDeclaredMethod` cannot find the requested name/signature, it throws `NoSuchMethodException`; `getDeclaredField` similarly throws `NoSuchFieldException`.
+- `Constructor.newInstance` can fail on abstract types, bad arguments, or exceptions thrown by the constructor; the example above provides a public no-arg constructor.
+- `trySetAccessible()` grants reflective access **only if Java access and module policies allow it**. It can return `false`; do not rely on `--add-opens` module overrides unless there is a valid operational contract.
 
-Ví dụ **chỉ để minh họa** khi bạn đã có `Field field` và `Object object`:
+Example **for illustration only**, assuming you already hold `Field field` and `Object object`:
 
 ```java
 if (field.trySetAccessible()) {
@@ -256,106 +256,106 @@ if (field.trySetAccessible()) {
 }
 ```
 
-Ở ví dụ hoàn chỉnh mục 5, ta **không cần** truy cập nội dung private field `code`: `field.getType()` chỉ đọc metadata, không yêu cầu đọc giá trị. Việc phân biệt này giúp chương trình hoạt động ổn định hơn khi dùng module boundaries.
+In the complete example in Section 5, we **did not need** to read the value of the private `code` field: `field.getType()` reads only metadata and does not require reading the field value. Separating these concerns helps code work reliably across module boundaries.
 
-**Hidden class không phải cơ chế sandbox hay một ranh giới bảo mật tuyệt đối.** Nó chủ yếu giới hạn khả năng tham chiếu và khám phá lớp bằng binary name. Quyền thực thi/reflection và phân quyền dữ liệu vẫn là vấn đề độc lập của hệ thống.
+**A hidden class is not a sandbox or an absolute security boundary.** It mainly limits referencing and discovery by binary name. Execution/reflection permissions and data authorization remain independent system concerns.
 
-## 8. Những chi tiết kỹ thuật quan trọng khi xử lý hidden class
+## 8. Important Technical Details When Handling Hidden Classes
 
-### 8.1. Tên runtime không ổn định
+### 8.1. Unstable Runtime Names
 
-Javadoc `Class.getName()` đối với hidden class mô tả tên dạng `N + "/" + suffix`, trong đó hậu tố do JVM tạo. Vì vậy:
+The Javadoc for `Class.getName()` on hidden classes describes the `N + "/" + suffix` format, where the suffix is JVM-generated. Consequently:
 
-- Không lưu `getName()` vào cơ sở dữ liệu rồi mong `Class.forName(...)` load lại sau khi restart.
-- Không đặt luật nghiệp vụ dựa vào nội dung suffix; một bản triển khai JVM có thể tạo suffix khác.
-- Không dùng tên class như khóa nhận dạng duy nhất xuyên process: một tên tương tự không đủ chứng minh cùng **type identity**.
-- Nếu cần cache metadata lúc runtime, dùng `Class<?>`/handle do hệ thống thực sự nắm giữ; cân nhắc vòng đời cache vì giữ Class reference có thể ảnh hưởng đến khả năng giải phóng lớp.
+- Do not store `getName()` in a database expecting `Class.forName(...)` to reload it after a restart.
+- Do not write business rules depending on suffix contents; different JVM implementations can produce different suffixes.
+- Do not use the class name as a unique cross-process identifier: a similar name does not prove identical **type identity**.
+- If you need to cache metadata at runtime, key by the actual `Class<?>`/handle held by the system; consider cache lifetime because retaining Class references can prevent class unloading.
 
-### 8.2. Class identity và class loader
+### 8.2. Class Identity and Class Loaders
 
-Hai đối tượng `Class<?>` từ **hai lần định nghĩa hidden class riêng biệt** vẫn có thể biểu thị hai kiểu runtime khác nhau dù bytecode đầu vào giống nhau. Ví dụ mục 5 xác nhận `hiddenType != Template.class`. Không nên coi chuỗi `getName()` là nguồn xác thực type identity; dùng object `Class<?>`, kiểm tra `isInstance`/`isAssignableFrom` khi cần.
+Two `Class<?>` objects from **two separate hidden-class definitions** can represent two distinct runtime types even when the input bytecode is identical. Section 5 confirms `hiddenType != Template.class`. Never treat the `getName()` string as the source of truth for type identity; use the `Class<?>` object and `isInstance`/`isAssignableFrom` when needed.
 
-Hidden classes được thiết kế để có thể được GC giải phóng độc lập với class loader trong cấu hình mặc định, khi không còn tham chiếu giữ chúng sống. `ClassOption.STRONG` là lựa chọn khác về quan hệ vòng đời với class loader. Đây là chi tiết thiết kế hạ tầng; khi chỉ phản chiếu một `Class<?>` đã có, bạn **không cần** tự thay đổi cấu hình unload. Đừng tạo cache toàn cục giữ vô hạn mọi hidden `Class<?>` mà không xác định vòng đời.
+Hidden classes are designed so GC can reclaim them independently of their class loader in the default configuration when no live references retain them. `ClassOption.STRONG` is the alternative option binding lifecycle to the class loader. That is an infrastructure design choice; when merely reflecting on an existing `Class<?>`, you **do not need** to alter unloading settings. Avoid building unbounded global caches that retain every hidden `Class<?>` without a lifecycle policy.
 
-### 8.3. Nestmate và truy cập private
+### 8.3. Nestmates and Private Access
 
-`Lookup.defineHiddenClass` có tùy chọn `MethodHandles.Lookup.ClassOption.NESTMATE`: hidden class có thể được gắn vào nest của lookup class, hữu ích khi framework cần truy cập private members giữa các nestmates. Nếu **không** cung cấp tùy chọn này, không được mặc định hidden class là nestmate của caller chỉ vì dùng bytecode của một lớp lồng nhau.
+`Lookup.defineHiddenClass` offers `MethodHandles.Lookup.ClassOption.NESTMATE`: the hidden class can be attached to the lookup class's nest, useful when a framework needs private member access among nestmates. If this option is **not** supplied, do not assume a hidden class is a nestmate of the caller merely because its bytecode came from a nested class.
 
-Tùy chọn `NESTMATE` ảnh hưởng đến quy tắc quyền truy cập và thiết kế sinh class, nhưng **không làm `Class.forName` tải được hidden class**. Đối với một Class object đã có, hãy kiểm tra khả năng truy cập thực tế, không suy đoán quyền từ nguồn bytecode hay từ tên class.
+The `NESTMATE` option affects access-control rules and class-generation design, but **does not make `Class.forName` able to load a hidden class**. For an existing Class object, check actual accessibility rather than guessing permissions from bytecode origin or class name.
 
-### 8.4. Reflection và MethodHandles
+### 8.4. Reflection and MethodHandles
 
-`java.lang.reflect.Method`/`Constructor` phù hợp khi cần kiểm tra metadata hoặc gọi member dựa trên thông tin runtime. Với hạ tầng cần gọi lặp nhiều lần hoặc có sẵn privileged `Lookup`, có thể cân nhắc `java.lang.invoke.MethodHandle` được tạo từ lookup phù hợp. Hai cách có cơ chế kiểm tra access khác nhau: tạo method handle là bước kiểm tra quyền theo lookup, còn `Method.invoke` thực hiện access check ở lời gọi theo hợp đồng reflection.
+`java.lang.reflect.Method`/`Constructor` fit well when inspecting metadata or invoking members from runtime information. For infrastructure needing high-frequency invocation or already holding a privileged `Lookup`, consider `java.lang.invoke.MethodHandle` created from an appropriate lookup. The two mechanisms perform access checks differently: method handles check permissions when the handle is created, whereas `Method.invoke` checks access at call time per the reflection contract.
 
-Đừng ép chuyển sang method handles chỉ vì class hidden; reflection vẫn được hỗ trợ và có giá trị khi bạn đã có `Class<?>`.
+Do not force a switch to method handles solely because a class is hidden; reflection remains supported and useful once you hold `Class<?>`.
 
-## 9. Kiểm thử thực tế và các lỗi dễ nhầm
+## 9. Practical Testing and Common Pitfalls
 
-Nên kiểm thử các nhóm sau, không phụ thuộc suffix runtime:
+Test the following cases without relying on the runtime suffix:
 
-| Ca kiểm tra | Kỳ vọng |
+| Test Case | Expectation |
 | --- | --- |
 | `normalType.isHidden()` | `false` |
 | `hiddenType.isHidden()` | `true` |
 | `hiddenType.getCanonicalName() == null` | `true` |
 | `hiddenType.getName().contains("/")` | `true` |
 | `hiddenType == Template.class` | `false` |
-| `getDeclaredMethod("greet", String.class)` | Tìm đúng method |
+| `getDeclaredMethod("greet", String.class)` | Finds the right method |
 | `getDeclaredField("code").getType()` | `int.class` |
-| `constructor.newInstance()` | Tạo instance nếu có quyền |
+| `constructor.newInstance()` | Creates an instance if permitted |
 | `hiddenType.isInstance(instance)` | `true` |
 | `greet.invoke(instance, "Lan")` | `"Hello, Lan"` |
 | `Class.forName(hiddenType.getName())` | `ClassNotFoundException` |
 
-Các lỗi thường gặp:
+Common mistakes:
 
-1. **Tưởng hidden class không có `Class<?>`:** Sai. Đã có Class object thì introspection thông thường vẫn hoạt động.
-2. **Dùng `Class.forName(hiddenType.getName())`:** Sai. `getName()` không phải binary name của một lớp có thể discover; hãy giữ Class/instance/lookup gốc.
-3. **Dựa vào suffix cố định trong test:** Sai. Hậu tố runtime có thể thay đổi, nên kiểm tra các tính chất ổn định thay vì so sánh toàn bộ chuỗi tên.
-4. **Dùng `getMethods()` khi cần private member khai báo trực tiếp:** Nên dùng `getDeclaredMethods()`/`getDeclaredMethod(...)` để tìm metadata, rồi kiểm tra quyền riêng.
-5. **Nghĩ `getDeclaredField` tự cho quyền đọc private field:** Sai. Metadata và quyền truy cập giá trị là hai vấn đề khác nhau.
-6. **Giả định `getDeclaredMethods()` được sắp theo source:** Không có thứ tự bảo đảm; tự sort nếu cần hiển thị ổn định.
-7. **Coi cùng bytecode nghĩa là cùng Class:** Sai. Hai lần định nghĩa lớp có thể tạo hai kiểu khác nhau.
-8. **Coi hidden là từ khóa bảo mật:** Sai. Hidden class chỉ hạn chế một số cách tham chiếu/khám phá; không thay thế access control và thiết kế quyền.
-9. **Dùng bytecode không đáng tin cậy làm đầu vào `defineHiddenClass`:** Sinh lớp động là thao tác mạnh; chỉ dùng bytecode có nguồn kiểm soát, được kiểm tra và được cấu hình quyền phù hợp.
-10. **Tưởng `getCanonicalName()==null` chỉ xảy ra ở hidden class:** Sai. Local/anonymous classes cũng có thể không có canonical name; dùng `isHidden()`.
+1. **Thinking a hidden class has no `Class<?>`:** False. Once you have the Class object, standard introspection works normally.
+2. **Using `Class.forName(hiddenType.getName())`:** False. `getName()` is not a discoverable class's binary name; retain the original Class/instance/lookup.
+3. **Depending on a fixed suffix in tests:** False. Runtime suffixes can change, so assert stable properties instead of comparing the full name string.
+4. **Using `getMethods()` when needing a directly declared private member:** Use `getDeclaredMethods()`/`getDeclaredMethod(...)` to find metadata, then handle access separately.
+5. **Thinking `getDeclaredField` grants permission to read a private field:** False. Metadata lookup and value access are separate concerns.
+6. **Assuming `getDeclaredMethods()` preserves source order:** No order is guaranteed; sort explicitly if deterministic display order is needed.
+7. **Assuming identical bytecode means identical Class:** False. Two class definitions can produce two distinct types.
+8. **Treating `hidden` as a security keyword:** False. Hidden classes only limit certain ways of referencing/discovering by name; they do not replace access control and authorization design.
+9. **Passing untrusted bytecode into `defineHiddenClass`:** Dynamic class definition is a privileged operation; use only bytecode from controlled, verified sources with properly scoped privileges.
+10. **Thinking `getCanonicalName()==null` occurs only on hidden classes:** False. Local and anonymous classes can also lack canonical names; use `isHidden()`.
 
-## 10. Luyện tập có đáp án
+## 10. Practice Exercises with Answers
 
-**Câu 1.** Bạn nhận được `Class<?> c` do một framework trả về và `c.isHidden()==true`. Có nên gọi `Class.forName(c.getName())` để xác nhận tồn tại không?
+**Question 1.** You receive `Class<?> c` from a framework and `c.isHidden()==true`. Should you call `Class.forName(c.getName())` to verify it exists?
 
-**Đáp án:** Không. `c` đã là Class object tồn tại; hidden class không có binary name có thể tìm lại bằng `Class.forName`. Kiểm tra trực tiếp trên `c` bằng các API reflection cần thiết.
+**Answer:** No. `c` is already a live Class object; hidden classes have no binary name retrievable via `Class.forName`. Inspect `c` directly using the needed reflection APIs.
 
-**Câu 2.** `c.getDeclaredField("token")` trả về `Field` thì `field.get(instance)` có chắc chạy không?
+**Question 2.** If `c.getDeclaredField("token")` returns a `Field`, is `field.get(instance)` guaranteed to succeed?
 
-**Đáp án:** Không. Tìm metadata khác quyền đọc field. Nếu member không được truy cập từ caller, `get` có thể ném `IllegalAccessException`; `trySetAccessible` cũng phải tuân theo module policy.
+**Answer:** No. Finding metadata differs from permission to read the field. If the member is inaccessible to the caller, `get` can throw `IllegalAccessException`; `trySetAccessible` must also obey module policies.
 
-**Câu 3.** Tại sao `c.getName()` có dấu `/` nhưng `c.getCanonicalName()==null`?
+**Question 3.** Why does `c.getName()` contain `/` while `c.getCanonicalName()==null`?
 
-**Đáp án:** Hidden class có tên runtime phục vụ định danh và debug theo dạng `N/suffix`, nhưng không có canonical/binary name như class có tên thông thường.
+**Answer:** A hidden class has a runtime name for identification and debugging of the form `N/suffix`, but lacks a canonical/binary name like an ordinary named class.
 
-**Câu 4.** Hai hidden class được define từ cùng bytecode có nhất thiết là cùng type không?
+**Question 4.** Are two hidden classes defined from the same bytecode necessarily the same type?
 
-**Đáp án:** Không. Các lần định nghĩa có thể cho Class object/type identity riêng. Dùng object `Class<?>` nhận được hoặc `isInstance` để kiểm tra quan hệ thực tế.
+**Answer:** No. Separate definitions produce distinct Class objects and type identities. Use the received `Class<?>` object or `isInstance` to check actual compatibility.
 
-**Câu 5.** Khi muốn gọi `greet(String)`, vì sao phải dùng `getDeclaredMethod("greet", String.class)`?
+**Question 5.** When wanting to invoke `greet(String)`, why must you pass `getDeclaredMethod("greet", String.class)`?
 
-**Đáp án:** Reflection cần đúng tên và **kiểu tham số** để chọn overload phù hợp. Nếu chỉ gọi tên, bạn có thể không phân biệt các phương thức cùng tên nhưng khác chữ ký.
+**Answer:** Reflection requires both the exact name and **parameter types** to select the right overload. Passing only the name cannot distinguish overloaded methods with different signatures.
 
-**Câu 6.** Nếu mục tiêu chỉ là xem private field có kiểu gì, có cần `setAccessible(true)` không?
+**Question 6.** If your only goal is to inspect a private field's type, do you need `setAccessible(true)`?
 
-**Đáp án:** Không nhất thiết. `getDeclaredField(...).getType()` đọc metadata; việc đọc/ghi giá trị private field mới cần xét quyền truy cập.
+**Answer:** Not necessarily. `getDeclaredField(...).getType()` reads metadata; reading or writing a private field's value is what triggers access checks.
 
-**Tiêu chí hoàn thành:** bạn có thể nhận một `Class<?>` hiện hữu, xác định nó có hidden hay không, tìm một method/field/constructor theo chữ ký, gọi được các member mà caller có quyền, và giải thích vì sao không thể tìm lại hidden class chỉ qua `getName()`.
+**Completion criteria:** you can take an existing `Class<?>`, determine whether it is hidden, look up a method/field/constructor by signature, invoke members the caller has access to, and explain why the hidden class cannot be retrieved from `getName()` alone.
 
-## 11. Tài liệu chính thức còn áp dụng
+## 11. Applicable Official Documentation
 
-- [JEP 371 – Hidden Classes](https://openjdk.org/jeps/371): mục tiêu, đặc tính không discoverable bằng binary name, vòng đời và những tương tác với reflection.
+- [JEP 371 – Hidden Classes](https://openjdk.org/jeps/371): goals, non-discoverability by binary name, lifecycle, and interactions with reflection.
 - [Java SE 15 – `Class`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/Class.html): `isHidden` (Since 15), `getName`, `getCanonicalName`, `getDeclaredMethod`, `getDeclaredField`.
-- [Java SE 25 – `Class`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): đối chiếu hợp đồng API vẫn được tài liệu hóa trong JDK hiện đại.
-- [Java SE 15 – `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, `lookupClass` và quyền lookup.
-- [Java SE 15 – `MethodHandles.Lookup.ClassOption`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): `NESTMATE` và `STRONG`.
-- [Java SE 25 – `java.lang.reflect.Method`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `invoke` và các ngoại lệ khi phản chiếu thành viên.
-- [Java SE 25 – `java.lang.reflect.AccessibleObject`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `trySetAccessible` và các điều kiện module access.
+- [Java SE 25 – `Class`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html): reference for the API contract still documented in modern JDKs.
+- [Java SE 15 – `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineHiddenClass`, `lookupClass`, and lookup privileges.
+- [Java SE 15 – `MethodHandles.Lookup.ClassOption`](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.ClassOption.html): `NESTMATE` and `STRONG`.
+- [Java SE 25 – `java.lang.reflect.Method`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/Method.html): `invoke` and exceptions during member reflection.
+- [Java SE 25 – `java.lang.reflect.AccessibleObject`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/reflect/AccessibleObject.html): `trySetAccessible` and module access conditions.
 
-**Ghi nhớ:** Hidden class khó tìm **bằng tên**, nhưng khi đã nắm `Class<?>` thì bạn vẫn có thể phản chiếu metadata và thao tác trên member theo các quy tắc truy cập của Java.
+**Remember:** A hidden class cannot be found **by name**, yet once you hold its `Class<?>`, you can still inspect metadata via reflection and operate on members under Java's access rules.

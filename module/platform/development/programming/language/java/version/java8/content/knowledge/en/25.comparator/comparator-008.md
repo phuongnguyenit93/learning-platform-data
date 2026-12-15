@@ -1,28 +1,28 @@
-# `Map.Entry.comparingByKey()` và `Map.Entry.comparingByValue()` (Java 8+)
+# `Map.Entry.comparingByKey()` and `Map.Entry.comparingByValue()` (Java 8+)
 
-Trong Java, khi cần **sắp xếp các cặp khóa–giá trị của một `Map<K,V>`**, ta thường lấy `map.entrySet()` rồi sử dụng `Stream.sorted(...)` với một `Comparator<Map.Entry<K,V>>`. Thay vì viết lambda dài như `(a,b) -> a.getKey().compareTo(b.getKey())`, Java 8 cung cấp sẵn bốn factory method trong `Map.Entry`: hai nhóm **`comparingByKey`** và **`comparingByValue`**, mỗi nhóm có overload theo thứ tự tự nhiên hoặc theo một `Comparator` tùy chọn.
+In Java, when you need to **sort the key–value pairs of a `Map<K,V>`**, you typically obtain `map.entrySet()` and use `Stream.sorted(...)` with a `Comparator<Map.Entry<K,V>>`. Rather than writing verbose lambdas like `(a,b) -> a.getKey().compareTo(b.getKey())`, Java 8 provides four built-in factory methods on `Map.Entry`: two groups—**`comparingByKey`** and **`comparingByValue`**—each with an overload using natural order and an overload taking a custom `Comparator`.
 
-Hai nhóm API giải quyết những yêu cầu khác nhau:
+The two API groups address different requirements:
 
-- **`Map.Entry.comparingByKey(...)`:** so sánh hai entry bằng **khóa** của chúng.
-- **`Map.Entry.comparingByValue(...)`:** so sánh hai entry bằng **giá trị** của chúng.
+- **`Map.Entry.comparingByKey(...)`:** compares two entries by their **keys**.
+- **`Map.Entry.comparingByValue(...)`:** compares two entries by their **values**.
 
-Điểm quan trọng: **Comparator chỉ xác định thứ tự giữa các entry; nó không tự sắp xếp lại cấu trúc `Map` gốc**. Muốn lấy kết quả đã sắp, ta cần một terminal operation như `collect(toList())` hoặc thu các entry vào `LinkedHashMap` theo thứ tự mới.
+Key point: **the Comparator only specifies ordering between entries; it does not reorder the underlying `Map` structure itself**. To obtain the sorted result, you need a terminal operation such as `collect(toList())` or collecting the entries into a `LinkedHashMap` in the new order.
 
-Các phương thức trong bài **đã có từ Java 8 và vẫn được hỗ trợ ở các JDK hiện đại**. Chương trình hoàn chỉnh dùng Java 8 API và có thể biên dịch/chạy bằng JDK 17+.
+The methods in this article **have existed since Java 8 and remain supported in modern JDKs**. The complete program uses Java 8 APIs and can be compiled and run with JDK 17+.
 
-## 1. Vì sao phải dùng `entrySet()`?
+## 1. Why must you use `entrySet()`?
 
-Một `Map<K,V>` gồm nhiều mapping: mỗi mapping là một **`Map.Entry<K,V>`** với `getKey()` và `getValue()`. Các view thông dụng:
+A `Map<K,V>` consists of mappings: each mapping is a **`Map.Entry<K,V>`** with `getKey()` and `getValue()`. Common views:
 
-| Lời gọi | Phần tử của kết quả | Dùng khi nào |
+| Call | Result elements | When to use |
 | --- | --- | --- |
-| `map.keySet()` | Chỉ khóa `K` | Duyệt, tìm hoặc sắp **khóa** mà không cần giá trị |
-| `map.values()` | Chỉ giá trị `V` | Xử lý giá trị mà không cần biết chúng thuộc khóa nào |
-| `map.entrySet()` | `Map.Entry<K,V>` | Vừa giữ khóa vừa giữ giá trị, cần sắp theo một trong hai tiêu chí |
-| `map.entrySet().stream()` | `Stream<Map.Entry<K,V>>` | Tạo pipeline xử lý và sắp xếp entry |
+| `map.keySet()` | Keys `K` only | Iterating, searching, or sorting **keys** without needing values |
+| `map.values()` | Values `V` only | Processing values without needing to know which keys they belong to |
+| `map.entrySet()` | `Map.Entry<K,V>` | Keeping both key and value together, needing to sort by either criterion |
+| `map.entrySet().stream()` | `Stream<Map.Entry<K,V>>` | Building a pipeline to process and sort entries |
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, Integer> scores = new LinkedHashMap<>();
@@ -32,50 +32,50 @@ scores.put("beta", 80);
 scores.put("delta", 60);
 ```
 
-Ở đây `Map.Entry<String,Integer>` là một cặp như `gamma=80`. Muốn sắp các entry theo điểm nhưng vẫn biết điểm thuộc người nào, **`scores.values().stream()` không đủ**, vì nó làm mất mối liên hệ với khóa. Hãy dùng `scores.entrySet().stream()`.
+Here `Map.Entry<String,Integer>` is a pair such as `gamma=80`. To sort entries by score while still knowing who each score belongs to, **`scores.values().stream()` is insufficient**, because it loses the association with the key. Use `scores.entrySet().stream()`.
 
-**Ghi chú về iteration order:** `LinkedHashMap` mặc định duyệt theo thứ tự chèn (`gamma`, `alpha`, `beta`, `delta`). `HashMap` không cam kết thứ tự duyệt; `TreeMap` sắp theo khóa, không sắp theo giá trị. Những khác biệt này rất quan trọng khi có **nhiều entry có cùng điểm**.
+**Note on iteration order:** `LinkedHashMap` iterates by insertion order by default (`gamma`, `alpha`, `beta`, `delta`). `HashMap` makes no guarantee on iteration order; `TreeMap` sorts by key, not by value. These differences matter greatly when **multiple entries share the same score**.
 
-## 2. Bốn overload: chữ ký và hợp đồng
+## 2. Four overloads: signatures and contracts
 
-`Map.Entry` là interface lồng trong `java.util.Map`; các phương thức `comparingByKey` và `comparingByValue` là **static methods**, không phải các method của một entry đơn lẻ.
+`Map.Entry` is a nested interface inside `java.util.Map`; `comparingByKey` and `comparingByValue` are **static methods**, not methods on an individual entry instance.
 
-Dưới đây là chữ ký generic (định dạng lại từ API):
+Below are the generic signatures (reformatted from the API):
 
 ```java
-// (1) So sánh khóa theo thứ tự tự nhiên:
+// (1) Compare keys in natural order:
 static <K extends Comparable<? super K>, V>
 Comparator<Map.Entry<K, V>> comparingByKey();
 
-// (2) So sánh khóa bằng comparator riêng:
+// (2) Compare keys using a custom comparator:
 static <K, V>
 Comparator<Map.Entry<K, V>> comparingByKey(Comparator<? super K> cmp);
 
-// (3) So sánh giá trị theo thứ tự tự nhiên:
+// (3) Compare values in natural order:
 static <K, V extends Comparable<? super V>>
 Comparator<Map.Entry<K, V>> comparingByValue();
 
-// (4) So sánh giá trị bằng comparator riêng:
+// (4) Compare values using a custom comparator:
 static <K, V>
 Comparator<Map.Entry<K, V>> comparingByValue(Comparator<? super V> cmp);
 ```
 
-Bảng ý nghĩa:
+Summary table:
 
-| Factory | Tiêu chí | Ràng buộc kiểu | Ví dụ |
+| Factory | Criterion | Type constraint | Example |
 | --- | --- | --- | --- |
-| `comparingByKey()` | Khóa tăng theo natural order | `K` phải `Comparable` | Khóa `String` A–Z, `Integer` nhỏ–lớn |
-| `comparingByKey(cmp)` | Khóa theo `cmp` | Không đòi `K` tự `Comparable` | Khóa giảm dần, không phân biệt hoa/thường |
-| `comparingByValue()` | Giá trị tăng theo natural order | `V` phải `Comparable` | Điểm số tăng dần |
-| `comparingByValue(cmp)` | Giá trị theo `cmp` | Không đòi `V` tự `Comparable` | Điểm giảm dần, null đứng cuối |
+| `comparingByKey()` | Key ascending by natural order | `K` must be `Comparable` | `String` keys A–Z, `Integer` small–large |
+| `comparingByKey(cmp)` | Key by `cmp` | Does not require `K` to implement `Comparable` | Keys descending, case-insensitive |
+| `comparingByValue()` | Value ascending by natural order | `V` must be `Comparable` | Scores ascending |
+| `comparingByValue(cmp)` | Value by `cmp` | Does not require `V` to implement `Comparable` | Scores descending, nulls last |
 
-**`comparingByKey()` và `comparingByValue()` không có đối số** dùng natural order, tức thứ tự do `Comparable.compareTo(...)` định nghĩa. Chúng ném `NullPointerException` nếu cần so sánh một entry có khóa hoặc giá trị tương ứng là `null`.
+**No-argument `comparingByKey()` and `comparingByValue()`** use natural order—the ordering defined by `Comparable.compareTo(...)`. They throw `NullPointerException` if comparing an entry whose respective key or value is `null`.
 
-Với overload nhận comparator, bạn **chịu trách nhiệm lựa chọn comparator phù hợp**. Chẳng hạn, muốn chấp nhận giá trị null, cần đưa `Comparator.nullsFirst(...)` hoặc `Comparator.nullsLast(...)` vào đúng vị trí; `Comparator.naturalOrder()` đơn lẻ không xử lý null.
+With the comparator-taking overloads, you are **responsible for choosing an appropriate comparator**. For instance, to accept null values, pass `Comparator.nullsFirst(...)` or `Comparator.nullsLast(...)` in the right place; `Comparator.naturalOrder()` alone does not handle null.
 
-## 3. Sắp theo khóa bằng `comparingByKey`
+## 3. Sorting by key with `comparingByKey`
 
-### 3.1. Khóa tăng dần theo natural order
+### 3.1. Keys ascending in natural order
 
 ```java
 List<Map.Entry<String, Integer>> byKey = scores.entrySet().stream()
@@ -83,17 +83,17 @@ List<Map.Entry<String, Integer>> byKey = scores.entrySet().stream()
     .collect(Collectors.toList());
 ```
 
-Với `scores` nêu ở mục 1, kết quả:
+With `scores` from Section 1, the output is:
 
 ```text
 [alpha=95, beta=80, delta=60, gamma=80]
 ```
 
-Đây là thứ tự natural của `String` (với các khóa chữ thường ASCII ở ví dụ). **Không phải** thứ tự ngôn ngữ của mọi locale. Khi dữ liệu có dấu tiếng Việt, ký tự Unicode hoặc quy tắc phân biệt hoa/thường, cần cân nhắc comparator theo yêu cầu sản phẩm.
+This is `String` natural order (on the ASCII lowercase keys in the example). It is **not** linguistic ordering for every locale. When data contains Vietnamese diacritics, Unicode characters, or case-sensitivity rules, consider a comparator matching product requirements.
 
-### 3.2. Khóa giảm dần
+### 3.2. Keys descending
 
-Dùng overload có comparator:
+Use the comparator overload:
 
 ```java
 List<Map.Entry<String, Integer>> byKeyDescending =
@@ -102,31 +102,31 @@ List<Map.Entry<String, Integer>> byKeyDescending =
         .collect(Collectors.toList());
 ```
 
-Kết quả:
+Output:
 
 ```text
 [gamma=80, delta=60, beta=80, alpha=95]
 ```
 
-Một cách diễn đạt tương đương là lấy comparator tự nhiên rồi `reversed()`:
+An equivalent way to write this is taking the natural comparator and calling `reversed()`:
 
 ```java
 Comparator<Map.Entry<String, Integer>> keyDescending =
     Map.Entry.<String, Integer>comparingByKey().reversed();
 ```
 
-Việc ghi rõ type witness `<String, Integer>` đôi khi giúp trình biên dịch suy luận generic khi gọi chuỗi `reversed()`/`thenComparing(...)`.
+Specifying the explicit type witness `<String, Integer>` sometimes helps compiler generic type inference when chaining `reversed()`/`thenComparing(...)`.
 
-### 3.3. So sánh khóa theo quy tắc riêng
+### 3.3. Comparing keys by a custom rule
 
-Ví dụ, nếu các khóa chứa chữ hoa và chữ thường và bài toán muốn gom **thứ tự so sánh** không phân biệt hoa/thường:
+For instance, if keys have mixed case and the problem wants to group **comparison order** case-insensitively:
 
 ```java
 Comparator<Map.Entry<String, Integer>> ignoreCase =
     Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER);
 ```
 
-**Chú ý:** comparator chỉ làm thay đổi cách **sắp entry**, không tự biến `"Java"` và `"java"` thành một key duy nhất trong `HashMap`. Hai entry có thể cùng tồn tại và có so sánh bằng `0`; nếu cần thứ tự duy nhất, thêm điều kiện phụ:
+**Note:** the comparator changes only how **entries are sorted**; it does not collapse `"Java"` and `"java"` into a single key inside a `HashMap`. Both entries can coexist and compare equal to `0`; if a unique ordering is needed, add a secondary condition:
 
 ```java
 Comparator<Map.Entry<String, Integer>> ignoreCaseThenExact =
@@ -135,11 +135,11 @@ Comparator<Map.Entry<String, Integer>> ignoreCaseThenExact =
         .thenComparing(Map.Entry.comparingByKey());
 ```
 
-Với tên có dấu và thứ tự theo ngôn ngữ, có thể cân nhắc `java.text.Collator` theo `Locale` được lựa chọn rõ ràng, thay vì mặc định cho rằng natural order của `String` là thứ tự chữ cái theo tiếng Việt. Comparator nên được thiết kế và kiểm thử với dữ liệu thực tế.
+For names with diacritics and linguistic ordering, consider `java.text.Collator` with an explicitly selected `Locale`, rather than assuming `String` natural order matches Vietnamese alphabetical order. The comparator should be designed and tested with real data.
 
-## 4. Sắp theo giá trị bằng `comparingByValue`
+## 4. Sorting by value with `comparingByValue`
 
-### 4.1. Điểm tăng dần
+### 4.1. Scores ascending
 
 ```java
 List<Map.Entry<String, Integer>> byValue =
@@ -148,15 +148,15 @@ List<Map.Entry<String, Integer>> byValue =
         .collect(Collectors.toList());
 ```
 
-Kết quả từ `LinkedHashMap` ở mục 1:
+Output from the `LinkedHashMap` in Section 1:
 
 ```text
 [delta=60, gamma=80, beta=80, alpha=95]
 ```
 
-Đối với `Integer`, natural order là tăng dần theo số. Cả `gamma=80` và `beta=80` có giá trị bằng nhau; thứ tự tương đối `gamma` trước `beta` ở đây xuất phát từ **encounter order** của `LinkedHashMap` và tính **stable** của `Stream.sorted` trên một stream ordered, không phải do `comparingByValue` tự sắp khóa phụ.
+For `Integer`, natural order is numerically ascending. Both `gamma=80` and `beta=80` have equal values; the relative order `gamma` before `beta` here comes from `LinkedHashMap`'s **encounter order** and `Stream.sorted`'s **stability** on an ordered stream, not from `comparingByValue` sorting secondary keys on its own.
 
-### 4.2. Điểm giảm dần
+### 4.2. Scores descending
 
 ```java
 List<Map.Entry<String, Integer>> descending =
@@ -165,26 +165,26 @@ List<Map.Entry<String, Integer>> descending =
         .collect(Collectors.toList());
 ```
 
-Kết quả:
+Output:
 
 ```text
 [alpha=95, gamma=80, beta=80, delta=60]
 ```
 
-Đối với giá trị natural-order, cũng có thể viết:
+For natural-order values, you can also write:
 
 ```java
 Comparator<Map.Entry<String, Integer>> byValueDesc =
     Map.Entry.<String, Integer>comparingByValue().reversed();
 ```
 
-Hai cách trên đều đảo thứ tự **theo giá trị**. Nếu điểm bằng nhau, chúng không tự tạo tiêu chí sắp thứ hai theo khóa.
+Both approaches reverse the order **by value**. When scores tie, neither automatically establishes a secondary sort criterion by key.
 
-**Lưu ý với giá trị null:** `Comparator.reverseOrder()` không giải quyết null. Muốn giảm dần nhưng null đứng **cuối**, dùng `Map.Entry.comparingByValue(Comparator.nullsLast(Comparator.reverseOrder()))`, không đơn thuần `comparingByValue().reversed()` trên nguồn có null.
+**Note on null values:** `Comparator.reverseOrder()` does not handle null. To sort descending while placing null **last**, use `Map.Entry.comparingByValue(Comparator.nullsLast(Comparator.reverseOrder()))`, rather than simply `comparingByValue().reversed()` on a source containing null.
 
-### 4.3. Giá trị là đối tượng không implement `Comparable`
+### 4.3. Values are objects not implementing `Comparable`
 
-Giả sử `Map<String, Product>` với `Product` có `getPrice()` kiểu `int` nhưng không implements `Comparable<Product>`. Overload không tham số `comparingByValue()` **không dùng được** vì `V` chưa có natural order. Cách đúng là truyền comparator cho `Product`:
+Suppose `Map<String, Product>` where `Product` has `int getPrice()` yet does not implement `Comparable<Product>`. The no-arg `comparingByValue()` overload **cannot be used** because `V` has no natural order. The right way is passing a comparator for `Product`:
 
 ```java
 Comparator<Map.Entry<String, Product>> byProductPrice =
@@ -192,13 +192,13 @@ Comparator<Map.Entry<String, Product>> byProductPrice =
         Comparator.comparingInt(Product::getPrice));
 ```
 
-Đoạn trên **chỉ là minh họa**: cần có lớp `Product` và `getPrice()` thực tế. Điểm chính là `comparingByValue(cmp)` có thể sắp các value object bất kỳ miễn bạn cung cấp thứ tự so sánh phù hợp. Tương tự, `comparingByKey(cmp)` dùng được cho khóa chưa implements `Comparable`.
+The snippet above is **illustrative only**: an actual `Product` class and `getPrice()` are required. The key point is that `comparingByValue(cmp)` can sort any value object as long as you supply a suitable comparison order. Likewise, `comparingByKey(cmp)` works for keys that do not implement `Comparable`.
 
-## 5. Kết hợp điều kiện phụ bằng `thenComparing`
+## 5. Combining secondary criteria with `thenComparing`
 
-Chỉ sắp theo điểm có thể chưa đủ cho một **bảng xếp hạng cần kết quả xác định**. Ví dụ hai người có điểm 80: `gamma` và `beta`. Nếu đầu vào là `HashMap`, encounter order không được cam kết; nếu đầu vào là `LinkedHashMap`, sort ổn định giữ thứ tự chèn, nhưng đó chưa chắc là quy tắc nghiệp vụ mong muốn.
+Sorting only by score may be insufficient for a **leaderboard requiring deterministic results**. For example, two people have score 80: `gamma` and `beta`. If the input is a `HashMap`, encounter order is unguaranteed; if the input is a `LinkedHashMap`, stable sorting keeps insertion order, which may not be the desired business rule.
 
-Yêu cầu thường gặp: **điểm giảm dần; nếu bằng điểm thì khóa tăng dần**.
+Common requirement: **score descending; on equal scores, key ascending**.
 
 ```java
 Comparator<Map.Entry<String, Integer>> ranking =
@@ -212,44 +212,44 @@ List<Map.Entry<String, Integer>> ranked =
         .collect(Collectors.toList());
 ```
 
-Kết quả:
+Output:
 
 ```text
 [alpha=95, beta=80, gamma=80, delta=60]
 ```
 
-Cách đọc theo thứ tự:
+Reading step by step:
 
-1. `comparingByValue()`: comparator điểm tăng.
-2. `reversed()`: đổi thành điểm giảm.
-3. `thenComparing(comparingByKey())`: nếu điểm bằng nhau, sắp khóa tăng.
+1. `comparingByValue()`: ascending score comparator.
+2. `reversed()`: flips to descending score.
+3. `thenComparing(comparingByKey())`: if scores tie, sort keys ascending.
 
-**Vị trí gọi `reversed()` rất quan trọng.** Nếu đảo toàn bộ comparator *sau khi đã thêm* `thenComparing`, cả điều kiện phụ cũng đảo:
+**Where you call `reversed()` is critical.** If you reverse the entire comparator *after adding* `thenComparing`, the secondary condition is reversed too:
 
 ```java
-// Cẩn thận: đảo cả thứ tự điểm LẪN thứ tự khóa phụ.
+// Watch out: reverses BOTH score order AND secondary key order.
 Comparator<Map.Entry<String, Integer>> bothReversed =
     Map.Entry.<String, Integer>comparingByValue()
         .thenComparing(Map.Entry.comparingByKey())
         .reversed();
 ```
 
-Ví dụ này cho điểm giảm, nhưng khi hai điểm bằng nhau, **khóa cũng giảm**. Với yêu cầu điểm giảm và khóa tăng, hãy đảo comparator của điểm **trước** khi `thenComparing`, như mẫu `ranking`.
+This example yields descending scores, yet when two scores match, **keys also descend**. For descending score and ascending key, reverse the score comparator **before** `thenComparing`, as in `ranking`.
 
-### `sorted` stable không có nghĩa tự giải quyết tie
+### Stable `sorted` does not mean automatic tie resolution
 
-Theo hợp đồng `Stream.sorted(comparator)`:
+Per the `Stream.sorted(comparator)` contract:
 
-- Với **ordered stream**, sort là **stable**: những phần tử mà comparator coi là bằng nhau giữ thứ tự tương đối trước khi sort.
-- Với **unordered stream**, Java **không cam kết stability**.
-- `LinkedHashMap.entrySet().stream()` có thứ tự duyệt xác định theo map; `HashMap.entrySet().stream()` không có encounter order được bảo đảm. Vì thế thứ tự tie khi chỉ dùng `comparingByValue()` có thể không ổn định theo nguồn.
-- Viết một **tie-breaker minh bạch** cho báo cáo, API phân trang, test snapshot và dữ liệu cần sắp ổn định theo quy tắc nghiệp vụ.
+- For an **ordered stream**, sorting is **stable**: elements considered equal by the comparator keep their pre-sort relative order.
+- For an **unordered stream**, Java **does not guarantee stability**.
+- `LinkedHashMap.entrySet().stream()` has a deterministic iteration order per the map; `HashMap.entrySet().stream()` has no guaranteed encounter order. Thus, tie order using `comparingByValue()` alone may be unstable depending on the source.
+- Write an **explicit tie-breaker** for reports, paginated APIs, snapshot tests, and data needing business-defined deterministic sorting.
 
-**Điều kiện phụ cũng phải đủ phân biệt các phần tử nếu bạn muốn tổng thứ tự hoàn toàn xác định.** Ví dụ, dùng `String.CASE_INSENSITIVE_ORDER` ở điều kiện phụ có thể vẫn coi hai khóa khác nhau về chữ hoa/thường là bằng nhau. Bổ sung một tiêu chí so sánh khác nếu điều đó có ý nghĩa.
+**The secondary condition must also distinguish elements sufficiently if you want a completely deterministic total order.** For instance, using `String.CASE_INSENSITIVE_ORDER` in the secondary criterion can still treat two keys differing in case as equal. Add another comparison criterion if that distinction matters.
 
-## 6. Khóa hoặc giá trị `null`: quy tắc so sánh phải rõ ràng
+## 6. `null` keys or values: comparison rules must be explicit
 
-Một số map như `HashMap` và `LinkedHashMap` chấp nhận giá trị `null`. Với natural comparator:
+Some maps such as `HashMap` and `LinkedHashMap` allow `null` values. With the natural comparator:
 
 ```java
 Map<String, Integer> ratings = new LinkedHashMap<>();
@@ -257,13 +257,13 @@ ratings.put("x", null);
 ratings.put("y", 2);
 ratings.put("z", 1);
 
-// Có thể ném NullPointerException khi sort phải so sánh null:
+// Can throw NullPointerException when sorting needs to compare null:
 // ratings.entrySet().stream()
 //     .sorted(Map.Entry.comparingByValue())
 //     .collect(Collectors.toList());
 ```
 
-Hãy quyết định rõ null đứng **đầu hay cuối**, rồi truyền comparator có chính sách null:
+Decide explicitly whether null goes **first or last**, and pass a null-aware comparator:
 
 ```java
 List<Map.Entry<String, Integer>> nullsLast =
@@ -273,33 +273,33 @@ List<Map.Entry<String, Integer>> nullsLast =
         .collect(Collectors.toList());
 ```
 
-Kết quả:
+Output:
 
 ```text
 [z=1, y=2, x=null]
 ```
 
-Một số biến thể:
+Some variations:
 
 ```java
-// Null trước, số tăng:
+// Null first, numbers ascending:
 Map.Entry.comparingByValue(
     Comparator.nullsFirst(Comparator.<Integer>naturalOrder()));
 
-// Null sau, số giảm:
+// Null last, numbers descending:
 Map.Entry.comparingByValue(
     Comparator.nullsLast(Comparator.<Integer>reverseOrder()));
 
-// Null trước, số giảm:
+// Null first, numbers descending:
 Map.Entry.comparingByValue(
     Comparator.nullsFirst(Comparator.<Integer>reverseOrder()));
 ```
 
-Các dòng trên là **biểu thức comparator minh họa**, không phải chương trình chạy độc lập.
+These lines are **illustrative comparator expressions**, not a standalone runnable program.
 
-### Khóa null và `comparingByKey`
+### Null keys and `comparingByKey`
 
-`HashMap` / `LinkedHashMap` có thể chứa **khóa `null`**. `Map.Entry.comparingByKey()` theo natural order **không hỗ trợ so sánh khóa null**; nếu có phép so sánh chạm tới null, nó ném `NullPointerException`. Có thể viết:
+`HashMap` / `LinkedHashMap` can hold a **`null` key**. `Map.Entry.comparingByKey()` using natural order **does not support comparing null keys**; if a comparison touches null, it throws `NullPointerException`. You can write:
 
 ```java
 Comparator<Map.Entry<String, Integer>> nullableKeys =
@@ -307,17 +307,17 @@ Comparator<Map.Entry<String, Integer>> nullableKeys =
         Comparator.nullsFirst(Comparator.naturalOrder()));
 ```
 
-Cách này chỉ có ý nghĩa nếu **chính map nguồn cho phép khóa null**. `ConcurrentHashMap` không chấp nhận key/value null; `Map.of(...)` (Java 9+) cũng không chấp nhận null. Không nên đưa giả định "mọi Map đều có thể chứa null" vào thiết kế.
+This makes sense only if **the source map itself permits null keys**. `ConcurrentHashMap` rejects null keys/values; `Map.of(...)` (Java 9+) also rejects null. Do not bake the assumption "every Map can contain null" into your design.
 
-### Không chỉ dựa vào việc một test nhỏ không ném lỗi
+### Do not rely on a small test not throwing an error
 
-Một collection có đúng **một** entry null có thể không cần thực hiện bất kỳ phép so sánh nào trong `sorted`, nên chương trình không ném exception ở test đó. Điều này **không** biến natural comparator thành comparator xử lý null an toàn. Quy định null ngay trong comparator và kiểm thử ít nhất hai phần tử.
+A collection containing exactly **one** entry with null may never perform any comparisons inside `sorted`, so the program throws no exception in that test. That **does not** make the natural comparator null-safe. Specify null handling right in the comparator and test with at least two elements.
 
-## 7. Sắp xếp thành `List<Map.Entry<K,V>>` hay một `Map` mới?
+## 7. Sort into `List<Map.Entry<K,V>>` or a new `Map`?
 
-### 7.1. Chỉ cần hiển thị danh sách đã xếp hạng
+### 7.1. When only displaying a ranked list
 
-Dùng `List<Map.Entry<K,V>>`:
+Use `List<Map.Entry<K,V>>`:
 
 ```java
 List<Map.Entry<String, Integer>> ranked =
@@ -326,13 +326,13 @@ List<Map.Entry<String, Integer>> ranked =
         .collect(Collectors.toList());
 ```
 
-Mọi entry vẫn có `getKey()` và `getValue()`, rất tiện để hiển thị bảng xếp hạng, xuất dữ liệu hoặc lấy top-N.
+Every entry still provides `getKey()` and `getValue()`, convenient for displaying leaderboards, exporting data, or taking top-N.
 
-**Tuy nhiên:** entry thu trực tiếp từ `map.entrySet()` có thể là một đối tượng **liên kết với backing map**. Không giả định lưu `List<Map.Entry<...>>` này thật lâu thì nó trở thành bản sao dữ liệu bất biến độc lập; xem mục 9 về snapshot.
+**However:** entries collected directly from `map.entrySet()` may be objects **backed by the original map**. Do not assume that holding onto this `List<Map.Entry<...>>` long-term turns it into an independent immutable data copy; see Section 9 on snapshots.
 
-### 7.2. Muốn một map mới duyệt theo thứ tự giá trị đã sắp
+### 7.2. When wanting a new map iterating in sorted value order
 
-Dùng `LinkedHashMap` làm đích sau khi sort:
+Use `LinkedHashMap` as the target after sorting:
 
 ```java
 Map<String, Integer> rankedMap = scores.entrySet().stream()
@@ -345,36 +345,36 @@ Map<String, Integer> rankedMap = scores.entrySet().stream()
     ));
 ```
 
-Kết quả khi duyệt `rankedMap`:
+Result when iterating `rankedMap`:
 
 ```text
 {alpha=95, beta=80, gamma=80, delta=60}
 ```
 
-Ở đây:
+Here:
 
-- `sorted(ranking)` sắp thứ tự **entry** trước.
-- `Map.Entry::getKey` và `Map.Entry::getValue` lấy lại khóa/giá trị để tạo map mới.
-- `(left, right) -> left` là **merge function** cho overload `toMap` bốn tham số. Với nguồn trực tiếp từ `entrySet()` của một `Map` bình thường, khóa vốn đã duy nhất; lambda này chỉ cung cấp hợp đồng cần thiết cho API, **không phải cách xử lý trùng nghiệp vụ phổ quát**.
-- `LinkedHashMap::new` bảo đảm bản đồ kết quả duyệt theo **thứ tự chèn**, do đó thể hiện thứ tự từ stream đã sắp khi pipeline tuần tự có thứ tự.
+- `sorted(ranking)` orders the **entries** first.
+- `Map.Entry::getKey` and `Map.Entry::getValue` extract keys/values to populate the new map.
+- `(left, right) -> left` is the **merge function** for the four-argument `toMap` overload. When sourcing directly from a normal `Map`'s `entrySet()`, keys are already unique; this lambda simply satisfies the API signature, **not a universal business duplicate-handling rule**.
+- `LinkedHashMap::new` ensures the resulting map iterates in **insertion order**, thus reflecting the sorted stream's order when the pipeline preserves sequential order.
 
-**Không nên thay `LinkedHashMap::new` bằng `HashMap::new` nếu thứ tự kết quả là yêu cầu**. `Collectors.toMap(...)` không có factory cũng không cam kết insertion order.
+**Do not replace `LinkedHashMap::new` with `HashMap::new` if result order is required.** `Collectors.toMap(...)` without a map factory likewise does not guarantee insertion order.
 
-### 7.3. Tại sao không dùng `TreeMap` để sắp theo giá trị?
+### 7.3. Why not use `TreeMap` to sort by value?
 
-`TreeMap<K,V>` luôn tổ chức mapping theo **khóa `K`**, dùng `Comparator<? super K>` hoặc natural order của `K`. Không thể dùng `Map.Entry.comparingByValue()` làm comparator của một `TreeMap<String,Integer>`: nó so sánh **`Map.Entry`**, không so sánh `String` keys.
+`TreeMap<K,V>` always organizes mappings by **key `K`**, using `Comparator<? super K>` or `K`'s natural order. You cannot pass `Map.Entry.comparingByValue()` as the comparator of a `TreeMap<String,Integer>`: it compares **`Map.Entry`**, not `String` keys.
 
-Không nên viết một comparator cho `TreeMap` tìm `map.get(key)` rồi so theo **value** của một map khác:
+Do not write a `TreeMap` comparator that looks up `map.get(key)` to compare by **values** of another map:
 
-- Giá trị có thể thay đổi, khiến invariant cấu trúc tree không còn hợp lệ.
-- Hai khóa có cùng giá trị có thể bị so là bằng nhau (`compare == 0`), làm một khóa bị coi như trùng với khóa khác.
-- Comparator phụ thuộc dữ liệu ngoài khó giữ được hợp đồng nhất quán.
+- Values can change, invalidating the tree structure invariant.
+- Two keys sharing the same value would compare equal (`compare == 0`), causing one key to be treated as a duplicate of the other.
+- A comparator depending on external data cannot easily uphold a consistent contract.
 
-Nếu muốn bảng xếp hạng theo giá trị: **sắp `entrySet()` thành danh sách** hoặc chèn các entry đã sắp vào `LinkedHashMap`. Nếu muốn map theo thứ tự khóa: dùng `TreeMap` với comparator **của khóa**.
+If you want a ranking by value: **sort `entrySet()` into a list** or insert sorted entries into a `LinkedHashMap`. If you want a map ordered by key: use `TreeMap` with a **key** comparator.
 
-## 8. Lấy top-N, cực đại/cực tiểu và quy tắc độ phức tạp
+## 8. Taking top-N, min/max, and complexity guidelines
 
-### Top-N theo giá trị
+### Top-N by value
 
 ```java
 List<Map.Entry<String, Integer>> top2 =
@@ -385,13 +385,13 @@ List<Map.Entry<String, Integer>> top2 =
 // [alpha=95, beta=80]
 ```
 
-Hãy đặt `limit(2)` **sau `sorted(ranking)`**. Nếu giới hạn trước, bạn chỉ xét một nhóm entry đầu tiên của nguồn và có thể bỏ sót giá trị tốt hơn.
+Put `limit(2)` **after `sorted(ranking)`**. Limiting beforehand only inspects the first few entries from the source and can miss better values.
 
-Tie-breaker trong `ranking` quyết định kết quả ổn định khi có hai người bằng điểm ở ranh giới top-N.
+The tie-breaker in `ranking` ensures deterministic results when two entries tie on score at the top-N boundary.
 
-### Chỉ tìm một entry lớn nhất/nhỏ nhất
+### Finding only a single maximum/minimum entry
 
-Không cần sắp toàn bộ danh sách nếu chỉ muốn một extrema:
+There is no need to sort the entire list if you only need one extremum:
 
 ```java
 Optional<Map.Entry<String, Integer>> highest =
@@ -403,32 +403,32 @@ Optional<Map.Entry<String, Integer>> lowest =
         .min(Map.Entry.comparingByValue());
 ```
 
-Với bảng ví dụ, `highest` là `alpha=95` và `lowest` là `delta=60`. `Optional` rỗng khi map rỗng. Nếu có **nhiều extrema bằng nhau**, đừng giả định comparator chỉ theo value chọn entry nào theo nghiệp vụ; cung cấp tie-breaker rõ ràng hoặc xử lý toàn bộ các entry cùng giá trị.
+For the sample map, `highest` is `alpha=95` and `lowest` is `delta=60`. The `Optional` is empty when the map is empty. If there are **multiple tied extrema**, do not assume a value-only comparator picks the business-desired entry; provide an explicit tie-breaker or handle all entries sharing that value.
 
-**Chi phí điển hình:**
+**Typical costs:**
 
-| Thao tác | Chi phí thường gặp với `n` entry | Khi phù hợp |
+| Operation | Typical cost for `n` entries | When suitable |
 | --- | --- | --- |
-| `stream().max/min(comparator)` | Khoảng `O(n)` lần so sánh | Chỉ cần một cực trị |
-| `stream().sorted(comparator).collect(toList())` | Khoảng `O(n log n)`, cần lưu thứ tự | Cần xem toàn bộ entry đã sắp |
-| `sorted(...).limit(k)` | Vẫn thường trả giá cho sort toàn bộ nguồn | Dữ liệu vừa và nhỏ, ưu tiên sự rõ ràng |
-| Thu vào `LinkedHashMap` sau sort | Thêm bước tạo map mới và bộ nhớ | Muốn tiếp tục dùng API `Map` với thứ tự duyệt kết quả |
-| Priority queue cho top-k | Có thể đạt khoảng `O(n log k)` | Dữ liệu rất lớn, `k` nhỏ, đã xác nhận nhu cầu tối ưu |
+| `stream().max/min(comparator)` | Around `O(n)` comparisons | Only a single extremum is needed |
+| `stream().sorted(comparator).collect(toList())` | Around `O(n log n)`, requires storing order | All sorted entries are needed |
+| `sorted(...).limit(k)` | Typically still pays for sorting the whole source | Small/medium data, prioritizing clarity |
+| Collecting into `LinkedHashMap` after sorting | Adds map allocation and memory cost | Continuing to use the `Map` API with sorted iteration order |
+| Priority queue for top-k | Can achieve around `O(n log k)` | Huge datasets, small `k`, verified optimization need |
 
-Các mức là đánh giá thuật toán phổ biến, **không phải cam kết tuyệt đối của JVM hay collector**. Với dataset nhỏ, code dễ hiểu thường quan trọng hơn tối ưu sớm. Với dữ liệu lớn hoặc comparator đắt, cần benchmark bằng dữ liệu đại diện.
+These are standard algorithmic assessments, **not absolute JVM or collector guarantees**. For small datasets, readable code usually outweighs premature optimization. For large datasets or expensive comparators, benchmark with representative data.
 
-## 9. `Map.Entry` có thể liên kết với map gốc: cần hiểu snapshot
+## 9. `Map.Entry` may be tied to the source map: understand snapshots
 
-`map.entrySet()` là một **view** của map. Theo hợp đồng `Map.Entry`, các entry lấy từ quá trình iteration có thể liên kết với backing map; việc dùng chúng ngoài vòng đời iteration hoặc sau khi map bị sửa có thể dẫn đến kết quả không được bảo đảm tùy implementation.
+`map.entrySet()` is a **view** of the map. Per the `Map.Entry` contract, entries obtained during iteration can remain backed by the underlying map; using them beyond the iteration lifecycle or after the map is modified can yield implementation-dependent, unguaranteed behavior.
 
-Vì vậy:
+Therefore:
 
-- `sorted(...)` **không tự thay đổi map gốc**. Nó tạo một pipeline có thứ tự mới; terminal operation tạo kết quả.
-- `collect(toList())` chứa **tham chiếu entry**, không tự tạo bản sao khóa và giá trị.
-- Đừng sửa map đang được duyệt từ một `Comparator`, `peek` hay callback của stream. Điều này vi phạm yêu cầu **non-interference** của Stream API và có thể gây `ConcurrentModificationException` hoặc kết quả sai.
-- Nếu cần giữ danh sách đã sắp **độc lập với vòng đời map**, hãy sao chép các cặp khóa–giá trị.
+- `sorted(...)` **does not mutate the original map**. It creates a new ordered pipeline; a terminal operation materializes the result.
+- `collect(toList())` holds **entry references**, without copying keys and values on its own.
+- Never mutate the map being traversed from a `Comparator`, `peek`, or stream callback. Doing so violates the Stream API's **non-interference** requirement and can throw `ConcurrentModificationException` or yield corrupted results.
+- If you must keep the sorted list **independent of the map's lifecycle**, copy the key–value pairs.
 
-Cách tạo entry snapshot dùng API có từ trước Java 8:
+Creating an entry snapshot using pre-Java 8 APIs:
 
 ```java
 List<Map.Entry<String, Integer>> snapshot =
@@ -438,92 +438,92 @@ List<Map.Entry<String, Integer>> snapshot =
         .collect(Collectors.toList());
 ```
 
-`AbstractMap.SimpleImmutableEntry` giữ cặp khóa/giá trị của mỗi entry trong object không cho `setValue`; nó không gắn việc đọc `getValue()` với map gốc. Ví dụ dùng `String` và `Integer` (đều bất biến) nên snapshot đủ cho mục đích báo cáo.
+`AbstractMap.SimpleImmutableEntry` stores each entry's key/value pair in an object disallowing `setValue`; reading `getValue()` is detached from the backing map. Because the example uses `String` and `Integer` (both immutable), the snapshot suffices for reporting.
 
-**Snapshot này chỉ là shallow copy:** nếu value là một đối tượng mutable (như `List`) và vẫn bị thay đổi qua tham chiếu bên ngoài, nội dung object value có thể thay đổi. Muốn deep immutable cần sao chép/thiết kế kiểu value tương ứng.
+**This snapshot is only a shallow copy:** if the value is a mutable object (such as a `List`) and is still modified via an external reference, the value's contents can change. For deep immutability, copy or design the value type accordingly.
 
-Từ **Java 17**, có thêm:
+Since **Java 17**, there is also:
 
 ```java
-// Java 17+, không dùng dòng này khi biên dịch Java 8:
+// Java 17+, do not use this line when compiling for Java 8:
 List<Map.Entry<String, Integer>> snapshot17 =
     scores.entrySet().stream()
         .map(Map.Entry::copyOf)
         .collect(Collectors.toList());
 ```
 
-`Map.Entry.copyOf` tạo entry độc lập, không sửa được, nhưng **không cho khóa/giá trị null**. Đây là lựa chọn hiện đại khi target JDK từ 17 và điều kiện null phù hợp. Ví dụ chính của bài vẫn dùng `SimpleImmutableEntry` để tương thích Java 8.
+`Map.Entry.copyOf` creates an independent, unmodifiable entry, yet **disallows null keys/values**. It is a modern option when targeting JDK 17+ and null constraints fit. The main example in this article uses `SimpleImmutableEntry` for Java 8 compatibility.
 
-## 10. Comparator đúng hợp đồng: tránh kết quả khó dự đoán
+## 10. Contract-compliant Comparators: avoiding unpredictable results
 
-Comparator phải xác định một thứ tự hợp lý và nhất quán. Với hai phần tử `a`, `b`:
+A Comparator must define a sensible, consistent ordering. For two elements `a`, `b`:
 
-- Kết quả âm: `a` đứng trước `b`.
-- Kết quả 0: comparator xem hai phần tử có thứ tự ngang nhau ở tiêu chí đó.
-- Kết quả dương: `a` đứng sau `b`.
+- Negative result: `a` precedes `b`.
+- 0 result: comparator considers the two elements equal on that criterion.
+- Positive result: `a` follows `b`.
 
-Cần đáp ứng **tính phản đối xứng dấu**, **bắc cầu** và **tính nhất quán của kết quả so sánh** theo `Comparator`. Một comparator sai có thể khiến quá trình sort đưa ra kết quả không ổn định hoặc ném `IllegalArgumentException` trong một số triển khai.
+It must satisfy **sign antisymmetry**, **transitivity**, and **comparison consistency** per `Comparator`. A broken comparator can cause unstable sort results or throw `IllegalArgumentException` in certain implementations.
 
-### Không trừ số để so sánh
+### Do not subtract numbers to compare
 
-Tránh:
+Avoid:
 
 ```java
-// Sai tiềm ẩn tràn int:
+// Potential int overflow bug:
 // (a, b) -> a.getValue() - b.getValue()
 ```
 
-Hai số `int` lớn có thể tràn, làm kết quả so sánh sai dấu. Dùng API chuẩn:
+Two large `int` values can overflow, giving the wrong sign. Use a standard API:
 
 ```java
 Comparator<Map.Entry<String, Integer>> safe =
     Map.Entry.comparingByValue(Integer::compare);
 ```
 
-Hoặc đơn giản hơn `Map.Entry.comparingByValue()` nếu `Integer` không null.
+Or more simply `Map.Entry.comparingByValue()` if `Integer` is non-null.
 
-### So sánh số thực và độ chính xác
+### Floating-point comparison and precision
 
-Với `Double`, `Double.compare` có quy tắc riêng về `NaN`, `+0.0` và `-0.0`. Với tiền hoặc số thập phân cần chính xác, `BigDecimal` thường hợp lý hơn `double` tùy yêu cầu nghiệp vụ. Lưu ý `BigDecimal.compareTo` có thể coi `1.0` và `1.00` là ngang nhau dù `equals` khác. **Sắp danh sách entry** với comparator trả 0 vẫn giữ đủ entry; nhưng nếu dùng comparator như vậy để điều khiển **khóa trong `TreeMap/TreeSet`**, hai giá trị compare 0 có thể bị xem là cùng khóa/phần tử.
+For `Double`, `Double.compare` has special rules for `NaN`, `+0.0`, and `-0.0`. For money or decimals requiring exactness, `BigDecimal` is generally more appropriate than `double` depending on business needs. Note that `BigDecimal.compareTo` treats `1.0` and `1.00` as equal even though `equals` differs. **Sorting an entry list** with a comparator returning 0 still keeps all entries; however, if such a comparator governs **keys in `TreeMap/TreeSet`**, two values comparing equal to 0 may be treated as the same key/element.
 
-### Phép so sánh phụ thuộc dữ liệu thay đổi
+### Comparisons depending on mutable data
 
-Không nên viết comparator đọc một biến trạng thái mutable hay gọi tới mạng/cơ sở dữ liệu trong mỗi lần compare. Nếu dữ liệu thay đổi trong lúc sort, comparator có thể cho kết quả không nhất quán. Tính giá trị dùng để sort trước hoặc dùng các snapshot ổn định.
+Do not write a comparator that reads a mutable state variable or makes network/database calls on each comparison. If data changes during sorting, the comparator can yield inconsistent results. Precompute sort values or use stable snapshots.
 
-### Vấn đề kiểu generic
+### Generic typing issues
 
-Cú pháp như:
+Syntax such as:
 
 ```java
 Map.Entry.<String, Integer>comparingByValue()
 ```
 
-là cách chỉ rõ hai type parameter của static generic method. Nó đặc biệt hữu ích khi tiếp tục gọi `reversed()` hoặc `thenComparing(...)` và trình biên dịch không suy luận đủ thông tin từ ngữ cảnh. Không nên dùng raw type `Map.Entry` hay ép kiểu unchecked chỉ để làm comparator compile.
+explicitly supplies the two type parameters to the static generic method. It is especially helpful when chaining `reversed()` or `thenComparing(...)` and the compiler lacks enough context for type inference. Do not use raw type `Map.Entry` or unchecked casts just to make a comparator compile.
 
-## 11. `sorted`, encounter order và stream song song
+## 11. `sorted`, encounter order, and parallel streams
 
-`sorted(comparator)` là **stateful intermediate operation**: việc trả thứ tự toàn cục thường đòi nhìn nhiều/đủ phần tử trước khi kết quả được tiêu thụ. Nó không nhất thiết rẻ khi dữ liệu lớn.
+`sorted(comparator)` is a **stateful intermediate operation**: producing a global order typically requires buffering many/all elements before downstream consumption. It is not necessarily cheap on large data.
 
-- Với một nguồn có encounter order (ví dụ `LinkedHashMap.entrySet()` hoặc một `List`), `sorted` **stable** theo hợp đồng.
-- Với `HashMap.entrySet()`, không dựa vào thứ tự ban đầu khi comparator so hai entry bằng nhau.
-- Với **parallel stream**, `sorted` vẫn có thể tạo kết quả đúng theo comparator và encounter order do API cam kết, nhưng chi phí phối hợp/sắp xếp có thể lớn; không tự cho rằng chạy song song nhanh hơn.
-- `parallelStream().sorted(...).forEach(...)` có thể in theo thứ tự không xác định vì `forEach` không cam kết encounter order. Nếu thực sự cần gọi hành động theo thứ tự đã sắp, dùng `forEachOrdered(...)` hoặc `collect(toList())` rồi duyệt tuần tự.
-- Nếu chỉ lấy bảng xếp hạng có thứ tự ổn định và dataset vừa phải, pipeline `entrySet().stream().sorted(...).collect(toList())` thường dễ đọc, dễ kiểm thử.
+- For a source with encounter order (e.g., `LinkedHashMap.entrySet()` or a `List`), `sorted` is **stable** by contract.
+- For `HashMap.entrySet()`, do not rely on initial order when the comparator compares two entries as equal.
+- With **parallel streams**, `sorted` can still produce results conforming to the comparator and encounter order as promised by the API, yet coordination/sorting overhead can be high; do not assume parallel execution is automatically faster.
+- `parallelStream().sorted(...).forEach(...)` can print in non-deterministic order because `forEach` does not preserve encounter order. If actions genuinely must run in sorted order, use `forEachOrdered(...)` or `collect(toList())` and iterate sequentially.
+- If you simply want a deterministically ordered leaderboard on a moderate dataset, `entrySet().stream().sorted(...).collect(toList())` is usually readable and easy to test.
 
-**Một comparator với tie-breaker rõ ràng** đáng tin hơn dựa vào thứ tự gặp vô tình của `HashMap`. Khi yêu cầu đầu ra là API phân trang, sự ổn định giữa hai lần truy vấn còn phụ thuộc việc **dữ liệu nguồn có thay đổi hay không**, không chỉ comparator.
+**A comparator with an explicit tie-breaker** is more trustworthy than relying on accidental `HashMap` encounter order. When output feeds a paginated API, stability across two queries also depends on **whether the source data changed**, not solely on the comparator.
 
-## 12. Chương trình Java hoàn chỉnh và kết quả kiểm chứng
+## 12. Complete Java program and verified output
 
-Tạo file **`EntryComparatorsDemo.java`**. Chương trình dùng API Java 8, chạy được trên JDK 17+ và thể hiện:
+Create file **`EntryComparatorsDemo.java`**. The program uses Java 8 APIs, runs on JDK 17+, and demonstrates:
 
-1. So sánh entry theo khóa tăng/giảm.
-2. So sánh entry theo value tăng/giảm.
-3. Quy tắc tie-break **value giảm, key tăng**.
-4. Lấy top-2.
-5. Tạo `LinkedHashMap` duyệt theo thứ tự xếp hạng.
-6. Sắp giá trị `null` xuống cuối.
-7. Sao chép entry độc lập bằng `SimpleImmutableEntry`.
-8. Xác nhận map gốc không thay đổi.
+1. Comparing entries by key ascending/descending.
+2. Comparing entries by value ascending/descending.
+3. Tie-breaking rule **value descending, key ascending**.
+4. Taking top-2.
+5. Creating a `LinkedHashMap` iterating in ranked order.
+6. Sorting `null` values last.
+7. Copying independent entries with `SimpleImmutableEntry`.
+8. Confirming the original map is unchanged.
 
 ```java
 import java.util.*;
@@ -608,14 +608,14 @@ public class EntryComparatorsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 EntryComparatorsDemo.java
 java EntryComparatorsDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 original map: {gamma=80, alpha=95, beta=80, delta=60}
@@ -631,45 +631,45 @@ snapshot: [alpha=95, beta=80, delta=60, gamma=80]
 original unchanged: {gamma=80, alpha=95, beta=80, delta=60}
 ```
 
-Giải thích các chi tiết dễ nhầm:
+Clarifying easily confused details:
 
-- `original map` giữ thứ tự chèn `gamma`, `alpha`, `beta`, `delta`; các thao tác sắp trong pipeline không làm đổi `scores`.
-- `by key` và `by key descending` là hai cách so khóa `String`.
-- `by value` giữ `gamma=80` trước `beta=80` vì input là `LinkedHashMap` có encounter order, và `sorted` stable đối với ordered stream.
-- `by value descending` cũng giữ `gamma` trước `beta` khi bằng điểm. Nó không tự so khóa phụ.
-- `by value desc, key asc` chủ động đặt `beta` trước `gamma` với điều kiện phụ `comparingByKey()`.
-- `ranked LinkedHashMap` là một map **mới** mang iteration order theo xếp hạng; `TreeMap` không giải quyết thứ tự value này.
-- `nulls last` dùng comparator riêng, tránh áp đặt natural comparison lên value null.
-- `snapshot` dùng `SimpleImmutableEntry` để tách entry khỏi backing map, tiện lưu/đọc lâu hơn; với giá trị mutable, vẫn cần cân nhắc deep copy.
+- `original map` keeps insertion order `gamma`, `alpha`, `beta`, `delta`; pipeline sorting does not alter `scores`.
+- `by key` and `by key descending` show two ways of comparing `String` keys.
+- `by value` keeps `gamma=80` before `beta=80` because the input is a `LinkedHashMap` with encounter order, and `sorted` is stable on ordered streams.
+- `by value descending` also keeps `gamma` before `beta` on tied scores. It does not automatically compare secondary keys.
+- `by value desc, key asc` explicitly puts `beta` before `gamma` via the secondary `comparingByKey()` condition.
+- `ranked LinkedHashMap` is a **new** map whose iteration order matches the ranking; `TreeMap` cannot achieve this value ordering.
+- `nulls last` uses a custom comparator, avoiding applying natural comparison to a null value.
+- `snapshot` uses `SimpleImmutableEntry` to detach entries from the backing map for safer long-lived storage/reading; for mutable values, a deep copy should still be considered.
 
-## 13. Các lỗi thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `comparingByKey()` khi muốn xếp theo điểm | Chỉ sắp theo khóa | Dùng `comparingByValue()` |
-| Gọi `comparingByValue()` trên `map.values().stream()` | Comparator cần `Map.Entry`, không phải `V` | Sử dụng `map.entrySet().stream()` |
-| Nghĩ gọi `sorted(...)` đã sửa thứ tự map gốc | Stream pipeline không biến đổi map gốc | Thu ra list/map mới phù hợp |
-| Thu về `HashMap` rồi kỳ vọng duyệt theo thứ tự đã sort | `HashMap` không cam kết iteration order | `LinkedHashMap::new` khi cần giữ thứ tự chèn |
-| Dùng `TreeMap` để sắp theo value | `TreeMap` sắp theo **key** | Sort `entrySet()` theo value |
-| Dùng `comparingByValue()` với value null | Natural comparator không xử lý null | `Comparator.nullsFirst/Last` ở overload comparator |
-| Đảo toàn bộ comparator sau `thenComparing` mà chỉ muốn đảo tiêu chí chính | Điều kiện phụ cũng bị đảo | Đảo comparator chính **trước** khi thêm tiêu chí phụ |
-| Dùng `HashMap` và tin thứ tự tie của `sorted(comparingByValue())` ổn định | Nguồn unordered, stability không được cam kết | Thêm `thenComparing(comparingByKey())` |
-| So số bằng phép trừ `a-b` | Có thể overflow, sai thứ tự | `Integer.compare` hoặc comparator chuẩn |
-| So sánh các giá trị không implement `Comparable` bằng overload không tham số | Ràng buộc generic không thỏa | Cung cấp comparator cho kiểu value |
-| Giữ `Map.Entry` từ entrySet lâu dài rồi thay đổi backing map | Entry có liên kết nguồn; hành vi không bảo đảm | Snapshot bằng `SimpleImmutableEntry` / `Map.Entry.copyOf` (Java 17+) |
-| Dùng `Map.Entry.copyOf` với khóa hoặc value null | API từ Java 17 không chấp nhận null | Dùng `SimpleImmutableEntry` và chính sách null rõ |
-| Đặt `limit(k)` trước `sorted` | Top-k có thể sai vì chỉ xét k entry đầu | `sorted(...).limit(k)` |
-| Cần một maximum nhưng luôn sort toàn map | Phí bộ nhớ và số phép so | `stream().max(comparator)` |
-| Dùng `forEach` trên parallel sorted stream và đòi thứ tự hiển thị | `forEach` không bảo đảm encounter order | `forEachOrdered` hoặc thu list |
-| Đổi dữ liệu/key/value trong comparator | So sánh không nhất quán, sai hoặc exception | Comparator không side effect, dựa trên dữ liệu ổn định |
-| Dùng `Comparator` thiếu tie-breaker trong API phân trang | Các entry cùng điểm dễ đổi vị trí giữa lần duyệt | Có tie-breaker và nguồn dữ liệu nhất quán |
-| Dùng comparator custom mà không kiểm thử transitivity | Sort có thể bất nhất | Kiểm tra hợp đồng `Comparator` và các ca biên |
+| Using `comparingByKey()` when intending to rank by score | Sorts only by key | Use `comparingByValue()` |
+| Calling `comparingByValue()` on `map.values().stream()` | Comparator expects `Map.Entry`, not `V` | Use `map.entrySet().stream()` |
+| Thinking `sorted(...)` reorders the source map | Stream pipelines do not mutate the source map | Collect into a new list/map as appropriate |
+| Collecting into `HashMap` and expecting sorted iteration order | `HashMap` guarantees no iteration order | Use `LinkedHashMap::new` when insertion order must be preserved |
+| Using `TreeMap` to sort by value | `TreeMap` sorts by **key** | Sort `entrySet()` by value |
+| Using `comparingByValue()` with null values | Natural comparator does not handle null | `Comparator.nullsFirst/Last` in the comparator overload |
+| Reversing the whole comparator after `thenComparing` when intending to reverse only the primary criterion | Reverses the secondary criterion too | Reverse the primary comparator **before** adding the secondary criterion |
+| Using `HashMap` and trusting tie order of `sorted(comparingByValue())` to be stable | Source is unordered; stability is not guaranteed | Add `thenComparing(comparingByKey())` |
+| Comparing numbers by subtraction `a-b` | Can overflow, wrong order | `Integer.compare` or standard comparator |
+| Comparing non-`Comparable` values with the no-arg overload | Generic bound fails to compile | Supply a comparator for the value type |
+| Holding `Map.Entry` from entrySet long-term and mutating the backing map | Entries are tied to the source; behavior is unguaranteed | Snapshot via `SimpleImmutableEntry` / `Map.Entry.copyOf` (Java 17+) |
+| Using `Map.Entry.copyOf` with null keys or values | Java 17+ API rejects null | Use `SimpleImmutableEntry` with an explicit null policy |
+| Putting `limit(k)` before `sorted` | Top-k may be wrong by inspecting only the first k entries | `sorted(...).limit(k)` |
+| Sorting the entire map when only one maximum is needed | Wastes memory and comparisons | `stream().max(comparator)` |
+| Using `forEach` on a parallel sorted stream and expecting ordered output | `forEach` does not preserve encounter order | `forEachOrdered` or collect to a list |
+| Mutating data/keys/values inside a comparator | Inconsistent comparisons, bugs, or exceptions | Side-effect-free comparator over stable data |
+| Using a `Comparator` lacking a tie-breaker in a paginated API | Tied entries can shift positions between requests | Use a tie-breaker and consistent source data |
+| Using a custom comparator without testing transitivity | Sort may be inconsistent | Check the `Comparator` contract and boundary cases |
 
-## 14. Bài tập có lời giải
+## 14. Practice exercises with solutions
 
-### Bài 1. Sắp khóa trước, giá trị sau
+### Exercise 1. Sort keys first, values follow
 
-Cho:
+Given:
 
 ```java
 Map<String, Integer> m = new LinkedHashMap<>();
@@ -678,9 +678,9 @@ m.put("a", 2);
 m.put("b", 1);
 ```
 
-Sắp entry theo **khóa tăng dần**.
+Sort entries by **key ascending**.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 List<Map.Entry<String, Integer>> result = m.entrySet().stream()
@@ -689,9 +689,9 @@ List<Map.Entry<String, Integer>> result = m.entrySet().stream()
 // [a=2, b=1, c=3]
 ```
 
-### Bài 2. Xếp hạng giá trị giảm dần, khóa tăng dần khi bằng điểm
+### Exercise 2. Rank value descending, key ascending on ties
 
-Cho:
+Given:
 
 ```java
 Map<String, Integer> points = new LinkedHashMap<>();
@@ -700,7 +700,7 @@ points.put("b", 8);
 points.put("a", 8);
 ```
 
-**Đáp án:**
+**Answer:**
 
 ```java
 Comparator<Map.Entry<String, Integer>> cmp =
@@ -714,67 +714,67 @@ List<Map.Entry<String, Integer>> result = points.entrySet().stream()
 // [a=8, b=8, z=5]
 ```
 
-Nếu chỉ dùng `comparingByValue(Comparator.reverseOrder())`, thứ tự của hai entry điểm 8 sẽ theo encounter order nếu nguồn ordered, hoặc không được bảo đảm nếu nguồn unordered; không nhất thiết là khóa A–Z.
+If you used only `comparingByValue(Comparator.reverseOrder())`, the order of the two score-8 entries would follow encounter order on an ordered source, or be unguaranteed on an unordered source; it would not necessarily be A–Z by key.
 
-### Bài 3. Để null đứng cuối
+### Exercise 3. Put null last
 
-Cho map chứa `A → null`, `B → 4`, `C → 1`. Hãy sắp theo giá trị tăng, null cuối.
+Given a map containing `A → null`, `B → 4`, `C → 1`. Sort by value ascending, null last.
 
-**Đáp án:**
+**Answer:**
 
 ```java
 List<Map.Entry<String, Integer>> result = m.entrySet().stream()
     .sorted(Map.Entry.comparingByValue(
         Comparator.nullsLast(Comparator.naturalOrder())))
     .collect(Collectors.toList());
-// Với m chứa A=null, B=4, C=1: [C=1, B=4, A=null]
+// For m containing A=null, B=4, C=1: [C=1, B=4, A=null]
 ```
 
-Trong đoạn này, `m` được hiểu là map có dữ liệu mới như đề bài, không phải biến `m` của bài 1.
+In this snippet, `m` refers to a map holding the new data from the prompt, not the variable `m` from Exercise 1.
 
-### Bài 4. Map sau sắp value
+### Exercise 4. Map after sorting by value
 
-Có thể gọi `new TreeMap<>(someMap)` để sắp mapping theo value không?
+Can you call `new TreeMap<>(someMap)` to sort mappings by value?
 
-**Không.** `TreeMap` tổ chức **key order**. Hãy sắp `entrySet()` theo value thành `List<Map.Entry<...>>`. Nếu còn cần một `Map` có thứ tự duyệt giống danh sách đã sắp, thu bằng `Collectors.toMap(..., LinkedHashMap::new)`.
+**No.** `TreeMap` organizes by **key order**. Sort `entrySet()` by value into a `List<Map.Entry<...>>`. If you also need a `Map` whose iteration order matches the sorted list, collect with `Collectors.toMap(..., LinkedHashMap::new)`.
 
-### Bài 5. Bản sao entry an toàn để lưu lâu hơn
+### Exercise 5. Entry copy safe for longer storage
 
-Vì sao `scores.entrySet().stream().sorted(...).collect(toList())` chưa chắc tạo snapshot độc lập?
+Why might `scores.entrySet().stream().sorted(...).collect(toList())` not create an independent snapshot?
 
-**Đáp án:** `entrySet()` là view được backing map hỗ trợ; các `Map.Entry` có thể duy trì kết nối với map và bị ảnh hưởng khi map thay đổi. Tạo bản sao entry bằng `new AbstractMap.SimpleImmutableEntry<>(entry)` ở Java 8 hoặc `Map.Entry.copyOf(entry)` (Java 17+, không nhận null). Nhớ rằng sao chép entry không tự deep-copy object value mutable.
+**Answer:** `entrySet()` is a view backed by the source map; `Map.Entry` instances may maintain ties to the map and be affected when the map changes. Copy entries using `new AbstractMap.SimpleImmutableEntry<>(entry)` in Java 8 or `Map.Entry.copyOf(entry)` (Java 17+, rejects null). Remember that copying the entry does not deep-copy mutable value objects.
 
-### Bài 6. Sort hay max?
+### Exercise 6. Sort or max?
 
-Cần tìm một entry có giá trị cao nhất từ hàng triệu mapping. Việc sort toàn bộ rồi lấy entry đầu có cần thiết không?
+You need to find the single highest-value entry from millions of mappings. Is sorting everything and taking the first entry necessary?
 
-**Không** nếu chỉ cần một cực trị. `entrySet().stream().max(Map.Entry.comparingByValue())` là lựa chọn đơn giản và thường ít tốn chi phí hơn. Nếu có nhiều giá trị bằng nhau và muốn chọn khóa nhỏ nhất, hãy thiết kế comparator/tie-breaker theo đúng quy tắc mong muốn thay vì mặc định chọn entry ngẫu nhiên.
+**No** if only a single extremum is needed. `entrySet().stream().max(Map.Entry.comparingByValue())` is simpler and typically less costly. If ties exist and you want the smallest key, design a comparator/tie-breaker matching the exact desired rule instead of accepting an arbitrary tied entry.
 
-## 15. Checklist khi áp dụng
+## 15. Application checklist
 
-- [ ] Đang sắp **entry** (`map.entrySet()`) hay thực ra chỉ cần các keys/values đơn lẻ?
-- [ ] Tiêu chí chính là **key** hay **value**?
-- [ ] Natural order có phù hợp kiểu dữ liệu và quy tắc ngôn ngữ/địa phương không?
-- [ ] Có cần **giảm dần** không? Dùng overload `Comparator.reverseOrder()` hoặc `reversed()` đúng vị trí.
-- [ ] Có key/value `null` không? Đã dùng `nullsFirst/nullsLast` rõ ràng?
-- [ ] Khi điểm bằng nhau, đã thêm **tie-breaker** để kết quả tái hiện được chưa?
-- [ ] Có đang dựa vào iteration order không được cam kết của `HashMap`?
-- [ ] Có muốn giữ nguyên map gốc không? `sorted` chỉ tạo thứ tự kết quả, không sửa map.
-- [ ] Kết quả là `List<Map.Entry>`, một `LinkedHashMap` mới, hay chỉ một `min/max`?
-- [ ] Nếu cần thứ tự sau khi thu vào `Map`, đã chọn `LinkedHashMap::new` chưa?
-- [ ] Có dùng `TreeMap` sai mục đích sắp theo value không?
-- [ ] Comparator có tuân thủ hợp đồng và tránh tràn số không?
-- [ ] Có đang giữ entry của backing map vượt quá vòng đời iteration hoặc sau khi map sửa không? Có cần snapshot?
-- [ ] Với parallel stream, việc in/duyệt kết quả có yêu cầu encounter order hay không?
-- [ ] Đã kiểm thử map rỗng, một entry, điểm trùng, null, dữ liệu nhiều kiểu chữ và top-N ở ranh giới tie chưa?
+- [ ] Are you sorting **entries** (`map.entrySet()`) or do you actually just need standalone keys/values?
+- [ ] Is the primary criterion **key** or **value**?
+- [ ] Does natural order match the data type and linguistic/locale rules?
+- [ ] Do you need **descending** order? Use `Comparator.reverseOrder()` or `reversed()` in the right position.
+- [ ] Are there `null` keys/values? Have you applied `nullsFirst/nullsLast` explicitly?
+- [ ] On tied values, did you add a **tie-breaker** for reproducible results?
+- [ ] Are you accidentally relying on `HashMap`'s unguaranteed iteration order?
+- [ ] Do you want to leave the original map untouched? `sorted` only creates a sorted result, not mutating the map.
+- [ ] Should the output be a `List<Map.Entry>`, a new `LinkedHashMap`, or just a single `min/max`?
+- [ ] If collecting sorted entries into a `Map`, did you specify `LinkedHashMap::new`?
+- [ ] Are you misusing `TreeMap` to try to sort by value?
+- [ ] Does the comparator uphold its contract and avoid numeric overflow?
+- [ ] Are you retaining backing-map entries beyond iteration or across map mutations? Do you need a snapshot?
+- [ ] With parallel streams, does printing/iterating the output require encounter order?
+- [ ] Have you tested empty maps, single-entry maps, duplicate values, nulls, mixed-case data, and top-N at tie boundaries?
 
-**Ghi nhớ:** `comparingByKey(...)` sắp các entry **theo khóa**, `comparingByValue(...)` sắp **theo giá trị**. Muốn thứ tự xếp hạng rõ ràng, kết hợp `reversed()` và `thenComparing(...)` đúng vị trí; muốn map kết quả giữ thứ tự đã sắp, thu vào `LinkedHashMap`. Các API này là cách làm hiện hành, rõ nghĩa và an toàn khi hợp đồng null, tie-breaker và quyền sở hữu dữ liệu được xác định trước.
+**Takeaway:** `comparingByKey(...)` sorts entries **by key**, `comparingByValue(...)` sorts **by value**. For clear ranking order, combine `reversed()` and `thenComparing(...)` at the proper positions; for a resulting map that preserves the sorted order, collect into a `LinkedHashMap`. These APIs are the standard modern approach—clear and safe once null contracts, tie-breakers, and data ownership are settled upfront.
 
-### Tài liệu API chính thức
+### Official API documentation
 
-- [`Map.Entry` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.Entry.html): cả bốn overload `comparingByKey`/`comparingByValue` và `Map.Entry.copyOf`.
-- [`Comparator` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html): `reverseOrder`, `naturalOrder`, `nullsFirst`, `nullsLast`, `thenComparing` và hợp đồng comparator.
-- [`Stream.sorted` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): tính stable với ordered streams, không cam kết stability với unordered streams.
-- [`Map.entrySet` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html): entry-set view và các quy tắc liên kết với backing map.
-- [`LinkedHashMap` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/LinkedHashMap.html): thứ tự chèn và thứ tự duyệt.
-- [`Collectors.toMap` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): overload có merge function và map factory.
+- [`Map.Entry` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.Entry.html): all four `comparingByKey`/`comparingByValue` overloads and `Map.Entry.copyOf`.
+- [`Comparator` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html): `reverseOrder`, `naturalOrder`, `nullsFirst`, `nullsLast`, `thenComparing`, and the comparator contract.
+- [`Stream.sorted` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): stability for ordered streams, no stability guarantee for unordered streams.
+- [`Map.entrySet` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html): entry-set view and backing-map coupling rules.
+- [`LinkedHashMap` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/LinkedHashMap.html): insertion order and iteration order.
+- [`Collectors.toMap` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): overload taking a merge function and map factory.

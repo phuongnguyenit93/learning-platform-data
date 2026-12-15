@@ -1,40 +1,40 @@
-# Tránh gọi Method.invoke trên proxy gây đệ quy về handler
+# Avoiding Method.invoke on a proxy that causes recursion into the handler
 
-Khi một phương thức được gọi trên Java dynamic proxy, JDK chuyển lời gọi đến `InvocationHandler.invoke`. Nếu handler lại dùng `method.invoke(proxy, args)` để thực thi chính phương thức đó, lời gọi reflection quay trở lại phương thức của proxy và tiếp tục gọi handler. Vòng lặp này có thể lặp vô hạn cho đến khi chương trình gặp `StackOverflowError`.
+When a method is called on a Java dynamic proxy, the JDK dispatches the call to `InvocationHandler.invoke`. If the handler then uses `method.invoke(proxy, args)` to execute that same method, the reflection call goes back to the proxy's method and invokes the handler again. This loop can repeat infinitely until the program hits `StackOverflowError`.
 
-Với default method, Java 16 cung cấp `InvocationHandler.invokeDefault(proxy, method, args)` để chạy trực tiếp phần thân mặc định trên proxy. Khi cần ủy quyền một phương thức nghiệp vụ đến đối tượng thật, hãy gọi `method.invoke(target, args)` với target là implementation thực tế, không phải proxy đang được xử lý.
+For default methods, Java 16 provides `InvocationHandler.invokeDefault(proxy, method, args)` to execute the default body directly on the proxy. When you need to delegate a business method to a real object, call `method.invoke(target, args)` with `target` being the actual implementation, not the proxy currently being handled.
 
-## 1. Vì sao Method.invoke(proxy, args) gây đệ quy?
+## 1. Why does Method.invoke(proxy, args) cause recursion?
 
-Dynamic proxy là một đối tượng do JDK tạo để triển khai các interface được chỉ định. Các phương thức instance trên lớp proxy chuyển lời gọi đến `InvocationHandler` đã đăng ký.
+A dynamic proxy is a JDK-generated object implementing the specified interfaces. Instance methods on the proxy class dispatch calls to the registered `InvocationHandler`.
 
-Giả sử handler nhận lời gọi `service.load()` với:
+Suppose the handler receives a `service.load()` call with:
 
-- `proxy`: đối tượng dynamic proxy đang nhận lời gọi.
-- `method`: `Method` mô tả `load()`.
-- `args`: các đối số của lời gọi.
+- `proxy`: the dynamic proxy instance receiving the call.
+- `method`: the `Method` describing `load()`.
+- `args`: the call arguments.
 
-Nếu handler thực hiện:
+If the handler executes:
 
 ```java
 return method.invoke(proxy, args);
 ```
 
-`Method.invoke` gọi `load()` trên chính proxy. Phương thức `load()` của lớp proxy lại chuyển lời gọi vào cùng handler. Handler tiếp tục gọi `method.invoke(proxy, args)`, tạo ra chuỗi lặp:
+`Method.invoke` calls `load()` on the proxy itself. The `load()` method of the proxy class dispatches the call back into the same handler. The handler calls `method.invoke(proxy, args)` again, creating a loop:
 
 ```mermaid
 flowchart TD
-    A[Client gọi proxy.load] --> B[Proxy chuyển đến handler]
-    B --> C[handler gọi method.invoke trên proxy]
-    C --> D[Proxy nhận lại load]
+    A[Client calls proxy.load] --> B[Proxy dispatches to handler]
+    B --> C[handler calls method.invoke on proxy]
+    C --> D[Proxy receives load again]
     D --> B
-    B --> E[Đệ quy tiếp tục]
+    B --> E[Recursion continues]
     E --> F[StackOverflowError]
 ```
 
-Vấn đề không phụ thuộc phương thức có phải default method hay không. Bất kỳ lời gọi nào mà handler phản chiếu lại cùng phương thức trên chính proxy đều có nguy cơ quay về handler.
+This problem does not depend on whether the method is a default method. Any call where the handler reflectively invokes the same method back on the proxy itself risks looping back into the handler.
 
-## 2. Ví dụ sai: gọi lại chính proxy
+## 2. Wrong example: calling back into the proxy itself
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -49,7 +49,7 @@ public class RecursiveProxyDemo {
 
     public static void main(String[] args) {
         InvocationHandler handler = (proxy, method, arguments) ->
-                method.invoke(proxy, arguments); // Sai: gọi lại proxy.
+                method.invoke(proxy, arguments); // Wrong: calls back into proxy.
 
         Greeting greeting = (Greeting) Proxy.newProxyInstance(
                 Greeting.class.getClassLoader(),
@@ -61,13 +61,13 @@ public class RecursiveProxyDemo {
 }
 ```
 
-Khi gọi `greeting.message()`, handler nhận `Method` mô tả `message`. Lệnh `method.invoke(proxy, arguments)` gọi lại `message()` trên đối tượng proxy. Handler lại được gọi và thực hiện đúng lệnh đó. Chương trình không đi đến phần thân default method; chuỗi gọi tiếp tục cho đến khi tràn stack.
+When calling `greeting.message()`, the handler receives the `Method` describing `message`. The `method.invoke(proxy, arguments)` statement invokes `message()` on the proxy object again. The handler is invoked again and runs that exact same statement. The program never reaches the default method body; the call chain continues until the stack overflows.
 
-Không nên cố khắc phục bằng một cờ boolean hoặc biến trạng thái để chặn lần gọi lặp nếu nguyên nhân thực sự là đang gọi nhầm trên proxy. Cách xử lý đúng là chọn đối tượng nhận lời gọi phù hợp với mục đích: proxy cho `invokeDefault`, target thật cho `Method.invoke`.
+Do not try to work around this with a boolean flag or state variable to block the repeated call if the real cause is mistakenly invoking on the proxy. The right fix is to choose the receiver object suited to the purpose: `proxy` for `invokeDefault`, and the real `target` for `Method.invoke`.
 
-## 3. Cách đúng cho default method: InvocationHandler.invokeDefault
+## 3. Correct approach for default methods: InvocationHandler.invokeDefault
 
-`InvocationHandler.invokeDefault` có từ Java 16. API này yêu cầu proxy và `Method` đại diện cho default method thuộc một interface mà proxy triển khai trực tiếp hoặc thông qua kế thừa.
+`InvocationHandler.invokeDefault` has been available since Java 16. This API requires the proxy and a `Method` representing a default method belonging to an interface that the proxy implements directly or through inheritance.
 
 ```java
 InvocationHandler handler = (proxy, method, args) -> {
@@ -79,30 +79,30 @@ InvocationHandler handler = (proxy, method, args) -> {
 };
 ```
 
-API gọi phần thân default method trên proxy mà không thực hiện lại lời gọi thông qua phương thức proxy được tạo. Vì vậy, nó không tạo vòng đệ quy giống `method.invoke(proxy, args)`.
+The API invokes the default method body on the proxy without going back through the generated proxy method call. Therefore, it does not create a recursive loop like `method.invoke(proxy, args)`.
 
-Nếu default method gọi một phương thức khác qua `this`, lời gọi tiếp theo vẫn đi qua proxy và handler. Đây là hành vi bình thường, có thể được dùng để phối hợp default method với các phương thức trừu tượng mà handler cung cấp.
+If the default method calls another method through `this`, that subsequent call still goes through the proxy and handler. This is normal behavior and can be used to coordinate default methods with abstract methods provided by the handler.
 
-Với phương thức không có tham số, `args` mà handler nhận có thể là `null`; `invokeDefault` cho phép `null` khi phương thức không có tham số. Có thể chuẩn hóa thành mảng rỗng để code thể hiện rõ trường hợp này:
+For zero-argument methods, `args` received by the handler can be `null`; `invokeDefault` accepts `null` when the method has no parameters. You can normalize it to an empty array so the code explicitly reflects that case:
 
 ```java
 Object[] actualArgs = args == null ? new Object[0] : args;
 return InvocationHandler.invokeDefault(proxy, method, actualArgs);
 ```
 
-Với phương thức có tham số, phải truyền đúng số lượng, thứ tự và kiểu đối số. Với varargs, giữ nguyên cấu trúc mảng đối số nhận được từ handler.
+For methods with parameters, pass the exact count, order, and types of arguments. For varargs, keep the argument array structure received from the handler intact.
 
-## 4. Cách đúng khi ủy quyền đến implementation thật: Method.invoke(target, args)
+## 4. Correct approach when delegating to a real implementation: Method.invoke(target, args)
 
-Nếu proxy bọc một đối tượng nghiệp vụ thật, handler có thể lưu đối tượng đó trong biến `target` rồi gọi phương thức trên target:
+If the proxy wraps a real business object, the handler can store that object in a `target` variable and invoke methods on `target`:
 
 ```java
 Object result = method.invoke(target, args);
 ```
 
-`target` phải là đối tượng implementation thật, không phải proxy. Khi `Method.invoke` gọi phương thức trên target, lời gọi được thực hiện trên đối tượng đó. Nếu phương thức target gọi phương thức khác bằng `this`, lời gọi nội bộ diễn ra trên target và không tự quay lại proxy.
+`target` must be the real implementation object, not the proxy. When `Method.invoke` calls a method on `target`, the call executes on that object. If the target method calls another method via `this`, that internal call occurs on `target` and does not automatically route back to the proxy.
 
-Ví dụ handler có thể phân nhánh như sau:
+For example, a handler can branch as follows:
 
 ```java
 InvocationHandler handler = (proxy, method, args) -> {
@@ -118,17 +118,17 @@ InvocationHandler handler = (proxy, method, args) -> {
 };
 ```
 
-Trong đoạn code này:
+In this snippet:
 
-- Default method được chạy trên proxy bằng `invokeDefault`.
-- Phương thức nghiệp vụ được gọi trên implementation thật bằng `Method.invoke`.
-- `InvocationTargetException` được mở để chuyển tiếp nguyên nhân do phương thức target ném ra.
+- Default methods run on the proxy using `invokeDefault`.
+- Business methods run on the real implementation using `Method.invoke`.
+- `InvocationTargetException` is unwrapped to propagate the cause thrown by the target method.
 
-Nếu `target` lại chính là proxy hiện tại hoặc một proxy có handler quay về cùng luồng xử lý, nguy cơ đệ quy vẫn còn. Cần bảo đảm target thực sự là đối tượng có implementation mà handler muốn ủy quyền đến.
+If `target` happens to be the current proxy itself or another proxy whose handler routes back into the same flow, the risk of recursion remains. Make sure `target` is genuinely the object holding the implementation to which the handler intends to delegate.
 
-## 5. Ví dụ hoàn chỉnh: default method và phương thức nghiệp vụ
+## 5. Complete example: default methods and business methods
 
-Ví dụ sau cho thấy default method có thể gọi phương thức trừu tượng trên proxy. Handler chạy default method bằng `invokeDefault`, còn phương thức trừu tượng được xử lý bằng dữ liệu do handler cung cấp.
+The following example shows how a default method can call an abstract method on the proxy. The handler runs default methods using `invokeDefault`, while the abstract method is handled using data provided by the handler.
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -174,25 +174,25 @@ public class SafeDefaultInvocationDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 110
 ```
 
-Luồng gọi:
+Call flow:
 
-1. Client gọi `totalPrice()` trên proxy.
-2. Handler nhận default method và gọi `InvocationHandler.invokeDefault`.
-3. Phần thân `totalPrice()` chạy trên proxy, gọi `netPrice()` và `tax()` qua `this`.
-4. Mỗi lời gọi tiếp theo được chuyển về handler. `netPrice()` được handler xử lý trực tiếp; `tax()` được chạy bằng `invokeDefault`.
-5. `totalPrice()` nhận `100 + 10` và trả về `110`.
+1. The client calls `totalPrice()` on the proxy.
+2. The handler receives the default method and calls `InvocationHandler.invokeDefault`.
+3. The `totalPrice()` body runs on the proxy, calling `netPrice()` and `tax()` via `this`.
+4. Each subsequent call is dispatched back to the handler. `netPrice()` is handled directly by the handler; `tax()` is executed via `invokeDefault`.
+5. `totalPrice()` receives `100 + 10` and returns `110`.
 
-Không có lời gọi `Method.invoke(proxy, args)`, nên handler không tự gọi lại cùng phương thức theo cách đệ quy vô hạn.
+There is no `Method.invoke(proxy, args)` call, so the handler does not infinitely call the same method on itself.
 
-## 6. Xử lý InvocationTargetException khi gọi target
+## 6. Handling InvocationTargetException when invoking target
 
-`Method.invoke(target, args)` có thể ném `InvocationTargetException` nếu phương thức target ném ngoại lệ. Ngoại lệ gốc nằm trong `getCause()`.
+`Method.invoke(target, args)` can throw `InvocationTargetException` if the target method throws an exception. The original exception is in `getCause()`.
 
 ```java
 try {
@@ -202,27 +202,27 @@ try {
 }
 ```
 
-Handler có thể chuyển tiếp nguyên nhân gốc vì `InvocationHandler.invoke` cho phép ném `Throwable`. Dynamic proxy sau đó vẫn áp dụng quy tắc checked exception của phương thức interface; checked exception không được khai báo phù hợp có thể bị bọc trong `UndeclaredThrowableException` khi trả về client.
+The handler can propagate the original cause because `InvocationHandler.invoke` allows throwing `Throwable`. The dynamic proxy still enforces the checked exception rules of the interface method afterward; any checked exception not suitably declared may be wrapped in `UndeclaredThrowableException` when returned to the client.
 
-`InvocationHandler.invokeDefault` không dùng `Method.invoke`, vì vậy ngoại lệ do default method ném ra được truyền trực tiếp ra khỏi lời gọi `invokeDefault`, không được bọc trong `InvocationTargetException` theo cách của `Method.invoke`.
+`InvocationHandler.invokeDefault` does not use `Method.invoke`, so exceptions thrown by a default method are propagated directly from the `invokeDefault` call, without being wrapped in `InvocationTargetException` as `Method.invoke` does.
 
-## 7. Chọn cách gọi theo mục đích
+## 7. Choosing the invocation mechanism by purpose
 
-| Mục đích | Cách gọi | Đối tượng nhận lời gọi |
+| Purpose | Call mechanism | Receiver object |
 |---|---|---|
-| Chạy phần thân default method trên dynamic proxy | `InvocationHandler.invokeDefault(proxy, method, args)` | Proxy hiện tại |
-| Ủy quyền phương thức đến implementation thật | `method.invoke(target, args)` | Target thật |
-| Gọi lại cùng phương thức qua `method.invoke(proxy, args)` | Tránh sử dụng trong handler | Proxy, dẫn đến handler được gọi lại |
+| Run a default method body on a dynamic proxy | `InvocationHandler.invokeDefault(proxy, method, args)` | Current proxy |
+| Delegate a method to a real implementation | `method.invoke(target, args)` | Real target |
+| Re-invoke the same method via `method.invoke(proxy, args)` | Avoid using in the handler | Proxy, causing the handler to be invoked again |
 
-Trước khi dùng reflection trong handler, hãy xác định rõ đối tượng nhận lời gọi. Nếu mục tiêu là chạy default method, dùng API chuyên biệt của `InvocationHandler`. Nếu mục tiêu là ủy quyền, dùng đối tượng target đã được lưu và kiểm soát. Đừng dùng proxy như một cách để tìm implementation gốc.
+Before using reflection inside a handler, clearly identify the receiver object. If the goal is to run a default method, use the dedicated `InvocationHandler` API. If the goal is delegation, use the stored and controlled `target` object. Do not use the proxy as a way to look up the underlying implementation.
 
-## 8. Những nguyên tắc cần nhớ
+## 8. Principles to remember
 
-- Không gọi `method.invoke(proxy, args)` để thực thi phương thức mà handler đang xử lý; lời gọi sẽ quay lại proxy và handler.
-- Dùng `InvocationHandler.invokeDefault` từ Java 16 để gọi default method trên proxy.
-- Dùng `method.invoke(target, args)` khi target là implementation thật cần được ủy quyền.
-- Bắt `InvocationTargetException` khi dùng `Method.invoke` và cân nhắc chuyển tiếp `getCause()`.
-- Nhớ rằng lời gọi nội bộ trên `this` của default method chạy trên proxy và có thể quay lại handler.
-- Tránh giữ target là chính proxy hiện tại hoặc một proxy tạo vòng ủy quyền quay lại handler.
+- Do not call `method.invoke(proxy, args)` to execute the method the handler is currently handling; the call will go back to the proxy and handler.
+- Use `InvocationHandler.invokeDefault` from Java 16 onward to invoke default methods on a proxy.
+- Use `method.invoke(target, args)` when `target` is the real implementation to delegate to.
+- Catch `InvocationTargetException` when using `Method.invoke` and consider propagating `getCause()`.
+- Remember that internal calls on `this` in a default method run on the proxy and can route back to the handler.
+- Avoid storing the current proxy itself as `target` or a proxy that creates a delegation cycle back to the handler.
 
-Khi phân biệt đúng proxy và target, handler có thể chạy default method, ủy quyền nghiệp vụ và xử lý ngoại lệ mà không tạo vòng đệ quy ngoài ý muốn. Đây là cách dùng API reflection và dynamic proxy ổn định trên các JDK hiện đại.
+When distinguishing `proxy` and `target` properly, the handler can run default methods, delegate business calls, and handle exceptions without unintended recursion loops. This is the stable way to use reflection and dynamic proxy APIs on modern JDKs.

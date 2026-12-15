@@ -1,28 +1,28 @@
-# Giới hạn kiểu và nhiều ràng buộc với extends
+# Type Bounds and Multiple Bounds with extends
 
-Generics cho phép lớp, interface và phương thức trong Java 27 làm việc với nhiều kiểu dữ liệu mà vẫn được trình biên dịch kiểm tra kiểu. Tuy nhiên, một kiểu tổng quát như `T` không mặc nhiên có các phương thức đặc thù. **Giới hạn kiểu (type bound)** cho biết những kiểu thực tế nào được phép thay cho `T` và những khả năng nào mã generic được phép sử dụng.
+Generics allow classes, interfaces, and methods in Java 27 to work with multiple data types while still being type-checked by the compiler. However, a general type like `T` does not inherently have specialized methods. A **type bound** specifies which actual types are permitted in place of `T` and which capabilities generic code is allowed to use.
 
-Ví dụ, một thuật toán cần đối tượng vừa là `Number` vừa có khả năng so sánh có thể khai báo `<T extends Number & Comparable<T>>`. Đây là **nhiều ràng buộc (multiple bounds)**: kiểu thực tế phải thỏa mãn **tất cả** ràng buộc, không phải chỉ một trong số đó.
+For example, an algorithm that needs an object to be both a `Number` and comparable can declare `<T extends Number & Comparable<T>>`. This is **multiple bounds**: the actual type must satisfy **all** bounds, not just one of them.
 
-Bài thuộc chương **Generics và hệ thống kiểu** trong module **Java 27 và các kiến thức liên quan**. Các cú pháp, quy tắc và ví dụ dưới đây dựa trên Java Language Specification (JLS) của Java SE 27. Chúng là kiến thức ngôn ngữ hiện hành, không cần bật Preview và không dùng kỹ thuật legacy như raw types để lách kiểm tra kiểu.
+This article belongs to the **Generics and Type System** chapter in the **Java 27 and Related Knowledge** module. The syntax, rules, and examples below are based on the Java Language Specification (JLS) for Java SE 27. They represent current language features, do not require enabling Preview, and do not use legacy techniques such as raw types to bypass type checking.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt generic không giới hạn, generic có upper bound và generic có nhiều bound.
-- Đọc và viết `<T extends SomeClass>`, `<T extends SomeInterface>` và `<T extends Base & InterfaceA & InterfaceB>`.
-- Giải thích vì sao từ khóa `extends` được dùng cả với interface trong khai báo type parameter.
-- Xác định khi nào một kiểu thực tế thỏa mãn toàn bộ các bound và khi nào trình biên dịch từ chối.
-- Phân biệt `<T extends B>` với wildcard `? extends B` và `? super B`.
-- Hiểu các giới hạn của type erasure, ý nghĩa của bound đầu tiên và sự khác nhau giữa kiểm tra lúc biên dịch với thông tin kiểu lúc chạy.
-- Thiết kế API có ràng buộc đủ chặt để an toàn nhưng không khóa chặt các implementation hợp lệ.
+- Distinguish between unbounded generics, generics with a single upper bound, and generics with multiple bounds.
+- Read and write `<T extends SomeClass>`, `<T extends SomeInterface>`, and `<T extends Base & InterfaceA & InterfaceB>`.
+- Explain why the `extends` keyword is also used with interfaces in type parameter declarations.
+- Determine when an actual type satisfies all bounds and when the compiler rejects it.
+- Distinguish `<T extends B>` from wildcards `? extends B` and `? super B`.
+- Understand the limitations of type erasure, the significance of the leftmost bound, and the difference between compile-time checking and runtime type information.
+- Design APIs with constraints strict enough to be safe without locking out valid implementations.
 
-## 2. Từ generic không giới hạn đến bounded type parameter
+## 2. From Unbounded Generics to Bounded Type Parameters
 
-### 2.1. Generic không khai báo bound
+### 2.1. Generics Without a Declared Bound
 
-Xét một lớp lưu một giá trị:
+Consider a class that stores a single value:
 
 ~~~java
 final class Box<T> {
@@ -38,7 +38,7 @@ final class Box<T> {
 }
 ~~~
 
-Có thể tạo các phiên bản với kiểu tham chiếu khác nhau:
+Instances can be created with different reference types:
 
 ~~~java
 Box<String> text = new Box<>("Java 27");
@@ -48,9 +48,9 @@ String name = text.get();
 int number = count.get(); // unboxing Integer -> int
 ~~~
 
-Vì `T` không có bound tường minh, upper bound ngầm định của nó là `Object`. Bên trong `Box<T>`, trình biên dịch chỉ bảo đảm những thao tác hợp lệ đối với mọi `T` thỏa mãn bound này, chẳng hạn các phương thức public của `Object`. Không thể tự gọi `value.doubleValue()`, vì không phải kiểu nào cũng có phương thức đó.
+Because `T` has no explicit bound, its implicit upper bound is `Object`. Inside `Box<T>`, the compiler only guarantees operations that are valid for every `T` satisfying this bound, such as the public methods of `Object`. You cannot simply call `value.doubleValue()`, because not every type has that method.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ~~~java
 final class InvalidBox<T> {
@@ -60,16 +60,16 @@ final class InvalidBox<T> {
         this.value = value;
     }
 
-    // Không biên dịch: T không được bảo đảm là Number.
+    // Does not compile: T is not guaranteed to be a Number.
     // double asDouble() {
     //     return value.doubleValue();
     // }
 }
 ~~~
 
-Cách giải quyết là công bố đúng yêu cầu về kiểu, thay vì ép kiểu tùy tiện trong thân phương thức.
+The solution is to declare the exact type requirement rather than casting arbitrarily inside the method body.
 
-### 2.2. Một upper bound là class
+### 2.2. A Class Upper Bound
 
 ~~~java
 final class NumericBox<T extends Number> {
@@ -89,21 +89,21 @@ final class NumericBox<T extends Number> {
 }
 ~~~
 
-`T extends Number` có nghĩa là kiểu thay thế cho `T` phải là `Number` hoặc subtype của `Number`. Vì `Number` công bố `doubleValue()`, phương thức trên hợp lệ về mặt kiểu.
+`T extends Number` means that the type substituted for `T` must be `Number` or a subtype of `Number`. Because `Number` declares `doubleValue()`, the method above is type-valid.
 
 ~~~java
 NumericBox<Integer> a = new NumericBox<>(42);
 NumericBox<Double> b = new NumericBox<>(3.5);
 
-// Không hợp lệ: String không extends Number.
+// Invalid: String does not extend Number.
 // NumericBox<String> c = new NumericBox<>("42");
 ~~~
 
-Bound giúp **kiểm tra sai kiểu tại thời điểm biên dịch** và mô tả rõ contract của API. Nó không bảo đảm phép chuyển sang `double` giữ nguyên mọi độ chính xác, bởi đó là tính chất của `Number.doubleValue()` và kiểu số cụ thể.
+Bounds enable **compile-time type checking** and clearly describe the API contract. They do not guarantee that converting to `double` preserves full precision, because that is a property of `Number.doubleValue()` and the concrete numeric type.
 
-### 2.3. Một upper bound là interface
+### 2.3. An Interface Upper Bound
 
-`extends` trong khai báo type parameter cũng được dùng khi bound là **interface**:
+`extends` in a type parameter declaration is also used when the bound is an **interface**:
 
 ~~~java
 static <T extends CharSequence> int lengthOf(T input) {
@@ -111,18 +111,18 @@ static <T extends CharSequence> int lengthOf(T input) {
 }
 ~~~
 
-Phương thức chấp nhận `String`, `StringBuilder` và những kiểu khác triển khai `CharSequence`:
+The method accepts `String`, `StringBuilder`, and other types implementing `CharSequence`:
 
 ~~~java
 int a = lengthOf("Java");
 int b = lengthOf(new StringBuilder("Generics"));
 ~~~
 
-Cú pháp `<T implements CharSequence>` **không hợp lệ**. `implements` dùng trong khai báo một class triển khai interface; còn trong **type parameter bound**, Java dùng `extends` cho cả class và interface.
+The syntax `<T implements CharSequence>` is **invalid**. `implements` is used in a class declaration to implement an interface; in a **type parameter bound**, Java uses `extends` for both classes and interfaces.
 
-### 2.4. Upper bound không phải kiểu cụ thể duy nhất
+### 2.4. An Upper Bound Is Not a Single Concrete Type
 
-`T extends Number` không nói rằng `T` phải đúng bằng `Number`. Nó cho phép một kiểu con như `Integer` hoặc `BigDecimal`. Kiểu thực tế vẫn được theo dõi bởi compiler:
+`T extends Number` does not mean `T` must be strictly `Number`. It allows a subtype such as `Integer` or `BigDecimal`. The actual type continues to be tracked by the compiler:
 
 ~~~java
 static <T extends Number> T identity(T input) {
@@ -134,43 +134,43 @@ java.math.BigDecimal second =
         identity(new java.math.BigDecimal("12.50"));
 ~~~
 
-Generic method bảo toàn quan hệ giữa kiểu đối số và kiểu kết quả qua `T`; nếu chỉ trả về `Number`, caller có thể phải xử lý kiểu rộng hơn.
+A generic method preserves the relationship between the argument type and the result type via `T`; if it only returned `Number`, the caller might have to deal with a broader type.
 
-## 3. Multiple bounds: một kiểu phải thỏa mãn nhiều contract
+## 3. Multiple Bounds: A Type Must Satisfy Multiple Contracts
 
-### 3.1. Cú pháp chuẩn
+### 3.1. Standard Syntax
 
-Cú pháp tổng quát cho khai báo có nhiều bound là:
+The general syntax for a declaration with multiple bounds is:
 
 ~~~java
 class Repository<T extends BaseClass & InterfaceOne & InterfaceTwo> {
-    // T có thể sử dụng các thành viên hợp lệ của cả ba bound.
+    // T can use valid members from all three bounds.
 }
 ~~~
 
-Nếu không cần class bound, có thể bắt đầu bằng một interface:
+If no class bound is needed, you can start with an interface:
 
 ~~~java
 class Processor<T extends InterfaceOne & InterfaceTwo> {
 }
 ~~~
 
-Dấu `&` ở đây mô tả **intersection type**: một giá trị kiểu `T` phải thuộc đồng thời các kiểu đã liệt kê. Nó **không** biểu thị phép AND boolean thực thi lúc chạy và cũng không tạo một object mới kết hợp các kiểu.
+Here, the `&` symbol describes an **intersection type**: a value of type `T` must belong to all listed types simultaneously. It does **not** represent a boolean AND evaluated at runtime, nor does it create a new object combining the types.
 
-Có thể dùng nhiều hơn hai bound nếu mỗi bound đều hợp lệ và không xung đột. `extends` chỉ viết **một lần**:
+More than two bounds can be used as long as every bound is valid and non-conflicting. `extends` is written **only once**:
 
 ~~~java
-// Hợp lệ về cú pháp nếu các kiểu được định nghĩa và tương thích:
+// Syntactically valid if the types are defined and compatible:
 // <T extends BaseClass & InterfaceOne & InterfaceTwo>
 
-// Sai cú pháp:
+// Invalid syntax:
 // <T extends BaseClass extends InterfaceOne>
 // <T extends BaseClass implements InterfaceOne>
 ~~~
 
-### 3.2. Bound class phải đứng đầu
+### 3.2. The Class Bound Must Come First
 
-Nếu có một class bound, nó phải đứng ở vị trí **đầu tiên**; các bound phía sau dấu `&` phải là interface:
+If there is a class bound, it must appear in the **first** position; bounds following `&` must be interfaces:
 
 ~~~java
 import java.io.Serializable;
@@ -189,23 +189,23 @@ final class NumericHandler<
 }
 ~~~
 
-`Number` là class, `Comparable<T>` và `Serializable` là interface. Đây là cách sắp xếp hợp lệ. Một kiểu như `Integer` đáp ứng cả ba yêu cầu.
+`Number` is a class, while `Comparable<T>` and `Serializable` are interfaces. This is a valid ordering. A type like `Integer` satisfies all three requirements.
 
-Ví dụ sắp xếp sai:
+Invalid ordering examples:
 
 ~~~java
-// Sai: Number là class nhưng không nằm đầu.
+// Invalid: Number is a class but is not first.
 // class Invalid<T extends Comparable<T> & Number> { }
 
-// Sai: có hai class bound.
+// Invalid: two class bounds.
 // class Invalid<T extends Number & Thread> { }
 ~~~
 
-Java không hỗ trợ đa kế thừa class. Multiple bounds không tạo ngoại lệ cho quy tắc đó.
+Java does not support multiple class inheritance. Multiple bounds do not create an exception to that rule.
 
-### 3.3. Nhiều interface bound
+### 3.3. Multiple Interface Bounds
 
-Có thể yêu cầu một object có nhiều khả năng mà không buộc nó kế thừa từ một lớp cơ sở ứng dụng:
+You can require an object to have multiple capabilities without forcing it to inherit from an application base class:
 
 ~~~java
 interface Named {
@@ -229,33 +229,33 @@ static <T extends Named & Validatable> String acceptedName(T input) {
 }
 ~~~
 
-`UserCommand` là record triển khai hai interface. Kiểu của `input` trong `acceptedName` được compiler hiểu là thỏa mãn **cả** `Named` và `Validatable`. Vì vậy, cả `input.name()` và `input.valid()` đều được phép.
+`UserCommand` is a record implementing both interfaces. The type of `input` in `acceptedName` is understood by the compiler as satisfying **both** `Named` and `Validatable`. Therefore, both `input.name()` and `input.valid()` are permitted.
 
 ~~~java
 String name = acceptedName(new UserCommand("deploy", true));
 ~~~
 
-Một implementation chỉ hỗ trợ `Named` nhưng không hỗ trợ `Validatable` sẽ không thể truyền vào `acceptedName`.
+An implementation that only supports `Named` without supporting `Validatable` cannot be passed to `acceptedName`.
 
-### 3.4. Bảng quy tắc multiple bounds
+### 3.4. Multiple Bounds Rules Table
 
-| Khai báo | Kết luận | Lý do |
+| Declaration | Verdict | Reason |
 |---|---|---|
-| `<T extends Number>` | Hợp lệ | Một class upper bound |
-| `<T extends CharSequence>` | Hợp lệ | Một interface upper bound |
-| `<T extends Number & Comparable<T>>` | Hợp lệ | Class trước, interface sau |
-| `<T extends Named & Validatable>` | Hợp lệ | Hai interface |
-| `<T extends Runnable & AutoCloseable>` | Hợp lệ | Hai interface, không có class bound |
-| `<T extends Comparable<T> & Number>` | Không hợp lệ | Class `Number` đứng sau dấu `&` |
-| `<T extends Number & Thread>` | Không hợp lệ | Bound bổ sung không được là class |
-| `<T implements Runnable>` | Không hợp lệ | Type parameter bound dùng `extends` |
-| `<T extends Comparable<String> & Comparable<Integer>>` | Không hợp lệ | Hai bound có cùng erasure và tham số hóa không tương thích |
+| `<T extends Number>` | Valid | Single class upper bound |
+| `<T extends CharSequence>` | Valid | Single interface upper bound |
+| `<T extends Number & Comparable<T>>` | Valid | Class first, interface second |
+| `<T extends Named & Validatable>` | Valid | Two interfaces |
+| `<T extends Runnable & AutoCloseable>` | Valid | Two interfaces, no class bound |
+| `<T extends Comparable<T> & Number>` | Invalid | Class `Number` appears after `&` |
+| `<T extends Number & Thread>` | Invalid | Additional bound cannot be a class |
+| `<T implements Runnable>` | Invalid | Type parameter bounds use `extends` |
+| `<T extends Comparable<String> & Comparable<Integer>>` | Invalid | Two bounds share the same erasure with incompatible parameterizations |
 
-Quy tắc còn yêu cầu erasure của từng bound phải khác nhau; một type variable không được đồng thời là subtype của hai cách tham số hóa không tương thích của cùng một generic interface.
+The rules also require the erasure of each bound to be distinct; a type variable cannot simultaneously be a subtype of two incompatible parameterizations of the same generic interface.
 
-### 3.5. Một class bound vẫn không cho phép tất cả subtype
+### 3.5. A Class Bound Still Does Not Admit All Subtypes
 
-Trong khai báo:
+In the declaration:
 
 ~~~java
 static <T extends Number & Comparable<T>> T larger(T first, T second) {
@@ -263,26 +263,26 @@ static <T extends Number & Comparable<T>> T larger(T first, T second) {
 }
 ~~~
 
-`Number` tự nó **không** triển khai `Comparable<Number>`. Bởi vậy, giá trị có kiểu khai báo là `Number` không tự thỏa mãn bound `Comparable<T>`.
+`Number` itself does **not** implement `Comparable<Number>`. Consequently, a value whose declared type is `Number` does not automatically satisfy the `Comparable<T>` bound.
 
 ~~~java
-Integer a = larger(10, 20); // hợp lệ
-Double b = larger(1.5, 3.0); // hợp lệ
+Integer a = larger(10, 20); // valid
+Double b = larger(1.5, 3.0); // valid
 
 Number left = Integer.valueOf(10);
 Number right = Integer.valueOf(20);
 
-// Không hợp lệ với khai báo trên: Number không đáp ứng Comparable<Number>.
+// Invalid with the declaration above: Number does not satisfy Comparable<Number>.
 // Number wrong = larger(left, right);
 ~~~
 
-Hãy chú ý đến **kiểu tĩnh tại vị trí gọi**. Dù object thực tế có thể là `Integer`, một biến được khai báo `Number` không cho compiler quyền giả định nó triển khai `Comparable<Number>`.
+Pay attention to the **static type at the call site**. Even though the actual object may be an `Integer`, a variable declared as `Number` does not allow the compiler to assume it implements `Comparable<Number>`.
 
-## 4. Khai báo bound trên class, interface và method
+## 4. Declaring Bounds on Classes, Interfaces, and Methods
 
-### 4.1. Generic class
+### 4.1. Generic Classes
 
-Một bound có thể ràng buộc tất cả đối tượng được tạo từ generic class:
+A bound can constrain all objects created from a generic class:
 
 ~~~java
 final class NumberPair<T extends Number & Comparable<T>> {
@@ -304,7 +304,7 @@ final class NumberPair<T extends Number & Comparable<T>> {
 }
 ~~~
 
-Trong cả class, `T` có thể dùng các phương thức của `Number` và `Comparable<T>`. Ví dụ:
+Throughout the class, `T` can use the methods of `Number` and `Comparable<T>`. For example:
 
 ~~~java
 NumberPair<Integer> numbers = new NumberPair<>(12, 35);
@@ -312,11 +312,11 @@ System.out.println(numbers.larger());      // 35
 System.out.println(numbers.sumAsDouble()); // 47.0
 ~~~
 
-Dùng `doubleValue()` ở đây là minh họa cách truy cập thành viên của bound, không phải hướng dẫn dùng double để tính tiền hoặc xử lý số nguyên lớn cần độ chính xác tuyệt đối.
+Using `doubleValue()` here illustrates accessing members of a bound, not a recommendation to use `double` for monetary calculations or large integers requiring exact precision.
 
-### 4.2. Generic interface
+### 4.2. Generic Interfaces
 
-Interface cũng có type parameter với bound:
+Interfaces can also have bounded type parameters:
 
 ~~~java
 interface Metric<T extends Number & Comparable<T>> {
@@ -324,7 +324,7 @@ interface Metric<T extends Number & Comparable<T>> {
 }
 ~~~
 
-Implementation phải chọn một kiểu hợp lệ:
+An implementation must choose a valid type:
 
 ~~~java
 final class TemperatureMetric implements Metric<Double> {
@@ -335,11 +335,11 @@ final class TemperatureMetric implements Metric<Double> {
 }
 ~~~
 
-Không phải interface `Metric` mở rộng từ `Number`; **kiểu tham số T** mới phải đáp ứng các bound đã khai báo.
+It is not that the `Metric` interface extends `Number`; rather, the **type parameter T** must satisfy the declared bounds.
 
-### 4.3. Generic method
+### 4.3. Generic Methods
 
-Generic method khai báo type parameter riêng **trước kiểu trả về**:
+A generic method declares its own type parameter **before the return type**:
 
 ~~~java
 static <T extends Number & Comparable<T>> T max(T left, T right) {
@@ -347,9 +347,9 @@ static <T extends Number & Comparable<T>> T max(T left, T right) {
 }
 ~~~
 
-`<T extends ...>` trước `T max` là phần khai báo type parameter. Nó khác với phần tham số thông thường `(T left, T right)`.
+`<T extends ...>` before `T max` is the type parameter declaration. It is separate from the regular parameter list `(T left, T right)`.
 
-Phương thức có thể nằm trong class không generic. Compiler thường suy ra `T` từ các đối số nên caller không cần viết type argument tường minh:
+The method can reside in a non-generic class. The compiler usually infers `T` from the arguments, so callers do not need to write an explicit type argument:
 
 ~~~java
 Integer a = max(100, 200);
@@ -359,17 +359,17 @@ java.math.BigDecimal b = max(
 );
 ~~~
 
-Có thể chỉ định kiểu tường minh nếu thật sự cần:
+You can specify the type explicitly if truly necessary:
 
 ~~~java
 Integer value = BoundsDemo.<Integer>max(1, 2);
 ~~~
 
-Ở đây `BoundsDemo` là tên class chứa method `max`; lời gọi tường minh `<Integer>` cho biết type argument của generic method. Phần lớn trường hợp nên để compiler suy luận nếu kết quả rõ ràng.
+Here `BoundsDemo` is the class containing the `max` method; the explicit type argument `<Integer>` specifies the type argument for the generic method. In most cases, let the compiler infer it if the result is clear.
 
-### 4.4. Nhiều type parameter khác với nhiều bound
+### 4.4. Multiple Type Parameters vs. Multiple Bounds
 
-Các dấu phẩy `,` phân tách **các biến kiểu khác nhau**; dấu `&` bổ sung **nhiều bound cho cùng một biến kiểu**:
+Commas `,` separate **different type variables**; `&` adds **multiple bounds to the same type variable**:
 
 ~~~java
 static <K extends Comparable<K>, V extends java.io.Serializable>
@@ -378,9 +378,9 @@ void store(K key, V value) {
 }
 ~~~
 
-Phương thức trên khai báo hai type parameter riêng `K` và `V`. Nó **không** yêu cầu `K` phải triển khai `Serializable` hoặc `V` phải triển khai `Comparable<V>`.
+The method above declares two separate type parameters `K` and `V`. It does **not** require `K` to implement `Serializable` or `V` to implement `Comparable<V>`.
 
-Ngược lại:
+By contrast:
 
 ~~~java
 static <T extends Comparable<T> & java.io.Serializable>
@@ -389,11 +389,11 @@ void storeOne(T item) {
 }
 ~~~
 
-Chỉ có một `T` và chính kiểu `T` phải thỏa mãn cả hai interface.
+There is only one `T`, and `T` itself must satisfy both interfaces.
 
-### 4.5. Một type variable có thể bị bound bởi type variable khác
+### 4.5. A Type Variable Can Be Bounded by Another Type Variable
 
-Khai báo sau hợp lệ vì `U` có bound là type variable `T`:
+The following declaration is valid because `U` is bounded by the type variable `T`:
 
 ~~~java
 static <T, U extends T> T upcast(U value) {
@@ -401,11 +401,11 @@ static <T, U extends T> T upcast(U value) {
 }
 ~~~
 
-`U` phải là subtype của `T`. Nếu dùng type variable làm bound trực tiếp, ngữ pháp của Java không cho thêm các bound `&` ở sau type variable đó theo cách giống class/interface. Các quan hệ phức tạp nên được mô tả bằng các interface hoặc tham số kiểu phù hợp thay vì cố lách quy tắc cú pháp.
+`U` must be a subtype of `T`. When using a type variable directly as a bound, Java's grammar does not allow appending additional `&` bounds after that type variable in the same way as with classes/interfaces. Complex relationships should be modeled using appropriate interfaces or type parameters instead of trying to work around syntax rules.
 
-## 5. Ví dụ tự chứa: sử dụng một và nhiều ràng buộc
+## 5. Self-Contained Example: Using Single and Multiple Bounds
 
-Đoạn mã dưới đây có thể lưu thành `BoundsDemo.java`. Nó minh họa ba trường hợp: bound một class, bound class cộng interface, và bound nhiều interface. Ví dụ dùng những tính năng ổn định của Java 27, không cần Preview.
+The code below can be saved as `BoundsDemo.java`. It demonstrates three cases: a single class bound, a class plus interface bound, and multiple interface bounds. The example uses stable features of Java 27 without requiring Preview.
 
 ~~~java
 import java.math.BigDecimal;
@@ -475,37 +475,37 @@ public final class BoundsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac BoundsDemo.java
 java BoundsDemo
 ~~~
 
-Giải thích các ràng buộc:
+Explanation of the bounds:
 
-- `submit` yêu cầu một kiểu vừa `Named` vừa `Validatable`. Vì `Job` implements cả hai, lời gọi hợp lệ.
-- `max` yêu cầu một subtype của `Number` có khả năng `Comparable<T>` để so sánh hai giá trị cùng kiểu tĩnh.
-- `sum` không cần trả lại cùng kiểu `T` hoặc bảo toàn mối liên hệ giữa các tham số. Vì vậy, sử dụng wildcard `List<? extends Number>` là đủ, giúp nhận `List<Integer>`, `List<Double>` và các list với kiểu phần tử phù hợp.
+- `submit` requires a type that is both `Named` and `Validatable`. Because `Job` implements both, the call is valid.
+- `max` requires a subtype of `Number` that is `Comparable<T>` in order to compare two values of the same static type.
+- `sum` does not need to return the same type `T` or preserve a relationship between parameters. Therefore, using the wildcard `List<? extends Number>` is sufficient, allowing `List<Integer>`, `List<Double>`, and lists of other appropriate element types.
 
-Lưu ý: kết quả của `sum` là `double` và có thể gặp sai số làm tròn. Nếu tính toán số tiền hoặc số nguyên lớn cần tính chính xác, hãy dùng miền giá trị và thuật toán phù hợp, chẳng hạn `BigDecimal` với quy tắc làm tròn tường minh.
+Note: the result of `sum` is a `double` and may incur rounding inaccuracies. When performing monetary calculations or large-integer arithmetic requiring exactness, use an appropriate value domain and algorithm, such as `BigDecimal` with explicit rounding rules.
 
-## 6. Intersection type: ý nghĩa của dấu &
+## 6. Intersection Type: The Meaning of `&`
 
-### 6.1. T đáp ứng tất cả bound
+### 6.1. `T` Satisfies All Bounds
 
-Với `<T extends Base & First & Second>`, compiler xem `T` như một subtype đáp ứng đồng thời:
+With `<T extends Base & First & Second>`, the compiler treats `T` as a subtype satisfying all of them simultaneously:
 
 ~~~text
            Base       First       Second
              \          |          /
               \         |         /
-                T: đáp ứng cả ba
+                T: satisfies all three
 ~~~
 
-Mỗi bound bổ sung những thành viên có thể truy cập trong phạm vi visibility của Java. Điều đó không có nghĩa trình biên dịch bỏ qua những ràng buộc về override, trả về, erasure hoặc tính hợp lệ của các interface.
+Each bound contributes accessible members within Java's visibility rules. That does not mean the compiler ignores constraints on overriding, return types, erasure, or interface validity.
 
-Ví dụ:
+Example:
 
 ~~~java
 interface HasId {
@@ -521,43 +521,43 @@ static <T extends HasId & HasLabel> String summary(T item) {
 }
 ~~~
 
-Phương thức `summary` truy cập hợp lệ cả `id()` lẫn `label()` vì chúng thuộc giao diện của intersection type tương ứng.
+The `summary` method validly accesses both `id()` and `label()` because they belong to the respective interfaces of the intersection type.
 
-### 6.2. Không phải phép OR và không phải union type
+### 6.2. Not an OR Operation and Not a Union Type
 
-`<T extends A & B>` **không** có nghĩa là “A hoặc B”. Nếu caller có một đối tượng chỉ implements `A` hoặc chỉ implements `B`, kiểu đó không hợp lệ cho `T`.
+`<T extends A & B>` does **not** mean "A or B". If a caller has an object that only implements `A` or only implements `B`, that type is invalid for `T`.
 
-Java không dùng dấu `|` để khai báo union của type argument theo cách này. Trong Java, ký hiệu `|` xuất hiện ở những ngữ cảnh khác, chẳng hạn multi-catch, nhưng không thay thế cho intersection bounds trong generic.
+Java does not use `|` to declare a union of type arguments in this way. In Java, the `|` symbol appears in other contexts, such as multi-catch, but does not replace intersection bounds in generics.
 
-### 6.3. Bound phải tương thích nhau
+### 6.3. Bounds Must Be Compatible
 
-Các bound không thể có những yêu cầu kiểu mâu thuẫn làm intersection không hợp lệ. Chẳng hạn, hai cách tham số hóa của cùng một generic interface với type argument khác nhau không thể đồng thời làm bound cho một biến kiểu.
+Bounds cannot have conflicting type requirements that make the intersection invalid. For example, two parameterizations of the same generic interface with different type arguments cannot simultaneously serve as bounds for a single type variable.
 
 ~~~java
-// Không hợp lệ vì erasure của cả hai bound đều là Comparable:
+// Invalid because the erasure of both bounds is Comparable:
 // class Broken<T extends Comparable<String> & Comparable<Integer>> { }
 ~~~
 
-Nếu hai interface khai báo phương thức trùng chữ ký nhưng có kiểu trả về không tương thích, intersection cũng có thể bị compiler từ chối. Đây là kiểm tra kiểu tại thời điểm biên dịch, không phải exception chỉ xảy ra khi chương trình chạy.
+If two interfaces declare a method with the same signature but incompatible return types, the intersection can also be rejected by the compiler. This is a compile-time type check, not an exception that occurs only at runtime.
 
-### 6.4. Intersection types còn xuất hiện ở đâu?
+### 6.4. Where Else Do Intersection Types Appear?
 
-Ngoài type parameter bounds, intersection type còn có thể xuất hiện trong cast, type inference và capture conversion theo JLS. Ví dụ cú pháp cast:
+Besides type parameter bounds, intersection types can also appear in casts, type inference, and capture conversion according to the JLS. Cast syntax example:
 
 ~~~java
 interface CloseableTask extends Runnable, AutoCloseable {
 }
 
-// Ví dụ khác về intersection cast nếu object thực sự
-// đáp ứng cả hai interface:
+// Another example of an intersection cast if the object actually
+// satisfies both interfaces:
 // Runnable r = (Runnable & AutoCloseable) someObject;
 ~~~
 
-Một cast tới intersection type vẫn chịu kiểm tra kiểu lúc chạy khi phù hợp. Nó không biến một object vốn không implements interface thành object đáp ứng interface ấy. Phần trọng tâm của bài này là **intersection trong khai báo type parameter**, không phải dùng cast để né thiết kế contract.
+A cast to an intersection type is still subject to runtime type checks where appropriate. It does not turn an object that does not implement an interface into one that satisfies it. The focus of this article is **intersections in type parameter declarations**, not using casts to bypass contract design.
 
-## 7. So sánh bounded type parameter và bounded wildcard
+## 7. Comparing Bounded Type Parameters and Bounded Wildcards
 
-### 7.1. Type parameter được đặt tên
+### 7.1. Named Type Parameter
 
 ~~~java
 static <T extends Number> T firstOf(T a, T b) {
@@ -565,11 +565,11 @@ static <T extends Number> T firstOf(T a, T b) {
 }
 ~~~
 
-`T` có tên và có thể xuất hiện nhiều lần trong chữ ký, tạo liên hệ kiểu giữa đối số và kết quả.
+`T` has a name and can appear multiple times in the signature, creating a type link between arguments and the result.
 
-Trong một generic method, dùng type parameter có tên khi cần mô tả quan hệ kiểu mà wildcard đơn giản không thể biểu diễn rõ, chẳng hạn “tham số và kết quả có cùng `T`”.
+In a generic method, use a named type parameter when you need to describe a type relationship that a simple wildcard cannot clearly express, such as "the parameters and the result have the same `T`".
 
-### 7.2. Upper-bounded wildcard
+### 7.2. Upper-Bounded Wildcard
 
 ~~~java
 static double total(List<? extends Number> values) {
@@ -581,16 +581,16 @@ static double total(List<? extends Number> values) {
 }
 ~~~
 
-`? extends Number` biểu thị một **kiểu tham số chưa biết** nhưng bị chặn trên bởi `Number`. Phương thức có thể nhận các `List<Integer>`, `List<Double>` hay `List<? extends Number>` tương thích.
+`? extends Number` denotes an **unknown parameter type** that is upper-bounded by `Number`. The method can accept compatible `List<Integer>`, `List<Double>`, or `List<? extends Number>` values.
 
-Vì chưa biết kiểu phần tử chính xác, không thể tùy ý thêm một `Integer` hoặc `Double` vào `values`. Đọc phần tử như `Number` thì hợp lệ. Quy tắc này thường được nhắc bằng hướng dẫn **producer extends**.
+Because the exact element type is unknown, you cannot arbitrarily add an `Integer` or `Double` to `values`. Reading elements as `Number` is valid. This rule is commonly referenced by the **producer extends** guideline.
 
 ~~~java
 List<Integer> integers = List.of(1, 2, 3);
 System.out.println(total(integers)); // 6.0
 ~~~
 
-### 7.3. Lower-bounded wildcard
+### 7.3. Lower-Bounded Wildcard
 
 ~~~java
 static void addDefaults(List<? super Integer> target) {
@@ -599,13 +599,13 @@ static void addDefaults(List<? super Integer> target) {
 }
 ~~~
 
-`? super Integer` cho phép `List<Integer>`, `List<Number>` và `List<Object>`, vì chúng có thể nhận các giá trị kiểu `Integer`. Khi đọc trực tiếp một phần tử từ `target`, kiểu an toàn chung là `Object`.
+`? super Integer` allows `List<Integer>`, `List<Number>`, and `List<Object>`, because they can accept values of type `Integer`. When reading an element directly from `target`, the general safe type is `Object`.
 
-Đây là phần **consumer super** của hướng dẫn **PECS (Producer Extends, Consumer Super)**. PECS là quy tắc thiết kế API theo chiều dữ liệu, không thay thế cho các quy tắc loại kiểu trong JLS.
+This is the **consumer super** part of the **PECS (Producer Extends, Consumer Super)** guideline. PECS is an API design rule based on data flow, not a substitute for the type rules in the JLS.
 
-### 7.4. Wildcard không dùng cú pháp multiple bounds
+### 7.4. Wildcards Do Not Use Multiple Bounds Syntax
 
-Một type parameter có tên hỗ trợ nhiều ràng buộc:
+A named type parameter supports multiple bounds:
 
 ~~~java
 static <T extends Named & Validatable> void process(T value) {
@@ -613,44 +613,44 @@ static <T extends Named & Validatable> void process(T value) {
 }
 ~~~
 
-Nhưng wildcard thông thường trong type argument chỉ có một upper bound hoặc một lower bound trong cú pháp:
+However, an ordinary wildcard in a type argument only has a single upper bound or a single lower bound syntactically:
 
 ~~~java
 List<? extends Number> numbers;
 List<? super Integer> targets;
 
-// Không hợp lệ:
+// Invalid:
 // List<? extends Number & Comparable<?>> values;
 ~~~
 
-Khi cần nhiều khả năng cho một giá trị đầu vào, hãy cân nhắc khai báo type parameter có tên với multiple bounds hoặc công bố một interface kết hợp các khả năng cần thiết.
+When an input value needs multiple capabilities, consider declaring a named type parameter with multiple bounds or publishing an interface that combines the required capabilities.
 
-### 7.5. Generics là bất biến theo type argument
+### 7.5. Generics Are Invariant in Their Type Arguments
 
-Quan hệ subtype của kiểu phần tử không làm generic parameterized type tự động trở thành subtype tương ứng:
+Subtype relationships of element types do not automatically make generic parameterized types subtypes of one another:
 
 ~~~java
 List<Integer> ints = List.of(1, 2, 3);
 
-// Không hợp lệ:
+// Invalid:
 // List<Number> nums = ints;
 
-List<? extends Number> nums = ints; // hợp lệ
+List<? extends Number> nums = ints; // valid
 ~~~
 
-Ngay cả khi `Integer extends Number`, `List<Integer>` không phải `List<Number>`. Wildcard hỗ trợ việc chấp nhận một họ kiểu tham số một cách có kiểm soát, thay vì làm cho tất cả generic trở nên hiệp biến.
+Even though `Integer extends Number`, `List<Integer>` is not `List<Number>`. Wildcards enable accepting a family of parameterized types in a controlled manner, rather than making all generics covariant.
 
-## 8. Type erasure và bound đầu tiên
+## 8. Type Erasure and the Leftmost Bound
 
-### 8.1. Bound hoạt động mạnh ở thời điểm biên dịch
+### 8.1. Bounds Operate Strongly at Compile Time
 
-Java generics dùng **type erasure**. Trình biên dịch kiểm tra ràng buộc kiểu trong mã nguồn, sau đó ánh xạ type variable sang kiểu erasure phù hợp khi tạo bytecode.
+Java generics use **type erasure**. The compiler checks type constraints in source code and then maps type variables to the appropriate erased type when generating bytecode.
 
-Quy tắc quan trọng trong JLS §4.6:
+An important rule in JLS §4.6:
 
-> Erasure của type variable là erasure của **bound đứng đầu** (leftmost bound).
+> The erasure of a type variable is the erasure of its **leftmost bound**.
 
-Ví dụ:
+Example:
 
 ~~~java
 class NumericStore<T extends Number & Comparable<T>> {
@@ -658,13 +658,13 @@ class NumericStore<T extends Number & Comparable<T>> {
 }
 ~~~
 
-Erasure của `T` ở đây là `Number`. Điều đó **không** có nghĩa compiler bỏ qua `Comparable<T>` khi kiểm tra mã nguồn. Compiler vẫn bảo đảm việc sử dụng các thành viên của bound bổ sung là hợp lệ, và bytecode có thể cần cast thích hợp khi truy cập interface đó.
+The erasure of `T` here is `Number`. That does **not** mean the compiler ignores `Comparable<T>` when checking source code. The compiler still ensures that usages of members from additional bounds are valid, and the bytecode may require appropriate casts when accessing that interface.
 
-Nếu không khai báo bound, erasure của `T` mặc định là `Object`.
+If no bound is declared, the erasure of `T` defaults to `Object`.
 
-### 8.2. Đổi thứ tự interface có thể thay đổi erasure
+### 8.2. Reordering Interfaces Can Change Erasure
 
-Nếu các bound đều là interface và hợp lệ, interface đứng đầu quyết định erasure:
+If all bounds are valid interfaces, the leftmost interface determines the erasure:
 
 ~~~java
 interface Readable {
@@ -684,11 +684,11 @@ class Second<T extends Trackable & Readable> {
 }
 ~~~
 
-Cả hai yêu cầu cùng tập khả năng ở mức kiểu Java, nhưng erasure của `T` trong `First` là `Readable`, còn trong `Second` là `Trackable`.
+Both require the same set of capabilities at the Java type level, yet the erasure of `T` in `First` is `Readable`, whereas in `Second` it is `Trackable`.
 
-Vì vậy, thứ tự bound không chỉ là vấn đề trình bày: trong API đã phát hành, thay đổi bound đầu tiên có thể ảnh hưởng mô tả bytecode, binary compatibility hoặc cách công cụ phản chiếu nhìn thấy kiểu đã khai báo. Không tự ý đảo thứ tự bound công khai chỉ vì thấy chúng tương đương về ý nghĩa source-level.
+Therefore, bound ordering is not merely a matter of presentation: in a published API, changing the first bound can affect bytecode descriptors, binary compatibility, or how reflection tools inspect the declared type. Do not arbitrarily reorder public bounds simply because they look equivalent at the source level.
 
-### 8.3. Runtime không biết type argument cụ thể của mỗi object generic
+### 8.3. Runtime Does Not Know the Concrete Type Argument of Each Generic Object
 
 ~~~java
 NumericBox<Integer> a = new NumericBox<>(1);
@@ -697,34 +697,34 @@ NumericBox<Double> b = new NumericBox<>(2.5);
 System.out.println(a.getClass() == b.getClass()); // true
 ~~~
 
-Hai object cùng được tạo từ một generic class và chia sẻ cùng runtime class. Không thể dựa vào runtime class của `NumericBox<T>` để xác định chắc chắn một object được tạo từ `NumericBox<Integer>` hay `NumericBox<Double>`.
+Two objects created from the same generic class share the same runtime class. You cannot rely on the runtime class of `NumericBox<T>` to determine for certain whether an object was created as `NumericBox<Integer>` or `NumericBox<Double>`.
 
-Các khai báo generic và bound có thể vẫn được giữ trong metadata `Signature` và đọc qua reflection, nhưng điều đó **không** đồng nghĩa mỗi object lưu một type argument được reify.
+Generic declarations and bounds may still be preserved in `Signature` metadata and read via reflection, but that does **not** mean each object stores a reified type argument.
 
-Vì `T` không là reifiable type trong trường hợp thông thường, các thao tác sau bị hạn chế:
+Because `T` is not a reifiable type in the general case, the following operations are restricted:
 
 ~~~java
 class GenericOps<T extends Number> {
-    // Không hợp lệ:
+    // Invalid:
     // T instance = new T();
     // T[] items = new T[10];
     // boolean isT(Object value) { return value instanceof T; }
 }
 ~~~
 
-Khi cần tạo đối tượng theo kiểu cụ thể, thường truyền factory, constructor reference, `Class<T>` hoặc một collaborator phù hợp, thay vì mong runtime tự tạo `T`.
+When you need to instantiate objects of a specific type, typically pass a factory, constructor reference, `Class<T>`, or an appropriate collaborator, rather than expecting the runtime to instantiate `T` on its own.
 
-### 8.4. Bound không tự bảo đảm các thuộc tính ngoài kiểu
+### 8.4. Bounds Do Not Automatically Guarantee Non-Type Properties
 
-`T extends Comparable<T>` đảm bảo có thể gọi `compareTo` theo chữ ký đã khai báo; nó không đảm bảo phép so sánh nhất quán với `equals`, không bảo đảm dữ liệu bất biến và không chứng minh thuật toán không có lỗi.
+`T extends Comparable<T>` guarantees that `compareTo` can be called according to the declared signature; it does not guarantee that comparison is consistent with `equals`, does not guarantee immutable data, and does not prove an algorithm is bug-free.
 
-Tương tự, `T extends AutoCloseable` cho phép gọi `close()` theo contract của interface, nhưng không đảm bảo thao tác luôn thành công hoặc không ném checked exception. Các bound là **ràng buộc kiểu**, không phải lời hứa thay thế kiểm thử hành vi.
+Similarly, `T extends AutoCloseable` allows calling `close()` per the interface contract, but does not guarantee the operation always succeeds or avoids throwing a checked exception. Bounds are **type constraints**, not promises that replace behavioral testing.
 
-## 9. Ràng buộc đệ quy và Comparable<? super T>
+## 9. Recursive Bounds and `Comparable<? super T>`
 
-### 9.1. Self-referential bound
+### 9.1. Self-Referential Bounds
 
-Java cho phép một type parameter xuất hiện trong chính bound của nó, nếu khai báo hợp lệ và không tạo vòng phụ thuộc type variable bị cấm:
+Java allows a type parameter to appear inside its own bound, provided the declaration is valid and does not create a prohibited cyclic type-variable dependency:
 
 ~~~java
 interface Mergeable<T extends Mergeable<T>> {
@@ -739,18 +739,18 @@ record Score(int points) implements Mergeable<Score> {
 }
 ~~~
 
-Đây là một dạng **F-bounded polymorphism**. Nó diễn đạt quan hệ giữa kiểu đang triển khai và kiểu của đối số/kết quả trong contract:
+This is a form of **F-bounded polymorphism**. It expresses a relationship between the implementing type and the argument/result type in the contract:
 
 ~~~java
 Score result = new Score(10).merge(new Score(5));
 System.out.println(result.points()); // 15
 ~~~
 
-Ràng buộc này hữu ích cho API tự tham chiếu, operation trả về kiểu cụ thể và một số mô hình builder. Nhưng nó không phải phép kiểm tra runtime rằng type argument luôn trùng chính xác với class concrete. Người thiết kế vẫn cần xem xét mô hình subtype và contract.
+This constraint is useful for self-referential APIs, operations returning the concrete type, and certain builder patterns. However, it is not a runtime check that the type argument always matches the concrete class exactly. Designers still need to consider the subtype model and contract.
 
-### 9.2. Vì sao hay dùng Comparable<? super T>?
+### 9.2. Why Is `Comparable<? super T>` Commonly Used?
 
-Khai báo:
+The declaration:
 
 ~~~java
 static <T extends Comparable<T>> T max(T a, T b) {
@@ -758,9 +758,9 @@ static <T extends Comparable<T>> T max(T a, T b) {
 }
 ~~~
 
-hoạt động khi `T` triển khai `Comparable<T>`. Nhưng đôi khi một subtype chỉ kế thừa khả năng so sánh với **supertype** của nó.
+works when `T` implements `Comparable<T>`. However, sometimes a subtype merely inherits the ability to compare against its **supertype**.
 
-Ví dụ:
+Example:
 
 ~~~java
 class BaseValue implements Comparable<BaseValue> {
@@ -783,9 +783,9 @@ final class DetailedValue extends BaseValue {
 }
 ~~~
 
-`DetailedValue` kế thừa việc so sánh theo `BaseValue`, nên nó là `Comparable<BaseValue>` chứ không mặc nhiên là `Comparable<DetailedValue>`.
+`DetailedValue` inherits comparison via `BaseValue`, so it is `Comparable<BaseValue>` rather than automatically `Comparable<DetailedValue>`.
 
-Một cách diễn đạt linh hoạt hơn là:
+A more flexible expression is:
 
 ~~~java
 static <T extends Comparable<? super T>> T greaterOf(T left, T right) {
@@ -793,7 +793,7 @@ static <T extends Comparable<? super T>> T greaterOf(T left, T right) {
 }
 ~~~
 
-`? super T` cho phép khả năng so sánh được khai báo trên `T` hoặc một supertype thích hợp của `T`:
+`? super T` allows comparison to be declared on `T` or an appropriate supertype of `T`:
 
 ~~~java
 DetailedValue high = greaterOf(
@@ -802,11 +802,11 @@ DetailedValue high = greaterOf(
 );
 ~~~
 
-Đây là một ứng dụng thiết thực của wildcard lower bound **bên trong** interface `Comparable`, kết hợp với upper bound của type parameter `T`. Cú pháp `<T extends Comparable<? super T>>` là hợp lệ và hiện hành.
+This is a practical application of a lower-bounded wildcard **inside** the `Comparable` interface, combined with an upper bound on the type parameter `T`. The syntax `<T extends Comparable<? super T>>` is valid and standard.
 
-### 9.3. Kết hợp class bound với Comparable<? super T>
+### 9.3. Combining a Class Bound with `Comparable<? super T>`
 
-Nếu vừa cần các phương thức của `Number` vừa cần khả năng so sánh với `T` hoặc supertype thích hợp:
+If you need both the methods of `Number` and the ability to compare with `T` or an appropriate supertype:
 
 ~~~java
 static <T extends Number & Comparable<? super T>>
@@ -815,64 +815,64 @@ T greaterNumber(T first, T second) {
 }
 ~~~
 
-Đây vẫn là multiple bounds: class `Number` trước, interface `Comparable<? super T>` sau. Nó vừa diễn đạt khả năng sử dụng API số, vừa không yêu cầu interface so sánh phải được tham số hóa đúng bằng `T`.
+This is still multiple bounds: the `Number` class first, followed by the `Comparable<? super T>` interface. It expresses the ability to use the numeric API while not requiring the comparison interface to be parameterized strictly with `T`.
 
-## 10. Những lỗi thường gặp và cách sửa
+## 10. Common Errors and How to Fix Them
 
-| Lỗi hoặc hiểu lầm | Giải thích đúng / hướng sửa |
+| Error or Misconception | Correct Explanation / Fix |
 |---|---|
-| `<T extends X>` chỉ hợp lệ nếu X là class | X có thể là class hoặc interface |
-| Dùng `<T implements Runnable>` | Type parameter bound phải dùng `extends` |
-| Xem `A & B` là “A hoặc B” | Đây là intersection: phải đáp ứng cả A **và** B |
-| Đặt class sau `&` | Nếu có class bound, class phải đứng đầu |
-| Dùng hai class bound | Java không cho phép multiple class bounds |
-| Dùng `<T extends Number>` rồi gọi `compareTo` | `Number` không cam kết `Comparable`; thêm bound phù hợp |
-| Cho rằng `Number` thỏa mãn `Comparable<Number>` | `Number` không triển khai contract này; kiểm tra kiểu tĩnh của đối số |
-| Dùng `List<Number>` để nhận `List<Integer>` | Generic invariant; có thể dùng `List<? extends Number>` khi chỉ cần đọc Number |
-| Viết `? extends A & B` | Wildcard thông thường không có cú pháp multiple bounds; dùng type parameter có tên |
-| Cho rằng mọi bound đều được giữ nguyên như runtime type arguments | Type erasure xóa type arguments; bound đầu quyết định erasure của type variable |
-| Đảo thứ tự interface bounds trong public API tùy ý | Bound đầu quyết định erasure, có thể tác động tương thích nhị phân |
-| Dùng raw type hoặc unchecked cast để bỏ lỗi bound | Thường làm mất kiểm tra kiểu; sửa mô hình kiểu/API thay vì che cảnh báo |
-| Dùng `Comparable<T>` ở mọi nơi dù so sánh dựa trên supertype | Xem xét `Comparable<? super T>` khi contract cần tính linh hoạt đó |
-| Tưởng bound đảm bảo object bất biến hoặc thuật toán đúng | Bound kiểm soát khả năng kiểu ở compile time, không chứng minh bất biến nghiệp vụ |
+| `<T extends X>` is only valid if X is a class | X can be a class or an interface |
+| Using `<T implements Runnable>` | Type parameter bounds must use `extends` |
+| Treating `A & B` as "A or B" | It is an intersection: both A **and** B must be satisfied |
+| Placing a class after `&` | If there is a class bound, the class must come first |
+| Using two class bounds | Java does not allow multiple class bounds |
+| Using `<T extends Number>` and calling `compareTo` | `Number` does not promise `Comparable`; add an appropriate bound |
+| Assuming `Number` satisfies `Comparable<Number>` | `Number` does not implement this contract; check the static type of arguments |
+| Using `List<Number>` to accept `List<Integer>` | Generics are invariant; use `List<? extends Number>` when only reading Numbers |
+| Writing `? extends A & B` | Standard wildcards do not have multiple bounds syntax; use a named type parameter |
+| Assuming all bounds are preserved as runtime type arguments | Type erasure erases type arguments; the leftmost bound determines the erasure of a type variable |
+| Arbitrarily reordering interface bounds in a public API | The leftmost bound determines erasure and can impact binary compatibility |
+| Using raw types or unchecked casts to bypass bound errors | Usually breaks type checking; fix the type model/API instead of hiding warnings |
+| Using `Comparable<T>` everywhere even when comparison relies on a supertype | Consider `Comparable<? super T>` when the contract needs that flexibility |
+| Thinking bounds guarantee object immutability or algorithm correctness | Bounds control type capabilities at compile time, not domain invariants |
 
-## 11. Nguyên tắc thiết kế API có bounds
+## 11. Principles for Designing Bounded APIs
 
-Bound nên diễn tả **năng lực thực sự cần thiết**, không phải toàn bộ loại đối tượng mà tác giả có thể nghĩ tới.
+Bounds should express the **capabilities genuinely required**, not every kind of object the author can think of.
 
-- Dùng `<T extends Number>` khi thân phương thức thực sự cần API `Number`.
-- Dùng `<T extends Named & Validatable>` khi thuật toán cần cả khả năng đặt tên và xác thực; không tạo một base class cứng chỉ để gom hai hành vi độc lập.
-- Dùng `<T extends Number & Comparable<? super T>>` khi thực sự cần vừa đọc giá trị số vừa so sánh các giá trị.
-- Nếu một type parameter chỉ xuất hiện ở một vị trí và không diễn đạt quan hệ giữa đối số và kiểu kết quả, wildcard phù hợp có thể làm API đơn giản hơn.
-- Không mở rộng số lượng bound chỉ để phòng ngừa tương lai; bound bổ sung khiến các implementation hợp lệ khác không thể gọi API.
-- Với API public, xem thứ tự bound và tương thích nhị phân là một phần của hợp đồng phát hành.
-- Khi thao tác với collection, quyết định collection là **nguồn đọc** hay **đích nhận giá trị** trước khi chọn `? extends` hoặc `? super`.
-- Không sử dụng raw types, unchecked casts hoặc reflection để vượt qua thiết kế ràng buộc nếu có thể sửa contract đúng đắn.
+- Use `<T extends Number>` when the method body genuinely needs the `Number` API.
+- Use `<T extends Named & Validatable>` when the algorithm needs both naming and validation capabilities; do not create a rigid base class solely to bundle two independent behaviors.
+- Use `<T extends Number & Comparable<? super T>>` when you genuinely need both to read numeric values and to compare values.
+- If a type parameter appears in only one position and does not express a relationship between arguments and the result type, an appropriate wildcard can make the API simpler.
+- Do not expand the number of bounds just as future-proofing; extra bounds prevent other valid implementations from calling the API.
+- For public APIs, treat bound ordering and binary compatibility as part of the release contract.
+- When working with collections, decide whether a collection is a **source to read from** or a **destination to receive values** before choosing `? extends` or `? super`.
+- Do not use raw types, unchecked casts, or reflection to circumvent constraint design if the contract itself can be fixed properly.
 
-Một API tốt tránh cả hai cực đoan: **quá rộng** khiến compiler không thể giúp phát hiện lỗi và **quá hẹp** khiến người gọi phải đổi kiểu hoặc cast không cần thiết.
+A good API avoids both extremes: **too broad**, where the compiler cannot help detect errors, and **too narrow**, where callers must change types or cast unnecessarily.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Sự khác nhau giữa `class Box<T>` và `class Box<T extends Number>` là gì?
-2. Vì sao `<T extends Runnable>` hợp lệ dù `Runnable` là interface?
-3. Trong `<T extends Number & Comparable<T>>`, tại sao `Number` phải đứng đầu?
-4. `<T extends Named & Validatable>` chấp nhận object chỉ implements `Named` không? Vì sao?
-5. Khi nào `List<? extends Number>` phù hợp hơn `List<Number>`?
-6. Vì sao `? extends Number & Comparable<?>` không phải cú pháp wildcard hợp lệ?
-7. Erasure của `T` là gì nếu `T extends Readable & Trackable`?
-8. Hai kiểu tham số hóa `NumericBox<Integer>` và `NumericBox<Double>` có phải hai runtime class khác nhau không?
-9. `Comparable<? super T>` giải quyết tình huống nào mà `Comparable<T>` có thể hạn chế quá mức?
-10. Trong phương thức dùng `<T extends Number>`, vì sao gọi `T.compareTo()` không được bảo đảm hợp lệ?
-11. Khi nào nên dùng nhiều type parameter ngăn cách bằng dấu phẩy thay vì một type parameter với nhiều bound?
-12. Trước khi đổi thứ tự các bounds trong public generic API, cần kiểm tra điều gì?
+1. What is the difference between `class Box<T>` and `class Box<T extends Number>`?
+2. Why is `<T extends Runnable>` valid even though `Runnable` is an interface?
+3. In `<T extends Number & Comparable<T>>`, why must `Number` come first?
+4. Does `<T extends Named & Validatable>` accept an object that only implements `Named`? Why?
+5. When is `List<? extends Number>` more appropriate than `List<Number>`?
+6. Why is `? extends Number & Comparable<?>` not valid wildcard syntax?
+7. What is the erasure of `T` if `T extends Readable & Trackable`?
+8. Are the two parameterized types `NumericBox<Integer>` and `NumericBox<Double>` two distinct runtime classes?
+9. What situation does `Comparable<? super T>` solve where `Comparable<T>` might be overly restrictive?
+10. In a method using `<T extends Number>`, why is calling `T.compareTo()` not guaranteed to be valid?
+11. When should you use multiple type parameters separated by commas instead of a single type parameter with multiple bounds?
+12. Before changing the order of bounds in a public generic API, what must you check?
 
-## 13. Tài liệu chính thức cho Java SE 27
+## 13. Official Documentation for Java SE 27
 
-- [JLS Java SE 27 — §4.4 Type Variables](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.4): cú pháp `TypeBound`, nhiều bound, thứ tự class/interface và các giới hạn tương thích.
-- [JLS Java SE 27 — §4.5.1 Type Arguments of Parameterized Types](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.5.1): wildcard `? extends`, `? super` và phương pháp diễn đạt quan hệ kiểu.
-- [JLS Java SE 27 — §4.6 Type Erasure](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.6): erasure của type variable lấy từ leftmost bound.
-- [JLS Java SE 27 — §4.9 Intersection Types](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.9): ý nghĩa intersection type và các thành viên có thể truy cập.
-- [JLS Java SE 27 — §8.1.2 Generic Classes and Type Parameters](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.1.2): type parameter trong khai báo class.
-- [JLS Java SE 27 — §8.4.4 Generic Methods](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.4): khai báo type parameter cấp phương thức.
-- [Java SE 27 API — Comparable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Comparable.html): hợp đồng `Comparable<T>` và quy tắc so sánh.
-- [Java SE 27 API — Number](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Number.html): các phương thức của upper bound `Number`.
+- [JLS Java SE 27 — §4.4 Type Variables](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.4): `TypeBound` syntax, multiple bounds, class/interface ordering, and compatibility limits.
+- [JLS Java SE 27 — §4.5.1 Type Arguments of Parameterized Types](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.5.1): `? extends` and `? super` wildcards and ways to express type relationships.
+- [JLS Java SE 27 — §4.6 Type Erasure](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.6): type variable erasure taken from the leftmost bound.
+- [JLS Java SE 27 — §4.9 Intersection Types](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.9): meaning of intersection types and accessible members.
+- [JLS Java SE 27 — §8.1.2 Generic Classes and Type Parameters](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.1.2): type parameters in class declarations.
+- [JLS Java SE 27 — §8.4.4 Generic Methods](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.4): method-level type parameter declarations.
+- [Java SE 27 API — Comparable](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Comparable.html): the `Comparable<T>` contract and comparison rules.
+- [Java SE 27 API — Number](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Number.html): methods of the `Number` upper bound.

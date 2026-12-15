@@ -1,26 +1,26 @@
-# Biến `var` giữ kiểu của lớp vô danh (Java 10+)
+# `var` Preserves the Type of an Anonymous Class (Java 10+)
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Từ Java 10, Java hỗ trợ **suy luận kiểu cho biến cục bộ** (*local-variable type inference*) thông qua `var`. Một trường hợp đặc biệt và vẫn hữu ích đến các bản Java hiện đại là: **khi gán trực tiếp một biểu thức tạo lớp vô danh cho biến `var`, trình biên dịch giữ kiểu thực tế của lớp vô danh đó**, kể cả những thành viên mới khai báo bên trong phần thân lớp.
+Since Java 10, Java supports **local-variable type inference** through `var`. A special case that remains useful in modern Java versions is: **when directly assigning an anonymous class creation expression to a `var` variable, the compiler preserves the actual type of that anonymous class**, including new members declared inside the class body.
 
-Nhờ vậy, mã có thể gọi một phương thức hoặc đọc một trường chỉ tồn tại trên lớp vô danh ngay tại nơi dùng biến cục bộ. Nếu cùng đối tượng được khai báo bằng kiểu cha như `Object` hoặc một interface, các thành viên riêng đó thường không truy cập được qua tham chiếu mang kiểu cha.
+Because of this, code can invoke a method or read a field that exists only on the anonymous class right where the local variable is used. If the same object is declared with a supertype such as `Object` or an interface, those custom members are usually not accessible through the supertype reference.
 
-Sau bài này, bạn cần nắm:
+After this lesson, you should understand:
 
-- Lớp vô danh là gì, và vì sao không thể viết tên kiểu của nó trong mã nguồn Java thông thường.
-- `var` giúp giữ **kiểu tĩnh của lớp vô danh** như thế nào.
-- Vì sao cùng đối tượng có thể gọi được phương thức riêng qua `var` nhưng không gọi được qua `Object`/interface.
-- Giới hạn khi trả đối tượng ra khỏi phương thức, gán cho kiểu cha, kết hợp nhiều lớp vô danh, hoặc dùng lambda.
-- Khi nào nên dùng kỹ thuật này trong mã thực tế, và khi nào nên chọn một class, record hoặc interface có tên.
+- What an anonymous class is, and why its type name cannot be written in normal Java source code.
+- How `var` helps preserve the **static type of an anonymous class**.
+- Why the same object can have its custom methods called through `var` but not through `Object`/an interface.
+- Limitations when returning the object from a method, assigning to a supertype, combining multiple anonymous classes, or using lambdas.
+- When to use this technique in real code, and when to choose a named class, record, or interface.
 
-Đây là tính năng đã có từ **Java 10 (JEP 286)** và vẫn được ngôn ngữ Java hiện đại hỗ trợ; không cần dựa vào API đã lỗi thời hay cơ chế legacy để minh họa.
+This feature has existed since **Java 10 (JEP 286)** and is still supported by the modern Java language; there is no need to rely on deprecated APIs or legacy mechanisms to demonstrate it.
 
-## 2. Lớp vô danh (*anonymous class*) là gì?
+## 2. What Is an Anonymous Class?
 
-Một lớp vô danh là lớp được **khai báo và khởi tạo ngay trong một biểu thức** dạng `new SuperClass() { ... }` hoặc `new SomeInterface() { ... }`. Nó không có tên lớp được người viết mã đặt cho để sử dụng làm kiểu trong những khai báo khác.
+An anonymous class is a class **declared and instantiated right inside an expression** of the form `new SuperClass() { ... }` or `new SomeInterface() { ... }`. It does not have a class name given by the programmer to use as a type in other declarations.
 
-Ví dụ:
+Example:
 
 ```java
 Object info = new Object() {
@@ -33,21 +33,21 @@ Object info = new Object() {
 };
 ```
 
-Đây là một đối tượng thực sự của một lớp vô danh **kế thừa `Object`**. Lớp vô danh khai báo thêm field `name`, `version` và phương thức `label()`. Tuy nhiên, biến `info` trong đoạn trên được khai báo có **kiểu tĩnh là `Object`**.
+This is an actual instance of an anonymous class **extending `Object`**. The anonymous class declares additional fields `name`, `version`, and a method `label()`. However, the variable `info` in the snippet above is declared with **static type `Object`**.
 
-Do đó, dòng sau không biên dịch:
+Therefore, the following line does not compile:
 
 ```java
-// System.out.println(info.label()); // SAI: Object không khai báo label()
+// System.out.println(info.label()); // INVALID: Object does not declare label()
 ```
 
-Dù object lúc chạy thật sự có `label()`, Java quyết định thành viên nào được phép gọi **từ kiểu tĩnh của biểu thức nhận lời gọi**. Kiểu `Object` không có phương thức `label()`. Trình biên dịch không tự nhìn xuyên qua kiểu `Object` để lộ các thành viên chỉ tồn tại trong một lớp con vô danh.
+Even though the runtime object actually has `label()`, Java decides which members are allowed to be called **from the static type of the receiver expression**. The `Object` type does not have a `label()` method. The compiler does not automatically look through the `Object` type to expose members that exist only in an anonymous subclass.
 
-Mặt khác, các phương thức vốn có của `Object` như `toString()`, `hashCode()` và `getClass()` vẫn gọi được qua `info` vì chúng thuộc kiểu `Object`.
+On the other hand, inherent methods of `Object` such as `toString()`, `hashCode()`, and `getClass()` can still be called through `info` because they belong to the `Object` type.
 
-## 3. `var` giữ kiểu của lớp vô danh
+## 3. `var` Preserves the Type of the Anonymous Class
 
-Viết lại bằng `var`:
+Rewritten using `var`:
 
 ```java
 var info = new Object() {
@@ -63,19 +63,19 @@ System.out.println(info.label());   // Java 10
 System.out.println(info.version);   // 10
 ```
 
-Đây là **các câu lệnh để đặt trong thân một phương thức hoặc khối khởi tạo**, không phải một tệp Java hoàn chỉnh. Chúng cho thấy sự khác biệt:
+These are **statements to be placed inside a method body or initializer block**, not a complete Java file. They show the difference:
 
-- Với `Object info = ...`, kiểu tĩnh của biến đã được **giới hạn về `Object`**; `label()` và `version` không nằm trong API nhìn thấy từ biến.
-- Với `var info = ...`, compiler suy luận **kiểu lớp vô danh cụ thể** từ biểu thức khởi tạo. Kiểu này không có tên có thể viết trong mã nguồn, nhưng compiler vẫn biết đầy đủ các thành viên được khai báo trong nó.
-- Sau khi suy luận, `info` là một biến **có kiểu tĩnh cố định**. Nó không chuyển kiểu theo cách dùng về sau.
+- With `Object info = ...`, the static type of the variable has been **restricted to `Object`**; `label()` and `version` are not in the API visible from the variable.
+- With `var info = ...`, the compiler infers the **concrete anonymous class type** from the initializer expression. This type has no name that can be written in source code, yet the compiler still knows all members declared in it.
+- After inference, `info` is a variable **with a fixed static type**. It does not change types based on subsequent usage.
 
-Khái niệm chuyên môn của trường hợp này là **non-denotable type**: một kiểu compiler có thể mô tả, kiểm tra và sử dụng nhưng lập trình viên không thể viết một tên kiểu trực tiếp tương ứng ở vị trí khai báo. `var` giúp giữ kiểu không thể gọi tên đó trong một biến cục bộ.
+The technical concept for this case is a **non-denotable type**: a type that the compiler can describe, check, and use, but for which the programmer cannot write a directly corresponding type name at the declaration site. `var` helps preserve that unnameable type in a local variable.
 
-Lưu ý: `var` **không tạo ra lớp vô danh**. Lớp được tạo từ cú pháp `new Object() { ... }`. `var` chỉ thay cách khai báo kiểu của **biến tham chiếu** tới instance ấy; object, phạm vi, quyền truy cập thành viên và các quy tắc Java thông thường vẫn giữ nguyên.
+Note: `var` **does not create the anonymous class**. The class is created by the `new Object() { ... }` syntax. `var` only changes how the type of the **reference variable** to that instance is declared; the object, scope, member accessibility, and normal Java rules remain unchanged.
 
-## 4. So sánh ba cách khai báo tham chiếu
+## 4. Comparing Three Ways to Declare the Reference
 
-Xét một lớp vô danh triển khai `Runnable` và khai báo thêm phương thức `description()`:
+Consider an anonymous class that implements `Runnable` and declares an additional method `description()`:
 
 ```java
 var task = new Runnable() {
@@ -89,38 +89,38 @@ var task = new Runnable() {
     }
 };
 
-task.run();                         // Hợp lệ: từ Runnable
-System.out.println(task.description()); // Hợp lệ: thành viên riêng
+task.run();                         // Valid: from Runnable
+System.out.println(task.description()); // Valid: custom member
 ```
 
-Tuy nhiên:
+However:
 
 ```java
 Runnable taskAsInterface = task;
-taskAsInterface.run();              // Hợp lệ
-// taskAsInterface.description();    // SAI khi biên dịch
+taskAsInterface.run();              // Valid
+// taskAsInterface.description();    // INVALID at compile time
 ```
 
-Một cách so sánh:
+A comparison:
 
-| Cách khai báo | Kiểu tĩnh mà compiler dùng | Gọi `run()` | Gọi `description()` |
+| Declaration | Static type used by compiler | Call `run()` | Call `description()` |
 | --- | --- | --- | --- |
-| `var task = new Runnable() { ... }` | Kiểu lớp vô danh cụ thể | Có | Có, vì kiểu suy luận chứa phương thức này |
-| `Runnable task = new Runnable() { ... }` | `Runnable` | Có | Không, `Runnable` không khai báo phương thức ấy |
-| `Object task = new Runnable() { ... }` | `Object` | Không gọi trực tiếp được `run()` | Không |
+| `var task = new Runnable() { ... }` | Concrete anonymous class type | Yes | Yes, because the inferred type contains this method |
+| `Runnable task = new Runnable() { ... }` | `Runnable` | Yes | No, `Runnable` does not declare that method |
+| `Object task = new Runnable() { ... }` | `Object` | Cannot call `run()` directly | No |
 
-Cả ba cách đều có thể tham chiếu đến một **instance của lớp vô danh**, nhưng **hợp đồng kiểu tĩnh tại điểm gọi** khác nhau. `var` không vô hiệu hóa modifiers như `private`, `protected` hoặc quyền truy cập theo package; thành viên vẫn phải được truy cập hợp lệ theo quy tắc ngôn ngữ.
+All three forms can refer to an **instance of the anonymous class**, but the **static type contract at the call site** differs. `var` does not disable modifiers such as `private`, `protected`, or package access; members must still be legally accessible under language rules.
 
-Đây là một ví dụ tốt về hai khái niệm cần tách biệt:
+This is a good example of two concepts that must be kept separate:
 
-- **Kiểu runtime**: lớp thực sự của object được tạo ra.
-- **Kiểu tĩnh**: kiểu dùng để compiler kiểm tra biểu thức và các lời gọi phương thức.
+- **Runtime type**: the actual class of the created object.
+- **Static type**: the type used by the compiler to check expressions and method calls.
 
-Khi gán một tham chiếu từ biến `var` sang `Object` hoặc `Runnable`, **object không đổi và không bị sao chép**; chỉ có kiểu tĩnh của biến nhận tham chiếu thay đổi.
+When assigning a reference from a `var` variable to `Object` or `Runnable`, **the object does not change and is not copied**; only the static type of the receiving variable changes.
 
-## 5. Ví dụ hoàn chỉnh, chạy được từ Java 10
+## 5. Complete Runnable Example from Java 10
 
-Tạo tệp **`AnonymousTypeDemo.java`**:
+Create the file **`AnonymousTypeDemo.java`**:
 
 ```java
 public class AnonymousTypeDemo {
@@ -173,14 +173,14 @@ public class AnonymousTypeDemo {
 }
 ```
 
-Biên dịch với cú pháp/ngữ nghĩa Java 10 và chạy:
+Compile with Java 10 syntax/semantics and run:
 
 ```bash
 javac --release 10 AnonymousTypeDemo.java
 java AnonymousTypeDemo
 ```
 
-Kết quả stdout **chính xác**:
+**Exact** stdout output:
 
 ```text
 Notebook x2 = 150
@@ -192,19 +192,19 @@ nightly
 running job
 ```
 
-Giải thích:
+Explanation:
 
-1. `ticket` được suy luận là kiểu lớp vô danh kế thừa `Object`, đồng thời khai báo `summary()`, `total()` và field `quantity`. Vì vậy cả `ticket.summary()` và `ticket.quantity` đều hợp lệ.
-2. `var alias = ticket;` suy luận cùng kiểu tĩnh lớp vô danh với `ticket`. Do đó `alias.total()` vẫn hợp lệ; `alias` và `ticket` cùng tham chiếu một object, không có bản sao tự động.
-3. `Object wide = ticket;` giữ nguyên object runtime. `wide.getClass().isAnonymousClass()` trả `true`, nhưng `wide.summary()` nếu gọi trực tiếp sẽ **không biên dịch**, vì kiểu tĩnh của `wide` là `Object`.
-4. `passThrough` có kiểu trả về khai báo `Object`; do đó `var fromMethod = passThrough(ticket);` suy luận `Object`. Hàm trả về đúng object vô danh ban đầu, nhưng thông tin kiểu tĩnh về `summary()` đã không còn ở giá trị trả về.
-5. `job` được suy luận là lớp vô danh **triển khai `Runnable`** và chứa thêm `details()`. `job.details()` hợp lệ, trong khi qua `Runnable interfaceView` chỉ còn các phương thức của giao diện tương ứng như `run()`.
+1. `ticket` is inferred as the anonymous class type extending `Object`, which also declares `summary()`, `total()`, and the field `quantity`. Therefore both `ticket.summary()` and `ticket.quantity` are valid.
+2. `var alias = ticket;` infers the same static anonymous class type as `ticket`. Thus `alias.total()` remains valid; `alias` and `ticket` refer to the same object, with no automatic copy.
+3. `Object wide = ticket;` keeps the runtime object unchanged. `wide.getClass().isAnonymousClass()` returns `true`, but calling `wide.summary()` directly **will not compile**, because the static type of `wide` is `Object`.
+4. `passThrough` has a declared return type of `Object`; therefore `var fromMethod = passThrough(ticket);` infers `Object`. The method returns the exact original anonymous object, but static type information about `summary()` is no longer present on the returned value.
+5. `job` is inferred as an anonymous class **implementing `Runnable`** and additionally containing `details()`. `job.details()` is valid, whereas through `Runnable interfaceView` only the methods of that interface such as `run()` remain visible.
 
-Chương trình chạy không cần reflection để gọi thành viên riêng của lớp vô danh: compiler đã có thông tin kiểu phù hợp từ khai báo `var`. Lệnh `getClass().isAnonymousClass()` trong ví dụ chỉ dùng để xác minh bản chất runtime của object; nó không phải cơ chế cho phép `summary()` hoặc `details()` biên dịch.
+The program runs without needing reflection to invoke custom members of the anonymous class: the compiler already has the appropriate type information from the `var` declaration. The `getClass().isAnonymousClass()` call in the example is only used to verify the runtime nature of the object; it is not the mechanism that allows `summary()` or `details()` to compile.
 
-## 6. Giữ và làm mất thông tin kiểu: xét theo từng biểu thức
+## 6. Preserving and Losing Type Information: Expression by Expression
 
-### 6.1. Gán sang một biến `var` khác có thể giữ kiểu
+### 6.1. Assigning to another `var` variable can preserve the type
 
 ```java
 var original = new Object() {
@@ -217,39 +217,39 @@ var secondName = original;
 System.out.println(secondName.answer()); // 42
 ```
 
-Khi `secondName` được khai báo từ `original`, kiểu của initializer chính là kiểu tĩnh lớp vô danh đã suy luận cho `original`. Vì thế thành viên `answer()` vẫn nhìn thấy.
+When `secondName` is declared from `original`, the type of the initializer is the static anonymous class type already inferred for `original`. Therefore the `answer()` member remains visible.
 
-### 6.2. Khai báo kiểu cha hoặc ép kiểu làm thu hẹp API nhìn thấy
+### 6.2. Declaring a supertype or casting narrows the visible API
 
 ```java
 Object asObject = original;
 var inferredObject = (Object) original;
 
-// asObject.answer();       // SAI: Object không khai báo answer()
-// inferredObject.answer(); // SAI: vế khởi tạo bị ép kiểu Object
+// asObject.answer();       // INVALID: Object does not declare answer()
+// inferredObject.answer(); // INVALID: the initializer side is cast to Object
 ```
 
-Điều quyết định là **kiểu tĩnh của biểu thức khởi tạo**. Chữ `var` không có khả năng tự truy tìm kiểu lớp cụ thể từ object runtime sau khi biểu thức đã được ép kiểu `Object`.
+What decides is the **static type of the initializer expression**. The `var` keyword cannot trace back the concrete class type from the runtime object after the expression has been cast to `Object`.
 
-### 6.3. Phương thức có hợp đồng trả về kiểu cha
+### 6.3. Methods with a supertype return contract
 
 ```java
 static Object expose(Object value) {
     return value;
 }
 
-// Trong một phương thức khác:
-// var result = expose(original); // result có kiểu Object.
-// result.answer();               // SAI: Object không có answer().
+// In another method:
+// var result = expose(original); // result has type Object.
+// result.answer();               // INVALID: Object does not have answer().
 ```
 
-Đây là đoạn minh họa chữ ký một phương thức và vài dòng gọi, không phải chương trình độc lập. Một khi API công bố kiểu trả về là `Object`, caller chỉ có thể sử dụng API của `Object` khi chưa có thao tác kiểm tra/ép kiểu khác thích hợp. Không thể đặt kiểu lớp vô danh làm kiểu trả về được viết trực tiếp trong chữ ký phương thức, vì lớp đó không có tên nguồn để khai báo.
+This snippet illustrates a method signature and a few call lines, not a standalone program. Once an API publishes its return type as `Object`, the caller can only use the `Object` API without other appropriate checking/casting operations. An anonymous class type cannot be written directly as the return type in a method signature, because that class has no source name to declare.
 
-Nếu các phương thức riêng cần được sử dụng ở **nhiều phương thức, nhiều file hoặc nhiều module**, hãy định nghĩa interface hoặc kiểu có tên rõ ràng.
+If custom methods need to be used across **multiple methods, multiple files, or multiple modules**, define an explicit interface or named type.
 
-## 7. Hai lớp vô danh có cùng thành viên vẫn là hai kiểu khác nhau
+## 7. Two Anonymous Classes with the Same Members Are Still Two Different Types
 
-Xét:
+Consider:
 
 ```java
 var first = new Object() {
@@ -265,12 +265,12 @@ var second = new Object() {
 
 System.out.println(first.label());  // A
 System.out.println(second.label()); // B
-// first = second; // SAI: hai biểu thức new tạo hai kiểu lớp vô danh riêng
+// first = second; // INVALID: the two new expressions create two distinct anonymous class types
 ```
 
-Hai lớp vô danh đều kế thừa `Object` và cùng có phương thức `label()`. Tuy nhiên, mỗi biểu thức `new Object() { ... }` khai báo một **lớp vô danh riêng**. Java có hệ kiểu danh nghĩa (*nominal typing*), không xem hai lớp tự động tương thích chỉ vì hình dạng các phương thức trùng nhau.
+Both anonymous classes extend `Object` and both have a `label()` method. However, each `new Object() { ... }` expression declares a **separate anonymous class**. Java has a **nominal typing** system and does not treat two classes as automatically compatible just because the shapes of their methods match.
 
-Vì vậy `first = second;` không phải một phép gán hợp lệ giữa hai kiểu vô danh khác nhau. Nếu muốn xử lý cả hai qua một hợp đồng chung, khai báo interface:
+Therefore `first = second;` is not a valid assignment between two different anonymous types. If you want to handle both through a common contract, declare an interface:
 
 ```java
 interface Labelled {
@@ -291,14 +291,14 @@ Labelled second = new Labelled() {
     }
 };
 
-first = second; // Hợp lệ: cả hai cùng kiểu tĩnh Labelled
+first = second; // Valid: both have static type Labelled
 ```
 
-Đoạn này chỉ minh họa khai báo interface và các câu lệnh cần đặt trong một ngữ cảnh Java phù hợp; khi đặt vào cùng tệp, cần bố trí `Labelled` và các biến trong class/phương thức hợp lệ. Ý chính: **dùng một interface có tên để biểu đạt các thao tác chung**, còn `var` thuận tiện khi chỉ cần giữ một kiểu vô danh cục bộ.
+This snippet only illustrates declaring an interface and statements that must be placed in a valid Java context; when placed in the same file, `Labelled` and the variables must be arranged in valid classes/methods. The main takeaway: **use a named interface to express shared operations**, while `var` is convenient when you only need to keep an anonymous type locally.
 
-## 8. Biểu thức điều kiện với hai lớp vô danh khác nhau
+## 8. Conditional Expressions with Two Different Anonymous Classes
 
-Trường hợp sau có vẻ mỗi nhánh đều khai báo `read()`, nhưng vẫn không cho phép gọi `read()` trên biến kết quả:
+The following case looks like each branch declares `read()`, yet still does not allow calling `read()` on the resulting variable:
 
 ```java
 boolean flag = true;
@@ -315,12 +315,12 @@ var combined = flag
             }
         };
 
-// combined.read(); // SAI: kiểu tĩnh chung không công bố read()
+// combined.read(); // INVALID: the common static type does not expose read()
 ```
 
-Ở ví dụ cụ thể này, toán tử điều kiện `?:` phải xác định **một kiểu chung** cho hai nhánh là hai lớp vô danh độc lập, cùng kế thừa `Object`. Kiểu suy luận cho `combined` là `Object`; do đó không có phương thức `read()` trong API nhìn thấy, dù object runtime ở nhánh được chọn có phương thức đó.
+In this specific example, the conditional operator `?:` must determine **a single common type** for the two branches, which are two independent anonymous classes both extending `Object`. The inferred type for `combined` is `Object`; therefore there is no `read()` method in the visible API, even though the runtime object in the chosen branch has that method.
 
-**Phương án tốt hơn khi cần cùng hành vi**:
+**A better approach when the same behavior is needed**:
 
 ```java
 interface Reader {
@@ -341,23 +341,23 @@ Reader combined = flag
             }
         };
 
-System.out.println(combined.read()); // 1 nếu flag == true
+System.out.println(combined.read()); // 1 if flag == true
 ```
 
-Hoặc để ngắn gọn hơn cho đúng một phương thức chức năng, có thể dùng `IntSupplier` có sẵn trong thư viện chuẩn:
+Or more concisely for a single functional method, you can use `IntSupplier` built into the standard library:
 
 ```java
 java.util.function.IntSupplier supplier =
         flag ? () -> 1 : () -> 2;
 
-System.out.println(supplier.getAsInt()); // 1 nếu flag == true
+System.out.println(supplier.getAsInt()); // 1 if flag == true
 ```
 
-Hai đoạn trên là **mã minh họa đặt trong ngữ cảnh Java có biến `flag` phù hợp**. Cách chọn phụ thuộc vào mục tiêu: cần một API có tên ổn định thì dùng interface; cần một hàm đơn giản và biểu diễn chức năng thì dùng functional interface/lambda.
+The two snippets above are **illustrative code placed in a Java context with an appropriate `flag` variable**. The choice depends on your goal: if you need an API with a stable name, use an interface; if you need a simple function and functional representation, use a functional interface/lambda.
 
-## 9. `var` với lớp vô danh khác với `var` gán trực tiếp lambda
+## 9. `var` with an Anonymous Class Differs from `var` Directly Assigned a Lambda
 
-Lớp vô danh tạo ra một đối tượng có kiểu lớp cụ thể:
+An anonymous class creates an object with a concrete class type:
 
 ```java
 var runnable = new Runnable() {
@@ -366,43 +366,43 @@ var runnable = new Runnable() {
         System.out.println("Hello");
     }
 };
-runnable.run(); // Hợp lệ
+runnable.run(); // Valid
 ```
 
-Nhưng đoạn này **không hợp lệ**:
+But this snippet is **invalid**:
 
 ```java
 // var runnable = () -> System.out.println("Hello");
-// LỖI BIÊN DỊCH: lambda cần một target functional interface.
+// COMPILE ERROR: a lambda needs a functional interface target.
 ```
 
-Một biểu thức lambda đứng độc lập không cung cấp kiểu đích đủ cho `var` suy luận. Khi cần lambda, hãy chỉ rõ functional interface:
+A standalone lambda expression does not provide a sufficient target type for `var` to infer. When you need a lambda, specify the functional interface explicitly:
 
 ```java
 Runnable runnable = () -> System.out.println("Hello");
 runnable.run();
 ```
 
-Hoặc cung cấp kiểu đích bằng phép ép kiểu phù hợp:
+Or provide a target type with an appropriate cast:
 
 ```java
 var runnable = (Runnable) () -> System.out.println("Hello");
 runnable.run();
 ```
 
-Ở ví dụ cuối, `runnable` được suy luận là kiểu `Runnable`, **không phải** một kiểu lớp vô danh có thêm các thành viên riêng. Trình biên dịch xử lý lambda theo hợp đồng functional interface.
+In the final example, `runnable` is inferred as type `Runnable`, **not** an anonymous class type with extra custom members. The compiler processes the lambda according to the functional interface contract.
 
-Từ Java 11, cú pháp `var` còn có thể được dùng trong **khai báo tham số lambda** với những điều kiện riêng; đó là một khả năng khác, không làm biểu thức `var function = () -> ...` tự nhiên hợp lệ. Kiến thức chính của bài này bắt đầu từ Java 10 và vẫn áp dụng trên Java hiện đại.
+Since Java 11, the `var` syntax can also be used in **lambda parameter declarations** with specific conditions; that is a different capability and does not automatically make `var function = () -> ...` valid. The core concepts of this lesson begin in Java 10 and still apply in modern Java.
 
-## 10. Phạm vi truy cập, tính bất biến và vòng đời
+## 10. Access Scope, Immutability, and Lifecycle
 
-Sự tiện lợi của `var` không thay đổi các luật thiết kế cơ bản.
+The convenience of `var` does not change fundamental design rules.
 
-**Phạm vi cục bộ.** `var` dùng cho biến cục bộ có initializer trong phương thức, constructor hoặc initializer block. Nó không hợp lệ làm kiểu khai báo của instance field, static field, tham số phương thức hoặc kiểu trả về. Do đó bạn có thể giữ kiểu vô danh trong một hàm, nhưng không dùng `var` để khai báo field công khai nhằm xuất bản kiểu ấy.
+**Local scope.** `var` is used for local variables with an initializer inside methods, constructors, or initializer blocks. It is not valid as the declared type of an instance field, static field, method parameter, or return type. Therefore you can keep an anonymous type within a method, but you cannot use `var` to declare a public field to publish that type.
 
-**Truy cập thành viên.** Có thể gọi thành viên khai báo trong lớp vô danh khi kiểu tĩnh thích hợp **và** quy tắc truy cập Java cho phép. `var` không làm một thành viên `private` của lớp khác tự trở thành public.
+**Member access.** Members declared in an anonymous class can be called when the static type is appropriate **and** Java access rules allow it. `var` does not automatically make a `private` member of another class public.
 
-**Biến vẫn mutable nếu không có `final`.** Ví dụ:
+**Variables remain mutable without `final`.** Example:
 
 ```java
 var counter = new Object() {
@@ -417,9 +417,9 @@ counter.increment();
 System.out.println(counter.value); // 1
 ```
 
-`var` không làm field `value` bất biến, không thêm cơ chế thread-safety và không tạo snapshot. Nếu cần ngăn gán lại tham chiếu, có thể viết `final var counter = new Object() { ... };`; ngay cả khi đó, trạng thái mutable bên trong object vẫn có thể đổi.
+`var` does not make the `value` field immutable, does not add thread-safety, and does not create a snapshot. If you need to prevent reassigning the reference, you can write `final var counter = new Object() { ... };`; even then, mutable state inside the object can still change.
 
-**Capture biến ngoài.** Lớp vô danh có thể truy cập local variable ở phạm vi bao ngoài khi biến đó là `final` hoặc *effectively final*:
+**Capturing outer variables.** An anonymous class can access local variables in an enclosing scope when those variables are `final` or *effectively final*:
 
 ```java
 String prefix = "ID-";
@@ -431,16 +431,16 @@ var formatter = new Object() {
 };
 
 System.out.println(formatter.format(7)); // ID-7
-// prefix = "NEW-"; // Nếu thêm phép gán này, prefix không còn effectively final.
+// prefix = "NEW-"; // If this assignment is added, prefix is no longer effectively final.
 ```
 
-Đó là quy tắc capture hiện hành của Java, không phải ngoại lệ do `var` mang lại.
+That is Java's existing capture rule, not an exception introduced by `var`.
 
-**Tên class runtime.** Compiler/JVM có thể tạo tên nội bộ cho lớp vô danh, nhưng không nên phụ thuộc vào `getClass().getName()` hoặc tên dạng `Outer$1` làm một hợp đồng ổn định. Việc đổi vị trí các khai báo hoặc công cụ build có thể làm tên sinh ra thay đổi. Khi cần nhận dạng loại đối tượng trong API, hãy sử dụng một kiểu có tên hoặc metadata nghiệp vụ rõ ràng.
+**Runtime class names.** The compiler/JVM may generate internal names for anonymous classes, but you should not rely on `getClass().getName()` or names like `Outer$1` as a stable contract. Reordering declarations or changing build tools can cause generated names to change. When you need to identify an object type in an API, use a named type or explicit business metadata.
 
-## 11. Khi nào nên dùng kỹ thuật này?
+## 11. When Should This Technique Be Used?
 
-Kỹ thuật có giá trị khi một object chỉ phục vụ **một thuật toán ngắn, trong cùng một phạm vi**, và cấu trúc của nó được nhìn thấy ngay tại khai báo:
+This technique is valuable when an object serves only **a short algorithm, within the same scope**, and its structure is immediately visible at the declaration:
 
 ```java
 var stats = new Object() {
@@ -457,32 +457,32 @@ stats.failure++;
 System.out.println(stats.total()); // 2
 ```
 
-Đoạn này minh họa cách gói một số trạng thái cục bộ với hành vi đi kèm mà vẫn truy cập được thành viên của anonymous class nhờ `var`. Nó không có nghĩa đây là lựa chọn tốt nhất cho **mọi** nhóm dữ liệu tạm: nếu chỉ cần một hoặc hai biến, dùng biến cục bộ thông thường có thể rõ hơn.
+This snippet illustrates how to bundle some local state with accompanying behavior while still accessing members of the anonymous class thanks to `var`. This does not mean it is the best choice for **every** temporary group of data: if only one or two variables are needed, using regular local variables may be clearer.
 
-Cần cân nhắc chọn một **class, record, interface hoặc một kiểu DTO có tên** khi:
+Consider choosing a **named class, record, interface, or DTO type** when:
 
-- Đối tượng phải xuất hiện trong chữ ký API hoặc được trả về và sử dụng ở nhiều nơi.
-- Nhiều implementation cần trao đổi cho nhau qua cùng một hợp đồng.
-- Cấu trúc bắt đầu có nhiều field/phương thức, logic phức tạp hoặc cần kiểm thử độc lập.
-- Cần serialization, mapping, reflection hoặc tương tác framework với metadata rõ ràng.
-- Cần sự ổn định và dễ hiểu hơn là tận dụng một kiểu không thể gọi tên trong mã nguồn.
+- The object must appear in an API signature or be returned and used in multiple places.
+- Multiple implementations need to be interchangeable through a common contract.
+- The structure starts accumulating many fields/methods, complex logic, or needs independent testing.
+- Serialization, mapping, reflection, or framework interaction with explicit metadata is needed.
+- Stability and clarity matter more than taking advantage of an unnameable type in source code.
 
-Trong Java 17+, `record` là lựa chọn phù hợp cho nhiều *data carrier* bất biến ở mức cấu trúc tham chiếu; tuy nhiên `record` cũng không tự tạo deep immutability cho mọi field chứa đối tượng mutable. Đó là một công cụ thiết kế API khác với lớp vô danh và không phải cú pháp sẵn có trong Java 10.
+In Java 17+, `record` is a suitable choice for many reference-level immutable *data carriers*; however, `record` does not automatically provide deep immutability for every field holding a mutable object. It is a different API design tool from anonymous classes and is not syntax available in Java 10.
 
-## 12. Các sai lầm dễ gặp
+## 12. Common Mistakes
 
-1. **Nghĩ `var` luôn suy luận kiểu cha**. Với initializer trực tiếp là `new Object() { ... }`, kiểu lớp vô danh được giữ, không tự hạ xuống `Object`.
-2. **Nghĩ `var` đổi kiểu theo runtime**. Java vẫn kiểm tra kiểu tĩnh ở thời điểm biên dịch. Một biến khai báo từ expression có kiểu `Object` vẫn là `Object` dù nó trỏ tới object của lớp vô danh.
-3. **Nghĩ hai anonymous class có cùng phương thức là cùng kiểu**. Mỗi biểu thức khai báo lớp vô danh mới tạo một kiểu riêng; không thể gán qua lại chỉ dựa vào cấu trúc thành viên giống nhau.
-4. **Đánh đồng anonymous class với lambda**. Lớp vô danh có phần thân class và có thể chứa thêm thành viên; lambda là một biểu thức cần target functional interface, không thể gán trực tiếp cho `var` khi thiếu kiểu đích.
-5. **Trả object qua phương thức kiểu `Object` rồi mong `var` khôi phục thành viên riêng**. `var result = methodReturningObject();` suy luận `Object` từ **kiểu trả về khai báo**, không từ class runtime.
-6. **Dùng kiểu vô danh cho API dài hạn**. Kiểu không có tên phù hợp trong phạm vi cục bộ; một API cần công bố khả năng nên dùng interface/class có tên.
-7. **Quên các quy tắc visibility và effectively final**. `var` không thay đổi quyền truy cập hoặc các quy tắc capture biến của anonymous class.
-8. **Dựa vào tên class compiler sinh ra**. Tên như `$1` không phải cách định danh nghiệp vụ hoặc một hợp đồng API an toàn.
+1. **Thinking `var` always infers the supertype.** With a direct initializer of `new Object() { ... }`, the anonymous class type is preserved, not automatically downgraded to `Object`.
+2. **Thinking `var` changes types at runtime.** Java still performs static type checking at compile time. A variable declared from an expression of type `Object` remains `Object` even when it points to an instance of an anonymous class.
+3. **Thinking two anonymous classes with the same methods are the same type.** Each anonymous class declaration expression creates a new distinct type; they cannot be assigned back and forth merely based on matching member structures.
+4. **Equating anonymous classes with lambdas.** An anonymous class has a class body and can contain additional members; a lambda is an expression that requires a functional interface target and cannot be directly assigned to `var` without a target type.
+5. **Returning an object through a method of type `Object` and expecting `var` to recover custom members.** `var result = methodReturningObject();` infers `Object` from the **declared return type**, not from the runtime class.
+6. **Using an anonymous type for a long-lived API.** An unnameable type fits a local scope; an API that needs to publish capabilities should use a named interface/class.
+7. **Forgetting visibility and effectively final rules.** `var` does not alter the access permissions or variable capture rules of anonymous classes.
+8. **Relying on compiler-generated class names.** Names such as `$1` are neither business identifiers nor a safe API contract.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Câu 1.** Vì sao đoạn này hợp lệ?
+**Question 1.** Why is this snippet valid?
 
 ```java
 var item = new Object() {
@@ -493,9 +493,9 @@ var item = new Object() {
 System.out.println(item.code());
 ```
 
-**Đáp án:** `var` giữ kiểu tĩnh của lớp vô danh trực tiếp tạo bởi initializer; compiler biết phương thức `code()`.
+**Answer:** `var` preserves the static type of the anonymous class directly created by the initializer; the compiler knows the `code()` method.
 
-**Câu 2.** Vì sao đoạn sau không biên dịch dù object có cùng nội dung?
+**Question 2.** Why does the following snippet fail to compile even though the object has the same contents?
 
 ```java
 Object item = new Object() {
@@ -503,31 +503,31 @@ Object item = new Object() {
         return "A1";
     }
 };
-// item.code(); // lỗi
+// item.code(); // error
 ```
 
-**Đáp án:** Biến có kiểu tĩnh `Object`, và `Object` không công bố `code()`.
+**Answer:** The variable has static type `Object`, and `Object` does not expose `code()`.
 
-**Câu 3.** Với `var next = item;` nếu `item` có kiểu tĩnh lớp vô danh, `next` có dùng được thành viên riêng của lớp đó không?
+**Question 3.** With `var next = item;`, if `item` has the static type of an anonymous class, can `next` use custom members of that class?
 
-**Đáp án:** Có, nếu thành viên được truy cập hợp lệ, vì kiểu initializer `item` đã là kiểu lớp vô danh ấy.
+**Answer:** Yes, if the member is legally accessible, because the type of the initializer `item` is already that anonymous class type.
 
-**Câu 4.** Hai biểu thức `new Object() { int id() { return 1; } }` đặt ở hai vị trí có cùng kiểu không?
+**Question 4.** Do two `new Object() { int id() { return 1; } }` expressions placed in two locations have the same type?
 
-**Đáp án:** Không. Chúng tạo hai kiểu lớp vô danh riêng dù cùng tên và chữ ký phương thức.
+**Answer:** No. They create two separate anonymous class types despite having the same method name and signature.
 
-**Câu 5.** `var consumer = (Runnable) () -> System.out.println("go");` có hợp lệ không, và kiểu suy luận là gì?
+**Question 5.** Is `var consumer = (Runnable) () -> System.out.println("go");` valid, and what is the inferred type?
 
-**Đáp án:** Hợp lệ vì phép ép kiểu cung cấp target functional interface cho lambda. Kiểu của biến là `Runnable`.
+**Answer:** Valid because the cast provides a functional interface target for the lambda. The type of the variable is `Runnable`.
 
-**Câu 6.** Muốn trả một đối tượng hỗ trợ `total()` qua API mà caller có thể gọi trực tiếp `total()`, nên công bố kiểu nào?
+**Question 6.** If you want to return an object supporting `total()` through an API so the caller can invoke `total()` directly, what type should be published?
 
-**Đáp án:** Định nghĩa một interface/class/record có tên với hợp đồng thích hợp, thay vì trả đối tượng lớp vô danh dưới kiểu `Object`.
+**Answer:** Define a named interface/class/record with an appropriate contract, instead of returning an anonymous class object under type `Object`.
 
-## Tham khảo chính thức, vẫn có hiệu lực
+## Official References Still in Effect
 
-- [OpenJDK — JEP 286: Local-Variable Type Inference](https://openjdk.org/jeps/286): đặc tả tính năng `var` từ Java 10, bao gồm trường hợp kiểu không thể gọi tên như anonymous class.
-- [OpenJDK — Local Variable Type Inference FAQ](https://openjdk.org/projects/amber/guides/lvti-faq): `var` chỉ suy luận từ initializer, Java vẫn có kiểu tĩnh.
-- [OpenJDK — Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): cách dùng `var` rõ ràng, tránh tạo kiểu khó hiểu.
-- [Java Language Specification — ```14.4 Local Variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): khai báo biến cục bộ và quy tắc suy luận kiểu.
-- [Java Language Specification — ```15.9.5 Anonymous Class Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.9.5): khai báo lớp vô danh và thành viên của nó.
+- [OpenJDK — JEP 286: Local-Variable Type Inference](https://openjdk.org/jeps/286): specification of the `var` feature since Java 10, including non-denotable types such as anonymous classes.
+- [OpenJDK — Local Variable Type Inference FAQ](https://openjdk.org/projects/amber/guides/lvti-faq): `var` infers only from the initializer; Java remains statically typed.
+- [OpenJDK — Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): how to use `var` clearly and avoid creating confusing types.
+- [Java Language Specification — ```14.4 Local Variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): local variable declarations and type inference rules.
+- [Java Language Specification — ```15.9.5 Anonymous Class Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.9.5): anonymous class declarations and their members.

@@ -1,17 +1,17 @@
-# EdDSA theo RFC 8032 — Ed25519, Ed448 và API Java 15+
+# EdDSA per RFC 8032 — Ed25519, Ed448, and Java 15+ APIs
 
-## 1. EdDSA là gì và dùng để làm gì?
+## 1. What Is EdDSA and What Is It Used For?
 
-**EdDSA (Edwards-curve Digital Signature Algorithm)** là họ thuật toán **chữ ký số bất đối xứng** dựa trên đường cong Edwards, được mô tả trong **RFC 8032 (2017)**. Java 15 bổ sung hỗ trợ EdDSA trong Java Cryptography Architecture (JCA) thông qua **JEP 339**. Các thuật toán và API này **vẫn được sử dụng trong Java hiện hành**, không phải tính năng preview hay legacy.
+**EdDSA (Edwards-curve Digital Signature Algorithm)** is a family of **asymmetric digital signature** algorithms specified in **RFC 8032 (2017)**. Java 15 added EdDSA support to the Java Cryptography Architecture (JCA) through **JEP 339**. These algorithms and APIs **remain actively used in modern Java**, and are neither preview nor legacy features.
 
-Một ứng dụng dùng EdDSA để:
+An application uses EdDSA to:
 
-1. Sinh cặp khóa: **private key** để ký và **public key** để kiểm tra chữ ký.
-2. Ký **đúng dãy byte** của một thông điệp bằng private key.
-3. Cho người nhận dùng public key và cùng thông điệp để xác minh tính hợp lệ của chữ ký.
+1. Generate a key pair: a **private key** for signing and a **public key** for verifying signatures.
+2. Sign the **exact byte sequence** of a message using the private key.
+3. Let the recipient use the public key and the same message to verify the signature's validity.
 
 ~~~text
-Bên ký                                     Bên kiểm tra
+Signer                                     Verifier
 PrivateKey ─┐
             ├─ EdDSA.Sign(message) ──► signature
 message ────┘                              │
@@ -24,100 +24,100 @@ message ────┘                              │
                                         true / false
 ~~~
 
-Nếu thông điệp thay đổi, chữ ký không còn xác minh thành công đối với thông điệp mới (trừ khi có tình huống không an toàn ngoài mô hình chuẩn). Nếu dùng sai public key, chữ ký cũng không hợp lệ.
+If the message changes, the signature no longer verifies against the new message (barring insecure scenarios outside the standard model). If the wrong public key is used, the signature is also invalid.
 
-**Giới hạn rất quan trọng:** chữ ký số **không mã hóa dữ liệu** và **không giữ bí mật** nội dung. Việc kiểm tra trả `true` chứng tỏ chữ ký khớp với một public key, nhưng **không tự chứng minh public key đó thuộc về người được tuyên bố**. Public key cần được xác thực bằng chứng chỉ, danh sách khóa đáng tin, fingerprint an toàn hoặc cơ chế thiết lập niềm tin tương ứng.
+**Crucial limitation:** a digital signature **does not encrypt data** and **does not keep content confidential**. A verification result returning `true` proves the signature matches a public key, but **does not by itself prove that the public key belongs to the claimed party**. The public key must be authenticated via certificates, a trusted key list, a secure fingerprint, or an appropriate trust-establishment mechanism.
 
-## 2. Hai bộ tham số chính của RFC 8032
+## 2. The Two Primary Parameter Sets of RFC 8032
 
-| Thuộc tính | Ed25519 | Ed448 |
+| Property | Ed25519 | Ed448 |
 | --- | --- | --- |
-| Đường cong | `edwards25519` | `edwards448` |
-| Mức bảo mật ước lượng | Khoảng 128 bit | Khoảng 224 bit |
-| Public key **raw** theo RFC | 32 byte | 57 byte |
-| Private seed **raw** theo RFC | 32 byte | 57 byte |
-| Chữ ký raw theo RFC | **64 byte** | **114 byte** |
-| Hàm băm cốt lõi | SHA-512 | SHAKE256 |
-| Tình huống sử dụng | Chữ ký hiệu quả, được hỗ trợ rộng | Nhu cầu mức bảo mật cao hơn, cần kiểm tra tương thích hệ sinh thái |
+| Curve | `edwards25519` | `edwards448` |
+| Estimated security level | About 128 bits | About 224 bits |
+| **Raw** public key per RFC | 32 bytes | 57 bytes |
+| **Raw** private seed per RFC | 32 bytes | 57 bytes |
+| Raw signature per RFC | **64 bytes** | **114 bytes** |
+| Core hash function | SHA-512 | SHAKE256 |
+| Use case | Efficient signatures, widely supported | Higher classical security requirements; check ecosystem compatibility |
 
-Độ dài `PublicKey.getEncoded()` trong Java **không nhất thiết bằng** 32 hoặc 57 byte, vì `getEncoded()` thường trả **SubjectPublicKeyInfo DER/X.509**, có header và mã nhận diện thuật toán. Tương tự, `PrivateKey.getEncoded()` thường ở dạng **PKCS#8 DER**, **không phải** private seed raw dài 32/57 byte.
+The length of `PublicKey.getEncoded()` in Java **is not necessarily equal** to 32 or 57 bytes, because `getEncoded()` typically returns **SubjectPublicKeyInfo DER/X.509**, which includes headers and algorithm identifiers. Likewise, `PrivateKey.getEncoded()` is typically in **PKCS#8 DER** format, **not** a 32-byte or 57-byte raw private seed.
 
-RFC 8032 dùng các phương pháp sinh chữ ký có tính **deterministic**: với **cùng khóa, cùng byte thông điệp, cùng biến thể/context**, chữ ký giống nhau. Vì vậy không cần tự cung cấp một số ngẫu nhiên mới cho **mỗi lần ký** như một số cơ chế chữ ký khác. Tuy nhiên **quá trình sinh khóa vẫn phải dùng nguồn ngẫu nhiên mật mã an toàn**.
+RFC 8032 uses **deterministic** signature generation: for the **same key, same message bytes, and same variant/context**, the signature is identical. Therefore, you do not need to supply a fresh random number for **each signing operation** as required by some other signature schemes. However, **key generation must still use a cryptographically secure random source**.
 
-**Đừng nhầm:** `Ed25519`/`Ed448` là chữ ký số. `X25519`/`X448` (RFC 7748) là họ thao tác thỏa thuận khóa, **không** dùng thay `Ed25519`/`Ed448` trong `Signature`. Chúng có liên hệ đường cong nhưng vai trò, cách biểu diễn khóa và protocol khác nhau.
+**Do not confuse them:** `Ed25519`/`Ed448` are digital signatures. `X25519`/`X448` (RFC 7748) belong to the key agreement family and are **not** used in place of `Ed25519`/`Ed448` in `Signature`. They share related curves, but their roles, key representations, and protocols differ.
 
-## 3. RFC 8032 định nghĩa những biến thể nào?
+## 3. Which Variants Does RFC 8032 Define?
 
-RFC 8032 không chỉ có hai cái tên Ed25519 và Ed448; còn mô tả **pure**, **context** và **prehash**. Khác biệt này là một phần của **định nghĩa chữ ký**, không chỉ là dữ liệu kèm theo.
+RFC 8032 does not define only the two names Ed25519 and Ed448; it also specifies **pure**, **context**, and **prehash** modes. These differences are part of the **signature definition**, not merely accompanying metadata.
 
-| Chế độ RFC 8032 | Đường cong | Cách xử lý thông điệp/context |
+| RFC 8032 Mode | Curve | Message / context handling |
 | --- | --- | --- |
-| **Ed25519 (pure)** | edwards25519 | Ký thông điệp theo chế độ thông thường, không có context |
-| **Ed25519ctx** | edwards25519 | Có context và phân tách miền (*domain separation*) |
-| **Ed25519ph** | edwards25519 | Chế độ **prehash** có phân tách miền, dùng SHA-512 cho tiền băm |
-| **Ed448** | edwards448 | Pure Ed448; có cơ chế context (có thể rỗng) |
-| **Ed448ph** | edwards448 | Prehash bằng SHAKE256 với thông số của RFC 8032 và context tương ứng |
+| **Ed25519 (pure)** | edwards25519 | Signs the message in standard mode without a context |
+| **Ed25519ctx** | edwards25519 | Includes a context and *domain separation* |
+| **Ed25519ph** | edwards25519 | **Prehash** mode with domain separation, using SHA-512 for prehashing |
+| **Ed448** | edwards448 | Pure Ed448; has a context mechanism (may be empty) |
+| **Ed448ph** | edwards448 | Prehash using SHAKE256 with RFC 8032 parameters and corresponding context |
 
-### 3.1. Pure Ed25519 so với Ed25519ctx
+### 3.1. Pure Ed25519 vs. Ed25519ctx
 
-Context là một dãy **byte** có độ dài tối đa **255 byte** nhằm phân tách các mục đích sử dụng một khóa, ví dụ một miền ứng dụng như `"app:invoice:v1"`. Context **không phải** một phần văn bản tự động nối vào message: RFC định nghĩa cách đưa nó vào tính toán mật mã với tiền tố phân tách miền.
+A context is a **byte** sequence of up to **255 bytes** used to separate different uses of a key, such as an application domain like `"app:invoice:v1"`. The context **is not** plain text simply concatenated onto the message: the RFC defines how it is incorporated into the cryptographic computation with a domain separation prefix.
 
-Với Ed25519, chế độ **không có context** và chế độ **có context rỗng** không nên bị đánh đồng: API Java phân biệt *không cung cấp context* với *cung cấp byte array rỗng*. Đừng đổi giữa pure Ed25519 và Ed25519ctx một cách ngẫu nhiên.
+For Ed25519, the **no-context** mode and the **empty-context** mode must not be equated: the Java API distinguishes *providing no context* from *providing an empty byte array*. Do not switch arbitrarily between pure Ed25519 and Ed25519ctx.
 
-**Bên ký và bên xác minh phải thống nhất từng byte context**. Nếu bên ký dùng `"app:invoice:v1"`, bên xác minh lại dùng `"app:invoice:v2"` thì kiểm tra sẽ không thành công.
+**The signer and verifier must agree on every byte of the context**. If the signer uses `"app:invoice:v1"` and the verifier uses `"app:invoice:v2"`, verification will fail.
 
-### 3.2. Prehash không giống tự gọi SHA-512 rồi ký pure
+### 3.2. Prehash Is Not Calling SHA-512 Yourself and Signing Pure
 
-`Ed25519ph` và `Ed448ph` dùng cơ chế tiền băm **được quy định trong RFC 8032**, đồng thời thay đổi phần phân tách miền so với pure. Vì vậy:
+`Ed25519ph` and `Ed448ph` use the prehashing mechanism **specified in RFC 8032**, which also alters domain separation compared to pure mode. Therefore:
 
 ~~~text
 Ed25519ph(message)  ≠  Ed25519(SHA-512(message))
 ~~~
 
-Không tự viết:
+Do not write:
 
 ~~~java
-// KHÔNG thay Ed25519ph bằng cách tự SHA-512 rồi dùng Ed25519 pure:
+// DO NOT replace Ed25519ph by calling SHA-512 yourself and using pure Ed25519:
 // byte[] digest = MessageDigest.getInstance("SHA-512").digest(message);
 // signer.update(digest);
 ~~~
 
-Hãy dùng `EdDSAParameterSpec(true)` với `Signature` được hỗ trợ. Sau đó truyền **message gốc** cho `update(...)`; provider thực hiện tiền băm và domain separation theo đúng biến thể RFC.
+Use `EdDSAParameterSpec(true)` with a supported `Signature` instance. Then pass the **original message** to `update(...)`; the provider performs prehashing and domain separation according to the RFC variant.
 
-Nếu protocol của bạn chỉ yêu cầu **Ed25519 pure**, nên dùng pure; không thêm context hoặc bật prehash tùy tiện vì sẽ phá tương thích với verifier đã triển khai.
+If your protocol only requires **pure Ed25519**, use pure mode; do not add a context or enable prehash arbitrarily, as doing so will break compatibility with existing verifiers.
 
-## 4. Quy trình ký/xác minh ở mức khái niệm
+## 4. Conceptual Signing/Verification Process
 
-RFC 8032 quy định đầy đủ phép toán điểm trên đường cong và cách mã hóa; ý tưởng chính:
+RFC 8032 specifies the full curve point operations and encoding rules; the main idea is:
 
-1. Từ **private seed**, tính thông tin khóa và public point `A`.
-2. Dùng giá trị dẫn xuất từ private seed, thông điệp và domain separation để tạo một scalar `r` theo cách **deterministic**, rồi tính điểm `R = [r]B`.
-3. Tính một **challenge** phụ thuộc `R`, public key `A` và thông điệp.
-4. Tính scalar `S` theo khóa và challenge, tạo chữ ký dạng **`ENC(R) || ENC(S)`**.
-5. Verifier giải mã/kiểm tra dữ liệu chữ ký và public key theo RFC, rồi xác minh quan hệ điểm trên đường cong.
+1. From the **private seed**, derive key material and the public point `A`.
+2. Using values derived from the private seed, message, and domain separation, deterministically compute a scalar `r`, then compute the point `R = [r]B`.
+3. Compute a **challenge** depending on `R`, public key `A`, and the message.
+4. Compute scalar `S` from the key and challenge, forming the signature **`ENC(R) || ENC(S)`**.
+5. The verifier decodes and validates the signature bytes and public key per the RFC, then verifies the curve point equation.
 
-`B` là base point, `ENC` là định dạng mã hóa quy định trong RFC, `||` là phép nối byte. Các biến thể Ed25519/Ed448 có hàm băm, prehash và domain separation **khác nhau**; phần mô tả trên là sơ đồ để hiểu, **không phải thuật toán tự cài đặt đầy đủ**.
+`B` is the base point, `ENC` is the encoding format defined in the RFC, and `||` denotes byte concatenation. Ed25519 and Ed448 variants use **different** hash functions, prehash rules, and domain separation; the outline above is a conceptual diagram, **not a complete algorithm to implement yourself**.
 
-**Không tự triển khai số học đường cong hoặc xác minh bằng vài phép toán BigInteger trong code nghiệp vụ.** Hãy dùng JCA/JCE và provider được bảo trì, kiểm tra test vector chuẩn và phiên bản runtime. Các chi tiết về canonical encoding, điểm không hợp lệ, scalar range và các kiểm tra chữ ký có tác động trực tiếp đến bảo mật.
+**Do not implement curve arithmetic or verification with ad-hoc `BigInteger` operations in business code.** Use JCA/JCE and a maintained provider, verified against standard test vectors and your runtime version. Details concerning canonical encoding, invalid points, scalar ranges, and signature checks have direct security consequences.
 
-## 5. Java 15+ cung cấp những API nào?
+## 5. What APIs Does Java 15+ Provide?
 
-Trong JCA, tên thuật toán chuẩn gồm:
+In JCA, standard algorithm names and related classes include:
 
-| API | Sử dụng | Ví dụ |
+| API | Purpose | Example |
 | --- | --- | --- |
-| `KeyPairGenerator` | Sinh cặp khóa | `getInstance("Ed25519")` hoặc `getInstance("Ed448")` |
-| `Signature` | Ký và xác minh | `getInstance("Ed25519")` / `getInstance("Ed448")` |
-| `KeyFactory` | Khôi phục khóa từ `KeySpec` | `getInstance("Ed25519")` |
-| `NamedParameterSpec` | Chọn tham số của đường cong | `NamedParameterSpec.ED25519`, `NamedParameterSpec.ED448` |
-| `EdDSAParameterSpec` | Chọn prehash/context | `new EdDSAParameterSpec(false, context)` |
-| `EdECPrivateKeySpec` / `EdECPublicKeySpec` | Dạng spec của khóa EdDSA | Dùng khi thực sự cần chuyển cấu trúc khóa theo RFC |
-| `X509EncodedKeySpec` | Khôi phục public key đã encode dạng X.509/SPKI | `KeyFactory.generatePublic(...)` |
-| `PKCS8EncodedKeySpec` | Khôi phục private key đã encode dạng PKCS#8 | `KeyFactory.generatePrivate(...)` |
+| `KeyPairGenerator` | Generate a key pair | `getInstance("Ed25519")` or `getInstance("Ed448")` |
+| `Signature` | Sign and verify | `getInstance("Ed25519")` / `getInstance("Ed448")` |
+| `KeyFactory` | Reconstruct keys from a `KeySpec` | `getInstance("Ed25519")` |
+| `NamedParameterSpec` | Select curve parameters | `NamedParameterSpec.ED25519`, `NamedParameterSpec.ED448` |
+| `EdDSAParameterSpec` | Configure prehash/context | `new EdDSAParameterSpec(false, context)` |
+| `EdECPrivateKeySpec` / `EdECPublicKeySpec` | Spec representations for EdDSA keys | Used when RFC-level key structure conversion is genuinely needed |
+| `X509EncodedKeySpec` | Reconstruct X.509/SPKI-encoded public keys | `KeyFactory.generatePublic(...)` |
+| `PKCS8EncodedKeySpec` | Reconstruct PKCS#8-encoded private keys | `KeyFactory.generatePrivate(...)` |
 
-Tên `"EdDSA"` cũng tồn tại để chọn họ thuật toán; với protocol rõ ràng, **ưu tiên `"Ed25519"` hoặc `"Ed448"`** nhằm tránh sự mơ hồ trong lựa chọn đường cong. Hỗ trợ thuật toán có thể phụ thuộc vào JDK/provider, môi trường bảo mật và HSM; ứng dụng cần kiểm tra provider mà mình thực sự sử dụng.
+The name `"EdDSA"` also exists to select the algorithm family; for a well-defined protocol, **prefer `"Ed25519"` or `"Ed448"`** to avoid ambiguity in curve selection. Algorithm support may depend on the JDK/provider, security environment, and HSM; applications must verify the provider actually used.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -137,13 +137,13 @@ verifier.update(data);
 boolean valid = verifier.verify(signatureBytes);
 ~~~
 
-Đây là **đoạn mã minh họa có các import nhưng không có class/main độc lập**; chương trình hoàn chỉnh ở mục 8 có thể biên dịch/chạy trực tiếp.
+This is an **illustrative snippet with imports but no standalone class/main**; the complete runnable program in Section 8 can be compiled and executed directly.
 
-**Lưu ý thời điểm cấu hình:** nếu cần `EdDSAParameterSpec`, hãy cấu hình thống nhất cả phía ký lẫn xác minh. Trong ví dụ Java bên dưới, `Signature.setParameter(params)` được gọi trước `initSign` hoặc `initVerify`, sau đó mới gọi `update` và `sign`/`verify`.
+**Note on configuration order:** if `EdDSAParameterSpec` is needed, configure it consistently on both signing and verification sides. In the Java examples below, `Signature.setParameter(params)` is called before `initSign` or `initVerify`, followed by `update` and `sign`/`verify`.
 
-## 6. Dùng `EdDSAParameterSpec` cho context/prehash
+## 6. Using `EdDSAParameterSpec` for Context and Prehash
 
-### 6.1. Pure Ed25519: không cần setParameter
+### 6.1. Pure Ed25519: No `setParameter` Needed
 
 ~~~java
 Signature signer = Signature.getInstance("Ed25519");
@@ -152,9 +152,9 @@ signer.update(message);
 byte[] signature = signer.sign();
 ~~~
 
-Đoạn này giả định `privateKey` và `message` đã tồn tại, lần ký là pure Ed25519. Không đặt context, không bật prehash.
+This snippet assumes `privateKey` and `message` already exist, and the signing operation is pure Ed25519. No context is set and prehash is not enabled.
 
-### 6.2. Ed25519ctx: context cụ thể
+### 6.2. Ed25519ctx: Specific Context
 
 ~~~java
 byte[] context = "app:invoice:v1".getBytes(StandardCharsets.UTF_8);
@@ -167,11 +167,11 @@ signer.update(message);
 byte[] signature = signer.sign();
 ~~~
 
-Bên kiểm tra phải dùng **chính cùng `EdDSAParameterSpec(false, context)`**. Việc dùng context khác, kể cả chỉ thay một byte, khiến chữ ký không còn hợp lệ theo cấu hình đó.
+The verifier must use the **exact same `EdDSAParameterSpec(false, context)`**. Using a different context, even differing by a single byte, causes verification to fail under that configuration.
 
-Context dài tối đa **255 byte**, không phải 255 ký tự Java. Ví dụ một emoji UTF-8 chiếm bốn byte. `EdDSAParameterSpec` sao chép mảng context khi nhận tham số, nhưng ứng dụng vẫn cần lưu/biết đúng context tại bên nhận.
+The context maximum length is **255 bytes**, not 255 Java characters. For example, a single UTF-8 emoji takes four bytes. `EdDSAParameterSpec` copies the context array when constructed, yet the application still needs to retain or know the exact context on the receiving side.
 
-### 6.3. Ed25519ph: bật prehash
+### 6.3. Ed25519ph: Enabling Prehash
 
 ~~~java
 EdDSAParameterSpec params = new EdDSAParameterSpec(true);
@@ -179,28 +179,28 @@ EdDSAParameterSpec params = new EdDSAParameterSpec(true);
 Signature signer = Signature.getInstance("Ed25519");
 signer.setParameter(params);
 signer.initSign(privateKey);
-signer.update(message);  // đưa thông điệp GỐC, không tự SHA-512 trước
+signer.update(message);  // pass the ORIGINAL message, do not pre-compute SHA-512
 byte[] signature = signer.sign();
 ~~~
 
-`new EdDSAParameterSpec(true)` chọn chế độ prehash. Kết quả không thể được xác minh bằng `Signature.getInstance("Ed25519")` ở pure mode.
+`new EdDSAParameterSpec(true)` selects prehash mode. The resulting signature cannot be verified by `Signature.getInstance("Ed25519")` in pure mode.
 
-**Phân biệt constructor:**
+**Constructor distinctions:**
 
-- `new EdDSAParameterSpec(false)`: pure mode, không có context.
-- `new EdDSAParameterSpec(false, new byte[0])`: **có context rỗng**; với Ed25519, đó là dạng contextualized, không được coi là mặc nhiên giống pure.
-- `new EdDSAParameterSpec(true)`: prehash không cung cấp context.
-- `new EdDSAParameterSpec(true, context)`: prehash cộng context.
+- `new EdDSAParameterSpec(false)`: pure mode, no context.
+- `new EdDSAParameterSpec(false, new byte[0])`: **has an empty context**; for Ed25519, that is the contextualized variant and must not be assumed identical to pure mode.
+- `new EdDSAParameterSpec(true)`: prehash without a context.
+- `new EdDSAParameterSpec(true, context)`: prehash with a context.
 
-Một số ứng dụng giao thức không cho phép mọi mode. **Hãy theo tiêu chuẩn protocol ở hai bên**, không bật chế độ chỉ vì JCA hỗ trợ.
+Some protocol applications do not allow all modes. **Follow the protocol standard on both sides**, rather than enabling a mode solely because JCA supports it.
 
-## 7. Byte của khóa và định dạng trao đổi
+## 7. Key Bytes and Exchange Formats
 
-`KeyPair.getPrivate()` và `getPublic()` trả các đối tượng khóa; byte của một đối tượng khóa do JCA encode thông thường là **ASN.1/DER** theo các cấu trúc khác với biểu diễn raw trong RFC 8032.
+`KeyPair.getPrivate()` and `getPublic()` return key objects; the bytes produced by standard JCA key encoding are typically **ASN.1/DER** structures that differ from the raw representations in RFC 8032.
 
 ~~~java
-byte[] publicDer = pair.getPublic().getEncoded();   // thường X.509/SPKI
-byte[] privateDer = pair.getPrivate().getEncoded(); // thường PKCS#8
+byte[] publicDer = pair.getPublic().getEncoded();   // typically X.509/SPKI
+byte[] privateDer = pair.getPrivate().getEncoded(); // typically PKCS#8
 
 KeyFactory factory = KeyFactory.getInstance("Ed25519");
 PublicKey restoredPublic = factory.generatePublic(
@@ -209,30 +209,30 @@ PrivateKey restoredPrivate = factory.generatePrivate(
         new PKCS8EncodedKeySpec(privateDer));
 ~~~
 
-Nếu đang trao đổi với SSH, JOSE/COSE, OpenSSH hoặc một thư viện khác, **định dạng key container do protocol quy định** có thể không giống `getEncoded()` của JCA. Đừng mặc định khóa public Ed25519 raw 32 byte là một `X509EncodedKeySpec` hợp lệ, cũng không coi private seed raw 32 byte là PKCS#8.
+When interoperating with SSH, JOSE/COSE, OpenSSH, or another library, the **key container format defined by the protocol** may differ from JCA's `getEncoded()`. Do not assume a raw 32-byte Ed25519 public key is a valid `X509EncodedKeySpec`, nor treat a raw 32-byte private seed as PKCS#8.
 
-JCA còn có `EdECPrivateKeySpec` và `EdECPublicKeySpec` để làm việc với các thành phần EdDSA ở dạng đặc thù. Phần chương trình dưới đây dùng cả hai khi kiểm chứng test vector RFC 8032:
+JCA also provides `EdECPrivateKeySpec` and `EdECPublicKeySpec` for working with EdDSA key components directly. The complete program below uses both when verifying the RFC 8032 test vector:
 
-- `EdECPrivateKeySpec(NamedParameterSpec.ED25519, seed32)` nhận **raw private seed**.
-- `EdECPublicKeySpec` cần một `EdECPoint(xOdd, y)`, trong đó `xOdd` là parity của x và `y` là tọa độ y. Public key nén RFC là định dạng **little-endian**, có bit dấu của x. **Không đưa nguyên 32 byte nén vào `BigInteger` big-endian** nếu chưa đổi đúng format.
-- Cách chuyển raw key là thao tác liên thông định dạng **dễ sai**. Trong dự án thông thường nên ưu tiên encode/parse bằng thư viện/provider tương thích chuẩn, với test vector và kiểm tra input nghiêm ngặt.
+- `EdECPrivateKeySpec(NamedParameterSpec.ED25519, seed32)` accepts a **raw private seed**.
+- `EdECPublicKeySpec` requires an `EdECPoint(xOdd, y)`, where `xOdd` is the parity of `x` and `y` is the y-coordinate. The RFC compressed public key is in **little-endian** format with the sign bit of `x`. **Do not pass the raw 32 compressed bytes directly into a big-endian `BigInteger`** without converting the format properly.
+- Raw key conversion is an interoperability operation that is **easy to get wrong**. In typical projects, prefer encoding and parsing with standards-compliant libraries/providers, backed by test vectors and strict input validation.
 
-**Bảo mật khóa riêng:** `privateDer` và raw seed là dữ liệu bí mật. Không ghi log, không commit vào repository, không đưa vào response, không dùng seed test vector làm khóa sản xuất. Với hệ thống thực tế cần khóa được tạo/quản lý trong keystore, secret manager hoặc HSM tùy mô hình đe dọa; đôi khi private key **không xuất được** bằng `getEncoded()`.
+**Private key security:** `privateDer` and the raw seed are secret material. Never log them, commit them to a repository, expose them in responses, or use a test vector seed as a production key. Real-world systems require keys generated and managed in a keystore, secret manager, or HSM depending on the threat model; sometimes private keys are **non-exportable** via `getEncoded()`.
 
-## 8. Chương trình hoàn chỉnh: ký, verify, context, prehash và test vector RFC 8032
+## 8. Complete Program: Sign, Verify, Context, Prehash, and RFC 8032 Test Vector
 
-Lưu đúng file **`EdDSARfc8032Demo.java`**, encoding UTF-8. Chương trình chạy offline, không dùng thư viện bên ngoài, không gửi dữ liệu lên mạng. Đoạn sinh khóa ở đây **chỉ dành cho minh họa**; môi trường sản xuất phải có quản lý key riêng.
+Save as **`EdDSARfc8032Demo.java`**, UTF-8 encoding. The program runs offline, uses no external libraries, and sends no network traffic. Key generation here is **for demonstration only**; production environments must have dedicated key management.
 
-Ví dụ thực hiện:
+The example demonstrates:
 
-1. Sinh khóa Ed25519, ký message UTF-8, xác minh thành công.
-2. Chứng minh sửa message hoặc thay public key làm verify thất bại.
-3. Chứng minh cùng khóa + cùng message cho **chữ ký deterministic**.
-4. Khôi phục khóa từ X.509/SPKI và PKCS#8 rồi ký/verify lại.
-5. Ký Ed25519ctx, thử đúng/sai context.
-6. Ký Ed25519ph; kiểm chứng pure verifier không xác minh được chữ ký ph.
-7. Ký và verify Ed448, đối chiếu độ dài chữ ký.
-8. So khớp chữ ký **Ed25519 test vector với message rỗng** trong RFC 8032 `7.1 và xác minh nó bằng public key raw của chính vector.
+1. Generating an Ed25519 key pair, signing a UTF-8 message, and verifying successfully.
+2. Proving that modifying the message or substituting the public key causes verification to fail.
+3. Proving that the same key + same message produce a **deterministic signature**.
+4. Restoring keys from X.509/SPKI and PKCS#8 and signing/verifying again.
+5. Signing with Ed25519ctx and testing matching vs. mismatched contexts.
+6. Signing with Ed25519ph; verifying that a pure verifier cannot verify a prehash signature.
+7. Signing and verifying with Ed448 and checking signature length.
+8. Matching the **Ed25519 empty-message test vector** from RFC 8032 section 7.1 and verifying it using the vector's raw public key.
 
 ~~~java
 import java.math.BigInteger;
@@ -294,8 +294,8 @@ public class EdDSARfc8032Demo {
         System.out.println("ed448Valid=" +
                 verify("Ed448", ed448.getPublic(), message, ed448Sig, null));
 
-        // Test vector RFC 8032, section 7.1: Ed25519, message empty.
-        // Đây là seed PUBLIC trong RFC để KIỂM THỬ, tuyệt đối không dùng production.
+        // RFC 8032 test vector, section 7.1: Ed25519, empty message.
+        // This is a PUBLIC seed from the RFC for TESTING only; never use in production.
         byte[] rfcSeed = hex(
                 "9d61b19deffd5a60ba844af492ec2cc4" +
                 "4449c5697b326919703bac031cae7f60");
@@ -389,14 +389,14 @@ public class EdDSARfc8032Demo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac --release 17 -encoding UTF-8 EdDSARfc8032Demo.java
 java EdDSARfc8032Demo
 ~~~
 
-Chương trình cũng biên dịch thành công với `javac --release 15`. Đầu ra **chính xác**, đã kiểm chứng trên JDK 24 (không in byte khóa, chữ ký sinh ngẫu nhiên hoặc fingerprint biến đổi giữa các lần chạy):
+The program also compiles cleanly with `javac --release 15`. **Exact** output, verified on JDK 24 (without printing random key bytes, random signatures, or fingerprints that vary across runs):
 
 ~~~text
 ed25519SignatureBytes=64
@@ -417,103 +417,103 @@ rfc8032Verify=true
 checks=true
 ~~~
 
-### Hiểu kết quả
+### Understanding the Results
 
-- `ed25519SignatureBytes=64` và `ed448SignatureBytes=114` trùng kích thước chữ ký raw của RFC 8032.
-- `ed25519Valid=true`, `changedMessageValid=false`, `wrongPublicKeyValid=false`: xác minh đúng message/public key mới thành công.
-- `deterministic=true`: cùng khóa, cùng message và cùng mode tạo cùng chữ ký.
-- `encodedKeysRoundTrip=true`: X.509/SPKI và PKCS#8 có thể được `KeyFactory` của provider đọc lại trong ví dụ.
-- `contextVerify=true` nhưng `wrongContextVerify=false`: context phải giống từng byte.
-- `pureVsContextSame=false`: chế độ pure và contextualized không cho chữ ký giống nhau.
-- `ed25519phValid=true` và `ed25519phVerifiedAsPure=false`: không thể xác minh chữ ký ph như pure.
-- `rfc8032EmptyMessageVectorMatches=true` và `rfc8032Verify=true`: chữ ký và public key của test vector **Ed25519 với thông điệp rỗng** khớp chuẩn RFC 8032 `7.1. Đây là xác minh liên thông quan trọng hơn chỉ kiểm tra signer và verifier của cùng implementation.
-- `checks=true`: tất cả các điều kiện kiểm thử trong chương trình đạt.
+- `ed25519SignatureBytes=64` and `ed448SignatureBytes=114` match the raw signature sizes in RFC 8032.
+- `ed25519Valid=true`, `changedMessageValid=false`, `wrongPublicKeyValid=false`: verification succeeds only with the matching message and public key.
+- `deterministic=true`: the same key, message, and mode produce the same signature.
+- `encodedKeysRoundTrip=true`: X.509/SPKI and PKCS#8 can be read back by the provider's `KeyFactory` in the example.
+- `contextVerify=true` whereas `wrongContextVerify=false`: the context must match byte for byte.
+- `pureVsContextSame=false`: pure mode and contextualized mode do not produce the same signature.
+- `ed25519phValid=true` and `ed25519phVerifiedAsPure=false`: a prehash signature cannot be verified as pure.
+- `rfc8032EmptyMessageVectorMatches=true` and `rfc8032Verify=true`: the signature and public key for the **Ed25519 empty-message** test vector match RFC 8032 section 7.1. This is an important interoperability check beyond testing a signer and verifier from the same implementation.
+- `checks=true`: all test assertions in the program pass.
 
-Chương trình có một helper **chỉ minh họa cho khóa public Ed25519 raw**. Đừng tái sử dụng `publicKeyFromRFC8032` cho Ed448 không chỉnh sửa; raw public key Ed448 có **57 byte** và những yêu cầu định dạng khác. Trong code sản xuất, xác minh độ dài input, kiểm tra key theo quy chuẩn và ưu tiên parser/provider đã qua kiểm thử.
+The program contains a helper **strictly illustrative for raw Ed25519 public keys**. Do not reuse `publicKeyFromRFC8032` unmodified for Ed448; raw Ed448 public keys are **57 bytes** and have different format requirements. In production code, validate input lengths, check keys per standards, and prefer well-tested parsers/providers.
 
-## 9. Thiết kế giao thức an toàn với EdDSA
+## 9. Designing Secure Protocols with EdDSA
 
-### 9.1. Ký đúng byte, không ký “một chuỗi trừu tượng”
+### 9.1. Sign Exact Bytes, Not an "Abstract String"
 
-`Signature.update(...)` xử lý **byte**. Với văn bản, quy định UTF-8 (hoặc charset theo protocol) trước khi ký:
+`Signature.update(...)` operates on **bytes**. For text, specify UTF-8 (or the protocol-defined charset) before signing:
 
 ~~~java
 byte[] payload = jsonCanonical.getBytes(StandardCharsets.UTF_8);
 // signer.update(payload);
 ~~~
 
-Câu lệnh dùng `jsonCanonical` là **minh họa**, không phải tên API chuẩn; nếu một protocol ký JSON, cần quy định/tuân theo **canonicalization** cụ thể hoặc ký **chính những byte đã truyền**. Hai chuỗi nhìn giống nhau có thể khác nhau vì thứ tự key JSON, dấu xuống dòng, whitespace, Unicode normalization hoặc encoding — chữ ký sẽ không xác minh được nếu byte khác.
+The statement using `jsonCanonical` is **illustrative**, not a standard API name; if a protocol signs JSON, it must specify and follow a concrete **canonicalization** rule or sign **the exact transmitted bytes**. Two visually identical strings can differ due to JSON key order, line endings, whitespace, Unicode normalization, or encoding — verification will fail if any byte differs.
 
-### 9.2. Khóa, thuật toán, mode, context phải có cùng hợp đồng
+### 9.2. Keys, Algorithms, Modes, and Contexts Must Share the Same Contract
 
-Nên thống nhất và lưu trong protocol:
+The protocol should explicitly agree on and record:
 
-- Tên thuật toán **Ed25519** hoặc **Ed448** và phiên bản/định dạng khóa.
-- Chế độ **pure**, **ctx** hoặc **ph** theo RFC.
-- Context chính xác ở dạng byte khi sử dụng, với giới hạn 255 byte.
-- Định dạng message bytes, định dạng chữ ký và encoding truyền tải (raw, base64, base64url, v.v.).
-- Cách xác định/kiểm tra public key đáng tin (ví dụ key ID → chứng chỉ/khóa được quản lý).
-- Version và thời gian hiệu lực để hỗ trợ **key rotation** và chống replay theo giao thức.
+- The algorithm name **Ed25519** or **Ed448** and key version/format.
+- The RFC mode: **pure**, **ctx**, or **ph**.
+- The exact context bytes when used, respecting the 255-byte limit.
+- Message byte format, signature format, and transport encoding (raw, base64, base64url, etc.).
+- How trusted public keys are identified and verified (e.g., key ID → managed certificate/key).
+- Versioning and validity periods to support **key rotation** and protocol-level replay protection.
 
-**Chữ ký hợp lệ không tự chống replay.** Nếu thông điệp cho phép thực hiện hành động, cần ID giao dịch, nonce ứng dụng, timestamp hoặc cơ chế quản lý trạng thái có xác thực theo đặc tả, rồi **ký cả thông tin này**. “EdDSA không cần random nonce khi ký” không đồng nghĩa ứng dụng không bao giờ cần nonce chống replay.
+**A valid signature does not by itself prevent replay.** If a message authorizes an action, you need a transaction ID, application nonce, timestamp, or authenticated state management per the specification, and you must **sign that information as well**. "EdDSA does not need a random nonce during signing" does not mean the application never needs a replay-protection nonce.
 
-### 9.3. Không dùng một private key cho tất cả mục đích
+### 9.3. Do Not Use One Private Key for All Purposes
 
-Context giúp phân tách miền theo RFC, nhưng không thay thế quản lý quyền hạn hoặc chính sách khóa. Với hệ thống phức tạp, **nên tách cặp khóa cho các nhiệm vụ độc lập**, có kiểm soát vòng đời/rotation/revocation và audit; tránh dùng chung khóa ký với thao tác key agreement.
+Contexts provide RFC-level domain separation, but they do not replace authorization or key management policies. For complex systems, **separate key pairs for independent roles**, with lifecycle/rotation/revocation controls and auditing; avoid sharing signing keys with key agreement operations.
 
-Không cố **chuyển thẳng** khóa Ed25519 thành khóa X25519 bằng cast hoặc phép đổi tên thuật toán trong JCA. Các framework có thể có phép chuyển đổi toán học riêng, nhưng đó không phải tính năng hoán đổi an toàn của hai định dạng khóa/protocol.
+Do not attempt to **directly convert** an Ed25519 key into an X25519 key via casting or renaming the algorithm in JCA. Some frameworks may provide specialized mathematical conversions, but that is not a safe interchangeability feature between the two key formats or protocols.
 
-### 9.4. Quản lý lỗi và provider
+### 9.4. Error Handling and Providers
 
-Các phép `KeyPairGenerator.getInstance`, `Signature.getInstance`, `KeyFactory` có thể ném exception khi thuật toán/provider không hỗ trợ. `initSign`/`initVerify` kiểm tra kiểu khóa; `setParameter` kiểm tra tham số. `verify` trả `false` khi kiểm tra chữ ký không đạt đối với đầu vào thường gặp, nhưng với signature/key/format không hợp lệ **cũng có thể ném exception** tùy nguyên nhân/provider. Do đó, code sản xuất cần xử lý phân biệt **chữ ký không hợp lệ** với **lỗi vận hành hoặc input sai định dạng**.
+Calls to `KeyPairGenerator.getInstance`, `Signature.getInstance`, and `KeyFactory` can throw exceptions when an algorithm or provider is unsupported. `initSign`/`initVerify` validate key types; `setParameter` validates parameters. `verify` returns `false` when signature verification fails for normal inputs, but with invalid signatures, keys, or formats it **can also throw exceptions** depending on the cause and provider. Therefore, production code must handle and distinguish **invalid signatures** from **operational errors or malformed inputs**.
 
-`Signature` là một đối tượng có trạng thái `init → update → sign/verify`; không dùng chung một instance để ký/xác minh đồng thời trên nhiều thread nếu không có quản lý đồng bộ rõ ràng. Trong ví dụ này, mỗi lời gọi `sign/verify` đều tạo một `Signature` mới.
+`Signature` is a stateful object following `init → update → sign/verify`; do not share one instance concurrently across multiple threads without explicit synchronization. In this example, each `sign`/`verify` call creates a new `Signature` instance.
 
-### 9.5. Mức độ bảo mật và giới hạn
+### 9.5. Security Level and Limitations
 
-EdDSA là lựa chọn hiện đại cho **chữ ký cổ điển dựa trên giả định toán học elliptic curve**, không phải chữ ký **hậu lượng tử**. Nếu ứng dụng có yêu cầu bảo mật hậu lượng tử hoặc yêu cầu tuân thủ chuẩn chuyên ngành, cần đánh giá các thuật toán và profile hiện hành thích hợp thay vì cho rằng Ed25519/Ed448 tự đáp ứng mọi chính sách.
+EdDSA is a modern choice for **classical signatures based on elliptic-curve mathematical assumptions**, not **post-quantum** signatures. If an application has post-quantum security requirements or domain-specific compliance mandates, evaluate current standardized algorithms and profiles instead of assuming Ed25519/Ed448 automatically satisfy every policy.
 
-Không tự kết luận chỉ dựa trên tên thuật toán: việc chấp nhận/đánh dấu trusted một chữ ký còn phụ thuộc **chất lượng khóa, nguồn public key, tính đúng đắn của message bytes và quy tắc nghiệp vụ**.
+Do not draw security conclusions from the algorithm name alone: whether a signature should be trusted also depends on **key quality, public key provenance, correctness of message bytes, and business rules**.
 
-## 10. Lỗi phổ biến và câu hỏi tự kiểm tra
+## 10. Common Mistakes and Self-Check Questions
 
-| Lỗi | Cách đúng |
+| Mistake | Correct approach |
 | --- | --- |
-| Dùng `X25519` để tạo chữ ký Ed25519 | `X25519` dành cho key agreement; dùng `Ed25519` với `Signature` |
-| Coi Ed25519ph là SHA-512(message) rồi dùng pure Ed25519 | Dùng `EdDSAParameterSpec(true)` để provider làm đúng prehash + domain separation |
-| Ký với context `v1`, verify với `v2` | Hai phía phải có **cùng context bytes** |
-| Coi context rỗng luôn giống không có context | Đặc biệt với Ed25519, chế độ ctx rỗng và pure là khác nhau |
-| Nhầm `getEncoded()` của public key là 32/57 byte raw | `getEncoded()` thường là X.509/SPKI DER |
-| Nhầm private seed raw là `PKCS8EncodedKeySpec` | Dùng đúng container PKCS#8 hoặc spec EdEC theo định dạng |
-| Tự in private key ra log để debug | Bảo vệ/không tiết lộ material khóa; chỉ dùng test vector công khai khi học |
-| Dùng `String.getBytes()` không khai báo charset ở ranh giới giao thức | Quy định và dùng UTF-8/charset theo hợp đồng |
-| Thay message nhưng vẫn verify được do không cập nhật dữ liệu | Ký và verify **chính cùng dãy byte**; test trường hợp sửa dữ liệu |
-| Cho rằng verify true là đã biết chắc danh tính người gửi | Xác thực **nguồn public key**, chống tráo khóa |
-| Cho rằng signature tự chống replay | Ký nonce/id/timestamp hoặc dữ liệu chống replay theo protocol |
-| Coi EdDSA là encryption hoặc hậu lượng tử | EdDSA là chữ ký số dựa trên ECC, không mã hóa và không phải post-quantum |
+| Using `X25519` to create an Ed25519 signature | `X25519` is for key agreement; use `Ed25519` with `Signature` |
+| Treating Ed25519ph as `SHA-512(message)` followed by pure Ed25519 | Use `EdDSAParameterSpec(true)` so the provider performs proper prehashing and domain separation |
+| Signing with context `v1` and verifying with `v2` | Both sides must use the **exact same context bytes** |
+| Assuming an empty context is always identical to no context | Especially for Ed25519, empty-context mode and pure mode differ |
+| Mistaking `PublicKey.getEncoded()` for raw 32/57 bytes | `getEncoded()` is typically X.509/SPKI DER |
+| Mistaking a raw private seed for `PKCS8EncodedKeySpec` | Use the proper PKCS#8 container or EdEC spec per format |
+| Printing private keys to logs for debugging | Protect and never expose key material; use public test vectors when learning |
+| Using `String.getBytes()` without specifying a charset at protocol boundaries | Specify and use UTF-8 or the contract-defined charset |
+| Changing the message while verification still passes because `update` wasn't called properly | Sign and verify the **exact same byte sequence**; test tampered-message cases |
+| Assuming `verify == true` proves the sender's identity | Authenticate the **public key source** to prevent key substitution |
+| Assuming signatures automatically prevent replay | Sign a nonce/id/timestamp or protocol replay-protection fields |
+| Treating EdDSA as encryption or post-quantum | EdDSA is an ECC-based digital signature, neither encryption nor post-quantum |
 
-**Câu hỏi 1:** Ed25519 có public key raw dài bao nhiêu? Chữ ký dài bao nhiêu?  
-**Đáp án:** public raw **32 byte**, signature **64 byte**.
+**Question 1:** How long is a raw Ed25519 public key? How long is the signature?  
+**Answer:** Raw public key **32 bytes**, signature **64 bytes**.
 
-**Câu hỏi 2:** Vì sao một chữ ký Ed25519ph không xác minh được bằng Ed25519 pure?  
-**Đáp án:** RFC 8032 dùng **prehash và domain separation khác**; không phải chỉ thêm bước băm bên ngoài.
+**Question 2:** Why cannot an Ed25519ph signature be verified with pure Ed25519?  
+**Answer:** RFC 8032 uses **different prehashing and domain separation**; it is not merely adding an external hashing step.
 
-**Câu hỏi 3:** Nếu chữ ký Ed25519 hợp lệ với public key nhập từ một URL không xác thực, đã chắc đúng người ký chưa?  
-**Đáp án:** **Chưa**. Cần chứng minh public key đáng tin theo protocol.
+**Question 3:** If an Ed25519 signature verifies with a public key downloaded from an unauthenticated URL, is the signer's identity confirmed?  
+**Answer:** **No**. You must verify that the public key is trusted according to the protocol.
 
-**Câu hỏi 4:** Tại sao chương trình so test vector Ed25519 message rỗng ngoài việc chỉ chạy signer/verifier?  
-**Đáp án:** signer và verifier cùng một implementation có thể cùng mắc lỗi; test vector RFC cung cấp **đáp án chuẩn độc lập** để kiểm chứng liên thông.
+**Question 4:** Why does the program check the Ed25519 empty-message test vector in addition to running its own signer/verifier?  
+**Answer:** A signer and verifier from the same implementation might share the same bug; RFC test vectors provide an **independent reference answer** to verify interoperability.
 
-**Câu hỏi 5:** Có nên dùng seed `9d61...` trong ví dụ để ký dữ liệu thật?  
-**Đáp án:** **Không**. Seed đó được công bố trong RFC; bất kỳ ai cũng biết private key tương ứng.
+**Question 5:** Should the seed `9d61...` from the example be used to sign real data?  
+**Answer:** **No**. That seed is published in the RFC; anyone knows the corresponding private key.
 
-## 11. Tài liệu chính thức và tiêu chuẩn hiện hành
+## 11. Current Official Documentation and Standards
 
-- **RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)**; mô tả Ed25519, Ed25519ctx, Ed25519ph, Ed448, Ed448ph, công thức và test vector `7.1: https://www.rfc-editor.org/rfc/rfc8032
-- **OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)**, hỗ trợ được đưa vào Java 15: https://openjdk.org/jeps/339
+- **RFC 8032 — Edwards-Curve Digital Signature Algorithm (EdDSA)**; specifies Ed25519, Ed25519ctx, Ed25519ph, Ed448, Ed448ph, formulas, and section 7.1 test vectors: https://www.rfc-editor.org/rfc/rfc8032
+- **OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)**, support introduced in Java 15: https://openjdk.org/jeps/339
 - **Oracle Java SE 25 — Java Security Standard Algorithm Names**, `EdDSA`, `Ed25519`, `Ed448`: https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html
-- **Oracle Java SE 25 — EdDSAParameterSpec**, chọn mode và context (Since: 15): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html
-- **Oracle Java SE 25 — NamedParameterSpec**, `ED25519` và `ED448`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/NamedParameterSpec.html
+- **Oracle Java SE 25 — EdDSAParameterSpec**, mode and context selection (Since: 15): https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdDSAParameterSpec.html
+- **Oracle Java SE 25 — NamedParameterSpec**, `ED25519` and `ED448`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/NamedParameterSpec.html
 - **Oracle Java SE 25 — EdECPrivateKeySpec**, raw EdEC seed: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPrivateKeySpec.html
-- **Oracle Java SE 25 — EdECPublicKeySpec / EdECPoint**, biểu diễn public point: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPublicKeySpec.html
-- **Oracle Java 15 — JDK Providers Documentation**, hỗ trợ pure/prehash/context trong EdDSA provider: https://docs.oracle.com/en/java/javase/15/security/oracle-providers.html
+- **Oracle Java SE 25 — EdECPublicKeySpec / EdECPoint**, public point representation: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPublicKeySpec.html
+- **Oracle Java 15 — JDK Providers Documentation**, pure/prehash/context support in the EdDSA provider: https://docs.oracle.com/en/java/javase/15/security/oracle-providers.html

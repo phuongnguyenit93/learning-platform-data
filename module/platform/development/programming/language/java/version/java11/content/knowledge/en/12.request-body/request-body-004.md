@@ -1,51 +1,51 @@
-# Java 11 — ofByteArrays và nhiều phần dữ liệu
+# Java 11 — ofByteArrays and Multi-Part Data
 
-**Chủ đề:** Java 11 → Request body. Bài học tập trung vào `HttpRequest.BodyPublishers.ofByteArrays(Iterable<byte[]>)`: gửi một HTTP request body từ nhiều mảng byte, hiểu thứ tự dữ liệu, vòng đời của `Iterable`, giới hạn bộ nhớ, cách gửi lại request khi cần, việc mã hóa UTF-8 và sự khác nhau giữa **nhiều đoạn byte** với định dạng **multipart/form-data**. Chỉ sử dụng API được hỗ trợ trên Java 11 và các nguyên tắc còn áp dụng hiện nay, không sử dụng API incubator cũ hoặc giả định có phương thức chỉ ra đời ở Java mới hơn.
+**Topic:** Java 11 → Request body. This lesson focuses on `HttpRequest.BodyPublishers.ofByteArrays(Iterable<byte[]>)`: sending an HTTP request body from multiple byte arrays, understanding data ordering, the `Iterable` lifecycle, memory limits, how requests are re-sent when needed, UTF-8 encoding, and the difference between **multiple byte chunks** and the **multipart/form-data** format. Only APIs supported in Java 11 and principles still applicable today are used, without legacy incubator APIs or assuming methods introduced in newer Java versions.
 
-**Mục tiêu:** Sau bài, người học có thể tạo request POST từ nhiều `byte[]`, giải thích vì sao server nhận một body nối liên tục, xử lý `Content-Type` và độ dài nội dung đúng cách, thiết kế dữ liệu có thể phát lại cho redirect/authentication/retry, kiểm thử bằng HTTP server cục bộ và chọn API khác khi upload file lớn.
+**Goal:** After this lesson, learners can create a POST request from multiple `byte[]`, explain why the server receives one continuous body, handle `Content-Type` and content length properly, design replayable data for redirects/authentication/retries, test using a local HTTP server, and choose another API for large file uploads.
 
-## 1. Request body và BodyPublisher là gì?
+## 1. What Are Request Body and BodyPublisher?
 
-Một HTTP request có thể có **method**, **URI**, **headers** và **body**. Body là chuỗi **byte** biểu diễn payload, ví dụ văn bản UTF-8, JSON, dữ liệu nhị phân hoặc multipart theo hợp đồng giữa client và server.
+An HTTP request can have a **method**, **URI**, **headers**, and **body**. The body is a sequence of **bytes** representing the payload—such as UTF-8 text, JSON, binary data, or multipart according to the contract between client and server.
 
-Trong Java 11, module chuẩn `java.net.http` cung cấp:
+In Java 11, the standard module `java.net.http` provides:
 
-- `HttpClient` để gửi request và nhận response; có thể gọi `send` đồng bộ hoặc `sendAsync` bất đồng bộ.
-- `HttpRequest` để mô tả method, URI, headers, thời gian chờ và body.
-- `HttpRequest.BodyPublisher` để phát dữ liệu body ra các `ByteBuffer` cho HTTP client tiêu thụ.
-- `HttpRequest.BodyPublishers` chứa các factory tạo publisher cho String, mảng byte, tệp, input stream và nhiều mảng byte.
-- `HttpResponse.BodyHandlers` để xác định cách **nhận body phản hồi**. Đây là API khác với request body publisher.
+- `HttpClient` to send requests and receive responses; supports synchronous `send` or asynchronous `sendAsync`.
+- `HttpRequest` to describe the method, URI, headers, timeout, and body.
+- `HttpRequest.BodyPublisher` to emit body data into `ByteBuffer`s for the HTTP client to consume.
+- `HttpRequest.BodyPublishers` containing factories for creating publishers for Strings, byte arrays, files, input streams, and multiple byte arrays.
+- `HttpResponse.BodyHandlers` to specify how to **receive the response body**. This is a different API from the request body publisher.
 
-Một `BodyPublisher` là một `Flow.Publisher<ByteBuffer>` có thêm `contentLength()`. HTTP client đăng ký subscriber để lấy byte cần gửi. Bạn thường **không phải** tự cài subscriber, thread, flow control hoặc đóng gói HTTP framing khi dùng các publisher có sẵn.
+A `BodyPublisher` is a `Flow.Publisher<ByteBuffer>` with an added `contentLength()`. The HTTP client registers a subscriber to pull bytes to send. You normally **do not** have to implement subscribers, threads, flow control, or HTTP framing yourself when using built-in publishers.
 
-Không nên hiểu một lần phát ra `ByteBuffer` tương đương một TCP packet, HTTP/2 frame hay một phần multipart; các ranh giới truyền tải có thể được kết hợp hoặc chia tách.
+Do not assume one emitted `ByteBuffer` corresponds to one TCP packet, HTTP/2 frame, or multipart section; transport boundaries may be merged or split.
 
-## 2. `ofByteArrays(Iterable<byte[]>)` có chức năng gì?
+## 2. What Does `ofByteArrays(Iterable<byte[]>)` Do?
 
-Chữ ký Java 11:
+Java 11 signature:
 
 ~~~java
 public static HttpRequest.BodyPublisher ofByteArrays(
     Iterable<byte[]> iter)
 ~~~
 
-Đây là **chữ ký API** để đọc hiểu, không phải source cần tự định nghĩa. Factory nhận một `Iterable` cung cấp các mảng byte theo thứ tự iterator duyệt. Dữ liệu request body có nội dung logic tương đương phép **nối các byte của từng mảng** theo thứ tự đó.
+This is an **API signature** for reference, not source code to define yourself. The factory accepts an `Iterable` supplying byte arrays in iterator traversal order. The logical content of the request body is equivalent to **concatenating the bytes of each array** in that order.
 
-Ví dụ:
+Example:
 
 ~~~text
-Mảng 1: [65, 66]        -> "AB"
-Mảng 2: [67]            -> "C"
-Mảng 3: [68, 69, 70]    -> "DEF"
+Array 1: [65, 66]        -> "AB"
+Array 2: [67]            -> "C"
+Array 3: [68, 69, 70]    -> "DEF"
 
-Body nhìn từ server: [65, 66, 67, 68, 69, 70] -> "ABCDEF"
+Body seen by server: [65, 66, 67, 68, 69, 70] -> "ABCDEF"
 ~~~
 
-**Điều đúng:** Một request có một body với sáu byte được gửi theo thứ tự `ABCDEF`.
+**True:** One request has one body of six bytes sent in the order `ABCDEF`.
 
-**Điều không đúng:** Server tự nhận ba request, ba field JSON, ba form part, hoặc ba chuỗi độc lập có ranh giới được HTTP cam kết bảo toàn. Các kích thước mảng không tạo metadata giải thích “đoạn 1/2/3”.
+**False:** The server automatically receives three requests, three JSON fields, three form parts, or three independent strings with boundaries guaranteed to be preserved by HTTP. Array sizes do not create metadata explaining "part 1/2/3".
 
-### 2.1. Viết request POST tối thiểu
+### 2.1. Writing a Minimal POST Request
 
 ~~~java
 List<byte[]> pieces = List.of(
@@ -61,38 +61,38 @@ HttpRequest request = HttpRequest.newBuilder(
     .build();
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.util.List`, `java.net.URI`, `java.net.http.HttpRequest` và `java.nio.charset.StandardCharsets`; địa chỉ `api.example.test` chỉ là placeholder tài liệu, **không phải endpoint có thể gọi**. Nội dung body nhận được nếu server đọc toàn bộ là `Xin chào Java 11`. Khi gửi thực, phải chọn URI hợp lệ, có quyền truy cập và timeout phù hợp.
+This is an **illustrative snippet**, requiring imports for `java.util.List`, `java.net.URI`, `java.net.http.HttpRequest`, and `java.nio.charset.StandardCharsets`; `api.example.test` is only a documentation placeholder, **not a callable endpoint**. The body content received if the server reads everything is `Xin chào Java 11`. When sending for real, choose a valid URI with appropriate access permissions and timeout.
 
-`ofByteArrays` **không** tự thêm dấu cách, dấu phẩy, ký tự xuống dòng hoặc separator giữa các mảng. Nếu muốn separator, hãy đưa **byte của separator** vào một mảng dữ liệu; nếu muốn JSON hợp lệ, hãy serialize thành JSON hợp lệ trước khi truyền.
+`ofByteArrays` **does not** automatically add spaces, commas, newlines, or separators between arrays. If you want separators, put the **separator bytes** inside a data array; if you want valid JSON, serialize valid JSON before passing it.
 
-### 2.2. Phân biệt số byte và số ký tự
+### 2.2. Distinguishing Byte Count and Character Count
 
-`String.length()` đo UTF-16 code units, **không** phải byte UTF-8. Ví dụ chữ `à` trong `chào` chiếm nhiều hơn một byte UTF-8. Khi kiểm soát kích thước, giới hạn upload và kiểm tra chiều dài body, phải cộng `byte[].length` của dữ liệu đã mã hóa, không cộng số ký tự.
+`String.length()` measures UTF-16 code units, **not** UTF-8 bytes. For example, `à` in `chào` occupies more than one UTF-8 byte. When controlling size, upload limits, and checking body length, sum `byte[].length` of the encoded data rather than character counts.
 
-Nếu một ký tự Unicode nhiều byte được chia ngang ranh giới hai mảng, điều đó vẫn **hợp lệ về mặt truyền byte** khi các byte được nối lại đúng thứ tự. Tuy nhiên, phía nhận không nên `new String(chunk, UTF_8)` độc lập cho từng chunk nếu có khả năng một ký tự nằm giữa hai chunk; cần decode như **một luồng liên tục**.
+If a multi-byte Unicode character is split across the boundary of two arrays, it is still **valid in terms of byte transmission** when the bytes are reassembled in order. However, the receiver should not run `new String(chunk, UTF_8)` independently on each chunk if a character might span two chunks; it must decode as **one continuous stream**.
 
-## 3. Chọn đúng factory: một mảng hay nhiều mảng?
+## 3. Choosing the Right Factory: One Array or Multiple Arrays?
 
-| API Java 11 | Nguồn body | Khi nào ưu tiên |
+| Java 11 API | Body source | When to prefer |
 | --- | --- | --- |
-| `BodyPublishers.ofString(text, UTF_8)` | Một `String` được mã hóa bằng charset chỉ định. | Text/JSON nhỏ, đã serialize. |
-| `BodyPublishers.ofByteArray(bytes)` | Một mảng byte. | Payload nhị phân đã có sẵn. |
-| `BodyPublishers.ofByteArray(bytes, offset, length)` | Một đoạn trong một mảng. | Muốn chỉ gửi `length` byte hợp lệ từ buffer. |
-| `BodyPublishers.ofByteArrays(iterable)` | Nhiều mảng byte theo thứ tự duyệt. | Đang có/chủ động sinh body dưới dạng nhiều đoạn, muốn nối logic. |
-| `BodyPublishers.ofFile(path)` | Nội dung file. | Upload tệp mà không cần tự chia thành nhiều mảng. |
-| `BodyPublishers.ofInputStream(supplier)` | Đọc từ stream được supplier cấp cho từng lần gửi. | Nguồn streaming, có thể mở mới khi phát lại. |
-| `BodyPublishers.fromPublisher(publisher)` | `Flow.Publisher<? extends ByteBuffer>` tự cung cấp. | Luồng/điều phối đặc biệt, cần quản lý reactive backpressure. |
-| `BodyPublishers.noBody()` | Không có body. | Request không cần payload. |
+| `BodyPublishers.ofString(text, UTF_8)` | A `String` encoded with the specified charset. | Small text/JSON, already serialized. |
+| `BodyPublishers.ofByteArray(bytes)` | A single byte array. | Pre-existing binary payload. |
+| `BodyPublishers.ofByteArray(bytes, offset, length)` | A slice within an array. | Want to send only `length` valid bytes from a buffer. |
+| `BodyPublishers.ofByteArrays(iterable)` | Multiple byte arrays in traversal order. | Already have or actively generate body in chunks and want logical concatenation. |
+| `BodyPublishers.ofFile(path)` | File contents. | Uploading a file without manually splitting into arrays. |
+| `BodyPublishers.ofInputStream(supplier)` | Read from a stream provided by supplier per send attempt. | Streaming source that can be reopened on resend. |
+| `BodyPublishers.fromPublisher(publisher)` | Custom `Flow.Publisher<? extends ByteBuffer>`. | Special streams/orchestration needing reactive backpressure control. |
+| `BodyPublishers.noBody()` | No body. | Request needs no payload. |
 
-Các phương thức trong bảng có trên Java 11. **Không dùng `BodyPublishers.concat(...)` nếu đang nhắm Java 11**: phương thức đó được bổ sung trong Java mới hơn. `ofByteArrays` là công cụ hợp lệ để nối các mảng byte ở phiên bản 11, nhưng chỉ ghép những **byte bạn đã thiết kế** — không tự ghép nhiều publisher hoặc tạo format multipart.
+All methods in the table exist in Java 11. **Do not use `BodyPublishers.concat(...)` if targeting Java 11**: that method was added in a newer Java release. `ofByteArrays` is a valid tool for joining byte arrays in version 11, but it only concatenates the **bytes you designed**—it does not combine multiple publishers or generate a multipart format.
 
-Cân nhắc: Nếu cả payload đã nằm trong một `byte[]`, `ofByteArray` thường đơn giản hơn. Nếu có các đoạn nhỏ nhưng số lượng và tổng kích thước đáng kể, cần tính đến chi phí tạo mảng, giữ tham chiếu, sao chép và đồng bộ dữ liệu.
+Consideration: If the entire payload is already in one `byte[]`, `ofByteArray` is usually simpler. If there are many small segments with significant count and total size, account for allocation costs, retained references, copying, and data synchronization.
 
-## 4. Chương trình Java 11 hoàn chỉnh: POST ba mảng, server nhận một body
+## 4. Complete Java 11 Program: POST Three Arrays, Server Receives One Body
 
-Chương trình sau **không cần Internet**: nó mở một HTTP/1.1 server tại loopback `127.0.0.1` trên một cổng ngẫu nhiên, dùng client Java 11 gửi body tạo từ ba mảng byte, và server trả lại **đúng chuỗi byte đã nhận**. Việc dùng server nội bộ khiến kết quả không phụ thuộc website công cộng. Mã chỉ dùng JDK; test server là `com.sun.net.httpserver.HttpServer` thuộc module `jdk.httpserver`, không phải framework để dùng mặc định cho ứng dụng production.
+The following program **requires no Internet**: it starts an HTTP/1.1 server on loopback `127.0.0.1` with a random port, uses the Java 11 client to send a body created from three byte arrays, and the server returns the **exact byte sequence received**. Using an internal server keeps results independent of public websites. The code uses JDK-only classes; the test server is `com.sun.net.httpserver.HttpServer` from module `jdk.httpserver`, not a framework meant by default for production applications.
 
-Lưu nguyên nội dung sau vào file **`ByteArraysDemo.java`**:
+Save the complete content to **`ByteArraysDemo.java`**:
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -174,14 +174,14 @@ public final class ByteArraysDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng **JDK 11** (hoặc JDK mới hỗ trợ những API Java 11 này), với file lưu UTF-8:
+Compile and run with **JDK 11** (or a newer JDK supporting these Java 11 APIs), with the file saved as UTF-8:
 
 ~~~bash
 javac -encoding UTF-8 --add-modules jdk.httpserver ByteArraysDemo.java
 java --add-modules jdk.httpserver ByteArraysDemo
 ~~~
 
-**Stdout chính xác khi hệ thống cho phép sử dụng loopback socket:**
+**Exact stdout when the system allows loopback sockets:**
 
 ~~~text
 chunks=3
@@ -190,24 +190,24 @@ status=200
 echo=Xin chào Java 11
 ~~~
 
-**Tại sao là 17 byte?** Mảng thứ nhất `"Xin "` có 4 byte ASCII; mảng thứ hai `"chào "` có 6 byte UTF-8 (vì ký tự `à` chiếm 2 byte); mảng cuối `"Java 11"` có 7 byte. Tổng 4 + 6 + 7 = 17 byte. Server không nhìn thấy ba field tách biệt; nó nhận chuỗi byte liên tục, rồi echo lại.
+**Why 17 bytes?** The first array `"Xin "` has 4 ASCII bytes; the second array `"chào "` has 6 UTF-8 bytes (because `à` takes 2 bytes); the last array `"Java 11"` has 7 bytes. Total 4 + 6 + 7 = 17 bytes. The server does not see three separate fields; it receives a continuous sequence of bytes, then echoes it back.
 
-**Điểm cần lưu ý trong demo:**
+**Important notes on the demo:**
 
-1. `List.of(...)` tạo một **danh sách không thể thêm/xóa phần tử**, nhưng `byte[]` bên trong **vẫn có thể bị sửa**. Không sửa chúng khi request đang gửi.
-2. `ofByteArrays(chunks)` tạo request body publisher, `POST(...)` gắn publisher vào request. Việc xây request chưa tạo network request; `client.send(...)` mới thực sự gửi.
-3. `HttpClient.Version.HTTP_1_1` được đặt để chạy ổn định với test server chỉ hỗ trợ HTTP/1.1. Nó không thay đổi byte body. Bài học về HTTP/2 cũng vẫn áp dụng: ranh giới mảng không bảo đảm tương ứng với frame ở giao thức mạng.
-4. `send(...)` có thể ném `IOException` hoặc `InterruptedException`; `main throws Exception` chỉ giúp demo ngắn gọn. Trong ứng dụng thật, cần xử lý lỗi theo hợp đồng.
-5. Server dùng `readAllBytes()` để demo với payload rất nhỏ. **Không dùng cách này cho request body lớn hoặc không đáng tin cậy mà không đặt giới hạn**: client có thể gửi dữ liệu cực lớn, gây tràn bộ nhớ.
-6. `HttpResponse.BodyHandlers.ofString(...)` đọc **response**; nó không quyết định cách **request** được phát. Đây là hai nửa độc lập của HTTP exchange.
-7. Port `0` yêu cầu hệ điều hành chọn một cổng còn trống; chương trình không giả định sẵn 8080. Nếu máy cấm bind loopback thì không thể tạo server, không có stdout hoàn chỉnh.
-8. Chỉ dữ liệu body được echo; bản thân server không kiểm tra xem các phần đến bằng bao nhiêu TCP packet hoặc HTTP chunk, vì điều đó không thuộc hợp đồng body ứng dụng.
+1. `List.of(...)` creates a **list whose elements cannot be added or removed**, but the `byte[]` arrays inside **can still be mutated**. Do not mutate them while the request is sending.
+2. `ofByteArrays(chunks)` creates the request body publisher, and `POST(...)` attaches it to the request. Building the request does not perform a network request; `client.send(...)` actually sends it.
+3. `HttpClient.Version.HTTP_1_1` is set to run reliably with the test server that only supports HTTP/1.1. It does not alter body bytes. The lesson also applies to HTTP/2: array boundaries are not guaranteed to correspond to frames in the network protocol.
+4. `send(...)` can throw `IOException` or `InterruptedException`; `main throws Exception` only keeps the demo concise. In real applications, handle errors per contract.
+5. The server uses `readAllBytes()` to demo a tiny payload. **Do not use this approach for large or untrusted request bodies without setting limits**: a client could send huge data and exhaust memory.
+6. `HttpResponse.BodyHandlers.ofString(...)` reads the **response**; it does not control how the **request** is emitted. These are two independent halves of an HTTP exchange.
+7. Port `0` asks the OS to pick an available port; the program does not hard-code 8080. If the machine prohibits binding loopback, the server cannot start and full stdout will not appear.
+8. Only body data is echoed; the server itself does not check how many TCP packets or HTTP chunks delivered the pieces, as that is not part of the application body contract.
 
-## 5. Iterable và Iterator: yêu cầu có thể được gửi nhiều lần
+## 5. Iterable and Iterator: Requests May Be Sent Multiple Times
 
-Theo tài liệu `BodyPublishers.ofByteArrays` của Java 11, một `Iterable<byte[]>` cung cấp các `Iterator`. **Mỗi lần HTTP client cần gửi body** sẽ có một lần gọi lấy iterator từ Iterable. Điều này đặc biệt quan trọng khi có authentication challenge, redirect, retry do lỗi kết nối hoặc cơ chế gửi lại theo chính sách client.
+According to Java 11's `BodyPublishers.ofByteArrays` documentation, an `Iterable<byte[]>` supplies `Iterator` instances. **Each time the HTTP client needs to send the body**, it obtains an iterator from the `Iterable`. This is especially important during authentication challenges, redirects, retries on connection errors, or client-policy resends.
 
-Ví dụ dễ đọc:
+Readable example:
 
 ~~~java
 List<byte[]> stableChunks = List.of(
@@ -219,22 +219,22 @@ HttpRequest.BodyPublisher body =
     HttpRequest.BodyPublishers.ofByteArrays(stableChunks);
 ~~~
 
-Đây là **đoạn minh họa**, cần import `List`, `StandardCharsets` và `HttpRequest`. `List` cung cấp iterator mới mỗi khi được yêu cầu. Nếu dữ liệu byte không bị thay đổi trong suốt vòng đời request, publisher có thể phát lại cùng body khi cần. Tuy nhiên, **việc Java có thể gửi lại không có nghĩa Java nhất định sẽ retry**, và không có nghĩa retry an toàn với mọi method.
+This is an **illustrative snippet**, requiring imports for `List`, `StandardCharsets`, and `HttpRequest`. `List` provides a fresh iterator whenever requested. If the byte data is not mutated during the request lifecycle, the publisher can replay the same body when needed. However, **being able to replay in Java does not mean Java will definitely retry**, nor that retrying is safe for every method.
 
-### 5.1. Tránh nguồn chỉ dùng được một lần
+### 5.1. Avoid Single-Use Sources
 
-Không thiết kế `Iterable` luôn trả về **cùng một Iterator đã bị tiêu thụ**. Ví dụ sai:
+Do not design an `Iterable` that always returns **the same already-consumed Iterator**. Broken example:
 
 ~~~java
 Iterator<byte[]> once = chunks.iterator();
 Iterable<byte[]> broken = () -> once;
 ~~~
 
-Đây là **đoạn minh họa lỗi**, `chunks` giả sử đã được định nghĩa. Lần phát đầu có thể lấy hết các phần tử; lần sau iterator có thể đang ở cuối, làm body trống/thiếu byte hoặc phát sinh lỗi. Sự cố thường chỉ xuất hiện khi có redirect/401, khi client cố gửi lại hoặc khi test tạo hai request từ cùng publisher.
+This is an **error illustration snippet**, assuming `chunks` is already defined. The first emission may consume all elements; subsequent attempts find the iterator at the end, yielding an empty/incomplete body or an error. The failure often surfaces only on redirects/401s, when the client attempts a resend, or when tests build two requests from the same publisher.
 
-**Thiết kế đúng:** Iterable phải có khả năng sinh **một iterator mới, độc lập** cho mỗi lần được gọi và tạo ra cùng dãy byte theo hợp đồng nếu cần replay.
+**Proper design:** The `Iterable` must be able to produce **a new, independent iterator** on each call and emit the same byte sequence per contract if replay is needed.
 
-### 5.2. Iterable sinh dữ liệu theo nhu cầu
+### 5.2. An Iterable Generating Data On Demand
 
 ~~~java
 Iterable<byte[]> repeatable = () -> List.of(
@@ -247,13 +247,13 @@ HttpRequest.BodyPublisher publisher =
     HttpRequest.BodyPublishers.ofByteArrays(repeatable);
 ~~~
 
-Đây là **đoạn minh họa**. Mỗi lần `iterator()` chạy, lambda tạo các mảng mới trong ví dụ; nội dung logic vẫn là `alpha-beta`. Với dữ liệu thực, iterator có thể đọc từ nguồn theo từng phần, nhưng hãy bảo đảm nguồn có thể mở lại khi HTTP client tạo subscription tiếp theo.
+This is an **illustrative snippet**. Each time `iterator()` runs, the lambda creates new arrays in the example; the logical content remains `alpha-beta`. With real data, an iterator can read from a source in chunks, but ensure the source can be reopened when the HTTP client creates a subsequent subscription.
 
-**Không nên** triển khai lazy iterator dựa trên một file descriptor/DB cursor đã đóng hay một stream không thể mở lại, rồi cho rằng publisher sẽ luôn có đúng một subscription.
+**Do not** implement a lazy iterator backed by a closed file descriptor/DB cursor or an un-reopenable stream, assuming the publisher will always have exactly one subscription.
 
-### 5.3. Mutability và thời điểm tiêu thụ
+### 5.3. Mutability and Consumption Timing
 
-Không mặc định rằng `ofByteArrays` **copy toàn bộ mảng ngay khi tạo publisher**. Dữ liệu có thể được lấy ở thời điểm gửi. Một cách an toàn với payload nhỏ là **chụp bản sao byte** trước khi đưa vào publisher:
+Do not assume `ofByteArrays` **copies all arrays when the publisher is created**. Data may be pulled at send time. A safe pattern for small payloads is to **take a byte snapshot** before passing to the publisher:
 
 ~~~java
 List<byte[]> immutableSnapshotOfBytes = sourceChunks.stream()
@@ -261,13 +261,13 @@ List<byte[]> immutableSnapshotOfBytes = sourceChunks.stream()
     .collect(java.util.stream.Collectors.toUnmodifiableList());
 ~~~
 
-Đây là **đoạn minh họa**, `sourceChunks` là `List<byte[]>`, dữ liệu bên trong không null; `Collectors.toUnmodifiableList()` có từ Java 10 và chạy được với Java 11. Bản sao giúp tách mảng khỏi phía đang sửa `sourceChunks`, nhưng bạn vẫn phải **không sửa các mảng đã đưa vào publisher**. Không gọi danh sách này là “deeply immutable” tuyệt đối: các `byte[]` vẫn mutable đối với code còn giữ tham chiếu.
+This is an **illustrative snippet**, where `sourceChunks` is a `List<byte[]>` with non-null elements; `Collectors.toUnmodifiableList()` exists since Java 10 and runs on Java 11. The copy isolates the arrays from code modifying `sourceChunks`, though you must still **not mutate the arrays placed in the publisher**. Do not call this list strictly "deeply immutable": the `byte[]` elements remain mutable to any code holding a reference.
 
-Nếu dữ liệu đến từ nhiều thread, tránh sửa danh sách, thay các phần tử hoặc tái sử dụng backing array trong khi request chưa hoàn tất. Với luồng dữ liệu lớn, không nhất thiết copy tất cả; thay vào đó dùng ownership rõ ràng hoặc supplier mở nguồn mới cho mỗi lượt gửi.
+If data comes from multiple threads, avoid mutating the list, replacing elements, or reusing backing arrays while the request is incomplete. For large data streams, copying everything is not always appropriate; instead, use clear ownership or a supplier opening a fresh source per send attempt.
 
-## 6. Request body có một thứ tự byte; mảng không phải ranh giới mạng
+## 6. Request Body Has One Byte Order; Arrays Are Not Network Boundaries
 
-Với `ofByteArrays`:
+With `ofByteArrays`:
 
 ~~~text
 Iterable<byte[]> -> Iterator -> byte[] A -> byte[] B -> byte[] C
@@ -277,14 +277,14 @@ Iterable<byte[]> -> Iterator -> byte[] A -> byte[] B -> byte[] C
                                              |
                             HTTP Client + HTTP framing
                                              |
-                                       Mạng/proxy
+                                      Network/proxy
                                              |
-                                   Server đọc body
+                                   Server reads body
 ~~~
 
-**Không có cam kết** mỗi `byte[]` tương ứng một lần `InputStream.read()` ở server. Trên HTTP/1.1, client có thể dùng framing chunked khi không biết trước tổng chiều dài; trên HTTP/2 dữ liệu được chuyển qua frames. Các ranh giới này phục vụ transport và **không phải delimiter dữ liệu ứng dụng**. Bất kỳ proxy hoặc layer mạng nào cũng có thể chia/gộp phần dữ liệu.
+**There is no guarantee** each `byte[]` corresponds to one `InputStream.read()` call on the server. On HTTP/1.1, the client may use chunked framing when total length is unknown; on HTTP/2, data moves through frames. These boundaries serve transport and **are not application data delimiters**. Any proxy or network layer may split or coalesce data chunks.
 
-Ví dụ nếu muốn gửi ba dòng, phải chèn newline:
+For example, to send three lines, you must insert newlines:
 
 ~~~java
 List<byte[]> lines = List.of(
@@ -294,21 +294,21 @@ List<byte[]> lines = List.of(
 );
 ~~~
 
-Server nhận body `first\nsecond\nthird\n` vì **newline đã có trong byte nguồn**, không phải vì mỗi mảng tự được ngăn bằng newline.
+The server receives the body `first\nsecond\nthird\n` because **newlines are in the source bytes**, not because each array is automatically separated by a newline.
 
-Nếu định dạng yêu cầu độ dài từng record, hãy tự thiết kế framing ứng dụng (ví dụ length-prefix với kiểm tra giới hạn, NDJSON có newline, hoặc multipart theo chuẩn). Nhiều mảng byte một mình không mang cấu trúc record.
+If the format requires per-record lengths, design application framing yourself (e.g., length-prefix with bounds checking, newline-delimited NDJSON, or standard multipart). Multiple byte arrays alone carry no record structure.
 
-## 7. Content-Length, transfer encoding và độ dài chưa biết
+## 7. Content-Length, Transfer Encoding, and Unknown Length
 
-`BodyPublisher.contentLength()` mô tả **số byte của toàn bộ body** khi biết chính xác, hoặc giá trị âm khi chiều dài chưa biết. Đây là contract của publisher; nó **không phải** kích thước của một mảng riêng lẻ và **không phải** số ký tự String.
+`BodyPublisher.contentLength()` describes the **byte count of the entire body** when known precisely, or a negative value when the length is unknown. This is the publisher's contract; it is **not** the size of an individual array and **not** a String character count.
 
-Tài liệu Java 11 không hứa `ofByteArrays` phải tính tổng byte trước khi đăng ký iterator; đó là một Iterable có thể sinh dữ liệu theo nhu cầu. Vì vậy đừng thiết kế hệ thống dựa trên giả định `ofByteArrays` luôn cung cấp một `Content-Length` cố định.
+The Java 11 documentation does not promise that `ofByteArrays` sums all bytes before subscribing to the iterator; it is an `Iterable` capable of generating data on demand. Therefore, do not design systems assuming `ofByteArrays` always provides a fixed `Content-Length`.
 
-Ở HTTP/1.1, khi body length chưa biết, HTTP Client có thể dùng `Transfer-Encoding: chunked`. Trên HTTP/2, dữ liệu chạy trong frame/stream và **không có header transfer-encoding chunked kiểu HTTP/1.1**. Cả hai cách đều có thể mang **cùng body byte** tới application server.
+On HTTP/1.1, when the body length is unknown, the HTTP Client may use `Transfer-Encoding: chunked`. On HTTP/2, data flows in frames/streams and **has no HTTP/1.1 chunked transfer-encoding header**. Both mechanisms can deliver the **same body bytes** to the application server.
 
-**Đừng tự đặt header `Content-Length` theo phép đoán** khi dùng HTTP Client chuẩn. Một số header giao thức có thể bị hạn chế do implementation tự quản lý; sai Content-Length có thể làm request thất bại hoặc khiến server đợi thiếu/thừa byte. Nếu cần byte length cố định, hãy dùng API có body cố định hoặc triển khai publisher có contract length chính xác.
+**Do not guess and manually set `Content-Length`** when using the standard HTTP Client. Some protocol headers may be restricted because the implementation manages them; an incorrect `Content-Length` can fail the request or leave the server waiting for missing or extra bytes. If a fixed byte length is required, use a fixed-body API or implement a publisher with an exact length contract.
 
-### 7.1. So sánh độ dài đã biết và chưa biết
+### 7.1. Comparing Known and Unknown Lengths
 
 ~~~java
 byte[] one = "abc".getBytes(StandardCharsets.UTF_8);
@@ -321,18 +321,18 @@ HttpRequest.BodyPublisher many =
         List.of(one, new byte[]{(byte) 'd'}));
 ~~~
 
-Đây là **đoạn minh họa**. `fixed.contentLength()` có thể báo `3` vì mảng đã có kích thước cố định; `many` có nguồn Iterable nên không nên dựa vào một giá trị cố định trước khi gửi. Dù vậy, **nội dung logic** của `many` là bốn byte `abcd`.
+This is an **illustrative snippet**. `fixed.contentLength()` can report `3` because the array has a fixed size; `many` has an `Iterable` source so you should not rely on a fixed value before sending. Even so, the **logical content** of `many` is the four bytes `abcd`.
 
-Nếu tự cung cấp một `Flow.Publisher<ByteBuffer>` và chắc chắn số byte là `n > 0`, Java 11 có `BodyPublishers.fromPublisher(publisher, n)`. Giá trị `n` phải **chính xác** và bất biến qua các lần gọi; nếu publisher phát ít hơn/nhiều hơn, request có thể lỗi hoặc mắc kẹt tùy implementation/tình huống. Dùng overload không kèm length khi không biết trước. Không đánh đổi tính đúng đắn để “ép” header Content-Length.
+If providing your own `Flow.Publisher<ByteBuffer>` and you know for sure the byte count is `n > 0`, Java 11 has `BodyPublishers.fromPublisher(publisher, n)`. The value `n` must be **exact** and invariant across calls; if the publisher emits fewer or more bytes, the request may fail or stall depending on the implementation/situation. Use the overload without length when unknown in advance. Do not trade correctness just to "force" a `Content-Length` header.
 
-## 8. Những phần dữ liệu khác nhau không tự thành multipart/form-data
+## 8. Multiple Data Parts Do Not Automatically Become multipart/form-data
 
-**Cần phân biệt hai nghĩa của “nhiều phần”:**
+**Distinguish two meanings of "multi-part":**
 
-- **Nhiều `byte[]` trong `ofByteArrays`:** chỉ là các mảnh của **một body liên tục**. Không có MIME headers, field name, boundary hoặc filename.
-- **`multipart/form-data`:** là **định dạng body ứng dụng** có boundary, header của từng part, nội dung part và kết thúc theo quy tắc MIME/HTTP. Nó vẫn được gửi dưới dạng **một HTTP request body**, nhưng có cấu trúc bên trong.
+- **Multiple `byte[]` in `ofByteArrays`:** merely pieces of **one continuous body**. There are no MIME headers, field names, boundaries, or filenames.
+- **`multipart/form-data`:** an **application body format** with boundaries, per-part headers, part contents, and a closing marker following MIME/HTTP rules. It is still sent as **one HTTP request body**, but with internal structure.
 
-Đây là ví dụ về body multipart có **một field text**:
+Here is an example of a multipart body with **one text field**:
 
 ~~~text
 --BOUNDARY_EXAMPLE
@@ -343,9 +343,9 @@ Xin chào
 --BOUNDARY_EXAMPLE--
 ~~~
 
-Đoạn trên chỉ giúp đọc cấu trúc; **byte thực tế** dùng ký tự `\r\n` theo chuẩn ở các ranh giới MIME, không chỉ newline `\n` như cách hiển thị text.
+The block above only aids reading the structure; **actual bytes** use standard `\r\n` characters at MIME boundaries, not just `\n` newlines as rendered in plain text.
 
-Đoạn Java 11 minh họa cấu trúc byte cho một part:
+Java 11 snippet illustrating byte structure for one part:
 
 ~~~java
 String boundary = "boundary-" + java.util.UUID.randomUUID();
@@ -368,24 +368,24 @@ HttpRequest request = HttpRequest.newBuilder(uri)
     .build();
 ~~~
 
-Đây là **đoạn minh họa**, `uri` là URI HTTPS hợp lệ và cần import `HttpRequest`, `List`, `StandardCharsets`. Dữ liệu thực tế là các byte của `prefix + data + suffix`, với boundary được khai báo trong header. Đây chỉ là một field text; **upload file hay nhiều field** cần thêm các part có `Content-Disposition`, `filename` (nếu có), `Content-Type`, phần kết thúc chuẩn và escape/validation thích hợp.
+This is an **illustrative snippet**, where `uri` is a valid HTTPS URI and imports for `HttpRequest`, `List`, `StandardCharsets` are needed. The actual data consists of the bytes `prefix + data + suffix`, with the boundary declared in the header. This covers only one text field; **file uploads or multiple fields** require additional parts with `Content-Disposition`, `filename` (if applicable), `Content-Type`, standard termination, and proper escaping/validation.
 
-Với multipart từ dữ liệu người dùng, phải tránh **boundary collision** trong nội dung, CRLF/header injection từ tên field/filename, vượt giới hạn kích thước và rò rỉ file nhạy cảm. Sử dụng HTTP client library có hỗ trợ multipart được duy trì khi định dạng phức tạp; `java.net.http.HttpClient` của Java 11 không tự sinh form-data chỉ vì dùng `ofByteArrays`. Tránh dựng multipart bằng phép nối String tùy tiện cho file nhị phân, vì có thể hỏng dữ liệu.
+With multipart constructed from user input, guard against **boundary collisions** in content, CRLF/header injection from field names/filenames, size limit breaches, and sensitive file leaks. Use a maintained HTTP client library with multipart support when formats get complex; Java 11's `java.net.http.HttpClient` does not auto-generate form-data just from using `ofByteArrays`. Avoid building multipart for binary files via arbitrary String concatenation, as that can corrupt data.
 
-**Nếu chỉ cần JSON:** serialize **một document JSON hợp lệ**, đặt `Content-Type: application/json` và phát byte JSON. Đừng tưởng ba mảng `{"a":`, `1,`, `"b":2}` tự trở thành ba field HTTP độc lập; chúng chỉ ghép thành một JSON document khi concatenation thực sự hợp lệ.
+**If you only need JSON:** serialize **one valid JSON document**, set `Content-Type: application/json`, and emit JSON bytes. Do not imagine that three arrays `{"a":`, `1,`, `"b":2}` become three independent HTTP fields; they merely concatenate into one JSON document if the concatenation is actually valid.
 
-## 9. UTF-8, nhị phân và các ranh giới dữ liệu
+## 9. UTF-8, Binary Data, and Data Boundaries
 
-`ofByteArrays` phát **byte đúng thứ tự**, không tự mã hóa lại String và không tự kiểm tra xem body có hợp lệ theo `Content-Type` hay không. Vì thế:
+`ofByteArrays` emits **bytes in exact order**, without re-encoding Strings or checking whether the body is valid for the `Content-Type`. Therefore:
 
-- Text: mã hóa bằng `StandardCharsets.UTF_8` ở phía tạo từng `byte[]`; khớp `charset=utf-8` nếu media type cần charset.
-- Binary (PNG, ZIP, protobuf, v.v.): truyền byte nguyên trạng, không chuyển qua `String` tùy tiện.
-- JSON: cần serializer tạo JSON đúng syntax và charset, có schema/validation phù hợp.
-- Form-url-encoded: phải mã hóa `application/x-www-form-urlencoded` đúng cách, không chỉ ghép key và value thô.
-- Multipart: phải xây boundary và các phần theo định dạng, như mục trước.
-- Nội dung nén: `Content-Encoding: gzip` có nghĩa **body bytes thực sự là gzip stream**; nhiều mảng byte chưa nén không tự biến thành gzip.
+- Text: encode using `StandardCharsets.UTF_8` when creating each `byte[]`; match `charset=utf-8` if the media type requires a charset.
+- Binary (PNG, ZIP, protobuf, etc.): pass bytes verbatim, do not convert casually through `String`.
+- JSON: requires a serializer producing valid JSON syntax and charset, with appropriate schema/validation.
+- Form-url-encoded: must encode `application/x-www-form-urlencoded` properly, not merely join raw keys and values.
+- Multipart: must construct boundaries and parts per format, as shown in the previous section.
+- Compressed content: `Content-Encoding: gzip` means the **actual body bytes are a gzip stream**; multiple uncompressed byte arrays do not become gzip automatically.
 
-Ví dụ chia nhỏ một payload UTF-8 **theo byte**, kể cả giữa ký tự nhiều byte:
+Example of splitting a UTF-8 payload **by bytes**, even mid-way through a multi-byte character:
 
 ~~~java
 byte[] utf8 = "Tiếng Việt".getBytes(StandardCharsets.UTF_8);
@@ -394,9 +394,9 @@ byte[] right = java.util.Arrays.copyOfRange(utf8, 3, utf8.length);
 List<byte[]> chunks = List.of(left, right);
 ~~~
 
-Đây là đoạn minh họa. Ghép `left` rồi `right` tái tạo đúng `utf8`. Nhưng nếu một bên decode `left` riêng và `right` riêng, có thể tạo ký tự thay thế vì một code point bị cắt đôi; server nên decode trên **toàn body hoặc một decoder streaming** có trạng thái.
+This is an illustrative snippet. Concatenating `left` then `right` reconstructs `utf8` exactly. Yet if one side decodes `left` and `right` separately, it can produce replacement characters because a code point was split in half; the server should decode over **the full body or a stateful streaming decoder**.
 
-Khi dùng byte array tái sử dụng sau khi đọc từ file/socket:
+When using a reusable byte buffer after reading from a file/socket:
 
 ~~~java
 byte[] scratch = new byte[4096];
@@ -407,46 +407,46 @@ if (n > 0) {
 }
 ~~~
 
-Đây là **đoạn minh họa** với `input` là `InputStream`, `pieces` là collection hợp lệ và đã xử lý `IOException`. Chỉ `n` byte đầu là dữ liệu mới trong lượt đọc; cần copy vì `scratch` sẽ bị ghi đè ở lần đọc tiếp theo. **Không** đưa cùng `scratch` vào danh sách nhiều lần rồi sửa nó liên tục: khi client gửi, nhiều phần có thể trỏ tới nội dung của lượt đọc cuối, gây lặp và hỏng dữ liệu.
+This is an **illustrative snippet** with `input` as an `InputStream`, `pieces` as a valid collection, and `IOException` handled. Only the first `n` bytes are new data from that read call; copying is required because `scratch` will be overwritten on the next read. **Do not** add the same `scratch` reference repeatedly to the list while mutating it: when the client sends, multiple chunks would point to the last read's contents, causing repetition and corruption.
 
-Nếu file lớn, copy toàn bộ các chunk vào danh sách có thể vẫn chiếm RAM bằng tổng dung lượng file. Khi đó `ofFile`, `ofInputStream` hoặc streaming publisher có backpressure phù hợp tốt hơn.
+For large files, copying all chunks into a list can still consume RAM proportional to the entire file size. In that case `ofFile`, `ofInputStream`, or a streaming publisher with proper backpressure is better.
 
-## 10. Backpressure và Flow: biết ranh giới trách nhiệm
+## 10. Backpressure and Flow: Knowing Responsibility Boundaries
 
-`HttpRequest.BodyPublisher` mở rộng `Flow.Publisher<ByteBuffer>`. Khi gửi, HTTP Client đăng ký subscriber, yêu cầu (`request(n)`) các phần dữ liệu theo khả năng tiêu thụ, nhận `onNext` và kết thúc qua `onComplete`/`onError` theo contract Flow.
+`HttpRequest.BodyPublisher` extends `Flow.Publisher<ByteBuffer>`. When sending, the HTTP Client registers a subscriber, requests (`request(n)`) items according to consumption capacity, receives `onNext`, and finishes via `onComplete`/`onError` per the `Flow` contract.
 
-Với `BodyPublishers.ofByteArrays`, phần **Flow protocol** do implementation của JDK xử lý. Việc của bạn là tạo iterable:
+With `BodyPublishers.ofByteArrays`, the **Flow protocol** part is handled by the JDK implementation. Your job is to create an iterable that:
 
-1. Có thể cung cấp iterator hợp lệ và không tạo vô hạn payload ngoài kiểm soát.
-2. Không phát phần tử null hoặc thay đổi byte sau khi giao cho publisher.
-3. Không giữ lock/tài nguyên rồi block mãi trong `iterator/next`.
-4. Có thể phát lại nội dung từ đầu nếu HTTP client cần một subscription mới.
-5. Kiểm soát dung lượng, lỗi nguồn dữ liệu và vòng đời request.
+1. Supplies valid iterators and does not generate unbounded payloads out of control.
+2. Emits no null elements and does not mutate bytes after handing them to the publisher.
+3. Does not hold locks/resources and block indefinitely inside `iterator/next`.
+4. Can replay content from the beginning if the HTTP client needs a new subscription.
+5. Controls total size, source data errors, and request lifecycle.
 
-**Không hiểu “có Iterable” là tự động async/backpressure ở mọi tầng**. Ví dụ `List<byte[]>` đã chứa toàn bộ payload trong RAM trước khi gửi. Publisher có thể phát dữ liệu theo nhu cầu subscriber, nhưng memory dùng để chuẩn bị list vẫn đã được cấp phát.
+**Do not mistake "having an Iterable" for automatic async/backpressure at all layers.** For instance, a `List<byte[]>` already holds the entire payload in RAM before sending. The publisher can emit data per subscriber demand, yet the memory used to prepare the list is already allocated.
 
-Với dòng dữ liệu lớn hoặc producer bất đồng bộ, `BodyPublishers.fromPublisher(Flow.Publisher<? extends ByteBuffer>)` có thể là giải pháp nâng cao. Khi tự cài Publisher, cần tuân thủ chính xác Reactive Streams/Flow: không phát vượt demand, xử lý cancel, error, terminal signals, request lặp và ownership của từng `ByteBuffer`. Không tự cài publisher chỉ để nối ba đoạn String đơn giản.
+For large data streams or asynchronous producers, `BodyPublishers.fromPublisher(Flow.Publisher<? extends ByteBuffer>)` can be an advanced solution. When implementing your own `Publisher`, strictly follow Reactive Streams/`Flow`: do not emit beyond demand, handle cancel, errors, terminal signals, repeated requests, and ownership of each `ByteBuffer`. Do not implement a custom publisher just to join three simple Strings.
 
-## 11. Retry, redirect, authentication và idempotency
+## 11. Retries, Redirects, Authentication, and Idempotency
 
-Một nguyên tắc quan trọng từ JDK 11: nếu request cần được gửi lại, HTTP Client có thể đăng ký subscription mới và mong body publisher tạo lại **cùng nội dung**. `ofByteArrays` gọi iterable một lần cho mỗi lần gửi body; điều này làm khả năng replay trở thành vấn đề thiết kế dữ liệu, không chỉ là chi tiết API.
+An important principle since JDK 11: if a request must be re-sent, the HTTP Client can register a new subscription and expect the body publisher to reproduce **the exact same content**. `ofByteArrays` invokes the iterable once per body transmission; this makes replayability a data design concern, not merely an API detail.
 
-Nhưng **replayability ≠ retry safety**:
+However, **replayability ≠ retry safety**:
 
-- `GET`/`HEAD` theo ngữ nghĩa chuẩn thường là an toàn/idempotent khi API tuân thủ hợp đồng.
-- `PUT` và `DELETE` được định nghĩa idempotent theo HTTP semantics, nhưng vẫn có thể có side effects quan sát được trong hệ thống thực.
-- `POST` thường **không idempotent**. Nếu server đã xử lý rồi network fail trước lúc nhận response, gửi lại có thể tạo giao dịch trùng.
-- Redirect có thể đổi method/URI tùy status và policy. HTTP client không nhất thiết được phép replay body trong mọi tình huống.
-- Authentication challenge cũng có thể dẫn đến nhiều lần gửi hoặc nhiều lượt đăng ký; custom one-shot source dễ lỗi.
-- App-level retry nên có **timeout/deadline**, backoff, giới hạn số lần thử, nhận diện lỗi tạm thời và **idempotency key** khi API server hỗ trợ.
+- `GET`/`HEAD` under standard semantics are generally safe/idempotent when the API obeys the contract.
+- `PUT` and `DELETE` are defined as idempotent by HTTP semantics, yet can still have observable side effects in real systems.
+- `POST` is typically **not idempotent**. If the server processed it and the network fails before receiving the response, resending can create duplicate transactions.
+- Redirects may change method/URI depending on status and policy. The HTTP client is not necessarily permitted to replay the body in every scenario.
+- Authentication challenges can also trigger multiple send attempts or multiple subscriptions; custom one-shot sources fail easily.
+- App-level retries should have a **timeout/deadline**, backoff, max attempts, transient error detection, and an **idempotency key** when supported by the API server.
 
-**Không tự viết vòng lặp “catch IOException → gửi lại POST mãi”**. Dù dữ liệu body có thể tái tạo chính xác, điều đó không chứng minh thao tác nghiệp vụ có thể lặp an toàn. Cần tách hai câu hỏi: *Tôi có tái tạo được byte body?* và *Nếu request được xử lý hai lần, kết quả nghiệp vụ có an toàn?*
+**Do not write a blind loop "catch IOException → retry POST forever".** Even if body data can be reproduced identically, that does not prove the business operation can repeat safely. Separate two questions: *Can I reproduce the body bytes?* and *If the request is processed twice, is the business outcome safe?*
 
-Nếu có dữ liệu nhạy cảm, tuyệt đối không log raw body hoặc token để debug replay; lưu metadata hữu ích đã được kiểm soát như số byte, loại payload, request ID và mã lỗi.
+If sensitive data is involved, never log raw bodies or tokens to debug replays; log controlled, useful metadata such as byte count, payload type, request ID, and error code.
 
-## 12. Timeout, lỗi I/O và vòng đời tài nguyên
+## 12. Timeouts, I/O Errors, and Resource Lifecycle
 
-Request POST với body nhiều mảng vẫn có thể gặp timeout, bị cancel, server trả 4xx/5xx hoặc network ngắt giữa chừng. Trên Java 11:
+A POST request with a multi-array body can still time out, be canceled, receive 4xx/5xx from the server, or lose network connectivity mid-transfer. In Java 11:
 
 ~~~java
 HttpClient client = HttpClient.newBuilder()
@@ -472,32 +472,32 @@ try {
 }
 ~~~
 
-Đây là **đoạn minh họa**, giả sử `uri`, `pieces` và các hàm `report...` được định nghĩa; cần import `HttpClient`, `HttpRequest`, `HttpResponse`, `Duration`. Khi chạy thật, phân biệt lỗi **trước khi nhận response** với status 4xx/5xx **đã nhận được**; đừng biến mọi status != 200 thành IOException.
+This is an **illustrative snippet**, assuming `uri`, `pieces`, and `report...` methods are defined; requires imports for `HttpClient`, `HttpRequest`, `HttpResponse`, `Duration`. When running for real, distinguish errors **before receiving a response** from 4xx/5xx statuses **already received**; do not turn every status != 200 into an `IOException`.
 
-`sendAsync` trả `CompletableFuture<HttpResponse<T>>`; bạn phải quản lý hoàn tất, exception/cancellation, timeout và ownership nguồn byte. Không giả định rằng gọi `cancel(true)` ngay lập tức đảm bảo server không nhận bất kỳ byte nào; một phần request có thể đã được truyền và xử lý.
+`sendAsync` returns a `CompletableFuture<HttpResponse<T>>`; you must manage completion, exceptions/cancellation, timeouts, and byte-source ownership. Do not assume calling `cancel(true)` immediately guarantees the server received zero bytes; part of the request may already have been transmitted and processed.
 
-**Khi iterator phát sinh lỗi:** ví dụ đọc file hỏng ở phần thứ mười, quá trình gửi có thể fail sau khi server đã nhận các phần trước đó. Thiết kế server phải validate toàn body trước khi commit nếu hợp đồng cần atomicity. Nếu client upload dữ liệu lớn, cân nhắc streaming có framing, checksum, hạn mức và transaction/staging ở server.
+**When the iterator throws an error:** e.g., reading a corrupted file on the tenth chunk, transmission may fail after the server has already received earlier chunks. Server design must validate the complete body before committing if the contract requires atomicity. If the client uploads large data, consider streaming with framing, checksums, quotas, and server-side transactions/staging.
 
-## 13. Kiểm thử đúng: chứng minh thứ tự byte và tình huống biên
+## 13. Proper Testing: Proving Byte Order and Edge Cases
 
-Unit/integration tests cần kiểm tra body mà server nhận **không có phân cách tự động** và đúng thứ tự. Bảng kiểm tra:
+Unit/integration tests must verify that the body received by the server has **no automatic delimiters** and preserves order. Test matrix:
 
-| Case | Input | Điều phải đúng |
+| Case | Input | What must be true |
 | --- | --- | --- |
-| Ba mảng ngắn | `[AB], [C], [DEF]` | Body là `ABCDEF`, tổng 6 byte. |
-| Một mảng rỗng ở giữa | `[AB], [], [CD]` | Body là `ABCD`; không tự chèn separator. |
-| Iterable rỗng | Không có mảng | Body rỗng; không tự thêm bytes. |
-| UTF-8 tiếng Việt | Các mảng ghép ra `Xin chào` | Server decode UTF-8 đúng từ toàn body. |
-| Ký tự chia giữa 2 mảng | Tách byte UTF-8 ở giữa một code point | Sau khi ghép, decoder vẫn đọc đúng. |
-| Mảng được tái sử dụng | Producer sửa một `byte[]` sau khi lưu vào list | Test phải phát hiện dữ liệu không ổn định, cần copy/ownership. |
-| Nhiều lần gửi | Cùng Iterable dùng cho request mới | Iterator mới phát cùng dãy byte, nếu design replay. |
-| HTTP/1.1 chunked | Nhiều mảng, tổng length không biết | Server vẫn xử lý **một** body; network chunk không phải form part. |
-| Lỗi giữa lượt | Iterator đọc nguồn rồi ném exception | Client fail; không nuốt lỗi/không tự commit dữ liệu một phần. |
-| Redirect/401 | Request có thể cần phát lại | Hành vi theo policy; không dùng iterable một lần. |
+| Three short arrays | `[AB], [C], [DEF]` | Body is `ABCDEF`, total 6 bytes. |
+| Empty array in middle | `[AB], [], [CD]` | Body is `ABCD`; no automatic separator inserted. |
+| Empty Iterable | No arrays | Empty body; no bytes added automatically. |
+| UTF-8 Vietnamese | Arrays forming `Xin chào` | Server decodes UTF-8 properly over whole body. |
+| Character split across 2 arrays | Split UTF-8 bytes mid-code point | After concatenation, decoder still reads accurately. |
+| Reused array | Producer mutates a `byte[]` after storing in list | Test must catch unstable data; copying/ownership required. |
+| Multiple sends | Same Iterable used for a new request | Fresh iterator emits identical bytes, if replayable by design. |
+| HTTP/1.1 chunked | Multiple arrays, total length unknown | Server still processes **one** body; network chunks are not form parts. |
+| Mid-stream failure | Iterator reads source then throws exception | Client fails; does not swallow error or commit partial data. |
+| Redirect/401 | Request may need replay | Behaves per policy; do not use one-shot iterable. |
 
-### 13.1. JUnit Jupiter integration test với test server local
+### 13.1. JUnit Jupiter Integration Test with Local Test Server
 
-Đoạn kiểm thử sau cần **JUnit Jupiter 5.x tương thích JDK 11**, module `jdk.httpserver` và cấu hình test runner Maven/Gradle. Đây là lớp test hoàn chỉnh đặt trong **`ByteArraysIntegrationTest.java`** khi những dependency đó đã được cấu hình. Không có cuộc gọi Internet công cộng:
+The following test requires **JUnit Jupiter 5.x compatible with JDK 11**, module `jdk.httpserver`, and Maven/Gradle test runner configuration. This is a complete test class placed in **`ByteArraysIntegrationTest.java`** once those dependencies are configured. No public Internet calls are made:
 
 ~~~java
 import com.sun.net.httpserver.HttpServer;
@@ -573,75 +573,75 @@ class ByteArraysIntegrationTest {
 }
 ~~~
 
-Test xác nhận server nhận `ABCD`, không phải `AB|CD` và không có byte tự sinh cho mảng rỗng. Không khẳng định test này chứng minh H2 hoặc thử hết các giao thức mạng; nó dùng H1.1 local để test **contract byte body**. Nên thêm test H2 với server hỗ trợ H2 khi dự án thực tế đòi khả năng tương thích đa giao thức.
+The test verifies the server receives `ABCD`, not `AB|CD`, and no bytes are auto-generated for the empty array. Do not claim this test proves H2 or exercises all network protocols; it uses local H1.1 to test the **body byte contract**. Add H2 tests with an H2-capable server when the real project requires multi-protocol compatibility.
 
-### 13.2. Test replay nên kiểm tra byte, không chỉ số iterator
+### 13.2. Replay Tests Should Verify Bytes, Not Just Iterator Call Counts
 
-Khi thiết kế một Iterable sinh chunk theo nhu cầu, tạo thêm test gửi **hai request riêng** bằng publisher có thể tái sử dụng rồi so sánh bytes server nhận ở cả hai lần. Không chỉ kiểm tra `iterator()` được gọi bao nhiêu lần, vì client có thể cancel/retry theo hoàn cảnh. Phép kiểm có ý nghĩa là **mỗi request thành công tạo cùng body theo hợp đồng**.
+When designing an `Iterable` that generates chunks on demand, add a test sending **two separate requests** using the reusable publisher and compare the bytes the server receives in both attempts. Do not only check how many times `iterator()` was invoked, because the client may cancel/retry depending on circumstances. The meaningful check is that **every successful request produces the exact same body per contract**.
 
-## 14. Lỗi phổ biến và cách sửa
+## 14. Common Mistakes and Fixes
 
-| Cách làm sai | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tưởng ba `byte[]` là ba HTTP parts | Server không biết ranh giới mảng. | Thêm framing chuẩn: JSON/NDJSON/length-prefix/multipart đúng schema. |
-| Dùng `Content-Type: multipart/form-data` nhưng không tạo boundary | Server parse lỗi. | Tạo MIME parts và header boundary phù hợp, hoặc dùng library multipart. |
-| Dùng một Iterator đã bị tiêu thụ cho mọi attempt | Gửi lại thiếu hoặc không có dữ liệu. | Iterable cung cấp iterator mới, nguồn có thể replay. |
-| Sửa `byte[]` sau khi tạo publisher hoặc trong lúc gửi | Body sai, race và dữ liệu bị lặp. | Tạo snapshot/ownership, không mutate chunk đang phát. |
-| Dùng buffer 4096 byte khi chỉ đọc 137 byte | Có 3959 byte cũ/rác bị gửi. | Chỉ lấy `n` byte thực tế, copy khi buffer sẽ tái sử dụng. |
-| Tưởng kích thước mỗi array được bảo toàn ở network | Server đọc ra chunk khác kích thước. | Parse theo định dạng body, không theo số lần `read()`. |
-| Dùng `String.length()` làm Content-Length UTF-8 | Sai byte length với Unicode. | Dùng `getBytes(UTF_8).length` hoặc body publisher phù hợp. |
-| Chèn `Transfer-Encoding` thủ công để “bật streaming” | Tranh chấp với framing do client quản lý. | Để HTTP Client chọn framing, theo dõi khi cần. |
-| Đặt `Content-Type: application/json` rồi nối các fragment JSON sai cú pháp | Server từ chối body. | Serialize thành một JSON document hợp lệ. |
-| Dùng `new String(chunk, UTF_8)` trên mỗi chunk byte | Dễ cắt hỏng ký tự UTF-8 nhiều byte. | Decode sau ghép hoặc dùng decoder streaming. |
-| Gom toàn bộ file lớn vào `List<byte[]>` | Bộ nhớ tỷ lệ theo dung lượng file, nguy cơ OOM. | Dùng `ofFile`/`ofInputStream`/publisher stream phù hợp. |
-| Tự tạo Flow publisher mà phát không theo demand | Backpressure bị phá, lỗi protocol/tiêu thụ bộ nhớ. | Tuân thủ `Flow` hoặc dùng publisher có sẵn. |
-| Lặp POST khi timeout mà không có idempotency | Có thể tạo giao dịch trùng. | Retry có giới hạn và idempotency contract. |
-| Nghĩ `BodyHandlers.ofByteArray` là publisher | Nhầm chiều request/response. | `BodyPublishers` gửi, `BodyHandlers` nhận. |
-| Dùng `BodyPublishers.concat` trong Java 11 | Method không có trong target JDK 11. | Dùng `ofByteArrays` nếu nguồn là nhiều byte arrays. |
-| Log toàn bộ payload khi có lỗi upload | Rò rỉ dữ liệu nhạy cảm. | Log metadata và error category an toàn. |
+| Thinking three `byte[]` are three HTTP parts | Server does not know array boundaries. | Add standard framing: JSON/NDJSON/length-prefix/valid multipart schema. |
+| Using `Content-Type: multipart/form-data` without boundaries | Server fails to parse. | Create MIME parts and matching boundary header, or use a multipart library. |
+| Using an already-consumed Iterator for all attempts | Resend lacks or loses data. | Iterable must supply fresh iterators, source must be replayable. |
+| Mutating `byte[]` after creating publisher or while sending | Corrupt body, race, and repeated data. | Take snapshots/ownership, do not mutate emitted chunks. |
+| Using a 4096-byte buffer when only 137 bytes were read | 3959 stale/garbage bytes get sent. | Take only actual `n` bytes, copy if buffer will be reused. |
+| Thinking each array's size is preserved over the network | Server reads chunks of different sizes. | Parse by body format, not by `read()` call count. |
+| Using `String.length()` as UTF-8 `Content-Length` | Wrong byte length with Unicode. | Use `getBytes(UTF_8).length` or suitable body publisher. |
+| Manually injecting `Transfer-Encoding` to "enable streaming" | Conflicts with client-managed framing. | Let HTTP Client select framing, observe when needed. |
+| Setting `Content-Type: application/json` then joining invalid JSON fragments | Server rejects body. | Serialize into one valid JSON document. |
+| Calling `new String(chunk, UTF_8)` on each byte chunk | Easily breaks multi-byte UTF-8 characters. | Decode after joining or use a streaming decoder. |
+| Collecting an entire large file into `List<byte[]>` | Memory scales with file size, OOM risk. | Use `ofFile`/`ofInputStream`/suitable streaming publisher. |
+| Writing a custom Flow publisher ignoring demand | Breaks backpressure, protocol errors/memory blowup. | Obey `Flow` or use built-in publishers. |
+| Retrying POST on timeout without idempotency | Can create duplicate transactions. | Bounded retries with idempotency contract. |
+| Thinking `BodyHandlers.ofByteArray` is a publisher | Confused request/response directions. | `BodyPublishers` sends, `BodyHandlers` receives. |
+| Using `BodyPublishers.concat` in Java 11 | Method does not exist in JDK 11 target. | Use `ofByteArrays` if source is multiple byte arrays. |
+| Logging entire payload on upload error | Leaks sensitive data. | Log safe metadata and error category. |
 
-## 15. Quy trình thiết kế body nhiều phần trong ứng dụng
+## 15. Process for Designing Multi-Part Bodies in Applications
 
-Khi cần gửi body có nhiều phần dữ liệu, chọn các quyết định theo thứ tự:
+When sending a body composed of multiple data segments, make decisions in order:
 
-1. **Xác định format của server:** text, JSON, multipart/form-data, binary protocol hay stream record? Không lựa chọn chỉ dựa vào API phía Java.
-2. **Xác định nội dung byte:** mã hóa UTF-8/nhị phân, separator, framing, hash/checksum, file metadata và schema.
-3. **Xác định nguồn:** có sẵn một `byte[]`, nhiều `byte[]`, file, InputStream có thể mở lại hoặc reactive producer?
-4. **Xác định giới hạn:** tổng bytes, số chunks, max chunk size, memory budget, timeout và cancellation.
-5. **Xác định replayability:** mỗi lần gửi lại có thể sinh cùng byte không; có cần ổn định snapshot và bảo vệ array khỏi mutation không?
-6. **Xác định HTTP framing:** để HttpClient quản lý `Content-Length`, chunked transfer hoặc H2 frames; chỉ áp đặt length nếu biết chắc.
-7. **Xác định retry safety:** operation có idempotent không, có idempotency key và cơ chế server chống gửi trùng không?
-8. **Gửi và xử lý response:** phân biệt HTTP status với lỗi kết nối và đọc body response bằng BodyHandler thích hợp.
-9. **Kiểm thử offline:** dùng test server nhận toàn bộ byte và assert nội dung, kể cả mảng rỗng và Unicode.
-10. **Kiểm thử integration thực:** chỉ khi có môi trường server/proxy thật, so sánh byte count, content type, schema, timeout và lỗi trên nhiều request.
+1. **Determine server format:** text, JSON, `multipart/form-data`, binary protocol, or record stream? Do not decide based solely on the Java API.
+2. **Determine byte content:** UTF-8/binary encoding, separators, framing, hash/checksum, file metadata, and schema.
+3. **Determine source:** one existing `byte[]`, multiple `byte[]`, file, reopenable `InputStream`, or reactive producer?
+4. **Determine limits:** total bytes, chunk count, max chunk size, memory budget, timeouts, and cancellation.
+5. **Determine replayability:** can each resend produce identical bytes; do we need snapshot stability and protection against array mutation?
+6. **Determine HTTP framing:** let `HttpClient` manage `Content-Length`, chunked transfer, or H2 frames; enforce length only when certain.
+7. **Determine retry safety:** is the operation idempotent; is there an idempotency key and server-side deduplication?
+8. **Send and handle response:** separate HTTP status from connection errors and read the response body with an appropriate `BodyHandler`.
+9. **Test offline:** use a test server receiving all bytes and assert content, including empty arrays and Unicode.
+10. **Real integration tests:** only when real server/proxy environments are available, compare byte count, content type, schema, timeouts, and errors across multiple requests.
 
-Với payload text nhỏ, `ofString(text, UTF_8)` thường rõ hơn. Với payload binary cố định, `ofByteArray` rất gọn. Với các chunk nhỏ đã có hoặc có thể tái tạo, `ofByteArrays` mô tả đúng ý định. Với file lớn, ưu tiên `ofFile` hoặc stream có kiểm soát thay vì làm giàu bộ nhớ bằng danh sách tất cả các chunk.
+For small text payloads, `ofString(text, UTF_8)` is usually clearer. For fixed binary payloads, `ofByteArray` is concise. For small chunks already available or reproducible, `ofByteArrays` expresses intent accurately. For large files, prefer `ofFile` or controlled streaming instead of bloating memory with a list of all chunks.
 
-## 16. Bài tự luyện có đáp án định hướng
+## 16. Practice Exercises with Guided Answers
 
-**Bài 1 — byte count:** Cho `List.of("A".getBytes(UTF_8), "à".getBytes(UTF_8), "B".getBytes(UTF_8))`. Body gửi có bao nhiêu byte? **Đáp án:** 1 + 2 + 1 = 4 byte, biểu diễn văn bản `AàB` sau khi giải mã toàn bộ UTF-8.
+**Exercise 1 — byte count:** Given `List.of("A".getBytes(UTF_8), "à".getBytes(UTF_8), "B".getBytes(UTF_8))`. How many bytes does the sent body have? **Answer:** 1 + 2 + 1 = 4 bytes, representing the text `AàB` when decoded completely as UTF-8.
 
-**Bài 2 — phân cách:** Với ba mảng `"A"`, `"B"`, `"C"`, server có tự thấy ba dòng không? **Không.** Body là `ABC`. Muốn ba dòng, tạo `"A\n"`, `"B\n"`, `"C\n"` hoặc dùng framing được quy định.
+**Exercise 2 — delimiters:** With three arrays `"A"`, `"B"`, `"C"`, does the server automatically see three lines? **No.** The body is `ABC`. To get three lines, create `"A\n"`, `"B\n"`, `"C\n"` or use the specified framing.
 
-**Bài 3 — nguồn dùng một lần:** Một Iterable trả về cùng Iterator đã hết sau lần POST đầu tiên. Request thứ hai có thể ra sao? Thiết kế `Iterable` trả iterator mới mỗi lần, chứng minh test nhận bytes giống nhau.
+**Exercise 3 — single-use source:** An `Iterable` returns the same exhausted `Iterator` after the first POST. What happens on the second request? Design an `Iterable` returning a fresh iterator every time, and prove via test that identical bytes are received.
 
-**Bài 4 — multipart:** So sánh `List.of(fileChunk1, fileChunk2)` với một MIME multipart có hai part. Tại sao hai mảng byte không đủ để server biết filename và field name? **Gợi ý:** thiếu `Content-Disposition`, boundary và cấu trúc header/CRLF của MIME.
+**Exercise 4 — multipart:** Compare `List.of(fileChunk1, fileChunk2)` with a two-part MIME multipart body. Why are two byte arrays not enough for the server to know filename and field name? **Hint:** missing `Content-Disposition`, boundaries, and MIME header/CRLF structure.
 
-**Bài 5 — UTF-8:** Cắt một byte giữa ký tự `ế`. Vì sao hai lần giải mã từng chunk có thể lỗi, nhưng nối byte rồi giải mã vẫn đúng? Viết test với `StandardCharsets.UTF_8` và `Arrays.copyOfRange`.
+**Exercise 5 — UTF-8:** Split a byte inside the character `ế`. Why might decoding each chunk twice fail, whereas concatenating bytes before decoding succeeds? Write a test using `StandardCharsets.UTF_8` and `Arrays.copyOfRange`.
 
-**Bài 6 — chunk cuối:** Một `InputStream` có buffer 8192 byte, lượt cuối chỉ đọc 11 byte. Hãy sửa code để chỉ thêm 11 byte đó vào Iterable và không giữ tham chiếu tới mảng scratch sẽ bị ghi đè.
+**Exercise 6 — final chunk:** An `InputStream` uses an 8192-byte buffer, and the final read gets only 11 bytes. Fix the code to add only those 11 bytes to the `Iterable` without keeping a reference to the scratch array that gets overwritten.
 
-**Bài 7 — retry:** API POST tạo đơn hàng đã nhận bytes nhưng client timeout trước response. Có thể gửi lại tự động không? **Chỉ khi** có idempotency contract phù hợp hoặc đã xác định an toàn; body replayable không đủ.
+**Exercise 7 — retry:** An order-creation POST API received bytes, yet the client timed out before receiving the response. Can it retry automatically? **Only if** an appropriate idempotency contract exists or safety is established; a replayable body alone is not enough.
 
-**Bài 8 — chọn factory:** Với file 4 GB, giải thích vì sao không nên tạo trước hàng triệu mảng byte chỉ để dùng `ofByteArrays`. Đề xuất `ofFile`/`ofInputStream` hoặc streaming publisher và nêu các giới hạn resource.
+**Exercise 8 — choosing a factory:** For a 4 GB file, explain why you should not pre-create millions of byte arrays just to use `ofByteArrays`. Propose `ofFile`/`ofInputStream` or a streaming publisher and list resource limits.
 
-## 17. Tài liệu chính thức và ghi nhớ
+## 17. Official References and Takeaways
 
-- [Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): chữ ký `ofByteArrays(Iterable<byte[]>)`, các publisher chuẩn và lưu ý iterator mới mỗi attempt.
-- [Java SE 11 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html): `Flow.Publisher<ByteBuffer>`, subscription, re-send và `contentLength()`.
-- [Java SE 11 — HttpRequest](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html): builder gắn request body vào POST/PUT và các method khác.
-- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `send`, `sendAsync`, timeout và response.
-- [RFC 7578 — multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578): cấu trúc boundary và form parts (khi thật sự cần multipart).
-- [JEP 321 — HTTP Client API](https://openjdk.org/jeps/321): chuẩn hóa HTTP Client trong JDK 11.
+- [Java SE 11 — HttpRequest.BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html): signature `ofByteArrays(Iterable<byte[]>)`, standard publishers, and note on fresh iterators per attempt.
+- [Java SE 11 — HttpRequest.BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html): `Flow.Publisher<ByteBuffer>`, subscriptions, resends, and `contentLength()`.
+- [Java SE 11 — HttpRequest](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html): builder attaching request bodies to POST/PUT and other methods.
+- [Java SE 11 — HttpClient](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): `send`, `sendAsync`, timeouts, and responses.
+- [RFC 7578 — multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578): boundary structure and form parts (when multipart is truly required).
+- [JEP 321 — HTTP Client API](https://openjdk.org/jeps/321): standardizing HTTP Client in JDK 11.
 
-**Ghi nhớ:** `ofByteArrays` tạo một **body byte liên tục** từ nhiều mảng; thứ tự byte quan trọng, ranh giới mảng **không** trở thành ranh giới HTTP/multipart. Khi client cần gửi lại, Iterable phải có thể cung cấp iterator mới với cùng dữ liệu; còn việc có nên retry hay không là quyết định **nghiệp vụ riêng**. Hãy chọn charset/Content-Type đúng, giới hạn bộ nhớ, và kiểm thử nội dung server thực nhận thay vì dựa trên giả định về packet hay chunk.
+**Takeaway:** `ofByteArrays` creates a **continuous byte body** from multiple arrays; byte order matters, and array boundaries do **not** become HTTP/multipart boundaries. When the client needs to resend, the `Iterable` must supply a fresh iterator with the same data; whether to retry is a **separate business decision**. Choose the right charset/`Content-Type`, bound memory, and verify what the server actually receives instead of relying on assumptions about packets or chunks.

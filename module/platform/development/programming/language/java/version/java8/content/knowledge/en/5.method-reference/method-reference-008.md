@@ -1,24 +1,24 @@
-# Overload và trường hợp cần chỉ rõ kiểu đích trong method reference Java
+# Overloads and Cases Requiring Explicit Target Types in Java Method References
 
-## 1. Mục tiêu và ý tưởng cốt lõi
+## 1. Objectives and Core Idea
 
-**Method reference** (`::`) được Java hỗ trợ từ Java 8 và vẫn dùng phổ biến trong Java hiện đại. Khi một class có **nhiều phương thức cùng tên** (overload), compiler phải chọn chính xác phương thức mà biểu thức như `Integer::parseInt`, `Math::max` hoặc `MyClass::convert` đại diện. Lựa chọn ấy thường phụ thuộc vào **kiểu đích** (*target type*) — tức functional interface tại nơi method reference được sử dụng.
+**Method references** (`::`) have been supported since Java 8 and remain widely used in modern Java. When a class has **multiple methods with the same name** (overloads), the compiler must select the exact method represented by an expression like `Integer::parseInt`, `Math::max`, or `MyClass::convert`. That choice typically depends on the **target type** — namely, the functional interface where the method reference is used.
 
-Bài học giúp bạn:
+This lesson helps you:
 
-- Phân biệt **overload của phương thức được tham chiếu** với **overload của phương thức nhận lambda/method reference**.
-- Giải thích cách **functional interface và chữ ký SAM** cung cấp số lượng/kiểu tham số, kiểu kết quả và ràng buộc ngoại lệ để phân giải method reference.
-- Viết cách làm rõ kiểu đích bằng **biến có kiểu tường minh**, **ép kiểu (cast) sang functional interface**, **lambda có tham số tường minh**, hoặc **type witness** khi phương thức generic cần chỉ rõ tham số kiểu.
-- Nhận diện các lỗi `ambiguous`, `incompatible types` và `invalid method reference` mà không “sửa mò”.
-- Giữ mã tương thích với baseline Java được yêu cầu, đồng thời sử dụng cú pháp và API còn hợp lệ trong JDK hiện hành.
+- Distinguish **overloads of the referenced method** from **overloads of the method receiving the lambda/method reference**.
+- Explain how **the functional interface and SAM signature** supply parameter counts/types, return types, and exception constraints to resolve a method reference.
+- Disambiguate the target type using **explicitly typed variables**, **casts to functional interfaces**, **lambdas with explicit parameter types**, or **type witnesses** when generic methods need explicit type arguments.
+- Diagnose `ambiguous`, `incompatible types`, and `invalid method reference` errors without "trial-and-error guessing."
+- Keep code compatible with the required Java baseline while using syntax and APIs still valid in current JDKs.
 
-**Nguyên tắc quan trọng nhất:** `SomeType::method` **không tự mang một functional interface cố định**. Method reference là một biểu thức được kiểm tra theo ngữ cảnh (*poly expression*). Cần biết kiểu đích trước khi xác định phương thức phù hợp.
+**Most important principle:** `SomeType::method` **does not inherently carry a fixed functional interface**. A method reference is a context-checked expression (*poly expression*). The target type must be known before determining the matching method.
 
-## 2. Target type và chữ ký SAM quyết định điều gì?
+## 2. What Do the Target Type and SAM Signature Determine?
 
-Một method reference được gán, truyền làm đối số hoặc ép kiểu tới **functional interface**. Functional interface có một hợp đồng phương thức trừu tượng duy nhất — **SAM** (*single abstract method*). Chữ ký SAM cho compiler biết “hàm mà ta cần” nhận gì và trả về gì.
+A method reference is assigned, passed as an argument, or cast to a **functional interface**. A functional interface has a single abstract method contract — **SAM** (*single abstract method*). The SAM signature tells the compiler what the "needed function" accepts and returns.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.function.Function;
@@ -28,53 +28,53 @@ Function<String, Integer> decimal = Integer::parseInt;
 BiFunction<String, Integer, Integer> radix = Integer::parseInt;
 ~~~
 
-`Integer` có các overload:
+`Integer` has the overloads:
 
 ~~~java
-// Chữ ký API minh họa, không phải mã tự định nghĩa của bạn:
+// Illustrative API signatures, not your own code:
 static int parseInt(String value);
 static int parseInt(String value, int radix);
 ~~~
 
-Với `Function<String,Integer>`, SAM `Integer apply(String)` tương ứng overload **một tham số**. Với `BiFunction<String,Integer,Integer>`, SAM `Integer apply(String,Integer)` tương ứng overload **hai tham số**, trong đó `Integer` thứ hai được unbox thành `int`; kết quả `int` được box thành `Integer`.
+With `Function<String,Integer>`, SAM `Integer apply(String)` matches the **one-parameter** overload. With `BiFunction<String,Integer,Integer>`, SAM `Integer apply(String,Integer)` matches the **two-parameter** overload, where the second `Integer` is unboxed to `int` and the `int` result is boxed to `Integer`.
 
 ~~~java
 int a = decimal.apply("42");     // 42
 int b = radix.apply("ff", 16);    // 255
 ~~~
 
-Đây không phải compiler “đoán xem tham số thứ hai có thích hợp hay không” lúc chạy. Việc chọn overload được kiểm tra **tại compile time**, căn cứ vào target type và các quy tắc overload của Java.
+This is not the compiler "guessing whether the second parameter fits" at runtime. Overload selection is checked **at compile time**, based on the target type and Java's overload resolution rules.
 
-### Không phải mọi ngữ cảnh đều cung cấp target type
+### Not Every Context Provides a Target Type
 
-Hai dòng sau **không biên dịch**:
+The following two lines **do not compile**:
 
 ~~~java
-// Không hợp lệ: Object không phải functional interface.
+// Invalid: Object is not a functional interface.
 // Object f = Integer::parseInt;
 
-// Không hợp lệ: kiểu của biến khai báo bằng var cần được suy ra
-// từ biểu thức, nhưng method reference cần target type trước.
+// Invalid: the type of a variable declared with var must be inferred
+// from the expression, yet a method reference needs a target type first.
 // var f = Integer::parseInt;
 ~~~
 
-Cách đúng:
+Correct form:
 
 ~~~java
 Function<String, Integer> f = Integer::parseInt;
 ~~~
 
-Nếu cần dùng `var` cho biến cục bộ trong Java 10+, có thể chỉ rõ kiểu bằng cast ngay tại biểu thức:
+If you need to use `var` for a local variable in Java 10+, you can specify the type via a cast right at the expression:
 
 ~~~java
 var f = (Function<String, Integer>) Integer::parseInt;
 ~~~
 
-Tuy nhiên, việc khai báo trực tiếp `Function<String,Integer> f` thường **dễ đọc hơn**. Cú pháp `var` của biến cục bộ bắt đầu từ Java 10; riêng method reference đã có từ Java 8. Không cần dùng `var` chỉ để rút ngắn code.
+However, declaring `Function<String,Integer> f` directly is usually **easier to read**. `var` for local variables started in Java 10; method references themselves have existed since Java 8. There is no need to use `var` just to shorten code.
 
-## 3. Overload của phương thức được tham chiếu: ví dụ đơn giản
+## 3. Overloads of the Referenced Method: A Simple Example
 
-Một class có thể định nghĩa:
+A class may define:
 
 ~~~java
 static String label(String value) {
@@ -86,38 +86,38 @@ static String label(Integer value) {
 }
 ~~~
 
-Cùng tên `label` nhưng hai chữ ký khác nhau. Giả sử class tên `LabelService`, những biểu thức có target type rõ ràng này hợp lệ:
+Same name `label`, two different signatures. Assuming the class is named `LabelService`, these expressions with clear target types are valid:
 
 ~~~java
 Function<String, String> textLabel = LabelService::label;
 Function<Integer, String> numberLabel = LabelService::label;
 ~~~
 
-Compiler phân giải `LabelService::label` lần đầu thành `label(String)`, lần sau thành `label(Integer)`. Cả hai đều trả về `String`, nhưng **kiểu tham số SAM khác nhau** giúp chọn overload thích hợp.
+The compiler resolves `LabelService::label` first to `label(String)` and second to `label(Integer)`. Both return `String`, yet **the different SAM parameter types** select the right overload.
 
-Việc thêm overload mới vào class có thể làm thay đổi hoặc khiến việc phân giải lời gọi cũ trở nên mơ hồ trong một số ngữ cảnh. Đây là lý do cần chạy compile/test khi thay đổi API overload, nhất là với các method reference trong mã người dùng.
+Adding a new overload to a class can alter or make resolution of existing calls ambiguous in some contexts. That is why compiling and testing when modifying overloaded APIs is necessary, especially when callers use method references.
 
-### Phân giải không chỉ dựa vào tên hay kiểu trả về
+### Resolution Does Not Rely Solely on Name or Return Type
 
-Khi phân tích:
+When analyzing:
 
 ~~~java
 Function<String, String> textLabel = LabelService::label;
 ~~~
 
-Hãy hỏi lần lượt:
+Ask in order:
 
-1. Functional interface mục tiêu là gì? `Function<String,String>`.
-2. SAM sau khi thay generic là gì? `String apply(String)`.
-3. `LabelService` có những `label` nào truy cập được?
-4. Overload nào tương thích với số lượng và kiểu tham số?
-5. Kiểu kết quả, checked exception, generic/boxing và các quy tắc khác có thỏa không?
+1. What is the target functional interface? `Function<String,String>`.
+2. What is the SAM after substituting generics? `String apply(String)`.
+3. Which `label` methods in `LabelService` are accessible?
+4. Which overload is compatible with the parameter count and types?
+5. Are the return type, checked exceptions, generics/boxing, and other rules satisfied?
 
-**Không** thể phân biệt hai overload trong chính một class **chỉ bằng kiểu trả về** nếu danh sách tham số giống hệt nhau; Java không cho phép khai báo hai phương thức chỉ khác return type. Nhưng khi xét **phương thức đã chọn** có tương thích với SAM hay không, kiểu kết quả vẫn là một yếu tố kiểm tra quan trọng.
+You **cannot** distinguish two overloads in the same class **solely by return type** if their parameter lists are identical; Java does not allow declaring two methods differing only in return type. Yet when checking whether **a selected method** is compatible with the SAM, return type remains an important check.
 
-## 4. Overload của phương thức *nhận* functional interface: hai tầng lựa chọn
+## 4. Overloads of the Method *Receiving* the Functional Interface: Two Levels of Selection
 
-Đây là tình huống dễ nhầm nhất. Xét một API có hai overload **nhận các functional interface khác nhau**:
+This is the most confusing situation. Consider an API with two overloads **accepting different functional interfaces**:
 
 ~~~java
 @FunctionalInterface
@@ -139,7 +139,7 @@ static void report(NumberRenderer renderer) {
 }
 ~~~
 
-Giả sử class còn có:
+Suppose the class also has:
 
 ~~~java
 static String label(String value) {
@@ -151,30 +151,30 @@ static String label(Integer value) {
 }
 ~~~
 
-Lời gọi:
+The call:
 
 ~~~java
-// Không hợp lệ: lời gọi report(...) có thể phù hợp cả
-// report(TextRenderer) và report(NumberRenderer).
+// Invalid: the report(...) call can fit both
+// report(TextRenderer) and report(NumberRenderer).
 // report(MyClass::label);
 ~~~
 
-Vấn đề không chỉ là chọn `label(String)` hay `label(Integer)`. Trước hết compiler phải chọn **`report(TextRenderer)` hay `report(NumberRenderer)`**. Cả hai đều là ứng viên, và không có cái nào đương nhiên cụ thể hơn cái kia. Biểu thức `MyClass::label` có nhiều overload nên **chưa có một đích xác định**; compiler không thể dùng nó để tự quyết định tùy ý một overload của `report`.
+The issue is not just choosing `label(String)` versus `label(Integer)`. First, the compiler must choose **`report(TextRenderer)` or `report(NumberRenderer)`**. Both are candidates, and neither is inherently more specific than the other. Because `MyClass::label` is overloaded, it **does not yet have a single determinate target**; the compiler cannot use it to pick an arbitrary `report` overload.
 
-Đây là sự khác biệt giữa hai tình huống:
+This is the difference between the two cases:
 
-| Trường hợp | Thứ cần phân giải | Có thể dùng cách nào? |
+| Case | What needs resolution | Which approach works? |
 | --- | --- | --- |
-| `Function<String,String> f = MyClass::label` | Overload của `label` | Target type `Function<String,String>` đã rõ |
-| `report(MyClass::label)` với hai `report` khác nhau | Overload của `report` **và** `label` | Chỉ rõ functional interface đích cho đối số |
-| `someList.stream().map(MyClass::label)` | Overload của `label` trong ngữ cảnh `map` | Dựa vào element type và target type; nếu vẫn mơ hồ, chỉ rõ kiểu |
-| `var f = MyClass::label` | Chưa có functional interface đích | Khai báo/cast thành functional interface cụ thể |
+| `Function<String,String> f = MyClass::label` | Overload of `label` | Target type `Function<String,String>` is already clear |
+| `report(MyClass::label)` with two distinct `report` methods | Overloads of `report` **and** `label` | Specify the target functional interface for the argument |
+| `someList.stream().map(MyClass::label)` | Overload of `label` in `map` context | Uses element type and target type; if still ambiguous, specify type explicitly |
+| `var f = MyClass::label` | No target functional interface yet | Declare/cast to a concrete functional interface |
 
-Lưu ý: không phải **mọi** lời gọi overload có lambda hoặc method reference đều mơ hồ. Java có những quy tắc chọn phương thức cụ thể hơn; chỉ trong trường hợp như ví dụ trên, các ứng viên vẫn không phân biệt được. Quy tắc đầy đủ được trình bày trong JLS `15.12.2 và `15.13.
+Note: not **every** overloaded call with a lambda or method reference is ambiguous. Java has rules for picking a more specific method; only in cases like the one above do candidates remain indistinguishable. Full rules are specified in JLS §15.12.2 and §15.13.
 
-## 5. Cách giải quyết 1: khai báo biến có kiểu rõ ràng
+## 5. Solution 1: Declare an Explicitly Typed Variable
 
-Đây thường là cách **rõ nhất và dễ bảo trì nhất**:
+This is usually the **clearest and most maintainable** approach:
 
 ~~~java
 TextRenderer textRenderer = MyClass::label;
@@ -184,27 +184,27 @@ report(textRenderer);
 report(numberRenderer);
 ~~~
 
-Ở phép gán đầu tiên, `TextRenderer` buộc tham số SAM là `String`; ở phép gán thứ hai, `NumberRenderer` buộc tham số là `Integer`. Sau đó `report(textRenderer)` và `report(numberRenderer)` đã có **kiểu đối số chính xác** để overload resolution làm việc.
+In the first assignment, `TextRenderer` constrains the SAM parameter to `String`; in the second, `NumberRenderer` constrains it to `Integer`. Then `report(textRenderer)` and `report(numberRenderer)` have **exact argument types** for overload resolution to work.
 
-Ưu điểm của biến trung gian:
+Advantages of an intermediate variable:
 
-- Kiểu đích hiện rõ ở khai báo và có thể đặt tên theo ý nghĩa nghiệp vụ.
-- Dễ debug, đặt breakpoint ở nơi gọi SAM và chia nhỏ biểu thức dài.
-- Không phải gắn cast khó đọc vào nhiều lời gọi.
-- Giữ an toàn kiểu tĩnh; không có “ép kiểu không kiểm tra” hay điều phối động lúc chạy.
+- The target type is visible at the declaration and can be given a meaningful business name.
+- Easy to debug, set breakpoints at the SAM call site, and split long expressions.
+- Avoids cluttering multiple call sites with hard-to-read casts.
+- Preserves static type safety; there is no "unchecked cast" or runtime dynamic dispatch trick.
 
-Dạng này phù hợp khi dùng một method reference nhiều lần hoặc khi API có nhiều overload cùng nhận callback.
+This form works well when a method reference is reused or when an API has multiple overloads accepting callbacks.
 
-## 6. Cách giải quyết 2: cast trực tiếp sang functional interface
+## 6. Solution 2: Cast Directly to the Functional Interface
 
-Trong invocation context, một cast có thể tạo **kiểu đích cụ thể cho method reference**:
+In an invocation context, a cast can provide a **concrete target type for the method reference**:
 
 ~~~java
 report((TextRenderer) MyClass::label);
 report((NumberRenderer) MyClass::label);
 ~~~
 
-Điều này cũng hợp lệ trong các lời gọi nhận functional interface chuẩn:
+This is also valid in calls taking standard functional interfaces:
 
 ~~~java
 static void run(java.util.function.Function<String, Integer> parser) {
@@ -215,52 +215,52 @@ run((java.util.function.Function<String, Integer>)
         Integer::parseInt);
 ~~~
 
-Khi đã có kiểu đích rõ ràng, compiler biết method reference phải tương thích với SAM nào.
+Once a clear target type exists, the compiler knows which SAM the method reference must match.
 
-**Cast ở đây không phải thủ thuật chuyển giá trị runtime không an toàn.** Nó là **casting context** giúp compiler xác lập functional interface mục tiêu cho method reference. Một cast sang functional interface có chữ ký không tương thích vẫn **bị lỗi biên dịch**.
+**A cast here is not an unsafe runtime value conversion trick.** It is a **casting context** helping the compiler establish the target functional interface for the method reference. Casting to a functional interface with an incompatible signature still produces a **compile error**.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Sai vì Integer.parseInt(String) trả int/Integer, không
-// tạo chuỗi String theo kiểu Function<String,String>.
+// Invalid because Integer.parseInt(String) returns int/Integer, not
+// a String matching Function<String,String>.
 // Function<String, String> wrong =
 //         (Function<String, String>) Integer::parseInt;
 ~~~
 
-**Chỉ cast khi cần.** Nếu `report` không overload, hoặc target type đã rõ, cast thêm có thể làm rối biểu thức hơn mà không tăng tính an toàn.
+**Cast only when needed.** If `report` is not overloaded or the target type is already clear, an extra cast clutters the expression without increasing safety.
 
-## 7. Cách giải quyết 3: lambda ghi rõ kiểu tham số
+## 7. Solution 3: Lambda with Explicit Parameter Types
 
-Một lựa chọn khác là viết lambda tường minh thay cho method reference:
+Another option is writing an explicit lambda instead of a method reference:
 
 ~~~java
 report((String value) -> label(value));
 report((Integer value) -> label(value));
 ~~~
 
-Khai báo `(String value)` cho phép compiler thấy function descriptor phù hợp với `TextRenderer`, không phù hợp với `NumberRenderer`; tương tự với `(Integer value)`. Bên trong lambda, lời gọi `label(value)` cũng có tham số kiểu cụ thể để chọn overload.
+Declaring `(String value)` lets the compiler see a function descriptor compatible with `TextRenderer` and incompatible with `NumberRenderer`, and vice versa for `(Integer value)`. Inside the lambda, `label(value)` also has a concrete parameter type to select the overload.
 
-Cách này đặc biệt hữu ích khi bạn:
+This approach is especially helpful when you:
 
-- Cần **chuẩn hóa**, **validate** hoặc **biến đổi tham số** trước khi gọi phương thức.
-- Muốn **bắt exception** hoặc thêm điều kiện xử lý rõ ràng.
-- Muốn làm nổi bật cách overload được chọn mà không tạo biến trung gian.
+- Need to **normalize**, **validate**, or **transform parameters** before calling the method.
+- Want to **catch exceptions** or add explicit conditional handling.
+- Want to highlight how the overload is selected without creating an intermediate variable.
 
-Ví dụ:
+Example:
 
 ~~~java
 java.util.function.Function<String, Integer> trimmedParser =
         (String text) -> Integer.parseInt(text.strip());
 ~~~
 
-Dòng trên **không tương đương** với `Integer::parseInt` cho mọi đầu vào: với `" 42 "`, `strip` loại khoảng trắng trước khi parse. `String.strip()` có từ Java 11; khi cần Java 8, phải chọn API và hợp đồng khoảng trắng phù hợp. Không được thay lambda đang thực hiện thêm công việc bằng method reference rồi mặc định hành vi không đổi.
+The line above is **not equivalent** to `Integer::parseInt` for all inputs: for `" 42 "`, `strip` removes whitespace before parsing. `String.strip()` is from Java 11; when targeting Java 8, choose an appropriate API and whitespace contract. Never replace a lambda doing extra work with a method reference while assuming behavior stays unchanged.
 
-**Không phải mọi overload ambiguity đều được giải quyết bằng cách ghi kiểu tham số.** Một lambda có thể vẫn phù hợp với nhiều overload nhận SAM trùng chức năng; khi đó biến typed hoặc cast sang một interface cụ thể thường rõ ràng và đáng tin cậy hơn.
+**Not every overload ambiguity is solved by writing parameter types.** A lambda might still fit multiple overloads taking SAMs of matching shape; in that case, a typed variable or cast to a specific interface is usually clearer and more reliable.
 
-## 8. Ví dụ Java 17+ độc lập: lỗi mơ hồ và ba cách làm rõ đích
+## 8. Standalone Java 17+ Example: Ambiguity Errors and Three Ways to Clarify the Target
 
-Lưu chương trình dưới tên **`MethodReferenceOverloadDemo.java`**:
+Save the program as **`MethodReferenceOverloadDemo.java`**:
 
 ~~~java
 import java.util.function.BiFunction;
@@ -302,7 +302,7 @@ public class MethodReferenceOverloadDemo {
     }
 
     public static void main(String[] args) {
-        // Target type chọn overload của label.
+        // Target type selects the overload of label.
         Function<String, String> text =
                 MethodReferenceOverloadDemo::label;
         Function<Integer, String> number =
@@ -311,7 +311,7 @@ public class MethodReferenceOverloadDemo {
         System.out.println("text=" + text.apply("Java"));
         System.out.println("number=" + number.apply(7));
 
-        // Cách 1: biến functional interface có kiểu rõ.
+        // Approach 1: explicitly typed functional interface variables.
         TextRenderer textRenderer =
                 MethodReferenceOverloadDemo::label;
         NumberRenderer numberRenderer =
@@ -320,53 +320,53 @@ public class MethodReferenceOverloadDemo {
         report(textRenderer);
         report(numberRenderer);
 
-        // Cách 2: cast tại vị trí truyền vào overload.
+        // Approach 2: cast at the overload call site.
         report((TextRenderer) MethodReferenceOverloadDemo::label);
         report((NumberRenderer) MethodReferenceOverloadDemo::label);
 
-        // Cách 3: lambda có tham số tường minh.
+        // Approach 3: lambda with explicit parameter types.
         report((String value) -> label(value));
         report((Integer value) -> label(value));
 
-        // Cùng tên parseInt nhưng hai overload khác số tham số.
+        // Same name parseInt, two overloads with different parameter counts.
         Function<String, Integer> decimal = Integer::parseInt;
         BiFunction<String, Integer, Integer> radix = Integer::parseInt;
 
         System.out.println("decimal=" + decimal.apply("42"));
         System.out.println("radix=" + radix.apply("ff", 16));
 
-        // Cùng tên max nhưng target primitive khác nhau.
+        // Same name max, different primitive target types.
         IntBinaryOperator intMax = Math::max;
         LongBinaryOperator longMax = Math::max;
         System.out.println("int-max=" + intMax.applyAsInt(4, 9));
         System.out.println("long-max=" + longMax.applyAsLong(5L, 3L));
 
-        // Generic method với type witness rõ ràng.
+        // Generic method with explicit type witness.
         Function<String, String> same =
                 MethodReferenceOverloadDemo::<String>echo;
         System.out.println("echo=" + same.apply("ok"));
 
-        // Instance method reference: receiver là tham số đầu.
+        // Instance method reference: receiver is the first parameter.
         BiFunction<String, Integer, String> substring =
                 String::substring;
         System.out.println("substring=" +
                 substring.apply("lambda", 2));
 
-        // Instance method reference với receiver gắn sẵn.
+        // Instance method reference with a pre-bound receiver.
         IntFunction<String> suffix = "reference"::substring;
         System.out.println("suffix=" + suffix.apply(3));
     }
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac --release 17 MethodReferenceOverloadDemo.java
 java MethodReferenceOverloadDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 text=text:Java
@@ -386,55 +386,55 @@ substring=mbda
 suffix=erence
 ~~~
 
-Chương trình dùng các cú pháp và API cốt lõi có từ Java 8. Việc chọn JDK 17+ là để sử dụng môi trường học tập/biên dịch hiện đại, không khuyến nghị triển khai ứng dụng mới trên một runtime Java 8 đã cũ.
+The program uses core syntax and APIs available since Java 8. Choosing JDK 17+ provides a modern learning/compilation environment; deploying new applications on an outdated Java 8 runtime is not recommended.
 
-### Những dòng không hợp lệ — *không* đặt vào chương trình chạy
+### Invalid Lines — Do *Not* Put Into the Runnable Program
 
-Các đoạn sau là **minh họa lỗi biên dịch có chủ đích**:
+The following snippets are **intentional compile-error illustrations**:
 
 ~~~java
-// 1) Thiếu target type:
+// 1) Missing target type:
 // var f = MethodReferenceOverloadDemo::label;
 
-// 2) Object không có SAM:
+// 2) Object has no SAM:
 // Object f = MethodReferenceOverloadDemo::label;
 
-// 3) Hai overload report đều có thể nhận một form label phù hợp:
+// 3) Both report overloads can accept a matching label form:
 // report(MethodReferenceOverloadDemo::label);
 
-// 4) Không có overload label(Object), vì Object không thể tự
-// biến thành String/Integer trong vị trí tham số:
+// 4) No label(Object) overload exists, since Object cannot automatically
+// turn into String/Integer in parameter position:
 // Function<Object, String> impossible =
 //         MethodReferenceOverloadDemo::label;
 ~~~
 
-Không cần biết chính xác câu chữ của thông báo `javac` theo từng phiên bản. Hãy đọc **ứng viên nào compiler cho là phù hợp**, sau đó chỉ rõ target type ở điểm sử dụng.
+You do not need to memorize exact `javac` message wording across versions. Read **which candidates the compiler considers applicable**, then specify the target type at the usage site.
 
-## 9. Overload theo số lượng và kiểu tham số
+## 9. Overloads by Parameter Count and Types
 
-Bảng sau minh họa cách compiler lựa chọn overload:
+The table illustrates how the compiler selects overloads:
 
-| Method reference | Kiểu đích | Overload được sử dụng |
+| Method reference | Target type | Overload used |
 | --- | --- | --- |
 | `Integer::parseInt` | `Function<String,Integer>` | `parseInt(String)` |
 | `Integer::parseInt` | `BiFunction<String,Integer,Integer>` | `parseInt(String,int)` |
 | `Math::max` | `IntBinaryOperator` | `max(int,int)` |
 | `Math::max` | `LongBinaryOperator` | `max(long,long)` |
 | `Math::max` | `DoubleBinaryOperator` | `max(double,double)` |
-| `String::substring` | `BiFunction<String,Integer,String>` | Instance `substring(int)`, với `String` nhận từ tham số đầu |
-| `"abc"::substring` | `IntFunction<String>` | Instance `substring(int)` trên receiver `"abc"` đã cố định |
+| `String::substring` | `BiFunction<String,Integer,String>` | Instance `substring(int)`, with `String` taken from first parameter |
+| `"abc"::substring` | `IntFunction<String>` | Instance `substring(int)` on fixed receiver `"abc"` |
 
-Điều cần ghi nhớ:
+Key points to remember:
 
-- **Số lượng tham số** có thể loại bỏ một số overload.
-- **Kiểu tham số SAM** giúp tìm những overload áp dụng được, kể cả các chuyển đổi kiểu hợp lệ.
-- **Kiểu kết quả** phải tương thích với SAM sau khi phương thức được lựa chọn; không dùng return type như một phép suy đoán vô hạn cho mọi tình huống quá tải.
-- Với dạng `TypeName::instanceMethod`, compiler có thể coi **tham số đầu tiên của SAM là receiver**. Vì vậy đừng thấy `String::substring` rồi kết luận là static.
-- **Có cùng số tham số** chưa chắc gây lỗi; Java có quy tắc tìm overload *most specific*. Ngược lại, **khác số tham số** là một cách phân biệt dễ thấy nhưng không phải toàn bộ thuật toán.
+- **Parameter count** can eliminate certain overloads.
+- **SAM parameter types** help identify applicable overloads, including valid type conversions.
+- **Return type** must be compatible with the SAM after a method is selected; do not treat return type as an unlimited inference mechanism for arbitrary overloading.
+- For `TypeName::instanceMethod`, the compiler can treat **the first SAM parameter as the receiver**. So do not see `String::substring` and assume it is static.
+- **Having the same parameter count** does not necessarily fail; Java has rules for finding the *most specific* overload. Conversely, **different parameter counts** are an obvious differentiator, though not the entire algorithm.
 
-## 10. Phân biệt hai kiểu overload khi điều tra lỗi
+## 10. Distinguishing Two Kinds of Overloads When Investigating Errors
 
-### A. Overload *trong class được tham chiếu*
+### A. Overloads *Inside the Referenced Class*
 
 ~~~java
 Function<String, Integer> parser = Integer::parseInt;
@@ -442,27 +442,27 @@ BiFunction<String, Integer, Integer> parserWithRadix =
         Integer::parseInt;
 ~~~
 
-Cả hai **biên dịch được** vì target types rõ ràng, dù `parseInt` là tên quá tải. Giải pháp thông thường: khai báo `Function` hoặc `BiFunction` chính xác.
+Both **compile** because the target types are clear, even though `parseInt` is an overloaded name. Usual solution: declare the exact `Function` or `BiFunction`.
 
-### B. Overload *của phương thức chứa lời gọi*
+### B. Overloads *of the Calling Method*
 
 ~~~java
-// Giả định cùng phạm vi có:
+// Assume the same scope has:
 // void handle(TextRenderer r);
 // void handle(NumberRenderer r);
 
-// Có thể mơ hồ, do hai handle không có quan hệ subtype.
+// Can be ambiguous, since the two handle overloads have no subtype relation.
 // handle(MyClass::label);
 
-// Làm rõ:
+// Disambiguate:
 // handle((TextRenderer) MyClass::label);
 ~~~
 
-Giải pháp thông thường: cast đối số reference, biến typed hoặc lambda có tham số tường minh. Nếu API do bạn sở hữu có nhiều overload nhận các SAM không liên quan và người gọi thường xuyên bị mơ hồ, cân nhắc **đặt tên phương thức khác nhau** như `handleText` / `handleNumber`. API dễ sử dụng đáng giá hơn việc cố tạo nhiều overload khó đoán.
+Usual solution: cast the reference argument, use a typed variable, or write a lambda with explicit parameter types. If an API you own has multiple overloads accepting unrelated SAMs and callers frequently hit ambiguity, consider **giving the methods distinct names** like `handleText` / `handleNumber`. An easy-to-use API is worth more than clever but unpredictable overloads.
 
-### C. Có cả overload ở hai tầng
+### C. Overloads at Both Levels
 
-Trong trường hợp `report(MethodReferenceOverloadDemo::label)`, cả `report` lẫn `label` đều overload. Đây là tình huống mà việc tách một biến typed giúp diễn đạt rõ ý định:
+In `report(MethodReferenceOverloadDemo::label)`, both `report` and `label` are overloaded. This is where extracting a typed variable clearly expresses intent:
 
 ~~~java
 TextRenderer forText =
@@ -471,82 +471,82 @@ TextRenderer forText =
 report(forText);
 ~~~
 
-Compiler giờ không phải giải quyết **hai tầng lựa chọn phụ thuộc nhau** trong cùng một biểu thức.
+The compiler no longer has to resolve **two interdependent selection levels** inside a single expression.
 
-## 11. Exact và inexact method reference: tại sao một số lỗi khó hiểu?
+## 11. Exact vs. Inexact Method References: Why Are Some Errors Confusing?
 
-Theo Java Language Specification, có sự phân biệt giữa **exact method reference** và **inexact method reference**:
+Per the Java Language Specification, there is a distinction between an **exact method reference** and an **inexact method reference**:
 
-- Một reference có **một phương thức đích duy nhất được xác định độc lập với target function type** trong các điều kiện đặc tả nhất định có thể là *exact*.
-- Reference có **nhiều overload tên giống nhau**, method generic chưa được chốt type arguments, varargs hoặc một số yếu tố khác thường thuộc loại *inexact*.
-- Với một lời gọi phương thức đang được overload, **inexact method reference có thể chưa được dùng để xét tính áp dụng của overload nhận nó** ở giai đoạn đầu. Compiler cần quyết định target type trước mới phân tích đầy đủ reference.
+- A reference having **a single target method determined independently of the target function type** under specific spec conditions can be *exact*.
+- A reference with **multiple overloads of the same name**, a generic method without fixed type arguments, varargs, or certain other factors is usually *inexact*.
+- In an overloaded method call, an **inexact method reference may not be used to test applicability of the receiving overload** in early phases. The compiler needs to determine the target type first before fully analyzing the reference.
 
-Đó là nguyên nhân sâu hơn của ví dụ:
+That is the deeper cause behind the example:
 
 ~~~java
-// report(...) overloaded theo TextRenderer và NumberRenderer.
-// label(...) overloaded theo String và Integer.
-// report(MethodReferenceOverloadDemo::label); // mơ hồ
+// report(...) overloaded for TextRenderer and NumberRenderer.
+// label(...) overloaded for String and Integer.
+// report(MethodReferenceOverloadDemo::label); // ambiguous
 ~~~
 
-**Không nên dùng phân loại exact/inexact như mẹo để đoán bừa kết quả.** Quy tắc thực tế vẫn là xem JLS `15.12.2.2 (pertinent to applicability), `15.12.2.5 (most specific) và `15.13.1 (compile-time declaration of a method reference). Trong code ứng dụng, thêm một target type rõ ràng thường tốt hơn dựa vào những góc cạnh khó đọc của overload resolution.
+**Do not use the exact/inexact distinction as a trick to guess outcomes.** The practical rules remain JLS §15.12.2.2 (pertinent to applicability), §15.12.2.5 (most specific), and §15.13.1 (compile-time declaration of a method reference). In application code, adding an explicit target type is almost always better than relying on obscure corners of overload resolution.
 
-### Explicit lambda đôi khi cung cấp nhiều thông tin hơn
+### Explicit Lambdas Sometimes Provide More Information
 
-Ví dụ:
+Example:
 
 ~~~java
 report((String value) -> label(value));
 ~~~
 
-Tham số `String` được ghi tường minh, nên có thể loại target `NumberRenderer` với tham số `Integer`. Nhưng lambda `value -> label(value)` **không ghi kiểu** thì vẫn có thể để compiler trước hai target types tương đương về hình dạng. Ghi kiểu hoặc cast cần được lựa chọn dựa trên **chữ ký SAM thực tế**, không phải theo cảm giác.
+The `String` parameter is written explicitly, which eliminates the `NumberRenderer` target whose parameter is `Integer`. By contrast, an **untyped** lambda `value -> label(value)` may still leave the compiler facing two structurally identical target types. Explicit typing or casting should be chosen based on **actual SAM signatures**, not guesswork.
 
-## 12. Generic method references và type witness
+## 12. Generic Method References and Type Witnesses
 
-Method reference tới **phương thức generic** thường suy ra tham số kiểu từ target type:
+A method reference to a **generic method** typically infers type parameters from the target type:
 
 ~~~java
 static <T> T echo(T value) {
     return value;
 }
 
-// Giả định code nằm trong class MyClass.
+// Assume code is inside class MyClass.
 Function<String, String> a = MyClass::echo;
 Function<Integer, Integer> b = MyClass::echo;
 ~~~
 
-Nếu muốn khai báo type arguments rõ ràng, Java hỗ trợ **type witness sau `::`**:
+If you want to specify type arguments explicitly, Java supports a **type witness after `::`**:
 
 ~~~java
 Function<String, String> explicit =
         MyClass::<String>echo;
 ~~~
 
-Chú ý thứ tự cú pháp: **`MyClass::<String>echo`** chứ không phải `MyClass<String>::echo` cho một static method generic trên class không-generic.
+Notice the syntactic order: **`MyClass::<String>echo`**, not `MyClass<String>::echo`, for a generic static method on a non-generic class.
 
-Một ví dụ thư viện chuẩn:
+A standard library example:
 
 ~~~java
 java.util.function.Supplier<java.util.List<String>> strings =
         java.util.Collections::<String>emptyList;
 ~~~
 
-`Collections.emptyList()` là generic static factory có từ lâu và vẫn tồn tại trong Java hiện đại. Compiler cũng có thể suy luận `String` từ `Supplier<List<String>>` nếu viết `Collections::emptyList`.
+`Collections.emptyList()` is a longstanding generic static factory that remains in modern Java. The compiler can also infer `String` from `Supplier<List<String>>` if you write `Collections::emptyList`.
 
-**Type witness không đồng nghĩa cast functional interface.**
+**A type witness is not equivalent to casting the functional interface.**
 
-| Kỹ thuật | Làm rõ điều gì? |
+| Technique | What does it clarify? |
 | --- | --- |
-| `Function<String,String> f = MyClass::echo` | Functional interface và SAM mục tiêu |
-| `MyClass::<String>echo` | Tham số kiểu `T` của phương thức generic |
-| `(Function<String,String>) MyClass::echo` | Functional interface mục tiêu tại casting context |
-| `(String x) -> MyClass.echo(x)` | Kiểu tham số lambda và cách gọi bên trong |
+| `Function<String,String> f = MyClass::echo` | Target functional interface and SAM |
+| `MyClass::<String>echo` | Type parameter `T` of the generic method |
+| `(Function<String,String>) MyClass::echo` | Target functional interface in a casting context |
+| `(String x) -> MyClass.echo(x)` | Lambda parameter type and inner invocation |
 
-Type witness giúp một số bài toán inference nhưng **không tự chữa mọi overload ambiguity ở tầng phương thức nhận callback**. Nếu lời gọi vẫn có nhiều overload nhận các SAM không liên quan, bạn vẫn cần chỉ rõ **kiểu đích**.
+A type witness helps certain inference problems, yet **does not automatically cure all overload ambiguities at the callback-receiving method level**. If the call still has multiple overloads accepting unrelated SAMs, you still need to clarify the **target type**.
 
-## 13. Constructor references cũng có overload
+## 13. Constructor References Can Also Be Overloaded
 
-Constructor reference như `ArrayList<String>::new` dùng `new` thay tên phương thức, nhưng **constructor có thể overload**:
+A constructor reference like `ArrayList<String>::new` uses `new` instead of a method name, yet **constructors can be overloaded**:
 
 ~~~java
 java.util.function.Supplier<java.util.ArrayList<String>> empty =
@@ -556,23 +556,23 @@ java.util.function.IntFunction<java.util.ArrayList<String>> sized =
         java.util.ArrayList<String>::new;
 ~~~
 
-- `Supplier<ArrayList<String>>` có SAM `ArrayList<String> get()`, phù hợp constructor không tham số.
-- `IntFunction<ArrayList<String>>` có SAM `ArrayList<String> apply(int size)`, phù hợp constructor nhận capacity `int`.
+- `Supplier<ArrayList<String>>` has SAM `ArrayList<String> get()`, matching the no-argument constructor.
+- `IntFunction<ArrayList<String>>` has SAM `ArrayList<String> apply(int size)`, matching the constructor taking an `int` capacity.
 
 ~~~java
 java.util.ArrayList<String> a = empty.get();
 java.util.ArrayList<String> b = sized.apply(10);
 ~~~
 
-Cả hai tạo danh sách rỗng có thể sửa được; `sized.apply(10)` chỉ thiết lập **dung lượng nội bộ ban đầu** chứ không làm danh sách có 10 phần tử. Vì thế cả `a.size()` và `b.size()` bằng `0`.
+Both create empty modifiable lists; `sized.apply(10)` only sets the **initial internal capacity** rather than creating a list of 10 elements. Therefore both `a.size()` and `b.size()` equal `0`.
 
-Ở đây target typing cũng giúp chọn constructor phù hợp, nhưng bài học trọng tâm vẫn là **phương thức bị overload** và trường hợp cần chỉ rõ interface đích.
+Target typing helps pick the right constructor here too, though the main focus of this lesson remains **overloaded methods** and cases requiring explicit target interfaces.
 
-## 14. Checked exceptions, boxing và tính tương thích kết quả
+## 14. Checked Exceptions, Boxing, and Return Compatibility
 
-Một reference chỉ hợp lệ khi hợp đồng phương thức được chọn tương thích với **SAM**:
+A reference is valid only when the selected method's contract is compatible with the **SAM**:
 
-### Boxing/unboxing
+### Boxing/Unboxing
 
 ~~~java
 java.util.function.BinaryOperator<Integer> boxedSum =
@@ -582,11 +582,11 @@ java.util.function.IntBinaryOperator primitiveSum =
         Integer::sum;
 ~~~
 
-`Integer.sum(int,int)` nhận/trả `int`; với `BinaryOperator<Integer>` compiler áp dụng unboxing/boxing thích hợp. Với `IntBinaryOperator`, các tham số/kết quả SAM đều là `int`. Hai functional interfaces không giống nhau về hiệu quả boxing, dù cùng phép toán.
+`Integer.sum(int,int)` takes and returns `int`; with `BinaryOperator<Integer>` the compiler applies appropriate unboxing/boxing. With `IntBinaryOperator`, the SAM parameters and result are all `int`. The two functional interfaces differ in boxing overhead despite calling the same operation.
 
-### Checked exception
+### Checked Exceptions
 
-Giả sử:
+Suppose:
 
 ~~~java
 static String readFile(java.nio.file.Path path)
@@ -595,14 +595,14 @@ static String readFile(java.nio.file.Path path)
 }
 ~~~
 
-`Files.readString(Path)` có từ Java 11. Lời gán sau **không hợp lệ**:
+`Files.readString(Path)` is from Java 11. The following assignment is **invalid**:
 
 ~~~java
-// Function.apply không khai báo IOException.
+// Function.apply does not declare IOException.
 // Function<java.nio.file.Path, String> reader = MyClass::readFile;
 ~~~
 
-Giải pháp khi thực sự cần hợp đồng cho phép checked exception:
+Solution when a contract genuinely needs to allow checked exceptions:
 
 ~~~java
 @FunctionalInterface
@@ -610,35 +610,35 @@ interface ThrowingReader {
     String read(java.nio.file.Path path) throws java.io.IOException;
 }
 
-// Hợp lệ nếu MyClass có readFile như trên:
+// Valid if MyClass has readFile as above:
 ThrowingReader reader = MyClass::readFile;
 ~~~
 
-Đây là các **đoạn minh họa**, không phải tệp standalone. Dấu `::` không tự bắt exception. Cần phân biệt lỗi *checked exception không tương thích* với *overload ambiguous*, vì cách sửa khác nhau.
+These are **illustrative snippets**, not a standalone file. `::` does not catch exceptions on its own. Distinguish *incompatible checked exception* errors from *ambiguous overload* errors, because their fixes differ.
 
-### Kiểu kết quả
+### Return Types
 
-`Function<String,Integer> f = Integer::parseInt` hợp lệ (boxing). Ngược lại:
+`Function<String,Integer> f = Integer::parseInt` is valid (boxing). Conversely:
 
 ~~~java
-// Không hợp lệ: SAM cần String, parseInt trả int.
+// Invalid: SAM expects String, parseInt returns int.
 // Function<String, String> bad = Integer::parseInt;
 ~~~
 
-Không nên cố dùng cast runtime để biến `int` thành `String`. Cần viết một phép biến đổi rõ ràng nếu nghiệp vụ cần:
+Do not try runtime casts to turn `int` into `String`. Write an explicit conversion if business logic requires one:
 
 ~~~java
 Function<String, String> canonical =
         s -> Integer.toString(Integer.parseInt(s));
 ~~~
 
-Compiler chọn overload của `Integer.parseInt` nhờ kiểu `String` của `s`; sau đó kết quả được chuyển thành chuỗi. Đây là **logic mới**, không phải static method reference thuần túy.
+The compiler selects the `Integer.parseInt` overload via the `String` type of `s`; then the result is converted to a string. This is **new logic**, not a pure static method reference.
 
-## 15. Method reference với instance method overload
+## 15. Method References with Overloaded Instance Methods
 
-Không phải chỉ static method có overload. `String.substring` có cả `substring(int)` và `substring(int,int)`, trong khi cú pháp `String::substring` là **unbound instance method reference**.
+Static methods are not the only ones overloaded. `String.substring` has both `substring(int)` and `substring(int,int)`, while `String::substring` is an **unbound instance method reference**.
 
-Ví dụ:
+Example:
 
 ~~~java
 java.util.function.BiFunction<String, Integer, String> oneIndex =
@@ -647,7 +647,7 @@ java.util.function.BiFunction<String, Integer, String> oneIndex =
 // oneIndex.apply("lambda", 2) -> "mbda"
 ~~~
 
-Tham số `String` đầu tiên của SAM làm **receiver**, tham số `Integer` thứ hai làm chỉ số `beginIndex` sau unboxing. Nếu cần tham chiếu hai chỉ số, Java không có sẵn `TriFunction` trong `java.util.function`, nhưng có thể khai báo functional interface của riêng bạn:
+The SAM's first `String` parameter serves as the **receiver**, and the second `Integer` parameter acts as `beginIndex` after unboxing. To reference the two-index form, Java has no built-in `TriFunction` in `java.util.function`, though you can declare your own functional interface:
 
 ~~~java
 @FunctionalInterface
@@ -659,9 +659,9 @@ Substring3 range = String::substring;
 // range.slice("lambda", 1, 4) -> "amb"
 ~~~
 
-Đây là **mã minh họa** đặt trong một class/phương thức phù hợp. SAM với ba tham số sẽ tương ứng receiver `source` và hai tham số của overload `substring(int,int)`.
+This is **illustrative code** placed in a suitable class/method. A three-parameter SAM corresponds to the receiver `source` plus the two parameters of `substring(int,int)`.
 
-Với receiver **đã gắn sẵn**:
+With a **pre-bound receiver**:
 
 ~~~java
 java.util.function.IntFunction<String> suffix =
@@ -670,79 +670,79 @@ java.util.function.IntFunction<String> suffix =
 // suffix.apply(3) -> "erence"
 ~~~
 
-Ở đây `IntFunction<String>` nhận một tham số `int`; receiver cố định là chuỗi `"reference"`. Khi phương thức instance overload, **target type vẫn quan trọng**, nhưng cách đếm tham số phải xét **receiver đã hay chưa được cung cấp**.
+Here `IntFunction<String>` takes one `int` parameter; the fixed receiver is `"reference"`. When an instance method is overloaded, **the target type still matters**, yet parameter counting must account for **whether the receiver is already provided or not**.
 
-## 16. Thiết kế API để giảm ambiguity
+## 16. Designing APIs to Reduce Ambiguity
 
-Khi bạn sở hữu API, đừng chỉ phụ thuộc vào việc người dùng “biết cách cast”. Một số lựa chọn thiết kế dễ dùng hơn:
+When you own an API, do not rely solely on callers "knowing how to cast." Several design choices make APIs easier to use:
 
-- Chọn tên mô tả rõ trách nhiệm như `renderText` và `renderNumber` thay vì cùng `report` nhận hai SAM không liên quan.
-- Dùng một functional interface với generic rõ nghĩa khi có chung một hợp đồng thực sự, thay vì tạo nhiều overload chỉ khác tên callback.
-- Tránh tổ hợp “overload nhận functional interface” + “overload của method reference” nếu phần lớn caller sẽ dùng `::`.
-- Khi cung cấp factory method nhận lambda, viết Javadoc nêu chính xác functional interface mục tiêu và những ràng buộc hành vi.
-- Chạy compile tests trên các mẫu sử dụng phổ biến khi thêm overload mới; việc bổ sung overload có thể gây lỗi nguồn (*source compatibility*) ngay cả khi các phương thức cũ vẫn còn.
+- Choose descriptive names reflecting responsibilities, such as `renderText` and `renderNumber`, instead of overloading `report` with two unrelated SAMs.
+- Use a single functional interface with clear generics when sharing a genuine contract, rather than creating multiple overloads differing only in callback type name.
+- Avoid combining "overloaded method accepting functional interface" + "overloaded referenced method" if most callers will use `::`.
+- When providing factory methods taking lambdas, document the exact target functional interface and behavioral constraints in Javadoc.
+- Run compile tests on common usage patterns when adding new overloads; adding an overload can break *source compatibility* even while all old methods remain intact.
 
-Ngược lại, nếu bạn chỉ là người **sử dụng** API bên ngoài, cách dễ hiểu nhất thường là **khai báo biến typed** hoặc **cast trực tiếp tại nơi gây mơ hồ**. Không thay đổi API của bên thứ ba chỉ để che một lỗi compiler có thể giải quyết rõ ràng bằng typing.
+Conversely, if you are only a **consumer** of an external API, the clearest fix is usually **declaring a typed variable** or **casting directly at the ambiguous site**. Do not alter third-party APIs just to hide a compiler error cleanly solved via typing.
 
-## 17. Quy trình chẩn đoán lỗi javac
+## 17. Workflow for Diagnosing `javac` Errors
 
-Khi gặp thông báo `reference to ... is ambiguous` hoặc `invalid method reference`, đi qua checklist:
+When encountering `reference to ... is ambiguous` or `invalid method reference`, walk through this checklist:
 
-1. **Ghi chính xác dòng lỗi**: phương thức bị overload là phương thức **được tham chiếu** hay phương thức **đang được gọi**?
-2. **Liệt kê các overload ứng viên** trong class liên quan, gồm số/kiểu tham số, modifiers, generic và khả năng truy cập.
-3. **Xác định target type** tại vị trí method reference. Nếu là `var` hay `Object`, trước hết thay bằng functional interface cụ thể.
-4. **Xem chữ ký SAM** sau khi gắn generic; với `TypeName::instanceMethod` nhớ có thể cần một tham số receiver ở đầu.
-5. **Kiểm tra result/throws/boxing** và các chuyển đổi kiểu thực sự được Java cho phép.
-6. **Nếu phương thức nhận callback overload**, thử viết biến typed `MyInterface f = Type::method` rồi truyền `f`.
-7. Nếu cần, viết cast `(MyInterface) Type::method` hoặc lambda có tham số rõ kiểu.
-8. Với phương thức generic, cân nhắc `Type::<ConcreteType>method` khi compiler không suy ra đúng điều mong đợi.
-9. **Biên dịch bằng mức `--release` thực sự của dự án**, không dựa vào một API chỉ có trên JDK mới hơn.
-10. **Thử nghiệm hành vi** sau khi sửa lỗi compile; một cast chọn được overload nhưng **chọn nhầm nghĩa nghiệp vụ** vẫn là bug.
+1. **Pinpoint the exact failing line**: is the overloaded method the **referenced** method or the **called** method?
+2. **List candidate overloads** in the relevant class, including parameter counts/types, modifiers, generics, and accessibility.
+3. **Identify the target type** at the method reference site. If it is `var` or `Object`, replace it with a concrete functional interface first.
+4. **Inspect the SAM signature** after substituting generics; for `TypeName::instanceMethod`, remember an initial receiver parameter may be needed.
+5. **Verify result/throws/boxing** and conversions actually allowed by Java.
+6. **If the callback-accepting method is overloaded**, declare a typed variable `MyInterface f = Type::method` and pass `f`.
+7. If needed, write a cast `(MyInterface) Type::method` or a lambda with explicit parameter types.
+8. For generic methods, consider `Type::<ConcreteType>method` when the compiler does not infer what you expect.
+9. **Compile against the project's actual `--release` level**, rather than relying on an API present only on newer JDKs.
+10. **Test behavior** after fixing the compile error; a cast that compiles an overload yet **selects the wrong business semantics** is still a bug.
 
-**Không nên “chữa” lỗi bằng raw type**, bỏ hết generic hoặc thêm ép kiểu sang `Object`. Những thay đổi đó thường làm mất kiểm tra kiểu và không giải quyết nguyên nhân thiếu target type.
+**Do not "fix" errors using raw types**, stripping all generics, or adding casts to `Object`. Those changes discard type checking and do not solve the lack of a target type.
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-Check Exercises
 
-**Bài 1.** Cho `Integer::parseInt`, viết hai khai báo: một bằng `Function<String,Integer>`, một bằng `BiFunction<String,Integer,Integer>`. Dự đoán kết quả với `"100"` và với `("100", 2)`.
+**Exercise 1.** Given `Integer::parseInt`, write two declarations: one using `Function<String,Integer>` and one using `BiFunction<String,Integer,Integer>`. Predict the results for `"100"` and for `("100", 2)`.
 
-**Bài 2.** Cho hai overload `label(String)`/`label(Integer)`, giải thích tại sao:
+**Exercise 2.** Given two overloads `label(String)`/`label(Integer)`, explain why:
 
 ~~~java
 Function<String, String> f = MyClass::label;
 Function<Integer, String> g = MyClass::label;
 ~~~
 
-có thể hợp lệ, nhưng lời gọi `report(MyClass::label)` có thể mơ hồ nếu `report` cũng có hai overload nhận `TextRenderer` và `NumberRenderer`.
+can be valid, yet `report(MyClass::label)` can be ambiguous if `report` also has two overloads accepting `TextRenderer` and `NumberRenderer`.
 
-**Bài 3.** Sửa lời gọi mơ hồ bằng **ba cách**: biến typed, cast đến `TextRenderer` và lambda `(String x) -> label(x)`. So sánh độ dễ đọc.
+**Exercise 3.** Fix the ambiguous call in **three ways**: a typed variable, a cast to `TextRenderer`, and a lambda `(String x) -> label(x)`. Compare readability.
 
-**Bài 4.** Vì sao `var f = Math::max;` không biên dịch? Viết cách thay thế bằng `IntBinaryOperator` và `LongBinaryOperator`, rồi giải thích overload nào được chọn.
+**Exercise 4.** Why does `var f = Math::max;` fail to compile? Write alternatives using `IntBinaryOperator` and `LongBinaryOperator`, and explain which overload is selected.
 
-**Bài 5.** Viết `Function<String,String> f = MyClass::<String>echo;` khi `echo` là phương thức generic. Type witness có giải quyết được mọi overload của phương thức nhận callback hay không?
+**Exercise 5.** Write `Function<String,String> f = MyClass::<String>echo;` when `echo` is a generic method. Does a type witness resolve every overload ambiguity of a method accepting a callback?
 
-**Bài 6.** Với `String::substring`, viết `BiFunction<String,Integer,String>` và một functional interface riêng cho bản có hai chỉ số. Giải thích vai trò receiver.
+**Exercise 6.** For `String::substring`, write `BiFunction<String,Integer,String>` and a custom functional interface for the two-index version. Explain the role of the receiver.
 
-**Bài 7.** Nếu một method reference tới phương thức static ném `IOException`, vì sao không thể gán trực tiếp vào `Function<Path,String>`? Hãy thiết kế một SAM có `throws IOException` phù hợp.
+**Exercise 7.** If a method reference to a static method throws `IOException`, why can it not be assigned directly to `Function<Path,String>`? Design a matching SAM with `throws IOException`.
 
-**Bài 8.** Nếu `ArrayList<String>::new` được gán vào `IntFunction<ArrayList<String>>`, tham số `int` tương ứng điều gì? Danh sách mới có bao nhiêu phần tử khi gọi `apply(10)`?
+**Exercise 8.** If `ArrayList<String>::new` is assigned to `IntFunction<ArrayList<String>>`, what does the `int` parameter correspond to? How many elements does the new list have when calling `apply(10)`?
 
-## 19. Tổng kết
+## 19. Summary
 
-- Method reference **phụ thuộc target type**. Overload của phương thức được tham chiếu thường được chọn dựa trên **SAM của functional interface**.
-- Khi **chính phương thức nhận callback cũng overload**, có thể xảy ra mơ hồ; compiler không nhất thiết có thể suy ra cả hai tầng lựa chọn đồng thời.
-- Cách làm rõ an toàn gồm **biến có functional interface cụ thể**, **cast sang functional interface**, **lambda ghi rõ kiểu tham số**, và **type witness** khi cần cung cấp type arguments cho phương thức generic.
-- Các quy tắc **most specific, exact/inexact method reference, boxing, checked exception, receiver instance và generic** giải thích vì sao một số ví dụ có vẻ tương tự lại biên dịch khác nhau.
-- **Không phải mọi overload đều mơ hồ**; cũng không phải mọi method reference chuyển thành lambda đều giữ nguyên hành vi trong mọi ngữ cảnh. Lựa chọn cuối cùng cần đúng *cả kiểu lẫn nghiệp vụ*.
-- Các cơ chế này có từ Java 8 và vẫn được dùng trong Java hiện hành. Nên đọc đặc tả và Javadoc tương ứng với JDK mục tiêu thay vì áp dụng các giả định lỗi thời.
+- Method references **depend on a target type**. Overloads of the referenced method are usually selected based on **the functional interface's SAM**.
+- When **the callback-receiving method itself is overloaded**, ambiguity can arise; the compiler cannot always infer both levels of selection simultaneously.
+- Safe ways to disambiguate include **explicitly typed functional interface variables**, **casts to a functional interface**, **lambdas with explicit parameter types**, and **type witnesses** when supplying type arguments to generic methods.
+- Rules for **most specific, exact/inexact method references, boxing, checked exceptions, instance receivers, and generics** explain why seemingly similar examples compile differently.
+- **Not every overload is ambiguous**; nor does converting every method reference to a lambda preserve identical behavior in all contexts. The final choice must be right in *both types and business logic*.
+- These mechanisms date from Java 8 and remain in use in current Java. Read the specification and Javadoc for your target JDK rather than applying outdated assumptions.
 
-## 20. Tài liệu chính thức
+## 20. Official References
 
-1. Java Language Specification (Java SE 26), **`15.13 Method Reference Expressions**, `15.13.1 và `15.13.2: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.13
-2. Java Language Specification (Java SE 26), **`15.12.2 Method Invocation — Overload Resolution**, gồm `15.12.2.2 và `15.12.2.5: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.12.2
-3. Java Language Specification (Java SE 26), **`18.5 Type Inference**: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-18.html
+1. Java Language Specification (Java SE 26), **§15.13 Method Reference Expressions**, §15.13.1 and §15.13.2: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.13
+2. Java Language Specification (Java SE 26), **§15.12.2 Method Invocation — Overload Resolution**, including §15.12.2.2 and §15.12.2.5: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.12.2
+3. Java Language Specification (Java SE 26), **§18.5 Type Inference**: https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-18.html
 4. Java SE 17 API, **Integer.parseInt**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Integer.html
 5. Java SE 17 API, **Math.max**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Math.html
 6. Java SE 17 API, **java.util.function**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/package-summary.html
 7. Java SE 17 API, **ArrayList**: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ArrayList.html
 
-Để xử lý lỗi trong mã thực tế, hãy bắt đầu với **functional interface cần nhận hành vi**; từ đó xác định chữ ký SAM và chỉ rõ kiểu đích ở nơi cần thiết. Đây là phương pháp vẫn hữu ích trên các phiên bản Java hiện nay.
+To troubleshoot errors in real code, start with the **functional interface that needs to receive the behavior**; from there determine the SAM signature and explicitly specify the target type where needed. This approach remains effective across modern Java versions.

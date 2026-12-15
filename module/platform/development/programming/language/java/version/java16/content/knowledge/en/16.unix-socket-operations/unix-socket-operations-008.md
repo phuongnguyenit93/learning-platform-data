@@ -1,28 +1,28 @@
-# Kiểm tra khác biệt hỗ trợ và socket option giữa Windows và Linux
+# Inspecting Support and Socket Option Differences Between Windows and Linux
 
-Java 16 đưa Unix-domain socket (AF_UNIX) vào các API NIO chuẩn thông qua JEP 380. Tính năng này có mặt trên Linux, macOS và Windows hiện đại. Tuy nhiên, khả năng sử dụng thực tế còn phụ thuộc vào build của hệ điều hành, bản JDK và các socket option mà channel cụ thể hỗ trợ.
+Java 16 brings Unix-domain sockets (AF_UNIX) into the standard NIO APIs through JEP 380. This feature is available on Linux, macOS, and modern Windows. However, practical usability still depends on the operating system build, the JDK release, and which socket options a specific channel supports.
 
-Khi triển khai cùng một ứng dụng trên Windows và Linux, cần kiểm tra ba lớp: hệ điều hành có AF_UNIX hay không; bản JDK có triển khai tính năng đó trên hệ điều hành này hay không; và channel đang dùng hỗ trợ những option nào. Bài học này so sánh các điểm khác biệt quan trọng và hướng dẫn kiểm tra capability ngay trên runtime triển khai.
+When deploying the same application on Windows and Linux, check three layers: whether the operating system has AF_UNIX; whether the JDK build implements the feature on that OS; and which options the channel in use supports. This lesson compares the important differences and shows how to inspect capabilities directly on the deployment runtime.
 
-## 1. Phạm vi hỗ trợ trên Windows và Linux
+## 1. Support scope on Windows and Linux
 
-| Môi trường | Hỗ trợ AF_UNIX | Điểm cần chú ý |
+| Environment | AF_UNIX support | Points to note |
 | --- | --- | --- |
-| Linux hiện đại | Có | Hỗ trợ pathname socket và quyền filesystem của Linux |
-| macOS | Có | Có Unix-domain socket; option mở rộng có thể khác Linux |
-| Windows 10 build 18362 trở lên | Có theo ghi chú JDK 16 | Build 18362 tương ứng Windows 10 version 1903 |
-| Windows Server 2019 với JDK 16 GA | Bị tắt trong bản JDK 16 ban đầu | Release Notes ghi nhận lỗi implementation trên nền tảng này |
-| Windows Server 2019 với JDK 17 trở lên | Vấn đề JDK 16 nêu trên được ghi nhận là đã xử lý trong JDK 17 | Vẫn cần kiểm tra bản phân phối JDK và môi trường thực tế |
+| Modern Linux | Yes | Supports pathname sockets and Linux filesystem permissions |
+| macOS | Yes | Has Unix-domain sockets; extended options may differ from Linux |
+| Windows 10 build 18362 or later | Yes per JDK 16 notes | Build 18362 corresponds to Windows 10 version 1903 |
+| Windows Server 2019 with JDK 16 GA | Disabled in the initial JDK 16 release | Release Notes document an implementation bug on this platform |
+| Windows Server 2019 with JDK 17 or later | The JDK 16 issue noted above is documented as resolved in JDK 17 | Still verify the JDK distribution and real environment |
 
-JDK 16 Release Notes nêu hỗ trợ trên Linux, macOS và Windows có build number từ 18362 trở lên. Tài liệu cũng cảnh báo một số bản Windows mới hơn có thể gặp vấn đề khiến công cụ native như Cygwin khó truy cập hoặc xóa socket file. Lỗi trên Windows Server 2019 khiến tính năng bị vô hiệu hóa trong bản JDK 16 ban đầu; ghi chú phát hành cho biết vấn đề được xử lý trong JDK 17 và một bản cập nhật JDK 16 tương lai.
+The JDK 16 Release Notes state support on Linux, macOS, and Windows with build numbers from 18362 onward. The documentation also warns that some newer Windows builds may experience issues making it difficult for native tools such as Cygwin to access or delete socket files. A bug on Windows Server 2019 caused the feature to be disabled in the initial JDK 16 release; the release notes indicate the issue was resolved in JDK 17 and a future JDK 16 update.
 
-Nếu ứng dụng vẫn phải chạy trên JDK 16, hãy xác nhận đúng build Windows và đúng bản cập nhật JDK. Với runtime mới hơn, vẫn nên chạy smoke test trên môi trường đích trước khi bật Unix-domain socket trong production.
+If the application must still run on JDK 16, confirm the exact Windows build and JDK update release. With newer runtimes, still run a smoke test on the target environment before enabling Unix-domain sockets in production.
 
-## 2. Java API giống nhau, nhưng pathname khác nhau
+## 2. Same Java API, different pathnames
 
-Java dùng **UnixDomainSocketAddress** để biểu diễn endpoint. Địa chỉ được tạo từ **Path** hoặc chuỗi pathname, nhưng cách viết path phụ thuộc filesystem mặc định.
+Java uses **UnixDomainSocketAddress** to represent an endpoint. Addresses are constructed from a **Path** or pathname string, but how paths are written depends on the default filesystem.
 
-Ví dụ Linux:
+Linux example:
 
 ~~~java
 Path socketPath = Path.of("/run/order-service/orders.sock");
@@ -30,7 +30,7 @@ UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of(socketPath);
 ~~~
 
-Ví dụ Windows:
+Windows example:
 
 ~~~java
 Path socketPath = Path.of("C:/ProgramData/OrderService/orders.sock");
@@ -38,7 +38,7 @@ UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of(socketPath);
 ~~~
 
-Không nên dùng một chuỗi pathname cố định cho mọi hệ điều hành. Hãy lấy thư mục từ cấu hình và ghép các thành phần bằng **Path.resolve()**:
+Do not hard-code one pathname string for all operating systems. Take the directory from configuration and join components using **Path.resolve()**:
 
 ~~~java
 Path socketDirectory = Path.of(configuredSocketDirectory);
@@ -50,101 +50,101 @@ UnixDomainSocketAddress address =
     UnixDomainSocketAddress.of(socketPath);
 ~~~
 
-Cách này để filesystem mặc định xử lý separator. Cấu hình thư mục socket vẫn cần khác nhau theo môi trường, ví dụ **/run/...** trên Linux và một thư mục dành riêng trong **ProgramData** trên Windows.
+This lets the default filesystem handle separators. The socket directory configuration still needs to differ by environment, such as **/run/...** on Linux and a dedicated directory under **ProgramData** on Windows.
 
-Path tương đối có thể được diễn giải khác nếu service chạy với working directory khác nhau. Với ứng dụng production, nên cấu hình thư mục rõ ràng và chuyển thành path tuyệt đối trước khi bind.
+Relative paths may be interpreted differently if the service runs with different working directories. For production applications, configure an explicit directory and convert to an absolute path before binding.
 
-## 3. Quyền truy cập socket file
+## 3. Socket file access permissions
 
-Unix-domain socket gắn với pathname trong filesystem. Khi server bind thành công, hệ điều hành tạo socket file. Quyền truy cập thư mục và socket file có thể giới hạn process nào được kết nối.
+A Unix-domain socket is tied to a pathname in the filesystem. When the server binds successfully, the operating system creates a socket file. Directory and socket file access permissions can restrict which processes may connect.
 
 ### Linux
 
-Linux áp dụng quyền filesystem cho pathname socket. Thư mục cha phải cho phép process đi qua và tạo socket file; quyền trên socket file cũng ảnh hưởng tới khả năng client kết nối. Cách quản lý thường dùng là tạo thư mục riêng cho service với owner/group và mode hạn chế.
+Linux applies filesystem permissions to socket pathnames. The parent directory must allow processes to traverse and create the socket file; permissions on the socket file also affect whether clients can connect. Common practice is to create a dedicated directory for the service with restricted owner/group and mode.
 
-Ví dụ chuẩn bị thư mục trên Linux:
+Example preparing the directory on Linux:
 
 ~~~bash
 install -d -m 0750 -o ordersvc -g ordergrp /run/order-service
 ~~~
 
-User và group phải được tạo theo chính sách của hệ thống. Không nên mở quyền rộng chỉ để tránh lỗi kết nối.
+The user and group must be created according to system policy. Do not open permissions broadly just to avoid connection errors.
 
 ### Windows
 
-Windows sử dụng ACL của filesystem thay cho POSIX mode bits. JEP 380 nêu rõ filesystem access control chuẩn của Windows có thể được áp dụng để giới hạn truy cập Unix-domain socket theo user hoặc group.
+Windows uses filesystem ACLs instead of POSIX mode bits. JEP 380 notes that standard Windows filesystem access controls can be applied to restrict Unix-domain socket access by user or group.
 
-Không dùng **Files.setPosixFilePermissions()** như giải pháp chung cho cả hai hệ điều hành. POSIX attribute view có thể không được hỗ trợ trên Windows. Với Windows, hãy cấu hình ACL cho thư mục chứa socket bằng công cụ quản trị hoặc API phù hợp.
+Do not use **Files.setPosixFilePermissions()** as a universal solution across both operating systems. The POSIX attribute view may not be supported on Windows. On Windows, configure ACLs on the socket directory using appropriate administrative tools or APIs.
 
-Quyền filesystem giúp giới hạn ai có thể tiếp cận endpoint, nhưng bản thân Unix-domain socket không tự cung cấp xác thực ứng dụng hoặc mã hóa payload. Nếu cần xác minh danh tính peer, hãy dùng cơ chế nền tảng hỗ trợ và vẫn kiểm tra quyền nghiệp vụ ở tầng ứng dụng.
+Filesystem permissions help restrict who can reach the endpoint, but Unix-domain sockets themselves do not automatically provide application authentication or payload encryption. If you need to verify peer identity, use platform-supported mechanisms and still enforce business authorization at the application layer.
 
-## 4. Linux abstract namespace và Java pathname API
+## 4. Linux abstract namespace and the Java pathname API
 
-Linux hỗ trợ abstract namespace cho AF_UNIX. Địa chỉ thuộc namespace này không phải socket file thông thường trong filesystem.
+Linux supports an abstract namespace for AF_UNIX. Addresses in this namespace are not ordinary socket files in the filesystem.
 
-API Java chuẩn biểu diễn Unix-domain address bằng **Path** thông qua **UnixDomainSocketAddress**. Vì vậy, code Java đa nền tảng nên dùng pathname socket. Không thiết kế ứng dụng phụ thuộc vào abstract namespace của Linux nếu cần chạy cùng code trên Windows.
+The standard Java API represents Unix-domain addresses using **Path** via **UnixDomainSocketAddress**. Therefore, cross-platform Java code should use pathname sockets. Do not design an application to depend on the Linux abstract namespace if the same code must run on Windows.
 
-## 5. Giới hạn độ dài pathname
+## 5. Pathname length limits
 
-Linux và Windows đều có giới hạn riêng cho địa chỉ AF_UNIX. Tài liệu Java mô tả giới hạn thường xấp xỉ 100 byte và phụ thuộc nền tảng; giới hạn được kiểm tra khi channel bind.
+Both Linux and Windows have their own limits for AF_UNIX addresses. Java documentation describes the limit as typically around 100 bytes and platform-dependent; the limit is checked when the channel binds.
 
-Không nên dùng số ký tự làm đại diện chính xác cho số byte, nhất là khi path chứa ký tự ngoài ASCII. Hãy chọn đường dẫn ngắn, tránh nhiều cấp thư mục và kiểm thử bind trên OS thật.
+Do not use character count as an exact proxy for byte count, especially when paths contain non-ASCII characters. Choose short paths, avoid deep directory nesting, and test binding on the real OS.
 
-Việc tạo **UnixDomainSocketAddress** thành công không chứng minh pathname có thể bind được. Một số lỗi chỉ xuất hiện ở bước **bind()**.
+Successfully creating a **UnixDomainSocketAddress** does not prove the pathname can be bound. Certain errors only surface at the **bind()** step.
 
-## 6. Thư mục tạm khi bind với địa chỉ null
+## 6. Temporary directory when binding with a null address
 
-Server có thể gọi **bind(null)** để yêu cầu runtime tự chọn pathname socket duy nhất. Java chọn thư mục tạm theo cấu hình hệ thống; thứ tự tra cứu khác nhau giữa Windows và Linux/macOS.
+A server can call **bind(null)** to ask the runtime to pick a unique socket pathname automatically. Java selects the temporary directory per system configuration; lookup order differs between Windows and Linux/macOS.
 
-| Thứ tự | Linux và macOS | Windows |
+| Order | Linux and macOS | Windows |
 | --- | --- | --- |
 | 1 | System property **jdk.net.unixdomain.tmpdir** | System property **jdk.net.unixdomain.tmpdir** |
 | 2 | **$JAVA_HOME/conf/net.properties** | **%JAVA_HOME%/conf/net.properties** |
 | 3 | System property **java.io.tmpdir** | Environment variable **TEMP** |
 | 4 | — | System property **java.io.tmpdir** |
 
-Tên socket được tự sinh nhưng vẫn phải nằm trong giới hạn độ dài pathname. Nếu thư mục tạm mặc định quá dài, có thể cấu hình **jdk.net.unixdomain.tmpdir** tới một thư mục ngắn hơn và có quyền phù hợp.
+The auto-generated socket name must still stay within the pathname length limit. If the default temporary directory is too long, you can configure **jdk.net.unixdomain.tmpdir** to a shorter directory with appropriate permissions.
 
-Đừng mặc định **java.io.tmpdir** là nguồn duy nhất trên Windows. Nếu dùng **bind(null)**, hãy kiểm tra địa chỉ local thực tế bằng **getLocalAddress()** và xác minh quyền truy cập thư mục được chọn.
+Do not assume **java.io.tmpdir** is the sole source on Windows. If using **bind(null)**, inspect the actual local address via **getLocalAddress()** and verify access permissions on the chosen directory.
 
-## 7. Socket option được xác định theo loại channel
+## 7. Socket options are determined by channel type
 
-Sự khác biệt quan trọng không đơn giản là “Windows có option A, Linux có option B”. Java API định nghĩa tập option chuẩn cho từng loại channel; implementation có thể cung cấp thêm option riêng. Các option TCP không tự động áp dụng cho Unix-domain socket.
+The key difference is not simply "Windows has option A, Linux has option B." The Java API defines a standard set of options per channel type; implementations may provide additional proprietary options. TCP options do not automatically apply to Unix-domain sockets.
 
 ### ServerSocketChannel
 
-Trong Java 16, **ServerSocketChannel** dùng Unix-domain socket hỗ trợ option chuẩn:
+In Java 16, **ServerSocketChannel** using Unix-domain sockets supports the standard option:
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| **SO_RCVBUF** | Kích thước receive buffer của socket |
+| **SO_RCVBUF** | Socket receive buffer size |
 
-Tài liệu Java SE 26 tiếp tục liệt kê **SO_RCVBUF** là option chuẩn cho Unix-domain ServerSocketChannel. Không nên giả định **SO_REUSEADDR** của TCP server cũng áp dụng cho Unix-domain server.
+Java SE 26 documentation continues to list **SO_RCVBUF** as the standard option for Unix-domain ServerSocketChannel. Do not assume TCP server **SO_REUSEADDR** also applies to Unix-domain servers.
 
 ### SocketChannel
 
-Trong Java 16, **SocketChannel** dùng Unix-domain socket hỗ trợ:
+In Java 16, **SocketChannel** using Unix-domain sockets supports:
 
-| Option | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| **SO_SNDBUF** | Kích thước send buffer |
-| **SO_RCVBUF** | Kích thước receive buffer |
+| **SO_SNDBUF** | Send buffer size |
+| **SO_RCVBUF** | Receive buffer size |
 
-Tài liệu Java SE 17 và Java SE 26 còn liệt kê **SO_LINGER** cho Unix-domain SocketChannel; option này chỉ có tác dụng theo mô tả API khi channel ở blocking mode. Khi code cần chạy trên JDK 16, hãy dựa trên danh sách option của JDK 16. Khi triển khai trên JDK mới hơn, kiểm tra lại danh sách của runtime đó.
+Java SE 17 and Java SE 26 documentation also list **SO_LINGER** for Unix-domain SocketChannel; per the API description, this option only takes effect when the channel is in blocking mode. When code must run on JDK 16, rely on JDK 16's option list. When deploying on newer JDKs, check that runtime's list again.
 
-### Những option TCP không nên giả định có trên UDS
+### TCP options you should not assume exist on UDS
 
-| Option | Lý do |
+| Option | Reason |
 | --- | --- |
-| **TCP_NODELAY** | Điều khiển thuật toán Nagle của TCP; Unix-domain socket không chạy trên TCP |
-| **SO_KEEPALIVE** | Không nằm trong danh sách chuẩn của Unix-domain SocketChannel |
-| **SO_REUSEADDR** | Có trong danh sách Internet ServerSocketChannel, không nằm trong danh sách chuẩn của Unix-domain ServerSocketChannel |
+| **TCP_NODELAY** | Controls TCP's Nagle algorithm; Unix-domain sockets do not run over TCP |
+| **SO_KEEPALIVE** | Not in the standard list for Unix-domain SocketChannel |
+| **SO_REUSEADDR** | Present in Internet ServerSocketChannel, not in the standard list for Unix-domain ServerSocketChannel |
 
-Option ngoài danh sách chuẩn có thể được implementation hỗ trợ, nhưng không được coi là portable. Hãy truy vấn **supportedOptions()** trên channel thật trước khi gọi **setOption()**.
+Options outside the standard list may be supported by an implementation, but should not be considered portable. Query **supportedOptions()** on the actual channel before calling **setOption()**.
 
-## 8. Kiểm tra supportedOptions() thay vì hard-code theo OS
+## 8. Check supportedOptions() instead of hard-coding by OS
 
-Hãy hỏi chính channel đang chạy:
+Ask the running channel itself:
 
 ~~~java
 import java.net.StandardProtocolFamily;
@@ -166,23 +166,23 @@ try (SocketChannel channel =
 }
 ~~~
 
-Đối với server, hãy mở **ServerSocketChannel** bằng **StandardProtocolFamily.UNIX** và truy vấn **supportedOptions()** trên server channel đó. Không dùng danh sách option của SocketChannel để suy ra danh sách của ServerSocketChannel.
+For the server, open a **ServerSocketChannel** with **StandardProtocolFamily.UNIX** and query **supportedOptions()** on that server channel. Do not use SocketChannel's option list to infer ServerSocketChannel's list.
 
-Giá trị buffer hệ điều hành thực sự áp dụng có thể khác giá trị yêu cầu do giới hạn kernel hoặc implementation. Nếu đọc lại bằng **getOption()**, hãy xem đó là giá trị runtime trả về, không phải cam kết mọi hệ điều hành dùng cùng kích thước buffer.
+The buffer size actually applied by the operating system may differ from the requested value due to kernel or implementation limits. If reading back via **getOption()**, treat it as the runtime-returned value, not a guarantee that every OS uses the same buffer size.
 
-## 9. SO_PEERCRED là option mở rộng, không portable như option chuẩn
+## 9. SO_PEERCRED is an extended option, not portable like standard options
 
-JDK 16 bổ sung **ExtendedSocketOptions.SO_PEERCRED** trong module **jdk.net**. Option này trả về **UnixDomainPrincipal**, biểu diễn user và group credentials của peer tại thời điểm kết nối hoặc accept.
+JDK 16 added **ExtendedSocketOptions.SO_PEERCRED** in the **jdk.net** module. This option returns a **UnixDomainPrincipal**, representing the peer's user and group credentials at connect or accept time.
 
-Đây là option mở rộng và phụ thuộc nền tảng:
+This is an extended and platform-dependent option:
 
-- Trên Unix-like systems, implementation có thể cung cấp thông tin peer credentials.
-- Không giả định Windows cung cấp cùng cơ chế hoặc dữ liệu user/group kiểu Unix.
-- Option chỉ đọc; không thể dùng **setOption()** để thay đổi credentials.
-- Chỉ đọc trên channel đã kết nối hoặc channel đã accept; đọc trên channel chưa kết nối có thể ném SocketException.
-- Kiểm tra **supportedOptions()** trước khi gọi **getOption()**.
+- On Unix-like systems, implementations may provide peer credential information.
+- Do not assume Windows provides the same mechanism or Unix-style user/group data.
+- The option is read-only; **setOption()** cannot be used to change credentials.
+- Only read it on connected or accepted channels; reading on an unconnected channel can throw SocketException.
+- Check **supportedOptions()** before calling **getOption()**.
 
-Ví dụ kiểm tra capability trên accepted channel:
+Example checking capability on an accepted channel:
 
 ~~~java
 import java.net.SocketOption;
@@ -200,13 +200,13 @@ if (acceptedChannel.supportedOptions().contains(peerCred)) {
 }
 ~~~
 
-Trong dự án dùng module descriptor, cần khai báo phụ thuộc vào module **jdk.net**. Không nên để logic xác thực bắt buộc phụ thuộc vào SO_PEERCRED nếu ứng dụng cần chạy trên Windows. Hãy thiết kế cơ chế xác thực ứng dụng có thể hoạt động trên mọi nền tảng mục tiêu.
+In projects using module descriptors, declare a dependency on the **jdk.net** module. Do not make mandatory authentication logic depend on SO_PEERCRED if the application needs to run on Windows. Design an application authentication mechanism that works across all target platforms.
 
-## 10. Kiểm tra khả năng hỗ trợ trên runtime đích
+## 10. Verify support on the target runtime
 
-Việc biên dịch thành công chỉ xác nhận API có trong compile-time JDK. Nó không chứng minh hệ điều hành và runtime triển khai có thể mở, bind và kết nối Unix-domain socket.
+Compiling successfully only confirms the API exists in the compile-time JDK. It does not prove the deployment OS and runtime can open, bind, and connect Unix-domain sockets.
 
-Có thể kiểm tra khả năng mở protocol family:
+You can check protocol family open capability:
 
 ~~~java
 import java.net.StandardProtocolFamily;
@@ -220,67 +220,67 @@ try (ServerSocketChannel server =
 }
 ~~~
 
-Nếu runtime không hỗ trợ protocol family, thao tác mở có thể ném **UnsupportedOperationException**. Nếu gặp **IOException**, cần xem nguyên nhân hệ điều hành hoặc provider trả về.
+If the runtime does not support the protocol family, opening can throw **UnsupportedOperationException**. If you encounter **IOException**, inspect the cause returned by the OS or provider.
 
-Để xác minh end-to-end, hãy chạy smoke test trên chính máy triển khai:
+To verify end-to-end, run a smoke test on the actual deployment machine:
 
-1. Tạo pathname ngắn trong thư mục đã cấu hình.
-2. Mở ServerSocketChannel với family UNIX và bind.
-3. Mở SocketChannel UNIX từ client và connect.
-4. Gửi payload nhỏ, đọc lại ở phía server.
-5. Đóng channel và dọn socket file do test tạo.
-6. Chạy lại test dưới đúng user/service account của production.
+1. Create a short pathname in the configured directory.
+2. Open a ServerSocketChannel with the UNIX family and bind.
+3. Open a UNIX SocketChannel from a client and connect.
+4. Send a small payload and read it back on the server side.
+5. Close channels and clean up the test-created socket file.
+6. Re-run the test under the exact production user/service account.
 
-Test phải chạy bằng cùng JDK distribution, OS build, user identity và filesystem mount như service thật. Một test chạy trong terminal với quyền administrator/root không chứng minh service account có cùng quyền.
+The test must run with the exact same JDK distribution, OS build, user identity, and filesystem mounts as the real service. A test run in a terminal with administrator/root privileges does not prove the service account has the same permissions.
 
-## 11. Khác biệt khi chạy trong container và WSL
+## 11. Differences when running in containers and WSL
 
-Unix-domain socket có thể dùng để giao tiếp giữa hai container nếu cả hai cùng nhìn thấy pathname thông qua volume được chia sẻ. Chỉ có cùng tên path trong hai container là chưa đủ; chúng phải ánh xạ tới cùng socket file và có quyền truy cập phù hợp.
+Unix-domain sockets can be used to communicate between two containers if both see the pathname through a shared volume. Simply having the same path string in two containers is not enough; they must map to the same socket file and have appropriate access permissions.
 
-Trên Linux, cần xem xét mount namespace, user namespace, owner/group và mode của thư mục/socket. Nếu container chạy với UID/GID khác nhau, quyền truy cập có thể khác lúc thử trên host.
+On Linux, consider mount namespaces, user namespaces, owner/group, and directory/socket modes. If containers run with different UIDs/GIDs, access permissions may differ from testing on the host.
 
-Trên Windows, cần kiểm tra volume, ACL và runtime Windows thực tế. Với WSL, phân biệt JVM chạy trong môi trường Linux với JVM chạy native trên Windows. Hai tiến trình có thể dùng filesystem namespace và cơ chế quyền khác nhau; không giả định pathname giống nhau có nghĩa chúng tự động nhìn thấy cùng endpoint.
+On Windows, verify volumes, ACLs, and the actual Windows runtime. With WSL, distinguish a JVM running in the Linux environment from a JVM running natively on Windows. The two processes may use different filesystem namespaces and permission mechanisms; do not assume identical pathnames mean they automatically see the same endpoint.
 
-Nếu cần IPC xuyên môi trường Windows-native và WSL, hãy xác minh khả năng tương thích của đúng bản Windows, WSL và JDK bằng integration test. Khi không có filesystem endpoint chung được hỗ trợ, chọn transport phù hợp khác.
+If IPC across Windows-native and WSL environments is needed, verify compatibility of the exact Windows, WSL, and JDK versions with an integration test. When no shared filesystem endpoint is supported, choose another suitable transport.
 
-## 12. Quy trình chọn option và cấu hình đa nền tảng
+## 12. Cross-platform option selection and configuration workflow
 
-1. Xác định OS build, kiến trúc, bản JDK và nhà phân phối JDK.
-2. Mở channel UNIX trong startup probe để xác nhận protocol family được hỗ trợ.
-3. Chọn pathname ngắn, tuyệt đối và lấy từ cấu hình riêng theo OS.
-4. Chuẩn bị thư mục socket với quyền Linux hoặc ACL Windows phù hợp.
-5. Truy vấn **supportedOptions()** trên đúng loại channel.
-6. Chỉ cấu hình option có trong tập được hỗ trợ.
-7. Chỉ dùng **SO_PEERCRED** nếu runtime báo hỗ trợ và ứng dụng có fallback xác thực phù hợp.
-8. Thực hiện bind/connect/read/write smoke test dưới service account.
-9. Ghi log OS version, JDK version, pathname và capability cần thiết; tránh log thông tin nhạy cảm của peer.
-10. Kiểm thử lại khi nâng cấp JDK hoặc đổi Windows build/Linux distribution.
+1. Identify the OS build, architecture, JDK version, and JDK vendor.
+2. Open a UNIX channel in a startup probe to confirm the protocol family is supported.
+3. Choose a short, absolute pathname taken from OS-specific configuration.
+4. Prepare the socket directory with appropriate Linux permissions or Windows ACLs.
+5. Query **supportedOptions()** on the exact channel type.
+6. Configure only options present in the supported set.
+7. Use **SO_PEERCRED** only if the runtime reports support and the application has an appropriate authentication fallback.
+8. Run a bind/connect/read/write smoke test under the service account.
+9. Log OS version, JDK version, pathname, and required capabilities; avoid logging sensitive peer information.
+10. Re-test when upgrading the JDK or changing the Windows build/Linux distribution.
 
-Không nên tạo một bảng cấu hình cứng chỉ dựa trên tên OS rồi giả định mọi máy Windows hoặc mọi bản Linux đều giống nhau. **supportedOptions()** và smoke test cho biết capability thực tế của runtime cụ thể.
+Do not build a rigid configuration table based solely on OS name and assume every Windows machine or every Linux distribution is identical. **supportedOptions()** and smoke tests reveal the actual capabilities of a specific runtime.
 
-## 13. Bảng tóm tắt Windows và Linux
+## 13. Summary table for Windows and Linux
 
-| Chủ đề | Linux | Windows |
+| Topic | Linux | Windows |
 | --- | --- | --- |
-| AF_UNIX | Hỗ trợ lâu đời trên Linux hiện đại | Hỗ trợ trên Windows hiện đại; JDK 16 có ngưỡng build và ngoại lệ cụ thể |
-| Path | Thường là **/run/...** hoặc thư mục cấu hình | Thường là **C:/ProgramData/...** hoặc thư mục cấu hình |
-| Quyền filesystem | POSIX owner/group/mode và ACL tùy hệ thống | Windows ACL |
-| Abstract namespace | Kernel có hỗ trợ, nhưng không phải địa chỉ pathname portable của Java API | Không có semantics Linux abstract namespace tương đương |
-| Peer credentials | Có thể truy vấn qua option mở rộng nếu JDK/provider hỗ trợ | Không giả định có SO_PEERCRED kiểu Unix |
-| Socket options chuẩn | Theo loại channel trong Java API; có thể có option mở rộng của provider | Cùng hợp đồng Java theo loại channel; capability thực tế cần kiểm tra |
-| Độ dài path | Giới hạn phụ thuộc kernel/platform | Giới hạn phụ thuộc Windows/JDK implementation |
-| Temporary directory khi bind(null) | Ưu tiên jdk.net.unixdomain.tmpdir rồi java.io.tmpdir | Có thêm TEMP trước java.io.tmpdir |
-| Công cụ vận hành | chmod, chown, ACL và công cụ Linux | ACL, PowerShell và công cụ Windows |
+| AF_UNIX | Long-standing support on modern Linux | Supported on modern Windows; JDK 16 has specific build thresholds and exceptions |
+| Path | Typically **/run/...** or configured directory | Typically **C:/ProgramData/...** or configured directory |
+| Filesystem permissions | POSIX owner/group/mode and ACLs depending on system | Windows ACLs |
+| Abstract namespace | Supported by kernel, but not a portable pathname address in the Java API | No equivalent Linux abstract namespace semantics |
+| Peer credentials | Can be queried via extended option if JDK/provider supports it | Do not assume Unix-style SO_PEERCRED exists |
+| Standard socket options | By channel type in Java API; providers may have extended options | Same Java contract by channel type; actual capabilities must be checked |
+| Path length | Kernel/platform-dependent limit | Windows/JDK implementation-dependent limit |
+| Temporary directory on bind(null) | Prefers jdk.net.unixdomain.tmpdir then java.io.tmpdir | Also checks TEMP before java.io.tmpdir |
+| Operational tools | chmod, chown, ACLs, and Linux tools | ACLs, PowerShell, and Windows tools |
 
-## 14. Kết luận
+## 14. Conclusion
 
-Java 16 đưa Unix-domain socket vào NIO API trên Linux, macOS và Windows hiện đại. Tuy nhiên, lịch sử hỗ trợ Windows của JDK 16 có ngoại lệ đáng chú ý: Windows Server 2019 bị tắt tính năng trong bản JDK 16 ban đầu; vấn đề được ghi chú là đã xử lý trong JDK 17. Khi triển khai, hãy xác nhận cả OS build và JDK build thay vì chỉ kiểm tra code compile.
+Java 16 brings Unix-domain sockets into the NIO API on Linux, macOS, and modern Windows. However, JDK 16's Windows support history has a notable exception: Windows Server 2019 had the feature disabled in the initial JDK 16 release; the issue was noted as resolved in JDK 17. When deploying, verify both the OS build and JDK build rather than just checking that code compiles.
 
-Bộ socket option chuẩn được xác định theo loại channel. ServerSocketChannel UDS hỗ trợ SO_RCVBUF; SocketChannel UDS của JDK 16 hỗ trợ SO_SNDBUF và SO_RCVBUF, trong khi tài liệu JDK 17+ còn liệt kê SO_LINGER. SO_PEERCRED là option mở rộng, phụ thuộc nền tảng và không nên dùng làm cơ chế xác thực portable cho Windows.
+The standard socket option set is determined by channel type. UDS ServerSocketChannel supports SO_RCVBUF; JDK 16 UDS SocketChannel supports SO_SNDBUF and SO_RCVBUF, while JDK 17+ documentation also lists SO_LINGER. SO_PEERCRED is an extended, platform-dependent option and should not be used as a portable authentication mechanism for Windows.
 
-Hãy dùng pathname ngắn, cấu hình quyền theo POSIX trên Linux hoặc ACL trên Windows, kiểm tra **supportedOptions()** và chạy smoke test bằng đúng runtime cùng service account. Những bước này giúp giữ một codebase Java chung mà vẫn tôn trọng các khác biệt thật của hệ điều hành.
+Use short pathnames, configure permissions using POSIX on Linux or ACLs on Windows, inspect **supportedOptions()**, and run smoke tests with the exact runtime and service account. These steps help maintain a single Java codebase while still respecting real operating system differences.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 380: Unix-Domain Socket Channels](https://openjdk.org/jeps/380)
 - [Inside Java: JEP 380 — Unix domain socket channels](https://inside.java/2021/02/03/jep380-unix-domain-sockets-channels/)
@@ -291,4 +291,3 @@ Hãy dùng pathname ngắn, cấu hình quyền theo POSIX trên Linux hoặc AC
 - [SocketChannel — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html)
 - [ExtendedSocketOptions — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/jdk.net/jdk/net/ExtendedSocketOptions.html)
 - [Networking System Properties — Java SE 16](https://docs.oracle.com/en/java/javase/16/core/networking-properties.html)
-

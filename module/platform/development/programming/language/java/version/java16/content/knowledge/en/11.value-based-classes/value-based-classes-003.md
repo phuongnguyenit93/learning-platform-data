@@ -1,14 +1,14 @@
-# Dùng equals thay vì == khi so sánh giá trị đối tượng
+# Using equals Instead of == When Comparing Object Values
 
-Trong Java, **==** và **equals()** có thể cho kết quả giống nhau trong một số trường hợp, nhưng chúng kiểm tra hai điều khác nhau. Với kiểu nguyên thủy, **==** so sánh giá trị. Với hai biến tham chiếu, **==** kiểm tra chúng có cùng trỏ tới một object hay không. Trong khi đó, **equals()** được dùng để kiểm tra hai object có bằng nhau theo định nghĩa của lớp hay không.
+In Java, **==** and **equals()** can produce the same result in some cases, but they test two different things. For primitive types, **==** compares values. For two reference variables, **==** checks whether they point to the same object. Meanwhile, **equals()** is used to check whether two objects are equal according to the class's definition.
 
-Khi làm việc với các đối tượng biểu diễn dữ liệu như **String**, **Integer**, **Optional**, **LocalDate** hoặc các lớp value object của ứng dụng, hãy dùng **equals()** để so sánh giá trị. Bài học này trình bày cách chọn phép so sánh đúng, cách xử lý **null**, hợp đồng **equals()** và **hashCode()**, cùng những trường hợp đặc biệt vẫn thường gặp trong Java hiện đại.
+When working with objects that represent data such as **String**, **Integer**, **Optional**, **LocalDate**, or application value object classes, use **equals()** to compare values. This lesson presents how to choose the right comparison, how to handle **null**, the **equals()** and **hashCode()** contract, and special cases still commonly encountered in modern Java.
 
-## 1. Hai phép so sánh trả lời hai câu hỏi khác nhau
+## 1. Two Comparisons Answer Two Different Questions
 
-### == với kiểu nguyên thủy
+### == with Primitive Types
 
-Với các kiểu nguyên thủy như **int**, **long**, **double**, **char** và **boolean**, toán tử **==** so sánh giá trị:
+For primitive types such as **int**, **long**, **double**, **char**, and **boolean**, the **==** operator compares values:
 
 ~~~java
 int first = 10;
@@ -17,11 +17,11 @@ int second = 10;
 System.out.println(first == second); // true
 ~~~
 
-Đây là cách so sánh đúng vì hai biến chứa giá trị nguyên thủy, không phải hai object reference.
+This is the right comparison because the two variables hold primitive values, not two object references.
 
-### == với object reference
+### == with Object References
 
-Khi cả hai toán hạng là reference, **==** kiểm tra chúng có cùng tham chiếu tới một object hay không:
+When both operands are references, **==** checks whether they refer to the same object:
 
 ~~~java
 String first = new String("Java");
@@ -31,9 +31,9 @@ System.out.println(first == second);      // false
 System.out.println(first.equals(second)); // true
 ~~~
 
-Hai object **String** chứa cùng chuỗi ký tự, nhưng được tạo thành hai object khác nhau. Vì vậy, phép so sánh identity bằng **==** trả về **false**, còn **equals()** trả về **true**.
+The two **String** objects contain the same character sequence, but were created as two distinct objects. Therefore, the identity comparison with **==** returns **false**, whereas **equals()** returns **true**.
 
-Nếu hai biến cùng tham chiếu tới một object, cả **==** và **equals()** thông thường đều trả về **true**:
+If two variables refer to the same object, both **==** and **equals()** normally return **true**:
 
 ~~~java
 String first = new String("Java");
@@ -43,43 +43,43 @@ System.out.println(first == second);      // true
 System.out.println(first.equals(second)); // true
 ~~~
 
-Trong trường hợp này, kết quả giống nhau vì hai biến trỏ tới cùng object. Điều đó không làm cho **==** trở thành phép so sánh giá trị.
+In this case, the results are the same because the two variables point to the same object. That does not turn **==** into a value comparison.
 
-### equals() biểu diễn phép bằng nhau theo hợp đồng của lớp
+### equals() Expresses Equality According to the Class's Contract
 
-**equals()** là phương thức được khai báo trong **Object**. Mặc định, implementation của **Object.equals()** chỉ xem hai tham chiếu là bằng nhau khi chúng trỏ tới cùng object. Một lớp có thể ghi đè phương thức này để định nghĩa thế nào là hai instance có cùng giá trị.
+**equals()** is a method declared in **Object**. By default, the implementation of **Object.equals()** only considers two references equal when they point to the same object. A class may override this method to define what it means for two instances to have the same value.
 
-Ví dụ, **String** ghi đè **equals()** để so sánh nội dung chuỗi. Các lớp wrapper, **Optional** và nhiều lớp trong **java.time** cũng định nghĩa phép bằng nhau dựa trên giá trị mà chúng biểu diễn.
+For example, **String** overrides **equals()** to compare string contents. Wrapper classes, **Optional**, and many classes in **java.time** also define equality based on the values they represent.
 
-Vì thế, không phải mọi lời gọi **equals()** đều tự động có nghĩa là so sánh nội dung. Hãy đọc hợp đồng của lớp đang sử dụng. Nếu lớp không ghi đè **equals()**, hành vi kế thừa từ **Object** vẫn là so sánh identity.
+Therefore, not every **equals()** call automatically means content comparison. Read the contract of the class being used. If the class does not override **equals()**, the behavior inherited from **Object** remains identity comparison.
 
-## 2. So sánh các đối tượng giá trị bằng equals()
+## 2. Comparing Value Objects with equals()
 
 ### String
 
-Đối với chuỗi, dùng **equals()** khi cần kiểm tra nội dung:
+For strings, use **equals()** when you need to check content:
 
 ~~~java
 String expected = "Java 16";
 String actual = new String("Java 16");
 
 if (expected.equals(actual)) {
-    System.out.println("Nội dung trùng khớp");
+    System.out.println("Contents match");
 }
 ~~~
 
-Không dùng **==** để kiểm tra hai chuỗi có cùng nội dung. String literal có thể được intern và dùng chung object trong string pool, nên một số phép so sánh **==** có thể tình cờ trả về **true**. Đó là đặc điểm quản lý identity của chuỗi, không phải cách so sánh nội dung.
+Do not use **==** to check whether two strings have the same content. String literals may be interned and share an object in the string pool, so some **==** comparisons may coincidentally return **true**. That is a property of string identity management, not a way to compare content.
 
-Nếu cần so sánh không phân biệt chữ hoa chữ thường, dùng **equalsIgnoreCase()**:
+If you need case-insensitive comparison, use **equalsIgnoreCase()**:
 
 ~~~java
 String input = "java";
 boolean matches = "JAVA".equalsIgnoreCase(input); // true
 ~~~
 
-### Wrapper và các lớp biểu diễn giá trị
+### Wrappers and Value-Representing Classes
 
-Các lớp wrapper như **Integer**, **Long**, **Boolean**, **Double** cùng nhiều kiểu ngày giờ trong **java.time** có hợp đồng so sánh giá trị. Ví dụ:
+Wrapper classes such as **Integer**, **Long**, **Boolean**, **Double** along with many date/time types in **java.time** have a value comparison contract. For example:
 
 ~~~java
 Integer first = Integer.valueOf(1000);
@@ -88,9 +88,9 @@ Integer second = Integer.valueOf(1000);
 System.out.println(first.equals(second)); // true
 ~~~
 
-Không dựa vào việc JVM có cache hoặc tái sử dụng wrapper hay không. Hợp đồng value-based không bảo đảm hai lần gọi factory phải tạo object riêng hoặc phải dùng chung một object. Các instance bằng nhau cần được xem là có thể thay thế cho nhau trong những thao tác được lớp định nghĩa.
+Do not rely on whether the JVM caches or reuses wrappers. The value-based contract does not guarantee that two factory calls must create separate objects or must share the same object. Equal instances should be treated as interchangeable in the operations defined by the class.
 
-Với **LocalDate**, cũng so sánh theo ngày mà object biểu diễn:
+For **LocalDate**, also compare by the date the object represents:
 
 ~~~java
 import java.time.LocalDate;
@@ -101,9 +101,9 @@ LocalDate dateFromText = LocalDate.parse("2026-11-27");
 System.out.println(dateFromFactory.equals(dateFromText)); // true
 ~~~
 
-### Lớp do ứng dụng định nghĩa
+### Application-Defined Classes
 
-Giả sử ứng dụng có lớp **UserId** dùng để biểu diễn mã người dùng. Hai instance có cùng mã cần được xem là bằng nhau, dù được tạo ở hai thời điểm khác nhau:
+Suppose an application has a **UserId** class to represent a user identifier. Two instances with the same code should be considered equal, even if created at two different times:
 
 ~~~java
 import java.util.Objects;
@@ -139,7 +139,7 @@ public final class UserId {
 }
 ~~~
 
-Có thể kiểm tra:
+You can verify:
 
 ~~~java
 UserId first = new UserId("U-100");
@@ -149,19 +149,19 @@ System.out.println(first == second);      // false
 System.out.println(first.equals(second)); // true
 ~~~
 
-Lớp ghi đè cả **equals()** và **hashCode()**. Điều này quan trọng khi **UserId** được dùng làm khóa trong **HashMap** hoặc phần tử trong **HashSet**.
+The class overrides both **equals()** and **hashCode()**. This is important when **UserId** is used as a key in **HashMap** or an element in **HashSet**.
 
-Từ Java 16, nếu lớp chỉ là một nhóm dữ liệu và phù hợp với ngữ nghĩa record, có thể biểu diễn ngắn gọn hơn:
+Since Java 16, if a class is simply a group of data and fits record semantics, it can be expressed more concisely:
 
 ~~~java
 public record UserKey(String value) {}
 ~~~
 
-Record tự sinh **equals()** và **hashCode()** dựa trên các component. Với component là object reference, phép bằng nhau của component được xét theo hợp đồng **equals()** tương ứng. Nếu component là mảng, cần nhớ rằng mảng không tự ghi đè **equals()** để so sánh nội dung; hai mảng khác object vẫn không bằng nhau theo cách này. Hãy chọn kiểu component và định nghĩa equality phù hợp với ý nghĩa dữ liệu.
+A record automatically generates **equals()** and **hashCode()** based on its components. For a component that is an object reference, component equality is evaluated according to the corresponding **equals()** contract. If a component is an array, remember that arrays do not override **equals()** to compare contents; two arrays that are different objects still are not equal this way. Choose component types and equality definitions that match the meaning of the data.
 
-## 3. Xử lý null khi gọi equals()
+## 3. Handling null When Calling equals()
 
-Một lỗi thường gặp là gọi **equals()** trên một reference có thể đang là **null**:
+A common error is calling **equals()** on a reference that may currently be **null**:
 
 ~~~java
 String actual = null;
@@ -169,25 +169,25 @@ String actual = null;
 boolean matches = actual.equals("Java"); // NullPointerException
 ~~~
 
-Có hai cách thường dùng để xử lý.
+There are two common ways to handle this.
 
-### Gọi equals trên giá trị chắc chắn không null
+### Calling equals on a Value Guaranteed to Be Non-null
 
-Nếu biết đối tượng ở phía nhận lời gọi luôn khác **null**, có thể viết:
+If you know the receiver object is always non-**null**, you can write:
 
 ~~~java
-String actual = null; // Có thể thay bằng dữ liệu nhận từ ứng dụng
+String actual = null; // Can be replaced with data received from the application
 
 if ("Java".equals(actual)) {
-    System.out.println("Đúng giá trị");
+    System.out.println("Correct value");
 }
 ~~~
 
-Chuỗi literal **"Java"** không null, vì vậy lời gọi an toàn ngay cả khi **actual** là **null**. Kết quả khi đó là **false**.
+The string literal **"Java"** is non-null, so the call is safe even when **actual** is **null**. The result in that case is **false**.
 
-### Dùng Objects.equals()
+### Using Objects.equals()
 
-Khi cả hai giá trị đều có thể **null**, dùng **Objects.equals(a, b)**:
+When both values can be **null**, use **Objects.equals(a, b)**:
 
 ~~~java
 import java.util.Objects;
@@ -199,58 +199,58 @@ System.out.println(Objects.equals(first, second)); // true
 System.out.println(Objects.equals(first, "Java")); // false
 ~~~
 
-Phương thức này xử lý ba trường hợp:
+This method handles three cases:
 
-| Giá trị thứ nhất | Giá trị thứ hai | Kết quả |
+| First Value | Second Value | Result |
 | --- | --- | --- |
 | **null** | **null** | **true** |
-| **null** | object khác null | **false** |
-| object khác null | object khác null | Gọi **equals()** của giá trị thứ nhất |
+| **null** | non-null object | **false** |
+| non-null object | non-null object | Calls **equals()** on the first value |
 
-**Objects.equals()** không làm cho hai lớp bất kỳ tự động có cùng ngữ nghĩa bằng nhau. Khi cả hai khác **null**, kết quả vẫn phụ thuộc implementation **equals()** của đối tượng thứ nhất.
+**Objects.equals()** does not automatically give any two classes the same equality semantics. When both are non-**null**, the result still depends on the **equals()** implementation of the first object.
 
-### Cẩn thận với unboxing
+### Be Careful with Unboxing
 
-Wrapper có thể được tự động unbox khi so sánh với primitive. Nếu wrapper đang **null**, phép unboxing sẽ ném **NullPointerException**:
+Wrappers can be automatically unboxed when compared with a primitive. If the wrapper is **null**, the unboxing operation throws **NullPointerException**:
 
 ~~~java
 Integer count = null;
 
-// Ném NullPointerException khi unbox count
+// Throws NullPointerException when unboxing count
 // boolean isZero = count == 0;
 ~~~
 
-Nếu cần so sánh wrapper với một giá trị primitive, hãy kiểm tra null trước:
+If you need to compare a wrapper with a primitive value, check for null first:
 
 ~~~java
 Integer count = null;
 
 if (count != null && count.intValue() == 0) {
-    System.out.println("Bằng không");
+    System.out.println("Equal to zero");
 }
 ~~~
 
-Nếu cần so sánh hai wrapper như hai object giá trị, có thể dùng **Objects.equals(first, second)**.
+If you need to compare two wrappers as two value objects, you can use **Objects.equals(first, second)**.
 
-## 4. Hợp đồng equals() và hashCode()
+## 4. The equals() and hashCode() Contract
 
-Khi ghi đè **equals()** cho lớp riêng, implementation cần tuân thủ hợp đồng của **Object.equals()**:
+When overriding **equals()** for a custom class, the implementation must obey the **Object.equals()** contract:
 
-1. **Phản xạ:** với mọi reference khác null **x**, **x.equals(x)** phải là **true**.
-2. **Đối xứng:** nếu **x.equals(y)** là **true**, thì **y.equals(x)** cũng phải là **true**.
-3. **Bắc cầu:** nếu **x.equals(y)** và **y.equals(z)** đều là **true**, thì **x.equals(z)** phải là **true**.
-4. **Nhất quán:** gọi nhiều lần phải cho cùng kết quả nếu thông tin được dùng để so sánh không thay đổi.
-5. **Không null:** với reference khác null **x**, **x.equals(null)** phải là **false**.
+1. **Reflexive:** for any non-null reference **x**, **x.equals(x)** must return **true**.
+2. **Symmetric:** if **x.equals(y)** is **true**, then **y.equals(x)** must also be **true**.
+3. **Transitive:** if **x.equals(y)** and **y.equals(z)** are both **true**, then **x.equals(z)** must be **true**.
+4. **Consistent:** multiple invocations must return the same result provided the information used in comparisons has not changed.
+5. **Non-nullity:** for any non-null reference **x**, **x.equals(null)** must return **false**.
 
-**hashCode()** có hợp đồng đi cùng **equals()**:
+**hashCode()** has a contract paired with **equals()**:
 
-- Nếu hai object bằng nhau theo **equals()**, chúng phải có cùng **hashCode()**.
-- Nếu hai object có cùng **hashCode()**, chưa thể kết luận chúng bằng nhau.
-- Kết quả **hashCode()** cần nhất quán trong một lần thực thi khi thông tin được dùng để so sánh không thay đổi.
+- If two objects are equal according to **equals()**, they must have the same **hashCode()**.
+- If two objects have the same **hashCode()**, it cannot yet be concluded that they are equal.
+- The **hashCode()** result must be consistent during a single execution as long as the information used in comparisons does not change.
 
-Vì vậy, khi ghi đè **equals()**, thông thường phải ghi đè cả **hashCode()** và dùng cùng những trường quyết định equality.
+Therefore, when overriding **equals()**, you normally must also override **hashCode()** and use the same fields that determine equality.
 
-Ví dụ, nếu hai **UserId** có cùng **value** thì cả hai phải có cùng hash code. Nếu chỉ ghi đè **equals()** mà giữ **hashCode()** mặc định từ **Object**, **HashSet** hoặc **HashMap** có thể không tìm thấy một khóa bằng nhau dù **equals()** trả về **true**.
+For example, if two **UserId** instances have the same **value**, both must have the same hash code. If you only override **equals()** while keeping the default **hashCode()** from **Object**, **HashSet** or **HashMap** may fail to find an equal key even though **equals()** returns **true**.
 
 ~~~java
 import java.util.HashSet;
@@ -262,15 +262,15 @@ ids.add(new UserId("U-100"));
 boolean exists = ids.contains(new UserId("U-100")); // true
 ~~~
 
-Kết quả mong đợi chỉ đạt được khi **equals()** và **hashCode()** được cài đặt nhất quán.
+The expected result is achieved only when **equals()** and **hashCode()** are implemented consistently.
 
-## 5. Những trường hợp không nên áp dụng máy móc equals()
+## 5. Cases Where equals() Should Not Be Applied Mechanically
 
-**equals()** là lựa chọn thông thường khi so sánh giá trị object, nhưng một số kiểu dữ liệu có ngữ nghĩa riêng. Hãy chọn phép so sánh theo hợp đồng API.
+**equals()** is the usual choice when comparing object values, but some data types have their own semantics. Choose the comparison according to the API contract.
 
 ### Enum
 
-Mỗi hằng enum là một instance duy nhất trong JVM. So sánh hai giá trị enum bằng **==** là hợp lệ và rõ ràng:
+Each enum constant is a unique instance in the JVM. Comparing two enum values with **==** is valid and clear:
 
 ~~~java
 enum Status {
@@ -280,13 +280,13 @@ enum Status {
 Status status = Status.ACTIVE;
 
 if (status == Status.ACTIVE) {
-    System.out.println("Đang hoạt động");
+    System.out.println("Active");
 }
 ~~~
 
 ### Array
 
-Mảng Java không ghi đè **equals()** để so sánh phần tử. Vì vậy, **array1.equals(array2)** vẫn kiểm tra identity. Dùng **Arrays.equals()** cho mảng một chiều và **Arrays.deepEquals()** cho mảng lồng nhau:
+Java arrays do not override **equals()** to compare elements. Therefore, **array1.equals(array2)** still checks identity. Use **Arrays.equals()** for one-dimensional arrays and **Arrays.deepEquals()** for nested arrays:
 
 ~~~java
 import java.util.Arrays;
@@ -299,11 +299,11 @@ System.out.println(first.equals(second));         // false
 System.out.println(Arrays.equals(first, second)); // true
 ~~~
 
-Với mảng object nhiều chiều hoặc mảng lồng nhau, dùng **Arrays.deepEquals()** để so sánh nội dung theo chiều sâu.
+For multidimensional object arrays or nested arrays, use **Arrays.deepEquals()** to compare contents deeply.
 
 ### BigDecimal
 
-**BigDecimal.equals()** xét cả giá trị số và scale. Vì vậy, **2.0** và **2.00** không bằng nhau theo **equals()**, dù chúng có cùng giá trị số. Nếu yêu cầu nghiệp vụ chỉ quan tâm giá trị số, dùng **compareTo()**:
+**BigDecimal.equals()** considers both numeric value and scale. Therefore, **2.0** and **2.00** are not equal according to **equals()**, even though they have the same numeric value. If business requirements only care about numeric value, use **compareTo()**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -315,11 +315,11 @@ System.out.println(first.equals(second));         // false
 System.out.println(first.compareTo(second) == 0); // true
 ~~~
 
-Hãy quyết định rõ nghiệp vụ có phân biệt scale hay không trước khi chọn phép so sánh. Điều này cũng quan trọng khi dùng **BigDecimal** trong collection: **HashSet** dựa trên **equals()**/**hashCode()**, còn **TreeSet** dựa trên thứ tự so sánh.
+Decide clearly whether the business logic distinguishes scale before choosing a comparison. This is also important when using **BigDecimal** in collections: **HashSet** relies on **equals()**/**hashCode()**, whereas **TreeSet** relies on comparison ordering.
 
-### So sánh số thực
+### Floating-Point Comparisons
 
-Với **float** và **double** nguyên thủy, **==** so sánh theo quy tắc số thực của Java. Có hai trường hợp cần nhớ:
+For primitive **float** and **double**, **==** compares according to Java's floating-point rules. There are two cases to remember:
 
 ~~~java
 double nan = Double.NaN;
@@ -328,38 +328,38 @@ System.out.println(nan == nan);   // false
 System.out.println(+0.0 == -0.0); // true
 ~~~
 
-Nếu cần quy tắc so sánh đặc thù, hãy xem API **Double.compare()** hoặc **Float.compare()** và hợp đồng của lớp wrapper tương ứng. Không chuyển đổi tùy tiện giữa so sánh primitive và so sánh object vì quy tắc về NaN và số không có dấu có thể khác nhau.
+If specific comparison rules are needed, inspect the **Double.compare()** or **Float.compare()** API and the contract of the corresponding wrapper class. Do not arbitrarily switch between primitive comparison and object comparison because rules for NaN and signed zero may differ.
 
-## 6. Chọn phép so sánh phù hợp
+## 6. Choosing the Appropriate Comparison
 
-Bảng sau có thể dùng như hướng dẫn nhanh khi viết code:
+The following table can serve as a quick guide when writing code:
 
-| Nhu cầu | Cách dùng |
+| Need | How to Use |
 | --- | --- |
-| So sánh hai giá trị primitive | Dùng **==** |
-| Kiểm tra hai reference có cùng object | Dùng **==** |
-| So sánh nội dung của object có hợp đồng value equality | Dùng **equals()** |
-| So sánh hai object có thể null | Dùng **Objects.equals()** |
-| So sánh nội dung mảng | Dùng **Arrays.equals()** hoặc **Arrays.deepEquals()** |
-| So sánh hai enum constant | Dùng **==** |
-| So sánh số **BigDecimal** theo giá trị số, không phân biệt scale | Dùng **compareTo() == 0** |
-| Kiểm tra một reference có null | Dùng **== null** hoặc **!= null** |
+| Compare two primitive values | Use **==** |
+| Check whether two references point to the same object | Use **==** |
+| Compare contents of objects with a value equality contract | Use **equals()** |
+| Compare two possibly null objects | Use **Objects.equals()** |
+| Compare array contents | Use **Arrays.equals()** or **Arrays.deepEquals()** |
+| Compare two enum constants | Use **==** |
+| Compare **BigDecimal** numbers by numeric value, ignoring scale | Use **compareTo() == 0** |
+| Check whether a reference is null | Use **== null** or **!= null** |
 
-Một vài nguyên tắc giúp tránh lỗi:
+A few principles to help avoid bugs:
 
-- Đừng dựa vào string pool hoặc cache wrapper để so sánh object bằng **==**.
-- Đừng cho rằng mọi lớp đều định nghĩa **equals()** theo nội dung; lớp có thể giữ implementation mặc định của **Object**.
-- Khi thiết kế value object, xác định rõ những field nào tham gia equality và triển khai **equals()**/**hashCode()** nhất quán.
-- Khi dùng object làm khóa trong collection dựa trên hash, không thay đổi những field tham gia equality trong thời gian object đang được dùng làm khóa.
-- Với API có ngữ nghĩa so sánh riêng như mảng, **BigDecimal** hoặc kiểu số thực, đọc JavaDoc trước khi quyết định.
+- Do not rely on the string pool or wrapper cache to compare objects with **==**.
+- Do not assume every class defines **equals()** by content; a class may retain the default **Object** implementation.
+- When designing a value object, clearly identify which fields participate in equality and implement **equals()**/**hashCode()** consistently.
+- When using an object as a key in a hash-based collection, do not mutate fields that participate in equality while the object is being used as a key.
+- For APIs with special comparison semantics such as arrays, **BigDecimal**, or floating-point types, read the JavaDoc before deciding.
 
-## 7. Kết luận
+## 7. Conclusion
 
-**==** và **equals()** không thể thay thế tùy ý cho nhau. **==** so sánh giá trị khi dùng với primitive và identity khi dùng với reference. **equals()** kiểm tra equality theo hợp đồng mà lớp định nghĩa; với các lớp value-based, đó là phép so sánh phù hợp để làm việc theo giá trị.
+**==** and **equals()** cannot be interchanged arbitrarily. **==** compares values when used with primitives and identity when used with references. **equals()** checks equality according to the contract defined by the class; for value-based classes, it is the appropriate comparison for working by value.
 
-Trong code Java hiện đại, hãy dùng **equals()** hoặc **Objects.equals()** cho object value, kiểm tra null trước khi unbox wrapper, và luôn triển khai **hashCode()** tương thích khi ghi đè **equals()**. Với enum, mảng, **BigDecimal** và số thực, hãy chọn phép so sánh theo đúng ngữ nghĩa API của kiểu dữ liệu.
+In modern Java code, use **equals()** or **Objects.equals()** for value objects, check for null before unboxing wrappers, and always implement a compatible **hashCode()** when overriding **equals()**. For enums, arrays, **BigDecimal**, and floating-point numbers, choose the comparison according to the data type's API semantics.
 
-## Tài liệu tham khảo
+## References
 
 - [Object.equals() — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html#equals(java.lang.Object))
 - [Object.hashCode() — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html#hashCode())
@@ -370,4 +370,3 @@ Trong code Java hiện đại, hãy dùng **equals()** hoặc **Objects.equals()
 - [Enum — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Enum.html)
 - [Value-based Classes — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/doc-files/ValueBased.html)
 - [Record Classes — Java SE 27 Language Specification](https://docs.oracle.com/javase/specs/jls/se27/html/jls-8.html#jls-8.10)
-

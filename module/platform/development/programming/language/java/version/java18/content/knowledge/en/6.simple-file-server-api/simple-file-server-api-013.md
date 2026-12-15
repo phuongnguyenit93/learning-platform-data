@@ -1,69 +1,69 @@
-# Quản lý request body, response body và đóng HttpExchange trong handler tự viết
+# Managing Request Body, Response Body, and Closing HttpExchange in Custom Handlers
 
-> **Chương:** API SimpleFileServer  
-> **Module học:** JAVA_VERSION_JAVA18 — SimpleFileServer được bổ sung từ Java 18; bài này dùng HttpExchange và HttpHandler để viết endpoint tùy biến, kết hợp với file handler trên JDK hiện đại.  
-> **Mục tiêu:** Đọc và đóng request body, gửi và đóng response body, chọn đúng response length, kết thúc exchange an toàn và tránh lỗi kết nối do quản lý stream sai.
+> **Chapter:** SimpleFileServer API  
+> **Learning module:** JAVA_VERSION_JAVA18 — SimpleFileServer was added in Java 18; this lesson uses HttpExchange and HttpHandler to write custom endpoints alongside the file handler on modern JDKs.  
+> **Goal:** Read and close the request body, send and close the response body, choose the right response length, finish the exchange safely, and avoid connection errors caused by improper stream management.
 
-## 1. HttpExchange đại diện cho một lượt request/response
+## 1. HttpExchange represents a single request/response exchange
 
-Khi HttpServer nhận một HTTP request và chuyển nó đến HttpHandler, handler nhận một đối tượng **HttpExchange**. Đối tượng này gói cả request từ client và response mà ứng dụng cần gửi lại.
+When HttpServer receives an HTTP request and dispatches it to an HttpHandler, the handler receives an **HttpExchange** object. This object encapsulates both the incoming client request and the outgoing response the application must send back.
 
-Các API thường dùng:
+Commonly used APIs:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `getRequestMethod()` | Lấy HTTP method như `GET`, `POST`, `HEAD`. |
-| `getRequestURI()` | Lấy URI của request. |
-| `getRequestHeaders()` | Đọc headers request; tập headers này là immutable. |
-| `getRequestBody()` | Lấy `InputStream` để đọc bytes của request body. |
-| `getResponseHeaders()` | Lấy `Headers` mutable để chuẩn bị response headers. |
-| `sendResponseHeaders(status, responseLength)` | Gửi status và response headers, đồng thời khai báo cách gửi body. |
-| `getResponseBody()` | Lấy `OutputStream` để ghi response body. |
-| `close()` | Đóng request input stream và response output stream để kết thúc exchange. |
+| `getRequestMethod()` | Retrieves the HTTP method such as `GET`, `POST`, `HEAD`. |
+| `getRequestURI()` | Retrieves the request URI. |
+| `getRequestHeaders()` | Reads request headers; this header collection is immutable. |
+| `getRequestBody()` | Gets an `InputStream` to read the request body bytes. |
+| `getResponseHeaders()` | Gets a mutable `Headers` instance to prepare response headers. |
+| `sendResponseHeaders(status, responseLength)` | Sends status and response headers while declaring how the body will be sent. |
+| `getResponseBody()` | Gets an `OutputStream` to write the response body. |
+| `close()` | Closes the request input stream and response output stream to finish the exchange. |
 
-HttpExchange triển khai `AutoCloseable`, vì vậy có thể quản lý bằng `try-with-resources`. Hợp đồng request/response body và cách đóng exchange đã có từ các JDK trước Java 18, vẫn còn áp dụng trên JDK hiện đại.
+HttpExchange implements `AutoCloseable`, so it can be managed with `try-with-resources`. The request/response body contract and exchange closing rules existed in JDKs prior to Java 18 and continue to apply on modern JDKs.
 
-## 2. Vòng đời chuẩn của một exchange
+## 2. Standard lifecycle of an exchange
 
-Javadoc mô tả trình tự xử lý điển hình:
+The Javadoc describes the typical processing sequence:
 
 ~~~text
-1. Đọc request method và request headers
+1. Read request method and request headers
                  |
                  v
-2. Đọc request body qua InputStream (nếu có)
+2. Read request body via InputStream (if present)
                  |
                  v
-3. Đóng request InputStream sau khi đọc
+3. Close request InputStream after reading
                  |
                  v
-4. Thiết lập response headers
+4. Set response headers
                  |
                  v
 5. sendResponseHeaders(status, responseLength)
                  |
                  v
-6. Lấy response OutputStream và ghi body
+6. Get response OutputStream and write body
                  |
                  v
-7. Đóng response OutputStream
+7. Close response OutputStream
                  |
                  v
-8. Exchange kết thúc
+8. Exchange ends
 ~~~
 
-Hai quy tắc cần nhớ:
+Two rules to remember:
 
-- Phải gọi `sendResponseHeaders(...)` **trước** khi gọi `getResponseBody()`.
-- Phải đóng response output stream để kết thúc exchange, kể cả khi response không gửi body. Có thể gọi `exchange.close()` để đóng cả hai stream.
+- You must call `sendResponseHeaders(...)` **before** calling `getResponseBody()`.
+- You must close the response output stream to end the exchange, even when the response sends no body. You can call `exchange.close()` to close both streams.
 
-Nếu không kết thúc exchange, hành vi không được xác định; thông thường tài nguyên có thể không được giải phóng hoặc tái sử dụng đúng cách. Nếu chỉ đóng request stream mà không gửi/đóng response, exchange vẫn chưa hoàn tất.
+If the exchange is not finished, behavior is unspecified; typically resources may fail to be released or reused properly. Closing only the request stream without sending/closing a response leaves the exchange incomplete.
 
-## 3. Đọc request body đúng cách
+## 3. Reading the request body properly
 
-`getRequestBody()` trả về một `InputStream`. Gọi phương thức nhiều lần trên cùng exchange vẫn nhận cùng một stream, không phải một bản sao mới của request body.
+`getRequestBody()` returns an `InputStream`. Calling the method multiple times on the same exchange returns the same stream, not a fresh copy of the request body.
 
-Ví dụ đọc toàn bộ request body:
+Example reading the entire request body:
 
 ~~~java
 byte[] requestBytes;
@@ -72,30 +72,30 @@ try (InputStream input = exchange.getRequestBody()) {
 }
 ~~~
 
-`readAllBytes()` đọc đến EOF; đây là cách đơn giản cho request nhỏ trong ví dụ học tập. Khi đọc dữ liệu văn bản, phải giải mã bytes bằng charset mà giao thức ứng dụng quy định:
+`readAllBytes()` reads until EOF; this is a simple approach for small requests in learning examples. When reading text data, decode the bytes with the charset specified by your application protocol:
 
 ~~~java
 String text = new String(requestBytes, StandardCharsets.UTF_8);
 ~~~
 
-Không nên dùng `new String(requestBytes)` nếu cần kết quả nhất quán, vì overload đó dùng charset mặc định. Request body cũng có thể là dữ liệu nhị phân; khi đó giữ nguyên `byte[]` hoặc xử lý theo luồng, không ép thành String.
+Avoid using `new String(requestBytes)` when consistent results are required, as that overload uses the default charset. A request body can also be binary data; in that case keep it as `byte[]` or process it as a stream rather than forcing it into a String.
 
-### 3.1. Đọc hết request body trước khi đóng
+### 3.1. Read the entire request body before closing
 
-Javadoc khuyến nghị ứng dụng **đọc hết dữ liệu** từ request InputStream trước khi đóng. Nếu đóng stream khi vẫn còn bytes chưa đọc, implementation sẽ cố đọc và loại bỏ phần còn lại, nhưng chỉ đến một giới hạn số bytes phụ thuộc implementation.
+The Javadoc recommends that applications **read all data** from the request InputStream before closing it. If the stream is closed while unread bytes remain, the implementation tries to read and discard the remainder, up to an implementation-dependent byte limit.
 
-Đóng request stream khi chưa đọc hết không phải lúc nào cũng là lỗi, nhưng có thể làm TCP connection bên dưới không dùng lại được cho exchange tiếp theo. Vì vậy:
+Closing a partially read request stream is not always an error, but it can prevent the underlying TCP connection from being reused for the next exchange. Therefore:
 
-- Nếu handler cần request body, hãy đọc đến EOF rồi đóng stream.
-- Nếu handler từ chối request trước khi đọc hết body, hãy hiểu rằng connection có thể không được tái sử dụng.
-- Không giả định request nào cũng có `Content-Length`; body có thể được truyền theo cơ chế streaming/chunked.
-- Không dùng `readAllBytes()` cho payload không giới hạn trong hệ thống thật; cần giới hạn kích thước và/hoặc xử lý streaming.
+- If the handler needs the request body, read to EOF and then close the stream.
+- If the handler rejects the request before reading the entire body, understand that the connection might not be reused.
+- Do not assume every request has a `Content-Length`; the body may arrive via streaming/chunked transfer.
+- Do not use `readAllBytes()` for unbounded payloads in real systems; enforce size limits and/or streaming processing.
 
-### 3.2. Giới hạn kích thước body
+### 3.2. Limiting body size
 
-Ví dụ nhỏ có thể dùng `readAllBytes()`, nhưng endpoint nhận dữ liệu từ client cần giới hạn dung lượng. Có thể kiểm tra `Content-Length` nếu header hiện diện, đồng thời áp dụng giới hạn khi đọc thực tế vì không phải request nào cũng cung cấp độ dài đó.
+Small examples can use `readAllBytes()`, whereas endpoints receiving client data must cap payload size. You can check `Content-Length` when present, while also enforcing a limit during actual reading since not every request supplies that header.
 
-Ví dụ helper đọc tối đa một số bytes vào bộ nhớ:
+Example helper reading up to a maximum number of bytes into memory:
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -111,7 +111,7 @@ static byte[] readAtMost(InputStream input, int maxBytes)
 
     while ((count = input.read(chunk)) != -1) {
         if (count > maxBytes - total) {
-            throw new IOException("Request body vượt giới hạn");
+            throw new IOException("Request body exceeds limit");
         }
         buffer.write(chunk, 0, count);
         total += count;
@@ -120,29 +120,29 @@ static byte[] readAtMost(InputStream input, int maxBytes)
 }
 ~~~
 
-Helper này đọc đến EOF nếu body nằm trong giới hạn; nếu vượt giới hạn, nó dừng sớm và caller phải đóng stream/exchange. Việc đóng khi chưa đọc hết có thể khiến connection không được tái sử dụng. Trong ứng dụng thực tế, cần quyết định rõ chính sách cho payload quá lớn, timeout đọc và giới hạn ở proxy/server trước khi nhận dữ liệu.
+This helper reads until EOF if the body is within the limit; if it exceeds the limit, it stops early and the caller must close the stream/exchange. Closing without draining the full body can prevent connection reuse. In real applications, clearly define the policy for oversized payloads, read timeouts, and proxy/server limits before accepting data.
 
-## 4. Gửi response body và response length
+## 4. Sending the response body and response length
 
-Trình tự gửi response:
+Sequence for sending a response:
 
-1. Chuẩn bị headers qua `getResponseHeaders()`.
-2. Gọi `sendResponseHeaders(status, responseLength)`.
-3. Gọi `getResponseBody()` và ghi đúng lượng bytes theo response length.
-4. Đóng output stream.
+1. Prepare headers via `getResponseHeaders()`.
+2. Call `sendResponseHeaders(status, responseLength)`.
+3. Call `getResponseBody()` and write the exact number of bytes matching the response length.
+4. Close the output stream.
 
-Tham số `responseLength` có ý nghĩa đặc biệt:
+The `responseLength` parameter has special meanings:
 
-| `responseLength` | Ý nghĩa | Cách dùng |
+| `responseLength` | Meaning | Usage |
 | --- | --- | --- |
-| Số dương | Độ dài body cố định, tính bằng **bytes**. | Phải ghi chính xác số bytes đã khai báo. |
-| `0` | Dùng chunked transfer encoding; độ dài body không biết trước. | Ghi số bytes tùy ý, đóng output stream để kết thúc body. |
-| `-1` | Không gửi response body. | Dùng cho response rỗng, ví dụ HEAD hoặc 204. |
+| Positive number | Fixed body length in **bytes**. | Must write the exact number of bytes declared. |
+| `0` | Uses chunked transfer encoding; body length unknown in advance. | Write any number of bytes, close output stream to terminate body. |
+| `-1` | No response body sent. | Use for empty responses, e.g. HEAD or 204. |
 
-Ví dụ gửi body có độ dài biết trước:
+Example sending a body with known length:
 
 ~~~java
-byte[] body = "Xin chào".getBytes(StandardCharsets.UTF_8);
+byte[] body = "Hello".getBytes(StandardCharsets.UTF_8);
 exchange.getResponseHeaders().set(
         "Content-Type", "text/plain; charset=utf-8");
 exchange.sendResponseHeaders(200, body.length);
@@ -152,36 +152,36 @@ try (OutputStream output = exchange.getResponseBody()) {
 }
 ~~~
 
-Độ dài phải là `body.length`, không phải `String.length()`. Với chuỗi có dấu tiếng Việt hoặc emoji, số ký tự Java và số bytes UTF-8 có thể khác nhau.
+The length must be `body.length`, not `String.length()`. For strings with Vietnamese diacritics or emoji, the number of Java characters and UTF-8 bytes can differ.
 
-Nếu ghi nhiều bytes hơn độ dài cố định, thao tác ghi có thể ném `IOException`. Nếu ghi ít hơn, `close()` của output stream có thể ném `IOException`. Trong cả hai trường hợp exchange bị hủy và TCP connection bị đóng.
+If you write more bytes than the fixed length, the write operation can throw `IOException`. If you write fewer, `close()` on the output stream can throw `IOException`. In both cases the exchange is aborted and the TCP connection is closed.
 
-### 4.1. Body rỗng và chunked không giống nhau
+### 4.1. Empty body and chunked are not the same
 
-Một lỗi phổ biến là truyền `body.length` mà không xử lý mảng rỗng:
+A common bug is passing `body.length` without handling an empty array:
 
 ~~~java
 byte[] body = new byte[0];
 exchange.sendResponseHeaders(200, body.length); // responseLength = 0
 ~~~
 
-Giá trị `0` có nghĩa là **chunked**, không phải "không có body". Đây vẫn là response hợp lệ với body rỗng theo dạng chunked, nhưng nếu muốn khai báo rõ không gửi body, dùng `-1`:
+The value `0` means **chunked**, not "no body". This is still a valid response with an empty chunked body, but if you want to explicitly state no body is sent, use `-1`:
 
 ~~~java
 exchange.sendResponseHeaders(204, -1);
 exchange.close();
 ~~~
 
-Từ JDK 26, `HttpExchange` có hai hằng số diễn đạt rõ hai ý nghĩa này:
+Starting in JDK 26, `HttpExchange` provides two constants expressing these two meanings clearly:
 
-- `HttpExchange.RSPBODY_EMPTY`: không gửi response body.
-- `HttpExchange.RSPBODY_CHUNKED`: response body dùng chunked transfer encoding.
+- `HttpExchange.RSPBODY_EMPTY`: do not send a response body.
+- `HttpExchange.RSPBODY_CHUNKED`: response body uses chunked transfer encoding.
 
-Hai hằng số này được thêm từ JDK 26. Với mã nguồn cần chạy từ Java 18, tiếp tục dùng `-1` cho no-body và `0` cho chunked để giữ tương thích.
+These two constants were added in JDK 26. For code that must run on Java 18+, continue using `-1` for no-body and `0` for chunked to preserve compatibility.
 
-### 4.2. Streaming response với chunked encoding
+### 4.2. Streaming responses with chunked encoding
 
-Khi không biết trước tổng số bytes cần gửi, có thể dùng `responseLength = 0`:
+When the total byte count is not known upfront, you can use `responseLength = 0`:
 
 ~~~java
 exchange.getResponseHeaders().set(
@@ -189,19 +189,19 @@ exchange.getResponseHeaders().set(
 exchange.sendResponseHeaders(200, 0);
 
 try (OutputStream output = exchange.getResponseBody()) {
-    output.write("Phần 1\n".getBytes(StandardCharsets.UTF_8));
+    output.write("Part 1\n".getBytes(StandardCharsets.UTF_8));
     output.flush();
-    output.write("Phần 2\n".getBytes(StandardCharsets.UTF_8));
+    output.write("Part 2\n".getBytes(StandardCharsets.UTF_8));
 }
 ~~~
 
-Đóng output stream sẽ kết thúc response chunked. Không đóng stream thì client có thể tiếp tục chờ phần còn lại của response.
+Closing the output stream terminates the chunked response. Without closing the stream, the client may keep waiting for the rest of the response.
 
-## 5. Không tự đặt Content-Length sai
+## 5. Do not set an incorrect Content-Length manually
 
-Javadoc khuyến nghị thiết lập response headers trước khi gửi, ngoại trừ `Content-Length`. Nếu ứng dụng chưa đặt `Content-Length`, `sendResponseHeaders(...)` sẽ thiết lập giá trị phù hợp với `responseLength`.
+The Javadoc recommends setting response headers before sending, except `Content-Length`. If the application has not set `Content-Length`, `sendResponseHeaders(...)` sets the value corresponding to `responseLength`.
 
-Vì vậy, với response body có độ dài cố định, cách thông thường là:
+Therefore, for a fixed-length response body, the standard approach is:
 
 ~~~java
 byte[] body = createBody();
@@ -209,39 +209,39 @@ exchange.getResponseHeaders().set("Content-Type", "application/octet-stream");
 exchange.sendResponseHeaders(200, body.length);
 ~~~
 
-Không cần tự ghi:
+There is no need to write manually:
 
 ~~~java
 exchange.getResponseHeaders().set(
         "Content-Length", String.valueOf(body.length));
 ~~~
 
-Nếu tự đặt Content-Length không khớp số bytes thực tế, client có thể chờ mãi, nhận response bị cắt hoặc connection bị đóng. Đặc biệt, không dùng số ký tự của String làm Content-Length cho nội dung UTF-8.
+If you manually set a Content-Length that disagrees with the actual byte count, the client may hang waiting, receive a truncated response, or have the connection closed. In particular, never use a String's character count as Content-Length for UTF-8 content.
 
-## 6. Đóng HttpExchange đúng cách
+## 6. Closing HttpExchange properly
 
-`HttpExchange.close()` thực hiện hai việc theo thứ tự:
+`HttpExchange.close()` performs two actions in order:
 
-1. Đóng request InputStream nếu chưa đóng.
-2. Đóng response OutputStream nếu chưa đóng.
+1. Closes the request InputStream if not already closed.
+2. Closes the response OutputStream if not already closed.
 
-Đóng response OutputStream cũng đóng request InputStream nếu nó còn mở. Tuy vậy, nếu handler cần request body, hãy đọc hết body trước khi đóng response.
+Closing the response OutputStream also closes the request InputStream if it is still open. Still, if the handler needs the request body, read the entire body before closing the response.
 
-Có thể quản lý exchange bằng try-with-resources:
+You can manage the exchange using try-with-resources:
 
 ~~~java
 static void handle(HttpExchange exchange) throws IOException {
     try (exchange) {
-        // Đọc request, chuẩn bị headers, gửi response.
+        // Read request, prepare headers, send response.
     }
 }
 ~~~
 
-Khi thoát khỏi block, dù return sớm hay có exception, `exchange.close()` vẫn được gọi. Cách này hữu ích với handler có nhiều nhánh như method không hỗ trợ, body không hợp lệ hoặc response không có nội dung.
+When exiting the block, whether via early return or exception, `exchange.close()` is guaranteed to be called. This is useful for handlers with multiple branches such as unsupported method, invalid body, or empty responses.
 
-### 6.1. Đóng stream riêng hay đóng exchange?
+### 6.1. Close individual streams or close the exchange?
 
-Hai cách sau đều có thể dùng:
+Both patterns work:
 
 ~~~java
 try (OutputStream output = exchange.getResponseBody()) {
@@ -249,7 +249,7 @@ try (OutputStream output = exchange.getResponseBody()) {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~java
 exchange.sendResponseHeaders(200, body.length);
@@ -258,19 +258,19 @@ try (exchange) {
 }
 ~~~
 
-Trong ví dụ thứ hai, exchange tự đóng output stream. Không gọi `getResponseBody()` trước `sendResponseHeaders(...)`.
+In the second example, the exchange closes the output stream automatically. Do not call `getResponseBody()` before `sendResponseHeaders(...)`.
 
-Một handler có thể đóng request InputStream và response OutputStream riêng, rồi để `exchange.close()` làm lớp bảo vệ cuối. Việc đóng stream nhiều lần thông thường không làm thay đổi kết quả, nhưng nên giữ lifecycle đơn giản và rõ ràng.
+A handler can close the request InputStream and response OutputStream individually, and leave `exchange.close()` as a final safety net. Closing streams multiple times normally has no adverse effect, though keeping the lifecycle simple and clear is best.
 
-## 7. HEAD, 204 và các response không có body
+## 7. HEAD, 204, and responses without a body
 
-Một số response không gửi body:
+Some responses do not send a body:
 
-- `HEAD`: trả headers tương ứng với GET nhưng không gửi body.
-- `204 No Content`: không có response body.
-- `304 Not Modified`: không có response body.
+- `HEAD`: returns headers corresponding to GET without sending a body.
+- `204 No Content`: has no response body.
+- `304 Not Modified`: has no response body.
 
-Ví dụ handler trả HEAD:
+Example handler for HEAD:
 
 ~~~java
 if (exchange.getRequestMethod().equals("HEAD")) {
@@ -282,27 +282,27 @@ if (exchange.getRequestMethod().equals("HEAD")) {
 }
 ~~~
 
-Ví dụ trả 204:
+Example returning 204:
 
 ~~~java
 exchange.sendResponseHeaders(204, -1);
 exchange.close();
 ~~~
 
-Ngay cả khi không có body, exchange vẫn cần kết thúc. Gọi `exchange.close()` sau khi gửi headers để đóng response output stream và request input stream.
+Even when there is no body, the exchange must still end. Call `exchange.close()` after sending headers to close the response output stream and request input stream.
 
-Đừng gọi `sendResponseHeaders()` hai lần cho cùng một exchange. Nếu headers đã được gửi, lần gọi tiếp theo có thể ném `IOException`. Hãy quyết định status/body trước khi gửi response headers.
+Never call `sendResponseHeaders()` twice on the same exchange. Once headers have been sent, a second call can throw `IOException`. Decide the status/body before sending response headers.
 
-## 8. Ví dụ hoàn chỉnh: echo request body và kết hợp file handler
+## 8. Complete example: echoing the request body alongside the file handler
 
-Ví dụ sau tạo hai context:
+The following example creates two contexts:
 
-- `/echo/`: handler tùy biến nhận POST body và trả lại đúng bytes đã nhận.
-- `/`: `SimpleFileServer.createFileHandler(root)` phục vụ tệp tĩnh.
+- `/echo/`: a custom handler receiving a POST body and returning the exact received bytes.
+- `/`: `SimpleFileServer.createFileHandler(root)` serving static files.
 
-Handler echo đọc request body, đóng input stream, gửi response length đúng bằng số bytes, ghi response body và đóng exchange. Server bind vào loopback với cổng `0` để tránh xung đột cổng trong kiểm thử.
+The echo handler reads the request body, closes the input stream, sends a response length equal to the exact byte count, writes the response body, and closes the exchange. The server binds to loopback with port `0` to avoid port conflicts during testing.
 
-Lưu thành `ExchangeBodyDemo.java`:
+Save as `ExchangeBodyDemo.java`:
 
 ~~~java
 import com.sun.net.httpserver.HttpExchange;
@@ -334,12 +334,12 @@ public class ExchangeBodyDemo {
         exchange.getResponseHeaders().set("Content-Type", contentType);
 
         if (body.length == 0) {
-            // -1: không gửi body; try-with-resources sẽ đóng exchange.
+            // -1: send no body; try-with-resources closes the exchange.
             exchange.sendResponseHeaders(status, -1);
             return;
         }
 
-        // responseLength là số bytes, không phải số ký tự.
+        // responseLength is byte count, not character count.
         exchange.sendResponseHeaders(status, body.length);
         try (OutputStream output = exchange.getResponseBody()) {
             output.write(body);
@@ -361,7 +361,7 @@ public class ExchangeBodyDemo {
 
                 byte[] requestBody;
                 try (InputStream input = exchange.getRequestBody()) {
-                    // Chỉ dùng readAllBytes cho body nhỏ trong ví dụ học tập.
+                    // Use readAllBytes only for small bodies in learning examples.
                     requestBody = input.readAllBytes();
                 }
 
@@ -427,11 +427,11 @@ public class ExchangeBodyDemo {
                     echo.body(), StandardCharsets.UTF_8);
 
             if (echo.statusCode() != 200 || !echoedText.equals(message)) {
-                throw new AssertionError("Echo response không khớp request body");
+                throw new AssertionError("Echo response does not match request body");
             }
             if (file.statusCode() != 200
                     || !file.body().equals("Static file response")) {
-                throw new AssertionError("Static response không hợp lệ");
+                throw new AssertionError("Invalid static response");
             }
 
             System.out.println("Echo status: " + echo.statusCode());
@@ -451,14 +451,14 @@ public class ExchangeBodyDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 18 trở lên:
+Compile and run with JDK 18 or later:
 
 ~~~bash
 javac ExchangeBodyDemo.java
 java ExchangeBodyDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 Echo status: 200
@@ -467,59 +467,59 @@ Static status: 200
 Static body: Static file response
 ~~~
 
-Ví dụ cho thấy `HttpExchange` quản lý hai luồng độc lập: request InputStream để đọc dữ liệu client gửi lên và response OutputStream để ghi dữ liệu trả về. File handler ở context `/` vẫn hoạt động bình thường bên cạnh endpoint echo.
+The example shows that `HttpExchange` manages two independent streams: the request InputStream for reading data sent by the client and the response OutputStream for writing data back. The file handler at `/` continues working normally alongside the echo endpoint.
 
-## 9. Các lỗi thường gặp
+## 9. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 | --- | --- | --- |
-| Client chờ response mãi | Handler không gửi response headers hoặc không đóng response output stream. | Gọi `sendResponseHeaders()` và đóng output stream hoặc exchange. |
-| `getResponseBody()` gây lỗi | Gọi trước `sendResponseHeaders()`. | Gửi status/headers trước rồi mới lấy output stream. |
-| `sendResponseHeaders()` ném IOException | Đã gửi headers trước đó hoặc lỗi I/O. | Chỉ gửi response một lần; quyết định status trước khi gửi. |
-| Connection bị đóng khi ghi body | Ghi nhiều bytes hơn response length cố định. | Dùng đúng `body.length` hoặc chunked khi không biết trước độ dài. |
-| `close()` của output stream ném IOException | Ghi ít bytes hơn response length đã khai báo. | Bảo đảm ghi đủ số bytes đã cam kết. |
-| Client nhận body rỗng ngoài dự kiến | Dùng `-1` khi muốn có body hoặc không ghi vào output stream. | Dùng độ dài cố định dương hoặc `0` cho chunked. |
-| Body rỗng nhưng response chunked | Truyền `0` với mảng bytes rỗng. | Dùng `-1` nếu muốn no-body. |
-| Request tiếp theo không dùng lại TCP connection | Handler đóng request stream khi chưa đọc hết body. | Đọc hết request body trước khi đóng nếu cần giữ khả năng tái sử dụng connection. |
-| Bộ nhớ tăng khi nhận POST lớn | Dùng `readAllBytes()` với payload không giới hạn. | Giới hạn kích thước, streaming và timeout. |
-| Tiếng Việt bị lỗi | Giải mã bytes bằng charset không đúng. | Dùng `StandardCharsets.UTF_8` theo hợp đồng request/response. |
-| Response 204 hoặc HEAD có body | Handler vẫn ghi body sau khi gửi no-body headers. | Dùng response length `-1` và không ghi body. |
+| Client hangs waiting for response | Handler did not send response headers or did not close response output stream. | Call `sendResponseHeaders()` and close the output stream or exchange. |
+| `getResponseBody()` fails | Called before `sendResponseHeaders()`. | Send status/headers first, then obtain output stream. |
+| `sendResponseHeaders()` throws IOException | Headers already sent earlier, or I/O error. | Send response only once; decide status before sending. |
+| Connection closed while writing body | Wrote more bytes than fixed response length. | Use exact `body.length` or chunked when length is unknown beforehand. |
+| `close()` on output stream throws IOException | Wrote fewer bytes than declared response length. | Ensure the exact committed byte count is written. |
+| Client receives unexpected empty body | Used `-1` when body was intended, or wrote nothing to output stream. | Use positive fixed length or `0` for chunked. |
+| Empty body yet chunked response | Passed `0` with an empty byte array. | Use `-1` when no body is desired. |
+| Subsequent request does not reuse TCP connection | Handler closed request stream before reading the full body. | Read entire request body before closing if connection reuse is desired. |
+| Memory spikes on large POST | Used `readAllBytes()` on unbounded payload. | Enforce size limits, streaming, and timeouts. |
+| Non-ASCII text garbled | Decoded bytes using the wrong charset. | Use `StandardCharsets.UTF_8` per request/response contract. |
+| 204 or HEAD response has body | Handler still wrote body after sending no-body headers. | Use response length `-1` and write no body. |
 
-## 10. Quy tắc thực hành
+## 10. Practical rules
 
-1. **Đọc request body trước khi đóng:** nếu cần nội dung, tiêu thụ stream đến EOF rồi đóng.
-2. **Đặt response headers trước khi gửi:** không thay đổi headers sau `sendResponseHeaders()`.
-3. **Tính response length bằng bytes:** với String, mã hóa trước rồi dùng `byte[].length`.
-4. **Chọn response length đúng:** số dương cho fixed length, `0` cho chunked, `-1` cho no-body trên mã tương thích Java 18.
-5. **Đóng response body:** ngay cả response không body cũng phải kết thúc output stream/exchange.
-6. **Dùng try-with-resources:** bảo đảm stream và exchange được đóng khi return hoặc exception.
-7. **Không gửi response hai lần:** một exchange chỉ có một lần gửi response headers.
-8. **Giới hạn request body:** tránh đọc toàn bộ dữ liệu không tin cậy vào bộ nhớ.
-9. **Không giả định Content-Length luôn có mặt:** xử lý request body theo stream.
-10. **Tách biệt handler với file server:** handler tự viết chịu trách nhiệm đóng exchange; `SimpleFileServer.createFileHandler()` quản lý việc phục vụ tệp của nó.
+1. **Read the request body before closing:** if content is needed, consume the stream to EOF and then close.
+2. **Set response headers before sending:** do not alter headers after `sendResponseHeaders()`.
+3. **Measure response length in bytes:** for Strings, encode first and use `byte[].length`.
+4. **Choose the right response length:** positive for fixed length, `0` for chunked, `-1` for no-body in Java 18-compatible code.
+5. **Close the response body:** even no-body responses must close the output stream/exchange.
+6. **Use try-with-resources:** guarantee streams and exchange close on return or exception.
+7. **Do not send the response twice:** one exchange sends response headers only once.
+8. **Limit the request body:** avoid reading unbounded untrusted input into memory.
+9. **Never assume Content-Length is always present:** process request bodies as streams.
+10. **Keep custom handlers separate from the file server:** custom handlers are responsible for closing the exchange; `SimpleFileServer.createFileHandler()` manages its own file serving.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-check questions
 
-1. `HttpExchange` đại diện cho những phần nào của một HTTP request/response?
-2. Vì sao phải gọi `sendResponseHeaders()` trước `getResponseBody()`?
-3. `getRequestBody()` trả về loại stream nào? Vì sao nên đọc hết trước khi đóng?
-4. Nếu đóng request body khi chưa đọc hết, điều gì có thể xảy ra với TCP connection?
-5. `responseLength` dương, `0` và `-1` có ý nghĩa gì?
-6. Vì sao dùng `String.length()` làm response length có thể sai với UTF-8?
-7. Khi nào dùng chunked transfer encoding?
-8. Vì sao mảng byte rỗng không nên truyền `length == 0` nếu muốn no-body?
-9. `HttpExchange.close()` đóng những stream nào?
-10. Vì sao cần giới hạn request body trong endpoint nhận dữ liệu từ client?
-11. Những hằng số `RSPBODY_EMPTY` và `RSPBODY_CHUNKED` xuất hiện từ JDK nào?
-12. Vì sao không nên gọi `sendResponseHeaders()` hai lần trên cùng exchange?
+1. Which parts of an HTTP request/response does `HttpExchange` represent?
+2. Why must `sendResponseHeaders()` be called before `getResponseBody()`?
+3. What kind of stream does `getRequestBody()` return? Why should it be fully read before closing?
+4. If the request body is closed before being fully read, what can happen to the TCP connection?
+5. What do positive, `0`, and `-1` values of `responseLength` mean?
+6. Why can using `String.length()` as response length be wrong for UTF-8?
+7. When should chunked transfer encoding be used?
+8. Why should an empty byte array not pass `length == 0` if no body is wanted?
+9. Which streams does `HttpExchange.close()` close?
+10. Why should request bodies be size-limited in endpoints accepting client data?
+11. Which JDK introduced the `RSPBODY_EMPTY` and `RSPBODY_CHUNKED` constants?
+12. Why should `sendResponseHeaders()` not be called twice on the same exchange?
 
-**Bài thực hành:** chạy `ExchangeBodyDemo`, thay body thành chuỗi tiếng Việt và emoji, xác minh bytes được echo chính xác sau khi giải mã UTF-8. Tiếp theo gửi body rỗng, kiểm tra no-body bằng `-1`; thử chunked với response length `0`; cuối cùng sửa cố ý response length nhỏ hơn/lớn hơn body để quan sát lỗi I/O và việc exchange bị hủy. Khôi phục độ dài chính xác sau khi thử.
+**Hands-on exercise:** run `ExchangeBodyDemo`, change the body to a string with Vietnamese characters and emoji, and verify the echoed bytes match after UTF-8 decoding. Next, send an empty body and verify no-body with `-1`; test chunked with response length `0`; finally, intentionally pass a response length smaller/larger than the body to observe the I/O error and aborted exchange. Restore the exact length afterward.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — HttpExchange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): vòng đời exchange, request/response body, sendResponseHeaders, close, response length và các hằng số mới từ JDK 26.
-- [Oracle JDK 18 — HttpExchange](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): hợp đồng request body, response body, thứ tự gửi headers và kết thúc exchange tương thích Java 18.
-- [Oracle JDK 27 — HttpHandler](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): hợp đồng handler nhận HttpExchange.
-- [Oracle JDK 27 — HttpServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): đăng ký context, start và stop server.
-- [Oracle JDK 27 — InputStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/InputStream.html): đọc bytes, readAllBytes, transferTo và đóng input stream.
-- [Oracle JDK 27 — OutputStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/OutputStream.html): ghi bytes, flush và close output stream.
+- [Oracle JDK 27 — HttpExchange](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): exchange lifecycle, request/response bodies, `sendResponseHeaders`, `close`, response lengths, and new constants since JDK 26.
+- [Oracle JDK 18 — HttpExchange](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpExchange.html): request body, response body, header sending order, and exchange completion contracts compatible with Java 18.
+- [Oracle JDK 27 — HttpHandler](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpHandler.html): handler contract receiving HttpExchange.
+- [Oracle JDK 27 — HttpServer](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): registering contexts, starting, and stopping the server.
+- [Oracle JDK 27 — InputStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/InputStream.html): reading bytes, `readAllBytes`, `transferTo`, and closing the input stream.
+- [Oracle JDK 27 — OutputStream](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/OutputStream.html): writing bytes, flushing, and closing the output stream.

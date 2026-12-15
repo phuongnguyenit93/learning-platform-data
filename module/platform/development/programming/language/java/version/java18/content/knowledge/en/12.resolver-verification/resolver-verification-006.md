@@ -1,52 +1,52 @@
-# Kiểm chứng đường triển khai classpath và named module bằng cùng bộ dữ liệu địa chỉ
+# Verifying Classpath and Named Module Deployment Paths Using the Same Address Dataset
 
-## 1. Mục tiêu: cùng một resolver, hai cách đóng gói
+## 1. Objective: One Resolver, Two Packaging Models
 
-Java 18 giới thiệu **Internet-Address Resolution SPI** theo JEP 418. Trên JDK hiện đại, `InetAddress` vẫn có thể dùng resolver do ứng dụng cung cấp qua `InetAddressResolverProvider`.
+Java 18 introduced the **Internet-Address Resolution SPI** under JEP 418. On modern JDKs, `InetAddress` can still use an application-supplied resolver via `InetAddressResolverProvider`.
 
-Một provider có thể được triển khai theo hai cách phổ biến:
+A provider can be deployed in two common ways:
 
-- **Classpath JAR:** đăng ký provider bằng tệp `META-INF/services/java.net.spi.InetAddressResolverProvider`.
-- **Named module:** đăng ký provider bằng directive `provides ... with ...` trong `module-info.java`.
+- **Classpath JAR:** register the provider using `META-INF/services/java.net.spi.InetAddressResolverProvider`.
+- **Named module:** register the provider using a `provides ... with ...` directive in `module-info.java`.
 
-Bài này dùng **cùng một mã nguồn provider và cùng một bảng hostname/IP** cho cả hai kiểu đóng gói. Ta sẽ kiểm tra resource hoặc module descriptor, discovery qua system class loader, sau đó gọi `InetAddress` để chứng minh resolver thật sự được cài đặt.
+This lesson uses **the exact same provider source code and the same hostname/IP table** for both packaging models. We will verify the resource or module descriptor, discovery via the system class loader, and then invoke `InetAddress` to prove the resolver is truly installed.
 
-Dữ liệu fixture:
+Fixture data:
 
-| Hostname | Địa chỉ IP cố định |
+| Hostname | Fixed IP Address |
 | --- | --- |
 | `api.qa.invalid` | `192.0.2.10` |
 | `db.qa.invalid` | `192.0.2.20` |
-| `missing.qa.invalid` | Không có; phải ném `UnknownHostException` |
+| `missing.qa.invalid` | None; must throw `UnknownHostException` |
 
-`.invalid` là miền dành riêng; `192.0.2.0/24` là dải IPv4 dành cho tài liệu. Các địa chỉ chỉ dùng để kiểm thử phân giải tên, không dùng để khẳng định máy chủ TCP/HTTP thật đang hoạt động.
+`.invalid` is a reserved domain; `192.0.2.0/24` is an IPv4 range reserved for documentation. These addresses are used solely to test name resolution, not to assert that real TCP/HTTP servers are running.
 
-**Kết quả mong muốn:** cùng một hostname phải cho cùng một IP trong cả classpath và named module. Sự khác nhau nằm ở cách provider được đóng gói và khai báo, không nằm ở logic resolver hay dữ liệu.
+**Expected outcome:** the same hostname must produce the same IP on both the classpath and as a named module. The difference lies in how the provider is packaged and declared, not in resolver logic or data.
 
-## 2. Khác biệt giữa classpath và named module
+## 2. Differences Between Classpath and Named Module
 
-| Thành phần | Classpath JAR | Named module |
+| Aspect | Classpath JAR | Named Module |
 | --- | --- | --- |
-| Cách khai báo provider | Tệp service descriptor | Directive `provides` trong module descriptor |
-| Vị trí đăng ký | `META-INF/services/java.net.spi.InetAddressResolverProvider` ở gốc JAR | `module-info.java` |
-| Nội dung | Tên đầy đủ của provider class, một dòng mỗi provider | `provides java.net.spi.InetAddressResolverProvider with ...;` |
-| Discovery | `ServiceLoader` đọc provider configuration file | `ServiceLoader` đọc module descriptor của module đã được resolve |
-| Điều kiện visibility | JAR nằm trong system classpath, provider class nhìn thấy từ system class loader | Module provider được resolve vào layer, provider class được định nghĩa bởi loader của module |
-| Consumer gọi `ServiceLoader` trực tiếp | Không cần module descriptor | Module consumer phải khai báo `uses` |
-| Consumer chỉ gọi `InetAddress` | Không cần thêm module metadata | `java.base` là module dùng SPI; consumer không cần `uses` chỉ vì gọi `InetAddress` |
+| Provider declaration | Service descriptor file | `provides` directive in module descriptor |
+| Registration location | `META-INF/services/java.net.spi.InetAddressResolverProvider` at JAR root | `module-info.java` |
+| Content | Fully qualified provider class name, one per line | `provides java.net.spi.InetAddressResolverProvider with ...;` |
+| Discovery | `ServiceLoader` reads provider configuration file | `ServiceLoader` reads module descriptor of resolved module |
+| Visibility requirement | JAR on system classpath, provider class visible to system class loader | Provider module resolved into layer, provider class defined by module's loader |
+| Consumer calling `ServiceLoader` directly | No module descriptor needed | Consumer module must declare `uses` |
+| Consumer calling only `InetAddress` | No extra module metadata needed | `java.base` is the module using the SPI; consumer does not need `uses` just to call `InetAddress` |
 
-Đối với resolver của `InetAddress`, JDK sử dụng `ServiceLoader` với **system class loader**. Vì vậy, việc một plugin loader hoặc thread context class loader nhìn thấy provider chưa đủ chứng minh `InetAddress` có thể tìm thấy provider đó.
+For `InetAddress`'s resolver, the JDK uses `ServiceLoader` with the **system class loader**. Therefore, a provider being visible to a plugin loader or thread context class loader is not sufficient to prove `InetAddress` can find it.
 
-Named module cần phân biệt hai directive:
+Named modules distinguish two directives:
 
-- `provides` thuộc module chứa provider, khai báo module cung cấp implementation nào.
-- `uses` thuộc module trực tiếp gọi `ServiceLoader.load(...)`, khai báo module đó sử dụng service nào.
+- `provides` belongs to the module containing the provider, declaring which implementation the module supplies.
+- `uses` belongs to the module directly calling `ServiceLoader.load(...)`, declaring which service that module consumes.
 
-Trong bài này, chương trình kiểm tra tự gọi `ServiceLoader.load` để quan sát provider trước khi kích hoạt resolver, nên module ứng dụng khai báo `uses`. Nếu một ứng dụng named module chỉ gọi `InetAddress.getAllByName` mà không tự gọi `ServiceLoader`, nó không cần thêm `uses` chỉ vì sử dụng `InetAddress`; module `java.base` đã sử dụng SPI này.
+In this lesson, the verification program itself calls `ServiceLoader.load` to inspect the provider before triggering the resolver, so the application module declares `uses`. If a named-module application only calls `InetAddress.getAllByName` without calling `ServiceLoader` directly, it does not need `uses` solely for using `InetAddress`; `java.base` already uses this SPI.
 
-## 3. Một mã nguồn provider và một bộ dữ liệu chung
+## 3. One Provider Source and One Shared Dataset
 
-Cấu trúc tổng thể:
+Overall layout:
 
 ```text
 resolver-dual-deployment/
@@ -54,7 +54,7 @@ resolver-dual-deployment/
     provider/
       demo/resolver/FixtureProvider.java
     classpath/
-      (service descriptor được tạo khi build)
+      (service descriptor generated at build time)
     module-provider/
       module-info.java
     app/
@@ -67,16 +67,16 @@ resolver-dual-deployment/
     jars/
 ```
 
-Mã nguồn `FixtureProvider.java` được biên dịch hai lần:
+The `FixtureProvider.java` source is compiled twice:
 
-1. Không có `module-info.java` để tạo classpath JAR.
-2. Có `module-info.java` để tạo explicit named module.
+1. Without `module-info.java` to build a classpath JAR.
+2. With `module-info.java` to build an explicit named module.
 
-Không fork hai bản logic resolver. Cách này giúp so sánh công bằng: nếu kết quả khác nhau, nguyên nhân nhiều khả năng nằm ở packaging, descriptor, module resolution hoặc class loader.
+Do not fork two copies of the resolver logic. This enables a fair comparison: if results differ, the cause is most likely packaging, descriptor, module resolution, or class loader behavior.
 
-### 3.1. Provider dùng chung
+### 3.1. Shared Provider
 
-Tạo `src/provider/demo/resolver/FixtureProvider.java`:
+Create `src/provider/demo/resolver/FixtureProvider.java`:
 
 ```java
 package demo.resolver;
@@ -142,7 +142,7 @@ public final class FixtureProvider extends InetAddressResolverProvider {
                 throw new UnknownHostException(host);
             }
 
-            // Tạo InetAddress từ byte fixture, không gọi DNS lồng nhau.
+            // Create InetAddress from fixture bytes, no nested DNS call.
             return Stream.of(InetAddress.getByAddress(host, address));
         }
 
@@ -151,7 +151,7 @@ public final class FixtureProvider extends InetAddressResolverProvider {
                 throws UnknownHostException {
             Objects.requireNonNull(address, "address");
             if (address.length != 4 && address.length != 16) {
-                throw new IllegalArgumentException("IP cần 4 hoặc 16 byte");
+                throw new IllegalArgumentException("IP requires 4 or 16 bytes");
             }
 
             for (var entry : ADDRESSES.entrySet()) {
@@ -159,26 +159,26 @@ public final class FixtureProvider extends InetAddressResolverProvider {
                     return entry.getKey();
                 }
             }
-            throw new UnknownHostException("IP không có trong fixture");
+            throw new UnknownHostException("IP not present in fixture");
         }
     }
 }
 ```
 
-Bộ dữ liệu là một map không sửa đổi về cấu trúc; các mảng byte được giữ nội bộ và không trả ra ngoài. Resolver chỉ trả IPv4 khi `LookupPolicy` cho phép `IPV4`. Lệnh chạy sẽ đặt `-Djava.net.preferIPv4Stack=true` trước main class để ví dụ dùng chính sách IPv4 nhất quán.
+The dataset is a structurally unmodifiable map; byte arrays are kept internal and never exposed directly. The resolver returns IPv4 only when `LookupPolicy` allows `IPV4`. The launch commands pass `-Djava.net.preferIPv4Stack=true` before the main class so the example uses a consistent IPv4 policy.
 
-Các marker giúp quan sát:
+Observation markers:
 
-- `initialized=true`: class provider đã được initialize.
-- `constructed=true`: constructor provider đã chạy.
-- `get.count=1`: `InetAddress` đã gọi `get(Configuration)`.
-- `lookup.count`: số truy vấn thực sự đi vào resolver, không phải số lần ứng dụng gọi API.
+- `initialized=true`: provider class was initialized.
+- `constructed=true`: provider constructor ran.
+- `get.count=1`: `InetAddress` called `get(Configuration)`.
+- `lookup.count`: number of queries that actually reached the resolver, not the number of API calls made by the application.
 
-Các marker chỉ phục vụ test trong JVM mới; không dùng system property làm metrics sản xuất.
+Markers are solely for tests in a fresh JVM; do not use system properties as production metrics.
 
-### 3.2. Module descriptor của provider
+### 3.2. Provider Module Descriptor
 
-Tạo `src/module-provider/module-info.java`:
+Create `src/module-provider/module-info.java`:
 
 ```java
 module demo.resolver.provider {
@@ -187,13 +187,13 @@ module demo.resolver.provider {
 }
 ```
 
-Directive `provides` đăng ký provider cho service của JDK. Module provider không cần `exports demo.resolver` chỉ để `ServiceLoader` phát hiện implementation; lớp provider vẫn là lớp `public` có constructor công khai không tham số.
+The `provides` directive registers the provider for the JDK service. The provider module does not need `exports demo.resolver` merely for `ServiceLoader` to discover the implementation; the provider class remains a `public` class with a public no-arg constructor.
 
-Khi biên dịch trên module path, descriptor này trở thành metadata của explicit named module. Bản đóng gói named module **không cần** service configuration file trên classpath.
+When compiled on the module path, this descriptor becomes metadata of an explicit named module. The named-module package **does not need** a classpath service configuration file.
 
-### 3.3. Module descriptor của ứng dụng kiểm tra
+### 3.3. Test Application Module Descriptor
 
-Tạo `src/module-app/module-info.java`:
+Create `src/module-app/module-info.java`:
 
 ```java
 module demo.resolver.app {
@@ -201,17 +201,17 @@ module demo.resolver.app {
 }
 ```
 
-`uses` cần thiết vì `ResolverCheck` gọi `ServiceLoader.load(...)` trực tiếp để kiểm tra discovery. Nếu bỏ đoạn kiểm tra `ServiceLoader` và chỉ gọi `InetAddress`, directive `uses` này không cần thiết cho riêng lời gọi `InetAddress`.
-## 4. Chương trình kiểm tra chung cho cả hai cách đóng gói
+`uses` is required because `ResolverCheck` calls `ServiceLoader.load(...)` directly to inspect discovery. If the `ServiceLoader` check were omitted and only `InetAddress` were called, this `uses` directive would not be needed for the `InetAddress` calls alone.
+## 4. Common Verification Program for Both Packaging Models
 
-Tạo `src/app/demo/check/ResolverCheck.java`. Mã này được biên dịch hai lần: một lần trên classpath, một lần trong named module `demo.resolver.app`.
+Create `src/app/demo/check/ResolverCheck.java`. This code is compiled twice: once on the classpath, once inside the named module `demo.resolver.app`.
 
-Trước khi gọi `InetAddress`, chương trình xác minh descriptor theo đúng kiểu triển khai:
+Before calling `InetAddress`, the program verifies the descriptor according to the deployment mode:
 
-- Với `classpath`, đọc resource qua `systemLoader.getResources` và xác nhận URL có protocol `jar`, đồng thời nội dung có tên provider.
-- Với `module`, tìm module `demo.resolver.provider` trong boot layer và kiểm tra module descriptor có directive `provides` đúng service/provider.
+- For `classpath`, reads resources via `systemLoader.getResources` and verifies a `jar` protocol URL whose content contains the provider name.
+- For `module`, looks up module `demo.resolver.provider` in the boot layer and checks that its module descriptor has a `provides` directive for the right service/provider.
 
-Sau đó chương trình dùng `ServiceLoader.Provider.type()` để xem provider class mà chưa tạo instance, và `Class.forName(..., false, systemLoader)` để load class nhưng chưa initialize. Cuối cùng, gọi `InetAddress` với hai hostname dương tính và một hostname âm tính.
+Next, the program uses `ServiceLoader.Provider.type()` to inspect the provider class without instantiating it, and `Class.forName(..., false, systemLoader)` to load the class without initializing it. Finally, it invokes `InetAddress` with two positive hostnames and one negative hostname.
 
 ```java
 package demo.check;
@@ -271,7 +271,7 @@ public final class ResolverCheck {
         Enumeration<URL> enumeration = loader.getResources(RESOURCE);
         List<URL> resources = Collections.list(enumeration);
         require(!resources.isEmpty(),
-                "System class loader không thấy service descriptor");
+                "System class loader does not see service descriptor");
 
         boolean foundInJar = false;
         for (URL url : resources) {
@@ -282,14 +282,14 @@ public final class ResolverCheck {
             }
         }
         require(foundInJar,
-                "Không tìm thấy provider declaration trong JAR");
+                "Provider declaration not found in JAR");
     }
 
     private static void verifyModuleDescriptor() {
         Module providerModule = ModuleLayer.boot()
                 .findModule(PROVIDER_MODULE)
                 .orElseThrow(() -> new AssertionError(
-                        "Provider module chưa được resolve vào boot layer"));
+                        "Provider module was not resolved into boot layer"));
 
         ModuleDescriptor descriptor = providerModule.getDescriptor();
         boolean providesService = descriptor.provides().stream()
@@ -298,9 +298,9 @@ public final class ResolverCheck {
                         && entry.providers().contains(PROVIDER));
 
         require(!descriptor.isAutomatic(),
-                "Provider phải là explicit named module");
+                "Provider must be an explicit named module");
         require(providesService,
-                "module-info không khai báo provides đúng provider");
+                "module-info does not declare provides for the right provider");
 
         System.out.println("Provider module: " + providerModule.getName());
         System.out.println("Module descriptor: " + descriptor);
@@ -310,7 +310,7 @@ public final class ResolverCheck {
             throws UnknownHostException {
         InetAddress[] addresses = InetAddress.getAllByName(host);
         require(addresses.length == 1,
-                host + " phải trả đúng một địa chỉ");
+                host + " must return exactly one address");
         require(expected.equals(addresses[0].getHostAddress()),
                 host + " expected " + expected
                         + " but got " + addresses[0].getHostAddress());
@@ -318,21 +318,21 @@ public final class ResolverCheck {
 
     public static void main(String[] args) throws Exception {
         require(args.length == 1,
-                "Cách dùng: ResolverCheck <classpath|module>");
+                "Usage: ResolverCheck <classpath|module>");
         String mode = args[0];
         require("classpath".equals(mode) || "module".equals(mode),
-                "Mode phải là classpath hoặc module");
+                "Mode must be classpath or module");
 
         ClassLoader systemLoader = ClassLoader.getSystemClassLoader();
 
-        // 1. Xác minh metadata trước khi InetAddress kích hoạt provider.
+        // 1. Verify metadata before InetAddress triggers the provider.
         if ("classpath".equals(mode)) {
             verifyClasspathDescriptor(systemLoader);
         } else {
             verifyModuleDescriptor();
         }
 
-        // 2. Discovery qua đúng system class loader.
+        // 2. Discover via the system class loader.
         List<String> providerTypes = ServiceLoader
                 .load(InetAddressResolverProvider.class, systemLoader)
                 .stream()
@@ -340,54 +340,54 @@ public final class ResolverCheck {
                 .toList();
 
         require(providerTypes.contains(PROVIDER),
-                "System loader không discovery được provider: " + providerTypes);
+                "System loader did not discover provider: " + providerTypes);
 
-        // Load class mà không initialize, rồi kiểm tra module sở hữu class.
+        // Load class without initializing, then verify owning module.
         Class<?> providerClass =
                 Class.forName(PROVIDER, false, systemLoader);
         require(InetAddressResolverProvider.class.isAssignableFrom(providerClass),
-                "Provider class không triển khai đúng SPI");
+                "Provider class does not implement expected SPI");
 
         if ("classpath".equals(mode)) {
             require(!providerClass.getModule().isNamed(),
-                    "Classpath provider phải thuộc unnamed module");
+                    "Classpath provider must belong to an unnamed module");
         } else {
             require(providerClass.getModule().isNamed()
                             && PROVIDER_MODULE.equals(
                                     providerClass.getModule().getName()),
-                    "Provider class không thuộc named module dự kiến");
+                    "Provider class does not belong to expected named module");
         }
 
-        // type() và Class.forName(..., false, ...) không tạo instance/init.
+        // type() and Class.forName(..., false, ...) do not instantiate/init.
         require(System.getProperty(PREFIX + "initialized") == null,
-                "Provider đã initialize trước lần gọi InetAddress");
+                "Provider initialized before InetAddress call");
 
-        // 3. Cùng bộ dữ liệu phải trả cùng kết quả ở cả hai mode.
+        // 3. The same dataset must yield the same results in both modes.
         verifyAddress("api.qa.invalid", "192.0.2.10");
         verifyAddress("db.qa.invalid", "192.0.2.20");
 
         require("true".equals(
                         System.getProperty(PREFIX + "initialized")),
-                "Provider chưa initialize");
+                "Provider was not initialized");
         require("true".equals(
                         System.getProperty(PREFIX + "constructed")),
-                "Provider constructor chưa chạy");
+                "Provider constructor did not run");
         require("1".equals(System.getProperty(PREFIX + "get.count")),
-                "InetAddress chưa gọi provider.get(Configuration)");
+                "InetAddress did not call provider.get(Configuration)");
         require("2".equals(System.getProperty(PREFIX + "lookup.count")),
-                "Resolver phải nhận đúng hai forward lookup");
+                "Resolver must receive exactly two forward lookups");
 
-        // 4. Hostname ngoài fixture phải bị từ chối, không fallback DNS.
+        // 4. Hostname outside fixture must be rejected, no DNS fallback.
         try {
             InetAddress.getAllByName("missing.qa.invalid");
             throw new AssertionError(
-                    "Hostname không có trong fixture phải thất bại");
+                    "Hostname absent from fixture must fail");
         } catch (UnknownHostException expected) {
-            // Kết quả mong đợi.
+            // Expected outcome.
         }
 
         require("3".equals(System.getProperty(PREFIX + "lookup.count")),
-                "Truy vấn âm tính không đi vào resolver");
+                "Negative query did not enter resolver");
 
         System.out.println("Mode: " + mode);
         System.out.println("Provider type: " + providerClass.getName());
@@ -401,19 +401,19 @@ public final class ResolverCheck {
 }
 ```
 
-### Các assertion chứng minh điều gì?
+### What Do the Assertions Prove?
 
-- `verifyClasspathDescriptor` kiểm tra nội dung thực của service resource được system class loader nhìn thấy từ JAR.
-- `verifyModuleDescriptor` kiểm tra module đã được resolve vào boot layer và module descriptor khai báo đúng provider.
-- `ServiceLoader.load(service, systemLoader).stream().map(Provider::type)` chứng minh provider type được discovery mà không tạo instance.
-- `Class.forName(PROVIDER, false, systemLoader)` load class nhưng không initialize class.
-- Marker `initialized` phải vắng mặt trước khi gọi `InetAddress`.
-- `get.count=1` chứng minh `InetAddress` đã gọi provider để cài resolver; `lookup.count` xác nhận hai hostname dương tính và một hostname âm tính đã đi vào resolver.
+- `verifyClasspathDescriptor` checks the actual content of the service resource visible to the system class loader from the JAR.
+- `verifyModuleDescriptor` checks that the module was resolved into the boot layer and that the module descriptor declares the right provider.
+- `ServiceLoader.load(service, systemLoader).stream().map(Provider::type)` proves the provider type is discovered without creating an instance.
+- `Class.forName(PROVIDER, false, systemLoader)` loads the class without initializing it.
+- The `initialized` marker must be absent before calling `InetAddress`.
+- `get.count=1` proves `InetAddress` called the provider to install the resolver; `lookup.count` confirms that two positive hostnames and one negative hostname reached the resolver.
 
-Test chạy trong một JVM mới cho từng mode. Không chạy cả hai mode trong cùng một JVM vì resolver cấp JVM và cache của `InetAddress` không được thiết kế để thay provider sau khi đã khởi tạo.
-## 5. Build và chạy biến thể classpath JAR
+Run the test in a fresh JVM for each mode. Do not run both modes in the same JVM because `InetAddress`'s JVM-wide resolver and cache are not designed to swap providers after initialization.
+## 5. Building and Running the Classpath JAR Variant
 
-Từ thư mục `resolver-dual-deployment`, tạo thư mục output và biên dịch provider **không có module descriptor**:
+From the `resolver-dual-deployment` directory, create output directories and compile the provider **without a module descriptor**:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "build/classpath/provider-classes","build/classpath/app-classes" | Out-Null
@@ -421,7 +421,7 @@ javac --release 18 -d build/classpath/provider-classes src/provider/demo/resolve
 New-Item -ItemType Directory -Force -Path "build/classpath/provider-classes/META-INF/services" | Out-Null
 ```
 
-Tạo service descriptor UTF-8 không BOM. Cách ghi dưới đây tương thích Windows PowerShell 5.1:
+Create a UTF-8 service descriptor without BOM. The snippet below is compatible with Windows PowerShell 5.1:
 
 ```powershell
 $serviceFile = "build/classpath/provider-classes/META-INF/services/java.net.spi.InetAddressResolverProvider"
@@ -429,30 +429,30 @@ $serviceText = "demo.resolver.FixtureProvider" + [Environment]::NewLine
 [System.IO.File]::WriteAllText($serviceFile, $serviceText, [System.Text.UTF8Encoding]::new($false))
 ```
 
-Đóng gói provider JAR và biên dịch chương trình kiểm tra trên classpath:
+Package the provider JAR and compile the check program on the classpath:
 
 ```powershell
 jar --create --file build/classpath/resolver-provider.jar -C build/classpath/provider-classes .
 javac --release 18 -d build/classpath/app-classes src/app/demo/check/ResolverCheck.java
 ```
 
-Kiểm tra nội dung archive:
+Verify archive contents:
 
 ```powershell
 $entries = jar --list --file build/classpath/resolver-provider.jar
 $entries
-if ($entries -notcontains "META-INF/services/java.net.spi.InetAddressResolverProvider") { throw "JAR thiếu service descriptor" }
-if ($entries -notcontains "demo/resolver/FixtureProvider.class") { throw "JAR thiếu provider class" }
-Write-Output "PASS: JAR có descriptor và provider class"
+if ($entries -notcontains "META-INF/services/java.net.spi.InetAddressResolverProvider") { throw "JAR missing service descriptor" }
+if ($entries -notcontains "demo/resolver/FixtureProvider.class") { throw "JAR missing provider class" }
+Write-Output "PASS: JAR has descriptor and provider class"
 ```
 
-Chạy với provider JAR trên system classpath:
+Run with the provider JAR on the system classpath:
 
 ```powershell
 java -Djava.net.preferIPv4Stack=true -cp "build/classpath/app-classes;build/classpath/resolver-provider.jar" demo.check.ResolverCheck classpath
 ```
 
-Trên Bash/Linux/macOS:
+On Bash/Linux/macOS:
 
 ```bash
 mkdir -p build/classpath/provider-classes build/classpath/app-classes
@@ -464,20 +464,20 @@ javac --release 18 -d build/classpath/app-classes src/app/demo/check/ResolverChe
 java -Djava.net.preferIPv4Stack=true -cp "build/classpath/app-classes:build/classpath/resolver-provider.jar" demo.check.ResolverCheck classpath
 ```
 
-Ở biến thể này, `ResolverCheck` thuộc unnamed module; provider JAR cũng được nạp từ classpath. `ServiceLoader` đọc tệp provider configuration trong JAR. Không có `module-info.java` trong provider artifact.
+In this variant, `ResolverCheck` belongs to an unnamed module; the provider JAR is also loaded from the classpath. `ServiceLoader` reads the provider configuration file inside the JAR. There is no `module-info.java` in the provider artifact.
 
-## 6. Build và chạy biến thể explicit named module
+## 6. Building and Running the Explicit Named Module Variant
 
-Biến thể module sử dụng **cùng `FixtureProvider.java` và `ResolverCheck.java`**, chỉ bổ sung hai module descriptor ở phần 3.
+The module variant uses **the same `FixtureProvider.java` and `ResolverCheck.java`**, adding only the two module descriptors from section 3.
 
-### 6.1. Biên dịch provider module
+### 6.1. Compiling the Provider Module
 
 ```powershell
 New-Item -ItemType Directory -Force -Path "build/mods/demo.resolver.provider","build/mods/demo.resolver.app","build/jars" | Out-Null
 javac --release 18 -d build/mods/demo.resolver.provider src/module-provider/module-info.java src/provider/demo/resolver/FixtureProvider.java
 ```
 
-Output provider có cấu trúc:
+Provider output structure:
 
 ```text
 build/mods/demo.resolver.provider/
@@ -485,30 +485,30 @@ build/mods/demo.resolver.provider/
   demo/resolver/FixtureProvider.class
 ```
 
-### 6.2. Biên dịch consumer module
+### 6.2. Compiling the Consumer Module
 
-Biên dịch ứng dụng với module path có provider module:
+Compile the application with the provider module on the module path:
 
 ```powershell
 javac --release 18 --module-path build/mods -d build/mods/demo.resolver.app src/module-app/module-info.java src/app/demo/check/ResolverCheck.java
 ```
 
-Consumer module khai báo `uses java.net.spi.InetAddressResolverProvider;` vì source `ResolverCheck` trực tiếp gọi `ServiceLoader.load`. Nó **không** cần `requires demo.resolver.provider`; liên kết provider được xử lý qua service binding khi module graph được resolve.
+The consumer module declares `uses java.net.spi.InetAddressResolverProvider;` because `ResolverCheck` calls `ServiceLoader.load` directly. It **does not** need `requires demo.resolver.provider`; the provider binding is handled through service binding when the module graph is resolved.
 
-### 6.3. Đóng gói hai named module thành JAR
+### 6.3. Packaging Both Named Modules as JARs
 
 ```powershell
 jar --create --file build/jars/demo.resolver.provider.jar -C build/mods/demo.resolver.provider .
 jar --create --file build/jars/demo.resolver.app.jar -C build/mods/demo.resolver.app .
 ```
 
-Xem module descriptor trong provider JAR:
+Inspect the module descriptor in the provider JAR:
 
 ```powershell
 jar --describe-module --file build/jars/demo.resolver.provider.jar
 ```
 
-Kết quả phải hiển thị module `demo.resolver.provider` và phần cung cấp service:
+The output must display module `demo.resolver.provider` and its provided service:
 
 ```text
 demo.resolver.provider
@@ -517,25 +517,25 @@ provides java.net.spi.InetAddressResolverProvider with demo.resolver.FixtureProv
 contains demo.resolver
 ```
 
-Named module đăng ký provider qua `provides` trong `module-info.class`. Bản JAR này không cần tệp `META-INF/services`.
+The named module registers the provider via `provides` in `module-info.class`. This JAR does not need a `META-INF/services` file.
 
-### 6.4. Chạy named module
+### 6.4. Running the Named Module
 
 ```powershell
 java -Djava.net.preferIPv4Stack=true --show-module-resolution --module-path build/jars -m demo.resolver.app/demo.check.ResolverCheck module
 ```
 
-Trên Bash:
+On Bash:
 
 ```bash
 java -Djava.net.preferIPv4Stack=true --show-module-resolution --module-path build/jars -m demo.resolver.app/demo.check.ResolverCheck module
 ```
 
-`--show-module-resolution` hiển thị quá trình resolve module, hữu ích để xác nhận provider module được đưa vào boot layer nhờ service binding. Chương trình còn kiểm tra trực tiếp `ModuleLayer.boot()` và `ModuleDescriptor.provides()`, do đó không phụ thuộc riêng vào log.
+`--show-module-resolution` prints module resolution steps, which is helpful for confirming that the provider module was included in the boot layer via service binding. The program also inspects `ModuleLayer.boot()` and `ModuleDescriptor.provides()` directly, so it does not rely solely on the log output.
 
-## 7. Kết quả mong đợi khi so sánh
+## 7. Expected Results When Comparing
 
-Cả hai lệnh chạy phải có cùng các kết quả địa chỉ:
+Both runs must produce the same address results:
 
 ```text
 PASS: api.qa.invalid -> 192.0.2.10
@@ -544,120 +544,120 @@ PASS: missing.qa.invalid -> UnknownHostException
 PASS: InetAddress installed FixtureProvider
 ```
 
-Phần thông tin packaging sẽ khác nhau:
+Packaging details will differ:
 
-| Assertion | Classpath | Named module |
+| Assertion | Classpath | Named Module |
 | --- | --- | --- |
-| Resource service descriptor | Có, URL dạng `jar:` | Không dùng descriptor này |
-| Provider class | Thuộc unnamed module | Thuộc `demo.resolver.provider` |
-| Metadata đăng ký | Tệp `META-INF/services` | `ModuleDescriptor.provides()` |
-| Discovery qua system loader | Có provider type | Có provider type |
-| `get.count` sau lookup | `1` | `1` |
-| Bộ dữ liệu hostname/IP | Cùng map | Cùng map |
+| Service descriptor resource | Present, `jar:` URL | Not used |
+| Provider class | Unnamed module | `demo.resolver.provider` |
+| Registration metadata | `META-INF/services` file | `ModuleDescriptor.provides()` |
+| Discovery via system loader | Provider type present | Provider type present |
+| `get.count` after lookup | `1` | `1` |
+| Hostname/IP dataset | Same map | Same map |
 
-## 8. Vì sao hai cách discovery khác nhau?
+## 8. Why Do the Two Discovery Mechanisms Differ?
 
-### 8.1. Classpath: ServiceLoader đọc provider configuration file
+### 8.1. Classpath: ServiceLoader Reads the Provider Configuration File
 
-Với classpath JAR, `ServiceLoader` tìm resource có tên:
+With a classpath JAR, `ServiceLoader` looks for a resource named:
 
 ```text
 META-INF/services/java.net.spi.InetAddressResolverProvider
 ```
 
-Nội dung là tên đầy đủ của provider class. Tệp được mã hóa UTF-8; có thể có comment bắt đầu bằng `#` và dòng trống. Nên ghi UTF-8 không BOM để tránh lỗi với công cụ build hoặc runtime đọc descriptor.
+The contents are the fully qualified name of the provider class. The file is UTF-8 encoded; comments starting with `#` and blank lines are allowed. Write UTF-8 without BOM to avoid issues with build tools or runtimes reading the descriptor.
 
-Một số lỗi phổ biến:
+Common mistakes:
 
-- Tên tệp sai một ký tự hoặc thêm đuôi `.txt`.
-- Descriptor bị đặt dưới một thư mục gốc thừa trong JAR.
-- Provider class không có trong JAR hoặc thiếu dependency.
-- Provider JAR có trên TCCL nhưng không nằm trong system classpath.
-- Descriptor có BOM hoặc nội dung không phải tên nhị phân đầy đủ.
+- Misspelling the filename by a single character or adding a `.txt` extension.
+- Placing the descriptor under an extra parent directory inside the JAR.
+- Missing provider class in the JAR or missing dependencies.
+- Provider JAR present on the TCCL but not on the system classpath.
+- Descriptor containing a BOM or content that is not a fully qualified binary name.
 
-### 8.2. Named module: ServiceLoader đọc module descriptor
+### 8.2. Named Module: ServiceLoader Reads the Module Descriptor
 
-Với explicit named module, `provides` nằm trong `module-info.class`. Khi một module đã được resolve khai báo `uses` cho service, quá trình module resolution có thể liên kết các module provider có directive `provides` tương ứng. Provider module phải nằm trên module path và được đưa vào module graph; chỉ chép JAR vào thư mục không có nghĩa nó đã được resolve.
+With an explicit named module, `provides` lives in `module-info.class`. When a resolved module declares `uses` for a service, module resolution can bind provider modules that have a matching `provides` directive. The provider module must be on the module path and included in the module graph; merely copying a JAR into a directory does not mean it was resolved.
 
-Module provider không cần export package implementation chỉ để đăng ký service. Javadoc `ServiceLoader` khuyến nghị **không export package chứa provider**, nhằm giữ implementation được đóng gói. Provider class vẫn cần đáp ứng quy tắc public provider class và public constructor không tham số khi dùng provider constructor.
+A provider module does not need to export its implementation package just to register a service. The `ServiceLoader` Javadoc recommends **not exporting the package containing the provider**, keeping the implementation encapsulated. The provider class still needs to satisfy the public provider class and public no-arg constructor rules when using a provider constructor.
 
-### 8.3. Provider discovery không đồng nghĩa provider đã được cài
+### 8.3. Provider Discovery Does Not Mean the Provider Was Installed
 
-`ServiceLoader.load(...).stream().map(Provider::type)` kiểm tra discovery và type. Nó không tự chứng minh `InetAddress` đã cài resolver. Chương trình trong bài cố ý không gọi `Provider.get()` trước lookup, để không tự tạo provider instance.
+`ServiceLoader.load(...).stream().map(Provider::type)` checks discovery and type. It does not by itself prove `InetAddress` installed the resolver. The program intentionally avoids calling `Provider.get()` before lookup, so as not to instantiate the provider prematurely.
 
-Bằng chứng tích hợp nằm ở:
+Integration evidence lies in:
 
-- `initialized=true` sau lookup.
-- `constructed=true` sau khi provider được tạo.
-- `get.count=1` sau khi `InetAddress` gọi `get(Configuration)`.
-- `lookup.count=3` sau hai truy vấn dương tính và một truy vấn âm tính.
+- `initialized=true` after lookup.
+- `constructed=true` after the provider is instantiated.
+- `get.count=1` after `InetAddress` calls `get(Configuration)`.
+- `lookup.count=3` after two positive queries and one negative query.
 
-Nếu provider type được discovery nhưng `get.count` không xuất hiện sau lời gọi `InetAddress`, hãy kiểm tra provider nào thực sự được chọn, resolver có được khởi tạo trước đó hay chưa và môi trường runtime có provider khác đứng trước hay không.
+If the provider type is discovered yet `get.count` does not appear after the `InetAddress` call, check which provider was actually selected, whether the resolver was already initialized earlier, and whether another provider precedes it in the runtime environment.
 
-## 9. Chẩn đoán lỗi theo từng kiểu triển khai
+## 9. Diagnosing Failures by Deployment Type
 
-| Triệu chứng | Classpath cần kiểm tra | Named module cần kiểm tra |
+| Symptom | Check for Classpath | Check for Named Module |
 | --- | --- | --- |
-| Provider type không xuất hiện | Descriptor, UTF-8, tên provider, JAR trong system classpath | `provides`, module path, module provider đã resolve |
-| Resource descriptor không tìm thấy | `META-INF/services` ở gốc JAR | Bình thường: explicit module dùng `module-info`, không dựa vào resource này |
-| Provider class không load được | Entry `demo/resolver/FixtureProvider.class` và dependencies | Class nằm trong module provider đã resolve |
-| `ServiceConfigurationError` | Sai format descriptor, provider class không assignable hoặc thiếu public no-arg constructor | Sai provider type, thiếu provider constructor, lỗi module descriptor hoặc service use |
-| `ServiceLoader` báo caller không khai báo service use | Chỉ xảy ra nếu caller là explicit module | Thêm `uses java.net.spi.InetAddressResolverProvider;` vào module gọi `ServiceLoader` |
-| Provider class nằm trong unnamed module | Bình thường cho classpath | Không đúng với mode explicit named module |
-| Provider module không có trong boot layer | Không áp dụng | Kiểm tra service binding, `uses` và module path |
-| `get.count` không bằng 1 | Kiểm tra provider có bị chọn nhầm hoặc resolver đã khởi tạo trước | Kiểm tra provider module nào được resolve/chọn |
-| IP không khớp fixture | Kiểm tra map, `LookupPolicy`, cache và fallback | Kiểm tra cùng các yếu tố; module descriptor không thay đổi logic mapping |
+| Provider type missing | Descriptor, UTF-8, provider name, JAR on system classpath | `provides`, module path, provider module resolved |
+| Descriptor resource not found | `META-INF/services` at JAR root | Normal: explicit modules use `module-info`, not this resource |
+| Provider class fails to load | `demo/resolver/FixtureProvider.class` entry and dependencies | Class inside resolved provider module |
+| `ServiceConfigurationError` | Malformed descriptor, non-assignable provider class, or missing public no-arg constructor | Wrong provider type, missing provider constructor, malformed module descriptor, or service use |
+| `ServiceLoader` reports caller does not declare service use | Only occurs if caller is an explicit module | Add `uses java.net.spi.InetAddressResolverProvider;` to module calling `ServiceLoader` |
+| Provider class is in unnamed module | Normal for classpath | Wrong for explicit named module mode |
+| Provider module missing from boot layer | Not applicable | Check service binding, `uses`, and module path |
+| `get.count` not equal to 1 | Check if wrong provider selected or resolver initialized earlier | Check which provider module was resolved/selected |
+| IP does not match fixture | Check map, `LookupPolicy`, cache, and fallback | Check same factors; module descriptor does not change mapping logic |
 
-### Phân biệt lỗi service descriptor và lỗi provider class
+### Distinguishing Descriptor Errors from Provider Class Errors
 
-- `jar --list` có descriptor nhưng `getResources` không tìm thấy: JAR không ở system classpath đang chạy hoặc resource đặt sai đường dẫn.
-- `getResources` thấy descriptor nhưng `ServiceLoader` không có provider: đọc nội dung file, tên class, class visibility và lỗi cấu hình.
-- `ServiceLoader` thấy provider type nhưng class không assignable: kiểm tra provider có thực sự kế thừa `InetAddressResolverProvider` và có dùng đúng class service từ `java.base`.
-- `ServiceLoader` discovery thành công nhưng `InetAddress` không dùng provider mong đợi: kiểm tra thứ tự discovery và resolver cấp JVM đã được khởi tạo trước chưa.
+- `jar --list` shows the descriptor, yet `getResources` cannot find it: the JAR is not on the active system classpath or the resource path is wrong.
+- `getResources` sees the descriptor, yet `ServiceLoader` yields no provider: inspect file contents, class name, class visibility, and configuration errors.
+- `ServiceLoader` sees the provider type, yet the class is not assignable: verify the provider actually extends `InetAddressResolverProvider` and uses the right service class from `java.base`.
+- `ServiceLoader` discovery succeeds, yet `InetAddress` does not use the expected provider: check discovery order and whether the JVM-wide resolver was already initialized earlier.
 
-### Không trộn hai kiểu đóng gói
+### Do Not Mix the Two Packaging Models
 
-Một explicit named module dùng `provides`; một JAR classpath dùng provider configuration file. Không lấy việc resource `META-INF/services` có trong một JAR bất kỳ làm bằng chứng cho module provider đã được resolve. Cũng không đặt cùng một provider đồng thời theo hai cách rồi dựa vào kết quả discovery như thể thứ tự chọn luôn xác định.
+An explicit named module uses `provides`; a classpath JAR uses a provider configuration file. Do not treat a `META-INF/services` resource inside an arbitrary JAR as proof that a provider module was resolved. Likewise, do not register the same provider in both ways simultaneously and rely on discovery output as though selection order were always deterministic.
 
-## 10. Những lưu ý về class loader, module layer và cache
+## 10. Notes on Class Loaders, Module Layers, and Caching
 
-**System class loader và TCCL:** `InetAddress` dùng system class loader để tìm resolver provider. `ServiceLoader.load(service)` không truyền loader sử dụng TCCL; kết quả có thể khác khi ứng dụng chạy trong plugin framework hoặc application server. Bài dùng overload `ServiceLoader.load(service, systemLoader)` để khớp với đường discovery cần kiểm tra.
+**System Class Loader vs. TCCL:** `InetAddress` uses the system class loader to locate resolver providers. `ServiceLoader.load(service)` without a loader argument uses the TCCL; results can differ when running inside a plugin framework or application server. This lesson uses `ServiceLoader.load(service, systemLoader)` to match the discovery path under test.
 
-**Module layer:** Ví dụ named module chạy qua boot layer và xác minh bằng `ModuleLayer.boot().findModule(...)`. Nếu ứng dụng tự tạo module layer bằng `ModuleLayer.defineModules...` sau khi JVM khởi động, việc provider ở layer riêng có được `InetAddress` dùng hay không phụ thuộc class loader và cách provider được cung cấp cho system-wide discovery. Không giả định mọi module layer tùy biến tự động trở thành nguồn provider của `InetAddress`.
+**Module Layers:** The named-module example runs in the boot layer and checks `ModuleLayer.boot().findModule(...)`. If an application creates custom module layers via `ModuleLayer.defineModules...` after JVM startup, whether a provider in a custom layer is used by `InetAddress` depends on the class loader and how the provider is exposed to system-wide discovery. Do not assume every custom module layer automatically becomes a provider source for `InetAddress`.
 
-**Cache:** `InetAddress` cache kết quả thành công và thất bại. Chương trình dùng hostname riêng cho từng lần gọi và mỗi mode chạy trong một JVM mới để tránh kết quả cũ. Không suy ra số lần resolver chạy chỉ từ số lần ứng dụng gọi `getAllByName`.
+**Caching:** `InetAddress` caches both positive and negative results. The program uses distinct hostnames per call and runs each mode in a fresh JVM to avoid stale results. Do not infer resolver invocation counts solely from the number of `getAllByName` calls made by the application.
 
-**Không fallback ra DNS thật:** Fixture ném `UnknownHostException` với hostname ngoài map. Điều này làm bài kiểm thử tái lập được mà không cần DNS công cộng. Nếu ứng dụng thực sự cần fallback tới resolver tích hợp, đó là một chính sách khác và nên có bài test riêng.
+**No Fallback to Real DNS:** The fixture throws `UnknownHostException` for hostnames outside the map. This keeps tests reproducible without public DNS. If an application actually requires falling back to the built-in resolver, that is a separate policy and deserves its own test.
 
-**Lệnh `java -jar`:** Chế độ `-jar` không dùng classpath truyền bằng `-cp` như cách chạy main class trên classpath. Để provider JAR được tìm thấy, chạy main class bằng `-cp` tường minh hoặc khai báo dependency trong manifest `Class-Path` của application JAR. Named module thì dùng `--module-path` và `-m`.
+**The `java -jar` Command:** `-jar` mode does not use `-cp` classpath entries the way classpath main-class execution does. For the provider JAR to be discovered, launch the main class with an explicit `-cp` or declare the dependency in the application JAR's manifest `Class-Path`. Named modules use `--module-path` and `-m`.
 
-**Phạm vi kiểm chứng:** Bài này xác minh cách đóng gói, discovery và phân giải hostname. Nó không xác nhận địa chỉ IP có thể kết nối TCP, TLS hay HTTP; muốn kiểm thử kết nối cần server và mạng test riêng.
+**Verification Scope:** This lesson verifies packaging, discovery, and hostname resolution. It does not confirm that IP addresses accept TCP, TLS, or HTTP connections; connectivity tests require a dedicated test server and network.
 
-## 11. Checklist so sánh hai cách triển khai
+## 11. Deployment Comparison Checklist
 
-- [ ] Cùng một `FixtureProvider.java` được biên dịch cho cả hai mode.
-- [ ] Cùng map `api.qa.invalid` và `db.qa.invalid` được dùng trong cả hai mode.
-- [ ] Classpath JAR có `META-INF/services/java.net.spi.InetAddressResolverProvider` ở gốc archive.
-- [ ] Named provider JAR có `module-info.class` khai báo `provides`.
-- [ ] Named app khai báo `uses` vì chương trình kiểm tra trực tiếp gọi `ServiceLoader`.
-- [ ] Provider class được discovery qua system class loader trong cả hai mode.
-- [ ] `Class.forName(..., false, systemLoader)` load class mà không initialize.
-- [ ] Trước lookup, marker initialize chưa xuất hiện.
-- [ ] Sau lookup, `get.count=1` và IP đúng theo cùng fixture.
-- [ ] `missing.qa.invalid` ném `UnknownHostException` trong cả hai mode.
-- [ ] Mỗi mode chạy trong một JVM mới.
+- [ ] The same `FixtureProvider.java` is compiled for both modes.
+- [ ] The same `api.qa.invalid` and `db.qa.invalid` map is used in both modes.
+- [ ] The classpath JAR has `META-INF/services/java.net.spi.InetAddressResolverProvider` at the archive root.
+- [ ] The named provider JAR has `module-info.class` declaring `provides`.
+- [ ] The named app declares `uses` because the check program calls `ServiceLoader` directly.
+- [ ] The provider class is discovered via the system class loader in both modes.
+- [ ] `Class.forName(..., false, systemLoader)` loads the class without initializing it.
+- [ ] Before lookup, the initialization marker is absent.
+- [ ] After lookup, `get.count=1` and IPs match the same fixture.
+- [ ] `missing.qa.invalid` throws `UnknownHostException` in both modes.
+- [ ] Each mode runs in a fresh JVM.
 
-**Bài tập mở rộng:** Thêm `cache.qa.invalid` → `192.0.2.30` vào cùng map. Không sửa logic provider theo mode. Chạy lại classpath và named module; cả hai phải trả đúng IP mới. Tiếp theo, cố tình xóa service descriptor khỏi JAR classpath và xóa directive `provides` khỏi module descriptor. Quan sát hai kiểu triển khai thất bại ở những bước khác nhau và giải thích dấu hiệu phát hiện tương ứng.
+**Extension Exercise:** Add `cache.qa.invalid` → `192.0.2.30` to the same map. Do not change provider logic per mode. Re-run both the classpath and named-module variants; both must return the new IP. Next, intentionally delete the service descriptor from the classpath JAR and remove the `provides` directive from the module descriptor. Observe how the two deployment types fail at different stages and explain the corresponding diagnostic signals.
 
-**Tiêu chí hoàn thành:** Hai cách đóng gói dùng chung một provider và một bảng dữ liệu; classpath được xác minh bằng service resource trong JAR; named module được xác minh bằng module descriptor và module resolution; system class loader nhìn thấy provider; `InetAddress` thực sự cài resolver và trả cùng kết quả trên JDK 18 trở lên.
+**Completion Criteria:** Both packaging models share one provider and one dataset; the classpath variant is verified by the service resource inside the JAR; the named-module variant is verified by the module descriptor and module resolution; the system class loader sees the provider; `InetAddress` actually installs the resolver and returns identical results on JDK 18 or later.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): giới thiệu resolver SPI trong Java 18.
-- [Javadoc InetAddressResolverProvider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): provider discovery cho resolver cấp JVM.
-- [Javadoc ServiceLoader – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): provider configuration file, UTF-8, `uses`, `provides` và discovery trong named module.
-- [Javadoc ServiceLoader.Provider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.Provider.html): xem provider type mà không tạo instance.
-- [Javadoc ModuleLayer – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html): module layer và module đã được resolve.
-- [JLS 25, §7.7 – Module Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html): hợp đồng ngôn ngữ cho `uses` và `provides`.
-- [JDK 25 jar Tool Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): tạo JAR, mô tả module và liệt kê archive.
-- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606) và [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737): tên miền và dải IPv4 dành cho tài liệu/kiểm thử.
+- [JEP 418 – Internet-Address Resolution SPI](https://openjdk.org/jeps/418): introduces the resolver SPI in Java 18.
+- [Javadoc InetAddressResolverProvider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html): provider discovery for the JVM-wide resolver.
+- [Javadoc ServiceLoader – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.html): provider configuration files, UTF-8, `uses`, `provides`, and discovery in named modules.
+- [Javadoc ServiceLoader.Provider – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ServiceLoader.Provider.html): inspecting the provider type without instantiating it.
+- [Javadoc ModuleLayer – Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ModuleLayer.html): module layers and resolved modules.
+- [JLS 25, §7.7 – Module Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-7.html): language specification for `uses` and `provides`.
+- [JDK 25 jar Tool Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jar.html): creating JARs, describing modules, and listing archives.
+- [RFC 2606](https://www.rfc-editor.org/rfc/rfc2606) and [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737): domain names and IPv4 ranges reserved for documentation/testing.

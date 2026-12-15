@@ -1,38 +1,38 @@
-# Liên kết tài liệu ngoài và kiểm tra liên kết trong Javadoc mô-đun (Java 9+)
+# External Documentation Links and Link Checking in Modular Javadoc (Java 9+)
 
-Từ Java 9, Javadoc hiểu **module** của JPMS (Java Platform Module System). Một bộ tài liệu API tốt cần dẫn người đọc tới type/method trong module, các API của JDK hoặc thư viện phụ thuộc, trang hướng dẫn bên ngoài và các mục ở trang HTML đã sinh. Nhưng **Javadoc sinh thành công không bảo đảm tất cả liên kết hoạt động**: URL ngoài có thể 404, một class bị đổi tên, một anchor biến mất sau refactor hoặc cách publish làm hỏng đường dẫn tương đối.
+Since Java 9, Javadoc understands **modules** in JPMS (Java Platform Module System). Good API documentation should guide readers to types/methods inside the module, JDK or dependency library APIs, external guides, and sections within the generated HTML pages. However, **a successful Javadoc build does not guarantee every link works**: an external URL can return 404, a class may be renamed, an anchor can vanish after a refactor, or the publishing step can break relative paths.
 
-Bài này sử dụng Java 17+ để thực hành Javadoc cho một module Java 9+, tập trung vào `{@link}`, `{@linkplain}`, `@see`, `-link`, `-linkoffline`, DocLint và kiểm tra file/anchor/URL HTTP(S). Các API và quy trình này vẫn phù hợp với các JDK hiện đại.
+This lesson uses Java 17+ to practice Javadoc for a Java 9+ module, focusing on `{@link}`, `{@linkplain}`, `@see`, `-link`, `-linkoffline`, DocLint, and verifying files, anchors, and HTTP(S) URLs. These APIs and workflows remain applicable in modern JDKs.
 
-## 1. Mục tiêu và nguyên tắc
+## 1. Objectives and Principles
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know how to:
 
-1. Phân biệt **tham chiếu phần tử Java**, **URL web thông thường**, **liên kết tương đối** và **fragment** `#id`.
-2. Sinh tài liệu cho `module-info.java`, `package-info.java` và lớp public.
-3. Thiết lập `-link` để Javadoc tạo liên kết tới một bộ docs bên ngoài có metadata phù hợp.
-4. Dùng `-linkoffline` với metadata cục bộ khi môi trường build không có mạng.
-5. Dùng `-Xdoclint:all -Werror` để bắt lỗi bình luận và tham chiếu Java.
-6. Quét HTML sau khi generate để tìm file/fragment hỏng, và phân loại link HTTP không truy cập được mà tránh báo lỗi giả.
-7. Tách kiểm tra **mỗi PR**, kiểm tra **định kỳ** và kiểm tra **sau deploy**.
+1. Distinguish **Java element references**, **standard web URLs**, **relative links**, and `#id` **fragments**.
+2. Generate documentation for `module-info.java`, `package-info.java`, and public classes.
+3. Configure `-link` so Javadoc generates links to an external doc bundle with compatible metadata.
+4. Use `-linkoffline` with local metadata when the build environment has no internet access.
+5. Use `-Xdoclint:all -Werror` to catch comment and Java reference errors.
+6. Scan generated HTML to find broken files/fragments and classify unreachable HTTP links without false positives.
+7. Separate **per-PR**, **scheduled**, and **post-deploy** checks.
 
-Đừng đồng nhất **đúng cú pháp**, **tồn tại trên máy chủ**, và **đúng nội dung/version**. Một URL có thể tạo thành công, trả HTTP `200` nhưng dẫn đến trang login hoặc phiên bản API sai. Ngược lại, HTTP `403` ở CI có thể do hệ thống chống bot, không chứng minh link của người dùng đã chết.
+Do not equate **valid syntax**, **server reachability**, and **correct content/version**. A URL may resolve cleanly and return HTTP `200` yet land on a login page or the wrong API version. Conversely, HTTP `403` in CI may be caused by anti-bot protection rather than a dead link for end users.
 
-## 2. Chọn cú pháp link đúng đối tượng
+## 2. Choosing the Right Link Syntax for Each Target
 
-| Đối tượng | Cú pháp | Tác dụng |
+| Target | Syntax | Effect |
 | --- | --- | --- |
-| Type Java | `{@link java.util.List}` | Javadoc phân giải Java symbol và tạo hyperlink |
-| Phương thức overload | `{@link #count(java.util.List)}` | Tham chiếu đúng chữ ký, tránh tự ghép URL anchor |
-| Chú thích trong văn xuôi | `{@linkplain java.util.List List interface}` | Link symbol với nhãn thường |
-| Mục “See Also” | `@see java.util.List` | Block tag tham chiếu class/API |
-| Website thông thường | `<a href="https://...">Guide</a>` | Hyperlink HTML trực tiếp |
-| Mục trong trang | `<a href="#examples">Examples</a>` | Cần `id="examples"` thật |
-| File trong bộ docs | `<a href="../guide.html">Guide</a>` | Cần file đúng vị trí sau publish |
+| Java type | `{@link java.util.List}` | Javadoc resolves the Java symbol and generates a hyperlink |
+| Overloaded method | `{@link #count(java.util.List)}` | Targets the exact signature without manually constructing anchor URLs |
+| Inline reference in prose | `{@linkplain java.util.List List interface}` | Links the symbol with a plain-text label |
+| "See Also" section | `@see java.util.List` | Block tag referencing a class or API |
+| Ordinary website | `<a href="https://...">Guide</a>` | Direct HTML hyperlink |
+| Section on the same page | `<a href="#examples">Examples</a>` | Requires an actual `id="examples"` target |
+| File inside the doc bundle | `<a href="../guide.html">Guide</a>` | Requires the file at the exact relative location after publishing |
 
-`{@link}` và `{@linkplain}` là **inline tags** dùng trong câu. `@see` là **block tag** đặt gần cuối Javadoc comment. Khi viết tham chiếu đến type/member Java, nên dùng symbol: việc đổi package/chữ ký có thể làm công cụ cảnh báo. Khi viết URL tới website bất kỳ, dùng HTML `<a href>`. `{@link https://example.com}` **không hợp lệ về ý nghĩa** vì `@link` mong đợi tham chiếu phần tử Java.
+`{@link}` and `{@linkplain}` are **inline tags** used inside sentences. `@see` is a **block tag** placed near the end of a Javadoc comment. When referencing a Java type or member, use symbol references so package or signature changes trigger tool warnings. When linking to an arbitrary website, use HTML `<a href>`. `{@link https://example.com}` is **semantically invalid** because `@link` expects a Java element reference.
 
-Ví dụ một comment minh họa, đặt trong mã Java:
+Example comment placed in Java code:
 
 ```java
 /**
@@ -45,11 +45,11 @@ Ví dụ một comment minh họa, đặt trong mã Java:
  */
 ```
 
-Một link ngoài trong `@see <a ...>` vẫn chỉ là HTML. Công cụ Javadoc **không tự kiểm tra HTTP response** của trang đó.
+An external link in `@see <a ...>` is still plain HTML. The Javadoc tool **does not check HTTP responses** for that page on its own.
 
-## 3. Tạo module mẫu có liên kết ngoài
+## 3. Creating a Sample Module with External Links
 
-Cấu trúc cần tạo:
+Structure to create:
 
 ```text
 src/
@@ -63,7 +63,7 @@ src/
                     └── Catalog.java
 ```
 
-Tên thư mục ngay dưới `src/` trùng tên module để `--module-source-path src` nhận diện được source.
+The directory name directly under `src/` matches the module name so `--module-source-path src` can locate the sources.
 
 **`src/com.example.catalog/module-info.java`:**
 
@@ -128,26 +128,26 @@ public final class Catalog {
 }
 ```
 
-`com.example.catalog` **exports** package API, còn class `Catalog` sử dụng `List` trong module `java.base` (được đọc ngầm). Không có thư viện ngoài cần cài đặt. URL trong Javadoc comment là nguồn tham khảo thực tế; trang riêng đó phải được xác minh bởi bước HTTP link checking nếu dự án cần bảo đảm nó tồn tại.
+`com.example.catalog` **exports** the API package, while `Catalog` uses `List` from the `java.base` module (read implicitly). No external libraries need to be installed. The URLs in the Javadoc comments are real reference targets; those external pages must be verified by an HTTP link-checking step if the project needs to guarantee they remain live.
 
-### 3.1. Biên dịch module theo Java 17
+### 3.1. Compiling the Module for Java 17
 
-Đứng tại thư mục chứa `src/`:
+From the directory containing `src/`:
 
 ```bash
 javac --release 17 --module-source-path src \
   -d build/mods --module com.example.catalog
 ```
 
-Trong PowerShell/CMD, dùng một dòng, không dùng `\` để nối dòng:
+In PowerShell/CMD, use a single line without `\` continuations:
 
 ```text
 javac --release 17 --module-source-path src -d build/mods --module com.example.catalog
 ```
 
-`javac` exit code `0` là thành công, không có stdout cố định. Việc biên dịch kiểm tra cấu trúc module và Java source; nó chưa sinh Javadoc.
+`javac` exit code `0` indicates success, with no fixed stdout. Compilation checks module structure and Java source validity; it does not generate Javadoc yet.
 
-### 3.2. Sinh Javadoc có kiểm tra cảnh báo
+### 3.2. Generating Javadoc with Warning Checks
 
 ```bash
 javadoc --release 17 --module-source-path src \
@@ -155,13 +155,13 @@ javadoc --release 17 --module-source-path src \
   -Xdoclint:all -Werror -quiet
 ```
 
-Trong PowerShell/CMD:
+In PowerShell/CMD:
 
 ```text
 javadoc --release 17 --module-source-path src --module com.example.catalog -d build/docs -Xdoclint:all -Werror -quiet
 ```
 
-Khi thành công, một phần cấu trúc HTML:
+When successful, part of the HTML layout is:
 
 ```text
 build/docs/index.html
@@ -171,25 +171,25 @@ build/docs/com.example.catalog/com/example/catalog/api/package-summary.html
 build/docs/com.example.catalog/com/example/catalog/api/Catalog.html
 ```
 
-Đây chỉ là các file tiêu biểu; Javadoc còn sinh nhiều trang chỉ mục, stylesheet và script. Không xóa những file khác khi publish.
+These are only representative files; Javadoc also creates index pages, stylesheets, and scripts. Do not delete those other files when publishing.
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `--release 17` | Chọn API/platform version phù hợp để tạo docs |
-| `--module-source-path` | Root của module source |
-| `--module` | Module cần tạo tài liệu |
-| `-d` | Nơi ghi HTML |
-| `-Xdoclint:all` | Bật các nhóm kiểm tra Javadoc comment |
-| `-Werror` | Có warning thì lệnh thất bại, thuận tiện cho CI |
-| `-quiet` | Giảm log thường, **không tắt cảnh báo hoặc lỗi** |
+| `--release 17` | Selects the target API/platform version for generating docs |
+| `--module-source-path` | Root of module sources |
+| `--module` | Module to document |
+| `-d` | Directory where HTML is written |
+| `-Xdoclint:all` | Enables Javadoc comment checks |
+| `-Werror` | Fails the command on warnings, convenient for CI |
+| `-quiet` | Suppresses routine progress logs; **does not suppress warnings or errors** |
 
-Một lỗi Java reference do đổi tên method, `@param` không khớp hoặc HTML comment sai cần được sửa trong source. Không dùng `-Xdoclint:none` để che toàn bộ lỗi chỉ vì pipeline đang fail.
+Java reference errors from renamed methods, mismatched `@param` tags, or broken HTML comments should be fixed in the source. Do not pass `-Xdoclint:none` to mask all errors just because the pipeline is failing.
 
-## 4. Liên kết tới Javadoc bên ngoài bằng `-link`
+## 4. Linking to External Javadoc with `-link`
 
-`-link` dành cho **một bộ tài liệu đã được Javadoc sinh**, chứ không dành cho mọi trang web. Đối số phải là **root URL** của bộ docs chứa `element-list` hoặc `package-list`, không phải URL một class như `List.html`.
+`-link` is for **documentation bundles generated by Javadoc**, not arbitrary web pages. Its argument must be the **root URL** of the doc bundle containing `element-list` or `package-list`, not a class page URL like `List.html`.
 
-Ví dụ pin vào JDK 17:
+Example pinned to JDK 17:
 
 ```bash
 javadoc --release 17 --module-source-path src \
@@ -198,30 +198,30 @@ javadoc --release 17 --module-source-path src \
   -link https://docs.oracle.com/en/java/javase/17/docs/api/
 ```
 
-Nhờ metadata và Java symbols, `{@link java.util.List}` có thể dẫn tới:
+Using that metadata and Java symbols, `{@link java.util.List}` can resolve to:
 
 ```text
 https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html
 ```
 
-Ở đây `java.base` là **tên module**, `java.util` là **package**. Cấu trúc này có thể khác tài liệu Java cũ không dùng module; đừng tự ghép đường dẫn dựa trên quy tắc package trước Java 9.
+Here `java.base` is the **module name**, and `java.util` is the **package**. This URL structure can differ from pre-module Java documentation; do not construct paths manually based on pre-Java 9 package rules.
 
-Bạn có thể dùng nhiều `-link` khi các API bên ngoài nằm ở nhiều bộ Javadoc. Mỗi root URL phải đúng version dependency đang dùng, đọc được metadata và thực sự publish các HTML đích. Nếu thư viện 2.0 đã bỏ một method của 1.0, việc dùng metadata sai phiên bản có thể sinh link không tồn tại.
+You can pass multiple `-link` options when external APIs live across multiple Javadoc bundles. Each root URL must match the exact dependency version in use, expose readable metadata, and actually host the target HTML pages. If library 2.0 removed a method from 1.0, pointing to metadata for the wrong version can produce dead links.
 
-### 4.1. `element-list` và `package-list`
+### 4.1. `element-list` and `package-list`
 
-| File | Mục đích |
+| File | Purpose |
 | --- | --- |
-| `element-list` | Danh mục module/package của Javadoc mới, đặc biệt liên quan đến module |
-| `package-list` | Danh mục package trong bộ docs không theo module, vẫn được hỗ trợ để liên kết |
+| `element-list` | Module/package catalog for modern Javadoc, especially relevant for modules |
+| `package-list` | Package catalog in non-modular doc bundles, still supported for linking |
 
-Đây là metadata **do Javadoc sinh**, dùng để xác định cách dẫn tới API bên ngoài. Nó **không** chứng minh từng trang class hay từng anchor method còn tồn tại trên HTTP server. `-link` có thể xác nhận đã đọc danh sách nhưng không crawl tất cả URL tương lai được tạo ra.
+These are **Javadoc-generated** metadata files used to resolve external API links. They do **not** prove that every class page or method anchor still exists on the HTTP server. `-link` confirms it could read the list, but it does not crawl every generated destination URL.
 
-Từ Java 9, tài liệu module có thể chứa tiền tố module trong URL. Khi nâng JDK hoặc dependency, kiểm tra cả version metadata và public URL. Địa chỉ root nên dùng HTTPS và có phiên bản rõ ràng nếu bộ docs được version hóa.
+Since Java 9, modular documentation can include a module prefix in URLs. When upgrading the JDK or dependencies, verify both the metadata version and public URL. Root addresses should use HTTPS and explicit versions when the doc bundle is versioned.
 
-### 4.2. Không dùng `-link` cho website không có metadata
+### 4.2. Do Not Use `-link` for Websites Without Metadata
 
-Với bài viết, RFC, trang hướng dẫn, tài liệu Markdown hoặc website thường, dùng:
+For articles, RFCs, guides, Markdown docs, or ordinary websites, use:
 
 ```java
 /**
@@ -230,19 +230,19 @@ Với bài viết, RFC, trang hướng dẫn, tài liệu Markdown hoặc websit
  */
 ```
 
-`-link` cần một bộ **Javadoc** có metadata; `@see` + HTML có thể dẫn tới trang bất kỳ. URL trực tiếp phải tham gia quy trình link check sau này.
+`-link` requires a **Javadoc** bundle with metadata; `@see` + HTML can point to any page. Direct URLs should participate in your downstream link-checking pipeline.
 
-## 5. `-linkoffline`: giữ link công khai nhưng đọc metadata cục bộ
+## 5. `-linkoffline`: Keep Public Links While Reading Local Metadata
 
-Có trường hợp máy chạy CI không được phép kết nối đến website Javadoc ngoài. Khi đó có thể dùng `-linkoffline`:
+Sometimes CI build machines are not allowed to connect to external Javadoc websites. In that case, use `-linkoffline`:
 
 ```text
 -linkoffline <PUBLIC_JAVADOC_ROOT> <LOCAL_METADATA_DIRECTORY>
 ```
 
-Đối số thứ nhất là URL gốc sẽ được **ghi vào HTML cho người đọc**. Đối số thứ hai là **thư mục local có `element-list`/`package-list`**, để Javadoc đọc trong quá trình build.
+The first argument is the root URL **written into the HTML for readers**. The second argument is the **local directory containing `element-list`/`package-list`** that Javadoc reads during the build.
 
-Ví dụ trên máy có mạng, lưu đúng metadata một lần:
+For example, on a networked machine, save the exact metadata once:
 
 ```bash
 mkdir -p cache/jdk17
@@ -250,7 +250,7 @@ curl -fL https://docs.oracle.com/en/java/javase/17/docs/api/element-list \
   -o cache/jdk17/element-list
 ```
 
-Trên Windows PowerShell, dùng `curl.exe` nếu `curl` là alias của cmdlet. Kiểm tra nguồn file metadata và lưu vào cache được quản lý. Khi chạy offline:
+On Windows PowerShell, use `curl.exe` if `curl` is aliased to a cmdlet. Verify the metadata file's origin and store it in a managed cache. When running offline:
 
 ```bash
 javadoc --release 17 --module-source-path src \
@@ -259,11 +259,11 @@ javadoc --release 17 --module-source-path src \
   -linkoffline https://docs.oracle.com/en/java/javase/17/docs/api/ cache/jdk17
 ```
 
-Lệnh tạo hyperlink bên ngoài nhưng **không tải toàn bộ trang tài liệu ngoài**. Người dùng đọc tài liệu vẫn cần mạng khi nhấp link HTTPS. Đừng nhầm `-linkoffline` với “đóng gói docs để đọc offline”. Nếu metadata cũ còn URL mới, có thể có link hỏng dù Javadoc build thành công; hãy pin/cache cùng version và review khi nâng API.
+This generates external hyperlinks, **not a local download of external doc pages**. Readers browsing the docs still need network access when clicking HTTPS links. Do not confuse `-linkoffline` with "bundling docs for offline reading." If stale metadata still lists a removed symbol or misses a new one, broken links can result even though the Javadoc build succeeds; pin/cache the matching version and review during API upgrades.
 
-## 6. Đường dẫn tương đối và fragment trong HTML
+## 6. Relative Paths and Fragments in HTML
 
-Ví dụ một số thẻ có thể có trong HTML:
+Examples of links that may appear in generated HTML:
 
 ```html
 <a href="../../../../index.html">Index</a>
@@ -272,47 +272,47 @@ Ví dụ một số thẻ có thể có trong HTML:
 <a href="https://docs.oracle.com/en/java/javase/17/docs/api/">JDK API</a>
 ```
 
-- Đường dẫn `../` được giải **từ file HTML chứa href**, không phải thư mục người dùng chạy lệnh Javadoc.
-- Fragment `#count(java.util.List)` yêu cầu HTML đích có phần tử `id` phù hợp. Nhiều URL mã hóa ký tự bằng percent encoding, nên checker phải giải mã.
-- URL bắt đầu bằng `/` thường là đường dẫn root website; nếu docs publish dưới `/docs/api/`, một link `/api/` có thể trỏ nhầm.
-- Case của tên file có thể phân biệt trên server Linux ngay khi link chạy được ở filesystem Windows.
-- URL bên ngoài có thể redirect, đòi đăng nhập, bị rate limit hoặc đã chết. HTTP `200` không chứng minh link đó có đúng nội dung/version.
+- Relative `../` segments resolve **from the HTML file containing the `href`**, not from the directory where the user invoked `javadoc`.
+- Fragment `#count(java.util.List)` requires a matching `id` element in the target HTML. Many URLs percent-encode characters, so a checker must decode them.
+- URLs starting with `/` are normally website-root-relative; if docs are published under `/docs/api/`, a `/api/` link may point to the wrong location.
+- Filename case sensitivity matters on Linux servers even when links appear to work on a Windows filesystem.
+- External URLs may redirect, require authentication, rate-limit requests, or be dead. HTTP `200` does not prove the target contains the expected content or version.
 
-Tốt nhất là kiểm tra **artifact HTML đã sinh**, sau đó smoke-test bản **đã publish** để phát hiện sai base path và thiếu file upload.
+Best practice is to check the **generated HTML artifact** and then smoke-test the **published** deployment to catch wrong base paths or missing uploaded files.
 
-## 7. DocLint không phải trình kiểm tra URL HTTP
+## 7. DocLint Is Not an HTTP URL Checker
 
-`-Xdoclint:all` phát hiện nhiều lỗi trong **source Javadoc comments** như HTML không hợp lệ, tham chiếu không giải được, sai một số Javadoc tag và các vấn đề accessibility. `-Werror` biến warning thành thất bại của build. Những kiểm tra này cần thiết nhưng có giới hạn.
+`-Xdoclint:all` catches many issues in **source Javadoc comments**, such as invalid HTML, unresolvable references, certain malformed Javadoc tags, and accessibility issues. `-Werror` turns warnings into build failures. These checks are necessary, but they have limits.
 
-DocLint **không tự**:
+DocLint **does not**:
 
-- Gửi request tới từng URL `<a href="https://...">` để nhận diện `404`/`410`.
-- Đảm bảo mọi trang class/method từ `-link` hiện hữu trên HTTP server.
-- Kiểm tra đầy đủ file và fragment của **output HTML** đã qua doclet, asset, template.
-- Xác định một trang trả `200` có phải tài liệu đúng version không.
-- Xác minh URL ngoài sau khi website đã được deploy sang domain/path khác.
+- Send HTTP requests to each `<a href="https://...">` URL to detect `404`/`410`.
+- Guarantee that every class/method page linked via `-link` exists on the HTTP server.
+- Perform a full file-and-fragment integrity check across the **generated HTML output** after doclet templates and assets are emitted.
+- Verify whether a page returning `200` is documentation for the right version.
+- Verify external URLs after the site is deployed under another domain or subpath.
 
-Một Javadoc comment chứa `<a href="https://example.invalid/missing">` có HTML hợp lệ nhưng link không truy cập được. Điều đó đòi hỏi **hậu kiểm** độc lập.
+A Javadoc comment containing `<a href="https://example.invalid/missing">` has valid HTML syntax, yet the link is unreachable. That calls for **post-generation verification**.
 
-Quy trình chất lượng:
+Quality workflow:
 
 ```text
-javac --release 17 → xác nhận source/module đúng
+javac --release 17 → verify source/module correctness
           ↓
-javadoc -Xdoclint:all -Werror → symbol/comment có chất lượng
+javadoc -Xdoclint:all -Werror → verify symbols/comment quality
           ↓
-kiểm tra href và #id nội bộ → artifact docs không thiếu đường dẫn
+check local hrefs and #ids → verify no broken paths in docs artifact
           ↓
-kiểm tra HTTP(S) có kiểm soát → URL ngoài còn truy cập được
+controlled HTTP(S) check → verify external URLs remain reachable
           ↓
-publish và smoke-test URL thực → không sai base path/upload
+publish and smoke-test live URLs → verify base path and uploaded assets
 ```
 
-## 8. Công cụ nhỏ để kiểm tra link/anchor sau khi tạo Javadoc
+## 8. A Small Tool to Check Links and Anchors After Generating Javadoc
 
-Để thấy rõ cách kiểm tra output, dùng script Python 3.9+ standard library bên dưới. Nó quét mọi file `.html` trong thư mục `build/docs`, thu thập `a[href]` và `id`, giải đường dẫn tương đối, xác nhận file/fragment nội bộ. Chế độ `--external` tùy chọn thử một **mẫu giới hạn** URL HTTP(S).
+To see how output verification works, use the Python 3.9+ standard-library script below. It scans all `.html` files in `build/docs`, collects `a[href]` and `id` values, resolves relative paths, and validates local files and fragments. The optional `--external` flag samples a **bounded subset** of HTTP(S) URLs.
 
-Đây là công cụ hỗ trợ bài học Java, không đòi thư viện Python ngoài. Tạo file **`check_javadoc_links.py`** ở thư mục chứa `src/`:
+This is a helper script for the Java lesson and requires no third-party Python packages. Create **`check_javadoc_links.py`** in the directory containing `src/`:
 
 ```python
 #!/usr/bin/env python3
@@ -439,44 +439,44 @@ if __name__ == "__main__":
     main()
 ```
 
-Sau khi tạo docs:
+After generating docs:
 
 ```bash
 python check_javadoc_links.py build/docs
 ```
 
-Khi không có lỗi file/anchor, dòng cuối stdout sẽ có dạng:
+When no file or anchor errors exist, the final line of stdout looks like:
 
 ```text
 PASS: <N> local links and anchors
 ```
 
-`<N>` là số lượng được đếm **tại runtime**; nó phụ thuộc Javadoc/JDK và không được chụp cứng trong test. Nếu file HTML thiếu, file đích không tồn tại hoặc fragment sai, script in `BROKEN: ...` và trả exit code `1`.
+`<N>` is counted **at runtime**; it depends on Javadoc/JDK and should not be hardcoded in tests. If an HTML file is missing, a target file does not exist, or a fragment is invalid, the script prints `BROKEN: ...` and exits with code `1`.
 
-Nếu muốn kiểm tra các URL HTTP(S) đầu tiên với timeout:
+To check the first batch of HTTP(S) URLs with a timeout:
 
 ```bash
 python check_javadoc_links.py build/docs --external --max-external 20
 ```
 
-Script cố ý **không** quét Internet không giới hạn. Với remote: `404`/`410` báo link đã chết, còn `403`/`429`/timeout/lỗi mạng là **không xác minh được**, cần thử lại hoặc kiểm tra thủ công. Chế độ này không xác nhận fragment từ xa và chỉ tìm `<a href>`, không kiểm tra liên kết trong CSS, JavaScript hay nội dung trang phía máy chủ.
+The script deliberately **avoids** unbounded internet crawling. For remote links, `404`/`410` indicates a dead link, whereas `403`/`429`/timeouts/network errors are reported as **unverified**, requiring retry or manual inspection. This mode does not validate remote fragments and only inspects `<a href>`, not links inside CSS, JavaScript, or server-rendered content.
 
-Dự án lớn nên sử dụng link checker chuyên dụng, có retry/backoff, giới hạn concurrency, cache kết quả và cấu hình domain/exclusion. Không biến mọi PR thành phụ thuộc mạng của hàng chục nhà cung cấp ngoài.
+Larger projects should use a dedicated link checker supporting retries/backoff, concurrency limits, caching, and domain/exclusion configuration. Do not make every PR dependent on network availability across dozens of external hosts.
 
-### 8.1. Kiểm chứng checker thật sự báo lỗi
+### 8.1. Verifying That the Checker Actually Catches Broken Links
 
-Thực hành trên một **bản sao** của `build/docs`:
+Practice on a **copy** of `build/docs`:
 
-1. Di chuyển tạm một file có link tới nó, ví dụ `Catalog.html`.
-2. Chạy `python check_javadoc_links.py <thu-muc-docs-ban-sao>`.
-3. Kiểm tra thông báo `BROKEN: ... missing file` và mã thoát `1`.
-4. Khôi phục file; thay một href fragment bằng `#khong-ton-tai`, rồi chạy lại để thấy `missing anchor`.
+1. Temporarily move a linked file, such as `Catalog.html`.
+2. Run `python check_javadoc_links.py <copied-docs-dir>`.
+3. Verify the `BROKEN: ... missing file` message and exit code `1`.
+4. Restore the file; change an `href` fragment to `#khong-ton-tai` and re-run to observe `missing anchor`.
 
-Các thao tác phá link chỉ dùng cho fixture; không sửa bản output chính rồi để vậy. Khi phát hiện lỗi thật, sửa Javadoc nguồn hoặc bước publish và generate lại.
+Intentional link-breaking edits are only for testing the fixture; never leave patched output files as-is. When real errors are found, fix the source Javadoc or publishing step and regenerate.
 
-## 9. Chính sách CI và kiểm tra sau deploy
+## 9. CI Policy and Post-Deploy Verification
 
-Một pipeline điển hình:
+A typical pipeline:
 
 ```bash
 javac --release 17 --module-source-path src \
@@ -489,53 +489,53 @@ javadoc --release 17 --module-source-path src \
 python check_javadoc_links.py build/docs
 ```
 
-Trong Bash có thể bật `set -e` để dừng khi lệnh lỗi; trong PowerShell/CMD cần kiểm tra exit code cho từng bước. Dùng `-linkoffline` trong pipeline không cho phép truy cập docs ngoài. Kiểm tra HTTP(S) có thể chuyển sang job định kỳ hoặc trước release, để tránh PR bị treo do rate limit.
+In Bash you can enable `set -e` to halt on failure; in PowerShell/CMD check exit codes after each step. Use `-linkoffline` in pipelines that forbid outbound access to external docs. External HTTP(S) checks can be moved to a scheduled job or pre-release check so PRs do not hang on rate limits.
 
-| Giai đoạn | Kiểm tra | Kết quả mong đợi |
+| Stage | Check | Expected Outcome |
 | --- | --- | --- |
-| Mỗi PR | Javac, Javadoc DocLint, link/anchor local | Fail nếu source hoặc docs artifact hỏng |
-| Định kỳ | HTTP(S) external với timeout/retry/throttle | Báo cáo link 404/410 và nhóm chưa xác minh |
-| Khi nâng dependency/JDK | Root docs và `element-list`/`package-list` đúng version | Cross-link sang API tương ứng |
-| Trước release | Review các link trọng yếu và các redirect | Tài liệu dẫn tới bản chính xác |
-| Sau deploy | Kiểm tra URL website thật, base path, case, asset được upload | Link hoạt động tại môi trường người đọc |
+| Every PR | `javac`, Javadoc DocLint, local links/anchors | Fails if source or docs artifact is broken |
+| Scheduled | External HTTP(S) with timeout/retry/throttle | Reports `404`/`410` links and unverified URLs |
+| Dependency/JDK upgrade | Docs root URLs and `element-list`/`package-list` match version | Cross-links point to the corresponding API version |
+| Pre-release | Review critical links and redirects | Documentation points to the authoritative versions |
+| Post-deploy | Check live site URLs, base path, case sensitivity, uploaded assets | Links work in the reader's environment |
 
-Đừng phụ thuộc số lượng file HTML/anchor tuyệt đối vì Javadoc có thể thay layout qua các phiên bản. Bắt những bất biến có ích: **API biên dịch, Javadoc warning-free, không thiếu file/fragment, URL công khai đúng version**.
+Do not hardcode exact HTML file or anchor counts because Javadoc layout can change across versions. Assert useful invariants instead: **API compiles, Javadoc is warning-free, no missing files/fragments, and public URLs match the target version**.
 
-## 10. Các lỗi phổ biến
+## 10. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Dùng `{@link https://...}` | `@link` chỉ dùng cho Java symbols | Dùng `<a href>` |
-| `-link` trỏ `List.html` | Đầu vào không phải Javadoc root | Trỏ thư mục chứa metadata |
-| Có metadata nhưng class HTTP 404 | Version không khớp hoặc website thiếu file | Pin đúng phiên bản và kiểm tra URL thật |
-| `-linkoffline` thiếu đối số | Thiếu đường dẫn metadata local | Truyền cả public root và local dir |
-| DocLint PASS nhưng URL website 404 | DocLint không kiểm tra HTTP | Thêm kiểm tra ngoài sau generation |
-| Tắt DocLint để tránh warning | Che lỗi source dễ sửa | Giữ `-Xdoclint:all -Werror` và sửa tài liệu |
-| Đường dẫn chạy ở Windows, hỏng ở Linux | Case sensitivity hoặc base path | Kiểm tra artifact/hosting mục tiêu |
-| Method link sai fragment | Chữ ký/anchor đã đổi | Dùng symbol link thay tự ghép URL |
-| HTTP 403/429 từ CI | Rate limit/bot/auth | Đánh dấu chưa xác minh, retry/backoff |
-| File được generate nhưng chưa upload | Pipeline publish thiếu asset | Kiểm tra sau deploy |
-| Không kiểm tra anchor | Trang trả 200 nhưng mục đã bị xóa | Quét `#id` và smoke-test remote cần thiết |
+| Using `{@link https://...}` | `@link` is only for Java symbols | Use `<a href>` |
+| `-link` pointing to `List.html` | Input is not a Javadoc root | Point to the directory containing metadata |
+| Metadata present yet class returns HTTP 404 | Version mismatch or missing file on website | Pin matching version and verify live URLs |
+| `-linkoffline` missing an argument | Missing local metadata directory | Pass both public root and local dir |
+| DocLint passes yet website URL returns 404 | DocLint does not make HTTP checks | Add external link checking after generation |
+| Disabling DocLint to avoid warnings | Masks easily fixable source errors | Keep `-Xdoclint:all -Werror` and fix the docs |
+| Paths work on Windows, break on Linux | Case sensitivity or base path mismatch | Test against target hosting/artifact environment |
+| Method link has wrong fragment | Signature/anchor changed | Use symbol links instead of hand-crafted URLs |
+| HTTP 403/429 in CI | Rate limit, anti-bot, or auth | Classify as unverified, apply retry/backoff |
+| Generated file missing on site | Publish pipeline omitted assets | Verify after deployment |
+| Anchors not checked | Page returns 200 even though target section was removed | Scan `#id` anchors and smoke-test key remote targets |
 
-## 11. Checklist trước khi xuất bản
+## 11. Pre-Publish Checklist
 
-- [ ] Source có `module-info.java`, `exports` đúng package API.
-- [ ] `javac --release` và `javadoc --release` phù hợp phiên bản được hỗ trợ.
-- [ ] Java symbol dùng `{@link}`/`{@linkplain}`/`@see`; URL web dùng `<a href>`.
-- [ ] External `-link` trỏ đúng root Javadoc và version có `element-list`/`package-list`.
-- [ ] Nếu offline, cache metadata đáng tin cậy và được cập nhật có review.
-- [ ] `-Xdoclint:all -Werror` chạy thành công, không che mọi cảnh báo.
-- [ ] Link nội bộ và fragment được kiểm tra trong toàn bộ HTML đã sinh.
-- [ ] Remote URLs được kiểm tra với giới hạn, phân biệt link chết và lỗi mạng.
-- [ ] URL tương đối, chữ hoa/thường, base path và file được kiểm tra trên bản publish.
-- [ ] Link quan trọng được review khi nâng dependency/JDK hoặc thay hosting.
+- [ ] Sources include `module-info.java` and `exports` the right API packages.
+- [ ] `javac --release` and `javadoc --release` match the supported Java version.
+- [ ] Java symbols use `{@link}`/`{@linkplain}`/`@see`; web URLs use `<a href>`.
+- [ ] External `-link` points to the right Javadoc root and version containing `element-list`/`package-list`.
+- [ ] If offline, metadata cache is trustworthy and reviewed on updates.
+- [ ] `-Xdoclint:all -Werror` passes cleanly without suppressing warnings globally.
+- [ ] Internal links and fragments are verified across all generated HTML.
+- [ ] Remote URLs are checked within bounds, distinguishing dead links from transient network errors.
+- [ ] Relative paths, case sensitivity, base paths, and uploaded assets are verified on the published site.
+- [ ] Critical links are reviewed when upgrading dependencies/JDKs or changing hosting.
 
-## Tài liệu tham khảo
+## References
 
 - [Javadoc Command, Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html) — `-link`, `-linkoffline`, module options, DocLint.
 - [Documentation Comment Specification, Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/specs/javadoc/doc-comment-spec.html) — `{@link}`, `{@linkplain}`, `@see`.
-- [Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/) — bộ docs module JDK.
+- [Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/) — JDK modular documentation set.
 - [OpenJDK JEP 261](https://openjdk.org/jeps/261) — Java Platform Module System.
-- [Javadoc Manual, Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javadoc.html) — khả năng và giới hạn của DocLint.
+- [Javadoc Manual, Java SE 21](https://docs.oracle.com/en/java/javase/21/docs/specs/man/javadoc.html) — capabilities and limits of DocLint.
 
-**Ghi nhớ:** `javadoc` giúp tạo liên kết API theo symbol và metadata; DocLint kiểm tra tài liệu đầu vào; kiểm tra HTML và HTTP sau khi sinh giúp giữ các liên kết thực sự sử dụng được. Khi phát hành module Java, cần bảo đảm **đúng phiên bản API, đúng root docs và đúng artifact đã publish**.
+**Remember:** `javadoc` builds API links from symbols and metadata; DocLint validates source comments; post-generation HTML and HTTP checks ensure links actually work. When releasing a Java module, ensure **the right API version, the right doc roots, and the complete published artifact**.

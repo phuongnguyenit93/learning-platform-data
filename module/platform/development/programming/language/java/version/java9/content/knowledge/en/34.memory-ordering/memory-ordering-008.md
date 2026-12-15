@@ -1,109 +1,109 @@
-# Phân biệt hàng rào bộ nhớ với tính nguyên tử của thuật toán
+# Distinguishing Memory Fences from Algorithm Atomicity
 
-Trong lập trình đa luồng, hai vấn đề thường bị nhầm lẫn là **thứ tự quan sát thao tác bộ nhớ** và **tính nguyên tử của một phép cập nhật**. Memory fence kiểm soát những thao tác đọc/ghi nào được phép quan sát trước hoặc sau một ranh giới. Atomic operation bảo đảm một thao tác cập nhật trên một biến diễn ra như một đơn vị không thể bị xen giữa bởi cập nhật cạnh tranh.
+In multithreaded programming, two issues are frequently confused: **the observable ordering of memory operations** and **the atomicity of an update**. A memory fence controls which reads and writes are permitted to be observed before or after a boundary. An atomic operation guarantees that an update to a variable occurs as an indivisible unit that cannot be interleaved by competing updates.
 
-Một hàng rào bộ nhớ không khóa thread, không giữ độc quyền biến và không biến chuỗi đọc–tính toán–ghi thành một thao tác nguyên tử. Muốn bảo vệ một thuật toán, phải xác định invariant cần giữ và dùng primitive phù hợp: CAS, atomic read-modify-write, lock, synchronized hoặc một cấu trúc dữ liệu đồng thời đã được thiết kế đúng.
+A memory fence does not lock threads, does not hold exclusive ownership of a variable, and does not turn a read–compute–write sequence into an atomic operation. To protect an algorithm, you must identify the invariants to preserve and use an appropriate primitive: CAS, atomic read-modify-write, locks, `synchronized`, or a properly designed concurrent data structure.
 
-## 1. Ba khái niệm cần tách biệt
+## 1. Three Concepts to Keep Separate
 
-### Ordering – thứ tự bộ nhớ
+### Ordering – Memory Ordering
 
-Ordering mô tả các ràng buộc về cách thao tác đọc/ghi được quan sát giữa các thread. Compiler và CPU có thể tối ưu hoặc sắp xếp lại thao tác nếu kết quả vẫn tuân thủ Java Memory Model. Vì vậy thứ tự dòng lệnh trong source không phải lúc nào cũng đủ để suy ra thứ tự quan sát của thread khác.
+Ordering describes constraints on how read and write operations can be observed across threads. The compiler and CPU may optimize or reorder operations if the outcome still conforms to the Java Memory Model. Therefore, line order in source code is not always sufficient to deduce the order observed by another thread.
 
-Fence và các access mode như acquire/release đặt ra những ràng buộc ordering.
+Fences and access modes such as acquire/release establish ordering constraints.
 
-### Visibility – khả năng nhìn thấy dữ liệu
+### Visibility – Data Visibility
 
-Visibility mô tả khi nào một thread có thể quan sát giá trị được thread khác ghi. Một giao thức đồng bộ đúng cần một cơ chế truyền tín hiệu hoặc quan hệ đồng bộ phù hợp, chẳng hạn volatile access, lock/unlock hoặc release/acquire trên cùng biến điều phối.
+Visibility describes when one thread can observe values written by another thread. A correct synchronization protocol requires an appropriate signaling mechanism or synchronization edge, such as volatile accesses, lock/unlock, or release/acquire on the same coordinating variable.
 
-Chỉ gọi một fence không tạo ra một thông điệp, không bảo đảm thread khác sẽ đọc được một cờ bất kỳ và không thay thế giao thức truyền dữ liệu.
+Merely calling a fence does not create a message, does not guarantee another thread will read an arbitrary flag, and does not replace a data-transfer protocol.
 
-### Atomicity – tính không thể chia cắt
+### Atomicity – Indivisibility
 
-Atomicity bảo đảm một thao tác được quan sát như một đơn vị duy nhất. Ví dụ, VarHandle.compareAndSet hoặc getAndAdd thực hiện một read-modify-write nguyên tử trên một biến được hỗ trợ.
+Atomicity guarantees that an operation is observed as a single unit. For example, `VarHandle.compareAndSet` or `getAndAdd` performs an atomic read-modify-write on a supported variable.
 
-Atomicity của một thao tác không tự động bảo vệ cả thuật toán gồm nhiều thao tác hoặc nhiều biến. Phải xác định rõ ranh giới mà ứng dụng yêu cầu không bị xen giữa.
+The atomicity of one operation does not automatically protect an entire algorithm spanning multiple operations or multiple variables. You must clearly define the boundaries that the application requires to remain uninterrupted.
 
-## 2. Memory fence làm gì?
+## 2. What Do Memory Fences Do?
 
-Java 9 bổ sung các fence method static trên VarHandle. Chúng đặt ràng buộc về việc các thao tác đọc/ghi ở hai phía của fence có thể bị quan sát theo thứ tự nào.
+Java 9 added static fence methods on `VarHandle`. They impose constraints on the order in which reads and writes on either side of the fence may be observed.
 
-| Fence | Ràng buộc |
+| Fence | Constraint |
 |---|---|
-| fullFence() | Load và store trước fence không được reorder qua các load và store sau fence |
-| acquireFence() | Load trước fence không được reorder qua load và store sau fence |
-| releaseFence() | Load và store trước fence không được reorder qua store sau fence |
-| loadLoadFence() | Load trước fence không được reorder qua load sau fence |
-| storeStoreFence() | Store trước fence không được reorder qua store sau fence |
+| `fullFence()` | Loads and stores before the fence cannot reorder across loads and stores after the fence |
+| `acquireFence()` | Loads before the fence cannot reorder across loads and stores after the fence |
+| `releaseFence()` | Loads and stores before the fence cannot reorder across stores after the fence |
+| `loadLoadFence()` | Loads before the fence cannot reorder across loads after the fence |
+| `storeStoreFence()` | Stores before the fence cannot reorder across stores after the fence |
 
-Có thể hình dung fence là một ranh giới ordering trong luồng thực thi của thread đang gọi. Nó không đọc hay ghi một biến cụ thể và không tự tạo ra mutual exclusion.
+You can think of a fence as an ordering boundary in the execution stream of the calling thread. It does not read or write a specific variable and does not create mutual exclusion.
 
-Ví dụ gọi fence:
+Example fence call:
 
 ~~~java
 VarHandle.releaseFence();
-// Các store sau đây không được đưa lên trước fence theo ràng buộc release.
+// Subsequent stores cannot move before the fence under the release constraint.
 publishFlag = true;
 ~~~
 
-Đoạn trên chỉ minh họa vị trí của fence. Một giao thức trao đổi dữ liệu thực tế còn cần cách công bố và quan sát publishFlag đúng theo Java Memory Model; không dùng một biến cờ plain bị data race rồi suy luận rằng fence đơn lẻ bảo đảm thread khác sẽ nhìn thấy nó.
+The snippet above only illustrates the placement of a fence. An actual data-exchange protocol also needs a proper way to publish and observe `publishFlag` under the Java Memory Model; do not use a plain flag variable with a data race and conclude that a standalone fence guarantees another thread will see it.
 
 ### fullFence
 
-fullFence đặt ràng buộc mạnh nhất trong nhóm fence của VarHandle: load và store ở trước không được reorder với load và store ở sau. Tài liệu API mô tả memory ordering effect tương thích với sequentially consistent atomic fence, khi bỏ qua các khác biệt ngữ nghĩa giữa Java và C/C++.
+`fullFence` imposes the strongest constraint in `VarHandle`'s fence group: loads and stores before it cannot reorder with loads and stores after it. The API documentation describes its memory ordering effect as compatible with a sequentially consistent atomic fence, ignoring semantic differences between Java and C/C++.
 
-fullFence hữu ích trong các cấu trúc đồng bộ mức thấp khi thuật toán đã xác định rõ các thao tác liên lạc và cần một ranh giới ordering mạnh. Không nên thêm fullFence tùy tiện vào code thông thường; nó không thay thế lock, CAS hoặc volatile protocol.
+`fullFence` is useful in low-level synchronization structures when an algorithm has clearly defined communication operations and needs a strong ordering boundary. Do not sprinkle `fullFence` arbitrarily into ordinary code; it does not replace locks, CAS, or volatile protocols.
 
 ### acquireFence
 
-acquireFence ngăn load trước fence bị reorder qua load/store sau fence. Nó thường được dùng ở phía đọc của một giao thức công bố dữ liệu, khi một thao tác đọc/điều kiện trước đó đã xác định dữ liệu cần được quan sát.
+`acquireFence` prevents loads before the fence from reordering across loads/stores after the fence. It is typically used on the reading side of a data publication protocol, when a preceding read/condition has determined that data needs to be observed.
 
 ### releaseFence
 
-releaseFence ngăn load/store trước fence bị reorder qua store sau fence. Nó thường được dùng ở phía ghi khi dữ liệu được chuẩn bị trước khi công bố trạng thái.
+`releaseFence` prevents loads/stores before the fence from reordering across stores after the fence. It is typically used on the writing side when data is prepared before publishing a status.
 
-### loadLoadFence và storeStoreFence
+### loadLoadFence and storeStoreFence
 
-Hai fence này chỉ ràng buộc một số cặp thao tác cụ thể:
+These two fences constrain only specific pairs of operations:
 
-- loadLoadFence giữ thứ tự giữa các load.
-- storeStoreFence giữ thứ tự giữa các store.
+- `loadLoadFence` preserves ordering between loads.
+- `storeStoreFence` preserves ordering between stores.
 
-Chúng yếu hơn fullFence và chỉ hữu ích khi thuật toán cần đúng chính xác ràng buộc đó. Nếu chưa có chứng minh về memory ordering, đừng tự thay fullFence bằng một fence yếu hơn chỉ để tối ưu.
+They are weaker than `fullFence` and are only useful when an algorithm requires that exact constraint. Without a memory-ordering proof, do not replace `fullFence` with a weaker fence solely for optimization.
 
-## 3. Fence không làm phép cập nhật trở thành atomic
+## 3. Fences Do Not Make Updates Atomic
 
-Giả sử hai thread cùng tăng một biến counter. Phép tăng thông thường gồm ba bước:
+Suppose two threads increment a `counter` variable concurrently. An ordinary increment consists of three steps:
 
-1. Đọc giá trị hiện tại.
-2. Tính giá trị mới bằng cách cộng 1.
-3. Ghi giá trị mới.
+1. Read the current value.
+2. Compute the new value by adding 1.
+3. Write the new value.
 
-Hai thread có thể xen kẽ như sau:
+Two threads can interleave as follows:
 
-| Bước | Thread 1 | Thread 2 |
+| Step | Thread 1 | Thread 2 |
 |---|---|---|
-| 1 | Đọc counter = 0 | |
-| 2 | | Đọc counter = 0 |
-| 3 | Tính 1 | Tính 1 |
-| 4 | Ghi counter = 1 | |
-| 5 | | Ghi counter = 1 |
+| 1 | Read `counter = 0` | |
+| 2 | | Read `counter = 0` |
+| 3 | Compute `1` | Compute `1` |
+| 4 | Write `counter = 1` | |
+| 5 | | Write `counter = 1` |
 
-Kết quả cuối là 1 dù có hai lần tăng. Đây là lost update.
+The final result is `1` despite two increments. This is a lost update.
 
-Đặt fullFence giữa các bước không biến ba bước thành một thao tác nguyên tử. Cả hai thread vẫn có thể đọc cùng giá trị trước khi thread nào ghi kết quả. Fence ràng buộc ordering; nó không giành quyền sở hữu counter và không ngăn thread khác xen vào.
+Placing a `fullFence` between steps does not turn three steps into one atomic operation. Both threads can still read the same value before either thread writes its result. A fence constrains ordering; it does not acquire ownership of `counter` and does not prevent other threads from interleaving.
 
-Tương tự, khai báo biến là volatile cũng không làm counter++ trở thành atomic. Volatile bảo đảm semantics của từng lần đọc/ghi volatile, còn phép tăng vẫn là chuỗi đọc–tính–ghi riêng biệt.
+Similarly, declaring the variable `volatile` does not make `counter++` atomic. `volatile` ensures the semantics of each volatile read/write, while the increment remains a separate read–compute–write sequence.
 
-## 4. Dùng atomic read-modify-write cho một biến
+## 4. Using Atomic Read-Modify-Write for a Single Variable
 
-Nếu cần tăng một biến nguyên tử, dùng thao tác read-modify-write phù hợp. Với VarHandle:
+If a variable needs atomic incrementing, use an appropriate read-modify-write operation. With `VarHandle`:
 
 ~~~java
 int previous = (int) COUNTER.getAndAdd(1);
 ~~~
 
-getAndAdd thực hiện phép cộng và trả về giá trị trước cập nhật như một thao tác nguyên tử trên biến được hỗ trợ. compareAndSet thực hiện cập nhật có điều kiện nguyên tử:
+`getAndAdd` performs the addition and returns the pre-update value as an atomic operation on a supported variable. `compareAndSet` performs an atomic conditional update:
 
 ~~~java
 boolean changed = (boolean) COUNTER.compareAndSet(
@@ -112,7 +112,7 @@ boolean changed = (boolean) COUNTER.compareAndSet(
 );
 ~~~
 
-Nếu cần tính giá trị mới dựa trên giá trị hiện tại, có thể dùng CAS loop:
+If you need to compute a new value based on the current value, you can use a CAS loop:
 
 ~~~java
 int current;
@@ -124,25 +124,25 @@ do {
 } while (!COUNTER.compareAndSet(current, next));
 ~~~
 
-Mỗi compareAndSet là nguyên tử. Nếu thread khác cập nhật trước, CAS thất bại và vòng lặp đọc lại giá trị mới rồi tính lại. Cách này có thể bảo vệ một biến hoặc một trạng thái được gói trong một biến tham chiếu, nhưng phải kiểm tra tính đúng đắn của hàm calculateNext, khả năng retry và các tác dụng phụ.
+Each `compareAndSet` is atomic. If another thread updates first, CAS fails and the loop reads the new value and recomputes. This approach can protect one variable or state encapsulated in a reference variable, but you must verify the correctness of `calculateNext`, retry behavior, and side effects.
 
-Không đặt thao tác có side effect không thể lặp bên trong phép tính của CAS loop. Hàm tính next có thể được chạy nhiều lần khi CAS thất bại.
+Do not place non-repeatable side effects inside the computation of a CAS loop. The function computing `next` may execute multiple times when CAS fails.
 
-## 5. Khi invariant gồm nhiều bước hoặc nhiều biến
+## 5. When Invariants Span Multiple Steps or Variables
 
-Một thao tác nguyên tử trên một biến chưa chắc bảo vệ được invariant liên quan đến nhiều biến.
+An atomic operation on one variable does not necessarily protect invariants involving multiple variables.
 
-Ví dụ một tài khoản có balance và reservedAmount. Quy tắc nghiệp vụ có thể yêu cầu:
+For example, an account has `balance` and `reservedAmount`. Business rules may require:
 
-- balance không âm;
-- reservedAmount không vượt balance;
-- cập nhật cả hai giá trị như một giao dịch.
+- `balance` is non-negative;
+- `reservedAmount` does not exceed `balance`;
+- both values update as a single transaction.
 
-Nếu cập nhật hai field riêng biệt bằng hai CAS độc lập, thread khác có thể quan sát trạng thái trung gian giữa hai lần cập nhật. Fence không biến hai CAS thành một giao dịch nguyên tử.
+If two separate fields are updated via two independent CAS calls, another thread can observe an intermediate state between the two updates. A fence does not turn two CAS operations into one atomic transaction.
 
-Các lựa chọn phổ biến:
+Common options:
 
-**Dùng synchronized hoặc Lock**
+**Use `synchronized` or `Lock`**
 
 ~~~java
 synchronized (accountLock) {
@@ -153,9 +153,9 @@ synchronized (accountLock) {
 }
 ~~~
 
-Mọi đường đọc/ghi liên quan đến invariant phải dùng cùng lock. Nếu một thread bỏ qua lock, vùng bảo vệ không còn đầy đủ.
+All read/write paths involving the invariant must use the same lock. If one thread bypasses the lock, the protection is no longer complete.
 
-**Gói trạng thái vào một object bất biến và CAS một reference**
+**Encapsulate state in an immutable object and CAS a single reference**
 
 ~~~java
 State current;
@@ -167,26 +167,26 @@ do {
 } while (!STATE_HANDLE.compareAndSet(this, current, next));
 ~~~
 
-Nếu State bất biến và toàn bộ invariant được biểu diễn trong một object, CAS trên reference có thể thay thế toàn bộ trạng thái như một đơn vị. Cần chú ý ABA, retry và việc không để lộ object mutable có thể bị sửa sau khi công bố.
+If `State` is immutable and the entire invariant is represented in a single object, CAS on the reference can replace the entire state as a single unit. Watch out for ABA, retries, and not exposing mutable objects that could be modified after publication.
 
-**Dùng cấu trúc dữ liệu đồng thời có sẵn**
+**Use built-in concurrent data structures**
 
-Concurrent collections, AtomicReference, AtomicInteger, LongAdder, locks hoặc các abstraction phù hợp thường an toàn và dễ bảo trì hơn tự lắp ghép fence. Chọn công cụ theo invariant, contention và semantics cần có.
+Concurrent collections, `AtomicReference`, `AtomicInteger`, `LongAdder`, locks, or appropriate abstractions are usually safer and easier to maintain than assembling fences manually. Choose the tool based on invariants, contention, and required semantics.
 
-## 6. Fence, volatile và acquire/release khác nhau thế nào?
+## 6. How Do Fences, volatile, and acquire/release Differ?
 
-| Cơ chế | Ordering / visibility | Atomicity |
+| Mechanism | Ordering / Visibility | Atomicity |
 |---|---|---|
-| Plain get/set | Không tạo quan hệ đồng bộ liên thread | Một lần đọc/ghi có giới hạn atomicity theo kiểu và nền tảng |
-| Volatile read/write | Có volatile visibility và ordering | Từng lần đọc/ghi volatile là atomic; chuỗi nhiều thao tác không tự atomic |
-| getAcquire / setRelease | Ordering một chiều quanh access trên cùng biến điều phối | Không tự biến chuỗi thao tác thành atomic |
-| Fence | Đặt ràng buộc ordering trong thread | Không cung cấp atomic read-modify-write |
-| compareAndSet / getAndAdd | Có memory semantics theo access mode | Atomic cho thao tác trên một biến |
-| synchronized / Lock | Visibility qua quan hệ unlock-lock và ordering | Bảo vệ critical section nếu mọi thread tuân thủ cùng lock |
+| Plain `get`/`set` | Creates no inter-thread synchronization relationship | Single read/write has atomicity limits by type and platform |
+| `volatile` read/write | Has volatile visibility and ordering | Individual volatile reads/writes are atomic; multi-op sequences are not atomic |
+| `getAcquire` / `setRelease` | One-way ordering around accesses on the same coordinating variable | Does not make a sequence of operations atomic |
+| Fence | Places ordering constraints within a thread | Does not provide atomic read-modify-write |
+| `compareAndSet` / `getAndAdd` | Has memory semantics per access mode | Atomic for an operation on a single variable |
+| `synchronized` / `Lock` | Visibility via unlock–lock edge and ordering | Protects a critical section if all threads obey the same lock |
 
-Release/acquire access mode thường dễ gắn với biến điều phối hơn là tự đặt fence rời rạc.
+Release/acquire access modes are usually easier to associate with a coordinating variable than placing standalone fences separately.
 
-Ví dụ công bố dữ liệu bằng một cờ:
+Example of publishing data with a flag:
 
 ~~~java
 final class MessageBox {
@@ -221,56 +221,56 @@ final class MessageBox {
 }
 ~~~
 
-Khi getAcquire quan sát giá trị được công bố bằng setRelease trên cùng biến ready, các ghi trước release được sắp thứ tự trước các đọc sau acquire. Đây là giao thức công bố một lần; nếu cần reset ready và tái sử dụng nhiều vòng, phải thiết kế state transition và đồng bộ hóa cho từng vòng.
+When `getAcquire` observes the value published by `setRelease` on the same `ready` variable, writes before the release are ordered before reads after the acquire. This is a one-time publication protocol; if `ready` needs to be reset and reused across multiple rounds, state transitions and synchronization must be designed for each round.
 
-Ví dụ này dùng access mode release/acquire trên biến điều phối. Nó không chứng minh rằng chỉ gọi releaseFence/acquireFence mà không có một biến hoặc sự kiện liên lạc là đủ để truyền dữ liệu.
+This example uses release/acquire access modes on a coordinating variable. It does not prove that merely calling `releaseFence`/`acquireFence` without a communicating variable or event is enough to transfer data.
 
-## 7. Các lỗi suy luận thường gặp
+## 7. Common Reasoning Pitfalls
 
-**Thấy fullFence rồi kết luận không còn race condition**
+**Seeing `fullFence` and concluding there is no race condition**
 
-Fence không loại bỏ interleaving và không khóa dữ liệu. Hai thread vẫn có thể cùng đọc một giá trị rồi ghi kết quả cạnh tranh.
+A fence does not eliminate interleavings and does not lock data. Two threads can still read the same value and write competing results.
 
-**Cho rằng volatile counter++ là atomic**
+**Assuming `volatile counter++` is atomic**
 
-Mỗi volatile read/write có semantics volatile, nhưng phép tăng vẫn là read-modify-write gồm nhiều bước. Dùng getAndAdd, AtomicInteger hoặc lock.
+Each volatile read/write has volatile semantics, but the increment is still a multi-step read-modify-write. Use `getAndAdd`, `AtomicInteger`, or a lock.
 
-**Dùng fence thay cho happens-before protocol**
+**Using a fence instead of a happens-before protocol**
 
-Fence đơn lẻ không tự thông báo cho thread khác rằng dữ liệu đã sẵn sàng. Cần một biến điều phối hoặc primitive đồng bộ thích hợp.
+A standalone fence does not notify another thread that data is ready. A coordinating variable or appropriate synchronization primitive is needed.
 
-**Cho rằng CAS một field bảo vệ nhiều field**
+**Assuming CAS on one field protects multiple fields**
 
-CAS chỉ nguyên tử cho biến mà handle tham chiếu. Nếu invariant trải trên nhiều biến, dùng lock hoặc gói trạng thái thành một giá trị duy nhất có thể thay thế nguyên tử.
+CAS is atomic only for the variable referenced by the handle. If an invariant spans multiple variables, use a lock or encapsulate state into a single value that can be atomically replaced.
 
-**Dùng fence quá mạnh ở mọi nơi**
+**Using overly strong fences everywhere**
 
-fullFence có thể hạn chế tối ưu hóa nhiều hơn cần thiết. Ưu tiên volatile, acquire/release hoặc lock có hợp đồng rõ; chỉ dùng fence mức thấp khi có lý do và kiểm chứng theo Java Memory Model.
+`fullFence` can restrict optimizations more than necessary. Prefer `volatile`, acquire/release, or locks with clear contracts; use low-level fences only with justification and verification under the Java Memory Model.
 
-**Trộn plain, volatile và các access mode khác nhau tùy tiện**
+**Arbitrarily mixing plain, volatile, and other access modes**
 
-Access mode của VarHandle quyết định memory semantics của lần truy cập, kể cả khi field khai báo volatile. Trộn mode trên cùng biến cần phân tích cẩn thận; không suy luận rằng khai báo volatile sẽ tự nâng mọi plain access thành volatile access.
+A `VarHandle`'s access mode determines the memory semantics of that access, even if the field is declared `volatile`. Mixing modes on the same variable requires careful analysis; do not deduce that declaring `volatile` automatically upgrades all plain accesses to volatile accesses.
 
-**Dùng CAS loop với side effect**
+**Using a CAS loop with side effects**
 
-CAS có thể thất bại và chạy lại. Chỉ tính trạng thái mới trong loop; thực hiện gửi email, ghi file hoặc side effect không lặp sau khi cập nhật thành công.
+CAS can fail and re-run. Compute only the new state inside the loop; perform sending emails, writing files, or non-repeatable side effects only after the update succeeds.
 
-## 8. Cách chọn cơ chế theo yêu cầu
+## 8. Choosing a Mechanism by Requirement
 
-| Yêu cầu | Cơ chế nên xem xét |
+| Requirement | Mechanism to Consider |
 |---|---|
-| Một biến đếm cần tăng nguyên tử | VarHandle.getAndAdd, AtomicInteger hoặc LongAdder |
-| Cập nhật có điều kiện trên một biến | compareAndSet hoặc compareAndExchange |
-| Công bố dữ liệu giữa writer và reader | volatile flag hoặc setRelease/getAcquire trên cùng biến |
-| Bảo vệ invariant nhiều bước trên nhiều field | synchronized hoặc Lock |
-| Thay thế toàn bộ trạng thái bất biến | AtomicReference hoặc VarHandle CAS trên reference |
-| Ràng buộc ordering trong thuật toán lock-free mức thấp | Fence phù hợp, kết hợp với giao thức đồng bộ đã chứng minh |
+| A counter requiring atomic increments | `VarHandle.getAndAdd`, `AtomicInteger`, or `LongAdder` |
+| Conditional update on a single variable | `compareAndSet` or `compareAndExchange` |
+| Publishing data between writer and reader | `volatile` flag or `setRelease`/`getAcquire` on the same variable |
+| Protecting a multi-step invariant across multiple fields | `synchronized` or `Lock` |
+| Replacing an entire immutable state | `AtomicReference` or `VarHandle` CAS on a reference |
+| Ordering constraints in low-level lock-free algorithms | Appropriate fence, combined with a proven synchronization protocol |
 
-Trước khi dùng fence, hãy viết ra invariant và quan hệ giữa thread: thread nào ghi dữ liệu, thread nào đọc, biến nào truyền tín hiệu, access mode nào được dùng và điều gì xảy ra khi có nhiều writer. Nếu chưa mô tả được giao thức, việc thêm fence không làm thuật toán tự trở nên đúng.
+Before using a fence, write down the invariants and relationships between threads: which thread writes data, which thread reads, which variable carries the signal, which access mode is used, and what happens with multiple writers. If you cannot describe the protocol, adding a fence will not automatically make the algorithm correct.
 
-## 9. Ví dụ chạy được với Java 17+
+## 9. Runnable Example with Java 17+
 
-Tạo file **FenceVsAtomicityDemo.java**:
+Create the file **FenceVsAtomicityDemo.java**:
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -328,38 +328,38 @@ public class FenceVsAtomicityDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac FenceVsAtomicityDemo.java
 java FenceVsAtomicityDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 atomic increments: 400000
 full fence invoked
 ~~~
 
-Có bốn thread, mỗi thread tăng counter 100.000 lần. getAndAdd là thao tác read-modify-write nguyên tử nên tổng cuối là 400.000.
+There are four threads, each incrementing `counter` 100,000 times. `getAndAdd` is an atomic read-modify-write operation, so the final sum is 400,000.
 
-Lời gọi fullFence ở cuối chỉ minh họa API fence. Nó không tham gia vào việc bảo vệ counter và không phải lý do khiến tổng tăng chính xác. Nếu thay getAndAdd bằng chuỗi get rồi set, thêm fullFence giữa hai thao tác vẫn không ngăn lost update.
+The `fullFence` call at the end only demonstrates the fence API. It does not participate in protecting `counter` and is not the reason the sum increments accurately. If `getAndAdd` were replaced by a `get` then `set` sequence, placing `fullFence` between the two operations still would not prevent lost updates.
 
-## 10. Checklist trước khi dùng fence hoặc atomic
+## 10. Checklist Before Using Fences or Atomics
 
-- Xác định vấn đề là ordering, visibility, atomicity hay invariant nhiều biến.
-- Xác định biến hoặc trạng thái nào được chia sẻ giữa các thread.
-- Chọn access mode theo memory semantics cần có.
-- Dùng getAndAdd hoặc CAS cho cập nhật nguyên tử trên một biến.
-- Dùng lock khi cần bảo vệ một critical section nhiều bước hoặc nhiều field.
-- Nếu dùng release/acquire, bảo đảm hai phía phối hợp trên cùng biến điều phối.
-- Không coi fence là lock, cache flush hoặc atomic read-modify-write.
-- Không giả định volatile làm cho toán tử ++ trở thành atomic.
-- Phân tích CAS retry, ABA và side effect nếu dùng thuật toán lock-free.
-- Kiểm thử các interleaving quan trọng và ghi rõ invariant mà test phải bảo vệ.
+- Identify whether the problem is ordering, visibility, atomicity, or a multi-variable invariant.
+- Identify which variables or states are shared between threads.
+- Choose the access mode according to the required memory semantics.
+- Use `getAndAdd` or CAS for atomic updates on a single variable.
+- Use a lock when protecting a multi-step or multi-field critical section.
+- If using release/acquire, ensure both sides coordinate on the same coordinating variable.
+- Do not treat a fence as a lock, cache flush, or atomic read-modify-write.
+- Do not assume `volatile` makes the `++` operator atomic.
+- Analyze CAS retries, ABA, and side effects if using a lock-free algorithm.
+- Test critical interleavings and document the invariants that tests must preserve.
 
-## Tài liệu tham khảo
+## References
 
 - [VarHandle — Java SE 24 API: memory fence methods](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/invoke/VarHandle.html)
 - [VarHandle — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/lang/invoke/VarHandle.html)

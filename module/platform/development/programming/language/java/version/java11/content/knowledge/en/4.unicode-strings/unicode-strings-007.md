@@ -1,26 +1,26 @@
-# Java 11+ — `String.repeat(int count)` với số lần bằng 0, âm và rất lớn
+# Java 11+ — `String.repeat(int count)` with Zero, Negative, and Very Large Counts
 
-## 1. `repeat` lặp cái gì?
+## 1. What does `repeat` repeat?
 
-Từ **Java 11**, lớp `java.lang.String` có phương thức:
+Starting in **Java 11**, the `java.lang.String` class has the method:
 
 ```java
 public String repeat(int count)
 ```
 
-Phương thức trả về chuỗi được tạo bằng cách **nối nguyên chuỗi ban đầu `count` lần liên tiếp**. Nó không thêm khoảng trắng, dấu phân cách hay ký tự xuống dòng; cũng không sửa đối tượng `String` ban đầu vì `String` là immutable.
+The method returns a string constructed by **concatenating the original string `count` consecutive times**. It does not insert spaces, delimiters, or newline characters; nor does it mutate the original `String` object because `String` is immutable.
 
 ```java
 "ab".repeat(3)     // "ababab"
 "-".repeat(5)      // "-----"
-"Hi\n".repeat(2)   // "Hi\nHi\n": dấu xuống dòng vốn có trong chuỗi nguồn
+"Hi\n".repeat(2)   // "Hi\nHi\n": the newline already belonged to the source string
 ```
 
-`count` là số lần lặp **cả chuỗi**, không phải số ký tự muốn nhận được; kiểu của `count` là `int`. Các quy tắc về 0, số âm và số rất lớn vẫn được áp dụng trong Java hiện đại.
+`count` is the number of times to repeat **the whole string**, not the number of characters you want to receive; the type of `count` is `int`. The rules for zero, negative numbers, and very large numbers still apply in modern Java.
 
-## 2. `count == 0`: trả về chuỗi rỗng
+## 2. `count == 0`: returns the empty string
 
-Với **bất kỳ chuỗi nguồn không null nào**, kể cả chuỗi có nhiều ký tự hoặc chứa Unicode, `repeat(0)` trả về `""`:
+For **any non-null source string**, including multi-character strings or strings containing Unicode, `repeat(0)` returns `""`:
 
 ```java
 "Java".repeat(0)       // ""
@@ -29,29 +29,29 @@ Với **bất kỳ chuỗi nguồn không null nào**, kể cả chuỗi có nhi
 "abc".repeat(0).length() // 0
 ```
 
-Điều này không phải lỗi: nối 0 bản sao thì không có phần tử nào trong kết quả. `repeat(0)` **không** trả về chuỗi nguồn, một dấu cách hoặc chuỗi văn bản `"null"`.
+This is not a bug: concatenating 0 copies leaves nothing in the result. `repeat(0)` does **not** return the source string, a space, or the text string `"null"`.
 
-Phân biệt ba trường hợp dễ nhầm:
+Distinguish three easily confused cases:
 
-- `"abc".repeat(0)` → `""` vì số lần bằng 0.
-- `"".repeat(1_000_000)` → `""` vì chuỗi nguồn rỗng dù số lần dương rất lớn.
-- `((String) null).repeat(0)` → **`NullPointerException`** vì không có đối tượng để gọi phương thức; không hề vào được `repeat`.
+- `"abc".repeat(0)` → `""` because the count is 0.
+- `"".repeat(1_000_000)` → `""` because the source string is empty even though the positive count is huge.
+- `((String) null).repeat(0)` → **`NullPointerException`** because there is no object on which to invoke the method; `repeat` is never entered.
 
-`repeat(0)` hữu ích khi tạo chuỗi thụt dòng/ký tự phân cách với số lượng tính toán được, nhưng hãy cân nhắc xem giá trị 0 có hợp lệ trong nghiệp vụ không. Nếu yêu cầu phải có ít nhất một bản sao, kiểm tra `count >= 1` **trước khi** gọi phương thức.
+`repeat(0)` is useful when generating indentation or separator strings with a computed count, but consider whether 0 is valid in business logic. If at least one copy is required, check `count >= 1` **before** calling the method.
 
-## 3. `count < 0`: luôn ném `IllegalArgumentException`
+## 3. `count < 0`: always throws `IllegalArgumentException`
 
-`String.repeat` không hiểu số âm là “lặp 0 lần”, “lặp ngược” hay “bỏ ký tự”. Số lần âm không có nghĩa và sẽ gây lỗi:
+`String.repeat` does not interpret a negative number as "repeat 0 times", "repeat in reverse", or "remove characters". A negative count makes no sense and causes an error:
 
 ```java
 "ab".repeat(-1);          // IllegalArgumentException
 "ab".repeat(-100);        // IllegalArgumentException
-"".repeat(-1);            // IllegalArgumentException, dù chuỗi nguồn rỗng
+"".repeat(-1);            // IllegalArgumentException, even when the source string is empty
 ```
 
-**Điểm cần nhớ:** khi `count < 0`, lỗi xảy ra **kể cả chuỗi nguồn rỗng**. Kiểm tra giá trị âm được thực hiện trước quy tắc trả `""` cho chuỗi rỗng.
+**Point to remember:** when `count < 0`, the error occurs **even if the source string is empty**. The negative-value check runs before the rule that returns `""` for an empty string.
 
-Đây là unchecked exception (`IllegalArgumentException` thuộc `RuntimeException`): có thể để lỗi truyền lên nơi xử lý input, hoặc chủ động chặn dữ liệu không hợp lệ. Ví dụ khi ứng dụng muốn coi số âm là lỗi nhập liệu:
+This is an unchecked exception (`IllegalArgumentException` extends `RuntimeException`): you can let it propagate to the input handler, or proactively reject invalid data. For instance, when an application wants to treat negative numbers as input errors:
 
 ```java
 if (count < 0) {
@@ -60,24 +60,24 @@ if (count < 0) {
 String result = text.repeat(count);
 ```
 
-Không tự động chuyển số âm về 0, trừ khi đặc tả nghiệp vụ yêu cầu rõ ràng: việc âm thầm thay đổi input có thể che giấu lỗi tính toán ở phía trước. Đừng phụ thuộc vào **nội dung thông báo lỗi** của JDK; kiểu `IllegalArgumentException` mới là hợp đồng API đáng tin cậy.
+Do not silently clamp negative numbers to 0 unless the business specification explicitly requires it: silently altering inputs can mask upstream calculation bugs. Do not depend on the **JDK's exception message text**; the `IllegalArgumentException` type is the reliable API contract.
 
-## 4. `count` rất lớn: giới hạn độ dài, bộ nhớ và tràn số
+## 4. Very large `count`: length limits, memory, and integer overflow
 
-Khi `count` dương và `text` không rỗng, về mặt toán học:
+When `count` is positive and `text` is non-empty, mathematically:
 
 ```text
-số đơn vị UTF-16 của kết quả = text.length() × count
+UTF-16 code units in result = text.length() × count
 ```
 
-Kết quả phải được biểu diễn bằng một `String` duy nhất. Điều đó có các hệ quả:
+The result must be represented as a single `String`. That has the following consequences:
 
-1. **Độ dài vượt giới hạn biểu diễn:** `String.length()` trả `int`. Nếu số đơn vị UTF-16 cần có vượt quá `Integer.MAX_VALUE`, yêu cầu chắc chắn không thể biểu diễn thành một `String` hợp lệ. OpenJDK có thể báo `OutOfMemoryError` khi phát hiện giới hạn triển khai bị vượt.
-2. **Độ dài chưa vượt `int` vẫn có thể hết bộ nhớ:** tạo chuỗi đầu ra lớn cần vùng nhớ lớn và JVM có thể ném `OutOfMemoryError` vì heap/giới hạn mảng hoặc điều kiện bộ nhớ thực tế.
-3. **Chi phí tăng theo kích thước kết quả:** chuỗi có độ dài N phải chiếm bộ nhớ tỉ lệ với N, đồng thời cần xử lý dữ liệu để tạo kết quả; `repeat` không tạo một “chuỗi lặp ảo” được tính dần lúc đọc.
-4. **Không có một ngưỡng số lần an toàn cho mọi chuỗi:** `"x".repeat(n)` và `"một chuỗi dài".repeat(n)` có kích thước đầu ra khác nhau. Số lần chỉ hợp lệ về kiểu `int` chưa đủ để đảm bảo khả thi.
+1. **Length exceeds representable limit:** `String.length()` returns `int`. If the required number of UTF-16 units exceeds `Integer.MAX_VALUE`, the request definitely cannot be represented as a valid `String`. OpenJDK may throw `OutOfMemoryError` upon detecting that the implementation limit is exceeded.
+2. **Length within `int` can still exhaust memory:** creating a huge output string requires a large memory block, and the JVM may throw `OutOfMemoryError` due to heap/array limits or actual memory conditions.
+3. **Cost scales with output size:** a string of length N occupies memory proportional to N and requires copying data to build the result; `repeat` does not create a "virtual repeated string" computed lazily on read.
+4. **There is no single safe count threshold for every string:** `"x".repeat(n)` and `"a long string".repeat(n)` have different output sizes. A count being valid as an `int` is not enough to guarantee feasibility.
 
-Ví dụ **chỉ để phân tích kích thước, không gọi `repeat` để cấp phát**:
+Example **only for size analysis, without calling `repeat` to allocate**:
 
 ```java
 int count = Integer.MAX_VALUE; // 2_147_483_647
@@ -87,9 +87,9 @@ long required = (long) text.length() * count;
 // required == 4_294_967_294 (> Integer.MAX_VALUE)
 ```
 
-Vì `"ab"` có 2 đơn vị UTF-16, kết quả giả định quá dài cho `String.length()`. Gọi trực tiếp `"ab".repeat(Integer.MAX_VALUE)` có thể dẫn đến `OutOfMemoryError` trong OpenJDK. Đặc biệt, đừng thử `"x".repeat(Integer.MAX_VALUE)` chỉ để “xem có chạy không”: độ dài logic là trong miền `int` nhưng quá trình cấp phát có thể tiêu tốn bộ nhớ rất lớn.
+Because `"ab"` has 2 UTF-16 units, the hypothetical result is too long for `String.length()`. Calling `"ab".repeat(Integer.MAX_VALUE)` directly can lead to `OutOfMemoryError` in OpenJDK. In particular, do not test `"x".repeat(Integer.MAX_VALUE)` just to "see if it works": the logical length fits in `int`, yet allocation can consume huge amounts of memory.
 
-**Bẫy tràn số `int`:** không viết phép kiểm tra giới hạn như `text.length() * count > limit` nếu cả hai toán hạng là `int`. Phép nhân có thể tràn **trước khi** so sánh. Ví dụ `2 * Integer.MAX_VALUE` khi tính bằng `int` cho giá trị `-2`, khiến việc kiểm tra bị sai. Ép một toán hạng sang `long` **trước khi nhân**:
+**`int` overflow trap:** do not write a limit check like `text.length() * count > limit` if both operands are `int`. The multiplication can overflow **before** the comparison. For example, `2 * Integer.MAX_VALUE` evaluated as `int` produces `-2`, causing the check to fail. Cast one operand to `long` **before multiplying**:
 
 ```java
 long required = (long) text.length() * count;
@@ -98,33 +98,33 @@ if (required > maxAllowedUtf16Units) {
 }
 ```
 
-Dùng `long` ở đây phù hợp vì tích của hai số `int` không âm vẫn nằm trong miền `long`. Giới hạn `maxAllowedUtf16Units` cần do ứng dụng đặt dựa trên dữ liệu và tài nguyên thực tế; vượt kiểm tra này là **điều kiện đủ để từ chối**, còn vượt qua nó **không phải** lời hứa sẽ cấp phát thành công. Đừng dùng `catch (OutOfMemoryError)` như cơ chế giới hạn dữ liệu thông thường.
+Using `long` here is appropriate because the product of two non-negative `int`s still fits in `long`. The `maxAllowedUtf16Units` limit should be set by the application based on real data and available resources; exceeding this check is a **sufficient condition to reject**, while passing it is **not** a guarantee that allocation will succeed. Do not use `catch (OutOfMemoryError)` as a routine input-limiting mechanism.
 
-### Ngoại lệ quan trọng với chuỗi nguồn rỗng
+### Important exception for an empty source string
 
-`"".repeat(Integer.MAX_VALUE)` vẫn trả `""` và không cần tạo chuỗi dài, vì không có dữ liệu để lặp. Nhưng `"".repeat(-1)` vẫn ném `IllegalArgumentException`. Khi xét kích thước, phải kiểm tra **đồng thời** giá trị `count` và độ dài chuỗi nguồn.
+`"".repeat(Integer.MAX_VALUE)` still returns `""` without allocating a huge string, because there is no data to repeat. However, `"".repeat(-1)` still throws `IllegalArgumentException`. When evaluating size, check **both** `count` and the source string's length.
 
-## 5. Với Unicode, `length()` không đếm code point
+## 5. With Unicode, `length()` does not count code points
 
-`String.repeat` ghép **toàn bộ nội dung chuỗi nguồn** theo đúng thứ tự. Nó không chuyển đổi Unicode, không chuẩn hóa chuỗi và không tự tách một ký tự hiển thị thành các lần lặp độc lập.
+`String.repeat` concatenates **the entire source string content** in exact order. It does not convert Unicode, normalize the string, or split a visual character into separate repetitions.
 
-Java `String.length()` đếm các **đơn vị mã UTF-16**; một Unicode code point nằm ngoài Basic Multilingual Plane thường chiếm **hai** đơn vị UTF-16 (một cặp surrogate). Ví dụ ký tự 🌍 có độ dài Java bằng 2 dù hiển thị thành một biểu tượng:
+Java `String.length()` counts **UTF-16 code units**; a Unicode code point outside the Basic Multilingual Plane usually occupies **two** UTF-16 units (a surrogate pair). For example, the character 🌍 has Java length 2 even though it displays as one symbol:
 
 ```java
 String globe = "\uD83C\uDF0D"; // 🌍
 String triple = globe.repeat(3);
 
-triple.length();                         // 6 đơn vị UTF-16
-triple.codePointCount(0, triple.length()); // 3 code point
+triple.length();                         // 6 UTF-16 units
+triple.codePointCount(0, triple.length()); // 3 code points
 ```
 
-Vậy nếu chuỗi nguồn có `k` đơn vị UTF-16 và lặp `n` lần, chuỗi thành công sẽ có `k × n` đơn vị UTF-16. Không suy kích thước bộ nhớ từ số ký tự **nhìn thấy** trên màn hình: emoji, dấu kết hợp (combining marks) và các cụm grapheme có thể khiến số ký tự hiển thị, số code point và `length()` khác nhau. Lặp chuỗi không thực hiện Unicode normalization.
+Thus, if a source string has `k` UTF-16 units and is repeated `n` times, a successful result will have `k × n` UTF-16 units. Do not infer memory size from the number of characters **visible** on screen: emoji, combining marks, and grapheme clusters can cause visible character count, code point count, and `length()` to differ. Repeating a string does not perform Unicode normalization.
 
-Khi đặt giới hạn cho `repeat`, kiểm tra `text.length()` là cách đơn giản để dự đoán độ dài **theo API `String`**. Nếu ứng dụng cần giới hạn số **byte của tệp/HTTP response**, phải xét encoding đầu ra (ví dụ UTF-8) và kích thước dữ liệu thực tế; phép nhân UTF-16 không thay thế cho hạn mức byte.
+When setting a limit for `repeat`, checking `text.length()` is a simple way to predict length **under the `String` API**. If the application needs to cap the number of **bytes in a file/HTTP response**, account for the output encoding (such as UTF-8) and actual data size; multiplying UTF-16 units does not replace a byte quota.
 
-## 6. Ví dụ Java 11+ chạy được và kết quả kiểm chứng
+## 6. Runnable Java 11+ example and verified output
 
-Lưu thành tệp **`RepeatEdgeCases.java`**:
+Save as **`RepeatEdgeCases.java`**:
 
 ```java
 import java.util.Objects;
@@ -189,14 +189,14 @@ public final class RepeatEdgeCases {
 }
 ```
 
-Biên dịch và chạy với JDK 11 trở lên. Cờ `--release 11` kiểm tra cả cú pháp và API tương thích Java 11:
+Compile and run with JDK 11 or later. The `--release 11` flag checks both syntax and Java 11 API compatibility:
 
 ```bash
 javac --release 11 RepeatEdgeCases.java
 java RepeatEdgeCases
 ```
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ```text
 zero=<>
@@ -212,21 +212,21 @@ large=rejected-by-limit
 bounded=<ababab>
 ```
 
-Giải thích các điểm quan trọng:
+Explanation of key points:
 
-- `zero=<>` minh họa chuỗi rỗng bằng cặp dấu `< >`, tránh nhìn nhầm một dòng trống.
-- Hai dòng `negative` bắt chính xác loại ngoại lệ, kể cả khi chuỗi nguồn là `""`.
-- `empty-huge=<>` là trường hợp số lần rất lớn nhưng kết quả vẫn rỗng.
-- `unicode-units=6` và `unicode-codepoints=3` chứng minh khác biệt giữa UTF-16 và code point.
-- `large-units=4294967294` chỉ tính trước kích thước bằng `long`; ví dụ **không** cấp phát chuỗi khổng lồ.
-- `repeatBounded` từ chối đầu ra vượt hạn mức 1.000 đơn vị UTF-16 trước khi gọi `repeat`. Hạn mức này chỉ là giá trị minh họa; ứng dụng phải chọn hạn mức phù hợp.
+- `zero=<>` illustrates the empty string using `< >` brackets, avoiding mistaking it for a blank line.
+- The two `negative` lines catch the exact exception type, even when the source string is `""`.
+- `empty-huge=<>` is the case where the count is huge yet the result remains empty.
+- `unicode-units=6` and `unicode-codepoints=3` demonstrate the difference between UTF-16 units and code points.
+- `large-units=4294967294` only precomputes the size using `long`; the example does **not** allocate a huge string.
+- `repeatBounded` rejects output exceeding the 1,000 UTF-16 unit cap before calling `repeat`. This cap is illustrative; an application must pick an appropriate limit.
 
-## 7. Nếu thật sự cần xuất dữ liệu rất lớn
+## 7. If you genuinely need to output huge amounts of data
 
-Nếu mục tiêu là **ghi hàng triệu bản sao ra tệp hoặc luồng I/O**, không nhất thiết phải tạo một `String` khổng lồ. Có thể ghi từng phần vào một `Writer` truyền dữ liệu ra ngoài (ví dụ `BufferedWriter` bọc `FileWriter`):
+If the goal is to **write millions of copies to a file or I/O stream**, you do not necessarily have to construct one massive `String`. You can write incrementally to a streaming `Writer` (such as `BufferedWriter` wrapping `FileWriter`):
 
 ```java
-// Đoạn minh họa dùng trong lớp có import java.io.IOException và java.io.Writer.
+// Illustrative snippet inside a class importing java.io.IOException and java.io.Writer.
 static void repeatToWriter(Writer writer, String piece, int count)
         throws IOException {
     if (count < 0) {
@@ -238,33 +238,33 @@ static void repeatToWriter(Writer writer, String piece, int count)
 }
 ```
 
-Cách này không cần materialize toàn bộ kết quả trong một `String` nếu `writer` thực sự truyền/buffer từng phần ra ngoài; **không** dùng `StringWriter` nếu mục tiêu là tránh giữ dữ liệu trong RAM. Vẫn phải đặt hạn mức hợp lý về thời gian, số lần lặp và tổng dữ liệu xuất ra, vì việc stream không làm biến mất chi phí I/O. Nếu yêu cầu phải trả về một `String` duy nhất, hãy giới hạn độ dài trước khi gọi `repeat` như mục 6.
+This avoids materializing the entire result in a single `String` provided `writer` actually streams/buffers chunks outward; do **not** use `StringWriter` if the goal is to avoid keeping data in RAM. You must still enforce sensible limits on time, repetition count, and total output size, because streaming does not eliminate I/O cost. If a single `String` must be returned, bound its length before calling `repeat` as in section 6.
 
-## 8. Các lỗi suy luận thường gặp
+## 8. Common reasoning errors
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “`repeat(0)` giữ nguyên chuỗi.” | `repeat(0)` luôn tạo **giá trị** rỗng `""`. |
-| “Chuỗi nguồn rỗng thì `repeat(-1)` cũng rỗng.” | Số âm luôn gây `IllegalArgumentException`. |
-| “Số lần là `int` nên chắc chắn tạo được kết quả.” | `int` chỉ giới hạn input, không đảm bảo dung lượng cho output. |
-| “Chỉ cần kiểm tra `text.length() * count` bằng `int`.” | Có thể tràn số; nhân sau khi ép sang `long`. |
-| “`Integer.MAX_VALUE` là số ký tự có thể cấp phát được.” | Đây là giới hạn kiểu trả về `length()`; bộ nhớ/giới hạn nội bộ có thể nhỏ hơn rất nhiều. |
-| “`String.repeat` tự cắt bớt khi thiếu RAM.” | Không cắt bớt; thao tác có thể thất bại bằng `OutOfMemoryError`. |
-| “`length()` chính là số emoji/code point.” | `length()` đếm đơn vị UTF-16, có thể khác code point và grapheme. |
-| “Bắt `OutOfMemoryError` là đủ để xử lý input quá lớn.” | Kiểm tra giới hạn **trước cấp phát**; `OutOfMemoryError` có thể đe dọa ổn định tiến trình. |
-| “`repeat` tự thêm dấu ngắt giữa các bản sao.” | Phương thức nối nguyên văn, không chèn separator. |
+| “`repeat(0)` preserves the original string.” | `repeat(0)` always returns the empty **value** `""`. |
+| “If the source string is empty, `repeat(-1)` is also empty.” | A negative count always throws `IllegalArgumentException`. |
+| “The count is an `int`, so the result can definitely be created.” | `int` only bounds the input count, not the output capacity. |
+| “Just check `text.length() * count` using `int`.” | Can overflow; multiply after casting to `long`. |
+| “`Integer.MAX_VALUE` is the number of characters that can be allocated.” | That is the limit of `length()`'s return type; memory/internal limits can be much smaller. |
+| “`String.repeat` truncates automatically when RAM runs low.” | It does not truncate; the operation can fail with `OutOfMemoryError`. |
+| “`length()` equals the number of emoji/code points.” | `length()` counts UTF-16 units, which can differ from code points and graphemes. |
+| “Catching `OutOfMemoryError` is enough to handle oversized input.” | Enforce limits **before allocation**; `OutOfMemoryError` can threaten process stability. |
+| “`repeat` automatically inserts separators between copies.” | The method concatenates verbatim without inserting separators. |
 
-## 9. Checklist áp dụng thực tế
+## 9. Practical application checklist
 
-1. Xác định `count` có được phép bằng 0 không. Nếu có, hãy chấp nhận `""` như kết quả hợp lệ.
-2. Từ chối `count < 0` theo hợp đồng của API, kể cả khi nguồn rỗng.
-3. Nếu `text` có thể là `null`, xử lý `null` tường minh trước lời gọi; `repeat(0)` không cứu được tham chiếu `null`.
-4. Với chuỗi lớn, tính `(long) text.length() * count` và kiểm tra cả giới hạn nghiệp vụ lẫn tài nguyên khả dụng.
-5. Phân biệt đơn vị UTF-16, code point, ký tự hiển thị và byte đầu ra khi xử lý Unicode.
-6. Nếu kết quả rất lớn chỉ để ghi ra ngoài, cân nhắc ghi theo luồng thay vì tạo một `String` duy nhất.
+1. Decide whether `count` may be 0. If yes, accept `""` as a valid result.
+2. Reject `count < 0` per the API contract, even when the source is empty.
+3. If `text` can be `null`, handle `null` explicitly before calling; `repeat(0)` does not rescue a `null` reference.
+4. For large strings, compute `(long) text.length() * count` and check both business limits and available resources.
+5. Distinguish UTF-16 units, code points, visible characters, and output bytes when working with Unicode.
+6. If a huge result is only meant for external output, consider streaming writes instead of building a single `String`.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Oracle Java 11 API — `String.repeat(int)`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html#repeat(int))
-- [Oracle Java 25 API — `String.repeat(int)` và `String.length()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#repeat(int))
-- [OpenJDK 17 — mã nguồn triển khai `String.repeat(int)`](https://github.com/openjdk/jdk17/blob/master/src/java.base/share/classes/java/lang/String.java)
+- [Oracle Java 25 API — `String.repeat(int)` and `String.length()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#repeat(int))
+- [OpenJDK 17 — implementation source of `String.repeat(int)`](https://github.com/openjdk/jdk17/blob/master/src/java.base/share/classes/java/lang/String.java)

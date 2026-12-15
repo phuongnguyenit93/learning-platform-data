@@ -1,222 +1,222 @@
-# Cách đọc đặc tả, API Docs và ghi chú tương thích
+# How to Read Specifications, API Docs, and Compatibility Notes
 
-Khi học một thay đổi của Java, cần trả lời được ba câu hỏi: tài liệu nào mô tả hành vi chính thức, tính năng đang ở mức ổn định nào, và thay đổi đó ảnh hưởng ra sao đến mã nguồn, bytecode cùng hành vi lúc chạy. Một bài giới thiệu hoặc ví dụ chạy được chưa đủ để kết luận rằng API đã ổn định, có trong mọi bản phân phối JDK, hoặc an toàn khi nâng cấp.
+When learning a Java change, you need to answer three questions: which document specifies the official behavior, what stability level the feature holds, and how that change affects source code, bytecode, and runtime behavior. An introductory article or a runnable snippet is not enough to conclude that an API is already stable, present in every JDK distribution, or safe to upgrade to.
 
-Với Java 26, hãy dùng tài liệu được đóng phiên bản `26` để xác định nội dung của release này. Sau đó kiểm tra tài liệu release hiện hành để biết trạng thái tính năng đã thay đổi hay chưa. Tại ngày 27-11-2026, Java 27 là feature release hiện hành; Java 26 đã qua mốc kết thúc hỗ trợ tháng 9-2026 trong lịch hỗ trợ được công bố. Chính sách cập nhật thực tế còn tùy nhà cung cấp JDK và hợp đồng hỗ trợ của tổ chức. Vì vậy, tài liệu Java 26 phù hợp để hiểu chính xác Java 26 đã cung cấp gì, nhưng không tự động chứng minh một runtime Java 26 vẫn là lựa chọn được hỗ trợ cho production. [Lịch phát hành và hỗ trợ JDK](https://ops.java/releases/?lang=en) · [Tài liệu JDK 26](https://docs.oracle.com/en/java/javase/26/docs/) · [Ghi chú JDK 27](https://www.oracle.com/java/technologies/javase/27all-relnotes.html).
+For Java 26, use documentation versioned `26` to establish what this release includes. Then check the current release documentation to see whether the feature's status has changed. As of 2026-11-27, Java 27 is the current feature release; Java 26 passed its September 2026 end-of-support milestone in the published support schedule. Actual update policies depend on the JDK vendor and the organization's support contracts. Thus, Java 26 documentation is appropriate for accurately understanding what Java 26 provided, but does not automatically prove a Java 26 runtime remains a supported choice for production. [JDK Releases and Support Timeline](https://ops.java/releases/?lang=en) · [JDK 26 Documentation](https://docs.oracle.com/en/java/javase/26/docs/) · [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27all-relnotes.html).
 
-## 1. Chọn đúng nguồn theo câu hỏi
+## 1. Choosing the Right Source for the Question
 
-Java có nhiều loại tài liệu vì mỗi tài liệu trả lời một nhóm câu hỏi khác nhau. Hãy chọn tài liệu theo điều cần xác minh, thay vì chỉ tìm một bài viết có tên tính năng.
+Java has multiple document types because each answers a different set of questions. Select the document based on what needs verification rather than simply searching for a post mentioning the feature name.
 
-| Cần xác minh | Tài liệu nên đọc | Phạm vi chính |
+| Need to Verify | Document to Read | Primary Scope |
 |---|---|---|
-| Cú pháp, kiểu dữ liệu, chuyển đổi kiểu, phạm vi biến, pattern matching, `switch`, quy tắc biên dịch | **Java Language Specification (JLS)** | Ngữ nghĩa và quy tắc của ngôn ngữ Java. |
-| Định dạng `.class`, bytecode, xác minh class, nạp, liên kết và khởi tạo lớp, lệnh JVM | **Java Virtual Machine Specification (JVMS)** | Hợp đồng ở mức máy ảo và class file. |
-| Chữ ký, tham số, giá trị trả về, ngoại lệ và hành vi của lớp hoặc phương thức | **Java SE API Specification** | Hợp đồng API chuẩn của nền tảng Java SE. |
-| API chỉ có trong JDK cụ thể, công cụ chẩn đoán, quản trị hoặc triển khai | **JDK API Specification** và **Tool Specifications** | API và công cụ thuộc JDK; không mặc nhiên có trên mọi implementation Java SE. |
-| Lý do thiết kế, phạm vi, phương án và vòng đời một tính năng | **JDK Enhancement Proposal (JEP)** | Bối cảnh thiết kế và trạng thái đề xuất. |
-| Thay đổi theo từng release, API bị thêm/bỏ/deprecate, tùy chọn JVM bị thay đổi, lỗi đã biết | **Release Notes** | Những thay đổi cần chú ý khi dùng hoặc nâng cấp JDK. |
-| Các bước nâng cấp ứng dụng, thư viện và công cụ | **JDK Migration Guide** | Quy trình kiểm tra và xử lý rủi ro khi chuyển phiên bản. |
-| Chi tiết thay đổi của đặc tả hoặc API giữa hai release | **Platform Specification**, phụ lục API diff và **CSR** | Đối chiếu thay đổi đã được xem xét cho release. |
+| Syntax, data types, type conversions, variable scope, pattern matching, `switch`, compilation rules | **Java Language Specification (JLS)** | Semantics and rules of the Java language. |
+| `.class` format, bytecode, class verification, loading, linking, initialization, JVM instructions | **Java Virtual Machine Specification (JVMS)** | Contract at the virtual machine and class file level. |
+| Signatures, parameters, return values, exceptions, and behavior of classes or methods | **Java SE API Specification** | Standard API contract of the Java SE platform. |
+| APIs present only in specific JDKs, diagnostic, management, or deployment tools | **JDK API Specification** and **Tool Specifications** | JDK-specific APIs and tools; not necessarily present in every Java SE implementation. |
+| Design motivation, scope, alternatives, and lifecycle of a feature | **JDK Enhancement Proposal (JEP)** | Design context and proposal status. |
+| Changes per release, added/removed/deprecated APIs, changed JVM options, known issues | **Release Notes** | Changes to pay attention to when using or upgrading the JDK. |
+| Steps to upgrade applications, libraries, and tools | **JDK Migration Guide** | Process for checking and mitigating risks when changing versions. |
+| Detailed specification or API changes between two releases | **Platform Specification**, API diff appendices, and **CSR** | Cross-checking reviewed changes for a release. |
 
-Trang [Java SE 26 & JDK 26 Specifications](https://docs.oracle.com/en/java/javase/26/docs/specs/index.html) là điểm vào hữu ích: trang này liên kết JLS, JVMS, API Specification, Tool Specifications và các đặc tả định dạng liên quan. Với một thay đổi của nền tảng, Platform Specification cho biết nội dung chuẩn; release notes bổ sung những thay đổi thực tế và vấn đề tương thích. Hai nguồn này bổ sung cho nhau. Release notes không thay thế toàn bộ đặc tả.
+The [Java SE 26 & JDK 26 Specifications](https://docs.oracle.com/en/java/javase/26/docs/specs/index.html) page is a useful entry point: it links JLS, JVMS, API Specification, Tool Specifications, and related format specifications. For a platform change, the Platform Specification specifies standard content; release notes supplement practical changes and compatibility concerns. These two sources complement each other. Release notes do not replace the full specification.
 
-### JLS, JVMS và API Specification khác nhau thế nào?
+### How Do JLS, JVMS, and API Specification Differ?
 
-- **JLS** mô tả ngôn ngữ mà lập trình viên viết: biểu thức, câu lệnh, kiểu, overload, pattern, quy tắc kiểm tra kiểu và ngữ nghĩa thực thi. Ví dụ, khi cần biết primitive pattern có hợp lệ trong một ngữ cảnh `switch` hay không, hãy tra JLS của đúng release và tài liệu cập nhật ngôn ngữ tương ứng.
-- **JVMS** mô tả máy ảo xử lý class file: cấu trúc class file, bytecode, xác minh, nạp, liên kết, khởi tạo và các vùng dữ liệu lúc chạy. Khi cần hiểu vì sao một class file không thể được nạp bởi một runtime cụ thể, hãy kiểm tra phiên bản class file và quy tắc trong JVMS.
-- **Java SE API Specification** mô tả hợp đồng mà mã ứng dụng có thể gọi. Một API có thể được mô tả bằng Javadoc mà không làm thay đổi cú pháp ngôn ngữ; ngược lại, một thay đổi JLS không nhất thiết tạo thêm lớp hay phương thức.
+- **JLS** describes the language developers write: expressions, statements, types, overloading, patterns, type-checking rules, and execution semantics. For example, when you need to know whether a primitive pattern is valid in a `switch` context, consult the JLS of the exact release and corresponding language update documents.
+- **JVMS** describes how the virtual machine handles class files: class file structure, bytecode, verification, loading, linking, initialization, and runtime data areas. When you need to understand why a class file cannot be loaded by a particular runtime, check the class file version and rules in the JVMS.
+- **Java SE API Specification** describes the contract application code can call. An API can be documented in Javadoc without changing language syntax; conversely, a JLS change does not necessarily add classes or methods.
 
-Một quy tắc thực tế là: dùng JLS để xác nhận điều gì hợp lệ trong mã nguồn, JVMS để xác nhận điều gì xảy ra với class file và máy ảo, API Specification để xác nhận hợp đồng khi gọi thư viện. Không suy luận một điều từ tài liệu thuộc lớp khác.
+A practical rule of thumb is: use JLS to verify what is valid in source code, JVMS to verify what happens to class files and the virtual machine, and API Specification to verify the contract when calling libraries. Do not infer something from a document belonging to a different layer.
 
-### Phân biệt Java SE API và JDK API
+### Distinguishing Java SE APIs and JDK APIs
 
-Trong trang API Docs, hãy nhìn tên module trước khi dựa vào một lớp hoặc phương thức. Các module có tên bắt đầu bằng `java` thường chứa Java SE APIs; module bắt đầu bằng `jdk` chứa JDK-specific APIs và không nhất thiết tồn tại trong mọi implementation của Java SE. Đây là khác biệt quan trọng khi cần chạy ứng dụng trên nhiều nhà cung cấp JDK.
+In API Docs, look at the module name before relying on a class or method. Modules starting with `java` generally contain Java SE APIs; modules starting with `jdk` contain JDK-specific APIs and do not necessarily exist in every Java SE implementation. This distinction matters when an application needs to run across multiple JDK vendors.
 
-Ví dụ:
+Examples:
 
-- `java.net.http` chứa HTTP Client và WebSocket APIs. Đây là API thuộc Java SE.
-- `jdk.incubator.vector` chứa Vector API ở trạng thái incubator. Tên module cho thấy đây là API thuộc JDK và đang trong giai đoạn thử nghiệm.
+- `java.net.http` contains the HTTP Client and WebSocket APIs. This is a Java SE API.
+- `jdk.incubator.vector` contains the Vector API in incubator status. The module name indicates this is a JDK-specific API currently in experimentation.
 
-Vì thế, đừng kết luận một API là chuẩn Java SE chỉ vì nó xuất hiện trong trang JDK API Docs. Kiểm tra module, package, trạng thái preview/incubator và tài liệu của nhà cung cấp runtime mà ứng dụng sẽ sử dụng. [Tổng quan API Java 26](https://docs.oracle.com/en/java/javase/26/docs/api/index.html).
+Therefore, do not conclude an API is standard Java SE merely because it appears in the JDK API Docs. Check the module, package, preview/incubator status, and documentation of the runtime vendor your application will use. [Java 26 API Overview](https://docs.oracle.com/en/java/javase/26/docs/api/index.html).
 
-## 2. Quy trình đọc một thay đổi Java
+## 2. Process for Reading a Java Change
 
-Có thể áp dụng quy trình sau cho HTTP/3, pattern matching, Structured Concurrency, Vector API, API bảo mật hoặc thay đổi của JVM.
+You can apply the following process to HTTP/3, pattern matching, Structured Concurrency, Vector API, security APIs, or JVM changes.
 
-1. **Chốt phiên bản và nhà cung cấp.** Ghi rõ JDK đang đọc là 26, 27 hay một phiên bản khác; phân biệt Java SE version với số bản cập nhật như `27.0.1.1`. Nếu vấn đề phụ thuộc implementation, ghi thêm nhà cung cấp, hệ điều hành và kiến trúc CPU.
-2. **Đọc mục tương ứng trong Release Notes.** Xác định thay đổi nằm ở ngôn ngữ, thư viện, bảo mật, công cụ hay JVM. Đọc cả phần Important Changes, Removed, Deprecated, Known Issues và Differences Between Oracle JDK and OpenJDK nếu có liên quan.
-3. **Mở JEP được liên kết.** Đọc động cơ, phạm vi, giới hạn, phương án thay thế và trạng thái. JEP giải thích thiết kế; việc JEP được đề xuất hoặc chấp thuận không tự chứng minh tính năng đã có trong một JDK phát hành.
-4. **Đối chiếu tài liệu chuẩn.** Với thay đổi ngôn ngữ, đọc JLS và Java Language Updates. Với thay đổi API, mở đúng module và lớp trong API Docs. Với bytecode hoặc runtime, đọc JVMS và Tool Specifications.
-5. **Kiểm tra trạng thái tính năng.** Tìm nhãn Preview, Incubator, Deprecated hoặc Removed; kiểm tra tính năng xuất hiện ở release nào và có tiếp tục thay đổi ở release sau không.
-6. **Đọc ghi chú tương thích và kiểm chứng.** Phân loại rủi ro source, binary hay behavioral; dùng toolchain của phiên bản đích, kiểm tra thư viện bên thứ ba và chạy test trên runtime mục tiêu.
+1. **Pin the version and vendor.** Explicitly note whether the JDK being read is 26, 27, or another version; distinguish the Java SE version from update numbers such as `27.0.1.1`. If an issue is implementation-dependent, also record the vendor, OS, and CPU architecture.
+2. **Read the corresponding section in Release Notes.** Identify whether the change affects language, libraries, security, tooling, or JVM. Also read Important Changes, Removed, Deprecated, Known Issues, and Differences Between Oracle JDK and OpenJDK if relevant.
+3. **Open the linked JEP.** Read the motivation, scope, limitations, alternatives, and status. A JEP explains the design; a JEP being proposed or accepted does not by itself prove the feature is included in a released JDK.
+4. **Cross-check normative specifications.** For language changes, read the JLS and Java Language Updates. For API changes, open the exact module and class in API Docs. For bytecode or runtime, read JVMS and Tool Specifications.
+5. **Check feature status.** Look for Preview, Incubator, Deprecated, or Removed labels; check which release introduced the feature and whether it continued changing in later releases.
+6. **Read compatibility notes and verify.** Classify risks as source, binary, or behavioral; use the target version's toolchain, check third-party libraries, and run tests on the target runtime.
 
-Nếu cần so sánh Java 25 với Java 26, hãy dùng phần API Specification có chú giải khác biệt (annotated API specification) và danh sách CSR đã được duyệt của release. Cách này giúp nhận ra chính xác API nào được thêm, đổi hoặc đánh dấu deprecation, thay vì chỉ dựa vào bản tóm tắt tính năng. [Ghi chú JDK 26](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html).
+If comparing Java 25 with Java 26, use the annotated API specification and the release's approved CSR list. This helps pinpoint exactly which APIs were added, changed, or deprecated rather than relying solely on feature summaries. [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html).
 
-## 3. Cách đọc một trang API Docs
+## 3. How to Read an API Docs Page
 
-Đừng dừng ở phần mô tả ngắn trong bảng Method Summary. Mở chi tiết của lớp và phương thức để kiểm tra toàn bộ điều kiện sử dụng.
+Do not stop at the short description in the Method Summary table. Open the class and method details to check every usage condition.
 
-1. **Module và package:** xác định API thuộc Java SE hay JDK, và module nào cần được ứng dụng đọc.
-2. **Khai báo và chữ ký:** xem kiểu trả về, generic type, modifier, tham số và interface được triển khai. Chữ ký cho biết cách gọi; phần mô tả mới cho biết ý nghĩa.
-3. **Mô tả hành vi:** đọc các điều kiện trước, kết quả, trạng thái sau lời gọi, trường hợp lỗi và giới hạn. Nếu có `Implementation Requirements`, đây là yêu cầu mà implementation phải đáp ứng.
-4. **Parameters, Returns và Throws:** xác minh ý nghĩa từng tham số, giá trị trả về và ngoại lệ được ném. Không tự giả định rằng một phương thức bất đồng bộ sẽ ném mọi lỗi trực tiếp tại điểm gọi; lỗi có thể được biểu diễn qua đối tượng kết quả bất đồng bộ.
-5. **Since:** cho biết API element được giới thiệu từ phiên bản nào. `Since: 26` không có nghĩa mọi runtime đang chạy ứng dụng đều là Java 26; nó chỉ cho biết mốc xuất hiện của element.
-6. **API Note và Implementation Note:** API Note cung cấp giải thích hoặc hướng dẫn. Implementation Note mô tả chi tiết của implementation được tài liệu nói đến; không tự nâng chi tiết đó thành cam kết chung cho mọi JDK.
-7. **Deprecated:** đọc lý do deprecate, phiên bản bắt đầu deprecate, có ý định loại bỏ hay không và API thay thế được đề xuất.
+1. **Module and package:** determine whether the API belongs to Java SE or the JDK, and which module the application needs to read.
+2. **Declaration and signature:** check return types, generic types, modifiers, parameters, and implemented interfaces. The signature tells you how to call it; the description tells you what it means.
+3. **Behavior description:** read preconditions, outcomes, post-call state, error cases, and constraints. If `Implementation Requirements` is present, these are requirements an implementation must satisfy.
+4. **Parameters, Returns, and Throws:** verify the meaning of each parameter, return value, and thrown exception. Do not assume an asynchronous method throws all errors directly at the call site; errors may be represented via an asynchronous result object.
+5. **Since:** indicates the version in which the API element was introduced. `Since: 26` does not mean every runtime running the application is Java 26; it only marks when the element appeared.
+6. **API Note and Implementation Note:** an API Note provides explanation or guidance. An Implementation Note describes details of the documented implementation; do not elevate those details into universal guarantees across all JDKs.
+7. **Deprecated:** read the deprecation reason, the version deprecation began, whether removal is intended, and the suggested replacement API.
 
-### Ví dụ: đọc API `HttpClient` và HTTP/3
+### Example: Reading the `HttpClient` API and HTTP/3
 
-Trong JDK 26, Release Notes nêu HTTP/3 cho HTTP Client API và liên kết tới JEP 517. Khi mở [`java.net.http.HttpClient`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html), hãy đọc phần mô tả lớp, builder, `HttpClient.Version`, các option và phần chọn protocol version.
+In JDK 26, Release Notes mention HTTP/3 for the HTTP Client API and link to JEP 517. When opening [`java.net.http.HttpClient`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html), read the class description, builder, `HttpClient.Version`, options, and protocol version selection sections.
 
-Tài liệu cho biết implementation mặc định hỗ trợ HTTP/1.1, HTTP/2 và HTTP/3. Tuy nhiên, HTTP/3 không tự động được chọn làm mặc định; ứng dụng phải đặt phiên bản ưu tiên hoặc option phù hợp. HTTP/3 chỉ dùng với URI scheme `https`, và implementation mặc định không dùng HTTP/3 khi có proxy. Cấu hình `SSLContext` hoặc `SSLParameters` cũng có thể khiến client không hỗ trợ HTTP/3 và phát sinh `UnsupportedProtocolVersionException`.
+The documentation states that the default implementation supports HTTP/1.1, HTTP/2, and HTTP/3. However, HTTP/3 is not selected automatically as the default; the application must set the preferred version or appropriate option. HTTP/3 is only used with the `https` URI scheme, and the default implementation does not use HTTP/3 when a proxy is present. Custom `SSLContext` or `SSLParameters` configurations can also prevent the client from supporting HTTP/3 and cause `UnsupportedProtocolVersionException`.
 
-Đây là cách đọc một hợp đồng API có ích: tách riêng việc API có khả năng hỗ trợ protocol, cách yêu cầu protocol, điều kiện mạng/TLS và hành vi khi implementation không đáp ứng. Câu “Java 26 hỗ trợ HTTP/3” không đồng nghĩa mọi request sẽ luôn chạy bằng HTTP/3. Khi triển khai, cần kiểm tra server, proxy, TLS, cấu hình client và protocol thực tế trên môi trường đích.
+This is how to read an API contract productively: separate whether the API is capable of supporting a protocol, how to request the protocol, network/TLS conditions, and behavior when the implementation cannot fulfill the request. The statement "Java 26 supports HTTP/3" does not mean every request will always run over HTTP/3. When deploying, inspect the server, proxy, TLS, client configuration, and actual protocol in the target environment.
 
-### Đọc nhãn `@since` và `@Deprecated`
+### Reading `@since` and `@Deprecated` Tags
 
-`@since` cho biết mốc API được giới thiệu. Với API bị deprecate, đọc cả annotation `@Deprecated` và phần mô tả `@deprecated` trong Javadoc:
+`@since` indicates the release milestone when the API was introduced. For deprecated APIs, read both the `@Deprecated` annotation and the `@deprecated` Javadoc section:
 
 ```java
 @Deprecated(since = "26", forRemoval = true)
 public void oldOperation() { }
 ```
 
-- `since` cho biết phiên bản mà element được đánh dấu deprecated.
-- `forRemoval = true` thể hiện ý định loại bỏ element trong một phiên bản tương lai; hãy lên kế hoạch chuyển đổi.
-- `forRemoval = false` vẫn có nghĩa không nên dùng API đó cho mã mới, nhưng tại thời điểm đánh dấu chưa có ý định loại bỏ cụ thể.
-- Phần `@deprecated` nên giải thích lý do và chỉ ra API thay thế. Đọc kỹ khác biệt ngữ nghĩa trước khi thay thế, vì API mới có thể không tương đương hoàn toàn.
+- `since` indicates the version in which the element was marked deprecated.
+- `forRemoval = true` expresses intent to remove the element in a future release; plan a migration.
+- `forRemoval = false` still means the API should not be used in new code, though at the time of marking there is no specific intent to remove it.
+- The `@deprecated` text should explain the reason and point to a replacement API. Read semantic differences carefully before switching, as the new API may not be a drop-in equivalent.
 
-Deprecated không có nghĩa API đã bị xóa ở release hiện tại. Muốn biết API còn tồn tại hay đã bị loại bỏ, hãy kiểm tra API Docs và mục Removed APIs trong Release Notes của phiên bản đích. [Tài liệu `Deprecated`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Deprecated.html).
+Deprecated does not mean the API has already been deleted in the current release. To see whether an API still exists or has been removed, check the API Docs and the Removed APIs section in the target version's Release Notes. [`Deprecated` Documentation](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Deprecated.html).
 
-## 4. Phân biệt tính năng chính thức, Preview và Incubator
+## 4. Distinguishing Standard, Preview, and Incubator Features
 
-Đây là bước bắt buộc khi học các tính năng mới của Java 26. Một tính năng có thể được giới thiệu trong release notes nhưng vẫn chưa phải API hoặc cú pháp ổn định.
+This is a mandatory step when learning new Java 26 features. A feature may be highlighted in release notes yet still not be a stable API or syntax.
 
-| Trạng thái | Ý nghĩa | Cách sử dụng và quyết định |
+| Status | Meaning | Usage and Decision |
 |---|---|---|
-| **Final / Permanent** | Đã trở thành một phần ổn định của đặc tả hoặc API ở release tương ứng. | Dùng theo hợp đồng được mô tả; vẫn phải kiểm tra yêu cầu runtime và tương thích như mọi API khác. |
-| **Preview** | Đã được đặc tả và triển khai để lấy phản hồi, nhưng còn tạm thời; có thể thay đổi, tiếp tục preview hoặc bị rút lại. | Phải bật preview khi biên dịch và chạy bằng đúng release. Chỉ dùng khi chấp nhận rủi ro thay đổi và có kế hoạch chuyển đổi. |
-| **Incubator** | API hoặc công cụ thử nghiệm được cung cấp qua module/package riêng của JDK. | Thường cần thêm module tường minh, API có thể thay đổi đáng kể hoặc bị bỏ; cô lập việc sử dụng và tránh tạo phụ thuộc lâu dài. |
-| **Deprecated** | API vẫn có thể dùng nhưng đã bị khuyến cáo không nên dùng. | Đọc lý do, API thay thế và `forRemoval`; xử lý cảnh báo trước khi nâng cấp tiếp. |
-| **Removed** | API, công cụ hoặc tùy chọn đã bị loại khỏi release. | Tìm hướng thay thế trong Release Notes và Migration Guide; mã nguồn hoặc lệnh khởi động còn phụ thuộc có thể không biên dịch hoặc khởi chạy được. |
+| **Final / Permanent** | Has become a stable part of the specification or API in the corresponding release. | Use per the documented contract; still check runtime requirements and compatibility like any API. |
+| **Preview** | Specified and implemented for feedback, yet still provisional; may change, continue previewing, or be withdrawn. | Must enable preview at compile time and runtime using the exact release. Only use if accepting change risk and having a migration plan. |
+| **Incubator** | Experimental API or tool provided via a separate JDK module/package. | Usually requires explicitly adding the module; the API may change significantly or be dropped; isolate usage and avoid long-term dependencies. |
+| **Deprecated** | API still works but is discouraged from use. | Read the reason, replacement API, and `forRemoval`; address warnings before the next upgrade. |
+| **Removed** | API, tool, or option has been deleted from the release. | Look up replacements in Release Notes and Migration Guide; source code or startup commands still depending on it may fail to compile or launch. |
 
-Preview và incubator là hai trạng thái khác nhau. Preview có thể là tính năng ngôn ngữ, VM hoặc API; trạng thái và giới hạn của nó được ghi trong tài liệu release. Incubator thường được nhận diện qua module riêng, ví dụ `jdk.incubator.vector`. Không dùng `--enable-preview` như một cách bật mọi tính năng thử nghiệm: incubator module có cơ chế module riêng và thường cần `--add-modules`.
+Preview and incubator are two distinct statuses. Preview can be a language, VM, or API feature; its status and limits are documented in release documentation. Incubator is usually identified by a separate module, such as `jdk.incubator.vector`. Do not use `--enable-preview` as a catch-all toggle for all experimental features: incubator modules have their own module mechanism and typically require `--add-modules`.
 
-### Preview gắn với release
+### Preview Is Tied to a Release
 
-Với tính năng preview của Java 26, dùng `javac` của JDK 26 và bật preview khi biên dịch; khi chạy cũng phải bật preview trên JDK 26:
+For a Java 26 preview feature, use JDK 26's `javac` and enable preview during compilation; when running, also enable preview on JDK 26:
 
 ```bash
-# Biên dịch mã dùng preview feature của Java 26
+# Compile code using a Java 26 preview feature
 javac --release 26 --enable-preview -d out src/example/Main.java
 
-# Chạy bằng JDK 26 và bật preview
+# Run with JDK 26 and enable preview
 java --enable-preview -cp out example.Main
 ```
 
-Hai bước phải cùng bật preview. Class file sử dụng preview feature bị gắn với release đã biên dịch; JVM của release khác không được phép nạp class file preview đó, kể cả khi runtime mới cũng bật preview. Do đó, bytecode dùng preview của Java 26 không phải một artifact có thể chuyển nguyên trạng sang Java 27. Muốn thử lại trên Java 27, hãy biên dịch lại bằng JDK 27 và kiểm tra phiên bản preview mới của tính năng.
+Both steps must enable preview. A class file using a preview feature is bound to the release it was compiled for; a JVM of a different release is not permitted to load that preview class file, even if the newer runtime also enables preview. Consequently, bytecode using Java 26 preview features is not an artifact that can be carried over as-is to Java 27. To try it again on Java 27, recompile using JDK 27 and check the feature's new preview version.
 
-Ví dụ, Primitive Types in Patterns, `instanceof`, and `switch` là **preview lần thứ tư** trong Java 26 (JEP 530). Sang Java 27, tính năng này vẫn là preview lần thứ năm (JEP 532). Đây là bằng chứng thực tế rằng số lần preview không phải nhãn trang trí: thiết kế và quy tắc có thể tiếp tục thay đổi giữa các release. [Java Language Changes Summary 26](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-summary.html) · [Java Language Changes Summary 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html) · [JVMS 26, phần Preview Features](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-1.html).
+For instance, Primitive Types in Patterns, `instanceof`, and `switch` is **fourth preview** in Java 26 (JEP 530). In Java 27, this feature remains fifth preview (JEP 532). This is concrete proof that preview round counts are not decorative labels: design and rules can continue evolving between releases. [Java Language Changes Summary 26](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-summary.html) · [Java Language Changes Summary 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html) · [JVMS 26, Preview Features section](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-1.html).
 
-### Incubator module và Vector API
+### Incubator Modules and the Vector API
 
-Vector API của Java 26 là **Incubator lần thứ mười một** (JEP 529), được cung cấp trong module `jdk.incubator.vector`. Trong Java 27, API tiếp tục là **Incubator lần thứ mười hai** (JEP 537). Vì đây là module incubator, hãy kiểm tra đúng API Docs của release, thêm module khi biên dịch/chạy và cô lập phần mã phụ thuộc vào nó. Không xem việc module có mặt trong JDK API Docs là bằng chứng rằng nó đã trở thành Java SE API ổn định.
+Java 26's Vector API is **Eleventh Incubator** (JEP 529), delivered in the `jdk.incubator.vector` module. In Java 27, the API continues as **Twelfth Incubator** (JEP 537). Because this is an incubator module, check the exact release's API Docs, add the module when compiling/running, and isolate code that depends on it. Do not treat the module's presence in JDK API Docs as proof that it has become a stable Java SE API.
 
 ```bash
-# Ví dụ cấu hình module incubator cho JDK 26
+# Example incubator module configuration for JDK 26
 javac --release 26 --add-modules jdk.incubator.vector -d out src/example/VectorDemo.java
 java --add-modules jdk.incubator.vector -cp out example.VectorDemo
 ```
 
-Khi cân nhắc sử dụng lâu dài, hãy kiểm tra lại trạng thái ở release hiện hành, xem thay đổi API giữa các release và đánh giá xem có thể thay thế bằng API chuẩn hoặc triển khai riêng hay không. [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html) · [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html).
+When considering long-term usage, re-check its status in the current release, inspect API changes between releases, and evaluate whether it can be replaced with a standard API or a custom implementation. [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html) · [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html).
 
-### Một số ví dụ trạng thái trong Java 26 và Java 27
+### Selected Status Examples in Java 26 and Java 27
 
-| Chủ đề | Trạng thái trong Java 26 | Trạng thái trong Java 27 | Điều cần rút ra |
+| Topic | Status in Java 26 | Status in Java 27 | Takeaway |
 |---|---|---|---|
-| HTTP/3 trong HTTP Client API | API được bổ sung cho `java.net.http`; release notes không đánh dấu là preview. | API tiếp tục có trong tài liệu Java 27. | Đây là API Java SE; vẫn phải đọc điều kiện chọn protocol, TLS và proxy trong API Docs. |
-| Primitive types trong patterns, `instanceof`, `switch` | Preview lần thứ tư. | Preview lần thứ năm. | Chưa phải cú pháp ổn định; phải bật preview và biên dịch lại theo release. |
-| Structured Concurrency | Preview API lần thứ sáu. | Preview API lần thứ bảy. | Chưa nên xem API là hợp đồng ổn định giữa các release. |
-| Vector API | Incubator lần thứ mười một trong `jdk.incubator.vector`. | Incubator lần thứ mười hai. | Đây là JDK incubator module, cần kiểm tra thay đổi API và module khi nâng cấp. |
-| PEM Encodings of Cryptographic Objects | Preview API lần thứ hai. | Preview API lần thứ ba. | Với API bảo mật preview, phải kiểm tra cả trạng thái tính năng lẫn chính sách bảo mật của runtime triển khai. |
+| HTTP/3 in HTTP Client API | API added to `java.net.http`; release notes do not mark it preview. | API remains in Java 27 documentation. | This is a Java SE API; still read protocol selection, TLS, and proxy conditions in API Docs. |
+| Primitive types in patterns, `instanceof`, `switch` | Fourth preview. | Fifth preview. | Not yet stable syntax; must enable preview and recompile per release. |
+| Structured Concurrency | Sixth preview API. | Seventh preview API. | Should not treat the API as a stable contract across releases. |
+| Vector API | Eleventh incubator in `jdk.incubator.vector`. | Twelfth incubator. | This is a JDK incubator module; check API and module changes when upgrading. |
+| PEM Encodings of Cryptographic Objects | Second preview API. | Third preview API. | For preview security APIs, verify both feature status and the deployed runtime's security policy. |
 
-Bảng này ghi rõ release để tránh hiểu nhầm trạng thái của một tính năng ở Java 26 là trạng thái của Java hiện hành. Trước khi chọn API cho dự án, luôn mở release notes và API Docs của đúng JDK mục tiêu.
+This table explicitly specifies releases to avoid mistaking a feature's status in Java 26 for its status in current Java. Before choosing an API for a project, always open the Release Notes and API Docs of the exact target JDK.
 
-## 5. Đọc ghi chú tương thích khi nâng cấp
+## 5. Reading Compatibility Notes When Upgrading
 
-Release Notes của JDK 26 phân biệt ba loại tương thích chính:
+JDK 26 Release Notes distinguish three main types of compatibility:
 
-| Loại tương thích | Câu hỏi cần trả lời | Ví dụ rủi ro |
+| Compatibility Kind | Question to Answer | Risk Example |
 |---|---|---|
-| **Source compatibility** | Mã nguồn cũ có biên dịch được mà không cần sửa không? | Một khai báo hoặc cách gọi API không còn hợp lệ với compiler mới. |
-| **Binary compatibility** | Class file đã biên dịch có thể liên kết với thư viện/runtime mới mà không lỗi không? | Một phương thức hoặc kiểu mà bytecode tham chiếu đã bị loại bỏ hoặc thay đổi không tương thích. |
-| **Behavioral compatibility** | Chương trình có giữ nguyên ý nghĩa và kết quả khi chạy không? | Chương trình vẫn biên dịch và liên kết, nhưng kết quả định dạng ngày/tiền tệ, lựa chọn protocol hoặc hành vi mặc định thay đổi. |
+| **Source compatibility** | Does existing source code still compile without modifications? | A declaration or API call is no longer valid under the new compiler. |
+| **Binary compatibility** | Can compiled class files link against the new libraries/runtime without errors? | A method or type referenced by bytecode has been removed or changed incompatibly. |
+| **Behavioral compatibility** | Does the program preserve the same meaning and runtime results? | The program still compiles and links, yet date/currency formatting results, protocol selection, or default behaviors change. |
 
-Một lần nâng cấp có thể giữ được source compatibility nhưng vẫn có behavioral change. Vì vậy, “biên dịch thành công” không đủ để kết luận ứng dụng đã tương thích. Cần chạy test tích hợp và kiểm tra hành vi thực tế. [JDK 26 Release Notes — Kinds of Compatibility](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html).
+An upgrade can preserve source compatibility while still introducing behavioral changes. Therefore, "compiles successfully" is not enough to conclude an application is compatible. You must run integration tests and verify actual behavior. [JDK 26 Release Notes — Kinds of Compatibility](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html).
 
-### Những mục cần rà soát trong Release Notes
+### Sections to Review in Release Notes
 
-- **Major New Functionality / New Features:** hiểu tính năng mới và giới hạn sử dụng.
-- **Important Changes and Information:** tìm thay đổi mặc định, hành vi thư viện, JVM và bảo mật có thể tác động dù không đổi chữ ký API.
-- **Removed Features and Options:** kiểm tra API, công cụ, module hoặc tùy chọn JVM đã bị xóa.
-- **Deprecated Features and Options:** xác định phần nào cần thay thế trước một lần nâng cấp tiếp theo.
-- **Known Issues:** kiểm tra lỗi đã biết có liên quan tới hệ điều hành, kiến trúc, GC, TLS hoặc thư viện đang dùng.
-- **Differences Between Oracle JDK and OpenJDK:** xác minh khác biệt implementation nếu hệ thống dùng nhiều bản phân phối.
-- **Security Updates:** kiểm tra bản vá, thuật toán, chứng thư, TLS và security properties theo chính sách triển khai.
+- **Major New Functionality / New Features:** understand new features and usage limits.
+- **Important Changes and Information:** look for default changes, library, JVM, and security behaviors that may have an impact even without changing API signatures.
+- **Removed Features and Options:** check APIs, tools, modules, or JVM flags that have been deleted.
+- **Deprecated Features and Options:** identify what needs to be replaced before a subsequent upgrade.
+- **Known Issues:** check known bugs relevant to your OS, architecture, GC, TLS, or libraries in use.
+- **Differences Between Oracle JDK and OpenJDK:** verify implementation differences if the system uses multiple distributions.
+- **Security Updates:** review patches, algorithms, certificates, TLS, and security properties against deployment policy.
 
-Với thay đổi API, đối chiếu API diff và CSR. Với thay đổi hành vi hoặc tùy chọn JVM, đọc phần ghi chú chi tiết và hướng dẫn migration. Nếu nâng cấp qua nhiều feature release, đọc release notes của từng release trung gian; không chỉ so sánh phiên bản ban đầu với phiên bản cuối.
+For API changes, inspect the API diff and CSR. For behavioral or JVM option changes, read detailed notes and migration guides. When upgrading across multiple feature releases, read the release notes of every intermediate release; do not compare only the starting version with the final version.
 
-### Dùng Migration Guide và công cụ kiểm tra
+### Using the Migration Guide and Verification Tools
 
-Migration Guide đưa ra quy trình thực tế: chạy ứng dụng trên JDK đích, cập nhật thư viện/công cụ, biên dịch lại khi cần, phân tích phụ thuộc và kiểm tra test. Với JDK hiện đại, dùng `--release` để chỉ định phiên bản Java mà sản phẩm cần hỗ trợ:
+The Migration Guide outlines a practical workflow: run the application on the target JDK, update libraries/tools, recompile when needed, analyze dependencies, and verify tests. On modern JDKs, use `--release` to specify the Java version the product needs to support:
 
 ```bash
-# Biên dịch bằng JDK mới nhưng giới hạn ngôn ngữ, bytecode và API theo Java 26
+# Compile with a newer JDK while restricting language, bytecode, and APIs to Java 26
 javac --release 26 -d out src/example/Main.java
 ```
 
-`--release 26` giúp compiler kiểm tra mã theo quy tắc ngôn ngữ, class file và API của Java 26. Nó không kiểm tra thay cho bạn các thư viện bên thứ ba, hành vi khi chạy, cấu hình hệ điều hành hoặc sự khác biệt giữa các nhà cung cấp JDK. Không dùng riêng một tùy chọn tạo bytecode cũ để kết luận API tương thích; cần giới hạn cả API nền tảng theo release mục tiêu.
+`--release 26` tells the compiler to validate code against Java 26 language rules, class file format, and APIs. It does not check third-party libraries, runtime behavior, OS configuration, or differences between JDK vendors for you. Do not rely solely on an older bytecode target flag to conclude API compatibility; platform APIs must also be bounded to the target release.
 
-Dùng `jdeps` để phát hiện phụ thuộc tới API nội bộ của JDK:
+Use `jdeps` to detect dependencies on internal JDK APIs:
 
 ```bash
 jdeps -jdkinternals application.jar
 ```
 
-Nếu kết quả cho thấy phụ thuộc vào internal APIs, tìm API được hỗ trợ thay thế và loại bỏ phụ thuộc đó. `jdeps` là phân tích tĩnh nên không phát hiện đầy đủ trường hợp truy cập bằng reflection; cần kết hợp kiểm tra mã nguồn, cấu hình và test runtime. Migration Guide cũng khuyến nghị nâng cấp thư viện, plugin build và IDE lên phiên bản hỗ trợ JDK mục tiêu.
+If results reveal dependencies on internal APIs, find supported replacement APIs and remove those dependencies. `jdeps` is static analysis and does not catch all cases accessed via reflection; combine it with source code inspection, configuration review, and runtime testing. The Migration Guide also recommends upgrading libraries, build plugins, and IDEs to versions supporting the target JDK.
 
-Đối với tính năng preview, `--release` phải khớp release của preview và `--enable-preview` cần có ở cả compile lẫn runtime. Đối với incubator module, kiểm tra tên module và dùng `--add-modules` theo tài liệu của release đó. Đừng đưa cờ preview hoặc incubator vào cấu hình production chỉ để làm cho build qua; trước tiên phải quyết định rõ việc chấp nhận API chưa ổn định và cách quản lý rủi ro.
+For preview features, `--release` must match the preview's release and `--enable-preview` must be present at both compile time and runtime. For incubator modules, check the module name and use `--add-modules` per that release's documentation. Do not put preview or incubator flags into production configs just to make a build pass; first make an explicit decision on accepting an unstable API and how to manage its risk.
 
-## 6. Kiểm chứng theo từng nhóm chủ đề của Java 26
+## 6. Verifying Each Topic Group in Java 26
 
-Khi đọc các cải tiến được giới thiệu trong module Java 26, hãy áp dụng đúng bộ tài liệu cho từng nhóm:
+When reading the improvements introduced in the Java 26 module, apply the appropriate documentation set for each group:
 
-- **HTTP và mạng:** đọc Release Notes, JEP liên quan, API Docs của `java.net.http`, phần protocol selection, TLS, proxy, timeout, cancellation và xử lý response body. Kiểm tra bằng server và mạng tương tự môi trường thật.
-- **Pattern matching:** đọc Java Language Updates và JLS của đúng release; kiểm tra bảng Preview Features trước khi dùng primitive patterns. Các pattern đã final ở release trước vẫn có thể dùng mà không bật preview; phần primitive patterns của Java 26 vẫn cần bật preview.
-- **Structured Concurrency:** đọc JEP và API Docs của preview API, chú ý vòng đời task, cancellation, exception, shutdown và giới hạn của từng preview. Không suy luận rằng API ở lần preview thứ sáu có chữ ký giống lần thứ bảy.
-- **Vector API:** đọc module `jdk.incubator.vector`, điều kiện module và tài liệu kiến trúc CPU. Đo hiệu năng trên workload thực tế; khả năng vector hóa và lợi ích phụ thuộc phần cứng, dữ liệu và cách viết phép tính.
-- **Bảo mật:** đọc Release Notes, Security Updates, API Docs và tài liệu thuật toán/thuộc tính bảo mật. Kiểm thử handshake TLS, trust store, chứng thư, provider và cấu hình triển khai; không suy luận một thuật toán được hỗ trợ đồng nghĩa nó được bật trong mọi cấu hình.
-- **Tối ưu JVM:** đọc ghi chú thay đổi GC, JIT, AOT, class loading và tùy chọn VM. Đối chiếu cờ JVM đang dùng với danh sách obsolete/removed; đo bằng workload đại diện, cùng cấu hình heap, GC, CPU và dữ liệu. Một mô tả tối ưu trong release notes là thông tin về thay đổi, không phải cam kết ứng dụng sẽ nhanh hơn trong mọi môi trường.
+- **HTTP and networking:** read Release Notes, related JEPs, `java.net.http` API Docs, protocol selection, TLS, proxy, timeouts, cancellation, and response body handling. Test with servers and networks resembling the real environment.
+- **Pattern matching:** read Java Language Updates and the JLS for the exact release; check the Preview Features table before using primitive patterns. Patterns finalized in earlier releases can still be used without enabling preview; Java 26's primitive patterns still require enabling preview.
+- **Structured Concurrency:** read the JEP and preview API Docs, paying attention to task lifecycle, cancellation, exceptions, shutdown, and per-preview limits. Do not assume the sixth preview API has the same signatures as the seventh.
+- **Vector API:** read the `jdk.incubator.vector` module, module requirements, and CPU architecture documentation. Measure performance on real workloads; vectorization capability and gains depend on hardware, data, and how operations are written.
+- **Security:** read Release Notes, Security Updates, API Docs, and algorithm/security property documentation. Test TLS handshakes, trust stores, certificates, providers, and deployment configurations; do not assume a supported algorithm means it is enabled in every configuration.
+- **JVM optimizations:** read notes on GC, JIT, AOT, class loading, and VM flags. Cross-check active JVM flags against the obsolete/removed list; measure with representative workloads under the same heap, GC, CPU, and data settings. An optimization description in release notes is information about a change, not a guarantee that the application will be faster in every environment.
 
-Với các thay đổi hiệu năng, ghi lại số liệu trước và sau nâng cấp: throughput, latency theo percentile, CPU, heap, allocation, pause time và thời gian khởi động. Dùng công cụ quan sát như JDK Flight Recorder khi phù hợp. Tránh thay đổi đồng thời JDK, GC flags, thư viện và tải thử nghiệm vì sẽ khó xác định nguyên nhân của chênh lệch.
+For performance changes, record metrics before and after upgrading: throughput, percentile latency, CPU, heap, allocation, pause times, and startup duration. Use observability tools like JDK Flight Recorder where appropriate. Avoid changing JDK, GC flags, libraries, and test load simultaneously, as it becomes difficult to isolate the cause of differences.
 
-## 7. Checklist trước khi chấp nhận một API hoặc nâng cấp JDK
+## 7. Checklist Before Adopting an API or Upgrading the JDK
 
-- [ ] Đã ghi rõ Java SE/JDK release, số bản cập nhật, nhà cung cấp, hệ điều hành và kiến trúc triển khai.
-- [ ] Đã mở tài liệu có version trùng với release cần xác minh.
-- [ ] Đã xác định nguồn phù hợp: JLS, JVMS, Java SE API, JDK API, Tool Specification, JEP hay Release Notes.
-- [ ] Đã kiểm tra module/package để biết API thuộc Java SE hay JDK-specific.
-- [ ] Đã xác minh trạng thái Final, Preview, Incubator, Deprecated hoặc Removed.
-- [ ] Nếu là Preview, đã dùng đúng JDK release và bật preview khi biên dịch lẫn chạy.
-- [ ] Nếu là Incubator, đã kiểm tra module, cờ module và thay đổi giữa các release.
-- [ ] Đã đọc mô tả chi tiết, `Since`, `Throws`, API Note, Implementation Note và thông tin deprecation của API liên quan.
-- [ ] Đã phân loại rủi ro source, binary và behavioral; đã đọc các mục Removed, Deprecated, Known Issues và Security Updates.
-- [ ] Đã biên dịch theo phiên bản mục tiêu bằng `--release`, kiểm tra internal API bằng `jdeps` và cập nhật thư viện/công cụ.
-- [ ] Đã chạy test tích hợp, test bảo mật và benchmark phù hợp trên runtime gần với môi trường triển khai.
-- [ ] Đã xác nhận JDK mục tiêu còn được nhà cung cấp hỗ trợ và đã có kế hoạch cập nhật bản vá bảo mật.
+- [ ] Recorded the exact Java SE/JDK release, update number, vendor, OS, and deployment architecture.
+- [ ] Opened documentation matching the exact release being verified.
+- [ ] Identified the appropriate source: JLS, JVMS, Java SE API, JDK API, Tool Specification, JEP, or Release Notes.
+- [ ] Checked module/package to see whether the API is Java SE or JDK-specific.
+- [ ] Verified status as Final, Preview, Incubator, Deprecated, or Removed.
+- [ ] If Preview, used the exact JDK release and enabled preview at both compile time and runtime.
+- [ ] If Incubator, checked the module, module flags, and changes across releases.
+- [ ] Read detailed descriptions, `Since`, `Throws`, API Note, Implementation Note, and deprecation info for relevant APIs.
+- [ ] Classified source, binary, and behavioral risks; read Removed, Deprecated, Known Issues, and Security Updates sections.
+- [ ] Compiled against the target version using `--release`, checked internal APIs with `jdeps`, and updated libraries/tools.
+- [ ] Ran integration tests, security tests, and relevant benchmarks on a runtime close to the deployment environment.
+- [ ] Confirmed the target JDK is still vendor-supported and has a security patch update plan.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java SE 26 & JDK 26 Specifications](https://docs.oracle.com/en/java/javase/26/docs/specs/index.html)
 - [Java Language Specification — Java SE 26](https://docs.oracle.com/javase/specs/jls/se26/html/)
@@ -231,4 +231,4 @@ Với các thay đổi hiệu năng, ghi lại số liệu trước và sau nân
 - [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
 - [JDK Releases and Support Timeline](https://ops.java/releases/?lang=en)
 
-*Cập nhật nội dung: 27-11-2026. Trạng thái tính năng và chính sách hỗ trợ có thể thay đổi theo release hoặc nhà cung cấp; hãy kiểm tra lại tài liệu phiên bản đích trước khi triển khai.*
+*Content updated: 2026-11-27. Feature statuses and support policies may change by release or vendor; re-verify the target version's documentation before deploying.*

@@ -1,80 +1,80 @@
-# Kiểm thử dữ liệu cắt cụt, dữ liệu hỏng và đầu ra lớn khi nén/giải nén (Java 11+)
+# Testing Truncated Data, Corrupt Data, and Oversized Output in Compression/Decompression (Java 11+)
 
-## 1. Vì sao phải kiểm thử ba nhóm tình huống này?
+## 1. Why Test These Three Failure Scenarios?
 
-Khi làm việc với **buffer và nén** trong Java, một luồng nén có thể đến từ tệp, mạng, upload của người dùng hoặc bộ nhớ. Đầu vào không phải lúc nào cũng đầy đủ, hợp lệ hay có kích thước giải nén nhỏ như người viết chương trình dự đoán.
+When working with **buffers and compression** in Java, a compressed stream can come from files, networks, user uploads, or memory. Input is not always complete, valid, or as small upon decompression as the programmer expects.
 
-Ba nhóm lỗi cần kiểm tra riêng:
+Three failure categories need dedicated tests:
 
-1. **Dữ liệu cắt cụt (*truncated*)**: các byte cuối bị mất, luồng bị ngắt giữa chừng, thiếu payload hoặc thiếu phần kiểm tra tính toàn vẹn. Một phần dữ liệu đầu ra có thể đã được đọc trước khi lỗi xuất hiện.
-2. **Dữ liệu hỏng (*corrupt*)**: header sai định dạng, bit trong payload bị thay đổi, checksum/trailer sai hoặc dữ liệu không tuân thủ định dạng nén.
-3. **Đầu ra quá lớn (*oversized decompressed output*)**: dữ liệu nén ban đầu rất nhỏ nhưng giải nén thành nhiều MB/GB. Nếu đọc hết vào bộ nhớ hoặc ghi không kiểm soát, chương trình có thể hết RAM, hết đĩa hoặc bị tấn công *decompression bomb*.
+1. **Truncated data**: trailing bytes are lost, the stream is cut mid-way, or payload/integrity trailer is missing. Part of the output may already have been read before the error surfaces.
+2. **Corrupt data**: malformed header, flipped bits in the payload, invalid checksum/trailer, or data violating the compression format.
+3. **Oversized decompressed output**: compressed input starts tiny yet expands into many MB or GB. Reading everything into memory or writing unchecked can exhaust RAM, fill disks, or enable a *decompression bomb* attack.
 
-**Mục tiêu kiểm thử** không chỉ là “chương trình có ném exception hay không”, mà còn là:
+**The goal of testing** is not merely "does the program throw an exception?", but also to ensure:
 
-- Dữ liệu hợp lệ được giải nén chính xác, kể cả nội dung rỗng.
-- Đầu vào cắt cụt/hỏng được từ chối ở vị trí phù hợp, không bị coi là thành công.
-- Kích thước **sau giải nén** được kiểm soát trong lúc đọc từng khối, trước khi chấp nhận hoặc lưu thêm dữ liệu vượt ngưỡng.
-- Tài nguyên I/O được đóng dù kiểm thử thất bại.
-- Phần dữ liệu giải nén chưa xác thực hoàn toàn không bị công bố như một kết quả hợp lệ.
-- Kiểm thử có thể lặp lại, không phụ thuộc thông báo lỗi riêng của một bản JDK.
+- Valid data decompresses accurately, including empty content.
+- Truncated or corrupt inputs are rejected at the proper point rather than treated as success.
+- **Decompressed** size is enforced incrementally while reading chunks, before accepting or writing excess data.
+- I/O resources are closed even when tests fail.
+- Partially decompressed, unverified data is never published as a valid result.
+- Tests are repeatable and do not depend on JDK-specific error message strings.
 
-Bài học dùng **`GZIPInputStream`/`GZIPOutputStream`** và **`byte[]`** làm ví dụ Java 11+. Đây là API hiện hành của `java.util.zip`, phù hợp để học kiểm thử một luồng GZIP. Với ZIP nhiều entry, cần thêm các kiểm tra riêng được nêu ở phần cuối.
+This lesson uses **`GZIPInputStream`/`GZIPOutputStream`** and **`byte[]`** as Java 11+ examples. These are the standard current APIs in `java.util.zip`, well suited for learning how to test a GZIP stream. For multi-entry ZIP archives, additional checks noted at the end are required.
 
-## 2. Hiểu đường đi dữ liệu và vị trí xảy ra lỗi
+## 2. Understanding the Data Flow and Where Failures Occur
 
-Dòng chảy đơn giản:
+Simplified flow:
 
 ```text
-Byte nguồn đã nén (tệp/mạng/byte[])
+Compressed source bytes (file/network/byte[])
     |
     v
-GZIPInputStream -- đọc/giải nén theo từng khối --> byte[] buffer cố định
+GZIPInputStream -- read/decompress in chunks --> fixed byte[] buffer
     |                                               |
     |                                               v
-    |                                    Cộng dồn số byte giải nén
+    |                                    Accumulate decompressed byte count
     |                                               |
-    |                                  Kiểm tra ngưỡng trước khi ghi
+    |                                  Check threshold before writing
     |                                               |
     v                                               v
-Kiểm tra cấu trúc, checksum                 OutputStream đích hợp lệ
-và trạng thái kết thúc
+Validate structure, checksum                 Valid destination OutputStream
+and termination state
 ```
 
-Các điểm mấu chốt:
+Key points:
 
-- **`GZIPInputStream` giải nén dữ liệu byte**. Nó không tự áp dụng giới hạn tổng số byte đầu ra do ứng dụng lựa chọn; ứng dụng phải đếm.
-- Một `buffer` chỉ giới hạn kích thước **một khối đọc**, không giới hạn tổng đầu ra. Buffer `8192` byte có thể được dùng liên tục hàng triệu lần.
-- Với GZIP, luồng chứa header, phần dữ liệu nén DEFLATE và phần cuối có thông tin kiểm tra (CRC32 của dữ liệu giải nén và kích thước modulo \(2^{32}\)). Giải nén cần tiến đến cuối luồng để phát hiện các lỗi chỉ lộ ra khi kiểm tra đoạn cuối.
-- **CRC32 là kiểm tra lỗi vô tình, không phải xác thực mật mã**. Người có thể chủ động thay đổi nội dung có thể tạo luồng có CRC mới hợp lệ; muốn bảo vệ tính xác thực cần cơ chế như chữ ký số/MAC hoặc giao thức bảo mật phù hợp.
-- Đọc một vài byte đầu thành công **không đồng nghĩa** toàn bộ dữ liệu nén hợp lệ.
+- **`GZIPInputStream` decompresses bytes**. It does not enforce an application-chosen total output byte limit; the application must count bytes itself.
+- A `buffer` only limits **one read chunk**, not total output. An `8192`-byte buffer can be reused millions of times.
+- For GZIP, the stream holds a header, DEFLATE compressed payload, and a trailer containing verification fields (CRC32 of uncompressed data and uncompressed size modulo \(2^{32}\)). Decompression must reach the end of the stream to catch errors that only surface when verifying the trailer.
+- **CRC32 detects accidental corruption, not cryptographic tampering**. An adversary who modifies content can recompute a valid CRC for the altered stream; authenticity requires mechanisms such as digital signatures/MACs or an appropriate security protocol.
+- Successfully reading the first few bytes **does not mean** the entire compressed payload is valid.
 
-Trong các lệnh minh họa, ta dùng `try-with-resources` để đóng cả nguồn giải nén và buffer đích. Khi lỗi xuất hiện, Java vẫn thực hiện cơ chế đóng các tài nguyên đã mở.
+In the illustrative code, we use `try-with-resources` to close both the decompression source and destination buffer. When an error occurs, Java still closes all opened resources.
 
-## 3. Thiết kế ma trận kiểm thử
+## 3. Designing a Test Matrix
 
-| Ca kiểm thử | Cách tạo đầu vào | Kỳ vọng cần kiểm tra |
+| Test case | How to craft input | Expected behavior to verify |
 | --- | --- | --- |
-| Dữ liệu hợp lệ | Nén một `byte[]` đã biết bằng `GZIPOutputStream` và đóng luồng nén đầy đủ. | Giải nén xong, so sánh toàn bộ byte với bản gốc. |
-| Dữ liệu rỗng hợp lệ | Nén `new byte[0]` thành **một GZIP hợp lệ**. | Giải nén ra `byte[0]`, **không** coi đó là lỗi. |
-| Chạm đúng giới hạn | `maxOutputBytes == original.length`. | Thành công, không có lỗi vượt ngưỡng. |
-| Vượt giới hạn 1 byte | `maxOutputBytes == original.length - 1`. | Bị chặn bởi cơ chế giới hạn kích thước của ứng dụng. |
-| Cắt giữa luồng | Giữ một nửa mảng byte của luồng GZIP. | Bị từ chối; không trả về kết quả hợp lệ. |
-| Thiếu trailer | Bỏ vài byte cuối của luồng GZIP. | Bị từ chối khi giải nén/kiểm tra kết thúc. |
-| Hỏng header | Sửa một byte chữ ký GZIP. | Bị từ chối như đầu vào sai định dạng. |
-| Hỏng checksum | Sửa byte của CRC32 trong phần trailer. | Bị từ chối khi đọc đến vùng kiểm tra tính toàn vẹn. |
-| Dữ liệu nén nhỏ, đầu ra lớn | Nén một mảng lớn chứa nhiều ký tự lặp. | Phần giải nén vượt ngưỡng bị chặn dù byte nén rất ít. |
+| Valid data | Compress a known `byte[]` with `GZIPOutputStream` and close the stream completely. | Decompress completely and compare all bytes with the original. |
+| Valid empty data | Compress `new byte[0]` into **a valid GZIP stream**. | Decompresses to `byte[0]`, **not** treated as an error. |
+| Exact limit | `maxOutputBytes == original.length`. | Succeeds without exceeding the limit. |
+| Exceeds limit by 1 byte | `maxOutputBytes == original.length - 1`. | Blocked by the application's size-limiting check. |
+| Cut mid-stream | Keep half of the GZIP byte array. | Rejected; does not return a valid result. |
+| Missing trailer | Strip the last few bytes of the GZIP stream. | Rejected while reading/verifying stream end. |
+| Corrupt header | Flip one byte of the GZIP magic signature. | Rejected as malformed input. |
+| Corrupt checksum | Flip a CRC32 byte in the trailer. | Rejected when reaching the integrity verification section. |
+| Small compressed input, huge output | Compress a large array of repeated characters. | Decompression past the threshold is blocked despite tiny compressed input. |
 
-**Không nhầm hai tình huống rỗng:**
+**Do not confuse the two "empty" cases:**
 
-- `compress(new byte[0])` tạo một luồng GZIP **hợp lệ có cấu trúc**, giải nén ra 0 byte.
-- `new byte[0]` đưa thẳng vào `GZIPInputStream` **không phải một luồng GZIP hoàn chỉnh**. Đây là đầu vào thiếu header và có thể bị từ chối ngay khi khởi tạo.
+- `compress(new byte[0])` creates a **structurally valid** GZIP stream that decompresses to 0 bytes.
+- Passing `new byte[0]` straight to `GZIPInputStream` **is not a complete GZIP stream**. It lacks a header and can fail immediately upon construction.
 
-**Phân biệt cơ chế phát hiện:** đầu vào cắt cụt/hỏng thường tạo ra `IOException` (một số trường hợp là `EOFException` hoặc `ZipException`); còn kiểm tra kích thước của bài học sẽ **chủ động ném `IOException` với lý do của ứng dụng**. Không nên viết test đòi hỏi tất cả tình huống đều phát ra cùng một subtype hoặc nguyên văn thông báo của JDK.
+**Distinguish detection mechanisms:** truncated/corrupt input typically throws `IOException` (sometimes `EOFException` or `ZipException`), whereas our lesson's size guard **explicitly throws `IOException` with an application reason**. Avoid writing tests that require all failures to produce the exact same exception subtype or verbatim JDK message text.
 
-## 4. Viết hàm giải nén có giới hạn đầu ra
+## 4. Writing a Bounded Decompression Helper
 
-Hàm dưới đây sẽ được dùng trong chương trình hoàn chỉnh:
+The method below will be used in the complete program:
 
 ```java
 private static byte[] decompressLimited(byte[] compressed, long maxOutputBytes)
@@ -100,50 +100,50 @@ private static byte[] decompressLimited(byte[] compressed, long maxOutputBytes)
 }
 ```
 
-Đây là **phương thức minh họa bên trong lớp**, yêu cầu các import tương ứng. Phần chương trình ở mục 6 có tất cả import, lớp và `main` để chạy độc lập.
+This is an **illustrative method inside a class**, requiring the corresponding imports. The program in Section 6 contains all imports, class wrapper, and `main` to run standalone.
 
-Giải thích các quyết định:
+Explanation of design choices:
 
-1. **Đọc lặp đến `-1`:** đọc toàn bộ phần được cung cấp và đến kết thúc hợp lệ để thư viện có cơ hội kiểm tra trailer/checksum. Không trả về dữ liệu chỉ vì đã đọc được một khối.
-2. **Buffer cố định `8192` byte:** việc xử lý chia khối giúp không cần cấp phát buffer bằng toàn bộ kích thước nội dung chưa biết.
-3. **`long total`:** giảm nguy cơ tràn bộ đếm khi đo lượng byte tích lũy; trong mẫu có thể giới hạn nhỏ nhưng cách đếm phù hợp để mở rộng.
-4. **`n > maxOutputBytes - total`:** so sánh **trước** `output.write(...)`; tránh cộng `total + n` rồi mới kiểm tra, vốn có thể tràn số nếu đặt giới hạn rất lớn. Với `maxOutputBytes >= 0` và `total <= maxOutputBytes`, phép trừ an toàn.
-5. **Cho phép đúng ngưỡng:** `n == maxOutputBytes - total` vẫn hợp lệ. Một byte tiếp theo sẽ bị từ chối.
-6. **`ByteArrayOutputStream` chỉ dùng cho bài test quy mô kiểm soát:** nếu giải nén tệp rất lớn hoặc dữ liệu không tin cậy trong production, nên stream sang đích có giới hạn thay vì giữ toàn bộ byte trong RAM.
-7. **`try-with-resources`:** nguồn nén được đóng ngay cả khi sai định dạng hoặc vượt ngưỡng.
+1. **Loop until `-1`:** reads everything supplied up to valid completion so the library can verify the trailer/checksum. Never return success merely because one chunk succeeded.
+2. **Fixed `8192`-byte buffer:** chunked processing avoids allocating a buffer matching an unknown total payload size.
+3. **`long total`:** reduces counter overflow risk when measuring cumulative bytes; the sample cap is small, yet the counter scales properly.
+4. **`n > maxOutputBytes - total`:** checks **before** `output.write(...)`; avoids computing `total + n` first, which could overflow if `maxOutputBytes` is very large. Given `maxOutputBytes >= 0` and `total <= maxOutputBytes`, subtraction is safe.
+5. **Allows exact threshold:** `n == maxOutputBytes - total` remains valid. One additional byte will be rejected.
+6. **`ByteArrayOutputStream` is only for controlled-scale tests:** when decompressing huge files or untrusted data in production, stream to a bounded sink rather than holding all bytes in RAM.
+7. **`try-with-resources`:** the compressed source is closed even on format errors or limit violations.
 
-Điều cần nhớ: giới hạn này kiểm soát **tổng byte giải nén được chấp nhận vào đích**, không đảm bảo toàn bộ quá trình dùng đúng `maxOutputBytes` RAM. Input `byte[]`, buffer, trạng thái của bộ giải nén và `ByteArrayOutputStream` đều có bộ nhớ riêng; sản xuất thực tế cần áp dụng thêm giới hạn bộ nhớ/đầu vào.
+Keep in mind: this cap bounds **total decompressed bytes accepted into the destination**, not total RAM used across the entire process. Input `byte[]`, buffers, decompressor state, and `ByteArrayOutputStream` each consume their own memory; production systems must apply additional input and memory limits.
 
-## 5. Tạo dữ liệu lỗi một cách có kiểm soát
+## 5. Crafting Faulty Inputs Deterministically
 
-Không nên kiểm thử bằng tệp “bị hỏng ngẫu nhiên” mà không biết hỏng chỗ nào. Hãy tạo một luồng GZIP hợp lệ trước, sau đó **biến đổi đúng một đặc điểm**:
+Do not test with "randomly corrupted" files without knowing what was altered. Create a valid GZIP stream first, then **mutate one exact characteristic**:
 
-### 5.1. Cắt cụt dữ liệu
+### 5.1. Truncating data
 
 ```java
 byte[] cutMiddle = Arrays.copyOf(valid, valid.length / 2);
 byte[] cutTrailer = Arrays.copyOf(valid, valid.length - 4);
 ```
 
-Các đoạn này là **mảnh mã minh họa** sau khi đã có `valid`; chương trình đầy đủ nằm ở mục 6. Cắt giữa luồng giúp kiểm tra thiếu dữ liệu nén. Cắt phần đuôi kiểm tra lỗi khi không đủ trailer. Hai ca có thể được phát hiện ở **giai đoạn khác nhau**: lúc đọc DEFLATE hoặc lúc kiểm tra phần cuối.
+These are **illustrative snippets** assuming `valid` exists; the complete program is in Section 6. Cutting mid-stream tests missing compressed payload. Cutting the tail tests an incomplete trailer. Both cases may be detected at **different stages**: while reading DEFLATE blocks or while checking the trailer.
 
-Không chỉ cắt 1 byte ở một vị trí và kết luận mọi trường hợp cắt cụt đều được xử lý đúng. Những mức cắt phù hợp khác gồm: không có header, chỉ có header, cắt giữa payload, thiếu 1–8 byte cuối và luồng đến hết ngay sau một block.
+Do not merely chop off 1 byte at one position and assume all truncation cases are covered. Other useful cuts include: empty header, header only, mid-payload cut, missing final 1–8 bytes, and ending right after a block boundary.
 
-### 5.2. Sửa header và CRC một cách xác định
+### 5.2. Deterministically corrupting header and CRC
 
 ```java
 byte[] wrongHeader = valid.clone();
-wrongHeader[0] ^= 1; // Thay đổi byte đầu của chữ ký GZIP.
+wrongHeader[0] ^= 1; // Flip a bit in the first GZIP magic byte.
 
 byte[] wrongCrc = valid.clone();
-wrongCrc[valid.length - 8] ^= 1; // Byte đầu CRC32 ở trailer GZIP.
+wrongCrc[valid.length - 8] ^= 1; // First byte of CRC32 in the GZIP trailer.
 ```
 
-Đây là hai cách tạo lỗi độc lập và lặp lại được. Với **luồng GZIP do `GZIPOutputStream` tạo ra và đã đóng đầy đủ**, trailer 8 byte cuối gồm CRC32 (4 byte) và ISIZE (4 byte). Sửa một bit CRC sẽ khiến quá trình kiểm tra tính toàn vẹn bị lỗi khi đọc đủ luồng.
+These are two independent, reproducible fault injections. For a **GZIP stream created by `GZIPOutputStream` and closed properly**, the final 8-byte trailer consists of CRC32 (4 bytes) and ISIZE (4 bytes). Flipping a CRC bit causes the integrity check to fail once the stream reaches the end.
 
-Chú ý: việc sửa một byte bất kỳ ở giữa dữ liệu DEFLATE **không nhất thiết** tạo lỗi tại cùng một vị trí hoặc cùng một exception. Một thay đổi có thể làm giải nén thất bại ngay, hoặc chỉ gây sai checksum về cuối. Trong test, xác định trước vị trí thay đổi và **không cố khớp chính xác lỗi dạng chuỗi** do thư viện trả về.
+Note: flipping an arbitrary byte inside DEFLATE payload data **does not guarantee** failing at the same spot or with the same exception. One mutation might fail decompression immediately, while another only triggers a checksum mismatch near the end. In tests, choose deterministic mutation offsets and **avoid asserting exact error message strings** returned by the library.
 
-### 5.3. Tạo đầu ra lớn từ input nén nhỏ
+### 5.3. Generating large output from small compressed input
 
 ```java
 byte[] repeated = new byte[2_000_000];
@@ -151,13 +151,13 @@ Arrays.fill(repeated, (byte) 'A');
 byte[] compressedLarge = compress(repeated);
 ```
 
-Các byte lặp nén tốt, nên `compressedLarge` thường nhỏ hơn `repeated` rất nhiều. Nhưng giải nén vẫn tạo **2.000.000 byte**. Nếu giới hạn là **1.000.000 byte**, việc giải nén phải bị chặn.
+Repeated bytes compress tightly, so `compressedLarge` is typically far smaller than `repeated`. Yet decompression still yields **2,000,000 bytes**. With a limit of **1,000,000 bytes**, decompression must be blocked.
 
-Đây là dữ liệu test **có giới hạn và không nguy hiểm**. Không tạo khối nén cực lớn hoặc vô hạn để chứng minh một quy tắc đơn giản. Test bảo vệ tài nguyên nên đặt ngưỡng nhỏ, xác định và có thể chạy ổn định trong CI.
+This creates **bounded, harmless** test data. Never craft gigantic or multi-gigabyte bombs just to test a simple rule. Resource-guard tests should use small, deterministic thresholds that run reliably in CI.
 
-## 6. Chương trình Java 11+ hoàn chỉnh: tự kiểm thử các tình huống
+## 6. Complete Java 11+ Program: Self-Testing All Scenarios
 
-Lưu mã dưới đây vào tệp **`GzipRobustnessDemo.java`**. Chỉ sử dụng Java SE, không cần thư viện ngoài. Các hàm `assertRejected` và `assertLimited` ném `AssertionError` nếu kết quả **khác điều kiện mong đợi**, nên lệnh chạy sẽ thất bại khi một trường hợp kiểm thử bị lỗi.
+Save the code below into **`GzipRobustnessDemo.java`**. It uses only Java SE with no external libraries. `assertRejected` and `assertLimited` throw `AssertionError` if results **deviate from expectations**, so execution fails if any test case breaks.
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -261,14 +261,14 @@ public class GzipRobustnessDemo {
 }
 ```
 
-Biên dịch với JDK có compiler còn hỗ trợ mức Java 11, rồi chạy:
+Compile with a JDK whose compiler supports Java 11 level, then run:
 
 ```bash
 javac -encoding UTF-8 --release 11 GzipRobustnessDemo.java
 java GzipRobustnessDemo
 ```
 
-**Đầu ra đã kiểm chứng khi chạy trên JDK 24 (biên dịch với `--release 11`):**
+**Verified output when run on JDK 24 (compiled with `--release 11`):**
 
 ```text
 valid=ok
@@ -282,187 +282,187 @@ largeCompressedSmaller=true
 largeOutput=limit-rejected
 ```
 
-### Đọc kết quả đúng cách
+### Interpreting the results properly
 
-- `valid=ok`: chương trình **so sánh toàn bộ mảng byte** sau khi giải nén, chứ không chỉ so sánh độ dài.
-- `empty=ok`: một nguồn GZIP hợp lệ có thể tạo nội dung rỗng mà không bị coi là hỏng.
-- `oneByteShort=limit-rejected`: giới hạn được kiểm tra đúng cả ở điều kiện biên; luồng nén hoàn toàn hợp lệ nhưng đầu ra lớn hơn giới hạn do ứng dụng đặt.
-- `truncatedBody` và `truncatedTrailer`: hai loại cắt cụt được từ chối; không cần giả định một subtype hoặc message lỗi giống nhau.
-- `corruptHeader` và `corruptChecksum`: phát hiện lỗi định dạng và CRC ở các giai đoạn khác nhau.
-- `largeCompressedSmaller=true`: dữ liệu nén ít byte hơn dữ liệu gốc, nên chỉ đặt giới hạn **kích thước file nén** là không đủ.
-- `largeOutput=limit-rejected`: chương trình chặn khi giải nén vượt 1.000.000 byte, trước khi thêm khối gây vượt giới hạn vào output.
+- `valid=ok`: the program **compares the full byte arrays** after decompression, rather than checking length alone.
+- `empty=ok`: a valid GZIP source can represent empty content without being flagged as corrupt.
+- `oneByteShort=limit-rejected`: the boundary check works at exact boundaries; the stream is completely valid, yet its output exceeds the application's limit.
+- `truncatedBody` and `truncatedTrailer`: both truncation shapes are rejected without assuming identical exception subtypes or messages.
+- `corruptHeader` and `corruptChecksum`: format errors and CRC failures are caught at different stages.
+- `largeCompressedSmaller=true`: compressed data has far fewer bytes than original data, proving that capping **compressed file size** alone is insufficient.
+- `largeOutput=limit-rejected`: decompression is halted once output would exceed 1,000,000 bytes, before appending the exceeding chunk.
 
-Hai chi tiết giúp test tránh báo PASS giả:
+Two details prevent false-passing tests:
 
-1. `assertRejected` chỉ bắt `IOException`. Nếu giải nén sai sót vẫn **thành công**, hàm ném `AssertionError` và **không tự bắt lại** lỗi test của chính nó.
-2. `assertLimited` kiểm tra lỗi giới hạn do **ứng dụng** ném, không chấp nhận một `IOException` bất kỳ từ dữ liệu hỏng thay thế cho điều kiện vượt kích thước.
+1. `assertRejected` catches only `IOException`. If faulty decompression **succeeds**, it throws `AssertionError` and **does not catch** its own test failure.
+2. `assertLimited` verifies the size-limit error thrown by **the application**, refusing to accept an unrelated `IOException` from corrupt data as a substitute for size enforcement.
 
-Trong hệ thống test hiện đại có thể dùng JUnit 5 để diễn đạt các assert tương tự; chương trình trên cố ý dùng Java SE thuần để có thể chạy trực tiếp và kiểm tra đầu ra mà không cần tải dependency.
+In modern test suites you can express similar assertions with JUnit 5; the program above intentionally uses pure Java SE so it runs directly with verifiable output without external dependencies.
 
-## 7. Vì sao phải đọc đến cuối luồng để kiểm tra tính toàn vẹn?
+## 7. Why Must You Read to the End of the Stream to Verify Integrity?
 
-Giả sử chương trình chỉ đọc 100 byte đầu, thấy nội dung có vẻ hợp lý rồi trả “thành công”. Nếu lỗi checksum hoặc thiếu trailer nằm ở cuối, chương trình có thể **chưa bao giờ chạy đến chỗ phát hiện lỗi**.
+Suppose a program reads only the first 100 bytes, sees plausible content, and returns "success". If a checksum mismatch or missing trailer sits at the end, the code may **never reach the point where the failure is detected**.
 
-Với trường hợp đầu vào được cho là hợp lệ, quy trình tối thiểu:
+For inputs expected to be valid, the minimum workflow is:
 
-1. Mở `GZIPInputStream`.
-2. Đọc giải nén theo khối, đồng thời kiểm tra kích thước và xử lý dữ liệu.
-3. **Tiếp tục đọc tới EOF (`-1`)** để thư viện có thể kiểm tra nội dung định dạng/trailer.
-4. Chỉ **xác nhận kết quả hoàn tất** sau khi không có exception và các điều kiện nghiệp vụ được thỏa.
-5. Đóng nguồn/đích đúng hợp đồng.
+1. Open `GZIPInputStream`.
+2. Read/decompress in chunks while enforcing size caps and processing data.
+3. **Keep reading until EOF (`-1`)** so the library can validate the trailer and framing.
+4. Only **confirm completion** once no exception occurred and all business rules pass.
+5. Close source/destination per contract.
 
-Nếu phát hiện vượt giới hạn ở bước 2, **dừng ngay là đúng** vì đã phải từ chối đầu vào đó; không cần tiếp tục giải nén toàn bộ dữ liệu quá lớn chỉ để có thêm thông báo lỗi CRC. Nhưng không được xem kết quả đầu ra tạm thời là hợp lệ.
+If a size limit is exceeded at step 2, **stopping immediately is correct** since the input must already be rejected; there is no reason to keep decompressing oversized data just to see if a CRC error follows. However, never treat the provisional output as valid.
 
-**Kiểm tra GZIP không phải kiểm tra tính xác thực.** CRC32 giúp phát hiện nhiều lỗi truyền/ghi thông thường; nó không chống được người tạo lại luồng đã chỉnh sửa cùng CRC hợp lệ. Với đầu vào có yêu cầu bảo mật và nguồn không tin cậy, cần lớp xác thực riêng và chính sách chấp nhận dữ liệu rõ ràng.
+**GZIP checks are not authentication checks.** CRC32 catches common transmission/storage errors; it does not stop an attacker from modifying data and writing a matching CRC. For untrusted inputs with security requirements, add an independent authentication layer and explicit acceptance policy.
 
-## 8. Thiết kế giới hạn an toàn cho đầu ra lớn
+## 8. Designing Safe Limits for Oversized Output
 
-### 8.1. Buffer cố định chưa đủ
+### 8.1. A fixed buffer is not enough
 
-Một vòng lặp đọc `8192` byte nhiều lần có thể tạo đầu ra hàng GB. **Bảo vệ đúng phải tính tổng các byte được giải nén**. Hãy xác định mức tối đa trên cơ sở loại tệp và yêu cầu nghiệp vụ:
+Looping over an `8192`-byte buffer many times can still produce gigabytes of output. **Proper protection counts cumulative decompressed bytes.** Choose maximums based on file type and business requirements:
 
-- File cấu hình nhỏ có thể đặt mức giới hạn nhỏ.
-- Tệp log hoặc báo cáo lớn cần cách lưu/xử lý streaming và giới hạn phù hợp hơn.
-- Hệ thống nhận nội dung từ người dùng phải có cả giới hạn về byte nén nhận vào, byte giải nén tạo ra và thời gian/tài nguyên xử lý.
+- Small config files warrant small caps.
+- Large logs or reports require streaming storage/processing and appropriately sized limits.
+- Systems accepting user uploads need limits on compressed input bytes, decompressed output bytes, and processing time/resources.
 
-Không dùng một ngưỡng chung cho mọi ứng dụng. Ví dụ **1.000.000 byte** trong chương trình chỉ là giới hạn cố định để minh họa test.
+Never hardcode one universal limit for every application. The **1,000,000-byte** threshold in the demo is purely a fixed constant for test illustration.
 
-### 8.2. Đặt giới hạn trước khi ghi và tránh tràn số
+### 8.2. Enforcing the limit before writing and avoiding overflow
 
 ```java
 long total = 0;
 long maxBytes = 1_000_000;
-// n là số byte thực sự được giải nén trong lần đọc này.
+// n is the actual number of bytes decompressed in this read.
 if (n > maxBytes - total) {
     throw new IOException("Uncompressed size limit exceeded");
 }
 total += n;
 ```
 
-Đây là **mảnh mã minh họa** với biến `n` đến từ `input.read(buffer)`. Đảm bảo `maxBytes >= 0` và invariant `total <= maxBytes` trước phép trừ. Không chỉ dùng `if (total > maxBytes)` sau khi ghi, vì khi đó khối vượt ngưỡng **đã đi vào output**. Dùng `long` cho tổng thay vì `int` để không gây lỗi logic khi số lượng byte lớn.
+This is an **illustrative snippet** with `n` returned from `input.read(buffer)`. Ensure `maxBytes >= 0` and maintain the invariant `total <= maxBytes` before subtracting. Do not rely on `if (total > maxBytes)` after writing, because the oversized chunk **has already been written to output**. Use `long` for totals rather than `int` to avoid overflow bugs at large byte counts.
 
-### 8.3. Tránh đọc tất cả vào RAM với đầu vào không tin cậy
+### 8.3. Avoid reading everything into RAM on untrusted input
 
-Những cách tiện lợi như `input.readAllBytes()` hoặc `InputStream.transferTo(output)` **không tự thêm ngưỡng giải nén của nghiệp vụ**. Với file chưa biết trước quy mô, hãy điều khiển vòng lặp đọc và kiểm tra tổng số byte trong lúc truyền sang output giới hạn.
+Convenience methods like `input.readAllBytes()` or `InputStream.transferTo(output)` **do not enforce business decompression limits**. For streams of unknown scale, drive the read loop yourself and track cumulative byte counts while transferring to a bounded output.
 
-Mẫu có `ByteArrayOutputStream` vì dữ liệu test được **giới hạn nhỏ có kiểm soát**. Với production, ưu tiên luồng đầu vào nén trực tiếp từ file/network và luồng ra phù hợp; kiểm soát cả bộ nhớ của các lớp wrapper, tránh nạp toàn bộ byte nén qua `Files.readAllBytes` nếu đầu vào có thể quá lớn.
+The demo uses `ByteArrayOutputStream` because test payloads are **small and controlled**. In production, stream compressed input directly from files/network to an appropriate sink; also bound wrapper memory and avoid loading entire compressed files via `Files.readAllBytes` when input could be huge.
 
-### 8.4. Đừng công bố output từng phần như file đã hoàn tất
+### 8.4. Never publish partial output as a finished file
 
-Một luồng GZIP sai CRC có thể đã cung cấp nhiều byte giải nén trước khi phát hiện lỗi ở đoạn cuối. Nếu bạn ghi thẳng vào file đích chính thức, file đó có thể bị **ghi dở** khi exception xảy ra.
+A GZIP stream with a bad CRC can emit many decompressed bytes before failing at the end. Writing straight to the final destination file leaves that file **half-written** when an exception is thrown.
 
-Thiết kế an toàn hơn là:
+A safer design is:
 
-1. Ghi dữ liệu vào **file tạm được quản lý**, có giới hạn kích thước.
-2. Đọc/giải nén hết luồng và thực hiện mọi xác minh cần thiết.
-3. Chỉ khi tất cả bước thành công, mới công bố/đổi tên file tạm thành file kết quả theo cơ chế phù hợp.
-4. Nếu lỗi, xóa file tạm theo chính sách dọn dẹp.
+1. Write output to a **managed temporary file** with a size limit.
+2. Read/decompress the entire stream and complete all validations.
+3. Only after every step succeeds, publish/rename the temporary file to the final path via an appropriate mechanism.
+4. On failure, delete the temporary file according to cleanup policy.
 
-Nếu cần chuyển file theo cách nguyên tử, tính khả dụng của `Files.move(..., ATOMIC_MOVE)` phụ thuộc filesystem/provider. Không được giả định mọi filesystem hỗ trợ atomic move, cũng không bỏ qua yêu cầu đồng bộ hóa và quyền truy cập của hệ thống thực tế.
+If moving files atomically, availability of `Files.move(..., ATOMIC_MOVE)` depends on the filesystem/provider. Never assume every filesystem supports atomic moves, and do not ignore concurrency and permission controls in production systems.
 
-### 8.5. Giới hạn tài nguyên khác
+### 8.5. Other resource limits
 
-Giới hạn số byte sau giải nén là **cần thiết nhưng chưa đủ**. Tùy môi trường cần thêm:
+Capping decompressed byte count is **necessary but not sufficient**. Depending on the environment, also enforce:
 
-- Giới hạn **byte nén** ở đầu vào, tránh upload/tải không giới hạn.
-- Giới hạn **thời gian xử lý, CPU, số tác vụ đồng thời** và khả năng hủy tác vụ.
-- Giới hạn **tốc độ phình nở** khi hữu ích, nhưng không lấy tỷ lệ nén làm giới hạn duy nhất vì dữ liệu hợp lệ có thể nén rất tốt.
-- Chính sách truy cập file, dung lượng đĩa và đầu ra của dịch vụ.
-- Quan sát/ghi nhận số byte đọc, số byte giải nén, loại lỗi và việc dọn dẹp mà **không** lộ dữ liệu nhạy cảm hoặc stack trace cho người dùng cuối.
+- Limits on **compressed input bytes**, preventing unbounded uploads or downloads.
+- Limits on **processing time, CPU, concurrency**, and cancellation support.
+- Limits on **expansion ratio** where helpful, though never use compression ratio as the sole limit because legitimate data can compress very well.
+- File access controls, disk quotas, and service output bounds.
+- Observability/logging of bytes read, bytes decompressed, failure categories, and cleanup **without** exposing sensitive data or stack traces to end users.
 
-Một số giới hạn (như thời gian/CPU) cần được thực hiện ở tầng hệ thống, job hoặc mạng; `GZIPInputStream` tự nó không triển khai toàn bộ chính sách kiểm soát tài nguyên.
+Some limits (such as wall-clock timeout or CPU quotas) must be enforced at the system, job, or network layer; `GZIPInputStream` alone does not implement comprehensive resource governance.
 
-## 9. Kiểm thử ZIP cần thêm các trường hợp nào?
+## 9. What Additional Cases Do ZIP Tests Need?
 
-**GZIP** thường là một luồng byte nén. **ZIP** là định dạng archive có thể chứa **nhiều entry**, tên file và metadata. Không thể bê nguyên mọi kỳ vọng GZIP sang `ZipInputStream` hoặc `ZipFile` mà bỏ qua cấu trúc ZIP:
+**GZIP** is typically a single compressed byte stream. **ZIP** is an archive format capable of holding **multiple entries**, filenames, and metadata. You cannot copy GZIP assumptions straight onto `ZipInputStream` or `ZipFile` while ignoring ZIP structure:
 
-| Loại kiểm tra ZIP | Điều kiện bổ sung |
+| ZIP test category | Additional conditions |
 | --- | --- |
-| Entry bị hỏng/cắt cụt | Đọc đủ nội dung mỗi entry; kiểm tra ngoại lệ và tính toàn vẹn theo API. |
-| Nhiều entry | Áp dụng giới hạn byte **trên từng entry** và **tổng toàn archive**. |
-| Quá nhiều file | Giới hạn **số lượng entry**, độ sâu thư mục và các tài nguyên cần tạo. |
-| Tên entry không tin cậy | Ngăn **Zip Slip**: không cho đường dẫn trong archive vượt khỏi thư mục giải nén được phép; xem xét symlink và điều kiện race. |
-| Metadata khai báo kích thước | Không chỉ tin `ZipEntry.getSize()` hoặc `getCompressedSize()`: các giá trị có thể chưa biết hoặc không đủ để xác thực ngưỡng thực tế. |
-| Archive bị cắt phần chỉ mục cuối | `ZipInputStream` đọc tuần tự các entry, `ZipFile` dùng cấu trúc archive khác; chiến lược kiểm thử cần phản ánh parser thực tế. |
+| Corrupt/truncated entry | Read each entry completely; verify exceptions and integrity per API contract. |
+| Multiple entries | Enforce byte limits **per entry** and **across the whole archive**. |
+| Too many files | Cap **entry count**, directory depth, and resources created. |
+| Untrusted entry names | Prevent **Zip Slip**: forbid archive paths escaping the target extraction directory; consider symlinks and race conditions. |
+| Declared size metadata | Do not trust `ZipEntry.getSize()` or `getCompressedSize()` alone: values may be unknown or insufficient to enforce real limits. |
+| Archive truncated at central directory | `ZipInputStream` reads entries sequentially while `ZipFile` reads archive structures differently; test the actual parser used. |
 
-Không mặc định rằng `ZipInputStream` phát hiện mọi dạng mất phần cuối hoặc xác thực toàn bộ central directory giống `ZipFile`. Chọn API phù hợp và tạo fixture hỏng đúng phần cấu trúc muốn kiểm tra. Nếu cần bảo đảm toàn bộ archive, phải định nghĩa yêu cầu đối với **toàn bộ ZIP**, không chỉ thành công khi giải nén một entry đầu.
+Do not assume `ZipInputStream` detects every form of trailing truncation or validates the entire central directory the same way `ZipFile` does. Pick the appropriate API and craft fixtures corrupting the exact structure under test. If whole-archive integrity is required, define requirements for the **entire ZIP**, not merely succeeding on the first entry.
 
-Đối với giải nén ZIP ra thư mục, kiểm thử đường dẫn đích theo các thành phần `Path`, không đơn thuần dựa trên kiểm tra chuỗi có `".."`; các trường hợp symlink và filesystem khác nhau cần xử lý theo mô hình đe dọa của ứng dụng.
+When extracting ZIP entries to disk, validate destination paths using `Path` components rather than naive string checks for `".."`; handle symlinks and filesystem differences according to your application's threat model.
 
-## 10. Tối ưu thiết kế test tự động và tránh false positive
+## 10. Optimizing Automated Test Design and Avoiding False Positives
 
-Một bộ kiểm thử tốt nên có:
+A solid test suite should include:
 
-- **Dữ liệu fixture được tạo trong test** hoặc được kiểm soát phiên bản, không dựa vào tệp trên máy lập trình viên.
-- **Test dương** cho dữ liệu hợp lệ, đầu vào rỗng hợp lệ, dữ liệu chứa Unicode được mã hóa thành byte theo charset rõ ràng khi bài toán là văn bản.
-- **Test âm** cho cắt cụt ở các vị trí khác nhau, sai header, sai checksum, payload bị thay đổi và lỗi I/O từ nguồn đầu vào.
-- **Test biên kích thước** tại `limit - 1`, `limit` và `limit + 1`, bao gồm nguồn có kích thước đầu ra 0.
-- **Test phình nở** với một khối byte có kích thước vừa đủ nhưng tỷ lệ nén cao; không tạo payload cực đại khiến CI thiếu RAM.
-- **Test tài nguyên**: xác minh stream/file tạm được đóng/dọn sau cả thành công và thất bại.
-- **Test hiệu năng giới hạn**: kiểm thử timeout/cancellation ở tầng phù hợp nếu ứng dụng giải nén đầu vào không tin cậy.
+- **Fixtures generated in tests** or version-controlled, never relying on files on a developer's local machine.
+- **Positive tests** for valid data, valid empty input, and Unicode text encoded with an explicit charset when testing text.
+- **Negative tests** for truncation at multiple offsets, bad headers, bad checksums, mutated payloads, and source I/O errors.
+- **Size-boundary tests** at `limit - 1`, `limit`, and `limit + 1`, including sources producing 0 output bytes.
+- **Expansion tests** using a moderately sized, highly compressible block; never generate massive payloads that starve CI RAM.
+- **Resource tests**: verify streams/temp files are closed and cleaned up on both success and failure.
+- **Bounded performance tests**: test timeouts/cancellation at the right layer if the app decompresses untrusted input.
 
-Không viết:
+Do not write:
 
 ```java
 try {
     decompressLimited(bad, limit);
 } catch (Exception ignored) {
-    // Không có assert: test có thể cho PASS giả.
+    // No assertion: test can falsely PASS.
 }
 ```
 
-Đây là **phản ví dụ**, không phải logic kiểm thử nên dùng. Nếu muốn kiểm tra đúng lỗi, dùng kiểu exception đã dự kiến; đối với giới hạn do code tự kiểm soát, nên dùng **loại lỗi/định danh rõ ràng**. Trong ví dụ tự chứa, `assertLimited` kiểm tra message do chính phương thức giải nén định nghĩa; trong code production có thể dùng exception riêng để tránh dựa trên văn bản thông báo.
+This is an **anti-pattern**, not acceptable test logic. To verify the right failure, expect the anticipated exception type; for application-enforced limits, use a **clear error type or identifier**. In the self-contained demo, `assertLimited` checks the message defined by the helper itself; in production code, prefer a dedicated exception subclass to avoid relying on message strings.
 
-**Không kiểm tra chính xác chuỗi của lỗi từ JDK** như `"Unexpected end of ZLIB input stream"` hoặc `"Corrupt GZIP trailer"`. Thời điểm lỗi được phát hiện và thông báo có thể thay đổi theo implementation, cách input được phân đoạn và phiên bản JDK. Thứ cần kiểm tra là **bị từ chối**, không sinh output được chấp nhận và không làm rò rỉ tài nguyên.
+**Do not assert exact JDK exception message text** like `"Unexpected end of ZLIB input stream"` or `"Corrupt GZIP trailer"`. When an error triggers and its wording can vary across implementations, input chunking, and JDK versions. What to assert is that the input is **rejected**, produces no accepted output, and leaks no resources.
 
-Đặc biệt, phương thức kiểm thử âm phải **không bắt luôn `AssertionError` mà chính test ném ra**. Điều này giúp test thất bại khi code nhận sai dữ liệu mà vẫn trả thành công.
+In particular, negative test helpers must **never catch the `AssertionError` thrown by the test itself**. That guarantees the test fails if broken code accepts bad data and returns normally.
 
-## 11. Bài tập và đáp án
+## 11. Exercises and Answers
 
-**Câu 1.** Giải nén bằng buffer `8192` byte có đủ để bảo đảm không bao giờ tạo ra đầu ra quá 1 MB không?
+**Question 1.** Is decompressing with an `8192`-byte buffer enough to guarantee output never exceeds 1 MB?
 
-**Đáp án:** Không. Buffer chỉ giới hạn mỗi lần đọc; phải cộng tổng byte qua các lần đọc, kiểm tra **trước khi ghi**.
+**Answer:** No. The buffer only bounds a single read; you must sum bytes across reads and check **before writing**.
 
-**Câu 2.** Vì sao một file GZIP có thể trả hàng nghìn byte hợp lệ rồi mới ném `IOException`?
+**Question 2.** Why can a GZIP file yield thousands of valid bytes before throwing `IOException`?
 
-**Đáp án:** Header/payload có thể đọc được một phần; lỗi cắt cụt/checksum/trailer chỉ được phát hiện khi đọc đến vùng dữ liệu liên quan. Không xác nhận thành công trước khi đọc đầy đủ và kiểm tra kết thúc.
+**Answer:** Header and initial payload blocks may decode cleanly; truncation/checksum/trailer errors only appear when reading reaches the affected trailing region. Never declare success before reading to completion and verifying stream end.
 
-**Câu 3.** Một GZIP giải nén thành 0 byte có luôn là dữ liệu hỏng không?
+**Question 3.** Is a GZIP stream that decompresses to 0 bytes always corrupt?
 
-**Đáp án:** Không. GZIP hợp lệ có thể chứa nội dung rỗng. Phải phân biệt nó với input byte rỗng `new byte[0]` không có cấu trúc GZIP.
+**Answer:** No. A valid GZIP stream can encode empty content. Distinguish that from a raw `new byte[0]` input lacking any GZIP structure.
 
-**Câu 4.** Giới hạn là 10.000 byte, giải nén đúng 10.000 byte có nên bị từ chối không?
+**Question 4.** Given a 10,000-byte limit, should decompressing exactly 10,000 bytes be rejected?
 
-**Đáp án:** Không, nếu chính sách cho phép **tối đa** 10.000 byte. Từ chối khi byte thứ 10.001 sẽ được ghi; kiểm thử `limit-1`, `limit`, `limit+1`.
+**Answer:** No, if policy allows **up to** 10,000 bytes. Reject when the 10,001st byte would be written; test `limit-1`, `limit`, and `limit+1`.
 
-**Câu 5.** Nếu kiểm tra CRC32 của GZIP thành công, có thể kết luận file đã được xác thực chống sửa đổi có chủ ý không?
+**Question 5.** If GZIP's CRC32 check passes, can you conclude the file is authenticated against intentional tampering?
 
-**Đáp án:** Không. CRC32 phát hiện lỗi dữ liệu thông thường nhưng không phải chữ ký/MAC; cần biện pháp xác thực bảo mật thích hợp khi dữ liệu có thể bị chỉnh sửa bởi kẻ tấn công.
+**Answer:** No. CRC32 catches accidental data errors but is not a signature/MAC; use cryptographic authentication when an attacker could alter the data.
 
-**Câu 6.** Khi giải nén ra file đích đã ghi được một nửa rồi phát hiện CRC sai, nên làm gì?
+**Question 6.** If half of a file was written to the final destination before a bad CRC is detected, what should you do?
 
-**Đáp án:** Không công bố file là hoàn thành. Dùng file tạm và chỉ chuyển thành file chính thức sau khi xác minh đầy đủ; dọn file tạm nếu thất bại.
+**Answer:** Never publish the partial file as complete. Write to a temporary file and promote it only after full verification; delete the temp file on failure.
 
-**Câu 7.** Có thể chỉ dựa vào `ZipEntry.getSize()` để quyết định một archive ZIP an toàn về tài nguyên không?
+**Question 7.** Can you rely solely on `ZipEntry.getSize()` to decide whether a ZIP archive is resource-safe?
 
-**Đáp án:** Không. Metadata có thể thiếu hoặc không đủ; phải **đếm byte thực sự giải nén**, áp dụng giới hạn mỗi entry, tổng archive và số entry; đồng thời kiểm tra đường dẫn giải nén.
+**Answer:** No. Metadata can be missing or misleading; you must **count actual decompressed bytes**, enforce per-entry, archive-total, and entry-count limits, and validate extraction paths.
 
-**Câu 8.** Trong test dữ liệu hỏng, vì sao không nên assert exact text của `ZipException`?
+**Question 8.** When testing corrupt data, why avoid asserting the exact text of `ZipException`?
 
-**Đáp án:** Lý do từ chối nên được kiểm tra bằng kiểu/nhóm lỗi và hợp đồng của ứng dụng; chuỗi thông báo của Java có thể thay đổi, khiến test dễ hỏng giả khi cập nhật JDK.
+**Answer:** Rejection should be verified via exception type/category and application contract; Java's internal message strings can change, causing brittle false failures across JDK updates.
 
-## 12. Tóm tắt và tài liệu tham khảo
+## 12. Summary and References
 
-- Với dữ liệu nén, luôn kiểm thử **dữ liệu hợp lệ**, **rỗng hợp lệ**, **cắt cụt**, **hỏng cấu trúc/checksum** và **đầu ra giải nén lớn**.
-- Với GZIP, **đọc đến EOF** là cần thiết để xác định một luồng hoàn thành; thành công khi đọc một vài khối đầu chưa đủ.
-- Dùng buffer có kích thước xác định, **đếm byte đã giải nén**, kiểm tra trước khi ghi và giới hạn tổng đầu ra bằng chính sách rõ ràng.
-- Đừng dựa vào `readAllBytes()`, tỷ lệ nén hay kích thước file nén như biện pháp bảo vệ duy nhất.
-- Lỗi có thể phát sinh khi **mở** hoặc khi **đọc** luồng; test âm nên chấp nhận lỗi I/O dự kiến thay vì phụ thuộc thông báo của JDK.
-- Dọn tài nguyên bằng `try-with-resources`; khi ghi file chính thức, cần tránh công bố dữ liệu giải nén dở trước khi xác thực và hoàn tất.
-- Với ZIP nhiều entry, bổ sung giới hạn từng entry/tổng, số file, đường dẫn đích và kiểm thử parser thật sự sử dụng.
-- **CRC32 không phải xác thực mật mã**. Nếu nguồn có thể bị sửa đổi có chủ đích, phải có kiểm tra tính xác thực độc lập.
+- For compressed data, always test **valid data**, **valid empty data**, **truncation**, **corrupt structure/checksum**, and **oversized decompressed output**.
+- For GZIP, **reading to EOF** is necessary to verify a complete stream; succeeding on the first few chunks is not enough.
+- Use a bounded buffer, **count decompressed bytes**, check before writing, and cap total output by explicit policy.
+- Do not rely on `readAllBytes()`, compression ratios, or compressed file size as your sole safeguard.
+- Errors may arise when **opening** or **reading** the stream; negative tests should accept expected I/O failures without coupling to JDK message strings.
+- Clean up resources with `try-with-resources`; when writing final files, avoid exposing partial output before full validation and completion.
+- For multi-entry ZIP archives, add per-entry/total caps, entry-count caps, target path validation, and tests matching the actual parser used.
+- **CRC32 is not cryptographic authentication**. If input can be tampered with intentionally, add independent authenticity verification.
 
-Nguồn kỹ thuật vẫn áp dụng trong Java hiện đại:
+Technical references still applicable in modern Java:
 
 - [Oracle Java SE 11 — GZIPInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/GZIPInputStream.html).
 - [Oracle Java SE 11 — GZIPOutputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/zip/GZIPOutputStream.html).

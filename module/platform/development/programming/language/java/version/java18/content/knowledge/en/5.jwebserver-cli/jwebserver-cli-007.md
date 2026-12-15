@@ -1,43 +1,43 @@
-# Tác động của bind mọi giao diện đến khả năng truy cập từ mạng và phạm vi dữ liệu được chia sẻ
+# Impact of Binding All Interfaces on Network Reachability and Shared Data Scope
 
-## 1. Bind quyết định máy nào có thể kết nối tới server
+## 1. Binding Determines Which Machines Can Connect to the Server
 
-Từ **Java 18**, JDK cung cấp **Simple Web Server** qua lệnh `jwebserver` để phục vụ tài nguyên tĩnh trong quá trình phát triển, thử nghiệm và gỡ lỗi. Công cụ vẫn có trong các JDK hiện đại, bao gồm JDK 27.
+Starting from **Java 18**, the JDK provides **Simple Web Server** via the `jwebserver` command to serve static resources during development, testing, and debugging. The tool remains present in modern JDKs, including JDK 27.
 
-Khi khởi động server, tùy chọn `-b` hoặc `--bind-address` quyết định địa chỉ local mà tiến trình lắng nghe. Địa chỉ bind ảnh hưởng trực tiếp đến phạm vi giao diện mạng có thể nhận kết nối.
+When starting the server, the `-b` or `--bind-address` option determines the local address the process listens on. The bind address directly affects the scope of network interfaces that can accept connections.
 
 ```sh
-# Chỉ nhận kết nối IPv4 loopback từ chính máy:
+# Accept only IPv4 loopback connections from the local machine:
 jwebserver -b 127.0.0.1 -p 8080 -d ./public
 
-# Nhận kết nối qua mọi giao diện IPv4:
+# Accept connections across all IPv4 interfaces:
 jwebserver -b 0.0.0.0 -p 8080 -d ./public
 ```
 
-Hai lệnh đều phục vụ cùng thư mục `./public` trên cổng `8080`. Khác biệt nằm ở **phạm vi mạng có thể tiếp cận**:
+Both commands serve the same `./public` directory on port `8080`. The difference lies in the **reachable network scope**:
 
-- `127.0.0.1` là IPv4 loopback, chỉ dành cho kết nối quay về chính máy.
-- `0.0.0.0` là địa chỉ wildcard IPv4; khi dùng làm địa chỉ bind, server lắng nghe trên các giao diện IPv4 phù hợp của máy.
+- `127.0.0.1` is IPv4 loopback, strictly for connections returning to the same machine.
+- `0.0.0.0` is the IPv4 wildcard address; when used as a bind address, the server listens on the machine's eligible IPv4 interfaces.
 
-Bind mọi giao diện **không tự động đồng nghĩa server có thể truy cập từ Internet**. Kết nối thực tế còn phụ thuộc địa chỉ IP, định tuyến, firewall, cấu hình mạng Wi-Fi/LAN, VPN, NAT và các chính sách bảo mật của máy chủ hoặc mạng.
+Binding all interfaces **does not automatically mean the server is reachable from the Internet**. Actual connectivity also depends on IP addresses, routing, firewalls, Wi-Fi/LAN configuration, VPNs, NAT, and security policies on the host or network.
 
-> **Phạm vi sử dụng:** Simple Web Server phục vụ tệp tĩnh qua HTTP/1.1, phù hợp cho phát triển, thử nghiệm và gỡ lỗi. Công cụ không cung cấp HTTPS, xác thực người dùng hay xử lý nghiệp vụ web động; không dùng làm máy chủ production hoặc mở ra mạng công cộng.
+> **Usage scope:** Simple Web Server serves static files over HTTP/1.1, suitable for development, testing, and debugging. The tool does not provide HTTPS, user authentication, or dynamic web business logic processing; do not use it as a production server or expose it to public networks.
 
-## 2. Mô hình kết nối: bind, port, firewall và client
+## 2. Connection Model: Bind, Port, Firewall, and Client
 
-Có thể hình dung đường đi của một request trong mạng nội bộ:
+You can visualize the path of a request in a local network:
 
 ```text
-Thiết bị client
+Client device
 192.168.1.40
       |
       | HTTP GET http://192.168.1.25:8080/
       v
 Wi-Fi / LAN / router / switch
       |
-      | Định tuyến và firewall cho phép?
+      | Routing and firewall allow?
       v
-Máy chạy jwebserver
+Machine running jwebserver
 192.168.1.25
       |
       | Listener 0.0.0.0:8080
@@ -49,142 +49,142 @@ Document root: ./public
       +--> images/logo.png
 ```
 
-Một kết nối thành công cần đồng thời thỏa các điều kiện:
+A successful connection must simultaneously satisfy these conditions:
 
-1. **Server đang chạy** và lắng nghe trên cổng dự kiến.
-2. **Địa chỉ bind phù hợp** với địa chỉ mà client dùng để truy cập.
-3. Máy client có đường mạng tới máy chủ; hai máy có thể liên lạc qua LAN hoặc một mạng được định tuyến.
-4. Firewall trên máy chủ, router hoặc thiết bị trung gian không chặn kết nối.
-5. Client dùng đúng địa chỉ IP, cổng và đường dẫn HTTP.
+1. **The server is running** and listening on the expected port.
+2. **The bind address matches** the address the client uses to connect.
+3. The client machine has a network route to the server machine; the two machines can communicate over a LAN or routed network.
+4. Firewalls on the server machine, router, or intermediate devices do not block the connection.
+5. The client uses the right IP address, port, and HTTP path.
 
-Vì vậy, nếu một thiết bị khác không mở được trang, đừng vội kết luận lỗi do `jwebserver`. Hãy kiểm tra listener, địa chỉ IP, đường định tuyến và firewall theo từng bước.
+Therefore, if another device cannot open the page, do not rush to conclude that `jwebserver` is broken. Check the listener, IP address, routing path, and firewall step by step.
 
-## 3. Phân biệt loopback, địa chỉ cụ thể và wildcard
+## 3. Distinguishing Loopback, Specific Address, and Wildcard
 
-| Địa chỉ bind | Ý nghĩa | Phạm vi lắng nghe |
+| Bind address | Meaning | Listening scope |
 | --- | --- | --- |
-| `127.0.0.1` | IPv4 loopback | Chỉ kết nối quay về máy hiện tại qua IPv4. |
-| `::1` | IPv6 loopback | Chỉ kết nối quay về máy hiện tại qua IPv6. |
-| `192.168.1.25` | Một địa chỉ IPv4 cụ thể được gán cho máy | Chỉ giao diện/địa chỉ IPv4 đó. |
-| `0.0.0.0` | IPv4 wildcard | Các giao diện IPv4 phù hợp của máy. |
-| `::` | IPv6 unspecified/wildcard | Các giao diện IPv6 phù hợp; khả năng nhận IPv4 còn tùy dual-stack của hệ điều hành/socket. |
+| `127.0.0.1` | IPv4 loopback | Only connections returning to the current machine via IPv4. |
+| `::1` | IPv6 loopback | Only connections returning to the current machine via IPv6. |
+| `192.168.1.25` | A specific IPv4 address assigned to the machine | Only that IPv4 interface/address. |
+| `0.0.0.0` | IPv4 wildcard | Eligible IPv4 interfaces of the machine. |
+| `::` | IPv6 unspecified/wildcard | Eligible IPv6 interfaces; IPv4 acceptance also depends on OS/socket dual-stack behavior. |
 
-### 3.1. Loopback: kiểm thử tại máy
+### 3.1. Loopback: testing on the local machine
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public
 ```
 
-Truy cập từ chính máy chủ:
+Access from the server machine itself:
 
 ```text
 http://127.0.0.1:8080/
 ```
 
-Thiết bị khác không thể dùng `127.0.0.1` để truy cập server trên máy chủ. Địa chỉ loopback trên thiết bị client luôn trỏ về **chính client đó**.
+Other devices cannot use `127.0.0.1` to reach the server on the host machine. The loopback address on a client device always points to **that client itself**.
 
-Với IPv6 loopback:
+With IPv6 loopback:
 
 ```sh
 jwebserver -b ::1 -p 8080 -d ./public
 ```
 
-URL phải đặt địa chỉ IPv6 trong ngoặc vuông:
+The URL must enclose the IPv6 address in square brackets:
 
 ```text
 http://[::1]:8080/
 ```
 
-### 3.2. Bind vào một địa chỉ LAN cụ thể
+### 3.2. Binding to a specific LAN address
 
-Giả sử máy chủ có địa chỉ IPv4 LAN `192.168.1.25`, được gán cho giao diện Wi-Fi. Có thể giới hạn listener vào địa chỉ này:
+Suppose the server machine has the LAN IPv4 address `192.168.1.25`, assigned to the Wi-Fi interface. You can restrict the listener to this address:
 
 ```sh
 jwebserver -b 192.168.1.25 -p 8080 -d ./public
 ```
 
-Thiết bị khác trong LAN truy cập:
+Other devices on the LAN access:
 
 ```text
 http://192.168.1.25:8080/
 ```
 
-Địa chỉ trên chỉ là ví dụ. Phải thay bằng địa chỉ thật được gán cho máy chủ. Nếu địa chỉ không thuộc máy hoặc giao diện không hoạt động, thao tác bind có thể thất bại với lỗi như `Cannot assign requested address`.
+The address above is just an example. Replace it with an actual address assigned to the server machine. If the address does not belong to the machine or the interface is down, the bind operation can fail with an error such as `Cannot assign requested address`.
 
-Bind vào một địa chỉ cụ thể thường giúp thu hẹp phạm vi so với wildcard. Tuy nhiên, nó không thay thế firewall và không tự xác thực client.
+Binding to a specific address usually narrows the scope compared to wildcard. However, it does not replace a firewall and does not authenticate clients.
 
-### 3.3. Bind mọi giao diện IPv4
+### 3.3. Binding all IPv4 interfaces
 
 ```sh
 jwebserver -b 0.0.0.0 -p 8080 -d ./public
 ```
 
-`0.0.0.0` có nghĩa là lắng nghe trên các giao diện IPv4 phù hợp, có thể gồm:
+`0.0.0.0` means listening on eligible IPv4 interfaces, which may include:
 
-- Wi-Fi hoặc Ethernet đang kết nối LAN.
-- Giao diện loopback IPv4.
-- Giao diện VPN hoặc giao diện mạng ảo.
-- Giao diện khác có địa chỉ IPv4 mà hệ điều hành cho phép bind.
+- Wi-Fi or Ethernet connected to the LAN.
+- The IPv4 loopback interface.
+- VPN interfaces or virtual network interfaces.
+- Other interfaces with an IPv4 address that the OS permits binding.
 
-Client từ xa phải dùng **địa chỉ IPv4 thật của máy chủ**, không dùng `0.0.0.0` làm host trong URL. Ví dụ, nếu máy chủ có địa chỉ LAN `192.168.1.25`, client dùng `http://192.168.1.25:8080/`.
+Remote clients must use **the server machine's real IPv4 address**, not `0.0.0.0` as the host in the URL. For example, if the server machine has the LAN address `192.168.1.25`, the client uses `http://192.168.1.25:8080/`.
 
-### 3.4. Bind mọi giao diện IPv6
+### 3.4. Binding all IPv6 interfaces
 
 ```sh
 jwebserver -b :: -p 8080 -d ./public
 ```
 
-`::` là địa chỉ unspecified/wildcard IPv6, khác với `::1` là loopback. Server lắng nghe trên các giao diện IPv6 phù hợp.
+`::` is the IPv6 unspecified/wildcard address, unlike `::1` which is loopback. The server listens on eligible IPv6 interfaces.
 
-Một số hệ điều hành/cấu hình socket có thể cho phép IPv6 wildcard nhận cả kết nối IPv4-mapped (dual-stack); cấu hình khác chỉ nhận IPv6. **Không giả định bind `::` luôn mở cả IPv4 lẫn IPv6.** Hãy kiểm tra hai họ địa chỉ riêng biệt nếu ứng dụng cần cả hai.
+Some operating systems/socket configurations may allow an IPv6 wildcard socket to accept IPv4-mapped connections as well (dual-stack); other configurations accept IPv6 only. **Do not assume binding `::` always opens both IPv4 and IPv6.** Test both address families separately if your application needs both.
 
-URL IPv6 dùng địa chỉ thực của máy trong dấu ngoặc vuông, ví dụ dạng minh họa:
+An IPv6 URL uses the machine's real address in square brackets, for example illustratively:
 
 ```text
 http://[2001:db8::25]:8080/
 ```
 
-Dải `2001:db8::/32` dành cho tài liệu, không phải địa chỉ Internet công cộng để dùng thực tế. Hãy thay bằng địa chỉ IPv6 đang được gán cho máy và có thể định tuyến từ client.
+The `2001:db8::/32` range is reserved for documentation, not a public Internet address for real use. Replace it with an IPv6 address currently assigned to the machine and routable from the client.
 
-## 4. Bind mọi giao diện không đồng nghĩa Internet truy cập được
+## 4. Binding All Interfaces Does Not Mean Reachable from the Internet
 
-Khi dùng `0.0.0.0`, server lắng nghe trên các giao diện IPv4 của máy. Điều này tạo khả năng nhận kết nối qua các giao diện đó, nhưng **không tự tạo đường truyền từ mọi mạng tới máy chủ**.
+When using `0.0.0.0`, the server listens on the machine's IPv4 interfaces. This makes it possible to receive connections through those interfaces, but **does not automatically create a path from every network to the server**.
 
-Các yếu tố ảnh hưởng:
+Factors that affect reachability:
 
-| Yếu tố | Ảnh hưởng tới kết nối |
+| Factor | Impact on connectivity |
 | --- | --- |
-| Địa chỉ IP trên giao diện | Client phải dùng địa chỉ gắn với giao diện có thể tiếp cận. |
-| Định tuyến | Mạng client phải có đường tới mạng chứa máy chủ. |
-| Firewall của hệ điều hành | Có thể chặn kết nối inbound tới cổng `8080`. |
-| Firewall/router | Có thể chặn hoặc cô lập các thiết bị trong cùng Wi-Fi/LAN. |
-| Guest Wi-Fi / client isolation | Có thể ngăn thiết bị khách kết nối trực tiếp với nhau. |
-| VPN và giao diện ảo | Có thể tạo thêm đường truy cập hoặc chính sách lọc riêng. |
-| NAT | Có thể ngăn kết nối từ bên ngoài vào nếu không có cấu hình chuyển tiếp phù hợp. |
+| IP address on the interface | Client must use an address bound to a reachable interface. |
+| Routing | The client's network must have a route to the server's network. |
+| OS firewall | May block inbound connections to port `8080`. |
+| Firewall/router | May block or isolate devices on the same Wi-Fi/LAN. |
+| Guest Wi-Fi / client isolation | May prevent client devices from connecting directly to each other. |
+| VPN and virtual interfaces | May introduce extra access paths or separate filtering policies. |
+| NAT | May prevent inbound connections from outside without proper forwarding configuration. |
 
-Ví dụ:
+Examples:
 
-- Hai máy trong cùng LAN, cùng subnet và firewall cho phép: client có thể truy cập địa chỉ LAN của máy chủ.
-- Máy client nằm trong guest Wi-Fi có client isolation: có thể không truy cập được máy khác dù cùng router.
-- Máy chủ ở sau NAT: client ngoài mạng thường không thể tự kết nối trực tiếp bằng địa chỉ private của máy chủ.
-- Máy chủ có firewall chặn cổng: listener vẫn có thể xuất hiện ở trạng thái LISTEN nhưng request từ máy khác không tới được ứng dụng.
+- Two machines on the same LAN, same subnet, and firewall allows: the client can access the server's LAN address.
+- Client machine on a guest Wi-Fi with client isolation: may not reach other machines even on the same router.
+- Server behind NAT: external clients usually cannot connect directly using the server's private address.
+- Server with a firewall blocking the port: the listener can still show up in LISTEN state, yet requests from other machines never reach the application.
 
-**Không mở cổng router hoặc tạo port forwarding ra Internet chỉ để thử Simple Web Server.** Nếu cần kiểm tra từ xa, hãy dùng mạng thử nghiệm có kiểm soát và chính sách firewall do người quản trị cho phép.
+**Do not open router ports or configure port forwarding to the Internet just to test Simple Web Server.** If remote testing is needed, use a controlled test network and firewall policies authorized by an administrator.
 
-## 5. Bind quyết định phạm vi mạng; document root quyết định phạm vi dữ liệu
+## 5. Bind Controls Network Scope; Document Root Controls Data Scope
 
-Hai thiết lập này có vai trò khác nhau:
+These two settings serve different roles:
 
-- **Bind address (`-b`):** quyết định các địa chỉ/giao diện local mà client có thể kết nối tới.
-- **Document root (`-d`):** quyết định cây thư mục chứa tài nguyên tĩnh mà server có thể phục vụ.
+- **Bind address (`-b`):** controls which local addresses/interfaces clients can connect to.
+- **Document root (`-d`):** controls the directory tree of static resources the server can serve.
 
-Ví dụ:
+Example:
 
 ```sh
 jwebserver -b 0.0.0.0 -p 8080 -d ./public
 ```
 
-Lệnh trên mở listener IPv4 trên mọi giao diện phù hợp nhưng chỉ chọn `./public` làm gốc tài nguyên. Nếu thư mục có:
+The command above opens an IPv4 listener on all eligible interfaces while selecting only `./public` as the resource root. If the directory has:
 
 ```text
 project/
@@ -201,41 +201,41 @@ project/
         └── logo.png
 ```
 
-và CWD là `project`, dùng `-d ./public` sẽ phục vụ cây `public`. Các tệp ở cấp cha như `.env`, `credentials.txt`, thư mục `src` không thuộc document root này.
+and the CWD is `project`, using `-d ./public` serves the `public` tree. Parent-level files such as `.env`, `credentials.txt`, and the `src` directory are outside this document root.
 
-Nếu thay bằng:
+If you change it to:
 
 ```sh
 jwebserver -b 0.0.0.0 -p 8080 -d .
 ```
 
-thì gốc phục vụ trở thành toàn bộ `project`. Điều này làm tăng số lượng tệp có thể được truy cập qua HTTP, có thể bao gồm mã nguồn, tài liệu, tệp cấu hình và dữ liệu thử nghiệm.
+then the served root becomes all of `project`. This increases the number of files accessible over HTTP, potentially including source code, docs, config files, and test data.
 
-**Mở rộng bind không tự mở rộng document root**, và thu hẹp document root không thu hẹp số giao diện mạng đang lắng nghe. Cần cấu hình cả hai đúng với mục đích.
+**Broadening the bind does not automatically broaden the document root**, and narrowing the document root does not narrow the number of listening network interfaces. Both must be configured appropriately for your goal.
 
-### 5.1. Những tài nguyên có thể bị chia sẻ
+### 5.1. Resources that can be shared
 
-Simple Web Server là server tĩnh. Client có thể yêu cầu các tệp mà server phục vụ dưới document root, ví dụ:
+Simple Web Server is a static server. Clients can request files the server serves under the document root, such as:
 
-- HTML, CSS, JavaScript và hình ảnh.
-- JSON hoặc dữ liệu mẫu.
-- Tài liệu, tệp văn bản và các tệp tĩnh khác được hỗ trợ.
+- HTML, CSS, JavaScript, and images.
+- JSON or sample data.
+- Documents, text files, and other supported static files.
 
-Nếu thư mục được yêu cầu không có tệp index, server có thể hiển thị directory listing. Người truy cập có thể nhìn thấy tên các tệp và thư mục con được liệt kê, sau đó mở tài nguyên phù hợp.
+If a requested directory has no index file, the server may display a directory listing. Visitors can see the listed filenames and subdirectories, and then open corresponding resources.
 
-Tài liệu công cụ nêu rằng **tệp ẩn và symbolic link không được phục vụ/liệt kê**. Đây là hành vi của công cụ, không phải chính sách bảo mật đủ mạnh để dựa vào đó. Không đặt bí mật trong document root với giả định rằng tên tệp bắt đầu bằng dấu chấm sẽ luôn được bảo vệ.
+The tool documentation states that **hidden files and symbolic links are neither served nor listed**. This is tool behavior, not a strong enough security policy to rely on. Do not place secrets in the document root assuming filenames starting with a dot will always be protected.
 
-### 5.2. Dữ liệu tĩnh không phải API có xác thực
+### 5.2. Static data is not an authenticated API
 
-Nếu `public/data/users.json` nằm trong document root, một client có thể gửi GET tới đường dẫn tương ứng nếu kết nối tới server được phép. Server không tự hiểu rằng dữ liệu đó “chỉ dành cho người đang phát triển”, cũng không cung cấp cơ chế đăng nhập hoặc phân quyền theo người dùng.
+If `public/data/users.json` sits inside the document root, any client can send a GET request to the corresponding path if allowed to connect to the server. The server does not know that the data is "for developers only", nor does it provide login or per-user authorization.
 
-Tương tự, `jwebserver` không thực thi mã Java phía server, không chạy JSP/Servlet và không xử lý logic nghiệp vụ. Nó phục vụ nội dung tĩnh để kiểm thử giao diện hoặc tài nguyên.
+Similarly, `jwebserver` does not execute server-side Java code, run JSP/Servlets, or process business logic. It serves static content for testing UI or resources.
 
-## 6. Thực hành: kiểm tra khả năng truy cập từ một thiết bị khác
+## 6. Practice: Testing Accessibility from Another Device
 
-### 6.1. Chuẩn bị document root
+### 6.1. Prepare the document root
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 demo/
@@ -245,24 +245,24 @@ demo/
         └── sample.json
 ```
 
-Tệp `demo/public/index.html`:
+File `demo/public/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kiểm tra truy cập LAN</title>
+  <title>LAN Access Test</title>
 </head>
 <body>
-  <h1>Simple Web Server trên mạng thử nghiệm</h1>
-  <p>Trang tĩnh được phục vụ từ thư mục public.</p>
+  <h1>Simple Web Server on a test network</h1>
+  <p>Static page served from the public directory.</p>
 </body>
 </html>
 ```
 
-Tệp `demo/public/data/sample.json`:
+File `demo/public/data/sample.json`:
 
 ```json
 {
@@ -271,11 +271,11 @@ Tệp `demo/public/data/sample.json`:
 }
 ```
 
-Không đưa mật khẩu, token, thông tin cá nhân hoặc dữ liệu nội bộ thật vào ví dụ này.
+Do not put real passwords, tokens, personal information, or internal data into this example.
 
-### 6.2. Xác định địa chỉ LAN của máy chủ
+### 6.2. Identify the server machine's LAN address
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-NetIPAddress -AddressFamily IPv4 |
@@ -283,65 +283,65 @@ Get-NetIPAddress -AddressFamily IPv4 |
   Format-Table IPAddress, InterfaceAlias
 ```
 
-Trên Linux:
+On Linux:
 
 ```sh
 ip -br address
 ```
 
-Trên macOS:
+On macOS:
 
 ```sh
 ifconfig
 ```
 
-Chọn địa chỉ IPv4 thuộc giao diện LAN đang hoạt động, ví dụ `192.168.1.25`. Không dùng `127.0.0.1` hoặc `0.0.0.0` làm địa chỉ đích cho client khác.
+Select the IPv4 address belonging to the active LAN interface, e.g., `192.168.1.25`. Do not use `127.0.0.1` or `0.0.0.0` as the target address for another client.
 
-### 6.3. Khởi động server trên loopback trước
+### 6.3. Start the server on loopback first
 
-Trên máy chủ, chạy:
+On the server machine, run:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o info
 ```
 
-Kiểm tra từ chính máy:
+Verify from the machine itself:
 
 ```sh
 curl -i http://127.0.0.1:8080/
 ```
 
-Nếu bước này thất bại, kiểm tra CWD, document root, cổng và trạng thái server trước. Chưa cần thử từ thiết bị khác.
+If this step fails, check the CWD, document root, port, and server status first. There is no need to test from another device yet.
 
-### 6.4. Mở bind LAN có kiểm soát
+### 6.4. Open a controlled LAN bind
 
-Dừng phiên trước bằng Ctrl+C. Nếu mục tiêu là thử truy cập từ một máy khác trong LAN, có thể bind vào địa chỉ LAN cụ thể:
+Stop the previous session with Ctrl+C. If the goal is to test access from another machine on the LAN, you can bind to a specific LAN address:
 
 ```sh
 jwebserver -b 192.168.1.25 -p 8080 -d ./public -o info
 ```
 
-Hoặc dùng wildcard IPv4 nếu bạn thực sự cần listener trên mọi giao diện IPv4:
+Or use the IPv4 wildcard if you genuinely need a listener on all IPv4 interfaces:
 
 ```sh
 jwebserver -b 0.0.0.0 -p 8080 -d ./public -o info
 ```
 
-Trên thiết bị client cùng mạng, mở:
+On a client device on the same network, open:
 
 ```text
 http://192.168.1.25:8080/
 ```
 
-Thay `192.168.1.25` bằng địa chỉ thật của máy chủ. Có thể kiểm tra JSON:
+Replace `192.168.1.25` with the server machine's actual address. You can test JSON:
 
 ```sh
 curl -i http://192.168.1.25:8080/data/sample.json
 ```
 
-Nếu server hoạt động tại máy chủ nhưng client không kết nối được, kiểm tra firewall và chính sách mạng. Không tắt toàn bộ firewall để thử; nếu được phép, chỉ tạo quy tắc inbound giới hạn cổng và profile mạng riêng cần thiết, rồi gỡ bỏ sau khi hoàn thành.
+If the server works on the host machine but the client cannot connect, check the firewall and network policies. Do not disable the entire firewall to test; if permitted, create an inbound rule restricted only to the required port and private network profile, and remove it when finished.
 
-### 6.5. Xác nhận listener trên máy chủ
+### 6.5. Confirm the listener on the server machine
 
 **Windows PowerShell:**
 
@@ -362,82 +362,82 @@ ss -ltnp 'sport = :8080'
 lsof -nP -iTCP:8080 -sTCP:LISTEN
 ```
 
-Kết quả giúp xác nhận server bind vào địa chỉ cụ thể hay wildcard. Ví dụ:
+The output confirms whether the server bound to a specific address or wildcard. Examples:
 
-| Local address | Cách hiểu |
+| Local address | Interpretation |
 | --- | --- |
-| `127.0.0.1:8080` | Listener IPv4 loopback. |
-| `192.168.1.25:8080` | Listener trên địa chỉ IPv4 LAN cụ thể. |
-| `0.0.0.0:8080` | Listener IPv4 wildcard. |
-| `[::1]:8080` | Listener IPv6 loopback. |
-| `[::]:8080` | Listener IPv6 wildcard; khả năng nhận IPv4 phụ thuộc cấu hình dual-stack. |
+| `127.0.0.1:8080` | IPv4 loopback listener. |
+| `192.168.1.25:8080` | Listener on a specific LAN IPv4 address. |
+| `0.0.0.0:8080` | IPv4 wildcard listener. |
+| `[::1]:8080` | IPv6 loopback listener. |
+| `[::]:8080` | IPv6 wildcard listener; IPv4 acceptance depends on dual-stack configuration. |
 
-Dừng server bằng Ctrl+C sau khi kiểm tra.
+Stop the server with Ctrl+C after testing.
 
-## 7. Rủi ro khi bind mọi giao diện
+## 7. Risks When Binding All Interfaces
 
-Khi dùng wildcard, các client trên những mạng có thể định tuyến tới giao diện tương ứng có cơ hội kết nối nếu firewall cho phép. Điều này có thể gồm cả giao diện mà bạn không nghĩ tới lúc đầu như Ethernet, Wi-Fi, VPN, mạng ảo hoặc giao diện container.
+When using a wildcard, clients on networks routable to the corresponding interfaces have the opportunity to connect if firewalls permit. This can include interfaces you might not initially consider, such as Ethernet, Wi-Fi, VPN, virtual networks, or container interfaces.
 
-Các rủi ro thường gặp:
+Common risks:
 
-1. **Chia sẻ nhầm tài liệu:** document root đặt ở thư mục dự án thay vì thư mục `public`, khiến README, mã nguồn hoặc tệp cấu hình có thể được truy cập.
-2. **Lộ dữ liệu thử nghiệm:** JSON, log, bản dump hoặc dữ liệu mẫu chứa thông tin thật vẫn có thể bị đọc nếu nằm trong cây phục vụ.
-3. **Directory listing:** thư mục không có index có thể hiển thị tên tệp và thư mục con.
-4. **Truy cập từ mạng ngoài dự kiến:** wildcard mở listener trên nhiều giao diện, bao gồm VPN hoặc mạng ảo nếu phù hợp.
-5. **Thiếu bảo vệ truyền tải:** HTTP không mã hóa; nội dung không được bảo vệ như khi dùng HTTPS.
-6. **Không có xác thực:** bất kỳ client nào có thể kết nối tới listener và được mạng/firewall cho phép đều có thể yêu cầu tài nguyên tĩnh.
+1. **Accidental document sharing:** document root set to the project directory instead of `public`, exposing READMEs, source code, or config files.
+2. **Leaking test data:** JSON, logs, dumps, or sample data containing real information can still be read if inside the served tree.
+3. **Directory listing:** a directory without an index can reveal filenames and subdirectories.
+4. **Access from unexpected networks:** wildcard opens a listener on multiple interfaces, including VPN or virtual networks if applicable.
+5. **Lack of transport protection:** unencrypted HTTP; content is not protected as with HTTPS.
+6. **No authentication:** any client that can connect to the listener and is allowed by the network/firewall can request static resources.
 
-### 7.1. Cấu hình theo nguyên tắc phạm vi nhỏ nhất
+### 7.1. Configuring according to the principle of least scope
 
-| Mục đích | Cấu hình nên cân nhắc |
+| Purpose | Recommended configuration |
 | --- | --- |
-| Chỉ xem trên máy phát triển | Bind `127.0.0.1` hoặc `::1`. |
-| Chia sẻ với một thiết bị trong LAN qua IPv4 | Bind vào địa chỉ IPv4 LAN cụ thể, nếu địa chỉ đó ổn định và đã xác minh. |
-| Kiểm thử trên nhiều giao diện IPv4 trong mạng riêng | Chỉ dùng `0.0.0.0` khi thực sự cần; giới hạn bằng firewall và document root. |
-| Kiểm thử IPv6 | Chọn địa chỉ IPv6 cụ thể hoặc `::` khi cần wildcard, rồi kiểm tra dual-stack. |
-| Triển khai dịch vụ thật | Dùng web server/ứng dụng được thiết kế cho production, có HTTPS, xác thực, logging và kiểm soát truy cập phù hợp. |
+| View only on the development machine | Bind `127.0.0.1` or `::1`. |
+| Share with a device on the LAN over IPv4 | Bind to the specific LAN IPv4 address, if stable and verified. |
+| Test across multiple IPv4 interfaces in a private network | Only use `0.0.0.0` when truly necessary; restrict via firewall and document root. |
+| Test IPv6 | Choose a specific IPv6 address or `::` when wildcard is needed, then verify dual-stack. |
+| Deploy a real service | Use a web server/application designed for production, with HTTPS, authentication, logging, and proper access control. |
 
-Luôn chọn document root nhỏ nhất có thể, ví dụ `./public`, và chỉ chứa các tệp cần chia sẻ. Không dùng thư mục gốc repository nếu chưa kiểm tra kỹ nội dung.
+Always choose the smallest possible document root, such as `./public`, containing only the files to share. Do not use the repository root directory without thoroughly checking its contents.
 
-### 7.2. Checklist trước khi mở listener ra LAN
+### 7.2. Checklist before opening a listener to the LAN
 
-- [ ] Đã xác định chính xác địa chỉ IP và giao diện mạng sẽ nhận kết nối.
-- [ ] Đã chọn đúng thư mục `-d`, chỉ chứa tài nguyên được phép chia sẻ.
-- [ ] Đã rà soát tệp cấu hình, token, khóa, log, dữ liệu cá nhân và bản sao lưu.
-- [ ] Đã hiểu firewall và mạng nào có thể truy cập cổng.
-- [ ] Không cấu hình router port forwarding hoặc mở truy cập Internet ngoài mục tiêu thử nghiệm.
-- [ ] Có kế hoạch dừng server ngay sau khi kiểm thử.
-- [ ] Đã kiểm tra lại listener và URL từ một client được phép.
+- [ ] Accurately identified the IP address and network interface that will accept connections.
+- [ ] Selected the right `-d` directory, containing only resources allowed to be shared.
+- [ ] Reviewed config files, tokens, keys, logs, personal data, and backups.
+- [ ] Understood the firewall and which networks can reach the port.
+- [ ] No router port forwarding configured or Internet access opened beyond the test goal.
+- [ ] Have a plan to stop the server immediately after testing.
+- [ ] Re-verified the listener and URL from an authorized client.
 
-## 8. Phân biệt các lỗi truy cập mạng
+## 8. Distinguishing Network Access Errors
 
-| Triệu chứng | Khả năng nguyên nhân | Bước kiểm tra |
+| Symptom | Possible cause | Check step |
 | --- | --- | --- |
-| Máy chủ tự truy cập được, client LAN không truy cập được | Bind loopback, firewall chặn hoặc mạng cô lập client. | Kiểm tra địa chỉ listener; xác nhận bind LAN cụ thể/wildcard và chính sách mạng. |
-| Listener là `0.0.0.0:8080` nhưng client không kết nối | Firewall, routing, guest isolation hoặc sai IP client dùng. | Xác nhận IP LAN, kiểm tra firewall và kết nối TCP từ client. |
-| Client truy cập được trang chủ nhưng nhận `404` ở file JSON | URL sai hoặc file không nằm trong document root. | Đối chiếu `-d` với đường dẫn tài nguyên. |
-| Dùng `0.0.0.0` trong trình duyệt không được | Wildcard là địa chỉ bind, không phải địa chỉ đích thông thường. | Dùng IP thật của máy chủ. |
-| IPv4 truy cập được nhưng IPv6 không được | Server không bind IPv6 hoặc listener không dual-stack. | Kiểm tra listener IPv6 và thử riêng `curl -6`. |
-| Truy cập từ Internet không được dù bind wildcard | NAT, firewall biên hoặc không có route công cộng. | Đây là giới hạn mạng; không tự mở port forwarding chỉ để thử. |
-| Người dùng thấy tệp không mong muốn | Document root quá rộng hoặc directory listing cho thấy nội dung. | Dừng server, thu hẹp `-d` và kiểm tra lại cây thư mục. |
+| Server machine can access itself, LAN client cannot | Loopback bind, firewall blocking, or network client isolation. | Check listener address; confirm specific LAN/wildcard bind and network policies. |
+| Listener is `0.0.0.0:8080` but client cannot connect | Firewall, routing, guest isolation, or wrong IP used by client. | Confirm LAN IP, check firewall, and test TCP connectivity from the client. |
+| Client can access home page but gets `404` on JSON file | Wrong URL or file is not inside document root. | Match `-d` against the resource path. |
+| Using `0.0.0.0` in the browser fails | Wildcard is a bind address, not a normal destination address. | Use the server machine's real IP. |
+| IPv4 works but IPv6 fails | Server did not bind IPv6 or listener is not dual-stack. | Check IPv6 listener and test `curl -6` separately. |
+| Cannot access from Internet despite wildcard bind | NAT, perimeter firewall, or no public route. | This is a network boundary; do not open port forwarding just to test. |
+| Users see unwanted files | Document root is too broad or directory listing reveals contents. | Stop server, narrow `-d`, and recheck the directory tree. |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-1. Chạy `jwebserver -b 127.0.0.1 -p 8080 -d ./public`. Xác nhận client trên máy chủ truy cập được và client LAN không dùng loopback để truy cập máy chủ.
-2. Xác định IP LAN của máy, bind vào địa chỉ cụ thể đó và thử từ một thiết bị khác trong cùng mạng.
-3. Dừng server, chạy `jwebserver -b 0.0.0.0 -p 8080 -d ./public`. Quan sát listener và so sánh phạm vi với bind địa chỉ LAN cụ thể.
-4. Thử truy cập bằng `http://0.0.0.0:8080/` rồi bằng IP LAN thật. Giải thích vì sao chỉ URL thứ hai là địa chỉ đích phù hợp.
-5. Thay `-d ./public` bằng `-d .` trong thư mục dự án mẫu. Liệt kê các tài nguyên mới có thể xuất hiện qua HTTP và giải thích rủi ro.
-6. Thử một thư mục không có trang index để quan sát directory listing. Vì sao không nên dựa vào việc tệp ẩn bị bỏ qua như một biện pháp bảo mật?
-7. Giải thích vì sao bind wildcard không bảo đảm truy cập Internet và liệt kê các lớp mạng có thể chặn kết nối.
-8. Dừng server sau khi thử nghiệm và kiểm tra rằng listener trên cổng đã chọn không còn tồn tại.
+1. Run `jwebserver -b 127.0.0.1 -p 8080 -d ./public`. Confirm a client on the server machine can connect and a LAN client cannot use loopback to reach the server.
+2. Identify the machine's LAN IP, bind to that specific address, and test from another device on the same network.
+3. Stop the server and run `jwebserver -b 0.0.0.0 -p 8080 -d ./public`. Inspect the listener and compare its scope with binding a specific LAN address.
+4. Try accessing `http://0.0.0.0:8080/` and then the real LAN IP. Explain why only the second URL is a valid destination address.
+5. Replace `-d ./public` with `-d .` in a sample project directory. List the newly exposed resources over HTTP and explain the risk.
+6. Test a directory without an index page to observe directory listing. Why shouldn't you rely on hidden files being omitted as a security measure?
+7. Explain why wildcard binding does not guarantee Internet reachability and list the network layers that can block connections.
+8. Stop the server after testing and verify that the listener on the chosen port no longer exists.
 
-**Tiêu chí hoàn thành:** bạn giải thích được quan hệ giữa bind address và khả năng kết nối, phân biệt loopback/địa chỉ LAN/wildcard, dùng đúng IP đích, nhận biết vai trò của firewall và routing, đồng thời giới hạn document root để chỉ chia sẻ dữ liệu cần thiết.
+**Completion criteria:** you can explain the relationship between bind address and connectivity, distinguish loopback/LAN address/wildcard, use the right target IP, recognize the role of firewalls and routing, and restrict the document root to share only necessary data.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): tùy chọn bind, địa chỉ loopback mặc định, wildcard và cách phục vụ thư mục.
-- [Oracle Java SE 27 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): phạm vi và mục đích của Simple Web Server trong JDK.
-- [RFC 1122 — Requirements for Internet Hosts: Communication Layers](https://www.rfc-editor.org/rfc/rfc1122): quy ước địa chỉ loopback IPv4.
-- [RFC 4291 — IP Version 6 Addressing Architecture](https://www.rfc-editor.org/rfc/rfc4291): địa chỉ loopback và unspecified của IPv6.
-- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): giới thiệu Simple Web Server từ Java 18.
+- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): bind options, default loopback address, wildcard, and directory serving behavior.
+- [Oracle Java SE 27 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): scope and purpose of Simple Web Server in the JDK.
+- [RFC 1122 — Requirements for Internet Hosts: Communication Layers](https://www.rfc-editor.org/rfc/rfc1122): IPv4 loopback address convention.
+- [RFC 4291 — IP Version 6 Addressing Architecture](https://www.rfc-editor.org/rfc/rfc4291): IPv6 loopback and unspecified addresses.
+- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): introduction of Simple Web Server from Java 18.

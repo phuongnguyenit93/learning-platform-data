@@ -1,24 +1,24 @@
-# Nhận diện thay đổi hành vi locale, múi giờ và định dạng dữ liệu từ release notes
+# Identifying Behavioral Changes in Locale, Time Zones, and Data Formatting from Release Notes
 
-> **Module:** `JAVA_VERSION_JAVA24` · **Chương:** Bổ sung thư viện chuẩn.
+> **Module:** `JAVA_VERSION_JAVA24` · **Chapter:** Standard Library Additions.
 >
-> **Mục tiêu:** đọc release notes để phát hiện thay đổi **hành vi** của các API chuẩn liên quan `Locale`, `java.time`, `TimeZone`, `DateTimeFormatter`, `NumberFormat`, `Currency` và biểu diễn số; xác định dữ liệu **CLDR** và **IANA tzdb** được đóng trong đúng JDK build; thiết kế các phép kiểm thử nâng cấp Java 24 lên các JDK hiện hành mà không phụ thuộc vào giải pháp legacy.
+> **Objective:** read release notes to detect **behavioral** changes in standard APIs related to `Locale`, `java.time`, `TimeZone`, `DateTimeFormatter`, `NumberFormat`, `Currency`, and numeric formatting; determine the **CLDR** and **IANA tzdb** versions bundled in a specific JDK build; and design upgrade tests from Java 24 to current JDKs without relying on legacy workarounds.
 
-**Kết luận áp dụng đến 29/11/2026:** JDK 24 phát hành với **CLDR 46** và **IANA tzdata 2024b**, nhưng các bản vá trong cùng dòng JDK 24 đã cập nhật dữ liệu múi giờ (**24.0.1: 2025a; 24.0.2: 2025b**). Khi chuyển tiếp, JDK 25 dùng **CLDR 47**, JDK 26 dùng **CLDR 48**, JDK 27 dùng **CLDR 48.2**; các bản cập nhật của JDK 27 đã có **tzdata 2026e**. Những thay đổi này có thể làm **chuỗi hiển thị, ngày bắt đầu tuần, cách parse số và offset của một thời điểm tại khu vực** khác đi mà không làm code ngừng biên dịch.
+**Conclusions valid as of 2026-11-29:** JDK 24 shipped with **CLDR 46** and **IANA tzdata 2024b**, though patch updates within the JDK 24 line updated time-zone data (**24.0.1: 2025a; 24.0.2: 2025b**). Moving forward, JDK 25 uses **CLDR 47**, JDK 26 uses **CLDR 48**, and JDK 27 uses **CLDR 48.2**; JDK 27 updates already include **tzdata 2026e**. These updates can alter **display strings, first day of week, number parsing, and regional offsets at an instant** without breaking compilation.
 
-**Không nên** khẳng định `DateTimeFormatter.ofLocalizedDate(...)`, `NumberFormat.getCurrencyInstance(...)` hoặc `ZoneId` luôn tạo **cùng bytes trên mọi bản JDK**. Với dữ liệu truyền giữa hệ thống, dùng định dạng máy có hợp đồng rõ ràng; với dữ liệu hiển thị cho người dùng, dùng locale đúng nhưng phải chấp nhận và kiểm thử những thay đổi CLDR hợp lệ.
+**Do not** assume `DateTimeFormatter.ofLocalizedDate(...)`, `NumberFormat.getCurrencyInstance(...)`, or `ZoneId` will always emit the **exact same bytes across every JDK release**. For inter-system data exchange, use explicit machine-readable contracts; for user-facing display, pass the proper locale while accepting and testing valid CLDR updates.
 
-## 1. Vì sao release notes của thư viện chuẩn quan trọng?
+## 1. Why Standard Library Release Notes Matter
 
-Một lần nâng Java có ít nhất ba kiểu tương thích:
+A Java upgrade involves at least three dimensions of compatibility:
 
-| Kiểu | Câu hỏi | Ví dụ |
+| Type | Question | Example |
 | --- | --- | --- |
-| **Source compatibility** | Source Java còn biên dịch? | Vẫn gọi được `DateTimeFormatter.ofLocalizedDate` |
-| **Binary compatibility** | Class đã build trước còn load/link? | Ứng dụng Java 24 vẫn khởi chạy trên JVM mới |
-| **Behavioral compatibility** | Cùng thao tác có kết quả tương đương? | Tên múi giờ, dấu phân tách số, chuỗi ngày hoặc lịch DST đổi |
+| **Source compatibility** | Does Java source still compile? | Still able to call `DateTimeFormatter.ofLocalizedDate` |
+| **Binary compatibility** | Do previously built classes still load/link? | Java 24 app still starts on the newer JVM |
+| **Behavioral compatibility** | Does the same operation produce equivalent results? | Time-zone names, number grouping separators, date strings, or DST schedules change |
 
-Bài này tập trung vào **behavioral compatibility**. Những dữ liệu được cập nhật thường xuyên (ngôn ngữ, cách viết số, currency symbols, chính sách DST) **không phải một phần immutable của source code Java**. Chúng thường do JDK/runtime cung cấp và có thể đổi theo phiên bản:
+This lesson focuses on **behavioral compatibility**. Frequently updated data (languages, number conventions, currency symbols, DST policies) **is not an immutable part of Java source code**. It is supplied by the JDK/runtime and can change from version to version:
 
 ```text
                         Java application
@@ -26,76 +26,76 @@ Bài này tập trung vào **behavioral compatibility**. Những dữ liệu đ�
           ┌────────────────────┼────────────────────┐
           │                    │                    │
      Locale/CLDR          IANA tzdb            JDK implementation
-     ngôn ngữ, mẫu        region rules         parsing/rounding,
-     định dạng, ngày      và lịch sử DST       timezone detection
+     languages, patterns  region rules         parsing/rounding,
+     formats, dates       & DST history        timezone detection
           │                    │                    │
           └────────────────────┼────────────────────┘
                                │
-                    Chuỗi hiển thị / kết quả parse
+                    Display strings / parse results
                                │
-                       Test + business impact
+                       Tests + business impact
 ```
 
-Một release note với nhãn `core-libs/java.util:i18n`, `core-libs/java.time` hoặc `core-libs/java.text` có thể thay đổi **tính đúng đắn nghiệp vụ** của hóa đơn, booking, deadline, báo cáo hoặc tích hợp API dù không có class/phương thức mới nào.
+A release note tagged `core-libs/java.util:i18n`, `core-libs/java.time`, or `core-libs/java.text` can affect the **business correctness** of invoices, bookings, deadlines, reports, or API integrations even without adding a single class or method.
 
-## 2. Phân biệt CLDR, tzdb, Unicode và hệ điều hành
+## 2. Distinguishing CLDR, tzdb, Unicode, and the Operating System
 
-| Nguồn | Quy định nội dung gì? | API bị tác động điển hình |
+| Source | What It Defines | Typical Affected APIs |
 | --- | --- | --- |
-| **Unicode CLDR** (*Common Locale Data Repository*) | Mẫu ngày/giờ, dấu phân tách số, tên thứ/ngôn ngữ/vùng, ký hiệu tiền tệ, tên múi giờ, quy ước tuần theo locale | `Locale`, `NumberFormat`, `DateFormat`, `DateTimeFormatter`, `WeekFields` |
-| **IANA Time Zone Database (tzdb)** | Danh sách zone ID/alias và lịch sử, tương lai của độ lệch UTC, DST, thay đổi theo chính sách chính phủ | `ZoneId`, `ZoneRules`, `ZonedDateTime`, `TimeZone`, `Calendar` |
-| **Unicode Character Database** | Thuộc tính ký tự, chữ viết, chuẩn hóa… | `Character`, `Normalizer`, `Bidi` |
-| **OS / container settings** | Locale/timezone mặc định và file cấu hình máy | `Locale.getDefault()`, `ZoneId.systemDefault()`, `TimeZone.getDefault()` |
-| **JDK implementation** | Thuật toán chuyển số sang chuỗi, quy tắc parser, mapping zone ID theo OS | `DecimalFormat`, `NumberFormat`, cách tìm default timezone |
+| **Unicode CLDR** (*Common Locale Data Repository*) | Date/time patterns, number separators, weekday/language/region names, currency symbols, time-zone display names, locale week conventions | `Locale`, `NumberFormat`, `DateFormat`, `DateTimeFormatter`, `WeekFields` |
+| **IANA Time Zone Database (tzdb)** | Zone IDs/aliases and historical/future UTC offsets, DST transitions, government policy changes | `ZoneId`, `ZoneRules`, `ZonedDateTime`, `TimeZone`, `Calendar` |
+| **Unicode Character Database** | Character properties, scripts, normalization… | `Character`, `Normalizer`, `Bidi` |
+| **OS / container settings** | Default locale/time zone and system configuration files | `Locale.getDefault()`, `ZoneId.systemDefault()`, `TimeZone.getDefault()` |
+| **JDK implementation** | Number-to-string algorithms, parser rules, OS-to-zone-ID mapping | `DecimalFormat`, `NumberFormat`, default time-zone detection |
 
-**Tại sao không gộp CLDR và tzdb?** CLDR có thể đổi **tên hiển thị** của một zone hoặc mẫu ngày dù offset không đổi. Ngược lại tzdb có thể thay đổi **offset thực tế** của một `Instant` tại một vùng mà không thay tên hiển thị. Phép thử cần kiểm tra **cả hai**.
+**Why not conflate CLDR and tzdb?** CLDR can change a zone's **display name** or date pattern even when the offset does not change. Conversely, tzdb can change the **actual offset** of an `Instant` in a region without changing display names. Tests must cover **both**.
 
-**Không** suy phiên bản tzdb chỉ bằng số major Java. Cùng JDK 24, bản `24+36` và `24.0.2+12` có dữ liệu múi giờ khác nhau. Các vendor có thể backport hoặc cập nhật dữ liệu không cùng lịch phát hành.
+**Do not** deduce the tzdb version solely from the Java major version. Within JDK 24 itself, build `24+36` and `24.0.2+12` carry different time-zone data. Vendors may also backport or ship tzdb updates on independent schedules.
 
-## 3. Đọc release notes theo thứ tự để không bỏ sót thay đổi
+## 3. Reading Release Notes Systematically to Avoid Missing Changes
 
-Khi đọc trang Oracle/OpenJDK release notes, tiến hành:
+When reviewing Oracle/OpenJDK release notes, follow this order:
 
-1. **Xác định đúng runtime:** `java --version`, `java.runtime.version`, vendor, OS, architecture, container base và application flags.
-2. **Đọc phần GA release notes** của phiên bản mới — nhất là `core-libs/java.time`, `core-libs/java.util:i18n`, `core-libs/java.text`.
-3. **Đọc consolidated/update release notes**, không chỉ GA: tzdata đặc biệt thường thay đổi trong Critical Patch Update (CPU) hoặc bản vá khẩn cấp.
-4. Tìm từ khóa `CLDR`, `tzdata`, `IANA`, `timezone`, `TimeZone`, `locale`, `DateFormat`, `DecimalFormat`, `currency`, `parsing`.
-5. Ghi **JDK bug ID** và loại thay đổi: dữ liệu mới, sửa hành vi, thay thuật toán, xóa compatibility flag, thay auto-detection của OS.
-6. Chọn các test tác động tới sản phẩm: **format**, **parse**, **zone offsets**, **DST gap/overlap**, **first day of week**, **default locale/timezone**.
-7. Phân biệt kết quả của **runtime thật đang deploy** và kỳ vọng tại ngày phát hành: một tzdb update có thể xuất hiện ở nhiều bản Java theo lịch vá khác nhau.
+1. **Identify the exact runtime:** `java --version`, `java.runtime.version`, vendor, OS, architecture, container base image, and application flags.
+2. **Read the GA release notes** for the target version — especially `core-libs/java.time`, `core-libs/java.util:i18n`, and `core-libs/java.text`.
+3. **Read consolidated/update release notes**, not just GA: `tzdata` in particular changes frequently in Critical Patch Updates (CPUs) or out-of-band patches.
+4. Search keywords: `CLDR`, `tzdata`, `IANA`, `timezone`, `TimeZone`, `locale`, `DateFormat`, `DecimalFormat`, `currency`, `parsing`.
+5. Record **JDK bug IDs** and change types: new data, behavioral fixes, algorithm changes, removed compatibility flags, OS auto-detection changes.
+6. Select tests impacting your product: **formatting**, **parsing**, **zone offsets**, **DST gaps/overlaps**, **first day of week**, and **default locale/timezone**.
+7. Distinguish what runs in your **actual deployed runtime** from expectations at GA release date: a single tzdb update can land in multiple Java releases across patching cycles.
 
-**Không coi release notes là danh sách toàn bộ thay đổi CLDR.** Oracle thường chỉ liệt kê những thay đổi đáng chú ý; còn rất nhiều locale deltas trong nguồn của Unicode Consortium. Khi sản phẩm hỗ trợ nhiều thị trường, cần thử cả các ngôn ngữ/region trong ma trận của mình.
+**Do not treat release notes as a complete diff of all CLDR changes.** Oracle generally highlights notable items; many more locale deltas reside upstream in Unicode Consortium data. When a product serves multiple markets, test the relevant languages/regions in your own matrix.
 
-## 4. Ma trận thay đổi liên quan tới Java 24–27
+## 4. Matrix of Changes Across Java 24–27
 
-| Runtime / bản phát hành | Dữ liệu hoặc hành vi đã ghi trong release notes | Tác động có thể quan sát |
+| Runtime / Release | Data or Behavior Noted in Release Notes | Observable Impact |
 | --- | --- | --- |
-| **JDK 24 GA (3/2025)** | **CLDR 46**, **IANA tzdb 2024b** | UAE chuyển ngày đầu tuần sang thứ Hai; Arabic numbering, patterns ngày và tên time zone đổi; mapping `EST/MST/HST` đổi |
-| **JDK 24.0.1 (4/2025)** | **IANA tzdb 2025a** | Paraguay chuyển sang UTC−03 lâu dài; lịch sử Philippines và alias thay đổi |
-| **JDK 24.0.2 (7/2025)** | **IANA tzdb 2025b** | Thêm vùng Aysén tại Chile, ảnh hưởng lịch DST/offset |
-| **JDK 25 GA (9/2025)** | **CLDR 47** và đổi cách xác định default zone trên Debian/Ubuntu | Thay tên ngày/khung giờ/zone; ưu tiên `/etc/localtime`, không còn lấy `/etc/timezone` |
-| **JDK 26 GA (3/2026)** | **CLDR 48**, **IANA 2025b**, cập nhật `DecimalFormat` và parse minus sign | Tuần Iceland, grouping Thụy Sĩ; parse dấu `−` U+2212; một số `double` format khác |
-| **JDK 27 GA (9/2026)** | **CLDR 48.2**, **IANA 2026b**, sửa zone ID mặc định trên Windows | Tên/mẫu ngày, currency Swiss; `Asia/Calcutta` có thể chuyển về `Asia/Kolkata` |
-| **JDK 27.0.1.1 (11/2026)** | **IANA 2026e** theo Oracle release notes | Những chính sách múi giờ 2026 ở Canada thay đổi so với GA |
+| **JDK 24 GA (3/2025)** | **CLDR 46**, **IANA tzdb 2024b** | UAE switches first day of week to Monday; Arabic numbering, date patterns, and time-zone names change; `EST/MST/HST` mapping changes |
+| **JDK 24.0.1 (4/2025)** | **IANA tzdb 2025a** | Paraguay moves permanently to UTC−03; Philippines history and aliases updated |
+| **JDK 24.0.2 (7/2025)** | **IANA tzdb 2025b** | Adds Aysén region in Chile, affecting DST/offset history |
+| **JDK 25 GA (9/2025)** | **CLDR 47** and Debian/Ubuntu default zone detection change | Weekday/day-period/zone names change; prefers `/etc/localtime`, no longer reads `/etc/timezone` |
+| **JDK 26 GA (3/2026)** | **CLDR 48**, **IANA 2025b**, `DecimalFormat` update and minus-sign parsing | Iceland week start, Swiss grouping; parses `−` U+2212; some `double` formatting outputs differ |
+| **JDK 27 GA (9/2026)** | **CLDR 48.2**, **IANA 2026b**, Windows default zone ID fix | Date names/patterns, Swiss currency; `Asia/Calcutta` may switch to `Asia/Kolkata` |
+| **JDK 27.0.1.1 (11/2026)** | **IANA 2026e** per Oracle release notes | 2026 Canadian time-zone policy updates compared to GA |
 
-Bảng này **không phải khẳng định mọi JDK 27 đều đi kèm tzdb 2026e**: bản **27 GA** và **27.0.1.1** có dữ liệu khác nhau. Khi vận hành, kiểm tra **runtime thực tế**; một `27.0.1` với build/vendor khác có thể không tương đương bản cập nhật này.
+This table **does not claim every JDK 27 build ships tzdb 2026e**: **27 GA** and **27.0.1.1** carry different data. In operations, verify the **actual runtime**; a `27.0.1` build from another vendor or patch level may differ.
 
-### 4.1. Vấn đề còn áp dụng dù JDK 24 không còn là runtime nên giữ lâu dài
+### 4.1. Issues Still Relevant Even Though JDK 24 Is Not a Long-Term Runtime
 
-JDK 24 là **feature release không LTS**; dùng nó để tìm hiểu cột mốc CLDR/tzdb và viết regression tests. Khi triển khai lâu dài, chọn dòng JDK/vendor được bảo trì (ví dụ JDK 25 LTS theo chính sách hỗ trợ tương ứng) và **tập trung vào behavioral contract** chứ không cố giữ output JDK 24 làm “chuẩn bất biến”.
+JDK 24 is a **non-LTS feature release**; use it to understand CLDR/tzdb milestones and establish regression tests. For long-term deployment, choose a maintained JDK/vendor release (e.g., JDK 25 LTS per your support policy) and **focus on behavioral contracts** rather than freezing JDK 24 output as an "immutable standard."
 
-Không sửa tài liệu nghiệp vụ bằng cách đóng băng định dạng hiển thị của một CLDR cũ vĩnh viễn. Nếu một chuỗi là **wire protocol** thì định nghĩa format máy độc lập; nếu là **UI**, cập nhật golden snapshots có kiểm soát sau khi hiểu thay đổi upstream.
+Do not freeze display formatting from an old CLDR version permanently in business specifications. If a string is a **wire protocol**, specify a machine-independent format; if it is **UI**, approve golden snapshot updates in a controlled way after understanding the upstream change.
 
-## 5. JDK 24: CLDR 46 làm gì thay đổi?
+## 5. JDK 24: What Did CLDR 46 Change?
 
-Oracle ghi nhận những delta nổi bật khi nâng từ CLDR 45 lên **46**:
+Oracle documents notable deltas when upgrading from CLDR 45 to **46**:
 
-- Ngày đầu tuần tại **UAE** được sửa thành **Monday**.
-- Hệ thống chữ số mặc định cho **Arabic ở vùng không dùng tiếng Arabic** được điều chỉnh.
-- Một số mẫu ngày có thêm **dấu phẩy**.
-- Một số **tên múi giờ** đổi vì CLDR chuyển zone sang alias của zone khác.
+- The first day of the week in the **UAE** was corrected to **Monday**.
+- The default numbering system for **Arabic in non-Arabic-speaking regions** was adjusted.
+- Certain date patterns gained a **comma**.
+- Certain **time-zone names** changed because CLDR repointed zones to different aliases.
 
-Tác động có thể nằm trong:
+Impacted calls can include:
 
 ```java
 WeekFields.of(Locale.forLanguageTag("ar-AE")).getFirstDayOfWeek();
@@ -106,11 +106,11 @@ TimeZone.getTimeZone("Asia/Tokyo").getDisplayName(
         false, TimeZone.LONG, Locale.forLanguageTag("en-US"));
 ```
 
-Đó là **đoạn minh họa trong một method** với imports thích hợp, không phải một file tự chạy. Chọn cặp locale phù hợp thực tế khi viết test: không phải mọi thay đổi CLDR đều được áp cho mọi locale.
+This is an **illustrative snippet inside a method** with appropriate imports, not a self-contained file. Choose locale pairs relevant to your product when writing tests: not every CLDR change affects every locale.
 
-### 5.1. Sai lầm: test snapshot `FULL` format như một chuẩn máy
+### 5.1. Mistake: Snapshot-Testing `FULL` Format as a Machine Standard
 
-Nếu một API dùng:
+If an API uses:
 
 ```java
 String value = DateTimeFormatter
@@ -119,62 +119,62 @@ String value = DateTimeFormatter
         .format(LocalDate.of(2026, 11, 29));
 ```
 
-thì kết quả là **chuỗi dành cho người đọc**, dựa vào CLDR. Một dấu phẩy mới, tên thứ khác hoặc khoảng trắng Unicode khác có thể phá test snapshot hoặc khiến parser tự viết thất bại dù Java vẫn hoạt động đúng.
+the result is a **human-readable string** driven by CLDR. A new comma, altered weekday name, or different Unicode space can break snapshot tests or custom parsers even though Java is working as designed.
 
-Nếu giao tiếp giữa các dịch vụ, dùng:
+When communicating between services, use:
 
 ```java
 String wireDate = LocalDate.of(2026, 11, 29).toString();
-// Dạng ISO-8601: 2026-11-29.
+// ISO-8601 format: 2026-11-29.
 ```
 
-Truyền `wireDate` qua API nếu contract là **ngày lịch**. Nếu dữ liệu là **thời điểm tuyệt đối**, chọn `Instant` theo UTC. **Không** thay `LocalDate` bằng `Instant` một cách máy móc vì chúng biểu diễn các khái niệm khác nhau.
+Send `wireDate` across APIs when the contract is a **calendar date**. When the data is an **absolute point in time**, choose `Instant` in UTC. **Do not** mechanically replace `LocalDate` with `Instant`, as they represent different concepts.
 
-## 6. JDK 24: tzdb 2024b và các short time-zone IDs
+## 6. JDK 24: tzdb 2024b and Short Time-Zone IDs
 
-Oracle ghi chú rằng mapping trong **`ZoneId.SHORT_IDS`** với `EST`, `MST`, `HST` đã đổi từ các **fixed UTC offsets** sang các ID khu vực:
+Oracle notes that mappings in **`ZoneId.SHORT_IDS`** for `EST`, `MST`, and `HST` changed from **fixed UTC offsets** to regional IDs:
 
-| Short ID | Mapping của `ZoneId.SHORT_IDS` từ JDK 24 (tzdb 2024b) | Rủi ro |
+| Short ID | `ZoneId.SHORT_IDS` Mapping from JDK 24 (tzdb 2024b) | Risk |
 | --- | --- | --- |
-| `EST` | `America/Panama` | Khác bản chất **fixed offset** và region rules theo lịch sử |
-| `MST` | `America/Phoenix` | Dễ nhầm với `America/Denver` có DST ở nhiều giai đoạn |
-| `HST` | `Pacific/Honolulu` | Tên viết tắt không thay thế zone ID khu vực chuẩn |
+| `EST` | `America/Panama` | Differs from a **fixed offset** and carries regional historical rules |
+| `MST` | `America/Phoenix` | Easily confused with `America/Denver`, which observes DST across many periods |
+| `HST` | `Pacific/Honolulu` | Abbreviations are no substitute for standard regional zone IDs |
 
-Tài liệu nêu riêng: **việc parse các tên ngắn “EST”, “MST”, “HST” không bị ảnh hưởng bởi thay đổi này**. Đừng suy từ thay đổi bảng `SHORT_IDS` rằng mọi `DateTimeFormatter` parse các chữ đó đều phải đổi.
+The documentation specifically notes: **parsing of the short names "EST", "MST", "HST" is unaffected by this change**. Do not infer from the `SHORT_IDS` map update that every `DateTimeFormatter` parsing those strings changes behavior.
 
-Ví dụ tự kiểm tra giá trị mapping trên JDK cụ thể:
+Snippet to inspect mapping values on a specific JDK:
 
 ```java
 System.out.println(ZoneId.SHORT_IDS.get("EST"));
 System.out.println(ZoneId.of("EST", ZoneId.SHORT_IDS));
 ```
 
-**Không dùng short zone ID trong schema lưu trữ mới.** Đối với lịch làm việc tại vùng địa lý, dùng **IANA region ID** như `America/Phoenix` hoặc `Asia/Ho_Chi_Minh`. Đối với một offset cố định, dùng `ZoneOffset.of("-05:00")` nếu nghiệp vụ thật sự yêu cầu fixed offset, không dùng `EST` làm alias.
+**Do not use short zone IDs in new storage schemas.** For schedules tied to a geographic region, use an **IANA region ID** like `America/Phoenix` or `Asia/Ho_Chi_Minh`. For a fixed offset, use `ZoneOffset.of("-05:00")` if business genuinely requires a fixed offset, rather than using `EST` as an alias.
 
-### 6.1. Cờ tương thích múi giờ đã lỗi thời
+### 6.1. Obsolete Time-Zone Compatibility Flag
 
-JDK 24 bỏ cơ chế mapping tương thích **JDK 1.1** cho `EST/MST/HST`. System property **`sun.timezone.ids.oldmapping`** không còn tác dụng. Không hướng dẫn người học bật:
+JDK 24 removes the **JDK 1.1** compatibility mapping mechanism for `EST/MST/HST`. The system property **`sun.timezone.ids.oldmapping`** no longer has any effect. Do not instruct learners to enable it:
 
 ```bash
-# LỖI THỜI: không dựa vào cờ này trên JDK 24+.
+# OBSOLETE: do not rely on this flag on JDK 24+.
 java -Dsun.timezone.ids.oldmapping=true -jar app.jar
 ```
 
-Thay bằng **region IDs** và kiểm thử chuyển đổi cụ thể. Dùng một compatibility switch đã bị bỏ không đảm bảo sửa được những lịch hẹn lưu bởi hệ thống cũ.
+Replace with **region IDs** and test specific conversions. Relying on a removed compatibility switch will not fix schedules stored by legacy systems.
 
-## 7. Tzdb có thể đổi ngay trong cùng dòng JDK
+## 7. Tzdb Can Change Within the Same JDK Feature Release Line
 
-Thông tin phát hành cụ thể:
+Published release details:
 
 - **JDK 24 GA:** 2024b.
-- **JDK 24.0.1:** 2025a, có cập nhật liên quan Paraguay.
-- **JDK 24.0.2:** 2025b, thêm vùng **Aysén (Chile)**.
+- **JDK 24.0.1:** 2025a, including Paraguay updates.
+- **JDK 24.0.2:** 2025b, adding the **Aysén (Chile)** region.
 - **JDK 27 GA:** 2026b.
-- **JDK 27.0.1.1:** 2026e theo bản vá Oracle ngày 17/11/2026.
+- **JDK 27.0.1.1:** 2026e per Oracle's patch on 2026-11-17.
 
-Vậy hai microservices đều khai báo `"java.version": "24"` **chưa chắc áp cùng quy tắc lịch/múi giờ**. Cần ghi **build/update/vendor**, đặc biệt khi chúng phân chia tính phí giờ, hợp đồng, lịch bay và lịch vận chuyển.
+Thus, two microservices both reporting `"java.version": "24"` **are not guaranteed to apply the same calendar/time-zone rules**. Record **build/update/vendor**, especially when billing hours, contracts, flight schedules, or shipping timelines.
 
-### 7.1. Kiểm tra tzdb thật đang được nạp
+### 7.1. Checking the Actual Loaded tzdb Version
 
 ```java
 import java.time.zone.ZoneRulesProvider;
@@ -185,11 +185,11 @@ String version = ZoneRulesProvider
 System.out.println("TZDB version: " + version);
 ```
 
-`ZoneRulesProvider.getVersions(zoneId)` là API chuẩn; với provider **TZDB** mặc định của OpenJDK, key dạng **2024b**, **2025b**, **2026e**… được dùng theo nguồn dữ liệu đã đóng gói. **Không coi việc in version là đủ để xác minh tất cả zone IDs** nếu một custom provider được cấu hình.
+`ZoneRulesProvider.getVersions(zoneId)` is a standard API; with OpenJDK's default **TZDB** provider, keys like **2024b**, **2025b**, **2026e**, etc. reflect the bundled data. **Do not treat printing the version as sufficient to verify all zone IDs** if a custom provider is configured.
 
-Một lưu ý quan trọng: bản runtime có thể từng được vá tzdata riêng (theo công cụ của vendor), khiến version thực tế khác bản GA release notes. Trong production hãy kiểm tra trên **image/container/JVM mà process đang chạy**, không phải chỉ JDK trên máy build.
+An important note: a runtime may have been patched separately with a vendor tzdata tool, causing the actual version to differ from GA release notes. In production, inspect the **image/container/JVM actually running the process**, not just the JDK on the build machine.
 
-### 7.2. Offset hiện tại và lịch sử không phải cùng khái niệm
+### 7.2. Current Offset and History Are Not the Same Concept
 
 ```java
 ZoneId zone = ZoneId.of("America/Santiago");
@@ -197,70 +197,70 @@ Instant moment = Instant.parse("2026-04-05T04:00:00Z");
 System.out.println(zone.getRules().getOffset(moment));
 ```
 
-`ZoneId` là **danh tính vùng**; `ZoneRules` trả offset phụ thuộc **thời điểm và tzdb version**. Đừng gán một offset như `-04:00` cho mọi thời điểm tại Santiago chỉ vì đó là offset khi code được viết.
+`ZoneId` represents the **region identity**; `ZoneRules` returns an offset depending on **the instant and the tzdb version**. Never assign an offset like `-04:00` to every timestamp in Santiago simply because that was the offset when the code was written.
 
-## 8. Default time zone không chỉ phụ thuộc IANA tzdb
+## 8. Default Time Zone Depends on More Than Just IANA tzdb
 
-### 8.1. JDK 25: Debian/Ubuntu dùng `/etc/localtime`
+### 8.1. JDK 25: Debian/Ubuntu Uses `/etc/localtime`
 
-JDK 25 release notes (JDK-8345213) mô tả thay đổi trên các bản Linux dựa trên Debian:
+JDK 25 release notes (JDK-8345213) describe a change on Debian-based Linux distributions:
 
-- Trước đây, cơ chế tìm default timezone của JDK có thể dựa vào **`/etc/timezone`**.
-- Từ JDK 25, JDK dựa vào **`/etc/localtime`**, phù hợp hướng quản lý timezone hiện tại của Debian.
-- Khi hai file **mâu thuẫn**, kết quả `TimeZone.getDefault()` có thể khác sau nâng JDK.
+- Previously, the JDK's default time-zone lookup could rely on **`/etc/timezone`**.
+- Starting in JDK 25, the JDK relies on **`/etc/localtime`**, aligning with modern Debian time-zone management.
+- When the two files **disagree**, `TimeZone.getDefault()` may return a different zone after upgrading the JDK.
 
-Ví dụ Docker image có `/etc/timezone` ghi `Asia/Ho_Chi_Minh` nhưng `/etc/localtime` lại liên kết tới `Etc/UTC`. Ứng dụng gọi `ZonedDateTime.now()` không truyền zone có thể nhận kết quả khác dù **cùng JVM startup flags**.
+For example, a Docker image has `/etc/timezone` containing `Asia/Ho_Chi_Minh` while `/etc/localtime` is symlinked to `Etc/UTC`. An app calling `ZonedDateTime.now()` without an explicit zone can get a different result under the **exact same JVM startup flags**.
 
-**Cách bền vững:** chọn `ZoneId` rõ ràng khi nghiệp vụ yêu cầu:
+**Durable approach:** pass an explicit `ZoneId` when business logic requires it:
 
 ```java
 ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
 ZonedDateTime now = ZonedDateTime.now(businessZone);
 ```
 
-Trong test, dùng **`Clock.fixed(...)`** để tránh kết quả phụ thuộc thời điểm hiện tại, thay vì chờ các thời điểm đặc biệt trên đồng hồ thật.
+In tests, use **`Clock.fixed(...)`** so results do not depend on wall-clock time, rather than waiting for special moments on a live clock.
 
-### 8.2. JDK 27: Windows có thể đổi zone ID mặc định
+### 8.2. JDK 27: Windows May Change Default Zone ID
 
-JDK 27 sửa JDK-8377013: `TimeZone.getDefault().getID()` trên Windows ở một số khu vực có thể trả **tên IANA hiện hành** thay vì alias lỗi thời. Release notes nêu ví dụ:
+JDK 27 fixes JDK-8377013: `TimeZone.getDefault().getID()` on Windows in certain regions may return **the modern IANA name** instead of an outdated alias. The release notes give this example:
 
 ```text
-Trước: Asia/Calcutta
-Sau:   Asia/Kolkata
+Before: Asia/Calcutta
+After:  Asia/Kolkata
 ```
 
-Hai ID có thể cùng chỉ các quy tắc lịch/offset, nhưng **so sánh bằng chuỗi** hoặc ghi ID vào business key sẽ dễ hỏng. Phân biệt:
+Both IDs may refer to the same calendar/offset rules, yet **string comparisons** or storing the ID as a business key can break. Distinguish:
 
-- **Zone identity/canonical display**: tên ID có thể đổi theo dữ liệu mappings.
-- **Offset tại một `Instant`**: có thể vẫn giống nhau.
-- **Instant**: thời điểm tuyệt đối không đổi chỉ vì zone alias.
+- **Zone identity/canonical display**: the ID string can change across mapping updates.
+- **Offset at an `Instant`**: may remain identical.
+- **Instant**: an absolute point in time never shifts merely because a zone alias changed.
 
-Không dùng `TimeZone.getDefault().getID()` làm ID quốc gia, tenant hoặc thành phần khóa nghiệp vụ. Nếu dữ liệu cần lưu IANA ID, chuẩn hóa theo chính sách thống nhất và giữ lịch sử nhập liệu khi migration.
+Never use `TimeZone.getDefault().getID()` as a country ID, tenant ID, or part of a business key. If you must persist IANA IDs, canonicalize them under a consistent policy and keep ingestion history during migrations.
 
-## 9. JDK 25–27: CLDR tiếp tục làm đổi định dạng hiển thị
+## 9. JDK 25–27: CLDR Continues Updating Display Formats
 
 ### 9.1. JDK 25: CLDR 47
 
-Oracle ghi các thay đổi về:
+Oracle notes updates involving:
 
-- Tên múi giờ Australia.
-- Day-period names của tiếng Anh.
-- Một số biến thể **European English**.
-- Dữ liệu time formatting tại một số vùng.
+- Australian time-zone names.
+- English day-period names.
+- Several **European English** variants.
+- Time formatting data in certain regions.
 
-Chúng có thể tác động `DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)`, `ofLocalizedDateTime`, `DateFormat` hay tên múi giờ trong UI. Để kiểm tra, so sánh chuỗi tại **cùng thời điểm cố định** và **cùng `Locale`**, không so kết quả của `now()`.
+These can affect `DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)`, `ofLocalizedDateTime`, `DateFormat`, or time-zone names in UIs. To test, compare strings at a **fixed instant** and **fixed `Locale`**, never comparing `now()`.
 
 ### 9.2. JDK 26: CLDR 48
 
-Release notes nêu các thay đổi:
+Release notes highlight changes:
 
-- Ngày đầu tuần tại **Iceland** được sửa sang **Sunday**.
-- Ký hiệu/tập nhóm chữ số tại **Swiss locales** được sửa.
-- Các tên metazone của **Thổ Nhĩ Kỳ/Nga**.
-- Format liên quan **Islamic calendar** và một số vùng mới.
-- Các mẫu giờ không kèm phút/giây có thể thêm literal phù hợp.
+- First day of the week in **Iceland** corrected to **Sunday**.
+- Digit grouping/symbols in **Swiss locales** updated.
+- Metazone names for **Turkey/Russia**.
+- Formats related to the **Islamic calendar** and several new regions.
+- Hour patterns without minutes/seconds may include appropriate literals.
 
-Thử:
+Try:
 
 ```java
 System.out.println(WeekFields.of(
@@ -269,33 +269,33 @@ System.out.println(NumberFormat.getNumberInstance(
         Locale.forLanguageTag("fr-CH")).format(1234567.89));
 ```
 
-**Không hardcode dấu cách trong snapshot** mà không kiểm tra code point: giữa nhóm số có thể dùng regular space, no-break space, narrow no-break space hoặc dấu phân tách khác. Khác một Unicode code point vẫn là khác chuỗi và có thể làm parse thất bại.
+**Do not hardcode space characters in snapshots** without checking code points: digit grouping may use a regular space, no-break space, narrow no-break space, or another separator. Differing by a single Unicode code point still breaks string equality and can cause parsing to fail.
 
 ### 9.3. JDK 27: CLDR 48.2
 
-Release notes ghi những điểm về date/time hiển thị trong `zh_Hant` và `yue`, grouping `fr_CH` cho CHF và tên/định dạng liên quan **British Columbia** khi chính sách DST thay đổi. **Không** suy “toàn bộ date formats của mọi ngôn ngữ” đều đổi.
+Release notes record adjustments to date/time display in `zh_Hant` and `yue`, `fr_CH` grouping for CHF, and names/formats related to **British Columbia** following DST policy changes. **Do not** infer that "all date formats for all languages" changed.
 
-**Quan trọng:** `CLDR` có thể cập nhật cả tên vùng hiển thị, trong khi **tzdb** cập nhật offset; phát hiện cả hai khi kiểm tra hệ thống lập lịch hoặc xuất hóa đơn.
+**Important:** `CLDR` can update display region names while **tzdb** updates offsets; watch for both when testing scheduling or invoicing systems.
 
-## 10. JDK 26: thay đổi logic parse dấu âm và biểu diễn `double`
+## 10. JDK 26: Changes to Minus-Sign Parsing and `double` Formatting
 
-### 10.1. Lenient parsing U+2212
+### 10.1. Lenient Parsing of `U+2212`
 
-JDK 26 giới thiệu cách nhận diện linh hoạt hơn **dấu âm U+2212 (MINUS SIGN)** khi parse số bằng `DecimalFormat`/`CompactNumberFormat`. Với `NumberFormat` hỗ trợ `setStrict`, chế độ **lenient** cho phép nhận thêm các ký hiệu theo CLDR `parseLenient` data; **strict** giới hạn đầu vào hơn.
+JDK 26 introduces more flexible recognition of the **minus sign `U+2212` (MINUS SIGN)** when parsing numbers with `DecimalFormat`/`CompactNumberFormat`. For a `NumberFormat` supporting `setStrict`, **lenient** mode allows additional symbols per CLDR `parseLenient` data; **strict** mode constrains input further.
 
 ```java
 import java.text.NumberFormat;
 import java.util.Locale;
 
-// Trong method, với JDK 26+:
+// Inside a method, on JDK 26+:
 NumberFormat nf = NumberFormat.getNumberInstance(Locale.US);
-System.out.println(nf.parse("\u22123")); // Với lenient CLDR: -3.
+System.out.println(nf.parse("\u22123")); // Under lenient CLDR: -3.
 nf.setStrict(true);
 ```
 
-`NumberFormat.setStrict` có trong API từ **JDK 23**, nhưng implementation/provider cụ thể phải hỗ trợ (base implementation có thể ném `UnsupportedOperationException`). **Thay đổi được JDK 26 release notes nhấn mạnh là cách parser xử lý alternate minus sign**, không phải lần đầu `setStrict` xuất hiện.
+`NumberFormat.setStrict` entered the API in **JDK 23**, though the specific implementation/provider must support it (the base implementation may throw `UnsupportedOperationException`). **The change emphasized in the JDK 26 release notes is how parsers handle the alternate minus sign**, not the initial introduction of `setStrict`.
 
-**Cảnh báo:** ngay cả `NumberFormat.parse(String)` có thể parse **prefix** của một string, không nhất thiết yêu cầu đã tiêu thụ toàn bộ đầu vào. Đối với dữ liệu tiền tệ hoặc API:
+**Warning:** even `NumberFormat.parse(String)` can parse a **prefix** of a string without requiring full input consumption. For monetary data or APIs:
 
 ```java
 import java.text.NumberFormat;
@@ -312,24 +312,24 @@ if (value == null || pos.getIndex() != input.length()) {
 }
 ```
 
-Đây là một đoạn code trong method, không phải file Java độc lập. Với tiền, chọn `BigDecimal` và schema định dạng riêng, không suy rằng một parser lenient có thể làm validation đầu vào tùy ý.
+This is a method snippet, not a standalone Java file. For money, choose `BigDecimal` and a dedicated format schema; do not rely on a lenient parser for arbitrary input validation.
 
-### 10.2. `DecimalFormat` đổi cách chuyển `double` thành chuỗi
+### 10.2. `DecimalFormat` Changes How `double` Converts to a String
 
-Từ **JDK 26**, `DecimalFormat` dùng thuật toán được sử dụng bởi `Double.toString(double)` và `Formatter`. Trong các trường hợp hiếm, kết quả có thể **khác vài chữ số** so với thuật toán cũ.
+Starting in **JDK 26**, `DecimalFormat` uses the algorithm used by `Double.toString(double)` and `Formatter`. In rare cases, output can **differ by a few digits** from the previous algorithm.
 
-Oracle đưa ví dụ số `double` **`7.3879E20`** có thể được định dạng thành `738790000000000000000` thay vì `738790000000000100000` **với cấu hình định dạng thích hợp**. Không khẳng định mọi `NumberFormat` hoặc mọi locale đều in ra một trong hai chuỗi đó theo mặc định.
+Oracle cites the example of `double` **`7.3879E20`**, which can format as `738790000000000000000` instead of `738790000000000100000` **under suitable formatting configuration**. Do not claim every `NumberFormat` or every locale prints one of those strings by default.
 
-Để hỗ trợ migration, JDK 26 có **tùy chọn tương thích tạm thời**:
+To assist migration, JDK 26 provides a **temporary compatibility option**:
 
 ```bash
-# Chỉ dùng để cô lập nguyên nhân trong bài test, KHÔNG là giải pháp lâu dài.
+# Only use to isolate root causes in tests, NOT as a long-term solution.
 java -Djdk.compat.DecimalFormat=true FloatingFormatAudit
 ```
 
-Hãy **sửa hợp đồng định dạng** và test thay vì pin ứng dụng vĩnh viễn vào thuật toán cũ: Oracle nói rõ tùy chọn tương thích sẽ chỉ tồn tại **một số release**.
+**Fix formatting contracts** and tests rather than pinning applications permanently to the old algorithm: Oracle explicitly states the compatibility option will only remain for **a few releases**.
 
-Nếu biểu diễn số thập phân chính xác cho tiền, **không chuyển qua `double`**:
+When representing exact decimal numbers for currency, **do not pass through `double`**:
 
 ```java
 import java.math.BigDecimal;
@@ -338,13 +338,13 @@ BigDecimal amount = new BigDecimal("1234567.89");
 String machineValue = amount.toPlainString(); // 1234567.89
 ```
 
-`BigDecimal` tự nó không quyết định ký hiệu tiền tệ, số chữ số hoặc chính sách làm tròn. Những quy tắc đó phải là một phần của hợp đồng nghiệp vụ, không suy từ CLDR.
+`BigDecimal` by itself does not determine currency symbols, decimal scale, or rounding policy. Those rules must belong to the business contract rather than being inferred from CLDR.
 
-## 11. Ví dụ Java 24: công cụ ghi nhận kết quả locale/tzdb theo runtime
+## 11. Java 24 Example: Runtime Audit Tool for Locale and tzdb Outputs
 
-Chương trình dưới đây **biên dịch với JDK 24**, không dùng preview, chỉ sử dụng API chuẩn. Nó cố tình in **kết quả runtime thực tế** chứ không đặt kết luận sẵn cho mọi JDK/vendor.
+The program below **compiles with JDK 24**, uses no preview features, and relies solely on standard APIs. It intentionally prints **actual runtime outputs** rather than asserting fixed values across all JDKs/vendors.
 
-**Tệp:** `LocaleTimezoneAudit.java`
+**File:** `LocaleTimezoneAudit.java`
 
 ```java
 import java.time.*;
@@ -418,42 +418,42 @@ public class LocaleTimezoneAudit {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 24 LocaleTimezoneAudit.java
 
-# Chạy trực tiếp theo cấu hình runtime:
+# Run directly with current runtime settings:
 java LocaleTimezoneAudit
 
-# Chạy với locale/zone cố định để so sánh:
+# Run with fixed locale/zone for comparison:
 java -Duser.language=vi -Duser.country=VN \
      -Duser.timezone=Asia/Ho_Chi_Minh \
      -Djava.locale.providers=CLDR \
      LocaleTimezoneAudit
 ```
 
-Khi đổi `JAVA_HOME`/PATH, hãy kiểm tra **`java --version` của JVM thực sự được gọi**, không chỉ `javac --version`. Có thể dùng cùng bytecode Java 24 để chạy trên JDK 25/26/27 nếu API được hỗ trợ, giúp so sánh **behavioral differences** thay vì nguồn code.
+When switching `JAVA_HOME`/PATH, verify **`java --version` of the JVM actually invoked**, not just `javac --version`. You can run the exact same Java 24 bytecode on JDK 25/26/27 when APIs are supported, making it easy to compare **behavioral differences** rather than source differences.
 
-### 11.1. Những kết quả nên quan sát
+### 11.1. Outputs to Watch
 
-| Dòng | Nhóm thay đổi cần tìm |
+| Line | Category of Change to Look For |
 | --- | --- |
-| `java.runtime.version`, `java.vendor` | Khác nhau do JDK/update/vendor |
-| `default.format.locale` | Khác do OS env, `user.language/country`, container |
-| `default.timezone` | Khác do cách dò OS và `user.timezone` |
-| `tzdb.Europe/Paris` | Khác do tzdb update hoặc tùy provider |
-| `shortEST`, `shortMST`, `shortHST` | Thay đổi mapping từ JDK 24 |
+| `java.runtime.version`, `java.vendor` | Differs by JDK/update/vendor |
+| `default.format.locale` | Differs by OS env, `user.language/country`, container |
+| `default.timezone` | Differs by OS detection and `user.timezone` |
+| `tzdb.Europe/Paris` | Differs by tzdb update or custom provider |
+| `shortEST`, `shortMST`, `shortHST` | Mapping change starting in JDK 24 |
 | `firstDay` | CLDR 46 UAE, CLDR 48 Iceland |
-| `date`, `datetime` | CLDR templates, dấu câu, tên zone, day periods |
-| `number`, `currency` | Numeral system, grouping, currency symbols |
-| `machineInstant`, `machineLocalDate` | ISO biểu diễn dữ liệu không phụ thuộc locale hiển thị |
+| `date`, `datetime` | CLDR templates, punctuation, zone names, day periods |
+| `number`, `currency` | Numeral systems, grouping, currency symbols |
+| `machineInstant`, `machineLocalDate` | ISO data representation independent of display locale |
 
-**Không kết luận chỉ từ `System.getProperty("java.locale.providers", "<default>")` rằng CLDR chưa bật**. Việc không có property nghĩa là **JDK dùng mặc định**, tương đương `CLDR` ở các bản đang xét.
+**Do not conclude solely from `System.getProperty("java.locale.providers", "<default>")` that CLDR is disabled.** Absence of the property means **the JDK uses its default**, which is `CLDR` on the releases discussed here.
 
-### 11.2. Đọc khác biệt Unicode khi nhìn rất giống nhau
+### 11.2. Inspecting Unicode Differences When Strings Look Identical
 
-Hai chuỗi có thể trông tương tự nhưng khác dấu cách Unicode hoặc ký tự minus. In code points để điều tra:
+Two strings can look alike yet differ by a Unicode space or minus character. Print code points to investigate:
 
 ```java
 static String codePoints(String s) {
@@ -464,18 +464,18 @@ static String codePoints(String s) {
 }
 ```
 
-Đó là method có thể thêm vào class audit, hữu ích khi một snapshot currency/grouping thất bại dù nhìn bằng mắt “giống nhau”. Không tự thay mọi no-break space bằng regular space nếu sản phẩm cần layout quốc tế đúng chuẩn.
+This helper method can be added to the audit class and is handy when a currency/grouping snapshot fails despite looking "identical" to the eye. Never blindly replace every no-break space with a regular space if your product requires proper international typography.
 
-## 12. Test DST gap và overlap thay vì chỉ format ngày hiện tại
+## 12. Testing DST Gaps and Overlaps Instead of Formatting Only Today's Date
 
-Cần phân biệt:
+Distinguish:
 
-- **`Instant`**: một mốc trên dòng thời gian UTC, không có ambiguity về DST.
-- **`LocalDateTime`**: ngày/giờ theo lịch, **chưa có múi giờ và offset**.
-- **`ZonedDateTime`**: ngày/giờ cùng **IANA ZoneId** và offset được giải theo `ZoneRules`.
-- **`OffsetDateTime`**: ngày/giờ với offset rõ ràng, không giữ đầy đủ quy tắc vùng cho tương lai.
+- **`Instant`**: a point on the UTC timeline, free of DST ambiguity.
+- **`LocalDateTime`**: calendar date and wall time, **without time zone or offset**.
+- **`ZonedDateTime`**: date/time paired with an **IANA `ZoneId`** and an offset resolved via `ZoneRules`.
+- **`OffsetDateTime`**: date/time with an explicit offset, without retaining full regional rules for the future.
 
-Ví dụ với `Europe/Paris` (theo các quy tắc có trong JDK 24–27 đang xét):
+Example with `Europe/Paris` (under rules present in JDK 24–27):
 
 ```java
 import java.time.*;
@@ -485,10 +485,10 @@ import java.util.List;
 ZoneId paris = ZoneId.of("Europe/Paris");
 ZoneRules rules = paris.getRules();
 
-// Spring-forward: giờ 02:30 thường không tồn tại.
+// Spring-forward: 02:30 normally does not exist.
 LocalDateTime gap = LocalDateTime.of(2026, 3, 29, 2, 30);
 
-// Fall-back: 02:30 có thể ứng với hai UTC offsets.
+// Fall-back: 02:30 can correspond to two UTC offsets.
 LocalDateTime overlap = LocalDateTime.of(2026, 10, 25, 2, 30);
 
 List<ZoneOffset> gapOffsets = rules.getValidOffsets(gap);
@@ -498,45 +498,45 @@ System.out.println("gap valid offsets=" + gapOffsets);
 System.out.println("overlap valid offsets=" + overlapOffsets);
 ```
 
-Bài thực hành: với tzdb đang xét, **gap** có thể có **0 offsets** và **overlap** có **2 offsets**. Những con số này **không phải invariant cho mọi quốc gia/tương lai**: chính quyền có thể đổi chính sách và bản tzdb mới sẽ phản ánh nó.
+Hands-on observation: under the current tzdb, a **gap** can have **0 offsets** and an **overlap** can have **2 offsets**. These counts **are not invariants across all countries or future years**: governments can alter DST policies, and newer tzdb releases will reflect them.
 
-**Không dùng `LocalDateTime.atZone(zone)` một cách vô thức cho các lịch hẹn nhạy cảm:** API có quy tắc tự giải gap/overlap; trong nghiệp vụ có thể phải yêu cầu người dùng lựa chọn offset hoặc báo lỗi. Cần lưu rõ IANA `ZoneId`, local time, offset đã chọn (khi thích hợp) và/hoặc một `Instant` nếu cuộc hẹn đã chốt.
+**Do not call `LocalDateTime.atZone(zone)` unconsciously for sensitive appointments:** the API applies built-in rules to resolve gaps/overlaps; business rules may require prompting the user to pick an offset or rejecting invalid local times. Store the IANA `ZoneId`, local time, chosen offset (when appropriate), and/or an `Instant` once the appointment is confirmed.
 
-## 13. Locale defaults, system properties và SPI
+## 13. Locale Defaults, System Properties, and SPI
 
-JDK 24 và mới hơn dùng CLDR làm **locale data provider mặc định**. Các provider được hỗ trợ gồm:
+JDK 24 and newer use CLDR as the **default locale data provider**. Supported providers include:
 
-- **`CLDR`**: dữ liệu locale tích hợp trong JDK.
-- **`HOST`**: có thể lấy cài đặt OS của người dùng; tùy OS/JDK.
-- **`SPI`**: triển khai dịch vụ locale do ứng dụng/các modules cung cấp.
+- **`CLDR`**: locale data bundled in the JDK.
+- **`HOST`**: can read the user's OS settings; depends on OS/JDK.
+- **`SPI`**: locale service implementations supplied by applications/modules.
 
-Có thể đặt **lúc khởi động**:
+Can be configured **at startup**:
 
 ```bash
-# Mặc định/tường minh CLDR:
+# Default / explicit CLDR:
 java -Djava.locale.providers=CLDR -jar app.jar
 
-# Chọn SPI trước khi cần format riêng có kiểm soát:
+# Prefer SPI first when controlled custom formatting is needed:
 java -Djava.locale.providers=SPI,CLDR -jar app.jar
 ```
 
-Property `java.locale.providers` được cache khi Java khởi tạo các locale service providers. **Không** trông chờ `System.setProperty("java.locale.providers", "...")` giữa lúc chạy để thay đổi toàn bộ provider order.
+The `java.locale.providers` property is cached when Java initializes locale service providers. **Do not** expect `System.setProperty("java.locale.providers", "...")` at runtime to change the overall provider order.
 
-**Đặc biệt không dùng workaround legacy:** provider **`COMPAT`** (alias `JRE` theo chính sách cũ) đã bị loại bỏ khỏi JDK từ **JDK 23**. Cấu hình `java.locale.providers=COMPAT,CLDR` không phải cách khôi phục số liệu/mẫu JDK 8 trên Java 24–27. Hãy chuyển sang CLDR, patterns tường minh hoặc custom `LocaleServiceProvider` được quản lý đúng.
+**In particular, do not use legacy workarounds:** the **`COMPAT`** provider (formerly aliased `JRE`) was removed from the JDK in **JDK 23**. Setting `java.locale.providers=COMPAT,CLDR` cannot restore JDK 8 numbers/patterns on Java 24–27. Migrate to CLDR, explicit patterns, or a properly managed custom `LocaleServiceProvider`.
 
-### 13.1. Format locale và display locale có thể khác
+### 13.1. Format Locale and Display Locale Can Differ
 
 ```java
 Locale display = Locale.getDefault(Locale.Category.DISPLAY);
 Locale format  = Locale.getDefault(Locale.Category.FORMAT);
 ```
 
-- `DISPLAY` dùng cho các chuỗi hiển thị tên quốc gia/ngôn ngữ.
-- `FORMAT` dùng cho thao tác định dạng/ngày/giờ/số.
+- `DISPLAY` is used for UI labels showing country/language names.
+- `FORMAT` is used for formatting dates, times, and numbers.
 
-Một OS user có thể chọn hai cấu hình khác nhau. `Locale.getDefault()` không phải cách biểu diễn đủ ngữ cảnh cho mọi ứng dụng đa ngôn ngữ. Khi render hóa đơn, email hoặc API theo tenant, **truyền `Locale` cụ thể của người nhận** vào formatter.
+An OS user may choose different values for these two categories. `Locale.getDefault()` is insufficient context for multi-tenant applications. When rendering invoices, emails, or tenant-specific APIs, **pass the recipient's explicit `Locale`** to the formatter.
 
-### 13.2. Chỉ định `Locale` không đồng nghĩa chọn `ZoneId`
+### 13.2. Specifying `Locale` Does Not Choose `ZoneId`
 
 ```java
 Locale locale = Locale.forLanguageTag("vi-VN");
@@ -548,173 +548,173 @@ String human = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.LONG)
         .format(Instant.parse("2026-11-29T01:00:00Z"));
 ```
 
-Đây là trường hợp hoàn toàn hợp lệ: hiển thị **giờ Vancouver bằng tiếng Việt**. Locale quyết định cách viết/nói; zone quyết định local time/offset. **Không** suy `vi-VN` buộc dùng `Asia/Ho_Chi_Minh`.
+This is completely valid: displaying **Vancouver local time in Vietnamese**. Locale governs phrasing/formatting conventions; zone governs local time/offset. **Do not** assume `vi-VN` implies `Asia/Ho_Chi_Minh`.
 
-## 14. Lưu trữ và giao tiếp: format máy phải độc lập CLDR
+## 14. Storage and Interchange: Machine Formats Must Be Independent of CLDR
 
-### 14.1. Lưu một thời điểm tuyệt đối
+### 14.1. Storing an Absolute Timestamp
 
 ```java
 Instant eventAt = Instant.parse("2026-11-29T01:00:00Z");
 String wire = eventAt.toString(); // ISO-8601 UTC.
 ```
 
-Dùng trường chuẩn (ISO-8601 UTC, epoch millis theo hợp đồng) cho events, logs, distributed tracing hoặc dữ liệu cần so sánh xuyên vùng.
+Use standard representations (ISO-8601 UTC, or epoch millis per contract) for events, logs, distributed tracing, or data compared across regions.
 
-### 14.2. Lưu một lịch lặp theo giờ địa phương
+### 14.2. Storing a Recurring Local-Time Schedule
 
-Một cuộc họp “mỗi thứ Hai lúc 09:00 tại Paris” không được mô hình hóa đơn giản như `09:00+01:00` vĩnh viễn; Paris có DST.
+A meeting "every Monday at 09:00 in Paris" must not be modeled naively as `09:00+01:00` forever; Paris observes DST.
 
 ```text
 local time: 09:00
 zoneId:    Europe/Paris
 recurrence: weekly Monday
-policy:    quy tắc khi gặp gap/overlap
+policy:    rule for handling gap/overlap
 ```
 
-Tính `Instant` cho từng lần bằng **zone rules** tại thời điểm lập lịch. Khi tzdb thay đổi do pháp luật, cần quyết định có **tái tính lịch tương lai** hay không. Đó là chính sách nghiệp vụ, không chỉ một lựa chọn formatter.
+Compute the `Instant` for each occurrence using **zone rules** at scheduling time. When tzdb changes due to legislation, decide whether to **recompute future occurrences**. That is a business policy decision, not merely a formatter option.
 
-### 14.3. Lưu giá trị thập phân
+### 14.3. Storing Decimal Monetary Values
 
 ```java
 BigDecimal paymentAmount = new BigDecimal("1234567.89");
 String stored = paymentAmount.toPlainString();
 ```
 
-Hiển thị theo locale ở rìa hệ thống, chẳng hạn qua `NumberFormat.getCurrencyInstance(locale)`. Đừng đưa chuỗi có dấu phân tách nhóm, ký hiệu tiền hoặc tên tháng do CLDR cung cấp vào database như numeric/wire canonical value.
+Format for locale at the system edge, such as with `NumberFormat.getCurrencyInstance(locale)`. Never store CLDR-localized strings containing grouping separators, currency symbols, or localized month names in a database as canonical numeric/wire values.
 
-**Lưu ý:** `BigDecimal` vẫn cần quy định về currency code, scale, rounding mode và taxes. Chỉ dùng `toPlainString()` là chưa đủ một hợp đồng giao dịch tài chính.
+**Note:** `BigDecimal` still requires specifications for currency code, scale, rounding mode, and taxes. Calling `toPlainString()` alone is not a complete financial transaction contract.
 
-## 15. Khi đóng gói runtime bằng `jlink`, locale data cũng là dependency
+## 15. When Packaging a Runtime with `jlink`, Locale Data Is Also a Dependency
 
-Nếu tạo runtime image tối giản, ngoài việc chọn modules theo dependency graph, cần xem có giữ lại dữ liệu localization hay không.
+When creating a minimal runtime image, beyond selecting modules from the dependency graph, check whether localization data must be retained.
 
 ```bash
-# Ví dụ học tập trên JDK có đủ modules, tạo image có locale data:
+# Educational example on a full JDK, creating an image with locale data:
 jlink \
   --add-modules java.base,jdk.localedata \
   --include-locales=vi,en,fr,ar,is,zh \
   --output image-locales
 ```
 
-Tùy phiên bản/toolchain, `jlink` có thể cần cấu hình module path hoặc module `jdk.localedata` phải có sẵn. **Chỉ `--include-locales` không thể tự tạo locale data từ một module không hiện diện.**
+Depending on the version/toolchain, `jlink` may require module-path configuration and the `jdk.localedata` module must be available. **`--include-locales` alone cannot synthesize locale data from a module that is not included.**
 
-Một ứng dụng chạy đúng khi dùng JDK đầy đủ nhưng không tạo được currency names hoặc localized date patterns khi chạy custom runtime **không nhất thiết do đổi CLDR** — có thể vì locale modules đã bị bỏ khỏi image. Phải thử đúng **`image-locales/bin/java`** trên target.
+An application that works on a full JDK yet fails to produce currency names or localized date patterns in a custom runtime **is not necessarily hitting a CLDR change** — the locale module may have been stripped from the image. Always test the exact **`image-locales/bin/java`** on the target.
 
-Với thời gian/múi giờ, `java.time` và tzdb là phần khác của runtime; không coi `jdk.localedata` là công tắc làm tzdb đứng yên hoặc cho phép sửa zone rules tùy ý.
+For time and time zones, `java.time` and tzdb live in a different part of the runtime; do not treat `jdk.localedata` as a switch that freezes tzdb or permits arbitrary edits to zone rules.
 
-## 16. CI regression: ma trận phải test theo locale × zone × build
+## 16. CI Regression: Matrix Must Test Locale × Zone × Build
 
-Một chiến lược kiểm thử:
+A testing strategy:
 
 ```text
-            Cùng source + test data ổn định
-                          │
-            Chọn JDK version/vendor/update
-                          │
-               Chạy LocaleTimezoneAudit
-                          │
-       ┌──────────────────┼────────────────────┐
-       │                  │                    │
-   locale tests       timezone tests      formatting tests
-       │                  │                    │
- ar-AE/is-IS         tzdb version       numbers/currency
- vi-VN/fr-CH         region offsets     lenient/strict parse
- zh-Hant-TW          DST gaps/overlap   human vs machine
-       │                  │                    │
-       └──────────────────┼────────────────────┘
-                          │
-              Diff + phân loại thay đổi
-                          │
-        ├─ CLDR upstream hợp lệ → duyệt UI snapshot
-        ├─ tzdb pháp luật → cập nhật rule/test nghiệp vụ
-        ├─ JDK implementation → nâng test/format contract
-        └─ bug hoặc khác OS/vendor → báo owner + tái hiện
+             Same source + stable test data
+                           │
+             Select JDK version/vendor/update
+                           │
+                Run LocaleTimezoneAudit
+                           │
+        ┌──────────────────┼────────────────────┐
+        │                  │                    │
+    locale tests       timezone tests      formatting tests
+        │                  │                    │
+  ar-AE/is-IS         tzdb version       numbers/currency
+  vi-VN/fr-CH         region offsets     lenient/strict parse
+  zh-Hant-TW          DST gaps/overlap   human vs machine
+        │                  │                    │
+        └──────────────────┼────────────────────┘
+                           │
+              Diff + classify changes
+                           │
+         ├─ Valid upstream CLDR → approve UI snapshot
+         ├─ tzdb legislation → update business rules/tests
+         ├─ JDK implementation → update test/format contract
+         └─ bug or OS/vendor diff → report owner + reproduce
 ```
 
-### 16.1. Test case nên được mô tả theo ý nghĩa, không chỉ output cũ
+### 16.1. Describe Test Cases by Meaning, Not Only Old Output
 
-| Test | Bất biến nên giữ | Điều có thể đổi hợp lệ |
+| Test | Invariant to Preserve | What Can Legitimately Change |
 | --- | --- | --- |
-| `DateTimeFormatter.ISO_INSTANT` | Round-trip cùng `Instant` | Không phụ thuộc tên tháng hay day period |
-| `LocalDate` ISO | Cùng ngày trong schema `yyyy-MM-dd` | Không phụ thuộc locale UI |
-| `WeekFields.of(ar-AE)` | Phù hợp dữ liệu CLDR có hiệu lực | Thứ bắt đầu tuần khi CLDR sửa |
-| `ZoneRules.getOffset(instant)` | Theo tzdb version của runtime | Offset khi chính phủ đổi chính sách |
-| `TimeZone.getDefault().getID()` | Phù hợp cấu hình OS/JDK | Alias/canonical zone ID |
-| Localized currency | Có giá trị và ký hiệu tiền hợp lệ, hỗ trợ locale | Spacing, punctuation, CHF grouping, symbol |
-| Strict number parser | Từ chối dữ liệu không đúng định dạng đã quy định | Bổ sung ký hiệu chấp nhận ở lenient parser |
-| `DecimalFormat` với `double` | Theo thuật toán đã công bố ở JDK mục tiêu | Một số digit output ở JDK 26+ |
-| App với `jlink` | Có locale modules cần thiết | Format bị thiếu nếu image đóng gói sai |
+| `DateTimeFormatter.ISO_INSTANT` | Round-trips the same `Instant` | Independent of month names or day periods |
+| ISO `LocalDate` | Same calendar date in `yyyy-MM-dd` schema | Independent of UI locale |
+| `WeekFields.of(ar-AE)` | Matches active CLDR data | First day of week if CLDR corrects it |
+| `ZoneRules.getOffset(instant)` | Matches runtime's tzdb version | Offset when governments change policy |
+| `TimeZone.getDefault().getID()` | Matches OS/JDK configuration | Alias vs. canonical zone ID |
+| Localized currency | Valid numeric value and currency symbol for locale | Spacing, punctuation, CHF grouping, symbol variant |
+| Strict number parser | Rejects malformed input outside contract | Additional accepted symbols in lenient parser |
+| `DecimalFormat` with `double` | Follows target JDK's documented algorithm | Certain trailing digits in JDK 26+ |
+| App with `jlink` | Required locale modules present | Missing formats if image was packaged incorrectly |
 
-Nếu test **phải** so exact bytes, định nghĩa rõ liệu đó là **machine protocol** hay **UI snapshot**. Machine protocol phải chọn format độc lập CLDR; UI snapshot có thể cần duyệt thay đổi từ bản CLDR mới.
+If a test **must** compare exact bytes, clarify whether it is a **machine protocol** or a **UI snapshot**. Machine protocols must choose CLDR-independent formats; UI snapshots may require approving updates from a newer CLDR release.
 
-### 16.2. Ghi nhận môi trường khi CI phát hiện diff
+### 16.2. Environment Metadata to Capture When CI Detects a Diff
 
-Nên lưu:
+Record:
 
 - `java --version`, `java.vendor`, `java.runtime.version`, OS/architecture.
-- `Locale.getDefault(Locale.Category.FORMAT)` và `DISPLAY`.
-- `TimeZone.getDefault().getID()`, property `user.timezone`, `java.locale.providers`.
-- `ZoneRulesProvider.getVersions(zone).lastKey()` của một số region quan trọng.
-- Có custom runtime image, `jdk.localedata`, `--include-locales`, SPI/HOST provider không.
-- Inputs cố định: `Instant`, `LocalDate`, `BigDecimal`, `Locale`, `ZoneId`.
-- Thay đổi release notes/JDK bug ID liên quan và phiên bản CLDR/tzdb đã xác nhận.
+- `Locale.getDefault(Locale.Category.FORMAT)` and `DISPLAY`.
+- `TimeZone.getDefault().getID()`, `user.timezone`, and `java.locale.providers`.
+- `ZoneRulesProvider.getVersions(zone).lastKey()` for key regions.
+- Whether a custom runtime image, `jdk.localedata`, `--include-locales`, or SPI/HOST providers are active.
+- Fixed inputs: `Instant`, `LocalDate`, `BigDecimal`, `Locale`, `ZoneId`.
+- Related release notes/JDK bug IDs and confirmed CLDR/tzdb versions.
 
-**Không log toàn bộ env hoặc production payload có thông tin nhạy cảm** chỉ để debug locale/tzdb. Những thông tin cấu hình liên quan đã đủ để tái hiện với dữ liệu giả lập.
+**Do not dump entire environment variables or sensitive production payloads** solely to debug locale/tzdb behavior. The relevant configuration properties above are sufficient to reproduce issues with synthetic test data.
 
-## 17. Các lỗi chẩn đoán thường gặp
+## 17. Common Diagnostic Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Investigation Step |
 | --- | --- | --- |
-| String ngày/tiền khác sau nâng JDK | CLDR upgrade hoặc locale default đổi | So cùng locale, cùng input, xem CLDR release notes |
-| Một bài kiểm tra currency thất bại vì một khoảng trắng | Unicode spacing/grouping thay đổi | In code points và xem locale pattern |
-| Lịch hẹn lệch 1 giờ tại một region | tzdb/DST law update hoặc dùng fixed offset | Kiểm tra zone ID, `getValidOffsets`, tzdb version |
-| Cùng JDK 24 nhưng tính offset khác | 24 GA và 24.0.2 có tzdb khác | Xem `java.runtime.version` và `getVersions()` |
-| `TimeZone.getDefault()` đổi khi lên JDK 25 Debian | Phát hiện từ `/etc/localtime` thay `/etc/timezone` | Kiểm tra hai file OS và explicit zone |
-| Windows đổi `Asia/Calcutta` sang `Asia/Kolkata` | Mapping default timezone JDK 27 | Tránh so raw ID như business identity |
-| `EST` không còn giống fixed `-05:00` lịch sử | `ZoneId.SHORT_IDS` đổi mapping | Dùng region ID hoặc `ZoneOffset` tường minh |
-| `NumberFormat.parse("−3")` cho kết quả khác | JDK 26 lenient minus sign update | Kiểm tra `isStrict()`, provider và input codepoint |
-| Một số `double` format lệch vài digit | JDK 26 `DecimalFormat` algorithm mới | So số gốc, rounding spec, tránh `double` cho tiền |
-| Cố bật `java.locale.providers=COMPAT` mà không trở về JDK 8 | Provider legacy bị xóa từ JDK 23 | Dùng CLDR hoặc explicit patterns/custom SPI |
-| Trong container thiếu locale names | `jlink` bỏ `jdk.localedata`/locales | Kiểm tra runtime image và module list |
-| Parser dùng `parse` nhận cả hậu tố rác | Lenient / prefix parsing | Kết hợp `ParsePosition` với full consumption |
+| Date/currency strings changed after JDK upgrade | CLDR upgrade or default locale changed | Compare with identical locale and input; review CLDR release notes |
+| A currency test fails over a single space | Unicode spacing/grouping changed | Print code points and inspect locale pattern |
+| Scheduled appointment is off by 1 hour in a region | tzdb/DST law update or hardcoded fixed offset | Check zone ID, `getValidOffsets`, tzdb version |
+| Same JDK 24 major version computes different offsets | 24 GA and 24.0.2 bundle different tzdb versions | Check `java.runtime.version` and `getVersions()` |
+| `TimeZone.getDefault()` changes on JDK 25 Debian | Reads `/etc/localtime` instead of `/etc/timezone` | Inspect both OS files and use an explicit zone |
+| Windows switches `Asia/Calcutta` to `Asia/Kolkata` | JDK 27 default time-zone mapping | Avoid comparing raw IDs as business identities |
+| `EST` no longer behaves like historical fixed `-05:00` | `ZoneId.SHORT_IDS` mapping changed | Use explicit region ID or `ZoneOffset` |
+| `NumberFormat.parse("−3")` behaves differently | JDK 26 lenient minus-sign update | Check `isStrict()`, provider, and input code point |
+| Some `double` formats differ by a few digits | New JDK 26 `DecimalFormat` algorithm | Compare exact input, rounding spec; avoid `double` for money |
+| Setting `java.locale.providers=COMPAT` fails to restore JDK 8 output | Legacy provider removed in JDK 23 | Switch to CLDR, explicit patterns, or custom SPI |
+| Container lacks locale names | `jlink` omitted `jdk.localedata`/locales | Inspect runtime image and module list |
+| Parser using `parse` accepts trailing garbage | Lenient / prefix parsing | Combine `ParsePosition` with full-string consumption check |
 
-## 18. Bài tập áp dụng
+## 18. Applied Exercises
 
-**Bài 1 — đọc release notes đúng mốc.** Dùng Oracle JDK 24 GA và 24.0.2 consolidated notes, ghi version tzdb và nêu lý do không thể suy rằng “tất cả Java 24 cùng múi giờ”.
+**Exercise 1 — reading release notes at exact milestones.** Using Oracle JDK 24 GA and 24.0.2 consolidated notes, record the tzdb versions and explain why you cannot assume "all Java 24 builds share the same time-zone rules."
 
-**Bài 2 — CLDR 46.** Tạo test `WeekFields.of(Locale.forLanguageTag("ar-AE"))`; so trên JDK 23 và JDK 24+ phù hợp, giải thích vì sao ngày đầu tuần thay đổi là **behavioral change**, không phải API mới.
+**Exercise 2 — CLDR 46.** Write a test for `WeekFields.of(Locale.forLanguageTag("ar-AE"))`; compare JDK 23 and a suitable JDK 24+ build, explaining why the changed first day of week is a **behavioral change** rather than a new API.
 
-**Bài 3 — các short IDs.** In `ZoneId.SHORT_IDS.get("EST")` và thử `ZoneId.of("EST", ZoneId.SHORT_IDS)`. So với `ZoneOffset.of("-05:00")`. Vì sao khác biệt về lịch sử vẫn có ý nghĩa dù offset hiện tại giống nhau?
+**Exercise 3 — short IDs.** Print `ZoneId.SHORT_IDS.get("EST")` and test `ZoneId.of("EST", ZoneId.SHORT_IDS)`. Compare with `ZoneOffset.of("-05:00")`. Why do historical differences still matter even when the current offset matches?
 
-**Bài 4 — default timezone Linux.** Trong một container Debian/Ubuntu thử đặt `/etc/localtime` và `/etc/timezone` không khớp (chỉ trong môi trường thực hành có quyền), quan sát sự khác nhau ở JDK 24 và 25. Đề xuất cách explicit `ZoneId` để không phụ thuộc OS.
+**Exercise 4 — Linux default time zone.** In a Debian/Ubuntu container (only in an authorized practice environment), mismatch `/etc/localtime` and `/etc/timezone` and observe the difference between JDK 24 and 25. Propose using an explicit `ZoneId` to avoid OS dependence.
 
-**Bài 5 — Windows default zone.** Nêu vì sao một vùng ở Ấn Độ có thể trả `Asia/Kolkata` thay vì `Asia/Calcutta` trên JDK 27, và vì sao một migration script không nên đổi `Instant` theo tên alias.
+**Exercise 5 — Windows default zone.** Explain why a region in India can return `Asia/Kolkata` instead of `Asia/Calcutta` on JDK 27, and why a migration script must not alter `Instant` values when canonicalizing alias names.
 
-**Bài 6 — định dạng số và tiền.** Chạy `LocaleTimezoneAudit` trên JDK 24/25/26/27, so `fr-CH`, `vi-VN`, `ar-AE`. Dùng code-point dump để nhận diện differences ở decimal/grouping/currency symbols.
+**Exercise 6 — number and currency formatting.** Run `LocaleTimezoneAudit` on JDK 24/25/26/27 comparing `fr-CH`, `vi-VN`, and `ar-AE`. Use a code-point dump to spot differences in decimal/grouping/currency symbols.
 
-**Bài 7 — parser strict.** Trên JDK 26, thử parse `U+2212` thay `-` và bật `setStrict(true)`. Kiểm tra `ParsePosition` khi đầu vào chứa `1234garbage` và thiết kế validation cho API.
+**Exercise 7 — strict parser.** On JDK 26, test parsing `U+2212` instead of `-` and enable `setStrict(true)`. Inspect `ParsePosition` when input contains `1234garbage` and design API validation.
 
-**Bài 8 — data formats.** Một API chuyển số tiền dạng `1.234,56 €` và mốc `29 tháng 11 năm 2026` như các giá trị wire. Thiết kế lại schema dùng ISO-8601 và decimal string có scale/currency code tường minh, chỉ format localized ở UI.
+**Exercise 8 — data formats.** An API transmits monetary values as `1.234,56 €` and timestamps as `29 tháng 11 năm 2026` on the wire. Redesign the schema using ISO-8601 and decimal strings with explicit scale/currency codes, restricting localized formatting to the UI.
 
-**Bài 9 — DST gap/overlap.** Đối với `Europe/Paris`, phân tích local time `2026-03-29T02:30` và `2026-10-25T02:30` bằng `getValidOffsets`; thiết kế policy xử lý khi booking rơi vào thời gian không tồn tại hoặc lặp lại.
+**Exercise 9 — DST gap/overlap.** For `Europe/Paris`, analyze local times `2026-03-29T02:30` and `2026-10-25T02:30` using `getValidOffsets`; design a policy for bookings falling into nonexistent or ambiguous local times.
 
-**Bài 10 — CI reproducibility.** Thiết kế ma trận test JDK 25 LTS và JDK 27 update, ghi tzdb/CLDR, locale/zone, provider và ảnh hưởng khi đổi một patch release mà không đổi major version.
+**Exercise 10 — CI reproducibility.** Design a test matrix covering JDK 25 LTS and a JDK 27 patch release, recording tzdb/CLDR, locale/zone, provider, and how a patch update can change behavior without changing the major version.
 
-## 19. Nguồn chính thức và tài liệu đối chiếu
+## 19. Official Sources and Reference Materials
 
-1. [Oracle — JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): **CLDR 46, tzdb 2024b**, cập nhật `EST/MST/HST`, JDK-8333582, JDK-8340138, JDK-8340477.
+1. [Oracle — JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): **CLDR 46, tzdb 2024b**, `EST/MST/HST` updates, JDK-8333582, JDK-8340138, JDK-8340477.
 2. [Oracle — Consolidated JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24all-relnotes.html): **24.0.1 tzdb 2025a**, **24.0.2 tzdb 2025b**.
-3. [Oracle — JDK 25 Release Notes](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): **CLDR 47** và JDK-8345213 về **`/etc/localtime`**.
+3. [Oracle — JDK 25 Release Notes](https://www.oracle.com/java/technologies/javase/25-relnote-issues.html): **CLDR 47** and JDK-8345213 regarding **`/etc/localtime`**.
 4. [Oracle — JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): **CLDR 48**, JDK-8363972 lenient minus parser, JDK-8362448 `DecimalFormat` algorithm.
-5. [Oracle — JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): **CLDR 48.2**, IANA 2026b ở GA, Windows default timezone mapping JDK-8377013.
-6. [Oracle — JDK 27.0.1.1 Release Notes](https://www.oracle.com/java/technologies/javase/27-0-1-1-relnotes.html): IANA **2026e** trong update phát hành ngày 17/11/2026.
-7. [Oracle — Internationalization Overview JDK 24](https://docs.oracle.com/en/java/javase/24/intl/internationalization-overview.html): CLDR, SPI, HOST, `java.locale.providers` và locale data selection.
-8. [Oracle — `LocaleServiceProvider` JDK 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): cache provider order, CLDR version và service-provider policy.
-9. [Oracle — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html): **legacy COMPAT/JRE removed từ JDK 23**, migration for locale data.
-10. [Oracle — `ZoneRulesProvider` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/time/zone/ZoneRulesProvider.html) và [`ZoneId` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/time/ZoneId.html): `getVersions()`, `SHORT_IDS`.
-11. [Oracle — `DateTimeFormatter` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/time/format/DateTimeFormatter.html) và [`NumberFormat` API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html): localized patterns, parse strict/lenient, locale vs zone.
-12. [Oracle — Time Zone Settings in the JRE](https://docs.oracle.com/en/java/javase/24/troubleshoot/time-zone-settings-jre.html) và [Timezone Updater Tool](https://www.oracle.com/java/technologies/javase/tzupdater-readme.html): xác minh tzdb thực tế khác thông tin của bản GA khi JDK đã được patch.
-13. [Unicode Consortium — CLDR Releases](https://cldr.unicode.org/index/downloads) và [IANA — Time Zone Database](https://www.iana.org/time-zones): nguồn upstream cho locale và zone rules.
+5. [Oracle — JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): **CLDR 48.2**, IANA 2026b in GA, Windows default time-zone mapping JDK-8377013.
+6. [Oracle — JDK 27.0.1.1 Release Notes](https://www.oracle.com/java/technologies/javase/27-0-1-1-relnotes.html): IANA **2026e** in the update released on 2026-11-17.
+7. [Oracle — Internationalization Overview JDK 24](https://docs.oracle.com/en/java/javase/24/intl/internationalization-overview.html): CLDR, SPI, HOST, `java.locale.providers`, and locale data selection.
+8. [Oracle — `LocaleServiceProvider` JDK 24 API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/spi/LocaleServiceProvider.html): provider order caching, CLDR version, and service-provider policy.
+9. [Oracle — Migrating from JDK 8 to Later JDK Releases](https://docs.oracle.com/en/java/javase/26/migrate/migrating-from-jdk-8-later-jdk-releases.html): **legacy COMPAT/JRE removed since JDK 23**, locale data migration.
+10. [Oracle — `ZoneRulesProvider` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/time/zone/ZoneRulesProvider.html) and [`ZoneId` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/time/ZoneId.html): `getVersions()`, `SHORT_IDS`.
+11. [Oracle — `DateTimeFormatter` API](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/time/format/DateTimeFormatter.html) and [`NumberFormat` API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html): localized patterns, strict/lenient parsing, locale vs. zone.
+12. [Oracle — Time Zone Settings in the JRE](https://docs.oracle.com/en/java/javase/24/troubleshoot/time-zone-settings-jre.html) and [Timezone Updater Tool](https://www.oracle.com/java/technologies/javase/tzupdater-readme.html): verifying actual tzdb differs from GA notes when the JDK has been patched.
+13. [Unicode Consortium — CLDR Releases](https://cldr.unicode.org/index/downloads) and [IANA — Time Zone Database](https://www.iana.org/time-zones): upstream sources for locale and zone rules.
 
-**Ghi nhớ:** để nhận diện thay đổi khi nâng từ **JDK 24** sang những JDK mới, hãy phân loại **CLDR (dữ liệu hiển thị)**, **tzdb (offset/DST)**, **OS timezone detection** và **thuật toán parse/format của JDK**. **Đọc cả GA lẫn update release notes**, đối chiếu JDK vendor/build và dữ liệu đang được nạp. Dùng **`Locale`, `ZoneId`, `Instant` và `BigDecimal` có chủ đích**; không lấy local-display strings làm machine contract, không dựa vào short zone IDs hay `COMPAT` đã legacy. Regression tests phải xác định được một khác biệt là **upstream data hợp lệ, thay đổi policy, cấu hình image/OS hay lỗi ứng dụng**, trước khi quyết định sửa hay cập nhật snapshot.
+**Remember:** to detect changes when upgrading from **JDK 24** to newer JDKs, categorize **CLDR (display data)**, **tzdb (offsets/DST)**, **OS time-zone detection**, and **JDK parsing/formatting algorithms**. **Read both GA and update release notes**, cross-checking the JDK vendor/build and loaded data. Use **`Locale`, `ZoneId`, `Instant`, and `BigDecimal` deliberately**; never treat localized display strings as machine contracts, and never rely on short zone IDs or legacy `COMPAT`. Regression tests must distinguish whether a difference is **valid upstream data, a policy change, image/OS configuration, or an application bug** before deciding whether to fix code or update snapshots.

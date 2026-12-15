@@ -1,33 +1,33 @@
-# `groupingByConcurrent` và `toConcurrentMap` trong Java Stream
+# `groupingByConcurrent` and `toConcurrentMap` in Java Stream
 
-Khi xử lý nhiều phần tử bằng `parallelStream()`, thao tác gom về `Map` có thể tốn thời gian hợp nhất các map trung gian. Java cung cấp hai collector **concurrent** trong `java.util.stream.Collectors` để nhiều tác vụ có thể đóng góp vào một `ConcurrentMap`: `groupingByConcurrent` cho **một khóa → một nhóm/giá trị tổng hợp**, và `toConcurrentMap` cho **một khóa → một giá trị**, có thể gộp khi khóa trùng.
+When processing many elements with `parallelStream()`, collecting into a `Map` can spend time merging intermediate maps. Java provides two **concurrent** collectors in `java.util.stream.Collectors` so multiple tasks can contribute directly to a `ConcurrentMap`: `groupingByConcurrent` for **one key → a group/aggregated value**, and `toConcurrentMap` for **one key → one value**, optionally merging on duplicate keys.
 
-Cả hai API đã có từ Java 8 và **vẫn được sử dụng trong Java hiện đại**. Điều quan trọng nhất là hiểu sự đánh đổi: hỗ trợ concurrent reduction và không bảo đảm *encounter order*. `ConcurrentMap` ở kết quả cũng không có nghĩa mọi giá trị nằm bên trong map đều tự động an toàn khi bị sửa từ nhiều luồng.
+Both APIs have existed since Java 8 and **continue to be used in modern Java**. The most important point is understanding the trade-off: support for concurrent reduction versus no *encounter order* guarantee. Having a `ConcurrentMap` as the result also does not mean every value stored inside the map is automatically safe when modified from multiple threads.
 
-## 1. Phân biệt bốn collector thường gặp
+## 1. Distinguishing four common collectors
 
-| Collector | Kiểu kết quả | Khi nhiều phần tử cùng khóa | Concurrent reduction | Thứ tự |
+| Collector | Result type | When multiple elements share a key | Concurrent reduction | Ordering |
 | --- | --- | --- | --- | --- |
-| `groupingBy(classifier)` | `Map<K, List<T>>` | Giữ các phần tử trong nhóm | Collector không có `CONCURRENT` | Với nguồn ordered, downstream như `toList()` có thể bảo toàn encounter order trong mỗi nhóm |
-| `groupingByConcurrent(classifier)` | `ConcurrentMap<K, List<T>>` | Giữ các phần tử trong nhóm | Có `CONCURRENT` và `UNORDERED` | Không cam kết thứ tự phần tử trong mỗi nhóm |
-| `toMap(key, value)` | `Map<K, V>` | Mặc định ném `IllegalStateException` khi khóa trùng; overload khác nhận hàm merge | Collector không có `CONCURRENT` | Không cam kết thứ tự duyệt khóa nếu không chỉ định map |
-| `toConcurrentMap(key, value)` | `ConcurrentMap<K, V>` | Mặc định ném `IllegalStateException` khi khóa trùng; overload khác nhận hàm merge | Có `CONCURRENT` và `UNORDERED` | Không cam kết encounter order |
+| `groupingBy(classifier)` | `Map<K, List<T>>` | Keeps elements in the group | Collector lacks `CONCURRENT` | With an ordered source, downstreams like `toList()` can preserve encounter order within each group |
+| `groupingByConcurrent(classifier)` | `ConcurrentMap<K, List<T>>` | Keeps elements in the group | Has `CONCURRENT` and `UNORDERED` | Does not guarantee element order within each group |
+| `toMap(key, value)` | `Map<K, V>` | Throws `IllegalStateException` by default on duplicate keys; other overloads take a merge function | Collector lacks `CONCURRENT` | Does not guarantee key iteration order unless a map is specified |
+| `toConcurrentMap(key, value)` | `ConcurrentMap<K, V>` | Throws `IllegalStateException` by default on duplicate keys; other overloads take a merge function | Has `CONCURRENT` and `UNORDERED` | Does not guarantee encounter order |
 
-Lưu ý: `groupingByConcurrent` **không tự động thay thế** `groupingBy`; `toConcurrentMap` **không tự động thay thế** `toMap`. Chúng giải quyết bài toán với thứ tự và đặc tính thực thi khác nhau. Nếu nhóm cần giữ đúng thứ tự từ nguồn, hãy cân nhắc `groupingBy` cùng downstream có đặc tính ordered, rồi đo hiệu năng với dữ liệu thực.
+Note: `groupingByConcurrent` **is not an automatic replacement** for `groupingBy`; `toConcurrentMap` **is not an automatic replacement** for `toMap`. They solve problems with different ordering and execution characteristics. If groups must preserve exact source order, consider `groupingBy` with an ordered downstream and measure performance on real data.
 
-Trong `groupingByConcurrent`, số phần tử trong nhóm vẫn đúng cho dữ liệu hợp lệ; điều không được cam kết là **thứ tự** các phần tử trong danh sách. Khi cần xuất báo cáo theo thứ tự cụ thể, hãy sắp xếp **sau khi thu thập**, theo khóa/thuộc tính nghiệp vụ.
+In `groupingByConcurrent`, the element count per group remains accurate for valid data; what is not promised is the **order** of elements in each list. When a report must be output in a specific order, sort **after collection** by business key or attribute.
 
-## 2. Concurrent reduction thực sự diễn ra khi nào?
+## 2. When does concurrent reduction actually happen?
 
-Một `Collector` có đặc tính `CONCURRENT` cho phép `Stream.collect` tích lũy đồng thời vào cùng vùng chứa kết quả. Tuy nhiên, **chỉ gắn nhãn collector là concurrent không làm stream tự chạy song song**.
+A `Collector` with the `CONCURRENT` characteristic allows `Stream.collect` to accumulate concurrently into the same result container. However, **simply labeling a collector as concurrent does not make a stream run in parallel**.
 
-Theo hợp đồng của Stream API, concurrent reduction được thực hiện khi:
+By the Stream API contract, concurrent reduction takes place when:
 
-1. Stream chạy **parallel** (`parallelStream()` hoặc `stream().parallel()`).
-2. Collector có `Collector.Characteristics.CONCURRENT`.
-3. Stream là unordered **hoặc** collector có `Collector.Characteristics.UNORDERED`.
+1. The stream runs in **parallel** (`parallelStream()` or `stream().parallel()`).
+2. The collector has `Collector.Characteristics.CONCURRENT`.
+3. The stream is unordered **or** the collector has `Collector.Characteristics.UNORDERED`.
 
-`groupingByConcurrent` và `toConcurrentMap` thỏa điều kiện collector thứ hai và thứ ba. Với nguồn `List`, dùng `parallelStream()` có thể giúp nhiều phần tử được xử lý đồng thời mà không cần gộp tất cả map con theo cách của một số collector thông thường. Việc scheduler chia task thế nào là chi tiết triển khai, không thể dựa vào để xác định “phần tử đầu tiên/cuối cùng”.
+`groupingByConcurrent` and `toConcurrentMap` satisfy the second and third conditions. With a `List` source, using `parallelStream()` lets multiple elements be processed concurrently without merging all sub-maps the way some regular collectors do. How the scheduler splits tasks is an implementation detail and cannot be relied upon to determine the "first/last element."
 
 ~~~java
 ConcurrentMap<String, Long> countByCity = people.parallelStream()
@@ -37,24 +37,24 @@ ConcurrentMap<String, Long> countByCity = people.parallelStream()
     ));
 ~~~
 
-Đây là **mã minh họa**, giả sử `people` và `Person#getCity()` đã được định nghĩa. Mỗi khóa thành phố nhận một giá trị đếm; kết quả trả về là `ConcurrentMap<String, Long>`. `Collectors.counting()` làm downstream; không cần tự thêm synchronized vào lệnh `collect`.
+This is **illustrative code**, assuming `people` and `Person#getCity()` are defined. Each city key gets a count value; the return type is `ConcurrentMap<String, Long>`. `Collectors.counting()` acts as the downstream; no manual `synchronized` is needed around `collect`.
 
-**Nhận định hiệu năng:** concurrent reduction có thể bớt chi phí combiner hợp nhất nhiều `Map`, nhưng vẫn có chi phí đồng bộ/tranh chấp tại các khóa. Nguồn nhỏ, xử lý rẻ, ít khóa hoặc một khóa xuất hiện quá nhiều lần có thể khiến phiên bản parallel **chậm hơn**. Chỉ kết luận hiệu năng sau khi đo bằng dữ liệu đại diện.
+**Performance perspective:** concurrent reduction can cut combiner overhead from merging many `Map`s, yet still incurs synchronization/contention costs on keys. Small sources, cheap processing, few keys, or one heavily skewed key can make the parallel version **slower**. Draw performance conclusions only after measuring with representative data.
 
-## 3. `groupingByConcurrent`: gom nhiều phần tử theo một khóa
+## 3. `groupingByConcurrent`: grouping multiple elements by a key
 
-### 3.1. Một tham số: giữ các phần tử theo nhóm
+### 3.1. One parameter: retaining elements per group
 
 ~~~java
 ConcurrentMap<String, List<Order>> byRegion = orders.parallelStream()
     .collect(Collectors.groupingByConcurrent(Order::getRegion));
 ~~~
 
-Đây là **đoạn minh họa**, `Order` và `orders` thuộc chương trình riêng. Bộ phân loại `classifier` là hàm lấy khóa `region` từ mỗi phần tử; kết quả là một `ConcurrentMap` mà mỗi khóa ánh xạ tới nhóm các đơn hàng.
+This is an **illustrative snippet**; `Order` and `orders` belong to a separate program. The `classifier` is a function extracting the `region` key from each element; the result is a `ConcurrentMap` where each key maps to its group of orders.
 
-Ví dụ các mã vùng `north, south, north` tạo hai nhóm. Số phần tử của `north` là 2, nhưng **không nên kiểm tra `list.get(0)` là phần tử nào** khi chạy parallel. Với concurrent grouping, thứ tự của các phần tử trong cùng nhóm không được bảo đảm.
+For example, region codes `north, south, north` form two groups. The size of `north` is 2, yet you **must not assert which element `list.get(0)` is** when running in parallel. With concurrent grouping, element order within the same group is not guaranteed.
 
-### 3.2. Hai tham số: gom nhóm kèm phép tổng hợp downstream
+### 3.2. Two parameters: grouping with a downstream aggregation
 
 ~~~java
 ConcurrentMap<String, Long> count = orders.parallelStream()
@@ -64,17 +64,17 @@ ConcurrentMap<String, Long> count = orders.parallelStream()
     ));
 ~~~
 
-Các downstream thường dùng:
+Common downstreams:
 
-- `Collectors.counting()`: số phần tử mỗi nhóm (`Long`).
-- `Collectors.summingInt(Order::getQuantity)`: tổng số lượng mỗi nhóm (`Integer`).
-- `Collectors.mapping(Order::getSku, Collectors.toSet())`: tập SKU của mỗi vùng; tránh trùng SKU trong tập.
-- `Collectors.mapping(Order::getSku, Collectors.toList())`: danh sách SKU (có thể lặp), **không cam kết thứ tự**.
-- `Collectors.maxBy(Comparator.comparingInt(Order::getQuantity))`: đơn hàng có số lượng lớn nhất mỗi nhóm, kết quả kiểu `Optional<Order>`.
+- `Collectors.counting()`: element count per group (`Long`).
+- `Collectors.summingInt(Order::getQuantity)`: total quantity per group (`Integer`).
+- `Collectors.mapping(Order::getSku, Collectors.toSet())`: set of SKUs per region; avoids duplicate SKUs in the set.
+- `Collectors.mapping(Order::getSku, Collectors.toList())`: list of SKUs (duplicates possible), **no ordering guaranteed**.
+- `Collectors.maxBy(Comparator.comparingInt(Order::getQuantity))`: order with largest quantity per group, return type `Optional<Order>`.
 
-Các đoạn trên đều là **mã minh họa**. Khi dùng `maxBy` với nhiều bản ghi có khóa so sánh bằng nhau, hãy bổ sung quy tắc tie-break nếu cần một lựa chọn ổn định. Khi dùng `summingInt`, cân nhắc tràn `int` nếu tổng lớn.
+All snippets above are **illustrative code**. When using `maxBy` with multiple records comparing equal, add a tie-breaker rule if a deterministic choice is required. When using `summingInt`, watch out for `int` overflow on large sums.
 
-### 3.3. Ba tham số: tự chọn `ConcurrentMap` đích
+### 3.3. Three parameters: choosing the target `ConcurrentMap`
 
 ~~~java
 ConcurrentMap<String, Long> countByRegion = orders.parallelStream()
@@ -85,15 +85,15 @@ ConcurrentMap<String, Long> countByRegion = orders.parallelStream()
     ));
 ~~~
 
-`ConcurrentSkipListMap` cho phép duyệt **các khóa đã sắp xếp theo thứ tự của comparator/natural ordering**. Đây là thứ tự duyệt **khóa**, không biến các phần tử trong danh sách downstream thành ordered.
+`ConcurrentSkipListMap` enables iterating **keys sorted by comparator/natural ordering**. This is **key** iteration order; it does not make elements inside downstream lists ordered.
 
-`mapFactory` phải cung cấp một `ConcurrentMap` mới, rỗng và phù hợp kiểu khóa/giá trị. `HashMap::new`, `LinkedHashMap::new` và `TreeMap::new` không thỏa ràng buộc kiểu `ConcurrentMap` của overload này. Dùng `ConcurrentHashMap::new` (không cam kết thứ tự khóa) hoặc `ConcurrentSkipListMap::new` (khóa có thứ tự) tùy mục đích. Factory có comparator phải nhất quán với cách xác định khóa tương đương của nghiệp vụ.
+`mapFactory` must supply a new, empty `ConcurrentMap` compatible with the key/value types. `HashMap::new`, `LinkedHashMap::new`, and `TreeMap::new` do not satisfy this overload's `ConcurrentMap` type bound. Use `ConcurrentHashMap::new` (no key ordering guaranteed) or `ConcurrentSkipListMap::new` (ordered keys) depending on your goal. Any comparator-based factory must align with the business definition of key equivalence.
 
-## 4. `toConcurrentMap`: mỗi khóa một giá trị
+## 4. `toConcurrentMap`: one value per key
 
-Khác `groupingByConcurrent(classifier)`, `toConcurrentMap` tạo một giá trị `V` cho mỗi khóa `K`. Nếu nhiều phần tử ánh xạ vào cùng khóa, cần có **chính sách merge rõ ràng**.
+Unlike `groupingByConcurrent(classifier)`, `toConcurrentMap` produces a single value `V` for each key `K`. If multiple elements map to the same key, an **explicit merge policy** is required.
 
-### 4.1. Hai tham số: khóa bắt buộc duy nhất
+### 4.1. Two parameters: keys required to be unique
 
 ~~~java
 ConcurrentMap<String, User> byId = users.parallelStream()
@@ -103,11 +103,11 @@ ConcurrentMap<String, User> byId = users.parallelStream()
     ));
 ~~~
 
-Đây là **mã minh họa**, giả sử `User` và `users` được định nghĩa. Với hai phần tử cùng khóa theo `equals`, collector mặc định ném `IllegalStateException`. Việc chạy song song không khiến khóa trùng tự biến mất, và ngoại lệ có thể được báo thông qua cơ chế xử lý task song song; không nên dựa vào thông điệp lỗi cụ thể.
+This is **illustrative code**, assuming `User` and `users` are defined. For two elements with equal keys per `equals`, the default collector throws `IllegalStateException`. Running in parallel does not make duplicate keys disappear, and exceptions may be surfaced via parallel task handling; do not depend on specific exception message text.
 
-Dùng dạng này khi khóa **phải duy nhất** và muốn phát hiện dữ liệu không hợp lệ. Không dùng chỉ để “hy vọng đầu vào không trùng”.
+Use this form when keys **must be unique** and you want to detect invalid data. Do not use it merely "hoping the input has no duplicates."
 
-### 4.2. Ba tham số: merge giá trị khi khóa trùng
+### 4.2. Three parameters: merging values on duplicate keys
 
 ~~~java
 ConcurrentMap<String, Integer> quantityBySku = orders.parallelStream()
@@ -118,22 +118,22 @@ ConcurrentMap<String, Integer> quantityBySku = orders.parallelStream()
     ));
 ~~~
 
-`keyMapper` lấy SKU, `valueMapper` lấy quantity, và `mergeFunction` gộp **hai giá trị Integer** khi các phần tử cùng SKU. Nếu một SKU có số lượng `2, 3, 4`, tổng là `9` bất kể các cặp được gộp ở thứ tự nào (trong miền không tràn số).
+`keyMapper` extracts SKU, `valueMapper` extracts quantity, and `mergeFunction` merges **two `Integer` values** when elements share an SKU. If an SKU has quantities `2, 3, 4`, the sum is `9` regardless of the order in which pairs are merged (within non-overflow bounds).
 
-Một số merge policy:
+Some merge policies:
 
 ~~~java
-Integer::sum                    // cộng số lượng
-Integer::max                    // chọn số lượng lớn nhất
-(a, b) -> a                     // giữ một giá trị; "đầu" không xác định theo encounter order
-(a, b) -> b                     // giữ một giá trị; "cuối" không xác định theo encounter order
+Integer::sum                    // sum quantities
+Integer::max                    // pick largest quantity
+(a, b) -> a                     // keep one value; "first" is undefined wrt encounter order
+(a, b) -> b                     // keep one value; "last" is undefined wrt encounter order
 ~~~
 
-**Không dùng `(a,b)->a` hoặc `(a,b)->b` để chọn “bản ghi đầu/cuối trong danh sách” khi collector là unordered.** Nếu cần “bản ghi mới nhất”, dùng thuộc tính thời gian và quy tắc tie-break rõ ràng, chẳng hạn chọn bản ghi theo `updatedAt` rồi `id`; không phụ thuộc task nào gộp trước.
+**Do not use `(a,b)->a` or `(a,b)->b` to pick the "first/last record in the list" when the collector is unordered.** If you need the "latest record," use a timestamp attribute and a clear tie-breaker rule, such as choosing by `updatedAt` then `id`; never depend on which task merges first.
 
-Hàm merge nên **stateless, non-interfering, associative** để kết quả đúng khi chia/gộp dữ liệu song song. Những phép như `Integer::sum` và `Integer::max` phù hợp hơn việc lấy ngẫu nhiên một phía khi nghiệp vụ cần kết quả xác định.
+The merge function should be **stateless, non-interfering, and associative** so results remain accurate during parallel splitting/merging. Operations like `Integer::sum` and `Integer::max` are far more suitable than picking an arbitrary side when business logic needs deterministic results.
 
-### 4.3. Bốn tham số: lựa chọn map kết quả
+### 4.3. Four parameters: choosing the result map
 
 ~~~java
 ConcurrentMap<String, Integer> totals = orders.parallelStream()
@@ -145,13 +145,13 @@ ConcurrentMap<String, Integer> totals = orders.parallelStream()
     ));
 ~~~
 
-Đoạn minh họa trên tạo map có các **khóa** theo thứ tự. Nếu không quan tâm thứ tự, có thể dùng `ConcurrentHashMap::new` hoặc bỏ `mapFactory`.
+The illustrative snippet above builds a map with ordered **keys**. If ordering does not matter, use `ConcurrentHashMap::new` or omit `mapFactory`.
 
-Lưu ý: `toConcurrentMap` **không giữ nhiều giá trị riêng cho cùng khóa**. Nếu bạn muốn tất cả đơn hàng trong một nhóm, `groupingByConcurrent` mới là mô hình trực tiếp.
+Note: `toConcurrentMap` **does not retain multiple separate values for the same key**. If you want all orders in a group, `groupingByConcurrent` is the direct model.
 
-## 5. Ví dụ Java đầy đủ: grouping, counting, merge và khóa trùng
+## 5. Complete Java example: grouping, counting, merging, and duplicate keys
 
-Lưu thành tệp **`ConcurrentCollectorsDemo.java`**. Mã chỉ dùng API có từ Java 8; biên dịch/chạy với JDK 17+.
+Save as **`ConcurrentCollectorsDemo.java`**. Code uses only Java 8 APIs; compiles/runs on JDK 17+.
 
 ~~~java
 import java.util.ArrayList;
@@ -271,14 +271,14 @@ public class ConcurrentCollectorsDemo {
 }
 ~~~
 
-Chạy bằng:
+Run with:
 
 ~~~bash
 javac -encoding UTF-8 ConcurrentCollectorsDemo.java
 java ConcurrentCollectorsDemo
 ~~~
 
-Đầu ra kỳ vọng **ổn định**:
+Expected **deterministic** output:
 
 ~~~text
 groupSizes = {north=3, south=2}
@@ -290,22 +290,22 @@ sortedCounts = {north=3, south=2}
 duplicates = IllegalStateException
 ~~~
 
-**Vì sao đầu ra không phụ thuộc thứ tự chạy parallel?**
+**Why doesn't the output depend on parallel execution order?**
 
-- `sizes` chỉ đếm số phần tử của mỗi nhóm sau khi đã thu thập xong và đưa khóa vào `TreeMap` để in theo thứ tự cố định.
-- `counts` đếm được `north=3` và `south=2`; không phụ thuộc phần tử nào tích lũy trước.
-- Danh sách `northSkus` **được sao chép và sắp xếp sau collect**, do `groupingByConcurrent` không bảo đảm encounter order. Nó chứa hai `A` và một `C`, nên kết quả là `[A, A, C]`.
-- `totals` tính `north: 2+3+5=10`, `south: 4+1=5`. `Integer::sum` là merge rule phù hợp.
-- `sortedTotals` và `sortedCounts` dùng `ConcurrentSkipListMap::new`, nên thứ tự **khóa** khi in là `north` trước `south`.
-- Dạng `toConcurrentMap` hai tham số không có merge policy nên khi hai phần tử cùng `region`, nó ném `IllegalStateException`. Ví dụ chỉ in kiểu ngoại lệ để tránh phụ thuộc cách diễn đạt của JDK.
+- `sizes` counts the elements in each group after collection finishes and puts keys into a `TreeMap` for fixed-order printing.
+- `counts` counts `north=3` and `south=2`, independent of which element accumulated first.
+- `northSkus` **is copied and sorted after collect**, because `groupingByConcurrent` does not guarantee encounter order. It contains two `A`s and one `C`, yielding `[A, A, C]`.
+- `totals` computes `north: 2+3+5=10`, `south: 4+1=5`. `Integer::sum` is an appropriate merge rule.
+- `sortedTotals` and `sortedCounts` use `ConcurrentSkipListMap::new`, so printed **key** order is `north` before `south`.
+- The two-parameter `toConcurrentMap` has no merge policy, so when two elements share `region`, it throws `IllegalStateException`. The example prints only the exception type to avoid depending on exact JDK message wording.
 
-Không được đánh giá chất lượng concurrent collector bằng cách `System.out.println(map)` rồi dựa vào thứ tự ngẫu nhiên của `ConcurrentHashMap`. Hãy kiểm tra từng khóa, giá trị, kích thước nhóm hoặc sắp xếp để tạo output tái lập được.
+Never evaluate concurrent collectors by running `System.out.println(map)` and relying on the incidental order of `ConcurrentHashMap`. Verify individual keys, values, group sizes, or sort to produce reproducible output.
 
-## 6. Concurrent map an toàn đến đâu?
+## 6. How safe is a concurrent map?
 
-### 6.1. `ConcurrentMap` an toàn cho thao tác map, nhưng không tự bảo vệ giá trị mutable
+### 6.1. `ConcurrentMap` is safe for map operations, not automatically for mutable values
 
-Với:
+Given:
 
 ~~~java
 ConcurrentMap<String, List<Order>> byRegion =
@@ -313,11 +313,11 @@ ConcurrentMap<String, List<Order>> byRegion =
         Collectors.groupingByConcurrent(Order::getRegion));
 ~~~
 
-`ConcurrentMap` cung cấp các thao tác thread-safe ở **cấp map**. Nhưng theo hợp đồng Oracle, **không có bảo đảm rằng `List` của mỗi nhóm là thread-safe**. Collector phải xử lý tích lũy đúng trong lúc `collect` đang chạy; điều đó **không cấp quyền** cho mã khác tiếp tục gọi `list.add(...)` đồng thời lên cùng một danh sách sau khi `collect` kết thúc.
+`ConcurrentMap` provides thread-safe operations at the **map level**. However, per Oracle's contract, **there is no guarantee that each group's `List` is thread-safe**. The collector must handle accumulation properly while `collect` runs; that **does not grant permission** for other code to keep calling `list.add(...)` concurrently on the same list after `collect` finishes.
 
-Nếu nhiều luồng sẽ tiếp tục cập nhật nhóm, hãy thiết kế một mô hình đồng bộ riêng (chẳng hạn cấu trúc dữ liệu concurrent phù hợp hoặc thao tác qua API đồng bộ có hợp đồng rõ). Chỉ vì reference của một `List` nằm trong `ConcurrentMap` không làm các phương thức trên `List` an toàn.
+If multiple threads will continue updating groups, design a dedicated synchronization model (such as an appropriate concurrent data structure or synchronized API with a clear contract). Merely storing a `List` reference inside a `ConcurrentMap` does not make `List` methods thread-safe.
 
-### 6.2. Sau khi có kết quả, ưu tiên thao tác nguyên tử khi cập nhật theo khóa
+### 6.2. After getting the result, prefer atomic per-key updates
 
 ~~~java
 ConcurrentMap<String, Integer> totals = new ConcurrentHashMap<>();
@@ -327,100 +327,100 @@ totals.merge("north", 3, Integer::sum);
 // totals.get("north") == 5
 ~~~
 
-Đây là đoạn độc lập về biểu thức nhưng cần import `java.util.concurrent.ConcurrentMap` và `ConcurrentHashMap`. `merge` diễn đạt phép cập nhật dựa trên khóa tốt hơn chuỗi “`get` → tính → `put`” khi có nhiều luồng cùng ghi. Với `ConcurrentHashMap`, các thao tác kết hợp được cung cấp với bảo đảm đồng thời thích hợp; vẫn phải đọc hợp đồng cụ thể của map và hàm remapping.
+This snippet is expression-standalone but requires importing `java.util.concurrent.ConcurrentMap` and `ConcurrentHashMap`. `merge` expresses key-based updates better than a "`get` → compute → `put`" sequence when multiple threads write concurrently. With `ConcurrentHashMap`, atomic compound operations are provided with proper concurrency guarantees; always read the specific map and remapping function contracts.
 
-**Không sửa map nguồn đang được duyệt trong pipeline.** Hàm classifier, value mapper và merge nên không can thiệp vào stream source, không phụ thuộc mutable state bên ngoài, và không thực hiện I/O có side effect khó kiểm soát.
+**Do not mutate the source map being traversed in a pipeline.** Classifier, value mapper, and merge functions should not interfere with the stream source, depend on external mutable state, or perform I/O with hard-to-control side effects.
 
-### 6.3. Null và miền khóa
+### 6.3. Nulls and key domains
 
-Với triển khai `ConcurrentHashMap` và `ConcurrentSkipListMap` thông dụng, **null key/null value không được chấp nhận**. `groupingByConcurrent` với classifier trả `null` có thể gây `NullPointerException`; `toConcurrentMap` với key mapper hoặc value mapper cho null cũng có thể thất bại. Hãy lọc dữ liệu không hợp lệ hoặc chọn chính sách biểu diễn “chưa có giá trị” rõ ràng, thay vì nhét null vào collector.
+In standard `ConcurrentHashMap` and `ConcurrentSkipListMap` implementations, **null keys and null values are rejected**. `groupingByConcurrent` with a classifier returning `null` can throw `NullPointerException`; `toConcurrentMap` with a key mapper or value mapper returning `null` can likewise fail. Filter invalid data or choose an explicit representation for "missing value" instead of passing nulls into the collector.
 
-Đối với `ConcurrentSkipListMap`, khóa còn phải so sánh được theo natural order hoặc comparator. Comparator quyết định khi nào hai khóa tương đương; nếu comparator coi hai khóa khác nhau là bằng nhau, các giá trị có thể bị gộp về cùng một khóa logic.
+For `ConcurrentSkipListMap`, keys must also be comparable by natural ordering or a comparator. The comparator defines when two keys are equivalent; if the comparator treats two distinct keys as equal, values may merge under the same logical key.
 
-### 6.4. Hàm merge và thứ tự không xác định
+### 6.4. Merge functions and non-deterministic ordering
 
 ~~~java
 (first, later) -> first
 (first, later) -> later
 ~~~
 
-Các chính sách trên không mang nghĩa “bản ghi đầu tiên/cuối cùng của `List`” đối với concurrent collector unordered. Nếu dữ liệu có `updatedAt`, hãy đưa ra quy tắc chọn thời điểm lớn hơn và tie-break bằng id để bảo đảm kết quả bất kể thứ tự kết hợp. Khi phép merge không kết hợp hoặc có side effect, dữ liệu có thể cho kết quả khác nhau giữa các lần chạy parallel.
+These policies do not mean "first/last record of the `List`" for an unordered concurrent collector. If records have `updatedAt`, define a rule picking the later timestamp with an `id` tie-breaker so the result is invariant to combination order. When a merge operation is non-associative or has side effects, parallel runs can yield different results across executions.
 
-Với số dấu phẩy động, cộng các giá trị `double` theo thứ tự khác nhau có thể thay đổi kết quả do làm tròn; khi đòi kết quả số học bitwise cố định, cần thiết kế cách tổng hợp khác và kiểm tra thực nghiệm.
+For floating-point numbers, adding `double` values in different orders can change results due to rounding; when exact bitwise-reproducible arithmetic is required, design a different aggregation strategy and test empirically.
 
-## 7. Chọn collector theo mục tiêu
+## 7. Choosing a collector by goal
 
-### Khi cần nhiều phần tử trong mỗi nhóm
+### When multiple elements per group are needed
 
-Dùng `groupingByConcurrent(classifier)` nếu:
+Use `groupingByConcurrent(classifier)` if:
 
-- Dữ liệu đủ lớn để parallel processing có giá trị.
-- Không cần thứ tự phần tử trong nhóm.
-- Các nhóm có thể tích lũy concurrent.
-- Muốn nhận `ConcurrentMap<K,List<T>>` sau khi thu thập.
+- Data is large enough for parallel processing to pay off.
+- Element order within groups is not needed.
+- Groups can accumulate concurrently.
+- You want a `ConcurrentMap<K,List<T>>` after collection.
 
-Nếu cần giữ đúng encounter order, ưu tiên `groupingBy(...)` (hoặc thiết kế sắp xếp kết quả sau collect nếu yêu cầu là thứ tự theo một thuộc tính). Nếu chỉ cần số lượng/tổng, downstream `counting()`, `summingInt()`... tránh lưu toàn bộ danh sách.
+If exact encounter order must be preserved, prefer `groupingBy(...)` (or sort results after `collect` if ordering by an attribute is required). If only counts or sums are needed, downstreams like `counting()` and `summingInt()` avoid storing whole lists.
 
-### Khi cần đúng một giá trị cho mỗi khóa
+### When exactly one value per key is needed
 
-Dùng `toConcurrentMap(keyMapper, valueMapper, mergeFunction)` nếu:
+Use `toConcurrentMap(keyMapper, valueMapper, mergeFunction)` if:
 
-- Mỗi khóa cần một giá trị số hoặc một bản ghi được gộp theo quy tắc rõ ràng.
-- Merge associative/stateless, không phụ thuộc thứ tự task.
-- Không có yêu cầu bảo toàn encounter order.
-- Muốn dùng kết quả theo hợp đồng `ConcurrentMap`.
+- Each key needs a numeric value or a record merged by a clear rule.
+- The merge function is associative/stateless and independent of task ordering.
+- Encounter-order preservation is not required.
+- You want the result under the `ConcurrentMap` contract.
 
-Nếu khóa phải duy nhất, dùng overload **hai tham số** để fail fast; nếu khóa có thể trùng hợp lệ, cung cấp **merge**. Nếu muốn giữ mọi giá trị cùng khóa, chuyển sang grouping collector thay vì merge bằng việc bỏ dữ liệu.
+If keys must be unique, use the **two-parameter** overload to fail fast; if duplicate keys are valid, provide a **merge** function. If all values for a key should be kept, switch to a grouping collector instead of dropping data during merge.
 
-### Khi cần thứ tự khóa
+### When key ordering is needed
 
-- Muốn sorted keys trong khi vẫn dùng collector concurrent: dùng overload có `ConcurrentSkipListMap::new`.
-- Chỉ cần sorted output cuối cùng: có thể collect vào map thường rồi duyệt qua `new TreeMap<>(result)` hoặc sort `entrySet` sau collect. 
-- Không nhầm sorted keys với encounter order của các phần tử bên trong mỗi nhóm.
+- Want sorted keys while still using a concurrent collector: use the overload with `ConcurrentSkipListMap::new`.
+- Only need sorted final output: collect into a regular map and iterate via `new TreeMap<>(result)` or sort `entrySet` after `collect`.
+- Do not confuse sorted keys with encounter order of elements inside each group.
 
-## 8. Chi phí, tranh chấp và cách đo
+## 8. Costs, contention, and how to measure
 
-Giả sử có `n` phần tử, `k` khóa khác nhau:
+Assume `n` elements and `k` distinct keys:
 
-- Phân loại và thêm vào map hash có chi phí dự kiến gần `O(n)` khi hash phân bố tốt và hàm classifier/merge rẻ; đây là đánh giá bậc chi phí thông thường, không phải cam kết của API.
-- `groupingByConcurrent(classifier)` lưu **mọi phần tử** trong các danh sách, nên dùng bộ nhớ theo tổng kích thước dữ liệu, xấp xỉ `O(n)` cộng overhead map.
-- `groupingByConcurrent(classifier, counting())` và `toConcurrentMap(..., Integer::sum)` có thể chỉ cần lưu một giá trị tổng hợp mỗi khóa, thường gần `O(k)` (chưa tính bộ nhớ của nguồn).
-- `ConcurrentSkipListMap` duy trì thứ tự khóa với các thao tác thường khoảng `O(log k)`, nên có overhead khác `ConcurrentHashMap`.
-- **Hot key**: nếu hầu hết phần tử cùng một khóa, nhiều luồng có thể tranh chấp quyền cập nhật kết quả của khóa đó. Nhiều khóa phân bố tương đối đều thường có khả năng mở rộng tốt hơn.
-- **Downstream nặng**: `counting()`, `mapping(...)`, phép tính phức tạp hoặc cấp phát nhiều đối tượng ảnh hưởng throughput. Concurrent collector không bảo đảm downstream bất kỳ chạy không cần phối hợp giữa luồng.
-- **Nguồn nhỏ**: chi phí khởi tạo và phối hợp parallel tasks có thể vượt phần lợi ích. Thay `stream()` bằng `parallelStream()` cần số liệu thử nghiệm, không phải tối ưu mặc định.
+- Hashing and inserting into a hash map has expected cost near `O(n)` with good hash distribution and cheap classifier/merge functions; this is a typical complexity trend, not an API guarantee.
+- `groupingByConcurrent(classifier)` retains **every element** in lists, so memory scales with total dataset size, roughly `O(n)` plus map overhead.
+- `groupingByConcurrent(classifier, counting())` and `toConcurrentMap(..., Integer::sum)` can store just one aggregated value per key, typically near `O(k)` (excluding source memory).
+- `ConcurrentSkipListMap` maintains key ordering with operations typically around `O(log k)`, giving different overhead than `ConcurrentHashMap`.
+- **Hot keys:** if most elements hit the same key, many threads may contend to update that key's value. Many reasonably distributed keys generally scale better.
+- **Heavy downstreams:** `counting()`, `mapping(...)`, complex computations, or heavy object allocation affect throughput. A concurrent collector does not guarantee that an arbitrary downstream runs without cross-thread coordination.
+- **Small sources:** task splitting and coordination overhead can exceed gains. Replacing `stream()` with `parallelStream()` requires benchmark numbers, not blind optimization.
 
-Đo `throughput`, thời gian và bộ nhớ trên dữ liệu đại diện, đồng thời so sánh kết quả bằng **logic nội dung** thay vì thứ tự hiển thị. Khi benchmark nghiêm túc, dùng JMH, làm nóng JVM, thử nhiều kích thước và phân phối khóa. Không lấy một lần chạy `System.nanoTime()` làm kết luận.
+Measure throughput, latency, and memory on representative data, and compare results by **logical content** rather than display order. For serious benchmarking, use JMH, warm up the JVM, and test multiple sizes and key distributions. Do not draw conclusions from a single `System.nanoTime()` run.
 
-## 9. Các lỗi phổ biến cần tránh
+## 9. Common pitfalls to avoid
 
-1. **Cho rằng tên `groupingByConcurrent` làm `List` con thread-safe.** Chỉ `ConcurrentMap` có hợp đồng đồng thời ở cấp map; danh sách con không được bảo đảm an toàn cho thao tác ghi đồng thời bên ngoài collector.
-2. **Phụ thuộc thứ tự xuất hiện.** `groupingByConcurrent` và `toConcurrentMap` là unordered collector. Không kỳ vọng phần tử đầu tiên trong nhóm hoặc `(a,b)->a` là “dòng đầu tiên” của nguồn.
-3. **Nhầm trùng khóa với lỗi tất yếu.** Trùng khóa hợp lệ với `groupingByConcurrent` vì các phần tử được gom thành nhóm; trùng khóa chỉ lỗi với `toConcurrentMap` hai tham số, hoặc cần merge rule nếu dùng overload khác.
-4. **Dùng sai map supplier.** Các overload concurrent yêu cầu `ConcurrentMap`, không nhận `HashMap::new`, `TreeMap::new` hay `LinkedHashMap::new`.
-5. **Để mapper trả null.** Các triển khai concurrent map phổ biến cấm null key/value, gây lỗi khi collect; nên validate và xử lý dữ liệu thiếu từ trước.
-6. **Gộp bằng hàm không associative hoặc có state bên ngoài.** Kết quả có thể phụ thuộc cách chia/gộp và scheduling; bảo đảm nguyên tắc cho parallel reduction.
-7. **Tin rằng kết quả `Map` an toàn nghĩa là `value` cũng an toàn.** `ConcurrentMap<String, ArrayList<...>>` không tự bảo vệ phương thức `add` của các `ArrayList`.
-8. **Dùng parallel ở mọi nơi.** Key skew, overhead và downstream contention có thể khiến hiệu năng xấu hơn; phải benchmark.
-9. **Nhầm `sorted keys` với ordered groups.** `ConcurrentSkipListMap` chỉ đảm bảo thứ tự duyệt khóa, còn thứ tự phần tử trong `List` vẫn không được bảo đảm.
-10. **Bỏ qua số học và dữ liệu biên.** `Integer::sum` có thể tràn int; stream rỗng trả map rỗng; classifier đưa tất cả phần tử về một khóa tạo hot key; null làm collector thất bại.
+1. **Assuming the name `groupingByConcurrent` makes inner `List`s thread-safe.** Only `ConcurrentMap` has concurrency guarantees at the map level; inner lists are not guaranteed safe for concurrent writes outside the collector.
+2. **Relying on appearance order.** `groupingByConcurrent` and `toConcurrentMap` are unordered collectors. Do not expect the first group element or `(a,b)->a` to be the source's "first row."
+3. **Confusing duplicate keys with an inevitable error.** Duplicate keys are normal for `groupingByConcurrent` because elements are grouped together; duplicate keys only fail on two-arg `toConcurrentMap`, or require a merge rule on the other overloads.
+4. **Passing the wrong map supplier.** Concurrent overloads require a `ConcurrentMap` and reject `HashMap::new`, `TreeMap::new`, or `LinkedHashMap::new`.
+5. **Letting mappers return null.** Common concurrent map implementations forbid null keys and values, failing during `collect`; validate and handle missing data beforehand.
+6. **Merging with non-associative or stateful functions.** Results can vary with splitting/merging and scheduling; uphold parallel reduction rules.
+7. **Believing a safe `Map` implies safe `value`s.** `ConcurrentMap<String, ArrayList<...>>` does not automatically protect `ArrayList.add` calls.
+8. **Using parallel everywhere.** Key skew, overhead, and downstream contention can degrade performance; benchmark first.
+9. **Confusing `sorted keys` with ordered groups.** `ConcurrentSkipListMap` guarantees only key iteration order; `List` element order remains unguaranteed.
+10. **Ignoring arithmetic and edge cases.** `Integer::sum` can overflow `int`; an empty stream returns an empty map; a classifier mapping everything to one key creates a hot key; nulls cause the collector to fail.
 
-## 10. Checklist áp dụng
+## 10. Adoption checklist
 
-1. Muốn **nhóm nhiều phần tử** hay **một giá trị mỗi khóa**? Chọn `groupingByConcurrent` hoặc `toConcurrentMap` cho đúng mô hình.
-2. Nếu chọn `toConcurrentMap`, khóa có thể trùng không? Nếu có, xác định merge policy gắn với yêu cầu nghiệp vụ.
-3. Có cần encounter order không? Nếu có, chọn collector ordered phù hợp hoặc xác định quy tắc sort sau collect.
-4. Hàm classifier/keyMapper/valueMapper/merge có stateless, không gây side effect và chịu được parallel không?
-5. Có trường hợp khóa hoặc giá trị null, comparator không nhất quán, hay dữ liệu tràn số không?
-6. Nếu có downstream danh sách, có ai sửa danh sách đồng thời sau collect không? Nếu có, cần cách đồng bộ riêng.
-7. Có cần sorted keys không? Nếu có, cân nhắc `ConcurrentSkipListMap::new` hoặc bước sort riêng.
-8. Nguồn đủ lớn, số khóa phân tán đủ tốt và công việc đủ nặng để parallel có lợi không? Đo rồi quyết định.
+1. Do you want **multiple elements grouped** or **one value per key**? Choose `groupingByConcurrent` or `toConcurrentMap` to match the model.
+2. If choosing `toConcurrentMap`, can keys collide? If so, define a merge policy tied to business rules.
+3. Is encounter order required? If yes, choose an ordered collector or define post-collect sorting.
+4. Are classifier/keyMapper/valueMapper/merge stateless, side-effect-free, and parallel-safe?
+5. Are there cases of null keys/values, inconsistent comparators, or numeric overflow?
+6. If using a list downstream, will anything mutate those lists concurrently after `collect`? If yes, add explicit synchronization.
+7. Are sorted keys needed? If yes, consider `ConcurrentSkipListMap::new` or a separate sort step.
+8. Is the source large enough, key spread wide enough, and work heavy enough for parallelism to help? Measure before deciding.
 
-**Ghi nhớ:** `groupingByConcurrent` để tạo **nhóm theo khóa**; `toConcurrentMap` để tạo **một giá trị theo khóa** và giải quyết trùng bằng merge rule. Cả hai hỗ trợ concurrent reduction nhưng **không cam kết encounter order**, và cấu trúc dữ liệu nằm bên trong `ConcurrentMap` cần được đánh giá an toàn luồng một cách riêng biệt.
+**Takeaway:** `groupingByConcurrent` creates **groups by key**; `toConcurrentMap` creates **one value per key** and resolves collisions with a merge rule. Both support concurrent reduction yet **do not guarantee encounter order**, and data structures stored inside the `ConcurrentMap` must be evaluated for thread safety separately.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [Oracle Java API — `Collectors.groupingByConcurrent` và `Collectors.toConcurrentMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html)
-- [Oracle Java API — `java.util.stream`: Concurrent reduction, ordering và associativity](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html)
+- [Oracle Java API — `Collectors.groupingByConcurrent` and `Collectors.toConcurrentMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html)
+- [Oracle Java API — `java.util.stream`: Concurrent reduction, ordering, and associativity](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html)
 - [Oracle Java API — `Collector.Characteristics`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collector.Characteristics.html)
 - [Oracle Java API — `ConcurrentMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ConcurrentMap.html)

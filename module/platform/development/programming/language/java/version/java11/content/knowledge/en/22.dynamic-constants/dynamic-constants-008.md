@@ -1,37 +1,37 @@
-# BootstrapMethodError và chẩn đoán lỗi phân giải hằng số động trong Java 11
+# `BootstrapMethodError` and Diagnosing Dynamic Constant Resolution Errors in Java 11
 
-## Mục tiêu
+## Objectives
 
-Từ **Java 11**, JVM hỗ trợ **dynamic class-file constants** (*condy*) theo **JEP 309**. Khác với `CONSTANT_String` chứa literal, `CONSTANT_Dynamic` chứa một **symbolic reference** liên quan tới bootstrap method (BSM). Khi JVM cần giá trị tại lệnh `ldc`, nó resolve BSM cùng arguments, gọi BSM rồi kiểm giá trị trả về. Nếu quá trình đó không đáp ứng hợp đồng, một trong những lỗi quan trọng nhất là **`java.lang.BootstrapMethodError`**.
+Starting with **Java 11**, the JVM supports **dynamic class-file constants** (*condy*) per **JEP 309**. Unlike `CONSTANT_String` which holds a literal, `CONSTANT_Dynamic` holds a **symbolic reference** associated with a bootstrap method (BSM). When the JVM needs the value at an `ldc` instruction, it resolves the BSM along with its arguments, invokes the BSM, and checks the returned value. When that process fails to satisfy the contract, one of the most important errors is **`java.lang.BootstrapMethodError`**.
 
-Bài học tập trung vào **BootstrapMethodError và chẩn đoán lỗi phân giải**, không phải chỉ mô tả tên exception. Bạn sẽ:
+This lesson focuses on **`BootstrapMethodError` and diagnosing resolution failures**, not merely listing exception names. You will:
 
-1. Nhận diện `CONSTANT_Dynamic` tag **17**, classfile **major version 55** (Java 11), `BootstrapMethods`, `CONSTANT_MethodHandle` và `ldc/ldc_w/ldc2_w`.
-2. Phân biệt **load/verify classfile**, **resolve symbolic reference**, **invoke bootstrap**, **convert result**, **cache success/failure**.
-3. Hiểu BSM cho condy thường nhận **`MethodHandles.Lookup`, `String`, `Class<?>`** và các static args nếu được khai báo.
-4. Phân biệt lỗi do **bootstrap signature**, do exception trong BSM, do return type không phù hợp, do `null` primitive, và do lỗi linkage xảy ra *trước* invocation.
-5. Biết **`BootstrapMethodError extends LinkageError`**, không thuộc nhánh `Exception`; học cách quan sát `getCause()` và exception wrappers khi dùng reflection.
-6. Hiểu vì sao failed dynamic constant resolution không tự «retry» khi thay đổi cấu hình; đồng thời biết JVM có thể **invoke BSM đồng thời** trong concurrent first-resolution.
-7. Chạy một chương trình Java 11 **không có thư viện ngoài**, tự ghi các classfile condy thật và kiểm thử JVM với nhiều tình huống lỗi/success.
-8. Dùng `javap -v -c` và checklist để chẩn đoán lỗi từ bytecode generator, shading, classloader, module, dependency version.
+1. Identify `CONSTANT_Dynamic` tag **17**, classfile **major version 55** (Java 11), `BootstrapMethods`, `CONSTANT_MethodHandle`, and `ldc/ldc_w/ldc2_w`.
+2. Distinguish **loading/verifying the classfile**, **resolving the symbolic reference**, **invoking the bootstrap**, **converting the result**, and **caching success/failure**.
+3. Understand that a condy BSM typically receives **`MethodHandles.Lookup`, `String`, `Class<?>`** plus static args if declared.
+4. Distinguish errors caused by **bootstrap signature**, exceptions inside the BSM, incompatible return types, `null` for primitives, and linkage errors occurring *before* invocation.
+5. Know that **`BootstrapMethodError extends LinkageError`**, not the `Exception` branch; learn how to inspect `getCause()` and reflection exception wrappers.
+6. Understand why a failed dynamic constant resolution does not automatically "retry" when configuration changes, and recognize that the JVM can **invoke the BSM concurrently** during concurrent first-resolution.
+7. Run a Java 11 program **with no external libraries** that emits real condy classfiles itself and tests the JVM with multiple failure/success scenarios.
+8. Use `javap -v -c` and a checklist to diagnose errors coming from bytecode generators, shading, classloaders, modules, and dependency versions.
 
-Theo Special Note, bài chỉ dùng kiến thức còn được áp dụng trong JDK hiện đại. Không dùng API nội bộ `jdk.internal.*` hay cách tạo synthetic lỗi thời. Những behavior thuộc JVM Specification và Javadoc Java 11 vẫn có ý nghĩa trên các JDK mới.
+Per the Special Note, this lesson uses only knowledge still applicable in modern JDKs. No internal `jdk.internal.*` APIs or obsolete synthetic approaches are used. Behaviors belonging to the JVM Specification and Java 11 Javadoc remain meaningful on newer JDKs.
 
-## 1. Mô hình CONSTANT_Dynamic
+## 1. The `CONSTANT_Dynamic` Model
 
-### 1.1. Cấu trúc classfile
+### 1.1. Classfile Structure
 
-Theo JVMS `4.4.10, một entry có dạng:
+Per JVMS `4.4.10, an entry has the form:
 
 ~~~text
 CONSTANT_Dynamic_info {
     u1 tag;                         // 17
-    u2 bootstrap_method_attr_index; // trỏ entry trong BootstrapMethods
-    u2 name_and_type_index;         // tên + field descriptor
+    u2 bootstrap_method_attr_index; // points to entry in BootstrapMethods
+    u2 name_and_type_index;         // name + field descriptor
 }
 ~~~
 
-`CONSTANT_Dynamic` không chứa giá trị tính sẵn mà chứa **chỉ dẫn để tính giá trị**. `name_and_type_index` tham chiếu `CONSTANT_NameAndType` có unqualified name và **field descriptor**, ví dụ `Ljava/lang/String;` hoặc `I`. `BootstrapMethods` (JVMS `4.7.23) chỉ ra một `CONSTANT_MethodHandle` của BSM cùng zero hoặc nhiều static arguments.
+`CONSTANT_Dynamic` does not hold a precomputed value, but rather **instructions for computing the value**. `name_and_type_index` references a `CONSTANT_NameAndType` containing an unqualified name and a **field descriptor**, such as `Ljava/lang/String;` or `I`. `BootstrapMethods` (JVMS `4.7.23) designates a `CONSTANT_MethodHandle` for the BSM along with zero or more static arguments.
 
 ~~~text
 GeneratedGood.class (major 55)
@@ -49,24 +49,24 @@ GeneratedGood.class (major 55)
     areturn
 ~~~
 
-Sơ đồ trên không phải output `javap` nguyên văn; constant pool indexes được JVM/compiler gán và thay đổi theo classfile. Khi `value()` chạy, `ldc_w` tham chiếu dynamic entry, yêu cầu giá trị đã resolve hoặc gây lỗi tại điểm dùng.
+The diagram above is not verbatim `javap` output; constant-pool indices are assigned by the JVM/compiler and vary per classfile. When `value()` runs, `ldc_w` references the dynamic entry, requiring the resolved value or triggering an error at the use site.
 
-**Classfile tag 17 chỉ có từ Java 11 / major version 55 trở đi**. Một JVM Java 8 không có hỗ trợ hợp lệ cho kiểu entry này.
+**Classfile tag 17 exists only from Java 11 / major version 55 onward**. A Java 8 JVM has no valid support for this entry kind.
 
-### 1.2. Condy không phải invokedynamic
+### 1.2. Condy Is Not `invokedynamic`
 
 | | Condy | Invokedynamic |
 | --- | --- | --- |
 | Constant-pool tag | `CONSTANT_Dynamic` = **17** | `CONSTANT_InvokeDynamic` = **18** |
 | Instruction | `ldc` / `ldc_w` / `ldc2_w` | `invokedynamic` |
-| Descriptor được dùng | Field descriptor | Method descriptor |
+| Descriptor used | Field descriptor | Method descriptor |
 | Third bootstrap arg | `Class<?>` | `MethodType` |
-| Bootstrap result | Một **constant value** đúng declared type | `CallSite` có target type phù hợp |
-| Có thể ném BME? | Có | Có |
+| Bootstrap result | A **constant value** matching declared type | A `CallSite` with matching target type |
+| Can throw BME? | Yes | Yes |
 
-`BootstrapMethodError` đã có trong Java từ 1.7 để phục vụ invokedynamic. Nhưng **condy là từ Java 11**. Khi đọc stack trace, cần xác định call site là `ldc_w Dynamic` hay `invokedynamic` trước khi quyết định loại lỗi.
+`BootstrapMethodError` has existed since Java 1.7 for `invokedynamic`. However, **condy started in Java 11**. When reading a stack trace, identify whether the site is `ldc_w Dynamic` or `invokedynamic` before deciding the error category.
 
-### 1.3. Các pha JVM
+### 1.3. JVM Phases
 
 ~~~text
 class loading / verification
@@ -86,11 +86,11 @@ first relevant use of a CONSTANT_Dynamic
     +-- failure: cache resolution failure
 ~~~
 
-**Load class thành công không chứng minh dynamic constant có thể resolve.** Error có thể chỉ xuất hiện tại first relevant `ldc`. Ngược lại, lỗi định dạng bytecode có thể xuất hiện trước BSM. Không nhầm resolution với Java static field initializer `<clinit>` hoặc `ExceptionInInitializerError`.
+**Successful class loading does not prove a dynamic constant can resolve.** Errors may surface only at the first relevant `ldc`. Conversely, bytecode formatting errors can appear before the BSM runs. Do not confuse resolution with a Java static field initializer `<clinit>` or `ExceptionInInitializerError`.
 
-## 2. Hợp đồng bootstrap method
+## 2. Bootstrap Method Contract
 
-### 2.1. Signature cơ bản
+### 2.1. Basic Signature
 
 ~~~java
 public static Object bootstrap(MethodHandles.Lookup lookup,
@@ -99,39 +99,39 @@ public static Object bootstrap(MethodHandles.Lookup lookup,
 }
 ~~~
 
-Đây là **đoạn minh họa**, cần import `java.lang.invoke.MethodHandles`. JVM chuẩn bị:
+This is an **illustrative snippet** requiring `import java.lang.invoke.MethodHandles`. The JVM prepares:
 
 ~~~text
-arg[0] = Lookup cho class CHỨA symbolic reference condy
-arg[1] = String tên hằng số
-arg[2] = Class kiểu hằng số theo field descriptor
-arg[3..] = static args, nếu BootstrapMethods khai báo
+arg[0] = Lookup for the class CONTAINING the condy symbolic reference
+arg[1] = String constant name
+arg[2] = Class constant type per field descriptor
+arg[3..] = static args, if declared by BootstrapMethods
 ~~~
 
-`lookup.lookupClass()` là class cần resolve constant, **không nhất thiết là class sở hữu bootstrap method**. Khi BSM dùng MethodHandles hoặc reflection, cần kiểm quyền classloader/module/lookup thực tế, không tự cho rằng nó có mọi quyền của helper class.
+`lookup.lookupClass()` is the class needing to resolve the constant, **not necessarily the class owning the bootstrap method**. When a BSM uses `MethodHandles` or reflection, verify actual classloader/module/lookup permissions rather than assuming it holds all privileges of a helper class.
 
-### 2.2. Tham số đầu bắt buộc là Lookup
+### 2.2. First Parameter Must Be `Lookup`
 
-Đối với **CONSTANT_Dynamic**, **JVMS 11 `5.4.3.6 yêu cầu tham số đầu tiên trong descriptor BSM phải đúng là `MethodHandles.Lookup`**. Nếu descriptor bắt đầu bằng `String`/`Object` thay vì `Lookup`, resolution thất bại với **`BootstrapMethodError`** trước khi BSM được gọi.
+For **`CONSTANT_Dynamic`**, **JVMS 11 `5.4.3.6 requires the first parameter in the BSM descriptor to be `MethodHandles.Lookup`**. If the descriptor starts with `String`/`Object` instead of `Lookup`, resolution fails with **`BootstrapMethodError`** before the BSM is called.
 
-Những tham số tiếp theo có thể được áp dụng các chuyển đổi của `MethodHandle.invokeWithArguments` và handling varargs hợp lệ. Dạng `(Lookup, String, Class<?>)` cộng static args tường minh là cách dễ hiểu, dễ kiểm thử nhất.
+Subsequent parameters can undergo `MethodHandle.invokeWithArguments` conversions and valid varargs handling. The form `(Lookup, String, Class<?>)` plus explicit static args is the clearest and easiest to test.
 
-### 2.3. Static args có thể fail trước bootstrap ngoài
+### 2.3. Static Args Can Fail Before the Outer Bootstrap
 
 ~~~text
 Dynamic OUTER
   └─ static argument = Dynamic INNER
-         ├─ INNER resolves  -> OUTER BSM được invoke
-         └─ INNER fails     -> OUTER BSM có thể CHƯA được gọi
+         ├─ INNER resolves  -> OUTER BSM is invoked
+         └─ INNER fails     -> OUTER BSM may NOT HAVE RUN YET
 ~~~
 
-Nếu static arg reference một type hoặc một condy bị lỗi, JVM có thể dừng ở bước chuẩn bị args. **Không đánh đồng một lỗi BME của OUTER với việc body của OUTER BSM nhất thiết đã chạy.**
+If a static arg references a broken type or broken condy, the JVM may stop during the argument-preparation step. **Do not equate a BME on OUTER with the body of OUTER's BSM necessarily having executed.**
 
-Chu kỳ static args như A → B → A không hợp lệ. JVMS quy định thất bại với `StackOverflowError` trong trường hợp condy phụ thuộc chính mình theo cách đó; bytecode generator nên ngăn cycle thay vì tạo một vòng recursion vô hạn.
+Static-arg cycles such as A → B → A are invalid. The JVMS specifies failing with `StackOverflowError` when a condy depends on itself in that manner; bytecode generators should forbid cycles rather than creating infinite recursion.
 
-## 3. BootstrapMethodError và các nhóm lỗi
+## 3. `BootstrapMethodError` and Error Categories
 
-### 3.1. Cây kế thừa
+### 3.1. Inheritance Hierarchy
 
 ~~~text
 java.lang.Throwable
@@ -140,30 +140,30 @@ java.lang.Throwable
       java.lang.BootstrapMethodError
 ~~~
 
-`BootstrapMethodError` là **lỗi linkage**, không phải checked `Exception` hay `RuntimeException`. `catch (Exception)` không bắt được. Trong hệ thống, lỗi này thường cần sửa classfile/BSM/library/loader hoặc deploy, không phải một lần retry HTTP thông thường.
+`BootstrapMethodError` is a **linkage error**, not a checked `Exception` or `RuntimeException`. `catch (Exception)` will not catch it. In production systems, this error generally requires fixing the classfile/BSM/library/loader or deployment, not an ordinary HTTP retry.
 
-### 3.2. Bảng phân loại lỗi
+### 3.2. Error Classification Table
 
-| Nguyên nhân | Pha | Kết quả theo JVMS |
+| Cause | Phase | Outcome per JVMS |
 | --- | --- | --- |
-| Tham số đầu của BSM condy không phải `Lookup` | Resolve bootstrap handle descriptor | **`BootstrapMethodError`** |
-| BSM ném `IllegalStateException` | Invocation | **`BootstrapMethodError` với `getCause()` là exception gốc** |
-| BSM ném `AssertionError` | Invocation | **`AssertionError` được propagate trực tiếp**, không tự bọc vào BME |
-| BSM trả `Integer` cho descriptor `String` | Conversion | **`BootstrapMethodError`**, không auto `toString()` |
-| BSM trả `null` cho primitive descriptor `I` | Conversion | **`BootstrapMethodError`** vì không unbox được |
-| BSM trả `null` cho reference descriptor `Ljava/lang/String;` | Conversion | **Hợp lệ** |
-| Bootstrap target method thiếu hoặc đổi signature | Resolve MethodHandle | `NoSuchMethodError` / LinkageError phù hợp |
-| Bootstrap owner thiếu khỏi runtime | Resolve method/class | `NoClassDefFoundError` / LinkageError |
-| Caller không được quyền truy cập bootstrap | Access check | `IllegalAccessError` / LinkageError phù hợp |
-| Classfile version/tag/attribute structure sai | Load/verify | `ClassFormatError` / `VerifyError` trước BSM |
-| Nested dynamic argument sai | Resolve static args | Propagate lỗi của static argument; outer BSM có thể chưa chạy |
-| Cyclic condy static args | Resolve args | `StackOverflowError` theo JVMS |
+| First parameter of condy BSM is not `Lookup` | Resolve bootstrap handle descriptor | **`BootstrapMethodError`** |
+| BSM throws `IllegalStateException` | Invocation | **`BootstrapMethodError` with `getCause()` as original exception** |
+| BSM throws `AssertionError` | Invocation | **`AssertionError` propagated directly**, not wrapped in BME |
+| BSM returns `Integer` for `String` descriptor | Conversion | **`BootstrapMethodError`**, no automatic `toString()` |
+| BSM returns `null` for primitive descriptor `I` | Conversion | **`BootstrapMethodError`** since `null` cannot unbox |
+| BSM returns `null` for reference descriptor `Ljava/lang/String;` | Conversion | **Valid** |
+| Bootstrap target method missing or signature changed | Resolve `MethodHandle` | `NoSuchMethodError` / matching `LinkageError` |
+| Bootstrap owner missing at runtime | Resolve method/class | `NoClassDefFoundError` / `LinkageError` |
+| Caller lacks access to bootstrap | Access check | `IllegalAccessError` / matching `LinkageError` |
+| Invalid classfile version/tag/attribute structure | Load/verify | `ClassFormatError` / `VerifyError` before BSM |
+| Invalid nested dynamic argument | Resolve static args | Propagates static argument failure; outer BSM may not run |
+| Cyclic condy static args | Resolve args | `StackOverflowError` per JVMS |
 
-**Không phải mọi lỗi có chữ «bootstrap» đều là BME.** Có lỗi xuất hiện *trước* invocation, có lỗi *trong* BSM, và có lỗi *sau* invocation khi convert result.
+**Not every error involving a "bootstrap" is a BME.** Some errors happen *before* invocation, some *inside* the BSM, and some *after* invocation during result conversion.
 
-### 3.3. Vì sao cần kiểm getCause()
+### 3.3. Why Inspect `getCause()`?
 
-Với non-Error exception từ BSM, trace thường có cấu trúc:
+For a non-`Error` exception from a BSM, the trace typically looks like:
 
 ~~~text
 java.lang.BootstrapMethodError: ...
@@ -172,21 +172,21 @@ Caused by: java.lang.IllegalStateException: failure-marker
     at CondyResolutionDemo.bootstrap(...)
 ~~~
 
-Đây là **sơ đồ**; thông điệp và frame formatting khác nhau giữa các phiên bản JVM. Từ BME bề mặt không thể tự xác định root cause. Hãy đi theo `Throwable.getCause()` để tìm `IllegalStateException`, classloader mismatch, argument type mismatch hoặc lỗi dependency.
+This is a **diagram**; exact messages and frame formatting vary across JVM versions. From the surface BME alone, you cannot determine the root cause. Follow `Throwable.getCause()` to find `IllegalStateException`, classloader mismatches, argument type mismatches, or dependency errors.
 
-Nếu dùng `Method.invoke` để gọi generated method, một wrapper **`InvocationTargetException`** có thể được thêm bởi **reflection API**, không phải bởi quá trình condy linkage. Unwrap nó trước khi nhìn BME.
+When using `Method.invoke` to call a generated method, an **`InvocationTargetException`** wrapper is added by **the reflection API**, not by condy linkage. Unwrap it before inspecting the BME.
 
-## 4. Resolution caching và concurrency
+## 4. Resolution Caching and Concurrency
 
-### 4.1. Thành công được cache
+### 4.1. Success Is Cached
 
-Theo JVMS `5.4.3, khi một dynamic constant symbolic reference trong runtime constant pool đã resolve thành công, lần dùng tiếp theo của **cùng reference** sử dụng giá trị đã tính. Bootstrap không được chạy lại trong các lần dùng tuần tự chỉ để tính lại cùng một giá trị.
+Per JVMS `5.4.3, once a dynamic constant symbolic reference in the runtime constant pool resolves successfully, subsequent uses of **that same reference** reuse the computed value. The bootstrap is not re-run on sequential uses merely to recompute the same value.
 
-Vì vậy **condy không phải factory được invoke mỗi request**. Nếu bootstrap lấy config tại lúc resolution, thay đổi config về sau không tự cập nhật constant đã resolve.
+Thus **condy is not a factory invoked on every request**. If a bootstrap reads configuration at resolution time, changing configuration later will not automatically update an already-resolved constant.
 
-### 4.2. Thất bại cũng được ghi nhớ
+### 4.2. Failures Are Remembered Too
 
-Một lần resolution fail làm những lần dùng tiếp theo vẫn fail; **bootstrap không tự chạy lại** cho chính symbolic reference đó.
+Once resolution fails, subsequent uses continue failing; **the bootstrap does not automatically re-run** for that same symbolic reference.
 
 ~~~text
 t0: ready = false
@@ -198,25 +198,25 @@ t2: GeneratedRecoverB.value()  -> different runtime constant pool
                                  BSM can run afresh and succeed
 ~~~
 
-A và B là **hai class riêng**, mỗi class có runtime constant pool riêng. Chúng có thể cùng dùng bootstrap method và cùng constant name nhưng không chia sẻ duy nhất một cache condy toàn JVM.
+`A` and `B` are **two separate classes**, each with its own runtime constant pool. They can share a bootstrap method and constant name without sharing a single JVM-wide condy cache.
 
-**Không nên dùng object identity `firstError == repeatedError` làm phép kiểm duy nhất**, đặc biệt qua reflection và các wrapper. Trong ví dụ kiểm tra **BSM invocation count** ở các đường lỗi có BME, cùng exception type/cause khi đặc tả yêu cầu.
+**Do not use object identity `firstError == repeatedError` as the sole check**, especially across reflection and wrappers. In the example, verify the **BSM invocation count** on BME failure paths, along with the expected exception type/cause as specified.
 
-### 4.3. Concurrent first-resolution là trường hợp quan trọng
+### 4.3. Concurrent First-Resolution Is an Important Case
 
-JVMS `5.4.3.6 cho phép nhiều threads cùng cố resolve một symbolic reference **đồng thời invoke bootstrap method handle**. JVM chọn **một** kết quả để cài đặt, kết quả những invocation khác không được dùng.
+JVMS `5.4.3.6 allows multiple threads trying to resolve a symbolic reference simultaneously to **concurrently invoke the bootstrap method handle**. The JVM selects **one** result to install, and the results of other invocations are discarded.
 
-Do đó **không thể khẳng định BSM chỉ được gọi đúng một lần trong mọi race đa luồng**, dù các lần dùng **sau resolution** không yêu cầu chạy lại. Bootstrap nên idempotent, thread-safe và không thực hiện side effects nghiệp vụ có kỳ vọng exactly-once như gửi email, thanh toán, hay sửa dữ liệu khó rollback.
+Therefore **you cannot assert the BSM runs strictly once across every multithreaded race**, even though uses **after resolution** do not re-run it. Bootstraps should be idempotent, thread-safe, and free of business side effects expecting exactly-once execution such as sending emails, processing payments, or mutating hard-to-roll-back data.
 
-## 5. Chương trình chạy thật trên JVM: tạo condy classfile Java 11
+## 5. Runnable JVM Program: Generating Java 11 Condy Classfiles
 
-Để chứng minh **một BME thực từ `ldc_w CONSTANT_Dynamic`**, không phải `throw new BootstrapMethodError()` giả lập, chương trình tự tạo classfile version 55 bằng **`ByteArrayOutputStream`, `DataOutputStream`** rồi `ClassLoader.defineClass`.
+To prove **a real BME from `ldc_w CONSTANT_Dynamic`**, rather than a simulated `throw new BootstrapMethodError()`, this program generates version 55 classfiles using **`ByteArrayOutputStream`, `DataOutputStream`**, and `ClassLoader.defineClass`.
 
-Ví dụ sử dụng các constant-pool tags `Utf8 (1)`, `Class (7)`, `Methodref (10)`, `NameAndType (12)`, `MethodHandle (15)`, `Dynamic (17)`. Một `BootstrapMethods` attribute liên kết handle với entry Dynamic. Code `value()` gọi `ldc_w` và `areturn/ireturn`, giúp JVM thực hiện resolution đúng quy tắc.
+The example uses constant-pool tags `Utf8 (1)`, `Class (7)`, `Methodref (10)`, `NameAndType (12)`, `MethodHandle (15)`, and `Dynamic (17)`. A `BootstrapMethods` attribute links the handle with the `Dynamic` entry. The code of `value()` runs `ldc_w` and `areturn/ireturn`, letting the JVM execute resolution per specification rules.
 
-**Đây là trình tạo classfile tối thiểu để kiểm thử**, không phải một bytecode framework production. Không có thư viện ngoài hoặc `--add-exports`.
+**This is a minimal classfile generator for testing**, not a production bytecode framework. No external libraries or `--add-exports` are used.
 
-### 5.1. File CondyResolutionDemo.java
+### 5.1. File `CondyResolutionDemo.java`
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -518,18 +518,18 @@ public final class CondyResolutionDemo {
 }
 ~~~
 
-### 5.2. Lệnh biên dịch và stdout
+### 5.2. Compile Command and Stdout
 
-Trong thư mục chứa `CondyResolutionDemo.java`:
+In the directory containing `CondyResolutionDemo.java`:
 
 ~~~bash
 javac --release 11 -encoding UTF-8 CondyResolutionDemo.java
 java CondyResolutionDemo .
 ~~~
 
-Tham số `.` khiến chương trình ghi thêm một `GeneratedGood.class` trong thư mục hiện hành để kiểm bằng `javap`. Nếu không muốn file phụ, chạy `java CondyResolutionDemo` không tham số.
+The `.` argument makes the program also write `GeneratedGood.class` into the current directory for `javap` inspection. If you do not want the extra file, run `java CondyResolutionDemo` with no arguments.
 
-**Stdout mong đợi khi mọi assertion đúng:**
+**Expected stdout when all assertions pass:**
 
 ~~~text
 PASS no bootstrap during class definition
@@ -544,26 +544,26 @@ PASS independent runtime constant pools
 ALL CONDY BOOTSTRAP TESTS PASSED
 ~~~
 
-Giải thích:
+Explanation:
 
-- **Define không gọi BSM:** mới tạo class, counter `good` bằng 0; chỉ khi gọi `value` cần `ldc_w` mới bắt đầu resolution.
-- **Success caching:** hai lần dùng cùng reference chỉ có một invocation BSM trong test tuần tự.
-- **Non-Error exception:** `IllegalStateException` trở thành cause của `BootstrapMethodError`; đọc `getCause()` thay vì đoán message.
-- **Failure caching:** lần thứ hai vẫn báo lỗi mà counter BSM không tăng.
-- **Type/null mismatch:** Integer không thể convert thành String, null không thể unbox thành int; null reference String được chấp nhận.
-- **Wrong first argument:** BSM có tham số đầu là `String` bị từ chối trước invocation, counter BSM sai bằng 0.
-- **Error propagation:** `AssertionError` được propagate trực tiếp; demo không dựa vào exception wrapper identity hoặc số lần retry Error qua provider.
-- **Pool độc lập:** một constant entry đã fail không được retry, nhưng một generated class khác có pool riêng có thể resolve sau khi config được sửa.
+- **Define does not call BSM:** right after creating the class, the `good` counter is `0`; resolution starts only when calling `value` needing `ldc_w`.
+- **Success caching:** two uses of the same reference have only one BSM invocation in the sequential test.
+- **Non-Error exception:** `IllegalStateException` becomes the cause of `BootstrapMethodError`; inspect `getCause()` instead of guessing messages.
+- **Failure caching:** the second attempt still fails without incrementing the BSM counter.
+- **Type/null mismatch:** `Integer` cannot convert to `String`, `null` cannot unbox to `int`; a `null` `String` reference is accepted.
+- **Wrong first argument:** a BSM whose first parameter is `String` is rejected prior to invocation; the bad BSM counter stays `0`.
+- **Error propagation:** `AssertionError` propagates directly; the demo does not rely on exception wrapper identity or Error retry counts across providers.
+- **Independent pools:** a failed constant entry is not retried, yet a different generated class with its own pool can resolve once configuration is repaired.
 
-### 5.3. Kiểm chứng bằng javap
+### 5.3. Verifying with `javap`
 
-Sau khi chạy `java CondyResolutionDemo .`:
+After running `java CondyResolutionDemo .`:
 
 ~~~bash
 javap -v -c -classpath . GeneratedGood
 ~~~
 
-Các dấu mốc cần thấy:
+Landmarks to verify:
 
 ~~~text
 major version: 55
@@ -581,13 +581,13 @@ BootstrapMethods:
   0: #... REF_invokeStatic CondyResolutionDemo.bootstrap:...
 ~~~
 
-Trích đoạn là **định hướng**, không phải output cố định. Tool có thể thay đổi constant-pool indexes và format. Nếu class bị `ClassFormatError`, kiểm version, constant pool references, `Code` attribute length, `BootstrapMethods` index và descriptor trước khi debug BSM.
+The excerpt is **illustrative**, not fixed output. Tools may change constant-pool indices and formatting. If a class gets `ClassFormatError`, check version, constant-pool references, `Code` attribute length, `BootstrapMethods` index, and descriptor before debugging the BSM.
 
-## 6. Quy trình chẩn đoán lỗi phân giải trong dự án
+## 6. Diagnostic Workflow for Resolution Errors in Projects
 
-### Bước 1. Thu toàn bộ Throwable chain
+### Step 1. Collect the Full `Throwable` Chain
 
-Nếu lỗi bị bọc bởi reflection, có thể unwrap:
+If the error is wrapped by reflection, unwrap it:
 
 ~~~java
 Throwable current = error;
@@ -602,106 +602,106 @@ for (Throwable cause = current; cause != null;
 }
 ~~~
 
-Đây là **đoạn minh họa**, giả định `error` và imports đã có. Không log password, secret, token hoặc dữ liệu nhạy cảm từ static args/BSM.
+This is an **illustrative snippet** assuming `error` and imports are in place. Do not log passwords, secrets, tokens, or sensitive data from static args/BSMs.
 
-### Bước 2. Phân biệt Dynamic với InvokeDynamic
+### Step 2. Distinguish `Dynamic` from `InvokeDynamic`
 
-Mở đúng **artifact đã deploy** bằng `javap -v -c`, tìm `ldc_w Dynamic` hay `invokedynamic InvokeDynamic`. Trường hợp thứ hai đòi điều tra `CallSite`/`MethodType`, không áp các giả định return `Class<?>` của condy.
+Open the exact **deployed artifact** with `javap -v -c`, and check whether it is `ldc_w Dynamic` or `invokedynamic InvokeDynamic`. The latter requires investigating `CallSite`/`MethodType`, rather than applying condy `Class<?>` return assumptions.
 
-### Bước 3. So bootstrap handle và args
+### Step 3. Check Bootstrap Handle and Args
 
-Kiểm method owner, method descriptor, reference kind, `Lookup` đầu, tên constant, field descriptor, static arguments và kiểu trả. Một BSM không có quyền truy cập hoặc method target không tồn tại có thể ném linkage error **trước khi body BSM chạy**.
+Check method owner, method descriptor, reference kind, leading `Lookup`, constant name, field descriptor, static arguments, and return type. An inaccessible BSM or missing target method can throw a linkage error **before the BSM body runs**.
 
-### Bước 4. Kiểm môi trường runtime
+### Step 4. Inspect the Runtime Environment
 
-Đối chiếu:
-- JDK đang chạy và classfile major version.
-- Dependency versions của bootstrap helper, shaded class names và generated bytecode.
-- Defining classloader/module của owner/return types. Hai types **cùng binary name nhưng khác defining loader** không nhất thiết có cùng runtime identity.
-- Module visibility, exports/opens đúng mục đích, không bật `--add-opens` bừa bãi.
-- Constant pool entry và bootstrap static args có cycle hoặc thiếu dependency.
+Compare:
+- Running JDK and classfile major version.
+- Dependency versions of bootstrap helpers, shaded class names, and generated bytecode.
+- Defining classloader/module of owner/return types. Two types with **the same binary name but different defining loaders** do not necessarily share runtime identity.
+- Proper module visibility, exports/opens for the intended purpose, without slapping on `--add-opens` indiscriminately.
+- Constant-pool entries and bootstrap static args for cycles or missing dependencies.
 
-### Bước 5. Hiểu lỗi được ghi nhớ
+### Step 5. Remember That Errors Are Cached
 
-Nếu cùng condy đã fail, những lần dùng sau vẫn fail, bootstrap không tự chạy lại. Đừng retry mù quáng. Sửa classfile, phiên bản thư viện, quyền truy cập hoặc khởi động lại lifecycle/triển khai phù hợp. Không tự tạo vô hạn classloaders để né cache.
+If the same condy has already failed, subsequent uses keep failing; the bootstrap does not auto-re-run. Do not retry blindly. Fix the classfile, library version, access rights, or restart the appropriate lifecycle/deployment. Do not spawn unbounded classloaders to evade the cache.
 
-### Bước 6. Test theo ba pha
+### Step 6. Test Across Phases
 
-| Pha | Lỗi có thể thấy | Hành động |
+| Phase | Errors You May See | Action |
 | --- | --- | --- |
-| **Load/verify** | `ClassFormatError`, `VerifyError` | Sửa cấu trúc classfile/bytecode generator |
-| **Resolve handle/args** | `NoSuchMethodError`, `NoClassDefFoundError`, `IllegalAccessError` | Sửa classpath/module, target descriptor, static args |
-| **Invoke BSM** | BME có cause non-Error, Error direct | Sửa BSM logic; không nuốt lỗi |
-| **Convert result** | BME do null primitive/wrong type | Khớp declared field descriptor |
-| **Use after failure** | Cùng reference vẫn lỗi, BSM không retry | Sửa deployment/lifecycle, không thay flag rồi retry |
+| **Load/verify** | `ClassFormatError`, `VerifyError` | Fix classfile structure / bytecode generator |
+| **Resolve handle/args** | `NoSuchMethodError`, `NoClassDefFoundError`, `IllegalAccessError` | Fix classpath/modules, target descriptor, static args |
+| **Invoke BSM** | BME with non-Error cause, direct Error | Fix BSM logic; never swallow errors |
+| **Convert result** | BME from null primitive / wrong type | Match declared field descriptor |
+| **Use after failure** | Same reference still fails, BSM does not retry | Fix deployment/lifecycle; do not flip a flag and retry |
 
-## 7. Lỗi thường gặp
+## 7. Common Mistakes
 
-1. Coi `BootstrapMethodError` là `Exception`: thực tế thuộc `Error → LinkageError`.
-2. Coi mọi BME là invokedynamic: condy Java 11 cũng dùng BME.
-3. Coi một entry `CONSTANT_Dynamic` là Java static field initializer: đó là runtime constant pool reference.
-4. Bỏ qua cause của BME và chỉ dựa vào text của message.
-5. Không unwrap `InvocationTargetException` của reflection khi kiểm test.
-6. Dùng BSM có tham số đầu không phải `Lookup` cho condy.
-7. BSM trả sai type rồi kỳ vọng JVM tự `toString()`/auto-parse JSON.
-8. Coi null reference và null primitive đều thất bại.
-9. Cho rằng BSM ném `Error` luôn được wrap thành BME.
-10. Bỏ qua lỗi static argument và method-handle resolution trước BSM.
-11. Coi class load thành công chứng minh BSM đã resolve.
-12. Coi mỗi `ldc_w` lại gọi bootstrap.
-13. Thay config rồi retry một failed constant và kỳ vọng nó được tính mới.
-14. Đặt side effects không-idempotent trong BSM dù có thể concurrent first-resolution.
-15. So identity của throwable wrapper như hợp đồng duy nhất.
-16. Dùng bytecode tool cũ không hiểu tag17/classfile55.
-17. Không kiểm artifact thực sau shading/relocation/agent instrumentation.
-18. Không phân biệt linker errors với Java class initialization errors.
-19. Bắt mọi `Throwable` rồi trả fallback như kết quả đã được JVM xác thực.
-20. Tự dùng API nội bộ `jdk.internal.*` làm giải pháp mặc định thay vì `javap` và công cụ hỗ trợ public API.
+1. Treating `BootstrapMethodError` as an `Exception`: it actually inherits `Error → LinkageError`.
+2. Treating every BME as `invokedynamic`: Java 11 condy also uses BME.
+3. Treating a `CONSTANT_Dynamic` entry as a Java static field initializer: it is a runtime constant-pool reference.
+4. Ignoring the BME cause and relying solely on message text.
+5. Failing to unwrap reflection's `InvocationTargetException` in test assertions.
+6. Using a BSM whose first parameter is not `Lookup` for condy.
+7. Having a BSM return the wrong type and expecting the JVM to auto-`toString()` or auto-parse JSON.
+8. Thinking both null references and null primitives fail.
+9. Assuming a BSM throwing `Error` is always wrapped into BME.
+10. Overlooking static-argument and method-handle resolution failures before BSM execution.
+11. Thinking successful class loading proves the BSM has resolved.
+12. Thinking every `ldc_w` invokes the bootstrap again.
+13. Changing config and retrying a failed constant expecting it to recompute.
+14. Putting non-idempotent side effects in a BSM despite potential concurrent first-resolution.
+15. Comparing throwable wrapper identity as the sole contract.
+16. Using old bytecode tools that do not understand tag 17 / classfile 55.
+17. Failing to inspect the actual artifact after shading/relocation/agent instrumentation.
+18. Confusing linker errors with Java class initialization errors.
+19. Catching `Throwable` everywhere and returning a fallback as if it were JVM-validated.
+20. Reaching for `jdk.internal.*` internal APIs as a default workaround instead of `javap` and public-API tooling.
 
-## 8. FAQ và checklist
+## 8. FAQ and Checklist
 
-**1. Hằng số động có từ Java nào?** — Java 11, constant-pool tag 17, classfile 55.0.
+**1. Which Java version introduced dynamic constants?** — Java 11, constant-pool tag 17, classfile 55.0.
 
-**2. BSM condy nhận những gì?** — `Lookup`, `String name`, `Class<?> type`, rồi static args nếu có.
+**2. What does a condy BSM receive?** — `Lookup`, `String name`, `Class<?> type`, then static args if any.
 
-**3. Nếu BSM ném IllegalArgumentException?** — JVM báo `BootstrapMethodError` với exception gốc trong `getCause()` khi lỗi xảy ra trong invocation.
+**3. What if the BSM throws `IllegalArgumentException`?** — The JVM reports `BootstrapMethodError` with the original exception in `getCause()` when the failure happens during invocation.
 
-**4. Nếu BSM ném AssertionError?** — Error có thể được propagate trực tiếp, không bọc BME.
+**4. What if the BSM throws `AssertionError`?** — The `Error` can propagate directly without BME wrapping.
 
-**5. Nếu BSM trả null cho String và int?** — Reference String có thể nhận null, primitive int không unbox được nên lỗi.
+**5. What if the BSM returns `null` for `String` and `int`?** — Reference `String` can accept `null`; primitive `int` cannot unbox it, so it fails.
 
-**6. Sau failed resolution, gọi lại có rerun BSM không?** — Không đối với cùng dynamic constant symbolic reference đã fail.
+**6. After a failed resolution, does calling again re-run the BSM?** — Not for that same failed dynamic constant symbolic reference.
 
-**7. Hai generated classes cùng dùng BSM có chung cache không?** — Không mặc định, vì có runtime constant pools khác nhau.
+**7. Do two generated classes using the same BSM share a cache?** — Not by default, because they have separate runtime constant pools.
 
-**8. Có thể có hai BSM invocation đồng thời cho một condy không?** — Có thể trong concurrent resolution; JVM chọn một kết quả, những kết quả khác bị bỏ qua.
+**8. Can two concurrent BSM invocations occur for one condy?** — Yes during concurrent resolution; the JVM picks one result and discards the others.
 
-**9. Nên nhìn gì ở `javap`?** — `Dynamic`, `BootstrapMethods`, method handle descriptor, `ldc/ldc_w/ldc2_w` và classfile major version.
+**9. What should you inspect in `javap`?** — `Dynamic`, `BootstrapMethods`, method handle descriptor, `ldc/ldc_w/ldc2_w`, and classfile major version.
 
-**10. Điều gì quan trọng nhất khi xử lý BME?** — Phân loại đúng pha lỗi, đọc cause, kiểm bytecode+runtime, hiểu cache thất bại và sửa căn nguyên chứ không retry mù.
+**10. What matters most when handling BME?** — Classify the failure phase accurately, read the cause, check bytecode + runtime, understand failure caching, and fix the root cause instead of retrying blindly.
 
 **Checklist:**
 
-- [ ] Classfile ≥55, tag17, BootstrapMethods index và field descriptor hợp lệ.
-- [ ] Bootstrap handle resolve được, descriptor có tham số đầu `Lookup`.
-- [ ] Static arguments được resolve chính xác và không tạo chu kỳ.
-- [ ] Return value phù hợp field descriptor; phân biệt null primitive/reference.
-- [ ] Xử lý `BootstrapMethodError` khác với `Error` trực tiếp.
-- [ ] Đọc `getCause()` và unwrap reflection wrappers.
-- [ ] Đã hiểu caching success/failure và concurrent first-resolution.
-- [ ] Biên dịch bằng `javac --release 11`, chạy đủ các case PASS.
-- [ ] Có CI trên runtime Java 11 nếu sản phẩm thật yêu cầu baseline Java 11.
+- [ ] Classfile ≥55, tag 17, valid `BootstrapMethods` index and field descriptor.
+- [ ] Bootstrap handle resolves, descriptor has `Lookup` as first parameter.
+- [ ] Static arguments resolve cleanly and form no cycles.
+- [ ] Return value matches the field descriptor; distinguish primitive vs reference `null`.
+- [ ] Handle `BootstrapMethodError` separately from direct `Error`.
+- [ ] Read `getCause()` and unwrap reflection wrappers.
+- [ ] Account for success/failure caching and concurrent first-resolution.
+- [ ] Compile with `javac --release 11`, run all PASS test cases.
+- [ ] Run CI on a Java 11 runtime if production truly requires a Java 11 baseline.
 
-## 9. Tài liệu chính thức
+## 9. Official References
 
 1. [JEP 309 — Dynamic Class-File Constants](https://openjdk.org/jeps/309)
 2. [JVMS Java 11 `4.4.10 — CONSTANT_Dynamic_info](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.4.10)
 3. [JVMS Java 11 `4.7.23 — BootstrapMethods attribute](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.23)
-4. [JVMS Java 11 `5.4.3 — Resolution và cache](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html#jvms-5.4.3)
-5. [JVMS Java 11 `5.4.3.6 — Bootstrap invocation và error handling](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html#jvms-5.4.3.6)
+4. [JVMS Java 11 `5.4.3 — Resolution and caching](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html#jvms-5.4.3)
+5. [JVMS Java 11 `5.4.3.6 — Bootstrap invocation and error handling](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html#jvms-5.4.3.6)
 6. [Java SE 11 — BootstrapMethodError](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/BootstrapMethodError.html)
 7. [Java SE 11 — ConstantBootstraps](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/ConstantBootstraps.html)
 8. [Java SE 11 — MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
 9. [Java SE 11 — MethodHandle.invokeWithArguments](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/invoke/MethodHandle.html)
 10. [JVMS Java 11 `6.5 — ldc/ldc_w/ldc2_w](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-6.html#jvms-6.5.ldc)
-11. [JVMS Java 26 `5.4.3.6 — đối chiếu quy định hiện hành](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-5.html#jvms-5.4.3.6)
+11. [JVMS Java 26 `5.4.3.6 — checking current specification rules](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-5.html#jvms-5.4.3.6)

@@ -1,28 +1,28 @@
-# Giới hạn tổng byte qua `ObjectInputFilter.FilterInfo`
+# Limiting Total Bytes via `ObjectInputFilter.FilterInfo`
 
-`ObjectInputFilter` được giới thiệu trong Java 9 để kiểm soát dữ liệu khi `ObjectInputStream` giải tuần tự object. `ObjectInputFilter.FilterInfo` cung cấp thông tin về object đang được đọc và trạng thái của luồng, trong đó `streamBytes()` trả về số byte đã được tiêu thụ từ luồng tại thời điểm filter được gọi.
+`ObjectInputFilter` was introduced in Java 9 to control data when `ObjectInputStream` deserializes objects. `ObjectInputFilter.FilterInfo` provides information about the object being read and the stream state, where `streamBytes()` returns the number of bytes consumed from the stream at the time the filter is invoked.
 
-Nhờ `streamBytes()`, filter có thể từ chối một object graph khi số byte đã đọc vượt ngân sách cho phép. Tuy nhiên, đây là bộ đếm tại các điểm gọi filter trong quá trình giải tuần tự, không phải bộ giới hạn byte thô bao quanh mọi thao tác đọc. Nếu cần bảo đảm tuyệt đối rằng không đọc quá N byte từ nguồn, hãy kết hợp filter với một input stream có hạn mức byte.
+With `streamBytes()`, a filter can reject an object graph when the number of bytes read exceeds an allowed budget. However, this is a counter at filter invocation points during deserialization, not a raw byte limiter wrapping every read operation. If you need an absolute guarantee that no more than N bytes are read from a source, combine the filter with a byte-bounded input stream.
 
-## 1. `ObjectInputFilter` và `FilterInfo`
+## 1. `ObjectInputFilter` and `FilterInfo`
 
-`ObjectInputFilter` là callback mà `ObjectInputStream` sử dụng để quyết định một object hoặc array có được phép giải tuần tự hay không. Có thể cài filter riêng cho một stream bằng `ObjectInputStream.setObjectInputFilter(...)`, hoặc cấu hình filter ở cấp JVM theo chính sách triển khai.
+`ObjectInputFilter` is the callback that `ObjectInputStream` uses to decide whether an object or array is permitted to be deserialized. A filter can be installed for an individual stream via `ObjectInputStream.setObjectInputFilter(...)`, or configured at the JVM level per deployment policy.
 
-`FilterInfo` cung cấp năm thông tin chính:
+`FilterInfo` provides five main pieces of information:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `serialClass()` | Lớp của object hoặc array đang được kiểm tra; có thể là `null` ở một số callback, chẳng hạn callback liên quan đến tham chiếu đã đọc. |
-| `arrayLength()` | Số phần tử của array đang được kiểm tra; trả `-1` nếu callback không dành cho array. |
-| `depth()` | Độ sâu hiện tại của đồ thị object đang được giải tuần tự. |
-| `references()` | Số tham chiếu object đã được đọc trong stream đến thời điểm đó. |
-| `streamBytes()` | Tổng số byte đã tiêu thụ từ stream đến thời điểm filter được gọi. |
+| `serialClass()` | The class of the object or array being checked; may be `null` on certain callbacks, such as callbacks related to already-read references. |
+| `arrayLength()` | The number of elements in the array being checked; returns `-1` if the callback is not for an array. |
+| `depth()` | Current depth of the object graph being deserialized. |
+| `references()` | Number of object references read in the stream up to that point. |
+| `streamBytes()` | Total number of bytes consumed from the stream up to the time the filter is invoked. |
 
-`streamBytes()` là số tích lũy từ đầu stream, bao gồm dữ liệu serialization đã đọc trước callback hiện tại. Nó không phải kích thước file, không phải kích thước object hiện tại và không dự đoán số byte còn lại.
+`streamBytes()` is a cumulative count from the start of the stream, including serialization data read prior to the current callback. It is not the file size, not the size of the current object, and does not predict remaining bytes.
 
-## 2. Đọc `streamBytes()` để đặt ngân sách byte
+## 2. Reading `streamBytes()` to Set a Byte Budget
 
-Ví dụ filter đơn giản:
+Simple filter example:
 
 ```java
 private static final long MAX_STREAM_BYTES = 1_048_576;
@@ -35,21 +35,21 @@ ObjectInputFilter byteLimitFilter = info -> {
 };
 ```
 
-Khi số byte đã đọc vượt 1 MiB, filter trả `REJECTED`. `ObjectInputStream` sẽ từ chối quá trình giải tuần tự và thường ném `InvalidClassException` với thông tin filter đã reject.
+When the number of bytes read exceeds 1 MiB, the filter returns `REJECTED`. `ObjectInputStream` will reject deserialization and typically throws `InvalidClassException` indicating that the filter rejected it.
 
-Dùng phép so sánh `>` nếu cho phép stream có đúng bằng ngân sách. Nếu chính sách yêu cầu từ chối ngay khi đạt ngưỡng, hãy định nghĩa rõ ngưỡng nghiệp vụ và dùng phép so sánh tương ứng; nhớ rằng giá trị chỉ được quan sát tại callback.
+Use the `>` comparison if a stream matching the budget exactly is allowed. If policy requires rejecting as soon as the threshold is reached, clearly define the business threshold and use the corresponding comparison; remember that the value is only observed at callbacks.
 
-### Ý nghĩa ba trạng thái
+### Meaning of the Three Statuses
 
-- `ALLOWED`: filter cho phép đối tượng tại callback hiện tại.
-- `REJECTED`: từ chối đối tượng; quá trình giải tuần tự bị dừng.
-- `UNDECIDED`: filter chưa đưa ra quyết định. Trạng thái này phù hợp khi byte count và các giới hạn khác vẫn trong ngưỡng, để những quy tắc filter khác có cơ hội quyết định.
+- `ALLOWED`: the filter allows the target at the current callback.
+- `REJECTED`: rejects the target; deserialization is aborted.
+- `UNDECIDED`: the filter has not made a decision. This status is appropriate when the byte count and other limits are still within thresholds, giving other filter rules a chance to decide.
 
-Trong filter kết hợp nhiều điều kiện, nên trả `REJECTED` ngay khi một giới hạn bị vi phạm và trả `UNDECIDED` khi callback hiện tại chưa có lý do để từ chối.
+In a filter combining multiple conditions, return `REJECTED` immediately when any limit is violated and return `UNDECIDED` when the current callback has no reason to reject.
 
-## 3. Cài filter trước khi đọc object
+## 3. Installing the Filter Before Reading Objects
 
-Cài filter trên `ObjectInputStream` trước lần gọi `readObject()` đầu tiên:
+Install the filter on `ObjectInputStream` before the first `readObject()` call:
 
 ```java
 try (ObjectInputStream input = new ObjectInputStream(source)) {
@@ -58,13 +58,13 @@ try (ObjectInputStream input = new ObjectInputStream(source)) {
 }
 ```
 
-Đặt filter sớm để các object đầu tiên cũng chịu chính sách kiểm tra. Không chờ đọc xong một phần dữ liệu rồi mới cài filter.
+Set the filter early so the very first objects are also subject to the inspection policy. Do not wait until part of the data has been read before installing the filter.
 
-Filter theo stream chỉ áp dụng cho stream đó. Với ứng dụng nhận dữ liệu serialization từ nhiều nguồn, hãy bảo đảm mọi `ObjectInputStream` đều được cấu hình chính sách phù hợp; không giả định rằng cài filter cho một stream sẽ tự bảo vệ các stream khác.
+A stream-specific filter applies only to that stream. For applications receiving serialization data from multiple sources, ensure every `ObjectInputStream` is configured with an appropriate policy; do not assume that installing a filter on one stream automatically protects other streams.
 
-## 4. Kết hợp giới hạn byte với các thuộc tính khác
+## 4. Combining Byte Limits With Other Properties
 
-Không nên chỉ giới hạn byte. Một object graph nhỏ về số byte vẫn có thể quá sâu, có quá nhiều tham chiếu hoặc yêu cầu tạo array lớn. Filter có thể kiểm tra đồng thời:
+Do not limit bytes alone. An object graph that is small in bytes can still be too deep, have too many references, or request a huge array allocation. A filter can check multiple properties simultaneously:
 
 ```java
 private static final long MAX_BYTES = 1_048_576;
@@ -89,71 +89,71 @@ ObjectInputFilter filter = info -> {
 };
 ```
 
-`arrayLength()` là `-1` khi callback không liên quan đến array, nên điều kiện `arrayLength() > MAX_ARRAY_LENGTH` không từ chối nhầm callback thông thường. `serialClass()` cũng cần kiểm tra null trước khi so sánh hoặc đọc tên lớp.
+`arrayLength()` is `-1` when a callback is unrelated to an array, so the condition `arrayLength() > MAX_ARRAY_LENGTH` does not mistakenly reject ordinary callbacks. `serialClass()` also requires a null check before comparing or reading the class name.
 
-`isAllowedType` trong đoạn trên là chính sách allowlist do ứng dụng định nghĩa. Trong ứng dụng thật, hãy liệt kê chính xác DTO và kiểu dữ liệu cần thiết thay vì cho phép mọi lớp trong classpath.
+`isAllowedType` in the snippet above represents an application-defined allowlist policy. In a real application, list the exact DTOs and required data types rather than allowing every class on the classpath.
 
-## 5. Filter pattern có sẵn với `maxbytes`
+## 5. Built-In Filter Pattern With `maxbytes`
 
-Java cung cấp filter pattern để khai báo các giới hạn phổ biến mà không cần tự viết toàn bộ callback:
+Java provides filter patterns to declare common limits without writing the entire callback manually:
 
 ```java
 ObjectInputFilter filter = ObjectInputFilter.Config.createFilter(
     "maxbytes=1048576;maxdepth=32;maxrefs=10000;maxarray=65536");
 ```
 
-Các thuộc tính hữu ích:
+Useful properties:
 
-| Thuộc tính | Giới hạn |
+| Property | Limit |
 | --- | --- |
-| `maxbytes` | Số byte stream đã tiêu thụ tại các điểm kiểm tra filter. |
-| `maxdepth` | Độ sâu đồ thị object. |
-| `maxrefs` | Số tham chiếu object. |
-| `maxarray` | Độ dài array. |
+| `maxbytes` | Stream bytes consumed at filter checkpoints. |
+| `maxdepth` | Object graph depth. |
+| `maxrefs` | Number of object references. |
+| `maxarray` | Array length. |
 
-Filter pattern có thể kết hợp với các mẫu tên lớp/package để giới hạn kiểu được phép. Khi cần chính sách động hoặc ghi log lý do từ chối, custom filter với `FilterInfo` linh hoạt hơn.
+Filter patterns can be combined with class/package name patterns to restrict allowed types. When dynamic policies or logging of rejection reasons are needed, a custom filter using `FilterInfo` is more flexible.
 
-`maxbytes` vẫn là một giới hạn thuộc cơ chế serialization filter. Nó được đánh giá khi filter được gọi; không thay thế giới hạn số byte mà tầng `InputStream` có thể đọc từ socket, file hoặc nguồn dữ liệu bên dưới.
+`maxbytes` remains a limit belonging to the serialization filter mechanism. It is evaluated when the filter is invoked; it does not replace byte limits at the `InputStream` layer reading from a socket, file, or underlying data source.
 
-## 6. Giới hạn quan trọng: filter không chạy cho từng byte
+## 6. Important Limitation: Filters Do Not Run for Every Byte
 
-Không được hiểu `streamBytes()` là bộ đếm được kiểm tra sau mỗi byte đọc. Filter được gọi tại các điểm kiểm tra trong quá trình giải tuần tự object/array và tham chiếu; các byte primitive hoặc nội dung payload có thể được đọc giữa hai lần callback.
+Do not interpret `streamBytes()` as a counter checked after every single byte read. The filter is invoked at checkpoints during object/array and reference deserialization; primitive bytes or payload contents may be read between two callbacks.
 
-Ví dụ, khi giải tuần tự một object có field `byte[]` lớn:
+For example, when deserializing an object with a large `byte[]` field:
 
-1. Filter có thể được gọi để kiểm tra object bao ngoài.
-2. Filter được gọi để kiểm tra array và biết `arrayLength()`.
-3. Nội dung byte của array được đọc vào bộ nhớ sau callback kiểm tra array.
-4. Nếu stream không có object tiếp theo, có thể không có callback khác để quan sát số byte đã tăng sau khi payload được đọc.
+1. The filter may be invoked to check the enclosing object.
+2. The filter is invoked to check the array and learns `arrayLength()`.
+3. The byte contents of the array are read into memory after the array check callback.
+4. If the stream has no subsequent object, there may not be another callback to observe the increased byte count after the payload is read.
 
-Vì vậy, một object duy nhất có payload lớn có thể vượt ngân sách byte giữa hai checkpoint. Lần callback kế tiếp có thể nhìn thấy `streamBytes()` đã vượt ngưỡng và từ chối object kế tiếp, nhưng object lớn trước đó đã được đọc xong.
+Therefore, a single object with a large payload can exceed the byte budget between two checkpoints. The next callback may observe that `streamBytes()` has exceeded the threshold and reject the next object, while the earlier large object has already finished reading.
 
-Đây là lý do phải phân biệt **giới hạn tại checkpoint giải tuần tự** với **giới hạn cứng số byte đọc từ nguồn**.
+This is why you must distinguish a **limit at deserialization checkpoints** from a **hard limit on bytes read from the source**.
 
-## 7. Dùng input stream có hạn mức cho giới hạn byte cứng
+## 7. Using a Bounded Input Stream for a Hard Byte Limit
 
-Nếu yêu cầu là không cho `ObjectInputStream` nhận quá N byte từ nguồn, hãy đặt một wrapper có giới hạn ở bên dưới nó:
+If the requirement is to prevent `ObjectInputStream` from receiving more than N bytes from the source, place a bounded wrapper beneath it:
 
 ```text
 File / socket / input source
           |
           v
-LimitedInputStream (tối đa N byte)
+LimitedInputStream (max N bytes)
           |
           v
 ObjectInputStream
           |
           v
-ObjectInputFilter (kiểu, depth, refs, streamBytes, arrayLength)
+ObjectInputFilter (type, depth, refs, streamBytes, arrayLength)
 ```
 
-Wrapper cần giới hạn cả `read()`, `read(byte[], off, len)` và `skip()`. Nếu chỉ override một phương thức đọc, một đường đọc khác có thể vượt qua bộ đếm. Nếu hỗ trợ `mark/reset`, cần khôi phục bộ đếm đúng khi reset; ví dụ bên dưới chủ động tắt mark/reset để tránh làm sai ngân sách.
+The wrapper must bound `read()`, `read(byte[], off, len)`, and `skip()`. If only one read method is overridden, another read path can bypass the counter. If `mark/reset` is supported, the counter must be restored properly upon reset; the example below deliberately disables `mark/reset` to avoid corrupting the budget.
 
-Khi wrapper đã cung cấp đủ N byte mà object còn cần đọc thêm, nó trả EOF. `ObjectInputStream` sẽ báo stream bị thiếu dữ liệu, thường bằng `EOFException`. Không byte nào vượt quá ngân sách được chuyển lên tầng giải tuần tự.
+Once the wrapper has supplied N bytes and the object still needs more data, it returns EOF. `ObjectInputStream` will report that the stream ended prematurely, typically with `EOFException`. No bytes beyond the budget are passed up to the deserialization layer.
 
-## 8. Chương trình Java 17 hoàn chỉnh
+## 8. Complete Java 17 Program
 
-Ví dụ sau tạo một stream gồm hai object. Object đầu tiên chứa mảng 1.024 byte; object thứ hai nhỏ hơn. Custom filter có ngưỡng 128 byte. Do callback kiểm tra array xảy ra trước khi payload array được đọc, object lớn đầu tiên có thể hoàn tất; callback tiếp theo nhìn thấy tổng byte đã vượt ngưỡng và từ chối object thứ hai. Cùng dữ liệu đó được đọc lần nữa qua `LimitedInputStream` để chứng minh giới hạn cứng.
+The following example creates a stream containing two objects. The first object holds a 1,024-byte array; the second object is smaller. The custom filter has a 128-byte threshold. Because the array-checking callback occurs before the array payload is read, the large first object can complete; the subsequent callback observes that total bytes have exceeded the threshold and rejects the second object. The same data is then read again through `LimitedInputStream` to demonstrate a hard limit.
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -308,14 +308,14 @@ public class Main {
 }
 ```
 
-Lưu thành `Main.java`, biên dịch và chạy bằng JDK 17 trở lên:
+Save as `Main.java`, compile, and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all Main.java
 java Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 serialized stream bytes: 1124
@@ -324,55 +324,55 @@ next object rejected after byte budget: true
 hard input limit stopped reading at 128 bytes
 ```
 
-Trong ví dụ, `FILTER_BYTE_LIMIT` minh họa việc từ chối tại callback filter. `HARD_BYTE_LIMIT` giới hạn số byte mà wrapper chuyển cho `ObjectInputStream`, bao gồm cả serialization stream header. `LimitedInputStream` trả EOF khi hết ngân sách; nếu object chưa hoàn tất, quá trình đọc thất bại.
+In the example, `FILTER_BYTE_LIMIT` illustrates rejection at a filter callback. `HARD_BYTE_LIMIT` caps the number of bytes the wrapper passes to `ObjectInputStream`, including the serialization stream header. `LimitedInputStream` returns EOF once the budget is exhausted; if an object is incomplete, reading fails.
 
-## 9. Chọn giới hạn phù hợp cho ứng dụng
+## 9. Choosing Appropriate Limits for Your Application
 
-Giới hạn byte nên xuất phát từ hợp đồng dữ liệu và tải thực tế:
+Byte limits should derive from the data contract and real workloads:
 
-- **Thông điệp nhỏ:** đặt ngân sách theo kích thước tối đa của payload hợp lệ, cộng phần overhead serialization có dự phòng.
-- **Đồ thị object lớn:** kết hợp byte budget với depth, references và array length để hạn chế cấu trúc tiêu tốn CPU/bộ nhớ.
-- **File upload:** kiểm tra kích thước file sớm nếu nguồn là file có kích thước xác định, nhưng vẫn đặt giới hạn ở input stream để kiểm soát số byte thực sự đọc.
-- **Socket hoặc HTTP body:** giới hạn ở tầng stream khi đọc dữ liệu; không chỉ dựa vào `Content-Length` hoặc metadata do bên gửi cung cấp.
-- **Nhiều object trong một stream:** nhớ rằng `streamBytes()` là bộ đếm tích lũy của cả stream, không tự đặt lại sau mỗi `readObject()`.
+- **Small messages:** set the budget based on the maximum valid payload size, plus serialization overhead with headroom.
+- **Large object graphs:** combine a byte budget with depth, references, and array length to restrict CPU/memory-intensive structures.
+- **File uploads:** check file size early if the source is a file of known size, yet still place a limit on the input stream to control the actual bytes read.
+- **Sockets or HTTP bodies:** enforce limits at the stream layer while reading data; do not rely solely on `Content-Length` or sender-supplied metadata.
+- **Multiple objects in one stream:** remember that `streamBytes()` is a cumulative counter for the entire stream and does not reset after each `readObject()`.
 
-Không chọn ngưỡng quá thấp khiến dữ liệu hợp lệ bị từ chối, cũng không chọn ngưỡng quá cao làm mất tác dụng bảo vệ. Theo dõi kích thước payload thực tế và điều chỉnh chính sách dựa trên số liệu.
+Do not choose a threshold so low that valid data is rejected, nor so high that protective value is lost. Monitor actual payload sizes and tune policies based on metrics.
 
-## 10. Những điều `streamBytes()` không thay thế
+## 10. What `streamBytes()` Does Not Replace
 
-`streamBytes()` không thay thế các lớp bảo vệ khác:
+`streamBytes()` does not replace other defensive layers:
 
-1. **Allowlist kiểu:** giới hạn byte không ngăn mọi lớp không mong muốn được giải tuần tự nếu filter không kiểm tra `serialClass()`.
-2. **Giới hạn array:** một array lớn có thể gây áp lực bộ nhớ; kiểm tra `arrayLength()` riêng.
-3. **Giới hạn depth/references:** object graph sâu hoặc nhiều tham chiếu cần giới hạn riêng.
-4. **Giới hạn byte thô:** dùng bounded input stream để không chuyển quá N byte từ nguồn.
-5. **Kiểm tra nghiệp vụ:** sau khi giải tuần tự, vẫn phải xác thực dữ liệu, trạng thái và quyền của ứng dụng.
-6. **Xác thực nguồn gửi:** filter không xác minh danh tính, chữ ký hoặc tính toàn vẹn của dữ liệu.
+1. **Type allowlist:** a byte limit does not stop unwanted classes from being deserialized if the filter does not check `serialClass()`.
+2. **Array limits:** a single large array can cause memory pressure; check `arrayLength()` separately.
+3. **Depth/reference limits:** deep or heavily referenced object graphs require dedicated limits.
+4. **Raw byte limit:** use a bounded input stream so no more than N bytes are transferred from the source.
+5. **Business validation:** after deserialization, you still must validate application data, state, and permissions.
+6. **Sender authentication:** the filter does not verify identity, signatures, or data integrity.
 
-Serialization filter là một lớp phòng vệ khi đọc object graph; nó không biến dữ liệu serialization từ nguồn không tin cậy thành dữ liệu đáng tin cậy.
+A serialization filter is a defensive layer when reading object graphs; it does not turn serialization data from untrusted sources into trusted data.
 
-## 11. Lỗi thường gặp
+## 11. Common Mistakes
 
-1. **Nhầm `streamBytes()` với kích thước file.** Đây là số byte đã tiêu thụ tại thời điểm callback, không phải tổng độ dài đầu vào.
-2. **Cho rằng filter được gọi sau mỗi byte.** Filter chạy tại các checkpoint giải tuần tự object/array; primitive payload có thể được đọc giữa các callback.
-3. **Chỉ kiểm tra object đầu tiên.** Với stream chứa nhiều object, cần hiểu bộ đếm tích lũy và chính sách áp dụng cho toàn stream.
-4. **Dùng `arrayLength()` thay cho `streamBytes()`.** Một trường là số phần tử của array, trường kia là số byte đã đọc.
-5. **Không xử lý `serialClass()` null.** Callback không phải lúc nào cũng có class cụ thể; luôn kiểm tra null trước khi dùng.
-6. **Trả `ALLOWED` quá sớm.** Điều này có thể làm mất cơ hội để filter khác đưa ra quyết định; dùng `UNDECIDED` khi filter hiện tại chưa từ chối.
-7. **Chỉ giới hạn byte mà bỏ depth/references/array.** Các chiều tài nguyên khác vẫn có thể gây tải lớn.
-8. **Cài filter sau `readObject()`.** Object đầu tiên đã được đọc trước khi chính sách được cài.
-9. **Chỉ dùng filter để giới hạn socket/file body.** Đặt bounded input stream bên dưới `ObjectInputStream` khi cần giới hạn byte thực đọc.
-10. **Wrapper chỉ override `read()`.** `ObjectInputStream` có thể đọc theo mảng hoặc skip; phải giới hạn mọi đường đọc.
-11. **Cho phép mark/reset mà không khôi phục bộ đếm.** Reset có thể làm bộ đếm sai; ví dụ giới hạn tắt mark/reset.
-12. **Dựa vào `System.gc()` hoặc filter để quản lý tài nguyên.** Đây là hai cơ chế không liên quan đến việc giới hạn byte đầu vào.
+1. **Confusing `streamBytes()` with file size.** This is the number of bytes consumed at the time of the callback, not the total input length.
+2. **Assuming the filter is invoked after every byte.** The filter runs at object/array deserialization checkpoints; primitive payloads may be read between callbacks.
+3. **Checking only the first object.** For streams containing multiple objects, understand the cumulative counter and the policy applied across the whole stream.
+4. **Using `arrayLength()` instead of `streamBytes()`.** One field is the array element count, while the other is the number of bytes read.
+5. **Failing to handle a null `serialClass()`.** Callbacks do not always carry a specific class; always check for null before use.
+6. **Returning `ALLOWED` too early.** Doing so can deprive other filters of the chance to decide; use `UNDECIDED` when the current filter has not rejected.
+7. **Limiting only bytes while omitting depth/references/arrays.** Other resource dimensions can still cause heavy load.
+8. **Installing the filter after `readObject()`.** The first object has already been read before the policy is set.
+9. **Relying solely on the filter to bound socket/file bodies.** Place a bounded input stream beneath `ObjectInputStream` when a cap on actual bytes read is required.
+10. **Wrapper overriding only `read()`.** `ObjectInputStream` can read into arrays or skip; every read path must be bounded.
+11. **Allowing mark/reset without restoring the counter.** A reset can corrupt the counter; the limiting example disables mark/reset.
+12. **Relying on `System.gc()` or the filter for resource management.** Those are unrelated to limiting input bytes.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-1. `FilterInfo.streamBytes()` trả số byte đã tiêu thụ từ stream tại thời điểm filter được gọi.
-2. `streamBytes()` là bộ đếm tích lũy, không phải kích thước cuối cùng của file hoặc object.
-3. Trả `REJECTED` khi vượt ngân sách sẽ làm `ObjectInputStream` từ chối object, thường bằng `InvalidClassException`.
-4. Có thể kết hợp byte limit với `depth()`, `references()`, `arrayLength()` và allowlist qua `serialClass()`.
-5. Filter pattern hỗ trợ `maxbytes`, `maxdepth`, `maxrefs` và `maxarray`.
-6. Filter không chạy cho từng byte; payload lớn có thể được đọc giữa hai checkpoint.
-7. Khi cần giới hạn cứng số byte nguồn cung cấp, đặt bounded input stream bên dưới `ObjectInputStream`.
-8. Cài filter trước lần đọc object đầu tiên và áp dụng chính sách cho mọi stream nhận dữ liệu serialization.
+1. `FilterInfo.streamBytes()` returns the number of bytes consumed from the stream at the time the filter is invoked.
+2. `streamBytes()` is a cumulative counter, not the final size of a file or object.
+3. Returning `REJECTED` when exceeding the budget causes `ObjectInputStream` to reject the object, typically with `InvalidClassException`.
+4. Byte limits can be combined with `depth()`, `references()`, `arrayLength()`, and an allowlist via `serialClass()`.
+5. Filter patterns support `maxbytes`, `maxdepth`, `maxrefs`, and `maxarray`.
+6. Filters do not run for every byte; large payloads may be read between two checkpoints.
+7. When a hard limit on source-supplied bytes is needed, place a bounded input stream beneath `ObjectInputStream`.
+8. Install the filter before the first object read and apply policies to every stream receiving serialization data.

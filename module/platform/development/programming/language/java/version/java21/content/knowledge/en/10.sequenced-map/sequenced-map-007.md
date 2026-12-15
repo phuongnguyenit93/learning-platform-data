@@ -1,30 +1,30 @@
-# Reversed view và quan hệ thứ tự giữa map với các view
+# Reversed View and Ordering Relationships Between a Map and Its Views
 
-Trong Java 21, `SequencedMap<K, V>` cung cấp `reversed()` để lấy một **view có encounter order đảo ngược** của map. View này được liên kết trực tiếp với map gốc: thay đổi được hỗ trợ ở một phía được phản ánh ở phía còn lại. `reversed()` không tạo bản sao và cũng không sắp xếp lại dữ liệu.
+In Java 21, `SequencedMap<K, V>` provides `reversed()` to obtain a **view with a reversed encounter order** of the map. This view is directly linked to the original map: supported changes on one side are reflected on the other. `reversed()` neither creates a copy nor re-sorts the data.
 
-Thứ tự đảo ảnh hưởng đến cách nhìn mapping đầu/cuối và các view của key, value, entry. Ví dụ, `reversed.firstEntry()` tương ứng mapping cuối của map gốc; `reversed.putFirst(...)` đặt mapping vào đầu view đảo, tức cuối map gốc. Hiểu quan hệ này giúp dùng `SequencedMap` nhất quán mà không cần tự sao chép hoặc đảo danh sách mapping.
+The reversed order affects how first/last mappings and the key, value, and entry views are observed. For example, `reversed.firstEntry()` corresponds to the last mapping of the original map; `reversed.putFirst(...)` places the mapping at the beginning of the reversed view, which is the end of the original map. Understanding this relationship helps use `SequencedMap` consistently without manually copying or reversing a list of mappings.
 
-## 1. Reversed view là gì?
+## 1. What Is a Reversed View?
 
-`SequencedMap<K, V>` thuộc `java.util` và biểu diễn map có encounter order xác định. Phương thức:
+`SequencedMap<K, V>` belongs to `java.util` and represents a map with a well-defined encounter order. The method:
 
 ```java
 SequencedMap<K, V> reversed();
 ```
 
-trả về một map view có encounter order ngược với map ban đầu. Nếu map gốc có thứ tự `A, B, C`, view đảo quan sát thứ tự `C, B, A`.
+returns a map view whose encounter order is the reverse of the original map. If the original map has the order `A, B, C`, the reversed view observes the order `C, B, A`.
 
-Điểm quan trọng:
+Key points:
 
-- View và map gốc cùng phản ánh một tập mapping.
-- Thay đổi được hỗ trợ qua view sẽ được phản ánh vào map gốc, và thay đổi map gốc được phản ánh vào view.
-- Tạo view không sao chép mapping và không thay đổi thứ tự của map gốc.
-- Các thao tác đọc và sửa đổi trên view tuân theo khả năng của map nền. Nếu map nền không cho sửa, view cũng không trở thành mutable.
-- Gọi `reversed()` trên một map view khác sẽ đảo hướng encounter order của view hiện tại. Hai lần đảo cho thứ tự quan sát giống map gốc; không dựa vào việc hai tham chiếu có cùng object identity.
+- The view and the original map reflect the same set of mappings.
+- Supported changes through the view are reflected in the original map, and changes to the original map are reflected in the view.
+- Creating the view does not copy mappings and does not change the order of the original map.
+- Read and modification operations on the view obey the capabilities of the backing map. If the backing map does not permit modification, the view does not become mutable either.
+- Calling `reversed()` on another map view reverses the encounter order direction of the current view. Reversing twice yields the same observable order as the original map; do not rely on the two references having the same object identity.
 
-## 2. Ví dụ với LinkedHashMap
+## 2. Example with LinkedHashMap
 
-`LinkedHashMap` ở chế độ mặc định duy trì thứ tự thêm mapping, nên rất phù hợp để quan sát quan hệ giữa map và reversed view:
+`LinkedHashMap` in its default mode preserves the insertion order of mappings, making it well-suited for observing the relationship between a map and its reversed view:
 
 ```java
 import java.util.LinkedHashMap;
@@ -47,7 +47,7 @@ public class ReversedMapDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [A, B, C]
@@ -56,24 +56,24 @@ A=1
 C=3
 ```
 
-Map gốc vẫn giữ encounter order `A, B, C`. View đảo chỉ trình bày cùng các mapping theo hướng `C, B, A`. Không cần tạo `new LinkedHashMap<>(...)` hoặc tự đảo một danh sách key để có thứ tự ngược.
+The original map still preserves the encounter order `A, B, C`. The reversed view simply presents the same mappings in the direction `C, B, A`. There is no need to create `new LinkedHashMap<>(...)` or manually reverse a list of keys to get reverse order.
 
-## 3. Quan hệ giữa các thao tác hai đầu
+## 3. Relationship Between Two-Ended Operations
 
-Khi nhìn qua reversed view, hai đầu đổi vị trí:
+When viewed through the reversed view, the two ends swap positions:
 
-| Thao tác trên view đảo | Mapping tương ứng trong map gốc |
+| Operation on reversed view | Corresponding mapping in original map |
 |---|---|
 | `reversed.firstEntry()` | `map.lastEntry()` |
 | `reversed.lastEntry()` | `map.firstEntry()` |
-| `reversed.pollFirstEntry()` | Lấy và xóa mapping cuối của map gốc |
-| `reversed.pollLastEntry()` | Lấy và xóa mapping đầu của map gốc |
-| `reversed.putFirst(key, value)` | Đặt mapping ở cuối map gốc |
-| `reversed.putLast(key, value)` | Đặt mapping ở đầu map gốc |
+| `reversed.pollFirstEntry()` | Retrieves and removes the last mapping of the original map |
+| `reversed.pollLastEntry()` | Retrieves and removes the first mapping of the original map |
+| `reversed.putFirst(key, value)` | Places mapping at the end of the original map |
+| `reversed.putLast(key, value)` | Places mapping at the beginning of the original map |
 
-Ánh xạ vị trí của `putFirst`/`putLast` mô tả hướng của view. Tuy nhiên, hợp đồng không xác định hành vi định vị hai đầu trên sorted map như `TreeMap`; không dùng các thao tác này để cố thay đổi thứ tự do comparator quyết định.
+The positional mapping of `putFirst`/`putLast` describes the direction of the view. However, the contract does not define two-ended positioning behavior on a sorted map such as `TreeMap`; do not use these operations to try to alter an order determined by a comparator.
 
-Ví dụ đọc hai đầu:
+Example of reading both ends:
 
 ```java
 SequencedMap<String, Integer> map = new LinkedHashMap<>();
@@ -89,11 +89,11 @@ System.out.println(reversed.firstEntry());  // last=30
 System.out.println(reversed.lastEntry());   // first=10
 ```
 
-Các thao tác `poll` có tác dụng xóa mapping khỏi map nền. Vì vậy, gọi `reversed.pollFirstEntry()` cũng làm giảm số mapping của `map`; đây không phải thao tác chỉ đọc.
+`poll` operations remove mappings from the backing map. Therefore, calling `reversed.pollFirstEntry()` also reduces the number of mappings in `map`; this is not a read-only operation.
 
-## 4. Sửa thứ tự qua reversed view
+## 4. Modifying Order Through the Reversed View
 
-Với map hỗ trợ định vị mapping ở hai đầu như `LinkedHashMap`, thao tác sửa qua view đảo được phản ánh lên map gốc. Ví dụ:
+With maps that support positioning mappings at both ends, such as `LinkedHashMap`, modifications made through the reversed view are reflected on the original map. Example:
 
 ```java
 SequencedMap<String, Integer> map = new LinkedHashMap<>();
@@ -112,21 +112,21 @@ System.out.println(reversed.sequencedKeySet()); // [D, C, B, A, Z]
 System.out.println(map.sequencedKeySet());      // [Z, A, B, C, D]
 ```
 
-`putFirst` và `putLast` đặt mapping ở đầu hoặc cuối theo encounter order của đối tượng nhận lời gọi. Vì `reversed` có hướng ngược, đầu của nó là cuối map gốc và cuối của nó là đầu map gốc.
+`putFirst` and `putLast` place the mapping at the beginning or end according to the encounter order of the receiver object. Because `reversed` has the opposite direction, its beginning is the end of the original map and its end is the beginning of the original map.
 
-Nếu key đã tồn tại, `LinkedHashMap.putFirst`/`putLast` thay value theo lời gọi và định vị lại mapping ở đầu/cuối tương ứng nếu cần. Không áp dụng hành vi định vị này cho map sắp xếp như `TreeMap`: hợp đồng `SequencedMap` không xác định hành vi `putFirst`/`putLast` trên sorted map, vì thứ tự của nó do comparator quyết định.
+If the key already exists, `LinkedHashMap.putFirst`/`putLast` replaces the value according to the call and repositions the mapping at the corresponding end if needed. Do not apply this positioning behavior to sorted maps such as `TreeMap`: the `SequencedMap` contract does not specify positioning behavior for `putFirst`/`putLast` on sorted maps because their order is determined by a comparator.
 
-## 5. Quan hệ với sequencedKeySet, sequencedValues và sequencedEntrySet
+## 5. Relationship with sequencedKeySet, sequencedValues, and sequencedEntrySet
 
-`SequencedMap` cung cấp ba view sequenced để truy cập riêng key, value và entry theo cùng encounter order của map:
+`SequencedMap` provides three sequenced views for accessing keys, values, and entries separately in the same encounter order as the map:
 
-| Phương thức | Kiểu trả về | Nội dung và thứ tự |
+| Method | Return type | Contents and order |
 |---|---|---|
-| `sequencedKeySet()` | `SequencedSet<K>` | Các key theo encounter order của map |
-| `sequencedValues()` | `SequencedCollection<V>` | Các value theo encounter order của map |
-| `sequencedEntrySet()` | `SequencedSet<Map.Entry<K, V>>` | Các mapping dưới dạng entry theo encounter order của map |
+| `sequencedKeySet()` | `SequencedSet<K>` | Keys in the map's encounter order |
+| `sequencedValues()` | `SequencedCollection<V>` | Values in the map's encounter order |
+| `sequencedEntrySet()` | `SequencedSet<Map.Entry<K, V>>` | Mappings as entries in the map's encounter order |
 
-Các view này được liên kết với map nền. Khi lấy chúng từ reversed view, encounter order của từng view cũng đảo theo:
+These views are linked to the backing map. When obtained from a reversed view, the encounter order of each view is reversed accordingly:
 
 ```java
 SequencedMap<String, Integer> map = new LinkedHashMap<>();
@@ -146,7 +146,7 @@ System.out.println(map.sequencedEntrySet());
 System.out.println(reversed.sequencedEntrySet());
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```text
 [A, B, C]
@@ -157,11 +157,11 @@ Kết quả minh họa:
 [C=3, B=2, A=1]
 ```
 
-Các phương thức quen thuộc `keySet()`, `values()` và `entrySet()` vẫn trả về các kiểu tổng quát `Set` hoặc `Collection`. Nếu cần thể hiện rõ API hai đầu và encounter order trong kiểu khai báo, hãy dùng các phương thức sequenced tương ứng.
+The familiar `keySet()`, `values()`, and `entrySet()` methods still return the general `Set` or `Collection` types. If you need to explicitly express two-ended APIs and encounter order in the declared type, use the corresponding sequenced methods.
 
-## 6. Sửa map qua các view và giới hạn mutability
+## 6. Modifying the Map Through Views and Mutability Limits
 
-Các view sequenced phản ánh map nền. Ví dụ, xóa key qua key set sẽ xóa mapping tương ứng khỏi map:
+Sequenced views reflect the backing map. For example, removing a key through the key set removes the corresponding mapping from the map:
 
 ```java
 SequencedMap<String, Integer> map = new LinkedHashMap<>();
@@ -175,24 +175,24 @@ reversed.sequencedKeySet().remove("B");
 System.out.println(map); // {A=1, C=3}
 ```
 
-Các thao tác xóa qua view chỉ thực hiện được nếu map nền hỗ trợ sửa đổi. Các view không biến một map bất biến thành map có thể sửa. Ngoài ra, không phải mọi view đều hỗ trợ thêm phần tử: chẳng hạn, thêm key độc lập vào key set hoặc thêm value trực tiếp vào values collection không thể xác định mapping tương ứng nên thường không được hỗ trợ.
+Removal operations through a view only succeed if the backing map supports modification. Views do not turn an immutable map into a modifiable map. Furthermore, not every view supports adding elements: for instance, adding a standalone key to a key set or adding a value directly to a values collection cannot specify a corresponding mapping and is therefore typically unsupported.
 
-Nếu cần một map đảo độc lập, có thể tạo map mới và sao chép các mapping theo thứ tự mong muốn. Cần phân biệt rõ hai nhu cầu:
+If you need an independent reversed map, you can create a new map and copy the mappings in the desired order. Clearly distinguish the two needs:
 
-- `reversed()`: view đảo được liên kết với map gốc; không sao chép dữ liệu.
-- Tạo map mới rồi chép mapping: cấu trúc độc lập, chiếm bộ nhớ riêng và không tự đồng bộ thay đổi với map ban đầu.
+- `reversed()`: a reversed view linked to the original map; does not copy data.
+- Creating a new map and copying mappings: an independent structure that occupies its own memory and does not automatically synchronize changes with the original map.
 
-Chỉ tạo bản sao khi ứng dụng cần snapshot hoặc vòng đời độc lập. Nếu chỉ cần duyệt từ cuối về đầu, reversed view thường là cách trực tiếp hơn.
+Only create a copy when the application needs a snapshot or an independent lifecycle. If you only need to iterate from end to beginning, the reversed view is usually the more direct approach.
 
-## 7. reversed view với LinkedHashMap và TreeMap
+## 7. Reversed View with LinkedHashMap and TreeMap
 
 ### LinkedHashMap
 
-Với `LinkedHashMap` insertion-order, reversed view đảo thứ tự thêm mapping. Nếu map được cấu hình access-order, view đảo encounter order hiện tại, bao gồm những thay đổi thứ tự do thao tác truy cập. Vì vậy, không nên diễn giải `reversed()` là “đảo thứ tự thêm ban đầu” trong mọi cấu hình.
+With an insertion-order `LinkedHashMap`, the reversed view reverses the mapping insertion order. If the map is configured with access-order, the view reverses the current encounter order, including order changes caused by access operations. Therefore, you should not interpret `reversed()` as "reversing the initial insertion order" under all configurations.
 
 ### TreeMap
 
-`TreeMap` duy trì mapping theo thứ tự key do natural ordering hoặc comparator. Reversed view trình bày thứ tự ngược với thứ tự đó, tương tự một view descending. Ví dụ:
+`TreeMap` maintains mappings in key order defined by natural ordering or a comparator. The reversed view presents the inverse of that order, similar to a descending view. Example:
 
 ```java
 import java.util.SequencedMap;
@@ -209,29 +209,29 @@ System.out.println(sorted.sequencedKeySet());     // [10, 20, 30]
 System.out.println(descending.sequencedKeySet()); // [30, 20, 10]
 ```
 
-Đây là view theo hướng comparator ngược, không phải thao tác thay comparator hoặc sắp xếp lại một bản sao. Vì `TreeMap` là sorted map, không dựa vào `putFirst`/`putLast` để ghi đè vị trí theo ý muốn; thứ tự vẫn do quy tắc sắp xếp quyết định.
+This is a view in the reversed comparator direction, not an operation that changes the comparator or re-sorts a copy. Because `TreeMap` is a sorted map, do not rely on `putFirst`/`putLast` to override positions arbitrarily; the order is still governed by the sorting rules.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Errors and How to Handle Them
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Situation | Cause | How to handle |
 |---|---|---|
-| Tưởng `reversed()` đã đảo map gốc | Nhầm view đảo với thao tác thay đổi thứ tự map | Ghi nhớ map gốc giữ encounter order của nó; chỉ view có hướng quan sát ngược |
-| Thay đổi qua view không thấy ở map gốc | Đang thao tác trên bản sao tự tạo hoặc map nền không hỗ trợ thay đổi | Xác định đối tượng là backed view hay copy và kiểm tra mutability |
-| `reversed.firstEntry()` khác `map.firstEntry()` | Đầu của view đảo tương ứng cuối của map gốc | Đối chiếu hai đầu theo bảng ánh xạ |
-| Gọi `putFirst`/`putLast` trên TreeMap nhưng thứ tự không đổi theo mong muốn | Sorted map quyết định encounter order bằng comparator; hành vi định vị hai đầu không được quy định | Thay đổi key/comparator theo yêu cầu hoặc dùng map insertion-order phù hợp |
-| View key/value/entry có thứ tự ngược dự kiến | Đang đọc từ reversed map view | Xác định view lấy từ map gốc hay reversed view trước khi xử lý |
-| `UnsupportedOperationException` khi sửa qua view | Map nền hoặc view không hỗ trợ thao tác sửa đổi | Dùng map mutable phù hợp hoặc tạo bản sao nếu cần cấu trúc độc lập |
-| Vòng lặp gặp thay đổi ngoài dự kiến | Map bị sửa trong khi đang duyệt view | Tránh sửa cấu trúc trong lúc duyệt, hoặc dùng cơ chế đồng bộ phù hợp |
+| Thinking `reversed()` reversed the original map | Confusing a reversed view with an operation that mutates map order | Remember the original map keeps its encounter order; only the view has the reversed observation direction |
+| Changes through the view do not appear in the original map | Operating on a manually created copy, or the backing map does not support modification | Determine whether the object is a backed view or a copy, and check mutability |
+| `reversed.firstEntry()` differs from `map.firstEntry()` | The start of the reversed view corresponds to the end of the original map | Cross-check both ends using the mapping table |
+| Calling `putFirst`/`putLast` on TreeMap does not change order as expected | A sorted map determines encounter order by comparator; two-ended positioning behavior is unspecified | Change keys/comparator as required or use an appropriate insertion-order map |
+| Key/value/entry view has the opposite order from expected | Reading from a reversed map view | Check whether the view was obtained from the original map or the reversed view before processing |
+| `UnsupportedOperationException` when modifying through a view | Backing map or view does not support modification operations | Use an appropriate mutable map or create a copy if an independent structure is needed |
+| Loop encounters unexpected changes | Map is modified while iterating over the view | Avoid structural modifications during iteration, or use appropriate synchronization |
 
-## 9. Checklist khi sử dụng reversed view
+## 9. Checklist When Using Reversed Views
 
-- Xác định map có triển khai `SequencedMap` và có encounter order rõ ràng.
-- Nhớ `reversed()` tạo backed view, không tạo bản sao và không đảo map gốc tại chỗ.
-- Đổi chiều first/last khi thao tác qua view đảo.
-- Hiểu `putFirst`/`putLast` theo hướng của view; tránh dựa vào chúng với sorted map.
-- Dùng `sequencedKeySet()`, `sequencedValues()` và `sequencedEntrySet()` khi cần các view có API sequenced.
-- Nhớ thao tác sửa hoặc xóa qua view tác động lên map gốc nếu implementation hỗ trợ.
-- Kiểm tra mutability của map nền; reversed view không mở rộng quyền sửa đổi.
-- Chọn bản sao độc lập thay vì view khi cần snapshot không bị ảnh hưởng bởi thay đổi về sau.
+- Confirm the map implements `SequencedMap` and has a clear encounter order.
+- Remember `reversed()` creates a backed view, not a copy, and does not reverse the original map in place.
+- Flip first/last directions when operating through a reversed view.
+- Interpret `putFirst`/`putLast` according to the view's direction; avoid relying on them with sorted maps.
+- Use `sequencedKeySet()`, `sequencedValues()`, and `sequencedEntrySet()` when you need views with sequenced APIs.
+- Remember that supported modifications or removals through a view affect the original map.
+- Check the mutability of the backing map; a reversed view does not extend modification permissions.
+- Choose an independent copy instead of a view when you need a snapshot unaffected by later changes.
 
-`SequencedMap.reversed()` cung cấp một góc nhìn ngược chiều trên cùng các mapping. Quan hệ đảo chiều áp dụng nhất quán cho entry ở hai đầu, thao tác định vị và các view key/value/entry. Khi phân biệt được backed view với bản sao, đồng thời hiểu encounter order của implementation, có thể xử lý thứ tự hai đầu mà không tự xây dựng cấu trúc dữ liệu phụ.
+`SequencedMap.reversed()` provides an inverted perspective over the same mappings. The reversed relationship applies consistently to entries at both ends, positioning operations, and key/value/entry views. Once you distinguish a backed view from a copy and understand the implementation's encounter order, you can handle two-ended ordering without building auxiliary data structures.

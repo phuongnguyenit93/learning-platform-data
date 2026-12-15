@@ -1,66 +1,66 @@
-# Cách virtual thread làm việc với socket và các thao tác chờ
+# How virtual threads work with sockets and waiting operations
 
-Virtual thread giúp mã Java tiếp tục dùng các API blocking quen thuộc như Socket.read(), ServerSocket.accept() hoặc BlockingQueue.take() mà không nhất thiết giữ một platform thread trong toàn bộ thời gian chờ. Khi một thao tác blocking được JDK hỗ trợ có thể unmount virtual thread, JVM tạm dừng virtual thread đó và giải phóng carrier để chạy tác vụ khác.
+Virtual threads enable Java code to keep using familiar blocking APIs such as Socket.read(), ServerSocket.accept(), or BlockingQueue.take() without necessarily holding a platform thread for the entire wait duration. When a blocking operation supported by the JDK can unmount a virtual thread, the JVM pauses that virtual thread and releases the carrier to run other tasks.
 
-Khi thao tác có thể tiếp tục, virtual thread được đưa trở lại scheduler và chạy tiếp, có thể trên một carrier khác. Cơ chế này giúp ứng dụng xử lý nhiều kết nối đồng thời theo mô hình thread-per-connection hoặc thread-per-request mà không cần tạo một OS thread cho mỗi kết nối.
+When the operation can continue, the virtual thread is placed back onto the scheduler and resumes execution, potentially on a different carrier. This mechanism allows applications to handle many concurrent connections using a thread-per-connection or thread-per-request model without creating an OS thread for every connection.
 
-Virtual thread không làm dữ liệu truyền qua mạng nhanh hơn và không rút ngắn thời gian phản hồi của server từ xa. Lợi ích chính là khả năng mở rộng và thông lượng của ứng dụng khi có nhiều tác vụ cùng chờ.
+Virtual threads do not make data travel faster across the network and do not shorten remote server response times. Their main benefit is application scalability and throughput when many tasks are waiting concurrently.
 
-## 1. Virtual thread chờ socket như thế nào?
+## 1. How do virtual threads wait on sockets?
 
-Một virtual thread không gắn cố định với một platform thread. Khi được chạy, nó được mount lên một carrier thread. Nếu virtual thread gọi một API socket blocking và hiện chưa có dữ liệu hoặc kết quả để tiếp tục, JDK có thể tạm dừng virtual thread và unmount nó khỏi carrier.
+A virtual thread is not permanently bound to a platform thread. When running, it is mounted onto a carrier thread. If the virtual thread calls a blocking socket API and there is not yet data or a result to continue, the JDK can pause the virtual thread and unmount it from its carrier.
 
-Quá trình có thể hình dung như sau:
+The process can be visualized as follows:
 
 ~~~text
-Virtual thread gọi Socket.read()
+Virtual thread calls Socket.read()
              |
              v
-      Chưa có dữ liệu?
+       No data yet?
              |
              v
-   Virtual thread được park
-   và unmount khỏi carrier
+   Virtual thread is parked
+   and unmounted from carrier
              |
              v
-   Carrier chạy virtual thread khác
+   Carrier runs another virtual thread
              |
              v
-      Socket có thể đọc?
+      Socket readable?
              |
              v
-   Scheduler đưa virtual thread
-   trở lại hàng đợi thực thi
+   Scheduler puts virtual thread
+   back into the execution queue
              |
              v
-   Virtual thread mount lên carrier
-   và tiếp tục từ vị trí đang chờ
+   Virtual thread mounts on carrier
+   and resumes from the waiting point
 ~~~
 
-Ứng dụng vẫn thấy lời gọi đồng bộ: read() chỉ trả về khi có dữ liệu, gặp EOF hoặc xảy ra lỗi. Việc đăng ký chờ I/O, unmount và lên lịch chạy lại do JDK/JVM quản lý. Không cần tự viết callback hoặc vòng lặp polling chỉ để nhường CPU.
+The application still sees a synchronous call: read() returns only when data arrives, EOF is reached, or an error occurs. Registering for I/O readiness, unmounting, and rescheduling are managed by the JDK/JVM. There is no need to write callbacks or polling loops manually just to yield the CPU.
 
-Carrier được giải phóng trong lúc virtual thread chờ, nhưng kết nối socket và trạng thái của tác vụ vẫn được giữ. Khi dữ liệu sẵn sàng, virtual thread tiếp tục thực hiện phần mã sau lời gọi blocking.
+The carrier is released while the virtual thread waits, while the socket connection and task state are preserved. Once data is ready, the virtual thread continues executing the code after the blocking call.
 
-## 2. Những thao tác socket được hỗ trợ
+## 2. Supported socket operations
 
-Trong Java 21, các API mạng trong java.net và java.nio.channels đã được cập nhật để làm việc với virtual thread. Các thao tác blocking tiêu biểu gồm:
+In Java 21, the networking APIs in java.net and java.nio.channels have been updated to work with virtual threads. Typical blocking operations include:
 
-| API | Thao tác có thể chờ | Ví dụ |
+| API | Operation that can wait | Example |
 |---|---|---|
-| Socket | Kết nối, đọc và ghi dữ liệu TCP | connect(), InputStream.read(), OutputStream.write() |
-| ServerSocket | Chờ kết nối đến | accept() |
-| DatagramSocket | Chờ datagram UDP | receive() |
-| SocketChannel | Kết nối, đọc và ghi trong blocking mode | connect(), read(), write() |
-| ServerSocketChannel | Chờ kết nối trong blocking mode | accept() |
-| DatagramChannel | Nhận và gửi datagram trong blocking mode | receive(), send() |
+| Socket | Connecting, reading, and writing TCP data | connect(), InputStream.read(), OutputStream.write() |
+| ServerSocket | Waiting for incoming connections | accept() |
+| DatagramSocket | Waiting for UDP datagrams | receive() |
+| SocketChannel | Connecting, reading, and writing in blocking mode | connect(), read(), write() |
+| ServerSocketChannel | Waiting for connections in blocking mode | accept() |
+| DatagramChannel | Receiving and sending datagrams in blocking mode | receive(), send() |
 
-Khi những thao tác này được gọi từ virtual thread, JDK có thể unmount virtual thread trong lúc chờ I/O. Với channel ở non-blocking mode, chương trình thường sử dụng selector hoặc cơ chế sự kiện; đây là một mô hình khác và không phải điều kiện cần để dùng virtual thread.
+When these operations are called from a virtual thread, the JDK can unmount the virtual thread while waiting for I/O. With channels in non-blocking mode, programs typically use a selector or an event-driven mechanism; that is a different model and is not a prerequisite for using virtual threads.
 
-Không cần chuyển toàn bộ mã socket sang non-blocking chỉ vì ứng dụng đã dùng virtual thread. Với nhiều ứng dụng server, blocking API kết hợp một virtual thread cho mỗi kết nối hoặc request giúp mã đơn giản và dễ theo dõi hơn.
+There is no need to rewrite all socket code to non-blocking style just because an application uses virtual threads. For many server applications, blocking APIs combined with one virtual thread per connection or request keep the code simpler and easier to follow.
 
-## 3. Ví dụ: đọc socket trong virtual thread
+## 3. Example: reading from a socket in a virtual thread
 
-Ví dụ dưới đây kết nối tới một TCP service, gửi một dòng dữ liệu và chờ một dòng phản hồi. Các lời gọi connect() và readLine() có thể blocking; vì tác vụ chạy trong virtual thread, carrier có thể được dùng cho tác vụ khác trong lúc chờ socket:
+The example below connects to a TCP service, sends a line of data, and waits for a response line. Both connect() and readLine() can block; because the task runs in a virtual thread, the carrier can be used for other tasks while waiting on the socket:
 
 ~~~java
 import java.io.BufferedReader;
@@ -111,19 +111,19 @@ public class VirtualSocketClient {
 }
 ~~~
 
-Địa chỉ service.example:9000 đại diện cho một TCP service có thật trong môi trường triển khai. Ví dụ minh họa các điểm sau:
+The address service.example:9000 represents a real TCP service in a deployment environment. This example illustrates the following points:
 
-- connect() có thể chờ quá trình thiết lập kết nối; timeout giới hạn thời gian chờ.
-- readLine() chờ dữ liệu đến hoặc EOF; trong lúc chờ, virtual thread có thể unmount.
-- setSoTimeout() đặt giới hạn cho thao tác đọc socket; virtual thread vẫn có thể nhường carrier trong thời gian chờ.
-- try-with-resources đóng socket khi tác vụ kết thúc, kể cả khi có lỗi.
-- Nếu Future.get() được gọi từ một virtual thread, thao tác chờ kết quả cũng có thể park virtual thread và giải phóng carrier.
+- connect() can wait for connection establishment; the timeout bounds the wait duration.
+- readLine() waits for incoming data or EOF; while waiting, the virtual thread can unmount.
+- setSoTimeout() sets a limit for socket read operations; the virtual thread can still yield the carrier during the wait.
+- try-with-resources closes the socket when the task finishes, even if an error occurs.
+- If Future.get() is called from a virtual thread, waiting for the result can also park the virtual thread and release the carrier.
 
-Trong mã sản phẩm, cần xử lý riêng timeout, lỗi kết nối, giao thức framing, kích thước dữ liệu và đóng socket khi request bị hủy.
+In production code, it is necessary to handle timeouts, connection errors, protocol framing, payload size limits, and closing the socket when a request is canceled.
 
-## 4. Ví dụ: server nhận nhiều kết nối
+## 4. Example: a server accepting multiple connections
 
-Server thường cần chờ kết nối mới và xử lý nhiều client đồng thời. ServerSocket.accept() là lời gọi blocking. Mỗi socket được chấp nhận có thể được giao cho một virtual thread xử lý:
+Servers often need to wait for incoming connections and handle multiple clients concurrently. ServerSocket.accept() is a blocking call. Each accepted socket can be handed off to a virtual thread for processing:
 
 ~~~java
 import java.io.BufferedReader;
@@ -155,7 +155,7 @@ public class VirtualSocketServer {
                 writer.println("Received: " + message);
             }
         } catch (IOException e) {
-            // Ghi log hoặc xử lý lỗi của kết nối này.
+            // Log or handle the error for this connection.
         }
     }
 
@@ -173,27 +173,27 @@ public class VirtualSocketServer {
 }
 ~~~
 
-Trong ví dụ, vòng lặp accept() chạy trên thread gọi main, còn mỗi handle() chạy trong virtual thread do executor tạo. Nếu vòng lặp accept cũng được chạy trong virtual thread, lời gọi accept() có thể unmount virtual thread đó trong khi chờ kết nối đến.
+In this example, the accept() loop runs on the main thread, while each handle() call runs in a virtual thread created by the executor. If the accept loop itself is run inside a virtual thread, the accept() call can unmount that virtual thread while waiting for incoming connections.
 
-Mỗi handler có thể đọc hoặc ghi socket theo cách đồng bộ. Khi một client chưa gửi dữ liệu, handler tương ứng chờ mà không nhất thiết chiếm một carrier. Các handler khác vẫn có thể chạy trên carrier được giải phóng.
+Each handler can read from or write to the socket synchronously. When a client has not sent data yet, the corresponding handler waits without necessarily occupying a carrier. Other handlers can still run on the released carrier.
 
-Ví dụ tập trung vào mô hình xử lý kết nối. Server thực tế cần có quy trình shutdown để đóng ServerSocket, kết thúc vòng accept, chờ các handler và đặt giới hạn tải đầu vào phù hợp.
+This example focuses on the connection-handling model. A real-world server needs a shutdown procedure to close the ServerSocket, terminate the accept loop, wait for handlers, and apply appropriate ingress load limits.
 
-## 5. Các thao tác chờ khác cũng có thể nhường carrier
+## 5. Other waiting operations can also yield the carrier
 
-Lợi ích của virtual thread không chỉ giới hạn ở socket. Nhiều API chờ trong JDK sử dụng cơ chế park để tạm dừng virtual thread. Một số ví dụ phổ biến:
+The benefits of virtual threads are not limited to sockets. Many waiting APIs in the JDK use the park mechanism to suspend virtual threads. Common examples include:
 
-| API | Tình huống chờ |
+| API | Waiting scenario |
 |---|---|
-| Thread.sleep() | Chờ hết khoảng thời gian |
-| LockSupport.park() | Chờ được unpark hoặc có sự kiện đánh thức |
-| BlockingQueue.take() | Chờ phần tử xuất hiện trong queue |
-| Semaphore.acquire() | Chờ permit |
-| CountDownLatch.await() | Chờ bộ đếm về 0 |
-| Future.get() | Chờ tác vụ hoàn tất |
-| ReentrantLock.lock() | Chờ lấy khóa |
+| Thread.sleep() | Waiting for a duration to elapse |
+| LockSupport.park() | Waiting to be unparked or woken up by an event |
+| BlockingQueue.take() | Waiting for an element to appear in the queue |
+| Semaphore.acquire() | Waiting for a permit |
+| CountDownLatch.await() | Waiting for the counter to reach 0 |
+| Future.get() | Waiting for a task to complete |
+| ReentrantLock.lock() | Waiting to acquire a lock |
 
-Ví dụ, một virtual thread có thể chờ thông điệp từ queue:
+For example, a virtual thread can wait for a message from a queue:
 
 ~~~java
 import java.util.concurrent.BlockingQueue;
@@ -213,48 +213,48 @@ Thread worker = Thread.ofVirtual().start(() -> {
 queue.put("new message");
 ~~~
 
-Khi queue rỗng, take() chờ cho đến khi có phần tử. Virtual thread có thể park và nhường carrier; khi phần tử được thêm, tác vụ được đánh thức và tiếp tục. Không cần tạo một platform thread riêng chỉ để ngồi chờ queue.
+When the queue is empty, take() waits until an element becomes available. The virtual thread can park and yield the carrier; when an element is added, the task is woken up and continues. There is no need to dedicate a platform thread just to sit waiting on the queue.
 
-Các API này không thay thế quy tắc đồng bộ hóa hay quản lý tài nguyên. Ví dụ, Semaphore có thể giới hạn số tác vụ cùng truy cập một dịch vụ, còn BlockingQueue giúp trao đổi dữ liệu giữa producer và consumer.
+These APIs do not replace synchronization rules or resource management. For example, a Semaphore can limit how many tasks access a service concurrently, while a BlockingQueue facilitates data exchange between producers and consumers.
 
-## 6. Không phải mọi thao tác blocking đều unmount
+## 6. Not every blocking operation unmounts
 
-Không nên suy luận rằng cứ gọi một API blocking thì virtual thread chắc chắn giải phóng carrier. Trong Java 21 có những trường hợp blocking vẫn giữ carrier:
+Do not assume that calling any blocking API will necessarily release the carrier from a virtual thread. In Java 21, there are blocking cases that still hold the carrier:
 
-- Nhiều thao tác filesystem hoặc file I/O phụ thuộc giới hạn của hệ điều hành và cách JDK triển khai; virtual thread có thể vẫn mounted trong khi chờ.
-- Object.wait() là một trường hợp có giới hạn triển khai trong Java 21; thao tác có thể giữ carrier dù monitor được nhả trong lúc chờ.
-- Nếu virtual thread thực hiện blocking khi đang ở trong synchronized block hoặc method, nó bị pin vào carrier.
-- Khi virtual thread chạy native method hoặc foreign function, nó không thể unmount trong thời gian thực thi lời gọi đó.
+- Many filesystem or file I/O operations depend on OS limitations and JDK implementation details; the virtual thread may remain mounted while waiting.
+- Object.wait() is a case with an implementation limitation in Java 21; the operation can hold the carrier even though the monitor is released while waiting.
+- If a virtual thread blocks while inside a synchronized block or method, it becomes pinned to its carrier.
+- When a virtual thread executes a native method or foreign function, it cannot unmount for the duration of that call.
 
-Cần phân biệt hai hiện tượng:
+It is important to distinguish between two phenomena:
 
-| Hiện tượng | Điều xảy ra | Tác động |
+| Phenomenon | What happens | Impact |
 |---|---|---|
-| Blocking có unmount | Virtual thread được park và carrier được giải phóng | Carrier có thể chạy virtual thread khác |
-| Blocking không unmount do giới hạn triển khai | Virtual thread vẫn mounted và carrier bị giữ | Scheduler có thể phải bù thêm carrier trong một số trường hợp |
-| Pinning | Virtual thread không thể unmount do đang ở vùng synchronized hoặc native/foreign call | Carrier bị giữ; scheduler không bù cho pinning bằng cách mở rộng parallelism |
+| Blocking with unmount | The virtual thread is parked and the carrier is released | The carrier can run other virtual threads |
+| Blocking without unmount due to implementation limits | The virtual thread remains mounted and the carrier is held | The scheduler may need to compensate by adding carriers in some cases |
+| Pinning | The virtual thread cannot unmount because it is in a synchronized region or native/foreign call | The carrier is held; the scheduler does not compensate for pinning by expanding parallelism |
 
-JEP 444 mô tả scheduler có thể tạm mở rộng parallelism để bù cho một số blocking không unmount được do giới hạn hệ điều hành hoặc JDK, chẳng hạn nhiều thao tác filesystem và Object.wait(). Cơ chế bù này không áp dụng cho pinning. Vì vậy, không nên đánh đồng mọi trường hợp carrier bị giữ với pinning.
+JEP 444 describes that the scheduler may temporarily expand parallelism to compensate for certain blocking operations that cannot unmount due to OS or JDK limitations, such as many filesystem operations and Object.wait(). This compensation mechanism does not apply to pinning. Therefore, do not conflate every case where a carrier is held with pinning.
 
-Phần mô tả monitor pinning ở đây áp dụng cho runtime Java 21. Từ JDK 24, JEP 491 thay đổi cơ chế để virtual thread có thể unmount khi blocking trong synchronized block hoặc method. Khi chạy JDK mới hơn, cần đánh giá theo hành vi của runtime đó; không áp dụng cảnh báo riêng của Java 21 như một quy tắc chung cho mọi phiên bản.
+The monitor pinning behavior described here applies to the Java 21 runtime. Starting in JDK 24, JEP 491 changes the mechanism so that virtual threads can unmount when blocking inside a synchronized block or method. When running on a newer JDK, evaluate behavior according to that runtime; do not apply Java 21-specific warnings as a universal rule across all versions.
 
-## 7. Lưu ý về java.io stream trên socket trong Java 21
+## 7. Notes on java.io streams over sockets in Java 21
 
-Ứng dụng thường dùng BufferedInputStream, BufferedOutputStream, BufferedReader, BufferedWriter, PrintStream hoặc PrintWriter để làm việc với socket stream.
+Applications commonly use BufferedInputStream, BufferedOutputStream, BufferedReader, BufferedWriter, PrintStream, or PrintWriter to work with socket streams.
 
-Trong Java 21, các lớp JDK này đã được điều chỉnh để tránh pinning không cần thiết khi được dùng trực tiếp: chúng dùng explicit lock thay cho intrinsic monitor trong các đường xử lý tương ứng. Khi các lớp này được subclass, hành vi đồng bộ hóa trước đó vẫn được giữ.
+In Java 21, these JDK classes were adjusted to avoid unnecessary pinning when used directly: they use explicit locks instead of intrinsic monitors in the relevant code paths. When these classes are subclassed, the previous synchronization behavior is preserved.
 
-Điều này không có nghĩa mọi mã tùy chỉnh dùng synchronized quanh stream đều an toàn cho khả năng unmount. Nếu ứng dụng tự giữ monitor trong lúc đọc hoặc ghi socket blocking, virtual thread vẫn có thể bị pin theo quy tắc Java 21.
+This does not mean that all custom code using synchronized around streams is safe for unmounting. If an application holds its own monitor while performing blocking socket reads or writes, the virtual thread can still be pinned under Java 21 rules.
 
-Không chia sẻ cùng một InputStream, OutputStream, Reader hoặc Writer giữa nhiều tác vụ đồng thời nếu giao thức không định nghĩa rõ cách đồng bộ hóa. Các stream này không mặc nhiên bảo đảm mọi tổ hợp đọc/ghi đồng thời đều an toàn.
+Do not share the same InputStream, OutputStream, Reader, or Writer across multiple concurrent tasks unless the protocol clearly defines synchronization. These streams do not inherently guarantee that arbitrary combinations of concurrent reads and writes are safe.
 
-## 8. Interrupt và timeout khi chờ socket
+## 8. Interrupts and timeouts when waiting on sockets
 
-Java 21 cập nhật các phương thức blocking I/O của Socket, ServerSocket và DatagramSocket để có thể interrupt khi được gọi trong virtual thread.
+Java 21 updated the blocking I/O methods of Socket, ServerSocket, and DatagramSocket so they are interruptible when called from a virtual thread.
 
-Nếu interrupt một virtual thread đang bị chặn trong thao tác I/O trên các loại socket này, thread được đánh thức và socket bị đóng. Vì socket bị đóng, ứng dụng không nên coi interrupt là cách tạm dừng một lần đọc rồi tiếp tục sử dụng cùng kết nối như chưa có gì xảy ra.
+If a virtual thread blocked in an I/O operation on these socket types is interrupted, the thread is woken up and the socket is closed. Because the socket is closed, applications should not treat interruption as a way to pause a single read and then continue using the same connection as if nothing happened.
 
-Ví dụ:
+Example:
 
 ~~~java
 Thread reader = Thread.ofVirtual().start(() -> {
@@ -262,70 +262,70 @@ Thread reader = Thread.ofVirtual().start(() -> {
         int data = socket.getInputStream().read();
         System.out.println(data);
     } catch (IOException e) {
-        // Xử lý lỗi I/O hoặc việc socket bị đóng khi interrupt.
+        // Handle the I/O error or the socket being closed on interrupt.
     }
 });
 
-// Ở một luồng điều khiển khác:
+// In another control thread:
 reader.interrupt();
 ~~~
 
-Với các API socket, việc interrupt có thể đóng socket và làm thao tác đang chờ kết thúc bằng lỗi I/O. Với SocketChannel và các channel kế thừa InterruptibleChannel, hành vi interruptible đã có từ trước; interruption trong lúc I/O blocking đóng channel theo hợp đồng của channel.
+With these socket APIs, interrupting can close the socket and cause the waiting operation to fail with an I/O error. For SocketChannel and channels implementing InterruptibleChannel, interruptible behavior already existed previously; interruption during blocking I/O closes the channel according to the channel contract.
 
-Timeout và interrupt giải quyết hai nhu cầu khác nhau:
+Timeouts and interrupts address two different needs:
 
-- **Timeout** giới hạn thời gian chờ một thao tác, chẳng hạn Socket.connect(address, timeout) hoặc Socket.setSoTimeout(timeout) cho thao tác đọc.
-- **Interrupt** báo cho tác vụ biết nó cần dừng; với socket blocking trong virtual thread Java 21, việc này còn đóng socket.
+- **Timeout** bounds how long to wait for an operation, such as Socket.connect(address, timeout) or Socket.setSoTimeout(timeout) for read operations.
+- **Interrupt** signals a task that it should stop; for blocking sockets in Java 21 virtual threads, this also closes the socket.
 
-Ứng dụng nên có cả chính sách timeout và hủy tác vụ rõ ràng. Virtual thread làm cho việc chờ rẻ hơn về platform thread, nhưng không nên để kết nối hoặc request chờ vô hạn.
+Applications should define explicit policies for both timeouts and task cancellation. Virtual threads make waiting cheaper in terms of platform threads, but connections or requests should not be allowed to wait indefinitely.
 
-## 9. Backpressure và giới hạn tài nguyên
+## 9. Backpressure and resource limits
 
-Virtual thread giúp quản lý số lượng lớn tác vụ đang chờ, nhưng không làm cho dịch vụ đích có khả năng xử lý vô hạn. Nếu hàng nghìn virtual thread cùng chờ kết nối hoặc cùng gửi request tới một database, hệ thống vẫn có thể cạn connection, bộ nhớ, socket hoặc quota.
+Virtual threads help manage a large number of waiting tasks, but they do not give target services infinite processing capacity. If thousands of virtual threads simultaneously wait for connections or send requests to a database, the system can still exhaust connections, memory, sockets, or quotas.
 
-Một số nguyên tắc thực tế:
+Some practical guidelines:
 
-- Dùng một virtual thread cho mỗi tác vụ hoặc kết nối khi mô hình blocking phù hợp; không cần pool virtual thread để tái sử dụng chúng.
-- Giới hạn tài nguyên khan hiếm bằng connection pool, Semaphore, rate limiter hoặc giới hạn số request được nhận.
-- Đặt connect timeout, read timeout và deadline ở tầng request.
-- Đóng socket và response stream khi hoàn tất hoặc khi hủy tác vụ.
-- Đo số kết nối đồng thời, số tác vụ chờ, thời gian chờ I/O, lỗi timeout và mức sử dụng bộ nhớ dưới tải đại diện.
+- Use one virtual thread per task or connection when the blocking model fits; do not pool virtual threads to reuse them.
+- Constrain scarce resources using connection pools, Semaphores, rate limiters, or request concurrency limits.
+- Set connect timeouts, read timeouts, and request-level deadlines.
+- Close sockets and response streams upon completion or task cancellation.
+- Measure concurrent connections, waiting tasks, I/O wait times, timeout errors, and memory usage under representative load.
 
-Không dùng một executor virtual thread không giới hạn như một cơ chế backpressure. Nếu đầu vào có thể tăng nhanh hơn khả năng xử lý, cần có admission control hoặc giới hạn queue ở tầng ứng dụng.
+Do not use an unbounded virtual thread executor as a backpressure mechanism. If incoming load can grow faster than processing capacity, implement admission control or bounded queues at the application layer.
 
-## 10. Cách quan sát hành vi khi chạy
+## 10. How to observe runtime behavior
 
-Khi kiểm tra một đường xử lý socket, có thể theo dõi:
+When inspecting a socket processing path, you can monitor:
 
-1. Số virtual thread đang chạy và số virtual thread đang chờ.
-2. Số carrier thread đang hoạt động.
-3. Thời gian chờ connect, accept, read và write.
-4. Số socket mở, connection pool và tỷ lệ timeout.
-5. Sự kiện pinning nếu có vùng synchronized hoặc native call quanh thao tác blocking.
+1. Number of running virtual threads and waiting virtual threads.
+2. Number of active carrier threads.
+3. Wait times for connect, accept, read, and write.
+4. Open socket counts, connection pools, and timeout rates.
+5. Pinning events if there are synchronized blocks or native calls around blocking operations.
 
-Java Flight Recorder có sự kiện jdk.VirtualThreadPinned để giúp phát hiện virtual thread bị pin trong thời gian dài. Với Java 21, có thể bật trace khi điều tra:
+Java Flight Recorder includes the jdk.VirtualThreadPinned event to help detect virtual threads pinned for extended durations. On Java 21, tracing can be enabled during investigation:
 
 ~~~shell
 java -Djdk.tracePinnedThreads=full -jar application.jar
 ~~~
 
-Chỉ bật trace khi cần chẩn đoán vì output có thể nhiều. Một thao tác file I/O hoặc Object.wait() giữ carrier không tự động đồng nghĩa với pinning; hãy xem stack trace và ngữ cảnh blocking để xác định nguyên nhân.
+Enable tracing only when diagnosing issues because output can be verbose. A file I/O operation or Object.wait() holding a carrier does not automatically mean pinning; inspect the stack trace and blocking context to determine the root cause.
 
-## 11. Tiêu chí áp dụng
+## 11. Applicability criteria
 
-| Câu hỏi | Hướng đánh giá |
+| Question | Evaluation guideline |
 |---|---|
-| Tác vụ chờ socket connect, accept, read hoặc write? | Virtual thread thường phù hợp vì JDK 21 hỗ trợ unmount cho blocking network I/O |
-| Tác vụ chờ queue, semaphore, latch hoặc future? | Các API chờ này thường park virtual thread và giải phóng carrier |
-| Tác vụ chủ yếu chạy CPU liên tục? | Virtual thread không làm tăng năng lực CPU; giới hạn mức song song theo tài nguyên CPU |
-| Tác vụ thực hiện file I/O hoặc Object.wait()? | Kiểm tra hành vi cụ thể vì Java 21 có trường hợp giữ carrier nhưng scheduler có thể bù |
-| Tác vụ blocking bên trong synchronized hoặc native call? | Kiểm tra pinning vì carrier bị giữ và scheduler không bù cho pinning |
-| Nhiều virtual thread cùng gọi một dịch vụ có quota? | Bổ sung giới hạn đồng thời và backpressure |
-| Cần hủy một thao tác socket đang chờ? | Xem xét interrupt hoặc đóng socket; hiểu rằng interrupt có thể đóng socket |
+| Does the task wait on socket connect, accept, read, or write? | Virtual threads are usually a good fit because JDK 21 supports unmounting for blocking network I/O |
+| Does the task wait on a queue, semaphore, latch, or future? | These waiting APIs typically park the virtual thread and release the carrier |
+| Is the task primarily running continuous CPU work? | Virtual threads do not increase CPU capacity; bound parallelism to CPU resources |
+| Does the task perform file I/O or Object.wait()? | Verify specific behavior because Java 21 has cases that hold the carrier, though the scheduler may compensate |
+| Does the task block inside synchronized or a native call? | Check for pinning because the carrier is held and the scheduler does not compensate for pinning |
+| Do many virtual threads call a service with a quota? | Add concurrency limits and backpressure |
+| Do you need to cancel a waiting socket operation? | Consider interrupting or closing the socket; understand that interrupting may close the socket |
 
-Virtual thread phù hợp với socket và nhiều thao tác chờ vì ứng dụng có thể giữ cách viết blocking dễ đọc trong khi carrier được tái sử dụng. Để đạt khả năng mở rộng, cần hiểu chính xác thao tác nào unmount, thao tác nào giữ carrier, cách interrupt ảnh hưởng socket và giới hạn tài nguyên của hệ thống.
+Virtual threads fit sockets and many waiting operations well because applications can keep readable blocking code while carriers are reused. To achieve scalability, it is essential to understand exactly which operations unmount, which hold carriers, how interrupts affect sockets, and what the system's resource limits are.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java 21 — Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
 - [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444)

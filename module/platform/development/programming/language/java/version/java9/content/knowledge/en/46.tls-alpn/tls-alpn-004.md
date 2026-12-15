@@ -1,61 +1,61 @@
-# Bộ chọn giao thức phía máy chủ và trường hợp không tương thích trong TLS/ALPN
+# Server-Side Protocol Selector and Incompatibility Cases in TLS/ALPN
 
-## 1. Bối cảnh: máy chủ chọn giao thức ứng dụng khi bắt tay TLS
+## 1. Context: server selects the application protocol during the TLS handshake
 
-**ALPN** (*Application-Layer Protocol Negotiation*, RFC 7301) cho phép máy khách và máy chủ thỏa thuận **giao thức tầng ứng dụng** ngay trong quá trình bắt tay TLS. Ví dụ, trên cùng cổng HTTPS, một máy chủ có thể hỗ trợ `h2` (HTTP/2 over TLS) và `http/1.1`. Máy khách thông báo danh sách giao thức mình chấp nhận; **máy chủ chọn tối đa một giao thức nằm trong danh sách ấy**.
+**ALPN** (*Application-Layer Protocol Negotiation*, RFC 7301) allows a client and server to agree on an **application-layer protocol** during the TLS handshake itself. For example, on the same HTTPS port, a server may support `h2` (HTTP/2 over TLS) and `http/1.1`. The client advertises the list of protocols it accepts; **the server selects at most one protocol from that list**.
 
 ~~~text
 Client                                  TLS server
   | ClientHello: ALPN ["http/1.1","h2"]    |
   |-------------------------------------->|
   |                   Server policy:       |
-  |                   prefer "h2"           |
+  |                   prefer "h2"          |
   |<--------------------------------------|
-  |          TLS handshake + ALPN "h2"      |
-  |             ... hoàn tất ...           |
+  |          TLS handshake + ALPN "h2"     |
+  |             ... completes ...          |
   |<========= HTTP/2 frames =============>|
 ~~~
 
-Hình trên là mô hình khái niệm. Vị trí trường ALPN trong bản tin bắt tay phụ thuộc phiên bản TLS; ứng dụng nên dùng API JSSE thay vì thao tác trực tiếp với các bản tin đó.
+The diagram above is conceptual. The placement of the ALPN field within handshake messages depends on the TLS version; applications should use JSSE APIs rather than manipulating those messages directly.
 
-**Phân biệt ba khái niệm:**
+**Distinguishing three concepts:**
 
-- **TLS protocol:** phiên bản kênh bảo mật, ví dụ `TLSv1.3`. Nó thuộc `SSLSocket.setEnabledProtocols(...)` hoặc `SSLParameters.setProtocols(...)`.
-- **ALPN application protocol:** tên giao thức ứng dụng, ví dụ `h2` và `http/1.1`. Nó thuộc `SSLParameters.setApplicationProtocols(...)` hoặc bộ chọn ALPN.
-- **SNI:** gợi ý tên máy chủ mà client muốn truy cập; có thể ảnh hưởng chứng chỉ/cấu hình máy chủ nhưng không phải là ALPN.
+- **TLS protocol:** the secure channel version, such as `TLSv1.3`. It belongs to `SSLSocket.setEnabledProtocols(...)` or `SSLParameters.setProtocols(...)`.
+- **ALPN application protocol:** the application protocol name, such as `h2` and `http/1.1`. It belongs to `SSLParameters.setApplicationProtocols(...)` or the ALPN selector.
+- **SNI:** a hint of the server name the client intends to reach; it may influence server certificate/configuration choice, but it is not ALPN.
 
-Trong Java 9, JSSE bổ sung API ALPN chuẩn lên `SSLParameters`, `SSLSocket` và `SSLEngine`. Các API này vẫn là cách làm hiện hành trên Java 17+, kể cả khi chạy TLS 1.3. Không cần dùng các extension ALPN không chuẩn của Java đời cũ.
+In Java 9, JSSE added standard ALPN APIs to `SSLParameters`, `SSLSocket`, and `SSLEngine`. These APIs remain the current approach on Java 17+, including when running TLS 1.3. Non-standard ALPN extensions from older Java versions are no longer needed.
 
-**Tình huống chính:** máy chủ muốn tự quyết định ưu tiên giao thức hoặc chọn theo thông tin đã có trong handshake. Nếu không có giao thức chung thì xử lý ra sao, và vì sao không nên coi chuỗi rỗng là lựa chọn “từ chối” tự động?
+**Core scenario:** the server wants to decide protocol priority dynamically or select based on information available during the handshake. How should incompatible cases with no common protocol be handled, and why should an empty string not be treated as an automatic "rejection" choice?
 
-## 2. Thỏa thuận mặc định và lựa chọn tùy chỉnh
+## 2. Default negotiation and custom selection
 
-### 2.1. Cách mặc định: `SSLParameters.setApplicationProtocols`
+### 2.1. Default approach: `SSLParameters.setApplicationProtocols`
 
-Trên socket máy chủ đã được chấp nhận:
+On an accepted server socket:
 
 ~~~java
-// Đoạn minh họa đặt trong nơi cấu hình một SSLSocket phía server.
+// Illustrative snippet placed where a server-side SSLSocket is configured.
 SSLParameters parameters = serverSocket.getSSLParameters();
 parameters.setApplicationProtocols(new String[] {"h2", "http/1.1"});
 serverSocket.setSSLParameters(parameters);
 ~~~
 
-Nếu client quảng bá `["http/1.1", "h2"]`, JSSE có thể chọn `h2` vì mảng phía server được sắp theo **thứ tự ưu tiên**, và giá trị đầu tiên trùng với danh sách client là ứng viên mặc định. `setApplicationProtocols` trên client xác định danh sách **được gửi**; nó không ép server phải chọn mục đầu tiên của client.
+If the client advertises `["http/1.1", "h2"]`, JSSE can select `h2` because the server array is ordered by **priority**, and the first value matching the client's list is the default candidate. `setApplicationProtocols` on the client defines the list **sent**; it does not force the server to pick the client's first entry.
 
-Điều kiện cần nhớ:
+Conditions to remember:
 
-- Tên giao thức là chuỗi định danh chính xác; `"h2"` và `"http/1.1"` là hai giá trị khác nhau, không tự suy ra tương thích.
-- Mảng `new String[0]` có nghĩa là không dùng chỉ báo giao thức ứng dụng qua cơ chế này. `null` hoặc phần tử `null`/`""` là đối số không hợp lệ cho `SSLParameters.setApplicationProtocols` và ném `IllegalArgumentException`.
-- Nếu không có giá trị chung, cơ chế đàm phán tầng TLS sẽ quyết định kết quả; với ALPN theo RFC 7301, server **phải** phản hồi lỗi fatal `no_application_protocol` khi đã có lời đề nghị ALPN nhưng không có lựa chọn hợp lệ.
-- Một giá trị có thể đã được đàm phán nhưng ứng dụng máy chủ vẫn cần **thực sự triển khai đúng giao thức ấy**. ALPN chọn tên, không biến phần mềm HTTP/1.1 thành bộ xử lý HTTP/2.
+- Protocol names are exact identifier strings; `"h2"` and `"http/1.1"` are distinct values with no implicit compatibility.
+- The array `new String[0]` means no application protocol indicator is used via this mechanism. `null` or a `null`/`""` element is an invalid argument to `SSLParameters.setApplicationProtocols` and throws `IllegalArgumentException`.
+- If there is no common value, the TLS negotiation layer determines the outcome; under ALPN per RFC 7301, the server **must** respond with a fatal `no_application_protocol` alert when an ALPN offer was made with no valid selection.
+- A value may be negotiated, yet the server application still needs to **actually implement that protocol**. ALPN chooses a name; it does not turn HTTP/1.1 software into an HTTP/2 processor.
 
-### 2.2. Bộ chọn server tùy chỉnh
+### 2.2. Custom server selector
 
-Hai API tương ứng là:
+The two corresponding APIs are:
 
 ~~~java
-// SSLSocket: trong code cấu hình socket phía máy chủ.
+// SSLSocket: in server-side socket configuration code.
 serverSocket.setHandshakeApplicationProtocolSelector(
         (socket, clientProtocols) -> {
             if (clientProtocols.contains("h2")) {
@@ -69,7 +69,7 @@ serverSocket.setHandshakeApplicationProtocolSelector(
 ~~~
 
 ~~~java
-// SSLEngine: trong code cấu hình engine phía máy chủ.
+// SSLEngine: in server-side engine configuration code.
 serverEngine.setUseClientMode(false);
 serverEngine.setHandshakeApplicationProtocolSelector(
         (engine, clientProtocols) -> {
@@ -83,53 +83,53 @@ serverEngine.setHandshakeApplicationProtocolSelector(
         });
 ~~~
 
-Hai đoạn trên **minh họa**; biến `serverSocket` và `serverEngine` phải được tạo trong mã TLS thật. Bộ chọn là một `BiFunction<SSLSocket, List<String>, String>` hoặc `BiFunction<SSLEngine, List<String>, String>`. Tham số `clientProtocols` là danh sách client đã quảng bá trong handshake; trả về một chuỗi biểu thị giao thức được chọn.
+Both snippets are **illustrative**; `serverSocket` and `serverEngine` must be created in real TLS code. The selector is a `BiFunction<SSLSocket, List<String>, String>` or `BiFunction<SSLEngine, List<String>, String>`. The `clientProtocols` parameter is the list advertised by the client during the handshake; returning a string denotes the chosen protocol.
 
-**Quan trọng:** khi đã đăng ký callback tùy chỉnh, **lựa chọn của callback thay thế** thuật toán chọn mặc định dựa trên `SSLParameters.setApplicationProtocols`. Đừng giả định rằng mảng mặc định sẽ tự giới hạn giá trị callback trả về. Chính callback phải thực hiện quy tắc: chỉ chọn giá trị **client quảng bá** và **server thực sự hỗ trợ**, đồng thời tương thích với cấu hình TLS/ứng dụng.
+**Important:** once a custom callback is registered, **the callback's choice replaces** the default selection algorithm based on `SSLParameters.setApplicationProtocols`. Do not assume the default array still constrains what the callback returns. The callback itself must enforce the rules: pick only a value **advertised by the client** and **actually supported by the server**, compatible with TLS/application configuration.
 
-### 2.3. Cài bộ chọn vào đúng thời điểm
+### 2.3. Installing the selector at the right time
 
-- Với `SSLSocket` server tạo qua `SSLServerSocket.accept()`, đăng ký selector và hoàn tất cấu hình **trước** khi bắt đầu handshake hoặc bất kỳ thao tác I/O nào làm handshake tự khởi động.
-- Với `SSLEngine`, đăng ký trước `beginHandshake()`/lượt `wrap` hoặc `unwrap` đầu tiên làm handshake bắt đầu. Phần xử lý `SSLEngine` phải tiếp tục điều khiển trạng thái handshake, buffer và delegated tasks theo contract; selector không tự làm những việc đó.
-- `SSLServerSocket` là listener; callback chuẩn được đặt trên **`SSLSocket` đã accept** hoặc `SSLEngine` cụ thể, không phải một callback chung trên `SSLServerSocket`.
-- Callback nên nhanh, xác định và không thực hiện I/O mạng/chờ database. Có thể đọc `getHandshakeSession()` để tham khảo TLS version/cipher suite/SNI khi cần, nhưng phải áp dụng policy đúng và không lệ thuộc vào thông tin chưa có.
-- Muốn trở về lựa chọn mặc định, có thể đăng ký selector `null` (hủy callback); **trả `null` từ một callback đang chạy có ý nghĩa hoàn toàn khác**.
+- For a server `SSLSocket` created via `SSLServerSocket.accept()`, register the selector and finish configuration **before** starting the handshake or any I/O operation that implicitly starts it.
+- For `SSLEngine`, register before `beginHandshake()`/the first `wrap` or `unwrap` that starts the handshake. `SSLEngine` handling code must still drive handshake states, buffers, and delegated tasks per the contract; the selector does not do those.
+- `SSLServerSocket` is a listener; the standard callback is placed on the **accepted `SSLSocket`** or specific `SSLEngine`, not as a global callback on `SSLServerSocket`.
+- The callback should be fast, deterministic, and perform no network I/O or database waits. It can read `getHandshakeSession()` to inspect TLS version/cipher suite/SNI when needed, but must apply policy properly and not depend on unavailable info.
+- To revert to default selection, you can register a `null` selector (clearing the callback); **returning `null` from a running callback has a completely different meaning**.
 
-## 3. Ba kết quả trả về của bộ chọn: không được nhầm lẫn
+## 3. Three return values of a selector: do not confuse them
 
-Theo hợp đồng API của `SSLSocket.setHandshakeApplicationProtocolSelector` và `SSLEngine.setHandshakeApplicationProtocolSelector`:
+Per the API contract of `SSLSocket.setHandshakeApplicationProtocolSelector` and `SSLEngine.setHandshakeApplicationProtocolSelector`:
 
-| Callback trả về | Ý nghĩa | Hành vi cần hiểu |
+| Callback return | Meaning | Behavior to understand |
 | --- | --- | --- |
-| `"h2"` hoặc tên không rỗng khác mà client đã quảng bá | Server chọn đúng một protocol | Có thể bắt tay thành công nếu toàn bộ điều kiện TLS/cấu hình khác hợp lệ. |
-| `null` | **Không có protocol client quảng bá nào chấp nhận được** | Trong ALPN, thông thường phát cảnh báo fatal `no_application_protocol` và thất bại handshake. |
-| `""` (chuỗi rỗng) | **Không sử dụng chỉ báo protocol ứng dụng** | Không tương đương từ chối ALPN; TLS có thể hoàn tất nhưng không chọn application protocol. |
-| Tên không rỗng nhưng **client không quảng bá** | Trả về protocol không hợp lệ đối với client | ALPN có thể kết thúc handshake với `no_application_protocol`. |
+| `"h2"` or another non-empty name advertised by the client | Server selects one exact protocol | Handshake may succeed if all other TLS/configuration checks pass. |
+| `null` | **No protocol advertised by the client is acceptable** | In ALPN, typically emits the fatal `no_application_protocol` alert and fails the handshake. |
+| `""` (empty string) | **Do not use an application protocol indicator** | Not equivalent to ALPN rejection; TLS may finish without selecting an application protocol. |
+| Non-empty name **not advertised by the client** | Returns an invalid protocol for the client | ALPN may terminate the handshake with `no_application_protocol`. |
 
-Điểm phải tách bạch:
+Distinction to keep clear:
 
 ~~~java
-// Client đã quảng bá nhưng server không có protocol chung:
-return null; // Từ chối chọn: bắt tay ALPN sẽ thất bại.
+// Client advertised protocols, but server has no common protocol:
+return null; // Reject selection: ALPN handshake will fail.
 
-// Chỉ khi thiết kế cho phép handshake không có ALPN:
-return ""; // Không dùng chỉ báo application protocol.
+// Only when design permits a handshake without ALPN:
+return ""; // Do not use an application protocol indicator.
 ~~~
 
-**Không dùng `return ""` làm fallback thường trực khi hai phía không tương thích.** Điều đó có thể cho phép TLS kết nối nhưng để giao thức ứng dụng mập mờ; nếu server và client hiểu khác nhau về byte tiếp theo, nguy cơ nhầm lẫn giao thức hoặc xử lý dữ liệu sai xuất hiện. RFC 9325 khuyến nghị thực thi nghiêm quy tắc từ chối khi không có ALPN chung để giảm nguy cơ *cross-protocol*.
+**Do not use `return ""` as a routine fallback when both sides are incompatible.** Doing so can allow TLS to connect while leaving the application protocol ambiguous; if server and client disagree on the subsequent bytes, protocol confusion or misparsing risks arise. RFC 9325 recommends strictly enforcing rejection when there is no common ALPN to mitigate *cross-protocol* risks.
 
-Cũng cần phân biệt callback trả `null` với lời gọi đăng ký `setHandshakeApplicationProtocolSelector(null)`: lời gọi đăng ký hủy callback; giá trị trả trong callback đang được thực thi báo không có lựa chọn hợp lệ.
+Also distinguish a callback returning `null` from calling `setHandshakeApplicationProtocolSelector(null)`: the registration call removes the callback; returning `null` from an executing callback reports that no valid selection exists.
 
-## 4. Thuật toán chọn protocol theo policy của server
+## 4. Protocol selection algorithm per server policy
 
-Một hàm độc lập có thể chạy trên mọi Java 17+:
+A standalone function runnable on any Java 17+:
 
 ~~~java
 import java.util.List;
 
 public final class ProtocolChoice {
     private static final List<String> SUPPORTED =
-            List.of("h2", "http/1.1"); // Thứ tự server ưu tiên.
+            List.of("h2", "http/1.1"); // Server priority order.
 
     private ProtocolChoice() {}
 
@@ -139,7 +139,7 @@ public final class ProtocolChoice {
                 return serverPreferred;
             }
         }
-        return null; // Không có giao thức chung.
+        return null; // No common protocol.
     }
 
     public static void main(String[] args) {
@@ -150,7 +150,7 @@ public final class ProtocolChoice {
 }
 ~~~
 
-Lưu thành `ProtocolChoice.java` rồi chạy:
+Save as `ProtocolChoice.java` and run:
 
 ~~~bash
 javac -encoding UTF-8 ProtocolChoice.java
@@ -165,37 +165,37 @@ http/1.1
 null
 ~~~
 
-Hàm duyệt theo **thứ tự ưu tiên server**, đồng thời chỉ nhận các protocol client đã quảng bá. `List.contains` đủ rõ ràng khi danh sách ALPN nhỏ; trong hệ thống có nhiều protocol, có thể chuẩn hóa dữ liệu hỗ trợ một lần (không sửa/chuẩn hóa tên ALPN client theo cách làm thay đổi danh tính).
+The function iterates in **server priority order**, accepting only protocols offered by the client. `List.contains` is clear enough when the ALPN list is small; in systems with many protocols, supported entries can be normalized once (without altering/normalizing client ALPN names in ways that change their identity).
 
-Ma trận lựa chọn của policy ở ví dụ:
+Selection matrix for the example policy:
 
-| Client quảng bá | Server thực sự hỗ trợ | Callback chọn | Kết luận |
+| Client offers | Server actually supports | Callback selects | Conclusion |
 | --- | --- | --- | --- |
-| `["http/1.1","h2"]` | `["h2","http/1.1"]` | `"h2"` | Hai phía có chung; server ưu tiên h2. |
-| `["http/1.1"]` | `["h2","http/1.1"]` | `"http/1.1"` | Hợp lệ; không ép h2 khi client không gửi. |
-| `["mqtt"]` | `["h2","http/1.1"]` | `null` | Không có chung; từ chối ALPN. |
-| `["h2"]` | Chỉ triển khai HTTP/1.1 | `null` | Không giả vờ hỗ trợ HTTP/2. |
-| **Không có extension ALPN** | Hai protocol phía server | Callback có thể không được gọi | TLS có thể hoàn tất **không có ALPN**; ứng dụng quyết định chính sách sau handshake. |
+| `["http/1.1","h2"]` | `["h2","http/1.1"]` | `"h2"` | Both share protocols; server prefers h2. |
+| `["http/1.1"]` | `["h2","http/1.1"]` | `"http/1.1"` | Valid; do not force h2 when client did not offer it. |
+| `["mqtt"]` | `["h2","http/1.1"]` | `null` | No overlap; reject ALPN. |
+| `["h2"]` | Only implements HTTP/1.1 | `null` | Do not pretend to support HTTP/2. |
+| **No ALPN extension** | Two protocols on server | Callback may not be invoked | TLS may complete **without ALPN**; application decides policy after handshake. |
 
-**Trường hợp client không gửi ALPN hoàn toàn** khác với trường hợp client đã gửi danh sách nhưng tất cả đều không tương thích. Một server chỉ phục vụ HTTP/2 qua TLS nên yêu cầu kết quả chính xác `"h2"`; server cũng hỗ trợ HTTP/1.1 và cho phép kết nối không ALPN thì phải có policy fallback rõ ràng ở tầng ứng dụng. Không dùng cùng một hành động cho mọi hệ thống.
+**The case where a client sends no ALPN at all** differs from a client sending a list where none are compatible. A server serving only HTTP/2 over TLS should require the exact result `"h2"`; a server that also supports HTTP/1.1 and permits connections without ALPN must have an explicit application-layer fallback policy. Do not apply the same action to every system.
 
-## 5. Ví dụ TLS thật trên localhost: thành công, không tương thích và không quảng bá
+## 5. Real TLS example on localhost: success, incompatibility, and no offer
 
-Ví dụ này chạy với **Java 17+**, sử dụng `SSLSocket` thật ở cả client lẫn server. Chứng chỉ tự ký và trust store chỉ dùng cho kiểm thử localhost; client vẫn **xác thực server bằng trust store và kiểm tra IP trong SAN**, không dùng trust manager “tin tất cả”. Không cần tải thư viện bên thứ ba.
+This example runs on **Java 17+**, using real `SSLSocket`s on both client and server. The self-signed certificate and truststore are only for localhost testing; the client still **authenticates the server via the truststore and checks the IP in SAN**, without a "trust-all" trust manager. No third-party libraries need to be downloaded.
 
-### 5.1. Sinh chứng chỉ thử nghiệm
+### 5.1. Generating a test certificate
 
-Dùng `keytool` đi kèm JDK, chạy từ một thư mục thử nghiệm trống:
+Use `keytool` bundled with the JDK, running from an empty test directory:
 
 ~~~bash
 keytool -genkeypair -alias localhost -keyalg RSA -keysize 2048 -validity 2 -storetype PKCS12 -keystore demo.p12 -storepass changeit -keypass changeit -dname "CN=localhost" -ext "SAN=ip:127.0.0.1" -noprompt
 ~~~
 
-Chứng chỉ này chỉ có hiệu lực ngắn và chỉ phục vụ demo. Không đưa `demo.p12` hoặc mật khẩu trong ví dụ vào repository hay hệ thống production. Ở môi trường thật, dùng chứng chỉ và trust store do tổ chức/CA quản lý.
+This certificate has a short validity and is only for demo purposes. Never put `demo.p12` or the example password into a repository or production system. In real environments, use certificates and truststores managed by your organization/CA.
 
-### 5.2. Mã chương trình đầy đủ
+### 5.2. Complete program code
 
-Lưu tệp `AlpnServerDemo.java` cùng thư mục với `demo.p12`:
+Save file `AlpnServerDemo.java` in the same directory as `demo.p12`:
 
 ~~~java
 import javax.net.ssl.*;
@@ -306,14 +306,14 @@ public class AlpnServerDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 AlpnServerDemo.java
 java AlpnServerDemo
 ~~~
 
-Stdout chương trình trên JDK 24 với nhà cung cấp mặc định SunJSSE:
+Program stdout on JDK 24 with the default SunJSSE provider:
 
 ~~~text
 compatible: OK:h2
@@ -321,53 +321,53 @@ incompatible: REJECTED
 ALPN absent: NO_ALPN
 ~~~
 
-**Giải thích đầu ra:**
+**Output explanation:**
 
-1. **`compatible: OK:h2`** — client quảng bá cả `http/1.1` và `h2`; bộ chọn server ưu tiên `h2`, mặc dù `SSLParameters` phía server được cấu hình theo thứ tự ngược. Đây là bằng chứng callback tùy chỉnh quyết định lựa chọn.
-2. **`incompatible: REJECTED`** — client chỉ quảng bá `mqtt`; callback trả `null` vì server không hỗ trợ. Với ALPN trên SunJSSE, handshake thất bại (ví dụ thông báo TLS `no_application_protocol`).
-3. **`ALPN absent: NO_ALPN`** — client truyền mảng protocol rỗng, nên không quảng bá ALPN. TLS 1.3 vẫn có thể hoàn tất, nhưng `getApplicationProtocol()` trả `""`. Đây **không** phải trường hợp “đã chọn một giao thức mặc định”.
+1. **`compatible: OK:h2`** — the client advertises both `http/1.1` and `h2`; the server selector prioritizes `h2`, even though server-side `SSLParameters` was configured in the reverse order. This proves the custom callback governs selection.
+2. **`incompatible: REJECTED`** — the client only advertises `mqtt`; the callback returns `null` because the server does not support it. With ALPN on SunJSSE, the handshake fails (for example, TLS alert `no_application_protocol`).
+3. **`ALPN absent: NO_ALPN`** — the client passes an empty protocol array, so it advertises no ALPN. TLS 1.3 can still finish, but `getApplicationProtocol()` returns `""`. This is **not** a case of "a default protocol was chosen."
 
-Bộ test ghi kết quả từ phía client, còn thread server ghi nhận trạng thái để kiểm tra hoàn tất. Nó cố ý không trao đổi frame HTTP/2 hoặc HTTP/1.1 sau TLS; sau handshake, ứng dụng thực tế phải điều hướng đến đúng parser/protocol handler.
+The test harness records the client-side result while the server thread records its state to verify completion. It intentionally exchanges no HTTP/2 or HTTP/1.1 frames after TLS; after the handshake, a real application must dispatch to the right parser/protocol handler.
 
-**Giới hạn kiểm chứng:** ví dụ đã được chạy với JDK 24/SunJSSE, nhưng lời mô tả exception/message, tập cipher và trường hợp no-ALPN có thể chịu ảnh hưởng chính sách bảo mật/provider. Điều quan trọng là các contract API và chính sách chọn/từ chối; không ràng buộc business logic vào chuỗi message của một provider.
+**Verification limits:** the example was run on JDK 24/SunJSSE, though exact exception/message wording, cipher sets, and no-ALPN behavior can be affected by security policy/provider. What matters are the API contracts and select/reject policy; do not couple business logic to a single provider's message string.
 
-## 6. Đọc giá trị ALPN và quyết định xử lý sau handshake
+## 6. Reading the ALPN value and deciding post-handshake handling
 
-`SSLSocket.getApplicationProtocol()` và `SSLEngine.getApplicationProtocol()` trả giá trị ứng dụng đã thương lượng trên **kết nối**:
+`SSLSocket.getApplicationProtocol()` and `SSLEngine.getApplicationProtocol()` return the negotiated application value on the **connection**:
 
-- `null` khi chưa xác định liệu ALPN có được dùng cho kết nối hay không;
-- `""` nếu kết nối không dùng giá trị application protocol;
-- tên không rỗng như `"h2"` hoặc `"http/1.1"` nếu đã thương lượng thành công.
+- `null` when it is not yet determined whether ALPN is used for the connection;
+- `""` if the connection does not use an application protocol value;
+- a non-empty name like `"h2"` or `"http/1.1"` if negotiation succeeded.
 
-`getHandshakeApplicationProtocol()` dành cho thời điểm **handshake đang tiến hành**; có thể chưa có kết quả. Sau khi handshake hoàn tất, dùng `getApplicationProtocol()` để quyết định cách xử lý dữ liệu.
+`getHandshakeApplicationProtocol()` is for **while the handshake is in progress**; a result may not yet exist. After the handshake completes, use `getApplicationProtocol()` to decide how to handle data.
 
-Một policy nghiêm ngặt cho server **chỉ phục vụ HTTP/2 over TLS**:
+A strict policy for a server **serving only HTTP/2 over TLS**:
 
 ~~~java
-// Đoạn minh họa đặt sau socket.startHandshake() thành công.
+// Illustrative snippet placed after socket.startHandshake() succeeds.
 String negotiated = socket.getApplicationProtocol();
 if (!"h2".equals(negotiated)) {
     socket.close();
     throw new javax.net.ssl.SSLHandshakeException(
             "Server requires ALPN h2");
 }
-// Chỉ sau đó mới chuyển kết nối sang HTTP/2 handler.
+// Only afterwards hand the connection to the HTTP/2 handler.
 ~~~
 
-Nếu server cho phép cả HTTP/2 và HTTP/1.1:
+If the server allows both HTTP/2 and HTTP/1.1:
 
 ~~~java
-// Đoạn minh họa: dispatcher thực sự phải có hai handler riêng.
+// Illustrative snippet: a real dispatcher must have two separate handlers.
 String negotiated = socket.getApplicationProtocol();
 switch (negotiated) {
     case "h2":
-        // Dùng HTTP/2 frame handler.
+        // Use HTTP/2 frame handler.
         break;
     case "http/1.1":
-        // Dùng HTTP/1.1 handler.
+        // Use HTTP/1.1 handler.
         break;
     case "":
-        // Không có ALPN: áp dụng policy có chủ đích hoặc đóng kết nối.
+        // No ALPN: apply intentional policy or close connection.
         socket.close();
         break;
     default:
@@ -377,93 +377,93 @@ switch (negotiated) {
 }
 ~~~
 
-Hai đoạn code trên **không độc lập để chạy** vì `socket` đại diện một kết nối TLS đã hoàn tất handshake và phần handler ứng dụng chưa triển khai. Chúng minh họa ranh giới an toàn: **chọn được tên** không tự động làm ứng dụng nói đúng giao thức. Không lấy `getSession().getProtocol()` (sẽ là TLS version như `TLSv1.3`) thay cho `getApplicationProtocol()`.
+These two snippets are **not standalone runnable code** because `socket` represents an already handshaken TLS connection and the application handlers are unimplemented. They illustrate the safety boundary: **picking a name** does not automatically make the application speak that protocol. Do not use `getSession().getProtocol()` (which returns the TLS version like `TLSv1.3`) in place of `getApplicationProtocol()`.
 
-RFC 7301 gắn lựa chọn ALPN với **kết nối**, không phải một thuộc tính cố định của session có thể được tái sử dụng tùy ý. Sau session resumption hoặc kết nối mới, luôn dựa vào kết quả ALPN của kết nối/handshake hiện tại.
+RFC 7301 binds ALPN selection to the **connection**, not as a fixed session attribute that can be reused arbitrarily. After session resumption or on a new connection, always rely on the ALPN result of the current connection/handshake.
 
-## 7. Trường hợp không tương thích và cách xử lý đúng
+## 7. Incompatibility cases and proper handling
 
-| Trường hợp | Triệu chứng có thể thấy | Nguyên nhân | Hành động phù hợp |
+| Case | Observable symptom | Cause | Appropriate action |
 | --- | --- | --- | --- |
-| Client quảng bá `h2`, server chỉ hỗ trợ `http/1.1` | `SSLHandshakeException` / TLS alert `no_application_protocol` | Không có giao thức chung | Chỉ bật giao thức cùng được triển khai ở **hai phía** hoặc từ chối kết nối. |
-| Callback trả `null` vì không có giao thức chung | Handshake fail trong ALPN | Từ chối lựa chọn | Đây là nhánh hợp lý cho policy nghiêm ngặt; log protocol offers đã chuẩn hóa phù hợp. |
-| Callback trả `""` với lời đề nghị không tương thích | TLS có thể thành công nhưng ALPN rỗng | Bỏ chọn protocol ứng dụng | Không dùng như “chữa lỗi”; cần policy xử lý no-ALPN tường minh. |
-| Callback chọn chuỗi client không quảng bá | Handshake thường fail | Vi phạm danh sách của peer | Luôn tính giao của protocol server/client trước khi chọn. |
-| Client không quảng bá ALPN | Có thể handshake thành công; `getApplicationProtocol() == ""` | Không có thông tin ALPN để chọn | Nếu ứng dụng bắt buộc ALPN thì đóng kết nối; nếu không, chỉ fallback theo contract thực tế. |
-| Client/server không thống nhất TLS/cipher/cert | `SSLHandshakeException` nhưng không nhất thiết có alert ALPN | Lỗi bảo mật TLS, trust, chứng chỉ hoặc bộ mật mã | Chẩn đoán TLS trước; không thay đổi selector để che lỗi. |
-| Client quảng bá `h2` nhưng server HTTP stack không có HTTP/2 handler | TLS có thể thành công, dữ liệu sau đó lỗi | Chọn protocol mà ứng dụng không triển khai | Sửa danh sách hỗ trợ/selector; bảo đảm dispatcher tương ứng. |
-| API selector ném `UnsupportedOperationException` | Thất bại khi cài callback | SSL provider không hỗ trợ khả năng tương ứng | Kiểm tra JDK và provider; quyết định dùng provider hỗ trợ hoặc cấu hình mặc định có kiểm chứng. |
+| Client offers `h2`, server only supports `http/1.1` | `SSLHandshakeException` / TLS alert `no_application_protocol` | No common protocol | Enable only protocols implemented on **both ends** or reject the connection. |
+| Callback returns `null` due to no common protocol | Handshake fails during ALPN | Selection rejected | This is the sound branch for a strict policy; log normalized protocol offers appropriately. |
+| Callback returns `""` on incompatible offers | TLS may succeed but ALPN is empty | Deselected application protocol | Do not use as a "fix"; need an explicit no-ALPN handling policy. |
+| Callback returns a string not offered by client | Handshake usually fails | Violates peer's list | Always compute the intersection of server/client protocols before choosing. |
+| Client does not advertise ALPN | Handshake may succeed; `getApplicationProtocol() == ""` | No ALPN info to select from | If the application requires ALPN, close the connection; otherwise fall back only per actual contract. |
+| Client/server disagree on TLS/cipher/cert | `SSLHandshakeException`, not necessarily an ALPN alert | TLS security, trust, certificate, or cipher suite failure | Diagnose TLS first; do not change the selector to mask errors. |
+| Client offers `h2` but server HTTP stack lacks an HTTP/2 handler | TLS may succeed, subsequent data fails | Selected a protocol the app does not implement | Fix supported list/selector; ensure matching dispatcher. |
+| Selector API throws `UnsupportedOperationException` | Fails when installing callback | SSL provider lacks corresponding capability | Check JDK and provider; use a supporting provider or verified default config. |
 
-**Không phải mọi `SSLHandshakeException` đều là lỗi ALPN.** Nó còn có thể do sai chứng chỉ, không có giao thức/cipher chung, SNI, mTLS, trust store hoặc chính sách bảo mật. Đọc nguyên nhân thật và dùng log JSSE có chọn lọc.
+**Not every `SSLHandshakeException` is an ALPN error.** It can also result from invalid certificates, no shared protocol/cipher, SNI, mTLS, truststore, or security policy. Inspect the real cause and use selective JSSE logs.
 
-## 8. Cấu hình và bảo mật trong hệ thống thực tế
+## 8. Configuration and security in real-world systems
 
-### 8.1. TLS bảo mật và lựa chọn ứng dụng là hai tầng độc lập
+### 8.1. TLS security and application selection are two independent layers
 
-ALPN không thay TLS authentication, không xác minh hostname và không cung cấp HTTP authorization. Trên client, cấu hình trust store/hostname verification đúng; trên server, quản lý certificate, cipher suites, TLS version và mTLS theo chính sách tổ chức. Ví dụ sử dụng `TLSv1.3` là cấu hình kiểm thử hiện đại; nếu hệ thống cần TLS 1.2 vẫn được hỗ trợ theo chính sách, nhưng tuyệt đối không bật TLS 1.0/1.1 chỉ để giảm lỗi ALPN.
+ALPN does not replace TLS authentication, verify hostnames, or provide HTTP authorization. On the client, configure truststore/hostname verification properly; on the server, manage certificates, cipher suites, TLS versions, and mTLS according to organizational policy. Using `TLSv1.3` in the example is a modern test setup; if a system requires TLS 1.2 it can still be supported per policy, but never enable TLS 1.0/1.1 just to reduce ALPN errors.
 
-Không “sửa” lỗi tương thích ALPN bằng cách bỏ kiểm tra chứng chỉ, dùng TrustManager tin mọi chứng chỉ, hoặc trả bất kỳ tên giao thức nào client muốn mà server chưa triển khai.
+Do not "fix" ALPN compatibility errors by skipping certificate checks, using a trust-all `TrustManager`, or returning whatever protocol name the client wants when the server has not implemented it.
 
-### 8.2. Tương tác với HTTP/2
+### 8.2. Interaction with HTTP/2
 
-`h2` là ALPN identifier cho HTTP/2 over TLS; `http/1.1` cho HTTP/1.1. Một server công bố `h2` phải đồng thời thỏa các yêu cầu về TLS/cipher/protocol của HTTP/2 và thực thi HTTP/2 framing. Selector có thể dùng `getHandshakeSession()` để biết thông tin TLS khi chính sách cần; JSSE cũng khuyến cáo cấu hình TLS phải tương thích giao thức ứng dụng do callback chọn.
+`h2` is the ALPN identifier for HTTP/2 over TLS; `http/1.1` is for HTTP/1.1. A server advertising `h2` must simultaneously satisfy HTTP/2's TLS/cipher/protocol requirements and implement HTTP/2 framing. The selector can use `getHandshakeSession()` for TLS details when policy requires; JSSE also advises that TLS settings be compatible with the application protocol selected by the callback.
 
-Nếu dùng Netty, Jetty, Tomcat hoặc framework làm TLS/HTTP, thường nên cấu hình ALPN qua framework/container và để framework điều hướng handler. Chỉ viết callback JSSE trực tiếp khi sở hữu tầng TLS hoặc cần policy rất cụ thể; tránh gắn thêm callback có thể xung đột với cấu hình ALPN của framework.
+When using Netty, Jetty, Tomcat, or a TLS/HTTP framework, ALPN should usually be configured through the framework/container, letting it route handlers. Write JSSE callbacks directly only when you own the TLS layer or need a very specific policy; avoid attaching extra callbacks that conflict with a framework's ALPN configuration.
 
-### 8.3. Logging và kiểm thử có kiểm soát
+### 8.3. Controlled logging and testing
 
-Nên ghi log ở mức cần thiết: client offers, giao thức được chọn, TLS version, tên provider và loại/nhân quả ngoại lệ. **Không** log private key, session secrets, raw key material hoặc thông tin nhạy cảm từ handshake.
+Log at the necessary level: client offers, selected protocol, TLS version, provider name, and exception type/cause. Do **not** log private keys, session secrets, raw key material, or sensitive handshake data.
 
-Trong môi trường kiểm thử có thể bật JSSE debug tạm thời:
+In test environments you can temporarily turn on JSSE debug:
 
 ~~~bash
 java -Djavax.net.debug=ssl:handshake AlpnServerDemo
 ~~~
 
-Debug TLS thường rất nhiều dữ liệu; chỉ dùng khi chẩn đoán, tránh đẩy log chứa thông tin kết nối nhạy cảm vào hệ thống log công khai. Có thể lọc thông tin chứa `application_layer_protocol_negotiation`, `no_application_protocol` và TLS alert; chuỗi log cụ thể phụ thuộc provider/JDK.
+TLS debug output is typically voluminous; use it only while diagnosing and avoid pushing logs containing sensitive connection info into public log systems. You can filter for `application_layer_protocol_negotiation`, `no_application_protocol`, and TLS alerts; exact log strings depend on provider/JDK.
 
-Test ít nhất các trường hợp: client chỉ hỗ trợ giao thức ưu tiên thấp hơn; client hỗ trợ giao thức ưu tiên cao; client có danh sách không giao; client không gửi ALPN; callback trả protocol chưa được quảng bá; nhiều kết nối liên tiếp; sai trust/certificate (để bảo đảm không quy nhầm lỗi TLS sang lỗi ALPN).
+Test at least these cases: client supports only a lower-priority protocol; client supports the higher-priority protocol; client sends a disjoint list; client sends no ALPN; callback returns an unadvertised protocol; multiple consecutive connections; invalid trust/certificate (to ensure TLS errors are not misattributed to ALPN).
 
-## 9. Lỗi suy luận thường gặp
+## 9. Common reasoning mistakes
 
-1. **Dùng `return ""` khi không có giao thức chung.** Điều này bỏ qua lựa chọn ALPN thay vì từ chối protocol không tương thích. Với ALPN nghiêm ngặt, trả `null`.
-2. **Nghĩ selector còn bị danh sách `setApplicationProtocols` giới hạn tự động.** Khi callback được cài, thuật toán mặc định từ mảng bị thay thế; callback phải tự kiểm tra protocol server/client.
-3. **Nhầm `setHandshakeApplicationProtocolSelector(null)` với callback trả `null`.** Một hành động tắt callback; hành động còn lại báo không có protocol được chấp nhận khi callback đang chạy.
-4. **Cho rằng callback chắc chắn được gọi dù client không gửi ALPN.** Khi không có extension ALPN, không thể dựa vào callback như một cơ chế từ chối duy nhất. Kiểm tra kết quả sau handshake nếu policy bắt buộc ALPN.
-5. **Nhầm `getSession().getProtocol()` với ALPN.** Giá trị đầu là TLS version; ALPN thuộc `getApplicationProtocol()`.
-6. **Quên routing handler:** chọn `h2` nhưng xử lý HTTP/1.1 sau đó; TLS vẫn có thể thành công trước khi ứng dụng thất bại.
-7. **Bỏ kiểm tra hostname/certificate để demo chạy:** điều đó tạo lỗ hổng độc lập với ALPN.
-8. **Cố chữa mọi handshake exception bằng đổi protocol ALPN:** có thể che lỗi chứng chỉ/cipher/trust khác; phải đọc chứng cứ.
-9. **Dùng công nghệ ALPN riêng của các bản Java cũ:** JSSE Java 9+ đã có API chuẩn, nên ưu tiên API hiện hành.
-10. **Mặc định rằng kết quả ALPN gắn vĩnh viễn với TLS session:** hãy sử dụng kết quả cho kết nối cụ thể, kể cả sau resumption.
+1. **Using `return ""` when there is no common protocol.** This bypasses ALPN selection instead of rejecting incompatible protocols. For strict ALPN, return `null`.
+2. **Thinking the selector is still constrained automatically by `setApplicationProtocols`.** Once a callback is installed, the array-based default algorithm is replaced; the callback must verify server/client protocols itself.
+3. **Confusing `setHandshakeApplicationProtocolSelector(null)` with a callback returning `null`.** One removes the callback; the other signals no acceptable protocol while the callback is executing.
+4. **Assuming the callback is guaranteed to run even if the client sends no ALPN.** When the ALPN extension is absent, you cannot rely on the callback as the sole rejection mechanism. Check the post-handshake result if policy mandates ALPN.
+5. **Confusing `getSession().getProtocol()` with ALPN.** The former is the TLS version; ALPN belongs to `getApplicationProtocol()`.
+6. **Forgetting handler routing:** selecting `h2` while running HTTP/1.1 afterwards; TLS can still succeed before the application fails.
+7. **Skipping hostname/certificate checks to make a demo work:** that introduces a vulnerability independent of ALPN.
+8. **Trying to fix every handshake exception by changing the ALPN protocol:** this can mask other certificate/cipher/trust errors; inspect the evidence.
+9. **Using proprietary ALPN workarounds from older Java versions:** JSSE in Java 9+ provides standard APIs, so prefer the current APIs.
+10. **Assuming the ALPN result is permanently bound to the TLS session:** use the result for the specific connection, including after resumption.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-**Câu 1.** Server hỗ trợ `["h2", "http/1.1"]`, client gửi `["http/1.1", "h2"]`. Server có bắt buộc chọn mục đầu của client không?
+**Question 1.** Server supports `["h2", "http/1.1"]`, client sends `["http/1.1", "h2"]`. Must the server choose the client's first entry?
 
-**Không.** Server áp chính sách ưu tiên của chính mình và phải chọn một giá trị trong danh sách client. Ví dụ này chọn `h2`.
+**No.** The server applies its own priority policy and must pick a value from the client's list. In this example it selects `h2`.
 
-**Câu 2.** Khi client gửi ALPN `["mqtt"]` nhưng server chỉ triển khai HTTPS, selector nên trả `null` hay `""`?
+**Question 2.** When the client sends ALPN `["mqtt"]` but the server only implements HTTPS, should the selector return `null` or `""`?
 
-**`null`** để biểu thị không có giao thức quảng bá nào được chấp nhận. `""` nghĩa là không dùng chỉ báo ALPN và có thể khiến TLS tiếp tục mà không có giao thức ứng dụng được chọn.
+**`null`** to indicate no advertised protocol is acceptable. `""` means do not use an ALPN indicator and may allow TLS to continue without an application protocol selected.
 
-**Câu 3.** Sau `startHandshake()` thành công, `getApplicationProtocol()` trả `""`. Có được suy ra máy chủ đang dùng HTTP/1.1 không?
+**Question 3.** After `startHandshake()` succeeds, `getApplicationProtocol()` returns `""`. Can you infer the server is using HTTP/1.1?
 
-**Không.** Đó là trạng thái không có ALPN; muốn fallback HTTP/1.1 phải có policy/contract rõ ràng và handler hỗ trợ.
+**No.** That is the no-ALPN state; falling back to HTTP/1.1 requires an explicit policy/contract and a supporting handler.
 
-**Câu 4.** Vì sao callback trả `"h2"` ngay cả khi client không quảng bá `h2` là sai?
+**Question 4.** Why is it wrong for a callback to return `"h2"` even when the client did not advertise `h2`?
 
-ALPN buộc lựa chọn phải nằm trong danh sách client. Trả giá trị ngoài danh sách có thể kết thúc handshake với `no_application_protocol`.
+ALPN requires the selection to be present in the client's list. Returning a value outside that list may terminate the handshake with `no_application_protocol`.
 
-**Câu 5.** Vì sao dùng `TLSv1.3` không đảm bảo HTTP/2?
+**Question 5.** Why does using `TLSv1.3` not guarantee HTTP/2?
 
-`TLSv1.3` chỉ là phiên bản bảo mật; cần ALPN chọn `h2` và bộ HTTP/2 handler thực sự hoạt động.
+`TLSv1.3` is only the security version; ALPN must select `h2` and a working HTTP/2 handler must be present.
 
-## Tài liệu chuẩn và API đang sử dụng
+## Maintained standards and API documentation
 
 - [Oracle Java 25 — `SSLSocket.setHandshakeApplicationProtocolSelector`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLSocket.html#setHandshakeApplicationProtocolSelector(java.util.function.BiFunction))
 - [Oracle Java 25 — `SSLEngine.setHandshakeApplicationProtocolSelector`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLEngine.html#setHandshakeApplicationProtocolSelector(java.util.function.BiFunction))
 - [Oracle Java 25 — `SSLParameters.setApplicationProtocols`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/net/ssl/SSLParameters.html#setApplicationProtocols(java.lang.String%5B%5D))
 - [Oracle — JSSE Reference Guide: TLS Application Layer Protocol Negotiation](https://docs.oracle.com/en/java/javase/25/security/java-secure-socket-extension-jsse-reference-guide.html)
 - [IETF RFC 7301 — TLS Application-Layer Protocol Negotiation](https://www.rfc-editor.org/rfc/rfc7301.html)
-- [IETF RFC 9325 — Recommendations for Secure TLS/DTLS Use, mục ALPN](https://www.rfc-editor.org/rfc/rfc9325.html#section-3.8)
+- [IETF RFC 9325 — Recommendations for Secure TLS/DTLS Use, ALPN section](https://www.rfc-editor.org/rfc/rfc9325.html#section-3.8)

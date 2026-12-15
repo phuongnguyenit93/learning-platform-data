@@ -1,10 +1,10 @@
-# `Authenticator` và thông tin xác thực khi cấu hình Java HTTP Client (Java 11 trở lên)
+# `Authenticator` and Credentials When Configuring the Java HTTP Client (Java 11+)
 
-## 1. Bài toán: ai có quyền truy cập endpoint HTTP?
+## 1. The problem: who has permission to access an HTTP endpoint?
 
-Trong một ứng dụng Java, không phải endpoint HTTP nào cũng là tài nguyên công khai. Một API có thể yêu cầu xác thực bằng tài khoản/mật khẩu, proxy trong doanh nghiệp có thể yêu cầu tài khoản riêng, hoặc một dịch vụ sử dụng access token. Khi phía nhận chưa có thông tin xác thực hợp lệ, nó có thể trả về HTTP `401 Unauthorized` hoặc `407 Proxy Authentication Required` kèm một **authentication challenge**.
+In a Java application, not every HTTP endpoint is a public resource. An API may require account/password authentication, a corporate proxy may require separate credentials, or a service may use an access token. When the receiving side does not yet have valid credentials, it can return HTTP `401 Unauthorized` or `407 Proxy Authentication Required` along with an **authentication challenge**.
 
-Java 11 đã chuẩn hóa HTTP Client trong module `java.net.http`. Một cấu hình liên quan đến xác thực là:
+Java 11 standardized the HTTP Client in the `java.net.http` module. One authentication-related configuration is:
 
 ```java
 import java.net.Authenticator;
@@ -15,24 +15,24 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Ở đây, `myAuthenticator` là instance của `java.net.Authenticator` mà ứng dụng tự triển khai hoặc cung cấp. Nó có trách nhiệm **trả thông tin xác thực khi HTTP client cần**, không tự tạo user session, không phân quyền dữ liệu và không thay thế bảo mật TLS.
+Here, `myAuthenticator` is an instance of `java.net.Authenticator` implemented or provided by the application. Its responsibility is to **return credentials when the HTTP client needs them**; it does not create user sessions, does not authorize data access, and does not replace TLS security.
 
-Phân biệt ngay từ đầu:
+Make these distinctions upfront:
 
-- **Authentication (xác thực):** chứng minh danh tính hoặc quyền sử dụng một credential trước server/proxy.
-- **Authorization (phân quyền):** xác định danh tính đã xác thực có được làm hành động cụ thể hay không.
-- **`Authenticator`:** API Java hỗ trợ lấy username/password theo challenge.
-- **`Authorization`:** tên **HTTP request header** thường gửi credential cho server, có thể mang Basic hoặc Bearer token tùy giao thức.
-- **`Proxy-Authorization`:** HTTP request header riêng cho xác thực **proxy**.
-- **HTTPS/TLS:** bảo vệ thông tin khi truyền, không đồng nghĩa ứng dụng đã được cấp quyền gọi API.
+- **Authentication:** proving identity or authority to use a credential to a server/proxy.
+- **Authorization:** determining whether an authenticated identity is allowed to perform a specific action.
+- **`Authenticator`:** Java API that helps supply username/password upon challenge.
+- **`Authorization`:** the **HTTP request header** name typically used to send credentials to a server, carrying Basic or Bearer tokens depending on the protocol.
+- **`Proxy-Authorization`:** the separate HTTP request header for **proxy** authentication.
+- **HTTPS/TLS:** protects information in transit; it does not mean the application has been granted permission to call the API.
 
-**Trọng tâm bài này:** `HttpClient.Builder.authenticator(Authenticator)`, `PasswordAuthentication`, Basic authentication challenge, phân biệt server/proxy, quản lý credential an toàn và khi nào phải chủ động gửi `Authorization` thay vì dùng `Authenticator`. Những API này có trong Java 11 và vẫn được hỗ trợ ở các JDK hiện hành.
+**Lesson focus:** `HttpClient.Builder.authenticator(Authenticator)`, `PasswordAuthentication`, Basic authentication challenges, distinguishing server vs. proxy, safe credential management, and when to send `Authorization` proactively instead of using `Authenticator`. These APIs exist in Java 11 and remain supported in current JDKs.
 
-## 2. Cơ chế HTTP challenge-response: `401` và `407`
+## 2. The HTTP challenge-response mechanism: `401` and `407`
 
 ### 2.1. Server authentication: HTTP 401
 
-Một lần trao đổi HTTP Basic authentication thường diễn ra theo mô hình:
+An HTTP Basic authentication exchange typically follows this pattern:
 
 ```text
 Java HttpClient                      API server
@@ -45,7 +45,7 @@ Java HttpClient                      API server
       |                   realm="demo"   |
       |<---------------------------------|
       |                                  |
-      | HttpClient hỏi Authenticator     |
+      | HttpClient queries Authenticator |
       | → PasswordAuthentication         |
       |                                  |
       | GET /private                     |
@@ -56,75 +56,75 @@ Java HttpClient                      API server
       |<---------------------------------|
 ```
 
-Đây là sơ đồ **đơn giản hóa một lần thử xác thực**. Trên một client đã có trạng thái xác thực cho cùng scope, implementation có thể tái sử dụng thông tin theo cơ chế của nó; không nên dùng số lượng request thực tế làm một hợp đồng cố định.
+This is a **simplified diagram of a single authentication attempt**. On a client that already holds authentication state for the same scope, the implementation may reuse credentials per its internal mechanism; do not treat the exact number of requests as a fixed contract.
 
-Các thành phần:
+Components:
 
-- `401 Unauthorized`: server yêu cầu **authentication** hoặc thông tin đã nhận không hợp lệ.
-- `WWW-Authenticate`: response header giới thiệu phương thức xác thực, ví dụ `Basic realm="demo"`.
-- `Basic`: authentication scheme trong HTTP, không phải tên protocol `http`/`https`.
-- `realm`: gợi ý miền bảo vệ được server công bố; phải xem là thông tin của challenge, không phải một bí mật.
-- `Authorization`: request header chứa thông tin xác thực của **server**; chỉ được gửi đến endpoint và phạm vi tin cậy đã xác định.
+- `401 Unauthorized`: the server requires **authentication** or the credentials received were invalid.
+- `WWW-Authenticate`: response header advertising the authentication scheme, e.g., `Basic realm="demo"`.
+- `Basic`: HTTP authentication scheme, not the `http`/`https` protocol name.
+- `realm`: hint of the protection space advertised by the server; treat it as challenge metadata, not a secret.
+- `Authorization`: request header carrying **server** credentials; must only be sent to defined trusted endpoints and scopes.
 
-Một response `401` **không tự làm thành công request**: Java chỉ có thể lấy credential và thử lại theo khả năng của implementation và authentication scheme được hỗ trợ. Nếu credential sai hoặc server không chấp nhận, response vẫn có thể là `401` hoặc quá trình gửi có thể lỗi. Caller vẫn phải kiểm tra `response.statusCode()`.
+A `401` response **does not automatically make a request succeed**: Java can only retrieve credentials and retry within the limits of the implementation and supported authentication schemes. If credentials are wrong or rejected by the server, the response may still be `401` or sending may fail. The caller must still check `response.statusCode()`.
 
 ### 2.2. Proxy authentication: HTTP 407
 
-Khi sử dụng HTTP proxy, một challenge có thể xuất phát từ proxy:
+When using an HTTP proxy, a challenge can originate from the proxy:
 
 ```text
 Java HttpClient                  HTTP proxy                     Server
      |                              |                             |
-     | request qua proxy            |                             |
+     | request via proxy            |                             |
      |----------------------------->|                             |
      | 407 Proxy Authentication     |                             |
      | Proxy-Authenticate: Basic    |                             |
      |<-----------------------------|                             |
      | Authenticator: PROXY         |                             |
      | Proxy-Authorization ...      |                             |
-     |----------------------------->|  chuyển tiếp theo protocol  |
+     |----------------------------->|  forwards per protocol      |
      |                              |---------------------------->|
 ```
 
-Cặp header `Proxy-Authenticate`/`Proxy-Authorization` là **của proxy**, khác `WWW-Authenticate`/`Authorization` của origin server.
+The `Proxy-Authenticate`/`Proxy-Authorization` header pair belongs **to the proxy**, distinct from `WWW-Authenticate`/`Authorization` of the origin server.
 
-| Tình huống | Phía yêu cầu credential | Response status | Challenge header | Request credential header | Loại callback |
+| Scenario | Party requesting credentials | Response status | Challenge header | Request credential header | Callback type |
 | --- | --- | --- | --- | --- | --- |
-| Server yêu cầu xác thực | Origin server | `401` | `WWW-Authenticate` | `Authorization` | `Authenticator.RequestorType.SERVER` |
-| Proxy yêu cầu xác thực | Proxy | `407` | `Proxy-Authenticate` | `Proxy-Authorization` | `Authenticator.RequestorType.PROXY` |
+| Server requires authentication | Origin server | `401` | `WWW-Authenticate` | `Authorization` | `Authenticator.RequestorType.SERVER` |
+| Proxy requires authentication | Proxy | `407` | `Proxy-Authenticate` | `Proxy-Authorization` | `Authenticator.RequestorType.PROXY` |
 
-Một ứng dụng có thể sử dụng proxy nhưng không cần credential để truy cập origin server; cũng có thể phải xác thực **cả hai** bằng credential **khác nhau**. Không tái sử dụng username/password của server làm mật khẩu proxy một cách mặc định.
+An application may use a proxy without needing credentials for the origin server, or it may have to authenticate with **both** using **different** credentials. Do not reuse the server username/password as the proxy password by default.
 
-### 2.3. `403 Forbidden` khác `401`
+### 2.3. `403 Forbidden` differs from `401`
 
-`403 Forbidden` thường có nghĩa server hiểu yêu cầu nhưng từ chối thực hiện theo chính sách quyền truy cập. Nó **không tự yêu cầu** `Authenticator` cung cấp credential mới. Trong thực tế, server có thể dùng status theo cách riêng, nhưng về mô hình HTTP chuẩn:
+`403 Forbidden` generally means the server understood the request but refuses to fulfill it due to access-permission policies. It **does not automatically ask** `Authenticator` to supply new credentials. In practice, servers may use statuses in custom ways, but under the standard HTTP model:
 
-- `401` + challenge: có thể cần hoặc cần sửa thông tin xác thực;
-- `403`: thường là vấn đề **quyền** hoặc chính sách server;
-- `407` + proxy challenge: cần hoặc cần sửa credential của proxy;
-- `200` hoặc status thành công khác: vẫn phải kiểm tra nội dung response theo contract.
+- `401` + challenge: credentials may be needed or need updating;
+- `403`: usually a **permissions** or server-policy issue;
+- `407` + proxy challenge: proxy credentials are needed or need updating;
+- `200` or other success status: still validate the response content per contract.
 
-**Không coi mọi `4xx` là tín hiệu nhập lại mật khẩu**, và không coi `Authenticator` là giải pháp cho `403`, `429` hoặc `5xx`.
+**Do not treat every `4xx` as a prompt to re-enter a password**, and do not treat `Authenticator` as the solution for `403`, `429`, or `5xx`.
 
-## 3. Các API Java quan trọng và trách nhiệm của từng thành phần
+## 3. Key Java APIs and each component's responsibility
 
-| API | Được dùng làm gì? | Điểm cần nhớ |
+| API | What is it used for? | Key takeaways |
 | --- | --- | --- |
-| `HttpClient.newBuilder()` | Tạo bộ cấu hình client | Builder có thể thiết lập authenticator, proxy, timeout, redirect... |
-| `HttpClient.Builder.authenticator(auth)` | Gắn `Authenticator` cho HTTP client | Áp dụng ở phạm vi client, không phải tham số riêng của từng `HttpRequest` |
-| `java.net.Authenticator` | Cung cấp callback lấy credential theo requestor | Thường override `getPasswordAuthentication()` |
-| `java.net.PasswordAuthentication` | Mang username và `char[]` password | Trả từ callback để HTTP client xử lý phương thức xác thực |
-| `getRequestorType()` | Phân biệt SERVER/PROXY | Giữ hai bộ credential ở phạm vi riêng |
-| `getRequestingHost()/getRequestingPort()` | Xác định đích yêu cầu credential | Nên kiểm tra allowlist trước khi trả secret |
-| `getRequestingScheme()` | Authentication scheme, ví dụ Basic | **Không phải** URI scheme `https` |
-| `getRequestingProtocol()` | Protocol đang yêu cầu xác thực | Thường là `http` hoặc `https` trong HTTP |
-| `getRequestingPrompt()` | Prompt/realm từ bên yêu cầu | Có thể dùng như điều kiện ràng buộc scope |
-| `HttpRequest.Builder.header(...)` | Đặt `Authorization` khi API yêu cầu token/header thủ công | Không phải mọi phương thức auth đều qua `Authenticator` |
-| `HttpResponse.statusCode()` | Kiểm tra response status | Bắt buộc kể cả khi đã cấu hình authenticator |
+| `HttpClient.newBuilder()` | Creates a client builder | Builder can configure authenticator, proxy, timeout, redirects, etc. |
+| `HttpClient.Builder.authenticator(auth)` | Attaches an `Authenticator` to the HTTP client | Applies at client scope, not a per-`HttpRequest` parameter |
+| `java.net.Authenticator` | Provides callback to fetch credentials per requestor | Typically overrides `getPasswordAuthentication()` |
+| `java.net.PasswordAuthentication` | Holds username and `char[]` password | Returned from callback for the HTTP client to handle auth |
+| `getRequestorType()` | Distinguishes SERVER/PROXY | Keep the two credential sets in separate scopes |
+| `getRequestingHost()/getRequestingPort()` | Identifies target requesting credentials | Check against an allowlist before returning secrets |
+| `getRequestingScheme()` | Authentication scheme, e.g., Basic | **Not** the URI scheme `https` |
+| `getRequestingProtocol()` | Protocol requesting authentication | Usually `http` or `https` in HTTP |
+| `getRequestingPrompt()` | Prompt/realm from the requester | Can be used as a scope-constraining condition |
+| `HttpRequest.Builder.header(...)` | Sets `Authorization` when API needs manual tokens/headers | Not all auth methods go through `Authenticator` |
+| `HttpResponse.statusCode()` | Inspects response status | Mandatory even when an authenticator is configured |
 
-### `Authenticator` là lớp callback, không phải kho credential vạn năng
+### `Authenticator` is a callback class, not an all-purpose credential store
 
-Chữ ký override:
+Override signature:
 
 ```java
 import java.net.Authenticator;
@@ -133,21 +133,21 @@ import java.net.PasswordAuthentication;
 Authenticator auth = new Authenticator() {
     @Override
     protected PasswordAuthentication getPasswordAuthentication() {
-        // Chỉ trả credential khi phù hợp requestor/scope.
+        // Return credentials only when requestor/scope matches.
         return null;
     }
 };
 ```
 
-Đây là **mã khung**: `null` nghĩa là không cung cấp credential. Trong ứng dụng thật, callback nên xác định **ai đang yêu cầu** trước khi quyết định trả username/password tương ứng.
+This is **skeleton code**: `null` means no credentials are provided. In a real application, the callback should verify **who is asking** before deciding to return the corresponding username/password.
 
-API `getPasswordAuthentication()` không nhận trực tiếp tham số, nhưng subclass có thể gọi các phương thức protected để truy cập context của challenge. Một số trường như host, URL hoặc site có thể là `null` khi không có thông tin. Không viết code mặc định rằng chúng chắc chắn luôn tồn tại.
+The `getPasswordAuthentication()` API takes no direct parameters, but subclasses can call protected methods to inspect the challenge context. Certain fields such as host, URL, or site may be `null` when unavailable. Do not write code assuming they are always non-null.
 
-`HttpClient.Builder.authenticator(auth)` giúp **client cụ thể** dùng authenticator đó. Java cũng có `Authenticator.setDefault(...)` ở cấp JVM nhưng không cần dùng cho tình huống này: cấu hình **per-client** rõ ràng hơn, tránh bất ngờ ảnh hưởng các kết nối khác trong tiến trình.
+`HttpClient.Builder.authenticator(auth)` lets a **specific client** use that authenticator. Java also has JVM-wide `Authenticator.setDefault(...)`, which is unnecessary here: **per-client** configuration is clearer and avoids unexpectedly affecting other connections in the process.
 
-### `PasswordAuthentication` và password dạng `char[]`
+### `PasswordAuthentication` and `char[]` passwords
 
-`PasswordAuthentication` mang username và password dưới dạng mảng ký tự:
+`PasswordAuthentication` holds username and password as a character array:
 
 ```java
 PasswordAuthentication credential =
@@ -156,20 +156,20 @@ PasswordAuthentication credential =
                 "lesson-pass".toCharArray());
 ```
 
-Đây chỉ là credential **giả dùng cho bài test**. Trong production:
+These are only **synthetic credentials for testing**. In production:
 
-- Không hard-code mật khẩu thật trong source, test artifact, command line hoặc URL.
-- Tải credential từ secret manager, nguồn cấu hình bảo vệ hoặc cơ chế cấp token được phê duyệt.
-- Chỉ cấp credential đúng host/proxy/realm và quyền tối thiểu.
-- Không in username/password, `Authorization`, `Proxy-Authorization` hoặc request body chứa secret vào log.
-- Bảo vệ, rotate và thu hồi secret theo chính sách. Dùng `char[]` có thể hỗ trợ kiểm soát một số bản sao trong bộ nhớ, nhưng **không bảo đảm secret không từng được copy** vào đối tượng/runtime khác.
+- Never hard-code real passwords in source code, test artifacts, command lines, or URLs.
+- Load credentials from a secret manager, protected configuration source, or approved token-issuance mechanism.
+- Issue credentials only for the exact host/proxy/realm and with least privilege.
+- Never print username/password, `Authorization`, `Proxy-Authorization`, or request bodies containing secrets into logs.
+- Protect, rotate, and revoke secrets per policy. Using `char[]` can help control some copies in memory, though it **does not guarantee the secret was never copied** into other objects or runtime structures.
 
-## 4. Viết authenticator có kiểm tra đúng phạm vi
+## 4. Writing an authenticator with proper scope checks
 
-Sai lầm nguy hiểm là **trả cùng một username/password cho mọi challenge**:
+A dangerous mistake is **returning the same username/password for every challenge**:
 
 ```java
-// KHÔNG NÊN dùng cho nhiều endpoint hoặc proxy không tin cậy.
+// DO NOT use across multiple endpoints or untrusted proxies.
 Authenticator tooBroad = new Authenticator() {
     @Override
     protected PasswordAuthentication getPasswordAuthentication() {
@@ -178,18 +178,18 @@ Authenticator tooBroad = new Authenticator() {
 };
 ```
 
-Đây là code **minh họa bên trong phương thức** với `user`/`password` đã khai báo. Nó không xác minh nguồn yêu cầu credential. Nếu client đi qua redirect hoặc proxy bất ngờ, chính sách cấp credential quá rộng có thể gây lộ secret.
+This is an **illustrative snippet inside a method** with `user`/`password` already declared. It does not verify the source requesting credentials. If the client encounters an unexpected redirect or proxy, an overly broad credential policy can leak secrets.
 
-Thay vào đó, kiểm tra ít nhất:
+Instead, check at least:
 
-1. `getRequestorType()` có phải `SERVER` hay `PROXY` đúng như mong đợi?
-2. `getRequestingHost()` có nằm trong allowlist chính xác? Với một endpoint bảo vệ tốt nhất so sánh hostname literal dự kiến.
-3. `getRequestingPort()` có đúng port đã cấu hình?
-4. `getRequestingScheme()` có thuộc scheme được ứng dụng hỗ trợ, ví dụ `Basic`?
-5. `getRequestingPrompt()` (realm) có nằm trong phạm vi được chấp nhận nếu API công bố realm?
-6. URI scheme/transport có đúng chính sách an toàn, đặc biệt **HTTPS** khi gửi Basic trên Internet?
+1. Is `getRequestorType()` `SERVER` or `PROXY` as expected?
+2. Is `getRequestingHost()` in the exact allowlist? For a protected endpoint, it is best to compare against the expected literal hostname.
+3. Does `getRequestingPort()` match the configured port?
+4. Is `getRequestingScheme()` an application-supported scheme, such as `Basic`?
+5. Is `getRequestingPrompt()` (realm) within the accepted scope if the API advertises a realm?
+6. Do the URI scheme/transport meet security policy, especially **HTTPS** when sending Basic over the Internet?
 
-Ví dụ có kiểm tra scope:
+Example with scope checks:
 
 ```java
 static final class ScopedAuthenticator extends Authenticator {
@@ -231,59 +231,59 @@ static final class ScopedAuthenticator extends Authenticator {
 }
 ```
 
-Đây là **class hỗ trợ** đặt trong chương trình đã import `java.net.Authenticator` và `java.net.PasswordAuthentication`. Khi dùng thực tế, khởi tạo với secret từ nguồn an toàn, quản lý vòng đời/xóa bản sao theo chính sách và giới hạn client chỉ gửi đến endpoint được phép. Ví dụ ở đây tập trung vào phân quyền callback, không triển khai secret manager.
+This is a **helper class** placed in a program importing `java.net.Authenticator` and `java.net.PasswordAuthentication`. In real usage, initialize it with secrets from a secure source, manage lifecycle/clearing copies per policy, and restrict the client to send only to allowed endpoints. This example focuses on callback scoping and does not implement a secret manager.
 
-**Lưu ý:** kiểm tra host/port/realm trong callback là một lớp phòng vệ, **không thay thế** validate URL đầu vào, kiểm soát redirect, xác minh TLS certificate, chính sách proxy và quản lý secret. Authentication scheme `Basic` không cung cấp khả năng "mã hóa secret" riêng.
+**Note:** checking host/port/realm inside the callback is one layer of defense; **it does not replace** input URL validation, redirect control, TLS certificate verification, proxy policy, or secret management. The `Basic` authentication scheme provides no inherent "secret encryption".
 
-## 5. Khi nào callback được gọi? Basic là cơ chế phản hồi challenge
+## 5. When is the callback invoked? Basic is a challenge-response mechanism
 
-Với Basic authentication:
+With Basic authentication:
 
 ```http
 HTTP/1.1 401 Unauthorized
 WWW-Authenticate: Basic realm="demo"
 ```
 
-HTTP Client có thể nhận challenge và hỏi `Authenticator` để lấy credential. Với JDK HTTP Client tích hợp, đường xử lý tự động này hướng tới HTTP Basic authentication; **không nên giả định `Authenticator` hiểu mọi scheme**, đặc biệt Digest/NTLM/Kerberos/OAuth2/JWT/Bearer nếu chưa đối chiếu khả năng của implementation và yêu cầu của server.
+The HTTP Client can receive the challenge and query `Authenticator` for credentials. With the JDK's built-in HTTP Client, this automatic path targets HTTP Basic authentication; **do not assume `Authenticator` understands every scheme**, especially Digest/NTLM/Kerberos/OAuth2/JWT/Bearer, without checking implementation capabilities and server requirements.
 
-Trong Java SE 26, implementation note của `HttpClient.Builder.authenticator` nêu rõ hiện tại implementation tích hợp hỗ trợ HTTP **Basic**. Khi API yêu cầu cơ chế khác, nên dùng trình xác thực/SDK chuyên dụng phù hợp hoặc tự xây `Authorization` theo giao thức đã thống nhất; không mong một callback `PasswordAuthentication` tự biến mật khẩu thành OAuth token.
+In Java SE 26, the implementation note on `HttpClient.Builder.authenticator` states that the built-in implementation currently supports HTTP **Basic**. When an API requires another mechanism, use a dedicated authenticator/SDK or build `Authorization` manually per the agreed protocol; do not expect a `PasswordAuthentication` callback to turn a password into an OAuth token.
 
-### Basic header thực chất chứa gì?
+### What does the Basic header actually contain?
 
-Theo RFC 7617, với tài khoản `lesson-user` và password `lesson-pass` chỉ chứa ASCII, giá trị chứng thực Basic là:
+Per RFC 7617, with ASCII-only account `lesson-user` and password `lesson-pass`, the Basic credential value is:
 
 ```text
 Base64(ASCII("lesson-user:lesson-pass"))
 ```
 
-Request header tương ứng:
+Corresponding request header:
 
 ```http
 Authorization: Basic <base64-of-username-colon-password>
 ```
 
-**Base64 là mã hóa biểu diễn, không phải encryption.** Người nhận hoặc người quan sát được header có thể giải Base64 trở lại user/password. Vì thế:
+**Base64 is representation encoding, not encryption.** Anyone receiving or observing the header can Base64-decode it back into username/password. Therefore:
 
-- Trong production, dùng **HTTPS** với xác minh chứng chỉ TLS đầy đủ; không gửi Basic qua HTTP thuần trên mạng không tin cậy.
-- Không ghi header Authorization vào log, telemetry hay lỗi exception công khai.
-- Tránh Basic credential có phạm vi quá rộng. Một user/password dùng cho nhiều hệ thống làm tăng phạm vi thiệt hại nếu lộ.
-- Với username/password chứa ký tự không phải ASCII, charset của Basic cần được xác định theo khả năng và contract phía server (RFC 7617 có tham số `charset`); không tự giả định mọi bên hiểu Unicode giống nhau. Ví dụ chương trình dùng ASCII để kết quả có thể kiểm thử ổn định.
+- In production, use **HTTPS** with full TLS certificate verification; never send Basic over plain HTTP on untrusted networks.
+- Never write Authorization headers to logs, telemetry, or public exception messages.
+- Avoid overly broad Basic credentials. One user/password reused across many systems increases blast radius if leaked.
+- For usernames/passwords containing non-ASCII characters, the Basic charset must match server capability and contract (RFC 7617 defines a `charset` parameter); do not assume every party interprets Unicode identically. The example program uses ASCII for deterministic test results.
 
-Sử dụng `Authenticator` cho Basic giúp HTTP Client xử lý nhiều chi tiết challenge/retry. Tuy nhiên, phải xem đây là authentication theo **credential được cấp trong một scope**, không phải một cơ chế session hoặc token rotation đầy đủ.
+Using `Authenticator` for Basic lets the HTTP Client handle many challenge/retry details. Still, treat it as **scope-bound credential** authentication, not a full session or token-rotation mechanism.
 
-## 6. Chương trình Java 11+ hoàn chỉnh: server Basic authentication và client có Authenticator
+## 6. Complete Java 11+ program: Basic authentication server and client with Authenticator
 
-Chương trình sau mô phỏng **HTTP server ở loopback** (`127.0.0.1`), **không truy cập Internet**. Dùng `com.sun.net.httpserver.HttpServer` từ module JDK `jdk.httpserver` chỉ làm fixture kiểm thử; không dùng server này như một production authentication service.
+The following program simulates an **HTTP server on loopback** (`127.0.0.1`), **making no Internet calls**. It uses `com.sun.net.httpserver.HttpServer` from the JDK `jdk.httpserver` module solely as a test fixture; do not use this server as a production authentication service.
 
-Các endpoint:
+Endpoints:
 
-- `/secure`: yêu cầu `Authorization: Basic ...` hợp lệ; nếu không có/không đúng thì trả `401` và `WWW-Authenticate: Basic realm="demo"`.
-- `/public`: trả `200` không yêu cầu xác thực.
-- `/forbidden`: trả `403` không yêu cầu authentication mới.
+- `/secure`: requires valid `Authorization: Basic ...`; if absent or wrong, returns `401` and `WWW-Authenticate: Basic realm="demo"`.
+- `/public`: returns `200` without authentication.
+- `/forbidden`: returns `403` without requesting new authentication.
 
-Test sẽ xác minh: thiếu credentials, Basic challenge qua scoped authenticator, request public, header Authorization được đặt thủ công và `403`.
+The test verifies: missing credentials, Basic challenge via scoped authenticator, public request, manually set Authorization header, and `403`.
 
-Lưu toàn bộ chương trình thành **`HttpAuthenticatorDemo.java`**:
+Save the full program as **`HttpAuthenticatorDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -302,7 +302,7 @@ import java.util.Base64;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class HttpAuthenticatorDemo {
-    // Chỉ là credential GIẢ của server chạy tại loopback.
+    // SYNTHETIC credentials only for the server running on loopback.
     private static final String GOOD_TOKEN = "Basic " +
             Base64.getEncoder().encodeToString(
                     "lesson-user:lesson-pass".getBytes(
@@ -381,7 +381,7 @@ public class HttpAuthenticatorDemo {
                     .GET()
                     .build();
 
-            // Client không có authenticator: nhận 401.
+            // Client without authenticator: receives 401.
             HttpClient noCredentials = HttpClient.newBuilder()
                     .proxy(HttpClient.Builder.NO_PROXY)
                     .build();
@@ -394,8 +394,8 @@ public class HttpAuthenticatorDemo {
             System.out.println(
                     "withoutAuth=" + initial.statusCode());
 
-            // Authenticator chỉ cấp password cho server loopback,
-            // đúng port, đúng Basic realm.
+            // Authenticator issues password only for loopback server,
+            // exact port, exact Basic realm.
             ScopedAuthenticator auth =
                     new ScopedAuthenticator(port);
 
@@ -416,7 +416,7 @@ public class HttpAuthenticatorDemo {
             System.out.println(
                     "callbacks=" + auth.callbacks.get());
 
-            // Endpoint public không cần challenge mới.
+            // Public endpoint does not need a new challenge.
             HttpResponse<String> publicResult = client.send(
                     HttpRequest.newBuilder(base.resolve("public"))
                             .GET()
@@ -427,7 +427,7 @@ public class HttpAuthenticatorDemo {
             System.out.println(
                     "publicStatus=" + publicResult.statusCode());
 
-            // Gắn sẵn Authorization SAI trên request cụ thể.
+            // Pre-attach WRONG Authorization on a specific request.
             String wrongValue = "Basic " +
                     Base64.getEncoder().encodeToString(
                             "lesson-user:wrong".getBytes(
@@ -468,14 +468,14 @@ public class HttpAuthenticatorDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 11 hoặc mới hơn:
+Compile and run with JDK 11 or newer:
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver HttpAuthenticatorDemo.java
 java --add-modules jdk.httpserver HttpAuthenticatorDemo
 ```
 
-**Stdout được kiểm chứng bằng biên dịch `--release 11` và chạy thực tế:**
+**Stdout verified by `--release 11` compilation and actual execution:**
 
 ```text
 withoutAuth=401
@@ -489,31 +489,31 @@ forbiddenStatus=403
 protectedRequests=4
 ```
 
-### Phân tích kết quả
+### Result analysis
 
-1. `withoutAuth=401`: server yêu cầu Basic authentication; client không cung cấp credential nên giữ response `401`.
-2. `withAuth=200` và `body=PRIVATE_DATA`: client có `Authenticator` đáp ứng challenge và nhận được dữ liệu được bảo vệ.
-3. `callbacks=1`: trong **lần chạy thử này**, callback được gọi một lần cho challenge phù hợp. Không dựa vào con số này để khẳng định mọi implementation/connection luôn callback đúng một lần.
-4. `publicStatus=200`: endpoint public trả response bình thường; không cần challenge thêm.
-5. `manualWrongStatus=401` và `callbacksAfterManual=1`: request có **`Authorization` đặt sẵn**. Implementation tích hợp dùng header đó và không gọi lại authenticator để "sửa hộ" thông tin không hợp lệ.
-6. `forbiddenStatus=403`: server từ chối theo policy; không có tự động chuyển thành một challenge Basic.
-7. `protectedRequests=4`: server đã thấy bốn request `/secure` trong kịch bản: request thiếu credential, lượt thử/challenge từ client có authenticator và request đặt thủ công header sai. Giá trị này mô tả **fixture cụ thể**, không phải hợp đồng số lần retry của mọi HTTP client.
+1. `withoutAuth=401`: the server requires Basic authentication; the client supplies no credentials and thus keeps the `401` response.
+2. `withAuth=200` and `body=PRIVATE_DATA`: the client with `Authenticator` answers the challenge and receives the protected data.
+3. `callbacks=1`: in **this test run**, the callback was invoked once for the matching challenge. Do not rely on this count to claim every implementation/connection always invokes the callback exactly once.
+4. `publicStatus=200`: the public endpoint returns normally; no additional challenge is needed.
+5. `manualWrongStatus=401` and `callbacksAfterManual=1`: the request had a **pre-set `Authorization` header**. The built-in implementation uses that header and does not call the authenticator again to "fix" the invalid credentials.
+6. `forbiddenStatus=403`: the server refuses by policy; there is no automatic conversion into a Basic challenge.
+7. `protectedRequests=4`: the server observed four requests to `/secure` in the scenario: the request missing credentials, the challenge/attempt from the client with the authenticator, and the request with the manually set wrong header. This value describes **this specific fixture**, not a retry-count contract across all HTTP clients.
 
-### Vì sao ví dụ dùng HTTP thay vì HTTPS?
+### Why does the example use HTTP instead of HTTPS?
 
-Vì server chạy trên **loopback của máy test**, sử dụng một tài khoản/mật khẩu giả chỉ để tái hiện quá trình challenge. **Tuyệt đối không sao chép `http://...` cùng Basic credential cho môi trường production.** Với server thực, hãy dùng HTTPS, hostname đã xác thực và quy tắc TLS được hệ thống chấp nhận. Chương trình không xuất credential ra stdout; các header Basic chỉ được so sánh bên trong server nội bộ.
+Because the server runs on **the test machine's loopback**, using synthetic username/password credentials solely to reproduce the challenge flow. **Never copy `http://...` with Basic credentials into production.** With real servers, use HTTPS, verified hostnames, and system-accepted TLS rules. The program prints no credentials to stdout; Basic headers are compared strictly inside the local server.
 
-## 7. Request tự đặt `Authorization` có dùng callback không?
+## 7. Does a request with a manually set `Authorization` use the callback?
 
-Với implementation `HttpClient` tích hợp của JDK hiện hành, Javadoc `HttpClient.Builder.authenticator` nêu:
+For the current JDK built-in `HttpClient` implementation, the `HttpClient.Builder.authenticator` Javadoc notes:
 
-- Nếu request đã có `Authorization`, **giá trị header đó được sử dụng** cho xác thực tương ứng; `Authenticator` không được gọi để cung cấp credential thay thế cho request đó.
-- Nếu request đã có `Proxy-Authorization`, cách xử lý tương tự áp dụng cho xác thực proxy tương ứng.
-- Khi header được đặt sẵn mà server/proxy từ chối, lỗi xác thực được trả về ứng dụng; client không tự sửa header rồi retry qua authenticator.
+- If a request already has `Authorization`, **that header value is used** for the corresponding authentication; `Authenticator` is not called to provide replacement credentials for that request.
+- If a request already has `Proxy-Authorization`, similar handling applies to the corresponding proxy authentication.
+- When a pre-set header is rejected by the server/proxy, the authentication failure is returned to the application; the client does not automatically rewrite the header and retry via the authenticator.
 
-Vì vậy, đừng trộn lẫn hai mô hình một cách thiếu chủ đích:
+Therefore, do not mix the two models unintentionally:
 
-**Mô hình A — HTTP Basic challenge qua Authenticator:**
+**Model A — HTTP Basic challenge via Authenticator:**
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -523,10 +523,10 @@ HttpClient client = HttpClient.newBuilder()
 HttpRequest request = HttpRequest.newBuilder(targetUri)
         .GET()
         .build();
-// Không đặt Authorization thủ công cho request này.
+// Do not manually set Authorization for this request.
 ```
 
-**Mô hình B — chủ động đặt Authorization theo API contract:**
+**Model B — proactively setting Authorization per API contract:**
 
 ```java
 String accessToken = obtainAccessTokenSecurely();
@@ -537,11 +537,11 @@ HttpRequest request = HttpRequest.newBuilder(targetUri)
         .build();
 ```
 
-Mô hình B dùng ký hiệu `obtainAccessTokenSecurely()` là **hàm của ứng dụng**, không phải Java API có sẵn; đoạn code có tính minh họa. Trong production, token phải đến từ một token provider/SDK hoặc nguồn bí mật đáng tin; refresh, scope và thời điểm hết hạn được xử lý theo giao thức.
+Model B uses `obtainAccessTokenSecurely()` as an **application-defined function**, not a built-in Java API; the snippet is illustrative. In production, the token must come from a token provider/SDK or trusted secret source; refresh, scopes, and expiration are handled per protocol.
 
-Đối với Bearer token, **`Authenticator` không phải nơi tự động xin/refresh OAuth2 access token**. `Bearer` và `Basic` là hai authentication scheme khác nhau. OAuth2/OpenID Connect còn liên quan cấp token, audience, scopes, refresh, expiration và có thể proof-of-possession; `PasswordAuthentication` không cung cấp các chức năng đó.
+For Bearer tokens, **`Authenticator` is not the place to automatically request/refresh OAuth2 access tokens**. `Bearer` and `Basic` are different authentication schemes. OAuth2/OpenID Connect also involve token issuance, audience, scopes, refresh, expiration, and potentially proof-of-possession; `PasswordAuthentication` provides none of those capabilities.
 
-### Ví dụ Bearer header với nguồn cấu hình bảo vệ
+### Example Bearer header from a protected configuration source
 
 ```java
 import java.net.URI;
@@ -560,43 +560,43 @@ HttpRequest bearerRequest = HttpRequest.newBuilder(
         .build();
 ```
 
-Đây là **đoạn trong phương thức**, không gửi request tới URL giả. Environment variable là một **ví dụ nguồn cấu hình**; khi có secret manager hoặc workload identity được tổ chức phê duyệt, ưu tiên chúng. Không in `token` hoặc request headers vào log; kiểm soát thời hạn hiệu lực, audience, host và redirects.
+This is a **snippet inside a method**, sending no request to the placeholder URL. An environment variable is one **example configuration source**; prefer a secret manager or organization-approved workload identity when available. Do not print `token` or request headers to logs; enforce expiration, audience, host, and redirect controls.
 
-## 8. Lấy thông tin context trong `getPasswordAuthentication()`
+## 8. Reading context information inside `getPasswordAuthentication()`
 
-Một `Authenticator` có thể xử lý nhiều challenge khác nhau. Các phương thức sau hữu ích để quyết định **có trả credential hay không**:
+An `Authenticator` may handle different challenges. The following methods help decide **whether to return credentials**:
 
-| Method | Ý nghĩa thực hành | Ràng buộc |
+| Method | Practical meaning | Constraint |
 | --- | --- | --- |
-| `getRequestorType()` | `SERVER` hoặc `PROXY` | Không dùng cùng credential cho mọi type |
-| `getRequestingHost()` | Host yêu cầu xác thực | Có thể `null`, dùng allowlist |
-| `getRequestingPort()` | Port kết nối đang cần xác thực | Kiểm tra đúng service/proxy port |
-| `getRequestingProtocol()` | Protocol yêu cầu kết nối, thường HTTP/HTTPS | Không nhầm với auth scheme |
-| `getRequestingScheme()` | Authentication scheme, ví dụ `Basic` | Case-insensitive khi so sánh tên scheme |
-| `getRequestingPrompt()` | Prompt/realm từ challenge | Kiểm tra realm nếu áp dụng |
-| `getRequestingURL()` | URL liên quan đến yêu cầu xác thực | Có thể `null` theo context; không tự xem là origin đã được tin cậy |
-| `getRequestingSite()` | `InetAddress` nếu có | Có thể `null`; đừng dựa độc quyền vào reverse DNS |
+| `getRequestorType()` | `SERVER` or `PROXY` | Do not use the same credentials for every type |
+| `getRequestingHost()` | Host requesting authentication | Can be `null`; use an allowlist |
+| `getRequestingPort()` | Connection port needing authentication | Check exact service/proxy port |
+| `getRequestingProtocol()` | Connection protocol requested, typically HTTP/HTTPS | Do not confuse with auth scheme |
+| `getRequestingScheme()` | Authentication scheme, e.g., `Basic` | Compare scheme name case-insensitively |
+| `getRequestingPrompt()` | Prompt/realm from the challenge | Check realm if applicable |
+| `getRequestingURL()` | URL associated with the authentication request | Can be `null` depending on context; do not treat as already-trusted origin |
+| `getRequestingSite()` | `InetAddress` if available | Can be `null`; do not rely solely on reverse DNS |
 
-### Phân biệt "protocol" với "authentication scheme"
+### Distinguishing "protocol" from "authentication scheme"
 
-Giả sử truy cập `https://api.example.com/private` và server yêu cầu `Basic`:
+Suppose accessing `https://api.example.com/private` and the server asks for `Basic`:
 
-- `getRequestingProtocol()` cho biết protocol của kết nối, thường `https`.
-- `getRequestingScheme()` cho biết **HTTP authentication scheme**, ví dụ `basic`.
-- `getRequestingPrompt()` có thể mang realm, ví dụ `"api"`.
+- `getRequestingProtocol()` indicates the connection protocol, typically `https`.
+- `getRequestingScheme()` indicates the **HTTP authentication scheme**, e.g., `basic`.
+- `getRequestingPrompt()` may carry the realm, e.g., `"api"`.
 
-Đừng viết:
+Do not write:
 
 ```java
-// SAI: Basic là authentication scheme, không phải URI scheme.
+// WRONG: Basic is the authentication scheme, not the URI scheme.
 // "https".equalsIgnoreCase(getRequestingScheme())
 ```
 
-Nếu ứng dụng cần bảo đảm transport là HTTPS, hãy xác thực **request URI/target policy** trước khi gửi, đồng thời kiểm tra context callback phù hợp. Việc thấy `Basic` không chứng minh TLS đang hoạt động.
+If the application needs to guarantee the transport is HTTPS, validate the **request URI/target policy** before sending, while checking the appropriate callback context. Seeing `Basic` does not prove TLS is active.
 
-### Trả `null` khi không đúng scope
+### Returning `null` when out of scope
 
-Đây là lựa chọn an toàn:
+This is the safe choice:
 
 ```java
 @Override
@@ -610,11 +610,11 @@ protected PasswordAuthentication getPasswordAuthentication() {
 }
 ```
 
-Đoạn này **chưa đủ** cho một hệ thống thực nếu chưa kiểm tra thêm port, scheme, realm, URL và redirect policy; nó minh họa nguyên tắc **không tự động cấp secret cho yêu cầu ngoài allowlist**. Khi một host có nhiều realm hoặc môi trường, việc scope theo mỗi host đơn thuần là quá rộng.
+This snippet is **not sufficient** for a real system without also checking port, scheme, realm, URL, and redirect policy; it illustrates the principle of **never automatically issuing secrets to requests outside the allowlist**. When a host serves multiple realms or environments, scoping solely by host is too broad.
 
-## 9. Cấu hình proxy và credential của proxy khác credential của server
+## 9. Proxy configuration and keeping proxy credentials separate from server credentials
 
-Đối với ứng dụng doanh nghiệp đi qua proxy, dùng `HttpClient.Builder.proxy(ProxySelector)`. Ví dụ kết hợp authenticator theo proxy:
+For enterprise applications going through a proxy, use `HttpClient.Builder.proxy(ProxySelector)`. Example combining a proxy-scoped authenticator:
 
 ```java
 import java.net.Authenticator;
@@ -654,44 +654,44 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là **mã minh họa**, chỉ hoạt động khi thực sự có proxy với authentication scheme tương thích; không có stdout cố định. Secret trong env chỉ là một phương án đơn giản để thể hiện nguồn cấu hình bên ngoài source.
+This is **illustrative code** that only works when an actual proxy with a compatible authentication scheme exists; there is no fixed stdout. Secrets in env are just a simple option to represent an external configuration source outside source code.
 
-**Những giới hạn cần nhớ:**
+**Limits to remember:**
 
-- `ProxySelector` quyết định proxy nào sử dụng; `Authenticator` quyết định credential khi challenge phù hợp.
-- Khi gọi origin server, challenge từ server phải được phân biệt với challenge từ proxy.
-- Trên HTTPS có proxy, giao thức CONNECT/tunnel và cấu hình JDK có thể hạn chế một số authentication scheme. Không vô hiệu hóa chính sách bảo vệ Basic qua tunnel một cách tùy tiện chỉ để "làm cho 407 biến mất".
-- Nếu proxy yêu cầu Kerberos/Negotiate, NTLM hoặc scheme khác, đừng mặc định `HttpClient.Builder.authenticator` tích hợp hỗ trợ đủ. Cần kiểm tra support chính xác của JDK/deployment và chọn giải pháp phù hợp.
-- Proxy là thành phần cơ sở hạ tầng có mức tin cậy riêng. Credential của proxy **không nên** được gửi qua `Authorization` cho origin server.
+- `ProxySelector` decides which proxy to use; `Authenticator` decides credentials when a matching challenge occurs.
+- When calling an origin server, server challenges must be distinguished from proxy challenges.
+- For HTTPS through a proxy, the CONNECT/tunnel protocol and JDK configuration can restrict certain authentication schemes. Do not arbitrarily disable JDK safeguards for Basic over tunnels just to "make 407 go away".
+- If the proxy requires Kerberos/Negotiate, NTLM, or another scheme, do not assume the built-in `HttpClient.Builder.authenticator` supports all of them. Check the exact JDK/deployment support and choose an appropriate solution.
+- A proxy is an infrastructure component with its own trust level. Proxy credentials **must not** be sent via `Authorization` to an origin server.
 
-## 10. Authentication và SSL/TLS: bảo mật credential trên đường truyền
+## 10. Authentication and SSL/TLS: protecting credentials in transit
 
-Bản thân Basic authentication **không mã hóa** user/password. Nó chỉ đặt `username:password` vào chuỗi Base64, có thể giải được.
+Basic authentication itself **does not encrypt** username/password. It only places `username:password` into a Base64 string, which is decodable.
 
-Một cấu hình request Internet cần:
+An Internet request configuration requires:
 
-1. URI dùng `https://`, không thay bằng `http://` vì "đã có Basic auth".
-2. TLS trust store/chứng chỉ được cấu hình đúng; không tắt hostname verification hoặc chấp nhận mọi certificate.
-3. Không gửi credential cho hostname ngoài allowlist, kể cả sau redirect hoặc thay đổi DNS/proxy.
-4. Chỉ cấp scope credential tối thiểu, rotate và revoke khi cần.
-5. Không lưu secret trong URL như `https://user:pass@host` hoặc query parameters.
-6. Không tự tin rằng mask một vài ký tự trong log đã loại bỏ rủi ro: HTTP headers, tracing, dumps và exception cũng cần kiểm soát.
+1. URIs using `https://`, never falling back to `http://` because "Basic auth is already used".
+2. Properly configured TLS trust store/certificates; never disable hostname verification or accept all certificates.
+3. Never sending credentials to hostnames outside the allowlist, even after redirects or DNS/proxy changes.
+4. Issuing credentials with minimal scope, rotating and revoking when needed.
+5. Never storing secrets in URLs like `https://user:pass@host` or query parameters.
+6. Never assuming masking a few characters in logs eliminates risk: HTTP headers, tracing, dumps, and exceptions must also be controlled.
 
-**Không lẫn `Authenticator` với mutual TLS (mTLS).** mTLS dùng certificate/keypair tại tầng TLS, được cấu hình qua `SSLContext`/key manager theo thiết kế hệ thống. `Authenticator`/`PasswordAuthentication` xử lý HTTP credential challenge, không cung cấp client certificate. Một API có thể yêu cầu mTLS **và** HTTP Authorization cùng lúc.
+**Do not confuse `Authenticator` with mutual TLS (mTLS).** mTLS uses a certificate/keypair at the TLS layer, configured through `SSLContext`/key managers per system design. `Authenticator`/`PasswordAuthentication` handles HTTP credential challenges and does not provide a client certificate. An API may require both mTLS **and** HTTP Authorization simultaneously.
 
-### Redirect và nguy cơ gửi credential tới host ngoài ý muốn
+### Redirects and the risk of sending credentials to unintended hosts
 
-`HttpClient` có chính sách follow redirects qua builder. Khi bật redirect, hãy đánh giá endpoint nào được phép nhận credential, đặc biệt khi chuyển host hoặc giảm mức bảo mật từ HTTPS sang HTTP.
+`HttpClient` has a redirect-following policy on the builder. When redirects are enabled, evaluate which endpoints are permitted to receive credentials, especially when switching hosts or downgrading from HTTPS to HTTP.
 
-Không chỉ dựa vào callback `getRequestingHost()` để chứng minh mọi request đích cuối cùng đều an toàn: ứng dụng vẫn phải kiểm tra URL đầu vào, URL sau redirects theo chính sách, proxy, và khả năng lộ credential khi sử dụng header `Authorization` đặt sẵn. Với token nhạy cảm, không tự động follow redirect sang origin không tin cậy.
+Do not rely solely on the `getRequestingHost()` callback to prove every final target request is safe: the application must still validate input URLs, post-redirect URLs per policy, proxies, and the risk of exposing credentials when using a pre-set `Authorization` header. With sensitive tokens, do not automatically follow redirects to untrusted origins.
 
 ### Credential rotation
 
-Nếu credential thay đổi, một `Authenticator` chứa mật khẩu cố định có thể tiếp tục dùng bản cũ. Thiết kế production nên hỗ trợ lấy secret phiên bản hiện hành hoặc tái tạo client/authenticator theo vòng đời được kiểm soát. Không ghi credential vào singleton toàn cục theo cách khó rotate và khó kiểm soát môi trường.
+If credentials change, an `Authenticator` holding a fixed password may keep using the old one. Production designs should support fetching the current secret version or recreating the client/authenticator under a controlled lifecycle. Do not embed credentials in a global singleton in a way that makes rotation and environment isolation difficult.
 
-## 11. Kiểm soát lỗi: callback không thay cho kiểm tra HTTP response
+## 11. Error handling: the callback does not replace HTTP response checks
 
-`Authenticator` chỉ giải quyết phần **cấp credential khi được yêu cầu**. Sau khi `send` hoàn thành, code vẫn cần kiểm tra:
+`Authenticator` only solves **supplying credentials when asked**. After `send` completes, code still needs to check:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -701,33 +701,33 @@ HttpResponse<String> response = client.send(
 
 switch (response.statusCode()) {
     case 200:
-        // Body hợp lệ theo contract API.
+        // Valid body per API contract.
         break;
     case 401:
-        // Credential thiếu/sai/hết hiệu lực hoặc challenge không xử lý được.
+        // Missing/wrong/expired credentials or unhandled challenge.
         break;
     case 403:
-        // Quyền hoặc policy không cho phép.
+        // Permissions or policy disallowed.
         break;
     case 407:
-        // Proxy yêu cầu xác thực.
+        // Proxy requires authentication.
         break;
     default:
-        // Xử lý theo endpoint: 204, redirect, 429, 5xx...
+        // Handle per endpoint: 204, redirect, 429, 5xx, etc.
 }
 ```
 
-Đây là **đoạn minh họa trong một phương thức** với `client` và `request` đã được khai báo; nội dung các nhánh phải theo business contract. Đặc biệt:
+This is an **illustrative snippet inside a method** with `client` and `request` already declared; branch behavior must match the business contract. In particular:
 
-- Không coi mọi `2xx` đều có body văn bản. `204 No Content` có thể là thành công hợp lệ.
-- Không retry mật khẩu vô hạn nếu liên tục nhận `401`; dễ gây lock tài khoản hoặc rate-limit.
-- Không coi `403` là yêu cầu thay password mới. Kiểm tra scopes/roles/policy với người quản lý API.
-- Một `IOException`, `HttpTimeoutException` hay lỗi TLS không đồng nghĩa password sai; phải xử lý transport riêng.
-- Với `sendAsync`, lỗi transport/timeout có thể làm future hoàn thành exceptionally; còn một HTTP `401` có thể vẫn được biểu diễn bằng `HttpResponse` sau khi client xử lý challenge theo khả năng. Kiểm tra status ở stage xử lý kết quả.
+- Do not assume every `2xx` has a text body. `204 No Content` can be a valid success.
+- Do not retry passwords infinitely on repeated `401` responses; this risks account lockout or rate-limiting.
+- Do not treat `403` as a prompt to swap in a new password. Check scopes/roles/policies with the API owner.
+- An `IOException`, `HttpTimeoutException`, or TLS error does not mean the password is wrong; handle transport errors separately.
+- With `sendAsync`, transport/timeout failures can complete the future exceptionally; whereas an HTTP `401` can still be represented as an `HttpResponse` after the client handles the challenge as supported. Check status in the result-handling stage.
 
-### `sendAsync` với `Authenticator`
+### `sendAsync` with `Authenticator`
 
-Cấu hình authenticator trên **HttpClient**, sau đó vẫn dùng async bình thường:
+Configure the authenticator on **`HttpClient`**, then use async normally:
 
 ```java
 CompletableFuture<HttpResponse<String>> future =
@@ -744,79 +744,49 @@ CompletableFuture<String> body = future.thenApply(resp -> {
 });
 ```
 
-Đây là **code minh họa** với các biến `client`, `request` và import `CompletableFuture` đã có. `Authenticator` có thể được hỏi trong quá trình xử lý async authentication; callback không nên làm network I/O nặng, in secret ra console hoặc phụ thuộc UI thread.
+This is **illustrative code** assuming `client`, `request`, and `CompletableFuture` import. `Authenticator` may be queried during async authentication handling; the callback should not perform heavy network I/O, print secrets to console, or depend on a UI thread.
 
-### Proxy/server challenge sai hoặc thiếu header
+### Malformed or missing server/proxy challenges
 
-Response `401` mà thiếu hoặc có `WWW-Authenticate` không được client hỗ trợ có thể không kích hoạt callback phù hợp. Tương tự `407` mà proxy không gửi `Proxy-Authenticate` hợp lệ không đảm bảo được xử lý chỉ nhờ cấu hình authenticator.
+A `401` response missing `WWW-Authenticate` or carrying an unsupported scheme may not trigger the expected callback. Likewise, a `407` from a proxy without a valid `Proxy-Authenticate` is not guaranteed to be handled merely by configuring an authenticator.
 
-Đừng giải quyết bằng cách tự động gắn Basic header lên **mọi request**. Hãy đối chiếu response status/challenge thực tế, cấu hình client, allowlist, scheme được hỗ trợ, proxy và TLS.
+Do not solve this by automatically attaching a Basic header to **every request**. Instead, verify the actual response status/challenge, client configuration, allowlist, supported schemes, proxy, and TLS.
 
-## 12. Quy trình thiết lập thực tế cho một HTTP API có Basic auth
+## 12. Practical setup workflow for an HTTP API using Basic auth
 
-Giả sử hệ thống đã có endpoint HTTPS và credential trong một nguồn bí mật được cấu hình an toàn.
+Suppose the system already has an HTTPS endpoint and credentials in a securely configured secret source.
 
-**Bước 1 — Kiểm tra contract xác thực của API.** Endpoint dùng Basic, Bearer, mTLS hay ký yêu cầu? `Authenticator` hợp với challenge Basic được hỗ trợ; Bearer token nên dùng token provider và `Authorization` riêng.
+1. Verify the API contract requires HTTP Basic (not Bearer, mTLS, or HMAC).
+2. Confirm the endpoint uses `https://` and valid TLS certificates; never disable certificate checks.
+3. Build a scoped `Authenticator` verifying `RequestorType.SERVER`, exact host, exact port, Basic scheme, and expected realm.
+4. Configure `HttpClient` with `.authenticator(...)`, `.connectTimeout(...)`, explicit proxy policy, and strict redirect policy (`NEVER` if redirecting to other hosts could leak secrets).
+5. Load username/password from the secret manager when needed; avoid storing them in global static fields or logs.
+6. Send requests, check `response.statusCode()`, handle `401`/`403`/`407`/`429`/`5xx`, and handle `IOException`/`HttpTimeoutException`.
+7. Write integration tests against a controlled local fixture covering: no credentials, valid challenge, invalid credentials, `403`, wrong host/realm scope, and no secret leakage in logs.
 
-**Bước 2 — Giới hạn origin và môi trường.** Không dùng một credential staging trên production; xác định host, port, realm, proxy và redirect policy. Đừng bỏ qua kiểm tra URL đến từ người dùng.
+## 13. Choosing the right authentication pattern for Java 11+
 
-**Bước 3 — Triển khai `Authenticator` có allowlist.** Override `getPasswordAuthentication`, kiểm tra `RequestorType`, host/port, scheme, realm. Trả `null` khi challenge ngoài phạm vi; không đưa password ra log.
-
-**Bước 4 — Đặt authenticator lên đúng `HttpClient`.**
-
-```java
-HttpClient client = HttpClient.newBuilder()
-        .authenticator(authenticator)
-        .build();
-```
-
-Có thể tái sử dụng `client` cho nhiều request **trong cùng trust boundary**. Không tạo một client dùng chung cho các tenant có credential khác nhau nếu không thiết kế cô lập và scope chặt.
-
-**Bước 5 — Xây request HTTPS và gửi.**
-
-```java
-HttpRequest request = HttpRequest.newBuilder(
-        URI.create("https://api.example.com/private"))
-        .GET()
-        .build();
-
-HttpResponse<String> response = client.send(
-        request,
-        HttpResponse.BodyHandlers.ofString(
-                StandardCharsets.UTF_8));
-```
-
-Đây là code trong phương thức có thể ném `IOException`/`InterruptedException`, và hostname chỉ là ví dụ. Không có stdout cố định.
-
-**Bước 6 — Kiểm tra HTTP status, dữ liệu và lỗi.** Một `401`/`403` vẫn cần hướng xử lý hợp lý dù đã có client authenticator.
-
-**Bước 7 — Giám sát an toàn.** Ghi status, endpoint định danh không chứa secret, thời gian phản hồi, số lỗi, loại challenge. Không log credential hoặc Base64 Basic token.
-
-**Bước 8 — Kiểm thử và rotate.** Dùng fixture loopback như ở phần 6, thử credential sai, host sai, proxy challenge, header Authorization tự đặt, credential hết hạn/đổi và cách client phục hồi.
-
-## 13. Authenticator so với các hình thức xác thực HTTP phổ biến
-
-| Cơ chế | Credential | Khuyến nghị với Java 11 HttpClient |
+| API requirement | Mechanism | Recommended Java 11 approach |
 | --- | --- | --- |
-| HTTP Basic challenge | Username/password theo `WWW-Authenticate: Basic` | Dùng `Authenticator` có kiểm soát host/proxy và HTTPS |
-| Proxy Basic | Username/password proxy theo `Proxy-Authenticate: Basic` | Dùng `ProxySelector` + `Authenticator` cho `RequestorType.PROXY` nếu JDK/deployment hỗ trợ |
-| Bearer token | Access token trong `Authorization: Bearer ...` | Lấy/rotate token qua provider, đặt header chủ động; không giả định `Authenticator` tạo token |
-| API key trong custom header | Key/secret do dịch vụ định nghĩa | Header theo API contract, secret manager, HTTPS |
-| HMAC request signing | Chữ ký dựa trên method, path, body, timestamp... | Dùng SDK/signature implementation chính xác; không thay bằng Basic |
-| OAuth2/OIDC | Access token, refresh, scopes/audience, identity flow | Dùng thư viện/SDK chuyên dụng để cấp và quản lý token; HTTP Client chỉ gửi request |
-| mTLS | Client certificate/private key tại tầng TLS | Cấu hình SSL/TLS context; không phải `PasswordAuthentication` |
+| HTTP Basic challenge | Username/password per `WWW-Authenticate: Basic` | Use `Authenticator` with host/proxy checks and HTTPS |
+| Proxy Basic | Proxy username/password per `Proxy-Authenticate: Basic` | Use `ProxySelector` + `Authenticator` for `RequestorType.PROXY` if supported by JDK/deployment |
+| Bearer token | Access token in `Authorization: Bearer ...` | Obtain/rotate token via provider, set header proactively; do not expect `Authenticator` to mint tokens |
+| API key in custom header | Service-defined key/secret | Header per API contract, secret manager, HTTPS |
+| HMAC request signing | Signature over method, path, body, timestamp, etc. | Use exact SDK/signature implementation; do not substitute Basic |
+| OAuth2/OIDC | Access token, refresh, scopes/audience, identity flow | Use a dedicated library/SDK to issue and manage tokens; HTTP Client just sends requests |
+| mTLS | Client certificate/private key at TLS layer | Configure SSL/TLS context; not `PasswordAuthentication` |
 
-Không một lựa chọn nào tự giải quyết toàn bộ phân quyền hoặc secret lifecycle. Quan trọng là **khớp yêu cầu của server** và giữ bí mật credential qua hệ thống.
+No single option solves all authorization or secret lifecycle requirements. What matters is **matching the server's requirement** and keeping credentials confidential throughout the system.
 
-### Trường hợp server cần preemptive Basic
+### When the server requires preemptive Basic
 
-Một số API yêu cầu request đầu tiên đã có `Authorization: Basic ...`. Khi ấy ứng dụng có thể chủ động tạo header Basic **nếu chính sách và contract cho phép**:
+Some APIs require the very first request to already include `Authorization: Basic ...`. In that case, the application can proactively build the Basic header **if policy and contract allow**:
 
 ```java
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
-String user = "demo";  // Chỉ minh họa; sản phẩm phải đọc từ secret manager.
+String user = "demo";  // Illustrative only; production must read from secret manager.
 String pass = "test";
 
 String basic = Base64.getEncoder().encodeToString(
@@ -829,96 +799,96 @@ HttpRequest request = HttpRequest.newBuilder(
         .build();
 ```
 
-Đây không phải giải pháp mặc định khi đã cấu hình `Authenticator`: request đặt header sẵn dùng nhánh **explicit Authorization**; implementation JDK tích hợp không gọi callback để sửa credential khi server từ chối. Phải kiểm soát log/redirect và bảo vệ secret thật. Với username/password không thuần ASCII, không tự chọn `US_ASCII` mà cần contract encoding chính xác của server theo RFC 7617.
+This is not the default fallback when `Authenticator` is already configured: requests with a pre-set header take the **explicit Authorization** branch; the built-in JDK implementation will not invoke the callback to fix credentials when the server rejects them. You must control logs/redirects and protect real secrets. For non-ASCII usernames/passwords, do not arbitrarily choose `US_ASCII`; use the exact server encoding contract per RFC 7617.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common errors and how to fix them
 
-| Triệu chứng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Có `Authenticator` nhưng server vẫn trả `401` | Challenge không hợp lệ/không hỗ trợ, password sai, host/realm scope không khớp | Xem status và `WWW-Authenticate` (không log secret), kiểm tra callback context và credential |
-| `getPasswordAuthentication()` không được gọi | Không có challenge tương ứng, request đã có Authorization, scheme không hỗ trợ hoặc không đúng proxy/server | Kiểm tra flow thực, không giả định callback cho mọi request |
-| HTTP `403` nhưng code cứ thay password | Authorization policy chặn, không phải challenge đăng nhập thông thường | Kiểm tra role/scope/quyền API thay vì retry mật khẩu |
-| Credential server được gửi cho proxy | Không phân biệt `SERVER`/`PROXY` | Dùng `getRequestorType` và kho credential riêng |
-| Cùng credential bị dùng cho mọi host | Callback luôn trả user/password | Allowlist host/port/realm/protocol, hạn chế redirects |
-| Proxy trả `407` | Chưa cấu hình proxy auth hoặc proxy scheme bị chặn | `ProxySelector` + scoped proxy authenticator, kiểm tra tunnel và policy JDK |
-| Server dùng Bearer nhưng callback trả password | Nhầm Basic challenge với token-based auth | Dùng token provider và `Authorization: Bearer` |
-| Header Authorization tự đặt sai vẫn không được sửa | JDK dùng header explicit thay vì callback | Chọn **một** cơ chế cho từng request, sửa token/header tại nguồn |
-| Authentication hoạt động trên HTTP nhưng lộ credential | Basic chỉ Base64, không encrypt | HTTPS/TLS, kiểm soát certificate và môi trường |
-| Callback không có host hoặc URL | API có thể trả `null` ở một số context | Null-safe validation, trả `null` khi không đủ thông tin tin cậy |
-| Lỗi TLS bị hiểu là sai mật khẩu | Chứng chỉ/hostname/trust store sai | Sửa TLS configuration, không vô hiệu hóa verification |
-| Client retry đăng nhập mãi | Cơ chế retry thiếu giới hạn hoặc secret liên tục sai | Giới hạn retry, bảo vệ account lockout và audit |
-| Token hết hạn nhưng dùng `PasswordAuthentication` | Lẫn giữa password callback và OAuth2 token lifecycle | SDK/token manager, refresh an toàn |
-| Dùng `Authenticator.setDefault` gây ảnh hưởng ngoài ý muốn | Chính sách global thay đổi các kết nối khác | Gắn `Authenticator` trên `HttpClient.Builder` cụ thể |
-| Log chứa `Authorization`/`Proxy-Authorization` | Ghi raw headers khi debug | Redaction/sanitization và phân quyền log |
-| Thử với tài khoản thật trên HTTP loopback/fixture | Sao chép test setup sai phạm vi | Chỉ dùng credential giả trong fixture; production dùng HTTPS và secret manager |
+| `Authenticator` configured, yet server still returns `401` | Challenge invalid/unsupported, wrong password, host/realm scope mismatch | Inspect status and `WWW-Authenticate` (do not log secrets), check callback context and credentials |
+| `getPasswordAuthentication()` is never called | No matching challenge, request already has Authorization, unsupported scheme, or server/proxy mismatch | Inspect actual flow; do not assume callback runs on every request |
+| HTTP `403`, yet code keeps rotating passwords | Blocked by authorization policy, not a standard login challenge | Check API roles/scopes/permissions rather than retrying passwords |
+| Server credentials sent to proxy | Did not distinguish `SERVER`/`PROXY` | Use `getRequestorType` and separate credential stores |
+| Same credentials used for every host | Callback always returns user/password | Allowlist host/port/realm/protocol and restrict redirects |
+| Proxy returns `407` | Proxy auth not configured or proxy scheme blocked | `ProxySelector` + scoped proxy authenticator; check tunnel and JDK policy |
+| Server uses Bearer, yet callback returns a password | Confusing Basic challenge with token-based auth | Use a token provider and `Authorization: Bearer` |
+| Manually set wrong Authorization header is never corrected | JDK uses explicit header instead of callback | Pick **one** mechanism per request; fix token/header at the source |
+| Authentication works over HTTP, leaking credentials | Basic is only Base64, not encryption | Use HTTPS/TLS, certificate checks, and environment controls |
+| Callback receives null host or URL | API can return `null` in certain contexts | Null-safe validation; return `null` when trust info is insufficient |
+| TLS error mistaken for wrong password | Wrong certificate/hostname/trust store | Fix TLS configuration; never disable verification |
+| Client retries login endlessly | Unbounded retry logic or persistently wrong secret | Cap retries, protect against account lockout, and audit |
+| Token expires, yet `PasswordAuthentication` is used | Mixing password callbacks with OAuth2 token lifecycle | Use SDK/token manager with safe refresh |
+| Calling `Authenticator.setDefault` causes unintended side effects | Global policy alters other connections | Attach `Authenticator` to a specific `HttpClient.Builder` |
+| Logs contain `Authorization`/`Proxy-Authorization` | Raw headers written during debugging | Redact/sanitize and restrict log access |
+| Testing real accounts against HTTP loopback/fixtures | Test setup copied out of scope | Use only synthetic credentials in fixtures; use HTTPS and secret manager in production |
 
-## 15. Câu hỏi luyện tập có đáp án
+## 15. Practice questions with answers
 
-**1.** `HttpClient.newBuilder().authenticator(auth).build()` có tự gửi password trong mọi request không?
+**1.** Does `HttpClient.newBuilder().authenticator(auth).build()` automatically send the password on every request?
 
-**Đáp án:** Không nên hiểu như vậy. Authenticator cung cấp credential theo quá trình authentication của HTTP Client, thường khi nhận challenge phù hợp; implementation có thể có cache trạng thái. Không coi mỗi request đều gọi callback hay mọi kết nối đều gửi password ngay từ đầu.
+**Answer:** Do not think of it that way. The authenticator supplies credentials during the HTTP Client's authentication flow, typically upon receiving a matching challenge; the implementation may cache state. Do not assume every request invokes the callback or every connection sends passwords upfront.
 
-**2.** Server trả `401` kèm `WWW-Authenticate: Basic realm="demo"`. Callback muốn cấp credential chỉ cho server đó thì cần kiểm tra gì?
+**2.** Server returns `401` with `WWW-Authenticate: Basic realm="demo"`. If the callback should issue credentials only for that server, what must it check?
 
-**Đáp án:** Tối thiểu `RequestorType.SERVER`, host/port dự kiến, `getRequestingScheme()` là Basic và realm được chấp nhận; ngoài callback còn cần chính sách HTTPS/URL/redirect.
+**Answer:** At minimum `RequestorType.SERVER`, expected host/port, `getRequestingScheme()` being Basic, and the accepted realm; outside the callback, also enforce HTTPS/URL/redirect policies.
 
-**3.** `getRequestingScheme()` trả `Basic` có chứng minh request đã dùng HTTPS không?
+**3.** Does `getRequestingScheme()` returning `Basic` prove the request used HTTPS?
 
-**Đáp án:** Không. `Basic` là HTTP **authentication scheme**; scheme của URI/transport là `http` hay `https`, thường xem ở request URI và thông tin protocol.
+**Answer:** No. `Basic` is the HTTP **authentication scheme**; the URI/transport scheme is `http` or `https`, typically checked from the request URI and protocol info.
 
-**4.** `PasswordAuthentication` lưu password dưới kiểu gì?
+**4.** What type does `PasswordAuthentication` store the password as?
 
-**Đáp án:** `char[]`. Việc dùng mảng ký tự cho phép kiểm soát một số bản sao, nhưng không tự bảo đảm loại bỏ hết dấu vết secret trong bộ nhớ.
+**Answer:** `char[]`. Using a character array helps control some copies, though it does not by itself guarantee all secret traces are erased from memory.
 
-**5.** Java client có authenticator rồi nhưng request đã gắn `Authorization: Bearer ...`. Với JDK HTTP Client tích hợp, callback có được gọi để sửa Bearer token sai không?
+**5.** A Java client has an authenticator configured, but the request already has `Authorization: Bearer ...` attached. With the built-in JDK HTTP Client, will the callback be invoked to fix an invalid Bearer token?
 
-**Đáp án:** Không cho authentication tương ứng; explicit `Authorization` được ưu tiên và client không tự retry qua authenticator để chữa token. Cần token manager xử lý refresh/sửa token theo API.
+**Answer:** Not for that authentication; explicit `Authorization` takes precedence and the client does not automatically retry via the authenticator to repair the token. A token manager is needed to refresh/fix tokens per the API.
 
-**6.** `401` khác `407` thế nào?
+**6.** How does `401` differ from `407`?
 
-**Đáp án:** `401` thường từ origin server với `WWW-Authenticate`/`Authorization`; `407` từ proxy với `Proxy-Authenticate`/`Proxy-Authorization`.
+**Answer:** `401` comes from the origin server with `WWW-Authenticate`/`Authorization`; `407` comes from a proxy with `Proxy-Authenticate`/`Proxy-Authorization`.
 
-**7.** Server trả `403`. Có nên coi đó là tín hiệu gọi `getPasswordAuthentication` lần nữa không?
+**7.** Server returns `403`. Should that be treated as a signal to call `getPasswordAuthentication` again?
 
-**Đáp án:** Không mặc định. `403` thường là vấn đề policy/authorization. Kiểm tra quyền và contract server.
+**Answer:** Not by default. `403` is typically a policy/authorization issue. Check permissions and the server contract.
 
-**8.** Base64 trong HTTP Basic có mã hóa bảo mật mật khẩu không?
+**8.** Does Base64 in HTTP Basic encrypt and secure the password?
 
-**Đáp án:** Không. Base64 có thể giải mã dễ dàng. Dùng HTTPS/TLS và quản lý secret đúng quy trình.
+**Answer:** No. Base64 can be decoded trivially. Use HTTPS/TLS and proper secret management.
 
-**9.** Có thể dùng `Authenticator` để tự động cấp OAuth2 access token hoặc refresh token không?
+**9.** Can `Authenticator` be used to automatically acquire or refresh OAuth2 access tokens?
 
-**Đáp án:** Không phải chức năng chuẩn của nó. Dùng SDK/token provider và gắn `Authorization: Bearer` khi thích hợp.
+**Answer:** That is not its standard purpose. Use a dedicated SDK/token provider and attach `Authorization: Bearer` as appropriate.
 
-**10.** Callback `getRequestingHost()` có thể `null` không?
+**10.** Can callback `getRequestingHost()` be `null`?
 
-**Đáp án:** Có theo hợp đồng API. Cần kiểm tra null và từ chối cấp credential nếu không xác minh được đích.
+**Answer:** Yes, per the API contract. Perform null checks and refuse to supply credentials if the target cannot be verified.
 
-**11.** Với hai service và hai bộ credential khác nhau, có nên dùng một authenticator luôn trả cùng password không?
+**11.** With two services and two different credential sets, should a single authenticator always return the same password?
 
-**Đáp án:** Không. Phải phân quyền theo service, host/port, realm và trust boundary; thường nên dùng các client cấu hình riêng hoặc một bộ chọn secret được kiểm soát chặt.
+**Answer:** No. Separate permissions by service, host/port, realm, and trust boundary; typically use separately configured clients or a tightly controlled secret selector.
 
-**12.** Chương trình loopback trả `withoutAuth=401` và `withAuth=200` chứng minh điều gì?
+**12.** What does the loopback program returning `withoutAuth=401` and `withAuth=200` prove?
 
-**Đáp án:** Cùng một endpoint Basic yêu cầu credential; client có scoped `Authenticator` đáp ứng challenge trong kịch bản thử nghiệm. Nó không chứng minh gửi Basic qua HTTP Internet là an toàn.
+**Answer:** That the same Basic endpoint required credentials and the client with the scoped `Authenticator` answered the challenge in the test scenario. It does not prove sending Basic over public Internet HTTP is safe.
 
-**13.** `HttpClient.sendAsync` có dùng authenticator cấu hình trên client không?
+**13.** Does `HttpClient.sendAsync` use the authenticator configured on the client?
 
-**Đáp án:** Có trong phạm vi hỗ trợ của client; async chỉ thay cách trả kết quả bằng `CompletableFuture`. Vẫn phải kiểm tra lỗi và HTTP status.
+**Answer:** Yes, within the client's supported scope; async only changes result delivery to a `CompletableFuture`. Errors and HTTP statuses must still be checked.
 
-**14.** Khi client gặp `HttpTimeoutException`, có phải password sai?
+**14.** When the client encounters `HttpTimeoutException`, does that mean the password is wrong?
 
-**Đáp án:** Không. Đó là vấn đề timeout/transport; xử lý độc lập với authentication status.
+**Answer:** No. That is a timeout/transport issue; handle it independently of authentication status.
 
-## Tài liệu chuẩn còn áp dụng
+## Applicable official documentation
 
-- [Oracle Java SE 11 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `authenticator(Authenticator)`, proxy, timeout và các thiết lập của HTTP client.
-- [Oracle Java SE 26 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): implementation note về `Authorization`/`Proxy-Authorization` tự đặt và hỗ trợ HTTP Basic của JDK client tích hợp.
+- [Oracle Java SE 11 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): `authenticator(Authenticator)`, proxy, timeout, and HTTP client settings.
+- [Oracle Java SE 26 — `HttpClient.Builder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.Builder.html): implementation note on pre-set `Authorization`/`Proxy-Authorization` and HTTP Basic support of the built-in JDK client.
 - [Oracle Java SE 11 — `Authenticator`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/Authenticator.html): `getPasswordAuthentication`, `RequestorType`, requesting host/port/scheme/prompt/protocol/URL.
-- [Oracle Java SE 11 — `PasswordAuthentication`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/PasswordAuthentication.html): cặp username/password.
-- [Oracle Java SE 11 — `HttpClient`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP client cấu hình qua builder, `send` và `sendAsync`.
-- [Oracle Java SE 11 — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): xây request và đặt header có chủ đích.
-- [RFC 7617 — The 'Basic' HTTP Authentication Scheme](https://www.rfc-editor.org/rfc/rfc7617.html): Basic, realm, Base64, charset và các lưu ý bảo mật.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): status `401`, `403`, `407`, `WWW-Authenticate` và `Proxy-Authenticate`.
+- [Oracle Java SE 11 — `PasswordAuthentication`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/net/PasswordAuthentication.html): username/password pair.
+- [Oracle Java SE 11 — `HttpClient`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html): builder-configured HTTP client, `send`, and `sendAsync`.
+- [Oracle Java SE 11 — `HttpRequest.Builder`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html): building requests and setting headers intentionally.
+- [RFC 7617 — The 'Basic' HTTP Authentication Scheme](https://www.rfc-editor.org/rfc/rfc7617.html): Basic, realm, Base64, charset, and security considerations.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): statuses `401`, `403`, `407`, `WWW-Authenticate`, and `Proxy-Authenticate`.
 
-**Điểm cần nhớ:** `Authenticator` là **nguồn credential theo challenge** được gắn vào `HttpClient`, không phải công cụ phân quyền hay OAuth client. Với Basic, cần giới hạn đúng server/proxy, host/port/realm, ưu tiên HTTPS và không làm lộ secret. Khi request tự có `Authorization`, caller phải chủ động quản lý credential đó; luôn kiểm tra response status dù quá trình xác thực đã chạy.
+**Key takeaway:** `Authenticator` is a **challenge-driven credential source** attached to `HttpClient`, not an authorization tool or OAuth client. For Basic auth, restrict to the exact server/proxy, host/port/realm, prefer HTTPS, and never expose secrets. When a request explicitly sets `Authorization`, the caller must proactively manage those credentials; always check response statuses even after authentication runs.

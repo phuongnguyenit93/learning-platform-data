@@ -1,21 +1,21 @@
-# Thời điểm gọi Supplier và giới hạn trả về null trong Optional
+# Supplier Invocation Timing and Null Return Constraints in Optional
 
-Các phương thức nhận `Supplier` cho phép trì hoãn việc tính giá trị thay thế hoặc kết quả dự phòng cho đến khi thật sự cần. Tuy nhiên, mỗi API có hợp đồng riêng về thời điểm gọi `get()`, giá trị được phép trả về và cách xử lý `null`.
+Methods that accept a `Supplier` allow deferring the computation of a fallback value or alternative result until it is actually needed. However, each API has its own contract regarding when `get()` is called, what values are allowed to be returned, and how `null` is handled.
 
-Điểm cần phân biệt trong Java hiện đại:
+Points to distinguish in modern Java:
 
-- `Optional.orElseGet()` chỉ gọi Supplier khi Optional rỗng; Supplier có thể trả về `null`, dù thường không nên làm vậy.
-- `Optional.or()` (Java 9) chỉ lấy Optional thay thế khi Optional hiện tại rỗng; Supplier phải trả về một Optional khác null.
-- `Optional.orElseThrow()` chỉ gọi Supplier khi Optional rỗng; Supplier phải tạo ra một exception khác null.
-- `Objects.requireNonNullElseGet()` (Java 9) chỉ gọi Supplier khi giá trị đầu vào null; kết quả Supplier cũng phải khác null.
+- `Optional.orElseGet()` calls the `Supplier` only when the `Optional` is empty; the `Supplier` may return `null`, though doing so is generally discouraged.
+- `Optional.or()` (Java 9) retrieves an alternative `Optional` only when the current `Optional` is empty; the `Supplier` must return a non-null `Optional`.
+- `Optional.orElseThrow()` calls the `Supplier` only when the `Optional` is empty; the `Supplier` must produce a non-null exception.
+- `Objects.requireNonNullElseGet()` (Java 9) calls the `Supplier` only when the input value is `null`; the `Supplier` result must also be non-null.
 
-Các quy tắc này ảnh hưởng trực tiếp đến side effect, hiệu năng, ngoại lệ và tính đúng đắn của mã gọi.
+These rules directly affect side effects, performance, exceptions, and the correctness of calling code.
 
-## 1. Supplier là gì và điều gì được trì hoãn?
+## 1. What Is a Supplier and What Gets Deferred?
 
-`Supplier<T>` là functional interface có phương thức `T get()`. Nó mô tả một thao tác cung cấp giá trị khi được gọi, không nhất thiết tính giá trị ngay khi tạo lambda hoặc method reference.
+`Supplier<T>` is a functional interface with the method `T get()`. It describes an operation that supplies a value when called, without necessarily computing the value when the lambda or method reference is created.
 
-Ví dụ:
+Example:
 
 ```java
 Supplier<String> supplier = () -> {
@@ -24,116 +24,116 @@ Supplier<String> supplier = () -> {
 };
 ```
 
-Khi tạo biến `supplier`, thân lambda chưa chạy. Dòng `Computing fallback` chỉ được in khi gọi `supplier.get()`.
+When creating the `supplier` variable, the lambda body does not run yet. The line `Computing fallback` is printed only when `supplier.get()` is called.
 
-Cần phân biệt hai thời điểm:
+Two points in time must be distinguished:
 
-1. **Tạo hoặc truyền Supplier:** biểu thức tạo đối tượng Supplier được đánh giá khi lời gọi phương thức diễn ra.
-2. **Gọi Supplier:** thân lambda hoặc method reference chỉ chạy khi API gọi `get()`.
+1. **Creating or passing the Supplier:** the expression that creates the `Supplier` object is evaluated when the method call occurs.
+2. **Invoking the Supplier:** the body of the lambda or method reference runs only when the API calls `get()`.
 
-Vì vậy, `orElseGet(() -> expensiveCall())` trì hoãn `expensiveCall()`; còn `orElse(expensiveCall())` thực hiện `expensiveCall()` trước khi gọi `orElse`.
+Therefore, `orElseGet(() -> expensiveCall())` defers `expensiveCall()`; whereas `orElse(expensiveCall())` executes `expensiveCall()` before calling `orElse`.
 
-## 2. `orElse()` và `orElseGet()`: eager so với lazy
+## 2. `orElse()` and `orElseGet()`: Eager vs. Lazy
 
-### 2.1. `orElse(value)` đánh giá đối số ngay
+### 2.1. `orElse(value)` Evaluates Its Argument Immediately
 
-`Optional.orElse(T other)` trả về giá trị đang có nếu Optional hiện diện, nếu không thì trả về `other`. Java phải đánh giá biểu thức đối số trước khi gọi phương thức, nên biểu thức tạo giá trị thay thế vẫn chạy kể cả khi Optional đã có giá trị.
+`Optional.orElse(T other)` returns the held value if the `Optional` is present; otherwise, it returns `other`. Java must evaluate argument expressions before calling a method, so the expression producing the fallback value still runs even when the `Optional` already holds a value.
 
 ```java
 String result = Optional.of("primary")
         .orElse(loadFallback());
 ```
 
-Trong ví dụ này, `loadFallback()` đã được gọi trước khi `orElse()` quyết định trả về `"primary"`. Nếu việc tạo giá trị thay thế tốn I/O, truy vấn database hoặc có side effect, công việc đó vẫn xảy ra.
+In this example, `loadFallback()` has already been called before `orElse()` decides to return `"primary"`. If creating the fallback value involves I/O, a database query, or side effects, that work still happens.
 
-### 2.2. `orElseGet(supplier)` chỉ gọi khi Optional rỗng
+### 2.2. `orElseGet(supplier)` Calls Only When the Optional Is Empty
 
-`Optional.orElseGet(Supplier<? extends T> supplier)` chỉ gọi `supplier.get()` khi Optional không có giá trị:
+`Optional.orElseGet(Supplier<? extends T> supplier)` calls `supplier.get()` only when the `Optional` has no value:
 
 ```java
 String result = Optional.of("primary")
         .orElseGet(() -> loadFallback());
 ```
 
-Trong trường hợp này, `loadFallback()` không chạy vì Optional đã có giá trị. Nếu Optional rỗng, Supplier được gọi đúng tại thời điểm cần lấy fallback.
+In this case, `loadFallback()` does not run because the `Optional` already has a value. If the `Optional` is empty, the `Supplier` is called at the exact moment the fallback is needed.
 
-| Tình huống | `orElse(value)` | `orElseGet(supplier)` |
+| Situation | `orElse(value)` | `orElseGet(supplier)` |
 |---|---|---|
-| Optional có giá trị | Đối số `value` đã được tính; trả giá trị hiện có | Không gọi `supplier.get()`; trả giá trị hiện có |
-| Optional rỗng | Trả đối số đã tính | Gọi Supplier rồi trả kết quả |
-| Tạo fallback tốn kém | Vẫn tốn chi phí dù không dùng | Tránh chi phí nếu Optional có giá trị |
-| Supplier ném exception | Không áp dụng Supplier | Exception chỉ phát sinh nếu Supplier được gọi |
+| `Optional` has a value | Argument `value` is already computed; returns present value | Does not call `supplier.get()`; returns present value |
+| `Optional` is empty | Returns the computed argument | Calls `Supplier` and returns its result |
+| Creating fallback is expensive | Still incurs cost even when unused | Avoids cost if `Optional` has a value |
+| `Supplier` throws exception | `Supplier` does not apply | Exception arises only if `Supplier` is called |
 
-Dùng `orElse()` khi giá trị thay thế đơn giản, rẻ và an toàn khi tính trước. Dùng `orElseGet()` khi fallback cần được tính có điều kiện hoặc có thể tốn tài nguyên.
+Use `orElse()` when the fallback value is simple, cheap, and safe to compute upfront. Use `orElseGet()` when the fallback needs to be computed conditionally or may be expensive.
 
-## 3. Giới hạn null của `orElseGet()`
+## 3. Null Constraints of `orElseGet()`
 
-`orElseGet()` không bắt buộc kết quả của Supplier phải khác null. Nếu Optional rỗng và Supplier trả về null, phương thức trả về null:
+`orElseGet()` does not require the `Supplier` result to be non-null. If the `Optional` is empty and the `Supplier` returns `null`, the method returns `null`:
 
 ```java
 String result = Optional.<String>empty().orElseGet(() -> null);
 System.out.println(result == null); // true
 ```
 
-Điều này không làm Optional chứa null; Optional vẫn rỗng. Chính giá trị trả về của lời gọi `orElseGet()` là null. Vì vậy, nếu kết quả được gán cho biến hoặc truyền tiếp như một giá trị thông thường, người gọi phải xử lý khả năng null.
+This does not make the `Optional` contain `null`; the `Optional` remains empty. It is the return value of the `orElseGet()` call itself that is `null`. Therefore, if the result is assigned to a variable or passed onward as a regular value, the caller must handle the possibility of `null`.
 
-Hợp đồng về Supplier null cũng phụ thuộc vào việc Supplier có được gọi hay không:
+The contract regarding a `null` `Supplier` also depends on whether the `Supplier` needs to be called:
 
-- Optional có giá trị và Supplier là null: phương thức trả về giá trị hiện có, không dereference Supplier nên không ném NullPointerException.
-- Optional rỗng và Supplier là null: phương thức cần gọi `get()`, vì vậy ném NullPointerException.
-- Optional rỗng và Supplier trả về null: phương thức trả về null.
+- `Optional` has a value and `Supplier` is `null`: the method returns the present value without dereferencing the `Supplier`, so it does not throw `NullPointerException`.
+- `Optional` is empty and `Supplier` is `null`: the method needs to call `get()`, so it throws `NullPointerException`.
+- `Optional` is empty and `Supplier` returns `null`: the method returns `null`.
 
-Không nên cố tình trả null từ Supplier nếu mục tiêu của chương trình là giữ quy tắc dữ liệu không null. Hãy trả về một giá trị thay thế hợp lệ hoặc dùng một API có hợp đồng bắt buộc kết quả khác null.
+You should not intentionally return `null` from a `Supplier` if the program's goal is to maintain a non-null data rule. Return a valid fallback value or use an API whose contract requires a non-null result.
 
-## 4. `Optional.or()`: Supplier phải trả về Optional khác null
+## 4. `Optional.or()`: Supplier Must Return a Non-Null Optional
 
-Java 9 bổ sung `Optional.or(Supplier<? extends Optional<? extends T>> supplier)`. Phương thức này hữu ích khi nguồn dự phòng cũng có thể không tìm thấy dữ liệu, chẳng hạn thử cache trước rồi mới truy vấn repository.
+Java 9 added `Optional.or(Supplier<? extends Optional<? extends T>> supplier)`. This method is useful when the fallback source may also fail to find data, such as checking a cache first and only then querying a repository.
 
 ```java
 Optional<User> user = findInCache(userId)
         .or(() -> findInDatabase(userId));
 ```
 
-Nếu Optional ban đầu có giá trị, Supplier không được gọi và chính Optional ban đầu được trả về. Nếu Optional ban đầu rỗng, Supplier được gọi và phải trả về một Optional khác null. Supplier có thể trả về `Optional.empty()` nếu nguồn dự phòng cũng không có kết quả.
+If the initial `Optional` has a value, the `Supplier` is not called and the initial `Optional` itself is returned. If the initial `Optional` is empty, the `Supplier` is called and must return a non-null `Optional`. The `Supplier` may return `Optional.empty()` if the fallback source also has no result.
 
-Ví dụ:
+Example:
 
 ```java
 Optional<String> result = Optional.<String>empty()
         .or(() -> Optional.of("secondary"));
 ```
 
-Khác với `orElseGet()`, `or()` không cho phép Supplier trả về null. Nếu Supplier trả về null, `or()` ném NullPointerException vì kết quả của phương thức luôn phải là một Optional hợp lệ.
+Unlike `orElseGet()`, `or()` does not allow the `Supplier` to return `null`. If the `Supplier` returns `null`, `or()` throws `NullPointerException` because the method's result must always be a valid `Optional`.
 
-Một chi tiết quan trọng: `or()` kiểm tra bản thân Supplier khác null ngay khi phương thức được gọi, kể cả khi Optional ban đầu đã có giá trị. Do đó:
+An important detail: `or()` checks that the `Supplier` itself is non-null as soon as the method is called, even when the initial `Optional` already holds a value. Therefore:
 
 ```java
 Optional.of("present").or(null); // NullPointerException
 ```
 
-Đây là khác biệt so với `orElseGet(null)`, vốn không dereference Supplier nếu Optional đang có giá trị.
+This differs from `orElseGet(null)`, which does not dereference the `Supplier` if the `Optional` currently holds a value.
 
-## 5. `orElseThrow(Supplier)`: Supplier phải tạo exception
+## 5. `orElseThrow(Supplier)`: Supplier Must Create an Exception
 
-`Optional.orElseThrow(Supplier<? extends X> exceptionSupplier)` trả về giá trị nếu Optional hiện diện. Nếu Optional rỗng, nó gọi Supplier và ném exception do Supplier tạo ra.
+`Optional.orElseThrow(Supplier<? extends X> exceptionSupplier)` returns the value if the `Optional` is present. If the `Optional` is empty, it calls the `Supplier` and throws the exception created by the `Supplier`.
 
 ```java
 User user = findUser(userId)
         .orElseThrow(() -> new UserNotFoundException(userId));
 ```
 
-Supplier không chạy khi Optional có giá trị. Khi Optional rỗng, Supplier phải trả về một exception khác null. Nếu Supplier trả về null, thao tác ném exception không thể thực hiện và Java ném NullPointerException.
+The `Supplier` does not run when the `Optional` has a value. When the `Optional` is empty, the `Supplier` must return a non-null exception. If the `Supplier` returns `null`, throwing the exception cannot proceed and Java throws `NullPointerException`.
 
-Supplier null cũng chỉ bị dereference trong nhánh Optional rỗng:
+A `null` `Supplier` is likewise only dereferenced in the empty `Optional` branch:
 
-- Optional có giá trị: `orElseThrow(null)` vẫn trả về giá trị hiện có.
-- Optional rỗng: `orElseThrow(null)` ném NullPointerException khi cố gọi Supplier.
+- `Optional` has a value: `orElseThrow(null)` still returns the present value.
+- `Optional` is empty: `orElseThrow(null)` throws `NullPointerException` when attempting to call the `Supplier`.
 
-Hãy chọn exception phản ánh đúng hợp đồng của lớp hoặc tầng ứng dụng. Không nên dùng một exception chung chung nếu có thể biểu diễn rõ nguyên nhân như không tìm thấy bản ghi hoặc dữ liệu không hợp lệ.
+Choose an exception that accurately reflects the contract of the class or application layer. Avoid using a generic exception when you can clearly express the cause, such as a missing record or invalid data.
 
-## 6. Đối chiếu với `Objects.requireNonNullElseGet()`
+## 6. Comparison with `Objects.requireNonNullElseGet()`
 
-Java 9 bổ sung `Objects.requireNonNullElseGet(T obj, Supplier<? extends T> supplier)` để chọn giá trị mặc định cho một tham chiếu có thể null.
+Java 9 added `Objects.requireNonNullElseGet(T obj, Supplier<? extends T> supplier)` to choose a default value for a possibly null reference.
 
 ```java
 String displayName = Objects.requireNonNullElseGet(
@@ -142,30 +142,30 @@ String displayName = Objects.requireNonNullElseGet(
 );
 ```
 
-Nếu `configuredName` khác null, phương thức trả về ngay giá trị đó và không gọi Supplier. Nếu `configuredName` là null, Supplier được gọi để tạo giá trị thay thế.
+If `configuredName` is non-null, the method returns that value immediately without calling the `Supplier`. If `configuredName` is `null`, the `Supplier` is called to produce a fallback value.
 
-Khác với `Optional.orElseGet()`, phương thức này yêu cầu cả Supplier được dùng và giá trị Supplier trả về đều khác null:
+Unlike `Optional.orElseGet()`, this method requires both the used `Supplier` and the value returned by the `Supplier` to be non-null:
 
-- `obj` khác null: Supplier không được gọi; một Supplier null không gây lỗi trong nhánh này.
-- `obj` là null và Supplier null: ném NullPointerException.
-- `obj` là null và Supplier trả về null: ném NullPointerException.
+- `obj` is non-null: the `Supplier` is not called; a `null` `Supplier` does not cause an error in this branch.
+- `obj` is `null` and `Supplier` is `null`: throws `NullPointerException`.
+- `obj` is `null` and `Supplier` returns `null`: throws `NullPointerException`.
 
-Nếu muốn chấp nhận kết quả null, `requireNonNullElseGet()` không phù hợp. Hãy chọn API có hợp đồng đúng với dữ liệu hoặc kiểm tra giá trị trước khi tiếp tục.
+If you want to accept a `null` result, `requireNonNullElseGet()` is not suitable. Choose an API whose contract matches the data or validate the value before continuing.
 
-## 7. Bảng so sánh thời điểm gọi và quy tắc null
+## 7. Comparison Table of Call Timing and Null Rules
 
-| API | Khi nào gọi Supplier? | Supplier null | Supplier trả về null |
+| API | When is the Supplier called? | Null Supplier | Supplier returns null |
 |---|---|---|---|
-| `Optional.orElseGet()` | Chỉ khi Optional rỗng | Chỉ gây lỗi nếu cần gọi | Được phép; kết quả phương thức là null |
-| `Optional.or()` | Chỉ khi Optional rỗng | Bị từ chối ngay cả khi Optional có giá trị | Bị từ chối; phải trả Optional khác null |
-| `Optional.orElseThrow(Supplier)` | Chỉ khi Optional rỗng | Gây lỗi khi cần gọi | Gây NullPointerException thay vì ném exception dự kiến |
-| `Objects.requireNonNullElseGet()` | Chỉ khi đối số đầu vào null | Gây lỗi nếu cần gọi | Bị từ chối; kết quả phải khác null |
+| `Optional.orElseGet()` | Only when `Optional` is empty | Fails only if it needs to be called | Allowed; method result is `null` |
+| `Optional.or()` | Only when `Optional` is empty | Rejected even when `Optional` has a value | Rejected; must return non-null `Optional` |
+| `Optional.orElseThrow(Supplier)` | Only when `Optional` is empty | Fails when it needs to be called | Causes `NullPointerException` instead of throwing expected exception |
+| `Objects.requireNonNullElseGet()` | Only when the input argument is `null` | Fails if it needs to be called | Rejected; result must be non-null |
 
-Bảng này phân biệt **Supplier có null** với **kết quả do Supplier tạo ra là null**. Đây là hai trường hợp khác nhau và có thể xảy ra ở những thời điểm khác nhau.
+This table distinguishes **whether the `Supplier` itself is `null`** from **whether the result produced by the `Supplier` is `null`**. These are two different cases and can occur at different times.
 
-## 8. Ví dụ hoàn chỉnh kiểm chứng thời điểm gọi và null
+## 8. Complete Example Verifying Call Timing and Null Behavior
 
-Tệp `SupplierTimingDemo.java` sau chạy trên Java 9 trở lên. Ví dụ dùng bộ đếm để chứng minh Supplier có được gọi hay không và kiểm tra các trường hợp null quan trọng.
+The following `SupplierTimingDemo.java` file runs on Java 9 or later. The example uses a counter to demonstrate whether the `Supplier` is invoked and tests the key `null` cases.
 
 ```java
 import java.util.Objects;
@@ -256,7 +256,7 @@ public class SupplierTimingDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all SupplierTimingDemo.java
@@ -286,25 +286,25 @@ requireNonNullElseGet null Supplier with value: present
 requireNonNullElseGet Supplier returning null: NullPointerException
 ```
 
-Các dòng đầu cho thấy `orElse()` tính fallback ngay, còn `orElseGet()` không gọi Supplier khi Optional có giá trị. Các dòng sau chứng minh `or()` kiểm tra Supplier null ngay cả ở nhánh có giá trị, đồng thời yêu cầu kết quả Supplier là Optional hợp lệ. `orElseThrow()` cần một exception khác null khi Optional rỗng. `requireNonNullElseGet()` chỉ gọi Supplier khi tham chiếu đầu vào null và yêu cầu giá trị mặc định khác null.
+The first lines show that `orElse()` computes the fallback immediately, whereas `orElseGet()` does not call the `Supplier` when the `Optional` holds a value. The later lines demonstrate that `or()` checks for a `null` `Supplier` even in the present branch, while also requiring the `Supplier` result to be a valid `Optional`. `orElseThrow()` requires a non-null exception when the `Optional` is empty. `requireNonNullElseGet()` calls the `Supplier` only when the input reference is `null` and requires a non-null default value.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-1. **Dùng `orElse(expensiveCall())` và nghĩ lời gọi chỉ chạy khi Optional rỗng:** đối số được đánh giá trước khi vào phương thức. Dùng `orElseGet(() -> expensiveCall())` nếu cần trì hoãn.
-2. **Cho rằng mọi Supplier đều có cùng hợp đồng null:** `orElseGet` cho phép trả null; `or`, `orElseThrow` và `requireNonNullElseGet` có yêu cầu khác.
-3. **Cho rằng Supplier null luôn gây lỗi ngay:** thời điểm lỗi phụ thuộc API. `or()` kiểm tra Supplier ngay; `orElseGet()` chỉ dereference ở nhánh rỗng.
-4. **Trả null từ Supplier của `or()`:** phương thức cần một Optional khác null. Dùng `Optional.empty()` nếu nguồn dự phòng không có dữ liệu.
-5. **Trả null từ exception Supplier:** `orElseThrow` cần một exception để ném. Hãy tạo exception phù hợp.
-6. **Dùng `orElseGet` nhưng quên kết quả có thể null:** nếu nghiệp vụ yêu cầu giá trị luôn khác null, kiểm tra hoặc chọn API có hợp đồng non-null.
-7. **Đặt side effect trong Supplier mà không hiểu số lần gọi:** Supplier chỉ chạy ở nhánh cần thiết, nhưng nếu lời gọi API nằm trong một vòng lặp thì nó có thể được gọi nhiều lần qua nhiều lần thực thi.
-8. **Nhầm tạo lambda với gọi Supplier:** thân lambda chưa chạy khi tạo; nó chỉ chạy khi API gọi `get()`.
+1. **Using `orElse(expensiveCall())` thinking the call only runs when `Optional` is empty:** the argument is evaluated before entering the method. Use `orElseGet(() -> expensiveCall())` if deferral is needed.
+2. **Assuming all `Supplier` methods share the same null contract:** `orElseGet` allows returning `null`; `or`, `orElseThrow`, and `requireNonNullElseGet` have different requirements.
+3. **Assuming a `null` `Supplier` always fails immediately:** when the error occurs depends on the API. `or()` checks the `Supplier` immediately; `orElseGet()` only dereferences it in the empty branch.
+4. **Returning `null` from the `Supplier` of `or()`:** the method requires a non-null `Optional`. Use `Optional.empty()` if the fallback source has no data.
+5. **Returning `null` from the exception `Supplier`:** `orElseThrow` requires an exception to throw. Create an appropriate exception.
+6. **Using `orElseGet` while forgetting the result can be `null`:** if business logic requires the value to always be non-null, validate it or choose an API with a non-null contract.
+7. **Placing side effects in a `Supplier` without understanding how often it runs:** the `Supplier` runs only in the required branch, but if the API call is inside a loop, it can still be invoked many times across executions.
+8. **Confusing lambda creation with `Supplier` invocation:** the lambda body does not run on creation; it runs only when the API calls `get()`.
 
-## 10. Cách chọn API
+## 10. How to Choose the Right API
 
-- Cần một giá trị mặc định đơn giản, có thể tính ngay: dùng `orElse(value)`.
-- Cần tính giá trị thay thế có điều kiện: dùng `orElseGet(supplier)`.
-- Cần chuyển sang một nguồn tra cứu khác vẫn có thể không tìm thấy: dùng `or(supplier)` và luôn trả Optional khác null.
-- Cần dừng luồng xử lý bằng một exception khi không có giá trị: dùng `orElseThrow(exceptionSupplier)`.
-- Cần thay thế một tham chiếu null bằng giá trị khác null: dùng `Objects.requireNonNullElseGet(value, supplier)`.
+- Need a simple default value that can be computed immediately: use `orElse(value)`.
+- Need to compute a fallback value conditionally: use `orElseGet(supplier)`.
+- Need to fall back to another lookup source that may still find nothing: use `or(supplier)` and always return a non-null `Optional`.
+- Need to stop execution with an exception when no value is present: use `orElseThrow(exceptionSupplier)`.
+- Need to replace a `null` reference with a non-null value: use `Objects.requireNonNullElseGet(value, supplier)`.
 
-Hãy thiết kế Supplier không có side effect không cần thiết, xác định rõ API có thể trả null hay không và chỉ dựa vào việc Supplier được gọi ở nhánh mà hợp đồng quy định. Điều này giúp tránh công việc tốn kém ngoài ý muốn, lỗi null khó truy vết và hành vi không nhất quán giữa các API.
+Design `Supplier` instances without unnecessary side effects, be clear about whether the API can return `null`, and rely only on the `Supplier` being invoked in the branch specified by the contract. This avoids unintended expensive work, hard-to-trace null errors, and inconsistent behavior across APIs.

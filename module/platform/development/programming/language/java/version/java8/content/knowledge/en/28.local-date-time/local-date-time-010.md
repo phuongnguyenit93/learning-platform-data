@@ -1,35 +1,35 @@
-# Biểu diễn ngày sinh, giờ mở cửa và lịch làm việc bằng java.time (Java 8+)
+# Modeling Birthdays, Opening Hours, and Work Schedules with java.time (Java 8+)
 
-## 1. Chọn loại dữ liệu đúng trước khi viết code
+## 1. Choosing the Right Data Types Before Writing Code
 
-Một ứng dụng quản lý khách hàng và cửa hàng có ba khái niệm rất khác nhau:
+A customer and store management application deals with three very different concepts:
 
-- Một người sinh ngày **29/02/2000**. Dữ liệu này là một **ngày lịch**, không phải một thời điểm UTC.
-- Cửa hàng thường mở lúc **09:00** và đóng lúc **17:00**. Đó là **giờ trên đồng hồ địa phương**, áp dụng lặp lại.
-- Cửa hàng làm việc thứ Hai đến thứ Sáu, nhưng thứ Sáu còn có ca **22:00–02:00** và một số ngày nghỉ. Đây là **quy tắc lịch hằng tuần**, không phải một timestamp đơn lẻ.
+- A person was born on **29/02/2000**. This data is a **calendar date**, not a UTC point in time.
+- A store normally opens at **09:00** and closes at **17:00**. That is a **local wall-clock time**, applied repeatedly.
+- The store operates Monday through Friday, yet Friday also has a **22:00–02:00** shift plus certain holidays. This is a **weekly calendar rule**, not a single timestamp.
 
-Bởi vậy không nên dùng một kiểu dữ liệu duy nhất cho mọi trường hợp. API **java.time** ra đời từ Java 8 và vẫn là hệ thống ngày giờ hiện hành để mô hình hóa các ý nghĩa này.
+Therefore you should not use one data type for every case. The **java.time** API, introduced in Java 8, remains the current date-time system for modeling these semantics.
 
-| Loại thông tin | Kiểu nên chọn | Có chứa zone? |
+| Kind of information | Recommended type | Contains a zone? |
 | --- | --- | --- |
-| Ngày sinh, ngày lễ, ngày nghỉ cụ thể | **LocalDate** | Không |
-| Giờ mở/đóng trong ngày | **LocalTime** | Không |
-| Thứ áp dụng lịch tuần | **DayOfWeek** | Không |
-| Kỷ niệm theo tháng–ngày | **MonthDay** | Không |
-| Ngày và giờ trên đồng hồ, chưa xác định zone | **LocalDateTime** | Không |
-| Quy tắc múi giờ của một cơ sở | **ZoneId** | Có quy tắc vùng |
-| Ngày/giờ cụ thể đã xác định vùng | **ZonedDateTime** | Có |
-| Thời điểm thực tuyệt đối | **Instant** | Không lưu tên vùng |
-| Số năm/tháng/ngày theo lịch | **Period** | Không |
-| Thời lượng trôi qua theo giây/nano | **Duration** | Không |
+| Birth date, holiday, specific off day | **LocalDate** | No |
+| Opening/closing time of day | **LocalTime** | No |
+| Weekday for weekly schedules | **DayOfWeek** | No |
+| Month–day anniversary | **MonthDay** | No |
+| Wall-clock date and time, zone not yet assigned | **LocalDateTime** | No |
+| Time-zone rules of a facility | **ZoneId** | Has region rules |
+| Specific date/time resolved to a region | **ZonedDateTime** | Yes |
+| Absolute real-world instant | **Instant** | Stores no region name |
+| Calendar years/months/days | **Period** | No |
+| Elapsed duration in seconds/nanos | **Duration** | No |
 
-Đối với lịch tuần, thường cần kết hợp **DayOfWeek + các khoảng LocalTime + ZoneId + ngoại lệ LocalDate**. Khi muốn trả lời "ngay lúc này cửa hàng có mở không?", phải chuyển **Instant cần kiểm tra** sang giờ địa phương của cơ sở trước.
+Weekly schedules usually combine **DayOfWeek + LocalTime windows + ZoneId + LocalDate exceptions**. To answer "is the store open right now?", you must first convert the **Instant under evaluation** into the facility's local time.
 
-Bài có ba chương trình chạy được, đều đã kiểm thử: chương trình mô hình lịch đầy đủ trên JDK 17, một ví dụ tương thích Java 8 và một chương trình minh họa ranh giới DST. Các tính năng khai báo record (Java 16+) và collection factory **List.of/Set.of** (Java 9+) được đánh dấu rõ; các kiểu java.time chính đã có từ Java 8.
+This article includes three runnable programs, all tested: a full schedule-modeling program on JDK 17, a Java 8-compatible example, and a program demonstrating DST boundaries. Features such as record declarations (Java 16+) and collection factories **List.of/Set.of** (Java 9+) are clearly noted; the core `java.time` types have existed since Java 8.
 
-## 2. Ngày sinh: LocalDate, không phải Instant
+## 2. Birth Dates: LocalDate, Not Instant
 
-**LocalDate** biểu diễn năm–tháng–ngày trong lịch ISO-8601 mà không chứa giờ, offset hay time zone.
+**LocalDate** represents year–month–day in the ISO-8601 calendar without time, offset, or time zone.
 
 ~~~java
 LocalDate birthDate = LocalDate.of(2000, 2, 29);
@@ -39,27 +39,27 @@ System.out.println(birthDate);              // 2000-02-29
 System.out.println(birthDate.equals(parsed)); // true
 ~~~
 
-Đây là ví dụ minh họa trong method đã import **java.time.LocalDate**. LocalDate bất biến: bạn có thể truyền nó giữa nhiều thành phần mà không cần sợ code khác sửa ngày trong instance.
+This is an illustrative example inside a method that imports **java.time.LocalDate**. LocalDate is immutable: you can pass it between components without worrying about other code mutating the date in the instance.
 
-**Không dùng Instant cho ngày sinh** nếu nghiệp vụ chỉ biết ngày trên giấy tờ. Ví dụ, gắn "2000-02-29T00:00:00Z" rồi hiển thị tại một vùng có offset âm có thể làm ngày thành 28/02. Điều đó đưa thêm một giả định giờ sinh UTC mà dữ liệu nguồn không hề có.
+**Do not use Instant for a birth date** when business rules only know the calendar date on paper. For instance, attaching `"2000-02-29T00:00:00Z"` and displaying it in a region with a negative offset can turn the date into Feb 28. That injects a UTC birth-hour assumption not present in the source data.
 
-**Không dùng LocalDateTime chỉ để chứa ngày sinh**: nó thêm các thành phần giờ/phút giả tạo. Cần lưu **DATE** theo contract database/driver khi dữ liệu chỉ có ngày.
+**Do not use LocalDateTime just to hold a birth date**: it adds artificial hour/minute fields. Store **DATE** per your database/driver contract when the data is date-only.
 
-### Kiểm tra tính hợp lệ
+### Validating Dates
 
 ~~~java
-LocalDate.of(2000, 2, 29); // Hợp lệ.
+LocalDate.of(2000, 2, 29); // Valid.
 
-// LocalDate.of(2025, 2, 29); // DateTimeException: ngày sai.
+// LocalDate.of(2025, 2, 29); // DateTimeException: invalid date.
 ~~~
 
-Các phép **of**, **parse** xác thực lịch. Không chấp nhận chuỗi ngày không xác định thứ tự tháng–ngày như "03/04/2025" từ một API nếu chưa thỏa thuận định dạng.
+The **of** and **parse** methods validate the calendar. Do not accept ambiguous month–day strings like `"03/04/2025"` from an API without an agreed format.
 
-**Lưu ý lịch sử:** LocalDate dùng ISO proleptic Gregorian. Với dữ liệu lịch dân sự hiện đại đây thường là lựa chọn đúng; các bài toán nghiên cứu lịch cổ phải có quy tắc riêng.
+**Historical note:** LocalDate uses ISO proleptic Gregorian rules. For modern civil calendar data this is normally the right choice; historical calendar research requires dedicated rules.
 
-## 3. Tuổi, ngày kỷ niệm và sinh nhật ngày 29/02
+## 3. Age, Anniversaries, and Feb 29 Birthdays
 
-Nếu cần số năm tròn theo một ngày tham chiếu:
+If you need completed years as of a reference date:
 
 ~~~java
 LocalDate birthday = LocalDate.of(2000, 2, 29);
@@ -69,23 +69,23 @@ int age = Period.between(birthday, today).getYears();
 // 25
 ~~~
 
-**Period.between** dùng số năm, tháng và ngày lịch, không đo tuổi bằng tổng giây chia cho 365 ngày. Khi lấy ngày hiện tại thực tế, cần xem ngày hiện tại theo **múi giờ liên quan đến nghiệp vụ**, chẳng hạn vùng của khách hàng/cơ sở.
+**Period.between** uses calendar years, months, and days rather than dividing total seconds by 365 days. When obtaining the actual current date, evaluate "today" in the **business-relevant time zone**, such as the customer's or facility's region.
 
 ~~~java
 ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
 LocalDate localToday = LocalDate.now(businessZone);
 ~~~
 
-**Trong test nên dùng Clock.fixed** để không phụ thuộc ngày chạy; ví dụ chính ở phần 9 thể hiện cách này.
+**In tests, prefer Clock.fixed** so tests do not depend on the run date; the main example in Section 9 demonstrates this.
 
-Nếu chỉ cần tháng–ngày cho chương trình chúc mừng sinh nhật:
+If you only need month–day for a birthday greeting feature:
 
 ~~~java
 MonthDay anniversary = MonthDay.from(birthday);
 System.out.println(anniversary); // --02-29
 ~~~
 
-**MonthDay** không giữ năm sinh. Với người sinh 29/02, năm không nhuận cần **chính sách nghiệp vụ rõ**: chọn 28/02 hoặc 01/03, hoặc một quy tắc khác. Không tự coi behavior của thư viện là quy tắc pháp lý.
+**MonthDay** does not retain the birth year. For someone born on Feb 29, common years require an **explicit business policy**: pick Feb 28, Mar 01, or another rule. Never assume library behavior represents a universal legal rule.
 
 ~~~java
 MonthDay leapDay = MonthDay.of(2, 29);
@@ -94,13 +94,13 @@ System.out.println(leapDay.atYear(2025));
 // 2025-02-28
 ~~~
 
-**MonthDay.atYear(2025)** điều chỉnh 29/02 thành 28/02 vì 2025 không nhuận. Nếu sản phẩm chọn 01/03, hãy triển khai trường hợp đặc biệt rõ ràng và kiểm thử. Một phép **LocalDate.plusYears** cũng có quy tắc điều chỉnh ngày không tồn tại trong năm đích; đừng dùng nó một cách vô thức thay cho chính sách sinh nhật.
+**MonthDay.atYear(2025)** clamps Feb 29 to Feb 28 because 2025 is not a leap year. If the product chooses Mar 01, implement that special case explicitly and test it. **LocalDate.plusYears** also has an adjustment rule when a date does not exist in the target year; do not use it blindly as a birthday policy.
 
-**Ngày sinh** và **ngày kỷ niệm trong năm** có ý nghĩa khác nhau: một cái luôn chứa năm sinh, cái còn lại có thể cần điều chỉnh theo lịch hiện hành.
+**Birth date** and **annual anniversary date** mean different things: one always keeps the birth year, while the other may need adjustment to fit the current calendar year.
 
-## 4. LocalTime để biểu diễn giờ mở cửa lặp lại
+## 4. LocalTime for Recurring Opening Hours
 
-**LocalTime** lưu giờ–phút–giây–nano trong ngày, không chứa ngày hay múi giờ.
+**LocalTime** stores hour–minute–second–nano within a day, with no date or time zone.
 
 ~~~java
 LocalTime opens = LocalTime.of(9, 0);
@@ -110,16 +110,16 @@ System.out.println(opens);  // 09:00
 System.out.println(closes); // 17:00
 ~~~
 
-Quy tắc "mỗi ngày mở 09:00" phải giữ nguyên theo đồng hồ ở nơi cửa hàng hoạt động. Không chuyển nó vĩnh viễn thành "02:00Z" rồi cho rằng luôn đúng ở mọi năm: ZoneId có thể có quy tắc offset thay đổi theo thời gian.
+A rule like "opens at 09:00 daily" must stay anchored to the wall clock where the store operates. Do not permanently convert it to `"02:00Z"` assuming it stays valid every year: a `ZoneId`'s offset rules can change over time.
 
-### Giới hạn đầu vào: [start, end)
+### Input Bounds: [start, end)
 
-Đối với khoảng cùng ngày 09:00–17:00, nên mô tả ranh giới tường minh:
+For same-day hours 09:00–17:00, specify boundaries explicitly:
 
-- **09:00** được tính là đang mở (bao gồm đầu khoảng).
-- **16:59** được tính là đang mở.
-- **17:00** không còn được tính là mở (không bao gồm cuối khoảng).
-- **08:59** chưa mở.
+- **09:00** counts as open (start inclusive).
+- **16:59** counts as open.
+- **17:00** no longer counts as open (end exclusive).
+- **08:59** is not open yet.
 
 ~~~java
 static boolean withinDay(
@@ -128,63 +128,63 @@ static boolean withinDay(
 }
 ~~~
 
-Điều kiện trên chỉ đúng nếu **start < end trong cùng một ngày**. Không dùng trực tiếp cho 22:00–02:00, vì khi qua nửa đêm end nhỏ hơn start theo so sánh LocalTime.
+The condition above is valid only when **start < end on the same day**. Do not use it directly for 22:00–02:00, because across midnight `end` is smaller than `start` under `LocalTime` comparison.
 
-### LocalTime không có giờ 24:00
+### LocalTime Has No Hour 24:00
 
-Giờ hợp lệ là **00–23**. LocalTime.of(24, 0) không hợp lệ. Muốn kết thúc ở nửa đêm thì mô tả bằng **00:00 của ngày sau**. Muốn mở **24/7** hay đóng cả ngày, hãy có trạng thái **ALL_DAY/CLOSED** riêng, không tự suy ra từ start == end.
+Valid hours are **00–23**. `LocalTime.of(24, 0)` is invalid. To end at midnight, model it as **00:00 of the following day**. For **24/7** opening or closed all day, use explicit **ALL_DAY/CLOSED** states rather than inferring them from `start == end`.
 
-## 5. Lịch làm việc tuần: DayOfWeek và EnumMap
+## 5. Weekly Work Schedules: DayOfWeek and EnumMap
 
-Cửa hàng có thể có mẫu lịch:
+A store might have this schedule template:
 
-| Ngày | Các khoảng mở cửa |
+| Day | Opening windows |
 | --- | --- |
 | MONDAY | 09:00–17:00 |
 | TUESDAY | 09:00–17:00 |
 | WEDNESDAY | 09:00–17:00 |
 | THURSDAY | 09:00–17:00 |
-| FRIDAY | 09:00–17:00 và 22:00–02:00 |
-| SATURDAY | Không có ca riêng |
-| SUNDAY | Nghỉ |
+| FRIDAY | 09:00–17:00 and 22:00–02:00 |
+| SATURDAY | No dedicated shifts |
+| SUNDAY | Closed |
 
-**DayOfWeek** là enum được dùng làm khóa, và **LocalDate.getDayOfWeek()** trả thứ tương ứng.
+**DayOfWeek** is the enum used as key, and **LocalDate.getDayOfWeek()** returns the corresponding weekday.
 
 ~~~java
 DayOfWeek day = LocalDate.of(2025, 4, 28).getDayOfWeek();
 System.out.println(day); // MONDAY
 ~~~
 
-**EnumMap<DayOfWeek, List<Window>>** là một cấu trúc phù hợp: một key là thứ trong tuần, value chứa nhiều cửa sổ giờ.
+**EnumMap<DayOfWeek, List<Window>>** is a well-suited structure: each key is a day of the week, and the value holds multiple time windows.
 
 ~~~java
 Map<DayOfWeek, List<Window>> weekly =
         new EnumMap<>(DayOfWeek.class);
 ~~~
 
-Ở đây **Window** là class/record ứng dụng định nghĩa. Một ngày có thể có **hai ca** để loại giờ nghỉ trưa: 09:00–12:00 và 13:00–17:00. Đừng dùng một khoảng 09:00–17:00 rồi cố tự thêm các ngoại lệ nghỉ trưa ở mọi phép đánh giá.
+Here **Window** is an application-defined class/record. A single day can have **two shifts** to exclude a lunch break: 09:00–12:00 and 13:00–17:00. Do not use a single 09:00–17:00 span and try to tack on lunch-break exceptions at every evaluation site.
 
-Theo thứ tự ISO, DayOfWeek.MONDAY.getValue() là 1 và SUNDAY là 7. Quy tắc ngày đầu tuần hiển thị cho người dùng có thể khác theo locale, nhưng enum này có nghĩa cố định. Lịch tuần là **mẫu lặp**, không phải một đối tượng LocalDateTime duy nhất.
+In ISO order, `DayOfWeek.MONDAY.getValue()` is 1 and `SUNDAY` is 7. Display conventions for the first day of the week vary by locale, yet this enum's values remain fixed. A weekly schedule is a **recurring template**, not a single `LocalDateTime` object.
 
-## 6. Ca qua nửa đêm: cần xét cả ngày hôm trước
+## 6. Overnight Shifts: You Must Check the Previous Day Too
 
-Ca **22:00 thứ Sáu đến 02:00 thứ Bảy** là một khoảng có hai phần:
+A shift from **22:00 Friday to 02:00 Saturday** has two parts:
 
 ~~~text
-Thứ Sáu 22:00 --------- Thứ Bảy 00:00 --------- 02:00
-      [phần ngày bắt đầu]      [phần ngày kế tiếp]
-                                                  đóng
+Friday 22:00 --------- Saturday 00:00 --------- 02:00
+    [opening-date part]       [next-day part]
+                                                closes
 ~~~
 
-Nếu chỉ lấy weekly.get(SATURDAY), ta thấy thứ Bảy không có ca và trả sai tại **01:00 thứ Bảy**, vì ca bắt đầu thứ Sáu vẫn còn hiệu lực.
+If you only check `weekly.get(SATURDAY)`, you see Saturday has no shifts and wrongly return false at **01:00 Saturday**, even though the shift that started Friday is still active.
 
-Với hai LocalTime start và end:
+Given two `LocalTime`s `start` and `end`:
 
-- Nếu **start < end**, toàn bộ khoảng nằm trong ngày bắt đầu và kiểm tra **start <= time < end**.
-- Nếu **start > end**, khoảng qua nửa đêm. Ngày bắt đầu mở từ start trở đi; ngày sau mở từ 00:00 đến trước end.
-- Nếu **start == end**, không đoán đây là 24 giờ hay khoảng rỗng; cần trạng thái rõ.
+- If **start < end**, the entire window lies on the start date and checks **start <= time < end**.
+- If **start > end**, the window crosses midnight. The start date is open from `start` onward; the next day is open from 00:00 until before `end`.
+- If **start == end**, do not guess whether that means 24 hours or empty; require an explicit status.
 
-Mô hình có thể dùng một record (Java 17+):
+The model can use a record (Java 17+):
 
 ~~~java
 record Window(LocalTime start, LocalTime end) {
@@ -208,13 +208,13 @@ record Window(LocalTime start, LocalTime end) {
 }
 ~~~
 
-**onOpeningDate** xử lý phần của ca thuộc ngày bắt đầu; **afterMidnight** kiểm tra phần sáng hôm sau của một ca bắt đầu ngày trước. **LocalTime.of(0,0)** là mốc đầu ngày mới, không phải một giờ 24:00 được lưu trong cùng ngày.
+**onOpeningDate** handles the portion of the shift belonging to its start date; **afterMidnight** checks the early-morning tail of a shift that started the previous day. **LocalTime.of(0,0)** marks the start of the new day, not an hour `24:00` stored on the same day.
 
-**Điểm đóng 02:00 không được tính là mở**, bởi vì afterMidnight dùng **isBefore(end)**. Đó là cách tránh chồng lấn giữa hai ca liên tiếp.
+**Closing time 02:00 is not considered open**, because `afterMidnight` uses **isBefore(end)**. That prevents overlap between adjacent shifts.
 
-## 7. ZoneId: lịch giờ địa phương cần biết địa điểm
+## 7. ZoneId: Local Wall-Clock Schedules Need a Location
 
-Một quy tắc LocalTime 09:00 chưa cho biết giờ theo múi giờ nào. Nếu người dùng ở nước khác hỏi cửa hàng có đang mở không, không dùng giờ của trình duyệt hay giờ mặc định của server để đánh giá.
+A `LocalTime` rule of 09:00 does not say which time zone it belongs to. If a user in another country asks whether the store is open, never evaluate using the browser's time or the server's default time.
 
 ~~~java
 ZoneId storeZone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -225,49 +225,49 @@ System.out.println(local.toLocalDate()); // 2025-04-28
 System.out.println(local.toLocalTime()); // 09:00
 ~~~
 
-**Instant** chỉ một thời điểm thật; **ZoneId** chứa những quy tắc chuyển đổi sang ngày giờ địa phương. Ở một số vùng, offset thay đổi theo mùa hoặc quyết định của quốc gia.
+**Instant** identifies a real moment in time; **ZoneId** contains the rules for converting it to local date and time. In some regions, offsets change seasonally or by national legislation.
 
-**Không đồng nhất ZoneOffset với ZoneId.** Offset +07:00 chỉ nói chênh lệch so UTC, còn ZoneId "Asia/Ho_Chi_Minh" đại diện vùng với dữ liệu/quy tắc thời gian. Khi xây lịch lặp lâu dài, nên ghi ZoneId của cơ sở thay vì cố định offset hiện tại rồi áp vào mọi năm.
+**Do not equate ZoneOffset with ZoneId.** Offset `+07:00` merely states a fixed difference from UTC, whereas `ZoneId` `"Asia/Ho_Chi_Minh"` represents a region with historical/rule data. When building long-lived recurring schedules, store the facility's `ZoneId` rather than locking in today's offset for all future years.
 
-Các bước đánh giá câu hỏi "đang mở không?" nên là:
+Steps to answer "is it open?":
 
-1. Nhận thời điểm cần xét dưới dạng Instant.
-2. Chuyển Instant sang ZonedDateTime theo ZoneId cửa hàng.
-3. Lấy LocalDate, LocalTime và DayOfWeek địa phương.
-4. Áp dụng quy tắc ngoại lệ ngày cụ thể, các khoảng cùng ngày và ca qua đêm của ngày trước.
-5. Trả một boolean hoặc trạng thái giàu thông tin theo contract.
+1. Receive the evaluation moment as an `Instant`.
+2. Convert the `Instant` to a `ZonedDateTime` in the store's `ZoneId`.
+3. Extract local `LocalDate`, `LocalTime`, and `DayOfWeek`.
+4. Apply date-specific exception rules, same-day windows, and the previous day's overnight shift.
+5. Return a boolean or a richer status object per contract.
 
-## 8. Ngày nghỉ, ca đặc biệt và thứ tự ưu tiên
+## 8. Holidays, Special Shifts, and Precedence Order
 
-Mẫu lịch tuần không giải quyết lễ, bảo trì, sự kiện hay nghỉ đột xuất. Dùng **LocalDate** để chỉ ngày ngoại lệ theo lịch địa phương.
+A weekly template does not handle public holidays, maintenance, events, or unscheduled closures. Use **LocalDate** to specify exception dates on the local calendar.
 
 ~~~java
 Set<LocalDate> closedDates =
         Set.of(LocalDate.of(2025, 4, 30));
 ~~~
 
-**Set.of** có từ Java 9. Với Java 8, dùng HashSet hoặc cấu trúc khác phù hợp. Đây là ví dụ ngày cửa hàng chủ động nghỉ, không phải tuyên bố về quy tắc ngày lễ cho tất cả địa điểm.
+**Set.of** was introduced in Java 9. For Java 8, use `HashSet` or another suitable structure. This is an example of a date the store explicitly closes, not a statement about holiday laws for all locations.
 
-### Chính sách ví dụ
+### Example Policy
 
-- Nếu **ngày địa phương hiện tại** nằm trong closedDates, cửa hàng đóng cả ngày.
-- Nếu không đóng, kiểm tra cửa sổ mở cửa bắt đầu ngày hiện tại.
-- Nếu chưa mở, kiểm tra phần của ca qua đêm bắt đầu hôm qua, với điều kiện **hôm qua không bị đóng cả ngày**.
-- Nếu cả hai nguồn ca không khớp, trả false.
+- If the **current local date** is in `closedDates`, the store is closed all day.
+- If not closed, check opening windows starting on the current date.
+- If not open yet, check the post-midnight portion of an overnight shift starting yesterday, provided **yesterday was not closed all day**.
+- If neither shift source matches, return false.
 
-**Với chính sách này, một ngày nghỉ đóng cả phần ca đêm kéo từ hôm trước**, kể cả hôm trước có lịch làm. Đây là quyết định của demo, không phải quy tắc bắt buộc của mọi cửa hàng. Nếu muốn ca hôm trước vẫn được tiếp tục sang ngày nghỉ, phải điều chỉnh thứ tự ưu tiên.
+**Under this policy, a holiday closes even the carryover tail of yesterday's night shift**, even if yesterday was a working day. That is a choice made in this demo, not a mandatory rule for every store. If you want yesterday's shift to continue into the holiday, adjust the precedence order.
 
-### Giờ đặc biệt một ngày
+### Single-Day Special Hours
 
-Nếu ngày X mở 10:00–14:00 thay vì 09:00–17:00, có thể thêm **Map<LocalDate,List<Window>> specialHours** và một quy tắc override. Tuy nhiên phải xử lý rõ ca đêm từ ngày hôm trước, vì thay lịch ngày X không tự quyết định có hủy phần nối qua nửa đêm không.
+If day X opens 10:00–14:00 instead of 09:00–17:00, you can add a **Map<LocalDate,List<Window>> specialHours** and an override rule. However, handle overnight shifts from the previous day explicitly, because overriding day X's hours does not automatically decide whether to cancel a carryover past midnight.
 
-**Đặt ownership rõ:** giờ tuần, đóng cả ngày, giờ override, chính sách ca qua nửa đêm và điều kiện khẩn cấp nên có thứ tự xử lý được dokument hóa/test. Tránh hardcode các ngày lễ trong source Java nếu phạm vi cơ sở thay đổi thường xuyên.
+**Establish clear ownership:** weekly hours, full-day closures, override hours, overnight-shift carryover policy, and emergency overrides should have a documented and tested precedence order. Avoid hard-coding holidays in Java source files if facility locations change frequently.
 
-## 9. Chương trình Java 17 đầy đủ: sinh nhật, lịch tuần và ca qua đêm
+## 9. Complete Java 17 Program: Birthdays, Weekly Schedule, and Overnight Shifts
 
-Chương trình dùng múi giờ cửa hàng **Asia/Ho_Chi_Minh**. Tất cả thời điểm thử đều là Instant cố định nên stdout không phụ thuộc ngày chạy.
+The program uses store timezone **Asia/Ho_Chi_Minh**. All test moments are fixed `Instant`s so stdout does not depend on run date.
 
-Tạo tệp **BirthdayOpeningHoursDemo.java**:
+Create file **BirthdayOpeningHoursDemo.java**:
 
 ~~~java
 import java.time.*;
@@ -378,14 +378,14 @@ public class BirthdayOpeningHoursDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK 17+:
+Compile/run on JDK 17+:
 
 ~~~bash
 javac BirthdayOpeningHoursDemo.java
 java BirthdayOpeningHoursDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified Stdout:**
 
 ~~~text
 birth date: 2000-02-29
@@ -401,24 +401,24 @@ saturday closes: 2025-05-03 02:00 -> false
 saturday daytime: 2025-05-03 10:00 -> false
 ~~~
 
-### Ý nghĩa các kết quả
+### Meaning of the Output
 
-- **birth date** là LocalDate, không có giờ/offset; **Period.between** cho 25 năm tròn tại ngày test.
-- **monday opens**: 02:00 UTC tương ứng 09:00 địa phương, đúng đầu khoảng nên mở.
-- **monday closes**: 10:00 UTC tương ứng 17:00 địa phương, đúng cuối khoảng nên đóng.
-- **holiday**: dù thứ Tư thường mở 09:00–17:00, ngày 30/04 trong closedDates khiến kết quả đóng.
-- **friday late**: 22:00 thứ Sáu là đầu ca đêm nên mở.
-- **saturday spill**: 01:00 thứ Bảy khớp phần kết thúc của ca thứ Sáu nên mở.
-- **saturday closes**: 02:00 không còn trong khoảng, kết quả false.
-- **saturday daytime**: không có ca ngày thứ Bảy và không còn phần ca đêm, nên đóng.
+- **birth date** is a `LocalDate` with no time/offset; **Period.between** yields 25 completed years on the test date.
+- **monday opens**: 02:00 UTC equals 09:00 local, right at the start of the window, so open.
+- **monday closes**: 10:00 UTC equals 17:00 local, right at the end of the window, so closed.
+- **holiday**: although Wednesday normally opens 09:00–17:00, Apr 30 is in `closedDates`, making it closed.
+- **friday late**: 22:00 Friday is the start of the night shift, so open.
+- **saturday spill**: 01:00 Saturday matches the carryover end of Friday's shift, so open.
+- **saturday closes**: 02:00 is no longer inside the window, returning false.
+- **saturday daytime**: no Saturday daytime shift and no active night shift carryover, so closed.
 
-Chương trình không tạo một "Instant của ngày sinh". Nó cũng không lấy múi giờ hệ thống, không so chuỗi đồng hồ như các timestamp UTC và không cố biến mọi ca thành các mốc giờ cố định của tất cả các tuần.
+The program never fabricates an "Instant of birth". Nor does it read the system time zone, compare wall-clock strings as UTC timestamps, or flatten every shift into fixed timestamps across all weeks.
 
-## 10. Ví dụ độc lập chỉ dùng API Java 8
+## 10. Standalone Java 8-Only Example
 
-Với một cửa hàng chỉ mở trong cùng ngày, cách kiểm tra đơn giản hơn và có thể biên dịch trên Java 8 nguyên bản. Ví dụ này không có record hay các factory collection mới.
+For a store that only opens within the same day, the check is simpler and compiles on plain Java 8. This example uses no records or newer collection factories.
 
-Tạo **BasicLocalHoursJava8.java**:
+Create **BasicLocalHoursJava8.java**:
 
 ~~~java
 import java.time.*;
@@ -442,7 +442,7 @@ public class BasicLocalHoursJava8 {
 }
 ~~~
 
-Biên dịch bằng JDK 8 hoặc bản JDK hỗ trợ đích Java 8:
+Compile with JDK 8 or a JDK targeting Java 8:
 
 ~~~bash
 javac BasicLocalHoursJava8.java
@@ -457,13 +457,13 @@ open at 16:59: true
 open at 17:00: false
 ~~~
 
-Đây là **mô hình cùng ngày start < end**. Không dùng nguyên điều kiện này cho lịch qua nửa đêm hoặc lịch cần ngoại lệ, DayOfWeek và ZoneId. Ví dụ đầy đủ phần 9 giải quyết những yêu cầu ấy.
+This is the **same-day start < end model**. Do not reuse this condition verbatim for overnight schedules or schedules needing exceptions, `DayOfWeek`, and `ZoneId`. The complete example in Section 9 addresses those requirements.
 
-## 11. Quy tắc lặp theo tuần khác sự kiện đã xác định ngày
+## 11. Weekly Recurring Rules vs. Dated Events
 
-**Quy tắc lặp**: "mỗi thứ Hai 09:00" dùng **DayOfWeek + LocalTime + ZoneId**. Nó có thể áp dụng trong nhiều tuần và năm.
+**Recurring rule**: "every Monday at 09:00" uses **DayOfWeek + LocalTime + ZoneId**. It applies across many weeks and years.
 
-**Sự kiện cụ thể**: "hẹn 09:00 ngày 05/05/2025 ở Paris" cần một **LocalDateTime** cộng **ZoneId** để xác định ngày giờ có vùng, rồi có thể chuyển sang Instant.
+**Specific event**: "appointment at 09:00 on 2025-05-05 in Paris" requires a **LocalDateTime** plus **ZoneId** to resolve a zoned date-time, which can then convert to an `Instant`.
 
 ~~~java
 LocalDate day = LocalDate.of(2025, 5, 5);
@@ -475,22 +475,22 @@ ZonedDateTime appointment = wallTime.atZone(zone);
 Instant instant = appointment.toInstant();
 ~~~
 
-Đoạn minh họa này cần import java.time. Sau khi đã chọn ZoneId và xử lý các quy tắc chuyển đổi, Instant biểu diễn mốc tuyệt đối của sự kiện.
+This illustrative snippet requires `import java.time.*;`. Once `ZoneId` is chosen and transition rules are resolved, `Instant` represents the absolute timestamp of the event.
 
-**Không dùng một Instant của thứ Hai rồi cộng 7 * 24 giờ cho mọi tuần trong một vùng có DST.** Một lịch mở cửa 09:00 theo đồng hồ địa phương có thể thay đổi offset UTC giữa mùa đông và mùa hè.
+**Do not take one Monday's Instant and add 7 * 24 hours for every week in a DST region.** A recurring 09:00 opening on a local wall clock changes its UTC offset between winter and summer.
 
-Nếu một lịch trong database biểu diễn **một ca đã được phân công cụ thể**, có thể lưu ngày bắt đầu LocalDate và local window, cùng ZoneId/chính sách DST, sau đó xác định Instant của từng ranh giới ca khi cần chấm công hoặc tạo cuộc hẹn.
+If a database schedule represents an **already assigned specific shift**, you can store the start `LocalDate`, local window, and `ZoneId`/DST policy, then resolve the `Instant` of each shift boundary when running timekeeping or creating appointments.
 
-## 12. DST: giờ local có thể không tồn tại hoặc xuất hiện hai lần
+## 12. DST: Local Time Can Fail to Exist or Occur Twice
 
-Một số ZoneId có **daylight saving time (DST)**. Khi đổi giờ, có thể có:
+Some `ZoneId`s have **daylight saving time (DST)**. During clock changes, there can be:
 
-- **Gap**: một LocalDateTime trong vùng bị bỏ qua; ví dụ 02:30 không tồn tại trong đêm chuyển giờ mùa xuân.
-- **Overlap**: một LocalDateTime xuất hiện hai lần, mỗi lần mang offset khác nhau; hai lần 02:30 không cùng một Instant.
+- **Gap**: a `LocalDateTime` in the region is skipped; e.g., 02:30 does not exist during the spring transition night.
+- **Overlap**: a `LocalDateTime` occurs twice, each time with a different offset; the two 02:30 occurrences are not the same `Instant`.
 
-Do đó **LocalDateTime không tự xác định một Instant duy nhất** ở các trường hợp này. Khi chuyển nó sang ZonedDateTime, thư viện có quy tắc mặc định; nghiệp vụ đặt lịch có thể cần chính sách khác.
+Consequently **LocalDateTime does not determine a unique Instant** in these cases. When converting to `ZonedDateTime`, the library uses default rules; scheduling business logic may need a different policy.
 
-Tạo tệp **LocalScheduleDstDemo.java** (Java 17+):
+Create file **LocalScheduleDstDemo.java** (Java 17+):
 
 ~~~java
 import java.time.*;
@@ -530,14 +530,14 @@ public class LocalScheduleDstDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac LocalScheduleDstDemo.java
 java LocalScheduleDstDemo
 ~~~
 
-**Stdout đã xác minh với quy tắc múi giờ 2025:**
+**Stdout verified with 2025 timezone rules:**
 
 ~~~text
 gap offsets: 0
@@ -550,15 +550,15 @@ same instant: false
 feb29 at non-leap year: 2025-02-28
 ~~~
 
-**ZoneRules.getValidOffsets(LocalDateTime)** trả zero offset khi local time rơi vào gap, hai offset khi ở overlap và một offset trong trường hợp thông thường. **atZone** có cách tự điều chỉnh gap và chọn offset trong overlap; **withLaterOffsetAtOverlap** chọn offset muộn hơn.
+**ZoneRules.getValidOffsets(LocalDateTime)** returns zero offsets when local time falls in a gap, two offsets in an overlap, and one offset in normal cases. **atZone** automatically shifts across gaps and picks an offset in overlaps; **withLaterOffsetAtOverlap** selects the later offset.
 
-**Hệ quả với giờ mở cửa**: quy tắc địa phương 02:00–03:00 có thể cắt qua một khoảng không tồn tại hoặc trùng giờ. Một thuật toán đánh giá ở mỗi **Instant** có thể đi qua cả hai lần xuất hiện của đồng hồ lặp. Hãy xác định cửa hàng có mở trong cả hai lần, một lần, hay dùng quy tắc chuyển ca riêng. Với chấm công, ghi **Instant** hoặc offset thực của từng lần vào/ra.
+**Impact on opening hours**: a local rule 02:00–03:00 can cross a nonexistent or repeated hour. An algorithm evaluating per **Instant** can pass through both occurrences of a repeated hour. Decide whether the store is open during both occurrences, only one, or follows a special shift transition rule. For timekeeping, record the actual **Instant** or offset for each clock-in/clock-out.
 
-**Lưu ý tzdb:** dữ liệu múi giờ có thể thay đổi theo quyết định pháp lý tại từng nước. Ví dụ dùng ngày đã qua để minh họa; lịch tương lai cần kiểm thử với quy tắc múi giờ được triển khai thực tế.
+**tzdb note:** timezone data can change due to legal decisions in individual countries. Examples use past dates for illustration; future schedules must be tested against deployed timezone data.
 
-## 13. Period và Duration: "một ngày" có thể khác 24 giờ
+## 13. Period and Duration: "One Day" Can Differ from 24 Hours
 
-**Period** mô tả năm/tháng/ngày trên lịch. **Duration** mô tả thời gian elapsed theo giây/nano.
+**Period** describes calendar years/months/days. **Duration** describes elapsed time in seconds/nanos.
 
 ~~~java
 ZonedDateTime start = ZonedDateTime.of(
@@ -571,21 +571,21 @@ ZonedDateTime after24Hours =
         start.plus(Duration.ofDays(1));
 ~~~
 
-Khi Paris chuyển sang giờ mùa hè vào 30/03/2025, **calendarDay** có giờ địa phương **12:00** ngày hôm sau, còn **after24Hours** là **13:00** ngày hôm sau. Hai giá trị không cùng Instant.
+When Paris switches to summer time on 2025-03-30, **calendarDay** has local time **12:00** the next day, whereas **after24Hours** is **13:00** the next day. The two values are not the same `Instant`.
 
-Do đó:
+Therefore:
 
-- "Ngày mai vẫn mở lúc 09:00" là quy tắc lịch theo **LocalDate + LocalTime + ZoneId**.
-- "Sau đúng 24 giờ" là yêu cầu elapsed time, nên dùng **Duration/Instant**.
-- "Mỗi thứ Hai lúc 09:00" là quy tắc tuần, không phải phép cộng một số giây cố định.
+- "Still opens tomorrow at 09:00" is a calendar rule using **LocalDate + LocalTime + ZoneId**.
+- "After exactly 24 hours" is an elapsed-time requirement, so use **Duration/Instant**.
+- "Every Monday at 09:00" is a weekly rule, not adding a fixed number of seconds.
 
-Một ca làm việc thực tế qua DST phải làm rõ trả công theo **giờ elapsed**, **giờ trên lịch công bố**, hay một quy tắc lao động riêng. Không tự suy số giờ làm từ phép trừ hai LocalTime không có ngày.
+An actual employee shift spanning DST must clarify whether pay is based on **elapsed hours**, **published schedule hours**, or a specific labor rule. Never compute hours worked by subtracting two date-less `LocalTime`s.
 
-## 14. Clock: test thời gian mà không phụ thuộc ngày thật
+## 14. Clock: Testing Time Without Depending on Today's Real Date
 
-Các lời gọi **LocalDate.now()** hoặc **LocalTime.now()** không truyền tham số phụ thuộc hệ thống và có thể dùng default zone. Điều này khiến test khó lặp lại gần nửa đêm hoặc khi CI chạy ở một quốc gia khác.
+Zero-argument **LocalDate.now()** or **LocalTime.now()** depends on the system and may use the default zone. That makes tests flaky near midnight or when CI runs in a different country.
 
-**Clock** của java.time cho phép truyền nguồn thời gian vào service:
+`java.time`'s **Clock** lets you inject the time source into services:
 
 ~~~java
 ZoneId storeZone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -598,46 +598,46 @@ LocalDate today = LocalDate.now(clock);
 // 2025-05-01
 ~~~
 
-Với production có thể dùng một Clock hệ thống thích hợp do ứng dụng khởi tạo; với test thì dùng fixed clock. Tại ranh giới xử lý, truyền **Instant at** vào một method isOpen rõ ràng còn khiến việc test các mốc 09:00/17:00/02:00 dễ hơn.
+Production can use a system clock created by the application; tests use a fixed clock. At processing boundaries, passing **Instant at** directly into an `isOpen` method makes testing 09:00/17:00/02:00 boundary points even simpler.
 
-### Một sai lầm thường gặp
+### A Common Mistake
 
-Hàm kiểm tra lịch gọi LocalDate.now() để lấy thứ, đồng thời gọi Instant.now() một lần khác để lấy giờ. Nếu chạy đúng lúc chuyển ngày, hai lần gọi có thể rơi vào hai thời điểm khác nhau. **Lấy một Instant duy nhất** rồi chuyển thành ZonedDateTime ở business zone trước khi lấy cả ngày, giờ và DayOfWeek.
+A schedule-checking function calls `LocalDate.now()` to get the weekday, and separately calls `Instant.now()` to get the time. If run right at midnight, the two calls can land on different moments. **Capture a single Instant** and convert it to a `ZonedDateTime` in the business zone before reading date, time, and `DayOfWeek`.
 
-## 15. Biểu diễn ca làm của nhân viên
+## 15. Modeling Employee Shifts
 
-Lịch tuần cho biết ca dự kiến; để tính giờ làm thực tế còn cần các dữ liệu khác:
+A weekly schedule shows planned shifts; tracking actual work hours requires additional data:
 
-| Nghiệp vụ | Cần biểu diễn thêm |
+| Business need | Additional representation needed |
 | --- | --- |
-| Một ca cụ thể thứ Sáu này | LocalDate bắt đầu + Window/ZoneId |
-| Giờ vào/ra thực tế | Instant của mỗi sự kiện, có thể lưu thêm zone/offset để audit |
-| Ca 22:00–02:00 | Ngày bắt đầu và phần kết thúc ở ngày sau |
-| Nghỉ giữa ca | Hai hay nhiều Window hoặc bản ghi nghỉ riêng |
-| Ca xoay vòng 2 tuần | Ngày neo của chu kỳ, không chỉ DayOfWeek |
-| Ngày nghỉ đặc biệt | LocalDate + policy override |
-| Mở cả ngày / đóng cả ngày | Trạng thái riêng thay vì start==end |
-| Đổi ca sau khi đã phân công | Version, lịch sử thay đổi và chính sách thông báo |
-| Tính tổng giờ qua DST | Instant/Duration cùng quy tắc chấm công |
+| A specific shift this Friday | Start `LocalDate` + `Window`/`ZoneId` |
+| Actual clock-in/clock-out times | `Instant` of each event, optionally storing zone/offset for audit |
+| 22:00–02:00 shift | Start date and next-day carryover end |
+| Mid-shift break | Two or more `Window`s or dedicated break records |
+| Biweekly rotating shift | Cycle anchor date, not only `DayOfWeek` |
+| Special holiday | `LocalDate` + override policy |
+| Open all day / closed all day | Explicit status instead of `start==end` |
+| Reassigning a shift after publishing | Versioning, change history, and notification policy |
+| Totaling hours across DST | `Instant`/`Duration` plus timekeeping policy |
 
-**Đối với giờ mở cửa**, một số Window chồng lấn vẫn có thể được kiểm tra bằng logic "khớp ít nhất một khoảng" để ra boolean. **Đối với số giờ làm**, chồng lấn có thể khiến tổng giờ bị đếm hai lần; cần validate hoặc hợp nhất các khoảng theo quy tắc nghiệp vụ.
+**For opening hours**, overlapping `Window`s can still be checked with "matches at least one window" to produce a boolean. **For total worked hours**, overlaps can double-count hours; validate or merge intervals according to business rules.
 
-Nếu cần ca dài hơn 24 giờ, một Window chỉ có hai LocalTime là không đủ thông tin: nên biểu diễn bằng các mốc có ngày hoặc mô hình ca nhiều ngày.
+If a shift exceeds 24 hours, a `Window` of two `LocalTime`s lacks enough information: model it with dated endpoints or a multi-day shift model.
 
-## 16. Lưu trong database và trao đổi qua API
+## 16. Database Storage and API Exchange
 
-Dữ liệu cần giữ đúng ý nghĩa:
+Data must preserve its exact meaning:
 
-- **Birth date:** LocalDate ↔ kiểu DATE thích hợp.
-- **Opening time:** LocalTime ↔ kiểu TIME không có timezone, khi driver/DB hỗ trợ đúng.
-- **Weekly schedule:** DayOfWeek + một danh sách Window.
-- **Business zone:** ZoneId dưới dạng tên vùng chuẩn, như "Asia/Ho_Chi_Minh".
-- **Closures and exceptions:** LocalDate, cùng mức ưu tiên và nguồn dữ liệu.
-- **Check-in/out:** Instant hoặc một timestamp có ngữ nghĩa thời điểm rõ.
+- **Birth date:** `LocalDate` ↔ appropriate `DATE` type.
+- **Opening time:** `LocalTime` ↔ timezone-free `TIME` type, when driver/DB support it properly.
+- **Weekly schedule:** `DayOfWeek` + a list of `Window`s.
+- **Business zone:** `ZoneId` as a standard region ID, such as `"Asia/Ho_Chi_Minh"`.
+- **Closures and exceptions:** `LocalDate`, along with precedence level and data source.
+- **Check-in/out:** `Instant` or a timestamp with clear instant semantics.
 
-**Không khẳng định mọi loại SQL TIMESTAMP có cùng ngữ nghĩa trên mọi DB.** JDBC driver, TIMESTAMP WITH TIME ZONE và session timezone có thể khác giữa các nhà cung cấp. Kiểm thử mapping thực tế, không tự suy theo tên cột.
+**Do not claim all SQL TIMESTAMP types share the same semantics across all DBs.** JDBC drivers, `TIMESTAMP WITH TIME ZONE`, and session timezones vary across vendors. Test actual mappings rather than guessing from column names.
 
-Ví dụ JSON có ý nghĩa rõ:
+Example JSON with clear semantics:
 
 ~~~json
 {
@@ -654,48 +654,48 @@ Ví dụ JSON có ý nghĩa rõ:
 }
 ~~~
 
-**Trong contract này**, start sau end biểu diễn ca qua nửa đêm. 22:00–02:00 không phải một khoảng vô nghĩa; ngữ nghĩa qua ngày được ứng dụng định nghĩa. Nếu API dùng start==end, phải quy định đó là lỗi, CLOSED hay ALL_DAY; đừng để hai hệ thống hiểu khác nhau.
+**In this contract**, `start` after `end` represents an overnight shift. `22:00–02:00` is not a nonsensical interval; cross-day semantics are defined by the application. If an API allows `start==end`, specify whether it means an error, `CLOSED`, or `ALL_DAY`; never let two systems interpret it differently.
 
-Định dạng trao đổi như **yyyy-MM-dd** và **HH:mm** rõ nghĩa hơn những chuỗi ngôn ngữ phụ thuộc locale. Khi hiển thị cho người dùng, dùng **DateTimeFormatter** với locale/format phù hợp; không dùng chuỗi hiển thị như định dạng lưu trữ dữ liệu duy nhất.
+Interchange formats like **yyyy-MM-dd** and **HH:mm** are clearer than locale-dependent language strings. For user display, use **DateTimeFormatter** with the right locale/format; never use display strings as the sole data storage format.
 
-## 17. Những lỗi phổ biến cần tránh
+## 17. Common Mistakes to Avoid
 
-1. **Ngày sinh thành UTC midnight:** làm ngày hiển thị có thể thay đổi theo zone. Chỉ biết ngày thì dùng LocalDate.
-2. **Giờ mở tuần thành Instant:** một Instant không mô tả được quy tắc lặp lại; dùng LocalTime/DayOfWeek/ZoneId.
-3. **Dựa vào timezone mặc định của server:** đánh giá lịch theo businessZone rõ ràng.
-4. **Chỉ xem DayOfWeek hôm nay:** bỏ sót phần ca đêm bắt đầu hôm qua.
-5. **Không định nghĩa start==end:** dẫn tới người hiểu mở 24 giờ, người hiểu đóng.
-6. **Dùng cận đóng cho giờ kết thúc:** có thể gây hai ca cùng tính thời điểm ranh giới.
-7. **So LocalTime qua nửa đêm như cùng ngày:** 22:00 > 02:00 theo giá trị LocalTime; cần thông tin ngày.
-8. **Cộng 7*24 giờ vào Instant cho lịch hằng tuần tại vùng DST:** có thể lệch giờ địa phương.
-9. **Coi 29/02 xảy ra mọi năm:** phải có chính sách kỷ niệm ngày sinh của năm không nhuận.
-10. **Không xét gap/overlap:** LocalDateTime có thể không tồn tại hoặc tương ứng hai Instant.
-11. **Dùng ZoneOffset hiện tại thay ZoneId lâu dài:** offset không mang quy tắc vùng trong toàn năm.
-12. **Dùng sleep hoặc đồng hồ thật trong unit test lịch:** thay bằng Clock.fixed hoặc Instant cố định.
-13. **Đếm trùng các Window chồng lấn:** boolean "có mở không" khác tổng thời lượng.
-14. **Coi mọi ngày lịch bằng 24 giờ thực:** Period và Duration khác nhau qua DST.
+1. **Turning a birth date into UTC midnight:** can shift the displayed date across zones. When only the date is known, use `LocalDate`.
+2. **Turning weekly opening hours into an Instant:** a single `Instant` cannot model a recurring rule; use `LocalTime`/`DayOfWeek`/`ZoneId`.
+3. **Relying on the server's default timezone:** evaluate schedules explicitly in `businessZone`.
+4. **Checking only today's DayOfWeek:** misses the carryover tail of yesterday's night shift.
+5. **Leaving `start==end` undefined:** causes one reader to assume 24 hours and another to assume closed.
+6. **Using an inclusive end bound for closing time:** can cause two adjacent shifts to count the boundary point twice.
+7. **Comparing overnight LocalTimes as same-day:** 22:00 > 02:00 in `LocalTime` value; date context is needed.
+8. **Adding 7*24 hours to an Instant for weekly schedules in DST zones:** can drift off local wall-clock time.
+9. **Assuming Feb 29 occurs every year:** define a birthday policy for non-leap years.
+10. **Ignoring gaps/overlaps:** a `LocalDateTime` may not exist or may correspond to two `Instant`s.
+11. **Using current ZoneOffset instead of ZoneId long-term:** a fixed offset lacks year-round region rules.
+12. **Using sleep or the real clock in schedule unit tests:** use `Clock.fixed` or fixed `Instant`s instead.
+13. **Double-counting overlapping Windows:** boolean "is open" differs from total duration.
+14. **Assuming every calendar day is 24 real hours:** `Period` and `Duration` diverge across DST.
 
-## 18. Checklist trước khi triển khai production
+## 18. Pre-Production Deployment Checklist
 
-**Mô hình:** có ba dữ liệu riêng ngày sinh, giờ mở địa phương và lịch tuần? Có lưu ZoneId? Có phân biệt quy tắc tuần với ca cụ thể? Có thông tin ngày nghỉ và giờ mở đặc biệt?
+**Model:** are birth date, local opening time, and weekly schedule stored separately? Is `ZoneId` stored? Are weekly templates separated from concrete shifts? Are holidays and special opening hours modeled?
 
-**Ranh giới:** mở đầu inclusive và cuối exclusive? Có quy tắc 24h/closed? Nhiều khoảng trong cùng ngày được kiểm tra ra sao? Ca qua nửa đêm lấy lịch ngày trước như thế nào?
+**Boundaries:** start-inclusive and end-exclusive? Are 24h/closed rules explicit? How are multiple windows on one day evaluated? How do overnight shifts check the previous day's schedule?
 
-**Độ đúng:** ngày 29/02, ngày nhuận, ngày nghỉ, ngày đổi DST, ca gần 00:00, thời điểm 09:00, 16:59, 17:00, 02:00 có test? Có test các Instant từ nhiều múi giờ người dùng để xác minh cùng một trạng thái tại cửa hàng?
+**Correctness:** are Feb 29, leap years, holidays, DST transitions, near-midnight shifts, and 09:00, 16:59, 17:00, 02:00 tested? Are `Instant`s from multiple user time zones tested to confirm identical status at the store?
 
-**Dữ liệu:** có validate input, xử lý null, format ngày/tháng, timestamp DB và timezone của session? Có cập nhật tzdb cho lịch tương lai? Có phân biệt ngày đóng hoàn toàn với khoảng giờ đặc biệt?
+**Data:** are input validation, null handling, date/month formats, DB timestamps, and session timezones verified? Is `tzdb` kept updated for future schedules? Are full-day closures distinguished from special-hours overrides?
 
-**Kiểm thử:** sử dụng Clock.fixed, Instant.parse có Z và ZoneId rõ ràng; tránh phụ thuộc giờ hiện tại và locale mặc định.
+**Testing:** use `Clock.fixed`, `Instant.parse` with `Z`, and explicit `ZoneId`; avoid depending on current time or default locale.
 
-## 19. Bài tập và đáp án
+## 19. Exercises and Answers
 
-### Bài 1 — Chọn đúng kiểu
+### Exercise 1 — Choose the Right Type
 
-**Đề:** ngày sinh 15/08/1990, giờ mở 08:30 từ thứ Hai đến thứ Sáu, mốc giao dịch 2025-05-01T03:00:00Z.
+**Prompt:** birth date 1990-08-15, opening time 08:30 Monday to Friday, transaction timestamp 2025-05-01T03:00:00Z.
 
-**Giải:** LocalDate cho ngày sinh, LocalTime cho giờ mở, DayOfWeek cho mẫu tuần, ZoneId cho địa điểm, Instant cho mốc giao dịch.
+**Solution:** `LocalDate` for birth date, `LocalTime` for opening time, `DayOfWeek` for weekly pattern, `ZoneId` for location, `Instant` for transaction timestamp.
 
-### Bài 2 — Giờ kết thúc có được tính là mở?
+### Exercise 2 — Is Closing Time Considered Open?
 
 ~~~java
 LocalTime start = LocalTime.of(9, 0);
@@ -706,55 +706,55 @@ boolean first = !atStart.isBefore(start) && atStart.isBefore(end);
 boolean last = !atEnd.isBefore(start) && atEnd.isBefore(end);
 ~~~
 
-**Đáp án:** first = true; last = false. Đó là hợp đồng khoảng **[start,end)**.
+**Answer:** `first = true`; `last = false`. That is the **`[start,end)`** interval contract.
 
-### Bài 3 — Thứ Bảy 01:00 nhưng cửa chỉ có ca tối thứ Sáu?
+### Exercise 3 — Saturday 01:00 When Only Friday Has a Night Shift?
 
-**Đáp án:** vẫn mở nếu lịch thứ Sáu có ca 22:00–02:00, và không có policy ngoại lệ đóng cả ngày thứ Bảy. Phải kiểm tra ca của **ngày trước**.
+**Answer:** still open if Friday's schedule includes a 22:00–02:00 shift and no exception policy closes all of Saturday. You must check the **previous day's** shifts.
 
-### Bài 4 — Start bằng end là 24 giờ?
+### Exercise 4 — Does Start Equal to End Mean 24 Hours?
 
-**Đáp án:** không có nghĩa mặc định. Ví dụ mẫu ném IllegalArgumentException; sản phẩm cần trạng thái CLOSED/ALL_DAY riêng.
+**Answer:** not by default. The sample code throws `IllegalArgumentException`; products should use explicit `CLOSED`/`ALL_DAY` states.
 
-### Bài 5 — Người sinh 29/02 có sinh nhật 29/02/2025 không?
+### Exercise 5 — Does Someone Born on Feb 29 Have a Birthday on Feb 29, 2025?
 
-**Đáp án:** không có ngày đó. MonthDay.of(2,29).atYear(2025) trả 28/02 theo hợp đồng API; sản phẩm có thể chọn 01/03 theo chính sách riêng.
+**Answer:** no such date exists. `MonthDay.of(2,29).atYear(2025)` returns Feb 28 per API contract; a product can choose Mar 01 under an explicit policy.
 
-### Bài 6 — Muốn kiểm tra một cửa hàng ở Paris tại một Instant từ khách hàng ở Tokyo?
+### Exercise 6 — Checking a Store in Paris at an Instant from a Customer in Tokyo?
 
-**Đáp án:** chuyển Instant thành ZonedDateTime theo **Europe/Paris**, không lấy ngày/giờ tại Tokyo. Kiểm tra lịch LocalDate/LocalTime/DayOfWeek của Paris tại Instant đó.
+**Answer:** convert the `Instant` to a `ZonedDateTime` in **Europe/Paris**, not Tokyo's date/time. Evaluate Paris's `LocalDate`/`LocalTime`/`DayOfWeek` schedule at that `Instant`.
 
-### Bài 7 — Đếm số giờ một nhân viên đã làm trong ca qua DST?
+### Exercise 7 — Counting Hours Worked by an Employee Across DST?
 
-**Đáp án:** nếu cần **thời lượng thực**, dùng Instant vào/ra và Duration.between. Nếu cần giờ công theo hợp đồng, phải có quy tắc nghiệp vụ riêng khi DST tạo giờ thiếu hoặc lặp.
+**Answer:** if **real elapsed duration** is needed, use clock-in/clock-out `Instant`s and `Duration.between`. If contractual work hours are needed, define an explicit business rule for skipped or repeated DST hours.
 
-### Bài 8 — Tại sao không dùng LocalDate.now() trực tiếp trong mọi test?
+### Exercise 8 — Why Avoid Calling LocalDate.now() Directly in All Tests?
 
-**Đáp án:** kết quả phụ thuộc ngày và múi giờ máy chạy. Dùng Clock.fixed hoặc truyền LocalDate/Instant tham chiếu để test lặp lại được.
+**Answer:** results depend on the host machine's date and time zone. Use `Clock.fixed` or pass a reference `LocalDate`/`Instant` for repeatable tests.
 
-## 20. Tóm tắt và tài liệu hiện hành
+## 20. Summary and Current References
 
-1. **LocalDate** cho ngày sinh/ngày nghỉ, không gắn thêm một mốc UTC giả.
-2. **LocalTime** cho giờ mở/đóng, không mang ngày hoặc time zone.
-3. **DayOfWeek + List<Window> + ZoneId** cho lịch làm việc lặp hằng tuần.
-4. **Ngày nghỉ LocalDate** và **special hours** phải có thứ tự ưu tiên rõ với lịch tuần.
-5. **Ca qua nửa đêm** cần kiểm tra phần ca của ngày hôm trước; 02:00 là cuối exclusive nếu khoảng tới 02:00.
-6. **Instant** diễn tả một thời điểm thật; đánh giá lịch bằng cách chuyển nó sang ZonedDateTime của cửa hàng.
-7. **ZoneId khác ZoneOffset**: tên vùng chứa quy tắc, offset cố định không đủ cho lịch xuyên mùa.
-8. **DST** tạo gap và overlap, nên đôi khi LocalDateTime không quy về một Instant duy nhất.
-9. **Period** là ngày lịch, **Duration** là số giây trôi qua; chúng khác nhau qua DST.
-10. **MonthDay** phục vụ kỷ niệm hằng năm, ngày 29/02 cần policy ở năm không nhuận.
-11. **Clock.fixed** cho test xác định. Các API java.time chính của bài có từ Java 8 và vẫn còn được sử dụng trong JDK hiện hành.
+1. **LocalDate** for birth dates/holidays, without attaching a fake UTC instant.
+2. **LocalTime** for opening/closing hours, carrying no date or time zone.
+3. **DayOfWeek + List<Window> + ZoneId** for recurring weekly work schedules.
+4. **LocalDate holidays** and **special hours** must have clear precedence relative to weekly schedules.
+5. **Overnight shifts** must inspect the previous day's carryover portion; `02:00` is exclusive if the shift runs until `02:00`.
+6. **Instant** expresses a real point in time; evaluate schedules by converting it to the store's `ZonedDateTime`.
+7. **ZoneId differs from ZoneOffset**: region names carry rules; fixed offsets do not suffice for schedules spanning seasons.
+8. **DST** creates gaps and overlaps, so a `LocalDateTime` does not always map to a single unique `Instant`.
+9. **Period** is calendar days; **Duration** is elapsed seconds; they differ across DST.
+10. **MonthDay** serves annual anniversaries; Feb 29 needs a non-leap-year policy.
+11. **Clock.fixed** provides deterministic testing. The core `java.time` APIs in this article have existed since Java 8 and remain in use in modern JDKs.
 
-### Tài liệu Java SE 25 chính thức
+### Official Java SE 25 Documentation
 
-- Package java.time, hướng dẫn chọn kiểu cho ngày sinh và giờ mở cửa: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/package-summary.html
-- LocalDate: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html
-- LocalTime: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalTime.html
-- DayOfWeek: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/DayOfWeek.html
-- MonthDay và ngày 29/02: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/MonthDay.html
-- ZoneId và ZoneRules: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html và https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html
-- ZonedDateTime với DST: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html
-- Instant: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html
-- Clock: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html
-- Period và Duration: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Period.html và https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html
+- Package `java.time`, guide to choosing types for birth dates and opening hours: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/package-summary.html
+- `LocalDate`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html
+- `LocalTime`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalTime.html
+- `DayOfWeek`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/DayOfWeek.html
+- `MonthDay` and Feb 29: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/MonthDay.html
+- `ZoneId` and `ZoneRules`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html and https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html
+- `ZonedDateTime` with DST: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html
+- `Instant`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html
+- `Clock`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html
+- `Period` and `Duration`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Period.html and https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html

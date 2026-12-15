@@ -1,62 +1,62 @@
-# CallSiteDescriptor, Operation và CallSite
+# CallSiteDescriptor, Operation, and CallSite
 
-Trong liên kết động của Java, ba khái niệm CallSiteDescriptor, Operation và CallSite có quan hệ chặt chẽ nhưng đảm nhiệm ba vai trò khác nhau. Descriptor mô tả một điểm gọi cần được liên kết; Operation diễn đạt thao tác ở mức ngôn ngữ như đọc thuộc tính hoặc gọi hàm; CallSite giữ MethodHandle đích mà JVM sẽ gọi.
+In Java dynamic linking, the three concepts `CallSiteDescriptor`, `Operation`, and `CallSite` are closely related but serve three distinct roles. The descriptor describes a call point to be linked; `Operation` expresses a language-level action such as reading a property or calling a function; `CallSite` holds the target `MethodHandle` that the JVM will invoke.
 
-Trong hệ sinh thái Dynalink, các kiểu CallSiteDescriptor và Operation thuộc module jdk.dynalink. CallSite nền tảng thuộc java.lang.invoke. Dynalink kết hợp chúng để biến một thao tác động thành MethodHandle phù hợp với đối tượng thực tế, rồi có thể liên kết lại khi kiểu đối tượng thay đổi.
+In the Dynalink ecosystem, `CallSiteDescriptor` and `Operation` belong to the `jdk.dynalink` module. The foundational `CallSite` belongs to `java.lang.invoke`. Dynalink combines them to turn a dynamic operation into a `MethodHandle` suited to the actual object, and can relink when the object's type changes.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Giả sử một ngôn ngữ động cho phép viết:
+Suppose a dynamic language allows writing:
 
 ~~~text
 value = object.color
 ~~~
 
-Tại thời điểm biên dịch, kiểu thực tế của object có thể chưa biết. Runtime có thể biểu diễn thao tác này bằng một invokedynamic call site:
+At compile time, the actual type of `object` may be unknown. The runtime can represent this operation with an `invokedynamic` call site:
 
 ~~~text
 invokedynamic GET:PROPERTY:color (Object)Object
 ~~~
 
-Khi lệnh được gọi lần đầu, bootstrap method tạo descriptor và call site rồi giao cho DynamicLinker. Linker tìm một MethodHandle có thể đọc thuộc tính color trên kiểu đối tượng thực tế, gắn điều kiện bảo vệ phù hợp và cài MethodHandle đó làm target.
+When the instruction is invoked for the first time, the bootstrap method creates a descriptor and call site and hands them to `DynamicLinker`. The linker finds a `MethodHandle` that can read the `color` property on the actual object type, attaches an appropriate guard condition, and installs that `MethodHandle` as the target.
 
-Ở những lần gọi tiếp theo:
+On subsequent calls:
 
-1. Call site chạy target đã liên kết.
-2. Guard kiểm tra giả định mà target dựa vào, thường là kiểu receiver hoặc trạng thái liên quan.
-3. Nếu guard còn đúng, MethodHandle đích được gọi.
-4. Nếu guard sai hoặc linkage bị vô hiệu hóa, call site quay lại cơ chế relink.
-5. Linker tạo một GuardedInvocation mới và cập nhật target.
+1. The call site runs the linked target.
+2. The guard checks the assumption that the target relies on, typically the receiver type or relevant state.
+3. If the guard still holds, the target `MethodHandle` is invoked.
+4. If the guard fails or the linkage is invalidated, the call site falls back to the relink mechanism.
+5. The linker creates a new `GuardedInvocation` and updates the target.
 
-Nhờ vậy một biểu thức nguồn có thể hoạt động với nhiều kiểu đối tượng mà không cần biết trước mọi kiểu ở thời điểm biên dịch.
+As a result, a single source expression can work across many object types without knowing every type ahead of time at compile time.
 
-## 2. Phân biệt ba khái niệm
+## 2. Distinguishing the Three Concepts
 
-| Thành phần | Package | Trách nhiệm |
+| Component | Package | Responsibility |
 |---|---|---|
-| CallSiteDescriptor | jdk.dynalink | Giữ Lookup, Operation và MethodType của điểm gọi |
-| Operation | jdk.dynalink | Mô tả thao tác động ở mức ngôn ngữ |
-| CallSite | java.lang.invoke | Giữ MethodHandle target và cung cấp dynamicInvoker |
-| RelinkableCallSite | jdk.dynalink | Bổ sung giao thức để DynamicLinker thay target khi cần relink |
-| DynamicLinker | jdk.dynalink | Điều phối việc tìm linker và cài target cho call site |
+| `CallSiteDescriptor` | `jdk.dynalink` | Holds the `Lookup`, `Operation`, and `MethodType` of a call point |
+| `Operation` | `jdk.dynalink` | Describes a language-level dynamic operation |
+| `CallSite` | `java.lang.invoke` | Holds the target `MethodHandle` and provides `dynamicInvoker` |
+| `RelinkableCallSite` | `jdk.dynalink` | Adds the protocol for `DynamicLinker` to replace the target when relinking is needed |
+| `DynamicLinker` | `jdk.dynalink` | Orchestrates finding a linker and installing the target for the call site |
 
-Đừng nhầm CallSiteDescriptor với CallSite. Descriptor là dữ liệu mô tả yêu cầu liên kết; CallSite là đối tượng thực thi giữ target MethodHandle.
+Do not confuse `CallSiteDescriptor` with `CallSite`. The descriptor is metadata describing a linking request; `CallSite` is the runtime object holding the target `MethodHandle`.
 
-Cũng đừng nhầm Operation với MethodHandle. Operation nói rằng chương trình muốn làm gì, còn MethodHandle là cách thực hiện cụ thể thao tác đó trên một kiểu đối tượng nhất định.
+Also do not confuse `Operation` with `MethodHandle`. `Operation` states what the program wants to do, whereas `MethodHandle` is the concrete way to carry out that operation on a given object type.
 
 ## 3. CallSiteDescriptor
 
-CallSiteDescriptor thuộc package jdk.dynalink. Constructor chính nhận ba thành phần:
+`CallSiteDescriptor` belongs to the `jdk.dynalink` package. Its main constructor takes three components:
 
 ~~~java
 new CallSiteDescriptor(lookup, operation, methodType)
 ~~~
 
-- Lookup: MethodHandles.Lookup của class chứa điểm gọi. Nó mang ngữ cảnh truy cập và quyền tra cứu mà bootstrap được cấp.
-- Operation: thao tác động cần thực hiện.
-- MethodType: chữ ký của call site, gồm kiểu tham số và kiểu trả về.
+- `Lookup`: the `MethodHandles.Lookup` of the class containing the call point. It carries the access context and lookup privileges granted to the bootstrap method.
+- `Operation`: the dynamic operation to perform.
+- `MethodType`: the call site signature, consisting of parameter types and return type.
 
-Ví dụ:
+Example:
 
 ~~~java
 MethodType type = MethodType.methodType(
@@ -76,11 +76,11 @@ CallSiteDescriptor descriptor =
         );
 ~~~
 
-MethodType ở đây có dạng (Object)Object: nhận receiver kiểu Object và trả về Object. Tên thuộc tính color đã được gắn vào NamedOperation nên không cần truyền thêm một đối số tên thuộc tính khi gọi.
+Here `MethodType` has the form `(Object)Object`: it takes a receiver of type `Object` and returns `Object`. The property name `color` is already attached to `NamedOperation`, so an extra property name argument does not need to be passed on invocation.
 
-### Descriptor là immutable
+### Descriptors Are Immutable
 
-CallSiteDescriptor được thiết kế bất biến. Khi cần thay đổi operation hoặc MethodType, các phương thức changeOperation và changeMethodType tạo hoặc tìm một descriptor khác:
+`CallSiteDescriptor` is designed to be immutable. When you need to change the operation or `MethodType`, the `changeOperation` and `changeMethodType` methods create or locate a different descriptor:
 
 ~~~java
 CallSiteDescriptor propertyDescriptor =
@@ -99,34 +99,34 @@ CallSiteDescriptor newTypeDescriptor =
         );
 ~~~
 
-Các biến thể này không sửa descriptor ban đầu. Tính bất biến giúp descriptor an toàn để dùng làm dữ liệu mô tả và khóa so sánh trong quá trình liên kết.
+These variants do not mutate the original descriptor. Immutability makes descriptors safe to use as descriptive data and comparison keys during linking.
 
-Lookup phải được lấy từ bootstrap method của call site tương ứng. Không thay nó bằng một Lookup có quyền rộng hơn chỉ để làm cho việc liên kết thành công; điều đó có thể mở rộng quyền truy cập ngoài ý muốn.
+`Lookup` must be obtained from the bootstrap method of the corresponding call site. Do not replace it with a broader-privileged `Lookup` merely to make linking succeed; doing so can unintentionally widen access rights.
 
-## 4. Operation mô tả thao tác động
+## 4. Operation Describes a Dynamic Action
 
-Operation là interface trong jdk.dynalink. Nó không tự thực hiện việc đọc hoặc ghi dữ liệu. Nó mô tả ý định để các linker lựa chọn cách thực hiện.
+`Operation` is an interface in `jdk.dynalink`. It does not read or write data itself. It describes intent so linkers can choose how to execute it.
 
-Java 9 cung cấp StandardOperation với các thao tác cơ bản:
+Java 9 provides `StandardOperation` with the core operations:
 
-| Operation | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| GET | Đọc giá trị từ một namespace |
-| SET | Ghi giá trị vào một namespace |
-| CALL | Gọi một đối tượng có thể gọi |
-| NEW | Gọi một constructor |
+| `GET` | Read a value from a namespace |
+| `SET` | Write a value into a namespace |
+| `CALL` | Invoke a callable object |
+| `NEW` | Invoke a constructor |
 
-StandardOperation.REMOVE được bổ sung từ Java 10, không phải API có sẵn trong Java 9. Khi viết code cần chạy trên Java 9, không tham chiếu hằng số này.
+`StandardOperation.REMOVE` was added in Java 10 and is not an API available in Java 9. When writing code that must run on Java 9, do not reference this constant.
 
 ### NamespaceOperation
 
-GET và SET cần được kết hợp với ít nhất một namespace để xác định loại vùng dữ liệu cần truy cập. StandardNamespace định nghĩa ba namespace chuẩn:
+`GET` and `SET` must be combined with at least one namespace to specify the kind of data space to access. `StandardNamespace` defines three standard namespaces:
 
-- PROPERTY: thuộc tính của object.
-- ELEMENT: phần tử trong collection hoặc cấu trúc tương tự.
-- METHOD: method có thể được tra cứu trên object.
+- `PROPERTY`: property of an object.
+- `ELEMENT`: element in a collection or similar structure.
+- `METHOD`: method that can be looked up on an object.
 
-Ví dụ:
+Example:
 
 ~~~java
 Operation propertyGet =
@@ -145,11 +145,11 @@ Operation methodGet =
         );
 ~~~
 
-Một ngôn ngữ có thể dùng nhiều namespace trong cùng operation khi cú pháp nguồn cho phép một biểu thức tra cứu nhiều loại thành viên.
+A language can use multiple namespaces in the same operation when source syntax allows one expression to look up multiple kinds of members.
 
 ### NamedOperation
 
-NamedOperation gắn một tên cố định vào operation:
+`NamedOperation` attaches a fixed name to an operation:
 
 ~~~java
 Operation getColor = StandardOperation.GET
@@ -157,15 +157,15 @@ Operation getColor = StandardOperation.GET
         .named("color");
 ~~~
 
-Tên color được gắn vào operation và không còn là tham số runtime của call site. Vì vậy chữ ký từ (receiver, name) -> value trở thành (receiver) -> value.
+The name `color` is bound to the operation and is no longer a runtime parameter of the call site. Therefore, the signature changes from `(receiver, name) -> value` to `(receiver) -> value`.
 
-NamedOperation cũng có thể gắn tên chẩn đoán cho CALL hoặc NEW. Trong trường hợp đó, tên giúp mô tả thao tác trong log hoặc thông báo lỗi nhưng không thay đổi chữ ký của call site.
+`NamedOperation` can also attach a diagnostic name to `CALL` or `NEW`. In that case, the name helps describe the operation in logs or error messages without changing the call site's signature.
 
-## 5. CallSite trong java.lang.invoke
+## 5. CallSite in java.lang.invoke
 
-java.lang.invoke.CallSite là một holder cho MethodHandle được gọi là target. Một invokedynamic instruction sau khi liên kết sẽ ủy quyền các lần gọi cho target hiện tại của CallSite.
+`java.lang.invoke.CallSite` is a holder for a `MethodHandle` called the target. Once linked, an `invokedynamic` instruction delegates invocations to the `CallSite`'s current target.
 
-Các phương thức quan trọng:
+Important methods:
 
 ~~~java
 MethodType type()
@@ -174,33 +174,33 @@ void setTarget(MethodHandle newTarget)
 MethodHandle dynamicInvoker()
 ~~~
 
-type() trả về MethodType cố định của call site. Target có thể được thay đổi ở một số loại call site, nhưng target mới phải có MethodType bằng chính xác MethodType ban đầu. Nếu không, setTarget ném WrongMethodTypeException.
+`type()` returns the fixed `MethodType` of the call site. The target can be changed on certain call site types, but the new target must have a `MethodType` strictly equal to the initial `MethodType`. Otherwise, `setTarget` throws `WrongMethodTypeException`.
 
-dynamicInvoker() trả về một MethodHandle có cùng kiểu với call site và luôn gọi target hiện tại. Khi target thay đổi, caller vẫn dùng cùng dynamic invoker.
+`dynamicInvoker()` returns a `MethodHandle` with the same type as the call site that always calls the current target. When the target changes, callers continue using the same dynamic invoker.
 
-CallSite là lớp abstract do JDK quản lý với ba loại concrete chính: ConstantCallSite, MutableCallSite và VolatileCallSite.
+`CallSite` is an abstract class managed by the JDK with three main concrete types: `ConstantCallSite`, `MutableCallSite`, and `VolatileCallSite`.
 
-## 6. Ba loại CallSite
+## 6. Three Kinds of CallSite
 
-| Loại | Target có thay đổi? | Cách nhìn thấy cập nhật |
+| Type | Can target change? | How updates are observed |
 |---|---|---|
-| ConstantCallSite | Không | Target cố định suốt vòng đời |
-| MutableCallSite | Có | Tương tự biến thông thường; có thể cần syncAll |
-| VolatileCallSite | Có | Target có semantics volatile |
+| `ConstantCallSite` | No | Target is fixed for its entire lifetime |
+| `MutableCallSite` | Yes | Similar to a normal variable; may require `syncAll` |
+| `VolatileCallSite` | Yes | Target has volatile semantics |
 
 ### ConstantCallSite
 
-ConstantCallSite phù hợp khi target đã biết và không cần relink:
+`ConstantCallSite` is appropriate when the target is already known and does not need relinking:
 
 ~~~java
 ConstantCallSite site = new ConstantCallSite(target);
 ~~~
 
-Target là cố định. Gọi setTarget sẽ ném UnsupportedOperationException. Vì target không đổi, dynamicInvoker có thể trả trực tiếp target cố định.
+The target is fixed. Calling `setTarget` throws `UnsupportedOperationException`. Because the target never changes, `dynamicInvoker` can return the fixed target directly.
 
 ### MutableCallSite
 
-MutableCallSite phù hợp khi cần thay target nhưng không yêu cầu mỗi thread nhìn thấy cập nhật ngay lập tức:
+`MutableCallSite` is appropriate when the target needs to change, without requiring every thread to observe updates immediately:
 
 ~~~java
 MutableCallSite site = new MutableCallSite(initialTarget);
@@ -212,15 +212,15 @@ MutableCallSite.syncAll(
 );
 ~~~
 
-setTarget có semantics tương tự ghi vào một biến thông thường. Thread khác có thể tiếp tục dùng target cũ nếu không có đồng bộ thích hợp.
+`setTarget` has semantics similar to writing to a normal variable. Other threads may continue using the old target without proper synchronization.
 
-syncAll tạo một điểm đồng bộ để các thread khác chấp nhận target mới trong những lần đọc tiếp theo. Nó không đảo ngược những lần gọi đã bắt đầu bằng target cũ. Việc setTarget và syncAll thường cần được phối hợp dưới một cơ chế loại trừ tương hỗ nếu nhiều thread cùng cập nhật.
+`syncAll` creates a synchronization point so other threads observe the new target on subsequent reads. It does not roll back calls that have already started with the old target. `setTarget` and `syncAll` generally need to be coordinated under mutual exclusion if multiple threads perform updates.
 
-syncAll có thể tốn chi phí đáng kể; nên gom nhiều call site vào một lần gọi khi phù hợp.
+`syncAll` can incur significant cost; batch multiple call sites into a single call when appropriate.
 
 ### VolatileCallSite
 
-VolatileCallSite phù hợp khi thay đổi target phải được quan sát theo semantics volatile:
+`VolatileCallSite` is appropriate when target changes must be observed with volatile semantics:
 
 ~~~java
 VolatileCallSite site = new VolatileCallSite(initialTarget);
@@ -229,63 +229,63 @@ MethodHandle invoker = site.dynamicInvoker();
 site.setTarget(newTarget);
 ~~~
 
-Một lần đọc target tiếp theo phải quan sát cập nhật volatile mới nhất theo Java Memory Model. VolatileCallSite không cần syncAll. Đổi lại, việc đồng bộ chặt chẽ giữa reader và writer có thể làm tăng chi phí so với MutableCallSite.
+A subsequent target read must observe the latest volatile update under the Java Memory Model. `VolatileCallSite` does not require `syncAll`. In return, strict synchronization between readers and writers can increase overhead compared to `MutableCallSite`.
 
-Chọn loại call site dựa trên tần suất thay đổi target và yêu cầu visibility giữa các thread. Không dùng VolatileCallSite chỉ vì muốn an toàn hơn nếu target thực tế không cần được cập nhật thường xuyên hoặc quan sát tức thời.
+Choose the call site type based on target update frequency and cross-thread visibility requirements. Do not use `VolatileCallSite` merely to feel safer if the target does not actually need frequent updates or immediate visibility.
 
-## 7. RelinkableCallSite trong Dynalink
+## 7. RelinkableCallSite in Dynalink
 
-Dynalink cần thêm khả năng thay target khi guard không còn đúng. Vì vậy một call site được DynamicLinker quản lý phải triển khai interface RelinkableCallSite.
+Dynalink needs the added ability to replace the target when a guard no longer holds. Therefore, a call site managed by `DynamicLinker` must implement the `RelinkableCallSite` interface.
 
-Interface này cung cấp các thao tác chính:
+This interface provides the key operations:
 
-- initialize: cài MethodHandle ban đầu.
-- getDescriptor: trả về CallSiteDescriptor.
-- relink: tích hợp GuardedInvocation mới vào target.
-- resetAndRelink: bỏ linkage state cũ theo yêu cầu rồi cài linkage mới.
+- `initialize`: installs the initial `MethodHandle`.
+- `getDescriptor`: returns the `CallSiteDescriptor`.
+- `relink`: integrates a new `GuardedInvocation` into the target.
+- `resetAndRelink`: discards old linkage state as requested and installs a new linkage.
 
-Trong thư viện hỗ trợ, AbstractRelinkableCallSite kế thừa MutableCallSite và triển khai RelinkableCallSite. Vì vậy SimpleRelinkableCallSite và ChainedCallSite vừa là CallSite của java.lang.invoke vừa là call site có thể được Dynalink quản lý.
+In the support library, `AbstractRelinkableCallSite` extends `MutableCallSite` and implements `RelinkableCallSite`. Thus, `SimpleRelinkableCallSite` and `ChainedCallSite` are both `java.lang.invoke.CallSite` instances and call sites manageable by Dynalink.
 
-Hai implementation thường gặp:
+Two common implementations:
 
-- SimpleRelinkableCallSite dùng monomorphic inline cache: giữ một linkage hiện tại và thay nó khi gặp loại receiver khác.
-- ChainedCallSite dùng polymorphic inline cache: có thể giữ chuỗi nhiều GuardedInvocation còn hợp lệ để hỗ trợ nhiều loại receiver.
+- `SimpleRelinkableCallSite` uses a monomorphic inline cache: it retains one current linkage and replaces it when encountering a different receiver type.
+- `ChainedCallSite` uses a polymorphic inline cache: it can retain a chain of multiple still-valid `GuardedInvocation` instances to support multiple receiver types.
 
-ChainedCallSite có giới hạn độ dài chuỗi và có thể loại bỏ linkage cũ khi vượt giới hạn. Có thể tùy chỉnh giới hạn bằng cách subclass theo API.
+`ChainedCallSite` has a chain length limit and can evict older linkages when the limit is exceeded. The limit can be customized by subclassing according to the API.
 
-## 8. DynamicLinker và quá trình liên kết
+## 8. DynamicLinker and the Linking Process
 
-DynamicLinker là bộ điều phối chính của Dynalink. Thông thường, runtime tạo một DynamicLinker thông qua DynamicLinkerFactory:
+`DynamicLinker` is Dynalink's main orchestrator. Typically, a runtime creates a `DynamicLinker` through `DynamicLinkerFactory`:
 
 ~~~java
 DynamicLinker linker =
         new DynamicLinkerFactory().createLinker();
 ~~~
 
-Bootstrap method tạo CallSiteDescriptor và một RelinkableCallSite, sau đó gọi:
+The bootstrap method creates a `CallSiteDescriptor` and a `RelinkableCallSite`, then calls:
 
 ~~~java
 CallSite site = linker.link(relinkableCallSite);
 ~~~
 
-link() cài một MethodHandle ban đầu vào call site để gọi cơ chế relink. Khi call site được gọi lần đầu, linker nhận đối số thực tế và tìm một GuardingDynamicLinker phù hợp.
+`link()` installs an initial `MethodHandle` into the call site to invoke the relink mechanism. When the call site is invoked for the first time, the linker receives the actual arguments and finds a suitable `GuardingDynamicLinker`.
 
-Với Java object thông thường, DynamicLinkerFactory mặc định cung cấp BeansLinker để áp dụng semantics truy cập bean của Java. Nếu runtime triển khai object model riêng hoặc conversion riêng, có thể đăng ký GuardingDynamicLinker tương ứng.
+For ordinary Java objects, `DynamicLinkerFactory` provides `BeansLinker` by default to apply Java bean access semantics. If the runtime implements its own object model or custom conversions, the corresponding `GuardingDynamicLinker` can be registered.
 
 ### GuardedInvocation
 
-Linker thường trả về GuardedInvocation, gồm:
+A linker typically returns a `GuardedInvocation`, containing:
 
-- MethodHandle thực hiện thao tác.
-- Guard xác nhận các giả định mà invocation phụ thuộc.
-- Có thể có SwitchPoint để vô hiệu hóa linkage khi trạng thái liên quan thay đổi.
-- Có thể khai báo exception làm điều kiện invalidation theo hợp đồng API.
+- The `MethodHandle` performing the operation.
+- A guard verifying the assumptions on which the invocation depends.
+- Optionally a `SwitchPoint` to invalidate the linkage when related state changes.
+- Optionally an exception declaration acting as an invalidation condition per the API contract.
 
-Khi guard không còn đúng hoặc SwitchPoint bị invalidate, call site dùng fallback để yêu cầu linker tạo linkage mới. Guard giúp tái sử dụng target nhanh khi giả định còn đúng mà không phải phân tích lại operation ở mọi lần gọi.
+When a guard no longer holds or a `SwitchPoint` is invalidated, the call site uses its fallback to ask the linker to create a new linkage. Guards allow fast target reuse while assumptions still hold without re-analyzing the operation on every call.
 
-## 9. Luồng bootstrap minh họa
+## 9. Illustrative Bootstrap Flow
 
-Một bootstrap method tối giản có thể làm như sau:
+A minimal bootstrap method might look like this:
 
 ~~~java
 private static final DynamicLinker LINKER =
@@ -313,15 +313,15 @@ static CallSite bootstrap(
 }
 ~~~
 
-Trong bytecode thực tế, JVM gọi bootstrap method khi liên kết invokedynamic instruction. Bootstrap nhận Lookup, tên call site và MethodType. Runtime chuyển tên thành Operation, tạo descriptor rồi trả về một CallSite mà JVM có thể gọi.
+In actual bytecode, the JVM calls the bootstrap method when linking an `invokedynamic` instruction. The bootstrap receives `Lookup`, the call site name, and `MethodType`. The runtime turns the name into an `Operation`, creates a descriptor, and returns a `CallSite` that the JVM can invoke.
 
-Khi không dùng compiler sinh invokedynamic bytecode, chương trình interpreter vẫn có thể tạo CallSite trực tiếp và lưu nó trong biểu diễn AST hoặc cấu trúc thực thi của ngôn ngữ.
+When not using a compiler that emits `invokedynamic` bytecode, an interpreter program can still create a `CallSite` directly and store it in its AST representation or language execution structure.
 
-## 10. Ví dụ chạy được với Java 17+
+## 10. Runnable Example with Java 17+
 
-Ví dụ dưới đây dùng Dynalink mặc định để đọc thuộc tính color trên ba kiểu Java object khác nhau. Một call site duy nhất được dùng lại. SimpleRelinkableCallSite sẽ liên kết lại khi receiver thay đổi kiểu.
+The example below uses default Dynalink to read the `color` property across three different Java object types. A single call site is reused. `SimpleRelinkableCallSite` relinks when the receiver changes type.
 
-Tạo file **DynalinkCallSiteDemo.java**:
+Create the file **DynalinkCallSiteDemo.java**:
 
 ~~~java
 import java.lang.invoke.CallSite;
@@ -410,14 +410,14 @@ public class DynalinkCallSiteDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17+:
+Compile and run on JDK 17+:
 
 ~~~bash
 javac DynalinkCallSiteDemo.java
 java DynalinkCallSiteDemo
 ~~~
 
-Kết quả stdout:
+Stdout result:
 
 ~~~text
 red
@@ -425,20 +425,20 @@ green
 255
 ~~~
 
-Giải thích:
+Explanation:
 
-1. Operation mô tả thao tác GET trong namespace PROPERTY và gắn tên color.
-2. MethodType quy định call site nhận Object và trả về Object.
-3. CallSiteDescriptor giữ Lookup, Operation và MethodType.
-4. DynamicLinker tạo linkage đầu tiên cho receiver A.
-5. Khi receiver là B rồi C, guard của linkage trước không còn phù hợp; SimpleRelinkableCallSite yêu cầu linker relink.
-6. BeansLinker tìm public field hoặc JavaBean getter phù hợp và thích nghi kết quả về Object.
+1. `Operation` describes a `GET` action in the `PROPERTY` namespace with the name `color` attached.
+2. `MethodType` specifies that the call site takes `Object` and returns `Object`.
+3. `CallSiteDescriptor` holds `Lookup`, `Operation`, and `MethodType`.
+4. `DynamicLinker` creates the first linkage for receiver `A`.
+5. When the receiver becomes `B` and then `C`, the guard of the previous linkage no longer matches; `SimpleRelinkableCallSite` asks the linker to relink.
+6. `BeansLinker` locates the public field or matching JavaBean getter and adapts the result to `Object`.
 
-Ví dụ được biên dịch bằng API Java 9 với javac --release 9 và chạy trên JDK 24.0.2. Các class demo được khai báo public để linker mặc định có thể truy cập thành viên công khai.
+The example was compiled against Java 9 APIs with `javac --release 9` and run on JDK 24.0.2. The demo classes are declared `public` so the default linker can access their public members.
 
-## 11. Ví dụ cập nhật MutableCallSite
+## 11. Example Updating a MutableCallSite
 
-CallSite nền tảng có thể được dùng độc lập với Dynalink để thay target MethodHandle:
+The foundational `CallSite` can be used independently of Dynalink to swap a target `MethodHandle`:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -466,70 +466,70 @@ MutableCallSite.syncAll(
 System.out.println((String) invoker.invokeExact("Java"));
 ~~~
 
-Kết quả stdout:
+Stdout result:
 
 ~~~text
 JAVA
 java
 ~~~
 
-dynamicInvoker được tạo một lần nhưng mỗi lần gọi đều đi qua target hiện tại. Sau setTarget, syncAll giúp các thread khác chấp nhận target mới theo semantics của MutableCallSite.
+`dynamicInvoker` is created once, yet each invocation goes through the current target. After `setTarget`, `syncAll` helps other threads adopt the new target according to `MutableCallSite` semantics.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-**Nhầm CallSiteDescriptor với CallSite:** descriptor là mô tả bất biến; CallSite giữ target MethodHandle có thể được gọi.
+**Confusing CallSiteDescriptor with CallSite:** the descriptor is an immutable description; `CallSite` holds the invocable target `MethodHandle`.
 
-**Dùng GET hoặc SET mà không có namespace:** các standard operation này cần NamespaceOperation để xác định property, element hoặc method namespace.
+**Using GET or SET without a namespace:** these standard operations require `NamespaceOperation` to specify the property, element, or method namespace.
 
-**Quên NamedOperation:** nếu tên thuộc tính cố định, named("color") loại tên khỏi tham số runtime của call site. Nếu không gắn tên, MethodType phải chứa đối số name.
+**Forgetting NamedOperation:** if the property name is fixed, `named("color")` removes the name from the call site's runtime parameters. Without attaching the name, `MethodType` must include the `name` argument.
 
-**Dùng sai MethodType:** MethodType của descriptor phải khớp chữ ký call site và mọi target MethodHandle được cài phải có đúng kiểu đó.
+**Using the wrong MethodType:** the descriptor's `MethodType` must match the call site signature, and any installed target `MethodHandle` must have that exact type.
 
-**Trả về CallSite thường cho DynamicLinker:** linker cần RelinkableCallSite. Dùng SimpleRelinkableCallSite, ChainedCallSite hoặc implementation tự viết đúng interface.
+**Passing a plain CallSite to DynamicLinker:** the linker requires a `RelinkableCallSite`. Use `SimpleRelinkableCallSite`, `ChainedCallSite`, or a custom implementation conforming to the interface.
 
-**Giữ Lookup có quyền quá rộng:** bootstrap nên truyền Lookup được JVM cấp. Không tự thay bằng privileged lookup không cần thiết.
+**Holding a Lookup with overly broad privileges:** the bootstrap should pass the `Lookup` supplied by the JVM. Do not unnecessarily substitute a privileged lookup.
 
-**Giả định target luôn giữ nguyên:** DynamicLinker có thể relink khi guard thất bại hoặc linkage bị invalidate.
+**Assuming the target always stays unchanged:** `DynamicLinker` can relink when a guard fails or a linkage is invalidated.
 
-**Dùng SimpleRelinkableCallSite cho nhiều receiver mà kỳ vọng giữ mọi cache:** SimpleRelinkableCallSite là monomorphic. Cần cân nhắc ChainedCallSite nếu workload có nhiều kiểu receiver lặp lại.
+**Using SimpleRelinkableCallSite for many receivers while expecting all caches to be kept:** `SimpleRelinkableCallSite` is monomorphic. Consider `ChainedCallSite` if the workload has multiple recurring receiver types.
 
-**Nhầm MutableCallSite với VolatileCallSite:** MutableCallSite không bảo đảm thread khác thấy target mới ngay; VolatileCallSite có volatile semantics.
+**Confusing MutableCallSite with VolatileCallSite:** `MutableCallSite` does not guarantee other threads see the new target immediately; `VolatileCallSite` has volatile semantics.
 
-**Quên syncAll sau cập nhật MutableCallSite:** nếu cần các thread khác chấp nhận target mới, hãy dùng syncAll hoặc một giao thức đồng bộ phù hợp.
+**Forgetting syncAll after updating MutableCallSite:** if other threads need to adopt the new target, use `syncAll` or an appropriate synchronization protocol.
 
-**Cố thay target ConstantCallSite:** target của ConstantCallSite không thể thay đổi; setTarget luôn ném UnsupportedOperationException.
+**Attempting to change the target of ConstantCallSite:** the target of `ConstantCallSite` cannot be changed; `setTarget` always throws `UnsupportedOperationException`.
 
-## 13. Cách lựa chọn
+## 13. How to Choose
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Biểu diễn thao tác động như GET property hoặc CALL | Operation |
-| Giữ Lookup, operation và chữ ký bootstrap | CallSiteDescriptor |
-| Giữ MethodHandle đích cho invokedynamic | CallSite |
-| Liên kết và tự relink theo receiver | DynamicLinker + RelinkableCallSite |
-| Chỉ cần một linkage hiện tại | SimpleRelinkableCallSite |
-| Cache nhiều receiver type | ChainedCallSite |
-| Target không bao giờ thay đổi | ConstantCallSite |
-| Target thay đổi, chấp nhận đồng bộ theo đợt | MutableCallSite |
-| Target thay đổi và cần volatile visibility | VolatileCallSite |
+| Represent a dynamic operation such as GET property or CALL | `Operation` |
+| Hold `Lookup`, operation, and bootstrap signature | `CallSiteDescriptor` |
+| Hold the target `MethodHandle` for `invokedynamic` | `CallSite` |
+| Link and automatically relink by receiver | `DynamicLinker` + `RelinkableCallSite` |
+| Only need one current linkage | `SimpleRelinkableCallSite` |
+| Cache multiple receiver types | `ChainedCallSite` |
+| Target never changes | `ConstantCallSite` |
+| Target changes, batch synchronization is acceptable | `MutableCallSite` |
+| Target changes and volatile visibility is required | `VolatileCallSite` |
 
-Dynalink phù hợp nhất khi xây dựng runtime cho ngôn ngữ động, interpreter hoặc hệ thống cần dispatch theo kiểu đối tượng tại runtime. Với ứng dụng Java thông thường có kiểu tĩnh, gọi method trực tiếp thường đơn giản hơn.
+Dynalink is best suited when building runtimes for dynamic languages, interpreters, or systems that require runtime dispatch by object type. For ordinary statically typed Java applications, direct method calls are usually simpler.
 
-## 14. Checklist thiết kế
+## 14. Design Checklist
 
-- Phân biệt rõ jdk.dynalink và java.lang.invoke.
-- Tạo Operation đúng namespace và tên thao tác.
-- Đảm bảo MethodType của descriptor khớp chữ ký invokedynamic.
-- Truyền Lookup đúng từ bootstrap method.
-- Giữ CallSiteDescriptor bất biến và tạo descriptor mới khi đổi operation/type.
-- Dùng RelinkableCallSite khi giao call site cho DynamicLinker.
-- Chọn SimpleRelinkableCallSite hoặc ChainedCallSite theo số lượng kiểu receiver thường gặp.
-- Kiểm tra guard, SwitchPoint và điều kiện invalidation trong linker tùy chỉnh.
-- Giữ MethodType của target ổn định qua mọi lần relink.
-- Chọn Constant, Mutable hoặc VolatileCallSite theo semantics cập nhật target và visibility giữa thread.
-- Dùng javac --release 9 để kiểm tra code tương thích Java 9; không đưa API được bổ sung ở phiên bản sau vào baseline Java 9.
+- Clearly distinguish `jdk.dynalink` and `java.lang.invoke`.
+- Create `Operation` with the right namespace and operation name.
+- Ensure the descriptor's `MethodType` matches the `invokedynamic` signature.
+- Pass the proper `Lookup` from the bootstrap method.
+- Keep `CallSiteDescriptor` immutable and create a new descriptor when changing the operation/type.
+- Use `RelinkableCallSite` when handing a call site to `DynamicLinker`.
+- Choose `SimpleRelinkableCallSite` or `ChainedCallSite` according to the typical number of receiver types.
+- Verify guards, `SwitchPoint`s, and invalidation conditions in custom linkers.
+- Keep the target's `MethodType` stable across all relinks.
+- Choose `ConstantCallSite`, `MutableCallSite`, or `VolatileCallSite` based on target update and cross-thread visibility semantics.
+- Use `javac --release 9` to verify Java 9 compatibility; do not introduce APIs added in later versions into a Java 9 baseline.
 
-## Tài liệu tham khảo
+## References
 
 - [jdk.dynalink module — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.dynalink/module-summary.html)
 - [DynamicLinker — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/jdk.dynalink/jdk/dynalink/DynamicLinker.html)

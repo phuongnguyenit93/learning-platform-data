@@ -1,108 +1,108 @@
-# Quan hệ giữa class file, trình biên dịch và mã sinh động
+# Relationship Between Class Files, Compilers, and Dynamically Generated Code
 
-> **Chương:** Định hướng Java 23 · **Module:** `JAVA_VERSION_JAVA23` · **Cập nhật:** 29/11/2026.  
-> Bài học đặt **class file** vào đúng vị trí giữa **mã nguồn Java, trình biên dịch, bộ nạp lớp (class loader) và JVM**, rồi giải thích cách các framework **sinh mã trong lúc chạy**. Java 23 là cột mốc quan trọng vì **JEP 466 — Class-File API (Second Preview)**; tuy nhiên **từ JDK 24, JEP 484 đã chuẩn hóa API này**, và nó tiếp tục có mặt ở JDK 25–27. Vì vậy, ví dụ thực hành chính dùng **API chuẩn của JDK 24+**, không dựa vào cú pháp preview Java 23 đã thay đổi.
+> **Chapter:** Java 23 Orientation · **Module:** `JAVA_VERSION_JAVA23` · **Updated:** November 29, 2026.  
+> This lesson places the **class file** in its exact position among **Java source code, the compiler, class loaders, and the JVM**, then explains how frameworks **generate code at runtime**. Java 23 is an important milestone because of **JEP 466 — Class-File API (Second Preview)**; however, **starting in JDK 24, JEP 484 finalized this API**, and it remains present in JDK 25–27. Therefore, the main hands-on examples use the **standard JDK 24+ API**, not changed Java 23 preview syntax.
 
-## 1. Một sơ đồ cho toàn bộ vòng đời mã Java
+## 1. One Diagram for the Entire Java Code Lifecycle
 
-Một chương trình Java có thể bắt đầu từ file `.java`, nhưng JVM **không thực thi trực tiếp source Java**. Trình biên dịch `javac` biến source thành **class file** gồm bytecode và metadata theo *Java Virtual Machine Specification (JVMS)*; khi chạy, JVM nạp và liên kết lớp, kiểm tra tính hợp lệ rồi thực thi bằng interpreter/JIT theo nhu cầu.
+A Java program may begin as a `.java` file, yet the JVM **does not execute Java source directly**. The `javac` compiler turns source into a **class file** containing bytecode and metadata per the *Java Virtual Machine Specification (JVMS)*; at runtime, the JVM loads and links the class, verifies validity, and executes it via the interpreter and JIT as needed.
 
 ```mermaid
 flowchart TD
     A["Source .java"] --> B["javac / JavaCompiler"]
     B --> C[".class: header, constant pool, members, Code, attributes"]
-    D["Class-File API hoặc bytecode framework"] --> C
-    E["Proxy/lambda/metaprogramming runtime"] --> F["Generated class bytes hoặc các dạng liên kết động"]
+    D["Class-File API or bytecode framework"] --> C
+    E["Proxy/lambda/metaprogramming runtime"] --> F["Generated class bytes or dynamic linkage forms"]
     F --> G["JVM class definition/linkage"]
     C --> G
     G --> H["Verify, prepare, resolve, initialize"]
     H --> I["Interpreter + JIT/AOT runtime strategies"]
-    I --> J["Machine instructions thực thi"]
+    I --> J["Executed machine instructions"]
 ```
 
-**Bốn điểm không được trộn lẫn:**
+**Four points that must never be conflated:**
 
-1. **`javac` là *source compiler***: Java source → JVM bytecode cùng class-file metadata.
-2. **`.class` là định dạng nhị phân, không phải process**: nó có thể được ghi trên đĩa/JAR, đọc từ mạng hoặc sinh thành một `byte[]` trong RAM.
-3. **Class loader/`Lookup` định nghĩa lớp**: JVM nhận byte[] ở dạng class-file hợp lệ, xác định danh tính lớp theo **tên + defining class loader** (và ràng buộc module/runtime package), thực hiện các bước linkage cần thiết.
-4. **JIT là trình biên dịch bên trong JVM**: tối ưu bytecode/mã thực thi tại runtime để tạo **mã máy**, **không mặc định tạo một file `.class` mới**, cũng không thay `javac` hoặc Class-File API.
+1. **`javac` is a *source compiler***: Java source → JVM bytecode plus class-file metadata.
+2. **`.class` is a binary format, not a process**: it can be written to disk/JAR, read over a network, or generated as a `byte[]` in RAM.
+3. **Class loaders / `Lookup` define classes**: the JVM accepts a valid class-file `byte[]`, establishes class identity by **name + defining class loader** (plus module/runtime-package constraints), and runs the required linkage steps.
+4. **The JIT is a compiler inside the JVM**: it optimizes runtime bytecode/execution into **machine code**, **does not emit a new `.class` file by default**, and does not replace `javac` or the Class-File API.
 
-**Định nghĩa dùng xuyên suốt bài:** “mã sinh động” (*dynamically generated code*) là mã hoặc lớp mới được tạo khi chương trình đang chạy (hoặc bởi công cụ/framework tạo mã), chẳng hạn một proxy class, một hidden class hay class file byte[] mới. **Gọi method qua reflection** hoặc **JIT tối ưu method đã có** không tự động được coi là cùng loại thao tác “sinh class file”.
+**Working definition used throughout:** "dynamically generated code" means new code or classes generated while the program is running (or by a code-generation tool/framework), such as a proxy class, a hidden class, or a fresh class-file `byte[]`. **Calling a method via reflection** or **the JIT optimizing an existing method** is not automatically the same kind of "class-file generation" operation.
 
-Ví dụ sử dụng trong thực tế: framework DI/AOP tạo proxy, ORM tạo accessor, serializer tạo helper, language runtime sinh bytecode và agent instrument classes. Cũng có thư viện chỉ dùng reflection/method handles, **không cần tạo class riêng** cho mỗi lời gọi.
+Real-world examples: DI/AOP frameworks generating proxies, ORMs generating accessors, serializers generating helpers, language runtimes emitting bytecode, and agents instrumenting classes. Other libraries rely purely on reflection/method handles and **never generate a separate class** per call.
 
-## 2. Bài học từ Java 23 vẫn áp dụng ở Java hiện đại
+## 2. Java 23 Lessons That Still Apply in Modern Java
 
-| Release | Class-File API | Điều nên làm cuối 2026 |
+| Release | Class-File API | What to do as of late 2026 |
 | --- | --- | --- |
-| **JDK 22 — JEP 457** | Preview đầu tiên | Chỉ đọc như lịch sử thiết kế |
-| **JDK 23 — JEP 466** | **Second Preview** trong `java.lang.classfile` | Hiểu model/transform, **không copy nguyên hướng dẫn preview** để làm hệ thống mới |
-| **JDK 24 — JEP 484** | **Final API**, chuẩn trong `java.base` | Mốc bắt đầu dùng API chuẩn, **không cần `--enable-preview`** |
-| **JDK 25 LTS** | Tiếp tục hỗ trợ API chuẩn | Đích thích hợp khi muốn vòng đời hỗ trợ LTS và các API từ 24 |
-| **JDK 26–27** | API chuẩn tiếp tục phát triển theo class-file format | Đọc **Javadoc theo đúng JDK đang chạy**, test class version, generated stack maps và agents |
-| **JDK 28** | Chưa GA vào 29/11/2026 | Không khẳng định tính năng đang thử ở early-access đã phát hành chính thức |
+| **JDK 22 — JEP 457** | First Preview | Read only as design history |
+| **JDK 23 — JEP 466** | **Second Preview** in `java.lang.classfile` | Understand models/transforms, **do not copy preview guides verbatim** for new systems |
+| **JDK 24 — JEP 484** | **Final API**, standard in `java.base` | Starting milestone for the standard API, **no `--enable-preview` needed** |
+| **JDK 25 LTS** | Continues standard API support | Suitable target when needing an LTS lifecycle alongside JDK 24 APIs |
+| **JDK 26–27** | Standard API evolves with the class-file format | Read **Javadoc matching the exact running JDK**, testing class versions, generated stack maps, and agents |
+| **JDK 28** | Not yet GA on Nov 29, 2026 | Do not claim early-access features are officially released |
 
-**JEP 466 được giới thiệu quanh Java 23 nhưng không còn là trạng thái cuối.** Trên JDK 23, người thử nghiệm phải biên dịch/chạy preview API với các flags preview của release tương ứng. Trên **JDK 24–27**, `java.lang.classfile` là API **chuẩn**, không cần preview flag.
+**JEP 466 debuted around Java 23, yet is no longer the final state.** On JDK 23, testers had to compile and run the preview API with release-specific preview flags. On **JDK 24–27**, `java.lang.classfile` is a **standard** API requiring no preview flags.
 
-**Điều còn bền vững từ JEP 466:** mô hình **element → model → builder → transform**, các entities bất biến, đọc class file theo cấu trúc, lazy parsing và khả năng đọc/ghi class files theo định dạng JVM mới mà không tự quản lý toàn bộ constant-pool offsets. Chi tiết API có thể đã được chỉnh từ preview; lấy **Javadoc final** làm nguồn biên dịch.
+**What endured from JEP 466:** the **element → model → builder → transform** architecture, immutable entities, structured class-file traversal, lazy parsing, and reading/writing class files matching new JVM formats without manually maintaining every constant-pool offset. Specific API details were adjusted after preview; always compile against **final Javadoc**.
 
-**Đừng nhầm với JEP 467 — Markdown Documentation Comments:** Java 23 cũng đưa cú pháp Javadoc Markdown `///`, nhưng đó là **cú pháp comment/documentation trong source**, không phải một class-file format mới, không phải mã bytecode sinh động. Tệp tài liệu do `javadoc` tạo ra khác với output `.class` của `javac`.
+**Do not confuse with JEP 467 — Markdown Documentation Comments:** Java 23 also introduced `///` Javadoc Markdown syntax, yet that is **comment/documentation syntax in source**, neither a new class-file format nor dynamically generated bytecode. HTML documentation generated by `javadoc` is completely distinct from `javac`'s `.class` output.
 
-Nguồn: [Oracle JDK 23 Preview API List](https://docs.oracle.com/en/java/javase/23/docs/api/preview-list.html), [Oracle JDK 23 Class-File API](https://docs.oracle.com/en/java/javase/23/vm/class-file-api.html), [JEP 466](https://openjdk.org/jeps/466), [JEP 484](https://openjdk.org/jeps/484), [JEP 467](https://openjdk.org/jeps/467).
+Sources: [Oracle JDK 23 Preview API List](https://docs.oracle.com/en/java/javase/23/docs/api/preview-list.html), [Oracle JDK 23 Class-File API](https://docs.oracle.com/en/java/javase/23/vm/class-file-api.html), [JEP 466](https://openjdk.org/jeps/466), [JEP 484](https://openjdk.org/jeps/484), [JEP 467](https://openjdk.org/jeps/467).
 
-## 3. Class file chứa những gì?
+## 3. What Does a Class File Contain?
 
-Một `.class` bắt đầu bằng **magic bytes `CA FE BA BE`**, tiếp theo là **minor_version** và **major_version** rồi các cấu trúc theo JVMS:
+A `.class` file begins with the **magic bytes `CA FE BA BE`**, followed by **minor_version** and **major_version**, and then structures defined by JVMS:
 
-| Thành phần | Mô tả | Vai trò khi biên dịch/sinh mã |
+| Component | Description | Role during compilation/codegen |
 | --- | --- | --- |
-| **Magic + version** | `0xCAFEBABE` và major/minor | JVM quyết định có hiểu class-file format/preview version không |
-| **Constant pool** | UTF-8 strings, tên class, method/field references, literals, method handles, dynamic constants… | Bytecode thường tham chiếu entries bằng index thay vì nhúng mọi tên trực tiếp |
-| **Access flags** | `public`, `final`, `interface`, `abstract`… | Quy định loại class, mức truy cập và constraints |
-| **`this_class` / `super_class`** | Danh tính class và superclass | Kiểm tra inheritance, phân giải symbols |
-| **Interfaces, fields, methods** | Descriptors, signatures và flags | Định nghĩa API nhị phân thực thi, không phải source text |
-| **`Code` attribute** | Bytecode instructions, operand stack/local slots, exception table… | Nội dung JVM interpreter/JIT thực thi với methods có code |
-| **`StackMapTable` và attributes khác** | Verification frames, annotations, nestmates, records, modules, bootstrap methods, debug info… | Cần giữ/generate chính xác khi transform bytecode |
-| **Debug metadata (nếu có)** | LineNumberTable, SourceFile, LocalVariableTable… | Hỗ trợ stack traces và debugger; không phải lúc nào cũng có |
+| **Magic + version** | `0xCAFEBABE` and major/minor | JVM decides whether it understands the class-file format and preview version |
+| **Constant pool** | UTF-8 strings, class names, method/field references, literals, method handles, dynamic constants… | Bytecode instructions reference entries by index instead of embedding full names inline |
+| **Access flags** | `public`, `final`, `interface`, `abstract`… | Defines class kind, visibility, and constraints |
+| **`this_class` / `super_class`** | Class and superclass identity | Inheritance checking and symbol resolution |
+| **Interfaces, fields, methods** | Descriptors, signatures, and flags | Defines the executable binary API, not source text |
+| **`Code` attribute** | Bytecode instructions, operand stack / local slots, exception tables… | Content executed by the JVM interpreter/JIT for methods with bodies |
+| **`StackMapTable` and other attributes** | Verification frames, annotations, nestmates, records, modules, bootstrap methods, debug info… | Must be preserved or regenerated accurately when transforming bytecode |
+| **Debug metadata (optional)** | `LineNumberTable`, `SourceFile`, `LocalVariableTable`… | Aids stack traces and debuggers; not always present |
 
-**Không phải mọi method có `Code`:** method `abstract` hoặc `native` không có Java bytecode body tương ứng trong class file. Annotation processor có thể tạo source hoặc resource, nhưng mọi class Java cuối cùng vẫn được nạp theo quy tắc class-file/JVM (trừ những cơ chế đặc thù khác không phải Java class).
+**Not every method has `Code`:** `abstract` or `native` methods have no Java bytecode body in the class file. Annotation processors can generate source files or resources, yet every Java class is ultimately loaded according to class-file/JVM rules (barring special non-Java-class mechanisms).
 
-### 3.1. Major version không phải semantic version của thư viện
+### 3.1. Major Version Is Not a Library Semantic Version
 
-Theo bảng `class` file versions của **JVMS 27**:
+Per the **JVMS 27** `class` file version table:
 
-| Java release | Class-file major | Ví dụ |
+| Java release | Class-file major | Example |
 | --- | ---: | --- |
 | Java 17 | **61** | Build `--release 17` |
 | Java 21 | **65** | Build `--release 21` |
-| **Java 23** | **67** | `javac --release 23`, không dùng preview |
+| **Java 23** | **67** | `javac --release 23`, no preview |
 | Java 24 | **68** | `javac --release 24` |
 | Java 25 | **69** | `javac --release 25` |
 | Java 26 | **70** | `javac --release 26` |
 | **Java 27** | **71** | `javac --release 27` |
 
-Quy tắc rất quan trọng: **JVM mới thường nạp được class files không-preview từ JDK cũ**, nhưng **JVM cũ không nạp được class-file major cao hơn mức hỗ trợ**. Ví dụ, Java 23 runtime không thể nạp `71.0` sinh bởi Java 27; sẽ thấy `UnsupportedClassVersionError`. Trong một project nhiều JDK, bytecode version của **dependency** cũng phải nằm trong giới hạn, không chỉ class `main`.
+Critical rule: **newer JVMs generally load non-preview class files from older JDKs**, yet **older JVMs cannot load class-file major versions higher than they support**. For example, a Java 23 runtime cannot load `71.0` produced by Java 27; it throws `UnsupportedClassVersionError`. In multi-JDK projects, bytecode versions of **dependencies** must also stay within limits, not just your `main` class.
 
-### 3.2. Minor version 65535 đánh dấu preview class files
+### 3.2. Minor Version 65535 Marks Preview Class Files
 
-Từ các release hỗ trợ preview, `minor_version = 65535` có ý nghĩa đặc biệt. Một class file **`67.65535`** từ Java 23 preview **không phải** class file `67.0` thông thường:
+In releases supporting previews, `minor_version = 65535` carries special meaning. A **`67.65535`** class file from Java 23 preview **is not** an ordinary `67.0` class file:
 
-- Nó chỉ có thể được nạp trong **JVM Java 23** khi preview của **đúng Java 23** được cho phép.
-- Một JVM Java 24/25/27 **không nạp được classfile preview của Java 23** chỉ vì chạy `--enable-preview` trên bản mới.
-- Không tự đặt minor 65535 để “thử code mới”; sinh file thường ở `minor=0` nếu không thực sự dùng preview features.
+- It can only load inside a **Java 23 JVM** when **exact Java 23** preview features are enabled.
+- A Java 24/25/27 JVM **cannot load a Java 23 preview class file** merely because `--enable-preview` is passed on the newer runtime.
+- Never manually set minor 65535 to "try new code"; emit ordinary files at `minor=0` unless genuinely using preview features.
 
-Điểm này đặc biệt quan trọng với framework sinh bytecode: **generator phải quyết định target major/minor** theo runtime nhỏ nhất muốn hỗ trợ, không cứ chạy generator trên JDK 27 là mọi JVM cũ sẽ chấp nhận output.
+This is crucial for bytecode-generating frameworks: **generators must select target major/minor** based on the oldest supported runtime, rather than assuming running a generator on JDK 27 produces output every older JVM accepts.
 
-Nguồn: [JVMS 27 — Mục 4.1, The class File Format](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html), [JVMS 27 — Introduction and Class File Versions](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html), [Oracle JDK 27 ClassFile Javadoc](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html).
+Sources: [JVMS 27 — Section 4.1, The class File Format](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html), [JVMS 27 — Introduction and Class File Versions](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html), [Oracle JDK 27 ClassFile Javadoc](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html).
 
-## 4. Mã nguồn → class file: `javac` thực hiện việc gì?
+## 4. Source Code → Class File: What Does `javac` Do?
 
-Ví dụ đơn giản, tạo `HelloClass.java`:
+Simple example, create `HelloClass.java`:
 
 ```java
 public final class HelloClass {
     public static String greet(String who) {
-        return "Xin chào, " + who;
+        return "Hello, " + who;
     }
 
     public static void main(String[] args) {
@@ -111,7 +111,7 @@ public final class HelloClass {
 }
 ```
 
-Dùng JDK **27** hoặc **25** làm trình biên dịch, nhưng chủ ý nhắm **Java 23** bằng `--release`:
+Use JDK **27** or **25** as the compiler, intentionally targeting **Java 23** with `--release`:
 
 ```bash
 java -version
@@ -123,42 +123,42 @@ javac --release 23 -d out HelloClass.java
 javap -verbose -classpath out HelloClass
 javap -c -p -classpath out HelloClass
 
-# Chạy bằng JVM tương thích classfile 67.0:
+# Run on a JVM compatible with classfile 67.0:
 java -cp out HelloClass
 ```
 
-Kết quả kỳ vọng gồm:
+Expected output includes:
 
 ```text
 major version: 67
 minor version: 0
-Xin chào, Java
+Hello, Java
 ```
 
-Trong output `javap -c`, phép cộng chuỗi có thể hiện dưới dạng **`invokedynamic`** và `BootstrapMethods` thay vì một chuỗi lời gọi `StringBuilder` rõ ràng. Đây là ví dụ tốt của **class file biểu đạt dynamic linkage**, nhưng `javap` chỉ **giải mã/hiển thị** bytecode, nó không tự sinh mã hoặc thực thi `greet`.
+In `javap -c` output, string concatenation can appear as **`invokedynamic`** and `BootstrapMethods` rather than explicit `StringBuilder` calls. This is a good illustration of a **class file expressing dynamic linkage**, while `javap` only **disassembles/displays** bytecode—it does not generate code or execute `greet`.
 
-### 4.1. `--release` ràng buộc cái gì?
+### 4.1. What Does `--release` Constrain?
 
-`javac --release 23` nhắm:
+`javac --release 23` targets:
 
-- Cú pháp/ngữ nghĩa của Java release đó.
-- Tập Java SE **public APIs** có trong release đích.
-- Class-file major tương ứng (`67`).
+- The Java language syntax and semantics of that release.
+- The set of Java SE **public APIs** available in the target release.
+- The matching class-file major version (`67`).
 
-Nó **không** tự hạ cấp mọi dependency third-party, không chuyển các API ngoài chuẩn về bản cũ, không biến code đã biên dịch cho `71` thành `67` và không chứng minh mọi tính năng runtime hoạt động như trên JDK 23. Cần test **trên JVM thật** của release nhỏ nhất mà ứng dụng hỗ trợ.
+It **does not** downgrade third-party dependencies, convert non-standard APIs backward, turn bytecode already compiled for `71` into `67`, or prove all runtime behavior matches JDK 23. Test **on an actual JVM** of the lowest release your application supports.
 
-**Phân biệt source compatibility và binary compatibility:** cùng source có thể cần biên dịch lại sau khi API đổi; cùng `.class` có thể thất bại `NoSuchMethodError`/`NoClassDefFoundError` nếu dependency runtime khác, dù major version hợp lệ. Class-file format compatibility không đủ để chứng minh khả năng vận hành.
+**Distinguishing source compatibility and binary compatibility:** the same source may need recompilation after API changes; the same `.class` can fail with `NoSuchMethodError`/`NoClassDefFoundError` if runtime dependencies differ, even when the major version is valid. Class-file format compatibility alone never guarantees operational compatibility.
 
-### 4.2. `javadoc` là đường đầu ra riêng
+### 4.2. `javadoc` Is a Separate Output Pipeline
 
-Java 23 hỗ trợ Javadoc Markdown `///` (JEP 467):
+Java 23 supports Javadoc Markdown `///` (JEP 467):
 
 ```java
-/// Một hàm cộng không có side effect.
+/// An addition helper with no side effects.
 ///
-/// @param a số hạng đầu
-/// @param b số hạng sau
-/// @return tổng hai số hạng
+/// @param a first addend
+/// @param b second addend
+/// @return sum of the two addends
 public final class MathDoc {
     public static int sum(int a, int b) {
         return a + b;
@@ -166,77 +166,77 @@ public final class MathDoc {
 }
 ```
 
-Chú thích Markdown giúp **công cụ tạo tài liệu** xử lý nội dung trình bày, nhưng **không biến Markdown thành bytecode**. Compiler tạo `MathDoc.class` từ declarations/bodies, trong khi `javadoc` đọc source/documentation để tạo trang API. Mối quan hệ chính của bài vẫn là **class file ↔ compiler ↔ JVM/codegen**.
+Markdown comments help **documentation generators** format prose, yet **never compile Markdown into bytecode**. The compiler produces `MathDoc.class` from declarations and bodies, whereas `javadoc` reads source and documentation comments to emit API pages. This lesson's core relationship remains **class file ↔ compiler ↔ JVM/codegen**.
 
-## 5. Sau biên dịch: nạp lớp, liên kết và JIT không phải cùng một thao tác
+## 5. After Compilation: Loading, Linking, and JIT Are Distinct Steps
 
-JVM tiếp nhận class-file bytes từ các nguồn: classpath/module path/JAR, class loader tùy chỉnh, một `Lookup.defineClass`, hidden classes hoặc công cụ sinh class động. Từ đó có ba giai đoạn lớn theo **JVMS Chương 5**:
+The JVM receives class-file bytes from several sources: classpath/module path/JARs, custom class loaders, `Lookup.defineClass`, hidden classes, or dynamic class generators. From there, **JVMS Chapter 5** defines three major phases:
 
 ```mermaid
 flowchart TD
-    A["ClassFile bytes hợp lệ"] --> B["Load / define class"]
+    A["Valid ClassFile bytes"] --> B["Load / define class"]
     B --> C["Link: verify + prepare + resolve"]
-    C --> D["Initialize khi điều kiện kích hoạt"]
-    D --> E["Interpreter chạy bytecode"]
-    E --> F["JIT tối ưu hot methods"]
-    F --> G["Machine code/native instructions"]
+    C --> D["Initialize when triggered"]
+    D --> E["Interpreter executes bytecode"]
+    E --> F["JIT optimizes hot methods"]
+    F --> G["Machine code / native instructions"]
 ```
 
-**Loading:** JVM tạo representation `Class<?>` từ class file và định danh bằng **binary name + defining loader** cho các lớp thông thường. Cùng tên `com.example.Widget` nhưng do hai class loaders khác nhau định nghĩa có thể là **hai loại không tương thích**.
+**Loading:** the JVM creates a `Class<?>` representation from the class file and identifies ordinary classes by **binary name + defining loader**. The same name `com.example.Widget` defined by two different class loaders yields **two incompatible types**.
 
-**Verification:** JVM kiểm tra constraints class-file/bytecode như stack typing, control flow, accessibility và nhiều điều kiện khác. Một file có magic/version đúng **vẫn có thể** bị `ClassFormatError` hoặc `VerifyError`.
+**Verification:** the JVM validates class-file and bytecode constraints such as stack typing, control flow, and accessibility. A file with valid magic bytes and version **can still** throw `ClassFormatError` or `VerifyError`.
 
-**Preparation:** cấp phát/đặt trạng thái mặc định cho các static fields theo rules JVM; **khác** với chạy source initializer/`<clinit>`.
+**Preparation:** allocates and zero-initializes static fields per JVM rules; **distinct** from running source initializers or `<clinit>`.
 
-**Resolution:** đổi một số symbolic references thành direct references; không nhất thiết resolve mọi thứ tại một thời điểm. Một ứng dụng có thể lỗi `NoSuchMethodError` **chỉ khi một đường gọi được dùng**.
+**Resolution:** converts symbolic references into direct references; not all references need resolving eagerly at load time. An application can fail with `NoSuchMethodError` **only when a specific call path executes**.
 
-**Initialization:** chạy class initialization methods như `<clinit>` khi được kích hoạt theo Java rules. Nó có thể xảy ra **sau** khi `Class<?>` đã tồn tại.
+**Initialization:** executes class initialization methods such as `<clinit>` when triggered by Java rules. This can happen **after** `Class<?>` already exists.
 
-**Execution:** bytecode có thể do interpreter thực thi; hot paths có thể được **JIT** biên dịch thành mã máy. JIT compilation là một kỹ thuật VM, **không có nghĩa công cụ phát hành một file `.class` khác**. AOT/CDS/runtime image trong các bản JDK mới là nhóm cơ chế tối ưu startup/deployment, cũng không thay cách khai báo class-file format.
+**Execution:** bytecode can run under the interpreter; hot paths can be **JIT**-compiled into machine code. JIT compilation is a VM optimization technique, **not emitting another `.class` file**. AOT/CDS/runtime images in newer JDKs optimize startup/deployment, likewise without altering how class-file formats are defined.
 
-### 5.1. Lỗi tại các bước khác nhau
+### 5.1. Failures at Different Stages
 
-| Giai đoạn | Ví dụ lỗi | Điều cần kiểm tra |
+| Stage | Example error | What to check |
 | --- | --- | --- |
-| Tạo source/compile | `javac` báo type mismatch, symbol not found | JLS, `--release`, classpath/module path |
-| Đọc classfile | `ClassFormatError` | Header, constant pool, attributes, format malformed |
-| Version check | `UnsupportedClassVersionError` | Major/minor vs JVM version, preview rules |
+| Source / compilation | `javac` reports type mismatch, symbol not found | JLS, `--release`, classpath/module path |
+| Reading classfile | `ClassFormatError` | Header, constant pool, attributes, malformed structure |
+| Version check | `UnsupportedClassVersionError` | Major/minor vs. JVM version, preview rules |
 | Bytecode verification | `VerifyError` | Operand stack/local slots, stack maps, branches, descriptors |
 | Binary linkage | `NoClassDefFoundError`, `NoSuchMethodError`, `IllegalAccessError` | Dependency graph, loader identity, API compatibility, modules |
-| Class initialization | `ExceptionInInitializerError` | Static initializer, configuration, native load, dependency side effects |
-| Method execution | Exceptions nghiệp vụ, timeouts, CPU/GC pressure | Runtime behavior, locks, I/O, JFR, GC logs |
+| Class initialization | `ExceptionInInitializerError` | Static initializers, config, native loading, dependency side effects |
+| Method execution | Business exceptions, timeouts, CPU/GC pressure | Runtime behavior, locks, I/O, JFR, GC logs |
 | Dynamic class definition | `IllegalAccessException`, `LinkageError`, `IllegalArgumentException` | Lookup privileges, package/module, duplicate class names |
 
-**Không** xử lý tất cả các lỗi này bằng cách “bật preview” hoặc “thêm thư viện ASM”. Phải biết file/bytecode đã được tạo, lúc nào JVM nạp nó và giai đoạn nào bị từ chối.
+**Never** treat all these errors by "enabling preview" or "adding ASM". Identify where the file/bytecode originated, when the JVM loaded it, and which stage rejected it.
 
-## 6. Có nhiều cách sinh/chọn mã khi đang chạy
+## 6. Multiple Ways to Generate or Dispatch Code at Runtime
 
-| Cơ chế | Input chính | Output/hiệu ứng | Khi dùng |
+| Mechanism | Primary input | Output / effect | When to use |
 | --- | --- | --- | --- |
-| **`javac` (CLI)** | Java source files | `.class` trên filesystem | Build thông thường |
-| **`javax.tools.JavaCompiler`** | Java source + compiler options | `.class` qua `JavaFileManager` (file hoặc memory) | Code generation từ nguồn Java có kiểm soát |
-| **Class-File API chuẩn (JDK 24+)** | Class-file model/bytecode instructions | `byte[]` / `.class`, transform existing class | Framework/agents/bytecode tooling |
-| **ASM/Byte Buddy (third-party)** | DSL/method interceptors/bytecode models | Generated/transformed class bytes | Framework đã quản lý integration/compatibility; kiểm tra phiên bản |
-| **`java.lang.reflect.Proxy`** | Interfaces + InvocationHandler | JVM tạo/cached proxy class và object | Proxy interface đơn giản, log/authorization wrappers |
-| **`LambdaMetafactory` / `invokedynamic`** | Call-site/bootstrap + handles | Dynamic call-site linkage; runtime có thể tạo hidden classes | Lambda implementation/linkage; không nên tự viết class file nếu không cần |
-| **`MethodHandles.Lookup.defineClass`** | Class-file byte[] | Ordinary class trong package/loader được phép | Dynamic class có danh tính thông thường |
-| **`Lookup.defineHiddenClass`** | Class-file byte[] | Hidden class không tìm qua tên thông thường | Framework-generated implementation, lifecycle thích hợp |
-| **`java.lang.instrument`** | Existing class bytes + transform | New/transformed bytes trước khi define hoặc redefine/retransform | Tracing, instrumentation, agents |
-| **JIT compiler (JVM)** | Hot bytecode và VM profiling | Native machine code trong runtime | Tối ưu execution, **không phải application codegen API** |
+| **`javac` (CLI)** | Java source files | `.class` on filesystem | Standard builds |
+| **`javax.tools.JavaCompiler`** | Java source + compiler options | `.class` via `JavaFileManager` (disk or memory) | Controlled runtime Java source generation |
+| **Standard Class-File API (JDK 24+)** | Class-file model / bytecode instructions | `byte[]` / `.class`, transform existing classes | Frameworks, agents, bytecode tooling |
+| **ASM / Byte Buddy (third-party)** | DSL / method interceptors / bytecode models | Generated/transformed class bytes | Frameworks managing integrations/compatibility; verify supported versions |
+| **`java.lang.reflect.Proxy`** | Interfaces + `InvocationHandler` | JVM generates/caches proxy classes and objects | Simple interface proxies, logging/authorization wrappers |
+| **`LambdaMetafactory` / `invokedynamic`** | Call-site/bootstrap + handles | Dynamic call-site linkage; runtime may create hidden classes | Lambda implementation/linkage; avoid hand-rolling class files unnecessarily |
+| **`MethodHandles.Lookup.defineClass`** | Class-file `byte[]` | Ordinary class in permitted package/loader | Dynamic class needing normal identity |
+| **`Lookup.defineHiddenClass`** | Class-file `byte[]` | Hidden class unreachable by normal name lookup | Framework-generated implementations with scoped lifecycles |
+| **`java.lang.instrument`** | Existing class bytes + transform | New/transformed bytes before definition or redefine/retransform | Tracing, instrumentation, agents |
+| **JIT compiler (JVM)** | Hot bytecode and VM profiling | Native machine code in runtime | Execution optimization; **not an application codegen API** |
 
-**Quy tắc chọn:** Nếu bài toán chỉ cần đổi cách gọi một method, **reflection/method handles/proxy** có thể đủ. Nếu cần sinh **cấu trúc class/method mới**, Class-File API hoặc library bytecode là lựa chọn rõ hơn. Nếu cần biên dịch một biểu thức do **người dùng nhập**, hãy coi nó là **thực thi code không tin cậy**, không mặc nhiên dùng JavaCompiler trong cùng JVM.
+**Selection rule:** if the problem only needs intercepting method calls, **reflection / method handles / `Proxy`** may suffice. If you need **new class/method structures**, the Class-File API or a bytecode library is clearer. If compiling **user-entered expressions**, treat it as **untrusted code execution**, never running `JavaCompiler` inside the same JVM carelessly.
 
-### 6.1. Một khác biệt thường bị bỏ sót: compile-time codegen
+### 6.1. An Often Overlooked Distinction: Compile-Time Codegen
 
-Annotation processors, công cụ build sinh nguồn Java, MapStruct-style mappers hay công cụ sinh REST clients ở **build time** cũng là code generation, nhưng chúng **không nhất thiết** là *runtime dynamic code generation*. Source được sinh trước, sau đó `javac` biên dịch bình thường. Những công cụ này dễ kiểm thử/diff/packaging hơn nhưng mất tính linh hoạt tạo class khi service đang chạy.
+Annotation processors, build-time source generators, MapStruct-style mappers, or build-time REST client generators are also code generation, yet they are **not** *runtime dynamic code generation*. Sources are generated first, then compiled normally by `javac`. These tools are easier to test, diff, and package, though they lack runtime class-creation flexibility.
 
-Trong Java 23, quy trình tự động annotation processing cũng có thay đổi mặc định so với các bản cũ; đừng thiết kế pipeline dựa vào processor được **tự kích hoạt ngầm** khi nâng JDK. Khai báo processors tường minh và kiểm tra nguồn code được sinh trong build theo hướng dẫn toolchain của JDK đang dùng.
+Java 23 also changed default annotation processing behavior compared to older versions; never design pipelines relying on processors being **implicitly auto-triggered** across JDK upgrades. Declare processors explicitly and inspect generated sources in the build per your JDK toolchain's guidance.
 
-## 7. Demo thứ nhất: gọi trình biên dịch Java ngay trong ứng dụng
+## 7. Demo 1: Invoking the Java Compiler Inside an Application
 
-`JavaCompiler` có từ lâu, **không phải tính năng mới của Java 23**, nhưng nó thể hiện rõ nhánh **“source mới → class file → class loader”**. Ví dụ sau sinh một source **cố định, do chương trình kiểm soát**, biên dịch bằng system compiler rồi nạp qua `URLClassLoader`. **Không dùng ví dụ để thực thi source do user không tin cậy gửi.**
+`JavaCompiler` has existed for a long time—**it is not a new Java 23 feature**—yet it clearly demonstrates the **"new source → class file → class loader"** path. The example below writes a **fixed, program-controlled** source string, compiles it via the system compiler, and loads it via `URLClassLoader`. **Never use this pattern to execute untrusted user-submitted source.**
 
-Tạo `RuntimeSourceCompilerDemo.java`:
+Create `RuntimeSourceCompilerDemo.java`:
 
 ```java
 import javax.tools.JavaCompiler;
@@ -249,11 +249,11 @@ import java.nio.file.Path;
 
 public final class RuntimeSourceCompilerDemo {
     public static void main(String[] args) throws Exception {
-        // Cần runtime image có jdk.compiler, thường là bản JDK đầy đủ.
+        // Requires a runtime image with jdk.compiler, typically a full JDK.
         JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         if (compiler == null) {
             throw new IllegalStateException(
-                    "Không có system Java compiler (kiểm tra jdk.compiler)");
+                    "No system Java compiler available (check jdk.compiler)");
         }
 
         Path work = Files.createTempDirectory("trusted-java-compile-");
@@ -280,56 +280,56 @@ public final class RuntimeSourceCompilerDemo {
             System.out.println(greeting);
         }
 
-        // Demo giữ lại thư mục để người học có thể javap; trong production
-        // cần quản lý cleanup, quyền filesystem và giới hạn dung lượng.
+        // Demo keeps the temp dir so learners can inspect with javap; production
+        // must manage cleanup, filesystem permissions, and disk quotas.
         System.out.println("Generated class: " + work.resolve("DynamicGreeting.class"));
     }
 }
 ```
 
-Chạy trên JDK **24+**, lý tưởng **JDK 25 LTS hoặc JDK 27**, có module `jdk.compiler`:
+Run on JDK **24+**, ideally **JDK 25 LTS or JDK 27**, with module `jdk.compiler`:
 
 ```bash
 javac RuntimeSourceCompilerDemo.java
 java RuntimeSourceCompilerDemo
 ```
 
-Kỳ vọng in `Hello from runtime javac` và đường dẫn `DynamicGreeting.class`. Vì `--release 23`, generated class có **major 67** (không preview). Có thể kiểm tra:
+Expected output prints `Hello from runtime javac` and the path to `DynamicGreeting.class`. Because of `--release 23`, the generated class has **major 67** (non-preview). Inspect it with:
 
 ```bash
 javap -verbose /path/to/DynamicGreeting.class
 ```
 
-**Tại sao đây là “biên dịch động”?** Compiler được chạy *khi ứng dụng đã chạy*, chuyển chuỗi source được kiểm soát thành class file. Sau đó `URLClassLoader` tạo class từ tệp. Không có JIT hay `ClassFile.of().build` trong bước tạo bytecode này.
+**Why is this "dynamic compilation"?** The compiler runs *while the application is already running*, turning a controlled source string into a class file. `URLClassLoader` then loads the class from disk. Neither the JIT nor `ClassFile.of().build` is involved in generating these bytes.
 
-### 7.1. Rủi ro vận hành
+### 7.1. Operational Risks
 
-- `ToolProvider.getSystemJavaCompiler()` có thể trả **`null`** nếu runtime image không có compiler implementation; API facade ở module `java.compiler`, implementation compiler ở `jdk.compiler`.
-- Mỗi compilation có overhead (parse, type attribution, classpath/JAR scanning, I/O); không dùng mỗi HTTP request khi chưa có cache, isolation và capacity planning.
-- `URLClassLoader.close()` giải phóng tài nguyên loader có thể giải phóng, nhưng **không buộc class unload** ngay nếu các `Class<?>`/objects/threads còn reachable.
-- Tệp tạm có thể chứa source/bytecode và được tạo trong filesystem; dùng directory có quyền giới hạn, cleanup và quota.
-- **Không chạy source của client** trong JVM service production; code có thể truy cập file/network/process native theo quyền ứng dụng. Security Manager **đã bị vô hiệu hóa vĩnh viễn từ JDK 24**. Isolation phải dùng process/OS sandbox thực sự.
-- `--release 23` giới hạn Java SE APIs của source; nó không xác minh nội dung là an toàn hoặc chống injection.
+- `ToolProvider.getSystemJavaCompiler()` can return **`null`** if the runtime image omits the compiler implementation; the API facade lives in `java.compiler`, while the compiler implementation lives in `jdk.compiler`.
+- Every compilation carries overhead (parsing, type attribution, classpath/JAR scanning, I/O); never invoke it per HTTP request without caching, isolation, and capacity planning.
+- `URLClassLoader.close()` releases loader resources where possible, yet **does not force immediate class unloading** if `Class<?>` objects, instances, or threads remain reachable.
+- Temporary files may store source and bytecode on the filesystem; use directories with restricted permissions, cleanup, and quotas.
+- **Never execute client-supplied source** inside a production JVM service; such code can access files, networks, or native processes with application privileges. The Security Manager **was permanently disabled in JDK 24**. Isolation requires true process/OS sandboxing.
+- `--release 23` restricts the source's Java SE APIs; it does not verify that logic is safe or free of injection.
 
-### 7.2. Khi nào không cần JavaCompiler?
+### 7.2. When Is `JavaCompiler` Unnecessary?
 
-Nếu chỉ cần một wrapper hoặc callback theo interface, `java.lang.reflect.Proxy` có thể gọn hơn. Nếu source được sinh từ template cố định mà biến thiên chỉ là dữ liệu, có thể **dùng tham số và ordinary Java methods** thay vì sinh lại class. Nếu thực sự cần phát bytecode hiệu quả và tránh runtime compiler dependency, xem Class-File API chuẩn ở phần tiếp theo.
+If you only need a wrapper or interface callback, `java.lang.reflect.Proxy` is cleaner. If generated source follows a fixed template differing only in data values, **use parameters and ordinary Java methods** instead of generating classes. If you genuinely need fast bytecode emission without a runtime compiler dependency, look at the standard Class-File API next.
 
-## 8. Demo thứ hai: Class-File API sinh `byte[]` và định nghĩa hidden class
+## 8. Demo 2: Class-File API Generating `byte[]` and Defining a Hidden Class
 
-Từ **Java 24 trở lên**, thư viện chuẩn `java.lang.classfile` hỗ trợ ba thao tác chính:
+From **Java 24 onward**, standard library `java.lang.classfile` supports three core operations:
 
-- **Parse:** `ClassFile.of().parse(bytes)` trả `ClassModel` đại diện cấu trúc class file.
-- **Build:** `ClassFile.of().build(classDesc, builder -> ...)` tạo **class-file bytes**.
-- **Transform:** `ClassFile.of().transformClass(model, transform)` tạo bytes khác theo `ClassTransform`.
+- **Parse:** `ClassFile.of().parse(bytes)` returns a `ClassModel` representing class-file structure.
+- **Build:** `ClassFile.of().build(classDesc, builder -> ...)` creates **class-file bytes**.
+- **Transform:** `ClassFile.of().transformClass(model, transform)` produces modified bytes via a `ClassTransform`.
 
-Các model/elements chủ yếu là **immutable**, builder xây dựng nội dung thành output, API trì hoãn một phần parsing khi có thể. Người viết framework không cần tự chỉnh offsets/constant-pool references từng byte.
+Models and elements are largely **immutable**, builders emit contents to output, and the API defers parsing lazily where possible. Framework authors no longer hand-manage byte offsets or constant-pool indices.
 
-**Quan trọng:** Class-File API **không tự định nghĩa lớp trong JVM**. Nó tạo/đọc/biến đổi **bytes**. Để thực thi, cần một cơ chế **class definition** có quyền thích hợp, chẳng hạn `MethodHandles.Lookup.defineClass`, `defineHiddenClass` hoặc `ClassLoader.defineClass`.
+**Crucial point:** the Class-File API **does not define classes inside the JVM by itself**. It builds, reads, and transforms **bytes**. Executing them requires a **class definition** mechanism with suitable privileges, such as `MethodHandles.Lookup.defineClass`, `defineHiddenClass`, or `ClassLoader.defineClass`.
 
-### 8.1. Ví dụ Java 24+: `ClassFile.of().build` + `defineHiddenClass`
+### 8.1. Java 24+ Example: `ClassFile.of().build` + `defineHiddenClass`
 
-Tạo `ClassFileGenerationDemo.java`, giữ trong **unnamed package** để class sinh ra và caller `MethodHandles.lookup()` thuộc cùng package:
+Create `ClassFileGenerationDemo.java`, keeping it in the **unnamed package** so the generated class and `MethodHandles.lookup()` caller share the same package:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -342,7 +342,7 @@ import java.lang.invoke.MethodType;
 
 public final class ClassFileGenerationDemo {
     public static void main(String[] args) throws Throwable {
-        // BƯỚC 1: sinh class có static int answer(), không có Java source.
+        // STEP 1: generate a class with static int answer(), with no Java source.
         byte[] bytes = ClassFile.of().build(
                 ClassDesc.of("GeneratedAnswer"),
                 cb -> cb.withFlags(ClassFile.ACC_PUBLIC)
@@ -353,22 +353,22 @@ public final class ClassFileGenerationDemo {
                                 ClassFile.ACC_PUBLIC | ClassFile.ACC_STATIC,
                                 code -> code.bipush(42).ireturn()));
 
-        // BƯỚC 2: parse lại class-file bytes và xác minh format.
+        // STEP 2: re-parse class-file bytes and verify structure.
         ClassFile classFile = ClassFile.of();
         ClassModel model = classFile.parse(bytes);
         System.out.println("major=" + model.majorVersion());
         System.out.println("minor=" + model.minorVersion());
         System.out.println("methods=" + model.methods().size());
         if (!classFile.verify(bytes).isEmpty()) {
-            throw new IllegalStateException("Generated bytecode không hợp lệ");
+            throw new IllegalStateException("Generated bytecode is invalid");
         }
 
-        // BƯỚC 3: JVM define/link hidden class, cùng package với caller.
+        // STEP 3: JVM defines/links hidden class in the caller's package.
         MethodHandles.Lookup hidden =
                 MethodHandles.lookup().defineHiddenClass(bytes, true);
         Class<?> generated = hidden.lookupClass();
 
-        // BƯỚC 4: gọi method sinh ra qua handle được access-check.
+        // STEP 4: invoke generated method via an access-checked handle.
         int result = (int) hidden.findStatic(
                 generated, "answer", MethodType.methodType(int.class))
                 .invokeExact();
@@ -379,56 +379,56 @@ public final class ClassFileGenerationDemo {
 }
 ```
 
-Chạy bằng **JDK 24/25/27**, không cần `--enable-preview`:
+Run on **JDK 24/25/27**, without `--enable-preview`:
 
 ```bash
 javac ClassFileGenerationDemo.java
 java ClassFileGenerationDemo
 ```
 
-Kỳ vọng:
+Expected output:
 
 ```text
-major=<major do JDK đang chạy tạo ra, chẳng hạn 69 trên JDK 25>
+major=<major produced by the active JDK, such as 69 on JDK 25>
 minor=0
 methods=1
 hidden=true
 answer=42
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `ClassDesc.of("GeneratedAnswer")` mô tả tên class; `withFlags` và `withSuperclass` định nghĩa access/superclass.
-2. `withMethodBody("answer", ...)` tạo `public static int answer()`, descriptor `()I`. `bipush(42)` đẩy 42 lên operand stack, `ireturn` trả `int`.
-3. `ClassFile.of().parse`/`verify` đọc/kiểm tra classfile. **Verify không thay toàn bộ bước JVM linking**, và một class hợp lệ về bytecode vẫn có thể gây lỗi hoặc thực hiện điều nguy hiểm khi chạy.
-4. `Lookup.defineHiddenClass` mới biến bytes thành hidden class trong JVM. `ClassFile.of().build` chỉ tạo bytes, **không load class**.
-5. `findStatic`/`invokeExact` là dynamic method invocation tới mã đã sinh.
+1. `ClassDesc.of("GeneratedAnswer")` names the class; `withFlags` and `withSuperclass` configure access flags and superclass.
+2. `withMethodBody("answer", ...)` builds `public static int answer()`, descriptor `()I`. `bipush(42)` pushes 42 onto the operand stack, and `ireturn` returns the `int`.
+3. `ClassFile.of().parse`/`verify` reads and checks the classfile. **`verify` does not replace all JVM linking steps**, and bytecode-valid classes can still fail at runtime or perform dangerous actions.
+4. `Lookup.defineHiddenClass` turns bytes into a hidden class inside the JVM. `ClassFile.of().build` only constructs bytes; it **never loads classes**.
+5. `findStatic`/`invokeExact` performs dynamic method invocation against the generated code.
 
-**Không tạo constructor** vì ví dụ chỉ cần static method. Nếu dùng instance, generator phải sinh constructor `<init>` có lời gọi `Object.<init>` hợp lệ và quản lý initialization/visibility đúng.
+**No constructor was emitted** because the example only needs a static method. For instance classes, generators must emit an `<init>` constructor with a valid `Object.<init>` call and properly manage initialization and visibility.
 
-### 8.2. Sinh classfile tương thích Java 23 bằng API chuẩn trên JDK mới
+### 8.2. Generating Java 23-Compatible Classfiles with the Standard API on Newer JDKs
 
-Generator chạy trên **JDK 27** có thể yêu cầu classfile version thấp hơn **nếu nội dung thật sự tương thích release đích**:
+A generator running on **JDK 27** can request an older classfile version **provided its contents actually match the target release**:
 
 ```java
-// Bên trong handler của ClassFile.of().build(...):
+// Inside the ClassFile.of().build(...) handler:
 cb.withVersion(ClassFile.JAVA_23_VERSION, 0);  // major 67, minor 0
 ```
 
-Điều này **chỉ đổi classfile version của output**, **không** biến `java.lang.classfile` final của generator thành API final có mặt trên **JDK 23**. Công cụ phát bytecode chạy JDK 25/27 có thể tạo ordinary classfile `67.0` cho một app còn dùng Java 23 nếu không tham chiếu API/classfile features mới hơn; phải test trên JVM đích thật.
+This **only sets the output's classfile version**; it does **not** make final `java.lang.classfile` available on a **JDK 23** runtime. A bytecode generator running on JDK 25/27 can produce ordinary `67.0` classfiles for an app still running Java 23 if it avoids referencing newer APIs or classfile features; always test on the real target JVM.
 
-**Tuyệt đối không đặt minor `65535`** để “bật tương thích”: đây là preview marker gắn với một Java release nhất định, khiến class không chạy trên runtime ở release khác.
+**Never set minor `65535`** to "fake compatibility": that preview marker ties the class to one exact Java release and prevents loading on other releases.
 
-### 8.3. Parse → transform → build có ý nghĩa gì?
+### 8.3. What Does Parse → Transform → Build Mean?
 
-Đối với bytecode instrumentation hoặc migration, có thể biến đổi `ClassModel` thành classfile mới:
+For bytecode instrumentation or migration, you can transform a `ClassModel` into a new classfile:
 
 ```java
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.ClassTransform;
 
-// Phương thức này phải nằm bên trong một class Java.
+// This method must sit inside a Java class.
 static byte[] roundTrip(byte[] oldBytes) {
     ClassFile engine = ClassFile.of();
     ClassModel source = engine.parse(oldBytes);
@@ -436,50 +436,50 @@ static byte[] roundTrip(byte[] oldBytes) {
 }
 ```
 
-`ClassTransform.ACCEPT_ALL` là transform pass-through để làm quen mô hình. **Không bảo đảm byte-for-byte giống input**: constant pool, attributes hoặc layout có thể được dựng lại. Instrumentation thực sự cần test **stack maps, method descriptors, exception handlers, labels, initialization order** và các ràng buộc JVM; classfile parse được không đồng nghĩa bytecode mới chạy đúng.
+`ClassTransform.ACCEPT_ALL` is a pass-through transform for learning the model. **Byte-for-byte identity with input is not guaranteed**: constant pool entries, attributes, or layout may be rebuilt. Real instrumentation requires testing **stack maps, method descriptors, exception handlers, labels, initialization order**, and JVM rules; a classfile that parses does not guarantee the rewritten bytecode executes safely.
 
-Nguồn: [JDK 27 ClassFile](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html), [ClassBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassBuilder.html), [CodeBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeBuilder.html), [`java.lang.classfile` package guide](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html).
+Sources: [JDK 27 ClassFile](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html), [ClassBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassBuilder.html), [CodeBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeBuilder.html), [`java.lang.classfile` package guide](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html).
 
-## 9. Ordinary class, hidden class và class-loader identity
+## 9. Ordinary Classes, Hidden Classes, and Class-Loader Identity
 
-`MethodHandles.Lookup.defineClass(byte[])` định nghĩa một **ordinary class** trong cùng runtime package/defining loader/protection domain với lookup class, nếu có quyền `PACKAGE`:
+`MethodHandles.Lookup.defineClass(byte[])` defines an **ordinary class** in the same runtime package, defining loader, and protection domain as the lookup class, provided `PACKAGE` access holds:
 
 ```java
-// Chỉ minh họa: bytes phải cùng package với lớp tạo lookup,
-// và binary name chưa được define bởi loader này.
+// Illustration only: bytes must share the lookup class's package,
+// and the binary name must not already be defined in this loader.
 Class<?> ordinary = java.lang.invoke.MethodHandles.lookup()
         .defineClass(classBytes);
 ```
 
-**Không thể** gọi lại `defineClass` với cùng binary name trong cùng defining loader để “ghi đè class cũ”; thường sẽ có `LinkageError`. Nếu framework cần nhiều generated implementations, quản lý unique names, loaders hoặc dùng hidden classes phù hợp.
+**You cannot** call `defineClass` again with the same binary name in the same defining loader to "overwrite an existing class"; that triggers `LinkageError`. If a framework needs many generated implementations, manage unique names, distinct loaders, or hidden classes.
 
-`Lookup.defineHiddenClass` tạo class không được tìm theo binary name thông thường. Nó có thể được unload khi không còn references phù hợp, tùy `STRONG` option và lifecycle. Hidden class vẫn **bị verify/link/access checks**, không phải vùng chạy mã bí mật.
+`Lookup.defineHiddenClass` creates a class unreachable via normal binary-name lookups. It can unload when eligible references clear, depending on `STRONG` options and lifecycle. Hidden classes remain **subject to verification, linking, and access checks**—they are not a secret sandbox.
 
-| Câu hỏi | Ordinary class | Hidden class |
+| Question | Ordinary class | Hidden class |
 | --- | --- | --- |
-| Tìm bằng `Class.forName` như lớp thường? | Có thể, theo loader và visibility | **Không** theo lookup bằng binary name thường |
-| Có identity theo tên + loader? | Có | Identity hidden riêng |
-| Cơ chế define | `ClassLoader.defineClass` / `Lookup.defineClass` | `Lookup.defineHiddenClass` |
-| Có thể unloading? | Khi loader và references đủ điều kiện | Linh hoạt hơn, tùy `STRONG` và reachability |
-| Dùng làm public API type? | Có thể | Thường không phù hợp |
-| Có phải sandbox? | **Không** | **Không** |
+| Discoverable via `Class.forName`? | Yes, subject to loader and visibility | **No** via ordinary binary-name lookup |
+| Identity by name + loader? | Yes | Dedicated hidden identity |
+| Definition mechanism | `ClassLoader.defineClass` / `Lookup.defineClass` | `Lookup.defineHiddenClass` |
+| Eligible for unloading? | Once loader and references clear | More flexible, depending on `STRONG` and reachability |
+| Suitable as a public API type? | Yes | Usually unsuitable |
+| Is it a sandbox? | **No** | **No** |
 
-### 9.1. Hai class cùng tên chưa chắc là cùng loại
+### 9.1. Two Classes with the Same Name May Not Be the Same Type
 
-`com.example.Entity` do defining loader A tạo khác `com.example.Entity` do loader B tạo, dù bytes giống nhau. Các dấu hiệu thực tế:
+`com.example.Entity` defined by loader A differs from `com.example.Entity` defined by loader B, even with identical bytes. Practical symptoms:
 
-- `ClassCastException` dù stack trace cùng class name.
-- `ServiceLoader` không tìm thấy provider dù JAR hiện diện.
-- Method handle/reflective cast không cùng type identity.
-- Plugin gặp `LinkageError` vì duplicate definitions.
+- `ClassCastException` where the stack trace shows identical class names.
+- `ServiceLoader` misses a provider even though the JAR is present.
+- Method handles or reflective casts fail type identity checks.
+- Plugins throw `LinkageError` from duplicate definitions.
 
-**Class identity liên quan đến defining class loader**, còn module rules bổ sung kiểm soát accessibility. **Không** coi cùng package/module name là bằng chứng type identity giống nhau. Với plugin, cần interface/shared API được định nghĩa bởi loader chung và ranh giới dữ liệu hợp lệ.
+**Class identity depends on the defining class loader**, while module rules add accessibility checks. **Never** treat matching package or module names as proof of matching type identity. Plugins need shared interfaces/APIs defined by a common parent loader and clean data boundaries.
 
-## 10. Demo thứ ba: Dynamic Proxy — codegen do JDK quản lý
+## 10. Demo 3: Dynamic Proxy — JDK-Managed Codegen
 
-`java.lang.reflect.Proxy` là API ổn định đã có từ lâu, còn dùng trên JDK 24–27. Nó tạo hoặc tái sử dụng một proxy class thực hiện **các interfaces** đã cho, rồi chuyển calls vào một `InvocationHandler`.
+`java.lang.reflect.Proxy` is a long-standing stable API still relevant on JDK 24–27. It creates or reuses a proxy class implementing the specified **interfaces** and dispatches calls to an `InvocationHandler`.
 
-Tạo `DynamicProxyDemo.java`:
+Create `DynamicProxyDemo.java`:
 
 ```java
 import java.lang.reflect.Proxy;
@@ -503,7 +503,7 @@ public final class DynamicProxyDemo {
                         };
                     }
                     if (method.getName().equals("hello")) {
-                        return "Xin chào, " + arguments[0];
+                        return "Hello, " + arguments[0];
                     }
                     throw new UnsupportedOperationException(method.getName());
                 });
@@ -520,13 +520,13 @@ javac DynamicProxyDemo.java
 java DynamicProxyDemo
 ```
 
-Kỳ vọng `Xin chào, Java` và `isProxy=true`. **Không** cần `JavaCompiler`, Class-File API hoặc ASM trong code của ứng dụng; JDK chịu trách nhiệm xây/lưu cache proxy class. Mỗi lần gọi `hello` **không** tạo một class mới.
+Expect `Hello, Java` and `isProxy=true`. **Neither** `JavaCompiler`, Class-File API, nor ASM is needed in application code; the JDK generates and caches the proxy class. Calling `hello` repeatedly **does not** create a new class each time.
 
-**Khi dùng:** AOP/interface wrappers, RPC/client stubs, logging/tracing/authorization decorators. **Giới hạn:** Java `Proxy` tạo proxy cho interfaces, **không** mặc nhiên subclass arbitrary concrete class. `InvocationHandler` phải xử lý đúng `equals/hashCode/toString` và method contracts; nó không tự cho phép access tới private members ngoài JPMS.
+**When to use:** AOP/interface wrappers, RPC/client stubs, logging/tracing/authorization decorators. **Limitations:** Java `Proxy` creates proxies for interfaces, **not** arbitrary concrete subclasses. `InvocationHandler` must handle `equals/hashCode/toString` and method contracts properly, and it does not bypass JPMS access controls to private members.
 
-## 11. Lambda, method handles và `invokedynamic`: liên kết động không đồng nghĩa tạo source
+## 11. Lambdas, Method Handles, and `invokedynamic`: Dynamic Linkage Does Not Mean Source Creation
 
-Xét lambda:
+Consider a lambda:
 
 ```java
 import java.util.function.IntUnaryOperator;
@@ -540,9 +540,9 @@ public final class LambdaLinkageDemo {
 }
 ```
 
-`javac` có thể phát ra `invokedynamic` call site cho lambda. `LambdaMetafactory`/bootstrap machinery liên kết call site tới implementation, JVM có thể tạo hidden classes theo chiến lược runtime. **Không có contract** rằng một file `$$Lambda$...class` được ghi ra đĩa, hay mỗi lambda tạo class mới trên từng lời gọi. `invokedynamic` còn dùng cho cơ chế khác như string concatenation.
+`javac` may emit an `invokedynamic` call site for the lambda. `LambdaMetafactory`/bootstrap machinery links the call site to an implementation, and the JVM may create hidden classes per runtime strategy. **There is no contract** that a `$$Lambda$...class` file hits disk, or that every lambda call generates a new class. `invokedynamic` also powers other mechanisms such as string concatenation.
 
-Mặt khác, `MethodHandles.Lookup` có thể gọi method **đã tồn tại**, hoàn toàn không cần sinh class file mới:
+Meanwhile, `MethodHandles.Lookup` can invoke an **existing** method without generating any new class file at all:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -564,13 +564,13 @@ public final class MethodHandleDemo {
 }
 ```
 
-**Đó là dynamic method resolution/invocation, không phải Class-File API build.** `Lookup` làm access checks phù hợp khi tạo handles; quyền tạo handle không đồng nghĩa được phép define class ở mọi package hay lách module encapsulation.
+**That is dynamic method resolution/invocation, not Class-File API building.** `Lookup` enforces appropriate access checks when creating handles; holding lookup access does not allow defining classes in arbitrary packages or bypassing module encapsulation.
 
-**JIT** cũng là bước khác: nó tối ưu hot bytecode thành mã máy dựa trên profiling, **không tự biến source Java thành class-file bytes** hoặc bảo đảm một `.class` mới được lưu. Đừng đưa JIT vào bảng đo “generated classes” của framework.
+The **JIT** is another separate step: it optimizes hot bytecode into machine code using profiling, **neither turning Java source into class-file bytes** nor guaranteeing any new `.class` gets saved. Never count the JIT in metrics of framework "generated classes".
 
-## 12. Instrumentation agents: class bytes biến đổi khi nào?
+## 12. Instrumentation Agents: When Are Class Bytes Transformed?
 
-`java.lang.instrument.Instrumentation` và `ClassFileTransformer` cho phép agents nhận class bytes và trả về **bytes đã biến đổi** khi JVM chuẩn bị định nghĩa lớp, hoặc trong các trường hợp retransform/redefine được phép.
+`java.lang.instrument.Instrumentation` and `ClassFileTransformer` allow agents to intercept class bytes and return **transformed bytes** just before the JVM defines a class, or during permitted retransform/redefine operations.
 
 ```mermaid
 flowchart LR
@@ -581,68 +581,68 @@ flowchart LR
     E --> F["Interpreter/JIT execution"]
 ```
 
-**Ba thời điểm khác nhau:**
+**Three distinct points in time:**
 
-- **Build-time weaving** thay JAR/classes trong pipeline trước deploy.
-- **Load-time transformation** sửa bytes lúc một class được load/define lần đầu.
-- **Retransform/redefine** áp dụng một số thay đổi lên class đã loaded, chịu constraints của JVM/Instrumentation, **không** cho tự ý thêm mọi fields/methods vào schema của class hiện hữu.
+- **Build-time weaving** modifies JARs/classes in the pipeline prior to deployment.
+- **Load-time transformation** alters bytes when a class is first loaded/defined.
+- **Retransform/redefine** applies constrained updates to already-loaded classes under JVM/Instrumentation rules, **not** allowing arbitrary additions of fields or methods to an existing class schema.
 
-Agent order, retransformation support, package/module access, method body stack maps và tác động lên startup/latency cần kiểm thử trên **đúng JDK major/build**. **Không** dùng `jdk.internal.org.objectweb.asm` như một thư viện public ổn định; nếu phụ thuộc ASM/Byte Buddy, chọn phiên bản hỗ trợ classfile major hiện tại và kiểm thử.
+Agent ordering, retransformation support, package/module access, method-body stack maps, and startup/latency impact must be tested on the **exact target JDK major/build**. **Never** depend on `jdk.internal.org.objectweb.asm` as a stable public library; if relying on ASM/Byte Buddy, choose a version supporting the current classfile major version and test thoroughly.
 
-**Không coi mọi thư viện ASM/Byte Buddy là “lỗi thời”** chỉ vì JDK có Class-File API. Các frameworks còn cung cấp integrations, DSL, caching và agent tooling mà classfile builder chuẩn không tự thay thế toàn bộ.
+**Do not dismiss ASM/Byte Buddy as "obsolete"** merely because the JDK ships the Class-File API. Those frameworks still provide integrations, DSLs, caching, and agent tooling that the low-level standard classfile builder does not replace wholesale.
 
-Nguồn: [JDK 27 Instrumentation API](https://docs.oracle.com/en/java/javase/27/docs/api/java.instrument/java/lang/instrument/package-summary.html), [JDK 27 Class-File API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html).
+Sources: [JDK 27 Instrumentation API](https://docs.oracle.com/en/java/javase/27/docs/api/java.instrument/java/lang/instrument/package-summary.html), [JDK 27 Class-File API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html).
 
-## 13. An toàn: class-file hợp lệ vẫn có thể là mã không tin cậy
+## 13. Security: A Valid Class File Can Still Be Untrusted Code
 
-Class generation là **khả năng thực thi code**, không phải sandbox. User gửi Java source/`.class` rồi server compile/define/run trong JVM chính có thể truy cập file/network/process với quyền process đó.
+Class generation is **code execution capability**, not a sandbox. If a user uploads Java source or `.class` bytes and the server compiles/defines/runs them inside the primary JVM, that code gains access to files, networks, and processes with that process's privileges.
 
-| Rủi ro | Kịch bản | Biện pháp |
+| Risk | Scenario | Mitigation |
 | --- | --- | --- |
-| **Untrusted source/code** | User gửi source, service `JavaCompiler` rồi chạy | Không thực thi trong cùng JVM; dùng worker process/OS sandbox |
-| **Class-file injection** | Plugin tải bytes không có provenance | Check signed artifacts, checksum/SBOM, trusted registry |
-| **Bytecode sai semantics** | Stack map/descriptor/exception handler sai | `ClassFile.verify` + test load/link và negative tests |
-| **DoS** | Compile mỗi request, vòng lặp vô hạn, class churn | Rate limits, CPU/RAM/time quotas, cache và isolation |
-| **Class loader leak** | Giữ `Class<?>`, thread, static cache, loaders | Quan sát Metaspace/class unloading, lifecycle rõ |
-| **Module access bypass** | Thêm `--add-opens` rộng cho code chưa tin cậy | Tôn trọng JPMS; quyền mở module là quyết định review |
-| **Agent supply chain** | Agent/plugin có quyền rewrite nhiều classes | Pin/check vendor artifacts, hạn chế attach/load |
-| **Native access/Unsafe** | Generated code gọi JNI/FFM hoặc Unsafe | Tuân thủ JEP 472/498, không cố lách JVM integrity gates |
+| **Untrusted source/code** | User sends source, service runs `JavaCompiler` and executes it | Never run inside the same JVM; use a worker process / OS sandbox |
+| **Class-file injection** | Plugin loads bytes lacking provenance | Verify signed artifacts, checksums/SBOMs, trusted registries |
+| **Semantically broken bytecode** | Invalid stack map / descriptor / exception handler | `ClassFile.verify` + load/link tests and negative tests |
+| **DoS** | Compiling per request, infinite loops, class churn | Rate limits, CPU/RAM/time quotas, caching, and isolation |
+| **Class loader leak** | Retaining `Class<?>`, threads, static caches, loaders | Monitor Metaspace / class unloading, enforce clear lifecycles |
+| **Module access bypass** | Broadly adding `--add-opens` for untrusted code | Respect JPMS; opening modules requires explicit review |
+| **Agent supply chain** | Agent/plugin holds power to rewrite arbitrary classes | Pin/verify vendor artifacts, restrict attach/load permissions |
+| **Native access/Unsafe** | Generated code invokes JNI/FFM or Unsafe | Follow JEP 472/498; never circumvent JVM integrity gates |
 
-**Từ JDK 24, Security Manager bị vô hiệu hóa vĩnh viễn (JEP 486).** Không thể dùng `java.policy` để khôi phục sandbox cho source do user upload. ClassLoader, hidden class, `Proxy`, `ClassFile.verify` cũng **không thay thế** isolation bằng process/container với user OS quyền tối thiểu, filesystem/network restrictions và resource quotas.
+**As of JDK 24, the Security Manager is permanently disabled (JEP 486).** `java.policy` cannot restore an in-JVM sandbox for user-uploaded source. Likewise, `ClassLoader`, hidden classes, `Proxy`, and `ClassFile.verify` **never replace** OS/container isolation using least-privilege OS users, filesystem/network restrictions, and resource quotas.
 
-**Verifier không phải malware scanner.** Một class file hợp lệ về instruction typing vẫn có thể cố ý xóa file, đánh cắp dữ liệu hoặc chạy vô hạn nếu process cho phép.
+**The verifier is not a malware scanner.** A class file valid in instruction typing can still deliberately delete files, exfiltrate data, or spin infinitely if the host process permits it.
 
-## 14. Ma trận lựa chọn cơ chế hiện hành
+## 14. Current Mechanism Selection Matrix
 
-| Nhu cầu | Hướng ưu tiên | Khi nào đổi hướng |
+| Need | Preferred approach | When to switch |
 | --- | --- | --- |
-| Build ứng dụng Java thường | `javac` qua Maven/Gradle + `--release` | Không cần compiler trong production runtime |
-| Sinh source trong CI | Annotation processor/build-time generator | Nếu input chỉ có lúc runtime |
-| Generate code theo source **tin cậy** lúc chạy | `JavaCompiler` + `JavaFileManager` | Khi compiler image/overhead không phù hợp |
-| Đọc/biến đổi class bytes | **Class-File API chuẩn JDK 24+** | Nếu công cụ phải chạy trên JDK cũ hơn, cân nhắc maintained library |
-| Sinh class helper không có source | `ClassFile.of().build` + `Lookup` | Nếu handler/proxy API đã giải quyết được |
-| Wrapper cho interfaces | `java.lang.reflect.Proxy` | Nếu cần subclass concrete classes |
-| Dynamic invocation method có sẵn | `MethodHandles.Lookup` | Không cần class declaration mới |
-| Lambdas/callbacks | Ordinary lambdas/method references | Không cần tự làm `invokedynamic` bootstrap |
-| Instrumentation | `java.lang.instrument` + Class-File API/maintained Byte Buddy | Ràng buộc agent/attach/retransform |
-| Optimizing hot code | JIT/VM profiling | Không phải code-generation API của ứng dụng |
-| Chạy plugin không tin cậy | Process sandbox + hợp đồng IPC | Không dùng hidden class như sandbox |
+| Standard Java app build | `javac` via Maven/Gradle + `--release` | No compiler needed in production runtime |
+| CI source generation | Annotation processors / build-time generators | When inputs are only known at runtime |
+| Generating code from **trusted** runtime source | `JavaCompiler` + `JavaFileManager` | When compiler image or overhead is prohibitive |
+| Reading/transforming class bytes | **Standard JDK 24+ Class-File API** | If tool must run on older JDKs, consider a maintained library |
+| Generating helper classes without source | `ClassFile.of().build` + `Lookup` | When a handler/`Proxy` API already solves it |
+| Interface wrappers | `java.lang.reflect.Proxy` | When subclassing concrete classes is required |
+| Dynamic invocation of existing methods | `MethodHandles.Lookup` | No new class declaration needed |
+| Lambdas/callbacks | Standard lambdas / method references | No need to hand-craft `invokedynamic` bootstraps |
+| Instrumentation | `java.lang.instrument` + Class-File API / maintained Byte Buddy | Subject to agent/attach/retransform constraints |
+| Optimizing hot code | JIT / VM profiling | Not an application code-generation API |
+| Running untrusted plugins | Process sandbox + IPC contract | Never treat hidden classes as a sandbox |
 
-**Quy tắc:** chọn **abstraction cao nhất** giải quyết đúng bài toán, tránh tự sinh bytecode cho tác vụ chỉ cần interface proxy hoặc một hàm Java thông thường.
+**Rule:** pick the **highest abstraction** that cleanly solves the problem, avoiding raw bytecode generation where an interface proxy or ordinary Java method suffices.
 
-## 15. Chẩn đoán và quan sát trên JDK hiện hành
+## 15. Diagnostics and Observability on Current JDKs
 
-Khi sinh classes động, chi phí không chỉ là tạo `byte[]`: còn có parsing, verify/link, class init, first-call JIT, classloader/Metaspace, GC và memory áp lực. Theo dõi:
+Dynamic class generation incurs more than `byte[]` creation cost: it also involves parsing, verification/linking, class initialization, first-call JIT, classloader/Metaspace retention, GC, and memory pressure. Monitor:
 
-- **Generation latency**: thời gian từ input model/source đến classfile bytes.
-- **Definition/linkage latency**: define, verification và symbol resolution.
-- **First-call latency**: initialization, bootstrap và JIT warm-up.
-- **Steady-state**: throughput, p95/p99 request latency, CPU, queue length.
+- **Generation latency**: time from input model/source to classfile bytes.
+- **Definition/linkage latency**: definition, verification, and symbol resolution.
+- **First-call latency**: initialization, bootstrap, and JIT warm-up.
+- **Steady-state**: throughput, p95/p99 request latency, CPU, queue depth.
 - **Class churn**: generated class count, loaded/unloaded classes, loader retention.
-- **Memory**: Metaspace, code cache, heap, RSS và cgroup memory.
-- **Correctness/security**: kết quả gọi method, authentication/authorization, module access và side effects.
+- **Memory**: Metaspace, code cache, heap, RSS, and cgroup memory.
+- **Correctness/security**: method results, authentication/authorization, module access, and side effects.
 
-Công cụ:
+Tools:
 
 ```bash
 javap -c -p -verbose -classpath out HelloClass
@@ -654,96 +654,94 @@ java -Xlog:help
 java -Xlog:class+load=info,class+unload=info,gc*=info -jar app.jar
 ```
 
-`jcmd` yêu cầu quyền phù hợp và có thể không attach được trong mọi container; `-Xlog:class+load` có log volume lớn nên cần rotation. JFR class-loading/compilation events có thể hữu ích nhưng tùy `.jfc` settings/threshold; “0 event” không chứng minh “0 class sinh”.
+`jcmd` requires matching permissions and may fail to attach inside locked-down containers; `-Xlog:class+load` produces high log volume and needs log rotation. JFR class-loading/compilation events help, yet depend on `.jfc` thresholds—"0 events" does not guarantee "0 generated classes".
 
-| Lỗi | Nguyên nhân | Bước xác minh |
+| Error | Cause | Verification step |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` | Classfile major/minor không hợp JVM | `javap -verbose`, `--release`, preview marker |
-| `ClassFormatError` | Malformed constant pool/attributes/header | `ClassFile.parse/verify`, inspect bytes |
-| `VerifyError` | Stack maps/operand stack/control-flow sai | Disassemble `javap -c -v`, sửa generator |
-| `NoSuchMethodError` | Runtime API khác compile-time API | Dependencies, loaders, artifacts |
-| `NoClassDefFoundError` | Missing class hoặc failed class initialization | Xem cause và module path |
-| `IllegalAccessError` / `IllegalAccessException` | JPMS/package/Lookup quyền không hợp lệ | Package/defining loader/exports/opens |
-| Duplicate class `LinkageError` | Same binary name trong same loader | Unique names hoặc hidden class |
-| `ClassCastException` với cùng class name | Khác defining class loader | Shared interface loader và mapping |
-| `ToolProvider.getSystemJavaCompiler()==null` | Runtime thiếu `jdk.compiler` | Dùng full JDK/build service hoặc bytecode API |
-| `ClassFile` không có trên Java 23 runtime | Final API chỉ từ Java 24 | Dùng JDK 24+; không dùng JDK23 preview như bản final |
-| Agent fail khi nâng JDK | Library chưa biết major mới | Nâng framework/agent, test target |
-| Metaspace tăng liên tục | Generated classes/loaders không unload | Kiểm tra caches, classloader retention |
-| Preview class `67.65535` fail Java 27 | Preview chỉ đúng release | Recompile source cho JDK mới |
-| Code hợp lệ nhưng nguy hiểm | Verifier không kiểm tra mục đích code | Isolation, provenance, application policy |
+| `UnsupportedClassVersionError` | Classfile major/minor incompatible with JVM | `javap -verbose`, `--release`, preview markers |
+| `ClassFormatError` | Malformed constant pool / attributes / header | `ClassFile.parse/verify`, inspect bytes |
+| `VerifyError` | Broken stack maps / operand stack / control flow | Disassemble with `javap -c -v`, fix generator |
+| `NoSuchMethodError` | Runtime API differs from compile-time API | Dependencies, loaders, artifacts |
+| `NoClassDefFoundError` | Missing class or failed class initialization | Inspect root cause and module path |
+| `IllegalAccessError` / `IllegalAccessException` | Invalid JPMS/package/Lookup permissions | Package, defining loader, exports/opens |
+| Duplicate class `LinkageError` | Same binary name in same loader | Unique names or hidden classes |
+| `ClassCastException` with identical class names | Different defining class loaders | Shared interface loader and mapping |
+| `ToolProvider.getSystemJavaCompiler()==null` | Runtime lacks `jdk.compiler` | Full JDK/build service or bytecode API |
+| `ClassFile` missing on Java 23 runtime | Final API starts in Java 24 | Use JDK 24+; do not treat JDK 23 preview as final |
+| Agent fails after JDK upgrade | Library unaware of new major version | Upgrade framework/agent, test target |
+| Metaspace grows continuously | Generated classes/loaders fail to unload | Audit caches and classloader retention |
+| Preview class `67.65535` fails on Java 27 | Previews are release-locked | Recompile source for the newer JDK |
+| Valid yet malicious code | Verifier does not check intent | Isolation, provenance, application policy |
 
-## 16. Checklist khi nâng ứng dụng/bytecode tooling từ Java 23
+## 16. Checklist When Upgrading Apps/Bytecode Tooling from Java 23
 
-- [ ] Xác nhận Class-File API **JEP 466 là preview Java 23**, **JEP 484 final từ Java 24**.
-- [ ] Không copy nguyên mã preview Java 23 vào production 2026; đọc API/Javadoc JDK 24–27.
-- [ ] Phân biệt `javac`, `JavaCompiler`, `ClassFile.of().build`, class definition, JIT.
-- [ ] Ghi target classfile major/minor: 23=67, 24=68, 25=69, 26=70, 27=71.
-- [ ] Không dùng `minor=65535` để tìm cách chạy preview class xuyên release.
-- [ ] Khi muốn Java 23 compatibility, build `--release 23` hoặc output classfile 67.0 tương thích và test trên runtime đích.
-- [ ] Với runtime compiler, kiểm tra `jdk.compiler`, permissions, temporary files/cleanup, resource quotas.
-- [ ] Với bytecode generator, dùng Class-File API chuẩn/maintained libraries; kiểm tra `verify` rồi test JVM load/link.
-- [ ] Với ordinary class definition, không define trùng tên trong same loader; hiểu module/package restrictions.
-- [ ] Với hidden classes, quản lý references/lifecycle, không coi là public class registry hoặc sandbox.
-- [ ] Dùng Proxy/lambda/method handles nếu chúng đã giải quyết được bài toán, tránh overengineering.
-- [ ] Test instrumentation agents, Byte Buddy/ASM versions và class-file major của JDK mới.
-- [ ] Không dùng internal JDK ASM như một public supported API.
-- [ ] Test lỗi version, linkage, access, loader identity, memory/Metaspace, JIT warm-up.
-- [ ] Đối với untrusted source/bytes, **không chạy trong cùng process dịch vụ chính**.
-- [ ] Không nhầm Javadoc Markdown `///` (JEP 467) với class file hoặc bytecode generation.
-- [ ] Khi nâng JDK, tách upgrade tooling khỏi thay đổi nghiệp vụ để rollback rõ ràng.
+- [ ] Verified Class-File API **JEP 466 was preview in Java 23**, **JEP 484 final since Java 24**.
+- [ ] Avoided copying raw Java 23 preview code into 2026 production; read JDK 24–27 API/Javadoc.
+- [ ] Distinguished `javac`, `JavaCompiler`, `ClassFile.of().build`, class definition, and the JIT.
+- [ ] Recorded target classfile major/minor: 23=67, 24=68, 25=69, 26=70, 27=71.
+- [ ] Avoided setting `minor=65535` to run preview classes across releases.
+- [ ] For Java 23 compatibility, built with `--release 23` or emitted compatible `67.0` classfiles and tested on target runtimes.
+- [ ] For runtime compilation, verified `jdk.compiler`, permissions, temp file cleanup, and resource quotas.
+- [ ] For bytecode generators, used standard Class-File API / maintained libraries; ran `verify` plus JVM load/link tests.
+- [ ] For ordinary class definition, prevented duplicate names per loader and respected module/package rules.
+- [ ] For hidden classes, managed references/lifecycles and never treated them as public registries or sandboxes.
+- [ ] Preferred `Proxy`/lambdas/method handles where sufficient, avoiding overengineering.
+- [ ] Tested instrumentation agents, Byte Buddy/ASM versions, and new JDK class-file major versions.
+- [ ] Avoided relying on internal JDK ASM as a supported public API.
+- [ ] Tested version, linkage, access, loader identity, Metaspace, and JIT warm-up issues.
+- [ ] For untrusted source/bytes, **never executed inside the primary service process**.
+- [ ] Avoided confusing Javadoc Markdown `///` (JEP 467) with class files or bytecode generation.
+- [ ] Separated tooling upgrades from business changes during JDK upgrades for clean rollbacks.
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-**1. Java 23 có Class-File API final không?** Không. Java 23 có **Second Preview** theo JEP 466; API final từ Java 24 (JEP 484).
+**1. Did Java 23 have the final Class-File API?** No. Java 23 had the **Second Preview** per JEP 466; it finalized in Java 24 (JEP 484).
 
-**2. `javac` có phải JIT không?** Không. `javac` chuyển Java source sang classfile; JIT tối ưu bytecode thành mã máy khi JVM chạy.
+**2. Is `javac` the JIT?** No. `javac` compiles Java source to classfiles; the JIT optimizes bytecode to machine code while the JVM runs.
 
-**3. Java 27 compile `--release 23` sinh classfile major nào?** **67**, thông thường minor **0** nếu không dùng preview.
+**3. Which classfile major version does Java 27 produce with `--release 23`?** **67**, typically minor **0** if non-preview.
 
-**4. `67.65535` của Java 23 preview có thể chạy trên Java 27 với `--enable-preview` không?** Không; preview binary gắn với đúng release.
+**4. Can `67.65535` from Java 23 preview run on Java 27 with `--enable-preview`?** No; preview binaries are bound to their exact release.
 
-**5. `ClassFile.of().build` có tự load class vào JVM không?** Không. Nó chỉ sinh bytes; `ClassLoader`/`Lookup` mới define class.
+**5. Does `ClassFile.of().build` automatically load the class into the JVM?** No. It only builds bytes; `ClassLoader`/`Lookup` defines the class.
 
-**6. Vì sao parse thành công vẫn có thể `VerifyError`/`NoSuchMethodError`?** Vì parsing có thể lazy và linkage/verification/dependency resolution là những kiểm tra khác.
+**6. Why can parsing succeed yet `VerifyError`/`NoSuchMethodError` still occur?** Because parsing can be lazy, and verification, linkage, and dependency resolution happen in separate checks.
 
-**7. Hai `com.example.Entity` từ hai defining class loaders có cùng type không?** Không; identity bao gồm defining loader.
+**7. Are two `com.example.Entity` classes from two defining class loaders the same type?** No; class identity includes the defining loader.
 
-**8. `Proxy` có phải gọi `JavaCompiler` mỗi lần invoke không?** Không. JDK tạo/cache proxy classes theo interface/loader; handler xử lý calls.
+**8. Does `Proxy` invoke `JavaCompiler` on every method call?** No. The JDK generates and caches proxy classes per interface/loader; the handler processes calls.
 
-**9. Lambda tạo file `$$Lambda$...class` trên disk không?** Không có bảo đảm như vậy; runtime có thể dùng hidden classes và dynamic linkage.
+**9. Do lambdas always write `$$Lambda$...class` files to disk?** No such guarantee exists; the runtime may use hidden classes and dynamic linkage.
 
-**10. `MethodHandle` có luôn tạo class file mới không?** Không. Nó có thể tìm/gọi method có sẵn mà không phát bytecode class mới.
+**10. Does `MethodHandle` always create a new class file?** No. It can look up and invoke existing methods without emitting new class bytecode.
 
-**11. Instrumentation có thể tùy ý đổi class schema đã load không?** Không. `Instrumentation`/JVM giới hạn redefinition/retransformation.
+**11. Can instrumentation freely alter the schema of an already-loaded class?** No. `Instrumentation`/the JVM restricts redefinition and retransformation.
 
-**12. Có nên chạy source/bytes client tải lên bằng `JavaCompiler` trong cùng JVM server không?** Không; security boundary thích hợp là process/OS isolation.
+**12. Should client-uploaded source/bytes be compiled with `JavaCompiler` inside the main server JVM?** No; proper security boundaries require process/OS isolation.
 
-**13. `ClassFile.verify` danh sách rỗng chứng minh code không độc hại chứ?** Không. Nó kiểm tra tính hợp lệ bytecode, không phân tích ý định.
+**13. Does an empty `ClassFile.verify` error list prove code is benign?** No. It verifies structural/type bytecode validity, not malicious intent.
 
-**14. Có nên bỏ ngay Byte Buddy/ASM khi dùng JDK 24?** Không nhất thiết; maintained frameworks có DSL/integration/caching hữu ích. Chọn theo requirements.
+**14. Should you immediately abandon Byte Buddy/ASM on JDK 24?** Not necessarily; maintained frameworks provide DSLs, integrations, and caching. Choose based on requirements.
 
-**15. JEP 467 Javadoc Markdown có biến `///` thành bytecode mới không?** Không. Đây là documentation syntax phục vụ javadoc.
+**15. Does JEP 467 Javadoc Markdown turn `///` into new bytecode?** No. It is documentation syntax for `javadoc`.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
 1. [Oracle Java 23 Preview API List](https://docs.oracle.com/en/java/javase/23/docs/api/preview-list.html) — Class-File API Second Preview.
 2. [JEP 457 — Class-File API (Preview)](https://openjdk.org/jeps/457) — Java 22.
-3. [JEP 466 — Class-File API (Second Preview)](https://openjdk.org/jeps/466) và [Oracle Java 23 Class-File API](https://docs.oracle.com/en/java/javase/23/vm/class-file-api.html).
-4. [JEP 484 — Class-File API (Final)](https://openjdk.org/jeps/484) và [Java 27 ClassFile](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html).
+3. [JEP 466 — Class-File API (Second Preview)](https://openjdk.org/jeps/466) and [Oracle Java 23 Class-File API](https://docs.oracle.com/en/java/javase/23/vm/class-file-api.html).
+4. [JEP 484 — Class-File API (Final)](https://openjdk.org/jeps/484) and [Java 27 ClassFile](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html).
 5. [Java 27 `java.lang.classfile` package](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/package-summary.html) — parse/build/transform.
 6. [Java 27 ClassBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassBuilder.html), [CodeBuilder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/CodeBuilder.html) — classfile builders.
-7. [JVMS 27 — Class File Format](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html), [Version Table](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html) — major/minor và preview marker.
+7. [JVMS 27 — Class File Format](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-4.html), [Version Table](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-1.html) — major/minor and preview markers.
 8. [JVMS 27 — Loading, Linking, and Initializing](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-5.html).
-9. [Java 27 JavaCompiler](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/tools/JavaCompiler.html) và [ToolProvider](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/tools/ToolProvider.html) — Java source compilation runtime.
+9. [Java 27 JavaCompiler](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/tools/JavaCompiler.html) and [ToolProvider](https://docs.oracle.com/en/java/javase/27/docs/api/java.compiler/javax/tools/ToolProvider.html) — runtime Java source compilation.
 10. [Java 27 MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html) — `defineClass`, `defineHiddenClass`.
 11. [Java 27 Proxy](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/Proxy.html), [LambdaMetafactory](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/LambdaMetafactory.html).
 12. [Java 27 Instrumentation](https://docs.oracle.com/en/java/javase/27/docs/api/java.instrument/java/lang/instrument/package-summary.html).
 13. [Java 27 javac](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html), [javap](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javap.html).
-14. [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467) — khác class-file generation.
-15. [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — ranh giới bảo mật khi chạy generated code.
-16. [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html) — source, binary và runtime compatibility.
+14. [JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467) — distinct from class-file generation.
+15. [JEP 486 — Permanently Disable the Security Manager](https://openjdk.org/jeps/486) — security boundary when running generated code.
+16. [Oracle JDK 27 Migration Guide](https://docs.oracle.com/en/java/javase/27/migrate/index.html) — source, binary, and runtime compatibility.
 
-> **Ghi nhớ:** **`javac` hoặc `JavaCompiler` chuyển source thành classfile; Class-File API chuẩn từ JDK 24 đọc/tạo/biến đổi classfile bytes; `ClassLoader`/`Lookup` định nghĩa lớp; JVM verify/link/initialize và interpreter/JIT thực thi bytecode.** Java 23 đã giới thiệu tư duy hiện đại qua **JEP 466 Second Preview**, nhưng sản phẩm mới năm 2026 nên dùng **JEP 484 final API trên JDK 24+**. Class-file major/minor, classloader identity, preview flags, dynamic linkage và runtime JIT là các cơ chế độc lập; không dùng hidden class hay classloader làm sandbox mã chưa tin cậy.
-
-
+> **Remember:** **`javac` or `JavaCompiler` turns source into classfiles; the standard Class-File API since JDK 24 reads, creates, and transforms classfile bytes; `ClassLoader`/`Lookup` defines classes; and the JVM verifies, links, initializes, and runs bytecode via interpreter/JIT.** Java 23 introduced this modern design through **JEP 466 Second Preview**, yet new 2026 products should use the **final JEP 484 API on JDK 24+**. Class-file major/minor versions, classloader identity, preview flags, dynamic linkage, and runtime JIT compilation are independent mechanisms; never treat hidden classes or class loaders as a sandbox for untrusted code.

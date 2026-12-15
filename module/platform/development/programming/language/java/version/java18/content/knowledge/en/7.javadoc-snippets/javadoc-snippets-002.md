@@ -1,108 +1,108 @@
-# Lựa chọn @snippet cho ví dụ nhiều dòng và @code cho định danh hoặc biểu thức ngắn
+# Choosing @snippet for Multi-Line Examples and @code for Identifiers or Short Expressions
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning Objectives and Context
 
-Trong module `JAVA_VERSION_JAVA18`, Javadoc snippet là một trong những cải tiến của Java 18 vẫn hữu ích trên JDK hiện đại, bên cạnh các chủ đề như UTF-8 mặc định và máy chủ web đơn giản. Bài này tập trung vào **lựa chọn cách trình bày mã trong tài liệu API** và bảo đảm ví dụ không mâu thuẫn với hợp đồng của API.
+In the `JAVA_VERSION_JAVA18` module, Javadoc snippets are one of the Java 18 enhancements that remain useful on modern JDKs, alongside topics such as UTF-8 by default and the simple web server. This lesson focuses on **choosing how to present code in API documentation** and ensuring examples do not contradict the API contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng `{@code ...}` cho **tên kiểu, tên phương thức, giá trị, biểu thức ngắn** nằm trong một câu văn.
-- Dùng `{@snippet ...}` cho **một hoặc nhiều câu lệnh** cần đọc thành một luồng xử lý, đặc biệt khi có xuống dòng, điều kiện, vòng lặp hoặc xử lý kết quả.
-- Quyết định lúc nào cần đưa snippet vào tệp ngoài để **biên dịch, chạy và kiểm chứng**.
-- Phân biệt mã chỉ được **hiển thị** với mã có **liên kết API** hoặc đã được **kiểm thử**.
+- Use `{@code ...}` for **type names, method names, values, and short expressions** embedded in prose sentences.
+- Use `{@snippet ...}` for **one or more statements** meant to be read as a processing flow, especially when there are line breaks, conditions, loops, or result checks.
+- Decide when to move a snippet into an external file to **compile, run, and verify** it.
+- Distinguish code that is merely **displayed** from code that has **API links** or has been **tested**.
 
-Cả `{@code}` và `{@snippet}` đều là **inline tag của Javadoc**, được viết trong chú thích tài liệu của Java. `{@code}` đã được hỗ trợ từ lâu và vẫn hợp lệ; `{@snippet}` được chuẩn hóa qua **JEP 413, từ JDK 18**, và tiếp tục được sử dụng trong các JDK mới. Hai thẻ không tạo ra lệnh Java mới, không thực thi mã và không tự xác nhận rằng ví dụ đúng.
+Both `{@code}` and `{@snippet}` are **Javadoc inline tags**, written inside Java documentation comments. `{@code}` has been supported for a long time and remains valid; `{@snippet}` was standardized through **JEP 413, starting in JDK 18**, and continues to be used in newer JDKs. Neither tag generates new Java statements, executes code, or automatically verifies that an example is correct.
 
-## 2. Quy tắc chọn nhanh
+## 2. Quick Selection Rules
 
-| Nội dung muốn truyền đạt | Nên chọn | Vì sao? |
+| Content to Convey | Recommended Choice | Why? |
 | --- | --- | --- |
-| Tên lớp `Path`, kiểu `List<String>`, biến `timeout` | `{@code ...}` | Nội dung ngắn, nên đọc liền trong câu. |
-| Giá trị `null`, `"READY"`, `-1` | `{@code ...}` | Làm rõ giá trị ký tự hoặc mã nguồn. |
-| Biểu thức `index < size`, `value.isBlank()` | `{@code ...}` | Cần giữ nguyên các ký tự đặc biệt và đọc như mã. |
-| Một ví dụ có 3–10 câu lệnh, `if`, `try`, `return` | `{@snippet ...}` | Giữ xuống dòng, thụt lề và cấu trúc điều khiển. |
-| Ví dụ dài, cần chia vùng, tái sử dụng hoặc kiểm thử chạy | `{@snippet file="..."}` | Lấy mã từ tệp riêng, tránh sao chép một bản ví dụ khó duy trì. |
-| Muốn người đọc **nhấp vào** tên API | `{@link ...}` | `@code` chỉ định dạng chữ, không tạo liên kết. |
+| Class name `Path`, type `List<String>`, variable `timeout` | `{@code ...}` | Short content that reads naturally inline in a sentence. |
+| Values `null`, `"READY"`, `-1` | `{@code ...}` | Clarifies literal or source-code values. |
+| Expressions `index < size`, `value.isBlank()` | `{@code ...}` | Preserves special characters and renders as code. |
+| An example with 3–10 statements, `if`, `try`, `return` | `{@snippet ...}` | Preserves line breaks, indentation, and control flow structure. |
+| Long examples needing regions, reuse, or runnable tests | `{@snippet file="..."}` | Pulls code from a separate file, avoiding hard-to-maintain duplicate copies. |
+| Letting the reader **click** an API name | `{@link ...}` | `@code` only formats text; it does not create links. |
 
-Có thể tự hỏi theo thứ tự: **(1)** Cần dẫn đến trang tài liệu API? Chọn `@link`. **(2)** Cần cho thấy nhiều thao tác hoặc cấu trúc mã? Chọn `@snippet`. **(3)** Chỉ cần nhắc tên hoặc một biểu thức ngắn trong câu? Chọn `@code`.
+You can ask yourself in order: **(1)** Need to link to an API documentation page? Choose `@link`. **(2)** Need to show multiple operations or code structure? Choose `@snippet`. **(3)** Just referencing a name or short expression in a sentence? Choose `@code`.
 
-Đây là hướng dẫn lựa chọn theo **mục đích đọc hiểu**, không phải giới hạn cứng về số dòng. Một lệnh đơn lẻ nhưng cần định dạng như ví dụ độc lập vẫn có thể dùng `@snippet`. Ngược lại, một biểu thức ngắn không cần tạo hẳn một khối mã.
+This is a guideline based on **reading comprehension**, not a strict line-count limit. Even a single statement that needs formatting as a standalone example can use `@snippet`. Conversely, a short expression does not need its own code block.
 
-## 3. Dùng @code để diễn đạt chính xác ngay trong câu văn
+## 3. Using @code for Precision Directly in Prose
 
-Cú pháp:
+Syntax:
 
 ```java
-{@code nội_dung_cần_hiển_thị}
+{@code content_to_display}
 ```
 
-Với `@code`, Standard Doclet hiển thị nội dung theo kiểu chữ mã nguồn và **không coi các ký tự `<`, `>`, `&` là HTML**, cũng không phân tích các thẻ Javadoc lồng bên trong. Vì thế những đoạn mã ngắn có thể được viết trực tiếp, dễ đọc:
+With `@code`, the Standard Doclet renders content in a monospace code font and **does not interpret `<`, `>`, or `&` as HTML**, nor does it parse nested Javadoc tags inside it. This makes short code fragments easy to write and read directly:
 
 ```java
 /**
- * Chấp nhận một {@code List<String>} không null.
+ * Accepts a non-null {@code List<String>}.
  *
- * <p>Giá trị {@code index} hợp lệ khi
+ * <p>The {@code index} value is valid when
  * {@code 0 <= index && index < size}.
  *
- * <p>Trả về {@code "READY"} khi hoàn tất,
- * hoặc {@code null} nếu không có dữ liệu.
+ * <p>Returns {@code "READY"} upon completion,
+ * or {@code null} if no data is available.
  *
- * <p>Có thể kiểm tra chuỗi bằng {@code value.isBlank()}.
+ * <p>You can check the string with {@code value.isBlank()}.
  */
 ```
 
-Trang HTML sinh ra hiển thị các đoạn `List<String>`, `0 <= index && index < size` và `"READY"` như mã, không biến `<String>` thành HTML hay khiến `&&` ảnh hưởng đến nội dung trang.
+The generated HTML displays `List<String>`, `0 <= index && index < size`, and `"READY"` as code, without turning `<String>` into an HTML tag or letting `&&` interfere with page rendering.
 
-Một vài mẫu hữu ích trong tài liệu API:
+Some useful patterns in API documentation:
 
 ```java
-/** Tham số {@code timeoutMillis} phải lớn hơn {@code 0}. */
-/** Gọi {@code Objects.requireNonNull(value, "value")} trước khi dùng. */
-/** Khóa có dạng {@code namespace + ":" + id}. */
-/** Trạng thái mặc định là {@code "PENDING"}. */
+/** Parameter {@code timeoutMillis} must be greater than {@code 0}. */
+/** Call {@code Objects.requireNonNull(value, "value")} before using it. */
+/** Keys have the form {@code namespace + ":" + id}. */
+/** The default status is {@code "PENDING"}. */
 ```
 
-**Điểm cần phân biệt:** `{@code String#isBlank()}` chỉ hiển thị dòng chữ `String#isBlank()`; muốn có liên kết đến phương thức, dùng `{@link String#isBlank()}`. `{@code ...}` cũng **không tự kiểm tra** biểu thức có biên dịch được hay đúng với hành vi API hay không.
+**Important distinction:** `{@code String#isBlank()}` only displays the text `String#isBlank()`; if you want a hyperlink to the method, use `{@link String#isBlank()}`. `{@code ...}` also **does not check** whether the expression compiles or matches API behavior.
 
-### Khi không nên chọn @code
+### When Not to Choose @code
 
-Nếu muốn người đọc hiểu một quy trình gồm **khởi tạo dữ liệu → gọi API → kiểm tra kết quả**, việc nhồi cả quy trình vào một chuỗi dài trong `{@code}` làm tài liệu khó đọc. `@code` không tự tạo bố cục khối mã với thụt lề và các tiện ích xử lý snippet. Khi nội dung cần trông như một ví dụ độc lập, chuyển sang `@snippet`.
+If you want readers to follow a workflow of **initializing data → calling the API → checking the result**, cramming the whole workflow into a single long `{@code}` string makes documentation hard to read. `@code` does not automatically create a code-block layout with indentation and snippet features. When the content should look like a standalone example, switch to `@snippet`.
 
-Lưu ý chung cho inline tag Javadoc: dấu ngoặc nhọn có nghĩa cú pháp. Nếu nội dung chứa `{` và `}`, chúng phải cân bằng để công cụ xác định nơi kết thúc thẻ; không thể tùy ý chèn một ngoặc nhọn lẻ vào `{@code ...}`.
+General rule for Javadoc inline tags: curly braces carry syntactic meaning. If the content contains `{` and `}`, they must be balanced so the tool can determine where the tag ends; you cannot arbitrarily place an unmatched brace inside `{@code ...}`.
 
-## 4. Dùng @snippet inline cho một quy trình ngắn có nhiều dòng
+## 4. Using Inline @snippet for a Short Multi-Line Workflow
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```java
 {@snippet :
-    // Các dòng mã để hiển thị.
+    // Lines of code to display.
 }
 ```
 
-Phần thân bắt đầu sau dấu `:` và **dấu xuống dòng tiếp theo**. Trong chú thích Java thông thường `/** ... */`, bạn đặt từng dòng sau ký tự `*`; Javadoc loại bỏ phần trang trí của comment và xử lý thụt lề để hiển thị đoạn mã.
+The body begins after `:` and the **subsequent newline**. In a traditional Java comment `/** ... */`, you place each line after the `*` prefix; Javadoc strips the comment decoration and adjusts indentation to render the code block.
 
-Giả sử có một API chuyển trạng thái nhận vào dạng chuỗi, bỏ khoảng trắng ở hai đầu và chuyển thành chữ hoa theo quy tắc locale ổn định. Cần nói rõ điều kiện `null` và chuỗi trắng. Tệp minh họa `src/main/java/demo/StatusNormalizer.java`:
+Suppose there is a status-normalizing API that accepts a string, trims leading and trailing whitespace, and converts it to uppercase using a stable locale rule. Conditions for `null` and blank strings must be clearly documented. Illustrative file `src/main/java/demo/StatusNormalizer.java`:
 
 ```java
 package demo;
 
 import java.util.Locale;
 
-/** Chuẩn hóa nhãn trạng thái trong ứng dụng. */
+/** Normalizes status labels in the application. */
 public final class StatusNormalizer {
     private StatusNormalizer() {
     }
 
     /**
-     * Chuẩn hóa nhãn trạng thái thành chữ hoa.
+     * Normalizes a status label to uppercase.
      *
-     * <p>Ví dụ, {@code " ready "} trở thành {@code "READY"}.
-     * Phương thức dùng {@code Locale.ROOT} để tránh phụ thuộc
-     * vào locale mặc định của môi trường.
+     * <p>For example, {@code " ready "} becomes {@code "READY"}.
+     * The method uses {@code Locale.ROOT} to avoid depending on
+     * the environment's default locale.
      *
-     * <p>Ví dụ đầy đủ:
+     * <p>Full example:
      * {@snippet :
      * String result = StatusNormalizer.normalize(" ready ");
      * if (!"READY".equals(result)) {
@@ -110,9 +110,9 @@ public final class StatusNormalizer {
      * }
      * }
      *
-     * @param value nhãn trạng thái, không được null hoặc chỉ chứa khoảng trắng
-     * @return nhãn đã loại khoảng trắng hai đầu và chuyển thành chữ hoa
-     * @throws IllegalArgumentException nếu value là null hoặc chỉ chứa khoảng trắng
+     * @param value status label; must not be null or blank
+     * @return label with leading/trailing whitespace removed and converted to uppercase
+     * @throws IllegalArgumentException if value is null or blank
      */
     public static String normalize(String value) {
         if (value == null || value.isBlank()) {
@@ -123,26 +123,26 @@ public final class StatusNormalizer {
 }
 ```
 
-Ở ví dụ này, mỗi thẻ có một vai trò:
+In this example, each tag has a distinct role:
 
-- `{@code " ready "}`, `{@code "READY"}`, `{@code Locale.ROOT}` là các **giá trị hoặc định danh ngắn** trong lời giải thích.
-- `{@snippet : ... }` trình bày một **chuỗi thao tác nhiều dòng**, bao gồm lời gọi, nhánh kiểm tra và lỗi khi kết quả không đúng.
-- `@param`, `@return`, `@throws` mô tả **hợp đồng API**. Snippet minh họa một trường hợp hợp lệ và không thay thế những điều kiện đó.
+- `{@code " ready "}`, `{@code "READY"}`, and `{@code Locale.ROOT}` are **short values or identifiers** inside prose explanations.
+- `{@snippet : ... }` presents a **multi-line sequence of operations**, including the call, check branch, and error if the result is wrong.
+- `@param`, `@return`, and `@throws` describe the **API contract**. The snippet illustrates one valid case and does not replace those conditions.
 
-**Lưu ý:** lệnh `javadoc` sẽ đọc và trình bày snippet, nhưng **không tự biên dịch và chạy nội dung inline**. Bản thân việc trang HTML trông đúng chưa phải là bằng chứng rằng mã ví dụ chạy đúng trên JDK mục tiêu.
+**Note:** the `javadoc` command reads and renders snippets, but **does not automatically compile or run inline content**. Just because the HTML page looks right is not proof that the example code runs properly on the target JDK.
 
-### Các quy tắc giúp inline snippet hoạt động ổn định
+### Rules for Reliable Inline Snippets
 
-1. Dấu `:` phải xuất hiện trong thẻ và phần thân bắt đầu ở **dòng kế tiếp**, thay vì viết toàn bộ các câu lệnh sau dấu `:` trên cùng một dòng.
-2. Trong chú thích `/** ... */`, **không chèn chuỗi `*/`** vào snippet vì nó kết thúc comment Java, dù chuỗi nằm trong literal hay trong dòng ghi chú.
-3. Các dấu `{` và `}` trong thân phải cân bằng. Với đoạn mã chứa cú pháp khó nhúng an toàn vào comment, nên dùng external snippet.
-4. Cách Javadoc căn lề không bảo đảm đoạn code có đầy đủ `import`, class hoặc `main`. Nếu cần chạy thật, hãy tổ chức một tệp ví dụ độc lập.
+1. The `:` must appear in the tag, and the body starts on the **next line**, rather than placing all statements on the same line after `:`.
+2. Inside a `/** ... */` comment, **do not insert the sequence `*/`** into the snippet because it terminates the Java comment, even inside a string literal or comment line.
+3. `{` and `}` braces in the body must be balanced. For code containing syntax difficult to embed safely in a comment, use an external snippet.
+4. How Javadoc formats indentation does not guarantee the snippet has all necessary `import`s, classes, or `main`. If it needs to actually run, organize it in a standalone example file.
 
-## 5. Khi cần biên dịch và chạy: chuyển sang external snippet
+## 5. When Compilation and Execution Are Needed: Switch to an External Snippet
 
-Một ví dụ nhiều dòng thường trở nên quan trọng khi tài liệu hứa một kết quả hoặc mô tả hợp đồng công khai. Khi đó, quản lý ví dụ như **mã nguồn có thể chạy được** giúp phát hiện lỗi sau mỗi lần sửa API.
+A multi-line example often becomes critical when documentation promises a specific result or describes a public contract. In that case, managing the example as **executable source code** helps catch errors after every API change.
 
-Một cách tổ chức với package `demo`:
+One way to organize it under package `demo`:
 
 ```text
 src/main/java/
@@ -152,7 +152,7 @@ src/main/java/
         └── NormalizeExamples.java
 ```
 
-Nội dung `src/main/java/demo/snippet-files/NormalizeExamples.java`:
+Contents of `src/main/java/demo/snippet-files/NormalizeExamples.java`:
 
 ```java
 package demo;
@@ -172,29 +172,29 @@ public final class NormalizeExamples {
 }
 ```
 
-Trong Javadoc của phương thức, **thay phần inline snippet** ở mục trước bằng:
+In the method's Javadoc, **replace the inline snippet** from the previous section with:
 
 ```java
 /**
- * Chuẩn hóa nhãn trạng thái thành chữ hoa.
+ * Normalizes a status label to uppercase.
  *
- * <p>Ví dụ sử dụng:
+ * <p>Usage example:
  * {@snippet file="NormalizeExamples.java" region=basic}
  *
- * @param value nhãn trạng thái, không được null hoặc chỉ chứa khoảng trắng
- * @return nhãn đã loại khoảng trắng hai đầu và chuyển thành chữ hoa
- * @throws IllegalArgumentException nếu value là null hoặc chỉ chứa khoảng trắng
+ * @param value status label; must not be null or blank
+ * @return label with leading/trailing whitespace removed and converted to uppercase
+ * @throws IllegalArgumentException if value is null or blank
  */
 ```
 
-Điểm cần hiểu:
+Key points to understand:
 
-- `file="NormalizeExamples.java"` yêu cầu Javadoc tìm tệp ví dụ tương ứng, mặc định trong thư mục `snippet-files` gắn với package chứa tài liệu. Có thể cấu hình thêm đường dẫn tìm kiếm bằng `--snippet-path`.
-- `// @start region=basic` và `// @end region=basic` khoanh vùng cần hiển thị. Người đọc chỉ thấy thân ví dụ, còn lớp và `main` vẫn tồn tại trong tệp để có thể chạy.
-- `@highlight` là markup comment của snippet, đánh dấu lời gọi chính trong tài liệu. Comment này không thay đổi hành vi Java.
-- Tệp có thể chứa nhiều vùng mang tên khác nhau cho những tình huống độc lập; chỉ chọn vùng thực sự cần xuất hiện ở vị trí hiện tại.
+- `file="NormalizeExamples.java"` tells Javadoc to locate the corresponding example file, by default in the `snippet-files` directory associated with the documented package. Additional search paths can be configured with `--snippet-path`.
+- `// @start region=basic` and `// @end region=basic` mark the region to display. Readers only see the example body, while the class and `main` remain in the file so it can run.
+- `@highlight` is a snippet markup comment that highlights the main call in the documentation. This comment does not alter Java behavior.
+- A file can contain multiple differently named regions for independent scenarios; select only the region actually needed at the current location.
 
-Nếu dùng PowerShell và có JDK 18 trở lên, có thể chạy những lệnh sau từ thư mục gốc của ví dụ:
+If using PowerShell with JDK 18 or later, you can run the following commands from the example's root directory:
 
 ```powershell
 New-Item -ItemType Directory -Force build/classes | Out-Null
@@ -206,25 +206,25 @@ javac -encoding UTF-8 -d build/classes src/main/java/demo/StatusNormalizer.java 
 java -cp build/classes demo.NormalizeExamples
 ```
 
-Khi chương trình kết thúc bình thường, trường hợp `" ready "` cho kết quả mong đợi. Nếu sửa kết quả kỳ vọng trong lớp ví dụ thành `"NOT_READY"`, quá trình biên dịch vẫn có thể thành công, nhưng chương trình sẽ ném `AssertionError`. Hai bước kiểm tra trả lời hai câu hỏi khác nhau:
+When the program exits normally, the `" ready "` case produces the expected result. If you change the expected value in the example class to `"NOT_READY"`, compilation can still succeed, but the program will throw `AssertionError`. The two verification steps answer different questions:
 
-- **Sinh Javadoc:** thẻ, đường dẫn tệp, vùng trích dẫn và định dạng tài liệu có hợp lệ không?
-- **Biên dịch/chạy:** mã ví dụ có sử dụng API đúng và kết quả có phù hợp kỳ vọng không?
+- **Generating Javadoc:** are the tags, file paths, extraction regions, and documentation formatting valid?
+- **Compiling/running:** does the example code use the API correctly, and does the result match expectations?
 
-Hãy chạy cả hai bước trong quy trình kiểm tra của dự án nếu ví dụ là một phần quan trọng của tài liệu API. Với mã sản phẩm, có thể chuyển các kỳ vọng thành unit test để kiểm tra thêm nhiều đầu vào và trường hợp ngoại lệ.
+Run both steps in your project's verification pipeline when examples are an important part of API documentation. For production code, you can convert expectations into unit tests to check additional inputs and exception cases.
 
-## 6. Phối hợp @code và @snippet trong cùng một đoạn Javadoc
+## 6. Combining @code and @snippet in the Same Javadoc Comment
 
-Một chú thích tốt thường kết hợp hai thẻ để giữ nhịp đọc hợp lý: **lời văn ngắn dùng @code**, **quy trình dùng @snippet**.
+A good comment often combines both tags to keep a smooth reading rhythm: **short prose phrases use @code**, **workflows use @snippet**.
 
 ```java
 /**
- * Chuẩn hóa {@code value} sang nhãn trạng thái.
+ * Normalizes {@code value} into a status label.
  *
- * <p>Giá trị {@code null} và chuỗi trắng bị từ chối.
- * Với đầu vào {@code " open "}, kết quả là {@code "OPEN"}.
+ * <p>{@code null} and blank strings are rejected.
+ * For input {@code " open "}, the result is {@code "OPEN"}.
  *
- * <p>Một cách sử dụng:
+ * <p>Usage example:
  * {@snippet :
  * String status = StatusNormalizer.normalize(" open ");
  * if (!status.equals("OPEN")) {
@@ -232,66 +232,65 @@ Một chú thích tốt thường kết hợp hai thẻ để giữ nhịp đọ
  * }
  * }
  *
- * @param value nhãn trạng thái đầu vào
- * @return nhãn sau chuẩn hóa
- * @throws IllegalArgumentException nếu value null hoặc chỉ chứa khoảng trắng
+ * @param value input status label
+ * @return normalized label
+ * @throws IllegalArgumentException if value is null or blank
  */
 ```
 
-Thử đọc đoạn tài liệu này như một người mới dùng API: câu đầu cho biết mục đích, câu thứ hai nói về biên đầu vào, câu thứ ba đưa ví dụ cụ thể, rồi đoạn nhiều dòng cho thấy phải gọi và kiểm tra thế nào. Phần mô tả không bị ngắt bởi các khối mã nhỏ không cần thiết.
+Try reading this documentation as a newcomer to the API: the first sentence states the purpose, the second explains input boundaries, the third gives a concrete example, and then the multi-line block shows how to call and verify it. The prose is not broken up by unnecessary small code blocks.
 
-Một số nhầm lẫn nên tránh:
+Some misconceptions to avoid:
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| Dùng `{@snippet}` riêng cho mọi tên biến hoặc giá trị. | Tên và giá trị ngắn phù hợp với `{@code}` trong câu. |
-| Viết nguyên một quy trình dài trong `{@code}`. | Dùng `{@snippet}` khi cần giữ xuống dòng, cấu trúc và thụt lề. |
-| Nghĩ `{@code SomeClass}` tự liên kết đến tài liệu lớp. | Dùng `{@link SomeClass}` nếu cần liên kết. |
-| Nghĩ `{@snippet}` tự bảo đảm code biên dịch. | Javadoc xử lý để trình bày; muốn kiểm chứng hành vi phải biên dịch/chạy hoặc viết kiểm thử riêng. |
-| Nghĩ đoạn mã được hiển thị chính là toàn bộ hợp đồng API. | Cần nêu điều kiện đầu vào, kết quả, ngoại lệ và các bảo đảm bằng lời cùng thẻ tài liệu thích hợp. |
-| Đặt snippet dài trong comment nhưng có dấu kết thúc comment. | Chuyển mã sang external snippet, nơi không có giới hạn này của `/** ... */`. |
+| Using a separate `{@snippet}` for every variable name or value. | Short names and values belong in `{@code}` inside sentences. |
+| Writing an entire long workflow inside `{@code}`. | Use `{@snippet}` when line breaks, structure, and indentation need to be preserved. |
+| Thinking `{@code SomeClass}` automatically links to the class documentation. | Use `{@link SomeClass}` if you want a link. |
+| Thinking `{@snippet}` guarantees the code compiles. | Javadoc processes it for display; to verify behavior, you must compile/run it or write separate tests. |
+| Thinking the displayed code snippet is the entire API contract. | You must state input conditions, results, exceptions, and guarantees in prose and appropriate doc tags. |
+| Placing a long snippet inside a comment when it contains a comment-closing sequence. | Move the code to an external snippet, which does not have this `/** ... */` restriction. |
 
-### Khi nào không cần tách tệp ngoài?
+### When Do You Not Need a Separate External File?
 
-Với ví dụ rất ngắn, thuần minh họa cách kết hợp 2–3 thao tác và ít khả năng thay đổi, inline snippet thường đơn giản và dễ đọc tại chỗ. Khi ví dụ mô tả **kết quả bắt buộc của hợp đồng**, được dùng lặp lại hoặc có nhiều nhánh xử lý, tệp ngoài cho phép tái sử dụng và kiểm thử độc lập. Không phải mọi snippet đều cần `main`, nhưng tài liệu quan trọng nên có cơ chế để xác minh được ví dụ.
+For very short examples purely illustrating how 2–3 operations fit together and unlikely to change, an inline snippet is usually simple and easy to read on the spot. When an example describes a **mandatory contract result**, is reused across multiple places, or has multiple branches, an external file enables reuse and independent testing. Not every snippet needs `main`, but important documentation should have a way to verify its examples.
 
-## 7. Bài tập phân loại và thực hành
+## 7. Classification and Hands-On Exercises
 
-### Bài tập A: Chọn thẻ thích hợp
+### Exercise A: Choose the Appropriate Tag
 
-Với từng tình huống, chọn `@code`, `@snippet` hoặc `@link`:
+For each scenario, choose `@code`, `@snippet`, or `@link`:
 
-1. Giải thích tham số `retryCount` phải lớn hơn `0`.
-2. Hiển thị kiểu `Map<String, Integer>` trong lời mô tả.
-3. Trình bày cách khởi tạo đối tượng, gọi phương thức và xác nhận kết quả qua `if`.
-4. Dẫn người đọc đến tài liệu phương thức `String#isBlank()`.
-5. Trình bày một ví dụ nhiều bước cần chạy lại sau mỗi lần cập nhật API.
+1. Explain that the `retryCount` parameter must be greater than `0`.
+2. Display the type `Map<String, Integer>` inside a description sentence.
+3. Show how to instantiate an object, call a method, and verify the result with `if`.
+4. Direct readers to the documentation of method `String#isBlank()`.
+5. Present a multi-step example that needs to be re-run after every API update.
 
-**Đáp án và lý do:** (1) `@code`; (2) `@code`; (3) `@snippet` inline; (4) `@link`; (5) `@snippet` từ tệp ngoài có thể chạy. Nếu tình huống (3) cần kiểm thử tự động hoặc được dùng ở nhiều nơi, cân nhắc chuyển sang external snippet.
+**Answers and rationale:** (1) `@code`; (2) `@code`; (3) inline `@snippet`; (4) `@link`; (5) runnable external-file `@snippet`. If scenario (3) needs automated testing or is used in multiple places, consider moving it to an external snippet.
 
-### Bài tập B: Viết tài liệu cho API
+### Exercise B: Document an API
 
-Tạo phương thức `StatusNormalizer.normalize(String)` như ví dụ rồi:
+Create `StatusNormalizer.normalize(String)` as in the example, then:
 
-1. Viết một câu dùng `{@code ...}` để giải thích chuỗi đầu vào `" pending "` và kết quả `"PENDING"`.
-2. Thêm `{@snippet : ... }` để hiển thị tối thiểu ba dòng: gọi API, kiểm tra kết quả, ném `AssertionError` nếu sai.
-3. Chuyển ví dụ vào `NormalizeExamples.java`, đặt vùng `region=pending` và tham chiếu bằng `{@snippet file="NormalizeExamples.java" region=pending}`.
-4. Chạy Javadoc, biên dịch và chạy ví dụ trên JDK đang sử dụng. Thử thay đổi kỳ vọng để xem bước nào phát hiện sự sai lệch.
-5. Bổ sung kiểm tra riêng cho `null`, chuỗi rỗng và chuỗi chỉ có khoảng trắng theo `@throws`.
+1. Write a sentence using `{@code ...}` explaining input string `" pending "` and result `"PENDING"`.
+2. Add `{@snippet : ... }` showing at least three lines: calling the API, checking the result, and throwing `AssertionError` if wrong.
+3. Move the example into `NormalizeExamples.java`, define `region=pending`, and reference it using `{@snippet file="NormalizeExamples.java" region=pending}`.
+4. Run Javadoc, compile, and run the example on your current JDK. Try altering the expectation to observe which step catches the mismatch.
+5. Add separate checks for `null`, empty string, and blank string according to `@throws`.
 
-**Tự kiểm:** Tài liệu dùng `@code` cho các biểu thức ngắn; khối nhiều dòng có thụt lề dễ đọc; hợp đồng về đầu vào/kết quả/ngoại lệ được ghi rõ; external snippet có thể chạy và lỗi khi kỳ vọng không khớp.
+**Self-check:** documentation uses `@code` for short expressions; multi-line block has readable indentation; input/output/exception contract is clearly stated; external snippet runs and fails when expectations do not match.
 
-## 8. Những điều cần nhớ
+## 8. Key Takeaways
 
-- **`@code` phù hợp với những đoạn mã nhỏ nằm trong lời văn.** Nó bảo toàn các ký tự mã nguồn đặc biệt khi hiển thị và không tạo liên kết API.
-- **`@snippet` phù hợp với ví dụ có cấu trúc và xuống dòng.** Đây là tính năng của Javadoc từ JDK 18 vẫn được hỗ trợ trên JDK hiện đại.
-- **External snippet thuận lợi cho kiểm thử.** Javadoc có thể trích vùng mã, còn quy trình biên dịch/chạy cần được thực hiện riêng.
-- **Ví dụ không thay thế hợp đồng API.** Lời mô tả, `@param`, `@return`, `@throws` và các kiểm thử phải đồng nhất với nhau.
-- **Chọn thẻ theo thông tin cần truyền đạt:** nêu tên/giá trị → `@code`; trình diễn thao tác → `@snippet`; tạo liên kết đến API → `@link`.
+- **`@code` fits small code fragments inside prose.** It preserves special source characters when displayed and does not create API links.
+- **`@snippet` fits examples with structure and line breaks.** This Javadoc feature from JDK 18 continues to be supported on modern JDKs.
+- **External snippets facilitate testing.** Javadoc can extract code regions, while compilation and execution must be performed separately.
+- **Examples do not replace the API contract.** Prose descriptions, `@param`, `@return`, `@throws`, and tests must stay consistent with each other.
+- **Choose tags by what you want to convey:** name/value → `@code`; demonstrating operations → `@snippet`; linking to an API → `@link`.
 
-## Tài liệu chính thống
+## Official References
 
 - [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413).
 - [Oracle — JavaDoc Documentation Comment Specification for the Standard Doclet, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/javadoc/doc-comment-spec.html).
 - [Oracle — JavaDoc Guide, JDK 27](https://docs.oracle.com/en/java/javase/27/javadoc/index.html).
-

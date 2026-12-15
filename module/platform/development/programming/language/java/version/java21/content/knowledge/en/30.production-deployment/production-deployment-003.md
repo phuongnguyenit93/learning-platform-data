@@ -1,78 +1,78 @@
-# Định cỡ connection pool và tài nguyên khi bật virtual thread
+# Sizing Connection Pools and Resources When Enabling Virtual Threads
 
-Virtual thread giúp ứng dụng Java phục vụ nhiều tác vụ blocking đồng thời với chi phí thread thấp hơn platform thread. Tuy nhiên, chúng không làm tăng số kết nối database, quota của dịch vụ HTTP, băng thông mạng, file descriptor hoặc năng lực CPU. Khi triển khai production, cần định cỡ các tài nguyên hữu hạn theo khả năng thực tế của từng dependency và kiểm soát số công việc được phép đi vào hệ thống.
+Virtual threads allow Java applications to serve many concurrent blocking tasks with lower thread overhead than platform threads. However, they do not increase database connection counts, HTTP service quotas, network bandwidth, file descriptors, or CPU capacity. In production deployments, finite resources must be sized according to each dependency's real capacity, and the amount of work entering the system must be controlled.
 
-Nguyên tắc quan trọng là **không dùng kích thước virtual-thread executor để giới hạn tài nguyên bên ngoài**. Dùng một virtual thread cho mỗi task; giới hạn database connection bằng connection pool, giới hạn request tới dịch vụ bằng semaphore hoặc rate limiter, và giới hạn công việc CPU bằng executor có concurrency hữu hạn.
+The core principle is **never use the size of a virtual-thread executor to limit external resources**. Use one virtual thread per task; limit database connections with a connection pool, limit requests to downstream services with a semaphore or rate limiter, and limit CPU-bound work with a bounded-concurrency executor.
 
-## 1. Phân biệt virtual thread với connection pool
+## 1. Distinguishing Virtual Threads from Connection Pools
 
-`Executors.newVirtualThreadPerTaskExecutor()` tạo một virtual thread cho mỗi task được submit. Executor này không phải pool có kích thước cố định và không tái sử dụng virtual thread. Số task có thể được tiếp nhận không tự động bị giới hạn bởi số carrier thread.
+`Executors.newVirtualThreadPerTaskExecutor()` creates a new virtual thread for every submitted task. This executor is not a fixed-size pool and does not reuse virtual threads. The number of tasks accepted is not automatically capped by the number of carrier threads.
 
-Connection pool quản lý một tài nguyên khác: các kết nối vật lý hoặc logic tới database. Mỗi connection đang được một request sử dụng có thể chiếm slot ở database trong suốt thời gian transaction hoặc truy vấn cần kết nối. Số connection tối đa phải tuân theo ngân sách của database và toàn bộ ứng dụng kết nối tới nó.
+A connection pool manages a different resource: physical or logical connections to a database. Each connection held by a request can occupy a slot on the database server for the duration of the transaction or query requiring that connection. Maximum connection counts must respect the budget of the database and all applications connecting to it.
 
-| Thành phần | Quản lý | Có nên dùng để giới hạn điều gì? |
+| Component | Manages | What should it limit (or not)? |
 |---|---|---|
-| Virtual-thread-per-task executor | Vòng đời task và virtual thread | Không dùng để giới hạn số database connection hoặc quota dịch vụ ngoài |
-| JDBC connection pool | Kết nối database | Giới hạn số connection đang được ứng dụng mượn |
-| `Semaphore` | Số tác vụ được vào một vùng công việc | Giới hạn concurrency tới một dependency hoặc tài nguyên dùng chung |
-| Rate limiter | Số lần gọi trong một khoảng thời gian | Tuân thủ quota theo giây/phút của dịch vụ |
-| CPU executor có giới hạn | Công việc CPU-bound đang chạy và đang chờ | Tránh đưa quá nhiều phép tính nặng vào CPU cùng lúc |
+| Virtual-thread-per-task executor | Task lifecycle and virtual threads | Do not use to limit database connections or external service quotas |
+| JDBC connection pool | Database connections | Limit the number of connections concurrently borrowed by the application |
+| `Semaphore` | Number of tasks entering a work section | Limit concurrency to a dependency or shared resource |
+| Rate limiter | Number of calls within a time window | Enforce per-second/per-minute service quotas |
+| Bounded CPU executor | Running and queued CPU-bound work | Prevent overloading CPUs with too many heavy computations simultaneously |
 
-Không tạo một fixed pool gồm virtual thread chỉ để có giới hạn concurrency. Hãy đặt giới hạn tại tài nguyên thực sự cần bảo vệ.
+Do not create a fixed pool of virtual threads merely to cap concurrency. Place limits directly on the resource that actually needs protection.
 
-## 2. Lập ngân sách connection database
+## 2. Budgeting Database Connections
 
-Kích thước pool của một instance phải nằm trong ngân sách kết nối database dành cho toàn bộ hệ thống. Bắt đầu bằng cách xác định:
+An instance's pool size must fit within the database connection budget allocated across the entire system. Start by determining:
 
-1. Giới hạn connection tối đa của database hoặc proxy.
-2. Số connection cần dành cho quản trị, migration, monitoring, backup và tác vụ vận hành.
-3. Số connection được các ứng dụng khác sử dụng.
-4. Số instance tối đa mà hệ thống có thể scale tới, không chỉ số instance trung bình.
-5. Số connection pool trong mỗi instance; một ứng dụng có thể có pool riêng cho nhiều datasource.
+1. The maximum connection limit of the database or proxy.
+2. Connections reserved for administration, migrations, monitoring, backups, and operational tasks.
+3. Connections consumed by other applications.
+4. The maximum number of instances the system can scale out to, not just the average instance count.
+5. The number of connection pools per instance; a single application may maintain separate pools for multiple datasources.
 
-Công thức ngân sách đơn giản:
+A simple budget formula:
 
 \[C_{app} = C_{db} - C_{reserve} - C_{other}\]
 
 \[C_{instance} \leq \left\lfloor \frac{C_{app}}{N_{maxInstances}} \right\rfloor\]
 
-Trong đó `C_db` là giới hạn kết nối database, `C_reserve` là phần dự phòng vận hành, `C_other` là phần dành cho ứng dụng khác và `N_maxInstances` là số instance tối đa có thể chạy đồng thời. Đây là giới hạn ngân sách, không phải khuyến nghị phải dùng hết số connection đó.
+Where `C_db` is the database connection limit, `C_reserve` is operational reserve, `C_other` is connections used by other applications, and `N_maxInstances` is the maximum number of instances that can run concurrently. This is a budget ceiling, not a recommendation to consume all of those connections.
 
-Ví dụ: database cho phép 120 connection, hệ thống giữ lại 20 cho quản trị và tác vụ khác, còn 100 dành cho dịch vụ này. Nếu autoscaling có thể chạy tối đa 5 instance, tổng pool maximum của dịch vụ không nên vượt 20 connection mỗi instance. Nếu mỗi instance có hai datasource, cần chia ngân sách 20 đó giữa hai pool.
+For example, suppose a database allows 120 connections, 20 are reserved for admin and other tasks, leaving 100 for this service. If autoscaling can run up to 5 instances, the service's total maximum pool size should not exceed 20 connections per instance. If each instance has two datasources, split that budget of 20 across both pools.
 
-Khi autoscaling tăng số instance, tổng connection tăng theo. Nếu chỉ cấu hình pool dựa trên một instance rồi scale out mà không tính tổng, database có thể cạn connection dù từng instance vẫn hoạt động bình thường.
+When autoscaling increases instance count, total connections grow proportionally. Sizing a pool based on a single instance and then scaling out without computing the total can exhaust database connections even while each individual instance looks healthy.
 
-## 3. Không chọn pool size chỉ theo số CPU hoặc số virtual thread
+## 3. Do Not Size Pools Based Only on CPU Count or Virtual Thread Count
 
-Connection pool phục vụ database, nên số lượng connection cần dựa trên khả năng xử lý truy vấn và transaction của database. Các yếu tố ảnh hưởng gồm:
+A connection pool serves the database, so connection counts must reflect the database's ability to process queries and transactions. Influencing factors include:
 
-- Throughput của các thao tác database.
-- Thời gian trung bình một thao tác giữ connection, bao gồm thời gian query và thời gian ứng dụng giữ connection trong transaction.
-- Mức độ song song database có thể xử lý mà không tăng lock contention, I/O wait hoặc queueing.
-- Số connection được chia sẻ với ứng dụng và công việc khác.
-- Độ biến động của thời gian query, transaction dài và workload cao điểm.
+- Throughput of database operations.
+- Average time an operation holds a connection, including query execution time and time the application holds the connection inside a transaction.
+- Degree of parallelism the database can handle without increasing lock contention, I/O wait, or queueing.
+- Connections shared with other applications and jobs.
+- Variance in query duration, long-running transactions, and peak workloads.
 
-CPU core count là thông tin hữu ích cho CPU-bound task, nhưng không phải công thức trực tiếp để định cỡ JDBC pool. Một database có thể đạt throughput tốt nhất với ít connection hơn nhiều so với số virtual thread đang chờ.
+CPU core count is useful for sizing CPU-bound tasks, but it is not a direct formula for sizing JDBC pools. A database often achieves optimal throughput with far fewer connections than the number of waiting virtual threads.
 
-## 4. Dùng Little’s Law để ước lượng concurrency ban đầu
+## 4. Using Little's Law to Estimate Initial Concurrency
 
-Định luật Little mô tả quan hệ giữa số công việc trung bình đang ở trong hệ thống (`L`), throughput (`λ`) và thời gian trung bình trong hệ thống (`W`):
+Little's Law describes the relationship between the average number of items in a system (`L`), throughput (`λ`), and average time spent in the system (`W`):
 
 \[L = \lambda \times W\]
 
-Với connection pool, có thể dùng throughput của các thao tác thực sự giữ connection và thời gian giữ connection trung bình để ước lượng số connection đang bận trung bình.
+For a connection pool, you can use the throughput of operations that actually hold a connection and the average connection-hold duration to estimate the average number of busy connections.
 
-Ví dụ, dịch vụ thực hiện 100 thao tác database mỗi giây; mỗi thao tác giữ connection trung bình 40 ms (0,04 giây). Số connection bận trung bình ước tính là:
+For example, if a service executes 100 database operations per second and each operation holds a connection for an average of 40 ms (0.04 seconds), the estimated average busy connections is:
 
 \[L = 100 \times 0.04 = 4\]
 
-Bốn connection là mức bận trung bình theo giả định này, không phải pool size tối ưu được bảo đảm. Cần thêm dữ liệu về peak traffic, p95/p99 thời gian giữ connection, transaction dài, burst và khả năng xử lý của database. Đo thực tế để tìm điểm throughput đạt yêu cầu mà latency và DB resource vẫn nằm trong giới hạn.
+Four connections is the average busy count under these assumptions, not a guaranteed optimal pool size. You still need data on peak traffic, p95/p99 hold times, long transactions, bursts, and database capacity. Measure empirically to find the point where target throughput is met while latency and DB resources remain within bounds.
 
-Nếu mỗi request gọi database nhiều lần, `λ` trong phép tính phải là tốc độ các thao tác lấy connection, không phải số HTTP request đầu vào. Nếu một request giữ connection xuyên suốt nhiều bước không cần thiết, thời gian giữ connection sẽ tăng và pool cần nhiều slot hơn.
+If each request calls the database multiple times, `λ` in the calculation must be the rate of connection acquisitions, not the incoming HTTP request rate. If a request holds a connection across unrelated steps unnecessarily, hold time grows and the pool requires more slots.
 
-## 5. Đo thời gian giữ connection và tránh giữ connection quá lâu
+## 5. Measuring Hold Time and Avoiding Holding Connections Too Long
 
-Connection chỉ nên được mượn trong khoảng thời gian cần truy cập database. Không giữ connection trong lúc gọi HTTP, chờ message broker, sleep hoặc thực hiện phép tính CPU dài.
+A connection should only be borrowed for the time needed to access the database. Do not hold a connection while making HTTP calls, waiting on a message broker, sleeping, or performing long CPU computations.
 
 ```java
 import java.sql.Connection;
@@ -100,32 +100,32 @@ static Account loadAccount(DataSource dataSource, long accountId)
 }
 ```
 
-`DataSource` trong ví dụ nên được cung cấp bởi connection pool đã cấu hình giới hạn và timeout. `try-with-resources` đóng logical connection sau thao tác; với pooled datasource, connection được trả về pool để tái sử dụng.
+The `DataSource` in the example should be backed by a connection pool configured with limits and timeouts. `try-with-resources` closes the logical connection after the operation; with a pooled datasource, the connection is returned to the pool for reuse.
 
-JDBC là API blocking, nhưng khả năng virtual thread unmount trong lúc driver chờ I/O phụ thuộc cách driver và runtime thực hiện thao tác. Kiểm tra phiên bản driver đang dùng và đo bằng JFR trên đúng JDK; không giả định mọi driver đều có hành vi giống nhau. Trên Java 21, blocking trong một vùng `synchronized` hoặc native call có thể pin virtual thread vào carrier.
+JDBC is a blocking API, and whether a virtual thread unmounts while the driver waits on I/O depends on how the driver and runtime implement the operation. Check your driver version and measure with JFR on the exact JDK; do not assume every driver behaves identically. On Java 21, blocking inside a `synchronized` block or native call can pin the virtual thread to its carrier.
 
-Đừng lấy connection quá sớm rồi mới thực hiện công việc không liên quan. Nếu cần gọi dịch vụ bên ngoài và sau đó ghi kết quả vào database, hãy cân nhắc hoàn tất lời gọi bên ngoài trước, rồi mở transaction ngắn để ghi dữ liệu, miễn là nghiệp vụ cho phép.
+Do not acquire a connection early and then perform unrelated work. If you need to call an external service and then write the result to the database, consider completing the external call first and opening a short transaction afterward to persist the data, provided business logic permits it.
 
-## 6. Cấu hình connection pool theo workload
+## 6. Configuring the Connection Pool for the Workload
 
-Các thư viện connection pool có tên cấu hình khác nhau, nhưng thường có những tham số tương đương:
+Connection pool libraries use different property names, but generally expose equivalent parameters:
 
-| Tham số | Ý nghĩa | Cách chọn |
+| Parameter | Meaning | How to choose |
 |---|---|---|
-| Maximum pool size | Số connection tối đa pool có thể cấp đồng thời | Không vượt ngân sách connection của instance và database |
-| Minimum idle | Số connection nhàn rỗi pool cố gắng duy trì | Chọn theo mức tải nền và chi phí mở connection; không cần đặt bằng maximum mặc định |
-| Connection acquisition timeout | Thời gian tối đa chờ mượn connection | Đặt phù hợp với request deadline và SLA |
-| Idle timeout | Thời gian connection nhàn rỗi trước khi có thể bị đóng | Theo đặc tính pool và database |
-| Maximum lifetime | Tuổi thọ tối đa của connection trong pool | Phối hợp với timeout/rotation của database hoặc proxy |
-| Validation/keepalive | Kiểm tra hoặc duy trì connection | Chỉ bật theo nhu cầu và hướng dẫn của pool/database |
+| Maximum pool size | Maximum connections the pool can hand out concurrently | Stay within the per-instance and database connection budget |
+| Minimum idle | Idle connections the pool tries to maintain | Choose based on baseline load and connection-creation cost; no need to match maximum by default |
+| Connection acquisition timeout | Maximum time to wait when borrowing a connection | Align with request deadlines and SLA |
+| Idle timeout | Time an idle connection remains before it may be closed | Match pool and database characteristics |
+| Maximum lifetime | Maximum lifespan of a connection in the pool | Coordinate with database or proxy timeouts/rotation |
+| Validation/keepalive | Testing or keeping connections alive | Enable only as needed per pool/database guidance |
 
-Không copy một bộ giá trị cấu hình từ máy khác mà không tính số instance, giới hạn database và đặc tính query. Các tham số như `maximumPoolSize`, `connectionTimeout` hoặc `minimumIdle` là cấu hình của thư viện pool cụ thể, không phải API chuẩn của Java.
+Do not copy a configuration set from another environment without accounting for instance count, database limits, and query profiles. Properties like `maximumPoolSize`, `connectionTimeout`, or `minimumIdle` belong to specific pool libraries, not standard Java APIs.
 
-Khi pool hết connection, virtual thread có thể chờ để mượn connection. Đây là hành vi chờ có thể phù hợp với virtual thread, nhưng nếu không có acquisition timeout và giới hạn số request đầu vào, số virtual thread chờ có thể tăng cao, giữ memory và làm latency lan rộng.
+When the pool runs out of connections, virtual threads can wait to borrow one. Waiting can be fine for virtual threads, but without an acquisition timeout and an inbound request cap, the number of waiting virtual threads can pile up, consuming memory and spreading latency.
 
-## 7. Dùng Semaphore để giới hạn concurrency tới dịch vụ ngoài
+## 7. Using a Semaphore to Limit Concurrency to External Services
 
-Không phải dependency nào cũng có connection pool có thể cấu hình theo yêu cầu. Có thể dùng `Semaphore` để giới hạn số lời gọi đang đồng thời sử dụng một dịch vụ, ví dụ API đối tác có giới hạn concurrency.
+Not every dependency has a configurable connection pool. You can use a `Semaphore` to bound the number of concurrent calls hitting a service—for example, a partner API with a concurrency limit.
 
 ```java
 import java.io.IOException;
@@ -164,39 +164,39 @@ final class PartnerClient {
 }
 ```
 
-Virtual thread có thể chờ ở `tryAcquire` mà không cần chiếm một platform thread trong suốt thời gian chờ theo cơ chế park hỗ trợ virtual thread. `finally` bảo đảm permit được trả lại khi request thành công hoặc ném exception.
+A virtual thread can wait in `tryAcquire` without tying up a platform thread during the wait thanks to virtual-thread-friendly parking. The `finally` block ensures the permit is released whether the request succeeds or throws an exception.
 
-Ví dụ dùng một semaphore công bằng mặc định là `false`; nếu cần fairness, có thể khởi tạo `new Semaphore(maxConcurrentCalls, true)`, nhưng fairness có thể ảnh hưởng throughput. Chọn theo yêu cầu thực tế và đo đạc.
+The example uses a non-fair semaphore (`false` by default); if fairness is needed, initialize `new Semaphore(maxConcurrentCalls, true)`, though fairness can reduce throughput. Choose based on real requirements and measurement.
 
-Semaphore giới hạn số lời gọi đồng thời trong một instance. Nếu dịch vụ chạy nhiều replica, tổng concurrency tối đa xấp xỉ `permitsPerInstance × instanceCount`. Quota dùng chung toàn cluster cần rate limiter hoặc cơ chế điều phối phân tán ở tầng phù hợp; semaphore cục bộ không tự chia sẻ trạng thái giữa các instance.
+A semaphore limits concurrent calls within a single instance. If the service runs multiple replicas, total maximum concurrency is roughly `permitsPerInstance × instanceCount`. Cluster-wide shared quotas require a distributed rate limiter or coordinator at the appropriate layer; a local semaphore does not share state across instances.
 
-## 8. Phân biệt concurrency limit với rate limit
+## 8. Distinguishing Concurrency Limits from Rate Limits
 
-Semaphore giới hạn số thao tác đang diễn ra cùng lúc. Rate limiter giới hạn số lần bắt đầu thao tác trong một khoảng thời gian. Hai giới hạn này không tương đương:
+A semaphore limits how many operations are in flight at the same instant. A rate limiter limits how many operations start within a time window. These two limits are not equivalent:
 
-- Một dịch vụ có thể cho phép tối đa 20 request đồng thời nhưng chỉ 100 request mỗi giây.
-- Request có thời gian xử lý ngắn có thể hoàn tất nhanh; concurrency thấp vẫn có thể tạo rate cao.
-- Request chậm có thể làm concurrency cao dù rate không lớn.
+- A service may allow at most 20 concurrent requests but only 100 requests per second.
+- Fast requests complete quickly; low concurrency can still generate a high request rate.
+- Slow requests can drive concurrency high even at a low request rate.
 
-Nếu dependency công bố cả quota theo giây và giới hạn concurrency, cần thực thi cả hai. Không dùng semaphore thay cho rate limiter hoặc ngược lại.
+If a dependency publishes both a per-second quota and a concurrency limit, enforce both. Do not substitute a semaphore for a rate limiter or vice versa.
 
-## 9. Admission control và backpressure ở đầu vào
+## 9. Admission Control and Backpressure at Ingress
 
-`newVirtualThreadPerTaskExecutor()` không giới hạn tổng số task được submit. Nếu hệ thống nhận traffic nhanh hơn tốc độ xử lý, việc tạo một virtual thread cho mọi request rồi để tất cả chờ semaphore hoặc connection pool có thể làm tăng số task in-flight, memory, request timeout và độ trễ.
+`newVirtualThreadPerTaskExecutor()` does not cap total submitted tasks. If traffic arrives faster than the system processes it, spawning a virtual thread for every request and letting them all block on a semaphore or connection pool increases in-flight tasks, memory usage, request timeouts, and latency.
 
-Admission control quyết định có nhận thêm công việc hay không trước khi hệ thống cạn tài nguyên. Có thể thực hiện bằng:
+Admission control decides whether to accept new work before the system exhausts resources. It can be implemented via:
 
-- Giới hạn số request in-flight tại server hoặc gateway.
-- Bounded queue cho công việc cần xếp hàng.
-- Semaphore ở ranh giới dependency hoặc loại job.
-- Rate limit theo client, tenant hoặc API key.
-- Từ chối sớm với HTTP 429/503 hoặc phản hồi nghiệp vụ tương ứng khi vượt tải.
+- Limiting in-flight requests at the server or gateway.
+- Bounded queues for work that must be queued.
+- Semaphores at dependency boundaries or per job type.
+- Rate limits per client, tenant, or API key.
+- Early rejection with HTTP 429/503 or an appropriate business response under overload.
 
-Backpressure giúp tầng nhận việc giảm tốc độ khi tầng xử lý phía sau đã đạt giới hạn. Một hệ thống từ chối có kiểm soát thường ổn định hơn hệ thống tiếp nhận không giới hạn rồi để mọi request timeout.
+Backpressure slows down the intake layer when downstream processing reaches capacity. A system that sheds load in a controlled manner is far more stable than one that accepts unbounded work and lets every request time out.
 
-## 10. Mô hình virtual thread-per-task trong production
+## 10. The Virtual Thread-Per-Task Model in Production
 
-Java 21 cung cấp `Executors.newVirtualThreadPerTaskExecutor()` để chạy task bằng virtual thread. Executor đóng vai trò quản lý vòng đời task; giới hạn tài nguyên được đặt riêng ở các dependency.
+Java 21 provides `Executors.newVirtualThreadPerTaskExecutor()` to run tasks on virtual threads. The executor manages task lifecycles; resource limits are placed separately on dependencies.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -212,15 +212,15 @@ static void serveBatch(Iterable<Request> requests) {
 }
 ```
 
-Ví dụ này thể hiện mô hình thread-per-task. Trong server thực tế, request thường được dispatch bởi framework; không cần tạo một executor mới cho từng request. Executor nên được quản lý theo vòng đời ứng dụng hoặc component và đóng khi shutdown.
+This example demonstrates the thread-per-task model. In a real server, requests are typically dispatched by a framework; there is no need to create a new executor per request. Executors should be managed alongside the application or component lifecycle and closed on shutdown.
 
-Không pool virtual thread để tái sử dụng. Nếu cần giới hạn task, hãy đặt admission control trước khi submit hoặc dùng semaphore/bounded queue tại nơi tài nguyên được sử dụng.
+Do not pool virtual threads for reuse. If you need to cap tasks, apply admission control before submission or place a semaphore/bounded queue where the resource is consumed.
 
-## 11. Định cỡ tài nguyên CPU-bound riêng biệt
+## 11. Sizing CPU-Bound Resources Separately
 
-Virtual thread không làm một phép tính CPU-bound chạy nhanh hơn. Nếu hàng nghìn virtual thread cùng thực hiện nén, mã hóa, phân tích ảnh hoặc tính toán nặng, chúng vẫn tranh chấp số CPU core hữu hạn.
+Virtual threads do not make CPU-bound computations run faster. If thousands of virtual threads simultaneously compress data, encrypt payloads, process images, or run heavy math, they still contend for a finite number of CPU cores.
 
-Có thể tách phần CPU-bound sang executor platform thread có concurrency hữu hạn. `Runtime.getRuntime().availableProcessors()` là điểm bắt đầu để hiểu số processor JVM nhận diện; kích thước thực tế cần benchmark theo CPU quota, GC, tác vụ nền và yêu cầu latency.
+You can offload CPU-bound work to a platform-thread executor with bounded concurrency. `Runtime.getRuntime().availableProcessors()` is a starting point to see how many processors the JVM detects; actual sizing must be benchmarked against CPU quota, GC, background tasks, and latency goals.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -231,100 +231,100 @@ int cpuParallelism = Runtime.getRuntime().availableProcessors();
 ExecutorService cpuExecutor =
         Executors.newFixedThreadPool(cpuParallelism);
 
-// Submit phép tính CPU nặng vào cpuExecutor.
+// Submit heavy CPU computation to cpuExecutor.
 Future<Result> result = cpuExecutor.submit(() -> calculate(input));
 ```
 
-Trong ứng dụng thật, quản lý executor theo vòng đời service và đóng khi shutdown. Nếu executor dùng fixed thread pool mặc định, queue của nó không giới hạn; cần admission control hoặc bounded queue khi lượng CPU task có thể tăng không kiểm soát.
+In production code, tie the executor to the service lifecycle and shut it down on exit. Because a default fixed thread pool uses an unbounded queue, add admission control or a bounded queue when CPU task volume can grow uncontrollably.
 
-## 12. Ước lượng memory khi có nhiều virtual thread
+## 12. Estimating Memory with Many Virtual Threads
 
-Virtual thread có chi phí thấp hơn platform thread nhưng không miễn phí. Mỗi task vẫn có thể giữ:
+Virtual threads are cheaper than platform threads, but they are not free. Each task may still retain:
 
-- Stack chunks và trạng thái thực thi của virtual thread.
-- Request object, context, trace/span, security principal và dữ liệu nghiệp vụ.
-- Buffer để đọc/ghi request hoặc response.
-- Các object được tham chiếu trong lúc chờ I/O.
-- Future, callback và cấu trúc xếp hàng.
+- Virtual thread stack chunks and execution state.
+- Request objects, context, trace/span data, security principals, and business payloads.
+- Buffers for reading/writing requests or responses.
+- Objects referenced while waiting on I/O.
+- Futures, callbacks, and queueing structures.
 
-Memory cần dự trù theo số task in-flight và lượng dữ liệu mỗi task giữ lại, không chỉ theo số carrier thread. Một request giữ buffer vài MB trong lúc chờ dịch vụ ngoài có thể tiêu thụ nhiều heap hơn phần trạng thái virtual thread.
+Memory must be budgeted based on in-flight task count and the data each task retains, not solely on carrier thread count. A request holding several megabytes of buffers while waiting on an external service can consume far more heap than the virtual thread state itself.
 
-`-Xmx` chỉ giới hạn Java heap. Process còn cần native memory cho metaspace, code cache, direct buffer, thư viện native, socket và platform-thread stacks. Khi đặt memory limit container, cần để headroom cho phần ngoài heap.
+`-Xmx` only bounds the Java heap. The process also needs native memory for metaspace, code cache, direct buffers, native libraries, sockets, and platform-thread stacks. Leave headroom for off-heap memory when setting container memory limits.
 
-Không dùng một con số cố định “mỗi virtual thread tốn X KB” làm cơ sở sizing cho mọi ứng dụng. Footprint phụ thuộc stack depth, object graph, ThreadLocal, context propagation và thời gian task giữ dữ liệu. Đo heap, allocation rate và live set dưới tải thực tế.
+Do not rely on a fixed rule of thumb like "each virtual thread costs X KB" for sizing every application. Footprint depends on stack depth, object graphs, `ThreadLocal`, context propagation, and how long tasks retain data. Measure heap, allocation rate, and live set under real load.
 
-## 13. Socket, file descriptor và connection tới dịch vụ ngoài
+## 13. Sockets, File Descriptors, and External Connections
 
-Mỗi socket đang mở thường tiêu thụ file descriptor và tài nguyên ở cả client lẫn server. Virtual thread có thể làm ứng dụng dễ tạo nhiều request đồng thời hơn, nhưng hệ điều hành và dependency vẫn có giới hạn:
+Every open socket generally consumes a file descriptor and resources on both client and server. Virtual threads make it easier to issue many concurrent requests, but the operating system and dependencies still impose limits:
 
-- Số file descriptor tối đa của process/container.
-- Số socket outbound và ephemeral port.
-- Connection limit của HTTP server, database proxy hoặc load balancer.
-- Băng thông mạng, TLS handshake CPU và buffer cho mỗi connection.
-- Giới hạn kết nối và quota theo tenant của dịch vụ ngoài.
+- Maximum file descriptors of the process/container.
+- Outbound sockets and ephemeral ports.
+- Connection limits of HTTP servers, database proxies, or load balancers.
+- Network bandwidth, TLS handshake CPU, and per-connection buffers.
+- Per-tenant connection limits and quotas on external services.
 
-HTTP client thường tái sử dụng connection theo cấu hình và implementation. Không tạo một `HttpClient` mới cho mỗi request nếu mục tiêu là connection reuse; quản lý client theo vòng đời ứng dụng và cấu hình timeout phù hợp.
+HTTP clients typically reuse connections depending on configuration and implementation. Do not create a new `HttpClient` per request if connection reuse is desired; manage the client as part of the application lifecycle and configure appropriate timeouts.
 
-## 14. Theo dõi pool và dependency
+## 14. Monitoring Pools and Dependencies
 
-Các metric nên được thu thập ở tầng pool, dependency và ứng dụng:
+Metrics should be collected across pools, dependencies, and the application:
 
-| Metric | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signal to investigate |
 |---|---|---|
-| Active connections | Số connection đang được mượn | Luôn chạm maximum có thể cho thấy pool hoặc DB là bottleneck |
-| Idle connections | Số connection sẵn sàng | Luôn bằng 0 cùng pending borrowers có thể báo thiếu capacity |
-| Pending borrowers | Số request đang chờ connection | Tăng kéo dài cho thấy pool acquisition queueing |
-| Acquisition latency | Thời gian mượn connection | p95/p99 tăng làm latency request tăng |
-| Acquisition timeout | Số lần không lấy được connection trong hạn | Có thể báo quá tải hoặc DB/network sự cố |
-| Query/transaction duration | Thời gian dùng connection | Transaction dài làm giảm số thao tác pool phục vụ được |
-| DB CPU, I/O và lock waits | Khả năng xử lý phía database | DB bão hòa thì tăng pool có thể làm tình hình xấu hơn |
-| Downstream in-flight, latency, error, 429 | Trạng thái dịch vụ ngoài | Điều chỉnh semaphore/rate limit và retry policy |
+| Active connections | Number of connections currently borrowed | Continuously hitting max may indicate pool or DB bottleneck |
+| Idle connections | Number of ready connections | Constantly zero alongside pending borrowers signals capacity shortage |
+| Pending borrowers | Number of requests waiting for a connection | Sustained growth shows pool acquisition queueing |
+| Acquisition latency | Time spent borrowing a connection | Rising p95/p99 increases overall request latency |
+| Acquisition timeouts | Failures to obtain a connection within the timeout | May indicate overload or DB/network incident |
+| Query/transaction duration | Time spent holding a connection | Long transactions reduce the operations a pool can serve |
+| DB CPU, I/O, and lock waits | Database processing capacity | When the DB is saturated, enlarging the pool can make things worse |
+| Downstream in-flight, latency, errors, 429s | External service health | Tune semaphores/rate limits and retry policies |
 
-Ở tầng JVM, theo dõi heap, allocation rate, GC, CPU, container throttling, socket/file descriptor và JFR. Với Java 21, `ThreadMXBean` chỉ phản ánh platform thread; không dùng số đó để đếm toàn bộ virtual thread hoặc suy ra số request đang hoạt động.
+At the JVM level, monitor heap, allocation rate, GC, CPU, container throttling, sockets/file descriptors, and JFR. In Java 21, `ThreadMXBean` only reflects platform threads; do not use it to count all virtual threads or infer active request counts.
 
-JFR giúp điều tra pinning và hoạt động thread. Khi chạy trên Java 21, blocking trong `synchronized` hoặc native/foreign call có thể pin virtual thread vào carrier. JEP 491 thay đổi monitor pinning từ JDK 24; khi nâng runtime, đánh giá lại bằng JFR trên đúng JDK đang chạy.
+JFR helps investigate pinning and thread activity. On Java 21, blocking inside `synchronized` or native/foreign calls can pin a virtual thread to its carrier. JEP 491 changes monitor pinning starting in JDK 24; when upgrading runtimes, re-evaluate with JFR on the exact target JDK.
 
-## 15. Timeout, retry và transaction
+## 15. Timeouts, Retries, and Transactions
 
-Định cỡ pool phải đi cùng timeout và deadline. Nếu request chờ connection lâu hơn thời gian nghiệp vụ cho phép, request có thể hết hạn trước khi query bắt đầu.
+Pool sizing must go hand in hand with timeouts and deadlines. If a request waits for a connection longer than the business deadline allows, the request may expire before the query even begins.
 
-- Đặt connection acquisition timeout ngắn hơn hoặc phù hợp với deadline tổng của request.
-- Đặt query timeout và transaction timeout theo đặc tính thao tác, nếu driver/database hỗ trợ.
-- Không giữ transaction mở trong lúc gọi HTTP hoặc chờ user input.
-- Chỉ retry lỗi tạm thời và thao tác có thể retry an toàn; dùng idempotency key cho thao tác ghi khi phù hợp.
-- Dùng exponential backoff và jitter; retry không giới hạn có thể khuếch đại sự cố database.
-- Khi dependency đang quá tải, circuit breaker và admission control có thể ngăn request mới tiếp tục dồn vào pool.
+- Set the connection acquisition timeout shorter than or aligned with the overall request deadline.
+- Set query timeouts and transaction timeouts suited to the operation, if supported by the driver/database.
+- Never keep a transaction open while calling HTTP services or waiting for user input.
+- Retry only transient errors and safely retryable operations; use idempotency keys for writes where appropriate.
+- Use exponential backoff with jitter; unbounded retries can amplify a database outage.
+- When a dependency is overloaded, circuit breakers and admission control can stop new requests from piling onto the pool.
 
-Timeout khi chờ pool không giống query timeout. Một request có thể hết thời gian trước khi lấy được connection; một request khác đã lấy connection có thể bị chậm trong query. Theo dõi hai giai đoạn riêng để tìm đúng nguyên nhân.
+A timeout waiting for the pool differs from a query timeout. One request may time out before acquiring a connection; another may acquire one and stall inside the query. Track these two phases separately to pinpoint the root cause.
 
-## 16. Quy trình định cỡ từ staging đến production
+## 16. Sizing Workflow from Staging to Production
 
-1. **Liệt kê dependency:** database, HTTP service, broker, filesystem và giới hạn/quota của từng hệ thống.
-2. **Tính budget toàn cluster:** trừ phần reserve và client khác khỏi giới hạn database; dùng số replica tối đa khi chia ngân sách mỗi instance.
-3. **Đo workload:** thu thập request rate, số lần gọi dependency trên mỗi request, thời gian giữ connection, latency và peak traffic.
-4. **Ước lượng concurrency:** dùng Little’s Law làm điểm xuất phát; kiểm chứng bằng load test thay vì coi kết quả là pool size cuối cùng.
-5. **Đặt giới hạn và timeout:** cấu hình pool maximum, acquisition timeout, semaphore, rate limit và admission control.
-6. **Chạy tải tăng dần:** đo throughput, p95/p99, pending borrowers, DB CPU, lock waits, heap, CPU và lỗi.
-7. **Tìm điểm bão hòa:** nếu DB đã bão hòa, tăng pool thường chỉ làm queue và contention tăng; xem lại query, index, transaction hoặc phân tải.
-8. **Kiểm tra scale-out:** xác nhận tổng pool maximum ở số replica lớn nhất vẫn nằm trong budget.
-9. **Kiểm tra sự cố:** thử database chậm, connection bị ngắt, dependency trả 429/5xx và request timeout; xác nhận hệ thống giảm tải có kiểm soát.
-10. **Theo dõi production:** cảnh báo pool wait, timeout, error rate, DB saturation, heap pressure và container throttling.
+1. **Inventory dependencies:** databases, HTTP services, brokers, filesystems, and the limits/quotas of each system.
+2. **Calculate cluster-wide budget:** subtract reserves and other clients from the database limit; divide by maximum replica count to get the per-instance budget.
+3. **Measure workload:** gather request rates, dependency calls per request, connection hold times, latencies, and peak traffic.
+4. **Estimate concurrency:** use Little's Law as a starting point; validate with load tests rather than treating the calculation as the final pool size.
+5. **Configure limits and timeouts:** set pool maximum, acquisition timeout, semaphores, rate limits, and admission control.
+6. **Ramp load gradually:** measure throughput, p95/p99, pending borrowers, DB CPU, lock waits, heap, CPU, and errors.
+7. **Find the saturation point:** if the DB is already saturated, growing the pool usually only increases queueing and contention; examine queries, indexes, transactions, or load distribution.
+8. **Verify scale-out:** confirm that total pool maximums at maximum replica count remain within budget.
+9. **Test failure modes:** simulate slow databases, dropped connections, downstream 429/5xx responses, and request timeouts; verify graceful load shedding.
+10. **Monitor production:** alert on pool waits, timeouts, error rates, DB saturation, heap pressure, and container throttling.
 
-## 17. Những cấu hình dễ gây sự cố
+## 17. Configurations Prone to Outages
 
-- **Pool quá lớn:** database phải quản lý quá nhiều session, tăng memory, lock contention và context switching.
-- **Pool quá nhỏ:** pending borrowers tăng và request chờ connection dù database còn khả năng xử lý.
-- **Tính pool theo một replica:** autoscaling làm tổng connection vượt giới hạn database.
-- **Không đặt acquisition timeout:** virtual thread chờ lâu, giữ context và làm latency dây chuyền tăng.
-- **Tạo vô hạn virtual thread cho traffic không giới hạn:** số task chờ và memory tăng dù số kết nối được semaphore/pool giới hạn.
-- **Giữ connection trong lúc gọi dịch vụ ngoài:** connection bị chiếm trong thời gian không dùng database.
-- **Dùng semaphore cục bộ để tuân thủ quota cluster:** mỗi replica có permit riêng nên tổng request vẫn vượt quota toàn hệ thống.
-- **Dùng virtual thread cho CPU-bound không giới hạn:** CPU bão hòa và queue tăng mà throughput không cải thiện.
-- **Retry quá nhiều khi pool cạn:** tăng tải vào đúng dependency đang quá tải.
+- **Pool too large:** the database manages too many sessions, increasing memory usage, lock contention, and context switching.
+- **Pool too small:** pending borrowers climb and requests wait for connections while the database still has spare capacity.
+- **Sizing pool for a single replica:** autoscaling pushes total connections past the database limit.
+- **No acquisition timeout:** virtual threads wait indefinitely, retaining contexts and causing cascading latency.
+- **Spawning unlimited virtual threads for unbounded traffic:** waiting tasks and memory climb even though connections are capped by semaphores/pools.
+- **Holding connections during external service calls:** connections sit idle while waiting on unrelated downstream services.
+- **Using a local semaphore for a cluster-wide quota:** each replica has its own permits, so aggregate requests still exceed the global quota.
+- **Running unbounded CPU-bound work on virtual threads:** CPU saturates and queues build without improving throughput.
+- **Excessive retries when the pool is exhausted:** adds extra load onto an already overloaded dependency.
 
-## 18. Cấu hình và kiểm tra với Java 21
+## 18. Configuration and Verification on Java 21
 
-Java 21 cung cấp virtual threads ở trạng thái final. Có thể tạo executor cho từng task như sau:
+Java 21 provides virtual threads as a final feature. You can create a per-task executor as follows:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -336,28 +336,28 @@ try (ExecutorService executor =
 }
 ```
 
-Không cần `--enable-preview`. Executor này không tự giới hạn số task; cấu hình pool, semaphore và admission control ở các ranh giới tài nguyên theo ngân sách đã đo.
+`--enable-preview` is not required. This executor does not cap task counts automatically; configure pools, semaphores, and admission control at resource boundaries according to your measured budget.
 
-JVM có các thuộc tính nâng cao để điều chỉnh scheduler virtual thread, chẳng hạn `jdk.virtualThreadScheduler.parallelism` và `jdk.virtualThreadScheduler.maxPoolSize`. Chỉ xem xét chúng khi đã có bằng chứng scheduler là bottleneck và hiểu tác động lên carrier platform thread. Đây không phải tham số thay thế connection pool, semaphore, rate limiter hoặc giới hạn CPU task.
+The JVM provides advanced properties to tune the virtual thread scheduler, such as `jdk.virtualThreadScheduler.parallelism` and `jdk.virtualThreadScheduler.maxPoolSize`. Consider them only when evidence shows the scheduler is the bottleneck and you understand the impact on carrier platform threads. They do not replace connection pools, semaphores, rate limiters, or CPU task limits.
 
-Khi triển khai trên JDK khác Java 21, kiểm tra tài liệu runtime và hành vi pinning tương ứng. Không bê nguyên một cấu hình scheduler hoặc giả định pinning từ Java 21 sang mọi JDK mới.
+When deploying on a JDK other than Java 21, review the corresponding runtime documentation and pinning behavior. Do not copy scheduler flags or pinning assumptions verbatim from Java 21 to every newer JDK.
 
-## 19. Checklist production
+## 19. Production Checklist
 
-- [ ] Tổng connection pool maximum được tính theo số replica tối đa và ngân sách database.
-- [ ] Mỗi datasource/pool có giới hạn và acquisition timeout rõ ràng.
-- [ ] Connection chỉ được giữ trong thời gian truy cập database cần thiết.
-- [ ] Dependency có giới hạn concurrency và rate phù hợp với quota của nó.
-- [ ] Có admission control/backpressure cho lượng request hoặc task đầu vào.
-- [ ] CPU-bound work chạy với mức song song hữu hạn và queue được kiểm soát.
-- [ ] Heap, direct memory, socket, file descriptor và container memory có headroom.
-- [ ] Có metrics active/idle/pending connections, acquisition latency, timeout và query duration.
-- [ ] Có metrics in-flight request, latency percentiles, retry, cancellation và rejection.
-- [ ] Load test xác nhận throughput, latency và error rate ở tải bình thường lẫn peak.
-- [ ] Đã thử nghiệm khi database hoặc dependency chậm và khi scale tới số replica tối đa.
-- [ ] JFR và GC logging có thể bật để điều tra pinning, CPU, allocation và GC khi cần.
+- [ ] Total maximum connection pool size is calculated from maximum replica count and database budget.
+- [ ] Every datasource/pool has explicit limits and an acquisition timeout.
+- [ ] Connections are held only for the necessary database access window.
+- [ ] Dependencies have concurrency and rate limits matching their quotas.
+- [ ] Admission control/backpressure is in place for incoming requests or tasks.
+- [ ] CPU-bound work runs with bounded parallelism and controlled queues.
+- [ ] Heap, direct memory, sockets, file descriptors, and container memory have headroom.
+- [ ] Metrics exist for active/idle/pending connections, acquisition latency, timeouts, and query duration.
+- [ ] Metrics exist for in-flight requests, latency percentiles, retries, cancellations, and rejections.
+- [ ] Load tests confirm throughput, latency, and error rates at both normal and peak loads.
+- [ ] Tested against slow databases/dependencies and at maximum replica scale-out.
+- [ ] JFR and GC logging can be enabled to investigate pinning, CPU, allocations, and GC when needed.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
 - [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444)
 - [Java SE 21 API — Executors](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html)

@@ -1,28 +1,28 @@
-# Hủy future và giới hạn ngắt công việc phía dưới trong Java
+# Cancelling Futures and the Limits of Interrupting Underlying Work in Java
 
-**`CompletableFuture.cancel(...)` không đồng nghĩa “dừng thread đang chạy”.** Trong Java, việc **một future đã bị hủy về mặt trạng thái kết quả** và việc **tác vụ I/O/CPU/remote thực sự ngừng làm việc** là hai hiện tượng khác nhau. Phân biệt đúng giúp tránh rò tài nguyên, request vẫn chạy sau timeout, tác vụ con bị bỏ mặc và những kết luận sai khi xây pipeline `CompletableFuture`.
+**`CompletableFuture.cancel(...)` does not mean "stop the running thread".** In Java, **a future being cancelled at the result-state level** and **an I/O, CPU, or remote task actually stopping work** are two different things. Distinguishing them properly prevents resource leaks, requests still running after timeouts, orphaned child tasks, and false assumptions when building `CompletableFuture` pipelines.
 
-Chủ đề này thuộc **Ghép tác vụ** của Java 8, tập trung vào:
-- Hợp đồng hủy giữa `Future`, `FutureTask` và `CompletableFuture`.
-- `cancel(true)` / `cancel(false)`, `CancellationException`, `isCancelled`, `isDone` và `isCompletedExceptionally`.
-- Sự lan truyền **trạng thái lỗi** từ future cha sang dependent stage và giới hạn của **lan truyền lệnh hủy tác vụ**.
-- Hủy future con, `thenCompose`, `allOf`, `anyOf`, timeout và các kết quả đua tranh.
-- Cơ chế ngắt thread của `ExecutorService.submit`, cooperative cancellation, điểm kiểm tra, cleanup và I/O.
-- Cách thiết kế API có ownership/cancel handle rõ ràng và test hành vi không dựa vào `Thread.sleep`.
-- Những API hiện vẫn áp dụng với Java hiện đại; phân biệt chức năng Java 8 và Java 9+.
+This topic belongs to **Task Composition** in Java 8, focusing on:
+- Cancellation contracts across `Future`, `FutureTask`, and `CompletableFuture`.
+- `cancel(true)` / `cancel(false)`, `CancellationException`, `isCancelled`, `isDone`, and `isCompletedExceptionally`.
+- Propagation of **failure state** from parent futures to dependent stages vs. the limits of **propagating task-cancellation commands**.
+- Cancelling child futures, `thenCompose`, `allOf`, `anyOf`, timeouts, and racing completions.
+- Thread interruption mechanics in `ExecutorService.submit`, cooperative cancellation, checkpoints, cleanup, and I/O.
+- Designing APIs with clear ownership/cancel handles and testing behavior without relying on `Thread.sleep`.
+- APIs that still apply in modern Java; distinguishing Java 8 features from Java 9+.
 
-Các chương trình Java 17+ trong bài là **class độc lập**, có lệnh `javac`/`java` và stdout đã kiểm thử. Những mẫu nâng cao chỉ minh họa trong phương thức sẽ được ghi rõ, không giả là chương trình tự chạy.
+The Java 17+ programs in this lesson are **standalone classes** with `javac`/`java` commands and verified stdout. Advanced snippets meant only as in-method illustrations are marked clearly rather than pretending to be standalone programs.
 
-## 1. Hai thứ phải hủy: kết quả và công việc
+## 1. Two Things to Cancel: The Result and the Work
 
-Một hệ thống bất đồng bộ thường có ít nhất hai thực thể:
+An asynchronous system usually involves at least two entities:
 
-1. **Future/CompletionStage**: một đối tượng đại diện cho giá trị hoặc lỗi *sẽ được công bố* cho consumer.
-2. **Tác vụ phía dưới (underlying work)**: đoạn tính toán, HTTP request, truy vấn database, job nền, tiến trình hoặc một chuỗi downstream tasks thực sự tiêu thụ tài nguyên.
+1. **Future/CompletionStage**: an object representing the value or error *to be published* to consumers.
+2. **Underlying work**: the computation, HTTP request, database query, background job, process, or downstream chain actually consuming resources.
 
-Đối với `CompletableFuture` thuần, hai thực thể **không có một mối quan hệ điều khiển hủy mặc định bắt buộc**. Bạn có thể hủy *quyền nhận kết quả* trước khi logic thực tế ngừng thực thi.
+For plain `CompletableFuture`, those two entities **do not have a mandatory default cancellation-control link**. You can cancel *the right to receive the result* before the actual logic stops executing.
 
-Ví dụ:
+Example:
 
 ```java
 CompletableFuture<String> result =
@@ -31,51 +31,51 @@ CompletableFuture<String> result =
 boolean accepted = result.cancel(true);
 ```
 
-Đây là đoạn thiết kế **trong service**, có `slowWork()` và `executor` do ứng dụng cung cấp. Với `CompletableFuture` thông thường, `accepted` có thể true và `result.isCancelled()` thành true, **nhưng không có bảo đảm rằng `slowWork` đã dừng hoặc bị interrupt**.
+This is a design snippet **inside a service**, with `slowWork()` and `executor` supplied by the application. With standard `CompletableFuture`, `accepted` may return true and `result.isCancelled()` becomes true, **yet there is no guarantee that `slowWork` stopped or was interrupted**.
 
-Các ngữ nghĩa cần phân biệt trong log:
+Semantics to distinguish in logs:
 
-| Điều đã quan sát | Điều có thể kết luận | Điều **chưa** được kết luận |
+| Observed | What can be concluded | What **cannot** yet be concluded |
 | --- | --- | --- |
-| `cancel(...)` trả true | Future hiện ở trạng thái hủy theo hợp đồng cụ thể | Worker đã ngừng |
-| `future.isDone() == true` | Future đã có trạng thái cuối (success/error/cancel) | Side effect/I/O đã kết thúc |
-| `future.isCancelled() == true` | Future đã bị hủy | Upstream/remote task bị hủy |
-| `future.isCompletedExceptionally() == true` | Future lỗi hoặc cancel | Nguyên nhân nhất thiết là cancel |
-| `future.join()` ném `CancellationException` | Kết quả future này đã bị hủy | Thread đã nhận interrupt |
-| `Future.cancel(true)` trên task thông thường | Có thể yêu cầu interrupt worker nếu implementation hỗ trợ | Tác vụ bắt buộc dừng tức khắc |
+| `cancel(...)` returns true | The future is now in cancelled state per its contract | The worker has stopped |
+| `future.isDone() == true` | The future reached a terminal state (success/error/cancel) | Side effects/I/O have finished |
+| `future.isCancelled() == true` | The future was cancelled | Upstream/remote tasks were cancelled |
+| `future.isCompletedExceptionally() == true` | Future failed or was cancelled | The cause is necessarily cancellation |
+| `future.join()` throws `CancellationException` | This future's result was cancelled | Any thread received an interrupt |
+| `Future.cancel(true)` on a standard task | May request interrupting the worker if supported by implementation | The task stopped immediately |
 
-Một quy trình **hủy đúng** thường gồm: công bố trạng thái cancel tới caller, yêu cầu ngừng tác vụ theo cơ chế mà tác vụ hiểu, xử lý giải phóng tài nguyên và đối chiếu trạng thái thực tế. **Hủy một future không phải phép rollback**.
+A **proper cancellation flow** normally includes: publishing cancelled state to callers, requesting task termination via a mechanism the task understands, releasing resources, and reconciling actual state. **Cancelling a future is not a rollback.**
 
-## 2. Vai trò `Future`, `FutureTask` và `CompletableFuture`
+## 2. Roles of `Future`, `FutureTask`, and `CompletableFuture`
 
-`Future<V>` là interface cho kết quả bất đồng bộ, có từ lâu trước Java 8. `cancel(boolean mayInterruptIfRunning)` **cố gắng** hủy task theo hợp đồng của implementation.
+`Future<V>` is the interface for asynchronous results, predating Java 8. `cancel(boolean mayInterruptIfRunning)` **attempts** to cancel a task per the implementation's contract.
 
-`FutureTask<V>` là một implementation có quan hệ trực tiếp tới `Callable`/`Runnable` mà nó bao bọc. Các future thông dụng do `ExecutorService.submit(...)` trả về thường hỗ trợ yêu cầu **interrupt task đang chạy** khi gọi `cancel(true)`.
+`FutureTask<V>` is an implementation directly tied to the `Callable`/`Runnable` it wraps. Typical futures returned by `ExecutorService.submit(...)` normally support requesting **interruption of a running task** when `cancel(true)` is called.
 
-`CompletableFuture<T>`, xuất hiện ở Java 8, đồng thời triển khai `Future<T>` và `CompletionStage<T>`. Tuy nhiên, nó **không trực tiếp kiểm soát computation đã làm nó hoàn thành** như FutureTask, vì CompletableFuture có thể được hoàn thành bằng `complete`, callback khác, stage tổng hợp, một sự kiện ngoài chương trình, hoặc `supplyAsync`.
+`CompletableFuture<T>`, introduced in Java 8, implements both `Future<T>` and `CompletionStage<T>`. However, it **does not directly control the computation that completes it** the way `FutureTask` does, because a `CompletableFuture` can be completed by `complete`, another callback, an aggregate stage, an external event, or `supplyAsync`.
 
-| Thành phần | Mục tiêu | `cancel(true)` về cơ bản |
+| Component | Purpose | `cancel(true)` in essence |
 | --- | --- | --- |
-| `Future` | Interface theo dõi kết quả và yêu cầu hủy | Tùy implementation; có thể yêu cầu interrupt |
-| `FutureTask` | Đại diện và điều khiển một Callable/Runnable cụ thể | Có thể interrupt worker thực thi khi đang chạy |
-| `CompletableFuture` thông thường | Stage và trạng thái kết quả có thể ghép | **Exceptional completion bằng CancellationException; không dùng mayInterruptIfRunning để điều khiển task** |
-| `CompletionStage` | Interface khai báo các bước xử lý phụ thuộc | Không có method `cancel` trong interface; cần quyền/handle phù hợp để hủy |
-| `ExecutorService` | Quản lý nơi task được gửi và vòng đời executor | Hỗ trợ `submit` trả Future; `shutdownNow` cố dừng task, không bảo đảm |
-| Thư viện I/O trả CompletableFuture đặc biệt | Có thể thêm cơ chế hủy request cụ thể | **Phụ thuộc contract thư viện**, không áp dụng tự động cho mọi CompletableFuture |
+| `Future` | Interface for tracking results and requesting cancellation | Implementation-dependent; may request interrupt |
+| `FutureTask` | Represents and controls a specific `Callable`/`Runnable` | May interrupt the executing worker while running |
+| Standard `CompletableFuture` | Composable stage and result state | **Exceptional completion with `CancellationException`; does not use `mayInterruptIfRunning` to control tasks** |
+| `CompletionStage` | Interface declaring dependent processing steps | No `cancel` method on the interface; needs proper permission/handle to cancel |
+| `ExecutorService` | Manages where tasks are submitted and executor lifecycle | `submit` returns `Future`; `shutdownNow` attempts to stop tasks without guarantees |
+| I/O library returning specialized `CompletableFuture` | May attach request-specific cancellation hooks | **Depends on library contract**, does not apply automatically to every `CompletableFuture` |
 
-Điểm học thuật quan trọng: **interface `Future` không bảo đảm mỗi implementation có cùng năng lực quản lý thread**. Hãy đọc hợp đồng của **đối tượng cụ thể** trước khi dựa vào khả năng interruption.
+Key theoretical point: **the `Future` interface does not guarantee every implementation has the same thread-control capabilities**. Read the contract of the **concrete object** before relying on interruption.
 
-## 3. `CompletableFuture.cancel(boolean)` làm gì?
+## 3. What Does `CompletableFuture.cancel(boolean)` Do?
 
-Tài liệu Java 8+ của `CompletableFuture` quy định: nếu chưa hoàn thành, gọi `cancel(mayInterruptIfRunning)` làm future hoàn thành **exceptionally** bằng `CancellationException`. Theo API:
+Java 8+ documentation for `CompletableFuture` specifies: if not already completed, calling `cancel(mayInterruptIfRunning)` completes the future **exceptionally** with `CancellationException`. Per the API:
 
-- `mayInterruptIfRunning` **không có tác dụng** trong implementation `CompletableFuture` thông thường; interrupt không được dùng để điều khiển xử lý.
-- Về trạng thái kết quả, `cancel` tương đương `completeExceptionally(new CancellationException())`.
-- `isCancelled()` có thể true; `isDone()` true; `isCompletedExceptionally()` true.
-- Future đã thành công trước đó **không chuyển sang canceled** chỉ vì bạn gọi `cancel` muộn.
-- Các dependent `CompletableFuture` **chưa hoàn tất** thường được hoàn thành exceptionally với `CompletionException` có cause `CancellationException`.
-- Lời gọi `complete(value)` **sau khi cancel thắng** không thể thay thế kết quả đã chốt, và trả false.
-- Nhiều thread có thể gọi `complete`, `completeExceptionally`, `cancel` cùng lúc; chỉ một trạng thái thắng đầu tiên ở future chưa hoàn thành (trừ các API sửa trạng thái đặc biệt như `obtrudeValue` vốn không dùng trong luồng bình thường).
+- `mayInterruptIfRunning` **has no effect** in the standard `CompletableFuture` implementation; interrupts are not used to control processing.
+- In terms of result state, `cancel` is equivalent to `completeExceptionally(new CancellationException())`.
+- `isCancelled()` becomes true; `isDone()` is true; `isCompletedExceptionally()` is true.
+- A future that already succeeded **does not become cancelled** just because `cancel` is called late.
+- **Incomplete** dependent `CompletableFuture` stages typically complete exceptionally with `CompletionException` wrapping `CancellationException`.
+- Calling `complete(value)` **after cancellation wins** cannot replace the locked-in result and returns false.
+- Multiple threads may call `complete`, `completeExceptionally`, and `cancel` concurrently; only the first state wins on an incomplete future (aside from special state-forcing APIs like `obtrudeValue` not used in normal flows).
 
 ```java
 CompletableFuture<Integer> f = new CompletableFuture<>();
@@ -88,39 +88,39 @@ System.out.println(f.isCompletedExceptionally()); // true
 System.out.println(f.complete(42));            // false
 ```
 
-Đây là **đoạn minh họa trong phương thức**, không có worker phía dưới. Nó chứng minh trạng thái future, **không chứng minh một thread nào nhận interrupt**.
+This is an **in-method illustrative snippet** with no underlying worker. It demonstrates future state, **not any thread receiving an interrupt**.
 
-### `cancel(true)` và `cancel(false)` trên CompletableFuture
+### `cancel(true)` vs. `cancel(false)` on CompletableFuture
 
-Với `CompletableFuture` chuẩn, **hai giá trị boolean không khác nhau về khả năng ngắt computation**. Tham số tồn tại vì lớp triển khai interface `Future`; JavaDoc nói rõ giá trị này không có hiệu lực ở implementation này.
+For standard `CompletableFuture`, **the two boolean values do not differ in ability to interrupt computation**. The parameter exists because the class implements `Future`; the Javadoc explicitly states the value has no effect in this implementation.
 
-**Không diễn giải rằng gọi `cancel(true)` sẽ tự động hủy request HTTP/DB nếu bạn chỉ nhận về một CompletableFuture từ `supplyAsync`.** Nếu API provider có contract hủy đặc biệt (chẳng hạn HttpClient mặc định), đánh giá riêng trường hợp đó: xem phần I/O phía dưới.
+**Do not interpret calling `cancel(true)` as automatically cancelling an HTTP/DB request if you merely obtained a `CompletableFuture` from `supplyAsync`.** If an API provider defines a special cancellation contract (such as the default `HttpClient`), evaluate that case specifically: see the I/O section below.
 
-## 4. Những trạng thái và exception cần phân biệt
+## 4. States and Exceptions to Distinguish
 
-`CompletableFuture` thường có các trạng thái quan sát:
+`CompletableFuture` typically presents these observable states:
 
-| Trạng thái | `isDone()` | `isCancelled()` | `isCompletedExceptionally()` | `join()` |
+| State | `isDone()` | `isCancelled()` | `isCompletedExceptionally()` | `join()` |
 | --- | --- | --- | --- | --- |
-| Chưa hoàn thành | false | false | false | Chờ |
-| Hoàn thành bình thường | true | false | false | Trả giá trị |
-| Hoàn thành với exception thường | true | false | true | Thường ném `CompletionException` |
-| Bị hủy trực tiếp | true | true | true | Ném `CancellationException` |
-| Stage phụ thuộc lỗi do cha bị hủy | true | **thường false** | true | `CompletionException` với cause `CancellationException` |
+| Incomplete | false | false | false | Waits |
+| Completed normally | true | false | false | Returns value |
+| Completed with normal exception | true | false | true | Typically throws `CompletionException` |
+| Directly cancelled | true | true | true | Throws `CancellationException` |
+| Dependent stage failed due to cancelled parent | true | **usually false** | true | `CompletionException` with cause `CancellationException` |
 
-Bảng cuối mô tả một chuỗi `thenApply` thông thường: stage dependent được **hoàn thành exceptionally do propagation**, không nhất thiết bị gọi `cancel` trực tiếp. Mức độ bọc cause có thể khác nếu có các stage xử lý lỗi/custom implementation; đừng đoán bằng class exception ở mọi tầng mà không kiểm tra.
+The last row describes a typical `thenApply` chain: the dependent stage **completed exceptionally by propagation**, not necessarily by direct `cancel`. Cause wrapping depth can vary with error-handling stages or custom implementations; do not guess exception classes across layers without verifying.
 
-**`get()` và `join()` khác nhau:**
-- `get()` khai báo `InterruptedException`/`ExecutionException` (checked), và có thể ném `CancellationException` nếu future bị hủy.
-- `join()` không buộc caller xử lý checked exception; khi stage thất bại thường ném `CompletionException`, còn direct cancel có thể ném `CancellationException`.
-- `get(timeout, unit)` giới hạn **thời gian chờ của caller**, không tự phát lệnh cancel tác vụ.
-- `CancellationException` không có nghĩa là ứng dụng đã dừng hết side effect.
+**`get()` and `join()` differ:**
+- `get()` declares checked `InterruptedException`/`ExecutionException`, and can throw `CancellationException` if cancelled.
+- `join()` does not force callers to handle checked exceptions; on stage failure it typically throws `CompletionException`, whereas direct cancellation can throw `CancellationException`.
+- `get(timeout, unit)` limits **caller wait time**, without issuing task cancellation.
+- `CancellationException` does not mean the application stopped all side effects.
 
-Khi xử lý lỗi, giữ nguyên ngữ nghĩa “người dùng chủ động hủy” và “tác vụ thất bại do bug/network” nếu domain cần phân biệt, thay vì catch `RuntimeException` chung rồi coi tất cả là timeout.
+In error handling, preserve the distinction between "user intentionally cancelled" and "task failed due to bug/network" when the domain cares, instead of catching generic `RuntimeException` and treating everything as a timeout.
 
-## 5. Hủy future nguồn làm gì với dependent stages?
+## 5. What Does Cancelling a Source Future Do to Dependent Stages?
 
-Một pipeline:
+A pipeline:
 
 ```java
 CompletableFuture<Integer> source =
@@ -134,22 +134,22 @@ CompletableFuture<String> recovered =
                 error == null ? "success" : "fallback");
 ```
 
-Đoạn minh họa bên trong phương thức, chưa có executor/worker. Nếu `source.cancel(true)` thắng trước khi source hoàn thành:
-- `source` chuyển sang trạng thái hủy.
-- `mapped` không chạy lambda “`v * 2`” vì source không thành công; `mapped` thường hoàn thành exceptionally với `CompletionException` có cause `CancellationException`.
-- `recovered` chạy `handle` vì handle nhận cả result/error; nó có thể **chuyển cancellation thành fallback** tùy logic.
-- `mapped.isCancelled()` **không nhất thiết true**, vì nó chỉ nhận lỗi phụ thuộc, không bị hủy trực tiếp.
-- Không có cuộc gọi interrupt nào được thực hiện chỉ vì propagation nói trên.
+An in-method illustrative snippet, with no executor/worker yet. If `source.cancel(true)` wins before `source` completes:
+- `source` transitions to cancelled state.
+- `mapped` does not run the "`v * 2`" lambda because `source` did not succeed; `mapped` typically completes exceptionally with `CompletionException` wrapping `CancellationException`.
+- `recovered` runs `handle` because `handle` accepts both result and error; it may **convert cancellation into a fallback** depending on logic.
+- `mapped.isCancelled()` is **not necessarily true**, because it only received a dependent failure rather than direct cancellation.
+- No interrupt call is made solely because of that propagation.
 
-### Lan truyền trạng thái ≠ lan truyền yêu cầu ngắt
+### State Propagation ≠ Interruption Propagation
 
-Từ “propagation” rất dễ gây hiểu nhầm. JavaDoc nói dependent futures chưa hoàn tất sẽ nhận **exceptional completion**. Nó **không nói** tất cả tác vụ nền đang chạy trong pipeline đều bị dừng, hay API I/O tự nhận một `cancel` tương ứng.
+The word "propagation" is easily misunderstood. The Javadoc states incomplete dependent futures receive **exceptional completion**. It **does not say** all running background tasks in the pipeline are stopped, nor that I/O APIs automatically receive a matching `cancel`.
 
-Nếu pipeline có một stage đã bắt đầu chạy, việc upstream hoàn thành exceptionally **không hoàn tác công việc đã chạy**, không đảo ngược thao tác ghi database và không bảo đảm hủy request phía ngoài process.
+If a pipeline stage has already started running, upstream completing exceptionally **does not undo work already done**, reverse database writes, or guarantee cancelling out-of-process requests.
 
-## 6. Chương trình Java: cancel cha, trạng thái con và `handle`
+## 6. Java Program: Cancelling Parent, Child State, and `handle`
 
-Tạo tệp `CancellationGraphDemo.java`:
+Create `CancellationGraphDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -220,14 +220,14 @@ public class CancellationGraphDemo {
 }
 ```
 
-Chạy trên JDK 17+:
+Run on JDK 17+:
 
 ```bash
 javac -encoding UTF-8 CancellationGraphDemo.java
 java CancellationGraphDemo
 ```
 
-Đầu ra đã kiểm thử:
+Verified output:
 
 ```text
 cancel returned = true
@@ -245,13 +245,13 @@ cancel completed = false
 completed value = 9
 ```
 
-Đây là chương trình deterministic vì `root` chỉ được hoàn thành **sau khi các dependent được đăng ký**. `mapped.isCancelled() == false` không có nghĩa stage đó thành công: nó **hoàn thành exceptionally**, như dòng tiếp theo cho thấy.
+This program is deterministic because `root` is completed **only after dependents are registered**. `mapped.isCancelled() == false` does not mean that stage succeeded: it **completed exceptionally**, as the next line shows.
 
-`handle recovery = fallback` còn nhắc rằng **bắt cancellation rồi trả fallback là lựa chọn nghiệp vụ**, không phải lúc nào cũng đúng. Nếu người dùng hủy một đơn hàng, âm thầm biến trạng thái thành “đã xử lý mặc định” có thể sai ý nghĩa.
+`handle recovery = fallback` also serves as a reminder that **catching cancellation and returning a fallback is a business choice**, not always appropriate. If a user cancels an order, silently turning its status into "processed by default" can violate intent.
 
-## 7. Hủy stage con có tự hủy cha không?
+## 7. Does Cancelling a Child Stage Automatically Cancel the Parent?
 
-**Không có quy tắc lan truyền ngược mặc định cho đồ thị `CompletableFuture` thuần.** Nếu bạn tạo:
+**There is no default backward propagation rule in plain `CompletableFuture` graphs.** If you write:
 
 ```java
 CompletableFuture<Integer> parent =
@@ -260,28 +260,28 @@ CompletableFuture<Integer> child =
         parent.thenApply(x -> x + 1);
 ```
 
-sau đó gọi `child.cancel(true)`, điều này chỉ giải quyết **kết quả của child**. `parent` có thể vẫn đang đợi I/O, giữ kết nối hoặc tiếp tục tính toán; các dependent khác của parent không tự chuyển sang cancelled chỉ vì một child bị hủy.
+and then call `child.cancel(true)`, that resolves only **child's result**. `parent` may keep waiting on I/O, holding connections, or computing; other dependents of `parent` do not automatically switch to cancelled just because one child was cancelled.
 
-Một lý do thiết kế: **parent có thể có nhiều consumer**. Hủy một branch không thể mặc nhiên hủy shared source mà các branch khác vẫn cần.
+A design reason: **a parent can have multiple consumers**. Cancelling one branch cannot blindly cancel a shared source that other branches still need.
 
-Sơ đồ:
+Diagram:
 
 ```text
              ┌── child A  ← cancel(A)
 source ──────┤
-             └── child B  ← vẫn cần source
+             └── child B  ← still needs source
 
 cancel(child A)
   ≠ cancel(source)
   ≠ cancel(child B)
-  ≠ interrupt(worker của source)
+  ≠ interrupt(source worker)
 ```
 
-Nếu ứng dụng muốn “khi tất cả consumer hủy thì dừng shared computation”, phải **thiết kế ownership/reference counting/cancellation token** riêng. `CompletableFuture` không tự giải bài toán này chỉ vì có phương thức `cancel`.
+If an application wants "stop shared computation when all consumers cancel", it must **design explicit ownership, reference counting, or cancellation tokens**. `CompletableFuture` does not solve that merely by having a `cancel` method.
 
-## 8. `thenCompose`: hủy future ngoài không đồng nghĩa hủy inner future
+## 8. `thenCompose`: Cancelling the Outer Future Does Not Mean Cancelling the Inner Future
 
-`thenCompose` làm phẳng một future bên trong:
+`thenCompose` flattens an inner future:
 
 ```java
 CompletableFuture<Integer> inner =
@@ -292,15 +292,15 @@ CompletableFuture<Integer> outer =
                 .thenCompose(v -> inner);
 ```
 
-`outer` là stage đại diện kết quả `inner` trong pipeline. Nhưng việc gọi `outer.cancel(true)` **không phải một hợp đồng tự động gọi `inner.cancel(true)`**.
+`outer` represents `inner`'s result in the pipeline. However, calling `outer.cancel(true)` **is not a contract that automatically calls `inner.cancel(true)`**.
 
-Tương tự, cancel một stage của pipeline không mặc nhiên đi ngược về mọi nguồn ở phía trên. Nếu inner I/O có handle hủy riêng, ứng dụng cần giữ handle và gọi nó có chủ đích tại ranh giới ownership phù hợp.
+Similarly, cancelling one pipeline stage does not walk backward to every upstream source by default. If inner I/O has its own cancel handle, the application must retain that handle and invoke it intentionally at the right ownership boundary.
 
-Một số thư viện trả về CompletableFuture subclass có override/cancellation hook đặc biệt; **không suy ra từ những implementation đó thành quy tắc của CompletableFuture chuẩn**.
+Some libraries return `CompletableFuture` subclasses with special cancellation overrides/hooks; **do not generalize those library behaviors into rules of standard `CompletableFuture`**.
 
-## 9. Chương trình Java: cancel child, sibling và composed result
+## 9. Java Program: Cancelling Child, Sibling, and Composed Result
 
-Tạo `ChildCancellationDemo.java`:
+Create `ChildCancellationDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -369,11 +369,11 @@ inner complete = true
 composed remains cancelled = true
 ```
 
-Kết quả chứng minh **hai chiều lan truyền khác nhau**: cancel một child không hủy parent/sibling; cancel stage đã flatten bằng thenCompose không tự hủy `inner`. Điều này quan trọng nếu `inner` chứa request mạng dài: **đã hủy màn hình chờ** không có nghĩa request thật đã dừng.
+The output proves **two asymmetric propagation directions**: cancelling a child does not cancel parent or sibling; cancelling a stage flattened via `thenCompose` does not auto-cancel `inner`. This matters if `inner` holds a long network request: **cancelling the loading screen** does not mean the real request stopped.
 
-## 10. `supplyAsync(...)` không biến `CompletableFuture` thành `FutureTask`
+## 10. `supplyAsync(...)` Does Not Turn `CompletableFuture` Into `FutureTask`
 
-Ví dụ:
+Example:
 
 ```java
 ExecutorService worker =
@@ -384,20 +384,20 @@ CompletableFuture<String> cf =
                 () -> blockingCall(), worker);
 ```
 
-Đây là đoạn minh họa có `blockingCall()` thuộc ứng dụng và ownership của `worker`. `supplyAsync` gửi Supplier tới Executor và trả future, nhưng **future trả về không phải trực tiếp handle `FutureTask` của `ExecutorService.submit`**.
+This is an illustrative snippet with an application-defined `blockingCall()` and owned `worker`. `supplyAsync` submits the Supplier to the Executor and returns a future, yet **the returned future is not a direct `FutureTask` handle from `ExecutorService.submit`**.
 
-Nếu gọi `cf.cancel(true)`:
-- `cf` có thể đổi ngay sang trạng thái canceled.
-- Một Supplier đã chạy có thể **tiếp tục thực thi**.
-- `cancel(true)` trên CompletableFuture thuần **không được thiết kế để gọi `Thread.interrupt()`** trên worker đó.
-- Nếu Supplier sau đó tính ra kết quả, nó có thể **không ghi đè được** trạng thái canceled của CompletableFuture.
-- Side effect của Supplier (ghi file, DB, HTTP request, gửi message) **không tự bị rollback**.
+If you call `cf.cancel(true)`:
+- `cf` immediately transitions to cancelled state.
+- An already-running Supplier can **continue executing**.
+- `cancel(true)` on plain `CompletableFuture` **is not designed to call `Thread.interrupt()`** on that worker.
+- If the Supplier later finishes computing a result, it **cannot overwrite** `CompletableFuture`'s cancelled state.
+- Side effects of the Supplier (file writes, DB writes, HTTP requests, sent messages) **are not automatically rolled back**.
 
-Trong một vài tình huống task chưa bắt đầu và future đã được hoàn thành/cancel, implementation có thể bỏ qua chạy body; tuy vậy **không dùng khả năng tối ưu đó làm cam kết rằng underlying task sẽ không bao giờ khởi động hoặc dừng trong mọi race**. Thiết kế an toàn phải có cơ chế hủy của chính tác vụ.
+In some cases where a task has not started yet and the future is already completed/cancelled, the implementation may skip running the task body; however, **do not treat that optimization as a guarantee that the underlying task never starts or stops in every race**. Safe designs require the task's own cancellation mechanism.
 
-## 11. Chương trình Java: cancel CompletableFuture nhưng worker vẫn đợi
+## 11. Java Program: Cancelling CompletableFuture While the Worker Keeps Waiting
 
-Tạo `CancelDoesNotInterruptDemo.java`:
+Create `CancelDoesNotInterruptDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -480,35 +480,35 @@ worker observed interrupt = false
 cf join = CancellationException
 ```
 
-Chương trình dùng `CountDownLatch` để biết chắc Supplier **đã bắt đầu** trước khi gọi `cancel`. Vì vậy kết quả không phụ thuộc vào việc task được lên lịch sớm/muộn. `cancel(true)` khiến kết quả future bị hủy, nhưng worker vẫn ở `release.await()` cho tới khi main chủ động mở latch; nó **không thấy interrupt do `cf.cancel`**.
+The program uses `CountDownLatch` to be certain the Supplier **has started** before calling `cancel`. Thus output does not depend on early/late task scheduling. `cancel(true)` cancels the future's result, yet the worker stays at `release.await()` until `main` explicitly releases the latch; it **never sees an interrupt from `cf.cancel`**.
 
-`finally` mở latch và `shutdownNow` chỉ nhằm cleanup đề phòng test thất bại. Lời gọi shutdownNow ở cuối **khác** với `cf.cancel(true)`; không lấy nó làm bằng chứng rằng CF hỗ trợ interrupt.
+`finally` releasing the latch and calling `shutdownNow` is only cleanup in case the test fails. The `shutdownNow` at the end is **separate** from `cf.cancel(true)`; do not cite it as evidence that `CompletableFuture` supports interruption.
 
-## 12. `Future` từ `ExecutorService.submit` có thể yêu cầu interrupt
+## 12. `Future` from `ExecutorService.submit` Can Request Interruption
 
-Đối lập với `CompletableFuture.supplyAsync`, khi dùng:
+In contrast to `CompletableFuture.supplyAsync`, when using:
 
 ```java
 Future<String> task =
         executor.submit(() -> doBlockingWork());
 ```
 
-thì `Future` thông thường do `ExecutorService.submit` trả về có handle quản lý một Runnable/Callable được đưa vào executor (thường là `FutureTask` hoặc task tương đương).
+the standard `Future` returned by `ExecutorService.submit` holds a handle managing the submitted `Runnable`/`Callable` (typically a `FutureTask` or equivalent).
 
-Theo contract `Future.cancel(boolean)`:
-- Nếu chưa bắt đầu, yêu cầu hủy thành công có thể **ngăn task được chạy**.
-- Nếu đã bắt đầu, `cancel(true)` **cố gắng interrupt** thread chạy task khi implementation biết thread ấy.
-- `cancel(false)` yêu cầu hủy **kết quả/khả năng tiếp tục** nhưng **không yêu cầu interrupt running thread**; task đã bắt đầu có thể vẫn chạy.
-- Có thể có race giữa task completion và cancellation.
-- Dù interrupt được gửi thành công, **không có bảo đảm task lập tức dừng**: code có thể bỏ qua interrupted status, bị chặn trong API không đáp ứng interruption hoặc đang ở đoạn native/blocking đặc biệt.
+Per the `Future.cancel(boolean)` contract:
+- If not yet started, successful cancellation may **prevent the task from running**.
+- If already started, `cancel(true)` **attempts to interrupt** the thread running the task when the implementation knows that thread.
+- `cancel(false)` requests cancelling **the result/continuation** without **requesting interruption of the running thread**; an already-started task may keep running.
+- Races can occur between task completion and cancellation.
+- Even when an interrupt is delivered successfully, **there is no guarantee the task stops immediately**: code may ignore interrupted status, be blocked in a non-interruptible API, or be inside special native/blocking code.
 
-`Future.cancel(true)` **không phải** `Thread.stop()` và không thực hiện rollback. Nó là một nỗ lực hợp tác với code và API chặn tương thích interruption.
+`Future.cancel(true)` is **not** `Thread.stop()` and does not perform rollbacks. It is a cooperative request with interruption-aware code and blocking APIs.
 
-Lưu ý khi một task được cancel, `Future.get()` sẽ ném `CancellationException` thay vì trả giá trị Callable ngay cả khi worker vẫn đang trong quá trình kết thúc/cleanup.
+Note that once a task is cancelled, `Future.get()` throws `CancellationException` instead of returning the `Callable`'s value even while the worker is still finishing or cleaning up.
 
-## 13. Chương trình Java: `submit`, `cancel(true)` và interrupt quan sát được
+## 13. Java Program: `submit`, `cancel(true)`, and Observable Interruption
 
-Tạo `SubmittedFutureInterruptDemo.java`:
+Create `SubmittedFutureInterruptDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -580,20 +580,20 @@ submit cancelled = true
 submit get = CancellationException
 ```
 
-Đây là một **ví dụ có chủ đích dùng một blocking operation biết interruption** (`CountDownLatch.await()`) để minh họa khả năng `cancel(true)` trên Future do submit trả về. Sau khi main chắc chắn task đã bắt đầu, `cancel(true)` yêu cầu interrupt; worker bắt `InterruptedException` và báo vào latch `observed`.
+This example **deliberately uses an interrupt-aware blocking operation** (`CountDownLatch.await()`) to illustrate `cancel(true)` on a `Future` returned by `submit`. Once `main` confirms the task started, `cancel(true)` requests interruption; the worker catches `InterruptedException` and signals the `observed` latch.
 
-Với một Callable tùy ý như phép tính CPU không kiểm tra interrupt, hoặc thao tác I/O không có cơ chế ngắt rõ, **không thể lấy stdout này làm cam kết mọi task luôn dừng khi bị cancel**.
+For an arbitrary `Callable` such as a CPU loop that never checks interrupts, or I/O without clear interruption support, **you cannot cite this stdout as a promise that every task stops on cancel**.
 
-## 14. Interruption là tín hiệu hợp tác, không phải hủy cưỡng chế
+## 14. Interruption Is a Cooperative Signal, Not Forced Termination
 
-`Thread.interrupt()` chủ yếu là cơ chế **đặt cờ interrupted** và khiến một số thao tác chặn đáp ứng bằng `InterruptedException`. Ví dụ:
+`Thread.interrupt()` is primarily a mechanism to **set the interrupted flag** and cause certain blocking operations to respond with `InterruptedException`. Examples:
 - `Thread.sleep(...)`.
 - `Object.wait(...)`.
 - `CountDownLatch.await(...)`.
 - `BlockingQueue.put/take(...)`.
-- Nhiều thao tác lock/wait của java.util.concurrent.
+- Many `java.util.concurrent` lock/wait operations.
 
-Tác vụ CPU chạy vòng lặp cần **chủ động kiểm tra**:
+CPU-bound loops must **actively check**:
 
 ```java
 while (!Thread.currentThread().isInterrupted()) {
@@ -601,46 +601,46 @@ while (!Thread.currentThread().isInterrupted()) {
 }
 ```
 
-Đây là đoạn minh họa có `doSmallUnitOfWork()` do ứng dụng cung cấp; **không chạy vòng lặp không điều kiện dừng** trên main. Cần thiết kế điểm check, cleanup và trả trạng thái/cancellation hợp lệ.
+This is an illustrative snippet with an application-supplied `doSmallUnitOfWork()`; **do not run an unconditional loop** on `main`. Design checkpoints, cleanup, and valid status/cancellation return handling.
 
-Hai API dễ bị nhầm:
-- `Thread.currentThread().isInterrupted()` kiểm tra trạng thái mà **không xóa cờ**.
-- `Thread.interrupted()` (static) đọc và **xóa cờ** của thread hiện tại.
+Two easily confused APIs:
+- `Thread.currentThread().isInterrupted()` checks the status **without clearing the flag**.
+- `Thread.interrupted()` (static) reads and **clears** the current thread's flag.
 
-Khi bắt `InterruptedException` mà method không khai báo ném tiếp, thường nên khôi phục trạng thái:
+When catching `InterruptedException` in a method that cannot declare throwing it further, usually restore the status:
 
 ```java
 try {
     queue.take();
 } catch (InterruptedException ex) {
     Thread.currentThread().interrupt();
-    // Thoát/cancel hoặc trả trạng thái đúng.
+    // Exit/cancel or return appropriate status.
 }
 ```
 
-Đây là đoạn trong phương thức với `queue` được cung cấp. **Không chỉ khôi phục flag rồi tiếp tục vòng lặp vô tận**; thread vẫn phải rời đi hoặc có policy rõ. Nếu có thể, cho phép exception đi ngược lên boundary biết cách xử lý cũng là phương án tốt.
+This is an in-method snippet with `queue` supplied. **Do not just restore the flag and keep looping endlessly**; the thread must still exit or follow an explicit policy. When possible, letting the exception propagate upward to a boundary that knows how to handle it is also good practice.
 
-Không tự gọi interrupt tùy ý lên thread thuộc thread pool dùng chung nếu không sở hữu tác vụ: cờ interrupt/cleanup có thể tác động đến công việc khác hoặc vòng đời worker tùy implementation.
+Never arbitrarily call `interrupt` on threads belonging to a shared thread pool you do not own: the interrupt flag/cleanup can disrupt other work or worker lifecycle depending on the implementation.
 
-## 15. Cooperative cancellation: token độc lập với trạng thái Future
+## 15. Cooperative Cancellation: A Token Independent of Future State
 
-Một cơ chế rõ ràng cho tác vụ dài là **cancellation token**:
+A clean mechanism for long tasks is a **cancellation token**:
 
-- `AtomicBoolean cancelled` hoặc một primitive thread-safe lưu ý định hủy.
-- Worker kiểm tra token tại những điểm hợp lý giữa các bước.
-- Nếu worker đang đợi API blocking có hỗ trợ interrupt, handle task có thể gửi interrupt để worker thức dậy.
-- Với I/O/remote task, dùng API hủy của provider, timeout hoặc đóng resource theo hợp đồng.
-- Worker chủ động dọn tài nguyên trong `finally` và rời đi.
+- `AtomicBoolean cancelled` or a thread-safe primitive recording cancellation intent.
+- The worker checks the token at sensible checkpoints between steps.
+- If the worker is waiting on an interrupt-supporting blocking API, a task handle can send an interrupt to wake it up.
+- For I/O/remote tasks, use the provider's cancellation API, timeouts, or close resources per contract.
+- The worker proactively cleans up resources in `finally` and exits.
 
-Token **không tự stop** task: nếu worker không đọc token, thay đổi `AtomicBoolean` cũng không làm gì. Token giúp hủy **hợp tác**, chứ không thay thế interrupt ở thao tác chặn dài.
+A token **does not stop a task by itself**: if the worker never reads the token, toggling `AtomicBoolean` does nothing. Tokens enable **cooperative** cancellation, while not replacing interrupts during long blocking waits.
 
-Khi sử dụng token chung cho nhiều worker, chú ý ownership: hủy một branch không nên thay đổi token của một nguồn **được chia sẻ với các consumer khác**, trừ khi toàn bộ nhóm đã đồng ý dừng.
+When sharing a token across multiple workers, mind ownership: cancelling one branch must not flip a token for a source **shared with other consumers**, unless the entire group agrees to stop.
 
-`AtomicBoolean` cho phép nhiều thread quan sát cờ một cách thread-safe. Một biến `boolean` thông thường không có đồng bộ hóa phù hợp có thể không bảo đảm visibility theo Java Memory Model.
+`AtomicBoolean` lets multiple threads observe the flag safely. A plain `boolean` without proper synchronization may lack visibility under the Java Memory Model.
 
-## 16. Chương trình Java: token hủy tại checkpoint xác định
+## 16. Java Program: Cancellation Token at a Deterministic Checkpoint
 
-Tạo `CooperativeTokenDemo.java`:
+Create `CooperativeTokenDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -715,32 +715,32 @@ token cancelled = true
 worker result = stopped cooperatively
 ```
 
-Ở đây **không gọi `task.cancel(...)`**. Worker nhận tín hiệu bằng token và trả về một chuỗi kết quả mang nghĩa “đã dừng hợp tác”. Vì vậy `Future.get()` **có thể trả kết quả bình thường**, khác với `FutureTask` bị cancel thật sự (khi ấy `get()` ném CancellationException).
+Here **`task.cancel(...)` is not called**. The worker receives the signal via the token and returns a result string meaning "stopped cooperatively". Hence `Future.get()` **returns normally**, unlike a genuinely cancelled `FutureTask` (where `get()` throws `CancellationException`).
 
-Bài học: **tín hiệu dừng tác vụ, trạng thái future và cách API trả kết quả là các quyết định riêng**. Trong ứng dụng production, bạn có thể chọn chuẩn hóa thành `CancellationException`/result enum thay cho chuỗi mô tả, nhưng phải nhất quán và có test.
+Lesson: **the stop signal to a task, the future's state, and how the API reports results are separate decisions**. In production, you might standardize on `CancellationException` or a result enum rather than a descriptive string, as long as it is consistent and tested.
 
-## 17. `allOf` và `anyOf` không tự dừng các nguồn
+## 17. `allOf` and `anyOf` Do Not Automatically Stop Sources
 
-Hai combinator của `CompletableFuture`:
+Two `CompletableFuture` combinators:
 
 `CompletableFuture.allOf(a, b)`:
-- Trả một `CompletableFuture<Void>` hoàn thành khi **tất cả** nguồn được hoàn tất.
-- Nếu một nguồn lỗi, aggregate hoàn thành exceptionally theo hợp đồng của API.
-- Hủy **aggregate** không mang ý nghĩa tự gọi `cancel` trên từng `a` và `b` trong CompletableFuture chuẩn.
-- Nếu muốn **fail-fast và cancel phần còn lại**, cần thiết kế cơ chế riêng; `allOf` không phải một scope tự hủy mọi task.
+- Returns a `CompletableFuture<Void>` that completes once **all** sources complete.
+- If a source fails, the aggregate completes exceptionally per the API contract.
+- Cancelling the **aggregate** does not automatically call `cancel` on `a` and `b` in standard `CompletableFuture`.
+- If you want **fail-fast and cancelling the rest**, design a dedicated mechanism; `allOf` is not an auto-cancelling task scope.
 
 `CompletableFuture.anyOf(a, b)`:
-- Hoàn thành khi **một** trong các nguồn hoàn thành, với kết quả/error của nguồn đó.
-- **Không tự dừng tác vụ thua cuộc** khi đã có một nguồn thắng.
-- Hủy aggregate cũng không đồng nghĩa gửi interrupt tới tất cả nguồn.
+- Completes when **one** source completes, with that source's result/error.
+- **Does not automatically stop the losing task** once a winner finishes.
+- Cancelling the aggregate does not mean sending interrupts to all sources either.
 
-Đặc biệt, **“race first result” và “race then cancel losers” là hai yêu cầu khác nhau**. Nếu task thua cuộc có side effect, bạn phải cân nhắc hủy nó có đúng hay không, và kể cả gọi cancel cũng không bảo đảm side effect chưa xảy ra.
+Specifically, **"race for the first result" and "race then cancel losers" are two distinct requirements**. If a losing task has side effects, evaluate whether cancelling it is even safe, and remember calling cancel never guarantees side effects have not already happened.
 
-Với các future đến từ nhiều thư viện khác nhau, chỉ có thể quyết định chính sách hủy khi bạn sở hữu/biết rõ cancellation handle của từng nguồn.
+With futures from multiple libraries, you can only enforce a cancellation policy when you own or know the cancellation handle of each source.
 
-## 18. Chương trình Java: hủy aggregate và để nguồn chạy tiếp
+## 18. Java Program: Cancelling Aggregate While Letting Sources Continue
 
-Tạo `AggregateCancellationDemo.java`:
+Create `AggregateCancellationDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -804,42 +804,42 @@ loser still incomplete = true
 loser complete = true
 ```
 
-Mẫu dùng các CompletableFuture chưa hoàn thành để kiểm soát thứ tự một cách chính xác, không phụ thuộc thread scheduling. `all.cancel(true)` **không làm `a`/`b` bị canceled**. Khi `any` đã có kết quả từ `left`, `right` vẫn pending và có thể hoàn thành sau đó.
+The pattern uses incomplete `CompletableFuture`s to control ordering precisely without thread scheduling dependencies. `all.cancel(true)` **does not cancel `a` or `b`**. Once `any` has `left`'s result, `right` stays pending and can complete afterward.
 
-Nếu đây là hai HTTP request chạy thật, **tác vụ thua cuộc có thể còn sử dụng mạng/server** dù aggregate đã có kết quả. Khi cần cancel losers, phải giữ từng request handle và xử lý riêng.
+If these were two real HTTP requests, **the losing task could still be consuming network/server resources** even after the aggregate got its result. When losers must be cancelled, retain each request handle and cancel individually.
 
-## 19. Timeout có ít nhất ba nghĩa khác nhau
+## 19. Timeout Has at Least Three Different Meanings
 
-Trong Java, “timeout” không phải lúc nào cũng hủy tác vụ.
+In Java, "timeout" does not always cancel the task.
 
-| API | Điều xảy ra khi hết hạn | Tự dừng underlying work? |
+| API | What happens on expiration | Auto-stops underlying work? |
 | --- | --- | --- |
-| `future.get(timeout, unit)` | Caller ngừng **chờ** và nhận `TimeoutException` | **Không** |
-| `cf.orTimeout(timeout, unit)` (Java 9+) | **Chính `cf`** hoàn thành exceptionally bằng TimeoutException nếu chưa xong | **Không mặc định** |
-| `cf.completeOnTimeout(value, timeout, unit)` (Java 9+) | **Chính `cf`** hoàn thành bình thường bằng fallback | **Không mặc định** |
-| Timeout của HTTP client/driver | Phụ thuộc thư viện: có thể yêu cầu dừng I/O/đóng stream | Đọc contract cụ thể |
-| `Future.cancel(true)` | Yêu cầu hủy task, có thể interrupt | Nỗ lực, **không chắc chắn** |
-| Deadline nghiệp vụ end-to-end | Quy tắc hết hạn của cả request/transaction | Phải áp dụng ở mọi layer thích hợp |
+| `future.get(timeout, unit)` | Caller stops **waiting** and gets `TimeoutException` | **No** |
+| `cf.orTimeout(timeout, unit)` (Java 9+) | **`cf` itself** completes exceptionally with `TimeoutException` if incomplete | **Not by default** |
+| `cf.completeOnTimeout(value, timeout, unit)` (Java 9+) | **`cf` itself** completes normally with fallback | **Not by default** |
+| HTTP client/driver timeout | Library-dependent: may request stopping I/O / closing stream | Read the specific contract |
+| `Future.cancel(true)` | Requests task cancellation, may interrupt | Best effort, **not guaranteed** |
+| End-to-end business deadline | Expiration rule for the entire request/transaction | Must be enforced at every appropriate layer |
 
-Hai method `orTimeout` và `completeOnTimeout` **trả về chính receiver CompletableFuture**, không tạo ra một future timeout độc lập theo kiểu `thenApply`. Vì vậy chúng có thể ảnh hưởng tới **tất cả consumer** đang quan sát cùng một source future.
+Both `orTimeout` and `completeOnTimeout` **return the receiver `CompletableFuture` itself**, without creating an independent timeout future like `thenApply` does. Thus they can affect **every consumer** observing the same shared source future.
 
-Ví dụ:
+Example:
 
 ```java
 CompletableFuture<String> shared = fetchAsync();
 
-// Đây là cùng một future. Timeout có thể áp đặt lên mọi consumer.
+// This is the same future. Timeout can affect every consumer.
 CompletableFuture<String> timed =
         shared.orTimeout(500, TimeUnit.MILLISECONDS);
 ```
 
-Đoạn minh họa trong phương thức có `fetchAsync()` và import `java.util.concurrent.*`. Nếu `shared` được nhiều consumer dùng, việc một consumer gọi `orTimeout` lên shared future có thể làm các consumer còn lại cũng thấy TimeoutException. Nếu cần timeout riêng cho từng view, thiết kế wrapper stage độc lập và policy rõ ràng, không mutate source chung.
+In-method snippet with `fetchAsync()` and `import java.util.concurrent.*`. If `shared` is used by multiple consumers, one consumer calling `orTimeout` on the shared future can cause other consumers to see `TimeoutException`. If per-view timeouts are needed, design independent wrapper stages and clear policies instead of mutating the shared source.
 
-**Timeout result, cancellation và resource cleanup phải phối hợp**: sau khi caller nhận TimeoutException, request HTTP/DB underlying có thể vẫn chạy nếu không có cơ chế hủy phù hợp.
+**Timeout results, cancellation, and resource cleanup must work together**: after a caller receives `TimeoutException`, underlying HTTP/DB requests can still keep running unless an appropriate cancellation mechanism exists.
 
-## 20. Chương trình Java: `orTimeout` không interrupt Supplier đang chạy
+## 20. Java Program: `orTimeout` Does Not Interrupt a Running Supplier
 
-Tạo `TimeoutNoStopDemo.java`:
+Create `TimeoutNoStopDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -930,124 +930,124 @@ worker saw interrupt = false
 future exceptional after worker finish = true
 ```
 
-Chương trình dùng timeout **0 milliseconds** để chủ động chuyển trạng thái ngay sau khi worker đã bắt đầu. Nó không phụ thuộc vào thời gian ngủ hoặc tải scheduler. `cf.orTimeout(...)` cho TimeoutException, nhưng worker vẫn **đang chờ latch** cho đến khi chúng ta gọi `release.countDown()`.
+The program uses a **0-millisecond** timeout to explicitly trigger state transition immediately after the worker starts. It does not depend on sleep timing or scheduler load. `cf.orTimeout(...)` yields `TimeoutException`, while the worker stays **waiting on the latch** until we call `release.countDown()`.
 
-Đây là ví dụ rõ rằng **timeout trạng thái future không tự dừng computation**. Khi worker chạy xong và trả 42, trạng thái exception của `cf` đã được chốt trước đó nên không bị ghi đè bởi kết quả 42.
+This clearly shows that **timing out future state does not automatically stop computation**. When the worker finishes and returns 42, `cf`'s exceptional state was already locked in, so 42 cannot overwrite it.
 
-`completeOnTimeout(fallback, ...)` hoạt động khác ở **kết quả công bố** (success fallback) nhưng cũng không mặc nhiên ngừng Supplier phía dưới.
+`completeOnTimeout(fallback, ...)` differs in its **published result** (success fallback) yet likewise does not automatically stop the underlying Supplier.
 
-## 21. Khi dùng `get(timeout)`, `join()` và xử lý interruption
+## 21. When Using `get(timeout)`, `join()`, and Handling Interruption
 
-`Future.get(timeout, unit)` phù hợp khi một caller buộc phải chặn trong tối đa một khoảng. Nếu hết thời gian chờ:
-- Nó ném `TimeoutException`.
-- Future có thể vẫn pending, và underlying work có thể vẫn chạy.
-- Nếu muốn yêu cầu hủy task, caller phải **quyết định gọi `cancel`** (với implementation phù hợp) hoặc gửi cancellation token/provider request riêng.
+`Future.get(timeout, unit)` fits when a caller must block for at most a bounded duration. On expiration:
+- It throws `TimeoutException`.
+- The future may remain pending, and underlying work may continue running.
+- To request cancelling the task, the caller must **explicitly call `cancel`** (on a supporting implementation) or send a separate cancellation token/provider request.
 
-`CompletableFuture.join()` không có overload timeout từ Java 8; thường dùng `get(timeout, unit)` khi cần giới hạn thời gian chờ trên caller. JDK mới có `orTimeout`, nhưng như đã thấy, nó thay đổi **trạng thái future**, không phải tương đương một lần `get(timeout)`.
+`CompletableFuture.join()` has no timeout overload in Java 8; `get(timeout, unit)` is commonly used when bounding caller wait time. Newer JDKs have `orTimeout`, which as shown mutates **future state**, unlike a simple `get(timeout)`.
 
-**Interruption của caller khi chờ không đồng nghĩa interrupt worker**:
-- `Future.get()`/`get(timeout)` có thể ném `InterruptedException` nếu **thread đang chờ** bị interrupt.
-- Việc thread chờ bị interrupt không tự ra lệnh hủy worker ở chỗ khác.
-- Nếu ứng dụng quyết định hủy khi caller bị interrupt, phải gọi cancel đúng handle, bảo toàn interrupt status theo policy và cleanup tài nguyên cần thiết.
-- `join()` dùng exception unchecked, không khai báo `InterruptedException`; đừng nhầm nó với contract chờ có thể interrupt của `get()`.
+**Interrupting the waiting caller does not mean interrupting the worker**:
+- `Future.get()`/`get(timeout)` can throw `InterruptedException` if the **waiting thread** is interrupted.
+- The waiting thread being interrupted does not automatically tell a worker elsewhere to cancel.
+- If the application decides to cancel when the caller is interrupted, call cancel on the right handle, preserve interrupt status per policy, and clean up necessary resources.
+- `join()` uses unchecked exceptions and does not declare `InterruptedException`; do not confuse it with `get()`'s interruptible waiting contract.
 
-Đừng gọi `get`/`join` trong một task ở **single-thread executor** khi kết quả đang chờ cũng chỉ có thể chạy trên executor đó: có thể tạo **thread starvation deadlock**. Dùng stage composition không blocking (`thenCompose`, `thenCombine`) khi phù hợp.
+Never call `get`/`join` inside a task on a **single-thread executor** when the awaited result can only run on that same executor: that creates a **thread-starvation deadlock**. Use non-blocking stage composition (`thenCompose`, `thenCombine`) where appropriate.
 
-## 22. I/O là trường hợp cần đọc contract của provider
+## 22. I/O Is Where You Must Read the Provider's Contract
 
-Một `CompletableFuture` có thể đại diện cho:
-- Supplier tự viết nằm trên executor.
-- Một callback được kích hoạt khi RPC kết thúc.
-- Một Future đã được bridge từ thư viện khác.
-- Một HTTP exchange mà provider giữ handle hủy.
-- Một query JDBC blocking nằm trong thread riêng.
+A `CompletableFuture` may represent:
+- A custom Supplier running on an executor.
+- A callback triggered when an RPC finishes.
+- A Future bridged from another library.
+- An HTTP exchange where the provider retains a cancel handle.
+- A blocking JDBC query on a separate thread.
 
-**Không có một nút cancel chung chắc chắn dừng tất cả những đối tượng này.**
+**There is no universal cancel button guaranteed to stop all of these.**
 
-Ví dụ đặc biệt có tài liệu chính thức: `java.net.http.HttpClient.sendAsync(...)` của **default HttpClient implementation** có thể trả một future hủy được; JavaDoc nói việc gọi `cancel(true)` trên cancelable future **cố gắng hủy HTTP exchange** và giải phóng tài nguyên. Tuy nhiên:
-- Không bảo đảm request chưa được gửi hoặc server chưa xử lý.
-- Cancellation có thể được xử lý bất đồng bộ.
-- HTTP/1.1 có thể đóng connection đột ngột; HTTP/2 có thể reset stream.
-- Đây là **cơ chế bổ sung riêng của implementation HttpClient**, không phải hợp đồng chung rằng `CompletableFuture.supplyAsync(...).cancel(true)` sẽ interrupt mọi Supplier.
+A notable officially documented case: `java.net.http.HttpClient.sendAsync(...)` in the **default HttpClient implementation** can return a cancellable future; the Javadoc states calling `cancel(true)` on that cancellable future **attempts to cancel the HTTP exchange** and release resources. However:
+- There is no guarantee the request was not already sent or processed by the server.
+- Cancellation may be processed asynchronously.
+- HTTP/1.1 may close the connection abruptly; HTTP/2 may reset the stream.
+- This is a **special mechanism of the `HttpClient` implementation**, not a general contract that `CompletableFuture.supplyAsync(...).cancel(true)` interrupts arbitrary Suppliers.
 
-Với JDBC blocking, kiểm tra `Statement.cancel()`, query timeout, connection timeout và khả năng driver đáp ứng; không suy từ CompletableFuture cancellation ra DB đã ngừng truy vấn. Với API gửi message/file, tìm cancellation hoặc close handle do thư viện cung cấp. Có provider không hỗ trợ hủy request đã gửi.
+For blocking JDBC, inspect `Statement.cancel()`, query timeouts, connection timeouts, and driver responsiveness; do not infer from `CompletableFuture` cancellation that the DB stopped the query. For message/file APIs, look for library-provided cancellation or close handles. Some providers do not support cancelling in-flight requests at all.
 
-**Không dùng `Thread.stop()` để cưỡng chế**, vì nó có thể làm hỏng invariant/trạng thái đồng bộ và là API không phù hợp với thiết kế hiện đại. Dùng interruption hợp tác, provider cancellation và quản lý tài nguyên rõ ràng.
+**Do not use `Thread.stop()` to force termination**, because it can corrupt invariants/synchronization state and is unsuitable for modern design. Use cooperative interruption, provider cancellation, and explicit resource management.
 
-## 23. Hủy không rollback side effect
+## 23. Cancellation Does Not Roll Back Side Effects
 
-Giả sử task thực hiện:
-1. Ghi hàng vào database.
-2. Gửi email.
-3. Tính kết quả.
-4. Hoàn thành future.
+Suppose a task performs:
+1. Write a row to the database.
+2. Send an email.
+3. Compute a result.
+4. Complete the future.
 
-Nếu caller cancel giữa bước 2 và 3:
-- Future có thể báo canceled.
-- Hàng DB và email **có thể đã tồn tại**.
-- Retry ngây thơ có thể tạo duplicate side effect.
-- Không thể chỉ nhìn `isCancelled()` mà kết luận “giao dịch chưa xảy ra”.
+If the caller cancels between steps 2 and 3:
+- The future may report cancelled.
+- The DB row and email **may already exist**.
+- Naive retries can cause duplicate side effects.
+- You cannot check `isCancelled()` alone and conclude "the transaction never happened".
 
-Các kỹ thuật cần thiết ở domain phù hợp:
-- **Idempotency key** cho thao tác có thể retry.
-- Transaction có ranh giới rõ với DB, hiểu rằng transaction local không tự rollback một HTTP call đã thực hiện.
-- **Compensating action** nếu nghiệp vụ cho phép đảo thao tác đã commit.
-- Trạng thái riêng **cancel requested**, **cancelling**, **stopped**, **completed**, **unknown/compensation needed** khi theo dõi job dài.
-- Chốt quyền sở hữu thao tác (owner) trước khi thực hiện cancel chung.
-- Deadline và chính sách kiểm tra token ở những điểm có thể dừng an toàn.
+Techniques required in relevant domains:
+- **Idempotency keys** for retryable operations.
+- Clear DB transaction boundaries, recognizing that a local transaction does not roll back an already-executed HTTP call.
+- **Compensating actions** when the business allows reversing committed operations.
+- Explicit states such as **cancel requested**, **cancelling**, **stopped**, **completed**, and **unknown/compensation needed** when tracking long jobs.
+- Establishing operation ownership before issuing shared cancellations.
+- Deadlines and token checks at safe stopping points.
 
-**Cancellation là một yêu cầu thay đổi luồng thực thi**, không phải đảm bảo “không có hậu quả đã xảy ra”. Trong hệ thống thanh toán/đặt hàng, phân biệt hủy UI request và hủy nghiệp vụ của giao dịch đặc biệt quan trọng.
+**Cancellation is a request to alter execution flow**, not a guarantee that "no consequences occurred". In payment/ordering systems, distinguishing UI-request cancellation from business-transaction cancellation is critical.
 
-## 24. Mô hình API hủy có ownership rõ ràng
+## 24. Designing Cancellation APIs With Clear Ownership
 
-Đối với công việc do ứng dụng tự tạo, có thể đóng gói:
+For application-created work, you can wrap handles:
 
 ```text
 JobHandle<T>
-  ├── CompletableFuture<T> result     // Công bố kết quả
-  ├── CancellationToken token         // Tín hiệu dừng hợp tác
-  ├── Future<?> taskHandle             // Nếu gửi bằng ExecutorService.submit
-  └── close/cancel resourceHandle      // Nếu provider có API riêng
+  ├── CompletableFuture<T> result     // Publishes result
+  ├── CancellationToken token         // Cooperative stop signal
+  ├── Future<?> taskHandle             // If submitted via ExecutorService.submit
+  └── close/cancel resourceHandle      // If provider has its own API
 ```
 
-Đây là sơ đồ kiến trúc, không bắt buộc mọi job phải có đủ bốn trường.
+This is an architectural sketch; not every job must have all four fields.
 
-Một method `JobHandle.cancel()` do ứng dụng định nghĩa có thể:
-1. Ghi `cancelRequested` một cách thread-safe.
-2. Gửi tín hiệu tới worker qua token.
-3. Nếu sở hữu `FutureTask`, cân nhắc `taskHandle.cancel(true)`.
-4. Nếu sở hữu provider request, gọi API cancel/abort/close theo contract.
-5. Công bố kết quả canceled/failed cho consumer khi đúng policy.
-6. Trả trạng thái yêu cầu đã nhận, **không tuyên bố worker đã dừng nếu chưa quan sát**.
+An application-defined `JobHandle.cancel()` method can:
+1. Record `cancelRequested` in a thread-safe manner.
+2. Signal the worker via the token.
+3. If owning a `FutureTask`, consider `taskHandle.cancel(true)`.
+4. If owning a provider request, invoke its cancel/abort/close API per contract.
+5. Publish cancelled/failed outcome to consumers when policy dictates.
+6. Return request-accepted status, **without claiming the worker has stopped until observed**.
 
-**Không chỉ giữ CompletableFuture rồi vứt mọi handle phía dưới** nếu tính năng yêu cầu hủy chủ động. Nhưng cũng không hủy một nguồn dùng chung khi chỉ một caller không muốn nhận kết quả nữa.
+**Do not keep only the `CompletableFuture` and discard all underlying handles** if active cancellation is a feature requirement. Conversely, do not cancel a shared source just because one caller no longer wants the result.
 
-Các task phối hợp nên biết ai sở hữu root cancellation token. Nếu nhiều branch có thể cancel độc lập, thiết kế “consumer ownership” hoặc reference counting để tránh một bên cắt công việc của bên khác.
+Coordinating tasks must know who owns the root cancellation token. If multiple branches can cancel independently, design "consumer ownership" or reference counting so one consumer cannot abort work needed by others.
 
-## 25. Race: completion và cancellation cạnh tranh nhau
+## 25. Races: Completion and Cancellation Competing
 
-`CompletableFuture` cho phép nhiều thread đua hoàn thành:
+`CompletableFuture` allows multiple threads to race to complete it:
 
 ```java
 boolean a = cf.complete(value);
 boolean b = cf.cancel(true);
 ```
 
-Đoạn minh họa có `cf` và `value` đã định nghĩa. **Một trong các operation** có thể thắng nếu chúng đua khi future chưa xong. Không được dựa vào thứ tự code trên hai thread để đoán ai sẽ thắng trong mọi lần chạy.
+Illustrative snippet with `cf` and `value` defined. **One of the operations** wins if they race while the future is incomplete. Never rely on code order across two threads to guess which will win on every run.
 
-- `complete(value)` trả true nếu lời gọi đó chuyển future từ chưa hoàn thành sang hoàn thành bình thường.
-- `cancel` đưa future vào trạng thái hủy khi có thể; return value của `cancel` có ngữ nghĩa riêng “future nay bị hủy”, không đồng nhất máy móc với return value của `complete`.
-- `completeExceptionally(ex)` có thể thắng race như một kết quả lỗi khác.
-- Caller có thể thấy `cancel` quá muộn vì task đã xong bình thường.
-- Ngay cả khi cancel thắng trạng thái kết quả, side effect của worker có thể tiếp tục.
+- `complete(value)` returns true if that call transitioned the future from incomplete to normally completed.
+- `cancel` transitions the future to cancelled state when possible; `cancel`'s return value specifically means "the future is now cancelled", not mechanically identical to `complete`'s return value.
+- `completeExceptionally(ex)` can win the race as another failure outcome.
+- A caller may find `cancel` was too late because the task already finished normally.
+- Even when cancel wins the result state, worker side effects may continue.
 
-Để tránh race làm hỏng dữ liệu nghiệp vụ, **đặt điểm kiểm tra cancel ở ranh giới commit**, giữ thao tác transaction/idempotency tương ứng, và không cho rằng boolean returned của một thao tác đủ chứng minh toàn bộ trạng thái hệ thống.
+To prevent races from corrupting business data, **check cancellation at commit boundaries**, keep transactions/idempotency intact, and never treat one boolean return value as proof of the entire system's state.
 
-`obtrudeValue`/`obtrudeException` (API đặc biệt của CompletableFuture) có thể cưỡng chế thay đổi giá trị được quan sát sau completion trong trường hợp recovery, nhưng không nên dùng để “hồi sinh” task bị cancel: dependent stages có thể đã quan sát trạng thái cũ, tạo hệ thống không nhất quán.
+`obtrudeValue`/`obtrudeException` (special `CompletableFuture` APIs) can forcibly overwrite observed values after completion for recovery cases, yet should not be used to "revive" cancelled tasks: dependent stages may already have observed the old state, creating inconsistency.
 
-## 26. Hủy giữa pipeline: lý do cần phân tách cancel propagation và failure propagation
+## 26. Cancelling Mid-Pipeline: Why Cancel Propagation and Failure Propagation Must Be Separated
 
-Một pipeline có thể là:
+Consider a pipeline:
 
 ```text
 source supplyAsync ── thenApply ── thenCompose(inner IO)
@@ -1056,27 +1056,27 @@ source supplyAsync ── thenApply ── thenCompose(inner IO)
        └── shared by other consumers
 ```
 
-Nếu hủy:
-- **Stage cuối**: thường chỉ future cuối đổi trạng thái; source và inner task không tự nhận lệnh cancel.
-- **Source**: dependent chưa hoàn tất có thể nhận exceptional completion; nhưng underlying source Supplier có thể vẫn chạy.
-- **Inner I/O**: nếu provider có cancel handle, cần gọi theo ownership của request đó, không suy ra từ việc outer future bị hủy.
-- **Một nhánh metrics**: cancel branch chỉ nên bỏ phần metric nếu đúng policy, không mặc định cancel toàn bộ source.
+When cancelling:
+- **Final stage:** usually only the final future changes state; source and inner tasks do not automatically receive cancel commands.
+- **Source:** incomplete dependents can receive exceptional completion; underlying source Supplier may keep running.
+- **Inner I/O:** if the provider has a cancel handle, invoke it under that request's ownership rather than assuming outer cancellation propagates there.
+- **A metrics branch:** cancelling that branch should only drop metrics if policy permits, not blindly cancel the entire source.
 
-**Khả năng lan truyền lỗi trong đồ thị completion không tương đương một cây scope quản lý hủy**. Java 8 CompletableFuture tập trung vào quan hệ phụ thuộc kết quả; nó không áp đặt ownership/cancellation scope kiểu “cha hủy thì mọi con và mọi resource phải dừng”.
+**Error propagation in a completion graph is not equivalent to a cancellation-scoping tree.** Java 8 `CompletableFuture` focuses on result dependencies; it does not enforce ownership/cancellation scopes like "cancelling a parent stops every child and resource".
 
-Nếu nghiệp vụ cần một scope mà tất cả tác vụ con phải được dừng khi scope kết thúc, hãy dùng framework/quy tắc lifecycle phù hợp và kiểm thử, không chỉ dựa vào `thenCompose`/`allOf`.
+If business logic requires a scope where all child tasks must stop when the scope ends, use an appropriate lifecycle framework/rules and test it, rather than relying solely on `thenCompose`/`allOf`.
 
-## 27. Executor shutdown không thay cho future cancellation
+## 27. Executor Shutdown Is Not a Substitute for Future Cancellation
 
-Với `ExecutorService`:
-- `shutdown()`: ngừng nhận task mới, cho phép task đã gửi tiếp tục; **không có nghĩa dừng ngay**.
-- `shutdownNow()`: cố ngừng task đang chạy (thường qua interrupt), ngăn task đang chờ bắt đầu và trả danh sách queued tasks; **không bảo đảm task đang chạy đã kết thúc**.
-- `awaitTermination(timeout, unit)`: chờ executor thực sự kết thúc hoặc hết thời gian chờ.
-- `ExecutorService.close()` ở các JDK hiện đại có semantics quản lý vòng đời riêng; không nhầm với `cancel` của một stage đơn lẻ.
+For `ExecutorService`:
+- `shutdown()`: stops accepting new tasks while letting submitted tasks continue; **does not mean immediate stop**.
+- `shutdownNow()`: attempts to stop running tasks (typically via interrupt), prevents queued tasks from starting, and returns the queued list; **does not guarantee running tasks have terminated**.
+- `awaitTermination(timeout, unit)`: waits until the executor actually terminates or times out.
+- `ExecutorService.close()` in modern JDKs has its own lifecycle semantics; do not confuse it with cancelling a single stage.
 
-Không tự shutdown một executor **được inject/dùng chung** chỉ vì một request/future bị hủy. Điều đó có thể làm hỏng request khác và gây RejectedExecutionException cho dependent stage còn cần được lập lịch.
+Never shut down an **injected/shared** executor just because one request/future was cancelled. That breaks other requests and causes `RejectedExecutionException` for dependent stages still needing scheduling.
 
-Ngược lại, nếu bạn **tự tạo pool cho một job**, người sở hữu cần đảm bảo đóng và chờ chấm dứt có giới hạn phù hợp, đặc biệt khi worker bỏ qua interrupt. Mẫu cleanup:
+Conversely, if you **create a pool locally for a job**, the owner must ensure closing and bounded waiting, especially if workers ignore interrupts. Cleanup pattern:
 
 ```java
 executor.shutdown();
@@ -1091,161 +1091,161 @@ try {
 }
 ```
 
-Đây là đoạn minh họa trong phương thức, giả định `executor` thuộc quyền sở hữu của thành phần đang đóng; không phải recipe đóng mọi pool share trong server. Sau `shutdownNow` có thể vẫn cần chờ/giám sát nếu nhiệm vụ đòi xác nhận dừng.
+This is an in-method snippet assuming the closing component owns `executor`; it is not a recipe for closing shared server pools. After `shutdownNow`, further waiting or monitoring may still be needed if confirmation of termination is required.
 
-## 28. Kiểm thử hủy mà không dựa vào `sleep` may rủi
+## 28. Testing Cancellation Without Lucky `sleep` Timing
 
-Test cancellation khó ở **races** và timing. Thay vì “sleep 50ms rồi cancel”, hãy:
-- Dùng `CountDownLatch started` để xác nhận worker **thật sự đã bắt đầu**.
-- Dùng `CountDownLatch release` để giữ worker ở một đoạn chặn có kiểm soát.
-- Dùng `AtomicBoolean interrupted`/`CountDownLatch finished` để quan sát có interrupt và worker đã thoát.
-- Đặt **timeout hữu hạn** khi chờ latch, tránh test suite treo vô tận.
-- Trong `finally`, luôn release latch và shutdown executor thử nghiệm.
-- Test riêng **future state** và **worker/resource state**.
-- Test parent/child/sibling và `thenCompose` inner future.
-- Test aggregate `allOf`/`anyOf` không mặc định hủy sources/losers.
-- Test `Future.submit cancel(true)` với blocking operation có contract interrupt.
-- Test `CompletableFuture.supplyAsync cancel(true)` với cùng kịch bản chờ latch, quan sát **không interrupt**.
-- Test `get(timeout)` khác `orTimeout`, và cả trường hợp task hoàn thành ngay trước deadline.
-- Kiểm tra cancellation không tạo side effect mới sau điểm dừng an toàn; với network/DB cần integration tests theo provider thực.
-- Kiểm tra cleanup và hủy lặp nhiều lần không gây leak hoặc lỗi state.
+Testing cancellation is tricky around **races** and timing. Instead of "sleep 50ms then cancel":
+- Use `CountDownLatch started` to confirm the worker **actually started**.
+- Use `CountDownLatch release` to hold the worker at a controlled blocking point.
+- Use `AtomicBoolean interrupted`/`CountDownLatch finished` to observe interrupts and worker exit.
+- Set **finite timeouts** when awaiting latches to avoid hanging test suites forever.
+- In `finally`, always release latches and shut down test executors.
+- Test **future state** and **worker/resource state** separately.
+- Test parent/child/sibling and `thenCompose` inner futures.
+- Test that `allOf`/`anyOf` aggregates do not cancel sources/losers by default.
+- Test `Future.submit cancel(true)` with an interrupt-aware blocking operation.
+- Test `CompletableFuture.supplyAsync cancel(true)` with the same latch-waiting scenario, observing **no interrupt**.
+- Test `get(timeout)` vs. `orTimeout`, plus tasks finishing just before deadline.
+- Verify cancellation produces no new side effects past a safe stopping point; for network/DB, write integration tests against real providers.
+- Verify cleanup and repeated cancellation do not leak or corrupt state.
 
-**Không assert chính xác milliseconds từ `Thread.sleep`**. Các ví dụ trong bài tạo điều kiện đồng bộ hóa để stdout đáng tin và chỉ kiểm tra kết quả sau khi trạng thái đã được xác nhận.
+**Do not assert exact milliseconds from `Thread.sleep`.** The examples in this lesson establish synchronization conditions so stdout is reliable and check results only after state is confirmed.
 
-Đối với queue/scheduler, thêm test capacity/rejection trong môi trường tách biệt. Đừng test bằng cách cố tạo hàng nghìn task chặn vô hạn lên common pool, vì chúng có thể ảnh hưởng cả test suite.
+For queues/schedulers, test capacity/rejection in isolated environments. Do not test by flooding the common pool with thousands of infinitely blocking tasks, which can affect the entire test suite.
 
-## 29. Các lỗi phổ biến và cách sửa
+## 29. Common Mistakes and Fixes
 
-| Sai lầm | Vấn đề | Cách đúng hơn |
+| Mistake | Problem | Better approach |
 | --- | --- | --- |
-| `cf.cancel(true)` rồi nghĩ worker chắc chắn bị interrupt | CompletableFuture chuẩn bỏ qua mayInterruptIfRunning | Giữ task/provider cancel handle riêng |
-| `cf.isDone()` rồi suy resource đã giải phóng | Future có thể đã cancel nhưng worker còn chạy | Theo dõi worker completion/cleanup |
-| `dependent.isCancelled() == false` rồi nghĩ không có lỗi | Dependent có thể exceptionally do parent cancellation | Kiểm tra `isCompletedExceptionally`/cause |
-| Hủy child mà không hủy nguồn dùng riêng khi cần | Underlying task tiếp tục chạy | Ownership và explicit cancellation |
-| Hủy child làm dừng source dùng chung | Ảnh hưởng consumer khác nếu tự viết propagation sai | Phân biệt shared và owned scope |
-| Hủy composed future rồi nghĩ inner future đã hủy | Không có propagation ngược bắt buộc | Giữ handle của inner |
-| `allOf.cancel` rồi tin các thành phần bị hủy | Aggregate chỉ là result stage | Hủy source riêng theo policy |
-| `anyOf` xong rồi nghĩ loser tự dừng | Loser có thể còn chạy/side effects | Chủ động hủy loser nếu an toàn |
-| `orTimeout` rồi tưởng Supplier đã dừng | Timeout chỉ chốt trạng thái CF | Provider timeout/cancel/token |
-| `get(timeout)` ném TimeoutException rồi nghĩ future tự cancelled | Timeout chỉ giới hạn thời gian chờ caller | Quyết định cancel riêng |
-| Bắt `CancellationException` và biến thành thành công mọi lúc | Che ý định hủy của người dùng | Policy rõ, chỉ recover khi phù hợp |
-| Bắt `InterruptedException` rồi bỏ qua cờ | Task có thể tiếp tục thay vì dừng | Propagate hoặc restore + exit |
-| Dùng `Thread.interrupted()` khi chỉ muốn quan sát | API static xóa cờ interruption | `isInterrupted()` |
-| Xem `Future.cancel(true)` như dừng cưỡng chế | Interrupt chỉ là tín hiệu | Cooperative checkpoints và cleanup |
-| Sử dụng `Thread.stop()` để bắt buộc dừng task | Không an toàn cho invariants/resources | Không sử dụng; dùng interruption/provider cancel |
-| Shutdown pool share khi một future cancel | Hủy luôn các request khác | Chỉ owner quản lý executor |
-| Không đóng executor tự tạo | Thread/resource leak | Shutdown/awaitTermination |
-| Task bị hủy sau khi ghi DB rồi nghĩ transaction rollback | Side effects có thể đã commit | Idempotency/transaction/compensation |
-| Chỉ test bằng `sleep` | Flaky do scheduler | Latches/timeouts hữu hạn |
-| Đọc kết quả future mà không phân biệt `get`/`join` | Khác checked/unchecked exceptions | Xử lý đúng exception boundary |
-| Dùng token AtomicBoolean nhưng worker không kiểm tra | Token không tự ngắt computation | Checkpoints và interruptible waits |
-| Gọi cancel trên bridge mà không đọc provider contract | Bridge có thể chỉ hủy view | API hủy chính thức của provider |
-| Bỏ qua cancellation khi retry | Retry có thể làm tác vụ vừa hủy chạy lại | Kiểm tra token/deadline trước retry |
-| Coi `HttpClient.sendAsync` mặc định là mọi CompletableFuture | Đây là provider có hủy đặc biệt | Dựa vào JavaDoc riêng của thư viện |
+| Calling `cf.cancel(true)` thinking the worker is guaranteed interrupted | Standard `CompletableFuture` ignores `mayInterruptIfRunning` | Keep dedicated task/provider cancel handles |
+| Checking `cf.isDone()` and assuming resources are freed | Future may be cancelled while worker still runs | Track worker completion/cleanup |
+| Seeing `dependent.isCancelled() == false` and assuming no error | Dependent may be exceptional due to parent cancellation | Check `isCompletedExceptionally`/cause |
+| Cancelling a child without cancelling an owned source when needed | Underlying task keeps running | Ownership and explicit cancellation |
+| Cancelling a child and stopping a shared source | Breaks other consumers via wrong propagation | Separate shared vs. owned scopes |
+| Cancelling a composed future thinking inner future cancelled | No mandatory backward propagation | Hold the inner handle |
+| Calling `allOf.cancel` thinking components were cancelled | Aggregate is just a result stage | Cancel sources explicitly per policy |
+| `anyOf` finishing and thinking losers stopped | Losers may keep running / causing side effects | Actively cancel losers when safe |
+| `orTimeout` thinking the Supplier stopped | Timeout only locks in CF state | Provider timeouts/cancellation/tokens |
+| `get(timeout)` throwing `TimeoutException` thinking future cancelled | Timeout only bounds caller wait | Decide cancellation separately |
+| Catching `CancellationException` and always turning it into success | Hides user cancellation intent | Explicit policy, recover only when appropriate |
+| Catching `InterruptedException` and ignoring the flag | Task may keep running instead of stopping | Propagate or restore + exit |
+| Using `Thread.interrupted()` when only inspecting | Static API clears the interrupt flag | `isInterrupted()` |
+| Treating `Future.cancel(true)` as forced stop | Interruption is only a signal | Cooperative checkpoints and cleanup |
+| Using `Thread.stop()` to force-stop tasks | Unsafe for invariants/resources | Never use; use interruption/provider cancel |
+| Shutting down a shared pool when one future cancels | Kills other requests | Only the owner manages executor shutdown |
+| Not closing self-created executors | Thread/resource leaks | `shutdown`/`awaitTermination` |
+| Task cancelled after DB write assuming transaction rolled back | Side effects may already be committed | Idempotency/transactions/compensation |
+| Testing only with `sleep` | Flaky under scheduler variance | Latches and finite timeouts |
+| Reading future results without distinguishing `get`/`join` | Different checked/unchecked exceptions | Handle exception boundaries properly |
+| Using an `AtomicBoolean` token without worker checks | Token cannot interrupt computation itself | Checkpoints and interruptible waits |
+| Calling cancel on a bridged future without checking provider contract | Bridge may cancel only the view | Use provider's official cancellation API |
+| Ignoring cancellation during retries | Retries can re-run a just-cancelled task | Check token/deadline before retrying |
+| Treating `HttpClient.sendAsync` defaults as universal for all `CompletableFuture` | That provider has special cancellation | Rely on each library's specific Javadoc |
 
-**Không nên thêm `cancel(true)` vào mọi nhánh như một “biện pháp an toàn” mà không có ownership và policy rõ ràng.** Hủy nhầm request chia sẻ có thể tệ hơn giữ một công việc đang chờ.
+**Do not scatter `cancel(true)` across every branch as a "safety measure" without clear ownership and policy.** Accidentally cancelling a shared request can be worse than letting work finish.
 
-## 30. Quy trình thiết kế hủy tác vụ đúng trong production
+## 30. Process for Designing Proper Task Cancellation in Production
 
-Trước khi viết code, trả lời các câu hỏi:
+Before writing code, answer these questions:
 
-1. **Ai yêu cầu hủy?** Người dùng rời trang, server timeout, shutdown, lỗi upstream hay consumer không còn cần kết quả?
-2. **Ai sở hữu công việc?** Source dùng riêng hay được nhiều subscriber dùng chung?
-3. **Mục tiêu hủy là gì?** Chỉ từ chối kết quả, yêu cầu worker dừng, cancel remote request, rollback transaction hay giải phóng resource?
-4. **Handle nào thực sự có quyền?** CompletableFuture, FutureTask, token, HttpClient response, JDBC Statement, subscription hoặc resource handle?
-5. **Tác vụ đã bắt đầu chưa?** Nếu chưa, có thể ngăn scheduling; nếu đã chạy, cần cooperative stop.
-6. **Tại điểm nào an toàn để dừng?** Giữa hai bước, trước commit, sau cleanup, trong retry/backoff?
-7. **Có khả năng side effect đã xảy ra không?** Bổ sung idempotency/compensation khi cần.
-8. **Nếu tác vụ không phản hồi interrupt, kế hoạch là gì?** Timeout, đóng resource theo provider, giám sát và isolation.
-9. **Các stage phụ thuộc nhận cancellation thế nào?** Cần propagate exception, skip, recover hay hủy toàn bộ scope?
-10. **Đã phân biệt result state và worker state chưa?** Đừng báo “stopped” chỉ vì `isCancelled()==true`.
-11. **Có dễ kiểm thử không?** Inject executor/token hoặc latches, tránh phụ thuộc sleep/timing.
-12. **Tài nguyên được ai đóng?** Executor ownership, connection, file, transaction và listener.
-13. **Có ghi log nguyên nhân hủy không?** User cancel, timeout và system shutdown cần metrics khác nhau.
-14. **Có yêu cầu version không?** `CompletableFuture.cancel` có từ Java 8; `orTimeout`/`completeOnTimeout` là Java 9+, một số thư viện provider còn có semantics riêng.
+1. **Who requested cancellation?** User leaving the page, server timeout, shutdown, upstream failure, or a consumer no longer needing results?
+2. **Who owns the work?** Dedicated source or shared across multiple subscribers?
+3. **What is the cancellation goal?** Merely reject the result, ask the worker to stop, cancel a remote request, roll back a transaction, or release resources?
+4. **Which handle actually has authority?** `CompletableFuture`, `FutureTask`, token, `HttpClient` response, JDBC `Statement`, subscription, or resource handle?
+5. **Has the task started?** If not, scheduling may be prevented; if running, cooperative stop is needed.
+6. **Where is it safe to stop?** Between steps, before commit, after cleanup, during retry/backoff?
+7. **Could side effects have already occurred?** Add idempotency/compensation where needed.
+8. **If the task ignores interrupts, what is the plan?** Timeouts, provider resource close, monitoring, and isolation.
+9. **How do dependent stages receive cancellation?** Propagate exception, skip, recover, or cancel the whole scope?
+10. **Are result state and worker state kept distinct?** Never report "stopped" solely because `isCancelled()==true`.
+11. **Is it easy to test?** Inject executors/tokens or latches, avoiding sleep/timing dependencies.
+12. **Who closes resources?** Executor ownership, connections, files, transactions, and listeners.
+13. **Is cancellation reason logged?** User cancel, timeout, and system shutdown need distinct metrics.
+14. **Are there version requirements?** `CompletableFuture.cancel` exists since Java 8; `orTimeout`/`completeOnTimeout` are Java 9+, and provider libraries have their own semantics.
 
-Một API cancellation tốt không nhất thiết **dừng ngay mọi thread**; điều quan trọng là đưa ra **hợp đồng trung thực**: “đã nhận yêu cầu hủy”, “kết quả không còn được công bố”, “task đã ngừng” và “resource đã được giải phóng” là các mốc có thể khác nhau.
+A good cancellation API does not have to **stop every thread instantaneously**; what matters is an **honest contract**: "cancellation requested", "result no longer published", "task stopped", and "resources freed" are milestones that can differ.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-**Câu 1.** `CompletableFuture.cancel(true)` có bắt buộc interrupt Supplier đã chạy trong `supplyAsync`?  
-**Đáp án:** Không. Tham số mayInterruptIfRunning không có hiệu lực trong CompletableFuture chuẩn.
+**Q1.** Must `CompletableFuture.cancel(true)` interrupt an already-running Supplier in `supplyAsync`?  
+**Answer:** No. The `mayInterruptIfRunning` parameter has no effect in standard `CompletableFuture`.
 
-**Câu 2.** Sau khi `cf.cancel(true)` thành công, `cf.isDone()` trả gì?  
-**Đáp án:** true, vì cancel là một trạng thái hoàn thành kết quả; không chứng minh worker ngừng.
+**Q2.** After `cf.cancel(true)` returns true, what does `cf.isDone()` return?  
+**Answer:** true, because cancel is a terminal result state; it does not prove the worker stopped.
 
-**Câu 3.** Khi nguồn `cf` bị cancel, `cf.thenApply(...)` chưa hoàn tất có thể ở trạng thái nào?  
-**Đáp án:** Hoàn thành exceptionally với `CompletionException` chứa `CancellationException`; dependent có thể `isCancelled()==false`.
+**Q3.** When source `cf` is cancelled, what state can an incomplete `cf.thenApply(...)` enter?  
+**Answer:** Completed exceptionally with `CompletionException` wrapping `CancellationException`; the dependent may have `isCancelled()==false`.
 
-**Câu 4.** `join()` trên một CompletableFuture bị cancel trực tiếp thường ném gì?  
-**Đáp án:** `CancellationException`.
+**Q4.** What does `join()` on a directly cancelled `CompletableFuture` usually throw?  
+**Answer:** `CancellationException`.
 
-**Câu 5.** `handle(...)` trên stage bị cancel có thể trả fallback không?  
-**Đáp án:** Có, nếu callback được thiết kế để biến lỗi thành giá trị, nhưng làm vậy cần đúng chính sách nghiệp vụ.
+**Q5.** Can `handle(...)` on a cancelled stage return a fallback?  
+**Answer:** Yes, if the callback is designed to turn errors into values, though doing so must follow business policy.
 
-**Câu 6.** Hủy một dependent stage có tự hủy parent và các sibling không?  
-**Đáp án:** Không, cancellation ngược không mặc định áp dụng.
+**Q6.** Does cancelling a dependent stage automatically cancel its parent and siblings?  
+**Answer:** No, backward cancellation does not apply by default.
 
-**Câu 7.** Hủy stage `thenCompose` đã flatten có chắc inner future dừng không?  
-**Đáp án:** Không. Nếu cần dừng inner task, giữ handle/cancellation token riêng.
+**Q7.** Does cancelling a stage flattened via `thenCompose` guarantee the inner future stops?  
+**Answer:** No. If the inner task must stop, hold a dedicated handle or cancellation token.
 
-**Câu 8.** Hủy `allOf(a,b)` có tương đương `a.cancel(true); b.cancel(true);` không?  
-**Đáp án:** Không. CompletableFuture chuẩn không tự hủy các source như vậy.
+**Q8.** Is cancelling `allOf(a,b)` equivalent to `a.cancel(true); b.cancel(true);`?  
+**Answer:** No. Standard `CompletableFuture` does not auto-cancel sources that way.
 
-**Câu 9.** `anyOf` hoàn thành sớm có dừng loser không?  
-**Đáp án:** Không. Các future khác có thể còn hoạt động.
+**Q9.** Does `anyOf` completing early stop the losers?  
+**Answer:** No. Other futures may remain active.
 
-**Câu 10.** `Future` từ `ExecutorService.submit` có thể khác CompletableFuture ở đâu?  
-**Đáp án:** Nó có thể quản lý trực tiếp Callable/Runnable và cố interrupt worker khi `cancel(true)`.
+**Q10.** How can a `Future` from `ExecutorService.submit` differ from `CompletableFuture`?  
+**Answer:** It can directly manage the `Callable`/`Runnable` and attempt to interrupt the worker on `cancel(true)`.
 
-**Câu 11.** `Future.cancel(true)` có bảo đảm computation dừng ngay?  
-**Đáp án:** Không. Interruption cần code/API hợp tác và có thể không đủ cho mọi I/O.
+**Q11.** Does `Future.cancel(true)` guarantee computation stops immediately?  
+**Answer:** No. Interruption requires cooperative code/APIs and may be insufficient for some I/O.
 
-**Câu 12.** Khi bắt `InterruptedException` nhưng không ném tiếp, cách xử lý thường cần gì?  
-**Đáp án:** Khôi phục flag bằng `Thread.currentThread().interrupt()` và rời khỏi/đi theo luồng cancellation phù hợp.
+**Q12.** When catching `InterruptedException` without rethrowing it, what handling is usually needed?  
+**Answer:** Restore the flag via `Thread.currentThread().interrupt()` and exit/follow the appropriate cancellation flow.
 
-**Câu 13.** `get(timeout)` tự cancel Future không?  
-**Đáp án:** Không. Nó chỉ giới hạn thời gian caller chờ và có thể ném TimeoutException.
+**Q13.** Does `get(timeout)` cancel the `Future` automatically?  
+**Answer:** No. It only bounds the caller's wait time and can throw `TimeoutException`.
 
-**Câu 14.** `orTimeout`/`completeOnTimeout` tạo một future mới tách biệt source không?  
-**Đáp án:** Không. Chúng trả chính CompletableFuture receiver, làm thay đổi trạng thái receiver khi hết hạn.
+**Q14.** Do `orTimeout`/`completeOnTimeout` create a new future separate from the source?  
+**Answer:** No. They return the receiver `CompletableFuture` itself, mutating the receiver's state on expiration.
 
-**Câu 15.** `orTimeout` đã xảy ra thì Supplier đang đợi latch có tự nhận interrupt không?  
-**Đáp án:** Không mặc định. Cần tín hiệu hủy của task hoặc provider.
+**Q15.** Once `orTimeout` fires, does a Supplier waiting on a latch automatically receive an interrupt?  
+**Answer:** Not by default. Task or provider cancellation signals are required.
 
-**Câu 16.** Vì sao cancellation không đồng nghĩa rollback database?  
-**Đáp án:** Side effect đã commit có thể vẫn tồn tại dù kết quả future bị hủy.
+**Q16.** Why does cancellation not mean database rollback?  
+**Answer:** Committed side effects can persist even if the future's result is cancelled.
 
-**Câu 17.** Tại sao `AtomicBoolean` token chưa đủ để ngắt một read I/O chặn vô hạn?  
-**Đáp án:** Worker không thể kiểm tra token khi đang chặn; cần provider timeout/cancel/close hoặc interruption được hỗ trợ.
+**Q17.** Why is an `AtomicBoolean` token insufficient to break an infinitely blocking I/O read?  
+**Answer:** The worker cannot check the token while blocked; provider timeouts/cancel/close or supported interruption are needed.
 
-**Câu 18.** Java HttpClient mặc định có thể khác CompletableFuture thông thường ở điểm gì?  
-**Đáp án:** Future từ `sendAsync` có contract cancelable đặc biệt, có thể cố hủy HTTP exchange; vẫn không bảo đảm server chưa nhận/xử lý request.
+**Q18.** How can Java's default `HttpClient` differ from standard `CompletableFuture`?  
+**Answer:** Futures from `sendAsync` have a special cancellable contract that attempts to cancel the HTTP exchange; still, there is no guarantee the server did not already receive/process the request.
 
-**Câu 19.** Có nên gọi `shutdownNow` lên executor toàn ứng dụng khi một user cancel một request?  
-**Đáp án:** Không. Executor dùng chung có thể phục vụ nhiều request; chỉ owner quản lý shutdown.
+**Q19.** Should you call `shutdownNow` on the application-wide executor when one user cancels a request?  
+**Answer:** No. A shared executor serves many requests; only the owner manages shutdown.
 
-**Câu 20.** Test nào phân biệt được “future canceled” và “worker không interrupt”?  
-**Đáp án:** Dùng latch xác nhận worker bắt đầu, cancel future, kiểm tra worker còn đợi và cờ interrupt, sau đó release và xác nhận worker hoàn tất.
+**Q20.** Which test distinguishes "future cancelled" from "worker not interrupted"?  
+**Answer:** Use a latch confirming the worker started, cancel the future, verify the worker is still waiting and the interrupt flag is false, then release and confirm the worker finishes.
 
-## 32. Tổng kết
+## 32. Summary
 
-- **`CompletableFuture.cancel` chủ yếu là exceptional completion của một kết quả**, không phải lệnh dừng computation phía dưới. Tham số `mayInterruptIfRunning` không được CompletableFuture chuẩn dùng để interrupt.
-- **Propagation trong dependent stages chủ yếu là propagation của trạng thái**: parent cancel có thể khiến các dependent chưa hoàn tất lỗi; child cancel không tự hủy parent/sibling/inner task.
-- **`allOf`/`anyOf` không tự xử lý cancellation của mọi source**; nếu cần fail-fast hoặc cancel losers phải có policy và handle thật.
-- **`ExecutorService.submit` trả Future có thể yêu cầu interrupt** theo implementation, nhưng interrupt vẫn là cơ chế hợp tác, không phải hard stop.
-- **`get(timeout)` chỉ giới hạn chờ; `orTimeout`/`completeOnTimeout` thay đổi chính CompletableFuture**, nhưng không tự hủy mọi I/O hoặc worker.
-- **Cooperative token, provider cancellation, deadline, cleanup và ownership** là các công cụ cần thiết khi mục tiêu là ngừng tác vụ hoặc giải phóng tài nguyên thật.
-- **Future canceled ≠ worker stopped ≠ request undone ≠ DB rollback.** Hãy đo và báo cáo từng trạng thái đúng ý nghĩa.
-- Các API chuẩn Java 8+ vẫn hiện hành; khi dùng bổ sung Java 9+ hoặc API của thư viện I/O, kiểm tra version và hợp đồng cụ thể.
+- **`CompletableFuture.cancel` is primarily exceptional completion of a result**, not a command stopping underlying computation. `mayInterruptIfRunning` is not used by standard `CompletableFuture` to interrupt.
+- **Propagation across dependent stages is primarily state propagation**: parent cancellation can fail incomplete dependents; child cancellation does not automatically cancel parent/sibling/inner tasks.
+- **`allOf`/`anyOf` do not automatically manage cancellation of all sources**; fail-fast or cancelling losers requires real handles and explicit policy.
+- **`ExecutorService.submit` returns a `Future` that can request interruption** per implementation, yet interruption remains cooperative rather than a hard stop.
+- **`get(timeout)` only bounds waiting; `orTimeout`/`completeOnTimeout` mutate the `CompletableFuture` itself**, without automatically stopping arbitrary I/O or workers.
+- **Cooperative tokens, provider cancellation, deadlines, cleanup, and ownership** are necessary when the goal is genuinely stopping tasks or freeing resources.
+- **Future cancelled ≠ worker stopped ≠ request undone ≠ DB rolled back.** Measure and report each state accurately.
+- Standard Java 8+ APIs remain current; when using Java 9+ additions or I/O library APIs, check versions and concrete contracts.
 
-### Tài liệu API chính thức đang áp dụng
+### Currently Applicable Official API Documentation
 
-- [`CompletableFuture` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): `cancel`, `join`, `get`, `isCancelled`, dependent completion, `orTimeout` và `completeOnTimeout`.
-- [`Future` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): hợp đồng `cancel(mayInterruptIfRunning)`, `get(timeout)` và trạng thái hủy.
-- [`FutureTask` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/FutureTask.html): computation có thể hủy trực tiếp.
+- [`CompletableFuture` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): `cancel`, `join`, `get`, `isCancelled`, dependent completion, `orTimeout`, and `completeOnTimeout`.
+- [`Future` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): `cancel(mayInterruptIfRunning)`, `get(timeout)`, and cancellation state contracts.
+- [`FutureTask` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/FutureTask.html): directly cancellable computation.
 - [`ExecutorService` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): `submit`, `shutdown`, `shutdownNow`, `awaitTermination`.
-- [`CompletionStage` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html): `thenApply`, `thenCompose`, `handle`, `whenComplete` và semantics dependent stages.
+- [`CompletionStage` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html): `thenApply`, `thenCompose`, `handle`, `whenComplete`, and dependent stage semantics.
 - [`Thread` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Thread.html): `interrupt`, `isInterrupted`, `interrupted`.
-- [`CancellationException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CancellationException.html), [`CompletionException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionException.html) và [`TimeoutException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/TimeoutException.html).
-- [`HttpClient` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): `sendAsync` và hợp đồng cancellation đặc biệt của HTTP exchange.
+- [`CancellationException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CancellationException.html), [`CompletionException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionException.html), and [`TimeoutException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/TimeoutException.html).
+- [`HttpClient` (Java SE 26)](https://docs.oracle.com/en/java/javase/26/docs/api/java.net.http/java/net/http/HttpClient.html): `sendAsync` and special cancellation contract of HTTP exchanges.

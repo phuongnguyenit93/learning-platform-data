@@ -1,53 +1,53 @@
-# Phép giảm, đổi kiểu và sai số số thực
+# Reductions, Type Conversions, and Floating-Point Rounding Error
 
-> **Mốc cập nhật: 27-11-2026.** Vector API trong JDK 27 vẫn là **Incubator lần thứ 12** theo JEP 537, nằm trong module `jdk.incubator.vector`. Bài thực hành dùng API Java 27 hiện hành để giảm nhiều lane thành một giá trị, chuyển đổi kiểu lane và kiểm soát sai số số thực. Đây là API incubator, chưa phải API ổn định của Java SE.
+> **Updated as of: 27-11-2026.** The Vector API in JDK 27 remains the **12th Incubator** under JEP 537, residing in the `jdk.incubator.vector` module. This practice lesson uses the current Java 27 API to reduce multiple lanes into a single value, convert lane types, and manage floating-point rounding error. This is an incubator API, not yet a stable Java SE API.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Một vector có nhiều lane. Phép toán lane-wise xử lý từng lane tương ứng, còn **reduction** gộp nhiều lane thành một kết quả scalar. Ví dụ: tổng, tích, giá trị nhỏ nhất hoặc lớn nhất của các phần tử trong vector.
+A vector has multiple lanes. Lane-wise operations process each corresponding lane independently, whereas a **reduction** combines multiple lanes into a single scalar result—for example, the sum, product, minimum, or maximum of the elements in a vector.
 
-Trong xử lý dữ liệu, reduction và conversion thường xuất hiện cùng nhau:
+In data processing, reductions and conversions frequently appear together:
 
-- Tính tổng hoặc cực trị của một block dữ liệu.
-- Cộng nhiều block thành tổng toàn mảng.
-- Mở rộng `int` thành `long` trước khi cộng để tránh tràn số.
-- Chuyển `int` sang `float`, `double` sang `float` hoặc ngược lại.
-- So sánh kết quả vector với kết quả scalar khi phép cộng dấu phẩy động có thứ tự thực hiện khác nhau.
+- Computing the sum or extrema of a block of data.
+- Accumulating multiple blocks into an array-wide total.
+- Widening `int` to `long` before summing to avoid overflow.
+- Converting `int` to `float`, `double` to `float`, or vice versa.
+- Comparing vector results against scalar results when floating-point addition order differs.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Dùng `reduceLanes()` và overload có `VectorMask`.
-- Hiểu identity value của reduction khi không lane nào được chọn.
-- Phân biệt reduction integer và floating-point.
-- Chuyển đổi lane bằng `convert()`, `convertShape()` và `castShape()`.
-- Hiểu tham số `part` khi kích thước lane thay đổi.
-- Phân biệt chuyển đổi giá trị với diễn giải lại bit.
-- Đặt tolerance phù hợp để kiểm tra kết quả float/double.
-- Tránh overflow, mất độ chính xác và kết luận sai từ benchmark.
+- Use `reduceLanes()` and its `VectorMask` overload.
+- Understand reduction identity values when no lanes are selected.
+- Distinguish integer and floating-point reductions.
+- Convert lanes with `convert()`, `convertShape()`, and `castShape()`.
+- Understand the `part` parameter when lane width changes.
+- Distinguish value conversion from bit reinterpretation.
+- Choose an appropriate tolerance for verifying float/double results.
+- Avoid overflow, precision loss, and flawed benchmark conclusions.
 
-## 2. Trạng thái API và cờ sử dụng
+## 2. API status and usage flags
 
-JDK 27 tiếp tục Vector API ở incubator lần thứ 12 theo JEP 537. Các kiểu chính dùng trong bài nằm trong package `jdk.incubator.vector`:
+JDK 27 continues the Vector API in its 12th incubator round under JEP 537. The main types used in this lesson reside in package `jdk.incubator.vector`:
 
 - `IntVector`, `LongVector`
 - `FloatVector`, `DoubleVector`
 - `VectorSpecies`, `VectorMask`
 - `VectorOperators`
 
-Biên dịch và chạy với JDK 27:
+Compile and run with JDK 27:
 
 ```text
 javac --release 27 --add-modules jdk.incubator.vector VectorReductionDemo.java
 java --add-modules jdk.incubator.vector VectorReductionDemo
 ```
 
-Vector API là incubator module, vì vậy cần `--add-modules jdk.incubator.vector` ở compile và runtime. Không cần `--enable-preview` chỉ để dùng Vector API. Nếu dự án đồng thời sử dụng một preview feature khác thì cấu hình preview riêng cho feature đó.
+The Vector API is an incubator module, so `--add-modules jdk.incubator.vector` is required at compile and runtime. `--enable-preview` is not needed merely to use the Vector API. If the project concurrently uses another preview feature, configure preview separately for that feature.
 
-## 3. Reduction: gộp các lane thành một giá trị
+## 3. Reduction: combining lanes into a single value
 
 ### 3.1. reduceLanes
 
-Dùng `reduceLanes(VectorOperators.Associative)` để gộp lane trong vector:
+Use `reduceLanes(VectorOperators.Associative)` to combine lanes inside a vector:
 
 ```java
 float sum = vector.reduceLanes(VectorOperators.ADD);
@@ -56,18 +56,18 @@ float minimum = vector.reduceLanes(VectorOperators.MIN);
 float maximum = vector.reduceLanes(VectorOperators.MAX);
 ```
 
-Một số operator thường dùng:
+Common operators:
 
-| Operator | Kết quả |
+| Operator | Result |
 |---|---|
-| `ADD` | Tổng các lane. |
-| `MUL` | Tích các lane. |
-| `MIN` | Giá trị nhỏ nhất. |
-| `MAX` | Giá trị lớn nhất. |
-| `FIRST_NONZERO` | Giá trị khác zero ở lane có index nhỏ nhất; nếu không có thì trả zero theo quy tắc của API. |
-| `AND`, `OR`, `XOR` | Các phép gộp bit trên vector integer tương ứng. |
+| `ADD` | Sum of lanes. |
+| `MUL` | Product of lanes. |
+| `MIN` | Minimum value. |
+| `MAX` | Maximum value. |
+| `FIRST_NONZERO` | Non-zero value at the lowest lane index; returns zero if none exists per API rules. |
+| `AND`, `OR`, `XOR` | Bitwise reductions on corresponding integer vectors. |
 
-Ví dụ:
+Example:
 
 ```java
 import jdk.incubator.vector.FloatVector;
@@ -98,11 +98,11 @@ public class ReductionExample {
 }
 ```
 
-Ví dụ trên giả định mảng có đủ số lane cho species được chọn. Khi xử lý mảng có độ dài bất kỳ, dùng full-vector loop và xử lý tail hoặc dùng masked load/reduction như các phần tiếp theo.
+The example above assumes the array has enough elements to fill the chosen species. When processing arrays of arbitrary length, use a full-vector loop with tail handling or masked loads/reductions as shown in the sections below.
 
-### 3.2. Reduction có mask
+### 3.2. Masked reduction
 
-Overload có mask chỉ gộp các lane được bật:
+The mask-accepting overload combines only enabled lanes:
 
 ```java
 float selectedSum = vector.reduceLanes(
@@ -111,21 +111,21 @@ float selectedSum = vector.reduceLanes(
 );
 ```
 
-Mask phải tương thích với species của vector. Nếu không lane nào được chọn, API trả về identity value phụ thuộc operator:
+The mask must be compatible with the vector's species. If no lanes are selected, the API returns an operator-dependent identity value:
 
-| Operator | Identity khi mask không chọn lane nào |
+| Operator | Identity when mask selects no lanes |
 |---|---:|
-| `ADD` | `+0.0f` hoặc `+0.0d` |
+| `ADD` | `+0.0f` or `+0.0d` |
 | `FIRST_NONZERO` | Positive zero |
 | `MUL` | `1.0` |
-| `MAX` | `Float.NEGATIVE_INFINITY` hoặc `Double.NEGATIVE_INFINITY` |
-| `MIN` | `Float.POSITIVE_INFINITY` hoặc `Double.POSITIVE_INFINITY` |
+| `MAX` | `Float.NEGATIVE_INFINITY` or `Double.NEGATIVE_INFINITY` |
+| `MIN` | `Float.POSITIVE_INFINITY` or `Double.POSITIVE_INFINITY` |
 
-Vì vậy, nếu cần kiểm tra có ít nhất một lane hợp lệ hay không, đừng chỉ nhìn vào kết quả reduction. Ví dụ tổng bằng zero có thể là tổng của nhiều phần tử hợp lệ, hoặc mask không chọn lane nào. Kiểm tra riêng `mask.anyTrue()` hoặc số phần tử được chọn khi điều đó có ý nghĩa nghiệp vụ.
+Therefore, if you need to check whether at least one valid lane existed, do not inspect only the reduction result. For example, a sum of zero could be the sum of multiple valid elements, or a mask selecting no lanes at all. Check `mask.anyTrue()` or the selected element count separately when that distinction matters to business logic.
 
-## 4. Bài tập 1 — Tính tổng một mảng float
+## 4. Exercise 1 — Summing a float array
 
-Một mảng thường dài hơn một vector. Có thể dùng masked load và masked reduction để xử lý block cuối cùng mà không đọc vượt biên.
+An array is typically longer than one vector. You can use masked loads and masked reductions to handle the final block without reading out of bounds.
 
 ```java
 import jdk.incubator.vector.FloatVector;
@@ -170,11 +170,11 @@ public final class FloatArraySum {
 }
 ```
 
-Vòng lặp tăng `i` theo số lane. Ở block cuối, `indexInRange(i, values.length)` chỉ bật các lane có index nhỏ hơn độ dài mảng. `fromArray(..., mask)` chỉ nạp lane hợp lệ và `reduceLanes(ADD, mask)` chỉ cộng các lane được bật.
+The loop increments `i` by the lane count. In the final block, `indexInRange(i, values.length)` enables only lanes whose indices are less than the array length. `fromArray(..., mask)` loads only valid lanes, and `reduceLanes(ADD, mask)` sums only enabled lanes.
 
-Đây là ví dụ về cách viết gọn. Nó không đảm bảo kết quả bit-for-bit giống vòng lặp scalar cộng tuần tự, vì reduction float có thể chọn thứ tự cộng khác.
+This illustrates a concise coding style. It does not guarantee bit-for-bit identical results to a sequential scalar loop, because float reduction may choose a different addition order.
 
-### 4.1. Scalar baseline để đối chiếu
+### 4.1. Scalar baseline for comparison
 
 ```java
 static double scalarReference(float[] values) {
@@ -188,19 +188,19 @@ static double scalarReference(float[] values) {
 }
 ```
 
-Dùng double làm baseline thường giảm sai số tích lũy so với cộng tuần tự bằng float. Tuy nhiên, đây vẫn là một phép tính dấu phẩy động, không phải tổng thực chính xác tuyệt đối. Nếu cần tham chiếu chính xác cho miền dữ liệu cụ thể, cần xác định mô hình số học phù hợp với nghiệp vụ.
+Using `double` as a baseline typically reduces accumulated error compared to sequential `float` summation. However, it remains a floating-point computation rather than an exact mathematical sum. If an exact reference is needed for a specific data domain, establish an arithmetic model suited to the domain requirements.
 
-## 5. Thứ tự reduction và sai số floating-point
+## 5. Reduction order and floating-point rounding error
 
-### 5.1. Vì sao cộng số thực không kết hợp?
+### 5.1. Why is floating-point addition non-associative?
 
-Số thực IEEE 754 có độ chính xác hữu hạn. Sau mỗi phép cộng, kết quả được làm tròn về một giá trị biểu diễn được. Vì vậy, nói chung:
+IEEE 754 floating-point numbers have finite precision. After each addition, the result is rounded to a representable value. Therefore, in general:
 
 [
 (a+b)+c \ne a+(b+c)
 ]
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 float a = 1.0e20f;
@@ -215,44 +215,44 @@ System.out.println(leftToRight);
 System.out.println(grouped);
 ```
 
-Do độ chính xác float hữu hạn, `a + b` có thể làm tròn về `a`. Cách nhóm phép cộng thứ hai triệt tiêu `a` và `c` trước, rồi cộng hai giá trị nhỏ. Hai cách có thể cho kết quả khác nhau.
+Because of finite `float` precision, `a + b` may round back to `a`. The second grouping cancels `a` and `c` first, then adds the two small values. Both ways can yield different answers.
 
-### 5.2. ADD và MUL trong reduction vector
+### 5.2. ADD and MUL in vector reductions
 
-Javadoc JDK 27 mô tả `ADD` và `MUL` là associative operator để dùng trong reduction, nhưng cộng và nhân float/double không thực sự kết hợp theo số học dấu phẩy động. Thứ tự các phép toán scalar để gộp lane **không được xác định** và có thể thay đổi theo runtime hoặc phần cứng.
+The JDK 27 Javadoc describes `ADD` and `MUL` as associative operators for reductions, yet `float` and `double` addition and multiplication are not strictly associative in floating-point arithmetic. The order of scalar operations combining the lanes is **unspecified** and may vary across runtimes or hardware.
 
-JVM được phép chọn lệnh vector hoặc chuỗi lệnh máy tối ưu cho nền tảng. Nếu không có chuỗi lệnh vector phù hợp, implementation mặc định có thể cộng lane tuần tự từ đầu đến cuối. Vì vậy, cùng input có thể cho kết quả khác giữa các cách triển khai.
+The JVM is permitted to select vector instructions or machine instruction sequences optimized for the platform. If no suitable vector instruction sequence exists, the default implementation may sum lanes sequentially from start to end. Thus, identical inputs can yield different results across implementations.
 
-Điều này có ý nghĩa:
+Implications:
 
-- Không dựa vào kết quả bit-for-bit của `reduceLanes(ADD)` hoặc `reduceLanes(MUL)` cho float/double.
-- Không giả định kết quả giống vòng lặp scalar có thứ tự cố định.
-- Không dùng `==` để kiểm tra hai kết quả floating-point độc lập nếu sai số làm tròn có thể xảy ra.
-- Nếu nghiệp vụ yêu cầu kết quả tái lập bit-for-bit, cần thiết kế một thứ tự cộng cố định và kiểm soát thuật toán; reduction tối ưu không xác định thứ tự không phù hợp với yêu cầu đó.
+- Do not rely on bit-for-bit exactness from `reduceLanes(ADD)` or `reduceLanes(MUL)` for `float`/`double`.
+- Do not assume results match a fixed-order scalar loop.
+- Do not use `==` to compare two independent floating-point results when rounding error can occur.
+- If business rules require bit-for-bit reproducible results, design a fixed summation order and control the algorithm; order-unspecified optimized reductions do not fit that requirement.
 
-Với vector `float` hoặc `double`, `reduceLanesToLong()` cũng không phải cách tạo một phép cộng nguyên chính xác: phép reduction vẫn diễn ra theo lane type float/double rồi kết quả mới được cast sang long. Javadoc cảnh báo thao tác này có thể mất độ chính xác hoặc phạm vi; nếu kết quả mong muốn là float/double, ưu tiên `reduceLanes()` trả về đúng lane type.
+For `float` or `double` vectors, `reduceLanesToLong()` is also not a way to perform exact integer summation: the reduction still runs in the `float`/`double` lane type before the result is cast to `long`. The Javadoc warns that this operation may lose precision or range; if the desired result is `float`/`double`, prefer `reduceLanes()` returning the lane type.
 
-Các reduction như `MIN` và `MAX` có tính kết hợp/giao hoán theo hợp đồng của API, nhưng cần chú ý NaN và signed zero theo quy tắc floating-point được mô tả trong Javadoc. Với dữ liệu có NaN, hãy xác định trước chính sách lọc hoặc lan truyền NaN.
+Reductions such as `MIN` and `MAX` are associative/commutative under the API's contract, though NaN and signed zero require attention per the floating-point rules documented in the Javadoc. When inputs may contain NaN, decide on a NaN-filtering or propagation policy upfront.
 
-### 5.3. Sai số tích lũy theo số lượng phần tử
+### 5.3. Accumulated error with element count
 
-Sai số thường tăng khi:
+Error tends to grow when:
 
-- Cộng nhiều giá trị có độ lớn rất khác nhau.
-- Cộng một giá trị rất nhỏ vào tổng đang có độ lớn rất lớn.
-- Dùng `float` thay cho `double`.
-- Dùng reduction có thứ tự gộp lane khác với baseline.
-- Có giá trị gần giới hạn biểu diễn gây overflow hoặc underflow.
+- Summing many values with vastly different magnitudes.
+- Adding a very small value to an already very large running sum.
+- Using `float` instead of `double`.
+- Using a reduction whose lane-grouping order differs from the baseline.
+- Encountering values near representation limits causing overflow or underflow.
 
-Một lựa chọn là dùng double để tính baseline hoặc accumulator nếu miền dữ liệu cho phép. Điều này giảm sai số so với float, nhưng không biến double thành số thực chính xác tuyệt đối.
+One option is using `double` for the baseline or accumulator if the domain permits. This reduces error relative to `float`, without making `double` mathematically exact.
 
-Với tiền tệ, không dùng float/double làm đơn vị tiền chính xác. Hãy lưu số tiền theo đơn vị nhỏ nhất bằng integer (ví dụ cents) hoặc dùng `BigDecimal` với scale và rounding policy rõ ràng.
+For currency, never use `float`/`double` as exact monetary units. Store amounts in the smallest currency unit using integers (e.g., cents) or use `BigDecimal` with an explicit scale and rounding policy.
 
-## 6. Masked reduction và identity value
+## 6. Masked reduction and identity values
 
-Masked reduction hữu ích khi block cuối không đầy đủ hoặc khi chỉ muốn tổng hợp các lane thỏa điều kiện.
+Masked reduction is useful when the final block is incomplete or when aggregating only lanes satisfying a condition.
 
-Ví dụ cộng các giá trị dương:
+Example summing positive values:
 
 ```java
 FloatVector vector =
@@ -268,20 +268,20 @@ float positiveSum = vector.reduceLanes(
 );
 ```
 
-Ở đây:
+Here:
 
-- `boundsMask` xác định lane nào thuộc mảng.
-- `positiveMask` xác định lane nào có giá trị lớn hơn zero.
-- `and(boundsMask)` giữ cho mask cuối không chọn lane ngoài phạm vi.
-- Reduction chỉ cộng lane dương và hợp lệ.
+- `boundsMask` identifies which lanes belong to the array.
+- `positiveMask` identifies which lanes hold values greater than zero.
+- `and(boundsMask)` prevents the final mask from selecting out-of-range lanes.
+- The reduction sums only positive, valid lanes.
 
-Đối với MAX/MIN, identity của masked reduction là vô cực âm/dương tương ứng. Điều này giúp block không có lane hợp lệ không ảnh hưởng kết quả khi gộp bằng MAX/MIN. Với ADD, block rỗng đóng góp zero; với MUL, block rỗng đóng góp one.
+For `MAX`/`MIN`, the masked reduction identity is negative/positive infinity respectively. This ensures a block with no valid lanes does not affect the combined result when aggregating with `MAX`/`MIN`. For `ADD`, an empty block contributes zero; for `MUL`, an empty block contributes one.
 
-## 7. Reduction số nguyên và overflow
+## 7. Integer reduction and overflow
 
-Với vector integer, `reduceLanes(ADD)` cộng theo kiểu lane. Kết quả `int` hoặc `long` có thể tràn theo quy tắc số nguyên Java.
+For integer vectors, `reduceLanes(ADD)` adds in the lane type. `int` or `long` results can overflow according to Java integer rules.
 
-Ví dụ:
+Example:
 
 ```java
 int[] values = { Integer.MAX_VALUE, 1 };
@@ -290,16 +290,16 @@ IntVector vector =
         IntVector.fromArray(IntVector.SPECIES_64, values, 0);
 
 int sum = vector.reduceLanes(VectorOperators.ADD);
-System.out.println(sum); // tràn số int
+System.out.println(sum); // int overflow
 ```
 
-Một chi tiết dễ nhầm: `reduceLanesToLong(ADD)` không phải cách tự động mở rộng từng lane int trước khi cộng. Với vector có element type int, phương thức này thực hiện reduction theo kiểu lane của vector rồi mới cast kết quả sang long. Nếu tổng int đã tràn, cast sau đó không thể khôi phục giá trị ban đầu.
+An easy-to-miss detail: `reduceLanesToLong(ADD)` does not automatically widen each `int` lane prior to summing. For an `int` element-type vector, this method reduces in the vector's lane type (`int`) and only then casts the result to `long`. If the `int` sum already overflowed, casting afterward cannot recover the original value.
 
-### 7.1. Mở rộng int thành long trước khi reduction
+### 7.1. Widening int to long before reduction
 
-Muốn tránh overflow int, chuyển các lane sang long trước khi cộng. Khi lane width tăng từ 32 lên 64 bit nhưng shape vector giữ nguyên, số lane của output giảm một nửa. Tham số `part` chọn block kết quả cần lấy.
+To avoid `int` overflow, convert lanes to `long` before summing. When lane width doubles from 32 to 64 bits while keeping the vector shape fixed, the output lane count is halved. The `part` parameter selects which portion of the result to retrieve.
 
-Ví dụ sau xử lý hai phần của mỗi IntVector:
+The following example processes both halves of each `IntVector`:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -322,7 +322,7 @@ public final class ExactIntArraySum {
             IntVector ints =
                     IntVector.fromArray(INT_SPECIES, values, i);
 
-            // I2L mở rộng int thành long; shape giữ nguyên.
+            // I2L widens int to long; shape remains unchanged.
             LongVector low = (LongVector)
                     ints.convert(VectorOperators.I2L, 0);
 
@@ -333,7 +333,7 @@ public final class ExactIntArraySum {
             total += high.reduceLanes(VectorOperators.ADD);
         }
 
-        // Tail cộng trực tiếp vào long.
+        // Accumulate tail directly into long.
         for (; i < values.length; i++) {
             total += values[i];
         }
@@ -343,20 +343,20 @@ public final class ExactIntArraySum {
 }
 ```
 
-Với chuyển đổi `I2L`, input int có gấp đôi số lane so với output long cùng vector shape. `part=0` lấy nửa lane đầu sau chuyển đổi, `part=1` lấy nửa còn lại. Cộng cả hai reduction mới bao phủ tất cả giá trị int ban đầu.
+With the `I2L` conversion, the `int` input has twice as many lanes as a `long` output of the same vector shape. `part=0` retrieves the first half of the converted lanes, and `part=1` retrieves the remaining half. Summing both reductions covers all original `int` values.
 
-Tổng kết:
+Summary:
 
-- `IntVector.reduceLanes(ADD)`: có thể overflow trong miền int.
-- `IntVector.reduceLanesToLong(ADD)`: vẫn reduction theo int trước, sau đó mới cast long.
-- Chuyển `I2L` trước, sau đó `LongVector.reduceLanes(ADD)`: tích lũy block trong miền long.
-- Tổng toàn mảng vẫn có thể overflow long nếu dữ liệu vượt miền long; cần giới hạn nghiệp vụ hoặc kiểu số khác.
+- `IntVector.reduceLanes(ADD)`: can overflow within the `int` range.
+- `IntVector.reduceLanesToLong(ADD)`: still reduces in `int` first, then casts to `long`.
+- Convert with `I2L` first, then `LongVector.reduceLanes(ADD)`: accumulates blocks in the `long` domain.
+- The array-wide sum can still overflow `long` if inputs exceed `long` range; apply domain bounds or another numeric type if necessary.
 
-## 8. Chuyển đổi kiểu lane bằng convert
+## 8. Converting lane types with convert
 
-### 8.1. Value conversion khác với reinterpretation
+### 8.1. Value conversion vs. reinterpretation
 
-`convert()` chuyển đổi **giá trị số** theo conversion operator. Ví dụ `I2F` chuyển một giá trị int thành giá trị float gần tương đương theo quy tắc Java cast.
+`convert()` transforms **numeric values** according to a conversion operator. For instance, `I2F` converts an `int` value to a roughly equivalent `float` value following Java cast rules.
 
 ```java
 IntVector ints = IntVector.fromArray(
@@ -369,7 +369,7 @@ FloatVector numbers = (FloatVector)
         ints.convert(VectorOperators.I2F, 0);
 ```
 
-Ngược lại, `reinterpretAsFloats()` diễn giải lại các bit của vector int như các bit float, không chuyển giá trị số:
+By contrast, `reinterpretAsFloats()` reinterprets the raw bits of an `int` vector as `float` bits without converting numeric values:
 
 ```java
 IntVector bits = IntVector.broadcast(
@@ -380,59 +380,59 @@ IntVector bits = IntVector.broadcast(
 FloatVector one = bits.reinterpretAsFloats();
 ```
 
-`0x3f800000` là bit pattern của float 1.0. Do đó, reinterpretation trả về lane có giá trị 1.0, trong khi conversion số học từ integer 1,065,353,216 sang float trả về giá trị số 1,065,353,216.0.
+`0x3f800000` is the IEEE 754 bit pattern for `float` 1.0. Thus, reinterpretation returns lanes with value `1.0`, whereas numeric conversion from integer `1,065,353,216` to `float` returns numeric value `1,065,353,216.0`.
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `convert(VectorOperators.I2F, part)` | Chuyển giá trị int thành float. |
-| `convert(VectorOperators.D2F, part)` | Chuyển giá trị double thành float; có thể mất độ chính xác/phạm vi. |
-| `convertShape(conversion, species, part)` | Chuyển giá trị và có thể đổi vector shape. |
-| `castShape(species, part)` | Tiện ích dùng quy tắc cast Java khi đổi lane type/shape. |
-| `reinterpretAsFloats()`, `reinterpretAsInts()` | Giữ bit pattern, chỉ thay cách diễn giải lane. |
+| `convert(VectorOperators.I2F, part)` | Converts `int` values to `float`. |
+| `convert(VectorOperators.D2F, part)` | Converts `double` values to `float`; may lose precision/range. |
+| `convertShape(conversion, species, part)` | Converts values and may change vector shape. |
+| `castShape(species, part)` | Convenience method using Java cast rules when changing lane type/shape. |
+| `reinterpretAsFloats()`, `reinterpretAsInts()` | Preserves bit patterns, changing only lane interpretation. |
 
-Không thay `convert` bằng `reinterpretAs...` nếu mục tiêu là đổi kiểu số học.
+Do not substitute `reinterpretAs...` for `convert` when the goal is arithmetic type conversion.
 
 ### 8.2. Widening conversion
 
-Một số chuyển đổi mở rộng:
+Several widening conversions:
 
-| Conversion | Kết quả |
+| Conversion | Result |
 |---|---|
-| `I2L` | int → long |
-| `I2D` | int → double |
-| `F2D` | float → double |
-| `S2I` | short → int |
-| `B2I` | byte → int |
+| `I2L` | `int` → `long` |
+| `I2D` | `int` → `double` |
+| `F2D` | `float` → `double` |
+| `S2I` | `short` → `int` |
+| `B2I` | `byte` → `int` |
 
-Widening không phải lúc nào cũng hoàn toàn chính xác cho mọi cặp kiểu. Ví dụ:
+Widening is not always lossless for every pair of types. For example:
 
-- `int → long` bảo toàn mọi giá trị int.
-- `float → double` bảo toàn chính xác giá trị float đã biểu diễn.
-- `int → float` có thể mất độ chính xác khi trị tuyệt đối vượt vùng mà float biểu diễn mọi số nguyên liên tiếp.
-- `long → double` có thể mất độ chính xác với số nguyên lớn hơn khoảng (2^{53}).
+- `int → long` preserves every `int` value.
+- `float → double` preserves every representable `float` value exactly.
+- `int → float` can lose precision when absolute magnitude exceeds the range where `float` represents all consecutive integers.
+- `long → double` can lose precision for integers larger than approximately (2^{53}).
 
-Ví dụ, `16_777_217` không thể biểu diễn chính xác bằng float; chuyển sang float có thể cho `16_777_216`. Trong khi đó, mọi giá trị int đều chuyển chính xác sang long.
+For instance, `16_777_217` cannot be represented exactly in `float`; converting it to `float` may yield `16_777_216`. By contrast, every `int` converts cleanly to `long`.
 
 ### 8.3. Narrowing conversion
 
-Một số chuyển đổi thu hẹp:
+Several narrowing conversions:
 
-| Conversion | Hệ quả |
+| Conversion | Consequence |
 |---|---|
-| `D2F` | double → float; có thể mất độ chính xác và phạm vi. |
-| `F2I` | float → int; cắt phần thập phân về zero; NaN thành 0 và giá trị ngoài miền được giới hạn ở `Integer.MIN_VALUE` hoặc `Integer.MAX_VALUE` theo quy tắc Java cast. |
-| `D2L` | double → long; cắt phần thập phân và có thể mất phạm vi/độ chính xác. |
-| `I2S`, `I2B` | int → short/byte; giữ các bit thấp theo quy tắc narrowing integer. |
+| `D2F` | `double` → `float`; may lose precision and range. |
+| `F2I` | `float` → `int`; truncates fractional part toward zero; `NaN` becomes 0 and out-of-range values saturate to `Integer.MIN_VALUE` or `Integer.MAX_VALUE` per Java cast rules. |
+| `D2L` | `double` → `long`; truncates fractional part and may lose range/precision. |
+| `I2S`, `I2B` | `int` → `short`/`byte`; retains low-order bits per narrowing integer cast rules. |
 
-Ví dụ float lớn hơn `Float.MAX_VALUE` sau khi chuyển từ double có thể thành vô cực. Giá trị quá nhỏ có thể bị làm tròn về zero hoặc subnormal. Không giả định narrowing luôn tạo một giá trị hữu hạn.
+For example, a `double` larger than `Float.MAX_VALUE` becomes infinity when converted to `float`. Very small values may round to zero or subnormals. Never assume narrowing always yields a finite value.
 
-## 9. Tham số part khi chuyển đổi lane width
+## 9. The part parameter when lane width changes
 
-Các phép conversion thường giữ nguyên vector shape. Nếu kích thước lane thay đổi, số lane output có thể khác input; tham số `part` xác định phần logical result nào được chọn hoặc vị trí logical result được chèn vào output.
+Conversion operations generally preserve vector shape. If lane width changes, the output lane count may differ from the input; the `part` parameter specifies which slice of the logical result to select or where the logical result is inserted into the output.
 
-### 9.1. Mở rộng lane: selection
+### 9.1. Widening lanes: selection
 
-Ví dụ `I2L` chuyển lane 32-bit thành 64-bit. Với cùng vector shape, output có một nửa số lane. Logical result có nhiều lane hơn output, nên cần chọn một phần:
+For example, `I2L` turns 32-bit lanes into 64-bit lanes. Within the same vector shape, the output has half as many lanes. The logical result has more lanes than the output, so one part must be selected:
 
 ```java
 LongVector lower = (LongVector)
@@ -442,11 +442,11 @@ LongVector upper = (LongVector)
         ints.convert(VectorOperators.I2L, 1);
 ```
 
-Hai kết quả lần lượt giữ nửa đầu và nửa sau của các giá trị đã chuyển đổi. Nếu chỉ dùng `part=0`, nửa sau bị bỏ khỏi vector kết quả đó.
+These two results hold the first half and second half of the converted values, respectively. Using only `part=0` omits the second half from that result vector.
 
-### 9.2. Thu hẹp lane: insertion
+### 9.2. Narrowing lanes: insertion
 
-Ví dụ `D2F` chuyển lane 64-bit thành 32-bit. Với cùng vector shape, output có gấp đôi số lane; logical result được đặt vào một phần của output, phần còn lại được zero-padding.
+For example, `D2F` turns 64-bit lanes into 32-bit lanes. Within the same vector shape, the output has twice as many lanes; the logical result is placed into one portion of the output while remaining lanes are zero-padded.
 
 ```java
 DoubleVector doubles = DoubleVector.fromArray(
@@ -459,19 +459,19 @@ FloatVector floats = (FloatVector)
         doubles.convert(VectorOperators.D2F, 0);
 ```
 
-Với `part=0`, các giá trị float được đặt ở đầu vector; các lane dư được zero-padding. `part=-1` đặt logical result ở phần cuối của vector output. Không nhầm `part` với offset mảng; đây là chỉ số phần khi chuyển đổi vector.
+With `part=0`, the `float` values are placed at the beginning of the vector; extra lanes are zero-padded. `part=-1` places the logical result at the end of the output vector. Do not confuse `part` with an array offset; it is a part index for vector conversion.
 
-### 9.3. convertShape và castShape
+### 9.3. convertShape and castShape
 
-`convert()` giữ shape của vector đầu vào và là lựa chọn đơn giản cho conversion shape-invariant. `convertShape()` cho phép chỉ định output species khác shape. Khi shape khác nhau, chi phí thực thi có thể khác và không phải nền tảng nào cũng hỗ trợ mọi shape hiệu quả.
+`convert()` preserves the input vector's shape and is the straightforward choice for shape-invariant conversions. `convertShape()` lets you specify an output species with a different shape. When shapes differ, execution cost can vary and not every platform supports every shape efficiently.
 
-`castShape()` là convenience method tương đương `convertShape()` với conversion theo quy tắc Java cast. Dùng khi thực sự muốn đổi lane type/shape bằng cast. Nếu chỉ cần reinterpret bit, hãy dùng API reinterpretation.
+`castShape()` is a convenience method equivalent to `convertShape()` with Java-cast conversion semantics. Use it when you intentionally want to change lane type/shape via cast rules. If you only need to reinterpret bits, use the reinterpretation APIs.
 
-## 10. Sai số và kiểm thử kết quả float/double
+## 10. Tolerance and verifying float/double results
 
-### 10.1. Không dùng equality tuyệt đối một cách máy móc
+### 10.1. Do not blindly use exact equality
 
-Không nên kiểm tra:
+Avoid checking:
 
 ```java
 if (actual == expected) {
@@ -479,14 +479,14 @@ if (actual == expected) {
 }
 ```
 
-với kết quả reduction float/double nếu thứ tự tính toán có thể khác. Dùng tolerance phù hợp:
+for `float`/`double` reduction results when evaluation order may differ. Use an appropriate tolerance:
 
 [
 |actual - expected|
 \leq absoluteTolerance + relativeTolerance \times |expected|
 ]
 
-Ví dụ:
+Example:
 
 ```java
 static boolean nearlyEqual(
@@ -511,69 +511,69 @@ static boolean nearlyEqual(
 }
 ```
 
-Cần chọn tolerance dựa trên miền dữ liệu, số lượng phần tử và độ chính xác nghiệp vụ. Không có một epsilon phù hợp cho mọi phép toán.
+Choose tolerances based on the data domain, element count, and business accuracy requirements. No single epsilon fits all computations.
 
-### 10.2. NaN, infinity và signed zero
+### 10.2. NaN, infinity, and signed zero
 
-Khi kiểm tra kết quả floating-point:
+When verifying floating-point results:
 
-- `NaN` không bằng chính nó theo toán tử `==`; kiểm tra bằng `Float.isNaN` hoặc `Double.isNaN`.
-- `+Infinity` và `-Infinity` cần được xử lý riêng, không đưa vào phép so sánh tolerance thông thường.
-- `+0.0` và `-0.0` bằng nhau khi so sánh bằng `==`, nhưng có bit pattern và một số hành vi toán học khác nhau.
-- Với `MIN`, `MAX` và `FIRST_NONZERO`, Javadoc Vector API mô tả signed zero là giá trị phân biệt trong một số trường hợp. Nếu signed zero có ý nghĩa nghiệp vụ, hãy kiểm tra bằng `Float.floatToRawIntBits` hoặc `Double.doubleToRawLongBits`.
+- `NaN` is not equal to itself under `==`; check with `Float.isNaN` or `Double.isNaN`.
+- `+Infinity` and `-Infinity` must be handled separately, not fed into ordinary tolerance comparisons.
+- `+0.0` and `-0.0` compare equal under `==`, yet have different bit patterns and distinct mathematical behavior in certain operations.
+- For `MIN`, `MAX`, and `FIRST_NONZERO`, the Vector API Javadoc specifies signed zero as distinct in certain cases. If signed zero matters to the domain, inspect with `Float.floatToRawIntBits` or `Double.doubleToRawLongBits`.
 
-### 10.3. FMA và khác biệt làm tròn
+### 10.3. FMA and rounding differences
 
-Vector API có fused multiply-add (FMA): tính (a \times b + c) với intermediate precision mở rộng và chỉ làm tròn ở kết quả cuối. Điều này có thể khác với việc nhân rồi cộng thành hai phép toán riêng, vốn có thể làm tròn sau phép nhân và sau phép cộng.
+The Vector API includes fused multiply-add (FMA): computing (a \times b + c) with extended intermediate precision and rounding only at the final result. This can differ from performing multiplication followed by addition as two separate operations, which rounds after multiplication and again after addition.
 
-Nếu so sánh code vector dùng `fma()` với scalar code dùng `a * b + c`, kết quả có thể khác ở bit cuối. Hãy xác định yêu cầu chính xác số học trước khi chọn FMA hoặc cách tính tách rời.
+When comparing vector code using `fma()` against scalar code using `a * b + c`, results can differ in the last bit. Define numerical accuracy requirements before choosing FMA versus separate operations.
 
-## 11. Bài tập tổng hợp
+## 11. Comprehensive exercises
 
-Thực hiện trên JDK 27 với module incubator được bật:
+Run on JDK 27 with the incubator module enabled:
 
-1. Tạo một `FloatVector` và tính tổng, tích, min, max bằng `reduceLanes()`.
-2. Tạo mask chọn các lane dương; dùng `reduceLanes(ADD, mask)` để tính tổng dương.
-3. Kiểm tra trường hợp mask không bật lane nào; ghi lại identity value của ADD, MUL, MIN và MAX.
-4. Tính tổng một mảng float bằng vector reduction và so sánh với baseline double.
-5. Dùng các giá trị có độ lớn rất khác nhau để quan sát ảnh hưởng của thứ tự cộng.
-6. Tính tổng mảng int chứa giá trị gần `Integer.MAX_VALUE`; so sánh `reduceLanesToLong` với conversion `I2L` trước reduction.
-7. Chuyển `IntVector` sang `FloatVector` bằng `I2F`; thử số nguyên lớn hơn (2^{24}) để quan sát mất độ chính xác.
-8. Chuyển `IntVector` sang `LongVector` bằng hai phần `part=0` và `part=1`.
-9. Chuyển `DoubleVector` sang `FloatVector` bằng `D2F`; quan sát phần zero-padding và khác biệt với reinterpretation.
-10. So sánh vector FMA với phép nhân rồi cộng riêng; giải thích sai số làm tròn.
-11. Viết hàm so sánh kết quả dùng absolute + relative tolerance; xử lý riêng NaN, infinity và signed zero.
+1. Create a `FloatVector` and compute sum, product, min, and max using `reduceLanes()`.
+2. Create a mask selecting positive lanes; use `reduceLanes(ADD, mask)` to compute the positive sum.
+3. Test the case where the mask enables no lanes; record the identity values for `ADD`, `MUL`, `MIN`, and `MAX`.
+4. Sum a `float` array via vector reduction and compare against a `double` baseline.
+5. Use values spanning vastly different magnitudes to observe the impact of summation order.
+6. Sum an `int` array containing values near `Integer.MAX_VALUE`; compare `reduceLanesToLong` against `I2L` conversion prior to reduction.
+7. Convert `IntVector` to `FloatVector` with `I2F`; try integers larger than (2^{24}) to observe precision loss.
+8. Convert `IntVector` to `LongVector` using both `part=0` and `part=1`.
+9. Convert `DoubleVector` to `FloatVector` with `D2F`; observe zero-padding and differences from reinterpretation.
+10. Compare vector FMA against separate multiply and add; explain the rounding difference.
+11. Write a result comparison helper using absolute + relative tolerance; handle `NaN`, infinity, and signed zero separately.
 
-Bảng ghi nhận:
+Recording table:
 
-| Phép thử | Kết quả cần ghi | Điều cần giải thích |
+| Test | Results to record | What to explain |
 |---|---|---|
-| Float ADD reduction | Kết quả vector và scalar | Thứ tự cộng không xác định. |
-| Masked reduction | Mask và identity | Mask rỗng không tương đương dữ liệu có tổng bằng zero. |
-| Integer sum | int result, long result | Overflow xảy ra trước hay sau widening. |
-| I2F | Input int và output float | Độ chính xác float có giới hạn. |
-| I2L | Hai part output | Lane width tăng nên phải chọn hai phần. |
-| D2F | part, lane output, zero padding | Lane width giảm nên logical result được chèn vào output. |
-| Reinterpretation | Bit pattern và giá trị hiển thị | Không phải chuyển đổi giá trị số. |
-| FMA | Kết quả FMA và multiply-add | Số lần làm tròn khác nhau. |
+| Float ADD reduction | Vector and scalar results | Unspecified summation order. |
+| Masked reduction | Mask and identity | An empty mask is not equivalent to data summing to zero. |
+| Integer sum | `int` result, `long` result | Whether overflow occurs before or after widening. |
+| `I2F` | `int` input and `float` output | `float` has limited precision. |
+| `I2L` | Two output parts | Lane width increases, requiring two parts to be selected. |
+| `D2F` | `part`, output lanes, zero padding | Lane width decreases, so logical result is inserted into output. |
+| Reinterpretation | Bit pattern and displayed values | Not a numeric value conversion. |
+| FMA | FMA vs. multiply-add results | Different number of rounding steps. |
 
-## 12. Checklist trước khi dùng
+## 12. Pre-use checklist
 
-- [ ] Đã xác nhận Vector API vẫn là incubator trong JDK 27.
-- [ ] Đã thêm `--add-modules jdk.incubator.vector` ở compile và runtime.
-- [ ] Đã chọn species phù hợp, thường bắt đầu bằng `SPECIES_PREFERRED`.
-- [ ] Đã chọn đúng reduction operator và mask.
-- [ ] Đã hiểu identity value khi mask rỗng.
-- [ ] Không giả định floating ADD/MUL reduction có thứ tự cố định.
-- [ ] Không dùng `reduceLanesToLong` như cách tránh overflow của IntVector.
-- [ ] Đã widening lane trước khi reduction nếu cần miền tích lũy lớn hơn.
-- [ ] Đã chọn đúng conversion operator và hiểu mất mát khi narrowing.
-- [ ] Không nhầm `convert()` với `reinterpretAs...`.
-- [ ] Đã chọn đúng `part` khi lane width thay đổi.
-- [ ] Đã kiểm tra NaN, infinity, signed zero và tolerance.
-- [ ] Đã benchmark và kiểm tra tính đúng trên JDK/CPU triển khai.
+- [ ] Confirmed the Vector API remains incubating in JDK 27.
+- [ ] Added `--add-modules jdk.incubator.vector` at compile and runtime.
+- [ ] Chosen an appropriate species, typically starting with `SPECIES_PREFERRED`.
+- [ ] Selected the right reduction operator and mask.
+- [ ] Understood identity values when the mask is empty.
+- [ ] Did not assume floating-point `ADD`/`MUL` reductions have a fixed order.
+- [ ] Did not use `reduceLanesToLong` as a way to avoid `IntVector` overflow.
+- [ ] Widened lanes before reduction when a wider accumulation range is needed.
+- [ ] Selected the right conversion operator and understood narrowing loss.
+- [ ] Did not confuse `convert()` with `reinterpretAs...`.
+- [ ] Selected the proper `part` when lane width changes.
+- [ ] Tested `NaN`, infinity, signed zero, and tolerances.
+- [ ] Benchmarked and verified correctness on deployment JDKs/CPUs.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537)
 - [JDK 27 Release Notes — Vector API](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
@@ -585,4 +585,3 @@ Bảng ghi nhận:
 - [DoubleVector — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/DoubleVector.html)
 - [VectorOperators — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorOperators.html)
 - [VectorSpecies — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html)
-

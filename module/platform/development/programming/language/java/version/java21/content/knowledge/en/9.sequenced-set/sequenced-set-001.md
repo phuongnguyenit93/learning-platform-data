@@ -1,14 +1,14 @@
-# SequencedSet và sự kết hợp giữa tính duy nhất với encounter order
+# SequencedSet and Combining Uniqueness with Encounter Order
 
-Trong Java 21, `SequencedSet<E>` kết hợp hai đặc tính: mỗi phần tử chỉ xuất hiện một lần như mọi `Set`, đồng thời thứ tự duyệt (encounter order) được xác định rõ như một sequenced collection. Nhờ vậy, ứng dụng có thể vừa bảo đảm tính duy nhất, vừa thao tác trực tiếp với phần tử đầu và cuối của tập hợp.
+In Java 21, `SequencedSet<E>` combines two properties: each element appears only once like any `Set`, while the encounter order is well-defined like a sequenced collection. As a result, applications can both guarantee uniqueness and directly operate on the first and last elements of the set.
 
-`SequencedSet` được bổ sung trong Java 21 qua JEP 431 — Sequenced Collections. Đây là API đã hoàn thiện, sử dụng bình thường mà không cần bật Preview.
+`SequencedSet` was added in Java 21 via JEP 431 — Sequenced Collections. It is a finalized API that can be used normally without enabling Preview features.
 
-## 1. Vì sao cần SequencedSet?
+## 1. Why Do We Need SequencedSet?
 
-`Set` bảo đảm không có hai phần tử trùng nhau theo quy tắc `equals()`, nhưng interface `Set` không cam kết một encounter order chung cho mọi implementation. Ví dụ, `HashSet` không bảo đảm thứ tự duyệt ổn định theo thứ tự thêm phần tử.
+A `Set` ensures there are no two duplicate elements according to `equals()`, but the `Set` interface does not commit to a common encounter order across all implementations. For example, `HashSet` does not guarantee a stable iteration order matching insertion order.
 
-`LinkedHashSet` duy trì thứ tự chèn, nhưng trước Java 21, mã nguồn thường phải dựa vào kiểu implementation cụ thể hoặc tự chuyển collection sang cấu trúc khác để thao tác ở hai đầu. `SequencedSet` cung cấp một hợp đồng chung cho những tập hợp vừa duy nhất vừa có thứ tự.
+`LinkedHashSet` maintains insertion order, but prior to Java 21, code often had to rely on concrete implementation types or manually convert the collection to another structure to operate on both ends. `SequencedSet` provides a unified contract for collections that are both unique and ordered.
 
 ```java
 import java.util.LinkedHashSet;
@@ -23,34 +23,34 @@ static SequencedSet<String> createTags() {
 }
 ```
 
-`LinkedHashSet` là implementation quen thuộc của `SequencedSet` và giữ encounter order theo thứ tự chèn. Khai báo biến bằng interface `SequencedSet` giúp mã gọi thể hiện rõ nhu cầu về thứ tự và các thao tác ở hai đầu.
+`LinkedHashSet` is a familiar implementation of `SequencedSet` that preserves encounter order by insertion order. Declaring variables with the `SequencedSet` interface helps calling code clearly express the need for ordering and two-ended operations.
 
-## 2. Hai đặc tính cùng tồn tại: uniqueness và encounter order
+## 2. Two Coexisting Properties: Uniqueness and Encounter Order
 
-`SequencedSet` kế thừa cả `Set<E>` và `SequencedCollection<E>`. Do đó:
+`SequencedSet` extends both `Set<E>` and `SequencedCollection<E>`. Therefore:
 
-- **Tính duy nhất:** một phần tử không thể xuất hiện nhiều lần trong set; việc xác định trùng lặp tuân theo hợp đồng của `Set`.
-- **Encounter order:** khi duyệt set, các phần tử xuất hiện theo một thứ tự xác định do implementation quy định.
-- **Thao tác hai đầu:** có thể đọc, thêm hoặc loại bỏ phần tử ở đầu và cuối khi implementation hỗ trợ thao tác tương ứng.
-- **Duyệt ngược:** có thể lấy một view thể hiện cùng tập hợp theo encounter order ngược lại.
+- **Uniqueness:** an element cannot appear multiple times in the set; duplicate detection follows the `Set` contract.
+- **Encounter order:** when iterating over the set, elements appear in a well-defined order determined by the implementation.
+- **Two-ended operations:** elements can be read, added, or removed at the front and back when the implementation supports the corresponding operation.
+- **Reverse iteration:** a view representing the same set in the reversed encounter order can be obtained.
 
-Encounter order không có nghĩa mọi implementation đều dùng thứ tự thêm vào. `LinkedHashSet` dùng thứ tự chèn; một `SortedSet` như `TreeSet` dùng thứ tự do comparator hoặc natural ordering xác định.
+Encounter order does not mean every implementation uses insertion order. `LinkedHashSet` uses insertion order; a `SortedSet` such as `TreeSet` uses an order determined by a comparator or natural ordering.
 
-## 3. API thao tác ở hai đầu
+## 3. Two-Ended Operations API
 
-`SequencedSet` nhận các phương thức từ `SequencedCollection`. Những phương thức thường dùng:
+`SequencedSet` inherits methods from `SequencedCollection`. Commonly used methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `addFirst(E e)` | Thêm phần tử vào đầu encounter order |
-| `addLast(E e)` | Thêm phần tử vào cuối encounter order |
-| `getFirst()` | Lấy phần tử đầu mà không xóa |
-| `getLast()` | Lấy phần tử cuối mà không xóa |
-| `removeFirst()` | Lấy và xóa phần tử đầu |
-| `removeLast()` | Lấy và xóa phần tử cuối |
-| `reversed()` | Trả về view có encounter order đảo ngược |
+| `addFirst(E e)` | Adds the element at the beginning of the encounter order |
+| `addLast(E e)` | Adds the element at the end of the encounter order |
+| `getFirst()` | Retrieves the first element without removing it |
+| `getLast()` | Retrieves the last element without removing it |
+| `removeFirst()` | Retrieves and removes the first element |
+| `removeLast()` | Retrieves and removes the last element |
+| `reversed()` | Returns a view with reversed encounter order |
 
-Ví dụ với một danh sách nhãn ưu tiên:
+Example with a list of priority tags:
 
 ```java
 import java.util.LinkedHashSet;
@@ -78,15 +78,15 @@ static void manageTags() {
 }
 ```
 
-Điểm đáng chú ý là `java` đã tồn tại trong set. Gọi `addLast("java")` không tạo thêm một bản sao; với `LinkedHashSet`, phần tử đang có được chuyển đến cuối encounter order. Tương tự, `addFirst` có thể chuyển phần tử hiện có lên đầu.
+Notably, `java` already exists in the set. Calling `addLast("java")` does not create a duplicate; with `LinkedHashSet`, the existing element is moved to the end of the encounter order. Similarly, `addFirst` can move an existing element to the front.
 
-`getFirst()`, `getLast()`, `removeFirst()` và `removeLast()` ném `NoSuchElementException` nếu set rỗng. Các thao tác thêm hoặc xóa ở hai đầu là optional operations; implementation không hỗ trợ thay đổi có thể ném `UnsupportedOperationException`.
+`getFirst()`, `getLast()`, `removeFirst()`, and `removeLast()` throw `NoSuchElementException` if the set is empty. Adding or removing at either end are optional operations; implementations that do not support modification may throw `UnsupportedOperationException`.
 
-## 4. Phân biệt add, addFirst và addLast
+## 4. Distinguishing add, addFirst, and addLast
 
-`Set.add(E)` thực hiện hợp đồng thêm phần tử của `Set`: nếu phần tử đã có, phương thức trả về `false` và không thêm bản sao. Với `LinkedHashSet`, lời gọi `add` thông thường cho một phần tử đã tồn tại không di chuyển phần tử đó trong encounter order.
+`Set.add(E)` follows the `Set` insertion contract: if the element is already present, the method returns `false` and does not add a duplicate. With `LinkedHashSet`, a regular `add` call for an existing element does not move that element in the encounter order.
 
-`addFirst` và `addLast` có ý nghĩa vị trí rõ ràng. Với implementation hỗ trợ reposition như `LinkedHashSet`, nếu phần tử đã tồn tại, phương thức di chuyển phần tử đó đến đầu hoặc cuối thay vì tạo phần tử trùng lặp.
+`addFirst` and `addLast` have explicit positional semantics. With implementations that support repositioning such as `LinkedHashSet`, if the element already exists, the method moves it to the beginning or end instead of creating a duplicate element.
 
 ```java
 static void compareInsertionOperations() {
@@ -97,19 +97,19 @@ static void compareInsertionOperations() {
 
     names.add("An");
     System.out.println(names);
-    // [An, Binh, Chi] — vị trí không đổi
+    // [An, Binh, Chi] — position unchanged
 
     names.addLast("An");
     System.out.println(names);
-    // [Binh, Chi, An] — An được chuyển xuống cuối
+    // [Binh, Chi, An] — An is moved to the end
 }
 ```
 
-Vì vậy, hãy chọn `add` khi chỉ cần bảo đảm phần tử hiện diện; dùng `addFirst` hoặc `addLast` khi thứ tự đầu/cuối là một phần của yêu cầu nghiệp vụ.
+Therefore, choose `add` when you only need to ensure an element is present; use `addFirst` or `addLast` when first/last ordering is part of the business requirement.
 
-## 5. reversed() tạo view có thứ tự ngược
+## 5. reversed() Creates a Reverse-Ordered View
 
-`reversed()` trả về một `SequencedSet<E>` thể hiện cùng các phần tử theo encounter order ngược. Đây là view được liên kết với set gốc, không phải bản sao độc lập: thay đổi được phép qua view sẽ phản ánh vào set gốc và ngược lại.
+`reversed()` returns a `SequencedSet<E>` representing the same elements in reversed encounter order. This is a view backed by the original set, not an independent copy: allowed modifications made through the view are reflected in the original set and vice versa.
 
 ```java
 static void useReverseView() {
@@ -128,9 +128,9 @@ static void useReverseView() {
 }
 ```
 
-Trong view đảo ngược, `addFirst` tương ứng với thêm ở cuối set gốc; `addLast` tương ứng với thêm ở đầu set gốc. Các thao tác `getFirst`, `getLast`, `removeFirst` và `removeLast` cũng được hiểu theo hướng encounter order của view.
+In the reversed view, `addFirst` corresponds to adding at the end of the original set; `addLast` corresponds to adding at the beginning of the original set. Likewise, `getFirst`, `getLast`, `removeFirst`, and `removeLast` are interpreted according to the view's encounter order.
 
-Khi chỉ cần duyệt ngược, có thể dùng trực tiếp:
+When you only need to iterate in reverse, you can use it directly:
 
 ```java
 for (String name : original.reversed()) {
@@ -138,11 +138,11 @@ for (String name : original.reversed()) {
 }
 ```
 
-View có cùng đặc tính hỗ trợ thay đổi với implementation nền. Nếu set gốc không cho phép sửa đổi, không nên giả định view đảo ngược có thể sửa được.
+The view shares the same mutability characteristics as the backing implementation. If the original set does not allow modification, you should not assume the reversed view is modifiable.
 
-## 6. Equality của Set không so sánh encounter order
+## 6. Set Equality Does Not Compare Encounter Order
 
-Mặc dù `SequencedSet` có thứ tự duyệt xác định, nó vẫn giữ hợp đồng equality của `Set`: hai set bằng nhau nếu chứa cùng các phần tử, bất kể thứ tự encounter order. `hashCode()` cũng không biến thứ tự thành một phần của danh tính tập hợp.
+Although `SequencedSet` has a defined iteration order, it preserves the equality contract of `Set`: two sets are equal if they contain the same elements, regardless of encounter order. `hashCode()` also does not make ordering part of the set's identity.
 
 ```java
 import java.util.LinkedHashSet;
@@ -157,28 +157,28 @@ static void compareSets() {
 
     System.out.println(first.equals(second)); // true
     System.out.println(List.copyOf(first).equals(List.copyOf(second)));
-    // false: List equality có xét thứ tự
+    // false: List equality takes order into account
 }
 ```
 
-Đây là khác biệt quan trọng khi thiết kế nghiệp vụ. Nếu thứ tự chỉ phục vụ hiển thị hoặc duyệt, equality của set có thể phù hợp. Nếu thứ tự là một phần dữ liệu cần so sánh, hãy chuyển encounter order sang một kiểu có equality theo thứ tự, chẳng hạn `List`, hoặc tự định nghĩa phép so sánh tương ứng.
+This is an important distinction in business design. If order is only used for display or iteration, set equality may be appropriate. If order is part of the data that needs to be compared, convert the encounter order into an order-sensitive equality type such as `List`, or define a corresponding comparison yourself.
 
-## 7. Các implementation và giới hạn cần biết
+## 7. Implementations and Limitations to Know
 
-| Kiểu hoặc implementation | Encounter order | Lưu ý |
+| Type or Implementation | Encounter Order | Notes |
 |---|---|---|
-| `LinkedHashSet` | Thứ tự chèn, có thể điều chỉnh ở hai đầu | Hỗ trợ `addFirst` và `addLast`; phần tử đã có được di chuyển đến vị trí được yêu cầu |
-| `TreeSet` / `SortedSet` | Thứ tự theo comparator hoặc natural ordering | Thứ tự do quy tắc sắp xếp quyết định; không hỗ trợ ép một phần tử lên đầu/cuối bằng `addFirst` hoặc `addLast` |
-| `HashSet` | Không có encounter order được bảo đảm | Không phải implementation để dựa vào hợp đồng `SequencedSet` |
-| Sequenced set không thể sửa đổi | Encounter order được implementation cung cấp | Các thao tác thay đổi có thể ném `UnsupportedOperationException` |
+| `LinkedHashSet` | Insertion order, adjustable at both ends | Supports `addFirst` and `addLast`; an existing element is moved to the requested position |
+| `TreeSet` / `SortedSet` | Order by comparator or natural ordering | Order is determined by sorting rules; does not support forcing an element to the front/end with `addFirst` or `addLast` |
+| `HashSet` | No guaranteed encounter order | Not an implementation to rely on for the `SequencedSet` contract |
+| Unmodifiable sequenced set | Encounter order provided by the implementation | Mutating operations may throw `UnsupportedOperationException` |
 
-`SortedSet` mở rộng `SequencedSet` trong Java 21. Điều này cho phép dùng API chung để đọc phần tử đầu/cuối và duyệt theo chiều ngược, trong khi thứ tự vẫn do comparator quyết định. Những phương thức thêm ở hai đầu không phù hợp với một cấu trúc phải duy trì thứ tự sắp xếp nên có thể không được hỗ trợ.
+`SortedSet` extends `SequencedSet` in Java 21. This allows using the common API to read the first/last elements and iterate in reverse, while the order remains determined by the comparator. Adding at either end does not fit a structure that must maintain sorted order, so those methods may be unsupported.
 
-Không phải mọi `Set` đều là `SequencedSet`. Nếu API chỉ khai báo kiểu trả về là `Set<E>`, caller không thể giả định có các phương thức `getFirst()`, `addFirst()` hoặc `reversed()`. Hãy dùng một implementation có encounter order được xác định và khai báo hợp đồng `SequencedSet` khi tính năng đó là yêu cầu của API.
+Not every `Set` is a `SequencedSet`. If an API only declares a return type of `Set<E>`, callers cannot assume `getFirst()`, `addFirst()`, or `reversed()` exist. Use an implementation with a defined encounter order and declare the `SequencedSet` contract when that capability is part of the API requirement.
 
-## 8. Ví dụ thực tế: tập người nhận theo thứ tự ưu tiên
+## 8. Practical Example: Prioritized Recipient Set
 
-Một hàng đợi thông báo có thể cần loại trùng người nhận, nhưng vẫn giữ thứ tự xử lý. `SequencedSet` phù hợp khi một người nhận chỉ cần xuất hiện một lần và ứng dụng có thể đưa người nhận quan trọng lên đầu.
+A notification queue may need to deduplicate recipients while still preserving processing order. `SequencedSet` fits when each recipient should appear only once and the application can move high-priority recipients to the front.
 
 ```java
 import java.util.LinkedHashSet;
@@ -190,7 +190,7 @@ static void prioritizeRecipients() {
     recipients.addLast("team-b@example.test");
     recipients.addLast("team-c@example.test");
 
-    // team-c đã có, nhưng cần xử lý trước.
+    // team-c is already present, but needs to be processed first.
     recipients.addFirst("team-c@example.test");
 
     for (String recipient : recipients) {
@@ -200,31 +200,31 @@ static void prioritizeRecipients() {
 }
 ```
 
-Trong ứng dụng thật, phần tử có thể là ID hoặc value object người nhận thay vì email dạng chuỗi. Cần bảo đảm `equals()` và `hashCode()` của kiểu phần tử phản ánh đúng khái niệm trùng lặp của nghiệp vụ; nếu hai đối tượng có cùng ID nhưng `equals()` không nhận ra chúng là bằng nhau, set vẫn có thể chứa cả hai.
+In a real application, elements can be recipient IDs or value objects instead of string email addresses. Make sure the element type's `equals()` and `hashCode()` accurately reflect the business concept of duplication; if two objects share the same ID but `equals()` does not recognize them as equal, the set can still contain both.
 
-## 9. Khi nào nên dùng SequencedSet?
+## 9. When Should You Use SequencedSet?
 
-Dùng `SequencedSet` khi đồng thời cần:
+Use `SequencedSet` when you simultaneously need to:
 
-- Loại bỏ phần tử trùng lặp theo equality của set.
-- Duy trì một encounter order xác định để duyệt, hiển thị hoặc xử lý.
-- Đọc, thêm, loại bỏ phần tử ở hai đầu hoặc duyệt ngược qua cùng một API.
-- Truyền một hợp đồng rõ ràng cho caller rằng thứ tự duyệt là có ý nghĩa.
+- Remove duplicate elements according to set equality.
+- Maintain a defined encounter order for iteration, display, or processing.
+- Read, add, or remove elements at both ends or iterate in reverse through the same API.
+- Communicate a clear contract to callers that iteration order is meaningful.
 
-Không chọn `SequencedSet` chỉ vì cần một `Set` bất kỳ. Nếu thứ tự không có ý nghĩa, `Set` có thể đủ. Nếu cần nhiều phần tử trùng nhau hoặc equality phải phụ thuộc thứ tự, hãy chọn cấu trúc dữ liệu khác phù hợp hơn.
+Do not choose `SequencedSet` just because you need any `Set`. If order is meaningless, `Set` may suffice. If duplicate elements are needed or equality must depend on order, choose another more suitable data structure.
 
-## 10. Sử dụng với Java 21
+## 10. Using with Java 21
 
-`SequencedSet` thuộc `java.util` và có từ Java 21. Ví dụ có thể biên dịch bằng release 21:
+`SequencedSet` belongs to `java.util` and has been available since Java 21. Examples can be compiled with release 21:
 
 ```bash
 javac --release 21 -d out src/SequencedSetDemo.java
 java -cp out SequencedSetDemo
 ```
 
-Không cần `--enable-preview`. Nếu dự án dùng Maven hoặc Gradle, đặt compiler release/toolchain là 21 để sử dụng đúng API và kiểm tra mã nguồn theo Java 21.
+`--enable-preview` is not required. If the project uses Maven or Gradle, set the compiler release/toolchain to 21 to use the proper API and verify source code against Java 21.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
 - [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431)
 - [Java SE 21 API — SequencedSet](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SequencedSet.html)

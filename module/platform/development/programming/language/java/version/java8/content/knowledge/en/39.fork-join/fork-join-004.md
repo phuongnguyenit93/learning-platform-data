@@ -1,8 +1,8 @@
-# CountedCompleter và cơ chế hoàn tất theo quan hệ tác vụ trong Java
+# `CountedCompleter` and Task-Relationship Completion Mechanisms in Java
 
-`CountedCompleter<T>` thuộc `java.util.concurrent`, là một lớp trừu tượng kế thừa `ForkJoinTask<T>`. Khác với mô hình thường gặp của `RecursiveTask` hoặc `RecursiveAction`, nơi task cha có thể gọi `join()` để **đợi từng task con**, `CountedCompleter` cho phép tổ chức việc hoàn tất qua **quan hệ completer và bộ đếm pending**. Khi một task con hoàn tất, nó có thể thông báo dọc theo chuỗi completer; task cha chỉ kích hoạt hành động hoàn tất ở thời điểm giao thức đếm cho phép.
+`CountedCompleter<T>` belongs to `java.util.concurrent` and is an abstract class extending `ForkJoinTask<T>`. Unlike the usual `RecursiveTask` or `RecursiveAction` model, where a parent task may call `join()` to **wait on each child task**, `CountedCompleter` lets you organize completion through a **completer relationship and a pending count**. When a child task finishes, it can signal along the completer chain; the parent triggers its completion action only when the counting protocol permits.
 
-Điều đó có ích khi ta có **nhiều nhánh công việc**, muốn chạy các nhánh độc lập và xử lý kết quả khi những nhánh cần thiết đã xong, mà không bắt một worker trong Fork/Join pool chặn trên `join()` của từng task con.
+This is useful when you have **multiple branches of work**, want to run branches independently, and want to process results once the required branches finish, without forcing a Fork/Join pool worker to block on `join()` for every child task.
 
 ~~~java
 class Example extends CountedCompleter<Void> {
@@ -12,21 +12,21 @@ class Example extends CountedCompleter<Void> {
 
     @Override
     public void compute() {
-        // Xử lý công việc.
-        tryComplete(); // Tín hiệu hoàn tất theo cây completer.
+        // Perform work.
+        tryComplete(); // Signal completion along the completer tree.
     }
 }
 ~~~
 
-Đây là **minh họa class**, không phải chương trình hoàn chỉnh; cần import `java.util.concurrent.CountedCompleter`. `compute()` phải được tự triển khai; trong phần lớn thiết kế, nó sẽ gọi `tryComplete()` đúng theo giao thức hoàn tất đã chọn.
+This is a **class illustration**, not a complete program; it requires importing `java.util.concurrent.CountedCompleter`. `compute()` must be implemented by subclasses; in most designs, it calls `tryComplete()` according to the chosen completion protocol.
 
-**Điểm then chốt:** `CountedCompleter` không quản lý danh sách tác vụ con cho bạn. **`pending count` chỉ là một bộ đếm nguyên tử**, không phải số lượng task được thư viện tự theo dõi. Đặt pending count bao nhiêu, ai gọi `tryComplete()`, ai fork nhánh nào và khi nào root được coi là xong đều phải được thiết kế nhất quán.
+**Key point:** `CountedCompleter` does not manage a list of child tasks for you. **`pending count` is merely an atomic counter**, not a library-tracked child task count. What pending count to set, who calls `tryComplete()`, who forks which branch, and when the root counts as done must all be designed consistently.
 
-API này có từ **Java 8** và **vẫn được hỗ trợ trong Java hiện đại**. Bài giải thích các bảo đảm hiện hành, công thức đếm, `onCompletion`, `propagateCompletion`, cách đưa kết quả lên root, exceptional completion, các trường hợp trigger và ví dụ Java chạy được trên **JDK 17+**. Đây là chủ đề riêng của phần **Fork/Join**; `CompletableFuture` và `CountDownLatch` được nhắc để đối chiếu mục tiêu, không thay thế cơ chế CountedCompleter.
+This API has existed since **Java 8** and is **still supported in modern Java**. This lesson explains current guarantees, counting formulas, `onCompletion`, `propagateCompletion`, passing results up to the root, exceptional completion, trigger patterns, and runnable Java examples for **JDK 17+**. This is a dedicated topic under **Fork/Join**; `CompletableFuture` and `CountDownLatch` are mentioned for contrasting goals, not as replacements for `CountedCompleter`.
 
-## 1. Vì sao cần một mô hình hoàn tất khác ForkJoinTask thông thường?
+## 1. Why Need a Different Completion Model Than Ordinary `ForkJoinTask`?
 
-Một bài toán chia để trị có thể gồm:
+A divide-and-conquer problem might look like:
 
 ~~~text
                   ROOT
@@ -36,53 +36,53 @@ Một bài toán chia để trị có thể gồm:
            A      B   C      D
 ~~~
 
-Trong `RecursiveTask<T>`, cách phổ biến là task cha fork một nhánh, compute nhánh kia rồi `join()` để lấy kết quả nhánh đã fork. Cách này **đúng** và work-stealing của Fork/Join có cơ chế hỗ trợ join. Nhưng có những bài toán mà việc nhánh con phải đợi hoặc thời gian xử lý giữa các nhánh rất khác nhau khiến mô hình **continuation theo hoàn tất** thuận tiện hơn.
+In `RecursiveTask<T>`, the common approach is for a parent to fork one branch, compute the other, and call `join()` to get the forked branch's result. This approach is **correct**, and Fork/Join work-stealing supports `join`. However, there are problems where child waiting or highly uneven branch durations make a **completion-driven continuation** model more convenient.
 
-Với `CountedCompleter`, mỗi child có thể giữ tham chiếu `completer` trỏ về parent. Khi child báo đã xong, bộ đếm pending ở parent được xử lý; **nhánh cuối cùng làm bộ đếm đủ điều kiện** sẽ thực hiện `onCompletion(...)` của parent rồi tiếp tục đi lên.
+With `CountedCompleter`, each child can hold a `completer` reference pointing to its parent. When a child signals completion, the parent's pending count is processed; the **last branch making the count eligible** executes the parent's `onCompletion(...)` and then continues upward.
 
-Ý nghĩa:
+What this means:
 
-- Worker xử lý leaf xong có thể **thông báo** thay vì phải giữ một stack chờ các sibling bằng `join()`.
-- Parent có thể **kết hợp** kết quả trong `onCompletion(...)` khi các child cần thiết đã báo xong.
-- Root chỉ chuyển sang trạng thái hoàn tất bình thường sau khi giao thức hoàn tất thực sự **truyền tới root**.
-- Không tự động có **thứ tự chạy** hay **thứ tự kết thúc** cố định giữa các child.
-- Không tự động có **hủy công việc con** hoặc kiểm tra mọi state nghiệp vụ; người viết task phải thiết kế chúng.
+- A worker finishing a leaf can **signal** instead of holding a stack frame waiting on siblings via `join()`.
+- A parent can **combine** results inside `onCompletion(...)` once the required children have reported done.
+- The root transitions to normal completion only after the completion protocol actually **propagates to the root**.
+- There is no automatic fixed **execution order** or **completion order** among children.
+- There is no automatic **cancellation of child work** or business-state validation; the task author must design those.
 
-Tài liệu chính thức lưu ý CountedCompleter thường **khó trực quan hơn** các dạng ForkJoinTask khác. Chỉ dùng khi cần lợi ích cụ thể của completion tree, custom trigger hoặc hiệu năng được đo, không chọn vì nó “mạnh hơn” trong mọi bài toán.
+Official documentation notes that `CountedCompleter` is typically **less intuitive** than other `ForkJoinTask` forms. Use it only when you specifically need a completion tree, custom triggers, or measured performance gains, not because it seems "more powerful" for every problem.
 
-## 2. Những thành phần của CountedCompleter
+## 2. Components of `CountedCompleter`
 
-| API/thành phần | Tác dụng | Lưu ý quan trọng |
+| API / Component | Purpose | Important Notes |
 | --- | --- | --- |
-| `CountedCompleter<T>` | Task có quan hệ hoàn tất đến một completer khác | Kế thừa `ForkJoinTask<T>` |
-| `compute()` | Nội dung công việc do subclass định nghĩa | Thường gọi `tryComplete()` hoặc `propagateCompletion()` sau khi làm việc |
-| `getCompleter()` | Lấy parent/completer liên kết trong constructor | Không đồng nghĩa parent đang chạy |
-| `getRoot()` | Lấy gốc của chuỗi completer | Có thể gọi `quietlyCompleteRoot()` khi chính sách cho phép |
-| `getPendingCount()` | Đọc số pending hiện tại | Là số **tín hiệu đếm**, không phải danh sách con |
-| `setPendingCount(n)` | Gán số pending | Phải thiết lập đúng thời điểm, trước khi fork tác vụ có thể báo xong |
-| `addToPendingCount(delta)` | Điều chỉnh pending count bằng thao tác nguyên tử | Dùng khi số nhánh tăng dần trong phân rã |
-| `compareAndSetPendingCount(old,new)` | CAS pending count | Có ích cho state machine tùy chỉnh |
-| `decrementPendingCountUnlessZero()` | Giảm nếu nonzero, trả giá trị trước khi giảm | Không tự gọi `onCompletion` |
-| `tryComplete()` | Báo một completion và đi lên khi đủ điều kiện | Có thể chạy `onCompletion` tại nhiều nút trên chuỗi |
-| `propagateCompletion()` | Giống tryComplete về việc xử lý count/đi lên | **Không chạy `onCompletion`** dọc chuỗi |
-| `onCompletion(caller)` | Callback khi node đạt điều kiện completion | Có thể được chạy bởi thread hoàn tất nhánh cuối |
-| `onExceptionalCompletion(ex,caller)` | Xử lý và quyết định có lan truyền lỗi lên completer không | Mặc định trả `true` |
-| `firstComplete()`/`nextComplete()` | Duyệt tùy chỉnh các node đạt điều kiện completion | Phải tuân thủ giao thức riêng, không trộn tùy tiện với tryComplete |
-| `getRawResult()` | Cung cấp kết quả của CountedCompleter có giá trị T | Mặc định thường trả `null` nếu không override |
-| `complete(T)` | Buộc task hoàn tất bất kể pending count | Không phải một tín hiệu đếm bình thường |
-| `quietlyCompleteRoot()` | Đánh dấu root hoàn tất bình thường, không gọi `onCompletion` của root | Phù hợp một số trường hợp đã tìm được câu trả lời sớm |
-| `helpComplete(maxTasks)` | Cố hỗ trợ một số task chưa xử lý trên completion path | Không phải `join()` hoặc đảm bảo tiến độ vô hạn |
+| `CountedCompleter<T>` | Task with a completion relationship to another completer | Extends `ForkJoinTask<T>` |
+| `compute()` | Work body defined by subclass | Usually calls `tryComplete()` or `propagateCompletion()` after work |
+| `getCompleter()` | Gets parent/completer linked in constructor | Does not mean the parent is currently running |
+| `getRoot()` | Gets the root of the completer chain | Can call `quietlyCompleteRoot()` when policy permits |
+| `getPendingCount()` | Reads current pending count | It is a **signal counter**, not a list of children |
+| `setPendingCount(n)` | Sets the pending count | Must be set at the right time, before forking tasks that may report done |
+| `addToPendingCount(delta)` | Atomically adjusts pending count | Used when branches increase incrementally during decomposition |
+| `compareAndSetPendingCount(old,new)` | CAS on pending count | Useful for custom state machines |
+| `decrementPendingCountUnlessZero()` | Decrements if nonzero, returning the previous value | Does not invoke `onCompletion` itself |
+| `tryComplete()` | Signals completion and climbs up when eligible | May run `onCompletion` at multiple nodes along the chain |
+| `propagateCompletion()` | Like `tryComplete` for count/climbing | **Does not run `onCompletion`** along the chain |
+| `onCompletion(caller)` | Callback when a node meets completion condition | May be executed by whichever thread completes the last branch |
+| `onExceptionalCompletion(ex,caller)` | Handles and decides whether to propagate error to completer | Returns `true` by default |
+| `firstComplete()`/`nextComplete()` | Custom traversal of completion-ready nodes | Must follow its own protocol; do not mix casually with `tryComplete` |
+| `getRawResult()` | Supplies the result of a `CountedCompleter` of type `T` | Defaults to `null` unless overridden |
+| `complete(T)` | Forces the task complete regardless of pending count | Not a normal counting signal |
+| `quietlyCompleteRoot()` | Marks root normally completed without calling root's `onCompletion` | Suitable when an answer is found early |
+| `helpComplete(maxTasks)` | Attempts to help with pending tasks on the completion path | Not `join()` or a guarantee of unbounded progress |
 
-**Không nhầm `pending count` với `ForkJoinPool.getQueuedTaskCount()`**: một cái là trạng thái giao thức hoàn tất của một task, cái kia là ước lượng hàng đợi làm việc của pool. Chúng không có cùng ngữ nghĩa.
+**Do not confuse `pending count` with `ForkJoinPool.getQueuedTaskCount()`**: one is a task's completion-protocol state, the other is an estimate of the pool's work queues. They do not share semantics.
 
-## 3. Constructor: completer và pending count được gắn thế nào?
+## 3. Constructors: How Are Completer and Pending Count Attached?
 
-`CountedCompleter` cung cấp constructor nhận một parent/completer và số pending ban đầu:
+`CountedCompleter` provides constructors taking a parent/completer and an initial pending count:
 
 ~~~java
 class Part extends CountedCompleter<Void> {
     Part(CountedCompleter<?> parent) {
-        super(parent); // Pending mặc định là 0.
+        super(parent); // Default pending is 0.
     }
 
     Part(CountedCompleter<?> parent, int pending) {
@@ -96,7 +96,7 @@ class Part extends CountedCompleter<Void> {
 }
 ~~~
 
-Đây là class **minh họa**, không phải chương trình chính. Có thể tạo root bằng `super(null)` hoặc constructor mặc định; các child lấy parent đã tạo làm completer.
+This is an **illustrative** class, not a main program. A root can be created with `super(null)` or the no-arg constructor; children take their creating parent as completer.
 
 ~~~text
 ROOT  getCompleter() -> null
@@ -105,21 +105,21 @@ RIGHT getCompleter() -> ROOT
 LEAF  getCompleter() -> LEFT
 ~~~
 
-Quan hệ completer này là quan hệ **điểm nhận completion**, không bắt buộc giống quan hệ object sở hữu toàn bộ dữ liệu. Nếu bạn cần kết quả child khi callback parent chạy, phải **tự lưu liên kết** như `left`/`right` hoặc một cấu trúc lưu result phù hợp.
+This completer relationship is a **completion-receiver link**, not necessarily an object owning all child data. If you need child results when the parent's callback runs, you must **explicitly store references** like `left`/`right` or an appropriate result-storage structure.
 
-### 3.1. Parent có thể không bao giờ chạy compute()
+### 3.1. A Parent May Never Run `compute()`
 
-Một CountedCompleter có thể chỉ làm **trigger node**: nó không được fork hoặc execute trực tiếp, mà được tạo để nhận hai tín hiệu completion từ hai tác vụ khác. Khi tín hiệu đủ điều kiện, callback `onCompletion` chạy và root được đánh dấu done.
+A `CountedCompleter` can serve purely as a **trigger node**: it is never forked or executed directly, but is created to receive two completion signals from two other tasks. When the signals meet the condition, its `onCompletion` callback runs and the root is marked done.
 
-Với kiểu trigger đó, số pending ban đầu có thể trông “lệch một”. Lý do sẽ rõ khi hiểu chính xác `tryComplete`.
+With such triggers, the initial pending count can look "off by one." The reason becomes clear once `tryComplete` is understood precisely.
 
-## 4. Quy tắc của tryComplete(): **đếm đến zero rồi một tín hiệu nữa kích hoạt**
+## 4. The `tryComplete()` Rule: **Count Down to Zero, Then One More Signal Triggers**
 
-Mô tả chính thức của `tryComplete()`:
+Official specification of `tryComplete()`:
 
-1. Nếu `pending count != 0`: **giảm đi một**; **không** gọi `onCompletion` cho node ở lần này.
-2. Nếu `pending count == 0` khi bước đó được thực hiện: gọi `onCompletion(caller)`, rồi **tiếp tục thông báo completer** của node.
-3. Khi chuỗi đến root không còn completer, root được đánh dấu hoàn tất bình thường để `invoke()/join()` có thể trả kết quả.
+1. If `pending count != 0`: **decrement by one**; **do not** call `onCompletion` for this node this time.
+2. If `pending count == 0` when that step runs: invoke `onCompletion(caller)`, then **continue notifying the node's completer**.
+3. When the chain reaches the root with no further completer, the root is marked normally completed so `invoke()/join()` can return.
 
 Pseudo-flow:
 
@@ -139,25 +139,25 @@ tryComplete(task):
         node = node.completer
 ~~~
 
-Đây là **mô hình khái niệm**, không phải mã nguồn Java nội bộ. Nó giải thích ý nghĩa API ở mức contract.
+This is a **conceptual model**, not internal Java source code. It explains the API semantics at the contract level.
 
-### 4.1. Công thức đếm tín hiệu
+### 4.1. Signal Counting Formula
 
-Nếu một node sẽ nhận **K lời gọi tryComplete theo đúng giao thức**, và muốn lời gọi **thứ K** làm node hoàn tất, giá trị pending ban đầu thường là **K − 1**:
+If a node will receive **K `tryComplete` calls under the protocol**, and you want the **K-th** call to complete the node, the initial pending value is usually **K − 1**:
 
 ~~~text
-pending ban đầu = 2
+initial pending = 2
 
-Tín hiệu 1 -> pending 2 thành 1
-Tín hiệu 2 -> pending 1 thành 0
-Tín hiệu 3 -> thấy 0 -> onCompletion
+Signal 1 -> pending 2 becomes 1
+Signal 2 -> pending 1 becomes 0
+Signal 3 -> sees 0 -> onCompletion
 ~~~
 
-Đây là cách nhìn phù hợp cho ví dụ một node nhận ba tín hiệu.
+This is the right way to view a node receiving three signals.
 
-Tuy nhiên, **K không nhất thiết bằng số child**. Nếu parent tự gọi `tryComplete()` sau khi đã fork các child, tín hiệu của parent cũng tham gia. Vì thế mẫu “hai child + một lần parent tự báo” có **ba tín hiệu**; pending ban đầu đúng là **2**.
+However, **K does not necessarily equal the child count**. If the parent itself calls `tryComplete()` after forking children, the parent's own signal participates too. Thus the pattern "two children + one self-signal from parent" has **three signals**; the right initial pending is **2**.
 
-### 4.2. Mẫu hai child được fork và parent tự gọi tryComplete
+### 4.2. Pattern: Two Forked Children and Parent Self-Calling `tryComplete`
 
 ~~~java
 @Override
@@ -165,23 +165,23 @@ public void compute() {
     if (hi - lo >= 2) {
         int mid = (lo + hi) >>> 1;
 
-        setPendingCount(2); // Hai child + parent = ba tín hiệu.
+        setPendingCount(2); // Two children + parent = three signals.
         new Task(this, lo, mid).fork();
         new Task(this, mid, hi).fork();
     } else {
-        // Xử lý leaf.
+        // Process leaf.
     }
-    tryComplete(); // Tín hiệu của chính node (hoặc leaf).
+    tryComplete(); // Signal from this node itself (or leaf).
 }
 ~~~
 
-Đây là **mẫu minh họa**, class `Task`/fields được định nghĩa ở ví dụ đầy đủ bên dưới. Cần **đặt pending trước khi fork**, vì child có thể chạy và báo hoàn tất ngay lập tức.
+This is an **illustrative pattern**; `Task` and fields are defined in the full example below. You must **set pending before forking**, because a child may run and signal completion immediately.
 
-Lịch tín hiệu có thể là parent trước, child A trước hay child B trước; tính đúng không phụ thuộc lịch nào là thứ nhất, miễn **có đúng ba tín hiệu** và mỗi child chỉ báo khi công việc thuộc nhánh của nó đã hoàn tất.
+The signal arrival order could be parent first, child A first, or child B first; correctness does not depend on which arrives first, provided **there are exactly three signals** and each child signals only after its branch's work finishes.
 
-### 4.3. Mẫu một child fork, một child compute trực tiếp
+### 4.3. Pattern: One Forked Child, One Directly Computed Child
 
-Javadoc đưa ra tối ưu hóa thường dùng:
+Javadoc provides a common optimization:
 
 ~~~java
 @Override
@@ -191,7 +191,7 @@ public void compute() {
         setPendingCount(1);
         new Task(this, mid, hi).fork();
         new Task(this, lo, mid).compute();
-        // Không gọi tryComplete() thêm ở nhánh internal này.
+        // Do NOT call tryComplete() again in this internal branch.
     } else {
         processLeaf();
         tryComplete();
@@ -199,13 +199,13 @@ public void compute() {
 }
 ~~~
 
-Đây là **mã minh họa**; `processLeaf` và các fields không được định nghĩa riêng trong đoạn. Hai child thông báo hai lần, nên pending = 1; parent không tự gửi tín hiệu thứ ba. Chiến lược này tránh tạo/fork quá nhiều task và tránh chặn bằng `join` ở parent. Không copy giá trị pending của mô hình này sang mô hình có thêm một `tryComplete` của parent.
+This is **illustrative code**; `processLeaf` and fields are not separately defined in the snippet. The two children signal twice, so `pending = 1`; the parent does not send a third self-signal. This strategy avoids excessive task creation/forking and avoids blocking via `join` in the parent. Do not copy the pending value from this pattern into a pattern where the parent also calls `tryComplete`.
 
-**Quy tắc review:** trước khi viết code, vẽ **từng nguồn phát completion**; sau đó đếm xem cần bao nhiêu lần giảm và lần nào thật sự kích hoạt callback. Đừng coi pending là counter được runtime tự tăng khi gọi `fork()` — nó **không tự tăng**.
+**Review rule:** before writing code, trace **every completion source**; then count how many decrements are needed and which call actually triggers the callback. Do not treat `pending` as a counter automatically incremented by `fork()` — it **does not auto-increment**.
 
-## 5. Quan hệ completion đi lên cây diễn ra thế nào?
+## 5. How Does Completion Ascend the Tree?
 
-Xét cây hai child:
+Consider a two-child tree:
 
 ~~~text
                ROOT (pending=2)
@@ -213,60 +213,60 @@ Xét cây hai child:
         LEFT (0)           RIGHT (0)
 ~~~
 
-Mẫu parent fork cả LEFT và RIGHT, rồi tự gọi `tryComplete()`:
+Pattern where the parent forks both `LEFT` and `RIGHT`, then calls `tryComplete()` itself:
 
-- ROOT gọi `tryComplete`: một tín hiệu, pending có thể từ 2 → 1.
-- LEFT hoàn thành và gọi `tryComplete`: callback `onCompletion` của LEFT chạy, rồi đi lên ROOT. ROOT thấy pending có thể từ 1 → 0.
-- RIGHT hoàn thành và gọi `tryComplete`: callback của RIGHT chạy, rồi đi lên ROOT. ROOT thấy 0, chạy `ROOT.onCompletion(RIGHT)` và đánh dấu ROOT done.
+- `ROOT` calls `tryComplete`: one signal, pending may go `2 → 1`.
+- `LEFT` finishes and calls `tryComplete`: `LEFT`'s `onCompletion` runs, then ascends to `ROOT`. `ROOT` sees pending go `1 → 0`.
+- `RIGHT` finishes and calls `tryComplete`: `RIGHT`'s `onCompletion` runs, then ascends to `ROOT`. `ROOT` sees `0`, runs `ROOT.onCompletion(RIGHT)`, and marks `ROOT` done.
 
-Trong một lịch khác, LEFT/RIGHT có thể xong trước khi ROOT tự báo. Khi đó ROOT có thể là **caller của chính mình** ở tín hiệu cuối. Điều quan trọng là **hoàn tất đúng sau khi đã nhận đủ tín hiệu**, không giả định “thread xử lý RIGHT luôn gọi callback của ROOT”.
+Under another schedule, `LEFT`/`RIGHT` may finish before `ROOT` signals itself. Then `ROOT` can be **its own `caller`** on the final signal. What matters is **completing properly after receiving enough signals**, without assuming "the thread running `RIGHT` always invokes `ROOT`'s callback."
 
-### 5.1. onCompletion(caller) không phải callback của một thread cố định
+### 5.1. `onCompletion(caller)` Is Not a Fixed-Thread Callback
 
-`onCompletion(CountedCompleter<?> caller)` nhận một object tham chiếu đến node gây completion cuối. Nó có thể bằng `this` hoặc một child, tùy thiết kế và timing.
+`onCompletion(CountedCompleter<?> caller)` receives a reference to the node causing the final completion. It may be `this` or a child, depending on design and timing.
 
 ~~~java
 @Override
 public void onCompletion(CountedCompleter<?> caller) {
-    // Không suy rằng caller luôn là RIGHT.
-    // Thông thường đọc result từ các child đã hoàn tất.
+    // Do not assume caller is always RIGHT.
+    // Typically read results from completed children.
 }
 ~~~
 
-Trong mẫu cây lưu `left`/`right`, parent có thể dùng các field child đó để ghép kết quả, thay vì suy ra toàn bộ dữ liệu chỉ từ `caller`. Theo Javadoc, khi pending được dùng đúng, việc đọc field của task đã hoàn tất trong `onCompletion` được thiết kế để không cần thêm synchronized chỉ nhằm bảo vệ **liên kết kết quả đã hoàn tất của chính mô hình đó**. Điều này không có nghĩa mọi object mutable bên ngoài tự thread-safe.
+In a tree storing `left`/`right`, the parent can use those child fields to combine results rather than inferring all data solely from `caller`. According to Javadoc, when pending counts are used properly, reading completed tasks' fields inside `onCompletion` is designed not to require extra `synchronized` just to protect **the completed result links of that pattern**. That does not mean arbitrary external mutable objects become thread-safe.
 
-### 5.2. onCompletion chỉ phục vụ normal completion
+### 5.2. `onCompletion` Serves Normal Completion Only
 
-`onCompletion` là hook cho **đường hoàn tất bình thường**, không phải finally block bắt mọi lỗi. Nếu `compute()` hoặc một child ném exception, cần xem cơ chế exceptional completion riêng. Không viết nghiệp vụ “luôn xóa tài nguyên” chỉ trong `onCompletion` nếu tài nguyên cũng phải dọn khi task lỗi.
+`onCompletion` is a hook for the **normal completion path**, not a `finally` block catching every failure. If `compute()` or a child throws an exception, check the separate exceptional-completion mechanism. Never put "always release resource" business logic exclusively in `onCompletion` if the resource must also be cleaned up when a task fails.
 
-## 6. Tại sao một internal CountedCompleter không nhất thiết là isDone()?
+## 6. Why Is an Internal `CountedCompleter` Not Necessarily `isDone()`?
 
-Đây là điểm khác lớn với `RecursiveTask` thông thường. Oracle Javadoc giải thích CountedCompleter **có completer khác** thường được xem là helper nội bộ; trạng thái `ForkJoinTask.isDone()` của helper đó **không nhất thiết trùng** với việc nó đã báo hoàn tất trong cây.
+This is a major difference from ordinary `RecursiveTask`. Oracle Javadoc explains that a `CountedCompleter` **that has another completer** is usually treated as an internal helper; that helper's `ForkJoinTask.isDone()` status **does not necessarily match** whether it has signaled completion in the tree.
 
-Khi một internal CountedCompleter gọi `tryComplete()`, completion có thể được **truyền lên completer** mà không đánh dấu trạng thái ForkJoinTask của chính internal node thành done theo cách bạn kỳ vọng. Trạng thái ForkJoinTask của child chỉ thay đổi qua một số thao tác explicit, và không nên dùng `join()` trên các internal helper như cách chờ tiêu chuẩn của CountedCompleter tree.
+When an internal `CountedCompleter` calls `tryComplete()`, completion can **propagate to its completer** without marking that internal node's own `ForkJoinTask` status as done in the way you might expect. A child's `ForkJoinTask` state changes only through certain explicit operations, and you should not call `join()` on internal helpers as the standard way to wait on a `CountedCompleter` tree.
 
-**Thiết kế đúng:** thường `ForkJoinPool.invoke(root)` hoặc `root.join()` ở **gốc** để chờ việc xử lý cả cây đã báo hoàn tất. Tránh vòng `for (child : children) child.join()` trên các child CountedCompleter, vì các child không có cùng semantics isDone với RecursiveTask. Phụ thuộc chính của mô hình nằm ở **completer chain**, không phải join từng helper.
+**Proper design:** typically call `ForkJoinPool.invoke(root)` or `root.join()` on the **root** to wait until the whole tree has signaled completion. Avoid `for (child : children) child.join()` loops on child `CountedCompleter`s, since children do not share `RecursiveTask`'s `isDone` semantics. The model's core dependency lies in the **completer chain**, not joining each helper.
 
-### 6.1. Root là ranh giới kết quả
+### 6.1. Root Is the Result Boundary
 
-Root thường có `getCompleter() == null`. Khi tín hiệu đi tới root trong trạng thái đủ điều kiện, task root được đánh dấu hoàn tất. `invoke()/join()` trên root có thể trả về.
+The root usually has `getCompleter() == null`. When signals reach the root in an eligible state, the root task is marked completed, and `invoke()/join()` on the root can return.
 
-Nếu root không có result T, khai báo `CountedCompleter<Void>` và `invoke()` sẽ nhận `null` khi thành công. Nếu root phải mang một giá trị, override `getRawResult()`; nội dung này có ví dụ ở phần sau.
+If the root has no result `T`, declare `CountedCompleter<Void>` and `invoke()` receives `null` on success. If the root must return a value, override `getRawResult()`; examples appear later.
 
-## 7. propagateCompletion(): khi không cần chạy onCompletion
+## 7. `propagateCompletion()`: When `onCompletion` Is Not Needed
 
-`propagateCompletion()` đi theo quy tắc giảm count/đi lên completer **tương tự `tryComplete()`** nhưng **không gọi `onCompletion(...)`** trên chuỗi.
+`propagateCompletion()` follows the **same** count-decrement/completer-climbing rule as **`tryComplete()`**, except it **does not invoke `onCompletion(...)`** along the chain.
 
-| Chọn API | Có xử lý pending/đi lên completer? | Chạy onCompletion? | Trường hợp phù hợp |
+| API Choice | Processes Pending / Climbs Completer? | Runs `onCompletion`? | Suitable Scenario |
 | --- | --- | --- | --- |
-| `tryComplete()` | Có | Có khi node đủ điều kiện | Cần kết hợp kết quả hoặc thực hiện completion hook |
-| `propagateCompletion()` | Có | **Không** | Chỉ cần báo hoàn tất theo cây, không có callback per-node |
-| `complete(value)` | Không chờ pending count của task đó | Gọi `onCompletion` của task rồi đánh dấu nó xong, truyền tín hiệu lên parent | Ép hoàn tất có chủ đích, không phải thay thế thường xuyên cho tryComplete |
-| `quietlyCompleteRoot()` | Không thực hiện hành động pending count thông thường | **Không** gọi onCompletion của root | Hoàn tất gốc sớm theo policy riêng |
+| `tryComplete()` | Yes | Yes, when a node is eligible | Need to combine results or run completion hooks |
+| `propagateCompletion()` | Yes | **No** | Only need to signal completion up the tree; no per-node callbacks |
+| `complete(value)` | Does not wait on that task's pending count | Calls the task's `onCompletion`, marks it done, signals parent | Intentional forced completion, not a routine replacement for `tryComplete` |
+| `quietlyCompleteRoot()` | Skips normal pending-count action | **Does not** call root's `onCompletion` | Completing the root early per custom policy |
 
-### 7.1. Khi nào propagateCompletion là tối ưu hợp lệ?
+### 7.1. When Is `propagateCompletion` a Valid Optimization?
 
-Nếu mỗi leaf chỉ làm side effect idempotent/đếm sự kiện, và **không có node nào cần `onCompletion`** để ghép kết quả, có thể dùng `propagateCompletion()` cuối nhánh.
+If every leaf merely performs idempotent side effects or event counting, and **no node needs `onCompletion`** to combine results, `propagateCompletion()` can be used at the end of a branch.
 
 ~~~java
 @Override
@@ -276,17 +276,17 @@ public void compute() {
 }
 ~~~
 
-Đoạn này là minh họa, `processAssignedChunk` do ứng dụng định nghĩa. Nhưng **không dùng propagateCompletion trong một cây phải thực hiện phép reduce ở onCompletion**, vì khi đó bạn bỏ qua chính logic kết hợp cần thiết.
+This snippet is illustrative, with `processAssignedChunk` application-defined. However, **do not use `propagateCompletion` in a tree that must perform a reduction inside `onCompletion`**, as you would skip the very combination logic required.
 
-### 7.2. Không nhầm với `complete(T)`
+### 7.2. Do Not Confuse with `complete(T)`
 
-`complete(T)` khác hẳn: nó **buộc task hoàn tất bất kể pending count**, gọi hook và báo lên completer. Đây là một công cụ mạnh cho những thiết kế trigger kết quả sớm, nhưng dễ sai nếu dùng để “cho join khỏi treo” trong một thuật toán vốn cần chờ tất cả child.
+`complete(T)` is completely different: it **forces the task to complete regardless of pending count**, runs hooks, and notifies its completer. It is a powerful tool for early-result triggers, yet error-prone if used to "unstick a hanging join" in an algorithm that actually needs to wait for all children.
 
-Nếu chưa chứng minh được bất biến “đã đủ dữ liệu để hoàn tất ngay”, đừng gọi `complete(value)` như một cách xử lý pending count sai.
+Unless you have proven the invariant "sufficient data already exists to finish immediately," do not call `complete(value)` to work around a broken pending count.
 
-## 8. Kết hợp kết quả trong onCompletion: cần lưu child references
+## 8. Combining Results in `onCompletion`: Child References Must Be Stored
 
-`CountedCompleter` **không tự thu thập** danh sách con. Muốn tính tổng kết quả của hai child, parent phải có liên kết:
+`CountedCompleter` **does not automatically collect** a list of children. To sum results from two children, the parent must hold references:
 
 ~~~java
 class SumTask extends CountedCompleter<Integer> {
@@ -295,7 +295,7 @@ class SumTask extends CountedCompleter<Integer> {
     SumTask left, right;
     int result;
 
-    // Constructor/compute/getRawResult xem bản đầy đủ.
+    // See full version for constructor/compute/getRawResult.
     
     @Override
     public void onCompletion(CountedCompleter<?> caller) {
@@ -311,13 +311,13 @@ class SumTask extends CountedCompleter<Integer> {
 }
 ~~~
 
-Đoạn này là **trích minh họa**, chưa tự biên dịch vì thiếu constructor và compute. Leaf sẽ tính `result` trên đoạn dữ liệu của nó; internal node chờ cả hai child có result, rồi `onCompletion` cộng lại. Điều kiện `left != null` dùng vì ở leaf không có child để ghép.
+This is an **illustrative excerpt** that does not compile standalone because constructor and `compute` are omitted. Leaves compute `result` over their data slice; internal nodes wait until both children have results, then `onCompletion` adds them. The `left != null` check is used because leaves have no children to combine.
 
-**Nếu phép ghép không giao hoán** như phép nối chuỗi theo thứ tự hoặc tính toán cần left trước right, phải giữ **liên kết trái/phải rõ ràng**, không giả định child nào complete trước là “left”.
+**If the merge is non-commutative**, such as ordered string concatenation or calculations requiring left before right, maintain **explicit left/right links**, never assuming whichever child finishes first is "left."
 
-### 8.1. getRawResult() bắt buộc khi root cần giá trị
+### 8.1. `getRawResult()` Is Required When the Root Needs a Value
 
-CountedCompleter thường dùng `CountedCompleter<Void>` và không cần result. Với `CountedCompleter<Integer>` muốn `invoke()` trả 36, override:
+`CountedCompleter` often uses `CountedCompleter<Void>` and needs no result. For a `CountedCompleter<Integer>` where `invoke()` should return `36`, override:
 
 ~~~java
 @Override
@@ -326,60 +326,60 @@ public Integer getRawResult() {
 }
 ~~~
 
-Tài liệu Oracle lưu ý `getRawResult()` mặc định thường trả `null` ở CountedCompleter; `setRawResult(T)` mặc định không có vai trò cho mô hình phổ biến này. Đừng chỉ thay generic thành `<Integer>` rồi kỳ vọng ForkJoin runtime tự gom tất cả kết quả.
+Oracle documentation notes that `getRawResult()` defaults to `null` in `CountedCompleter`; `setRawResult(T)` by default plays no role in this common pattern. Do not merely change the generic parameter to `<Integer>` and expect the ForkJoin runtime to aggregate results automatically.
 
-## 9. firstComplete() và nextComplete(): tự duyệt đường completion
+## 9. `firstComplete()` and `nextComplete()`: Custom Completion Path Traversal
 
-Khi `onCompletion` không thuận tiện, `CountedCompleter` cung cấp:
+When `onCompletion` is inconvenient, `CountedCompleter` provides:
 
-- **`firstComplete()`**: nếu pending của node đang là zero, trả chính node; nếu nonzero, giảm pending và trả `null`.
-- **`nextComplete()`**: từ một node đã sẵn sàng, cố tiến lên completer; nếu pending của completer nonzero thì giảm và dừng; nếu zero thì trả completer; đến root, đánh dấu root complete và trả null.
+- **`firstComplete()`**: if the node's pending count is zero, returns the node itself; if nonzero, decrements pending and returns `null`.
+- **`nextComplete()`**: from a ready node, tries advancing to its completer; if the completer's pending count is nonzero, decrements it and stops; if zero, returns the completer; upon reaching the root, marks the root complete and returns `null`.
 
-Mẫu sử dụng:
+Usage pattern:
 
 ~~~java
 for (CountedCompleter<?> node = firstComplete();
      node != null;
      node = node.nextComplete()) {
-    // Chạy một logic hoàn tất tùy chỉnh trên node
-    // vừa được phép hoàn thành ở đường duyệt.
+    // Run custom completion logic on each node
+    // newly eligible along the traversal path.
 }
 ~~~
 
-Đây là **mẫu minh họa bên trong một subclass CountedCompleter**. Tài liệu có ví dụ map/reduce duyệt các liên kết child bằng cơ chế này để ghép kết quả theo cây.
+This is an **illustrative pattern inside a `CountedCompleter` subclass**. Documentation includes map/reduce examples traversing child links via this mechanism to combine results up the tree.
 
-### 9.1. Đừng chạy hai cơ chế hoàn tất cho cùng một tín hiệu
+### 9.1. Do Not Run Two Completion Mechanisms for the Same Signal
 
-Nếu một leaf đã gọi `firstComplete()/nextComplete()` theo protocol riêng, thường **không gọi `tryComplete()` lần nữa cho cùng completion event**. Làm vậy có thể làm thừa tín hiệu, khiến node cha hoàn tất sớm, hoặc thay đổi pending count sai.
+If a leaf already calls `firstComplete()/nextComplete()` under its own protocol, generally **do not call `tryComplete()` again for the same completion event**. Doing so sends duplicate signals, causing parent nodes to complete prematurely or corrupting pending counts.
 
-Chọn **một giao thức completion rõ ràng** cho mỗi nhánh. Chỉ phối hợp hai loại khi đã chứng minh chính xác trạng thái đếm ở từng đường đi.
+Choose **one clear completion protocol** per branch. Combine two styles only after proving exact count states along every path.
 
-## 10. Exceptional completion: lỗi của child có thể đi lên completer
+## 10. Exceptional Completion: Child Errors Can Ascend to the Completer
 
-Bất kỳ `compute()` nào ném exception đều có thể làm CountedCompleter của task đó hoàn thành exceptional. API hỗ trợ:
+Any `compute()` throwing an exception can cause that task's `CountedCompleter` to complete exceptionally. The API supports:
 
 ~~~java
 @Override
 public boolean onExceptionalCompletion(
         Throwable ex, CountedCompleter<?> caller) {
-    // Có thể ghi nhận exception ở phạm vi thích hợp.
-    return true; // Cho phép lan truyền lên completer.
+    // Record the exception in an appropriate scope.
+    return true; // Allow propagation up to completer.
 }
 ~~~
 
-Đoạn trên là một **override minh họa** trong subclass; Javadoc nêu **mặc định trả true**, cho phép lan truyền lỗi lên chuỗi completer nếu parent chưa hoàn tất.
+The above is an **illustrative override** in a subclass; Javadoc states it **returns `true` by default**, allowing error propagation up the completer chain if the parent has not yet completed.
 
-Điểm quan trọng:
+Key points:
 
-- **`onCompletion` và `onExceptionalCompletion` là hai đường khác nhau.**
-- Khi child thất bại, parent/root có thể hoàn thành exceptional mà **chưa cần mọi sibling đều chạy xong**.
-- Root `invoke()/join()` có thể ném exception; không được coi task đã hoàn tất thành công.
-- Sibling được fork trước đó có thể **tiếp tục chạy**, vì exceptional completion không phải cam kết dừng toàn bộ công việc bên dưới.
-- Return `false` từ `onExceptionalCompletion` **ngăn lan truyền qua hook đó**, nhưng không có nghĩa “đã tự khôi phục nghiệp vụ”; muốn recovery phải thiết kế trạng thái, dữ liệu kết quả và completion protocol riêng.
+- **`onCompletion` and `onExceptionalCompletion` are two separate paths.**
+- When a child fails, the parent/root may complete exceptionally **without waiting for all siblings to finish**.
+- Root `invoke()/join()` may throw the exception; the task must not be treated as successfully completed.
+- Previously forked siblings may **keep running**, because exceptional completion is not a guarantee that all underlying work stops.
+- Returning `false` from `onExceptionalCompletion` **stops propagation through that hook**, but does not mean "business recovery is handled automatically"; recovery requires designing state, result data, and completion protocols explicitly.
 
-### 10.1. Dọn tài nguyên khi cả success và failure
+### 10.1. Cleaning Up Resources on Both Success and Failure
 
-Nếu ứng dụng mở resource cần đóng, đừng chỉ đóng ở `onCompletion` nếu nhánh lỗi không vào callback ấy. Dùng `try/finally` trong phần xử lý có ownership tài nguyên, hoặc một cơ chế giám sát/lifecycle trên root xử lý cả normal và exceptional.
+If an application opens closeable resources, do not close them only in `onCompletion`, as the failure path skips that callback. Use `try/finally` where resource ownership lives, or a root-level monitor/lifecycle handling both normal and exceptional outcomes.
 
 ~~~java
 @Override
@@ -394,15 +394,15 @@ public void compute() {
 }
 ~~~
 
-Đây là **pseudocode minh họa**, `Resource`/`openResource`/`process` do ứng dụng định nghĩa. Nếu `process` ném, `tryComplete` không chạy và exceptional completion được ForkJoin framework xử lý. `finally` vẫn đóng resource.
+This is **illustrative pseudocode** with application-defined `Resource`/`openResource`/`process`. If `process` throws, `tryComplete` does not run and exceptional completion is handled by the ForkJoin framework. `finally` still closes the resource.
 
-### 10.2. Side effects và idempotency
+### 10.2. Side Effects and Idempotency
 
-Nếu leaf gọi API bên ngoài gây side effect, completion tree không tự cung cấp exactly-once, retry hay transaction. Khi root lỗi, không tự chạy lại mọi leaf nếu có nguy cơ gửi thanh toán/ghi đơn hàng hai lần. Phân tách logic tính toán có thể chạy lại, side effect có policy idempotency, và giám sát lỗi.
+If leaves call external APIs with side effects, the completion tree does not automatically provide exactly-once execution, retries, or transactions. When the root fails, do not blindly re-run all leaves if there is a risk of double-charging payments or duplicate orders. Separate retryable computation logic, apply idempotency policies to side effects, and monitor errors.
 
-## 11. Kích hoạt completion theo hai tác vụ không cần chạy root.compute()
+## 11. Triggering Completion from Two Tasks Without Running `root.compute()`
 
-CountedCompleter còn có thể là một **trigger** nhận nhiều completion event. Ví dụ hai tác vụ độc lập là `header` và `body`, khi cả hai xong thì mới gửi packet:
+`CountedCompleter` can also act as a **trigger** receiving multiple completion events. For example, two independent tasks `header` and `body`, where a packet should be sent only once both finish:
 
 ~~~text
 HeaderBuilder ----\
@@ -410,7 +410,7 @@ HeaderBuilder ----\
 BodyBuilder -------/
 ~~~
 
-Một Coordinator **không bao giờ được execute** mà chỉ nhận hai tín hiệu có thể dùng:
+A `Coordinator` that is **never executed** and only receives two signals can use:
 
 ~~~java
 class Coordinator extends CountedCompleter<Void> {
@@ -420,36 +420,36 @@ class Coordinator extends CountedCompleter<Void> {
 
     @Override
     public void compute() {
-        // Không được gọi: chỉ làm completion trigger.
+        // Never called: serves only as completion trigger.
     }
 
     @Override
     public void onCompletion(CountedCompleter<?> caller) {
-        // Thực hiện việc cần thiết sau hai tín hiệu.
+        // Perform work needed after both signals.
     }
 }
 ~~~
 
-Đây là mã minh họa; cần hai child có `super(coordinator)` và mỗi child gọi `tryComplete()` khi xong. Tại sao pending = **1**, không phải 2?
+This is illustrative code; it requires two children constructed with `super(coordinator)` each calling `tryComplete()` when finished. Why is pending **1**, not 2?
 
 ~~~text
 Coordinator.pending = 1
-Header hoàn tất -> Coordinator.tryComplete -> 1 thành 0
-Body hoàn tất   -> Coordinator.tryComplete -> thấy 0 -> onCompletion
+Header finishes -> Coordinator.tryComplete -> 1 becomes 0
+Body finishes   -> Coordinator.tryComplete -> sees 0 -> onCompletion
 ~~~
 
-Vì **Coordinator không tự gửi tín hiệu**, chỉ có đúng **hai** completion events. Đây là một ví dụ chính thức cho thấy pending count **không tự bằng “số child”**.
+Because **`Coordinator` sends no self-signal**, there are **exactly two** completion events. This is an official example showing that pending count **does not automatically equal "number of children."**
 
-**Không lạm dụng:** nếu trigger yêu cầu dữ liệu từ cả header/body, callback phải có cách đọc các giá trị tương ứng an toàn. Nếu một child lỗi, callback bình thường có thể không chạy và lỗi có thể được truyền lên coordinator theo exceptional-completion contract. Một trigger có side effect quan trọng vẫn phải xử lý retry, timeout, idempotency.
+**Do not misuse:** if the trigger requires data from both header and body, the callback must have a safe way to read both values. If a child fails, the normal callback may not run and the error may propagate to the coordinator per the exceptional-completion contract. A trigger performing important side effects still needs retries, timeouts, and idempotency.
 
-## 12. complete(T), quietlyCompleteRoot() và short-circuit
+## 12. `complete(T)`, `quietlyCompleteRoot()`, and Short-Circuiting
 
-Không phải thuật toán nào cũng cần chờ toàn bộ child. Ví dụ tìm kiếm song song: một nhánh tìm được giá trị mong muốn, ta có thể muốn **báo root đã có câu trả lời** để caller không cần đợi tất cả nhánh còn lại hoàn tất bình thường.
+Not every algorithm needs to wait for all children. For instance, in parallel search: once one branch finds the desired value, we may want to **signal that the root has an answer** so the caller does not wait for every remaining branch to finish normally.
 
-API hỗ trợ hai hướng:
+The API supports two approaches:
 
-1. `complete(T value)`: ép một CountedCompleter hoàn thành, gọi `setRawResult(value)` (mặc định không có tác dụng), `onCompletion`, rồi thông báo completer. Cần hiểu tác dụng của việc không đợi pending.
-2. `quietlyCompleteRoot()`: đánh dấu root hoàn tất **không gọi `onCompletion` của root**. Tài liệu dùng cùng `AtomicReference` chia sẻ kết quả để một nhánh tìm được có thể đánh dấu root done.
+1. `complete(T value)`: forces a `CountedCompleter` to complete, calling `setRawResult(value)` (no-op by default), `onCompletion`, and then notifying its completer. Understand the consequences of not waiting for pending count.
+2. `quietlyCompleteRoot()`: marks the root completed **without calling the root's `onCompletion`**. Documentation pairs this with a shared `AtomicReference` holding the result so whichever branch finds it can mark the root done.
 
 ~~~java
 if (result.compareAndSet(null, found)) {
@@ -457,35 +457,35 @@ if (result.compareAndSet(null, found)) {
 }
 ~~~
 
-Đây là **mã minh họa bên trong task tìm kiếm**, `result` là `AtomicReference<T>`; không phải toàn bộ chương trình. Các nhánh khác cần tự kiểm tra `result.get()!=null` để dừng sớm theo policy, nếu không chúng có thể vẫn tiếp tục chạy.
+This is **illustrative code inside a search task** where `result` is an `AtomicReference<T>`; it is not a full program. Other branches must check `result.get()!=null` themselves to stop early per policy, otherwise they may continue running.
 
-**Quan trọng:** hoàn tất root sớm không phải cancellation/interrupt của các leaf đang chạy; không được dùng trong thuật toán đòi tất cả side effect hoặc bắt buộc tổng hợp mọi dữ liệu, vì root có thể trả trước khi phần việc đó đã hoàn tất.
+**Important:** completing the root early is not cancellation/interruption of running leaves; it must not be used in algorithms requiring all side effects or full data aggregation, because the root may return before that work has completed.
 
-## 13. helpComplete(maxTasks) và cân bằng tải
+## 13. `helpComplete(maxTasks)` and Load Balancing
 
-`helpComplete(int maxTasks)` có thể cố xử lý tối đa một số task chưa được xử lý mà CountedCompleter nằm trên đường completer của chúng. Nếu `maxTasks <= 0` thì không xử lý task nào.
+`helpComplete(int maxTasks)` attempts to process up to a given number of unhandled tasks whose `CountedCompleter` lies on their completer path. If `maxTasks <= 0`, no tasks are processed.
 
-Đây là một công cụ hỗ trợ hợp tác khi có cây completion và task đang pending, không phải lời hứa:
+This is a cooperative helper when you have a completion tree with pending tasks, not a promise that:
 
-- Tất cả task sẽ hoàn tất ngay.
-- Nó sẽ chờ đến khi root done.
-- Nó sửa pending count sai.
-- Nó tạo thêm worker vô hạn.
-- Nó thay thế `ForkJoinPool.invoke(root)`.
+- All tasks will finish immediately.
+- It will wait until the root is done.
+- It fixes an incorrect pending count.
+- It creates unlimited extra workers.
+- It replaces `ForkJoinPool.invoke(root)`.
 
-Trong phần lớn ví dụ dạy nhập môn, chỉ cần `fork` và `invoke(root)`; chỉ xem xét `helpComplete` khi thiết kế đã hiểu rõ cây task và có nhu cầu điều khiển tiến độ đặc biệt.
+In most introductory lessons, only `fork` and `invoke(root)` are needed; consider `helpComplete` only when the task tree is thoroughly understood and specific progress control is required.
 
-## 14. Chương trình Java hoàn chỉnh: ba kiểu quan hệ hoàn tất
+## 14. Complete Java Program: Three Completion Relationship Patterns
 
-Ví dụ sau minh họa **đúng ba cơ chế** trong một chương trình:
+The following example demonstrates **all three mechanisms** in one program:
 
-- **`ForEachAction`**: cây tác vụ cập nhật một `AtomicInteger`, mỗi internal node fork hai child rồi **tự gọi `tryComplete`**, nên dùng `setPendingCount(2)`. Đếm số lần callback `onCompletion` để xác minh completion của mọi node.
-- **`SumTask`**: cây tính tổng, mỗi child ghi kết quả vào field riêng, parent ghép chúng trong `onCompletion`, root override `getRawResult` để `invoke(root)` trả kết quả.
-- **`Coordinator` + `Part`**: root đóng vai trò trigger, **không chạy compute**, chờ **hai** child báo hoàn tất; pending = **1**.
+- **`ForEachAction`**: a task tree updating an `AtomicInteger`, where each internal node forks two children and **calls `tryComplete` itself**, hence using `setPendingCount(2)`. Counts `onCompletion` invocations to verify every node completes.
+- **`SumTask`**: a summation tree where each child writes its result to its own field, the parent combines them in `onCompletion`, and the root overrides `getRawResult` so `invoke(root)` returns the result.
+- **`Coordinator` + `Part`**: the root acts as a trigger, **never runs `compute`**, and waits for **two** children to signal completion; pending = **1**.
 
-Chương trình không dùng `Thread.sleep`, không in tên thread và chỉ in sau các điểm hoàn tất được bảo đảm. Vì vậy thứ tự worker được lên lịch không làm thay đổi expected stdout.
+The program uses no `Thread.sleep`, prints no thread names, and prints only after guaranteed completion points. Therefore worker scheduling order does not alter expected stdout.
 
-Lưu vào **`CountedCompleterGuideDemo.java`**:
+Save as **`CountedCompleterGuideDemo.java`**:
 
 ~~~java
 import java.util.concurrent.CountedCompleter;
@@ -528,7 +528,7 @@ public final class CountedCompleterGuideDemo {
             if (hi - lo > 2) {
                 int mid = (lo + hi) >>> 1;
 
-                // Hai child + self tryComplete = 3 signals.
+                // Two children + self tryComplete = 3 signals.
                 setPendingCount(2);
 
                 new ForEachAction(
@@ -583,7 +583,7 @@ public final class CountedCompleterGuideDemo {
                 left = new SumTask(this, data, lo, mid);
                 right = new SumTask(this, data, mid, hi);
 
-                // Hai child + self signal = ba signals.
+                // Two children + self signal = three signals.
                 setPendingCount(2);
                 left.fork();
                 right.fork();
@@ -599,8 +599,8 @@ public final class CountedCompleterGuideDemo {
 
         @Override
         public void onCompletion(CountedCompleter<?> caller) {
-            // Chỉ internal node có left/right.
-            // Đủ completion -> hai child đã có result.
+            // Only internal nodes have left/right.
+            // Completion reached -> both children have results.
             if (left != null) {
                 result = left.result + right.result;
             }
@@ -620,14 +620,14 @@ public final class CountedCompleterGuideDemo {
                 new AtomicInteger();
 
         Coordinator() {
-            // Chỉ HAI child báo hoàn tất, coordinator
-            // KHÔNG tự gọi tryComplete().
+            // Only TWO children signal completion; coordinator
+            // does NOT call tryComplete() itself.
             super(null, 1);
         }
 
         @Override
         public void compute() {
-            // Chỉ là completion trigger; không execute.
+            // Completion trigger only; not executed.
         }
 
         @Override
@@ -670,7 +670,7 @@ public final class CountedCompleterGuideDemo {
                 null, data, 0, data.length,
                 sum, processed, nodeCompletions);
 
-            // invoke chờ ROOT hoàn tất, không join leaf.
+            // invoke waits for ROOT completion, does not join leaves.
             Void noValue = pool.invoke(foreach);
 
             System.out.println("forEachResultNull="
@@ -679,7 +679,7 @@ public final class CountedCompleterGuideDemo {
             System.out.println("elementsProcessed="
                     + processed.get());
 
-            // 8 phần tử, mỗi leaf xử lý 2 phần tử:
+            // 8 elements, 2 elements per leaf:
             // 4 leaves + 3 internal nodes = 7.
             System.out.println("onCompletionCalls="
                     + nodeCompletions.get());
@@ -698,12 +698,12 @@ public final class CountedCompleterGuideDemo {
 
             Coordinator coordinator = new Coordinator();
 
-            // Coordinator không được submit/invoke trực tiếp.
-            // Chỉ hai Part làm việc trong ForkJoinPool.
+            // Coordinator is not submitted/invoked directly.
+            // Only the two Parts run in the ForkJoinPool.
             pool.execute(new Part(coordinator));
             pool.execute(new Part(coordinator));
 
-            // Root hoàn tất nhờ chuỗi child -> completer.
+            // Root completes via child -> completer chain.
             coordinator.join();
 
             System.out.println("parts="
@@ -720,14 +720,14 @@ public final class CountedCompleterGuideDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 CountedCompleterGuideDemo.java
 java CountedCompleterGuideDemo
 ~~~
 
-**Đầu ra dự kiến** (không in thứ tự task, chỉ in sau completion):
+**Expected output** (does not print task order, prints only after completion):
 
 ~~~text
 forEachResultNull=true
@@ -743,238 +743,238 @@ triggerCalls=1
 coordinatorDone=true
 ~~~
 
-### 14.1. Vì sao ForEachAction hoàn tất đúng?
+### 14.1. Why Does `ForEachAction` Complete Properly?
 
-`data` có tám phần tử, threshold leaf là tối đa hai phần tử. Cây gồm bốn leaf và ba internal, tổng cộng **bảy CountedCompleter nodes**.
+`data` has eight elements, and the leaf threshold is at most two elements. The tree has four leaves and three internal nodes, totaling **seven `CountedCompleter` nodes**.
 
-- Mỗi leaf cộng giá trị của hai phần tử vào `AtomicInteger` và tăng `processed` hai lần.
-- Mỗi leaf có pending mặc định 0, gọi `tryComplete()` khiến chính nó chạy `onCompletion` và truyền một tín hiệu lên parent.
-- Mỗi internal node set pending = 2, fork hai child, rồi tự gọi `tryComplete`. Hai child hoàn tất là hai tín hiệu còn lại; khi đủ **ba** tín hiệu, parent chạy `onCompletion` và báo tiếp lên trên.
-- Mỗi node có đúng một callback `onCompletion` theo protocol; `nodeCompletions` đạt 7.
-- Root `pool.invoke(foreach)` chờ completion tree thông báo đến gốc; vì là `CountedCompleter<Void>` nên kết quả của invoke là `null`.
-- Sau khi root hoàn tất, `sum=1+2+3+4+5+6+7+8=36` và `processed=8`.
-- `getPendingCount()` của root là 0 vì tín hiệu cuối chỉ chạy callback khi đếm đang bằng zero.
+- Each leaf adds its two element values to `AtomicInteger` and increments `processed` twice.
+- Each leaf has default pending `0`, so calling `tryComplete()` runs its own `onCompletion` and sends one signal to its parent.
+- Each internal node sets `pending = 2`, forks two children, and calls `tryComplete` itself. The two children finishing provide the other two signals; upon **three** signals, the parent runs `onCompletion` and signals upward.
+- Each node gets exactly one `onCompletion` callback per protocol; `nodeCompletions` reaches `7`.
+- Root `pool.invoke(foreach)` waits for the completion tree to notify the root; since it is `CountedCompleter<Void>`, `invoke` returns `null`.
+- After root completion, `sum=1+2+3+4+5+6+7+8=36` and `processed=8`.
+- The root's `getPendingCount()` is `0` because the final signal runs the callback when the count is already zero.
 
-**Cẩn thận:** không assert thứ tự từng callback giữa các nhánh; phép tăng số callback được bảo vệ bởi `AtomicInteger`.
+**Caution:** do not assert callback ordering across branches; incrementing the callback counter is protected by `AtomicInteger`.
 
-### 14.2. Vì sao SumTask trả đúng Integer?
+### 14.2. Why Does `SumTask` Return the Right `Integer`?
 
-`SumTask` lưu `left` và `right` trong parent trước khi fork. Mỗi leaf tính `result` của đoạn 1–2 phần tử của nó. Khi cả hai nhánh hoàn tất, `onCompletion` tại internal node đọc `left.result + right.result` và gán vào `result` của parent.
+`SumTask` stores `left` and `right` in the parent before forking. Each leaf computes `result` for its 1–2 element slice. When both branches finish, `onCompletion` on the internal node reads `left.result + right.result` and assigns it to the parent's `result`.
 
-Phép tổng dần đi lên đến root. `getRawResult()` được override để trả field `result` đã được tính, do đó `pool.invoke(root)` trả `Integer 36`. Đây không phải một `RecursiveTask<Integer>` phải join từng child: **kết quả được ghép qua callback completion**.
+The sum travels up to the root. `getRawResult()` is overridden to return the computed `result` field, so `pool.invoke(root)` returns `Integer 36`. This is not a `RecursiveTask<Integer>` joining each child: **results are combined through completion callbacks**.
 
-Theo hợp đồng Oracle, `onCompletion` được dùng để đọc kết quả từ những child đã hoàn tất; không cần tự thêm một `synchronized` quanh từng field result của child trong thiết kế này chỉ để truyền kết quả lên, miễn pending/protocol đúng. Nhưng nếu bạn thay đổi child.result ngoài protocol hoặc chia sẻ dữ liệu với những writer không tham gia vào cây completion, cần đồng bộ thích hợp.
+Under the Oracle contract, `onCompletion` is designed to read results from completed children; you do not need to add `synchronized` around each child's result field in this design merely to pass results upward, provided pending/protocol are right. However, if you mutate `child.result` outside the protocol or share data with writers not participating in the completion tree, proper synchronization is required.
 
-### 14.3. Vì sao Coordinator chỉ cần pending = 1?
+### 14.3. Why Does `Coordinator` Need Only `pending = 1`?
 
-`Coordinator` không chạy `compute()` và không tự `tryComplete()`. Chỉ **hai** đối tượng `Part` báo completed. Tín hiệu thứ nhất giảm pending 1 → 0; tín hiệu thứ hai thấy 0 và gọi `onCompletion`. Vì `Part.compute()` tăng `finishedParts` **trước** khi báo, callback nhìn thấy 2 ở thời điểm hoàn tất.
+`Coordinator` never runs `compute()` and never calls `tryComplete()` itself. Only **two** `Part` objects report completed. The first signal decrements pending `1 → 0`; the second signal sees `0` and invokes `onCompletion`. Because `Part.compute()` increments `finishedParts` **before** signaling, the callback sees `2` at completion time.
 
-`coordinator.join()` chờ trạng thái root được đánh dấu done bởi chuỗi completer; root không cần được submit vào pool. `completionCalls==1` vì chỉ một tín hiệu thắng thời điểm pending của coordinator đang zero.
+`coordinator.join()` waits for the root status to be marked done by the completer chain; the root does not need to be submitted to the pool. `completionCalls==1` because only one signal wins the moment `coordinator`'s pending count is zero.
 
-Đây là lý do pending phải được tính theo **số lần gọi completion**, không lấy một quy tắc “có hai con thì pending luôn là hai” áp dụng mọi mô hình.
+This is why pending must be calculated from the **number of completion calls**, not by applying a blanket rule "two children always means pending two" across every pattern.
 
-### 14.4. Vì sao không có deadlock do join?
+### 14.4. Why Is There No `join` Deadlock?
 
-Trong `ForEachAction`/`SumTask`, parent chỉ **fork child rồi báo việc của mình**, không chặn worker để join child. Các child được pool thực thi rồi tự thông báo lên cây. Root được main chờ bằng `pool.invoke`. Trong trigger, main dùng `coordinator.join`; hai Part là những task pool có thể tiếp tục chạy.
+In `ForEachAction`/`SumTask`, parents only **fork children and signal their own work**, never blocking a worker to join children. Children execute on the pool and signal up the tree themselves. The root is awaited by `main` via `pool.invoke`. In the trigger, `main` uses `coordinator.join`; the two `Part`s are pool tasks that can freely proceed.
 
-Nếu bạn đặt `child.join()` ở các internal CountedCompleter tùy tiện, ngoài rủi ro chặn worker, **isDone của helper nội bộ có thể không có ngữ nghĩa như RecursiveTask**. Đây là một lỗi thiết kế đặc thù của CountedCompleter.
+If you carelessly put `child.join()` inside internal `CountedCompleter`s, besides risking worker blocking, **the `isDone` of internal helpers may not carry `RecursiveTask` semantics**. That is a design pitfall specific to `CountedCompleter`.
 
-## 15. Phân biệt CountedCompleter, RecursiveTask, CompletableFuture và CountDownLatch
+## 15. Distinguishing `CountedCompleter`, `RecursiveTask`, `CompletableFuture`, and `CountDownLatch`
 
-| Cấu trúc | Mục đích chính | Cách điều phối |
+| Construct | Primary Purpose | Coordination Mechanism |
 | --- | --- | --- |
-| `RecursiveAction` | Chia để trị không trả giá trị | `compute/fork/join` theo kiểu ForkJoinTask |
-| `RecursiveTask<T>` | Chia để trị có giá trị T | `fork/join`, parent ghép kết quả |
-| `CountedCompleter<T>` | Chia/ghép công việc theo **completion tree** hoặc trigger, có pending count | Child báo `tryComplete`, callback `onCompletion`, root hoàn tất khi giao thức cho phép |
-| `CompletableFuture<T>` | Pipeline async và phối hợp completion stages theo API cấp cao | `thenApply`, `thenCompose`, `allOf`, exception handlers |
-| `CountDownLatch` | Đồng bộ một lần, đợi số lượng tín hiệu giảm về 0 | `countDown()/await()`, không tự tạo cây task hay callback ghép kết quả |
-| `Phaser` | Phối hợp nhiều giai đoạn đồng bộ | `register/arrive/awaitAdvance` theo phase |
+| `RecursiveAction` | Divide-and-conquer returning no value | `ForkJoinTask`-style `compute/fork/join` |
+| `RecursiveTask<T>` | Divide-and-conquer returning value `T` | `fork/join`, parent combines results |
+| `CountedCompleter<T>` | Splitting/combining work via **completion tree** or trigger with pending count | Children call `tryComplete`, `onCompletion` callback, root completes per protocol |
+| `CompletableFuture<T>` | Async pipelines and high-level completion-stage coordination | `thenApply`, `thenCompose`, `allOf`, exception handlers |
+| `CountDownLatch` | One-shot synchronization waiting for signal count to reach 0 | `countDown()/await()`, no task tree or result-combining callback |
+| `Phaser` | Multi-phase synchronization coordination | Phase-based `register/arrive/awaitAdvance` |
 
-**Điểm không tương đương:** `CountDownLatch(2)` thực sự có hai `countDown` để về zero và giải phóng await. `CountedCompleter(pending=2)` theo quy tắc `tryComplete` cần **lần tín hiệu thứ ba để chạy onCompletion** nếu node không dùng cơ chế khác. Hai primitive dùng hai ngữ nghĩa đếm khác nhau.
+**Non-equivalence:** `CountDownLatch(2)` genuinely takes two `countDown` calls to reach zero and release `await`. `CountedCompleter(pending=2)` under `tryComplete` rules needs a **third signal to run `onCompletion`** unless the node uses another mechanism. The two primitives use different counting semantics.
 
-Dùng `CompletableFuture.allOf` sẽ dễ hiểu hơn nếu ứng dụng chỉ có vài lời gọi async độc lập, cần đợi cả hai và xử lý lỗi. CountedCompleter phù hợp hơn khi cần **thuật toán phân rã tùy chỉnh**, completion traversal hoặc trigger trực tiếp trong hệ Fork/Join. Đừng viết CountedCompleter phức tạp chỉ để thay một `allOf` đơn giản.
+Using `CompletableFuture.allOf` is easier to understand when an application only has a few independent async calls, needs to wait for both, and handles errors. `CountedCompleter` fits better when you need **custom decomposition algorithms**, completion traversal, or direct triggers inside the Fork/Join system. Do not write a complex `CountedCompleter` just to replace a simple `allOf`.
 
-## 16. Lỗi thường gặp khi dùng CountedCompleter
+## 16. Common Mistakes When Using `CountedCompleter`
 
-### Lỗi 1 — Đặt pendingCount bằng số child mà không đếm tín hiệu của parent
+### Mistake 1 — Setting `pendingCount` Equal to Child Count Without Counting Parent's Signal
 
-Nếu parent có hai child **và** tự gọi `tryComplete`, tổng ba tín hiệu, nên pending ban đầu **2**. Nếu chỉ có hai child và parent **không tự báo**, pending **1**. Đặt sai có thể khiến root hoàn tất quá sớm hoặc không bao giờ completed.
+If a parent has two children **and** calls `tryComplete` itself, that is three signals total, so initial pending is **2**. If there are only two children and the parent **does not signal itself**, pending is **1**. Getting this wrong causes the root to complete too early or never complete.
 
-### Lỗi 2 — Quên gọi tryComplete ở leaf
+### Mistake 2 — Forgetting to Call `tryComplete` in a Leaf
 
-Một leaf tính xong nhưng không báo completion, parent có thể mãi chờ pending. Không sửa bằng sleep hoặc timeout giả; sửa **giao thức báo hoàn tất**.
+If a leaf finishes computing without signaling completion, the parent may wait on pending forever. Do not fix it with `sleep` or fake timeouts; fix the **completion-signaling protocol**.
 
-### Lỗi 3 — Fork trước rồi mới setPendingCount
+### Mistake 3 — Forking Before Calling `setPendingCount`
 
-Child có thể chạy và báo completion trước khi parent được cấu hình, khiến hoàn tất sai. **Luôn thiết lập pending trước khi fork** theo mẫu chính thức.
+A child can run and signal completion before the parent is configured, causing erroneous completion. **Always set pending before forking**, following the official pattern.
 
-### Lỗi 4 — Gọi tryComplete hai lần cho cùng một completion event
+### Mistake 4 — Calling `tryComplete` Twice for the Same Completion Event
 
-Một tín hiệu thừa có thể làm parent hoàn tất sớm, dữ liệu child còn chưa sẵn sàng. Hãy ghi rõ ai là nguồn phát từng completion, không gọi trong cả nhánh con và finally mà không tính số lần.
+An extra signal can make the parent finish early while child data is not ready. Document who emits each completion, and do not call it in both a branch and `finally` without accounting for call counts.
 
-### Lỗi 5 — Gọi tryComplete sau nhánh internal tối ưu đã có child.compute trực tiếp
+### Mistake 5 — Calling `tryComplete` After an Optimized Internal Branch That Directly Computes a Child
 
-Trong mẫu tối ưu pending 1 với hai child báo, parent **không** tự gửi tín hiệu. Nếu thêm `tryComplete` của parent, bạn có ba tín hiệu nhưng vẫn pending 1: đây là lỗi off-by-one.
+In the optimized `pending=1` pattern with two signaling children, the parent does **not** emit a self-signal. Adding a parent `tryComplete` sends three signals with `pending=1`: an off-by-one bug.
 
-### Lỗi 6 — Dùng propagateCompletion khi cần onCompletion để reduce
+### Mistake 6 — Using `propagateCompletion` When `onCompletion` Is Needed to Reduce
 
-`propagateCompletion` không gọi hook kết hợp. Nếu SumTask dùng nó thay tryComplete mà không có logic ghép khác, root có thể không có tổng đúng.
+`propagateCompletion` skips the combining hook. If `SumTask` uses it instead of `tryComplete` without other combination logic, the root may never get the right sum.
 
-### Lỗi 7 — Mong getRawResult tự thu giá trị child
+### Mistake 7 — Expecting `getRawResult` to Collect Child Values Automatically
 
-`CountedCompleter<Integer>` không tự tính T. Cần lưu result, override `getRawResult()` và kết hợp trong callback hoặc giao thức riêng.
+`CountedCompleter<Integer>` does not compute `T` by itself. Store results, override `getRawResult()`, and combine inside the callback or a custom protocol.
 
-### Lỗi 8 — Join từng internal child như RecursiveTask
+### Mistake 8 — Joining Every Internal Child Like `RecursiveTask`
 
-Theo Javadoc, trạng thái `isDone` của helper có completer có thể không phản ánh completion event đã đi lên cha. Đợi root, không join tùy tiện các helper.
+Per Javadoc, `isDone` on a helper with a completer may not reflect a completion event that already propagated up to the parent. Wait on the root rather than arbitrarily joining helpers.
 
-### Lỗi 9 — Dùng CountedCompleter như một CountDownLatch(2) thông thường
+### Mistake 9 — Using `CountedCompleter` Like a Regular `CountDownLatch(2)`
 
-`CountDownLatch` kích hoạt khi count **giảm thành zero**; `tryComplete` **giảm nonzero nhưng chỉ gọi onCompletion khi nó đã bằng zero lúc kiểm tra**. Cần hiểu công thức K−1.
+`CountDownLatch` triggers when count **drops to zero**; `tryComplete` **decrements nonzero counts and only invokes `onCompletion` when it is already zero when checked**. Understand the $K-1$ formula.
 
-### Lỗi 10 — Coi onCompletion chạy trên thread của parent
+### Mistake 10 — Assuming `onCompletion` Runs on the Parent's Thread
 
-Callback có thể do thread hoàn tất tín hiệu cuối chạy. Không dùng `ThreadLocal`/thread identity để suy ra ownership của callback. Nếu dùng context nghiệp vụ, truyền qua field/data có quy tắc publication đúng.
+The callback can run on whichever thread delivers the last signal. Do not use `ThreadLocal` or thread identity to infer callback ownership. Pass business context through fields/data with proper publication rules.
 
-### Lỗi 11 — Coi onCompletion luôn chạy dù child lỗi
+### Mistake 11 — Assuming `onCompletion` Always Runs Even When a Child Fails
 
-Lỗi của `compute` đi theo exceptional-completion path; `onExceptionalCompletion` quyết định propagation. Dọn resource qua finally hoặc lifecycle đúng.
+`compute` errors follow the exceptional-completion path; `onExceptionalCompletion` governs propagation. Clean up resources via `finally` or proper lifecycle management.
 
-### Lỗi 12 — Tưởng root exceptional sẽ tự interrupt sibling
+### Mistake 12 — Thinking Exceptional Root Automatically Interrupts Siblings
 
-Một sibling có thể tiếp tục chạy sau khi root fail. Nếu cần stop sớm, thiết kế cancellation flag/kiểm tra hợp tác, hoặc API hủy I/O ở nguồn. Không tự suy ForkJoinTask.cancel là giao dịch rollback.
+A sibling may keep running after the root fails. If early stopping is needed, design a cancellation flag/cooperative check, or cancel I/O at the source. Do not assume `ForkJoinTask.cancel` is a transactional rollback.
 
-### Lỗi 13 — Chia mỗi phần tử thành một task quá nhỏ
+### Mistake 13 — Splitting Every Element into an Overly Tiny Task
 
-Nếu xử lý một phép cộng nhỏ mà tạo một task cho mỗi phần tử, overhead fork/steal/allocation có thể lớn hơn tính toán. Dùng threshold/leaf chunk phù hợp; đo JMH hoặc benchmark ứng dụng thật.
+Creating a task per element for a trivial addition makes fork/steal/allocation overhead exceed the computation. Use an appropriate threshold/leaf chunk and measure with JMH or real application benchmarks.
 
-### Lỗi 14 — Để onCompletion làm I/O blocking lâu
+### Mistake 14 — Putting Long Blocking I/O Inside `onCompletion`
 
-Thread xử lý completion có thể giữ worker phục vụ các task khác. Với I/O blocking, cân nhắc tách stage sang executor/cơ chế phù hợp, không khóa cả completion path bằng callback dài.
+The thread processing completion can tie up a worker serving other tasks. For blocking I/O, consider offloading the stage to an appropriate executor rather than stalling the completion path with slow callbacks.
 
-### Lỗi 15 — Không lưu liên kết child mà vẫn muốn reduce
+### Mistake 15 — Failing to Store Child Links While Expecting to Reduce
 
-CountedCompleter không giữ danh sách pending task. Nếu muốn cộng kết quả, parent phải lưu `left/right` hoặc một cấu trúc lưu result có đồng bộ thích hợp.
+`CountedCompleter` keeps no pending child list. To combine results, the parent must store `left`/`right` or an appropriately synchronized result structure.
 
-### Lỗi 16 — Ghép dữ liệu non-associative không kiểm soát thứ tự
+### Mistake 16 — Combining Non-Associative Data Without Controlling Order
 
-Hai nhánh có thể hoàn tất theo thứ tự bất kỳ. Nếu phép kết hợp phụ thuộc thứ tự, giữ đúng vị trí trái/phải và thứ tự toán học; đừng giảm theo “task nào xong trước”.
+Two branches can finish in arbitrary order. If the combination depends on order, preserve left/right positions and mathematical order; never reduce by "whichever task finished first."
 
-### Lỗi 17 — Đọc pendingCount như “số task còn sống”
+### Mistake 17 — Reading `pendingCount` as "Number of Live Tasks"
 
-Nó chỉ là bộ đếm completion signals của protocol. `getPendingCount()==0` chưa đủ chứng minh root đã được đánh dấu done hay tất cả side effects bên ngoài đã hoàn thành. Dùng `root.join/invoke` để chờ root theo hợp đồng.
+It is only the protocol's completion-signal counter. `getPendingCount()==0` is insufficient to prove the root is marked done or all external side effects finished. Use `root.join/invoke` to wait for the root per contract.
 
-### Lỗi 18 — Gọi complete(value) để chữa một cây bị treo
+### Mistake 18 — Calling `complete(value)` to Fix a Hanging Tree
 
-`complete(value)` bỏ qua pending count của task đó; có thể bỏ qua công việc bắt buộc của child. Sửa nguyên nhân thiếu tín hiệu, không ép thành công giả.
+`complete(value)` bypasses that task's pending count and may skip required child work. Fix the missing signal's root cause instead of forcing fake success.
 
-### Lỗi 19 — Coi quietlyCompleteRoot là hủy hết công việc
+### Mistake 19 — Treating `quietlyCompleteRoot` as Cancel-All
 
-Nó chỉ đánh dấu root done, không đảm bảo sibling ngừng chạy. Dùng khi thuật toán thật sự có thể trả sớm và quản lý work còn lại.
+It only marks the root done without stopping running siblings. Use it only when the algorithm truly allows early return and manages remaining work.
 
-### Lỗi 20 — Chia sẻ mutable state bên ngoài không đồng bộ
+### Mistake 20 — Sharing External Mutable State Without Synchronization
 
-CountedCompleter bảo vệ pending count/đường hoàn tất, không biến một `ArrayList`, `HashMap` hay phép `int++` của ứng dụng thành thread-safe. Dùng immutable data, `AtomicInteger`, concurrent collections hoặc giao thức ownership đúng.
+`CountedCompleter` protects its pending count and completion path; it does not make an `ArrayList`, `HashMap`, or `int++` thread-safe. Use immutable data, `AtomicInteger`, concurrent collections, or proper ownership protocols.
 
-### Lỗi 21 — Quên đóng ForkJoinPool do ứng dụng tạo
+### Mistake 21 — Forgetting to Close an Application-Created `ForkJoinPool`
 
-`ForkJoinPool pool = new ForkJoinPool(n)` nên có lifecycle và shutdown phù hợp. Đừng tùy tiện shutdown `ForkJoinPool.commonPool()` do cả JVM dùng chung.
+`ForkJoinPool pool = new ForkJoinPool(n)` needs proper lifecycle and `shutdown`. Never arbitrarily shut down `ForkJoinPool.commonPool()`, which is shared across the entire JVM.
 
-### Lỗi 22 — Đặt pendingCount tùy ý để “không lỗi compile”
+### Mistake 22 — Guessing `pendingCount` Until "It Compiles Without Errors"
 
-Giá trị pending count đúng là một phần **chứng minh thuật toán**, không phải giá trị config thử đại. Phải đếm đủ các đường phát completion của từng task khi viết, khi review và khi test.
+The right pending count is part of **proving the algorithm**, not a trial-and-error config number. Count all completion-emitting paths for every task when writing, reviewing, and testing.
 
-## 17. Kiểm thử đúng đắn và tranh chấp
+## 17. Testing Correctness and Contention
 
-Một test CountedCompleter đáng tin cần:
+A reliable `CountedCompleter` test should:
 
-1. **Kiểm tra root hoàn tất:** `root.isDone()` sau `pool.invoke(root)`; kiểm tra trạng thái normal/exceptional.
-2. **Kiểm tra đầy đủ công việc:** dùng bộ đếm atomic hoặc output thu được, không chỉ xem không có exception.
-3. **Kiểm tra số onCompletion:** với cây có cấu trúc xác định, assert số node được callback đúng một lần.
-4. **Kiểm tra pending cuối:** với mẫu đơn giản, root pending = 0, nhưng không dùng duy nhất điều này để quyết định done.
-5. **Kiểm tra rỗng/một phần tử:** range `[lo,hi)` trống và size=1 cần xử lý đúng, không sinh vòng chia vô hạn.
-6. **Kiểm tra cây bất cân xứng:** số phần tử không phải lũy thừa hai, threshold khác nhau, task xử lý lâu/ngắn.
-7. **Kiểm tra exception:** một leaf ném lỗi; root phải không bị hiểu là success và error phải có nơi quan sát.
-8. **Kiểm tra timeout bên ngoài:** trong test có thể dùng `get(timeout,unit)` trên root để phát hiện thiếu tín hiệu, sau đó cleanup executor; không tự coi timeout đã dừng mọi task.
-9. **Kiểm tra data race:** mọi field kết quả/side effect có thuộc đúng protocol completion không?
-10. **Kiểm tra executor lifecycle:** pool được shutdown, không tạo vô hạn work.
-11. **Không dùng Thread.sleep để đo completion:** dùng `CountDownLatch`/`Future.get`/`join` và state xác định.
-12. **Không kết luận nhanh hơn RecursiveTask khi chưa benchmark:** hiệu năng phụ thuộc leaf threshold, số core, chi phí callback và phân bố nhánh.
+1. **Verify root completion:** check `root.isDone()` after `pool.invoke(root)` and check normal vs. exceptional status.
+2. **Verify work completeness:** use atomic counters or collected outputs, not merely the absence of exceptions.
+3. **Verify `onCompletion` counts:** on deterministic tree shapes, assert each node receives its callback once.
+4. **Verify final pending:** in simple patterns, root pending is 0, though never rely solely on this to determine `done`.
+5. **Test empty/single-element ranges:** empty `[lo,hi)` and size 1 must work cleanly without infinite splitting.
+6. **Test asymmetric trees:** non-power-of-two counts, varying thresholds, and long/short task durations.
+7. **Test exceptions:** have a leaf throw an error; the root must not appear successful and the error must be observable.
+8. **Test external timeouts:** in tests, `get(timeout,unit)` on the root can catch missing signals, followed by executor cleanup; do not assume timeout stopped all tasks.
+9. **Check for data races:** do all result fields/side effects follow the completion protocol?
+10. **Check executor lifecycle:** pool is shut down and does not spawn unbounded work.
+11. **Avoid `Thread.sleep` to measure completion:** use `CountDownLatch`/`Future.get`/`join` and deterministic state.
+12. **Do not claim it is faster than `RecursiveTask` without benchmarking:** performance depends on leaf threshold, core count, callback cost, and branch distribution.
 
-### 17.1. Test trường hợp một phần tử và mảng trống
+### 17.1. Testing Single-Element and Empty Arrays
 
-Với `ForEachAction` ở chương trình, range trống `[0,0)` vẫn vào leaf, không xử lý phần tử nào, gọi `tryComplete`, root bình thường. Với SumTask, leaf trống có result 0, đúng với identity của phép cộng. Dù demo chính dùng tám phần tử để có cây bảy node, cách xử lý range trống quan trọng cho tính đúng tổng quát.
+In the demo's `ForEachAction`, an empty range `[0,0)` enters the leaf, processes zero elements, calls `tryComplete`, and completes normally. In `SumTask`, an empty leaf yields `0`, matching the additive identity. Although the main demo uses eight elements to form a seven-node tree, handling empty ranges properly is essential for general correctness.
 
-### 17.2. Test trường hợp nhiều phần tử lẻ
+### 17.2. Testing Odd Element Counts
 
-Với `hi-lo=7`, phép chia giữa bằng midpoint vẫn tạo hai vùng không giao nhau và phủ toàn bộ `[lo,hi)`. Test nên assert từng phần tử xử lý đúng một lần và reduce ra tổng đúng. Không hardcode “mỗi lần chia tạo đúng bốn leaf” cho mọi n.
+With `hi-lo=7`, midpoint splitting still creates two disjoint halves covering all of `[lo,hi)`. Tests should assert every element is processed once and reduced to the right total. Never hardcode "every split makes four leaves" across all `n`.
 
-### 17.3. Không phải mọi lần treo join đều do pool thiếu thread
+### 17.3. Not Every `join` Hang Is Caused by Pool Thread Starvation
 
-Root có thể treo vì một tín hiệu completion không bao giờ đến, pending count bị set sai hoặc một nhánh không gọi `tryComplete` trên success. Tăng số worker có thể che lỗi scheduling nhưng **không giải quyết protocol**. Để debug, vẽ cây, đếm số tín hiệu từng node, ghi log task ID/parent/children/pending biến đổi bằng công cụ quan sát thích hợp.
+The root can hang because a completion signal never arrives, pending count was set wrong, or a branch skipped `tryComplete` on success. Adding workers may mask scheduling bugs yet **cannot fix a broken protocol**. To debug, draw the tree, count signals at each node, and log task ID/parent/children/pending transitions with proper observability tools.
 
-## 18. Hiệu năng và lựa chọn ngưỡng chia nhỏ
+## 18. Performance and Splitting Threshold Selection
 
-### 18.1. Cân bằng chi phí công việc và overhead
+### 18.1. Balancing Work Cost Against Overhead
 
-Chia quá nhỏ tạo thêm object, fork/steal và callback. Chia quá lớn hạn chế parallelism, tăng thời gian task dài nhất. Một threshold hợp lý phụ thuộc:
+Splitting too finely adds object creation, fork/steal, and callback overhead. Splitting too coarsely limits parallelism and lengthens the slowest task. A good threshold depends on:
 
-- Số phần tử, chi phí xử lý mỗi phần tử, bộ nhớ/cache locality.
-- Độ lệch thời gian giữa các leaf.
-- Số core, số worker ForkJoinPool, JDK/hardware.
-- Loại workload: CPU-bound hay blocking I/O.
-- Chi phí `onCompletion` khi cần ghép kết quả.
-- Mức độ giao tiếp giữa nhánh và tính đồng bộ của result.
+- Element count, per-element processing cost, and memory/cache locality.
+- Duration skew across leaves.
+- Core count, `ForkJoinPool` worker count, and JDK/hardware.
+- Workload type: CPU-bound vs. blocking I/O.
+- Cost of `onCompletion` when combining results.
+- Inter-branch communication and result synchronization.
 
-Ví dụ bản chính chia leaf tối đa hai phần tử **để dễ học**, không phải threshold tối ưu cho production. Với phép cộng các số nguyên, threshold lớn hơn thường tránh tạo nhiều task thừa. Đo trên workload thật bằng JMH khi phù hợp; không đưa số “nhanh gấp X” nếu chưa có số liệu đo.
+The main example splits leaves down to at most two elements **for pedagogical clarity**, not as an optimal production threshold. For integer summation, larger thresholds typically avoid unnecessary tasks. Measure on real workloads with JMH when appropriate; never cite "X times faster" without measurements.
 
-### 18.2. Fork/Join và blocking operations
+### 18.2. Fork/Join and Blocking Operations
 
-ForkJoinPool được thiết kế cho nhiều tác vụ chia nhỏ, thường ưu tiên CPU-bound. Các tác vụ blocking I/O dài có thể giữ worker và giảm throughput; `ForkJoinPool.ManagedBlocker` hỗ trợ một số tình huống blocking có chủ đích, nhưng không thay thế chính sách timeout và tài nguyên.
+`ForkJoinPool` is designed for splittable tasks, typically favoring CPU-bound work. Long blocking I/O tasks can hold workers and reduce throughput; `ForkJoinPool.ManagedBlocker` helps in some intentional blocking cases, yet does not replace timeouts and resource policies.
 
-Trong ứng dụng mới Java 21+, virtual threads là một lựa chọn cho nhiều workload blocking; điều này **không làm CountedCompleter lỗi thời** cho bài toán custom completion tree CPU-bound, cũng không biến các leaf I/O blocking thành nonblocking. Nếu không cần custom tree, API cấp cao như `CompletableFuture` hoặc structured concurrency (theo phiên bản JDK và trạng thái API tương ứng) có thể dễ hiểu hơn; không thêm API đang preview vào ví dụ Java 8.
+In modern Java 21+ applications, virtual threads are an option for many blocking workloads; this **does not obsolete `CountedCompleter`** for custom CPU-bound completion trees, nor turn blocking I/O leaves nonblocking. When a custom tree is unnecessary, higher-level APIs like `CompletableFuture` or structured concurrency (depending on JDK version and API status) may be simpler; do not introduce preview APIs into Java 8 examples.
 
-### 18.3. Đo đúng thứ cần đo
+### 18.3. Measure the Right Things
 
-Benchmark nên tách:
+Benchmarks should separate:
 
-- **Overhead tạo/fork task** với lượng công việc mỗi leaf.
-- **Throughput tổng** khi tăng số worker.
-- **P95/p99 latency** khi task leaf có thời gian phân bố không đều.
-- **CPU và GC allocations** khi tạo nhiều node.
-- **Tính đúng**: số phần tử xử lý, kết quả tổng, callback once, exception propagation.
+- **Task creation/fork overhead** vs. work per leaf.
+- **Total throughput** as worker count increases.
+- **p95/p99 latency** when leaf task durations are unevenly distributed.
+- **CPU and GC allocations** when creating many nodes.
+- **Correctness**: processed item count, total result, single callback invocation, and exception propagation.
 
-Một implementation vô tình bỏ qua child có thể “nhanh hơn” vì làm thiếu việc. **Correctness là điều kiện trước benchmark**, không phải một metric tùy chọn.
+An implementation that accidentally skips children may look "faster" by doing less work. **Correctness is a precondition for benchmarking**, not an optional metric.
 
-## 19. Checklist thiết kế CountedCompleter
+## 19. `CountedCompleter` Design Checklist
 
-- [ ] Bài toán thật sự cần completion tree/trigger phức tạp hay chỉ cần `RecursiveTask`/`CompletableFuture`?
-- [ ] Đã xác định root và các liên kết `getCompleter` theo cây rõ ràng?
-- [ ] Đã đếm **từng nguồn gọi tryComplete/propagateCompletion** vào mỗi node?
-- [ ] Nếu dùng mẫu hai child + parent tự báo, pending có đúng bằng 2 và có đúng ba tín hiệu?
-- [ ] Nếu dùng mẫu hai child không có parent tự báo, pending có đúng bằng 1?
-- [ ] Pending được thiết lập **trước fork** mọi child có thể kết thúc sớm?
-- [ ] Mỗi leaf có xử lý đúng range và báo hoàn tất đúng một lần?
-- [ ] Có tránh gọi cùng một completion signal cả trong nhánh chính lẫn finally?
-- [ ] Có chọn `tryComplete` khi cần onCompletion và `propagateCompletion` khi không cần hook?
-- [ ] Có lưu `left/right` hoặc liên kết child phù hợp nếu parent cần reduce?
-- [ ] Đã override `getRawResult` khi result-bearing root cần giá trị T?
-- [ ] Có tránh `join` helper nội bộ có completer như RecursiveTask?
-- [ ] Có xử lý lỗi `compute`/`onCompletion` qua exceptional completion và làm sạch resource?
-- [ ] Nếu short-circuit root, có kiểm soát sibling work còn lại và side effect không?
-- [ ] Callback onCompletion có ngắn và tránh blocking không cần thiết không?
-- [ ] Có tránh shared mutable state không đồng bộ trong leaf?
-- [ ] Có test empty input, one element, odd size, nhiều nhánh và exception?
-- [ ] Có dùng `pool.invoke(root)` hoặc `root.join()` làm ranh giới hoàn tất đúng?
-- [ ] Có quản lý ForkJoinPool và tránh shutdown commonPool tùy tiện?
-- [ ] Có đo threshold, số worker và work-stealing theo workload trước khi tuyên bố cải thiện hiệu năng?
+- [ ] Does the problem truly need a complex completion tree/trigger rather than `RecursiveTask`/`CompletableFuture`?
+- [ ] Are the root and `getCompleter` tree links clearly defined?
+- [ ] Have **all `tryComplete`/`propagateCompletion` call sources** into each node been counted?
+- [ ] If using the two-children + parent-self-signal pattern, is `pending` exactly `2` with exactly three signals?
+- [ ] If using the two-children without parent-self-signal pattern, is `pending` exactly `1`?
+- [ ] Is `pending` configured **before forking** any child that could finish early?
+- [ ] Does each leaf process its exact range and signal completion exactly once?
+- [ ] Is calling the same completion signal in both the main branch and `finally` avoided?
+- [ ] Is `tryComplete` used when `onCompletion` is needed and `propagateCompletion` when no hook is needed?
+- [ ] Are `left`/`right` or child links stored if the parent must reduce?
+- [ ] Is `getRawResult` overridden when a result-bearing root must return `T`?
+- [ ] Is joining internal helpers with completers like `RecursiveTask` avoided?
+- [ ] Are `compute`/`onCompletion` errors handled via exceptional completion with proper resource cleanup?
+- [ ] If short-circuiting the root, are remaining sibling work and side effects controlled?
+- [ ] Is the `onCompletion` callback short and free of unnecessary blocking?
+- [ ] Is unsynchronized shared mutable state avoided in leaves?
+- [ ] Are empty inputs, single elements, odd sizes, many branches, and exceptions tested?
+- [ ] Is `pool.invoke(root)` or `root.join()` used as the proper completion boundary?
+- [ ] Is the `ForkJoinPool` managed properly while avoiding arbitrary `commonPool` shutdowns?
+- [ ] Are thresholds, worker counts, and work-stealing measured against the workload before claiming speedups?
 
-**Kết luận:** `CountedCompleter` cho phép tổ chức việc hoàn tất theo **quan hệ completer và bộ đếm pending**, giúp parent tiếp tục khi những tín hiệu cần thiết đã được nhận mà không bắt phải `join` từng child. `tryComplete()` giảm pending khi nonzero và **chỉ chạy `onCompletion()` khi thấy zero**; `propagateCompletion()` không chạy hook; `onCompletion()` cho phép ghép kết quả; `getRawResult()` cung cấp kết quả của root; `onExceptionalCompletion()` quản lý lan truyền lỗi. Cách dùng đúng bắt đầu bằng **vẽ cây và đếm số tín hiệu completion**, rồi mới tối ưu cách fork/compute và đo hiệu năng.
+**Conclusion:** `CountedCompleter` organizes completion via **completer relationships and pending counts**, letting parents proceed once required signals arrive without forcing `join` on every child. `tryComplete()` decrements nonzero pending and **runs `onCompletion()` only upon seeing zero**; `propagateCompletion()` skips hooks; `onCompletion()` combines results; `getRawResult()` provides root values; and `onExceptionalCompletion()` manages error propagation. Proper usage starts by **drawing the tree and counting completion signals**, then optimizing fork/compute and benchmarking.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle Java SE 26 — CountedCompleter: hợp đồng pending, tryComplete, propagateCompletion, onCompletion, complete, firstComplete/nextComplete và các ví dụ mẫu](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountedCompleter.html)
-- [Oracle Java SE 26 — ForkJoinTask: compute/exec, invoke, join, exceptional completion](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html)
-- [Oracle Java SE 26 — ForkJoinPool: work-stealing, invoke, execute, shutdown và ManagedBlocker](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html)
-- [Oracle Java SE 26 — RecursiveTask: divide-and-conquer với result](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveTask.html)
-- [Oracle Java SE 26 — CompletableFuture: completion-stage composition](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
+- [Oracle Java SE 26 — `CountedCompleter`: pending contract, `tryComplete`, `propagateCompletion`, `onCompletion`, `complete`, `firstComplete`/`nextComplete`, and sample patterns](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountedCompleter.html)
+- [Oracle Java SE 26 — `ForkJoinTask`: `compute`/`exec`, `invoke`, `join`, exceptional completion](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html)
+- [Oracle Java SE 26 — `ForkJoinPool`: work-stealing, `invoke`, `execute`, `shutdown`, and `ManagedBlocker`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html)
+- [Oracle Java SE 26 — `RecursiveTask`: result-bearing divide-and-conquer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveTask.html)
+- [Oracle Java SE 26 — `CompletableFuture`: completion-stage composition](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html)

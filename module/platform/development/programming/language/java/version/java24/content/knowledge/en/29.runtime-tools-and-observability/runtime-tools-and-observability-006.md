@@ -1,18 +1,18 @@
-# Đóng gói ứng dụng Windows bằng `jpackage` với WiX 4 hoặc WiX 5
+# Packaging Windows Applications Using `jpackage` with WiX 4 or WiX 5
 
-> **Cập nhật đến 29/11/2026.** Java 24 bổ sung hỗ trợ **WiX Toolset 4 và WiX Toolset 5** cho `jpackage` trên Windows theo **JDK-8319457**, bên cạnh WiX 3 từng được dùng trong các đời JDK cũ. Từ đây, `jpackage` có thể tạo **Windows MSI/EXE** với WiX 4/5 và tự chuyển đổi **một số WiX source tùy biến dạng v3** sang **schema v4** khi dùng toolset mới. Trên **JDK 25 LTS và JDK 27**, `jpackage` vẫn là công cụ đóng gói chính thức, không phải preview. Bài tập trung vào **WiX 4/5 và JDK 25+** để vận dụng tính năng Java 24 trong môi trường hiện nay; không lấy quy trình WiX 3 làm hướng đi mặc định.
+> **Updated as of 29/11/2026.** Java 24 added support for **WiX Toolset 4 and WiX Toolset 5** to `jpackage` on Windows under **JDK-8319457**, alongside WiX 3 used in older JDK generations. From this point on, `jpackage` can generate **Windows MSI/EXE** packages with WiX 4/5 and automatically convert **certain custom v3 WiX sources** to the **v4 schema** when using the newer toolset. On **JDK 25 LTS and JDK 27**, `jpackage` remains an official packaging tool, not preview. This lesson focuses on **WiX 4/5 and JDK 25+** to apply the Java 24 feature in modern environments; it does not treat the WiX 3 workflow as the default path.
 
-## 1. `jpackage` giải quyết vấn đề gì?
+## 1. What Problem Does `jpackage` Solve?
 
-Một ứng dụng Java muốn phân phối cho người dùng Windows cần nhiều hơn một tệp `.jar`. Người dùng thường mong đợi:
+A Java application intended for Windows end users needs more than a `.jar` file. Users typically expect:
 
-- Chạy ứng dụng từ **Start Menu** hoặc shortcut thay vì tự cài JDK rồi gõ lệnh `java`.
-- Nhận installer **`.msi` hoặc `.exe`**, có quy trình cài đặt/gỡ cài đặt và phiên bản.
-- Có **Java runtime** đi kèm ứng dụng, tách khỏi tình trạng JDK/JRE có sẵn trên máy đích.
-- Có icon, tên, nhà phát hành, thư mục cài, lựa chọn per-user/per-machine và quy trình cập nhật.
-- Có cơ chế kiểm thử/cấp phát installer trong CI, truy vết lỗi build và kiểm soát chữ ký số.
+- Launching the application from the **Start Menu** or a shortcut instead of installing a JDK and typing a `java` command.
+- Receiving an **`.msi` or `.exe` installer** with standard install/uninstall flows and versioning.
+- A **Java runtime** bundled with the application, decoupled from whatever JDK/JRE happens to be on the target machine.
+- Icons, application name, vendor, install directory, per-user/per-machine choice, and an update process.
+- CI testing/distribution of installers, build failure traceability, and digital signature control.
 
-`jpackage` là công cụ của JDK (chính thức từ Java 16 theo [JEP 392](https://openjdk.org/jeps/392)) tạo **application image** có launcher và runtime, sau đó có thể đóng thành **native installer**. Trên Windows, dạng `msi`/`exe` phụ thuộc công cụ dựng installer **WiX Toolset**. WiX **không** phải thư viện Java để ứng dụng import; nó là **build-time prerequisite** cho giai đoạn tạo installer.
+`jpackage` is a JDK tool (final since Java 16 per [JEP 392](https://openjdk.org/jeps/392)) that builds an **application image** containing a launcher and runtime, which can then be packaged into a **native installer**. On Windows, the `msi`/`exe` formats rely on the **WiX Toolset** installer builder. WiX is **not** a Java library for the application to import; it is a **build-time prerequisite** for the installer creation stage.
 
 ```text
 Java source + dependencies
@@ -28,51 +28,51 @@ Java source + dependencies
          |
          +--> launcher (.exe) + app files + bundled Java runtime
          |             |
-         |             +--> chạy thử trên Windows build/test machine
+         |             +--> test run on Windows build/test machine
          v
     jpackage --type msi / exe
          |
-         +--> WiX Toolset 4 hoặc 5 ở máy đóng gói
+         +--> WiX Toolset 4 or 5 on packaging machine
                        |
                        v
                   Windows installer
                        |
                        v
-               máy người dùng Windows
+                Windows user machine
 ```
 
-**Giới hạn quan trọng:** `jpackage` **không cross-package**; muốn tạo `.msi`/`.exe` cần chạy `jpackage` trên **Windows**. Đóng gói từ Linux/macOS trực tiếp thành Windows MSI bằng cách đổi `--type` **không được hỗ trợ**. Có thể tổ chức CI đa nền tảng, nhưng job Windows phải thực hiện bước Windows installer. Ngoài ra, **ứng dụng được đóng gói không đồng nghĩa installer đã được ký số, được kiểm toán bảo mật hay tự động cập nhật**.
+**Important limitation:** `jpackage` **does not cross-package**; to build `.msi`/`.exe`, `jpackage` must run on **Windows**. Directly packaging a Windows MSI from Linux/macOS by changing `--type` **is not supported**. You can organize multi-platform CI, but a Windows job must perform the Windows installer step. Furthermore, **a packaged application does not mean the installer is digitally signed, security-audited, or self-updating**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nêu chính xác thay đổi hỗ trợ **WiX 4/5 từ JDK 24** và ý nghĩa của **auto-detection/auto-conversion**.
-2. Cài **đúng nhánh WiX 4 hoặc 5**, khóa phiên bản và chuẩn bị **WiX extensions** để tránh lỗi `WIX0144`.
-3. Tạo một **JAR chạy được**, kiểm thử `app-image`, sau đó dựng **MSI và EXE** bằng `jpackage`.
-4. Phân biệt tùy chọn **`--main-jar`, `--main-class`, `--input`, `--runtime-image`, `--win-console`, `--win-shortcut`, `--win-upgrade-uuid`**.
-5. Tùy chỉnh installer qua `--resource-dir` mà không phụ thuộc mã XML WiX 3 không còn phù hợp làm mặc định.
-6. Chẩn đoán lỗi PATH, WiX extensions, nguồn WiX tùy biến, runtime modules, nâng cấp MSI và quyền cài đặt.
-7. Thiết lập kiểm thử/sản xuất có **versioning, integrity, signing, upgrade và rollback** rõ ràng.
+1. State accurately the **WiX 4/5 support change introduced in JDK 24** and the meaning of **auto-detection/auto-conversion**.
+2. Install the **right WiX 4 or 5 branch**, pin versions, and prepare **WiX extensions** to avoid `WIX0144` errors.
+3. Build an **executable JAR**, smoke-test `app-image`, and then build **MSI and EXE** with `jpackage`.
+4. Distinguish **`--main-jar`, `--main-class`, `--input`, `--runtime-image`, `--win-console`, `--win-shortcut`, `--win-upgrade-uuid`**.
+5. Customize installers via `--resource-dir` without relying on WiX 3 XML no longer suited as a default.
+6. Diagnose PATH, WiX extension, custom WiX source, runtime module, MSI upgrade, and installation permission errors.
+7. Set up testing/production pipelines with clear **versioning, integrity, signing, upgrade, and rollback**.
 
-## 2. Mốc phiên bản: Java 24 thay đổi ở đâu?
+## 2. Version Milestones: Where Did Java 24 Change Things?
 
-| Công cụ / mốc | Khả năng | Cách nhìn hiện hành |
+| Tool / milestone | Capability | Current perspective |
 |---|---|---|
-| **JDK 16 — JEP 392** | `jpackage` trở thành công cụ chính thức. | Không phải tính năng mới của Java 24; API/CLI đóng gói đã có từ trước. |
-| **JDK 23 trở về trước** | Trên Windows, quy trình `jpackage` dựa vào WiX 3.x. | Chỉ nhắc để giải thích những hướng dẫn cũ có `candle.exe`/`light.exe`. |
-| **JDK 24 — JDK-8319457** | `jpackage` hỗ trợ **WiX 4 và WiX 5**, **bên cạnh WiX 3**; tự tìm **WiX mới nhất trong những phiên bản đã cài và nhận diện được**; tự chuyển custom WiX v3 source sang v4 schema khi cần. | Đây là **trọng tâm bài**, sử dụng trên JDK mới hơn vẫn có ích. |
-| **JDK 25 LTS** | `jpackage` tạo `app-image`, `msi` và `exe` trên Windows với toolset phù hợp. | Baseline ví dụ chính: `javac --release 25`, `jpackage` JDK 25. |
-| **JDK 26 / 27** | `jpackage` vẫn còn; tài liệu CLI có thể bổ sung option/điều chỉnh hành vi. | Kiểm tra đúng `jpackage --help` và tài liệu **JDK đang dùng**, không đoán flags từ screenshot cũ. |
-| **WiX 4 / WiX 5** | Toolset dạng `wix.exe` (có `wix build` và extension cache) thay cho cặp CLI cũ. | **Chọn một nhánh, pin phiên bản** trên build agent. |
-| **WiX 6 / 7** | Đã có các nhánh WiX mới hơn ngoài phạm vi ví dụ. | **Không tự suy** mọi tổ hợp JDK/WiX đều được kiểm thử hoặc hỗ trợ giống nhau; không dùng `dotnet tool install --global wix` không pin trên CI. |
+| **JDK 16 — JEP 392** | `jpackage` became a standard tool. | Not a new Java 24 feature; packaging API/CLI existed earlier. |
+| **JDK 23 and earlier** | On Windows, `jpackage` workflows relied on WiX 3.x. | Mentioned only to explain older guides referencing `candle.exe`/`light.exe`. |
+| **JDK 24 — JDK-8319457** | `jpackage` supports **WiX 4 and WiX 5**, **alongside WiX 3**; automatically selects the **newest detected installed WiX version**; auto-converts custom WiX v3 sources to v4 schema when needed. | This is the **focus of the lesson**, still valuable on newer JDKs. |
+| **JDK 25 LTS** | `jpackage` builds `app-image`, `msi`, and `exe` on Windows with a suitable toolset. | Main example baseline: `javac --release 25`, JDK 25 `jpackage`. |
+| **JDK 26 / 27** | `jpackage` remains; CLI docs may add options/refine behavior. | Check `jpackage --help` and docs for the **exact JDK in use**, without guessing flags from old screenshots. |
+| **WiX 4 / WiX 5** | Toolset based on `wix.exe` (with `wix build` and extension cache) replacing the legacy CLI pair. | **Pick one branch and pin the version** on build agents. |
+| **WiX 6 / 7** | Newer WiX branches exist beyond the example scope. | **Do not assume** every JDK/WiX combination is equally tested or supported; do not run unpinned `dotnet tool install --global wix` in CI. |
 
-Theo Oracle JDK 24 release notes, `jpackage` tự **chọn bản WiX mới nhất được phát hiện** nếu nhiều bản được cài. Đây là tiện ích, nhưng trong CI có thể tạo kết quả **khác nhau giữa hai lần chạy** khi agent được nâng cấp. Vì vậy nên dùng **image Windows sạch, khóa JDK và phiên bản WiX** thay vì dựa vào thứ tự PATH khó kiểm soát.
+According to the Oracle JDK 24 release notes, `jpackage` automatically **selects the newest detected WiX version** if multiple versions are installed. This is convenient, but in CI it can produce **different results across runs** if an agent is upgraded. Therefore, use **clean Windows images with pinned JDK and WiX versions** rather than relying on fragile PATH ordering.
 
-### WiX 3 và WiX 4/5 không có giao diện dòng lệnh giống nhau
+### WiX 3 and WiX 4/5 Do Not Share the Same Command-Line Interface
 
 ```text
-WiX 3 (lịch sử):
+WiX 3 (historical):
     candle.exe + light.exe
 
 WiX 4 / 5:
@@ -82,42 +82,42 @@ WiX 4 / 5:
     wix build
 
 jpackage JDK 24+:
-    tự gọi các công cụ WiX tương ứng ở build host
+    automatically invokes the corresponding WiX tools on the build host
 ```
 
-**Không cần tự viết lệnh `wix build` để đóng gói một ứng dụng `jpackage` thông thường**: `jpackage` sinh và điều phối WiX sources. Chỉ dùng lệnh WiX trực tiếp khi debug hoặc thật sự cần tùy biến nâng cao. Không chép nguyên sample chạy `candle.exe`/`light.exe` từ WiX 3 rồi áp lên WiX 5.
+**You do not need to write `wix build` commands manually to package a normal `jpackage` application**: `jpackage` generates and orchestrates the WiX sources. Invoke WiX commands directly only when debugging or genuinely needing advanced customization. Never copy a WiX 3 `candle.exe`/`light.exe` sample verbatim onto WiX 5.
 
-## 3. Chọn định dạng: `app-image`, `msi` và `exe`
+## 3. Choosing the Format: `app-image`, `msi`, and `exe`
 
-| `--type` | Đầu ra Windows | Có cần WiX? | Mục tiêu |
+| `--type` | Windows output | Needs WiX? | Purpose |
 |---|---|---|---|
-| **`app-image`** | Một thư mục gồm **app launcher, files và bundled runtime**. | **Không**, cho bước image thông thường. | Kiểm thử ứng dụng/Java runtime trước khi tạo installer; có thể dùng cho kiểu phân phối portable tự quản lý. |
-| **`msi`** | Windows Installer package `.msi`. | **Có**, WiX phù hợp. | Triển khai qua Windows Installer, enterprise management, cài/gỡ/nâng cấp theo chính sách. |
-| **`exe`** | Windows executable installer `.exe` (thường là wrapper quanh package MSI do `jpackage` xây). | **Có**, WiX phù hợp. | Phân phối cho người dùng tải/chạy setup; cần kiểm tra UI, permissions, signing như installer khác. |
+| **`app-image`** | A directory containing **app launcher, files, and bundled runtime**. | **No**, for normal image steps. | Testing the app/Java runtime before creating an installer; can be used for self-managed portable distribution. |
+| **`msi`** | Windows Installer package `.msi`. | **Yes**, compatible WiX. | Enterprise deployment via Windows Installer, GPO, install/uninstall/upgrade policies. |
+| **`exe`** | Windows executable installer `.exe` (typically a wrapper around the MSI built by `jpackage`). | **Yes**, compatible WiX. | End-user download/setup experience; requires UI, permissions, and signing checks like any installer. |
 
-**`app-image` không phải `.msi` đã được cài.** Thử launcher ở image chứng minh runtime và JAR chạy được, nhưng chưa kiểm tra Windows Installer registration, Start Menu shortcut, UpgradeCode, rollback của MSI hoặc quyền cài. Đối với `.exe`, cũng cần thử **installer thực tế**, không chỉ chạy ứng dụng từ image.
+**`app-image` is not an installed `.msi`.** Testing the launcher in an image proves the runtime and JAR execute, but does not test Windows Installer registration, Start Menu shortcuts, UpgradeCode, MSI rollback, or install permissions. For `.exe`, you must likewise test the **actual installer**, not just running the app from the image.
 
-### Máy build cần gì?
+### What Does the Build Machine Need?
 
-| Thành phần | Yêu cầu / cách kiểm tra |
+| Component | Requirement / check |
 |---|---|
-| **Windows build agent** | Windows được tổ chức/doanh nghiệp cho phép dựng MSI/EXE; phù hợp kiến trúc phát hành (thường x64). |
-| **JDK 25+ hoặc JDK 24 đã cập nhật** | `java -version`, `javac -version`, `jpackage --version`, `Get-Command jpackage.exe`. |
-| **WiX 4 hoặc 5** | `wix --version`, `Get-Command wix.exe`; phải **đúng nhánh đã kiểm thử**. |
-| **.NET SDK** | WiX 4/5 phát hành dưới dạng **.NET global tool**; `dotnet --info`, `dotnet tool list --global`. |
-| **WiX extensions** | Kiểm tra **Util/UI** phù hợp phiên bản bằng `wix extension list --global`; thiếu một số extension có thể làm WiX build thất bại. |
-| **Build outputs** | JAR(s) đầy đủ, resources, icon `.ico` nếu có, metadata hợp lệ, không trộn file thử nghiệm vào `--input`. |
-| **Test environment** | Windows VM/máy thử sạch, tài khoản per-user/per-machine thích hợp, quyền cài/gỡ, logs, công cụ verify/signing. |
+| **Windows build agent** | Windows approved by the organization for MSI/EXE builds; matching target architecture (typically x64). |
+| **JDK 25+ or updated JDK 24** | `java -version`, `javac -version`, `jpackage --version`, `Get-Command jpackage.exe`. |
+| **WiX 4 or 5** | `wix --version`, `Get-Command wix.exe`; must be the **tested branch**. |
+| **.NET SDK** | WiX 4/5 distributes as a **.NET global tool**; `dotnet --info`, `dotnet tool list --global`. |
+| **WiX extensions** | Verify version-matched **Util/UI** via `wix extension list --global`; missing extensions can fail WiX builds. |
+| **Build outputs** | Complete JAR(s), resources, `.ico` icon if used, valid metadata, no test leftovers mixed into `--input`. |
+| **Test environment** | Clean Windows VM/test machine, appropriate per-user/per-machine accounts, install/uninstall rights, logs, verify/signing tools. |
 
-Nếu chỉ cần kiểm tra JAR và launcher, bắt đầu với **`--type app-image`** và **chưa cần cài WiX**. WiX chỉ là prerequisite **cho native MSI/EXE**, không phải yêu cầu để biên dịch `.java` thành `.jar`.
+If you only want to verify the JAR and launcher, start with **`--type app-image`** and **no WiX installation is required yet**. WiX is a prerequisite **only for native MSI/EXE**, not for compiling `.java` to `.jar`.
 
-## 4. Thiết lập WiX 5 hoặc WiX 4 bằng PowerShell
+## 4. Setting Up WiX 5 or WiX 4 with PowerShell
 
-WiX 4/5 được phân phối dạng công cụ `dotnet`. **Tránh cài WiX nhánh mới nhất một cách không kiểm soát**: đến cuối năm 2026 đã có các bản WiX cao hơn 5; bài này dùng một **phiên bản đã biết tồn tại ở nhánh 5.x** để trình bày thao tác, không khẳng định đây là bản release mới nhất của toàn bộ dự án WiX. Trước khi đưa vào CI, nhóm phát triển nên chọn một **patch version đã được kiểm thử, được phép sử dụng theo license**.
+WiX 4/5 is distributed as a `dotnet` tool. **Avoid installing the latest WiX branch uncontrollably**: as of late 2026, WiX releases beyond 5 exist; this lesson uses a **known existing 5.x release** to demonstrate **version pinning**, without claiming it is the newest release of the entire WiX project. Before adopting in CI, teams should choose a **tested patch version permitted under their license**.
 
-### 4.1. Xác minh JDK và .NET
+### 4.1. Verifying JDK and .NET
 
-Trong **Windows PowerShell**:
+In **Windows PowerShell**:
 
 ```powershell
 java -version
@@ -129,17 +129,17 @@ dotnet --info
 dotnet tool list --global
 ```
 
-Lệnh chỉ đọc thông tin môi trường; nếu `jpackage` không được tìm thấy, cần bảo đảm `bin` của **JDK mong muốn** có trên PATH. **Không** để `javac` của JDK khác còn `jpackage` của JDK cũ nếu mục tiêu là xây gói với JDK 25/27.
+These commands only read environment info; if `jpackage` is not found, ensure the `bin` directory of the **desired JDK** is on `PATH`. **Do not** leave `javac` from one JDK and `jpackage` from an older JDK if your goal is packaging with JDK 25/27.
 
-### 4.2. Cài đúng phiên bản WiX 5, không tự động lấy WiX 7
+### 4.2. Installing a Specific WiX 5 Version, Not Unpinned WiX 7
 
-Ví dụ phiên bản **`5.0.2`** là một bản phát hành WiX 5 thực tế để minh họa cách **pin phiên bản**:
+Version **`5.0.2`** is a real WiX 5 release used here to illustrate **version pinning**:
 
 ```powershell
 $wixVersion = '5.0.2'
 dotnet tool install --global wix --version $wixVersion
 
-# Những extension phải cùng nhánh / version với wix.exe.
+# Extensions must match the branch / version of wix.exe.
 wix extension add --global "WixToolset.Util.wixext/$wixVersion"
 wix extension add --global "WixToolset.UI.wixext/$wixVersion"
 
@@ -148,9 +148,9 @@ wix extension list --global
 Get-Command wix.exe
 ```
 
-**Điều kiện:** cần .NET SDK có thể chạy được phiên bản WiX đã chọn và có quyền tải package từ nguồn NuGet đáng tin cậy. Nếu công cụ `wix` đã được cài dưới dạng global tool **khác phiên bản**, `dotnet tool install` có thể báo **đã cài**, không tự overwrite. Hãy quản lý `dotnet tool update`/`uninstall` bằng quy trình CI đã được duyệt, **không** gỡ tool trên máy dùng chung của người khác chỉ để sửa một bản build.
+**Prerequisites:** a .NET SDK capable of running the chosen WiX version and access to a trusted NuGet package source. If `wix` is already installed as a global tool at a **different version**, `dotnet tool install` may report **already installed** without overwriting. Manage `dotnet tool update`/`uninstall` through an approved CI procedure—**do not** uninstall global tools on a shared machine just to fix one build.
 
-WiX cài qua `dotnet tool --global` thường đưa executable vào:
+WiX installed via `dotnet tool --global` typically places the executable at:
 
 ```powershell
 $dotnetTools = Join-Path $env:USERPROFILE '.dotnet\tools'
@@ -158,30 +158,30 @@ $env:PATH = "$dotnetTools;$env:PATH"
 Get-Command wix.exe
 ```
 
-Đây chỉ là **điều chỉnh PATH của phiên PowerShell hiện tại** khi command chưa được tìm thấy. Không bắt buộc chỉnh PATH nếu `wix` đã hoạt động; với build agent nên cấu hình PATH ổn định ngay trong job/image.
+This only adjusts **`PATH` for the current PowerShell session** if the command is not yet found. Skip modifying `PATH` if `wix` already resolves; on build agents, configure a stable `PATH` in the job/image itself.
 
-### 4.3. Chọn WiX 4 thay WiX 5
+### 4.3. Choosing WiX 4 Instead of WiX 5
 
-Nếu dự án đã thử và chọn **WiX 4**, dùng cùng quy trình, đổi `$wixVersion` thành một bản 4.x đã được phê duyệt (ví dụ **`4.0.6`**) trên **một build agent riêng**. Không chạy đồng thời cả hai lệnh `dotnet tool install --global wix --version 4...` và `--version 5...` trong cùng global tool name rồi mong `jpackage` tự chọn phiên bản chính xác như mong muốn.
+If a project has tested and chosen **WiX 4**, follow the same procedure, replacing `$wixVersion` with an approved 4.x release (for example **`4.0.6`**) on **a separate build agent**. Do not install both `--version 4...` and `--version 5...` simultaneously under the same global tool name and expect `jpackage` to magically pick what you intended.
 
-### 4.4. Vì sao cần `WixToolset.Util.wixext` và `WixToolset.UI.wixext`?
+### 4.4. Why Are `WixToolset.Util.wixext` and `WixToolset.UI.wixext` Needed?
 
-WiX 4/5 có **các extension packages tách riêng**. Trong thực tế, khi `jpackage` sinh installer có UI hoặc custom actions, WiX có thể báo:
+WiX 4/5 ships **extensions as separate packages**. In practice, when `jpackage` builds an installer with UI or custom actions, WiX may fail with:
 
 ```text
 error WIX0144: The extension 'WixToolset.Util.wixext'
 could not be found.
 ```
 
-Lỗi này có thể khiến `wix.exe` trả mã lỗi **144**, rồi `jpackage` báo một `IOException`/external tool failure. **Nó không mặc nhiên có nghĩa mã Java sai, JAR thiếu `Main-Class` hay jpackage không hỗ trợ WiX 5**. Hãy kiểm tra extension cache, phiên bản **trùng với CLI**, PATH, build user và kết quả `--verbose`.
+This error can cause `wix.exe` to exit with code **144**, after which `jpackage` reports an `IOException`/external tool failure. **It does not automatically mean your Java code is wrong, the JAR lacks `Main-Class`, or `jpackage` lacks WiX 5 support.** Check the extension cache, **version matching with the CLI**, `PATH`, the build user, and `--verbose` output.
 
-Nếu chỉ thấy `wix --version` chạy thành công **chưa đủ** để khẳng định job `msi/exe` sẽ thành công: kiểm tra cả **Util và UI**, sau đó thử đóng một MSI tối giản. Khi cài extension, nên tham khảo [WiX extension CLI documentation](https://docs.firegiant.com/wix/tools/wixext/) và các tài liệu đúng **nhánh WiX đã pin**, vì extension unversioned có thể vô tình kéo một bản không tương thích.
+Seeing `wix --version` succeed alone **is not enough** to guarantee `msi/exe` jobs will pass: check both **Util and UI**, then test building a minimal MSI. When adding extensions, consult the [WiX extension CLI documentation](https://docs.firegiant.com/wix/tools/wixext/) and docs for your **pinned WiX branch**, because unversioned extensions can accidentally pull an incompatible version.
 
-## 5. Một ứng dụng Java mẫu để dựng installer trên Windows
+## 5. A Sample Java Application for Building a Windows Installer
 
-Thí nghiệm tạo **ứng dụng console**, dễ xác nhận launcher thực sự chạy và không cần giao diện Swing/JavaFX. Quy trình `jpackage` dùng được cả cho ứng dụng desktop GUI: khi chuyển sang GUI thường **bỏ `--win-console`** để không tạo cửa sổ console bên cạnh giao diện.
+This experiment creates a **console application**, making it easy to verify the launcher actually runs without needing Swing/JavaFX UI code. The `jpackage` workflow works identically for GUI desktop apps: when switching to GUI, typically **omit `--win-console`** so no console window opens alongside the UI.
 
-### 5.1. Thư mục và mã Java
+### 5.1. Directory Layout and Java Code
 
 ```text
 SamplePkgProject/
@@ -191,7 +191,7 @@ SamplePkgProject/
   dist/                      # jpackage output
 ```
 
-Tạo file **`src\demo\SamplePkg.java`**:
+Create **`src\demo\SamplePkg.java`**:
 
 ```java
 package demo;
@@ -210,11 +210,11 @@ public final class SamplePkg {
 }
 ```
 
-Ví dụ dùng **Java SE API ổn định** và có thể compile `--release 25`. Timestamp thay đổi giữa các lần chạy, không phải phép kiểm tra reproducible-build byte-for-byte.
+The example uses **stable Java SE APIs** and compiles with `--release 25`. The timestamp changes between runs and is not intended as a byte-for-byte reproducible-build check.
 
-### 5.2. Biên dịch và tạo executable JAR bằng PowerShell
+### 5.2. Compiling and Building an Executable JAR with PowerShell
 
-Chạy từ **thư mục `SamplePkgProject`**:
+Run from the **`SamplePkgProject` directory**:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path '.\src\demo', '.\build\classes', '.\input', '.\dist' | Out-Null
@@ -232,9 +232,9 @@ java -jar .\input\SamplePkg.jar
 if ($LASTEXITCODE -ne 0) { throw "Java smoke test failed" }
 ```
 
-PowerShell 5.1 **không dùng `&&`** như POSIX shell để nối lệnh. `$LASTEXITCODE` kiểm tra exit code của ứng dụng native. Các bước trên tạo file **chỉ ở workspace thí nghiệm của người học**; đây là hướng dẫn, không phải thao tác đối với repository module hiện tại.
+PowerShell 5.1 **does not use `&&`** like POSIX shells to chain commands. `$LASTEXITCODE` checks native executable exit codes. The steps above create files **only in the learner's experimental workspace**; they are instructions, not changes to the current module repository.
 
-Đầu ra mẫu:
+Sample output:
 
 ```text
 SamplePkg started
@@ -244,13 +244,13 @@ Arguments: []
 Application completed successfully
 ```
 
-Phiên bản/timestamp không cố định. Nếu `java -jar` lỗi `ClassNotFoundException`, `NoClassDefFoundError` hoặc thiếu resource, **chưa nên tạo installer**: `jpackage` không sửa lỗi classpath của ứng dụng.
+Exact version/timestamp vary. If `java -jar` throws `ClassNotFoundException`, `NoClassDefFoundError`, or missing resource errors, **do not build an installer yet**: `jpackage` does not fix application classpath bugs.
 
-Đối với Maven/Gradle, thay `javac/jar` thủ công bằng **artifact đã build/test**, sao chép đủ JAR/dependencies vào `input`. **Không trộn `dist` vào `input`**; nếu không, quá trình packaging có thể đưa cả installer cũ hoặc file bí mật vào gói.
+For Maven/Gradle, replace manual `javac/jar` with **the built and tested artifact**, copying all required JARs/dependencies into `input`. **Never mix `dist` into `input`**; otherwise packaging can pull old installers or sensitive files into the bundle.
 
-## 6. Tạo `app-image` và smoke-test launcher trước MSI
+## 6. Building `app-image` and Smoke-Testing the Launcher Before MSI
 
-`jpackage` có thể tự dùng **`jlink`** dựng Java runtime đi kèm. Máy người dùng **không bắt buộc cài JDK/JRE bên ngoài** nếu image đã chứa runtime đầy đủ. Trên Windows, `--type app-image` tạo folder có launcher `.exe`, các tệp ứng dụng và runtime riêng.
+`jpackage` can automatically invoke **`jlink`** to assemble a bundled Java runtime. User machines **do not require an external JDK/JRE installed** when the image contains a complete runtime. On Windows, `--type app-image` creates a folder with a `.exe` launcher, application files, and private runtime.
 
 ```powershell
 jpackage --type app-image `
@@ -269,9 +269,9 @@ Get-ChildItem .\dist\SamplePkg
 if ($LASTEXITCODE -ne 0) { throw "Packaged launcher failed" }
 ```
 
-Trong các lệnh PowerShell, **ký tự backtick ở cuối dòng** là dấu nối dòng. **Không đặt khoảng trắng sau dấu này**; có thể nhập toàn bộ lệnh `jpackage` trên một dòng để tránh lỗi copy/paste.
+In PowerShell commands, a **trailing backtick** is the line-continuation character. **Do not leave spaces after the backtick**; you can put the entire `jpackage` command on a single line to avoid copy/paste errors.
 
-Đầu ra:
+Output:
 
 ```text
 SamplePkg started
@@ -281,41 +281,41 @@ Arguments: [test-argument]
 Application completed successfully
 ```
 
-Runtime trong ví dụ đến từ **application image**, không phụ thuộc `java` trên PATH. Nên chạy trên **máy Windows thử nghiệm sạch không cài JDK riêng** để xác minh phân phối tự chứa. Một thư mục app image **không phải MSI đã được Windows Installer đăng ký**.
+The runtime in this example comes from the **application image**, independent of `java` on `PATH`. Run it on a **clean Windows test machine without a separate JDK installed** to verify self-contained distribution. An app-image folder **is not an MSI registered with Windows Installer**.
 
-### Ý nghĩa các option
+### Meaning of Options
 
-| Option | Tác dụng | Điều cần nhớ |
+| Option | Effect | Key points to remember |
 |---|---|---|
-| `--type app-image` | Tạo app launcher và bundled runtime, **chưa đóng installer**. | Test launcher trước khi thử cài đặt. |
-| `--name SamplePkg` | Tên app và launcher mặc định. | Giữ ổn định giữa các phiên bản. |
-| `--input .\input` | Thư mục chứa JAR(s)/resources chép vào image. | Không lẫn file build cache, installer cũ hay secrets. |
-| `--main-jar SamplePkg.jar` | JAR chính, **tương đối với `--input`**. | Đừng truyền đường dẫn file không có ở input. |
-| `--main-class demo.SamplePkg` | Main class có package đầy đủ. | Phải tồn tại trong JAR. |
-| `--app-version 1.0.0` | Phiên bản package/ứng dụng. | Dùng format và chính sách nâng cấp nhất quán. |
-| `--vendor ExampleCo` | Metadata nhà phát hành. | **Không phải** chứng nhận danh tính hay chữ ký code-signing. |
-| `--win-console` | Console launcher cho chương trình CLI/điều tra sự cố. | GUI app thông thường không cần console. |
-| `--dest .\dist` | Nơi đặt output. | Tránh dùng cùng `--input`. |
+| `--type app-image` | Creates app launcher and bundled runtime, **no installer yet**. | Test the launcher before attempting installation. |
+| `--name SamplePkg` | Default app and launcher name. | Keep consistent across versions. |
+| `--input .\input` | Directory of JAR(s)/resources copied into the image. | Keep out build caches, old installers, or secrets. |
+| `--main-jar SamplePkg.jar` | Main JAR, **relative to `--input`**. | Do not pass paths outside input. |
+| `--main-class demo.SamplePkg` | Fully qualified main class. | Must exist in the JAR. |
+| `--app-version 1.0.0` | Package/application version. | Use consistent format and upgrade policy. |
+| `--vendor ExampleCo` | Publisher metadata. | **Not** identity verification or code-signing. |
+| `--win-console` | Console launcher for CLI/diagnostic apps. | Normal GUI apps usually omit this. |
+| `--dest .\dist` | Output directory. | Never point to the same directory as `--input`. |
 
-### Runtime image và phụ thuộc động
+### Runtime Images and Dynamic Dependencies
 
-Nếu không có `--runtime-image`, `jpackage` tạo runtime bằng `jlink`; phân tích module tĩnh **không bảo đảm** tìm hết nhu cầu do reflection, service provider, JNI, JDBC driver, plugin loading hoặc native libraries. Với ứng dụng thật có `java.sql`/`java.desktop`, có thể chỉ định thêm **những module thực sự cần**:
+Without `--runtime-image`, `jpackage` generates a runtime via `jlink`; static module analysis **cannot guarantee** catching every requirement from reflection, service providers, JNI, JDBC drivers, plugin loading, or native libraries. For real applications using `java.sql`/`java.desktop`, explicitly include **only the modules actually needed**:
 
 ```powershell
 jpackage --type app-image --name SamplePkgFull --input .\input --main-jar SamplePkg.jar --main-class demo.SamplePkg --add-modules java.desktop,java.sql --app-version 1.0.0 --vendor ExampleCo --win-console --dest .\dist
 ```
 
-Lệnh chỉ là ví dụ mở rộng module list, **không khuyến nghị thêm mọi module “cho chắc”**. Với JavaFX, phải chuẩn bị JavaFX modules và native dependencies từ bộ phân phối tương thích; **OpenJDK không tự có sẵn `javafx.controls`**.
+This command only illustrates expanding the module list; **adding every module "just in case" is not recommended**. For JavaFX, provide JavaFX modules and native dependencies from a compatible distribution; **OpenJDK does not ship `javafx.controls`**.
 
-Khi đã có runtime Windows được tạo/test riêng bằng `jlink`, `jpackage` nhận **option** `--runtime-image .\runtime-image` (đặt vào lệnh `jpackage`, không chạy độc lập). Image cung cấp phải **đúng OS/CPU architecture**, đủ providers, locales, DLL/native dependencies và modules. Một image cắt gọn quá mức có thể **đóng gói thành công nhưng chạy thất bại**.
+When you already have a Windows runtime built and tested separately with `jlink`, `jpackage` accepts the **`--runtime-image .\runtime-image` option** (passed to `jpackage`, not run standalone). The supplied image must match the **OS/CPU architecture** and include needed providers, locales, DLLs/native dependencies, and modules. An overly stripped image can **package cleanly yet fail at runtime**.
 
-## 7. Tạo MSI bằng WiX 4 hoặc WiX 5
+## 7. Building an MSI with WiX 4 or WiX 5
 
-**Tiền điều kiện:** `app-image` và launcher đã smoke-test thành công, `wix --version` và `wix extension list --global` xác nhận đúng WiX 4/5 đã pin, máy build là Windows. WiX sẽ được `jpackage` **tự gọi**; không phải viết `.wxs` cho ứng dụng tối giản.
+**Prerequisites:** `app-image` and launcher smoke-tested successfully, `wix --version` and `wix extension list --global` confirm the pinned WiX 4/5 setup, and the build host is Windows. WiX is **invoked automatically** by `jpackage`; no `.wxs` authoring is needed for a minimal app.
 
-### 7.1. Dựng MSI trực tiếp từ các JAR
+### 7.1. Building an MSI Directly from JARs
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 jpackage --type msi `
@@ -338,13 +338,13 @@ if ($LASTEXITCODE -ne 0) { throw "MSI packaging failed" }
 Get-ChildItem .\dist -Filter '*.msi'
 ```
 
-Nếu muốn **per-machine**, bỏ `--win-per-user-install` và kiểm thử quyền Administrator/chính sách endpoint tương ứng. `--verbose` giúp quan sát các công cụ WiX được gọi và lỗi resource/extension.
+For **per-machine** installs, omit `--win-per-user-install` and test Administrator privileges/endpoint policies accordingly. `--verbose` shows which WiX tools are invoked and reveals resource/extension failures.
 
-**Không đoán chính xác tên tệp đầu ra** từ ví dụ. `jpackage` đặt tên theo app/version/format, có thể thay đổi cách hiển thị theo JDK; dùng `Get-ChildItem` để xác minh tệp MSI cuối.
+**Do not guess the exact output filename** from examples. `jpackage` names files from app/version/format and formatting can vary across JDKs; use `Get-ChildItem` to verify the generated MSI file.
 
-### 7.2. Dựng MSI từ app image đã kiểm thử
+### 7.2. Building an MSI from a Tested App Image
 
-Đây là lựa chọn khi muốn đóng gói **chính image đã qua smoke test**:
+Use this option when you want to package **the exact image that already passed smoke tests**:
 
 ```powershell
 jpackage --type msi `
@@ -359,50 +359,50 @@ jpackage --type msi `
     --verbose
 ```
 
-Không truyền thêm `--input`, `--main-jar` hoặc `--main-class`: launcher và JAR đã được định nghĩa trong image. **`--win-console` phải chọn ở bước tạo app image**, vì đây là cấu hình launcher, không phải thuộc tính installer thay đổi tùy ý sau khi đã build image. Nếu sửa image, phải chạy lại smoke tests.
+Do not pass `--input`, `--main-jar`, or `--main-class` again: the launcher and JAR are already defined in the image. **`--win-console` must be chosen during the app-image step**, because it configures the launcher rather than being an installer property changeable after building the image. If you modify the image, re-run smoke tests.
 
-### 7.3. Các option Windows installer
+### 7.3. Windows Installer Options
 
-| Option | Ý nghĩa | Kiểm thử |
+| Option | Meaning | What to test |
 |---|---|---|
-| `--win-shortcut` | Tạo desktop shortcut. | Tên, location và xóa shortcut sau uninstall. |
-| `--win-menu` | Tạo shortcut Start Menu. | Tên, menu group, behavior qua upgrade. |
-| `--win-menu-group "Example Tools"` | Nhóm Start Menu. | Định danh ổn định và đường dẫn hợp lý. |
-| `--win-shortcut-prompt` | Cho phép installer hỏi người dùng về shortcut khi có giao diện phù hợp. | GUI vs silent install. |
-| `--win-dir-chooser` | Thêm tùy chọn chọn install directory. | Đường cài và quyền file/registry. |
-| `--win-per-user-install` | Cài per-user thay cho mặc định per-machine. | User không có quyền admin, uninstall/registry scope. |
-| `--win-upgrade-uuid` | Stable GUID liên kết các phiên bản của **cùng một sản phẩm**. | Upgrade từ phiên bản N lên N+1, không sinh GUID mới mỗi bản. |
-| `--license-file` | Thông tin license của ứng dụng khi đóng gói. | Tồn tại file và nội dung được phê duyệt. |
-| `--icon` | Icon Windows `.ico`. | Đúng định dạng và độ phân giải. |
+| `--win-shortcut` | Creates desktop shortcut. | Name, location, and removal after uninstall. |
+| `--win-menu` | Creates Start Menu shortcut. | Name, menu group, behavior across upgrades. |
+| `--win-menu-group "Example Tools"` | Start Menu group. | Stable naming and sensible path. |
+| `--win-shortcut-prompt` | Lets the installer ask the user about shortcuts in appropriate UIs. | GUI vs silent install. |
+| `--win-dir-chooser` | Adds an install directory selection step. | Install path and file/registry permissions. |
+| `--win-per-user-install` | Installs per-user instead of the per-machine default. | Non-admin user, uninstall/registry scope. |
+| `--win-upgrade-uuid` | Stable GUID linking versions of **the same product**. | Upgrading from version N to N+1; never generate a new GUID per release. |
+| `--license-file` | Packaged application license info. | File existence and approved text. |
+| `--icon` | Windows `.ico` icon. | Proper format and resolutions. |
 
-**Upgrade UUID phải là UUID của sản phẩm bạn**, không sao chép một UUID bất kỳ từ bài hướng dẫn vào mọi sản phẩm. Đặt GUID ổn định trong metadata/phát hành được quản lý, chẳng hạn:
+**The Upgrade UUID must belong to your product**—never copy a random UUID from a tutorial across all products. Store a stable GUID in managed release metadata, for example:
 
 ```powershell
-# Lệnh này minh họa cách tạo GUID một lần khi lập sản phẩm.
-# Sau khi được phê duyệt, lưu ID ổn định trong cấu hình release:
+# Illustrates generating a GUID once when creating a product.
+# Once approved, store the stable ID in release configuration:
 [guid]::NewGuid().ToString()
 
-# Build release sau này truyền GUID CỐ ĐỊNH:
+# Subsequent release builds pass the FIXED GUID:
 # jpackage ... --win-upgrade-uuid $productUpgradeUuid
 ```
 
-**Không** gọi `[guid]::NewGuid()` mỗi lần dựng `msi` rồi dùng kết quả làm upgrade UUID. Hãy phân biệt **version** (thay đổi qua release) và **upgrade identity** (ổn định cho các release cùng sản phẩm).
+**Never** call `[guid]::NewGuid()` on every `msi` build and pass that as the upgrade UUID. Distinguish **version** (changes per release) from **upgrade identity** (stays fixed across releases of the same product).
 
-### 7.4. Per-user và per-machine khác gì?
+### 7.4. How Do Per-User and Per-Machine Differ?
 
-Theo Oracle Packaging Guide:
+According to the Oracle Packaging Guide:
 
-- **Per-machine (mặc định):** vùng cài tương tự **`C:\Program Files\<AppName>`**, thường phải tuân theo chính sách Administrator/UAC.
-- **`--win-per-user-install`:** mặc định dưới **`%LOCALAPPDATA%\<AppName>`** của người dùng; phù hợp một số ứng dụng desktop riêng tư nhưng **không tự vượt Group Policy**.
-- Scope registry/uninstall entry, shortcut và permissions có thể khác; **phải test đúng mode triển khai**. User không cần Admin không đồng nghĩa mọi môi trường doanh nghiệp đều cho phép cài đặt.
+- **Per-machine (default):** installs into a location like **`C:\Program Files\<AppName>`**, typically subject to Administrator/UAC policies.
+- **`--win-per-user-install`:** defaults to **`%LOCALAPPDATA%\<AppName>`** under the user profile; suits certain private desktop apps but **does not automatically bypass Group Policy**.
+- Registry/uninstall entry scope, shortcuts, and permissions differ; **test the exact deployment mode**. Not requiring Admin does not guarantee every enterprise environment allows installation.
 
-**Tên nhà cung cấp trong `--vendor` không phải chữ ký Authenticode**: Windows không mặc định tin installer vì metadata ghi “ExampleCo”. Việc ký số và chuỗi tin cậy được xét riêng ở mục bảo mật/phát hành.
+**The publisher name in `--vendor` is not an Authenticode signature**: Windows does not trust an installer merely because metadata says "ExampleCo." Code signing and trust chains are addressed separately in the security/release section.
 
-## 8. Tạo EXE installer trên Windows
+## 8. Creating an EXE Installer on Windows
 
-`jpackage --type exe` tạo một **installer executable**. Trên Windows, `jpackage` thường dựng MSI rồi dùng một EXE wrapper; vì vậy WiX 4/5 vẫn là prerequisite và lỗi WiX vẫn có thể khiến **`--type exe` thất bại**.
+`jpackage --type exe` produces an **installer executable**. On Windows, `jpackage` typically builds an MSI and wraps it in an EXE; thus WiX 4/5 remains a prerequisite, and WiX errors can still cause **`--type exe` to fail**.
 
-### 8.1. Đóng EXE trực tiếp từ JAR
+### 8.1. Packaging EXE Directly from JAR
 
 ```powershell
 jpackage --type exe `
@@ -423,7 +423,7 @@ if ($LASTEXITCODE -ne 0) { throw "EXE packaging failed" }
 Get-ChildItem .\dist -Filter '*.exe'
 ```
 
-### 8.2. Đóng EXE từ app image
+### 8.2. Packaging EXE from an App Image
 
 ```powershell
 jpackage --type exe `
@@ -438,64 +438,64 @@ jpackage --type exe `
     --verbose
 ```
 
-Tương tự MSI, giữ **một nguồn app image/JAR đã test**, cùng version/vendor/upgrade identity. **Không** nghĩ `exe` là một executable “portable app” chỉ vì đuôi `.exe`: đây là **installer**. Executable để chạy ứng dụng nằm trong **app-image**, còn `.exe` ở `dist` của lệnh `--type exe` là file cài đặt.
+Just like MSI, keep **a single tested app image/JAR source**, with consistent version/vendor/upgrade identity. **Do not** think `exe` is a "portable app" executable just because of its `.exe` extension: it is an **installer**. The executable that runs the app sits inside **`app-image`**, while the `.exe` in `dist` produced by `--type exe` is the setup file.
 
-### Khi nào ưu tiên MSI hay EXE?
+### When to Prefer MSI vs EXE?
 
-| Tình huống | Thường chọn | Vì sao |
+| Scenario | Typical choice | Why |
 |---|---|---|
-| Triển khai tập trung bằng Windows Installer, GPO, Intune/SCCM/MDM | **MSI** | Dễ hòa vào quy trình quản lý gói và install/uninstall logs. |
-| Người dùng tải setup từ website/app portal | **EXE installer** | Trải nghiệm setup/wrapper có thể phù hợp cách phân phối. |
-| Debug lỗi runtime/đóng gói, chưa quan tâm install registration | **app-image** | Bỏ qua WiX để tách lỗi Java launcher/runtime khỏi lỗi installer. |
-| Cần phân phối một thư mục tự chạy, quản lý cập nhật riêng | **app-image** | Không phụ thuộc Windows Installer, nhưng cần lifecycle/install/update khác. |
+| Centralized rollout via Windows Installer, GPO, Intune/SCCM/MDM | **MSI** | Fits package management pipelines and install/uninstall logging easily. |
+| Users download setup from website/app portal | **EXE installer** | Setup/wrapper experience can fit direct distribution. |
+| Debugging runtime/packaging issues without install registration | **app-image** | Skips WiX to isolate Java launcher/runtime issues from installer issues. |
+| Distributing a self-contained folder with custom updater | **app-image** | Independent of Windows Installer, though requires its own lifecycle/install/update logic. |
 
-**Lựa chọn không thay thế kiểm thử.** Cả MSI và EXE phải được thử **cài, khởi chạy, nâng cấp, repair/uninstall nếu dùng, gỡ sạch và kiểm tra shortcut** trên Windows sạch. Không dựa vào việc file `.msi`/`.exe` đã được tạo như bằng chứng installer hoàn chỉnh.
+**Format choice does not replace testing.** Both MSI and EXE must be tested for **install, launch, upgrade, repair/uninstall if used, clean removal, and shortcuts** on a clean Windows VM. Never treat successful `.msi`/`.exe` file creation as proof of a working installer.
 
-## 9. Tùy biến installer: `--resource-dir` và WiX sources
+## 9. Customizing the Installer: `--resource-dir` and WiX Sources
 
-`jpackage` đã có **nhiều command-line options** cho metadata, icon, shortcut, per-user install, license và launch options. Chỉ khi những option sẵn có **không đáp ứng yêu cầu**, mới nên sử dụng **`--resource-dir`** để cung cấp template/source tùy biến.
+`jpackage` already provides **many command-line options** for metadata, icons, shortcuts, per-user installs, licenses, and launch options. Only when built-in options **fail to meet requirements** should you use **`--resource-dir`** to supply custom templates/sources.
 
-### 9.1. Một số tài nguyên được `jpackage` nhận diện trên Windows
+### 9.1. Notable Resources Recognized by `jpackage` on Windows
 
-| Tên resource | Tác dụng | Cảnh báo khi override |
+| Resource name | Purpose | Warning when overriding |
 |---|---|---|
-| `<launcher-name>.ico` | Icon launcher/installer. | Trùng tên launcher, dùng icon đúng định dạng. |
-| `main.wxs` | WiX source chính của MSI/EXE. | Có thể thay đổi cấu trúc component/directory/feature; kiểm thử upgrade và uninstall kỹ. |
-| `overrides.wxi` | WiX source chứa những override variables. | Phải tương thích template `main.wxs` của JDK đã chọn. |
-| `<application-name>-post-image.wsf` | Script chạy sau khi tạo application image. | Script chạy trong build pipeline, cần review quyền và nguồn mã. |
-| `<package-name>-post-msi.wsf` | Hook khi dựng EXE sau khi tạo MSI nhúng. | Không coi là nơi hợp lệ để chèn thao tác tải mã tùy ý. |
-| `wix-conv.xsl` | XSLT converter WiX v3 → v4 schema. | Chỉ chỉnh nếu hiểu hợp đồng của JDK/converter và test trên WiX4/5. |
-| `WinInstaller.properties` | Tùy biến một số tính chất wrapper EXE. | Phụ thuộc template/version `jpackage`. |
+| `<launcher-name>.ico` | Launcher/installer icon. | Must match launcher name and valid icon format. |
+| `main.wxs` | Primary WiX source for MSI/EXE. | Can alter component/directory/feature structure; thoroughly test upgrades and uninstalls. |
+| `overrides.wxi` | WiX source holding override variables. | Must match the `main.wxs` template of the chosen JDK. |
+| `<application-name>-post-image.wsf` | Script run after creating application image. | Runs inside the build pipeline; review privileges and script source carefully. |
+| `<package-name>-post-msi.wsf` | Hook run when building EXE after creating embedded MSI. | Never treat as a valid place to inject arbitrary code downloads. |
+| `wix-conv.xsl` | XSLT converter from WiX v3 → v4 schema. | Edit only if you understand the JDK/converter contract and test on WiX 4/5. |
+| `WinInstaller.properties` | Customizes certain EXE wrapper properties. | Coupled to `jpackage` template/version. |
 
-**Danh sách tên thực tế có thể thay đổi theo JDK** và loại gói. Dùng [Oracle jpackage man page JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html) hoặc JDK 27 để xem đúng resource name. Không dùng một template lấy từ JDK 21/23 rồi mặc nhiên áp dụng cho JDK 27.
+**Actual resource names can vary across JDKs** and package types. Consult the [Oracle jpackage man page JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html) or JDK 27 for exact resource names. Never take a template from JDK 21/23 and blindly apply it to JDK 27.
 
-Ví dụ ứng dụng cần icon đã chuẩn bị tại `.\resources\SamplePkg.ico`, hãy dùng option **đơn giản hơn**:
+For example, if the app needs an icon prepared at `.\resources\SamplePkg.ico`, prefer the **simpler option**:
 
 ```powershell
 jpackage --type msi --name SamplePkg --input .\input --main-jar SamplePkg.jar --main-class demo.SamplePkg --app-version 1.0.0 --vendor ExampleCo --icon .\resources\SamplePkg.ico --dest .\dist
 ```
 
-Nếu yêu cầu override WiX template riêng, sử dụng **thư mục**:
+If custom WiX template overrides are required, use a **directory**:
 
 ```text
 custom-wix/
   overrides.wxi
-  main.wxs          # chỉ khi thực sự cần thay toàn bộ source này
+  main.wxs          # only when you truly must replace this entire source
 ```
 
-và cung cấp **option `--resource-dir .\custom-wix`** cho một lệnh `jpackage --type msi`. **Không cần** điền hết mọi file trong danh sách; chỉ override file thật sự cần, những file khác dùng default template.
+and pass **`--resource-dir .\custom-wix`** to `jpackage --type msi`. **Do not** populate every possible file; override only what is actually needed, letting everything else use default templates.
 
-### 9.2. Java 24 hỗ trợ chuyển WiX v3 custom source sang v4
+### 9.2. Java 24 Supports Converting Custom WiX v3 Sources to v4
 
-Trọng tâm **JDK-8319457** không chỉ là nhận diện `wix.exe`. Khi dùng WiX **4/5** với **custom sources** viết theo WiX v3, `jpackage` có thể **tự chuyển đổi** sang WiX v4 schema phù hợp. Điều này hỗ trợ chuyển đổi các dự án `jpackage` cũ nhưng **không có nghĩa mọi custom WiX 3 XML/custom action đều tương thích tự động 100%**.
+The core of **JDK-8319457** goes beyond detecting `wix.exe`. When using WiX **4/5** with **custom sources** written for WiX v3, `jpackage` can **automatically convert** them to the corresponding WiX v4 schema. This eases migrating older `jpackage` projects, though it **does not guarantee 100% automatic compatibility for every custom WiX 3 XML or custom action**.
 
 ```text
 Custom WiX v3 source
-   (main.wxs / file .wxs liên quan)
+   (main.wxs / related .wxs files)
               |
               v
   jpackage JDK 24+
-  WiX v3 -> WiX v4 converter (khi cần)
+  WiX v3 -> WiX v4 converter (when needed)
               |
               v
         WiX 4 / WiX 5
@@ -504,19 +504,19 @@ Custom WiX v3 source
           MSI / EXE
 ```
 
-**Điều nên làm với dự án đã có custom WiX:**
+**Recommended steps for projects with existing custom WiX:**
 
-1. **Sao lưu/version-control** custom resources và xem template mặc định của **JDK 25/27 đang dùng**.
-2. Dựng một installer với **không override** trước để xác định toolchain WiX cơ bản hoạt động.
-3. Thêm override **từng file một** và quan sát output/log; phân biệt lỗi schema, extension và custom action.
-4. Với nguồn WiX tự duy trì dài hạn, ưu tiên **WiX v4 schema** phù hợp với WiX 4/5 hơn là phụ thuộc mãi vào một lớp chuyển đổi ngược từ v3.
-5. Kiểm thử đầy đủ **install, uninstall, repair và upgrade**: WiX XML compile được **không chứng minh** các component IDs, feature registration, registry/shortcut behavior đúng.
+1. **Back up / version-control** custom resources and inspect the default templates of the **JDK 25/27 in use**.
+2. Build an installer **with no overrides** first to verify the base WiX toolchain works.
+3. Add overrides **one file at a time** and inspect output/logs; separate schema, extension, and custom action errors.
+4. For long-term maintained WiX sources, migrate to **native WiX v4 schema** suited for WiX 4/5 rather than relying indefinitely on a v3 backward-conversion layer.
+5. Thoroughly test **install, uninstall, repair, and upgrade**: compiling WiX XML **does not prove** component IDs, feature registrations, or registry/shortcut behavior are correct.
 
-**Không ghi ngược converter output lên file source cũ mà chưa review**: đây là transformation ở build time có thể đổi namespace/element cách khai báo. Chỉ áp dụng migration có kiểm soát và so sánh artefact cuối.
+**Do not overwrite old source files directly with converter output without review**: this is a build-time transformation that can alter namespaces and element declarations. Migrate under controlled review and compare final artifacts.
 
-### 9.3. Giữ workspace trung gian để chẩn đoán
+### 9.3. Preserving Intermediate Workspaces for Diagnostics
 
-`jpackage` hỗ trợ **`--temp`**. Nếu chỉ định một **thư mục mới hoặc trống**, tool sẽ giữ những file trung gian sau khi chạy, giúp kiểm tra `config`, `main.wxs`, `overrides.wxi` và log liên quan:
+`jpackage` supports **`--temp`**. When pointed at a **new or empty directory**, the tool preserves intermediate files after running, allowing you to inspect `config`, `main.wxs`, `overrides.wxi`, and related logs:
 
 ```powershell
 jpackage --type msi `
@@ -534,58 +534,58 @@ Get-ChildItem .\build\jpackage-inspect-msi -Recurse |
     Select-Object FullName, Length
 ```
 
-Chỉ chạy trên **workspace thí nghiệm**; đường dẫn `--temp` phải **mới hoặc trống**. Khi chạy lại, không trỏ vào một thư mục còn file cũ rồi suy log mới đã được ghi đè đúng. **Các file trung gian có thể chứa đường dẫn nội bộ, tên máy, resource metadata hoặc cấu hình nhạy cảm**, nên cần áp dụng retention/permissions thích hợp khi upload CI artifacts.
+Run only in an **experimental workspace**; the `--temp` path must be **new or empty**. On re-runs, never point to a directory containing leftover files and assume logs were freshly overwritten. **Intermediate files can contain internal paths, hostnames, resource metadata, or sensitive settings**, so apply appropriate retention/permissions if uploading CI artifacts.
 
-Theo [Oracle — Override jpackage Resources](https://docs.oracle.com/en/java/javase/25/jpackage/override-jpackage-resources.html), `--verbose` cho biết resource mặc định nào được sử dụng và tên file cần thêm vào `--resource-dir`. Với JDK 27, `--verbose` còn hỗ trợ **các nhóm log chi tiết** hơn, ví dụ `tools`/`resources`; hãy đối chiếu `jpackage --help` của JDK đang dùng thay vì áp dụng mọi modifier mới cho JDK 25.
+According to [Oracle — Override jpackage Resources](https://docs.oracle.com/en/java/javase/25/jpackage/override-jpackage-resources.html), `--verbose` prints which default resources are used and the filenames to place inside `--resource-dir`. In JDK 27, `--verbose` also supports **finer log categories**, such as `tools`/`resources`; check `jpackage --help` for the JDK in use rather than passing new modifiers to JDK 25.
 
-## 10. Debug lỗi WiX 4/5 và các lỗi đóng gói thường gặp
+## 10. Debugging WiX 4/5 and Common Packaging Errors
 
-### 10.1. Phân loại nhanh theo giai đoạn
+### 10.1. Quick Triage by Stage
 
 ```text
-javac / jar gặp lỗi?
+javac / jar fails?
     └─► Source, classpath, main class, resources
            |
            v
-jpackage --type app-image gặp lỗi?
+jpackage --type app-image fails?
     └─► JDK modules, runtime-image, launcher, input path
            |
            v
-jpackage --type msi/exe gặp lỗi?
-    ├─► wix.exe không có/không đúng version trên PATH
-    ├─► WiX Util/UI extensions thiếu hoặc sai phiên bản
-    ├─► custom main.wxs / overrides.wxi lỗi schema/namespace
-    └─► Windows Installer metadata, filesystem/path hoặc build permissions
+jpackage --type msi/exe fails?
+    ├─► wix.exe missing or wrong version on PATH
+    ├─► WiX Util/UI extensions missing or mismatched version
+    ├─► custom main.wxs / overrides.wxi schema/namespace error
+    └─► Windows Installer metadata, filesystem/path, or build permissions
            |
            v
-Tạo MSI/EXE xong nhưng cài/gỡ lỗi?
+MSI/EXE built, but install/uninstall fails?
     └─► UAC, installer scope, upgrade identity, Windows Installer log,
         antivirus policy, locked files, DLL/native/runtime dependencies
 ```
 
-### 10.2. Bảng chẩn đoán
+### 10.2. Diagnostic Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `'jpackage' is not recognized` | JDK `bin` chưa trên PATH hoặc đang dùng JRE/SDK sai. | `Get-Command jpackage.exe`, `$env:JAVA_HOME`, `jpackage --version`. |
-| `'wix' is not recognized` | Chưa cài WiX, hoặc `.dotnet\tools` không trên PATH của build user. | `dotnet tool list --global`, `Get-Command wix.exe`, chỉnh PATH **trong job**. |
-| `wix --version` cho nhánh không mong muốn | Global tool đã được update; agent có nhiều WiX toolchains. | Pin version, kiểm soát image/PATH, xác minh phiên bản trước job. |
-| `WIX0144: extension ... could not be found` | Thiếu **Util/UI extension** hoặc extension không khớp WiX version. | `wix extension list --global`, cài bản extension tương ứng `version`. |
-| `wix.exe exited with code 144` | WiX build thất bại; **không đủ** để xác định nguyên nhân. | `jpackage --verbose`, tìm dòng `WIX...` đầu tiên; kiểm tra extensions và source XML. |
-| WiX báo lỗi namespace/element/attribute khi dùng `main.wxs` tùy biến | Custom source v3 không được conversion hoàn chỉnh hoặc dùng schema v4 sai. | So sánh source default JDK hiện hành; bỏ override để cô lập, cập nhật WiX v4 XML. |
-| `main class ... not found` | Sai `--main-jar`/`--main-class`, package path hoặc JAR thiếu class. | `jar --list --file ...`, `java -jar ...`, thử app-image. |
-| App image chạy được trên máy build nhưng không chạy trên máy khác | Thiếu native DLL, architecture mismatch, module/runtime config hoặc phụ thuộc OS. | Thử trên Windows VM sạch, kiểm tra kiến trúc/OS/VC runtime dependencies. |
-| `UnsatisfiedLinkError` | Thiếu native library/ABI, không nhất thiết lỗi WiX. | Phân phối DLL đúng OS/CPU, đo `java.library.path` hoặc cách loader tìm DLL theo thiết kế. |
-| MSI tạo được nhưng cài thất bại dưới tài khoản user | Scope per-machine, UAC, Group Policy, install directory permissions. | Thử per-user/per-machine riêng, đọc **msiexec verbose log**. |
-| Bản N+1 cài song song thay vì upgrade | Version, ProductCode/UpgradeCode hoặc `--win-upgrade-uuid` thay đổi ngoài ý muốn. | Review metadata hai bản và Windows Installer upgrade log. |
-| App `.exe` mở console không mong muốn | Đã dùng `--win-console` cho GUI. | Tạo lại app image với launcher thích hợp, rồi đóng installer. |
-| Build lại cho ra installer khác nhau | JDK/WiX version, timestamps, resource ordering, paths/signing khác. | Pin toolchain, theo dõi artifact hashes và build metadata; **không mặc định byte-for-byte reproducible**. |
+| `'jpackage' is not recognized` | JDK `bin` not on `PATH` or wrong JRE/SDK active. | `Get-Command jpackage.exe`, `$env:JAVA_HOME`, `jpackage --version`. |
+| `'wix' is not recognized` | WiX not installed, or `.dotnet\tools` missing from build user's `PATH`. | `dotnet tool list --global`, `Get-Command wix.exe`, adjust `PATH` **inside the job**. |
+| `wix --version` reports unexpected branch | Global tool was updated; agent has multiple WiX toolchains. | Pin version, control image/PATH, verify version before job runs. |
+| `WIX0144: extension ... could not be found` | Missing **Util/UI extension** or version mismatch with WiX CLI. | `wix extension list --global`, install matching `version` of extensions. |
+| `wix.exe exited with code 144` | WiX build failed; **insufficient alone** to pinpoint cause. | `jpackage --verbose`, find first `WIX...` line; check extensions and XML sources. |
+| WiX reports namespace/element/attribute error with custom `main.wxs` | Custom v3 source not cleanly converted or invalid v4 schema. | Compare against current JDK default source; remove override to isolate, update to WiX v4 XML. |
+| `main class ... not found` | Wrong `--main-jar`/`--main-class`, package path, or JAR missing class. | `jar --list --file ...`, `java -jar ...`, test `app-image`. |
+| App image works on build machine but fails elsewhere | Missing native DLL, architecture mismatch, module/runtime config, or OS dependency. | Test on clean Windows VM, check architecture/OS/VC runtime dependencies. |
+| `UnsatisfiedLinkError` | Missing native library/ABI, not necessarily a WiX issue. | Bundle DLL for matching OS/CPU, verify `java.library.path` or loader design. |
+| MSI builds yet fails to install as regular user | Per-machine scope, UAC, Group Policy, install directory permissions. | Test per-user/per-machine separately; read **msiexec verbose log**. |
+| Version N+1 installs side-by-side instead of upgrading | Version, ProductCode/UpgradeCode, or `--win-upgrade-uuid` changed unintentionally. | Review metadata of both builds and Windows Installer upgrade log. |
+| `.exe` app opens an unwanted console window | `--win-console` was passed for a GUI app. | Rebuild `app-image` with proper launcher, then rebuild installer. |
+| Rebuilds produce different installers | Different JDK/WiX versions, timestamps, resource ordering, paths/signing. | Pin toolchains, track artifact hashes and build metadata; **do not assume byte-for-byte reproducibility**. |
 
-### 10.3. Không nhầm phiên bản toolset với API Java
+### 10.3. Do Not Confuse Toolset Versions with Java APIs
 
-Ví dụ `WIX0144` là lỗi **WiX extension resolution**, không thể giải bằng cách sửa `--release 25` thành `--release 24`, thêm `--enable-preview`, thay garbage collector hay nâng heap. Ngược lại, `UnsupportedClassVersionError` lúc chạy application image là vấn đề **runtime/bytecode target**, không phải lệnh `wix extension add`.
+For example, `WIX0144` is a **WiX extension resolution** error—it cannot be fixed by changing `--release 25` to `--release 24`, adding `--enable-preview`, switching garbage collectors, or raising heap size. Conversely, `UnsupportedClassVersionError` when launching an application image is a **runtime/bytecode target** problem, not a `wix extension add` command issue.
 
-### 10.4. Các phép kiểm tra nhanh trên PowerShell
+### 10.4. Quick PowerShell Checks
 
 ```powershell
 Get-Command java.exe, javac.exe, jpackage.exe, wix.exe
@@ -600,26 +600,26 @@ Get-ChildItem .\input
 Get-ChildItem .\dist
 ```
 
-Nếu dùng `wix` cài global bởi tài khoản **tương tác** nhưng Windows CI service chạy bằng **tài khoản khác**, extension cache và PATH **không nhất thiết giống nhau**. Đây là nguyên nhân thường gặp khi build local được còn pipeline không. Không chạy CI bằng Administrator để “sửa” lỗi extension mà không hiểu quyền và cấu hình; nên tạo agent image/test account có quyền rõ ràng.
+If `wix` was installed globally under an **interactive** account while the Windows CI service runs under **another account**, the extension cache and `PATH` **will not necessarily match**. This is a frequent cause of builds working locally yet failing in pipelines. Do not run CI as Administrator to "fix" extension errors without understanding permissions and config; set up properly scoped agent images/test accounts instead.
 
-## 11. Kiểm thử installer trên Windows: cài, chạy, gỡ và đọc log
+## 11. Testing Installers on Windows: Install, Run, Uninstall, and Logs
 
-Một installer được `jpackage` tạo ra là **đầu vào của một quy trình kiểm thử Windows**, không phải bằng chứng ứng dụng cài đặt thành công ở mọi máy. Nên dùng **Windows VM có snapshot** hoặc một môi trường thử biệt lập, đúng kiến trúc Windows và chính sách quyền cài như máy khách.
+An installer generated by `jpackage` is the **input to a Windows testing process**, not proof that the application installs cleanly everywhere. Use a **snapshotted Windows VM** or an isolated test environment matching target Windows architecture and permission policies.
 
-### 11.1. Quy trình smoke test được khuyến nghị
+### 11.1. Recommended Smoke-Test Procedure
 
-1. Bắt đầu từ **Windows test VM sạch**, tốt nhất chưa có sản phẩm và JDK riêng.
-2. Kiểm tra checksum/signature của installer theo chính sách phát hành trước khi chạy.
-3. Cài đúng **per-user** hoặc **per-machine** đã chọn. Tránh thử với Administrator nếu khách hàng cuối dùng non-admin.
-4. Kiểm tra thư mục cài, launcher, runtime, shortcut Desktop/Start Menu và entry trong danh sách ứng dụng Windows.
-5. Chạy launcher với một workflow thật (đọc file cấu hình, resource, kết nối test endpoint nếu cần), không chỉ in dòng “started”.
-6. Thử **uninstall** và xác minh shortcut/registry registration đã được dọn đúng; dữ liệu người dùng cần giữ/xóa theo **product policy**, không xóa tùy tiện.
-7. Thử **upgrade từ bản N sang N+1** và kiểm tra dữ liệu, version, shortcuts, file locks và rollback behavior.
-8. Ghi lại **exit code/log** theo từng bước; không chỉ báo “install pass” khi cửa sổ wizard đã đóng.
+1. Start from a **clean Windows test VM**, ideally with neither the product nor a separate JDK installed.
+2. Verify installer checksum/signature per release policy before running.
+3. Install in the chosen **per-user** or **per-machine** mode. Avoid testing as Administrator if end users are non-admins.
+4. Inspect install directory, launcher, runtime, Desktop/Start Menu shortcuts, and Windows Installed Apps entry.
+5. Run the launcher through a real workflow (reading config files, resources, calling test endpoints if applicable), not just printing "started."
+6. Test **uninstall** and verify shortcuts/registry registrations are cleaned up properly; user data should be kept or removed according to **product policy**, never deleted carelessly.
+7. Test **upgrading from version N to N+1** and inspect data preservation, version, shortcuts, file locks, and rollback behavior.
+8. Capture **exit codes/logs** for each step; do not report "install passed" just because the wizard window closed.
 
-### 11.2. Windows Installer logging
+### 11.2. Windows Installer Logging
 
-Với MSI sau khi xác định tệp thực tế trong `dist`, có thể chạy **trên VM thử nghiệm** bằng PowerShell:
+For an MSI located in `dist`, you can run **on a test VM** via PowerShell:
 
 ```powershell
 $msi = Get-ChildItem .\dist -Filter '*.msi' |
@@ -628,80 +628,80 @@ $msi = Get-ChildItem .\dist -Filter '*.msi' |
 
 if (-not $msi) { throw "No MSI artifact found" }
 
-# Lệnh này THỰC SỰ cài ứng dụng: chỉ chạy trên môi trường thử.
+# This command ACTUALLY installs the app: run ONLY in a test environment.
 msiexec.exe /i $msi.FullName /L*v ".\msi-install.log"
 
-# Kiểm tra log sau khi quá trình cài hoàn tất.
+# Inspect the log after installation completes.
 Get-Item .\msi-install.log
 ```
 
-`msiexec.exe /i` dùng để **install**; `/L*v` tạo **verbose log**. Khi kiểm tra cài đặt không tương tác trong CI, có thể thêm `/qn`, nhưng phải thực hiện trên VM/agent **được phép cài/gỡ** và xử lý reboot/installer exit codes một cách có chủ đích.
+`msiexec.exe /i` performs **install**; `/L*v` writes a **verbose log**. For unattended CI install checks, `/qn` may be added, provided it runs on a VM/agent **authorized for install/uninstall** and intentionally handles reboot/installer exit codes.
 
-Các mã trả về Windows Installer thường cần biết:
+Common Windows Installer exit codes to recognize:
 
-| Exit code | Ý nghĩa thường gặp | Xử lý |
+| Exit code | Common meaning | Handling |
 |---|---|---|
-| **0** | Thành công. | Kiểm tra ứng dụng/shortcuts sau cài, không chỉ exit code. |
-| **3010** | Thành công nhưng cần restart. | Đánh dấu yêu cầu reboot, không tự coi là lỗi source Java. |
-| **1603** | Lỗi cài đặt nghiêm trọng/generic. | Đọc `msi-install.log`, tìm lỗi cụ thể, quyền, file locks, custom actions. |
-| **1618** | Có quá trình Windows Installer khác đang chạy. | Đợi/quản lý thứ tự các job cài đặt, không chạy đồng thời. |
+| **0** | Success. | Verify application/shortcuts post-install, not exit code alone. |
+| **3010** | Success, reboot required. | Flag reboot requirement; do not treat as a Java source bug. |
+| **1603** | Fatal/generic installation error. | Inspect `msi-install.log` for exact error, permissions, file locks, or custom actions. |
+| **1618** | Another Windows Installer process is running. | Serialize/wait for install jobs; do not run concurrently. |
 
-**Không** copy log thô có đường dẫn, user names, installation parameters hoặc environment details từ máy khách lên hệ thống công khai. Quản lý artifacts/retention và quyền truy cập log như dữ liệu vận hành.
+**Do not** copy raw logs containing paths, usernames, install parameters, or environment details from customer machines onto public trackers. Manage log artifacts, retention, and access permissions as operational data.
 
-### 11.3. Phân biệt log ứng dụng và log installer
+### 11.3. Separating Application Logs from Installer Logs
 
-| Phạm vi | Cách theo dõi | Câu hỏi cần trả lời |
+| Scope | How to observe | Question to answer |
 |---|---|---|
-| **Java app** | Console (khi có `--win-console`), application logs, JFR, health checks. | Runtime có khởi động, config/resources/modules/threads hoạt động không? |
-| **jpackage build** | `jpackage --verbose`, `--temp`, output WiX. | WiX executable/extension/custom resource có build được không? |
-| **Windows Installer** | `msiexec /L*v`, Windows Event Viewer và installer return codes. | Cài vào đâu, có bị UAC/policy/custom action chặn không? |
-| **Distribution/security** | Authenticode verification, checksum, release record. | Artifact được phát hành có đúng phiên bản, chưa bị thay thế và được ký hợp lệ không? |
+| **Java app** | Console (with `--win-console`), app logs, JFR, health checks. | Does the runtime start and do configs/resources/modules/threads work? |
+| **jpackage build** | `jpackage --verbose`, `--temp`, WiX output. | Did WiX executable/extensions/custom resources build cleanly? |
+| **Windows Installer** | `msiexec /L*v`, Windows Event Viewer, installer return codes. | Where did it install, and did UAC/policy/custom actions block it? |
+| **Distribution/security** | Authenticode verification, checksums, release records. | Is the published artifact the exact version, untampered, and validly signed? |
 
-**Đừng dùng JFR để giải thích lỗi WiX `WIX0144`**: đó là lỗi của **tool build installer**, không phải runtime JVM. Ngược lại, WiX build log không thay thế JFR và application logs khi launcher đã cài khởi động nhưng treo/lỗi GC/virtual threads.
+**Do not use JFR to explain WiX error `WIX0144`**: that is an **installer build-tool error**, not a JVM runtime issue. Conversely, WiX build logs cannot replace JFR and application logs when an installed launcher starts yet hangs or hits GC/virtual-thread errors.
 
-## 12. Versioning, upgrade identity và vòng đời phát hành
+## 12. Versioning, Upgrade Identity, and Release Lifecycle
 
-### 12.1. Định danh sản phẩm và phiên bản là hai thứ khác nhau
+### 12.1. Product Identity and Version Are Two Different Things
 
-Mỗi ứng dụng Windows cần có **product identity ổn định** và **version thay đổi qua release**. `jpackage` cung cấp `--name`, `--vendor`, `--app-version` và `--win-upgrade-uuid`.
+Every Windows application needs a **stable product identity** and a **version that increments across releases**. `jpackage` provides `--name`, `--vendor`, `--app-version`, and `--win-upgrade-uuid`.
 
-Ví dụ:
+Example:
 
 ```text
-Sản phẩm:       SamplePkg
+Product:        SamplePkg
 Vendor:         ExampleCo
-Upgrade UUID:   một GUID riêng và KHÔNG ĐỔI của SamplePkg
+Upgrade UUID:   a dedicated, UNCHANGING GUID for SamplePkg
 Release N:      1.0.0
 Release N+1:    1.0.1
-Kiến trúc:      Windows x64
+Architecture:   Windows x64
 Install scope:  per-user
 ```
 
-Nếu phát hành bản mới, giữ **upgrade UUID** và tên/nhà phát hành theo hợp đồng Windows Installer; cập nhật `--app-version` với format hợp lệ. Cần nhớ Windows Installer có **quy tắc riêng với version fields**, không phải mọi chuỗi SemVer (ví dụ suffix `-beta` hoặc metadata `+build`) đều được dùng nguyên trạng trong MSI product version. Dùng **các phần số** tương thích với `jpackage`/MSI, và biểu diễn channel hoặc build metadata ở nơi khác nếu cần.
+When releasing a new version, preserve the **upgrade UUID** and name/vendor per the Windows Installer contract; update `--app-version` with a valid format. Remember that Windows Installer enforces **strict rules on version fields**—not every SemVer string (such as `-beta` suffixes or `+build` metadata) works verbatim in MSI product versions. Use **numeric components** compatible with `jpackage`/MSI, and represent release channels or build metadata elsewhere if needed.
 
-### 12.2. Những gì cần kiểm thử trong upgrade
+### 12.2. What Must Be Tested in Upgrades
 
-| Trường hợp | Bài test |
+| Case | Test |
 |---|---|
-| Cài `1.0.0` rồi nâng lên `1.0.1` | Phiên bản mới thay bản cũ theo product policy, launcher mới chạy. |
-| Chạy app khi bắt đầu nâng cấp | Installer có xử lý file locks/ứng dụng đang chạy hợp lý không? |
-| Chạy cài lại cùng phiên bản | Hành vi maintenance/repair đúng như thiết kế. |
-| Có user data trong thư mục ứng dụng | Update không làm mất dữ liệu người dùng; không lưu mutable data trong Program Files một cách tùy tiện. |
-| Nâng per-user sang per-machine | Không giả định Windows Installer tự chuyển scope; phải có migration plan riêng. |
-| Gỡ ứng dụng | Gỡ binary/shortcuts đúng, giữ hoặc xóa user data theo chính sách đã thông báo. |
-| Bản mới không hoạt động | Có cơ chế rollback/reinstall được kiểm thử, không dựa vào việc lưu MSI cũ vô thời hạn. |
+| Install `1.0.0`, then upgrade to `1.0.1` | New version replaces old per product policy; new launcher runs. |
+| App is running when upgrade begins | Does the installer handle file locks / running instances sensibly? |
+| Re-install the same version | Maintenance/repair behavior matches design. |
+| User data exists in app directory | Update preserves user data; avoid storing mutable data in Program Files arbitrarily. |
+| Migrating per-user to per-machine | Never assume Windows Installer switches scopes automatically; plan migration explicitly. |
+| Uninstall application | Removes binaries/shortcuts cleanly; retains or deletes user data per stated policy. |
+| New build fails | Tested rollback/reinstall procedure exists, rather than relying on keeping old MSIs forever. |
 
-**Không đặt file dữ liệu thay đổi của người dùng dưới thư mục cài trong `Program Files`** nếu không có lý do và mô hình permissions rõ. Với dữ liệu desktop, cân nhắc thư mục người dùng phù hợp như `%APPDATA%`/`%LOCALAPPDATA%` theo nhu cầu roaming/cache. Installer có quyền thay đổi phần cài đặt, nhưng không có nghĩa được phép xóa dữ liệu không thuộc quyền mình.
+**Never place mutable user data under the installation folder inside `Program Files`** without a clear reason and permission model. For desktop data, consider appropriate user directories such as `%APPDATA%`/`%LOCALAPPDATA%` based on roaming/cache needs. An installer has authority to modify installation files, not to delete unrelated user data.
 
-### 12.3. `--win-update-url` không phải hệ thống auto-update
+### 12.3. `--win-update-url` Is Not an Auto-Update System
 
-`jpackage` có các option metadata như `--win-update-url`, nhưng **chỉ khai báo URL thông tin cập nhật không tạo sẵn** cơ chế download bản mới, xác minh chữ ký, rollback, delta update, hoặc bảo vệ chống downgrade. Nếu sản phẩm cần auto-update, thiết kế một **kênh cập nhật đã được đánh giá**: HTTPS, xác minh signer/artifact hashes, signed release metadata, version anti-rollback và quyền người dùng.
+`jpackage` has metadata options like `--win-update-url`, yet **declaring an update info URL does not build** download logic, signature verification, rollback, delta updates, or anti-downgrade protection. If a product needs auto-updates, design an **evaluated update channel**: HTTPS, signer/artifact hash verification, signed release metadata, anti-rollback version checks, and proper user permissions.
 
-## 13. Bảo mật và tính toàn vẹn của gói cài đặt
+## 13. Security and Integrity of Installer Packages
 
-### 13.1. Chữ ký Authenticode
+### 13.1. Authenticode Signing
 
-Sau khi build ra MSI/EXE, quy trình phát hành Windows thường cần **ký mã** bằng certificate được tổ chức quản lý, tùy chính sách nội bộ và kênh phân phối.
+After building MSI/EXE, Windows release pipelines normally require **code signing** with an organization-managed certificate, depending on internal policy and distribution channels.
 
 ```text
 Source + approved dependencies
@@ -725,9 +725,9 @@ Source + approved dependencies
       Publish via controlled channel
 ```
 
-`jpackage --vendor "ExampleCo"` **không** ký số. Cần công cụ/signing service của Windows được tổ chức phê duyệt (ví dụ Windows SDK **SignTool** hoặc signing service/HSM) với certificate chain, timestamp phù hợp. **Không bao giờ commit private key, `.pfx` cùng mật khẩu hoặc token signing vào repository/CI logs**.
+`jpackage --vendor "ExampleCo"` **does not** sign anything. You need an organization-approved Windows signing tool/service (such as Windows SDK **SignTool** or a signing service/HSM) with an appropriate certificate chain and timestamping. **Never commit private keys, `.pfx` files with passwords, or signing tokens into repositories or CI logs.**
 
-Để **kiểm tra**, dùng PowerShell trên artifact được ký:
+To **verify**, use PowerShell on the signed artifact:
 
 ```powershell
 $installer = Get-ChildItem .\dist -File |
@@ -739,49 +739,49 @@ Get-AuthenticodeSignature $installer.FullName
 Get-FileHash -Algorithm SHA256 $installer.FullName
 ```
 
-**Đọc kết quả `Status`/`SignerCertificate` thật**; việc command chạy không có lỗi **không tự chứng minh `Status == Valid`**. Hash SHA-256 giúp nhận diện artifact, nhưng **hash không tạo xác thực nguồn gốc** nếu được gửi cùng kênh không đáng tin. Với doanh nghiệp, nên xác minh chữ ký và release metadata độc lập.
+**Inspect the actual `Status`/`SignerCertificate` fields**; the command completing without error **does not prove `Status == Valid`**. SHA-256 hashes identify artifacts, but **hashes do not establish origin authenticity** if delivered over an untrusted channel. In enterprise environments, verify signatures and release metadata independently.
 
-**Không ký rồi sửa installer** (thay resources hoặc repackage) mà quên ký lại: mọi mutation sau signing có thể làm chữ ký mất hiệu lực. Việc có chữ ký hợp lệ cũng **không tự bảo đảm** SmartScreen sẽ không hiện cảnh báo; reputation và chính sách endpoint là cơ chế độc lập.
+**Never sign an installer and then modify it** (swapping resources or repackaging) without re-signing: any post-signing mutation invalidates the signature. Having a valid signature also **does not guarantee** SmartScreen won't display a warning; reputation and endpoint policies operate independently.
 
-### 13.2. Quản lý dependencies và licenses
+### 13.2. Managing Dependencies and Licenses
 
-Installer có thể chứa **application JARs**, runtime JDK, native DLLs, icons và WiX-generated resources. Khi phát hành, cần:
+Installers can bundle **application JARs**, the JDK runtime, native DLLs, icons, and WiX-generated resources. Before releasing:
 
-- **SBOM** hoặc inventory về JDK vendor/build, libraries, native binaries và phiên bản tương ứng.
-- Kiểm tra license của **Java runtime, dependencies, WiX toolset/extensions và toolchain** theo cách sử dụng/thương mại của tổ chức; một tool build-time vẫn có điều khoản sử dụng cần xem.
-- Quét dependency vulnerabilities, kiểm tra signing chain và nguồn tải WiX packages, pin SHA256/checksum khi chính sách yêu cầu.
-- Không để **secrets, test database, private certificate, CI tokens hoặc local config nhạy cảm** lọt vào `--input`/`--resource-dir` hay artifact `--temp`.
-- Xây các bộ cài cho **Windows x64/ARM64** theo runtime native architecture tương ứng; không đặt tên “universal” nếu chưa thử đủ kiến trúc.
+- Maintain an **SBOM** or inventory covering JDK vendor/build, libraries, native binaries, and versions.
+- Check licenses for the **Java runtime, dependencies, WiX toolset/extensions, and toolchain** under your organization's commercial/distribution terms; build-time tools still carry license terms worth reviewing.
+- Scan dependencies for vulnerabilities, verify signing chains and WiX package sources, and pin SHA-256/checksums when policy dictates.
+- Keep **secrets, test databases, private certificates, CI tokens, and sensitive local configs** out of `--input`, `--resource-dir`, or archived `--temp` folders.
+- Build installers for **Windows x64/ARM64** matching their native runtimes; never label a package "universal" without testing all target architectures.
 
-**Đừng nhầm bundled Java runtime là giấy phép phân phối không điều kiện**. Runtime cần tuân theo các điều khoản của nhà phân phối JDK; việc người dùng không phải tự cài JDK là lợi ích kỹ thuật, không phải lời khuyên pháp lý.
+**Do not mistake a bundled Java runtime for an unconditional distribution license.** Runtimes remain governed by the JDK distributor's terms; sparing users from installing a JDK is a technical convenience, not legal advice.
 
-### 13.3. Mô hình quyền
+### 13.3. Privilege Model
 
-Một MSI có thể chạy với quyền cao hơn người dùng lúc cài, tùy policy/UAC. Hạn chế **custom actions** không cần thiết, tránh thực thi download/script từ nguồn không xác minh và không ghi file chạy được vào thư mục user-writable mà service quyền cao tin tưởng. Với `--resource-dir` tùy biến, **review scripts/XML như code có quyền trong quy trình phát hành**, không coi chúng là asset trang trí vô hại.
+An MSI may run elevated during installation depending on policy/UAC. Minimize unnecessary **custom actions**, avoid downloading/running scripts from unverified sources, and avoid writing executables into user-writable folders trusted by elevated services. With custom `--resource-dir` inputs, **review scripts and XML as privileged release code**, not harmless decorative assets.
 
-## 14. CI/CD: ma trận phiên bản và quality gates
+## 14. CI/CD: Version Matrix and Quality Gates
 
-### 14.1. Không chỉ chạy một build local rồi kết luận hỗ trợ WiX
+### 14.1. Do Not Run One Local Build and Conclude Full WiX Support
 
-Để xác nhận khả năng **WiX 4/5 từ JDK 24** tiếp tục phù hợp trên JDK mới, bạn nên có ít nhất các nhóm kiểm thử sau:
+To confirm that **JDK 24's WiX 4/5 support** continues working smoothly on newer JDKs, maintain at least these test combinations:
 
-| Runtime/package JDK | WiX đã pin | Kết quả cần kiểm tra | Ghi chú |
+| Runtime/packaging JDK | Pinned WiX | Checks required | Notes |
 |---|---|---|---|
-| **JDK 25 LTS** | **WiX 4.x** | `app-image`, MSI, EXE, install/uninstall. | Dành cho nhánh dự án chọn WiX 4. |
-| **JDK 25 LTS** | **WiX 5.x** | `app-image`, MSI, EXE, install/uninstall. | Nhóm minh họa chính của bài. |
-| **JDK 27** | **WiX 4.x** | Kiểm tra lại CLI/runtime và installer compatibility. | Dùng build JDK 27 trên Windows; không tự suy kết quả giống JDK 25. |
-| **JDK 27** | **WiX 5.x** | Kiểm tra lại template, source conversion, signing và upgrade. | Dùng để bắt regression khi nâng JDK. |
-| **JDK/WiX ngoài ma trận** | Phiên bản khác (ví dụ WiX 6/7) | Thực hiện evaluation riêng nếu có nhu cầu. | Không dùng bản mới chỉ vì global tool tự update. |
+| **JDK 25 LTS** | **WiX 4.x** | `app-image`, MSI, EXE, install/uninstall. | For project branches selecting WiX 4. |
+| **JDK 25 LTS** | **WiX 5.x** | `app-image`, MSI, EXE, install/uninstall. | Main illustrative group in this lesson. |
+| **JDK 27** | **WiX 4.x** | Re-verify CLI/runtime and installer compatibility. | Run JDK 27 build on Windows; do not assume identical results to JDK 25. |
+| **JDK 27** | **WiX 5.x** | Re-verify templates, source conversion, signing, and upgrades. | Catches regressions on JDK upgrades. |
+| **JDK/WiX outside matrix** | Other versions (e.g., WiX 6/7) | Perform separate evaluation if needed. | Never adopt newer versions merely because a global tool auto-updated. |
 
-**Đây là ma trận mục tiêu cần chạy**, **không phải báo cáo kết quả thực tế đã PASS** trên các tổ hợp đó. Các bản build trong tổ chức còn phụ thuộc vendor JDK, OS image, architecture, Windows policy và phiên bản cụ thể của WiX extensions.
+**This is a target test matrix to execute**, **not a report claiming those combinations already passed**. Organizational builds also depend on JDK vendor, OS image, architecture, Windows policies, and specific WiX extension versions.
 
-### 14.2. Quy trình build kiểm soát
+### 14.2. Controlled Build Pipeline
 
 ```text
 Source revision + locked dependencies
           |
           v
-Windows runner với JDK và WiX 4/5 pin phiên bản
+Windows runner with version-pinned JDK and WiX 4/5
           |
           v
 Verify java/javac/jpackage/wix versions + extensions
@@ -802,11 +802,11 @@ Test VM: install -> launch -> upgrade/uninstall
 Security scan -> sign -> verify -> hash -> release
 ```
 
-**Build một lần, thử trên nhiều môi trường:** artifact cuối cần có **mã định danh release** gắn với commit/JDK/WiX versions, không tự lấy một file MSI có cùng tên từ một job khác mà coi là tương đương.
+**Build once, test across environments:** final artifacts need a **release identifier** tied to commit/JDK/WiX versions; never grab an identically named MSI from another job and treat it as equivalent.
 
-### 14.3. PowerShell: kiểm tra toolchain trước khi tạo installer
+### 14.3. PowerShell: Checking the Toolchain Before Building Installers
 
-Đoạn dưới là ví dụ gate cho **job dùng WiX 5.0.2**. Nếu tổ chức dùng WiX 4 hoặc JDK 27, thay expected version theo **ma trận đã phê duyệt**:
+Below is a gate example for a **job using WiX 5.0.2**. If an organization uses WiX 4 or JDK 27, adjust expected versions according to the **approved matrix**:
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -836,113 +836,113 @@ if ($extensions -notmatch 'WixToolset.Util.wixext'
 Write-Output "Toolchain preflight passed"
 ```
 
-**Gate này mới kiểm tra sự hiện diện của extension names**, chưa xác minh extension binary thực thi/phiên bản khớp. Trong CI thật phải kiểm tra **version của cả hai extension**, package origin, tool paths và **thực sự tạo MSI tối giản** rồi cài thử. Đừng coi `Toolchain preflight passed` là thay thế integration test.
+**This gate checks only for the presence of extension names**, not executable binary integrity or exact version matching. In real CI, verify **versions of both extensions**, package origin, tool paths, and **actually build a minimal MSI** and test-install it. Do not treat `Toolchain preflight passed` as a substitute for integration testing.
 
-### 14.4. Checklist trước khi publish
+### 14.4. Pre-Publish Checklist
 
-- [ ] Build agent là **Windows** đúng kiến trúc sản phẩm; JDK vendor/build được ghi lại.
-- [ ] `javac` và `jpackage` đến từ **JDK mong muốn**, không trộn version từ PATH.
-- [ ] WiX đúng **4.x hoặc 5.x đã pin**; `wix --version` và `wix extension list --global` được kiểm tra.
-- [ ] Có **Util/UI extensions đúng phiên bản**, và quá trình `jpackage --type msi` không còn lỗi `WIX0144`.
-- [ ] Source đã qua application tests; JAR chạy với `java -jar`, có đủ external dependencies và resource files.
-- [ ] `app-image` chạy trên Windows sạch, không phụ thuộc một JDK/JRE riêng đã có trên máy.
-- [ ] Runtime chứa **modules/native libraries/providers** cần thiết; không xóa nhầm resource khi shrink image.
-- [ ] Cả **MSI và EXE** được dựng từ metadata/version nhất quán, không dùng stale app image.
-- [ ] App metadata `--name`/`--vendor`/`--app-version`/`--win-upgrade-uuid` tuân thủ policy.
-- [ ] Đã kiểm thử **per-user/per-machine** theo loại gói thực sự phát hành; kiểm tra Start Menu, Desktop, uninstall.
-- [ ] Đã chạy **upgrade tests** từ phiên bản trước và kiểm tra user data/rollback/không cài song song ngoài ý muốn.
-- [ ] Custom WiX sources từ `--resource-dir` đã được review, test với **WiX 4/5 schema** trên JDK đang dùng.
-- [ ] Không có secrets/local credentials trong `--input`, `--resource-dir` hoặc `--temp` upload lên artifact storage.
-- [ ] Installer đã được **ký số** nếu policy yêu cầu, chữ ký verified và checksum release được lưu.
-- [ ] Có đường thu thập `jpackage`/WiX logs và `msiexec /L*v` logs với data-retention policy.
-- [ ] Đã kiểm tra **license compliance** cho runtime, toolchain và các thư viện được phân phối.
+- [ ] Build agent is **Windows** matching target product architecture; JDK vendor/build recorded.
+- [ ] `javac` and `jpackage` come from the **intended JDK**, without mixing versions from `PATH`.
+- [ ] WiX matches **pinned 4.x or 5.x**; `wix --version` and `wix extension list --global` verified.
+- [ ] Version-matched **Util/UI extensions** installed, and `jpackage --type msi` clears `WIX0144`.
+- [ ] Source passed application tests; JAR runs via `java -jar`, with all external dependencies and resources included.
+- [ ] `app-image` runs on clean Windows without relying on a separate pre-installed JDK/JRE.
+- [ ] Runtime includes all required **modules/native libraries/providers**; no resources accidentally stripped when shrinking image.
+- [ ] Both **MSI and EXE** built from consistent metadata/version, not a stale app image.
+- [ ] App metadata `--name`/`--vendor`/`--app-version`/`--win-upgrade-uuid` complies with policy.
+- [ ] Tested **per-user/per-machine** matching the actual release type; verified Start Menu, Desktop, and uninstall.
+- [ ] Ran **upgrade tests** from the prior version and checked user data, rollback, and no unintended side-by-side installs.
+- [ ] Custom WiX sources in `--resource-dir` reviewed and tested against **WiX 4/5 schema** on the target JDK.
+- [ ] No secrets/local credentials inside `--input`, `--resource-dir`, or `--temp` uploaded to artifact storage.
+- [ ] Installer **digitally signed** if required by policy, signature verified, and release checksum recorded.
+- [ ] Collection path exists for `jpackage`/WiX logs and `msiexec /L*v` logs with a data-retention policy.
+- [ ] Verified **license compliance** for the runtime, toolchain, and distributed libraries.
 
-## 15. Câu hỏi và bài tập
+## 15. Questions and Exercises
 
-### Bài tập 1 — Nhận diện thay đổi Java 24
+### Exercise 1 — Identifying Java 24 Changes
 
-Giải thích vì sao:
+Explain why:
 
-1. Một hướng dẫn Java 21 chỉ dùng `candle.exe`/`light.exe` không nên được copy làm cách đóng gói mặc định cho **JDK 25 + WiX 5**.
-2. **JDK-8319457** không chỉ thêm khả năng tìm `wix.exe` mà còn hỗ trợ **chuyển đổi nguồn WiX tùy biến**.
-3. Nếu có nhiều phiên bản WiX trên máy, việc `jpackage` tự chọn bản mới nhất có thể làm build CI **khó tái lập**.
+1. A Java 21 guide using `candle.exe`/`light.exe` should not be copied as the default packaging method for **JDK 25 + WiX 5**.
+2. **JDK-8319457** not only adds detection of `wix.exe`, but also supports **converting custom WiX sources**.
+3. If multiple WiX versions exist on a machine, `jpackage` picking the newest automatically can make CI builds **hard to reproduce**.
 
-### Bài tập 2 — Dựng application image
+### Exercise 2 — Building an Application Image
 
-Tạo `SamplePkg.java` và JAR như mục 5. Dựng `app-image` với `--win-console`, chạy launcher bằng đường dẫn trong `dist` rồi đối chiếu **`Runtime.version()`** với Java runtime được đóng kèm. Thử trên VM không có JDK bên ngoài.
+Create `SamplePkg.java` and its JAR as in Section 5. Build an `app-image` with `--win-console`, run the launcher from `dist`, and compare **`Runtime.version()`** with the bundled Java runtime. Test on a VM with no external JDK.
 
-**Câu hỏi:** Vì sao test này nên chạy **trước** khi thử MSI/EXE? Những lỗi nào được cô lập khỏi WiX?
+**Question:** Why should this test run **before** trying MSI/EXE? Which errors are isolated away from WiX?
 
-### Bài tập 3 — WiX 4/5 extensions
+### Exercise 3 — WiX 4/5 Extensions
 
-Trên một Windows build agent được phép chỉnh toolchain, kiểm tra:
+On a Windows build agent where toolchain edits are permitted, check:
 
 ```powershell
 wix --version
 wix extension list --global
 ```
 
-Nếu build MSI thất bại với `WIX0144` cho `WixToolset.Util.wixext`, xác định chính xác tên extension bị thiếu và phiên bản CLI, cài extension **khớp version**. Sau đó thử lại `--type msi --verbose`. Không thay `javac --release` hoặc dùng WiX 3 như một “giải pháp nhanh” cho lỗi extension.
+If MSI build fails with `WIX0144` for `WixToolset.Util.wixext`, identify the exact missing extension name and CLI version, and install the **version-matched** extension. Then retry `--type msi --verbose`. Never change `javac --release` or fall back to WiX 3 as a "quick fix" for extension errors.
 
-### Bài tập 4 — MSI và EXE
+### Exercise 4 — MSI and EXE
 
-Tạo cả `msi` và `exe` từ **cùng app image**. Ghi tên file, SHA-256, JDK version, WiX version và các tùy chọn cài đặt. So sánh UX trên Windows VM. Phân biệt **EXE setup** và **EXE launcher** trong app-image.
+Build both `msi` and `exe` from the **same app image**. Record filenames, SHA-256, JDK version, WiX version, and installation options. Compare UX on a Windows VM. Distinguish the **EXE setup** from the **EXE launcher** inside `app-image`.
 
-### Bài tập 5 — Kiểm thử upgrade
+### Exercise 5 — Upgrade Testing
 
-Phát hành `1.0.0`, sau đó dựng `1.0.1` với **cùng `--win-upgrade-uuid`**. Cài bản cũ, nâng bản mới và kiểm tra shortcuts, data, launcher, registry/uninstall. Thử tình huống **app đang chạy lúc upgrade** và một phiên cài không đủ quyền.
+Release `1.0.0`, then build `1.0.1` with the **same `--win-upgrade-uuid`**. Install the old version, upgrade to the new one, and check shortcuts, data, launcher, and registry/uninstall entries. Test with the **app running during upgrade** and with an unprivileged install session.
 
-**Không dùng cùng upgrade UUID cho hai sản phẩm khác nhau.** Không tạo UUID mới mỗi release rồi kết luận tính năng upgrade đã được kiểm thử.
+**Never reuse the same upgrade UUID across two different products.** Never generate a fresh UUID each release and claim upgrades were tested.
 
-### Bài tập 6 — Tùy biến WiX
+### Exercise 6 — Customizing WiX
 
-Khởi đầu từ một MSI **không có `--resource-dir`**. Bổ sung **chỉ một** file override cần thiết, dùng `--temp` để giữ generated WiX sources. Nếu custom `main.wxs` cũ viết dạng WiX 3, kiểm tra conversion sang v4 schema; đừng coi conversion là bảo đảm custom action hoạt động trên WiX 5.
+Start with an MSI **without `--resource-dir`**. Add **just one** needed override file and use `--temp` to retain generated WiX sources. If an old custom `main.wxs` was authored in WiX 3 format, verify conversion to v4 schema; do not treat conversion alone as proof that custom actions work on WiX 5.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `jpackage` có phải tính năng mới xuất hiện lần đầu trong Java 24 không? JDK 24 bổ sung hỗ trợ **toolset nào**?
-2. Vì sao không thể build Windows MSI trực tiếp bằng `jpackage --type msi` trên Linux/macOS?
-3. Phân biệt `--type app-image`, `--type msi` và `--type exe`.
-4. Tại sao **app-image thành công** không bảo đảm **MSI cài/gỡ thành công**?
-5. `wix --version` thành công nhưng `jpackage` báo `WIX0144` — thiếu điều kiện nào?
-6. Vì sao nên cài **WiX extensions cùng version** và pin WiX CLI trên Windows CI?
-7. Khi dùng `--app-image` để đóng MSI, có nên thêm `--main-jar`/`--input` hay không?
-8. `--win-console` dành cho loại ứng dụng nào? Ứng dụng desktop GUI có cần không?
-9. `--win-upgrade-uuid` khác `--app-version` như thế nào?
-10. Vì sao `--vendor "ExampleCo"` không thay cho code signing?
-11. Tại sao WiX custom XML v3 không nên được dùng nguyên xi làm template mới cho WiX 5?
-12. Lỗi `UnsatisfiedLinkError` sau cài có luôn do WiX/Windows Installer không?
-13. Nếu MSI install thất bại với code `1603`, nên thu log như thế nào?
-14. Tại sao `--win-per-user-install` không bảo đảm không gặp Group Policy/UAC restriction?
-15. Cần những bước nào để xác nhận một installer đã được ký đúng và không chứa secrets?
+1. Was `jpackage` introduced for the first time in Java 24? Which **toolset** did JDK 24 add support for?
+2. Why can't you build a Windows MSI directly via `jpackage --type msi` on Linux/macOS?
+3. Distinguish `--type app-image`, `--type msi`, and `--type exe`.
+4. Why does a **successful `app-image`** not guarantee **successful MSI install/uninstall**?
+5. `wix --version` succeeds, yet `jpackage` reports `WIX0144` — what prerequisite is missing?
+6. Why install **version-matched WiX extensions** and pin the WiX CLI in Windows CI?
+7. When using `--app-image` to build an MSI, should you also pass `--main-jar`/`--input`?
+8. What kind of app is `--win-console` meant for? Do desktop GUI apps need it?
+9. How does `--win-upgrade-uuid` differ from `--app-version`?
+10. Why does `--vendor "ExampleCo"` not replace code signing?
+11. Why should custom WiX v3 XML not be used unchanged as a brand-new template for WiX 5?
+12. Is a post-install `UnsatisfiedLinkError` always caused by WiX/Windows Installer?
+13. If an MSI install fails with exit code `1603`, how should you collect logs?
+14. Why does `--win-per-user-install` not guarantee bypassing Group Policy/UAC restrictions?
+15. What steps confirm an installer is validly signed and free of secrets?
 
-## 16. Nguồn chính thức và tổng kết
+## 16. Official Sources and Summary
 
 ### Java / OpenJDK / Oracle
 
-- [Oracle — JDK 24 Release Notes, JDK-8319457](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): **`jpackage` hỗ trợ WiX 4 và 5 trên Windows**, chọn WiX mới nhất được phát hiện, chuyển WiX v3 custom sources sang v4 schema.
-- [Oracle — The Arrival of Java 24](https://blogs.oracle.com/java/the-arrival-of-java-24): mô tả ngắn về thay đổi WiX của `jpackage` trong Java 24.
-- [OpenJDK — JEP 392: Packaging Tool](https://openjdk.org/jeps/392): mốc `jpackage` trở thành công cụ chính thức từ Java 16.
-- [Oracle — `jpackage` Command, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jpackage.html): tùy chọn Windows của phiên bản đầu hỗ trợ WiX 4/5.
-- [Oracle — `jpackage` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): syntax `--input`, `--main-jar`, `--runtime-image`, `--type`, `--win-console` và Windows MSI/EXE flags cho baseline LTS.
-- [Oracle — `jpackage` Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html): cập nhật tài liệu CLI, `--verbose` logging categories, runtime và platform options trên JDK mới.
-- [Oracle — Packaging Overview, JDK 25](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): Windows formats, WiX requirement, `app-image` và giới hạn build **trên chính hệ điều hành đích**.
-- [Oracle — Packaging Overview, JDK 27](https://docs.oracle.com/en/java/javase/27/jpackage/packaging-overview.html): xác nhận pipeline app image → MSI/EXE vẫn áp dụng ở JDK hiện hành.
-- [Oracle — Basic Packaging, JDK 25](https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html): app launcher, bundled runtime, install paths per-user/per-machine.
-- [Oracle — Override jpackage Resources, JDK 25](https://docs.oracle.com/en/java/javase/25/jpackage/override-jpackage-resources.html): `--resource-dir`, `main.wxs`, `overrides.wxi`, `--temp` và `--verbose`.
-- [Oracle — `jlink` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html): runtime image tùy biến và giới hạn modules.
-- [Oracle — `jdeps` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html): phân tích module dependencies trước khi dựng runtime.
+- [Oracle — JDK 24 Release Notes, JDK-8319457](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): **`jpackage` supports WiX 4 and 5 on Windows**, selects newest detected WiX, converts WiX v3 custom sources to v4 schema.
+- [Oracle — The Arrival of Java 24](https://blogs.oracle.com/java/the-arrival-of-java-24): brief overview of `jpackage` WiX changes in Java 24.
+- [OpenJDK — JEP 392: Packaging Tool](https://openjdk.org/jeps/392): milestone when `jpackage` became an official tool in Java 16.
+- [Oracle — `jpackage` Command, JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jpackage.html): Windows options of the first release supporting WiX 4/5.
+- [Oracle — `jpackage` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): syntax for `--input`, `--main-jar`, `--runtime-image`, `--type`, `--win-console`, and Windows MSI/EXE flags for the LTS baseline.
+- [Oracle — `jpackage` Command, JDK 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jpackage.html): updated CLI docs, `--verbose` logging categories, runtime and platform options on newer JDKs.
+- [Oracle — Packaging Overview, JDK 25](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): Windows formats, WiX requirement, `app-image`, and requirement to build **on the target OS itself**.
+- [Oracle — Packaging Overview, JDK 27](https://docs.oracle.com/en/java/javase/27/jpackage/packaging-overview.html): confirms the app image → MSI/EXE pipeline still applies on current JDKs.
+- [Oracle — Basic Packaging, JDK 25](https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html): app launcher, bundled runtime, per-user/per-machine install paths.
+- [Oracle — Override jpackage Resources, JDK 25](https://docs.oracle.com/en/java/javase/25/jpackage/override-jpackage-resources.html): `--resource-dir`, `main.wxs`, `overrides.wxi`, `--temp`, and `--verbose`.
+- [Oracle — `jlink` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html): custom runtime images and module scoping.
+- [Oracle — `jdeps` Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jdeps.html): analyzing module dependencies before building a runtime.
 
-### WiX Toolset và Windows Installer
+### WiX Toolset and Windows Installer
 
-- [WiX Toolset — Get Started](https://docs.firegiant.com/wix/): cách dùng WiX CLI/SDK và tham chiếu tài liệu.
-- [WiX — Extension and Custom Action Docs](https://docs.firegiant.com/wix/tools/wixext/): cách cài và sử dụng **versioned extensions**, `WixToolset.Util.wixext` và `WixToolset.UI.wixext`.
-- [WiX — `wix.exe` Command Reference](https://docs.firegiant.com/wix/tools/wixexe/): `wix extension add`, `list`, `build` và xác định tool versions.
-- [NuGet — WiX CLI Versions](https://www.nuget.org/packages/wix/): kiểm tra sự tồn tại của **WiX 4.0.6 / 5.0.2** và những phiên bản WiX mới hơn; lý do phải pin version trong CI.
+- [WiX Toolset — Get Started](https://docs.firegiant.com/wix/): using the WiX CLI/SDK and reference docs.
+- [WiX — Extension and Custom Action Docs](https://docs.firegiant.com/wix/tools/wixext/): installing and using **versioned extensions**, `WixToolset.Util.wixext`, and `WixToolset.UI.wixext`.
+- [WiX — `wix.exe` Command Reference](https://docs.firegiant.com/wix/tools/wixexe/): `wix extension add`, `list`, `build`, and checking tool versions.
+- [NuGet — WiX CLI Versions](https://www.nuget.org/packages/wix/): verifying availability of **WiX 4.0.6 / 5.0.2** and newer WiX versions; why versions must be pinned in CI.
 - [Microsoft Learn — Windows Installer](https://learn.microsoft.com/en-us/windows/win32/msi/windows-installer-portal): Windows Installer model, logging, component/upgrade semantics.
-- [Microsoft Learn — `msiexec` command-line options](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/msiexec): `/i`, `/qn`, `/L*v` và troubleshooting logs.
-- [Microsoft Learn — SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool): chữ ký số Windows Authenticode, kiểm tra signer/hash và phát hành.
+- [Microsoft Learn — `msiexec` command-line options](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/msiexec): `/i`, `/qn`, `/L*v`, and troubleshooting logs.
+- [Microsoft Learn — SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool): Windows Authenticode digital signing, signer/hash checks, and publishing.
 
-### Tóm tắt
+### Summary
 
-**Java 24 thêm hỗ trợ WiX 4 và WiX 5 cho `jpackage`**; trên JDK 25 LTS/27, quy trình thực tế vẫn là **build JAR → smoke-test `app-image` → tạo MSI/EXE trên Windows**. WiX 4/5 dùng **`wix.exe` và extension cache**, cần pin phiên bản CLI/extensions; thiếu **Util/UI extensions** có thể gây `WIX0144`/exit 144 dù Java source hoàn toàn đúng. `jpackage` hỗ trợ custom WiX sources và chuyển đổi **v3 → v4**, nhưng phải kiểm thử custom actions và install/upgrade. Trước phát hành, hãy xác minh **version/upgrade UUID, runtime modules, installer logs, cài/gỡ trong Windows VM sạch, code signing, artifact hashes và security/license policy**. Một MSI/EXE được tạo ra chỉ là **đầu ra build**, không phải chứng nhận đã hoạt động, an toàn hoặc sẵn sàng triển khai.
+**Java 24 adds WiX 4 and WiX 5 support to `jpackage`**; on JDK 25 LTS/27, the practical workflow remains **build JAR → smoke-test `app-image` → generate MSI/EXE on Windows**. WiX 4/5 uses **`wix.exe` and an extension cache**, requiring pinned CLI/extension versions; missing **Util/UI extensions** can trigger `WIX0144`/exit 144 even when Java source is completely valid. `jpackage` supports custom WiX sources and **v3 → v4** conversion, yet custom actions and install/upgrade flows must still be tested. Before release, verify **version/upgrade UUID, runtime modules, installer logs, clean Windows VM install/uninstall, code signing, artifact hashes, and security/license policies**. A generated MSI/EXE is only a **build output**, not certification that the package works, is secure, or is ready to deploy.

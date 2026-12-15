@@ -1,79 +1,79 @@
-# Đánh giá lại lựa chọn `synchronized` và `ReentrantLock` theo nhu cầu khóa
+# Re-evaluating `synchronized` and `ReentrantLock` Based on Locking Needs
 
-## 1. Mục tiêu và thay đổi từ Java 24
+## 1. Objective and changes from Java 24
 
-Trong ứng dụng xử lý nhiều yêu cầu, lập trình viên thường phải bảo vệ một đối tượng chia sẻ: số dư tài khoản, hàng đợi công việc, bộ nhớ đệm hoặc một trạng thái được cập nhật đồng thời. Java có hai công cụ quen thuộc:
+In request-handling applications, developers often need to protect a shared object: an account balance, a work queue, a cache, or state updated concurrently. Java provides two familiar tools:
 
-- **`synchronized`**: khóa monitor gắn với một đối tượng; cú pháp gọn, tự giải phóng khóa khi thoát vùng đồng bộ.
-- **`ReentrantLock`**: khóa tường minh thuộc `java.util.concurrent.locks`; hỗ trợ thử khóa không chờ, đợi có thời hạn, đợi có thể hủy qua interrupt, các `Condition` độc lập và tùy chọn fairness.
+- **`synchronized`**: a monitor lock bound to an object; concise syntax, automatically releases the lock upon exiting the synchronized region.
+- **`ReentrantLock`**: an explicit lock in `java.util.concurrent.locks`; supports non-blocking lock attempts, timed waits, interruptible waits, independent `Condition`s, and a fairness option.
 
-Trước Java 24, một lời khuyên phổ biến khi dùng **virtual threads** là thay những vùng `synchronized` có blocking I/O kéo dài bằng `ReentrantLock` để giảm **carrier-thread pinning**. Lời khuyên đó có lý do trong **JDK 21–23**, nhưng cần được cập nhật.
+Before Java 24, a common recommendation when using **virtual threads** was to replace `synchronized` regions containing long blocking I/O with `ReentrantLock` to reduce **carrier-thread pinning**. That advice made sense in **JDK 21–23**, but needs to be updated.
 
-**JEP 491 — Synchronize Virtual Threads without Pinning được tích hợp trong JDK 24.** Kể từ đây, virtual thread có thể sử dụng monitor, chờ lấy monitor và thực hiện các thao tác blocking thông thường khi đang giữ monitor mà không bị pin **chỉ vì `synchronized`**. `Object.wait()` cũng được xử lý để có thể unmount khi chờ. Vì vậy, khi ứng dụng chạy **JDK 24+**, không nên chuyển hàng loạt `synchronized` sang `ReentrantLock` *chỉ để tránh pinning do monitor*.
+**JEP 491 — Synchronize Virtual Threads without Pinning was integrated in JDK 24.** From this point onward, a virtual thread can use monitors, wait to acquire a monitor, and perform ordinary blocking operations while holding a monitor without pinning **solely because of `synchronized`**. `Object.wait()` was also updated so it can unmount while waiting. Therefore, when running on **JDK 24+**, do not bulk-convert `synchronized` to `ReentrantLock` *just to avoid monitor-related pinning*.
 
-| Mốc JDK | Ý nghĩa đối với quyết định khóa |
+| JDK milestone | Meaning for locking decisions |
 | --- | --- |
-| **JDK 21–23** | Virtual threads đã có; monitor khi blocking có thể giữ carrier. Khi không thể nâng JDK, `ReentrantLock` là một phương án giảm pinning trong các điểm thường xuyên blocking. |
-| **JDK 24** | [JEP 491](https://openjdk.org/jeps/491) tích hợp: thay đổi cách HotSpot xử lý monitor trong virtual threads. Có thể chọn `synchronized` hay `ReentrantLock` dựa vào **yêu cầu khóa**, không dựa vào lời khuyên pinning đã lỗi thời. |
-| **JDK 25 LTS, 26–27** | Cải tiến JEP 491 tiếp tục được áp dụng. `ReentrantLock` vẫn có lợi ích riêng, còn `synchronized` vẫn là cách bảo vệ trạng thái hợp lệ và thường đơn giản hơn. |
+| **JDK 21–23** | Virtual threads already exist; monitors during blocking can hold carriers. When unable to upgrade the JDK, `ReentrantLock` is an option to reduce pinning at frequently blocking hotspots. |
+| **JDK 24** | [JEP 491](https://openjdk.org/jeps/491) integrated: changes how HotSpot handles monitors in virtual threads. Choose `synchronized` or `ReentrantLock` based on **locking requirements**, not outdated pinning advice. |
+| **JDK 25 LTS, 26–27** | JEP 491 improvements continue to apply. `ReentrantLock` retains its distinct benefits, while `synchronized` remains a valid way to protect state and is often simpler. |
 
-**Mốc cập nhật: 29/11/2026.** Bài thuộc module `JAVA_VERSION_JAVA24`, song các lựa chọn thực hành hướng đến JDK còn được sử dụng hiện nay, đặc biệt **JDK 25 LTS**. Bản Java 24 là non-LTS nên với triển khai dài hạn cần kiểm tra chính sách hỗ trợ của nhà cung cấp. Đây là **thay đổi triển khai JVM**, không phải một cú pháp Java SE mới hay API preview; **không cần `--enable-preview`** để sử dụng `synchronized`, virtual threads hoặc `ReentrantLock` trên JDK 24+.
+**Update milestone: 29/11/2026.** This lesson belongs to the `JAVA_VERSION_JAVA24` module, though practical choices target JDKs currently in active use, especially **JDK 25 LTS**. Java 24 is a non-LTS release, so for long-term deployments verify vendor support policies. This is a **JVM implementation change**, not new Java SE syntax or a preview API; **no `--enable-preview` is needed** to use `synchronized`, virtual threads, or `ReentrantLock` on JDK 24+.
 
-### Sau bài học, bạn có thể
+### After this lesson, you will be able to
 
-1. Giải thích **monitor contention**, **carrier pinning**, **unmounting** và những gì JEP 491 đã xử lý.
-2. Chọn `synchronized` cho khóa phạm vi ngắn, `ReentrantLock` khi cần timeout/interrupt/fairness/Condition.
-3. Viết mã khóa tường minh có `try/finally`, bảo đảm không bỏ quên `unlock()`.
-4. Tách biệt **pinning** với **lock contention**, **long critical section** và **resource saturation**.
-5. Kiểm thử, quan sát bằng JFR/thread dump và xây dựng kế hoạch nâng cấp mà không phá vỡ tính đúng.
+1. Explain **monitor contention**, **carrier pinning**, **unmounting**, and what JEP 491 addressed.
+2. Choose `synchronized` for short-scoped locks, and `ReentrantLock` when timeouts/interrupts/fairness/`Condition` are needed.
+3. Write explicit locking code with `try/finally`, ensuring `unlock()` is never forgotten.
+4. Separate **pinning** from **lock contention**, **long critical sections**, and **resource saturation**.
+5. Test, observe using JFR/thread dumps, and plan upgrades without breaking correctness.
 
-## 2. Pinning không đồng nghĩa với cạnh tranh khóa
+## 2. Pinning is not synonymous with lock contention
 
-**Virtual thread** là một `Thread` do Java runtime lập lịch. Khi chạy, nó được **mount** lên một platform thread gọi là **carrier**. Trong nhiều thao tác blocking được JDK hỗ trợ, virtual thread có thể **unmount** và giải phóng carrier để chạy virtual thread khác.
+A **virtual thread** is a `Thread` scheduled by the Java runtime. When running, it is **mounted** onto a platform thread called a **carrier**. During many JDK-supported blocking operations, the virtual thread can **unmount** and free the carrier to run another virtual thread.
 
-**Pinning** xảy ra nếu virtual thread phải chặn nhưng không thể unmount, nên carrier vẫn bị giữ. Trên JDK 21–23, virtual thread đang giữ monitor của `synchronized` có thể bị pin khi thực hiện blocking; JDK 24+ giải quyết nguyên nhân này bằng JEP 491. Tuy vậy, pinning vẫn có thể xuất hiện ở tình huống khác, chẳng hạn **native/JNI/foreign calls**, một số đường thực thi trong **class loading/class initialization** hoặc khi stack có native/VM frame không thể unmount. JEP 491 **không cam kết loại bỏ mọi pinning**.
+**Pinning** occurs if a virtual thread must block yet cannot unmount, so the carrier remains held. On JDK 21–23, a virtual thread holding a `synchronized` monitor could pin while blocking; JDK 24+ resolves this cause via JEP 491. However, pinning can still appear in other situations, such as **native/JNI/foreign calls**, certain execution paths in **class loading/class initialization**, or when the stack contains native/VM frames that cannot unmount. JEP 491 **does not promise to eliminate all pinning**.
 
-**Lock contention** lại là việc nhiều thread cạnh tranh **cùng một quyền sở hữu khóa**. Sau JEP 491, virtual thread đợi monitor có thể không chiếm carrier, nhưng vẫn phải **đợi thread giữ monitor nhả khóa**. Vì vậy ứng dụng vẫn có thể chậm nếu một thread giữ khóa quá lâu.
+**Lock contention**, by contrast, is multiple threads competing for **ownership of the same lock**. After JEP 491, a virtual thread waiting on a monitor may not occupy a carrier, yet it still must **wait for the monitor-holding thread to release the lock**. Hence the application can still be slow if one thread holds a lock for too long.
 
 ```mermaid
 flowchart TD
-    A["Virtual thread chuẩn bị chờ"] --> B{"Vì sao phải chờ?"}
-    B -->|"Đợi monitor/ReentrantLock"| C["Contended lock"]
-    C --> D["JDK 24+: có thể unmount<br/>nhưng vẫn đợi khóa"]
-    B -->|"Native/foreign call có frame không unmount"| E["Có thể pin carrier"]
-    B -->|"Blocking I/O do JDK hỗ trợ"| F["Thường có thể unmount"]
-    D --> G["Tối ưu thời gian giữ khóa, thiết kế dữ liệu"]
-    E --> H["Đo JFR, kiểm tra native/class init"]
-    F --> I["Giới hạn tài nguyên bằng cơ chế thích hợp"]
+    A["Virtual thread about to wait"] --> B{"Why must it wait?"}
+    B -->|"Waiting on monitor/ReentrantLock"| C["Contended lock"]
+    C --> D["JDK 24+: can unmount<br/>yet still waits for lock"]
+    B -->|"Native/foreign call with unmountable frame"| E["May pin carrier"]
+    B -->|"JDK-supported blocking I/O"| F["Usually can unmount"]
+    D --> G["Optimize lock hold time, data design"]
+    E --> H["Measure JFR, inspect native/class init"]
+    F --> I["Limit resources via appropriate mechanisms"]
 ```
 
-**Ví dụ:** Một monitor bảo vệ cập nhật counter trong vài nanosecond là rất khác monitor bao quanh việc gọi HTTP mất 500 ms. Trên JDK 24+, HTTP có thể không pin carrier chỉ vì monitor, nhưng yêu cầu khác dùng **cùng monitor** vẫn phải đợi khoảng 500 ms. Thay bằng `ReentrantLock` mà vẫn giữ khóa suốt HTTP call **không loại bỏ tính tuần tự đó**.
+**Example:** A monitor protecting a counter update taking a few nanoseconds is very different from a monitor wrapping a 500 ms HTTP call. On JDK 24+, the HTTP call may not pin the carrier solely due to the monitor, yet other requests using the **same monitor** still have to wait around 500 ms. Replacing it with `ReentrantLock` while still holding the lock across the HTTP call **does not eliminate that serialization**.
 
-## 3. Bảng chọn `synchronized` hay `ReentrantLock`
+## 3. Selection table: `synchronized` vs. `ReentrantLock`
 
-| Nhu cầu | `synchronized` | `ReentrantLock` |
+| Requirement | `synchronized` | `ReentrantLock` |
 | --- | --- | --- |
-| Bảo vệ vài trường/collection và bất biến lớp | **Ưu tiên** khi không cần điều khiển nâng cao | Dùng được nhưng nhiều mã quản lý hơn |
-| Tự nhả khóa khi ra khỏi block/method | **Có**, kể cả khi ném exception | **Không tự nhả**; bắt buộc `unlock()` trong `finally` |
-| Cùng thread vào khóa nhiều lần | **Có** (reentrant) | **Có** (reentrant), theo số lần `lock()`/`unlock()` |
-| Chờ khóa có thể bị interrupt | Lúc **đang chờ vào `synchronized`**: không | `lockInterruptibly()` hỗ trợ |
-| Thử lấy khóa ngay, có nhánh dự phòng | Không có primitive `tryLock` của monitor | `tryLock()` trả về `boolean` |
-| Thời hạn lấy khóa | Không có timed monitor-enter | `tryLock(time, unit)` |
-| Chính sách fairness khi cấp khóa | Không cấu hình được | `new ReentrantLock(true)` ưu tiên thread chờ lâu dưới cạnh tranh, có chi phí |
-| Nhiều hàng đợi điều kiện độc lập | `wait/notify/notifyAll` trên một monitor | `newCondition()` tạo các điều kiện riêng |
-| Ghi nhận queue/owner phục vụ chẩn đoán | Dùng thread dump/JFR monitor events | Có `isLocked()`, `getQueueLength()`, `getHoldCount()`… (chỉ dùng quan sát) |
-| Có thể gây deadlock, contention, critical section dài | **Có** | **Có** |
-| Pinning do monitor trên JDK 24+ | **JEP 491 đã giải quyết** | Không có lợi thế đặc biệt chỉ vì pinning này |
+| Protecting a few fields/collections and class invariants | **Preferred** when advanced controls are unnecessary | Usable, though requires more management code |
+| Automatic lock release when exiting block/method | **Yes**, even when an exception is thrown | **No automatic release**; requires `unlock()` in `finally` |
+| Same thread entering lock multiple times | **Yes** (reentrant) | **Yes** (reentrant), tracked by `lock()`/`unlock()` count |
+| Interruptible lock waiting | While **waiting to enter `synchronized`**: no | `lockInterruptibly()` supports it |
+| Try acquiring immediately with fallback branch | No `tryLock` primitive on monitors | `tryLock()` returns `boolean` |
+| Timed lock acquisition | No timed monitor-enter | `tryLock(time, unit)` |
+| Fairness policy when granting lock | Not configurable | `new ReentrantLock(true)` favors longer-waiting threads under contention, with overhead |
+| Multiple independent condition queues | `wait/notify/notifyAll` on a single monitor | `newCondition()` creates separate conditions |
+| Observing queue/owner for diagnostics | Use thread dumps/JFR monitor events | Has `isLocked()`, `getQueueLength()`, `getHoldCount()`, etc. (for observation only) |
+| Can cause deadlocks, contention, long critical sections | **Yes** | **Yes** |
+| Monitor-related pinning on JDK 24+ | **Solved by JEP 491** | No special advantage solely for this pinning |
 
-**Quy tắc chọn:** Nếu chỉ cần “mỗi lần một thread sửa trạng thái” với phạm vi rõ ràng, **`synchronized` là lựa chọn dễ kiểm tra**. Chỉ thêm `ReentrantLock` khi một nhu cầu cụ thể biện minh cho độ phức tạp bổ sung: timeout, interruptible acquisition, `Condition`, fairness hoặc cách điều phối khóa nâng cao.
+**Selection rule:** If you simply need “one thread modifies state at a time” with a clear scope, **`synchronized` is the easier option to audit**. Only add `ReentrantLock` when a specific requirement justifies the extra complexity: timeouts, interruptible acquisition, `Condition`, fairness, or advanced lock coordination.
 
-Hai kiểu khóa đều bảo đảm **mutual exclusion** và **memory visibility** đúng khi các luồng truy cập cùng dữ liệu theo một giao thức khóa nhất quán. Một hành động unlock/monitor exit *happens-before* lần lock/monitor enter phù hợp sau đó; dùng đúng khóa mới tạo được ý nghĩa đồng bộ.
+Both lock types guarantee proper **mutual exclusion** and **memory visibility** when threads access the same data under a consistent locking protocol. An unlock/monitor exit *happens-before* a subsequent matching lock/monitor enter; using the proper lock is what establishes synchronization meaning.
 
-## 4. Trường hợp cơ bản: giữ `synchronized`, kể cả với virtual threads
+## 4. Baseline case: keep `synchronized`, even with virtual threads
 
-Ví dụ một counter chia sẻ, nhiều virtual threads đồng thời gọi `increment()`. Dùng khóa trên **chính đối tượng counter** với một cặp phương thức `synchronized` là hợp lệ. Không cần thay sang `ReentrantLock` cho JDK 24+.
+Consider a shared counter where many virtual threads concurrently call `increment()`. Locking on the **counter object itself** with a pair of `synchronized` methods is valid. No conversion to `ReentrantLock` is needed for JDK 24+.
 
-Tạo file **`MonitorCounterDemo.java`**:
+Create **`MonitorCounterDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -102,7 +102,7 @@ public class MonitorCounterDemo {
             for (int i = 0; i < 1_000; i++) {
                 jobs.add(executor.submit(counter::increment));
             }
-            // Future.get() vừa đợi hoàn tất, vừa đưa lỗi task ra caller.
+            // Future.get() both waits for completion and surfaces task errors to the caller.
             for (Future<?> job : jobs) {
                 job.get();
             }
@@ -114,23 +114,23 @@ public class MonitorCounterDemo {
 }
 ```
 
-Chạy bằng **JDK 24 hoặc 25+**:
+Run with **JDK 24 or 25+**:
 
 ```bash
 javac --release 24 MonitorCounterDemo.java
 java MonitorCounterDemo
 ```
 
-Kết quả ổn định:
+Consistent output:
 
 ```text
 Expected = 1000
 Actual = 1000
 ```
 
-Lý do: cùng một monitor bảo vệ cả cập nhật và đọc. Lệnh `value++` **không nguyên tử** nếu không có cơ chế đồng bộ; bỏ `synchronized` sẽ tạo data race và kết quả có thể sai, dù virtual threads có số lượng lớn.
+Reason: the same monitor protects both updates and reads. `value++` is **not atomic** without synchronization; removing `synchronized` creates a data race and results can be wrong, regardless of how many virtual threads are used.
 
-**Chú ý:** `synchronized` cho phép đoạn ngắn như ví dụ. Không nên dùng `synchronized(this)` trong một lớp mà bên ngoài có thể khóa cùng object tùy ý nếu điều đó tạo coupling không mong muốn. Với các phương thức nội bộ, một khóa riêng cho trạng thái là lựa chọn khác:
+**Note:** `synchronized` enables concise code like the example. Avoid using `synchronized(this)` in a class where external callers could arbitrarily lock the same object if that creates unwanted coupling. For internal methods, a private lock for the state is another option:
 
 ```java
 final class AccountState {
@@ -154,11 +154,11 @@ final class AccountState {
 }
 ```
 
-`balanceLock` là `private final` để tránh code bên ngoài vô tình dùng cùng monitor. `Math.addExact` phát hiện tràn số `long`; đây là lựa chọn về tính đúng của nghiệp vụ, độc lập với virtual threads.
+`balanceLock` is `private final` so external code cannot accidentally use the same monitor. `Math.addExact` detects `long` overflow; that is a business-correctness choice, independent of virtual threads.
 
-## 5. Khi nào `ReentrantLock` là lựa chọn thực sự cần thiết?
+## 5. When is `ReentrantLock` genuinely necessary?
 
-### 5.1. Mẫu khóa an toàn: `try/finally`
+### 5.1. Safe locking pattern: `try/finally`
 
 ```java
 import java.util.concurrent.locks.ReentrantLock;
@@ -187,13 +187,13 @@ final class LockedCounter {
 }
 ```
 
-`lock.lock()` đứng **trước** `try`: nếu không lấy được khóa và chưa sở hữu nó, code sẽ không đi vào khối `finally` để unlock nhầm. Khi `lock()` thành công, mọi nhánh bình thường/exception trong `try` đều giải phóng khóa tại `finally`.
+`lock.lock()` goes **before** `try`: if acquiring the lock fails and it is not owned, execution will not enter `finally` and mistakenly unlock. Once `lock()` succeeds, all normal/exception paths inside `try` release the lock in `finally`.
 
-**Không trộn** `synchronized(monitorObject)` với `lock.lock()` rồi nghĩ chúng bảo vệ cùng tài nguyên. Đây là **hai cơ chế sở hữu khóa khác nhau**, dù trường `lock` cũng là một Object. Nếu một luồng dùng monitor còn luồng khác chỉ dùng `ReentrantLock` để sửa cùng state, chương trình có thể vẫn data race.
+**Do not mix** `synchronized(monitorObject)` with `lock.lock()` thinking they protect the same resource. They are **two distinct lock ownership mechanisms**, even though the `lock` field is also an Object. If one path uses the monitor while another uses `ReentrantLock` to mutate the same state, the program can still have a data race.
 
-### 5.2. Đợi khóa có timeout
+### 5.2. Waiting for a lock with a timeout
 
-Giả sử hệ thống xử lý giao dịch chỉ muốn **đợi tối đa 200 ms để vào vùng tới hạn**, sau đó trả thông báo bận thay vì chờ vô hạn.
+Suppose a transaction-processing system wants to **wait at most 200 ms to enter a critical section**, then return a busy indication instead of waiting indefinitely.
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -208,7 +208,7 @@ public final class DeadlineAccount {
             throw new IllegalArgumentException("negative amount");
         }
 
-        // Chỉ giới hạn thời gian *chờ lấy khóa*.
+        // Only bounds the time spent *waiting to acquire the lock*.
         if (!lock.tryLock(200, TimeUnit.MILLISECONDS)) {
             return false;
         }
@@ -223,13 +223,13 @@ public final class DeadlineAccount {
 }
 ```
 
-`tryLock(time, unit)` trả `false` khi hết thời gian mà chưa lấy được khóa và có thể ném `InterruptedException` nếu tác vụ bị interrupt. **Timeout này không tự giới hạn thời gian chạy bên trong vùng tới hạn sau khi đã lấy được khóa.** Nếu code bên trong bị treo I/O, bản thân `tryLock(200, ...)` không hủy được I/O.
+`tryLock(time, unit)` returns `false` when the timeout elapses without acquiring the lock and can throw `InterruptedException` if the task is interrupted. **This timeout does not automatically bound execution time inside the critical section once the lock is acquired.** If code inside hangs on I/O, `tryLock(200, ...)` itself cannot cancel that I/O.
 
-Nếu không có yêu cầu “bỏ cuộc sau 200 ms”, dùng `synchronized` thường dễ hiểu hơn.
+If there is no requirement to “give up after 200 ms,” `synchronized` is usually easier to understand.
 
-### 5.3. Cho phép hủy khi đang chờ lấy khóa
+### 5.3. Allowing cancellation while waiting to acquire a lock
 
-`ReentrantLock.lockInterruptibly()` cho phép hủy việc **chờ lấy khóa** theo tín hiệu interrupt:
+`ReentrantLock.lockInterruptibly()` allows cancelling **waiting to acquire the lock** via an interrupt signal:
 
 ```java
 void updateInterruptibly(ReentrantLock lock, Runnable action)
@@ -243,27 +243,27 @@ void updateInterruptibly(ReentrantLock lock, Runnable action)
 }
 ```
 
-Ngược lại, một thread đang bị kẹt khi **chờ vào `synchronized`** không thể khiến việc chờ monitor-enter kết thúc chỉ bằng `Thread.interrupt()`. Chú ý điểm khác biệt: **`Object.wait()` có thể bị interrupt**, nhưng đó là thao tác *chờ điều kiện sau khi đã vào monitor*, khác với chờ **giành quyền vào monitor**.
+Conversely, a thread stuck **waiting to enter `synchronized`** cannot terminate its monitor-enter wait merely via `Thread.interrupt()`. Note the distinction: **`Object.wait()` can be interrupted**, but that is *waiting on a condition after entering the monitor*, unlike waiting to **acquire entry to the monitor**.
 
-Đối với `lock()` thông thường, `ReentrantLock` cũng không cung cấp semantics hủy việc chờ như `lockInterruptibly()`. Hãy chọn đúng phương thức thay vì nghĩ mọi lần sử dụng `ReentrantLock` đều interruptible.
+With plain `lock()`, `ReentrantLock` likewise does not provide cancellation semantics like `lockInterruptibly()`. Choose the right method instead of assuming every `ReentrantLock` usage is interruptible.
 
-### 5.4. Fairness: quyền ưu tiên, không phải cam kết thời gian
+### 5.4. Fairness: priority ordering, not a timing guarantee
 
-`new ReentrantLock(true)` ưu tiên thread đã chờ lâu hơn **khi có cạnh tranh**, nhưng có thể giảm throughput. Nó **không bảo đảm hệ điều hành/JVM lập lịch thread công bằng**, không bảo đảm mọi tác vụ đạt deadline, và không thay thế cơ chế lập lịch hàng đợi nghiệp vụ.
+`new ReentrantLock(true)` favors longer-waiting threads **under contention**, though it can reduce throughput. It **does not guarantee fair OS/JVM thread scheduling**, does not guarantee every task meets its deadline, and does not replace business-level queue scheduling.
 
-Một chi tiết quan trọng: `tryLock()` **không tôn trọng fairness setting** nếu khóa đang trống (có thể “chen hàng”). Ngược lại, `tryLock(0, TimeUnit.SECONDS)` tuân theo chính sách fairness trong phạm vi semantics của timed acquisition và có thể bị interrupt. Chỉ bật fair lock nếu benchmark và tiêu chí sản phẩm cho thấy lợi ích.
+An important detail: `tryLock()` **does not honor the fairness setting** if the lock is currently free (it can “barge”). By contrast, `tryLock(0, TimeUnit.SECONDS)` honors the fairness policy within timed-acquisition semantics and is interruptible. Only enable fair locks if benchmarks and product requirements show a benefit.
 
-### 5.5. Reentrancy: hai công cụ đều hỗ trợ
+### 5.5. Reentrancy: both tools support it
 
-Một thread có thể vào nhiều block `synchronized` trên **cùng monitor**; số lần vào/ra phải cân bằng. `ReentrantLock` cũng có hold count; mỗi lần `lock()` thành công cần một lần `unlock()` tương ứng. `ReentrantLock.getHoldCount()` có thể hỗ trợ chẩn đoán, nhưng không phải cách thiết kế logic nghiệp vụ.
+A thread can enter multiple `synchronized` blocks on the **same monitor**; entry/exit counts must balance. `ReentrantLock` also tracks a hold count; each successful `lock()` needs a matching `unlock()`. `ReentrantLock.getHoldCount()` can assist diagnostics, not business logic design.
 
-**Không** khóa ở một virtual thread rồi yêu cầu virtual thread khác gọi `unlock()`: một `ReentrantLock` thuộc thread giữ khóa, và thread không phải owner sẽ nhận `IllegalMonitorStateException`. Cần chọn thiết kế truyền dữ liệu/queue phù hợp nếu nghiệp vụ muốn “bàn giao” công việc giữa thread.
+**Do not** lock on one virtual thread and ask another virtual thread to call `unlock()`: a `ReentrantLock` belongs to the holding thread, and a non-owner thread receives `IllegalMonitorStateException`. Choose an appropriate data-passing/queue design if work needs to be “handed off” between threads.
 
-## 6. Khi nào cần `Condition` thay cho `wait/notify`?
+## 6. When is `Condition` needed instead of `wait/notify`?
 
-`Object.wait()`/`notifyAll()` vẫn hoạt động và **không lỗi thời**; chúng thuộc mô hình monitor. Trong thiết kế producer/consumer phức tạp, `ReentrantLock` có thể tạo **nhiều `Condition` riêng**, chẳng hạn `notEmpty` và `notFull`. Như vậy thread chờ **còn chỗ** và thread chờ **có dữ liệu** thuộc hai hàng đợi điều kiện khác nhau.
+`Object.wait()`/`notifyAll()` still work and are **not obsolete**; they belong to the monitor model. In complex producer/consumer designs, `ReentrantLock` can create **multiple separate `Condition`s**, such as `notEmpty` and `notFull`. That way, threads waiting for **space** and threads waiting for **data** sit on two distinct condition queues.
 
-Ví dụ bộ đệm cố định với `ReentrantLock` (tạo file **`BoundedBuffer.java`**):
+Fixed-capacity buffer example with `ReentrantLock` (create **`BoundedBuffer.java`**):
 
 ```java
 import java.util.ArrayDeque;
@@ -290,7 +290,7 @@ public final class BoundedBuffer<T> {
         lock.lockInterruptibly();
         try {
             while (items.size() == capacity) {
-                notFull.await();    // nhả lock khi chờ và lấy lại trước khi return
+                notFull.await();    // releases lock while waiting and reacquires before returning
             }
             items.addLast(item);
             notEmpty.signal();
@@ -315,13 +315,13 @@ public final class BoundedBuffer<T> {
 }
 ```
 
-Tại sao dùng `while` thay `if`? `Condition.await()` **có thể thức dậy không vì điều kiện đã thành đúng** (*spurious wakeup*), hoặc một thread khác đã thay đổi buffer sau khi signal. Sau khi lấy lại khóa, luôn kiểm tra lại bất biến “đầy/rỗng”.
+Why use `while` instead of `if`? `Condition.await()` **can wake up without the condition becoming true** (*spurious wakeup*), or another thread may have modified the buffer after `signal`. After reacquiring the lock, always recheck the “full/empty” invariant.
 
-`await()` **nhả lock** trong thời gian chờ, sau đó **lấy lại lock trước khi trở về**. `signal()` chỉ đánh thức waiter; waiter còn phải cạnh tranh để lấy lại khóa. Vì vậy, không gọi `await()`/`signal()` nếu không giữ đúng lock; nó sẽ ném `IllegalMonitorStateException`. Không giả định `signal()` làm thread khác chạy ngay lập tức.
+`await()` **releases the lock** while waiting, then **reacquires the lock before returning**. `signal()` only wakes a waiter; the waiter still must compete to reacquire the lock. Hence, never call `await()`/`signal()` without holding the corresponding lock; it throws `IllegalMonitorStateException`. Do not assume `signal()` makes the other thread run immediately.
 
-Trong ứng dụng thật, nếu chỉ cần hàng đợi thread-safe có giới hạn, **ưu tiên `ArrayBlockingQueue` hoặc `LinkedBlockingQueue` phù hợp** thay vì tự viết `BoundedBuffer`. Mục đích ví dụ là minh họa **lý do thực tế để chọn `ReentrantLock`** chứ không khuyến khích viết lại primitive đồng bộ đã có trong JDK.
+In real applications, if you just need a bounded thread-safe queue, **prefer `ArrayBlockingQueue` or `LinkedBlockingQueue` as appropriate** rather than writing a custom `BoundedBuffer`. The goal of the example is to illustrate a **practical reason to choose `ReentrantLock`**, not to encourage reimplementing synchronization primitives already in the JDK.
 
-### So sánh với `wait/notifyAll`
+### Comparison with `wait/notifyAll`
 
 ```java
 final class MonitorGate {
@@ -329,7 +329,7 @@ final class MonitorGate {
 
     synchronized void awaitOpen() throws InterruptedException {
         while (!open) {
-            wait(); // nhả monitor và đợi điều kiện
+            wait(); // releases monitor and waits for condition
         }
     }
 
@@ -340,13 +340,13 @@ final class MonitorGate {
 }
 ```
 
-Mẫu này vẫn hợp lệ trên JDK 24+; JEP 491 xử lý tình trạng pinning liên quan monitor. Nếu chỉ có một điều kiện đơn giản, `synchronized` + `wait/notifyAll` có thể đủ. Khi có nhiều điều kiện độc lập hoặc cần timeout/interruptible acquisition, `ReentrantLock` + `Condition` thường diễn đạt ý định rõ hơn.
+This pattern remains valid on JDK 24+; JEP 491 addresses monitor-related pinning. If there is only a single simple condition, `synchronized` + `wait/notifyAll` may suffice. When there are multiple independent conditions or timeouts/interruptible acquisition are needed, `ReentrantLock` + `Condition` usually expresses intent more clearly.
 
-## 7. Lựa chọn khóa không thay thế thiết kế vùng tới hạn
+## 7. Lock choice does not replace critical section design
 
-Một lock bảo vệ **bất biến của shared state**, chứ không phải công cụ tăng tốc I/O. Trên virtual threads, lỗi hiệu năng điển hình là giữ **một khóa toàn cục suốt một thao tác chậm**.
+A lock protects **invariants of shared state**, not a tool to speed up I/O. With virtual threads, a classic performance mistake is holding **a single global lock across a slow operation**.
 
-### 7.1. Mã đúng về mutual exclusion nhưng tạo hàng đợi không cần thiết
+### 7.1. Correct for mutual exclusion yet creates unnecessary queuing
 
 ```java
 final class Catalog {
@@ -354,27 +354,27 @@ final class Catalog {
 
     void updateAndCallRemote() {
         synchronized (lock) {
-            // Cập nhật trạng thái dùng chung...
-            // Sau đó gọi HTTP/JDBC 500 ms khi vẫn giữ lock.
+            // Update shared state...
+            // Then make a 500 ms HTTP/JDBC call while still holding the lock.
         }
     }
 }
 ```
 
-Trên JDK 24+, virtual thread có thể unmount khi I/O mà không bị pin vì `synchronized`. Tuy nhiên, **mọi thread cần cùng `lock` đều phải chờ**. Thay đoạn trên bằng `ReentrantLock` mà giữ nguyên toàn bộ critical section **không xóa chờ đợi đó**.
+On JDK 24+, virtual threads can unmount during I/O without pinning from `synchronized`. However, **every thread needing the same `lock` must wait**. Replacing the snippet above with `ReentrantLock` while keeping the entire critical section unchanged **does not remove that wait**.
 
-Nếu có thể, tách công việc như sau:
+If possible, split the work as follows:
 
-1. Dưới khóa, đọc/cập nhật các trường cần bất biến và **tạo snapshot** dữ liệu để gửi ra ngoài.
-2. Nhả khóa.
-3. Thực hiện HTTP/JDBC với snapshot.
-4. Nếu kết quả remote cần áp dụng trở lại trạng thái, vào khóa lần nữa và **kiểm tra lại version/bất biến**. Không coi hai critical sections là một transaction nguyên tử.
+1. Under the lock, read/update fields requiring invariants and **create a snapshot** of data to send externally.
+2. Release the lock.
+3. Perform HTTP/JDBC with the snapshot.
+4. If the remote result must be applied back to state, re-enter the lock and **recheck version/invariants**. Do not treat two critical sections as one atomic transaction.
 
-Đây là lựa chọn kiến trúc cần xét semantics: nếu remote call và cập nhật state phải nguyên tử với nhau, chỉ tách khóa mà không có giao thức nhất quán sẽ tạo race. Với những yêu cầu như vậy, cân nhắc optimistic versioning, transaction hoặc thiết kế actor/queue.
+This is an architectural choice requiring semantics review: if the remote call and state update must be atomic together, merely splitting locks without a consistency protocol introduces races. For such requirements, consider optimistic versioning, transactions, or an actor/queue design.
 
-### 7.2. Giới hạn kết nối, không dùng khóa bảo vệ một tài nguyên trừu tượng
+### 7.2. Limiting connections: do not use a lock to protect an abstract resource
 
-Một **Semaphore** phù hợp khi muốn cho phép **tối đa N thao tác đồng thời** đến API ngoài. Một `ReentrantLock` chỉ cho phép **một owner** tại một thời điểm và không phải công cụ biểu diễn “tối đa 10 request”:
+A **Semaphore** is appropriate when allowing **at most N concurrent operations** to an external API. A `ReentrantLock` allows only **one owner** at a time and is not a tool for expressing “at most 10 requests”:
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -385,7 +385,7 @@ final class RemoteQuota {
     void callRemote() throws InterruptedException {
         slots.acquire();
         try {
-            // Gọi dịch vụ ngoài (có thể blocking).
+            // Call external service (may block).
         } finally {
             slots.release();
         }
@@ -393,139 +393,138 @@ final class RemoteQuota {
 }
 ```
 
-Ví dụ trên giới hạn tối đa 10 tác vụ trong vùng được bảo vệ. Nếu đã có connection pool giới hạn 10 connections, nó có thể tự giới hạn mức đồng thời; không nên chồng nhiều semaphore khi không có mục tiêu riêng.
+The example limits at most 10 tasks inside the protected region. If a connection pool already limits to 10 connections, it enforces concurrency itself; avoid stacking redundant semaphores without a specific goal.
 
-Tương tự, **không pool virtual threads** để giới hạn concurrency. Dùng một virtual thread theo tác vụ, và giới hạn đúng nguồn lực khan hiếm bằng semaphore/connection pool/backpressure.
+Similarly, **do not pool virtual threads** to limit concurrency. Use one virtual thread per task, and bound scarce resources using semaphores/connection pools/backpressure.
 
-## 8. Những lỗi cần tránh khi chuyển giữa hai kiểu khóa
+## 8. Mistakes to avoid when converting between lock types
 
-| Cách viết/suy nghĩ sai | Hệ quả | Cách sửa |
+| Wrong coding/thinking pattern | Consequence | Fix |
 | --- | --- | --- |
-| “JDK 24+ vẫn phải thay mọi `synchronized` bằng `ReentrantLock` để tránh pinning.” | Thừa refactor, tăng nguy cơ thiếu `unlock`; bỏ qua JEP 491. | Giữ `synchronized` khi đáp ứng nhu cầu; đo đạc trước khi thay đổi. |
-| Gọi `lock.lock()` nhưng không có `finally` | Khi ném exception, khóa có thể bị giữ mãi, dẫn tới treo. | `lock(); try { ... } finally { unlock(); }`. |
-| `unlock()` khi `tryLock()` trả `false` | Không sở hữu khóa, có thể nhận `IllegalMonitorStateException`. | Chỉ unlock khi đã lấy khóa thành công. |
-| Coi `tryLock(timeout)` là timeout của **toàn bộ** thao tác | Code trong critical section vẫn có thể chạy quá thời hạn. | Đặt deadline riêng cho I/O/operation và quy định hủy rõ ràng. |
-| Coi `lock()` và `lockInterruptibly()` giống nhau | Hệ thống cần hủy task khi chờ khóa nhưng không thể xử lý interrupt đúng. | Chọn phương thức khóa theo hợp đồng hủy. |
-| Chuyển một method sang `ReentrantLock` nhưng method khác vẫn `synchronized` trên object khác | Các đường ghi/đọc cùng shared state không còn đồng bộ với nhau. | Quy định một giao thức khóa nhất quán cho từng bất biến. |
-| Dùng `synchronized(this)` ở class public mà client cũng có thể khóa object | Tạo coupling hoặc deadlock khó giải thích. | Cân nhắc `private final Object lock` nếu chỉ bảo vệ trạng thái nội bộ. |
-| Dùng `if` trước `Condition.await()` | Thức dậy giả hoặc race khiến buffer bị đọc/ghi sai. | Luôn dùng `while (predicate-not-satisfied) await()`. |
-| Bật fair lock mặc định “để chắc chắn nhanh hơn” | Fair lock có thể giảm throughput rõ rệt. | Đo theo latency, starvation và nhu cầu nghiệp vụ. |
-| Đọc `getQueueLength()` rồi đưa ra quyết định khóa cần tuyệt đối chính xác | Kết quả chỉ là ước lượng, thay đổi ngay sau khi đọc. | Dùng để quan sát, không thay `tryLock` hoặc condition predicate. |
-| Cố khắc phục deadlock bằng đổi `synchronized` sang `ReentrantLock` | Deadlock vẫn có nếu thứ tự nắm giữ khóa tạo vòng chờ. | Giữ thứ tự lấy khóa nhất quán; timeout có thể hỗ trợ hồi phục nhưng không thay thiết kế. |
-| Cho rằng JEP 491 loại bỏ mọi pinning | Pinning còn qua native/foreign calls, một số class initialization. | Theo dõi JFR `jdk.VirtualThreadPinned` trên runtime đích. |
+| “JDK 24+ still requires replacing all `synchronized` with `ReentrantLock` to avoid pinning.” | Unnecessary refactoring, higher risk of missing `unlock`; ignores JEP 491. | Keep `synchronized` when it fits needs; measure before changing. |
+| Calling `lock.lock()` without `finally` | When an exception is thrown, the lock stays held forever, causing hangs. | `lock(); try { ... } finally { unlock(); }`. |
+| Calling `unlock()` when `tryLock()` returned `false` | Not owning the lock; may throw `IllegalMonitorStateException`. | Only unlock when lock acquisition succeeded. |
+| Treating `tryLock(timeout)` as timeout for the **entire** operation | Code inside the critical section can still overrun the deadline. | Set separate deadlines for I/O/operations and explicit cancellation rules. |
+| Treating `lock()` and `lockInterruptibly()` as identical | Systems needing task cancellation while waiting for locks cannot handle interrupts properly. | Choose lock method matching cancellation contract. |
+| Converting one method to `ReentrantLock` while another stays `synchronized` on another object | Read/write paths for the same shared state are no longer synchronized with each other. | Establish one consistent locking protocol per invariant. |
+| Using `synchronized(this)` in a public class where clients can also lock the object | Creates coupling or hard-to-explain deadlocks. | Consider `private final Object lock` if only protecting internal state. |
+| Using `if` before `Condition.await()` | Spurious wakeups or races cause wrong buffer reads/writes. | Always use `while (predicate-not-satisfied) await()`. |
+| Enabling fair locks by default “to be faster for sure” | Fair locks can significantly lower throughput. | Measure latency, starvation, and business needs. |
+| Reading `getQueueLength()` to make exact locking decisions | Result is only an estimate, changing immediately after reading. | Use for observation only, not instead of `tryLock` or condition predicates. |
+| Trying to fix a deadlock by changing `synchronized` to `ReentrantLock` | Deadlock still occurs if lock acquisition order forms a cycle. | Maintain consistent lock ordering; timeouts can aid recovery but do not replace design. |
+| Assuming JEP 491 eliminates all pinning | Pinning remains via native/foreign calls and certain class initializations. | Monitor JFR `jdk.VirtualThreadPinned` on the target runtime. |
 
-### Tính đúng quan trọng hơn chỉ số benchmark
+### Correctness matters more than benchmark numbers
 
-Trong quá trình chuyển mã từ monitor sang explicit lock, hãy giữ nguyên:
+When converting code from monitors to explicit locks, preserve:
 
-- **Lock scope**: mọi đường đọc/ghi bất biến phải đi qua cùng cơ chế.
-- **Exception safety**: khóa luôn được nhả đúng số lần.
-- **Memory visibility**: không đọc dữ liệu chia sẻ từ đường không có đồng bộ.
-- **Interrupt policy**: khi có `InterruptedException`, propagate hoặc xử lý theo giao thức ứng dụng, không nuốt bỏ tín hiệu hủy.
-- **Ordering/conditions**: nếu dùng `Condition`, điều kiện chờ phải được kiểm tra dưới khóa và trong vòng lặp.
-- **Ownership**: không chuyển chủ sở hữu `ReentrantLock` giữa các thread.
+- **Lock scope**: all paths reading/writing an invariant must go through the same mechanism.
+- **Exception safety**: the lock is always released the exact number of times acquired.
+- **Memory visibility**: never read shared data from an unsynchronized path.
+- **Interrupt policy**: when `InterruptedException` occurs, propagate or handle per application protocol; never swallow cancellation signals.
+- **Ordering/conditions**: when using `Condition`, wait conditions must be checked under the lock in a loop.
+- **Ownership**: never transfer `ReentrantLock` ownership across threads.
 
-## 9. Đo pinning, contention và hiệu năng trên JDK hiện hành
+## 9. Measuring pinning, contention, and performance on current JDKs
 
-Không thể kết luận một lock tốt hơn qua vài lần chạy demo hoặc thời gian `System.nanoTime()` trong main method. Benchmark khóa cần có mức contention, số thread, tần suất I/O và cách tạo tải phù hợp. Trên virtual threads, nên đo **throughput**, **p95/p99 latency**, thời gian chờ khóa, CPU, số carrier threads, bộ nhớ, số virtual threads hoạt động và giới hạn tài nguyên phía downstream.
+You cannot conclude one lock is better from a few demo runs or `System.nanoTime()` timings in a main method. Lock benchmarks require representative contention levels, thread counts, I/O frequencies, and load generation. With virtual threads, measure **throughput**, **p95/p99 latency**, lock wait times, CPU, carrier thread counts, memory, active virtual thread counts, and downstream resource limits.
 
-### 9.1. JFR cho pinning còn lại
+### 9.1. JFR for remaining pinning
 
-Trên JDK 24+ có thể khởi động JFR:
+On JDK 24+, start JFR with:
 
 ```bash
 java -XX:StartFlightRecording=filename=locks.jfr,dumponexit=true MyApplication
 ```
 
-Sau khi ứng dụng kết thúc:
+After the application exits:
 
 ```bash
 jfr print --events jdk.VirtualThreadPinned locks.jfr
 ```
 
-Sự kiện `jdk.VirtualThreadPinned` dùng để nhận diện các tình huống virtual thread **thật sự pin carrier**; theo tài liệu Oracle, ngưỡng mặc định của event là **20 ms**. Có thể cấu hình event/threshold trong JFR để phù hợp workload. **Không thấy event không đủ chứng minh hoàn toàn không có contention**, vì monitor/lock queue là một vấn đề khác, và pinning ngắn hơn ngưỡng có thể không được ghi.
+The `jdk.VirtualThreadPinned` event identifies situations where virtual threads **actually pin carriers**; per Oracle documentation, the default event threshold is **20 ms**. Event/threshold settings can be configured in JFR to match the workload. **Seeing no events does not prove zero contention**, because monitor/lock queuing is a separate issue, and pinning shorter than the threshold may go unrecorded.
 
-Ngoài ra, xem `jdk.JavaMonitorEnter`, `jdk.ThreadPark` hoặc thread dumps khi cần phân tích lock contention. Có thể tạo dump dạng text hoặc JSON qua:
+In addition, check `jdk.JavaMonitorEnter`, `jdk.ThreadPark`, or thread dumps when analyzing lock contention. Text or JSON dumps can be generated via:
 
 ```bash
 jcmd <PID> Thread.dump_to_file -format=json threads.json
 ```
 
-Thay `<PID>` bằng process ID thực tế. Khi phân tích nhiều virtual threads, công cụ như **Java Mission Control** giúp lọc event, thời gian chờ và stack traces; cấu hình JFR cụ thể cần phù hợp khối lượng dữ liệu thu thập.
+Replace `<PID>` with the actual process ID. When analyzing many virtual threads, tools such as **Java Mission Control** help filter events, wait times, and stack traces; specific JFR settings should fit the collected data volume.
 
-**Đừng áp dụng máy móc `-Djdk.tracePinnedThreads=full` từ các hướng dẫn JDK 21 cũ:** thuộc tính đó thuộc chẩn đoán trước JEP 491 và đã bị loại bỏ trong JDK 24+. Trên JDK hiện hành hãy dùng **JFR** và thread dump.
+**Do not mechanically apply `-Djdk.tracePinnedThreads=full` from older JDK 21 guides:** that property belonged to pre-JEP 491 diagnostics and was removed in JDK 24+. On current JDKs, use **JFR** and thread dumps.
 
-### 9.2. Checklist đo có ý nghĩa
+### 9.2. Meaningful measurement checklist
 
-| Câu hỏi | Phép đo hoặc test cần có |
+| Question | Measurement or test needed |
 | --- | --- |
-| Monitor thực sự gây contention không? | So sánh thời gian chờ monitor và latency ở tải thấp/trung bình/cao; JFR monitor events. |
-| Carrier có bị pin không? | JFR `jdk.VirtualThreadPinned`, lý do pinning, stack có native/class init hay không. |
-| Có ích khi đổi sang `ReentrantLock` không? | Benchmark **cùng critical section/cùng tải**, xét throughput và latency; ghi nhận thêm chi phí vận hành. |
-| Hệ thống thực sự cần timeout không? | Test nhiều thread giữ khóa, `tryLock` hết thời gian, khi task bị interrupt. |
-| Fair lock có giảm tail latency hay starvation không? | Kiểm tra phân phối thời gian chờ dưới contention, cùng thông lượng tổng. |
-| Có giới hạn tài nguyên không? | Theo dõi connection pool, socket/file descriptors, request concurrency, downstream queue. |
-| Đường lỗi có nhả khóa không? | Test ném exception trong critical section, hủy task, timeout, wakeup giả của condition. |
+| Is the monitor actually causing contention? | Compare monitor wait times and latency at low/medium/high load; JFR monitor events. |
+| Is the carrier being pinned? | JFR `jdk.VirtualThreadPinned`, pinning reason, whether stack has native/class init. |
+| Is switching to `ReentrantLock` beneficial? | Benchmark **same critical section/same load**, checking throughput and latency; note operational cost as well. |
+| Does the system genuinely need timeouts? | Test multiple threads holding lock, `tryLock` timing out, and task interruption. |
+| Does a fair lock reduce tail latency or starvation? | Inspect wait-time distribution under contention alongside overall throughput. |
+| Are there resource limits? | Monitor connection pools, socket/file descriptors, request concurrency, downstream queues. |
+| Do error paths release the lock? | Test throwing exceptions inside critical sections, task cancellation, timeouts, spurious condition wakeups. |
 
-### 9.3. Thí nghiệm so sánh hai kiểu khóa
+### 9.3. Experiment comparing both lock types
 
-Để tránh đưa benchmark nhiễu vào kết luận, hãy tạo hai implementation cùng hợp đồng:
+To avoid noisy benchmarks misleading conclusions, build two implementations with the same contract:
 
-1. `CounterSync` dùng `synchronized` để bảo vệ `increment` và `current`.
-2. `CounterLock` dùng `ReentrantLock`, với `try/finally`.
-3. Dùng cùng dữ liệu, số lượng virtual threads và số lần cập nhật; chạy khởi động JVM/warmup hợp lý rồi đo nhiều vòng độc lập.
-4. Chạy trên đúng JDK/CPU/GC sẽ triển khai, lưu lại cấu hình và phân phối kết quả; không kết luận từ chênh lệch vài phần trăm trong một lần đo.
-5. Thêm kịch bản I/O chậm **bên ngoài** và **bên trong** critical section để phân biệt pinning với lock contention. Không suy diễn rằng “không pin” nghĩa là “không chờ”.
+1. `CounterSync` using `synchronized` to protect `increment` and `current`.
+2. `CounterLock` using `ReentrantLock` with `try/finally`.
+3. Use identical data, virtual thread counts, and update counts; perform appropriate JVM warmup then measure multiple independent rounds.
+4. Run on the exact deployment JDK/CPU/GC, save configuration and result distributions; do not draw conclusions from a few percent difference in a single run.
+5. Add slow I/O scenarios **outside** and **inside** the critical section to distinguish pinning from lock contention. Do not equate “no pinning” with “no waiting.”
 
-Khi cần benchmark mức micro, dùng **JMH** và thiết lập trạng thái chia sẻ đúng. Đối với ứng dụng thật, load test end-to-end đáng tin cậy hơn khi quyết định bảo vệ API và dữ liệu.
+For microbenchmarking, use **JMH** and configure shared state properly. For real applications, end-to-end load tests are more reliable when making API and data-protection decisions.
 
-## 10. Quyết định nâng cấp từ JDK 21 lên JDK 25 LTS
+## 10. Upgrade decisions from JDK 21 to JDK 25 LTS
 
-Giả sử một dịch vụ đang chạy **JDK 21**, dùng virtual threads cho thao tác JDBC/HTTP, và đội ngũ trước đây đã chuyển nhiều block `synchronized` sang `ReentrantLock` để tránh carrier pinning. Nếu nâng runtime lên **JDK 25 LTS**, nên đánh giá lại từng vị trí:
+Suppose a service currently runs on **JDK 21**, uses virtual threads for JDBC/HTTP operations, and the team previously converted many `synchronized` blocks to `ReentrantLock` to avoid carrier pinning. When upgrading the runtime to **JDK 25 LTS**, re-evaluate each site:
 
-| Hiện trạng | Khuyến nghị sau khi nâng JDK |
+| Current state | Recommendation after JDK upgrade |
 | --- | --- |
-| Một monitor đơn giản bảo vệ state, critical section ngắn | **Giữ `synchronized`**; JEP 491 đã giải quyết pinning do monitor. |
-| ReentrantLock chỉ được dùng vì tài liệu JDK 21 khuyên tránh monitor | **Có thể cân nhắc** quay về `synchronized` nếu giảm được code và không thay semantics; không bắt buộc refactor ngược khi code đã ổn định. |
-| ReentrantLock dùng `tryLock` có timeout, `lockInterruptibly` hoặc nhiều `Condition` | **Giữ ReentrantLock** vì đó là yêu cầu riêng, vẫn đúng trên JDK mới. |
-| ReentrantLock fairness bật vì SLA công bằng | **Giữ nếu có bằng chứng cần fairness**, đo throughput và đuôi latency. |
-| Thread bị pin trong JNI/FFM hoặc class initialization | JEP 491 **không giải quyết tất cả**; kiểm tra stack trace/JFR và cấu trúc call path. |
-| Nhiều request vẫn phải đợi một lock lớn bọc quanh remote call | Xem lại critical section, ranh giới transaction và concurrency design; chỉ nâng JDK không loại bỏ hàng đợi chờ khóa. |
+| Simple monitor protecting state, short critical section | **Keep `synchronized`**; JEP 491 resolved monitor-related pinning. |
+| ReentrantLock used solely because JDK 21 docs advised avoiding monitors | **May consider** returning to `synchronized` if it reduces code without altering semantics; not mandatory to revert stable code. |
+| ReentrantLock using timed `tryLock`, `lockInterruptibly`, or multiple `Condition`s | **Keep ReentrantLock** because those are specific requirements, still valid on newer JDKs. |
+| ReentrantLock fairness enabled for fairness SLAs | **Keep if fairness is evidenced as needed**, measuring throughput and tail latency. |
+| Threads pinning in JNI/FFM or class initialization | JEP 491 **does not solve all cases**; inspect stack traces/JFR and call path structure. |
+| Many requests still wait on a large lock wrapping a remote call | Review critical section, transaction boundaries, and concurrency design; upgrading JDK alone does not remove lock queues. |
 
-Một kế hoạch thay đổi phù hợp:
+An appropriate change plan:
 
-1. **Lưu baseline**: JDK/vendor, flags, tốc độ xử lý, lỗi pinning và p95/p99 latency trước nâng cấp.
-2. **Nâng runtime và dependencies**, chạy unit/integration/load tests. Đảm bảo ứng dụng/JDBC/HTTP client đã hỗ trợ JDK đích.
-3. **Phân tích JFR và thread dump** sau nâng cấp. Xác định pinning còn lại là native/class init hay contention.
-4. **Giữ nguyên loại khóa nếu không có nhu cầu thay**, để giới hạn phạm vi thay đổi. Nếu muốn giản lược ReentrantLock, chứng minh code không dựa vào timed/interrupt/fairness/Condition.
-5. **Điều chỉnh giới hạn tài nguyên** bằng connection pools và semaphore nơi thích hợp; không pool virtual threads.
-6. **Bảo vệ tính đúng** bằng kiểm thử race, deadlock, exception release, interrupt, timeout, condition predicates và rollback ở tầng nghiệp vụ.
+1. **Save baseline**: JDK/vendor, flags, throughput, pinning errors, and p95/p99 latency before upgrading.
+2. **Upgrade runtime and dependencies**, run unit/integration/load tests. Ensure application/JDBC/HTTP clients support the target JDK.
+3. **Analyze JFR and thread dumps** after upgrading. Determine whether remaining pinning is native/class init or contention.
+4. **Keep existing lock types if there is no need to change**, limiting change scope. If simplifying ReentrantLock, verify code does not rely on timed/interrupt/fairness/Condition behavior.
+5. **Tune resource limits** with connection pools and semaphores where appropriate; do not pool virtual threads.
+6. **Protect correctness** with tests for races, deadlocks, exception release, interrupts, timeouts, condition predicates, and business-layer rollbacks.
 
-JEP 491 là một **cải tiến runtime có giá trị**: nó làm cho thiết kế dùng `synchronized` và virtual threads dễ triển khai hơn mà không cần viết lại mọi vùng đồng bộ.
+JEP 491 is a **valuable runtime improvement**: it makes designs using `synchronized` and virtual threads easier to deploy without rewriting every synchronized region.
 
-## 11. Bài tập và câu hỏi tự đánh giá
+## 11. Exercises and self-assessment questions
 
-1. Chạy `MonitorCounterDemo` với 1.000 và 20.000 tasks. Giải thích vì sao tất cả kết quả vẫn chính xác nhưng throughput có thể đổi theo contention.
-2. Viết lại `MonitorCounterDemo.Counter` thành `ReentrantLock`. Bảo đảm tất cả đường cập nhật/đọc dùng cùng khóa và luôn `unlock()` trong `finally`.
-3. Tạo hai virtual threads, một thread giữ khóa 1 giây, thread kia gọi `tryLock(100, TimeUnit.MILLISECONDS)`. Xác minh thread sau có thể từ bỏ, nhưng không kết luận rằng thread đầu bị timeout.
-4. Tạo một task chờ `lockInterruptibly()` rồi interrupt task đó; so sánh hành vi với thread đang chờ vào `synchronized`.
-5. Đọc `BoundedBuffer` và giải thích vì sao có hai `Condition`, tại sao dùng `while`, và vì sao `signal()` không có nghĩa thread được đánh thức đã chạy xong.
-6. Giả sử một REST endpoint bọc HTTP call trong `synchronized`. Phân tích ba vấn đề độc lập: carrier pinning trên JDK 21, carrier pinning trên JDK 25 và contention dù không pin.
-7. So sánh `ReentrantLock(true)` với `ReentrantLock()` trong test contention có nhiều virtual threads, báo cả throughput lẫn phân phối thời gian chờ; không coi “fair” là “nhanh”.
-8. Ghi JFR với `jdk.VirtualThreadPinned` trên JDK 25/27. Thử đường native/foreign có blocking (nếu môi trường có) và so với đoạn `synchronized` có `Thread.sleep`; giải thích giới hạn của cách quan sát.
-9. Đọc một tài liệu cũ khuyên thay toàn bộ `synchronized` bằng `ReentrantLock`; viết lại khuyến nghị phù hợp với JEP 491 và nhu cầu khóa thực tế.
+1. Run `MonitorCounterDemo` with 1,000 and 20,000 tasks. Explain why all results remain accurate while throughput may vary with contention.
+2. Rewrite `MonitorCounterDemo.Counter` using `ReentrantLock`. Ensure all update/read paths use the same lock and always `unlock()` in `finally`.
+3. Create two virtual threads: one holding a lock for 1 second, the other calling `tryLock(100, TimeUnit.MILLISECONDS)`. Verify the second can give up, without concluding the first thread timed out.
+4. Create a task waiting on `lockInterruptibly()` and interrupt it; compare its behavior with a thread waiting to enter `synchronized`.
+5. Read `BoundedBuffer` and explain why there are two `Condition`s, why `while` is used, and why `signal()` does not mean the woken thread has finished running.
+6. Suppose a REST endpoint wraps an HTTP call in `synchronized`. Analyze three independent issues: carrier pinning on JDK 21, carrier pinning on JDK 25, and contention even without pinning.
+7. Compare `ReentrantLock(true)` with `ReentrantLock()` in a high-virtual-thread contention test, reporting both throughput and wait-time distribution; do not equate “fair” with “fast.”
+8. Record JFR with `jdk.VirtualThreadPinned` on JDK 25/27. Test a blocking native/foreign path (if environment permits) and compare with `synchronized` containing `Thread.sleep`; explain the limits of observation.
+9. Read an older article advising replacing all `synchronized` with `ReentrantLock`; rewrite the recommendation to align with JEP 491 and actual locking needs.
 
-## 12. Tài liệu chính thức và kết luận
+## 12. Official documentation and conclusion
 
-- [OpenJDK JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): thay đổi của JDK 24, nguyên nhân pinning trước đây và lý do không còn cần đổi từ `synchronized` sang `ReentrantLock` chỉ để tránh pinning.
-- [OpenJDK JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): nguồn gốc API virtual threads và mô hình thread-per-task.
-- [Oracle JDK 24 — Virtual Threads](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html): carrier, pinning, `Executors.newVirtualThreadPerTaskExecutor`, JFR.
-- [Oracle JDK 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): hướng dẫn áp dụng hiện hành, virtual-thread scheduler, `jdk.VirtualThreadPinned`, không pool virtual threads, giới hạn tài nguyên.
-- [Oracle JDK 27 — ReentrantLock API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): `tryLock`, `lockInterruptibly`, fairness, conditions và nguyên tắc `try/finally`.
-- [Oracle JDK 27 — Lock API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/Lock.html): semantics của các phương thức lock, timed/interruptible acquisition.
-- [Oracle JDK 27 — Condition API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/Condition.html): `await`, `signal`, spurious wakeups và điều kiện ownership.
-- [Java Language Specification — `17 Threads and Locks](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html): quy tắc monitor, synchronization order và happens-before.
-- [Oracle JDK 27 — Object API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html): hợp đồng `wait`, `notify` và `notifyAll`.
+- [OpenJDK JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): JDK 24 changes, previous pinning causes, and why changing `synchronized` to `ReentrantLock` solely to avoid pinning is no longer needed.
+- [OpenJDK JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): origin of the virtual threads API and thread-per-task model.
+- [Oracle JDK 24 — Virtual Threads](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html): carriers, pinning, `Executors.newVirtualThreadPerTaskExecutor`, JFR.
+- [Oracle JDK 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): current adoption guidance, virtual-thread scheduler, `jdk.VirtualThreadPinned`, not pooling virtual threads, resource limits.
+- [Oracle JDK 27 — ReentrantLock API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/ReentrantLock.html): `tryLock`, `lockInterruptibly`, fairness, conditions, and `try/finally` rules.
+- [Oracle JDK 27 — Lock API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/Lock.html): semantics of lock methods, timed/interruptible acquisition.
+- [Oracle JDK 27 — Condition API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/locks/Condition.html): `await`, `signal`, spurious wakeups, and ownership conditions.
+- [Java Language Specification — `17 Threads and Locks`](https://docs.oracle.com/javase/specs/jls/se25/html/jls-17.html): monitor rules, synchronization order, and happens-before.
+- [Oracle JDK 27 — Object API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Object.html): `wait`, `notify`, and `notifyAll` contracts.
 
-**Ghi nhớ:** Trên **JDK 24+**, `synchronized` **không còn pin virtual thread chỉ vì giữ hoặc chờ monitor** nhờ JEP 491. Vì vậy, hãy chọn `synchronized` cho mutual exclusion đơn giản và tự giải phóng khóa; chọn `ReentrantLock` khi thực sự cần `tryLock`, timeout, interruptible acquisition, fairness hay nhiều `Condition`. Dù dùng khóa nào, các vấn đề **contention, critical section quá dài, deadlock, pinning qua native code và giới hạn downstream** vẫn phải được thiết kế và đo đạc riêng.
-
+**Takeaway:** On **JDK 24+**, `synchronized` **no longer pins virtual threads solely due to holding or waiting on a monitor**, thanks to JEP 491. Therefore, choose `synchronized` for simple mutual exclusion and automatic lock release; choose `ReentrantLock` when you genuinely need `tryLock`, timeouts, interruptible acquisition, fairness, or multiple `Condition`s. Regardless of which lock you use, **contention, overly long critical sections, deadlocks, native-code pinning, and downstream limits** must still be designed for and measured separately.

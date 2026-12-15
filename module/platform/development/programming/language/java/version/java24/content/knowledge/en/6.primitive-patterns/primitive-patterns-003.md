@@ -1,110 +1,110 @@
-# Kiểm tra chuyển đổi chính xác bằng `instanceof` trên giá trị nguyên thủy
+# Checking exact conversions with `instanceof` on primitive values
 
-## 1. Mục tiêu và bối cảnh Java 24
+## 1. Goal and Java 24 context
 
-Trong Java, phép ép kiểu như `(byte) number` hoặc `(int) amount` có thể chuyển một giá trị nguyên thủy (*primitive*) sang kiểu khác mà **không báo lỗi ngay cả khi dữ liệu bị mất**. Chẳng hạn, `(byte) 1000` cho `-24`; `(int) 12.75` cho `12`. Những chuyển đổi này có thể khiến dữ liệu nhận từ API, file, hệ thống đo lường hoặc giao thức nhị phân bị sai âm thầm.
+In Java, casts such as `(byte) number` or `(int) amount` can convert a primitive value to another type **without reporting an error even when data is lost**. For instance, `(byte) 1000` yields `-24`; `(int) 12.75` yields `12`. Such conversions can silently corrupt data received from APIs, files, measurement systems, or binary protocols.
 
-**Primitive Types in Patterns, `instanceof`, and `switch`** mở rộng `instanceof` để hỏi liệu **giá trị cụ thể** có thể được chuyển sang kiểu đích **một cách chính xác** hay không. Có hai cú pháp quan trọng:
+**Primitive Types in Patterns, `instanceof`, and `switch`** extends `instanceof` to ask whether a **specific value** can be converted to the target type **exactly**. There are two key forms:
 
 ```java
 int quantity = 120;
 
-boolean fits = quantity instanceof byte; // true: chỉ kiểm tra
-if (quantity instanceof byte b) {         // true: kiểm tra và tạo biến byte b
+boolean fits = quantity instanceof byte; // true: check only
+if (quantity instanceof byte b) {         // true: check and bind variable byte b
     System.out.println(b);
 }
 ```
 
-Trong module `JAVA_VERSION_JAVA24`, tính năng này thuộc JEP 488, **Second Preview** của Java 24. Để kiến thức còn áp dụng tại thời điểm **29/11/2026**, phải phân biệt trạng thái theo bản JDK:
+In the `JAVA_VERSION_JAVA24` module, this feature belongs to JEP 488, **Second Preview** of Java 24. To keep this knowledge applicable as of **2026-11-29**, status must be distinguished by JDK release:
 
-| Phiên bản Java | JEP | Trạng thái |
+| Java version | JEP | Status |
 | --- | --- | --- |
-| Java 23 | [JEP 455](https://openjdk.org/jeps/455) | Preview lần đầu. |
-| **Java 24** | **[JEP 488](https://openjdk.org/jeps/488)** | **Second Preview**; đây là bối cảnh bài học. |
-| Java 25 LTS | [JEP 507](https://openjdk.org/jeps/507) | Third Preview. **JDK 25 LTS không đồng nghĩa mọi tính năng trong đó đã final.** |
-| Java 26 | [JEP 530](https://openjdk.org/jeps/530) | Fourth Preview; có cập nhật quy tắc *unconditional exactness* và ưu tiên pattern trong `switch`. |
-| **Java 27** | **[JEP 532](https://openjdk.org/jeps/532)** | **Fifth Preview**; **chưa phải tính năng Java SE vĩnh viễn**. |
+| Java 23 | [JEP 455](https://openjdk.org/jeps/455) | First Preview. |
+| **Java 24** | **[JEP 488](https://openjdk.org/jeps/488)** | **Second Preview**; this is the lesson context. |
+| Java 25 LTS | [JEP 507](https://openjdk.org/jeps/507) | Third Preview. **JDK 25 LTS does not mean every feature in it is final.** |
+| Java 26 | [JEP 530](https://openjdk.org/jeps/530) | Fourth Preview; updated *unconditional exactness* rules and pattern precedence in `switch`. |
+| **Java 27** | **[JEP 532](https://openjdk.org/jeps/532)** | **Fifth Preview**; **not yet a permanent Java SE feature**. |
 
-Các ví dụ dùng `instanceof` trên giá trị nguyên thủy trong bài cần bật `--enable-preview` trên **JDK 24 hoặc 27 đúng phiên bản**. Không sử dụng mặc định trong dự án đòi hỏi Java 21/25 LTS mà chính sách không chấp nhận preview. **Stream Gatherers** và **Class-File API** đã final từ JDK 24, nhưng điều đó **không** làm primitive `instanceof` trở thành final.
+Examples using `instanceof` on primitive values in this article require `--enable-preview` on the **exact JDK 24 or 27 version**. Do not use it by default in projects requiring Java 21/25 LTS whose policy disallows preview features. **Stream Gatherers** and the **Class-File API** became final in JDK 24, but that does **not** make primitive `instanceof` final.
 
-Sau bài học, người học có thể giải thích ý nghĩa *exact testing conversion*, dự đoán kết quả với số nguyên, số thực và giá trị đặc biệt, sử dụng type pattern an toàn, đồng thời viết phương án ổn định khi sản phẩm không cho phép preview.
+After this lesson, you will be able to explain what *exact testing conversion* means, predict outcomes for integers, floating-point numbers, and special values, use type patterns safely, and write stable alternatives when production disallows preview features.
 
-## 2. Exact testing conversion khác phép ép kiểu thông thường thế nào?
+## 2. How does an exact testing conversion differ from a regular cast?
 
-### 2.1. Ép kiểu có thể làm mất thông tin
+### 2.1. Casts can lose information
 
-Các phép chuyển đổi primitive của Java chia thành:
+Java's primitive conversions fall into:
 
-- **Widening primitive conversion**, ví dụ `byte -> int`, `int -> long`, `int -> float`, `long -> double`. Phần lớn nới khoảng biểu diễn, nhưng **không phải mọi widening đều giữ chính xác từng giá trị**.
-- **Narrowing primitive conversion**, ví dụ `int -> byte`, `double -> int`, `double -> float`. Những phép này có thể bỏ bit cao, làm tròn, thay đổi dấu, cắt phần thập phân, tràn hoặc giảm độ chính xác.
+- **Widening primitive conversions**, e.g., `byte -> int`, `int -> long`, `int -> float`, `long -> double`. Most expand the representable range, yet **not every widening preserves every value exactly**.
+- **Narrowing primitive conversions**, e.g., `int -> byte`, `double -> int`, `double -> float`. These can drop high bits, round, change sign, truncate fractional parts, overflow, or reduce precision.
 
 ```java
 int first = 1000;
-byte truncated = (byte) first;  // -24, mất cả độ lớn lẫn dấu
+byte truncated = (byte) first;  // -24, loses both magnitude and sign
 
 double price = 42.75;
-int truncatedPrice = (int) price; // 42, mất phần lẻ
+int truncatedPrice = (int) price; // 42, loses fractional part
 
 int big = 16_777_217;
-float approximate = (float) big; // 16_777_216.0f, mất 1 đơn vị
+float approximate = (float) big; // 16_777_216.0f, loses 1 unit
 ```
 
-**Chuyển đổi có thể thực hiện** (*cast allowed*) và **chuyển đổi chính xác** (*exact conversion*) là hai yêu cầu khác nhau. `instanceof` mở rộng kiểm tra yêu cầu thứ hai: **đúng khi việc chuyển sang kiểu đích không làm mất thông tin về giá trị và không ném ngoại lệ trong kiểm tra chuyển đổi**.
+**Convertibility** (*cast allowed*) and **exact conversion** (*exact conversion*) are two different requirements. The extended `instanceof` checks the second requirement: **true when converting to the target type loses no value information and throws no exception during conversion testing**.
 
-### 2.2. `instanceof T` là một phép kiểm tra, không phải ép kiểu
+### 2.2. `instanceof T` is a check, not a cast
 
 ```java
 int current = 127;
 
 if (current instanceof byte) {
-    byte safe = (byte) current; // chỉ ép kiểu khi kiểm tra thành công
+    byte safe = (byte) current; // only cast after the check succeeds
     System.out.println(safe);
 }
 ```
 
-Vế phải `byte` là **một kiểu**. Kết quả toàn biểu thức là `boolean`. Biến `current` vẫn có kiểu `int`; `instanceof` **không tự chuyển kiểu biến nguồn**.
+The right-hand side `byte` is **a type**. The result of the entire expression is `boolean`. The variable `current` still has type `int`; `instanceof` **does not change the source variable's type**.
 
-Khi dùng **type pattern**, JDK đồng thời kiểm tra và tạo một biến có kiểu đích, giúp tránh lặp phép cast:
+When using a **type pattern**, the JDK simultaneously checks and creates a variable of the target type, avoiding a redundant cast:
 
 ```java
 int current = 127;
 
 if (current instanceof byte safe) {
-    System.out.println(safe); // safe có kiểu byte
+    System.out.println(safe); // safe has type byte
 }
 ```
 
-Biến `safe` chỉ có thể được dùng trong phạm vi mà compiler biết pattern đã khớp. Khi kiểm tra thất bại, không có biến được gán. Cả hai cú pháp trên là **preview đối với primitive** trên Java 24/27; cú pháp truyền thống `object instanceof SomeClass` và reference type pattern đã là tính năng chuẩn từ trước.
+The variable `safe` can only be used in the scope where the compiler knows the pattern matched. When the check fails, no variable is bound. Both forms above are **preview for primitives** on Java 24/27; traditional `object instanceof SomeClass` and reference type patterns have been standard features previously.
 
-### 2.3. Quy tắc đánh giá cốt lõi
+### 2.3. Core evaluation rules
 
 ```mermaid
 flowchart TD
-    A[Giá trị nguồn v kiểu S] --> B{S có testing conversion đến T?}
-    B -->|Không| C[Lỗi khi biên dịch]
-    B -->|Có| D{Chuyển đổi giá trị v có chính xác?}
-    D -->|Có| E[instanceof T là true]
-    D -->|Không| F[instanceof T là false]
-    E --> G{Dùng instanceof T variable?}
-    G -->|Có| H[Gán biến pattern kiểu T]
-    G -->|Không| I[Chỉ nhận boolean]
+    A[Source value v of type S] --> B{Does S have a testing conversion to T?}
+    B -->|No| C[Compile-time error]
+    B -->|Yes| D{Is converting value v exact?}
+    D -->|Yes| E[instanceof T is true]
+    D -->|No| F[instanceof T is false]
+    E --> G{Using instanceof T variable?}
+    G -->|Yes| H[Bind pattern variable of type T]
+    G -->|No| I[Receive boolean only]
 ```
 
-Kiểm tra này có **phần tĩnh** (compiler xác định cặp kiểu có hỗ trợ testing conversion không) và **phần động** (khi cần, JVM xét *giá trị đang giữ*). Đừng suy từ phạm vi kiểu đơn thuần nếu có float/double hoặc chuyển đổi `char`.
+This check has a **static part** (the compiler determines whether the type pair supports a testing conversion) and a **dynamic part** (when needed, the JVM inspects *the held value*). Do not infer solely from type ranges when floats/doubles or `char` conversions are involved.
 
-## 3. Kiểm tra số nguyên: `int` sang `byte`, `short`, `char`
+## 3. Integer checks: `int` to `byte`, `short`, `char`
 
-Các giới hạn quan trọng:
+Important limits:
 
-| Kiểu | Miền giá trị nguyên |
+| Type | Integer value range |
 | --- | --- |
-| `byte` | `-128` đến `127` |
-| `short` | `-32_768` đến `32_767` |
-| `char` | `0` đến `65_535` (đơn vị mã UTF-16, **không phải** toàn bộ code point Unicode) |
-| `int` | `-2_147_483_648` đến `2_147_483_647` |
-| `long` | `-9_223_372_036_854_775_808` đến `9_223_372_036_854_775_807` |
+| `byte` | `-128` to `127` |
+| `short` | `-32_768` to `32_767` |
+| `char` | `0` to `65_535` (UTF-16 code unit, **not** all Unicode code points) |
+| `int` | `-2_147_483_648` to `2_147_483_647` |
+| `long` | `-9_223_372_036_854_775_808` to `9_223_372_036_854_775_807` |
 
-Ví dụ với `int`:
+Examples with `int`:
 
 ```java
 int good = 127;
@@ -119,13 +119,13 @@ System.out.println(unicodeUnit instanceof char);   // true
 System.out.println(65_536 instanceof char);        // false
 ```
 
-Điểm cần nhớ: `short` và `char` đều 16 bit, nhưng **short có dấu, char không dấu**. `(char) (-1)` tạo giá trị `65535`, song `-1 instanceof char` là `false` vì phép chuyển đổi làm mất dấu/ý nghĩa số nguyên ban đầu.
+Key point to remember: `short` and `char` are both 16-bit, but **`short` is signed and `char` is unsigned**. `(char) (-1)` yields `65535`, yet `-1 instanceof char` is `false` because the conversion loses the original sign/numeric meaning.
 
-Trong nghiệp vụ, đây là bước bảo vệ hữu ích trước khi thu hẹp dữ liệu của `int` vào trường 8 hoặc 16 bit của định dạng nhị phân. Kiểm tra bằng `instanceof byte b` giúp tránh phải viết tay cặp điều kiện miền giá trị, miễn là môi trường cho phép preview.
+In business logic, this is a helpful guard before narrowing an `int` into an 8-bit or 16-bit field of a binary format. Checking via `instanceof byte b` avoids writing manual range-condition pairs, provided the environment allows preview.
 
-## 4. Widening vẫn có thể mất độ chính xác: `int -> float`, `long -> double`
+## 4. Widening can still lose precision: `int -> float`, `long -> double`
 
-Một nguyên tắc rất dễ nhầm là “widening luôn an toàn”. Thực tế, `float` dùng **24 bit significand** còn `double` dùng **53 bit significand**, vì thế không phải mọi `int` và `long` có thể biểu diễn chính xác trong kiểu số thực đích.
+A very common misconception is that "widening is always safe". In reality, `float` uses a **24-bit significand** and `double` uses a **53-bit significand**, so not every `int` and `long` can be represented exactly in the target floating-point type.
 
 ```java
 int powerOfTwo = 16_777_216;       // 2^24
@@ -141,24 +141,24 @@ System.out.println(precise instanceof double);   // true
 System.out.println(imprecise instanceof double); // false
 ```
 
-Số ở ngoài các ngưỡng trên **vẫn có thể** được biểu diễn chính xác nếu cấu trúc bit phù hợp. Chẳng hạn `16_777_218` có thể biểu diễn bằng `float` dù `16_777_217` không thể. Vì vậy, không diễn giải `instanceof float` như phép kiểm tra `int` có nằm trong **một khoảng số cố định** hay không.
+Numbers beyond these thresholds **can still** be represented exactly if their bit patterns fit. For example, `16_777_218` is representable as `float` even though `16_777_217` is not. Therefore, do not interpret `instanceof float` as checking whether an `int` falls inside **a fixed numeric interval**.
 
-Một bảng minh họa:
+An illustrative table:
 
-| Giá trị nguồn | Kiểu đích | `instanceof` | Lý do |
+| Source value | Target type | `instanceof` | Reason |
 | --- | --- | --- | --- |
-| `100` (`int`) | `long` | `true` | Mọi `int` đều biểu diễn chính xác bằng `long`. |
-| `16_777_216` (`int`) | `float` | `true` | Chính xác tại mốc `2^24`. |
-| `16_777_217` (`int`) | `float` | `false` | `float` phải làm tròn xuống `16_777_216`. |
-| `9_007_199_254_740_992L` | `double` | `true` | `2^53` biểu diễn chính xác. |
-| `9_007_199_254_740_993L` | `double` | `false` | Không giữ được đơn vị cuối. |
-| `3.5f` | `double` | `true` | `float -> double` là widening chính xác. |
+| `100` (`int`) | `long` | `true` | Every `int` is exactly representable as `long`. |
+| `16_777_216` (`int`) | `float` | `true` | Exact at the `2^24` boundary. |
+| `16_777_217` (`int`) | `float` | `false` | `float` must round down to `16_777_216`. |
+| `9_007_199_254_740_992L` | `double` | `true` | `2^53` is exactly representable. |
+| `9_007_199_254_740_993L` | `double` | `false` | Cannot preserve the last unit. |
+| `3.5f` | `double` | `true` | `float -> double` is an exact widening. |
 
-Không có sự bảo đảm rằng “biểu diễn được *xấp xỉ* là đủ”: `instanceof` trả `false` khi bị làm tròn, kể cả sai lệch chỉ một đơn vị.
+There is no guarantee that "*approximate* representation is enough": `instanceof` returns `false` when rounding occurs, even if off by just one unit.
 
-## 5. Số thực sang số nguyên: phần thập phân, giới hạn và giá trị đặc biệt
+## 5. Floating-point to integer: fractional parts, limits, and special values
 
-Một giá trị `double` hoặc `float` chỉ chuyển chính xác sang `int` nếu nó biểu thị **một số nguyên nằm trong miền `int`**, đồng thời không rơi vào các trường hợp mất thông tin đặc biệt:
+A `double` or `float` value converts exactly to `int` only if it represents **an integer within `int` range**, and does not fall into special information-losing cases:
 
 ```java
 double a = 42.0;
@@ -166,11 +166,11 @@ double b = 42.5;
 double over = 2_147_483_648.0;
 
 System.out.println(a instanceof int);    // true
-System.out.println(b instanceof int);    // false (mất phần lẻ)
-System.out.println(over instanceof int); // false (ngoài miền int)
+System.out.println(b instanceof int);    // false (loses fractional part)
+System.out.println(over instanceof int); // false (outside int range)
 ```
 
-**Ba trường hợp cần thử riêng** khi chuyển từ số thực sang số nguyên:
+**Three cases to test separately** when converting from floating-point to integer:
 
 ```java
 double negativeZero = -0.0;
@@ -183,11 +183,11 @@ System.out.println(infinity instanceof int);     // false
 System.out.println(0.0 instanceof int);          // true
 ```
 
-- `-0.0` và `+0.0` có thể so sánh bằng nhau theo `==`, nhưng khi đổi `-0.0` sang kiểu nguyên sẽ **mất dấu của zero**; kiểm tra exactness vì vậy trả `false`.
-- `NaN` không biểu diễn một giá trị nguyên; ép kiểu thường thành `0`, nhưng `instanceof int` **không** chấp nhận.
-- `+Infinity`/`-Infinity` không nằm trong miền `int` hay `long`; ép kiểu số nguyên thông thường có thể bão hòa đến cực trị, còn `instanceof` trả `false`.
+- `-0.0` and `+0.0` compare equal under `==`, yet converting `-0.0` to an integer type **loses the sign of zero**; exactness testing therefore returns `false`.
+- `NaN` does not represent an integer value; an ordinary cast produces `0`, but `instanceof int` does **not** accept it.
+- `+Infinity`/`-Infinity` do not lie within `int` or `long` range; ordinary integer casts saturate to extreme bounds, while `instanceof` returns `false`.
 
-**Đối với chuyển đổi giữa hai kiểu số thực**, đặc tả cho phép chuyển các giá trị `+0.0`, `-0.0`, `NaN` và vô cực một cách chính xác theo khái niệm exact testing conversion:
+**For conversions between two floating-point types**, the specification treats converting `+0.0`, `-0.0`, `NaN`, and infinities as exact under exact testing conversion semantics:
 
 ```java
 System.out.println(Double.NaN instanceof float);              // true
@@ -197,11 +197,11 @@ System.out.println(0.1d instanceof float);                    // false
 System.out.println(0.5d instanceof float);                    // true
 ```
 
-Không nên đồng nhất **exactness theo đặc tả chuyển đổi** với so sánh bit-for-bit của mọi NaN payload; Java định nghĩa rõ các trường hợp đặc biệt nói trên.
+Do not equate **exactness per the conversion specification** with bit-for-bit equality of all NaN payloads; Java explicitly defines these special cases.
 
-## 6. Ví dụ chạy được: `PrimitiveExactnessDemo.java`
+## 6. Runnable example: `PrimitiveExactnessDemo.java`
 
-Ví dụ sau tập hợp cả cách kiểm tra kiểu đích và cách dùng biến pattern, đồng thời in ra kết quả có thể đối chiếu:
+The following example combines both target-type checks and pattern variable usage, printing comparable results:
 
 ```java
 public class PrimitiveExactnessDemo {
@@ -209,7 +209,7 @@ public class PrimitiveExactnessDemo {
         if (value instanceof byte narrowed) {
             System.out.println(value + " -> byte: " + narrowed);
         } else {
-            System.out.println(value + " -> byte: không chính xác");
+            System.out.println(value + " -> byte: not exact");
         }
     }
 
@@ -217,7 +217,7 @@ public class PrimitiveExactnessDemo {
         if (value instanceof int whole) {
             System.out.println(value + " -> int: " + whole);
         } else {
-            System.out.println(value + " -> int: không chính xác");
+            System.out.println(value + " -> int: not exact");
         }
     }
 
@@ -241,77 +241,77 @@ public class PrimitiveExactnessDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 127 -> byte: 127
-128 -> byte: không chính xác
--129 -> byte: không chính xác
+128 -> byte: not exact
+-129 -> byte: not exact
 42.0 -> int: 42
-42.5 -> int: không chính xác
--0.0 -> int: không chính xác
-NaN -> int: không chính xác
+42.5 -> int: not exact
+-0.0 -> int: not exact
+NaN -> int: not exact
 int -> float exact: false
 long -> double exact: false
 ```
 
-Không có `ClassCastException` chỉ vì giá trị `int` không khớp `byte`: nhánh `else` được thực hiện. Với `instanceof byte narrowed`, compiler chỉ cho phép truy cập `narrowed` trong nhánh mà pattern khớp; điều này giảm nguy cơ dùng kết quả chuyển đổi không hợp lệ.
+No `ClassCastException` is thrown merely because an `int` value does not match `byte`: the `else` branch executes instead. With `instanceof byte narrowed`, the compiler allows accessing `narrowed` only in the branch where the pattern matched; this reduces the risk of using an invalid conversion result.
 
-## 7. Biên dịch và chạy đúng cơ chế preview
+## 7. Compiling and running with the preview mechanism
 
-**Trên JDK 24**, đặt đúng JDK 24 trong `PATH`/toolchain:
+**On JDK 24**, put JDK 24 in your `PATH`/toolchain:
 
 ```bash
 javac --enable-preview --release 24 PrimitiveExactnessDemo.java
 java --enable-preview PrimitiveExactnessDemo
 ```
 
-**Trên JDK 27**, phần cú pháp vẫn là preview và cần biên dịch lại **bằng JDK 27**:
+**On JDK 27**, the syntax remains in preview and must be recompiled **using JDK 27**:
 
 ```bash
 javac --enable-preview --release 27 PrimitiveExactnessDemo.java
 java --enable-preview PrimitiveExactnessDemo
 ```
 
-Kiểm tra phiên bản thực tế:
+Check the actual version:
 
 ```bash
 java -version
 javac -version
 ```
 
-Những quy tắc thực hành quan trọng:
+Important practical rules:
 
-1. `--enable-preview` phải có ở **cả lần biên dịch và chạy** mã/class đã sử dụng primitive `instanceof`.
-2. Khi biên dịch preview bằng `javac`, `--release` (hoặc `--source`) phải chỉ đúng **phiên bản hiện tại của trình biên dịch**. Ví dụ **không** dùng `javac` JDK 27 cùng `--enable-preview --release 24`.
-3. Bytecode có sử dụng preview gắn với **phiên bản class-file đặc biệt**; không nên chuyển trực tiếp bản class của JDK 24 sang JDK 25/27. Khi nâng cấp, **biên dịch lại trên JDK đích** và kiểm tra lỗi nguồn.
-4. Maven, Gradle, IDE và test runner phải bật preview đồng bộ cho **compile**, **unit/integration tests** và **runtime**. Bật cờ ở `javac` mà quên JVM chạy tests có thể dẫn tới `UnsupportedClassVersionError` hoặc lỗi preview khi chạy.
-5. `--enable-preview` kích hoạt **các preview feature có trong JDK đích**, không biến mọi bản JDK thành Java 27 và không giúp Java 21 hiểu cú pháp này.
+1. `--enable-preview` must be present at **both compile time and run time** for code/classes using primitive `instanceof`.
+2. When compiling preview features with `javac`, `--release` (or `--source`) must specify the **compiler's own current version**. For example, do **not** use JDK 27's `javac` with `--enable-preview --release 24`.
+3. Bytecode using preview features is tied to a **special class-file version**; do not move JDK 24 classes directly to JDK 25/27. When upgrading, **recompile on the target JDK** and check for source errors.
+4. Maven, Gradle, IDEs, and test runners must enable preview consistently for **compile**, **unit/integration tests**, and **runtime**. Enabling the flag in `javac` while forgetting the test JVM can cause `UnsupportedClassVersionError` or preview errors at runtime.
+5. `--enable-preview` enables **preview features present in the target JDK**; it does not turn every JDK into Java 27 and does not make Java 21 understand this syntax.
 
-Một lỗi thường gặp khi chạy thiếu cờ là thông báo dạng `UnsupportedClassVersionError: Preview features are not enabled`. Hãy kiểm tra **đúng Java launcher đang chạy**, vì terminal, IDE, container và máy CI có thể dùng các JDK khác nhau.
+A common error when running without the flag is a message like `UnsupportedClassVersionError: Preview features are not enabled`. Check **which Java launcher is actually executing**, as terminals, IDEs, containers, and CI machines may use different JDKs.
 
-## 8. Vì sao một phép “cast rồi cast ngược” không đủ?
+## 8. Why is a "cast and cast back" check insufficient?
 
-Một cách kiểm tra tự viết nghe có vẻ hợp lý là:
+A seemingly reasonable hand-written check is:
 
 ```java
 int x = Integer.MAX_VALUE;
 boolean roundTrip = ((int) ((float) x)) == x;
-System.out.println(roundTrip);      // true — kết luận sai!
-System.out.println(x instanceof float); // false — kết luận đúng
+System.out.println(roundTrip);      // true — wrong conclusion!
+System.out.println(x instanceof float); // false — right conclusion
 ```
 
-Lý do: `int -> float` làm tròn `2_147_483_647` thành `2_147_483_648.0f`; chuyển `float -> int` lại bị **bão hòa** thành `Integer.MAX_VALUE`. Hai lần sai số có thể triệt tiêu biểu hiện khi so sánh với giá trị ban đầu, khiến `roundTrip` là `true` dù bước đầu **không chính xác**.
+Reason: `int -> float` rounds `2_147_483_647` to `2_147_483_648.0f`; converting `float -> int` then **saturates** back to `Integer.MAX_VALUE`. Two errors can cancel out when compared to the original value, making `roundTrip` return `true` even though the first step was **inexact**.
 
-Đặc tả [JLS 5.7.1](https://docs.oracle.com/en/java/javase/27/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html) sử dụng khái niệm **exactly promoted type**: đưa giá trị nguồn và kết quả chuyển đổi sang một miền có thể so sánh **mà không phát sinh mất thông tin mới**. Chẳng hạn khi kiểm tra `int -> float`, dùng so sánh ở kiểu `double`; khi kiểm tra `long -> float/double`, cần miền biểu diễn thích hợp như `BigDecimal` trong đặc tả.
+Specification [JLS 5.7.1](https://docs.oracle.com/en/java/javase/27/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html) uses the concept of an **exactly promoted type**: promoting both the source value and the converted result to a domain where they can be compared **without introducing new information loss**. For instance, when checking `int -> float`, comparison uses `double`; when checking `long -> float/double`, an exact domain like `BigDecimal` is used in the specification.
 
-Điều này giải thích vì sao `instanceof` giúp giảm lỗi ở điểm ranh giới dữ liệu. Không nên thay nó bằng một phép round-trip cast tổng quát rồi cho rằng kết quả luôn đúng.
+This explains why `instanceof` helps reduce bugs at data boundaries. Do not replace it with a generic round-trip cast and assume the result is always right.
 
-## 9. Tình huống ứng dụng và cách tránh phụ thuộc preview trong sản phẩm
+## 9. Use cases and avoiding preview dependencies in production
 
-Trong một hệ thống xử lý telemetry, thông điệp đo đạc có thể đi qua các kiểu rộng (`int`, `long`, `double`) rồi cần lưu vào giao thức có trường 8/16/32 bit. Kiểm tra chính xác sẽ hữu ích khi chuyển **chỉ số cảm biến** sang `byte`, **mã đơn vị UTF-16** sang `char`, **giá trị lớn** sang `double`, hoặc **lượng đo số thực** sang một số nguyên đơn vị nhỏ hơn.
+In a telemetry processing system, measurement messages may arrive in wide types (`int`, `long`, `double`) and then need to be packed into protocols with 8/16/32-bit fields. Exact checking is useful when converting a **sensor index** to `byte`, a **UTF-16 code unit** to `char`, a **large value** to `double`, or a **floating-point measurement** to a smaller integral unit.
 
-Ví dụ khi sản phẩm đã cho phép preview trên **JDK 27**:
+Example when production already permits preview on **JDK 27**:
 
 ```java
 static byte narrowToByte(int value) {
@@ -322,7 +322,7 @@ static byte narrowToByte(int value) {
 }
 ```
 
-Nhưng hiện nay tính năng vẫn preview. Nếu cần API bảo đảm ổn định trên **JDK 21/25 LTS**, dùng các phép kiểm tra đã chuẩn hóa từ lâu. Với `int -> byte`, điều kiện miền giá trị là đủ:
+Currently, however, the feature is still in preview. If you need a guaranteed stable API on **JDK 21/25 LTS**, use long-standardized checks. For `int -> byte`, a range check suffices:
 
 ```java
 static byte narrowToByteStable(int value) {
@@ -333,7 +333,7 @@ static byte narrowToByteStable(int value) {
 }
 ```
 
-Đối với `double -> int`, một phương án không cần preview cần xét **hữu hạn**, **phần lẻ**, **giới hạn** và **-0.0**:
+For `double -> int`, a preview-free alternative must check **finiteness**, **fractional part**, **bounds**, and **-0.0**:
 
 ```java
 import java.util.OptionalInt;
@@ -353,9 +353,9 @@ public final class StableConversion {
 }
 ```
 
-`OptionalInt.empty()` biểu thị giá trị không thể chuyển chính xác; code gọi quyết định có báo lỗi, ghi log hay giữ kiểu rộng. **Không dùng riêng `(int) value == value`** để kết luận an toàn: cần xem giá trị `NaN`, vô cực, `-0.0` và các đặc điểm của việc ép kiểu Java.
+`OptionalInt.empty()` indicates a value that cannot be converted exactly; calling code decides whether to fail, log, or keep the wider type. **Do not rely on `(int) value == value` alone** to conclude safety: you must account for `NaN`, infinities, `-0.0`, and Java casting behavior.
 
-Với `int -> float`, một phép thử ổn định theo đúng miền biểu diễn có thể viết:
+For `int -> float`, a stable check matching the representation domain can be written as:
 
 ```java
 static boolean fitsFloatExactly(int value) {
@@ -363,57 +363,57 @@ static boolean fitsFloatExactly(int value) {
 }
 ```
 
-Ở đây `int -> double` và `float -> double` là những chuyển đổi chính xác cho mọi giá trị tương ứng, vì vậy phép so sánh `double` phát hiện giá trị bị làm tròn trong bước `int -> float`. Đây là **giải pháp riêng cho cặp kiểu đó**, không phải mẫu có thể áp dụng bừa cho mọi cặp kiểu số.
+Here `int -> double` and `float -> double` are exact conversions for all respective values, so the `double` comparison detects rounding during the `int -> float` step. This is a **solution specific to that type pair**, not a pattern to apply blindly to every numeric pair.
 
-### Quy tắc chọn giải pháp
+### Rules for choosing a solution
 
-| Nhu cầu | Hướng phù hợp |
+| Need | Appropriate approach |
 | --- | --- |
-| Học JEP 488 trong môi trường JDK 24, demo JEP 532 trên JDK 27 | Dùng `instanceof byte`, `instanceof int n` với `--enable-preview`, kiểm thử đúng JDK. |
-| Thư viện phổ thông dùng Java 21/25 và không chấp nhận preview | Dùng kiểm tra phạm vi, `Double.isFinite`, `Math.rint` hoặc helper chuyển đổi riêng cho cặp kiểu. |
-| Cần chuyển numeric dữ liệu nghiệp vụ có yêu cầu độ chính xác cao | Xác định rõ đơn vị, chính sách làm tròn, miền số, tràn số; với tiền tệ cân nhắc `BigDecimal` và không tự động ép `double`. |
-| Chuyển JDK 24 sang JDK 27 | Kiểm tra các thay đổi JEP, build lại, bật preview đúng phiên bản, kiểm thử biên và các đường chạy trên CI. |
-| Không muốn phụ thuộc cú pháp chưa final trong API công khai | Đặt các logic chuyển đổi trong lớp helper riêng và công khai hợp đồng kiểu chuẩn, rõ hành vi từ chối dữ liệu. |
+| Learning JEP 488 in a JDK 24 environment, demoing JEP 532 on JDK 27 | Use `instanceof byte`, `instanceof int n` with `--enable-preview`, tested on the exact JDK. |
+| General-purpose library targeting Java 21/25 without accepting preview | Use range checks, `Double.isFinite`, `Math.rint`, or type-pair-specific conversion helpers. |
+| Converting business numeric data with strict precision requirements | Define units, rounding policy, numeric domain, and overflow handling clearly; for currency consider `BigDecimal` and avoid implicit `double`. |
+| Migrating JDK 24 to JDK 27 | Review JEP changes, rebuild, enable preview for the right version, test boundaries and CI pipelines. |
+| Avoiding unfinalized syntax in public APIs | Keep conversion logic inside private helper classes and expose standard type contracts with clear rejection behavior. |
 
-## 10. Những lỗi hiểu nhầm và trường hợp biên cần kiểm tra
+## 10. Common misconceptions and edge cases to test
 
-| Nhận định/sai sót | Điều đúng |
+| Misconception/mistake | Correct fact |
 | --- | --- |
-| “Đã có Java 24 thì primitive `instanceof` là chuẩn.” | Java 24 là **preview lần hai**; JDK 27 vẫn preview lần năm. |
-| “Widening chắc chắn luôn exact.” | `int -> float` hoặc `long -> double` có thể làm tròn giá trị. |
-| “`instanceof byte` làm biến `int` thành `byte`.” | Nó chỉ trả boolean; chỉ `instanceof byte b` tạo biến pattern kiểu `byte`. |
-| “Dùng `(T) value` không báo lỗi là chuyển đổi an toàn.” | Cast primitive có thể mất thông tin âm thầm. |
-| “Ép kiểu sang T, ép ngược về S rồi so sánh là đủ.” | Có thể bị sai do bão hòa, làm tròn hoặc wrap-around; ví dụ `Integer.MAX_VALUE`. |
-| “`-0.0` là số nguyên 0 theo exactness.” | `-0.0 instanceof int` trả `false` do mất dấu zero. |
-| “`NaN` không thể chuyển chính xác sang bất cứ kiểu nào.” | `NaN` sang kiểu số thực khác được coi exact theo quy tắc đặc biệt; sang kiểu nguyên là inexact. |
-| “Cứ thêm `--enable-preview` trên mọi JDK là chạy được.” | Cần JDK có tính năng và class-file phiên bản đúng; Java 21 không hỗ trợ cú pháp này. |
-| “Java 25 là LTS nên primitive `instanceof` đã final.” | LTS của **runtime** không quyết định trạng thái của **từng JEP**; JDK 25 vẫn third preview. |
+| "With Java 24 out, primitive `instanceof` is standard." | Java 24 is the **second preview**; JDK 27 is still the fifth preview. |
+| "Widening is guaranteed to always be exact." | `int -> float` or `long -> double` can round values. |
+| "`instanceof byte` turns an `int` variable into a `byte`." | It only returns a boolean; only `instanceof byte b` binds a pattern variable of type `byte`. |
+| "Using `(T) value` without an error means the conversion is safe." | Primitive casts can lose information silently. |
+| "Casting to T, casting back to S, and comparing is enough." | Can fail due to saturation, rounding, or wrap-around; e.g., `Integer.MAX_VALUE`. |
+| "`-0.0` is the integer 0 under exactness." | `-0.0 instanceof int` returns `false` due to losing the sign of zero. |
+| "`NaN` cannot convert exactly to any type." | `NaN` to another floating-point type is considered exact under special rules; to an integer type it is inexact. |
+| "Adding `--enable-preview` on any JDK makes it run." | Requires a JDK that has the feature and matching class-file version; Java 21 does not support this syntax. |
+| "Java 25 is LTS so primitive `instanceof` is final." | LTS of the **runtime** does not dictate the status of **individual JEPs**; JDK 25 is still third preview. |
 
-Khi kiểm tra một chức năng chuyển đổi có độ chính xác quan trọng, tối thiểu cần xét:
+When testing a conversion function where precision matters, at a minimum check:
 
-1. **Giới hạn**: `Byte.MIN_VALUE`, `Byte.MAX_VALUE`, `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, ngay dưới/vượt ngưỡng.
-2. **Độ chính xác số thực**: `2^24`, `2^24+1`, `2^53`, `2^53+1`, `0.1`, `0.5`.
-3. **Số không có dấu**: `char` với đầu vào âm, `65535`, `65536`.
-4. **Giá trị đặc biệt**: `+0.0`, `-0.0`, `NaN`, `+Infinity`, `-Infinity`.
-5. **Môi trường**: JDK của compiler và runtime, cờ preview của test runner, các vòng preview được hỗ trợ trong JDK đích.
+1. **Bounds**: `Byte.MIN_VALUE`, `Byte.MAX_VALUE`, `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, and just below/above thresholds.
+2. **Floating-point precision**: `2^24`, `2^24+1`, `2^53`, `2^53+1`, `0.1`, `0.5`.
+3. **Unsigned values**: `char` with negative inputs, `65535`, `65536`.
+4. **Special values**: `+0.0`, `-0.0`, `NaN`, `+Infinity`, `-Infinity`.
+5. **Environment**: compiler and runtime JDKs, test runner preview flags, supported preview rounds in the target JDK.
 
-### Bài tập thực hành
+### Practice exercises
 
-1. Viết hàm trả về `Optional<Byte>` hoặc `OptionalInt` từ `int` bằng `instanceof byte b`, và viết phiên bản ổn định dùng `Byte.MIN_VALUE/MAX_VALUE`. So sánh với `-129`, `-128`, `127`, `128`.
-2. Dự đoán trước kết quả `16_777_216 instanceof float`, `16_777_217 instanceof float`, `16_777_218 instanceof float`; chạy và giải thích bằng số bit significand.
-3. Viết test cho `double -> int` với `12.0`, `12.5`, `-0.0`, `Double.NaN` và `Double.POSITIVE_INFINITY`.
-4. Đối chiếu cách kiểm tra round-trip với `instanceof float` trên `Integer.MAX_VALUE`. Giải thích tại sao một phép so sánh trả `true`, còn cách kiểm tra exactness trả `false`.
-5. Biên dịch ví dụ trên JDK 24 và JDK 27 với đúng cờ preview; ghi lại sự khác nhau về phiên bản JEP, và không đưa bytecode preview của bản cũ chạy trực tiếp trên JDK mới.
+1. Write a method returning `Optional<Byte>` or `OptionalInt` from `int` using `instanceof byte b`, and write a stable version using `Byte.MIN_VALUE/MAX_VALUE`. Compare with `-129`, `-128`, `127`, `128`.
+2. Predict the results of `16_777_216 instanceof float`, `16_777_217 instanceof float`, `16_777_218 instanceof float`; run and explain using significand bit counts.
+3. Write tests for `double -> int` with `12.0`, `12.5`, `-0.0`, `Double.NaN`, and `Double.POSITIVE_INFINITY`.
+4. Compare the round-trip check against `instanceof float` on `Integer.MAX_VALUE`. Explain why one comparison returns `true` while exactness checking returns `false`.
+5. Compile the examples on JDK 24 and JDK 27 with the proper preview flags; note the JEP version differences, and do not run preview bytecode from the older release directly on the newer JDK.
 
-## 11. Tài liệu chính thức
+## 11. Official documentation
 
-- [OpenJDK JEP 488 — Primitive Types in Patterns, `instanceof`, and `switch` (Second Preview)](https://openjdk.org/jeps/488): trạng thái và mục đích của tính năng trong Java 24.
-- [Oracle JDK 24 — JLS Preview: Primitive types in patterns, `instanceof`, and `switch`](https://docs.oracle.com/en/java/javase/24/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): định nghĩa chính thức về **testing contexts**, **exact testing conversions**, `-0.0` và giá trị đặc biệt, quy tắc pattern.
-- [Oracle JDK 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): JEP 507, trạng thái third preview.
-- [Oracle JDK 26 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html): JEP 530, cập nhật unconditional exactness và switch dominance.
-- [Oracle JDK 27 — Primitive Types in Patterns, `instanceof`, and `switch`](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html): xác nhận tính năng **vẫn preview**, JEP 532.
-- [Oracle JDK 27 — Safe Casting with `instanceof` and `switch`](https://docs.oracle.com/en/java/javase/27/language/safe-casting-instanceof-switch.html): ví dụ kiểm tra trước khi thu hẹp kiểu.
-- [Oracle JDK 27 — JLS Preview (Fifth Preview)](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html): chi tiết phiên bản đích mới nhất, kiểm tra exactness.
-- [Oracle JDK 27 — Preview Language and VM Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-and-vm-features.html): cách biên dịch và chạy với `--enable-preview`.
+- [OpenJDK JEP 488 — Primitive Types in Patterns, `instanceof`, and `switch` (Second Preview)](https://openjdk.org/jeps/488): status and purpose of the feature in Java 24.
+- [Oracle JDK 24 — JLS Preview: Primitive types in patterns, `instanceof`, and `switch`](https://docs.oracle.com/en/java/javase/24/docs/specs/primitive-types-in-patterns-instanceof-switch-jls.html): formal definitions of **testing contexts**, **exact testing conversions**, `-0.0` and special values, and pattern rules.
+- [Oracle JDK 25 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): JEP 507, third preview status.
+- [Oracle JDK 26 — Java Language Changes by Release](https://docs.oracle.com/en/java/javase/26/language/java-language-changes-release.html): JEP 530, updates to unconditional exactness and switch dominance.
+- [Oracle JDK 27 — Primitive Types in Patterns, `instanceof`, and `switch`](https://docs.oracle.com/en/java/javase/27/language/primitive-types-patterns-instanceof-switch.html): confirms the feature **remains preview**, JEP 532.
+- [Oracle JDK 27 — Safe Casting with `instanceof` and `switch`](https://docs.oracle.com/en/java/javase/27/language/safe-casting-instanceof-switch.html): examples of checking before narrowing types.
+- [Oracle JDK 27 — JLS Preview (Fifth Preview)](https://docs.oracle.com/javase/specs/jls/se27/preview/specs/primitive-types-in-patterns-instanceof-switch-jls.html): latest target version details, exactness checks.
+- [Oracle JDK 27 — Preview Language and VM Features](https://docs.oracle.com/en/java/javase/27/language/preview-language-vm-features.html): how to compile and run with `--enable-preview`.
 
-**Ghi nhớ:** `instanceof` với kiểu nguyên thủy là **kiểm tra chuyển đổi chính xác theo giá trị thực tế**, không chỉ kiểm tra có phép ép kiểu hợp lệ hay không. Nó phát hiện mất miền giá trị, mất độ chính xác, mất dấu zero và các trường hợp đặc biệt của số thực. Nhưng **đến Java 27 nó vẫn là preview**; chọn cờ và bản JDK đúng khi học, còn ứng dụng ổn định nên dùng các helper chuyển đổi có hợp đồng rõ ràng cho đến khi tính năng được chuẩn hóa.
+**Key takeaway:** `instanceof` with primitive types is an **exact conversion check based on the actual value**, not just checking whether a cast is syntactically legal. It catches range loss, precision loss, zero-sign loss, and floating-point edge cases. However, **through Java 27 it remains a preview feature**; choose the right flags and JDK version when learning, while stable applications should use conversion helpers with explicit contracts until the feature is standardized.

@@ -1,22 +1,22 @@
-# Kiểu đích trong phép gán, lời gọi phương thức và `return` — kiểu kết quả của `switch`
+# Target Types in Assignment, Method Invocation, and `return` — Result Types of `switch`
 
-> **Phạm vi:** Bài thuộc chủ đề Java 14, tập trung vào cách **biểu thức `switch`** xác định kiểu kết quả khi được đặt ở vị trí có kiểu đích. `switch` expression và `yield` đã là cú pháp Java chính thức từ Java 14 và tiếp tục được sử dụng ở Java hiện đại. Các ví dụ dùng cú pháp chuẩn từ Java 14, không sử dụng tính năng preview cũ hoặc phụ thuộc API đã lỗi thời.
+> **Scope:** This lesson belongs to the Java 14 topic and focuses on how a **`switch` expression** determines its result type when placed in a position that provides a target type. `switch` expressions and `yield` have been standard Java syntax since Java 14 and continue to be used in modern Java. The examples use standard syntax from Java 14 onward, without relying on legacy preview features or deprecated APIs.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định **target type (kiểu đích)** của `switch` từ biến nhận kết quả, tham số của phương thức hoặc kiểu trả về của phương thức.
-2. Hiểu vì sao `switch` ở các ngữ cảnh đó là **poly expression (biểu thức phụ thuộc ngữ cảnh)**, và khi nào nó là **standalone expression (biểu thức tự xác định kiểu)**.
-3. Phân tích từng nhánh `case ... -> expression` hoặc `yield expression;` có tương thích với kiểu đích hay không.
-4. Phân biệt target typing, chuyển đổi kiểu ngầm định, suy luận generic, boxing/unboxing và phép mở rộng/thu hẹp kiểu số.
-5. Chỉ ra lỗi biên dịch khi một nhánh không thể chuyển sang kiểu đích, dù các nhánh khác hợp lệ.
+1. Identify the **target type** of a `switch` from the receiving variable, method parameter, or method return type.
+2. Understand why `switch` in those contexts is a **poly expression** (*context-dependent expression*), and when it is a **standalone expression** (*self-typed expression*).
+3. Analyze whether each `case ... -> expression` or `yield expression;` branch is compatible with the target type.
+4. Distinguish target typing, implicit type conversions, generic type inference, boxing/unboxing, and numeric widening/narrowing.
+5. Pinpoint compile errors when one branch cannot convert to the target type, even if all other branches are valid.
 
-Câu hỏi xuyên suốt là: **Khi cùng một `switch` nằm ở phép gán, tham số hoặc `return`, Java dùng thông tin kiểu ở bên ngoài để kiểm tra kết quả bên trong như thế nào?**
+The overarching question is: **When the same `switch` appears in an assignment, an argument, or a `return`, how does Java use external type information to check the internal results?**
 
-## 2. Hai khái niệm nền: target type và poly `switch`
+## 2. Two foundational concepts: target type and poly `switch`
 
-**Target type** là kiểu mà ngữ cảnh xung quanh mong đợi. Ví dụ:
+A **target type** is the type expected by the surrounding context. For example:
 
 ```java
 String label = switch (status) {
@@ -25,32 +25,32 @@ String label = switch (status) {
 };
 ```
 
-Trong khai báo này, `String` là target type `T`. Kết quả các nhánh phải tương thích với `String`; toàn bộ `switch` có kiểu `String`.
+In this declaration, `String` is the target type `T`. The branch results must be compatible with `String`; the entire `switch` has type `String`.
 
-Theo **Java Language Specification (JLS) `15.28**, một `switch` expression là **poly expression** nếu nó xuất hiện trong **assignment context** hoặc **invocation context**. Khi ấy:
+According to the **Java Language Specification (JLS) §15.28**, a `switch` expression is a **poly expression** if it appears in an **assignment context** or an **invocation context**. In that case:
 
-- Java truyền cùng loại ngữ cảnh và target type `T` xuống **các result expression** của `switch`.
-- Mỗi result expression phải tương thích với `T` theo quy tắc chuyển đổi của loại ngữ cảnh đó.
-- Kiểu của toàn bộ poly `switch` là **`T`**.
-- Nếu một nhánh trả về giá trị không tương thích, chương trình **không biên dịch được**; Java không chọn kiểu chỉ dựa vào nhánh chắc chắn chạy ở thời điểm thực thi.
+- Java propagates the same context kind and target type `T` down into the **result expressions** of the `switch`.
+- Each result expression must be compatible with `T` under the conversion rules of that context kind.
+- The type of the entire poly `switch` is **`T`**.
+- If any branch returns an incompatible value, the program **fails to compile**; Java does not pick a type based only on the branch guaranteed to execute at runtime.
 
-`return switch (...) { ... };` trong phương thức trả về một giá trị cũng được kiểm tra theo **kiểu trả về khai báo** của phương thức. JLS `14.17 quy định biểu thức trả về phải *assignment compatible* với kiểu trả về. Vì vậy, khi đọc code cần bắt đầu từ chữ ký phương thức để xác định `T`.
+`return switch (...) { ... };` in a value-returning method is likewise checked against the **declared return type** of the method. JLS §14.17 specifies that the returned expression must be *assignment compatible* with the return type. Therefore, when reading code, start from the method signature to identify `T`.
 
-**Result expression** gồm: biểu thức ngay sau mũi tên `case ... -> ...`, hoặc biểu thức trong `yield ...;` của một block nhánh. Nếu nhánh chỉ `throw` ngoại lệ thì nó không cung cấp giá trị kết quả bình thường; đó là một cách kết thúc hợp lệ cho nhánh, miễn biểu thức `switch` thỏa các quy tắc còn lại.
+**Result expressions** include: the expression immediately following the arrow `case ... -> ...`, or the expression in `yield ...;` inside a branch block. If a branch only `throw`s an exception, it does not supply a normal result value; that is a valid way for a branch to complete, provided the `switch` expression satisfies the remaining rules.
 
-**Phân biệt với kiểu của selector:** Trong `switch (status)`, `status` là **selector** dùng để chọn nhánh. Kiểu của `status` quyết định các `case` hợp lệ. Target type `String` ở bên ngoài lại quyết định **giá trị kết quả** được chấp nhận. Đây là hai câu hỏi khác nhau.
+**Distinguish from the selector type:** In `switch (status)`, `status` is the **selector** used to choose a branch. The type of `status` determines which `case` labels are valid. The outer target type `String` determines which **result values** are accepted. These are two separate questions.
 
-## 3. Bảng ba ngữ cảnh thường gặp
+## 3. Table of three common contexts
 
-| Vị trí sử dụng | Ví dụ rút gọn | Kiểu đích `T` | Điều được kiểm tra |
+| Usage site | Short example | Target type `T` | What is checked |
 | --- | --- | --- | --- |
-| **Khởi tạo/gán biến** | `String s = switch (x) { ... };` | `String` | Mỗi kết quả nhánh gán được vào `String`. |
-| **Đối số lời gọi phương thức** | `printName(switch (x) { ... });` | Kiểu tham số `String` của `printName(String)` | Mỗi kết quả nhánh tương thích với tham số được chọn. |
-| **Biểu thức trong `return`** | `String name(int x) { return switch (x) { ... }; }` | Kiểu trả về khai báo `String` | Mỗi kết quả nhánh có thể trả về như một `String`. |
+| **Variable initialization/assignment** | `String s = switch (x) { ... };` | `String` | Each branch result is assignable to `String`. |
+| **Method call argument** | `printName(switch (x) { ... });` | Parameter type `String` of `printName(String)` | Each branch result is compatible with the chosen parameter. |
+| **Expression in `return`** | `String name(int x) { return switch (x) { ... }; }` | Declared return type `String` | Each branch result can be returned as a `String`. |
 
-Với lời gọi phương thức **có overload**, compiler còn phải thực hiện chọn phương thức (`15.12`). Vì thế target type có thể phụ thuộc overload nào được chọn; đôi khi lời gọi trở nên **ambiguous**. Không tự suy luận rằng mọi overload sẽ chấp nhận một kết quả `switch` chỉ vì một nhánh có kiểu phù hợp.
+For **overloaded** method calls, the compiler must also perform method selection (§15.12). Thus the target type can depend on which overload is chosen; sometimes a call becomes **ambiguous**. Do not assume every overload will accept a `switch` result merely because one branch has a matching type.
 
-### 3.1. Trong phép gán
+### 3.1. In assignment
 
 ```java
 String result = switch (code) {
@@ -60,9 +60,9 @@ String result = switch (code) {
 };
 ```
 
-Kiểu `String` có sẵn từ vế trái. Không cần gán trước thành một biến `Object` rồi ép kiểu trở lại; compiler có thể kiểm tra trực tiếp từng nhánh đối với `String`.
+The `String` type is already available on the left-hand side. There is no need to assign to an `Object` variable first and cast back; the compiler checks each branch directly against `String`.
 
-Điều này cũng áp dụng khi gán lại:
+This also applies to reassignment:
 
 ```java
 String result;
@@ -72,9 +72,9 @@ result = switch (code) {
 };
 ```
 
-**Lưu ý:** `int code` ở ví dụ không quyết định kiểu kết quả. `code` vẫn là selector có kiểu `int`, còn kết quả `switch` có kiểu `String`.
+**Note:** `int code` in the example does not determine the result type. `code` remains an `int` selector, while the `switch` result has type `String`.
 
-### 3.2. Trong lời gọi phương thức
+### 3.2. In a method call
 
 ```java
 static void display(String message) {
@@ -89,11 +89,11 @@ static void example(int code) {
 }
 ```
 
-Với phương thức `display(String)`, kiểu tham số `String` đóng vai trò target type cho `switch`. Không cần tạo biến trung gian để «giúp compiler đoán». Nếu một nhánh trả về một kiểu không có chuyển đổi invocation phù hợp sang `String` thì lời gọi không biên dịch.
+For `display(String)`, the `String` parameter type acts as the target type for `switch`. There is no need to create an intermediate variable to "help the compiler guess." If one branch returns a type with no valid invocation conversion to `String`, the call fails to compile.
 
-Ở lời gọi generic như `accept(List<String>)`, target type còn có thể truyền xuống các biểu thức generic ở nhánh, hỗ trợ suy luận type argument. Đừng lẫn **suy luận kiểu nhánh** với **chọn overload**: compiler phải thỏa toàn bộ quy tắc áp dụng của lời gọi phương thức.
+In generic calls such as `accept(List<String>)`, the target type can also propagate down into generic branch expressions, aiding type argument inference. Do not confuse **branch type inference** with **overload resolution**: the compiler must satisfy all applicability rules of the method invocation.
 
-### 3.3. Trong `return`
+### 3.3. In `return`
 
 ```java
 static String toLabel(int code) {
@@ -105,13 +105,13 @@ static String toLabel(int code) {
 }
 ```
 
-Kiểu trả về đã khai báo của `toLabel` là `String`; các kết quả của `switch` phải tương thích với `String`. Nếu sửa riêng nhánh `default` thành `42`, phương thức sẽ có **lỗi biên dịch**, kể cả nếu bạn chỉ dự định gọi phương thức với `code == 200`. Compiler kiểm tra *mọi* result expression có thể xuất hiện trong biểu thức.
+The declared return type of `toLabel` is `String`; the `switch` results must be compatible with `String`. If you change only the `default` branch to `42`, the method will produce a **compile error**, even if you only intend to call it with `code == 200`. The compiler checks *every* result expression that can appear in the expression.
 
-**Không dùng `return` bên trong một block nhánh để cung cấp giá trị cho `switch`:** `return` rời khỏi phương thức hoặc lambda bao ngoài và không thay thế `yield`; JLS còn hạn chế vị trí `return` nằm trong `switch` expression. Hãy dùng `case ... -> value` hoặc `yield value;`.
+**Do not use `return` inside a branch block to supply a value for `switch`:** `return` exits the enclosing method or lambda and does not replace `yield`; the JLS also restricts where `return` may appear inside a `switch` expression. Use `case ... -> value` or `yield value;`.
 
-## 4. Chương trình Java hoàn chỉnh: cả ba ngữ cảnh
+## 4. Complete Java program: all three contexts
 
-Lưu file dưới tên **`SwitchTargetTypes.java`**:
+Save the file as **`SwitchTargetTypes.java`**:
 
 ```java
 import java.util.List;
@@ -179,14 +179,14 @@ public class SwitchTargetTypes {
 }
 ```
 
-Biên dịch/chạy trên JDK 17+ có hỗ trợ Java 14, hoặc trực tiếp trên bản JDK hiện hành đã chọn:
+Compile and run on JDK 17+ supporting Java 14, or directly on your active JDK:
 
 ```bash
 javac --release 14 SwitchTargetTypes.java
 java SwitchTargetTypes
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 assignment=one
@@ -198,20 +198,20 @@ return-generic=[java, switch]
 standalone=20
 ```
 
-Đọc lần lượt:
+Reading line by line:
 
-1. **`assignment`** có kiểu `String` nên kết quả mọi nhánh được kiểm tra với `String`.
-2. **`display(...)`** truyền `switch` trực tiếp vào tham số `String`, thuộc invocation context.
-3. **`labelOf(...)`** dùng `return switch`; `yield computed` đưa giá trị `String` của block về `switch`, rồi phương thức trả kết quả ấy.
-4. **`compact`** có target type `byte`; từng literal `10`/`20` là hằng `int` nằm trong phạm vi của `byte` và được phép thu hẹp theo quy tắc assignment context.
-5. **`generic`** và **`tagsOf`** dùng target type `List<String>`; các lời gọi `List.of()` và `List.of("java", "switch")` được suy luận generic phù hợp với target type.
-6. Với **`var inferred`**, không có kiểu biến khai báo trước để làm target `T`; `switch` được xem là standalone expression. Cả hai nhánh là `int` nên kiểu suy luận của `inferred` là `int`.
+1. **`assignment`** has type `String`, so every branch result is checked against `String`.
+2. **`display(...)`** passes `switch` directly into the `String` parameter, which is an invocation context.
+3. **`labelOf(...)`** uses `return switch`; `yield computed` delivers the block's `String` value to the `switch`, and the method returns that result.
+4. **`compact`** has target type `byte`; each literal `10`/`20` is an `int` constant within the `byte` range and is allowed to narrow under assignment context rules.
+5. **`generic`** and **`tagsOf`** use target type `List<String>`; the `List.of()` and `List.of("java", "switch")` calls undergo generic inference matching the target type.
+6. With **`var inferred`**, there is no pre-declared variable type to serve as target `T`; `switch` is treated as a standalone expression. Both branches are `int`, so the inferred type of `inferred` is `int`.
 
-Code không cần `--enable-preview`; Java 14 đã chuẩn hóa switch expression. Với một dự án production, dùng toolchain Java hiện đang được bảo trì; `--release 14` ở đây chỉ phục vụ kiểm chứng tính tương thích ngược theo bài học.
+The code does not need `--enable-preview`; Java 14 standardized switch expressions. For production projects, use a currently maintained Java toolchain; `--release 14` here only serves to verify backward compatibility for the lesson.
 
-## 5. Vì sao `byte` hợp lệ trong một trường hợp và lỗi trong trường hợp khác?
+## 5. Why is `byte` valid in one case and an error in another?
 
-Xét đoạn sau:
+Consider the following snippet:
 
 ```java
 int choice = 1;
@@ -222,9 +222,9 @@ byte direct = switch (choice) {
 };
 ```
 
-Vì `switch` là poly expression trong assignment context có target `byte`, mỗi kết quả nhánh là hằng số `int` biểu diễn được bằng `byte`, nên được **constant narrowing conversion** cho phép. Kiểu của cả `switch` là `byte`.
+Because `switch` is a poly expression in an assignment context with target `byte`, and each branch result is an `int` constant representable by `byte`, **constant narrowing conversion** permits it. The type of the whole `switch` is `byte`.
 
-Bây giờ xét:
+Now consider:
 
 ```java
 int choice = 1;
@@ -234,37 +234,37 @@ var intermediate = switch (choice) {
     default -> 20;
 };
 
-// byte later = intermediate; // LỖI: intermediate có kiểu int.
+// byte later = intermediate; // ERROR: intermediate has type int.
 ```
 
-`var` không mang sẵn target type cụ thể cho initializer. `switch` đứng độc lập, hai nhánh `int` nên suy luận thành `int`. Sau đó gán **biến `int` không phải hằng** vào `byte` là phép thu hẹp không được thực hiện ngầm. Không suy luận rằng vì `10`/`20` nằm trong phạm vi `byte` nên mọi đường gán tiếp theo đều hợp lệ.
+`var` does not supply a concrete target type to the initializer. The `switch` stands alone, and with two `int` branches it infers `int`. Subsequently assigning a **non-constant `int` variable** to `byte` is a narrowing conversion that is not performed implicitly. Do not assume that because `10`/`20` are within the `byte` range, every subsequent assignment path is valid.
 
-**Một biên giới cần nhớ:** `switch` expression **không phải constant expression theo JLS `15.29**, nên không thể áp dụng quy tắc thu hẹp hằng số cho một `switch` standalone như thể cả biểu thức là một integer literal.
+**A boundary to remember:** a `switch` expression **is not a constant expression under JLS §15.29**, so constant narrowing rules cannot be applied to a standalone `switch` as if the whole expression were an integer literal.
 
-Ví dụ lỗi ngay ở poly `switch`:
+Example of an immediate error in a poly `switch`:
 
 ```java
 int choice = 1;
 
-// Không biên dịch: 128 ngoài phạm vi của byte.
+// Does not compile: 128 is outside the byte range.
 byte invalid = switch (choice) {
     case 0 -> 10;
     default -> 128;
 };
 ```
 
-Compiler kiểm tra từng nhánh đối với `byte`; không thể bỏ qua nhánh `default` vì biết `choice` hiện đang bằng `1`. Nếu bài toán cần giá trị ngoài phạm vi `byte`, chọn kiểu đích đủ rộng (như `int`), thay vì cố ép kiểu gây mất dữ liệu.
+The compiler checks each branch against `byte`; it cannot ignore the `default` branch just because `choice` currently happens to be `1`. If the problem requires values outside `byte`, pick a sufficiently wide target type (such as `int`) rather than forcing a lossy cast.
 
-## 6. Standalone `switch` khác poly `switch` thế nào?
+## 6. How does a standalone `switch` differ from a poly `switch`?
 
-Nếu `switch` **không** nằm trong assignment hoặc invocation context thì nó là standalone expression và phải xác định kiểu dựa vào các result expression của chính nó. JLS `15.28 nêu quy tắc lần lượt:
+If a `switch` is **not** in an assignment or invocation context, it is a standalone expression and must determine its type from its own result expressions. JLS §15.28 states the rules in order:
 
-1. Nếu mọi result expression có **cùng kiểu**, kiểu đó là kiểu của `switch`.
-2. Nếu tất cả có kiểu `boolean` hoặc `Boolean`, unboxing khi cần để có kiểu `boolean`.
-3. Nếu các result expression đều chuyển được sang kiểu số, áp dụng **general numeric promotion**.
-4. Trong trường hợp còn lại, boxing các primitive nếu cần và xác định kiểu chung thông qua **least upper bound** (LUB) của các kiểu tham chiếu.
+1. If all result expressions have the **same type**, that type is the type of the `switch`.
+2. If all have type `boolean` or `Boolean`, unboxing is applied as needed to produce type `boolean`.
+3. If all result expressions are convertible to a numeric type, **general numeric promotion** is applied.
+4. Otherwise, primitives are boxed as needed and a common type is determined via the **least upper bound** (LUB) of the reference types.
 
-Ví dụ standalone:
+Standalone example:
 
 ```java
 int code = 1;
@@ -274,7 +274,7 @@ var value = switch (code) {
     default -> (short) 9;
 };
 
-// value có kiểu int vì numeric promotion.
+// value has type int due to numeric promotion.
 int doubled = value * 2;
 System.out.println(doubled);
 ```
@@ -285,15 +285,15 @@ System.out.println(doubled);
 18
 ```
 
-Dù các nhánh lần lượt có kiểu `byte` và `short`, phép numeric promotion trong standalone `switch` dẫn tới `int`. Ngược lại, khi khai báo `byte value = switch ...` và các kết quả nhánh phù hợp, compiler sẽ áp dụng quy tắc assignment context theo target type `byte`.
+Even though the branches have types `byte` and `short`, numeric promotion in a standalone `switch` produces `int`. Conversely, when declaring `byte value = switch ...` with fitting branch results, the compiler applies assignment context rules with target type `byte`.
 
-**Không đánh đồng hai thao tác:** một là xác định kiểu của một **poly expression** bằng target `T`; hai là xác định kiểu một **standalone expression** rồi xem nó có được chuyển đổi sang kiểu mà ngữ cảnh ngoài yêu cầu hay không.
+**Do not conflate the two operations:** one is typing a **poly expression** via target `T`; the other is typing a **standalone expression** and then checking whether it can convert to the type required by the outer context.
 
-Đặc biệt, khi bọc `switch` trong biểu thức khác như phép toán số học, phép cast hoặc lời gọi khác, cần kiểm tra **ngữ cảnh trực tiếp của chính biểu thức `switch`**, không chỉ nhìn kiểu của biến ở rất xa ngoài cùng. Ví dụ `int x = 1 + switch (...) { ... };` khiến `switch` nằm trong numeric context của phép `+`, thay vì trực tiếp là phép gán vào `int`. Các quy tắc tính kiểu có thể khác với `int x = switch (...) { ... };`.
+In particular, when wrapping a `switch` inside another expression such as an arithmetic operator, cast, or another call, inspect the **immediate context of the `switch` expression itself**, not just the outermost variable's type. For example, `int x = 1 + switch (...) { ... };` puts `switch` in the numeric context of `+`, rather than directly in an assignment to `int`. The typing rules can differ from `int x = switch (...) { ... };`.
 
-## 7. Kiểu tham chiếu, `null` và generic
+## 7. Reference types, `null`, and generics
 
-### 7.1. `null` hợp lệ khi target là kiểu tham chiếu
+### 7.1. `null` is valid when the target is a reference type
 
 ```java
 String message = switch (flag) {
@@ -302,21 +302,21 @@ String message = switch (flag) {
 };
 ```
 
-Target `String` cho phép một nhánh trả `null`. **Điều này không có nghĩa kết quả an toàn để dereference:** nếu nhánh `default` được chọn thì `message.length()` có thể ném `NullPointerException`.
+Target `String` allows a branch to return `null`. **This does not mean the result is safe to dereference:** if the `default` branch is selected, `message.length()` can throw `NullPointerException`.
 
-Ngược lại:
+Conversely:
 
 ```java
 int amount = switch (flag) {
     case 0 -> 10;
-    // default -> null; // LỖI: null không gán được cho primitive int.
+    // default -> null; // ERROR: null cannot be assigned to primitive int.
     default -> 20;
 };
 ```
 
-Target là primitive `int`, nên `null` không tương thích. Nếu nhánh trả wrapper `Integer` và compiler unbox sang `int`, giá trị wrapper `null` vẫn có thể gây `NullPointerException` khi thực thi. Tính hợp lệ về kiểu không đồng nghĩa không thể có lỗi runtime.
+The target is primitive `int`, so `null` is incompatible. If a branch returns wrapper `Integer` and the compiler unboxes it to `int`, a `null` wrapper value can still cause a `NullPointerException` at runtime. Type validity does not guarantee the absence of runtime errors.
 
-### 7.2. Các nhánh không cần có cùng kiểu cụ thể
+### 7.2. Branches do not need the exact same concrete type
 
 ```java
 Object value = switch (flag) {
@@ -325,21 +325,21 @@ Object value = switch (flag) {
 };
 ```
 
-Target `Object` cho phép `int` được boxing thành `Integer` và `String` widening lên `Object`. Compiler không đòi mọi nhánh đều là `String` hoặc đều là `Integer`; **nó đòi từng nhánh tương thích với target**.
+Target `Object` allows `int` to be boxed to `Integer` and `String` to widen to `Object`. The compiler does not require every branch to be `String` or every branch to be `Integer`; **it requires each branch to be compatible with the target**.
 
-Tuy nhiên:
+However:
 
 ```java
-// LỖI: nhánh 123 không tương thích với String.
+// ERROR: branch 123 is incompatible with String.
 String value = switch (flag) {
     case 0 -> 123;
     default -> "ready";
 };
 ```
 
-Java **không tự gọi** `String.valueOf(123)` và cũng không áp dụng phép nối chuỗi ngầm trong phép gán kiểu `String`. Nếu muốn hiển thị số, trả về `"123"` hoặc chuyển đổi một cách tường minh trong chính nhánh đó.
+Java **does not automatically call** `String.valueOf(123)` and does not apply implicit string concatenation in a `String` assignment. If you want to display a number, return `"123"` or convert explicitly inside that branch.
 
-### 7.3. Target type giúp suy luận generic
+### 7.3. Target type aids generic inference
 
 ```java
 import java.util.List;
@@ -354,13 +354,13 @@ class GenericSwitch {
 }
 ```
 
-Trong `return` này, target type là `List<String>`. Lời gọi generic `List.of()` ở nhánh đầu không tự có phần tử nào để suy ra từ giá trị; target type giúp suy luận thành kết quả tương thích `List<String>`.
+In this `return`, the target type is `List<String>`. The generic call `List.of()` in the first branch has no elements of its own to infer from; the target type enables inference to a result compatible with `List<String>`.
 
-Đối với kiểu generic phức tạp, **không dùng `var` như một công cụ ép compiler suy ra đúng kiểu bạn mong muốn**. Nếu cần hợp đồng rõ ràng cho API hoặc biến, khai báo kiểu cụ thể như `List<String>` và kiểm tra cảnh báo unchecked conversion, wildcard và các ràng buộc generic.
+For complex generic types, **do not use `var` as a way to force the compiler to guess the type you want**. When a clear contract is needed for an API or variable, declare an explicit type such as `List<String>` and watch for unchecked conversion warnings, wildcards, and generic bounds.
 
-## 8. `yield` trong block: kiểu đích vẫn đi tới giá trị được tạo
+## 8. `yield` in a block: the target type still reaches the produced value
 
-Dùng block khi một nhánh cần nhiều câu lệnh trước khi tạo kết quả:
+Use a block when a branch needs multiple statements before producing a result:
 
 ```java
 static String describe(int level) {
@@ -378,22 +378,22 @@ static String describe(int level) {
 }
 ```
 
-Mỗi `yield expression;` là kết quả của `switch`, nên đều phải phù hợp với target type `String` từ `return`. `yield` kết thúc nhánh với một **giá trị**; bản thân nó không thay thế `return` của phương thức bao ngoài.
+Each `yield expression;` is a result of the `switch`, so each must match the target type `String` from `return`. `yield` completes the branch with a **value**; it does not itself replace `return` of the enclosing method.
 
-Đoạn sau có lỗi vì block đi đến cuối mà không `yield`/`throw`:
+The snippet below fails because the block reaches the end without `yield`/`throw`:
 
 ```java
-// LỖI BIÊN DỊCH:
+// COMPILE ERROR:
 String name = switch (code) {
     case 0 -> {
         System.out.println("processing");
-        // thiếu yield hoặc throw
+        // missing yield or throw
     }
     default -> "other";
 };
 ```
 
-Sửa đúng:
+Correct fix:
 
 ```java
 String name = switch (code) {
@@ -405,13 +405,13 @@ String name = switch (code) {
 };
 ```
 
-Một nhánh `case 0 -> throw new IllegalArgumentException("bad");` cũng hợp lệ: nhánh này kết thúc bằng ngoại lệ, không có giá trị được trả về bình thường để chuyển sang target type. Các nhánh còn lại vẫn phải đáp ứng quy tắc kiểm tra kiểu.
+A branch `case 0 -> throw new IllegalArgumentException("bad");` is also valid: this branch completes abruptly via an exception, with no normal returned value to convert to the target type. The remaining branches must still satisfy type-checking rules.
 
-## 9. Điều kiện biên dịch không phụ thuộc nhánh chạy thực tế
+## 9. Compilation rules do not depend on the branch taken at runtime
 
-Một `switch` expression cần **exhaustive**: phải bao phủ mọi trường hợp selector có thể chọn theo quy tắc của loại selector. Các ví dụ `int` trong bài dùng `default` để đảm bảo có nhánh kết quả cho mọi giá trị.
+A `switch` expression must be **exhaustive**: it must cover all selector cases possible under the rules for the selector's type. The `int` examples in this lesson use `default` to guarantee a result branch for every value.
 
-Có thể viết:
+You can write:
 
 ```java
 static String state(int code) {
@@ -423,29 +423,29 @@ static String state(int code) {
 }
 ```
 
-Đây là cách diễn đạt rõ ràng: giá trị `0`/`1` cho kết quả `String`, các giá trị khác từ chối bằng ngoại lệ. Không cần tạo chuỗi giả hoặc trả `null` chỉ để làm đầy các nhánh.
+This is a clear expression: `0`/`1` yield `String` results, and other values are rejected with an exception. There is no need to fabricate dummy strings or return `null` just to fill out the branches.
 
-Nếu chuyển sang `switch` với enum hoặc pattern, phải áp dụng đúng quy tắc exhaustive tương ứng **của Java release đang dùng**. Các ví dụ của bài cố ý sử dụng selector `int` và cú pháp `case ... ->` tiêu chuẩn, tránh tính năng preview hoặc phụ thuộc sự khác biệt giữa các release mới.
+If switching to `switch` on an enum or pattern, apply the exact exhaustiveness rules **of the Java release in use**. The examples in this lesson intentionally use an `int` selector and standard `case ... ->` syntax, avoiding preview features or reliance on differences between newer releases.
 
-## 10. Lỗi thường gặp và cách đọc lỗi compiler
+## 10. Common mistakes and how to read compiler errors
 
-| Lỗi tư duy | Ví dụ hoặc biểu hiện | Cách khắc phục |
+| Misconception | Example or symptom | Fix |
 | --- | --- | --- |
-| Nghĩ kiểu selector cũng là kiểu kết quả | `switch (intCode)` mà cố trả kết quả `int` | Tách selector `intCode` khỏi target type của kết quả (ví dụ `String`). |
-| Chỉ xét một nhánh đang chạy | `String s = switch (...) { case 0 -> "ok"; default -> 42; };` | Mọi result expression đều phải tương thích target `String` ở compile time. |
-| Trộn `return` và `yield` | `return` bên trong block nhằm «trả giá trị switch» | Dùng `yield` trong nhánh, đặt `return switch (...)` ở ngoài. |
-| Quên kết quả của block | `case 0 -> { doWork(); }` trong switch expression | Thêm `yield value;` hoặc kết thúc nhánh bằng `throw`. |
-| Nhầm `var` với target typing | `var x = switch (...) { ... };` rồi mong x có kiểu khai báo tùy ý | `var` suy luận từ kiểu standalone `switch`; khai báo biến có kiểu cụ thể nếu cần target. |
-| Cho rằng mọi số nhỏ tự gán vào `byte` | Gán `int` biến sang `byte` mà không cast | Phân biệt narrowing của *hằng* trong assignment với chuyển đổi từ biến `int`. |
-| Nghĩ Java tự đổi mọi thứ thành `String` | Một nhánh trả `int`, target `String` | Chuyển sang chuỗi tường minh hoặc sửa target type. |
-| Bỏ qua overload | Truyền `switch` vào nhiều overload có tham số cùng phù hợp | Xem từng overload và quy tắc phân giải lời gọi; có thể cần chỉ rõ kiểu. |
-| Bỏ qua `null` và unboxing | Target `int` nhưng nhánh trả `Integer` có thể `null` | Đảm bảo giá trị không null hoặc xử lý trước khi unbox. |
+| Thinking selector type equals result type | `switch (intCode)` while forcing an `int` result | Separate the `intCode` selector from the result target type (e.g., `String`). |
+| Checking only the active branch | `String s = switch (...) { case 0 -> "ok"; default -> 42; };` | All result expressions must be compatible with target `String` at compile time. |
+| Mixing up `return` and `yield` | `return` inside a block trying to "return the switch value" | Use `yield` inside the branch, and place `return switch (...)` outside. |
+| Forgetting a block's result | `case 0 -> { doWork(); }` in a switch expression | Add `yield value;` or end the branch with `throw`. |
+| Confusing `var` with target typing | `var x = switch (...) { ... };` expecting an arbitrary declared type | `var` infers from the standalone `switch` type; declare an explicit type if a target is needed. |
+| Assuming any small number assigns to `byte` | Assigning an `int` variable to `byte` without casting | Distinguish *constant* narrowing in assignment from converting an `int` variable. |
+| Thinking Java turns everything into `String` | One branch returns `int`, target is `String` | Convert to a string explicitly or adjust the target type. |
+| Ignoring overloads | Passing `switch` to overloaded methods with equally viable parameters | Check each overload and invocation resolution rules; an explicit type may be needed. |
+| Ignoring `null` and unboxing | Target is `int` but a branch returns a nullable `Integer` | Guarantee non-null values or handle `null` before unboxing. |
 
-Khi có lỗi compiler, thử phân tích theo thứ tự: **ngữ cảnh trực tiếp → target type `T` → từng result expression → conversion được phép → exhaustive/flow control**. Cách này tìm nguyên nhân nhanh hơn việc thêm cast vào từng nhánh mà không hiểu hợp đồng kiểu.
+When a compiler error occurs, trace in order: **immediate context → target type `T` → each result expression → allowed conversions → exhaustiveness/control flow**. This finds the root cause faster than sprinkling casts into branches without understanding the type contract.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Bài 1 — Dự đoán kiểu và kết quả**
+**Exercise 1 — Predict type and output**
 
 ```java
 int k = 0;
@@ -454,9 +454,9 @@ var b = switch (k) { case 0 -> 5; default -> 7; };
 System.out.println(a + ":" + b);
 ```
 
-**Đáp án:** `a` có kiểu `byte` nhờ target của phép gán và cả hai hằng `int` tương thích `byte`; `b` có kiểu `int` do standalone switch trong `var`. Stdout: `5:5`.
+**Answer:** `a` has type `byte` thanks to the assignment target and both `int` constants fitting in `byte`; `b` has type `int` from the standalone switch in `var`. Stdout: `5:5`.
 
-**Bài 2 — Nhánh nào làm chương trình không biên dịch?**
+**Exercise 2 — Which branch prevents compilation?**
 
 ```java
 String s = switch (k) {
@@ -466,9 +466,9 @@ String s = switch (k) {
 };
 ```
 
-**Đáp án:** `default -> 2` vì `int` không chuyển ngầm sang `String`. `null` vẫn gán được cho kiểu tham chiếu `String`, dù cần cân nhắc rủi ro runtime.
+**Answer:** `default -> 2` because `int` does not implicitly convert to `String`. `null` is still assignable to reference type `String`, though runtime null risk must be considered.
 
-**Bài 3 — Mục đích của `yield`**
+**Exercise 3 — Purpose of `yield`**
 
 ```java
 static int measure(int k) {
@@ -482,9 +482,9 @@ static int measure(int k) {
 }
 ```
 
-**Đáp án:** `yield x` gửi giá trị `int` từ block nhánh về `switch`; `return` ở ngoài gửi kết quả `switch` ra khỏi phương thức. `measure(3)` trả `6`.
+**Answer:** `yield x` sends the `int` value from the branch block back to `switch`; the outer `return` sends the `switch` result out of the method. `measure(3)` returns `6`.
 
-**Bài 4 — Đối số phương thức và kiểu đích**
+**Exercise 4 — Method argument and target type**
 
 ```java
 static void takeNumber(Number number) { }
@@ -497,22 +497,22 @@ static void test(int k) {
 }
 ```
 
-**Đáp án:** Lời gọi `takeNumber(Number)` cung cấp target type `Number` cho poly `switch`; mỗi nhánh có thể boxing (`int` thành `Integer`, `double` thành `Double`), đều là subtype của `Number`. Chú ý: điều này khác kiểu của standalone `switch` với hai giá trị số, vốn áp dụng numeric promotion.
+**Answer:** Calling `takeNumber(Number)` supplies target type `Number` to the poly `switch`; each branch can box (`int` to `Integer`, `double` to `Double`), both of which are subtypes of `Number`. Note: this differs from a standalone `switch` with two numeric values, which applies numeric promotion.
 
-**Bài 5 — Code có chạy với Java 14 không?**
+**Exercise 5 — Does the code run on Java 14?**
 
-Chương trình `SwitchTargetTypes.java` ở mục 4 dùng `case ... ->`, `yield`, `var` và `List.of()`. Hãy dựa trên các mốc cú pháp/API và thử `javac --release 14` với compiler hỗ trợ.
+The `SwitchTargetTypes.java` program in section 4 uses `case ... ->`, `yield`, `var`, and `List.of()`. Check the syntax/API milestones and test `javac --release 14` with a supporting compiler.
 
-**Đáp án:** Các cấu trúc này đều nằm trong bộ Java 14 chính thức: `switch` expression và `yield` chuẩn từ Java 14, `var` từ Java 10 và `List.of()` từ Java 9. Do vậy chương trình không cần bật preview. Kiểm chứng bằng build/test thực tế vẫn cần để phát hiện các phụ thuộc khác ngoài ví dụ.
+**Answer:** All of these constructs are part of standard Java 14: `switch` expressions and `yield` are standard since Java 14, `var` since Java 10, and `List.of()` since Java 9. Therefore the program does not require preview mode. Verification with an actual build/test is still necessary to catch other dependencies beyond the example.
 
-## 12. Nguồn đặc tả chính thức và cách tra cứu tiếp
+## 12. Official specification sources and further reading
 
-- [Java Language Specification — `15.28 Switch Expressions (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.28): điều kiện poly/standalone, định nghĩa result expression và cách xác định kiểu.
-- [JLS `5.2 Assignment Contexts (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.2): các phép chuyển kiểu gán, kể cả narrowing của literal hằng trong phạm vi đích.
-- [JLS `5.3 Invocation Contexts (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.3): chuyển kiểu đối số phương thức; đọc cùng [`15.12 Method Invocation](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12) khi có overload.
-- [JLS `14.17 Return Statement (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.17): tính tương thích của biểu thức trả về với kiểu return khai báo.
-- [JLS `15.29 Constant Expressions (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.29): xác định vì sao `switch` không phải constant expression.
-- [JLS Java SE 14](https://docs.oracle.com/javase/specs/jls/se14/html/index.html): đối chiếu cú pháp nếu cần nhắm đến Java 14.
-- [Oracle JDK migration guide — thay đổi trong Java 14](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-14.html): xác nhận `switch` expression được chuẩn hóa, không còn là preview từ Java 14.
+- [Java Language Specification — §15.28 Switch Expressions (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.28): poly/standalone conditions, definition of result expressions, and type determination.
+- [JLS §5.2 Assignment Contexts (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.2): assignment conversions, including narrowing of constant literals within target range.
+- [JLS §5.3 Invocation Contexts (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.3): method argument conversions; read alongside [§15.12 Method Invocation](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12) when overloads exist.
+- [JLS §14.17 Return Statement (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.17): compatibility of the return expression with the declared return type.
+- [JLS §15.29 Constant Expressions (Java SE 25)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.29): explains why `switch` is not a constant expression.
+- [JLS Java SE 14](https://docs.oracle.com/javase/specs/jls/se14/html/index.html): syntax reference if targeting Java 14 specifically.
+- [Oracle JDK migration guide — changes in Java 14](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-14.html): confirms `switch` expressions are standardized and no longer preview as of Java 14.
 
-**Ghi nhớ khi review:** Đối với `switch` expression, hãy xác định **target type của phép gán, tham số hoặc `return`**, rồi xét *từng nhánh tạo kết quả*. Nếu không có target theo hai loại ngữ cảnh JLS quy định, chuyển sang quy tắc xác định kiểu standalone.
+**Review reminder:** For a `switch` expression, identify the **target type from the assignment, parameter, or `return`**, then inspect *each result-producing branch*. If there is no target under the two JLS-defined contexts, fall back to the standalone typing rules.

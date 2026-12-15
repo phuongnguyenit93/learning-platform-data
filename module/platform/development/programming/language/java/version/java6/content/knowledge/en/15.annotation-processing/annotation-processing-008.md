@@ -1,80 +1,80 @@
-# Filer và sinh mã, class hoặc tài nguyên trong Java Annotation Processing
+# Filer and Generating Source, Class, or Resource Files in Java Annotation Processing
 
-`javax.annotation.processing.Filer` là API chuẩn của Java dùng để **tạo tệp đầu ra trong một lần annotation processing**. Một annotation processor có thể dùng `Filer` để sinh mã nguồn `.java`, ghi trực tiếp bytecode `.class` hoặc tạo các resource như `.txt`, `.json` và tệp metadata. Những tệp đó được quản lý bởi môi trường compiler thay vì tự chọn đường dẫn rồi dùng `Files.write(...)` tùy tiện.
+`javax.annotation.processing.Filer` is Java's standard API for **creating output files during an annotation processing run**. An annotation processor can use `Filer` to generate `.java` source code, write `.class` bytecode directly, or create resources such as `.txt`, `.json`, and metadata files. Those files are managed by the compiler environment rather than choosing paths arbitrarily and calling `Files.write(...)`.
 
-API nằm trong module chuẩn `java.compiler`, đã có từ Java 6 và **vẫn được hỗ trợ trong Java hiện đại**. Khi học hoặc xây công cụ mới, cần chú ý một thay đổi quan trọng của `javac` từ **JDK 23**: annotation processing không còn tự động chạy nếu người dùng không cấu hình hoặc yêu cầu rõ ràng. Vì vậy, ví dụ bên dưới chỉ định processor bằng `-processor`, tương thích với Java 17+.
+The API resides in the standard `java.compiler` module, has existed since Java 6, and **remains supported in modern Java**. When learning or building new tools, keep in mind a key `javac` change starting in **JDK 23**: annotation processing no longer runs automatically unless the user explicitly configures or requests it. Accordingly, the example below specifies the processor via `-processor`, compatible with Java 17+.
 
-**Trọng tâm của bài:** chọn đúng `createSourceFile`, `createClassFile` hay `createResource`; viết và đóng output đúng cách; quản lý các vòng xử lý (*rounds*) và tránh lỗi tạo trùng tệp `FilerException`.
+**Focus of this lesson:** choosing properly among `createSourceFile`, `createClassFile`, and `createResource`; writing and closing outputs properly; managing processing *rounds*; and avoiding duplicate-file `FilerException` errors.
 
-## 1. Vai trò của Filer trong Annotation Processing
+## 1. Role of Filer in Annotation Processing
 
-Luồng xử lý điển hình:
+Typical processing flow:
 
 ```text
 Source code
     |
-    +-- @GenerateGreeting trên demo.Demo
+    +-- @GenerateGreeting on demo.Demo
     |
     v
 javac + annotation processor
     |
-    +-- RoundEnvironment: tìm element mang annotation
+    +-- RoundEnvironment: find annotated elements
     |
     +-- ProcessingEnvironment.getFiler()
             |
             +-- createSourceFile("demo.generated.HelloGenerated")
-            |         -> .java, compiler xử lý ở round sau
+            |         -> .java, compiler processes in next round
             |
             +-- createClassFile("some.package.Type")
-            |         -> .class hợp lệ, do processor tự tạo bytecode
+            |         -> valid .class, processor writes bytecode itself
             |
             +-- createResource(CLASS_OUTPUT, "demo.generated", "message.txt")
-                      -> resource trong output của build
+                      -> resource in build output
     |
     v
-Compiler biên dịch source gốc + source được sinh ra
+Compiler compiles original sources + generated sources
     |
     v
-Ứng dụng dùng class và resource đã tạo
+Application uses generated classes and resources
 ```
 
-Các thành phần liên quan:
+Involved components:
 
-| Thành phần | Nhiệm vụ |
+| Component | Responsibility |
 | --- | --- |
-| `Processor` / `AbstractProcessor` | Logic xử lý annotation, được `javac` gọi trong các round. |
-| `ProcessingEnvironment` | Cung cấp `Filer`, `Messager`, các utilities và compiler options dành cho processor. |
-| `RoundEnvironment` | Cho biết element cần xử lý trong round hiện tại, trạng thái round cuối và lỗi round trước. |
-| `Filer` | Tạo đầu ra được compiler biết và quản lý. |
-| `JavaFileObject` | Đại diện source Java hoặc class file được sinh ra; hỗ trợ `openWriter()` hoặc `openOutputStream()` tùy loại. |
-| `FileObject` | Đại diện resource thông thường, ví dụ `message.txt`. |
-| `Element` | Phần tử nguồn là nguyên nhân sinh ra output, có thể truyền làm `originatingElements`. |
-| `Messager` | Gửi lỗi/cảnh báo từ processor ra hệ thống diagnostics của compiler. |
+| `Processor` / `AbstractProcessor` | Annotation processing logic, invoked by `javac` across rounds. |
+| `ProcessingEnvironment` | Provides `Filer`, `Messager`, utilities, and compiler options to the processor. |
+| `RoundEnvironment` | Exposes elements to process in the current round, final-round status, and prior-round error status. |
+| `Filer` | Creates outputs tracked and managed by the compiler. |
+| `JavaFileObject` | Represents a generated Java source or class file; supports `openWriter()` or `openOutputStream()` as appropriate. |
+| `FileObject` | Represents an arbitrary resource, such as `message.txt`. |
+| `Element` | Source element causing output generation, passed as `originatingElements`. |
+| `Messager` | Reports processor errors/warnings to the compiler diagnostics system. |
 
-Lấy `Filer` thông qua `processingEnv.getFiler()` trong một processor đã được compiler khởi tạo, không tự `new Filer()`. `Filer` là interface; các output location, việc kiểm tra trùng và cách mở file do compiler/file manager triển khai.
+Obtain `Filer` via `processingEnv.getFiler()` inside an initialized processor—never call `new Filer()`. `Filer` is an interface; output locations, duplicate detection, and file opening are implemented by the compiler/file manager.
 
-## 2. Ba phương thức tạo tệp cần phân biệt
+## 2. Distinguishing the Three File-Creation Methods
 
-| API | Đầu ra | Khi dùng |
+| API | Output | When to Use |
 | --- | --- | --- |
-| `createSourceFile(name, originatingElements...)` | Một `JavaFileObject` để ghi **Java source `.java`** | Sinh model, adapter, mapper, builder hoặc mã Java có thể được compiler biên dịch tiếp. |
-| `createClassFile(name, originatingElements...)` | Một `JavaFileObject` để ghi **classfile `.class`** | Processor đã có **bytecode hợp lệ**, muốn ghi class trực tiếp mà không qua source generator. |
-| `createResource(location, pkg, relativeName, originatingElements...)` | Một `FileObject` để ghi **resource tùy ý** | Sinh tệp dữ liệu/cấu hình, chẳng hạn `META-INF/services/...` hoặc `message.txt`. |
+| `createSourceFile(name, originatingElements...)` | A `JavaFileObject` for writing **Java source `.java`** | Generate models, adapters, mappers, builders, or Java code for the compiler to compile. |
+| `createClassFile(name, originatingElements...)` | A `JavaFileObject` for writing a **class file `.class`** | Processor already produces **valid bytecode** and wants to emit classes directly without a source generator. |
+| `createResource(location, pkg, relativeName, originatingElements...)` | A `FileObject` for writing an **arbitrary resource** | Generate data or config files such as `META-INF/services/...` or `message.txt`. |
 
-Ngoài ba phương thức tạo mới, `Filer` còn có `getResource(location, pkg, relativeName)` để đọc resource có thể truy cập từ location phù hợp; đừng nhầm nó với phương thức ghi.
+In addition to the three creation methods, `Filer` offers `getResource(location, pkg, relativeName)` to read an accessible resource from an appropriate location; do not confuse it with writing methods.
 
 ### 2.1. `createSourceFile`
 
-Chữ ký:
+Signature:
 
 ```java
 JavaFileObject createSourceFile(
         CharSequence name, Element... originatingElements) throws IOException;
 ```
 
-`name` là tên canonical/fully qualified của type cần khai báo, ví dụ `"demo.generated.HelloGenerated"`, **không phải** `"demo/generated/HelloGenerated.java"` hay chuỗi có đuôi `.java`. Compiler sẽ đặt file vào source-output location phù hợp. Với cấu hình đơn giản không dùng `-s`, `javac` có thể đặt generated source dưới class output directory; đừng hardcode đường dẫn vật lý.
+`name` is the canonical/fully qualified name of the type being declared, such as `"demo.generated.HelloGenerated"`, **not** `"demo/generated/HelloGenerated.java"` or a path ending in `.java`. The compiler places the file in the appropriate source-output location. In simple setups without `-s`, `javac` may place generated sources under the class output directory; never hardcode physical paths.
 
-Ghi source bằng `JavaFileObject.openWriter()` trong `try-with-resources` rồi đóng ngay. Source phải là Java hợp lệ và phải khai báo package/class phù hợp với tên đã yêu cầu.
+Write the source using `JavaFileObject.openWriter()` inside `try-with-resources` and close immediately. The source must be valid Java and declare a package and class matching the requested name.
 
 ```java
 JavaFileObject source = filer.createSourceFile(
@@ -93,22 +93,22 @@ try (Writer writer = source.openWriter()) {
 }
 ```
 
-Đây là **đoạn code nằm bên trong processor**, với `filer`, `annotatedElement` đã có và import `JavaFileObject`, `Writer`. Source vừa tạo sẽ được compiler xem xét trong **round kế tiếp**; sau đó, khi biên dịch hoàn tất, compiler có thể tạo `HelloGenerated.class` từ source này.
+This is a **code snippet inside a processor**, assuming `filer`, `annotatedElement`, and imports for `JavaFileObject` and `Writer`. The newly created source is examined by the compiler in the **next round**; afterward, when compilation completes, the compiler generates `HelloGenerated.class` from it.
 
 ### 2.2. `createClassFile`
 
-Chữ ký:
+Signature:
 
 ```java
 JavaFileObject createClassFile(
         CharSequence name, Element... originatingElements) throws IOException;
 ```
 
-`name` là binary name của type, ví dụ `"demo.generated.BytecodeType"`, **không phải** đường dẫn `.class`. Processor phải ghi **dữ liệu classfile hợp lệ ở dạng byte**:
+`name` is the binary name of the type, such as `"demo.generated.BytecodeType"`, **not** a `.class` file path. The processor must write **valid class-file bytes**:
 
 ```java
-// Đoạn code minh họa nằm bên trong processor.
-// validClassBytes phải được tạo trước bằng công cụ tạo bytecode hợp lệ.
+// Illustrative code snippet inside a processor.
+// validClassBytes must be generated beforehand by a valid bytecode generator.
 JavaFileObject classFile = filer.createClassFile(
         "demo.generated.BytecodeType", annotatedElement);
 try (OutputStream stream = classFile.openOutputStream()) {
@@ -116,13 +116,13 @@ try (OutputStream stream = classFile.openOutputStream()) {
 }
 ```
 
-Đoạn này **không chạy độc lập**: `validClassBytes` cần là `byte[]` chứa classfile tuân theo format/JVM version tương ứng; `filer` và `annotatedElement` phải có sẵn. Có thể tạo bytes bằng thư viện bytecode phù hợp (ví dụ ASM/Byte Buddy với phiên bản hỗ trợ target Java) hoặc **Class-File API `java.lang.classfile` từ JDK 24+** nếu chọn toolchain mới hơn. Không ghi Java source text vào `openOutputStream()` rồi đặt tên `.class`.
+This snippet **does not run standalone**: `validClassBytes` must be a `byte[]` holding a class file conforming to the target JVM version/format, and `filer` and `annotatedElement` must be available. Bytes can be produced with a bytecode library (such as ASM or Byte Buddy targeting your Java version) or the **Class-File API `java.lang.classfile` in JDK 24+** when targeting newer toolchains. Never write Java source text to `openOutputStream()` with a `.class` name.
 
-**Quy tắc:** nếu chỉ muốn sinh một Java class bình thường, `createSourceFile` là phương án đơn giản và dễ kiểm thử hơn. Để compiler tự dịch `.java` thành `.class`, **không cần gọi thêm `createClassFile` cho cùng tên type**. Việc cố tạo cả source và classfile có cùng tên trong một lần processing có thể gây `FilerException`.
+**Rule:** if you simply want to generate a normal Java class, `createSourceFile` is simpler and easier to test. To let the compiler translate `.java` into `.class`, **do not also call `createClassFile` for the same type name**. Attempting to create both a source file and a class file for the same name in one processing run can throw `FilerException`.
 
 ### 2.3. `createResource`
 
-Chữ ký:
+Signature:
 
 ```java
 FileObject createResource(
@@ -132,7 +132,7 @@ FileObject createResource(
         Element... originatingElements) throws IOException;
 ```
 
-Ví dụ sinh resource nằm bên cạnh class files:
+Example writing a resource alongside class files:
 
 ```java
 FileObject resource = filer.createResource(
@@ -146,25 +146,25 @@ try (Writer writer = resource.openWriter()) {
 }
 ```
 
-- `StandardLocation.CLASS_OUTPUT`: resource được ghi vào vùng output dành cho class, phù hợp cho tài nguyên cần **đóng gói vào JAR/runtime**.
-- `StandardLocation.SOURCE_OUTPUT`: phù hợp cho tài nguyên đặt bên output của generated sources, nếu toolchain đã cấu hình location này.
-- `pkg` là tên package, ví dụ `"demo.generated"`, không chứa dấu `/` thay cho dấu `.`. Có thể dùng chuỗi rỗng cho package không tên khi phù hợp.
-- `relativeName` là tên tương đối như `"message.txt"` hoặc `"META-INF/services/com.example.Service"` khi package rỗng, **không dùng path tuyệt đối hoặc các thành phần `..`**.
-- Resource này không tự được coi là source hoặc class mới để đưa vào các round xử lý tiếp theo, kể cả khi phần đuôi tình cờ là `.java` hoặc `.class`.
+- `StandardLocation.CLASS_OUTPUT`: writes the resource into the class output area, suitable for resources that must be **packaged into a JAR or loaded at runtime**.
+- `StandardLocation.SOURCE_OUTPUT`: suitable for resources placed alongside generated sources, when the toolchain configures that location.
+- `pkg` is a package name such as `"demo.generated"`, using `.` rather than `/`. An empty string can be used for the unnamed package when appropriate.
+- `relativeName` is a relative path such as `"message.txt"` or `"META-INF/services/com.example.Service"` when `pkg` is empty—**never an absolute path or one containing `..` segments**.
+- This resource is not treated as a new source or class for subsequent processing rounds, even if its suffix happens to be `.java` or `.class`.
 
-Không dùng `createResource` để lách cơ chế `createSourceFile` khi muốn compiler tự nhận một source mới. Dùng đúng loại file tạo sẽ làm cách compiler theo dõi output rõ ràng hơn.
+Never use `createResource` to bypass `createSourceFile` when you expect the compiler to recognize a new Java source. Using the proper creation method keeps compiler output tracking clean.
 
-## 3. Ví dụ đầy đủ: một annotation, processor sinh Java source và runtime resource
+## 3. Complete Example: One Annotation, Processor Generating Both Java Source and Runtime Resource
 
-Ví dụ này chạy trên **JDK 17 trở lên**, đã được kiểm thử end-to-end trên JDK 24. Ta định nghĩa annotation `@GenerateGreeting`; khi thấy annotation này, processor sinh:
+This example runs on **JDK 17 or newer**, verified end-to-end on JDK 24. We define `@GenerateGreeting`; when encountered, the processor generates:
 
-- `demo.generated.HelloGenerated.java` — mã nguồn Java mới;
-- `demo.generated.HelloGenerated.class` — file được `javac` tạo **từ nguồn mới**;
-- `demo/generated/message.txt` — resource do `Filer.createResource` tạo trực tiếp.
+- `demo.generated.HelloGenerated.java` — new Java source;
+- `demo.generated.HelloGenerated.class` — class file compiled by `javac` **from the new source**;
+- `demo/generated/message.txt` — resource written directly via `Filer.createResource`.
 
-Ứng dụng `demo.App` gọi method từ generated class và đọc resource. Từng file bên dưới độc lập, không dùng framework hoặc dependency ngoài JDK.
+`demo.App` invokes the method on the generated class and reads the resource. All files below are self-contained with no frameworks or non-JDK dependencies.
 
-### 3.1. Cấu trúc dự án
+### 3.1. Project Layout
 
 ```text
 filer-demo/
@@ -177,14 +177,14 @@ filer-demo/
         GenerateGreeting.java
         Demo.java
         App.java
-  build/                     (được tạo khi biên dịch)
+  build/                     (created during compilation)
     processor/
     classes/
 ```
 
-### 3.2. Viết processor
+### 3.2. Writing the Processor
 
-**Tệp `src/processor/example/GreetingProcessor.java`**
+**File `src/processor/example/GreetingProcessor.java`**
 
 ```java
 package example;
@@ -258,22 +258,22 @@ public final class GreetingProcessor extends AbstractProcessor {
 }
 ```
 
-**Ý nghĩa của code:**
+**How the code works:**
 
-1. `@SupportedAnnotationTypes("demo.GenerateGreeting")` khai báo annotation mà processor nhận diện. Processor không cần import class annotation đó để được biên dịch trước ứng dụng.
-2. `AbstractProcessor` cung cấp `processingEnv` sau khi được compiler khởi tạo. `getSupportedSourceVersion()` trả version mà compiler runtime hỗ trợ, tránh hardcode một bản Java thấp trong môi trường mới.
-3. `process(...)` có thể được gọi nhiều lần. `roundEnv.processingOver()` nhận biết round cuối, `generated` bảo vệ ví dụ khỏi tạo cùng output hai lần.
-4. `getElementsAnnotatedWith(marker)` lấy các element mang annotation. Trong ví dụ chỉ có một element `Demo`; `iterator().next()` được dùng làm `originatingElement`.
-5. `createSourceFile` tạo class source có tên đầy đủ `demo.generated.HelloGenerated`; `try-with-resources` đóng `Writer` để compiler nhận được nội dung hoàn chỉnh.
-6. `createResource` tạo `message.txt` trong `CLASS_OUTPUT`; khi đóng gói JAR, resource này cần được đóng gói cùng class.
-7. Nếu quá trình tạo/ghi file thất bại, `Messager` báo một compiler `ERROR` có vị trí gắn với `origin`. Việc chỉ `printStackTrace` hoặc nuốt `IOException` sẽ khiến build khó chẩn đoán.
-8. `return true` ở nhánh xử lý thành công thông báo processor đã claim annotation tương ứng, không nhờ processor khác tiếp tục xử lý cùng annotation trong round đó.
+1. `@SupportedAnnotationTypes("demo.GenerateGreeting")` declares the annotation recognized by the processor. The processor does not need to import that annotation class to be compiled before the application.
+2. `AbstractProcessor` provides `processingEnv` once initialized by the compiler. `getSupportedSourceVersion()` returns the version supported by the compiler runtime, avoiding hardcoding a low Java release in newer environments.
+3. `process(...)` may be called multiple times. `roundEnv.processingOver()` detects the final round, and `generated` prevents the example from generating the same output twice.
+4. `getElementsAnnotatedWith(marker)` retrieves elements carrying the annotation. In this example there is only one element (`Demo`); `iterator().next()` supplies the `originatingElement`.
+5. `createSourceFile` creates the source class with fully qualified name `demo.generated.HelloGenerated`; `try-with-resources` closes the `Writer` so the compiler sees the complete content.
+6. `createResource` creates `message.txt` in `CLASS_OUTPUT`; when packaging a JAR, this resource must be packaged alongside the classes.
+7. If creating or writing the file fails, `Messager` emits a compiler `ERROR` attached to `origin`. Merely calling `printStackTrace` or swallowing `IOException` makes build failures hard to diagnose.
+8. Returning `true` in the handled branch informs the framework that the processor claimed the annotation, preventing other processors from handling the same annotation in that round.
 
-**Giới hạn có chủ đích:** đây là processor cho **một generated type/resource cố định**. Nếu nhiều class cùng `@GenerateGreeting` cần tạo artifact riêng, không thể dùng một tên output cố định cho tất cả. Hãy dẫn xuất tên từ element, tạo từng output duy nhất, lưu tập tên đã sinh và xác định rõ quan hệ originating element.
+**Intentional limitation:** this processor targets a **single fixed generated type and resource**. If multiple classes annotated with `@GenerateGreeting` need distinct artifacts, a single fixed output name cannot be shared. Derive names from each element, generate unique outputs, track generated names, and specify accurate originating elements.
 
-### 3.3. Annotation phía ứng dụng
+### 3.3. Application-Side Annotation
 
-**Tệp `src/app/demo/GenerateGreeting.java`**
+**File `src/app/demo/GenerateGreeting.java`**
 
 ```java
 package demo;
@@ -288,11 +288,11 @@ import java.lang.annotation.Target;
 public @interface GenerateGreeting {}
 ```
 
-`RetentionPolicy.SOURCE` đủ cho nhiệm vụ compile-time: compiler nhìn thấy annotation để processor xử lý, nhưng runtime không cần giữ metadata này. Không đổi sang runtime retention nếu ứng dụng không cần reflection đọc annotation khi chạy.
+`RetentionPolicy.SOURCE` is sufficient for a compile-time task: the compiler sees the annotation for the processor to inspect, while runtime has no need to retain this metadata. Do not switch to runtime retention unless the application needs reflection to read the annotation while running.
 
-### 3.4. Class mang annotation
+### 3.4. Annotated Class
 
-**Tệp `src/app/demo/Demo.java`**
+**File `src/app/demo/Demo.java`**
 
 ```java
 package demo;
@@ -301,11 +301,11 @@ package demo;
 public final class Demo {}
 ```
 
-Processor sẽ tìm thấy `Demo` và dùng element đó làm nguồn gốc của các output.
+The processor locates `Demo` and uses that element as the origin for the generated outputs.
 
-### 3.5. Ứng dụng đọc generated outputs
+### 3.5. Application Reading Generated Outputs
 
-**Tệp `src/app/demo/App.java`**
+**File `src/app/demo/App.java`**
 
 ```java
 package demo;
@@ -328,11 +328,11 @@ public final class App {
 }
 ```
 
-Mặc dù `HelloGenerated.java` chưa tồn tại khi bắt đầu compile ứng dụng, processor tạo nó trong round đầu, compiler thu nhận nó ở round kế tiếp và biên dịch cùng ứng dụng. Điều đó giải thích vì sao `App.java` có thể tham chiếu class vừa được sinh ra **trong cùng một lần `javac`**.
+Even though `HelloGenerated.java` does not exist when application compilation starts, the processor creates it in the first round, and the compiler picks it up in the next round and compiles it alongside the application. That is why `App.java` can reference the newly generated class **within the same `javac` invocation**.
 
-### 3.6. Biên dịch và chạy
+### 3.6. Compiling and Running
 
-Trong thư mục `filer-demo`, dùng Bash (Linux/macOS):
+Inside `filer-demo`, using Bash (Linux/macOS):
 
 ```bash
 mkdir -p build/processor build/classes
@@ -341,7 +341,7 @@ javac --release 17 -processorpath build/processor -processor example.GreetingPro
 java -cp build/classes demo.App
 ```
 
-Trên PowerShell (Windows), dùng các lệnh tương đương:
+On PowerShell (Windows), use the equivalent commands:
 
 ```powershell
 New-Item -ItemType Directory -Force build/processor,build/classes | Out-Null
@@ -350,14 +350,14 @@ javac --release 17 -processorpath build/processor -processor example.GreetingPro
 java -cp build/classes demo.App
 ```
 
-**Stdout của lệnh `java` — đã kiểm chứng trên JDK 24:**
+**Stdout of the `java` command — verified on JDK 24:**
 
 ```text
 Hello from Filer
 resource from Filer
 ```
 
-Kiểm tra thư mục đầu ra sau biên dịch:
+Inspect the output directory after compilation:
 
 ```text
 build/
@@ -374,38 +374,38 @@ build/
         message.txt
 ```
 
-Đường dẫn chính xác của `HelloGenerated.java` có thể khác khi dùng `-s` để chỉ định source output; ví dụ kiểm thử này không dùng `-s` nên `javac` đặt source sinh ra dưới `build/classes`. `HelloGenerated.class` được compiler sinh từ `.java` do processor viết, **không phải** do `Filer.createClassFile`.
+The exact path of `HelloGenerated.java` may differ when `-s` specifies the generated source output; this test run omitted `-s`, so `javac` placed the generated source under `build/classes`. `HelloGenerated.class` is compiled by the compiler from the `.java` file written by the processor, **not** created via `Filer.createClassFile`.
 
-## 4. Vì sao phải biên dịch processor trước?
+## 4. Why Must the Processor Be Compiled First?
 
-`javac` cần tải **class của annotation processor** để gọi `process(...)`. Nếu class đó chỉ mới là source chưa được biên dịch và không nằm trên processor path, compiler không có processor sẵn để chạy. Vì vậy ví dụ chia hai bước:
+`javac` must load the **annotation processor class** in order to invoke `process(...)`. If that class exists only as uncompiled source and is absent from the processor path, the compiler has no processor ready to run. Hence the example splits compilation into two steps:
 
-1. `javac --release 17 -d build/processor ...GreetingProcessor.java` tạo processor class.
-2. `javac ... -processorpath build/processor -processor example.GreetingProcessor ...` tải đúng processor, chạy các round và biên dịch ứng dụng.
+1. `javac --release 17 -d build/processor ...GreetingProcessor.java` builds the processor class.
+2. `javac ... -processorpath build/processor -processor example.GreetingProcessor ...` loads that processor, runs processing rounds, and compiles the application.
 
-Từ **JDK 23**, `javac` không tự chạy annotation processors chỉ vì tình cờ có chúng trên classpath khi không có cấu hình xử lý rõ ràng. Dùng `-processor` (đồng thời xác định processor path) như trên là lựa chọn dễ kiểm soát và có ý nghĩa bảo mật. Cũng có thể bật `-proc:full`, hoặc cấu hình processor path/module path theo dự án, nhưng **không nên vô tình chạy mọi processor không được kiểm soát**. `-proc:none` tắt processing; `-proc:only` chạy processing mà không biên dịch class output thông thường.
+Starting in **JDK 23**, `javac` does not automatically run annotation processors merely because they happen to be on the classpath without explicit processing configuration. Using `-processor` (while also setting the processor path) as above is controllable and better for security. You can also enable `-proc:full` or configure a project processor path/module path, but **avoid unintentionally executing arbitrary unvetted processors**. `-proc:none` disables processing; `-proc:only` runs processing without performing normal class compilation.
 
-Nếu muốn khám phá processor qua Java SPI thay vì tên class tường minh, processor JAR thường chứa:
+To discover processors via Java SPI instead of an explicit class name, the processor JAR typically includes:
 
 ```text
 META-INF/services/javax.annotation.processing.Processor
 ```
 
-với một dòng:
+containing one line:
 
 ```text
 example.GreetingProcessor
 ```
 
-Với cơ chế này, cần cấu hình processor search path/processing ở `javac` hoặc build tool phù hợp. File service registration **không thay thế yêu cầu cấu hình explicit trên JDK 23+**. Ví dụ chính dùng `-processor` nên **không cần** tạo descriptor trên.
+With this mechanism, you still must configure the processor search path and processing on `javac` or in your build tool. A service registration file **does not eliminate the need for explicit configuration on JDK 23+**. The main example uses `-processor` and therefore **does not need** this descriptor.
 
-Với dự án Maven/Gradle, hãy khai báo processor như **annotation processor dependency** riêng biệt, cố định toolchain và phiên bản processor thay vì trộn dependency của processor vào runtime dependencies của ứng dụng.
+In Maven/Gradle projects, declare processors in a dedicated **annotation processor dependency** configuration, pinning the toolchain and processor version instead of mixing processor dependencies into the application's runtime dependencies.
 
-## 5. Annotation processing diễn ra qua nhiều rounds
+## 5. Annotation Processing Occurs Across Multiple Rounds
 
-Một processor không phải chỉ được chạy một lần. Khi sinh source hoặc class file, compiler có thể đưa những type mới thành đầu vào của vòng xử lý kế tiếp.
+A processor does not run only once. When it generates source or class files, the compiler feeds those new types into the next processing round.
 
-Ví dụ:
+Example:
 
 ```text
 Round 1:
@@ -413,43 +413,43 @@ Round 1:
   Processor -> HelloGenerated.java + message.txt
 
 Round 2:
-  Compiler thấy HelloGenerated là source mới
-  Processor được gọi tiếp dù có thể không có @GenerateGreeting mới
+  Compiler sees HelloGenerated as a new source
+  Processor is called again even if no new @GenerateGreeting exists
 
 Final round:
   roundEnv.processingOver() == true
-  Không còn round xử lý mới dành cho source/class sinh tiếp
+  No further processing round for newly generated sources/classes
 ```
 
-### Quy tắc cần nhớ
+### Rules to Remember
 
-- `roundEnv.processingOver()` cho biết round cuối; **đừng sinh source/class kỳ vọng compiler sẽ xử lý ở một round kế tiếp sau round cuối**.
-- `roundEnv.errorRaised()` cho biết lỗi được báo ở round trước; điều này giúp processor tránh sinh output không hợp lệ tiếp.
-- Một processor có thể được gọi ở các round tiếp theo ngay cả khi `annotations.isEmpty()`. Đừng giả định `process` chỉ chạy khi thấy annotation.
-- Nếu mỗi round đều tạo cùng file, lần tạo thứ hai sẽ vấp `FilerException`. Biến `generated` trong ví dụ bảo vệ đúng trường hợp một output cố định.
-- Với code generator nhiều file, dùng danh sách/tập output names riêng, không chỉ một boolean dùng chung cho mọi element.
-- Các source/class sinh ra theo `createSourceFile` hoặc `createClassFile` được môi trường processing ghi nhận phù hợp với loại artifact; resource tạo qua `createResource` **không kích hoạt processing round chỉ vì có tên giống `.java`**.
-- Đừng dùng `Files.writeString(Path.of("build/..."))` thay cho Filer nếu cần compiler và build tool theo dõi artifact do processor tạo ra.
+- `roundEnv.processingOver()` indicates the final round; **do not generate sources or classes expecting the compiler to process them in a round after the final round**.
+- `roundEnv.errorRaised()` reports that an error was emitted in a prior round; this lets processors avoid emitting further invalid outputs.
+- A processor may be called in subsequent rounds even when `annotations.isEmpty()`. Never assume `process` runs only when annotations are present.
+- If every round creates the same file, the second attempt triggers `FilerException`. The `generated` flag in the example guards the single fixed output case.
+- For multi-file code generators, track a distinct set/list of generated output names rather than a single boolean shared across elements.
+- Sources and classes created via `createSourceFile` or `createClassFile` are registered appropriately by the processing environment; resources created via `createResource` **do not trigger a processing round simply by having a `.java`-like name**.
+- Never replace `Filer` with `Files.writeString(Path.of("build/..."))` when the compiler and build tools need to track processor-generated artifacts.
 
-Mỗi compilation invocation có một vòng đời processing riêng. Biến trạng thái trong processor chỉ cần quản lý trong phiên processor đó; không nên dùng static global cache dựa trên giả định sẽ không có nhiều compilation task hoặc classloader.
+Each compilation invocation has its own processing lifecycle. Processor state only needs to be managed within that processor session; never rely on static global caches assuming there will never be multiple compilation tasks or class loaders.
 
-## 6. Quy tắc tạo tệp và `FilerException`
+## 6. File Creation Rules and `FilerException`
 
-Theo hợp đồng Filer, **một pathname chỉ có thể được tạo một lần trong cùng một lần annotation processing**. Điều này bao gồm việc hai processor tranh cùng output name hoặc một processor gọi `createSourceFile` lặp lại ở các round.
+Under the `Filer` contract, **a pathname can be created only once within a single annotation processing run**. This applies both when two processors contend for the same output name and when one processor calls `createSourceFile` repeatedly across rounds.
 
-Các tình huống thường gây `FilerException`:
+Common causes of `FilerException`:
 
-1. Gọi `createSourceFile("demo.Generated")` hai lần trong một lần processing.
-2. Cố tạo `.java` và `.class` cho **cùng tên type** trong cùng invocation.
-3. Cố ghi đè type đã nằm trong input source/class files của compilation invocation.
-4. Truyền tên type hoặc resource không hợp lệ.
-5. Target module của file được sinh ra không thể xác định hoặc không được phép ghi, khi xử lý trong môi trường module.
+1. Calling `createSourceFile("demo.Generated")` twice during a single processing run.
+2. Attempting to create both `.java` and `.class` for the **same type name** within the same invocation.
+3. Attempting to overwrite a type already supplied among the compilation invocation's input source/class files.
+4. Passing an invalid type name or resource path.
+5. The target module for the generated file cannot be determined or is not writable when running in a modular environment.
 
-Một lưu ý dễ hiểu sai: `Filer` có thể xóa/ghi lại một output **đã tồn tại từ lần build trước** khi tạo tệp đó *lần đầu trong invocation mới*, tùy file manager. Điều này **không cho phép processor cố ý ghi đè source do developer duy trì hoặc file không do processor tạo**. Không dùng Filer như một công cụ chỉnh sửa file người dùng. Hãy sinh artifact vào vùng output do build tool quản lý.
+An easily misunderstood detail: `Filer` may overwrite an output **left over from an earlier build** when creating that file *for the first time in a new invocation*, depending on the file manager. This **does not permit a processor to intentionally overwrite developer-maintained sources or files not created by the processor**. Never use `Filer` as a tool to edit user files. Always generate artifacts into build-tool-managed output areas.
 
-### Vì sao cần đóng Writer/OutputStream?
+### Why Must `Writer`/`OutputStream` Be Closed?
 
-Khi gọi `createSourceFile` hoặc `createResource`, processor mới nhận handle để ghi nội dung. Nếu không đóng stream, output có thể không được hoàn thiện, compiler có thể không nhìn thấy source đúng thời điểm hoặc build thất bại. Dùng:
+When calling `createSourceFile` or `createResource`, the processor receives a handle for writing content. Failing to close the stream may leave the output incomplete, prevent the compiler from seeing the source in time, or break the build. Use:
 
 ```java
 try (Writer writer = file.openWriter()) {
@@ -457,15 +457,15 @@ try (Writer writer = file.openWriter()) {
 }
 ```
 
-Đây là mẫu code **minh họa**, với `file` và `content` đã có trong processor. Đừng mở cả `openWriter()` lẫn `openOutputStream()` để ghi cùng một output, và đừng tạo nhiều handles rồi ghi đè không kiểm soát.
+This is an **illustrative snippet**, assuming `file` and `content` already exist in the processor. Never open both `openWriter()` and `openOutputStream()` on the same output, and never open multiple handles to overwrite uncontrollably.
 
-### Báo lỗi thay vì che giấu lỗi
+### Report Errors Rather Than Hiding Them
 
-`FilerException` là subtype của `IOException`. Một processor có thể bắt riêng để đưa thông báo rõ ràng:
+`FilerException` is a subtype of `IOException`. A processor can catch it separately to give a clear diagnostic:
 
 ```java
 try {
-    // createSourceFile hoặc createResource ...
+    // createSourceFile or createResource ...
 } catch (javax.annotation.processing.FilerException e) {
     processingEnv.getMessager().printMessage(
             Diagnostic.Kind.ERROR, "Duplicate generated output: " + e.getMessage());
@@ -475,11 +475,11 @@ try {
 }
 ```
 
-Đây là **đoạn minh họa**, chưa phải method độc lập; trong ứng dụng thật cần log ngữ cảnh tên file, annotation/element gây lỗi và phân loại tình huống phù hợp. Đừng im lặng bỏ qua duplicate nếu nó thể hiện một bug trong generator: output có thể thiếu hoặc sai.
+This is an **illustrative snippet**, not a standalone method; real code should log contextual filenames, the offending annotation/element, and handle each case properly. Never silently ignore duplicates if they indicate a generator bug: outputs could be missing or corrupt.
 
-## 7. `originatingElements` và incremental builds
+## 7. `originatingElements` and Incremental Builds
 
-Cả ba phương thức tạo output đều có tham số varargs `Element... originatingElements`.
+All three output creation methods accept the varargs parameter `Element... originatingElements`.
 
 ```java
 JavaFileObject source = filer.createSourceFile(
@@ -491,130 +491,130 @@ FileObject resource = filer.createResource(
         origin);
 ```
 
-`origin` ở đây là `Element` của `demo.Demo` đã mang annotation và **gây ra việc sinh output**. Thông tin này có thể giúp các hệ thống build incremental hiểu source nào liên quan đến artifact nào, từ đó quyết định chạy lại processor/xóa output khi input thay đổi.
+Here `origin` is the `Element` for `demo.Demo` that carried the annotation and **caused the output to be generated**. This metadata helps incremental build systems map which sources correspond to which artifacts, deciding when to rerun processors or clean outputs when inputs change.
 
-- Nên truyền element nguyên nhân một cách chính xác, không truyền bừa mọi element.
-- Có thể truyền nhiều elements nếu artifact tổng hợp phụ thuộc vào nhiều source; cần cân nhắc giới hạn incremental processing của build tool.
-- `originatingElements` là **thông tin nguồn gốc**, không phải nội dung file, không phải quyền truy cập filesystem và không tự bảo đảm mọi build tool sẽ hỗ trợ incremental chính xác.
-- Với output sinh từ một global registry hoặc nhiều input, tài liệu build tool có thể yêu cầu phân loại processor kiểu *aggregating* thay vì *isolating*; cách khai báo phụ thuộc hệ thống build, không nằm trong `Filer` thuần.
-- Nếu build tool không dùng thông tin nguồn gốc, tính đúng đắn của generated source vẫn không thay đổi.
+- Pass the exact originating element(s), rather than blindly passing unrelated elements.
+- Multiple elements may be passed when an aggregated artifact depends on multiple sources; keep build tool incremental-processing limits in mind.
+- `originatingElements` is **provenance metadata**, not file contents, filesystem permissions, or an automatic guarantee that every build tool performs incremental builds accurately.
+- For outputs generated from a global registry or many inputs, build tool documentation may require classifying the processor as *aggregating* rather than *isolating*; that declaration belongs to the build system, not raw `Filer`.
+- Even if a build tool ignores provenance metadata, generated source correctness remains unaffected.
 
-## 8. Tài nguyên gì nên sinh qua `createResource`?
+## 8. What Resources Should Be Generated via `createResource`?
 
-Ngoài `message.txt`, có thể dùng cho:
+In addition to `message.txt`, `createResource` can generate:
 
-| Loại resource | Ví dụ | Lưu ý |
+| Resource Type | Example | Notes |
 | --- | --- | --- |
-| Metadata | `META-INF/services/com.example.Service` | Chỉ tạo khi công cụ của bạn thực sự cần Java SPI descriptor; tránh đăng ký class không tồn tại. |
-| Cấu hình | `META-INF/mytool/index.json` | Định nghĩa format và khả năng tương thích phiên bản. |
-| Schema | `schema/generated.json` | Cần serialization/escaping hợp lệ, không viết chuỗi JSON bằng cách ghép thủ công thiếu kiểm soát. |
-| Danh mục | `generated/known-types.txt` | Tránh nội dung phụ thuộc vào iteration order không xác định. |
-| Resource runtime | `demo/generated/message.txt` | Chọn `CLASS_OUTPUT` để có thể đóng gói cùng class files. |
+| Metadata | `META-INF/services/com.example.Service` | Generate only when your tool actually needs a Java SPI descriptor; avoid registering non-existent classes. |
+| Configuration | `META-INF/mytool/index.json` | Define format and version compatibility. |
+| Schema | `schema/generated.json` | Use valid serialization/escaping; avoid unescaped manual JSON concatenation. |
+| Catalog | `generated/known-types.txt` | Avoid content dependent on non-deterministic iteration order. |
+| Runtime resource | `demo/generated/message.txt` | Choose `CLASS_OUTPUT` so it can be packaged with class files. |
 
-**Hai câu hỏi chọn location:**
+**Two questions for choosing a location:**
 
-1. Resource có cần được tải lúc chạy bằng classloader? Thường chọn `CLASS_OUTPUT`.
-2. Resource chỉ phục vụ lần sinh nguồn/để developer kiểm tra? Xem xét `SOURCE_OUTPUT` và quy định của build tool; tách rõ runtime artifact với source artifact.
+1. Must the resource be loaded at runtime via a class loader? Usually choose `CLASS_OUTPUT`.
+2. Is the resource only for source-generation inspection or developers? Consider `SOURCE_OUTPUT` and build tool conventions; keep runtime artifacts distinct from source artifacts.
 
-`createResource` không sinh type mới, vì vậy việc đặt tên `"Example.java"` trong resource sẽ không khiến compiler tự biên dịch nó. Muốn tạo source Java, gọi `createSourceFile`; muốn tạo classfile hợp lệ, gọi `createClassFile`.
+`createResource` does not generate new types, so naming a resource `"Example.java"` will not cause the compiler to compile it. To create Java sources, call `createSourceFile`; to write valid class files, call `createClassFile`.
 
-Khi resource được đưa vào JAR, bạn có thể kiểm tra bằng `jar tf app.jar` hoặc đọc bằng `ClassLoader.getResourceAsStream(...)`. Trong JPMS, resource trong module còn chịu các quy tắc truy cập/đóng gói resource của module; cách đọc bằng classloader của ví dụ chỉ minh họa **classpath**.
+Once packaged into a JAR, you can inspect the resource with `jar tf app.jar` or read it via `ClassLoader.getResourceAsStream(...)`. Under JPMS, resources inside modules are also subject to module encapsulation/access rules; the example's classloader lookup illustrates **classpath** behavior only.
 
-## 9. Source output và class output khác nhau ra sao?
+## 9. How Do Source Output and Class Output Differ?
 
-- **`SOURCE_OUTPUT`** chứa generated Java sources hoặc tài nguyên đi cùng generated source; `javac -s <directory>` cho phép chọn nơi đặt sources do annotation processor tạo.
-- **`CLASS_OUTPUT`** chứa `.class` và resource cần đi cùng compiled classes; `javac -d <directory>` chỉ định nơi đặt class output.
-- Với project multi-module/JPMS, output có thể được tổ chức theo module. Filer hỗ trợ tên type với module prefix trong tình huống thích hợp, nhưng **không nên ép tất cả module cùng ghi vào một package/output path tùy tiện**. Cần đọc đúng module-location contract trước khi hỗ trợ một processor modular.
-- Không lấy đường dẫn output thật bằng cách giả định mọi môi trường đều có `build/classes` hoặc `target/classes`. Dùng `Filer` và build tool để quyết định placement.
-- Ghi `createSourceFile` với tên type hợp lệ; compiler có thể quyết định output path và các round.
-- Ghi `createClassFile` với bytes đúng format; compiler không chuyển text Java thành bytecode chỉ vì tên output có đuôi class.
+- **`SOURCE_OUTPUT`** holds generated Java sources or resources accompanying generated sources; `javac -s <directory>` specifies where annotation-processor-created sources go.
+- **`CLASS_OUTPUT`** holds `.class` files and resources that belong alongside compiled classes; `javac -d <directory>` specifies the class output directory.
+- In multi-module/JPMS projects, outputs can be organized per module. `Filer` supports module-prefixed type names where appropriate, but **do not force all modules to write arbitrarily into one package/output path**. Review the module-location contract before supporting modular processors.
+- Never determine the actual output path by assuming every environment uses `build/classes` or `target/classes`. Let `Filer` and the build tool manage placement.
+- Write `createSourceFile` with a valid type name; the compiler manages output paths and rounds.
+- Write `createClassFile` with properly formatted bytes; the compiler does not convert Java source text into bytecode merely because the output is a class file.
 
-Ví dụ minh họa điều chỉnh thư mục output khi chạy `javac`:
+Example adjusting output directories when running `javac`:
 
 ```bash
 javac --release 17 -processorpath build/processor -processor example.GreetingProcessor -s build/generated-sources -d build/classes src/app/demo/GenerateGreeting.java src/app/demo/Demo.java src/app/demo/App.java
 ```
 
-**Đoạn lệnh này cần tạo sẵn thư mục `build/generated-sources`** hoặc bảo đảm toolchain tạo thư mục tương ứng, đồng thời có processor class đã biên dịch như mục 3. Khi dùng `-s`, `HelloGenerated.java` sẽ ở `build/generated-sources/demo/generated/`, trong khi `HelloGenerated.class` và `message.txt` vẫn thuộc `CLASS_OUTPUT`.
+**This command requires creating `build/generated-sources` beforehand** (or ensuring the toolchain creates it) and having the compiled processor class from Section 3. With `-s`, `HelloGenerated.java` lands in `build/generated-sources/demo/generated/`, while `HelloGenerated.class` and `message.txt` remain under `CLASS_OUTPUT`.
 
-## 10. Vấn đề an toàn và độ tin cậy của code generation
+## 10. Safety and Reliability in Code Generation
 
-Một annotation processor **là code thực thi trong quá trình build**. Không coi processor nhận từ dependency không đáng tin là “dữ liệu chỉ để đọc”. Các thực hành nên áp dụng:
+An annotation processor **is executable code running during the build**. Never treat processors from untrusted dependencies as "read-only data." Follow these practices:
 
-1. Chỉ cấu hình **processor đã được kiểm duyệt** trong compiler/build tool; tách processor dependencies khỏi runtime dependencies.
-2. Dùng `-processor` hoặc processor path/module path tường minh; từ JDK 23+, `javac` có chính sách không tự động chạy processor khi thiếu cấu hình xử lý.
-3. Sinh output vào location do Filer quản lý, **không sửa** code do người dùng viết, config riêng hoặc tệp ngoài build output.
-4. Đặt tên type và resource hợp lệ; nếu tên xuất phát từ annotation parameters, validate và sanitize trước khi tạo.
-5. Escape Java literals, Unicode, JSON, XML hoặc nội dung resource được sinh theo format tương ứng. Dùng builder/template có test thay vì nối chuỗi tùy tiện.
-6. Giữ codegen **deterministic**: cùng input/configuration nên cho output giống nhau. Không để timestamp, locale, hash iteration hay randomness quyết định file naming nếu không cần.
-7. Dùng `Messager` báo lỗi cho annotation element gây vấn đề để developer sửa được nhanh; không nuốt exception.
-8. Test với **clean build**, **incremental build** và nhiều round; xác nhận output cũ không bị giữ ngoài ý muốn khi xóa annotation.
-9. Đóng file handles, giới hạn lượng source/resource sinh ra, tránh recursion vô hạn tạo tên type mới qua mỗi round.
-10. Thực hiện kiểm tra code được sinh ra dưới cùng Java release/toolchain mục tiêu, không chỉ biên dịch processor thành công.
+1. Configure only **vetted processors** in the compiler/build tool; keep processor dependencies separate from runtime dependencies.
+2. Pass `-processor` or explicit processor paths/module paths; starting in JDK 23+, `javac` does not run processors automatically without processing configuration.
+3. Write outputs only to `Filer`-managed locations; **never modify** user-authored code, local configs, or files outside build outputs.
+4. Generate valid type and resource names; if names derive from annotation parameters, validate and sanitize them before creating files.
+5. Properly escape Java literals, Unicode, JSON, XML, or other generated formats. Use tested builders/templates instead of ad-hoc string concatenation.
+6. Keep codegen **deterministic**: identical inputs and configuration should yield identical outputs. Never embed timestamps, locale-dependent formatting, hash iteration order, or randomness into files needlessly.
+7. Report invalid annotation elements via `Messager` so developers can fix them promptly; never swallow exceptions.
+8. Test with **clean builds**, **incremental builds**, and multiple rounds; verify stale outputs do not persist when annotations are removed.
+9. Close file handles, bound generated source/resource volume, and avoid infinite recursion generating new annotated types every round.
+10. Verify generated code compiles under the exact target Java release/toolchain, not just that the processor itself compiles.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-| Triệu chứng | Nguyên nhân phổ biến | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `javac` không chạy processor trên JDK 23+ | Không có cấu hình annotation processing tường minh. | Dùng `-processor` cùng processor path như ví dụ hoặc cấu hình build tool thích hợp. |
-| `Annotation processor not found` | Class processor chưa biên dịch, tên `-processor` sai hoặc thiếu processor path. | Kiểm tra `GreetingProcessor.class` và `-processorpath`. |
-| `FilerException: Attempt to recreate a file` | Tạo cùng tên file ở hai round/processor, hoặc cố sinh output trùng input type. | Đảm bảo tên output duy nhất; có state chống ghi trùng trong một invocation. |
-| `cannot find symbol: HelloGenerated` | Processor không chạy, generated source không được đóng hoặc source sai package/name. | Kiểm tra round, log `Messager`, output source và tham số `javac`. |
-| `resource missing` lúc runtime | Resource không được đóng gói vào class output/JAR hoặc path tải resource sai. | Kiểm tra `CLASS_OUTPUT`, `jar tf`, classpath/module resource accessibility. |
-| Có `.java` nhưng không có `.class` | Generated Java source không hợp lệ hoặc compile thất bại. | Xem diagnostics của compiler; sinh đúng package, class name và cú pháp Java. |
-| File `.class` không hợp lệ | Dùng `createClassFile` nhưng ghi text/source hay bytecode sai version/format. | Sinh bytes bằng thư viện/API classfile hỗ trợ target, kiểm thử `javap` và Java runtime. |
-| `createResource` bị từ chối | Tên relative không hợp lệ, output location không writable hoặc file trùng. | Dùng relativeName hợp lệ, location chuẩn và chỉ tạo một lần. |
-| Build incremental không cập nhật output | Thiếu/khai báo sai originating elements hoặc generator không deterministic. | Truyền `Element` gây output; cấu hình build tool và test incremental. |
-| Hai processor tạo cùng metadata | Cả hai ghi một pathname, gây `FilerException`. | Phối hợp trách nhiệm sinh resource hoặc dùng cơ chế hợp nhất do build tool quản lý. |
-| Processor cố tạo file trong round cuối | Không còn round tiếp theo để xem source mới. | Sinh sớm khi còn annotation đầu vào, kiểm tra `processingOver()`. |
-| Code generator làm sửa file người dùng | Dùng `Files.write` tùy tiện ngoài output folder. | Dùng `Filer`; không overwrite code không do generator sở hữu. |
+| `javac` skips processor on JDK 23+ | Missing explicit annotation processing configuration. | Pass `-processor` with processor path as shown, or configure the build tool properly. |
+| `Annotation processor not found` | Processor class not compiled, wrong `-processor` name, or missing processor path. | Verify `GreetingProcessor.class` and `-processorpath`. |
+| `FilerException: Attempt to recreate a file` | Created the same file name across rounds/processors, or collided with an input type. | Ensure unique output names; track state to avoid recreating in one invocation. |
+| `cannot find symbol: HelloGenerated` | Processor did not run, generated source was not closed, or wrong package/name. | Check rounds, `Messager` logs, source output, and `javac` flags. |
+| `resource missing` at runtime | Resource not packaged into class output/JAR or wrong lookup path. | Inspect `CLASS_OUTPUT`, `jar tf`, and classpath/module resource accessibility. |
+| `.java` exists but `.class` is missing | Generated Java source is invalid or compilation failed. | Read compiler diagnostics; emit valid package, class name, and Java syntax. |
+| Corrupt `.class` file | Called `createClassFile` but wrote source text or wrong bytecode version/format. | Emit bytes via a target-compatible classfile API/library; test with `javap` and the JVM. |
+| `createResource` rejected | Invalid relative name, unwritable output location, or duplicate file. | Use valid `relativeName`, standard location, and create once. |
+| Incremental build fails to update output | Missing/wrong originating elements or non-deterministic generator. | Pass the triggering `Element`; configure build tool and test incremental runs. |
+| Two processors generate the same metadata | Both write the same pathname, causing `FilerException`. | Coordinate resource ownership or use build-tool-managed merging. |
+| Processor tries to create files in final round | No subsequent round remains to process new sources. | Generate early while input annotations are processed; guard with `processingOver()`. |
+| Code generator alters user files | Called `Files.write` arbitrarily outside output folders. | Use `Filer`; never overwrite files not owned by the generator. |
 
-## 12. Bài tập mở rộng
+## 12. Extension Exercises
 
-**Bài tập A — thay đổi nội dung resource.** Trong processor mục 3, đổi `writer.write("resource from Filer\n")` thành nội dung khác, clean output rồi biên dịch lại. Dự đoán stdout từ `App`; giải thích vì sao runtime đọc resource từ `CLASS_OUTPUT`.
+**Exercise A — change resource contents.** In the Section 3 processor, change `writer.write("resource from Filer\n")` to different text, clean outputs, and recompile. Predict stdout from `App`; explain why the runtime reads the resource from `CLASS_OUTPUT`.
 
-**Bài tập B — tạo source theo từng element.** Thay vì chỉ một `HelloGenerated`, đánh dấu hai class bằng annotation rồi sinh tên type duy nhất theo `Element.getSimpleName()`. Dùng `originatingElements` của từng class để tạo nguồn gốc tương ứng. Viết test chạy cùng task và kiểm tra không phát sinh `FilerException`.
+**Exercise B — per-element source generation.** Instead of a single `HelloGenerated`, annotate two classes and generate a unique type name derived from `Element.getSimpleName()`. Pass each class as `originatingElements` for its corresponding output. Write a test compiling both in one task and verify no `FilerException` occurs.
 
-**Bài tập C — hiểu trùng output.** Bỏ biến `generated` và cố ý tạo cùng source/resource ở nhiều round. Quan sát compiler diagnostics thay vì dùng behavior đó trong production; khôi phục guard. Không sửa source của người dùng để “xử lý” duplicate.
+**Exercise C — observe duplicate-output errors.** Remove the `generated` guard and intentionally recreate the same source/resource across rounds. Observe the compiler diagnostics (do not ship that behavior to production), then restore the guard. Never edit user source files to "work around" duplicates.
 
-**Bài tập D — output riêng.** Thêm `-s build/generated-sources` và xác nhận source ở thư mục mới nhưng `.class`/resource được đặt theo class output. Đóng gói JAR rồi dùng `jar tf` kiểm tra resource.
+**Exercise D — separate output roots.** Add `-s build/generated-sources` and verify that the `.java` source goes to the new directory while `.class` and the resource go to class output. Package a JAR and inspect the resource using `jar tf`.
 
-**Bài tập E — processor không tự chạy.** Trên JDK 23+, thử lệnh compile không cấu hình processing explicit và so sánh với `-processor`. Tập trung vào chính sách và tính an toàn, tránh suy luận rằng annotation chỉ có mặt trong source là compiler sẽ tự chạy codegen.
+**Exercise E — processor does not auto-run.** On JDK 23+, try compiling without explicit processing configuration and compare with `-processor`. Focus on policy and safety rather than assuming an annotation's presence in source causes the compiler to run codegen automatically.
 
-## 13. Câu hỏi kiểm tra kiến thức
+## 13. Knowledge Check Questions
 
-**Câu 1.** Khi muốn tạo Java source `demo.generated.HelloGenerated`, dùng `createSourceFile("demo/generated/HelloGenerated.java")` được không?
+**Question 1.** When creating Java source `demo.generated.HelloGenerated`, can you call `createSourceFile("demo/generated/HelloGenerated.java")`?
 
-**Đáp án:** Không đúng hợp đồng tên. `createSourceFile` nhận canonical fully qualified type name, nên dùng `"demo.generated.HelloGenerated"`; compiler quyết định đường dẫn `.java`.
+**Answer:** No, that violates the naming contract. `createSourceFile` expects a canonical fully qualified type name, so use `"demo.generated.HelloGenerated"`; the compiler determines the `.java` file path.
 
-**Câu 2.** Vì sao ví dụ không gọi `createClassFile` để tạo `HelloGenerated.class`?
+**Question 2.** Why did the example not call `createClassFile` to produce `HelloGenerated.class`?
 
-**Đáp án:** `createSourceFile` đã sinh `HelloGenerated.java`; compiler tự biên dịch source được tạo sang classfile. `createClassFile` chỉ dành cho trường hợp processor đã có bytecode hợp lệ muốn ghi trực tiếp.
+**Answer:** `createSourceFile` generated `HelloGenerated.java`, and the compiler automatically compiles that generated source into a class file. `createClassFile` is only for cases where the processor already produces valid bytecode directly.
 
-**Câu 3.** Tạo `createResource(CLASS_OUTPUT, "demo.generated", "message.txt")` có tạo thêm một processing round không?
+**Question 3.** Does calling `createResource(CLASS_OUTPUT, "demo.generated", "message.txt")` trigger another processing round?
 
-**Đáp án:** Không chỉ vì resource đó. Resource bình thường không được đăng ký như source/class mới để compiler phân tích annotation; source/class mới sinh theo Filer mới có vai trò trong các round.
+**Answer:** Not on account of the resource. Regular resources are not registered as new sources or classes for annotation analysis; only new sources or classes created via `Filer` participate in subsequent rounds.
 
-**Câu 4.** `FilerException` thường báo điều gì?
+**Question 4.** What does `FilerException` typically indicate?
 
-**Đáp án:** Thường là tạo lại pathname/type đã được tạo trong cùng annotation processing invocation, hoặc tên/output không hợp lệ. Cần tìm nguyên nhân trùng hoặc sai input, không tự nuốt exception.
+**Answer:** Usually an attempt to recreate a pathname or type already created within the same annotation processing invocation, or an invalid name/output. Investigate the collision or invalid input instead of swallowing the exception.
 
-**Câu 5.** Vì sao nên truyền `originatingElements`?
+**Question 5.** Why should you pass `originatingElements`?
 
-**Đáp án:** Để gắn output với element gây ra nó, giúp hệ thống build incremental có thông tin phụ thuộc; không tự đảm bảo mọi build tool đều tận dụng thông tin đó.
+**Answer:** To associate the output with the element(s) that triggered it, supplying dependency metadata to incremental build systems; it does not by itself guarantee every build tool exploits that metadata.
 
-**Câu 6.** Tại sao trên JDK 23+ cần khai báo processor tường minh?
+**Question 6.** Why must processors be declared explicitly on JDK 23+?
 
-**Đáp án:** Vì `javac` không còn mặc định chạy annotation processors chỉ vì chúng tình cờ xuất hiện trên classpath khi không có cấu hình xử lý. Cần cấu hình `-processor`, processor path/module path hoặc chế độ `-proc` thích hợp.
+**Answer:** Because `javac` no longer runs annotation processors by default merely because they appear on the classpath without explicit processing configuration. Configure `-processor`, processor path/module path, or the appropriate `-proc` mode.
 
-## 14. Tài liệu chính thức và tiếp tục học
+## 14. Official Documentation and Further Study
 
-- [Filer — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/Filer.html): quy tắc tạo source/class/resource, hạn chế tạo trùng và `originatingElements`.
-- [FilerException — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/FilerException.html): ngoại lệ của môi trường file generation.
-- [AbstractProcessor — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): base class cho custom processor.
-- [RoundEnvironment — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): các round và element annotations.
-- [ProcessingEnvironment — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): lấy Filer, Messager, Elements/Types utilities.
-- [The javac Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `-processor`, `--processor-path`, `-proc`, `-s` và `-d`.
-- [JDK 23 Release Notes — annotation processing default](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): thay đổi cần cấu hình annotation processing tường minh.
+- [Filer — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/Filer.html): rules for creating sources, classes, and resources, duplicate restrictions, and `originatingElements`.
+- [FilerException — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/FilerException.html): exception for file generation violations.
+- [AbstractProcessor — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/AbstractProcessor.html): base class for custom processors.
+- [RoundEnvironment — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/annotation/processing/RoundEnvironment.html): rounds and element annotations.
+- [ProcessingEnvironment — Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/ProcessingEnvironment.html): obtaining `Filer`, `Messager`, and `Elements`/`Types` utilities.
+- [The javac Command — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html): `-processor`, `--processor-path`, `-proc`, `-s`, and `-d`.
+- [JDK 23 Release Notes — annotation processing default](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): requirement for explicit annotation processing configuration.
 
-**Ghi nhớ:** `Filer` là cổng tạo artifact do compiler quản lý trong annotation processing. Dùng **`createSourceFile`** khi sinh Java source để javac biên dịch tiếp, **`createClassFile`** khi thực sự có bytecode hợp lệ và **`createResource`** để ghi dữ liệu không phải type. Gắn đúng originating elements, không tạo trùng trong một run, xử lý rounds/FilerException và cấu hình processor rõ ràng trên JDK hiện hành.
+**Remember:** `Filer` is the compiler-managed gateway for creating artifacts during annotation processing. Use **`createSourceFile`** when generating Java source for `javac` to compile, **`createClassFile`** when you genuinely have valid bytecode, and **`createResource`** to write non-type data. Attach accurate originating elements, avoid duplicate creation within a run, handle rounds and `FilerException`, and configure processors explicitly on modern JDKs.

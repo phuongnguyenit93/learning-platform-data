@@ -1,59 +1,59 @@
-# Base64 cơ bản, URL-safe và MIME trong Java
+# Basic, URL-Safe, and MIME Base64 in Java
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong nhiều giao thức, dữ liệu phải đi qua một kênh chỉ chấp nhận tập ký tự hạn chế: JSON, header, tham số URL, email hoặc bản ghi văn bản. **Base64** là cách biểu diễn **các byte bất kỳ** bằng những ký tự ASCII được quy định. Nó dùng các nhóm **6 bit** để chọn một trong 64 ký tự, nhờ đó chuyển dữ liệu nhị phân thành chuỗi tương đối dễ vận chuyển.
+In many protocols, data must traverse a channel that accepts only a restricted character set: JSON, headers, URL parameters, email, or text records. **Base64** is a way to represent **arbitrary bytes** using a defined set of ASCII characters. It takes **6-bit** groups to select one of 64 characters, turning binary data into a relatively transport-friendly string.
 
-Từ Java 8, **java.util.Base64** là API chính thức để mã hóa và giải mã theo ba biến thể:
+Since Java 8, **java.util.Base64** is the official API for encoding and decoding across three variants:
 
-- **Basic**: bảng chữ cái Base64 tiêu chuẩn theo RFC 4648.
-- **URL-safe**: thay những ký tự có thể bất tiện trong URL/tên file bằng ký tự an toàn hơn.
-- **MIME**: dòng Base64 tối đa 76 ký tự với CRLF và bộ giải mã nới lỏng để xử lý phần thân email.
+- **Basic**: standard Base64 alphabet per RFC 4648.
+- **URL-safe**: replaces characters awkward in URLs/filenames with safer ones.
+- **MIME**: Base64 lines up to 76 characters with CRLF and a lenient decoder for email bodies.
 
-Ba biến thể **vẫn được duy trì trong JDK hiện đại**, nên bài này dùng chúng mà không giới thiệu thư viện/hướng dẫn đã legacy. Các chương trình độc lập được kiểm thử với **javac --release 17** và chạy trên Java 17+. Lý thuyết cốt lõi đã có từ Java 8.
+All three variants **remain maintained in modern JDKs**, so this lesson uses them without introducing legacy libraries or outdated guides. Standalone programs were tested with **javac --release 17** and run on Java 17+. The core concepts have existed since Java 8.
 
-Sau bài học, bạn sẽ có khả năng:
+After this lesson, you will be able to:
 
-1. Giải thích tại sao Base64 là **mã hóa biểu diễn dữ liệu, không phải mã hóa bảo mật**.
-2. Hiểu quan hệ **byte[] → Base64 String → byte[]**, khác biệt byte và ký tự Unicode.
-3. Chọn đúng Base64.getEncoder/getDecoder, getUrlEncoder/getUrlDecoder, getMimeEncoder/getMimeDecoder.
-4. Phân biệt bảng chữ cái **+/ và -_**, dấu padding **=**, dữ liệu có và không có padding.
-5. Hiểu output Basic và URL-safe không có line break, còn MIME có thể ngắt sau 76 ký tự bằng CRLF.
-6. Sử dụng MIME encoder tùy chỉnh với lineLength và lineSeparator, bao gồm quy tắc làm tròn chiều dài dòng xuống bội số 4.
-7. Nhận biết việc MIME decoder bỏ qua ký tự ngoài alphabet và hệ quả bảo mật của decoder quá dễ dãi.
-8. Mã hóa văn bản UTF-8, round-trip dữ liệu nhị phân, và xử lý InputStream/OutputStream.
-9. Phân biệt việc chấp nhận Base64 không padding với việc chấp nhận padding sai.
-10. Viết xử lý lỗi IllegalArgumentException, giới hạn kích thước input và xác thực cấu trúc đầu vào.
-11. Hiểu tính thread-safe của Encoder/Decoder, kích thước output và các lưu ý trong sản xuất.
+1. Explain why Base64 is **data-representation encoding, not security encryption**.
+2. Understand the **byte[] → Base64 String → byte[]** relationship, and the difference between bytes and Unicode characters.
+3. Choose properly among `Base64.getEncoder`/`getDecoder`, `getUrlEncoder`/`getUrlDecoder`, and `getMimeEncoder`/`getMimeDecoder`.
+4. Distinguish the **+/` and `-_** alphabets, padding **`=`**, and padded vs. unpadded data.
+5. Know that Basic and URL-safe outputs have no line breaks, whereas MIME wraps after 76 characters using CRLF.
+6. Use custom MIME encoders with `lineLength` and `lineSeparator`, including rounding line length down to a multiple of 4.
+7. Recognize that the MIME decoder ignores non-alphabet characters and the security implications of overly permissive decoders.
+8. Encode UTF-8 text, round-trip binary data, and process `InputStream`/`OutputStream`.
+9. Distinguish accepting unpadded Base64 from accepting malformed padding.
+10. Write `IllegalArgumentException` error handling, input size limits, and structural input validation.
+11. Understand thread-safety of `Encoder`/`Decoder`, output sizing, and production considerations.
 
-**Phạm vi:** Các ví dụ đều dùng java.util.Base64. Nếu giao thức cụ thể quy định một alphabet, chiều dài, cách padding hoặc canonicalization khác, luôn ưu tiên đặc tả của giao thức đó, không tự giả định một biến thể có thể thay cho biến thể khác.
+**Scope:** All examples use `java.util.Base64`. If a specific protocol mandates a different alphabet, line length, padding scheme, or canonicalization, always follow that protocol's specification rather than assuming one variant can substitute for another.
 
-## 2. Base64 thực hiện điều gì trên bit?
+## 2. What Does Base64 Do at the Bit Level?
 
-Ba byte là 24 bit. Bộ mã hóa chia 24 bit thành **bốn nhóm, mỗi nhóm 6 bit**; mỗi nhóm tạo một ký tự từ bảng 64 giá trị. Do đó:
+Three bytes equal 24 bits. The encoder splits 24 bits into **four 6-bit groups**; each group selects one character from a 64-entry table. Thus:
 
 ~~~text
-3 byte = 24 bit
+3 bytes = 24 bits
         |
         v
 6 bit | 6 bit | 6 bit | 6 bit
   |       |       |       |
   v       v       v       v
-  1 ký tự  1 ký tự  1 ký tự  1 ký tự
+ 1 char  1 char  1 char  1 char
 
-3 byte đầu vào -> 4 ký tự Base64.
+3 input bytes -> 4 Base64 characters.
 ~~~
 
-Nếu còn 1 hoặc 2 byte ở cuối, bộ mã hóa dùng các bit đủ sẵn và **padding bằng dấu =** khi định dạng yêu cầu. Dấu = là dấu đánh dấu phần cuối của nhóm, **không thuộc 64 ký tự dữ liệu**.
+If 1 or 2 bytes remain at the end, the encoder uses the available bits and **pads with `=`** when required by the format. `=` marks the end of the group and is **not part of the 64 data characters**.
 
-| Byte đầu vào còn lại | Ký tự dữ liệu Base64 cuối | Padding chuẩn |
+| Remaining Input Bytes | Final Base64 Data Characters | Standard Padding |
 |---:|---:|---:|
 | 3 | 4 | 0 |
-| 2 | 3 | 1 dấu = |
-| 1 | 2 | 2 dấu == |
+| 2 | 3 | 1 `=` sign |
+| 1 | 2 | 2 `==` signs |
 | 0 | 0 | 0 |
 
-Ví dụ với ASCII:
+ASCII examples:
 
 ~~~text
 M     -> TQ==
@@ -61,41 +61,41 @@ Ma    -> TWE=
 Man   -> TWFu
 ~~~
 
-**Kích thước:** Với N byte, Base64 có padding cần đúng 4 × ceil(N / 3) ký tự, khi không có MIME line breaks. Tăng dung lượng thường xấp xỉ 33,3% đối với input lớn; với input rất nhỏ tỷ lệ có thể cao hơn. MIME còn thêm CRLF nên số byte truyền tải có thể lớn hơn. Base64 không làm dữ liệu nhỏ hơn, không phải compression.
+**Size:** For N bytes, padded Base64 requires exactly `4 × ceil(N / 3)` characters without MIME line breaks. Size growth is roughly 33.3% for large inputs; for very small inputs, the ratio can be much higher. MIME also adds CRLF, increasing transmitted byte count further. Base64 never shrinks data and is not compression.
 
-### Base64 không che giấu nội dung
+### Base64 Does Not Hide Content
 
-Vì bất kỳ người nào cũng có thể dùng cùng alphabet để giải mã, Base64 **không mang lại tính bí mật, không ngăn chỉnh sửa, không xác thực nguồn gốc**. Nếu cần confidentiality, dùng công nghệ mã hóa được kiểm chứng; nếu cần integrity/authenticity, dùng MAC/chữ ký phù hợp, kiểm soát key và yêu cầu an toàn của giao thức.
+Because anyone can use the same public alphabet to decode, Base64 **provides no confidentiality, does not prevent tampering, and does not authenticate origin**. If confidentiality is needed, use vetted encryption; if integrity/authenticity is needed, use MACs/signatures with proper key management and protocol security.
 
-Một token trông ngẫu nhiên vì dùng Base64 không có nghĩa token an toàn. An toàn của token phụ thuộc entropy, nguồn tạo, kiểm tra tính hợp lệ, signature/MAC và giao thức xung quanh, không phải lựa chọn dấu + hay -.
+A token that looks random because it is Base64-encoded is not inherently secure. Token security depends on entropy, generation source, validation checks, signature/MAC, and surrounding protocol—not on `+` vs. `-`.
 
-## 3. Ba biến thể: Basic, URL-safe và MIME
+## 3. Three Variants: Basic, URL-Safe, and MIME
 
-| Tiêu chí | Basic | URL-safe | MIME |
+| Criterion | Basic | URL-safe | MIME |
 |---|---|---|---|
-| Factory encoder | Base64.getEncoder() | Base64.getUrlEncoder() | Base64.getMimeEncoder() |
-| Factory decoder | Base64.getDecoder() | Base64.getUrlDecoder() | Base64.getMimeDecoder() |
-| Ký tự ở vị trí 62 | + | - | + |
-| Ký tự ở vị trí 63 | / | _ | / |
-| Padding mặc định | = khi cần | = khi cần | = khi cần |
-| Encoder thêm line break | Không | Không | Tối đa 76 ký tự/dòng, CRLF |
-| Decoder chấp nhận ký tự ngoài alphabet | Không | Không | Bỏ qua ký tự ngoài alphabet |
-| Ứng dụng thường gặp | Chuỗi/nhị phân qua giao thức cho phép +/ | URL component, tên file, token theo Base64URL | Nội dung MIME/email, dữ liệu dài định dạng nhiều dòng |
+| Encoder factory | `Base64.getEncoder()` | `Base64.getUrlEncoder()` | `Base64.getMimeEncoder()` |
+| Decoder factory | `Base64.getDecoder()` | `Base64.getUrlDecoder()` | `Base64.getMimeDecoder()` |
+| Character at index 62 | + | - | + |
+| Character at index 63 | / | _ | / |
+| Default padding | = when needed | = when needed | = when needed |
+| Encoder adds line breaks | No | No | Max 76 chars/line, CRLF |
+| Decoder accepts non-alphabet chars | No | No | Ignores non-alphabet chars |
+| Common uses | Strings/binary over protocols allowing +/ | URL components, filenames, Base64URL tokens | MIME/email bodies, multi-line long data |
 
-**Lưu ý:** Các decoder Basic và URL-safe khác nhau ở bảng chữ cái, nên chúng có thể cùng giải mã một chuỗi nếu chuỗi chỉ dùng các ký tự chung A-Z, a-z, 0-9. Nhưng với ký tự đặc trưng như +/, -_, **không thể mặc nhiên tráo decoder**.
+**Note:** Basic and URL-safe decoders differ in alphabet, so both can decode a string that uses only shared characters `A-Z`, `a-z`, `0-9`. Once variant-specific characters `+/` or `-_` appear, **you cannot interchange decoders**.
 
-### Chọn biến thể theo giao thức, không chỉ dựa vào nhìn chuỗi
+### Choose the Variant by Protocol, Not by Inspecting a String
 
-- Một API quy định Base64 RFC 4648 chuẩn: dùng Basic.
-- Một giao thức quy định Base64URL không padding: dùng Base64.getUrlEncoder().withoutPadding().
-- Một email body theo MIME: dùng MIME, xử lý dòng và CRLF theo đặc tả.
-- Nếu dữ liệu đến từ nguồn bên ngoài, **không đoán** bằng cách thử mọi decoder rồi nhận bất kỳ kết quả nào; cách này có thể làm đầu vào mơ hồ và bỏ qua ký tự lỗi.
-- Nếu dữ liệu quan trọng cho bảo mật, validate format và canonical representation theo tiêu chuẩn được áp dụng.
+- An API specifying standard RFC 4648 Base64: use Basic.
+- A protocol specifying unpadded Base64URL: use `Base64.getUrlEncoder().withoutPadding()`.
+- A MIME email body: use MIME, handling lines and CRLF per spec.
+- When data comes from external sources, **do not guess** by trying every decoder and accepting whichever succeeds; doing so creates input ambiguity and hides malformed characters.
+- For security-critical data, validate format and canonical representation against the applicable standard.
 
-## 4. API chính: encoder và decoder
+## 4. Core API: Encoder and Decoder
 
 ~~~java
-// Mảnh mã: cần import java.util.Base64.
+// Snippet: requires import java.util.Base64.
 Base64.Encoder encoder = Base64.getEncoder();
 Base64.Decoder decoder = Base64.getDecoder();
 
@@ -104,17 +104,17 @@ String text = encoder.encodeToString(bytes);
 byte[] restored = decoder.decode(text);
 ~~~
 
-- Base64.Encoder.encode(byte[]) trả một byte[] chứa ký tự Base64 ở dạng byte.
-- Base64.Encoder.encodeToString(byte[]) trả String dùng bảng ký tự ASCII của scheme.
-- Base64.Decoder.decode(String) trả **byte[] khôi phục**, không tự biết đó là text, ảnh hay dữ liệu nhị phân.
-- Các phương thức khác hỗ trợ ByteBuffer, mảng đầu ra đã cấp phát và wrapper InputStream/OutputStream.
-- Các instance **Base64.Encoder/Decoder an toàn để chia sẻ giữa nhiều thread** theo JavaDoc. Không cần tạo bộ encoder mới cho mỗi request chỉ để tránh race.
+- `Base64.Encoder.encode(byte[])` returns a `byte[]` holding the Base64 characters as bytes.
+- `Base64.Encoder.encodeToString(byte[])` returns a `String` using the scheme's ASCII character set.
+- `Base64.Decoder.decode(String)` returns **restored `byte[]`**, without knowing whether it represents text, an image, or raw binary.
+- Other overloads support `ByteBuffer`, preallocated output arrays, and `InputStream`/`OutputStream` wrappers.
+- **`Base64.Encoder`/`Decoder` instances are safe to share across multiple threads** per JavaDoc. There is no need to allocate a new encoder per request to avoid races.
 
-**Quan trọng về charset:** Base64 làm việc với **byte**, không trực tiếp với ký tự Unicode. Khi dữ liệu gốc là String, phải chọn một charset rõ ràng như **StandardCharsets.UTF_8**; khi khôi phục, dùng đúng charset đó.
+**Crucial charset note:** Base64 works on **bytes**, not directly on Unicode characters. When the source is a `String`, choose an explicit charset such as **`StandardCharsets.UTF_8`**; when restoring, use that exact same charset.
 
-## 5. Ví dụ đầy đủ 1 — mã hóa và giải mã một chuỗi UTF-8
+## 5. Complete Example 1 — Encoding and Decoding a UTF-8 String
 
-Tạo file **BasicUtf8Demo.java**:
+Create the file **BasicUtf8Demo.java**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -137,14 +137,14 @@ public class BasicUtf8Demo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 BasicUtf8Demo.java
 java BasicUtf8Demo
 ~~~
 
-Stdout chính xác trên Java 17:
+Exact stdout on Java 17:
 
 ~~~text
 text=Xin chào Java!
@@ -154,32 +154,32 @@ decoded=Xin chào Java!
 emptyLength=0
 ~~~
 
-**Phân tích từng bước:**
+**Step-by-step breakdown:**
 
-1. String gốc gồm các ký tự Unicode. UTF-8 biểu diễn chuỗi bằng **15 byte**, không nhất thiết bằng số ký tự nhìn thấy.
-2. getEncoder() mã hóa chính **15 byte UTF-8** và tạo chuỗi Base64 ASCII.
-3. getDecoder().decode(encoded) phục hồi byte[] giống byte[] ban đầu.
-4. new String(..., UTF_8) dùng đúng charset để trở về tiếng Việt có dấu.
-5. Mảng byte rỗng được mã hóa thành chuỗi rỗng, không tạo một dấu =.
-6. Không gọi new String(rawBytes) mà thiếu charset, vì charset mặc định từng phụ thuộc môi trường và không thể xem là hợp đồng ổn định khi tương thích nhiều JDK.
+1. The original String contains Unicode characters. UTF-8 represents it in **15 bytes**, not necessarily matching visible character count.
+2. `getEncoder()` encodes those exact **15 UTF-8 bytes** into an ASCII Base64 string.
+3. `getDecoder().decode(encoded)` recovers a `byte[]` identical to the original `byte[]`.
+4. `new String(..., UTF_8)` uses the matching charset to restore accented Vietnamese text.
+5. An empty byte array encodes to an empty string, never producing `=`.
+6. Do not call `new String(rawBytes)` without a charset, as platform default charsets historically varied by environment and cannot be relied on as a stable cross-JDK contract.
 
-**Khi nào không gọi new String sau decode?** Nếu byte[] đại diện cho PNG, PDF, ZIP, serialized protocol message hoặc dữ liệu nhị phân tùy ý, hãy giữ byte[] và gửi vào API xử lý định dạng tương ứng. Ép mọi byte thành UTF-8 String có thể tạo ký tự thay thế và làm hỏng dữ liệu khi encode trở lại.
+**When should you NOT call `new String` after decoding?** If `byte[]` represents PNG, PDF, ZIP, a serialized protocol message, or arbitrary binary data, keep `byte[]` and pass it to the appropriate format handler. Forcing arbitrary bytes into a UTF-8 `String` can insert replacement characters and corrupt data if re-encoded.
 
-### Encode/Decode một chuỗi không mã hóa văn bản tự động
+### Encoding/Decoding a String Does Not Encode Text Automatically
 
 ~~~java
-// Mảnh mã.
+// Snippet.
 byte[] utf8 = input.getBytes(StandardCharsets.UTF_8);
 String base64 = Base64.getEncoder().encodeToString(utf8);
 String output = new String(Base64.getDecoder().decode(base64),
                            StandardCharsets.UTF_8);
 ~~~
 
-input là String nguồn của ứng dụng. Base64.Encoder **không có** API nhận String và tự quyết định UTF-8; chính bạn phải chuyển String thành bytes. Sự phân tách này rất quan trọng khi tương tác với hệ thống dùng các charset khác.
+`input` is the application's source `String`. `Base64.Encoder` **has no** API taking a `String` and assuming UTF-8; you must convert the `String` into bytes yourself. This separation is vital when interacting with systems using different charsets.
 
-## 6. Base64 Basic: bảng chữ cái tiêu chuẩn
+## 6. Basic Base64: The Standard Alphabet
 
-Basic dùng 64 ký tự:
+Basic uses 64 characters:
 
 ~~~text
 ABCDEFGHIJKLMNOPQRSTUVWXYZ
@@ -187,29 +187,29 @@ abcdefghijklmnopqrstuvwxyz
 0123456789+/
 ~~~
 
-Dấu + và / là một phần **hợp lệ của dữ liệu Base64 chuẩn**, không phải dấu lỗi. Tuy nhiên các ký tự này gây bất tiện trong một số thành phần URL:
+`+` and `/` are **valid parts of standard Base64 data**, not error characters. However, they are awkward in certain URL components:
 
-- + trong cách mã hóa form-urlencoded có thể bị diễn giải thành **dấu cách**.
-- / thường là ký tự phân cách **đường dẫn**.
-- = là ký tự padding, đôi khi có thể gây bất tiện cho những giao thức muốn token không có padding.
+- `+` in `form-urlencoded` encoding can be interpreted as a **space**.
+- `/` is commonly a **path** separator.
+- `=` is the padding character, sometimes inconvenient for protocols wanting unpadded tokens.
 
-Vì thế không nên lấy Basic Base64 nhét trực tiếp vào URL path segment hoặc tên file mà bỏ qua quy tắc escaping của URL/file system. Có thể **percent-encode** một giá trị Basic theo đúng ngữ cảnh URL, nhưng nếu giao thức quy định Base64URL thì dùng đúng URL-safe variant.
+Therefore, do not drop Basic Base64 directly into a URL path segment or filename while ignoring URL/filesystem escaping rules. You can **percent-encode** a Basic value in URL context, or if the protocol specifies Base64URL, use the URL-safe variant directly.
 
-### Vì sao Basic decoder là strict?
+### Why Is the Basic Decoder Strict?
 
-Base64.getDecoder() từ chối ký tự **không thuộc alphabet Base64 cơ bản**, ngoại trừ padding hợp lệ ở cuối. Chẳng hạn:
+`Base64.getDecoder()` rejects characters **outside the basic Base64 alphabet**, except valid trailing padding. For instance:
 
 ~~~text
-"Zg=="  -> hợp lệ, byte của chữ f
-"Zg==\n" -> Basic decoder từ chối vì có newline thừa
-"Z!g==" -> Basic decoder từ chối vì dấu ! không hợp lệ
+"Zg=="  -> valid, byte of letter f
+"Zg==\n" -> Basic decoder rejects due to extra newline
+"Z!g==" -> Basic decoder rejects because ! is invalid
 ~~~
 
-Không “sửa lỗi” bằng cách âm thầm bỏ mọi dấu câu rồi decode, nhất là khi đầu vào đến từ người dùng hoặc dùng trong token. Làm như vậy có thể chấp nhận dữ liệu sai đặc tả và che giấu lỗi vận chuyển.
+Do not "fix" errors by silently stripping punctuation before decoding, especially on user input or tokens. Doing so accepts off-spec data and masks transport errors.
 
-## 7. Base64URL và sự khác biệt +/ so với -_
+## 7. Base64URL and the Difference Between +/ and -_
 
-URL-safe Base64 sử dụng **cùng ý tưởng 6 bit/ký tự** nhưng thay:
+URL-safe Base64 uses the **same 6-bit-per-character idea** but substitutes:
 
 ~~~text
 Basic      URL-safe
@@ -217,25 +217,25 @@ Basic      URL-safe
   /    ->     _
 ~~~
 
-Trong bảng trên, chỉ hai ký tự cuối khác. Các ký tự chữ cái A-Z/a-z và số 0-9 giữ nguyên. **Dấu = vẫn là padding mặc định** của Base64.getUrlEncoder(); muốn bỏ nó phải gọi **withoutPadding()**.
+Only the last two characters differ. Letters `A-Z`/`a-z` and digits `0-9` stay identical. **`=` remains the default padding** of `Base64.getUrlEncoder()`; to omit it, call **`withoutPadding()`**.
 
-### Cần cặp encoder/decoder tương ứng
+### Matching Encoder/Decoder Pairs Are Required
 
 ~~~java
-// Mảnh mã.
+// Snippet.
 String token = Base64.getUrlEncoder()
         .withoutPadding()
         .encodeToString(payloadBytes);
 byte[] raw = Base64.getUrlDecoder().decode(token);
 ~~~
 
-Không dùng Base64.getDecoder() để xử lý một token chứa dấu - hoặc _, bởi decoder Basic không biết hai ký tự đó là ký tự 62/63. Và ngược lại, không dùng URL-safe decoder cho Basic có + hoặc /.
+Do not use `Base64.getDecoder()` on a token containing `-` or `_`, because the Basic decoder does not recognize them as index 62/63 characters. Conversely, do not pass Basic data containing `+` or `/` to the URL-safe decoder.
 
-**Lưu ý URL-safe chưa phải là toàn bộ URL escaping.** Nó cung cấp một bảng alphabet tránh + và / cùng các ký tự alphanumeric; còn cấu trúc URL, query parameter, fragment, routing và yêu cầu của giao thức vẫn phải được xử lý đúng. Đặc biệt URL-safe Base64 **không tự chứng minh dữ liệu đã được xác thực hoặc đã ký**.
+**Note: URL-safe is not complete URL escaping.** It provides an alphabet avoiding `+` and `/` alongside alphanumeric characters; URL structure, query parameters, fragments, routing, and protocol requirements must still be handled properly. Above all, URL-safe Base64 **does not prove data is authenticated or signed**.
 
-## 8. Ví dụ đầy đủ 2 — nhìn rõ khác biệt bảng chữ cái
+## 8. Complete Example 2 — Seeing Alphabet Differences Clearly
 
-Tạo file **AlphabetVariantsDemo.java**:
+Create the file **AlphabetVariantsDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -261,7 +261,7 @@ public class AlphabetVariantsDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 AlphabetVariantsDemo.java
@@ -278,27 +278,28 @@ sameDecoded=true
 wrongDecoder=IllegalArgumentException
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Ba byte **FB FF FE** được biểu diễn thành +//+ với alphabet Basic.
-- Cùng ba byte đó trở thành -__- với alphabet URL-safe.
-- Sau khi decode **bằng đúng decoder**, hai mảng byte giống nhau.
-- getDecoder() không chấp nhận -_ như ký tự Base64 Basic và ném IllegalArgumentException.
-- Dữ liệu không chứa phần dư byte, vì vậy không cần dấu padding; cả hai output dài 4 ký tự.
+- The three bytes **FB FF FE** encode to `+//+` in the Basic alphabet.
+- The exact same three bytes become `-__-` in the URL-safe alphabet.
+- After decoding **with the matching decoder**, both byte arrays are identical.
+- `getDecoder()` rejects `-_` as Basic Base64 characters and throws `IllegalArgumentException`.
+- There are no leftover bytes, so no padding is needed; both outputs are 4 characters long.
 
-**Quan trọng:** Với dữ liệu không dùng ký tự thứ 62 hoặc 63, hai output có thể giống hệt nhau. Việc nhìn một token và thấy chỉ chữ/số **không đủ để kết luận** nó thuộc Basic hay URL-safe.
-## 9. Padding dấu =: khi nào có, khi nào bỏ?
+**Important:** For data that happens not to trigger characters 62 or 63, both outputs can look identical. Seeing only letters and digits in a token **is not enough to conclude** whether it is Basic or URL-safe.
 
-Base64 biểu diễn 3 byte bằng 4 ký tự. Nếu nhóm cuối không đủ 3 byte, bộ mã hóa chuẩn bổ sung dấu **=** để thành một nhóm 4 ký tự.
+## 9. Padding `=`: When to Include It, When to Omit It?
+
+Base64 represents 3 bytes with 4 characters. If the final group has fewer than 3 bytes, the standard encoder appends **`=`** to form a 4-character group.
 
 ~~~text
-Số byte còn lại      Basic có padding       Không padding
-1                    2 ký tự + ==           2 ký tự
-2                    3 ký tự + =            3 ký tự
-3                    4 ký tự                4 ký tự
+Remaining bytes      Padded Basic           Unpadded
+1                    2 chars + ==           2 chars
+2                    3 chars + =            3 chars
+3                    4 chars                4 chars
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 M   -> TQ==  -> TQ
@@ -306,39 +307,39 @@ Ma  -> TWE=  -> TWE
 Man -> TWFu  -> TWFu
 ~~~
 
-**Dấu = không phải dữ liệu bí mật, cũng không phải lỗi.** Nó chỉ là quy ước về kết thúc nhóm. Một số giao thức quy định phải có padding; một số giao thức như những profile Base64URL nhất định dùng dạng không padding. Chỉ bỏ padding khi giao thức đích cho phép hoặc yêu cầu.
+**`=` is neither secret data nor an error.** It is simply a group-termination convention. Some protocols require padding; others, such as certain Base64URL profiles, use the unpadded form. Omit padding only when the target protocol allows or mandates it.
 
-### Dùng withoutPadding() đúng cách
+### Using withoutPadding() Properly
 
 ~~~java
-// Mảnh mã.
+// Snippet.
 Base64.Encoder noPadding = Base64.getUrlEncoder().withoutPadding();
 String text = noPadding.encodeToString(bytes);
 ~~~
 
-withoutPadding() trả **một Encoder tương đương nhưng không phát dấu =**; nó không thay đổi bảng alphabet, không tự biến Basic thành URL-safe hoặc MIME thành Basic. Ví dụ Base64.getEncoder().withoutPadding() vẫn dùng ký tự +/ chứ không dùng -_.
+`withoutPadding()` returns **an equivalent Encoder that omits trailing `=`**; it does not alter the alphabet, and does not turn Basic into URL-safe or MIME into Basic. For example, `Base64.getEncoder().withoutPadding()` still emits `+/` rather than `-_`.
 
-Nếu data length chia hết cho 3, output vốn không cần dấu =, nên với input như Man, có và không có padding là chuỗi giống hệt nhau.
+If data length is divisible by 3, output needs no `=` anyway, so for inputs like `Man`, padded and unpadded strings are identical.
 
-### Java Decoder chấp nhận thiếu padding ở nhóm cuối
+### Java Decoder Accepts Missing Trailing Padding
 
-Theo JavaDoc hiện hành, Base64.Decoder chấp nhận padding nhưng **không yêu cầu** nó. Khi nhóm cuối có hai hoặc ba ký tự dữ liệu Base64 mà không có dấu =, decoder xử lý như khi phần padding còn thiếu được bổ sung hợp lệ.
+Per current JavaDoc, `Base64.Decoder` accepts padding but **does not require** it. When the final unit has two or three valid Base64 data characters without `=`, the decoder behaves as if the missing padding were properly supplied.
 
-**Điều này không có nghĩa Java chấp nhận mọi chuỗi không có dấu =.**
+**This does not mean Java accepts any string without `=`.**
 
-- Nhóm cuối có 2 ký tự Base64 hợp lệ có thể biểu diễn 1 byte.
-- Nhóm cuối có 3 ký tự Base64 hợp lệ có thể biểu diễn 2 byte.
-- Chuỗi chỉ có **1 ký tự** không đủ dữ liệu để giải mã và không hợp lệ.
-- Nếu đã xuất hiện **một dấu =**, số dấu padding phải đúng; không được để dư hoặc thiếu một cách tùy tiện.
-- Decoder Basic và URL-safe vẫn từ chối ký tự không thuộc bảng chữ cái của chính chúng, dù input không có padding.
+- A final group of 2 valid Base64 chars can represent 1 byte.
+- A final group of 3 valid Base64 chars can represent 2 bytes.
+- A **1-character** string lacks enough bits to decode any byte and is invalid.
+- If **any `=` appears**, the padding count must be exact; extra or insufficient `=` characters are rejected.
+- Basic and URL-safe decoders still reject characters outside their respective alphabets, even when unpadded.
 
-### Đừng xóa tất cả dấu = trong một chuỗi bất kỳ
+### Do Not Strip All `=` Characters from Arbitrary Strings
 
-Cách dùng string.replace("=", "") có thể che giấu dữ liệu sai định dạng, nhất là khi dấu = nằm giữa dữ liệu hoặc chuỗi chứa nhiều padding sai. Thay vì tự sửa, xác nhận đầu vào hợp lệ theo **format của giao thức**. Nếu cần xuất dạng không padding, tạo output bằng **withoutPadding()** ngay từ encoder.
+Calling `string.replace("=", "")` can hide malformed input, especially if `=` appears mid-data or there are too many padding signs. Rather than patching strings, validate input against the **protocol's format**. When unpadded output is desired, generate it directly with **`withoutPadding()`** from the encoder.
 
-## 10. Ví dụ đầy đủ 3 — padding, không padding và lỗi dữ liệu
+## 10. Complete Example 3 — Padding, No Padding, and Data Errors
 
-Tạo file **PaddingValidationDemo.java**:
+Create the file **PaddingValidationDemo.java**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -370,7 +371,7 @@ public class PaddingValidationDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 PaddingValidationDemo.java
@@ -388,72 +389,72 @@ badPadding=IllegalArgumentException
 oneCharacter=IllegalArgumentException
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- M có 1 byte nên cần hai dấu = nếu xuất padded form.
-- Ma có 2 byte nên cần một dấu =.
-- Man có 3 byte nên không cần padding.
-- TWE giải mã thành Ma dù thiếu dấu = ở cuối; Java Decoder cho phép thiếu padding đúng kiểu.
-- TWE== không hợp lệ do số dấu = vượt quy tắc của nhóm cuối.
-- Một ký tự T không đủ để tái tạo một byte, nên là invalid Base64.
-- Các exception được bắt chỉ để trình bày kết quả; trong hệ thống thực, lỗi cần được ghi nhận hoặc chuyển thành lỗi client đúng nghĩa, không phải trả chuỗi rỗng giả vờ thành công.
+- `M` is 1 byte, needing two `=` signs in padded form.
+- `Ma` is 2 bytes, needing one `=` sign.
+- `Man` is 3 bytes, needing no padding.
+- `TWE` decodes to `Ma` despite missing trailing `=`; Java's Decoder permits properly formed unpadded ends.
+- `TWE==` is invalid because the `=` count breaks the final-group rule.
+- Single character `T` cannot reconstruct a byte, so it is invalid Base64.
+- Exceptions are caught here merely to display outcomes; in real systems, errors must be logged or returned as proper client errors, not masked by returning empty strings.
 
-### Canonical form và chữ ký dữ liệu
+### Canonical Form and Data Signatures
 
-Một decoder có thể chấp nhận cả biến thể có padding và không padding, nhưng nếu giao thức đặt yêu cầu **canonical representation** hoặc có quá trình ký/HMAC trên chuỗi encoded, hai chuỗi khác nhau về văn bản có thể **khác nhau khi tính chữ ký**, dù byte giải mã tương đương.
+A decoder may accept both padded and unpadded variants, yet if a protocol mandates a **canonical representation** or computes a signature/HMAC over the encoded string, two textually different strings will produce **different signatures** even when their decoded bytes match.
 
-Quy tắc production: xác định chính xác alphabet, padding policy và việc có cho phép dạng thay thế hay không; nếu cần định dạng canonical, **decode rồi re-encode bằng encoder/policy chuẩn, so sánh với input** trước khi chấp nhận, cùng với các kiểm tra khác của giao thức. Không tự coi decoder accept là bằng chứng input đã chuẩn.
+Production rule: pin down the exact alphabet, padding policy, and whether alternate forms are allowed; when canonical form is required, **decode and re-encode with the standard encoder/policy, comparing against input** before accepting, alongside other protocol checks. Never treat decoder acceptance alone as proof of canonical input.
 
-## 11. MIME Base64: hỗ trợ nội dung được chia thành dòng
+## 11. MIME Base64: Supporting Line-Wrapped Content
 
-MIME là viết tắt của **Multipurpose Internet Mail Extensions**, một nhóm chuẩn cho nội dung email. Trong một số môi trường truyền dữ liệu theo dòng, output Base64 phải được bọc dòng.
+MIME stands for **Multipurpose Internet Mail Extensions**, a suite of standards for email content. In certain line-oriented transport environments, Base64 output must be line-wrapped.
 
-**Base64.getMimeEncoder()** có các đặc tính:
+**Base64.getMimeEncoder()** has these characteristics:
 
-- Dùng cùng alphabet Base64 tiêu chuẩn với Basic, tức ký tự thứ 62/63 là **+/**.
-- Dòng output tối đa **76 ký tự Base64**.
-- Ngắt dòng dùng hai ký tự **CRLF: \r\n**.
-- **Không thêm CRLF vào cuối output**.
-- Nếu output không vượt giới hạn 76 ký tự, không có lý do để chèn line break.
-- Mỗi dòng đủ dài được chia theo nhóm 4 ký tự, không cắt một nhóm Base64 ngay giữa.
+- Uses the same standard Base64 alphabet as Basic, with **`+/`** at positions 62/63.
+- Output lines are at most **76 Base64 characters**.
+- Line breaks use two characters: **CRLF (`\r\n`)**.
+- **Does not append CRLF at the end of the output**.
+- If output does not exceed 76 characters, no line breaks are inserted.
+- Every full line is divided on 4-character boundaries, never splitting a Base64 group mid-way.
 
-Vì vậy **Basic và MIME có thể phát cùng chuỗi** khi dữ liệu đầu vào ngắn. Sự khác nhau rõ nhất ở dữ liệu đủ dài để MIME bọc dòng.
+Hence **Basic and MIME can emit identical strings** for short inputs. The difference appears once data is long enough for MIME wrapping.
 
-### MIME decoder có chủ ý nới lỏng
+### MIME Decoder Is Intentionally Lenient
 
-**Base64.getMimeDecoder()** bỏ qua **ký tự không nằm trong alphabet Base64** khi giải mã. Điều này giúp xử lý CRLF và một số dấu phân cách không thuộc alphabet trong dữ liệu MIME, nhưng cũng có nghĩa nó **có thể âm thầm bỏ qua ký tự rác**, không chỉ riêng newline.
+**Base64.getMimeDecoder()** ignores **characters outside the Base64 alphabet** while decoding. This handles CRLF and certain non-alphabet separators in MIME data, but also means it **can silently ignore garbage characters**, not only newlines.
 
-Ví dụ:
+Example:
 
 ~~~text
-Z m 9 v (không có khoảng trắng) = Zm9v -> foo
-Z!m9v -> MIME decoder bỏ qua dấu ! và cho foo
-Z!m9v -> Basic decoder từ chối vì có !
+Z m 9 v (without spaces) = Zm9v -> foo
+Z!m9v -> MIME decoder ignores ! and returns foo
+Z!m9v -> Basic decoder rejects due to !
 ~~~
 
-**Rủi ro:** Nếu một API bảo mật nhận Base64 token mà tùy tiện dùng MIME decoder, input chứa ký tự rác có thể được chấp nhận; attacker có thể tạo nhiều dạng văn bản cho cùng dữ liệu. Hãy chọn Basic hoặc URL-safe decoder khi hợp đồng đòi strict alphabet. MIME decoder chỉ nên dùng khi **đúng giao thức MIME hoặc profile cho phép điều đó**.
+**Risk:** If a security API receives Base64 tokens and casually uses the MIME decoder, inputs containing garbage characters will be accepted; an attacker could craft multiple textual representations for the same bytes. Choose Basic or URL-safe decoders when contracts mandate a strict alphabet. Use MIME decoder only when **the protocol is truly MIME or a profile permitting it**.
 
-### MIME encoder có cấu hình
+### Configurable MIME Encoder
 
 ~~~java
-// Mảnh mã: muốn mỗi dòng tối đa 12 ký tự, dùng LF separator.
+// Snippet: max 12 chars per line, using LF separator.
 Base64.Encoder encoder = Base64.getMimeEncoder(
         12, new byte[]{'\n'});
 ~~~
 
-API nhận **lineLength** và **lineSeparator**. Quy tắc:
+The API accepts **lineLength** and **lineSeparator**. Rules:
 
-1. lineLength được làm tròn xuống **bội số 4 gần nhất**.
-2. Nếu kết quả sau làm tròn không dương, **không ngắt dòng**.
-3. lineSeparator không được chứa một ký tự nào thuộc alphabet Base64 chuẩn; nên dùng separator được giao thức cho phép.
-4. Với MIME chuẩn dùng trong email, **CRLF** là lựa chọn đặc tả; tùy chỉnh LF chỉ phù hợp khi hệ thống nhận hỗ trợ, không nên tạo email MIME khác chuẩn tùy tiện.
-5. Không có separator ở cuối kết quả, tránh tạo newline dư nếu giao thức yêu cầu đúng nguyên văn.
+1. `lineLength` is rounded down to the **nearest multiple of 4**.
+2. If the rounded result is non-positive, **no line breaks are inserted**.
+3. `lineSeparator` must not contain any character from the standard Base64 alphabet; use a separator allowed by the protocol.
+4. For standard MIME email, **CRLF** is specified by the standard; custom LF fits only when the receiver supports it—do not generate non-standard MIME emails arbitrarily.
+5. No trailing separator is appended at the end of output, avoiding extra newlines when exact output is expected.
 
-**Lỗi phổ biến:** Truyền lineLength=10 rồi kỳ vọng 10 ký tự/dòng. Vì 10 làm tròn xuống 8, output sẽ bị bọc dòng sau tối đa 8 ký tự Base64.
+**Common mistake:** Passing `lineLength=10` and expecting 10 chars per line. Because 10 rounds down to 8, output wraps after at most 8 Base64 characters.
 
-## 12. Ví dụ đầy đủ 4 — MIME 76 ký tự, CRLF và decoder nới lỏng
+## 12. Complete Example 4 — 76-Char MIME, CRLF, and Lenient Decoder
 
-Tạo file **MimeLineDemo.java**:
+Create the file **MimeLineDemo.java**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -488,7 +489,7 @@ public class MimeLineDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 MimeLineDemo.java
@@ -508,55 +509,55 @@ custom=QUFBQUFB|QUFBQUFB
 mimeLiberal=foo
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. 60 byte tạo 80 ký tự Base64: 60 / 3 × 4 = 80.
-2. Basic xuất chuỗi 80 ký tự **không ngắt dòng**.
-3. MIME chèn đúng một CRLF giữa ký tự thứ 76 và nhóm 4 ký tự cuối: độ dài String là **80 + 2 = 82**.
-4. MIME không thêm CRLF vào cuối output, nên trailingCRLF=false.
-5. MIME decoder bỏ qua CRLF và tái tạo chính xác 60 byte dữ liệu gốc.
-6. Encoder tùy chỉnh với lineLength=10 làm tròn xuống 8; 12 byte có 16 ký tự Base64, được chia **8|8** bằng LF (được thay thành dấu | khi in để dễ nhìn).
-7. MIME decoder bỏ qua dấu ! trong Z!m9v và giải mã thành foo — hành vi hữu ích cho dữ liệu MIME nhưng có thể quá dễ dãi với token có yêu cầu strict input.
+1. 60 bytes yield 80 Base64 characters: `60 / 3 × 4 = 80`.
+2. Basic emits an 80-character string **with no line breaks**.
+3. MIME inserts one CRLF between character 76 and the final 4-char group: String length is **80 + 2 = 82**.
+4. MIME appends no trailing CRLF, so `trailingCRLF=false`.
+5. MIME decoder skips CRLF and reconstructs the exact 60 original bytes.
+6. Custom encoder with `lineLength=10` rounds down to 8; 12 bytes produce 16 Base64 chars, split **8|8** by LF (replaced with `|` when printing for readability).
+7. MIME decoder skips `!` in `Z!m9v` and decodes to `foo`—helpful for MIME data yet too permissive for strict tokens.
 
-**Chú ý về output:** Dòng custom có dấu | chỉ vì chương trình **thay LF thành | trước khi in**. Dữ liệu encoded thực tế chứa LF, không chứa |. Khi giao thức cần CRLF, đừng coi ví dụ custom LF là chuẩn email MIME mặc định.
+**Output note:** The `custom` line displays `|` only because the program **replaced LF with `|` before printing**. Actual encoded data contains LF, not `|`. When a protocol needs CRLF, do not mistake this custom LF example for the default email MIME standard.
 
-### Khi nào Basic decoder không đọc được MIME data?
+### When Can the Basic Decoder Not Read MIME Data?
 
-Một MIME string được bọc bằng CRLF sẽ chứa các ký tự newline **không có trong alphabet Basic**, vì vậy Base64.getDecoder().decode(mime) sẽ từ chối. Đừng xóa toàn bộ whitespace bằng regex rồi dùng Basic decoder như một thói quen; nếu nguồn thực sự là MIME, dùng MIME decoder và validate cấu trúc envelope theo giao thức.
+A MIME string wrapped with CRLF contains newline characters **absent from the Basic alphabet**, so `Base64.getDecoder().decode(mime)` rejects it. Do not habitually strip all whitespace with regex and pass it to the Basic decoder; if the source is genuinely MIME, use the MIME decoder and validate envelope structure per protocol.
 
-### MIME decoder không phải parser email
+### MIME Decoder Is Not an Email Parser
 
-getMimeDecoder() chỉ giải mã **phần dữ liệu Base64**. Nó không phân tích email header, multipart boundary, content disposition, attachment filename hoặc MIME transfer encoding khác. Khi xử lý thư điện tử, dùng MIME parser của thư viện hiện đại tương ứng; chỉ dùng Base64 decoder trên phần nội dung được parser xác định.
+`getMimeDecoder()` only decodes **the Base64 payload**. It does not parse email headers, multipart boundaries, content disposition, attachment filenames, or other MIME transfer encodings. When processing emails, use a modern MIME parser library and run the Base64 decoder only on the content part identified by the parser.
 
-## 13. Base64 luôn là byte-to-byte mapping, không phải chuyển đổi charset
+## 13. Base64 Is Always a Byte-to-Byte Mapping, Not a Charset Conversion
 
-Một mảng byte có thể mang bất kỳ giá trị nào từ 0 tới 255, kể cả NUL, ký tự không in được hoặc giá trị không hợp lệ nếu diễn giải theo UTF-8. Base64 không cần biết chúng là dữ liệu gì.
+A byte array can hold any values from 0 to 255, including NUL, non-printable bytes, or byte sequences invalid as UTF-8. Base64 neither knows nor cares what those bytes represent.
 
 ~~~text
 byte[] raw
-   |             Bộ mã hóa
+   |             Encoder
    +-------------> Base64 String (ASCII)
                               |
                               v
-                         Bộ giải mã
+                           Decoder
                               |
                               v
                          byte[] restored
 ~~~
 
-Khi byte[] chứa dữ liệu nhị phân, nên kiểm tra round-trip bằng **Arrays.equals(raw,restored)**, không phải so sánh hai String tạo bằng charset không đúng. Cách này giúp tránh phá hỏng byte 0x80, 0xFF và byte 0x00 do chuyển đổi văn bản.
+When `byte[]` holds binary data, verify round-trips with **`Arrays.equals(raw,restored)`**, not by comparing two Strings constructed with an improper charset. That avoids corrupting `0x80`, `0xFF`, and `0x00` bytes through text conversion.
 
-### Dữ liệu Java byte có dấu
+### Signed Java `byte` Data
 
-Trong Java, kiểu byte là signed [-128..127]. Giá trị 0xFF có thể xuất hiện dưới dạng **-1** khi in Arrays.toString, nhưng bit pattern vẫn là FF. Base64 xử lý byte theo các bit, nên giá trị -1 trong Java không có nghĩa dữ liệu bị lỗi.
+In Java, `byte` is signed `[-128..127]`. Value `0xFF` prints as **`-1`** in `Arrays.toString`, yet its bit pattern is still `FF`. Base64 operates on raw bits, so `-1` in Java does not indicate corrupted data.
 
-### Base64 không có checksum
+### Base64 Has No Checksum
 
-Nếu một ký tự Base64 được thay thành ký tự khác **vẫn nằm trong alphabet**, decoder có thể tạo ra byte khác **mà không ném exception**. Vì thế decode thành công không chứng minh nội dung còn nguyên. Với tệp hoặc thông điệp quan trọng, sử dụng hash/checksum hoặc cơ chế authentication/integrity theo độ tin cậy cần thiết.
+If one Base64 character is altered to another character **still in the alphabet**, the decoder can output different bytes **without throwing an exception**. Thus successful decoding never proves intact content. For important files or messages, use hashes/checksums or authentication/integrity mechanisms matching required trust guarantees.
 
-## 14. Ví dụ đầy đủ 5 — round-trip dữ liệu binary
+## 14. Complete Example 5 — Binary Data Round-Trip
 
-Tạo file **BinaryRoundTripDemo.java**:
+Create the file **BinaryRoundTripDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -575,7 +576,7 @@ public class BinaryRoundTripDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 BinaryRoundTripDemo.java
@@ -591,44 +592,44 @@ sameBytes=true
 byteCount=6
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Dữ liệu gồm byte 0,1,2,127,128,255; Java in hai byte cuối với signed decimal -128, -1.
-- encoded dùng alphabet Basic; ký tự / xuất hiện hợp lệ ở cuối.
-- Decoder tái tạo đúng byte[] và Arrays.equals trả true.
-- Số byte dữ liệu là 6; encoded có 8 ký tự, đúng công thức 4 × ceil(6/3).
-- Không chuyển dữ liệu nhị phân sang String UTF-8 vì không có lý do coi nó là văn bản hợp lệ.
+- Data contains bytes 0, 1, 2, 127, 128, 255; Java prints the last two as signed decimals -128 and -1.
+- `encoded` uses the Basic alphabet; `/` appears validly at the end.
+- Decoder reconstructs the exact `byte[]`, and `Arrays.equals` returns true.
+- Data length is 6 bytes; `encoded` is 8 characters, matching `4 × ceil(6/3)`.
+- Do not convert binary data into a UTF-8 String since there is no reason to treat it as valid text.
 
-### Khi gửi file, không cần biến dữ liệu nhị phân thành text trước
+### When Sending Files, Do Not Convert Binary to Text First
 
 ~~~java
-// Mảnh mã, input là mảng byte đọc từ file/ảnh.
+// Snippet; input is a byte array read from a file/image.
 String encoded = Base64.getEncoder().encodeToString(input);
 byte[] restored = Base64.getDecoder().decode(encoded);
 ~~~
 
-Đây là cách phù hợp nếu giao thức **yêu cầu nhúng binary trong JSON text** chẳng hạn. Nếu kênh truyền đã hỗ trợ binary trực tiếp (HTTP request body dạng nhị phân, multipart upload, protobuf...), dùng Base64 có thể chỉ làm tăng kích thước và tốn CPU/bộ nhớ không cần thiết.
+This fits when the protocol **requires embedding binary inside JSON text**, for example. If the transport channel supports binary directly (binary HTTP request body, multipart upload, protobuf, etc.), Base64 only inflates size and wastes CPU/memory.
 
-## 15. Chi phí hiệu năng và bộ nhớ
+## 15. Performance and Memory Costs
 
-Giả sử có 30 MB dữ liệu. Khi biểu diễn bằng Base64 chuẩn, kích thước text khoảng 40 MB **chưa tính** overhead String, mảng cấp phát trung gian, object và cấu trúc JSON/HTTP envelope. Trên Java, phương thức encodeToString(byte[]) có thể cấp phát một mảng byte output rồi tạo String; decode(String) thường cấp phát mảng byte khôi phục.
+Suppose you have 30 MB of data. In standard Base64, text size is roughly 40 MB **before counting** String overhead, intermediate allocated arrays, objects, and JSON/HTTP envelopes. In Java, `encodeToString(byte[])` can allocate an output byte array and then construct a `String`; `decode(String)` generally allocates a restored byte array.
 
-Lựa chọn:
+Options:
 
-- **Mảng byte + encodeToString**: thuận tiện với dữ liệu nhỏ/vừa và khi cần một String.
-- **ByteBuffer**: phù hợp nếu pipeline làm việc bằng buffer; cần hiểu position/limit.
-- **Encoder.wrap(OutputStream)** và **Decoder.wrap(InputStream)**: xử lý tuần tự để không buộc toàn bộ dữ liệu phải nằm trong một String lớn.
-- **Không tự concat chuỗi Base64 từng chunk** nếu mỗi chunk không nằm đúng ranh giới 3 byte hoặc giao thức không cho ghép như vậy. Ranh giới chunk ảnh hưởng padding, ghép những chuỗi padded tùy ý có thể làm decode sai.
-- **Giới hạn kích thước input** trước khi decode dữ liệu không đáng tin; một chuỗi Base64 rất dài có thể cấp phát mảng lớn và gây áp lực bộ nhớ hoặc OutOfMemoryError.
+- **Byte array + `encodeToString`**: convenient for small/medium data when a `String` is needed.
+- **`ByteBuffer`**: fits buffer-based pipelines; requires tracking `position`/`limit`.
+- **`Encoder.wrap(OutputStream)` and `Decoder.wrap(InputStream)`**: sequential streaming so the entire payload need not reside in one giant `String`.
+- **Do not manually concatenate individually Base64-encoded chunks** unless chunks align on 3-byte boundaries and the protocol permits such concatenation. Chunk boundaries affect padding; concatenating padded strings arbitrarily breaks decoding.
+- **Cap input size** before decoding untrusted data; a huge Base64 string can allocate huge arrays and cause memory pressure or `OutOfMemoryError`.
 
-**Ưu tiên sự phù hợp của giao thức.** Không chuyển sang streaming chỉ vì một chuỗi vài trăm byte; nhưng tránh decode toàn bộ attachment lớn vào heap nếu hệ thống có yêu cầu bounded memory.
+**Prioritize protocol fit.** Do not switch to streaming for a few hundred bytes; conversely, avoid decoding giant attachments onto the heap when bounded memory is required.
 
-## 16. Base64 qua InputStream và OutputStream
+## 16. Base64 Over InputStream and OutputStream
 
-Java Base64 hỗ trợ streaming với API **Encoder.wrap(OutputStream)** và **Decoder.wrap(InputStream)**:
+Java Base64 supports streaming via **`Encoder.wrap(OutputStream)`** and **`Decoder.wrap(InputStream)`**:
 
 ~~~java
-// Mảnh mã, streams được tạo bởi chương trình thực.
+// Snippet; streams are created by the enclosing program.
 OutputStream encodedStream =
         Base64.getEncoder().wrap(destinationOutputStream);
 
@@ -636,27 +637,27 @@ InputStream decodedStream =
         Base64.getDecoder().wrap(encodedSourceInputStream);
 ~~~
 
-- **Encoder.wrap(OutputStream)** tạo một OutputStream nhận **byte nguồn** và ghi ra các ký tự Base64 vào stream đích.
-- **Decoder.wrap(InputStream)** tạo một InputStream đọc **Base64 bytes** từ stream nguồn và cung cấp các byte đã giải mã cho consumer.
-- Có thể dùng getMimeEncoder/getMimeDecoder để stream MIME, hoặc getUrlEncoder/getUrlDecoder cho Base64URL.
-- Đây là cách xử lý dữ liệu theo dòng, giảm nhu cầu tạo toàn bộ một Base64 String lớn trong bộ nhớ.
-- Vẫn phải quản lý **lượng dữ liệu tối đa** chấp nhận: streaming không tự đặt giới hạn số byte đọc hoặc số byte giải mã.
+- **`Encoder.wrap(OutputStream)`** creates an `OutputStream` accepting **raw source bytes** and writing Base64 characters to the destination stream.
+- **`Decoder.wrap(InputStream)`** creates an `InputStream` reading **Base64 bytes** from the source stream and yielding decoded bytes to the consumer.
+- `getMimeEncoder`/`getMimeDecoder` can be used to stream MIME, or `getUrlEncoder`/`getUrlDecoder` for Base64URL.
+- This processes data incrementally, reducing the need to hold a massive Base64 `String` in memory.
+- You still must enforce **maximum accepted data limits**: streaming does not automatically cap bytes read or decoded.
 
-### Vì sao cần close encoder wrapper?
+### Why Must the Encoder Wrapper Be Closed?
 
-Encoder xử lý **nhóm 3 byte nguồn thành 4 ký tự output**. Khi ghi stream, có thể còn 1 hoặc 2 byte chưa đủ nhóm cuối. Theo JavaDoc, bạn cần **đóng encoder wrapper kịp thời** để nó flush phần byte còn lại, phát padding cần thiết và đóng underlying stream.
+The encoder converts **3-byte input groups into 4-char output groups**. While streaming, 1 or 2 leftover bytes may remain ungrouped. Per JavaDoc, you must **close the encoder wrapper promptly** so it flushes remaining bytes, emits necessary padding, and closes the underlying stream.
 
-Không chỉ gọi flush() rồi giả định đã kết thúc Base64 data hoàn chỉnh; **close()** là điểm hoàn tất của wrapper. Dùng try-with-resources khi bạn sở hữu stream. Cẩn thận rằng đóng wrapper sẽ **đóng luôn stream nền**; nếu stream nền do framework sở hữu hoặc phải tiếp tục dùng, cần thiết kế quyền sở hữu đúng (non-closing wrapper hoặc strategy phù hợp), không close bừa connection/output stream ngoài phạm vi.
+Do not just call `flush()` and assume the Base64 message is complete; **`close()`** finalizes the wrapper. Use try-with-resources when you own the stream. Be careful that closing the wrapper **also closes the underlying stream**; if the underlying stream is framework-owned or must remain open, design ownership cleanly (non-closing wrapper or proper strategy) rather than accidentally closing connections/response streams prematurely.
 
-### Decoder stream và lỗi dữ liệu
+### Decoder Streams and Data Errors
 
-Base64.Decoder.wrap(InputStream) đọc dữ liệu đã mã hóa; nếu gặp nội dung sai scheme, **các phương thức read có thể ném IOException** thay vì IllegalArgumentException thường gặp ở decode(String)/decode(byte[]). Đây là khác biệt quan trọng khi xây dựng xử lý lỗi. Closing decoder wrapper cũng đóng InputStream nền.
+`Base64.Decoder.wrap(InputStream)` reads encoded data; upon encountering off-scheme content, **`read` methods can throw `IOException`** instead of the `IllegalArgumentException` typical of `decode(String)`/`decode(byte[])`. This is an important difference when building error handling. Closing the decoder wrapper also closes the underlying `InputStream`.
 
-Nếu dữ liệu truyền qua mạng bị cắt giữa nhóm Base64, decoder stream có thể báo lỗi ở thời điểm read; chỉ tạo wrapper không có nghĩa input đã được validate. Hãy tiêu thụ đủ dữ liệu và xử lý exception.
+If network data is truncated mid-Base64-group, the decoder stream may fail at read time; merely creating the wrapper does not validate input. Consume the full stream and handle exceptions.
 
-## 17. Ví dụ đầy đủ 6 — encode/decode bằng stream
+## 17. Complete Example 6 — Stream Encoding/Decoding
 
-Tạo file **StreamBase64Demo.java**:
+Create the file **StreamBase64Demo.java**:
 
 ~~~java
 import java.io.*;
@@ -692,7 +693,7 @@ public class StreamBase64Demo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 StreamBase64Demo.java
@@ -707,53 +708,53 @@ decoded=Xin chào stream!
 same=true
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Message gốc được mã hóa bằng UTF-8 sang byte[].
-2. OutputStream do Base64.getEncoder().wrap cung cấp nhận byte dữ liệu nguồn và ghi ký tự Base64 vào ByteArrayOutputStream.
-3. try-with-resources đóng wrapper; phần dữ liệu cuối và padding được ghi đúng.
-4. Decoder.wrap bọc một InputStream chứa **Base64 bytes**, sau đó cung cấp các byte gốc.
-5. readAllBytes() dùng trong demo để có stdout dễ kiểm chứng; đối với tệp rất lớn, hãy đọc từng buffer có giới hạn, **đừng dùng readAllBytes nếu mục tiêu là bounded memory**.
-6. encodedBuffer là ByteArrayOutputStream để minh họa tiện lợi. Trong sản xuất, có thể dùng file/socket output stream hoặc pipeline stream khác, chú ý quyền sở hữu/close và handling IOException.
+1. The original message is UTF-8 encoded into `byte[]`.
+2. The `OutputStream` returned by `Base64.getEncoder().wrap` receives raw bytes and writes Base64 bytes into `ByteArrayOutputStream`.
+3. `try-with-resources` closes the wrapper; final bytes and padding are written properly.
+4. `Decoder.wrap` wraps an `InputStream` holding **Base64 bytes** and yields the original bytes.
+5. `readAllBytes()` is used in the demo for clean stdout verification; for very large files, copy in bounded buffers—**do not use `readAllBytes` when bounded memory is the goal**.
+6. `encodedBuffer` is a `ByteArrayOutputStream` for convenience. In production, use file/socket streams or another pipeline, mindful of ownership/close and `IOException` handling.
 
-### Nếu ghi thành nhiều chunk?
+### What If Writing in Multiple Chunks?
 
-Encoder.wrap có state nội bộ, nên có thể gọi **encoded.write(chunk1)**, **encoded.write(chunk2)**... liên tục trên **cùng wrapper**, sau đó close một lần. Đừng tạo encoder mới cho từng chunk rồi ghép các chuỗi đã được padding; làm vậy có thể xuất hiện dấu = giữa dữ liệu và khiến decoder dừng hoặc báo lỗi.
+`Encoder.wrap` maintains internal state, so you can call **`encoded.write(chunk1)`**, **`encoded.write(chunk2)`**, etc. continuously on **the same wrapper**, then close once at the end. Do not create a fresh encoder per chunk and concatenate padded results; that places `=` signs mid-stream and causes decoders to stop or fail.
 
-Tương tự, khi đọc từ Base64.Decoder.wrap(InputStream), consumer nhận byte[] theo các lần read; ranh giới buffer không nhất thiết trùng với ranh giới các nhóm Base64 4 ký tự.
+Similarly, when reading from `Base64.Decoder.wrap(InputStream)`, consumers receive `byte[]` across `read` calls; buffer boundaries need not align with 4-character Base64 group boundaries.
 
-## 18. Base64URL dùng trong URL, token và tên file
+## 18. Base64URL in URLs, Tokens, and Filenames
 
-URL-safe variant thay + bằng - và / bằng _. Nó không tự chứa ký tự phân cách đường dẫn hay query, nên thường thuận tiện để tạo một đoạn mã mang dữ liệu nhị phân/UTF-8 trong URL.
+The URL-safe variant replaces `+` with `-` and `/` with `_`. It contains no path or query separators by itself, making it convenient for embedding binary/UTF-8 tokens in URLs.
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 String text = Base64.getUrlEncoder()
         .withoutPadding()
         .encodeToString(payload.getBytes(StandardCharsets.UTF_8));
 ~~~
 
-Một số giao thức quy định Base64URL không có padding. Ví dụ có các phần dữ liệu trong token dạng Base64URL, nhưng **việc một đoạn mang định dạng Base64URL không chứng minh token đã được ký, được mã hóa bí mật hoặc được kiểm tra hết hạn**.
+Some protocols mandate unpadded Base64URL. Tokens may carry Base64URL data segments, yet **having Base64URL format does not prove a token is signed, encrypted, or checked for expiration**.
 
-### Không sử dụng Base64URL như cơ chế phân quyền
+### Do Not Use Base64URL as an Authorization Mechanism
 
-Nhận một chuỗi encoded, decode thành văn bản như uid=42&role=user rồi tin ngay vai trò người dùng là không an toàn. Kẻ tấn công có thể tạo chính một chuỗi encoded khác biểu diễn uid=42&role=admin mà không cần key. Với dữ liệu nhạy cảm, ứng dụng phải có **chữ ký/MAC hợp lệ**, xác thực người dùng và kiểm tra phân quyền trên phía server hoặc một token được chứng thực theo giao thức cụ thể.
+Receiving an encoded string, decoding it into text like `uid=42&role=user`, and trusting that role directly is insecure. An attacker can trivially craft another encoded string representing `uid=42&role=admin` without any key. For sensitive claims, applications need **valid signatures/MACs**, authentication, and server-side authorization or a protocol-verified token.
 
-### Base64URL vs URL encoding
+### Base64URL vs. URL Encoding
 
-| Cơ chế | Mục đích | Ví dụ |
+| Mechanism | Purpose | Example |
 |---|---|---|
-| Base64 Basic | Biểu diễn bytes thành ASCII, có thể có +/ | getEncoder() |
-| Base64URL | Biểu diễn bytes bằng alphabet -_ | getUrlEncoder() |
-| Percent-encoding URL | Thoát ký tự trong từng thành phần URL | Phụ thuộc URI/URL component |
-| Encryption | Giữ bí mật dữ liệu | Một thuật toán mã hóa có key |
-| MAC/chữ ký | Phát hiện sửa nội dung, xác thực nguồn | Cơ chế mật mã được thỏa thuận |
+| Basic Base64 | Represent bytes in ASCII, may include +/ | `getEncoder()` |
+| Base64URL | Represent bytes using the -_ alphabet | `getUrlEncoder()` |
+| URL percent-encoding | Escape characters within URL components | Depends on URI/URL component |
+| Encryption | Keep data confidential | Keyed encryption algorithm |
+| MAC / Signature | Detect tampering, authenticate origin | Agreed cryptographic mechanism |
 
-Đừng đánh đồng Base64URL với URLEncoder.encode. Trong Java, java.net.URLEncoder được thiết kế cho form encoding (application/x-www-form-urlencoded), trong đó dấu cách có thể thành +. Quy tắc này **khác** việc chuyển dữ liệu nhị phân thành Base64URL.
+Do not equate Base64URL with `URLEncoder.encode`. In Java, `java.net.URLEncoder` is designed for form encoding (`application/x-www-form-urlencoded`), where spaces become `+`. That rule is **completely different** from Base64URL binary encoding.
 
-## 19. Ví dụ đầy đủ 7 — chứng minh Base64URL không xác thực token
+## 19. Complete Example 7 — Demonstrating Base64URL Does Not Authenticate Tokens
 
-Tạo file **UrlTokenDemo.java**:
+Create the file **UrlTokenDemo.java**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -782,7 +783,7 @@ public class UrlTokenDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 UrlTokenDemo.java
@@ -799,302 +800,302 @@ forgedDecoded=uid=42&role=admin
 differentTokens=true
 ~~~
 
-**Diễn giải:**
+**Interpretation:**
 
-1. Payload gốc là một đoạn văn bản ASCII nên UTF-8 giữ nguyên các byte tương ứng.
-2. Base64URL không padding tạo một chuỗi có ký tự an toàn hơn cho đường dẫn/tên file.
-3. Decoder giải mã lại chính payload gốc, không kiểm tra nó có đáng tin cậy hay không.
-4. Khi dữ liệu gốc bị thay thành role=admin rồi encode lại, chuỗi khác được tạo ra dễ dàng, và decoder vẫn chấp nhận nó.
-5. **Không được đưa role/permission hoặc user ID do client kiểm soát vào quy trình phân quyền chỉ vì chúng được Base64URL.** Cần xác thực nguồn và quyền theo kiến trúc bảo mật.
+1. The original payload is ASCII text, so UTF-8 keeps the corresponding bytes intact.
+2. Unpadded Base64URL produces a string with characters safer for paths and filenames.
+3. The decoder decodes the original payload without checking trustworthiness.
+4. When the payload is changed to `role=admin` and re-encoded, a different string is trivially generated, and the decoder accepts it.
+5. **Never feed client-controlled roles, permissions, or user IDs into authorization merely because they are Base64URL-encoded.** Enforce origin verification and authorization per security architecture.
 
-### Base64URL không tự loại bỏ mọi rủi ro tên file
+### Base64URL Does Not Eliminate All Filename Risks
 
-Dù alphabet tránh + và /, một tên file/đường dẫn vẫn cần xử lý giới hạn độ dài, collision, case sensitivity, ký tự Unicode ở các phần khác, traversal trong những input không phải Base64URL và cấu trúc path của ứng dụng. Không tin tên file do người dùng cung cấp chỉ vì có thể decode.
+Even though the alphabet avoids `+` and `/`, filenames and paths still require handling length limits, collisions, case sensitivity, Unicode elsewhere, traversal in non-Base64URL inputs, and application path structure. Do not trust user-supplied filenames merely because they decode.
 
-## 20. Các overload ít gặp: ByteBuffer và mảng đầu ra
+## 20. Less Common Overloads: ByteBuffer and Destination Arrays
 
-Ngoài encodeToString/decode(String), API Base64 hỗ trợ một số tình huống tránh phải tạo một String:
+Beyond `encodeToString`/`decode(String)`, the Base64 API supports avoiding intermediate `String` creation:
 
 ### ByteBuffer
 
 ~~~java
-// Mảnh mã; ByteBuffer src chứa các byte đầu vào.
+// Snippet; ByteBuffer src holds input bytes.
 ByteBuffer encoded = Base64.getEncoder().encode(src);
 ByteBuffer restored = Base64.getDecoder().decode(encoded);
 ~~~
 
-Theo JavaDoc, hai phương thức này xử lý **các byte remaining của buffer nguồn**, tạo một ByteBuffer mới và cập nhật **position của source tới limit** khi thành công. Không được cho rằng position của source giữ nguyên. Nếu code cần đọc nguồn lại, sử dụng duplicate/slice hoặc đặt lại position đúng theo chính sách.
+Per JavaDoc, both methods process **remaining bytes of the source buffer**, allocate a new `ByteBuffer`, and advance **the source position to limit** upon success. Do not assume the source's position remains unchanged. If you need to reread the source, use `duplicate`/`slice` or reset `position` per policy.
 
-Khi decode(ByteBuffer) gặp IllegalArgumentException, JavaDoc cho biết source buffer position không bị advance. Nhưng đừng chuyển từ đó sang suy luận rằng mọi API mảng đầu ra có thể rollback một phần dữ liệu đã viết.
+When `decode(ByteBuffer)` throws `IllegalArgumentException`, JavaDoc notes the source buffer position is not advanced. However, do not extrapolate from that to assume destination-array APIs roll back partially written bytes.
 
-### Ghi vào mảng byte đích được cấp phát sẵn
+### Writing Into a Preallocated Destination Byte Array
 
 ~~~java
-// Mảnh mã, dst phải đủ lớn.
+// Snippet; dst must be large enough.
 int encodedCount = Base64.getEncoder().encode(src, dst);
 int decodedCount = Base64.getDecoder().decode(encodedBytes, restored);
 ~~~
 
-Khác với encode(byte[]) hoặc decode(byte[]) tạo mảng mới, overload nhận byte[] dst cần caller **cấp phát đúng dung lượng**. Nếu mảng không đủ, phương thức ném IllegalArgumentException. Với Decoder.decode(src,dst) mà input sai scheme, JavaDoc cảnh báo **một số byte có thể đã được ghi vào dst trước khi exception được ném**. Vì vậy không dùng buffer đích như dữ liệu đã được kiểm chứng sau một lỗi decode.
+Unlike `encode(byte[])` or `decode(byte[])`, which allocate new arrays, overloads taking `byte[] dst` require the caller to **preallocate sufficient capacity**. If the array is too small, `IllegalArgumentException` is thrown. For `Decoder.decode(src,dst)`, if input violates the scheme, JavaDoc warns **some bytes may already have been written to `dst` before the exception is thrown**. Hence never treat the destination buffer as validated data after a decode error.
 
-### Tính dung lượng và overflow
+### Capacity Calculation and Overflow
 
-Với dữ liệu Base64 chuẩn có padding, output text length là 4 × ceil(n/3). Công thức đơn giản cho n nhỏ, nhưng nếu n là int lớn, các phép cộng nhân int thiếu kiểm tra có thể overflow; hãy dùng long/Math.addExact hoặc giới hạn input trước khi cấp mảng. Trong ứng dụng thực, ưu tiên API library hoặc streaming đã được kiểm thử thay vì tự tính kích thước mảng từ input không tin cậy.
+For standard padded Base64, output text length is `4 × ceil(n/3)`. The formula is simple for small `n`, yet if `n` is a large `int`, unchecked `int` arithmetic can overflow; use `long`/`Math.addExact` or cap input before allocating arrays. In real applications, prefer tested library APIs or streaming over manual array sizing on untrusted input.
 
-### Encoder/Decoder dùng chung được
+### Shared Encoder/Decoder Usage
 
-JavaDoc xác nhận các instance **Base64.Encoder** và **Base64.Decoder** an toàn cho nhiều thread. Có thể giữ static final instance nếu ứng dụng dùng cùng scheme/policy. Tính thread-safe của encoder/decoder **không** làm InputStream/OutputStream hoặc byte[] do bạn cung cấp trở thành thread-safe; khi nhiều thread ghi cùng stream/buffer, bạn vẫn cần đồng bộ và ownership rõ.
+JavaDoc confirms **`Base64.Encoder`** and **`Base64.Decoder`** instances are thread-safe. You can hold `static final` instances when sharing a scheme/policy. Thread-safety of encoders/decoders **does not** make your `InputStream`/`OutputStream` or `byte[]` thread-safe; when multiple threads write to the same stream or buffer, you still need explicit synchronization and ownership.
 
-## 21. Xử lý lỗi đầu vào và chính sách validate
+## 21. Input Error Handling and Validation Policy
 
-Nếu đầu vào đến từ request ngoài hệ thống, hãy xác định những điều này **trước khi gọi decode**:
+If input comes from an external request, determine these **before calling decode**:
 
-1. Giao thức dùng **Basic, URL-safe hay MIME**?
-2. Có bắt buộc padding, cấm padding hay chấp nhận cả hai?
-3. Có cho phép newline/whitespace ngoài alphabet không?
-4. Có yêu cầu canonical encoding, chiều dài cố định, prefix/header hoặc checksum không?
-5. Giới hạn **độ dài chuỗi encoded** và **số byte decoded** là bao nhiêu?
-6. Dữ liệu decoded có cần **UTF-8 hợp lệ**, JSON hợp lệ, kích thước tệp, MIME type hay magic bytes hợp lệ không?
-7. Dữ liệu dùng cho **định danh, quyền truy cập hoặc giao dịch** có chữ ký/MAC, xác thực và authorization riêng chưa?
+1. Does the protocol specify **Basic, URL-safe, or MIME**?
+2. Is padding required, forbidden, or are both accepted?
+3. Are newlines or non-alphabet whitespace allowed?
+4. Is canonical encoding, fixed length, prefix/header, or checksum required?
+5. What are the limits on **encoded string length** and **decoded byte count**?
+6. Must decoded data be **valid UTF-8**, valid JSON, within file size, and match MIME type or magic bytes?
+7. Does data used for **identity, access control, or transactions** already have a separate signature/MAC, authentication, and authorization?
 
-### Phân loại exception
+### Exception Classification
 
-| Tình huống | Ngoại lệ thường gặp | Cách xử lý |
+| Situation | Typical Exception | Handling |
 |---|---|---|
-| Base64.decode(String/byte[]) không hợp lệ | IllegalArgumentException | Trả lỗi input và ghi nhận có kiểm soát |
-| decode vào dst không đủ | IllegalArgumentException | Cấp đúng dung lượng hoặc dùng overload trả mảng |
-| Encoder.getMimeEncoder có lineSeparator không hợp lệ | IllegalArgumentException | Sửa cấu hình separator |
-| Decoder.wrap(InputStream).read gặp Base64 sai | IOException | Xử lý lỗi đọc/format của stream |
-| Truyền null vào API không nhận null | NullPointerException | Kiểm tra contract input thay vì nuốt lỗi |
-| Phải cấp mảng lớn vượt khả năng JVM | OutOfMemoryError | Giới hạn input và ưu tiên streaming |
-| Byte[] không phải UTF-8 hợp lệ | Có thể cho ký tự thay thế nếu decode String mặc định | Dùng CharsetDecoder với REPORT nếu cần strict UTF-8 |
+| Invalid `Base64.decode(String/byte[])` | `IllegalArgumentException` | Return input error and log safely |
+| Decoding into undersized `dst` | `IllegalArgumentException` | Allocate enough space or use returning overload |
+| `Encoder.getMimeEncoder` with invalid `lineSeparator` | `IllegalArgumentException` | Fix separator configuration |
+| `Decoder.wrap(InputStream).read` hits invalid Base64 | `IOException` | Handle stream read/format failure |
+| Passing `null` to non-null API | `NullPointerException` | Enforce input contract rather than swallowing |
+| Allocating array beyond JVM capacity | `OutOfMemoryError` | Cap input and prefer streaming |
+| `byte[]` is not valid UTF-8 | May insert replacement chars under default String decode | Use `CharsetDecoder` with `REPORT` for strict UTF-8 |
 
-**Không bắt OutOfMemoryError để coi như dữ liệu bình thường.** Nó có thể khiến tiến trình không ổn định; giới hạn dữ liệu tại boundary và thiết kế memory budget từ trước. Nếu giao thức cho phép attachment lớn, nên giới hạn byte đọc và dùng streaming hoặc lưu trữ ngoài heap phù hợp.
+**Never catch `OutOfMemoryError` and treat it as normal data handling.** It can leave the process unstable; enforce boundary limits and memory budgets upfront. When a protocol permits large attachments, cap bytes read and stream or store off-heap appropriately.
 
-### Strict UTF-8 khi decoded bytes là text
+### Strict UTF-8 When Decoded Bytes Are Text
 
-Một điểm tinh tế: new String(bytes, StandardCharsets.UTF_8) có thể dùng ký tự thay thế cho chuỗi byte UTF-8 sai, thay vì luôn ném exception. Nếu nghiệp vụ yêu cầu UTF-8 hợp lệ **không chấp nhận replacement**, hãy dùng CharsetDecoder với CodingErrorAction.REPORT. Không được nghĩ Base64 Decoder đã xác nhận tính hợp lệ của UTF-8: nó chỉ kiểm tra **Base64 syntax** và khôi phục bytes.
+A subtle point: `new String(bytes, StandardCharsets.UTF_8)` can substitute replacement characters for invalid UTF-8 byte sequences rather than always throwing. If business rules require strictly valid UTF-8 **without replacements**, use `CharsetDecoder` with `CodingErrorAction.REPORT`. Never assume the Base64 Decoder validated UTF-8: it only checks **Base64 syntax** and restores bytes.
 
-### MIME permissiveness và canonicalization
+### MIME Permissiveness and Canonicalization
 
-Một thông điệp như Z!m9v có thể decode thành cùng byte với Zm9v qua MIME decoder. Nếu hệ thống có chữ ký trên văn bản encoded hoặc dùng chuỗi encoded làm cache key, hai chuỗi có thể là **hai giá trị văn bản khác nhau** cho cùng byte decoded. Vì vậy, với input security-sensitive, sử dụng strict variant được giao thức quy định, reject ký tự ngoài alphabet, và kiểm tra canonical form khi cần.
+A message like `Z!m9v` decodes to the same bytes as `Zm9v` under the MIME decoder. If a system signs encoded text or uses the encoded string as a cache key, two inputs represent **different text strings** for identical decoded bytes. Hence for security-sensitive inputs, use the strict variant specified by the protocol, reject non-alphabet characters, and verify canonical form when needed.
 
-**Đừng biến MIME decoder thành validator chung** cho bất kỳ dữ liệu trông giống Base64. Decoder này thiết kế cho MIME, nơi bỏ qua các ký tự ngoài alphabet là hành vi được quy định.
+**Do not turn the MIME decoder into a generic validator** for arbitrary Base64-like strings. It is designed for MIME, where ignoring non-alphabet characters is specified behavior.
 
-## 22. Chọn biến thể cho các tình huống thường gặp
+## 22. Choosing the Variant for Common Scenarios
 
-| Nhu cầu | Nên chọn | Lưu ý |
+| Need | Recommended Choice | Notes |
 |---|---|---|
-| Encode byte[] gọn thành String trong JSON | Basic nếu giao thức quy định chuẩn | +/ hợp lệ trong JSON string; không tự URL-encode |
-| Nhúng bytes vào URL path/query theo profile Base64URL | URL-safe, không padding nếu đặc tả yêu cầu | Không tạo tính bí mật hoặc integrity |
-| Email attachment Base64 theo MIME | MIME encoder/decoder | Chuẩn MIME dùng CRLF và line wrapping |
-| Decode một chuỗi Basic nghiêm ngặt | getDecoder() | Từ chối whitespace và ký tự ngoài alphabet |
-| Decode Base64URL | getUrlDecoder() | Phải khớp alphabet, padding policy của giao thức |
-| Decode phần body MIME có line breaks | getMimeDecoder() | Có thể bỏ qua nhiều ký tự ngoài alphabet |
-| Encode/Decode file lớn | wrap(OutputStream/InputStream) | Close đúng, giới hạn kích thước |
-| Dữ liệu là UTF-8 text | getBytes(UTF_8), decode rồi new String(...,UTF_8) | Có thể cần strict CharsetDecoder |
-| Dữ liệu nhị phân | Giữ byte[] trước và sau decode | Không ép mọi bytes thành String |
-| Secret/token có yêu cầu xác thực | Base64URL chỉ là một lớp biểu diễn | Cần MAC/signature và authorization độc lập |
+| Compact `byte[]` as JSON String | Basic if spec requires standard | `+/ ` are valid inside JSON strings; does not URL-encode |
+| Embed bytes in URL path/query per Base64URL | URL-safe, unpadded if spec requires | Provides no confidentiality or integrity |
+| Base64 email attachment per MIME | MIME encoder/decoder | Standard MIME uses CRLF and line wrapping |
+| Strictly decode Basic string | `getDecoder()` | Rejects whitespace and non-alphabet chars |
+| Decode Base64URL | `getUrlDecoder()` | Must match protocol alphabet and padding policy |
+| Decode MIME body with line breaks | `getMimeDecoder()` | Ignores many non-alphabet chars |
+| Encode/Decode large files | `wrap(OutputStream/InputStream)` | Close properly, enforce size limits |
+| UTF-8 text payload | `getBytes(UTF_8)`, decode then `new String(...,UTF_8)` | May need strict `CharsetDecoder` |
+| Binary payload | Keep `byte[]` before and after decode | Do not force arbitrary bytes into String |
+| Secret/token requiring authenticity | Base64URL is only a representation layer | Requires independent MAC/signature and authorization |
 
-## 23. Những lỗi thường gặp
+## 23. Common Mistakes
 
-### 23.1. Coi Base64 là encryption
+### 23.1. Treating Base64 as Encryption
 
-Bất kỳ ai có chuỗi encoded đều có thể decode. Không lưu mật khẩu, secret hoặc token quyền lực dưới dạng Base64 rồi coi là an toàn.
+Anyone with the encoded string can decode it. Never store passwords, secrets, or privileged tokens in Base64 and assume they are protected.
 
-### 23.2. Quên charset khi mã hóa String
+### 23.2. Forgetting the Charset When Encoding Strings
 
-String.getBytes() không ghi rõ charset dễ gây khác biệt giữa môi trường/JDK cũ; dùng StandardCharsets.UTF_8 và decode cùng charset.
+`String.getBytes()` without an explicit charset risks environment/JDK-dependent discrepancies; use `StandardCharsets.UTF_8` and decode with the same charset.
 
-### 23.3. Chuyển binary thành String sau decode
+### 23.3. Converting Binary to String After Decoding
 
-byte[] của ảnh, file nén hoặc payload nhị phân không nhất thiết là UTF-8. new String có thể làm sai dữ liệu nếu encode trở lại.
+`byte[]` of images, archives, or binary payloads need not be valid UTF-8. `new String` can corrupt data if re-encoded.
 
-### 23.4. Dùng Basic encoder cho URL rồi bỏ qua + và /
+### 23.4. Using Basic Encoder for URLs While Ignoring `+` and `/`
 
-Ký tự + có thể bị xử lý đặc biệt trong form encoding; / có thể phân tách path. Dùng URL-safe theo giao thức hoặc percent-encode chính xác cho URL component.
+`+` can be treated specially in form encoding; `/` splits paths. Use URL-safe per protocol or percent-encode properly for the URL component.
 
-### 23.5. Nghĩ URL-safe encoder tự bỏ dấu =
+### 23.5. Assuming URL-Safe Encoder Drops `=` Automatically
 
-Không. Base64.getUrlEncoder() mặc định có padding khi cần; dùng withoutPadding() nếu profile yêu cầu.
+No. `Base64.getUrlEncoder()` includes padding by default; call `withoutPadding()` if the profile requires it.
 
-### 23.6. Nghĩ thiếu padding luôn là Base64 sai
+### 23.6. Assuming Missing Padding Is Always Invalid Base64
 
-Java Decoder chấp nhận nhóm cuối 2 hoặc 3 ký tự thiếu padding; nhưng không chấp nhận nhóm chỉ 1 ký tự hoặc padding sai số lượng.
+Java's Decoder accepts 2- or 3-char unpadded final groups; it rejects 1-char groups and wrong padding counts.
 
-### 23.7. Xóa hết dấu = để chữa input
+### 23.7. Stripping All `=` Signs to Patch Input
 
-Có thể che lỗi dữ liệu hoặc làm input canonical khác nhau. Cấu hình encoder đúng từ đầu, kiểm tra input theo contract.
+Can mask malformed data or alter canonical form. Configure the encoder properly upfront and validate input per contract.
 
-### 23.8. Dùng MIME decoder như strict validator
+### 23.8. Using MIME Decoder as a Strict Validator
 
-MIME bỏ qua ký tự ngoài alphabet; có thể chấp nhận rác ngoài ý muốn. Dùng Basic/URL-safe khi strictness là yêu cầu.
+MIME ignores non-alphabet characters and can accept unwanted garbage. Use Basic/URL-safe when strictness is required.
 
-### 23.9. Nghĩ MIME encoder chỉ chèn LF
+### 23.9. Thinking MIME Encoder Inserts LF Only
 
-MIME chuẩn dùng CRLF, dòng tối đa 76 ký tự Base64 và không thêm separator ở cuối.
+Standard MIME uses CRLF, wraps at max 76 Base64 characters per line, and adds no trailing separator.
 
-### 23.10. Kỳ vọng lineLength=10 tạo dòng 10 ký tự
+### 23.10. Expecting `lineLength=10` to Produce 10-Char Lines
 
-Custom MIME làm tròn xuống bội số 4 gần nhất, nên length=10 tạo dòng dài 8 ký tự.
+Custom MIME rounds down to the nearest multiple of 4, so `length=10` yields 8-character lines.
 
-### 23.11. Dùng getMimeEncoder custom với separator chứa chữ Base64
+### 23.11. Using Custom `getMimeEncoder` with a Separator Containing Base64 Characters
 
-lineSeparator không được chứa ký tự trong alphabet Base64 Basic; factory sẽ ném IllegalArgumentException. Hãy dùng CRLF theo MIME chuẩn hoặc separator hợp lệ nếu profile cho phép.
+`lineSeparator` must not contain any Basic Base64 alphabet character; the factory throws `IllegalArgumentException`. Use standard MIME CRLF or a valid separator permitted by the profile.
 
-### 23.12. Dùng Basic decoder cho MIME nhiều dòng
+### 23.12. Using Basic Decoder on Multi-Line MIME
 
-Basic decoder từ chối CRLF. Dùng getMimeDecoder khi đúng là MIME input; không tự xóa mọi ký tự ngoài alphabet chỉ để decode cho qua.
+Basic decoder rejects CRLF. Use `getMimeDecoder` when input is truly MIME; do not strip all non-alphabet chars blindly just to pass decoding.
 
-### 23.13. Không close OutputStream wrapper
+### 23.13. Failing to Close the OutputStream Wrapper
 
-Một nhóm byte cuối chưa đủ ba byte có thể chưa được ghi ra hoàn chỉnh cùng padding. Đóng wrapper đúng lúc, đồng thời hiểu việc close wrapper cũng đóng underlying stream.
+A trailing partial group of 1–2 bytes may remain unwritten without padding. Close the wrapper timely while remembering that closing the wrapper closes the underlying stream.
 
-### 23.14. Ghép các chuỗi Base64 được mã hóa riêng tùy ý
+### 23.14. Arbitrarily Concatenating Separately Encoded Base64 Strings
 
-Mỗi chuỗi có thể chứa padding giữa dữ liệu. Nếu muốn stream nhiều chunk, hãy ghi tất cả lên cùng một Encoder.wrap(OutputStream), rồi đóng một lần.
+Each string may contain mid-stream padding. To stream chunks, write all chunks to one `Encoder.wrap(OutputStream)` and close once.
 
-### 23.15. Giải mã chuỗi lớn không giới hạn
+### 23.15. Decoding Unbounded Large Strings
 
-decode(String) có thể cấp phát mảng lớn. Với input không tin cậy, giới hạn kích thước, timeout/quota và chọn streaming khi cần.
+`decode(String)` can allocate huge arrays. For untrusted input, cap sizes, enforce timeouts/quotas, and stream when needed.
 
-### 23.16. Cho rằng decode thành công là dữ liệu được bảo toàn/chưa bị sửa
+### 23.16. Assuming Successful Decoding Proves Data Was Not Tampered With
 
-Base64 không có checksum, chữ ký hoặc kiểm tra tính xác thực. Một chuỗi khác vẫn có thể hợp lệ và giải mã thành bytes khác.
+Base64 has no checksum, signature, or authenticity check. A modified string can still be valid and decode to different bytes.
 
-### 23.17. Quên validate UTF-8 sau Base64 decode
+### 23.17. Forgetting to Validate UTF-8 After Base64 Decoding
 
-Base64 decoder không biết byte[] có phải UTF-8 hợp lệ không. Với dữ liệu quan trọng, dùng CharsetDecoder có chế độ REPORT để từ chối chuỗi hỏng.
+Base64 decoder does not know if `byte[]` is valid UTF-8. For critical data, use `CharsetDecoder` with `REPORT` to reject malformed sequences.
 
-### 23.18. Tin rằng input được MIME decoder chấp nhận là chuẩn canonical
+### 23.18. Assuming Input Accepted by MIME Decoder Is Canonical
 
-MIME decoder có thể bỏ qua ký tự ngoài alphabet, dẫn tới nhiều chuỗi input cùng byte decoded. Khi cần chữ ký/cache key, kiểm tra canonicalization đúng policy.
+MIME decoder ignores non-alphabet characters, allowing multiple input strings to yield identical decoded bytes. When signing or keying caches, enforce canonicalization per policy.
 
-### 23.19. Nghĩ một Base64URL value có chữ ký
+### 23.19. Thinking a Base64URL Value Is Signed
 
-Base64URL chỉ chọn alphabet; hoàn toàn có thể tự encode payload khác. Quy trình xác thực phải kiểm tra MAC/chữ ký hợp lệ và quyền ở server.
+Base64URL only chooses an alphabet; anyone can encode a forged payload. Authentication must verify a valid MAC/signature and enforce server-side authorization.
 
-### 23.20. Quên đóng tài nguyên hoặc xử lý exception khác nhau
+### 23.20. Forgetting Resource Cleanup or Confusing Exception Types
 
-decode(String) có thể ném IllegalArgumentException, trong khi Decoder.wrap(InputStream).read có thể ném IOException. Đừng nuốt exception rồi coi dữ liệu rỗng là thành công.
+`decode(String)` throws `IllegalArgumentException`, while `Decoder.wrap(InputStream).read` can throw `IOException`. Never swallow exceptions and treat empty output as success.
 
-### 23.21. Cho rằng Encoder/Decoder thread-safe thì OutputStream cũng thread-safe
+### 23.21. Thinking Thread-Safe Encoder/Decoder Makes OutputStream Thread-Safe
 
-Encoder/Decoder có thể chia sẻ giữa thread; nhưng stream/buffer mutable do ứng dụng cung cấp có thể không an toàn nếu nhiều thread cùng write hoặc thay đổi position.
+Encoders/Decoders can be shared across threads; mutable streams or buffers provided by the application are not safe if written or repositioned concurrently.
 
-### 23.22. Dùng Base64 để “nén” dữ liệu
+### 23.22. Using Base64 to "Compress" Data
 
-Base64 thường tăng kích thước khoảng 33%, chưa kể line breaks và envelope. Nếu kênh chấp nhận binary, có thể gửi thẳng mà không thêm Base64.
+Base64 typically expands data by ~33%, before line breaks and envelopes. If a channel supports binary, send binary directly without Base64.
 
-## 24. Checklist trước khi đưa Base64 vào production
+## 24. Production Readiness Checklist for Base64
 
-- Giao thức quy định Basic, URL-safe hay MIME rõ ràng chưa?
-- Có đặc tả padding và có cho phép output không padding chưa?
-- Đã dùng getEncoder/getDecoder hoặc getUrlEncoder/getUrlDecoder đúng cặp chưa?
-- Nếu dùng MIME, đã xử lý CRLF và chiều dài dòng chuẩn chưa?
-- Có lựa chọn đúng strict decoder hoặc MIME permissive decoder không?
-- Có validate chiều dài, ký tự được phép, format canonical khi cần không?
-- Dữ liệu gốc là String UTF-8 hay byte[] nhị phân?
-- Với text quan trọng, có cần strict UTF-8 validation không?
-- Có giới hạn bytes decoded, kích thước payload và tài nguyên stream không?
-- Có dùng try-with-resources và hiểu wrapper close underlying stream không?
-- Nếu chia dữ liệu thành chunk, có dùng cùng một encoder stream thay vì ghép các output đã padding không?
-- Có tránh dùng Base64 như encryption, checksum hoặc authentication không?
-- Các token và quyền truy cập có MAC/signature và authorization độc lập không?
-- Có kiểm tra exception decode, IOException của stream và cleanup không?
-- Có test empty input, 1/2/3 byte, Unicode, binary 0x00/0xFF, newline, padding sai và alphabet sai không?
-- Nếu dùng Base64 trong URL, có xử lý đúng URL components và dữ liệu không tin cậy không?
+- Has the protocol specified Basic, URL-safe, or MIME explicitly?
+- Is padding behavior specified, and is unpadded output permitted?
+- Are `getEncoder`/`getDecoder` or `getUrlEncoder`/`getUrlDecoder` matched in pairs?
+- If using MIME, are CRLF and standard line length handled?
+- Is a strict decoder or permissive MIME decoder chosen intentionally?
+- Are length, allowed characters, and canonical form validated where needed?
+- Is the source data UTF-8 `String` or binary `byte[]`?
+- For critical text, is strict UTF-8 validation enforced?
+- Are decoded byte limits, payload sizes, and stream resources bounded?
+- Is `try-with-resources` used, with full awareness that closing the wrapper closes the underlying stream?
+- If writing in chunks, is one shared encoder stream used instead of concatenating padded pieces?
+- Have you avoided treating Base64 as encryption, a checksum, or authentication?
+- Do tokens and privileges have independent MACs/signatures and authorization?
+- Are decode exceptions, stream `IOException`s, and cleanup handled?
+- Are empty input, 1/2/3 bytes, Unicode, binary `0x00`/`0xFF`, newlines, bad padding, and wrong alphabets tested?
+- If using Base64 in URLs, are URL components and untrusted inputs handled properly?
 
-## 25. Bài tập và câu hỏi ôn tập
+## 25. Exercises and Review Questions
 
-**Câu 1.** Base64 dùng để mã hóa bí mật dữ liệu hay biểu diễn dữ liệu?
+**Q1.** Is Base64 used for secret encryption or data representation?
 
-*Đáp án:* Biểu diễn bytes bằng ký tự ASCII. Ai cũng có thể giải mã; không có tính bảo mật tự thân.
+*Answer:* Representing bytes as ASCII characters. Anyone can decode it; it provides no inherent security.
 
-**Câu 2.** Vì sao từ Man trở thành TWFu và không có dấu =?
+**Q2.** Why does `Man` become `TWFu` with no `=` signs?
 
-*Đáp án:* Man có ba byte, đủ một nhóm 24 bit để tạo bốn ký tự Base64.
+*Answer:* `Man` is three bytes, filling one 24-bit group to form four Base64 characters.
 
-**Câu 3.** Tại sao M cần hai dấu = trong dạng padded?
+**Q3.** Why does `M` need two `=` signs in padded form?
 
-*Đáp án:* M có một byte, chỉ tạo hai ký tự dữ liệu Base64; hai dấu = lấp vị trí còn lại của một nhóm bốn.
+*Answer:* `M` is one byte, producing two Base64 data characters; two `=` signs pad out the four-character group.
 
-**Câu 4.** Basic khác URL-safe ở ký tự nào?
+**Q4.** On which characters do Basic and URL-safe differ?
 
-*Đáp án:* Basic có + và /; URL-safe thay thành - và _.
+*Answer:* Basic has `+` and `/`; URL-safe replaces them with `-` and `_`.
 
-**Câu 5.** getUrlEncoder() mặc định có bỏ padding không?
+**Q5.** Does `getUrlEncoder()` omit padding by default?
 
-*Đáp án:* Không. Muốn bỏ padding, dùng getUrlEncoder().withoutPadding() theo yêu cầu giao thức.
+*Answer:* No. To omit padding, call `getUrlEncoder().withoutPadding()` per protocol requirements.
 
-**Câu 6.** Decoder của Java có nhận chuỗi TWE không?
+**Q6.** Does Java's Decoder accept `TWE`?
 
-*Đáp án:* Có, giải mã thành Ma dù thiếu dấu = cuối. Nhưng TWE== có padding thừa và không hợp lệ.
+*Answer:* Yes, decoding to `Ma` even without trailing `=`. However, `TWE==` has excess padding and is invalid.
 
-**Câu 7.** Tại sao chuỗi chỉ một ký tự T không thể decode?
+**Q7.** Why cannot the single-character string `T` be decoded?
 
-*Đáp án:* Một ký tự Base64 chỉ mang 6 bit, không đủ tạo một byte dữ liệu.
+*Answer:* One Base64 character carries only 6 bits, not enough to form one data byte.
 
-**Câu 8.** MIME encoder khác Basic encoder như thế nào?
+**Q8.** How does the MIME encoder differ from the Basic encoder?
 
-*Đáp án:* Dùng cùng alphabet Basic nhưng có thể ngắt dòng sau tối đa 76 ký tự với CRLF; không thêm CRLF ở cuối.
+*Answer:* Uses the same Basic alphabet, yet wraps lines at max 76 characters with CRLF; adds no trailing CRLF.
 
-**Câu 9.** lineLength=10 trong getMimeEncoder custom tạo dòng bao nhiêu ký tự?
+**Q9.** How many characters per line does custom `getMimeEncoder` with `lineLength=10` produce?
 
-*Đáp án:* 8, do làm tròn xuống bội số 4.
+*Answer:* 8, due to rounding down to a multiple of 4.
 
-**Câu 10.** Vì sao MIME decoder có thể giải mã Z!m9v?
+**Q10.** Why can the MIME decoder decode `Z!m9v`?
 
-*Đáp án:* Nó bỏ qua dấu ! không thuộc alphabet và giải mã các ký tự còn lại thành foo.
+*Answer:* It skips the non-alphabet `!` character and decodes the remaining characters to `foo`.
 
-**Câu 11.** Có nên dùng MIME decoder cho token có kiểm tra định dạng chặt không?
+**Q11.** Should MIME decoder be used for tokens with strict format validation?
 
-*Đáp án:* Không, trừ khi protocol chỉ định. Nó có thể nhận ký tự rác ngoài alphabet mà strict decoder sẽ từ chối.
+*Answer:* No, unless specified by the protocol. It can accept non-alphabet garbage that a strict decoder rejects.
 
-**Câu 12.** Tại sao mới decode byte[] không đủ để phục hồi text Unicode?
+**Q12.** Why is decoding `byte[]` alone insufficient to restore Unicode text?
 
-*Đáp án:* Còn phải biết charset gốc; với UTF-8 text dùng new String(bytes, UTF_8).
+*Answer:* You also need the original charset; for UTF-8 text use `new String(bytes, UTF_8)`.
 
-**Câu 13.** Byte 0xFF có thể in thành -1 trong Java không?
+**Q13.** Can byte `0xFF` print as `-1` in Java?
 
-*Đáp án:* Có, vì kiểu byte signed. Base64 vẫn giữ đúng bit pattern khi round-trip.
+*Answer:* Yes, because `byte` is signed. Base64 still preserves the exact bit pattern across round-trips.
 
-**Câu 14.** Encode stream xong chỉ flush mà không close có thể có vấn đề gì?
+**Q14.** What problem occurs if you only `flush` without calling `close` after stream encoding?
 
-*Đáp án:* Encoder còn phần nhóm byte cuối chưa phát ra đầy đủ; close wrapper hoàn tất và flush các byte còn lại theo contract.
+*Answer:* The encoder may still buffer the final partial group; closing the wrapper flushes and finalizes remaining bytes per contract.
 
-**Câu 15.** Vì sao không ghép các Base64 string được encode từ các chunk tùy ý?
+**Q15.** Why should you not concatenate Base64 strings encoded from arbitrary chunks?
 
-*Đáp án:* Padding có thể xuất hiện giữa chuỗi và các ranh giới nhóm 3 byte bị phá vỡ. Cần một encoder stream duy nhất hoặc chia ở ranh giới được thiết kế đúng.
+*Answer:* Mid-stream padding can appear and 3-byte group boundaries break. Use a single encoder stream or split only on properly designed boundaries.
 
-**Câu 16.** Có thể dùng Base64URL để cấp role=admin cho client mà không ký không?
+**Q16.** Can Base64URL safely grant `role=admin` to a client without a signature?
 
-*Đáp án:* Không. Client có thể thay payload rồi encode lại. Cần token được xác thực và phân quyền ở server.
+*Answer:* No. Clients can forge the payload and re-encode it. Tokens must be authenticated and authorization enforced server-side.
 
-**Câu 17.** decode(String) báo lỗi bằng exception nào?
+**Q17.** Which exception does `decode(String)` throw on error?
 
-*Đáp án:* IllegalArgumentException khi Base64 không hợp lệ; stream decoder có thể ném IOException khi đọc dữ liệu sai.
+*Answer:* `IllegalArgumentException` on invalid Base64; stream decoders can throw `IOException` when reading malformed data.
 
-**Câu 18.** Có nên Base64 hóa ảnh trước khi tải nếu HTTP hỗ trợ binary?
+**Q18.** Should you Base64-encode an image before upload if HTTP supports binary?
 
-*Đáp án:* Không nhất thiết. Base64 tăng kích thước và chi phí. Dùng khi giao thức cần dữ liệu biểu diễn dạng text.
+*Answer:* Not necessarily. Base64 adds size and overhead. Use it when the protocol requires text-encoded data.
 
-**Câu 19.** Decoder chấp nhận padding hay không padding có nghĩa mọi dạng đều canonical?
+**Q19.** Does a decoder accepting both padded and unpadded forms mean both are canonical?
 
-*Đáp án:* Không. Giao thức có thể quy định một dạng duy nhất, cần validate/normalize và kiểm tra canonical form khi cần.
+*Answer:* No. A protocol may mandate one canonical form, requiring separate validation/normalization.
 
-**Câu 20.** Encoder/Decoder dùng chung nhiều thread được không?
+**Q20.** Can an Encoder/Decoder be shared across multiple threads?
 
-*Đáp án:* Được theo JavaDoc, nhưng stream/buffer mutable do caller cung cấp vẫn phải quản lý concurrency riêng.
+*Answer:* Yes per JavaDoc, though mutable streams or buffers supplied by the caller still require separate concurrency management.
 
-## 26. Tài liệu chính thức còn được duy trì
+## 26. Maintained Official Documentation
 
 - Oracle Java SE 25 — **java.util.Base64**, Basic/URL-safe/MIME: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Base64.html
 - Oracle Java SE 25 — **Base64.Encoder**, encode/encodeToString/withoutPadding/wrap: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Base64.Encoder.html
-- Oracle Java SE 25 — **Base64.Decoder**, decode, padding và wrap: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Base64.Decoder.html
-- IETF — **RFC 4648**, Base16/Base32/Base64, các alphabet và padding: https://www.rfc-editor.org/rfc/rfc4648.html
-- IETF — **RFC 2045**, MIME và Content-Transfer-Encoding: https://www.rfc-editor.org/rfc/rfc2045
-- Oracle Java SE 25 — **StandardCharsets**, charset UTF-8 và US-ASCII: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html
-- Oracle Java SE 25 — **CharsetDecoder**, báo lỗi charset: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html
+- Oracle Java SE 25 — **Base64.Decoder**, decode, padding, and wrap: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Base64.Decoder.html
+- IETF — **RFC 4648**, Base16/Base32/Base64, alphabets and padding: https://www.rfc-editor.org/rfc/rfc4648.html
+- IETF — **RFC 2045**, MIME and Content-Transfer-Encoding: https://www.rfc-editor.org/rfc/rfc2045
+- Oracle Java SE 25 — **StandardCharsets**, UTF-8 and US-ASCII charsets: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html
+- Oracle Java SE 25 — **CharsetDecoder**, charset error reporting: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/CharsetDecoder.html
 
-**Kết luận:** Base64 trong Java mã hóa **bytes** thành ký tự ASCII, không bảo mật nội dung. Dùng **Basic** cho bảng +/, **URL-safe** khi cần -_ trong URL/tên file, và **MIME** cho nội dung được bọc dòng 76 ký tự bằng CRLF. Chọn padding đúng theo giao thức; Java Decoder có thể chấp nhận thiếu padding cuối nhưng không chấp nhận mọi input sai. Khi xử lý dữ liệu nhị phân lớn, dùng stream đúng vòng đời; khi xử lý token không tin cậy, validation, canonicalization, kích thước và cơ chế xác thực phải được thiết kế riêng.
+**Conclusion:** Base64 in Java encodes **bytes** into ASCII characters without securing content. Use **Basic** for `+/` alphabet, **URL-safe** when `-_` is needed in URLs/filenames, and **MIME** for 76-character CRLF-wrapped content. Match padding to protocol rules; Java's Decoder accepts valid missing trailing padding yet rejects malformed inputs. When processing large binary payloads, use streams with proper lifecycle management; when handling untrusted tokens, validation, canonicalization, size limits, and authentication must be designed separately.

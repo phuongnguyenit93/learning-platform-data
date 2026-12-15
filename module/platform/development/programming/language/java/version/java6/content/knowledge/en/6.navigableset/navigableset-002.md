@@ -1,42 +1,42 @@
-# lower, floor, ceiling và higher trong NavigableSet
+# lower, floor, ceiling, and higher in NavigableSet
 
-## 1. Bài toán: tìm phần tử sát một mốc
+## 1. Problem: Finding Elements Near a Target
 
-Giả sử các mức giá đang có là `10, 20, 30, 40`. Người dùng đưa vào một mốc x. Ta có thể cần:
+Suppose the available price tiers are `10, 20, 30, 40`. A user provides a target x. We may need:
 
-- Mức ngay trước x, không chấp nhận bằng x.
-- Mức lớn nhất vẫn không vượt x.
-- Mức nhỏ nhất đạt ít nhất x.
-- Mức ngay sau x, không chấp nhận bằng x.
+- The tier immediately before x, not accepting equality with x.
+- The largest tier still not exceeding x.
+- The smallest tier reaching at least x.
+- The tier immediately after x, not accepting equality with x.
 
-`Set` thông thường trả lời tốt câu hỏi “có phần tử này không?”. `NavigableSet<E>` còn mô tả quan hệ thứ tự để trả lời các câu hỏi ở sát một mốc bằng `lower`, `floor`, `ceiling` và `higher`. `TreeSet<E>` là cách cài đặt thường dùng khi cần vừa giữ các giá trị duy nhất vừa truy vấn theo thứ tự.
+A regular `Set` answers "is this element present?" well. `NavigableSet<E>` additionally models ordering relationships to answer questions near a target via `lower`, `floor`, `ceiling`, and `higher`. `TreeSet<E>` is a commonly used implementation when you need to both keep unique values and query by order.
 
-Điều quan trọng là tách hai quyết định: **tìm ở phía nào của x** và **có chấp nhận phần tử bằng x không**.
+The key is separating two decisions: **which side of x to search** and **whether to accept an element equal to x**.
 
-## 2. Bốn hợp đồng và cách ghi nhớ
+## 2. The Four Contracts and How to Remember Them
 
-Trong phần này, giả sử tập dùng thứ tự tự nhiên tăng dần. Với kết quả y:
+In this section, assume the set uses ascending natural order. For result y:
 
-| Phương thức | Điều kiện | Phần tử được chọn |
+| Method | Condition | Selected element |
 | --- | --- | --- |
-| `lower(x)` | `y < x` | Lớn nhất trong các phần tử nhỏ hơn x |
-| `floor(x)` | `y <= x` | Lớn nhất trong các phần tử không vượt x |
-| `ceiling(x)` | `y >= x` | Nhỏ nhất trong các phần tử không nhỏ hơn x |
-| `higher(x)` | `y > x` | Nhỏ nhất trong các phần tử lớn hơn x |
+| `lower(x)` | `y < x` | Greatest element strictly less than x |
+| `floor(x)` | `y <= x` | Greatest element not exceeding x |
+| `ceiling(x)` | `y >= x` | Smallest element not less than x |
+| `higher(x)` | `y > x` | Smallest element strictly greater than x |
 
-Cả bốn trả về **phần tử kiểu E**, hoặc `null` nếu không có phần tử thỏa mãn. Chúng không trả về chỉ số và không yêu cầu x phải nằm trong tập. Đây là hợp đồng hiện hành của [NavigableSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableSet.html).
+All four return an **element of type E**, or `null` if no element satisfies the condition. They do not return indices and do not require x to be in the set. This is the current contract of [NavigableSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableSet.html).
 
-Cách nhớ:
+How to remember:
 
-- `lower` và `higher` là hai phía **nghiêm ngặt**, bỏ qua phần tử bằng mốc.
-- `floor` và `ceiling` **cho phép bằng**.
-- “Sàn” chọn từ phía dưới; “trần” chọn từ phía trên, theo thứ tự mà tập đang dùng.
+- `lower` and `higher` are **strict** on both sides, skipping an element equal to the target.
+- `floor` and `ceiling` **allow equality**.
+- "Floor" picks from below; "ceiling" picks from above, according to the ordering the set uses.
 
-Các tên này không phải phép làm tròn số thực của `Math.floor` hoặc `Math.ceil`. Tập có thể chứa số nguyên, chuỗi, ngày giờ hoặc đối tượng nghiệp vụ; kết quả luôn phải là một phần tử thực sự đang có trong tập.
+These names are not floating-point rounding operations like `Math.floor` or `Math.ceil`. The set can hold integers, strings, dates/times, or business objects; the result must always be an actual element present in the set.
 
-### 2.1. Khi x có trong tập
+### 2.1. When x is in the set
 
-Với `[10, 20, 30, 40]` và `x = 20`:
+With `[10, 20, 30, 40]` and `x = 20`:
 
 ```text
 lower(20)   -> 10
@@ -45,11 +45,11 @@ ceiling(20) -> 20
 higher(20)  -> 30
 ```
 
-Hai phương thức ở giữa chấp nhận 20. Hai phương thức còn lại phải vượt qua 20 để tìm hàng xóm đúng phía.
+The middle two methods accept 20. The other two must move past 20 to find the neighbor on the respective side.
 
-### 2.2. Khi x nằm giữa hai phần tử
+### 2.2. When x lies between two elements
 
-Với cùng tập và `x = 25`:
+With the same set and `x = 25`:
 
 ```text
 lower(25)   -> 20
@@ -58,9 +58,9 @@ ceiling(25) -> 30
 higher(25)  -> 30
 ```
 
-Vì không có phần tử bằng 25, việc “cho phép bằng” không tạo ra khác biệt. Điều này thường làm người học tưởng hai cặp phương thức giống nhau; thử thêm mốc có trong tập sẽ thấy khác biệt ngay.
+Because there is no element equal to 25, "allowing equality" makes no difference. This often leads learners to think the two method pairs are identical; testing with a target present in the set makes the difference clear immediately.
 
-### 2.3. Khi x nằm ngoài miền dữ liệu
+### 2.3. When x lies outside the data range
 
 | x | lower(x) | floor(x) | ceiling(x) | higher(x) |
 | --- | --- | --- | --- | --- |
@@ -69,32 +69,32 @@ Vì không có phần tử bằng 25, việc “cho phép bằng” không tạo
 | 40 | 30 | 40 | 40 | null |
 | 45 | 40 | 40 | null | null |
 
-Không có phần tử phù hợp là một kết quả bình thường, không phải lỗi của cấu trúc dữ liệu. Với tập rỗng và một mốc hợp lệ, cả bốn kết quả đều là `null`.
+Having no matching element is a normal result, not a data structure error. For an empty set and a valid target, all four results are `null`.
 
-## 3. “Nhỏ hơn” và “bằng” do thứ tự của tập quyết định
+## 3. "Less Than" and "Equal" Are Determined by the Set's Order
 
-### 3.1. Thứ tự tự nhiên hoặc Comparator
+### 3.1. Natural ordering or Comparator
 
-`NavigableSet` không nhất thiết sắp xếp theo giá trị số tăng dần. Nó dùng thứ tự tự nhiên của phần tử hoặc `Comparator` được cấu hình.
+`NavigableSet` does not necessarily sort by ascending numeric value. It uses the natural ordering of elements or a configured `Comparator`.
 
-Nếu gọi hàm so sánh của tập là c, hợp đồng tổng quát là:
+If we call the set's comparison function c, the general contract is:
 
-| Phương thức | Điều kiện với ứng viên y và mốc x |
+| Method | Condition for candidate y and target x |
 | --- | --- |
-| `lower(x)` | `c.compare(y, x) < 0`, chọn phần tử cuối cùng trước x |
-| `floor(x)` | `c.compare(y, x) <= 0`, chọn phần tử cuối cùng không sau x |
-| `ceiling(x)` | `c.compare(y, x) >= 0`, chọn phần tử đầu tiên không trước x |
-| `higher(x)` | `c.compare(y, x) > 0`, chọn phần tử đầu tiên sau x |
+| `lower(x)` | `c.compare(y, x) < 0`, picks the last element before x |
+| `floor(x)` | `c.compare(y, x) <= 0`, picks the last element not after x |
+| `ceiling(x)` | `c.compare(y, x) >= 0`, picks the first element not before x |
+| `higher(x)` | `c.compare(y, x) > 0`, picks the first element after x |
 
-“Đầu tiên” và “cuối cùng” ở đây đều theo thứ tự của tập. Với số nguyên tăng dần, nó trùng với trực giác nhỏ/lớn về giá trị; với thứ tự đảo hoặc khóa nhiều trường, phải đọc lại điều kiện so sánh.
+"First" and "last" here are both according to the set's order. For ascending integers, that aligns with smaller/larger value intuition; for reversed order or multi-field keys, you must re-read the comparison condition.
 
-Không cài comparator bằng phép trừ như `a - b` cho số nguyên có thể lớn: phép trừ có thể tràn và làm sai thứ tự. Dùng `Integer.compare`, `Long.compare`, `Comparator.comparingInt` hoặc `comparingLong` tùy dữ liệu.
+Do not implement a comparator with subtraction like `a - b` for integers that can be large: subtraction can overflow and corrupt the ordering. Use `Integer.compare`, `Long.compare`, `Comparator.comparingInt`, or `comparingLong` depending on the data.
 
-### 3.2. descendingSet đảo cả ý nghĩa điều hướng
+### 3.2. descendingSet reverses navigation semantics too
 
-Với tập tăng `[10, 20, 30, 40]`, góc nhìn giảm dần là `[40, 30, 20, 10]`.
+With the ascending set `[10, 20, 30, 40]`, the descending view is `[40, 30, 20, 10]`.
 
-Trên góc nhìn này:
+On this view:
 
 ```text
 descending.lower(20)   -> 30
@@ -103,51 +103,51 @@ descending.ceiling(20) -> 20
 descending.higher(20)  -> 10
 ```
 
-Theo thứ tự giảm, 30 đứng trước 20, còn 10 đứng sau 20. Vì thế `lower` không còn đồng nghĩa với “số nhỏ hơn”.
+In descending order, 30 comes before 20, and 10 comes after 20. Therefore `lower` no longer means "smaller number".
 
-Các quan hệ đối chiếu hữu ích với `s` là tập gốc và `d = s.descendingSet()`:
+Useful equivalence relationships for original set `s` and `d = s.descendingSet()`:
 
 ```text
-d.lower(x)   tương ứng s.higher(x)
-d.floor(x)   tương ứng s.ceiling(x)
-d.ceiling(x) tương ứng s.floor(x)
-d.higher(x)  tương ứng s.lower(x)
+d.lower(x)   corresponds to s.higher(x)
+d.floor(x)   corresponds to s.ceiling(x)
+d.ceiling(x) corresponds to s.floor(x)
+d.higher(x)  corresponds to s.lower(x)
 ```
 
-`descendingSet()` là một góc nhìn liên kết với tập gốc. Việc chỉ gọi các truy vấn trên nó không đảo lại hoặc sửa dữ liệu trong tập gốc. Nếu thêm/xóa qua một góc nhìn có hỗ trợ thay đổi, tập gốc cũng bị ảnh hưởng.
+`descendingSet()` is a view linked to the backing set. Simply calling queries on it does not reverse or modify data in the backing set. If you add/remove through a view that supports mutation, the backing set is also affected.
 
-### 3.3. Bằng theo comparator không nhất thiết là equals
+### 3.3. Equal by comparator is not necessarily equals
 
-Giả sử đối tượng giá có hai trường `amount` và `label`, nhưng comparator chỉ xét `amount`. Hai đối tượng `Price(200, "standard")` và `Price(200, "lookup")` so sánh bằng nhau theo comparator.
+Suppose a price object has two fields `amount` and `label`, but the comparator only inspects `amount`. Two objects `Price(200, "standard")` and `Price(200, "lookup")` compare equal according to the comparator.
 
-Khi tập đang giữ đối tượng thứ nhất:
+When the set currently holds the first object:
 
-- `floor(lookup)` và `ceiling(lookup)` trả lại **đối tượng đang lưu** có giá 200.
-- `lower(lookup)` bỏ qua toàn bộ vị trí so sánh bằng 200.
-- `higher(lookup)` cũng phải đi sang vị trí khác 200.
-- Thêm một đối tượng khác cùng amount có thể trả `false`, dù nhãn khác.
+- `floor(lookup)` and `ceiling(lookup)` return the **stored object** with price 200.
+- `lower(lookup)` skips all positions comparing equal to 200.
+- `higher(lookup)` also moves to a position other than 200.
+- Adding another object with the same amount may return `false`, even if the label differs.
 
-Ví dụ hoàn chỉnh bên dưới cố ý minh họa điểm này. `record Price` mặc định so sánh `equals` bằng cả hai trường, nên comparator chỉ theo amount không nhất quán với `equals`. Hành vi điều hướng vẫn xác định, nhưng thiết kế như vậy không tuân thủ đầy đủ hợp đồng chung của `Set`.
+The complete example below intentionally illustrates this point. `record Price` defaults `equals` to compare both fields, so a comparator based solely on amount is inconsistent with `equals`. Navigation behavior remains deterministic, but such a design does not fully obey the general `Set` contract.
 
-Trong dữ liệu thực tế, nên chọn mô hình nhất quán: nếu phần tử chính là mức giá, dùng `NavigableSet<Long>`; nếu mỗi mức giá có dữ liệu đi kèm, cân nhắc `NavigableMap<Long, Price>`; nếu nhiều đối tượng cùng giá đều phải tồn tại trong tập, cần một khóa phân biệt bổ sung. Khi thêm trường phân biệt vào comparator, ranh giới tìm kiếm là ranh giới của **toàn bộ khóa**, không còn chỉ là giá. Đặc điểm về thứ tự, tính duy nhất và `equals` được mô tả trong [TreeSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html).
+In real data, choose a consistent model: if the primary elements are price tiers, use `NavigableSet<Long>`; if each price tier has associated data, consider `NavigableMap<Long, Price>`; if multiple objects with the same price must all exist in the set, an additional tie-breaking key is needed. When adding a tie-breaking field to the comparator, search boundaries become boundaries of the **entire key**, no longer just the price. Ordering, uniqueness, and `equals` characteristics are described in the [TreeSet API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html).
 
-Đừng sửa trực tiếp trường tham gia sắp xếp của một phần tử đang nằm trong `TreeSet`. Tập không tự định vị lại phần tử sau khi trường đổi, khiến cả tìm kiếm và truy vấn hàng xóm có thể sai. Dùng khóa bất biến hoặc xóa phần tử bằng trạng thái cũ rồi thêm lại phiên bản mới.
+Do not directly mutate a field participating in sorting on an element currently inside a `TreeSet`. The set does not automatically reposition the element after the field changes, causing both lookups and neighbor queries to fail. Use immutable keys or remove the element under its old state and re-insert the new version.
 
-## 4. Xử lý kết quả null đúng cách
+## 4. Handling null Results Properly
 
-Đoạn sau có nguy cơ lỗi:
+The following snippet has a bug risk:
 
 ```java
-// Đoạn minh họa: values đang chứa 10, 20, 30, 40.
-int next = values.higher(40); // Tự mở hộp null -> NullPointerException.
+// Illustrative snippet: values currently holds 10, 20, 30, 40.
+int next = values.higher(40); // Auto-unboxing null -> NullPointerException.
 ```
 
-`higher` trả `Integer`, còn biến nhận là `int`. Lỗi xuất hiện khi tự mở hộp (unboxing), không phải vì phương thức điều hướng ném lỗi “không tìm thấy”.
+`higher` returns `Integer`, while the receiving variable is `int`. The error occurs during unboxing, not because the navigation method throws a "not found" exception.
 
-Giữ kiểu đối tượng và kiểm tra trước:
+Keep the object type and check first:
 
 ```java
-// Đoạn minh họa, đặt trong ngữ cảnh có biến values.
+// Illustrative snippet, in a context with variable values.
 Integer next = values.higher(40);
 if (next == null) {
     System.out.println("Khong co muc tiep theo");
@@ -156,35 +156,35 @@ if (next == null) {
 }
 ```
 
-Không tự thay `null` bằng 0, -1 hoặc một giá trị “đặc biệt” nếu giá trị ấy cũng hợp lệ trong miền dữ liệu. Việc chọn phương án dự phòng thuộc về nghiệp vụ.
+Do not arbitrarily replace `null` with 0, -1, or a "sentinel" value if that value is also valid in the data domain. Choosing the fallback belongs to business logic.
 
-Trong bài, mọi tập đều không chứa phần tử `null`, nên kết quả `null` được hiểu rõ là không có ứng viên. Hợp đồng `NavigableSet` nói chung cho phép cách cài đặt có chính sách null khác nhau; nếu một cách cài đặt cho chứa null, kết quả điều hướng có thể gây nhập nhằng. Với `TreeSet` theo thứ tự tự nhiên, không dùng null làm phần tử hoặc mốc tìm kiếm. Các đối tượng được truy vấn cũng phải tương thích với phép so sánh của tập; dùng kiểu không so sánh được có thể gây `ClassCastException`.
+In this lesson, none of the sets contain `null` elements, so a `null` result unambiguously means no candidate exists. The `NavigableSet` contract in general allows implementations with different null policies; if an implementation permits null elements, navigation results can become ambiguous. With `TreeSet` in natural order, do not use null as an element or search target. Queried objects must also be compatible with the set's comparison; using an incomparable type can cause `ClassCastException`.
 
-## 5. Góc nhìn có giới hạn chỉ tìm trong vùng của nó
+## 5. Bounded Views Only Search Within Their Region
 
-Giả sử:
+Suppose:
 
 ```java
-// Đoạn minh họa với values = [10, 20, 30, 40].
+// Illustrative snippet with values = [10, 20, 30, 40].
 NavigableSet<Integer> window = values.subSet(20, true, 40, false);
 ```
 
-`window` chứa `[20, 30]`: nhận đầu 20, loại đầu 40.
+`window` holds `[20, 30]`: includes endpoint 20, excludes endpoint 40.
 
 ```text
 window.ceiling(35) -> null
 values.ceiling(35) -> 40
 ```
 
-40 tồn tại trong tập gốc nhưng không thuộc góc nhìn. Phương thức điều hướng không “thoát khỏi” giới hạn để lấy nó.
+40 exists in the backing set but does not belong to the view. Navigation methods do not "escape" the bounds to fetch it.
 
-Điều này hữu ích khi đang chọn phần tử trong một phạm vi hợp lệ, chẳng hạn khung giờ hoặc khoảng giá đã lọc. Nếu nghiệp vụ muốn tìm trong toàn bộ tập, hãy gọi trên tập gốc. Nếu muốn tìm trong khoảng giới hạn, `null` phải được giải thích là “không có ứng viên trong khoảng”.
+This is useful when picking elements within a valid range, such as a time slot or filtered price range. If business logic wants to search the entire set, call on the backing set. If searching within a bounded range, `null` must be interpreted as "no candidate within the range".
 
-Các góc nhìn liên kết không phải bản chụp độc lập. Khi tập gốc thay đổi, kết quả của truy vấn trên góc nhìn có thể đổi theo. Chỉ đọc một kết quả cũng không đặt chỗ hoặc khóa phần tử đó cho bước xử lý tiếp theo.
+Linked views are not independent snapshots. When the backing set changes, query results on the view can change accordingly. Merely reading a result also does not reserve or lock that element for the next processing step.
 
-## 6. Chương trình hoàn chỉnh để đối chiếu hành vi
+## 6. Complete Program to Verify Behavior
 
-Lưu thành **NavigableBoundaries.java**. Chương trình chạy bằng Java 17 trở lên, in đủ trường hợp mốc có sẵn, mốc vắng, ngoài biên, thứ tự giảm, góc nhìn có giới hạn và so sánh đối tượng.
+Save as **NavigableBoundaries.java**. The program runs on Java 17 or later, printing all cases: present target, absent target, out-of-bounds, descending order, bounded view, and object comparison.
 
 ```java
 import java.util.Comparator;
@@ -246,14 +246,14 @@ public class NavigableBoundaries {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 NavigableBoundaries.java
 java NavigableBoundaries
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 Ascending: [10, 20, 30, 40]
@@ -281,85 +281,85 @@ Object count: 3
 Empty: null, null, null, null
 ```
 
-Dòng `Unchanged` cho thấy các truy vấn trước đó không xóa phần tử. Bốn phương thức đang học chỉ tìm; các thao tác như `pollFirst`, `pollLast` mới lấy rồi loại phần tử.
+The `Unchanged` line shows that the previous queries did not remove elements. The four methods being studied only search; operations like `pollFirst` and `pollLast` retrieve and then remove elements.
 
-## 7. Chọn đúng phương thức theo yêu cầu nghiệp vụ
+## 7. Choosing the Right Method for Business Requirements
 
-Các tình huống dưới đây giả sử thứ tự tăng dần.
+The scenarios below assume ascending order.
 
-### 7.1. Ngưỡng bắt đầu có hiệu lực: floor
+### 7.1. Effective-from threshold: floor
 
-Nếu các mốc cấu hình là 0, 100 và 500, cấu hình tại mốc nào được áp dụng từ mốc đó cho đến trước mốc kế tiếp, thì giá trị 320 dùng mốc `floor(320) = 100`.
+If configuration thresholds are 0, 100, and 500, where the configuration at each threshold applies from that threshold up to just before the next threshold, then value 320 uses threshold `floor(320) = 100`.
 
-Dùng `lower` ở đúng mốc 100 sẽ lấy mốc trước đó và áp dụng sai quy tắc “có hiệu lực từ 100”. Phải quyết định rõ đầu mốc có được nhận hay không trước khi viết mã.
+Using `lower` at exact threshold 100 would pick the preceding threshold and misapply the "effective from 100" rule. You must clearly decide whether the endpoint itself is accepted before writing code.
 
-Nếu không có mốc thấp hơn hoặc bằng đầu vào, cần quy định hành vi: dùng mặc định, từ chối hoặc yêu cầu cấu hình. Không để một phép mở hộp null quyết định hộ nghiệp vụ.
+If no threshold is less than or equal to the input, define the behavior: use a default, reject, or require configuration. Do not let a null unboxing error make the business decision for you.
 
-### 7.2. Tìm mức đáp ứng tối thiểu: ceiling
+### 7.2. Finding the minimum sufficient tier: ceiling
 
-Các dung lượng hỗ trợ là 128, 256, 512. Nhu cầu 200 chọn `ceiling(200) = 256`. Nhu cầu đúng 256 vẫn chọn 256, không cần chuyển sang mức 512.
+Supported capacities are 128, 256, 512. Demand 200 picks `ceiling(200) = 256`. Exact demand 256 still picks 256, without needing to jump to tier 512.
 
-Dùng `higher` sẽ bỏ qua lựa chọn bằng nhu cầu và có thể làm tăng chi phí không cần thiết. Nếu nhu cầu vượt 512, `null` nghĩa là chưa có mức nào đáp ứng.
+Using `higher` skips the option equal to demand and can unnecessarily increase cost. If demand exceeds 512, `null` means no tier satisfies it.
 
-### 7.3. Chuyển sang phần tử kế tiếp hoặc trước đó: higher/lower
+### 7.3. Moving to the next or previous element: higher/lower
 
-Một màn hình cần nút “trang có mã kế tiếp” sau mã đang xem thì dùng `higher(currentId)`; nút quay về mã trước dùng `lower(currentId)`.
+A screen needing a "page with next ID" button after the currently viewed ID uses `higher(currentId)`; a button to return to the previous ID uses `lower(currentId)`.
 
-Nếu dùng `ceiling(currentId)` trên mã vẫn đang có trong tập, kết quả lại chính mã hiện tại. Trong vòng lặp, điều này có thể làm chương trình không tiến lên.
+If you use `ceiling(currentId)` on an ID still in the set, the result is the current ID itself. In a loop, this can prevent the program from advancing.
 
-Bốn phương thức không lưu lịch sử duyệt. Với cùng một tập không đổi và cùng x, gọi `higher(x)` nhiều lần vẫn cho cùng kết quả; muốn tiếp tục phải cập nhật mốc thành kết quả vừa nhận.
+The four methods do not store traversal history. For an unchanged set and the same x, calling `higher(x)` multiple times always gives the same result; to continue advancing, you must update the target to the result just received.
 
-### 7.4. “Gần nhất” theo khoảng cách cần thêm quy tắc
+### 7.4. "Nearest" by distance requires additional rules
 
-`floor` và `ceiling` chỉ đưa ra ứng viên hai phía. Không phương thức nào tự so sánh khoảng cách tuyệt đối để tìm phần tử gần x nhất.
+`floor` and `ceiling` only provide candidates on the two sides. Neither method automatically compares absolute distances to find the element closest to x.
 
-Ví dụ tập `[10, 100]`, mốc 90:
+Example set `[10, 100]`, target 90:
 
 ```text
-floor(90)   -> 10, khoảng cách 80
-ceiling(90) -> 100, khoảng cách 10
+floor(90)   -> 10, distance 80
+ceiling(90) -> 100, distance 10
 ```
 
-Muốn chọn gần nhất về giá trị số, phải kiểm tra cả hai phía, xử lý phía không tồn tại và định nghĩa cách giải quyết khi khoảng cách bằng nhau. Với `Integer`, chuyển sang `long` trước phép trừ để tránh tràn. Với chuỗi hoặc một comparator nghiệp vụ, có thể không tồn tại khái niệm khoảng cách có ý nghĩa.
+To choose the closest by numeric value, you must check both sides, handle a missing side, and define how to resolve equal distances. For `Integer`, cast to `long` before subtraction to avoid overflow. For strings or a business comparator, a meaningful notion of distance may not exist.
 
-## 8. Cơ chế tìm kiếm và giới hạn hiệu năng
+## 8. Search Mechanism and Performance Limits
 
-Có thể hình dung `TreeSet` tìm dọc theo cây tìm kiếm có thứ tự và giữ ứng viên tốt nhất đã gặp. Ví dụ tìm `floor(x)`:
+You can picture `TreeSet` searching along an ordered search tree and keeping the best candidate encountered so far. For example, finding `floor(x)`:
 
-- Nếu gặp nút bằng x theo comparator, đã có kết quả.
-- Nếu nút nhỏ hơn x, nó là một ứng viên; thử đi về phía lớn hơn để tìm ứng viên sát hơn.
-- Nếu nút lớn hơn x, phải tìm ở phía nhỏ hơn.
-- Khi không đi tiếp được, trả ứng viên đã giữ hoặc `null`.
+- If a node equal to x by the comparator is encountered, we already have the result.
+- If a node is less than x, it is a candidate; try going toward the larger side to find a closer candidate.
+- If a node is greater than x, we must search on the smaller side.
+- When unable to go further, return the held candidate or `null`.
 
-Đó là cách lý giải thuật toán, không có nghĩa người dùng cần tự truy cập các nút bên trong `TreeSet`.
+That is a way to explain the algorithm, not an implication that users need to directly access internal `TreeSet` nodes.
 
-Với `TreeSet` dựa trên cây cân bằng, các truy vấn điều hướng đi theo chiều cao cây, nên có chi phí O(log n) lần so sánh. Nếu comparator phải xử lý chuỗi dài hoặc logic đắt, chi phí thực còn phụ thuộc mỗi lần so sánh. `NavigableSet` là giao diện hành vi; không suy ra mọi cách cài đặt đều có cùng độ phức tạp.
+With `TreeSet` based on a balanced tree, navigation queries follow the tree height, costing O(log n) comparisons. If the comparator processes long strings or expensive logic, actual cost also depends on each comparison. `NavigableSet` is a behavioral interface; do not infer that every implementation has the same complexity.
 
-Tạo cả một `TreeSet` từ dữ liệu chỉ để hỏi một lần có thể tốn nhiều hơn quét dữ liệu một lần. Cấu trúc có thứ tự phát huy giá trị khi cần duy trì dữ liệu và truy vấn nhiều lần. Khi duyệt tuần tự toàn bộ tập không thay đổi, iterator thường hợp lý hơn liên tục tìm `higher` cho từng phần tử; n lần tìm lại có thể thành O(n log n).
+Building an entire `TreeSet` from data just to ask one query can cost more than scanning the data once. An ordered structure pays off when data must be maintained and queried repeatedly. When iterating sequentially over the entire unchanged set, an iterator is usually more reasonable than repeatedly calling `higher` for each element; n lookups can become O(n log n).
 
-`TreeSet` không tự đồng bộ truy cập nhiều luồng. Đặc biệt, chuỗi “tìm ứng viên rồi xử lý/xóa ứng viên” là nhiều bước; kết quả tìm được không bảo đảm vẫn còn đó nếu có luồng khác thay đổi tập. Cần một cơ chế sở hữu/đồng bộ phù hợp khi tính đúng đắn phụ thuộc cả chuỗi thao tác.
+`TreeSet` is not automatically synchronized for multi-threaded access. In particular, the sequence "find candidate then process/remove candidate" takes multiple steps; the found result is not guaranteed to remain there if another thread modifies the set. An appropriate ownership/synchronization mechanism is needed when correctness depends on the whole sequence of operations.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-| Hiểu nhầm | Cách nhận biết và sửa |
+| Misconception | How to recognize and fix |
 | --- | --- |
-| `lower` cũng nhận bằng | Thử mốc có trong tập; dùng `floor` nếu nhận bằng |
-| `higher` giống `ceiling` | Với mốc hiện có, `higher` phải đi tiếp |
-| Không có kết quả sẽ ném lỗi | Giữ kiểu E và kiểm tra `null` |
-| Kết quả là vị trí/chỉ số | Kết quả là phần tử thực trong tập |
-| x phải nằm trong tập | Thử mốc nằm giữa hai phần tử |
-| `lower` luôn là số nhỏ hơn | Đối chiếu comparator và góc nhìn giảm dần |
-| floor/ceiling dùng `equals` để nhận bằng | Kiểm tra điều kiện comparator trả 0 |
-| Truy vấn tự xóa phần tử | Kiểm tra tập trước/sau; phân biệt với thao tác `poll` |
-| Kết quả của góc nhìn có thể vượt giới hạn | Truy vấn chỉ xét phần tử thuộc góc nhìn |
-| “Sát mốc” đồng nghĩa “gần nhất về khoảng cách” | Lấy hai ứng viên rồi áp dụng quy tắc khoảng cách |
+| `lower` also accepts equality | Test with a target present in the set; use `floor` if accepting equality |
+| `higher` is the same as `ceiling` | With an existing target, `higher` must advance further |
+| No result throws an exception | Keep type E and check for `null` |
+| Result is a position/index | Result is an actual element in the set |
+| x must be in the set | Test with a target between two elements |
+| `lower` is always the smaller number | Check against the comparator and descending view |
+| floor/ceiling use `equals` for equality | Check the condition where comparator returns 0 |
+| Queries automatically remove elements | Inspect the set before/after; distinguish from `poll` operations |
+| View results can exceed bounds | Queries only consider elements belonging to the view |
+| "Adjacent to target" means "nearest by distance" | Fetch both candidates then apply the distance rule |
 
-## 10. Bài tập tự kiểm chứng
+## 10. Self-Check Exercises
 
-1. Với `[2, 6, 9]`, dự đoán đủ bốn kết quả cho x bằng 1, 2, 5, 6 và 10. Riêng x = 6 phải cho `2, 6, 6, 9` theo thứ tự lower, floor, ceiling, higher.
-2. Đổi sang `descendingSet()` rồi kiểm tra x = 6. Kết quả phải là `9, 6, 6, 2`; giải thích bằng comparator thay vì thuộc lòng giá trị.
-3. Viết hàm chọn dung lượng nhỏ nhất đáp ứng yêu cầu với tập `[128, 256, 512]`. Yêu cầu 256 chọn 256; yêu cầu 513 phải thể hiện rõ không có lựa chọn.
-4. Với tập `[10, 20, 30, 40]`, tạo góc nhìn chỉ nhận đoạn `[20, 40)`. Giải thích vì sao `floor(100)` trên góc nhìn trả 30 còn trên tập gốc trả 40.
-5. Viết hàm tìm số nguyên gần mốc nhất. Thử tập rỗng, một phần tử, hai phía bằng khoảng cách và các giá trị gần `Integer.MIN_VALUE`/`Integer.MAX_VALUE`. Nêu rõ quy tắc khi hai ứng viên cách đều.
+1. With `[2, 6, 9]`, predict all four results for x equal to 1, 2, 5, 6, and 10. Specifically, x = 6 must give `2, 6, 6, 9` in the order lower, floor, ceiling, higher.
+2. Switch to `descendingSet()` and check x = 6. The result must be `9, 6, 6, 2`; explain via the comparator instead of memorizing values.
+3. Write a function to select the smallest capacity meeting demand from `[128, 256, 512]`. Demand 256 selects 256; demand 513 must clearly indicate no option exists.
+4. With `[10, 20, 30, 40]`, create a view accepting only `[20, 40)`. Explain why `floor(100)` on the view returns 30 while on the backing set it returns 40.
+5. Write a function to find the integer closest to a target. Test empty set, single element, equidistant sides, and values near `Integer.MIN_VALUE`/`Integer.MAX_VALUE`. State the rule clearly when two candidates are equidistant.
 
-Trước mỗi truy vấn, hãy xác định thứ tự của tập, phía cần tìm, việc có nhận bằng và hành vi khi không có ứng viên. Bốn quyết định này đủ để lựa chọn đúng giữa `lower`, `floor`, `ceiling` và `higher`.
+Before every query, determine the set's ordering, the side to search, whether equality is accepted, and the behavior when no candidate exists. These four decisions suffice to choose correctly among `lower`, `floor`, `ceiling`, and `higher`.

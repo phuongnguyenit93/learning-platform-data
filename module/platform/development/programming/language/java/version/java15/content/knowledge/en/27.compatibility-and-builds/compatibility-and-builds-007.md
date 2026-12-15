@@ -1,77 +1,77 @@
-# Provider mật mã và khả năng hỗ trợ thuật toán trong Java
+# Cryptographic Providers and Algorithm Support in Java
 
-**Ngữ cảnh:** Java 15 → Tương thích và build. Cơ chế JCA/JCE dưới đây vẫn dùng trong Java SE hiện hành. Danh sách provider và thuật toán phải được kiểm tra trên **JVM thực tế** của ứng dụng; không thể kết luận chỉ từ số phiên bản Java. Bài chỉ dùng kiến thức, API và khuyến nghị còn phù hợp với các hệ thống hiện nay.
+**Context:** Java 15 → Compatibility and Builds. The JCA/JCE mechanisms below are still used in current Java SE. The list of providers and algorithms must be verified on the application's **actual JVM**; you cannot conclude them from the Java version number alone. This lesson uses only knowledge, APIs, and recommendations still appropriate for modern systems.
 
-## 1. Provider là gì? Vì sao ứng dụng có thể chạy khác nhau?
+## 1. What is a provider? Why can an application behave differently?
 
-Java Cryptography Architecture (**JCA**) và Java Cryptography Extension (**JCE**, là thành phần của Java SE) cung cấp API thống nhất cho băm, MAC, mã hóa, chữ ký số, thỏa thuận khóa, keystore và sinh số ngẫu nhiên. Ứng dụng gọi một *engine class*; một **cryptographic service provider** cung cấp phần triển khai thuật toán ở phía sau.
+The Java Cryptography Architecture (**JCA**) and Java Cryptography Extension (**JCE**, part of Java SE) provide a unified API for hashing, MACs, encryption, digital signatures, key agreement, keystores, and random number generation. An application calls an *engine class*; a **cryptographic service provider** supplies the underlying algorithm implementation.
 
-Ví dụ:
+Example:
 
 ```java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 ```
 
-Hai lệnh yêu cầu **dịch vụ + thuật toán**, không chỉ định thư viện triển khai cụ thể. JCA/JCE tìm provider đã đăng ký có thể đáp ứng yêu cầu. Cùng mã nguồn có thể chọn implementation khác nhau khi chuyển giữa JDK vendor, hệ điều hành, container, runtime image hoặc môi trường có HSM (Hardware Security Module).
+These two calls request a **service + algorithm**, without naming a specific implementation library. JCA/JCE looks up a registered provider that can satisfy the request. The same source code may pick different implementations across JDK vendors, operating systems, containers, runtime images, or environments with an HSM (Hardware Security Module).
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Engine/service type** | Loại API để yêu cầu chức năng | `MessageDigest`, `Cipher`, `Mac`, `Signature`, `KeyAgreement`, `KeyStore`, `SSLContext` |
-| **Algorithm name** | Tên thuật toán/kiểu dịch vụ gắn với engine | `SHA-256`, `HmacSHA256`, `RSASSA-PSS`, `PKCS12` |
-| **Cipher transformation** | Thuật toán + mode + padding | `AES/GCM/NoPadding` |
-| **Provider** | Thành phần công bố và triển khai các service | `SUN`, `SunJCE`, `SunEC`, provider HSM |
-| **Provider.Service** | Bản ghi provider công bố về một cặp service/algorithm | `Cipher` + `AES` |
-| **Runtime support** | Có thể khởi tạo và thực hiện với key, tham số và policy cụ thể | AES-GCM mã hóa rồi giải mã thành công |
+| **Engine/service type** | API type used to request functionality | `MessageDigest`, `Cipher`, `Mac`, `Signature`, `KeyAgreement`, `KeyStore`, `SSLContext` |
+| **Algorithm name** | Algorithm/service name tied to an engine | `SHA-256`, `HmacSHA256`, `RSASSA-PSS`, `PKCS12` |
+| **Cipher transformation** | Algorithm + mode + padding | `AES/GCM/NoPadding` |
+| **Provider** | Component advertising and implementing services | `SUN`, `SunJCE`, `SunEC`, HSM provider |
+| **Provider.Service** | Entry advertised by a provider for a service/algorithm pair | `Cipher` + `AES` |
+| **Runtime support** | Ability to initialize and execute with concrete keys, parameters, and policy | AES-GCM encrypts and decrypts successfully |
 
-Phân biệt bốn mức: **(1) Java có API**, **(2) provider có đăng ký tên thuật toán**, **(3) `getInstance` tạo được engine**, và **(4) phép toán với key/tham số thực tế chạy được**. Mức trước không tự bảo đảm mức sau.
+Distinguish four levels: **(1) Java has the API**, **(2) a provider registers the algorithm name**, **(3) `getInstance` instantiates the engine**, and **(4) the operation executes with real keys/parameters**. An earlier level does not guarantee the next.
 
-## 2. Các provider phổ biến và phạm vi hỗ trợ
+## 2. Common providers and scope of support
 
-Đây là những ví dụ từ dòng OpenJDK/Oracle JDK. **Không mặc định tất cả đều có** trong mọi Java runtime; một số còn phụ thuộc module, hệ điều hành hoặc cấu hình.
+These are examples from the OpenJDK/Oracle JDK family. **Do not assume all of them are present** in every Java runtime; some also depend on modules, OS, or configuration.
 
-| Provider | Vai trò điển hình | Điều cần hiểu |
+| Provider | Typical role | Things to understand |
 | --- | --- | --- |
-| `SUN` | `MessageDigest` SHA-2, `SecureRandom`, X.509, PKIX | Không đồng nghĩa cung cấp mọi loại `Cipher`. |
-| `SunJCE` | `Cipher`, `Mac`, `KeyGenerator`; ví dụ AES-GCM và HMAC | Danh sách thực tế tùy JDK và policy. |
-| `SunRsaSign` | Khóa và chữ ký RSA | Không suy ra mọi transformation mã hóa RSA đều do provider này cung cấp. |
-| `SunEC` | EC/ECDSA, ECDH, các phép đường cong như X25519 ở JDK phù hợp | Có thể phụ thuộc module/thành phần runtime. |
-| `SunJSSE` | TLS với `SSLContext` và các engine liên quan | Có `SSLContext("TLS")` chưa chắc bắt tay TLS được với một peer. |
-| `SunPKCS11` | Cầu nối JCA/JCE đến thư viện native PKCS#11/HSM | Cần thư viện, token, cấu hình và mechanism tương thích; bản thân cầu nối không tự làm các phép mật mã. |
-| Provider bổ sung | HSM, nhà cung cấp độc lập, tích hợp hệ điều hành | Chỉ hoạt động sau khi cài và đăng ký đúng cách. |
+| `SUN` | `MessageDigest` SHA-2, `SecureRandom`, X.509, PKIX | Does not imply it provides every kind of `Cipher`. |
+| `SunJCE` | `Cipher`, `Mac`, `KeyGenerator`; e.g., AES-GCM and HMAC | Exact list depends on JDK and policy. |
+| `SunRsaSign` | RSA keys and signatures | Do not assume every RSA encryption transformation comes from this provider. |
+| `SunEC` | EC/ECDSA, ECDH, curve operations such as X25519 on supporting JDKs | May depend on runtime modules/components. |
+| `SunJSSE` | TLS with `SSLContext` and related engines | Having `SSLContext("TLS")` does not guarantee TLS handshakes succeed with a peer. |
+| `SunPKCS11` | JCA/JCE bridge to native PKCS#11/HSM libraries | Requires compatible library, token, configuration, and mechanisms; the bridge itself does not perform crypto. |
+| Additional providers | HSM, third-party providers, OS integrations | Work only after proper installation and registration. |
 
-Các provider có thể được cấu hình tại `<java-home>/conf/security/java.security` hoặc bằng API đăng ký phù hợp. `Security.getProviders()` trả về danh sách provider đã đăng ký theo thứ tự ưu tiên chung; `Security.getProvider("Tên")` trả về provider theo tên hoặc `null`. Một JDK còn có thể ưu tiên provider riêng cho từng thuật toán (ví dụ `jdk.security.provider.preferred`). Vì vậy thứ tự danh sách không đủ để suy ra implementation cuối cùng cho mọi lời gọi.
+Providers can be configured in `<java-home>/conf/security/java.security` or via the appropriate registration API. `Security.getProviders()` returns registered providers in general preference order; `Security.getProvider("Name")` returns the named provider or `null`. A JDK may also prefer specific providers per algorithm (e.g., `jdk.security.provider.preferred`). Therefore, list order alone is insufficient to deduce the final implementation for every call.
 
-**Ưu tiên không chỉ định provider** trong ứng dụng thông thường: `Cipher.getInstance("AES/GCM/NoPadding")`. Chỉ cố định provider khi có yêu cầu cụ thể như HSM, key không được phép xuất, policy hoặc chứng nhận tuân thủ; khi đó phải coi tên provider, loại key và cơ chế đăng ký là điều kiện triển khai cần kiểm thử.
+**Prefer omitting the provider** in ordinary application code: `Cipher.getInstance("AES/GCM/NoPadding")`. Pin a provider only when specifically required—such as an HSM, non-exportable keys, policy, or compliance certification—and treat the provider name, key type, and registration mechanism as deployment conditions to test.
 
-## 3. “Có hỗ trợ thuật toán” nghĩa là gì?
+## 3. What does "supports an algorithm" mean?
 
-**Mức 1 — Công bố dịch vụ:** `Security.getAlgorithms("MessageDigest")` liệt kê tên digest đã đăng ký. `Security.getProviders("Cipher.AES")` tìm các provider công bố `Cipher` + `AES`; kết quả có thể là `null`. Có thể duyệt `provider.getServices()` và đọc `Provider.Service.getType()` / `getAlgorithm()` để xem tên provider công bố.
+**Level 1 — Service advertisement:** `Security.getAlgorithms("MessageDigest")` lists registered digest names. `Security.getProviders("Cipher.AES")` finds providers advertising `Cipher` + `AES`; the result can be `null`. You can iterate `provider.getServices()` and inspect `Provider.Service.getType()` / `getAlgorithm()` to see what a provider advertises.
 
-**Mức 2 — Khởi tạo engine:** `Cipher.getInstance("AES/GCM/NoPadding")` thử **toàn bộ transformation**. `Security.getAlgorithms("Cipher")` thường chỉ liệt kê tên thuật toán cơ sở, **không phải** mọi tổ hợp mode/padding. `Cipher.AES` được công bố không tự chứng minh AES-GCM hoạt động.
+**Level 2 — Engine instantiation:** `Cipher.getInstance("AES/GCM/NoPadding")` tests the **entire transformation**. `Security.getAlgorithms("Cipher")` usually lists only base algorithm names, **not** every mode/padding combination. An advertised `Cipher.AES` alone does not prove AES-GCM works.
 
-**Mức 3 — Khởi tạo bằng key/tham số thật:** gọi `init` với key size, key type, IV/nonce, tag, curve, tham số RSA-PSS… mà ứng dụng thực sự dùng. Provider có thể quảng bá thuật toán nhưng không nhận key HSM hay bộ tham số được yêu cầu. Với `Cipher`, `Mac` và một số engine khác, JDK có thể **trì hoãn chọn provider đến lúc `init`** để chọn implementation phù hợp key. Do đó `getProvider()` trước `init` có thể chốt lựa chọn quá sớm; muốn ghi nhận provider của phép toán thực tế thì gọi sau `init`.
+**Level 3 — Initialization with real keys/parameters:** call `init` with the key size, key type, IV/nonce, tag, curve, or RSA-PSS parameters that your application actually uses. A provider may advertise an algorithm yet reject an HSM key or specific parameter set. For `Cipher`, `Mac`, and several other engines, the JDK may **defer provider selection until `init`** so it can pick an implementation matching the key. Hence `getProvider()` before `init` can lock in a choice too early; to record the provider performing the actual operation, call it after `init`.
 
-**Mức 4 — Thực hiện phép toán và kiểm tra kết quả:** thử `doFinal`, `sign`/`verify`, `generateSecret`, load keystore, hoặc TLS handshake với endpoint thực tế. Với mã hóa có xác thực (AEAD), cần xác nhận ciphertext/tag bị sửa bị từ chối.
+**Level 4 — Performing the operation and checking results:** run `doFinal`, `sign`/`verify`, `generateSecret`, keystore loading, or a TLS handshake against a real endpoint. For authenticated encryption (AEAD), verify that tampered ciphertext/tag is rejected.
 
-**Mức 5 — Điều kiện triển khai:** chính sách TLS/certificate path, cấu hình FIPS, quyền HSM, bản native library, loại key và runtime image có thể hạn chế hành vi dù API/thuật toán được đăng ký.
+**Level 5 — Deployment conditions:** TLS/certificate path policies, FIPS configuration, HSM permissions, native library versions, key types, and runtime images can restrict behavior even when APIs/algorithms are registered.
 
-| Mục tiêu | Engine và lựa chọn ví dụ còn phù hợp | Giới hạn kiểm tra |
+| Goal | Engine and example choices still suitable | Verification limits |
 | --- | --- | --- |
-| Băm dữ liệu | `MessageDigest("SHA-256")` | Digest không xác thực người gửi; SHA-256 trực tiếp không phù hợp để lưu mật khẩu. |
-| MAC có khóa | `Mac("HmacSHA256")` | Cần secret key và phép `init` thực sự thành công. |
-| Mã hóa có xác thực | `Cipher("AES/GCM/NoPadding")` | Key AES, nonce riêng cho mỗi lần mã hóa với cùng key, tag xác thực. |
-| Chữ ký số | `Signature("RSASSA-PSS")`, `Signature("SHA256withECDSA")` | Loại/độ dài key, tham số PSS, ký và xác minh thực tế. |
-| Thỏa thuận khóa | `KeyAgreement("X25519")` hoặc `KeyAgreement("ECDH")` | Curve, định dạng key và bước dẫn xuất khóa chung. |
-| Kho khóa/chứng chỉ | `KeyStore("PKCS12")` | Load/store, alias, mật khẩu và key type. |
-| Kết nối bảo mật | `SSLContext("TLS")` | Policy giao thức/cipher suite, trust chain và handshake thật. |
-| Nguồn ngẫu nhiên/khóa | `SecureRandom`, `KeyGenerator("AES")` | Chất lượng nguồn ngẫu nhiên, độ dài key và provider có thể sử dụng key. |
+| Hashing data | `MessageDigest("SHA-256")` | A digest does not authenticate a sender; plain SHA-256 is unsuitable for storing passwords. |
+| Keyed MAC | `Mac("HmacSHA256")` | Requires a secret key and a genuinely succeeding `init`. |
+| Authenticated encryption | `Cipher("AES/GCM/NoPadding")` | AES key, unique nonce per encryption with the same key, authentication tag. |
+| Digital signatures | `Signature("RSASSA-PSS")`, `Signature("SHA256withECDSA")` | Key type/length, PSS parameters, actual sign and verify. |
+| Key agreement | `KeyAgreement("X25519")` or `KeyAgreement("ECDH")` | Curve, key encoding, and shared secret derivation step. |
+| Key/certificate storage | `KeyStore("PKCS12")` | Load/store, alias, password, and key type. |
+| Secure connections | `SSLContext("TLS")` | Policy-allowed protocols/cipher suites, trust chain, and real handshake. |
+| Randomness/keys | `SecureRandom`, `KeyGenerator("AES")` | Entropy quality, key length, and usable provider compatibility. |
 
-Tên trên là **ví dụ các khả năng cần kiểm chứng**, không cam kết hỗ trợ phổ quát. Hãy dùng tên chuẩn trong tài liệu *Java Security Standard Algorithm Names*; tra tài liệu đúng JDK/provider khi phụ thuộc một thuật toán hay mode cụ thể.
+The names above are **examples of capabilities to verify**, not universal guarantees. Use standard names from the *Java Security Standard Algorithm Names* specification; consult the exact JDK/provider documentation when relying on a specific algorithm or mode.
 
-## 4. Chương trình kiểm kê provider: `CryptoProviderAudit.java`
+## 4. Provider audit program: `CryptoProviderAudit.java`
 
-Tạo đúng tệp **`CryptoProviderAudit.java`**:
+Create **`CryptoProviderAudit.java`**:
 
 ```java
 import java.security.GeneralSecurityException;
@@ -125,20 +125,20 @@ public class CryptoProviderAudit {
 }
 ```
 
-Biên dịch/chạy trên JDK hỗ trợ mã nguồn (ví dụ Java 17+):
+Compile/run on a JDK supporting the source (for example, Java 17+):
 
 ```bash
 javac CryptoProviderAudit.java
 java CryptoProviderAudit
 ```
 
-Chương trình in danh sách provider, số provider công bố `Cipher.AES` và `OK (tên-provider)` hoặc `MISSING (loại-ngoại-lệ)` cho từng dịch vụ. **Không có stdout cố định** về tên/số provider vì phụ thuộc runtime. Đây là bước kiểm kê; `getProvider()` khi chưa `init` ở các engine có chọn provider trễ chỉ phản ánh lựa chọn tại thời điểm truy vấn, không bảo đảm đúng provider sẽ chạy với mọi key. Phép thử thật phải thực hiện thêm như phần tiếp theo.
+The program prints the list of providers, the count of providers advertising `Cipher.AES`, and `OK (provider-name)` or `MISSING (exception-type)` for each service. **There is no fixed stdout** for provider names/counts because they depend on the runtime. This is an inventory step; `getProvider()` before `init` on delayed-selection engines reflects only the query-time choice, without guaranteeing that provider will execute with every key. Real operations must still be tested as shown next.
 
-Dùng `Security.getProviders("Cipher.AES")` để tìm các provider công bố engine + thuật toán, **không** dùng kết quả này như chứng cứ về mode GCM. Khi muốn kiểm kê toàn bộ service một provider, duyệt `Provider.getServices()` thay vì giả định mọi provider có cùng danh sách thuật toán.
+Use `Security.getProviders("Cipher.AES")` to find providers advertising the engine + algorithm, **not** as proof of GCM mode. When inventorying all services of a provider, iterate `Provider.getServices()` instead of assuming all providers share the same algorithm list.
 
-## 5. Smoke test thực sự với AES-GCM: `AesGcmSmokeTest.java`
+## 5. Real smoke test with AES-GCM: `AesGcmSmokeTest.java`
 
-Tạo tệp **`AesGcmSmokeTest.java`**:
+Create **`AesGcmSmokeTest.java`**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -179,89 +179,89 @@ javac AesGcmSmokeTest.java
 java AesGcmSmokeTest
 ```
 
-Khi AES-GCM hoạt động và các provider chấp nhận key đã sinh, stdout chính xác:
+When AES-GCM works and the providers accept the generated key, exact stdout is:
 
 ```text
 AES-GCM round-trip: PASS
 ```
 
-**Vì sao test này có giá trị?** `KeyGenerator` sinh key AES 128 bit, `SecureRandom` tạo IV 12 byte, `GCMParameterSpec(128, iv)` chỉ định tag 128 bit. `encrypt.doFinal` mã hóa và tạo tag; `decrypt.doFinal` giải mã **đồng thời xác thực** tag. Vì vậy thử được các bước mà `Security.getAlgorithms` và `Cipher.getInstance` chưa chứng minh.
+**Why is this test valuable?** `KeyGenerator` generates a 128-bit AES key, `SecureRandom` produces a 12-byte IV, and `GCMParameterSpec(128, iv)` specifies a 128-bit tag. `encrypt.doFinal` encrypts and produces the tag; `decrypt.doFinal` decrypts **while authenticating** the tag. Thus it exercises steps that `Security.getAlgorithms` and `Cipher.getInstance` do not prove.
 
-Đây là test với khóa tạm. Trong ứng dụng thật, **không được tái sử dụng cùng IV/nonce với cùng key AES-GCM** ở hai lần mã hóa; cần lưu/truyền IV cùng ciphertext/tag và giữ key bí mật. Nếu ciphertext, tag, key hoặc IV không khớp, giải mã có thể ném `AEADBadTagException`: phải coi đó là thất bại xác thực, không bỏ qua. Với HSM/FIPS, hãy test bằng **loại key thật** (có thể không xuất được) và provider/configuration thật; khóa do một provider sinh không mặc nhiên dùng được bởi provider khác.
+This test uses an ephemeral key. In real applications, **never reuse the same IV/nonce with the same AES-GCM key** across two encryptions; store/transmit the IV alongside the ciphertext/tag and keep the key secret. If ciphertext, tag, key, or IV mismatches, decryption can throw `AEADBadTagException`: treat that as an authentication failure and never ignore it. With HSM/FIPS, test with **real key types** (which may be non-exportable) and the real provider/configuration; a key generated by one provider is not automatically usable by another.
 
-## 6. Build, runtime và tính tương thích
+## 6. Builds, runtimes, and compatibility
 
-### Chọn provider hợp lý
+### Choosing providers sensibly
 
 ```java
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 ```
 
-Trong code ứng dụng chung, dạng này để JCA tự tìm implementation phù hợp. Khi bắt buộc dùng provider cụ thể, xác nhận provider đã đăng ký, chọn overload `getInstance(transformation, provider)` và có integration test cho provider, key, tham số và token ấy. Tránh mặc định ép `SunJCE` chỉ vì máy phát triển có nó.
+In general application code, this form lets JCA pick an appropriate implementation automatically. When pinning a specific provider is mandatory, confirm the provider is registered, use the `getInstance(transformation, provider)` overload, and maintain integration tests for that provider, key, parameters, and token. Avoid hardcoding `SunJCE` merely because the developer workstation has it.
 
-**Ba lớp cần phân biệt:**
+**Three layers to distinguish:**
 
-1. **Build/API:** `javac --release 15` (nếu toolchain đang dùng còn hỗ trợ đích Java 15) giúp kiểm tra API/class file cho đích đó; **không mô phỏng** tập provider, chính sách bảo mật hay thiết bị của JRE đích. Với hệ thống mới, sử dụng JDK còn được hỗ trợ bảo mật.
-2. **Runtime image:** bản JDK ở CI, container và production có thể khác vendor/version, cấu hình `java.security`, module `jlink`, provider hoặc native PKCS#11. Kiểm tra `java -version` và chạy audit trên **chính runtime cuối cùng**.
-3. **Policy và tài nguyên khóa:** key size, key type, FIPS policy, `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, thư viện native, quyền HSM/token hoặc keystore có thể làm thất bại thao tác dù tên thuật toán được đăng ký.
+1. **Build/API:** `javac --release 15` (if the toolchain in use still supports Java 15) checks APIs/class files for that target; it **does not simulate** the target JRE's provider set, security policy, or hardware devices. For new systems, use a JDK still receiving security support.
+2. **Runtime image:** JDK builds in CI, containers, and production may differ in vendor/version, `java.security` configuration, `jlink` modules, providers, or native PKCS#11. Check `java -version` and run audits on **the exact final runtime**.
+3. **Policies and key material:** key sizes, key types, FIPS policies, `jdk.tls.disabledAlgorithms`, `jdk.certpath.disabledAlgorithms`, native libraries, HSM/token permissions, or keystores can cause operations to fail even when the algorithm name is registered.
 
-Các bước nên đưa vào kiểm thử phát hành:
+Steps to include in release verification:
 
-1. Ghi nhận **JDK vendor/version, base image và file cấu hình security** của các môi trường chạy.
-2. Liệt kê chính xác nhu cầu của ứng dụng: engine, algorithm/transformation, key size/curve, tham số, kho khóa và chứng chỉ, thay cho yêu cầu mơ hồ “cần RSA và AES”.
-3. Chạy `CryptoProviderAudit` trên mỗi runtime mục tiêu; lưu provider thực tế và kết quả những thuật toán bắt buộc.
-4. Chạy phép toán thực tế với **key thật hoặc key cùng loại**: AES-GCM round-trip; chữ ký thì sign/verify, keystore thì load/read key; TLS thì handshake với endpoint thử nghiệm.
-5. Nếu dùng HSM/PKCS#11, kiểm tra module `jdk.crypto.cryptoki` khi cần, thư viện native, cấu hình token, cơ chế cryptographic mechanism và quyền truy cập. Có tên `SunPKCS11` không có nghĩa phần cứng sẵn sàng.
-6. Test lại sau khi đổi JDK, nhà cung cấp, container image, chính sách bảo mật hoặc cách sinh/lưu key. Không chỉ kiểm thử trên laptop rồi suy ra production giống hệt.
+1. Record **JDK vendor/version, base image, and security configuration files** for every runtime environment.
+2. List the application's exact requirements: engine, algorithm/transformation, key size/curve, parameters, keystores, and certificates, rather than vague requirements like "needs RSA and AES."
+3. Run `CryptoProviderAudit` on each target runtime; record the actual providers and results for mandatory algorithms.
+4. Run real operations using **real keys or equivalent key types**: AES-GCM round-trips; sign/verify for signatures; load/read keys for keystores; handshake with a test endpoint for TLS.
+5. When using HSM/PKCS#11, verify the `jdk.crypto.cryptoki` module as needed, native libraries, token config, cryptographic mechanisms, and access permissions. Having `SunPKCS11` listed does not mean hardware is ready.
+6. Re-test after changing JDKs, vendors, container images, security policies, or key generation/storage methods. Never test solely on a laptop and assume production matches.
 
-**Đặc biệt với TLS:** có `SSLContext("TLS")` chỉ chứng minh engine được cung cấp. Phiên TLS thực tế còn phụ thuộc protocol/cipher suite được policy cho phép, trust store, certificate chain và bên đối tác. Bài kiểm kê JCA không thay thế handshake test.
+**Specifically for TLS:** having `SSLContext("TLS")` proves only that the engine is provided. Actual TLS sessions also depend on policy-allowed protocols/cipher suites, trust stores, certificate chains, and the remote peer. A JCA inventory does not replace handshake testing.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common errors and troubleshooting
 
-| Lỗi/triệu chứng | Nguyên nhân khả dĩ | Kiểm tra hoặc khắc phục |
+| Error/Symptom | Possible cause | Check or remediation |
 | --- | --- | --- |
-| `NoSuchAlgorithmException` | Không có service/algorithm phù hợp, tên sai, runtime thiếu provider | Xem engine, tên chuẩn, provider đã đăng ký và JDK thực tế. |
-| `NoSuchPaddingException` | Padding/mode của transformation không được hỗ trợ | Kiểm tra đủ `algorithm/mode/padding`, đừng chỉ xét `Cipher.AES`. |
-| `NoSuchProviderException` | Tên provider ép chọn chưa được đăng ký | So sánh `Security.getProviders()` với cấu hình runtime. |
-| `InvalidKeyException` | Key sai thuật toán/kích thước, hoặc key HSM không dùng qua provider này | Thử đúng loại key, provider thực thi và quyền token. |
-| `InvalidAlgorithmParameterException` | IV, tag, curve hoặc PSS parameters không hợp lệ | Đối chiếu bộ tham số cụ thể của provider. |
-| `AEADBadTagException` | Xác thực AEAD thất bại: ciphertext/tag/key/IV không khớp | Kiểm tra đường truyền và quản lý IV/key; **không bỏ qua lỗi**. |
-| `KeyStoreException` hoặc lỗi load | Loại kho khóa, mật khẩu, alias, provider hoặc dữ liệu không phù hợp | Kiểm tra `PKCS12`, dữ liệu và key thật. |
-| `SSLHandshakeException` | Chứng chỉ/trust, TLS version, cipher suite hoặc policy không tương thích | Chẩn đoán handshake và policy TLS riêng. |
+| `NoSuchAlgorithmException` | No matching service/algorithm, typo, runtime missing provider | Check engine, standard name, registered providers, and actual JDK. |
+| `NoSuchPaddingException` | Transformation mode/padding unsupported | Check full `algorithm/mode/padding`, not just `Cipher.AES`. |
+| `NoSuchProviderException` | Explicitly requested provider name is not registered | Compare `Security.getProviders()` with runtime configuration. |
+| `InvalidKeyException` | Wrong key algorithm/size, or HSM key unusable by this provider | Verify key type, executing provider, and token permissions. |
+| `InvalidAlgorithmParameterException` | Invalid IV, tag, curve, or PSS parameters | Cross-check the provider's specific parameter set. |
+| `AEADBadTagException` | AEAD authentication failed: ciphertext/tag/key/IV mismatch | Check transport and IV/key handling; **never ignore the error**. |
+| `KeyStoreException` or load failure | Mismatched keystore type, password, alias, provider, or data | Verify `PKCS12`, data, and real keys. |
+| `SSLHandshakeException` | Incompatible certificate/trust, TLS version, cipher suite, or policy | Diagnose handshake and TLS policies separately. |
 
-**Những nhầm lẫn cần tránh:**
+**Pitfalls to avoid:**
 
-- Coi danh sách từ `Security.getAlgorithms(...)` là bằng chứng mọi phép toán với mọi key đều chạy được.
-- Gọi `Cipher.getInstance("AES")` mà không chỉ rõ mode/padding: default tùy provider và có thể không phù hợp an toàn. Với mã hóa mới, ưu tiên transformation có xác thực như `AES/GCM/NoPadding`.
-- Lấy MD5, SHA-1 làm hash cho chữ ký mới, hoặc DES/3DES/RC4, ECB làm lựa chọn mặc định chỉ vì provider vẫn đăng ký chúng. **Còn tồn tại cho tương thích không đồng nghĩa còn phù hợp để thiết kế mới.**
-- Dùng `java.util.Random` để sinh khóa/IV, dùng IV cố định với GCM, hay bỏ qua kết quả xác thực.
-- Nhầm hỗ trợ của JCA với việc thuật toán/cipher suite được phép trong TLS hoặc quy trình xác minh chứng chỉ PKIX.
-- Khóa cứng tên provider, thứ tự provider hoặc stdout audit của một máy vào logic nghiệp vụ.
-- Đổi JDK hoặc `--release` nhưng bỏ qua test native HSM, permission token, keystore và security policy trên môi trường deploy.
+- Treating `Security.getAlgorithms(...)` output as proof that every operation works with every key.
+- Calling `Cipher.getInstance("AES")` without mode/padding: defaults are provider-dependent and may be insecure. For new encryption, prefer authenticated transformations like `AES/GCM/NoPadding`.
+- Choosing MD5 or SHA-1 for new signature hashes, or DES/3DES/RC4 and ECB as defaults merely because providers still register them. **Remaining present for compatibility does not mean suitable for new designs.**
+- Using `java.util.Random` to generate keys/IVs, reusing static IVs with GCM, or ignoring authentication verification.
+- Confusing JCA support with whether an algorithm/cipher suite is permitted in TLS or PKIX certificate validation.
+- Hardcoding provider names, provider order, or one machine's audit stdout into business logic.
+- Changing JDK or `--release` while skipping tests for native HSMs, token permissions, keystores, and security policies in the deployment environment.
 
-## 8. Tình huống và bài tập áp dụng
+## 8. Scenarios and applied exercises
 
-**Tình huống A — Đổi JDK vendor:** `Security.getProviders()` cho danh sách khác trước, nhưng smoke test AES-GCM vẫn `PASS`. Kết luận hợp lý: tên/thứ tự provider có thay đổi, còn **năng lực cần thiết của ứng dụng** đang hoạt động; vẫn cần test các chức năng khác mà ứng dụng dùng.
+**Scenario A — Changing JDK vendors:** `Security.getProviders()` returns a different list than before, yet the AES-GCM smoke test still prints `PASS`. Reasonable conclusion: provider names/order changed, while **the capability needed by the app** works; still test the remaining features the app uses.
 
-**Tình huống B — “Có AES” nhưng AES-GCM lỗi:** `Security.getProviders("Cipher.AES")` không rỗng, còn `Cipher.getInstance("AES/GCM/NoPadding")` hoặc `init` thất bại. Cần kiểm tra mode/padding, key và policy: đăng ký `Cipher.AES` chỉ là điều kiện ban đầu.
+**Scenario B — "Has AES" yet AES-GCM fails:** `Security.getProviders("Cipher.AES")` is non-empty, yet `Cipher.getInstance("AES/GCM/NoPadding")` or `init` fails. Check mode/padding, keys, and policies: registering `Cipher.AES` is only a starting point.
 
-**Tình huống C — Chuyển private key vào HSM:** code sign/verify chạy với khóa phần mềm nhưng thất bại với khóa token. Kiểm tra provider được chọn **sau khi `initSign`**, khả năng key không xuất được, mechanism và policy HSM; không tìm cách xuất private key nếu policy không cho phép.
+**Scenario C — Moving a private key into an HSM:** sign/verify code works with software keys but fails with token keys. Inspect the provider selected **after `initSign`**, non-exportable key constraints, HSM mechanisms, and policies; never attempt to export private keys if policy forbids it.
 
-Bài tập:
+Exercises:
 
-1. Chạy `CryptoProviderAudit` trên laptop và container đích. Ghi lại provider thực tế của `SHA-256`, `AES/GCM/NoPadding` và giải thích khác biệt.
-2. So sánh `Security.getProviders("Cipher.AES")` với `Cipher.getInstance("AES/GCM/NoPadding")`. Nêu rõ mỗi phép thử xác nhận mức hỗ trợ nào.
-3. Thay một byte ciphertext hoặc IV trong `AesGcmSmokeTest` trước khi giải mã. Xác nhận phép giải mã từ chối dữ liệu bị sửa.
-4. Đề xuất smoke test riêng cho ứng dụng dùng `RSASSA-PSS` hoặc `KeyStore("PKCS12")`: phải có bước nào vượt quá `getInstance`?
+1. Run `CryptoProviderAudit` on a laptop and on the target container. Record the actual providers for `SHA-256` and `AES/GCM/NoPadding` and explain differences.
+2. Compare `Security.getProviders("Cipher.AES")` with `Cipher.getInstance("AES/GCM/NoPadding")`. State which support level each test verifies.
+3. Flip one byte of ciphertext or IV in `AesGcmSmokeTest` before decryption. Confirm that decryption rejects the modified data.
+4. Design a dedicated smoke test for an app using `RSASSA-PSS` or `KeyStore("PKCS12")`: which steps must go beyond `getInstance`?
 
-**Tự đánh giá hoàn thành:** có thể xác định provider đã đăng ký, đặt đúng tên engine/algorithm/transformation, xác minh cả `init` và phép toán, và xây dựng kiểm thử tương thích cho runtime/build đang triển khai.
+**Completion self-check:** you can identify registered providers, specify accurate engine/algorithm/transformation names, verify both `init` and actual operations, and build compatibility tests for the deployed runtime/build.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html) — kiến trúc provider và chọn implementation.
-- [JDK Providers Documentation](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html) — ví dụ provider và thuật toán trên bản JDK đã được tài liệu hóa.
-- [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html) — tên chuẩn service, thuật toán và transformation.
-- [Security API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Security.html) và [Cipher API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html) — `getProviders`, `getAlgorithms`, `getInstance`, `init`, `doFinal`.
-- [PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/25/security/pkcs11-reference-guide1.html) — cấu hình PKCS#11 và điều kiện sử dụng HSM.
+- [JCA Reference Guide](https://docs.oracle.com/en/java/javase/25/security/java-cryptography-architecture-jca-reference-guide.html) — provider architecture and implementation selection.
+- [JDK Providers Documentation](https://docs.oracle.com/en/java/javase/25/security/oracle-providers.html) — documented providers and algorithms in JDK releases.
+- [Java Security Standard Algorithm Names](https://docs.oracle.com/en/java/javase/25/docs/specs/security/standard-names.html) — standard service, algorithm, and transformation names.
+- [Security API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Security.html) and [Cipher API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/javax/crypto/Cipher.html) — `getProviders`, `getAlgorithms`, `getInstance`, `init`, `doFinal`.
+- [PKCS#11 Reference Guide](https://docs.oracle.com/en/java/javase/25/security/pkcs11-reference-guide1.html) — PKCS#11 configuration and HSM usage conditions.
 
-Tài liệu trên mô tả cơ chế API và hành vi đang áp dụng; khi đưa ứng dụng vào hoạt động, phải kết hợp tài liệu của **JDK/provider đang chạy** với phép thử thực tế.
+The references above describe API mechanisms and current behavior; before shipping to production, combine the documentation for your **running JDK/provider** with real-world tests.

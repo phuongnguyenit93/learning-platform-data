@@ -1,26 +1,26 @@
-# JAXP và cấu hình XML chặt chẽ cho dữ liệu không đáng tin cậy
+# JAXP and Hardened XML Configuration for Untrusted Data
 
-XML không tự động an toàn chỉ vì được phân tích bằng thư viện chuẩn Java. XML có thể khai báo external entity, external DTD, XInclude, schema import/include hoặc stylesheet bên ngoài. Nếu parser tự tải và xử lý các tham chiếu đó, dữ liệu đầu vào có thể khiến ứng dụng đọc file cục bộ, truy cập dịch vụ nội bộ, gửi request ra ngoài hoặc tiêu thụ CPU/bộ nhớ quá mức.
+XML is not automatically safe merely because it is parsed with Java's standard library. XML can declare external entities, external DTDs, XInclude, schema imports/includes, or external stylesheets. If a parser automatically fetches and processes those references, input data can cause an application to read local files, reach internal services, send outbound requests, or consume excessive CPU/memory.
 
-JAXP (Java API for XML Processing) cung cấp các factory và processor để cấu hình việc phân tích, xác thực và biến đổi XML. Khi nhận XML/XSD/XSL từ người dùng, dịch vụ mạng, message queue hoặc file không tin cậy, hãy chủ động bật `XMLConstants.FEATURE_SECURE_PROCESSING`, khóa quyền truy cập tài nguyên bên ngoài bằng các `ACCESS_EXTERNAL_*` property, tắt DTD/entity nếu nghiệp vụ không cần, và kiểm tra provider thực sự áp dụng cấu hình.
+JAXP (Java API for XML Processing) provides factories and processors to configure XML parsing, validation, and transformation. When accepting XML/XSD/XSL from users, network services, message queues, or untrusted files, explicitly enable `XMLConstants.FEATURE_SECURE_PROCESSING`, lock down external resource access using the `ACCESS_EXTERNAL_*` properties, disable DTDs/entities when business logic does not require them, and verify that the active provider enforces the settings.
 
-Bài viết dùng API chuẩn theo tài liệu Java SE 27. Các API JAXP trong `java.xml` là API ổn định; không cần preview flag hay thư viện parser bên ngoài để cấu hình bảo mật cơ bản.
+This guide uses standard APIs documented for Java SE 27. JAXP APIs in `java.xml` are stable; basic security hardening requires neither preview flags nor third-party parser libraries.
 
-## 1. Những rủi ro khi xử lý XML không tin cậy
+## 1. Risks When Processing Untrusted XML
 
-Các cấu trúc XML hợp lệ có thể tạo ra hành vi nguy hiểm nếu parser được phép tự giải quyết tham chiếu bên ngoài:
+Valid XML constructs can produce dangerous behavior if a parser is allowed to resolve external references automatically:
 
-| Rủi ro | Cấu trúc XML | Hậu quả có thể xảy ra |
+| Risk | XML Construct | Potential Consequence |
 | --- | --- | --- |
-| XXE (XML External Entity) | External general entity trỏ đến `file:`, `http:` hoặc URI khác | Đọc file của tiến trình, truy cập mạng nội bộ, làm lộ dữ liệu trong nội dung parse |
-| External parameter entity | Entity tham số bên ngoài trong DTD | Nạp DTD từ xa hoặc xâu chuỗi nhiều tham chiếu bên ngoài |
-| External DTD | `DOCTYPE ... SYSTEM "..."` | Parser tải DTD từ file hoặc mạng trước/khi phân tích nội dung |
-| Billion Laughs / entity expansion | Entity nội bộ lồng nhau, mỗi entity mở rộng thành nhiều entity khác | Tốn CPU/bộ nhớ, có thể gây từ chối dịch vụ |
-| XInclude | Phần tử `xi:include` | Đọc và ghép tài nguyên bên ngoài vào XML infoset |
-| External XML Schema | `schemaLocation`, `xs:include`, `xs:import` | Tải schema từ URI do tài liệu hoặc schema khác chỉ định |
-| External XSLT | `xsl:include`, `xsl:import`, `document()` hoặc `xml-stylesheet` | Đọc stylesheet/tài liệu bên ngoài trong quá trình transform |
+| XXE (XML External Entity) | External general entity pointing to `file:`, `http:`, or another URI | Reads process-accessible files, reaches internal networks, leaks data into parsed content |
+| External parameter entity | Parameter entity inside a DTD referencing an external resource | Fetches remote DTDs or chains multiple external references |
+| External DTD | `DOCTYPE ... SYSTEM "..."` | Parser fetches a DTD from disk or network before/during content parsing |
+| Billion Laughs / entity expansion | Nested internal entities, each expanding into multiple others | Exhausts CPU/memory, potentially causing denial of service |
+| XInclude | `xi:include` element | Reads and merges external resources into the XML infoset |
+| External XML Schema | `schemaLocation`, `xs:include`, `xs:import` | Downloads schemas from URIs specified by the document or another schema |
+| External XSLT | `xsl:include`, `xsl:import`, `document()`, or `xml-stylesheet` | Reads external stylesheets/documents during transformation |
 
-Ví dụ XXE tối giản:
+Minimal XXE example:
 
 ```xml
 <?xml version="1.0"?>
@@ -32,37 +32,37 @@ Ví dụ XXE tối giản:
 </account>
 ```
 
-Nếu parser giải quyết `secret`, nội dung file có thể được chèn vào cây DOM, văn bản SAX hoặc dữ liệu ứng dụng. Một kiểu payload khác trỏ đến URL nội bộ có thể khiến máy chủ thực hiện request thay cho người gửi. Không cần có code Java gọi `Files.readString()` hoặc `HttpClient` thì các truy cập này vẫn có thể xảy ra: chính XML processor có thể thực hiện chúng.
+If the parser resolves `secret`, the file's contents can be injected into the DOM tree, SAX text, or application data. Another payload pointing to an internal URL can make the server issue requests on the sender's behalf. Java code does not need to call `Files.readString()` or `HttpClient` for these accesses to occur: the XML processor itself can perform them.
 
-## 2. Các lớp bảo vệ của JAXP
+## 2. JAXP Defense Layers
 
-Không có một cờ đơn lẻ phù hợp cho mọi API JAXP. Hãy kết hợp các lớp bảo vệ theo loại processor:
+No single flag fits every JAXP API. Combine defense layers according to processor type:
 
-| Cơ chế | Mục đích | Phạm vi |
+| Mechanism | Purpose | Scope |
 | --- | --- | --- |
-| `XMLConstants.FEATURE_SECURE_PROCESSING` (FSP) | Yêu cầu processor áp dụng các giới hạn và biện pháp xử lý an toàn | DOM, SAX, Schema validation, XSLT, XPath; StAX không hỗ trợ FSP |
-| `XMLConstants.ACCESS_EXTERNAL_DTD` | Giới hạn protocol được phép dùng cho external DTD và external entity | DOM, SAX, StAX, Schema, XSLT và các processor liên quan |
-| `XMLConstants.ACCESS_EXTERNAL_SCHEMA` | Giới hạn external schema từ `schemaLocation`, `import`, `include` | DOM/validation và `SchemaFactory`/`Validator` |
-| `XMLConstants.ACCESS_EXTERNAL_STYLESHEET` | Giới hạn stylesheet PI, XSLT import/include và `document()` | `TransformerFactory`/XSLT |
-| SAX entity features | Tắt external general entity, external parameter entity và external DTD loading | SAX và DOM parser dựa trên SAX feature của provider |
-| DTD support | Tắt hoặc từ chối toàn bộ DTD | JDK-specific property hoặc cấu hình riêng DOM/SAX/StAX |
-| Resolver/catalog | Chỉ ánh xạ URI đã biết sang tài nguyên cục bộ được cho phép | SAX, DOM, StAX, Schema và XSLT |
+| `XMLConstants.FEATURE_SECURE_PROCESSING` (FSP) | Instructs processor to enforce limits and secure-processing controls | DOM, SAX, Schema validation, XSLT, XPath; StAX does not support FSP |
+| `XMLConstants.ACCESS_EXTERNAL_DTD` | Restricts protocols allowed for external DTDs and external entities | DOM, SAX, StAX, Schema, XSLT, and related processors |
+| `XMLConstants.ACCESS_EXTERNAL_SCHEMA` | Restricts external schemas from `schemaLocation`, `import`, `include` | DOM/validation and `SchemaFactory`/`Validator` |
+| `XMLConstants.ACCESS_EXTERNAL_STYLESHEET` | Restricts stylesheet PIs, XSLT import/include, and `document()` | `TransformerFactory`/XSLT |
+| SAX entity features | Disables external general entities, external parameter entities, and external DTD loading | SAX and DOM parsers backed by provider SAX features |
+| DTD support | Disables or rejects DTDs entirely | JDK-specific property or per-parser DOM/SAX/StAX settings |
+| Resolver / catalog | Maps only known URIs to permitted local resources | SAX, DOM, StAX, Schema, and XSLT |
 
-### Bật FSP tường minh
+### Enabling FSP Explicitly
 
-FSP được biểu diễn bằng:
+FSP is represented by:
 
 ```java
 XMLConstants.FEATURE_SECURE_PROCESSING
 ```
 
-Trên JDK, FSP đã bật mặc định cho DOM, SAX, validation và transformation factory. Tuy nhiên, **FSP bật mặc định không đồng nghĩa external connection đã bị khóa**. JDK 27 giữ giá trị mặc định của external access properties là `all` nếu ứng dụng không thiết lập hạn chế. Hãy gọi `setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)` trực tiếp trên factory để yêu cầu chính sách bảo mật tường minh, sau đó đặt các external access properties cần thiết.
+On the JDK, FSP is enabled by default for DOM, SAX, validation, and transformation factories. However, **FSP enabled by default does not mean external connections are blocked**. JDK 27 keeps the default value of external access properties as `all` unless the application configures restrictions. Call `setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)` directly on the factory to demand an explicit secure-processing policy, then configure the necessary external access properties.
 
-StAX (`XMLInputFactory`) không hỗ trợ FSP. Với StAX, phải tắt DTD/external entities và đặt external access property trực tiếp.
+StAX (`XMLInputFactory`) does not support FSP. For StAX, disable DTDs/external entities and set external access properties directly.
 
-### Khóa external access bằng chuỗi rỗng
+### Blocking External Access with Empty Strings
 
-Các property chuẩn:
+Standard properties:
 
 ```java
 XMLConstants.ACCESS_EXTERNAL_DTD
@@ -70,21 +70,21 @@ XMLConstants.ACCESS_EXTERNAL_SCHEMA
 XMLConstants.ACCESS_EXTERNAL_STYLESHEET
 ```
 
-Giá trị là danh sách protocol phân tách bằng dấu phẩy. Các ví dụ:
+Values are comma-separated protocol lists. Examples:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `""` | Không cho phép protocol bên ngoài nào |
-| `"file"` | Chỉ cho phép protocol `file` |
-| `"file, jar:file"` | Chỉ cho phép file và JAR chứa file |
-| `"http, https"` | Cho phép HTTP và HTTPS |
-| `"all"` | Cho phép mọi protocol; không phù hợp với XML không tin cậy |
+| `""` | Allows no external protocols |
+| `"file"` | Allows only the `file` protocol |
+| `"file, jar:file"` | Allows files and files inside JARs |
+| `"http, https"` | Allows HTTP and HTTPS |
+| `"all"` | Allows all protocols; unsuitable for untrusted XML |
 
-Với XML đầu vào không tin cậy, chính sách mặc định an toàn là chuỗi rỗng cho cả ba property. Nếu nghiệp vụ cần schema hoặc stylesheet, hãy đưa tài nguyên tin cậy vào kho cục bộ và dùng catalog/resolver allowlist thay vì mở rộng quyền truy cập cho mọi URI trong XML.
+For untrusted XML input, the safe default policy is an empty string for all three properties. If business logic requires schemas or stylesheets, place trusted resources in local storage and use a catalog/resolver allow-list rather than opening access to arbitrary URIs inside XML.
 
-## 3. Cấu hình DOM an toàn
+## 3. Hardening DOM
 
-DOM dùng `DocumentBuilderFactory` để tạo `DocumentBuilder`. Trên JDK 27, `newDefaultNSInstance()` tạo provider mặc định tích hợp của JDK và bật namespace awareness. Ví dụ dưới đây khóa DTD hoàn toàn, tắt các loại external entity, tắt XInclude và chặn external DTD/schema.
+DOM uses `DocumentBuilderFactory` to create `DocumentBuilder`. On JDK 27, `newDefaultNSInstance()` returns the JDK's built-in default provider with namespace awareness enabled. The example below blocks DTDs completely, disables external entities, disables XInclude, and blocks external DTDs/schemas.
 
 ```java
 import javax.xml.XMLConstants;
@@ -123,22 +123,22 @@ public final class SecureDom {
 }
 ```
 
-Các cài đặt có ý nghĩa khác nhau:
+Each setting has a distinct role:
 
-- `DISALLOW_DOCTYPE=true` từ chối tài liệu có `DOCTYPE`, kể cả DTD nội bộ. Đây là lựa chọn chặt nhất nếu định dạng ứng dụng không cần DTD.
-- `EXTERNAL_GENERAL_ENTITIES=false` ngăn resolve external general entities.
-- `EXTERNAL_PARAMETER_ENTITIES=false` ngăn resolve external parameter entities trong DTD.
-- `LOAD_EXTERNAL_DTD=false` ngăn parser tải external DTD.
-- `ACCESS_EXTERNAL_DTD=""` chặn các protocol bên ngoài cho DTD và entity references.
-- `ACCESS_EXTERNAL_SCHEMA=""` chặn schema được tham chiếu từ XML.
-- `setXIncludeAware(false)` ngăn parser tự ghép tài nguyên XInclude.
-- `setExpandEntityReferences(false)` ảnh hưởng cách biểu diễn entity reference trong DOM; nó chỉ là thiết lập bổ sung, không thay thế việc tắt DTD và external access.
+- `DISALLOW_DOCTYPE=true` rejects documents containing `DOCTYPE`, including internal DTDs. This is the strictest choice when the format needs no DTD.
+- `EXTERNAL_GENERAL_ENTITIES=false` prevents resolving external general entities.
+- `EXTERNAL_PARAMETER_ENTITIES=false` prevents resolving external parameter entities inside DTDs.
+- `LOAD_EXTERNAL_DTD=false` prevents the parser from loading external DTDs.
+- `ACCESS_EXTERNAL_DTD=""` blocks external protocols for DTDs and entity references.
+- `ACCESS_EXTERNAL_SCHEMA=""` blocks schemas referenced from XML.
+- `setXIncludeAware(false)` prevents merging XInclude resources.
+- `setExpandEntityReferences(false)` affects how entity references appear in the DOM; it is supplementary only and does not replace disabling DTDs and external access.
 
-Nếu ứng dụng cần DTD nội bộ đã được kiểm soát, không thể dùng `DISALLOW_DOCTYPE=true` vì nó từ chối cả DTD nội bộ. Trong trường hợp đó, bỏ tính năng disallow DOCTYPE nhưng vẫn tắt external general/parameter entities, external DTD loading và đặt `ACCESS_EXTERNAL_DTD=""`; đồng thời giữ FSP và giới hạn xử lý entity. Chỉ cho phép DTD nội bộ khi định dạng và nghiệp vụ thực sự yêu cầu.
+If the application requires a controlled internal DTD, `DISALLOW_DOCTYPE=true` cannot be used since it rejects internal DTDs too. In that case, omit the disallow-DOCTYPE feature while still disabling external general/parameter entities, external DTD loading, and setting `ACCESS_EXTERNAL_DTD=""`, while retaining FSP and entity processing limits. Permit internal DTDs only when the format and business logic genuinely require them.
 
-### Phân tích XML từ `String` hoặc `InputStream`
+### Parsing XML from `String` or `InputStream`
 
-Không truyền URL do người dùng cung cấp trực tiếp vào `DocumentBuilder.parse(String)`, vì overload đó coi chuỗi là URI để parser mở tài nguyên. Với XML đã nhận từ request body, dùng `InputStream`/`InputSource` do ứng dụng kiểm soát:
+Do not pass user-supplied strings directly to `DocumentBuilder.parse(String)`, because that overload treats the string as a URI for the parser to open. For XML received from a request body, use an application-controlled `InputStream`/`InputSource`:
 
 ```java
 import java.io.StringReader;
@@ -151,9 +151,9 @@ DocumentBuilder builder = SecureDom.newBuilder();
 Document document = builder.parse(new InputSource(new StringReader(xml)));
 ```
 
-## 4. Cấu hình SAX an toàn
+## 4. Hardening SAX
 
-SAX dùng `SAXParserFactory` và `SAXParser`/`XMLReader`. Cần cấu hình factory trước khi tạo parser, sau đó đặt external access property trên parser và resolver từ chối tham chiếu không được cho phép.
+SAX uses `SAXParserFactory` and `SAXParser`/`XMLReader`. Configure the factory before creating the parser, then set the external access property on the parser and install a resolver rejecting unauthorized references.
 
 ```java
 import javax.xml.XMLConstants;
@@ -195,13 +195,13 @@ public final class SecureSax {
 }
 ```
 
-`EntityResolver` ở đây là lớp phòng vệ bổ sung. Nó từ chối mọi external resolution nếu parser đi đến bước resolve. Không dùng resolver trả về `null` với ý định “từ chối”: trong SAX, `null` thường yêu cầu parser tiếp tục cơ chế resolve mặc định. Nếu cần cho phép một số DTD tin cậy, resolver phải ánh xạ chính xác URI trong allowlist sang resource cục bộ; mọi URI khác phải bị từ chối.
+`EntityResolver` acts as an additional defense layer here. It rejects any external resolution if the parser reaches that step. Do not write a resolver that returns `null` expecting to "reject": in SAX, `null` instructs the parser to proceed with default resolution. If specific trusted DTDs are required, the resolver must map only exact allow-listed URIs to local resources and reject everything else.
 
-`SAXParser.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "")` đặt giới hạn external DTD trên parser được tạo. Nếu chỉ cấu hình một factory rồi tạo parser khác ở nơi khác, cấu hình của parser đó có thể khác; hãy đóng gói việc tạo parser trong một factory/helper duy nhất và kiểm tra mọi điểm khởi tạo.
+`SAXParser.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "")` applies the external DTD restriction to the created parser. Configuring one factory while instantiating parsers elsewhere may miss protections; centralize parser creation in a single factory/helper and audit all creation sites.
 
-## 5. Cấu hình StAX an toàn
+## 5. Hardening StAX
 
-StAX dùng `XMLInputFactory` để tạo `XMLStreamReader` hoặc `XMLEventReader`. StAX không hỗ trợ `FEATURE_SECURE_PROCESSING`; không gọi `setProperty` với URI FSP và không giả định FSP đã bảo vệ StAX vì các parser khác đang dùng FSP.
+StAX uses `XMLInputFactory` to create `XMLStreamReader` or `XMLEventReader`. StAX does not support `FEATURE_SECURE_PROCESSING`; do not call `setProperty` with the FSP URI, and do not assume FSP protects StAX simply because other parsers use FSP.
 
 ```java
 import javax.xml.XMLConstants;
@@ -233,18 +233,18 @@ public final class SecureStax {
 }
 ```
 
-Các property quan trọng:
+Key properties:
 
-- `SUPPORT_DTD=false`: yêu cầu StAX không xử lý DTD.
-- `IS_SUPPORTING_EXTERNAL_ENTITIES=false`: tắt resolve external parsed entities.
-- `ACCESS_EXTERNAL_DTD=""`: chặn protocol external DTD/entity ở tầng JAXP.
-- `XMLResolver`: từ chối tham chiếu ngoài nếu processor yêu cầu resolver.
+- `SUPPORT_DTD=false`: instructs StAX not to process DTDs.
+- `IS_SUPPORTING_EXTERNAL_ENTITIES=false`: disables resolution of external parsed entities.
+- `ACCESS_EXTERNAL_DTD=""`: blocks external DTD/entity protocols at the JAXP layer.
+- `XMLResolver`: rejects external references if the processor invokes the resolver.
 
-Tài liệu Java SE yêu cầu các StAX implementation hỗ trợ `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES` và `ACCESS_EXTERNAL_DTD` theo hợp đồng JAXP tương ứng. Tuy nhiên, property không được hỗ trợ hoặc không nhận giá trị yêu cầu sẽ gây `IllegalArgumentException`. Không bắt exception đó rồi tiếp tục parse bằng cấu hình yếu hơn.
+Java SE documentation requires StAX implementations to support `SUPPORT_DTD`, `IS_SUPPORTING_EXTERNAL_ENTITIES`, and `ACCESS_EXTERNAL_DTD` per their JAXP contracts. Nevertheless, unsupported properties or rejected values throw `IllegalArgumentException`. Never catch that exception and continue parsing with a weaker configuration.
 
-## 6. Cấu hình XML Schema và Validator
+## 6. Hardening XML Schema and Validator
 
-External schema có thể được nạp từ `xsi:schemaLocation`, `xs:include` hoặc `xs:import`. Nếu ứng dụng chỉ dùng schema đã đóng gói cùng ứng dụng, hãy chặn mọi external DTD/schema trong cả giai đoạn compile schema lẫn validation instance document.
+External schemas can be loaded via `xsi:schemaLocation`, `xs:include`, or `xs:import`. If the application uses only schemas packaged alongside it, block all external DTDs/schemas during both schema compilation and instance validation.
 
 ```java
 import javax.xml.XMLConstants;
@@ -280,13 +280,13 @@ public final class SecureSchema {
 }
 ```
 
-Thiết lập trên `SchemaFactory` bảo vệ lúc đọc XSD, bao gồm các import/include. Thiết lập trên `Validator` bảo vệ lúc kiểm tra XML instance, nơi tài liệu có thể khai báo schema location. Nếu dùng `LSResourceResolver`, hãy giới hạn resolver theo danh sách schema tin cậy. Một resolver trả về `LSInput` khác `null` có thể tự cung cấp nội dung và bỏ qua external access restriction; resolver phải thực hiện allowlist riêng.
+Configuring `SchemaFactory` protects XSD compilation, including imports/includes. Configuring `Validator` protects instance validation, where input documents may declare schema locations. If using `LSResourceResolver`, restrict it to trusted schemas. A resolver returning a non-`null` `LSInput` supplies content directly and bypasses external access restrictions; the resolver must enforce its own allow-list.
 
-Nếu cần dùng schema cục bộ, không mở `ACCESS_EXTERNAL_SCHEMA` thành `"file"` cho mọi file trên máy. Dùng catalog hoặc resolver chỉ ánh xạ URI đã biết đến resource được đóng gói; việc cho phép protocol `file` rộng có thể biến một URI do người dùng điều khiển thành đường dẫn file tùy ý.
+When local schemas are required, do not open `ACCESS_EXTERNAL_SCHEMA` to `"file"` for arbitrary disk access. Use a catalog or resolver mapping only known URIs to packaged resources; allowing `"file"` broadly can turn a user-controlled URI into an arbitrary file read.
 
-## 7. Cấu hình XSLT và TransformerFactory
+## 7. Hardening XSLT and TransformerFactory
 
-Stylesheet XSLT có thể tải tài nguyên qua `xsl:include`, `xsl:import`, processing instruction `xml-stylesheet` hoặc hàm `document()`. `TransformerFactory` là composite processor và có thể tạo parser nội bộ để đọc XML/XSL. Bật FSP trên factory và chặn cả external DTD lẫn stylesheet:
+XSLT stylesheets can load resources via `xsl:include`, `xsl:import`, the `xml-stylesheet` processing instruction, or the `document()` function. `TransformerFactory` is a composite processor and may spin up internal parsers for XML/XSL. Enable FSP on the factory and block both external DTDs and stylesheets:
 
 ```java
 import javax.xml.XMLConstants;
@@ -310,64 +310,64 @@ public final class SecureXslt {
 }
 ```
 
-Nếu dùng stylesheet tin cậy, có thể cấu hình resolver allowlist để ánh xạ import/include sang resource cục bộ. Không trả về `null` nếu mục đích là từ chối; `null` yêu cầu transformer thử cơ chế resolution mặc định. Giữ `ACCESS_EXTERNAL_STYLESHEET=""` để ngăn provider tự mở protocol ngoài danh sách cho phép.
+If trusted stylesheets are needed, configure an allow-listing resolver mapping imports/includes to local resources. Never return `null` to reject; `null` instructs the transformer to fall back to default resolution. Keep `ACCESS_EXTERNAL_STYLESHEET=""` to prevent providers from opening non-approved protocols.
 
-Không bật `jdk.xml.enableExtensionFunctions=true` cho stylesheet không tin cậy. Extension function có thể gọi code Java hoặc code bên thứ ba; nếu thật sự cần, chỉ cho phép stylesheet tin cậy và đánh giá riêng các hàm được cung cấp.
+Never enable `jdk.xml.enableExtensionFunctions=true` for untrusted stylesheets. Extension functions can invoke Java or third-party code; if genuinely required, allow them only for trusted stylesheets and review exposed functions individually.
 
-## 8. Bảng cấu hình theo API
+## 8. Configuration Matrix by API
 
-Không áp dụng một mẫu `setFeature` giống nhau cho mọi factory. Hãy cấu hình đúng API đang dùng:
+Do not apply an identical `setFeature` pattern blindly across every factory. Configure each API properly:
 
-| API | FSP | External DTD/entity | External schema | External stylesheet |
+| API | FSP | External DTD / Entity | External Schema | External Stylesheet |
 | --- | --- | --- | --- | --- |
-| DOM `DocumentBuilderFactory` | `setFeature(FSP, true)` | `ACCESS_EXTERNAL_DTD=""`; tắt DOCTYPE/general/parameter/external DTD | `ACCESS_EXTERNAL_SCHEMA=""` | Không áp dụng trực tiếp |
-| SAX `SAXParserFactory`/`SAXParser` | `setFeature(FSP, true)` | Tắt DOCTYPE/general/parameter/external DTD; parser property `ACCESS_EXTERNAL_DTD=""` | Khi validation qua schema, cấu hình `SchemaFactory`/`Validator` | Không áp dụng trực tiếp |
-| StAX `XMLInputFactory` | Không hỗ trợ FSP | `SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, `ACCESS_EXTERNAL_DTD=""` | Không có property schema riêng trong XMLInputFactory | Không áp dụng trực tiếp |
-| `SchemaFactory`/`Validator` | `setFeature(FSP, true)` trên factory | `ACCESS_EXTERNAL_DTD=""` | `ACCESS_EXTERNAL_SCHEMA=""` | Không áp dụng trực tiếp |
-| `TransformerFactory` | `setFeature(FSP, true)` | `ACCESS_EXTERNAL_DTD=""` | Không áp dụng trực tiếp | `ACCESS_EXTERNAL_STYLESHEET=""` |
-| `XPathFactory` | `setFeature(FSP, true)` | Tùy parser nội bộ và nguồn đầu vào; giữ FSP, EAP và resolver chặt | Tùy processor nguồn | Tùy expression và extension functions |
+| DOM `DocumentBuilderFactory` | `setFeature(FSP, true)` | `ACCESS_EXTERNAL_DTD=""`; disable DOCTYPE/general/parameter/external DTD | `ACCESS_EXTERNAL_SCHEMA=""` | Not directly applicable |
+| SAX `SAXParserFactory`/`SAXParser` | `setFeature(FSP, true)` | Disable DOCTYPE/general/parameter/external DTD; parser property `ACCESS_EXTERNAL_DTD=""` | When validating against schema, configure `SchemaFactory`/`Validator` | Not directly applicable |
+| StAX `XMLInputFactory` | FSP unsupported | `SUPPORT_DTD=false`, `IS_SUPPORTING_EXTERNAL_ENTITIES=false`, `ACCESS_EXTERNAL_DTD=""` | No dedicated schema property on `XMLInputFactory` | Not directly applicable |
+| `SchemaFactory`/`Validator` | `setFeature(FSP, true)` on factory | `ACCESS_EXTERNAL_DTD=""` | `ACCESS_EXTERNAL_SCHEMA=""` | Not directly applicable |
+| `TransformerFactory` | `setFeature(FSP, true)` | `ACCESS_EXTERNAL_DTD=""` | Not directly applicable | `ACCESS_EXTERNAL_STYLESHEET=""` |
+| `XPathFactory` | `setFeature(FSP, true)` | Depends on internal parser and input source; keep FSP, EAP, and resolver strict | Depends on source processor | Depends on expressions and extension functions |
 
-Các cấu hình phải được đặt trước khi tạo processor (ví dụ `DocumentBuilder`, `SAXParser`, `Validator`, `Transformer`) để factory truyền chính sách xuống processor. Nếu có nhiều đường code tạo parser, hãy chuẩn hóa qua helper/factory dùng chung.
+Configuration must happen before instantiating the processor (`DocumentBuilder`, `SAXParser`, `Validator`, `Transformer`) so the factory propagates policies down. Where multiple code paths instantiate parsers, standardize them behind shared helpers/factories.
 
-## 9. Provider JAXP và khác biệt implementation
+## 9. JAXP Providers and Implementation Differences
 
-JAXP được thiết kế để hỗ trợ nhiều provider. `newInstance()` hoặc `newFactory()` thường dùng JAXP lookup mechanism, có thể chịu ảnh hưởng của system property, `jaxp.properties`, service provider và class loader. Điều đó giúp thay provider nhưng cũng có nghĩa cấu hình bảo mật phụ thuộc implementation thực tế.
+JAXP is designed for pluggable providers. `newInstance()` or `newFactory()` uses the JAXP lookup mechanism, which can be influenced by system properties, `jaxp.properties`, service providers, and class loaders. That flexibility means security behavior depends on the actual runtime implementation.
 
-| Cách tạo factory | Hành vi |
+| Factory Creation Method | Behavior |
 | --- | --- |
-| `DocumentBuilderFactory.newInstance()` | Dùng JAXP lookup mechanism để tìm provider |
-| `DocumentBuilderFactory.newDefaultInstance()` | Dùng implementation mặc định tích hợp của JDK |
-| `DocumentBuilderFactory.newDefaultNSInstance()` | Dùng implementation mặc định tích hợp của JDK và bật namespace awareness |
-| `SAXParserFactory.newInstance()` | Dùng JAXP lookup mechanism |
-| `SAXParserFactory.newDefaultNSInstance()` | Dùng implementation mặc định tích hợp của JDK, bật namespace awareness |
-| `XMLInputFactory.newFactory()` / `newInstance()` | Dùng JAXP lookup mechanism |
-| `XMLInputFactory.newDefaultFactory()` | Dùng implementation mặc định tích hợp của JDK |
-| `SchemaFactory.newDefaultInstance()` | Dùng implementation mặc định tích hợp của JDK cho W3C XML Schema 1.0 |
-| `TransformerFactory.newDefaultInstance()` | Dùng implementation mặc định tích hợp của JDK |
+| `DocumentBuilderFactory.newInstance()` | Uses the JAXP lookup mechanism to locate a provider |
+| `DocumentBuilderFactory.newDefaultInstance()` | Uses the JDK's built-in default implementation |
+| `DocumentBuilderFactory.newDefaultNSInstance()` | Uses the JDK's built-in default implementation with namespace awareness enabled |
+| `SAXParserFactory.newInstance()` | Uses the JAXP lookup mechanism |
+| `SAXParserFactory.newDefaultNSInstance()` | Uses the JDK's built-in default implementation with namespace awareness enabled |
+| `XMLInputFactory.newFactory()` / `newInstance()` | Uses the JAXP lookup mechanism |
+| `XMLInputFactory.newDefaultFactory()` | Uses the JDK's built-in default implementation |
+| `SchemaFactory.newDefaultInstance()` | Uses the JDK's built-in default implementation for W3C XML Schema 1.0 |
+| `TransformerFactory.newDefaultInstance()` | Uses the JDK's built-in default implementation |
 
-Với service xử lý XML không tin cậy, dùng `newDefaultInstance()`/`newDefaultNSInstance()`/`newDefaultFactory()` khi phù hợp giúp giảm sự thay đổi provider ngoài dự kiến. Nếu kiến trúc yêu cầu third-party provider, hãy:
+For services parsing untrusted XML, using `newDefaultInstance()`/`newDefaultNSInstance()`/`newDefaultFactory()` where appropriate avoids unexpected provider substitution. If architecture requires a third-party provider:
 
-1. Chỉ định provider và phiên bản một cách có kiểm soát.
-2. Áp dụng đầy đủ feature/property mà provider đó hỗ trợ.
-3. Kiểm tra giá trị sau khi set bằng `getFeature`, `getAttribute`, `getProperty` hoặc `isPropertySupported` khi API có cung cấp.
-4. Chạy test bảo mật với chính provider và phiên bản được triển khai.
-5. Từ chối khởi động hoặc từ chối xử lý XML nếu cấu hình bắt buộc không được chấp nhận.
+1. Specify the provider and version under strict control.
+2. Apply all security features and properties supported by that provider.
+3. Read back values after setting via `getFeature`, `getAttribute`, `getProperty`, or `isPropertySupported` where exposed.
+4. Run security tests against the exact deployed provider and version.
+5. Fail startup or reject XML processing if mandatory settings are rejected.
 
-Không bắt rồi bỏ qua `ParserConfigurationException`, `SAXNotRecognizedException`, `SAXNotSupportedException`, `IllegalArgumentException` hoặc `TransformerConfigurationException` trong quá trình cấu hình bảo mật. Một property không được provider nhận biết có nghĩa là ứng dụng chưa chứng minh được parser đang bị khóa theo yêu cầu.
+Never catch and ignore `ParserConfigurationException`, `SAXNotRecognizedException`, `SAXNotSupportedException`, `IllegalArgumentException`, or `TransformerConfigurationException` during security setup. An unrecognized property means the application has failed to prove the parser is locked down as required.
 
-JDK 27 còn có property `jdk.xml.overrideDefaultParser`. Mặc định `false`, JDK dùng parser mặc định tích hợp cho các parser nội bộ của Transformer, Validator và XPath, kể cả khi có parser bên thứ ba trên classpath. Chỉ đặt property này thành `true` khi chủ động muốn third-party parser thay thế parser mặc định và đã xác minh cấu hình bảo mật của nó.
+JDK 27 also includes `jdk.xml.overrideDefaultParser`. Defaulting to `false`, the JDK uses its built-in default parser for internal parsers inside Transformer, Validator, and XPath even if a third-party parser sits on the classpath. Set this property to `true` only when intentionally substituting a third-party parser whose security configuration has been verified.
 
-## 10. Cấu hình tập trung bằng JAXP configuration file
+## 10. Centralized Configuration via a JAXP Configuration File
 
-JAXP cho phép thiết lập property tại factory, qua system property hoặc file cấu hình. Thứ tự ưu tiên từ cao xuống thấp là:
+JAXP accepts settings on factories, via system properties, or via configuration files. Precedence from highest to lowest is:
 
-1. API của factory/processor.
+1. Factory/processor APIs.
 2. System properties.
-3. JAXP configuration file do ứng dụng chỉ định.
-4. File mặc định `<java.home>/conf/jaxp.properties`.
-5. Giá trị mặc định của implementation.
+3. Application-specified JAXP configuration file.
+4. Default file `<java.home>/conf/jaxp.properties`.
+5. Implementation defaults.
 
-Ví dụ file `jaxp-strict.properties` cho ứng dụng không cần DTD hay tài nguyên ngoài:
+Example `jaxp-strict.properties` for an application needing neither DTDs nor external resources:
 
 ```properties
 jdk.xml.dtd.support=deny
@@ -376,13 +376,13 @@ javax.xml.accessExternalSchema=
 javax.xml.accessExternalStylesheet=
 ```
 
-Chạy ứng dụng với file cấu hình:
+Launch the application with the configuration file:
 
 ```bash
 java -Djava.xml.config.file=/etc/myapp/jaxp-strict.properties -jar app.jar
 ```
 
-Hoặc áp dụng DTD deny ở cấp JVM:
+Or deny DTDs at the JVM level:
 
 ```bash
 java -Djdk.xml.dtd.support=deny \
@@ -392,23 +392,23 @@ java -Djdk.xml.dtd.support=deny \
      -jar app.jar
 ```
 
-`jdk.xml.dtd.support` là property riêng của JDK, không phải JAXP API property chuẩn. Giá trị:
+`jdk.xml.dtd.support` is a JDK-specific property, not a cross-provider standard JAXP API property. Values:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| `allow` | Cho phép parser xử lý DTD; đây là mặc định |
-| `ignore` | Bỏ qua DTD |
-| `deny` | Từ chối tài liệu có DTD và báo lỗi |
+| `allow` | Permits parsers to process DTDs; default |
+| `ignore` | Ignores DTDs |
+| `deny` | Rejects documents containing DTDs with an error |
 
-JDK 27 khuyến nghị `jdk.xml.dtd.support=deny` nếu ứng dụng không cần DTD. Nếu đã đặt feature `disallow-doctype-decl` cho DOM/SAX hoặc `SUPPORT_DTD=false` cho StAX, các cài đặt theo parser này sẽ điều khiển hành vi và property toàn cục `jdk.xml.dtd.support` không còn tác dụng với parser đó.
+JDK 27 recommends `jdk.xml.dtd.support=deny` when the application needs no DTDs. If parser-specific flags such as `disallow-doctype-decl` for DOM/SAX or `SUPPORT_DTD=false` for StAX are already set, those per-parser settings govern behavior and the global `jdk.xml.dtd.support` property no longer takes effect for that parser.
 
-File JAXP configuration được đọc khi JAXP implementation khởi tạo; đừng thay nội dung file sau khi factory đầu tiên đã được tạo và kỳ vọng các factory đang chạy tự nạp lại. Cấu hình qua factory có phạm vi hẹp nhất và ưu tiên cao nhất, nên vẫn phù hợp để một thành phần cụ thể đặt chính sách chặt hơn cấu hình toàn JVM.
+The JAXP configuration file is read when the JAXP implementation initializes; do not edit the file after the first factory is created expecting running factories to reload. Factory-level API configuration has the narrowest scope and highest precedence, making it suitable for a specific component to enforce stricter rules than JVM-wide defaults.
 
-## 11. Resolver và Catalog: chỉ cho phép tài nguyên đã biết
+## 11. Resolvers and Catalogs: Allowing Only Known Resources
 
-Có ứng dụng cần DTD/XSD/XSLT dùng chung, nhưng không muốn cho XML tự chọn bất kỳ URI nào. Khi đó, resolver hoặc XML Catalog có thể ánh xạ một định danh logic sang resource cục bộ.
+Some applications require shared DTD/XSD/XSLT definitions yet must not let XML pick arbitrary URIs. In those cases, a resolver or XML Catalog maps known logical identifiers to local resources.
 
-Các API resolver tương ứng:
+Corresponding resolver APIs:
 
 | Processor | Resolver |
 | --- | --- |
@@ -417,21 +417,21 @@ Các API resolver tương ứng:
 | Schema validation | `org.w3c.dom.ls.LSResourceResolver` |
 | XSLT | `javax.xml.transform.URIResolver` |
 
-Quy tắc của resolver an toàn:
+Rules for safe resolvers:
 
-- So khớp URI hoặc public identifier với allowlist cụ thể.
-- Chỉ trả về stream/resource cục bộ đã đóng gói hoặc được kiểm soát.
-- Từ chối mọi URI không nhận biết; không trả `null` để parser tự resolve mặc định.
-- Không cho phép resolver tự mở HTTP/HTTPS hoặc `file:` tùy ý theo dữ liệu XML.
-- Giữ EAP ở mức chặt; EAP không giới hạn nguồn do resolver trả về khác `null`, vì resolver đã chủ động cung cấp resource.
+- Match URIs or public identifiers against an explicit allow-list.
+- Return only packaged or controlled local streams/resources.
+- Reject all unrecognized URIs; never return `null` to let the parser perform default resolution.
+- Never allow the resolver to open arbitrary HTTP/HTTPS or `file:` URLs derived from XML input.
+- Keep EAP strict; EAP does not restrict sources returned non-`null` by a resolver because the resolver itself actively supplied the resource.
 
-JDK có XML Catalog API và catalog tích hợp cho một số DTD/XSD tiêu chuẩn. Catalog giúp tránh tải tài nguyên công khai từ mạng khi ứng dụng chỉ cần các định nghĩa đã biết. Tuy nhiên, catalog không phải lý do để mở toàn bộ external access; cấu hình `ACCESS_EXTERNAL_*` và chế độ resolve khi catalog không tìm thấy resource vẫn cần được kiểm soát.
+The JDK provides an XML Catalog API and a built-in catalog for certain standard Java platform and W3C DTDs/XSDs. Catalogs avoid fetching public definitions over the network when only known schemas are needed. However, catalogs are not a reason to open general external access; `ACCESS_EXTERNAL_*` and catalog miss behavior must still be tightly controlled.
 
-## 12. Kiểm thử an toàn bằng XXE canary cục bộ
+## 12. Safety Testing with a Local XXE Canary
 
-Không kiểm thử XXE bằng cách trỏ đến `/etc/passwd`, file bí mật thật hoặc endpoint nội bộ. Có thể tạo một file tạm chứa marker giả, sau đó gửi XML tham chiếu file đó. Nếu marker xuất hiện trong nội dung parse, parser đã đọc external entity và test phải thất bại.
+Never test XXE by pointing at `/etc/passwd`, real secrets, or internal endpoints. Create a temporary file holding a synthetic marker, then submit XML referencing that file. If the marker appears in parsed output, the parser read the external entity and the test must fail.
 
-Ví dụ dưới đây kiểm tra DOM và SAX từ chối `DOCTYPE`, đồng thời kiểm tra StAX không làm lộ marker. Test chỉ dùng file tạm cục bộ; không tạo request mạng.
+The example below verifies that DOM and SAX reject `DOCTYPE` and that StAX does not expose the marker. The test uses only a local temp file and makes zero network requests.
 
 ```java
 import java.io.StringReader;
@@ -508,7 +508,7 @@ public class JaxpXxeSafetyTest {
                     }
                 }
             } catch (XMLStreamException expected) {
-                // Provider có thể từ chối DTD/entity khi tạo reader hoặc khi đọc.
+                // Provider may reject DTD/entity at reader creation or during read.
             } finally {
                 if (reader != null) {
                     reader.close();
@@ -524,9 +524,9 @@ public class JaxpXxeSafetyTest {
 }
 ```
 
-Các helper `SecureDom.newBuilder()` và `SecureSax.newReader()` là hai phương thức cấu hình ở phần trước. Trong cùng project, đặt các helper đó trong class riêng hoặc chuyển chúng thành method trong test class. `SecureStax.newFactory()` cũng là helper đã định nghĩa ở phần StAX.
+`SecureDom.newBuilder()` and `SecureSax.newReader()` correspond to the configuration helpers from earlier sections. In the same project, place those helpers in separate classes or inline them as methods in the test class. `SecureStax.newFactory()` likewise refers to the helper defined in the StAX section.
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 DOM rejected DOCTYPE
@@ -535,11 +535,11 @@ StAX did not expose external entity content
 All XXE safety checks passed.
 ```
 
-Test StAX không bắt buộc parser phải ném exception cho mọi provider: một provider có thể bỏ qua DTD/entity thay vì từ chối toàn bộ document. Điều kiện bảo mật cần kiểm tra là nội dung canary không được resolve và không xuất hiện trong kết quả.
+The StAX test does not force every provider to throw an exception: a provider may ignore DTDs/entities rather than rejecting the whole document. The security invariant checked is that the canary content is neither resolved nor present in output.
 
-### Kiểm tra external schema bị chặn
+### Verifying External Schemas Are Blocked
 
-Tạo một schema bên ngoài hợp lệ để nếu được tải, nó có thể được include thành công. Khi `ACCESS_EXTERNAL_SCHEMA=""`, `SchemaFactory` phải từ chối việc đọc file schema đó:
+Create a valid external schema so that, if loaded, it could be included successfully. With `ACCESS_EXTERNAL_SCHEMA=""`, `SchemaFactory` must reject reading that file:
 
 ```java
 import java.io.StringReader;
@@ -578,11 +578,11 @@ try {
 }
 ```
 
-`SecureSchema.newFactory()` tương ứng với cấu hình `SchemaFactory` ở phần trước. Test tương tự có thể dùng XSLT stylesheet chứa `xsl:include` trỏ đến một file cục bộ để xác nhận `ACCESS_EXTERNAL_STYLESHEET=""` được áp dụng.
+`SecureSchema.newFactory()` matches the `SchemaFactory` helper shown earlier. A similar test using an XSLT stylesheet with `xsl:include` pointing to a local file confirms `ACCESS_EXTERNAL_STYLESHEET=""` is enforced.
 
-## 13. Kiểm tra cấu hình và xử lý lỗi provider
+## 13. Verifying Configuration and Handling Provider Errors
 
-Một cấu hình chỉ có ý nghĩa nếu provider chấp nhận nó. Ví dụ, với StAX có thể kiểm tra property trước và đọc lại giá trị sau khi set:
+A security setting only protects the pipeline if the provider honors it. For example, with StAX you can check property support beforehand and read back values afterward:
 
 ```java
 XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
@@ -605,11 +605,11 @@ if (!Boolean.FALSE.equals(
 }
 ```
 
-Với DOM/SAX, các API `getFeature()` và `getAttribute()` có thể dùng để xác minh lại giá trị. Một số feature vendor-specific không có bảo đảm tương thích giữa các provider. Nếu feature bắt buộc không được nhận biết hoặc không thể đặt, hãy dừng xử lý XML đầu vào; không bỏ qua lỗi rồi tiếp tục.
+For DOM/SAX, `getFeature()` and `getAttribute()` can confirm applied values. Certain vendor-specific features carry no cross-provider compatibility guarantees. If a required feature is unrecognized or cannot be applied, halt XML input processing rather than ignoring the failure and continuing.
 
-Các lỗi cấu hình thường gặp:
+Common configuration exceptions:
 
-| API | Lỗi khi cấu hình không được hỗ trợ |
+| API | Error When Setting Is Unsupported |
 | --- | --- |
 | `DocumentBuilderFactory.setFeature` | `ParserConfigurationException` |
 | `DocumentBuilderFactory.setAttribute` | `IllegalArgumentException` |
@@ -620,57 +620,57 @@ Các lỗi cấu hình thường gặp:
 | `TransformerFactory.setFeature` | `TransformerConfigurationException` |
 | `TransformerFactory.setAttribute` | `IllegalArgumentException` |
 
-Không dùng `catch (Exception ignored) {}` quanh đoạn cấu hình. Đây là lỗi khởi tạo bảo mật, không phải lỗi dữ liệu XML thông thường.
+Never wrap configuration code in `catch (Exception ignored) {}`. These are security initialization failures, not ordinary XML payload errors.
 
-## 14. Giới hạn xử lý và chống XML bomb
+## 14. Processing Limits and Mitigating XML Bombs
 
-Tắt external entity giúp phòng XXE và SSRF, nhưng không tự loại bỏ mọi tấn công từ chối dịch vụ. XML có thể chứa entity nội bộ lồng sâu, quá nhiều attribute, cấu trúc phần tử quá sâu hoặc schema phức tạp.
+Disabling external entities prevents XXE and SSRF, yet does not eliminate all denial-of-service vectors. XML may contain deeply nested internal entities, excessive attributes, extreme element depth, or complex schemas.
 
-FSP kích hoạt giới hạn xử lý của JDK. JDK XML parser cũng có các giới hạn như:
+FSP activates the JDK's processing limits. The JDK XML parser also exposes limits such as:
 
-- `jdk.xml.entityExpansionLimit`: số lần entity được mở rộng.
-- `jdk.xml.entityReplacementLimit`: số node được tạo bởi entity replacement.
-- `jdk.xml.totalEntitySizeLimit`: tổng kích thước entity.
-- `jdk.xml.maxGeneralEntitySizeLimit`: kích thước một general entity.
-- `jdk.xml.maxParameterEntitySizeLimit`: kích thước parameter entity.
-- `jdk.xml.maxElementDepth`: độ sâu tối đa của phần tử.
-- `jdk.xml.elementAttributeLimit`: số attribute tối đa của một phần tử.
+- `jdk.xml.entityExpansionLimit`: maximum entity expansions.
+- `jdk.xml.entityReplacementLimit`: total nodes produced by entity replacements.
+- `jdk.xml.totalEntitySizeLimit`: total size across entities.
+- `jdk.xml.maxGeneralEntitySizeLimit`: size of a single general entity.
+- `jdk.xml.maxParameterEntitySizeLimit`: size of a parameter entity.
+- `jdk.xml.maxElementDepth`: maximum element nesting depth.
+- `jdk.xml.elementAttributeLimit`: maximum attributes per element.
 
-Các giá trị mặc định được JDK định nghĩa và có thể thay đổi theo phiên bản. Hãy điều chỉnh theo kích thước XML hợp lệ lớn nhất của ứng dụng; không đặt giá trị `0` nếu mục đích là giới hạn, vì với các processing limit này giá trị không dương biểu thị không giới hạn.
+Default values are defined by the JDK and can change across versions. Tune them to the largest legitimate XML document your application handles; never set `0` intending to restrict, because for these processing limits non-positive values denote unlimited.
 
-Đừng dùng một giới hạn rất lớn chỉ để làm test XML bomb “chạy được”. Nếu định dạng đầu vào không cần DTD, từ chối DTD hoàn toàn bằng `jdk.xml.dtd.support=deny` hoặc feature tương ứng sẽ loại bỏ một lớp tấn công lớn hơn việc chỉ tăng giới hạn entity.
+Do not pick huge thresholds just to let an XML-bomb test "pass." If input formats require no DTDs, rejecting DTDs outright via `jdk.xml.dtd.support=deny` or the per-API equivalent eliminates an entire attack class rather than merely bumping entity limits.
 
-## 15. Quy trình lựa chọn chính sách cho dữ liệu không tin cậy
+## 15. Policy Selection Workflow for Untrusted Data
 
-1. **Xác định API thực sự dùng:** DOM, SAX, StAX, Schema validation, XSLT hay XPath. Mỗi API có property riêng; StAX không hỗ trợ FSP.
-2. **Chọn provider có kiểm soát:** ưu tiên built-in default factory khi không cần provider ngoài; nếu dùng provider khác, test đầy đủ feature/property trên đúng phiên bản triển khai.
-3. **Bật FSP tường minh:** gọi `setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)` trên DOM/SAX/Schema/Transformer/XPath factory.
-4. **Khóa external access:** đặt DTD, schema và stylesheet access về chuỗi rỗng; chỉ mở URI cần thiết thông qua resolver/catalog allowlist.
-5. **Tắt DTD/entity nếu không cần:** dùng `jdk.xml.dtd.support=deny` toàn cục hoặc disallow DOCTYPE/SUPPORT_DTD=false theo API.
-6. **Tắt XInclude và external entity:** không dựa vào `setExpandEntityReferences(false)` làm biện pháp duy nhất.
-7. **Đặt giới hạn tài nguyên:** giữ FSP và điều chỉnh processing limits phù hợp với dữ liệu hợp lệ lớn nhất.
-8. **Kiểm thử canary:** dùng file tạm để xác nhận external entity/schema/stylesheet không bị đọc; không gọi endpoint mạng nội bộ trong bài test.
-9. **Fail closed:** nếu provider từ chối property bắt buộc, từ chối xử lý XML hoặc dừng khởi động thành phần đó.
-10. **Theo dõi thay đổi cấu hình:** kiểm thử lại khi đổi JDK, provider, thư viện XML, class loader hoặc JAXP configuration file.
+1. **Identify the actual APIs used:** DOM, SAX, StAX, Schema validation, XSLT, or XPath. Each API has its own properties; StAX does not support FSP.
+2. **Select providers explicitly:** prefer built-in default factories when external providers are unnecessary; if using another provider, test all features/properties on the exact deployed version.
+3. **Enable FSP explicitly:** call `setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)` on DOM/SAX/Schema/Transformer/XPath factories.
+4. **Lock external access:** set DTD, schema, and stylesheet access to empty strings; allow needed URIs solely through a resolver/catalog allow-list.
+5. **Disable DTDs/entities when unneeded:** apply `jdk.xml.dtd.support=deny` globally or disallow DOCTYPE / `SUPPORT_DTD=false` per API.
+6. **Disable XInclude and external entities:** never rely on `setExpandEntityReferences(false)` as a standalone control.
+7. **Apply resource limits:** keep FSP active and size processing limits to the largest valid input.
+8. **Run canary tests:** use local temp files to verify external entities/schemas/stylesheets are never read; avoid calling internal network endpoints in tests.
+9. **Fail closed:** if a provider rejects a mandatory security property, refuse XML processing or fail component startup.
+10. **Track configuration changes:** re-test whenever upgrading the JDK, XML provider, XML library, class loader, or JAXP configuration file.
 
-## 16. Trạng thái API và tài liệu tham khảo Java SE 27
+## 16. API Status and Java SE 27 References
 
-| Thành phần | Trạng thái |
+| Component | Status |
 | --- | --- |
-| `XMLConstants.FEATURE_SECURE_PROCESSING` và `ACCESS_EXTERNAL_*` | API chuẩn JAXP, không phải preview |
-| DOM/SAX/StAX/Schema/XSLT factory APIs | API chuẩn trong module `java.xml` |
-| `jdk.xml.dtd.support` và `jdk.xml.*` processing limits | Property riêng của JDK, không phải API chuẩn đa provider |
-| `newDefaultInstance()` / `newDefaultNSInstance()` / `newDefaultFactory()` | API chuẩn để chọn implementation mặc định tích hợp từ JDK 9/13 tùy factory |
+| `XMLConstants.FEATURE_SECURE_PROCESSING` and `ACCESS_EXTERNAL_*` | Standard JAXP APIs, not preview |
+| DOM/SAX/StAX/Schema/XSLT factory APIs | Standard APIs in module `java.xml` |
+| `jdk.xml.dtd.support` and `jdk.xml.*` processing limits | JDK-specific properties, not cross-provider standard APIs |
+| `newDefaultInstance()` / `newDefaultNSInstance()` / `newDefaultFactory()` | Standard APIs to select built-in default implementations since JDK 9/13 depending on factory |
 
-- [Java API for XML Processing (JAXP) Security Guide — Java SE 27](https://docs.oracle.com/en/java/javase/27/security/java-api-xml-processing-jaxp-security-guide.html) — XXE, FSP, EAP, DTD, resolver/catalog và processing limits.
+- [Java API for XML Processing (JAXP) Security Guide — Java SE 27](https://docs.oracle.com/en/java/javase/27/security/java-api-xml-processing-jaxp-security-guide.html) — XXE, FSP, EAP, DTD, resolvers/catalogs, and processing limits.
 - [XMLConstants — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/XMLConstants.html) — `FEATURE_SECURE_PROCESSING`, `ACCESS_EXTERNAL_DTD`, `ACCESS_EXTERNAL_SCHEMA`, `ACCESS_EXTERNAL_STYLESHEET`.
-- [DocumentBuilderFactory — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/parsers/DocumentBuilderFactory.html) — DOM factory, feature, attribute và default provider.
-- [SAXParserFactory — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/parsers/SAXParserFactory.html) — SAX factory, feature và provider lookup.
-- [SAXParser — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/parsers/SAXParser.html) — parser property và XMLReader.
-- [XMLInputFactory — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html) — StAX properties, DTD, external entities, resolver và provider.
-- [SchemaFactory — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/validation/SchemaFactory.html) — schema compilation và external access restrictions.
-- [Validator — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/validation/Validator.html) — property và resource resolver trong validation.
-- [TransformerFactory — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/transform/TransformerFactory.html) — FSP, external DTD/stylesheet access và URIResolver.
-- [Transformer — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/transform/Transformer.html) — transform source/result và URIResolver.
+- [DocumentBuilderFactory — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/parsers/DocumentBuilderFactory.html) — DOM factory, features, attributes, and default provider.
+- [SAXParserFactory — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/parsers/SAXParserFactory.html) — SAX factory, features, and provider lookup.
+- [SAXParser — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/parsers/SAXParser.html) — parser properties and `XMLReader`.
+- [XMLInputFactory — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html) — StAX properties, DTD, external entities, resolvers, and providers.
+- [SchemaFactory — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/validation/SchemaFactory.html) — schema compilation and external access restrictions.
+- [Validator — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/validation/Validator.html) — properties and resource resolvers during validation.
+- [TransformerFactory — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/transform/TransformerFactory.html) — FSP, external DTD/stylesheet access, and `URIResolver`.
+- [Transformer — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.xml/javax/xml/transform/Transformer.html) — transform sources/results and `URIResolver`.
 
-Với dữ liệu XML không tin cậy, cấu hình bảo mật phải đi cùng processor thực sự phân tích dữ liệu. Bật FSP tường minh, khóa external DTD/schema/stylesheet, tắt DTD và external entities khi không cần, quản lý resolver theo allowlist và kiểm thử bằng canary cục bộ. Nếu provider không chấp nhận các giới hạn bắt buộc, hãy từ chối xử lý thay vì âm thầm hạ mức bảo vệ.
+For untrusted XML input, security settings must accompany the exact processor parsing the data. Enable FSP explicitly, lock down external DTD/schema/stylesheet access, disable DTDs and external entities where unnecessary, enforce allow-listing resolvers, and verify with local canary tests. If a provider refuses mandatory restrictions, reject processing rather than silently degrading protection.

@@ -1,8 +1,8 @@
-# `thenApply`, `thenAccept` và `thenCompose` trong HTTP bất đồng bộ (Java 11+)
+# `thenApply`, `thenAccept`, and `thenCompose` in Asynchronous HTTP (Java 11+)
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Từ Java 11, module `java.net.http` cung cấp `HttpClient.sendAsync(...)` để gửi HTTP request mà không chặn thread của caller trong lúc đợi response:
+Since Java 11, the `java.net.http` module provides `HttpClient.sendAsync(...)` to send HTTP requests without blocking the caller's thread while waiting for a response:
 
 ```java
 CompletableFuture<HttpResponse<String>> responseFuture =
@@ -10,26 +10,26 @@ CompletableFuture<HttpResponse<String>> responseFuture =
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ```
 
-`sendAsync` trả **`CompletableFuture<HttpResponse<String>>`**. Khi request được xử lý và body hoàn tất theo `BodyHandler` đã chọn, future hoàn thành thành công với `HttpResponse<String>` hoặc hoàn thành **exceptionally** nếu gặp lỗi truyền tải, hủy, timeout hay lỗi xử lý khác.
+`sendAsync` returns a **`CompletableFuture<HttpResponse<String>>`**. Once the request is processed and the body completes according to the chosen `BodyHandler`, the future completes normally with `HttpResponse<String>` or completes **exceptionally** upon transport error, cancellation, timeout, or other processing failures.
 
-Trong ứng dụng, ta thường cần nối những bước tiếp theo mà không phải đợi ngay bằng `join()`. Ba phương thức trọng tâm là:
+In applications, we frequently need to chain subsequent steps without immediately waiting via `join()`. The three core methods are:
 
-- **`thenApply`:** nhận một kết quả `T`, chuyển thành giá trị mới `U`. Ví dụ: `HttpResponse<String>` → `String` → `Integer`.
-- **`thenAccept`:** nhận giá trị `T` để sử dụng (in/log/gọi hàm xử lý), **không trả giá trị**; stage mới có kiểu `Void`.
-- **`thenCompose`:** nhận `T`, tạo ra **một CompletionStage<U> khác**, sau đó **nối phẳng** kết quả thành một stage duy nhất. Ví dụ: lấy ID từ response A rồi gửi tiếp request B sử dụng ID đó.
+- **`thenApply`:** takes a result `T` and transforms it into a new value `U`. For example: `HttpResponse<String>` → `String` → `Integer`.
+- **`thenAccept`:** takes a value `T` to consume (print/log/invoke handler) and **returns no value**; the new stage has type `Void`.
+- **`thenCompose`:** takes `T`, creates **another `CompletionStage<U>`**, and then **flattens** the result into a single stage. For example: extract an ID from response A and then send request B using that ID.
 
-Ba phương thức của `CompletableFuture` đã có trước Java 11, còn HTTP Client chuẩn có từ **Java 11 (JEP 321)**. Cả `sendAsync` và ba phương thức này **đều là API đang được hỗ trợ trong các JDK hiện đại**, không phải cách làm legacy.
+These three methods of `CompletableFuture` existed before Java 11, while the standard HTTP Client arrived in **Java 11 (JEP 321)**. Both `sendAsync` and these three methods **are actively supported APIs in modern JDKs**, not legacy approaches.
 
-## 2. So sánh kiểu dữ liệu và ý nghĩa
+## 2. Comparing Data Types and Semantics
 
-| Phương thức | Đầu vào callback | Callback trả về | Kiểu từ `CompletableFuture<T>` | Phù hợp |
+| Method | Callback input | Callback return | Type from `CompletableFuture<T>` | Best suited for |
 | --- | --- | --- | --- | --- |
-| `thenApply(fn)` | `T` | `U` | `CompletableFuture<U>` | Parse/chuyển dữ liệu |
-| `thenAccept(action)` | `T` | `void` | `CompletableFuture<Void>` | Tiêu thụ/log/lưu kết quả |
-| `thenCompose(fn)` | `T` | `CompletionStage<U>` | `CompletableFuture<U>` | Chạy tác vụ mới phụ thuộc tác vụ trước |
-| `thenRun(action)` (đối chiếu) | Không nhận giá trị T | `void` | `CompletableFuture<Void>` | Chạy bước sau thành công, không cần dữ liệu trước |
+| `thenApply(fn)` | `T` | `U` | `CompletableFuture<U>` | Parsing/transforming data |
+| `thenAccept(action)` | `T` | `void` | `CompletableFuture<Void>` | Consuming/logging/saving results |
+| `thenCompose(fn)` | `T` | `CompletionStage<U>` | `CompletableFuture<U>` | Running a new task dependent on the previous task |
+| `thenRun(action)` (contrast) | Receives no `T` value | `void` | `CompletableFuture<Void>` | Running a next step on success without needing prior data |
 
-Chữ ký khái niệm theo interface `CompletionStage<T>`:
+Conceptual signatures from the `CompletionStage<T>` interface:
 
 ```java
 <U> CompletionStage<U> thenApply(
@@ -42,19 +42,19 @@ CompletionStage<Void> thenAccept(
         Function<? super T, ? extends CompletionStage<U>> fn);
 ```
 
-Trên một đối tượng được khai báo kiểu `CompletableFuture<T>`, các phương thức tương ứng trả `CompletableFuture<U>` hoặc `CompletableFuture<Void>`. Nếu chỉ giữ tham chiếu kiểu interface `CompletionStage<T>`, compile-time return type là `CompletionStage<...>`.
+On an object declared as `CompletableFuture<T>`, the corresponding methods return `CompletableFuture<U>` or `CompletableFuture<Void>`. If you only hold an interface reference of type `CompletionStage<T>`, the compile-time return type is `CompletionStage<...>`.
 
-Ba loại hàm được sử dụng:
+Three functional interfaces are used:
 
-- `Function<T,U>`: tính kết quả từ đầu vào, **trả `U`**.
-- `Consumer<T>`: nhận và sử dụng giá trị, **không trả kết quả**.
-- `Function<T,CompletionStage<U>>`: tạo **một việc bất đồng bộ tiếp theo**; cần ghép completion của việc mới.
+- `Function<T,U>`: computes a result from the input, **returning `U`**.
+- `Consumer<T>`: receives and uses the value, **returning no result**.
+- `Function<T,CompletionStage<U>>`: initiates **a subsequent asynchronous task**; the new task's completion must be chained.
 
-Không đồng nhất khái niệm “đã đăng ký callback” với “callback đã chạy xong”: mỗi continuation tạo ra một **stage** có trạng thái hoàn thành riêng.
+Do not equate "callback has been registered" with "callback has finished running": each continuation produces a new **stage** with its own completion state.
 
-## 3. `thenApply` — chuyển một response thành dữ liệu ứng dụng
+## 3. `thenApply` — Converting a Response into Application Data
 
-Giả sử endpoint trả HTTP 200 và body `"7"`. Ta cần một `Integer 7`:
+Suppose an endpoint returns HTTP 200 and body `"7"`. We need an `Integer 7`:
 
 ```java
 CompletableFuture<Integer> idFuture =
@@ -64,27 +64,27 @@ CompletableFuture<Integer> idFuture =
                       Integer.parseInt(response.body().trim()));
 ```
 
-Đây là đoạn **minh họa**, cần có `client`, `idRequest` và các import. Ví dụ hoàn chỉnh ở mục 7.
+This is an **illustrative** snippet requiring `client`, `idRequest`, and imports. A complete example is in section 7.
 
-Diễn biến kiểu:
+Type progression:
 
 ```text
 sendAsync:  CompletableFuture<HttpResponse<String>>
 thenApply:  CompletableFuture<Integer>
-join():     Integer 7 (nếu đã hoàn tất bình thường)
+join():     Integer 7 (if completed normally)
 ```
 
-`thenApply` dùng callback `Function`. Khi stage trước thành công với một `HttpResponse<String>`, callback lấy text và parse ra số. Kết quả `Integer` được dùng để hoàn thành stage mới.
+`thenApply` uses a `Function` callback. When the upstream stage succeeds with an `HttpResponse<String>`, the callback extracts the text and parses it into a number. The `Integer` result is used to complete the new stage.
 
-Điều cần nhớ:
+Points to remember:
 
-1. `thenApply` **chỉ chạy nếu stage nguồn hoàn thành bình thường**. Lỗi của stage trước được truyền sang stage phụ thuộc, không tự động chuyển thành một giá trị thường.
-2. Nếu code trong callback ném lỗi, chẳng hạn `Integer.parseInt("oops")`, **stage mới hoàn thành exceptionally**.
-3. `thenApply` không tự chạy trên thread mới; callback có thể chạy trên thread hoàn tất stage trước hoặc caller khi stage đã hoàn thành. Thảo luận ở mục 8.
-4. `thenApply(HttpResponse::body)` làm stage cuối có kiểu của **body**, không còn tự chứa status và headers như `HttpResponse`. Nếu phải kiểm tra status, hãy thực hiện trước khi bỏ metadata.
-5. `BodyHandlers.ofString(UTF_8)` chỉ chuyển bytes thành String. `thenApply` cũng không tự parse JSON hay validate dữ liệu: logic phải do ứng dụng hoặc thư viện chuyên dụng cung cấp.
+1. `thenApply` **runs only if the source stage completes normally**. Errors from the previous stage propagate to dependent stages rather than turning into a normal value automatically.
+2. If code inside the callback throws an exception, such as `Integer.parseInt("oops")`, **the new stage completes exceptionally**.
+3. `thenApply` does not automatically run on a new thread; the callback may run on the thread that completes the previous stage or the caller thread if the stage is already complete. Discussed in section 8.
+4. `thenApply(HttpResponse::body)` gives the final stage the **body** type, no longer retaining status and headers like `HttpResponse`. If you need to validate status, do so before discarding metadata.
+5. `BodyHandlers.ofString(UTF_8)` only converts bytes into a `String`. Nor does `thenApply` automatically parse JSON or validate data: such logic must be provided by the application or a dedicated library.
 
-### Kiểm tra status trước khi parse
+### Checking Status Before Parsing
 
 ```java
 CompletableFuture<Integer> idFuture = client
@@ -99,23 +99,23 @@ CompletableFuture<Integer> idFuture = client
         });
 ```
 
-Đoạn này minh họa việc chủ động chuyển một response không đúng contract thành lỗi Java. **HTTP 404/503 tự thân không bắt buộc khiến `sendAsync` hoàn thành exceptionally**, vì vẫn có thể nhận được một phản hồi HTTP hợp lệ.
+This snippet illustrates actively converting a response that violates the contract into a Java error. **HTTP 404/503 alone does not force `sendAsync` to complete exceptionally**, because a valid HTTP response was still received.
 
-## 4. `thenAccept` — làm việc với kết quả nhưng không giữ giá trị trả về
+## 4. `thenAccept` — Working with the Result Without Retaining a Return Value
 
-Khi đã có ID:
+Once you have the ID:
 
 ```java
 CompletableFuture<Void> done =
         idFuture.thenAccept(id -> System.out.println("ID: " + id));
 ```
 
-- Callback là một `Consumer<Integer>`, **không tạo `Integer` mới**.
-- Stage phụ thuộc có kiểu `CompletableFuture<Void>`. Nếu hoàn thành bình thường, `done.join()` trả `null`; điều đó **không có nghĩa tác vụ thất bại**.
-- Stage `done` mô tả rằng hành động tiêu thụ đã hoàn tất, vì vậy có thể dùng `join()` hoặc một continuation khác để biết công việc đã kết thúc.
-- Nếu action ném exception, `done` hoàn thành exceptionally.
+- The callback is a `Consumer<Integer>`, **producing no new `Integer`**.
+- The dependent stage has type `CompletableFuture<Void>`. If it completes normally, `done.join()` returns `null`; that **does not mean the task failed**.
+- The `done` stage represents that the consuming action has completed, so you can use `join()` or another continuation to know the work has finished.
+- If the action throws an exception, `done` completes exceptionally.
 
-**Điểm dễ sai:** Không dùng `thenAccept` để tính toán kết quả cần truyền cho bước sau. Ví dụ:
+**Common pitfall:** Do not use `thenAccept` to compute a result needed by a subsequent step. Example:
 
 ```java
 CompletableFuture<String> raw = CompletableFuture.completedFuture("  Java  ");
@@ -124,20 +124,20 @@ CompletableFuture<String> cleaned = raw.thenApply(String::trim);
 CompletableFuture<Void> printed = cleaned.thenAccept(System.out::println);
 ```
 
-`cleaned` có giá trị `"Java"`; `printed` chỉ biểu diễn sự kiện đã in xong, không chứa chuỗi nữa. Nếu cần chuỗi ở một nhánh sau, giữ `cleaned` (hoặc dùng `thenApply` khác).
+`cleaned` holds the value `"Java"`; `printed` only represents the event that printing finished and no longer carries the string. If you need the string in a later branch, keep `cleaned` (or use another `thenApply`).
 
-**Tác dụng phụ cần kiểm soát:** `thenAccept` thích hợp log/notify hoặc ghi dữ liệu khi contract yêu cầu, nhưng nếu gọi database/blocking HTTP/file I/O trực tiếp trong callback thông thường thì có thể giữ thread hoàn tất I/O. Với thao tác chậm, dùng `thenAcceptAsync(..., executor)` hoặc tác vụ bất đồng bộ có vòng đời/giới hạn rõ ràng.
+**Controlled side effects:** `thenAccept` is suitable for logging/notifying or saving data when required by contract, but calling blocking database/HTTP/file I/O directly inside a non-async callback may tie up the I/O completion thread. For slow operations, use `thenAcceptAsync(..., executor)` or an asynchronous task with a clear lifecycle/limits.
 
-`thenAccept` chỉ chạy khi stage trước hoàn thành thành công. Khi muốn quan sát cả lỗi và thành công, `whenComplete` hoặc `handle` phù hợp hơn.
+`thenAccept` runs only when the upstream stage completes successfully. When you want to observe both errors and success, `whenComplete` or `handle` is more appropriate.
 
-## 5. `thenCompose` — nối request B sau response A
+## 5. `thenCompose` — Chaining Request B After Response A
 
-Giả sử API có hai bước:
+Suppose an API has two steps:
 
-1. `GET /id` cho body `"7"`.
-2. Chỉ sau khi biết ID `7` mới được `GET /users/7` để lấy tên `"Lan"`.
+1. `GET /id` returns body `"7"`.
+2. Only after learning ID `7` can you issue `GET /users/7` to fetch the name `"Lan"`.
 
-Sử dụng `thenCompose`:
+Using `thenCompose`:
 
 ```java
 CompletableFuture<String> userName =
@@ -157,26 +157,26 @@ CompletableFuture<String> userName =
               .thenApply(response -> response.body().trim());
 ```
 
-Đây là **mã minh họa**: cần `idRequest`, `client`, `base`, các import, và endpoint thực tế. Ví dụ hoàn chỉnh chạy trên loopback ở mục 7.
+This is **illustrative code**: it requires `idRequest`, `client`, `base`, imports, and real endpoints. A complete example running on loopback is in section 7.
 
-Dòng dữ liệu:
+Data flow:
 
 ```text
 GET /id
   -> CompletableFuture<HttpResponse<String>>
-  -> thenApply: String "7" thành Integer 7
+  -> thenApply: String "7" to Integer 7
   -> CompletableFuture<Integer>
-  -> thenCompose: dùng 7 khởi tạo GET /users/7
+  -> thenCompose: uses 7 to initiate GET /users/7
   -> CompletableFuture<HttpResponse<String>>
-  -> thenApply: lấy tên "Lan"
+  -> thenApply: extracts name "Lan"
   -> CompletableFuture<String>
 ```
 
-**`thenCompose` tự nó không gọi mạng**: callback trong ví dụ gọi `client.sendAsync(...)` để khởi động request tiếp theo. `thenCompose` bảo đảm stage kết quả phản ánh completion của stage mà callback trả về. Callback **không chặn** để đợi request B; nó tạo future B rồi trả ngay.
+**`thenCompose` itself does not make network calls**: the callback in the example invokes `client.sendAsync(...)` to start the next request. `thenCompose` ensures the resulting stage reflects the completion of the stage returned by the callback. The callback **does not block** waiting for request B; it creates future B and returns immediately.
 
-### 5.1. Tránh future lồng nhau
+### 5.1. Avoiding Nested Futures
 
-Sai khi mục tiêu là chờ kết quả cuối của request B:
+Wrong when the goal is to await the final result of request B:
 
 ```java
 CompletableFuture<CompletableFuture<HttpResponse<String>>> nested =
@@ -189,9 +189,9 @@ CompletableFuture<CompletableFuture<HttpResponse<String>>> nested =
                                 StandardCharsets.UTF_8)));
 ```
 
-`thenApply` nhận một `Function<Integer, CompletableFuture<HttpResponse<String>>>` nên result là **`CompletableFuture<CompletableFuture<HttpResponse<String>>>`**. Outer future hoàn thành khi **future B được tạo ra**, không đợi response của B. `nested.join()` trả **một future**, không trả HTTP response.
+`thenApply` receives a `Function<Integer, CompletableFuture<HttpResponse<String>>>`, so the result is **`CompletableFuture<CompletableFuture<HttpResponse<String>>>`**. The outer future completes as soon as **future B is created**, without waiting for B's response. `nested.join()` returns **a future**, not the HTTP response.
 
-Đúng:
+Right:
 
 ```java
 CompletableFuture<HttpResponse<String>> flat =
@@ -204,17 +204,17 @@ CompletableFuture<HttpResponse<String>> flat =
                                 StandardCharsets.UTF_8)));
 ```
 
-Bây giờ `flat` là future duy nhất đại diện cho kết quả cuối của request B. `thenCompose` có vai trò gần `flatMap` trên Stream/Optional, còn `thenApply` gần `map`.
+Now `flat` is a single future representing the final result of request B. `thenCompose` plays a role analogous to `flatMap` on Stream/Optional, while `thenApply` is analogous to `map`.
 
-### 5.2. Stage trước thất bại thì sao?
+### 5.2. What If the Prior Stage Fails?
 
-Nếu `idFuture` hoàn thành exceptionally, lambda trong `thenCompose` **không được chạy**, tức request B **không được khởi động bởi lambda đó**. Stage sau cũng hoàn thành lỗi theo quy tắc `CompletionStage`. Nếu muốn fallback ID rồi thử bước tiếp theo, phải xử lý lỗi có chủ đích (`exceptionally` hoặc `handle`) **trước** bước `thenCompose`, và chỉ làm thế khi nghiệp vụ cho phép.
+If `idFuture` completes exceptionally, the lambda inside `thenCompose` **is not executed**, meaning request B **is not initiated by that lambda**. Downstream stages also complete exceptionally per `CompletionStage` rules. If you want a fallback ID and then try the next step, you must intentionally handle errors (`exceptionally` or `handle`) **before** the `thenCompose` step, and only do so when business logic permits.
 
-`thenCompose` cũng không đảm bảo request B thành công: nếu response B fail do mạng, timeout hay callback của stage B ném lỗi, stage phẳng phản ánh thất bại đó. Vì vậy phải đặt xử lý lỗi thích hợp **ở cuối pipeline** hoặc tại các ranh giới có ngữ nghĩa riêng.
+`thenCompose` also does not guarantee request B succeeds: if response B fails due to network, timeout, or an exception thrown in stage B's callback, the flattened stage reflects that failure. Therefore, place appropriate error handling **at the end of the pipeline** or at boundaries with distinct semantics.
 
-## 6. Nếu hai request độc lập: `thenCombine` thay vì `thenCompose`
+## 6. If Two Requests Are Independent: `thenCombine` Instead of `thenCompose`
 
-`thenCompose` dành cho **quan hệ phụ thuộc**: cần kết quả A để tạo yêu cầu B. Nếu A/B độc lập, có thể khởi động cả hai không cần chờ nhau:
+`thenCompose` is for **dependent relationships**: needing A's result to build request B. If A and B are independent, both can be started without waiting for each other:
 
 ```java
 CompletableFuture<String> a = client
@@ -229,22 +229,22 @@ CompletableFuture<String> merged =
         a.thenCombine(b, (left, right) -> left + " | " + right);
 ```
 
-Đây là đoạn **minh họa** cần `client`, `requestA`, `requestB`. Hai `sendAsync` được gọi độc lập, có thể chạy đồng thời. `thenCombine` kết hợp khi cả hai hoàn thành bình thường; còn `CompletableFuture.allOf(...)` có thể dùng để đợi nhiều stage nhưng **không tự gom danh sách kết quả có kiểu**.
+This is an **illustrative** snippet requiring `client`, `requestA`, and `requestB`. The two `sendAsync` calls are issued independently and may run concurrently. `thenCombine` combines them once both complete normally; `CompletableFuture.allOf(...)` can be used to wait on many stages, though it **does not automatically collect a typed list of results**.
 
-Bảng lựa chọn nhanh:
+Quick selection table:
 
-| Mục tiêu | API |
+| Goal | API |
 | --- | --- |
 | `HttpResponse<String> → String` | `thenApply(HttpResponse::body)` |
 | `String → Integer` | `thenApply(Integer::parseInt)` |
 | `Integer → log` | `thenAccept(System.out::println)` |
-| `ID → khởi động một GET khác dựa vào ID` | `thenCompose(id -> sendAsync(...))` |
-| Hai GET độc lập rồi ghép body | `thenCombine(...)` |
-| Bước không cần nhận giá trị stage trước | `thenRun(...)` |
+| `ID → start another GET based on the ID` | `thenCompose(id -> sendAsync(...))` |
+| Two independent GETs then merge bodies | `thenCombine(...)` |
+| Step that needs no value from the prior stage | `thenRun(...)` |
 
-## 7. Ví dụ Java 11 đầy đủ: ba phương thức, HTTP lỗi và lỗi parse
+## 7. Complete Java 11 Example: Three Methods, HTTP Errors, and Parse Errors
 
-Chương trình sử dụng HTTP server nhỏ trong module `jdk.httpserver` để trả kết quả **trên 127.0.0.1, cổng tự chọn**. Không cần Internet và không gọi API bên ngoài.
+This program uses a small HTTP server from the `jdk.httpserver` module to return results **on 127.0.0.1 with an ephemeral port**. No Internet access or external API calls are needed.
 
 Endpoints:
 
@@ -253,7 +253,7 @@ Endpoints:
 - `/error` → HTTP 503, body `"unavailable"`.
 - `/bad` → HTTP 200, body `"oops"`.
 
-Tạo tệp **`AsyncStagesDemo.java`**:
+Create the file **`AsyncStagesDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -362,14 +362,14 @@ public class AsyncStagesDemo {
 }
 ```
 
-**Chạy bằng JDK 11 trở lên.** `jdk.httpserver` dùng cho server kiểm thử; `HttpClient` thuộc module chuẩn `java.net.http`:
+**Run with JDK 11 or later.** `jdk.httpserver` is used for the test server; `HttpClient` belongs to the standard `java.net.http` module:
 
 ```bash
 javac --release 11 --add-modules jdk.httpserver -encoding UTF-8 AsyncStagesDemo.java
 java --add-modules jdk.httpserver AsyncStagesDemo
 ```
 
-**Đầu ra chính xác đã kiểm thử:**
+**Exact tested output:**
 
 ```text
 thenApply id: 7
@@ -381,29 +381,29 @@ guarded HTTP status: fallback
 parse failure: NumberFormatException
 ```
 
-**Phân tích:**
+**Analysis:**
 
-1. `idFuture` dùng `thenApply` để chuyển body `"7"` thành `Integer 7`.
-2. `accepted` dùng `thenAccept` để in `7`; `join() == null` phản ánh hoàn tất bình thường của `CompletableFuture<Void>`.
-3. `nameFuture` dùng `thenCompose` để đợi response đầu có ID rồi tạo request `/users/7`, trả `String` cuối là `"Lan"`.
-4. Request tới `/error` vẫn trả `HttpResponse` với `statusCode()==503`; Java không tự ném lỗi chỉ vì HTTP status 503.
-5. `guarded` chủ động ném `IllegalStateException` khi gặp status >= 400, sau đó `exceptionally` cung cấp giá trị dự phòng `"fallback"`.
-6. `parseBad` bị `NumberFormatException` trong `thenApply`; `join()` ném `CompletionException`, ví dụ lần theo `getCause()` để in nguyên nhân gốc.
-7. Các lệnh `join()` được dùng **trong chương trình thử nghiệm** để các dòng stdout có thứ tự xác định; thực tế không nên gọi ngay `join()` sau mỗi `sendAsync` nếu muốn duy trì lợi ích bất đồng bộ.
+1. `idFuture` uses `thenApply` to convert body `"7"` into `Integer 7`.
+2. `accepted` uses `thenAccept` to print `7`; `join() == null` reflects normal completion of `CompletableFuture<Void>`.
+3. `nameFuture` uses `thenCompose` to wait for the first response containing the ID and then build request `/users/7`, returning the final `String` `"Lan"`.
+4. The request to `/error` still returns an `HttpResponse` with `statusCode() == 503`; Java does not automatically throw an error merely because the HTTP status is 503.
+5. `guarded` explicitly throws `IllegalStateException` when encountering status >= 400, after which `exceptionally` supplies the fallback value `"fallback"`.
+6. `parseBad` encounters `NumberFormatException` inside `thenApply`; `join()` throws `CompletionException`, and the example walks `getCause()` to print the root cause.
+7. The `join()` calls are used **in the test program** so that stdout lines appear in a deterministic order; in practice, avoid calling `join()` immediately after every `sendAsync` if you want to preserve asynchronous benefits.
 
-Module `jdk.httpserver` chỉ là công cụ mô phỏng endpoint trên máy, không bắt buộc với hệ thống production dùng `HttpClient`. Server được dừng trong `finally`.
+The `jdk.httpserver` module is only a local endpoint simulation tool and is not required for production systems using `HttpClient`. The server is stopped inside `finally`.
 
-## 8. Thread, `Async` và executor
+## 8. Threads, `Async`, and Executors
 
-Các phương thức `thenApply`, `thenAccept`, `thenCompose` không có hậu tố `Async` **không cam kết callback chạy trên thread mới**. Theo hợp đồng `CompletableFuture`, continuation có thể được chạy bởi **thread hoàn tất stage nguồn**, hoặc thread khác có thao tác completion, bao gồm caller khi đăng ký continuation cho stage đã hoàn tất.
+The `thenApply`, `thenAccept`, and `thenCompose` methods without the `Async` suffix **do not guarantee the callback runs on a new thread**. Under the `CompletableFuture` contract, a continuation may run on **the thread that completed the source stage**, or another thread performing a completion operation, including the caller when registering a continuation on an already completed stage.
 
-Các biến thể:
+Variants:
 
-- `thenApplyAsync(fn)`, `thenAcceptAsync(action)`, `thenComposeAsync(fn)`: lập lịch hành động qua cơ chế executor mặc định của `CompletableFuture`.
-- `thenApplyAsync(fn, executor)` và các biến thể tương ứng: **chọn executor tường minh**, thường phù hợp khi parse CPU-intensive hoặc muốn cô lập tác vụ khác.
-- Theo Javadoc Java 11, `CompletableFuture` thông thường dùng `ForkJoinPool.commonPool()` cho async methods không chỉ định executor, với một số ngoại lệ về parallelism hoặc subclass. **Đừng mặc định đây là executor của `HttpClient`**, và đừng giả định mọi callback chạy trên một thread cụ thể.
+- `thenApplyAsync(fn)`, `thenAcceptAsync(action)`, `thenComposeAsync(fn)`: schedule the action via `CompletableFuture`'s default executor mechanism.
+- `thenApplyAsync(fn, executor)` and corresponding overloads: **explicitly choose an executor**, typically suitable for CPU-intensive parsing or isolating other work.
+- Per the Java 11 Javadoc, `CompletableFuture` normally uses `ForkJoinPool.commonPool()` for async methods without an explicit executor, subject to certain parallelism or subclass exceptions. **Do not assume this is `HttpClient`'s executor**, and do not assume all callbacks run on a specific thread.
 
-Đoạn minh họa:
+Illustrative snippet:
 
 ```java
 ExecutorService parsingPool = Executors.newFixedThreadPool(2);
@@ -421,26 +421,26 @@ try {
 }
 ```
 
-Đoạn này cần các import `ExecutorService`, `Executors`, `CompletableFuture`, `HttpResponse`, `StandardCharsets` và biến `client`/`request`; **không chạy độc lập**. Trong ứng dụng thực tế, nên quản lý executor dùng chung theo vòng đời hệ thống, thay vì tạo một pool cho từng HTTP call.
+This snippet requires imports for `ExecutorService`, `Executors`, `CompletableFuture`, `HttpResponse`, `StandardCharsets`, and variables `client`/`request`; **it does not run standalone**. In real applications, manage a shared executor according to the system lifecycle instead of creating a pool per HTTP call.
 
-**Không phải mọi callback đều cần `Async`.** Nếu chỉ lấy `HttpResponse::body` hay kiểm tra một trường đơn giản, `thenApply` thường đủ. Nếu callback phải chờ database hoặc I/O blocking, không block thread hoàn tất HTTP lâu; dùng tác vụ bất đồng bộ hoặc executor phù hợp.
+**Not every callback needs `Async`.** If you only call `HttpResponse::body` or check a simple field, `thenApply` is usually enough. If a callback must wait on a database or blocking I/O, do not block the HTTP completion thread for long; use an asynchronous task or an appropriate executor.
 
-Bất đồng bộ cũng **không đồng nghĩa luôn chạy song song**: với `thenCompose`, request B **phụ thuộc** vào A nên chỉ được tạo khi A có kết quả. Hai request độc lập mới có thể chạy đồng thời nếu cùng được khởi động sớm.
+Asynchronous also **does not mean always running in parallel**: with `thenCompose`, request B **depends** on A and is created only when A produces a result. Only independent requests can run concurrently if both are started early.
 
-## 9. Xử lý lỗi và điều kiện hoàn tất
+## 9. Error Handling and Completion Conditions
 
-### 9.1. Phân biệt HTTP status với lỗi CompletableFuture
+### 9.1. Distinguishing HTTP Status from `CompletableFuture` Errors
 
-| Loại | Ví dụ | Outcome điển hình |
+| Category | Example | Typical outcome |
 | --- | --- | --- |
-| HTTP status lỗi nghiệp vụ | `404`, `503` | Vẫn có thể có `HttpResponse` hợp lệ; future hoàn thành bình thường |
-| Lỗi mạng/thời gian | DNS, kết nối, TLS, timeout | `sendAsync` có thể hoàn thành exceptionally |
-| Lỗi mapper/action | `Integer.parseInt("oops")` | Stage `thenApply` và các continuation success-only phía sau thất bại |
-| Hủy bỏ | `cancel(...)` | Future có thể hoàn thành với `CancellationException`; không phải rollback server |
+| Business-error HTTP status | `404`, `503` | Can still yield a valid `HttpResponse`; future completes normally |
+| Network/timing errors | DNS, connection, TLS, timeout | `sendAsync` may complete exceptionally |
+| Mapper/action errors | `Integer.parseInt("oops")` | `thenApply` stage and downstream success-only continuations fail |
+| Cancellation | `cancel(...)` | Future may complete with `CancellationException`; not a server rollback |
 
-`thenApply`, `thenAccept`, `thenCompose` **chỉ chạy callback khi upstream hoàn thành bình thường**. Nếu một bước fail và không được recover, các stage phụ thuộc success-only không chạy callback của chúng.
+`thenApply`, `thenAccept`, and `thenCompose` **run their callbacks only when upstream completes normally**. If a step fails and is not recovered, downstream success-only stages do not run their callbacks.
 
-### 9.2. `exceptionally`, `handle` và `whenComplete`
+### 9.2. `exceptionally`, `handle`, and `whenComplete`
 
 ```java
 CompletableFuture<String> output = client
@@ -454,87 +454,87 @@ CompletableFuture<String> output = client
         .exceptionally(error -> "fallback");
 ```
 
-Ở đây `exceptionally` **chỉ chạy khi có lỗi** và cung cấp kết quả `String` thay thế. Nếu response thành công, stage giữ body gốc.
+Here `exceptionally` **runs only on error** and provides a replacement `String` result. If the response succeeds, the stage retains the original body.
 
-Khác biệt:
+Differences:
 
-- **`exceptionally(Function<Throwable,T>)`:** trả fallback **cùng kiểu T** khi lỗi.
-- **`handle(BiFunction<T,Throwable,U>)`:** chạy với **thành công hoặc lỗi**, trả kết quả kiểu U tùy logic.
-- **`whenComplete(BiConsumer<T,Throwable>)`:** dùng để quan sát/log cả hai trạng thái; về cơ bản **giữ nguyên kết quả/lỗi** khi callback không ném lỗi, không phải cách chính để đổi giá trị.
+- **`exceptionally(Function<Throwable,T>)`:** returns a fallback of the **same type `T`** on error.
+- **`handle(BiFunction<T,Throwable,U>)`:** runs on **success or error**, returning a result of type `U` depending on logic.
+- **`whenComplete(BiConsumer<T,Throwable>)`:** used to observe/log both states; essentially **preserves the original result/error** when the callback does not throw, and is not the primary way to change the value.
 
-Với future kiểu `CompletableFuture<Integer>`, callback của `exceptionally` phải trả `Integer`, không thể tự trả `String` nếu chưa đổi kiểu pipeline. **Vị trí đặt bước recovery quyết định loại giá trị được phép trả.**
+For a future of type `CompletableFuture<Integer>`, the `exceptionally` callback must return an `Integer`; it cannot return a `String` unless the pipeline type was changed earlier. **Where the recovery step is placed determines the return type allowed.**
 
-### 9.3. `join()`, `get()`, timeout và cancellation
+### 9.3. `join()`, `get()`, Timeouts, and Cancellation
 
-- `join()` **có thể block** nếu stage chưa xong; khi lỗi thường ném `CompletionException` (unchecked) với cause; khi bị hủy có thể ném `CancellationException`.
-- `get()` cũng block, nhưng ném `ExecutionException` (checked) hoặc `InterruptedException`; `get(timeout, unit)` còn có thể ném `TimeoutException`.
-- `HttpRequest.Builder.timeout(Duration)` xác lập timeout của **request HTTP**. `CompletableFuture.orTimeout(...)` hoặc `get(timeout, unit)` là cách khác để quản lý giới hạn thời gian của **future/chờ kết quả**; không đồng nhất ngữ nghĩa của chúng.
-- Hủy future/HTTP request không đảm bảo server chưa nhận request. Không xem `cancel()` là rollback một thao tác ghi dữ liệu từ xa; với retry cần chính sách idempotency phù hợp.
-- Trong ứng dụng bất đồng bộ, ưu tiên tiếp nối bằng stage; dùng `join()` tại ranh giới phù hợp như entry point, test hoặc khi buộc phải đồng bộ, **không block trong completion callback hay UI thread**.
+- `join()` **may block** if the stage is not done; on failure it typically throws `CompletionException` (unchecked) with a cause; on cancellation it can throw `CancellationException`.
+- `get()` also blocks, but throws `ExecutionException` (checked) or `InterruptedException`; `get(timeout, unit)` can also throw `TimeoutException`.
+- `HttpRequest.Builder.timeout(Duration)` configures the **HTTP request** timeout. `CompletableFuture.orTimeout(...)` or `get(timeout, unit)` are different mechanisms for managing **future/wait** time limits; do not equate their semantics.
+- Cancelling a future/HTTP request does not guarantee the server has not received the request. Never treat `cancel()` as rolling back a remote write operation; for retries, apply an appropriate idempotency policy.
+- In asynchronous applications, prefer chaining stages; use `join()` at suitable boundaries such as entry points, tests, or when forced to synchronize, **never blocking inside completion callbacks or UI threads**.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-| Lỗi/hiểu nhầm | Nguyên nhân | Cách xử lý |
+| Pitfall/misconception | Cause | How to handle |
 | --- | --- | --- |
-| Tưởng `thenApply` chạy thread mới | Non-async continuation có thể chạy tại thread hoàn tất/caller | Không suy luận thread; dùng `thenApplyAsync(..., executor)` khi cần |
-| Dùng `thenAccept` để tạo giá trị cho bước sau | `Consumer` trả `void`; stage mới là `Void` | Dùng `thenApply`, giữ stage kết quả T |
-| Dùng `thenApply(id -> sendAsync(...))` | Tạo `CompletableFuture<CompletableFuture<...>>` | Dùng `thenCompose` để nối phẳng |
-| Dùng `thenCompose` với callback trả giá trị thường | Cần trả `CompletionStage<U>` | Dùng `thenApply` |
-| Tưởng HTTP 503 luôn làm `sendAsync` fail | HTTP status khác lỗi transport | Kiểm tra `response.statusCode()` và tự quyết định |
-| Tưởng `thenAccept` chạy kể cả khi upstream fail | Success-only callback sẽ bị bỏ qua | Dùng `whenComplete`/`handle` hoặc recovery |
-| `join()` ngay sau từng `sendAsync` | Đang đợi đồng bộ từng tác vụ | Khởi tạo future sớm, nối continuation, chỉ join khi cần |
-| `thenApplyAsync` bị nhầm là luôn dùng executor HttpClient | Executor mặc định thuộc CompletableFuture | Cấp `Executor` tường minh khi quan trọng |
-| Hai request độc lập nối qua `thenCompose` | Tạo phụ thuộc không cần thiết | Dùng `thenCombine`/`allOf` |
-| Mapper ném `NumberFormatException` | Body sai định dạng | Validate status/content trước khi parse, xử lý exception |
-| `exceptionally` trả giá trị sai kiểu | Fallback phải phù hợp với T của stage hiện tại | Đặt recovery sau bước chuyển kiểu thích hợp |
-| `cancel()` được coi là undo request | Hủy là best-effort | Thiết kế retry/idempotency theo contract |
-| Callback ghi mutable state không đồng bộ | Nhiều thread có thể chạy continuation | Dùng immutable values, đồng bộ hoặc cấu trúc thread-safe |
+| Thinking `thenApply` runs on a new thread | Non-async continuations may run on the completing/calling thread | Do not assume threads; use `thenApplyAsync(..., executor)` when needed |
+| Using `thenAccept` to produce a value for the next step | `Consumer` returns `void`; new stage is `Void` | Use `thenApply`, keep the `T` result stage |
+| Using `thenApply(id -> sendAsync(...))` | Produces `CompletableFuture<CompletableFuture<...>>` | Use `thenCompose` to flatten |
+| Using `thenCompose` with a callback returning a plain value | Must return a `CompletionStage<U>` | Use `thenApply` |
+| Thinking HTTP 503 always fails `sendAsync` | HTTP status differs from transport errors | Check `response.statusCode()` and decide explicitly |
+| Thinking `thenAccept` runs even when upstream fails | Success-only callbacks are skipped | Use `whenComplete`/`handle` or recovery |
+| Calling `join()` right after each `sendAsync` | Waiting synchronously on each task | Start futures early, chain continuations, join only when needed |
+| Mistaking `thenApplyAsync` as always using HttpClient's executor | Default executor belongs to `CompletableFuture` | Pass an explicit `Executor` when it matters |
+| Chaining two independent requests with `thenCompose` | Creates unnecessary dependency | Use `thenCombine`/`allOf` |
+| Mapper throws `NumberFormatException` | Malformed body | Validate status/content before parsing, handle exceptions |
+| `exceptionally` returns wrong type | Fallback must match current stage's `T` | Place recovery after the appropriate type transformation |
+| Treating `cancel()` as undoing the request | Cancellation is best-effort | Design retry/idempotency per contract |
+| Callback mutates shared state without synchronization | Multiple threads can run continuations | Use immutable values, synchronization, or thread-safe structures |
 
-## 11. Best practices khi dùng Java 11+
+## 11. Best Practices for Java 11+
 
-1. **Tách bước rõ:** `sendAsync` cho I/O; `thenApply` cho parse/map; `thenCompose` để gọi HTTP phụ thuộc; `thenAccept` cho side effect cuối.
-2. **Kiểm tra status trước khi parse** thành công. Đừng parse HTML error 503 như DTO JSON.
-3. **Chọn charset rõ ràng**, ví dụ UTF-8. `String.length()` là số UTF-16 code units, không phải byte count.
-4. **Hạn chế dữ liệu lớn:** `BodyHandlers.ofString()` gom toàn bộ text vào bộ nhớ; dùng handler phù hợp và quản lý tài nguyên với streaming.
-5. **Tránh block completion thread** bằng I/O nặng. Với parse CPU-intensive chọn executor/async stage phù hợp.
-6. **Không ép request độc lập thành chuỗi phụ thuộc.** Bắt đầu cùng lúc, ghép kết quả sau.
-7. **Xử lý lỗi đầy đủ:** phân biệt HTTP status, timeout/IOException, parse exception; dùng `exceptionally`, `handle`, `whenComplete` theo mục đích.
-8. **Tái sử dụng `HttpClient`** phù hợp, thay vì tạo client mới cho từng phần tử của vòng lặp.
-9. **Không log secrets:** không in token, cookie, auth header hay dữ liệu cá nhân trong body.
-10. **Giới hạn thời gian và cẩn trọng hủy/retry:** hủy không đảm bảo server ngừng xử lý.
-11. **Không chia sẻ mutable state thiếu đồng bộ** giữa các callback.
-12. **Tiếp tục dùng API hiện hành:** `CompletableFuture`/`CompletionStage` và `HttpClient.sendAsync` vẫn được hỗ trợ, và ví dụ `--release 11` đã được kiểm thử.
+1. **Separate responsibilities clearly:** `sendAsync` for I/O; `thenApply` for parse/map; `thenCompose` for dependent HTTP calls; `thenAccept` for final side effects.
+2. **Check status before parsing** as success. Do not parse a 503 HTML error page as a JSON DTO.
+3. **Specify charset explicitly**, e.g., UTF-8. `String.length()` is the number of UTF-16 code units, not the byte count.
+4. **Bound large payloads:** `BodyHandlers.ofString()` buffers the entire text in memory; use appropriate handlers and manage resources with streaming.
+5. **Avoid blocking completion threads** with heavy I/O. For CPU-intensive parsing, choose an appropriate executor/async stage.
+6. **Do not force independent requests into a sequential chain.** Start them together, merge results afterward.
+7. **Handle errors thoroughly:** distinguish HTTP status, timeout/IOException, and parse exceptions; use `exceptionally`, `handle`, and `whenComplete` for their intended roles.
+8. **Reuse `HttpClient`** appropriately instead of creating a new client for every loop iteration.
+9. **Do not log secrets:** never print tokens, cookies, auth headers, or personal data in bodies.
+10. **Bound durations and be careful with cancel/retry:** cancellation does not guarantee the server stops processing.
+11. **Do not share unsynchronized mutable state** across callbacks.
+12. **Keep using current APIs:** `CompletableFuture`/`CompletionStage` and `HttpClient.sendAsync` remain supported, and the `--release 11` example has been verified.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1:** `sendAsync(...).thenApply(HttpResponse::body)` trả kiểu gì khi dùng `BodyHandlers.ofString(UTF_8)`?  
-**Đáp án:** `CompletableFuture<String>`, không phải `CompletableFuture<HttpResponse<String>>`.
+**Q1:** What type does `sendAsync(...).thenApply(HttpResponse::body)` return when using `BodyHandlers.ofString(UTF_8)`?  
+**Answer:** `CompletableFuture<String>`, not `CompletableFuture<HttpResponse<String>>`.
 
-**Câu 2:** `thenAccept(System.out::println)` trả kiểu nào?  
-**Đáp án:** `CompletableFuture<Void>`. Khi thành công, `join()` trả `null`.
+**Q2:** What type does `thenAccept(System.out::println)` return?  
+**Answer:** `CompletableFuture<Void>`. On success, `join()` returns `null`.
 
-**Câu 3:** Tại sao `thenApply(id -> client.sendAsync(...))` có thể gây vấn đề?  
-**Đáp án:** Nó tạo future lồng nhau; `thenCompose` tạo stage phẳng để quan sát kết quả request B.
+**Q3:** Why can `thenApply(id -> client.sendAsync(...))` cause issues?  
+**Answer:** It creates nested futures; `thenCompose` creates a flat stage to observe request B's result.
 
-**Câu 4:** Server trả 503, `sendAsync` bắt buộc fail không?  
-**Đáp án:** Không. Có thể nhận một `HttpResponse` hợp lệ; chính sách lỗi HTTP do ứng dụng quyết định.
+**Q4:** If the server returns 503, must `sendAsync` fail?  
+**Answer:** No. A valid `HttpResponse` can still be received; HTTP error policy is decided by the application.
 
-**Câu 5:** Hai request không liên quan nhau nên dùng `thenCompose` không?  
-**Đáp án:** Không cần. Có thể khởi động độc lập rồi dùng `thenCombine` hoặc `allOf`.
+**Q5:** Should two unrelated requests use `thenCompose`?  
+**Answer:** Not needed. Start them independently and use `thenCombine` or `allOf`.
 
-**Câu 6:** `thenApply` chạy ở main thread hay completion thread?  
-**Đáp án:** Không có thread cố định được bảo đảm; nó có thể chạy trên thread hoàn tất hoặc caller. Dùng biến thể `Async` và executor khi cần điều khiển.
+**Q6:** Does `thenApply` run on the main thread or the completion thread?  
+**Answer:** No fixed thread is guaranteed; it may run on the completing thread or the caller thread. Use `Async` variants and an executor when control is needed.
 
-**Câu 7:** Nếu mapper parse ném exception, `thenAccept` ở sau có chạy không?  
-**Đáp án:** Không, trừ khi đã có bước recovery đưa pipeline về trạng thái hoàn thành bình thường.
+**Q7:** If the parsing mapper throws an exception, will a downstream `thenAccept` execute?  
+**Answer:** No, unless a recovery step restores the pipeline to a normal completion state.
 
-## 13. Tổng kết
+## 13. Summary
 
-- `thenApply(Function<T,U>)` **chuyển một giá trị T thành U**; dùng khi parse/chọn dữ liệu từ `HttpResponse`.
-- `thenAccept(Consumer<T>)` **sử dụng T nhưng không tạo kết quả mới**; trả `CompletableFuture<Void>`.
-- `thenCompose(Function<T,CompletionStage<U>>)` **nối một stage phụ thuộc** và tránh `CompletableFuture<CompletableFuture<U>>`.
-- `sendAsync` không block caller để đợi HTTP, nhưng callback non-async không được đảm bảo chạy ở thread riêng. `thenApplyAsync(..., executor)` và các overload tương ứng dùng khi cần kiểm soát executor.
-- HTTP status 4xx/5xx không mặc nhiên là exceptional completion. Tách lỗi network, status và lỗi parse; sử dụng recovery đúng chỗ.
-- `join()` có thể block; chỉ dùng ở ranh giới phù hợp. Với request độc lập, dùng `thenCombine` thay vì nối `thenCompose`.
+- `thenApply(Function<T,U>)` **transforms a value `T` into `U`**; use it when parsing/extracting data from `HttpResponse`.
+- `thenAccept(Consumer<T>)` **uses `T` without producing a new result**; returns `CompletableFuture<Void>`.
+- `thenCompose(Function<T,CompletionStage<U>>)` **chains a dependent stage** and avoids `CompletableFuture<CompletableFuture<U>>`.
+- `sendAsync` does not block the caller to wait for HTTP, but non-async callbacks are not guaranteed to run on a separate thread. Use `thenApplyAsync(..., executor)` and corresponding overloads when executor control is needed.
+- HTTP 4xx/5xx statuses are not automatically exceptional completions. Separate network, status, and parse errors; place recovery appropriately.
+- `join()` can block; use it only at appropriate boundaries. For independent requests, use `thenCombine` instead of chaining `thenCompose`.
 
-**Tài liệu chính thức còn áp dụng:** [Oracle Java 11 — HttpClient.sendAsync](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html); [Oracle Java 11 — CompletionStage](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletionStage.html); [Oracle Java 11 — CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html); [Oracle Java 26 — CompletableFuture](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html); [JEP 321 — HTTP Client Standard](https://openjdk.org/jeps/321).
+**Still-applicable official documentation:** [Oracle Java 11 — HttpClient.sendAsync](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html); [Oracle Java 11 — CompletionStage](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletionStage.html); [Oracle Java 11 — CompletableFuture](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html); [Oracle Java 26 — CompletableFuture](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html); [JEP 321 — HTTP Client Standard](https://openjdk.org/jeps/321).

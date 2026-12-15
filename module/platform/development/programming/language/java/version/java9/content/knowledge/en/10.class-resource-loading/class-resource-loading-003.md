@@ -1,75 +1,75 @@
-# Không giả định system class loader là URLClassLoader
+# Do Not Assume the System Class Loader Is a URLClassLoader
 
-Trong Java, **system class loader** là class loader dùng để nạp các lớp ứng dụng theo cấu hình khởi chạy của JVM. Có thể lấy nó bằng:
+In Java, the **system class loader** is the class loader used to load application classes according to the JVM's launch configuration. It can be obtained via:
 
 ~~~java
 ClassLoader systemLoader = ClassLoader.getSystemClassLoader();
 ~~~
 
-Không nên ép kiểu kết quả sang URLClassLoader hoặc gọi các phương thức riêng của URLClassLoader như getURLs(). API chỉ bảo đảm đối tượng trả về là một ClassLoader; kiểu implementation cụ thể phụ thuộc JVM, phiên bản Java và cấu hình khởi chạy.
+You should not cast the result to URLClassLoader or call URLClassLoader-specific methods such as getURLs(). The API only guarantees that the returned object is a ClassLoader; the concrete implementation type depends on the JVM, Java version, and launch configuration.
 
-Từ Java 9, implementation class loader tích hợp của JDK đã thay đổi cùng với JPMS. Trên các JDK hiện đại, application/system loader mặc định thường là implementation nội bộ của JDK, không phải URLClassLoader. Ứng dụng cần dùng API chung của ClassLoader, hoặc tự tạo URLClassLoader khi thật sự cần nạp lớp từ một tập URL do ứng dụng quản lý.
+Since Java 9, the JDK's built-in class loader implementation changed alongside JPMS. On modern JDKs, the default application/system loader is typically an internal JDK implementation, not a URLClassLoader. Applications should use the general ClassLoader API, or create their own URLClassLoader when they genuinely need to load classes from an application-managed set of URLs.
 
-## 1. System class loader là gì?
+## 1. What Is the System Class Loader?
 
-JVM sử dụng class loader để tìm, nạp và định nghĩa class. Một số loader thường gặp trong môi trường Java hiện đại:
+The JVM uses class loaders to find, load, and define classes. Common loaders in a modern Java environment include:
 
-| Class loader | Vai trò |
+| Class loader | Role |
 |---|---|
-| Bootstrap class loader | Nạp các lớp nền tảng của Java. Nó được triển khai ở mức JVM và có thể được biểu diễn bằng null khi truy vấn parent. |
-| Platform class loader | Nạp các lớp nền tảng không thuộc bootstrap loader; có thể lấy bằng ClassLoader.getPlatformClassLoader() từ Java 9. |
-| System / application class loader | Nạp các lớp ứng dụng theo cấu hình khởi chạy, classpath và các module được gán cho loader này. Lấy bằng ClassLoader.getSystemClassLoader(). |
-| Custom class loader | Loader do ứng dụng hoặc framework tạo để nạp lớp theo quy tắc riêng. |
+| Bootstrap class loader | Loads Java's core platform classes. It is implemented at the JVM level and may be represented as null when querying a parent. |
+| Platform class loader | Loads platform classes not belonging to the bootstrap loader; obtainable via ClassLoader.getPlatformClassLoader() since Java 9. |
+| System / application class loader | Loads application classes according to the launch configuration, classpath, and modules assigned to this loader. Obtained via ClassLoader.getSystemClassLoader(). |
+| Custom class loader | A loader created by an application or framework to load classes according to custom rules. |
 
-Các tên trên mô tả vai trò và quan hệ nạp lớp. Không nên suy ra một vai trò phải tương ứng với một implementation class cụ thể.
+The names above describe roles and class-loading relationships. You should not infer that a role must correspond to a specific implementation class.
 
-### 1.1. System class loader không có hợp đồng là URLClassLoader
+### 1.1. The System Class Loader Is Not Contracted to Be a URLClassLoader
 
-URLClassLoader là một implementation cụ thể của ClassLoader. Nó có thể nạp class và resource từ một mảng URL, chẳng hạn thư mục class hoặc JAR.
+URLClassLoader is a specific ClassLoader implementation. It can load classes and resources from an array of URLs, such as class directories or JARs.
 
-Trong các JDK cũ, application class loader mặc định từng được triển khai bằng URLClassLoader. Từ Java 9, JDK sử dụng implementation class loader tích hợp để hỗ trợ module system. Tên lớp implementation là chi tiết nội bộ, không phải hợp đồng ứng dụng được phép dựa vào.
+In older JDKs, the default application class loader used to be implemented with URLClassLoader. Since Java 9, the JDK uses built-in class loader implementations to support the module system. The implementation class name is an internal detail, not a contract that applications are allowed to rely on.
 
-Ngoài ra, system class loader có thể được tùy biến bằng thuộc tính khởi chạy java.system.class.loader. Vì vậy, ngay cả khi một môi trường cụ thể trả về URLClassLoader, không thể coi đó là bảo đảm chung cho mọi JVM.
+Additionally, the system class loader can be customized via the java.system.class.loader launch property. Therefore, even if a specific environment returns a URLClassLoader, it cannot be treated as a general guarantee across all JVMs.
 
-Đoạn code sau không an toàn:
+The following code is unsafe:
 
 ~~~java
 URLClassLoader loader =
         (URLClassLoader) ClassLoader.getSystemClassLoader();
 ~~~
 
-Nếu system loader không phải URLClassLoader, lệnh ép kiểu có thể ném ClassCastException. Ngay cả khi ép kiểu thành công trên một môi trường, việc dùng getURLs() để suy ra toàn bộ classpath vẫn không phản ánh module path, custom loader, nested JAR hoặc các nguồn nạp lớp khác.
+If the system loader is not a URLClassLoader, the cast can throw ClassCastException. Even if the cast succeeds in one environment, using getURLs() to infer the entire classpath still fails to reflect the module path, custom loaders, nested JARs, or other class-loading sources.
 
-**Quy tắc:** dùng kiểu ClassLoader cho thao tác nạp lớp thông thường; chỉ dùng URLClassLoader khi chính ứng dụng đã tạo hoặc nhận một instance có kiểu đó theo hợp đồng rõ ràng.
+**Rule:** use the ClassLoader type for general class-loading operations; only use URLClassLoader when the application itself created or received an instance of that type under an explicit contract.
 
-## 2. Dùng API ClassLoader thay vì phụ thuộc implementation
+## 2. Using the ClassLoader API Instead of Implementation Details
 
-### 2.1. Lấy system class loader
+### 2.1. Obtaining the System Class Loader
 
 ~~~java
 ClassLoader systemLoader = ClassLoader.getSystemClassLoader();
 ~~~
 
-Giữ biến ở kiểu ClassLoader. Không cần biết implementation bên dưới là lớp nào để gọi các API chuẩn.
+Keep the variable typed as ClassLoader. You do not need to know the underlying implementation class to call standard APIs.
 
-Nếu cần loader nền tảng từ Java 9 trở lên:
+If you need the platform loader on Java 9 or later:
 
 ~~~java
 ClassLoader platformLoader = ClassLoader.getPlatformClassLoader();
 ~~~
 
-Platform loader và system loader có mục đích khác nhau. Không thay thế lẫn nhau một cách tùy tiện: ứng dụng thường dùng system loader cho lớp ứng dụng; platform loader phục vụ lớp nền tảng được phân tách khỏi bootstrap loader.
+The platform loader and system loader serve different purposes. Do not substitute one for the other arbitrarily: applications typically use the system loader for application classes; the platform loader serves platform classes separated from the bootstrap loader.
 
-### 2.2. Nạp class
+### 2.2. Loading Classes
 
-Dùng loadClass khi đã có tên đầy đủ của class:
+Use loadClass when you have the fully qualified class name:
 
 ~~~java
 ClassLoader loader = ClassLoader.getSystemClassLoader();
 Class<?> type = loader.loadClass("com.example.app.Main");
 ~~~
 
-Hoặc dùng Class.forName khi muốn chỉ định loader và có quyền điều khiển việc khởi tạo class:
+Or use Class.forName when you want to specify the loader and control class initialization:
 
 ~~~java
 Class<?> type = Class.forName(
@@ -79,13 +79,13 @@ Class<?> type = Class.forName(
 );
 ~~~
 
-Tham số false yêu cầu không khởi tạo class ngay tại lời gọi này. Khởi tạo class thường bao gồm chạy static initializer và xảy ra khi class được sử dụng theo quy tắc JVM.
+The false argument requests not initializing the class immediately upon this call. Class initialization typically includes running static initializers and occurs when the class is used according to JVM rules.
 
-loadClass và Class.forName có thể ném ClassNotFoundException nếu loader không tìm thấy class. Lỗi liên kết hoặc khởi tạo có thể phát sinh sau đó nếu class thiếu dependency hoặc có lỗi trong quá trình khởi tạo.
+loadClass and Class.forName can throw ClassNotFoundException if the loader cannot find the class. Linking or initialization errors may arise later if the class is missing dependencies or encounters an error during initialization.
 
-### 2.3. Tìm resource
+### 2.3. Finding Resources
 
-Nếu mục tiêu là đọc file cấu hình hoặc resource trong classpath, hãy dùng API resource thay vì lấy URL từ URLClassLoader:
+If the goal is to read a configuration file or resource on the classpath, use the resource APIs rather than retrieving URLs from URLClassLoader:
 
 ~~~java
 ClassLoader loader = ClassLoader.getSystemClassLoader();
@@ -102,7 +102,7 @@ try (InputStream input = config.openStream()) {
 }
 ~~~
 
-Ví dụ đầy đủ hơn:
+A more complete example:
 
 ~~~java
 import java.io.InputStream;
@@ -128,11 +128,11 @@ public class ResourceExample {
 }
 ~~~
 
-Nếu resource thuộc một class cụ thể, SomeClass.class.getResource(...) hoặc SomeClass.class.getResourceAsStream(...) thường thuận tiện hơn vì việc tìm kiếm được gắn với class đó và quy tắc đường dẫn tương ứng.
+If a resource belongs to a specific class, SomeClass.class.getResource(...) or SomeClass.class.getResourceAsStream(...) is often more convenient because lookup is tied to that class and its corresponding path rules.
 
-### 2.4. Tìm tất cả resource cùng tên
+### 2.4. Finding All Resources with the Same Name
 
-Dùng getResources khi có thể có nhiều resource cùng tên, ví dụ nhiều JAR cùng cung cấp một file cấu hình:
+Use getResources when multiple resources may share the same name, for example when multiple JARs provide a configuration file:
 
 ~~~java
 Enumeration<URL> resources =
@@ -144,15 +144,15 @@ while (resources.hasMoreElements()) {
 }
 ~~~
 
-getResource trả về một resource phù hợp đầu tiên theo quy tắc tìm kiếm của loader; getResources cho phép duyệt các resource được tìm thấy.
+getResource returns the first matching resource according to the loader's search order; getResources lets you iterate over the discovered resources.
 
-Trong môi trường JPMS, resource thuộc named module còn chịu quy tắc đóng gói module. Không nên giả định mọi resource trong package nội bộ của module đều có thể được nhìn thấy từ mọi module khác. Hãy công bố hoặc mở package theo đúng nhu cầu và dùng API/module phù hợp.
+In a JPMS environment, resources belonging to named modules are also subject to module encapsulation rules. Do not assume every resource in an internal package of a module is visible to every other module. Export or open packages appropriately as needed and use the proper APIs/modules.
 
-## 3. Khi nào nên tạo URLClassLoader?
+## 3. When Should You Create a URLClassLoader?
 
-Nếu ứng dụng cần nạp plugin từ một JAR nằm ở đường dẫn do người dùng cấu hình, có thể tự tạo URLClassLoader.
+If an application needs to load a plugin from a JAR at a user-configured path, it can create its own URLClassLoader.
 
-Ví dụ:
+Example:
 
 ~~~java
 Path pluginJar = Path.of("plugins", "greeting-plugin.jar");
@@ -172,13 +172,13 @@ try (URLClassLoader pluginLoader = new URLClassLoader(
 }
 ~~~
 
-Ở đây, ứng dụng chủ động tạo một URLClassLoader với URL cụ thể. Việc dùng kiểu URLClassLoader là hợp lệ vì đối tượng đó được khởi tạo bằng constructor tương ứng; không có giả định nào về kiểu của system class loader.
+Here, the application explicitly creates a URLClassLoader with specific URLs. Using the URLClassLoader type is valid because that object was instantiated with its constructor; no assumption is made about the type of the system class loader.
 
-### 3.1. Parent delegation
+### 3.1. Parent Delegation
 
-Constructor nhận parent xác định loader cha. Theo mô hình delegation thông thường, loader sẽ hỏi parent trước khi tự tìm class. Nếu parent đã nạp class cùng tên, plugin loader có thể nhận lại class từ parent.
+The constructor accepting a parent specifies the parent loader. Under the standard delegation model, the loader queries the parent before searching for the class itself. If the parent has already loaded a class with the same name, the plugin loader can receive that class from the parent.
 
-Ví dụ:
+Example:
 
 ~~~java
 URLClassLoader pluginLoader = new URLClassLoader(
@@ -187,11 +187,11 @@ URLClassLoader pluginLoader = new URLClassLoader(
 );
 ~~~
 
-Cách này cho phép plugin dùng các API ứng dụng đã có trên system classpath. Nếu cần cô lập plugin hoặc chia sẻ một API riêng, phải thiết kế parent và ranh giới class identity cẩn thận. Hai class cùng tên nhưng được định nghĩa bởi hai class loader khác nhau vẫn có thể là hai kiểu khác nhau đối với JVM.
+This approach allows the plugin to use application APIs already present on the system classpath. If you need to isolate plugins or share a separate API, you must carefully design the parent and class identity boundaries. Two classes with the same name defined by two different class loaders are still two distinct types to the JVM.
 
-### 3.2. Đóng URLClassLoader
+### 3.2. Closing a URLClassLoader
 
-URLClassLoader triển khai Closeable. Khi không còn cần nạp class/resource từ các URL của loader, hãy đóng nó, tốt nhất bằng try-with-resources:
+URLClassLoader implements Closeable. When you no longer need to load classes or resources from the loader's URLs, close it, preferably with try-with-resources:
 
 ~~~java
 try (URLClassLoader loader = new URLClassLoader(urls, parent)) {
@@ -199,19 +199,19 @@ try (URLClassLoader loader = new URLClassLoader(urls, parent)) {
 }
 ~~~
 
-Đóng loader giúp giải phóng các tài nguyên như file JAR đang mở và ngăn loader tiếp tục nạp class/resource mới từ các URL đó. Các class đã được nạp không tự động bị unload ngay khi gọi close(). Việc unload còn phụ thuộc loader có thể được thu gom rác và không còn tham chiếu giữ lại hay không.
+Closing the loader releases resources such as open JAR files and prevents the loader from continuing to load new classes/resources from those URLs. Already loaded classes are not automatically unloaded immediately upon calling close(). Unloading also depends on whether the loader can be garbage-collected and no longer has retaining references.
 
-Không nên đóng system class loader do JVM quản lý. Ứng dụng chỉ đóng các loader mà chính nó tạo và sở hữu theo hợp đồng vòng đời.
+Do not close the JVM-managed system class loader. An application should only close loaders that it created and owns under its lifecycle contract.
 
-## 4. Ví dụ hoàn chỉnh: nạp plugin từ JAR bằng URLClassLoader
+## 4. Complete Example: Loading a Plugin from a JAR with URLClassLoader
 
-Ví dụ này gồm hai phần:
+This example consists of two parts:
 
-- Ứng dụng chính chạy trên classpath và nhận đường dẫn plugin JAR qua tham số dòng lệnh.
-- Plugin được biên dịch thành JAR riêng, không có mặt trên classpath của ứng dụng chính.
-- Ứng dụng tạo một URLClassLoader riêng để nạp plugin.
+- The main application runs on the classpath and accepts the plugin JAR path as a command-line argument.
+- The plugin is compiled into a separate JAR, not present on the main application's classpath.
+- The application creates a separate URLClassLoader to load the plugin.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory Structure
 
 ~~~text
 project/
@@ -225,7 +225,7 @@ project/
     └── greeting-plugin.jar
 ~~~
 
-### 4.2. Mã plugin
+### 4.2. Plugin Code
 
 File plugin-src/com/example/plugin/GreetingPlugin.java:
 
@@ -242,7 +242,7 @@ public final class GreetingPlugin {
 }
 ~~~
 
-### 4.3. Ứng dụng nạp plugin
+### 4.3. Application Loading the Plugin
 
 File app-src/com/example/app/Main.java:
 
@@ -287,83 +287,83 @@ public class Main {
 }
 ~~~
 
-Ví dụ dùng reflection để giữ ứng dụng chính không cần compile-time dependency vào class GreetingPlugin. Trong hệ thống lớn, một SPI/interface chung thường dễ bảo trì và an toàn kiểu hơn; khi đó plugin triển khai interface và ứng dụng ép kiểu về interface được chia sẻ.
+The example uses reflection so the main application needs no compile-time dependency on GreetingPlugin. In larger systems, a shared SPI/interface is usually easier to maintain and more type-safe; the plugin implements the interface and the application casts to the shared interface.
 
-### 4.4. Biên dịch và đóng gói
+### 4.4. Compiling and Packaging
 
-Từ thư mục project, tạo thư mục đầu ra:
+From the project directory, create the output directories:
 
 ~~~bash
 mkdir -p app-out plugin-classes plugins
 ~~~
 
-Biên dịch ứng dụng chính:
+Compile the main application:
 
 ~~~bash
 javac -d app-out app-src/com/example/app/Main.java
 ~~~
 
-Biên dịch plugin riêng:
+Compile the plugin separately:
 
 ~~~bash
 javac -d plugin-classes plugin-src/com/example/plugin/GreetingPlugin.java
 ~~~
 
-Đóng gói plugin thành JAR:
+Package the plugin into a JAR:
 
 ~~~bash
 jar --create --file plugins/greeting-plugin.jar -C plugin-classes .
 ~~~
 
-### 4.5. Chạy ứng dụng
+### 4.5. Running the Application
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 java -cp app-out com.example.app.Main plugins/greeting-plugin.jar
 ~~~
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 java -cp app-out com.example.app.Main plugins/greeting-plugin.jar
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 System loader available: true
 Hello, Ada from plugin!
 ~~~
 
-Ứng dụng chỉ đưa app-out lên classpath. Plugin JAR được mở bởi URLClassLoader riêng nên ứng dụng không cần thêm plugin JAR vào system classpath.
+The application places only app-out on the classpath. The plugin JAR is opened by a separate URLClassLoader, so the application does not need to add the plugin JAR to the system classpath.
 
-Dòng System loader available: true chỉ xác nhận loader hệ thống có mặt. Ví dụ không in hoặc dựa vào tên implementation cụ thể, vì tên và kiểu class loader có thể thay đổi giữa các JVM.
+The line System loader available: true only confirms that the system loader is present. The example does not print or rely on a specific implementation name, because class loader names and types can change across JVMs.
 
-## 5. Phân biệt ClassLoader, URLClassLoader và module path
+## 5. Distinguishing ClassLoader, URLClassLoader, and Module Path
 
-| Công cụ/API | Dùng khi nào | Điều không nên giả định |
+| Tool/API | When to use | What not to assume |
 |---|---|---|
-| ClassLoader | Nạp class, tìm resource, truy cập parent và loader theo API chuẩn | Không có phương thức getURLs() |
-| ClassLoader.getSystemClassLoader() | Lấy loader hệ thống theo cấu hình JVM | Không đảm bảo kết quả là URLClassLoader |
-| URLClassLoader | Tự tạo loader để nạp class/resource từ một hoặc nhiều URL | Không phải cách lấy toàn bộ classpath của JVM |
-| ClassLoader.getPlatformClassLoader() | Lấy platform loader trên Java 9+ | Không phải loader thay thế system loader cho mọi ứng dụng |
-| ModuleLayer | Làm việc với cấu hình và lớp module ở runtime | Không nên giả định mọi module đều được nạp bởi cùng một loader |
+| ClassLoader | Loading classes, finding resources, accessing parent and loader via standard APIs | Does not have a getURLs() method |
+| ClassLoader.getSystemClassLoader() | Obtaining the JVM-configured system loader | Not guaranteed to be a URLClassLoader |
+| URLClassLoader | Creating your own loader to load classes/resources from one or more URLs | Not a way to retrieve the entire JVM classpath |
+| ClassLoader.getPlatformClassLoader() | Obtaining the platform loader on Java 9+ | Not a replacement for the system loader for all applications |
+| ModuleLayer | Working with module configurations and layers at runtime | Do not assume all modules are loaded by the same loader |
 
-Classpath và module path cũng là hai cấu hình khác nhau. URLClassLoader không phải công cụ tổng quát để liệt kê hoặc quản lý module path. Với module JPMS, hãy dùng module system và API như ModuleLayer khi cần thao tác với module layer.
+Classpath and module path are also two different configurations. URLClassLoader is not a general-purpose tool for listing or managing the module path. For JPMS modules, use the module system and APIs such as ModuleLayer when working with module layers.
 
-Ví dụ lấy loader gắn với một module trong boot layer:
+Example of getting the loader associated with a module in the boot layer:
 
 ~~~java
 ClassLoader moduleLoader =
         ModuleLayer.boot().findLoader("com.example.app");
 ~~~
 
-Tên module phải tồn tại trong layer; nếu không, API có thể ném IllegalArgumentException. Module trong cùng layer cũng không nhất thiết phải có một loader riêng biệt cho từng module.
+The module name must exist in the layer; otherwise, the API may throw IllegalArgumentException. Modules within the same layer also do not necessarily each have a separate loader.
 
-## 6. Nếu cần biết classpath thì làm thế nào?
+## 6. How to Inspect the Classpath If Needed?
 
-Không dùng ép kiểu system loader sang URLClassLoader rồi gọi getURLs() để suy ra classpath. Nếu chỉ cần xem giá trị classpath được truyền qua cấu hình JVM, có thể đọc system property:
+Do not cast the system loader to URLClassLoader and call getURLs() to infer the classpath. If you only need to inspect the classpath value passed via the JVM configuration, you can read the system property:
 
 ~~~java
 String configuredClasspath =
@@ -371,40 +371,40 @@ String configuredClasspath =
 System.out.println(configuredClasspath);
 ~~~
 
-Giá trị này là chuỗi cấu hình classpath của tiến trình, không phải danh sách đầy đủ mọi nguồn mà mọi class loader có thể sử dụng. Nó không đại diện cho module path, các custom loader, plugin JAR được nạp động hay mọi nguồn resource có thể có.
+This value is the process's configured classpath string, not a complete list of every source that every class loader can use. It does not represent the module path, custom loaders, dynamically loaded plugin JARs, or all possible resource sources.
 
-Nếu mục tiêu là tìm một resource, dùng getResource hoặc getResources. Nếu mục tiêu là nạp plugin, quản lý rõ danh sách URL của plugin và tạo loader riêng. Nếu mục tiêu là kiểm tra module, dùng công cụ và API JPMS tương ứng.
+If the goal is to find a resource, use getResource or getResources. If the goal is to load a plugin, explicitly manage the plugin's URL list and create a separate loader. If the goal is to inspect modules, use the corresponding JPMS tools and APIs.
 
-## 7. Các lỗi thường gặp và cách xử lý
+## 7. Common Errors and Resolutions
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| ClassCastException khi ép system loader sang URLClassLoader | Implementation system loader không phải URLClassLoader | Giữ kiểu ClassLoader; không ép kiểu theo implementation |
-| Không tìm thấy getURLs() trên ClassLoader | getURLs() chỉ có trên URLClassLoader | Dùng API ClassLoader hoặc tự quản lý URL nếu tự tạo loader |
-| ClassNotFoundException khi nạp plugin | Plugin JAR không nằm trong URL của loader, sai tên class hoặc sai đường dẫn | Kiểm tra URL, nội dung JAR và tên đầy đủ của class |
-| NoClassDefFoundError sau khi tìm thấy plugin class | Plugin thiếu dependency tại runtime hoặc dependency không được loader nhìn thấy | Bổ sung dependency phù hợp và thiết kế parent/child loader rõ ràng |
-| Resource trả về null | Sai đường dẫn resource hoặc resource không nằm trong phạm vi loader tìm kiếm | Kiểm tra đường dẫn tương đối từ gốc classpath/module và dùng getResources nếu cần nhiều kết quả |
-| Plugin không thể cast sang interface mà ứng dụng mong đợi | API interface bị nạp bởi hai loader khác nhau hoặc plugin không triển khai đúng interface | Đặt API dùng chung ở parent loader và dùng cùng một class identity |
-| JAR bị khóa hoặc không giải phóng được file | URLClassLoader do ứng dụng tạo chưa được đóng | Dùng try-with-resources hoặc đóng loader khi vòng đời plugin kết thúc |
-| Thay đổi file JAR nhưng class cũ vẫn được sử dụng | Class đã nạp không tự thay thế khi JAR đổi trên đĩa | Tạo loader mới cho phiên bản plugin mới và quản lý vòng đời loader cũ |
+| ClassCastException when casting system loader to URLClassLoader | The system loader implementation is not a URLClassLoader | Keep the ClassLoader type; do not cast to an implementation |
+| getURLs() not found on ClassLoader | getURLs() exists only on URLClassLoader | Use the ClassLoader API or manage URLs yourself if creating your own loader |
+| ClassNotFoundException when loading plugin | Plugin JAR is not in the loader's URLs, wrong class name, or wrong path | Check URLs, JAR contents, and fully qualified class name |
+| NoClassDefFoundError after finding plugin class | Plugin is missing a runtime dependency or dependency is not visible to the loader | Add the required dependency and design parent/child loaders clearly |
+| Resource returns null | Wrong resource path or resource is outside the loader's search scope | Check the path relative to the classpath/module root and use getResources if multiple results are needed |
+| Plugin cannot be cast to an interface expected by the application | The API interface was loaded by two different loaders or the plugin does not implement the right interface | Place shared APIs in the parent loader and use the same class identity |
+| JAR is locked or file cannot be released | Application-created URLClassLoader has not been closed | Use try-with-resources or close the loader when the plugin lifecycle ends |
+| JAR file changed on disk, but old class is still used | Already loaded classes are not automatically replaced when the JAR changes on disk | Create a new loader for the new plugin version and manage the old loader's lifecycle |
 
-## 8. Nguyên tắc thực hành
+## 8. Best Practices
 
-- Dùng ClassLoader làm kiểu tham chiếu chung cho system loader.
-- Không cast system loader sang URLClassLoader.
-- Không dựa vào tên lớp implementation nội bộ của JDK.
-- Dùng getResource/getResources cho resource và loadClass/Class.forName cho class.
-- Tạo URLClassLoader riêng khi cần nạp plugin từ URL cụ thể.
-- Chọn parent loader phù hợp để kiểm soát API được chia sẻ.
-- Đóng các URLClassLoader do ứng dụng tạo khi hoàn tất.
-- Không đóng system loader do JVM quản lý.
-- Không nhầm classpath với module path; dùng API JPMS khi thao tác với module layer.
-- Kiểm thử trên các JDK và cấu hình khởi chạy mà ứng dụng hỗ trợ.
+- Use ClassLoader as the general reference type for the system loader.
+- Do not cast the system loader to URLClassLoader.
+- Do not rely on internal JDK implementation class names.
+- Use getResource/getResources for resources and loadClass/Class.forName for classes.
+- Create a dedicated URLClassLoader when you need to load plugins from specific URLs.
+- Choose an appropriate parent loader to control shared APIs.
+- Close application-created URLClassLoaders when finished.
+- Do not close the JVM-managed system loader.
+- Do not confuse classpath with module path; use JPMS APIs when working with module layers.
+- Test across all JDKs and launch configurations that the application supports.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
-- [Java SE 26 API — ClassLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html): system loader, platform loader, nạp class và tìm resource.
-- [Java SE 26 API — URLClassLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLClassLoader.html): tạo và đóng loader nạp class từ URL.
-- [Java SE 26 API — ModuleLayer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ModuleLayer.html): module layer và loader gắn với module.
-- [Java SE 26 — java command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): classpath, module path và thuộc tính cấu hình JVM.
-- [Dev.java — Class Loaders](https://dev.java/learn/jvm/tools/core/class-loaders/): tổng quan về class loading trong Java.
+- [Java SE 26 API — ClassLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html): system loader, platform loader, loading classes, and finding resources.
+- [Java SE 26 API — URLClassLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/URLClassLoader.html): creating and closing a loader that loads classes from URLs.
+- [Java SE 26 API — ModuleLayer](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ModuleLayer.html): module layers and loaders associated with modules.
+- [Java SE 26 — java command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): classpath, module path, and JVM configuration properties.
+- [Dev.java — Class Loaders](https://dev.java/learn/jvm/tools/core/class-loaders/): overview of class loading in Java.

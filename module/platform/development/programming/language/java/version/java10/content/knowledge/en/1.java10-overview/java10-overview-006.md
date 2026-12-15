@@ -1,42 +1,42 @@
-# Phân biệt tính năng Java SE với chi tiết triển khai HotSpot
+# Distinguishing Java SE Features from HotSpot Implementation Details
 
-*Ngữ cảnh: định hướng Java 10; các nguyên tắc, API và công cụ dưới đây vẫn có giá trị khi làm việc với JDK hiện đại.*
+*Context: Java 10 orientation; the principles, APIs, and tools below remain valuable when working with modern JDKs.*
 
-## 1. Vì sao phải phân biệt?
+## 1. Why Must We Distinguish Them?
 
-Một bản phát hành JDK có thể bổ sung cú pháp Java, API chuẩn, công cụ phát triển và tối ưu hóa bên trong JVM. Cùng xuất hiện trong thông báo “JDK 10 có gì mới” **không có nghĩa tất cả đều là tính năng của đặc tả Java SE**.
+A JDK release can add Java syntax, standard APIs, developer tools, and internal JVM optimizations. Appearing together in a “What’s new in JDK 10” announcement **does not mean everything is a Java SE specification feature**.
 
-- **Java SE** quy định hợp đồng mà chương trình và nền tảng Java tuân thủ: ngôn ngữ Java (JLS), máy ảo Java (JVMS) và API thuộc nền tảng Java SE.
-- **JDK** là bộ công cụ và môi trường dùng để phát triển, biên dịch, chạy, đóng gói, chẩn đoán ứng dụng Java. JDK chứa một bản triển khai nền tảng và có thể cung cấp công cụ/tính năng ngoài hợp đồng Java SE.
-- **HotSpot** là một bản triển khai JVM được sử dụng trong nhiều bản phân phối JDK dựa trên OpenJDK. Nó quyết định nhiều cơ chế chạy thực tế như JIT, garbage collector (GC), quản lý bộ nhớ và chẩn đoán.
-- **OpenJDK** là dự án/mã nguồn của một bản triển khai JDK, bao gồm nhiều thành phần (thư viện, công cụ, HotSpot). “OpenJDK” không phải tên khác của đặc tả Java SE hay của riêng HotSpot.
+- **Java SE** defines the contracts that Java programs and platforms adhere to: the Java language (JLS), the Java Virtual Machine (JVMS), and APIs belonging to the Java SE platform.
+- **JDK** is the toolkit and environment used to develop, compile, run, package, and diagnose Java applications. A JDK contains a platform implementation and may provide tools/features outside the Java SE contract.
+- **HotSpot** is a JVM implementation used in many OpenJDK-based JDK distributions. It governs many concrete runtime mechanisms such as JIT, garbage collectors (GC), memory management, and diagnostics.
+- **OpenJDK** is the project/source tree of a JDK implementation comprising multiple components (libraries, tools, HotSpot). “OpenJDK” is neither another name for the Java SE specification nor for HotSpot alone.
 
-Hệ quả: mã nguồn tuân thủ Java SE và sử dụng API chuẩn thường có thể chuyển giữa các JVM tương thích **cùng phiên bản nền tảng yêu cầu**; thiết lập hoặc giả định về nội bộ HotSpot phải được kiểm tra riêng cho từng JVM, bản dựng và phiên bản.
+Consequence: source code conforming to Java SE and using standard APIs is generally portable across compliant JVMs **supporting the required platform version**; settings or assumptions about HotSpot internals must be verified separately for each JVM, build, and version.
 
-## 2. Bốn tầng cần nhận diện
+## 2. Four Layers to Identify
 
-| Tầng | Ai quy định/hỗ trợ? | Ví dụ có liên quan Java 10 | Điều được bảo đảm |
+| Layer | Who defines/supports it? | Java 10-related example | What is guaranteed |
 | --- | --- | --- | --- |
-| **Ngôn ngữ Java** | Java Language Specification (JLS) | `var` cho biến cục bộ có giá trị khởi tạo, được đưa vào Java SE 10 | Quy tắc cú pháp, kiểm tra kiểu và ngữ nghĩa chương trình |
-| **Máy ảo theo đặc tả** | Java Virtual Machine Specification (JVMS) | Định dạng class file, bytecode, xác minh và thực thi mã | Ngữ nghĩa JVM phải tuân thủ; không chỉ định thuật toán GC hay JIT cụ thể |
-| **Thư viện Java SE** | Java SE API Specification | `List.copyOf(Collection)` từ Java SE 10 | Chữ ký API, hợp đồng hành vi, ngoại lệ và điều kiện được tài liệu hóa |
-| **Triển khai/công cụ** | HotSpot, nhà cung cấp JDK hoặc tài liệu công cụ JDK | G1 parallel full GC, AppCDS, tùy chọn `-XX`, `jcmd` | Chỉ những gì bản triển khai và tài liệu phiên bản tương ứng cam kết |
+| **Java Language** | Java Language Specification (JLS) | `var` for local variables with an initializer, introduced in Java SE 10 | Syntax rules, type checking, and program semantics |
+| **Specified Virtual Machine** | Java Virtual Machine Specification (JVMS) | Class file format, bytecode, code verification, and execution | JVM semantics that must be followed; does not mandate a specific GC or JIT algorithm |
+| **Java SE Libraries** | Java SE API Specification | `List.copyOf(Collection)` since Java SE 10 | API signatures, behavioral contracts, exceptions, and documented preconditions |
+| **Implementation/tools** | HotSpot, JDK vendor, or JDK tool docs | G1 parallel full GC, AppCDS, `-XX` options, `jcmd` | Only what the corresponding implementation and release docs promise |
 
-**Lưu ý về độ chính xác:** một API chuẩn có thể cho phép nhiều cách triển khai. Ví dụ, `List.copyOf` trả về danh sách không thể sửa, nhưng tên lớp triển khai cụ thể, cách bố trí đối tượng và chi phí cấp phát không phải lời hứa có thể suy ra từ chữ ký API.
+**Accuracy note:** a standard API may permit multiple implementations. For instance, `List.copyOf` returns an unmodifiable list, yet the concrete implementation class name, object layout, and allocation cost are not promises you can infer from the API signature.
 
-## 3. Các ví dụ thực tế bắt nguồn từ Java 10
+## 3. Practical Examples Originating from Java 10
 
-### 3.1. `var` là thay đổi ngôn ngữ Java SE, không phải tối ưu hóa HotSpot
+### 3.1. `var` Is a Java SE Language Change, Not a HotSpot Optimization
 
-JEP 286 mở rộng suy luận kiểu cho **khai báo biến cục bộ có giá trị khởi tạo**. Trình biên dịch xác định kiểu tĩnh từ biểu thức bên phải; `var` không tạo biến có kiểu động. Ví dụ `var number = 10;` có kiểu `int`; một phép gán `number = "text";` sau đó là lỗi biên dịch. `var` không dùng để thay kiểu khai báo trường dữ liệu, kiểu trả về phương thức hoặc tham số phương thức thông thường.
+JEP 286 extended type inference to **local variable declarations with an initializer**. The compiler determines a static type from the right-hand expression; `var` does not create a dynamically typed variable. For example, `var number = 10;` has type `int`; a subsequent assignment `number = "text";` is a compile error. `var` cannot replace declared types of fields, method return types, or regular method parameters.
 
-HotSpot không cần có một “kiểu `var`” riêng lúc chạy. Trình biên dịch xử lý phép suy luận kiểu trước khi JVM thực thi class file. Một trình biên dịch phù hợp đặc tả khác cũng có thể hỗ trợ cú pháp này mà không cần là `javac` hay HotSpot.
+HotSpot does not need a separate runtime “`var` type.” The compiler performs type inference before the JVM executes the class file. Another specification-compliant compiler can also support this syntax without being `javac` or HotSpot.
 
-### 3.2. `List.copyOf` là API Java SE; lớp hiện thực là chi tiết triển khai
+### 3.2. `List.copyOf` Is a Java SE API; the Implementation Class Is an Implementation Detail
 
-Từ Java SE 10, `List.copyOf(collection)` tạo một danh sách không thể sửa phản ánh các phần tử của collection tại thời điểm gọi. Sửa collection nguồn sau đó không làm thay đổi danh sách trả về. Lời gọi từ chối collection nguồn `null` hoặc phần tử `null` theo hợp đồng API. Tuy nhiên, không nên giả định tên lớp cụ thể, identity hay cấu trúc lưu trữ bên trong của danh sách trả về.
+Since Java SE 10, `List.copyOf(collection)` creates an unmodifiable list reflecting the collection's elements at the time of the call. Mutating the source collection afterward does not change the returned list. The call rejects a `null` source collection or `null` elements per the API contract. However, you should not assume the concrete class name, object identity, or internal storage layout of the returned list.
 
-Ví dụ Java 17+ sau đây cũng chỉ sử dụng cú pháp/API đã có từ Java 10:
+The following Java 17+ example also uses only syntax and APIs present since Java 10:
 
 ~~~java
 // File: BoundaryDemo.java
@@ -56,73 +56,73 @@ public class BoundaryDemo {
 }
 ~~~
 
-Biên dịch và chạy từ thư mục chứa tệp:
+Compile and run from the directory containing the file:
 
 ~~~bash
 javac BoundaryDemo.java
 java BoundaryDemo
 ~~~
 
-Kết quả từ chương trình (không bật thêm log JVM):
+Output from the program (with no extra JVM logging enabled):
 
 ~~~text
 snapshot = [Java, SE]
 original = [Java, SE, HotSpot]
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. `var` được kiểm tra theo **JLS**; kiểu suy ra của `original` là `ArrayList<String>`, không thay đổi trong quá trình chạy.
-2. `List.copyOf` và các phương thức `List`/`ArrayList` được gọi theo **API Java SE**.
-3. JVM có thể diễn dịch bytecode hoặc biên dịch JIT, chọn cách cấp phát và thu gom bộ nhớ khác nhau. Những quyết định **triển khai** đó không làm thay đổi kết quả phải tuân thủ của chương trình.
-4. `javac`/`java` là công cụ trong JDK. Chúng tạo/chạy chương trình, nhưng việc chúng là công cụ JDK không biến mọi tùy chọn của chúng thành một phần ngôn ngữ Java.
+1. `var` is checked per **JLS**; the inferred type of `original` is `ArrayList<String>`, and it does not change during execution.
+2. `List.copyOf` and `List`/`ArrayList` methods are called per the **Java SE API**.
+3. The JVM may interpret bytecode or JIT-compile it, and choose different allocation and garbage collection strategies. Those **implementation** choices do not alter the required output of the program.
+4. `javac`/`java` are tools in the JDK. They build/run the program, but being JDK tools does not turn all of their options into part of the Java language.
 
-### 3.3. G1 parallel full GC (JEP 307) là cải tiến HotSpot
+### 3.3. G1 Parallel Full GC (JEP 307) Is a HotSpot Improvement
 
-JDK 10 mang tới cơ chế thực hiện **pha full GC của G1 bằng nhiều luồng** nhằm giảm độ trễ trong tình huống G1 phải thực hiện full GC. Đây là sự thay đổi trong trình thu gom rác của HotSpot; nó **không** phải cú pháp mới, API mới hay quy tắc JVMS bắt buộc mọi JVM phải cài đặt.
+JDK 10 introduced executing **G1's full GC phase using multiple threads** to reduce latency in situations where G1 must perform a full GC. This is a change in HotSpot's garbage collector; it is **not** new syntax, a new API, or a JVMS rule requiring every JVM to implement it.
 
-Không nhầm “full GC của G1 được song song hóa” với “mọi pha GC đều song song”, “mọi chương trình Java đều tăng tốc” hay “G1 là nghĩa vụ của đặc tả”. Hiệu quả thực tế phụ thuộc workload, heap, phần cứng và phiên bản JVM; cần đo đạc thay vì khẳng định một mức tăng tốc cố định.
+Do not confuse “G1's full GC is parallelized” with “every GC phase is parallel,” “every Java program speeds up,” or “G1 is mandated by the specification.” Actual impact depends on workload, heap, hardware, and JVM version; measure rather than claiming a fixed speedup.
 
-Ví dụ tùy chọn `-XX:+UseG1GC` là cách yêu cầu G1 trên **bản HotSpot hỗ trợ tùy chọn này**. Một JVM khác có thể có các GC và tùy chọn khác, dù vẫn chạy cùng mã Java SE.
+For example, `-XX:+UseG1GC` is how you request G1 on **HotSpot builds supporting that option**. Another JVM may have different GCs and flags while still running the same Java SE code.
 
-### 3.4. AppCDS (JEP 310) là cơ chế chia sẻ dữ liệu lớp khi chạy
+### 3.4. AppCDS (JEP 310) Is a Runtime Class-Data Sharing Mechanism
 
-JDK 10 mở rộng Class-Data Sharing tới các lớp ứng dụng (AppCDS) để hỗ trợ giảm thời gian khởi động và/hoặc dấu chân bộ nhớ trong những tình huống phù hợp. Đây là cơ chế thuộc môi trường chạy/HotSpot; chương trình sử dụng API Java SE không cần dựa vào sự tồn tại của một archive CDS cụ thể.
+JDK 10 extended Class-Data Sharing to application classes (AppCDS) to help reduce startup time and/or memory footprint in suitable scenarios. This is a runtime/HotSpot mechanism; a program using Java SE APIs never needs to depend on the existence of a specific CDS archive.
 
-CDS/AppCDS vẫn là chủ đề tối ưu hóa có ích trong các JDK hiện đại, nhưng cách tạo archive, mặc định và tham số hỗ trợ đã thay đổi qua các bản phát hành. Khi dùng thực tế, kiểm tra tài liệu **đúng JDK đang triển khai** và đo trước–sau; không sao chép nguyên các lệnh thử nghiệm của JDK 10 vào hệ thống hiện tại.
+CDS/AppCDS remains a useful optimization topic in modern JDKs, yet archive creation, defaults, and supported flags have evolved across releases. In practice, check the documentation for the **exact deployed JDK** and measure before and after; do not copy raw JDK 10 experimental commands directly into modern systems.
 
-### 3.5. Thread-Local Handshakes và GC interface là cấu trúc bên trong VM
+### 3.5. Thread-Local Handshakes and the GC Interface Are VM Internals
 
-- **JEP 312 – Thread-Local Handshakes:** cho phép HotSpot phối hợp một số thao tác với từng luồng riêng lẻ thay vì lúc nào cũng cần điểm dừng toàn cục. Đây là cơ chế nội bộ; chương trình Java không được giả định một giao thức handshake cụ thể.
-- **JEP 304 – Garbage Collector Interface:** cải thiện ranh giới giữa các thành phần GC và phần còn lại của HotSpot để dễ bảo trì/phát triển. Đây là thay đổi kiến trúc mã VM, không phải API Java SE cho ứng dụng chọn hoặc viết GC.
+- **JEP 312 – Thread-Local Handshakes:** lets HotSpot coordinate certain operations with individual threads rather than always needing a global stop-the-world safepoint. This is an internal mechanism; Java programs must not assume a specific handshake protocol.
+- **JEP 304 – Garbage Collector Interface:** improves the boundary between GC components and the rest of HotSpot for maintainability and development. This is a VM code-architecture change, not a Java SE API for applications to select or write a GC.
 
-Những cải tiến triển khai có thể mang lại kết quả tích cực trong ứng dụng, nhưng **sự hiện diện của JEP trong cùng phiên bản JDK không xác nhận nó là quy tắc nền tảng Java SE**.
+Implementation improvements can deliver real application benefits, yet **a JEP's presence in the same JDK release does not make it a Java SE platform rule**.
 
-## 4. Quy tắc phân loại một tuyên bố
+## 4. Rules for Classifying a Claim
 
-Hãy tìm **hợp đồng** mà tuyên bố dựa vào:
+Look for the **contract** on which the claim depends:
 
-1. **Cú pháp hoặc quy tắc kiểu?** Tra JLS của phiên bản Java SE tương ứng. Ví dụ: `var` trong khai báo cục bộ → ngôn ngữ Java SE.
-2. **Bytecode, class file, kiểm tra kiểu khi liên kết, ngữ nghĩa máy ảo?** Tra JVMS. Đặc tả JVM quy định kết quả và các ràng buộc; không buộc HotSpot, OpenJ9 hay JVM tương thích khác dùng cùng một JIT/GC.
-3. **Phương thức, lớp hay module dùng trong mã?** Tra Java SE API Specification, mục `Since`, điều kiện và ngoại lệ. Ví dụ: `List.copyOf` → API Java SE; lớp nội bộ nhận được từ `getClass().getName()` → không phải hợp đồng về tên lớp triển khai.
-4. **Tùy chọn khởi chạy, số luồng GC, bố trí heap, vùng nhớ, log hiệu năng?** Tra hướng dẫn VM/JDK của nhà cung cấp và phiên bản. Các flag `-XX` và tên GC là dấu hiệu thường gặp của lớp triển khai HotSpot.
-5. **Công cụ `javac`, `java`, `jlink`, `jcmd`?** Tra JDK Tool Specifications và hướng dẫn công cụ. Phân biệt công cụ có sẵn trong JDK với tính năng ngôn ngữ hoặc API của Java SE.
-6. **Tài liệu là JEP?** Xem mục tiêu và `Scope` của chính JEP. JEP có thể đề xuất thay đổi ngôn ngữ/API, công cụ, dự án hoặc **implementation**. Chỉ nhãn “JEP” hay “có trong Java 10” không đủ để suy ra mức cam kết tương thích.
+1. **Syntax or typing rules?** Consult the JLS for the corresponding Java SE version. Example: `var` in local declarations → Java SE language.
+2. **Bytecode, class files, link-time type checking, VM semantics?** Consult the JVMS. The JVM specification defines outcomes and constraints; it does not force HotSpot, OpenJ9, or another compliant JVM to use the same JIT/GC.
+3. **Methods, classes, or modules used in code?** Consult the Java SE API Specification, its `Since` tag, preconditions, and exceptions. Example: `List.copyOf` → Java SE API; internal class name returned by `getClass().getName()` → not a contract on implementation class names.
+4. **Startup flags, GC thread counts, heap layout, memory regions, performance logs?** Consult the vendor and version-specific VM/JDK guide. `-XX` flags and GC names are typical markers of the HotSpot implementation layer.
+5. **Tools `javac`, `java`, `jlink`, `jcmd`?** Consult JDK Tool Specifications and tool guides. Distinguish tools bundled with the JDK from Java SE language or API features.
+6. **Is the source a JEP?** Inspect the JEP's goals and `Scope`. A JEP may propose language/API changes, tools, processes, or **implementation** work. The label “JEP” or “in Java 10” alone is not enough to infer compatibility guarantees.
 
-| Tuyên bố cần phân loại | Kết luận | Lý do |
+| Claim to classify | Conclusion | Reason |
 | --- | --- | --- |
-| “Dùng `var` để suy luận kiểu biến cục bộ” | Java SE — ngôn ngữ | Quy tắc trong JLS, được đưa vào Java 10 |
-| “`List.copyOf` tạo danh sách không thể sửa” | Java SE — API | Hợp đồng phương thức công khai từ Java 10 |
-| “Danh sách trả về có tên lớp nội bộ X” | Chi tiết triển khai | API không bảo đảm tên/loại lớp hiện thực cụ thể |
-| “G1 có full GC song song sau JEP 307” | HotSpot — GC | Cải tiến thuật toán/hiệu năng VM |
-| “AppCDS cải thiện khởi động trong workload này” | HotSpot/JDK — tối ưu hóa | Khả năng phụ thuộc triển khai, cấu hình và phép đo |
-| “Mọi JVM đều phải nhận `-XX:+UseG1GC`” | **Sai** | Tùy chọn này không phải hợp đồng JVMS |
-| “JVM phải thực hiện bytecode theo ngữ nghĩa JVMS” | Java SE — JVM specification | Bắt buộc đối với một JVM tuyên bố tương thích |
-| “Tất cả JVM đều biên dịch mọi phương thức bằng JIT” | **Sai** | JIT là chiến lược triển khai, không phải nghĩa vụ của JVMS |
+| “Use `var` for local variable type inference” | Java SE — language | Rules in the JLS, introduced in Java 10 |
+| “`List.copyOf` creates an unmodifiable list” | Java SE — API | Public method contract since Java 10 |
+| “The returned list has internal class name X” | Implementation detail | The API does not guarantee a concrete implementation class name/type |
+| “G1 has parallel full GC after JEP 307” | HotSpot — GC | VM algorithm/performance improvement |
+| “AppCDS improves startup for this workload” | HotSpot/JDK — optimization | Behavior depends on implementation, configuration, and measurement |
+| “Every JVM must accept `-XX:+UseG1GC`” | **False** | This option is not a JVMS contract |
+| “A JVM must execute bytecode per JVMS semantics” | Java SE — JVM specification | Mandatory for any JVM claiming compliance |
+| “All JVMs JIT-compile every method” | **False** | JIT is an implementation strategy, not a JVMS requirement |
 
-## 5. Kiểm tra môi trường Java đang chạy
+## 5. Inspecting the Running Java Environment
 
-Đừng đồng nhất phiên bản đặc tả với tên JVM. Có thể kiểm tra bằng các system property công khai (không cần API nội bộ):
+Do not conflate specification version with JVM name. You can inspect them using public system properties (no internal APIs needed):
 
 ~~~java
 // File: RuntimeIdentity.java
@@ -146,41 +146,41 @@ java RuntimeIdentity
 java -version
 ~~~
 
-**Không có một stdout cố định** cho ví dụ này: phiên bản đặc tả, tên và nhà cung cấp VM thay đổi theo JDK/JVM đang chạy. Các khóa `java.specification.version` và `java.vm.specification.version` nêu phiên bản đặc tả; `java.vm.name`/`java.vm.vendor` mô tả bản triển khai. Lệnh `java -version` giúp đối chiếu bản JDK thực tế, nhưng chuỗi hiển thị không phải tên lớp hoặc tên GC được Java SE bảo đảm.
+**There is no fixed stdout** for this example: specification version, VM name, and vendor vary with the running JDK/JVM. The keys `java.specification.version` and `java.vm.specification.version` state the specification versions; `java.vm.name`/`java.vm.vendor` describe the implementation. Running `java -version` helps verify the actual JDK build, yet the displayed strings are not class names or GC names guaranteed by Java SE.
 
-Khi muốn điều tra GC trên HotSpot, có thể dùng công cụ và logging được bản JDK hiện tại hỗ trợ, chẳng hạn `-Xlog:gc` và `-XX:+UseG1GC`. Đây là **cấu hình và công cụ chẩn đoán của môi trường chạy**. Đừng đưa các option này vào điều kiện đúng/sai của unit test nghiệp vụ và đừng coi log của HotSpot là định dạng chung cho mọi JVM.
+When investigating GC on HotSpot, you can use tools and logging supported by your current JDK, such as `-Xlog:gc` and `-XX:+UseG1GC`. These are **runtime configuration and diagnostic tools**. Do not put these options into pass/fail conditions of business unit tests, and do not treat HotSpot log formats as universal across all JVMs.
 
-## 6. Khả năng chuyển JVM, nâng cấp JDK và kiểm thử
+## 6. JVM Portability, JDK Upgrades, and Testing
 
-- **Hợp đồng chức năng:** viết unit/integration test cho hành vi được JLS, JVMS và Java SE API quy định. Ví dụ: `List.copyOf` vẫn không thể sửa; trạng thái collection nguồn không thay đổi snapshot.
-- **Tương thích phiên bản:** khi dùng `var`/`List.copyOf`, yêu cầu môi trường biên dịch có hỗ trợ Java 10 trở lên và runtime có API tương ứng. Cần xác định phiên bản Java đích của bản phát hành; chỉ đổi runtime mà không kiểm tra bytecode/API có thể gây lỗi.
-- **Tách mã ứng dụng khỏi cấu hình JVM:** code Java SE nên tránh import lớp nội bộ `sun.*`, `jdk.internal.*` hoặc phụ thuộc vào tên lớp hiện thực cụ thể. Tùy chọn `-XX` nên nằm trong cấu hình triển khai dành cho JVM hỗ trợ.
-- **Kiểm thử hiệu năng riêng:** throughput, độ trễ GC, thời gian khởi động và footprint phải được đo trên workload thật, với cùng điều kiện đo và JVM được ghi rõ. Cải tiến của HotSpot có thể thay đổi qua bản dựng mà không đổi ngữ nghĩa Java SE.
-- **Không suy diễn từ một máy:** chạy được với HotSpot của một nhà cung cấp không chứng minh mọi lựa chọn flag, log hoặc tối ưu hóa sẽ hoạt động giống hệt trên JVM khác.
-- **Đọc đúng tài liệu phiên bản:** tính năng công khai vẫn có thể có ràng buộc mới; tùy chọn chẩn đoán và tính năng thử nghiệm có thể đổi hoặc bị loại bỏ. Ưu tiên JLS/JVMS/API spec và hướng dẫn VM chính thức của phiên bản đang dùng.
+- **Functional contracts:** write unit/integration tests for behaviors defined by the JLS, JVMS, and Java SE API. Example: `List.copyOf` remains unmodifiable; changes to the source collection do not alter the snapshot.
+- **Version compatibility:** when using `var`/`List.copyOf`, require a compile environment supporting Java 10 or later and a runtime with the corresponding APIs. Determine the release's target Java version; switching only the runtime without checking bytecode/API compatibility can cause failures.
+- **Separate application code from JVM configuration:** Java SE code should avoid importing internal `sun.*` or `jdk.internal.*` classes or depending on concrete implementation class names. `-XX` options belong in deployment configuration for supporting JVMs.
+- **Test performance separately:** throughput, GC latency, startup time, and footprint must be measured on real workloads under identical measurement conditions and on a clearly identified JVM. HotSpot improvements can change across builds without changing Java SE semantics.
+- **Do not extrapolate from a single machine:** running successfully on one vendor's HotSpot build does not prove that every flag, log format, or optimization behaves identically on another JVM.
+- **Read the right version's documentation:** public features can still acquire new constraints; diagnostic flags and experimental features can change or be removed. Favor the JLS/JVMS/API specs and official VM guides for your running version.
 
-### Một tình huống thiết kế
+### A Design Scenario
 
-Nhóm phát triển viết thư viện trả về `List.copyOf(input)` và vận hành dịch vụ trên HotSpot với G1. Thư viện **được phép** cam kết trả về danh sách không thể sửa theo API Java SE; thư viện **không nên** cam kết số mili giây dừng GC hoặc yêu cầu người dùng truyền `-XX:+UseG1GC`. Nhóm vận hành có thể bật G1 nếu HotSpot đang dùng hỗ trợ, đo thông số rồi điều chỉnh độc lập với hợp đồng API của thư viện. Khi chuyển JVM, phần phụ thuộc Java SE tiếp tục có cơ sở tương thích; phần tuning phải xem lại.
+A team writes a library that returns `List.copyOf(input)` and operates a service on HotSpot with G1. The library **may** promise to return an unmodifiable list per the Java SE API; the library **should not** promise a GC pause millisecond bound or require users to pass `-XX:+UseG1GC`. The operations team can enable G1 if their HotSpot build supports it, measure metrics, and tune independently of the library's API contract. When migrating JVMs, the Java SE parts retain their compatibility foundation; tuning must be re-evaluated.
 
-## 7. Tự kiểm tra
+## 7. Self-Check
 
-1. **“`var` tạo kiểu động mới trong JVM.”** Sai. Đây là suy luận kiểu tĩnh khi biên dịch theo Java SE; kiểu suy ra được kiểm tra bình thường.
-2. **“Java SE 10 quy định `List.copyOf`, nên mọi bản triển khai trả về cùng lớp nội bộ.”** Sai. Hợp đồng API chuẩn hóa hành vi, không chuẩn hóa lớp hiện thực.
-3. **“Java 10 có JEP 307, nên mọi JVM hỗ trợ Java 10 phải dùng G1 parallel full GC.”** Sai. Đây là cải tiến của HotSpot.
-4. **“Mã ứng dụng cần CDS archive mới được chạy đúng.”** Sai. CDS/AppCDS là tối ưu hóa môi trường chạy; ứng dụng đúng không phụ thuộc archive.
-5. **“Cùng một JEP có thể thuộc phạm vi khác nhau: ngôn ngữ hoặc implementation.”** Đúng. Phải kiểm tra đặc tả và mô tả/scope của từng JEP.
-6. **“Tối ưu hóa GC/JIT không bao giờ cần kiểm thử.”** Sai. Dù không làm đổi hợp đồng ngôn ngữ/API, chúng vẫn có tác động về độ trễ, CPU và bộ nhớ cần đo trong môi trường thực.
+1. **“`var` creates a new dynamic type in the JVM.”** False. It is compile-time static type inference per Java SE; the inferred type is checked normally.
+2. **“Java SE 10 specifies `List.copyOf`, so every implementation returns the same internal class.”** False. The API contract standardizes behavior, not the concrete implementation class.
+3. **“Java 10 has JEP 307, so every JVM supporting Java 10 must use G1 parallel full GC.”** False. That is a HotSpot improvement.
+4. **“Application code requires a CDS archive to execute correctly.”** False. CDS/AppCDS is a runtime optimization; correct applications do not depend on an archive.
+5. **“Different JEPs can belong to different scopes: language or implementation.”** True. You must check the specification and each JEP's description/scope.
+6. **“GC/JIT optimizations never need testing.”** False. Even without changing language/API contracts, they still affect latency, CPU, and memory and must be measured in real environments.
 
-## 8. Tài liệu chuẩn để tra cứu
+## 8. Official Reference Documentation
 
-- [Java SE & JDK Specifications (ví dụ Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/index.html): cổng tra JLS, JVMS, API Specification và tài liệu JDK Tool.
-- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): thay đổi ngôn ngữ đưa vào Java 10.
-- [Java SE API — List.copyOf, Since 10](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): hợp đồng API còn dùng trong JDK hiện đại.
-- [JEP 307 — Parallel Full GC for G1](https://openjdk.org/jeps/307): thay đổi HotSpot/GC.
-- [JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): tối ưu hóa lưu/khởi tạo metadata lớp.
-- [JEP 312 — Thread-Local Handshakes](https://openjdk.org/jeps/312) và [JEP 304 — Garbage Collector Interface](https://openjdk.org/jeps/304): thay đổi bên trong VM.
-- [Java Virtual Machine Guide — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): cách hiểu CDS trong JDK hiện đại; kiểm tra tài liệu đúng phiên bản khi cấu hình.
-- [System API documentation](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html): định nghĩa các system property về đặc tả và bản triển khai.
+- [Java SE & JDK Specifications (e.g., Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/index.html): entry point for JLS, JVMS, API Specification, and JDK Tool docs.
+- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): language change introduced in Java 10.
+- [Java SE API — List.copyOf, Since 10](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): API contract still used in modern JDKs.
+- [JEP 307 — Parallel Full GC for G1](https://openjdk.org/jeps/307): HotSpot/GC change.
+- [JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): optimization for storing/initializing class metadata.
+- [JEP 312 — Thread-Local Handshakes](https://openjdk.org/jeps/312) and [JEP 304 — Garbage Collector Interface](https://openjdk.org/jeps/304): internal VM changes.
+- [Java Virtual Machine Guide — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): how CDS works in modern JDKs; check version-specific documentation when configuring.
+- [System API documentation](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html): definitions of system properties for specifications and implementations.
 
-**Nguyên tắc ghi nhớ:** Hỏi “điều này nằm trong JLS, JVMS hoặc Java SE API Specification không?” để xác định cam kết nền tảng; nếu là thuật toán GC, JIT, tùy chọn `-XX`, archive hoặc cơ chế nội bộ, hãy kiểm chứng trong tài liệu triển khai HotSpot/JDK hiện tại.
+**Rule of thumb:** Ask “is this in the JLS, JVMS, or Java SE API Specification?” to determine platform guarantees; if it is a GC algorithm, JIT behavior, `-XX` option, archive, or internal mechanism, verify it in your current HotSpot/JDK implementation documentation.

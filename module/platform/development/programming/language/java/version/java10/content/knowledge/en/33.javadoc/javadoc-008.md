@@ -1,28 +1,28 @@
-# Tài liệu hóa phương thức ghi đè theo hợp đồng kế thừa bằng Javadoc
+# Documenting Overridden Methods Under Inherited Contracts in Javadoc
 
-> **Java 10 — Javadoc.** Khi một lớp ghi đè (`override`) phương thức của superclass hoặc thực thi phương thức của interface, **hợp đồng mà caller nhìn thấy được xác định bởi API của kiểu cha và các ràng buộc có hiệu lực**. Javadoc của phương thức ghi đè không nên sao chép máy móc hoặc âm thầm thay đổi điều kiện đầu vào, kết quả, ngoại lệ và các cam kết về trạng thái. Công cụ `javadoc` có cơ chế **kế thừa phần mô tả phương thức**, hỗ trợ `{@inheritDoc}`, trong khi `@Override` là annotation giúp `javac` kiểm tra việc ghi đè. Bài này trình bày cách viết hợp đồng ở nơi phù hợp, kế thừa tài liệu an toàn, bổ sung chi tiết triển khai và xác nhận HTML được sinh ra bằng `-Xdoclint:all -Werror` trên JDK hiện đại. Chỉ sử dụng kiến thức còn áp dụng ngày nay; các ví dụ chạy trên JDK 17+.
+> **Java 10 — Javadoc.** When a class overrides a superclass method or implements an interface method, **the contract seen by callers is defined by the parent type's API and the constraints in force**. Javadoc on the overriding method should neither copy-paste mechanically nor silently alter input conditions, results, exceptions, or state guarantees. The `javadoc` tool provides a **method description inheritance** mechanism supporting `{@inheritDoc}`, while `@Override` is an annotation that lets `javac` verify overriding. This lesson explains how to write contracts in the right place, inherit documentation safely, add implementation details, and verify generated HTML using `-Xdoclint:all -Werror` on modern JDKs. Only currently valid knowledge is used; examples run on JDK 17+.
 
-## 1. Học xong bài này cần làm được gì?
+## 1. What Should You Be Able to Do After This Lesson?
 
-1. Phân biệt **kế thừa hành vi/contract** của phương thức Java với **kế thừa nội dung Javadoc** do standard doclet thực hiện.
-2. Biết đặt hợp đồng của API vào **interface** hoặc superclass phù hợp thay vì để mỗi implementation tự mô tả lệch nhau.
-3. Viết rõ **preconditions**, **postconditions**, nullability, giá trị trả về, checked/unchecked exceptions, side effects và các bảo đảm về thứ tự/thread-safety khi có liên quan.
-4. Biết cách dùng `@Override` để compiler kiểm tra ghi đè, nhưng không nhầm annotation ấy với `{@inheritDoc}`.
-5. Hiểu cách standard doclet kế thừa mô tả khi override **không có doc comment** hoặc khi có `{@inheritDoc}`.
-6. Biết rằng các phần `@param`, `@return`, `@throws` có quy tắc kế thừa riêng; các checked/unchecked exceptions được xét theo **thành phần documentation bị thiếu**, không đơn giản bởi nhãn “checked”.
-7. Hiểu quy tắc đối chiếu tài liệu tham số theo **vị trí** kể cả khi tên parameter khác ở implementation.
-8. Dùng `@implSpec`, `@implNote`, `@apiNote` để tách hợp đồng công khai và chi tiết triển khai, biết cách đăng ký custom tags khi sinh HTML.
-9. Nhận diện sai lầm tăng precondition, giảm postcondition, phát sinh bất ngờ exception, chuyển từ empty result sang `null` hoặc đổi thread-safety không được phép.
-10. Hiểu `{@inheritDoc}` chỉ dành cho **override method docs** ở vị trí hợp lệ; không coi constructor, field, overload hoặc static-method hiding là override.
-11. Tạo và kiểm tra ba file Java hoàn chỉnh `NameLookup.java`, `MapNameLookup.java`, `LookupDemo.java`; chương trình có **5 dòng stdout đã kiểm thử**.
-12. Dùng `javadoc` sinh HTML để kiểm tra phần hợp đồng có thực sự xuất hiện ở trang implementation, thay vì chỉ dựa vào IDE tooltip.
-13. Phân biệt cú pháp Javadoc truyền thống `/** ... */` với **Markdown documentation comments `///`** có từ JDK 23; không đưa cú pháp mới vào code được yêu cầu chạy với Java 17.
-14. Biết quy trình review và CI cho các thay đổi API: contract tests, Javadoc DocLint, binary/source compatibility và thẩm định semantic compatibility.
-15. Trả lời bài tập về hợp đồng kế thừa, documentation inheritance và lỗi thường gặp.
+1. Distinguish **behavior/contract inheritance** of Java methods from **Javadoc content inheritance** performed by the standard doclet.
+2. Place API contracts on the appropriate **interface** or superclass rather than letting implementations drift in their descriptions.
+3. Clearly write **preconditions**, **postconditions**, nullability, return values, checked/unchecked exceptions, side effects, and ordering/thread-safety guarantees where relevant.
+4. Know how to use `@Override` for compiler override verification without confusing that annotation with `{@inheritDoc}`.
+5. Understand how the standard doclet inherits descriptions when an override **has no doc comment** or uses `{@inheritDoc}`.
+6. Know that `@param`, `@return`, and `@throws` have specific inheritance rules; checked/unchecked exceptions are evaluated by **missing documentation items**, not simply by a "checked" label.
+7. Understand parameter documentation matching by **position**, even when parameter names differ in the implementation.
+8. Use `@implSpec`, `@implNote`, and `@apiNote` to separate public contracts from implementation details, and know how to register custom tags when generating HTML.
+9. Spot mistakes such as strengthening preconditions, weakening postconditions, throwing unexpected exceptions, changing an empty result to `null`, or altering thread-safety without authorization.
+10. Understand `{@inheritDoc}` applies only to **overriding method docs** in valid positions; never treat constructors, fields, overloads, or static-method hiding as overrides.
+11. Create and verify three complete Java files `NameLookup.java`, `MapNameLookup.java`, and `LookupDemo.java`; the program produces **5 verified lines of stdout**.
+12. Run `javadoc` to generate HTML and verify that the contract actually appears on the implementation page, rather than relying only on IDE tooltips.
+13. Distinguish traditional Javadoc syntax `/** ... */` from **Markdown documentation comments `///`** introduced in JDK 23; do not put newer syntax into code required to run on Java 17.
+14. Know review and CI workflows for API changes: contract tests, Javadoc DocLint, binary/source compatibility, and semantic compatibility evaluation.
+15. Answer exercises on contract inheritance, documentation inheritance, and common mistakes.
 
-## 2. Hai sự kế thừa khác nhau: contract và tài liệu
+## 2. Two Different Kinds of Inheritance: Contract vs. Documentation
 
-Giả sử có interface `NameLookup`:
+Suppose there is an interface `NameLookup`:
 
 ```java
 public interface NameLookup {
@@ -30,58 +30,58 @@ public interface NameLookup {
 }
 ```
 
-Đây là **đoạn minh họa**, thiếu `import java.util.Optional` nên không phải file độc lập. Bản chạy đầy đủ ở phần 7.
+This is an **illustrative snippet**, missing `import java.util.Optional`, so it is not a standalone file. The complete runnable version is in Section 7.
 
-Lớp `MapNameLookup implements NameLookup` có thể ghi đè phương thức `find`. Java compiler kiểm tra những điều như:
-- phương thức có đúng chữ ký phù hợp override hay không;
-- có vi phạm giới hạn access modifier không;
-- kiểu trả về có tương thích với quy tắc covariant return type không;
-- checked exceptions được khai báo có vi phạm giới hạn của kiểu cha không;
-- phương thức final/static/private có thể bị ghi đè không.
+A class `MapNameLookup implements NameLookup` can override `find`. The Java compiler checks things such as:
+- whether the method has a valid signature for overriding;
+- whether it violates access modifier restrictions;
+- whether the return type complies with covariant return type rules;
+- whether declared checked exceptions violate parent type limits;
+- whether a final/static/private method can be overridden.
 
-Đó là **quy tắc của ngôn ngữ Java**. Nó tồn tại dù cả hai phương thức **không có bất kỳ Javadoc nào**.
+Those are **Java language rules**. They exist even if neither method **has any Javadoc at all**.
 
-Còn standard doclet của `javadoc` có thể lấy mô tả từ phương thức **được ghi đè** để hiển thị trong HTML của phương thức **ghi đè**. Đây là một **quy tắc tạo tài liệu**, không phải thao tác runtime của JVM và không phải cách Java tạo dynamic dispatch.
+Meanwhile, `javadoc`'s standard doclet can pull descriptions from the **overridden** method to display in the HTML of the **overriding** method. This is a **documentation generation rule**, not a JVM runtime operation or how Java performs dynamic dispatch.
 
-| Khía cạnh | Override trong Java | Kế thừa Javadoc |
+| Aspect | Overriding in Java | Javadoc Inheritance |
 | --- | --- | --- |
-| Ai thực hiện? | Ngôn ngữ + compiler/JVM theo JLS | `javadoc` standard doclet |
-| Tác dụng | Xác định method override/dynamic dispatch, luật checked exception và kiểu | Tạo mô tả, phần `Parameters`, `Returns`, `Throws` trong docs |
-| Có xảy ra khi không có Javadoc? | Có | Docs có thể trống hoặc được tìm từ supertype |
-| Có cần `{@inheritDoc}` để JVM gọi đúng method không? | **Không** | Tag dùng để chèn nội dung tài liệu |
-| Có cần `@Override` để kế thừa Javadoc không? | `@Override` hữu ích và nên dùng cho kiểm tra compiler | Annotation **không** điều khiển tài liệu |
-| Nếu implementation làm trái hợp đồng? | Một số sai lệch bị compiler chặn; semantic violations khác có thể compile | Tài liệu không sửa được hành vi; cần tests và review |
+| Who performs it? | Language + compiler/JVM per JLS | `javadoc` standard doclet |
+| Effect | Defines method overriding/dynamic dispatch, checked-exception and type rules | Populates description, `Parameters`, `Returns`, `Throws` in docs |
+| Happens without Javadoc? | Yes | Docs may be empty or pulled from supertype |
+| Is `{@inheritDoc}` needed for JVM to call the right method? | **No** | Tag inserts documentation text |
+| Is `@Override` required to inherit Javadoc? | `@Override` is useful and recommended for compiler checks | The annotation **does not** control docs |
+| What if an implementation breaks the contract? | Some violations are blocked by compiler; semantic violations can still compile | Docs cannot fix behavior; tests and review are needed |
 
-### 2.1. Đặt contract đúng tầng
+### 2.1. Put Contracts at the Right Layer
 
-Với API có nhiều implementation, interface là nơi thích hợp để ghi **những cam kết mà mọi implementation phải tuân theo**:
-- Input hợp lệ là gì? `null` có được chấp nhận không?
-- Nếu không tìm thấy dữ liệu, trả `Optional.empty()`, danh sách rỗng hay ném ngoại lệ?
-- Output có thể là `null` không?
-- Có bị thay đổi state, I/O, cache hoặc transaction không?
-- Có idempotent hoặc thread-safe không? Chỉ ghi nếu thực sự đảm bảo.
-- Các ngoại lệ được hứa/định nghĩa là gì, và khi nào?
-- Tình huống kiểm tra tham số diễn ra trước hay sau side effects, nếu contract coi điều đó quan trọng?
+For APIs with multiple implementations, the interface is the proper place to record **commitments every implementation must obey**:
+- What are valid inputs? Is `null` accepted?
+- If data is missing, return `Optional.empty()`, an empty list, or throw an exception?
+- Can the output ever be `null`?
+- Does it mutate state, perform I/O, caching, or transactions?
+- Is it idempotent or thread-safe? State only if genuinely guaranteed.
+- What exceptions are promised/defined, and when?
+- Does parameter validation occur before or after side effects, if the contract considers order important?
 
-Nếu lớp con chỉ thay thuật toán, **không được tự ý thay contract** chỉ vì Javadoc viết mới.
+If a subclass only changes the algorithm, **it must not silently alter the contract** just because it wrote fresh Javadoc.
 
-### 2.2. Precondition và postcondition
+### 2.2. Preconditions and Postconditions
 
-**Precondition** là điều caller phải thỏa trước khi gọi API. Ví dụ: `id` phải không null và không blank.
+A **precondition** is what the caller must satisfy before calling the API. For example: `id` must be non-null and non-blank.
 
-**Postcondition** là điều API hứa sau khi xử lý input hợp lệ. Ví dụ: `find(id)` **không bao giờ trả `null`**, trả `Optional.empty()` khi không có kết quả.
+A **postcondition** is what the API promises after processing valid input. For example: `find(id)` **never returns `null`**, returning `Optional.empty()` when no result exists.
 
-Đối với đúng cùng một contract:
-- Implementation có thể **chấp nhận thêm input** mà interface không cam kết? Về nguyên tắc, mở rộng miền input được chấp nhận không phá caller tuân contract, nhưng phải cân nhắc consistency/docs; không dựa hành vi mở rộng vào API chung.
-- Implementation **không được bí mật từ chối input hợp lệ theo interface**, vì như vậy làm precondition chặt hơn.
-- Implementation **không được giảm bảo đảm của kết quả**, ví dụ chuyển `Optional.empty()` thành `null` hoặc trả null trong `Optional.of(null)`.
-- Implementation phải tôn trọng các bảo đảm ngoại lệ/side effects/order/concurrency đã công bố.
+For the exact same contract:
+- Can an implementation **accept additional inputs** that the interface did not promise? In principle, widening accepted inputs does not break contract-compliant callers, though consistency/docs must be considered; callers should not rely on widened behavior through the shared API.
+- An implementation **must not secretly reject inputs valid per the interface**, because that strengthens the precondition.
+- An implementation **must not weaken output guarantees**, such as returning `null` instead of `Optional.empty()` or smuggling null via an unchecked cast.
+- An implementation must respect published exception, side-effect, ordering, and concurrency guarantees.
 
-Đây là cách áp dụng nguyên tắc thay thế kiểu con (behavioral subtyping). Java type checker không thể tự phát hiện mọi vi phạm semantic như vậy.
+This applies the substitution principle (behavioral subtyping). Java's type checker cannot automatically catch all such semantic violations.
 
-## 3. Viết hợp đồng ở interface và bổ sung implementation details
+## 3. Writing Contracts on the Interface and Adding Implementation Details
 
-### 3.1. Ví dụ về hợp đồng chính xác
+### 3.1. Example of an Accurate Contract
 
 ```java
 /**
@@ -99,19 +99,19 @@ Nếu lớp con chỉ thay thuật toán, **không được tự ý thay contrac
 Optional<String> find(String id);
 ```
 
-Đây là một **method declaration minh họa thuộc interface**, không phải file độc lập. Nó dùng:
-- một câu mở đầu mô tả **ý nghĩa** của phương thức;
-- `<p>` cho đoạn văn mới trong **traditional Javadoc comment**;
-- `{@link Optional#empty()}` tạo liên kết tới API có thật;
-- `{@code null}` hiển thị mã `null` an toàn, không phụ thuộc HTML escaping;
-- `@param` ghi rõ ràng buộc input;
-- `@return` nói rõ kiểu và ý nghĩa kết quả;
-- `@throws` cho hai loại unchecked exceptions mà API cố ý công bố;
-- `@since` ghi phiên bản **của API trong thư viện**, không mặc định là phiên bản Java.
+This is an **illustrative method declaration inside an interface**, not a standalone file. It uses:
+- an opening sentence describing the **meaning** of the method;
+- `<p>` for a new paragraph in a **traditional Javadoc comment**;
+- `{@link Optional#empty()}` creating a link to a real API;
+- `{@code null}` rendering the `null` token safely without HTML escaping issues;
+- `@param` stating input constraints;
+- `@return` stating the result type and meaning;
+- `@throws` for two unchecked exceptions intentionally published by the API;
+- `@since` recording the version **of the library's API**, not automatically the Java version.
 
-**Điều quan trọng:** `@throws` trong Javadoc **không tạo ngoại lệ**. Code thực tế phải ném ngoại lệ tương ứng khi contract yêu cầu. Đồng thời việc method không khai báo `throws NullPointerException` trong chữ ký vẫn đúng vì đây là unchecked exception.
+**Important:** `@throws` in Javadoc **does not create exceptions**. Actual code must throw the corresponding exception when the contract requires it. Also, omitting `throws NullPointerException` from the method signature is valid because it is an unchecked exception.
 
-### 3.2. Đặt Javadoc ở đâu?
+### 3.2. Where to Place Javadoc?
 
 ```java
 /**
@@ -123,33 +123,33 @@ public Optional<String> find(String id) {
 }
 ```
 
-Comment bắt đầu bằng `/**` phải **đứng ngay trước declaration**, trước annotation `@Override` và các modifiers. Không đặt Javadoc sau `@Override` rồi trông đợi standard doclet gắn nó với phương thức đúng cách.
+A comment starting with `/**` must stand **immediately before the declaration**, before annotations like `@Override` and modifiers. Do not put Javadoc after `@Override` expecting the standard doclet to attach it to the method cleanly.
 
-Đối với implementation đã có interface contract đầy đủ, viết câu “Finds a display name” lặp lại đôi khi là **dư thừa**. Nên giữ contract từ supertype bằng `{@inheritDoc}` và chỉ bổ sung điều thật sự riêng của implementation.
+For an implementation that already has a full interface contract, repeating "Finds a display name" is often **redundant**. Keep the supertype contract via `{@inheritDoc}` and add only what is genuinely specific to the implementation.
 
-### 3.3. Contract càng có giá trị khi nêu trường hợp biên
+### 3.3. Contracts Are More Valuable When They State Edge Cases
 
-Không nên chỉ viết:
-- “Gets name.”
-- “Returns a name.”
-- “Throws exception on invalid input.”
+Avoid writing only:
+- "Gets name."
+- "Returns a name."
+- "Throws exception on invalid input."
 
-Các câu này không giải quyết các câu hỏi:
-- Nếu ID thiếu thì điều gì xảy ra?
-- Input null/blank có hợp lệ không?
-- Có phân biệt hoa/thường không?
-- Có khi nào return null không?
-- Nếu không tìm thấy do timeout, có bị nhầm với “không tồn tại” không?
-- Có thể gọi đồng thời không?
-- Kết quả là snapshot hay một view có thể thay đổi?
+Those sentences leave questions unanswered:
+- What happens if the ID is missing?
+- Are null/blank inputs valid?
+- Is lookup case-sensitive?
+- Can it ever return null?
+- If missing due to timeout, is that conflated with "does not exist"?
+- Can it be called concurrently?
+- Is the result a snapshot or a mutable view?
 
-Chỉ ghi những cam kết đã được thiết kế và kiểm thử; không thêm promise giả để Javadoc trông “đầy đủ”.
+Document only commitments that have been designed and tested; do not invent fake promises just to make Javadoc look "thorough".
 
-## 4. `@Override`: tốt cho compiler, không tự tạo contract docs
+## 4. `@Override`: Great for the Compiler, Does Not Create Contract Docs
 
-`@Override` là annotation Java (có retention `SOURCE` theo JLS) giúp compiler báo lỗi nếu declaration không thật sự override/implement theo quy tắc ngôn ngữ.
+`@Override` is a Java annotation (with `SOURCE` retention per JLS) that makes the compiler error if a declaration does not truly override/implement per language rules.
 
-Ví dụ:
+Example:
 
 ```java
 @Override
@@ -158,38 +158,38 @@ public Optional<String> find(String id) {
 }
 ```
 
-Đây là đoạn method minh họa trong một class có `implements NameLookup`. Annotation giúp phát hiện lỗi như viết nhầm tên `findd` hoặc chữ ký không khớp.
+This is an illustrative method snippet inside a class implementing `NameLookup`. The annotation helps catch typos like `findd` or mismatched signatures.
 
-Nhưng `@Override` **không**:
-- tự copy mọi `@param` vào comment nguồn;
-- thay `{@inheritDoc}` ở nơi bạn muốn chèn text;
-- bảo đảm những điều hứa trong interface đã được code thực hiện;
-- yêu cầu JVM phải tạo một runtime artifact chứa Javadoc;
-- cho phép lớp con override `private`, `static` hoặc `final` methods không thỏa quy tắc.
+Yet `@Override` **does not**:
+- copy every `@param` into the source comment;
+- replace `{@inheritDoc}` where you want text inserted;
+- guarantee that the code actually fulfills the interface's promises;
+- require the JVM to emit a runtime artifact containing Javadoc;
+- let a subclass override `private`, `static`, or `final` methods against language rules.
 
-**Ghi nhớ:** **`@Override` kiểm tra quan hệ khai báo, `{@inheritDoc}` làm việc với văn bản tài liệu**.
+**Remember:** **`@Override` checks the declaration relationship; `{@inheritDoc}` works with documentation text**.
 
-### 4.1. Overload không phải override
+### 4.1. Overloading Is Not Overriding
 
-Hai method `find(String id)` và `find(long id)` là **overload** nếu cùng class có cả hai. Một method mới không kế thừa hợp đồng Javadoc của method khác **chỉ vì cùng tên**. Gắn `@Override` cho overload không khớp supertype có thể khiến compile fail.
+Two methods `find(String id)` and `find(long id)` are **overloads** when both appear on the same class. A new method does not inherit another method's Javadoc contract **merely by sharing a name**. Putting `@Override` on an overload that does not match a supertype causes compilation to fail.
 
-### 4.2. Constructor, static method và field
+### 4.2. Constructors, Static Methods, and Fields
 
-- **Constructor không override constructor** của lớp cha; không đặt `{@inheritDoc}` vào Javadoc constructor để mong sao chép contract.
-- **Static methods** có thể bị *hiding*, không phải instance override.
-- **Fields** có thể bị *hiding*, không phải override method.
-- **Private methods** không được override theo nghĩa method contract kế thừa của Java.
-- **Final methods** không cho phép override.
+- **Constructors do not override** superclass constructors; do not put `{@inheritDoc}` in constructor Javadoc hoping to copy a contract.
+- **Static methods** can undergo *hiding*, not instance overriding.
+- **Fields** can undergo *hiding*, not method overriding.
+- **Private methods** are not overridden in the sense of Java method contract inheritance.
+- **Final methods** cannot be overridden.
 
-Chính vì thế không sao chép `{@inheritDoc}` tùy ý vào mọi declaration; standard doclet sẽ không thể tìm được nội dung hợp lệ theo method override.
+For these reasons, never sprinkle `{@inheritDoc}` onto arbitrary declarations; the standard doclet will fail to find valid inherited content.
 
-## 5. Standard doclet kế thừa phần nào trong phương thức?
+## 5. Which Parts of a Method Does the Standard Doclet Inherit?
 
-Cần phân biệt **document comment thiếu hoàn toàn** với **một số phần comment bị thiếu**.
+Distinguish a **completely absent doc comment** from **partially omitted comment items**.
 
-### 5.1. Không viết Javadoc trên override
+### 5.1. Omitting Javadoc on an Override
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 @Override
@@ -198,13 +198,13 @@ public Optional<String> find(String id) {
 }
 ```
 
-Nếu đây thực sự là method override của `NameLookup.find`, standard doclet **có thể tìm và hiển thị documentation** từ supertype tương ứng. Đây là **automatic inheritance by omission**. Không có yêu cầu phải thêm một comment rỗng cho mỗi override chỉ để bật tính năng này.
+If this truly overrides `NameLookup.find`, the standard doclet **can look up and display documentation** from the corresponding supertype. This is **automatic inheritance by omission**. There is no requirement to add an empty comment to every override just to enable it.
 
-Tuy nhiên để tài liệu được copy, nội dung mô tả **phải có thể truy cập trong source/documentation model**. Nếu interface chỉ có classfile binary mà không có source doc comment để standard doclet đọc, không nên kỳ vọng công cụ tự kéo văn bản từ website của dependency.
+However, for documentation to be copied, the description text **must be accessible in the source/documentation model**. If the interface exists only as a compiled binary classfile with no source doc comments for the standard doclet to read, do not expect the tool to fetch prose from a dependency's website automatically.
 
-### 5.2. `{@inheritDoc}` trong phần mô tả chính
+### 5.2. `{@inheritDoc}` in the Main Description
 
-Nếu implementation cần mô tả riêng sau contract chung:
+When an implementation needs extra description after the shared contract:
 
 ```java
 /**
@@ -218,21 +218,21 @@ public Optional<String> find(String id) {
 }
 ```
 
-Tag `{@inheritDoc}` chèn **main description** đã có ở method cha, rồi tài liệu bổ sung được đặt bên dưới. Câu “This implementation...” phải đúng thực tế và không được sửa nghĩa của “return empty if missing”.
+The `{@inheritDoc}` tag inserts the **main description** from the parent method, and the supplemental text appears below it. The sentence "This implementation..." must be truthful and must not alter the meaning of "return empty if missing".
 
-Bạn cũng có thể **không thêm** nội dung main mà dùng `{@inheritDoc}` để thể hiện chủ đích reuse, như trong lab phần 7.
+You can also **omit adding** main text and use `{@inheritDoc}` alone to express intentional reuse, as in the Section 7 lab.
 
-### 5.3. `@param`, `@return` và `@throws`
+### 5.3. `@param`, `@return`, and `@throws`
 
-Theo **JDK 25 Documentation Comment Specification**:
-- Với method override, các phần documentation thiếu có thể được coi như có `{@inheritDoc}` tương ứng.
-- `@param` cho tham số và type parameter có thể được thừa kế khi thiếu hợp lệ.
-- `@return` được thừa kế khi method trả giá trị và super method có phần return description.
-- `@throws` cần xem **ngoại lệ có được khai báo trong `throws` clause của method override hay không**, và liệu đã có mô tả tương ứng ở phương thức nguồn.
-- Với unchecked exceptions **không có trong `throws` clause**, doclet **không mặc định coi @throws của chúng là phần còn thiếu** để tự động mang sang override.
-- Khi muốn chủ động mang mô tả ngoại lệ unchecked vào trang override, hãy ghi **`@throws NullPointerException {@inheritDoc}`** và tương tự cho các ngoại lệ khác.
+Per the **JDK 25 Documentation Comment Specification**:
+- On an overriding method, missing documentation items can be treated as having a corresponding `{@inheritDoc}`.
+- `@param` for parameters and type parameters can be inherited when validly omitted.
+- `@return` is inherited when the method returns a value and the super method has a return description.
+- `@throws` depends on **whether the exception is declared in the overriding method's `throws` clause**, and whether a corresponding description exists on the source method.
+- For unchecked exceptions **absent from the `throws` clause**, the doclet **does not treat their `@throws` as missing items** to automatically copy down to the override.
+- When you intentionally want unchecked exception descriptions displayed on the override's page, write **`@throws NullPointerException {@inheritDoc}`** and similarly for others.
 
-Ví dụ trong lab:
+Lab example:
 
 ```java
 /**
@@ -247,66 +247,66 @@ public Optional<String> find(String id) {
 }
 ```
 
-Đây là method minh họa trong class đã implements `NameLookup`; bản chạy đầy đủ ở phần 7. Phần mô tả chính và hai mô tả `@throws` được kế thừa từ interface. `@param` và `@return` đã được doclet tự lấy vì chúng là phần thiếu có thể kế thừa. Phần này đã được xác nhận bằng HTML Javadoc thực tế với JDK 24.
+This is an illustrative method inside a class implementing `NameLookup`; the complete runnable version is in Section 7. The main description and both `@throws` descriptions are inherited from the interface. `@param` and `@return` were automatically pulled by the doclet as eligible missing items. This was verified in real Javadoc HTML on JDK 24.
 
-**Không rút gọn thành câu “checked tự thừa kế còn unchecked thì không”.** Quy tắc chuẩn hiện hành dựa trên những **documentation items** mà overriding declaration còn thiếu và cách exception được khai báo, không chỉ phân loại checked/unchecked.
+**Do not oversimplify this to "checked inherits automatically while unchecked does not".** The current rule is based on **documentation items** missing from the overriding declaration and how exceptions are declared, not simply the checked/unchecked distinction.
 
-### 5.4. Cách kế thừa tham số khi đổi tên
+### 5.4. Parameter Inheritance When Names Change
 
-Giả sử interface có method `search(String key, int limit)` và lớp con đổi tên parameter thành `search(String q, int size)`. Theo spec, tài liệu `@param` được **đối chiếu theo vị trí**, không dựa vào string tên `key` hay `limit`.
+Suppose an interface declares `search(String key, int limit)` and a subclass renames parameters to `search(String q, int size)`. Per the specification, `@param` documentation is **matched by position**, not by the name strings `key` or `limit`.
 
-Tuy nhiên nếu comment văn xuôi nhắc “key phải...” thì text đó không tự được sửa thành “q”. Hãy ưu tiên tên parameter thống nhất nếu có thể; nếu khác tên, kiểm tra trang HTML và link references để không tạo mô tả khó hiểu.
+Still, if prose inside the comment mentions "`key` must...", that prose is not automatically rewritten to "`q`". Keep parameter names consistent whenever possible; if names differ, check the generated HTML and link references to avoid confusing prose.
 
-### 5.5. `{@inheritDoc}` chỉ có những vị trí hợp lệ
+### 5.5. `{@inheritDoc}` Has Specific Valid Positions
 
-Theo JDK 25 spec, `{@inheritDoc}` chỉ hợp lệ trong **documentation của overriding method** ở:
+Per the JDK 25 spec, `{@inheritDoc}` is valid only within an **overriding method's documentation** in:
 - main description;
-- mô tả của `@param`;
-- mô tả của `@return`;
-- mô tả của `@throws`.
+- `@param` description;
+- `@return` description;
+- `@throws` description.
 
-Không dùng nó trong:
-- Javadoc của constructor, field hoặc class nhằm sao chép nguyên description của class cha;
-- phần `@since`, `@see` hoặc `@deprecated` với giả định mọi block tags tự hỗ trợ inheritDoc;
-- method mới không override một declaration tương ứng;
-- override mà supertype không có phần documentation thích hợp để chèn.
+Do not use it in:
+- Javadoc of a constructor, field, or class hoping to copy a parent class's description;
+- `@since`, `@see`, or `@deprecated` assuming every block tag supports `inheritDoc`;
+- a new method that overrides no matching declaration;
+- an override whose supertype lacks the corresponding documentation item to insert.
 
-**Quan trọng:** JDK 22 bổ sung cú pháp tùy chọn `{@inheritDoc Supertype}` để chỉ rõ supertype trong một số trường hợp. Cú pháp cũ **`{@inheritDoc}`** vẫn là lựa chọn portable cho codebase target Java 17; không dùng cú pháp JDK 22 trong ví dụ chạy bằng JDK17.
+**Important:** JDK 22 added the optional syntax `{@inheritDoc Supertype}` to name a specific supertype in certain cases. The classic **`{@inheritDoc}`** syntax remains the portable choice for codebases targeting Java 17; do not use JDK 22 syntax in examples run on JDK 17.
 
-### 5.6. Nhiều superinterfaces hoặc superclass
+### 5.6. Multiple Superinterfaces or Superclass
 
-Khi nhiều supertypes có descriptions khác nhau, standard doclet cần quyết định nguồn thừa kế. **Quy tắc tìm kiếm có thể thay đổi theo release của `javadoc`**; JDK 25 spec mô tả rõ algorithm, gồm việc xét superclass, interfaces và `Object` theo một trật tự tìm kiếm xác định.
+When multiple supertypes have different descriptions, the standard doclet must choose an inheritance source. **Search rules can evolve across `javadoc` releases**; the JDK 25 spec defines the algorithm clearly, including searching superclasses, interfaces, and `Object` in a specified order.
 
-Không dựa vào giả định “interface nào cũng luôn thắng superclass” trong mọi phiên bản Javadoc. Cách an toàn:
-1. Viết contract không xung đột ở các supertypes.
-2. Nếu có nhiều nơi cùng định nghĩa method, làm rõ hợp đồng từ type cao nhất phù hợp.
-3. Dùng một doc comment tường minh ở overriding method khi cần phân giải.
-4. Sinh docs bằng JDK dùng trong CI và **kiểm tra HTML đã chọn đúng contract**.
-5. Tránh viết override thực thi một hợp đồng không tương thích với một superinterface khác.
+Do not rely on an assumption like "interfaces always beat superclasses" across every Javadoc version. Safe practices:
+1. Write non-conflicting contracts across supertypes.
+2. If multiple types declare the method, clarify the contract on the highest appropriate type.
+3. Write an explicit doc comment on the overriding method when disambiguation is needed.
+4. Generate docs with the CI JDK and **inspect the HTML to confirm the right contract was chosen**.
+5. Avoid writing an override implementing a contract incompatible with another superinterface.
 
-## 6. Bổ sung thông tin về implementation mà không đổi hợp đồng
+## 6. Adding Implementation Details Without Changing the Contract
 
-### 6.1. Phân biệt API contract và implementation details
+### 6.1. Distinguishing API Contract from Implementation Details
 
-| Thông tin | Nên đặt ở đâu? | Lý do |
+| Information | Where Should It Go? | Reason |
 | --- | --- | --- |
-| Tham số hợp lệ, định nghĩa kết quả, lỗi | Interface/superclass contract Javadoc | Mọi implementation đều phải tuân |
-| Lựa chọn data structure | `@implSpec` hoặc `@implNote` của implementation | Không bắt mọi implementation dùng cấu trúc ấy |
-| Chi tiết tối ưu cache, snapshot | `@implNote` hoặc documentation nội bộ khi phù hợp | Không phải bảo đảm public chung nếu không chủ ý |
-| Hướng dẫn caller sử dụng API | Main description hoặc `@apiNote` | Hữu ích với người dùng API, không nhất thiết là quy tắc runtime |
-| Chính sách version/public lifecycle | `@since`, `@deprecated` và changelog | Không được bịa lịch sử của API |
-| Ví dụ đầu vào/đầu ra | `{@code}`, `{@link}`, hoặc `{@snippet}` trên JDK hỗ trợ | Tránh ví dụ mâu thuẫn thực tế |
+| Valid parameters, result definition, errors | Interface/superclass contract Javadoc | Every implementation must obey |
+| Choice of data structure | Implementation's `@implSpec` or `@implNote` | Does not force every implementation to use that structure |
+| Cache, snapshot optimization details | `@implNote` or internal docs when appropriate | Not a shared public guarantee unless intentional |
+| Guidance for callers using the API | Main description or `@apiNote` | Helpful to API users, not necessarily a runtime rule |
+| Versioning/public lifecycle policy | `@since`, `@deprecated`, and changelogs | Never fabricate API history |
+| Input/output examples | `{@code}`, `{@link}`, or `{@snippet}` on supporting JDKs | Avoid examples contradicting reality |
 
-### 6.2. `@implSpec` và `@implNote` là custom tags khi dùng standard doclet
+### 6.2. `@implSpec` and `@implNote` Are Custom Tags in the Standard Doclet
 
-JDK sources và nhiều dự án dùng các thẻ:
-- `@implSpec`: phần **Implementation Requirements** hoặc mô tả algorithm mà một implementation cụ thể tuân theo.
-- `@implNote`: phần **Implementation Note** thêm rationale/performance/storage details.
-- `@apiNote`: phần **API Note**, giải thích cách dùng/caveat hữu ích cho caller.
+JDK sources and many projects use the tags:
+- `@implSpec`: **Implementation Requirements** section, or describing the algorithm a specific implementation follows.
+- `@implNote`: **Implementation Note** adding rationale, performance, or storage details.
+- `@apiNote`: **API Note**, explaining usage guidance or caveats useful to callers.
 
-Những tags này **không phải Java keywords** và trong nhiều thiết lập chúng là **user-defined Javadoc tags** cần đăng ký bằng option `-tag`. Nếu không đăng ký, JDK 24 `javadoc -Xdoclint:all` có thể báo lỗi **unknown tag. Unregistered custom tag?**, dù `javac` vẫn compile source Java.
+These tags are **not Java keywords**, and in many setups they are **user-defined Javadoc tags** needing registration via the `-tag` option. Without registration, JDK 24 `javadoc -Xdoclint:all` may report **unknown tag. Unregistered custom tag?**, even though `javac` still compiles the Java source.
 
-Khi sử dụng custom tags trong bài lab, công cụ tài liệu được gọi với:
+When using custom tags in this lab, the documentation tool is invoked with:
 
 ```bash
 javadoc -quiet -Xdoclint:all -Werror -encoding UTF-8 \
@@ -315,37 +315,37 @@ javadoc -quiet -Xdoclint:all -Werror -encoding UTF-8 \
   -d docs -sourcepath src -subpackages demo.docs
 ```
 
-Đây là **cú pháp POSIX shell** dùng dấu `\` nối dòng. Trên Windows PowerShell, nên chạy trên một dòng (phần 7 có câu lệnh đầy đủ). Giá trị `a` ở cấu hình trên cho phép custom tag trên mọi declarations; trong project lớn có thể hạn chế location theo `javadoc` manual. Dấu `:` phân tách tên tag, vị trí và tiêu đề.
+This is **POSIX shell syntax** using `\` line continuations. On Windows PowerShell, run it on a single line (Section 7 gives the full command). The `a` flag here allows the custom tag on all declarations; larger projects can restrict locations per the `javadoc` manual. Colons `:` separate tag name, allowed locations, and heading title.
 
-**Không trộn `@implSpec` trong Javadoc của interface contract với ràng buộc mới của một implementation mà caller không được báo.** Một implementation vẫn phải tôn trọng contract công khai, kể cả khi đang mô tả tối ưu riêng.
+**Do not mix `@implSpec` in an interface contract Javadoc with a new constraint from one implementation that callers were never warned about.** Every implementation must still uphold the public contract, even while describing its own optimizations.
 
-### 6.3. Nêu đủ, nhưng đừng ghi chi tiết gây phá encapsulation
+### 6.3. State Enough, Without Exposing Encapsulation-Breaking Details
 
-Ví dụ hợp lý ở implementation:
-- “This implementation searches a snapshot copied in the constructor.”
-- “Subsequent changes to the input map are not observed.”
+Reasonable implementation notes:
+- "This implementation searches a snapshot copied in the constructor."
+- "Subsequent changes to the input map are not observed."
 
-Không nhất thiết công bố:
-- kích thước buffer nội bộ chưa ổn định;
-- số buckets/rehash implementation detail có thể đổi;
-- thứ tự nội bộ của `Map.copyOf` (không cam kết iteration order);
-- độ phức tạp tuyệt đối `O(1)` nếu chưa được API contract/hardware guarantee;
-- cam kết “never allocates” nếu GC/JIT/runtime có thể cấp phát trong thao tác.
+Unnecessary to publish:
+- unstable internal buffer sizes;
+- bucket counts or rehashing implementation details that may change;
+- internal order of `Map.copyOf` (which makes no iteration-order guarantee);
+- strict `O(1)` complexity unless backed by API contract/hardware guarantees;
+- "never allocates" promises if GC/JIT/runtime can allocate during the call.
 
-Nếu thông tin làm người dùng phụ thuộc vào internal implementation, xem xét liệu nó có thực sự nên thành public contract hay không.
+If a detail causes users to depend on internal implementation, evaluate whether it truly belongs in the public contract.
 
-## 7. Ví dụ hoàn chỉnh đã biên dịch và sinh HTML Javadoc
+## 7. Complete Example Compiled and Verified with Javadoc HTML
 
-Bộ ví dụ có **ba file trong package `demo.docs`**, sử dụng JDK 17+ và chỉ có Java SE dependencies:
-- `NameLookup` khai báo hợp đồng một phương thức.
-- `MapNameLookup` ghi đè `find`, dùng `{@inheritDoc}` và hai `@throws ... {@inheritDoc}`; `@implSpec`/`@implNote` mô tả **snapshot**, không thay contract.
-- `LookupDemo` kiểm chứng kết quả và vòng đời snapshot.
+The example set contains **three files in package `demo.docs`**, using JDK 17+ with only Java SE dependencies:
+- `NameLookup` declares a single-method contract.
+- `MapNameLookup` overrides `find`, using `{@inheritDoc}` and two `@throws ... {@inheritDoc}`; `@implSpec`/`@implNote` describe the **snapshot** without changing the contract.
+- `LookupDemo` verifies results and snapshot lifecycle.
 
-Bên dưới là **các file đầy đủ**; không phải các snippets chỉ tồn tại trong trí tưởng tượng. Mã này đã biên dịch với **`javac --release 17 -Xlint:all`**, chạy thành công và tạo Javadoc HTML bằng **`-Xdoclint:all -Werror`** trên OpenJDK 24.0.2.
+Below are **the complete files**, not imaginary snippets. This code compiled with **`javac --release 17 -Xlint:all`**, ran cleanly, and generated Javadoc HTML with **`-Xdoclint:all -Werror`** on OpenJDK 24.0.2.
 
 ### 7.1. NameLookup.java
 
-Tạo file `src/demo/docs/NameLookup.java`:
+Create `src/demo/docs/NameLookup.java`:
 
 ```java
 package demo.docs;
@@ -372,11 +372,11 @@ public interface NameLookup {
 }
 ```
 
-**Đây là nơi xác định contract:** không null, không blank; khi không tìm thấy thì `Optional.empty()`; return type `Optional<String>` và value không bao giờ là null. `@since 1.0` ở đây chỉ phiên bản của API minh họa, **không phải Java 1.0**.
+**This is where the contract is defined:** non-null, non-blank; when not found, `Optional.empty()`; return type `Optional<String>` and return value never null. `@since 1.0` here indicates the version of this sample API, **not Java 1.0**.
 
 ### 7.2. MapNameLookup.java
 
-Tạo file `src/demo/docs/MapNameLookup.java`:
+Create `src/demo/docs/MapNameLookup.java`:
 
 ```java
 package demo.docs;
@@ -421,19 +421,19 @@ public final class MapNameLookup implements NameLookup {
 }
 ```
 
-Phân tích:
-- `@Override` để `javac` xác minh phương thức ghi đè.
-- `{@inheritDoc}` lấy mô tả chính từ interface.
-- `@param` và `@return` không viết lại vì standard doclet có thể kế thừa tự động.
-- Hai `@throws ... {@inheritDoc}` viết tường minh để mang descriptions unchecked exceptions xuống override HTML.
-- `@implSpec` mô tả `Map#get` trên snapshot; `@implNote` nêu hệ quả khi caller sửa original map.
-- `Map.copyOf` tạo unmodifiable map chứa cùng entries ở thời điểm sao chép, chứ **không deep-copy mọi object**. Trong ví dụ, keys/values là `String` immutable nên không có vấn đề shared mutable values.
-- `String.isBlank()` được thêm từ Java 11; do đó **lab này chạy JDK 17+**, không được quảng cáo là source code tương thích với Java 10.
-- Nếu ID null, `Objects.requireNonNull` ném `NullPointerException`; nếu ID blank, code ném `IllegalArgumentException`; nếu ID thiếu, `Optional.ofNullable` trả `Optional.empty()`. Hoàn toàn phù hợp với interface contract.
+Analysis:
+- `@Override` lets `javac` verify method overriding.
+- `{@inheritDoc}` pulls the main description from the interface.
+- `@param` and `@return` are omitted because the standard doclet inherits them automatically.
+- Both `@throws ... {@inheritDoc}` tags are written explicitly to pull unchecked exception descriptions into the override HTML.
+- `@implSpec` describes `Map#get` on the snapshot; `@implNote` notes the effect when the caller mutates the original map.
+- `Map.copyOf` creates an unmodifiable map holding the same entries at copy time, **not a deep copy of every object**. Here, keys and values are immutable `String`s, so there is no shared mutable value issue.
+- `String.isBlank()` was added in Java 11; hence **this lab runs on JDK 17+**, and must not be advertised as Java 10-compatible source code.
+- If ID is null, `Objects.requireNonNull` throws `NullPointerException`; if ID is blank, code throws `IllegalArgumentException`; if ID is missing, `Optional.ofNullable` returns `Optional.empty()`. Fully compliant with the interface contract.
 
 ### 7.3. LookupDemo.java
 
-Tạo file `src/demo/docs/LookupDemo.java`:
+Create `src/demo/docs/LookupDemo.java`:
 
 ```java
 package demo.docs;
@@ -471,9 +471,9 @@ public final class LookupDemo {
 }
 ```
 
-**Vì sao example có giá trị?** Caller dùng **reference `NameLookup`**, không phải biết lớp cài đặt. Nó vẫn nhận `Optional` đúng contract. Sau khi caller thay `input` từ `An` sang `Binh`, `MapNameLookup` vẫn trả `An` do map snapshot — đây là một chi tiết implementation đã tài liệu hóa rõ ràng, không phá hợp đồng chung.
+**Why is this example valuable?** Callers use a **`NameLookup` reference** without needing to know the implementing class. They receive `Optional` matching the contract. After the caller changes `input` from `An` to `Binh`, `MapNameLookup` still returns `An` because of the map snapshot — an explicitly documented implementation detail that does not break the shared contract.
 
-### 7.4. Cấu trúc thư mục
+### 7.4. Directory Structure
 
 ```text
 project/
@@ -485,20 +485,20 @@ project/
             └── LookupDemo.java
 ```
 
-Tạo thư mục tương ứng trước khi lưu source. Không cần Maven/Gradle cho lab. `javac` cần được gọi từ thư mục `project`, nơi có `src`.
+Create the matching directories before saving sources. No Maven/Gradle is needed for the lab. Invoke `javac` from `project`, where `src` resides.
 
-### 7.5. Lệnh biên dịch
+### 7.5. Compile Commands
 
-Một lệnh **không phụ thuộc shell glob** và chạy được với Bash hoặc PowerShell khi JDK17+ có trong PATH:
+A command **independent of shell globbing** that runs in Bash or PowerShell when JDK 17+ is on `PATH`:
 
 ```bash
 javac --release 17 -Xlint:all -d out src/demo/docs/NameLookup.java src/demo/docs/MapNameLookup.java src/demo/docs/LookupDemo.java
 java -cp out demo.docs.LookupDemo
 ```
 
-`javac` tự tạo `out` nếu môi trường cho phép ghi thư mục (tạo trước nếu build environment yêu cầu). Trên Windows classpath ở đây chỉ có **một thư mục**, nên không cần phân biệt `:` với `;` khi nối nhiều entries.
+`javac` creates `out` automatically if the environment permits directory creation (create it beforehand if your build environment requires). Here the Windows classpath has only **one directory**, so there is no need to distinguish `:` vs `;` path separators.
 
-### 7.6. Stdout chính xác — 5 dòng
+### 7.6. Exact Stdout — 5 Lines
 
 ```text
 found: An
@@ -508,62 +508,62 @@ null rejected: true
 caller map changed: Binh
 ```
 
-Đây là **5 dòng đã được kiểm thử** bằng Java 24.0.2 với chính source tương ứng. Không phụ thuộc locale, timezone, thread scheduling hoặc network. Nếu copy source thay đổi behavior, hãy đối chiếu với contract.
+These are the **exact 5 lines tested** on Java 24.0.2 with that exact source. Independent of locale, timezone, thread scheduling, or network. If you modify the source behavior, verify against the contract.
 
-### 7.7. Sinh HTML Javadoc, kiểm tra DocLint và custom tags
+### 7.7. Generating Javadoc HTML, Checking DocLint and Custom Tags
 
-Trên Bash/PowerShell, dùng **một dòng** để tránh cú pháp nối dòng của hệ điều hành:
+On Bash/PowerShell, use a **single line** to avoid OS-specific line continuation differences:
 
 ```bash
 javadoc -quiet -Xdoclint:all -Werror -encoding UTF-8 -tag "implSpec:a:Implementation Requirements" -tag "implNote:a:Implementation Note" -d docs -sourcepath src -subpackages demo.docs
 ```
 
-Lệnh này được kiểm chứng bằng **javadoc 24.0.2**:
-- không có lỗi compiler hay DocLint;
-- sinh `docs/demo/docs/NameLookup.html`;
-- sinh `docs/demo/docs/MapNameLookup.html`;
-- có phần description kế thừa “Finds a display name...”;
-- có `Parameters` và `Returns` đúng từ interface;
-- có `Throws` cho `NullPointerException`/`IllegalArgumentException` với text thừa kế;
-- có phần **Implementation Requirements** và **Implementation Note**;
-- có liên kết “Specified by” về `NameLookup.find`.
+This command was verified with **javadoc 24.0.2**:
+- zero compiler or DocLint errors;
+- generated `docs/demo/docs/NameLookup.html`;
+- generated `docs/demo/docs/MapNameLookup.html`;
+- contains the inherited description "Finds a display name...";
+- contains `Parameters` and `Returns` accurately from the interface;
+- contains `Throws` for `NullPointerException`/`IllegalArgumentException` with inherited text;
+- contains **Implementation Requirements** and **Implementation Note** sections;
+- contains a "Specified by" link back to `NameLookup.find`.
 
-Nếu quên `-tag` trong một Javadoc tool chưa đăng ký `@implSpec`/`@implNote`, nó có thể báo **unknown tag**. Phải thêm cấu hình tạo docs, **không xóa bừa hợp đồng** để tắt warning.
+If you forget `-tag` on a Javadoc tool that has not pre-registered `@implSpec`/`@implNote`, it may report **unknown tag**. Add the docs build configuration rather than **deleting valid contract docs** to silence the warning.
 
-### 7.8. Kết quả HTML cần đối chiếu
+### 7.8. HTML Output to Verify
 
-| Thành phần trong MapNameLookup.html | Nguồn | Ý nghĩa |
+| Component in `MapNameLookup.html` | Source | Meaning |
 | --- | --- | --- |
-| “Finds a display name...” | `NameLookup.find` | Main contract được kế thừa |
-| “non-null, non-blank identifier” | `@param id` của interface | Caller restriction đúng |
-| “the display name if found...” | `@return` của interface | Không null, empty semantics |
-| `Throws: NullPointerException` | `@throws ... {@inheritDoc}` | Xác minh input null |
-| `Throws: IllegalArgumentException` | `@throws ... {@inheritDoc}` | Xác minh input blank |
-| Implementation Requirements | `@implSpec` local | Cách lookup snapshot |
-| Implementation Note | `@implNote` local | Sửa map gốc không ảnh hưởng |
-| “Specified by” | Method override link | Chỉ rõ quan hệ interface |
-| Generated HTML location | `docs/demo/docs/MapNameLookup.html` | Có thể mở trong browser để QA |
+| "Finds a display name..." | `NameLookup.find` | Main contract inherited |
+| "non-null, non-blank identifier" | Interface `@param id` | Accurate caller restriction |
+| "the display name if found..." | Interface `@return` | Non-null, empty semantics |
+| `Throws: NullPointerException` | `@throws ... {@inheritDoc}` | Null input verification |
+| `Throws: IllegalArgumentException` | `@throws ... {@inheritDoc}` | Blank input verification |
+| Implementation Requirements | Local `@implSpec` | Snapshot lookup approach |
+| Implementation Note | Local `@implNote` | Mutating original map has no effect |
+| "Specified by" | Method override link | Clarifies interface relationship |
+| Generated HTML location | `docs/demo/docs/MapNameLookup.html` | Can be opened in browser for QA |
 
-**Không chỉ nhìn stdout** rồi coi Javadoc hoàn thành. Runtime có thể đúng mà Javadoc bị thiếu `@return`, sai link, sai tags hoặc không được build vì `-Werror`.
+**Do not just look at stdout** and assume Javadoc is finished. Runtime can pass while Javadoc is missing `@return`, has broken links, bad tags, or fails to build under `-Werror`.
 
-## 8. Chọn cách tài liệu hóa theo mức khác biệt của override
+## 8. Choosing Documentation Style Based on How Much the Override Differs
 
-### 8.1. Trường hợp A — implementation không có thông tin bổ sung
+### 8.1. Case A — Implementation Has No Extra Information
 
-Nếu một phương thức đơn giản giữ nguyên contract, không có nghĩa vụ/chi tiết đáng công bố, có thể **không cần viết Javadoc trên override**; standard doclet sẽ dùng docs từ supertype nếu tìm thấy phù hợp.
+If a simple method preserves the contract with no obligations/details worth publishing, you can **omit Javadoc on the override**; the standard doclet pulls docs from the supertype if reachable.
 
 ```java
 @Override
 public Optional<String> find(String id) {
-    // Implementation theo đúng NameLookup contract.
+    // Implementation compliant with the NameLookup contract.
 }
 ```
 
-Đây chỉ là mô phỏng cấu trúc, **không phải method runnable**: comment không phải `return`. Trong code thật phải thực thi đầy đủ contract. Cách này tránh copy/paste một phần mô tả có thể lỗi thời khi interface thay đổi.
+This is only a structural sketch, **not a runnable method**: a comment is not a `return`. In real code, implement the full contract. This avoids copy-pasting prose that becomes stale when the interface changes.
 
-### 8.2. Trường hợp B — cần giải thích đặc tính implementation
+### 8.2. Case B — Implementation Characteristics Need Explanation
 
-Sử dụng `{@inheritDoc}` cho contract, `@implSpec`/`@implNote` hoặc một đoạn bổ sung **không xung đột** cho chi tiết:
+Use `{@inheritDoc}` for the contract, plus `@implSpec`/`@implNote` or a **non-conflicting** extra paragraph for details:
 
 ```java
 /**
@@ -577,11 +577,11 @@ public Optional<String> find(String id) {
 }
 ```
 
-Đoạn minh họa **không độc lập**, vì `@implNote` cần custom-tag registration và phương thức chưa implement. Bản đầy đủ ở phần 7.
+This snippet is **not standalone**, because `@implNote` requires custom-tag registration and the method is unimplemented. The complete version is in Section 7.
 
-### 8.3. Trường hợp C — cần ghi rõ một phần `@param`/`@return`
+### 8.3. Case C — Clarifying Part of `@param`/`@return`
 
-Ví dụ, nếu method override giữ contract nhưng muốn có ví dụ cụ thể trong `@return`:
+For instance, if an override preserves the contract yet wants a concrete example in `@return`:
 
 ```java
 /**
@@ -596,13 +596,13 @@ public Optional<String> find(String id) {
 }
 ```
 
-Đây là **documentation illustration**, không phải chương trình. Nội dung thêm chỉ giải thích bằng ví dụ **tương thích** với return contract. Không viết “returns null if missing” vì như vậy **thay đổi nghĩa** của interface.
+This is a **documentation illustration**, not a program. The added text merely illustrates with an example **compatible** with the return contract. Never write "returns null if missing", as that **changes the meaning** of the interface.
 
-### 8.4. Trường hợp D — interface có hợp đồng rộng, implementation muốn thắt chặt
+### 8.4. Case D — Interface Has a Broad Contract, Implementation Wants to Tighten It
 
-Giả sử interface nói “chấp nhận mọi ID không null”, nhưng một implementation chỉ xử lý IDs bắt đầu bằng `U-` và ném `IllegalArgumentException` với ID khác. Nếu `U-` không được coi là giới hạn hợp lệ trong interface, implementation đã **tăng precondition** và phá substitutability.
+Suppose the interface says "accepts any non-null ID", yet one implementation only handles IDs starting with `U-` and throws `IllegalArgumentException` on others. If `U-` is not a valid constraint in the interface, the implementation has **strengthened the precondition** and broken substitutability.
 
-Không thể sửa bằng một câu:
+You cannot fix it with a sentence like:
 ```java
 /**
  * {@inheritDoc}
@@ -610,69 +610,69 @@ Không thể sửa bằng một câu:
  */
 ```
 
-Dù Javadoc sinh được, code vẫn vi phạm hợp đồng mà client dùng interface trông đợi. Phương án kiến trúc:
-- thay interface contract (có kiểm soát breaking change) nếu mọi implementation và clients đồng ý;
-- thiết kế một subtype/API mới có contract rõ và không dùng thay interface khi không thỏa;
-- hoặc cho implementation xử lý/chuẩn hóa mọi input hợp lệ của interface.
+Even if Javadoc builds, the code still violates the contract expected by clients programming to the interface. Architectural options:
+- change the interface contract (as a managed breaking change) if all implementations and clients agree;
+- design a new subtype/API with a distinct contract and do not substitute it for the interface where unsatisfied;
+- or make the implementation handle/normalize all inputs valid under the interface.
 
-Javadoc là cách thể hiện, **không thay thế thiết kế contract**.
+Javadoc expresses contracts; **it does not substitute for contract design**.
 
-## 9. Hợp đồng ngoại lệ, nullability và generic return types
+## 9. Exception Contracts, Nullability, and Generic Return Types
 
-### 9.1. Checked exception không được nới tùy tiện
+### 9.1. Checked Exceptions Cannot Be Widened Arbitrarily
 
-Giả sử supertype có method:
+Suppose a supertype declares:
 ```java
 interface Source {
     String read() throws java.io.IOException;
 }
 ```
 
-Đây là đoạn Java độc lập về mặt khai báo type, không có `main`. Implementation có thể:
-- giữ `throws IOException`;
-- ném một checked subtype hẹp hơn (trong giới hạn Java override rules);
-- không khai báo checked exception nếu không phát sinh.
+This is standalone Java type-declaration code without a `main`. An implementation may:
+- keep `throws IOException`;
+- throw a narrower checked subtype (within Java override rules);
+- omit checked exceptions if none can be thrown.
 
-Nhưng không được đổi thành `throws Exception` hoặc một checked exception khác rộng hơn ngoài hợp đồng cho phép. `javac` có thể chặn các vi phạm loại này. Javadoc phải giải thích **khi nào** IOException được ném nếu public method thực sự có thể ném.
+However, it may not change to `throws Exception` or a broader/unrelated checked exception outside what the contract allows. `javac` blocks these violations. Javadoc should explain **when** `IOException` is thrown if the public method can throw it.
 
-### 9.2. Unchecked exception có thể phá contract dù compile được
+### 9.2. Unchecked Exceptions Can Break the Contract Even While Compiling
 
-Các ngoại lệ như `IllegalArgumentException`, `NullPointerException` là unchecked, nên compiler không ép khai báo trong `throws` clause. Điều này không cho phép implementation tùy tiện:
-- ném NPE với input mà interface nói là hợp lệ;
-- ném IAE ở tình huống interface cam kết trả empty;
-- bỏ kiểm tra null khi contract hứa ném NPE một cách nhất quán;
-- đổi thứ tự side effects và validation làm caller mất an toàn, khi đó là phần contract.
+Exceptions like `IllegalArgumentException` and `NullPointerException` are unchecked, so the compiler does not require declaring them in the `throws` clause. That does not license implementations to arbitrarily:
+- throw NPE on inputs the interface deems valid;
+- throw IAE where the interface promises to return empty;
+- skip null checks when the contract consistently promises NPE;
+- reorder side effects and validation in ways that compromise caller safety, when order is part of the contract.
 
-Đối với unchecked exceptions có ý nghĩa public, viết `@throws` ngay ở contract và **làm cho Javadoc của override thể hiện đầy đủ** bằng tags phù hợp.
+For publicly meaningful unchecked exceptions, document `@throws` right on the contract and **ensure the override's Javadoc exposes them fully** with appropriate tags.
 
-### 9.3. Covariant return types không đồng nghĩa đổi postcondition
+### 9.3. Covariant Return Types Do Not Mean Changing Postconditions
 
-Java cho phép một số kiểu trả về covariant khi override. Nhưng một kiểu con vẫn không được trả kết quả trái bảo đảm của API.
+Java permits certain covariant return types on overrides. Even so, a subtype must not return values violating the API's guarantees.
 
-Ví dụ interface trả `Collection<String>`, subclass trả `List<String>` là hợp lệ về type trong một số declaration; nhưng nếu interface bảo đảm immutable snapshot, subclass không được trả live mutable view trái cam kết.
+For example, if an interface returns `Collection<String>`, a subclass returning `List<String>` is type-valid in some declarations; yet if the interface guarantees an immutable snapshot, the subclass must not return a live mutable view against that promise.
 
-Với generic `Optional<String>`, việc override trả `null` dù type system cho phép reference null sẽ phá postcondition `never null`. Vì vậy cần **contract tests**.
+With generic `Optional<String>`, an override returning `null` — even though the type system allows null references — breaks the `never null` postcondition. That is why **contract tests** are needed.
 
-### 9.4. Không lẫn `@throws` Javadoc và Java `throws` clause
+### 9.4. Do Not Confuse Javadoc `@throws` with Java's `throws` Clause
 
-| Thành phần | Mục đích |
+| Element | Purpose |
 | --- | --- |
-| `throws IOException` trong signature | Một phần của **Java language type rules** |
-| `@throws IOException ...` trong Javadoc | Mô tả khi nào ngoại lệ xảy ra |
-| `{@inheritDoc}` trong `@throws` | Sao chép mô tả từ supertype phù hợp |
-| `throw new IOException(...)` trong code | Thực sự ném exception khi thực thi |
-| `@Override` | Kiểm tra declaration là override |
-| `@implSpec`/`@implNote` | Tài liệu cho implementation; không tự gây exception |
+| `throws IOException` in signature | Part of **Java language type rules** |
+| `@throws IOException ...` in Javadoc | Documents when the exception occurs |
+| `{@inheritDoc}` inside `@throws` | Copies description from the matching supertype |
+| `throw new IOException(...)` in code | Actually throws the exception at runtime |
+| `@Override` | Verifies the declaration is an override |
+| `@implSpec`/`@implNote` | Implementation docs; never throws exceptions by itself |
 
-Các phần này độc lập nhưng cần nhất quán.
+These elements are independent yet must stay consistent.
 
-## 10. Class hierarchy, default methods và nhiều implementations
+## 10. Class Hierarchies, Default Methods, and Multiple Implementations
 
-### 10.1. Interface default method có documentation contract
+### 10.1. Interface Default Methods Have Documentation Contracts
 
-Một `default method` có implementation, nhưng vẫn là API được caller nhìn thấy. Có thể ghi hợp đồng ở interface, và nếu lớp implementing override nó thì cần giữ public behavior hoặc công bố thay đổi có chủ đích.
+A `default method` carries an implementation, yet remains an API seen by callers. You can document the contract on the interface, and if an implementing class overrides it, it should preserve public behavior or publish intentional differences.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 interface Counter {
@@ -686,32 +686,32 @@ interface Counter {
 }
 ```
 
-Đây là interface code hợp lệ. Nếu implementation muốn `count` phản ánh số thực, nó có thể override, nhưng **không nên trả số âm** hoặc hứa linearizable snapshot khi không bảo đảm.
+This is valid interface code. If an implementation wants `count` to reflect real counts, it can override it, yet **must not return negative numbers** or promise a linearizable snapshot if unguaranteed.
 
-`@implSpec` trong default method đôi khi mô tả thuật toán mặc định; nếu subclass override bằng cách khác, không nên copy như thể thuật toán ấy vẫn được dùng. Đó là lý do phải phân biệt **contract** và **implementation details**.
+`@implSpec` on a default method often describes the default algorithm; if a subclass overrides with another approach, do not copy that `@implSpec` as if the old algorithm were still used. That is why **contract** and **implementation details** must be kept separate.
 
-### 10.2. Một method có thể được khai báo trong superclass và interface
+### 10.2. A Method Can Be Declared in Both a Superclass and an Interface
 
-Nếu class extends một superclass và implements thêm interface, các method contracts có thể gặp nhau. Standard doclet có quy tắc tìm kiếm source docs theo hierarchy, phiên bản cụ thể và hình thức override. **Đừng dựa vào tên method giống nhau** để cho rằng một phần documentation chắc chắn được kế thừa từ source mình mong muốn.
+If a class extends a superclass and implements interfaces, method contracts can intersect. The standard doclet has rules for searching doc sources across the hierarchy depending on release and override shape. **Do not rely on matching method names alone** to assume documentation will definitely be inherited from your preferred source.
 
-Nếu hai contracts mâu thuẫn:
-- review thiết kế type hierarchy;
-- giải quyết mâu thuẫn semantics của API trước;
-- document override tường minh khi cần;
-- kiểm tra `javadoc` generated HTML sau build.
+If two contracts conflict:
+- review the type hierarchy design;
+- resolve the API semantic conflict first;
+- document the override explicitly when needed;
+- inspect `javadoc` generated HTML after building.
 
-### 10.3. Vì sao không sao chép mô tả của mọi override?
+### 10.3. Why Not Copy-Paste Descriptions onto Every Override?
 
-Copy-paste khiến ba rủi ro:
-1. **Drift:** supertype thay contract, implementation docs cũ không tự cập nhật.
-2. **Contradiction:** hai trang Javadoc cùng mô tả `find` nhưng một trang nói return empty, trang kia nói null.
-3. **Noise:** implementation docs quá dài, người đọc khó thấy khác biệt thật.
+Copy-pasting brings three risks:
+1. **Drift:** the supertype updates its contract while old implementation docs do not update automatically.
+2. **Contradiction:** two Javadoc pages describe `find`, yet one says return empty while the other says return null.
+3. **Noise:** implementation docs become bloated, making real differences hard for readers to spot.
 
-Tuy nhiên **không phải lúc nào chỉ `{@inheritDoc}` là đủ**. Khi class có behavior đáng chú ý trong phạm vi contract, hay một guarantee cụ thể đáng công bố (snapshot, caching, concurrency), cần bổ sung đúng vị trí.
+Even so, **`{@inheritDoc}` alone is not always enough**. When a class has notable behavior within contract scope or a specific guarantee worth publishing (snapshot, caching, concurrency), add it in the proper place.
 
-## 11. Javadoc toolchain và tài liệu hiện đại
+## 11. Javadoc Toolchain and Modern Documentation
 
-### 11.1. Traditional Javadoc vẫn hợp lệ trên JDK hiện tại
+### 11.1. Traditional Javadoc Remains Valid on Current JDKs
 
 Syntax:
 ```java
@@ -725,13 +725,13 @@ public long count() {
 }
 ```
 
-Đây là method minh họa trong class. `/** ... */` là truyền thống, vẫn được **JDK 25** hỗ trợ; không phải legacy chỉ vì đã có cú pháp mới.
+This is an illustrative method inside a class. `/** ... */` is traditional, still supported by **JDK 25**; it is not legacy simply because newer syntax exists.
 
-### 11.2. Markdown documentation comments có từ JDK 23
+### 11.2. Markdown Documentation Comments Exist Since JDK 23
 
-**JEP 467** đưa Javadoc Markdown comments vào **JDK 23**: dùng các dòng liên tiếp bắt đầu bằng `///`.
+**JEP 467** brought Javadoc Markdown comments to **JDK 23**: using consecutive lines starting with `///`.
 
-Ví dụ **chỉ áp dụng khi compiler/Javadoc đủ mới (JDK 23+)**:
+Example **applicable only when compiler/Javadoc are new enough (JDK 23+)**:
 
 ```java
 /// Returns a display name.
@@ -745,68 +745,68 @@ public Optional<String> find(String id) {
 }
 ```
 
-**Đây chỉ là minh họa syntax, chưa phải full implementation** và không nên copy nguyên vào lớp chạy `--release 17` vì:
-- `///` docs chỉ được standard doclet JDK 23+ hỗ trợ.
-- `{@inheritDoc}` phải áp dụng cho **method thực sự override**, có nguồn docs tương ứng.
-- `@implNote` vẫn cần custom-tag registration theo toolchain nếu sử dụng.
-- Các phần `@param` phải khớp với Java declaration thực tế.
-- Code thiếu `return` nên phải hoàn thiện body trước khi compile.
+**This is only a syntax illustration, not a full implementation**, and must not be copied verbatim into a class built with `--release 17` because:
+- `///` docs are supported only by JDK 23+ standard doclets.
+- `{@inheritDoc}` must apply to a **genuinely overriding method** with a matching doc source.
+- `@implNote` still requires custom-tag registration in the toolchain if used.
+- `@param` entries must match the actual Java declaration.
+- The code lacks a `return`, so the body must be completed before compiling.
 
-Với project có compiler JDK 17/21, **giữ traditional `/** ... */`**; nó vẫn tốt và portable. Không nâng JDK chỉ để đổi style comment nếu tổ chức không có nhu cầu.
+For projects on JDK 17/21 compilers, **keep traditional `/** ... */`**; it remains sound and portable. Do not upgrade the JDK merely to change comment style unless the organization has a reason.
 
-### 11.3. Đừng dùng Javadoc để thay thế formal specification và tests
+### 11.3. Do Not Use Javadoc to Replace Formal Specifications and Tests
 
-Javadoc là public documentation surface; nó rất có giá trị nhưng không tự đảm bảo:
-- tính thread-safe, lock-free hoặc wait-free;
-- không có rò rỉ dữ liệu hoặc side effects;
-- transaction atomicity hoặc rollback;
-- performance O(1);
-- không có lỗi trong reflection/JNI/serialization;
-- ABI compatibility của thư viện;
-- dữ liệu response hợp lệ ở mọi network/error case.
+Javadoc is a public documentation surface; it is valuable yet does not by itself guarantee:
+- thread-safety, lock-freedom, or wait-freedom;
+- absence of data leaks or side effects;
+- transaction atomicity or rollback;
+- `O(1)` performance;
+- freedom from reflection/JNI/serialization bugs;
+- library ABI compatibility;
+- valid response data across all network/error cases.
 
-Những cam kết có rủi ro cao cần **tests, invariants và observability** tương ứng.
+High-risk commitments require corresponding **tests, invariants, and observability**.
 
-### 11.4. Khi nào dùng `{@link}`, `{@code}` và `{@snippet}`?
+### 11.4. When to Use `{@link}`, `{@code}`, and `{@snippet}`?
 
-- `{@link SomeType#method()}` cho liên kết tới declaration hợp lệ.
-- `{@code null}`, `{@code Optional.empty()}` để hiển thị code literal; nó không tự tạo hyperlink.
-- `{@snippet ...}` có trên các JDK hỗ trợ (JEP 413 từ JDK 18) cho ví dụ code với cơ chế validation/formatting của Javadoc toolchain.
-- Nếu chạy `javadoc` trên JDK 17, không dùng `{@snippet}` như thể nó đã có ở đó.
-- Không nhét ví dụ runtime sai vào snippet chỉ vì Javadoc có thể render nó đẹp.
+- `{@link SomeType#method()}` links to a valid declaration.
+- `{@code null}`, `{@code Optional.empty()}` display literal code; they do not generate hyperlinks.
+- `{@snippet ...}` is available on supporting JDKs (JEP 413 since JDK 18) for code examples with Javadoc toolchain validation/formatting.
+- When running `javadoc` on JDK 17, do not use `{@snippet}` as if it existed there.
+- Do not embed broken runtime examples inside snippets merely because Javadoc renders them nicely.
 
-Trong bài chạy chính, chỉ dùng traditional comments + `{@link}`/`{@code}`, tương thích JDK 17+.
+In the main runnable lesson, only traditional comments + `{@link}`/`{@code}` are used, compatible with JDK 17+.
 
-## 12. Tự động hóa chất lượng Javadoc trong CI
+## 12. Automating Javadoc Quality in CI
 
-### 12.1. Quality gate đề xuất
+### 12.1. Recommended Quality Gate
 
-| Bước | Công cụ | Điều cần kiểm |
+| Step | Tool | What to Check |
 | --- | --- | --- |
-| Compile | `javac --release 17 -Xlint:all` | Chữ ký override, type safety, warnings |
-| Unit/contract tests | JUnit hoặc Java `main` assert | Preconditions, postconditions, exception types |
+| Compile | `javac --release 17 -Xlint:all` | Override signatures, type safety, warnings |
+| Unit/contract tests | JUnit or Java `main` assertions | Preconditions, postconditions, exception types |
 | Javadoc generation | `javadoc -Xdoclint:all -Werror` | Links, syntax, missing tags, comment structure |
-| Custom tag registration | `-tag implSpec...`/`-tag implNote...` | Không có unknown tag; sections hiển thị |
-| HTML inspection | Generated docs / CI snapshot | `Parameters`, `Returns`, `Throws`, “Specified by” |
+| Custom tag registration | `-tag implSpec...`/`-tag implNote...` | No unknown tags; sections displayed |
+| HTML inspection | Generated docs / CI snapshot | `Parameters`, `Returns`, `Throws`, "Specified by" |
 | API compatibility | Chosen compatibility tool + dependency review | Source/binary breakages |
 | Runtime matrix | Supported JDK versions | Behavioral compatibility |
-| Review | Maintainers/API owners | Contract không bị âm thầm nới/siết |
+| Review | Maintainers/API owners | Contracts not silently loosened/tightened |
 
-Không nên coi `-Xdoclint:all -Werror` là công cụ chứng minh đúng semantics. Nó bắt lỗi **tài liệu và tham chiếu** mà doclet kiểm tra được; nó không biết business behavior nào mới là “đúng”.
+Do not treat `-Xdoclint:all -Werror` as proof of semantic correctness. It catches **documentation and reference issues** checkable by the doclet; it does not know which business behavior is "right".
 
-### 12.2. Rủi ro khi kế thừa docs từ dependencies
+### 12.2. Risk When Inheriting Docs from Dependencies
 
-Nếu bạn chỉ có binary `.class` của interface trong dependency, generated docs của implementation có thể **không có main description** để kế thừa. Điều này phụ thuộc việc sources có mặt trên `sourcepath` và mô hình tài liệu của doclet. Build dự án API nên có:
-- nguồn của interfaces/supertypes cần document;
-- sourcepath/module-source-path được cấu hình đúng;
-- links tới external docs có kiểm chứng;
-- CI stage để bắt missing inherited descriptions.
+If you only have binary `.class` files for an interface from a dependency, generated docs of an implementation may **lack the main description** to inherit. This depends on whether sources are present on `sourcepath` and the doclet's documentation model. API project builds should provide:
+- sources of interfaces/supertypes to document;
+- properly configured `sourcepath`/`module-source-path`;
+- verified links to external docs;
+- a CI stage catching missing inherited descriptions.
 
-**Không cho rằng `-link https://...` sẽ tự động tải và chèn mọi câu Javadoc của method cha** như khi source thật có trên sourcepath.
+**Do not assume `-link https://...` automatically downloads and inserts every Javadoc sentence from parent methods** the way real sources on `sourcepath` do.
 
-### 12.3. Một method với nhiều tham số
+### 12.3. A Method with Multiple Parameters
 
-Ví dụ generic:
+Generic example:
 
 ```java
 interface Copier<T> {
@@ -822,210 +822,210 @@ interface Copier<T> {
 }
 ```
 
-Đây là **interface hoàn chỉnh về khai báo**, còn implementation phụ thuộc `T`. Nếu override đổi tham số `source` thành `value` và `repeat` thành `count`, inheritance matching theo vị trí. Đừng copy `@param` text thủ công rồi sửa nhầm thứ tự.
+This is a **complete interface declaration**, while implementations depend on `T`. If an override renames `source` to `value` and `repeat` to `count`, inheritance matches by position. Do not copy `@param` prose manually and accidentally swap the order.
 
-**Không yêu cầu mọi method phải có `@throws`** nếu nó không có ngoại lệ có ý nghĩa public; tài liệu cần đúng thực tế hơn là “đủ số tag”.
+**Do not require every method to carry `@throws`** if it has no publicly meaningful exceptions; documentation should reflect reality rather than "hitting a tag quota".
 
-### 12.4. Review khi sửa interface contract
+### 12.4. Reviewing Changes to an Interface Contract
 
-Giả sử thay đổi contract `find(null)` từ “throw NPE” thành “return empty”:
-- Đây là một **semantic API change**; dù chữ ký phương thức giữ nguyên, các implementations cũ có thể tiếp tục ném NPE.
-- Không đơn giản thay một câu Javadoc ở interface rồi coi việc hoàn tất.
-- Xác định compatibility impact đối với callers và implementations.
-- Cập nhật contract tests chạy cho tất cả implementations.
-- Cập nhật release notes/semver theo chính sách thư viện.
-- Thử nghiệm behavior trên những JDK được hỗ trợ.
-- Cân nhắc tạo phương thức mới nếu cần giữ backward compatibility.
+Suppose you change the contract of `find(null)` from "throw NPE" to "return empty":
+- That is a **semantic API change**; even though the method signature is unchanged, existing implementations may continue throwing NPE.
+- Never merely edit one Javadoc sentence on the interface and consider the task done.
+- Assess compatibility impact on callers and implementations.
+- Update contract tests run against all implementations.
+- Update release notes/semver per library policy.
+- Test behavior on supported JDKs.
+- Consider introducing a new method if backward compatibility must be preserved.
 
-Javadoc phải theo thiết kế và kiểm thử, không đi trước code theo cách gây sai contract.
+Javadoc must follow design and testing, never jump ahead of code in a way that falsifies the contract.
 
-## 13. Lỗi phổ biến và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Nhận định hoặc cách viết sai | Vì sao sai | Cách sửa |
+| Wrong Claim or Usage | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| “`@Override` copy Javadoc từ interface” | Annotation không phải doc inheritance mechanism | Dùng standard doclet + `{@inheritDoc}` hoặc omission |
-| “Mỗi override phải copy toàn bộ contract” | Dễ drift và tạo mâu thuẫn | Viết contract ở supertype, kế thừa phần dùng chung |
-| “`{@inheritDoc}` biến implementation thành đúng contract” | Docs không sửa runtime behavior | Contract tests và API review |
-| “Cứ viết `{@inheritDoc}` trong constructor” | Constructor không override | Viết constructor docs riêng |
-| “Overload `find(long)` kế thừa `find(String)`” | Chữ ký khác, không override | Viết docs cho overload |
-| “Static method hiding là override” | Không có instance dispatch của method override | Không sử dụng inheritDoc như override method |
-| “`{@inheritDoc}` dùng trong mọi block tag” | Spec chỉ cho main/param/return/throws | Đặt đúng vị trí hợp lệ |
-| “Unchecked `@throws` luôn được tự kế thừa nếu viết `{@inheritDoc}`” | Missing-item rule không coi unchecked không khai báo là thiếu | Viết `@throws X {@inheritDoc}` khi cần |
-| “Tham số đổi tên thì mất docs” | Doclet đối chiếu `@param` theo vị trí | Kiểm tra wording sau inheritance |
-| “Không thấy Interface docs thì Javadoc có thể lấy từ classfile” | Source doc text thường không ở bytecode | Cung cấp source để sinh docs |
-| “`@implNote` là standard tag luôn tự nhận” | Phải đăng ký trong nhiều toolchains | Cấu hình `-tag` trước khi chạy |
-| “Class HTML không có `Specified by` nên compiler chắc không override” | Javadoc model/source scope ảnh hưởng HTML | Compile với `@Override` và kiểm tra đúng docs input |
-| “Implementation có thể siết input tùy ý” | Phá behavioral substitutability | Giữ preconditions không chặt hơn |
-| “Optional.empty và null giống nhau” | `Optional` API contract không tương đương null | Return empty khi thiếu |
-| “Javadoc có `@throws` thì code tự ném exception” | Thẻ chỉ là văn bản | Kiểm thử actual exception |
-| “Source code không khai báo checked exception thì override được ném mọi checked exception” | Java override checked-exception constraints | Tuân luật compiler |
-| “`@since 1.0` là Java 1.0” | Đây có thể là library API version | Ghi rõ versioning policy |
-| “`@implSpec` cho phép vi phạm interface contract” | Implementation notes không thay public API | Không mô tả behavior mâu thuẫn |
-| “`-Xdoclint:all` đã chứng minh thread-safety” | DocLint không chứng minh semantics | Concurrency tests / review |
-| “JDK17 đã đọc được `///` Markdown Javadoc” | JEP467 từ JDK23 | Traditional docs cho JDK17/21 |
-| “Mỗi JDK có cùng supertype-search order” | Standard doclet spec thay đổi theo release | Chọn/Javadoc CI toolchain cụ thể |
-| “Mọi `@param` đều cần viết lại ở subclass” | Có kế thừa bằng omission | Chỉ ghi phần bổ sung khi thực sự cần |
-| “Map.copyOf là deep copy” | Nó tạo unmodifiable map, không deep-clone values | Không hứa mutable values được clone |
-| “Sửa contract của interface không làm ảnh hưởng implementations” | Documentation và behavior có thể lệch | Review contract tests cho mọi lớp |
-| “Javadoc warning nên luôn bỏ qua trong CI” | Có thể thiếu docs, broken links | Chặn warnings phù hợp bằng `-Werror` |
+| “`@Override` copies Javadoc from the interface” | Annotation is not a doc inheritance mechanism | Use standard doclet + `{@inheritDoc}` or omission |
+| “Every override must copy the full contract” | Prone to drift and contradictions | Document contract on supertype, inherit shared parts |
+| “`{@inheritDoc}` makes an implementation compliant” | Docs do not alter runtime behavior | Contract tests and API review |
+| “Just put `{@inheritDoc}` in constructors” | Constructors do not override | Write dedicated constructor docs |
+| “Overload `find(long)` inherits `find(String)`” | Different signature, not an override | Write docs for the overload |
+| “Static method hiding is overriding” | No instance override dispatch | Do not use `inheritDoc` as if overriding a method |
+| “`{@inheritDoc}` works in any block tag” | Spec allows only main/param/return/throws | Place only in valid spots |
+| “Unchecked `@throws` always auto-inherits with `{@inheritDoc}`” | Missing-item rule does not treat undeclared unchecked exceptions as missing | Write `@throws X {@inheritDoc}` when needed |
+| “Renaming parameters loses docs” | Doclet matches `@param` by position | Check prose wording after inheritance |
+| “Without interface source, Javadoc pulls text from classfiles” | Source doc prose is normally absent from bytecode | Supply sources when generating docs |
+| “`@implNote` is a built-in tag always recognized” | Must be registered in many toolchains | Configure `-tag` before running |
+| “Class HTML lacks `Specified by`, so compiler didn't override” | Javadoc model/source scope affects HTML | Compile with `@Override` and verify doc inputs |
+| “Implementations can tighten inputs freely” | Breaks behavioral substitutability | Keep preconditions no stricter |
+| “`Optional.empty` and `null` are alike” | `Optional` contract is not equivalent to null | Return empty when missing |
+| “Having `@throws` in Javadoc makes code throw it” | Tag is prose only | Test actual exception throwing |
+| “If source omits checked exceptions, override can throw any checked one” | Java override checked-exception constraints | Follow compiler rules |
+| “`@since 1.0` means Java 1.0” | Can mean library API version | Clarify versioning policy |
+| “`@implSpec` permits breaking the interface contract” | Implementation notes do not alter public API | Never describe contradictory behavior |
+| “`-Xdoclint:all` proves thread-safety” | DocLint does not verify semantics | Concurrency tests / review |
+| “JDK 17 already understands `///` Markdown Javadoc” | JEP 467 arrived in JDK 23 | Traditional docs for JDK 17/21 |
+| “Every JDK shares the same supertype-search order” | Standard doclet spec can change by release | Pin CI Javadoc toolchain |
+| “Every `@param` must be rewritten in subclasses” | Inheritance by omission exists | Add only genuinely needed notes |
+| “`Map.copyOf` is a deep copy” | Creates an unmodifiable map, does not deep-clone values | Never promise mutable values are cloned |
+| “Editing interface contract leaves implementations unaffected” | Documentation and behavior can diverge | Review contract tests for all classes |
+| “Javadoc warnings should always be ignored in CI” | Can hide missing docs, broken links | Gate relevant warnings with `-Werror` |
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-### Bài 1 — Phân biệt annotation và inline tag
+### Exercise 1 — Distinguishing Annotation and Inline Tag
 
-**Đề:** `@Override` có phải là Javadoc tag thực hiện documentation inheritance không?
+**Prompt:** Is `@Override` a Javadoc tag that performs documentation inheritance?
 
-**Đáp án:** Không. `@Override` là annotation được compiler kiểm tra; `{@inheritDoc}` là inline Javadoc tag được standard doclet xử lý.
+**Answer:** No. `@Override` is a compiler-checked annotation; `{@inheritDoc}` is an inline Javadoc tag processed by the standard doclet.
 
-### Bài 2 — Không có comment ở override
+### Exercise 2 — Omitting Comments on an Override
 
-**Đề:** Implementation giữ đúng contract và không có Javadoc trên overriding method. Standard doclet có kế thừa method docs không?
+**Prompt:** An implementation keeps the exact contract and has no Javadoc on the overriding method. Will the standard doclet inherit method docs?
 
-**Đáp án:** Có thể, khi quan hệ override thực sự tồn tại và source documentation của supertype có thể tìm được. Đây là automatic inheritance by omission.
+**Answer:** Yes, when a genuine override relationship exists and supertype source documentation is reachable. This is automatic inheritance by omission.
 
-### Bài 3 — Có `{@inheritDoc}` ở main
+### Exercise 3 — `{@inheritDoc}` in Main
 
-**Đề:** Implementation có comment `/** {@inheritDoc} */`. Điều này có ép Java runtime đổi method dispatch không?
+**Prompt:** An implementation has `/** {@inheritDoc} */`. Does this force the Java runtime to alter method dispatch?
 
-**Đáp án:** Không. Nó chỉ hướng dẫn `javadoc` chèn mô tả chính. Runtime dispatch và compatibility theo Java language/JVM rules.
+**Answer:** No. It only tells `javadoc` to insert the main description. Runtime dispatch and compatibility follow Java language/JVM rules.
 
-### Bài 4 — Thừa kế `@param`/`@return`
+### Exercise 4 — Inheriting `@param`/`@return`
 
-**Đề:** Interface có đủ `@param id` và `@return`, override dùng `{@inheritDoc}` và không tự khai báo hai tags này. Có được lấy docs không?
+**Prompt:** The interface documents `@param id` and `@return`; the override uses `{@inheritDoc}` without declaring those two tags. Will the docs be pulled in?
 
-**Đáp án:** Theo standard doclet JDK25, những documentation items bị thiếu và có thể inherit sẽ được coi như có `{@inheritDoc}`. Trong lab JDK24, HTML đã chứa hai phần này.
+**Answer:** Per the JDK 25 standard doclet, missing inheritable documentation items are treated as having `{@inheritDoc}`. In the JDK 24 lab, the HTML included both sections.
 
-### Bài 5 — Unchecked `@throws`
+### Exercise 5 — Unchecked `@throws`
 
-**Đề:** Interface document `@throws NullPointerException` nhưng không khai báo trong Java `throws` clause. Override chỉ có main `{@inheritDoc}`. Có chắc mô tả NPE hiện ở override page?
+**Prompt:** The interface documents `@throws NullPointerException` without declaring it in Java's `throws` clause. The override has only main `{@inheritDoc}`. Is the NPE description guaranteed to appear on the override page?
 
-**Đáp án:** Không nên giả định. Unchecked exception không được coi là missing `@throws` item nếu không khai báo. Viết rõ `@throws NullPointerException {@inheritDoc}` khi cần đưa text vào override HTML.
+**Answer:** Do not assume so. An unchecked exception is not treated as a missing `@throws` item if undeclared. Explicitly write `@throws NullPointerException {@inheritDoc}` when you need that text on the override HTML.
 
-### Bài 6 — Thay tên tham số
+### Exercise 6 — Renaming Parameters
 
-**Đề:** Interface nhận `String key`, implementation đổi tên thành `String id`. Standard doclet dựa tên hay vị trí để inherit `@param`?
+**Prompt:** The interface accepts `String key`; the implementation renames it to `String id`. Does the standard doclet match `@param` by name or position when inheriting?
 
-**Đáp án:** Theo **vị trí**. Nhưng văn bản tự do trong mô tả không được tự động đổi mọi chữ `key` thành `id`; cần kiểm tra cách diễn đạt.
+**Answer:** By **position**. However, free-form prose in the description will not automatically replace every `key` with `id`; review the phrasing.
 
-### Bài 7 — Constructor
+### Exercise 7 — Constructors
 
-**Đề:** Có thể đặt `{@inheritDoc}` vào constructor của lớp con để lấy docs của constructor lớp cha không?
+**Prompt:** Can you put `{@inheritDoc}` in a subclass constructor to pull docs from the superclass constructor?
 
-**Đáp án:** Không. Constructor không override method của superclass. Viết docs mới cho constructor.
+**Answer:** No. Constructors do not override superclass methods. Write fresh docs for the constructor.
 
-### Bài 8 — @implSpec và @implNote
+### Exercise 8 — `@implSpec` and `@implNote`
 
-**Đề:** Lab có hai custom tags; `javadoc -Xdoclint:all -Werror` báo `unknown tag`. Cách sửa?
+**Prompt:** The lab uses two custom tags; `javadoc -Xdoclint:all -Werror` reports `unknown tag`. How do you fix it?
 
-**Đáp án:** Thêm `-tag "implSpec:a:Implementation Requirements"` và `-tag "implNote:a:Implementation Note"` vào lệnh Javadoc hoặc cấu hình build plugin tương đương. Tránh xóa nội dung hữu ích một cách máy móc.
+**Answer:** Add `-tag "implSpec:a:Implementation Requirements"` and `-tag "implNote:a:Implementation Note"` to the Javadoc command or equivalent build plugin config. Avoid mechanically deleting useful content.
 
-### Bài 9 — Sai postcondition
+### Exercise 9 — Violating Postconditions
 
-**Đề:** Interface hứa trả `Optional.empty()` nếu missing; lớp con trả `null`. Javadoc `{@inheritDoc}` có sửa được không?
+**Prompt:** The interface promises `Optional.empty()` when missing; the subclass returns `null`. Can `{@inheritDoc}` fix this?
 
-**Đáp án:** Không. Implementation vi phạm contract. Sửa code trả `Optional.empty()`; thêm test case `missing` và xem generated docs.
+**Answer:** No. The implementation violates the contract. Fix the code to return `Optional.empty()`; add a `missing` test case and inspect generated docs.
 
-### Bài 10 — Siết precondition
+### Exercise 10 — Tightening Preconditions
 
-**Đề:** Interface chấp nhận mọi non-null, non-blank ID. Lớp con chỉ nhận ID bắt đầu bằng `U-` và ném lỗi với ID hợp lệ còn lại. Có thay thế được không?
+**Prompt:** The interface accepts any non-null, non-blank ID. A subclass accepts only IDs starting with `U-` and throws on all other valid IDs. Is it substitutable?
 
-**Đáp án:** Không theo hợp đồng hiện có. Đó là tăng precondition. Phải đổi thiết kế/hợp đồng có quản trị hoặc làm implementation chấp nhận mọi input hợp lệ.
+**Answer:** Not under the existing contract. That strengthens the precondition. Either perform a managed contract/design change or make the implementation accept all valid inputs.
 
-### Bài 11 — Checked exceptions
+### Exercise 11 — Checked Exceptions
 
-**Đề:** Interface khai báo `read() throws IOException`. Override có được khai báo `throws Exception` không?
+**Prompt:** The interface declares `read() throws IOException`. Can the override declare `throws Exception`?
 
-**Đáp án:** Không, vì `Exception` rộng hơn và vi phạm luật checked exceptions của Java override. Có thể giữ IOException, dùng subtype phù hợp hoặc không khai báo checked exception.
+**Answer:** No, because `Exception` is broader and violates Java override checked-exception rules. It may keep `IOException`, use an eligible subtype, or declare no checked exception.
 
-### Bài 12 — Class name giống nhau
+### Exercise 12 — Same Method Name
 
-**Đề:** Hai methods cùng tên nhưng khác tham số có tự kế thừa Javadoc của nhau không?
+**Prompt:** Do two methods sharing a name yet taking different parameters automatically inherit Javadoc from each other?
 
-**Đáp án:** Không, đó là overload. Javadoc method inheritance yêu cầu quan hệ override thật sự.
+**Answer:** No, that is overloading. Javadoc method inheritance requires a genuine override relationship.
 
-### Bài 13 — Map.copyOf trong lab
+### Exercise 13 — `Map.copyOf` in the Lab
 
-**Đề:** Caller đổi input map từ `u1→An` sang `u1→Binh` sau khi khởi tạo `MapNameLookup`. Kết quả `find("u1")` theo lab là gì?
+**Prompt:** The caller updates the input map from `u1→An` to `u1→Binh` after constructing `MapNameLookup`. What does `find("u1")` return in the lab?
 
-**Đáp án:** Vẫn là `Optional.of("An")`; output `found: An`. `Map.copyOf` tạo snapshot entries ở thời điểm constructor, không phải live view của map gốc.
+**Answer:** Still `Optional.of("An")`; output `found: An`. `Map.copyOf` creates a snapshot of entries at construction time, not a live view of the original map.
 
-### Bài 14 — JDK17 và Markdown docs
+### Exercise 14 — JDK 17 and Markdown Docs
 
-**Đề:** Dự án compile bằng JDK17. Có nên dùng `///` Markdown Javadoc trong code mới rồi kỳ vọng `javadoc 17` hiểu không?
+**Prompt:** A project compiles on JDK 17. Should you write `///` Markdown Javadoc in new code expecting `javadoc 17` to understand it?
 
-**Đáp án:** Không. JEP467 Markdown documentation comments được đưa vào JDK23. Với compiler/Javadoc 17 hoặc 21, dùng traditional `/** ... */`.
+**Answer:** No. JEP 467 Markdown documentation comments arrived in JDK 23. For compiler/Javadoc 17 or 21, use traditional `/** ... */`.
 
-### Bài 15 — DocLint và kiểm thử
+### Exercise 15 — DocLint and Testing
 
-**Đề:** `javadoc -Xdoclint:all -Werror` thành công. Có thể kết luận code thực thi đúng thread-safety và business semantics không?
+**Prompt:** `javadoc -Xdoclint:all -Werror` succeeds. Can you conclude the code implements thread-safety and business semantics accurately?
 
-**Đáp án:** Không. DocLint kiểm tra cấu trúc/link/docs; contract phải được kiểm chứng bằng tests, code review và runtime monitoring khi phù hợp.
+**Answer:** No. DocLint verifies doc structure/links; contracts must be verified via tests, code reviews, and runtime monitoring where appropriate.
 
-### Bài 16 — Supertype docs nằm ngoài sourcepath
+### Exercise 16 — Supertype Docs Outside `sourcepath`
 
-**Đề:** `javadoc` chỉ thấy binary của interface từ dependency; method override không có docs như mong đợi. Hành động tiếp theo?
+**Prompt:** `javadoc` sees only the interface binary from a dependency; overriding methods lack expected docs. Next action?
 
-**Đáp án:** Cung cấp source/documentation model phù hợp cho supertype trong `sourcepath`/module source path hoặc viết mô tả tường minh ở override, rồi kiểm tra HTML đầu ra. Không coi link tới website bên ngoài là tự copy text.
+**Answer:** Supply matching supertype sources/documentation model on `sourcepath`/module source path or write explicit descriptions on overrides, then inspect generated HTML. Do not assume external website links automatically copy prose text.
 
-### Bài 17 — Thay contract là breaking change?
+### Exercise 17 — Changing a Contract as a Breaking Change?
 
-**Đề:** Sửa interface Javadoc từ `find(null) throws NPE` thành `find(null) returns empty` nhưng không đổi chữ ký. Có thể là breaking change không?
+**Prompt:** Updating interface Javadoc from `find(null) throws NPE` to `find(null) returns empty` without changing the signature. Can this be a breaking change?
 
-**Đáp án:** Có thể là **semantic breaking change**, vì clients và implementations đang dựa vào behavior cũ. Cần API review, contract tests, version policy và migration plan.
+**Answer:** Yes, a **semantic breaking change**, because clients and implementations rely on the prior behavior. Requires API review, contract tests, versioning policy, and migration planning.
 
-### Bài 18 — Chọn cách tài liệu hóa tốt nhất
+### Exercise 18 — Choosing the Best Documentation Strategy
 
-**Đề:** Interface có hợp đồng đầy đủ, implementation dùng map snapshot. Viết lại toàn bộ `@param`/`@return` ở implementation hay thừa kế docs rồi bổ sung note?
+**Prompt:** The interface has a complete contract; the implementation uses a map snapshot. Should you rewrite all `@param`/`@return` tags on the implementation or inherit docs and append notes?
 
-**Đáp án:** Thừa kế nội dung chung bằng `{@inheritDoc}`/omission, dùng `@implSpec`/`@implNote` cho snapshot, và thêm explicit `@throws ... {@inheritDoc}` cho unchecked exceptions cần hiển thị. Sau đó sinh HTML và review.
+**Answer:** Inherit shared content via `{@inheritDoc}`/omission, document the snapshot with `@implSpec`/`@implNote`, and add explicit `@throws ... {@inheritDoc}` for unchecked exceptions that need displaying. Then generate HTML and review.
 
-## 15. Checklist review và QA
+## 15. Review and QA Checklist
 
-- [ ] Hợp đồng của method được đặt tại type chung phù hợp (interface/superclass).
-- [ ] Main description mô tả đúng **hành vi**, không chỉ lặp tên method.
-- [ ] `@param` nêu điều kiện input, nullability và trường hợp biên.
-- [ ] `@return` nêu rõ result, trường hợp missing/empty/null.
-- [ ] `@throws` chỉ ghi ngoại lệ thực sự thuộc contract/implementation phù hợp.
-- [ ] Implementation không siết precondition hoặc làm yếu postcondition.
-- [ ] Public checked-exception declaration vẫn tuân Java override rules.
-- [ ] Method ghi đè có `@Override` để compiler kiểm tra.
-- [ ] Không nhầm `@Override` với `{@inheritDoc}`.
-- [ ] Sử dụng automatic inheritance khi không có điều bổ sung cần công bố.
-- [ ] Khi dùng `{@inheritDoc}`, đặt trong main/param/return/throws của overriding method.
-- [ ] Với unchecked `@throws` cần hiện rõ trên override docs, thêm explicit inheritance.
-- [ ] Tham số đổi tên được review vì Javadoc match theo vị trí.
-- [ ] Không dùng `{@inheritDoc}` cho constructor, field, overload không override, static hiding.
-- [ ] Không để docs của hai superinterfaces mâu thuẫn với nhau.
-- [ ] `@implSpec`/`@implNote`/`@apiNote` được cấu hình `-tag`/tooling phù hợp.
-- [ ] Implementation details không trở thành public guarantees ngoài ý muốn.
-- [ ] Tài liệu tham chiếu `{@link}` chỉ tới API có thật, không broken links.
-- [ ] Với project JDK17/21 không dùng `///` Markdown docs như cú pháp đã có sẵn.
-- [ ] Bộ sources được biên dịch bằng `javac --release 17 -Xlint:all`.
-- [ ] `LookupDemo` chạy đúng **5 dòng stdout**.
-- [ ] `javadoc -Xdoclint:all -Werror` tạo docs thành công khi đăng ký custom tags.
-- [ ] HTML của `MapNameLookup` có main description, Parameters, Returns, Throws, implementation notes và “Specified by”.
-- [ ] Có unit/contract tests cho input null, blank, missing và snapshot.
-- [ ] Không dùng kết quả DocLint thay cho runtime tests hoặc compatibility review.
-- [ ] Source documentation của interfaces supertypes khả dụng trong CI khi cần inherit.
-- [ ] Khi contract thay đổi, rà soát mọi implementations và clients trước khi release.
+- [ ] Method contracts live on the appropriate shared type (interface/superclass).
+- [ ] Main description accurately states **behavior**, not just repeating the method name.
+- [ ] `@param` states input constraints, nullability, and edge cases.
+- [ ] `@return` clarifies results and missing/empty/null cases.
+- [ ] `@throws` documents only exceptions belonging to the contract/implementation properly.
+- [ ] Implementations neither tighten preconditions nor weaken postconditions.
+- [ ] Public checked-exception declarations obey Java overriding rules.
+- [ ] Overriding methods carry `@Override` for compiler verification.
+- [ ] `@Override` is not confused with `{@inheritDoc}`.
+- [ ] Automatic inheritance is used when there is nothing extra to publish.
+- [ ] When using `{@inheritDoc}`, it appears in main/param/return/throws of an overriding method.
+- [ ] Unchecked `@throws` needing visibility on override docs use explicit inheritance.
+- [ ] Renamed parameters are reviewed because Javadoc matches by position.
+- [ ] `{@inheritDoc}` is not used on constructors, fields, non-overriding overloads, or static hiding.
+- [ ] Docs across two superinterfaces do not conflict.
+- [ ] `@implSpec`/`@implNote`/`@apiNote` have matching `-tag`/tooling configuration.
+- [ ] Implementation details do not accidentally become public guarantees.
+- [ ] `{@link}` references point to real APIs with no broken links.
+- [ ] Projects on JDK 17/21 do not treat `///` Markdown docs as already supported.
+- [ ] Sources compiled with `javac --release 17 -Xlint:all`.
+- [ ] `LookupDemo` runs producing the **exact 5 lines of stdout**.
+- [ ] `javadoc -Xdoclint:all -Werror` builds docs cleanly when custom tags are registered.
+- [ ] `MapNameLookup` HTML includes main description, Parameters, Returns, Throws, implementation notes, and "Specified by".
+- [ ] Unit/contract tests cover null, blank, missing, and snapshot cases.
+- [ ] DocLint results are not substituted for runtime tests or compatibility reviews.
+- [ ] Supertype interface source docs are available in CI when inheritance is required.
+- [ ] When contracts change, all implementations and clients are audited before release.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Tài liệu hóa phương thức ghi đè đúng cách bắt đầu từ việc thiết kế một hợp đồng thừa kế ổn định.** Interface hoặc superclass nên mô tả những gì caller có thể tin cậy: input hợp lệ, kết quả, ngoại lệ, side effects và các guarantees quan trọng. Lớp con có thể dùng thuật toán khác nhưng không được phá những lời hứa đó.
+**Properly documenting overridden methods starts with designing a stable inherited contract.** An interface or superclass should specify what callers can rely on: valid inputs, results, exceptions, side effects, and key guarantees. Subclasses may swap algorithms, yet must never break those promises.
 
-**`@Override` và `{@inheritDoc}` phục vụ hai mục đích khác nhau**: compiler xác minh quan hệ override, còn standard doclet xây dựng tài liệu bằng cách tìm/chèn phần mô tả từ supertype. `@param`, `@return` và `@throws` có quy tắc inheritance cụ thể — đặc biệt với unchecked exceptions, không nên giả định mọi phần `Throws` tự xuất hiện nếu chỉ viết `{@inheritDoc}` ở main description.
+**`@Override` and `{@inheritDoc}` serve two distinct roles**: the compiler verifies the override relationship, while the standard doclet builds documentation by finding/inserting descriptions from supertypes. `@param`, `@return`, and `@throws` follow specific inheritance rules — especially for unchecked exceptions, never assume every `Throws` entry appears automatically if you only write `{@inheritDoc}` in the main description.
 
-Ở implementation, **ghi các chi tiết khác biệt bằng `@implSpec`/`@implNote`** (và đăng ký custom tags khi toolchain yêu cầu) thay vì copy nguyên contract. Hoàn thiện bằng **source compilation, generated HTML review, DocLint và contract tests**. Đây là cách làm tiếp tục phù hợp trên JDK hiện đại, bất kể bạn dùng traditional Javadoc hay Javadoc Markdown comments mới có từ JDK23.
+On the implementation, **record distinct details using `@implSpec`/`@implNote`** (registering custom tags when the toolchain requires) instead of copying the whole contract. Complete the workflow with **source compilation, generated HTML inspection, DocLint, and contract tests**. This practice remains valid on modern JDKs whether you use traditional Javadoc or Javadoc Markdown comments introduced in JDK 23.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-1. [Oracle Java SE 25 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): quy tắc kế thừa comments bằng omission, `{@inheritDoc}` ở main/param/return/throws, missing item và tìm kiếm supertypes.
-2. [Oracle Java SE 25 — The javadoc Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): options `-tag`, `-Xdoclint`, `-Werror`, `-sourcepath`/`-subpackages` và chuẩn hóa generated docs.
-3. [Oracle Java SE 25 — JavaDoc Guide](https://docs.oracle.com/en/java/javase/25/javadoc/javadoc-guide.pdf): traditional/Markdown docs, các loại Javadoc tags và ví dụ `{@inheritDoc}`.
-4. [Oracle Java Language Specification 25 — Overriding (by Instance Methods)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.1): method overriding, signature/return/throws rules trong class hierarchy.
-5. [Oracle Java Language Specification 25 — @Override](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.4): annotation kiểm tra method override.
-6. [Oracle — How to Write Doc Comments for the Javadoc Tool](https://www.oracle.com/java/technologies/javase/writing-doc-comments.html): hướng dẫn phong cách, preconditions, postconditions, exceptions và tính nhất quán của docs.
-7. [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): cú pháp `///` từ JDK23, không bắt buộc cho codebase JDK17.
-8. [Oracle Java SE 24 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html): Javadoc Markdown và Javadoc tags trong tài liệu.
-9. [Oracle Java SE 25 API — Map.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): hợp đồng snapshot của map unmodifiable, không deep-copy objects.
-10. [Oracle Java SE 25 API — Optional.empty](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html#empty()): kết quả cho trường hợp không có giá trị.
+1. [Oracle Java SE 25 — JavaDoc Documentation Comment Specification](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/doc-comment-spec.html): comment inheritance by omission, `{@inheritDoc}` in main/param/return/throws, missing items, and supertype search.
+2. [Oracle Java SE 25 — The javadoc Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javadoc.html): `-tag`, `-Xdoclint`, `-Werror`, `-sourcepath`/`-subpackages`, and standardizing generated docs.
+3. [Oracle Java SE 25 — JavaDoc Guide](https://docs.oracle.com/en/java/javase/25/javadoc/javadoc-guide.pdf): traditional/Markdown docs, Javadoc tag kinds, and `{@inheritDoc}` examples.
+4. [Oracle Java Language Specification 25 — Overriding (by Instance Methods)](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.1): method overriding and signature/return/throws rules in class hierarchies.
+5. [Oracle Java Language Specification 25 — @Override](https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html#jls-9.6.4.4): annotation verifying method overriding.
+6. [Oracle — How to Write Doc Comments for the Javadoc Tool](https://www.oracle.com/java/technologies/javase/writing-doc-comments.html): style guide, preconditions, postconditions, exceptions, and doc consistency.
+7. [OpenJDK JEP 467 — Markdown Documentation Comments](https://openjdk.org/jeps/467): `///` syntax since JDK 23, not required for JDK 17 codebases.
+8. [Oracle Java SE 24 — Markdown in Documentation Comments](https://docs.oracle.com/en/java/javase/24/javadoc/using-markdown-documentation-comments.html): Javadoc Markdown and Javadoc tags in documentation.
+9. [Oracle Java SE 25 API — Map.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): snapshot contract of unmodifiable maps, does not deep-copy objects.
+10. [Oracle Java SE 25 API — Optional.empty](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html#empty()): return value for missing-value cases.

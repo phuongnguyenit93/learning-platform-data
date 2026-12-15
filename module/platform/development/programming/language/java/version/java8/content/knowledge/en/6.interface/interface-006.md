@@ -1,23 +1,23 @@
-# Gọi triển khai mặc định bằng InterfaceName.super trong Java
+# Invoking Default Implementations with InterfaceName.super in Java
 
-## Mục tiêu
+## Objectives
 
-Từ Java 8, **interface có thể khai báo phương thức `default` có phần thân**, giúp bổ sung hành vi mặc định vào một hợp đồng mà không bắt mọi lớp triển khai tự viết lại phương thức ấy. Khi một lớp **override** phương thức `default`, hoặc khi hai interface đưa ra những triển khai mặc định xung đột, Java cung cấp cú pháp **`InterfaceName.super.method(...)`** để gọi một triển khai mặc định cụ thể từ một **superinterface hợp lệ**.
+Since Java 8, **interfaces can declare `default` methods with a body**, allowing default behavior to be added to a contract without forcing every implementing class to rewrite that method. When a class **overrides** a `default` method, or when two interfaces provide conflicting default implementations, Java provides the **`InterfaceName.super.method(...)`** syntax to invoke a specific default implementation from a **valid superinterface**.
 
-Đây vẫn là một phần của ngôn ngữ Java hiện hành. Nó có ích khi mở rộng hành vi có sẵn, giải quyết diamond conflict và duy trì một hợp đồng interface dễ hiểu.
+This remains part of the current Java language. It is useful for extending existing behavior, resolving diamond conflicts, and maintaining clear interface contracts.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Viết và đọc đúng cú pháp `InterfaceName.super.method(arguments)`.
-- Phân biệt `this.method()`, `super.method()` và `InterfaceName.super.method()`.
-- Hiểu quy tắc kế thừa phương thức `default`, thứ tự ưu tiên giữa class và interface, và trường hợp hai interface xung đột.
-- Gọi mặc định của interface trực tiếp trong lớp triển khai hoặc trong một **subinterface**.
-- Biết giới hạn về **direct superinterface**, phạm vi instance và phương thức phải có triển khai `default` phù hợp.
-- Kiểm tra được chương trình Java 17+ với kết quả đầu ra chính xác và tránh những ví dụ chỉ đúng trên giấy.
+- Write and read the `InterfaceName.super.method(arguments)` syntax accurately.
+- Distinguish `this.method()`, `super.method()`, and `InterfaceName.super.method()`.
+- Understand default method inheritance rules, priority order between classes and interfaces, and cases where two interfaces conflict.
+- Invoke an interface's default directly within an implementing class or inside a **subinterface**.
+- Know the limitations regarding **direct superinterfaces**, instance scope, and requiring a matching `default` implementation.
+- Verify a Java 17+ program with exact output and avoid examples that only look right on paper.
 
-## 1. Vì sao Java có default method?
+## 1. Why Does Java Have Default Methods?
 
-Trước tiên hãy xét interface chứa hợp đồng trừu tượng và một hành vi mặc định:
+First consider an interface containing an abstract contract and a default behavior:
 
 ~~~java
 interface Greeter {
@@ -29,7 +29,7 @@ interface Greeter {
 }
 ~~~
 
-`name()` chưa có phần thân, nên lớp triển khai phải cung cấp hành vi. `greeting()` là phương thức **`default`** với phần thân. Một lớp có thể kế thừa nguyên triển khai:
+`name()` has no body, so an implementing class must supply the behavior. `greeting()` is a **`default`** method with a body. A class can inherit the implementation as-is:
 
 ~~~java
 class BasicGreeter implements Greeter {
@@ -40,32 +40,32 @@ class BasicGreeter implements Greeter {
 }
 ~~~
 
-Khi gọi:
+When called:
 
 ~~~java
 Greeter value = new BasicGreeter();
 System.out.println(value.greeting());
 ~~~
 
-kết quả:
+output:
 
 ~~~text
 Xin chào, Mai
 ~~~
 
-Phương thức `default` là **instance method**, được gọi trên đối tượng; nó không phải phương thức `static` và không phải đoạn mã chạy ngay khi khai báo interface. Trong ví dụ, `greeting()` gọi `name()` trên chính đối tượng đó.
+A `default` method is an **instance method**, invoked on an object; it is not a `static` method and not code that runs immediately when declaring the interface. In the example, `greeting()` calls `name()` on that same object.
 
-Nếu lớp muốn thay đổi nội dung lời chào, nó có thể override `greeting()`. Nhưng khi chỉ muốn **bọc thêm** hành vi quanh triển khai mặc định, viết lại toàn bộ nội dung sẽ gây lặp mã và dễ lệch hợp đồng. Cú pháp `Greeter.super.greeting()` giải quyết nhu cầu này.
+If a class wants to change the greeting message, it can override `greeting()`. Yet when it only wants to **wrap extra behavior** around the default implementation, rewriting the entire body duplicates code and risks drifting from the contract. The `Greeter.super.greeting()` syntax solves this need.
 
-## 2. Cú pháp `InterfaceName.super.method(...)`
+## 2. The `InterfaceName.super.method(...)` Syntax
 
-Dạng tổng quát:
+General form:
 
 ~~~java
 InterfaceName.super.methodName(argument1, argument2);
 ~~~
 
-Ví dụ, lớp thực hiện `Greeter` và override `greeting()`:
+For example, a class implementing `Greeter` and overriding `greeting()`:
 
 ~~~java
 class FormalGreeter implements Greeter {
@@ -81,34 +81,34 @@ class FormalGreeter implements Greeter {
 }
 ~~~
 
-Nếu `Greeter` là **direct superinterface** của lớp như trên, lời gọi `Greeter.super.greeting()` chọn **triển khai `default greeting()` của `Greeter`**, sau đó thêm dấu chấm than.
+If `Greeter` is a **direct superinterface** of the class as shown above, the call `Greeter.super.greeting()` selects **`Greeter`'s `default greeting()` implementation**, then appends an exclamation mark.
 
 ~~~java
 Greeter value = new FormalGreeter();
 System.out.println(value.greeting());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Xin chào, Lan!
 ~~~
 
-**Điểm cốt lõi:** bên trong triển khai `greeting()` của `FormalGreeter`, gọi `this.greeting()` sẽ gọi lại override hiện tại và gây đệ quy vô hạn. Dùng `Greeter.super.greeting()` là cách yêu cầu gọi trực tiếp **phiên bản mặc định** được kế thừa từ interface.
+**Core point:** inside `FormalGreeter`'s `greeting()` implementation, calling `this.greeting()` would re-invoke the current override and cause infinite recursion. Using `Greeter.super.greeting()` is how you directly request the **default version** inherited from the interface.
 
-### So sánh ba cách gọi
+### Comparing Three Ways to Call
 
-| Cú pháp | Ý nghĩa | Lưu ý |
+| Syntax | Meaning | Notes |
 | --- | --- | --- |
-| `this.greeting()` | Gọi phương thức trên đối tượng hiện tại bằng dynamic dispatch | Trong chính `greeting()` có thể gọi lại override và gây recursion |
-| `super.greeting()` | Gọi triển khai đủ điều kiện từ **class superclass** theo quy tắc `super` của class | Không phải cách viết để chọn một interface mặc định theo tên |
-| `Greeter.super.greeting()` | Gọi triển khai `default` phù hợp từ superinterface `Greeter` | Chỉ hợp lệ trong ngữ cảnh kế thừa/đủ điều kiện theo Java Language Specification |
+| `this.greeting()` | Calls the method on the current object using dynamic dispatch | Inside `greeting()` itself, may re-invoke the override and cause recursion |
+| `super.greeting()` | Calls a qualifying implementation from the **class superclass** under class `super` rules | Not the syntax for selecting a default interface by name |
+| `Greeter.super.greeting()` | Calls the matching `default` implementation from superinterface `Greeter` | Only valid in inheritance/qualifying contexts per the Java Language Specification |
 
-`InterfaceName.super` không phải biến chứa một “đối tượng cha” riêng và cũng không thể được truyền như một giá trị tùy ý. Nó là thành phần đặc biệt của **super method invocation** tại vị trí code được phép.
+`InterfaceName.super` is not a variable holding a separate "parent object" and cannot be passed around as an arbitrary value. It is a special syntactic form for a **super method invocation** at permitted code locations.
 
-## 3. Khi chỉ có một default method và lớp không override
+## 3. When There Is Only One Default Method and the Class Does Not Override
 
-Lớp triển khai **không bắt buộc** viết `InterfaceName.super` để dùng phương thức mặc định:
+An implementing class **is not required** to write `InterfaceName.super` to use a default method:
 
 ~~~java
 interface Versioned {
@@ -121,9 +121,9 @@ class Service implements Versioned {
 }
 ~~~
 
-Gọi `new Service().version()` là đủ. Java sẽ chọn phương thức kế thừa theo quy tắc method lookup.
+Calling `new Service().version()` is enough. Java selects the inherited method via method lookup rules.
 
-Khi lớp muốn thay đổi lời trả về và **tái sử dụng triển khai mặc định**, mới cần:
+Only when the class wants to alter the return value and **reuse the default implementation** does it need:
 
 ~~~java
 class CustomizedService implements Versioned {
@@ -134,11 +134,11 @@ class CustomizedService implements Versioned {
 }
 ~~~
 
-Cách này tránh sao chép giá trị `"v1"` vào lớp con. Nếu interface thay đổi logic mặc định trong một phiên bản API tương lai, lớp vẫn nhận thay đổi đó qua lời gọi `Versioned.super.version()`. Tuy nhiên, **đây cũng là sự phụ thuộc vào hành vi default**: hãy đánh giá tương thích nghiệp vụ khi nâng cấp thư viện.
+This avoids copying the `"v1"` literal into the subclass. If the interface changes its default logic in a future API version, the class still receives that change via `Versioned.super.version()`. However, **this also creates a dependency on the default behavior**: evaluate business compatibility when upgrading libraries.
 
-## 4. Diamond conflict: hai interface cùng có default method
+## 4. Diamond Conflict: Two Interfaces Sharing a Default Method
 
-Một trường hợp rất thực tế là một lớp triển khai hai interface không có quan hệ subtype với nhau, nhưng **cùng cung cấp default method có chữ ký trùng nhau**:
+A very practical case is when a class implements two interfaces that have no subtype relationship with each other, yet **both supply a default method with the same signature**:
 
 ~~~java
 interface EmailChannel {
@@ -154,17 +154,17 @@ interface SmsChannel {
 }
 ~~~
 
-Nếu khai báo:
+If declared as:
 
 ~~~java
-// Không hợp lệ: có hai default method channel() xung đột.
+// Invalid: two conflicting channel() default methods exist.
 // class NotificationChannel implements EmailChannel, SmsChannel {
 // }
 ~~~
 
-compiler từ chối lớp cụ thể vì không thể tùy ý chọn `EmailChannel.channel()` hay `SmsChannel.channel()`. **Java không “chọn interface bên trái” hoặc bên phải trong `implements`.**
+the compiler rejects the concrete class because it cannot arbitrarily choose `EmailChannel.channel()` or `SmsChannel.channel()`. **Java does not "pick the leftmost interface" or rightmost interface in `implements`.**
 
-### Override và chọn rõ triển khai mong muốn
+### Override and Explicitly Select the Desired Implementation
 
 ~~~java
 class NotificationChannel implements EmailChannel, SmsChannel {
@@ -176,23 +176,23 @@ class NotificationChannel implements EmailChannel, SmsChannel {
 }
 ~~~
 
-Lúc này:
+Now:
 
 ~~~java
 System.out.println(new NotificationChannel().channel());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 EMAIL+SMS
 ~~~
 
-Compiler biết hai interface đều là **direct superinterfaces** của lớp, đồng thời mỗi interface cung cấp một default method phù hợp. Lớp đã override để định nghĩa quy tắc xử lý xung đột: ghép hai kênh theo đúng thứ tự mong muốn.
+The compiler knows both interfaces are **direct superinterfaces** of the class, and each supplies a matching default method. The class overrode the method to define the conflict-resolution rule: combining both channels in the desired order.
 
-### Không bắt buộc gọi cả hai
+### Calling Both Is Not Mandatory
 
-Bạn hoàn toàn có thể quyết định một trong hai hành vi là chủ đạo:
+You are completely free to decide that one of the two behaviors should prevail:
 
 ~~~java
 class EmailPreferredChannel implements EmailChannel, SmsChannel {
@@ -203,15 +203,15 @@ class EmailPreferredChannel implements EmailChannel, SmsChannel {
 }
 ~~~
 
-Điểm bắt buộc là **lớp phải giải quyết xung đột về mặt ngôn ngữ**; cách chọn một nhánh, ghép cả hai hoặc viết một implementation mới là quyết định thiết kế theo nghiệp vụ.
+What is mandatory is that **the class must resolve the conflict syntactically**; choosing one branch, combining both, or writing a new implementation is a business design decision.
 
-**Không biến `InterfaceName.super` thành mẹo né contract.** Nếu hai interface biểu diễn ý nghĩa khác nhau dù có cùng tên phương thức, việc kết hợp kết quả một cách máy móc có thể sai. Đọc Javadoc và xác định mục đích thật của từng default method.
+**Do not turn `InterfaceName.super` into a trick to bypass contracts.** If two interfaces represent different meanings despite sharing a method name, mechanically combining their results may be wrong. Read the Javadoc and determine the real purpose of each default method.
 
-## 5. Quy tắc ưu tiên của Java: class thắng interface
+## 5. Java Priority Rule: Class Beats Interface
 
-Java có quy tắc quan trọng thường diễn đạt là **class wins**. Khi một phương thức instance phù hợp đã được triển khai ở class hierarchy và một interface đồng thời cung cấp default method cùng chữ ký, **phiên bản từ class** thường là phiên bản được lựa chọn.
+Java has an important rule often expressed as **class wins**. When a matching concrete instance method is already implemented in the class hierarchy and an interface simultaneously provides a default method with the same signature, **the version from the class** is normally selected.
 
-Ví dụ:
+Example:
 
 ~~~java
 class BasePrinter {
@@ -230,27 +230,27 @@ class DerivedPrinter extends BasePrinter implements HeaderProvider {
 }
 ~~~
 
-Gọi:
+Calling:
 
 ~~~java
 System.out.println(new DerivedPrinter().header());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 CLASS
 ~~~
 
-**Không cần override** trong `DerivedPrinter` vì phương thức concrete từ class `BasePrinter` giải quyết hợp đồng `header()`. Vì vậy không nên nghĩ rằng interface có `default` sẽ ghi đè phương thức class đã tồn tại.
+**No override is needed** in `DerivedPrinter` because the concrete method from class `BasePrinter` satisfies the `header()` contract. Therefore, you should not think that an interface having a `default` will override an existing class method.
 
-Cũng cần phân biệt **class thắng interface** với tình huống có **hai default methods thuộc hai interface ngang hàng**: ở trường hợp thứ hai, class thường phải override như ví dụ `NotificationChannel`.
+Also distinguish **class wins over interface** from the situation with **two default methods from peer interfaces**: in the second case, the class normally must override as in the `NotificationChannel` example.
 
-### Khi có nhiều interface liên quan kế thừa
+### When Multiple Related Inherited Interfaces Exist
 
-Nếu một subinterface override default của interface cha, **phiên bản cụ thể hơn theo quan hệ kế thừa** thường là phiên bản được kế thừa; Java không xem mọi default method trong toàn bộ cây kế thừa như những lựa chọn ngang hàng.
+If a subinterface overrides a parent interface's default, **the more specific version in the inheritance relationship** is normally the one inherited; Java does not treat every default method across the entire inheritance tree as peer choices.
 
-Ví dụ:
+Example:
 
 ~~~java
 interface ParentPolicy {
@@ -267,11 +267,11 @@ interface ChildPolicy extends ParentPolicy {
 }
 ~~~
 
-Lớp chỉ triển khai `ChildPolicy` thông thường sẽ nhận `score()` trả về `15`. Phương thức của `ChildPolicy` đã ghi rõ việc tái sử dụng default của `ParentPolicy`. Đây là một ví dụ của **gọi triển khai mặc định ngay trong một interface con**.
+An ordinary class implementing `ChildPolicy` will receive `score()` returning `15`. `ChildPolicy`'s method explicitly specifies reusing `ParentPolicy`'s default. This is an example of **invoking a default implementation directly inside a subinterface**.
 
-## 6. InterfaceName.super trong chính subinterface
+## 6. `InterfaceName.super` Inside a Subinterface Itself
 
-Một interface được phép **extends** interface khác và cung cấp bản override `default` mới. Nó có thể gọi default inherited từ interface trực tiếp:
+An interface is allowed to **extend** another interface and supply a new `default` override. It can call the default inherited from its direct superinterface:
 
 ~~~java
 interface PriceRule {
@@ -288,22 +288,22 @@ interface PremiumPriceRule extends PriceRule {
 }
 ~~~
 
-Với đầu vào `4`:
+With input `4`:
 
 ~~~text
 PriceRule.apply(4) = 6
 PremiumPriceRule.apply(4) = 18
 ~~~
 
-Cụ thể, `PremiumPriceRule` gọi `PriceRule.super.apply(4)` để lấy `6`, sau đó nhân ba thành `18`. Việc này có ích khi subinterface muốn **điều chỉnh một hành vi mặc định** mà vẫn tuân theo hợp đồng cơ sở.
+Specifically, `PremiumPriceRule` calls `PriceRule.super.apply(4)` to get `6`, then multiplies by three to get `18`. This is helpful when a subinterface wants to **adjust a default behavior** while still respecting the base contract.
 
-Từ góc nhìn thiết kế, một subinterface cũng có thể **tái khai báo abstract method** thay cho default method để buộc class cuối cùng cung cấp triển khai mới. Trong trường hợp đó, việc gọi một triển khai default không hiện hữu hoặc không đủ điều kiện từ nhánh được chọn sẽ không tự nhiên trở thành hợp lệ chỉ vì trước đó một ancestor từng có default method.
+From a design perspective, a subinterface can also **redeclare an abstract method** in place of a default method to force the final class to provide a new implementation. In that case, attempting to call a non-existent or ineligible default implementation along the selected branch will not magically become valid just because an earlier ancestor previously had a default method.
 
-## 7. Direct superinterface: giới hạn hay gây lỗi nhất
+## 7. Direct Superinterface: The Most Common Error-Causing Limitation
 
-`InterfaceName.super.m()` **không** cho phép chọn một interface tổ tiên bất kỳ trong toàn bộ đồ thị kế thừa. Java áp dụng quy tắc chặt chẽ về **direct superinterface** của class hoặc interface chứa lời gọi và những trường hợp qualifier bị che bởi nhánh kế thừa cụ thể hơn.
+`InterfaceName.super.m()` **does not** allow selecting an arbitrary ancestor interface across the entire inheritance graph. Java enforces strict rules on **direct superinterfaces** of the enclosing class or interface and cases where the qualifier is shadowed by a more specific inheritance branch.
 
-### Trường hợp hợp lệ
+### Valid Case
 
 ~~~java
 interface Root {
@@ -327,22 +327,22 @@ class Leaf implements Middle {
 }
 ~~~
 
-`Root` là direct superinterface của `Middle` nên `Root.super.value()` được dùng ở **bên trong `Middle`**. `Middle` là direct superinterface của `Leaf` nên lớp dùng `Middle.super.value()`.
+`Root` is a direct superinterface of `Middle`, so `Root.super.value()` is used **inside `Middle`**. `Middle` is a direct superinterface of `Leaf`, so the class uses `Middle.super.value()`.
 
 ~~~java
 System.out.println(new Leaf().value());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 root-middle-leaf
 ~~~
 
-### Trường hợp không hợp lệ: đi thẳng qua nhánh gián tiếp
+### Invalid Case: Jumping Straight Through an Indirect Branch
 
 ~~~java
-// Không hợp lệ: Root không phải direct superinterface của Leaf.
+// Invalid: Root is not a direct superinterface of Leaf.
 class WrongLeaf implements Middle {
     @Override
     public String value() {
@@ -351,11 +351,11 @@ class WrongLeaf implements Middle {
 }
 ~~~
 
-Ngay cả khi `Middle extends Root`, điều đó **không** cho phép `WrongLeaf` gọi `Root.super.value()` từ vị trí không đủ điều kiện. Hãy gọi `Middle.super.value()` khi đó là superinterface trực tiếp và có default hợp lệ, hoặc thay đổi thiết kế API nếu cần một thao tác được công bố độc lập.
+Even though `Middle extends Root`, that **does not** allow `WrongLeaf` to call `Root.super.value()` from an ineligible location. Call `Middle.super.value()` when it is the direct superinterface with a valid default, or change the API design if an independently published operation is required.
 
-### Không “lách” quy tắc bằng một superinterface dư thừa
+### Do Not "Bypass" the Rule with a Redundant Superinterface
 
-Xét:
+Consider:
 
 ~~~java
 interface Basic {
@@ -372,13 +372,13 @@ interface Enhanced extends Basic {
 }
 ~~~
 
-Một class ghi cả `implements Basic, Enhanced` không được mặc nhiên dùng `Basic.super.get()` để bỏ qua override của `Enhanced`. Java đặt ràng buộc với **qualified superinterface invocation** khi một direct superclass hoặc một direct superinterface cụ thể hơn là subtype của qualifier. Đừng coi việc thêm tên `Basic` vào `implements` là một cách “vượt cấp” tới phương thức đã bị nhánh cụ thể hơn override.
+A class writing `implements Basic, Enhanced` cannot freely use `Basic.super.get()` to skip `Enhanced`'s override. Java places restrictions on **qualified superinterface invocations** when a direct superclass or a more specific direct superinterface is a subtype of the qualifier. Do not treat adding `Basic` to `implements` as a way to "jump over" a method already overridden by a more specific branch.
 
-Khi cần một phiên bản cũ để tái sử dụng, thiết kế đúng thường là gọi `Basic.super.get()` **ngay trong `Enhanced`** và công bố một hành vi phù hợp cho lớp triển khai.
+When an older version is needed for reuse, the right design is usually calling `Basic.super.get()` **inside `Enhanced` itself** and exposing an appropriate behavior to implementing classes.
 
-## 8. Super call chỉ hoạt động trong ngữ cảnh được phép
+## 8. Super Calls Only Work in Permitted Contexts
 
-### A. Đây là lời gọi instance, không phải static utility call
+### A. This Is an Instance Call, Not a Static Utility Call
 
 ~~~java
 interface Logger {
@@ -390,16 +390,16 @@ interface Logger {
 class LoggingService implements Logger {
     @Override
     public void write() {
-        Logger.super.write(); // Hợp lệ: instance override.
+        Logger.super.write(); // Valid: instance override.
     }
 }
 ~~~
 
-Không thể lấy `Logger.super.write()` đem đặt tùy tiện vào một **static method** không có instance context. `Logger.super` liên quan tới superinterface của đối tượng đang thực hiện code, không phải cách gọi phương thức static của interface.
+You cannot arbitrarily place `Logger.super.write()` inside a **static method** lacking an instance context. `Logger.super` refers to the superinterface of the object executing the code, not a way to invoke a static method on an interface.
 
-### B. Không dùng cho static method của interface
+### B. Do Not Use for Interface Static Methods
 
-Phương thức static của interface được gọi thông qua tên interface:
+Interface static methods are called through the interface name:
 
 ~~~java
 interface Config {
@@ -411,9 +411,9 @@ interface Config {
 String value = Config.key();
 ~~~
 
-`Config.super.key()` **không** phải cú pháp thay thế cho `Config.key()`. Static interface methods **không được kế thừa như default instance methods**.
+`Config.super.key()` is **not** an alternative syntax for `Config.key()`. Static interface methods **are not inherited like default instance methods**.
 
-### C. Không dùng cho abstract method không có triển khai
+### C. Do Not Use for Abstract Methods Without an Implementation
 
 ~~~java
 interface Task {
@@ -421,19 +421,19 @@ interface Task {
 }
 ~~~
 
-`Task` chỉ khai báo abstract `execute()`, không cung cấp thân mặc định. Vì vậy việc cố gọi `Task.super.execute()` **không tạo ra một body để chạy**; compiler không chấp nhận lời gọi được giả định như thế.
+`Task` only declares abstract `execute()` and supplies no default body. Attempting to call `Task.super.execute()` **does not conjure a body to execute**; the compiler rejects such an assumed call.
 
-### D. Quy tắc truy cập vẫn áp dụng
+### D. Access Rules Still Apply
 
-`InterfaceName.super.method()` không vượt qua `private`, accessibility hay các ràng buộc ngôn ngữ khác. Từ Java 9, interface có thể chứa **private methods** để tái sử dụng bên trong default/static methods; các private methods không phải default methods và không trở thành mục tiêu gọi từ class triển khai bằng `InterfaceName.super`.
+`InterfaceName.super.method()` does not bypass `private`, accessibility, or other language constraints. Since Java 9, interfaces can contain **private methods** for internal reuse within default/static methods; private methods are not default methods and do not become invocation targets from implementing classes via `InterfaceName.super`.
 
-Nếu method có tham số và trả về giá trị, bạn vẫn phải cung cấp đối số có kiểu hợp lệ và xử lý checked exception đúng theo chữ ký. Không có ưu tiên đặc biệt về boxing, generics hay exception chỉ vì dùng `super`.
+If a method takes parameters and returns a value, you must still pass arguments of valid types and handle checked exceptions matching the signature. There are no special exemptions for boxing, generics, or exceptions just because `super` is used.
 
-## 9. Lời gọi default vẫn chạy trên đối tượng hiện tại
+## 9. The Default Call Still Runs on the Current Object
 
-`InterfaceName.super.m()` chọn **thân phương thức mặc định** để bắt đầu thực hiện; nó **không tạo một đối tượng interface độc lập**. Bên trong default body, `this` vẫn là đối tượng đang được gọi và những lời gọi instance khác có thể tiếp tục được **dispatch động**.
+`InterfaceName.super.m()` selects **the default method body** to begin executing; it **does not create a separate interface object**. Inside the default body, `this` remains the receiver object being invoked, and other instance calls within it can continue to be **dynamically dispatched**.
 
-Quay lại:
+Returning to:
 
 ~~~java
 interface Greeter {
@@ -457,13 +457,13 @@ class FormalGreeter implements Greeter {
 }
 ~~~
 
-Khi `Greeter.super.greeting()` được thực thi, nó gọi `name()` trên `FormalGreeter`, trả về `"Lan"`. Vì thế kết quả là `"Xin chào, Lan!"`. Không có một “phiên bản của `Greeter`” được tạo riêng để xử lý `name()`.
+When `Greeter.super.greeting()` executes, it calls `name()` on `FormalGreeter`, returning `"Lan"`. Thus the result is `"Xin chào, Lan!"`. No separate "instance of `Greeter`" is created to handle `name()`.
 
-Điều này đặc biệt quan trọng nếu default body gọi những phương thức được override khác hoặc thay đổi trạng thái của đối tượng. **Chọn body default không đồng nghĩa bỏ qua toàn bộ polymorphism bên trong body đó.**
+This is especially important if the default body invokes other overridden methods or mutates object state. **Selecting a default body does not mean turning off polymorphism inside that body.**
 
-## 10. Ví dụ Java 17+ hoàn chỉnh, biên dịch và chạy độc lập
+## 10. Complete Java 17+ Example, Standalone Compile and Run
 
-Tạo tệp **`InterfaceSuperDemo.java`**:
+Create the file **`InterfaceSuperDemo.java`**:
 
 ~~~java
 public class InterfaceSuperDemo {
@@ -541,7 +541,7 @@ public class InterfaceSuperDemo {
     }
 
     static class Derived extends Base implements Caption {
-        // Phương thức concrete của Base thắng default của Caption.
+        // Concrete method of Base beats default of Caption.
     }
 
     public static void main(String[] args) {
@@ -553,14 +553,14 @@ public class InterfaceSuperDemo {
 }
 ~~~
 
-Dùng JDK 17 hoặc một JDK hiện đại có hỗ trợ tùy chọn `--release 17`:
+Use JDK 17 or a modern JDK supporting the `--release 17` option:
 
 ~~~bash
 javac --release 17 InterfaceSuperDemo.java
 java InterfaceSuperDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 user=Xin chao, Mai!
@@ -569,20 +569,20 @@ player=30
 class-wins=class
 ~~~
 
-### Tại sao có đúng những kết quả ấy?
+### Why Do Those Exact Results Occur?
 
-1. `User.greeting()` gọi `Greeter.super.greeting()`. Body của `Greeter` gọi `name()` được `User` triển khai, trả `"Mai"`, rồi `User` thêm `!`.
-2. `Both.source()` buộc phải giải quyết hai default methods cùng chữ ký. Nó gọi `Left.super.source()` và `Right.super.source()` rồi ghép hai chuỗi thành `"Left & Right"`.
-3. `Child.points()` nhận `10` từ `Parent.super.points()` và thêm `5` thành `15`. `Player.points()` gọi `Child.super.points()` rồi nhân hai thành `30`.
-4. `Derived` không cần override `title()`. Phương thức concrete từ superclass `Base` có ưu tiên nên kết quả là `"class"` chứ không phải `"interface"`.
+1. `User.greeting()` calls `Greeter.super.greeting()`. `Greeter`'s body calls `name()` implemented by `User`, returning `"Mai"`, and `User` appends `!`.
+2. `Both.source()` must resolve two default methods with matching signatures. It calls `Left.super.source()` and `Right.super.source()` and joins the two strings into `"Left & Right"`.
+3. `Child.points()` gets `10` from `Parent.super.points()` and adds `5` to make `15`. `Player.points()` calls `Child.super.points()` and doubles it to `30`.
+4. `Derived` does not need to override `title()`. The concrete method from superclass `Base` takes priority, so the result is `"class"` rather than `"interface"`.
 
-Toàn bộ cú pháp chính của ví dụ — **default interface methods, qualified super invocation, multiple interfaces** — đã được hỗ trợ từ Java 8 và **vẫn hợp lệ ngày nay**. Có thể biên dịch lại bằng `javac --release 8 InterfaceSuperDemo.java` trên các JDK hiện đại còn hỗ trợ mục tiêu phát hành đó. Việc chọn `--release 8` chỉ nên dùng khi cần kiểm tra khả năng tương thích, không phải khuyến nghị triển khai ứng dụng mới trên runtime đã cũ.
+All major syntax in this example — **default interface methods, qualified super invocation, multiple interfaces** — has been supported since Java 8 and **remains valid today**. You can recompile with `javac --release 8 InterfaceSuperDemo.java` on modern JDKs that still support that release target. Choosing `--release 8` should only be used when compatibility verification is needed, not as a recommendation to deploy new applications on outdated runtimes.
 
-## 11. Ba ví dụ cố ý không biên dịch
+## 11. Three Examples That Intentionally Fail to Compile
 
-Các đoạn sau phục vụ phân tích compiler, **không đặt chung vào chương trình `InterfaceSuperDemo.java` phía trên**.
+The following snippets are for compiler analysis; **do not merge them into `InterfaceSuperDemo.java` above**.
 
-### Lỗi 1: hai default methods mà không override
+### Error 1: Two Default Methods Without an Override
 
 ~~~java
 interface A {
@@ -597,14 +597,14 @@ interface B {
     }
 }
 
-// Không hợp lệ: inherited defaults xung đột.
+// Invalid: inherited defaults conflict.
 // class Bad implements A, B {
 // }
 ~~~
 
-**Sửa:** lớp `Bad` phải cung cấp `public void show()` và nêu rõ xử lý mong muốn. Ví dụ có thể gọi `A.super.show()`, `B.super.show()` hoặc một hành vi mới.
+**Fix:** class `Bad` must supply `public void show()` and state the desired behavior. For instance, it can call `A.super.show()`, `B.super.show()`, or new behavior.
 
-### Lỗi 2: qualifier không phải direct superinterface
+### Error 2: Qualifier Is Not a Direct Superinterface
 
 ~~~java
 interface Root {
@@ -618,15 +618,15 @@ interface Middle extends Root {
 
 class BadLeaf implements Middle {
     public void run() {
-        // Không hợp lệ: Root không phải direct superinterface.
+        // Invalid: Root is not a direct superinterface.
         // Root.super.action();
     }
 }
 ~~~
 
-**Sửa:** khi `Middle` là direct superinterface và nó kế thừa default `action()`, cân nhắc `Middle.super.action()` nếu hợp đồng của `Middle` cho phép. Không mặc định rằng class có thể gọi mọi ancestor interface theo tên.
+**Fix:** when `Middle` is a direct superinterface and inherits default `action()`, consider `Middle.super.action()` if `Middle`'s contract allows it. Do not assume a class can invoke any ancestor interface by name.
 
-### Lỗi 3: gọi qua `super` như thể instance method là static
+### Error 3: Calling via `super` as If an Instance Method Were Static
 
 ~~~java
 interface Notification {
@@ -637,59 +637,59 @@ interface Notification {
 
 class BadStatic implements Notification {
     static void helper() {
-        // Không hợp lệ trong static context:
+        // Invalid in a static context:
         // Notification.super.emit();
     }
 }
 ~~~
 
-**Sửa:** gọi trên một instance thích hợp qua API công khai nếu mục đích là thực thi hành vi, hoặc đặt việc tái sử dụng default vào một instance method hợp lệ của lớp đang triển khai interface.
+**Fix:** call on an appropriate instance via the public API if the goal is executing the behavior, or place default reuse inside a valid instance method of the implementing class.
 
-Trong IDE, hãy đọc chính xác lỗi `javac`, xác định **phương thức có default body thật hay không**, qualifier có nằm trong quan hệ direct-superinterface thích hợp không và lời gọi có nằm trong ngữ cảnh được phép không.
+In your IDE, read the exact `javac` error, check **whether the method actually has a default body**, whether the qualifier is in a valid direct-superinterface relationship, and whether the call is in a permitted context.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Hiểu nhầm | Sự thật |
+| Misconception | Reality |
 | --- | --- |
-| “`InterfaceName.super` gọi một đối tượng superinterface riêng.” | Không. Đây là qualified invocation tới default implementation, dùng instance hiện tại. |
-| “Mọi interface ancestor đều gọi được bằng `Ancestor.super.m()`.” | Sai. Cần direct superinterface và các điều kiện hợp lệ khác. |
-| “Hai default methods trùng nhau thì Java chọn interface viết trước.” | Sai. Lớp cần giải quyết xung đột khi hai nhánh không liên quan có default cạnh tranh. |
-| “Thêm `implements A, B` giúp tôi tùy ý bỏ qua override của B.” | Sai. Có ràng buộc khi một superinterface cụ thể hơn đã override phương thức. |
-| “Một lớp đã có concrete method sẽ bị interface default ghi đè.” | Sai. Class method có ưu tiên trong method inheritance. |
-| “`this.m()` trong override tương đương `I.super.m()`.” | Sai. `this.m()` có thể gọi lại chính override và gây recursion. |
-| “`InterfaceName.super.m()` dùng được cho static/abstract/private methods.” | Sai. Mục tiêu phải là default implementation phù hợp, cùng quyền truy cập/ngữ cảnh. |
-| “Có thể viết `super.super.m()` để truy cập tổ tiên xa hơn.” | Không. Đây không phải cú pháp Java hợp lệ. |
-| “Chỉ cần bỏ default đi thì code ở subclass vẫn gọi được `I.super.m()`.” | Không. Khi default implementation không còn, lời gọi phụ thuộc vào nó có thể không biên dịch. |
-| “`InterfaceName.super` là tính năng lỗi thời của Java 8.” | Sai. Nó vẫn là công cụ chuẩn để giải quyết hành vi interface default trong Java hiện đại. |
+| "`InterfaceName.super` calls a separate superinterface object." | No. It is a qualified invocation to a default implementation using the current instance. |
+| "Any ancestor interface can be called using `Ancestor.super.m()`." | False. Requires direct superinterface and other validity conditions. |
+| "When two default methods collide, Java picks the first-listed interface." | False. The class must resolve the conflict when two unrelated branches have competing defaults. |
+| "Adding `implements A, B` lets me freely skip `B`'s override." | False. Restrictions apply when a more specific superinterface has already overridden the method. |
+| "A class that already has a concrete method gets overridden by an interface default." | False. Class methods take priority in method inheritance. |
+| "`this.m()` inside an override is equivalent to `I.super.m()`." | False. `this.m()` can re-invoke the override itself and cause recursion. |
+| "`InterfaceName.super.m()` works for static/abstract/private methods." | False. The target must be a qualifying default implementation with appropriate access/context. |
+| "You can write `super.super.m()` to reach further ancestors." | No. That is not valid Java syntax. |
+| "Removing `default` still lets subclass code call `I.super.m()`." | No. Once the default implementation is gone, calls depending on it fail to compile. |
+| "`InterfaceName.super` is an obsolete Java 8 feature." | False. It remains the standard tool for resolving default interface behavior in modern Java. |
 
-## 13. Khi nào nên dùng InterfaceName.super, khi nào nên thiết kế khác?
+## 13. When to Use `InterfaceName.super` vs. Design Differently
 
-**Nên dùng khi:**
+**Use it when:**
 
-- Lớp muốn **thêm hành vi trước/sau** default method nhưng vẫn giữ logic mặc định.
-- Một class triển khai hai giao diện có default method cùng chữ ký và cần chọn/ghép minh bạch.
-- Một subinterface muốn **mở rộng** default của direct superinterface, ví dụ thêm hậu xử lý mà vẫn tái sử dụng hợp đồng gốc.
+- A class wants to **add behavior before/after** a default method while keeping the default logic.
+- A class implements two interfaces that share a default method signature and needs to choose/combine them transparently.
+- A subinterface wants to **extend** a direct superinterface's default, e.g., adding post-processing while reusing the base contract.
 
-**Cân nhắc thiết kế khác khi:**
+**Consider another design when:**
 
-- Logic nghiệp vụ của hai interface thực sự khác nhau và ghép hai default methods không có ý nghĩa.
-- Bạn phải gọi “vượt cấp” liên tục qua nhiều tầng interface, dấu hiệu API cần một helper hoặc một phương thức đặt tên rõ ràng hơn.
-- Default method bị thay đổi ngữ nghĩa giữa các phiên bản thư viện: lớp gọi `InterfaceName.super` có thể thay đổi hành vi sau nâng cấp dù code client không đổi.
-- Cần chia sẻ một thuật toán độc lập với cơ chế kế thừa. Có thể tách ra một utility/service hoặc phương thức được đặt tên riêng, rồi để cả default method và class dùng chung. Cách đó phù hợp hơn với composition và kiểm thử độc lập.
+- The business logic of two interfaces genuinely differs and combining both default methods makes no sense.
+- You constantly need to reach "across levels" through multiple interface layers, signaling that the API needs a helper or a more clearly named method.
+- Default method semantics change across library versions: classes calling `InterfaceName.super` can change behavior after an upgrade even if client code did not change.
+- An algorithm needs to be shared independently of inheritance. You can extract a utility/service or a separately named method and let both default methods and classes share it. That aligns better with composition and isolated testing.
 
-**Ví dụ thiết kế lại:** nếu `BasicPolicy.super.calculate()` thực chất là phép tính chung mà mọi lớp đều cần, một phương thức có tên rõ `PolicyMath.calculateBase(...)` có thể dễ tái sử dụng và kiểm thử hơn cố gắng thay đổi cây kế thừa chỉ để gọi `super`. Chọn giải pháp theo tính ổn định của API và ranh giới trách nhiệm, không phải vì `InterfaceName.super` luôn tốt hoặc luôn xấu.
+**Redesign example:** if `BasicPolicy.super.calculate()` is really a shared calculation needed by every class, a clearly named method `PolicyMath.calculateBase(...)` can be easier to reuse and test than twisting the inheritance tree just to call `super`. Choose based on API stability and responsibility boundaries, not because `InterfaceName.super` is always good or always bad.
 
-## 14. Tương tác với generic, overload và checked exceptions
+## 14. Interaction with Generics, Overloads, and Checked Exceptions
 
-Lời gọi `I.super.method(args)` vẫn là một **method invocation** trong Java:
+An `I.super.method(args)` call is still a **method invocation** in Java:
 
-- Nếu default method có nhiều đối số, phải truyền đúng số lượng/kiểu (hoặc varargs nếu được khai báo).
-- Nếu default method generic, compiler phải suy luận hoặc nhận type arguments hợp lệ.
-- Nếu default method khai báo checked exception, code gọi phải bắt hoặc khai báo tiếp ngoại lệ.
-- Trong quan hệ override, kiểu trả về và mức truy cập phải hợp lệ.
-- Nếu một default method gọi phương thức khác trên `this`, dispatch cho phương thức đó vẫn dựa trên implementation thực tế.
+- If the default method has multiple arguments, you must pass the right count/types (or varargs if declared).
+- If the default method is generic, the compiler must infer or receive valid type arguments.
+- If the default method declares checked exceptions, the caller must catch or redeclare them.
+- In an override relationship, return types and access levels must be valid.
+- If a default method invokes another method on `this`, dispatch for that call still uses the actual implementation.
 
-Ví dụ ngắn:
+Short example:
 
 ~~~java
 interface Formatter<T> {
@@ -706,27 +706,27 @@ class TextFormatter implements Formatter<String> {
 }
 ~~~
 
-`Formatter<String>` cung cấp default `String normalize(String)` sau khi thay generic; lớp gọi `Formatter.super.normalize(value)` rồi áp dụng `String.strip()`. `strip()` có từ **Java 11**, vì vậy đoạn này đòi JDK/API mức Java 11+ mặc dù default methods và `InterfaceName.super` đã có từ Java 8.
+`Formatter<String>` supplies default `String normalize(String)` after generic substitution; the class calls `Formatter.super.normalize(value)` and then applies `String.strip()`. `strip()` was introduced in **Java 11**, so this snippet requires Java 11+ JDK/APIs even though default methods and `InterfaceName.super` have existed since Java 8.
 
-Nếu cần tương thích `--release 8`, thay `strip()` bằng hành vi làm sạch tương thích đúng nhu cầu; đừng giả định `trim()` và `strip()` đồng nghĩa trên mọi ký tự Unicode.
+If you need `--release 8` compatibility, replace `strip()` with cleanup behavior fitting your needs; do not assume `trim()` and `strip()` are identical for all Unicode characters.
 
-### Tác động của thứ tự gọi
+### Impact of Call Order
 
-Khi lớp kết hợp default của hai interface, thứ tự lời gọi có thể quan trọng nếu chúng có **side effect**. Ví dụ default methods có thể ghi log hoặc cập nhật trạng thái qua các instance methods khác. Hai lời gọi `A.super.m(); B.super.m();` và `B.super.m(); A.super.m();` không nhất thiết tương đương.
+When a class combines defaults from two interfaces, call order can matter if they have **side effects**. For instance, default methods might write logs or update state via other instance methods. Calling `A.super.m(); B.super.m();` versus `B.super.m(); A.super.m();` is not necessarily equivalent.
 
-Nếu dự án dùng đồng thời nhiều thread, `InterfaceName.super` cũng **không tự cung cấp đồng bộ**. Hành vi thread-safe hay không phụ thuộc mã default, trạng thái và cách sử dụng đối tượng; cần review/test theo hợp đồng của ứng dụng.
+If a project uses multiple threads concurrently, `InterfaceName.super` also **does not provide synchronization automatically**. Thread safety depends on the default code, state, and how the object is used; review and test against the application's contract.
 
-## 15. Kiểm thử hành vi khi override default
+## 15. Testing Behavior When Overriding Defaults
 
-Bạn nên kiểm tra cả **hành vi lớp override** và **hợp đồng phương thức default** mà nó tái sử dụng:
+You should test both **the overriding class's behavior** and **the default method contract** it reuses:
 
-1. Trường hợp bình thường: kết quả sau khi bọc default có đúng không?
-2. Trường hợp có nhiều interface: class đã chọn đúng default và đúng thứ tự kết hợp chưa?
-3. Trường hợp subinterface: phiên bản `Child.super` có đưa vào logic kế thừa mong muốn không?
-4. Tác dụng phụ: default method có gọi instance method khác mà subclass đã override không?
-5. Sau refactor thư viện: thay đổi default method có phá kết quả mà lớp đang dựa vào không?
+1. Normal case: is the result after wrapping the default correct?
+2. Multiple interfaces case: did the class choose the right defaults and combination order?
+3. Subinterface case: does the `Child.super` version incorporate the intended inherited logic?
+4. Side effects: does the default method invoke another instance method that the subclass overrode?
+5. After library refactoring: did changing the default method break results the class relies on?
 
-Ví dụ các điều kiện độc lập với in/out tiêu chuẩn:
+Example conditions independent of standard input/output:
 
 ~~~java
 if (!"Xin chao, Mai!".equals(new InterfaceSuperDemo.User().greeting())) {
@@ -742,44 +742,44 @@ if (new InterfaceSuperDemo.Player().points() != 30) {
 }
 ~~~
 
-Đoạn trên chỉ là **các assertion minh họa** có thể đặt trong code test khi `InterfaceSuperDemo` đã được biên dịch và có thể truy cập theo quy tắc package/visibility. Với JUnit Jupiter, có thể dùng `assertEquals(...)` tương ứng; khi kiểm thử trong ứng dụng thực tế nên dùng framework đang được dự án duy trì.
+The snippet above consists only of **illustrative assertions** that can be placed in test code once `InterfaceSuperDemo` is compiled and accessible under package/visibility rules. With JUnit Jupiter, equivalent `assertEquals(...)` calls can be used; in real applications, test using the framework actively maintained by the project.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1 — Bổ sung hành vi mặc định.** Cho interface `Printable` có `default String print() { return "base"; }`. Hãy viết lớp `Decorated` override `print()` để trả `"[base]"` mà không copy chuỗi `"base"`.
+**Exercise 1 — Adding to default behavior.** Given `interface Printable` with `default String print() { return "base"; }`. Write class `Decorated` overriding `print()` to return `"[base]"` without copying the `"base"` string.
 
-**Bài 2 — Hai default methods xung đột.** Viết `interface A` và `interface B`, mỗi interface có `default int level()` lần lượt trả 2 và 3. Viết lớp triển khai cả hai để trả tổng 5 bằng `A.super.level() + B.super.level()`. Vì sao lớp không override sẽ bị lỗi?
+**Exercise 2 — Two conflicting default methods.** Write `interface A` and `interface B`, each with `default int level()` returning 2 and 3 respectively. Write a class implementing both to return the sum 5 using `A.super.level() + B.super.level()`. Why does a class without an override fail?
 
-**Bài 3 — Tầng kế thừa.** Cho `Root` có default `count()` trả 1, `Middle extends Root` override default cộng 2, `Leaf implements Middle` override cộng 3. Viết các qualified calls hợp lệ; giá trị cuối cùng phải là 6.
+**Exercise 3 — Inheritance layers.** Given `Root` with default `count()` returning 1, `Middle extends Root` overriding the default to add 2, `Leaf implements Middle` overriding to add 3. Write valid qualified calls; the final value must be 6.
 
-**Bài 4 — Class wins.** Cho `Base` có concrete `name()` trả `"class"`; `Named` có default `name()` trả `"interface"`; `Derived extends Base implements Named`. Dự đoán kết quả `new Derived().name()` và giải thích bằng quy tắc ưu tiên.
+**Exercise 4 — Class wins.** Given `Base` with concrete `name()` returning `"class"`; `Named` with default `name()` returning `"interface"`; `Derived extends Base implements Named`. Predict the result of `new Derived().name()` and explain using priority rules.
 
-**Bài 5 — Tránh đệ quy.** Trong lớp `C implements I`, nếu `C.m()` override `I.m()` và gọi `this.m()`, điều gì xảy ra? Viết lời gọi tới default của `I` nếu `I` là direct superinterface hợp lệ.
+**Exercise 5 — Avoiding recursion.** In class `C implements I`, if `C.m()` overrides `I.m()` and calls `this.m()`, what happens? Write the call to `I`'s default assuming `I` is a valid direct superinterface.
 
-**Bài 6 — Sai ngữ cảnh.** Vì sao không thể gọi `I.super.m()` trong một static utility method? Phân biệt nó với `I.staticMethod()`.
+**Exercise 6 — Wrong context.** Why can `I.super.m()` not be called inside a static utility method? Distinguish it from `I.staticMethod()`.
 
-**Bài 7 — Kế thừa gián tiếp.** Nếu `Middle extends Root` và `Leaf implements Middle`, `Leaf` có thể dùng `Root.super.m()` để truy cập default của `Root` không? Hãy giải thích direct-superinterface restriction và cách gọi đúng.
+**Exercise 7 — Indirect inheritance.** If `Middle extends Root` and `Leaf implements Middle`, can `Leaf` use `Root.super.m()` to access `Root`'s default? Explain the direct-superinterface restriction and the right way to call.
 
-**Bài 8 — Hợp đồng với side effect.** Hai interface có default method cùng ghi log. Khi lớp gọi cả hai phiên bản, thứ tự gọi ảnh hưởng ra sao? Viết test xác nhận thứ tự sự kiện nếu nghiệp vụ yêu cầu.
+**Exercise 8 — Contracts with side effects.** Two interfaces have default methods that both write logs. When a class calls both versions, how does call order affect things? Write a test verifying event order if required by business rules.
 
-## 17. Tổng kết
+## 17. Summary
 
-- `InterfaceName.super.method(...)` là **qualified super method invocation** để gọi một triển khai `default` phù hợp từ **superinterface** trong ngữ cảnh instance hợp lệ.
-- Một lớp có thể override một default method và **bọc thêm** hành vi bằng cách gọi lại phiên bản mặc định, tránh sao chép logic.
-- Khi hai interface ngang hàng cung cấp default methods có chữ ký xung đột, lớp phải **giải quyết xung đột**; có thể gọi từng nhánh qua `A.super.m()`, `B.super.m()`.
-- Quy tắc **class wins** ưu tiên phương thức từ class hierarchy trước default method cạnh tranh của interface.
-- Có thể gọi `Parent.super.m()` **bên trong subinterface** trực tiếp mở rộng `Parent`, rồi một class dùng `Child.super.m()` nếu `Child` là direct superinterface thích hợp.
-- **Không gọi xuyên qua mọi interface tổ tiên**: direct-superinterface và tính cụ thể hơn của các nhánh là những ràng buộc có ý nghĩa.
-- **Không dùng cú pháp này cho static/abstract/private methods** hoặc từ static context. `InterfaceName.super` cũng không tạo một object riêng.
-- Hành vi bên trong default method vẫn thực thi trên **đối tượng hiện tại**; các lời gọi instance bên trong default vẫn được dispatch động khi thích hợp.
-- Tính năng được giới thiệu từ Java 8 và **vẫn có giá trị trong Java hiện đại**, song phải đối chiếu baseline khi ví dụ kết hợp API mới hơn như `String.strip()`.
+- `InterfaceName.super.method(...)` is a **qualified super method invocation** used to invoke a qualifying `default` implementation from a **superinterface** in a valid instance context.
+- A class can override a default method and **wrap** extra behavior around it by calling the default version, avoiding code duplication.
+- When two peer interfaces provide default methods with conflicting signatures, the class must **resolve the conflict**; each branch can be invoked via `A.super.m()`, `B.super.m()`.
+- The **class wins** rule prioritizes methods from the class hierarchy before competing interface default methods.
+- `Parent.super.m()` can be invoked **inside a subinterface** directly extending `Parent`, and a class can then use `Child.super.m()` if `Child` is an eligible direct superinterface.
+- **You cannot reach through arbitrary ancestor interfaces**: direct-superinterface constraints and branch specificity are meaningful restrictions.
+- **Do not use this syntax for static/abstract/private methods** or from static contexts. Nor does `InterfaceName.super` create a separate object.
+- Code inside a default method still executes on the **current object**; instance calls inside a default remain dynamically dispatched where applicable.
+- Introduced in Java 8, this feature **remains valuable in modern Java**, though you must verify baselines when examples combine newer APIs like `String.strip()`.
 
-## 18. Tài liệu chính thức
+## 18. Official References
 
-- Java Language Specification, **`9.4 Interface Member Declarations** và **`9.4.3 Interface Method Body** (quy tắc default method): https://docs.oracle.com/javase/specs/jls/se17/html/jls-9.html
-- Java Language Specification, **`15.12 Method Invocation Expressions**, đặc biệt **`15.12.3**, phương thức qua superinterface: https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.12.3
-- Java Language Specification, **`8.4.8 Inheritance, Overriding, and Hiding** và các quy tắc liên quan class/interface: https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html
-- Oracle Java Tutorial, **Default Methods** (giới thiệu khái niệm từ Java 8): https://docs.oracle.com/javase/tutorial/java/IandI/defaultmethods.html
-- Java SE 17 API, **String.strip()**, API từ Java 11 thường được dùng khi override default xử lý chuỗi: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#strip()
+- Java Language Specification, **`9.4 Interface Member Declarations`** and **`9.4.3 Interface Method Body`** (default method rules): https://docs.oracle.com/javase/specs/jls/se17/html/jls-9.html
+- Java Language Specification, **`15.12 Method Invocation Expressions`**, especially **`15.12.3`**, invoking methods via superinterfaces: https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.12.3
+- Java Language Specification, **`8.4.8 Inheritance, Overriding, and Hiding`** and related class/interface rules: https://docs.oracle.com/javase/specs/jls/se17/html/jls-8.html
+- Oracle Java Tutorial, **Default Methods** (introduces the concept from Java 8): https://docs.oracle.com/javase/tutorial/java/IandI/defaultmethods.html
+- Java SE 17 API, **String.strip()**, a Java 11 API often used when overriding string-processing defaults: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/String.html#strip()
 
-Khi triển khai hệ thống hiện tại, ưu tiên **JLS và Javadoc tương ứng với JDK mục tiêu** để kiểm tra những chi tiết góc cạnh. Tài liệu tutorial Java 8 dùng để thấy xuất xứ tính năng, không thay cho đặc tả Java còn được hỗ trợ.
+When building current systems, prioritize the **JLS and Javadoc matching your target JDK** for edge cases. Java 8 tutorials show where the feature originated, not a substitute for currently supported Java specifications.

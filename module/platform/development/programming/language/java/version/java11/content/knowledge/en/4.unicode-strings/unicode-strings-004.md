@@ -1,74 +1,74 @@
-# Character.isWhitespace và dữ liệu cần kiểm thử (Java 11+)
+# Character.isWhitespace and Data to Test (Java 11+)
 
-**Chủ đề cha: Chuỗi Unicode.** Bài này giải thích chính xác Java nhận diện *whitespace* theo mã điểm Unicode (*code point*) nào, các trường hợp dễ nhầm với khoảng trắng không ngắt dòng và ký tự vô hình, cùng cách thiết kế dữ liệu kiểm thử cho `Character.isWhitespace`, `String.isBlank`, `String.strip`. Mọi ví dụ Java bên dưới tương thích JDK 11 trở lên; các tiêu chí phân loại được đối chiếu với API Java chính thức.
+**Parent topic: Unicode Strings.** This lesson explains exactly which Unicode *code points* Java recognizes as *whitespace*, cases easily confused with non-breaking spaces and invisible characters, and how to design test data for `Character.isWhitespace`, `String.isBlank`, and `String.strip`. All Java examples below are compatible with JDK 11 and later; classification criteria are verified against the official Java API.
 
-## 1. Whitespace trong Java là một quy tắc cụ thể
+## 1. Whitespace in Java is a specific rule
 
-Ký tự trông như khoảng trắng trên màn hình **không nhất thiết** được `Character.isWhitespace` xem là whitespace. API có hai overload:
+A character that looks like whitespace on screen **is not necessarily** considered whitespace by `Character.isWhitespace`. The API has two overloads:
 
 ```java
 Character.isWhitespace(char ch);
 Character.isWhitespace(int codePoint);
 ```
 
-- `char` là **một đơn vị mã UTF-16**, không nhất thiết là một ký tự Unicode hoàn chỉnh. Overload `char` không xử lý một code point ngoài BMP (U+10000 trở lên) như một đơn vị.
-- `int codePoint` là lựa chọn tổng quát khi xử lý văn bản Unicode. Kết hợp với `String.codePoints()`, `codePointAt()` hoặc `Character.charCount()` khi cần duyệt đúng code point.
-- Cả hai trả về `boolean`; không thực hiện thao tác xóa, thay thế hoặc chuẩn hóa chuỗi.
+- `char` is **one UTF-16 code unit**, not necessarily a complete Unicode character. The `char` overload does not handle a code point outside the BMP (U+10000 and above) as a single unit.
+- `int codePoint` is the general choice when processing Unicode text. Combine it with `String.codePoints()`, `codePointAt()`, or `Character.charCount()` when you need to traverse code points accurately.
+- Both return `boolean`; they do not perform removal, replacement, or string normalization.
 
-Theo hợp đồng `Character.isWhitespace(int)`, kết quả `true` khi mã điểm là:
+Under the `Character.isWhitespace(int)` contract, the result is `true` when the code point is:
 
-1. Một ký tự Unicode thuộc loại `SPACE_SEPARATOR`, `LINE_SEPARATOR` hoặc `PARAGRAPH_SEPARATOR`, **trừ** ba non-breaking spaces U+00A0, U+2007, U+202F.
-2. Một trong các control characters U+0009 (TAB), U+000A (LF), U+000B (vertical tab), U+000C (form feed), U+000D (CR).
-3. Một trong U+001C, U+001D, U+001E, U+001F (các separator controls).
+1. A Unicode character in category `SPACE_SEPARATOR`, `LINE_SEPARATOR`, or `PARAGRAPH_SEPARATOR`, **excluding** the three non-breaking spaces U+00A0, U+2007, U+202F.
+2. One of the control characters U+0009 (TAB), U+000A (LF), U+000B (vertical tab), U+000C (form feed), U+000D (CR).
+3. One of U+001C, U+001D, U+001E, U+001F (the separator controls).
 
-Ba non-breaking spaces không bị loại khỏi Unicode, mà là **ngoại lệ có chủ đích của định nghĩa Java whitespace**. Quy tắc này vẫn đúng trong các phiên bản Java hiện đại.
+The three non-breaking spaces are not removed from Unicode; rather, they are **intentional exceptions in the Java whitespace definition**. This rule remains true in modern Java versions.
 
-### So sánh `isWhitespace` và `isSpaceChar`
+### Comparing `isWhitespace` and `isSpaceChar`
 
-`Character.isSpaceChar(int)` trả về `true` cho các Unicode general categories `SPACE_SEPARATOR`, `LINE_SEPARATOR`, `PARAGRAPH_SEPARATOR`. Nó **có** nhận ba non-breaking spaces nói trên, nhưng **không** nhận TAB, LF, CR hoặc các separator controls thông thường. Vì thế hai hàm không thể thay thế cho nhau.
+`Character.isSpaceChar(int)` returns `true` for the Unicode general categories `SPACE_SEPARATOR`, `LINE_SEPARATOR`, and `PARAGRAPH_SEPARATOR`. It **does** recognize the three non-breaking spaces mentioned above, but **does not** recognize TAB, LF, CR, or standard separator controls. Therefore, the two methods cannot substitute for one another.
 
-**Đừng đồng nhất** ba khái niệm: Java `Character.isWhitespace`; `Character.isSpaceChar` (các nhóm Unicode space/line/paragraph separator); và thuộc tính Unicode `White_Space` dùng trong một số thư viện/regex. Chúng có điểm giao nhau nhưng không tương đương.
+**Do not equate** three distinct concepts: Java `Character.isWhitespace`; `Character.isSpaceChar` (the Unicode space/line/paragraph separator categories); and the Unicode `White_Space` property used in some libraries/regexes. They overlap, but they are not equivalent.
 
-## 2. Bảng code point cần có trong bộ kiểm thử
+## 2. Code point table for your test suite
 
-Tên Unicode và mã `U+....` giúp tạo dữ liệu rõ ràng hơn cách nhập ký tự vô hình trực tiếp vào bài test.
+Unicode names and `U+....` codes make test data clearer than typing invisible characters directly into tests.
 
-| Code point | Ý nghĩa | `isWhitespace` | `isSpaceChar` | Lý do nên thử |
+| Code point | Meaning | `isWhitespace` | `isSpaceChar` | Reason to test |
 | --- | --- | :---: | :---: | --- |
-| U+0009 | HORIZONTAL TAB | true | false | Khoảng trắng dạng điều khiển |
-| U+000A | LINE FEED (LF) | true | false | Xuống dòng Unix |
-| U+001C | FILE SEPARATOR | true | false | Ngoại lệ điều khiển riêng của Java |
-| U+0020 | SPACE | true | true | Trường hợp chuẩn ASCII |
-| U+0085 | NEXT LINE (NEL) | false | false | Có thể được hiểu là whitespace trong quy ước khác |
-| U+00A0 | NO-BREAK SPACE (NBSP) | false | true | Hay xuất hiện khi copy từ HTML |
-| U+1680 | OGHAM SPACE MARK | true | true | Ký tự Unicode space khác ASCII |
-| U+2003 | EM SPACE | true | true | Thử whitespace Unicode ngoài U+0020 |
-| U+2007 | FIGURE SPACE | false | true | Một non-breaking space khác |
-| U+200B | ZERO WIDTH SPACE | false | false | Vô hình nhưng không thuộc Java whitespace |
-| U+2028 | LINE SEPARATOR | true | true | Phân tách dòng Unicode |
-| U+2029 | PARAGRAPH SEPARATOR | true | true | Phân tách đoạn Unicode |
-| U+202F | NARROW NO-BREAK SPACE | false | true | Non-breaking space hẹp |
-| U+3000 | IDEOGRAPHIC SPACE | true | true | Khoảng trắng thường gặp trong dữ liệu CJK |
-| U+FEFF | ZERO WIDTH NO-BREAK SPACE/BOM | false | false | Có thể xuất hiện ở đầu dữ liệu khi xử lý encoding |
-| U+1F600 | GRINNING FACE | false | false | Code point ngoài BMP: kiểm tra duyệt UTF-16 đúng cách |
+| U+0009 | HORIZONTAL TAB | true | false | Control-style whitespace |
+| U+000A | LINE FEED (LF) | true | false | Unix newline |
+| U+001C | FILE SEPARATOR | true | false | Java-specific control exception |
+| U+0020 | SPACE | true | true | Standard ASCII case |
+| U+0085 | NEXT LINE (NEL) | false | false | May be interpreted as whitespace in other conventions |
+| U+00A0 | NO-BREAK SPACE (NBSP) | false | true | Commonly appears when copying from HTML |
+| U+1680 | OGHAM SPACE MARK | true | true | Non-ASCII Unicode space character |
+| U+2003 | EM SPACE | true | true | Tests Unicode whitespace beyond U+0020 |
+| U+2007 | FIGURE SPACE | false | true | Another non-breaking space |
+| U+200B | ZERO WIDTH SPACE | false | false | Invisible but not Java whitespace |
+| U+2028 | LINE SEPARATOR | true | true | Unicode line separator |
+| U+2029 | PARAGRAPH SEPARATOR | true | true | Unicode paragraph separator |
+| U+202F | NARROW NO-BREAK SPACE | false | true | Narrow non-breaking space |
+| U+3000 | IDEOGRAPHIC SPACE | true | true | Whitespace commonly encountered in CJK data |
+| U+FEFF | ZERO WIDTH NO-BREAK SPACE/BOM | false | false | Can appear at the start of data during encoding handling |
+| U+1F600 | GRINNING FACE | false | false | Code point outside BMP: verifies proper UTF-16 traversal |
 
-Trong bảng, `true` và `false` là kết quả mong đợi của Java 11 đối với **từng code point**, không phải kết quả hiển thị trên font hay trình duyệt. Bộ kiểm thử nên giữ nguyên mã điểm dưới dạng số như `0x00A0` để tránh biên tập viên tự thay thế khoảng trắng.
+In the table, `true` and `false` are Java 11's expected results for **each individual code point**, not how a font or browser displays them. A test suite should keep code points in numeric form such as `0x00A0` to prevent editors from automatically replacing whitespace.
 
-Lưu ý: U+200B (*zero width space*) và U+FEFF (*BOM/zero width no-break space*) không tự được `isWhitespace` nhận diện. Nếu dữ liệu có các ký tự này, cần quyết định chính sách làm sạch riêng, không gộp tùy tiện vào khoảng trắng chuẩn.
+Note: U+200B (*zero width space*) and U+FEFF (*BOM/zero width no-break space*) are not automatically recognized by `isWhitespace`. If data contains these characters, decide on a separate cleaning policy rather than arbitrarily grouping them with standard whitespace.
 
-## 3. Liên hệ với `String` trong Java 11
+## 3. Connection to `String` in Java 11
 
-Java 11 cung cấp các API xử lý chuỗi sử dụng cùng định nghĩa whitespace của `Character.isWhitespace(int)`:
+Java 11 provides string-handling APIs that use the same whitespace definition as `Character.isWhitespace(int)`:
 
-- `text.isBlank()`: `true` nếu chuỗi **rỗng** hoặc mọi code point trong chuỗi đều là Java whitespace.
-- `text.strip()`: loại bỏ các Java whitespace ở **hai đầu** chuỗi; giữ nguyên ký tự ở giữa.
-- `text.stripLeading()` / `text.stripTrailing()`: chỉ xử lý đầu trái/đầu phải tương ứng.
-- `text.trim()`: vẫn là API hợp lệ, nhưng dùng tiêu chí riêng: loại bỏ các ký tự có giá trị UTF-16 `<= U+0020` ở hai đầu, nên không tương đương với `strip()` khi gặp Unicode whitespace như U+2003.
-- `text.isEmpty()`: chỉ kiểm tra độ dài chuỗi bằng 0, không có nghĩa giống `isBlank()`.
+- `text.isBlank()`: `true` if the string is **empty** or every code point in the string is Java whitespace.
+- `text.strip()`: removes Java whitespace at **both ends** of the string; leaves middle characters intact.
+- `text.stripLeading()` / `text.stripTrailing()`: handles only the left/right end respectively.
+- `text.trim()`: remains a valid API, but uses its own criterion: removes characters with UTF-16 value `<= U+0020` at both ends, so it is not equivalent to `strip()` when encountering Unicode whitespace such as U+2003.
+- `text.isEmpty()`: checks only whether the string length is 0, and does not mean the same as `isBlank()`.
 
-Đặc biệt, chuỗi chỉ chứa NBSP `"\u00A0"`: `isBlank()` là `false` và `strip()` giữ lại NBSP, vì `Character.isWhitespace(0x00A0)` là `false`. Hành vi này đúng theo API, không phải lỗi của `strip`.
+In particular, for a string containing only NBSP `"\u00A0"`: `isBlank()` is `false` and `strip()` retains NBSP, because `Character.isWhitespace(0x00A0)` is `false`. This behavior is per the API specification, not a bug in `strip`.
 
-### Ví dụ chạy độc lập: `WhitespaceBehaviorDemo.java`
+### Standalone runnable example: `WhitespaceBehaviorDemo.java`
 
 ```java
 public class WhitespaceBehaviorDemo {
@@ -98,7 +98,7 @@ public class WhitespaceBehaviorDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 11 trở lên:
+Compile/run with JDK 11 or later:
 
 ```bash
 javac --release 11 -encoding UTF-8 WhitespaceBehaviorDemo.java
@@ -120,13 +120,13 @@ strip NBSP length: 1
 internal preserved: true
 ```
 
-Ví dụ cho thấy `strip()` phù hợp khi hợp đồng xử lý dữ liệu là “loại Java whitespace ở hai đầu”; nó không tự biến NBSP thành SPACE, cũng không xóa EM SPACE ở giữa một chuỗi có nội dung.
+The example shows that `strip()` is appropriate when the data-processing contract is "remove Java whitespace at both ends"; it does not automatically convert NBSP into SPACE, nor does it remove EM SPACE from the middle of a non-empty string.
 
-## 4. Bộ regression test có thể chạy bằng Java thuần
+## 4. A regression test suite runnable in plain Java
 
-Đừng dùng mắt để xác nhận test: khoảng trắng có thể trông giống hệt nhau. Hãy kiểm tra **giá trị số của code point**, cả kết quả phân loại và hành vi cấp chuỗi.
+Do not rely on your eyes to verify tests: spaces can look identical. Check the **numeric value of code points**, both for classification results and string-level behavior.
 
-Ví dụ sau dùng các phép kiểm tra tự ném `AssertionError`, vì Java `assert` có thể bị vô hiệu hóa nếu JVM không được chạy với `-ea`. Không cần thư viện test ngoài nên có thể chạy ngay với JDK 11.
+The following example uses checks that throw `AssertionError` directly, because Java `assert` can be disabled if the JVM is not launched with `-ea`. No external test library is needed, so it runs immediately with JDK 11.
 
 ### `WhitespaceRegressionTest.java`
 
@@ -210,28 +210,28 @@ javac --release 11 -encoding UTF-8 WhitespaceRegressionTest.java
 java WhitespaceRegressionTest
 ```
 
-Khi tất cả kỳ vọng khớp với Java 11, stdout là:
+When all expectations match Java 11, stdout is:
 
 ```text
 PASS: 48 assertions
 ```
 
-Có 16 code points, mỗi điểm kiểm tra hai API (32 assertions), cộng 8 chuỗi, mỗi chuỗi kiểm tra `isBlank` và `strip` (16 assertions). Nếu bất kỳ trường hợp nào sai, chương trình ném `AssertionError` với tên test/mã điểm để sửa. Bài test này cũng là “living specification” cho việc chuẩn hóa dữ liệu theo quy tắc Java hiện hành.
+There are 16 code points, each checking two APIs (32 assertions), plus 8 strings, each checking `isBlank` and `strip` (16 assertions). If any case fails, the program throws an `AssertionError` with the test name/code point to fix. This test suite also serves as a "living specification" for data normalization under current Java rules.
 
-## 5. Duyệt đúng code point thay vì chỉ duyệt `char`
+## 5. Traversing code points properly instead of only iterating `char`
 
-Trong UTF-16, một ký tự ngoài BMP như U+1F600 được biểu diễn bằng **hai `char` (surrogate pair)**. `text.length()` tính số đơn vị UTF-16, không phải lúc nào cũng bằng số Unicode code points. Nếu cần phân loại Unicode tổng quát, tránh giả định một lần tăng `i++` là đã sang ký tự tiếp theo.
+In UTF-16, a non-BMP character like U+1F600 is represented by **two `char`s (a surrogate pair)**. `text.length()` counts UTF-16 code units, which does not always equal the number of Unicode code points. When general Unicode classification is needed, avoid assuming incrementing `i++` once always moves to the next character.
 
-Dùng stream:
+Using a stream:
 
 ```java
 boolean onlyJavaWhitespace =
         text.codePoints().allMatch(Character::isWhitespace);
 ```
 
-Đoạn trên dùng biến `text` đã có trong ngữ cảnh và cho cùng logic với `text.isBlank()` cho một chuỗi Java không null. Stream rỗng cho kết quả `allMatch` là `true`, phù hợp quy ước `"".isBlank() == true`.
+The snippet above uses a variable `text` already in scope and yields the same logic as `text.isBlank()` for a non-null Java string. An empty stream gives `allMatch` as `true`, matching the convention `"".isBlank() == true`.
 
-Hoặc duyệt thủ công khi cần chỉ số:
+Or traversing manually when an index is needed:
 
 ```java
 for (int offset = 0; offset < text.length(); ) {
@@ -242,33 +242,33 @@ for (int offset = 0; offset < text.length(); ) {
 }
 ```
 
-Đây là **đoạn minh họa** nằm trong một phương thức có biến `text` kiểu `String`. Nếu `text = "\u2003\u00A0"`, output là:
+This is an **illustrative snippet** inside a method that has a `String` variable `text`. If `text = "\u2003\u00A0"`, the output is:
 
 ```text
 U+2003: true
 U+00A0: false
 ```
 
-Chỉ số `offset` tăng theo `Character.charCount(codePoint)` (1 hoặc 2 UTF-16 units), tránh tách một supplementary code point làm hai mục. Với dữ liệu chứa surrogate không ghép cặp, cần thêm test nếu hệ thống cho phép chuỗi UTF-16 không chuẩn từ đầu vào bên ngoài.
+The index `offset` advances by `Character.charCount(codePoint)` (1 or 2 UTF-16 units), avoiding splitting a supplementary code point into two entries. For data containing unpaired surrogates, add tests if the system allows non-standard UTF-16 strings from external inputs.
 
-## 6. Thiết kế dữ liệu kiểm thử theo hành vi nghiệp vụ
+## 6. Designing test data around business behavior
 
-Chỉ có `" "` và `"\t"` là quá ít. Tối thiểu nên có các nhóm sau:
+Having only `" "` and `"\t"` is far too little. At a minimum, include the following groups:
 
-1. **Giá trị rỗng và không rỗng:** `""`, `"A"`, `"A B"`, `"A\u2003B"`. Kiểm tra `isBlank` và việc `strip` không làm mất whitespace bên trong.
-2. **ASCII và xuống dòng:** SPACE, TAB, LF, CR, kết hợp `" \t\n"`, cả khoảng trắng hai bên và giữa từ. Nếu hệ thống xử lý CRLF, phải thử chuỗi có `"\r\n"` (hai code points).
-3. **Khoảng trắng Unicode được Java nhận:** ví dụ U+1680, U+2003, U+2028, U+2029, U+3000. Không dựa trên độ rộng hiển thị.
-4. **Các non-breaking spaces được Java loại khỏi `isWhitespace`:** U+00A0, U+2007, U+202F. Thử từng ký tự đứng riêng, ở đầu/cuối, lẫn với EM SPACE, và nằm giữa các chữ.
-5. **Ký tự vô hình không phải Java whitespace:** U+200B, U+FEFF, nếu có trong nguồn; kỳ vọng chúng **không** tự biến mất khi gọi `strip()`.
-6. **Điều khiển khác biệt giữa các định nghĩa:** U+001C có `isWhitespace == true`, trong khi U+0085 có `isWhitespace == false`. Bảo đảm không lẫn quy tắc Java với Unicode White_Space hay phân tách dòng của thư viện khác.
-7. **Code point bổ sung và dữ liệu Unicode bất thường:** dùng U+1F600 để buộc logic duyệt code point đúng; bổ sung trường hợp surrogate không ghép cặp nếu dữ liệu đầu vào có thể chứa nó.
-8. **`null` so với chuỗi rỗng:** `null` không phải đối tượng `String`; gọi `null.isBlank()` gây `NullPointerException`. Xử lý chính sách `null` riêng và viết test cho nó.
+1. **Empty and non-empty values:** `""`, `"A"`, `"A B"`, `"A\u2003B"`. Check `isBlank` and verify that `strip` does not lose internal whitespace.
+2. **ASCII and line endings:** SPACE, TAB, LF, CR, combinations like `" \t\n"`, both at the edges and between words. If the system handles CRLF, test strings with `"\r\n"` (two code points).
+3. **Unicode whitespace recognized by Java:** e.g., U+1680, U+2003, U+2028, U+2029, U+3000. Do not rely on visual width.
+4. **Non-breaking spaces excluded by Java from `isWhitespace`:** U+00A0, U+2007, U+202F. Test each standalone, at the start/end, mixed with EM SPACE, and between letters.
+5. **Invisible characters that are not Java whitespace:** U+200B, U+FEFF, if present in sources; expect them **not** to disappear when calling `strip()`.
+6. **Controls that differ across definitions:** U+001C has `isWhitespace == true`, while U+0085 has `isWhitespace == false`. Make sure Java's rules are not confused with Unicode White_Space or another library's line-splitting rules.
+7. **Supplementary code points and unusual Unicode data:** use U+1F600 to force proper code point traversal logic; add unpaired surrogate cases if input data can contain them.
+8. **`null` versus empty string:** `null` is not a `String` object; calling `null.isBlank()` causes `NullPointerException`. Handle the `null` policy separately and write tests for it.
 
-Đối với một API nhận tên người dùng, mã đơn hàng, văn bản tiếng Việt hoặc dữ liệu sao chép từ HTML/CSV, hãy viết rõ yêu cầu: “trống” nghĩa là *Java whitespace* hay bao gồm cả NBSP? Chọn định nghĩa trước, rồi chốt dữ liệu kiểm thử theo định nghĩa đó. Không thể kết luận mọi ký tự không nhìn thấy đều vô nghĩa: NBSP có chức năng chống ngắt dòng, còn một số ký tự vô hình có ý nghĩa trong hệ chữ viết/emoji.
+For an API receiving usernames, order codes, Vietnamese text, or data copied from HTML/CSV, state the requirement explicitly: does "blank" mean *Java whitespace* or does it also include NBSP? Choose the definition first, then lock in the test data according to that definition. You cannot conclude every invisible character is meaningless: NBSP prevents line breaks, and some invisible characters carry meaning in writing systems or emoji.
 
-### Ví dụ chính sách riêng: xem NBSP cũng là khoảng trắng
+### Custom policy example: treating NBSP as whitespace too
 
-Nếu yêu cầu sản phẩm quy định các Unicode *space separators* (kể cả NBSP) là khoảng trắng đối với kiểm tra ô nhập rỗng, có thể tạo một predicate **được đặt tên rõ** thay vì gán cho nó ý nghĩa mặc định của Java:
+If product requirements specify Unicode *space separators* (including NBSP) as whitespace for empty-input checks, you can create a **clearly named** predicate rather than assigning it Java's default meaning:
 
 **`PolicyBlankDemo.java`**
 
@@ -301,47 +301,47 @@ false
 false
 ```
 
-Đây là **quy ước nghiệp vụ tự định nghĩa**, không phải cách `String.isBlank()` mặc định hoạt động. Nó chỉ nhận hợp của hai bộ ký tự nói trên; **không** đồng nghĩa “tất cả ký tự vô hình” hay toàn bộ thuộc tính Unicode `White_Space`. `null` được quy định là `false` trong ví dụ, còn chuỗi rỗng là `true` nhờ `allMatch` trên stream rỗng. Nếu dữ liệu cần biến đổi cả hai đầu chuỗi theo quy ước này, phải viết hàm strip tương ứng thay vì vẫn gọi `String.strip()` (vốn chỉ dùng Java whitespace).
+This is a **custom business convention**, not how `String.isBlank()` works by default. It accepts only the union of the two character sets above; it does **not** mean "all invisible characters" or the entire Unicode `White_Space` property. `null` is defined as `false` in the example, while an empty string is `true` thanks to `allMatch` on an empty stream. If data needs to be transformed at both ends under this convention, write a matching strip function rather than still calling `String.strip()` (which only uses Java whitespace).
 
-## 7. Cẩn thận với regular expression
+## 7. Be careful with regular expressions
 
-Các biểu thức thường trông giống nhau nhưng không có cùng tiêu chí:
+Expressions that look similar often do not share the same criteria:
 
-| Biểu thức Java regex | Cách diễn giải |
+| Java regex expression | Interpretation |
 | --- | --- |
-| `"\\s"` | Mặc định: lớp whitespace của regex (chủ yếu ASCII SPACE và các điều khiển TAB/LF/CR/vertical tab/form feed) |
-| `"(?U)\\s"` | Bật `UNICODE_CHARACTER_CLASS`: dựa trên Unicode `White_Space`, có thể nhận NBSP mà `Character.isWhitespace` không nhận |
-| `"\\p{javaWhitespace}"` | Phân loại theo chính `Character.isWhitespace` trong regex |
+| `"\\s"` | Default: regex whitespace class (primarily ASCII SPACE and TAB/LF/CR/vertical tab/form feed controls) |
+| `"(?U)\\s"` | Enables `UNICODE_CHARACTER_CLASS`: based on Unicode `White_Space`, may match NBSP which `Character.isWhitespace` does not |
+| `"\\p{javaWhitespace}"` | Classifies by `Character.isWhitespace` itself in regex |
 
-Trong Java source, `"\\s"` có **hai dấu backslash ở dạng source** vì một dấu phải được escape để regex nhận `\s`. Đừng tự cho rằng `replaceAll("\\s+", " ")` tương đương `strip()`: regex có thể dùng định nghĩa whitespace khác và thường thay cả ở giữa chuỗi.
+In Java source, `"\\s"` has **two backslashes in source form** because one backslash must be escaped so the regex engine receives `\s`. Do not assume `replaceAll("\\s+", " ")` is equivalent to `strip()`: regex may use a different whitespace definition and generally replaces whitespace in the middle of the string as well.
 
-Khi mục tiêu là kiểm tra ô nhập toàn whitespace theo **định nghĩa Java**, `String.isBlank()` thường rõ nhất; khi chỉ cần loại whitespace ở hai đầu, `String.strip()` thường rõ nhất. Dùng regex khi thật sự cần một pattern phức tạp, và kiểm thử các trường hợp NBSP, U+2003, U+0085 để khóa semantics.
+When the goal is to check an input field for all-whitespace under **Java's definition**, `String.isBlank()` is usually clearest; when only stripping leading/trailing whitespace, `String.strip()` is usually clearest. Use regex when a complex pattern is genuinely needed, and test cases like NBSP, U+2003, and U+0085 to lock down semantics.
 
-## 8. Kiểm thử, quan sát và lỗi phổ biến
+## 8. Testing, observability, and common mistakes
 
-- **Test dữ liệu theo code point, không theo ảnh chụp hoặc mắt nhìn.** Trong nhật ký gỡ lỗi, in mã số như `U+00A0` và độ dài/chuỗi escape thay vì chỉ in một ô trống có thể bị hiểu nhầm.
-- **Không nhầm Java whitespace với toàn bộ Unicode White_Space.** Nhất là U+00A0, U+2007, U+202F, U+0085; đó là các test phân biệt rất có giá trị.
-- **Không dùng `trim()` như một bằng chứng rằng hệ thống đã làm sạch whitespace Unicode.** Hãy nêu API và định nghĩa được yêu cầu, so sánh `strip` trong test nếu đang xử lý Unicode.
-- **Không xóa toàn bộ ký tự vô hình theo cảm tính.** U+200B, U+FEFF và các code points liên quan cần chính sách riêng tùy nguồn dữ liệu; việc thay đổi tùy tiện có thể làm mất ý nghĩa hoặc phá hủy văn bản.
-- **Không dùng `charAt(i)` để suy ra một `char` luôn là một Unicode character.** Với supplementary code points, ưu tiên `codePoints()` hoặc `codePointAt()` cùng `charCount()`.
-- **Không dùng `assert` mà không bật `-ea` rồi nghĩ đã chạy test.** Với bản demo độc lập ở trên, mỗi case sai sẽ ném `AssertionError`; trong dự án thật dùng test runner (JUnit) đang được dự án hỗ trợ.
-- **Đừng giả định `strip()` xóa whitespace ở giữa hoặc `isBlank()` chấp nhận `null`.** Cả hai ý định đó phải được mã hóa thành yêu cầu khác.
-- **Pin JDK và test lại khi nâng cấp phiên bản/nguồn Unicode.** Bộ thuộc tính ký tự Unicode được thư viện Java hỗ trợ có thể tiến hóa cùng phiên bản JDK; các hành vi có ảnh hưởng đến dữ liệu phải được khóa bằng regression tests thay vì dựa vào render của một font.
+- **Test data by code point, not by screenshot or visual inspection.** In debug logs, print codes like `U+00A0` and lengths/escaped strings rather than just printing a blank box that can be misread.
+- **Do not confuse Java whitespace with all of Unicode White_Space.** Especially U+00A0, U+2007, U+202F, and U+0085; these are very valuable distinguishing tests.
+- **Do not use `trim()` as proof that the system cleans Unicode whitespace.** State the required API and definition, and compare against `strip` in tests when handling Unicode.
+- **Do not delete all invisible characters on impulse.** U+200B, U+FEFF, and related code points need explicit policies depending on the data source; arbitrary changes can lose meaning or corrupt text.
+- **Do not use `charAt(i)` to assume one `char` is always one Unicode character.** For supplementary code points, prefer `codePoints()` or `codePointAt()` with `charCount()`.
+- **Do not use `assert` without enabling `-ea` and think tests ran.** In the standalone demo above, every failing case throws `AssertionError`; in real projects, use the test runner (JUnit) supported by the project.
+- **Do not assume `strip()` removes internal whitespace or `isBlank()` accepts `null`.** Both intents must be encoded as separate requirements.
+- **Pin the JDK and re-test when upgrading Unicode versions/sources.** The Unicode character properties supported by Java libraries can evolve across JDK releases; behaviors affecting data must be locked down with regression tests rather than relying on how a font renders them.
 
-## 9. Tự kiểm tra hiểu bài
+## 9. Check your understanding
 
-**Câu 1.** Tại sao `"\u00A0".isBlank()` trả về `false` dù NBSP nhìn giống SPACE?
+**Question 1.** Why does `"\u00A0".isBlank()` return `false` even though NBSP looks like SPACE?
 
-**Câu 2.** `"\u2003A\u2003".strip()` và `"\u2003A\u2003".trim()` có bằng nhau không?
+**Question 2.** Are `"\u2003A\u2003".strip()` and `"\u2003A\u2003".trim()` equal?
 
-**Câu 3.** Khi muốn xét chuỗi chỉ gồm code points thuộc Java whitespace, `text.codePoints().allMatch(Character::isWhitespace)` có xử lý chuỗi rỗng như `text.isBlank()` không?
+**Question 3.** When checking whether a string consists solely of Java whitespace code points, does `text.codePoints().allMatch(Character::isWhitespace)` handle an empty string the same way as `text.isBlank()`?
 
-**Câu 4.** Nếu yêu cầu nghiệp vụ nhận NBSP là khoảng trắng, có nên nói `Character.isWhitespace(0x00A0) == true` để đơn giản hóa logic không?
+**Question 4.** If a business requirement treats NBSP as whitespace, should we say `Character.isWhitespace(0x00A0) == true` to simplify the logic?
 
-**Đáp án:** 1. Vì NBSP là một trong ba ngoại lệ non-breaking space của `isWhitespace`, nên `isBlank` không coi nó là Java whitespace. 2. Không: `strip` loại U+2003 ở hai đầu, còn `trim` không loại được U+2003. 3. Có, với chuỗi không null: `allMatch` trên stream rỗng trả `true`. 4. Không: giữ nguyên hợp đồng API, tạo predicate riêng và test rõ chính sách.
+**Answers:** 1. Because NBSP is one of `isWhitespace`'s three non-breaking space exceptions, so `isBlank` does not treat it as Java whitespace. 2. No: `strip` removes U+2003 at both ends, whereas `trim` does not. 3. Yes, for a non-null string: `allMatch` on an empty stream returns `true`. 4. No: preserve the API contract, write a dedicated predicate, and test the policy explicitly.
 
-## Nguồn tham khảo chính thức
+## Official reference sources
 
-- [Java 11 — Character.isWhitespace(int) và Character.isSpaceChar(int)](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Character.html).
+- [Java 11 — Character.isWhitespace(int) and Character.isSpaceChar(int)](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Character.html).
 - [Java 11 — String: isBlank, strip, stripLeading, stripTrailing, trim](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/String.html).
-- [Java 11 — Pattern: các lớp `\s`, `\p{javaWhitespace}` và UNICODE_CHARACTER_CLASS](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/regex/Pattern.html).
+- [Java 11 — Pattern: `\s`, `\p{javaWhitespace}`, and UNICODE_CHARACTER_CLASS classes](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/regex/Pattern.html).

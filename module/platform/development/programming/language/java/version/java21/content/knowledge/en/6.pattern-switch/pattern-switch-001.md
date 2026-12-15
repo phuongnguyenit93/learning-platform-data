@@ -1,10 +1,10 @@
-# Pattern Matching cho switch đã hoàn thiện trong Java 21
+# Pattern Matching for switch Finalized in Java 21
 
-## 1. Pattern Matching for switch là gì?
+## 1. What is Pattern Matching for switch?
 
-Trong Java 21, `switch` có thể kiểm tra kiểu của giá trị bằng **type pattern**, lấy biến có kiểu tương ứng và thực thi nhánh phù hợp. Tính năng Pattern Matching for switch đã trở thành tính năng chính thức trong Java 21 theo JEP 441. Khi biên dịch và chạy ở mức Java 21, không cần bật preview feature.
+In Java 21, `switch` can check the type of a value using a **type pattern**, bind a variable of the corresponding type, and execute the matching branch. Pattern Matching for switch became an official (finalized) feature in Java 21 under JEP 441. When compiling and running on Java 21, there is no need to enable preview features.
 
-Khi selector có kiểu tổng quát như `Object`, pattern switch gom việc kiểm tra kiểu và xử lý vào một cấu trúc duy nhất:
+When a selector has a general type such as `Object`, pattern switch combines type checking and handling into a single construct:
 
 ```java
 static String describe(Object value) {
@@ -17,13 +17,13 @@ static String describe(Object value) {
 }
 ```
 
-Ở mỗi nhánh, Java kiểm tra giá trị selector có khớp pattern hay không. Nếu khớp, pattern variable như `text` hoặc `number` được tạo với kiểu đã khai báo và chỉ có thể dùng trong phạm vi nhánh tương ứng.
+At each branch, Java checks whether the selector value matches the pattern. If it matches, a pattern variable such as `text` or `number` is created with the declared type and can only be used within the scope of that corresponding branch.
 
-Pattern switch có thể dùng trong cả `switch` expression và `switch` statement. Switch expression tạo ra một giá trị; switch statement thực hiện các hành động. Cả hai đều hỗ trợ pattern labels, guarded patterns và cách xử lý `null` được trình bày trong bài này.
+Pattern switch can be used in both `switch` expressions and `switch` statements. A switch expression produces a value; a switch statement performs actions. Both support pattern labels, guarded patterns, and the `null` handling described in this lesson.
 
-## 2. Type pattern trong case label
+## 2. Type patterns in case labels
 
-Type pattern có dạng `Type variableName`. Trong một case label, Java kiểm tra giá trị có khác `null` và có thể được chuyển sang kiểu pattern hay không. Khi khớp, biến được khai báo có kiểu đó.
+A type pattern has the form `Type variableName`. In a case label, Java checks whether the value is non-null and can be converted to the pattern type. When matched, the declared variable has that type.
 
 ```java
 static String classify(Object value) {
@@ -36,22 +36,22 @@ static String classify(Object value) {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `String text` chỉ khớp khi selector là một `String` khác `null`.
-- `Integer integer` khớp với `Integer`.
-- `Number number` khớp với các giá trị thuộc `Number` mà chưa được một nhánh đứng trước xử lý, chẳng hạn `Double` hoặc `Long`.
-- `default` xử lý những giá trị khác chưa khớp pattern nào.
+- `String text` matches only when the selector is a non-null `String`.
+- `Integer integer` matches `Integer`.
+- `Number number` matches `Number` values that have not been handled by an earlier branch, such as `Double` or `Long`.
+- `default` handles other values that do not match any pattern.
 
-Type pattern loại bỏ nhu cầu ép kiểu thủ công trong thân nhánh. Bên trong nhánh `case String text`, compiler đã biết `text` là `String`, nên có thể gọi trực tiếp `length()`.
+Type patterns eliminate the need for manual casting inside the branch body. Inside the `case String text` branch, the compiler already knows that `text` is a `String`, so `length()` can be called directly.
 
-### 2.1. Chọn kiểu pattern phù hợp
+### 2.1. Choosing an appropriate pattern type
 
-Kiểu pattern phải tương thích với kiểu selector. Ví dụ, khi selector có kiểu `Object`, các pattern `String`, `Integer` và `Number` đều có thể được kiểm tra. Nếu selector đã có kiểu quá hẹp để không thể là kiểu pattern được khai báo, compiler sẽ báo lỗi không tương thích.
+The pattern type must be compatible with the selector type. For example, when the selector has type `Object`, patterns such as `String`, `Integer`, and `Number` can all be checked. If the selector already has a type too narrow to possibly be the declared pattern type, the compiler reports an incompatibility error.
 
-Pattern switch trong Java 21 chủ yếu áp dụng cho selector có kiểu tham chiếu. Java 21 chưa có primitive type patterns như `case int number`; không suy rộng tính năng này sang việc kiểm tra trực tiếp giá trị primitive. Các kiểu primitive vẫn có thể được xử lý bằng các case constant phù hợp với cú pháp switch của Java.
+Pattern switch in Java 21 primarily applies to selectors of reference types. Java 21 does not yet have primitive type patterns such as `case int number`; do not extrapolate this feature to checking primitive values directly. Primitive types can still be handled using constant cases consistent with Java's switch syntax.
 
-Với generic, chỉ dùng kiểu pattern có thể kiểm tra an toàn tại runtime. Ví dụ `List<?>` là kiểu phù hợp để kiểm tra, còn `List<String>` không thể được kiểm tra trực tiếp theo cách thông thường vì type argument `String` đã bị xóa ở runtime và kiểu đó không reifiable:
+For generics, use only pattern types that can be checked safely at runtime. For example, `List<?>` is suitable for checking, whereas `List<String>` cannot be checked directly in the usual way because the type argument `String` is erased at runtime and that type is not reifiable:
 
 ```java
 static String describeCollection(Object value) {
@@ -62,9 +62,9 @@ static String describeCollection(Object value) {
 }
 ```
 
-## 3. Guarded pattern với `when`
+## 3. Guarded patterns with `when`
 
-Đôi khi chỉ kiểm tra kiểu là chưa đủ. Ta cần kiểm tra thêm một điều kiện trên giá trị đã khớp pattern, ví dụ chuỗi rỗng, số dương hoặc một trạng thái cụ thể. Java 21 dùng từ khóa `when` để thêm **guard** vào pattern label.
+Sometimes checking the type alone is not enough. We need to check an additional condition on the value that matched the pattern, such as an empty string, a positive number, or a specific state. Java 21 uses the `when` keyword to add a **guard** to a pattern label.
 
 ```java
 static String describeText(String value) {
@@ -77,41 +77,41 @@ static String describeText(String value) {
 }
 ```
 
-Một guarded pattern gồm pattern và điều kiện guard:
+A guarded pattern consists of a pattern and a guard condition:
 
 ```java
 case String text when text.isBlank() -> "Blank text";
 ```
 
-Trình tự xử lý là:
+The processing order is:
 
-1. Kiểm tra selector có khớp `String text` hay không.
-2. Nếu pattern khớp, đánh giá biểu thức guard `text.isBlank()`.
-3. Nếu guard trả về `true`, chọn nhánh đó.
-4. Nếu guard trả về `false`, tiếp tục xét các case label tiếp theo.
+1. Check whether the selector matches `String text`.
+2. If the pattern matches, evaluate the guard expression `text.isBlank()`.
+3. If the guard returns `true`, select that branch.
+4. If the guard returns `false`, continue evaluating subsequent case labels.
 
-Pattern variable được khai báo trong pattern có thể được sử dụng trong guard. Guard phải có kiểu kết quả `boolean`; nên giữ guard ngắn, dễ đọc và tránh side effect để việc chọn nhánh có thể dự đoán được.
+A pattern variable declared in the pattern can be used in the guard. The guard must have result type `boolean`; keep guards short, readable, and free of side effects so that branch selection remains predictable.
 
-Trong Java 21, viết điều kiện bổ sung bằng `when` ngay sau pattern. Biến được khai báo trong pattern có thể được dùng trực tiếp trong biểu thức guard.
+In Java 21, write additional conditions using `when` immediately after the pattern. Variables declared in the pattern can be used directly in the guard expression.
 
-## 4. Thứ tự case và quy tắc dominance
+## 4. Case ordering and dominance rules
 
-Thứ tự case có ý nghĩa vì một pattern tổng quát có thể bao phủ mọi giá trị mà pattern cụ thể phía sau muốn khớp. Java gọi trường hợp đó là **dominated pattern**. Compiler từ chối case bị một case đứng trước bao phủ hoàn toàn vì nhánh phía sau sẽ không thể được chọn.
+Case ordering matters because a general pattern can cover every value that a subsequent specific pattern intends to match. Java refers to this situation as a **dominated pattern**. The compiler rejects a case that is completely covered by a preceding case because the later branch can never be selected.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```java
 static String classify(Number value) {
     return switch (value) {
         case Number number -> "Number";
-        case Integer integer -> "Integer"; // Lỗi: bị case Number bao phủ
+        case Integer integer -> "Integer"; // Error: dominated by case Number
     };
 }
 ```
 
-`Integer` là lớp con của `Number`. Nếu giá trị là `Integer`, case `Number number` đứng trước đã khớp, nên case `Integer integer` không bao giờ được chạy.
+`Integer` is a subclass of `Number`. If the value is an `Integer`, the preceding `Number number` case already matches, so the `Integer integer` case will never execute.
 
-Hãy đặt pattern cụ thể trước pattern tổng quát:
+Place specific patterns before general patterns:
 
 ```java
 static String classify(Number value) {
@@ -122,7 +122,7 @@ static String classify(Number value) {
 }
 ```
 
-Guard cũng ảnh hưởng đến việc xét dominance. Một guarded pattern có điều kiện không hằng `true` không bao phủ mọi giá trị của kiểu pattern, vì vậy có thể đặt một case tổng quát hơn phía sau:
+Guards also affect dominance checking. A guarded pattern whose condition is not a constant `true` does not cover every value of the pattern type, so a more general case can be placed after it:
 
 ```java
 static String describe(Object value) {
@@ -134,11 +134,11 @@ static String describe(Object value) {
 }
 ```
 
-Nếu đảo thứ tự và đặt `case String text` trước guarded pattern, nhánh tổng quát sẽ bao phủ mọi `String`, khiến guarded pattern phía sau bị dominated. Vì vậy, hãy xếp các trường hợp hẹp hoặc có điều kiện trước trường hợp rộng.
+If you reverse the order and place `case String text` before the guarded pattern, the general branch covers every `String`, causing the subsequent guarded pattern to be dominated. Therefore, order narrow or conditional cases before broad ones.
 
-## 5. Xử lý `null` trong pattern switch
+## 5. Handling `null` in pattern switch
 
-Một điểm cần nhớ là **`default` không khớp với `null`**. Khi selector là `null` và switch không có `case null`, Java ném `NullPointerException` trước khi thực hiện nhánh thông thường, kể cả khi có `default`.
+One point to remember is that **`default` does not match `null`**. When the selector is `null` and the switch has no `case null`, Java throws `NullPointerException` before executing normal branches, even when `default` is present.
 
 ```java
 static String describe(Object value) {
@@ -150,7 +150,7 @@ static String describe(Object value) {
 }
 ```
 
-Nếu API cho phép đầu vào `null`, hãy quyết định rõ cách xử lý bằng `case null`, chẳng hạn trả về kết quả mặc định, ghi nhận trạng thái thiếu dữ liệu hoặc ném exception nghiệp vụ phù hợp. Nếu `null` là đầu vào không hợp lệ, có thể chủ động ném exception trong nhánh này:
+If an API allows `null` input, explicitly decide how to handle it using `case null`, such as returning a default result, recording a missing-data state, or throwing an appropriate business exception. If `null` is an invalid input, you can proactively throw an exception in this branch:
 
 ```java
 static int lengthOf(Object value) {
@@ -162,13 +162,13 @@ static int lengthOf(Object value) {
 }
 ```
 
-Record pattern cũng không khớp nếu chính record selector là `null`. Việc component bên trong record có thể là `null` là vấn đề riêng, phụ thuộc vào component pattern tương ứng.
+A record pattern also does not match if the record selector itself is `null`. Whether a component inside the record can be `null` is a separate matter that depends on the corresponding component pattern.
 
-## 6. Exhaustiveness: đảm bảo mọi trường hợp đều được xử lý
+## 6. Exhaustiveness: ensuring every case is handled
 
-Switch expression phải **exhaustive**, nghĩa là compiler phải xác định được mọi giá trị có thể của selector đều được xử lý bởi một case label. Switch statement sử dụng pattern labels cũng là enhanced switch statement và phải exhaustive.
+A switch expression must be **exhaustive**, meaning the compiler must determine that every possible value of the selector is handled by a case label. A switch statement that uses pattern labels is also an enhanced switch statement and must be exhaustive.
 
-Với selector có kiểu mở như `Object`, thường cần `default` để bao phủ các giá trị chưa được liệt kê:
+For a selector with an open type such as `Object`, `default` is usually required to cover unlisted values:
 
 ```java
 static String describe(Object value) {
@@ -180,7 +180,7 @@ static String describe(Object value) {
 }
 ```
 
-Với một kiểu `sealed`, compiler có thể xác định các kiểu con được phép và kiểm tra tính exhaustive mà không cần `default`.
+With a `sealed` type, the compiler can determine the permitted subtypes and verify exhaustiveness without needing `default`.
 
 ```java
 sealed interface Shape permits Circle, Rectangle {}
@@ -196,17 +196,17 @@ static double area(Shape shape) {
 }
 ```
 
-Ở đây, `Shape` chỉ cho phép `Circle` và `Rectangle`; cả hai đều được xử lý nên switch expression exhaustive. Record pattern còn cho phép lấy trực tiếp component của từng kiểu con.
+Here, `Shape` permits only `Circle` and `Rectangle`; both are handled, so the switch expression is exhaustive. Record patterns also allow extracting each subtype's components directly.
 
-Nếu sau này hierarchy được mở rộng bằng một kiểu con mới và mã nguồn được biên dịch lại, compiler có thể chỉ ra switch nào chưa xử lý kiểu mới. Đây là lợi ích lớn của exhaustive switch khi làm việc với sealed hierarchy.
+If the hierarchy is later extended with a new subtype and the source code is recompiled, the compiler can point out which switches do not yet handle the new type. This is a major benefit of exhaustive switches when working with sealed hierarchies.
 
-`default` hữu ích với kiểu mở hoặc khi cần một nhánh dự phòng. Tuy nhiên, nếu đang xử lý sealed hierarchy và muốn compiler phát hiện kiểu con mới, hãy cân nhắc liệt kê từng kiểu con thay vì dùng `default` bao phủ tất cả.
+`default` is useful for open types or when a fallback branch is needed. However, if you are handling a sealed hierarchy and want the compiler to detect new subtypes, consider listing each subtype instead of using a catch-all `default`.
 
-Exhaustiveness không đồng nghĩa với xử lý `null`. Nếu cần hỗ trợ selector `null`, hãy thêm `case null`; nếu không, selector `null` vẫn gây `NullPointerException`.
+Exhaustiveness does not imply `null` handling. If `null` selectors must be supported, add `case null`; otherwise, a `null` selector still causes `NullPointerException`.
 
-## 7. Kết hợp type pattern, guard và record pattern
+## 7. Combining type patterns, guards, and record patterns
 
-Pattern switch có thể kết hợp nhiều loại pattern để diễn đạt quy tắc nghiệp vụ theo cấu trúc dữ liệu. Ví dụ, một hệ thống tính phí có thể nhận nhiều loại yêu cầu:
+Pattern switch can combine multiple kinds of patterns to express business rules based on data structure. For example, a billing system might receive multiple types of requests:
 
 ```java
 sealed interface Payment permits CardPayment, CashPayment {}
@@ -226,13 +226,13 @@ static String validatePayment(Payment payment) {
 }
 ```
 
-Ví dụ sử dụng record pattern để tách component và `when` để kiểm tra điều kiện nghiệp vụ. Các case tổng quát `CardPayment card` và `CashPayment cash` xử lý những đối tượng cùng loại không vượt qua guard ở case trước. Hai kiểu con của sealed interface đều được bao phủ; `case null` xử lý selector null.
+This example uses record patterns to extract components and `when` to check business conditions. The general cases `CardPayment card` and `CashPayment cash` handle objects of the same type that fail the guard in the preceding case. Both subtypes of the sealed interface are covered; `case null` handles a null selector.
 
-Trong code thực tế, kiểu dữ liệu tiền tệ nên dùng biểu diễn số thập phân phù hợp với nghiệp vụ, chẳng hạn `BigDecimal`, và cần quy định rõ đơn vị tiền. Ví dụ trên tập trung minh họa cú pháp pattern switch, không phải mô hình tính toán tiền hoàn chỉnh.
+In production code, monetary data types should use a decimal representation suited to business requirements, such as `BigDecimal`, and currency units should be clearly specified. The example above focuses on demonstrating pattern switch syntax rather than a complete monetary calculation model.
 
-## 8. Pattern switch trong statement và expression
+## 8. Pattern switch in statements and expressions
 
-Switch expression trả về giá trị và có thể được gán, trả về trực tiếp hoặc truyền vào một biểu thức khác:
+A switch expression returns a value and can be assigned, returned directly, or passed into another expression:
 
 ```java
 static String category(Object value) {
@@ -245,7 +245,7 @@ static String category(Object value) {
 }
 ```
 
-Switch statement phù hợp khi mỗi nhánh thực hiện một hành động:
+A switch statement is suitable when each branch performs an action:
 
 ```java
 static void logValue(Object value) {
@@ -258,24 +258,24 @@ static void logValue(Object value) {
 }
 ```
 
-Với arrow rule (`->`), mỗi nhánh có phạm vi rõ ràng và không tự động rơi xuống nhánh kế tiếp. Đây là cách viết dễ đọc cho pattern switch và tránh lỗi fall-through thường gặp trong switch dùng statement group kiểu dấu hai chấm.
+With arrow rules (`->`), each branch has a clear scope and does not automatically fall through to the next branch. This is a readable way to write pattern switches and avoids the fall-through bugs common in switches that use colon-style statement groups.
 
-## 9. Những lưu ý khi đưa pattern switch vào ứng dụng
+## 9. Considerations when adopting pattern switch in applications
 
-- **Giữ guard đơn giản**: guard nên là điều kiện kiểm tra nhanh, dễ đọc và không làm thay đổi trạng thái hệ thống.
-- **Sắp xếp pattern cụ thể trước pattern tổng quát**: tránh case bị dominance và giúp người đọc thấy rõ thứ tự ưu tiên.
-- **Quyết định chính sách `null`**: `default` không xử lý `null`; hãy dùng `case null` khi cần hành vi rõ ràng.
-- **Tận dụng sealed hierarchy**: liệt kê các kiểu con để compiler kiểm tra exhaustiveness và hỗ trợ thay đổi mô hình dữ liệu an toàn hơn.
-- **Không lạm dụng `default`**: với hierarchy đóng, default có thể che mất việc một kiểu con mới chưa được xử lý.
-- **Chọn pattern có thể kiểm tra tại runtime**: với generic, ưu tiên kiểu reifiable như `List<?>`; không giả định JVM có thể kiểm tra type argument đã bị xóa.
-- **Không nhầm pattern switch với primitive patterns**: Java 21 hỗ trợ pattern matching trên kiểu tham chiếu; primitive type patterns nằm ngoài phạm vi ngôn ngữ Java 21.
-- **Dùng đúng mức ngôn ngữ**: cấu hình compiler và runtime ở Java 21 để sử dụng tính năng đã finalized mà không bật preview.
+- **Keep guards simple**: guards should be fast, readable checks that do not mutate system state.
+- **Order specific patterns before general patterns**: avoid dominated cases and make priority order clear to readers.
+- **Decide on a `null` policy**: `default` does not handle `null`; use `case null` when explicit behavior is required.
+- **Leverage sealed hierarchies**: list subtypes so the compiler checks exhaustiveness and supports safer data model changes.
+- **Do not overuse `default`**: with a closed hierarchy, `default` can hide the fact that a new subtype is not yet handled.
+- **Choose patterns checkable at runtime**: with generics, prefer reifiable types like `List<?>`; do not assume the JVM can check erased type arguments.
+- **Do not confuse pattern switch with primitive patterns**: Java 21 supports pattern matching on reference types; primitive type patterns are outside the scope of the Java 21 language.
+- **Use the proper language level**: configure the compiler and runtime to Java 21 to use the finalized feature without enabling preview.
 
-## 10. Tài liệu tham khảo chính thức
+## 10. Official references
 
-- [Java SE 21 — Pattern Matching for switch](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): cách dùng pattern switch, guard, `null` và ví dụ.
-- [Java Language Specification, Java SE 21 — The switch Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): quy tắc switch statement, pattern labels, dominance và exhaustiveness.
-- [Java Language Specification, Java SE 21 — The switch Expression](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28): quy tắc switch expression.
-- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): phạm vi và trạng thái chính thức của tính năng trong Java 21.
+- [Java SE 21 — Pattern Matching for switch](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-switch.html): how to use pattern switch, guards, `null`, and examples.
+- [Java Language Specification, Java SE 21 — The switch Statement](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html#jls-14.11): rules for switch statements, pattern labels, dominance, and exhaustiveness.
+- [Java Language Specification, Java SE 21 — The switch Expression](https://docs.oracle.com/javase/specs/jls/se21/html/jls-15.html#jls-15.28): rules for switch expressions.
+- [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): scope and official status of the feature in Java 21.
 
-Pattern Matching for switch giúp biểu diễn việc phân nhánh theo kiểu và cấu trúc dữ liệu rõ ràng hơn. Khi sử dụng, hãy chú ý bốn điểm: kiểu pattern phải tương thích với selector, guard phải diễn đạt điều kiện bổ sung, case không được bị dominated và switch phải exhaustive. Đồng thời, xử lý `null` như một trường hợp riêng để hành vi của chương trình luôn rõ ràng.
+Pattern Matching for switch helps express branching by type and data structure more clearly. When using it, keep four points in mind: the pattern type must be compatible with the selector, guards must express additional conditions, cases must not be dominated, and the switch must be exhaustive. At the same time, handle `null` as a distinct case so program behavior remains clear.

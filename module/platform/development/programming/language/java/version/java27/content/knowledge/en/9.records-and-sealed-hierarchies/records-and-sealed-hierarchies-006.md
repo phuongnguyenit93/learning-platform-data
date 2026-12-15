@@ -1,27 +1,27 @@
-# Mô hình hóa dữ liệu và kết quả nghiệp vụ bằng record với sealed
+# Modeling Data and Business Outcomes with Records and Sealed Types
 
-Khi thiết kế một API nghiệp vụ, chúng ta thường phải biểu diễn hai loại thông tin: **dữ liệu của một giá trị** (mã đơn hàng, số tiền, người nhận) và **những khả năng kết quả khác nhau** (thành công, bị từ chối, đang chờ phê duyệt). Trong Java 27, `record` và `sealed` kết hợp tự nhiên để giải quyết hai nhu cầu này.
+When designing a business API, we often need to represent two kinds of information: **the data of a value** (order ID, amount, recipient) and **the different possible outcomes** (succeeded, rejected, awaiting approval). In Java 27, `record` and `sealed` combine naturally to address these two needs.
 
-- `record` mô tả một cấu trúc dữ liệu có các thành phần rõ ràng, đi kèm constructor, accessor và ngữ nghĩa so sánh theo giá trị.
-- `sealed interface` hoặc `sealed class` giới hạn các kiểu được phép trực tiếp triển khai hoặc kế thừa, phù hợp để định nghĩa tập kết quả nghiệp vụ.
-- `switch` với type pattern hoặc record pattern cho phép xử lý từng trường hợp và kiểm tra **tính bao phủ đầy đủ** (*exhaustiveness*) khi biên dịch.
+- `record` describes a data structure with explicit components, accompanied by constructors, accessors, and value-based comparison semantics.
+- `sealed interface` or `sealed class` restricts the types permitted to directly implement or extend it, making it well suited for defining a set of business outcomes.
+- `switch` with type patterns or record patterns lets you handle each case and check **exhaustiveness** at compile time.
 
-Những tính năng này đã chính thức hóa từ Java 16 (`record`), Java 17 (`sealed`) và Java 21 (record patterns cùng pattern matching cho `switch`). Ví dụ trong bài dùng cú pháp ổn định được hỗ trợ trong Java 27, không phụ thuộc vào tính năng preview.
+These features have been finalized since Java 16 (`record`), Java 17 (`sealed`), and Java 21 (record patterns and pattern matching for `switch`). Examples in this lesson use stable syntax supported in Java 27, without relying on preview features.
 
-## 1. Bài toán: một kết quả có nhiều trạng thái
+## 1. The problem: one outcome with multiple states
 
-Giả sử hệ thống chuyển tiền phải trả về một trong ba kết quả:
+Suppose a money transfer system must return one of three outcomes:
 
-| Trạng thái | Dữ liệu cần trả về | Ý nghĩa nghiệp vụ |
+| State | Data to return | Business meaning |
 |---|---|---|
-| Thành công | Mã giao dịch, số tiền đã chuyển | Giao dịch hoàn tất |
-| Từ chối | Mã lý do, thông báo | Không được phép thực hiện giao dịch |
-| Chờ duyệt | Mã hồ sơ chờ duyệt | Giao dịch cần một bước kiểm tra tiếp theo |
+| Succeeded | Transaction ID, transferred amount | Transaction completed |
+| Rejected | Reason code, message | Transaction is not permitted to execute |
+| RequiresReview | Approval ticket ID | Transaction requires a follow-up review step |
 
-Nếu gộp mọi trường hợp vào một lớp có nhiều trường tùy chọn, chương trình dễ tạo ra trạng thái thiếu nhất quán:
+Packing all cases into a single class with many optional fields makes it easy for the program to produce inconsistent states:
 
 ```java
-// Minh họa thiết kế khó kiểm soát, không phải cách khuyến nghị.
+// Illustrates a hard-to-control design, not the recommended approach.
 record TransferResponse(
     boolean success,
     String transactionId,
@@ -30,9 +30,9 @@ record TransferResponse(
 ) {}
 ```
 
-Không có gì trong kiểu trên ngăn một giá trị `success = true` nhưng `transactionId = null` hoặc đồng thời chứa cả `transactionId` và `rejectionCode`. Mọi nơi sử dụng phải tự nhớ tổ hợp trường nào hợp lệ.
+Nothing in that type prevents a value with `success = true` yet `transactionId = null`, or holding both `transactionId` and `rejectionCode` at the same time. Every call site has to remember on its own which combinations of fields are valid.
 
-Một mô hình tốt hơn phân biệt rõ: **mỗi trạng thái là một kiểu dữ liệu riêng**, còn toàn bộ kết quả có một kiểu chung được giới hạn bằng `sealed`.
+A better model distinguishes clearly: **each state is its own data type**, while the overall outcome shares a common type restricted via `sealed`.
 
 ```mermaid
 classDiagram
@@ -58,11 +58,11 @@ classDiagram
     TransferResult <|.. RequiresReview
 ```
 
-Về mặt mô hình dữ liệu, một record chứa nhiều thành phần mô tả **một giá trị**; sealed hierarchy diễn tả **một trong nhiều biến thể**. Cách kết hợp này thường được gọi là kiểu dữ liệu tích và tổng (*product and sum types*), dù Java không yêu cầu dùng các thuật ngữ đó khi lập trình.
+In terms of data modeling, a record containing multiple components describes **a single value**; a sealed hierarchy expresses **one of several variants**. This combination is often referred to as product and sum types, even though Java does not require using those terms when programming.
 
-## 2. Record dùng để mô hình hóa giá trị nghiệp vụ
+## 2. Using records to model business values
 
-Một record khai báo các *record components* trong phần header:
+A record declares *record components* in its header:
 
 ```java
 import java.math.BigDecimal;
@@ -74,14 +74,14 @@ record TransferRequest(
 ) {}
 ```
 
-Với khai báo đó, trình biên dịch cung cấp những thành phần chính sau:
+From that declaration, the compiler provides the following main members:
 
-- Các trường tương ứng với component, có phạm vi `private final`.
-- Các accessor cùng tên component: `sourceAccount()`, `destinationAccount()`, `amount()`.
-- Canonical constructor nhận các tham số theo đúng thứ tự và kiểu trong header.
-- `equals()`, `hashCode()` và `toString()` theo quy tắc dành cho record.
+- Fields corresponding to each component, with `private final` visibility.
+- Accessors with the same names as the components: `sourceAccount()`, `destinationAccount()`, `amount()`.
+- A canonical constructor accepting parameters in the exact order and types of the header.
+- `equals()`, `hashCode()`, and `toString()` according to record rules.
 
-Ví dụ:
+Example:
 
 ```java
 var first = new TransferRequest(
@@ -96,11 +96,11 @@ System.out.println(first.amount());         // 250.00
 System.out.println(first.equals(second));  // true
 ```
 
-Record so sánh dựa trên giá trị các component thay vì dựa trên danh tính của đối tượng. Cần chú ý quy tắc `equals()` của từng component: chẳng hạn `BigDecimal("250.0")` và `BigDecimal("250.00")` không bằng nhau theo `equals()` do khác scale, dù `compareTo()` xem chúng có cùng giá trị số học.
+Records compare based on component values rather than object identity. Pay attention to each component's `equals()` rules: for example, `BigDecimal("250.0")` and `BigDecimal("250.00")` are not equal under `equals()` because their scales differ, even though `compareTo()` considers them numerically equal.
 
-### Kiểm soát invariant bằng compact canonical constructor
+### Enforcing invariants with a compact canonical constructor
 
-Record không bắt buộc phải chấp nhận mọi giá trị được truyền vào. Bạn có thể khai báo **compact canonical constructor** để xác thực invariant và chuẩn hóa dữ liệu trước khi các component được gán vào trường:
+A record does not have to accept every value passed to it. You can declare a **compact canonical constructor** to validate invariants and normalize data before components are assigned to fields:
 
 ```java
 import java.math.BigDecimal;
@@ -120,22 +120,22 @@ record TransferRequest(
         destinationAccount = destinationAccount.strip();
 
         if (sourceAccount.isEmpty() || destinationAccount.isEmpty()) {
-            throw new IllegalArgumentException("Mã tài khoản phải có giá trị");
+            throw new IllegalArgumentException("Account ID must have a value");
         }
         if (amount.signum() <= 0) {
-            throw new IllegalArgumentException("Số tiền phải lớn hơn 0");
+            throw new IllegalArgumentException("Amount must be greater than 0");
         }
     }
 }
 ```
 
-Trong compact constructor, các tham số có thể được chuẩn hóa rồi được tự động gán cho các trường component khi constructor kết thúc bình thường. Không gán thủ công `this.sourceAccount = ...` trong compact constructor. Nếu cần điều khiển việc gán trường bằng tay, hãy khai báo canonical constructor dạng thông thường và tuân thủ toàn bộ quy tắc khởi tạo của record.
+In a compact constructor, parameters can be normalized and are automatically assigned to the component fields when the constructor completes normally. Do not manually assign `this.sourceAccount = ...` inside a compact constructor. If you need manual control over field assignment, declare a normal canonical constructor and follow all record initialization rules.
 
-Nên phân biệt **invariant cấu trúc** với **điều kiện nghiệp vụ**. Mã tài khoản trống hoặc số tiền âm có thể bị từ chối ngay khi tạo request. Nhưng tài khoản đang bị khóa, giao dịch cần phê duyệt hoặc vượt hạn mức là những kết quả của quá trình xử lý nghiệp vụ; chúng phù hợp để biểu diễn bằng các biến thể kết quả.
+Distinguish **structural invariants** from **business conditions**. A blank account ID or negative amount can be rejected immediately when creating the request. By contrast, a locked account, a transaction needing approval, or exceeding a limit are outcomes of business processing; they are better represented as outcome variants.
 
-### Record chỉ bất biến nông
+### Records are only shallowly immutable
 
-Các trường component của record là `final`, nhưng điều đó **không tự làm đối tượng được tham chiếu trở nên bất biến**.
+Record component fields are `final`, yet that **does not automatically make referenced objects immutable**.
 
 ```java
 import java.util.ArrayList;
@@ -149,11 +149,11 @@ source.add("T001");
 var batch = new UnsafeBatch(source);
 source.add("T002");
 
-// Nội dung batch.ids() cũng đã thay đổi.
+// The contents of batch.ids() have also changed.
 System.out.println(batch.ids()); // [T001, T002]
 ```
 
-Nếu muốn record nắm giữ một snapshot danh sách không thể sửa đổi, hãy tạo bản sao phòng vệ:
+If you want the record to hold an unmodifiable list snapshot, make a defensive copy:
 
 ```java
 record Batch(List<String> ids) {
@@ -163,11 +163,11 @@ record Batch(List<String> ids) {
 }
 ```
 
-`List.copyOf` tạo danh sách không thể chỉnh sửa qua API của nó và từ chối `null` trong danh sách. Đây vẫn là tính bất biến nông: nếu phần tử là đối tượng mutable, trạng thái của từng phần tử vẫn có thể thay đổi. Với component là mảng hoặc một đối tượng mutable khác, cần bảo vệ cả đầu vào và giá trị trả ra từ accessor nếu yêu cầu bất biến thực sự.
+`List.copyOf` creates a list that cannot be modified via its API and rejects `null` elements inside the list. This is still shallow immutability: if elements are mutable objects, each element's state can still change. For array components or other mutable objects, both inputs and accessor return values must be protected if true immutability is required.
 
-## 3. Sealed giới hạn các biến thể kết quả
+## 3. Sealed restricts outcome variants
 
-Một `sealed interface` chỉ cho phép những kiểu được xác định trước trực tiếp triển khai nó:
+A `sealed interface` permits only predetermined types to directly implement it:
 
 ```java
 sealed interface TransferResult
@@ -183,25 +183,25 @@ record RequiresReview(String ticketId)
         implements TransferResult {}
 ```
 
-Ở đây, `TransferResult` có đúng ba kiểu triển khai trực tiếp được phép. Một class khác không thể tùy ý viết `implements TransferResult` nếu không được liệt kê trong `permits`.
+Here, `TransferResult` has exactly three permitted direct implementations. Another class cannot arbitrarily write `implements TransferResult` unless listed in `permits`.
 
-Các kiểu triển khai trực tiếp của sealed type phải quyết định rõ khả năng mở rộng tiếp theo:
+Direct implementations of a sealed type must explicitly decide their further extensibility:
 
-| Dạng subtype | Ý nghĩa |
+| Subtype form | Meaning |
 |---|---|
-| `final` | Không cho kế thừa tiếp; record đã ngầm định `final` |
-| `sealed` | Tiếp tục giới hạn các subtype trực tiếp bên dưới |
-| `non-sealed` | Mở lại khả năng kế thừa ở nhánh đó |
+| `final` | Disallows further inheritance; records are implicitly `final` |
+| `sealed` | Continues restricting direct subtypes beneath it |
+| `non-sealed` | Reopens inheritance along that branch |
 
-Với các biến thể kết quả đơn giản, record là lựa chọn thuận tiện vì đã ngầm định `final` và có cấu trúc dữ liệu tường minh.
+For simple outcome variants, records are a convenient choice because they are implicitly `final` and have an explicit data structure.
 
-**Ràng buộc vị trí khai báo:** các subtype trực tiếp được permit phải thuộc cùng *named module* với sealed type. Nếu mã thuộc unnamed module (không khai báo module), chúng phải thuộc cùng package. Java có thể suy ra danh sách permitted subtype trong một số trường hợp khi các subtype cùng compilation unit, nhưng ghi rõ `permits` thường giúp người đọc thấy ngay tập biến thể nghiệp vụ.
+**Declaration location constraint:** permitted direct subtypes must belong to the same *named module* as the sealed type. If the code belongs to the unnamed module (no module declaration), they must belong to the same package. Java can infer the permitted subtype list in certain cases when subtypes are in the same compilation unit, though explicitly writing `permits` often helps readers immediately see the set of business variants.
 
-Record không thể `extends` một lớp nghiệp vụ vì record đã kế thừa `java.lang.Record`; tuy nhiên record có thể `implements` một hoặc nhiều interface, bao gồm sealed interface.
+A record cannot `extends` a business class because records already extend `java.lang.Record`; however, a record can `implements` one or more interfaces, including sealed interfaces.
 
-## 4. Ví dụ hoàn chỉnh: kết quả chuyển tiền
+## 4. Complete example: money transfer outcomes
 
-Đặt toàn bộ mã sau vào file `TransferDemo.java`. Các kiểu được khai báo lồng trong một lớp để ví dụ có thể biên dịch và chạy như một chương trình độc lập.
+Place all the following code in a file named `TransferDemo.java`. The types are nested in one class so the example can compile and run as a standalone program.
 
 ```java
 import java.math.BigDecimal;
@@ -223,10 +223,10 @@ public class TransferDemo {
             destinationAccount = destinationAccount.strip();
 
             if (sourceAccount.isEmpty() || destinationAccount.isEmpty()) {
-                throw new IllegalArgumentException("Mã tài khoản không được trống");
+                throw new IllegalArgumentException("Account ID must not be blank");
             }
             if (amount.signum() <= 0) {
-                throw new IllegalArgumentException("Số tiền phải lớn hơn 0");
+                throw new IllegalArgumentException("Amount must be greater than 0");
             }
         }
     }
@@ -264,16 +264,16 @@ public class TransferDemo {
     ) {
         Objects.requireNonNull(request, "request");
 
-        // Các cờ ở đây chỉ giả lập kết quả kiểm tra nghiệp vụ.
+        // These flags merely simulate business validation results.
         if (!sourceAccountActive) {
             return new Rejected(
-                "ACCOUNT_INACTIVE", "Tài khoản nguồn chưa hoạt động"
+                "ACCOUNT_INACTIVE", "Source account is not active"
             );
         }
 
         if (request.sourceAccount().equals(request.destinationAccount())) {
             return new Rejected(
-                "SAME_ACCOUNT", "Không chuyển tiền vào chính tài khoản nguồn"
+                "SAME_ACCOUNT", "Cannot transfer to the same source account"
             );
         }
 
@@ -291,13 +291,13 @@ public class TransferDemo {
 
         return switch (result) {
             case Succeeded(var id, var amount) ->
-                "Thành công " + id + ", số tiền " + amount.toPlainString();
+                "Succeeded " + id + ", amount " + amount.toPlainString();
 
             case Rejected(var code, var message) ->
-                "Từ chối [" + code + "]: " + message;
+                "Rejected [" + code + "]: " + message;
 
             case RequiresReview(var ticketId) ->
-                "Chờ phê duyệt, mã hồ sơ " + ticketId;
+                "Requires review, ticket ID " + ticketId;
         };
     }
 
@@ -313,45 +313,45 @@ public class TransferDemo {
 }
 ```
 
-Có thể chạy bằng JDK 27:
+It can be run with JDK 27:
 
 ```shell
 javac TransferDemo.java
 java TransferDemo
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```text
-Thành công TX-A001, số tiền 250.00
-Từ chối [ACCOUNT_INACTIVE]: Tài khoản nguồn chưa hoạt động
-Chờ phê duyệt, mã hồ sơ RV-A001
+Succeeded TX-A001, amount 250.00
+Rejected [ACCOUNT_INACTIVE]: Source account is not active
+Requires review, ticket ID RV-A001
 ```
 
-Mỗi trường hợp trả về một record mang đúng dữ liệu của trạng thái đó. Mã xử lý không phải đọc các trường không liên quan hoặc kiểm tra một loạt giá trị `null`.
+Each case returns a record carrying the exact data for that state. Handling code does not have to read unrelated fields or check a cascade of `null` values.
 
-Trong sản phẩm thật, trạng thái tài khoản và quyết định phê duyệt phải được lấy từ tầng nghiệp vụ, cơ sở dữ liệu hoặc hệ thống kiểm soát phù hợp. Hai tham số `boolean` ở ví dụ chỉ giúp dễ chủ động tái hiện ba kết quả.
+In a production product, account status and approval decisions must come from the business layer, database, or appropriate control system. The two `boolean` parameters in the example merely make it easy to deterministically demonstrate the three outcomes.
 
-## 5. Pattern matching và switch xử lý mọi trường hợp
+## 5. Pattern matching and switch handling every case
 
-Trong phương thức `describe`, một `switch` expression trả về `String`. Các nhánh:
+In the `describe` method, a `switch` expression returns a `String`. The branches:
 
 ```java
 return switch (result) {
     case Succeeded(var id, var amount) ->
-        "Thành công: " + id + ", " + amount;
+        "Succeeded: " + id + ", " + amount;
 
     case Rejected(var code, var message) ->
-        "Từ chối " + code + ": " + message;
+        "Rejected " + code + ": " + message;
 
     case RequiresReview(var ticketId) ->
-        "Chờ duyệt: " + ticketId;
+        "Requires review: " + ticketId;
 };
 ```
 
-là **record patterns**: vừa kiểm tra biến thể record, vừa tách trực tiếp các component ra biến cục bộ. Ví dụ `Succeeded(var id, var amount)` tương ứng với `String id` và `BigDecimal amount`, suy luận từ header record.
+use **record patterns**: they both check the record variant and destructure its components directly into local variables. For example, `Succeeded(var id, var amount)` corresponds to `String id` and `BigDecimal amount`, inferred from the record header.
 
-Nếu chỉ muốn phân biệt các biến thể mà không cần tách component, dùng type pattern:
+If you only want to distinguish variants without destructuring components, use type patterns:
 
 ```java
 static String stateName(TransferResult result) {
@@ -363,51 +363,51 @@ static String stateName(TransferResult result) {
 }
 ```
 
-### Exhaustiveness bảo vệ việc mở rộng nghiệp vụ
+### Exhaustiveness protects business expansion
 
-Vì `TransferResult` là sealed interface và tất cả subtype trực tiếp là record (ngầm định final), trình biên dịch biết tập biến thể hữu hạn. `switch` trên đây bao phủ đầy đủ ba trường hợp nên **không cần nhánh `default`**.
+Because `TransferResult` is a sealed interface and all direct subtypes are records (implicitly final), the compiler knows the set of variants is finite. The `switch` above covers all three cases, so **no `default` branch is needed**.
 
-Giả sử sau này bổ sung:
+Suppose we later add:
 
 ```java
 record Cancelled(String reason) implements TransferResult {}
 ```
 
-Để khai báo này hợp lệ, bạn cũng phải thêm `Cancelled` vào `permits` của `TransferResult`. Khi biên dịch lại những `switch` expression chưa xử lý `Cancelled`, trình biên dịch có thể báo không bao phủ đầy đủ. Điều đó nhắc người phát triển cập nhật phần render, ánh xạ HTTP, log hoặc các bộ xử lý khác.
+For this declaration to be valid, you must also add `Cancelled` to `TransferResult`'s `permits` list. When recompiling `switch` expressions that do not yet handle `Cancelled`, the compiler reports non-exhaustiveness. That reminds developers to update rendering, HTTP mapping, logging, or other handlers.
 
-Thêm nhánh `default -> ...` có thể làm mất lợi thế cảnh báo khi thêm biến thể mới. Chỉ sử dụng `default` khi có lý do ngữ nghĩa rõ ràng, chẳng hạn cố tình gom các trường hợp còn lại và chấp nhận không phân biệt từng biến thể.
+Adding a `default -> ...` branch can forfeit the warning advantage when adding a new variant. Only use `default` when there is a clear semantic reason, such as intentionally grouping remaining cases without distinguishing individual variants.
 
-Cần phân biệt kiểm tra tại biên dịch với tương thích khi triển khai: mã đã biên dịch từ phiên bản cũ có thể gặp một subtype mới lúc runtime nếu các thành phần được triển khai lệch phiên bản. Khi đó, một `switch` đáng lẽ exhaustive theo phân cấp cũ có thể ném `MatchException`. Vì vậy, khi thay đổi tập `permits` trong API công khai, hãy biên dịch lại và kiểm thử các module hoặc ứng dụng dùng API đó.
+Distinguish compile-time checking from deployment compatibility: code compiled against an older subtype set can encounter a new subtype at runtime if components are deployed out of sync. In that case, a `switch` that was exhaustive under the old hierarchy may throw `MatchException`. Therefore, when changing the `permits` set in a public API, recompile and test modules or applications consuming that API.
 
-### Giá trị null và guard
+### Null values and guards
 
-`switch` với type pattern không tự xem `null` là một trong những subtype được permit. Nếu selector là `null` và không có `case null`, biểu thức `switch` sẽ ném `NullPointerException`.
+A `switch` with type patterns does not automatically treat `null` as one of the permitted subtypes. If the selector is `null` and there is no `case null`, the `switch` expression throws `NullPointerException`.
 
-Ví dụ dùng `Objects.requireNonNull(result, "result")` để bộc lộ hợp đồng API không nhận null. Nếu nghiệp vụ thực sự muốn phân biệt giá trị không tồn tại, hãy biểu diễn trường hợp đó rõ ràng, thay vì phụ thuộc vào null.
+The example uses `Objects.requireNonNull(result, "result")` to expose an API contract that rejects null. If the business domain genuinely wants to distinguish an absent value, model that case explicitly rather than relying on null.
 
-Khi cần thêm điều kiện ở một nhánh, bạn có thể dùng guard `when`:
+When you need an additional condition on a branch, you can use a `when` guard:
 
 ```java
 static String rejectionLabel(TransferResult result) {
     return switch (Objects.requireNonNull(result)) {
         case Rejected(var code, var message)
                 when code.equals("ACCOUNT_INACTIVE") ->
-            "Tài khoản chưa hoạt động";
+            "Account is inactive";
 
         case Rejected(var code, var message) ->
-            "Từ chối: " + message;
+            "Rejected: " + message;
 
-        case Succeeded success -> "Thành công";
-        case RequiresReview review -> "Chờ duyệt";
+        case Succeeded success -> "Succeeded";
+        case RequiresReview review -> "Requires review";
     };
 }
 ```
 
-Nhánh có guard chỉ khớp khi điều kiện `when` đúng. Nhánh `Rejected` không có guard phía dưới xử lý mọi trường hợp từ chối khác, nhờ đó `switch` vẫn exhaustive.
+The guarded branch matches only when the `when` condition is true. The unguarded `Rejected` branch below handles all other rejection cases, keeping the `switch` exhaustive.
 
-## 6. Mô hình hóa kết quả tổng quát bằng generic
+## 6. Modeling generic outcomes with generics
 
-Nếu nhiều tính năng có cùng cặp kết quả *thành công/thất bại*, có thể tạo một kiểu kết quả generic:
+If multiple features share the same *success/failure* outcome pair, you can create a generic outcome type:
 
 ```java
 sealed interface Outcome<T> permits OutcomeOk, OutcomeFailure {}
@@ -418,30 +418,30 @@ record OutcomeFailure<T>(String code, String message)
         implements Outcome<T> {}
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
-Outcome<String> success = new OutcomeOk<>("Đơn hàng đã được tạo");
+Outcome<String> success = new OutcomeOk<>("Order created");
 
 Outcome<String> failure = new OutcomeFailure<>(
-    "OUT_OF_STOCK", "Sản phẩm đã hết hàng"
+    "OUT_OF_STOCK", "Product is out of stock"
 );
 ```
 
-Với kiểu generic, dữ liệu thành công có thể là `String`, một record nghiệp vụ hoặc một collection. Phần lỗi có cấu trúc chung nếu những tính năng đó thật sự chia sẻ cùng hợp đồng.
+With a generic type, success data can be a `String`, a business record, or a collection. The error part shares a common structure if those features truly share the same contract.
 
-Tuy nhiên, đừng cố dùng `Outcome<T>` cho mọi nghiệp vụ bằng cách đưa thêm `Object payload`, `Map<String, Object>` hoặc nhiều trường nullable. Nếu quy trình có các trạng thái riêng như `RequiresReview`, `Expired`, `PartiallyFulfilled`, một sealed hierarchy chuyên biệt thường thể hiện ngữ nghĩa tốt hơn.
+However, do not try to reuse `Outcome<T>` for every business operation by stuffing in `Object payload`, `Map<String, Object>`, or numerous nullable fields. If a workflow has distinct states like `RequiresReview`, `Expired`, or `PartiallyFulfilled`, a dedicated sealed hierarchy usually conveys the semantics better.
 
-Một cách tổ chức thực tế là phân biệt hai tầng:
+A practical way to organize code is separating two layers:
 
-- **Domain result:** thể hiện các trạng thái nghiệp vụ bằng các record cụ thể, sealed theo phạm vi miền.
-- **Transport result:** lớp API chuyển kết quả nghiệp vụ thành HTTP status, JSON body, mã lỗi hoặc thông điệp cho khách hàng.
+- **Domain result:** expresses business states using concrete records, sealed within the domain boundary.
+- **Transport result:** the API layer translates domain outcomes into HTTP statuses, JSON bodies, error codes, or client messages.
 
-Không nên để một record dùng để gửi dữ liệu HTTP vô tình trở thành hợp đồng miền cho mọi lớp trong ứng dụng. Giữ ranh giới ánh xạ rõ ràng giúp các giao diện bên ngoài có thể thay đổi mà không làm sai ý nghĩa nghiệp vụ.
+Do not let a record designed for sending HTTP payloads accidentally become the domain contract across every application layer. Keeping mapping boundaries clear allows external interfaces to evolve without distorting business semantics.
 
-## 7. Thiết kế invariant và dữ liệu lồng nhau
+## 7. Designing invariants and nested data
 
-Một giá trị nghiệp vụ có thể gồm nhiều record lồng nhau:
+A business value can consist of multiple nested records:
 
 ```java
 import java.math.BigDecimal;
@@ -453,7 +453,7 @@ record OrderLine(String sku, int quantity, BigDecimal unitPrice) {
         Objects.requireNonNull(sku, "sku");
         Objects.requireNonNull(unitPrice, "unitPrice");
         if (sku.isBlank() || quantity <= 0 || unitPrice.signum() < 0) {
-            throw new IllegalArgumentException("Dòng đơn hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order line");
         }
     }
 
@@ -467,7 +467,7 @@ record OrderDraft(String orderId, List<OrderLine> lines) {
         Objects.requireNonNull(orderId, "orderId");
         lines = List.copyOf(lines);
         if (orderId.isBlank() || lines.isEmpty()) {
-            throw new IllegalArgumentException("Đơn hàng phải có dữ liệu");
+            throw new IllegalArgumentException("Order must have data");
         }
     }
 
@@ -479,64 +479,64 @@ record OrderDraft(String orderId, List<OrderLine> lines) {
 }
 ```
 
-`OrderDraft` chứa danh sách các `OrderLine` (là record, trong đó các thành phần đều không bị thay đổi sau khởi tạo). Việc copy danh sách giúp tránh sửa danh sách từ bên ngoài, còn phương thức `total()` tính giá trị dẫn xuất thay vì lưu một trường tổng tiền dễ bị lệch với các dòng hàng.
+`OrderDraft` holds a list of `OrderLine` instances (records whose components cannot be mutated after initialization). Copying the list prevents external mutation of the list, while `total()` computes a derived value rather than storing a total-amount field that could fall out of sync with the line items.
 
-Record có thể chứa hành vi có ý nghĩa nghiệp vụ, chẳng hạn `total()` hoặc phương thức tạo giá trị chuẩn hóa. Nó không bắt buộc chỉ là một “túi dữ liệu”. Tuy nhiên, record phù hợp nhất với giá trị có thành phần cố định và ngữ nghĩa theo giá trị. Những thực thể cần danh tính ổn định cùng vòng đời hoặc trạng thái có thể thay đổi thường thích hợp với class hơn.
+A record can contain meaningful business behavior, such as `total()` or factory methods creating normalized values. It does not have to be merely a "data bag". However, records best fit values with fixed components and value-based semantics. Entities needing stable identity alongside a lifecycle or mutable state are generally better suited to classes.
 
-Trong mô hình tiền tệ, `BigDecimal` giúp biểu diễn số thập phân chính xác nhưng vẫn cần quy tắc về tiền tệ, scale, làm tròn và giới hạn giá trị theo miền. Chỉ chọn `BigDecimal` không tự động giải quyết tất cả quy tắc về tiền.
+In monetary models, `BigDecimal` represents decimal numbers accurately yet still requires rules for currency, scale, rounding, and domain value limits. Choosing `BigDecimal` alone does not automatically resolve all monetary rules.
 
-## 8. Phân biệt lỗi lập trình, từ chối nghiệp vụ và lỗi hạ tầng
+## 8. Distinguishing programming errors, business rejections, and infrastructure failures
 
-Một điểm thiết kế quan trọng là không biến mọi ngoại lệ thành `Rejected`.
+An important design principle is not turning every exception into `Rejected`.
 
-| Tình huống | Cách thể hiện thường hợp lý |
+| Situation | Typically appropriate representation |
 |---|---|
-| Input vi phạm invariant căn bản để tạo value object | Xác thực tại biên hoặc ném ngoại lệ phù hợp trong constructor |
-| Tài khoản bị khóa theo quy tắc nghiệp vụ | `Rejected` với mã nghiệp vụ rõ ràng |
-| Giao dịch cần kiểm duyệt | `RequiresReview` |
-| Giao dịch đã hoàn tất | `Succeeded` |
-| Mất kết nối cơ sở dữ liệu, lỗi hệ thống không dự kiến | Ngoại lệ hoặc cơ chế lỗi hạ tầng riêng có chiến lược retry, quan sát và xử lý |
+| Input violates fundamental invariants for creating a value object | Validate at the boundary or throw an appropriate exception in the constructor |
+| Account is locked per business rules | `Rejected` with a clear business code |
+| Transaction needs approval | `RequiresReview` |
+| Transaction completed | `Succeeded` |
+| Database connection loss, unexpected system error | Exception or dedicated infrastructure error mechanism with retry, observability, and handling strategy |
 
-Cùng một lỗi có thể được phân loại khác nhau tùy hợp đồng: ví dụ một mã tài khoản không tồn tại có thể là kết quả nghiệp vụ có thể dự đoán, còn một lỗi truy cập hệ thống tài khoản là lỗi kỹ thuật. Hãy quyết định dựa trên khả năng xử lý của caller và ngữ nghĩa miền.
+The same error can be categorized differently depending on the contract: for instance, a nonexistent account ID might be a predictable business outcome, whereas a failure accessing the account system is a technical error. Decide based on the caller's ability to handle it and domain semantics.
 
-Mã lý do như `ACCOUNT_INACTIVE` nên ổn định và có tài liệu. Thông điệp hiển thị cho người dùng có thể được bản địa hóa ở tầng trình bày. Không đưa dữ liệu nhạy cảm, thông tin nội bộ hoặc stack trace vào thông điệp công khai chỉ vì nó dễ đặt vào component `message`.
+Reason codes such as `ACCOUNT_INACTIVE` should be stable and documented. User-facing messages can be localized at the presentation layer. Do not put sensitive data, internal details, or stack traces into public messages just because it is easy to place them into a `message` component.
 
-## 9. Những sai lầm cần tránh
+## 9. Mistakes to avoid
 
-**1. Nhầm record với đối tượng bất biến sâu.** Trường `final` chỉ cố định tham chiếu. Dùng defensive copying hoặc value object bất biến cho các component mutable.
+**1. Confusing records with deeply immutable objects.** `final` fields only fix references. Use defensive copying or immutable value objects for mutable components.
 
-**2. Nhầm record với entity có danh tính.** `equals()` và `hashCode()` của record dựa trên các component. Nếu hai đối tượng có cùng ID nhưng các thuộc tính khác nhau vẫn phải được xem là cùng một entity theo nghiệp vụ, hãy cân nhắc một kiểu khác hoặc định nghĩa rõ mô hình định danh.
+**2. Confusing records with entities having identity.** A record's `equals()` and `hashCode()` are based on all components. If two objects with the same ID but different attributes must still be considered the same entity in the domain, consider another type or define the identity model explicitly.
 
-**3. Nhồi nhiều trạng thái vào boolean và null.** Kết quả `success + errorCode + pendingTicket` dễ xuất hiện tổ hợp dữ liệu vô nghĩa. Dùng một biến thể record cho từng kết quả có ý nghĩa riêng.
+**3. Packing multiple states into booleans and nulls.** A result with `success + errorCode + pendingTicket` easily yields nonsensical data combinations. Use a dedicated record variant for each meaningful outcome.
 
-**4. Mở nhánh `non-sealed` không chủ ý.** Sealed chỉ giới hạn subtype trực tiếp. Nếu subtype được khai báo `non-sealed`, hệ phân cấp mở rộng tự do dưới nhánh đó. Chọn `final` hoặc record khi cần đóng hoàn toàn các trạng thái.
+**4. Unintentionally opening a `non-sealed` branch.** `sealed` restricts only direct subtypes. If a subtype is declared `non-sealed`, the hierarchy opens freely beneath that branch. Choose `final` or a record when states need to remain completely closed.
 
-**5. Che thiếu nhánh trong switch bằng `default`.** Khi mô hình đóng thay đổi, việc biên dịch lại nên giúp phát hiện consumer còn thiếu xử lý biến thể mới.
+**5. Hiding missing switch branches with `default`.** When a closed model changes, recompilation should help detect consumers missing handling for the new variant.
 
-**6. Giả định mọi công cụ tự tương thích với record.** Khi kết hợp JSON serialization, ORM, reflection hoặc framework, hãy xác minh thư viện đang dùng hỗ trợ constructor, accessor và cách ánh xạ record. Record là cấu trúc ngôn ngữ, không tự bảo đảm ánh xạ của từng framework.
+**6. Assuming every tool works seamlessly with records.** When integrating JSON serialization, ORMs, reflection, or frameworks, verify that the libraries in use support record constructors, accessors, and mapping conventions. Records are a language construct, not an automatic guarantee of framework mapping.
 
-**7. Phụ thuộc vào thứ tự hoặc biểu diễn `toString()` để giao tiếp máy.** `toString()` của record phù hợp cho mô tả kỹ thuật, nhưng hợp đồng trao đổi dữ liệu nên dùng schema/serializer chính thức. Tránh làm rò rỉ token hoặc trường bí mật qua log từ `toString()`.
+**7. Relying on component order or `toString()` output for machine communication.** A record's `toString()` suits technical diagnostics, while data-exchange contracts should use formal schemas or serializers. Avoid leaking tokens or secret fields in logs via `toString()`.
 
-**8. Lạm dụng generic result cho các trạng thái nghiệp vụ khác nhau.** Nếu một `Error<T>` cần hàng loạt code để phân biệt chờ duyệt, từ chối và hết hạn, cân nhắc tạo các biến thể riêng để consumer xử lý rõ ràng.
+**8. Overusing generic results for distinct business states.** If an `Error<T>` needs a slew of codes to distinguish awaiting approval, rejected, and expired, consider creating dedicated variants so consumers handle them clearly.
 
-## 10. Bài tập thực hành
+## 10. Practice exercise
 
-Hãy thiết kế một API đặt chỗ theo yêu cầu:
+Design a booking API meeting these requirements:
 
-1. Request có `customerId`, `eventId` và số vé; số vé phải lớn hơn 0.
-2. Kết quả có ba khả năng: `Confirmed` chứa mã đặt chỗ, `SoldOut` chứa mã sự kiện, `WaitingList` chứa vị trí trong danh sách chờ.
-3. Dùng một sealed interface để giới hạn ba kiểu kết quả và mỗi kết quả là record.
-4. Viết một `switch` expression trả về thông điệp cho từng kết quả; không sử dụng `default`.
-5. Thử bổ sung biến thể `Cancelled`, sửa danh sách `permits` và quan sát tác động tới `switch`.
+1. The request has `customerId`, `eventId`, and ticket count; ticket count must be greater than 0.
+2. The outcome has three possibilities: `Confirmed` containing booking ID, `SoldOut` containing event ID, and `WaitingList` containing position on the waiting list.
+3. Use a sealed interface to restrict the three outcome types, with each outcome being a record.
+4. Write a `switch` expression returning a message for each outcome; do not use `default`.
+5. Try adding a `Cancelled` variant, updating the `permits` list, and observing the impact on the `switch`.
 
-Một lời giải tham khảo:
+A reference solution:
 
 ```java
 record BookingRequest(String customerId, String eventId, int tickets) {
     BookingRequest {
         if (customerId == null || customerId.isBlank()
                 || eventId == null || eventId.isBlank() || tickets <= 0) {
-            throw new IllegalArgumentException("Yêu cầu đặt chỗ không hợp lệ");
+            throw new IllegalArgumentException("Invalid booking request");
         }
     }
 }
@@ -552,51 +552,51 @@ class BookingMessages {
     static String describe(BookingResult result) {
         return switch (java.util.Objects.requireNonNull(result)) {
             case Confirmed(var bookingId) ->
-                "Đã xác nhận: " + bookingId;
+                "Confirmed: " + bookingId;
             case SoldOut(var eventId) ->
-                "Sự kiện " + eventId + " đã hết vé";
+                "Event " + eventId + " is sold out";
             case WaitingList(var position) ->
-                "Vị trí chờ: " + position;
+                "Waiting list position: " + position;
         };
     }
 }
 ```
 
-Trong phiên bản dùng thật, nên thêm invariant cho từng record kết quả (mã đặt chỗ không rỗng, vị trí chờ dương), xây dựng giá trị bằng tầng dịch vụ và có kiểm thử cho từng nhánh.
+In a production version, add invariants to each outcome record (non-blank booking ID, positive waiting list position), construct values in the service layer, and write tests for every branch.
 
-## 11. Câu hỏi kiểm tra kiến thức
+## 11. Knowledge check questions
 
-**Câu 1.** Tại sao record triển khai được sealed interface mà không cần ghi `final`?
+**Question 1.** Why can a record implement a sealed interface without writing `final`?
 
-Vì record vốn đã ngầm định `final`; không class nào có thể kế thừa record đó.
+Because a record is implicitly `final`; no class can extend that record.
 
-**Câu 2.** Nếu thêm một subtype trực tiếp vào sealed interface, cần thay đổi những gì?
+**Question 2.** If a direct subtype is added to a sealed interface, what needs to change?
 
-Cần cho phép subtype mới trong `permits` (hoặc điều chỉnh khai báo để suy ra đúng nếu dùng cách suy luận); sau đó biên dịch lại các consumer và bổ sung nhánh trong những `switch` expression chưa exhaustive.
+You must permit the new subtype in `permits` (or adjust declarations so it is properly inferred if using inference); then recompile consumers and add branches to any `switch` expressions that are no longer exhaustive.
 
-**Câu 3.** `switch` exhaustive trên sealed interface có tự xử lý `null` không?
+**Question 3.** Does an exhaustive `switch` over a sealed interface handle `null` automatically?
 
-Không. Nếu không có `case null`, selector null gây `NullPointerException`. Có thể chủ động yêu cầu non-null trong hợp đồng API.
+No. Without `case null`, a null selector causes `NullPointerException`. You can explicitly require non-null in the API contract.
 
-**Câu 4.** Record chứa `List<MutableItem>` và gọi `List.copyOf` đã bất biến sâu chưa?
+**Question 4.** Is a record holding `List<MutableItem>` with `List.copyOf` deeply immutable?
 
-Chưa. Danh sách không thể thay đổi qua tham chiếu được copy, nhưng trạng thái của từng `MutableItem` vẫn có thể thay đổi.
+No. The list cannot be modified through the copied reference, but the state of each `MutableItem` can still be mutated.
 
-**Câu 5.** Vì sao nên tách `RequiresReview` khỏi `Rejected`?
+**Question 5.** Why should `RequiresReview` be separated from `Rejected`?
 
-Vì “đang chờ” là một trạng thái có thể tiếp tục quy trình; còn “từ chối” thường là kết quả kết thúc với lý do. Tách kiểu giúp caller thực hiện hành động đúng mà không giải mã từ chuỗi code hay boolean.
+Because "pending review" is a state where the workflow can continue, whereas "rejected" is usually a terminal outcome with a reason. Separating the types lets callers take the right action without decoding strings or booleans.
 
-**Câu 6.** Khi nào record không phải lựa chọn thích hợp?
+**Question 6.** When is a record not an appropriate choice?
 
-Khi mô hình cần danh tính độc lập với toàn bộ dữ liệu, mutable state theo vòng đời, kế thừa class tùy ý hoặc tính tương thích đặc thù với framework chưa đáp ứng cấu trúc record.
+When the model needs identity independent of all data, mutable state across a lifecycle, arbitrary class inheritance, or specific compatibility with frameworks that do not yet accommodate record structures.
 
-## Tài liệu tham khảo
+## References
 
-- [Java Language Changes Summary — Java SE 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): các mốc chính thức hóa `record`, `sealed`, record patterns và `switch` pattern matching.
-- [Java SE 27 JLS §8.10 — Record Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10): quy tắc record, canonical constructor, component và các phương thức ngầm định.
-- [Java SE 27 JLS §8.1.1.2 — sealed, non-sealed, and final Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.1.1.2): quy tắc kiểm soát subtype của sealed class.
-- [Java SE 27 JLS §9.1.1.4 — sealed and non-sealed Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.1.1.4): phân cấp sealed interface và điều kiện triển khai.
-- [Java SE 27 JLS §14.11.1 — switch Blocks](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.11.1): tính exhaustive và các pattern label.
-- [Java SE 27 JLS §15.28 — switch Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.28): kiểu kết quả và đánh giá biểu thức switch.
-- [Java SE 27 JLS §14.30 — Patterns](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.30): type patterns và record patterns.
-- [JEP 395 — Records](https://openjdk.org/jeps/395), [JEP 409 — Sealed Classes](https://openjdk.org/jeps/409), [JEP 440 — Record Patterns](https://openjdk.org/jeps/440), [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): tài liệu thiết kế và lịch sử đưa các tính năng vào Java.
+- [Java Language Changes Summary — Java SE 27](https://docs.oracle.com/en/java/javase/27/language/java-language-changes-summary.html): milestones finalizing `record`, `sealed`, record patterns, and `switch` pattern matching.
+- [Java SE 27 JLS §8.10 — Record Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.10): record rules, canonical constructors, components, and implicit methods.
+- [Java SE 27 JLS §8.1.1.2 — sealed, non-sealed, and final Classes](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.1.1.2): subtype control rules for sealed classes.
+- [Java SE 27 JLS §9.1.1.4 — sealed and non-sealed Interfaces](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-9.html#jls-9.1.1.4): sealed interface hierarchies and implementation requirements.
+- [Java SE 27 JLS §14.11.1 — switch Blocks](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.11.1): exhaustiveness and pattern labels.
+- [Java SE 27 JLS §15.28 — switch Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.28): result type and evaluation of switch expressions.
+- [Java SE 27 JLS §14.30 — Patterns](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.30): type patterns and record patterns.
+- [JEP 395 — Records](https://openjdk.org/jeps/395), [JEP 409 — Sealed Classes](https://openjdk.org/jeps/409), [JEP 440 — Record Patterns](https://openjdk.org/jeps/440), [JEP 441 — Pattern Matching for switch](https://openjdk.org/jeps/441): design documents and history of introducing these features into Java.

@@ -1,43 +1,43 @@
-# Đồng bộ UTF-8 giữa mã nguồn, tài nguyên, IDE và cấu hình build của dự án
+# Aligning UTF-8 Across Source Code, Resources, IDEs, and Project Build Configurations
 
-## 1. Mục tiêu: một hợp đồng UTF-8 xuyên suốt dự án
+## 1. Objective: One Consistent UTF-8 Contract Across the Project
 
-Trong module **JAVA_VERSION_JAVA18**, Java 18 đưa UTF-8 thành charset mặc định của nhiều API Java theo [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400). Thay đổi này giúp ứng dụng có hành vi mặc định nhất quán hơn giữa các hệ điều hành. Tuy nhiên, nó không tự đồng bộ encoding của mã nguồn, tài nguyên, IDE, compiler và plugin build.
+In the **JAVA_VERSION_JAVA18** module, Java 18 makes UTF-8 the default charset for many Java APIs under [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400). This gives applications more consistent default behavior across operating systems. However, it does not automatically align the encoding of source code, resources, IDEs, compilers, and build plugins.
 
-Bài thuộc chương **Kiểm chứng mã hóa**. Ta sẽ thiết lập và kiểm tra UTF-8 tại bốn lớp:
+This lesson belongs to the **Encoding Verification** chapter. We will configure and verify UTF-8 across four layers:
 
-1. **Mã nguồn và compiler:** editor lưu file Java bằng UTF-8, compiler đọc source bằng UTF-8.
-2. **Tài nguyên và build:** resource được lưu theo charset của định dạng; bước lọc/thay placeholder phải dùng đúng encoding.
-3. **Runtime:** chương trình đọc resource bằng Reader/decoder có charset tường minh; không phụ thuộc default charset ngoài ý muốn.
-4. **IDE và nhóm phát triển:** cấu hình dự án và EditorConfig giúp các máy lưu file nhất quán; build vẫn là nơi xác nhận cuối cùng.
+1. **Source code and compiler:** editors save Java files as UTF-8, and the compiler reads source files as UTF-8.
+2. **Resources and build:** resources are stored in their format's charset; filtering/placeholder-substitution steps must use the right encoding.
+3. **Runtime:** the program reads resources via a Reader/decoder with an explicit charset; it does not unintentionally depend on the default charset.
+4. **IDE and team workflow:** project settings and EditorConfig help developers save files consistently; the build remains the final source of truth.
 
-Mục tiêu là tránh tình huống IDE hiển thị đúng nhưng compiler đọc sai, source compile đúng nhưng resource bị đổi byte khi build, hoặc file resource đúng nhưng runtime đọc theo charset khác.
+The goal is to avoid cases where an IDE displays text properly yet the compiler misreads it, source compiles cleanly yet resources have bytes altered during the build, or resource files are intact yet runtime reads them with another charset.
 
-## 2. Phân biệt encoding của source, resource và runtime
+## 2. Distinguishing Source, Resource, and Runtime Encodings
 
-Một dự án Java có nhiều ranh giới chuyển đổi. Cùng một charset UTF-8 có thể cần được khai báo ở nhiều nơi vì mỗi công cụ chịu trách nhiệm cho một bước riêng.
+A Java project has multiple conversion boundaries. The same UTF-8 charset may need to be declared in several places because each tool is responsible for a separate step.
 
-| Thành phần | Bước chuyển đổi | Cấu hình cần kiểm tra |
+| Component | Conversion step | Setting to check |
 | --- | --- | --- |
-| File `.java` | Byte trên đĩa → ký tự source cho compiler | Encoding của editor và `javac -encoding UTF-8` |
-| Maven compiler | Source → bytecode | `maven-compiler-plugin` với encoding UTF-8 |
+| `.java` file | Bytes on disk → source characters for compiler | Editor encoding and `javac -encoding UTF-8` |
+| Maven compiler | Source → bytecode | `maven-compiler-plugin` with UTF-8 encoding |
 | Gradle compiler | Source → bytecode | `JavaCompile.options.encoding = "UTF-8"` |
-| Resource filtering | Byte resource → ký tự → byte resource đã xử lý | Charset của Maven Resources Plugin hoặc Gradle filtering |
-| Runtime resource | Byte resource → String | `InputStreamReader`/`CharsetDecoder` với UTF-8 |
-| File văn bản | Byte file → String hoặc String → byte file | `Files.readString/writeString` hoặc overload có `Charset` |
-| IDE | Chỉnh sửa và lưu file | Project encoding, file encoding và cấu hình `.editorconfig` |
+| Resource filtering | Resource bytes → characters → processed resource bytes | Charset of Maven Resources Plugin or Gradle filtering |
+| Runtime resource | Resource bytes → String | `InputStreamReader`/`CharsetDecoder` with UTF-8 |
+| Text file | File bytes → String or String → file bytes | `Files.readString/writeString` or overloads taking `Charset` |
+| IDE | Editing and saving files | Project encoding, file encoding, and `.editorconfig` |
 
-**Không có một công tắc duy nhất** điều khiển mọi bước trên. `Charset.defaultCharset()` là default của JVM theo JEP 400; nó không thay thế tùy chọn encoding của compiler, cấu hình resource filtering hay charset mà ứng dụng cần dùng để đọc một định dạng file cụ thể.
+**There is no single switch** controlling all of the steps above. `Charset.defaultCharset()` is the JVM default under JEP 400; it does not replace compiler encoding options, resource filtering configuration, or the charset an application must use to read a specific file format.
 
-Một nguyên tắc hữu ích là ghi charset ở đúng ranh giới chuyển đổi. Nếu resource được quy định UTF-8, hãy đọc nó bằng UTF-8 ngay tại nơi tạo Reader. Nếu compiler phải đọc source UTF-8, hãy cấu hình compiler thay vì trông chờ IDE hoặc máy phát triển.
+A helpful rule is to declare the charset right at the conversion boundary. If a resource is specified as UTF-8, read it as UTF-8 right where the Reader is constructed. If the compiler must read UTF-8 source, configure the compiler instead of counting on an IDE or developer workstation.
 
-## 3. Lưu mã nguồn Java bằng UTF-8 và cấu hình compiler
+## 3. Saving Java Source in UTF-8 and Configuring the Compiler
 
-### 3.1. Vì sao phải cấu hình cả editor và compiler?
+### 3.1. Why Configure Both the Editor and the Compiler?
 
-Editor quyết định byte được ghi xuống file. Compiler quyết định cách giải mã byte đó thành ký tự source. Nếu hai bên không thống nhất, một chuỗi literal như tiếng Việt có thể bị đọc sai trước khi tạo class file.
+The editor decides which bytes are written to disk. The compiler decides how to decode those bytes into source characters. If the two disagree, a string literal such as Vietnamese text can be misread before creating the class file.
 
-Ví dụ source có literal:
+Example source containing literals:
 
 ```java
 public final class SourceEncodingExample {
@@ -47,19 +47,19 @@ public final class SourceEncodingExample {
 }
 ```
 
-Lưu file trên đĩa bằng UTF-8 và cấu hình compiler đọc UTF-8. Với `javac`, chỉ định rõ encoding:
+Save the file on disk as UTF-8 and configure the compiler to read UTF-8. With `javac`, specify the encoding explicitly:
 
 ```bash
 javac -encoding UTF-8 -d out src/main/java/SourceEncodingExample.java
 ```
 
-Tùy chọn `-encoding` điều khiển charset của file source mà compiler đọc. Nó độc lập với `-d` (thư mục output) và `--release` (phiên bản API/ngôn ngữ mục tiêu). Không dùng `--release` để thay thế cấu hình encoding.
+The `-encoding` option controls the charset of source files read by the compiler. It is independent of `-d` (output directory) and `--release` (target API/language version). Do not use `--release` as a substitute for encoding configuration.
 
-JEP 400 thay đổi default charset của runtime trên JDK 18+, nhưng build nên khai báo encoding tường minh để không phụ thuộc JDK, toolchain hoặc cấu hình môi trường của từng máy. Điều này cũng giúp dự án có cùng hành vi khi compile trên máy lập trình viên và CI.
+JEP 400 changes the runtime default charset on JDK 18+, yet builds should declare encoding explicitly so they do not depend on the JDK, toolchain, or environment settings of individual machines. This also ensures identical compilation behavior across developer machines and CI.
 
-### 3.2. Cấu hình Maven
+### 3.2. Maven Configuration
 
-Đặt encoding dùng chung trong `pom.xml`:
+Define shared encoding properties in `pom.xml`:
 
 ```xml
 <properties>
@@ -68,7 +68,7 @@ JEP 400 thay đổi default charset của runtime trên JDK 18+, nhưng build n�
 </properties>
 ```
 
-Cấu hình compiler plugin để source encoding được thể hiện rõ:
+Configure the compiler plugin so source encoding is explicit:
 
 ```xml
 <build>
@@ -84,13 +84,13 @@ Cấu hình compiler plugin để source encoding được thể hiện rõ:
 </build>
 ```
 
-`project.build.sourceEncoding` là property quy ước được nhiều Maven plugin sử dụng. `project.reporting.outputEncoding` dành cho nội dung báo cáo; nó không thay thế encoding của source hay resource. Trong dự án thực tế, nên quản lý phiên bản plugin rõ ràng trong `build/plugins` hoặc `pluginManagement` để các máy và CI dùng cùng hành vi build.
+`project.build.sourceEncoding` is a standard convention property used by many Maven plugins. `project.reporting.outputEncoding` applies to report output; it does not replace source or resource encoding. In real projects, pin plugin versions explicitly in `build/plugins` or `pluginManagement` so all workstations and CI use consistent build behavior.
 
-Nếu dự án dùng property chung cho compiler, có thể tham chiếu property đó trong cấu hình plugin thay vì lặp chuỗi `UTF-8`; điều quan trọng là giá trị cuối cùng phải được xác định rõ trong effective POM.
+If a project uses a shared compiler property, reference it in plugin configuration rather than repeating the literal `UTF-8`; what matters is that the final value is clearly resolved in the effective POM.
 
-### 3.3. Cấu hình Gradle
+### 3.3. Gradle Configuration
 
-Với Gradle Groovy DSL:
+With Gradle Groovy DSL:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -98,7 +98,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -106,23 +106,23 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Cấu hình này áp dụng cho các task `JavaCompile`, bao gồm source set chính và test khi chúng dùng task loại này. Nếu dự án có task compiler tự tạo hoặc plugin bên ngoài, kiểm tra task đó có kế thừa cấu hình chung hay cần khai báo riêng.
+This configuration applies to `JavaCompile` tasks, including main and test source sets when they use that task type. If the project defines custom compile tasks or uses external plugins, verify whether they inherit the shared configuration or require their own declaration.
 
-## 4. Đồng bộ encoding cho resource và bước filtering
+## 4. Aligning Encoding for Resources and Filtering
 
-### 4.1. Resource được copy và resource được filtering
+### 4.1. Copied Resources vs. Filtered Resources
 
-Resource có thể được copy nguyên byte từ `src/main/resources` sang output, hoặc được xử lý như văn bản khi build thay placeholder như `$`{app.name}.
+Resources can be copied byte-for-byte from `src/main/resources` to the output, or processed as text when the build substitutes placeholders such as `$`{app.name}.
 
-- Nếu chỉ copy file và không filter, build thường giữ nguyên byte nguồn; không cần giải mã rồi mã hóa lại.
-- Nếu filter nội dung, plugin phải giải mã resource thành ký tự rồi ghi lại byte. Khi đó cần khai báo charset filtering là UTF-8.
-- Không áp dụng text filtering lên ảnh, font, archive hoặc resource nhị phân. Filtering có thể làm hỏng byte của các file này.
+- When merely copying files without filtering, the build typically preserves source bytes verbatim; no decode/re-encode step is needed.
+- When filtering content, the plugin must decode the resource into characters and write bytes back out. In that case, declare UTF-8 as the filtering charset.
+- Never apply text filtering to images, fonts, archives, or binary resources. Filtering can corrupt the bytes of such files.
 
-Một lỗi thường gặp là mã nguồn được compile UTF-8 nhưng resource filtering dùng charset mặc định khác. Khi đó file trong source tree đúng, còn file ở thư mục build output đã thay đổi byte.
+A common mistake is compiling source as UTF-8 while resource filtering uses a different default charset. In that case, the file in the source tree is intact, whereas the file in the build output directory has altered bytes.
 
-### 4.2. Cấu hình Maven Resources Plugin
+### 4.2. Maven Resources Plugin Configuration
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```xml
 <properties>
@@ -143,13 +143,13 @@ Ví dụ cấu hình:
 </build>
 ```
 
-`encoding` điều khiển việc đọc/ghi resource dạng văn bản trong plugin. `propertiesEncoding` cho phép chỉ định riêng encoding của resource `.properties`; tham số này có trong Maven Resources Plugin từ phiên bản 3.2.0. Hãy dùng phiên bản plugin có hỗ trợ tham số đó và pin phiên bản plugin theo quy ước build của dự án.
+`encoding` controls reading/writing text resources in the plugin. `propertiesEncoding` lets you specify a separate encoding for `.properties` resources; this parameter is available in Maven Resources Plugin starting in version 3.2.0. Use a plugin version that supports it and pin plugin versions per your project's build conventions.
 
-Không bật filtering cho toàn bộ resource một cách máy móc. Chỉ filter các file văn bản thật sự có placeholder; khai báo riêng các nhóm resource cần filter và loại trừ file nhị phân.
+Do not turn on filtering indiscriminately for all resources. Filter only text files that actually contain placeholders; declare filtered resource groups separately and exclude binary files.
 
-### 4.3. Cấu hình Gradle khi có resource filtering
+### 4.3. Gradle Configuration When Filtering Resources
 
-Với Gradle Groovy DSL:
+With Gradle Groovy DSL:
 
 ```groovy
 tasks.withType(ProcessResources).configureEach {
@@ -157,7 +157,7 @@ tasks.withType(ProcessResources).configureEach {
 }
 ```
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ```kotlin
 tasks.withType<ProcessResources>().configureEach {
@@ -165,19 +165,19 @@ tasks.withType<ProcessResources>().configureEach {
 }
 ```
 
-`filteringCharset` được dùng khi task filter nội dung resource. Nếu task chỉ copy byte và không thực hiện filter, resource được giữ nguyên byte; thiết lập này không tự chuyển mã tất cả file. Nếu dự án có task copy/filter tự định nghĩa, kiểm tra charset ở chính task đó.
+`filteringCharset` is used when the task filters resource contents. If the task merely copies bytes without filtering, resources remain byte-identical; this setting does not transcode all files automatically. If a project defines custom copy/filter tasks, verify the charset on those tasks specifically.
 
-## 5. Đọc resource UTF-8 một cách tường minh ở runtime
+## 5. Reading UTF-8 Resources Explicitly at Runtime
 
-Resource đóng gói trong JAR không nhất thiết là file có đường dẫn trên filesystem. Dùng class loader để lấy stream và chỉ định UTF-8 tại ranh giới byte → ký tự.
+Resources packaged inside a JAR are not necessarily files with filesystem paths. Use a class loader to obtain a stream and specify UTF-8 at the byte → character boundary.
 
-Ví dụ resource `src/main/resources/messages.txt` có nội dung:
+Suppose `src/main/resources/messages.txt` contains:
 
 ```text
 Tiếng Việt | café | € | 🚀
 ```
 
-Đọc resource bằng `InputStreamReader`:
+Reading the resource via `InputStreamReader`:
 
 ```java
 import java.io.BufferedReader;
@@ -192,7 +192,7 @@ public final class MessageResource {
                 .getResourceAsStream("/messages.txt");
 
         if (input == null) {
-            throw new IOException("Không tìm thấy /messages.txt");
+            throw new IOException("Missing /messages.txt");
         }
 
         try (BufferedReader reader = new BufferedReader(
@@ -203,13 +203,13 @@ public final class MessageResource {
 }
 ```
 
-Không dùng `new InputStreamReader(input)` nếu định dạng resource đã quy định UTF-8 mà không truyền charset. Overload không có charset dựa vào default charset; charset tường minh thể hiện đúng hợp đồng và dễ review.
+Do not call `new InputStreamReader(input)` without a charset when the resource format specifies UTF-8. The charset-less overload relies on the default charset; an explicit charset documents the contract and is easier to review.
 
-Nếu resource là file văn bản trên filesystem, `Files.readString(path)` và `Files.writeString(path, text)` dùng UTF-8 theo hợp đồng API từ Java 11. Khi định dạng khác UTF-8, dùng overload nhận `Charset`. Với resource trong classpath/JAR, dùng class loader để lấy stream thay vì giả định resource có thể truy cập bằng `Path`.
+For text files on the filesystem, `Files.readString(path)` and `Files.writeString(path, text)` use UTF-8 by API contract since Java 11. When the format is not UTF-8, use the overload accepting `Charset`. For classpath/JAR resources, use a class loader to open a stream rather than assuming the resource can be accessed as a `Path`.
 
-### 5.1. Kiểm tra giải mã nghiêm ngặt khi cần xác thực
+### 5.1. Strict Decoding Checks When Validation Is Needed
 
-Nếu yêu cầu là từ chối resource có byte UTF-8 lỗi, dùng decoder `REPORT`:
+If invalid UTF-8 resource bytes must be rejected, use a `REPORT` decoder:
 
 ```java
 import java.nio.ByteBuffer;
@@ -227,17 +227,17 @@ static String decodeUtf8Strict(byte[] bytes)
 }
 ```
 
-Cách này phát hiện byte malformed thay vì âm thầm thay bằng U+FFFD. Dùng nó cho fixture, file cấu hình hoặc dữ liệu đầu vào mà tính toàn vẹn encoding là một phần của hợp đồng.
+This catches malformed bytes instead of silently substituting U+FFFD. Use it for fixtures, configuration files, or inputs where encoding integrity is part of the contract.
 
-## 6. Lưu ý riêng với file `.properties`
+## 6. Special Considerations for `.properties` Files
 
-Không đồng nhất mọi API đọc `.properties`:
+Do not treat all `.properties` reading APIs as identical:
 
-- `Properties.load(InputStream)` có quy tắc ISO-8859-1 và hỗ trợ escape Unicode `\uXXXX`. Nó không tự dùng UTF-8 chỉ vì JDK 18+ có default charset UTF-8.
-- `Properties.load(Reader)` nhận ký tự đã được giải mã. Nếu file properties là UTF-8, hãy tạo `InputStreamReader` bằng `StandardCharsets.UTF_8`.
-- `Properties.store(OutputStream, ...)` ghi theo quy tắc định dạng của API, trong đó ký tự ngoài ISO-8859-1 được biểu diễn bằng escape Unicode; nếu cần ghi văn bản theo charset khác, dùng overload nhận `Writer` và quy định charset khi tạo Writer.
+- `Properties.load(InputStream)` enforces ISO-8859-1 rules and supports `\uXXXX` Unicode escapes. It does not switch to UTF-8 merely because JDK 18+ defaults to UTF-8.
+- `Properties.load(Reader)` reads already-decoded characters. If the properties file is UTF-8, construct the `InputStreamReader` with `StandardCharsets.UTF_8`.
+- `Properties.store(OutputStream, ...)` writes according to the API's format rules, representing characters outside ISO-8859-1 with Unicode escapes; to write text in another charset, use the `Writer` overload and specify the charset on the Writer.
 
-Ví dụ đọc file UTF-8:
+Example reading a UTF-8 file:
 
 ```java
 import java.io.InputStream;
@@ -251,7 +251,7 @@ static Properties loadUtf8Properties() throws java.io.IOException {
     try (InputStream input = MessageResource.class
             .getResourceAsStream("/messages.properties")) {
         if (input == null) {
-            throw new java.io.IOException("Không tìm thấy messages.properties");
+            throw new java.io.IOException("Missing messages.properties");
         }
 
         try (InputStreamReader reader =
@@ -263,15 +263,15 @@ static Properties loadUtf8Properties() throws java.io.IOException {
 }
 ```
 
-Ví dụ này làm rõ charset ở nơi đọc byte. Đừng đổi file properties sang UTF-8 rồi vẫn gọi `load(InputStream)` với giả định rằng API sẽ dùng default UTF-8.
+This example makes the charset explicit where bytes are read. Do not convert a properties file to UTF-8 and continue calling `load(InputStream)` assuming the API will use default UTF-8.
 
-## 7. Đồng bộ cấu hình IDE và EditorConfig
+## 7. Aligning IDE Settings and EditorConfig
 
-IDE ảnh hưởng cách file được hiển thị và lưu. Cấu hình IDE giúp tránh mỗi thành viên ghi cùng một file bằng charset khác nhau, nhưng không thay thế compiler/build configuration.
+IDEs govern how files are displayed and saved. IDE configuration helps prevent team members from saving the same file in different charsets, yet does not replace compiler/build settings.
 
 ### 7.1. EditorConfig
 
-Tạo file `.editorconfig` ở thư mục gốc dự án:
+Create `.editorconfig` at the project root:
 
 ```ini
 root = true
@@ -280,30 +280,30 @@ root = true
 charset = utf-8
 ```
 
-Editor hỗ trợ EditorConfig sẽ dùng UTF-8 khi mở/lưu file phù hợp. Nếu IDE hoặc editor không hỗ trợ, cấu hình này không tự thay đổi cách lưu file; hãy kiểm tra trạng thái hỗ trợ và encoding hiển thị trên thanh trạng thái.
+Editors supporting EditorConfig use UTF-8 when opening/saving matching files. If an IDE or editor lacks support, this setting will not automatically change file-saving behavior; check editor support and the encoding shown in the status bar.
 
-Có thể mở rộng theo loại file khi dự án có ngoại lệ được tài liệu hóa, nhưng không khai báo charset legacy chỉ vì một máy phát triển đang có locale cũ. Nếu một file thực sự dùng encoding khác, ghi nhận rõ lý do và chỉ giới hạn ngoại lệ ở đúng nhóm file đó.
+You can extend rules by file extension for documented project exceptions, yet do not declare a legacy charset merely because one developer workstation has an old locale. If a file genuinely uses another encoding, document why and scope the exception strictly to that file group.
 
 ### 7.2. IntelliJ IDEA
 
-Trong IntelliJ IDEA, kiểm tra **Settings | Editor | File Encodings**:
+In IntelliJ IDEA, check **Settings | Editor | File Encodings**:
 
-- Đặt **Global Encoding** theo chuẩn làm việc của nhóm nếu cần.
-- Đặt **Project Encoding** là UTF-8.
-- Kiểm tra **Default encoding for properties files** theo định dạng properties mà dự án đã chọn.
-- Với file có encoding riêng, xem encoding hiển thị ở status bar và chỉ chuyển đổi khi đã xác nhận byte/nội dung hiện tại.
+- Set **Global Encoding** according to team standards if needed.
+- Set **Project Encoding** to UTF-8.
+- Check **Default encoding for properties files** according to the properties format chosen by the project.
+- For files with a distinct encoding, check the status bar indicator and convert only after verifying current bytes/contents.
 
 ### 7.3. Eclipse
 
-Trong Eclipse, kiểm tra:
+In Eclipse, check:
 
-- **Window | Preferences | General | Workspace | Text file encoding** để đặt mặc định workspace.
-- **Project | Properties | Resource | Text file encoding** để đặt riêng cho dự án.
-- Nếu một file riêng có encoding khác, kiểm tra thuộc tính resource của file đó.
+- **Window | Preferences | General | Workspace | Text file encoding** for the workspace default.
+- **Project | Properties | Resource | Text file encoding** to set it per project.
+- If an individual file uses another encoding, inspect that file's resource properties.
 
-### 7.4. Visual Studio Code và editor khác
+### 7.4. Visual Studio Code and Other Editors
 
-Trong VS Code, có thể đặt mặc định trong workspace settings:
+In VS Code, set the default in workspace settings:
 
 ```json
 {
@@ -311,22 +311,22 @@ Trong VS Code, có thể đặt mặc định trong workspace settings:
 }
 ```
 
-Nếu dự án dùng EditorConfig, hãy xác nhận editor đã nạp quy tắc đó. Với mọi IDE, mở một file chứa tiếng Việt và emoji, xem encoding đang được nhận diện, lưu lại rồi kiểm tra byte bằng công cụ hex nếu có nghi ngờ.
+If the project uses EditorConfig, confirm that the editor loaded those rules. In any IDE, open a file containing Vietnamese and emoji, check the detected encoding, save it, and verify bytes with a hex tool if in doubt.
 
-## 8. Kiểm tra source và resource bằng cùng một fixture
+## 8. Testing Source and Resources with One Shared Fixture
 
-Một fixture nhỏ giúp kiểm tra hai đường đi độc lập:
+A small fixture validates two independent paths:
 
-- Chuỗi literal trong `.java` kiểm tra compiler đã đọc source đúng.
-- Resource `messages.txt` kiểm tra resource có được giữ đúng qua build và runtime có đọc đúng charset.
+- String literals in `.java` verify the compiler decoded the source cleanly.
+- Resource `messages.txt` verifies the resource survived the build intact and runtime decoded it with the right charset.
 
-Giả sử resource chứa một dòng:
+Suppose the resource contains a single line:
 
 ```text
 Tiếng Việt | café | € | 🚀
 ```
 
-Chương trình kiểm tra:
+Verification program:
 
 ```java
 import java.io.IOException;
@@ -340,13 +340,13 @@ public final class EncodingContractCheck {
     private static final String SOURCE_LITERAL =
             "Tiếng Việt | café | € | 🚀";
 
-    // Expected chỉ dùng Unicode escape ASCII, độc lập với encoding của source.
+    // Expected uses only ASCII Unicode escapes, independent of source encoding.
     private static final String EXPECTED =
             "Ti\u1EBFng Vi\u1EC7t | caf\u00E9 | \u20AC | \uD83D\uDE80";
 
     public static void main(String[] args) throws Exception {
         if (!SOURCE_LITERAL.equals(EXPECTED)) {
-            throw new AssertionError("Compiler đọc source literal sai");
+            throw new AssertionError("Compiler misread source literal");
         }
 
         byte[] expectedBytes = (EXPECTED + "\n")
@@ -356,13 +356,13 @@ public final class EncodingContractCheck {
         try (InputStream input = EncodingContractCheck.class
                 .getResourceAsStream("/messages.txt")) {
             if (input == null) {
-                throw new IOException("Không tìm thấy /messages.txt");
+                throw new IOException("Missing /messages.txt");
             }
             resourceBytes = input.readAllBytes();
         }
 
         if (!Arrays.equals(expectedBytes, resourceBytes)) {
-            throw new AssertionError("Byte resource khác UTF-8 kỳ vọng");
+            throw new AssertionError("Resource bytes differ from expected UTF-8");
         }
 
         String resourceText = StandardCharsets.UTF_8.newDecoder()
@@ -372,7 +372,7 @@ public final class EncodingContractCheck {
                 .toString();
 
         if (!resourceText.equals(EXPECTED + "\n")) {
-            throw new AssertionError("Resource sau decode không khớp");
+            throw new AssertionError("Decoded resource mismatch");
         }
 
         System.out.println("SOURCE_LITERAL=PASS");
@@ -382,52 +382,52 @@ public final class EncodingContractCheck {
 }
 ```
 
-Chương trình kiểm tra:
+The program verifies:
 
-1. Compiler đã tạo literal có đúng nội dung mong đợi. Giá trị đối chiếu dùng Unicode escape ASCII nên không phụ thuộc cách compiler đọc ký tự ngoài ASCII trong file.
-2. Byte resource sau build giống chính xác byte UTF-8 của fixture.
-3. Resource giải mã bằng UTF-8 strict và giữ đúng nội dung, kể cả newline cuối dòng.
+1. The compiler produced a literal with the exact expected content. The reference value uses ASCII Unicode escapes so it does not depend on how the compiler reads non-ASCII characters in the source file.
+2. Resource bytes after build match the fixture's UTF-8 bytes identically.
+3. The resource decodes cleanly under strict UTF-8 and preserves contents, including the trailing newline.
 
-Đặt `EncodingContractCheck.java` trong source set test hoặc một source set kiểm tra riêng; đặt `messages.txt` trong resource root tương ứng. Khi chạy test, classpath phải chứa resource đã được build. Nếu build có resource filtering, hãy kiểm tra file ở output directory/JAR vì byte sau filtering mới là dữ liệu runtime nhận được.
+Place `EncodingContractCheck.java` in a test source set or dedicated verification source set, and place `messages.txt` in the corresponding resource root. When running the test, the classpath must contain the built resource. If the build performs resource filtering, inspect the file in the output directory/JAR because post-filtering bytes are what runtime receives.
 
-## 9. Checklist cho build local và CI
+## 9. Checklist for Local Builds and CI
 
-| Điểm kiểm tra | Cách xác nhận | Kết quả mong đợi |
+| Checkpoint | How to verify | Expected outcome |
 | --- | --- | --- |
-| Source file | IDE/EditorConfig và byte file | `.java` được lưu UTF-8 |
-| Compiler | `javac -encoding UTF-8`, Maven hoặc Gradle config | Source được giải mã bằng UTF-8 |
-| Resource source | Hex viewer hoặc strict decoder | Byte đúng theo định dạng đã khai báo |
-| Resource filtering | Cấu hình plugin/task và output sau build | Filtering dùng UTF-8; binary không bị filter |
-| Runtime reader | Kiểm tra overload/constructor | Charset được truyền tường minh |
-| Properties | Kiểm tra `load(InputStream)` hay `load(Reader)` | Charset phù hợp quy tắc API |
-| IDE dự án | Project encoding và file encoding | Thành viên dùng cùng quy tắc lưu file |
-| CI | Chạy compile/test trên môi trường sạch | Kết quả không phụ thuộc locale máy cá nhân |
+| Source files | IDE/EditorConfig and file bytes | `.java` files saved as UTF-8 |
+| Compiler | `javac -encoding UTF-8`, Maven, or Gradle config | Source decoded as UTF-8 |
+| Resource source | Hex viewer or strict decoder | Bytes match declared format |
+| Resource filtering | Plugin/task config and post-build output | Filtering uses UTF-8; binaries are unfiltered |
+| Runtime reader | Inspect overloads/constructors | Charset passed explicitly |
+| Properties | Check `load(InputStream)` vs. `load(Reader)` | Charset matches API rules |
+| Project IDE | Project encoding and file encoding | Team members save files with identical rules |
+| CI | Run compile/tests in a clean environment | Results do not depend on individual workstation locale |
 
-Một pipeline CI nên chạy build từ checkout mới, không dùng class file hoặc resource output cũ. Điều đó giúp phát hiện source/resource đã bị sửa encoding trên máy lập trình viên nhưng chưa được commit đúng.
+A CI pipeline should build from a fresh checkout without reusing stale class files or resource outputs. This catches source/resource files whose encoding was changed locally on a developer machine without being properly committed.
 
-Git lưu và so sánh nội dung file dưới dạng byte; nó không tự chuyển mọi file văn bản sang UTF-8. `.editorconfig` hướng dẫn editor, còn compiler và build plugin mới là nơi quy định cách đọc source/resource trong build. Nếu cần chuẩn hóa line ending, cấu hình riêng qua `.gitattributes`; line ending và charset là hai vấn đề khác nhau.
+Git stores and diffs file contents as bytes; it does not automatically convert all text files to UTF-8. `.editorconfig` guides editors, whereas the compiler and build plugins dictate how source/resources are read during a build. If line endings need normalization, configure that separately via `.gitattributes`; line endings and charsets are two distinct concerns.
 
-## 10. Bài thực hành và tiêu chí hoàn thành
+## 10. Exercises and Completion Criteria
 
-1. Tạo source file có literal tiếng Việt, `é`, `€` và emoji; lưu bằng UTF-8.
-2. Compile bằng `javac -encoding UTF-8` và xác nhận chương trình in code point/literal đúng.
-3. Cấu hình Maven Compiler Plugin hoặc Gradle `JavaCompile` dùng UTF-8; chạy build từ terminal và CI.
-4. Tạo resource `messages.txt` chứa cùng nội dung; đặt vào resource root và kiểm tra byte trong output directory hoặc JAR.
-5. Nếu có resource filtering, khai báo UTF-8 trong Maven Resources Plugin hoặc Gradle `ProcessResources`; xác nhận resource sau filter vẫn đúng byte.
-6. Đọc resource bằng `InputStreamReader(..., UTF_8)` hoặc decoder strict; không dựa vào default charset.
-7. Nếu dùng `.properties`, so sánh `Properties.load(InputStream)` với `Properties.load(Reader)` được tạo bằng UTF-8.
-8. Thêm `.editorconfig`, cấu hình project encoding của IDE và mở/lưu lại fixture trên ít nhất hai môi trường phát triển.
-9. Chạy `EncodingContractCheck` trong build để xác nhận source literal, resource bytes và kết quả decode.
+1. Create a source file containing Vietnamese literals, `é`, `€`, and emoji; save it in UTF-8.
+2. Compile with `javac -encoding UTF-8` and confirm the program prints accurate code points/literals.
+3. Configure Maven Compiler Plugin or Gradle `JavaCompile` for UTF-8; run builds from both terminal and CI.
+4. Create a `messages.txt` resource with the same content; place it in the resource root and inspect bytes in the output directory or JAR.
+5. If using resource filtering, declare UTF-8 in Maven Resources Plugin or Gradle `ProcessResources`; confirm post-filtered resource bytes remain intact.
+6. Read the resource using `InputStreamReader(..., UTF_8)` or a strict decoder; do not rely on the default charset.
+7. If using `.properties`, compare `Properties.load(InputStream)` against `Properties.load(Reader)` constructed with UTF-8.
+8. Add `.editorconfig`, configure IDE project encoding, and open/re-save the fixture across at least two development environments.
+9. Run `EncodingContractCheck` in the build to verify source literals, resource bytes, and decoding results.
 
-**Tiêu chí hoàn thành:** bạn cấu hình được UTF-8 cho source/compiler, resource filtering, runtime reader và IDE; phân biệt được resource copy nguyên byte với resource filtering; xử lý đúng `.properties`; và có fixture tự động phát hiện source hoặc resource bị đọc/ghi sai encoding. Đây là cách giữ hợp đồng UTF-8 nhất quán trên JDK hiện đại, kể cả khi JEP 400 đã đặt UTF-8 làm default charset của runtime.
+**Completion criteria:** you can configure UTF-8 for source/compiler, resource filtering, runtime readers, and IDEs; distinguish byte-copied resources from filtered resources; handle `.properties` properly; and maintain an automated fixture catching misread or miswritten source/resource encodings. This keeps the UTF-8 contract consistent on modern JDKs even though JEP 400 sets UTF-8 as the runtime default charset.
 
-### Tài liệu tham khảo
+### References
 
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): phạm vi UTF-8 mặc định của JDK 18+.
-- [Java javac documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): tùy chọn `-encoding` của compiler.
-- [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): cấu hình encoding khi compile source.
-- [Maven Resources Plugin](https://maven.apache.org/plugins/maven-resources-plugin/resources-mojo.html): `encoding`, `propertiesEncoding` và resource filtering.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): scope of default UTF-8 on JDK 18+.
+- [Java javac documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): compiler `-encoding` option.
+- [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html): configuring source compilation encoding.
+- [Maven Resources Plugin](https://maven.apache.org/plugins/maven-resources-plugin/resources-mojo.html): `encoding`, `propertiesEncoding`, and resource filtering.
 - [Gradle JavaCompile](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.compile.JavaCompile.html): `options.encoding`.
-- [Gradle ProcessResources](https://docs.gradle.org/current/dsl/org.gradle.language.jvm.tasks.ProcessResources.html): xử lý resource trong build.
-- [EditorConfig](https://editorconfig.org/): quy tắc `charset = utf-8` dùng chung cho editor.
-- [Java Properties](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Properties.html): khác biệt giữa API đọc từ `InputStream` và `Reader`.
+- [Gradle ProcessResources](https://docs.gradle.org/current/dsl/org.gradle.language.jvm.tasks.ProcessResources.html): processing resources during builds.
+- [EditorConfig](https://editorconfig.org/): shared `charset = utf-8` editor rule.
+- [Java Properties](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Properties.html): differences between `InputStream` and `Reader` APIs.

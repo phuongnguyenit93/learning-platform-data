@@ -1,29 +1,29 @@
-# Chuyển lớp dữ liệu sang record và kiểm tra tương thích của bên sử dụng
+# Migrating a Data Class to a Record and Checking Consumer Compatibility
 
-Chuyển một lớp dữ liệu (POJO/DTO) sang `record` có thể làm mã nguồn gọn hơn và thể hiện rõ ý định mô hình hóa dữ liệu bất biến. Tuy nhiên, đây là thay đổi hợp đồng API nếu lớp đã được công khai cho module khác, framework hoặc ứng dụng bên ngoài sử dụng. Record sinh accessor theo tên component, có canonical constructor, tự định nghĩa equality theo component và không hỗ trợ kế thừa lớp như một class thông thường.
+Converting a data class (POJO/DTO) into a `record` can make source code more concise and express immutable data modeling intent clearly. However, this constitutes an API contract change if the class is already exposed to other modules, frameworks, or external applications. A record generates accessors named after components, defines a canonical constructor, implements component-based equality, and cannot participate in class inheritance like a regular class.
 
-Vì vậy, không nên chuyển hàng loạt chỉ bằng cách thay `class` thành `record`. Cần kiểm tra cách bên sử dụng tạo object, đọc/ghi thuộc tính, so sánh object, dùng reflection, serialize dữ liệu và phụ thuộc vào lớp cha. Bài học tập trung vào lộ trình chuyển đổi có kiểm soát, các mức tương thích và cách kiểm thử trên JDK hiện đại.
+Therefore, do not perform bulk conversions simply by replacing `class` with `record`. Check how consumers instantiate the object, read/write properties, compare objects, use reflection, serialize data, and depend on superclasses. This lesson covers a controlled migration path, compatibility levels, and testing strategies on modern JDKs.
 
-## 1. Khi nào một lớp dữ liệu phù hợp để chuyển thành record?
+## 1. When Is a Data Class Suitable for Conversion to a Record?
 
-Record phù hợp khi object chủ yếu biểu diễn một tập giá trị đã xác định tại thời điểm tạo và không cần thay đổi trạng thái sau đó. Một DTO nhận dữ liệu từ API, kết quả truy vấn, thông điệp hoặc cấu hình thường là ứng viên tốt nếu hợp đồng của nó ổn định.
+A record fits when an object primarily represents a fixed set of values determined at creation time and needs no state changes afterward. An API request/response DTO, query result, message, or configuration object is often a good candidate if its contract is stable.
 
-Trước khi chuyển đổi, hãy kiểm tra các điều kiện:
+Before converting, verify these conditions:
 
-- Trạng thái của object có thể xác định đầy đủ qua một tập component không?
-- Có thể khởi tạo object qua constructor thay vì tạo rỗng rồi gọi setter không?
-- Bên sử dụng có chấp nhận accessor dạng `id()` thay cho `getId()` không, hoặc có thể giữ alias tương thích không?
-- Object có cần được sửa đổi sau khi tạo không?
-- Lớp có đang kế thừa một base class hoặc được lớp khác kế thừa không?
-- Các framework đang dùng có hỗ trợ record và canonical constructor không?
-- Equality theo giá trị có phù hợp với nghiệp vụ không?
-- Component có chứa collection, array hoặc object mutable cần defensive copy không?
+- Can the object's state be fully represented by a fixed set of components?
+- Can the object be initialized via a constructor instead of creating an empty instance and calling setters?
+- Can consumers adopt `id()`-style accessors instead of `getId()`, or can compatibility aliases be kept?
+- Does the object need mutation after creation?
+- Does the class extend a base class or have subclasses?
+- Do your frameworks support records and canonical constructors?
+- Does value-based equality match business semantics?
+- Do components contain collections, arrays, or mutable objects needing defensive copies?
 
-Nếu object đại diện cho một entity có vòng đời, identity, lazy loading, proxy hoặc trạng thái thay đổi thường xuyên, class thông thường có thể vẫn phù hợp hơn. Record là công cụ mô hình hóa dữ liệu, không phải lựa chọn thay thế bắt buộc cho mọi POJO.
+If the object represents an entity with a lifecycle, identity, lazy loading, proxies, or frequent state transitions, a regular class may still be better suited. Records are a data-modeling tool, not a mandatory replacement for every POJO.
 
-## 2. Ví dụ một DTO dạng class trước khi chuyển đổi
+## 2. Example DTO Class Before Migration
 
-Giả sử thư viện công khai DTO sau:
+Suppose a library exposes the following DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -61,7 +61,7 @@ public final class PaymentSummary {
 }
 ```
 
-Bên sử dụng có thể viết:
+Consumers might write:
 
 ```java
 PaymentSummary summary = new PaymentSummary(
@@ -73,9 +73,9 @@ String id = summary.getPaymentId();
 summary.setDescription("Reconciled payment");
 ```
 
-Để chuyển class này sang record, trước tiên cần quyết định `description` có thực sự phải mutable không. Nếu mô hình nghiệp vụ cho phép thay đổi mô tả sau khi tạo, chuyển thẳng sang record sẽ làm mất setter và thay đổi cách sử dụng. Nếu toàn bộ dữ liệu là snapshot bất biến, có thể chuyển như sau.
+To convert this class to a record, first decide whether `description` genuinely needs to be mutable. If the business model allows modifying the description after creation, switching straight to a record removes the setter and breaks existing usage. If all data is an immutable snapshot, it can be converted as follows.
 
-## 3. Chuyển DTO sang record
+## 3. Converting the DTO to a Record
 
 ```java
 import java.math.BigDecimal;
@@ -96,16 +96,16 @@ public record PaymentSummary(
 }
 ```
 
-Sau chuyển đổi:
+After conversion:
 
-- Component tạo accessor `paymentId()`, `amount()` và `description()`.
-- Canonical constructor nhận ba tham số theo đúng thứ tự component.
-- Các component được lưu trong field `private final`.
-- Record class là `final` và không thể được subclass.
-- `equals`, `hashCode` và `toString` được triển khai theo component.
-- Compact constructor cho phép kiểm tra và chuẩn hóa dữ liệu trước khi component được gán.
+- Components generate accessors `paymentId()`, `amount()`, and `description()`.
+- The canonical constructor accepts three parameters in exact component order.
+- Components are stored in `private final` fields.
+- The record class is `final` and cannot be subclassed.
+- `equals`, `hashCode`, and `toString` are implemented based on components.
+- The compact constructor allows validating and normalizing data before components are assigned.
 
-Ví dụ sử dụng mới:
+New usage example:
 
 ```java
 PaymentSummary summary = new PaymentSummary(
@@ -116,34 +116,34 @@ PaymentSummary summary = new PaymentSummary(
 String id = summary.paymentId();
 ```
 
-Compact constructor không cần gán lại từng field. Sau khi phần thân constructor hoàn tất, Java tự gán các tham số đã được kiểm tra/điều chỉnh vào component tương ứng. Nếu cần chuẩn hóa giá trị, có thể gán lại tham số, ví dụ `paymentId = paymentId.strip();` trước khi constructor kết thúc.
+The compact constructor does not need to assign fields explicitly. After the constructor body finishes, Java automatically assigns the validated/adjusted parameters to the corresponding components. To normalize a value, reassign the parameter—such as `paymentId = paymentId.strip();`—before the constructor completes.
 
-## 4. Những khác biệt API bên sử dụng cần xử lý
+## 4. API Differences Consumers Must Handle
 
-Chuyển class sang record thay đổi một số điểm mà client thường gọi trực tiếp:
+Converting a class to a record changes several aspects that clients commonly call directly:
 
-| Khía cạnh | Class/POJO thường gặp | Record | Tác động đến bên sử dụng |
+| Aspect | Typical Class/POJO | Record | Impact on consumers |
 |---|---|---|---|
-| Accessor | `getPaymentId()` | `paymentId()` | Source code gọi getter cũ cần sửa hoặc dùng alias |
-| Mutator | Có thể có `setDescription()` | Không có setter sinh tự động | Client không thể cập nhật component sau khi tạo |
-| Constructor | Có thể có no-arg và nhiều overload | Canonical constructor theo component | Framework/client cần tạo đủ giá trị component |
-| Kế thừa | Có thể extends class khác nếu không final | Record luôn final và extends `java.lang.Record` | Không còn khả năng subclass hoặc giữ base class cũ |
-| Equality | Mặc định là identity nếu không override | So sánh theo component | Map, Set, cache và test có thể đổi hành vi |
-| Reflection | Field/getter/constructor theo thiết kế class | Có record component metadata | Framework introspection có thể chọn cách bind khác |
-| String representation | Phụ thuộc `toString()` được viết | Dạng mặc định dựa trên component | Log/test dựa vào chuỗi cũ có thể thất bại |
+| Accessor | `getPaymentId()` | `paymentId()` | Source code calling old getters must be updated or use aliases |
+| Mutator | May have `setDescription()` | No generated setters | Clients cannot mutate components after creation |
+| Constructor | May have no-arg and multiple overloads | Canonical constructor matching components | Frameworks/clients must supply all component values |
+| Inheritance | Can extend other classes if non-`final` | Always `final` and extends `java.lang.Record` | Cannot subclass or retain old base classes |
+| Equality | Identity by default unless overridden | Component-based comparison | Maps, Sets, caches, and tests may change behavior |
+| Reflection | Fields/getters/constructors per class design | Has record component metadata | Framework introspection may pick different binding paths |
+| String representation | Depends on custom `toString()` | Component-based default format | Logs/tests asserting old string formats may fail |
 
-Hãy rà soát các cách sử dụng thực tế trong codebase và hợp đồng công khai. Một class có vẻ chỉ là DTO vẫn có thể được framework hoặc client bên ngoài sử dụng theo quy ước JavaBeans.
+Audit actual usage across your codebase and public contracts. A class that looks like a simple DTO may still be consumed by frameworks or external clients under JavaBeans conventions.
 
-## 5. Getter JavaBeans và accessor của record
+## 5. JavaBeans Getters vs. Record Accessors
 
-Accessor được sinh từ record component có tên trùng component, không có tiền tố `get` hoặc `is`:
+Accessors generated from record components match component names without `get` or `is` prefixes:
 
 ```java
 public record User(String id, String activeName, boolean enabled) {
 }
 ```
 
-Các accessor là:
+The accessors are:
 
 ```java
 user.id();
@@ -151,11 +151,11 @@ user.activeName();
 user.enabled();
 ```
 
-Không tự động có `getId()`, `getActiveName()` hoặc `isEnabled()`. Điều này ảnh hưởng đến code gọi getter trực tiếp và một số công cụ introspection dựa trên JavaBeans convention.
+`getId()`, `getActiveName()`, and `isEnabled()` are not generated automatically. This affects code calling getters directly as well as introspection tools relying on JavaBeans conventions.
 
-### Giữ getter cũ bằng alias
+### Keeping Old Getters via Aliases
 
-Nếu muốn bên sử dụng cũ tiếp tục gọi getter trong giai đoạn chuyển đổi, có thể khai báo phương thức thông thường:
+To let existing consumers keep calling getters during a transition period, declare ordinary methods:
 
 ```java
 public record User(String id, String activeName, boolean enabled) {
@@ -176,27 +176,27 @@ public record User(String id, String activeName, boolean enabled) {
 }
 ```
 
-Các alias này có thể giữ source và binary call site nếu chữ ký cũ được bảo toàn. Tuy nhiên, chúng không biến record thành JavaBean mutable; framework phải nhận diện được record hoặc được cấu hình để gọi constructor/accessor phù hợp.
+These aliases can preserve source and binary call sites when old signatures match. However, they do not make the record a mutable JavaBean; frameworks must recognize records or be configured to invoke the right constructors and accessors.
 
-Nếu bên sử dụng dựa vào `Introspector`, property descriptor hoặc framework cũ chỉ tìm `getX()`/`setX()`, cần kiểm thử trực tiếp với phiên bản framework đó. Việc có getter alias chưa đủ nếu framework yêu cầu no-arg constructor và setter để hydrate object.
+If consumers rely on `Introspector`, property descriptors, or legacy frameworks searching strictly for `getX()`/`setX()`, test directly against that framework version. Getter aliases alone are insufficient if the framework needs a no-arg constructor and setters to hydrate objects.
 
-## 6. Setter và tính bất biến: không thể giữ nguyên semantics bằng alias
+## 6. Setters and Immutability: Mutable Semantics Cannot Be Preserved via Aliases
 
-Record component được lưu trong field `final`. Vì vậy, không thể viết một setter có tác dụng thay đổi component như setter của POJO mutable.
+Record components live in `final` fields. Thus, you cannot write a setter that mutates a component like a mutable POJO setter.
 
-Ví dụ sau không hợp lệ vì component `description` không thể được gán lại sau khi constructor kết thúc:
+The following example is invalid because `description` cannot be reassigned after the constructor completes:
 
 ```java
 public record PaymentSummary(String description) {
     public void setDescription(String description) {
-        this.description = description; // Không biên dịch
+        this.description = description; // Does not compile
     }
 }
 ```
 
-Có thể khai báo một method cùng tên setter để giữ chữ ký ở mức binary, nhưng nếu method ném `UnsupportedOperationException` thì client cũ vẫn bị thay đổi hành vi. Method no-op còn nguy hiểm hơn vì bên gọi tưởng dữ liệu đã được cập nhật trong khi thực tế không đổi. Không nên tạo alias giả để tuyên bố tương thích.
+You could declare a method with the setter's name to preserve binary signatures, yet throwing `UnsupportedOperationException` still breaks consumer behavior. A no-op method is even worse because callers assume data updated when nothing changed. Never add fake aliases to claim compatibility.
 
-Nếu client cần cập nhật dữ liệu, có thể cung cấp phương thức tạo record mới:
+If clients need to update data, provide a method returning a new record:
 
 ```java
 public record PaymentSummary(
@@ -210,17 +210,17 @@ public record PaymentSummary(
 }
 ```
 
-Client dùng:
+Client usage:
 
 ```java
 summary = summary.withDescription("Reconciled payment");
 ```
 
-Đây là API immutable mới; nó không tương đương setter cũ vì object ban đầu không thay đổi. Nếu bắt buộc duy trì semantics mutable cho client cũ, hãy giữ một class facade/adapter mutable và chuyển đổi với record ở ranh giới nội bộ.
+This is a new immutable API; it is not equivalent to the old setter because the original object does not change. If mutable semantics must be preserved for legacy clients, keep a mutable facade/adapter class and convert to/from the record at an internal boundary.
 
-## 7. Constructor, no-arg constructor và binary linkage
+## 7. Constructors, No-Arg Constructors, and Binary Linkage
 
-Record có canonical constructor tương ứng với danh sách component. Một record có component không tự sinh no-arg constructor. Có thể khai báo constructor overload nếu có quy tắc mặc định hợp lệ:
+A record has a canonical constructor matching its component list. A record with components does not automatically get a no-arg constructor. You may declare an overloaded constructor if valid defaults exist:
 
 ```java
 public record Coordinate(int x, int y) {
@@ -230,42 +230,42 @@ public record Coordinate(int x, int y) {
 }
 ```
 
-Tuy nhiên, constructor rỗng chỉ hợp lý khi `(0, 0)` là trạng thái mặc định được định nghĩa rõ. Không nên thêm constructor mặc định chỉ để làm hài lòng framework nếu nó tạo ra object không hợp lệ.
+However, a no-arg constructor only makes sense when `(0, 0)` is a well-defined default state. Do not add a default constructor just to satisfy a framework if it produces invalid objects.
 
-### Canonical constructor và binary compatibility
+### Canonical Constructors and Binary Compatibility
 
-Giả sử class cũ có constructor:
+Suppose the old class had the constructor:
 
 ```java
 public PaymentSummary(String paymentId, BigDecimal amount, String description)
 ```
 
-Record mới có cùng thứ tự và kiểu component thì canonical constructor có cùng JVM descriptor. Binary client gọi constructor đó có thể tiếp tục liên kết. Tuy nhiên, điều này không bảo đảm toàn bộ API tương thích: getter, setter, superclass, reflection và equality có thể đã thay đổi.
+If the new record keeps the exact same component order and types, its canonical constructor has the identical JVM descriptor. Binary clients calling that constructor can still link. However, that alone does not guarantee full API compatibility: getters, setters, superclasses, reflection, and equality may all have changed.
 
-Nếu đổi thứ tự component, đổi kiểu hoặc thêm/bỏ component, descriptor canonical constructor thường thay đổi. Client binary gọi descriptor cũ có thể gặp `NoSuchMethodError` nếu overload tương ứng không được giữ lại.
+Reordering components, changing types, or adding/removing components typically changes the canonical constructor's descriptor. Binary clients calling the old descriptor will hit `NoSuchMethodError` unless a matching overload is preserved.
 
-Tên tham số không nằm trong JVM method descriptor, nhưng có thể được đọc qua reflection hoặc được framework sử dụng. Thứ tự component cũng là metadata và thứ tự tham số canonical constructor, nên không thay đổi tùy tiện.
+Parameter names are not part of JVM method descriptors, yet they can be read via reflection or used by frameworks. Component order is also part of metadata and canonical constructor parameter order, so do not alter it arbitrarily.
 
-## 8. Kế thừa và các lớp phụ thuộc vào base class
+## 8. Inheritance and Classes Depending on a Base Class
 
-Record luôn là `final` và có superclass cố định là `java.lang.Record`. Record có thể `implements` interface, nhưng không thể `extends` một class nghiệp vụ khác.
+Records are always `final` with fixed superclass `java.lang.Record`. A record can `implements` interfaces, yet cannot `extends` another business class.
 
-Nếu POJO cũ kế thừa `BaseDto`, có các protected field hoặc dùng template method từ base class, không thể chuyển trực tiếp thành record mà vẫn giữ cấu trúc kế thừa đó. Nếu có client subclass POJO cũ, việc đổi cùng tên class thành record là breaking change vì record không thể được mở rộng.
+If the legacy POJO extended `BaseDto`, had `protected` fields, or used template methods from a base class, it cannot be converted directly into a record while keeping that inheritance layout. If clients subclassed the old POJO, changing that same class name into a record is a breaking change because records cannot be extended.
 
-Một số hướng xử lý:
+Options to handle this:
 
-- Thay kế thừa bằng composition nếu quan hệ chỉ nhằm tái sử dụng dữ liệu.
-- Đưa hành vi chung vào interface hoặc service bên ngoài nếu phù hợp.
-- Tạo record mới cho dữ liệu truyền tải, giữ class cũ làm facade/adapter.
-- Phát hành kiểu mới hoặc package/version API mới nếu cấu trúc kế thừa là hợp đồng công khai.
+- Replace inheritance with composition when the relationship only reused data.
+- Move shared behavior into interfaces or external services where appropriate.
+- Introduce a new record for data transport while keeping the old class as a facade/adapter.
+- Publish a new type or API package/version if the inheritance hierarchy was part of the public contract.
 
-Không nên cố chuyển một hierarchy entity/domain model sang record chỉ để giảm số dòng code. Hãy xác định rõ identity, vòng đời và khả năng mở rộng của kiểu trước khi quyết định.
+Do not force an entity/domain model hierarchy into records just to trim lines of code. Clarify identity, lifecycle, and extensibility requirements before deciding.
 
-## 9. Equality và hashCode thay đổi theo giá trị
+## 9. Equality and `hashCode` Shift to Value Semantics
 
-Nếu class cũ không override `equals()` và `hashCode()`, hai object khác instance thường không bằng nhau dù các field giống hệt nhau. Record sinh equality dựa trên component.
+If the old class did not override `equals()` and `hashCode()`, two distinct instances were normally unequal even with identical fields. Records generate equality from components.
 
-Ví dụ:
+Example:
 
 ```java
 public record UserKey(String tenant, String userId) {
@@ -277,32 +277,32 @@ UserKey second = new UserKey("acme", "U-10");
 System.out.println(first.equals(second)); // true
 ```
 
-Nếu chuyển một class dùng identity equality thành record, hành vi trong `HashMap`, `HashSet`, cache, deduplication và test có thể thay đổi. Hai key trước đây được coi là khác nhau có thể trở thành cùng một key theo giá trị.
+Converting a class that relied on identity equality into a record alters behavior in `HashMap`, `HashSet`, caches, deduplication, and tests. Two keys previously treated as distinct can become equal by value.
 
-Ngược lại, nếu class cũ đã có equality theo một tập field khác với tất cả component mới, record sẽ thay đổi semantics. Cần kiểm tra xem các component nào thực sự định nghĩa giá trị bằng nhau của domain.
+Conversely, if the old class defined equality over a subset of fields differing from all new components, converting to a record changes equality semantics. Verify which components genuinely define domain equality.
 
-Không dùng record làm entity identity chỉ vì nó có nhiều field. Nếu hai object cùng dữ liệu nhưng phải đại diện cho hai thực thể khác nhau, value equality mặc định có thể không phù hợp.
+Do not use a record for entity identity merely because it holds several fields. If two objects with identical data represent two distinct entities, default value equality may not fit.
 
-## 10. Record là bất biến nông: kiểm tra component mutable
+## 10. Records Have Shallow Immutability: Check Mutable Components
 
-Field component là `final`, nhưng đối tượng được tham chiếu có thể mutable. Ví dụ:
+Component fields are `final`, yet referenced objects can be mutable. Example:
 
 ```java
 public record SearchRequest(String query, List<String> filters) {
 }
 ```
 
-Client vẫn có thể thay đổi list sau khi tạo record:
+Clients can still mutate the list after record creation:
 
 ```java
 List<String> filters = new ArrayList<>();
 filters.add("active");
 
 SearchRequest request = new SearchRequest("orders", filters);
-filters.add("admin"); // request.filters() nhìn thấy thay đổi
+filters.add("admin"); // request.filters() observes the change
 ```
 
-Nếu muốn snapshot bất biến, tạo defensive copy trong compact constructor:
+To enforce an immutable snapshot, make a defensive copy in the compact constructor:
 
 ```java
 public record SearchRequest(String query, List<String> filters) {
@@ -312,9 +312,9 @@ public record SearchRequest(String query, List<String> filters) {
 }
 ```
 
-`List.copyOf` tạo list không thể sửa thông qua reference trả về; nó cũng từ chối phần tử `null`. Hãy xác định rõ chính sách null trước khi dùng. Với map/set, có thể dùng `Map.copyOf`/`Set.copyOf` khi semantics và thứ tự phù hợp.
+`List.copyOf` produces a list that cannot be modified via the returned reference; it also rejects `null` elements. Define your null policy before using it. For maps and sets, `Map.copyOf`/`Set.copyOf` can be used when semantics and ordering fit.
 
-Với array, cần clone cả khi nhận vào và khi trả ra nếu muốn bảo vệ trạng thái:
+For arrays, clone both on input and on accessor return if you want to protect state:
 
 ```java
 public record Payload(byte[] bytes) {
@@ -329,11 +329,11 @@ public record Payload(byte[] bytes) {
 }
 ```
 
-Lưu ý: equality mặc định của record với array component không so sánh nội dung array theo `Arrays.equals`; nó sử dụng semantics `equals` của component, mà array kế thừa identity equality. Nếu cần value equality theo nội dung array, phải định nghĩa lại `equals`/`hashCode` hoặc chọn kiểu dữ liệu phù hợp.
+Note: default record equality for array components does not compare array contents using `Arrays.equals`; it uses the component's `equals` semantics, where arrays inherit identity equality. If content-based equality is needed for arrays, override `equals`/`hashCode` or pick a more appropriate data type.
 
-## 11. Validation và normalization khi chuyển đổi
+## 11. Validation and Normalization During Migration
 
-POJO cũ có thể thực hiện validation trong constructor, setter hoặc một phương thức `validate()` riêng. Khi chuyển sang record, invariant cần được đưa vào canonical constructor để mọi instance đều hợp lệ ngay sau khi tạo.
+Legacy POJOs might validate inside constructors, setters, or a separate `validate()` method. When migrating to a record, invariants should move into the canonical constructor so every instance is valid immediately after creation.
 
 ```java
 import java.util.Objects;
@@ -353,64 +353,64 @@ public record UserProfile(String userId, String email) {
 }
 ```
 
-Khi migration, so sánh kỹ hành vi validation cũ:
+During migration, compare old validation behavior carefully:
 
-- Setter cũ có cho phép trạng thái tạm thời chưa hợp lệ không?
-- Constructor cũ có chuẩn hóa dữ liệu giống compact constructor mới không?
-- `null`, chuỗi rỗng, whitespace và giá trị mặc định được xử lý thế nào?
-- Có client phụ thuộc vào việc lỗi chỉ xuất hiện lúc gọi setter hoặc lúc lưu dữ liệu không?
+- Did old setters allow temporarily invalid intermediate states?
+- Did old constructors normalize data the same way the new compact constructor does?
+- How were `null`, empty strings, whitespace, and defaults handled?
+- Did any clients rely on errors throwing only when setters were called or upon saving?
 
-Record khuyến khích invariant được kiểm tra tại thời điểm tạo. Đây có thể là thay đổi hành vi tốt, nhưng vẫn là thay đổi cần thông báo nếu bên sử dụng trước đây cho phép object ở trạng thái chưa hoàn chỉnh.
+Records encourage validating invariants at construction time. While often a positive improvement, it is still a behavioral change that must be communicated if consumers previously relied on partially built states.
 
-## 12. Framework, JavaBeans và mapping dữ liệu
+## 12. Frameworks, JavaBeans, and Data Mapping
 
-Không phải mọi framework đều xử lý record giống nhau. Trước khi chuyển DTO được framework quản lý, hãy xác nhận phiên bản framework hỗ trợ:
+Not every framework treats records the same way. Before migrating a framework-managed DTO, confirm your framework version supports:
 
-- Nhận diện record bằng reflection.
-- Đọc record component và accessor dạng `componentName()`.
-- Gọi canonical constructor với đúng thứ tự/kiểu component.
-- Ánh xạ JSON property, validation annotation và generic type.
-- Tạo schema hoặc query projection từ record.
+- Detecting records via reflection.
+- Reading record components and `componentName()` accessors.
+- Invoking the canonical constructor with exact component order and types.
+- Mapping JSON properties, validation annotations, and generic types.
+- Generating schemas or query projections from records.
 
-Một framework JavaBeans cũ có thể tìm getter `getX()` và setter `setX()`, sau đó yêu cầu no-arg constructor để hydrate object. Record không đáp ứng mô hình mutable bean này theo mặc định. Getter alias chỉ giải quyết một phần; nếu framework cần setter, cần DTO mutable riêng hoặc nâng cấp/cấu hình framework để hỗ trợ record.
+An older JavaBeans framework may look for `getX()` and `setX()`, then require a no-arg constructor to hydrate objects. Records do not satisfy that mutable bean contract by default. Getter aliases help only partway; if the framework requires setters, keep a dedicated mutable DTO or upgrade/configure the framework for record support.
 
-Ví dụ với JSON, thay đổi tên component có thể làm tên property thay đổi theo cấu hình mặc định của serializer. Nếu API bên ngoài cần giữ JSON contract, hãy khai báo tên property tường minh bằng annotation mà framework hỗ trợ và viết contract test trên đúng phiên bản thư viện.
+For example, with JSON, renaming components can alter property names under default serializer settings. If external APIs require keeping the JSON contract, annotate property names explicitly as supported by the framework and write contract tests against the exact library version.
 
-Với ORM/entity, cần phân biệt DTO/projection với entity có identity và lifecycle. Một số framework hỗ trợ record cho projection hoặc kết quả truy vấn, nhưng entity cần proxy, lazy loading hoặc mutation có thể không phù hợp với record. Kiểm tra yêu cầu của framework cụ thể thay vì suy ra từ việc nó hỗ trợ record ở một tính năng khác.
+With ORMs/entities, distinguish DTOs/projections from entities having identity and lifecycle. Some frameworks support records for projections or query results, while entities needing proxies, lazy loading, or mutation may not suit records. Verify specific framework requirements rather than assuming support from another feature.
 
-## 13. Serialization và dữ liệu đã lưu
+## 13. Serialization and Persisted Data
 
-Nếu class cũ triển khai `Serializable`, không nên giả định chuyển sang record giữ nguyên khả năng đọc mọi dữ liệu serialized trước đây. Record có quy tắc serialization riêng; khi deserialize, canonical constructor được gọi để tạo record instance. Component, kiểu dữ liệu và constructor validation có thể ảnh hưởng quá trình đọc dữ liệu từ phiên bản cũ.
+If the old class implemented `Serializable`, do not assume migrating to a record preserves readability of all previously serialized data. Records follow distinct serialization rules: during deserialization, the canonical constructor is invoked. Components, types, and constructor validation can all affect reading data written by older versions.
 
-Nếu record được dùng với Java object serialization:
+If records are used with Java object serialization:
 
-- Tạo fixture bằng phiên bản class cũ và thử deserialize bằng phiên bản record mới.
-- Kiểm tra đổi tên, thêm/bớt component và thay đổi kiểu.
-- Kiểm tra canonical constructor mới có từ chối dữ liệu cũ không.
-- Không coi `serialVersionUID` là giải pháp tự động cho mọi thay đổi schema.
+- Generate fixtures using the old class version and test deserializing them with the new record version.
+- Test component renames, additions/removals, and type changes.
+- Verify whether the new canonical constructor rejects legacy data.
+- Never treat `serialVersionUID` as an automatic cure-all for schema changes.
 
-Với dữ liệu lưu dài hạn hoặc giao tiếp giữa các service, nên ưu tiên schema có version và serializer định nghĩa rõ mapping/compatibility (chẳng hạn JSON/Avro/Protobuf theo tiêu chuẩn của hệ thống). Không dùng định dạng `toString()` của record làm serialization format.
+For long-term storage or cross-service communication, prefer versioned schemas and serializers with explicit compatibility rules (such as JSON/Avro/Protobuf per system standards). Never use a record's `toString()` output as a serialization format.
 
-## 14. Lộ trình chuyển đổi ít rủi ro
+## 14. Low-Risk Migration Roadmap
 
-Một lộ trình thực tế có thể chia thành các bước:
+A practical roadmap breaks down into steps:
 
-1. **Kiểm kê bên sử dụng:** tìm constructor, getter/setter, subclass, reflection, serialization, framework mapping và equality usage.
-2. **Phân loại contract:** xác định API nội bộ, public library API, wire schema và persisted data.
-3. **Xác định semantics:** quyết định object có thật sự immutable/value-based hay không; component nào cần defensive copy.
-4. **Tạo record mới hoặc chuyển đổi type:** giữ nguyên tên/kiểu/thứ tự component nếu có thể, tránh thay đổi không liên quan trong cùng một release.
-5. **Cung cấp adapter:** giữ getter alias hoặc constructor overload khi chúng có thể bảo toàn semantics; dùng facade mutable nếu client vẫn cần setter.
-6. **Cập nhật framework/config:** xác nhận record support và mapping của serializer/validator/ORM.
-7. **Chạy compatibility tests:** source, binary, behavior, reflection, serialization và integration.
-8. **Thông báo migration:** đánh dấu API cũ deprecated, cung cấp ví dụ thay thế và lịch loại bỏ nếu có.
-9. **Phát hành theo version:** nếu có breaking change, dùng major version hoặc kiểu/package API mới.
-10. **Theo dõi sau phát hành:** quan sát lỗi linkage, mapping và dữ liệu trong các client đã nâng cấp.
+1. **Inventory consumers:** find constructors, getters/setters, subclasses, reflection, serialization, framework mappings, and equality usages.
+2. **Classify contracts:** distinguish internal APIs, public library APIs, wire schemas, and persisted data.
+3. **Verify semantics:** decide whether the object is genuinely immutable/value-based, and which components need defensive copies.
+4. **Create the new record or migrate the type:** preserve component names, types, and order where possible; avoid unrelated changes in the same release.
+5. **Provide adapters:** keep getter aliases or constructor overloads when they preserve semantics; keep a mutable facade if clients still need setters.
+6. **Update framework/config:** confirm record support and mappings for serializers, validators, and ORMs.
+7. **Run compatibility tests:** source, binary, behavior, reflection, serialization, and integration.
+8. **Communicate migration:** deprecate old APIs, supply replacement examples, and publish removal timelines if applicable.
+9. **Release with proper versioning:** use a major version or new API type/package for breaking changes.
+10. **Monitor post-release:** watch for linkage, mapping, and data errors from upgraded clients.
 
-Không nhất thiết phải giữ cùng tên class nếu việc chuyển đổi làm thay đổi semantics lớn. Tạo `PaymentSummaryRecord` hoặc `PaymentSummaryV2` trong giai đoạn chuyển tiếp đôi khi an toàn hơn thay thế trực tiếp một class public đang được nhiều client sử dụng.
+Keeping the exact same class name is not mandatory when conversion introduces major semantic shifts. Creating `PaymentSummaryRecord` or `PaymentSummaryV2` during transition is sometimes safer than directly replacing a widely consumed public class.
 
-## 15. Ví dụ adapter giữ API mutable cũ
+## 15. Example Adapter Preserving Legacy Mutable APIs
 
-Nếu client cũ cần setter nhưng phần lõi mới muốn dùng record bất biến, có thể giữ facade mutable chuyển đổi sang record:
+If legacy clients require setters while new core code wants an immutable record, maintain a mutable facade converting to and from the record:
 
 ```java
 import java.math.BigDecimal;
@@ -464,66 +464,66 @@ public final class LegacyPaymentSummary {
 }
 ```
 
-Facade này giữ semantics mutable cho client cũ; phần service/domain mới có thể nhận `PaymentSnapshot`. Adapter làm ranh giới chuyển đổi tường minh, nhưng cần xác định ai sở hữu object, khi nào snapshot được tạo và dữ liệu nào là nguồn chuẩn. Không nên để hai representation cùng được sửa độc lập mà không có quy tắc đồng bộ.
+This facade preserves mutable semantics for legacy clients while letting new services/domain code accept `PaymentSnapshot`. Adapters make the conversion boundary explicit, though you must decide ownership, when snapshots are taken, and which representation is the source of truth. Avoid letting both representations be mutated independently without synchronization rules.
 
-## 16. Kiểm thử tương thích cho bên sử dụng
+## 16. Testing Consumer Compatibility
 
-Một bộ kiểm thử migration nên xác nhận nhiều lớp hợp đồng, không chỉ test rằng record tạo được object.
+A thorough migration test suite validates multiple contract layers rather than only checking that the record instantiates.
 
-### Source compatibility
+### Source Compatibility
 
-Biên dịch client mẫu với API mới. Các lời gọi getter, setter, constructor, subclass và framework mapping cũ cần được rà soát. Nếu chủ đích là breaking change, cập nhật client mẫu để chứng minh hướng migration mới.
+Compile sample clients against the new API. Audit calls to old getters, setters, constructors, subclasses, and framework mappings. If a breaking change is intentional, update sample clients to document the new migration pattern.
 
-### Binary compatibility
+### Binary Compatibility
 
-Biên dịch một consumer bằng phiên bản class cũ, sau đó chạy bytecode consumer đó với artifact API mới. Kiểm tra các method descriptor cũ còn tồn tại hay lỗi linkage như `NoSuchMethodError`, `AbstractMethodError`, `IncompatibleClassChangeError` có xuất hiện.
+Compile a consumer against the old class version, then run that consumer's bytecode against the new API artifact. Verify whether old method descriptors remain present or whether linkage errors such as `NoSuchMethodError`, `AbstractMethodError`, or `IncompatibleClassChangeError` arise.
 
-Giữ nguyên canonical constructor descriptor không có nghĩa toàn bộ binary API được giữ. Phải kiểm tra riêng getter, setter, constructor overload và superclass.
+Keeping the canonical constructor descriptor unchanged does not mean the whole binary API is preserved. Test getters, setters, constructor overloads, and superclasses separately.
 
-### Behavioral compatibility
+### Behavioral Compatibility
 
-Kiểm tra:
+Verify:
 
-- Giá trị sau khi tạo và sau khi chuyển đổi từ class cũ.
-- Hành vi validation và exception.
-- Equality/hashCode và hành vi trong map/set/cache.
-- Các thao tác cập nhật trước đây có còn được hỗ trợ hoặc đã được thay bằng API tạo object mới.
-- `toString()` nếu test/log đang phụ thuộc vào chuỗi cũ.
+- Values after construction and after converting from the old class.
+- Validation behavior and exception types.
+- Equality/`hashCode` and behavior in maps, sets, and caches.
+- Whether previous update operations remain supported or were replaced by value-returning APIs.
+- `toString()` if tests or logs depend on the legacy format.
 
-### Reflection và framework compatibility
+### Reflection and Framework Compatibility
 
-Kiểm tra `Class.isRecord()`, `getRecordComponents()`, tên/kiểu/thứ tự component, accessor và constructor được framework chọn. Chạy contract test với đúng phiên bản JSON serializer, validation, ORM hoặc dependency injection trong ứng dụng.
+Test `Class.isRecord()`, `getRecordComponents()`, component names/types/order, accessors, and the constructor chosen by frameworks. Run contract tests using the exact versions of JSON serializers, validators, ORMs, or dependency injection used in the application.
 
-### Serialization compatibility
+### Serialization Compatibility
 
-Tạo dữ liệu serialized hoặc message fixture từ phiên bản trước. Đọc bằng phiên bản mới và xác nhận mapping, default, validation và lỗi được xử lý đúng. Với schema ngoài Java serialization, kiểm tra JSON key hoặc schema registry contract.
+Create serialized payloads or message fixtures from the prior version. Read them with the new version and confirm mappings, defaults, validation, and errors behave as expected. For schemas outside Java serialization, verify JSON keys or schema registry contracts.
 
-## 17. Checklist review trước khi merge
+## 17. Pre-Merge Review Checklist
 
-- [ ] Object có thực sự là value/data carrier bất biến không?
-- [ ] Tất cả bên sử dụng đã được kiểm kê chưa?
-- [ ] Getter JavaBeans có cần alias để giữ client cũ không?
-- [ ] Setter có semantics mutable bắt buộc phải giữ không?
-- [ ] Canonical constructor và các overload cũ có giữ đúng descriptor không?
-- [ ] Có client subclass hoặc phụ thuộc base class không?
-- [ ] Equality/hashCode mới có ảnh hưởng collection, cache hoặc identity không?
-- [ ] Component mutable đã được defensive copy khi cần chưa?
-- [ ] Framework và serializer hỗ trợ record trên đúng version chưa?
-- [ ] Serialization fixture và wire schema cũ đã được kiểm tra chưa?
-- [ ] Source, binary, behavior và reflection compatibility tests đã chạy chưa?
-- [ ] Breaking change, deprecation và hướng migration đã được công bố chưa?
+- [ ] Is the object genuinely an immutable value/data carrier?
+- [ ] Have all consumers been inventoried?
+- [ ] Are JavaBeans getter aliases needed for legacy clients?
+- [ ] Are mutable setter semantics strictly required to be preserved?
+- [ ] Do the canonical constructor and legacy overloads retain matching descriptors?
+- [ ] Do any clients subclass or rely on a base class?
+- [ ] Does the new `equals`/`hashCode` affect collections, caches, or identity semantics?
+- [ ] Are mutable components defensively copied where needed?
+- [ ] Do frameworks and serializers support records at the exact runtime versions?
+- [ ] Have legacy serialization fixtures and wire schemas been tested?
+- [ ] Have source, binary, behavior, and reflection compatibility tests been run?
+- [ ] Have breaking changes, deprecations, and migration guidance been published?
 
-## 18. Ghi nhớ
+## 18. Takeaways
 
-- Record phù hợp với dữ liệu có cấu trúc ổn định và value semantics rõ ràng.
-- Accessor record có tên component như `id()`, không tự sinh `getId()`.
-- Getter alias có thể giữ một phần source/binary API; setter mutable không thể được giữ nguyên semantics trong record.
-- Canonical constructor có thể giữ descriptor cũ nếu số lượng, kiểu và thứ tự tham số không đổi.
-- Record là final, không thể giữ quan hệ kế thừa class cũ.
-- `equals`/`hashCode` chuyển sang value semantics theo component và có thể làm thay đổi hành vi map/set/cache.
-- Record bất biến nông; collection, array và object mutable cần defensive copy khi cần snapshot.
-- Framework phải hỗ trợ record constructor/accessor; JavaBeans binder chỉ dựa vào no-arg/setter có thể không tương thích.
-- Serialization, JSON schema và reflection cần được kiểm thử riêng.
-- Dùng adapter/facade hoặc API version mới khi cần giữ semantics của client cũ.
+- Records suit data with stable structure and clear value semantics.
+- Record accessors use component names like `id()`, and do not generate `getId()`.
+- Getter aliases can preserve part of the source/binary API; mutable setters cannot preserve their semantics in a record.
+- Canonical constructors can retain old descriptors if parameter count, types, and order stay unchanged.
+- Records are `final`, so old class inheritance hierarchies cannot be preserved.
+- `equals`/`hashCode` switch to component-based value semantics, which can alter map/set/cache behavior.
+- Records are shallowly immutable; collections, arrays, and mutable objects require defensive copies when snapshots are needed.
+- Frameworks must support record constructors/accessors; JavaBeans binders relying solely on no-arg/setters may be incompatible.
+- Serialization, JSON schemas, and reflection require dedicated testing.
+- Use adapters/facades or versioned APIs when legacy client semantics must be preserved.
 
-Chuyển một lớp dữ liệu sang record là thay đổi thiết kế và có thể là thay đổi API. Khi kiểm kê bên sử dụng, xác định rõ value semantics, giữ adapter ở nơi cần thiết và kiểm thử source/binary/behavioral compatibility, nhóm phát triển có thể tận dụng record mà không làm gián đoạn client ngoài dự kiến.
+Migrating a data class to a record is both a design change and potentially an API change. By inventorying consumers, clarifying value semantics, keeping adapters where necessary, and testing source/binary/behavioral compatibility, teams can adopt records without unexpected client disruptions.

@@ -1,52 +1,52 @@
-# Quyền điều chỉnh quan hệ mô-đun qua ModuleLayer.Controller
+# Adjusting Module Relationships via ModuleLayer.Controller
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Java Platform Module System (JPMS) xác định module nào đọc được module nào, package nào được export và package nào được mở cho reflection. Những quan hệ này thường được khai báo tĩnh trong module-info.java. Tuy nhiên, ứng dụng có thể cần nạp plugin hoặc module bổ sung sau khi khởi động. Trong trường hợp đó, cấu hình module graph lúc build có thể chưa đủ.
+The Java Platform Module System (JPMS) determines which modules can read which modules, which packages are exported, and which packages are opened for reflection. These relationships are usually declared statically in module-info.java. However, an application may need to load plugins or additional modules after startup. In such cases, the build-time module graph configuration may not be enough.
 
-ModuleLayer.Controller là đối tượng điều khiển được trả về khi tạo module layer bằng các API defineModules của ModuleLayer. Controller cho phép thay đổi một số quan hệ truy cập của các module thuộc layer mà nó quản lý trong runtime.
+ModuleLayer.Controller is the control object returned when creating a module layer using the defineModules APIs of ModuleLayer. Controller allows modifying certain access relationships of the modules belonging to the layer it manages at runtime.
 
-Các thao tác chính:
+Primary operations:
 
-- addReads: cho phép module nguồn đọc module đích.
-- addExports: export một package của module nguồn cho module đích.
-- addOpens: mở một package của module nguồn cho module đích truy cập sâu bằng reflection.
-- layer: lấy ModuleLayer do controller quản lý.
+- addReads: allows a source module to read a target module.
+- addExports: exports a package of a source module to a target module.
+- addOpens: opens a package of a source module to a target module for deep reflection access.
+- layer: gets the ModuleLayer managed by the controller.
 
-Trong JDK hiện hành, Controller còn có enableNativeAccess cho module cần quyền truy cập native. Quyền này độc lập với reads, exports và opens.
+In current JDKs, Controller also has enableNativeAccess for modules requiring native access privileges. This permission is independent of reads, exports, and opens.
 
-Controller hữu ích cho hệ thống plugin, module được nạp động và framework cần điều chỉnh quyền truy cập có kiểm soát. Đây không phải cơ chế thay thế toàn bộ module-info.java và cũng không phải sandbox bảo mật cho mã không tin cậy.
+Controller is useful for plugin systems, dynamically loaded modules, and frameworks that need controlled access adjustments. It is not a replacement for all of module-info.java and is not a security sandbox for untrusted code.
 
-## 2. Phân biệt module, configuration, layer và controller
+## 2. Distinguishing Module, Configuration, Layer, and Controller
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| ModuleDescriptor | Mô tả tên module, requires, exports, opens, uses và provides |
-| Configuration | Kết quả resolve module dependency graph từ các ModuleFinder |
-| ModuleLayer | Tập module đã được định nghĩa và gắn với class loader trong runtime |
-| ModuleLayer.Controller | Quyền điều khiển các quan hệ truy cập của module được định nghĩa trong layer tương ứng |
+| ModuleDescriptor | Describes module name, requires, exports, opens, uses, and provides |
+| Configuration | Result of resolving the module dependency graph from ModuleFinders |
+| ModuleLayer | Set of modules defined and bound to class loaders at runtime |
+| ModuleLayer.Controller | Capability to control access relationships of modules defined in the corresponding layer |
 
-ModuleDescriptor mô tả cấu hình của module. Configuration giải quyết phụ thuộc giữa các module. ModuleLayer tạo các đối tượng Module thực tế và class loader để nạp class. Controller là capability cho phép ứng dụng điều chỉnh một số quan hệ của các module trong layer sau khi layer được tạo.
+ModuleDescriptor describes a module's configuration. Configuration resolves dependencies between modules. ModuleLayer creates the actual Module objects and class loaders to load classes. Controller is the capability that enables an application to adjust certain relationships of modules in the layer after the layer is created.
 
-Một ModuleLayer có thể có parent layer. Các module của layer con có thể đọc module ở parent theo module graph đã resolve. Controller của layer con chỉ được điều chỉnh module nguồn thuộc chính layer con mà controller quản lý; nó không thể dùng để sửa module nguồn thuộc boot layer hoặc parent layer.
+A ModuleLayer can have parent layers. Modules in a child layer can read modules in parent layers according to the resolved module graph. A child layer's Controller can only modify source modules belonging to that child layer itself; it cannot be used to modify source modules belonging to the boot layer or parent layers.
 
-## 3. Ba loại quan hệ cần phân biệt
+## 3. Three Relationships to Distinguish
 
 ### 3.1. Readability — addReads
 
-Một module cần đọc module khác trước khi có thể sử dụng các kiểu public mà module kia cung cấp và package đã được export phù hợp.
+A module must read another module before it can use public types provided by that module in appropriately exported packages.
 
 ~~~java
 controller.addReads(sourceModule, targetModule);
 ~~~
 
-Lệnh này thêm quan hệ để sourceModule đọc targetModule. Nó không tự export package nào của targetModule và cũng không mở package cho reflection.
+This adds a relationship allowing sourceModule to read targetModule. It does not automatically export any packages of targetModule and does not open packages for reflection.
 
-Ví dụ: plugin module được nạp sau khi ứng dụng khởi động cần đọc một module API đã tồn tại. Controller có thể thêm cạnh readability từ plugin module tới module API.
+Example: a plugin module loaded after application startup needs to read an existing API module. Controller can add a readability edge from the plugin module to the API module.
 
 ### 3.2. Export — addExports
 
-Exports cho phép module đích truy cập các public type trong package được export của module nguồn:
+Exports allow a target module to access public types in an exported package of a source module:
 
 ~~~java
 controller.addExports(
@@ -56,13 +56,13 @@ controller.addExports(
 );
 ~~~
 
-Đây là quyền truy cập theo quy tắc ngôn ngữ Java đối với public type và public member. Nó không cho phép reflection truy cập tùy ý vào private field hoặc private method.
+This is access under Java language rules for public types and public members. It does not allow arbitrary reflection access to private fields or private methods.
 
-Nếu package đã được export tĩnh trong module-info.java cho module đích, không cần thêm export động cho cùng quan hệ đó.
+If a package is already statically exported in module-info.java to the target module, there is no need to add a dynamic export for that same relationship.
 
 ### 3.3. Open — addOpens
 
-Opens cho phép module đích dùng reflection sâu trên package của module nguồn, bao gồm truy cập các thành viên không public khi các điều kiện của core reflection được đáp ứng:
+Opens allow a target module to use deep reflection on a source module's package, including accessing non-public members when core reflection conditions are satisfied:
 
 ~~~java
 controller.addOpens(
@@ -72,23 +72,23 @@ controller.addOpens(
 );
 ~~~
 
-addOpens thường cần cho dependency injection, object mapper, serializer, ORM hoặc framework cần truy cập private member bằng reflection.
+addOpens is commonly needed for dependency injection, object mappers, serializers, ORMs, or frameworks that must access private members via reflection.
 
-opens không tương đương exports. Một package được mở cho reflection không vì thế trở thành API public có thể import và gọi khi biên dịch. Ngược lại, exports cũng không tự cho phép setAccessible trên private member của package.
+opens is not equivalent to exports. A package opened for reflection does not thereby become a public API that can be imported and called at compile time. Conversely, exports does not automatically allow setAccessible on private members of the package.
 
-### Bảng so sánh
+### Comparison Table
 
-| API | Quan hệ được thêm | Dùng khi |
+| API | Added Relationship | When Used |
 |---|---|---|
-| addReads(source, target) | source đọc target | Source cần đọc kiểu trong target |
-| addExports(source, package, target) | source export package cho target | Target cần truy cập public type/member |
-| addOpens(source, package, target) | source mở package cho target | Target cần deep reflection |
+| addReads(source, target) | source reads target | Source needs to read types in target |
+| addExports(source, package, target) | source exports package to target | Target needs access to public types/members |
+| addOpens(source, package, target) | source opens package to target | Target needs deep reflection |
 
-Các quan hệ có hướng. addReads(A, B) không khiến B đọc A. addExports(A, p, B) và addOpens(A, p, B) chỉ cấp quyền cho B đối với package p của A.
+Relationships are directional. addReads(A, B) does not cause B to read A. addExports(A, p, B) and addOpens(A, p, B) grant permission only to B for package p of A.
 
-## 4. Tạo ModuleLayer.Controller
+## 4. Creating a ModuleLayer.Controller
 
-Các phương thức static defineModules của ModuleLayer trả về Controller. Ví dụ thường dùng là defineModulesWithOneLoader:
+The static defineModules methods on ModuleLayer return a Controller. A common example is defineModulesWithOneLoader:
 
 ~~~java
 ModuleLayer.Controller controller =
@@ -101,35 +101,35 @@ ModuleLayer.Controller controller =
 ModuleLayer pluginLayer = controller.layer();
 ~~~
 
-Tham số:
+Parameters:
 
-- configuration là kết quả resolve các module cần nạp.
-- List.of(ModuleLayer.boot()) là danh sách parent layer.
-- ClassLoader.getSystemClassLoader() là parent class loader dùng khi định nghĩa layer.
-- controller.layer() trả về layer mới đã được định nghĩa.
+- configuration is the result of resolving the modules to load.
+- List.of(ModuleLayer.boot()) is the list of parent layers.
+- ClassLoader.getSystemClassLoader() is the parent class loader used when defining the layer.
+- controller.layer() returns the newly defined layer.
 
-Các lựa chọn tạo layer:
+Layer creation options:
 
-| API | Cách gắn class loader |
+| API | Class Loader Assignment |
 |---|---|
-| defineModulesWithOneLoader | Các module mới dùng chung một class loader cho layer |
-| defineModulesWithManyLoaders | Mỗi module mới có class loader riêng |
-| defineModules | Ứng dụng cung cấp Function ánh xạ tên module sang class loader |
+| defineModulesWithOneLoader | New modules share one class loader for the layer |
+| defineModulesWithManyLoaders | Each new module gets its own class loader |
+| defineModules | Application supplies a Function mapping module names to class loaders |
 
-Chọn one loader khi các module plugin cần chia sẻ cách nạp class trong cùng một layer và không cần cô lập loader riêng. Chọn many loaders khi muốn mỗi module có loader riêng, ví dụ cần kiểm soát vòng đời hoặc xung đột class. Dùng defineModules khi hệ thống có chính sách class loader đặc thù.
+Choose one loader when plugin modules need to share class loading within the same layer and do not require separate loader isolation. Choose many loaders when you want each module to have its own loader, such as when controlling lifecycles or class conflicts. Use defineModules when the system has a specialized class-loader policy.
 
-Các phương thức instance cùng tên trên một ModuleLayer có thể trả về ModuleLayer trực tiếp. Nếu cần Controller để điều chỉnh quan hệ truy cập, dùng overload static nhận danh sách parent layer.
+Instance methods with the same names on a ModuleLayer may return ModuleLayer directly. If you need a Controller to adjust access relationships, use the static overloads that take a list of parent layers.
 
-## 5. Ví dụ điều chỉnh reads, exports và opens
+## 5. Example: Adjusting reads, exports, and opens
 
-Giả sử ứng dụng có một module plugin được biên dịch riêng. Module plugin không export package nội bộ:
+Suppose an application has a separately compiled plugin module. The plugin module does not export its internal package:
 
 ~~~java
 module com.acme.plugin {
 }
 ~~~
 
-Lớp trong package nội bộ:
+Class in the internal package:
 
 ~~~java
 package com.acme.plugin.internal;
@@ -146,7 +146,7 @@ public final class PluginApi {
 }
 ~~~
 
-Ứng dụng chính chạy trên classpath và tạo layer cho plugin. Sau đó ứng dụng thêm các quan hệ cần thiết bằng controller:
+The main application runs on the classpath and creates a layer for the plugin. Then the application adds the necessary relationships using the controller:
 
 ~~~java
 import java.lang.module.Configuration;
@@ -215,23 +215,23 @@ public final class Main {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. ModuleFinder.of(Path.of("mods")) tìm các module đã được biên dịch trong thư mục mods.
-2. resolve tạo Configuration từ boot configuration và module plugin được chọn làm root.
-3. defineModulesWithOneLoader tạo layer con và trả về controller.
-4. controller.layer() lấy layer mới.
-5. findModule tìm module plugin trong layer.
-6. addReads thêm quan hệ đọc từ plugin tới module chứa Main.
-7. addExports cho phép module chứa Main truy cập public type trong package nội bộ.
-8. addOpens cho phép module chứa Main truy cập private member qua reflection.
-9. findLoader lấy class loader của module plugin để nạp PluginApi.
+1. ModuleFinder.of(Path.of("mods")) finds compiled modules in the mods directory.
+2. resolve creates a Configuration from the boot configuration with the plugin module selected as root.
+3. defineModulesWithOneLoader creates the child layer and returns the controller.
+4. controller.layer() gets the new layer.
+5. findModule looks up the plugin module in the layer.
+6. addReads adds a read relationship from the plugin to the module containing Main.
+7. addExports allows the module containing Main to access public types in the internal package.
+8. addOpens allows the module containing Main to access private members via reflection.
+9. findLoader obtains the plugin module's class loader to load PluginApi.
 
-Trong ví dụ, module đích là unnamed module chứa Main vì Main chạy trên classpath. Trong ứng dụng modular thực tế, nên truyền module đích cụ thể của framework hoặc module ứng dụng cần quyền truy cập.
+In the example, the target module is the unnamed module containing Main because Main runs on the classpath. In real modular applications, pass the specific target module of the framework or application module requiring access.
 
-## 6. Biên dịch và chạy ví dụ
+## 6. Compiling and Running the Example
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 project/
@@ -244,7 +244,7 @@ project/
 └── Main.java
 ~~~
 
-Biên dịch module plugin theo Java 17:
+Compile the plugin module targeting Java 17:
 
 ~~~bash
 mkdir -p mods app-out
@@ -255,13 +255,13 @@ javac --release 17 \
   -m com.acme.plugin
 ~~~
 
-Biên dịch ứng dụng khởi chạy:
+Compile the launcher application:
 
 ~~~bash
 javac --release 17 -d app-out Main.java
 ~~~
 
-Chạy từ thư mục project:
+Run from the project directory:
 
 ~~~bash
 java -cp app-out Main
@@ -280,15 +280,15 @@ message=Hello from dynamic module
 secret=module-private
 ~~~
 
-Output cho thấy trước khi điều chỉnh, plugin không đọc module chứa Main, package chưa được export và chưa được mở cho module đó. Sau khi gọi controller, cả ba quan hệ đều được thiết lập và các thao tác truy cập tương ứng thành công.
+The output shows that before adjustment, the plugin does not read the module containing Main, and the package is neither exported nor opened to that module. After calling the controller, all three relationships are established and the corresponding access operations succeed.
 
-## 7. Phạm vi và giới hạn của Controller
+## 7. Scope and Limitations of Controller
 
-Controller chỉ cho phép điều chỉnh module nguồn thuộc layer do chính controller quản lý. Đối số target có thể là module khác, ví dụ module trong parent layer hoặc unnamed module, nhưng source phải thuộc controlled layer.
+Controller only permits modifying source modules belonging to the layer managed by that controller itself. The target argument can be another module, such as a module in a parent layer or an unnamed module, but source must belong to the controlled layer.
 
-Nếu source không nằm trong layer đó, controller ném IllegalArgumentException. Nếu package được export hoặc mở không tồn tại trong source module, thao tác cũng không hợp lệ.
+If source is not in that layer, controller throws IllegalArgumentException. If the package being exported or opened does not exist in the source module, the operation is likewise invalid.
 
-Ví dụ kiểm tra giới hạn layer:
+Example checking layer boundaries:
 
 ~~~java
 Module bootModule = Object.class.getModule();
@@ -300,34 +300,34 @@ try {
 }
 ~~~
 
-java.base thuộc boot layer, không thuộc layer plugin mới. Controller của plugin layer vì vậy không thể sửa quan hệ đọc của java.base.
+java.base belongs to the boot layer, not the new plugin layer. The plugin layer's controller therefore cannot modify the read relationships of java.base.
 
-Một số lưu ý khác:
+Additional points to note:
 
-- Controller chỉ thêm quan hệ truy cập; không xóa các quan hệ đã tồn tại.
-- Thay đổi chỉ áp dụng trong runtime của tiến trình hiện tại.
-- Controller không sửa module-info.class, source code hoặc artifact JAR.
-- Thay đổi không giúp mã nguồn biên dịch được nếu package chưa export tại thời điểm compile. Cần khai báo module descriptor phù hợp hoặc thiết kế bước build riêng.
-- Controller không tự resolve dependency bị thiếu. Module graph phải resolve thành công trước khi layer được tạo.
-- Controller không tự tải module mới vào layer đã tồn tại. Muốn nạp tập module khác, hãy resolve và tạo layer mới.
-- Controller không cung cấp cơ chế rollback các thay đổi đã áp dụng. Hãy xác định quyền cần cấp trước khi gọi.
-- ModuleLayer và controller không phải sandbox cách ly mã độc. Mã plugin chạy trong cùng tiến trình vẫn có thể sử dụng các API mà runtime cấp cho nó.
+- Controller only adds access relationships; it does not remove existing relationships.
+- Changes apply only at runtime within the current process.
+- Controller does not modify module-info.class, source code, or JAR artifacts.
+- Changes do not allow source code to compile if a package is unexported at compile time. Declare appropriate module descriptors or configure a separate build step.
+- Controller does not automatically resolve missing dependencies. The module graph must resolve successfully before the layer is created.
+- Controller does not load new modules into an existing layer. To load a different set of modules, resolve and create a new layer.
+- Controller provides no rollback mechanism for applied changes. Determine the permissions to grant before invoking it.
+- ModuleLayer and controller are not a sandbox isolating malicious code. Plugin code running in the same process can still use APIs granted to it by the runtime.
 
-## 8. Không nhầm Controller với Module API
+## 8. Do Not Confuse Controller with the Module API
 
-Lớp Module cũng có các phương thức addReads, addExports, addOpens và addUses. Đây là API trên một Module instance và có quy tắc caller riêng.
+The Module class also has addReads, addExports, addOpens, and addUses methods. Those are APIs on a Module instance and have caller-based rules.
 
-ModuleLayer.Controller được thiết kế để framework hoặc launcher kiểm soát các module nguồn thuộc layer mà nó vừa tạo. Vì vậy, khi ứng dụng tạo module layer động, giữ controller ở thành phần quản lý layer và chỉ cấp nó cho code đáng tin cậy.
+ModuleLayer.Controller is designed for frameworks or launchers to control source modules belonging to a layer they just created. Therefore, when an application creates dynamic module layers, keep the controller inside the layer management component and grant it only to trusted code.
 
-Một điểm dễ nhầm: ModuleLayer.Controller không có phương thức addUses. Trong JDK hiện đại, Module có phương thức addUses(Class<?>) riêng. Nếu consumer cần dùng service, cách khai báo tĩnh rõ ràng vẫn là uses trong module-info.java; provider khai báo provides. Không tự thêm một API addUses vào Controller vì API đó không tồn tại trên lớp này.
+One common misconception: ModuleLayer.Controller does not have an addUses method. In modern JDKs, Module has its own addUses(Class<?>) method. If a consumer needs to use a service, the explicit static declaration remains uses in module-info.java; the provider declares provides. Do not invent an addUses API on Controller because that API does not exist on this class.
 
-Tương tự, Controller không có addExportsToAllUnnamed hay addOpensToAllUnnamed. Nó cấp quyền cho một module đích cụ thể qua addExports và addOpens. Nếu cần mở cho nhiều module, hãy xác định từng module đích và cấp quyền có chủ đích.
+Similarly, Controller does not have addExportsToAllUnnamed or addOpensToAllUnnamed. It grants permission to a specific target module via addExports and addOpens. If you need to open to multiple modules, identify each target module and grant permissions deliberately.
 
-## 9. addOpens và framework reflection
+## 9. addOpens and Reflection Frameworks
 
-Framework như dependency injection, ORM hoặc serializer có thể cần truy cập private field và constructor. Trong JPMS, public API và deep reflection là hai quyền riêng.
+Frameworks such as dependency injection, ORMs, or serializers may need access to private fields and constructors. In JPMS, public APIs and deep reflection are two separate permissions.
 
-Ví dụ module ứng dụng mở một package cho framework ngay từ descriptor:
+Example of an application module opening a package to a framework directly in its descriptor:
 
 ~~~java
 module com.acme.model {
@@ -335,7 +335,7 @@ module com.acme.model {
 }
 ~~~
 
-Nếu package chỉ cần mở tại runtime sau khi plugin layer được tạo, controller có thể cấp quyền:
+If the package only needs to be opened at runtime after the plugin layer is created, the controller can grant access:
 
 ~~~java
 controller.addOpens(
@@ -345,13 +345,13 @@ controller.addOpens(
 );
 ~~~
 
-Nên ưu tiên opens có giới hạn module đích. Mở package cho tất cả module làm tăng bề mặt truy cập và khiến ranh giới encapsulation khó kiểm soát.
+Prefer qualified opens limited to specific target modules. Opening a package to all modules increases the access surface and makes encapsulation boundaries harder to control.
 
-Nếu chỉ cần gọi public API, dùng exports thay vì opens. Nếu framework cần đọc hoặc ghi private field bằng reflection, dùng opens. Không thêm cả hai nếu chỉ một quyền đáp ứng yêu cầu.
+If only public API calls are needed, use exports instead of opens. If a framework needs to read or write private fields via reflection, use opens. Do not add both if only one permission satisfies the requirement.
 
-## 10. ModuleLayer và ServiceLoader
+## 10. ModuleLayer and ServiceLoader
 
-Module layer thường được dùng để nạp plugin cung cấp service. Consumer khai báo uses và provider khai báo provides trong module descriptor. Sau khi tạo layer, ứng dụng có thể khám phá provider trong layer đó:
+Module layers are often used to load plugins that provide services. Consumers declare uses and providers declare provides in their module descriptors. After creating a layer, an application can discover providers in that layer:
 
 ~~~java
 ServiceLoader<PluginService> services =
@@ -362,59 +362,59 @@ for (PluginService service : services) {
 }
 ~~~
 
-Module tiêu thụ service vẫn cần khai báo uses trong module descriptor hoặc đáp ứng điều kiện của API Module.addUses. Module provider phải được resolve vào layer và khai báo provides đúng service type.
+The service-consuming module still needs to declare uses in its module descriptor or satisfy the requirements of Module.addUses. The provider module must be resolved into the layer and declare provides with the matching service type.
 
-Controller không tự đăng ký provider, không thay thế uses/provides và không làm cho module chưa resolve trở thành provider. Vai trò của nó là điều chỉnh quan hệ đọc/export/open khi module layer đã được tạo.
+Controller does not register providers automatically, does not replace uses/provides, and does not turn an unresolved module into a provider. Its role is to adjust read/export/open relationships once the module layer has been created.
 
-Nếu plugin layer có nhiều provider, hãy xử lý trường hợp không có provider và ServiceConfigurationError riêng biệt. Provider discovery có thể lazy; lỗi chỉ xuất hiện khi duyệt iterator hoặc stream.
+If a plugin layer contains multiple providers, handle the no-provider case and ServiceConfigurationError separately. Provider discovery can be lazy; errors may surface only when iterating the iterator or stream.
 
-## 11. Quản lý vòng đời và quyền truy cập
+## 11. Lifecycle and Access Management
 
-Trong hệ thống plugin, nên có một thành phần quản lý vòng đời module layer:
+In a plugin system, there should be a component managing the module layer lifecycle:
 
-1. Xác định module plugin và phiên bản API tương thích.
-2. Resolve module graph trước khi định nghĩa layer.
-3. Tạo layer bằng một trong các defineModules* phù hợp.
-4. Giữ controller trong thành phần quản lý tin cậy.
-5. Chỉ thêm reads, exports hoặc opens tối thiểu cho module đích đã xác định.
-6. Khởi tạo service/plugin và theo dõi lỗi nạp.
-7. Khi cần thay đổi tập module, tạo layer mới và chuyển traffic theo kế hoạch.
-8. Loại bỏ tham chiếu tới layer, class loader và plugin instance khi không còn sử dụng.
+1. Identify the plugin module and compatible API version.
+2. Resolve the module graph before defining the layer.
+3. Create the layer using one of the appropriate defineModules* methods.
+4. Keep the controller within a trusted management component.
+5. Add only the minimal reads, exports, or opens for identified target modules.
+6. Instantiate services/plugins and monitor loading errors.
+7. When changing the module set is needed, create a new layer and shift traffic according to plan.
+8. Drop references to the layer, class loaders, and plugin instances when no longer used.
 
-Java không cung cấp thao tác unload một module riêng lẻ khỏi ModuleLayer. Class có thể được thu hồi khi class loader và mọi đối tượng liên quan không còn được tham chiếu, nhưng garbage collection không phải thao tác đồng bộ hay được bảo đảm xảy ra ngay. Thiết kế plugin cần tránh giữ static reference, thread, executor hoặc callback tới class loader cũ.
+Java does not provide an operation to unload an individual module from a ModuleLayer. Classes can be reclaimed when their class loader and all associated objects are no longer referenced, though garbage collection is neither synchronous nor guaranteed to occur immediately. Plugin designs must avoid keeping static references, threads, executors, or callbacks pointing to old class loaders.
 
-Không truyền controller cho plugin không tin cậy. Bất kỳ code nào có controller đều có thể thay đổi các quan hệ mà controller cho phép trong layer. Hãy xem controller như một capability nhạy cảm và giữ nó trong bootstrap hoặc plugin manager.
+Do not pass the controller to untrusted plugins. Any code holding the controller can modify the relationships the controller permits within the layer. Treat the controller as a sensitive capability and keep it inside the bootstrap or plugin manager.
 
-## 12. Lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| IllegalArgumentException: module not in layer | Source module không thuộc layer của controller | Dùng controller được trả về khi tạo đúng layer chứa source |
-| Package không tồn tại | Tên package truyền cho addExports/addOpens sai hoặc module không chứa package đó | Kiểm tra Module.getPackages() và tên package |
-| ClassNotFoundException khi nạp plugin | Module không được resolve hoặc dùng sai class loader | Kiểm tra ModuleFinder, Configuration và layer.findLoader |
-| IllegalAccessException khi gọi public method | Package chưa export cho module gọi hoặc module gọi không đọc source | Kiểm tra addReads và addExports |
-| InaccessibleObjectException khi setAccessible | Package chưa open cho module thực hiện reflection | Cấp addOpens cho đúng module đích |
-| LayerInstantiationException | Module graph có dependency thiếu, tên trùng hoặc split package | Kiểm tra configuration và module path |
-| Controller không sửa được boot module | Source thuộc parent/boot layer, ngoài phạm vi controller | Tạo layer phù hợp hoặc thiết kế quyền tĩnh từ module nguồn |
-| Thay đổi không có tác dụng lúc compile | Controller chỉ thay đổi runtime | Khai báo requires/exports phù hợp trong module descriptor hoặc điều chỉnh cấu hình build |
+| IllegalArgumentException: module not in layer | Source module does not belong to the controller's layer | Use the controller returned when creating the exact layer containing source |
+| Package does not exist | Package name passed to addExports/addOpens is wrong or module does not contain that package | Check Module.getPackages() and the package name |
+| ClassNotFoundException when loading plugin | Module was not resolved or wrong class loader used | Check ModuleFinder, Configuration, and layer.findLoader |
+| IllegalAccessException when calling public method | Package not exported to caller or caller does not read source | Check addReads and addExports |
+| InaccessibleObjectException on setAccessible | Package not open to module performing reflection | Grant addOpens for the exact target module |
+| LayerInstantiationException | Module graph has missing dependencies, duplicate names, or split packages | Check configuration and module path |
+| Controller cannot modify boot module | Source belongs to parent/boot layer, outside controller scope | Create an appropriate layer or design static permissions from the source module |
+| Changes have no effect at compile time | Controller only modifies runtime state | Declare appropriate requires/exports in the module descriptor or adjust build configuration |
 
-Không dùng addOpens để chữa mọi lỗi truy cập. Hãy xác định lỗi nằm ở readability, export hay deep reflection rồi chỉ cấp đúng quyền cần thiết.
+Do not use addOpens to cure every access error. Identify whether the error involves readability, export, or deep reflection, and grant only the exact permission required.
 
-## 13. Checklist áp dụng
+## 13. Implementation Checklist
 
-- [ ] Module plugin được resolve thành công trước khi tạo layer.
-- [ ] Chọn one loader, many loaders hoặc custom loader theo kiến trúc.
-- [ ] Dùng static defineModules* khi cần giữ ModuleLayer.Controller.
-- [ ] Source module truyền vào controller thuộc layer mà controller quản lý.
-- [ ] addReads chỉ được dùng khi source thực sự cần đọc target.
-- [ ] addExports chỉ mở public API cần thiết cho module đích.
-- [ ] addOpens chỉ dùng khi framework cần deep reflection.
-- [ ] Controller được giữ bởi thành phần quản lý tin cậy.
-- [ ] Không coi ModuleLayer là sandbox bảo mật.
-- [ ] Kiểm thử module graph và plugin trên JDK runtime thực tế.
-- [ ] Thiết kế vòng đời class loader và plugin để tránh giữ reference không cần thiết.
+- [ ] The plugin module resolves successfully before creating the layer.
+- [ ] Choose one loader, many loaders, or custom loader according to the architecture.
+- [ ] Use static defineModules* when you need to keep ModuleLayer.Controller.
+- [ ] The source module passed to controller belongs to the layer managed by that controller.
+- [ ] addReads is used only when source genuinely needs to read target.
+- [ ] addExports exposes only necessary public APIs to the target module.
+- [ ] addOpens is used only when frameworks need deep reflection.
+- [ ] Controller is retained by a trusted management component.
+- [ ] Do not treat ModuleLayer as a security sandbox.
+- [ ] Test the module graph and plugins on a real JDK runtime.
+- [ ] Design class loader and plugin lifecycles to avoid retaining unnecessary references.
 
-## Tài liệu tham khảo
+## References
 
 - [ModuleLayer API — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ModuleLayer.html)
 - [ModuleLayer.Controller API — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ModuleLayer.Controller.html)

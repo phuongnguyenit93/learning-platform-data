@@ -1,104 +1,104 @@
-# Đọc ghi tệp hoặc phục vụ kết nối bằng kênh bất đồng bộ trong Java (NIO.2)
+# Reading and Writing Files or Serving Connections with Asynchronous Channels in Java (NIO.2)
 
-## 1. Mục tiêu và phạm vi sử dụng
+## 1. Objectives and Scope of Use
 
-Trong ứng dụng Java, một tác vụ I/O thường cần chờ dữ liệu từ ổ đĩa hoặc socket. API **kênh bất đồng bộ (asynchronous channels)** của `java.nio.channels` cho phép **khởi tạo thao tác** rồi nhận kết quả sau, thay vì buộc luồng gọi phải chờ ngay trong phương thức `read`, `write` hoặc `accept`.
+In Java applications, an I/O task often needs to wait for data from disk or a socket. The **asynchronous channels** API in `java.nio.channels` lets you **initiate an operation** and receive the result later, rather than forcing the calling thread to block directly inside `read`, `write`, or `accept`.
 
-Bài thực hành tổng hợp hai trường hợp vẫn phù hợp với Java hiện đại:
+This practice combines two cases that remain relevant in modern Java:
 
-- **Tệp:** `AsynchronousFileChannel` đọc/ghi từ một `Path` với **vị trí byte tường minh**.
-- **Kết nối TCP:** `AsynchronousServerSocketChannel` tiếp nhận client và `AsynchronousSocketChannel` thực hiện kết nối, đọc/ghi stream bằng `CompletionHandler` hoặc `Future`.
+- **Files:** `AsynchronousFileChannel` reads/writes a `Path` using **explicit byte positions**.
+- **TCP connections:** `AsynchronousServerSocketChannel` accepts clients and `AsynchronousSocketChannel` connects and reads/writes streams using `CompletionHandler` or `Future`.
 
-Đây là các API NIO.2 đã có từ Java 7 và vẫn được hỗ trợ. Ví dụ biên dịch bằng **Java 17+**, chỉ dùng thư viện chuẩn JDK. Chúng minh họa cơ chế bất đồng bộ, kiểm soát buffer, xử lý partial I/O, đóng tài nguyên và giới hạn dữ liệu; không quảng bá mô hình này là cách duy nhất hoặc luôn nhanh hơn mọi giải pháp I/O khác.
+These are NIO.2 APIs available since Java 7 and still supported. Examples compile on **Java 17+** using only the JDK standard library. They demonstrate asynchronous mechanics, buffer control, partial I/O handling, resource closing, and data bounds; they do not promote this model as the sole approach or always faster than every other I/O solution.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Phân biệt lời gọi *khởi tạo I/O bất đồng bộ* với lời gọi `Future.get()` **đợi đồng bộ**.
-2. Dùng `ByteBuffer` đúng với `position`, `limit`, `flip` và `hasRemaining()`.
-3. Đọc/ghi tệp theo offset, xử lý EOF và trường hợp mỗi lần truyền ít byte hơn yêu cầu.
-4. Tạo TCP server loopback một client với `accept`, `read`, `write` và callback xử lý thành công/thất bại.
-5. Dùng giao thức TCP có **framing** (độ dài + payload) thay vì giả định mỗi lần `read` là một message.
-6. Đánh giá cancellation, timeout, backpressure, lifecycle và lựa chọn thay thế bằng virtual threads.
+1. Distinguish *initiating asynchronous I/O* from calling `Future.get()` to **wait synchronously**.
+2. Use `ByteBuffer` properly with `position`, `limit`, `flip`, and `hasRemaining()`.
+3. Read/write files by offset, handling EOF and transfers returning fewer bytes than requested.
+4. Build a single-client loopback TCP server with `accept`, `read`, `write`, and success/failure callbacks.
+5. Use a **framed** TCP protocol (length + payload) rather than assuming every `read` delivers a complete message.
+6. Evaluate cancellation, timeouts, backpressure, lifecycle, and virtual-thread alternatives.
 
-## 2. Hai cách nhận kết quả: Future và CompletionHandler
+## 2. Two Ways to Receive Results: Future and CompletionHandler
 
-`AsynchronousChannel` có hai mẫu API:
+`AsynchronousChannel` offers two API patterns:
 
 ~~~java
-// Mẫu 1: gọi trả về Future ngay, kết quả có sau.
+// Pattern 1: returns a Future immediately; result arrives later.
 Future<Integer> pending = channel.read(buffer, position);
-int bytesRead = pending.get(); // Đợi; luồng gọi bị block tại đây.
+int bytesRead = pending.get(); // Waits; calling thread blocks here.
 
-// Mẫu 2: callback hoàn thành hoặc thất bại.
+// Pattern 2: completion or failure callback.
 channel.read(buffer, position, buffer, new CompletionHandler<Integer, ByteBuffer>() {
     @Override
     public void completed(Integer count, ByteBuffer target) {
-        // Dùng count và target khi I/O hoàn thành.
+        // Use count and target once I/O completes.
     }
 
     @Override
     public void failed(Throwable error, ByteBuffer target) {
-        // Xử lý hoặc chuyển tiếp lỗi; giải phóng tài nguyên khi cần.
+        // Handle or propagate error; release resources as needed.
     }
 });
 ~~~
 
-*Đoạn trên chỉ là minh họa API của `AsynchronousFileChannel`, giả sử `channel` là file channel đã mở, `buffer` là `ByteBuffer` và đã import `Future`/`CompletionHandler`. Chương trình độc lập đầy đủ nằm ở phần 6.*
+*The snippet above only illustrates the `AsynchronousFileChannel` API, assuming `channel` is an open file channel, `buffer` is a `ByteBuffer`, and `Future`/`CompletionHandler` are imported. The complete standalone program is in Section 6.*
 
-| Cách | Điểm mạnh | Điều cần chú ý |
+| Approach | Strengths | Caveats |
 | --- | --- | --- |
-| `Future<V>` | Dễ kết hợp vào luồng điều khiển tuần tự, kiểm tra `isDone()` hoặc đợi có timeout | `get()` làm **luồng gọi** chờ; dùng nó ngay sau mỗi operation có thể mất lợi thế không chặn luồng của async I/O |
-| `CompletionHandler<V,A>` | Callback được gọi khi operation hoàn thành, không yêu cầu thread gọi đứng đợi | Quản lý trạng thái, buffer, lỗi, đóng channel; giữ callback ngắn và không làm việc blocking lâu |
-| `CompletableFuture` tự bọc callback | Hữu ích để nối các bước `thenCompose`/`whenComplete` và tập trung luồng lỗi | NIO.2 không tự trả `CompletableFuture` cho mọi API; cần adapter tự viết hoặc library phù hợp |
+| `Future<V>` | Easy to integrate into sequential control flow, check `isDone()`, or wait with timeout | `get()` blocks the **calling thread**; calling it immediately after every operation negates async non-blocking benefits |
+| `CompletionHandler<V,A>` | Callback invoked on completion without blocking the initiating thread | Requires managing state, buffers, errors, and channel closure; keep callbacks short and non-blocking |
+| `CompletableFuture` wrapping callbacks | Useful for chaining `thenCompose`/`whenComplete` and centralizing error flow | NIO.2 does not natively return `CompletableFuture` across all APIs; needs a custom adapter or library |
 
-**Hai nhầm lẫn quan trọng:**
+**Two common misconceptions:**
 
-- “API async” không đồng nghĩa “mỗi bước đều non-blocking”: `Future.get()` vẫn chặn luồng chờ completion, dù operation đã được khởi tạo bất đồng bộ.
-- “Async file” không bảo đảm kernel có native asynchronous disk I/O trên mọi hệ điều hành/provider. Cơ chế triển khai có thể sử dụng pool thread để phục vụ I/O; cần đo throughput/latency thực tế trước khi chọn.
+- "Async API" does not mean "every step is non-blocking": `Future.get()` still blocks a thread waiting for completion, even though the operation started asynchronously.
+- "Async file" does not guarantee the OS kernel provides native asynchronous disk I/O on every OS/provider. Implementations may use a thread pool to serve I/O; measure real throughput and latency before choosing.
 
-Một `CompletionHandler` nhận đối tượng **attachment** do caller truyền vào, hữu ích để mang context cho callback. Ví dụ với file có thể truyền chính `ByteBuffer` như mẫu trên. Completion của channel group thường chạy trên thread pool của group, **không giả định** callback chạy trên thread đã khởi tạo thao tác.
+A `CompletionHandler` receives an **attachment** object passed by the caller, useful for carrying context into the callback. For files, you can pass the `ByteBuffer` itself as shown above. Channel-group completions typically run on the group's thread pool; **never assume** callbacks run on the thread that initiated the operation.
 
-## 3. Nền tảng cần nắm trước khi viết mã
+## 3. Fundamentals to Understand Before Coding
 
-### 3.1. ByteBuffer lưu trạng thái, không chỉ lưu byte[]
+### 3.1. ByteBuffer holds state, not just a `byte[]`
 
-Một `ByteBuffer` có các thuộc tính:
+A `ByteBuffer` has these properties:
 
-- `capacity`: dung lượng cố định.
-- `position`: nơi thao tác tiếp theo đọc hoặc ghi.
-- `limit`: giới hạn vùng còn có thể thao tác.
-- `remaining()` = `limit - position`: số byte còn lại trong trạng thái hiện tại.
+- `capacity`: fixed maximum size.
+- `position`: index where the next read or write occurs.
+- `limit`: boundary of the active region.
+- `remaining()` = `limit - position`: bytes left in the current state.
 
-Quy trình thường gặp:
+Common workflow:
 
 ~~~text
-Nhận dữ liệu từ channel vào buffer:
-  clear() hoặc buffer mới -> channel.read(buffer)
-  -> đợi hoặc nhận completion -> flip()
-  -> decode, parse hoặc lấy dữ liệu
+Reading data from channel into buffer:
+  clear() or fresh buffer -> channel.read(buffer)
+  -> wait or receive completion -> flip()
+  -> decode, parse, or extract data
 
-Gửi dữ liệu từ buffer ra channel:
+Writing data from buffer to channel:
   put(...) -> flip() -> channel.write(buffer)
-  -> nếu hasRemaining(), tiếp tục write phần còn lại
+  -> if hasRemaining(), continue writing remaining bytes
 ~~~
 
-`flip()` đổi buffer từ chế độ ghi sang chế độ đọc: đặt `limit` tại vị trí hiện tại và `position` về 0. `clear()`/`compact()` **không xóa dữ liệu khỏi bộ nhớ**; chỉ thay đổi con trỏ, vì vậy đừng dùng buffer còn chứa dữ liệu nhạy cảm mà không có chính sách phù hợp.
+`flip()` switches a buffer from write mode to read mode: it sets `limit` to the current position and resets `position` to 0. `clear()`/`compact()` **do not erase bytes from memory**; they only adjust pointers, so never reuse buffers holding sensitive data without appropriate clearing policies.
 
-**Không sửa hoặc dùng lại buffer khi operation vẫn pending.** Các phương thức đọc/ghi bất đồng bộ có thể cập nhật `position` và byte content sau khi call trả về. Chỉ tái sử dụng khi nhận completion; không cho hai operation đồng thời sửa cùng buffer nếu không có cơ chế đồng bộ và phân vùng rõ.
+**Never modify or reuse a buffer while an operation is pending.** Asynchronous read/write methods may mutate `position` and byte contents after the call returns. Only reuse a buffer upon receiving completion; never let two concurrent operations mutate the same buffer without explicit synchronization and disjoint regions.
 
-### 3.2. Một lần read/write không đồng nghĩa một message
+### 3.2. One read/write does not equal one message
 
-- `read` trả số byte thực đọc; có thể ít hơn `remaining()`.
-- `write` trả số byte thực ghi; nếu buffer còn byte, phải gửi tiếp cho đến khi `!buffer.hasRemaining()`.
-- Socket `read` trả **-1** khi peer đã đóng đầu gửi và hết dữ liệu; nếu frame đang dở, đó là lỗi protocol.
-- TCP là **byte stream**, không giữ ranh giới message do mỗi lần `write` tạo ra. Một message có thể bị chia thành nhiều lần `read`; nhiều message cũng có thể đến trong cùng một buffer.
-- Lệnh accept chỉ nhận một **kết nối**, không tự gửi dữ liệu và không xử lý toàn bộ phiên làm việc.
+- `read` returns the actual bytes read; this can be fewer than `remaining()`.
+- `write` returns the actual bytes written; if bytes remain in the buffer, continue writing until `!buffer.hasRemaining()`.
+- Socket `read` returns **-1** when the peer closed its write side and no data remains; if a frame is incomplete, that is a protocol error.
+- TCP is a **byte stream** and does not preserve message boundaries created by each `write`. One message may split across multiple `read` calls; multiple messages may also arrive in a single buffer.
+- `accept` only accepts a **connection**; it does not transfer data or handle the entire session.
 
-Ví dụ này chọn framing đơn giản: **4 byte big-endian ghi độ dài body**, theo sau là số byte UTF-8 tương ứng. Mặc định `ByteBuffer` dùng `ByteOrder.BIG_ENDIAN`; nếu đổi protocol phải quy định byte order rõ ràng ở cả hai phía. Client/server phải validate length trước khi cấp phát buffer.
+This example uses simple framing: **4 big-endian bytes specifying body length**, followed by that many UTF-8 bytes. `ByteBuffer` defaults to `ByteOrder.BIG_ENDIAN`; if changing protocols, specify byte order explicitly on both ends. Client and server must validate length before allocating buffers.
 
-## 4. AsynchronousFileChannel: vị trí byte là tham số bắt buộc
+## 4. AsynchronousFileChannel: Byte Position Is a Mandatory Argument
 
-Mở file:
+Opening a file:
 
 ~~~java
 try (AsynchronousFileChannel file = AsynchronousFileChannel.open(
@@ -106,57 +106,57 @@ try (AsynchronousFileChannel file = AsynchronousFileChannel.open(
         StandardOpenOption.READ,
         StandardOpenOption.WRITE,
         StandardOpenOption.CREATE)) {
-    // File channel được close tự động khi ra khỏi try.
+    // File channel closes automatically on exiting try.
 }
 ~~~
 
-*Đoạn minh họa với `Path path` và các import `java.nio.file.StandardOpenOption`, `java.nio.channels.AsynchronousFileChannel`.*
+*Illustrative snippet with `Path path` and imports `java.nio.file.StandardOpenOption`, `java.nio.channels.AsynchronousFileChannel`.*
 
-Các đặc điểm:
+Key characteristics:
 
-1. **Không có file cursor dùng chung.** Mỗi `read(buffer, position)` / `write(buffer, position)` yêu cầu **offset long** tính theo byte, bắt đầu từ 0. Đừng nhầm offset với `ByteBuffer.position()`: một cái là vị trí trong *file*, cái còn lại là vị trí trong *buffer*.
-2. **Phải cộng offset theo số byte thực truyền**, không cộng theo kích thước buffer định sẵn. Nếu write được 100 byte trong batch 512 byte, lần tiếp theo dùng `filePosition + 100`.
-3. `read` có thể trả `-1` khi đọc ở hoặc sau EOF; âm vị trí là không hợp lệ.
-4. Nhiều operation có thể outstanding trên file channel, nhưng **không có bảo đảm thứ tự hoàn thành**. Các write chồng lên cùng vùng file và reuse buffer đồng thời rất dễ gây hỏng dữ liệu.
-5. `AsynchronousFileChannel.open(path, options, executor, attrs...)` cho phép chỉ định `ExecutorService`; khác với `AsynchronousChannelGroup` được dùng cho socket channels. Nếu không chỉ định, implementation dùng pool mặc định phụ thuộc hệ thống.
-6. `file.force(true)` có thể được dùng khi cần yêu cầu đồng bộ dữ liệu/metadata xuống thiết bị theo hợp đồng API, nhưng đó là thao tác có thể block và làm tăng latency; không phải mọi write async đều đồng nghĩa đã durable trên đĩa ngay tại thời điểm ứng dụng nhận completion.
+1. **No shared file cursor.** Each `read(buffer, position)` / `write(buffer, position)` requires an explicit **long byte offset** starting at 0. Do not confuse the file offset with `ByteBuffer.position()`: one tracks position in the *file*, the other tracks position in the *buffer*.
+2. **Advance offset by actual bytes transferred**, not by preset buffer size. If 100 bytes are written out of a 512-byte batch, use `filePosition + 100` next.
+3. `read` can return `-1` at or past EOF; negative positions are invalid.
+4. Multiple operations may be outstanding on a file channel, with **no completion-order guarantee**. Overlapping writes to the same region or concurrent buffer reuse easily corrupt data.
+5. `AsynchronousFileChannel.open(path, options, executor, attrs...)` allows supplying an `ExecutorService`; unlike `AsynchronousChannelGroup` used by socket channels. If omitted, the implementation uses a system-dependent default pool.
+6. `file.force(true)` can request syncing data/metadata to storage per the API contract, though it can block and add latency; not every async write is immediately durable on disk when the application receives completion.
 
-**Khi cập nhật file an toàn:** với yêu cầu thay thế nguyên tệp, một phương án là ghi nội dung vào file tạm, hoàn tất mọi pending write, tùy độ bền mong muốn thực hiện sync/force, đóng channel rồi `Files.move(...)` theo chính sách hệ thống và khả năng hỗ trợ atomic move. Không ghi đè file cấu hình production trực tiếp chỉ vì API có chữ “asynchronous”.
+**Updating files safely:** to replace an entire file, one option is writing to a temporary file, awaiting all pending writes, calling sync/force according to durability needs, closing the channel, and using `Files.move(...)` per system policy and atomic-move support. Do not overwrite production config files in place merely because the API is labeled "asynchronous".
 
-## 5. AsynchronousServerSocketChannel và AsynchronousSocketChannel
+## 5. AsynchronousServerSocketChannel and AsynchronousSocketChannel
 
-**Server socket** bắt đầu ở trạng thái chưa bind; gọi `bind` rồi `accept`:
+A **server socket** starts unbound; call `bind` then `accept`:
 
 ~~~java
 try (AsynchronousServerSocketChannel server = AsynchronousServerSocketChannel
         .open().bind(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0))) {
-    // Port 0: hệ điều hành cấp port trống cho demo loopback.
+    // Port 0: OS assigns an ephemeral port for loopback demo.
     Future<AsynchronousSocketChannel> accepted = server.accept();
-    // accepted.get() sẽ đợi nếu bạn chọn mô hình Future.
+    // accepted.get() waits if you choose the Future model.
 }
 ~~~
 
-*Đoạn minh họa API, giả sử đã import các lớp liên quan. Không phải server hoàn chỉnh vì chưa có client và chưa đóng accepted channel; ví dụ đầy đủ ở phần 6.*
+*API illustration snippet assuming relevant imports. Not a complete server since there is no client and the accepted channel is not closed; the full example is in Section 6.*
 
-**Phân biệt hai loại channel:**
+**Distinguishing the two channel types:**
 
-- `AsynchronousServerSocketChannel`: chỉ `bind` và `accept`. Server cho nhiều client cần **re-arm** một lần `accept` mới sau mỗi completion; **không** giữ hai accept outstanding trên cùng server vì có thể nhận `AcceptPendingException`.
-- `AsynchronousSocketChannel`: kết nối TCP (client hoặc server-accepted peer), `read` và `write`. Một kênh thường cho phép đồng thời **một read pending và một write pending**, nhưng không hai read pending hoặc hai write pending: có thể nhận `ReadPendingException` / `WritePendingException`.
-- `connect` bất đồng bộ trên client; bản `Future<Void>` cho phép chờ completion hoặc nhận failure. Đừng gọi read/write như thể connection đã thiết lập trước khi connect thành công.
-- Callback `failed(Throwable, attachment)` xử lý lỗi kể cả khi peer bị reset, channel bị đóng hoặc operation pending thất bại; không giả định chỉ có callback `completed`.
-- Sau khi xử lý xong, đóng accepted peer và client channel. Đóng server không tự thay thế việc đóng/hoàn tất các phiên client đã được accept.
+- `AsynchronousServerSocketChannel`: only `bind` and `accept`. A multi-client server must **re-arm** a new `accept` after each completion; **never** keep two `accept` calls outstanding on the same server, which triggers `AcceptPendingException`.
+- `AsynchronousSocketChannel`: TCP connection (client or server-accepted peer), `read` and `write`. A channel normally permits **one pending read and one pending write** concurrently, but not two pending reads or two pending writes: doing so triggers `ReadPendingException` / `WritePendingException`.
+- Asynchronous `connect` on the client; `Future<Void>` lets you wait for completion or receive failures. Never call read/write as if connected before `connect` succeeds.
+- The `failed(Throwable, attachment)` callback handles failures including peer resets, closed channels, or failed pending operations; never assume only `completed` runs.
+- Once finished, close accepted peer and client channels. Closing the server does not automatically close or finish already accepted client sessions.
 
-**Threading:** các socket channel có thể thuộc một `AsynchronousChannelGroup`; group quản lý hạ tầng completion và thread pool. Khi chỉ cần demo nhỏ, dùng default group. Trong hệ thống thật, group dành riêng có thể giúp quản lý lifecycle và chính sách thread, nhưng số thread, CPU quota và thời gian callback cần được benchmark. Đừng đưa công việc nặng (parse file lớn, DB sync, mã hóa CPU-bound) vào completion handler.
+**Threading:** socket channels can belong to an `AsynchronousChannelGroup`, which manages completion dispatch and its thread pool. For small demos, the default group suffices. In real systems, a dedicated group helps manage lifecycle and thread policies, though thread counts, CPU quotas, and callback durations should be benchmarked. Never run heavy tasks (large parsing, synchronous DB queries, CPU-bound crypto) inside completion handlers.
 
-## 6. Chương trình Java 17+ hoàn chỉnh: file + TCP echo
+## 6. Complete Java 17+ Program: File + TCP Echo
 
-Chương trình dưới đây chạy hai bài thực hành liên tiếp:
+The program below runs two exercises sequentially:
 
-- **Phần file:** tạo file tạm, ghi chuỗi bằng `AsynchronousFileChannel.write(...)`, chờ Future có timeout, sau đó đọc lại từng phần bằng offset đúng; tự xóa file tạm.
-- **Phần TCP:** mở một server trên **loopback** với port tự cấp, accept đúng một client trong callback; cả hai phía truyền frame độ dài 4 byte + payload. Helper `readFully`/`writeFully` dùng callback để tiếp tục các transfer còn thiếu.
-- Main/test client dùng `get(5, TimeUnit.SECONDS)` để demo có thứ tự và không đợi vô hạn. **Đây là đợi có chặn trên luồng main**; phần callback xử lý peer hoạt động theo cơ chế completion bất đồng bộ. Trong server ứng dụng thật, không gọi `get()` trên thread xử lý completion.
+- **File section:** creates a temp file, writes a string via `AsynchronousFileChannel.write(...)`, waits on `Future` with timeout, then reads it back in chunks using exact offsets; cleans up the temp file.
+- **TCP section:** opens a server on **loopback** with an ephemeral port, accepts exactly one client via callback; both sides exchange a 4-byte length-prefixed payload frame. Helpers `readFully`/`writeFully` use callbacks to resume partial transfers.
+- Main/test client uses `get(5, TimeUnit.SECONDS)` so the demo runs sequentially and never hangs forever. **This is a blocking wait on the main thread**; the peer-handling callbacks operate via asynchronous completion. In a real application server, never call `get()` on a completion handler thread.
 
-**Lưu vào tệp `AsyncNioDemo.java`:**
+**Save to `AsyncNioDemo.java`:**
 
 ~~~java
 import java.io.EOFException;
@@ -341,188 +341,188 @@ public final class AsyncNioDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
-Cần JDK 17+ và môi trường cho phép mở kết nối TCP loopback:
+Requires JDK 17+ and an environment permitting loopback TCP sockets:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 AsyncNioDemo.java
 java AsyncNioDemo
 ~~~
 
-**Stdout khi chạy thành công:**
+**Stdout on successful run:**
 
 ~~~text
 File: Hello async NIO.2
 TCP echo: Hello async NIO.2
 ~~~
 
-Chương trình tạo file tạm bằng `Files.createTempFile` và xóa ở `finally`, nên bạn không cần tự tạo đường dẫn hoặc port. **Demo không lắng nghe Internet**: server chỉ bind vào địa chỉ loopback, chọn một cổng còn trống, phục vụ **đúng một** connection rồi kết thúc.
+The program creates a temp file via `Files.createTempFile` and deletes it in `finally`, so you do not need to supply paths or ports. **The demo does not listen on the Internet**: the server binds only to loopback, selects a free ephemeral port, serves **exactly one** connection, and exits.
 
-Nếu chạy trong sandbox hoặc CI cấm socket/network, phần TCP có thể thất bại do quyền môi trường; đó không chứng minh NIO.2 đã bị loại bỏ. Trong một ứng dụng thật, bảo vệ `server.getLocalAddress()`, chính sách bind và quyền socket theo thiết kế triển khai.
+If run inside a sandbox or CI blocking sockets/networking, the TCP part may fail due to environment permissions; that does not mean NIO.2 was removed. In real applications, protect `server.getLocalAddress()`, bind policy, and socket permissions per deployment design.
 
-### Đọc chương trình theo luồng sự kiện
+### Reading the Program by Event Flow
 
 ~~~text
 main
   |
-  +--> demoFile: write Future -> get -> tăng file offset
+  +--> demoFile: write Future -> get -> advance file offset
   |                 -> read Future -> get -> flip -> decode
   |
   +--> demoTcp: server.bind(loopback, ephemeral port)
                  |
-                 +--> server.accept(..., handler)  [khởi tạo, không đợi]
+                 +--> server.accept(..., handler)  [initiates, does not block]
                  |
-                 +--> client.connect(...).get     [main đợi kết nối]
-                 +--> writeFully(request).get     [main đợi response]
+                 +--> client.connect(...).get     [main awaits connection]
+                 +--> writeFully(request).get     [main awaits response]
                  |
-                 +--> server callback nhận peer
-                        -> readFully(header 4 byte)
+                 +--> server callback receives peer
+                        -> readFully(4-byte header)
                         -> validate length <= MAX_FRAME
                         -> readFully(payload)
                         -> writeFully(header + payload)
                         -> close peer + complete served
                  |
-                 +--> client đọc header/payload -> decode
+                 +--> client reads header/payload -> decode
                  +--> served.get -> close client/server
 ~~~
 
-**Tại sao helper dùng `hasRemaining()`?** Socket có thể hoàn thành một lần read/write với ít byte hơn yêu cầu, nên helper tái khởi tạo operation đến khi buffer đầy/được gửi hết. Khi peer đóng giữa frame, `readFully` báo lỗi thay vì giải mã nội dung thiếu. Một lần write hoàn thành **không đồng nghĩa** dữ liệu đã được application bên kia xử lý; chỉ phản ánh số byte được chấp nhận bởi hệ thống gửi.
+**Why do helpers use `hasRemaining()`?** A socket can complete a single read/write with fewer bytes than requested, so helpers reissue the operation until the buffer fills/drains. When a peer closes mid-frame, `readFully` errors instead of decoding truncated data. A completed write **does not mean** the remote application already processed the data; it only reflects bytes accepted by the sending subsystem.
 
-**Tại sao giới hạn 64 KiB?** Tránh client gửi một giá trị length cực lớn khiến server tạo một `ByteBuffer.allocate(length)` vượt bộ nhớ. Giới hạn này chỉ phù hợp demo; production cần ngân sách theo protocol, tổng số connection, queue và memory capacity.
+**Why a 64 KiB cap?** Prevents a client from sending an enormous length value that tricks the server into an out-of-memory `ByteBuffer.allocate(length)`. This cap suits the demo; production requires budgets tied to protocol, total connections, queues, and memory capacity.
 
-## 7. Mở rộng từ một kết nối thành server thật
+## 7. Scaling from One Connection to a Real Server
 
-Mã trên chấp nhận một client vì mục tiêu học tập. Với server nhiều client, xây dựng vòng `accept` kiểu bất đồng bộ:
+The code above accepts one client for learning purposes. For a multi-client server, build an asynchronous `accept` loop:
 
-1. Bind một lần; giữ cờ `running`.
-2. Gọi `accept` **một lần**.
-3. Khi `completed(peer)`, kiểm tra `running` và **đăng ký lượt `accept` tiếp theo** trước hoặc theo chính sách giới hạn tải; sau đó xử lý `peer` độc lập.
-4. Mỗi peer có state riêng cho protocol: header, payload, buffer, timeout, socket, số byte đã đọc/ghi, trạng thái đóng.
-5. Khi server shutdown, ngừng accept, đóng listener socket, hoàn tất hoặc hủy từng session theo grace period, đóng tất cả accepted channels và các tài nguyên của group/executor do ứng dụng sở hữu.
+1. Bind once; keep a `running` flag.
+2. Call `accept` **once**.
+3. On `completed(peer)`, check `running` and **register the next `accept`** before or according to load-limiting policy; then handle `peer` independently.
+4. Each peer keeps isolated protocol state: header, payload, buffers, timeouts, socket, bytes read/written, close state.
+5. On shutdown, stop accepting, close listener socket, finish or cancel sessions per grace period, and close all accepted channels plus application-owned group/executor resources.
 
-**Không được** gọi hai `accept` đồng thời trên một server channel. Một chiến lược re-arm phải bảo đảm khi callback được gọi là lượt accept trước đã hoàn thành, rồi mới yêu cầu lượt mới. Nếu giới hạn số peer đồng thời, có thể tạm dừng nhận lượt tiếp theo theo chiến lược backpressure và tiếp tục khi capacity được trả lại.
+**Never** have two `accept` calls outstanding simultaneously on one server channel. A re-arm strategy must ensure the previous accept completed when the callback runs before requesting the next one. When capping concurrent peers, pause issuing the next accept as backpressure and resume when capacity returns.
 
-### 7.1. Đừng đọc hai lần cùng lúc trên một socket
+### 7.1. Never issue two concurrent reads on one socket
 
-Mô hình một pending read/ một pending write trên mỗi `AsynchronousSocketChannel` có nghĩa:
+One pending read and one pending write per `AsynchronousSocketChannel` means:
 
-- Đọc header hoàn tất rồi mới đọc body, không cùng lúc khởi tạo hai read lên cùng channel.
-- Khi có nhiều response, cần **write queue** cho từng peer để gửi lần lượt và giữ thứ tự frame; hai luồng gọi `write` song song có thể gây `WritePendingException`, trộn nội dung hoặc sai framing.
-- Một read và một write có thể pending đồng thời để thực hiện giao tiếp song công, nhưng mỗi bên cần buffer và lifecycle rõ ràng.
-- Trong mô hình publish nhiều message, queue bị tăng không giới hạn là **memory leak theo tải** dù không có object leak thông thường. Đặt giới hạn byte/connection hoặc tổng số connection, tạm ngừng đọc, chặn producer hoặc đóng session theo policy khi vượt ngưỡng.
+- Finish reading the header before starting to read the body—never issue two concurrent reads on the same channel.
+- When sending multiple responses, maintain a per-peer **write queue** to send sequentially and preserve frame order; two threads calling `write` in parallel can cause `WritePendingException`, interleaved bytes, or corrupted framing.
+- One read and one write can remain pending simultaneously for full-duplex communication, with clear buffer and lifecycle ownership for each direction.
+- In high-publish workloads, an unbounded queue is a **load-driven memory leak** even without classical object leaks. Cap bytes/connection or total connections, pause reads, throttle producers, or close sessions per policy when limits are exceeded.
 
-### 7.2. Xử lý timeout, cancel và shutdown
+### 7.2. Handling timeouts, cancellation, and shutdown
 
-- `Future.get(timeout, unit)` chỉ giới hạn thời gian **đợi của caller**. Khi ném `TimeoutException`, operation không tự động bảo đảm đã dừng. Cần cancellation/close hoặc timeout I/O theo API phù hợp và chính sách cleanup.
-- `Future.cancel(...)` không bảo đảm có thể hủy thao tác I/O dưới tầng hệ điều hành. Javadoc cho phép trạng thái channel sau cancellation mang tính implementation-specific; đừng assume có thể tái sử dụng y như trước.
-- `AsynchronousSocketChannel.read/write` cũng có overload nhận timeout trực tiếp cùng handler; chọn deadline theo từng connection/phase. Kết thúc do timeout cần log/cleanup phù hợp, không treo peer vĩnh viễn.
-- Khi `close()` được gọi trong lúc có operation pending, các operation có thể thất bại với `AsynchronousCloseException` hoặc lỗi liên quan. Trong quá trình shutdown bình thường, phân biệt log lỗi đóng có chủ đích với lỗi mạng thực sự.
-- Nếu tự tạo `AsynchronousChannelGroup`, `shutdown()` là quá trình ngừng có trật tự, không đóng ngay mọi channel đang mở; group chỉ terminate khi các channel đã đóng và callback xong. `shutdownNow()` sẽ đóng các channel trong group. Gọi `awaitTermination` ở luồng quản lý shutdown, **không block completion handler**.
-- Không giữ thread của executor bằng một vòng lặp `while(true)`/`sleep` để “chờ” I/O; callback và readiness của provider mới là điểm chuyển trạng thái.
+- `Future.get(timeout, unit)` only bounds **the caller's wait**. When `TimeoutException` is thrown, the underlying operation is not guaranteed to have stopped. Apply cancellation/close or API-level I/O timeouts and cleanup policies.
+- `Future.cancel(...)` does not guarantee canceling an OS-level I/O operation. Javadoc allows channel state after cancellation to be implementation-specific; do not assume the channel remains reusable as before.
+- `AsynchronousSocketChannel.read/write` also has overloads taking a timeout directly alongside a handler; choose deadlines per connection/phase. Timeout termination requires logging/cleanup rather than leaving peers dangling forever.
+- When `close()` is called while operations are pending, they may fail with `AsynchronousCloseException` or related errors. During normal shutdown, distinguish intentional close errors from real network failures in logs.
+- With a custom `AsynchronousChannelGroup`, `shutdown()` initiates an orderly stop without immediately closing open channels; the group terminates only after channels close and callbacks finish. `shutdownNow()` closes channels in the group. Call `awaitTermination` on a shutdown manager thread, **never block completion handlers**.
+- Never tie up executor threads in a `while(true)`/`sleep` loop to "wait" for I/O; callbacks and provider readiness drive state transitions.
 
-### 7.3. Không chặn completion handler
+### 7.3. Never block completion handlers
 
-Các callback trong group thường chạy trên pool của group; một số completion có thể gọi handler trực tiếp trong thread của group nếu I/O xong ngay. Hệ quả: **đừng chạy tác vụ blocking, CPU-heavy hoặc dùng `get()` bên trong callback**. Nếu cần parsing nặng, nén, truy vấn database hoặc cryptography, chuyển sang executor dành cho business work, sau đó quay lại state machine khi công việc hoàn tất.
+Group callbacks usually run on the group's thread pool; some completions may even run inline on a pool thread if I/O finishes immediately. Consequence: **do not run blocking tasks, CPU-heavy work, or `get()` inside callbacks**. For heavy parsing, compression, DB queries, or cryptography, offload to a business-work executor and resume the state machine upon completion.
 
-`CompletableFuture.thenCompose`/`whenComplete` mặc định có thể thực thi inline trong thread hoàn thành future, chứ không luôn tách sang worker khác. Khi công việc sau completion nặng, dùng `thenApplyAsync`/`thenComposeAsync` với executor được quản lý và có bounded work queue khi cần. Tránh dùng vô thức common pool nếu cần kiểm soát capacity và graceful shutdown.
+`CompletableFuture.thenCompose`/`whenComplete` may execute inline on the thread completing the future rather than always hopping to another worker. When post-completion work is heavy, use `thenApplyAsync`/`thenComposeAsync` with a managed executor and bounded work queues as needed. Avoid blindly using the common pool when capacity control and graceful shutdown matter.
 
-## 8. Xử lý lỗi đúng: EOF, partial, protocol và resource cleanup
+## 8. Proper Error Handling: EOF, Partial I/O, Protocol, and Resource Cleanup
 
-| Tình huống | Điều quan sát | Cách xử lý |
+| Scenario | Observed behavior | Handling |
 | --- | --- | --- |
-| File read tới cuối | `read` trả `-1` | Nếu đang chờ số byte bắt buộc, ném `EOFException`; nếu đọc đến hết file bình thường, kết thúc vòng lặp. |
-| File/socket write một phần | Số byte ghi nhỏ hơn `remaining` ban đầu | Giữ buffer và cộng offset file theo số byte thực ghi, hoặc reissue socket write đến khi `!hasRemaining()`. |
-| Socket peer đóng giữa frame | `readFully` thấy `-1` khi buffer chưa đầy | Coi frame không hợp lệ, close peer; không decode body thiếu. |
-| Frame length âm/quá lớn | Header 4 byte không nằm trong giới hạn | Từ chối request trước khi cấp phát payload để tránh memory exhaustion. |
-| Peer disconnect giữa write | Callback `failed` hoặc lỗi đóng channel | Hoàn tất session thất bại, giải phóng buffer/socket, không retry vô hạn trên connection đã hỏng. |
-| Write/read trùng trên cùng socket | `ReadPendingException` / `WritePendingException` | Dùng state machine hoặc queue, chỉ một operation mỗi chiều đang pending. |
-| Đóng channel khi pending | Operation có thể hoàn tất bằng exception | Điều phối shutdown, kiểm tra `isOpen()` khi thích hợp nhưng vẫn phải xử lý race. |
-| Timeout hoặc task bị cancel | Chờ hết hạn nhưng operation có thể còn chạy | Áp dụng chính sách close/cancel và đảm bảo callback/future không treo resource. |
-| Lỗi handler | Handler thất bại trong callback | Complete error/future, log có ngữ cảnh, close đúng ownership; không để exception phá vỡ toàn bộ accept loop. |
+| File read hits EOF | `read` returns `-1` | If expecting required bytes, throw `EOFException`; if reading to normal end of file, finish loop. |
+| Partial file/socket write | Bytes written fewer than initial `remaining` | Keep buffer and advance file offset by actual bytes written, or reissue socket write until `!hasRemaining()`. |
+| Socket peer closes mid-frame | `readFully` sees `-1` before buffer fills | Treat frame as invalid, close peer; do not decode truncated body. |
+| Negative/oversized frame length | 4-byte header out of bounds | Reject request before allocating payload to prevent memory exhaustion. |
+| Peer disconnects mid-write | `failed` callback or channel close error | Fail the session, release buffers/socket, do not retry infinitely on a broken connection. |
+| Overlapping read/write on same socket | `ReadPendingException` / `WritePendingException` | Use a state machine or queue with at most one pending operation per direction. |
+| Channel closed while pending | Pending operation completes with exception | Coordinate shutdown, check `isOpen()` where helpful while still handling races. |
+| Timeout or task cancellation | Wait expires while operation may remain active | Enforce close/cancel policy so callbacks/futures do not leak resources. |
+| Handler failure | Callback throws or fails | Fail the future/session, log with context, close with clear ownership; never let an exception break the accept loop. |
 
-**Quan trọng về ownership:** trong chương trình mẫu, try-with-resources sở hữu server/client và closure ở callback sở hữu accepted peer; `Files.deleteIfExists` nằm ở `finally`. Trong production, tách một đối tượng session để mọi đường đi thành công, lỗi, timeout hoặc shutdown đi qua cùng một hàm cleanup idempotent.
+**Ownership note:** in the sample program, try-with-resources owns server/client and the callback closure owns the accepted peer; `Files.deleteIfExists` sits in `finally`. In production, extract a session object so success, error, timeout, and shutdown paths all pass through one idempotent cleanup function.
 
-**Quan trọng về an toàn path:** không sử dụng trực tiếp tên file do client gửi vào `Path.of(...)` mà chưa kiểm soát thư mục gốc, traversal, symlinks và quyền truy cập. Demo chỉ dùng file tạm do hệ thống tạo, không nhận đường dẫn từ network. Với server Internet, còn cần giới hạn concurrent clients, TLS hoặc endpoint bảo vệ, xác thực/ủy quyền theo nghiệp vụ, timeout và giới hạn payload.
+**Path-safety note:** never pass client-supplied filenames straight to `Path.of(...)` without enforcing root containment, traversal checks, symlink rules, and permissions. The demo only uses system-created temp files and accepts no paths from the network. Internet-facing servers also need concurrent client limits, TLS or protected endpoints, business authorization, timeouts, and payload limits.
 
-## 9. Hiệu năng và khi nào nên chọn hướng khác
+## 9. Performance and When to Choose Another Approach
 
-### 9.1. Async không tự bảo đảm nhanh hơn blocking
+### 9.1. Async does not automatically guarantee faster than blocking
 
-Khởi tạo I/O không chặn giúp một luồng có thể điều phối nhiều thao tác, nhất là khi phục vụ nhiều socket. Nhưng có chi phí từ callback, chuyển context, buffer lifecycle, quản lý queue và pool; với file nhỏ hoặc một connection, code đồng bộ có thể đơn giản và hiệu quả hơn.
+Non-blocking I/O initiation lets one thread coordinate many operations, especially across numerous sockets. However, it incurs overhead from callbacks, context switching, buffer lifecycles, queues, and pools; for small files or a single connection, synchronous code can be simpler and more efficient.
 
-Lựa chọn thực tế:
+Practical options:
 
-| Lựa chọn | Hợp lý khi | Đánh đổi |
+| Option | Appropriate when | Trade-offs |
 | --- | --- | --- |
-| `Files.readAllBytes`, `Files.writeString` | Tệp nhỏ, xử lý tuần tự, không cần overlap I/O | Chặn thread; `readAllBytes` cần RAM chứa cả tệp; giới hạn kích thước tệp. |
-| `FileChannel` đồng bộ | Đọc/ghi file offset hoặc memory mapping có kiểm soát | Luồng gọi có thể chờ I/O; code rõ ràng và dễ kiểm thử. |
-| `AsynchronousFileChannel` | Pipeline file nhiều operation với callback hoặc xử lý chồng lấp, có lý do đo được | Không có implicit cursor; cần quản lý offset, buffer, completion, executor. |
-| `SocketChannel` + `Selector` | Event loop có kiểm soát trên NIO nonblocking | Tự quản lý readiness/interest ops; không phải cùng mô hình với completion handler. |
-| `AsynchronousSocketChannel` | Server/client hoạt động theo callback và nhiều phiên bất đồng bộ | State machine, partial I/O, backpressure và lifecycle phức tạp. |
-| Blocking socket trên **virtual thread (Java 21+)** | Nhiều session mà muốn code tuần tự dễ đọc, môi trường đã hỗ trợ virtual threads | Vẫn cần framing, timeout, resource cap; phải đánh giá pinning, library và nhu cầu I/O thực tế. |
+| `Files.readAllBytes`, `Files.writeString` | Small files, sequential processing, no need to overlap I/O | Blocks thread; `readAllBytes` holds whole file in RAM; file-size limits. |
+| Synchronous `FileChannel` | Offset file I/O or controlled memory mapping | Caller thread may wait for I/O; clean and easy to test. |
+| `AsynchronousFileChannel` | Multi-operation file pipelines with callbacks or overlapped work, backed by measurements | No implicit cursor; must manage offsets, buffers, completions, and executor. |
+| `SocketChannel` + `Selector` | Controlled non-blocking NIO event loop | Manual readiness/interest-ops management; different model from completion handlers. |
+| `AsynchronousSocketChannel` | Callback-driven server/client handling many async sessions | Complex state machines, partial I/O, backpressure, and lifecycles. |
+| Blocking sockets on **virtual threads (Java 21+)** | Many sessions wanting readable sequential code in a virtual-thread runtime | Still needs framing, timeouts, resource caps; must check pinning, libraries, and real I/O profile. |
 
-**Virtual threads** là lựa chọn hiện đại hợp lệ cho nhiều server I/O-bound. Chúng không biến CPU-bound computation thành nhanh hơn và không thay thế quản trị bộ nhớ/connection. Không có yêu cầu mặc định “dùng asynchronous channel vì nó mới hơn”; hãy ưu tiên mô hình có độ phức tạp hợp lý và đo kết quả thực.
+**Virtual threads** are a valid modern choice for many I/O-bound servers. They do not speed up CPU-bound computation and do not replace memory/connection governance. There is no rule mandating "use asynchronous channels because they sound newer"; prefer the model with appropriate complexity and measure real outcomes.
 
-### 9.2. Bộ chỉ số nên benchmark
+### 9.2. Metrics to Benchmark
 
-- Throughput (message/s hoặc byte/s), p95/p99 end-to-end latency và số connection đồng thời.
-- CPU của business work + worker/completion threads, thread count, context switches.
-- Heap/RSS, số buffer retained/queued, allocation rate và GC pauses.
-- Tốc độ đọc ghi storage và p95/p99 disk latency; file system cache nóng/lạnh.
-- Backpressure: pending writes, queue length, peer chậm, lỗi timeout/EOF, tỷ lệ disconnect.
-- Khi so sánh, cố định workload, kích thước message, concurrency, phần cứng, hệ điều hành, JDK, memory limit và warm-up của ứng dụng.
+- Throughput (messages/s or bytes/s), p95/p99 end-to-end latency, and concurrent connections.
+- CPU across business work + worker/completion threads, thread counts, and context switches.
+- Heap/RSS, retained/queued buffers, allocation rate, and GC pauses.
+- Storage read/write rates and p95/p99 disk latency; warm vs. cold filesystem caches.
+- Backpressure: pending writes, queue length, slow peers, timeout/EOF rates, disconnect rates.
+- When comparing, hold workload, message sizes, concurrency, hardware, OS, JDK, memory limits, and warm-up constant.
 
-Một test đơn lẻ trên loopback với payload nhỏ **không phải benchmark năng lực Internet server**. Nó kiểm chứng correctness và đường đi API. Một kiến trúc production cần load test có message size distribution, client chậm, dữ liệu lỗi, packet segmentation và giới hạn tải.
+A single loopback test with a tiny payload **is not an Internet server capacity benchmark**. It verifies correctness and API paths. Production architectures require load tests covering message size distributions, slow clients, malformed data, packet segmentation, and load limits.
 
-## 10. Bài tập mở rộng theo mức độ
+## 10. Tiered Extension Exercises
 
-1. **Đọc file theo nhiều block:** mở file chỉ đọc, lấy `size()`, chia công việc thành các khoảng byte không chồng lấp, viết callback cho mỗi block và ghép kết quả **theo offset** chứ không theo thứ tự completion. Giới hạn số block đang outstanding.
-2. **Chuyển file lớn:** không gọi `Files.readAllBytes` cho tệp lớn; đọc từng chunk vào một buffer được quản lý, write sang socket có backpressure, chỉ đọc chunk tiếp khi write chunk trước đã hoàn tất.
-3. **Nhiều client:** tái đăng ký `accept`, tạo session độc lập, giới hạn connection count và bounded write queue; thực hiện đóng tất cả session khi shutdown.
-4. **Server từ chối malformed frame:** gửi header length âm hoặc rất lớn; xác nhận server không cấp phát buffer theo giá trị đó, đóng peer và không làm ảnh hưởng connection khác.
-5. **Partial transfer:** gửi header từng byte và payload thành nhiều đợt bằng client test; xác nhận server vẫn ghép đúng một frame. Không sửa server dựa trên giả định read luôn nhận đủ buffer.
-6. **Timeout/disconnect:** kết nối nhưng không gửi body, hoặc đóng socket sau khi gửi 2/4 byte header; xác nhận session trả lỗi, không giữ queue/peer vĩnh viễn.
-7. **So sánh kiến trúc:** với cùng protocol, thử blocking socket + virtual threads trên JDK 21+, rồi đo p99 latency/throughput/RSS cùng concurrency. Đừng chỉ so số dòng code.
+1. **Multi-block file reading:** open a file read-only, fetch `size()`, split into non-overlapping byte ranges, write a callback per block, and reassemble results **by offset** rather than completion order. Bound the number of outstanding blocks.
+2. **Transferring large files:** avoid `Files.readAllBytes` for large files; read chunks into a managed buffer, write to the socket with backpressure, and read the next chunk only after the previous write finishes.
+3. **Multiple clients:** re-arm `accept`, create isolated sessions, bound connection counts and write queues; close all sessions cleanly on shutdown.
+4. **Rejecting malformed frames:** send negative or huge header lengths; verify the server does not allocate a buffer of that size, closes the peer, and leaves other connections unaffected.
+5. **Partial transfers:** send the header byte-by-byte and split the payload across multiple writes from a test client; verify the server still reassembles one frame. Never patch a server based on assuming `read` always fills the buffer.
+6. **Timeouts/disconnects:** connect without sending a body, or close after sending 2 of 4 header bytes; verify the session fails cleanly without retaining queues/peers forever.
+7. **Architecture comparison:** for the same protocol, try blocking sockets + virtual threads on JDK 21+, then compare p99 latency/throughput/RSS at equal concurrency. Never compare line counts alone.
 
-## 11. Những lỗi phổ biến cần tránh
+## 11. Common Mistakes to Avoid
 
-1. **Tin rằng `Future.get()` không chặn:** operation có thể async nhưng `get` vẫn block thread gọi.
-2. **Không tăng file offset sau partial write:** vòng lặp ghi đè hoặc ghi lặp dữ liệu.
-3. **Decode buffer trước `flip()`:** kết quả rỗng, lẫn byte chưa ghi hoặc sai giới hạn.
-4. **Đóng/reuse buffer khi operation pending:** dữ liệu không xác định do I/O sửa buffer sau khi caller trả về.
-5. **Cho rằng một lần socket read là một message:** TCP không bảo đảm message boundary; cần framing.
-6. **Không xử lý `-1` / partial EOF:** treo chờ hoặc coi payload cụt là bản tin hợp lệ.
-7. **Không kiểm tra độ dài frame:** client độc hại có thể gây cấp phát khổng lồ.
-8. **Đăng ký hai accept/read/write cùng chiều trên một channel:** phát sinh pending exception, luồng trạng thái khó kiểm soát.
-9. **Làm việc nặng bên trong completion handler:** bão hòa pool xử lý I/O và tăng latency.
-10. **Không kiểm soát queue và số client:** tốc độ producer vượt tốc độ write, bộ nhớ tăng không giới hạn.
-11. **Đợi bằng timeout nhưng không cleanup operation:** caller dừng chờ nhưng channel/buffer vẫn còn pending.
-12. **Quên đóng accepted peer, server hoặc executor/group:** rò tài nguyên và giữ thread còn chạy.
-13. **Coi API async file là native kernel AIO mọi nơi:** khác biệt implementation/provider cần đo thực tế.
-14. **Lạm dụng async cho tác vụ đơn giản:** đôi khi blocking API hoặc virtual threads rõ ràng, dễ bảo trì hơn.
+1. **Assuming `Future.get()` is non-blocking:** the operation may be async, yet `get` blocks the calling thread.
+2. **Forgetting to advance file offset after a partial write:** loops overwrite or duplicate data.
+3. **Decoding a buffer before `flip()`:** yields empty results, unwritten bytes, or wrong bounds.
+4. **Closing/reusing a buffer while an operation is pending:** undefined data because I/O mutates the buffer after the call returns.
+5. **Assuming one socket read equals one message:** TCP does not preserve message boundaries; framing is required.
+6. **Ignoring `-1` / partial EOF:** hangs waiting or treats truncated payloads as valid messages.
+7. **Skipping frame-length validation:** malicious clients can trigger massive allocations.
+8. **Issuing two concurrent accepts/reads/writes in the same direction on one channel:** causes pending exceptions and hard-to-control state flow.
+9. **Running heavy work inside completion handlers:** saturates the I/O pool and inflates latency.
+10. **Leaving queues and client counts unbounded:** producer speed outpaces writes, growing memory without bound.
+11. **Waiting with a timeout without cleaning up the operation:** caller stops waiting while channel/buffer stay pending.
+12. **Forgetting to close accepted peers, server, or executor/group:** leaks resources and keeps threads alive.
+13. **Assuming async file APIs always mean native kernel AIO:** implementation/provider differences must be measured.
+14. **Overusing async for simple tasks:** blocking APIs or virtual threads are often clearer and easier to maintain.
 
-## 12. Checklist khi triển khai
+## 12. Implementation Checklist
 
-- [ ] Đã chọn đúng channel: file, socket client hay server socket.
-- [ ] Với file: mỗi operation có offset byte đúng; cập nhật bằng **số byte thực**.
-- [ ] Với socket: có framing, validate length, read/write đến khi buffer hoàn thành.
-- [ ] Chỉ có tối đa một pending read và một pending write trên một socket; accept được re-arm đúng.
-- [ ] Buffer không bị dùng lại khi I/O còn outstanding; decode UTF-8 sau khi `flip()`.
-- [ ] Thành công, failed, timeout, cancel, EOF và shutdown đều dẫn đến cleanup rõ ràng.
-- [ ] Callback ngắn, không chờ `get`/DB/I/O nặng; có giới hạn connection và queue.
-- [ ] Chạy thử trên loopback, payload phân mảnh, peer đóng giữa frame và dữ liệu malformed.
-- [ ] Với server thực: có bảo vệ mạng, giới hạn tài nguyên, observability và graceful shutdown.
-- [ ] Đã cân nhắc blocking I/O/virtual threads khi chúng đáp ứng cùng SLO với độ phức tạp thấp hơn.
+- [ ] Right channel chosen: file, client socket, or server socket.
+- [ ] For files: every operation passes a valid byte offset; updated by **actual bytes transferred**.
+- [ ] For sockets: framing in place, length validated, reads/writes loop until buffer completion.
+- [ ] At most one pending read and one pending write per socket; `accept` re-armed safely.
+- [ ] Buffers never reused while I/O is outstanding; UTF-8 decoded only after `flip()`.
+- [ ] Success, failure, timeout, cancellation, EOF, and shutdown all lead to explicit cleanup.
+- [ ] Callbacks stay short without `get()`/DB/heavy I/O; connection counts and queues are bounded.
+- [ ] Tested on loopback, fragmented payloads, mid-frame peer close, and malformed data.
+- [ ] For real servers: network protection, resource caps, observability, and graceful shutdown included.
+- [ ] Blocking I/O / virtual threads evaluated if they meet the same SLO with lower complexity.
 
-## 13. API tham khảo chính thức, vẫn áp dụng
+## 13. Official Reference APIs Still Applicable
 
-- [Oracle JDK 25 — `AsynchronousChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/AsynchronousChannel.html): `Future`, `CompletionHandler`, hủy/đóng channel.
-- [Oracle JDK 25 — `AsynchronousFileChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): vị trí file tường minh, read/write, force, thread pool.
-- [Oracle JDK 25 — `AsynchronousServerSocketChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): bind, accept, một accept pending.
-- [Oracle JDK 25 — `AsynchronousSocketChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): connect, read/write, pending operation, timeout.
-- [Oracle JDK 25 — `AsynchronousChannelGroup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): thread pool, completion handler, shutdown/awaitTermination.
+- [Oracle JDK 25 — `AsynchronousChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/AsynchronousChannel.html): `Future`, `CompletionHandler`, canceling/closing channels.
+- [Oracle JDK 25 — `AsynchronousFileChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/AsynchronousFileChannel.html): explicit file positions, read/write, force, thread pools.
+- [Oracle JDK 25 — `AsynchronousServerSocketChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/AsynchronousServerSocketChannel.html): bind, accept, single pending accept.
+- [Oracle JDK 25 — `AsynchronousSocketChannel`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/AsynchronousSocketChannel.html): connect, read/write, pending operations, timeouts.
+- [Oracle JDK 25 — `AsynchronousChannelGroup`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/channels/AsynchronousChannelGroup.html): thread pools, completion handlers, shutdown/awaitTermination.
 - [Oracle JDK 25 — `ByteBuffer`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/ByteBuffer.html): position/limit/flip/compact.
-- [Oracle — Virtual Threads (JDK 21+)](https://docs.oracle.com/en/java/javase/25/core/virtual-threads.html): lựa chọn thực thi đồng bộ theo phong cách tuần tự cho ứng dụng nhiều kết nối.
+- [Oracle — Virtual Threads (JDK 21+)](https://docs.oracle.com/en/java/javase/25/core/virtual-threads.html): sequential-style synchronous execution option for high-concurrency I/O applications.
 
-**Kết luận:** Kênh bất đồng bộ cho phép **khởi tạo I/O rồi nhận kết quả sau**; phần khó nhất không phải gọi `read` hay `write`, mà là quản lý **byte thực truyền, buffer, state machine, lỗi và vòng đời tài nguyên**. Với tệp và socket, luôn xác định rõ đâu là future blocking wait, đâu là completion handler, và chọn kiến trúc theo đặc điểm workload thay vì tên API.
+**Conclusion:** Asynchronous channels let you **initiate I/O and receive results later**; the hardest part is not calling `read` or `write`, but managing **actual bytes transferred, buffers, state machines, errors, and resource lifecycles**. For both files and sockets, always stay clear on what is a blocking future wait versus a completion handler, and choose the architecture based on workload characteristics rather than API names.

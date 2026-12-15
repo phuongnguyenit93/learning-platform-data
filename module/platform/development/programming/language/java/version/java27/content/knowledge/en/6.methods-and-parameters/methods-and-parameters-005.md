@@ -1,29 +1,29 @@
-# Đệ quy, điều kiện dừng và giới hạn ngăn xếp
+# Recursion, Base Cases, and Stack Limits
 
-Đệ quy (recursion) là kỹ thuật trong đó một phương thức gọi lại chính nó, trực tiếp hoặc thông qua một phương thức khác, để giải quyết một bài toán bằng những bài toán con nhỏ hơn. Trong Java 27, mỗi lần gọi phương thức đều cần một ngữ cảnh thực thi riêng trên ngăn xếp của luồng đang chạy. Vì vậy, một lời gọi đệ quy phải có **điều kiện dừng** rõ ràng và phải tiến triển về điều kiện đó; nếu không, chương trình có thể gọi lặp vô hạn cho đến khi phát sinh **StackOverflowError**.
+Recursion is a technique in which a method calls itself, directly or through another method, to solve a problem by breaking it down into smaller subproblems. In Java 27, every method invocation requires its own execution context on the stack of the running thread. Therefore, a recursive call must have a clear **base case** and must make progress toward that condition; otherwise, the program can repeat calls indefinitely until a **StackOverflowError** is thrown.
 
-Đệ quy đặc biệt hữu ích với cấu trúc dữ liệu và bài toán có cấu trúc tự nhiên lặp lại như cây, đồ thị, chia để trị và duyệt thư mục. Bài học này tập trung vào cách thiết kế lời gọi đệ quy an toàn, hiểu giới hạn ngăn xếp và biết khi nào nên dùng vòng lặp hoặc kỹ thuật khác.
+Recursion is particularly useful for data structures and problems with naturally repetitive structure such as trees, graphs, divide-and-conquer algorithms, and directory traversal. This lesson focuses on how to design safe recursive calls, understand stack limits, and know when to use loops or other techniques.
 
-## 1. Đệ quy hoạt động như thế nào?
+## 1. How Does Recursion Work?
 
-Một phương thức đệ quy có thể gọi chính nó để xử lý một phiên bản nhỏ hơn của bài toán ban đầu.
+A recursive method can call itself to process a smaller version of the original problem.
 
-Ví dụ, tổng các số nguyên từ 1 đến n có thể được định nghĩa như sau:
+For example, the sum of integers from 1 to n can be defined as follows:
 
-- Nếu n bằng 0, tổng bằng 0.
-- Nếu n lớn hơn 0, tổng bằng n cộng với tổng từ 1 đến n - 1.
+- If n equals 0, the sum is 0.
+- If n is greater than 0, the sum is n plus the sum from 1 to n - 1.
 
-Ta có công thức:
+We have the formula:
 
 \[
 S(n) =
 \begin{cases}
-0 & \text{khi } n = 0 \\
-n + S(n-1) & \text{khi } n > 0
+0 & \text{when } n = 0 \\
+n + S(n-1) & \text{when } n > 0
 \end{cases}
 \]
 
-Cách viết Java:
+Java implementation:
 
 ~~~java
 public class RecursiveSum {
@@ -41,7 +41,7 @@ public class RecursiveSum {
 }
 ~~~
 
-Khi gọi **sumTo(5)**, các lời gọi tiếp theo lần lượt là **sumTo(4)**, **sumTo(3)**, **sumTo(2)**, **sumTo(1)** và **sumTo(0)**. Khi đến **sumTo(0)**, phương thức trả về 0. Các lời gọi trước đó tiếp tục hoàn thành theo thứ tự ngược lại.
+When **sumTo(5)** is called, the subsequent calls are **sumTo(4)**, **sumTo(3)**, **sumTo(2)**, **sumTo(1)**, and **sumTo(0)** in turn. Upon reaching **sumTo(0)**, the method returns 0. The earlier calls then finish in reverse order.
 
 ~~~text
 sumTo(5)
@@ -52,7 +52,7 @@ sumTo(5)
                                   = 1 + sumTo(0)
                                           = 0
 
-Khi quay lui:
+When unwinding:
 sumTo(0) = 0
 sumTo(1) = 1
 sumTo(2) = 3
@@ -61,35 +61,35 @@ sumTo(4) = 10
 sumTo(5) = 15
 ~~~
 
-Điểm quan trọng là mỗi lời gọi giải quyết một phần của bài toán và kết quả được kết hợp khi các lời gọi trả về.
+The key point is that each call solves a portion of the problem, and the results are combined as the calls return.
 
-## 2. Hai thành phần bắt buộc của một lời giải đệ quy
+## 2. Two Essential Components of a Recursive Solution
 
-Một lời giải đệ quy đúng thường có hai thành phần:
+A correct recursive solution typically has two components:
 
-1. **Điều kiện dừng (base case):** trường hợp đơn giản nhất có thể trả kết quả trực tiếp mà không cần gọi đệ quy thêm.
-2. **Bước đệ quy (recursive case):** chia bài toán hiện tại thành một hoặc nhiều bài toán nhỏ hơn, gọi phương thức để giải quyết chúng rồi kết hợp kết quả.
+1. **Base case:** the simplest case that can return a result directly without making further recursive calls.
+2. **Recursive case:** divides the current problem into one or more smaller subproblems, calls the method to solve them, and combines the results.
 
-Với ví dụ **sumTo**:
+For the **sumTo** example:
 
 ~~~java
 static int sumTo(int n) {
-    if (n == 0) {       // Điều kiện dừng
+    if (n == 0) {       // Base case
         return 0;
     }
 
-    return n + sumTo(n - 1); // Bước đệ quy
+    return n + sumTo(n - 1); // Recursive case
 }
 ~~~
 
-### 2.1. Điều kiện dừng phải bao phủ trường hợp hợp lệ
+### 2.1. The Base Case Must Cover Valid Cases
 
-Nếu phương thức chỉ được định nghĩa cho số nguyên không âm, cần quy định rõ cách xử lý số âm. Có thể từ chối đầu vào không hợp lệ:
+If the method is only defined for non-negative integers, clearly specify how negative numbers are handled. Invalid inputs can be rejected:
 
 ~~~java
 static int sumTo(int n) {
     if (n < 0) {
-        throw new IllegalArgumentException("n phải không âm");
+        throw new IllegalArgumentException("n must be non-negative");
     }
 
     if (n == 0) {
@@ -100,14 +100,14 @@ static int sumTo(int n) {
 }
 ~~~
 
-Điều kiện **n == 0** là base case. Điều kiện **n < 0** là kiểm tra đầu vào. Hai điều kiện có vai trò khác nhau: một điều kiện xác định kết quả của bài toán, điều kiện còn lại bảo vệ miền đầu vào mà phương thức hỗ trợ.
+The condition **n == 0** is the base case. The condition **n < 0** is input validation. The two conditions serve different roles: one defines the result of the problem, while the other guards the input domain supported by the method.
 
-Một phương thức có thể có nhiều base case. Ví dụ tính giai thừa có thể dừng ở cả 0 và 1:
+A method can have multiple base cases. For example, factorial calculation can stop at both 0 and 1:
 
 ~~~java
 static long factorial(int n) {
     if (n < 0) {
-        throw new IllegalArgumentException("n phải không âm");
+        throw new IllegalArgumentException("n must be non-negative");
     }
 
     if (n == 0 || n == 1) {
@@ -118,93 +118,93 @@ static long factorial(int n) {
 }
 ~~~
 
-### 2.2. Mỗi bước phải tiến gần đến điều kiện dừng
+### 2.2. Each Step Must Move Closer to the Base Case
 
-Có base case vẫn chưa đủ. Bước đệ quy phải làm thay đổi dữ liệu theo hướng cuối cùng đạt đến base case.
+Having a base case is not enough. The recursive step must change the data in a direction that eventually reaches the base case.
 
-Trong **sumTo(n)**, tham số giảm một đơn vị sau mỗi lần gọi:
+In **sumTo(n)**, the parameter decreases by one on each call:
 
 ~~~text
 n = 5 -> 4 -> 3 -> 2 -> 1 -> 0
 ~~~
 
-Một cách kiểm tra hữu ích là xác định một đại lượng đo mức độ còn lại của bài toán, thường gọi là *measure* hoặc *variant*. Đại lượng này cần:
+A useful check is to identify a quantity measuring how much of the problem remains, often called a *measure* or *variant*. This quantity should:
 
-- Có giới hạn phù hợp, thường là số nguyên không âm.
-- Giảm sau mỗi bước đệ quy.
-- Khi đạt giá trị biên, phương thức đi vào base case.
+- Have a suitable lower bound, typically a non-negative integer.
+- Decrease after each recursive step.
+- Enter the base case upon reaching the boundary value.
 
-Ví dụ, với **sumTo(n)**, đại lượng đo là n. Với việc duyệt mảng, đại lượng có thể là số phần tử còn lại. Với tìm kiếm nhị phân, đại lượng là độ dài đoạn tìm kiếm.
+For example, in **sumTo(n)**, the measure is n. For array traversal, the measure might be the number of remaining elements. For binary search, the measure is the length of the search range.
 
-Nếu lời gọi đệ quy không làm đại lượng này giảm, phương thức có thể lặp vô hạn.
+If a recursive call does not decrease this quantity, the method can loop indefinitely.
 
-## 3. Ngăn xếp lời gọi phương thức (call stack)
+## 3. The Method Call Stack
 
-Mỗi khi một phương thức được gọi, JVM tạo một **stack frame** (khung ngăn xếp) cho lần gọi đó trong ngăn xếp của luồng đang thực thi. Khung này chứa ngữ cảnh cần thiết để phương thức chạy và trả về, bao gồm vùng biến cục bộ, ngăn xếp toán hạng và thông tin phục vụ việc trả về.
+Whenever a method is invoked, the JVM creates a **stack frame** for that invocation on the executing thread's stack. This frame holds the context needed for the method to execute and return, including the local variable array, operand stack, and return-handling information.
 
-Khi một phương thức gọi một phương thức khác, khung của lời gọi mới được đặt lên trên khung đang chờ. Khi phương thức được gọi kết thúc, khung tương ứng được loại khỏi ngăn xếp và luồng tiếp tục tại vị trí gọi.
+When one method calls another, the new call's frame is placed on top of the waiting frame. When the called method finishes, its corresponding frame is popped from the stack and the thread resumes at the call site.
 
-Đệ quy cũng hoạt động theo quy tắc này. Mỗi lần phương thức gọi lại chính nó là một lần gọi mới, có tham số và biến cục bộ riêng.
+Recursion follows the exact same rule. Each time a method calls itself, it is a distinct invocation with its own parameters and local variables.
 
-### 3.1. Minh họa các stack frame
+### 3.1. Illustrating Stack Frames
 
-Với lời gọi **sumTo(3)**, ngăn xếp phát triển theo trình tự:
+For the call **sumTo(3)**, the stack grows in sequence:
 
 ~~~text
-Bắt đầu:
+Start:
 ┌────────────────────┐
 │ sumTo(3)            │
 └────────────────────┘
 
-Sau lời gọi sumTo(2):
+After calling sumTo(2):
 ┌────────────────────┐
 │ sumTo(2)            │
 ├────────────────────┤
-│ sumTo(3) đang chờ   │
+│ sumTo(3) waiting    │
 └────────────────────┘
 
-Sau lời gọi sumTo(1):
+After calling sumTo(1):
 ┌────────────────────┐
 │ sumTo(1)            │
 ├────────────────────┤
-│ sumTo(2) đang chờ   │
+│ sumTo(2) waiting    │
 ├────────────────────┤
-│ sumTo(3) đang chờ   │
+│ sumTo(3) waiting    │
 └────────────────────┘
 
-Sau lời gọi sumTo(0):
+After calling sumTo(0):
 ┌────────────────────┐
 │ sumTo(0)            │
 ├────────────────────┤
-│ sumTo(1) đang chờ   │
+│ sumTo(1) waiting    │
 ├────────────────────┤
-│ sumTo(2) đang chờ   │
+│ sumTo(2) waiting    │
 ├────────────────────┤
-│ sumTo(3) đang chờ   │
+│ sumTo(3) waiting    │
 └────────────────────┘
 ~~~
 
-Khi **sumTo(0)** trả về, frame của nó được gỡ bỏ. Sau đó **sumTo(1)** tiếp tục tính, trả về, rồi đến **sumTo(2)** và cuối cùng là **sumTo(3)**.
+When **sumTo(0)** returns, its frame is removed. Then **sumTo(1)** resumes computing and returns, followed by **sumTo(2)**, and finally **sumTo(3)**.
 
-Mỗi frame giữ trạng thái của một lần gọi. Vì vậy, các biến cục bộ cùng tên trong những lần gọi khác nhau không ghi đè lên nhau.
+Each frame retains the state of a single invocation. Therefore, local variables with the same name across different invocations do not overwrite one another.
 
-### 3.2. Ngăn xếp thuộc về luồng
+### 3.2. The Stack Belongs to the Thread
 
-Mỗi luồng Java có ngăn xếp JVM riêng. Khi một luồng chạy đệ quy, các frame của những lần gọi đó được tích lũy trong ngăn xếp của chính luồng ấy.
+Each Java thread has its own JVM stack. When a thread executes recursion, the frames of those invocations accumulate on that thread's own stack.
 
-Điều này có nghĩa:
+This means:
 
-- Độ sâu đệ quy của một luồng không trực tiếp làm tăng số frame trong ngăn xếp của luồng khác.
-- Nhiều luồng có thể cùng chạy đệ quy, mỗi luồng chịu giới hạn ngăn xếp của nó.
-- Tạo thêm luồng không phải là cách khắc phục một thuật toán đệ quy có độ sâu không kiểm soát.
+- One thread's recursion depth does not directly increase the number of frames on another thread's stack.
+- Multiple threads can run recursion concurrently, each subject to its own stack limit.
+- Spawning additional threads is not a fix for a recursive algorithm with uncontrolled depth.
 
-Không nên nhầm stack frame với đối tượng Java. Một frame lưu ngữ cảnh thực thi của một lần gọi; các đối tượng được tạo bởi mã Java được quản lý theo mô hình bộ nhớ của JVM. Việc một biến cục bộ chứa tham chiếu không có nghĩa toàn bộ đối tượng mà nó tham chiếu nằm trong frame đó.
+Do not confuse stack frames with Java objects. A frame stores the execution context of an invocation; objects created by Java code are managed according to the JVM memory model. Just because a local variable holds a reference does not mean the entire object it references resides inside that frame.
 
-## 4. StackOverflowError và nguyên nhân
+## 4. StackOverflowError and Its Causes
 
-**StackOverflowError** là một lỗi thuộc nhóm **Error**, được JVM ném ra khi một luồng cần nhiều ngăn xếp hơn mức JVM có thể cung cấp cho luồng đó.
+**StackOverflowError** is an error in the **Error** hierarchy thrown by the JVM when a thread requires more stack space than the JVM can provide for that thread.
 
-Trường hợp thường gặp là đệ quy quá sâu hoặc không có điều kiện dừng. Ví dụ sau không bao giờ tiến đến base case:
+A common cause is recursion that is too deep or lacks a base case. The following example never reaches a base case:
 
 ~~~java
 static void repeat() {
@@ -212,9 +212,9 @@ static void repeat() {
 }
 ~~~
 
-Mỗi lần gọi **repeat()** lại tạo một lần gọi mới trước khi lời gọi hiện tại có thể kết thúc. Ngăn xếp tăng liên tục và cuối cùng có thể vượt quá giới hạn.
+Each call to **repeat()** creates a new call before the current one can finish. The stack grows continuously and can eventually exceed its limit.
 
-Một lỗi khác là có base case nhưng bước đệ quy không tiến triển:
+Another bug is having a base case while the recursive step fails to make progress:
 
 ~~~java
 static int countDown(int n) {
@@ -222,13 +222,13 @@ static int countDown(int n) {
         return 0;
     }
 
-    return countDown(n); // Sai: n không thay đổi
+    return countDown(n); // Bug: n does not change
 }
 ~~~
 
-Với n khác 0, lời gọi luôn giữ nguyên tham số và không bao giờ chạm đến base case.
+For any non-zero n, the call always keeps the same parameter and never reaches the base case.
 
-Một ví dụ khác có thể kết thúc với đầu vào nhỏ nhưng vẫn nguy hiểm với đầu vào lớn:
+Another example can terminate for small inputs yet remain dangerous for large inputs:
 
 ~~~java
 static long factorial(int n) {
@@ -240,48 +240,48 @@ static long factorial(int n) {
 }
 ~~~
 
-Với n rất lớn, số lời gọi lồng nhau cũng rất lớn. Ngay cả khi kết quả toán học không tràn số, độ sâu đệ quy vẫn có thể vượt giới hạn ngăn xếp.
+For a very large n, the number of nested calls is also very large. Even if the mathematical result did not overflow, the recursion depth could still exceed the stack limit.
 
-### 4.1. Phân biệt lỗi logic và giới hạn tài nguyên
+### 4.1. Distinguishing Logic Bugs from Resource Limits
 
-Khi gặp **StackOverflowError**, hãy kiểm tra:
+When encountering **StackOverflowError**, check:
 
-1. Có base case không?
-2. Tất cả đường đi có thể đạt đến base case không?
-3. Tham số hoặc đoạn dữ liệu có thực sự tiến triển không?
-4. Có nhánh nào gọi đệ quy lặp lại cùng dữ liệu không?
-5. Độ sâu tối đa có phù hợp với kích thước đầu vào thực tế không?
-6. Có thể thay thuật toán bằng vòng lặp hoặc cấu trúc dữ liệu tường minh không?
+1. Is there a base case?
+2. Can all paths reach the base case?
+3. Does the parameter or data slice genuinely make progress?
+4. Does any branch recursively call itself with the exact same data?
+5. Is the maximum depth reasonable for real-world input sizes?
+6. Can the algorithm be replaced by a loop or an explicit data structure?
 
-Nếu phương thức không có điều kiện dừng, đó là lỗi logic. Nếu phương thức có thể dừng nhưng cần hàng trăm nghìn hoặc hàng triệu frame, thiết kế vẫn có thể không phù hợp với giới hạn tài nguyên của runtime.
+If the method lacks a base case, it is a logic bug. If the method can terminate yet requires hundreds of thousands or millions of frames, the design may still be unsuitable for runtime resource limits.
 
-### 4.2. Không dựa vào một độ sâu ngăn xếp cố định
+### 4.2. Do Not Rely on a Fixed Stack Depth
 
-Java không quy định một con số độ sâu đệ quy an toàn áp dụng cho mọi chương trình. Độ sâu có thể thay đổi tùy JVM, hệ điều hành, cấu hình luồng, dữ liệu cục bộ và cách trình biên dịch/JIT triển khai mã.
+Java does not specify a fixed safe recursion depth applicable to all programs. The depth can vary depending on the JVM, operating system, thread configuration, local data, and how the compiler/JIT compiles the code.
 
-Vì vậy, không nên viết logic kiểu "đệ quy an toàn đến đúng N lần" dựa trên một con số quan sát được trên máy phát triển. Hãy phân tích độ sâu tối đa theo kích thước dữ liệu, thử nghiệm trong môi trường triển khai và chọn thuật toán có giới hạn bộ nhớ phù hợp.
+Therefore, do not write logic assuming "recursion is safe up to exactly N calls" based on a number observed on a development machine. Analyze the maximum depth relative to data size, test in the target deployment environment, and choose an algorithm with appropriate memory bounds.
 
-Tăng kích thước stack của luồng bằng tùy chọn cấu hình JVM có thể làm thay đổi ngưỡng gặp lỗi trên một môi trường cụ thể. Đây không phải là bằng chứng rằng thuật toán đã an toàn, cũng không thay thế việc sửa đệ quy không kết thúc hoặc độ sâu tăng không giới hạn.
+Increasing a thread's stack size via JVM configuration options can shift the failure threshold in a specific environment. That is neither proof that the algorithm is safe nor a substitute for fixing non-terminating recursion or unbounded depth growth.
 
-## 5. Thiết kế đệ quy đúng: ví dụ tính giai thừa
+## 5. Designing Correct Recursion: Factorial Example
 
-Giai thừa của số nguyên không âm được định nghĩa:
+The factorial of a non-negative integer is defined as:
 
 \[
 n! =
 \begin{cases}
-1 & \text{khi } n = 0 \\
-n \times (n-1)! & \text{khi } n > 0
+1 & \text{when } n = 0 \\
+n \times (n-1)! & \text{when } n > 0
 \end{cases}
 \]
 
-Một triển khai có kiểm tra miền đầu vào và phát hiện tràn số:
+An implementation with input domain validation and overflow detection:
 
 ~~~java
 public class FactorialExample {
     static long factorial(int n) {
         if (n < 0) {
-            throw new IllegalArgumentException("n phải không âm");
+            throw new IllegalArgumentException("n must be non-negative");
         }
 
         if (n == 0 || n == 1) {
@@ -294,24 +294,24 @@ public class FactorialExample {
     public static void main(String[] args) {
         System.out.println(factorial(5)); // 120
         System.out.println(factorial(20));
-        // factorial(21) ném ArithmeticException do long bị tràn
+        // factorial(21) throws ArithmeticException because long overflows
     }
 }
 ~~~
 
-Có ba điểm cần chú ý:
+Three points to note:
 
-- Base case trả về 1 cho 0 và 1.
-- Mỗi lần gọi giảm n đi một, nên đầu vào hợp lệ cuối cùng đạt base case.
-- **Math.multiplyExact** phát hiện phép nhân vượt phạm vi long và ném **ArithmeticException**.
+- The base case returns 1 for 0 and 1.
+- Each call decrements n by one, so valid inputs eventually reach the base case.
+- **Math.multiplyExact** detects multiplication exceeding the range of long and throws **ArithmeticException**.
 
-Ví dụ này cho thấy hai giới hạn khác nhau: giới hạn độ sâu ngăn xếp và giới hạn miền giá trị của kiểu số. Khắc phục một giới hạn không tự khắc phục giới hạn còn lại.
+This example highlights two distinct limits: stack depth limits and numeric type range limits. Addressing one limit does not automatically resolve the other.
 
-## 6. Đệ quy trực tiếp và đệ quy gián tiếp
+## 6. Direct and Indirect Recursion
 
-### 6.1. Đệ quy trực tiếp
+### 6.1. Direct Recursion
 
-Đệ quy trực tiếp (direct recursion) xảy ra khi một phương thức gọi lại chính nó:
+Direct recursion occurs when a method calls itself:
 
 ~~~java
 static int sumTo(int n) {
@@ -323,13 +323,13 @@ static int sumTo(int n) {
 }
 ~~~
 
-Đây là hình thức dễ nhận biết nhất.
+This is the easiest form to recognize.
 
-### 6.2. Đệ quy gián tiếp hoặc tương hỗ
+### 6.2. Indirect or Mutual Recursion
 
-Đệ quy gián tiếp (indirect recursion), còn gọi là đệ quy tương hỗ (mutual recursion), xảy ra khi một phương thức gọi phương thức thứ hai, rồi phương thức thứ hai gọi lại phương thức đầu tiên, có thể qua nhiều phương thức trung gian.
+Indirect recursion, also known as mutual recursion, occurs when one method calls a second method, and the second method calls back into the first, possibly through several intermediate methods.
 
-Ví dụ kiểm tra một số nguyên không âm là chẵn hay lẻ:
+Example checking whether a non-negative integer is even or odd:
 
 ~~~java
 public class MutualRecursion {
@@ -356,24 +356,24 @@ public class MutualRecursion {
 }
 ~~~
 
-Hai phương thức có base case riêng và mỗi lần gọi đều giảm n. Nếu bỏ base case hoặc không giảm tham số, chuỗi gọi qua lại cũng có thể dẫn đến **StackOverflowError**.
+Both methods have their own base cases and each call decrements n. If a base case is omitted or the parameter is not decremented, the alternating call chain can also lead to **StackOverflowError**.
 
-Khi đọc mã nguồn lớn, cần theo dõi cả chuỗi gọi giữa các phương thức, không chỉ tìm một phương thức có gọi chính nó hay không.
+When reading large codebases, trace call chains across methods rather than checking only whether a single method calls itself.
 
-## 7. Đệ quy với cấu trúc dữ liệu
+## 7. Recursion with Data Structures
 
-Đệ quy thường phù hợp với cấu trúc có tính chất tự lặp, chẳng hạn cây, danh sách liên kết, biểu thức lồng nhau hoặc thư mục con.
+Recursion naturally fits self-similar structures such as trees, linked lists, nested expressions, or subdirectories.
 
-### 7.1. Duyệt cây nhị phân
+### 7.1. Binary Tree Traversal
 
-Mỗi nút của cây nhị phân có thể có cây con trái và cây con phải. Ta có thể định nghĩa một nút bằng record:
+Each node of a binary tree can have a left subtree and a right subtree. A node can be defined using a record:
 
 ~~~java
 record Node(int value, Node left, Node right) {
 }
 ~~~
 
-Một cây ví dụ:
+An example tree:
 
 ~~~text
           10
@@ -383,7 +383,7 @@ Một cây ví dụ:
       3   7     20
 ~~~
 
-Duyệt inorder (trái, nút, phải) có thể viết đệ quy:
+Inorder traversal (left, node, right) can be written recursively:
 
 ~~~java
 static void inorder(Node node) {
@@ -397,13 +397,13 @@ static void inorder(Node node) {
 }
 ~~~
 
-**null** là base case vì cây con không tồn tại thì không còn nút để duyệt. Mỗi lời gọi chuyển sang một cây con nhỏ hơn.
+**null** is the base case because an absent subtree has no nodes left to visit. Each call moves to a smaller subtree.
 
-Với cây có n nút, việc duyệt inorder thăm mỗi nút một lần nên có độ phức tạp thời gian O(n). Độ sâu ngăn xếp phụ thuộc chiều cao cây h, tức O(h). Cây cân bằng thường có chiều cao cỡ O(log n), trong khi cây lệch có thể có chiều cao O(n).
+For a tree with n nodes, inorder traversal visits each node once and thus has time complexity O(n). Stack depth depends on the tree height h, i.e., O(h). A balanced tree typically has height around O(log n), whereas a skewed tree can have height O(n).
 
-### 7.2. Tìm kiếm nhị phân bằng đệ quy
+### 7.2. Recursive Binary Search
 
-Tìm kiếm nhị phân chỉ áp dụng trực tiếp khi mảng đã được sắp xếp theo thứ tự phù hợp. Mỗi bước so sánh phần tử giữa và loại bỏ một nửa đoạn tìm kiếm.
+Binary search applies directly only when the array is already sorted in the appropriate order. Each step compares the middle element and discards half of the search range.
 
 ~~~java
 static int binarySearch(int[] values, int target, int left, int right) {
@@ -425,7 +425,7 @@ static int binarySearch(int[] values, int target, int left, int right) {
 }
 ~~~
 
-Cách gọi:
+Invocation:
 
 ~~~java
 int[] values = {2, 5, 8, 12, 16, 23, 38};
@@ -434,15 +434,15 @@ int index = binarySearch(values, 16, 0, values.length - 1);
 System.out.println(index); // 4
 ~~~
 
-Base case **left > right** biểu thị đoạn tìm kiếm đã rỗng và không tìm thấy phần tử. Mỗi bước thu hẹp khoảng tìm kiếm khoảng một nửa.
+The base case **left > right** indicates that the search range is empty and the element was not found. Each step narrows the search interval by roughly half.
 
-Độ phức tạp thời gian là O(log n), độ sâu ngăn xếp cũng là O(log n). Đây là ví dụ đệ quy có độ sâu tăng chậm theo kích thước dữ liệu.
+Time complexity is O(log n), and stack depth is also O(log n). This is an example of recursion whose depth grows slowly with data size.
 
-### 7.3. Duyệt đồ thị và phát hiện chu trình
+### 7.3. Graph Traversal and Cycle Detection
 
-Đồ thị có thể chứa chu trình. Nếu một phương thức DFS gọi đệ quy đến các đỉnh kề mà không ghi nhận đỉnh đã thăm, hai đỉnh có cạnh nối qua lại có thể gọi nhau vô hạn.
+Graphs can contain cycles. If a DFS method recursively visits adjacent vertices without tracking visited vertices, two mutually connected vertices can call each other endlessly.
 
-Dùng một tập **visited** dùng chung cho toàn bộ quá trình duyệt:
+Use a shared **visited** set across the entire traversal:
 
 ~~~java
 import java.util.HashSet;
@@ -467,7 +467,7 @@ static void depthFirstSearch(
 }
 ~~~
 
-Ví dụ gọi:
+Example call:
 
 ~~~java
 Map<Integer, List<Integer>> graph = Map.of(
@@ -481,34 +481,34 @@ Set<Integer> visited = new HashSet<>();
 depthFirstSearch(1, graph, visited);
 ~~~
 
-Phương thức **visited.add(current)** trả về false nếu đỉnh đã có trong tập. Khi đó, phương thức dừng nhánh hiện tại. Tập visited là trạng thái dùng chung giữa các lời gọi; không tạo một tập mới ở mỗi lần gọi vì sẽ làm mất khả năng phát hiện đỉnh đã thăm ở nhánh khác.
+**visited.add(current)** returns false if the vertex is already in the set. When that happens, the method stops the current branch. The visited set is shared state across calls; do not create a new set on each call, as that would lose the ability to detect vertices visited in other branches.
 
-Với biểu diễn danh sách kề, DFS có thời gian O(V + E), trong đó V là số đỉnh và E là số cạnh. Độ sâu đệ quy trong trường hợp xấu nhất có thể là O(V). Với đồ thị rất sâu hoặc lớn, cân nhắc DFS lặp với stack tường minh.
+With an adjacency list representation, DFS takes O(V + E) time, where V is the number of vertices and E is the number of edges. Worst-case recursion depth can be O(V). For very deep or large graphs, consider iterative DFS with an explicit stack.
 
-## 8. Độ sâu đệ quy, thời gian và bộ nhớ
+## 8. Recursion Depth, Time, and Memory
 
-Khi phân tích một phương thức đệ quy, cần xem xét ít nhất ba yếu tố:
+When analyzing a recursive method, consider at least three factors:
 
-- **Số lời gọi:** tổng số lần phương thức được thực thi.
-- **Độ sâu tối đa:** số lời gọi lồng nhau đồng thời tại thời điểm sâu nhất.
-- **Công việc mỗi lời gọi:** phép tính hoặc thao tác được thực hiện trong một frame.
+- **Number of calls:** total number of times the method executes.
+- **Maximum depth:** number of simultaneously nested calls at the deepest point.
+- **Work per call:** computations or operations performed within a single frame.
 
-Hai thuật toán có thể có cùng số lời gọi nhưng độ sâu tối đa và bộ nhớ khác nhau.
+Two algorithms can have the same number of calls yet different maximum depths and memory usage.
 
-| Bài toán | Số lời gọi hoặc thời gian điển hình | Độ sâu ngăn xếp |
-|---|---:|---:|
-| Tính tổng từ 1 đến n theo cách đệ quy tuyến tính | O(n) | O(n) |
-| Tính giai thừa đệ quy | O(n) | O(n) |
-| Tìm kiếm nhị phân | O(log n) | O(log n) |
-| Duyệt cây có n nút | O(n) | O(h), h là chiều cao cây |
-| Fibonacci đệ quy không ghi nhớ | O(2^n) là cận trên thường dùng | O(n) |
-| DFS trên đồ thị | O(V + E) | O(V) trong trường hợp xấu nhất |
+| Problem | Typical Call Count or Time | Stack Depth |
+|---|---|---|
+| Linearly recursive sum from 1 to n | O(n) | O(n) |
+| Recursive factorial | O(n) | O(n) |
+| Binary search | O(log n) | O(log n) |
+| Traversing a tree with n nodes | O(n) | O(h), where h is tree height |
+| Unmemoized recursive Fibonacci | O(2^n) as a common upper bound | O(n) |
+| Graph DFS | O(V + E) | O(V) in the worst case |
 
-Độ phức tạp không chỉ cho biết thời gian chạy. Độ sâu ngăn xếp giúp dự đoán nguy cơ dùng quá nhiều stack frame. Một thuật toán có thời gian O(n) vẫn có thể không phù hợp nếu độ sâu đệ quy cũng là O(n) và n có thể rất lớn.
+Complexity does not tell you only about execution time. Stack depth helps predict the risk of using too many stack frames. An algorithm with O(n) time can still be unsuitable if its recursion depth is also O(n) and n can be very large.
 
-### 8.1. Fibonacci và lời gọi lặp lại
+### 8.1. Fibonacci and Repeated Calls
 
-Định nghĩa Fibonacci:
+Fibonacci definition:
 
 \[
 F(n) =
@@ -519,12 +519,12 @@ F(n-1) + F(n-2) & n > 1
 \end{cases}
 \]
 
-Một triển khai trực tiếp:
+A direct implementation:
 
 ~~~java
 static long fibonacci(int n) {
     if (n < 0) {
-        throw new IllegalArgumentException("n phải không âm");
+        throw new IllegalArgumentException("n must be non-negative");
     }
 
     if (n <= 1) {
@@ -535,13 +535,13 @@ static long fibonacci(int n) {
 }
 ~~~
 
-Cách viết này dễ hiểu nhưng tính lại nhiều giá trị. Ví dụ, **fibonacci(5)** gọi **fibonacci(4)** và **fibonacci(3)**. Cả hai nhánh lại tiếp tục gọi **fibonacci(3)** hoặc **fibonacci(2)**, khiến cùng một bài toán con được giải nhiều lần.
+This is easy to understand, but it recomputes many values. For instance, **fibonacci(5)** calls **fibonacci(4)** and **fibonacci(3)**. Both branches go on to call **fibonacci(3)** or **fibonacci(2)**, causing the same subproblems to be solved multiple times.
 
-Cận trên thời gian thường được mô tả là O(2^n), trong khi độ sâu ngăn xếp là O(n). Ngoài ra, kiểu **long** có giới hạn biểu diễn nên kết quả sẽ tràn nếu tính các chỉ số đủ lớn.
+The time upper bound is commonly described as O(2^n), while stack depth is O(n). Additionally, type **long** has a representation limit, so results will overflow if sufficiently large indices are computed.
 
-### 8.2. Memoization: lưu kết quả bài toán con
+### 8.2. Memoization: Caching Subproblem Results
 
-Memoization lưu kết quả đã tính để tái sử dụng thay vì giải lại cùng một bài toán con.
+Memoization caches computed results for reuse instead of re-solving the same subproblem.
 
 ~~~java
 import java.math.BigInteger;
@@ -549,7 +549,7 @@ import java.math.BigInteger;
 public class FibonacciMemo {
     static BigInteger fibonacci(int n) {
         if (n < 0) {
-            throw new IllegalArgumentException("n phải không âm");
+            throw new IllegalArgumentException("n must be non-negative");
         }
 
         BigInteger[] memo = new BigInteger[n + 1];
@@ -577,18 +577,18 @@ public class FibonacciMemo {
 }
 ~~~
 
-Với mỗi chỉ số, kết quả chỉ được tính một lần. Số trạng thái là O(n), nên số lời gọi và thời gian tính toán cộng dồn là O(n) phép toán BigInteger; chi phí số học thực tế còn phụ thuộc kích thước các số. Độ sâu ngăn xếp vẫn là O(n), và mảng memo dùng O(n) tham chiếu.
+For each index, the result is computed only once. The number of states is O(n), so the number of calls and cumulative computation take O(n) BigInteger operations; actual arithmetic cost also depends on the size of the numbers. Stack depth remains O(n), and the memo array uses O(n) references.
 
-Memoization giảm công việc lặp lại nhưng không tự giảm độ sâu đệ quy. Nếu n có thể rất lớn, phiên bản vòng lặp thường an toàn hơn về ngăn xếp.
+Memoization eliminates redundant work, but it does not by itself reduce recursion depth. If n can be very large, an iterative version is usually safer for the stack.
 
-## 9. Đệ quy đuôi và giới hạn trong Java
+## 9. Tail Recursion and Java's Limitations
 
-Một lời gọi đệ quy được gọi là **đệ quy đuôi (tail recursion)** khi lời gọi đệ quy là thao tác cuối cùng của phương thức trước khi trả kết quả. Ví dụ:
+A recursive call is called **tail recursion** when the recursive call is the final operation of the method before returning its result. Example:
 
 ~~~java
 static long sumTail(int n, long accumulator) {
     if (n < 0) {
-        throw new IllegalArgumentException("n phải không âm");
+        throw new IllegalArgumentException("n must be non-negative");
     }
 
     if (n == 0) {
@@ -599,20 +599,20 @@ static long sumTail(int n, long accumulator) {
 }
 ~~~
 
-Lời gọi **sumTail** nằm ở vị trí cuối cùng. Không còn phép tính nào cần thực hiện sau khi lời gọi trả về.
+The **sumTail** call is in the final position. No further computation remains after the call returns.
 
-Trong một số ngôn ngữ hoặc runtime, trình biên dịch có thể biến đổi đệ quy đuôi thành vòng lặp để giảm số stack frame. Tuy nhiên, **Java không bảo đảm tail-call elimination** trong đặc tả ngôn ngữ hoặc JVM. Không được giả định rằng đệ quy đuôi sẽ tự động có bộ nhớ ngăn xếp O(1).
+In some languages or runtimes, the compiler can transform tail recursion into a loop to reduce stack frames. However, **Java does not guarantee tail-call elimination** in its language specification or the JVM. Do not assume that tail recursion will automatically use O(1) stack memory.
 
-Với Java, nếu cần xử lý số lần lặp rất lớn, hãy viết vòng lặp tường minh hoặc dùng cấu trúc dữ liệu tường minh để quản lý trạng thái.
+In Java, if you need to handle very large iteration counts, write an explicit loop or use an explicit data structure to manage state.
 
-## 10. Chuyển đệ quy thành vòng lặp
+## 10. Converting Recursion to Loops
 
-Nhiều thuật toán đệ quy tuyến tính có thể được viết lại bằng vòng lặp. Ví dụ tính tổng từ 1 đến n:
+Many linear recursive algorithms can be rewritten using loops. For example, summing from 1 to n:
 
 ~~~java
 static long sumToIterative(int n) {
     if (n < 0) {
-        throw new IllegalArgumentException("n phải không âm");
+        throw new IllegalArgumentException("n must be non-negative");
     }
 
     long sum = 0;
@@ -625,12 +625,12 @@ static long sumToIterative(int n) {
 }
 ~~~
 
-So sánh với phiên bản đệ quy:
+Compare with the recursive version:
 
 ~~~java
 static long sumToRecursive(int n) {
     if (n < 0) {
-        throw new IllegalArgumentException("n phải không âm");
+        throw new IllegalArgumentException("n must be non-negative");
     }
 
     if (n == 0) {
@@ -641,19 +641,19 @@ static long sumToRecursive(int n) {
 }
 ~~~
 
-| Tiêu chí | Đệ quy | Vòng lặp |
+| Criterion | Recursion | Iteration (Loop) |
 |---|---|---|
-| Cách biểu diễn | Một lời gọi xử lý bài toán nhỏ hơn | Cập nhật trạng thái trong cùng một phương thức |
-| Điều kiện kết thúc | Base case | Điều kiện của vòng lặp |
-| Trạng thái chờ | Được lưu trong các stack frame | Thường lưu trong biến cục bộ hoặc cấu trúc dữ liệu |
-| Độ sâu ngăn xếp | Có thể tăng theo số bước đệ quy | Thường không tăng theo số vòng lặp |
-| Phù hợp | Cây, cấu trúc lồng nhau, chia để trị | Lặp tuyến tính dài, xử lý tuần tự, giới hạn stack cần thấp |
+| Representation | A call processes a smaller subproblem | Updates state within the same method |
+| Termination condition | Base case | Loop condition |
+| Pending state | Stored in stack frames | Usually stored in local variables or data structures |
+| Stack depth | Can grow with the number of recursive steps | Generally does not grow with iteration count |
+| Best suited for | Trees, nested structures, divide and conquer | Long linear loops, sequential processing, low stack limits |
 
-Với ví dụ tổng tuyến tính, vòng lặp dùng O(1) bộ nhớ phụ trợ theo mô hình thuật toán, trong khi đệ quy dùng O(n) stack frame. Với cây hoặc thuật toán chia để trị, đệ quy có thể mô tả cấu trúc bài toán tự nhiên hơn. Khi cần tránh stack overflow, có thể dùng một **Deque** làm ngăn xếp tường minh và tự quản lý các nút cần xử lý.
+In the linear sum example, the loop uses O(1) auxiliary memory under the algorithmic model, whereas recursion uses O(n) stack frames. For trees or divide-and-conquer algorithms, recursion can express the problem structure more naturally. When stack overflow must be avoided, a **Deque** can serve as an explicit stack to manage the nodes to process manually.
 
-### 10.1. Dùng stack tường minh để duyệt cây
+### 10.1. Using an Explicit Stack for Tree Traversal
 
-Duyệt preorder (nút, trái, phải) có thể viết bằng vòng lặp và **Deque**:
+Preorder traversal (node, left, right) can be written with a loop and **Deque**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -682,30 +682,30 @@ static void preorderIterative(Node root) {
 }
 ~~~
 
-Đẩy nút phải trước nút trái để nút trái được lấy ra trước, đúng thứ tự preorder. Cách này vẫn cần bộ nhớ O(h) trong trường hợp cây thông thường, nhưng trạng thái được lưu trong collection thay vì stack frame của lời gọi đệ quy. Chương trình có thể chủ động kiểm soát cấu trúc và cách sử dụng bộ nhớ.
+Pushing the right child before the left child ensures the left child is popped first, matching preorder order. This approach still requires O(h) memory for a typical tree, but the state lives in a collection rather than recursive call stack frames. The program can explicitly control the structure and memory usage.
 
-## 11. Những lỗi thiết kế đệ quy thường gặp
+## 11. Common Recursion Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | How to Fix |
 |---|---|---|
-| Thiếu base case | Lời gọi tiếp tục cho đến khi hết stack | Xác định trường hợp đơn giản nhất và trả về trực tiếp |
-| Base case không thể đạt tới | Đệ quy không kết thúc với đầu vào đó | Kiểm tra hướng thay đổi tham số ở mọi nhánh |
-| Tham số không thay đổi | Lặp lại cùng bài toán | Giảm kích thước bài toán hoặc cập nhật chỉ số/ranh giới |
-| Bỏ sót một nhánh trong cây | Không duyệt hết dữ liệu | Kiểm tra tất cả nhánh con theo yêu cầu thuật toán |
-| Tính lại cùng bài toán con | Tốn thời gian tăng nhanh | Dùng memoization hoặc dynamic programming |
-| Đệ quy quá sâu | Có thể phát sinh StackOverflowError | Dùng vòng lặp hoặc stack tường minh khi độ sâu lớn |
-| Không kiểm tra dữ liệu đầu vào | Kết quả sai hoặc lỗi không rõ nguyên nhân | Xác định miền đầu vào và kiểm tra tại ranh giới phương thức |
-| Dùng kiểu số không đủ lớn | Kết quả tràn số dù đệ quy kết thúc | Chọn kiểu phù hợp, dùng Math.addExact, Math.multiplyExact hoặc BigInteger khi cần |
+| Missing base case | Calls continue until the stack runs out | Identify the simplest case and return directly |
+| Unreachable base case | Recursion does not terminate for that input | Check the direction of parameter change in every branch |
+| Parameter does not change | Repeats the same problem | Reduce problem size or update indices/bounds |
+| Missing a branch in a tree | Fails to traverse all data | Check all child branches required by the algorithm |
+| Recomputing the same subproblems | Time grows rapidly | Use memoization or dynamic programming |
+| Recursion too deep | Can throw StackOverflowError | Use a loop or explicit stack when depth is large |
+| Not validating input data | Wrong results or unclear errors | Define the input domain and validate at the method boundary |
+| Using a numeric type that is too small | Result overflows even if recursion terminates | Choose an appropriate type, using Math.addExact, Math.multiplyExact, or BigInteger when needed |
 
-### 11.1. Đừng dùng try-catch để che lỗi đệ quy không kết thúc
+### 11.1. Do Not Use try-catch to Hide Non-Terminating Recursion
 
-**StackOverflowError** thuộc nhóm **Error**, không phải lỗi nghiệp vụ thông thường mà thuật toán nên bắt để tiếp tục. Bắt lỗi này rồi tiếp tục xử lý thường không khôi phục được trạng thái hợp lệ của chương trình.
+**StackOverflowError** belongs to **Error**, not a normal business exception that an algorithm should catch to continue. Catching this error and continuing execution generally cannot restore a valid program state.
 
-Hãy sửa nguyên nhân: base case, tiến triển của tham số, độ sâu tối đa hoặc lựa chọn thuật toán. Có thể ghi nhận lỗi ở tầng phù hợp để chẩn đoán, nhưng không nên xem bắt **StackOverflowError** là chiến lược kiểm soát đệ quy.
+Fix the root cause: the base case, parameter progress, maximum depth, or choice of algorithm. You may log the error at an appropriate layer for diagnostics, but do not treat catching **StackOverflowError** as a recursion control strategy.
 
-### 11.2. Cẩn thận với lời gọi đệ quy trong nhiều nhánh
+### 11.2. Be Careful with Multi-Branch Recursive Calls
 
-Một phương thức có thể gọi đệ quy nhiều lần trong cùng một lần thực thi:
+A method can make multiple recursive calls within a single execution:
 
 ~~~java
 static int countPaths(int steps) {
@@ -721,38 +721,38 @@ static int countPaths(int steps) {
 }
 ~~~
 
-Phương thức này minh họa cách chia bài toán thành hai nhánh. Mỗi nhánh tạo lời gọi mới và có thể lặp lại nhiều trạng thái. Nếu không lưu kết quả, số lời gọi tăng nhanh.
+This method illustrates splitting a problem into two branches. Each branch creates a new call and can repeat many states. Without caching results, the number of calls grows rapidly.
 
-Khi thiết kế đệ quy phân nhánh, hãy phân tích cả số nhánh, độ sâu và số trạng thái trùng lặp; chỉ kiểm tra việc tham số có giảm là chưa đủ để đánh giá hiệu quả.
+When designing branching recursion, analyze branch count, depth, and duplicate states; verifying that parameters decrease is not enough by itself to evaluate efficiency.
 
-## 12. Quy trình thiết kế và kiểm tra một phương thức đệ quy
+## 12. Process for Designing and Testing a Recursive Method
 
-Khi giải một bài toán bằng đệ quy, hãy đi theo trình tự:
+When solving a problem with recursion, follow this sequence:
 
-1. **Xác định bài toán và miền đầu vào.** Ví dụ, đầu vào có thể âm không? Mảng có thể null không? Cây rỗng được biểu diễn ra sao?
-2. **Viết định nghĩa toán học hoặc quy tắc chia bài toán.** Xác định kết quả cần trả về và cách kết quả của bài toán lớn phụ thuộc vào bài toán nhỏ.
-3. **Xác định base case.** Bao phủ các trường hợp nhỏ nhất và mọi trạng thái kết thúc hợp lệ.
-4. **Viết recursive case.** Mỗi lời gọi phải giải một bài toán nhỏ hơn hoặc gần điều kiện dừng hơn.
-5. **Chứng minh tiến triển.** Xác định đại lượng giảm sau mỗi bước và bảo đảm không có nhánh nào giữ nguyên hoặc đi ngược vô hạn.
-6. **Phân tích độ phức tạp.** Ước lượng số lời gọi, độ sâu tối đa và bộ nhớ phụ trợ.
-7. **Kiểm tra biên.** Thử trường hợp rỗng, kích thước nhỏ nhất, một phần tử, dữ liệu lớn và dữ liệu không hợp lệ.
-8. **Chọn cấu trúc thực thi phù hợp.** Nếu độ sâu có thể lớn, cân nhắc vòng lặp hoặc stack tường minh.
+1. **Define the problem and input domain.** For example, can the input be negative? Can the array be null? How is an empty tree represented?
+2. **Write the mathematical definition or decomposition rule.** Determine the result to return and how the larger problem's result depends on smaller subproblems.
+3. **Define the base case.** Cover the smallest cases and all valid termination states.
+4. **Write the recursive case.** Each call must solve a smaller subproblem or move closer to the base case.
+5. **Prove progress.** Identify the quantity that decreases at each step and ensure no branch stays unchanged or moves away indefinitely.
+6. **Analyze complexity.** Estimate call count, maximum depth, and auxiliary memory.
+7. **Test boundaries.** Test empty cases, minimum size, single element, large data, and invalid data.
+8. **Choose the appropriate execution structure.** If depth can be large, consider a loop or explicit stack.
 
-Một bộ trường hợp kiểm thử cơ bản cho **sumTo** có thể gồm:
+A basic set of test cases for **sumTo** could include:
 
-| Đầu vào | Kết quả mong đợi |
+| Input | Expected Result |
 |---:|---:|
 | 0 | 0 |
 | 1 | 1 |
 | 5 | 15 |
 | 10 | 55 |
-| -1 | Ném IllegalArgumentException |
+| -1 | Throws IllegalArgumentException |
 
-Với bài toán có cấu trúc dữ liệu, bổ sung trường hợp cấu trúc rỗng, một nút, cây lệch và cây có nhiều nhánh. Những trường hợp này giúp phát hiện base case bị thiếu và lỗi bỏ sót nhánh.
+For problems with data structures, add empty structure, single-node, skewed tree, and multi-branch tree cases. These cases help uncover missing base cases and skipped-branch bugs.
 
-## 13. Ví dụ tổng hợp: tính tổng các nút của cây
+## 13. Comprehensive Example: Summing Tree Nodes
 
-Ví dụ hoàn chỉnh sử dụng record cho nút cây, phương thức đệ quy tính tổng và phương thức main kiểm tra:
+A complete example using a record for tree nodes, a recursive method to compute the sum, and a main method for testing:
 
 ~~~java
 public class TreeSumExample {
@@ -786,31 +786,31 @@ public class TreeSumExample {
 }
 ~~~
 
-Phân tích:
+Analysis:
 
-- **Node** là record biểu diễn một nút và hai cây con.
-- **sum(null)** là base case, trả về 0 vì cây rỗng không có giá trị.
-- Với nút khác null, phương thức cộng giá trị nút hiện tại với tổng cây con trái và cây con phải.
-- Mỗi nhánh đi xuống một cây con, nên bài toán nhỏ hơn.
-- Mỗi nút được xử lý một lần, do đó thời gian O(n).
-- Độ sâu ngăn xếp phụ thuộc chiều cao cây h, do đó bộ nhớ stack O(h).
+- **Node** is a record representing a node and two subtrees.
+- **sum(null)** is the base case, returning 0 because an empty tree has no values.
+- For a non-null node, the method adds the current node's value to the sums of the left and right subtrees.
+- Each branch descends into a subtree, making the subproblem smaller.
+- Each node is processed once, so time complexity is O(n).
+- Stack depth depends on tree height h, so stack memory is O(h).
 
-Nếu cây có thể rất lệch và chứa số lượng nút lớn, cần cân nhắc phiên bản lặp với **Deque** để kiểm soát stack tường minh.
+If the tree can be heavily skewed and contain a large number of nodes, consider an iterative version with **Deque** to manage the stack explicitly.
 
-## 14. Những điều cần ghi nhớ
+## 14. Key Takeaways
 
-- Đệ quy là phương thức giải bài toán bằng cách gọi lại chính nó trực tiếp hoặc gián tiếp.
-- Một lời giải cần base case và recursive case rõ ràng.
-- Mỗi bước phải làm bài toán tiến gần đến điều kiện dừng.
-- Mỗi lời gọi lồng nhau cần một stack frame trong ngăn xếp của luồng đang chạy.
-- **StackOverflowError** có thể xảy ra khi độ sâu đệ quy vượt giới hạn ngăn xếp.
-- Java không bảo đảm tối ưu hóa đệ quy đuôi; không dựa vào tail-call elimination để xử lý độ sâu lớn.
-- Phân tích cả số lời gọi, độ sâu tối đa và công việc mỗi lời gọi.
-- Memoization giảm việc tính lặp lại nhưng không tự loại bỏ độ sâu đệ quy.
-- Vòng lặp hoặc **Deque** là lựa chọn phù hợp khi cần kiểm soát số stack frame hoặc độ sâu có thể rất lớn.
-- Chọn đệ quy khi nó làm rõ cấu trúc bài toán và độ sâu có thể kiểm soát được.
+- Recursion is a technique that solves a problem by having a method call itself directly or indirectly.
+- A solution needs a clear base case and recursive case.
+- Each step must bring the problem closer to the base case.
+- Each nested call requires a stack frame on the running thread's stack.
+- **StackOverflowError** can occur when recursion depth exceeds the stack limit.
+- Java does not guarantee tail-call optimization; do not rely on tail-call elimination to handle large depths.
+- Analyze call count, maximum depth, and work per call.
+- Memoization reduces repeated computation, but does not by itself eliminate recursion depth.
+- Loops or **Deque** are appropriate choices when stack frame count must be controlled or depth can be very large.
+- Choose recursion when it clarifies problem structure and depth remains controllable.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java Virtual Machine Specification, Java SE 27 — Java Virtual Machine Stacks](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-2.html#jvms-2.5.2)
 - [Java Virtual Machine Specification, Java SE 27 — Errors](https://docs.oracle.com/javase/specs/jvms/se27/html/jvms-2.html#jvms-2.10)

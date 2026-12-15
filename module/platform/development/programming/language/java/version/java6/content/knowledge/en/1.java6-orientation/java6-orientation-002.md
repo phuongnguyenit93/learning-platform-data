@@ -1,161 +1,161 @@
-# Mối liên hệ giữa cấu trúc dữ liệu, công cụ biên dịch và tích hợp hệ thống
+# Relationships Between Data Structures, Compiler Tools, and System Integration
 
-## 1. Ba nhóm kiến thức cùng phục vụ một chương trình
+## 1. Three Knowledge Areas Serving One Program
 
-Một ứng dụng Java thường phải làm ba việc khác nhau: tổ chức dữ liệu để xử lý, biến mã nguồn thành chương trình chạy được, và trao đổi với môi trường bên ngoài. Cấu trúc dữ liệu, công cụ biên dịch và tích hợp hệ thống lần lượt giúp giải quyết ba nhu cầu đó.
+A Java application typically has to do three distinct things: organize data for processing, turn source code into an executable program, and exchange data with the external environment. Data structures, compiler tools, and system integration address those three needs respectively.
 
-Hãy hình dung một dịch vụ nhận hồ sơ, xếp loại theo điểm và ghi kết quả vào cơ sở dữ liệu:
+Imagine a service that receives records, classifies them by score, and writes results to a database:
 
-- Cấu trúc dữ liệu biểu diễn hồ sơ đang chờ và các ngưỡng xếp loại trong bộ nhớ.
-- Công cụ biên dịch kiểm tra mã Java, tạo tệp lớp và cung cấp điểm mở rộng cho công cụ phát triển.
-- Phần tích hợp đọc hồ sơ từ nguồn ngoài, chuyển thành mô hình Java và ghi kết quả qua một hợp đồng phù hợp với hệ thống đích.
+- Data structures represent pending records and classification thresholds in memory.
+- Compiler tools check Java code, produce class files, and provide extension points for developer tooling.
+- The integration layer reads records from an external source, converts them into the Java model, and writes results through a contract suitable for the target system.
 
-Ba nhóm này liên hệ qua mô hình dữ liệu và hợp đồng, nhưng hoạt động ở những giai đoạn khác nhau. Hiểu sự phân biệt ấy giúp đặt đúng câu hỏi khi thiết kế hoặc sửa lỗi: dữ liệu đang được tổ chức sai, mã chưa hợp lệ, hay việc trao đổi với hệ thống khác thất bại?
+These three areas connect through data models and contracts, but operate at different stages. Understanding that distinction helps ask the right question when designing or debugging: is data organized improperly, is the code invalid, or did communication with another system fail?
 
-Trong ngữ cảnh chủ đề Java 6, bài dùng những nền tảng xuất hiện từ giai đoạn đó và vẫn có giá trị hiện nay, như `Deque`, `NavigableMap`, `JavaCompiler` và cơ chế xử lý annotation. Ví dụ chạy trên **JDK 17 trở lên**; không yêu cầu cài hay triển khai một môi trường Java 6.
+In the context of the Java 6 topic, this lesson uses foundations introduced in that era that remain valuable today, such as `Deque`, `NavigableMap`, `JavaCompiler`, and annotation processing. Examples run on **JDK 17 or later**; installing or deploying a Java 6 environment is not required.
 
-## 2. Phân biệt luồng tạo chương trình và luồng dữ liệu
+## 2. Distinguishing the Program Creation Flow and the Data Flow
 
-Có hai luồng cần nhìn riêng.
+There are two separate flows to examine.
 
-### Luồng tạo chương trình
-
-```text
-Mã nguồn Java + thư viện phụ thuộc + cấu hình công cụ
-                       |
-                       v
-             Biên dịch / kiểm tra kiểu
-                       |
-                       v
-                  Tệp .class
-                       |
-                       v
-           Đóng gói và đưa vào môi trường chạy
-```
-
-Bộ biên dịch kiểm tra những điều có thể xác định từ mã nguồn và thông tin kiểu được cung cấp. Chẳng hạn, lời gọi một phương thức không tồn tại hoặc gán một `String` vào biến `int` bị phát hiện trước khi chạy.
-
-Một quá trình xây dựng còn có thể chạy bộ xử lý annotation để kiểm tra mô hình hoặc sinh thêm mã. Việc kiểm tra, sinh mã và chạy ứng dụng là các hoạt động có đầu vào, đầu ra và thời điểm khác nhau. Một annotation không tự tạo hành vi: phải có công cụ hoặc mã thực thi đọc và xử lý nó.
-
-### Luồng dữ liệu khi ứng dụng chạy
+### Program Creation Flow
 
 ```text
-Nguồn ngoài: tệp / yêu cầu mạng / cơ sở dữ liệu
+Java source code + library dependencies + tool configuration
                        |
                        v
-     Bộ tiếp nhận: đọc, chuyển đổi, kiểm tra đầu vào
+              Compile / type-check
                        |
                        v
-               Mô hình Java có kiểu
+                   .class files
                        |
                        v
-      Cấu trúc dữ liệu + thuật toán + quy tắc nghiệp vụ
-                       |
-                       v
-     Bộ xuất: chuyển đổi và gửi kết quả ra bên ngoài
+         Package and deploy to runtime environment
 ```
 
-Dữ liệu bên ngoài chỉ xuất hiện khi chương trình chạy. Biên dịch thành công không chứng minh một hồ sơ vừa nhận có điểm hợp lệ, một dịch vụ từ xa đang hoạt động hay tài khoản cơ sở dữ liệu có quyền ghi.
+The compiler checks what can be determined from the source code and the provided type information. For example, calling a nonexistent method or assigning a `String` to an `int` variable is caught before execution.
 
-Hai luồng gặp nhau tại **hợp đồng**. Mã nguồn định nghĩa kiểu dữ liệu và các thao tác được phép; phần tích hợp phải biến dữ liệu bên ngoài thành giá trị đáp ứng hợp đồng ấy trước khi lõi xử lý sử dụng.
+A build process can also run annotation processors to validate models or generate additional code. Checking, code generation, and running the application are activities with different inputs, outputs, and timings. An annotation does not create behavior by itself: a tool or runtime code must read and process it.
 
-## 3. Cấu trúc dữ liệu quyết định cách làm việc trong bộ nhớ
+### Data Flow at Application Runtime
 
-Một cấu trúc dữ liệu không chỉ là nơi chứa nhiều phần tử. Nó thể hiện những quan hệ và thao tác mà chương trình cần.
+```text
+External source: file / network request / database
+                       |
+                       v
+      Receiver: read, convert, validate input
+                       |
+                       v
+                Typed Java model
+                       |
+                       v
+       Data structures + algorithms + business rules
+                       |
+                       v
+      Exporter: convert and send output externally
+```
 
-| Nhu cầu trong chương trình | Mô hình phù hợp để cân nhắc | Câu hỏi phải làm rõ |
+External data only appears when the program runs. Successful compilation does not prove that a newly received record has a valid score, a remote service is up, or a database account has write permission.
+
+The two flows meet at the **contract**. Source code defines data types and permitted operations; integration must transform external data into values that satisfy that contract before core processing uses them.
+
+## 3. Data Structures Determine How Memory Work Happens
+
+A data structure is not just a container for multiple elements. It expresses the relationships and operations the program needs.
+
+| Program Need | Suitable Model to Consider | Question to Clarify |
 | --- | --- | --- |
-| Giữ các hồ sơ theo thứ tự tiếp nhận | Hàng đợi, có thể dùng `Deque` theo FIFO | Thêm và lấy ở đầu nào? |
-| Tra cứu ngưỡng gần nhất không vượt quá điểm | `NavigableMap` với khóa được sắp thứ tự | Dùng ngưỡng bao gồm hay loại trừ điểm bằng nhau? |
-| Tìm hồ sơ bằng mã định danh | `Map` | Gặp hai hồ sơ cùng mã thì thay thế hay báo lỗi? |
-| Loại bỏ giá trị trùng | `Set` | Hai giá trị được coi là bằng nhau theo tiêu chí nào? |
+| Keep records in order of arrival | Queue, possibly `Deque` as FIFO | Which end inserts and which removes? |
+| Look up closest threshold not exceeding score | `NavigableMap` with ordered keys | Is the threshold inclusive or exclusive of equal scores? |
+| Find record by identifier | `Map` | If two records share an ID, overwrite or report error? |
+| Deduplicate values | `Set` | By what criteria are two values considered equal? |
 
-FIFO là “vào trước, ra trước”. Với một `Deque`, thêm cuối bằng `addLast` rồi lấy đầu bằng `removeFirst` thể hiện chính sách đó. Nếu thay bằng cách thêm đầu và lấy đầu, chương trình chuyển sang cách xử lý vào sau ra trước. Cùng một kiểu chứa vẫn có thể tạo ra hành vi khác nếu cách dùng khác.
+FIFO means "first in, first out." With a `Deque`, adding at the tail via `addLast` and removing from the head via `removeFirst` expresses that policy. If replaced with adding at the head and removing from the head, the program switches to last-in, first-out processing. The same container type can still produce different behavior if used differently.
 
-`NavigableMap` hỗ trợ truy vấn theo vị trí của khóa trong thứ tự. Ví dụ, `floorEntry(85)` tìm ánh xạ có khóa lớn nhất nhưng không lớn hơn 85. Nếu không có khóa thỏa điều kiện, phương thức trả `null`. Đây là phép tra cứu ngưỡng; nó không phải phép tìm khóa gần nhất theo khoảng cách tuyệt đối. [Tài liệu NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html)
+`NavigableMap` supports querying by a key's position in the ordering. For example, `floorEntry(85)` finds the mapping with the greatest key less than or equal to 85. If no key satisfies the condition, the method returns `null`. This is a threshold lookup; it is not finding the closest key by absolute distance. [NavigableMap documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html)
 
-Điểm quan trọng đối với tích hợp là **ý nghĩa của thứ tự**. Thứ tự các dòng được nhận về, thứ tự điểm tăng dần và thứ tự thời gian phát sinh sự kiện là ba quan hệ khác nhau. Chọn một collection không tự làm cho ba quan hệ ấy trùng nhau.
+An important point for integration is the **meaning of ordering**. The order in which rows arrive, ascending score order, and event occurrence timestamps are three different relationships. Choosing a collection does not automatically make those three relationships match.
 
-Ví dụ, đưa kết quả truy vấn vào hàng đợi chỉ giữ thứ tự mà nguồn đã cung cấp. Nếu cần thứ tự nghiệp vụ ổn định, hợp đồng nguồn phải định nghĩa thứ tự ấy hoặc chương trình phải chủ động sắp xếp.
+For example, inserting query results into a queue only preserves the order supplied by the source. If a stable business order is required, the source contract must define that order or the program must sort explicitly.
 
-Cũng cần phân biệt bộ nhớ với lưu trữ bền vững. Hàng đợi nằm trong tiến trình không tự giữ lại hồ sơ sau khi tiến trình dừng. Nếu yêu cầu không mất việc khi máy chủ gặp sự cố, cần thiết kế cơ chế lưu trữ hoặc hàng đợi bền vững ở ranh giới hệ thống.
+It is also necessary to distinguish memory from durable storage. An in-process queue does not automatically retain records after the process stops. If work must not be lost when a server crashes, persistent storage or a durable queue must be designed at the system boundary.
 
-## 4. Công cụ biên dịch tạo cầu nối từ mô hình mã đến chương trình
+## 4. Compiler Tools Bridge Code Models to Executable Programs
 
-Trong cách sử dụng thông thường, người phát triển dùng `javac` trực tiếp hoặc thông qua công cụ xây dựng. Khi cần tích hợp chức năng biên dịch vào một công cụ Java, API `javax.tools.JavaCompiler` cung cấp giao diện gọi bộ biên dịch và nhận thông tin chẩn đoán. [Tài liệu JavaCompiler](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html)
+In everyday use, developers invoke `javac` directly or through a build tool. When compilation needs to be integrated into a Java tool, the `javax.tools.JavaCompiler` API provides an interface to invoke the compiler and receive diagnostics. [JavaCompiler documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/JavaCompiler.html)
 
-Mối liên hệ với cấu trúc dữ liệu thể hiện ở hai hướng:
+The connection with data structures shows up in two directions:
 
-1. Mã nguồn khai báo các kiểu như `Deque<Item>` hoặc `NavigableMap<Integer, String>`; bộ biên dịch kiểm tra việc sử dụng các kiểu ấy.
-2. Công cụ phát triển có thể thu thập thông báo lỗi, mô hình phần tử hoặc kết quả phân tích vào các cấu trúc dữ liệu để lọc, sắp xếp và trình bày.
+1. Source code declares types such as `Deque<Item>` or `NavigableMap<Integer, String>`; the compiler checks the use of those types.
+2. Developer tools can collect error messages, element models, or analysis results into data structures to filter, sort, and present them.
 
-Đây không phải sự thay thế cho kiểm tra nghiệp vụ. `new Item("A", 150)` vẫn có thể đúng kiểu nếu hàm tạo nhận `int`; điều kiện “điểm phải từ 0 đến 100” cần được biểu diễn bằng kiểm tra phù hợp.
+This is not a substitute for business validation. `new Item("A", 150)` can still be well-typed if the constructor takes `int`; the condition "score must be from 0 to 100" needs to be expressed with appropriate checks.
 
-Xử lý annotation là một điểm giao tiếp khác. API `javax.annotation.processing` cho phép công cụ trao đổi với bộ xử lý annotation; các thành phần như `Filer` và `Messager` hỗ trợ tạo tệp và phát thông báo. Từ mô hình đã khai báo, một bộ xử lý cụ thể có thể sinh mã chuyển đổi hoặc kiểm tra quy ước, nếu được cấu hình tham gia quá trình xây dựng. Không nên suy ra mọi annotation đều được xử lý khi biên dịch hoặc đều có tác dụng khi chạy. [API xử lý annotation](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/package-summary.html)
+Annotation processing is another integration point. The `javax.annotation.processing` API lets tools interact with annotation processors; components such as `Filer` and `Messager` support creating files and emitting messages. From the declared model, a specific processor can generate conversion code or check conventions if configured to participate in the build. One should not assume every annotation is processed at compile time or has an effect at runtime. [Annotation Processing API](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/annotation/processing/package-summary.html)
 
-Một số giới hạn cần nhớ:
+Limits to remember:
 
-- Mã sinh ra vẫn phải được kiểm tra và đóng gói như phần còn lại của chương trình.
-- Kiểm tra kiểu không xác nhận độ tin cậy của một máy chủ bên ngoài.
-- Việc cho phép người dùng gửi mã Java để biên dịch và chạy là một yêu cầu an toàn riêng. API biên dịch không cung cấp một môi trường cô lập an toàn cho mã không tin cậy.
-- Bộ xử lý annotation là mã công cụ được thực thi trong quá trình xây dựng; cần quản lý nguồn và cấu hình của nó như các thành phần xây dựng khác.
+- Generated code still must be checked and packaged like the rest of the program.
+- Type checking does not verify the trustworthiness of an external server.
+- Allowing users to submit Java code to compile and run is a separate security requirement. The compiler API does not provide a safe isolation sandbox for untrusted code.
+- An annotation processor is tool code executed during the build; its source and configuration must be managed like other build components.
 
-### Có JVM chưa chắc có bộ biên dịch
+### Having a JVM Does Not Guarantee Having a Compiler
 
-`ToolProvider.getSystemJavaCompiler()` có thể trả `null` khi môi trường không cung cấp bộ biên dịch. Vì vậy, một ứng dụng chỉ cần chạy mã đã biên dịch không nên bị buộc phải có công cụ biên dịch bên trong. Nếu chức năng thực sự cần API này, phải kiểm tra điều kiện môi trường và xử lý trường hợp thiếu công cụ. [Tài liệu ToolProvider](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html)
+`ToolProvider.getSystemJavaCompiler()` can return `null` when the environment does not provide a compiler. Therefore, an application that only needs to run compiled code should not be forced to require a compiler inside. If a feature truly needs this API, it must check the environment condition and handle a missing tool. [ToolProvider documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.compiler/javax/tools/ToolProvider.html)
 
-Điều này giúp tách trách nhiệm triển khai: môi trường xây dựng cần những công cụ gì, còn môi trường chạy cần những thành phần gì? Không nên để một phép kiểm tra khả năng biên dịch vô tình trở thành điều kiện khởi động của mọi dịch vụ.
+This separates deployment responsibilities: what tools does the build environment need, and what components does the runtime environment need? A compiler availability check should not accidentally become a startup requirement for every service.
 
-## 5. Tích hợp hệ thống nối hợp đồng Java với hợp đồng bên ngoài
+## 5. System Integration Connects Java Contracts to External Contracts
 
-Trong bài này, “bộ tiếp nhận” hoặc “bộ xuất” là phần mã làm cầu nối với nguồn hay đích bên ngoài. Có thể gọi chung chúng là bộ chuyển tiếp, tương ứng với ý tưởng adapter.
+In this lesson, a "receiver" or "exporter" is the code bridging to an external source or destination. Collectively they can be called adapters, matching the adapter concept.
 
-Ví dụ, lõi xử lý cần một danh sách hồ sơ:
+For example, core processing needs a list of records:
 
 ```text
-Hợp đồng trong Java:
-    load() trả về các Item hợp lệ
+Java contract:
+    load() returns valid Items
 
-Nguồn cụ thể có thể là:
-    tệp dữ liệu
-    cơ sở dữ liệu
-    dịch vụ từ xa
-    dữ liệu cố định phục vụ kiểm thử
+Concrete source could be:
+    data file
+    database
+    remote service
+    fixed fixture data for testing
 ```
 
-Mỗi nguồn có quy tắc riêng về định dạng, mã hóa, quyền truy cập và lỗi. Bộ tiếp nhận chịu trách nhiệm xử lý các khác biệt ấy rồi cung cấp mô hình mà lõi hiểu được.
+Each source has its own rules for format, encoding, access permissions, and errors. The receiver is responsible for handling those differences and providing a model the core understands.
 
-Đối với cơ sở dữ liệu, JDBC cung cấp API truy cập và xử lý dữ liệu, còn trình điều khiển cụ thể đảm nhiệm việc kết nối với nguồn tương ứng. Có API trong mã không đồng nghĩa đã có trình điều khiển phù hợp, địa chỉ đúng hoặc quyền truy cập hợp lệ. Khả năng hỗ trợ một chức năng cũng cần đối chiếu với trình điều khiển đang dùng. [Tổng quan java.sql](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/package-summary.html)
+For databases, JDBC provides the API for accessing and processing data, while a specific driver handles connecting to the corresponding source. Having the API in code does not mean a suitable driver, valid address, or valid permissions are present. Feature support must also be checked against the driver in use. [java.sql overview](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/package-summary.html)
 
-Ranh giới tích hợp nên trả lời ít nhất các câu hỏi sau:
+The integration boundary should answer at least the following questions:
 
-| Khía cạnh | Ví dụ quyết định phải nêu rõ |
+| Aspect | Example Decision to Make Explicit |
 | --- | --- |
-| Chuyển đổi | Chuỗi điểm không phải số được báo lỗi hay bỏ qua? |
-| Tính hợp lệ | Điểm ngoài 0..100 được từ chối ở đâu? |
-| Danh tính | Hai hồ sơ cùng mã là hai sự kiện hay một hồ sơ lặp? |
-| Thứ tự | Nguồn bảo đảm thứ tự nào? |
-| Lỗi | Mất kết nối làm thất bại cả lô hay chỉ một phần? |
-| Tài nguyên | Ai đóng kết nối, luồng đọc và các đối tượng truy vấn? |
-| Khối lượng | Đọc toàn bộ vào bộ nhớ hay xử lý theo từng phần? |
+| Conversion | Is a non-numeric score string reported as an error or skipped? |
+| Validity | Where is a score outside 0..100 rejected? |
+| Identity | Are two records with the same ID two events or one duplicate record? |
+| Ordering | What order does the source guarantee? |
+| Errors | Does a dropped connection fail the whole batch or only part? |
+| Resources | Who closes connections, input streams, and query objects? |
+| Volume | Read everything into memory or process in chunks? |
 
-Cấu trúc dữ liệu của lõi nên phục vụ thao tác nghiệp vụ. Định dạng truyền bên ngoài nên phục vụ hợp đồng trao đổi. Không nên vô tình biến tên lớp triển khai như `TreeMap` thành một yêu cầu của giao thức.
+Core data structures should serve business operations. External wire formats should serve exchange contracts. Avoid accidentally turning an implementation class name like `TreeMap` into a protocol requirement.
 
-Tương tự, một kiểu Java đúng không bảo đảm một lần ghi bên ngoài đã thành công. Nếu đã lấy một phần tử khỏi hàng đợi nhưng ghi cơ sở dữ liệu thất bại, chương trình phải có chính sách giữ lại, thử lại hoặc báo thất bại. Thay collection không tự giải quyết tính nguyên tử giữa thao tác trong bộ nhớ và thao tác ở hệ thống khác.
+Similarly, a valid Java type does not guarantee an external write succeeded. If an item has been removed from a queue but the database write fails, the program must have a policy to retain, retry, or report failure. Swapping a collection does not solve atomicity between in-memory operations and operations in another system.
 
-## 6. Ví dụ chạy được: tiếp nhận, tổ chức và phân loại hồ sơ
+## 6. Runnable Example: Receiving, Organizing, and Classifying Records
 
-Chương trình sau dùng một nguồn dữ liệu cố định để có kết quả tái lập, không cần máy chủ hoặc cơ sở dữ liệu. Nguồn cố định đại diện cho hợp đồng tiếp nhận; đây chưa phải ví dụ kết nối mạng hay JDBC.
+The following program uses a fixed data source for reproducible results without needing a server or database. The fixed source represents the receiving contract; this is not yet a networking or JDBC example.
 
-Các quyết định của ví dụ:
+Decisions in the example:
 
-- Mỗi `Item` phải có mã khác rỗng và điểm trong 0..100.
-- Các hồ sơ được xử lý theo thứ tự nguồn cung cấp.
-- Các ngưỡng 0, 60 và 80 lần lượt bắt đầu nhóm BASIC, STANDARD và PRIORITY.
-- Nhãn PRIORITY chỉ là kết quả phân loại, không thay đổi thứ tự xử lý.
-- Cuối chương trình, một phép kiểm tra riêng cho biết bộ biên dịch có sẵn qua `ToolProvider` hay không.
+- Each `Item` must have a non-blank ID and a score within 0..100.
+- Records are processed in the order supplied by the source.
+- Thresholds 0, 60, and 80 start the BASIC, STANDARD, and PRIORITY bands respectively.
+- The PRIORITY label is only a classification result; it does not change processing order.
+- At the end of the program, a separate check reports whether a compiler is available via `ToolProvider`.
 
-Lưu tệp dưới tên `IntegrationMapDemo.java`:
+Save the file as `IntegrationMapDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -205,14 +205,14 @@ public class IntegrationMapDemo {
 }
 ```
 
-Dùng một JDK 17 trở lên, chạy từ thư mục chứa tệp:
+Using JDK 17 or later, run from the directory containing the file:
 
 ```shell
 javac --release 17 IntegrationMapDemo.java
 java IntegrationMapDemo
 ```
 
-Với một JDK đầy đủ có cung cấp bộ biên dịch cho `ToolProvider`, stdout là:
+With a full JDK providing a compiler to `ToolProvider`, stdout is:
 
 ```text
 A=PRIORITY
@@ -220,99 +220,99 @@ B=BASIC
 compilerAvailable=true
 ```
 
-Nếu chạy tệp lớp trong một môi trường không cung cấp bộ biên dịch qua API này, dòng cuối có thể là `compilerAvailable=false`. Hai dòng phân loại vẫn có cùng ý nghĩa; chương trình không gọi biên dịch động.
+If running the class file in an environment that does not provide a compiler through this API, the last line may be `compilerAvailable=false`. The two classification lines have the same meaning; the program does not invoke dynamic compilation.
 
-### Đọc kết quả theo ba vai trò
+### Reading the Output Across Three Roles
 
-**Cấu trúc dữ liệu:** `ArrayDeque` được tạo từ danh sách nguồn nên giữ thứ tự duyệt A rồi B. `removeFirst()` lấy từng phần tử ở đầu. Kiểm tra `isEmpty()` trước khi lấy giúp vòng lặp không gọi thao tác lấy đầu trên hàng đợi rỗng.
+**Data structures:** `ArrayDeque` is created from the source list, so it preserves the traversal order A then B. `removeFirst()` takes each element from the front. Checking `isEmpty()` before removing prevents the loop from calling head removal on an empty queue.
 
-`TreeMap` giữ các khóa ngưỡng theo thứ tự số. Với điểm 85, `floorEntry` chọn khóa 80; với điểm 40, nó chọn khóa 0. Vì điểm đã được kiểm tra không âm và bảng luôn có ngưỡng 0, kết quả tra cứu trong ví dụ không phải `null`.
+`TreeMap` keeps threshold keys in numeric order. For score 85, `floorEntry` selects key 80; for score 40, it selects key 0. Because scores are validated non-negative and the map always has threshold 0, the lookup result in the example is not `null`.
 
-**Công cụ biên dịch:** lệnh `javac` kiểm tra và tạo mã chạy cho toàn bộ ví dụ. `--release 17` đặt mức ngôn ngữ, định dạng tệp lớp và tập API nền tảng tương ứng cho lần biên dịch này; nó không tự cài thư viện ngoài hay xác minh dữ liệu nghiệp vụ. Phép gọi `ToolProvider` trong `main` chỉ kiểm tra sự hiện diện của công cụ, không thực hiện thêm một lần biên dịch. [Tài liệu lệnh javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)
+**Compiler tools:** the `javac` command checks and generates executable code for the entire example. `--release 17` sets the language level, class file format, and corresponding platform API surface for this compilation; it does not automatically install external libraries or validate business data. Calling `ToolProvider` in `main` only checks the tool's presence and does not perform another compilation. [javac command documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)
 
-**Tích hợp:** `ItemSource` là hợp đồng tiếp nhận. Lõi cần `List<Item>`, không cần biết hồ sơ được đọc bằng cách nào. Nguồn cố định giúp kiểm tra thuật toán mà không bị phụ thuộc vào kết nối ngoài. Khi thay nguồn, vẫn phải giữ nguyên các cam kết về tính hợp lệ, thứ tự và ý nghĩa của dữ liệu.
+**Integration:** `ItemSource` is the receiving contract. The core needs `List<Item>` without needing to know how records are read. A fixed source lets you test the algorithm without external connection dependencies. When replacing the source, guarantees around validity, order, and data meaning must still be preserved.
 
-Hàm tạo của `Item` cho thấy một ràng buộc nghiệp vụ được kiểm tra khi tạo đối tượng. Nó chưa chứng minh mã là duy nhất trên toàn bộ tập hồ sơ; điều kiện duy nhất, nếu cần, đòi hỏi kiểm tra trên tập dữ liệu hoặc tại nơi lưu trữ.
+The `Item` constructor shows a business constraint checked upon object creation. It does not prove the ID is unique across the whole dataset; uniqueness, if needed, requires checking across the dataset or at the storage layer.
 
-### Những bảo đảm ví dụ chưa cung cấp
+### Guarantees the Example Does Not Yet Provide
 
-Ví dụ không giới hạn số hồ sơ, không lưu hàng đợi bền vững và không có xử lý đồng thời. `ArrayDeque` cấm phần tử `null` và không tự bảo đảm an toàn khi nhiều luồng cùng truy cập. Những điều kiện đó phải được tính đến khi thay nguồn cố định bằng nguồn thật. [Tài liệu ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html)
+The example does not bound the number of records, persist the queue durably, or handle concurrency. `ArrayDeque` forbids `null` elements and does not guarantee thread safety under concurrent access. Those conditions must be accounted for when replacing the fixed source with a real source. [ArrayDeque documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html)
 
-Nếu số hồ sơ có thể rất lớn, hợp đồng `load()` trả toàn bộ một `List` có thể không phù hợp. Khi ấy cần thiết kế đọc từng phần, giới hạn dữ liệu đang chờ và quản lý thời gian sống của tài nguyên. Đây là thay đổi hợp đồng tích hợp, không chỉ là thay một lớp collection.
+If the number of records can be very large, a `load()` contract returning an entire `List` may be unsuitable. In that case, chunked reading, bounding pending data, and managing resource lifetimes must be designed. That is an integration contract change, not merely swapping a collection class.
 
-## 7. Đặt đúng nơi kiểm tra và xử lý lỗi
+## 7. Placing Checks and Error Handling in the Right Spot
 
-Một cách thực hành tốt là gắn mỗi phép kiểm tra với thông tin mà nó thực sự có.
+A good practice is tying each check to the information it actually has.
 
-| Tình huống | Nơi có thông tin để xử lý | Vì sao |
+| Situation | Place With Information to Handle | Why |
 | --- | --- | --- |
-| Gọi phương thức không tồn tại trên `Item` | Bộ biên dịch | Kiểu và chữ ký phương thức đã có trong mã |
-| Dòng nhập có điểm là `"abc"` | Bộ tiếp nhận | Phải đọc dữ liệu thực tế mới biết chuyển đổi thất bại |
-| Điểm số là 150 | Kiểm tra mô hình hoặc quy tắc nghiệp vụ | Đây là ràng buộc giá trị, không chỉ ràng buộc kiểu `int` |
-| Hai hồ sơ cùng mã | Thành phần có phạm vi dữ liệu thích hợp | Một đối tượng riêng lẻ không thấy toàn bộ danh tính |
-| Không tìm thấy ngưỡng | Phần quản lý cấu hình và phân loại | Phụ thuộc nội dung bảng và miền giá trị đầu vào |
-| Kết nối cơ sở dữ liệu bị ngắt | Phần tích hợp và chính sách của ca sử dụng | Cần biết tác vụ nào đã hoàn thành và có thể thử lại hay không |
+| Calling a nonexistent method on `Item` | Compiler | Types and method signatures are present in code |
+| Input line has score `"abc"` | Receiver | Actual data must be read to know conversion fails |
+| Score is 150 | Model validation or business rule | This is a value constraint, not just an `int` type constraint |
+| Two records have the same ID | Component with appropriate data scope | A single object does not see all identities |
+| No threshold found | Configuration and classification layer | Depends on table contents and input value domain |
+| Database connection drops | Integration layer and use-case policy | Must know what tasks completed and whether retries are safe |
 
-Đặc biệt, thử lại không chỉ có nghĩa “đưa phần tử vào hàng đợi lần nữa”. Nếu hệ thống đích đã ghi thành công nhưng phản hồi bị mất, gửi lại có thể tạo kết quả trùng. Cần hợp đồng nhận diện yêu cầu hoặc một chính sách xử lý trùng rõ ràng. Không thể suy ra bảo đảm “đúng một lần” từ một collection cục bộ.
+In particular, retrying does not merely mean "put the item back into the queue again." If the target system already wrote successfully but the response was lost, resending can create duplicates. A request-identity contract or an explicit deduplication policy is required. An "exactly once" guarantee cannot be inferred from a local collection.
 
-Khi chẩn đoán, nên giữ thông tin lỗi theo đúng ngữ cảnh: mã hồ sơ, bước đang thực hiện, lỗi đầu vào hay lỗi kết nối, và hành động đã hoàn thành. Không ghi thông tin bí mật của kết nối vào thông báo cho người dùng.
+When diagnosing, error info should retain context: record ID, current step, input vs. connection error, and completed actions. Do not log connection secrets into user-facing messages.
 
-## 8. Các nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-### “Đã biên dịch thì dữ liệu đã được kiểm tra”
+### "If it compiles, the data is validated"
 
-Biên dịch xác nhận một phần tính hợp lệ của chương trình theo quy tắc ngôn ngữ và kiểu. Dữ liệu đến sau thời điểm biên dịch vẫn phải được chuyển đổi, kiểm tra và xử lý lỗi.
+Compilation verifies part of program validity under language and type rules. Data arriving after compile time still must be converted, validated, and error-handled.
 
-Trong ví dụ, kiểu `int` cho phép nhiều giá trị ngoài 0..100. Chính hàm tạo mới thực thi điều kiện của miền bài toán.
+In the example, type `int` allows many values outside 0..100. The constructor is what enforces the domain constraint.
 
-### “Có hàng đợi trong bộ nhớ thì đã có hệ thống hàng đợi”
+### "Having an in-memory queue means having a queuing system"
 
-Một cấu trúc dữ liệu cục bộ giúp tổ chức việc xử lý bên trong một tiến trình. Hệ thống hàng đợi bền vững còn phải giải quyết lưu trữ, xác nhận xử lý, phục hồi và nhiều bên tham gia. Đó là các hợp đồng bổ sung.
+A local data structure helps organize work inside a single process. A durable queuing system must also solve persistence, acknowledgments, recovery, and multiple participants. Those are additional contracts.
 
-### “Dùng generics thì dữ liệu bên ngoài chắc chắn đúng”
+### "Using generics guarantees external data is valid"
 
-`List<Item>` giúp kiểm tra cách dùng danh sách trong mã có kiểu. Nó không tự biến một chuỗi JSON hoặc một dòng tệp bất kỳ thành `Item` hợp lệ. Phần chuyển đổi và ràng buộc giá trị vẫn cần thiết.
+`List<Item>` helps check list usage in typed code. It does not automatically turn an arbitrary JSON string or file line into valid `Item` instances. Conversion and value constraints are still needed.
 
-### “Annotation luôn được đọc bằng phản chiếu khi chạy”
+### "Annotations are always read via reflection at runtime"
 
-Một công cụ có thể xử lý annotation khi xây dựng; một thành phần khác có thể đọc metadata khi chạy nếu annotation và cơ chế sử dụng cho phép. Cần xác định ai đọc, đọc lúc nào và tạo hiệu ứng gì. Không nên coi hai cơ chế là một.
+A tool may process annotations at build time; another component may read metadata at runtime if the annotation and usage mechanism permit it. You must identify who reads them, when, and with what effect. Do not treat the two mechanisms as one.
 
-### “Mọi JVM đều có thể gọi bộ biên dịch”
+### "Every JVM can invoke the compiler"
 
-Khả năng chạy tệp lớp và khả năng cung cấp bộ biên dịch qua API là hai điều kiện riêng. Hãy kiểm tra môi trường thực tế thay vì bỏ qua trường hợp `ToolProvider` trả `null`.
+The ability to run class files and the ability to provide a compiler via API are two separate conditions. Check the actual environment instead of ignoring the case where `ToolProvider` returns `null`.
 
-## 9. Thực hành để củng cố mối liên hệ
+## 9. Practice to Reinforce the Relationships
 
-### Bài 1: Kiểm tra ranh giới ngưỡng
+### Exercise 1: Check Threshold Boundaries
 
-Thay hai hồ sơ bằng bốn hồ sơ có điểm 59, 60, 79 và 80. Dự đoán nhãn trước khi chạy.
+Replace the two records with four records having scores 59, 60, 79, and 80. Predict the labels before running.
 
-Kết quả phân loại phải lần lượt là BASIC, STANDARD, STANDARD và PRIORITY. Điểm đúng bằng ngưỡng thuộc nhóm bắt đầu tại ngưỡng ấy vì dùng `floorEntry`.
+Classification results must be BASIC, STANDARD, STANDARD, and PRIORITY respectively. Scores equal to a threshold belong to the band starting at that threshold because `floorEntry` is used.
 
-### Bài 2: Phân biệt thứ tự và phân loại
+### Exercise 2: Separate Ordering from Classification
 
-Đảo thứ tự A và B trong danh sách nguồn mà không đổi điểm.
+Swap the order of A and B in the source list without changing scores.
 
-B sẽ được in trước A, nhưng B vẫn là BASIC và A vẫn là PRIORITY. Điều này chứng minh hàng đợi quyết định thứ tự xử lý, còn bảng ngưỡng quyết định nhãn.
+B will be printed before A, yet B remains BASIC and A remains PRIORITY. This demonstrates that the queue governs processing order while the threshold map governs labels.
 
-### Bài 3: Xác định giai đoạn phát hiện lỗi
+### Exercise 3: Identify Error Detection Stage
 
-Thử thay `new Item("A", 85)` thành `new Item("A", 150)`.
+Try changing `new Item("A", 85)` to `new Item("A", 150)`.
 
-Chương trình vẫn đúng về kiểu ở biểu thức khởi tạo, nhưng ném `IllegalArgumentException` khi thực thi hàm tạo. Nguồn được tạo trong `load()` và thất bại trước khi vòng lặp phân loại bắt đầu.
+The program remains well-typed at the instantiation expression, but throws `IllegalArgumentException` when the constructor runs. The source is constructed during `load()` and fails before the classification loop starts.
 
-Tiếp theo, đổi lời gọi `item.score()` thành `item.unknownScore()`. Lỗi này bị bộ biên dịch phát hiện vì `Item` không khai báo phương thức đó.
+Next, change the call `item.score()` to `item.unknownScore()`. This error is caught by the compiler because `Item` does not declare that method.
 
-### Bài 4: Thiết kế nguồn thật trên giấy
+### Exercise 4: Design a Real Source on Paper
 
-Giả sử thay nguồn cố định bằng dữ liệu từ cơ sở dữ liệu. Trước khi viết mã kết nối, hãy mô tả:
+Suppose the fixed source is replaced with database data. Before writing connection code, describe:
 
-1. Những cột nào tạo thành một `Item` và cách xử lý giá trị thiếu.
-2. Thứ tự hồ sơ mà nguồn trả về.
-3. Ai đóng tài nguyên sau khi đọc.
-4. Làm gì khi đọc thành công một phần rồi gặp lỗi.
-5. Có cần nạp toàn bộ danh sách hay phải đọc từng lô.
+1. Which columns form an `Item` and how missing values are handled.
+2. The order of records the source returns.
+3. Who closes resources after reading.
+4. What to do if reading succeeds partially and then fails.
+5. Whether the entire list needs to be loaded or read in batches.
 
-Câu trả lời tốt phải tách được quy tắc của mô hình, cách tổ chức dữ liệu trong bộ nhớ và trách nhiệm của phần kết nối. Việc đổi nguồn không nên làm thay đổi ngầm ý nghĩa của điểm, mã hồ sơ hoặc các ngưỡng xếp loại.
+A good answer separates model rules, in-memory data organization, and connection responsibilities. Changing the source should not silently change the meaning of scores, record IDs, or classification thresholds.
 
-Sau những bài tập này, hãy tự diễn đạt đường đi của một hồ sơ: nó được đọc và kiểm tra ở đâu, được giữ và tra cứu bằng cấu trúc nào, phần nào đã được bộ biên dịch kiểm tra, và điều gì chỉ có thể xác nhận khi chạy. Đó là nền tảng để học sâu từng nhóm API mà vẫn giữ được bức tranh của toàn chương trình.
+After these exercises, articulate a record's journey in your own words: where it is read and validated, which structure holds and looks it up, what the compiler already verified, and what can only be confirmed at runtime. That is the foundation for studying each API group deeply while keeping the whole program picture in view.

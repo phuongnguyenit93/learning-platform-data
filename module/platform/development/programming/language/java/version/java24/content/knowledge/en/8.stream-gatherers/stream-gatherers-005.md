@@ -1,40 +1,40 @@
-# Tích lũy kết quả bằng scan và fold
+# Accumulating Results with `scan` and `fold`
 
-> **Chương:** Stream Gatherers — **JAVA_VERSION_JAVA24**. Bài học hướng dẫn hai gatherer có sẵn, `Gatherers.scan` và `Gatherers.fold`, để tích lũy trạng thái trong pipeline Stream. Đây là một kỹ năng thiết thực khi khai thác JDK mới và đánh giá khả năng nâng cấp mã Java. Hai thao tác này thuộc **JEP 485 — Stream Gatherers**, đã là **API chuẩn từ JDK 24**, tiếp tục dùng được trên JDK hiện đại.
+> **Chapter:** Stream Gatherers — **JAVA_VERSION_JAVA24**. This lesson covers two built-in gatherers, `Gatherers.scan` and `Gatherers.fold`, for accumulating state in a Stream pipeline. This is a practical skill when leveraging newer JDKs and evaluating Java code upgradeability. Both operations belong to **JEP 485 — Stream Gatherers**, which has been a **standard API since JDK 24** and remains available on modern JDKs.
 
-**Phạm vi phiên bản:** Stream Gatherers từng được thử nghiệm trong JDK 22–23, nhưng **JEP 485 được chuẩn hóa trong JDK 24**. Nếu đang dùng JDK 24 trở lên, những ví dụ trong bài **không cần `--enable-preview`**. Không đánh đồng trạng thái của Stream Gatherers với các tính năng Java 24 khác vẫn còn preview. Vì bài này tập trung vào Stream API, không cần cờ preview, incubator hay bật module riêng.
+**Version Scope:** Stream Gatherers were piloted in JDK 22–23, but **JEP 485 was standardized in JDK 24**. If you are using JDK 24 or later, the examples in this lesson **do not require `--enable-preview`**. Do not equate Stream Gatherers' status with other Java 24 features that remain in preview. Because this lesson focuses on the Stream API, no preview flags, incubator modules, or extra module flags are required.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `Stream.gather(...)`, `Gatherers.scan(...)`, `Gatherers.fold(...)` và hai tham số `initial`, `scanner`/`folder`.
-2. Tính tổng lũy kế, số dư sau từng giao dịch và tổng kết cuối kỳ.
-3. Phân biệt **kết quả sau mỗi phần tử** của `scan` với **một kết quả cuối** của `fold`.
-4. Dự đoán kết quả với nguồn rỗng, một phần tử, nhiều phần tử và giá trị âm.
-5. Chọn giữa `scan`, `fold`, `reduce`, `collect` và vòng lặp theo nhu cầu.
-6. Tránh lỗi về trạng thái mutable, thứ tự phần tử, overflow và kỳ vọng sai về parallel stream.
+1. Explain `Stream.gather(...)`, `Gatherers.scan(...)`, `Gatherers.fold(...)`, and the two parameters `initial` and `scanner`/`folder`.
+2. Compute running totals, account balances after each transaction, and period-end summaries.
+3. Distinguish `scan`'s **per-element output** from `fold`'s **single final output**.
+4. Predict outcomes for empty, single-element, multi-element, and negative-value sources.
+5. Choose among `scan`, `fold`, `reduce`, `collect`, and loops based on requirements.
+6. Avoid pitfalls involving mutable state, element ordering, overflow, and false expectations about parallel streams.
 
-**Điều kiện đầu vào:** JDK 24 hoặc mới hơn, biết `List`, `Stream`, lambda và terminal operations như `toList()`, `findFirst()`.
+**Prerequisites:** JDK 24 or newer, familiarity with `List`, `Stream`, lambdas, and terminal operations such as `toList()` and `findFirst()`.
 
-## 2. Gatherer tích lũy trong pipeline hoạt động ra sao?
+## 2. How Accumulating Gatherers Work in a Pipeline
 
-Một Stream truyền thống thường biến đổi từng phần tử bằng `map`, lọc với `filter`, rồi tổng hợp bằng terminal operation `reduce` hoặc `collect`. Tuy nhiên, nếu muốn **phát ra kết quả tích lũy tại mỗi bước**, `map` thông thường không đủ vì thao tác đó không được thiết kế để giữ trạng thái của các phần tử trước.
+A traditional Stream typically transforms each element with `map`, filters with `filter`, and aggregates with a terminal operation like `reduce` or `collect`. However, when you want to **emit the accumulated result at each step**, plain `map` is insufficient because it is not designed to retain state from prior elements.
 
-Từ Java 24:
+From Java 24 onward:
 
 ~~~java
 import java.util.stream.Gatherers;
 
-// Một ví dụ về intermediate operation mới:
+// An example of the new intermediate operation:
 var prefixes = java.util.stream.Stream.of(1, 2, 3)
         .gather(Gatherers.scan(() -> 0, Integer::sum))
         .toList();
 ~~~
 
-`Stream.gather(Gatherer)` là **intermediate operation**: nó tạo một Stream mới và chỉ thực hiện khi có terminal operation như `toList()` hoặc `findFirst()`. Các gatherer được dựng sẵn nằm trong lớp `java.util.stream.Gatherers` thuộc module `java.base`.
+`Stream.gather(Gatherer)` is an **intermediate operation**: it creates a new Stream and only executes when a terminal operation like `toList()` or `findFirst()` is invoked. Built-in gatherers live in `java.util.stream.Gatherers` in module `java.base`.
 
-Hai hàm chúng ta học có chữ ký khái quát:
+The two methods we study have the following conceptual signatures:
 
 ~~~java
 static <T, R> Gatherer<T, ?, R> scan(
@@ -46,22 +46,22 @@ static <T, R> Gatherer<T, ?, R> fold(
         BiFunction<? super R, ? super T, ? extends R> folder)
 ~~~
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `T` | Kiểu của phần tử đầu vào. |
-| `R` | Kiểu của giá trị tích lũy và phần tử đầu ra; **có thể khác `T`**. |
-| `initial` | `Supplier<R>` cấp giá trị xuất phát cho lần thực thi. |
-| `scanner` / `folder` | Hàm nhận trạng thái `R` hiện tại và phần tử `T` kế tiếp, trả về trạng thái `R` mới. |
-| `gather(...)` | Nối một bước biến đổi trung gian vào Stream. |
-| Terminal operation | Kích hoạt quá trình duyệt và nhận đầu ra. |
+| `T` | Input element type. |
+| `R` | Accumulated value and output element type; **can differ from `T`**. |
+| `initial` | `Supplier<R>` providing the starting value for an execution. |
+| `scanner` / `folder` | Function receiving current state `R` and next element `T`, returning new state `R`. |
+| `gather(...)` | Appends an intermediate transformation step to the Stream. |
+| Terminal operation | Triggers traversal and collects output. |
 
-Cả `scan` và `fold` đều là thao tác **có trạng thái và phụ thuộc thứ tự**. Không nên hiểu chúng là cách tự động tăng tốc tổng hợp dữ liệu bằng nhiều CPU.
+Both `scan` and `fold` are **stateful and order-dependent** operations. Do not treat them as an automatic way to accelerate data aggregation across multiple CPUs.
 
-## 3. `scan`: tạo một kết quả sau mỗi đầu vào
+## 3. `scan`: Producing One Result per Input
 
-Ví dụ dễ hình dung nhất là **tổng chạy** (*running sum*, *prefix sum*). Giả sử các thay đổi doanh thu theo ngày là `[5, -2, 7, 1]`. Mỗi bước cần xuất tổng đến thời điểm đó.
+The most intuitive example is a **running sum** (*prefix sum*). Suppose daily revenue changes are `[5, -2, 7, 1]`. At each step, we need to emit the cumulative total up to that point.
 
-Tạo tệp **`RunningTotals.java`**:
+Create **`RunningTotals.java`**:
 
 ~~~java
 import java.util.List;
@@ -77,41 +77,41 @@ public class RunningTotals {
                         (total, change) -> Math.addExact(total, change)))
                 .toList();
 
-        System.out.println("Thay đổi: " + changes);
-        System.out.println("Tích lũy: " + runningTotals);
+        System.out.println("Changes: " + changes);
+        System.out.println("Running: " + runningTotals);
     }
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~shell
 javac RunningTotals.java
 java RunningTotals
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Thay đổi: [5, -2, 7, 1]
-Tích lũy: [5, 3, 10, 11]
+Changes: [5, -2, 7, 1]
+Running: [5, 3, 10, 11]
 ~~~
 
-**Cách tính của `scan`:**
+**How `scan` computes:**
 
-| Bước | Phần tử đầu vào | Trạng thái trước bước | Trạng thái mới, được phát ra |
+| Step | Input Element | State Before Step | New State, Emitted |
 |---:|---:|---:|---:|
-| Khởi tạo | — | `0` | Chưa phát phần tử nào |
+| Init | — | `0` | No element emitted yet |
 | 1 | `5` | `0` | `5` |
 | 2 | `-2` | `5` | `3` |
 | 3 | `7` | `3` | `10` |
 | 4 | `1` | `10` | `11` |
 
-**Không có số `0` ở đầu kết quả**: seed `() -> 0` là điểm xuất phát nội bộ, không phải một phần tử được tự động đưa vào downstream. Với `n` phần tử đầu vào, `scan` dựng sẵn này thông thường phát ra `n` kết quả, mỗi kết quả là tích lũy sau phần tử tương ứng.
+**No leading `0` in the result**: seed `() -> 0` is an internal starting point, not an element automatically pushed downstream. Given `n` input elements, this built-in `scan` normally emits `n` results, each representing the accumulation after the corresponding element.
 
-### Ngữ nghĩa dưới dạng công thức
+### Formula Semantics
 
-Với seed `a₀`, dữ liệu đầu vào `x₁, x₂, …, xₙ`, và hàm tích lũy `f`:
+Given seed `a₀`, inputs `x₁, x₂, …, xₙ`, and accumulation function `f`:
 
 ~~~text
 a₁ = f(a₀, x₁)
@@ -119,38 +119,38 @@ a₂ = f(a₁, x₂)
 ...
 aₙ = f(aₙ₋₁, xₙ)
 
-scan phát: [a₁, a₂, ..., aₙ]
+scan emits: [a₁, a₂, ..., aₙ]
 ~~~
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart LR
     S["seed = 0"] --> A["+ 5"]
-    A --> O1["phát 5"]
+    A --> O1["emit 5"]
     O1 --> B["+ (-2)"]
-    B --> O2["phát 3"]
+    B --> O2["emit 3"]
     O2 --> C["+ 7"]
-    C --> O3["phát 10"]
+    C --> O3["emit 10"]
     O3 --> D["+ 1"]
-    D --> O4["phát 11"]
+    D --> O4["emit 11"]
 ~~~
 
-### `scan` còn dùng được để tính gì?
+### What Else Can `scan` Compute?
 
-Vì `R` có thể khác `T`, `scan` không chỉ cộng số:
+Because `R` can differ from `T`, `scan` is not limited to adding numbers:
 
-- Số lượt truy cập lũy kế sau mỗi sự kiện.
-- Số dư tài khoản sau từng giao dịch.
-- Số lượng lỗi đã gặp tính đến từng bản ghi.
-- Giá trị trung bình chạy với trạng thái gồm `count` và `sum`.
-- Kiểm tra có từng chạm ngưỡng nào đó trong các bước trước hay chưa.
+- Cumulative visit counts after each event.
+- Account balance after each transaction.
+- Error count seen up to each record.
+- Running average with state containing `count` and `sum`.
+- Tracking whether a threshold was ever crossed in prior steps.
 
-Đây là lý do nó hữu ích cho báo cáo diễn tiến hoặc phát cảnh báo theo thời gian.
+This makes it useful for progressive reports or time-series alerting.
 
-## 4. `fold`: chỉ phát một kết quả cuối
+## 4. `fold`: Emitting Only One Final Result
 
-Nếu không cần các bước trung gian mà chỉ cần giá trị tổng kết, có thể dùng `Gatherers.fold`:
+If intermediate steps are unnecessary and you only need the summary value, use `Gatherers.fold`:
 
 ~~~java
 import java.util.List;
@@ -167,33 +167,33 @@ public class FinalTotal {
                 .findFirst()
                 .orElseThrow();
 
-        System.out.println("Tổng cuối: " + result);
+        System.out.println("Final total: " + result);
     }
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Tổng cuối: 11
+Final total: 11
 ~~~
 
-Thay vì `[5, 3, 10, 11]`, downstream chỉ nhận **một giá trị `11` sau khi fold hoàn tất**. Vì `fold` bản thân là một gatherer, kết quả vẫn là **Stream**; ví dụ trên dùng `findFirst()` để lấy một giá trị từ Stream đó.
+Instead of `[5, 3, 10, 11]`, downstream receives only **one value `11` once folding finishes**. Because `fold` itself is a gatherer, the result is still a **Stream**; the example uses `findFirst()` to extract the single value from that Stream.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Thuộc tính | `Gatherers.scan` | `Gatherers.fold` |
+| Property | `Gatherers.scan` | `Gatherers.fold` |
 |---|---|---|
-| Khi phát phần tử | Sau mỗi lần tích lũy đầu vào | Sau khi quá trình tích lũy hoàn thành |
-| Đầu vào `[5,-2,7,1]`, seed `0` | `[5,3,10,11]` | `[11]` |
-| Stream nguồn rỗng | Không phát phần tử: `[]` | Phát giá trị khởi tạo: `[0]` |
-| Phân tích diễn tiến từng bước | Phù hợp | Không có giá trị trung gian |
-| Chỉ cần tổng cuối | Làm được nhưng không cần thiết phải phát mọi prefix | Phù hợp hơn |
-| Đặc tính thứ tự | Tích lũy theo encounter order | Tích lũy theo encounter order |
+| When elements emit | After each input accumulation | After entire accumulation completes |
+| Input `[5,-2,7,1]`, seed `0` | `[5,3,10,11]` | `[11]` |
+| Empty source stream | Emits no elements: `[]` | Emits initial value: `[0]` |
+| Step-by-step progression analysis | Suitable | No intermediate values |
+| Need only final total | Works, but unnecessarily emits all prefixes | Better fit |
+| Ordering behavior | Accumulates in encounter order | Accumulates in encounter order |
 
-**Lưu ý về nguồn rỗng:** `fold` phát giá trị do `initial.get()` cung cấp ngay cả khi đầu vào không có phần tử. Điều này rất khác với `stream.reduce(BinaryOperator)` không có identity, vốn trả về `Optional.empty()` trên Stream rỗng.
+**Note on empty sources:** `fold` emits the value supplied by `initial.get()` even when input has zero elements. This differs sharply from `stream.reduce(BinaryOperator)` without an identity, which returns `Optional.empty()` on an empty Stream.
 
-Kiểm tra nhanh:
+Quick check:
 
 ~~~java
 import java.util.stream.Gatherers;
@@ -215,13 +215,13 @@ public class EmptyInput {
 }
 ~~~
 
-Không cần viết `if (list.isEmpty())` cho `fold` nếu giá trị xuất phát đã đúng với nghiệp vụ; ngược lại, phải chọn seed cẩn thận vì nó được trả về khi không có dữ liệu.
+You do not need `if (list.isEmpty())` for `fold` when the initial value matches business semantics; conversely, pick the seed carefully because it is emitted when there is no data.
 
-## 5. Thực hành thực tế: dòng tiền và số dư sau từng giao dịch
+## 5. Practical Example: Cash Flow and Balance After Each Transaction
 
-Một nhu cầu phổ biến là **xem lịch sử số dư** và **biết số dư cuối kỳ**. Dùng `BigDecimal` để không làm tròn ngoài ý muốn như các phép tính tiền bằng `double`.
+A common requirement is **viewing balance history** and **knowing the closing balance**. Use `BigDecimal` to avoid unintended rounding from `double` monetary arithmetic.
 
-Tạo tệp **`AccountStatement.java`**:
+Create **`AccountStatement.java`**:
 
 ~~~java
 import java.math.BigDecimal;
@@ -237,14 +237,14 @@ public class AccountStatement {
         BigDecimal opening = new BigDecimal("100.00");
 
         List<Entry> entries = List.of(
-                new Entry("Thu", new BigDecimal("200.00")),
-                new Entry("Chi A", new BigDecimal("-35.50")),
-                new Entry("Chi B", new BigDecimal("-19.25"))
+                new Entry("Credit", new BigDecimal("200.00")),
+                new Entry("Debit A", new BigDecimal("-35.50")),
+                new Entry("Debit B", new BigDecimal("-19.25"))
         );
 
         List<Snapshot> history = entries.stream()
                 .gather(Gatherers.scan(
-                        () -> new Snapshot("Đầu kỳ", opening),
+                        () -> new Snapshot("Opening", opening),
                         (previous, entry) -> new Snapshot(
                                 entry.description(),
                                 previous.balance().add(entry.amount()))))
@@ -258,47 +258,47 @@ public class AccountStatement {
                 .orElseThrow();
 
         history.forEach(System.out::println);
-        System.out.println("Số dư cuối kỳ: " + closing);
+        System.out.println("Closing balance: " + closing);
     }
 }
 ~~~
 
-Biên dịch và chạy với JDK 24+:
+Compile and run with JDK 24+:
 
 ~~~shell
 javac AccountStatement.java
 java AccountStatement
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
-Snapshot[description=Thu, balance=300.00]
-Snapshot[description=Chi A, balance=264.50]
-Snapshot[description=Chi B, balance=245.25]
-Số dư cuối kỳ: 245.25
+Snapshot[description=Credit, balance=300.00]
+Snapshot[description=Debit A, balance=264.50]
+Snapshot[description=Debit B, balance=245.25]
+Closing balance: 245.25
 ~~~
 
-### Vì sao chọn `record` làm trạng thái?
+### Why Use `record` as State?
 
-- `Entry` giữ thông tin giao dịch đầu vào; `amount` dương nghĩa là thu, âm nghĩa là chi.
-- `Snapshot` là **giá trị mới, bất biến theo cấu trúc** cho mỗi bước. `BigDecimal` cũng là kiểu immutable.
-- `scan` không sửa lại những snapshot đã phát, nên danh sách `history` giữ **đúng số dư lịch sử**.
-- `fold` chỉ cần một `BigDecimal` hiện tại nên không cần tạo snapshot hoặc giữ toàn bộ history.
+- `Entry` holds input transaction details; positive `amount` means credit, negative means debit.
+- `Snapshot` is a **fresh, structurally immutable value** per step. `BigDecimal` is also immutable.
+- `scan` never mutates previously emitted snapshots, so `history` preserves **exact historical balances**.
+- `fold` only needs a single current `BigDecimal`, avoiding snapshot creation or retaining full history.
 
-Đầu kỳ là `100.00`, **không phải** một snapshot đầu ra riêng: `scan` chỉ phát các số dư sau khi đã xử lý từng `Entry`. Nếu giao diện cần hiển thị cả số dư đầu kỳ, hãy thêm riêng dòng đó trong phần trình bày hoặc chủ động xây dựng pipeline có thêm mục khởi đầu.
+The opening balance `100.00` is **not** a separate output snapshot: `scan` only emits balances after processing each `Entry`. If a UI must also display the opening balance, render that row separately or explicitly construct a pipeline with a leading item.
 
-### Tại sao dùng hai Stream?
+### Why Use Two Streams?
 
-Một Stream **chỉ có thể duyệt một lần**. `entries.stream()` được gọi hai lần để tạo **hai pipeline riêng** từ cùng `List`. Không giữ một biến `Stream<Entry> stream` rồi gọi hai terminal operations lên cùng đối tượng Stream, vì lần thứ hai thường sẽ gây `IllegalStateException`.
+A Stream **can only be traversed once**. `entries.stream()` is called twice to create **two separate pipelines** from the same `List`. Never hold one `Stream<Entry> stream` variable and call two terminal operations on the same Stream instance, as the second call typically throws `IllegalStateException`.
 
-### Bài tập nâng cấp cho nghiệp vụ
+### Business Extension Exercise
 
-Hãy thêm giao dịch chi `-300.00` rồi dùng `history.stream().anyMatch(s -> s.balance().signum() < 0)` để phát hiện có thời điểm bị âm tiền hay không. Với nghiệp vụ thực tế, còn cần chính sách xử lý giao dịch trùng, thay đổi thứ tự bản ghi, tiền tệ, quy tắc làm tròn và điều kiện overdraft.
+Add a `-300.00` debit entry and use `history.stream().anyMatch(s -> s.balance().signum() < 0)` to detect whether the balance ever went negative. Real-world systems also need policies for duplicate transactions, out-of-order records, currencies, rounding rules, and overdraft handling.
 
-## 6. Đổi kiểu dữ liệu: từ phần tử sang trạng thái tích lũy
+## 6. Changing Types: From Input Elements to Accumulated State
 
-`scan`/`fold` đều cho phép `T` và `R` khác nhau. Giả sử Stream đầu vào là `String`, còn trạng thái bạn muốn theo dõi là **tổng số ký tự đã đọc**:
+Both `scan` and `fold` allow `T` and `R` to differ. Suppose the input Stream contains `String`s and the state you want to track is the **total number of characters read so far**:
 
 ~~~java
 import java.util.List;
@@ -318,23 +318,23 @@ public class TextLengths {
 }
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 [4, 6, 12]
 ~~~
 
-Với đoạn này:
+In this snippet:
 
-- `T = String` vì nguồn tạo `Stream<String>`.
-- `R = Integer` vì seed trả về `0` và hàm tích lũy trả về `Integer`.
-- Chương trình lưu lại tổng chiều dài theo **số đơn vị UTF-16** của `String.length()`; nếu cần đếm ký tự Unicode theo code point, hãy dùng `word.codePointCount(0, word.length())`.
+- `T = String` because the source produces `Stream<String>`.
+- `R = Integer` because the seed returns `0` and the accumulator returns `Integer`.
+- The program sums length by **UTF-16 code units** via `String.length()`; if Unicode code point counting is required, use `word.codePointCount(0, word.length())`.
 
-Nếu chỉ cần một số cuối cùng, đổi `scan` thành `fold`, và dùng `findFirst().orElseThrow()` thay `toList()`. Đây là biến đổi thường gặp khi chuyển từ báo cáo tiến trình sang báo cáo tổng hợp.
+If only a single final count is needed, replace `scan` with `fold`, and use `findFirst().orElseThrow()` instead of `toList()`. This is a common transformation when switching from a progress report to a summary report.
 
-## 7. Ghép gatherer: vừa tích lũy, vừa kết xuất
+## 7. Composing Gatherers: Accumulating and Formatting Together
 
-Vì `scan` phát một Stream mới, có thể nối với `map`, `filter` hoặc gatherer khác. Ví dụ chuyển tổng chạy thành chuỗi hiển thị:
+Because `scan` emits a new Stream, you can chain `map`, `filter`, or another gatherer. For example, formatting running totals into display strings:
 
 ~~~java
 import java.util.List;
@@ -345,7 +345,7 @@ public class ProgressiveReport {
     public static void main(String[] args) {
         List<String> messages = Stream.of(3, 1, 4)
                 .gather(Gatherers.scan(() -> 0, Integer::sum))
-                .map(total -> "Tổng hiện tại: " + total)
+                .map(total -> "Current total: " + total)
                 .toList();
 
         System.out.println(messages);
@@ -353,13 +353,13 @@ public class ProgressiveReport {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-[Tổng hiện tại: 3, Tổng hiện tại: 4, Tổng hiện tại: 8]
+[Current total: 3, Current total: 4, Current total: 8]
 ~~~
 
-Có thể ghép **`scan` rồi `fold`** nếu cần xử lý kết quả trung gian để tạo một kết quả chung:
+You can compose **`scan` then `fold`** when intermediate results need to be combined into one overall output:
 
 ~~~java
 import java.util.stream.Gatherer;
@@ -388,13 +388,13 @@ public class ComposeGatherers {
 }
 ~~~
 
-Đầu ra:
+Output:
 
 ~~~text
 2,5,9
 ~~~
 
-`running` phát `2`, `5`, `9`. `formatAll` lần lượt ghép các giá trị đó và chỉ phát kết quả cuối. Việc gọi `running.andThen(formatAll)` giúp đóng gói chuỗi biến đổi; về ý nghĩa, có thể viết:
+`running` emits `2`, `5`, `9`. `formatAll` concatenates those values sequentially and emits only the final result. Calling `running.andThen(formatAll)` packages the transformation chain; semantically, you can also write:
 
 ~~~java
 Stream.of(2, 3, 4)
@@ -403,20 +403,20 @@ Stream.of(2, 3, 4)
         .findFirst();
 ~~~
 
-**Cảnh báo hiệu năng:** Việc nối `String` bằng toán tử `+` liên tục trong vòng tích lũy khiến chuỗi trung gian phải tạo lại nhiều lần. Ví dụ trên ngắn để minh họa `andThen`. Với dữ liệu lớn, nếu chỉ cần ghép một chuỗi cuối cùng thì `Collectors.joining(",")` thường là lựa chọn gọn và tiết kiệm hơn.
+**Performance warning:** Repeatedly concatenating `String`s with `+` inside an accumulation loop reallocates intermediate strings many times. The example above is kept short to illustrate `andThen`. For large datasets, if you only need to join into one final string, `Collectors.joining(",")` is usually cleaner and more efficient.
 
-## 8. Phân biệt scan, fold, reduce và collect
+## 8. Distinguishing `scan`, `fold`, `reduce`, and `collect`
 
-Bốn cơ chế này đều liên quan đến tích lũy nhưng có mục tiêu khác nhau.
+These four mechanisms all involve accumulation, but serve different goals.
 
-| Cơ chế | Loại operation | Đầu ra | Trường hợp ưu tiên |
+| Mechanism | Operation Kind | Output | Preferred Use Case |
 |---|---|---|---|
-| `scan` | Intermediate gatherer | Stream các kết quả sau mỗi bước | Running total, lịch sử số dư, prefix statistics |
-| `fold` | Intermediate gatherer | Stream chứa một kết quả tích lũy cuối | Tổng kết phụ thuộc thứ tự, kết quả khác kiểu đầu vào, tiếp tục pipeline |
-| `reduce` | Terminal reduction | Một giá trị hoặc `Optional` | Tổng, max, min, phép toán kết hợp được, thường có thể parallel |
-| `collect` | Terminal mutable reduction | Container hoặc giá trị tổng hợp | `List`, `Map`, `groupingBy`, `joining`, thống kê |
+| `scan` | Intermediate gatherer | Stream of results after each step | Running totals, balance history, prefix statistics |
+| `fold` | Intermediate gatherer | Stream holding one final accumulated result | Order-dependent summary, type-changing result, continuing pipeline |
+| `reduce` | Terminal reduction | One value or `Optional` | Sums, max, min, associative operations, often parallelizable |
+| `collect` | Terminal mutable reduction | Container or aggregated value | `List`, `Map`, `groupingBy`, `joining`, statistics |
 
-Đối chiếu ba câu lệnh cho cùng dữ liệu:
+Comparing three expressions on the same data:
 
 ~~~java
 import java.util.List;
@@ -444,13 +444,13 @@ public class CompareResults {
 }
 ~~~
 
-Với việc **chỉ cộng số nguyên**, `reduce(0, Integer::sum)` đơn giản và phù hợp hơn `fold`. `fold` phát huy giá trị khi cần tích lũy **khác kiểu dữ liệu đầu vào**, phép biến đổi **phụ thuộc thứ tự** khó xây dựng combiner hoặc muốn giữ bước tích lũy là **intermediate** để nối thêm pipeline.
+When **simply summing integers**, `reduce(0, Integer::sum)` is simpler and more appropriate than `fold`. `fold` pays off when you need accumulation into a **different type from the input**, an **order-dependent** transformation without an easy combiner, or an **intermediate** step to chain further pipeline stages.
 
-Không nên chuyển mọi `reduce` thành `fold` một cách máy móc: `reduce`/`collect` có cơ chế phân tách và ghép kết quả phù hợp cho xử lý song song khi các điều kiện đại số được bảo đảm; `scan` và `fold` tích lũy theo thứ tự nên có giới hạn riêng.
+Do not mechanically convert every `reduce` into `fold`: `reduce`/`collect` have splitting and combining mechanisms suitable for parallel execution when algebraic laws hold; `scan` and `fold` accumulate in order and carry their own constraints.
 
-## 9. Tính đúng đắn: những điểm phải kiểm tra
+## 9. Correctness: Points You Must Verify
 
-### 9.1. Seed được phát khi nào?
+### 9.1. When Is the Seed Emitted?
 
 ~~~text
 Input:  []
@@ -472,14 +472,14 @@ scan:    [105, 103, 110]
 fold:    [110]
 ~~~
 
-Dùng `Supplier` để cấp seed thay vì một đối tượng trạng thái mutable dùng chung giữa các pipeline. Mỗi lần chạy độc lập cần có trạng thái riêng nếu phép tích lũy thay đổi trạng thái đó.
+Use a `Supplier` to create the seed rather than a shared mutable state object across pipelines. Each independent execution needs its own state if accumulation mutates it.
 
-### 9.2. Trạng thái mutable dễ tạo snapshot sai
+### 9.2. Mutable State Easily Produces Corrupted Snapshots
 
-**Ví dụ không nên dùng** nếu muốn lưu lịch sử độc lập:
+**Anti-pattern to avoid** if you need independent history entries:
 
 ~~~java
-// Ví dụ cố ý minh họa bẫy aliasing, KHÔNG dùng cho history thực tế.
+// Intentionally demonstrates an aliasing bug; DO NOT use for real history.
 var history = java.util.stream.Stream.of(2, 3, 4)
         .gather(Gatherers.scan(
                 () -> new long[1],
@@ -490,9 +490,9 @@ var history = java.util.stream.Stream.of(2, 3, 4)
         .toList();
 ~~~
 
-Các phần tử trong `history` có thể cùng tham chiếu tới **một mảng `long[1]` đã bị sửa nhiều lần**. Khi nhìn lại các phần tử cũ sau khi xử lý xong, nội dung của chúng không còn phản ánh trạng thái tại thời điểm phát ra. Đây là lỗi aliasing rất dễ gặp.
+All elements in `history` may reference the **same `long[1]` array mutated repeatedly**. Inspecting earlier entries afterward reveals they no longer reflect the state at the moment of emission. This is a classic aliasing bug.
 
-Để có lịch sử tin cậy, **tạo trạng thái mới** cho mỗi bước hoặc trả về bản sao bất biến:
+For reliable history, **create a new state** at each step or return an immutable copy:
 
 ~~~java
 var safeHistory = java.util.stream.Stream.of(2, 3, 4)
@@ -502,39 +502,39 @@ var safeHistory = java.util.stream.Stream.of(2, 3, 4)
         .toList();  // [2, 5, 9]
 ~~~
 
-Dùng `record`/`BigDecimal` như ví dụ dòng tiền cũng giúp giữ snapshot độc lập.
+Using `record`/`BigDecimal` as in the cash-flow example also keeps snapshots independent.
 
-### 9.3. Thứ tự đầu vào là một phần của kết quả
+### 9.3. Input Order Is Part of the Result
 
-Với input `[5, -2, 7]`, `scan` cộng số sẽ cho `[5, 3, 10]`; đổi thành `[-2, 7, 5]` thì cho `[-2, 5, 10]`. Tổng cuối bằng nhau, **đường đi** khác nhau.
+With input `[5, -2, 7]`, summing `scan` produces `[5, 3, 10]`; reordering to `[-2, 7, 5]` produces `[-2, 5, 10]`. The final sum matches, but the **trajectory** differs.
 
-Vì vậy:
+Therefore:
 
-- Sử dụng nguồn có **encounter order** rõ ràng như `List` nếu cần lịch sử tuần tự.
-- Không dùng `unordered()` hoặc nguồn vốn không có thứ tự xác định khi nghiệp vụ phụ thuộc trình tự.
-- Nếu các giao dịch đến từ nguồn phân tán, hãy sắp xếp theo khóa nghiệp vụ hợp lệ trước khi dùng `scan`; thời gian bằng nhau cần quy tắc phụ để tránh kết quả không ổn định.
+- Use a source with a clear **encounter order** such as `List` when sequential history matters.
+- Do not use `unordered()` or inherently unordered sources when business logic depends on sequence.
+- If transactions arrive from distributed sources, sort by a valid business key before calling `scan`; equal timestamps need a tie-breaker to avoid nondeterministic results.
 
-### 9.4. `parallel()` không tự làm scan/fold nhanh hơn
+### 9.4. `parallel()` Does Not Automatically Speed Up `scan`/`fold`
 
-`Gatherers.scan` và `Gatherers.fold` là các thao tác tích lũy **phụ thuộc thứ tự**, về bản chất hoạt động tuần tự; chúng không cung cấp cơ chế kết hợp state kiểu combiner để dễ phân chia cùng phép tích lũy. Việc gọi `stream.parallel()` trước `gather(...)` không khiến bản thân hai thao tác này trở thành phép prefix scan/fold song song có hiệu quả.
+`Gatherers.scan` and `Gatherers.fold` are **order-dependent** accumulations that inherently operate sequentially; they do not expose a combiner mechanism for splitting the same accumulation easily. Calling `stream.parallel()` before `gather(...)` does not turn either operation into an effective parallel prefix scan/fold.
 
-Để tối ưu:
+To optimize:
 
-- Nếu chỉ cần tổng cuối bằng phép cộng kết hợp được, ưu tiên `mapToLong(...).sum()` hoặc `reduce(...)`.
-- Với danh sách lịch sử cần xử lý theo đúng thứ tự, đánh giá pipeline tuần tự trước khi tối ưu.
-- Nếu xử lý hàng triệu bản ghi, đo **thông lượng**, **phân bổ bộ nhớ** và **chi phí boxing** bằng benchmark thích hợp, thay vì suy đoán một API mới luôn nhanh hơn.
-- `gather` ở đây là thao tác trên **`Stream<T>`**; muốn dùng nguồn số nguyên nguyên thủy từ `IntStream`, cần chuyển thành reference stream (ví dụ `boxed()`), có thể phát sinh chi phí boxing.
+- If you only need a final sum using an associative addition, prefer `mapToLong(...).sum()` or `reduce(...)`.
+- For historical lists requiring strict ordering, evaluate the pipeline sequentially before optimizing.
+- When processing millions of records, measure **throughput**, **memory allocation**, and **boxing overhead** with proper benchmarks rather than assuming a newer API is always faster.
+- `gather` here operates on **`Stream<T>`**; to consume primitive integers from `IntStream`, converting to a reference stream (e.g., `boxed()`) may incur boxing overhead.
 
-### 9.5. Cẩn thận với overflow, null và số tiền
+### 9.5. Watch Out for Overflow, Nulls, and Monetary Values
 
-- `Integer::sum` và `Long::sum` không báo tràn. Nếu dữ liệu có thể vượt miền số nguyên, dùng `Math.addExact` để **ném `ArithmeticException`** hoặc chuyển sang `BigInteger`.
-- Khi tính tiền, `BigDecimal` với quy tắc làm tròn/đơn vị rõ ràng thường phù hợp hơn `double`.
-- Các ví dụ tránh trả về giá trị `null` từ hàm tích lũy. Giá trị `null` có thể làm hỏng các terminal operations như `findFirst()` hoặc làm phát sinh `NullPointerException` trong bước sau.
-- Đừng dựa vào side effect như ghi biến toàn cục trong lambda để “lưu tổng”: điều đó làm khó kiểm tra trạng thái và có thể gây lỗi khi pipeline thay đổi.
+- `Integer::sum` and `Long::sum` wrap silently on overflow. If data can exceed integer ranges, use `Math.addExact` to **throw `ArithmeticException`** or switch to `BigInteger`.
+- For monetary math, `BigDecimal` with explicit rounding/unit rules is usually more appropriate than `double`.
+- Avoid returning `null` from accumulation functions. `null` values can break terminal operations such as `findFirst()` or trigger `NullPointerException` downstream.
+- Do not rely on side effects like mutating a global variable inside a lambda to “store the total”: it complicates state testing and breaks when pipelines change.
 
-## 10. Bộ kiểm tra nhanh và lỗi thường gặp
+## 10. Quick Check Table and Common Pitfalls
 
-Bảng kiểm tra nhỏ:
+Small verification table:
 
 | Input | Seed | Scan | Fold |
 |---|---:|---|---|
@@ -544,21 +544,21 @@ Bảng kiểm tra nhỏ:
 | `[4, -6, 10]` | `0` | `[4, -2, 8]` | `[8]` |
 | `[4, 3]` | `100` | `[104, 107]` | `[107]` |
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `cannot find symbol: Gatherers` | Dùng JDK cũ hơn 24 hoặc sai `JAVA_HOME`/`PATH` | Kiểm tra `java --version`, `javac --version` và chuyển sang JDK 24+ cho các ví dụ. |
-| `cannot find symbol: method gather(...)` | `Stream.gather` chưa có ở JDK đang dùng, hoặc đang thao tác với `IntStream` | Chuyển sang JDK 24+, dùng `IntStream.boxed()` khi cần reference stream. |
-| Chạy `scan` mà thấy thừa seed ở đầu | Đã tự thêm seed vào nguồn hoặc ghép output | Bản thân `scan` không phát seed ban đầu như một output. |
-| Chỉ thấy một kết quả sau `fold` | Đây là hành vi thiết kế | Dùng `scan` nếu cần các kết quả trung gian. |
-| `findFirst()` không nhận số dư đầu tiên như tưởng tượng | `fold` chỉ phát **sau khi tích lũy xong** | Dùng `scan` và `findFirst()` nếu thật sự muốn prefix đầu, hoặc dùng `fold` để lấy giá trị cuối. |
-| Dữ liệu lịch sử bị đồng loạt đổi sang tổng cuối | Đã phát lặp lại cùng tham chiếu mutable | Tạo snapshot immutable hoặc bản sao cho từng bước. |
-| Kết quả thay đổi giữa các lượt chạy | Thứ tự nguồn không xác định, có side effect hoặc dữ liệu đầu vào thay đổi | Bảo đảm encounter order, tránh state chia sẻ, xác nhận nguồn dữ liệu. |
-| `IllegalStateException: stream has already been operated upon or closed` | Tái sử dụng cùng một `Stream` cho nhiều terminal operations | Tạo Stream mới từ collection hoặc dùng `Supplier<Stream<T>>` nếu thật sự cần. |
-| Tổng bị âm bất thường hoặc sai lớn | Tràn số nguyên | Dùng `Math.addExact` hoặc kiểu số có phạm vi phù hợp. |
+| `cannot find symbol: Gatherers` | JDK older than 24 or wrong `JAVA_HOME`/`PATH` | Check `java --version`, `javac --version`, and switch to JDK 24+ for the examples. |
+| `cannot find symbol: method gather(...)` | `Stream.gather` absent on active JDK, or operating on `IntStream` | Switch to JDK 24+, use `IntStream.boxed()` when a reference stream is needed. |
+| Extra seed appears at start of `scan` output | Manually prepended seed to source or output | `scan` itself does not emit the initial seed as an output. |
+| Only one result appears after `fold` | Expected by design | Use `scan` if intermediate results are needed. |
+| `findFirst()` does not return first balance as expected | `fold` emits **only after accumulation finishes** | Use `scan` and `findFirst()` if you truly want the first prefix, or use `fold` for the final value. |
+| History entries all turn into the final total | Emitted the same mutable reference repeatedly | Create immutable snapshots or copies at each step. |
+| Results vary across runs | Nondeterministic source order, side effects, or changing inputs | Guarantee encounter order, avoid shared state, validate data sources. |
+| `IllegalStateException: stream has already been operated upon or closed` | Reused the same `Stream` for multiple terminal operations | Create a new Stream from the collection or use `Supplier<Stream<T>>` if truly needed. |
+| Total becomes unexpectedly negative or wildly wrong | Integer overflow | Use `Math.addExact` or a numeric type with sufficient range. |
 
-### Không có JDK 24+ thì sao?
+### What If You Don't Have JDK 24+?
 
-Nếu dự án vẫn dùng JDK cũ và chưa nâng cấp, cách làm phổ biến vẫn là vòng lặp tính tổng chạy hoặc `reduce`/`collect` cho tổng cuối. Ví dụ chạy được trên nhiều JDK:
+If a project is still on an older JDK and hasn't upgraded yet, common approaches remain loops for running totals or `reduce`/`collect` for final totals. Example compatible across many JDKs:
 
 ~~~java
 import java.util.ArrayList;
@@ -580,28 +580,28 @@ public class RunningTotalWithoutGatherers {
 }
 ~~~
 
-Đây là **phương án tương thích**, không phải khuyến nghị thay thế Gatherers khi đã có JDK 24+. Việc chọn cách nào phụ thuộc mức JDK dự án hỗ trợ, mục đích pipeline và khả năng kiểm thử.
+This is a **compatibility fallback**, not a recommendation to avoid Gatherers when JDK 24+ is available. Which approach to choose depends on the JDK baseline your project supports, pipeline intent, and testability.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-1. **Tổng chạy với seed khác 0:** Sử dụng `scan(() -> 100, Integer::sum)` cho input `[1, 2, 3]`. Dự đoán `[101, 103, 106]` rồi kiểm tra.
-2. **Tích lũy sản phẩm:** Viết `scan(() -> 1L, (product, x) -> Math.multiplyExact(product, x))` với dữ liệu kiểu `Long`. Phân biệt giá trị ở bước 1 và kết quả cuối.
-3. **Phát hiện số dư âm:** Tạo một `List<Integer>` gồm các khoản thu chi, dùng `scan` để tính mọi số dư, rồi `anyMatch(x -> x < 0)` để kiểm tra có lúc âm không.
-4. **Báo cáo cuối kỳ:** Dùng `fold` với `record Statistics(long count, long sum)` để tính số phần tử và tổng trong **một lượt duyệt**. Chọn giá trị `Statistics(0, 0)` khi stream rỗng.
-5. **Kiểm tra case rỗng:** Với `Stream.<Integer>empty()`, giải thích tại sao `scan` ra `[]` còn `fold` ra `[seed]`.
-6. **Ghép pipeline:** Dùng `scan` cho `[2, 3, 4]` rồi `fold` thành chuỗi `"2,5,9"` bằng `andThen`.
-7. **Ngăn lỗi mutable:** Tìm lỗi trong ví dụ `new long[1]` ở mục 9.2 và thay bằng một `record` hoặc kiểu bất biến.
-8. **So sánh công cụ:** Với mục tiêu duy nhất là tính tổng `1..1_000_000`, giải thích vì sao `IntStream.rangeClosed(...).asLongStream().sum()` thường hợp lý hơn dùng `scan(...).toList()`.
+1. **Running total with non-zero seed:** Apply `scan(() -> 100, Integer::sum)` to `[1, 2, 3]`. Predict `[101, 103, 106]` and verify.
+2. **Running product:** Write `scan(() -> 1L, (product, x) -> Math.multiplyExact(product, x))` with `Long` data. Distinguish step 1's output from the final output.
+3. **Negative balance detection:** Create a `List<Integer>` of credits and debits, use `scan` to compute all balances, then use `anyMatch(x -> x < 0)` to detect if it ever went negative.
+4. **Period-end summary:** Use `fold` with `record Statistics(long count, long sum)` to compute count and sum in a **single pass**. Choose `Statistics(0, 0)` when the stream is empty.
+5. **Empty case verification:** On `Stream.<Integer>empty()`, explain why `scan` gives `[]` while `fold` gives `[seed]`.
+6. **Pipeline composition:** Use `scan` on `[2, 3, 4]` and then `fold` into the string `"2,5,9"` using `andThen`.
+7. **Preventing mutable bugs:** Spot the bug in the `new long[1]` example in Section 9.2 and replace it with a `record` or immutable type.
+8. **Tool comparison:** When the sole goal is summing `1..1_000_000`, explain why `IntStream.rangeClosed(...).asLongStream().sum()` is usually much better than `scan(...).toList()`.
 
-**Tiêu chí hoàn thành:** Bạn tự viết được hai chương trình cho cùng nguồn dữ liệu — một trả về **từng trạng thái lũy kế**, một trả về **kết quả cuối** — và giải thích được chính xác lúc phát phần tử, trường hợp stream rỗng, tính thứ tự và rủi ro mutable state.
+**Completion criteria:** You can independently write two programs for the same data source — one returning **every accumulated state**, one returning the **final result** — and explain precisely when elements are emitted, the empty-stream case, ordering behavior, and mutable-state risks.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-1. OpenJDK, [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — quá trình chuẩn hóa và mục tiêu của API trong JDK 24.
-2. Oracle, [`Gatherers` (Java SE 24)](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html) — mô tả `scan`, `fold`, seed, chữ ký hàm và output.
-3. Oracle, [`Stream.gather(Gatherer)` (Java SE 24)](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)) — intermediate operation của Stream.
-4. Oracle, [`Gatherer` (Java SE 24)](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.html) — nguyên tắc xử lý state, combiner và tính tuần tự/song song.
-5. Oracle, [`Gatherers` (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Gatherers.html) — xác nhận API còn được hỗ trợ khi chuyển lên JDK tiếp theo.
-6. Oracle, [JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — JEP 485 trong nhóm thư viện đã phát hành.
+1. OpenJDK, [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — standardization process and API goals in JDK 24.
+2. Oracle, [`Gatherers` (Java SE 24)](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherers.html) — specification of `scan`, `fold`, seeds, functional signatures, and outputs.
+3. Oracle, [`Stream.gather(Gatherer)` (Java SE 24)](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Stream.html#gather(java.util.stream.Gatherer)) — Stream intermediate operation.
+4. Oracle, [`Gatherer` (Java SE 24)](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/stream/Gatherer.html) — principles for state handling, combiners, and sequential/parallel execution.
+5. Oracle, [`Gatherers` (Java SE 25)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Gatherers.html) — confirms continued API support on subsequent JDKs.
+6. Oracle, [JDK 24 Release Notes](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — JEP 485 listed under released library enhancements.
 
-> **Đọc tài liệu theo trạng thái cuối cùng:** Một số trang hướng dẫn cũ của Oracle về Stream Gatherers trong mục Core Libraries của JDK 24 vẫn giữ ghi chú “preview” từ giai đoạn thử nghiệm. Để xác định trạng thái **thực tế trong bản phát hành JDK 24**, ưu tiên **JEP 485**, **release notes** và **API Java SE 24**: `Gatherers`/`Stream.gather` đã chuẩn hóa và **không cần cờ preview**.
+> **Reading docs by final status:** Some older Oracle tutorial pages for Stream Gatherers under JDK 24 Core Libraries still keep “preview” notes from the experimental phase. To determine the **actual status in the JDK 24 release**, prioritize **JEP 485**, **release notes**, and the **Java SE 24 API**: `Gatherers`/`Stream.gather` are standardized and **require no preview flag**.

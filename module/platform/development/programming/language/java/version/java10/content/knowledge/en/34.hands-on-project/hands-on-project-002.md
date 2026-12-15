@@ -1,50 +1,50 @@
-# Kiểm tra var với diamond, generic và phương thức nạp chồng — Thực hành tổng hợp Java 10+
+# Testing var with Diamond, Generics, and Overloaded Methods — Java 10+ Hands-on Project
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenario
 
-Java 10 bổ sung **local-variable type inference**, cho phép khai báo biến cục bộ bằng `var` (JEP 286). Tính năng làm mã ít lặp kiểu hơn, nhưng có thể làm thay đổi kiểu generic mà compiler suy luận nếu ta thay đồng thời **kiểu vế trái** bằng `var` và **type arguments vế phải** bằng diamond `<>`.
+Java 10 added **local-variable type inference**, allowing local variables to be declared with `var` (JEP 286). This feature reduces type repetition, but it can change the generic type inferred by the compiler if you simultaneously replace the **left-hand type** with `var` and the **right-hand type arguments** with the diamond `<>`.
 
-Xét hai khai báo nhìn khá giống nhau:
+Consider two declarations that look quite similar:
 
 ```java
 List<String> names = new ArrayList<>();
 var names2 = new ArrayList<>();
 ```
 
-Trong Java, kiểu của chúng **không tương đương**:
+In Java, their types are **not equivalent**:
 
-- `names` có kiểu tĩnh `List<String>`.
-- `names2` có kiểu tĩnh `ArrayList<Object>` trong ví dụ này.
+- `names` has static type `List<String>`.
+- `names2` has static type `ArrayList<Object>` in this example.
 
-Nếu có các overload:
+If the following overloads exist:
 
 ```java
 static String classify(List<String> values) { return "List<String>"; }
 static String classify(Object value) { return "Object"; }
 ```
 
-thì `classify(names)` và `classify(names2)` có thể gọi **hai phương thức khác nhau**, dù cả hai đều trỏ tới object `ArrayList` khi chạy.
+then `classify(names)` and `classify(names2)` can invoke **two different methods**, even though both point to an `ArrayList` object at runtime.
 
-**Đây là vấn đề trọng tâm:** `var` là **suy luận kiểu tĩnh tại compile time**, không phải kiểu động; diamond và generic method inference phụ thuộc ngữ cảnh; overload resolution cũng dùng kiểu tĩnh. Một refactor “rút gọn cú pháp” có thể làm đổi overload được chọn mà **không có compile error**.
+**This is the central issue:** `var` is **compile-time static type inference**, not dynamic typing; diamond and generic method inference depend on context; overload resolution also uses static types. A "syntax-shortening" refactor can change which overload is selected **without any compile error**.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Suy luận đúng kiểu của `var` trong các trường hợp có và không có generic type information.
-2. Biết diamond `<>` khác raw types và khác generic method inference thế nào.
-3. Hiểu **target typing** trong `List<String> names = new ArrayList<>();` và lý do nó không còn khi viết `var names = new ArrayList<>();`.
-4. Nhận ra `ArrayList<Object>` không thể truyền vào `List<String>`.
-5. Kiểm tra lời gọi overload có tham số `List<String>` hoặc `Object`.
-6. Kiểm tra overload `int`, `long`, `Integer` và overload theo loại tham chiếu.
-7. Dùng generic method `Collections.emptyList()`, `List.of()`, type witness và generic method do mình viết.
-8. Phân biệt lỗi generic erasure, overload ambiguity và initializer không đủ kiểu.
-9. Biên dịch/chạy chương trình **Java 10** trên JDK mới, so khớp stdout.
-10. Viết regression tests chống rủi ro khi refactor code dùng `var`.
+1. Correctly infer the type of `var` in cases with and without generic type information.
+2. Understand how the diamond `<>` differs from raw types and from generic method inference.
+3. Understand **target typing** in `List<String> names = new ArrayList<>();` and why it disappears when writing `var names = new ArrayList<>();`.
+4. Recognize that `ArrayList<Object>` cannot be passed to `List<String>`.
+5. Test overload calls with `List<String>` or `Object` parameters.
+6. Test `int`, `long`, `Integer`, and reference-type overloads.
+7. Use generic methods `Collections.emptyList()`, `List.of()`, type witnesses, and custom generic methods.
+8. Distinguish generic erasure errors, overload ambiguity, and insufficiently typed initializers.
+9. Compile/run a **Java 10** program on a modern JDK and match stdout.
+10. Write regression tests to guard against risks when refactoring code to use `var`.
 
-Nội dung tập trung vào **cơ chế còn áp dụng trên JDK hiện đại**, không đề xuất sử dụng raw types, unchecked casts hoặc cấu hình compiler legacy.
+The content focuses on **mechanisms that still apply on modern JDKs** and does not recommend raw types, unchecked casts, or legacy compiler configurations.
 
-## 2. var: kiểu được chốt tại vị trí khai báo
+## 2. `var`: Type Fixed at the Declaration Site
 
-**JEP 286 — Local-Variable Type Inference** cho phép compiler dùng kiểu của biểu thức khởi tạo để xác định kiểu tĩnh của một local variable.
+**JEP 286 — Local-Variable Type Inference** allows the compiler to use the type of the initializer expression to determine the static type of a local variable.
 
 ```java
 var integer = 1;                 // int
@@ -54,107 +54,107 @@ var boxed = Integer.valueOf(1);  // Integer
 var values = new int[] {1, 2};  // int[]
 ```
 
-Khi compiler hoàn tất suy luận, chương trình được kiểm tra như có khai báo tường minh của kiểu vừa suy được.
+Once the compiler finishes inference, the program is type-checked as if an explicit declaration of the inferred type were present.
 
 ```java
 var value = "hello"; // String
-value = "world";     // hợp lệ
-// value = 42;       // lỗi: không thể gán int cho String
+value = "world";     // valid
+// value = 42;       // error: cannot assign int to String
 ```
 
-**Compiler không nhìn vào các câu lệnh sử dụng biến xuất hiện về sau để thay đổi kiểu đã được suy luận.**
+**The compiler does not look at later statements using the variable to change the already-inferred type.**
 
-### Không phải dynamic typing
+### Not Dynamic Typing
 
-Hai biến có thể tham chiếu tới object có class `String` lúc chạy nhưng có kiểu tĩnh khác:
+Two variables can reference an object whose runtime class is `String` while having different static types:
 
 ```java
 var narrow = "hello";          // String
 var broad = (Object) "hello";  // Object
 ```
 
-Khi có overload `print(String)` và `print(Object)`, lời gọi với `narrow` chọn phương thức nhận String, còn lời gọi với `broad` chọn phương thức nhận Object. Việc object của `broad` thật ra là String **không làm compiler đổi overload đã chọn**.
+When overloads `print(String)` and `print(Object)` exist, a call with `narrow` chooses the method taking `String`, while a call with `broad` chooses the method taking `Object`. The fact that `broad`'s object is actually a `String` **does not make the compiler change the selected overload**.
 
-### Những giới hạn vẫn tồn tại
+### Remaining Limitations
 
-- Dùng `var` cho local variable **có initializer phù hợp**; có thể dùng trong for/enhanced-for/try-with-resources khi ngữ pháp cho phép.
-- Không dùng `var` làm kiểu của field hoặc method return type.
-- Không dùng `var x;` nếu chưa có initializer.
-- `var x = null;` không có kiểu suy luận hợp lệ.
-- `var f = () -> 42;` không hợp lệ nếu lambda thiếu target functional interface.
-- `var` là tên kiểu được dành riêng theo ngữ cảnh, không phải lời khai báo “kiểu bất kỳ”.
+- Use `var` for local variables **with a suitable initializer**; it can be used in `for`/enhanced-`for`/try-with-resources where the grammar permits.
+- Do not use `var` as a field type or method return type.
+- Do not use `var x;` without an initializer.
+- `var x = null;` has no valid inferred type.
+- `var f = () -> 42;` is invalid if the lambda lacks a functional-interface target.
+- `var` is a contextually reserved type name, not an "any type" declaration.
 
-**Phân biệt phiên bản:** JDK 11 bổ sung cú pháp `(var x) -> ...` cho **tham số lambda** (JEP 323). Nó **không** khiến `var f = () -> ...` trở thành hợp lệ trong Java 10 hay Java mới.
+**Version distinction:** JDK 11 added the `(var x) -> ...` syntax for **lambda parameters** (JEP 323). It **does not** make `var f = () -> ...` valid in Java 10 or newer Java versions.
 
-## 3. Diamond <> và target typing
+## 3. Diamond `<>` and Target Typing
 
-Diamond xuất hiện trong generic constructor expression:
+The diamond operator appears in generic constructor expressions:
 
 ```java
 List<String> names = new ArrayList<>();
 Map<String, Integer> counts = new HashMap<>();
 ```
 
-Khi vế trái có kiểu tường minh, compiler có **target type**. Với khai báo đầu, target type `List<String>` cung cấp thông tin để generic argument `E` của `ArrayList<E>` là `String`.
+When the left-hand side has an explicit type, the compiler has a **target type**. For the first declaration, the target type `List<String>` provides the information needed to infer the generic argument `E` of `ArrayList<E>` as `String`.
 
-**Lưu ý:** diamond `<>` **không phải raw type**. `new ArrayList<>()` tham gia generic inference và giữ type safety. `new ArrayList()` bỏ generic arguments, tạo **raw type** và có thể gây warning unchecked; không khuyến nghị dùng trong code mới.
+**Note:** the diamond `<>` **is not a raw type**. `new ArrayList<>()` participates in generic inference and preserves type safety. `new ArrayList()` omits generic arguments, creates a **raw type**, and can cause unchecked warnings; it is not recommended in new code.
 
-### Khi thay cả hai vế bằng var + diamond
+### When Replacing Both Sides with `var` + Diamond
 
 ```java
 var items = new ArrayList<>();
 ```
 
-Ở đây không còn target type nói rằng `E=String`, và constructor không có đối số ràng buộc `E`. Kết quả thông thường của trường hợp này là:
+Here there is no longer a target type stating `E=String`, and the constructor has no arguments constraining `E`. The typical result in this case is:
 
 ```java
 ArrayList<Object> items = new ArrayList<>();
 ```
 
-Vì vậy:
+Therefore:
 
 ```java
 items.add("java");
 items.add(42);
 ```
 
-đều hợp lệ. **Đừng suy rằng biến sẽ thành ArrayList<String> vì lần add đầu tiên là String.**
+are both valid. **Do not assume the variable becomes `ArrayList<String>` just because the first `add` is a `String`.**
 
-Ngược lại:
+Conversely:
 
 ```java
 var names = new ArrayList<String>();
 ```
 
-cho kiểu tĩnh `ArrayList<String>` vì vế phải đã cung cấp generic argument.
+yields static type `ArrayList<String>` because the right-hand side provides the generic argument.
 
-### Cách chọn cú pháp đúng ý định
+### Choosing Syntax That Matches Intent
 
-| Cú pháp | Kiểu tĩnh | Nhận xét |
+| Syntax | Static type | Remarks |
 | --- | --- | --- |
-| `List<String> a = new ArrayList<>();` | `List<String>` | Rõ kiểu phần tử và interface abstraction |
-| `ArrayList<String> a = new ArrayList<>();` | `ArrayList<String>` | Rõ kiểu phần tử và implementation |
-| `var a = new ArrayList<String>();` | `ArrayList<String>` | Có thể rút gọn vế trái mà không mất String |
-| `var a = new ArrayList<>();` | `ArrayList<Object>` | Dễ ngoài ý muốn nếu đang cần List<String> |
-| `var a = new ArrayList<>(List.of("java"));` | `ArrayList<String>` | Constructor argument cung cấp type evidence |
+| `List<String> a = new ArrayList<>();` | `List<String>` | Clear element type and interface abstraction |
+| `ArrayList<String> a = new ArrayList<>();` | `ArrayList<String>` | Clear element type and implementation |
+| `var a = new ArrayList<String>();` | `ArrayList<String>` | Shortens left-hand side without losing `String` |
+| `var a = new ArrayList<>();` | `ArrayList<Object>` | Often unintended when `List<String>` is needed |
+| `var a = new ArrayList<>(List.of("java"));` | `ArrayList<String>` | Constructor argument provides type evidence |
 
-**Khi muốn lập trình theo interface**, giữ `List<String> a = new ArrayList<>();` thường có ý nghĩa hơn, vì kiểu tĩnh của `var a = new ArrayList<String>();` là implementation `ArrayList<String>`.
+**When programming to an interface**, keeping `List<String> a = new ArrayList<>();` often makes more sense, because the static type of `var a = new ArrayList<String>();` is the concrete implementation `ArrayList<String>`.
 
-## 4. Constructor argument có thể giúp suy luận
+## 4. Constructor Arguments Can Aid Inference
 
-Trường hợp:
+The case:
 
 ```java
 var names = new ArrayList<>(List.of("java"));
 ```
 
-khác `var names = new ArrayList<>()`. `List.of("java")` tạo một `List<String>` nhờ đối số String. Constructor của `ArrayList` nhận `Collection<? extends E>`, cho compiler ràng buộc để suy luận `E=String`.
+differs from `var names = new ArrayList<>()`. `List.of("java")` creates a `List<String>` thanks to its `String` argument. `ArrayList`'s constructor accepts `Collection<? extends E>`, giving the compiler a constraint to infer `E=String`.
 
-Trong bài test đã biên dịch với `javac --release 10`, biến `names` có thể truyền vào phương thức nhận `List<String>`.
+In the test compiled with `javac --release 10`, the variable `names` can be passed to a method expecting `List<String>`.
 
-**Không suy rộng một công thức duy nhất cho mọi generic constructor**. Kết quả phụ thuộc chữ ký constructor, bounds, nested expression và target typing. Điều quan trọng là kiểm tra **nguồn thông tin kiểu** thực sự tồn tại ở initializer.
+**Do not generalize a single formula to every generic constructor.** The result depends on constructor signatures, bounds, nested expressions, and target typing. What matters is checking the **source of type information** actually present in the initializer.
 
-### Không được dựa vào những lệnh ở dòng sau
+### Do Not Rely on Subsequent Statements
 
 ```java
 var names = new ArrayList<>();  // ArrayList<Object>
@@ -162,20 +162,20 @@ names.add("first");
 names.add("second");
 ```
 
-Hai lời gọi add không làm compiler suy ngược `String` vào constructor. Nó đã khóa `ArrayList<Object>` tại khai báo.
+The two `add` calls do not cause the compiler to infer `String` backward into the constructor. It already locked in `ArrayList<Object>` at the declaration.
 
-## 5. Generics invariant: vì sao List<Object> không phải List<String>?
+## 5. Invariant Generics: Why Isn't `List<Object>` a `List<String>`?
 
-`String extends Object` là đúng. Nhưng:
+`String extends Object` is true. However:
 
 ```text
-List<String> không phải subtype của List<Object>.
-List<Object> không phải subtype của List<String>.
+List<String> is not a subtype of List<Object>.
+List<Object> is not a subtype of List<String>.
 ```
 
-Generic parameterization mặc định **invariant** trong Java. Nếu cho gán tự do `List<Object>` sang `List<String>`, người khác có thể thêm Integer vào danh sách mà một đoạn code khác đang giả định chỉ chứa String.
+Generic parameterization is **invariant** by default in Java. If `List<Object>` were freely assignable to `List<String>`, someone could add an `Integer` to a list that other code assumes contains only `String`s.
 
-Ví dụ **cố tình không biên dịch**:
+An example that **intentionally fails to compile**:
 
 ```java
 import java.util.ArrayList;
@@ -191,58 +191,58 @@ class InvalidDiamond {
 }
 ```
 
-Compiler đã suy luận `xs` có kiểu `ArrayList<Object>` nên lời gọi không hợp lệ.
+The compiler inferred `xs` with type `ArrayList<Object>`, so the call is invalid.
 
-**Sửa đúng:**
+**Correct fix:**
 
 ```java
 List<String> xs = new ArrayList<>();
-// hoặc:
+// or:
 var xs2 = new ArrayList<String>();
 ```
 
-Đừng dùng unchecked cast qua `List<?>` hoặc raw `List` để che vấn đề. Cách sửa an toàn là **cung cấp lại type arguments phù hợp**.
+Do not use unchecked casts through `List<?>` or raw `List` to mask the problem. The safe fix is to **restore appropriate type arguments**.
 
-### Wildcard là một thiết kế API khác
+### Wildcards Are a Different API Design
 
-Một hàm chỉ cần đọc dữ liệu theo kiểu Object có thể nhận `List<?>`. Nhưng nó không cho phép thêm tùy ý phần tử khác null vào list. Không nên thay method nhận `List<String>` bằng `List<?>` chỉ để một khai báo `var + <>` lỗi biên dịch trở nên hợp lệ.
+A method that only needs to read elements as `Object` can accept `List<?>`. However, it does not allow arbitrarily adding non-null elements to the list. Do not change a method taking `List<String>` to `List<?>` merely to make a broken `var + <>` declaration compile.
 
-## 6. Generic method inference cũng cần xem ngữ cảnh
+## 6. Generic Method Inference Also Depends on Context
 
-Xét generic method có sẵn:
+Consider a standard generic method:
 
 ```java
 Collections.emptyList()
 ```
 
-Ở khai báo:
+In the declaration:
 
 ```java
 List<String> a = Collections.emptyList();
 ```
 
-vế trái cung cấp target type `List<String>`, nên generic method invocation được suy luận tương thích với String.
+the left-hand side provides target type `List<String>`, so the generic method invocation is inferred to be compatible with `String`.
 
-Nhưng:
+But:
 
 ```java
 var a = Collections.emptyList();
 ```
 
-không cung cấp target type từ vế trái. Trong ngữ cảnh này, kết quả được suy ra là `List<Object>`.
+provides no target type from the left-hand side. In this context, the inferred result is `List<Object>`.
 
-Tương tự:
+Similarly:
 
 ```java
 var a = List.of();          // List<Object>
 var b = List.of("java");    // List<String>
 ```
 
-Lời gọi không có đối số thiếu bằng chứng về element type; lời gọi có String argument cho phép suy luận String.
+The zero-argument call lacks evidence of the element type; the call with a `String` argument lets the compiler infer `String`.
 
-**Lưu ý riêng:** `List.of(...)` tạo danh sách unmodifiable. Không nhầm tính unmodifiable với kiểu generic được suy luận: đó là hai thuộc tính khác nhau.
+**Separate note:** `List.of(...)` produces an unmodifiable list. Do not confuse unmodifiability with the inferred generic type: those are two distinct properties.
 
-### Cách giữ String với factory không có đối số
+### How to Keep `String` with Zero-Argument Factories
 
 ```java
 List<String> a = Collections.emptyList();
@@ -250,9 +250,9 @@ var b = Collections.<String>emptyList();
 var c = List.<String>of();
 ```
 
-Ba khai báo trên đều cho kiểu phần tử String. Hai khai báo sau dùng **explicit method type witness** `<String>`.
+All three declarations give element type `String`. The latter two use an **explicit method type witness** `<String>`.
 
-### Một generic method do mình viết
+### A Custom Generic Method
 
 ```java
 static <T> List<T> singleton(T element) {
@@ -260,52 +260,52 @@ static <T> List<T> singleton(T element) {
 }
 ```
 
-Khi gọi `var words = singleton("hello");`, compiler có type evidence từ đối số String, suy `T=String` và cho biến có kiểu `List<String>`. **Kết hợp var với generic method không phải lúc nào cũng rơi về Object**: nó phụ thuộc initializer có đủ ràng buộc hay không.
+When calling `var words = singleton("hello");`, the compiler has type evidence from the `String` argument, infers `T=String`, and gives the variable type `List<String>`. **Combining `var` with generic methods does not always fall back to `Object`**: it depends on whether the initializer has enough constraints.
 
-## 7. Method overloading: compiler quyết định trước runtime
+## 7. Method Overloading: The Compiler Decides Before Runtime
 
-Xét hai phương thức:
+Consider two methods:
 
 ```java
 static String classify(List<String> values) { return "List<String>"; }
 static String classify(Object value) { return "Object"; }
 ```
 
-Đây là hai overload **hợp lệ**: phần signature sau erasure dùng parameter types `List` và `Object`.
+These are two **valid** overloads: their erased signatures use parameter types `List` and `Object`.
 
-Giờ đặt:
+Now write:
 
 ```java
 var broad = new ArrayList<>();       // ArrayList<Object>
 var narrow = new ArrayList<String>(); // ArrayList<String>
 ```
 
-Ở `classify(broad)`:
+For `classify(broad)`:
 
-- `List<String>` không áp dụng vì `ArrayList<Object>` bất biến về generic type argument.
-- `Object` áp dụng.
-- Compiler chọn `classify(Object)`.
+- `List<String>` is not applicable because `ArrayList<Object>` is invariant in its generic type argument.
+- `Object` is applicable.
+- The compiler selects `classify(Object)`.
 
-Ở `classify(narrow)`:
+For `classify(narrow)`:
 
-- Cả `List<String>` và `Object` đều có thể nhận đối số.
-- `List<String>` cụ thể hơn đối với đối số này.
-- Compiler chọn `classify(List<String>)`.
+- Both `List<String>` and `Object` can accept the argument.
+- `List<String>` is more specific for this argument.
+- The compiler selects `classify(List<String>)`.
 
-**Hậu quả thực tế:** thay `List<String> names = new ArrayList<>();` thành `var names = new ArrayList<>();` có thể làm code vẫn compile nhưng chọn **overload khác**, thay đổi hành vi.
+**Practical consequence:** changing `List<String> names = new ArrayList<>();` to `var names = new ArrayList<>();` may leave the code compiling while selecting a **different overload**, altering behavior.
 
-### Overloading không giống overriding
+### Overloading Is Not Overriding
 
-- **Overloading:** cùng tên, nhiều signatures; chọn phương thức áp dụng theo static types và JLS overload resolution.
-- **Overriding:** subclass thay implementation của một instance method; implementation được dispatch theo runtime object type trong trường hợp có dynamic dispatch.
+- **Overloading:** same name, multiple signatures; the applicable method is selected using static types and JLS overload resolution.
+- **Overriding:** a subclass replaces the implementation of an instance method; the implementation is dispatched according to the runtime object type when dynamic dispatch applies.
 
-Đừng dùng runtime `getClass()` để đoán overload được chọn cho generic caller. Generic type arguments của `ArrayList<String>` và `ArrayList<Object>` không phải class runtime khác nhau.
+Do not use runtime `getClass()` to guess which overload is chosen for a generic caller. The generic type arguments of `ArrayList<String>` and `ArrayList<Object>` do not produce different runtime classes.
 
-## 8. Bảng dự đoán overload khi dùng var và generics
+## 8. Overload Prediction Table with `var` and Generics
 
-Với `classify(List<String>)` và `classify(Object)`:
+Given `classify(List<String>)` and `classify(Object)`:
 
-| Biểu thức | Kiểu của biến | Phương thức được chọn |
+| Expression | Variable type | Selected method |
 | --- | --- | --- |
 | `var xs = new ArrayList<>();` | `ArrayList<Object>` | `Object` |
 | `var xs = new ArrayList<String>();` | `ArrayList<String>` | `List<String>` |
@@ -316,11 +316,11 @@ Với `classify(List<String>)` và `classify(Object)`:
 | `var xs = Collections.<String>emptyList();` | `List<String>` | `List<String>` |
 | `var xs = singleton("hello");` | `List<String>` | `List<String>` |
 
-Bảng này được kiểm chứng bằng chương trình đầy đủ ở mục 9. Đây là **kiểu tĩnh Java**, không phải cấu trúc runtime của collection.
+This table is verified by the complete program in Section 9. This reflects **Java static typing**, not runtime collection structure.
 
-## 9. Chương trình hoàn chỉnh Java 10+: VarDiamondGenericOverloadDemo
+## 9. Complete Java 10+ Program: `VarDiamondGenericOverloadDemo`
 
-Tạo file **`VarDiamondGenericOverloadDemo.java`**:
+Create the file **`VarDiamondGenericOverloadDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -399,14 +399,14 @@ public final class VarDiamondGenericOverloadDemo {
 }
 ```
 
-Chạy bằng một JDK hiện đại còn hỗ trợ target Java 10:
+Run with a modern JDK that still supports targeting Java 10:
 
 ```bash
 javac --release 10 -Xlint:all -encoding UTF-8 VarDiamondGenericOverloadDemo.java
 java VarDiamondGenericOverloadDemo
 ```
 
-**Stdout chính xác đã được kiểm chứng:**
+**Exact verified stdout:**
 
 ```text
 diamondContents=[java, 42]
@@ -427,25 +427,25 @@ refSequence=CharSequence
 refObject=Object
 ```
 
-Lệnh `javac --release 10 -Xlint:all` đã chạy thành công không có cảnh báo generics cho class này, và `java` xuất đúng 16 dòng trên.
+`javac --release 10 -Xlint:all` succeeded with no generics warnings for this class, and `java` printed the exact 16 lines above.
 
-### Giải thích từng nhóm kết quả
+### Explanation of Each Output Group
 
-**Nhóm diamond:** `diamondContents=[java, 42]` và `diamondOverload=Object` xác nhận biến là `ArrayList<Object>`. Nếu nó là `ArrayList<String>`, việc `add(42)` đã bị compiler từ chối.
+**Diamond group:** `diamondContents=[java, 42]` and `diamondOverload=Object` confirm the variable is `ArrayList<Object>`. Had it been `ArrayList<String>`, `add(42)` would have been rejected by the compiler.
 
-**Nhóm generic có kiểu rõ:** `explicitRightOverload` và `typedLeftOverload` gọi overload `List<String>` vì `String` được cung cấp ở vế phải hoặc vế trái. `ctorEvidenceOverload` làm vậy nhờ constructor argument `List.of("java")`.
+**Explicitly typed generic group:** `explicitRightOverload` and `typedLeftOverload` invoke the `List<String>` overload because `String` is supplied on the right or left side. `ctorEvidenceOverload` does so via the constructor argument `List.of("java")`.
 
-**Nhóm generic factory:** `noTargetEmptyOverload=Object` vì `Collections.emptyList()` không có target type cụ thể. `targetEmptyOverload` dùng vế trái `List<String>`, còn `witnessEmptyOverload` dùng explicit type witness. `singleton("hello")` tự có thông tin từ argument.
+**Generic factory group:** `noTargetEmptyOverload=Object` because `Collections.emptyList()` has no specific target type. `targetEmptyOverload` uses the left-hand `List<String>`, while `witnessEmptyOverload` uses an explicit type witness. `singleton("hello")` obtains type information from its argument.
 
-**Nhóm numeric:** các biến có static types `int`, `Integer`, `long`, `Object` tương ứng, nên chọn các overloads exact match.
+**Numeric group:** the variables have static types `int`, `Integer`, `long`, and `Object` respectively, so they select exact-match overloads.
 
-**Nhóm reference:** `identity("hello")` suy ra String, còn casts sang `CharSequence` và `Object` quyết định overload tương ứng, dù object runtime đều là String.
+**Reference group:** `identity("hello")` infers `String`, whereas casts to `CharSequence` and `Object` determine the respective overloads, even though the runtime object is `String` in every case.
 
-**Không suy rằng static type `List<Object>` chỉ là cảnh báo IDE.** Nó có hệ quả thật đối với type checking và overload resolution.
+**Do not treat a static type of `List<Object>` as merely an IDE warning.** It has real consequences for type checking and overload resolution.
 
-## 10. Overload với int, long, Integer và Object
+## 10. Overloading with `int`, `long`, `Integer`, and `Object`
 
-Trong class chính có:
+The main class contains:
 
 ```java
 static String numeric(int value) { return "int"; }
@@ -454,51 +454,51 @@ static String numeric(Integer value) { return "Integer"; }
 static String numeric(Object value) { return "Object"; }
 ```
 
-Phân biệt:
+Distinguish:
 
-| Khởi tạo | Static type | Lời gọi chọn |
+| Initialization | Static type | Selected call |
 | --- | --- | --- |
 | `var x = 1;` | `int` | `numeric(int)` |
 | `var x = 1L;` | `long` | `numeric(long)` |
 | `var x = Integer.valueOf(1);` | `Integer` | `numeric(Integer)` |
 | `var x = (Object) Integer.valueOf(1);` | `Object` | `numeric(Object)` |
 
-`var` **không tự boxing int thành Integer** khi initializer là literal int. Tương tự, cast một Integer thành Object làm static type của biến là Object cho overload resolution.
+`var` **does not automatically box `int` to `Integer`** when the initializer is an `int` literal. Likewise, casting an `Integer` to `Object` gives the variable static type `Object` for overload resolution.
 
-Theo **JLS §15.12.2**, việc xác định applicability của overload diễn ra qua các giai đoạn: strict invocation (không cần boxing/unboxing/variable arity), loose invocation (cho phép boxing/unboxing), rồi variable-arity invocation nếu các giai đoạn trước không tìm được phương thức áp dụng. Nếu có nhiều ứng viên phù hợp, compiler tìm phương thức cụ thể nhất theo những quy tắc của ngôn ngữ.
+Per **JLS §15.12.2**, overload applicability is determined in phases: strict invocation (no boxing/unboxing/variable arity), loose invocation (allowing boxing/unboxing), and then variable-arity invocation if earlier phases find no applicable method. When multiple candidates match, the compiler selects the most specific method according to language rules.
 
-**Không coi** “Java luôn chọn Integer trước long” hoặc “số parameter ít hơn sẽ thắng” là quy tắc tổng quát. Kết quả phụ thuộc bộ overload thực tế và các kiểu tĩnh của đối số.
+**Do not assume** "Java always picks `Integer` before `long`" or "fewer parameters always win" as universal rules. The outcome depends on the actual overload set and the static types of the arguments.
 
-## 11. Generic type erasure không có nghĩa static generic checking biến mất
+## 11. Generic Type Erasure Does Not Mean Static Generic Checking Vanishes
 
-Java generics dùng **type erasure**. Ví dụ hai biến:
+Java generics use **type erasure**. For example, the two variables:
 
 ```java
 var a = new ArrayList<>();
 var b = new ArrayList<String>();
 ```
 
-đều có runtime class `java.util.ArrayList`. Khi gọi `a.getClass()` hoặc `b.getClass()`, bạn không nhận được một class runtime riêng tên `ArrayList<Object>` hoặc `ArrayList<String>`.
+both have runtime class `java.util.ArrayList`. Calling `a.getClass()` or `b.getClass()` does not yield separate runtime classes named `ArrayList<Object>` or `ArrayList<String>`.
 
-Nhưng compiler vẫn dùng **parameterized types** để kiểm tra an toàn:
+Yet the compiler still uses **parameterized types** for safety checks:
 
-- `a` là `ArrayList<Object>`.
-- `b` là `ArrayList<String>`.
-- `a` không thể đưa vào một lời gọi đòi `List<String>`.
-- `b` có thể.
+- `a` is `ArrayList<Object>`.
+- `b` is `ArrayList<String>`.
+- `a` cannot be passed to a call requiring `List<String>`.
+- `b` can.
 
-Vì vậy phải phân biệt:
+Therefore, distinguish:
 
-1. **Compile-time generic checking**: kiểm soát type arguments, subtype compatibility và overload applicability.
-2. **Runtime erasure**: phần lớn thông tin type arguments không tạo class runtime riêng.
+1. **Compile-time generic checking**: enforces type arguments, subtype compatibility, and overload applicability.
+2. **Runtime erasure**: most type argument information does not create distinct runtime classes.
 
-Đừng dựa vào `getClass()` để kiểm tra suy luận generic. Hãy dùng compiler hoặc những lời gọi được type checker xác nhận.
+Do not rely on `getClass()` to inspect generic inference. Use the compiler or calls verified by the type checker.
 
-## 12. Bài thử compiler lỗi: thiếu generic type information
+## 12. Compiler Error Lab: Missing Generic Type Information
 
-Ví dụ **cố tình lỗi**, tách file riêng khỏi chương trình chính.
+**Intentionally erroneous** examples, kept in files separate from the main program.
 
-**File InvalidDiamond.java:**
+**File `InvalidDiamond.java`:**
 
 ```java
 import java.util.*;
@@ -511,19 +511,19 @@ class InvalidDiamond {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --release 10 InvalidDiamond.java
 ```
 
-**Kết quả:** compiler từ chối truyền `ArrayList<Object>` vào `List<String>`. Phép thử trên JDK hiện đại dùng `-XDrawDiagnostics` cho mã chẩn đoán nhóm `compiler.err.cant.apply.symbol` và exit code 1.
+**Result:** the compiler rejects passing `ArrayList<Object>` to `List<String>`. Testing on a modern JDK with `-XDrawDiagnostics` yields diagnostic key `compiler.err.cant.apply.symbol` and exit code 1.
 
-**Sửa:** `List<String> xs = new ArrayList<>();` hoặc `var xs = new ArrayList<String>();`.
+**Fix:** `List<String> xs = new ArrayList<>();` or `var xs = new ArrayList<String>();`.
 
-### Generic method thiếu target type
+### Generic Method Missing Target Type
 
-**File InvalidEmpty.java:**
+**File `InvalidEmpty.java`:**
 
 ```java
 import java.util.*;
@@ -535,51 +535,51 @@ class InvalidEmpty {
 }
 ```
 
-Lệnh:
+Command:
 
 ```bash
 javac --release 10 InvalidEmpty.java
 ```
 
-**Kết quả:** `xs` có kiểu `List<Object>`, không gán được cho `List<String>`. Phép thử trả exit code 1, diagnostic nhóm `compiler.err.prob.found.req`.
+**Result:** `xs` has type `List<Object>`, which cannot be assigned to `List<String>`. The test returns exit code 1, diagnostic group `compiler.err.prob.found.req`.
 
-**Sửa:** `List<String> xs = Collections.emptyList();` hoặc `var xs = Collections.<String>emptyList();`.
+**Fix:** `List<String> xs = Collections.emptyList();` or `var xs = Collections.<String>emptyList();`.
 
-**Không dùng unchecked casts hoặc raw types để che lỗi này.**
+**Do not use unchecked casts or raw types to hide this error.**
 
-## 13. Bài thử compiler lỗi: null, lambda và field
+## 13. Compiler Error Lab: `null`, Lambda, and Field
 
-Các ví dụ sau cũng là **negative compile tests**, không đặt chung với chương trình chạy chính.
+The following examples are also **negative compile tests**; do not place them in the main runnable program.
 
-**InvalidNull.java:**
+**`InvalidNull.java`:**
 
 ```java
 class InvalidNull {
     void test() {
-        var value = null; // không suy ra local variable type
+        var value = null; // cannot infer local variable type
     }
 }
 ```
 
-**InvalidLambda.java:**
+**`InvalidLambda.java`:**
 
 ```java
 class InvalidLambda {
     void test() {
-        var f = () -> 42; // lambda cần functional interface target type
+        var f = () -> 42; // lambda needs a functional interface target type
     }
 }
 ```
 
-**InvalidField.java:**
+**`InvalidField.java`:**
 
 ```java
 class InvalidField {
-    private var state = 1; // var không hợp lệ cho field
+    private var state = 1; // var is not valid for fields
 }
 ```
 
-Biên dịch từng file:
+Compile each file:
 
 ```bash
 javac --release 10 InvalidNull.java
@@ -587,30 +587,30 @@ javac --release 10 InvalidLambda.java
 javac --release 10 InvalidField.java
 ```
 
-Các ví dụ đã được kiểm thử, **cả ba trả exit code 1**. Các nhóm mã diagnostic:
+These examples were tested, and **all three return exit code 1**. Diagnostic code groups:
 
-| File | Nhóm lỗi đã quan sát |
+| File | Observed error group |
 | --- | --- |
-| InvalidNull.java | `compiler.err.cant.infer.local.var.type` |
-| InvalidLambda.java | `compiler.err.cant.infer.local.var.type` |
-| InvalidField.java | `compiler.err.restricted.type.not.allowed.here` |
+| `InvalidNull.java` | `compiler.err.cant.infer.local.var.type` |
+| `InvalidLambda.java` | `compiler.err.cant.infer.local.var.type` |
+| `InvalidField.java` | `compiler.err.restricted.type.not.allowed.here` |
 
-Để sửa:
+To fix:
 
 ```java
 String value = null;
 java.util.function.Supplier<Integer> f = () -> 42;
 ```
 
-Field phải có kiểu tường minh, ví dụ `private int state = 1;`. Nếu thật sự muốn khai báo local `var value = (String) null;`, cast cung cấp type nhưng thường kém rõ ràng hơn `String value = null;`.
+Fields must have explicit types, such as `private int state = 1;`. If you genuinely want a local `var value = (String) null;`, the cast provides the type, though it is usually less clear than `String value = null;`.
 
-**Đừng nhầm với Java 11**: cú pháp `(var x) -> ...` cho lambda parameters không phải giải pháp để gán lambda chưa có target type vào `var`.
+**Do not confuse with Java 11**: the `(var x) -> ...` syntax for lambda parameters is not a workaround to assign a targetless lambda to `var`.
 
-## 14. Bài thử compiler lỗi: erasure làm trùng chữ ký overload
+## 14. Compiler Error Lab: Erasure Causes Overload Signature Clash
 
-Hai phương thức sau **không thể** cùng tồn tại trong một class:
+The following two methods **cannot** coexist in the same class:
 
-**InvalidOverloadsByGeneric.java:**
+**`InvalidOverloadsByGeneric.java`:**
 
 ```java
 import java.util.*;
@@ -620,17 +620,17 @@ class InvalidOverloadsByGeneric {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --release 10 InvalidOverloadsByGeneric.java
 ```
 
-**Kết quả:** compiler trả exit code 1, diagnostic nhóm `compiler.err.name.clash.same.erasure`.
+**Result:** the compiler returns exit code 1, diagnostic group `compiler.err.name.clash.same.erasure`.
 
-Nguyên nhân: cả hai parameter types có erasure là `List`, dẫn tới hai methods cùng tên/cùng parameter erasure. **Đây không phải lỗi của var** ở caller.
+Reason: both parameter types erase to `List`, resulting in two methods with the same name and same parameter erasure. **This is not a `var` issue** at the call site.
 
-Nếu hai method thật sự làm hai công việc khác nhau, đặt tên khác nhau theo nghiệp vụ. Nếu hành vi giống nhau, một generic method có thể hợp lý:
+If the two methods genuinely perform different tasks, give them distinct business names. If their behavior is identical, a single generic method may be appropriate:
 
 ```java
 static <T> int count(List<T> values) {
@@ -638,20 +638,20 @@ static <T> int count(List<T> values) {
 }
 ```
 
-Một method `count` generic đủ phục vụ `List<String>` và `List<Integer>` mà không tạo overload trùng nhau.
+One generic `count` method serves both `List<String>` and `List<Integer>` without creating clashing overloads.
 
-## 15. Bài thử compiler lỗi: gọi overload với null bị mơ hồ
+## 15. Compiler Error Lab: Calling an Overload with `null` Is Ambiguous
 
-Có thể khai báo hai overloads:
+You can declare two overloads:
 
 ```java
 static String choose(String value) { return "String"; }
 static String choose(Integer value) { return "Integer"; }
 ```
 
-Nhưng lời gọi `choose(null)` có thể không có một overload cụ thể nhất, vì `String` và `Integer` không thuộc quan hệ subtype với nhau.
+However, calling `choose(null)` has no single most-specific overload, because `String` and `Integer` have no subtype relationship with each other.
 
-**InvalidNullOverload.java:**
+**`InvalidNullOverload.java`:**
 
 ```java
 class InvalidNullOverload {
@@ -663,275 +663,275 @@ class InvalidNullOverload {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --release 10 InvalidNullOverload.java
 ```
 
-**Kết quả đã kiểm chứng:** exit code 1, diagnostic nhóm `compiler.err.ref.ambiguous`.
+**Verified result:** exit code 1, diagnostic group `compiler.err.ref.ambiguous`.
 
-Nếu mục đích thật sự là gọi một overload cụ thể, kiểu tham số có thể được xác định rõ bằng cast hoặc biến tường minh:
+If the actual intent is to invoke a specific overload, the parameter type can be disambiguated using a cast or an explicitly typed variable:
 
 ```java
 choose((String) null);  // choose(String)
 choose((Integer) null); // choose(Integer)
 ```
 
-Ví dụ chỉ nhằm giải thích overload resolution. Truyền null vào method vẫn có thể gây NPE trong implementation; **không mặc nhiên coi null là đầu vào hợp lệ**.
+This example is only meant to explain overload resolution. Passing `null` into a method can still cause a `NullPointerException` inside the implementation; **do not assume `null` is a valid input**.
 
-`var x = null` không sửa được lỗi ambiguity vì tự nó không biên dịch.
+`var x = null` cannot fix the ambiguity error because it does not compile on its own.
 
-## 16. Refactor: một thay đổi nhỏ có thể gây regression âm thầm
+## 16. Refactoring: A Small Change Can Cause a Silent Regression
 
-Giả sử API có:
+Suppose an API has:
 
 ```java
 static String process(List<String> values) { return "string-data"; }
 static String process(Object values) { return "generic-data"; }
 ```
 
-**Trước refactor:**
+**Before refactoring:**
 
 ```java
 List<String> names = new ArrayList<>();
 String route = process(names); // "string-data"
 ```
 
-**Sau một refactor thiếu kiểm tra:**
+**After an unverified refactor:**
 
 ```java
 var names = new ArrayList<>();
 String route = process(names); // "generic-data"
 ```
 
-Điều đáng lo không phải chương trình lỗi compile. Nó **vẫn compile**, nhưng nhánh overload đã thay đổi. Unit test có thể bắt được sai khác mà compile check không bắt.
+The concerning part is not a compile error. It **still compiles**, yet the overload branch changed. Unit tests can catch discrepancies that compile checks miss.
 
-### Hai refactor có chủ đích
+### Two Intentional Refactors
 
-Giữ interface type:
+Keep the interface type:
 
 ```java
 List<String> names = new ArrayList<>();
 ```
 
-Hoặc giữ generic type argument trong initializer:
+Or keep the generic type argument in the initializer:
 
 ```java
 var names = new ArrayList<String>();
 ```
 
-Lựa chọn nào phù hợp tùy API design. Nếu muốn static type trừu tượng `List<String>` để tránh gắn với implementation, nên giữ khai báo kiểu tường minh.
+Which choice fits depends on API design. If you want an abstract static type `List<String>` to avoid coupling to the implementation, keep the explicit type declaration.
 
-### Checklist code review khi chuyển sang var
+### Code Review Checklist When Switching to `var`
 
-- Có diamond `<>` ở initializer mà không còn target type không?
-- Generic method invocation có thiếu arguments để suy element type không?
-- Mọi thao tác `add` có phù hợp với generic type compiler vừa suy không?
-- Có overloads nhận `List<String>`, `List<?>` hoặc `Object` không?
-- Có overload giữa primitive và wrapper không?
-- Có chỗ đang cast sang Object làm mất static type cụ thể không?
-- Có generic erasure clash trong API định thêm không?
-- Cần viết regression test nào để xác nhận nhánh được chọn?
-- Có chỗ nào nên ưu tiên interface type rõ thay vì rút gọn cú pháp không?
+- Is there a diamond `<>` in the initializer without a remaining target type?
+- Does a generic method invocation lack arguments to infer the element type?
+- Do all `add` operations match the generic type the compiler just inferred?
+- Are there overloads taking `List<String>`, `List<?>`, or `Object`?
+- Are there overloads between primitives and wrappers?
+- Is there a cast to `Object` discarding a specific static type?
+- Are there generic erasure clashes in any new API being added?
+- Which regression tests are needed to confirm the selected branch?
+- Should an explicit interface type be preferred somewhere over syntax shortening?
 
-## 17. Phân biệt các cơ chế suy luận để tránh ngộ nhận
+## 17. Distinguishing Inference Mechanisms to Avoid Misconceptions
 
-| Cơ chế | Nó quyết định gì? | Dữ liệu chính |
+| Mechanism | What does it decide? | Primary inputs |
 | --- | --- | --- |
-| **Local-variable type inference** | Static type của biến local dùng `var` | Initializer |
-| **Diamond generic inference** | Type arguments khi tạo generic class | Target type, constructor arguments, constraints |
-| **Generic method inference** | Type arguments cho generic method invocation | Method arguments, target context, bounds |
-| **Overload resolution** | Chữ ký method được gọi | Static types, applicability, specificity |
-| **Overriding dispatch** | Implementation của instance method được override | Runtime receiver type khi cần dynamic dispatch |
-| **Type erasure** | Runtime representation của generic types | Erasure theo JLS |
+| **Local-variable type inference** | Static type of a local variable using `var` | Initializer |
+| **Diamond generic inference** | Type arguments when instantiating a generic class | Target type, constructor arguments, constraints |
+| **Generic method inference** | Type arguments for a generic method invocation | Method arguments, target context, bounds |
+| **Overload resolution** | Method signature to invoke | Static types, applicability, specificity |
+| **Overriding dispatch** | Implementation of an overridden instance method | Runtime receiver type when dynamic dispatch applies |
+| **Type erasure** | Runtime representation of generic types | Erasure per JLS |
 
-Các cơ chế này liên quan nhưng **không thay thế nhau**. Một statement như `var xs = new ArrayList<>();` có thể đồng thời dùng local-variable type inference và diamond inference; một lời gọi `classify(xs)` sau đó mới dùng overload resolution.
+These mechanisms interact, but **do not replace one another**. A statement like `var xs = new ArrayList<>();` can simultaneously involve local-variable type inference and diamond inference; a subsequent call `classify(xs)` then uses overload resolution.
 
-### Vì sao var với generic method không luôn rơi về Object?
+### Why Doesn't `var` with Generic Methods Always Fall Back to `Object`?
 
-Vì đôi khi initializer có đủ thông tin từ arguments:
+Because sometimes the initializer has sufficient information from arguments:
 
 ```java
 var values = List.of("A", "B"); // List<String>
 ```
 
-Trong khi factory không có arguments:
+Whereas a factory without arguments:
 
 ```java
-var values = List.of(); // List<Object> trong ngữ cảnh này
+var values = List.of(); // List<Object> in this context
 ```
 
-Nếu type inference cần target type mà code không cung cấp, bạn phải bổ sung type witness hoặc khai báo kiểu rõ ràng.
+If type inference requires a target type that the code does not supply, you must add a type witness or write an explicit type declaration.
 
-### Vì sao compiler không dự đoán từ tên biến?
+### Why Doesn't the Compiler Guess from the Variable Name?
 
-Biến tên `stringList` hay `customers` là lời gợi ý cho con người, không phải type constraint trong Java Language Specification. Compiler không biến `var stringList = new ArrayList<>();` thành `ArrayList<String>` dựa trên tên.
+Variable names like `stringList` or `customers` are hints for humans, not type constraints in the Java Language Specification. The compiler does not turn `var stringList = new ArrayList<>();` into `ArrayList<String>` based on the name.
 
-## 18. Hướng dẫn luyện tập từng bước
+## 18. Step-by-Step Practice Guide
 
-**Bước 1 — dự đoán mà không chạy.** Với mỗi dòng trong bảng ở mục 8, ghi static type và overload bạn nghĩ sẽ chọn.
+**Step 1 — Predict without running.** For each row in the table in Section 8, write down the static type and overload you expect to be chosen.
 
-**Bước 2 — biên dịch chương trình chính.** Dùng `javac --release 10 -Xlint:all`; chương trình phải compile không có unchecked/raw warnings.
+**Step 2 — Compile the main program.** Use `javac --release 10 -Xlint:all`; the program must compile with zero unchecked/raw warnings.
 
-**Bước 3 — so stdout.** Kiểm tra đủ 16 dòng, đặc biệt `diamondOverload=Object` và `noTargetEmptyOverload=Object`.
+**Step 3 — Compare stdout.** Check all 16 lines, especially `diamondOverload=Object` and `noTargetEmptyOverload=Object`.
 
-**Bước 4 — đổi một khai báo.** Trong bản copy của bài lab, đổi `var diamond = new ArrayList<>();` thành `var diamond = new ArrayList<String>();`. Lúc này lệnh `diamond.add(42)` phải bị compiler từ chối; đó là minh chứng kiểu phần tử đã được khóa chặt.
+**Step 4 — Change one declaration.** In a copy of the lab, change `var diamond = new ArrayList<>();` to `var diamond = new ArrayList<String>();`. Now `diamond.add(42)` must be rejected by the compiler; that proves the element type is locked down.
 
-**Bước 5 — thử generic witness.** Đổi factory `Collections.emptyList()` thành `Collections.<String>emptyList()`; overload phải chuyển từ Object sang List<String>.
+**Step 5 — Try a generic witness.** Change `Collections.emptyList()` to `Collections.<String>emptyList()`; the overload must switch from `Object` to `List<String>`.
 
-**Bước 6 — thử target type.** Giữ `List<String> targetEmpty = Collections.emptyList();` để thấy vế trái cung cấp thông tin String.
+**Step 6 — Try a target type.** Keep `List<String> targetEmpty = Collections.emptyList();` to see the left-hand side provide `String` information.
 
-**Bước 7 — thử overload numeric.** Thay `Integer.valueOf(1)` thành `1` trong initializer của boxed variable, rồi quan sát overload thay đổi.
+**Step 7 — Try numeric overloads.** Replace `Integer.valueOf(1)` with `1` in the boxed variable's initializer and observe the overload change.
 
-**Bước 8 — chạy negative compile tests riêng.** Mỗi file ở mục 12–15 phải lỗi compile theo lý do đã giải thích.
+**Step 8 — Run the negative compile tests separately.** Each file in Sections 12–15 must fail to compile for the explained reason.
 
-**Bước 9 — rút kết luận.** Viết thành một câu: “static type của var đến từ initializer; generic target typing khác nhau; overload được chọn theo static type”.
+**Step 9 — Summarize the takeaway.** Write it in one sentence: "the static type of `var` comes from the initializer; generic target typing differs; overloads are chosen by static type."
 
-**Bước 10 — áp dụng vào code review.** Khi IDE đề xuất “replace explicit type with var”, kiểm tra generic arguments và overloads trước khi chấp nhận hàng loạt.
+**Step 10 — Apply in code review.** When an IDE suggests "replace explicit type with var," check generic arguments and overloads before accepting in bulk.
 
-## 19. Hai lỗi logic cần phân biệt khi làm bài
+## 19. Two Logic Errors to Distinguish During Practice
 
-### Lỗi compile-time rõ ràng
-
-```java
-var xs = new ArrayList<>();
-acceptStrings(xs); // method đòi List<String>
-```
-
-Compiler phát hiện kiểu không phù hợp. Cách sửa là khôi phục type information.
-
-### Lỗi đổi overload nhưng vẫn compile
+### Obvious Compile-Time Error
 
 ```java
 var xs = new ArrayList<>();
-classify(xs); // overload Object hợp lệ
+acceptStrings(xs); // method requires List<String>
 ```
 
-Compiler không có lý do báo lỗi: chương trình đã xác định một overload hợp lệ. Nhưng nếu ý định nghiệp vụ là xử lý List<String>, đây là lỗi **thiết kế/refactor**, không phải lỗi type checker.
+The compiler detects the incompatible type. The fix is to restore type information.
 
-**Đây là lý do kiểm thử hành vi quan trọng ngang với việc biên dịch thành công.**
+### Overload-Changing Bug That Still Compiles
 
-## 20. Những anti-pattern cần tránh
+```java
+var xs = new ArrayList<>();
+classify(xs); // Object overload is valid
+```
 
-**Sai 1.** “`var a = new ArrayList<>()` sẽ thành `ArrayList<String>` vì các lệnh add sau đó đều là String.” Không: kiểu được chốt tại initializer.
+The compiler has no reason to report an error: the program resolved a valid overload. Yet if the business intent was to process `List<String>`, this is a **design/refactor bug**, not a type-checker failure.
 
-**Sai 2.** “Diamond `<>` giống raw constructor `new ArrayList()`.” Không: diamond tham gia generic inference; raw types bỏ kiểm tra generic ở mức cần thiết.
+**This is why behavioral testing is just as important as compiling cleanly.**
 
-**Sai 3.** “`ArrayList<Object>` truyền vào `List<String>` được vì String extends Object.” Không: generic invariance.
+## 20. Anti-Patterns to Avoid
 
-**Sai 4.** “`var xs = Collections.emptyList()` sẽ nhìn vào method nhận xs ở dòng sau để suy String.” Không: suy luận local var không hồi cứu như vậy.
+**Myth 1.** "`var a = new ArrayList<>()` will become `ArrayList<String>` because subsequent `add` calls are all `String`." No: the type is locked at the initializer.
 
-**Sai 5.** “Vì Java có type erasure, compile-time generic types không có ý nghĩa.” Không: compiler vẫn kiểm tra parameterized types.
+**Myth 2.** "Diamond `<>` is the same as raw constructor `new ArrayList()`." No: diamond participates in generic inference; raw types bypass necessary generic checks.
 
-**Sai 6.** “Có thể overload `handle(List<String>)` và `handle(List<Integer>)`.” Không: same erasure gây name clash.
+**Myth 3.** "`ArrayList<Object>` can be passed to `List<String>` because `String extends Object`." No: generic invariance.
 
-**Sai 7.** “Lời gọi overload nhìn runtime class của argument.” Không: overload là compile-time selection.
+**Myth 4.** "`var xs = Collections.emptyList()` will look at a method receiving `xs` on the next line to infer `String`." No: local `var` inference is not retroactive like that.
 
-**Sai 8.** “`var n = 1` mặc định suy thành Integer.” Không: initializer là primitive int.
+**Myth 5.** "Because Java has type erasure, compile-time generic types don't matter." No: the compiler still checks parameterized types.
 
-**Sai 9.** “`var n = Integer.valueOf(1)` mặc định suy thành int.” Không: initializer có reference type Integer.
+**Myth 6.** "You can overload `handle(List<String>)` and `handle(List<Integer>)`." No: same erasure causes a name clash.
 
-**Sai 10.** “`var f = () -> 42` suy ra Supplier<Integer>.” Không: lambda cần target functional interface type.
+**Myth 7.** "Overload calls look at the runtime class of the argument." No: overload selection is at compile time.
 
-**Sai 11.** “`var x = null` suy ra Object.” Không: compiler từ chối null-only initializer.
+**Myth 8.** "`var n = 1` infers `Integer` by default." No: the initializer is primitive `int`.
 
-**Sai 12.** “Có thể viết `private var state` trong class.” Không: var local inference không áp dụng cho fields.
+**Myth 9.** "`var n = Integer.valueOf(1)` infers `int` by default." No: the initializer has reference type `Integer`.
 
-**Sai 13.** “Một overload nhận Object luôn thắng List<String> khi runtime là ArrayList.” Không: static parameterized type mới là điều quyết định.
+**Myth 10.** "`var f = () -> 42` infers `Supplier<Integer>`." No: a lambda needs a functional interface target type.
 
-**Sai 14.** “Có thể sửa lỗi generic bằng unchecked cast mà không có rủi ro.” Không: cast có thể che sai kiểu và đẩy lỗi về runtime.
+**Myth 11.** "`var x = null` infers `Object`." No: the compiler rejects a null-only initializer.
 
-**Sai 15.** “Nếu refactor với var vẫn compile là hành vi không đổi.” Không: overload có thể thay đổi và chỉ được phát hiện qua test.
+**Myth 12.** "You can write `private var state` in a class." No: local `var` inference does not apply to fields.
 
-**Sai 16.** “Càng viết nhiều var thì code càng rõ.” Không: đôi khi `List<String>` hoặc interface type tường minh là tài liệu có giá trị về contract.
+**Myth 13.** "An overload taking `Object` always beats `List<String>` when the runtime object is `ArrayList`." No: the static parameterized type decides.
 
-**Sai 17.** “Java 11 var lambda parameters đồng nghĩa var là keyword kiểu dynamic.” Không: hai ngữ cảnh cú pháp đều có kiểm tra kiểu tĩnh.
+**Myth 14.** "You can fix generic errors with an unchecked cast without risk." No: casts can hide type mismatches and defer failures to runtime.
 
-**Sai 18.** “Có thể xác định ArrayList<String> bằng `getClass()`.” Không: runtime class là ArrayList cho các parameterizations.
+**Myth 15.** "If a refactor to `var` still compiles, behavior hasn't changed." No: overload selection can change and only surface through tests.
 
-**Sai 19.** “`List.of()` và `new ArrayList<>()` có tính mutable giống nhau.” Không: `List.of()` unmodifiable, còn ArrayList mutable.
+**Myth 16.** "The more `var` you write, the clearer the code." No: sometimes `List<String>` or an explicit interface type is valuable contract documentation.
 
-**Sai 20.** “Chỉ cần học var, không cần biết target typing và overload resolution.” Không: ba cơ chế tương tác trực tiếp trong bài này.
+**Myth 17.** "Java 11 `var` lambda parameters mean `var` is a dynamic-type keyword." No: both syntactic contexts perform static type checking.
 
-## 21. Checklist trước khi đưa code var vào production
+**Myth 18.** "You can verify `ArrayList<String>` using `getClass()`." No: the runtime class is `ArrayList` for all parameterizations.
 
-- [ ] Biết static type compiler suy ra cho từng local `var`.
-- [ ] Không dựa vào biến/đối số được sử dụng **sau** declaration để suy luận ngược.
-- [ ] Kiểm tra `new ArrayList<>()` khi không có target type.
-- [ ] Khi cần `List<String>`, đã khai báo type arguments rõ ràng.
-- [ ] Không nhầm `<>` với raw generic usage.
-- [ ] Không dùng unchecked cast để che sai generic type.
-- [ ] Có type witness khi dùng generic factory không có đối số mà cần type cụ thể.
-- [ ] Có unit tests cho overload nhạy cảm với static type.
-- [ ] Biết Java chọn method overload ở compile time.
-- [ ] Không nhầm overload với override runtime dispatch.
-- [ ] Đã kiểm tra primitive vs boxed wrapper inference.
-- [ ] Không dùng `var` cho field, method return type, null-only hoặc lambda-only initializer.
-- [ ] Không overload chỉ bằng generic arguments dẫn tới same erasure.
-- [ ] Khi có null, kiểm tra overload ambiguity và API null contract.
-- [ ] Dùng compiler warnings và negative compile tests khi học tình huống mới.
-- [ ] Review xem kiểu interface tường minh có dễ hiểu hơn var không.
-- [ ] Đảm bảo `List.of` unmodifiable và caller không mutate ngoài hợp đồng.
-- [ ] Chạy cùng toolchain/JDK feature mục tiêu trong CI.
-- [ ] Không dựa vào class runtime để thay thế compile-time generics.
-- [ ] Không mang raw/unchecked legacy techniques vào code mới.
+**Myth 19.** "`List.of()` and `new ArrayList<>()` have the same mutability." No: `List.of()` is unmodifiable, while `ArrayList` is mutable.
 
-## 22. Câu hỏi tự kiểm tra và đáp án
+**Myth 20.** "You only need to learn `var`, not target typing or overload resolution." No: all three mechanisms interact directly in this lesson.
 
-**1.** `var names = new ArrayList<>()` có kiểu gì nếu không có ràng buộc khác? — **`ArrayList<Object>`**.
+## 21. Checklist Before Shipping `var` Code to Production
 
-**2.** `List<String> names = new ArrayList<>()` khác điểm nào? — Vế trái có target type String, giữ kiểu `List<String>`.
+- [ ] Know the static type the compiler infers for every local `var`.
+- [ ] Do not rely on variables or arguments used **after** the declaration for backward inference.
+- [ ] Check `new ArrayList<>()` whenever there is no target type.
+- [ ] When `List<String>` is needed, declare explicit type arguments.
+- [ ] Do not confuse `<>` with raw generic usage.
+- [ ] Do not use unchecked casts to mask generic type errors.
+- [ ] Provide a type witness when using a zero-argument generic factory that needs a specific type.
+- [ ] Write unit tests for overloads sensitive to static types.
+- [ ] Know that Java selects method overloads at compile time.
+- [ ] Do not confuse overloading with runtime override dispatch.
+- [ ] Check primitive vs. boxed wrapper inference.
+- [ ] Do not use `var` for fields, method return types, null-only, or lambda-only initializers.
+- [ ] Do not overload solely by generic type arguments resulting in the same erasure.
+- [ ] When `null` is involved, check overload ambiguity and the API's null contract.
+- [ ] Use compiler warnings and negative compile tests when learning new cases.
+- [ ] Review whether an explicit interface type is clearer than `var`.
+- [ ] Ensure `List.of` is treated as unmodifiable and callers do not mutate outside the contract.
+- [ ] Run the same target toolchain/JDK features in CI.
+- [ ] Do not rely on runtime classes as a substitute for compile-time generics.
+- [ ] Do not bring raw/unchecked legacy techniques into new code.
 
-**3.** `var names = new ArrayList<String>()` suy ra kiểu nào? — `ArrayList<String>`.
+## 22. Self-Check Questions and Answers
 
-**4.** Vì sao hai lời gọi `add("A")` và `add("B")` không làm kiểu `ArrayList<Object>` đổi sang String? — Kiểu được chốt từ initializer, không suy từ những statement về sau.
+**1.** What is the type of `var names = new ArrayList<>()` if there are no other constraints? — **`ArrayList<Object>`**.
 
-**5.** `var names = new ArrayList<>(List.of("A"))` có kiểu nào trong ví dụ? — `ArrayList<String>` nhờ constructor argument.
+**2.** How does `List<String> names = new ArrayList<>()` differ? — The left-hand side provides target type `String`, keeping type `List<String>`.
 
-**6.** `var xs = Collections.emptyList()` suy ra gì? — `List<Object>` trong ngữ cảnh này.
+**3.** What type does `var names = new ArrayList<String>()` infer? — `ArrayList<String>`.
 
-**7.** Dùng `var` nhưng muốn `List<String>` từ emptyList thì viết sao? — `var xs = Collections.<String>emptyList();`.
+**4.** Why don't two calls `add("A")` and `add("B")` change `ArrayList<Object>` to `String`? — The type is fixed from the initializer, not inferred from later statements.
 
-**8.** `var xs = singleton("hello")` có kiểu gì? — `List<String>`.
+**5.** What type does `var names = new ArrayList<>(List.of("A"))` have in the example? — `ArrayList<String>` thanks to the constructor argument.
 
-**9.** Khi truyền `ArrayList<Object>` vào hai overloads nhận List<String> và Object, chọn overload nào? — `Object`.
+**6.** What does `var xs = Collections.emptyList()` infer? — `List<Object>` in this context.
 
-**10.** Khi truyền `ArrayList<String>` vào hai overloads đó, chọn overload nào? — `List<String>`.
+**7.** How do you use `var` and still get `List<String>` from `emptyList`? — `var xs = Collections.<String>emptyList();`.
 
-**11.** `var n = 1` chọn overload int hay Integer nếu cả hai tồn tại? — `int`.
+**8.** What is the type of `var xs = singleton("hello")`? — `List<String>`.
 
-**12.** `var n = Integer.valueOf(1)` chọn overload nào? — `Integer`.
+**9.** When passing `ArrayList<Object>` to overloads accepting `List<String>` and `Object`, which overload is chosen? — `Object`.
 
-**13.** Cast một String thành Object rồi lưu trong var, compiler chọn overload String hay Object? — `Object`.
+**10.** When passing `ArrayList<String>` to those two overloads, which overload is chosen? — `List<String>`.
 
-**14.** Overload dựa trên static type hay runtime class? — Static type; overriding là một cơ chế khác.
+**11.** Does `var n = 1` choose an `int` or `Integer` overload if both exist? — `int`.
 
-**15.** Có thể có hai overloads chỉ khác List<String> và List<Integer> không? — Không; same erasure.
+**12.** Which overload does `var n = Integer.valueOf(1)` choose? — `Integer`.
 
-**16.** `var x = null` có hợp lệ không? — Không, thiếu kiểu suy luận.
+**13.** Cast a `String` to `Object` and store it in `var`; does the compiler choose the `String` or `Object` overload? — `Object`.
 
-**17.** `var fn = () -> 42` có hợp lệ không? — Không, lambda cần target functional interface.
+**14.** Is overloading based on static type or runtime class? — Static type; overriding is a different mechanism.
 
-**18.** Dùng var cho class field có được không? — Không.
+**15.** Can two overloads differ only by `List<String>` and `List<Integer>`? — No; same erasure.
 
-**19.** Vì sao `getClass()` không xác nhận generic element type? — Type erasure không tạo runtime class riêng cho các parameterizations.
+**16.** Is `var x = null` valid? — No, lacks an inferred type.
 
-**20.** Nếu refactor sang var vẫn compile, có cần regression test không? — Có, vì overload được chọn có thể đổi dù compile vẫn pass.
+**17.** Is `var fn = () -> 42` valid? — No, a lambda requires a functional-interface target.
 
-## 23. Nguồn chính thức và kiến thức hiện hành
+**18.** Can `var` be used for a class field? — No.
 
-1. [OpenJDK — JEP 286: Local-Variable Type Inference](https://openjdk.org/jeps/286): cú pháp và phạm vi local-variable type inference Java 10.
-2. [OpenJDK — Local Variable Type Inference FAQ](https://openjdk.org/projects/amber/guides/lvti-faq): Java vẫn static typing, inference dựa vào initializer.
-3. [OpenJDK — Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): rủi ro var kết hợp diamond, generic methods và cách viết rõ ý định.
-4. [Oracle Java SE 25 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/25/language/local-variable-type-inference.html): var vẫn có mặt ở JDK mới.
-5. [Java Language Specification 25 — §14.4 Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): luật về khai báo biến cục bộ.
-6. [Java Language Specification 25 — §15.12 Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): applicability, overload resolution và most-specific.
-7. [Java Language Specification 25 — §18 Type Inference](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html): generic method inference và ràng buộc.
-8. [Java Language Specification 25 — §4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): vì sao chỉ khác generic type arguments không đủ overload.
-9. [dev.java — Type Inference](https://dev.java/learn/generics/type-inference/): diamond, generic constructor/method type inference, target types.
+**19.** Why can't `getClass()` verify generic element types? — Type erasure does not create separate runtime classes for parameterizations.
+
+**20.** If a refactor to `var` still compiles, are regression tests needed? — Yes, because the selected overload can change even when compilation passes.
+
+## 23. Official Sources and Current Knowledge
+
+1. [OpenJDK — JEP 286: Local-Variable Type Inference](https://openjdk.org/jeps/286): syntax and scope of Java 10 local-variable type inference.
+2. [OpenJDK — Local Variable Type Inference FAQ](https://openjdk.org/projects/amber/guides/lvti-faq): Java remains statically typed; inference is based on the initializer.
+3. [OpenJDK — Local Variable Type Inference Style Guidelines](https://openjdk.org/projects/amber/guides/lvti-style-guide): risks of combining `var` with diamond and generic methods, and writing clear intent.
+4. [Oracle Java SE 25 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/25/language/local-variable-type-inference.html): `var` remains present in modern JDKs.
+5. [Java Language Specification 25 — §14.4 Local Variable Declarations](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4): rules for local variable declarations.
+6. [Java Language Specification 25 — §15.12 Method Invocation Expressions](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.12): applicability, overload resolution, and most-specific method selection.
+7. [Java Language Specification 25 — §18 Type Inference](https://docs.oracle.com/javase/specs/jls/se25/html/jls-18.html): generic method inference and constraints.
+8. [Java Language Specification 25 — §4.6 Type Erasure](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.6): why differing only in generic type arguments is insufficient for overloading.
+9. [dev.java — Type Inference](https://dev.java/learn/generics/type-inference/): diamond, generic constructor/method type inference, and target types.
 10. [Java SE 25 API — Collections.emptyList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Collections.html#emptyList()): generic empty-list factory.
-11. [Java SE 25 API — List.of](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#of()): generic factories và unmodifiable collections.
-12. [OpenJDK — JEP 323: Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): Java 11, không nhầm với Java 10 var declaration.
+11. [Java SE 25 API — List.of](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html#of()): generic factories and unmodifiable collections.
+12. [OpenJDK — JEP 323: Local-Variable Syntax for Lambda Parameters](https://openjdk.org/jeps/323): Java 11, not to be confused with Java 10 `var` declarations.
 
-**Kết luận:** `var` chỉ suy luận **static type từ initializer**. Khi kết hợp `var` với diamond `<>` hoặc generic factory không có đủ type evidence, compiler có thể suy type argument rộng thành `Object`. Điều đó tác động cả generic assignability và **overload resolution**. Hãy dùng target type hoặc explicit type arguments khi quan trọng, tránh raw/unchecked casts và kiểm tra regression behavior mỗi khi rút gọn các khai báo trong code có overloads.
+**Conclusion:** `var` only infers the **static type from the initializer**. When combining `var` with the diamond `<>` or generic factories lacking sufficient type evidence, the compiler can infer a broad `Object` type argument. That affects both generic assignability and **overload resolution**. Use a target type or explicit type arguments when it matters, avoid raw/unchecked casts, and test for behavioral regressions whenever shortening declarations in code with overloads.

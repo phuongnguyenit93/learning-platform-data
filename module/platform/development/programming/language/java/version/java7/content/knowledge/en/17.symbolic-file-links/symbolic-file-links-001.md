@@ -1,75 +1,75 @@
-# Phân biệt liên kết cứng và liên kết tượng trưng trong Java (Hard Link vs Symbolic Link)
+# Distinguishing Hard Links and Symbolic Links in Java (Hard Link vs Symbolic Link)
 
-> **Chủ đề:** Hiểu bản chất **hard link** (liên kết cứng) và **symbolic link** (liên kết tượng trưng, thường gọi *symlink*), điểm giống và khác về danh tính đối tượng, đường dẫn, nội dung, xóa/đổi tên, file không còn tồn tại, giới hạn filesystem và quyền truy cập. Sử dụng các API NIO.2 còn hiện hành: `Files.createLink`, `Files.createSymbolicLink`, `Files.readSymbolicLink`, `Files.isSymbolicLink`, `Files.isSameFile` và `LinkOption.NOFOLLOW_LINKS`. Các API liên kết cơ bản có từ **Java 7** và vẫn dùng trong Java 17+. Các chương trình dưới đây biên dịch bằng **JDK 17** để dùng các tiện ích `Path.of` và `Files.readString/writeString` (được bổ sung từ Java 11).
+> **Topic:** Understand the nature of **hard links** and **symbolic links** (often called *symlinks*), their similarities and differences regarding object identity, paths, content, deletion/renaming, non-existent files, filesystem limits, and access permissions. Use current NIO.2 APIs: `Files.createLink`, `Files.createSymbolicLink`, `Files.readSymbolicLink`, `Files.isSymbolicLink`, `Files.isSameFile`, and `LinkOption.NOFOLLOW_LINKS`. The core link APIs have existed since **Java 7** and are still used in Java 17+. The programs below compile with **JDK 17** to use the `Path.of` and `Files.readString/writeString` utilities (added in Java 11).
 
-## 1. Hai loại liên kết trả lời hai câu hỏi khác nhau
+## 1. Two Link Types Answer Two Different Questions
 
-Khi làm việc với filesystem, đừng nhầm **tên đường dẫn** với **đối tượng/tài nguyên thực** đằng sau tên đó. Một file có thể được truy cập qua nhiều tên. Nhưng hai tên đó có thể liên hệ với nhau theo những cách hoàn toàn khác nhau.
+When working with a filesystem, do not confuse a **pathname** with the **actual object/resource** behind that name. A file can be accessed through multiple names. However, those two names can relate to each other in completely different ways.
 
-**Hard link** là **một directory entry/tên khác của cùng một đối tượng file** trong filesystem. Với một hệ thống hỗ trợ hard links cho regular files, hai tên hard link cùng tham chiếu dữ liệu của **cùng file**. Không có một “file gốc” cố hữu về bản chất chỉ vì một tên được tạo trước; hai tên đều là các entry đến cùng đối tượng.
+A **hard link** is **another directory entry/name for the same file object** in the filesystem. On a system that supports hard links for regular files, two hard link names reference the data of the **same file**. There is no inherent "original file" just because one name was created first; both names are entries pointing to the same object.
 
-**Symbolic link** là **một entry liên kết chứa/thể hiện đường dẫn đến một đích**. Khi chương trình dùng link theo chế độ *follow links*, hệ thống thử phân giải đường dẫn đích. Nếu đích bị xóa, đổi vị trí hoặc đường dẫn link bị sai, link có thể trở thành **broken/dangling symlink**.
+A **symbolic link** is **a link entry containing/representing a path to a target**. When a program uses the link in *follow links* mode, the system attempts to resolve the target path. If the target is deleted, relocated, or the link path is wrong, the link can become a **broken/dangling symlink**.
 
-Sơ đồ mô hình khái niệm:
+Conceptual model diagram:
 
 ```text
-HARD LINK (cùng đối tượng, nhiều tên)
+HARD LINK (same object, multiple names)
 
 folder/
   report.txt   ─────┐
   alias.txt    ─────┴────> file object X ───> bytes/data
 
-SYMBOLIC LINK (một entry mang tham chiếu đường dẫn)
+SYMBOLIC LINK (an entry carrying a path reference)
 
 folder/
   report.txt   ───────────> file object X ───> bytes/data
-  shortcut.txt ──"report.txt"──> phân giải tên report.txt
+  shortcut.txt ──"report.txt"──> resolves name report.txt
 ```
 
-Đây là **sơ đồ khái niệm**, không phải cách mọi filesystem triển khai trên đĩa ở cấp inode/reparse point. Tên “inode” thường gặp trong Unix/POSIX nhưng không phải khái niệm portable bắt buộc trong API Java. Hãy tập trung vào **hợp đồng của Files/Path và khả năng của file-system provider**.
+This is a **conceptual diagram**, not how every filesystem implements this on disk at the inode/reparse point level. The term "inode" is common in Unix/POSIX but is not a mandatory portable concept in the Java API. Focus on the **`Files`/`Path` contract and file-system provider capabilities**.
 
-### 1.1. Điều giống nhau
+### 1.1. Similarities
 
-- Cả hai đều giúp chương trình tiếp cận tài nguyên qua một tên đường dẫn khác.
-- Cả hai tồn tại trong cấu trúc thư mục của filesystem nếu provider hỗ trợ.
-- Cả hai có thể liên quan đến đọc, ghi, đổi tên, xóa và truy cập metadata.
-- Cả hai được NIO.2 cung cấp API rõ ràng trong `java.nio.file.Files`.
-- Cả hai vẫn phải tuân theo quyền filesystem; tạo được link không có nghĩa có quyền truy cập mọi đích.
-- Không loại nào tự động là **bản sao dự phòng độc lập** của nội dung.
+- Both allow a program to reach a resource through another pathname.
+- Both exist within the filesystem directory structure if the provider supports them.
+- Both can be involved in reading, writing, renaming, deleting, and accessing metadata.
+- Both are provided with clear APIs by NIO.2 in `java.nio.file.Files`.
+- Both must still obey filesystem permissions; being able to create a link does not mean having permission to access every target.
+- Neither is automatically an **independent backup copy** of the content.
 
-### 1.2. Điều khác biệt quyết định
+### 1.2. Decisive Differences
 
-- Với hard link, **đổi nội dung qua một tên** thường được quan sát qua tên còn lại vì là cùng đối tượng.
-- Với symbolic link, **đổi tên/xóa đích** có thể làm link trỏ tới một tên không còn hợp lệ.
-- Hard link thông thường cần file đích **đã tồn tại** và cùng filesystem.
-- Symbolic link có thể được tạo với **đích chưa tồn tại**; bản thân symlink là một entry riêng.
-- Xóa một hard-link name làm mất **một tên**, nhưng đối tượng vẫn truy cập được bằng những hard-link names còn lại.
-- Xóa một symbolic-link name thường xóa **chính link**, không xóa file mà nó trỏ đến.
+- With a hard link, **changing content through one name** is typically observed through the other name because it is the same object.
+- With a symbolic link, **renaming/deleting the target** can cause the link to point to a name that is no longer valid.
+- A hard link normally requires the target file to **already exist** and be on the same filesystem.
+- A symbolic link can be created with a **non-existent target**; the symlink itself is a separate entry.
+- Deleting a hard-link name removes **one name**, but the object remains accessible through the remaining hard-link names.
+- Deleting a symbolic-link name normally deletes **the link itself**, not the file it points to.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick Comparison Table
 
-| Tiêu chí | Hard link | Symbolic link |
+| Criterion | Hard link | Symbolic link |
 | --- | --- | --- |
-| API tạo | `Files.createLink(link, existing)` | `Files.createSymbolicLink(link, target)` |
-| Bản chất | Tên/directory entry khác cho cùng file | Entry chứa tham chiếu đường dẫn đến đích |
-| Đích có cần tồn tại khi tạo? | **Có** | **Không bắt buộc** |
-| Dữ liệu có bị sao chép? | Không tạo bản sao nội dung thông thường | Không tạo bản sao nội dung; link mang thông tin đích |
-| Đổi nội dung qua tên link | Cùng dữ liệu với tên khác của file | Khi theo link, thao tác lên file được phân giải ở đích |
-| Xóa tên đích ban đầu | Hard link còn lại vẫn truy cập được file | Có thể trở thành dangling link |
-| Chuyển tên đích sang tên khác | Các hard link còn lại vẫn cùng file | Có thể hỏng nếu đường dẫn link không còn dẫn tới đích |
-| Tham chiếu tới thư mục | Thường bị cấm/không portable | Có thể hỗ trợ tùy OS, provider, quyền |
-| Qua filesystem/volume khác | Thông thường **không** | Có thể trỏ tới nơi khác, tùy hệ thống và đường dẫn |
-| Có thể đọc raw target path? | Không có “raw target path” kiểu symlink | `Files.readSymbolicLink(link)` |
-| `Files.isSymbolicLink(...)` | `false` với regular hard link | `true` nếu entry là symlink |
-| `Files.exists(link)` khi đích biến mất | Link name còn là entry tới file | Mặc định có thể `false` vì theo link |
-| Xác định cùng file | `Files.isSameFile(a,b)` thường `true` | `isSameFile(link,target)` có thể `true` khi link hợp lệ |
-| Giới hạn | FileStore/provider, quyền, loại đối tượng | Provider, quyền tạo link, cách phân giải, link loops |
+| Creation API | `Files.createLink(link, existing)` | `Files.createSymbolicLink(link, target)` |
+| Nature | Another name/directory entry for the same file | An entry containing a path reference to a target |
+| Must target exist at creation? | **Yes** | **Not required** |
+| Is data copied? | Does not create a normal content copy | Does not create a content copy; the link carries target info |
+| Changing content via link name | Same data as the file's other name | When following the link, operations act on the file resolved at the target |
+| Deleting the original target name | Remaining hard link can still access the file | May become a dangling link |
+| Moving the target name to another name | Remaining hard links still share the same file | May break if the link path no longer leads to the target |
+| Referencing a directory | Often prohibited/not portable | May be supported depending on OS, provider, and permissions |
+| Across different filesystems/volumes | Normally **no** | Can point elsewhere, depending on the system and path |
+| Can read raw target path? | No symlink-style "raw target path" | `Files.readSymbolicLink(link)` |
+| `Files.isSymbolicLink(...)` | `false` for a regular hard link | `true` if the entry is a symlink |
+| `Files.exists(link)` when target disappears | Link name remains an entry to the file | Defaults to `false` because it follows the link |
+| Determining the same file | `Files.isSameFile(a,b)` is usually `true` | `isSameFile(link,target)` can be `true` when the link is valid |
+| Limitations | FileStore/provider, permissions, object type | Provider, link creation permissions, resolution behavior, link loops |
 
-Bảng trên mô tả **mô hình thông thường** và các hợp đồng NIO.2. Các filesystem có thể khác nhau về thuộc tính trên từng directory entry, loại file được phép hard link, cách xử lý đặc quyền và link tới nơi lưu trữ khác. Không chuyển một đặc điểm Linux sang mọi máy Windows/macOS/network filesystem mà không kiểm tra.
+The table above describes the **typical model** and NIO.2 contracts. Filesystems may differ regarding per-directory-entry attributes, file types allowed for hard links, privilege handling, and links to other storage locations. Do not assume a Linux characteristic applies to every Windows/macOS/network filesystem without testing.
 
-## 3. API Java NIO.2 để làm việc với liên kết
+## 3. Java NIO.2 APIs for Working with Links
 
-Các import thường dùng:
+Commonly used imports:
 
 ```java
 import java.io.IOException;
@@ -80,7 +80,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 ```
 
-Các API trọng tâm:
+Core APIs:
 
 ```java
 Path hardLink = Files.createLink(newHardLinkPath, existingFilePath);
@@ -97,34 +97,34 @@ boolean sameFile = Files.isSameFile(existingFilePath, hardLink);
 boolean entryExists = Files.exists(softLink, LinkOption.NOFOLLOW_LINKS);
 ```
 
-Đây là các **snippet**, không phải một class chạy độc lập: các biến `Path` phải được khai báo và những thao tác I/O cần xử lý/khai báo `IOException`.
+These are **snippets**, not a standalone runnable class: `Path` variables must be declared and I/O operations must handle or declare `IOException`.
 
-### 3.1. Thứ tự tham số có ý nghĩa
+### 3.1. Parameter Order Matters
 
-`Files.createLink(link, existing)` nhận:
-- `link`: **tên mới** cần tạo.
-- `existing`: **file đã tồn tại** để thêm một tên khác.
+`Files.createLink(link, existing)` takes:
+- `link`: **the new name** to create.
+- `existing`: **the existing file** to add another name to.
 
-`Files.createSymbolicLink(link, target)` nhận:
-- `link`: **tên symlink mới** cần tạo.
-- `target`: **đường dẫn được lưu/tham chiếu** bởi symlink, có thể tuyệt đối hoặc tương đối.
+`Files.createSymbolicLink(link, target)` takes:
+- `link`: **the new symlink name** to create.
+- `target`: **the path stored/referenced** by the symlink, which can be absolute or relative.
 
-Đừng đảo chỗ hai tham số. Với symbolic link, một `target` tương đối được diễn giải **tương đối với vị trí chứa link**, không phải luôn tương đối với working directory của tiến trình lúc sau.
+Do not swap the two parameters. For a symbolic link, a relative `target` is interpreted **relative to the directory containing the link**, not always relative to the process's working directory later on.
 
-### 3.2. Java 7 hay Java 17?
+### 3.2. Java 7 or Java 17?
 
-`Files.createLink`, `Files.createSymbolicLink`, `Files.readSymbolicLink`, `Files.isSymbolicLink`, `Files.isSameFile`, `Files.exists`, `LinkOption.NOFOLLOW_LINKS` và `Path` đều là phần NIO.2 có từ Java 7.
+`Files.createLink`, `Files.createSymbolicLink`, `Files.readSymbolicLink`, `Files.isSymbolicLink`, `Files.isSameFile`, `Files.exists`, `LinkOption.NOFOLLOW_LINKS`, and `Path` are all part of NIO.2 introduced in Java 7.
 
-Các ví dụ chạy với Java 17 nên sử dụng:
-- `Path.of(...)`: được bổ sung trong Java 11. Với code phải biên dịch trên Java 7–10, dùng `java.nio.file.Paths.get(...)`.
-- `Files.writeString(...)` và `Files.readString(...)`: từ Java 11. Với Java 7, dùng `Files.write(...)`, `Files.readAllBytes(...)` hoặc streams và charset rõ ràng.
-- `Files.readString` mặc định giải mã UTF-8; trong ví dụ dùng chuỗi ASCII ngắn nên output không phụ thuộc cài đặt console.
+Examples run with Java 17 use:
+- `Path.of(...)`: added in Java 11. For code that must compile on Java 7–10, use `java.nio.file.Paths.get(...)`.
+- `Files.writeString(...)` and `Files.readString(...)`: since Java 11. For Java 7, use `Files.write(...)`, `Files.readAllBytes(...)`, or streams with an explicit charset.
+- `Files.readString` defaults to UTF-8 decoding; the examples use short ASCII strings so output does not depend on console settings.
 
-Điều này **không biến NIO.2 hard/symlink API thành kiến thức mới riêng Java 17**; nó chỉ chọn cách viết hiện đại, dễ chạy để học.
+This **does not turn the NIO.2 hard/symlink APIs into Java 17-only knowledge**; it simply chooses a modern, easy-to-run style for learning.
 
-## 4. Hard link: hai tên, cùng một đối tượng file
+## 4. Hard Link: Two Names, Same File Object
 
-Với regular file đã tồn tại:
+For an existing regular file:
 
 ```java
 Path original = Path.of("data", "report.txt");
@@ -133,34 +133,34 @@ Path alias = Path.of("data", "other-name.txt");
 Files.createLink(alias, original);
 ```
 
-Đây là snippet, cần file `original` tồn tại và provider cho phép tạo hard link. Sau đó, trong mô hình filesystem thông thường, cả `original` và `alias` là directory entries trỏ tới **cùng file**. Không có bước nhân đôi toàn bộ bytes như `Files.copy`.
+This is a snippet; it requires the `original` file to exist and the provider to allow hard link creation. Afterward, in the usual filesystem model, both `original` and `alias` are directory entries pointing to the **same file**. There is no full-byte duplication step like `Files.copy`.
 
-### 4.1. Cập nhật nội dung qua một tên
+### 4.1. Updating Content Through One Name
 
-Giả sử `report.txt` và `other-name.txt` là hard links hợp lệ đến cùng file. Nếu bạn mở `other-name.txt` và ghi đè nội dung, sau đó đọc `report.txt`, nội dung vừa ghi được thấy qua tên kia.
+Suppose `report.txt` and `other-name.txt` are valid hard links to the same file. If you open `other-name.txt` and overwrite its content, then read `report.txt`, the newly written content is visible through the other name.
 
-**Cần phân biệt hai hoạt động:**
+**Distinguish two operations:**
 
-- **Ghi vào file đang được tham chiếu** qua một hard-link name → cùng đối tượng file thay đổi.
-- **Thay thế một directory entry bằng file mới** (ví dụ move một file mới lên tên `report.txt`) → tên `report.txt` có thể trỏ sang **đối tượng mới**, còn hard link `other-name.txt` vẫn tham chiếu **đối tượng cũ**.
+- **Writing to the referenced file** through a hard-link name → the same file object changes.
+- **Replacing a directory entry with a new file** (for example, moving a new file onto the name `report.txt`) → the name `report.txt` may point to a **new object**, while the hard link `other-name.txt` still references the **old object**.
 
-Vì vậy quy tắc “hai hard links luôn đồng bộ nội dung mãi mãi” là diễn đạt thiếu điều kiện. Nó đúng **khi cả hai tên vẫn liên kết tới cùng file object**; replacement bằng một đối tượng khác có thể làm quan hệ đó chấm dứt.
+Therefore, the rule "two hard links always keep content synchronized forever" is stated without its required condition. It is true **as long as both names remain linked to the same file object**; replacement with a different object can end that relationship.
 
-### 4.2. Hard link không có khái niệm “đường dẫn đích để đọc”
+### 4.2. Hard Links Have No Concept of a "Readable Target Path"
 
-Với symbolic link, `Files.readSymbolicLink` trả về một Path biểu diễn target. Với hard link **không có thông tin tương đương “tên gốc là gì”** theo mô hình Java.
+With a symbolic link, `Files.readSymbolicLink` returns a `Path` representing the target. With a hard link, **there is no equivalent information for "what was the original name"** in the Java model.
 
-Đừng cố gọi `Files.readSymbolicLink(hardLink)` để tìm tên “file gốc”. Nó không phải symbolic link; method có thể ném `NotLinkException` hoặc IOException tương ứng. Nếu muốn kiểm tra hai tên chỉ cùng file hay không, dùng `Files.isSameFile`.
+Do not try to call `Files.readSymbolicLink(hardLink)` to find the "original file" name. It is not a symbolic link; the method may throw `NotLinkException` or a corresponding `IOException`. To check whether two names point to the same file, use `Files.isSameFile`.
 
-### 4.3. Đích của hard link phải tồn tại
+### 4.3. A Hard Link's Target Must Exist
 
-`Files.createLink(alias, original)` yêu cầu `original` là đường dẫn đến file đã tồn tại; nó không được thiết kế để tạo “lời hứa tên file sẽ xuất hiện trong tương lai”. Nếu existing không có, thao tác có thể ném `NoSuchFileException`/`IOException`.
+`Files.createLink(alias, original)` requires `original` to be a path to an existing file; it is not designed to create a "promise that a filename will appear in the future." If `existing` does not exist, the operation may throw `NoSuchFileException`/`IOException`.
 
-Ngoài ra, **tên alias mới** không được đã bị chiếm bởi file, directory hay entry khác. Với tên đã có, thường nhận `FileAlreadyExistsException`. Đây là subclass IOException; đừng bắt mọi IOException rồi cho rằng chỉ do xung đột tên.
+Additionally, **the new `alias` name** must not already be occupied by a file, directory, or other entry. If the name already exists, you typically receive `FileAlreadyExistsException`. This is an `IOException` subclass; do not catch every `IOException` and assume it is only due to a name conflict.
 
-## 5. Chương trình 1: tạo hard link, ghi qua alias và xóa tên ban đầu
+## 5. Program 1: Creating a Hard Link, Writing Through the Alias, and Deleting the Original Name
 
-Lưu thành `HardLinkBasicsDemo.java`:
+Save as `HardLinkBasicsDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -200,14 +200,14 @@ public class HardLinkBasicsDemo {
 }
 ```
 
-Biên dịch/chạy với JDK 17:
+Compile/run with JDK 17:
 
 ```bash
 javac -encoding UTF-8 --release 17 HardLinkBasicsDemo.java
 java HardLinkBasicsDemo
 ```
 
-Stdout **đã chạy và kiểm chứng trên filesystem hỗ trợ hard link**:
+Stdout **run and verified on a filesystem supporting hard links**:
 
 ```text
 hardLink=CREATED
@@ -218,41 +218,41 @@ aliasSurvives=true
 aliasContent=UPDATED
 ```
 
-Nếu filesystem/provider/quyền hiện tại không cho tạo hard link, chương trình chủ động báo:
+If the current filesystem/provider/permissions do not allow creating hard links, the program intentionally reports:
 
 ```text
 hardLink=SKIPPED
 ```
 
-### 5.1. Diễn giải từng dòng
+### 5.1. Line-by-Line Explanation
 
-- `Files.createLink(alias, original)` tạo thêm tên `alias.txt` cho file đang ở `original.txt`.
-- `Files.isSameFile(original, alias)` trả true: hai Path đang dẫn đến **cùng một file** trên máy kiểm thử.
-- `Files.isSymbolicLink(alias)` là false: **hard link không phải symbolic link**.
-- `Files.writeString(alias,"UPDATED")` cập nhật **file chung**; đọc lại qua `original` cũng nhận `UPDATED`.
-- `Files.delete(original)` xóa một directory entry. `alias` còn tồn tại và vẫn có thể đọc nội dung, vì vẫn là một tên hợp lệ cho file đó.
+- `Files.createLink(alias, original)` adds the name `alias.txt` for the file at `original.txt`.
+- `Files.isSameFile(original, alias)` returns `true`: the two `Path`s lead to the **same file** on the test machine.
+- `Files.isSymbolicLink(alias)` is `false`: **a hard link is not a symbolic link**.
+- `Files.writeString(alias,"UPDATED")` updates the **shared file**; reading back through `original` also receives `UPDATED`.
+- `Files.delete(original)` deletes one directory entry. `alias` still exists and its content can still be read, because it remains a valid name for that file.
 
-**Không kết luận** rằng “bất kỳ file nào đã bị xóa qua tên đầu tiên đều luôn khôi phục được nhờ hard link”: điều này chỉ đúng nếu **hard-link name khác vẫn tồn tại và có thể truy cập**. Nếu xóa hết các tên, khả năng truy cập/tái sử dụng dung lượng còn phụ thuộc filesystem và file handles đang mở.
+**Do not conclude** that "any file deleted via its first name can always be recovered thanks to a hard link": this is only true if **another hard-link name still exists and is accessible**. If all names are deleted, accessibility and space reclamation depend on the filesystem and open file handles.
 
-### 5.2. Tại sao không in đường dẫn tạm đầy đủ?
+### 5.2. Why Not Print the Full Temporary Path?
 
-`Files.createTempDirectory` tạo tên có hậu tố ngẫu nhiên; hiển thị full path khiến output khác giữa các lần chạy và hệ điều hành. Ví dụ in các **thuộc tính ngữ nghĩa** cùng nội dung biết trước, thuận tiện cho việc tự kiểm chứng.
+`Files.createTempDirectory` creates a name with a random suffix; displaying the full path causes output to differ across runs and operating systems. The example prints **semantic properties** along with known content, making self-verification convenient.
 
-### 5.3. `SKIPPED` có nghĩa gì?
+### 5.3. What Does `SKIPPED` Mean?
 
-`SKIPPED` không phải “Java chưa có API”. Nó nói **môi trường thử nghiệm không thực hiện được thao tác tạo hard link** vì provider, quyền hoặc lỗi I/O. Với production, cần báo nguyên nhân thực và xem `SKIPPED` là trạng thái test chưa chứng minh capability, không phải PASS cho hành vi liên kết.
+`SKIPPED` does not mean "Java lacks the API." It states that **the test environment could not execute the hard link creation operation** due to provider, permissions, or I/O errors. In production, you must report the actual cause and treat `SKIPPED` as a test status that has not proven the capability, not a PASS for link behavior.
 
-Trong demo dùng `catch (IOException | UnsupportedOperationException | SecurityException)` để kết thúc an toàn vì bài học không yêu cầu bắt buộc tạo link trên máy người học. Một ứng dụng cần hard link để đúng nghiệp vụ **không nên âm thầm bỏ qua mọi IOException**; phải phân biệt lỗi quyền, tên đã có, thiếu file, lỗi thiết bị và unsupported.
+In the demo, `catch (IOException | UnsupportedOperationException | SecurityException)` is used to exit gracefully because the lesson does not require link creation to succeed on the learner's machine. An application that requires hard links for business correctness **must not silently ignore every `IOException`**; it must distinguish permission errors, existing names, missing files, device errors, and unsupported operations.
 
-## 6. Hard link không phải bản sao: so sánh với `Files.copy`
+## 6. A Hard Link Is Not a Copy: Comparison with `Files.copy`
 
-Một bản sao dữ liệu và một hard link có thể ban đầu đọc ra cùng chuỗi, nhưng quan hệ của chúng khác nhau.
+A data copy and a hard link may initially read the same string, yet their relationship is different.
 
-`Files.copy(source, copy)` tạo **một file/đối tượng đích mới** chứa dữ liệu được copy trong trường hợp thông thường. Còn `Files.createLink(hard, source)` tạo **một tên khác cho cùng file hiện hữu**. Nếu nội dung source được cập nhật sau đó, hard link thấy thay đổi còn bản sao độc lập **không tự cập nhật**.
+`Files.copy(source, copy)` creates **a new target file/object** containing the copied data in the normal case. By contrast, `Files.createLink(hard, source)` creates **another name for the same existing file**. If the source content is updated afterward, the hard link sees the change while an independent copy **does not update automatically**.
 
-### 6.1. Chương trình 2: hard link vs copy
+### 6.1. Program 2: Hard Link vs Copy
 
-Lưu thành `HardLinkVsCopyDemo.java`:
+Save as `HardLinkVsCopyDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -296,7 +296,7 @@ javac -encoding UTF-8 --release 17 HardLinkVsCopyDemo.java
 java HardLinkVsCopyDemo
 ```
 
-Stdout **đã xác minh khi hard link được hỗ trợ**:
+Stdout **verified when hard links are supported**:
 
 ```text
 original=V2
@@ -306,31 +306,31 @@ hardIsSameFile=true
 copyIsSameFile=false
 ```
 
-Nếu không tạo được hard link, test in `hardLink=SKIPPED` và không thực hiện nhánh so sánh danh tính.
+If creating the hard link fails, the test prints `hardLink=SKIPPED` and skips the identity comparison branch.
 
-### 6.2. Bẫy thường gặp: hai file giống bytes chưa chắc là cùng file
+### 6.2. Common Pitfall: Two Files with Identical Bytes Are Not Necessarily the Same File
 
-`Files.readString(a).equals(Files.readString(b))` chỉ chứng minh **nội dung chuỗi đang đọc giống nhau** tại các thời điểm đọc. Nó không chứng minh `a` và `b` là hard links.
+`Files.readString(a).equals(Files.readString(b))` only proves that **the read string contents are identical** at the times they were read. It does not prove `a` and `b` are hard links.
 
-`Files.isSameFile(a,b)` trả lời câu hỏi khác: hai Path hiện có **định vị cùng file** theo filesystem/provider. Một bản copy có thể bằng nội dung nhưng là đối tượng khác, nên isSameFile thường false. Ngược lại hard links cùng file có thể trỏ tới dữ liệu đang được thay đổi; hai lần đọc có thể khác do concurrency dù danh tính giống nhau.
+`Files.isSameFile(a,b)` answers a different question: whether two `Path`s currently **locate the same file** according to the filesystem/provider. A copy can have equal content yet be a different object, so `isSameFile` is typically `false`. Conversely, hard links to the same file can point to data being modified; two reads might differ due to concurrency even though their identity is the same.
 
-### 6.3. Liên kết cứng có phải backup?
+### 6.3. Is a Hard Link a Backup?
 
-Không. Nếu một ứng dụng ghi đè/làm hỏng bytes của file thông qua **bất kỳ hard-link name nào**, tất cả tên cùng tham chiếu tới nội dung bị tác động. Hard link không phải bản sao bảo vệ trước corruption hoặc cập nhật nhầm.
+No. If an application overwrites or corrupts a file's bytes through **any hard-link name**, all names referencing that content are affected. A hard link is not a copy that protects against corruption or accidental updates.
 
-Nếu muốn sao lưu độc lập, cần copy/snapshot/versioning với chính sách kiểm chứng nội dung, quyền và khôi phục rõ ràng. Bản sao cũng cần bảo vệ trước thay đổi đồng thời khi copy, nhưng có danh tính tách biệt.
+If you want an independent backup, you need copy/snapshot/versioning with explicit content verification, permissions, and recovery policies. A copy also needs protection against concurrent modifications during copying, but it has a separate identity.
 
-## 7. Một bất ngờ quan trọng: thay thế một tên có thể “tách” hard links
+## 7. An Important Surprise: Replacing a Name Can "Detach" Hard Links
 
-Bởi hard link là một **directory entry**, việc ghi nội dung qua tên đã có khác với việc **thay thế directory entry bằng một đối tượng file mới**.
+Because a hard link is a **directory entry**, writing content through an existing name is different from **replacing the directory entry with a new file object**.
 
-Giả sử có hai tên `current.txt` và `saved-hard.txt` cùng tham chiếu đối tượng OLD. Nếu ứng dụng tạo một file NEW khác rồi `Files.move(replacement, current, REPLACE_EXISTING)`, entry `current.txt` có thể được thay thế để trỏ sang file NEW; còn `saved-hard.txt` vẫn trỏ tới OLD.
+Suppose two names `current.txt` and `saved-hard.txt` both reference object OLD. If an application creates another file NEW and calls `Files.move(replacement, current, REPLACE_EXISTING)`, the `current.txt` entry may be replaced to point to file NEW; meanwhile `saved-hard.txt` still points to OLD.
 
-Đừng nghĩ hard links luôn vĩnh viễn có cùng nội dung sau **mọi** kiểu operation ở tên file.
+Do not assume hard links permanently share the same content after **every** kind of operation on a filename.
 
-### 7.1. Chương trình 3: hard link giữ đối tượng cũ sau khi replacement
+### 7.1. Program 3: Hard Link Keeps the Old Object After Replacement
 
-Lưu thành `HardLinkReplaceDemo.java`:
+Save as `HardLinkReplaceDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -374,7 +374,7 @@ javac -encoding UTF-8 --release 17 HardLinkReplaceDemo.java
 java HardLinkReplaceDemo
 ```
 
-Stdout đã xác minh trên file store của máy kiểm thử:
+Stdout verified on the test machine's file store:
 
 ```text
 beforeSameFile=true
@@ -383,22 +383,22 @@ current=NEW
 oldHard=OLD
 ```
 
-### 7.2. Phân tích kết quả
+### 7.2. Analyzing the Result
 
-**Trước move:** `current.txt` và `saved-hard.txt` cùng định vị một file; `Files.isSameFile` trả true.
+**Before move:** `current.txt` and `saved-hard.txt` locate the same file; `Files.isSameFile` returns `true`.
 
-**Sau move:** tên `current.txt` bị thay bằng entry của file từ `replacement.tmp`, trong khi `saved-hard.txt` vẫn là hard link đến file cũ. Vì vậy:
+**After move:** the name `current.txt` is replaced with the entry of the file from `replacement.tmp`, while `saved-hard.txt` remains a hard link to the old file. Therefore:
 - `current=NEW`;
 - `oldHard=OLD`;
 - `afterSameFile=false`.
 
-Điều này phân biệt **sửa nội dung** với **thay thế tên**. Nó cũng giải thích tại sao không nên xem hard link là một con trỏ mềm dẻo “luôn theo tên gốc sau này”.
+This distinguishes **modifying content** from **replacing a name**. It also explains why a hard link should not be viewed as a flexible pointer that "always follows the original name later."
 
-**Cảnh báo phạm vi:** thao tác move/replace có ràng buộc provider, quyền và trạng thái target. Chương trình được kiểm thử trên file store mặc định; không khẳng định mọi môi trường hỗ trợ cùng một hành vi replace trong mọi tình huống, đặc biệt với file đang mở hoặc provider đặc biệt. `REPLACE_EXISTING` cũng **không tự tạo bảo đảm atomicity**.
+**Scope warning:** move/replace operations have provider, permission, and target state constraints. The program was tested on the default file store; we do not claim every environment supports the exact same replace behavior in all scenarios, especially with open files or special providers. `REPLACE_EXISTING` also **does not automatically guarantee atomicity**.
 
-## 8. Symbolic link là một entry tham chiếu tới đường dẫn
+## 8. A Symbolic Link Is an Entry Referencing a Path
 
-API tạo:
+Creation API:
 
 ```java
 Path symbolicLink = Files.createSymbolicLink(
@@ -407,34 +407,34 @@ Path symbolicLink = Files.createSymbolicLink(
 );
 ```
 
-Đây là snippet. Với `link` ở `data/shortcut.txt` và `target` là `report.txt` tương đối, filesystem hiểu target theo **thư mục chứa symbolic link**, tức `data/report.txt` trong ví dụ. Không lấy working directory hiện tại làm gốc mặc định của link relative target sau khi đã tạo.
+This is a snippet. With `link` at `data/shortcut.txt` and relative `target` `report.txt`, the filesystem interprets `target` relative to **the directory containing the symbolic link**, i.e. `data/report.txt` in this example. It does not use the current working directory as the default base of the link's relative target after creation.
 
-### 8.1. Symlink có thể chỉ đến tệp hoặc thư mục
+### 8.1. A Symlink Can Point to a File or a Directory
 
-Tùy provider/OS/quyền, symbolic link có thể trỏ tới một **regular file** hoặc **directory**. Khi link trỏ đến directory và chương trình theo link, việc đi sâu vào đường dẫn có thể dẫn sang một cây khác.
+Depending on the provider/OS/permissions, a symbolic link can point to a **regular file** or a **directory**. When a link points to a directory and a program follows the link, descending into the path can lead into another tree.
 
-Đây là khác biệt lớn với hard link tới directory: **hard links cho directories thường bị hạn chế/cấm trên filesystem phổ biến** để tránh những cấu trúc khó quản lý. Java `Files.createLink` không hứa portable việc thêm hard link tới mọi directory.
+This is a major difference from hard links to directories: **hard links to directories are typically restricted/prohibited on common filesystems** to avoid hard-to-manage structures. Java `Files.createLink` does not promise portable hard link addition to every directory.
 
-### 8.2. Symlink có thể chứa target chưa tồn tại
+### 8.2. A Symlink Can Contain a Non-Existent Target
 
-`Files.createSymbolicLink(link, target)` không yêu cầu target hiện hữu tại thời điểm tạo. Bạn có thể tạo một link tới `future.txt` trước khi file `future.txt` xuất hiện; khi file xuất hiện đúng vị trí, link có thể bắt đầu phân giải thành công.
+`Files.createSymbolicLink(link, target)` does not require the target to exist at creation time. You can create a link to `future.txt` before `future.txt` appears; once the file appears at the right location, the link can begin resolving successfully.
 
-Ngược lại hard link phải thêm directory entry cho **một file đã tồn tại**. Đây là khác biệt cấu trúc, không đơn thuần do lựa chọn exception.
+Conversely, a hard link must add a directory entry for **an existing file**. This is a structural difference, not merely an exception choice.
 
-### 8.3. Symlink không tự tạo dữ liệu đích
+### 8.3. A Symlink Does Not Automatically Create Target Data
 
-Tạo một link tên `shortcut.txt` không có nghĩa tạo một bản sao bytes của `report.txt`. Khi `Files.readString(shortcut)` được gọi trong chế độ follow link và target tồn tại/hợp lệ, ứng dụng đọc file đích mà đường dẫn link dẫn tới.
+Creating a link named `shortcut.txt` does not mean creating a byte copy of `report.txt`. When `Files.readString(shortcut)` is called in follow-link mode and the target exists and is valid, the application reads the target file that the link path resolves to.
 
-Cần phân biệt:
-- **Path của link:** vị trí entry shortcut.
-- **Target path được lưu trong link:** được `readSymbolicLink` trả lại.
-- **Real path của object đã phân giải:** có thể lấy bằng `toRealPath()` khi file thật tồn tại và permission/provider cho phép.
+Distinguish:
+- **Path of the link:** the location of the shortcut entry.
+- **Target path stored in the link:** returned by `readSymbolicLink`.
+- **Real path of the resolved object:** can be obtained via `toRealPath()` when the real file exists and permissions/provider allow it.
 
-Không nhất thiết ba Path này có cùng nội dung chuỗi.
+These three `Path`s do not necessarily have the same string content.
 
-## 9. Chương trình 4: tạo, đọc và nhận diện symbolic link
+## 9. Program 4: Creating, Reading, and Identifying a Symbolic Link
 
-Lưu thành `SymbolicLinkBasicsDemo.java`:
+Save as `SymbolicLinkBasicsDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -486,7 +486,7 @@ javac -encoding UTF-8 --release 17 SymbolicLinkBasicsDemo.java
 java SymbolicLinkBasicsDemo
 ```
 
-**Nếu hệ thống hỗ trợ việc tạo symlink và cấp quyền**, dự kiến:
+**If the system supports creating symlinks and grants permissions**, expected output:
 
 ```text
 symbolicLink=CREATED
@@ -501,38 +501,38 @@ linkEntryExists=true
 linkStillSymbolic=true
 ```
 
-**Kết quả thực tế trên Windows kiểm thử không cho tạo symlink:**
+**Actual result on the Windows test machine where symlink creation was not permitted:**
 
 ```text
 symbolicLink=SKIPPED
 ```
 
-**Trung thực với kết quả test:** toàn bộ class đã biên dịch và chạy thành công, nhưng **nhánh tạo symlink không được kiểm thử bằng một link thật trên máy này**. Output ở nhánh supported là kết quả kỳ vọng theo API với file store hoạt động bình thường; cần chạy trên hệ thống có quyền/capability nếu muốn xác minh tích hợp.
+**Honesty about test results:** the entire class compiled and ran successfully, but **the symlink creation branch was not tested with a real link on this machine**. The output in the supported branch is the expected result according to the API on a normally functioning file store; it must be run on a system with the required permissions/capabilities if you want integration verification.
 
-### 9.1. Đọc output theo thứ tự
+### 9.1. Reading Output in Order
 
-- `Files.readSymbolicLink(link)` trả raw target path `data.txt`; nó **không mở file nội dung**.
-- `Files.isSymbolicLink(link)` xem bản thân directory entry, nên true khi link được tạo.
-- `Files.readAttributes(link, BasicFileAttributes.class)` mặc định theo symlink và thấy một regular file.
-- `readAttributes(..., NOFOLLOW_LINKS)` yêu cầu xem metadata của **entry symlink**.
-- `Files.isSameFile(link,target)` có thể true vì khi phân giải, hai Path cùng định vị file hiện hữu.
-- `Files.readString(link)` đọc dữ liệu thông qua link và trả `HELLO`.
+- `Files.readSymbolicLink(link)` returns the raw target path `data.txt`; it **does not open the content file**.
+- `Files.isSymbolicLink(link)` inspects the directory entry itself, so it is `true` when the link is created.
+- `Files.readAttributes(link, BasicFileAttributes.class)` follows the symlink by default and sees a regular file.
+- `readAttributes(..., NOFOLLOW_LINKS)` requests metadata of the **symlink entry**.
+- `Files.isSameFile(link,target)` can be `true` because upon resolution, both `Path`s locate the same existing file.
+- `Files.readString(link)` reads data through the link and returns `HELLO`.
 
-Khi xóa **file đích** bằng `Files.delete(target)`:
-- Mặc định `Files.exists(link)` có thể trả false vì quá trình theo link không đến được target.
-- `Files.exists(link, NOFOLLOW_LINKS)` xem **entry link** và thường true nếu link vẫn hiện hữu.
-- `Files.isSymbolicLink(link)` vẫn true.
-- `Files.readString(link)` nếu thử tiếp sẽ không còn đọc được `HELLO` qua một target hợp lệ.
+When deleting the **target file** with `Files.delete(target)`:
+- By default `Files.exists(link)` can return `false` because following the link cannot reach the target.
+- `Files.exists(link, NOFOLLOW_LINKS)` checks the **link entry** and is usually `true` if the link still exists.
+- `Files.isSymbolicLink(link)` remains `true`.
+- `Files.readString(link)`, if attempted next, can no longer read `HELLO` through a valid target.
 
-### 9.2. False khi kiểm tra tồn tại không phải luôn chứng minh “không có”
+### 9.2. `false` When Checking Existence Does Not Always Prove "Absent"
 
-Javadoc nêu `Files.exists` có thể trả false cả khi **không xác định được** trạng thái tồn tại (ví dụ do hạn chế quyền). Khi xử lý broken symlink, kết hợp kiểm tra follow/no-follow, xử lý IOException khi mở file thật và mô hình quyền; đừng thiết kế logic bảo mật dựa vào một boolean như một “bằng chứng tuyệt đối”.
+The Javadoc states that `Files.exists` can return `false` even when the existence status **cannot be determined** (for example, due to permission restrictions). When handling broken symlinks, combine follow/no-follow checks, `IOException` handling when opening the real file, and the permission model; do not design security logic relying on a single boolean as "absolute proof."
 
-## 10. Symbolic link tương đối: tính từ **thư mục chứa link**
+## 10. Relative Symbolic Links: Calculated from the **Directory Containing the Link**
 
-Đây là lỗi tạo link phổ biến: có thể chương trình tạo link ở một directory, rồi truyền một Path tương đối được tính **từ working directory**, dẫn đến link sai.
+This is a common link-creation bug: a program might create a link in one directory, then pass a relative `Path` calculated **from the working directory**, resulting in a wrong link.
 
-Giả sử cây:
+Suppose the tree is:
 
 ```text
 root/
@@ -542,9 +542,9 @@ root/
     latest.txt -> ../shared/report.txt
 ```
 
-Đích mong muốn của `views/latest.txt` là `shared/report.txt`. Raw target hợp lý là `../shared/report.txt`, vì **bắt đầu tại `views/`, không phải tại root/cwd**.
+The intended target of `views/latest.txt` is `shared/report.txt`. A sensible raw target is `../shared/report.txt`, because it **starts at `views/`, not at root/cwd**.
 
-### 10.1. Cách tính chính xác
+### 10.1. Correct Calculation
 
 ```java
 Path parent = link.getParent();
@@ -552,13 +552,13 @@ Path relativeTarget = parent.relativize(existingFile);
 Files.createSymbolicLink(link, relativeTarget);
 ```
 
-Đây là snippet với `link` và `existingFile` thuộc các Path tương thích. `relativize` tạo đường dẫn tương đối từ parent của link đến file hiện hữu. Nếu muốn ví dụ portable, dùng `Path` để tính thay vì nối chuỗi dấu `/` hoặc `\`.
+This is a snippet where `link` and `existingFile` are compatible `Path`s. `relativize` creates a relative path from the link's parent to the existing file. To keep examples portable, use `Path` to compute it instead of concatenating `/` or `\` strings.
 
-**Lưu ý:** `parent.relativize(existingFile)` đòi Path tương thích về absolute/relative và provider. Nếu có root/drive khác, việc tạo relative target có thể không hợp lệ; khi đó phải xem lại chính sách và khả năng sử dụng target absolute.
+**Note:** `parent.relativize(existingFile)` requires compatible `Path`s regarding absolute/relative form and provider. If they have different roots/drives, creating a relative target may be invalid; in that case, review your policy and consider using an absolute target.
 
-### 10.2. Chương trình 5: relative symlink đúng vị trí
+### 10.2. Program 5: Properly Positioned Relative Symlink
 
-Lưu thành `RelativeSymbolicLinkDemo.java`:
+Save as `RelativeSymbolicLinkDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -610,7 +610,7 @@ javac -encoding UTF-8 --release 17 RelativeSymbolicLinkDemo.java
 java RelativeSymbolicLinkDemo
 ```
 
-**Nhánh kỳ vọng trên filesystem có hỗ trợ symlink:**
+**Expected branch on a filesystem supporting symlinks:**
 
 ```text
 storedIsRelative=true
@@ -621,34 +621,34 @@ content=REPORT
 targetSurvives=true
 ```
 
-**Nhánh quan sát trên máy kiểm thử hiện tại:**
+**Observed branch on the current test machine:**
 
 ```text
 symbolicLink=SKIPPED
 ```
 
-### 10.3. Vì sao lại có `replace('\\','/')`?
+### 10.3. Why Is `replace('\\','/')` Used?
 
-Nó chỉ giúp **in** đường dẫn theo một dạng thống nhất khi thực hành trên Windows/Unix. Toàn bộ thao tác thực tế xây Path bằng `Path.of` và `resolve`, không biến dấu phân cách thành quy tắc cố định trong mã I/O.
+It only helps **print** paths in a consistent format when practicing on Windows/Unix. All actual operations construct `Path`s using `Path.of` and `resolve`, without hardcoding separator characters in I/O logic.
 
-**Không nên dùng chuỗi output sau replace như một cách chuyển đường dẫn native.** Với Windows, Unix, ZIP filesystem hoặc provider khác, parsing theo provider có thể khác nhau.
+**Do not use the string output after `replace` as a way to pass native paths.** On Windows, Unix, ZIP filesystems, or other providers, provider-specific parsing can differ.
 
-### 10.4. Đường dẫn tương đối có lợi gì?
+### 10.4. What Is the Advantage of Relative Paths?
 
-Nếu bạn **di chuyển cả cấu trúc thư mục theo cùng mối quan hệ tương đối** và không thay đổi khoảng cách giữa link và target, relative symbolic link có thể vẫn hoạt động. Nhưng nếu chỉ di chuyển **riêng link** hoặc **riêng target**, raw target có thể không còn đến đúng nơi.
+If you **move the entire directory structure preserving the same relative relationships** without changing the distance between the link and the target, a relative symbolic link can keep working. However, if you move **only the link** or **only the target**, the raw target may no longer lead to the right place.
 
-Symlink lưu **ý nghĩa của đường dẫn**; nó không có “liên hệ danh tính bất biến” giống hard link. Đó là lý do nhiều installer/package manager dùng symlinks để đặt tên “current/latest”, nhưng phải quản lý target/version và permissions cẩn thận.
+A symlink stores **the meaning of a path**; it does not have an "immutable identity bond" like a hard link. That is why many installers/package managers use symlinks to name "current/latest", yet must carefully manage targets/versions and permissions.
 
-## 11. Broken/dangling symlink: entry tồn tại nhưng không theo đến đích
+## 11. Broken/Dangling Symlink: The Entry Exists, but Does Not Follow to a Target
 
-Một symlink “dangling” là symlink có directory entry hiện hữu nhưng **đường dẫn đích không thể được phân giải thành một file hiện hữu** theo môi trường ở thời điểm kiểm tra. Có thể do:
-- Đích chưa từng được tạo.
-- Đích đã bị xóa.
-- Đích được rename/move sang vị trí khác.
-- Đường dẫn tương đối của link được tính sai.
-- Thiếu quyền truy cập một thành phần hoặc có sự cố filesystem.
+A "dangling" symlink is a symlink whose directory entry exists, but **its target path cannot be resolved to an existing file** in the environment at the time of inspection. This can happen because:
+- The target was never created.
+- The target was deleted.
+- The target was renamed/moved to another location.
+- The link's relative path was miscalculated.
+- Permission is missing on a component, or there is a filesystem issue.
 
-Cần phân biệt ba phép hỏi:
+Three queries must be distinguished:
 
 ```java
 boolean followsToSomething = Files.exists(link);
@@ -659,64 +659,64 @@ boolean entryItselfExists =
 boolean entryIsSymbolicLink = Files.isSymbolicLink(link);
 ```
 
-Đây là snippets. Khi link hợp lệ và trỏ đến file có thể truy cập, các giá trị thường đều true. Khi đích bị xóa nhưng link entry còn:
-- `Files.exists(link)` thường false vì mặc định theo link.
-- `Files.exists(link, NOFOLLOW_LINKS)` thường true.
-- `Files.isSymbolicLink(link)` thường true.
+These are snippets. When the link is valid and points to an accessible file, all values are typically `true`. When the target is deleted while the link entry remains:
+- `Files.exists(link)` is typically `false` because it follows the link by default.
+- `Files.exists(link, NOFOLLOW_LINKS)` is typically `true`.
+- `Files.isSymbolicLink(link)` is typically `true`.
 
-Đừng coi `Files.exists(link)==false` là đủ để bảo đảm **tên đường dẫn chưa có entry**. Một dangling link có thể đang chiếm tên đó; `Files.createFile(link)` hoặc tạo symlink mới cùng tên có thể thất bại với `FileAlreadyExistsException`.
+Do not treat `Files.exists(link)==false` as sufficient guarantee that **the pathname has no entry yet**. A dangling link may occupy that name; `Files.createFile(link)` or creating a new symlink with the same name may fail with `FileAlreadyExistsException`.
 
-### 11.1. `readSymbolicLink` không cần target tồn tại
+### 11.1. `readSymbolicLink` Does Not Need the Target to Exist
 
-`Files.readSymbolicLink(link)` đọc **target path lưu trong link**. Nếu target bị xóa, method vẫn có thể trả Path đó vì nó đọc metadata link, không cần mở file đích. Do đó đây là công cụ phù hợp để chẩn đoán “link đang trỏ đến đâu” kể cả khi link bị đứt.
+`Files.readSymbolicLink(link)` reads **the target path stored in the link**. If the target has been deleted, the method can still return that `Path` because it reads link metadata without needing to open the target file. Therefore, it is the right tool to diagnose "where the link points" even when the link is broken.
 
-Tuy nhiên, nếu **entry link** không tồn tại hoặc nó không thực sự là symlink, method có thể ném `IOException`/`NotLinkException` hoặc lỗi khác theo provider. `readSymbolicLink` là optional operation trong API.
+However, if the **link entry** does not exist or is not actually a symlink, the method may throw `IOException`/`NotLinkException` or another provider-dependent error. `readSymbolicLink` is an optional operation in the API.
 
-### 11.2. Không sửa broken link bằng cách xóa bừa
+### 11.2. Do Not Fix a Broken Link by Blindly Deleting It
 
-Một thao tác bảo trì có thể muốn thay dangling link bằng target mới. Trước khi `Files.delete(link)` hoặc replace:
-- Kiểm tra đúng vùng đường dẫn và quyền ownership của ứng dụng.
-- Xác định link có đang bị thay bởi một tác nhân khác không.
-- Biết policy xử lý race/overwrite.
-- Tránh tình huống bạn tưởng một tên là broken symlink nhưng nó đã trở thành file thật hoặc thuộc về người khác khi thực hiện thao tác xóa.
+A maintenance operation may want to replace a dangling link with a new target. Before calling `Files.delete(link)` or replacing it:
+- Verify the correct path scope and application ownership permissions.
+- Check whether the link is being modified by another actor.
+- Know the policy for handling races/overwrites.
+- Avoid the situation where you think a name is a broken symlink, but it has become a real file or belongs to someone else when the delete executes.
 
-API kiểm tra tồn tại không khóa directory entry. Với môi trường thù địch, cần thiết kế thao tác theo quyền và handle, không chỉ “check rồi delete”.
+Existence-check APIs do not lock directory entries. In hostile environments, design operations around permissions and handles, not just "check then delete."
 
-## 12. `Files.isSameFile`, `Path.equals` và so sánh nội dung là ba câu hỏi khác
+## 12. `Files.isSameFile`, `Path.equals`, and Content Comparison Are Three Different Questions
 
-| Phép so sánh | Câu hỏi | Ghi chú |
+| Comparison | Question | Notes |
 | --- | --- | --- |
-| `a.equals(b)` | Hai đối tượng Path có cùng biểu diễn Path theo provider không? | So sánh Path, không buộc mở file |
-| `Files.isSameFile(a,b)` | Hai Path có định vị **cùng file** không? | Có thể cần I/O, có IOException |
-| So sánh bytes/content | Nội dung hiện có bằng nhau không? | Không chứng minh file identity |
-| `Files.isSymbolicLink(path)` | Entry ở Path có là symlink không? | Không phát hiện hard link như một loại file riêng |
+| `a.equals(b)` | Do two `Path` objects have the same `Path` representation according to the provider? | Path comparison; does not require opening files |
+| `Files.isSameFile(a,b)` | Do two `Path`s locate the **same file**? | May require I/O; can throw `IOException` |
+| Comparing bytes/content | Are the current contents equal? | Does not prove file identity |
+| `Files.isSymbolicLink(path)` | Is the entry at `Path` a symlink? | Does not detect hard links as a separate file type |
 
-### 12.1. Vì sao `Path.equals` của hard links có thể false?
+### 12.1. Why Can `Path.equals` Be `false` for Hard Links?
 
-`original.txt` và `alias.txt` là **hai tên khác nhau**, nên hai `Path` có thể không equal theo cú pháp/path semantics. Nhưng `Files.isSameFile(original,alias)` có thể true vì chúng định vị cùng object.
+`original.txt` and `alias.txt` are **two different names**, so the two `Path`s may not be equal according to syntax/path semantics. Yet `Files.isSameFile(original,alias)` can be `true` because they locate the same object.
 
-Ngược lại, hai file độc lập có nội dung giống nhau vẫn có thể `isSameFile=false`.
+Conversely, two independent files with identical content can still yield `isSameFile=false`.
 
-### 12.2. Một góc cạnh của `Files.isSameFile`
+### 12.2. An Edge Case of `Files.isSameFile`
 
-Javadoc nói khi **hai Path objects bằng nhau**, method có thể trả true **mà không kiểm tra file có tồn tại**. Do đó đừng gọi `Files.isSameFile(path,path)` rồi coi đó là bằng chứng rằng file thật hiện hữu.
+The Javadoc states that when **two `Path` objects are equal**, the method may return `true` **without checking if the file exists**. Therefore, do not call `Files.isSameFile(path,path)` and treat it as proof that the real file exists.
 
-Với hai Path khác nhau, provider có thể cần I/O để xác minh danh tính; có thể ném IOException. Phương pháp này là phép thử file identity, **không phải lời hứa giữ file bất biến** sau thời điểm gọi.
+With two different `Path`s, the provider may need I/O to verify identity and can throw `IOException`. This method is a file identity test, **not a promise that the file remains immutable** after the call.
 
-### 12.3. Khi symlink trỏ đúng target
+### 12.3. When a Symlink Points to a Valid Target
 
-Khi link hoạt động bình thường, `Files.isSameFile(link, target)` thường true vì quá trình phân giải dẫn đến cùng file. Cần phân biệt:
-- **Link entry** là một đối tượng/entry riêng với raw target path.
-- Khi **đi theo link**, Path link định vị file target.
-- Metadata của bản thân link lấy bằng `NOFOLLOW_LINKS` khác với metadata của target.
+When a link works normally, `Files.isSameFile(link, target)` is usually `true` because resolution leads to the same file. Distinguish:
+- **The link entry** is a separate object/entry with a raw target path.
+- When **following the link**, the link `Path` locates the target file.
+- Metadata of the link itself retrieved with `NOFOLLOW_LINKS` differs from metadata of the target.
 
-Vì vậy `isSameFile(link,target)==true` không có nghĩa link là hard link. Dùng `isSymbolicLink` để xác định bản thân entry có phải symbolic link.
+Thus `isSameFile(link,target)==true` does not mean the link is a hard link. Use `isSymbolicLink` to determine whether the entry itself is a symbolic link.
 
-## 13. `BasicFileAttributes` và `NOFOLLOW_LINKS`
+## 13. `BasicFileAttributes` and `NOFOLLOW_LINKS`
 
-`Files.readAttributes(path, BasicFileAttributes.class)` mặc định **theo symbolic link** ở nơi API/provider hỗ trợ. Nếu muốn đọc attributes của **entry symlink**, truyền `LinkOption.NOFOLLOW_LINKS`.
+`Files.readAttributes(path, BasicFileAttributes.class)` **follows symbolic links** by default where the API/provider supports it. To read attributes of the **symlink entry**, pass `LinkOption.NOFOLLOW_LINKS`.
 
-Ví dụ:
+Example:
 
 ```java
 BasicFileAttributes followed =
@@ -730,39 +730,39 @@ BasicFileAttributes own =
         );
 ```
 
-Đây là snippet với `Path link` và method xử lý IOException.
+This is a snippet assuming `Path link` and `IOException` handling in the enclosing method.
 
-Nếu `link` trỏ tới một regular file:
-- `followed.isRegularFile()` thường true.
-- `own.isSymbolicLink()` thường true.
+If `link` points to a regular file:
+- `followed.isRegularFile()` is typically `true`.
+- `own.isSymbolicLink()` is typically `true`.
 
-Một **hard link tới regular file** lại không phải symbolic link: `Files.readAttributes(hard, BasicFileAttributes.class, NOFOLLOW_LINKS).isRegularFile()` thường true và `isSymbolicLink()` false.
+A **hard link to a regular file** is not a symbolic link: `Files.readAttributes(hard, BasicFileAttributes.class, NOFOLLOW_LINKS).isRegularFile()` is typically `true` and `isSymbolicLink()` is `false`.
 
-### 13.1. `fileKey()` có dùng để nhận diện hard links được không?
+### 13.1. Can `fileKey()` Be Used to Identify Hard Links?
 
-`BasicFileAttributes.fileKey()` trả một khóa nhận diện file **nếu provider hỗ trợ**, nhưng được phép trả `null`. Ngữ nghĩa của key phụ thuộc filesystem/provider và không phải ID nghiệp vụ portable.
+`BasicFileAttributes.fileKey()` returns a file-identifying key **if the provider supports it**, but is permitted to return `null`. Key semantics depend on the filesystem/provider and are not a portable business ID.
 
-Nếu hệ thống có fileKey đáng tin trong đúng ngữ cảnh, hard links tới cùng file có thể có key giống nhau; tuy nhiên đừng dùng fileKey như một bảo đảm xuyên filesystem, sau copy/backup, sau delete/recreate hoặc trên tất cả providers.
+If a system has a reliable `fileKey` in the right context, hard links to the same file can share the same key; however, do not rely on `fileKey` as a guarantee across filesystems, after copy/backup, after delete/recreate, or across all providers.
 
-Để hỏi hai đường dẫn hiện tại có định vị cùng file không, `Files.isSameFile` là API có chủ đích hơn, dù vẫn cần xử lý IOException/race.
+To ask whether two paths currently locate the same file, `Files.isSameFile` is the more purposeful API, though it still requires `IOException`/race handling.
 
-### 13.2. Có phương thức `Files.isHardLink` không?
+### 13.2. Is There a `Files.isHardLink` Method?
 
-Không có phương thức `Files.isHardLink(path)` trong NIO.2 chuẩn tương đương `Files.isSymbolicLink`.
+There is no standard `Files.isHardLink(path)` method in NIO.2 analogous to `Files.isSymbolicLink`.
 
-Một hard link là một **tên bình thường của file**, nên chỉ nhìn một Path đơn lẻ không nhất thiết biết có những tên khác cùng file hay không.
+A hard link is a **normal name for a file**, so looking at a single `Path` alone does not necessarily tell you whether other names exist for the same file.
 
-Trên một số filesystem kiểu Unix, metadata như `unix:nlink` có thể thể hiện số hard links:
+On some Unix-like filesystems, metadata such as `unix:nlink` can expose the hard link count:
 
 ```java
 Object linkCount = Files.getAttribute(path, "unix:nlink");
 ```
 
-Đây là snippet **không portable**; attribute view `unix` không được bảo đảm trên Windows hoặc provider khác. Không dùng nó làm phần bắt buộc của một thư viện Java đa nền tảng. Nếu không hỗ trợ, provider có thể báo `UnsupportedOperationException`/`IllegalArgumentException` hoặc IOException tùy API.
+This snippet is **not portable**; the `unix` attribute view is not guaranteed on Windows or other providers. Do not make it a mandatory part of a cross-platform Java library. If unsupported, the provider may throw `UnsupportedOperationException`/`IllegalArgumentException` or `IOException` depending on the API.
 
-## 14. Chương trình 6: nhận diện attributes của hard link và symlink
+## 14. Program 6: Inspecting Attributes of a Hard Link and a Symlink
 
-Lưu thành `LinkAttributesDemo.java`:
+Save as `LinkAttributesDemo.java`:
 
 ```java
 import java.io.IOException;
@@ -817,7 +817,7 @@ javac -encoding UTF-8 --release 17 LinkAttributesDemo.java
 java LinkAttributesDemo
 ```
 
-Stdout **đã kiểm chứng trên máy hỗ trợ hard links nhưng không cho tạo symbolic links**:
+Stdout **verified on a machine supporting hard links but disallowing symbolic link creation**:
 
 ```text
 hardIsRegular=true
@@ -826,141 +826,141 @@ hardSharesIdentity=true
 soft=SKIPPED
 ```
 
-Khi môi trường cho phép tạo symlink, sau ba dòng hard link có thể xuất hiện:
+When the environment permits creating symlinks, after the three hard link lines you can expect:
 
 ```text
 softIsSymbolic=true
 softSharesTargetIdentity=true
 ```
 
-Các dòng `soft...` là **kết quả kỳ vọng**, không phải output đã chạy trên máy hiện tại. Hãy kiểm thử trong CI có quyền tạo symbolic link nếu ứng dụng phụ thuộc vào link thật.
+The `soft...` lines are **expected results**, not output observed on the current machine. Test in a CI environment with symlink creation permissions if the application depends on real links.
 
-### 14.1. Vì sao hard link không bị nhận diện bởi `isSymbolicLink`?
+### 14.1. Why Is a Hard Link Not Detected by `isSymbolicLink`?
 
-Một hard-link name đại diện cùng file object, **không phải entry chứa target path cần được follow**. Vì thế với regular file, BasicFileAttributes đọc không follow vẫn có thể báo regular, còn `isSymbolicLink` false.
+A hard-link name represents the same file object, **not an entry holding a target path that must be followed**. Thus for a regular file, `BasicFileAttributes` read without following still reports regular, while `isSymbolicLink` is `false`.
 
-### 14.2. Metadata có thể trùng nhưng không phải quy tắc tuyệt đối
+### 14.2. Metadata May Match, but It Is Not an Absolute Rule
 
-Javadoc `Files.createLink` lưu ý việc attributes được duy trì **theo file** hay **theo từng directory entry** là chi tiết của filesystem. Không khẳng định tất cả timestamp/ACL của hai hard-link names luôn có cách lưu/hiển thị giống hệt trên mọi provider, kể cả khi chúng định vị cùng nội dung.
+The `Files.createLink` Javadoc notes that whether attributes are maintained **per file** or **per directory entry** is a filesystem detail. Do not claim that all timestamps/ACLs of two hard-link names are always stored/displayed identically on every provider, even when they locate the same content.
 
-Trong ứng dụng cần bảo mật hoặc metadata, kiểm tra cụ thể trên file store đang sử dụng và đừng dùng một timestamp như ID của đối tượng.
+In applications requiring security or metadata accuracy, verify behavior on the specific file store in use and never use a timestamp as an object ID.
 
-## 15. Hành vi xóa: xóa một tên khác với xóa file đích
+## 15. Deletion Behavior: Deleting a Name vs Deleting the Target File
 
-### 15.1. Xóa hard-link name
+### 15.1. Deleting a Hard-Link Name
 
-Giả sử `original` và `hard` là hard links tới cùng một file; gọi:
+Suppose `original` and `hard` are hard links to the same file; calling:
 
 ```java
 Files.delete(original);
 ```
 
-làm mất **directory entry `original`**. File vẫn truy cập được qua `hard` nếu hard link còn và quyền truy cập cho phép.
+removes the **directory entry `original`**. The file remains accessible through `hard` if the hard link remains and access permissions allow it.
 
-Không có nguyên tắc “xóa file gốc thì hard link cũng mất”. Khái niệm “tên gốc” thường chỉ là cách con người gọi tên được tạo trước.
+There is no rule saying "deleting the original file causes hard links to disappear too." The term "original name" is usually just how humans refer to the name created first.
 
-Khi tên cuối cùng bị xóa, filesystem có thể thu hồi dữ liệu sau khi không còn tham chiếu/file handle sử dụng; thời điểm giải phóng storage cụ thể phụ thuộc OS/filesystem.
+When the last name is deleted, the filesystem may reclaim the data once no references or open file handles remain; exact storage release timing depends on the OS/filesystem.
 
-### 15.2. Xóa symbolic-link name
+### 15.2. Deleting a Symbolic-Link Name
 
-Giả sử `shortcut` là symlink tới `report`:
+Suppose `shortcut` is a symlink to `report`:
 
 ```java
 Files.delete(shortcut);
 ```
 
-Theo hợp đồng `Files.delete`, nếu path là symbolic link thì xóa **chính symbolic link**, **không xóa final target** mà link dẫn đến.
+By the `Files.delete` contract, if the path is a symbolic link, it deletes **the symbolic link itself**, **not the final target** the link leads to.
 
-Do đó sau khi xóa shortcut, `report` vẫn có thể tồn tại. Đây là hành vi cần nhớ khi dọn các link phiên bản “latest/current”.
+Therefore after deleting `shortcut`, `report` can still exist. Remember this behavior when cleaning up "latest/current" version links.
 
-### 15.3. Xóa target của symbolic link
+### 15.3. Deleting a Symbolic Link's Target
 
-Nếu gọi `Files.delete(report)`, file đích biến mất. Link `shortcut` vẫn là một directory entry có thể tồn tại nhưng trở thành dangling, và `Files.exists(shortcut, NOFOLLOW_LINKS)` có thể vẫn true.
+If `Files.delete(report)` is called, the target file disappears. The `shortcut` link remains a directory entry that can still exist, becoming dangling, and `Files.exists(shortcut, NOFOLLOW_LINKS)` may still be `true`.
 
-### 15.4. Không dùng `Files.deleteIfExists` trên đường dẫn chưa xác minh
+### 15.4. Do Not Use `Files.deleteIfExists` on Unverified Paths
 
-Mặc dù `deleteIfExists` có vẻ an toàn vì không báo lỗi khi không có entry, nó **vẫn là thao tác xóa dữ liệu**. Nếu người dùng có thể kiểm soát một phần đường dẫn, cần kiểm tra scope/authorization và race/permissions. Không sử dụng `exists` theo link rồi suy ra đúng đối tượng sẽ bị xóa khi thực hiện operation sau đó.
+Even though `deleteIfExists` looks safe because it does not error when no entry exists, it **is still a data-deletion operation**. If a user can control part of the path, verify scope/authorization and races/permissions. Do not use link-following `exists` and assume the intended object will be what gets deleted in a subsequent operation.
 
-## 16. Đổi tên và di chuyển link
+## 16. Renaming and Moving Links
 
-`Files.move(source, target, options...)` di chuyển/đổi tên một entry.
+`Files.move(source, target, options...)` moves/renames an entry.
 
-Với **symbolic link**, Javadoc quy định nếu source là symlink, thao tác move di chuyển **chính link**, không di chuyển file đích mà link trỏ tới.
+For a **symbolic link**, the Javadoc specifies that if `source` is a symlink, the move operation moves **the link itself**, not the target file it points to.
 
-Điều này gây một tình huống thú vị:
+This creates an interesting situation:
 
-- Symlink có target **tương đối**, chẳng hạn `../data/file.txt`.
-- Nếu move **riêng symlink** từ thư mục A sang thư mục B, cùng chuỗi target tương đối giờ được hiểu từ **B**.
-- Nếu B có cấu trúc khác, symlink có thể không còn trỏ đúng file.
-- Cần tính lại relative target hoặc dùng một chiến lược định vị tương thích với thao tác move.
+- A symlink has a **relative** target, such as `../data/file.txt`.
+- If you move **only the symlink** from directory A to directory B, the same relative target string is now interpreted from **B**.
+- If B has a different layout, the symlink may no longer point to the right file.
+- You must recompute the relative target or use a locating strategy compatible with the move operation.
 
-Với hard link, đổi tên một trong các directory entries thông thường không làm các hard links khác ngừng tham chiếu file hiện hữu. Nhưng nếu một entry bị thay thế **bằng file object khác**, quan hệ identity có thể thay đổi như `HardLinkReplaceDemo`.
+For hard links, renaming one of the directory entries normally does not cause the other hard links to stop referencing the existing file. However, if an entry is replaced **by another file object**, the identity relationship can change as shown in `HardLinkReplaceDemo`.
 
-### 16.1. Phải tách `move` với `copy`
+### 16.1. Separate `move` from `copy`
 
-`Files.copy` có semantics riêng khi source là symlink:
-- Mặc định, nếu source là symbolic link và provider hỗ trợ, việc copy thường copy **file đích cuối** chứ không nhất thiết tạo một symlink mới.
-- Với `LinkOption.NOFOLLOW_LINKS` trong copy options, API yêu cầu **không theo symlink**, có thể sao chép **chính link** nếu provider hỗ trợ; thuộc tính link khi copy phụ thuộc implementation.
-- `Files.move` với source symlink thì di chuyển link entry, không di chuyển target.
+`Files.copy` has its own semantics when `source` is a symlink:
+- By default, if `source` is a symbolic link and the provider supports it, copying usually copies the **final target file** rather than creating a new symlink.
+- With `LinkOption.NOFOLLOW_LINKS` in copy options, the API requests **not following the symlink**, potentially copying **the link itself** if the provider supports it; copying link attributes depends on the implementation.
+- `Files.move` with a symlink source moves the link entry, not the target.
 
-Đừng đoán cả copy và move đều có cùng quy tắc chỉ vì đều nhận `Path`.
+Do not assume `copy` and `move` share the same rules just because both take `Path`.
 
-### 16.2. Thêm `REPLACE_EXISTING` không loại bỏ nhu cầu kiểm tra quyền
+### 16.2. Adding `REPLACE_EXISTING` Does Not Remove the Need for Permission Checks
 
-Nếu target của move/copy đã tồn tại, `REPLACE_EXISTING` có thể thay entry target theo hợp đồng. Đây là thao tác có thể phá dữ liệu hoặc chuyển tên công khai sang đối tượng khác. Nó không tự cấp quyền overwrite cho caller và không tự tạo tính nguyên tử. Với thao tác sensitive, phải có chính sách ownership/authorization và xử lý lỗi phù hợp.
+If the move/copy target already exists, `REPLACE_EXISTING` may replace the target entry per contract. This operation can destroy data or switch a public name to another object. It does not grant overwrite permission to the caller and does not provide atomicity by itself. For sensitive operations, enforce ownership/authorization policies and handle errors appropriately.
 
-## 17. Giới hạn filesystem: hard link thường cần cùng file store
+## 17. Filesystem Limits: Hard Links Normally Require the Same File Store
 
-Hard link trên filesystem phổ biến thường cần **mọi directory entry tới một file nằm trong cùng filesystem**. Bạn thường không thể tạo hard link từ volume A tới file trên volume B, dù có thể nhìn thấy chúng dưới một cây đường dẫn.
+Hard links on common filesystems usually require **every directory entry for a file to reside on the same filesystem**. You typically cannot create a hard link from volume A to a file on volume B, even if both are visible under one path tree.
 
-Symlink có thể chứa một Path tuyệt đối đến một vị trí khác, ví dụ volume/mount khác, **nếu OS/provider và quyền cho phép**. Nhưng việc target có được giải quyết thành công ở runtime hay không vẫn phụ thuộc môi trường.
+A symlink can hold an absolute `Path` to another location, such as another volume/mount, **if the OS/provider and permissions allow it**. However, whether the target resolves successfully at runtime still depends on the environment.
 
-### 17.1. Kiểm tra FileStore có bảo đảm hard link thành công không?
+### 17.1. Does Checking `FileStore` Guarantee Hard Link Creation Succeeds?
 
-Không. `Files.getFileStore(path)` có thể giúp xác định nơi lưu trữ của một path hiện hữu hoặc thư mục cha, nhưng **cùng FileStore không đủ** để bảo đảm:
-- provider hỗ trợ tạo hard link;
-- caller có đủ quyền;
-- target là loại file cho phép;
-- tên link chưa bị chiếm;
-- filesystem không có ràng buộc đặc biệt.
+No. `Files.getFileStore(path)` helps identify the storage of an existing path or parent directory, but **being on the same `FileStore` is not enough** to guarantee:
+- the provider supports hard link creation;
+- the caller has sufficient permissions;
+- the target is an allowed file type;
+- the link name is not already occupied;
+- the filesystem has no special constraints.
 
-Dùng `Files.createLink` và xử lý lỗi thực tế. Tránh tự khẳng định một capability chỉ từ `System.getProperty("os.name")`.
+Call `Files.createLink` and handle actual errors. Avoid asserting a capability solely from `System.getProperty("os.name")`.
 
-### 17.2. Directory hard links
+### 17.2. Directory Hard Links
 
-Không tạo hard link tới directory như một bước portable trong bài. Phần lớn filesystem thông dụng hạn chế hard links tới thư mục để bảo vệ cấu trúc cây; một số providers hoặc môi trường đặc thù có quy tắc khác. Nếu ứng dụng chỉ cần alias đến directory, symbolic link có thể là lựa chọn phù hợp **khi môi trường hỗ trợ và chính sách bảo mật cho phép**.
+Do not create hard links to directories as a portable step in this lesson. Most common filesystems restrict hard links to directories to protect tree structure; some specialized providers or environments have different rules. If an application just needs an alias to a directory, a symbolic link may be suitable **when the environment supports it and security policy permits it**.
 
-### 17.3. Windows và quyền tạo symbolic link
+### 17.3. Windows and Symbolic Link Creation Permissions
 
-Khả năng tạo symbolic link ở Windows có thể phụ thuộc quyền đặc biệt, chính sách hệ thống và cấu hình môi trường. Vì thế một ứng dụng Java có thể biên dịch hoàn toàn đúng nhưng `Files.createSymbolicLink` vẫn ném IOException trên một máy cụ thể.
+The ability to create symbolic links on Windows can depend on special privileges, system policies, and environment configuration. Thus a Java application can compile cleanly yet `Files.createSymbolicLink` still throws `IOException` on a specific machine.
 
-Đây không phải lý do để hướng người học tắt các biện pháp bảo vệ máy hoặc thay đổi chính sách hệ thống không cần thiết. Kiểm thử trong môi trường có quyền phù hợp, hoặc xử lý `UNSUPPORTED/SKIPPED` rõ ràng.
+This is not a reason to instruct learners to disable machine protections or needlessly alter system policies. Test in an environment with appropriate permissions, or handle `UNSUPPORTED/SKIPPED` explicitly.
 
-### 17.4. Network filesystem, ZIP và provider khác
+### 17.4. Network Filesystems, ZIP, and Other Providers
 
-`Path` không phải luôn đến từ local OS filesystem. Một số provider biểu diễn ZIP archives hoặc hệ thống ảo; không phải tất cả hỗ trợ symlink/hard link. Một đường dẫn có hình thức tương tự không chứng minh provider hỗ trợ link.
+A `Path` does not always come from the local OS filesystem. Some providers represent ZIP archives or virtual systems; not all support symlinks/hard links. A similar-looking path does not prove the provider supports links.
 
-Nếu cần tính portable cho một thư viện, hãy:
-- xác định file-system provider mà Path thuộc về;
-- xử lý UnsupportedOperationException/IOException có phân loại;
-- có feature detection thông qua một phép thử an toàn trong thư mục tạm do ứng dụng sở hữu, nếu cần;
-- không giả định quyền/semantics hệ thống ngoài vùng ứng dụng kiểm soát.
+If a library needs portability:
+- identify the file-system provider that the `Path` belongs to;
+- handle `UnsupportedOperationException`/`IOException` with proper classification;
+- perform feature detection via a safe probe in an application-owned temporary directory if needed;
+- do not assume system permissions/semantics outside the application's control.
 
-## 18. Symlink tới directory và vòng lặp khi duyệt cây
+## 18. Symlinks to Directories and Loops During Tree Traversal
 
-Một symbolic link có thể trỏ về một **ancestor** hoặc dẫn tới nơi có đường dẫn quay lại nó, tạo ra vòng lặp:
+A symbolic link can point back to an **ancestor** or lead somewhere that loops back to it, creating a cycle:
 
 ```text
 project/
   src/
-    back -> ../          (link trỏ lại project/)
+    back -> ../          (link pointing back to project/)
 ```
 
-Nếu một công cụ duyệt cây **theo symlink** mà không kiểm soát vòng lặp, việc truy cập có thể lặp/đi ngoài phạm vi.
+If a tree-traversal tool **follows symlinks** without cycle control, traversal can loop or escape scope.
 
-Java `Files.walkFileTree` có chế độ mặc định **không theo symbolic links**. Khi chọn `FileVisitOption.FOLLOW_LINKS`, walker có cơ chế phát hiện loop; `visitFileFailed` có thể nhận `FileSystemLoopException`.
+Java `Files.walkFileTree` defaults to **not following symbolic links**. When `FileVisitOption.FOLLOW_LINKS` is selected, the walker has loop detection; `visitFileFailed` can receive `FileSystemLoopException`.
 
-Mẫu minh họa:
+Example snippet:
 
 ```java
 Files.walkFileTree(
@@ -971,37 +971,37 @@ Files.walkFileTree(
 );
 ```
 
-Đây là snippet với `Path root` và visitor đã khai báo. Không dùng chế độ này cho dữ liệu không tin cậy khi chưa có policy symlink/containment và xử lý lỗi phù hợp.
+This is a snippet with `Path root` and `visitor` already declared. Do not use this mode on untrusted data without a symlink/containment policy and proper error handling.
 
-**Phân biệt với hard link:** hard link tới regular file không khiến một lần directory tree traversal đột nhiên có một cây thư mục mới cần đi vào. Nhưng các công cụ thống kê có thể **đếm trùng dữ liệu** khi hai hard-link names được liệt kê riêng. Nếu muốn tính dung lượng *unique file objects*, cần chiến lược nhận dạng file phù hợp thay vì cộng size của tất cả Path.
+**Distinction from hard links:** a hard link to a regular file does not cause a directory tree traversal to suddenly encounter a new directory subtree to descend into. However, disk-usage tools can **double-count data** when two hard-link names are listed separately. If you want to compute the size of *unique file objects*, use an appropriate file-identity strategy rather than summing the size of every `Path`.
 
-## 19. Hard link count và dung lượng lưu trữ
+## 19. Hard Link Count and Storage Usage
 
-Trên một số filesystem, một file object có **link count** mô tả số directory entries tham chiếu tới nó. Tạo hard link thường tăng count; xóa một tên thường giảm count.
+On some filesystems, a file object has a **link count** describing how many directory entries reference it. Creating a hard link usually increments the count; deleting a name usually decrements it.
 
-Trong Java chuẩn **không có** một method `Files.getHardLinkCount(path)` portable. Một số Unix providers hỗ trợ dynamic attribute `unix:nlink`; hãy xem đó là dữ liệu **provider-specific**.
+Standard Java has **no** portable `Files.getHardLinkCount(path)` method. Some Unix providers support the dynamic attribute `unix:nlink`; treat that as **provider-specific** data.
 
-### 19.1. Hard link có nhân đôi dung lượng không?
+### 19.1. Do Hard Links Double Storage Usage?
 
-Tạo thêm hard-link name **không thông thường sao chép toàn bộ bytes của file**. Nó thêm entry tham chiếu tới dữ liệu hiện hữu. Tuy nhiên, dung lượng metadata và chính sách phân bổ storage phụ thuộc filesystem; không nên tuyên bố thêm hard link tốn **đúng 0 byte** theo mọi cách đo dung lượng.
+Adding a hard-link name **normally does not copy all the bytes of the file**. It adds an entry referencing existing data. However, metadata space and storage allocation policies depend on the filesystem; do not claim that adding a hard link costs **exactly 0 bytes** under every measurement method.
 
-Ngược lại, tạo một bản copy độc lập thường cần một đối tượng file riêng, nhưng những filesystem hỗ trợ copy-on-write/reflink/deduplication có thể tối ưu việc lưu trữ vật lý. Vì vậy đừng nhận dạng hard link chỉ dựa vào số byte storage tăng/giảm.
+Conversely, creating an independent copy normally requires a separate file object, though filesystems supporting copy-on-write/reflink/deduplication may optimize physical storage. Therefore, do not identify hard links solely by bytes of storage increasing or decreasing.
 
-### 19.2. Vì sao tool thống kê dung lượng cần quan tâm?
+### 19.2. Why Should Storage-Reporting Tools Care?
 
-Nếu thư mục chứa `original.txt` và `hard.txt` cùng trỏ tới một file 1 GiB, cộng `Files.size` cho từng Path sẽ ra **2 GiB logical sizes cộng dồn**, dù cả hai tên có thể cùng một dữ liệu trên đĩa.
+If a directory contains `original.txt` and `hard.txt` pointing to the same 1 GiB file, summing `Files.size` for each `Path` yields **2 GiB of cumulative logical sizes**, even though both names may share the same on-disk data.
 
-Nếu mục tiêu là thống kê file entries, cách cộng này có thể đúng theo định nghĩa. Nếu mục tiêu là dung lượng unique objects, phải tránh đếm trùng bằng identity/fileKey theo provider hoặc cơ chế khác. Cần nêu rõ định nghĩa số liệu và xử lý hard links đúng phạm vi.
+If the goal is to count file entries, that sum may match the definition. If the goal is unique-object storage, double counting must be avoided via provider `fileKey`/identity or another mechanism. Clearly state the metric definition and handle hard links within scope.
 
-## 20. Bảo mật: symbolic link có thể đưa đường dẫn ra ngoài thư mục được phép
+## 20. Security: Symbolic Links Can Lead Paths Outside Allowed Directories
 
-Giả sử ứng dụng chỉ được đọc trong `/srv/app/uploads`. Người dùng có quyền tạo một symlink:
+Suppose an application is only allowed to read inside `/srv/app/uploads`. A user with creation permissions creates a symlink:
 
 ```text
 /srv/app/uploads/public.txt -> /srv/app/private/secret.txt
 ```
 
-Một phép kiểm tra **lexical**:
+A **lexical** check:
 
 ```java
 Path base = allowedRoot.toAbsolutePath().normalize();
@@ -1009,9 +1009,9 @@ Path candidate = base.resolve(relativeUserPath).normalize();
 boolean lexicalInside = candidate.startsWith(base);
 ```
 
-Đây là snippet. Nó có thể trả true vì tên `public.txt` nằm dưới base, **dù target của symlink nằm ngoài base**. `normalize()` chỉ xử lý cấu trúc `.`/`..`, không giải toàn bộ symlink.
+This is a snippet. It can return `true` because the name `public.txt` is under `base`, **even though the symlink target lies outside `base`**. `normalize()` only processes `.`/`..` structure; it does not resolve symlinks.
 
-Khi cần đánh giá **một đối tượng có thật** và policy cho phép đi theo link, có thể dùng:
+When evaluating **an existing object** and policy allows following links, you can use:
 
 ```java
 Path realBase = allowedRoot.toRealPath();
@@ -1022,245 +1022,245 @@ if (!realTarget.startsWith(realBase)) {
 }
 ```
 
-Đây là snippet trong method xử lý `IOException`. Nó kiểm tra **real path tại thời điểm gọi**, không phải một cơ chế sandbox tuyệt đối.
+This is a snippet inside a method handling `IOException`. It checks the **real path at call time**, not an absolute sandbox mechanism.
 
-### 20.1. Giới hạn TOCTOU
+### 20.1. TOCTOU Limitations
 
-Sau khi kiểm tra `realTarget.startsWith(realBase)`, một tác nhân có quyền sửa directory entries có thể thay link hoặc ancestor trước khi chương trình mở file. Đây là rủi ro **time-of-check to time-of-use**. Do đó:
-- Kiểm soát quyền tạo/đổi symlink trong root và parent directories.
-- Khi cần bảo đảm cao, cân nhắc các thao tác dựa trên directory handles, như `SecureDirectoryStream` nếu provider hỗ trợ.
-- Không cho process có quyền cao tùy ý follow user-controlled links ra ngoài vùng của nghiệp vụ.
-- Phân biệt authorization theo user/document với containment theo vị trí path.
+After checking `realTarget.startsWith(realBase)`, an actor with permission to modify directory entries can swap the link or an ancestor before the program opens the file. This is a **time-of-check to time-of-use** risk. Therefore:
+- Control permissions to create/modify symlinks in the root and parent directories.
+- When strong guarantees are required, consider operations based on directory handles, such as `SecureDirectoryStream` if the provider supports it.
+- Do not let a high-privilege process arbitrarily follow user-controlled links outside its intended scope.
+- Distinguish user/document authorization from path-location containment.
 
-### 20.2. `NOFOLLOW_LINKS` không phải một phép bảo vệ thần kỳ
+### 20.2. `NOFOLLOW_LINKS` Is Not a Magic Shield
 
-`LinkOption.NOFOLLOW_LINKS` hướng dẫn các API được hỗ trợ **không theo symbolic link** tại ngữ cảnh tương ứng. Nhưng thêm một option ở một lời gọi không tự bảo đảm toàn bộ **các thành phần cha** của path không có symlink. Chi tiết từng API và provider có ý nghĩa.
+`LinkOption.NOFOLLOW_LINKS` instructs supported APIs **not to follow symbolic links** in the relevant context. However, adding one option to a single call does not guarantee that all **parent components** of the path lack symlinks. API and provider details matter.
 
-Nếu cần cấm symlink, thiết kế quy trình duyệt/validate từng thành phần và quyền filesystem phù hợp, thay vì kiểm tra `Files.isSymbolicLink(candidate)` một lần rồi tin rằng mọi ancestor đều an toàn.
+If symlinks must be forbidden, design per-component traversal/validation and appropriate filesystem permissions instead of calling `Files.isSymbolicLink(candidate)` once and trusting all ancestors.
 
-### 20.3. Bảo mật hard link cũng không tự động
+### 20.3. Hard Link Security Is Not Automatic Either
 
-Hard links có thể tạo **thêm đường dẫn truy cập cùng một dữ liệu**, nên chính sách quyền cần tính đến việc dữ liệu có nhiều tên. Trên nhiều hệ thống, quyền hard link bị hạn chế nhằm tránh một số hành vi khai thác quyền sở hữu.
+Hard links can create **additional paths accessing the same data**, so permission policies must account for data having multiple names. On many systems, hard link permissions are restricted to prevent certain ownership-exploitation behaviors.
 
-Không dùng hard link để “vượt qua” filesystem permissions và không cho rằng một tên dưới thư mục tin cậy có nghĩa data ownership hoàn toàn thuộc về thư mục đó. Mọi thao tác đọc/ghi/xóa phải gắn với quyền và mục tiêu ứng dụng.
+Do not use hard links to "bypass" filesystem permissions, and do not assume a name under a trusted directory implies data ownership belongs exclusively to that directory. All read/write/delete operations must align with permissions and application goals.
 
-## 21. Lỗi cần dự liệu khi tạo liên kết
+## 21. Errors to Anticipate When Creating Links
 
-| Tình huống | API liên quan | Loại lỗi hoặc kết quả cần xử lý |
+| Situation | Relevant API | Error type or result to handle |
 | --- | --- | --- |
-| Tên link mới đã có | `createLink`, `createSymbolicLink` | Thường `FileAlreadyExistsException`, hoặc IOException theo provider |
-| Hard link tới file chưa tồn tại | `createLink` | `NoSuchFileException`/IOException tùy provider |
-| Hard link qua file stores | `createLink` | Thường IOException do filesystem không thể tạo hard link |
-| Provider không hỗ trợ hard link | `createLink` | `UnsupportedOperationException` hoặc I/O errors theo hợp đồng/môi trường |
-| Provider không hỗ trợ symbolic link | `createSymbolicLink` | `UnsupportedOperationException` hoặc lỗi I/O/quyền |
-| Không đủ quyền tạo link | Các API tạo | IOException, AccessDeniedException hoặc lỗi security tương ứng |
-| Đọc raw target của entry không phải symlink | `readSymbolicLink` | `NotLinkException` nếu provider dùng, hoặc IOException |
-| Symlink target bị xóa | `exists(link)`, `readString(link)` | Exists theo link có thể false; read nội dung có thể thất bại |
-| Link trỏ vòng lặp | Các thao tác follow | Có thể có FileSystemLoopException/IOException theo API |
-| Path source/target ở provider không tương thích | Các API phối hợp Path | UnsupportedOperationException/ProviderMismatchException/IOException tùy method |
-| Dữ liệu bị thay đổi đồng thời | Các thao tác liên tiếp | TOCTOU, trạng thái có thể khác qua các lần kiểm tra |
+| New link name already exists | `createLink`, `createSymbolicLink` | Typically `FileAlreadyExistsException`, or provider-specific `IOException` |
+| Hard link to non-existent file | `createLink` | `NoSuchFileException`/`IOException` depending on provider |
+| Hard link across file stores | `createLink` | Typically `IOException` because the filesystem cannot create cross-store hard links |
+| Provider does not support hard links | `createLink` | `UnsupportedOperationException` or I/O errors per contract/environment |
+| Provider does not support symbolic links | `createSymbolicLink` | `UnsupportedOperationException` or I/O/permission errors |
+| Insufficient permission to create link | Creation APIs | `IOException`, `AccessDeniedException`, or corresponding security error |
+| Reading raw target of non-symlink entry | `readSymbolicLink` | `NotLinkException` if used by provider, or `IOException` |
+| Symlink target deleted | `exists(link)`, `readString(link)` | Following `exists` may return `false`; reading content may fail |
+| Link forms a cycle | Follow operations | Possible `FileSystemLoopException`/`IOException` depending on API |
+| Source/target paths on incompatible providers | Multi-`Path` APIs | `UnsupportedOperationException`/`ProviderMismatchException`/`IOException` depending on method |
+| Data modified concurrently | Sequential operations | TOCTOU; state may differ between checks |
 
-### 21.1. Tại sao không bắt mọi IOException rồi bỏ qua?
+### 21.1. Why Not Catch Every `IOException` and Ignore It?
 
-Trong chương trình **học** tạo link, nhánh `SKIPPED` giúp người học vẫn chạy phần kiểm thử khác trên máy không hỗ trợ/không có quyền. Nhưng trong một ứng dụng thực:
-- Nếu hard link là điều kiện bắt buộc, **không được silently fallback** sang copy vì semantics khác.
-- Nếu symlink là optional, cần báo fallback mode khác biệt cho caller.
-- Không coi `FileAlreadyExistsException` là unsupported: có thể tên thuộc dữ liệu người khác và không được ghi đè.
-- Nếu cần retry, phải xem trạng thái target/link đã có hay bị đổi từ lần trước.
-- Không tự xóa đích cũ khi lỗi tạo link.
+In **educational** link-creation programs, the `SKIPPED` branch lets learners run the rest of the checks on unsupported or restricted machines. In a real application, however:
+- If a hard link is a mandatory requirement, **never silently fall back** to copying because the semantics differ.
+- If a symlink is optional, report the distinct fallback mode to the caller.
+- Do not treat `FileAlreadyExistsException` as unsupported: the name may belong to someone else's data and must not be overwritten.
+- If retrying is needed, inspect whether the target/link already exists or changed since the previous attempt.
+- Do not automatically delete an existing destination on link creation failure.
 
-Một lỗi mạng/permission không thể được hiểu tự động là “provider không hỗ trợ”. Thông báo lỗi cần rõ nhưng không nên tiết lộ raw full path nội bộ cho client không đáng tin.
+A network/permission error must not automatically be interpreted as "provider unsupported." Error messages should be clear without exposing internal raw full paths to untrusted clients.
 
-## 22. Khi nào nên chọn hard link, symlink hay copy?
+## 22. When to Choose Hard Link, Symlink, or Copy?
 
-| Nhu cầu | Phương án thường cân nhắc | Lý do |
+| Need | Option typically considered | Reason |
 | --- | --- | --- |
-| Muốn hai tên cùng định vị một regular file | **Hard link** nếu same filesystem và provider hỗ trợ | Thêm directory entry cho cùng file, không nhân đôi nội dung thông thường |
-| Muốn alias “latest/current” theo đường dẫn có thể thay đổi | **Symlink** nếu OS/provider/quyền cho phép | Link mang tham chiếu path; có thể quản lý đường dẫn đích |
-| Muốn link đến directory | **Symlink** thường phù hợp hơn | Directory hard link không portable |
-| Cần đường dẫn đích có thể chưa tồn tại | **Symlink** | Target có thể tạo sau |
-| Cần liên kết giữa các volumes/file stores | **Symlink** nếu được hỗ trợ và target có thể phân giải | Hard link thường cần cùng filesystem |
-| Cần bản sao dữ liệu độc lập | **Copy/backup** | Hard/symlink không thay việc có bản nội dung riêng |
-| Muốn thay thế một tên file công khai bằng phiên bản mới | File mới + move/rename theo policy | Hard link cũ có thể giữ object cũ; symlink cần quản lý target |
-| Cần tương thích nhất quán trên đa provider | **Kiểm tra capability + chiến lược fallback được định nghĩa** | Không có bảo đảm mọi environment hỗ trợ links |
-| Cần ngăn user path đi ra ngoài root | Permission/containment/authorization | Chọn loại link không tự giải quyết security |
+| Want two names locating the same regular file | **Hard link** if same filesystem and provider supports it | Adds a directory entry for the same file without normal content duplication |
+| Want a "latest/current" alias by changeable path | **Symlink** if OS/provider/permissions allow | Link carries a path reference; target path can be managed |
+| Want a link to a directory | **Symlink** is usually more suitable | Directory hard links are not portable |
+| Need a target path that may not exist yet | **Symlink** | Target can be created later |
+| Need links across volumes/file stores | **Symlink** if supported and target resolves | Hard links usually require the same filesystem |
+| Need an independent data copy | **Copy/backup** | Hard/symlinks do not replace having a separate content copy |
+| Want to replace a public filename with a new version | New file + move/rename per policy | Old hard link may retain the old object; symlink needs target management |
+| Need consistent cross-provider compatibility | **Capability probe + defined fallback strategy** | No guarantee every environment supports links |
+| Need to prevent user paths from escaping root | Permissions/containment/authorization | Choosing a link type does not solve security alone |
 
-### 22.1. Không tự chuyển hard link thất bại thành symlink
+### 22.1. Do Not Automatically Convert a Failed Hard Link to a Symlink
 
-Hai loại có semantics xóa/đổi tên, target và identity khác nhau. Nếu sản phẩm cần tính chất **cùng file object kể cả khi tên đầu tiên bị xóa**, fallback sang symlink có thể **vi phạm yêu cầu**. Ngược lại khi sản phẩm muốn alias theo tên target có thể thay đổi, hard link không tự bám theo các lần thay entry của target name.
+The two types have different deletion/renaming, target, and identity semantics. If a product requires **the same file object even if the first name is deleted**, falling back to a symlink can **violate the requirement**. Conversely, if a product wants an alias by a target name that can be replaced, a hard link does not automatically follow subsequent entry replacements at the target name.
 
-Mọi fallback phải được mô tả trong hợp đồng, kiểm thử và báo cho caller.
+Every fallback must be documented in the contract, tested, and reported to the caller.
 
-### 22.2. Không dùng symlink như một cơ chế transaction
+### 22.2. Do Not Use a Symlink as a Transaction Mechanism
 
-Đổi một symlink “current” sang bản mới có thể là một thành phần của kiến trúc versioned files, nhưng cách tạo link mới, thay link cũ và tính nguyên tử/độ bền metadata phụ thuộc provider và open/move policies. Chỉ có một symlink chưa đảm bảo transaction nhiều tệp, không tự bảo vệ trước mất điện hoặc race giữa writer/reader.
+Switching a "current" symlink to a new version can be one part of a versioned-files architecture, but how the new link is created, how the old link is replaced, and metadata atomicity/durability depend on the provider and open/move policies. A symlink alone does not guarantee multi-file transactions, power-loss protection, or race prevention between writers and readers.
 
-## 23. Các bẫy thường gặp
+## 23. Common Pitfalls
 
-| Sai lầm | Vì sao sai | Cách hiểu đúng |
+| Mistake | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| Nghĩ hard link là một “file shortcut” chứa target path | Nó là directory entry tới cùng file | Dùng `createLink` và hiểu file identity |
-| Nghĩ symlink là một hard link có tên khác | Nó mang tham chiếu đường dẫn, có thể đứt | Dùng `createSymbolicLink`/`readSymbolicLink` |
-| Cho rằng hai file cùng nội dung là hard links | Copy cũng có nội dung giống | Dùng `Files.isSameFile` |
-| Nghĩ hard link có “file gốc” luôn là tên được tạo trước | Các tên cùng tham chiếu file | “Original” chỉ là cách đặt tên của chương trình |
-| Nghĩ tạo hard link phải sao chép toàn bộ bytes | Nó thêm tên file, không tạo bản copy thường | Phân biệt `createLink` với `copy` |
-| Dùng hard link làm backup độc lập | Sửa file qua một tên sửa cùng data | Dùng copy/snapshot/versioning |
-| Nghĩ xóa tên gốc làm hard link hết đọc được | Hard link còn tên và dữ liệu | `HardLinkBasicsDemo` |
-| Nghĩ hard link luôn bám theo một path đã bị replace | Replacement có thể làm hai tên trỏ object khác nhau | `HardLinkReplaceDemo` |
-| Nghĩ symlink target bắt buộc tồn tại khi tạo | API cho phép target chưa tồn tại | Xử lý dangling symlink |
-| Dùng `Files.exists(link)` để quyết định có entry symlink không | Mặc định theo link, dangling có thể false | `exists(..., NOFOLLOW_LINKS)` khi cần |
-| Gọi `readSymbolicLink` trên hard link | Hard link không lưu raw target path | `isSameFile`, attribute/provider APIs |
-| Nghĩ relative symlink dựa vào CWD mỗi khi mở | Dựa vào thư mục chứa link | Tính relative từ `link.getParent()` |
-| Tự ghép `"/"` để tính target trên mọi OS | Parsing khác nhau theo provider | `Path.resolve`/`relativize` |
-| Nghĩ symlink tới directory luôn theo khi `walkFileTree` | Mặc định không follow | Cân nhắc `FOLLOW_LINKS` riêng |
-| Bật `FOLLOW_LINKS` không kiểm soát loop/outside root | Có thể vòng lặp/thoát phạm vi | Policy rõ, xử lý `FileSystemLoopException` |
-| Cho rằng `NOFOLLOW_LINKS` một chỗ bảo vệ mọi ancestor | Có thể có link ở thư mục cha | Xét toàn bộ quá trình traversal và permissions |
-| Dùng `Path.equals` thay `isSameFile` để tìm hard-link identity | So Path representation, không file identity | `Files.isSameFile` |
-| Dùng `isSameFile(path,path)` làm existence check | Có thể trả true không cần I/O | `Files` phù hợp + xử lý IOException |
-| Dùng `isSymbolicLink==false` để kết luận “không phải hard link” | Hard link thường không được phân biệt bằng method này | Identity và mục tiêu chính sách |
-| Dùng `unix:nlink` và mặc định nó có trên Windows | Provider-specific | Không dựa vào Unix attr để viết API portable |
-| Dùng hard link qua nhiều volumes mà không kiểm tra | Thường không hỗ trợ | Tạo cùng FileStore hoặc dùng chiến lược khác |
-| Thấy symbolic test SKIPPED rồi ghi PASS behavior | Chưa thực thi nhánh supported | Test trên máy/CI có quyền |
-| Xóa link mà không kiểm tra scope/ownership | Có thể ảnh hưởng dữ liệu hoặc entry khác | Validation/authorization |
-| Dùng link types để suy ra quyền truy cập | Filesystem permissions không được thay thế | Kiểm tra quyền ở OS và ứng dụng |
+| Thinking a hard link is a "file shortcut" storing a target path | It is a directory entry to the same file | Use `createLink` and understand file identity |
+| Thinking a symlink is a hard link by another name | It carries a path reference and can break | Use `createSymbolicLink`/`readSymbolicLink` |
+| Assuming two files with the same content are hard links | A copy also has identical content | Use `Files.isSameFile` |
+| Thinking a hard link's "original file" is always the first name created | All names equally reference the file | "Original" is just program variable naming |
+| Thinking creating a hard link copies all bytes | It adds a filename, not a normal copy | Distinguish `createLink` from `copy` |
+| Using a hard link as an independent backup | Editing through one name edits the same data | Use copy/snapshot/versioning |
+| Thinking deleting the original name makes the hard link unreadable | The hard link still has a name and data | `HardLinkBasicsDemo` |
+| Thinking a hard link always tracks a path that gets replaced | Replacement can make the two names point to different objects | `HardLinkReplaceDemo` |
+| Thinking a symlink target must exist at creation time | The API allows a non-existent target | Handle dangling symlinks |
+| Using `Files.exists(link)` to decide whether a symlink entry exists | Follows the link by default; dangling can be `false` | `exists(..., NOFOLLOW_LINKS)` when needed |
+| Calling `readSymbolicLink` on a hard link | Hard links do not store a raw target path | `isSameFile`, attribute/provider APIs |
+| Thinking relative symlinks depend on CWD whenever opened | They depend on the directory containing the link | Compute relative paths from `link.getParent()` |
+| Manually concatenating `"/"` to compute targets on every OS | Parsing differs by provider | `Path.resolve`/`relativize` |
+| Thinking directory symlinks are always followed in `walkFileTree` | Not followed by default | Explicitly evaluate `FOLLOW_LINKS` |
+| Enabling `FOLLOW_LINKS` without loop/root-escape controls | Can cause loops or escape scope | Explicit policy, handle `FileSystemLoopException` |
+| Assuming `NOFOLLOW_LINKS` in one place protects all ancestors | Links may exist in parent directories | Check full traversal and permissions |
+| Using `Path.equals` instead of `isSameFile` for hard-link identity | Compares `Path` representation, not file identity | `Files.isSameFile` |
+| Using `isSameFile(path,path)` as an existence check | May return `true` without I/O | Appropriate `Files` call + `IOException` handling |
+| Using `isSymbolicLink==false` to conclude "not a hard link" | Hard links are normally not distinguished by this method | Identity and policy goals |
+| Using `unix:nlink` and assuming it exists on Windows | Provider-specific | Do not rely on Unix attrs for portable APIs |
+| Using hard links across multiple volumes without checking | Usually unsupported | Create on the same `FileStore` or use another strategy |
+| Seeing a symbolic test `SKIPPED` and marking behavior `PASS` | Supported branch never executed | Test on a machine/CI with permissions |
+| Deleting links without checking scope/ownership | Can affect other entries or data | Validation/authorization |
+| Inferring access permissions from link types | Filesystem permissions are not bypassed | Check OS and application permissions |
 
-## 24. Checklist review mã xử lý liên kết
+## 24. Link-Handling Code Review Checklist
 
-1. Mục tiêu là **cùng file object**, **alias tới đường dẫn** hay **bản sao độc lập**?
-2. Đã phân biệt đúng `createLink(link,existing)` và `createSymbolicLink(link,target)` chưa?
-3. Với hard link, file `existing` có thật và thuộc filesystem hỗ trợ không?
-4. Tên link mới có thể đã được dùng không? Có policy cho `FileAlreadyExistsException` không?
-5. Có cấm hoặc kiểm soát hard links tới directory theo portability chưa?
-6. Nếu symlink target là relative, đã tính từ **thư mục chứa link** chưa?
-7. Nếu target bị xóa/rename, ứng dụng có xử lý dangling link không?
-8. Khi dùng `Files.exists`, có cần `NOFOLLOW_LINKS` để hỏi về entry bản thân link không?
-9. Có hiểu `isSymbolicLink` không phát hiện hard links như một kiểu đặc biệt không?
-10. Có dùng `Files.isSameFile` khi thật sự cần so file identity không?
-11. Có biết `isSameFile(path,path)` không chứng minh file đang tồn tại không?
-12. Nếu di chuyển một symlink, đường dẫn relative target còn đúng từ vị trí mới không?
-13. Nếu move/replace một hard-link name, các tên còn lại có thể giữ object cũ không?
-14. Nếu copy từ symlink, có định nghĩa follow/no-follow rõ ràng chưa?
-15. Nếu duyệt cây có symlinks, đã xét vòng lặp và phạm vi ngoài root chưa?
-16. Nếu nhận input người dùng, đã giới hạn root, quyền, authorization và TOCTOU chưa?
-17. Nếu thống kê dung lượng, có thể có nhiều hard-link entries trỏ cùng dữ liệu không?
-18. Các test có tạo resource trong temp directory do chương trình sở hữu không?
-19. Có xử lý trường hợp OS/provider không cấp quyền tạo symbolic links không?
-20. Có phân biệt kết quả **SKIPPED** với nhánh behavior được kiểm chứng không?
-21. Có ghi rõ Java 7 NIO.2 core và Java 11 utility APIs trong ví dụ JDK 17 không?
-22. Cleanup có tránh xóa file thực của người dùng không?
+1. Is the goal **the same file object**, **an alias to a path**, or **an independent copy**?
+2. Did you correctly distinguish `createLink(link,existing)` and `createSymbolicLink(link,target)`?
+3. For a hard link, does the `existing` file exist and reside on a supporting filesystem?
+4. Could the new link name already be taken? Is there a policy for `FileAlreadyExistsException`?
+5. Are directory hard links prohibited or controlled for portability?
+6. If a symlink target is relative, is it computed from **the directory containing the link**?
+7. If the target is deleted/renamed, does the application handle dangling links?
+8. When using `Files.exists`, is `NOFOLLOW_LINKS` needed to query the link entry itself?
+9. Is it understood that `isSymbolicLink` does not detect hard links as a special type?
+10. Is `Files.isSameFile` used when file identity truly needs to be compared?
+11. Is it understood that `isSameFile(path,path)` does not prove the file exists?
+12. If a symlink is moved, does the relative target path remain valid from the new location?
+13. If a hard-link name is moved/replaced, can remaining names retain the old object?
+14. If copying from a symlink, is follow/no-follow explicitly defined?
+15. If traversing a tree with symlinks, have loops and outside-root scope been addressed?
+16. If accepting user input, are root boundaries, permissions, authorization, and TOCTOU addressed?
+17. When computing storage usage, could multiple hard-link entries point to the same data?
+18. Do tests create resources inside a program-owned temporary directory?
+19. Is the case where the OS/provider does not grant symlink creation permissions handled?
+20. Are **SKIPPED** results distinguished from verified behavior branches?
+21. Are Java 7 NIO.2 core APIs and Java 11 utility APIs clearly noted in JDK 17 examples?
+22. Does cleanup avoid deleting real user files?
 
-## 25. Câu hỏi ôn tập kèm đáp án
+## 25. Review Questions with Answers
 
-**Câu 1.** Hard link khác symbolic link căn bản ở đâu?  
-**Đáp án:** Hard link là một directory entry khác cho **cùng file object**; symbolic link là entry tham chiếu **một đường dẫn target** cần được phân giải khi dùng.
+**Q1.** Where do hard links and symbolic links fundamentally differ?  
+**Answer:** A hard link is another directory entry for **the same file object**; a symbolic link is an entry referencing **a target path** that must be resolved upon use.
 
-**Câu 2.** Muốn tạo hard link trong Java dùng method gì?  
-**Đáp án:** `Files.createLink(link, existing)`; `existing` là file đã có.
+**Q2.** Which method creates a hard link in Java?  
+**Answer:** `Files.createLink(link, existing)`; `existing` is an already-existing file.
 
-**Câu 3.** Muốn tạo symbolic link trong Java dùng method gì?  
-**Đáp án:** `Files.createSymbolicLink(link, target)`; `target` có thể absolute hoặc relative và chưa cần tồn tại.
+**Q3.** Which method creates a symbolic link in Java?  
+**Answer:** `Files.createSymbolicLink(link, target)`; `target` can be absolute or relative and does not yet need to exist.
 
-**Câu 4.** Nếu đọc `original` và `hard` thấy cùng bytes, đã đủ kết luận là hard links chưa?  
-**Đáp án:** Chưa. Một bản copy cũng có thể cùng bytes. Dùng `Files.isSameFile` để kiểm tra file identity khi đối tượng tồn tại.
+**Q4.** If reading `original` and `hard` yields the same bytes, is that enough to conclude they are hard links?  
+**Answer:** No. A copy can also have the same bytes. Use `Files.isSameFile` to check file identity when the objects exist.
 
-**Câu 5.** Xóa tên `original` của hard link thì `hard` có còn đọc được không?  
-**Đáp án:** Trong mô hình regular hard link thông thường, có, vì `hard` vẫn là directory entry tới file đó.
+**Q5.** If the `original` name of a hard link is deleted, can `hard` still be read?  
+**Answer:** In the usual regular-file hard link model, yes, because `hard` remains a directory entry to that file.
 
-**Câu 6.** Nếu thay `original` bằng một file mới bằng `Files.move(..., REPLACE_EXISTING)`, `hard` có tự trỏ sang file mới không?  
-**Đáp án:** Không. Nó vẫn có thể định vị file object cũ. Xem `HardLinkReplaceDemo`.
+**Q6.** If `original` is replaced with a new file via `Files.move(..., REPLACE_EXISTING)`, does `hard` automatically point to the new file?  
+**Answer:** No. It can still locate the old file object. See `HardLinkReplaceDemo`.
 
-**Câu 7.** Symlink có thể tạo trước khi target tồn tại không?  
-**Đáp án:** Có. Nó có thể là dangling symlink cho đến khi đường dẫn target hợp lệ.
+**Q7.** Can a symlink be created before its target exists?  
+**Answer:** Yes. It can exist as a dangling symlink until the target path becomes valid.
 
-**Câu 8.** Với `views/latest -> ../shared/report.txt`, target tương đối được tính từ đâu?  
-**Đáp án:** Từ directory `views` chứa link, không phải từ cwd lúc chương trình chạy sau này.
+**Q8.** For `views/latest -> ../shared/report.txt`, where is the relative target calculated from?  
+**Answer:** From the `views` directory containing the link, not from the cwd when the program runs later.
 
-**Câu 9.** Vì sao `Files.exists(link)` có thể false dù link entry còn?  
-**Đáp án:** Vì mặc định theo symlink; target có thể đã biến mất hoặc không truy cập được. Dùng `exists(link,NOFOLLOW_LINKS)` để hỏi entry khi phù hợp.
+**Q9.** Why can `Files.exists(link)` be `false` even when the link entry still exists?  
+**Answer:** Because it follows the symlink by default; the target may have disappeared or be inaccessible. Use `exists(link,NOFOLLOW_LINKS)` to query the entry when appropriate.
 
-**Câu 10.** `Files.readSymbolicLink` có cần target tồn tại không?  
-**Đáp án:** Không. Method đọc raw target Path được link lưu, không mở file đích.
+**Q10.** Does `Files.readSymbolicLink` require the target to exist?  
+**Answer:** No. The method reads the raw target `Path` stored by the link without opening the target file.
 
-**Câu 11.** `Files.isSymbolicLink(hard)` có trả true với hard link tới regular file không?  
-**Đáp án:** Không. Hard link không phải symlink; method này chỉ phát hiện symbolic link entry.
+**Q11.** Does `Files.isSymbolicLink(hard)` return `true` for a hard link to a regular file?  
+**Answer:** No. A hard link is not a symlink; this method only detects symbolic link entries.
 
-**Câu 12.** `Files.isSameFile(link,target)` true có chứng minh link là hard link không?  
-**Đáp án:** Không. Một symbolic link hợp lệ được follow cũng có thể định vị cùng target.
+**Q12.** Does `Files.isSameFile(link,target)` returning `true` prove that `link` is a hard link?  
+**Answer:** No. A valid symbolic link that is followed can also locate the same target.
 
-**Câu 13.** `Files.delete(symlink)` xóa link hay file đích?  
-**Đáp án:** Xóa bản thân symbolic link theo hợp đồng, không xóa final target.
+**Q13.** Does `Files.delete(symlink)` delete the link or the target file?  
+**Answer:** By contract, it deletes the symbolic link itself, not the final target.
 
-**Câu 14.** Hard link có thể trỏ tới file trên volume khác không?  
-**Đáp án:** Thông thường không. Các directory entries của một hard-linked file thường phải nằm trên cùng filesystem.
+**Q14.** Can a hard link point to a file on a different volume?  
+**Answer:** Normally no. Directory entries of a hard-linked file must usually reside on the same filesystem.
 
-**Câu 15.** Có thể tạo symbolic link tới directory không?  
-**Đáp án:** Có trên nhiều hệ thống, tùy provider, OS và quyền; cần kiểm tra khả năng.
+**Q15.** Can a symbolic link be created to a directory?  
+**Answer:** Yes on many systems, depending on provider, OS, and permissions; capability must be verified.
 
-**Câu 16.** Vì sao hard link không nên được dùng làm bản backup độc lập?  
-**Đáp án:** Hai tên cùng một đối tượng; ghi/hỏng data qua một tên ảnh hưởng data quan sát qua tên khác.
+**Q16.** Why should a hard link not be used as an independent backup?  
+**Answer:** Both names refer to the same object; writing or corrupting data through one name affects data observed through the other name.
 
-**Câu 17.** `Files.walkFileTree` có tự theo symbolic links không?  
-**Đáp án:** Mặc định không. Khi bật `FOLLOW_LINKS` phải xét vòng lặp và quyền ngoài root.
+**Q17.** Does `Files.walkFileTree` follow symbolic links automatically?  
+**Answer:** Not by default. When enabling `FOLLOW_LINKS`, cycles and permissions outside root must be considered.
 
-**Câu 18.** `NOFOLLOW_LINKS` có luôn giải quyết toàn bộ nguy cơ symbolic link escape không?  
-**Đáp án:** Không. Cần xem semantics của từng API, ancestor links, quyền và TOCTOU.
+**Q18.** Does `NOFOLLOW_LINKS` always eliminate all symbolic link escape risks?  
+**Answer:** No. Individual API semantics, ancestor links, permissions, and TOCTOU must be considered.
 
-**Câu 19.** Có thể xác định số hard links portable bằng `Files.getAttribute(path,"unix:nlink")` không?  
-**Đáp án:** Không; `unix` là provider-specific, có thể không khả dụng.
+**Q19.** Can hard link count be determined portably using `Files.getAttribute(path,"unix:nlink")`?  
+**Answer:** No; `unix` is provider-specific and may be unavailable.
 
-**Câu 20.** Các chương trình symlink biên dịch chạy được nhưng in `SKIPPED` vì thiếu quyền. Có được báo “đã test đúng đường link thật” không?  
-**Đáp án:** Không. Phải ghi nhánh symlink chưa được kiểm chứng thực nghiệm và thử tại OS/provider có capability.
+**Q20.** Symlink programs compile and run, but print `SKIPPED` due to missing permissions. Can we report "real link path tested and passed"?  
+**Answer:** No. It must be documented that the symlink branch was not empirically verified and tested on an OS/provider with the capability.
 
-### Thực hành A — Sửa nội dung qua một tên
+### Exercise A — Modifying Content Through One Name
 
-Chạy `HardLinkBasicsDemo`, đổi chuỗi `UPDATED` thành `SECOND` và xác nhận đọc qua tên `original` thấy nội dung mới khi hard link được tạo thành công.
+Run `HardLinkBasicsDemo`, change the string `UPDATED` to `SECOND`, and verify that reading through `original` sees the new content when the hard link is created successfully.
 
-### Thực hành B — Phân biệt hard link và copy
+### Exercise B — Distinguishing Hard Link and Copy
 
-Chạy `HardLinkVsCopyDemo`, thêm một lần sửa nội dung qua `hard`, sau đó đọc `original` và `copy`. Giải thích hai kết quả khác nhau theo file identity.
+Run `HardLinkVsCopyDemo`, add another content edit through `hard`, then read `original` and `copy`. Explain the two different results in terms of file identity.
 
-### Thực hành C — Thay directory entry
+### Exercise C — Replacing a Directory Entry
 
-Chạy `HardLinkReplaceDemo`. Trước move xác nhận `isSameFile` true, sau move false. Dự đoán kết quả nếu chỉ dùng `Files.writeString(original,"NEW")` thay vì move replacement.
+Run `HardLinkReplaceDemo`. Verify `isSameFile` is `true` before the move and `false` after. Predict the outcome if you only used `Files.writeString(original,"NEW")` instead of a move replacement.
 
-### Thực hành D — Link tương đối
+### Exercise D — Relative Link
 
-Trên môi trường cho phép tạo symlink, chạy `RelativeSymbolicLinkDemo` rồi đổi vị trí `latest.txt` sang một thư mục khác nhưng **không sửa raw target**. Quan sát điều gì xảy ra với khả năng phân giải target, và giải thích vì sao.
+On an environment allowing symlink creation, run `RelativeSymbolicLinkDemo`, then move `latest.txt` to another directory without **modifying the raw target**. Observe what happens to target resolution and explain why.
 
-### Thực hành E — Dangling link
+### Exercise E — Dangling Link
 
-Trong `SymbolicLinkBasicsDemo`, sau khi xóa target, thêm `Files.readSymbolicLink(link)` và so sánh kết quả với `Files.exists(link)` và `Files.exists(link,NOFOLLOW_LINKS)`. Không cố đọc String từ broken link mà không xử lý IOException.
+In `SymbolicLinkBasicsDemo`, after deleting the target, add `Files.readSymbolicLink(link)` and compare the result with `Files.exists(link)` and `Files.exists(link,NOFOLLOW_LINKS)`. Do not attempt to read a `String` from a broken link without handling `IOException`.
 
-### Thực hành F — Attributes
+### Exercise F — Attributes
 
-Chạy `LinkAttributesDemo`. Ghi rõ `hardIsSymbolic=false` dù `hardSharesIdentity=true`. Nếu có symlink, quan sát `softIsSymbolic=true` và `softSharesTargetIdentity=true`.
+Run `LinkAttributesDemo`. Note that `hardIsSymbolic=false` even though `hardSharesIdentity=true`. If symlinks are available, observe `softIsSymbolic=true` and `softSharesTargetIdentity=true`.
 
-### Thực hành G — Provider support
+### Exercise G — Provider Support
 
-Chạy các chương trình trên một file store khác nếu có quyền. Ghi rõ kết quả `CREATED/SKIPPED` và lý do lỗi khi thử trong môi trường test, không tự kết luận từ tên OS.
+Run the programs on a different file store if permissions allow. Record the `CREATED/SKIPPED` outcome and error reason observed in the test environment, without inferring from the OS name.
 
-### Thực hành H — Thống kê file trùng danh tính
+### Exercise H — Counting Files with Duplicate Identities
 
-Tạo một thư mục tạm với hai hard-link names cùng chỉ file 100 byte và một bản copy riêng. So sánh tổng số entry, tổng `Files.size` của entries, số file objects unique theo `Files.isSameFile` và kích thước unique khi không có thay đổi đồng thời.
+Create a temporary directory with two hard-link names pointing to the same 100-byte file and one separate copy. Compare the total entry count, total `Files.size` of entries, unique file object count via `Files.isSameFile`, and unique size when there are no concurrent changes.
 
-### Thực hành I — Symlink và an toàn path
+### Exercise I — Symlinks and Path Safety
 
-Dựng một cây temp với symlink từ thư mục trong root sang một thư mục khác, nếu hệ thống cho phép. So sánh lexical `startsWith(base)` với `toRealPath().startsWith(realBase)`. Ghi rõ kiểm tra real path vẫn không tự chống tất cả TOCTOU races.
+Build a temporary tree with a symlink from a directory inside `root` to another directory, if the system permits. Compare lexical `startsWith(base)` with `toRealPath().startsWith(realBase)`. Note that real-path checks still do not prevent all TOCTOU races.
 
-### Thực hành J — Chính sách fallback
+### Exercise J — Fallback Policy
 
-Thiết kế hàm tạo hard link “nếu supported” nhưng **không tự thay bằng symbolic link/copy** khi hợp đồng bắt buộc file identity. Trả outcome tường minh `CREATED`, `UNSUPPORTED` hoặc `FAILED` theo exception đã phân loại.
+Design a function that creates a hard link "if supported" without **automatically substituting a symbolic link or copy** when the contract requires file identity. Return explicit outcomes `CREATED`, `UNSUPPORTED`, or `FAILED` based on categorized exceptions.
 
-## 26. Tài liệu Java chính thức
+## 26. Official Java Documentation
 
-- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `createLink`, `createSymbolicLink`, `readSymbolicLink`, `isSymbolicLink`, `isSameFile`, `exists`, `delete`, `copy`, `move` và exception semantics.
-- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`, `relativize`, `normalize`, `toRealPath` và cấu trúc đường dẫn.
-- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` và những API có hỗ trợ option này.
-- [Java SE 17 — BasicFileAttributes](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): `isSymbolicLink`, `isRegularFile` và `fileKey`.
-- [Java SE 17 — FileVisitOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileVisitOption.html): `FOLLOW_LINKS` trong traversal.
-- [Java SE 17 — FileSystemLoopException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystemLoopException.html): báo vòng lặp khi giải links.
-- [Java SE 17 — FileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): đặc tính file store liên quan đến portability.
-- [Java SE 17 — StandardCopyOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardCopyOption.html): `REPLACE_EXISTING` và các option file operations.
-- [Dev.java — File System API](https://dev.java/learn/api/io/java-io/file-system/): tài liệu học Java hiện đại về filesystem và NIO.2.
+- [Java SE 17 — Files](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): `createLink`, `createSymbolicLink`, `readSymbolicLink`, `isSymbolicLink`, `isSameFile`, `exists`, `delete`, `copy`, `move`, and exception semantics.
+- [Java SE 17 — Path](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `resolve`, `relativize`, `normalize`, `toRealPath`, and path structure.
+- [Java SE 17 — LinkOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` and APIs supporting this option.
+- [Java SE 17 — BasicFileAttributes](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): `isSymbolicLink`, `isRegularFile`, and `fileKey`.
+- [Java SE 17 — FileVisitOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileVisitOption.html): `FOLLOW_LINKS` in traversal.
+- [Java SE 17 — FileSystemLoopException](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystemLoopException.html): loop reporting when resolving links.
+- [Java SE 17 — FileStore](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html): file store characteristics related to portability.
+- [Java SE 17 — StandardCopyOption](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardCopyOption.html): `REPLACE_EXISTING` and file operation options.
+- [Dev.java — File System API](https://dev.java/learn/api/io/java-io/file-system/): modern Java learning documentation on filesystems and NIO.2.
 
-**Kết luận:** Hard link là **một tên khác của cùng file**, còn symbolic link là **một entry tham chiếu đường dẫn đến target**. Chúng khác nhau khi xóa, rename, thay thế một directory entry, theo liên kết, cross-filesystem, backup và bảo mật. Trong Java dùng `Files.createLink` cho hard link; `createSymbolicLink`/`readSymbolicLink` cho symlink; `Files.isSameFile` để hỏi identity; `NOFOLLOW_LINKS` để xem bản thân link khi cần. Luôn xét provider/OS/quyền, phân biệt output `SKIPPED` với test thật, và không biến alias thành giả định về sao lưu độc lập hay authorization.
+**Conclusion:** A hard link is **another name for the same file**, whereas a symbolic link is **an entry referencing a path to a target**. They differ in deletion, renaming, directory-entry replacement, link following, cross-filesystem behavior, backup, and security. In Java, use `Files.createLink` for hard links; `createSymbolicLink`/`readSymbolicLink` for symlinks; `Files.isSameFile` to query identity; and `NOFOLLOW_LINKS` to inspect the link itself when needed. Always account for provider/OS/permissions, distinguish `SKIPPED` output from real tests, and never treat an alias as an independent backup or authorization guarantee.

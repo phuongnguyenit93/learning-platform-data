@@ -1,18 +1,18 @@
-# OutputStream.nullOutputStream và đích bỏ dữ liệu (Java 11+)
+# OutputStream.nullOutputStream and Discard Sinks (Java 11+)
 
-**Chủ đề: Byte stream.** `OutputStream` là lớp trừu tượng cho các đích nhận byte trong Java: bộ nhớ, tệp, kết nối mạng hoặc một đích đặc biệt. Từ Java 11, `OutputStream.nullOutputStream()` tạo một **đích nhận và bỏ toàn bộ byte ghi vào**, phù hợp khi API yêu cầu `OutputStream` nhưng chương trình không cần lưu kết quả. Đây là API chính thức của JDK và vẫn tồn tại trong Java hiện đại.
+**Topic: Byte stream.** `OutputStream` is the abstract class for byte destinations in Java: memory, files, network connections, or a special destination. Since Java 11, `OutputStream.nullOutputStream()` creates a **destination that accepts and discards all bytes written to it**, suitable when an API requires an `OutputStream` but the program does not need to store the result. This is an official JDK API and still exists in modern Java.
 
-Bài học tập trung vào hợp đồng byte stream, hành vi `write/flush/close`, cách dùng với `InputStream.transferTo`, so sánh với đích lưu trữ, xử lý bộ đệm, tình huống thực tế và kiểm thử. Các chương trình độc lập bên dưới tương thích Java 11 trở lên.
+This lesson focuses on the byte stream contract, `write/flush/close` behavior, usage with `InputStream.transferTo`, comparison with storage destinations, buffer handling, practical scenarios, and testing. The standalone programs below are compatible with Java 11 and later.
 
-## 1. Khái niệm “đích bỏ dữ liệu”
+## 1. The Concept of a "Discard Sink"
 
-Ví dụ một phương thức:
+Consider a method:
 
 ```java
 void exportData(OutputStream destination) throws IOException
 ```
 
-Đây là **chữ ký minh họa**. Hàm `exportData` có thể ghi byte mà không biết đích là tệp, bộ nhớ hay một bộ nhận không lưu dữ liệu. Nếu chỉ cần chạy quá trình export mà bỏ sản phẩm, truyền:
+This is an **illustrative signature**. The `exportData` method can write bytes without knowing whether the destination is a file, memory, or a receiver that does not retain data. If you only need to run the export process while discarding the output, pass:
 
 ```java
 try (OutputStream sink = OutputStream.nullOutputStream()) {
@@ -20,44 +20,44 @@ try (OutputStream sink = OutputStream.nullOutputStream()) {
 }
 ```
 
-Đoạn minh họa giả định đã có `exportData` và import `java.io.OutputStream`.
+The snippet assumes `exportData` exists and `java.io.OutputStream` is imported.
 
-Đích này thường được gọi là **null sink** hoặc **discard sink**. Hãy phân biệt:
+This destination is often called a **null sink** or **discard sink**. Distinguish clearly:
 
-- `OutputStream.nullOutputStream()` trả về **một đối tượng OutputStream thực**, được phép gọi `write(...)` khi còn mở.
-- `OutputStream destination = null;` chỉ là một **tham chiếu null**; gọi `destination.write(...)` sẽ gây `NullPointerException`.
-- Null sink **không lưu byte để đọc lại**, không có phương thức như `toByteArray()` và không tạo file hay bản ghi đích.
-- Các thao tác ở **phía trước sink** vẫn xảy ra: đọc nguồn, tính toán, mã hóa, tạo buffer, ghi log, tính digest. Bỏ byte ở cuối pipeline không đồng nghĩa bỏ công việc tạo byte.
+- `OutputStream.nullOutputStream()` returns **a real `OutputStream` object**, on which `write(...)` may be called while open.
+- `OutputStream destination = null;` is just a **`null` reference**; calling `destination.write(...)` throws `NullPointerException`.
+- A null sink **does not store bytes for reading back**, has no method like `toByteArray()`, and creates no destination file or record.
+- Operations **upstream of the sink** still execute: reading the source, computing, encoding, buffering, logging, calculating digests. Discarding bytes at the end of a pipeline does not eliminate the work of producing those bytes.
 
-Mỗi lời gọi `OutputStream.nullOutputStream()` tạo một stream mới. Vì vậy việc đóng một stream không tự đóng stream khác được tạo từ một lời gọi độc lập.
+Each call to `OutputStream.nullOutputStream()` creates a new stream. Therefore, closing one stream does not automatically close another stream created from an independent call.
 
-## 2. API, vòng đời và quy tắc chính xác
+## 2. API, Lifecycle, and Exact Rules
 
-Chữ ký được thêm vào Java 11:
+Signature added in Java 11:
 
 ```java
 public static OutputStream nullOutputStream()
 ```
 
-Không cần thư viện bên ngoài; chỉ cần `java.io.OutputStream`. Stream trả về **ban đầu đang mở**.
+No external library is required; only `java.io.OutputStream`. The returned stream is **initially open**.
 
-| Phương thức | Khi stream đang mở | Sau khi `close()` |
+| Method | While stream is open | After `close()` |
 | --- | --- | --- |
-| `write(int b)` | Nhận rồi bỏ một byte | Ném `IOException` |
-| `write(byte[] b)` | Nhận rồi bỏ các byte trong mảng | Ném `IOException` |
-| `write(byte[] b, int off, int len)` | Nhận rồi bỏ đoạn byte được chọn | Ném `IOException` |
-| `flush()` | Không làm gì | **Vẫn không làm gì** |
-| `close()` | Đóng stream | Gọi tiếp không có tác dụng |
+| `write(int b)` | Accepts and discards one byte | Throws `IOException` |
+| `write(byte[] b)` | Accepts and discards bytes in the array | Throws `IOException` |
+| `write(byte[] b, int off, int len)` | Accepts and discards the selected byte slice | Throws `IOException` |
+| `flush()` | Does nothing | **Still does nothing** |
+| `close()` | Closes stream | Subsequent calls have no effect |
 
-Quy tắc `IOException` ở bảng dành cho **lời gọi write với tham số hợp lệ**. Không dùng bảng để suy đoán thứ tự ưu tiên ngoại lệ khi đồng thời truyền mảng null/vùng chỉ số sai vào một stream đã đóng.
+The `IOException` rule in the table applies to **`write` calls with valid arguments**. Do not use the table to guess exception precedence when simultaneously passing a null array or invalid index range to an already-closed stream.
 
-`write(byte[])` nhận một mảng byte; `write(b, off, len)` nhận vùng bắt đầu tại chỉ số `off` với độ dài `len`. Theo hợp đồng `OutputStream`, mảng `null` là tham số sai và các vùng `off/len` vượt mảng là lỗi; việc sink bỏ byte **không biến tham số sai thành dữ liệu hợp lệ**.
+`write(byte[])` accepts a byte array; `write(b, off, len)` accepts a slice starting at index `off` with length `len`. Under the `OutputStream` contract, a `null` array is an invalid argument and out-of-bounds `off/len` ranges are errors; the sink discarding bytes **does not turn invalid arguments into valid data**.
 
-**Điểm đặc biệt cần nhớ:** Javadoc của `OutputStream.nullOutputStream()` quy định `flush()` không làm gì ngay cả sau khi stream đóng. Đây là hợp đồng của **null sink**, không phải kết luận cho mọi `OutputStream` hay mọi wrapper.
+**Special detail to remember:** The Javadoc for `OutputStream.nullOutputStream()` specifies that `flush()` does nothing even after the stream is closed. This is the contract of the **null sink**, not a conclusion for every `OutputStream` or wrapper.
 
-## 3. Ví dụ cơ bản: các overload write
+## 3. Basic Example: The `write` Overloads
 
-Tệp **`NullSinkBasics.java`**:
+File **`NullSinkBasics.java`**:
 
 ```java
 import java.io.IOException;
@@ -80,7 +80,7 @@ public class NullSinkBasics {
 }
 ```
 
-Biên dịch và chạy bằng JDK 11 trở lên:
+Compile and run with JDK 11 or later:
 
 ```bash
 javac --release 11 -encoding UTF-8 NullSinkBasics.java
@@ -94,23 +94,23 @@ Writes completed
 No output bytes retained
 ```
 
-`write(65)` cung cấp byte giá trị 65; `write(payload)` cung cấp bốn byte; `write(payload, 1, 2)` cung cấp byte 20 và 30. Mọi byte đều bị bỏ khi đến `sink`. Hai dòng stdout xuất hiện vì `System.out` là stream khác đang hướng tới console, **không phải** vì null sink đã giữ hay in payload.
+`write(65)` supplies a byte with value 65; `write(payload)` supplies four bytes; `write(payload, 1, 2)` supplies bytes 20 and 30. Every byte is discarded upon reaching `sink`. The two stdout lines appear because `System.out` is a separate stream pointing to the console, **not** because the null sink retained or printed the payload.
 
-Theo hợp đồng chung của `OutputStream.write(int)`, chỉ tám bit thấp của đối số `int` được dùng làm byte đầu ra. Với null sink, byte đó không được lưu nên không có cách nào đọc lại hay xác minh bằng dữ liệu đầu ra.
+Under the general `OutputStream.write(int)` contract, only the low eight bits of the `int` argument are used as the output byte. With a null sink, that byte is not stored, so there is no way to read it back or verify it from output data.
 
-## 4. So sánh với các OutputStream lưu dữ liệu
+## 4. Comparison with Data-Storing `OutputStream`s
 
-| Loại đích | Dữ liệu có được giữ không? | Tình huống phù hợp |
+| Destination type | Is data retained? | Suitable scenario |
 | --- | --- | --- |
-| `OutputStream.nullOutputStream()` | Không | Chạy một đường ghi nhưng bỏ kết quả |
-| `ByteArrayOutputStream` | Có, trong bộ nhớ | Cần kiểm tra hoặc lấy byte để xử lý tiếp |
-| `FileOutputStream` | Có, tại đích tệp | Cần tạo/cập nhật file theo hợp đồng |
+| `OutputStream.nullOutputStream()` | No | Running a write path while discarding the result |
+| `ByteArrayOutputStream` | Yes, in memory | Needing to inspect or retrieve bytes for further processing |
+| `FileOutputStream` | Yes, at a file destination | Needing to create/update a file per contract |
 
-`ByteArrayOutputStream` có thể cấp phát/thay đổi vùng nhớ để lưu payload. Nếu chỉ muốn vứt payload, dùng nó rồi bỏ `toByteArray()` gây sử dụng bộ nhớ không cần thiết.
+`ByteArrayOutputStream` may allocate/resize memory to store the payload. If you only want to throw away the payload, using it and discarding `toByteArray()` causes unnecessary memory usage.
 
-### Một hàm export, hai đích
+### One Export Function, Two Destinations
 
-Tệp **`SinkComparison.java`**:
+File **`SinkComparison.java`**:
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -150,23 +150,23 @@ retained byte count: 7
 discarded: no stored bytes
 ```
 
-`export` không cần biết stream được cấp là loại nào. Với `memory`, bảy byte UTF-8 được lưu và có thể đọc lại; với `discard`, chúng bị bỏ. Câu “discarded” là thông báo mô tả hợp đồng sink, không phải kết quả từ phương thức quan sát nội bộ null sink.
+`export` does not need to know what kind of stream it was given. With `memory`, seven UTF-8 bytes are stored and can be read back; with `discard`, they are dropped. The `"discarded"` line is a message describing the sink contract, not the result of an inspection method on the null sink.
 
-**Kiểm thử nội dung:** Nếu mục tiêu là chứng minh serializer tạo JSON, CSV hoặc binary payload **đúng từng byte**, hãy dùng `ByteArrayOutputStream` và so sánh kết quả. Ghi thành công vào null sink **không chứng minh** byte được tạo đúng.
+**Testing contents:** If the goal is proving a serializer produces JSON, CSV, or a binary payload **byte-for-byte**, use `ByteArrayOutputStream` and compare the output. Successfully writing to a null sink **does not prove** the generated bytes are correct.
 
-## 5. Đọc hết nguồn và bỏ byte bằng InputStream.transferTo
+## 5. Draining a Source and Discarding Bytes with `InputStream.transferTo`
 
-`InputStream.transferTo(OutputStream)` có từ Java 9 và vẫn áp dụng với Java 11+. Nó đọc byte từ nguồn cho tới cuối và chuyển các byte đã đọc đến OutputStream. Nếu mọi thao tác thành công, kết quả trả về là **số byte được chuyển**, dù sink không lưu nội dung.
+`InputStream.transferTo(OutputStream)` exists since Java 9 and still applies in Java 11+. It reads bytes from the source until the end and transfers the read bytes to the `OutputStream`. If all operations succeed, the return value is the **number of bytes transferred**, even if the sink retains nothing.
 
-Đoạn minh họa trong phương thức có biến `source` kiểu `InputStream`:
+Illustrative snippet inside a method having an `InputStream` variable `source`:
 
 ```java
 long numberOfBytes = source.transferTo(OutputStream.nullOutputStream());
 ```
 
-Nên dùng `try-with-resources` nếu phương thức sở hữu nguồn/đích. Không nhầm số byte truyền với số ký tự Unicode.
+Use `try-with-resources` if the method owns the source/destination. Do not confuse the number of transferred bytes with the number of Unicode characters.
 
-### Ví dụ chạy độc lập: TransferToDiscard.java
+### Standalone Runnable Example: TransferToDiscard.java
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -205,17 +205,17 @@ transferred: 4
 remaining: 0
 ```
 
-Chữ `é` (U+00E9) chiếm 2 byte UTF-8, còn `A` và `B` mỗi ký tự 1 byte: tổng 4 byte. `transferTo` phản ánh số **byte thực sự đã chuyển**, không phải số ký tự. `source.available() == 0` ở đây đúng vì nguồn là `ByteArrayInputStream` đã hết dữ liệu; với InputStream bất kỳ, `available()==0` không nhất thiết chứng minh EOF.
+The letter `é` (U+00E9) takes 2 UTF-8 bytes, while `A` and `B` take 1 byte each: 4 bytes total. `transferTo` reflects the **actual bytes transferred**, not character count. `source.available() == 0` holds here because the source is an exhausted `ByteArrayInputStream`; for an arbitrary `InputStream`, `available() == 0` does not necessarily prove EOF.
 
-**Điều vẫn xảy ra:** hệ thống vẫn đọc nguồn, cấp phát bộ đệm (tùy cách triển khai), và có thể gặp `IOException` ở nguồn. Null sink chỉ bỏ byte ở **đích**; nó không làm cho quá trình đọc trở nên miễn phí.
+**What still happens:** the system still reads the source, allocates buffers (depending on implementation), and can encounter `IOException` on the source. The null sink only drops bytes at the **destination**; it does not make reading free.
 
-Nếu đã có `byte[] data` và chỉ cần biết độ dài, `data.length` đơn giản và trực tiếp hơn việc tạo `ByteArrayInputStream` rồi truyền đến null sink.
+If you already have `byte[] data` and only want its length, `data.length` is simpler and more direct than wrapping it in `ByteArrayInputStream` and passing it to a null sink.
 
-## 6. Dùng làm đích cuối cho một pipeline xử lý byte
+## 6. Using as the Final Sink of a Byte-Processing Pipeline
 
-Trong một pipeline, dữ liệu có thể được xử lý ở **wrapper** trước khi đến null sink. Ví dụ `DigestOutputStream` cập nhật `MessageDigest` từ các byte được ghi, sau đó chuyển tiếp byte đến đích ở dưới.
+In a pipeline, data can be processed in a **wrapper** before reaching the null sink. For example, `DigestOutputStream` updates a `MessageDigest` from the bytes written, then forwards those bytes to the underlying destination.
 
-Tệp **`DigestWithoutStorage.java`**:
+File **`DigestWithoutStorage.java`**:
 
 ```java
 import java.io.IOException;
@@ -252,15 +252,15 @@ SHA-256 bytes: 32
 Output stored in null sink: false
 ```
 
-`SHA-256` có digest dài 32 byte, và wrapper tính nó trong lúc byte chạy qua. Null sink không tự tính checksum; vai trò của nó chỉ là bỏ các byte sau wrapper. Nếu dữ liệu đã có ở dạng mảng byte, `digest.update(bytes)` trực tiếp thường đơn giản hơn. Ví dụ stream hữu ích hơn khi code tạo dữ liệu chỉ cho phép cung cấp `OutputStream`.
+`SHA-256` has a 32-byte digest, and the wrapper computes it as bytes flow through. The null sink does not compute checksums itself; its role is solely to discard bytes after the wrapper. If data is already in a byte array, calling `digest.update(bytes)` directly is usually simpler. The stream approach is more useful when the data-producing code only accepts an `OutputStream`.
 
-Nếu đặt `BufferedOutputStream` ở trước null sink, wrapper đó vẫn có thể đệm byte tạm trong bộ nhớ. Vì thế “null sink không lưu dữ liệu” là sự thật **về đích cuối**, không phải bảo đảm rằng toàn bộ pipeline không dùng bộ đệm hoặc không cấp phát bộ nhớ.
+If a `BufferedOutputStream` is placed in front of a null sink, that wrapper can still buffer bytes temporarily in memory. Thus "a null sink stores no data" is a fact **about the final destination**, not a guarantee that the whole pipeline uses no buffers or allocates no memory.
 
-## 7. Lifecycle: close và IOException
+## 7. Lifecycle: `close` and `IOException`
 
-Null sink đang mở sau khi được tạo. `close()` đóng nó; gọi `close()` lần nữa không có tác dụng. Sau khi đóng, **các lệnh write với tham số hợp lệ ném IOException**. Riêng `flush()` vẫn không làm gì kể cả khi đóng.
+A null sink is open upon creation. `close()` closes it; calling `close()` again has no effect. After closing, **`write` calls with valid arguments throw `IOException`**. `flush()` alone still does nothing even when closed.
 
-Tệp **`NullSinkLifecycle.java`**:
+File **`NullSinkLifecycle.java`**:
 
 ```java
 import java.io.IOException;
@@ -316,55 +316,55 @@ write(range) after close: IOException
 repeated close and flush: OK
 ```
 
-Hãy ưu tiên `try-with-resources` khi tạo stream trong một scope, ngay cả khi null sink không mở tài nguyên tệp. Nếu một wrapper nằm phía trên sink, hành vi đóng của **wrapper** phải được xét theo hợp đồng wrapper; không suy diễn quy tắc `flush()` của null sink cho tất cả stream.
+Prefer `try-with-resources` when creating streams within a scope, even though a null sink opens no file resource. If a wrapper sits above the sink, the **wrapper's** closing behavior must be evaluated according to the wrapper's contract; do not generalize the null sink's `flush()` rule to all streams.
 
-Một hàm được truyền OutputStream từ bên ngoài thường không tự đóng stream trừ khi hợp đồng sở hữu tài nguyên yêu cầu. Ngược lại, nơi tạo stream thường nên chịu trách nhiệm đóng nó.
+A function passed an `OutputStream` from outside normally does not close the stream itself unless the resource ownership contract requires it. Conversely, the code that creates the stream should generally be responsible for closing it.
 
-## 8. Tham số không hợp lệ: byte bị bỏ không có nghĩa lỗi bị bỏ
+## 8. Invalid Arguments: Discarding Bytes Does Not Mean Ignoring Errors
 
-`write(byte[] b)` và `write(byte[] b, int off, int len)` yêu cầu tham số hợp lệ. Theo hợp đồng chung:
+`write(byte[] b)` and `write(byte[] b, int off, int len)` require valid arguments. Under the general contract:
 
-- `b == null` là lỗi `NullPointerException`.
-- `off < 0`, `len < 0` hoặc đoạn `off/len` ra ngoài mảng là lỗi `IndexOutOfBoundsException`.
-- `len == 0` là một đoạn rỗng hợp lệ nếu `off` nằm trong phạm vi hợp lệ.
-- Sau `close()`, một lệnh ghi **hợp lệ về tham số** vào null sink phải ném `IOException`.
+- `b == null` is a `NullPointerException` error.
+- `off < 0`, `len < 0`, or an `off/len` slice outside the array is an `IndexOutOfBoundsException` error.
+- `len == 0` is a valid empty slice if `off` is within valid bounds.
+- After `close()`, a **valid-argument** write to a null sink must throw `IOException`.
 
-Khi nhiều điều kiện lỗi cùng đúng (chẳng hạn stream đã đóng và mảng lại null), **đừng viết logic phụ thuộc loại lỗi được báo trước** mà không có hợp đồng cụ thể. Cách kiểm thử rõ nhất là tách nhóm input sai ra khỏi nhóm trạng thái đóng.
+When multiple error conditions hold simultaneously (such as a closed stream and a null array), **do not write logic depending on which error is reported first** without a specific contract. The clearest testing strategy is separating invalid-input cases from closed-state cases.
 
-`OutputStream.nullOutputStream()` là một đối tượng thật. Nếu truyền tham chiếu `null` vào API nhận OutputStream, API có thể ném NPE theo hợp đồng của nó; điều đó hoàn toàn khác với việc truyền null sink hợp lệ.
+`OutputStream.nullOutputStream()` is a real object. Passing a `null` reference into an API expecting an `OutputStream` may throw an NPE per its contract; that is completely different from passing a valid null sink.
 
-## 9. Khi nào nên dùng, khi nào không?
+## 9. When to Use, When Not to Use?
 
-**Dùng null sink khi:**
+**Use a null sink when:**
 
-1. Một API sản sinh byte bắt buộc cần OutputStream, nhưng bạn chỉ muốn chạy code mà **không giữ sản phẩm**.
-2. Bạn muốn tiêu thụ dữ liệu từ InputStream qua `transferTo`, đồng thời không cần lưu byte ở đích.
-3. Một wrapper tạo tác dụng có ích, chẳng hạn tính digest/checksum, còn output payload cuối cùng không cần thiết.
-4. Bạn muốn tiêm một đích theo môi trường hoặc chế độ chạy vào cùng một hàm xuất dữ liệu.
+1. A byte-producing API requires an `OutputStream`, and you only want to run the code **without keeping the output**.
+2. You want to drain data from an `InputStream` via `transferTo` while having no need to store the destination bytes.
+3. A wrapper produces a useful side effect, such as computing a digest/checksum, while the final output payload is unneeded.
+4. You want to inject a destination based on environment or runtime mode into the same export function.
 
-**Không dùng null sink để:**
+**Do not use a null sink to:**
 
-- Kiểm tra **đúng/sai của payload** xuất ra: dùng `ByteArrayOutputStream` hoặc sink có khả năng quan sát byte.
-- Ghi dữ liệu mà người dùng cần truy xuất sau này: null sink không có file/byte array để khôi phục.
-- Đánh giá tốc độ ghi ổ đĩa hoặc mạng: null sink không có chi phí I/O của đích thật.
-- Giả định lỗi upstream biến mất: serializer, nguồn đọc, bộ mã hóa, checksum hoặc wrapper vẫn có thể lỗi.
-- Khẳng định dữ liệu nhạy cảm không bao giờ xuất hiện trong bộ nhớ/log: bỏ payload ở đích không xóa các bản sao đã được tạo ở trước nó.
+- Verify the **correctness of an emitted payload**: use `ByteArrayOutputStream` or a sink capable of observing bytes.
+- Write data users will need to retrieve later: a null sink has no file or byte array to recover from.
+- Benchmark disk or network write speed: a null sink lacks the I/O cost of a real destination.
+- Assume upstream errors vanish: serializers, read sources, encoders, checksums, or wrappers can still fail.
+- Claim sensitive data never appears in memory/logs: discarding payload at the sink does not erase copies already created upstream.
 
-Tránh đổi `System.out` toàn cục thành `PrintStream(OutputStream.nullOutputStream())` chỉ để “ẩn log” trong ứng dụng chung: việc này có thể che mất thông tin chẩn đoán của các phần khác. Dùng dependency injection hoặc truyền sink vào đúng hàm cần bỏ dữ liệu.
+Avoid globally swapping `System.out` with `PrintStream(OutputStream.nullOutputStream())` just to "hide logs" in a general application: this can suppress diagnostic information from other components. Use dependency injection or pass the sink only to the specific function whose output should be discarded.
 
-### Khác biệt với API gần tên
+### Differences from Similarly Named APIs
 
-- `InputStream.nullInputStream()`, cũng có từ Java 11, là **nguồn đọc rỗng** (gặp EOF), không phải sink nhận byte.
-- `Writer.nullWriter()` là **đích bỏ ký tự** ở tầng `Writer`, trong khi `OutputStream.nullOutputStream()` bỏ **byte**. Khi chuyển chuỗi thành byte, hãy chọn charset tường minh như `StandardCharsets.UTF_8`.
-- `ByteArrayOutputStream` lưu byte; `FileOutputStream` ghi tệp. Không có API `read()` trên một OutputStream chỉ ghi.
+- `InputStream.nullInputStream()`, also since Java 11, is an **empty read source** (hits EOF), not a byte-receiving sink.
+- `Writer.nullWriter()` is a **character-discarding destination** at the `Writer` layer, whereas `OutputStream.nullOutputStream()` discards **bytes**. When converting strings to bytes, choose an explicit charset such as `StandardCharsets.UTF_8`.
+- `ByteArrayOutputStream` stores bytes; `FileOutputStream` writes files. There is no `read()` API on a write-only `OutputStream`.
 
-## 10. Bộ regression test thực thi được
+## 10. Executable Regression Test Suite
 
-Chúng ta cần kiểm tra cả **đường mở**, **đường đóng**, **tham số sai** và **InputStream.transferTo**. Không nên chỉ kiểm tra rằng “không có file xuất hiện”: điều đó không chứng minh đúng quy tắc đóng hay ném exception.
+We should test the **open path**, **closed path**, **invalid arguments**, and **`InputStream.transferTo`**. Do not test merely that "no file appeared": that does not prove closing rules or exception behavior.
 
-Ví dụ sau dùng `AssertionError` trực tiếp. Lý do: câu lệnh `assert` của Java có thể không chạy nếu JVM không bật `-ea`.
+The example below uses `AssertionError` directly. Reason: Java's `assert` statement may not run if the JVM is launched without `-ea`.
 
-Tệp **`NullOutputStreamRegression.java`**:
+File **`NullOutputStreamRegression.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -455,39 +455,39 @@ java NullOutputStreamRegression
 PASS: 9 checks
 ```
 
-Số kiểm tra: một nhóm write khi mở, một null array, một sai range, một close/flush, ba write sau đóng và hai kiểm tra transfer = **9**. Nếu có lỗi, chương trình ném `AssertionError` kèm tên điều kiện. Trong dự án thực tế, có thể chuyển các trường hợp thành JUnit tests, bổ sung nguồn có lỗi I/O và wrapper cụ thể của ứng dụng.
+Check count: one open-writes group, one null array, one invalid range, one close/flush, three writes after close, and two transfer checks = **9**. On failure, the program throws `AssertionError` with the condition name. In real projects, you can translate these cases into JUnit tests, adding failing I/O sources and application-specific wrappers.
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| `write(int)`, `write(byte[])`, `write(range)` khi mở | Chấp nhận byte, không lưu kết quả |
-| `write(byte[])` với mảng null khi mở | `NullPointerException` |
-| `write(range)` với offset/length sai khi mở | `IndexOutOfBoundsException` |
-| `close()` nhiều lần | Không lỗi |
-| `flush()` sau `close()` | Không làm gì |
-| Các `write` hợp lệ sau đóng | `IOException` |
-| `transferTo` từ ByteArrayInputStream | Byte count chính xác, nguồn được đọc hết |
+| `write(int)`, `write(byte[])`, `write(range)` while open | Accepts bytes, stores no result |
+| `write(byte[])` with null array while open | `NullPointerException` |
+| `write(range)` with invalid offset/length while open | `IndexOutOfBoundsException` |
+| Multiple `close()` calls | No error |
+| `flush()` after `close()` | Does nothing |
+| Valid `write` calls after closing | `IOException` |
+| `transferTo` from `ByteArrayInputStream` | Accurate byte count, source fully drained |
 
-## 11. Câu hỏi củng cố
+## 11. Reinforcement Questions
 
-**1.** `OutputStream.nullOutputStream().write(65)` có in `A` ra console không?
+**1.** Does `OutputStream.nullOutputStream().write(65)` print `A` to the console?
 
-**2.** Sau `sink.close()`, `sink.flush()` và `sink.write(1)` có cùng kết quả không?
+**2.** After `sink.close()`, do `sink.flush()` and `sink.write(1)` produce the same outcome?
 
-**3.** Với nguồn `ByteArrayInputStream` chứa 100 byte, `source.transferTo(OutputStream.nullOutputStream())` có luôn trả 0 chỉ vì đích bỏ dữ liệu không?
+**3.** Given a `ByteArrayInputStream` containing 100 bytes, does `source.transferTo(OutputStream.nullOutputStream())` always return 0 just because the sink discards data?
 
-**4.** Muốn kiểm thử một serializer có xuất đúng từng byte, ta nên dùng loại sink nào?
+**4.** To test whether a serializer outputs the exact expected bytes, what kind of sink should you use?
 
-**5.** `OutputStream.nullOutputStream()` có giống tham chiếu `null` không?
+**5.** Is `OutputStream.nullOutputStream()` the same as a `null` reference?
 
-**6.** Bọc null sink trong `BufferedOutputStream` có bảo đảm cả pipeline không dùng bộ nhớ đệm không?
+**6.** Does wrapping a null sink in `BufferedOutputStream` guarantee the entire pipeline uses no buffer memory?
 
-**Đáp án:** 1. Không, byte bị bỏ và console là một stream khác. 2. Không: `flush()` no-op nhưng `write` sau đóng ném `IOException`. 3. Không: nếu truyền hết nguồn thành công, phương thức trả 100 vì đếm số byte đã chuyển. 4. `ByteArrayOutputStream` hoặc test sink cho phép so sánh byte. 5. Không: null sink là một đối tượng OutputStream hợp lệ. 6. Không: wrapper vẫn có thể cấp phát buffer dù đích cuối bỏ dữ liệu.
+**Answers:** 1. No, the byte is discarded and the console is a different stream. 2. No: `flush()` is a no-op, whereas `write` after closing throws `IOException`. 3. No: if the whole source transfers successfully, it returns 100 because it counts bytes transferred. 4. `ByteArrayOutputStream` or a test sink that allows comparing bytes. 5. No: a null sink is a valid `OutputStream` object. 6. No: the wrapper can still allocate buffers even though the final destination discards data.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Java 11 — OutputStream.nullOutputStream, write, flush, close](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/OutputStream.html).
-- [Java 25 — OutputStream.nullOutputStream (API vẫn tồn tại)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStream.html).
-- [Java 11 — InputStream.transferTo và nullInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html).
+- [Java 25 — OutputStream.nullOutputStream (API still exists)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/OutputStream.html).
+- [Java 11 — InputStream.transferTo and nullInputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html).
 - [Java 11 — ByteArrayOutputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/ByteArrayOutputStream.html).
 - [Java 11 — DigestOutputStream](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/security/DigestOutputStream.html).
 - [Java 11 — Writer.nullWriter](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/Writer.html).

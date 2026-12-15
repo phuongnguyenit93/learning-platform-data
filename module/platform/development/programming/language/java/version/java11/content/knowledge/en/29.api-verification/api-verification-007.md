@@ -1,111 +1,111 @@
-# Thay cấu hình phụ thuộc implementation bằng hợp đồng được hỗ trợ (Java 11+)
+# Replacing Implementation-Dependent Configuration with Supported Contracts (Java 11+)
 
-## 1. Định hướng: kiểm chứng API, không chỉ kiểm chứng chương trình có chạy
+## 1. Orientation: verify the API, not merely that the program runs
 
-Trong Java, một ứng dụng có thể biên dịch và chạy trên một phiên bản JVM, nhưng hỏng sau bản cập nhật JDK, đổi vendor, chuyển hệ điều hành hoặc cập nhật thư viện. Một nguồn rủi ro thường gặp là **phụ thuộc vào chi tiết triển khai** — class nội bộ, private field, đường dẫn runtime, tên provider, JVM flags không được cam kết, hoặc tên class implementation được lấy từ config.
+In Java, an application can compile and run on one JVM version, yet break after a JDK update, vendor switch, OS change, or library upgrade. A common source of risk is **depending on implementation details** — internal classes, private fields, runtime paths, provider names, unguaranteed JVM flags, or implementation class names loaded from config.
 
-Đề bài “**Thay cấu hình phụ thuộc implementation bằng hợp đồng được hỗ trợ**” yêu cầu một thay đổi mang tính kiến trúc: mô tả **hành vi cần thiết** trong cấu hình và mã của ứng dụng, rồi hiện thực hành vi đó thông qua **public API/SPI được tài liệu hóa**, thay vì cố định một cơ chế nội bộ chỉ đúng với một JDK.
+The topic "**Replacing implementation-dependent configuration with supported contracts**" requires an architectural shift: express the **required behavior** in your application's configuration and code, then implement that behavior via **documented public APIs/SPIs**, rather than hardcoding an internal mechanism true for only one JDK.
 
-Ví dụ:
-- Cần encode Base64 → `java.util.Base64`, không dùng lớp `sun.misc` cũ.
-- Cần kết nối HTTP với timeout cụ thể → `java.net.http.HttpClient`, không khởi tạo một class nội bộ của client.
-- Cần SHA-256 → `MessageDigest.getInstance("SHA-256")`, không phụ thuộc nhà cung cấp `"SUN"` khi không có yêu cầu đặc biệt.
-- Cần charset cho dữ liệu → `StandardCharsets.UTF_8`, không đoán platform default.
-- Cần một provider/strategy tùy biến → public interface + `ServiceLoader`, không reflection vào private class.
-- Cần xác nhận tương thích Java 11 → `javac --release 11`, `jdeps --jdk-internals`, `jdeprscan` và tests.
+Examples:
+- Need Base64 encoding → `java.util.Base64`, not legacy `sun.misc` classes.
+- Need HTTP connections with a specific timeout → `java.net.http.HttpClient`, not instantiating an internal client class.
+- Need SHA-256 → `MessageDigest.getInstance("SHA-256")`, without pinning provider `"SUN"` unless specifically required.
+- Need a charset for data → `StandardCharsets.UTF_8`, without guessing the platform default.
+- Need a custom provider/strategy → public interface + `ServiceLoader`, not reflection into private classes.
+- Need to verify Java 11 compatibility → `javac --release 11`, `jdeps --jdk-internals`, `jdeprscan`, and tests.
 
-Các nguyên tắc này vẫn còn áp dụng trên JDK hiện đại. Bài không đề xuất các API nội bộ/legacy làm cách giải quyết lâu dài.
+These principles still apply on modern JDKs. This lesson does not recommend internal/legacy APIs as long-term solutions.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, bạn sẽ có khả năng:
-1. Phân loại một dependency là standard Java SE API, documented JDK API, supported SPI, vendor contract, hay implementation detail.
-2. Tìm “ý định nghiệp vụ” phía sau một option hoặc tên class nội bộ.
-3. Thiết kế schema cấu hình có tên/đơn vị/default/giới hạn và lỗi được công bố.
-4. Thay code theo public factory/interface, không dựa vào tên class hoặc private field.
-5. Kiểm thử positive/negative cases và khả năng chạy nhiều JDK/vận hành.
-6. Hiểu giới hạn của các lệnh mở module (`--add-opens`/`--add-exports`) và `jdeps`.
-7. Chạy được hai chương trình Java 11: public-contract configuration và ServiceLoader SPI.
+After this lesson, you will be able to:
+1. Classify a dependency as a standard Java SE API, documented JDK API, supported SPI, vendor contract, or implementation detail.
+2. Identify the "business intent" behind an internal option or class name.
+3. Design a configuration schema with clear names/units/defaults/bounds and documented errors.
+4. Rewrite code around public factories/interfaces rather than class names or private fields.
+5. Test positive/negative cases and multi-JDK/operational compatibility.
+6. Understand the limits of module-opening commands (`--add-opens`/`--add-exports`) and `jdeps`.
+7. Run two Java 11 programs: public-contract configuration and ServiceLoader SPI.
 
-## 2. Hợp đồng được hỗ trợ là gì?
+## 2. What is a supported contract?
 
-**Contract** là giao ước về tên, kiểu, hành vi, lỗi, giới hạn, định dạng dữ liệu và phiên bản hỗ trợ do bên sở hữu API/config công bố. Từ “hỗ trợ” không có nghĩa implementation luôn giống nhau; nó nghĩa người dùng có thể dựa vào **hành vi được cam kết** trong phạm vi phiên bản/nhà cung cấp đã xác định.
+A **contract** is an agreement on names, types, behavior, errors, bounds, data formats, and supported versions published by the owner of an API/config. "Supported" does not mean the implementation never changes; it means users can rely on the **promised behavior** within the specified version/vendor scope.
 
-| Loại | Ví dụ Java 11 | Bản chất cam kết |
+| Type | Java 11 example | Nature of commitment |
 | --- | --- | --- |
-| Java SE standard API | `java.nio.file.Files`, `java.util.Base64`, `java.time.Duration` | Contract được chuẩn hóa ở Java SE và Javadoc |
-| Public JDK API | `java.net.http.HttpClient`, `jdk.jfr` | Tài liệu công khai nêu chức năng; phải xác định runtime/module hỗ trợ |
-| Standard SPI | `ServiceLoader`, Java Security provider framework | Interface và quy tắc provider discovery được công bố |
-| Library API | Public API của một thư viện đang duy trì | Contract theo docs/version và support policy của thư viện |
-| Application config | `http.connectTimeoutMillis=1500` | Đội ứng dụng sở hữu schema, validation, default và migration |
-| Vendor-specific documented option | Một số JVM flags/setting hiệu năng | Có thể được hỗ trợ trong runtime/version đã nêu; không portable mặc định |
-| Implementation private/internal | `jdk.internal.*`, private JDK fields | Không được coi là ứng dụng-facing compatibility contract |
+| Java SE standard API | `java.nio.file.Files`, `java.util.Base64`, `java.time.Duration` | Standardized contract in Java SE and Javadoc |
+| Public JDK API | `java.net.http.HttpClient`, `jdk.jfr` | Public documentation states functionality; verify runtime/module support |
+| Standard SPI | `ServiceLoader`, Java Security provider framework | Published interface and provider discovery rules |
+| Library API | Public API of a maintained library | Contract per library docs/version and support policy |
+| Application config | `http.connectTimeoutMillis=1500` | Application team owns schema, validation, defaults, and migration |
+| Vendor-specific documented option | Certain performance JVM flags/settings | May be supported in stated runtime/version; not portable by default |
+| Private/internal implementation | `jdk.internal.*`, private JDK fields | Not an application-facing compatibility contract |
 
-**Không đánh giá chỉ bằng package prefix.** Một số `com.sun.*` là JDK-specific APIs có tài liệu; một số class `public` vẫn là internal hoặc không được export qua module boundary. Phải đọc API docs/module metadata và xác nhận scope. Ngược lại, code reflection được chạy thành công hôm nay không có nghĩa private fields được đảm bảo tồn tại ngày mai.
+**Do not judge solely by package prefix.** Some `com.sun.*` packages are documented JDK-specific APIs; some `public` classes are still internal or unexported across module boundaries. Read API docs/module metadata and verify scope. Conversely, reflection code succeeding today does not guarantee private fields will still exist tomorrow.
 
-### 2.1. Cam kết về hành vi, không về concrete class
+### 2.1. Commitment to behavior, not concrete classes
 
-`HttpClient.newBuilder().build()` trả một `HttpClient` có những API và behavior được công bố. Concrete class mà một JDK chọn dùng không phải điều client code cần biết. Test nên xác nhận timeout, redirect policy hoặc response thực, không viết:
+`HttpClient.newBuilder().build()` returns an `HttpClient` with published APIs and behavior. Which concrete class a JDK chooses to instantiate is not something client code needs to know. Tests should verify timeout, redirect policy, or actual responses rather than writing:
 
 ```java
-// PHẢN VÍ DỤ - mã minh họa, phụ thuộc implementation:
+// ANTI-PATTERN - illustrative code, implementation-dependent:
 boolean correct = client.getClass().getName()
         .equals("jdk.internal.net.http.HttpClientImpl");
 ```
 
-Một bản cập nhật có thể thay tên class mà vẫn giữ nguyên contract, khiến test kiểu này thất bại không cần thiết.
+An update can rename the class while preserving the contract, causing tests like this to fail unnecessarily.
 
-### 2.2. API công khai cũng có giới hạn
+### 2.2. Public APIs also have limits
 
-Dùng public APIs không xóa được lỗi input hoặc môi trường: `IOException`, `NoSuchAlgorithmException`, `IllegalArgumentException`, `ServiceConfigurationError`, khác biệt provider/filesystem, network issues. Thiết kế đúng phải bám **preconditions, error behavior và documentation**. “Không phụ thuộc implementation” không đồng nghĩa “không cần testing”.
+Using public APIs does not eliminate input or environmental errors: `IOException`, `NoSuchAlgorithmException`, `IllegalArgumentException`, `ServiceConfigurationError`, provider/filesystem differences, or network issues. Proper design must adhere to **preconditions, error behavior, and documentation**. "Implementation-independent" does not mean "no testing needed".
 
-## 3. Những dấu hiệu của cấu hình dễ vỡ
+## 3. Signs of fragile configuration
 
-| Dấu hiệu | Phụ thuộc gì? | Cách xác minh |
+| Sign | What does it depend on? | How to verify |
 | --- | --- | --- |
-| `impl.class=jdk.internal....` | Tên class private của JDK | Xác định public factory/interface thực sự cần |
-| `Class.forName("sun....")` | Runtime implementation package | Tìm documented API/SPI |
-| `Field.setAccessible(true)` vào Java core | Nội bộ/layout, module openness | Sử dụng getter/method public đúng mục tiêu |
-| `--add-opens` không rõ lý do | Deep reflection vào internals | Rà dependency, owner và migration path |
-| `--add-exports` | Truy cập package không được export bình thường | Thay bằng public API, coi flag là workaround |
-| `digest.provider=SUN` | Provider cụ thể | Dùng JCA algorithm selection nếu policy cho phép |
-| `sun.*`/`jdk.*` system property chưa được tài liệu hóa | Hidden implementation switch | Xác nhận hỗ trợ ở JDK/vendor target; tránh như app contract |
-| `http.clientImpl=...` | Class network engine | `HttpClient` builder + public options |
-| Test so `getClass().getName()` | Concrete factory result | Test output và semantics |
-| Đường dẫn cố định vào `java.home` hoặc runtime JARs | Layout bản phân phối JDK | Dùng public resource/process/file API |
-| Nhiều cờ `-XX` lấy từ diễn đàn cũ | Vendor/release-dependent tuning | Đọc docs của JVM, đo và rollback |
+| `impl.class=jdk.internal....` | Private JDK class name | Identify the public factory/interface actually needed |
+| `Class.forName("sun....")` | Runtime implementation package | Find documented API/SPI |
+| `Field.setAccessible(true)` into Java core | Internal layout, module openness | Use targeted public getters/methods |
+| `--add-opens` with unclear reason | Deep reflection into internals | Audit dependency, owner, and migration path |
+| `--add-exports` | Accessing normally unexported package | Replace with public API; treat flag as workaround |
+| `digest.provider=SUN` | Specific provider | Use JCA algorithm selection if policy allows |
+| Undocumented `sun.*`/`jdk.*` system property | Hidden implementation switch | Check support on target JDK/vendor; avoid as app contract |
+| `http.clientImpl=...` | Network engine class | `HttpClient` builder + public options |
+| Tests comparing `getClass().getName()` | Concrete factory result | Test output and semantics |
+| Hardcoded paths into `java.home` or runtime JARs | JDK distribution layout | Use public resource/process/file APIs |
+| Miscellaneous `-XX` flags copied from old forums | Vendor/release-dependent tuning | Read JVM docs, benchmark, and keep rollback |
 
-**Không phải mọi cờ `-XX` đều sai.** Một số là documented runtime options. Sai là biến các cờ/đường dẫn ấy thành yêu cầu portable cho mọi JVM mà không có support matrix.
+**Not every `-XX` flag is wrong.** Some are documented runtime options. The mistake is turning those flags/paths into a portable requirement across all JVMs without a support matrix.
 
-### 3.1. Phụ thuộc ẩn ngoài imports
+### 3.1. Hidden dependencies beyond imports
 
-Không chỉ tìm `import sun.*`. Kiểm tra:
+Do not just grep for `import sun.*`. Check:
 - Dynamic reflection, `MethodHandles.privateLookupIn`, private member access.
-- Class name lưu trong properties/YAML/JSON/env var.
-- Dependencies đã biên dịch, shaded/multi-release JARs.
-- Build scripts/launcher config, Java agents, JNI/native code.
-- `META-INF/services` và resource packaging.
+- Class names stored in properties/YAML/JSON/env vars.
+- Precompiled dependencies, shaded/multi-release JARs.
+- Build scripts/launcher configs, Java agents, JNI/native code.
+- `META-INF/services` and resource packaging.
 - Vendor-specific security providers/keystores.
-- Test assert internal implementation details.
-- Cấu hình encoding/locale/timezone/OS paths mặc định.
+- Tests asserting internal implementation details.
+- Default encoding/locale/timezone/OS path configs.
 
-Kết quả `jdeps` không thay thế việc tìm class names được xây động bằng string hoặc cấu hình.
+`jdeps` output does not replace searching for class names constructed dynamically via strings or configuration.
 
-## 4. Mô hình chuyển đổi: ý định → hợp đồng → implementation ẩn
+## 4. Transformation model: intent → contract → hidden implementation
 
 ```text
-Cấu hình cũ (dễ vỡ)
+Legacy config (fragile)
   internal.class = jdk.internal...
   digest.provider = SUN
   timeout = 1500
   reflect.privateField = ...
 
               |
-       Xác định nhu cầu
+       Identify intent
               |
               v
 
-Cấu hình ứng dụng mới (ổn định về ý nghĩa)
+New application config (semantically stable)
   digest.algorithm = SHA-256
   storage.charset = UTF-8
   http.connectTimeoutMillis = 1500
@@ -116,33 +116,33 @@ Cấu hình ứng dụng mới (ổn định về ý nghĩa)
               |
               v
 
-API/SPI công khai
+Public API/SPI
   MessageDigest.getInstance(algorithm)
   Files.* / StandardCharsets.UTF_8
   HttpClient.newBuilder()
   ServiceLoader<Formatter>
 ```
 
-Hợp đồng phải đáp ứng:
-- **Tên config diễn đạt hành vi**, không chỉ vị trí field/class.
-- **Đơn vị và phạm vi** rõ: timeout connect khác request timeout; ms khác s.
-- **Giá trị hợp lệ** được giới hạn, default công bố.
-- **Lỗi có chính sách**: reject, fallback hay warning tùy rủi ro.
-- **Versioning**: mô tả migration key cũ → mới.
-- **Bảo mật**: không log credentials, không arbitrary class loading từ input không tin cậy.
-- **Quan sát**: xác minh effective settings bằng API, không in private implementation class.
+The contract must satisfy:
+- **Config names express behavior**, not field/class locations.
+- **Clear units and scope**: connect timeout differs from request timeout; ms differs from s.
+- **Valid values** are bounded, with published defaults.
+- **Error policy**: reject, fallback, or warn depending on risk.
+- **Versioning**: document old → new key migration.
+- **Security**: never log credentials; never allow arbitrary class loading from untrusted input.
+- **Observability**: verify effective settings via APIs, not by printing private implementation classes.
 
-### 4.1. Ví dụ timeout
+### 4.1. Timeout example
 
-`http.timeout=1500` mơ hồ. Trong Java 11 `HttpClient`:
-- `connectTimeout(Duration)`: timeout cho việc thiết lập kết nối.
-- `HttpRequest.Builder.timeout(Duration)`: timeout dành cho một request.
+`http.timeout=1500` is ambiguous. In Java 11 `HttpClient`:
+- `connectTimeout(Duration)`: timeout for establishing the connection.
+- `HttpRequest.Builder.timeout(Duration)`: timeout for a single request.
 
-Không tự coi connect timeout 1,5 giây là deadline cho mọi attempt/retry trong service. Nếu yêu cầu nghiệp vụ là tổng deadline thì cần một contract khác, có thời gian và cách hủy/retry phù hợp.
+Do not assume a 1.5-second connect timeout acts as an overall deadline across all attempts/retries in a service. If the business requirement is a total deadline, define a separate contract with its own budget and cancellation/retry handling.
 
 ### 4.2. Config allowlist
 
-Một schema có thể nhận đúng bốn khóa:
+A schema might accept exactly four keys:
 
 ```properties
 storage.charset=UTF-8
@@ -151,15 +151,15 @@ http.connectTimeoutMillis=1500
 http.redirects=NEVER
 ```
 
-Nếu đọc thêm `jdk.internal.http.impl=SomeImpl` từ input, chương trình có thể **từ chối** vì khóa ngoài contract. Đây là key giả định do bài tạo, **không khẳng định JVM có một system property thật như vậy**.
+If `jdk.internal.http.impl=SomeImpl` is also read from input, the program can **reject** it as an out-of-contract key. This is a hypothetical key created by the lesson, **not a claim that the JVM has such a real system property**.
 
-Với hệ thống cần nhiều phiên bản config, nên có schema version và deprecation window; đừng âm thầm bỏ key cũ rồi đổi hành vi không thông báo.
+For systems requiring multiple config versions, include a schema version and deprecation window; never silently drop old keys and change behavior without notice.
 
-## 5. Những thay thế API nên ưu tiên
+## 5. Preferred API replacements
 
 ### 5.1. Base64
 
-`sun.misc.BASE64Encoder` là ví dụ điển hình của phụ thuộc nội bộ không nên dùng. API công khai:
+`sun.misc.BASE64Encoder` is a classic example of an internal dependency to avoid. Public API:
 
 ```java
 String encoded = Base64.getUrlEncoder().withoutPadding()
@@ -169,22 +169,22 @@ String decoded = new String(
         StandardCharsets.UTF_8);
 ```
 
-Đoạn trên chỉ là **mảnh mã** trong phương thức, cần imports. `Base64` có Basic, URL-safe và MIME encoders. Chọn đúng **wire format**: thay một encoder cũ bằng URL-safe không padding có thể làm khác dữ liệu đã lưu, nên cần golden tests cho backward compatibility.
+The snippet above is a **code fragment** inside a method and needs imports. `Base64` provides Basic, URL-safe, and MIME encoders. Pick the exact **wire format**: replacing an older encoder with unpadded URL-safe Base64 can alter persisted data, so add golden tests for backward compatibility.
 
-### 5.2. Files và charset
+### 5.2. Files and charset
 
 ```java
 String text = Files.readString(path, StandardCharsets.UTF_8);
 Files.writeString(path, text, StandardCharsets.UTF_8);
 ```
 
-Đây là mảnh mã với `Path path` và xử lý `IOException` phù hợp. `Files.readString/writeString` tồn tại từ Java 11. Không cần gọi lớp file system nội bộ hoặc đoán encoding từ OS.
+This is a code fragment with `Path path` and proper `IOException` handling. `Files.readString/writeString` exist since Java 11. No need to call internal filesystem classes or guess OS encoding.
 
-**Không tuyên bố mọi API no-charset đều phụ thuộc platform.** Ví dụ `Files.newBufferedReader(Path)` trong Java 11 dùng UTF-8 theo contract. Quan trọng là xác định encoding theo **API cụ thể**, thay vì suy từ implementation hoặc default mọi nơi.
+**Do not claim all no-charset APIs depend on the platform.** For example, `Files.newBufferedReader(Path)` in Java 11 uses UTF-8 per contract. What matters is verifying encoding per **specific API**, rather than inferring from implementations or defaults everywhere.
 
-Nếu dữ liệu legacy được mã hóa bằng charset khác, phải xây migration đọc/ghi rõ ràng; việc chỉ đổi sang UTF-8 có thể làm dữ liệu cũ giải mã sai.
+If legacy data was encoded with a different charset, build an explicit read/write migration; simply switching to UTF-8 can misdecode legacy data.
 
-### 5.3. JCA và MessageDigest
+### 5.3. JCA and MessageDigest
 
 ```java
 MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -192,11 +192,11 @@ byte[] result = digest.digest(
         "hello".getBytes(StandardCharsets.UTF_8));
 ```
 
-`MessageDigest.getInstance("SHA-256")` sử dụng cơ chế security provider discovery được Java công bố. Không buộc `"SUN"` nếu không có yêu cầu compliance/hardware. SHA-256 là thuật toán chuẩn theo contract, dữ liệu digest không thay đổi vì concrete provider class khác.
+`MessageDigest.getInstance("SHA-256")` uses Java's published security provider discovery mechanism. Do not force `"SUN"` unless required by compliance/hardware. SHA-256 is a standard algorithm by contract; digest bytes do not change across concrete provider classes.
 
-Trong môi trường FIPS/HSM có thể cần provider cụ thể. Khi đó hãy dùng **public JCA API với provider được phê duyệt**, document version/registration/policy và fail closed khi không đáp ứng. “Portable” không phải lý do bỏ ràng buộc bảo mật.
+In FIPS/HSM environments a specific provider may be required. In that case, use the **public JCA API with an approved provider**, document version/registration/policy, and fail closed when unavailable. "Portability" is never a reason to bypass security requirements.
 
-**SHA-256 thuần không phải giải pháp password storage.** Demo chỉ kiểm chứng digest bytes của một test string.
+**Plain SHA-256 is not a password storage solution.** The demo only verifies digest bytes of a test string.
 
 ### 5.4. HttpClient public builder
 
@@ -207,26 +207,26 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là mảnh mã cần imports. Không phụ thuộc lớp HTTP concrete, internal connection pools hay các private flags. Contract của HTTP/2 là **version preference**; nếu thật sự gửi request phải xem `HttpResponse.version()` để biết phiên bản được dùng, không dựa tên implementation.
+This is a code fragment needing imports. It does not depend on concrete HTTP classes, internal connection pools, or private flags. HTTP/2 configuration is a **version preference**; if actually sending requests, inspect `HttpResponse.version()` to see which version was negotiated rather than relying on implementation names.
 
 ### 5.5. String internals
 
-Phụ thuộc vào private field `String.value` hoặc byte layout bên trong JDK không phải contract. Để lấy bytes theo encoding, dùng `String.getBytes(StandardCharsets.UTF_8)`. Để xử lý UTF-16 units, dùng `charAt` hoặc `toCharArray()`; để xử lý code points, dùng `codePoints()`.
+Depending on the private `String.value` field or internal JDK byte layout is not a contract. To obtain encoded bytes, use `String.getBytes(StandardCharsets.UTF_8)`. For UTF-16 units, use `charAt` or `toCharArray()`; for code points, use `codePoints()`.
 
-`String.length()` trả số **UTF-16 code units**, không phải số Unicode code points. Thay internals bằng public API vẫn đòi hỏi hiểu đúng semantics Unicode.
+`String.length()` returns the count of **UTF-16 code units**, not Unicode code points. Replacing internals with public APIs still requires understanding Unicode semantics properly.
 
-## 6. SPI và ServiceLoader: mở rộng bằng interface
+## 6. SPI and ServiceLoader: extending via interfaces
 
-Khi cần thay thế implementation, một public **service interface** và `ServiceLoader` thường là công cụ đúng:
-- Consumer chỉ import service API.
-- Provider class triển khai interface và được đăng ký bằng resource hoặc JPMS module declaration.
-- Không dùng `Class.forName` để đoán tên private JDK class trong business code.
-- Provider discovery/instantiation theo contract `ServiceLoader`.
-- Khi có nhiều providers, phải định nghĩa **selection policy** chứ không mặc nhiên tin thứ tự.
+When implementations must be swappable, a public **service interface** and `ServiceLoader` are usually the right tools:
+- Consumers import only the service API.
+- Provider classes implement the interface and are registered via resources or JPMS module declarations.
+- Do not use `Class.forName` to guess private JDK class names in business code.
+- Provider discovery/instantiation follows the `ServiceLoader` contract.
+- When multiple providers exist, define a **selection policy** instead of blindly trusting iteration order.
 
-### 6.1. Ví dụ nhiều file runnable trên Java 11
+### 6.1. Multi-file runnable example on Java 11
 
-Tạo:
+Create:
 
 ```text
 src/lesson/api/Formatter.java
@@ -274,13 +274,13 @@ public final class ServiceConsumer {
 }
 ```
 
-**Nội dung `out/META-INF/services/lesson.api.Formatter`** (một dòng):
+**Contents of `out/META-INF/services/lesson.api.Formatter`** (one line):
 
 ```text
 lesson.impl.UpperFormatter
 ```
 
-Lệnh **Unix/macOS shell** minh họa đặt metadata rồi biên dịch:
+Illustrative **Unix/macOS shell** commands to write metadata and compile:
 
 ```bash
 mkdir -p out/META-INF/services
@@ -292,41 +292,41 @@ javac -encoding UTF-8 --release 11 -d out \
 java -cp out lesson.api.ServiceConsumer
 ```
 
-Trên Windows dùng lệnh tạo file tương đương và chạy `javac` với các path phù hợp, không sao chép `mkdir -p` hay `printf` nếu dùng PowerShell.
+On Windows, use equivalent file creation commands and pass the appropriate paths to `javac`; do not copy `mkdir -p` or `printf` verbatim in PowerShell.
 
-**Stdout đã kiểm chứng trên JDK 24 với `--release 11`:**
+**Verified stdout on JDK 24 with `--release 11`:**
 
 ```text
 spiResult=PORTABLE
 usesPublicInterface=true
 ```
 
-`ServiceLoader.findFirst()` có trên Java 11. Trong production, khi có nhiều providers, `findFirst` không phải chính sách chọn provider business đủ an toàn. Hãy công bố id/capability và xử lý xung đột, provider errors, trust boundary.
+`ServiceLoader.findFirst()` exists in Java 11. In production, when multiple providers exist, `findFirst` is not a sufficiently safe business selection policy. Publish an id/capability and handle conflicts, provider errors, and trust boundaries.
 
-**Lưu ý quan trọng:** lớp `lesson.impl.UpperFormatter` nằm trong `META-INF/services` không vi phạm nguyên tắc: đây là registration metadata **theo hợp đồng SPI**, do provider owner cung cấp. Điểm cần tránh là business code tự đoán tên **implementation private của JDK/framework** mà không có contract.
+**Important note:** placing `lesson.impl.UpperFormatter` inside `META-INF/services` does not violate the principle: that is registration metadata **per the SPI contract**, supplied by the provider owner. What must be avoided is business code guessing **private JDK/framework implementation names** without a contract.
 
-### 6.2. Named modules dùng uses/provides
+### 6.2. Named modules use `uses`/`provides`
 
-Trong JPMS, service consumer module dùng `uses lesson.api.Formatter;`; provider module dùng `provides lesson.api.Formatter with lesson.impl.UpperFormatter;` cùng `requires` tới API module. Cần `exports` package API đúng mức.
+In JPMS, the service consumer module declares `uses lesson.api.Formatter;`; the provider module declares `provides lesson.api.Formatter with lesson.impl.UpperFormatter;` along with `requires` on the API module. The API package must be properly `exports`-ed.
 
-Đây là **nguyên tắc module-info** chứ không phải file độc lập trong ví dụ classpath. Không trộn cơ chế resource classpath với named-module packaging mà không kiểm tra build.
+This is a **`module-info` principle**, not a standalone file in the classpath example. Do not mix classpath resource mechanisms with named-module packaging without verifying the build.
 
-### 6.3. Failure modes của SPI
+### 6.3. Failure modes of SPI
 
-`ServiceConfigurationError` có thể xảy ra khi provider class không load được, resource format sai, dependencies thiếu hoặc provider không hợp lệ. Nếu service bắt buộc, nên fail-fast với lỗi rõ. Nếu optional, có thể xác định documented fallback. Không che lỗi provider bằng cách bắt mọi `Throwable` rồi tiếp tục một cách im lặng.
+`ServiceConfigurationError` can happen when a provider class fails to load, the resource format is invalid, dependencies are missing, or the provider is invalid. If the service is mandatory, fail fast with a clear error. If optional, define a documented fallback. Never mask provider errors by catching all `Throwable` and continuing silently.
 
-## 7. Chương trình Java 11 chính: cấu hình theo hợp đồng
+## 7. Primary Java 11 program: contract-based configuration
 
-`SupportedContractDemo.java` minh họa:
-- Load UTF-8 properties bằng `Files.newBufferedReader(path, UTF_8)` và `Properties.load(Reader)`.
-- Chỉ nhận bốn keys có ý nghĩa công khai.
-- Từ chối key nội bộ giả lập và timeout không hợp lệ.
-- Map timeout và redirect policy sang `HttpClient` public builder.
-- Dùng `MessageDigest` với thuật toán SHA-256 thay vì provider name.
-- Round-trip Base64 URL-safe với UTF-8.
-- Không gửi request ra Internet và xóa file config **tạm** sau test.
+`SupportedContractDemo.java` demonstrates:
+- Loading UTF-8 properties via `Files.newBufferedReader(path, UTF_8)` and `Properties.load(Reader)`.
+- Accepting only four keys with public semantics.
+- Rejecting a simulated internal key and invalid timeout.
+- Mapping timeout and redirect policy to the `HttpClient` public builder.
+- Using `MessageDigest` with algorithm SHA-256 instead of a provider name.
+- Round-tripping URL-safe Base64 with UTF-8.
+- Making no Internet requests and deleting the **temporary** config file after testing.
 
-### 7.1. Mã nguồn SupportedContractDemo.java
+### 7.1. Source code `SupportedContractDemo.java`
 
 ```java
 import java.io.IOException;
@@ -472,14 +472,14 @@ public final class SupportedContractDemo {
 }
 ```
 
-### 7.2. Biên dịch và stdout
+### 7.2. Compile and stdout
 
 ```bash
 javac -encoding UTF-8 --release 11 SupportedContractDemo.java
 java SupportedContractDemo
 ```
 
-**Stdout thực tế, biên dịch mức Java 11 và chạy trên JDK 24:**
+**Actual stdout, compiled at Java 11 level and run on JDK 24:**
 
 ```text
 charset=UTF-8
@@ -492,121 +492,121 @@ invalidTimeoutRejected=true
 implementationClassPinned=false
 ```
 
-### 7.3. Diễn giải chính xác
+### 7.3. Accurate interpretation
 
-- `charset=UTF-8`: app chọn charset chuẩn thay vì đoán platform.
-- `timeoutMillis=1500`: public `HttpClient.connectTimeout` phản ánh cấu hình; client đã tạo nhưng không gửi network request.
-- `redirects=NEVER`: enum public giữ chính sách điều hướng.
-- `sha256Hello=...`: digest SHA-256 deterministic của UTF-8 bytes `"hello"`; không test provider class name.
-- `base64RoundTrip=true`: URL-safe Base64 encoder/decoder khôi phục đầu vào.
-- `unknownImplKeyRejected=true`: schema từ chối khóa `jdk.internal.http.impl` **giả lập**, không khẳng định JVM có property này.
-- `invalidTimeoutRejected=true`: policy của demo chặn timeout 0 ngoài khoảng 1–60.000 ms. Đây là **application policy**, không là contract chung về mọi timeout Java.
-- `implementationClassPinned=false`: dòng output cố ý mô tả thiết kế demo; không phải công cụ quét code tự động.
+- `charset=UTF-8`: the app picks a standard charset instead of guessing the platform default.
+- `timeoutMillis=1500`: public `HttpClient.connectTimeout` reflects the config; the client is created without sending a network request.
+- `redirects=NEVER`: public enum holds the redirect policy.
+- `sha256Hello=...`: deterministic SHA-256 digest of UTF-8 bytes `"hello"`; does not assert provider class names.
+- `base64RoundTrip=true`: URL-safe Base64 encoder/decoder restores the input.
+- `unknownImplKeyRejected=true`: the schema rejects the **simulated** `jdk.internal.http.impl` key, without claiming the JVM has this property.
+- `invalidTimeoutRejected=true`: the demo's policy blocks timeout 0 outside 1–60,000 ms. This is an **application policy**, not a general contract for all Java timeouts.
+- `implementationClassPinned=false`: an output line deliberately describing the demo's design; not an automated code scanner.
 
-Trong demo `Properties.load(Reader)` được cấp reader UTF-8. `Properties.load(InputStream)` có encoding semantics khác; không xem hai overload giống nhau với text Unicode. File config ở đây là **temp file** do demo tạo và xóa, không áp dụng cách xóa đó với config production.
+In the demo, `Properties.load(Reader)` is given a UTF-8 reader. `Properties.load(InputStream)` has different encoding semantics; do not treat the two overloads as identical for Unicode text. The config file here is a **temp file** created and deleted by the demo; never apply that deletion pattern to production config files.
 
-### 7.4. Hạn chế phạm vi
+### 7.4. Scope limitations
 
-Demo không thử TLS/network, không kiểm tra một file config có secrets, không xây schema migration, không thử nhiều JDK vendor và không chứng minh security/compliance. Dù toàn bộ output PASS, vẫn phải test môi trường triển khai thực tế.
+The demo does not test TLS/networking, does not handle config files with secrets, does not implement schema migration, does not test multiple JDK vendors, and does not prove security/compliance. Even when all output PASSes, you must still test the actual deployment environment.
 
-## 8. Kiểm chứng API bằng các công cụ Java 11
+## 8. Verifying APIs with Java 11 tools
 
-### 8.1. Biên dịch với --release
+### 8.1. Compiling with --release
 
 ```bash
 javac -encoding UTF-8 --release 11 SupportedContractDemo.java
 ```
 
-`--release 11` kiểm tra cả **source/target release và API surface** tương ứng, hạn chế trường hợp dùng API sau Java 11 mà không nhận ra. Chỉ `-source 11 -target 11` không tương đương vì chưa giới hạn API platform theo target release.
+`--release 11` checks both the **source/target release and corresponding API surface**, preventing accidental use of post-Java 11 APIs. `-source 11 -target 11` alone is not equivalent because it does not constrain platform APIs to the target release.
 
-`--release 11` không đảm bảo dependency ngoài JDK tương thích runtime, provider được cài hoặc quyền filesystem đúng. Cần test runtime sau compile.
+`--release 11` does not guarantee non-JDK dependencies are runtime-compatible, providers are installed, or filesystem permissions are right. Runtime testing after compilation is still required.
 
-### 8.2. Phát hiện tham chiếu JDK internals
+### 8.2. Detecting JDK internal references
 
 ```bash
 jdeps --jdk-internals my-application.jar
 ```
 
-Lệnh tìm class-level dependencies tới JDK internal APIs. Với JAR nhiều release có thể cần `--multi-release 11`, kết hợp classpath/module path để resolver thấy dependencies.
+The command finds class-level dependencies on JDK internal APIs. For multi-release JARs `--multi-release 11` may be needed, paired with classpath/module path so the resolver locates dependencies.
 
-Trong kiểm thử của bài:
-- `jdeps --jdk-internals SupportedContractDemo.class` không phát hiện JDK internal references ở **main class được quét**.
-- `jdeps --list-deps SupportedContractDemo.class` liệt kê các module `java.base` và `java.net.http`.
-- Ví dụ SPI classpath test `jdeps --jdk-internals out` không thấy báo cáo internals.
+In this lesson's testing:
+- `jdeps --jdk-internals SupportedContractDemo.class` detected no JDK internal references in the **scanned main class**.
+- `jdeps --list-deps SupportedContractDemo.class` listed the `java.base` and `java.net.http` modules.
+- The classpath SPI test `jdeps --jdk-internals out` reported no internals.
 
-Đây là kết quả **phân tích tĩnh trong phạm vi input đã đưa**. Nó không chứng minh mọi reflection từ string, JNI/native code, runtime config hay toàn bộ third-party libraries sạch.
+These are **static analysis results within the given input scope**. They do not prove all string-based reflection, JNI/native code, runtime configs, or third-party libraries are clean.
 
-### 8.3. Quét Java SE deprecated API
+### 8.3. Scanning deprecated Java SE APIs
 
 ```bash
 jdeprscan --release 11 my-application.jar
 ```
 
-`jdeprscan` giúp xác định Java SE APIs deprecated trong compiled classes/JAR. Nó không phải scanner API nội bộ toàn diện, cũng không rà deprecated của third-party libraries. `@Deprecated` không tự động đồng nghĩa đã bị xóa hoặc không còn hoạt động trong target release; phải đọc docs và `forRemoval` khi có.
+`jdeprscan` identifies deprecated Java SE APIs in compiled classes/JARs. It is not a comprehensive internal-API scanner, nor does it check deprecations in third-party libraries. `@Deprecated` does not automatically mean removed or non-functional in the target release; read docs and check `forRemoval` when present.
 
-Ngược lại, một internal API không đánh dấu deprecated vẫn có thể **không được hỗ trợ** cho application.
+Conversely, an internal API not marked deprecated can still be **unsupported** for applications.
 
-### 8.4. CI và compatibility matrix
+### 8.4. CI and compatibility matrix
 
-Một pipeline tốt có:
-1. Compile cho Java 11 bằng `--release 11` hoặc build tool equivalent.
-2. `jdeps --jdk-internals` trên artifact và dependencies phù hợp.
-3. `jdeprscan`/deprecation review, cùng static search reflection/config.
-4. Tests positive/negative của config schema.
-5. Golden tests để bảo toàn wire formats/dữ liệu legacy.
-6. Runtime smoke/integration tests trên JDK 11 mục tiêu và JDK hiện đại được hỗ trợ, theo vendor/OS/container.
-7. Security tests (provider, credentials, TLS) và load tests khi thay timeout/GC/network.
-8. Kiểm tra startup flags, module opens, support docs, changelog và rollback plan.
+A solid pipeline includes:
+1. Compiling for Java 11 using `--release 11` or the build tool equivalent.
+2. Running `jdeps --jdk-internals` on the artifact and relevant dependencies.
+3. Running `jdeprscan`/deprecation review, plus static scans for reflection/configs.
+4. Positive/negative config schema tests.
+5. Golden tests preserving wire formats/legacy data.
+6. Runtime smoke/integration tests on target JDK 11 and supported modern JDKs across vendors/OSes/containers.
+7. Security tests (providers, credentials, TLS) and load tests when changing timeouts/GC/network behavior.
+8. Checking startup flags, module opens, support docs, changelogs, and rollback plans.
 
-Không cần tuyên bố “mọi vendor/OS đều được hỗ trợ” nếu chưa kiểm thử chúng. Nên nêu **compatibility matrix có phạm vi** và test trên phạm vi đó.
+Do not claim "every vendor/OS is supported" without testing them. Define a **scoped compatibility matrix** and test within that scope.
 
-## 9. Encapsulation và flags: tạm vượt ranh giới không phải contract
+## 9. Encapsulation and flags: temporarily crossing boundaries is not a contract
 
-Từ JDK 9, module system áp dụng ranh giới package exports/opens. Những thư viện reflection vào non-public JDK fields có thể gặp vấn đề khi nâng JDK. Trên JDK 17+, JEP 403 đã mạnh hóa encapsulation mặc định cho nhiều JDK internals; deep reflection không được mở có thể ném `InaccessibleObjectException`.
+Since JDK 9, the module system enforces package exports/opens boundaries. Libraries reflecting into non-public JDK fields can break when upgrading JDKs. On JDK 17+, JEP 403 tightened default encapsulation for many JDK internals; unpermitted deep reflection can throw `InaccessibleObjectException`.
 
-- `--add-exports` cho phép truy cập bổ sung tới một package theo cơ chế export.
-- `--add-opens` mở một package cho deep reflective access tới non-public members trong phạm vi chỉ định.
-- Chúng có thể dùng **tạm thời** cho dependency chưa được nâng cấp, nhưng không biến internal class thành public supported API.
-- `--illegal-access` từng là một tùy chọn migration cho JDK 9–16; **không còn hiệu lực giải quyết access trên JDK 17+**. Không giới thiệu như cách sửa hiện hành.
+- `--add-exports` grants extra access to a package per export rules.
+- `--add-opens` opens a package for deep reflective access to non-public members within the specified scope.
+- They can be used **temporarily** for un-upgraded dependencies, yet do not turn an internal class into a public supported API.
+- `--illegal-access` was a migration option for JDK 9–16; **it no longer works to permit internal access on JDK 17+**. Never recommend it as a current fix.
 
-Một anti-pattern minh họa:
+An illustrative anti-pattern:
 
 ```java
-// PHẢN VÍ DỤ — đoạn không độc lập, cố tình không dùng production:
+// ANTI-PATTERN — non-standalone snippet, deliberately not for production:
 Field backing = String.class.getDeclaredField("value");
 backing.setAccessible(true);
 Object bytes = backing.get("sample");
 ```
 
-Không nên phụ thuộc layout private của `String`. Thay bằng public operation đúng mục tiêu: `getBytes(UTF_8)`, `toCharArray()`, `codePoints()`. Khi dùng `String.length()` nhớ nó đo UTF-16 code units, không trực tiếp là số Unicode code points.
+Never depend on the private layout of `String`. Replace with the proper public operation: `getBytes(UTF_8)`, `toCharArray()`, `codePoints()`. When calling `String.length()`, remember it measures UTF-16 code units, not directly Unicode code points.
 
-Nếu bắt buộc dùng flag tạm:
-- Nêu tên dependency gây yêu cầu.
-- Mở đúng package/consumer cần thiết, không mở toàn bộ theo thói quen.
-- Có owner/issue/deadline, test trên JDK hiện tại và version nâng kế tiếp.
-- Lập kế hoạch nâng library hoặc loại access nội bộ.
-- Không mô tả cờ là compatibility guarantee lâu dài.
+If a temporary flag is unavoidable:
+- Name the dependency requiring it.
+- Open only the exact needed package/consumer, never everything out of habit.
+- Assign an owner/issue/deadline; test on the current JDK and next upgrade target.
+- Plan to upgrade the library or eliminate the internal access.
+- Never describe the flag as a long-term compatibility guarantee.
 
-## 10. Khi vendor-specific config là một lựa chọn hợp lệ
+## 10. When vendor-specific config is a valid choice
 
-Không phải mọi dự án đều cần chạy trên mọi Java distribution. Có nhu cầu riêng như GC tuning, HSM/FIPS providers, hardware-accelerated crypto hay JVM diagnostics được vendor công bố.
+Not every project needs to run on every Java distribution. Specialized needs exist such as GC tuning, HSM/FIPS providers, hardware-accelerated crypto, or vendor-documented JVM diagnostics.
 
-Trong trường hợp đó:
-1. Chỉ dùng documented flags/APIs trong runtime support matrix.
-2. Tách vendor adapter hoặc deployment profile khỏi business code.
-3. Version-gate các option, xác minh startup và effective settings.
-4. Monitor CPU/latency/throughput/security, không áp dụng mù quáng.
-5. Giữ rollback hoặc alternate supported implementation.
-6. Không bỏ kiểm soát security provider nếu compliance yêu cầu.
-7. Phân biệt “hỗ trợ trong JVM này” với “chuẩn Java SE”.
+In those cases:
+1. Use only documented flags/APIs within the runtime support matrix.
+2. Isolate vendor adapters or deployment profiles from business code.
+3. Version-gate options and verify startup and effective settings.
+4. Monitor CPU/latency/throughput/security rather than tuning blindly.
+5. Keep a rollback path or alternate supported implementation.
+6. Never drop security provider checks when compliance requires them.
+7. Distinguish "supported in this JVM" from "Java SE standard".
 
-**Portable không phải từ chối mọi vendor feature; portable là minh bạch hợp đồng và phạm vi.**
+**Portability is not rejecting every vendor feature; portability is transparency of contract and scope.**
 
-## 11. Migration an toàn: giữ nghĩa, không chỉ giữ syntax
+## 11. Safe migration: preserve meaning, not just syntax
 
-### 11.1. Tìm mọi nơi dùng key cũ
+### 11.1. Find every place using legacy keys
 
-Ví dụ một cấu hình **giả định, không phải API thật**:
+Example of a **hypothetical config, not real APIs**:
 
 ```properties
 http.implementationClass=jdk.internal.example.Client
@@ -614,9 +614,9 @@ http.timeout=1500
 digest.provider=SUN
 ```
 
-Từ đây không biết `http.timeout` là connect hay request timeout, đơn vị ms hay s, và provider pin có yêu cầu bảo mật hay không.
+From this alone, you cannot tell whether `http.timeout` is connect or request timeout, ms or s, or whether pinning the provider reflects a security requirement.
 
-Hướng thay:
+Replacement direction:
 
 ```properties
 http.connectTimeoutMillis=1500
@@ -625,175 +625,175 @@ digest.algorithm=SHA-256
 storage.charset=UTF-8
 ```
 
-Trước khi triển khai, phải trả lời:
-- Cấu hình cũ trong môi trường thực tế có behavior gì?
-- Timeout mới có thay đổi scope/đơn vị không?
-- Base64 alphabet/padding và text encoding có thay đổi dữ liệu/wire format không?
-- Provider pin có liên quan FIPS/HSM không?
-- Có consumer nào còn đọc key cũ?
-- Một thay đổi có cần dual-read hoặc schema version không?
+Before rolling out, answer:
+- What behavior did the old config actually produce in the live environment?
+- Does the new timeout alter scope or units?
+- Do Base64 alphabet/padding or text encoding change persisted data/wire formats?
+- Is provider pinning tied to FIPS/HSM?
+- Do any consumers still read the old keys?
+- Does the change require dual-read or a schema version?
 
-### 11.2. Quy trình từng bước
+### 11.2. Step-by-step process
 
-1. Inventory application/JAR/startup flags/config.
-2. Xác định owner và contract thực của từng dependency.
-3. Ghi expected behavior và negative cases.
-4. Thiết kế schema với validation/error policy.
-5. Thay bằng public API/SPI tại một adapter boundary.
-6. Viết golden tests dữ liệu, API contract tests, integration tests.
-7. Kiểm tra `jdeps` và runtime versions, scan reflection.
-8. Triển khai staged/canary, theo dõi errors/latency.
-9. Xóa key/flag workaround sau khi hết consumer, có rollback rõ.
+1. Inventory applications, JARs, startup flags, and configs.
+2. Identify the owner and real contract of each dependency.
+3. Document expected behavior and negative cases.
+4. Design the schema with validation/error policy.
+5. Replace with public APIs/SPIs behind an adapter boundary.
+6. Write data golden tests, API contract tests, and integration tests.
+7. Run `jdeps` and target runtime checks, and scan reflection.
+8. Roll out staged/canary while monitoring errors/latency.
+9. Remove legacy keys/workaround flags once no consumers remain, with a clear rollback plan.
 
-**Không** đổi code và xoá key cũ mà không có test nếu cấu hình là dữ liệu lâu dài hoặc có hệ thống vận hành chưa cập nhật.
+**Never** change code and delete old keys without testing if configurations are long-lived data or operational systems have not yet updated.
 
-### 11.3. Fail-fast hay fallback?
+### 11.3. Fail-fast or fallback?
 
-Không có câu trả lời tuyệt đối:
-- **Secret/crypto/TLS/cert/provider requirements:** thường ưu tiên fail closed khi thiếu chính sách bắt buộc; không tự hạ xuống thuật toán yếu.
-- **Optional formatter/plugin:** có thể có fallback public được tài liệu hóa.
-- **Timeout:** không nên silently thay `1500ms` thành timeout khác mà không có cảnh báo/approval.
-- **Unknown key:** có thể reject để phát hiện lỗi sớm, hoặc log migration warning theo schema version; không chuyển raw unknown keys xuống implementation.
+There is no single answer:
+- **Secrets/crypto/TLS/certs/provider requirements:** usually prefer fail-closed when mandatory policy is unmet; never silently downgrade to weak algorithms.
+- **Optional formatter/plugin:** can use a documented public fallback.
+- **Timeouts:** never silently swap `1500ms` for a different timeout without warning/approval.
+- **Unknown keys:** can reject to catch typos early, or log a migration warning per schema version; never forward raw unknown keys straight to an implementation.
 
-## 12. Triệu chứng và cách sửa
+## 12. Symptoms and fixes
 
-| Triệu chứng | Nguyên nhân thường gặp | Hành động |
+| Symptom | Common cause | Action |
 | --- | --- | --- |
-| `InaccessibleObjectException` sau nâng JDK | Reflection vào non-public JDK internals | Nâng library hoặc public API replacement; flags chỉ tạm |
-| `IllegalAccessError` | Package không được export | Loại internal dependency |
-| `ClassNotFoundException` tên impl từ config | Hardcoded implementation bị đổi/mất | Public interface/factory/SPI |
-| `ServiceConfigurationError` | Sai resource provider hoặc thiếu dependency | Kiểm tra `META-INF/services`/modules/constructor |
-| Provider `SUN` không tồn tại | Pin provider theo vendor | Algorithm selection theo JCA hoặc đúng compliance policy |
-| `NoSuchAlgorithmException` | Algorithm không khả dụng | Dùng tên chuẩn, kiểm tra policy; tránh fallback nguy hiểm |
-| Unicode bị lỗi sau migration | Encoding cũ/default charset | Golden tests và decode/migration theo schema |
-| Timeout thay đổi dù API đổi thành công | Sai đơn vị/phạm vi connect vs request | Định nghĩa và test deadline chính xác |
-| `jdeps` sạch nhưng runtime reflection lỗi | Dynamic config/reflective access | Review strings/flags/dependencies, runtime test |
-| `jdeprscan` sạch nhưng internals vẫn có | Công cụ có mục tiêu khác | Kết hợp `jdeps --jdk-internals` |
-| Java 11 runtime không có API | Compile dùng JDK mới không dùng `--release` | Build target + chạy thật Java 11 |
-| Test fail chỉ vì provider/client class name | Assert implementation | Test behavior qua public API |
-| JVM flag không còn hiệu lực | Unsupported/removed/changed flag | Xác minh docs vendor/JDK và staged rollout |
+| `InaccessibleObjectException` after JDK upgrade | Reflection into non-public JDK internals | Upgrade library or replace with public API; flags only temporary |
+| `IllegalAccessError` | Package not exported | Remove internal dependency |
+| `ClassNotFoundException` for impl name from config | Hardcoded implementation renamed/removed | Public interface/factory/SPI |
+| `ServiceConfigurationError` | Invalid provider resource or missing dependency | Check `META-INF/services`/modules/constructor |
+| Provider `SUN` does not exist | Vendor-pinned provider | JCA algorithm selection or proper compliance policy |
+| `NoSuchAlgorithmException` | Algorithm unavailable | Use standard names, verify policy; avoid unsafe fallbacks |
+| Corrupted Unicode after migration | Legacy encoding/default charset | Golden tests and schema-driven decode/migration |
+| Timeout behavior changed even though API swap compiled | Wrong unit or connect vs request scope | Define and test exact deadline |
+| `jdeps` clean yet runtime reflection fails | Dynamic config/reflective access | Review strings/flags/dependencies; runtime tests |
+| `jdeprscan` clean yet internals remain | Tool serves a different goal | Combine with `jdeps --jdk-internals` |
+| Java 11 runtime lacks API | Built on newer JDK without `--release` | Target build + real Java 11 run |
+| Test fails only on provider/client class name | Asserting implementation details | Test behavior through public APIs |
+| JVM flag no longer takes effect | Unsupported/removed/changed flag | Check vendor/JDK docs and staged rollout |
 
-## 13. Checklist review kiến trúc và CI
+## 13. Architecture and CI review checklist
 
-**Hợp đồng**
-- [ ] Bên sở hữu API/option là ai, phạm vi version nào?
-- [ ] Có Javadoc/official docs hoặc support policy không?
-- [ ] Đây là Java SE API, documented JDK API, SPI hay vendor-specific option?
-- [ ] Đã nêu kiểu dữ liệu, precondition, exception và behavior rõ?
-- [ ] Có tránh reflection vào private JDK fields và import internal packages không?
+**Contract**
+- [ ] Who owns the API/option and what is the version scope?
+- [ ] Are there Javadocs/official docs or a support policy?
+- [ ] Is this a Java SE API, documented JDK API, SPI, or vendor-specific option?
+- [ ] Are data types, preconditions, exceptions, and behavior clearly stated?
+- [ ] Are reflection into private JDK fields and imports of internal packages avoided?
 
-**Cấu hình**
-- [ ] Tên khóa nói lên nhu cầu, không nhắc implementation class.
-- [ ] Có đơn vị ms/bytes, enum/charset và default rõ.
-- [ ] Parser validation với negative tests.
-- [ ] Không log secret/proxy credentials hoặc raw config.
-- [ ] Có kế hoạch schema migration/golden data tests.
-- [ ] Vendor overrides có compatibility matrix.
+**Configuration**
+- [ ] Key names express intent without mentioning implementation classes.
+- [ ] Explicit ms/bytes units, enums/charsets, and defaults.
+- [ ] Parser validation with negative tests.
+- [ ] Never log secrets/proxy credentials or raw configs.
+- [ ] Schema migration plan and golden data tests exist.
+- [ ] Vendor overrides have a compatibility matrix.
 
-**Kiểm chứng**
-- [ ] `javac --release 11` pass.
-- [ ] `jdeps --jdk-internals` chạy trên toàn artifact.
-- [ ] `jdeprscan`/deprecation review được thực hiện.
-- [ ] Dynamic reflection, dependency JARs, native/config paths đã được rà.
-- [ ] Các tests chạy trên JDK 11 và runtime được support.
-- [ ] Có kiểm chứng wire format, security provider và HTTP behavior.
-- [ ] Mọi `--add-opens` tạm thời có owner/deadline.
-- [ ] Rollback, monitoring và vận hành có hướng dẫn.
+**Verification**
+- [ ] `javac --release 11` passes.
+- [ ] `jdeps --jdk-internals` runs across the entire artifact.
+- [ ] `jdeprscan`/deprecation review performed.
+- [ ] Dynamic reflection, dependency JARs, and native/config paths audited.
+- [ ] Tests run on JDK 11 and supported runtimes.
+- [ ] Wire formats, security providers, and HTTP behavior verified.
+- [ ] Every temporary `--add-opens` has an owner/deadline.
+- [ ] Rollback, monitoring, and operational guides documented.
 
-## 14. Bài tập có đáp án
+## 14. Exercises with answers
 
-**Câu 1.** Một class Java `public` có luôn là supported API?
+**Q1.** Is a `public` Java class always a supported API?
 
-**Đáp án:** Không. Cần kiểm tra module exports, tài liệu và support contract; internal class public không tự là API cho ứng dụng.
+**A:** No. Check module exports, documentation, and support contracts; a public internal class is not automatically an application API.
 
-**Câu 2.** Vì sao không dùng `sun.misc.BASE64Encoder` trong code Java 11 mới?
+**Q2.** Why avoid `sun.misc.BASE64Encoder` in new Java 11 code?
 
-**Đáp án:** Đó là dependency JDK internal/legacy; dùng `java.util.Base64` với format đúng.
+**A:** It is an internal/legacy JDK dependency; use `java.util.Base64` with the right format.
 
-**Câu 3.** Nên pin `MessageDigest` vào provider `SUN` không?
+**Q3.** Should `MessageDigest` be pinned to provider `SUN`?
 
-**Đáp án:** Không theo mặc định. Dùng `getInstance("SHA-256")` khi không có ràng buộc compliance, provider discovery thuộc Java Security API.
+**A:** Not by default. Use `getInstance("SHA-256")` when there are no compliance constraints; provider discovery belongs to the Java Security API.
 
-**Câu 4.** `ServiceLoader` có xóa hoàn toàn tên implementation không?
+**Q4.** Does `ServiceLoader` completely eliminate implementation names?
 
-**Đáp án:** Không: provider registration chứa tên implementation theo SPI packaging contract. Business code không hardcode class nội bộ.
+**A:** No: provider registration holds implementation names per the SPI packaging contract. Business code simply does not hardcode internal classes.
 
-**Câu 5.** Nhiều providers, `findFirst()` có chọn đúng business strategy không?
+**Q5.** With multiple providers, does `findFirst()` select the right business strategy?
 
-**Đáp án:** Không bảo đảm. Cần contract selection rõ, tránh phụ thuộc thứ tự.
+**A:** Not guaranteed. Define an explicit selection contract and avoid relying on iteration order.
 
-**Câu 6.** `--add-opens` sửa được tính ổn định của private JDK fields?
+**Q6.** Does `--add-opens` stabilize private JDK fields?
 
-**Đáp án:** Không. Nó chỉ mở reflective access trong phạm vi flag; private layout vẫn có thể đổi.
+**A:** No. It only permits reflective access within the flag's scope; private layouts can still change.
 
-**Câu 7.** `--illegal-access=permit` có còn là cách sửa trên JDK 17+?
+**Q7.** Is `--illegal-access=permit` still a fix on JDK 17+?
 
-**Đáp án:** Không, option này không còn hiệu lực mở internals.
+**A:** No, this option no longer opens internals.
 
-**Câu 8.** `jdeps --jdk-internals` rỗng có chứng minh tuyệt đối không dùng internals?
+**Q8.** Does an empty `jdeps --jdk-internals` report prove zero use of internals?
 
-**Đáp án:** Không. Reflection/config động và thư viện ngoài phạm vi phân tích có thể bị bỏ qua.
+**A:** No. Reflection/dynamic configs and unanalyzed libraries can be missed.
 
-**Câu 9.** `jdeprscan` khác `jdeps` thế nào?
+**Q9.** How does `jdeprscan` differ from `jdeps`?
 
-**Đáp án:** `jdeprscan` tìm Java SE deprecated APIs; `jdeps --jdk-internals` tìm static JDK internal dependencies.
+**A:** `jdeprscan` locates deprecated Java SE APIs; `jdeps --jdk-internals` locates static JDK internal dependencies.
 
-**Câu 10.** Vì sao `--release 11` quan trọng?
+**Q10.** Why does `--release 11` matter?
 
-**Đáp án:** Giới hạn source/target và Java SE API surface theo 11, tránh vô tình dùng API chỉ có ở JDK mới.
+**A:** It constrains source/target and the Java SE API surface to 11, preventing accidental use of APIs only available in newer JDKs.
 
-**Câu 11.** `http.timeout=1500` có thiếu gì?
+**Q11.** What is missing from `http.timeout=1500`?
 
-**Đáp án:** Thiếu đơn vị và scope (connect/request/overall); cần schema rõ.
+**A:** Units and scope (connect/request/overall); an explicit schema is needed.
 
-**Câu 12.** Có nên log toàn bộ config để debug lỗi provider?
+**Q12.** Should the entire config be logged to debug provider errors?
 
-**Đáp án:** Không; config có thể chứa secret, nên chỉ log key/status an toàn.
+**A:** No; configs can hold secrets, so log only safe keys/statuses.
 
-**Câu 13.** `Properties.load(InputStream)` và UTF-8 Reader giống hệt nhau?
+**Q13.** Are `Properties.load(InputStream)` and a UTF-8 `Reader` identical?
 
-**Đáp án:** Không. Phải hiểu encoding contract, dùng Reader được cấu hình charset khi cần UTF-8.
+**A:** No. Understand encoding contracts and use a charset-configured `Reader` when UTF-8 is needed.
 
-**Câu 14.** Vì sao test nên xét `client.connectTimeout()` thay vì `client.getClass().getName()`?
+**Q14.** Why should tests check `client.connectTimeout()` instead of `client.getClass().getName()`?
 
-**Đáp án:** Timeout thuộc public contract; tên concrete class là implementation detail.
+**A:** Timeout is part of the public contract; the concrete class name is an implementation detail.
 
-**Câu 15.** Có thể đổi basic Base64 sang URL-safe không padding mà không test migration?
+**Q15.** Can you switch basic Base64 to unpadded URL-safe Base64 without migration testing?
 
-**Đáp án:** Không. Wire format và dữ liệu cũ có thể khác.
+**A:** No. Wire formats and persisted legacy data may differ.
 
-**Câu 16.** SHA-256 của demo có phù hợp lưu password không?
+**Q16.** Is the demo's SHA-256 suitable for storing passwords?
 
-**Đáp án:** Không. Đây là digest kiểm thử; password storage cần password hashing chuyên dụng và chính sách bảo mật.
+**A:** No. That is a verification digest; password storage requires dedicated password hashing and security policies.
 
-**Câu 17.** Khi nào vendor-specific option hợp lệ?
+**Q17.** When is a vendor-specific option valid?
 
-**Đáp án:** Khi được document và kiểm thử theo JVM/version cụ thể; cô lập trong deployment profile.
+**A:** When documented and tested on the specific JVM/version; isolate it inside a deployment profile.
 
-**Câu 18.** Build pass trên JDK 24 có chứng minh chạy Java 11 không?
+**Q18.** Does passing a build on JDK 24 prove Java 11 compatibility?
 
-**Đáp án:** Không. Cần `--release 11` và test runtime Java 11 thật, cùng dependencies.
+**A:** No. You need `--release 11` and real Java 11 runtime tests, including dependencies.
 
-**Câu 19.** Thư viện buộc `--add-opens` thì nên làm gì?
+**Q19.** If a library forces `--add-opens`, what should you do?
 
-**Đáp án:** Xác định owner/dependency, nâng hoặc thay thư viện, tạo kế hoạch loại flag; không coi là giải pháp vĩnh viễn.
+**A:** Identify the owner/dependency, upgrade or replace the library, and schedule flag removal; never treat it as a permanent fix.
 
-**Câu 20.** Mục tiêu của bài “thay config implementation bằng contract” là gì?
+**Q20.** What is the goal of "replacing implementation config with contracts"?
 
-**Đáp án:** Tách nhu cầu và behavior được công bố khỏi chi tiết runtime, làm cấu hình kiểm chứng được, quản lý tương thích rõ ràng và tránh hỏng sau thay JVM/provider.
+**A:** Decouple published needs and behavior from runtime internals, make configs verifiable, manage compatibility explicitly, and avoid breakage across JVM/provider changes.
 
-## 15. Tổng kết và tài liệu chính thức
+## 15. Summary and official documentation
 
-**Các nguyên tắc cần nhớ:**
-- Không đồng nhất “đang chạy được” với “được hỗ trợ lâu dài”.
-- Mô tả behavior trong app-owned config, có tên/đơn vị/validation/error policy.
-- Dùng Java SE/public documented API và SPI, không phụ thuộc class/field nội bộ.
-- Không tự động pin provider hoặc đoán implementation; nhưng vẫn tôn trọng yêu cầu vendor/security hợp lệ.
-- `--add-opens`/`--add-exports` có thể là workaround tạm; không biến internal API thành public contract.
-- `javac --release 11`, `jdeps` và `jdeprscan` chỉ là một phần của kiểm chứng; phải có runtime/behavioral tests.
-- Ví dụ Java 11 thực tế đã qua compile/run và JDK internal dependency inspection.
+**Principles to remember:**
+- Never equate "currently runs" with "supported long-term".
+- Express behavior in app-owned configs with names, units, validation, and error policies.
+- Use Java SE/public documented APIs and SPIs, never internal classes/fields.
+- Do not pin providers or guess implementations by default, yet respect valid vendor/security requirements.
+- `--add-opens`/`--add-exports` may serve as temporary workarounds; never turn internal APIs into public contracts.
+- `javac --release 11`, `jdeps`, and `jdeprscan` are only part of verification; runtime/behavioral tests are mandatory.
+- The Java 11 examples here were compiled, executed, and inspected for JDK internal dependencies.
 
-**Nguồn chính thức còn áp dụng:**
+**Applicable official sources:**
 - [Oracle Java SE 11 — jdeps](https://docs.oracle.com/en/java/javase/11/tools/jdeps.html).
 - [Oracle Java SE 11 — jdeprscan](https://docs.oracle.com/en/java/javase/11/tools/jdeprscan.html).
 - [Oracle Java SE 11 — javac](https://docs.oracle.com/en/java/javase/11/tools/javac.html).

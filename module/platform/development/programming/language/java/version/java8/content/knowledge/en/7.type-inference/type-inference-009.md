@@ -1,28 +1,28 @@
-# Giữ API generic dễ dùng mà không làm lỗi thông báo khó hiểu trong Java
+# Keeping Generic APIs Caller-Friendly Without Cryptic Error Messages in Java
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một API generic tốt cho phép người gọi dùng các kiểu dữ liệu khác nhau mà vẫn được trình biên dịch kiểm tra an toàn. Nhưng nếu chữ ký có quá nhiều biến kiểu, wildcard không đúng chỗ hoặc overload khó phân biệt, người sử dụng có thể gặp những thông báo như **cannot infer type-variable(s)**, **incompatible bounds** hay **reference to method is ambiguous** mà rất khó biết phải sửa ở đâu.
+A good generic API lets callers work with different data types while remaining safely checked by the compiler. However, if a signature has too many type variables, misplaced wildcards, or hard-to-distinguish overloads, callers can hit errors like **cannot infer type-variable(s)**, **incompatible bounds**, or **reference to method is ambiguous** and struggle to tell what to fix.
 
-Trong Java hiện đại, mục tiêu không phải là làm cho trình biên dịch “suy luận mọi thứ bằng mọi giá”, mà là **thiết kế hợp đồng generic đủ rõ để cách gọi thông thường ngắn, đúng kiểu, dễ đọc và dễ chẩn đoán khi sai**.
+In modern Java, the goal is not to force the compiler to "infer everything at any cost", but to **design generic contracts clear enough that typical calls are concise, type-safe, readable, and easy to diagnose when wrong**.
 
-Bài học thuộc chủ đề *Suy luận kiểu* của Java 8, tập trung vào:
+This lesson belongs to the *Type Inference* topic in Java 8 and focuses on:
 
-- Thiết kế các **type parameter** thực sự thể hiện mối quan hệ giữa đầu vào và đầu ra.
-- Chọn **wildcard** theo vai trò producer/consumer, tránh làm người gọi phải ép kiểu không an toàn.
-- Tận dụng **target typing**, **diamond** và khả năng suy luận với lambda/method reference.
-- Giảm overload chỉ khác functional interface, vì đây là nguồn báo lỗi mơ hồ.
-- Đọc thông báo javac theo từng ràng buộc: tham số kiểu, giới hạn kiểu, kiểu kết quả và vị trí lỗi.
-- Tách **lỗi kiểu khi biên dịch** khỏi **lỗi giá trị khi chạy**, để API có thể đưa thông báo nghiệp vụ hữu ích.
-- Xây một quy trình kiểm thử các cách gọi API, gồm cả trường hợp hợp lệ và trường hợp cố ý sai.
+- Designing **type parameters** that genuinely express relationships between inputs and outputs.
+- Choosing **wildcards** according to producer/consumer roles to avoid forcing callers into unsafe casts.
+- Leveraging **target typing**, **diamond**, and inference with lambdas/method references.
+- Reducing overloads that differ only in functional interfaces, as they are a source of ambiguity errors.
+- Reading `javac` messages constraint by constraint: type parameters, type bounds, result type, and error location.
+- Separating **compile-time type errors** from **runtime value errors**, so the API can deliver helpful business error messages.
+- Building a testing workflow for API call patterns, including both valid and intentionally invalid cases.
 
-Những quy tắc này vẫn được sử dụng trên JDK 17+, 21+ và những phiên bản Java hiện đại khác. Các chương trình đầy đủ trong bài chỉ dùng API đã có từ Java 8, nên có thể chạy với JDK 8 trở lên.
+These rules remain current in JDK 17+, 21+, and other modern Java versions. The complete programs in this lesson use only APIs available since Java 8, so they can run on JDK 8 and later.
 
-## 1. “Dễ dùng” đối với một API generic nghĩa là gì?
+## 1. What Does "Caller-Friendly" Mean for a Generic API?
 
-Một API generic được coi là dễ dùng khi người gọi có thể xác định nhanh **nó nhận gì, trả gì và những kiểu nào có thể phối hợp với nhau**. Đồng thời, lời gọi hợp lệ nên được viết tự nhiên mà không cần raw type hoặc một chuỗi ép kiểu phức tạp.
+A generic API is considered caller-friendly when callers can quickly tell **what it accepts, what it returns, and which types can work together**. At the same time, valid calls should read naturally without raw types or convoluted cast chains.
 
-Hãy so sánh một API dùng kiểu quá rộng:
+Compare an API using overly broad types:
 
 ~~~java
 static Object convert(Object value, java.util.function.Function mapper) {
@@ -30,9 +30,9 @@ static Object convert(Object value, java.util.function.Function mapper) {
 }
 ~~~
 
-Đây là **phương thức minh họa**, không phải chương trình độc lập. Nó dùng raw **Function** và kiểu **Object** ở nhiều nơi. Người gọi có thể phải ép kiểu kết quả, và một số lỗi chỉ xuất hiện khi chạy. Kiểu đầu vào, kiểu đầu ra và quan hệ giữa chúng không được mô tả đầy đủ.
+This is an **illustrative method**, not a standalone program. It uses raw **Function** and **Object** everywhere. Callers may have to cast the result, and some errors surface only at runtime. Input type, output type, and their relationship are not fully described.
 
-Một cách diễn đạt tốt hơn:
+A better signature:
 
 ~~~java
 static <T, R> R convert(
@@ -42,28 +42,28 @@ static <T, R> R convert(
 }
 ~~~
 
-Chữ ký thứ hai nói rõ: nhận giá trị kiểu T, gọi một function tiêu thụ được T, trả một giá trị tương thích R. Cách viết thường dùng:
+The second signature states clearly: accept a value of type `T`, invoke a function capable of consuming `T`, and return a value compatible with `R`. Typical usage:
 
 ~~~java
 String result = convert(42, number -> "ID-" + number);
 ~~~
 
-Đây là đoạn minh họa đặt trong phương thức/lớp có định nghĩa convert. Java có thể suy luận T phù hợp Integer do boxing số 42, đồng thời R phù hợp String nhờ thân lambda và ngữ cảnh gán.
+This is an illustrative snippet placed inside a method/class where `convert` is defined. Java can infer `T` fitting `Integer` by boxing `42`, and `R` fitting `String` from the lambda body and assignment context.
 
-**Lưu ý:** số type parameter không phải thước đo chất lượng. Có hai biến kiểu T và R ở đây vì **đầu vào và đầu ra có thể khác kiểu**. Nếu không có mối quan hệ kiểu cần diễn đạt, thêm nhiều biến kiểu chỉ khiến chữ ký và lỗi biên dịch phức tạp hơn.
+**Note:** the number of type parameters is not a quality metric. There are two type variables `T` and `R` here because **input and output can differ in type**. Without a type relationship to express, adding more type variables only makes signatures and compile errors more complicated.
 
-## 2. Bắt đầu thiết kế từ hợp đồng dữ liệu
+## 2. Start Design from the Data Contract
 
-Trước khi viết **<T, R, K>**, hãy trả lời:
+Before writing **<T, R, K>**, answer:
 
-1. Tham số nào là **nguồn cung cấp dữ liệu**?
-2. Tham số nào là **đích nhận dữ liệu**?
-3. Những vị trí nào **bắt buộc có cùng kiểu** và những vị trí nào chỉ cần kiểu cha/con tương thích?
-4. Kiểu nào được **trả về** cho bên gọi?
-5. Có giới hạn thật sự như **Number**, **Comparable**, một interface nghiệp vụ hay không?
-6. Người gọi thường dùng lambda, method reference hoặc collection kiểu gì?
+1. Which parameter is a **data producer**?
+2. Which parameter is a **data consumer**?
+3. Which positions **must share the exact same type**, and which only need compatible super/subtypes?
+4. Which type is **returned** to the caller?
+5. Are there real constraints like **Number**, **Comparable**, or a domain interface?
+6. What lambdas, method references, or collection types will callers typically pass?
 
-Một type parameter có tác dụng lớn nhất khi nó liên kết **ít nhất hai vị trí có mối quan hệ kiểu**. Ví dụ:
+A type parameter is most valuable when it links **at least two positions that share a type relationship**. Example:
 
 ~~~java
 static <T> T first(java.util.List<T> values) {
@@ -71,13 +71,13 @@ static <T> T first(java.util.List<T> values) {
 }
 ~~~
 
-T nối kiểu phần tử trong List với kiểu trả về. Người gọi nhận String từ List<String> mà không cần cast:
+`T` links the element type of `List` to the return type. Callers receive a `String` from `List<String>` without casting:
 
 ~~~java
 String name = first(java.util.Arrays.asList("An", "Binh"));
 ~~~
 
-Một trường hợp ngược lại:
+An opposite example:
 
 ~~~java
 static <T> void log(T value) {
@@ -85,7 +85,7 @@ static <T> void log(T value) {
 }
 ~~~
 
-Đây cũng là mã generic hợp lệ, nhưng nếu phương thức chỉ in **toString()** và không cần giữ quan hệ kiểu với vị trí nào khác, tham số **Object** có thể đơn giản và rõ nghĩa tương đương:
+This is valid generic code too, yet if the method only prints **toString()** and does not need to link types to any other position, an **Object** parameter can be just as simple and clear:
 
 ~~~java
 static void log(Object value) {
@@ -93,11 +93,11 @@ static void log(Object value) {
 }
 ~~~
 
-Điều này không có nghĩa “type parameter chỉ xuất hiện một lần luôn sai”: có những hợp đồng và API cần giới hạn kiểu ngay trên một tham số. Đây là một **câu hỏi thiết kế**, không phải quy tắc máy móc.
+This does not mean "a type parameter appearing once is always wrong": there are contracts and APIs that need a type bound right on a single parameter. This is a **design question**, not a mechanical rule.
 
-## 3. Suy luận kiểu nhìn vào cả đối số và kiểu đích
+## 3. Type Inference Looks at Both Arguments and Target Type
 
-Xem một phương thức generic:
+Look at a generic method:
 
 ~~~java
 static <T> java.util.List<T> singleton(T value) {
@@ -105,47 +105,47 @@ static <T> java.util.List<T> singleton(T value) {
 }
 ~~~
 
-Lời gọi:
+Call:
 
 ~~~java
 java.util.List<Number> numbers = singleton(7);
 ~~~
 
-Java không đơn giản lấy T là Integer rồi kết thúc. Trình biên dịch giải ràng buộc từ **đối số 7** (có thể boxing thành Integer) và từ **ngữ cảnh List<Number>** để tìm một T tương thích với toàn bộ lời gọi. Trong ngữ cảnh này phép gán hợp lệ.
+Java does not simply set `T` to `Integer` and stop. The compiler solves constraints from **argument 7** (boxable to `Integer`) and from the **List<Number> context** to find a `T` compatible with the entire call. In this context, the assignment is valid.
 
-Ngược lại, nếu kiểu đích không tương thích:
+Conversely, if the target type is incompatible:
 
 ~~~java
 // java.util.List<String> invalid = singleton(7);
 ~~~
 
-thì đây là lỗi kiểu: Java không tự biến giá trị số 7 thành String chỉ vì vế trái muốn List<String>. Thêm ép kiểu không kiểm tra có thể khiến lỗi chuyển sang runtime, không cải thiện thiết kế.
+this is a type error: Java does not turn the number `7` into `String` just because the left-hand side wants `List<String>`. Adding an unchecked cast only pushes the failure to runtime rather than improving the design.
 
-### Poly expression giúp giảm lặp type argument
+### Poly Expressions Reduce Repeated Type Arguments
 
-Ví dụ quen thuộc:
+Familiar examples:
 
 ~~~java
 java.util.List<String> names = new java.util.ArrayList<>();
 java.util.List<String> empty = java.util.Collections.emptyList();
 ~~~
 
-**new ArrayList<>()** dùng diamond, còn **Collections.emptyList()** là lời gọi phương thức generic. Cả hai có thể nhận thông tin từ kiểu đích List<String> trong những ngữ cảnh Java cho phép. Người gọi không cần viết lặp **new ArrayList<String>()** hoặc **Collections.<String>emptyList()** trừ khi muốn làm rõ kiểu.
+**new ArrayList<>()** uses the diamond, while **Collections.emptyList()** is a generic method invocation. Both can receive type information from target `List<String>` in Java-permitted contexts. Callers do not need to repeat **new ArrayList<String>()** or **Collections.<String>emptyList()** unless they want to make the type explicit.
 
-Với lambda:
+With a lambda:
 
 ~~~java
 java.util.function.Function<String, Integer> length =
     text -> text.length();
 ~~~
 
-Functional interface cung cấp kiểu tham số String và kết quả Integer. Lambda không tự có một “kiểu hàm” độc lập để gán cho Object. Đây là lý do chữ ký generic của API nhận callback nên đủ rõ, thay vì dựa vào Object hay raw Function.
+The functional interface provides parameter type `String` and result `Integer`. A lambda does not carry an independent "function type" to assign to `Object`. That is why generic signatures of callback-accepting APIs should be clear enough, rather than relying on `Object` or raw `Function`.
 
-**Giới hạn của target typing:** không phải mọi expression đều là poly expression; không phải mọi generic method đều suy luận được mọi tổ hợp kiểu. Khi compiler báo lỗi, hãy đối chiếu **toàn bộ ràng buộc**, không đoán rằng mọi thông tin đều phải đến từ vế trái.
+**Target typing limitation:** not every expression is a poly expression; not every generic method can infer every type combination. When the compiler reports an error, check **all constraints**, rather than assuming all information must come from the left-hand side.
 
-## 4. Khai báo biến kiểu đúng quan hệ, không ép đầu vào phải giống nhau vô ích
+## 4. Declare Type Variables by Relationship, Without Pointlessly Forcing Inputs to Match
 
-Giả sử bạn thiết kế API biến đổi một danh sách:
+Suppose you design an API to transform a list:
 
 ~~~java
 static <T, R> java.util.List<R> mapCopy(
@@ -159,9 +159,9 @@ static <T, R> java.util.List<R> mapCopy(
 }
 ~~~
 
-Chữ ký này đã tốt hơn raw type: T là phần tử đầu vào, R là kết quả. Tuy nhiên, nếu nguồn là một collection của subtype hoặc mapper được định nghĩa nhận một supertype, chữ ký chặt có thể gây cản trở không cần thiết.
+This signature is already better than raw types: `T` is the input element and `R` is the result. However, if the source is a collection of a subtype or the mapper is defined to accept a supertype, the strict signature can become an unnecessary obstacle.
 
-Một phiên bản linh hoạt hơn:
+A more flexible version:
 
 ~~~java
 static <T, R> java.util.List<R> mapCopy(
@@ -175,26 +175,26 @@ static <T, R> java.util.List<R> mapCopy(
 }
 ~~~
 
-Đây là phương thức minh họa cần đặt trong lớp thích hợp. Phân tích:
+This is an illustrative method that must be placed in an appropriate class. Breakdown:
 
-- **Iterable<? extends T>** cho phép một nguồn có phần tử thuộc T hoặc subtype của T, vì API chỉ **đọc** dữ liệu từ nguồn.
-- **Function<? super T, ? extends R>** nhận được T và có thể trả R hoặc subtype của R.
-- **List<R>** cho người gọi biết chính xác kiểu phần tử kết quả; không cần trả List<Object> rồi cast.
-- Không sử dụng wildcard cho kiểu kết quả List<R> nếu không có yêu cầu đặc biệt, bởi việc trả **List<? extends R>** thường khiến bên gọi khó sử dụng hơn.
+- **Iterable<? extends T>** accepts a source whose elements are `T` or a subtype of `T`, because the API only **reads** data from the source.
+- **Function<? super T, ? extends R>** can accept `T` and return `R` or a subtype of `R`.
+- **List<R>** gives the caller the exact result element type; no need to return `List<Object>` and cast.
+- Do not put wildcards on the return type `List<R>` without a special reason, because returning **List<? extends R>** usually makes the result harder for callers to use.
 
-Đây là cách cân bằng: khai báo linh hoạt ở **đầu vào**, kết quả rõ ràng ở **đầu ra**.
+This is the right balance: flexible declarations on **inputs**, clear type on **output**.
 
-## 5. PECS và những wildcard thực sự cần thiết
+## 5. PECS and Wildcards That Are Actually Needed
 
-Một quy tắc hữu ích khi thiết kế API generic là **PECS: Producer Extends, Consumer Super**.
+A useful rule when designing generic APIs is **PECS: Producer Extends, Consumer Super**.
 
-| Vai trò | Kiểu tham số thường phù hợp | Thao tác chính |
+| Role | Usually suitable parameter type | Primary operation |
 | --- | --- | --- |
-| Nguồn cung cấp T | **? extends T** | Đọc phần tử như T |
-| Đích nhận T | **? super T** | Thêm phần tử T |
-| Vừa đọc vừa sửa với cùng kiểu chính xác | **T** cụ thể | Phụ thuộc hợp đồng |
+| Source supplying `T` | **? extends T** | Read elements as `T` |
+| Destination receiving `T` | **? super T** | Add `T` elements |
+| Both reading and mutating with the exact same type | Concrete **T** | Depends on contract |
 
-Ví dụ copy số nguyên từ một collection vào collection rộng hơn:
+Example copying integers from one collection into a broader collection:
 
 ~~~java
 static <T> void copyTo(
@@ -206,30 +206,30 @@ static <T> void copyTo(
 }
 ~~~
 
-Có thể gọi:
+Can be called as:
 
 ~~~java
 java.util.List<Number> numbers = new java.util.ArrayList<>();
 copyTo(numbers, java.util.Arrays.asList(1, 2, 3));
 ~~~
 
-Compiler tìm kiểu T phù hợp để nguồn Integer cung cấp cho đích Number. Không cần ép **List<Integer>** sang **List<Number>**.
+The compiler finds an appropriate `T` so the `Integer` source feeds the `Number` destination. No cast from **List<Integer>** to **List<Number>** is needed.
 
-### Invariance: chỗ mà API dễ khiến người dùng khó hiểu
+### Invariance: Where APIs Easily Confuse Users
 
-Một ví dụ không hợp lệ:
+An invalid example:
 
 ~~~java
 // List<Number> list = new ArrayList<Integer>();
 ~~~
 
-Java generics **invariant**: List<Integer> không phải subtype của List<Number>, dù Integer là subtype của Number. Nếu phép gán này hợp lệ, bạn có thể thêm Double vào danh sách thật ra chỉ dành cho Integer.
+Java generics are **invariant**: `List<Integer>` is not a subtype of `List<Number>`, even though `Integer` is a subtype of `Number`. If this assignment were valid, you could add a `Double` to a list really meant only for `Integer`.
 
-Nếu một API chỉ đọc các giá trị Number, dùng **List<? extends Number>** có thể phù hợp. Nếu API cần thêm Integer vào đích, **Collection<? super Integer>** thường đúng hơn. Nhưng đừng dùng wildcard chỉ để “chữa” mọi lỗi: nếu hợp đồng thực sự cần danh sách đồng nhất T ở cả đầu vào và đầu ra, một type parameter T nhất quán có thể rõ ràng hơn.
+If an API only reads `Number` values, **List<? extends Number>** may be appropriate. If the API needs to add `Integer` into a destination, **Collection<? super Integer>** is usually right. However, do not add wildcards merely to "patch" every error: if the contract genuinely needs homogeneous `T` lists on both input and output, a consistent type parameter `T` can be clearer.
 
-### Không trả wildcard tùy tiện
+### Do Not Return Wildcards Arbitrarily
 
-Hãy so sánh:
+Compare:
 
 ~~~java
 static <T> java.util.List<T> distinctCopy(
@@ -239,11 +239,11 @@ static <T> java.util.List<T> distinctCopy(
 }
 ~~~
 
-với một API trả **List<? extends T>** khi không cần thiết. Phiên bản trả List<T> giúp người gọi thao tác với kết quả theo kiểu T đã chọn. Đây là đoạn minh họa về chữ ký, chưa phải chương trình đầy đủ. Lựa chọn trả List<T> chỉ đúng nếu implementation thật sự có thể bảo đảm danh sách chứa các phần tử được đọc như T.
+with an API unnecessarily returning **List<? extends T>**. Returning `List<T>` lets the caller work with the result using their chosen `T`. This is an illustrative signature snippet, not a complete program. Choosing to return `List<T>` is only valid if the implementation actually guarantees the list contains elements readable as `T`.
 
-## 6. Chương trình hoàn chỉnh: API mapCopy dễ suy luận và dễ sử dụng
+## 6. Complete Program: A `mapCopy` API Easy to Infer and Easy to Use
 
-Tạo tệp **FriendlyGenericApiDemo.java**:
+Create the file **FriendlyGenericApiDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -277,41 +277,41 @@ public class FriendlyGenericApiDemo {
         List<CharSequence> labels = mapCopy(
             names, name -> "[" + name + "]");
 
-        System.out.println("Độ dài: " + lengths);
-        System.out.println("Chữ hoa: " + uppercase);
-        System.out.println("Nhãn: " + labels);
+        System.out.println("Lengths: " + lengths);
+        System.out.println("Uppercase: " + uppercase);
+        System.out.println("Labels: " + labels);
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 FriendlyGenericApiDemo.java
 java FriendlyGenericApiDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Độ dài: [2, 4, 3]
-Chữ hoa: [AN, BINH, CHI]
-Nhãn: [[An], [Binh], [Chi]]
+Lengths: [2, 4, 3]
+Uppercase: [AN, BINH, CHI]
+Labels: [[An], [Binh], [Chi]]
 ~~~
 
-Các điểm đáng học:
+Key takeaways:
 
-1. Người gọi không cần viết **FriendlyGenericApiDemo.<String,Integer>mapCopy(...)**; compiler suy luận dựa trên nguồn String, callback và kiểu kết quả mong đợi.
-2. **String::length** trả int, nhưng với Function trả kiểu generic R, kết quả có thể boxing thành Integer.
-3. Cùng một API chuyển danh sách String thành List<Integer>, List<String> hoặc List<CharSequence>.
-4. Chữ ký của mapper cho phép một function tiêu thụ **supertype của T** và trả **subtype của R** nếu tương thích.
-5. Hàm **trả một danh sách mới không cho sửa cấu trúc** qua Collections.unmodifiableList. Đây là bản sao cấu trúc danh sách; nếu phần tử R là mutable, phần tử không tự trở thành bất biến.
+1. Callers do not need to write **FriendlyGenericApiDemo.<String,Integer>mapCopy(...)**; the compiler infers based on the `String` source, callback, and expected result type.
+2. **String::length** returns `int`, yet with a `Function` returning generic type `R`, the result can be boxed into `Integer`.
+3. The same API converts a `String` list into `List<Integer>`, `List<String>`, or `List<CharSequence>`.
+4. The `mapper` signature allows a function consuming a **supertype of `T`** and returning a **subtype of `R`** when compatible.
+5. The function **returns a new structurally unmodifiable list** via `Collections.unmodifiableList`. This is a structural copy of the list; if `R` elements are mutable, the elements do not become immutable automatically.
 
-**Thông điệp thiết kế:** thuận tiện nhất là một chữ ký thật sự mô tả quan hệ dữ liệu. Suy luận kiểu hoạt động tốt hơn khi lời hứa của API rõ và nhất quán, không cần che lỗi bằng kiểu Object.
+**Design message:** the most convenient signature is one that faithfully describes data relationships. Type inference works better when the API's promise is clear and consistent, without masking errors behind `Object`.
 
-## 7. Type bounds nên diễn đạt năng lực cần thiết
+## 7. Type Bounds Should Express Necessary Capabilities
 
-Nếu một thuật toán cần so sánh hai đối tượng với nhau, khai báo chung **<T>** là chưa đủ để gọi compareTo. Một ràng buộc phổ biến:
+If an algorithm needs to compare two objects with each other, an unbounded **<T>** is not enough to call `compareTo`. A common bound:
 
 ~~~java
 static <T extends Comparable<? super T>> T greatest(
@@ -330,11 +330,11 @@ static <T extends Comparable<? super T>> T greatest(
 }
 ~~~
 
-Đây là phương thức minh họa cần đặt trong một lớp. **Comparable<? super T>** linh hoạt hơn **Comparable<T>** khi kiểu T có thể so sánh thông qua một supertype. Giới hạn này đúng với yêu cầu thuật toán, không phải một ràng buộc “thêm cho chắc”.
+This is an illustrative method that must be placed inside a class. **Comparable<? super T>** is more flexible than **Comparable<T>** when `T` is comparable via a supertype. This bound matches the algorithm's requirement, rather than being a bound "added just in case".
 
-### Không dùng upper bound vô cớ
+### Do Not Add Upper Bounds Without Reason
 
-Ví dụ:
+Example:
 
 ~~~java
 static <T extends Number> java.util.List<T> copyNumbers(
@@ -343,17 +343,17 @@ static <T extends Number> java.util.List<T> copyNumbers(
 }
 ~~~
 
-Nếu implementation chỉ copy phần tử, nó không gọi hành vi nào của Number. Khi API không có yêu cầu phải nhận **chỉ các số**, bound **extends Number** có thể hạn chế người sử dụng vô ích. Một chữ ký tổng quát hơn là **<T> List<T> copy(Collection<? extends T>)**.
+If the implementation only copies elements, it invokes no `Number` behavior. When the API has no requirement to accept **only numbers**, the **extends Number** bound unnecessarily restricts users. A more general signature is **<T> List<T> copy(Collection<? extends T>)**.
 
-Ngược lại, nếu thuật toán thực sự cần **doubleValue()** hoặc thuộc tính do Number bảo đảm, bound Number truyền đạt đúng hợp đồng.
+Conversely, if the algorithm genuinely needs **doubleValue()** or a guarantee provided by `Number`, the `Number` bound communicates the right contract.
 
-### Suy luận không thể vượt type bounds
+### Inference Cannot Bypass Type Bounds
 
-Nếu phương thức yêu cầu **T extends Number**, một lời gọi với String sẽ không hợp lệ chỉ vì nơi nhận kết quả khai báo Object. Java phải thỏa **đồng thời** ràng buộc từ input, output và khai báo generic. Khi javac báo **incompatible bounds**, hãy kiểm tra xem API có đặt bound quá chặt so với điều nó thực sự làm hay không.
+If a method requires **T extends Number**, a call with `String` will not become valid just because the result receiver is declared `Object`. Java must satisfy constraints from input, output, and generic declaration **simultaneously**. When `javac` reports **incompatible bounds**, check whether the API imposes a bound tighter than what it actually does.
 
-## 8. Chương trình hoàn chỉnh: bounds và collection linh hoạt
+## 8. Complete Program: Bounds and Flexible Collections
 
-Tạo tệp **GenericBoundsAndCopyDemo.java**:
+Create the file **GenericBoundsAndCopyDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -400,36 +400,36 @@ public class GenericBoundsAndCopyDemo {
         String lastAlphabetically =
             greatest(Arrays.asList("apple", "pear", "fig"));
 
-        System.out.println("Số: " + target);
-        System.out.println("Lớn nhất theo chữ: " +
+        System.out.println("Numbers: " + target);
+        System.out.println("Greatest alphabetically: " +
             lastAlphabetically);
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 GenericBoundsAndCopyDemo.java
 java GenericBoundsAndCopyDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Số: [2, 4, 6]
-Lớn nhất theo chữ: pear
+Numbers: [2, 4, 6]
+Greatest alphabetically: pear
 ~~~
 
-**Giải thích:** copyTo liên kết nguồn Integer với đích Number an toàn, trong khi greatest chỉ chấp nhận các phần tử đáp ứng quan hệ Comparable cần thiết. Một API có type bounds phù hợp giúp phát hiện dữ liệu không thể so sánh **ngay lúc biên dịch**. Nó không cần bỏ generic chỉ để cho người dùng đi qua lỗi.
+**Explanation:** `copyTo` safely links an `Integer` source to a `Number` destination, while `greatest` accepts only elements meeting the necessary `Comparable` relationship. An API with appropriate type bounds catches non-comparable data **at compile time**. There is no need to drop generics just to let users past errors.
 
-Phương thức greatest cũng kiểm tra danh sách rỗng ở **runtime** vì đó là điều kiện về **giá trị**, không phải lỗi mà generic inference có thể biết chắc từ kiểu List<T>.
+`greatest` also checks for an empty list at **runtime** because that is a **value** condition, not an error generic inference could know from the `List<T>` type.
 
-## 9. Đừng tạo overload mơ hồ chỉ để nhận nhiều kiểu lambda
+## 9. Do Not Create Ambiguous Overloads Just to Accept Multiple Lambda Shapes
 
-Lambda và method reference phụ thuộc vào **functional interface target**. Nếu một API có nhiều overload nhận các interface có chữ ký gần giống, người gọi có thể khó biết overload nào được chọn.
+Lambdas and method references depend on a **target functional interface**. If an API has multiple overloads taking interfaces with nearly identical signatures, callers can struggle to tell which overload is selected.
 
-Ví dụ phác thảo:
+Sketch example:
 
 ~~~java
 static String evaluate(
@@ -445,11 +445,11 @@ static String evaluate(
 }
 ~~~
 
-Đây là **hai phương thức minh họa** cần đặt trong cùng lớp; chúng hợp lệ vì hai loại tham số functional interface khác nhau sau erasure. Với một lambda/method reference ngắn, compiler phải xét cách chọn overload. Một số trường hợp có thể ambiguous, và người đọc mã có thể không đoán được ý định.
+These are **two illustrative methods** that must be placed in the same class; they are valid because the two functional interface parameter types differ after erasure. With a short lambda/method reference, the compiler must evaluate overload selection. Some cases can become ambiguous, and code readers may not easily guess the intent.
 
-### Cách thiết kế thường rõ hơn
+### A Usually Clearer Design
 
-Khi hai thao tác có ý nghĩa nghiệp vụ khác nhau, hãy dùng **tên khác nhau**:
+When two operations have distinct business semantics, use **distinct names**:
 
 ~~~java
 static String evaluateBoxed(
@@ -465,7 +465,7 @@ static String evaluatePrimitive(
 }
 ~~~
 
-Nếu hai overload là chủ đích của thư viện và không thể đổi, bên gọi có thể chỉ định kiểu rõ:
+If the two overloads are an intentional part of a library that cannot be changed, callers can specify the type explicitly:
 
 ~~~java
 java.util.function.Function<String, Integer> boxed =
@@ -475,17 +475,17 @@ java.util.function.ToIntFunction<String> primitive =
     String::length;
 ~~~
 
-Sau đó truyền **boxed** hoặc **primitive** vào phương thức tương ứng. Đây là các đoạn minh họa; xem chương trình hoàn chỉnh sau.
+Then pass **boxed** or **primitive** to the respective method. These are illustrative snippets; see the complete program next.
 
-**Không khẳng định mọi overload nhận lambda đều ambiguous.** Java có những quy tắc chọn overload dựa trên tính áp dụng và tính cụ thể hơn. Tuy nhiên, tránh nhiều overload có thể sử dụng cùng một lambda là một **nguyên tắc API ergonomics** hữu ích vì giúp cả người lẫn compiler có ít lựa chọn khó phân biệt hơn.
+**Do not assert that every overload taking lambdas is ambiguous.** Java has overload selection rules based on applicability and specificity. Nonetheless, avoiding multiple overloads that accept the same lambda is a useful **API ergonomics principle** because it gives both humans and the compiler fewer hard-to-distinguish choices.
 
-### Đặc biệt cẩn thận với quá nhiều tham số type variable
+### Be Especially Careful with Too Many Type-Variable Parameters
 
-Các overload khác nhau chỉ ở **List<String>** và **List<Integer>** không thể được khai báo như hai phương thức tách biệt với cùng tên và cùng số tham số do **type erasure**: chúng có cùng chữ ký sau xóa kiểu. Đừng thiết kế API dựa trên ý tưởng “để overload phân biệt generic type argument lúc chạy”. Hãy chọn tên hoặc hình dạng tham số khác, hay gom chức năng vào một phương thức generic an toàn.
+Overloads differing only in **List<String>** and **List<Integer>** cannot be declared as two separate methods with the same name and parameter count due to **type erasure**: they share the same post-erasure signature. Do not design APIs around the idea of "letting overloads distinguish generic type arguments at runtime". Choose different names or parameter shapes, or unify the functionality into a single type-safe generic method.
 
-## 10. Chương trình hoàn chỉnh: chọn overload bằng kiểu rõ ràng
+## 10. Complete Program: Disambiguating Overloads with Explicit Types
 
-Tạo tệp **GenericOverloadClarityDemo.java**:
+Create the file **GenericOverloadClarityDemo.java**:
 
 ~~~java
 import java.util.function.Function;
@@ -522,14 +522,14 @@ public class GenericOverloadClarityDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 GenericOverloadClarityDemo.java
 java GenericOverloadClarityDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Function: 4
@@ -537,11 +537,11 @@ ToIntFunction: 4
 Named API: 4
 ~~~
 
-Hai biến **boxed** và **primitive** là cách đơn giản để bộc lộ kiểu đích. Phiên bản **evaluateInt** cho thấy một tên API khác biệt có thể làm lời gọi **String::length** trực tiếp dễ đọc hơn. Trong thư viện công khai, chọn tên và chữ ký rõ thường mang lại lợi ích lớn hơn việc tiết kiệm vài ký tự trong khai báo.
+The two variables **boxed** and **primitive** are a simple way to expose the target type. The **evaluateInt** version shows how a distinct API name makes calling with **String::length** directly much easier to read. In public libraries, choosing clear names and signatures usually yields far greater benefit than saving a few characters in declarations.
 
-## 11. Tham số kiểu nào nên đặt trên lớp, tham số nào nên đặt trên method?
+## 11. Which Type Parameters Belong on the Class, and Which on the Method?
 
-Nếu một đối tượng luôn làm việc với một loại dữ liệu thống nhất trong suốt vòng đời, generic ở **lớp** thường phù hợp:
+If an object always operates on one consistent data type throughout its lifecycle, a generic on the **class** is usually appropriate:
 
 ~~~java
 class Box<T> {
@@ -557,7 +557,7 @@ class Box<T> {
 }
 ~~~
 
-Nhưng một hàm chuyển đổi tổng quát có kiểu đầu ra thay đổi ở mỗi lời gọi có thể nên khai báo type variable **ở phương thức**:
+However, a general transformation method whose output type varies per invocation should likely declare its type variable **on the method**:
 
 ~~~java
 class Box<T> {
@@ -573,65 +573,65 @@ class Box<T> {
 }
 ~~~
 
-Hai đoạn trên là **hai phiên bản minh họa thay thế**, không khai báo đồng thời hai class Box trong cùng tệp. Với phiên bản thứ hai, **T** thuộc lớp Box, còn **R** thuộc phương thức map: mỗi lời gọi map có thể trả loại khác nhau.
+The two snippets above are **two alternative illustrative versions**; do not declare two `Box` classes simultaneously in the same file. In the second version, **T** belongs to `Box`, while **R** belongs to `map`: each `map` invocation can return a different type.
 
-Nếu đặt cả T và R lên class dù R chỉ xuất hiện ở một method, bạn có thể buộc người dùng phải mang thêm type argument khắp nơi mà không đem lại lợi ích. Ngược lại, nếu T là trạng thái/chính sách xuyên suốt đối tượng, khai báo T ở lớp giúp tránh viết lại và làm rõ hợp đồng.
+If you put both `T` and `R` on the class even though `R` only appears in one method, you force users to carry an extra type argument everywhere for no benefit. Conversely, if `T` represents state/policy across the whole object, declaring `T` on the class avoids repetition and clarifies the contract.
 
-## 12. Vì sao compiler thường báo lỗi generic khó đọc?
+## 12. Why Does the Compiler Often Report Hard-to-Read Generic Errors?
 
-Khi kiểm tra lời gọi, javac không chỉ kiểm tra một phép gán T. Nó phải tổng hợp nhiều **constraint** từ:
+When checking an invocation, `javac` does not check just a single `T` assignment. It must combine multiple **constraints** from:
 
-- Kiểu của tất cả đối số.
-- Type variable và upper/lower bounds liên quan.
-- Quan hệ subtype và generic invariance.
-- Wildcard, capture conversion và các giới hạn.
-- Functional interface target cho lambda/method reference.
-- Kiểu kết quả mà ngữ cảnh đang yêu cầu.
-- Tập các overload có thể áp dụng.
+- Types of all arguments.
+- Type variables and related upper/lower bounds.
+- Subtyping relationships and generic invariance.
+- Wildcards, capture conversion, and bounds.
+- Functional interface targets for lambdas/method references.
+- The result type expected by the context.
+- The set of applicable overloads.
 
-Khi các ràng buộc mâu thuẫn, thông báo của compiler thường mô tả **những biến kiểu nó không thể suy luận**, chứ không giải thích trực tiếp theo ngôn ngữ nghiệp vụ. Nội dung chính xác của thông báo cũng có thể khác giữa các phiên bản javac, tùy đoạn mã và tùy thiết lập build.
+When constraints conflict, compiler messages typically describe **which type variables it failed to infer**, rather than explaining in direct business terms. Exact message wording can also vary across `javac` versions, code snippets, and build configurations.
 
-Ví dụ lỗi:
+Error example:
 
 ~~~java
 // List<Number> wrong = new ArrayList<Integer>();
 ~~~
 
-Vấn đề không phải thiếu một cast mà là **invariance**. Compiler không cho List<Integer> gán thẳng sang List<Number>. Sửa đúng có thể là **new ArrayList<Number>()**, hoặc thay chữ ký nơi nhận thành wildcard nếu chỉ cần đọc dữ liệu Number.
+The issue is not a missing cast, but **invariance**. The compiler does not allow assigning `List<Integer>` directly to `List<Number>`. The proper fix may be **new ArrayList<Number>()**, or changing the receiving signature to a wildcard if only reading `Number` data is needed.
 
-Một ví dụ khác:
+Another example:
 
 ~~~java
 // ToIntFunction<String> wrong = value -> value.toUpperCase();
 ~~~
 
-Thân lambda trả String, trong khi SAM **applyAsInt(String)** yêu cầu int. Nếu muốn độ dài, dùng **String::length**; nếu muốn chuỗi hoa, dùng **Function<String,String>**. Cần sửa hợp đồng hoặc biểu thức, không phải ép String sang int.
+The lambda body returns `String`, while the SAM **applyAsInt(String)** requires `int`. If you want length, use **String::length**; if you want an uppercase string, use **Function<String,String>**. Fix the contract or expression rather than forcing `String` into `int`.
 
-**Quan điểm thực hành:** thông báo kiểu generic là manh mối để tìm constraint mâu thuẫn; đừng vội tắt type checking.
+**Practical mindset:** generic type errors are clues pointing to conflicting constraints; do not rush to turn off type checking.
 
-## 13. Quy trình giải lỗi “cannot infer type-variable(s)”
+## 13. Procedure for Resolving "cannot infer type-variable(s)"
 
-Khi gặp lỗi suy luận kiểu trong một lời gọi dài, hãy thử theo thứ tự:
+When hitting a type inference error in a long invocation, proceed in order:
 
-**Bước 1: Viết lại chữ ký phương thức.** Tìm tất cả **T**, **R**, **K**, wildcard và bounds. Phân biệt type variable của class với type variable của method.
+**Step 1: Write out the method signature.** Locate every **T**, **R**, **K**, wildcard, and bound. Distinguish class type variables from method type variables.
 
-**Bước 2: Ghi kiểu thật của từng đối số.** Ví dụ một danh sách là **List<Integer>** chứ không phải chỉ “danh sách số”, và một callback nhận **Number** có thể tiêu thụ Integer hay không?
+**Step 2: Record the actual type of each argument.** For instance, a list is **List<Integer>** rather than just "a list of numbers", and can a callback taking **Number** consume `Integer`?
 
-**Bước 3: Ghi kiểu đích của kết quả.** Kết quả được gán cho **List<Number>**, **List<String>** hay đi thẳng vào một method khác? Thông tin này có thể tác động đến inference của poly expression.
+**Step 3: Record the result's target type.** Is the result assigned to **List<Number>**, **List<String>**, or passed straight into another method? This information can affect poly-expression inference.
 
-**Bước 4: Kiểm tra quan hệ subtype và invariance.** **Integer <: Number** đúng, nhưng **List<Integer> <: List<Number>** không đúng.
+**Step 4: Check subtyping and invariance.** **Integer <: Number** holds, whereas **List<Integer> <: List<Number>** does not.
 
-**Bước 5: Kiểm tra SAM của lambda/method reference.** Số tham số, kiểu tham số, kiểu trả về, checked exception và overload của phương thức được tham chiếu có phù hợp không?
+**Step 5: Check the SAM of lambdas/method references.** Do parameter count, parameter types, return type, checked exceptions, and overloads of the referenced method fit?
 
-**Bước 6: Tách lời gọi thành biến trung gian có kiểu rõ ràng.** Đây là công cụ chẩn đoán, không phải lúc nào cũng là thay đổi cuối cùng. Nếu lỗi chuyển sang một dòng nhỏ, bạn đã khoanh vùng được constraint.
+**Step 6: Split the call into explicitly typed intermediate variables.** This is a diagnostic tool, not always the final edit. If the error moves to a small line, you have isolated the constraint.
 
-**Bước 7: Xem lại thiết kế API.** Nếu mọi người dùng đều phải thêm cast hoặc explicit type arguments, có thể chữ ký đang quá chặt, quá rộng hoặc overload gây khó hiểu.
+**Step 7: Review the API design.** If every user has to add casts or explicit type arguments, the signature may be too strict, too loose, or overloaded confusingly.
 
-**Bước 8: Chỉ dùng explicit type witness khi thực sự có ích.** Cú pháp **SomeClass.<String>method(...)** hoặc **SomeClass::<String>method** có thể làm rõ type argument của generic method. Nhưng type witness không biến một lời gọi sai hợp đồng thành đúng.
+**Step 8: Use an explicit type witness only when truly helpful.** Syntax like **SomeClass.<String>method(...)** or **SomeClass::<String>method** can clarify a generic method's type argument. However, a type witness will not make a contract-violating call valid.
 
-### Mẫu kiểm tra lỗi từng lớp
+### Layer-by-Layer Error-Checking Pattern
 
-Giả sử có lời gọi:
+Suppose there is a call:
 
 ~~~java
 List<Integer> result = mapCopy(
@@ -640,7 +640,7 @@ List<Integer> result = mapCopy(
 );
 ~~~
 
-Nếu compiler không suy luận được, hãy thử:
+If the compiler cannot infer it, try:
 
 ~~~java
 java.util.function.Function<String, Integer> length =
@@ -649,27 +649,27 @@ java.util.function.Function<String, Integer> length =
 List<Integer> result = mapCopy(names, length);
 ~~~
 
-Hai đoạn là **minh họa thay thế**, cần có khai báo names và mapCopy. Nếu phiên bản với biến trung gian hoạt động, điều đó cho biết việc chỉ định SAM rõ hơn giúp compiler và người đọc. Nếu vẫn thất bại, kiểm tra chính chữ ký mapCopy hoặc kiểu names, thay vì liên tục ép kiểu ở nơi gọi.
+The two snippets are **alternative illustrations**, assuming `names` and `mapCopy` are declared. If the version with an intermediate variable works, that shows specifying the SAM explicitly helps both the compiler and readers. If it still fails, inspect `mapCopy`'s own signature or `names`'s type instead of repeatedly casting at the call site.
 
-## 14. Checked exception, null và validation: hai tầng lỗi khác nhau
+## 14. Checked Exceptions, `null`, and Validation: Two Different Error Layers
 
-**Generic type error** là lỗi compiler phát hiện từ chữ ký kiểu. Thư viện không thể tự viết lại mọi thông báo kiểu của javac thành câu tiếng Việt nghiệp vụ chỉ bằng việc ném một exception trong thân phương thức, vì compiler không thể chạy thân phương thức trước khi biên dịch thành công.
+**Generic type errors** are compiler errors detected from type signatures. A library cannot rewrite every `javac` type error into a custom business message by throwing an exception in the method body, because the compiler cannot run the method body before compilation succeeds.
 
-**Validation error** là lỗi phát hiện khi chương trình đã chạy, chẳng hạn null, danh sách rỗng, key trùng hoặc dữ liệu không hợp lệ. Với loại này, API **có thể** cung cấp thông báo chính xác.
+**Validation errors** are errors detected after the program runs, such as `null`, empty lists, duplicate keys, or invalid data. For these, the API **can** provide accurate messages.
 
-Vì vậy một API chất lượng nên có cả hai:
+Therefore, a high-quality API should have both:
 
-- **Chữ ký generic rõ** để lỗi kiểu bị chặn ở compile time.
-- **Kiểm tra dữ liệu cụ thể** để lỗi runtime có thông báo nêu tên tham số, giá trị hoặc điều kiện vi phạm.
+- **Clear generic signatures** so type errors are blocked at compile time.
+- **Concrete data validation** so runtime errors carry messages naming the offending parameter, value, or violated condition.
 
-Ví dụ kiểm tra null:
+Example null checks:
 
 ~~~java
 java.util.Objects.requireNonNull(source, "source must not be null");
 java.util.Objects.requireNonNull(mapper, "mapper must not be null");
 ~~~
 
-Đây là hai dòng minh họa trong thân phương thức có biến tương ứng. Một lỗi khác là danh sách rỗng, có thể dùng:
+These are two illustrative lines inside a method body having the corresponding variables. Another error is an empty list, which can use:
 
 ~~~java
 if (values.isEmpty()) {
@@ -677,28 +677,28 @@ if (values.isEmpty()) {
 }
 ~~~
 
-**Không dùng exception tùy tiện** chỉ vì người dùng “không hiểu compiler”: lỗi compile-time và lỗi runtime ở hai tầng khác nhau, phải sửa đúng tầng.
+**Do not throw arbitrary exceptions** just because users "do not understand the compiler": compile-time errors and runtime errors live in two different layers and must be fixed at the right layer.
 
-### Tài liệu hợp đồng cũng là một phần của khả năng sử dụng
+### Contract Documentation Is Also Part of Usability
 
-Khi viết API công khai, nên ghi rõ:
+When writing public APIs, document clearly:
 
-- Tham số nào không được null?
-- Danh sách rỗng có hợp lệ không?
-- Callback có được trả null không?
-- Kết quả có sửa được không?
-- Có thể có key trùng không?
-- Có giữ thứ tự đầu vào không?
-- Có thể có checked exception nào được khai báo không?
-- Khi nào API gọi callback, có thể gọi lại nhiều lần không?
+- Which parameters must not be null?
+- Is an empty list valid?
+- May the callback return null?
+- Is the returned result modifiable?
+- Are duplicate keys allowed?
+- Is input order preserved?
+- Which checked exceptions may be declared?
+- When does the API invoke the callback, and can it invoke it multiple times?
 
-Đây là những điều compiler không thể suy luận từ generic signature một cách đầy đủ.
+These are things the compiler cannot fully infer from a generic signature.
 
-## 15. Chương trình hoàn chỉnh: generic signature rõ và lỗi runtime hữu ích
+## 15. Complete Program: Clear Generic Signature and Helpful Runtime Errors
 
-Ví dụ tạo bản đồ tra cứu theo khóa. Người gọi cung cấp danh sách các giá trị cùng function trích khóa. Nếu hai giá trị có cùng khóa, chương trình từ chối thay vì âm thầm ghi đè.
+Example building a lookup map by key. Callers provide a list of values together with a key-extracting function. If two values produce the same key, the program rejects it rather than silently overwriting.
 
-Tạo tệp **GenericIndexApiDemo.java**:
+Create the file **GenericIndexApiDemo.java**:
 
 ~~~java
 import java.util.Arrays;
@@ -738,84 +738,84 @@ public class GenericIndexApiDemo {
             Arrays.asList("a-1", "b-2"),
             value -> value.substring(0, 1));
 
-        System.out.println("Hợp lệ: " + good);
+        System.out.println("Valid: " + good);
 
         try {
             indexBy(
                 Arrays.asList("x-1", "x-2"),
                 value -> value.substring(0, 1));
         } catch (IllegalArgumentException ex) {
-            System.out.println("Lỗi: " + ex.getMessage());
+            System.out.println("Error: " + ex.getMessage());
         }
     }
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 GenericIndexApiDemo.java
 java GenericIndexApiDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
-Hợp lệ: {a=a-1, b=b-2}
-Lỗi: Duplicate key: x
+Valid: {a=a-1, b=b-2}
+Error: Duplicate key: x
 ~~~
 
-Phân tích:
+Analysis:
 
-1. **V** là kiểu phần tử dữ liệu, **K** là kiểu khóa. Chữ ký trả **Map<K,V>** giúp bên gọi biết rõ hợp đồng.
-2. **Iterable<? extends V>** là nguồn dữ liệu, **Function<? super V,? extends K>** là phép trích khóa; compiler suy luận được K và V từ danh sách, lambda và kiểu kết quả.
-3. **LinkedHashMap** duy trì thứ tự chèn để kết quả ví dụ dễ dự đoán.
-4. Với hai khóa "x", API ném **IllegalArgumentException("Duplicate key: x")**, rõ hơn việc chỉ trả một map đã mất dữ liệu.
-5. **Collections.unmodifiableMap** ngăn sửa cấu trúc map thông qua tham chiếu trả về. Nó không tự biến mọi đối tượng khóa/giá trị thành immutable nếu các đối tượng ấy vốn mutable.
-6. **Objects.requireNonNull** xử lý lỗi đầu vào và kết quả keyExtractor. Đây là kiểm tra runtime; không thay thế type checking.
+1. **V** is the data element type and **K** is the key type. Returning **Map<K,V>** lets callers see the contract clearly.
+2. **Iterable<? extends V>** is the data source and **Function<? super V,? extends K>** is the key extractor; the compiler infers `K` and `V` from the list, lambda, and result type.
+3. **LinkedHashMap** preserves insertion order so the example output is predictable.
+4. For two `"x"` keys, the API throws **IllegalArgumentException("Duplicate key: x")**, clearer than silently returning a map with lost data.
+5. **Collections.unmodifiableMap** prevents structural modification of the map through the returned reference. It does not automatically make key/value objects immutable if those objects are inherently mutable.
+6. **Objects.requireNonNull** handles invalid input and null `keyExtractor` results. These are runtime checks; they do not replace type checking.
 
-Khi thiết kế lỗi, thông điệp như **"Duplicate key: x"** có thể hữu ích hơn câu chung chung **"invalid argument"**, nhưng tránh vô tình in thông tin nhạy cảm trong exception/log của hệ thống thật.
+When designing error messages, messages like **"Duplicate key: x"** can be more helpful than generic **"invalid argument"**, while avoiding accidentally printing sensitive data in production exceptions/logs.
 
-## 16. Một vài quyết định thiết kế rất dễ tạo API khó dùng
+## 16. Design Choices That Easily Make an API Hard to Use
 
-| Mẫu thiết kế | Vì sao dễ gây khó hiểu | Cách cải thiện |
+| Design pattern | Why it causes confusion | How to improve |
 | --- | --- | --- |
-| Trả **Object** dù kết quả có quan hệ với đầu vào | Người gọi phải cast | Dùng **<T> T** hoặc **<T,R> R** thích hợp |
-| Nhận **raw List** hoặc **raw Function** | Mất kiểm tra type argument | Khai báo generic đầy đủ |
-| Dùng **List<T>** cho tham số chỉ đọc | Từ chối nhiều collection subtype | Cân nhắc **List<? extends T>** |
-| Dùng **Collection<T>** cho đích chỉ nhận thêm | Có thể chặn đích supertype | Cân nhắc **Collection<? super T>** |
-| Trả **List<? extends T>** dù có thể trả **List<T>** | Người gọi khó thao tác kết quả | Trả kiểu kết quả cụ thể nhất mà API bảo đảm |
-| Thêm **extends Number** dù không cần thao tác Number | Giới hạn sai mục đích | Bỏ bound nếu hợp đồng thật sự chung |
-| Dùng nhiều overload nhận SAM có hình dạng giống nhau | Có thể mơ hồ khi gọi với lambda | Dùng tên khác hoặc biến đích rõ |
-| Tạo nhiều type variable không có quan hệ thực | Chữ ký dài và thông báo lỗi khó đọc | Chỉ giữ biến cần thiết |
-| Dùng unchecked cast để “sửa” inference | Dời lỗi sang runtime | Sửa ràng buộc kiểu hoặc API |
-| Không kiểm tra null ở đầu vào quan trọng | Lỗi xảy ra sâu trong implementation | Kiểm tra sớm với thông báo rõ |
-| Không nói rõ hành vi dữ liệu trùng | Có thể mất dữ liệu âm thầm | Đặt chính sách và ngoại lệ rõ |
-| Trả collection unmodifiable mà không ghi hợp đồng | Người gọi bất ngờ khi sửa | Tài liệu hóa và đặt tên phù hợp |
-| Nhầm **var** với generic target typing | Thiếu ngữ cảnh phần tử mong muốn | Dùng type cụ thể khi giúp suy luận rõ hơn |
+| Returning **Object** when output relates to input | Callers must cast | Use **<T> T** or **<T,R> R** appropriately |
+| Accepting **raw List** or **raw Function** | Loses type argument checking | Declare full generic types |
+| Using **List<T>** for a read-only parameter | Rejects many subtype collections | Consider **List<? extends T>** |
+| Using **Collection<T>** for an add-only destination | Can block supertype destinations | Consider **Collection<? super T>** |
+| Returning **List<? extends T>** when **List<T>** works | Callers struggle to manipulate results | Return the most concrete type the API guarantees |
+| Adding **extends Number** without needing `Number` ops | Restricts for the wrong reason | Drop the bound if the contract is truly general |
+| Overloading heavily with similar SAM shapes | Can be ambiguous with lambdas | Use distinct names or explicit target variables |
+| Creating many type variables with no real link | Long signatures and cryptic errors | Keep only necessary type variables |
+| Using unchecked casts to "fix" inference | Defers errors to runtime | Fix type constraints or the API |
+| Skipping null checks on critical inputs | Failures occur deep inside implementation | Validate early with clear messages |
+| Leaving duplicate-data behavior unspecified | Can silently lose data | Define clear policy and exceptions |
+| Returning unmodifiable collections undocumented | Callers surprised on mutation | Document and name appropriately |
+| Confusing **var** with generic target typing | Missing expected element context | Use explicit types when it clarifies inference |
 
-### Không lạm dụng builder hoặc factory nếu chỉ cần một phương thức đơn giản
+### Do Not Overuse Builders or Factories When a Simple Method Suffices
 
-Một builder có thể giúp API chứa nhiều tùy chọn dễ gọi hơn một constructor dài hoặc nhiều overload khó hiểu. Tuy nhiên, một hoạt động như **mapCopy(source, mapper)** chỉ có hai thành phần rõ ràng thì thường không cần thêm builder phức tạp. Sự dễ dùng không đồng nghĩa tăng số lượng lớp trung gian.
+A builder can make an API with many options easier to call than a long constructor or confusing overloads. However, an operation like **mapCopy(source, mapper)** with just two clear parts usually does not need an extra builder layer. Usability does not mean multiplying intermediate classes.
 
-### Không phụ thuộc vào tên type variable để compiler hiểu
+### Do Not Rely on Type Variable Names for the Compiler to Understand
 
-Đổi T thành ElementType có thể giúp người đọc, nhưng không đổi quy tắc generic inference của Java. Compiler dựa trên **vị trí, quan hệ subtype, wildcard, bounds và kiểu đích**, không dựa vào ý nghĩa tên biến kiểu.
+Renaming `T` to `ElementType` can help human readers, yet does not change Java's generic inference rules. The compiler relies on **positions, subtyping relationships, wildcards, bounds, and target types**, not the semantic meaning of type variable names.
 
-## 17. Viết tài liệu API để người dùng không phải đoán
+## 17. Writing API Documentation So Users Don't Have to Guess
 
-Một bản JavaDoc tốt cho phương thức generic nên mô tả **quan hệ kiểu** cùng với hành vi:
+Good JavaDoc for a generic method should describe **type relationships** along with behavior:
 
 ~~~java
 /**
- * Tạo danh sách kết quả bằng cách áp dụng mapper cho từng phần tử.
+ * Creates a result list by applying the mapper to each element.
  *
- * @param <T> kiểu phần tử nguồn đọc được
- * @param <R> kiểu phần tử kết quả
- * @param source nguồn dữ liệu, không được null
- * @param mapper phép biến đổi, không được null
- * @return danh sách kết quả mới, không sửa được về cấu trúc
- * @throws NullPointerException nếu source hoặc mapper là null
+ * @param <T> readable source element type
+ * @param <R> result element type
+ * @param source data source, must not be null
+ * @param mapper transformation function, must not be null
+ * @return a new structurally unmodifiable result list
+ * @throws NullPointerException if source or mapper is null
  */
 static <T, R> java.util.List<R> mapCopy(
         Iterable<? extends T> source,
@@ -828,119 +828,119 @@ static <T, R> java.util.List<R> mapCopy(
 }
 ~~~
 
-Đây là đoạn **minh họa tài liệu và chữ ký**, không phải phiên bản được khuyến nghị thay cho chương trình mapCopy ở trên. Nếu dùng trong thư viện, nên kiểm tra null mapper ngay đầu phương thức thay vì kiểm tra lặp trong vòng lặp; cũng cần định nghĩa hành vi khi mapper trả null.
+This is a **documentation and signature illustration**, not a recommended replacement for the `mapCopy` implementation above. In a library, validate `mapper` for null once at the start of the method rather than repeatedly inside the loop; also define behavior when `mapper` returns null.
 
-Lời mô tả **không sửa được về cấu trúc** chính xác hơn nói “mọi phần tử bất biến”, vì unmodifiable list chỉ ngăn thao tác thay đổi danh sách qua wrapper; nó không làm deep copy các phần tử mutable.
+The phrasing **structurally unmodifiable** is more accurate than saying "all elements are immutable", because an unmodifiable list only blocks mutating the list through its wrapper; it does not deep-copy mutable elements.
 
-Đừng viết JavaDoc trái với implementation. Ví dụ nếu API ghi nhận key trùng bằng cách giữ bản cuối, không được tài liệu hóa rằng API luôn ném IllegalArgumentException.
+Never write JavaDoc that contradicts the implementation. For example, if the API resolves duplicate keys by keeping the last entry, do not document that it always throws `IllegalArgumentException`.
 
-## 18. Kiểm thử khả năng dùng của API generic
+## 18. Testing the Usability of a Generic API
 
-Đừng chỉ kiểm tra body chạy đúng. Hãy thử **cách người dùng thực sự gọi API**.
+Do not test only that the body runs correctly. Test **how users actually call the API**.
 
-**Kiểm thử positive:** xác nhận những lời gọi mong muốn biên dịch và chạy.
+**Positive tests:** verify that intended calls compile and run.
 
-- Truyền List<String> cùng **String::length** để nhận List<Integer>.
-- Truyền **Function<CharSequence,String>** vào API nhận **Function<? super String,? extends String>**, khi quan hệ kiểu cho phép.
-- Copy từ List<Integer> sang List<Number> qua **Collection<? super T>** và **Iterable<? extends T>**.
-- Truyền phương thức generic có type bounds thỏa mãn, và dùng diamond trong vị trí có target type.
+- Pass `List<String>` with **String::length** to receive `List<Integer>`.
+- Pass **Function<CharSequence,String>** into an API taking **Function<? super String,? extends String>** when type relationships allow.
+- Copy from `List<Integer>` to `List<Number>` via **Collection<? super T>** and **Iterable<? extends T>**.
+- Pass generic methods whose type bounds are satisfied, and use the diamond in positions with target types.
 
-**Kiểm thử negative:** tạo một số ví dụ cố ý **không được biên dịch**, rồi kiểm tra javac báo tại lời gọi dễ xác định. Các đoạn âm tính nên được giữ trong test tài liệu hoặc kiểm thử compile-fail riêng, không để lẫn trong mã chương trình chạy.
+**Negative tests:** create examples that intentionally **must not compile**, and verify `javac` reports errors at identifiable call sites. Negative snippets should live in documentation tests or dedicated compile-fail tests, never mixed into runnable production code.
 
-Ví dụ không hợp lệ:
+Invalid examples:
 
 ~~~java
 // List<Number> bad = new ArrayList<Integer>();
 // ToIntFunction<String> badFn = text -> text.toUpperCase();
 ~~~
 
-Điều quan trọng là **báo lỗi đúng tầng và đủ gần nơi người dùng viết sai**. Nội dung chính xác của thông điệp javac có thể thay đổi theo phiên bản; không nên xây tài liệu yêu cầu đúng từng chữ của error message.
+What matters is **reporting errors at the right layer and close enough to where the user made the mistake**. Exact `javac` message wording can vary across versions; do not write documentation asserting verbatim error strings.
 
-### Mẹo tạo một “consumer sample” nhỏ
+### Tip: Create a Small "Consumer Sample"
 
-Tạo một project test dùng API công khai như thư viện thực, không sử dụng internal helper. Viết các lời gọi ngắn với **kiểu suy luận**, **method reference**, **lambda**, **wildcards** và **generic return assignment**. Nếu hầu hết ví dụ cần cast hoặc khai báo type witness dài, hãy xem lại chữ ký.
+Create a test project consuming the public API like a real library, without using internal helpers. Write short calls with **inferred types**, **method references**, **lambdas**, **wildcards**, and **generic return assignments**. If most examples require casts or long explicit type witnesses, revisit the signatures.
 
-Một số lỗi chỉ lộ ra khi người dùng thêm overload hoặc dùng API trong một ngữ cảnh nested. Kiểm thử thêm trường hợp **mapCopy(source, mapper)** nằm trong lời gọi một phương thức khác có thể giúp phát hiện API quá khó suy luận.
+Some issues surface only when users add overloads or invoke the API inside a nested context. Testing **mapCopy(source, mapper)** nested inside another method call helps catch APIs that are too hard to infer.
 
-## 19. Java 8 và những điều vẫn quan trọng trên JDK mới
+## 19. Java 8 Foundations That Still Matter on Modern JDKs
 
-Những kiến thức không lỗi thời:
+Knowledge that is not obsolete:
 
-- **Generic invariance** và wildcard PECS.
-- **Type parameter bounds** và generic method inference.
+- **Generic invariance** and PECS wildcards.
+- **Type parameter bounds** and generic method inference.
 - **Lambda/method reference target typing**.
-- **Diamond operator** trong ngữ cảnh phù hợp.
-- **Type erasure** và giới hạn overload.
-- **Những quy tắc kiểm tra compile-time** so với validation runtime.
-- **JavaDoc và kiểm thử lời gọi API** như một phần chất lượng thư viện.
+- **Diamond operator** in matching contexts.
+- **Type erasure** and overloading limits.
+- **Compile-time check rules** versus runtime validation.
+- **JavaDoc and API call-site testing** as part of library quality.
 
-Java 10 bổ sung **var** cho suy luận kiểu biến cục bộ, nhưng var không làm mất yêu cầu về functional interface target của lambda. Trên JDK mới, viết **var result = new ArrayList<>()** không tự cung cấp target List<String> để suy luận phần tử String; kiểu của initializer được suy luận từ thông tin sẵn có và có thể là ArrayList<Object>. Nếu kiểu phần tử quan trọng cho người đọc và suy luận, khai báo **List<String> result = new ArrayList<>()** vẫn là một lựa chọn rất tốt.
+Java 10 added **var** for local variable type inference, yet `var` does not remove the target functional interface requirement for lambdas. On newer JDKs, writing **var result = new ArrayList<>()** does not supply a `List<String>` target to infer `String` elements; the initializer's type is inferred from available info and can be `ArrayList<Object>`. When element types matter for readers and inference, declaring **List<String> result = new ArrayList<>()** remains a very strong choice.
 
-Java 9+ và các phiên bản sau có thêm những API collection hữu ích như **List.of(...)** và **List.copyOf(...)** (copyOf từ Java 10). Chúng không thay đổi nguyên tắc thiết kế generic trong bài; nếu dự án phải biên dịch bằng JDK 8, không dùng các API đó trong ví dụ chạy trên JDK 8. Các ví dụ hoàn chỉnh tại đây cố ý không phụ thuộc vào cú pháp hoặc API mới hơn.
+Java 9+ and later releases added useful collection APIs such as **List.of(...)** and **List.copyOf(...)** (`copyOf` since Java 10). They do not alter the generic design principles in this lesson; if a project must compile with JDK 8, do not use those APIs in code running on JDK 8. The complete examples here intentionally avoid depending on newer syntax or APIs.
 
-## 20. Câu hỏi thực hành có đáp án
+## 20. Practice Questions with Answers
 
-### Bài 1 — Thiết kế mapper
+### Exercise 1 — Designing a Mapper
 
-Bạn cần một phương thức nhận danh sách kiểu T và function trả kiểu R, rồi tạo List<R>. Người gọi cần dùng được lambda và method reference tự nhiên. Hãy nêu chữ ký phù hợp.
+You need a method accepting a list of `T` and a function returning `R`, producing `List<R>`. Callers must be able to use lambdas and method references naturally. State an appropriate signature.
 
-**Đáp án:** ví dụ **static <T,R> List<R> mapCopy(Iterable<? extends T> source, Function<? super T,? extends R> mapper)**. Bên trong tạo danh sách mới, gọi mapper và trả List<R>. Cần xác định rõ null, tính sửa được và xử lý ngoại lệ.
+**Answer:** e.g., **static <T,R> List<R> mapCopy(Iterable<? extends T> source, Function<? super T,? extends R> mapper)**. Inside, create a new list, invoke `mapper`, and return `List<R>`. Specify null handling, modifiability, and exception policy clearly.
 
-### Bài 2 — Vì sao List<Integer> không thể gán cho List<Number>?
+### Exercise 2 — Why Can't `List<Integer>` Be Assigned to `List<Number>`?
 
-**Đáp án:** Java generic invariance. Nếu cho phép phép gán, bên giữ List<Number> có thể thêm Double vào đối tượng List<Integer> thật. Hãy dùng List<Number> ngay từ đầu, hoặc wildcard nếu chỉ đọc/ghi theo vai trò.
+**Answer:** Java generic invariance. If the assignment were allowed, code holding `List<Number>` could add a `Double` into the real `List<Integer>` object. Use `List<Number>` from the start, or wildcards if only reading/writing by role.
 
-### Bài 3 — Copy giữa các kiểu cha con
+### Exercise 3 — Copying Between Super/Subtypes
 
-Bạn có **List<Number> destination** và **List<Integer> source**. Chữ ký nào thể hiện việc đọc Integer từ nguồn và ghi sang đích?
+You have **List<Number> destination** and **List<Integer> source**. Which signature expresses reading `Integer` from source and writing to destination?
 
-**Đáp án:** **<T> void copyTo(Collection<? super T> destination, Iterable<? extends T> source)**; T liên kết hai phía và PECS cho phép subtype/supertype hợp lệ.
+**Answer:** **<T> void copyTo(Collection<? super T> destination, Iterable<? extends T> source)**; `T` links both sides and PECS permits valid subtypes/supertypes.
 
-### Bài 4 — Bound cho phép so sánh
+### Exercise 4 — Bound Enabling Comparison
 
-Bạn cần hàm greatest(T,T). Tại sao không chỉ khai báo **<T>** rồi gọi a.compareTo(b)?
+You need a method `greatest(T,T)`. Why not just declare **<T>** and call `a.compareTo(b)`?
 
-**Đáp án:** một T không giới hạn không bảo đảm có phương thức compareTo. Dùng bound kiểu **<T extends Comparable<? super T>>** nếu thuật toán thật sự cần so sánh tự nhiên.
+**Answer:** an unbounded `T` does not guarantee a `compareTo` method exists. Use a bound like **<T extends Comparable<? super T>>** when the algorithm genuinely needs natural ordering.
 
-### Bài 5 — Lỗi của lambda nằm ở đâu?
+### Exercise 5 — Where Is the Lambda Error?
 
-Cho **ToIntFunction<String> f = s -> s.toUpperCase()**. Bạn sẽ sửa kiểu trả về hay sửa expression?
+Given **ToIntFunction<String> f = s -> s.toUpperCase()**, should you change the return type or the expression?
 
-**Đáp án:** quyết định yêu cầu thực tế. Nếu cần kết quả String, dùng **Function<String,String>**. Nếu cần int, dùng phép tính int như **s.length()**. Đừng cố ép String thành int.
+**Answer:** decide based on actual requirements. If a `String` result is needed, use **Function<String,String>**. If an `int` is needed, use an `int` computation like **s.length()**. Do not try to force `String` into `int`.
 
-### Bài 6 — Vì sao overload API khó dùng?
+### Exercise 6 — Why Are Overloaded APIs Hard to Use?
 
-Hai overload nhận **Function<String,Integer>** và **ToIntFunction<String>** đều có thể liên quan một method reference trích số. Đâu là cách thiết kế dễ hiểu?
+Two overloads take **Function<String,Integer>** and **ToIntFunction<String>** and can both match a number-extracting method reference. What is an understandable design?
 
-**Đáp án:** nên cân nhắc đặt tên API riêng nếu khác ngữ nghĩa, hoặc hướng dẫn người gọi khai báo biến có functional interface target rõ. Không khẳng định mọi lời gọi đều ambiguous, vì compiler có quy tắc chọn overload riêng.
+**Answer:** consider giving the APIs distinct names if semantics differ, or guide callers to declare a variable with an explicit target functional interface. Do not claim every call is ambiguous, since the compiler has its own overload selection rules.
 
-### Bài 7 — Lỗi compiler và lỗi runtime khác nhau thế nào?
+### Exercise 7 — How Do Compile Errors and Runtime Errors Differ?
 
-**Đáp án:** lỗi generic inference phải sửa bằng chữ ký/kiểu đúng ở compile time; **IllegalArgumentException** trong implementation chỉ xảy ra sau khi đã biên dịch và chạy, hữu ích cho dữ liệu rỗng/key trùng/null chứ không sửa được compiler message.
+**Answer:** generic inference errors must be fixed with valid signatures/types at compile time; **IllegalArgumentException** in an implementation occurs only after compiling and running, useful for empty inputs/duplicate keys/nulls rather than fixing compiler messages.
 
-### Bài 8 — Khi nào type witness là có ích?
+### Exercise 8 — When Is a Type Witness Useful?
 
-**Đáp án:** khi cần làm rõ một generic method invocation như **Collections.<String>emptyList()** hoặc generic method reference tương ứng, đặc biệt lúc compiler thiếu thông tin. Nhưng nếu thiếu quan hệ subtype hợp lệ, type witness không thể tạo ra chuyển đổi không tồn tại.
+**Answer:** when disambiguating a generic method invocation like **Collections.<String>emptyList()** or the corresponding generic method reference, especially when the compiler lacks information. However, without a valid subtyping relationship, a type witness cannot create a conversion that does not exist.
 
-### Bài 9 — Chọn generic ở class hay method?
+### Exercise 9 — Choosing Generics on Class vs. Method?
 
-**Đáp án:** kiểu cố định trong vòng đời đối tượng thường đặt ở class; kiểu thay đổi theo từng lời gọi, như R của **<R> R map(Function<? super T,? extends R>)**, thường đặt ở method.
+**Answer:** types fixed over an object's lifecycle usually belong on the class; types varying per invocation, like `R` in **<R> R map(Function<? super T,? extends R>)**, usually belong on the method.
 
-### Bài 10 — Kiểm thử API tốt nhất chỉ cần chạy unit test thành công?
+### Exercise 10 — Is Passing Unit Tests Enough to Test an API?
 
-**Đáp án:** chưa đủ. Với generic API cần kiểm tra **ergonomics tại compile time**: các lời gọi bình thường biên dịch không cần cast; các lời gọi sai bị loại đúng; ví dụ có lambda, method reference, target typing, wildcard và overload phản ánh trải nghiệm thư viện thật.
+**Answer:** not enough. For generic APIs, test **compile-time ergonomics**: normal calls compile without casts; invalid calls are properly rejected; examples include lambdas, method references, target typing, wildcards, and overloads reflecting real library usage.
 
-## Tổng kết
+## Summary
 
-Giữ API generic dễ dùng không có nghĩa xóa hết type parameter, bỏ qua wildcard hay biến mọi thứ thành Object. Ngược lại, một API tốt **dùng kiểu để mô tả quan hệ dữ liệu chính xác**, cho compiler đủ ràng buộc để suy luận và ngăn lỗi sớm.
+Keeping generic APIs caller-friendly does not mean deleting all type parameters, ignoring wildcards, or turning everything into `Object`. On the contrary, a good API **uses types to model data relationships accurately**, giving the compiler enough constraints to infer and catch errors early.
 
-Hãy nhớ quy trình ngắn:
+Remember this short workflow:
 
-1. **Tìm quan hệ kiểu thực sự** giữa nguồn, đích, callback và kết quả.
-2. **Khai báo type parameter và bounds vừa đủ**; dùng PECS khi có producer/consumer rõ ràng.
-3. **Để target typing làm công việc hợp lý**, nhưng đừng che khuất ý nghĩa bằng overload SAM gần giống nhau.
-4. **Trả kiểu kết quả dễ sử dụng**, tránh raw type, unchecked cast và wildcard đầu ra không cần thiết.
-5. **Tách lỗi compile-time khỏi validation runtime**, viết thông báo nghiệp vụ cụ thể khi dữ liệu sai.
-6. **Kiểm thử trải nghiệm của người gọi** bằng các ví dụ ngắn cả đúng lẫn cố ý sai.
+1. **Identify the true type relationships** among sources, destinations, callbacks, and results.
+2. **Declare just enough type parameters and bounds**; apply PECS where producer/consumer roles are clear.
+3. **Let target typing do reasonable work**, without obscuring intent behind overloads with nearly identical SAMs.
+4. **Return easy-to-use result types**, avoiding raw types, unchecked casts, and unnecessary output wildcards.
+5. **Separate compile-time errors from runtime validation**, writing specific business messages for bad data.
+6. **Test the caller's experience** with short examples—both valid and intentionally invalid.
 
-Nếu người dùng API thường xuyên phải viết cast, gặp **cannot infer type-variable(s)** hoặc không hiểu overload được chọn, hãy xem đó là tín hiệu cần xem lại **chữ ký và cách tổ chức API**, không đơn thuần là lý do thêm một mẹo để trình biên dịch chấp nhận mã.
+If API users frequently have to write casts, run into **cannot infer type-variable(s)**, or cannot tell which overload is chosen, treat that as a signal to revisit the **API signatures and organization**, not merely as a reason to add another trick to get code past the compiler.

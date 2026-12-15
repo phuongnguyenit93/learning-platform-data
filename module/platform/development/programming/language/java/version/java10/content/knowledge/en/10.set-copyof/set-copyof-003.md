@@ -1,49 +1,49 @@
-# Java 10 – Set.copyOf: Lựa chọn đại diện khi nguồn có phần tử trùng
+# Java 10 – Set.copyOf: Choosing a Representative When the Source Has Duplicate Elements
 
-> **Chủ đề:** Java 10 → `Set.copyOf` → **Lựa chọn đại diện khi nguồn có phần tử trùng**. Bài học chỉ dùng các hợp đồng và kỹ thuật vẫn áp dụng trong Java 17+ và JDK hiện đại. `Set.copyOf(Collection)` được bổ sung từ Java 10; `Set.of` xuất hiện từ Java 9. Ví dụ hoàn chỉnh được biên dịch bằng `javac --release 17`.
+> **Topic:** Java 10 → `Set.copyOf` → **Choosing a representative when the source has duplicate elements**. This lesson uses only contracts and techniques that remain applicable in Java 17+ and modern JDKs. `Set.copyOf(Collection)` was added in Java 10; `Set.of` appeared in Java 9. The complete example is compiled with `javac --release 17`.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác hành vi `Set.copyOf(source)` khi `source` chứa nhiều đối tượng được xem là bằng nhau.
-2. Phân biệt **phần tử trùng theo `equals`** với **bản ghi trùng theo khóa nghiệp vụ**.
-3. Hiểu tại sao `Set.copyOf` giữ **một phần tử đại diện bất kỳ**, không cam kết giữ phần tử xuất hiện đầu hay cuối.
-4. So sánh cách xử lý phần tử trùng của `List.of`, `Set.of`, `Set.copyOf`, `HashSet` và `LinkedHashSet`.
-5. Lựa chọn đại diện một cách xác định theo yêu cầu: **first wins**, **last wins**, hoặc **ưu tiên phiên bản/độ ưu tiên**.
-6. Dùng `equals` và `hashCode` nhất quán, giữ dữ liệu làm khóa so sánh ổn định và tránh làm thay đổi object đã nằm trong Set.
-7. Hiểu thêm ràng buộc null, thứ tự duyệt, tính không thể sửa, độ sâu của bản sao, thread safety và type inference.
-8. Chạy chương trình Java đầy đủ và kiểm tra kết quả mà không phụ thuộc vào một lựa chọn đại diện không được API cam kết.
+1. Explain accurately how `Set.copyOf(source)` behaves when `source` contains multiple objects considered equal.
+2. Distinguish **duplicates by `equals`** from **duplicate records by business key**.
+3. Understand why `Set.copyOf` retains **an arbitrary representative element**, without guaranteeing the first or last occurrence.
+4. Compare duplicate handling across `List.of`, `Set.of`, `Set.copyOf`, `HashSet`, and `LinkedHashSet`.
+5. Choose a representative deterministically as required: **first wins**, **last wins**, or **by version/priority**.
+6. Use `equals` and `hashCode` consistently, keep comparison key data stable, and avoid mutating objects already in a Set.
+7. Understand additional constraints on `null`, iteration order, unmodifiability, copy depth, thread safety, and type inference.
+8. Run a complete Java program and verify results without relying on a representative choice not guaranteed by the API.
 
-## 2. Hợp đồng chính thức của `Set.copyOf`
+## 2. Official Contract of `Set.copyOf`
 
-Chữ ký của phương thức:
+Method signature:
 
 ~~~java
 static <E> Set<E> copyOf(Collection<? extends E> coll)
 ~~~
 
-Đây là phương thức static trong interface `java.util.Set` từ Java 10.
+This is a static method on the `java.util.Set` interface since Java 10.
 
-Nó trả về một `Set<E>` **unmodifiable** chứa các phần tử đến từ collection nguồn. Hợp đồng quan trọng nhất của bài này là:
+It returns an **unmodifiable** `Set<E>` containing the elements from the source collection. The most important contract point for this lesson is:
 
-> Nếu collection nguồn có những phần tử trùng nhau, `Set.copyOf` giữ lại **một phần tử bất kỳ** trong nhóm trùng nhau.
+> If the source collection contains duplicate elements, `Set.copyOf` retains **an arbitrary element** from the duplicate group.
 
-Hiểu chính xác lời hứa đó:
+Understanding that promise accurately:
 
-- Các phần tử được xem là trùng theo hợp đồng bình đẳng của `Set`, về thực tế dựa trên `equals` và `hashCode` được triển khai đúng.
-- Kết quả chỉ giữ **một đại diện** của mỗi nhóm phần tử bằng nhau.
-- **Không được suy luận** rằng đại diện luôn là object được thêm vào nguồn trước tiên, cuối cùng, có timestamp mới nhất, hay có payload đầy đủ nhất.
-- “Một phần tử bất kỳ” không có nghĩa Java bắt buộc chọn ngẫu nhiên bằng bộ sinh số ngẫu nhiên. Một implementation cụ thể có thể cho kết quả ổn định trong nhiều lần thử, nhưng kết quả ấy **không phải cam kết API**.
-- Khi collection nguồn mutable được sửa **sau** khi copy hoàn thành, cấu trúc của `Set` kết quả không tự thay đổi theo nguồn. Điều này không có nghĩa các object phần tử được deep-copy.
-- Phương thức từ chối nguồn `null` hoặc nguồn chứa phần tử `null` bằng `NullPointerException`.
-- Không thể thêm/bớt/thay phần tử qua API Set kết quả. Thao tác sửa không được hỗ trợ sẽ ném `UnsupportedOperationException`.
-- **Thứ tự duyệt** của Set kết quả không được quy định; không dùng thứ tự ấy để suy đoán đại diện được chọn.
-- Nếu nguồn đã là một unmodifiable Set phù hợp, implementation có thể tái sử dụng object thay vì tạo object Set mới. Không thiết kế logic dựa trên `result != source`.
+- Elements are considered duplicates under the `Set` equality contract, which in practice relies on properly implemented `equals` and `hashCode`.
+- The result keeps only **one representative** per group of equal elements.
+- **You must not infer** that the representative is always the object added to the source first, last, with the newest timestamp, or with the fullest payload.
+- "An arbitrary element" does not mean Java is required to pick randomly via a random number generator. A specific implementation may produce consistent results across runs, yet that outcome **is not an API guarantee**.
+- When a mutable source collection is modified **after** copying completes, the structure of the resulting `Set` does not automatically update to match the source. This does not mean element objects are deep-copied.
+- The method rejects a `null` source or a source containing `null` elements with `NullPointerException`.
+- Elements cannot be added, removed, or replaced via the resulting Set API. Unsupported modification operations throw `UnsupportedOperationException`.
+- The **iteration order** of the resulting Set is unspecified; do not use that order to infer which representative was selected.
+- If the source is already a suitable unmodifiable Set, the implementation may reuse the object rather than creating a new Set object. Do not design logic around `result != source`.
 
-Oracle Java SE API ghi rõ hành vi “arbitrary element” tại `Set.copyOf(Collection)`. Đây là khác biệt quan trọng với `Set.of`, vốn **từ chối** các phần tử trùng truyền trực tiếp vào factory.
+The Oracle Java SE API explicitly specifies this "arbitrary element" behavior on `Set.copyOf(Collection)`. This is an important difference from `Set.of`, which **rejects** duplicate elements passed directly to the factory.
 
-### 2.1. Phân biệt “số phần tử phân biệt” và “object đại diện”
+### 2.1. Distinguishing "Distinct Element Count" from "Representative Object"
 
 ~~~java
 var data = java.util.List.of("red", "red", "blue");
@@ -52,13 +52,13 @@ var unique = java.util.Set.copyOf(data);
 System.out.println(unique.size()); // 2
 ~~~
 
-Với String, hai giá trị `"red"` bằng nhau về nội dung và cũng không mang dữ liệu bổ sung cần lựa chọn; ta thường chỉ quan tâm set có hai giá trị phân biệt. Tuy nhiên nếu hai object bằng nhau về khóa nhưng có **metadata khác**, việc chỉ còn một đại diện trở thành quyết định nghiệp vụ quan trọng.
+With `String`, the two `"red"` values have equal content and carry no extra data requiring selection; we typically only care that the set has two distinct values. However, if two objects are equal by key yet carry **different metadata**, keeping only one representative becomes an important business decision.
 
-## 3. “Trùng nhau” theo Java nghĩa là gì?
+## 3. What Does "Duplicate" Mean in Java?
 
-### 3.1. Set dựa vào hợp đồng `equals`, không dựa vào dòng dữ liệu giống nhau về mắt nhìn
+### 3.1. Set Relies on the `equals` Contract, Not Visual Similarity of Data Rows
 
-Với các object bình thường, Java dùng `equals` để xác định tính bằng nhau theo hợp đồng của class. Mỗi class có thể lựa chọn trường nào tham gia vào so sánh.
+For normal objects, Java uses `equals` to determine equality according to the class contract. Each class can choose which fields participate in comparison.
 
 ~~~java
 record Product(String sku, String revision) {}
@@ -71,13 +71,13 @@ System.out.println(java.util.Set.copyOf(
         java.util.List.of(first, second)).size()); // 2
 ~~~
 
-**Vì sao kết quả là 2?** Record mặc định so sánh tất cả component ở trên: `sku` và `revision`. Hai record có cùng `sku` nhưng khác `revision` **không trùng theo `equals`**. Nếu nghiệp vụ định nghĩa “trùng là cùng `sku` bất kể revision”, `Set.copyOf` không tự suy ra quy tắc đó.
+**Why is the result 2?** By default, the record compares all components above: `sku` and `revision`. Two records with the same `sku` but different `revision` **are not duplicates under `equals`**. If business rules define "duplicate as same `sku` regardless of revision", `Set.copyOf` does not infer that rule on its own.
 
-Đừng coi việc trùng một trường domain như mã khách hàng hoặc SKU là tương đương với `equals` nếu class chưa triển khai so sánh theo trường đó.
+Do not treat matching a domain field such as customer code or SKU as equivalent to `equals` if the class does not implement equality by that field.
 
-### 3.2. Đối tượng khác identity nhưng bằng nhau theo khóa
+### 3.2. Objects with Different Identity That Are Equal by Key
 
-Một custom class có thể so sánh dựa trên `id`:
+A custom class can compare based on `id`:
 
 ~~~java
 final class Candidate {
@@ -104,62 +104,62 @@ final class Candidate {
 }
 ~~~
 
-Với class trên:
+With the class above:
 
 ~~~java
 var old = new Candidate("p1", "old");
 var fresh = new Candidate("p1", "fresh");
 
-System.out.println(old == fresh);      // false: hai object riêng biệt
-System.out.println(old.equals(fresh)); // true: cùng id "p1"
+System.out.println(old == fresh);      // false: two separate objects
+System.out.println(old.equals(fresh)); // true: same id "p1"
 ~~~
 
-`Set.copyOf(List.of(old, fresh))` sẽ chứa **một** phần tử đại diện cho id `p1`. Nhưng trường `note` trên object được giữ lại có thể là `old` hoặc `fresh`. Do đó, **không lấy `note` của đại diện tùy ý để quyết định nghiệp vụ** nếu yêu cầu ưu tiên phiên bản cụ thể.
+`Set.copyOf(List.of(old, fresh))` will contain **one** representative element for id `p1`. However, the `note` field on the retained object could be `old` or `fresh`. Therefore, **do not read `note` from an arbitrary representative to make business decisions** when a specific version must take precedence.
 
-### 3.3. `equals` và `hashCode` là một cặp hợp đồng
+### 3.3. `equals` and `hashCode` Are a Paired Contract
 
-Khi override `equals`, phải override `hashCode` tương ứng:
+When overriding `equals`, you must override `hashCode` correspondingly:
 
-- Nếu `a.equals(b)` là `true`, `a.hashCode()` và `b.hashCode()` bắt buộc bằng nhau.
-- `equals` cần nhất quán, phản xạ, đối xứng, bắc cầu và xử lý null theo hợp đồng Java.
-- Hai object không bằng nhau **vẫn có thể có cùng hash code**; collision hash không có nghĩa chúng là phần tử trùng.
-- Nên sử dụng các giá trị bất biến trong những field tham gia so sánh/hashing khi object được đưa vào Set/Map.
+- If `a.equals(b)` is `true`, `a.hashCode()` and `b.hashCode()` must be equal.
+- `equals` must be consistent, reflexive, symmetric, transitive, and handle `null` according to the Java contract.
+- Two unequal objects **can still have the same hash code**; a hash collision does not mean they are duplicate elements.
+- Use immutable values in fields participating in comparison/hashing while objects are placed in a Set/Map.
 
-Nếu `equals`/`hashCode` bị triển khai sai hoặc trường làm khóa bị sửa sau khi object vào một Set dựa trên hash, kết quả của `contains`/khả năng tìm kiếm có thể trở nên sai hoặc khó dự đoán. Không “khắc phục” lỗi đó bằng cách gọi `Set.copyOf` nhiều lần.
+If `equals`/`hashCode` are implemented incorrectly or a key field is mutated after an object enters a hash-based Set, `contains`/lookup results can become wrong or unpredictable. Do not "fix" such a bug by calling `Set.copyOf` repeatedly.
 
-## 4. Đại diện tùy ý: điều được bảo đảm và điều không được bảo đảm
+## 4. Arbitrary Representative: What Is Guaranteed and What Is Not
 
-Hãy tưởng tượng nguồn có:
+Suppose the source contains:
 
-| Vị trí trong List | `id` | `note` | So sánh `equals` theo `id` |
+| Position in List | `id` | `note` | `equals` Comparison by `id` |
 | --- | --- | --- | --- |
-| 0 | `p1` | `old` | Bằng phần tử ở vị trí 1 |
-| 1 | `p1` | `fresh` | Bằng phần tử ở vị trí 0 |
-| 2 | `p2` | `only` | Khác hai phần tử trên |
+| 0 | `p1` | `old` | Equal to element at position 1 |
+| 1 | `p1` | `fresh` | Equal to element at position 0 |
+| 2 | `p2` | `only` | Different from the two elements above |
 
-Sau:
+After:
 
 ~~~java
 var copied = java.util.Set.copyOf(
         java.util.List.of(old, fresh, only));
 ~~~
 
-Ta **được bảo đảm**:
+We **are guaranteed**:
 
-- `copied.size() == 2`, nếu `equals`/`hashCode` đúng như thiết kế.
-- Có đúng một đại diện thuộc nhóm id `p1`, và một phần tử thuộc nhóm id `p2`.
-- Phần tử được giữ của id `p1` bằng theo `equals` với cả `old` và `fresh`.
-- Nội dung Set không bị sửa cấu trúc qua API Set.
+- `copied.size() == 2`, assuming `equals`/`hashCode` behave as designed.
+- There is exactly one representative from the `p1` id group, and one element from the `p2` id group.
+- The retained element for id `p1` is equal under `equals` to both `old` and `fresh`.
+- The Set's contents cannot be structurally modified via the Set API.
 
-Ta **không được bảo đảm**:
+We are **not guaranteed**:
 
-- `copied` giữ `old` chỉ vì `old` đứng trước.
-- `copied` giữ `fresh` chỉ vì `fresh` đứng sau.
-- Đại diện được chọn dựa trên phiên bản, timestamp, độ ưu tiên hay giá.
-- Duyệt `copied` ra `p1` trước `p2`.
-- Lựa chọn đại diện vẫn giống nhau khi đổi JDK, môi trường, implementation hoặc chiến lược nội bộ.
+- That `copied` keeps `old` just because `old` came first.
+- That `copied` keeps `fresh` just because `fresh` came later.
+- That the representative is chosen by version, timestamp, priority, or price.
+- That iterating `copied` yields `p1` before `p2`.
+- That the representative choice remains the same across JDKs, environments, implementations, or internal strategies.
 
-Cách kiểm thử hợp lệ là kiểm tra đại diện thuộc **một trong các object trùng của nguồn**, thay vì áp đặt một lựa chọn cụ thể:
+A valid way to test is to verify that the representative is **one of the duplicate input objects from the source**, rather than forcing one specific choice:
 
 ~~~java
 var chosen = copied.stream()
@@ -170,48 +170,48 @@ boolean fromInput = chosen == old || chosen == fresh;
 System.out.println(fromInput); // true
 ~~~
 
-Không viết bài kiểm thử kiểu `assertSame(old, chosen)` hoặc `assertEquals("fresh", chosen.note())` vì Set API không hứa chọn first/last. Nếu hệ thống cần assert như vậy, **phải thực hiện chính sách chọn đại diện trước**.
+Do not write tests like `assertSame(old, chosen)` or `assertEquals("fresh", chosen.note())`, because the Set API does not promise first/last selection. If the system needs such assertions, **a representative selection policy must be implemented beforehand**.
 
-## 5. So sánh cách xử lý trùng giữa những collection thông dụng
+## 5. Comparing Duplicate Handling Across Common Collections
 
-| API/cấu trúc | Khi có phần tử trùng theo `equals` | Bảo toàn thứ tự? | Có cho sửa collection? |
+| API / Structure | When Duplicate Elements Exist Under `equals` | Preserves Order? | Allows Modifying Collection? |
 | --- | --- | --- | --- |
-| `List.of("A", "A")` | Giữ cả hai phần tử | Có, theo vị trí input | Không |
-| `Set.of("A", "A")` | Ném `IllegalArgumentException` | Không có kết quả | Không |
-| `Set.copyOf(List.of("A", "A"))` | Gộp còn một; đại diện tùy ý | Không cam kết | Không |
-| `new HashSet<>(source)` | Loại các phần tử trùng khi thêm | Không cam kết thứ tự duyệt | Có |
-| `new LinkedHashSet<>(source)` | Giữ phần tử được thêm thành công đầu tiên của mỗi nhóm trùng | Giữ insertion order của phần tử phân biệt | Có |
-| `new LinkedHashMap<K,V>()` + `putIfAbsent` | **First wins** theo key đã chỉ định | Giữ thứ tự thêm key đầu tiên | Có |
-| `new LinkedHashMap<K,V>()` + `put` | **Last wins** theo key đã chỉ định | Giữ thứ tự thêm key đầu tiên cho map insertion-order | Có |
+| `List.of("A", "A")` | Keeps both elements | Yes, by input position | No |
+| `Set.of("A", "A")` | Throws `IllegalArgumentException` | No result produced | No |
+| `Set.copyOf(List.of("A", "A"))` | Collapses to one; arbitrary representative | Not guaranteed | No |
+| `new HashSet<>(source)` | Drops duplicates when adding | Iteration order not guaranteed | Yes |
+| `new LinkedHashSet<>(source)` | Keeps the first successfully added element of each duplicate group | Preserves insertion order of distinct elements | Yes |
+| `new LinkedHashMap<K,V>()` + `putIfAbsent` | **First wins** by the specified key | Preserves first key insertion order | Yes |
+| `new LinkedHashMap<K,V>()` + `put` | **Last wins** by the specified key | Preserves first key insertion order for map insertion-order | Yes |
 
-Phân biệt:
+Distinctions:
 
-- `Set.of` kiểm tra trùng ngay trong các đối số đầu vào và **ném lỗi**; `Set.copyOf` chấp nhận collection có phần tử trùng và gộp các giá trị bằng nhau.
-- `HashSet` và `LinkedHashSet` không tự tạo immutable result; nếu cần công bố kết quả không cho sửa, có thể tạo snapshot sau bước xử lý trùng.
-- `LinkedHashSet` có thể cho chiến lược “first wins” đối với **cách bằng nhau do `equals` định nghĩa**, khi source được duyệt theo thứ tự ổn định. Nếu cần trùng theo một **key riêng khác `equals`**, nên dùng Map keyed by that key.
-- `Set.copyOf` không phải công cụ chọn “last wins”, cũng không có overload truyền `Comparator` hoặc merge function để định chính sách đại diện.
-- `LinkedHashMap` giữ thứ tự insertion của key, kể cả khi `put` cập nhật value của key đã tồn tại. Khi cuối cùng biến thành Set qua `Set.copyOf`, không được tiếp tục kỳ vọng thứ tự duyệt ấy được giữ.
+- `Set.of` checks for duplicates directly in its input arguments and **throws an error**; `Set.copyOf` accepts a collection with duplicates and merges equal values.
+- `HashSet` and `LinkedHashSet` do not automatically produce an immutable result; if an unmodifiable result needs to be published, take a snapshot after the deduplication step.
+- `LinkedHashSet` can provide a "first wins" strategy for **equality defined by `equals`** when the source is iterated in a stable order. If duplicates must be determined by a **separate key different from `equals`**, use a Map keyed by that key.
+- `Set.copyOf` is not a "last wins" tool, nor does it have an overload taking a `Comparator` or merge function to define a representative policy.
+- `LinkedHashMap` keeps key insertion order, even when `put` updates the value of an existing key. When finally converted to a Set via `Set.copyOf`, do not expect that iteration order to be preserved.
 
-### 5.1. Không nhầm với `Set.of`
+### 5.1. Do Not Confuse with `Set.of`
 
 ~~~java
 try {
     java.util.Set.of("A", "A");
 } catch (IllegalArgumentException e) {
-    System.out.println("duplicate rejected"); // chạy vào đây
+    System.out.println("duplicate rejected"); // enters here
 }
 
 var accepted = java.util.Set.copyOf(java.util.List.of("A", "A"));
 System.out.println(accepted.size()); // 1
 ~~~
 
-Nguồn của `Set.copyOf` đã là một `Collection`; List cho phép các phần tử trùng. Ngược lại, `Set.of` là factory nhận danh sách các giá trị để tạo Set mới và từ chối các giá trị trùng nhau. Hai API không được dùng thay thế một cách vô điều kiện.
+The source of `Set.copyOf` is already a `Collection`; a List allows duplicate elements. Conversely, `Set.of` is a factory taking a list of values to create a new Set and rejects duplicate values. The two APIs cannot be swapped unconditionally.
 
-## 6. Cần **first wins**: chọn đại diện trước khi tạo snapshot
+## 6. Need **First Wins**: Choose the Representative Before Creating the Snapshot
 
-Ví dụ yêu cầu “nếu hai bản ghi có cùng SKU, giữ bản xuất hiện đầu tiên trong một danh sách đã có thứ tự xác định”.
+Example requirement: "if two records share the same SKU, keep the one that appears first in an ordered list."
 
-Sử dụng `LinkedHashMap`:
+Use `LinkedHashMap`:
 
 ~~~java
 var firstWins = new java.util.LinkedHashMap<String, Candidate>();
@@ -220,25 +220,25 @@ for (var candidate : input) {
     firstWins.putIfAbsent(candidate.id(), candidate);
 }
 
-var chosenFirst = firstWins.get("p1"); // object đến trước theo input
+var chosenFirst = firstWins.get("p1"); // object arriving earlier in input
 var result = java.util.Set.copyOf(firstWins.values());
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `candidate.id()` là **khóa nghiệp vụ**. Đó là quy tắc trùng do chương trình chủ động xác định.
-2. `putIfAbsent` chỉ đặt value khi key chưa có mapping; vì source đã được kiểm soát null, lần xuất hiện sau không thay thế lần trước.
-3. `firstWins.values()` có một đại diện cho mỗi key. Nếu các key định nghĩa đúng nhóm duy nhất theo `equals` của Candidate, `Set.copyOf` không còn phải lựa chọn giữa hai object có id trùng.
-4. `result` unmodifiable nhưng không có thứ tự duyệt được cam kết.
-5. Nếu thứ tự kết quả là hợp đồng API, dùng `List.copyOf(firstWins.values())` thay vì ép qua Set; List bảo toàn thứ tự duyệt giá trị của LinkedHashMap insertion-order.
+1. `candidate.id()` is the **business key**. That is the duplicate rule explicitly defined by the program.
+2. `putIfAbsent` only sets the value when the key has no existing mapping; since the source is null-checked, later occurrences do not replace earlier ones.
+3. `firstWins.values()` has one representative per key. If the keys properly match the uniqueness groups of `Candidate.equals`, `Set.copyOf` no longer has to pick between two objects with duplicate ids.
+4. `result` is unmodifiable, though it has no guaranteed iteration order.
+5. If result ordering is part of the API contract, use `List.copyOf(firstWins.values())` instead of forcing it into a Set; `List` preserves the iteration order of `LinkedHashMap` insertion-order values.
 
-Điều kiện bắt buộc: “đầu tiên” phải có ý nghĩa. Với nguồn là `List` có thứ tự xác định, ta biết encounter order. Với kết quả database thiếu `ORDER BY`, `HashSet` hoặc stream unordered, khái niệm “đầu tiên” có thể không ổn định qua các lần chạy.
+Prerequisite: "first" must have meaning. With a `List` source having a defined order, encounter order is known. With a database result missing `ORDER BY`, a `HashSet`, or an unordered stream, "first" may not be stable across runs.
 
-**Lưu ý về null:** `putIfAbsent` được định nghĩa để cập nhật cả khi mapping hiện là null. Nếu nghiệp vụ cho phép null value và vẫn coi key đã tồn tại là “đã chọn”, hãy dùng `containsKey` và chính sách null tường minh; ví dụ ở đây dùng `Candidate` khác null để tránh mơ hồ.
+**Note on `null`:** `putIfAbsent` is defined to update even when an existing mapping is `null`. If business logic allows `null` values and still treats an existing key as "already chosen", use `containsKey` with an explicit `null` policy; the example here uses non-`null` `Candidate` instances to avoid ambiguity.
 
-## 7. Cần **last wins**: chủ động ghi đè value theo key
+## 7. Need **Last Wins**: Explicitly Overwrite the Value by Key
 
-Với chính danh sách có thứ tự:
+With the same ordered list:
 
 ~~~java
 var lastWins = new java.util.LinkedHashMap<String, Candidate>();
@@ -247,30 +247,30 @@ for (var candidate : input) {
     lastWins.put(candidate.id(), candidate);
 }
 
-var chosenLast = lastWins.get("p1"); // object có id p1 ở lần xuất hiện cuối
+var chosenLast = lastWins.get("p1"); // object with id p1 at last occurrence
 var result = java.util.Set.copyOf(lastWins.values());
 ~~~
 
-Mỗi `put` với key đã có sẽ **thay value**, tạo chính sách last wins. Vì map có duy nhất một value mỗi key, `Set.copyOf(lastWins.values())` không còn phải giải quyết các bản ghi trùng theo key.
+Each `put` with an existing key **replaces the value**, establishing a last-wins policy. Because the map holds only a single value per key, `Set.copyOf(lastWins.values())` no longer has duplicate key records to resolve.
 
-Cần chú ý: `lastWins` là `LinkedHashMap` mặc định insertion-order. Dù value của `p1` được thay bằng bản cuối, vị trí key `p1` trong thứ tự duyệt map vẫn là vị trí nó xuất hiện lần đầu. Nếu muốn thứ tự “lần cuối xuất hiện” cho output, phải xây chính sách sắp xếp riêng, không được cho rằng thay value sẽ đẩy key xuống cuối.
+Be aware: `lastWins` is a default insertion-order `LinkedHashMap`. Even though `p1`'s value is replaced by the last entry, the position of key `p1` in map iteration order remains the position where it first appeared. If you want "last-seen" order for the output, build a dedicated ordering policy rather than assuming replacing a value moves the key to the end.
 
-### 7.1. Khi duplicate được định nghĩa bằng `equals`, có thể dùng `LinkedHashSet`
+### 7.1. When Duplicates Are Defined by `equals`, `LinkedHashSet` Can Be Used
 
 ~~~java
 var firstSeen = new java.util.LinkedHashSet<>(input);
 var frozen = java.util.Set.copyOf(firstSeen);
 ~~~
 
-Với một nguồn có thứ tự và `equals` đúng, `LinkedHashSet.add` lần đầu giữ đại diện đầu tiên; lần thêm object bằng nhau sau đó không thay nó. `Set.copyOf(firstSeen)` nhận source không còn phần tử trùng, nên đại diện đã được chọn từ trước. Tuy nhiên **thứ tự của `frozen` vẫn không được cam kết**, nên nếu cần thứ tự hãy giữ `List.copyOf(firstSeen)`.
+With an ordered source and proper `equals`, `LinkedHashSet.add` initially keeps the first representative; adding an equal object later does not replace it. `Set.copyOf(firstSeen)` receives a source with no remaining duplicates, so the representative was already chosen beforehand. However, **the order of `frozen` is still unspecified**, so if ordering is needed, keep `List.copyOf(firstSeen)`.
 
-Không áp dụng chiến lược này khi domain định nghĩa trùng theo một trường không nằm trong `equals`; lúc ấy dùng Map theo khóa rõ ràng.
+Do not apply this strategy when the domain defines duplicates by a field not included in `equals`; in that case, use a Map keyed explicitly.
 
-## 8. Cần “bản tốt nhất” – chính sách dựa trên phiên bản, thời gian hoặc độ ưu tiên
+## 8. Need the "Best Record" – Policy Based on Version, Time, or Priority
 
-“Đầu tiên”/“cuối cùng” thường không đủ cho dữ liệu production. Ví dụ nghiệp vụ muốn giữ bản ghi có revision lớn nhất cho mỗi SKU, bất kể thứ tự input.
+"First"/"last" is often insufficient for production data. For example, business rules may require keeping the record with the highest revision for each SKU, regardless of input order.
 
-Một chính sách rõ ràng:
+An explicit policy:
 
 ~~~java
 record VersionedProduct(String sku, long version, String description) {}
@@ -280,7 +280,7 @@ for (var item : products) {
     winners.merge(item.sku(), item, (current, incoming) -> {
         if (incoming.version() > current.version()) return incoming;
         if (incoming.version() < current.version()) return current;
-        // Ví dụ: nếu phiên bản bằng nhau, chọn mô tả nhỏ hơn theo từ điển.
+        // Example: if versions are equal, pick the lexicographically smaller description.
         return incoming.description().compareTo(current.description()) < 0
                 ? incoming : current;
     });
@@ -289,45 +289,45 @@ for (var item : products) {
 var chosen = java.util.List.copyOf(winners.values());
 ~~~
 
-Đây là **đoạn minh họa đặt trong một phương thức có biến `products` kiểu `Collection<VersionedProduct>` hoặc `List<VersionedProduct>`**, không phải toàn bộ chương trình độc lập.
+This is an **illustrative snippet placed inside a method having a `products` variable of type `Collection<VersionedProduct>` or `List<VersionedProduct>`**, not a complete standalone program.
 
-Ưu điểm:
+Advantages:
 
-- Domain key là `sku`, không cần ép định nghĩa `equals` của record theo SKU.
-- Quy tắc chọn bản ghi cao nhất được viết và kiểm thử rõ ràng.
-- Tie-breaker được xác định, tránh phụ thuộc vào thứ tự input khi `version` bằng nhau (nếu cả `version` và `description` bằng nhau, khác biệt về object identity không còn ý nghĩa trong ví dụ).
-- Có thể thay tie-breaker theo yêu cầu thực, ví dụ nguồn ưu tiên hơn, trạng thái đã duyệt, timestamp chuẩn hóa hoặc báo lỗi khi xung đột.
+- The domain key is `sku`, without forcing the record's `equals` to be defined solely by SKU.
+- The rule for choosing the highest record is explicitly written and testable.
+- The tie-breaker is deterministic, avoiding input-order dependence when `version` ties (if both `version` and `description` are equal, object identity differences do not matter in this example).
+- The tie-breaker can be adjusted for real needs, such as preferred source, approved status, normalized timestamp, or throwing an error on conflict.
 
-Những lưu ý:
+Caveats:
 
-- Với record `VersionedProduct`, `equals` mặc định so sánh **cả ba component**, không chỉ `sku`. Gọi `Set.copyOf(products)` sẽ **không tự** gộp hai record khác `version` chỉ vì cùng SKU.
-- Nếu dùng timestamp, cần xác định cách xử lý cùng timestamp, timezone/chất lượng dữ liệu và thứ tự nguồn; không suy đoán chính sách business từ iterator của Set.
-- `Map.merge` là một API có từ trước và vẫn áp dụng; đối số merge phải có giá trị không-null. Khi có concurrency hoặc source không ổn định, nên thiết kế điều phối phù hợp thay vì giả định một `LinkedHashMap` thông thường thread-safe.
+- For the `VersionedProduct` record, default `equals` compares **all three components**, not just `sku`. Calling `Set.copyOf(products)` will **not automatically** merge two records with different `version` values just because they share a SKU.
+- If using timestamps, specify how equal timestamps, time zones/data quality, and source ordering are handled; do not infer a business policy from a Set's iterator.
+- `Map.merge` is an existing API that still applies; the merge argument must be non-`null`. When concurrency or an unstable source is involved, design appropriate coordination rather than assuming a plain `LinkedHashMap` is thread-safe.
 
-## 9. Xác định đúng **định nghĩa duplicate** trước khi dùng `Set.copyOf`
+## 9. Clarify the **Duplicate Definition** Before Using `Set.copyOf`
 
-Các tình huống thường gặp:
+Common scenarios:
 
-| Bài toán | Định nghĩa “trùng” thực sự | Công cụ phù hợp |
+| Problem | True "Duplicate" Definition | Suitable Tool |
 | --- | --- | --- |
-| Danh sách tag String | Hai String có cùng nội dung theo `equals` | `Set.copyOf(tags)` nếu không quan tâm thứ tự |
-| Danh sách mã số | Hai object Integer bằng giá trị | `Set.copyOf` với source không chứa null |
-| Product record có SKU và revision | Trùng toàn bộ component record, hay trùng SKU? | Xác định trước; dùng Map keyed SKU nếu nghiệp vụ theo SKU |
-| User entity từ database | Cùng ID nhưng object có field khác nhau | Dùng Map keyed ID và chính sách dữ liệu mới/cũ |
-| Sự kiện có cùng event key | Cùng key, cần giữ bản có timestamp mới | Map + merge theo timestamp và tie-breaker |
-| Các giá trị cần giữ cả bản trùng | Mỗi lần xuất hiện là dữ liệu có ý nghĩa | Dùng `List`, không chuyển sang Set |
-| Danh sách cần thứ tự xác định | Uniqueness + encounter order | `LinkedHashSet`/`LinkedHashMap` rồi `List.copyOf` |
-| Muốn từ chối trùng như dữ liệu lỗi | Có duplicate là invalid input | Kiểm tra trùng chủ động, ném exception có thông điệp cụ thể |
+| List of String tags | Two Strings with the same content under `equals` | `Set.copyOf(tags)` if order does not matter |
+| List of numeric codes | Two `Integer` objects equal by value | `Set.copyOf` with a null-free source |
+| Product record with SKU and revision | Duplicate across all record components, or duplicate SKU? | Clarify upfront; use a Map keyed by SKU if business logic is per-SKU |
+| User entities from a database | Same ID, but objects have differing fields | Use a Map keyed by ID and a newer/older data policy |
+| Events with the same event key | Same key, need to keep the newest timestamp | Map + merge by timestamp and tie-breaker |
+| Values where duplicates must all be kept | Every occurrence is meaningful data | Use `List`, do not convert to Set |
+| List requiring deterministic order | Uniqueness + encounter order | `LinkedHashSet`/`LinkedHashMap` then `List.copyOf` |
+| Wanting to reject duplicates as invalid data | Duplicates mean invalid input | Check for duplicates actively, throw an exception with a clear message |
 
-Lỗi thiết kế phổ biến là coi `Set.copyOf` như một phép `deduplicateByKey` chung. Nó chỉ hiểu `equals` hiện tại của element type. Nếu khóa nghiệp vụ khác `equals` hoặc quy tắc chọn đại diện quan trọng, cần một bước xử lý riêng.
+A common design mistake is treating `Set.copyOf` as a generic `deduplicateByKey` operation. It only understands the existing `equals` of the element type. If the business key differs from `equals` or the representative selection rule matters, a separate processing step is required.
 
-### 9.1. Không sửa `equals` chỉ để làm một màn hình hết bản ghi trùng
+### 9.1. Do Not Alter `equals` Just to Deduplicate One Screen
 
-`equals` của một class ảnh hưởng mọi nơi class đó xuất hiện trong Set/Map và các phép so sánh, không chỉ một màn hình. Nếu ứng dụng có hai chính sách khác nhau, ví dụ một API coi duplicate theo `sku`, API khác theo `(sku, revision)`, tốt hơn là giữ value object có hợp đồng equality rõ ràng và dùng Map keyed by `sku` hoặc record key hỗn hợp tùy ngữ cảnh, thay vì liên tục thay semantics `equals`.
+A class's `equals` affects everywhere that class appears in Sets/Maps and comparisons, not just a single screen. If an application has two different policies—for example, one API treats duplicates by `sku` and another by `(sku, revision)`—it is better to keep value objects with clear equality contracts and use a Map keyed by `sku` or a composite key record depending on context, rather than continually changing `equals` semantics.
 
-## 10. Tính bất biến của kết quả và giới hạn của bản sao
+## 10. Result Immutability and Limits of the Copy
 
-### 10.1. Unmodifiable Set không đồng nghĩa deep immutable
+### 10.1. Unmodifiable Set Does Not Mean Deeply Immutable
 
 ~~~java
 final class MutableItem {
@@ -337,19 +337,19 @@ final class MutableItem {
 
 var item = new MutableItem("A");
 var result = java.util.Set.copyOf(java.util.List.of(item));
-item.id = "B"; // object bên trong có thể đã thay đổi
+item.id = "B"; // the inner object may have changed
 ~~~
 
-Ví dụ chỉ minh họa một Set unmodifiable **không ngăn sửa element**. Trong class này `equals`/`hashCode` vẫn dùng identity mặc định, nên sửa `id` không làm đổi khóa hash theo identity. Nếu class override `equals`/`hashCode` dựa vào field mutable `id`, việc sửa `id` sau khi thêm vào Set nguy hiểm hơn nhiều: lookup có thể mất tính nhất quán.
+The example only shows that an unmodifiable Set **does not prevent mutating an element**. In this class, `equals`/`hashCode` still use default identity, so changing `id` does not alter the identity-based hash key. If a class overrides `equals`/`hashCode` based on a mutable `id` field, changing `id` after adding to a Set is much more dangerous: lookups can lose consistency.
 
-Cách phòng tránh:
+How to prevent this:
 
-- Ưu tiên element immutable (record hợp lệ, String, value object với field final và không leak mutable state).
-- Nếu element có list/array lồng nhau, thực hiện defensive copying theo nhu cầu.
-- Không sửa các field tham gia `equals`/`hashCode` khi object đang là phần tử của hash-based collection.
-- Trong cơ chế lưu/truyền nhiều luồng, xem xét thêm safe publication và quyền sở hữu object.
+- Prefer immutable elements (well-formed records, `String`, value objects with `final` fields that do not leak mutable state).
+- If an element contains nested lists/arrays, perform defensive copying as needed.
+- Do not modify fields participating in `equals`/`hashCode` while an object is an element of a hash-based collection.
+- In multi-threaded storage/passing mechanisms, also consider safe publication and object ownership.
 
-### 10.2. Sau khi copy, sửa nguồn không làm thay đổi **cấu trúc** Set kết quả
+### 10.2. After Copying, Modifying the Source Does Not Change the **Structure** of the Resulting Set
 
 ~~~java
 var input = new java.util.ArrayList<>(java.util.List.of("A", "B"));
@@ -359,40 +359,40 @@ input.add("C");
 System.out.println(snapshot.size()); // 2
 ~~~
 
-Kết quả không tự nhận phần tử `C` được thêm sau. Nhưng nếu source giữ một tham chiếu đến một **object phần tử mutable** và sửa object đó, việc quan sát element qua `snapshot` có thể thay đổi. `Set.copyOf` không clone các phần tử.
+The result does not pick up element `C` added afterward. However, if the source retains a reference to a **mutable element object** and mutates that object, observing the element through `snapshot` may change. `Set.copyOf` does not clone elements.
 
-### 10.3. Không dựa vào iteration order và identity
+### 10.3. Do Not Rely on Iteration Order and Identity
 
 ~~~java
 var unique = java.util.Set.copyOf(java.util.List.of("A", "B"));
 ~~~
 
-Không dùng `unique.iterator().next()` để khẳng định `"A"` là phần tử đầu tiên. Nếu cần output có thứ tự, tạo một danh sách đã sắp xếp:
+Do not use `unique.iterator().next()` to claim `"A"` is the first element. If ordered output is needed, produce a sorted list:
 
 ~~~java
 var ordered = unique.stream().sorted().toList(); // Java 16+
 System.out.println(ordered); // [A, B]
 ~~~
 
-Nếu dùng Java 17+, `Stream.toList()` có thể tạo danh sách không cho sửa; với phần tử `String` thì kết quả phù hợp để công bố.
+With Java 17+, `Stream.toList()` can produce an unmodifiable list; for `String` elements, the result is suitable for publishing.
 
-Các instance trả từ unmodifiable factories được mô tả là value-based; không thiết kế cache identity hoặc `synchronized(result)` dựa trên tham chiếu của chúng. Nếu cần monitor, tạo một object khóa riêng do ứng dụng sở hữu.
+Instances returned by unmodifiable factories are described as value-based; do not build identity caches or `synchronized(result)` on their references. If a monitor lock is needed, create a separate application-owned lock object.
 
-## 11. Null, generic type inference và các lỗi đầu vào
+## 11. Null, Generic Type Inference, and Input Errors
 
-### 11.1. Nguồn null hoặc phần tử null
+### 11.1. Null Source or Null Element
 
 ~~~java
 var withNull = new java.util.ArrayList<String>();
 withNull.add(null);
 
-// java.util.Set.copyOf(withNull); // ném NullPointerException khi chạy
-// java.util.Set.copyOf(null);     // ném NullPointerException khi chạy
+// java.util.Set.copyOf(withNull); // throws NullPointerException at runtime
+// java.util.Set.copyOf(null);     // throws NullPointerException at runtime
 ~~~
 
-Nếu nguồn đến từ hệ thống ngoài và null có ý nghĩa, hãy chọn chính sách trước: loại null, thay bằng giá trị domain hợp lệ, hoặc từ chối input với thông điệp rõ. Không để null tình cờ đi vào factory và dựa vào exception mơ hồ cho luồng nghiệp vụ cần validation chi tiết.
+If the source comes from an external system and `null` is meaningful, choose a policy upfront: filter `null`, replace with a valid domain value, or reject the input with a clear message. Do not let `null` slip into the factory accidentally and rely on an opaque exception for a business flow needing detailed validation.
 
-### 11.2. Generic type của `Set.copyOf`
+### 11.2. Generic Type of `Set.copyOf`
 
 ~~~java
 java.util.List<String> names = java.util.List.of("An", "Binh");
@@ -403,9 +403,9 @@ var emptyTyped = java.util.Set.copyOf(
         java.util.List.<String>of()); // Set<String>
 ~~~
 
-`var` (Java 10) suy luận theo kiểu kết quả của initializer. Nếu collection rỗng không có thông tin `E` trong constructor/factory và cũng không có target type, `Object` có thể được chọn. Điều này **khác** vấn đề chọn một đại diện khi các phần tử trùng nhau: một cái là **suy luận generic tại compile time**, cái kia là **loại trùng theo equals khi xây Set**.
+`var` (Java 10) infers from the initializer's result type. If an empty collection lacks type info for `E` in its constructor/factory and there is no target type either, `Object` may be inferred. This is **different** from choosing a representative when elements are duplicated: one is **compile-time generic type inference**, while the other is **runtime deduplication by `equals` when building the Set**.
 
-Khi cần giao diện API công khai, hãy dùng kiểu tường minh phù hợp:
+When designing a public API boundary, use an appropriate explicit type:
 
 ~~~java
 public static java.util.Set<String> uniqueLabels(
@@ -414,22 +414,22 @@ public static java.util.Set<String> uniqueLabels(
 }
 ~~~
 
-Caller nhận hợp đồng `Set<String>`; function này không hứa phần tử nào là đại diện nếu nguồn có các object khác nhau nhưng cùng equality key. Với String cùng nội dung, sự khác biệt đại diện thường không ảnh hưởng kết quả nghiệp vụ.
+The caller receives a `Set<String>` contract; this function does not promise which element is the representative if the source contains distinct objects with the same equality key. For `String` values with identical content, differences in representative usually do not affect business outcomes.
 
-### 11.3. Không đồng nhất `Set.copyOf` và `new HashSet<>(source)`
+### 11.3. Do Not Equate `Set.copyOf` with `new HashSet<>(source)`
 
-`new HashSet<>(source)` tạo Set **mutable**, có thể chấp nhận null và không cam kết thứ tự duyệt; `Set.copyOf(source)` từ chối null và trả Set unmodifiable. Cả hai dùng khái niệm phần tử trùng của Set, nhưng các hợp đồng khác nhau. Nếu cần kiểm soát đại diện chính xác, xử lý explicit trước khi tạo kết quả không cho sửa.
+`new HashSet<>(source)` creates a **mutable** Set that may accept `null` and does not guarantee iteration order; `Set.copyOf(source)` rejects `null` and returns an unmodifiable Set. Both use the Set concept of duplicate elements, yet their contracts differ. If exact representative control is needed, handle it explicitly before creating the unmodifiable result.
 
-## 12. Concurrency: nguồn thay đổi trong lúc copy và element mutable
+## 12. Concurrency: Source Modified During Copy and Mutable Elements
 
-Không có cam kết rằng `Set.copyOf(source)` là một snapshot atomic của một `ArrayList` đang bị thread khác chỉnh sửa cùng lúc. Nếu copy và mutate nguồn không có đồng bộ, có nguy cơ data race hoặc kết quả không nhất quán.
+There is no guarantee that `Set.copyOf(source)` takes an atomic snapshot of an `ArrayList` being concurrently modified by another thread. If copying and mutating the source are unsynchronized, there is risk of a data race or inconsistent results.
 
-Với nguồn mutable được chia sẻ, hãy chọn một trong các cách:
+For a shared mutable source, choose one of these approaches:
 
-- Bảo vệ **cả thay đổi nguồn và thao tác copy** bằng cùng một khóa.
-- Chuẩn bị dữ liệu trong thread xử lý và tạo snapshot trước khi chia sẻ.
-- Dùng concurrent collection và giao thức snapshot phù hợp; đừng coi mọi iterator concurrent là snapshot atomic.
-- Công bố kết quả sang thread khác qua phương tiện có `happens-before` rõ ràng (`volatile`, khóa, task handoff, `Future.get`...) nếu cần đảm bảo visibility.
+- Guard **both source mutations and the copy operation** with the same lock.
+- Prepare the data in the processing thread and create the snapshot before sharing.
+- Use a concurrent collection and an appropriate snapshot protocol; do not treat every concurrent iterator as an atomic snapshot.
+- Publish the result to other threads through a mechanism with clear `happens-before` semantics (`volatile`, locks, task handoff, `Future.get`, etc.) when visibility guarantees are required.
 
 ~~~java
 final class SafeSource {
@@ -450,17 +450,17 @@ final class SafeSource {
 }
 ~~~
 
-Đây là **đoạn minh họa sử dụng class Candidate đã định nghĩa**, không phải chương trình độc lập. Cùng monitor `lock` ngăn một lần `add` chạy đồng thời với `snapshot` trong class. Nếu caller có alias đến `data` và sửa bên ngoài khóa, bảo đảm này bị phá vỡ. Dữ liệu `Candidate` cần immutable hoặc được bảo vệ tiếp nếu các reader dùng chung nhiều thread.
+This is an **illustrative snippet using the `Candidate` class already defined**, not a standalone program. The same `lock` monitor prevents an `add` from running concurrently with `snapshot` inside the class. If a caller holds an alias to `data` and modifies it outside the lock, this guarantee is broken. `Candidate` data must be immutable or further protected if readers share it across threads.
 
-### 12.1. Chi phí, độ lớn dữ liệu và nhịp cập nhật
+### 12.1. Cost, Data Volume, and Update Cadence
 
-Tạo Set từ collection yêu cầu duyệt/deduplicate các phần tử và cần tài nguyên tỷ lệ với đầu vào; không gọi `Set.copyOf` lặp lại trong hot loop chỉ để “bảo đảm chọn đại diện mới”. Nếu cần cập nhật từng phần tử liên tục, giữ một cấu trúc mutable/concurrent có chủ sở hữu rõ ràng và publish snapshot theo đợt. Nếu chỉ cần lấy số phần tử khác nhau, có thể sử dụng Set thích hợp nhưng vẫn phải xác định “trùng” theo equality đúng.
+Building a Set from a collection requires iterating and deduplicating elements, taking resources proportional to the input; do not call `Set.copyOf` repeatedly in a hot loop just to "ensure a fresh representative". If continuous per-element updates are needed, maintain a mutable/concurrent structure with clear ownership and publish snapshots in batches. If you only need the count of distinct elements, an appropriate Set can be used, though "duplicate" must still match the right equality semantics.
 
-## 13. Ví dụ Java 17+ hoàn chỉnh và stdout đã kiểm chứng
+## 13. Complete Java 17+ Example and Verified Stdout
 
-Chương trình sau chủ động **không in note của đại diện tùy ý** do `Set.copyOf` giữ lại. Thay vào đó, nó xác minh đại diện đến từ input và có khóa đúng; sau đó chạy **first wins** và **last wins** bằng `LinkedHashMap` để có đầu ra xác định.
+The following program intentionally **does not print the note of the arbitrary representative** retained by `Set.copyOf`. Instead, it verifies that the representative came from the input and has the right key; it then runs **first wins** and **last wins** using `LinkedHashMap` for deterministic output.
 
-Lưu file đúng tên **`SetCopyRepresentativeDemo.java`**:
+Save the file with the exact name **`SetCopyRepresentativeDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -567,14 +567,14 @@ public class SetCopyRepresentativeDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 SetCopyRepresentativeDemo.java
 java SetCopyRepresentativeDemo
 ~~~
 
-**Stdout chính xác** của chương trình (đã biên dịch và chạy trên JDK hiện đại):
+**Exact stdout** of the program (compiled and run on a modern JDK):
 
 ~~~text
 unique-count=2
@@ -595,136 +595,136 @@ ordered-variants=[old, only]
 strings-deduplicated=2
 ~~~
 
-### 13.1. Phân tích các dòng kết quả
+### 13.1. Breakdown of Output Lines
 
-1. `unique-count=2`: input ban đầu có ba Candidate nhưng hai Candidate mang id `p1` bằng nhau theo `equals`.
-2. `selected-is-input=true` và `selected-key=p1`: đại diện của nhóm `p1` là một trong các phần tử nguồn. Chương trình **không giả định** nó là `old` hay `fresh`.
-3. `contains-equivalent=true`: Candidate mới có cùng id `p1` được coi là bằng đại diện trong Set mặc dù variant khác nhau; điều này xuất phát từ định nghĩa `equals` của class.
-4. `source-size=4` và `snapshot-size=2`: thêm phần tử vào nguồn sau `copyOf` không sửa cấu trúc của snapshot đã tạo.
-5. `copy-mutation=blocked`: kết quả `Set.copyOf` unmodifiable.
-6. `set-of-duplicates=rejected`: factory `Set.of` ném `IllegalArgumentException` vì hai Candidate bằng nhau.
-7. `copy-null=rejected`: `Set.copyOf` từ chối phần tử `null`.
-8. `first-wins=old` và `last-wins=fresh`: lần đầu/ cuối được **chọn chủ động bằng Map**, không dựa vào may rủi của `copyOf`.
-9. `first-set-size=2`, `last-set-size=2`: hai Map đã có duy nhất một value mỗi key, nên việc chuyển sang Set không phải xử lý xung đột id nữa.
-10. `ordered-ids=[p1, p2]` và `ordered-variants=[old, only]`: thứ tự này đến từ `LinkedHashMap` và `List.copyOf(map.values())`, **không** phải từ `Set.copyOf`.
-11. `strings-deduplicated=2`: hai chuỗi X bằng nhau được gộp thành một đại diện về mặt giá trị.
+1. `unique-count=2`: the initial input has three `Candidate` objects, but the two with id `p1` are equal under `equals`.
+2. `selected-is-input=true` and `selected-key=p1`: the representative of group `p1` is one of the input elements. The program **does not assume** whether it is `old` or `fresh`.
+3. `contains-equivalent=true`: a new `Candidate` with the same id `p1` is considered equal to the representative in the Set even though the variant differs; this follows from the class's `equals` definition.
+4. `source-size=4` and `snapshot-size=2`: adding an element to the source after `copyOf` does not modify the structure of the created snapshot.
+5. `copy-mutation=blocked`: the `Set.copyOf` result is unmodifiable.
+6. `set-of-duplicates=rejected`: the `Set.of` factory throws `IllegalArgumentException` because the two `Candidate` objects are equal.
+7. `copy-null=rejected`: `Set.copyOf` rejects a `null` element.
+8. `first-wins=old` and `last-wins=fresh`: first/last are **chosen explicitly with a Map**, not left to chance in `copyOf`.
+9. `first-set-size=2`, `last-set-size=2`: both Maps already have a single value per key, so converting to a Set no longer has id conflicts to resolve.
+10. `ordered-ids=[p1, p2]` and `ordered-variants=[old, only]`: this ordering comes from `LinkedHashMap` and `List.copyOf(map.values())`, **not** from `Set.copyOf`.
+11. `strings-deduplicated=2`: two equal `X` strings are collapsed into one representative by value.
 
-### 13.2. Vì sao ví dụ không in phần tử đại diện tùy ý?
+### 13.2. Why Does the Example Not Print the Arbitrary Representative?
 
-Nếu viết `System.out.println(selected.variant());`, stdout có thể là `old` hoặc `fresh`; việc khẳng định một trong hai là “output chuẩn” sẽ tạo bài học sai về hợp đồng Java. Khi dạy và test API có **unspecified representative**, hãy kiểm tra bất biến chung như số nhóm, khóa và tính thuộc nguồn, rồi dùng chính sách explicit nếu giá trị payload của đại diện phải xác định.
+If you wrote `System.out.println(selected.variant());`, stdout could be either `old` or `fresh`; claiming either as the "canonical output" would teach a false assumption about the Java contract. When teaching and testing APIs with an **unspecified representative**, verify general invariants like group count, keys, and input membership, and use an explicit policy whenever the representative's payload value must be deterministic.
 
-## 14. Lỗi thường gặp và cách sửa
+## 14. Common Mistakes and How to Fix Them
 
-| Lỗi tư duy hoặc code | Hậu quả | Cách xử lý |
+| Misconception or Code Mistake | Consequence | How to Handle |
 | --- | --- | --- |
-| “`Set.copyOf` luôn giữ phần tử đầu tiên” | Phụ thuộc chi tiết implementation | Dùng `putIfAbsent`/`LinkedHashSet` khi có encounter order rõ |
-| “`Set.copyOf` luôn giữ phần tử cuối cùng” | Có thể giữ object cũ | Dùng `Map.put` theo key |
-| “`Set.of` và `Set.copyOf` cùng loại bỏ trùng” | `Set.of` **ném exception** khi input trùng | Chọn đúng API theo chính sách validate |
-| “Cùng SKU nghĩa là `equals` bằng nhau” | Record có thể so sánh thêm revision | Xác định key nghiệp vụ riêng |
-| “Hash code bằng nhau nên là duplicate” | Collision hash không tương đương equality | Viết đúng `equals`/`hashCode` |
-| “Chỉ override `equals` là đủ” | Hash-based Set hoạt động không nhất quán | Override `hashCode` tương ứng |
-| “Dựa vào `iterator().next()` để chọn best” | Thứ tự Set không được cam kết | So sánh theo business comparator hoặc Map merge |
-| “`Set.copyOf` tạo deep copy” | Element mutable vẫn có thể đổi | Immutable elements và defensive copying |
-| “`Set.copyOf` chấp nhận null” | Ném `NullPointerException` | Validate/loại null có chủ ý |
-| “Sửa source về sau sẽ đổi kết quả” | Snapshot không tự cập nhật cấu trúc | Tạo snapshot mới nếu cần |
-| “`Set.copyOf` luôn cấp phát Set mới” | Có thể tái sử dụng unmodifiable Set | Không phụ thuộc object identity |
-| “`LinkedHashMap.put` chuyển key xuống cuối” | Map insertion-order giữ vị trí key đầu | Nếu muốn order theo lần cuối, sắp xếp lại rõ ràng |
-| “Dùng `HashSet` là cách sắp xếp ổn định” | HashSet không cam kết iteration order | Dùng `LinkedHashSet`/Map + List/sort |
-| “Copy từ ArrayList đang bị sửa đồng thời vẫn atomic” | Không có snapshot giao dịch được đảm bảo | Đồng bộ writer/copy hoặc dùng thiết kế snapshot riêng |
-| “Unit test trên một JDK thấy giữ old thì đó là contract” | Test đang kiểm tra implementation detail | Chỉ assert những điều Java API cam kết |
+| "`Set.copyOf` always keeps the first element" | Relies on an implementation detail | Use `putIfAbsent`/`LinkedHashSet` when encounter order is clear |
+| "`Set.copyOf` always keeps the last element" | Could retain the older object | Use `Map.put` by key |
+| "`Set.of` and `Set.copyOf` both deduplicate" | `Set.of` **throws an exception** on duplicate inputs | Pick the right API for the validation policy |
+| "Same SKU means `equals` is true" | A record may also compare revision | Define a separate business key |
+| "Equal hash codes mean duplicate" | Hash collisions do not imply equality | Implement `equals`/`hashCode` properly |
+| "Overriding `equals` alone is enough" | Hash-based Sets behave inconsistently | Override `hashCode` correspondingly |
+| "Using `iterator().next()` to pick the best" | Set order is not guaranteed | Compare with a business comparator or Map merge |
+| "`Set.copyOf` makes a deep copy" | Mutable elements can still change | Use immutable elements and defensive copying |
+| "`Set.copyOf` accepts null" | Throws `NullPointerException` | Validate/filter `null` intentionally |
+| "Modifying source later changes the result" | Snapshot does not auto-update structure | Create a new snapshot if needed |
+| "`Set.copyOf` always allocates a new Set" | May reuse an unmodifiable Set | Do not rely on object identity |
+| "`LinkedHashMap.put` moves the key to the end" | Insertion-order Map preserves first key position | If order by last occurrence is desired, sort explicitly |
+| "Using `HashSet` gives stable ordering" | `HashSet` does not guarantee iteration order | Use `LinkedHashSet`/Map + List/sort |
+| "Copying from a concurrently modified ArrayList is atomic" | No transactional snapshot guarantee | Synchronize writers/copiers or use a dedicated snapshot design |
+| "A unit test on one JDK saw `old` kept, so that is the contract" | Test is verifying an implementation detail | Assert only what the Java API guarantees |
 
-## 15. Bài tập tự kiểm tra kèm đáp án
+## 15. Self-Check Exercises with Answers
 
-**Bài 1.** Kết quả `Set.copyOf(List.of("a", "a", "b")).size()` là bao nhiêu?
+**Exercise 1.** What is `Set.copyOf(List.of("a", "a", "b")).size()`?
 
-**Đáp án:** `2`. Hai giá trị String `"a"` bằng nhau và chỉ có một đại diện.
+**Answer:** `2`. The two `"a"` String values are equal and have only one representative.
 
-**Bài 2.** Điều gì xảy ra với `Set.of("a", "a")`?
+**Exercise 2.** What happens with `Set.of("a", "a")`?
 
-**Đáp án:** Ném `IllegalArgumentException` khi tạo Set; khác với `Set.copyOf` vốn chấp nhận collection có phần tử trùng và gộp.
+**Answer:** Throws `IllegalArgumentException` when creating the Set; unlike `Set.copyOf`, which accepts a collection containing duplicates and merges them.
 
-**Bài 3.** Hai Candidate khác object nhưng `equals` chỉ xét cùng id, metadata khác nhau. `Set.copyOf` có đảm bảo giữ metadata của Candidate đầu tiên không?
+**Exercise 3.** Two `Candidate` instances are different objects, yet `equals` only checks the same id while metadata differs. Does `Set.copyOf` guarantee keeping the metadata of the first `Candidate`?
 
-**Đáp án:** Không. Nó giữ một đại diện tùy ý trong nhóm bằng nhau. Nếu metadata quan trọng, chọn đại diện theo quy tắc business trước khi đóng băng collection.
+**Answer:** No. It retains an arbitrary representative from the equivalence group. If metadata matters, choose the representative by business rules before freezing the collection.
 
-**Bài 4.** Record `record Product(String id,String rev){}` có hai bản cùng id nhưng khác rev. `Set.copyOf` có loại một bản không?
+**Exercise 4.** Record `record Product(String id,String rev){}` has two instances with the same id but different rev. Does `Set.copyOf` drop one?
 
-**Đáp án:** Không, với `equals` được record tạo mặc định (so sánh cả id và rev), hai record không bằng nhau. Nếu trùng được định nghĩa theo id, dùng Map keyed id hoặc kiểu equality riêng có chủ đích.
+**Answer:** No; with the default `equals` generated by the record (comparing both `id` and `rev`), the two records are not equal. If duplicates are defined by `id`, use a Map keyed by `id` or an intentional custom equality type.
 
-**Bài 5.** Vì sao `Set.copyOf` không nên được dùng để tự chọn phiên bản mới nhất?
+**Exercise 5.** Why shouldn't `Set.copyOf` be used to automatically pick the latest version?
 
-**Đáp án:** API không biết/không cam kết quy tắc theo timestamp hay version. Cần explicit comparator/merge function chọn bản mới nhất và tie-breaker.
+**Answer:** The API neither knows nor guarantees rules based on timestamps or versions. An explicit comparator/merge function is required to pick the newest version and tie-breaker.
 
-**Bài 6.** Cách chọn first wins với một List có thứ tự?
+**Exercise 6.** How do you select first-wins from an ordered List?
 
-**Đáp án:** Duyệt List theo encounter order, đưa vào `LinkedHashMap<K,V>` bằng `putIfAbsent(key, item)`. Nếu cần Set không cho sửa, tạo `Set.copyOf(map.values())`; nếu cần giữ thứ tự, dùng `List.copyOf(map.values())`.
+**Answer:** Iterate the List in encounter order and insert into `LinkedHashMap<K,V>` using `putIfAbsent(key, item)`. If an unmodifiable Set is needed, create `Set.copyOf(map.values())`; if order must be preserved, use `List.copyOf(map.values())`.
 
-**Bài 7.** Cách chọn last wins với cùng List?
+**Exercise 7.** How do you select last-wins from the same List?
 
-**Đáp án:** Duyệt List và gọi `map.put(key, item)`. Value của key đã có được thay bằng item sau cùng; vị trí key trong insertion-order LinkedHashMap không tự chuyển xuống cuối.
+**Answer:** Iterate the List and call `map.put(key, item)`. The value for an existing key is replaced by the latest item; the key's position in an insertion-order `LinkedHashMap` does not automatically move to the end.
 
-**Bài 8.** Nếu đầu vào là `HashSet`, “phần tử đầu tiên” có nghĩa ổn định không?
+**Exercise 8.** If the input is a `HashSet`, does "first element" have a stable meaning?
 
-**Đáp án:** Không theo một thứ tự nghiệp vụ đáng tin vì HashSet không cam kết thứ tự duyệt. Phải có sequence/order rõ trước khi áp dụng first/last wins, hoặc chọn theo comparator independent of iteration order.
+**Answer:** Not in any reliable business order, because `HashSet` does not guarantee iteration order. You need an explicit sequence/order before applying first/last wins, or select via a comparator independent of iteration order.
 
-**Bài 9.** Sau `var result = Set.copyOf(source);`, thay đổi cấu trúc `source` có làm tăng số phần tử result không?
+**Exercise 9.** After `var result = Set.copyOf(source);`, does structurally modifying `source` increase the element count of `result`?
 
-**Đáp án:** Không khi source được sửa sau lúc copy hoàn tất. Nhưng `Set.copyOf` không sao chép sâu object phần tử.
+**Answer:** Not when `source` is modified after copying finishes. However, `Set.copyOf` does not deep-copy element objects.
 
-**Bài 10.** Vì sao field dùng trong `hashCode` nên immutable khi object là element của Set?
+**Exercise 10.** Why should fields used in `hashCode` be immutable while an object is an element of a Set?
 
-**Đáp án:** Vì sửa field làm thay đổi hash/equality trong khi object đã được định vị trong cấu trúc hash theo giá trị trước, có thể khiến `contains` hoạt động không đáng tin.
+**Answer:** Because mutating the field changes the hash/equality after the object has already been positioned in a hash structure by its previous value, which can make `contains` behave unreliably.
 
-**Bài 11.** `Set.copyOf` có chấp nhận List chứa null không?
+**Exercise 11.** Does `Set.copyOf` accept a List containing `null`?
 
-**Đáp án:** Không. Nó ném `NullPointerException`. Không dùng `List.of(null)` để thử chính sách này vì `List.of` đã từ chối null trước khi Set.copyOf được gọi.
+**Answer:** No. It throws `NullPointerException`. Do not use `List.of(null)` to test this policy because `List.of` already rejects `null` before `Set.copyOf` is called.
 
-**Bài 12.** Nếu cần kết quả vừa unique theo key vừa giữ thứ tự input, có nên trả thẳng `Set.copyOf(map.values())` không?
+**Exercise 12.** If the result needs to be both unique by key and preserve input order, should you directly return `Set.copyOf(map.values())`?
 
-**Đáp án:** Không, nếu thứ tự là hợp đồng. Hãy dùng `List.copyOf(linkedHashMap.values())`, hoặc sắp xếp danh sách theo comparator cụ thể.
+**Answer:** No, if order is part of the contract. Use `List.copyOf(linkedHashMap.values())`, or sort a list with a specific comparator.
 
-**Bài 13.** Một implementation hôm nay giữ đại diện cuối trong `Set.copyOf`. Có nên viết test `assertSame(last, chosen)` không?
+**Exercise 13.** An implementation today keeps the last representative in `Set.copyOf`. Should you write a test `assertSame(last, chosen)`?
 
-**Đáp án:** Không. Đây là hành vi không được API bảo đảm. Test nên kiểm tra phần tử tồn tại theo equality, số nhóm và các bất biến được cam kết.
+**Answer:** No. That is behavior not guaranteed by the API. Tests should check that the element exists by equality, the group count, and guaranteed invariants.
 
-**Bài 14.** Tại sao `Set.copyOf` có thể đúng để loại trùng các String, nhưng có thể sai để xử lý hàng loạt user entity từ database?
+**Exercise 14.** Why might `Set.copyOf` be fine for deduplicating Strings, yet wrong for processing a batch of User entities from a database?
 
-**Đáp án:** String có equality rõ và giá trị trùng thường không phân biệt được về nghiệp vụ. Entity có thể chứa version, timestamp, vai trò hoặc dữ liệu xung đột; phải xác định domain key và quy tắc đại diện.
+**Answer:** Strings have clear equality and duplicate values are typically indistinguishable in business meaning. Entities may carry versions, timestamps, roles, or conflicting data; a domain key and representative rule must be defined.
 
-**Bài 15.** Với nhiều thread đang sửa ArrayList nguồn, chỉ `Set.copyOf(arrayList)` đã đủ để đảm bảo snapshot nhất quán chưa?
+**Exercise 15.** With multiple threads concurrently modifying a source `ArrayList`, is `Set.copyOf(arrayList)` alone sufficient to guarantee a consistent snapshot?
 
-**Đáp án:** Chưa. Cần bảo vệ việc mutate/copy hoặc chọn kiến trúc snapshot phù hợp; Set.copyOf không khóa nguồn.
+**Answer:** No. You must guard mutations/copying or pick a suitable snapshot architecture; `Set.copyOf` does not lock the source.
 
-**Bài 16.** `Set.copyOf` có chắc trả một object Set mới, không cùng identity với nguồn không?
+**Exercise 16.** Is `Set.copyOf` guaranteed to return a new Set object that does not share identity with the source?
 
-**Đáp án:** Không. Implementation có thể dùng lại nguồn unmodifiable Set phù hợp; thiết kế dựa trên các giá trị và hợp đồng của Set, không dựa trên identity hay synchronization trên các object value-based.
+**Answer:** No. The implementation may reuse a suitable unmodifiable source Set; design around set values and contracts, not identity or synchronization on value-based objects.
 
-## 16. Checklist triển khai thực tế
+## 16. Practical Implementation Checklist
 
-Trước khi dùng `Set.copyOf` để xử lý duplicate trong code production, hãy kiểm tra:
+Before using `Set.copyOf` to handle duplicates in production code, verify:
 
-1. **Khóa trùng là gì?** Java `equals`, business id, tổ hợp trường, hay một chính sách khác?
-2. **Đại diện có quan trọng không?** Những object equal có metadata khác nhau không?
-3. **Chính sách chọn là gì?** Any, first, last, max version, priority hoặc reject duplicates?
-4. **Thứ tự nguồn có xác định không?** List, kết quả SQL có ORDER BY, stream ordered hay nguồn không có thứ tự?
-5. **Tie-breaker có xác định không?** Khi version/timestamp bằng nhau, chọn gì?
-6. **Element equality có đúng không?** `equals`/`hashCode` nhất quán, không phụ thuộc field mutable sau khi được đưa vào Set?
-7. **Có null không?** Đã validate đầu vào và thông điệp lỗi chưa?
-8. **Output cần immutable cấu trúc hay immutable sâu?** Có mutable entity nào còn alias?
-9. **Output có cần thứ tự không?** Nếu có, dùng List/sort/LinkedHashMap trước, không dựa iteration order của Set.copyOf.
-10. **Có nhiều thread không?** Đã có giao thức snapshot và safe publication phù hợp chưa?
-11. **Đã test đúng hợp đồng chưa?** Không assert first/last nếu chỉ dùng Set.copyOf.
-12. **Chi phí có phù hợp không?** Không tạo lại cả Set liên tục khi dữ liệu lớn và update tần suất cao.
+1. **What is the duplicate key?** Java `equals`, business id, combination of fields, or another policy?
+2. **Does the representative matter?** Do equal objects carry differing metadata?
+3. **What is the selection policy?** Any, first, last, max version, priority, or reject duplicates?
+4. **Is the source order deterministic?** List, SQL result with `ORDER BY`, ordered stream, or an unordered source?
+5. **Is the tie-breaker deterministic?** When version/timestamp tie, what is chosen?
+6. **Is element equality sound?** Consistent `equals`/`hashCode`, not depending on fields mutated after entering the Set?
+7. **Could there be `null`?** Are input validation and error messages in place?
+8. **Does the output need structural immutability or deep immutability?** Are there mutable entities with lingering aliases?
+9. **Does the output need ordering?** If yes, use List/sort/`LinkedHashMap` beforehand, do not rely on `Set.copyOf` iteration order.
+10. **Are multiple threads involved?** Is an appropriate snapshot protocol and safe publication in place?
+11. **Are tests verifying the actual contract?** No asserting first/last if only `Set.copyOf` is used.
+12. **Is the cost appropriate?** Avoid rebuilding an entire Set continuously when data is large and updates are frequent.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-1. [Java SE 17 – Set.copyOf(Collection)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): mô tả chính xác việc giữ một phần tử đại diện tùy ý khi nguồn trùng, từ chối null và không phản ánh sửa đổi nguồn về sau.
-2. [Java SE 25 – Set interface](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): hợp đồng Set, `Set.of`, `Set.copyOf`, các đặc tính unmodifiable, iteration order và value-based.
-3. [Java SE 17 – Object.equals và hashCode](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Object.html): hợp đồng bình đẳng và tương thích hash code.
-4. [Java SE 17 – LinkedHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/LinkedHashMap.html): insertion-order, `put` và đặc điểm của Map khi thay value.
-5. [Java SE 17 – Map.putIfAbsent và Map.merge](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html): lựa chọn đại diện dựa trên khóa và merge policy.
-6. [Java SE 17 – LinkedHashSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/LinkedHashSet.html): loại trùng theo equality và duy trì insertion order.
-7. [Java SE 17 – List interface](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html): List cho phép duplicate, `List.copyOf` cho snapshot unmodifiable có thứ tự.
-8. [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): `var` từ Java 10, hữu ích để hiểu type inference trong các ví dụ.
+1. [Java SE 17 – Set.copyOf(Collection)](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)): accurately describes retaining an arbitrary representative when the source has duplicates, rejecting `null`, and not reflecting subsequent source modifications.
+2. [Java SE 25 – Set interface](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html): Set contract, `Set.of`, `Set.copyOf`, unmodifiability, iteration order, and value-based characteristics.
+3. [Java SE 17 – Object.equals and hashCode](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Object.html): equality and hash code compatibility contract.
+4. [Java SE 17 – LinkedHashMap](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/LinkedHashMap.html): insertion-order, `put`, and Map behavior when replacing values.
+5. [Java SE 17 – Map.putIfAbsent and Map.merge](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html): key-based representative selection and merge policy.
+6. [Java SE 17 – LinkedHashSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/LinkedHashSet.html): equality deduplication while maintaining insertion order.
+7. [Java SE 17 – List interface](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/List.html): `List` allows duplicates; `List.copyOf` gives an ordered unmodifiable snapshot.
+8. [JEP 286 – Local-Variable Type Inference](https://openjdk.org/jeps/286): `var` from Java 10, helpful for understanding type inference in the examples.
 
-**Kết luận:** `Set.copyOf` đảm bảo **loại trùng theo equality và trả Set không thể sửa cấu trúc**, nhưng **không đảm bảo đại diện nào trong nhóm trùng được giữ**. Khi payload của đại diện ảnh hưởng nghiệp vụ, hãy viết chính sách chọn theo key/priority rõ ràng **trước khi** tạo snapshot. Nếu thứ tự kết quả cũng là yêu cầu, ưu tiên `List.copyOf` sau bước chọn đại diện hoặc sắp xếp kết quả; đừng dựa vào iteration order của `Set.copyOf`.
+**Conclusion:** `Set.copyOf` guarantees **deduplicating by equality and returning a structurally unmodifiable Set**, yet **does not guarantee which representative from a duplicate group is kept**. When a representative's payload affects business logic, write an explicit selection policy by key/priority **before** creating the snapshot. If result ordering is also required, prefer `List.copyOf` after representative selection or sort the result; do not rely on `Set.copyOf` iteration order.

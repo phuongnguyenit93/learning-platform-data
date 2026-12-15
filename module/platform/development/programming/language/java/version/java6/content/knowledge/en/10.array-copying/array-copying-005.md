@@ -1,90 +1,90 @@
-# Sao chép nông và đối tượng phần tử vẫn được chia sẻ
+# Shallow Copying and Element Objects Remaining Shared
 
-## 1. Hai lớp cần phân biệt khi sao chép mảng
+## 1. Two Layers to Distinguish When Copying an Array
 
-Giả sử một mảng chứa các tác vụ. Mỗi tác vụ có tên và mức ưu tiên có thể thay đổi. Ta sao chép mảng để thử sắp xếp hoặc chỉnh sửa mà không muốn ảnh hưởng bản gốc.
+Suppose an array holds tasks. Each task has a name and a mutable priority. We copy the array to try sorting or editing without wanting to affect the original.
 
-Mảng mới giải quyết được một phần nhu cầu: việc thay phần tử hoặc đổi thứ tự các ô trong bản sao không tự thay các ô tương ứng của mảng gốc. Nhưng nếu các ô chứa tham chiếu tới đối tượng, hai mảng vẫn có thể cùng truy cập một tác vụ.
+A new array solves part of the requirement: replacing elements or reordering slots in the copy does not automatically change the corresponding slots of the original array. However, if the slots hold references to objects, the two arrays can still access the same task.
 
-Có hai lớp khác nhau:
+There are two different layers:
 
-1. **Đối tượng mảng:** vùng chứa các ô phần tử.
-2. **Đối tượng được phần tử tham chiếu:** tác vụ, học viên, đơn hàng hoặc đối tượng khác.
+1. **The array object:** the container of element slots.
+2. **The objects referenced by elements:** tasks, students, orders, or other objects.
 
-Sao chép nông (shallow copy) tạo bản sao ở lớp vùng chứa và giữ nguyên các giá trị phần tử. Với phần tử kiểu tham chiếu, giá trị đó là tham chiếu, nên đối tượng ở lớp thứ hai vẫn được dùng chung.
+A shallow copy creates a copy at the container layer and keeps the element values unchanged. For reference-type elements, that value is a reference, so objects at the second layer remain shared.
 
 ```text
-trước sao chép:
+before copying:
 
-source ──→ mảng A
-            [0] ──→ tác vụ X
-            [1] ──→ tác vụ Y
+source ──→ array A
+            [0] ──→ task X
+            [1] ──→ task Y
 
-sau sao chép nông:
+after shallow copy:
 
-source ──→ mảng A
+source ──→ array A
             [0] ──┐
-                  ├──→ tác vụ X
-copy   ──→ mảng B  │
+                  ├──→ task X
+copy   ──→ array B│
             [0] ──┘
 
-mảng A và B khác nhau; tác vụ X vẫn chỉ có một đối tượng
+arrays A and B are different; there is still only one task X object
 ```
 
-Đây là hành vi hiện hành của Java, không phải hạn chế riêng của Java 6. Các ví dụ trong bài dùng Java 17 trở lên và chỉ dựa trên những cơ chế còn được áp dụng hiện nay.
+This is Java's current behavior, not a limitation specific to Java 6. The examples in this lesson use Java 17 and later and rely only on mechanisms still applicable today.
 
-## 2. Gán tham chiếu chưa phải sao chép mảng
+## 2. Reference Assignment Is Not Yet Array Copying
 
-Đoạn này chỉ tạo một tên tham chiếu khác tới cùng mảng:
+This snippet only creates another reference name pointing to the same array:
 
 ```java
-// Đoạn minh họa; source là mảng đã có.
+// Illustrative snippet; source is an existing array.
 Task[] alias = source;
 ```
 
-Không có mảng mới và không có đối tượng `Task` mới. Nếu viết `alias[0] = anotherTask`, ô số 0 của chính mảng mà `source` trỏ tới sẽ thay đổi.
+There is no new array and no new `Task` object. If you write `alias[0] = anotherTask`, slot 0 of the very array that `source` points to will change.
 
-Ngược lại:
+Conversely:
 
 ```java
 import java.util.Arrays;
 
-// Đoạn minh họa; Task là lớp của ứng dụng.
+// Illustrative snippet; Task is an application class.
 Task[] copy = Arrays.copyOf(source, source.length);
 ```
 
-Ở đây có mảng mới, nhưng các phần tử trong phần được sao chép vẫn giữ tham chiếu như nguồn.
+Here there is a new array, but the elements in the copied portion retain the same references as the source.
 
-Ta có thể kiểm tra hai điều độc lập:
+We can check two things independently:
 
 ```java
-// Đoạn minh họa khi source có ít nhất một phần tử.
+// Illustrative snippet when source has at least one element.
 System.out.println(source == copy);       // false
-System.out.println(source[0] == copy[0]); // true ngay sau sao chép
+System.out.println(source[0] == copy[0]); // true right after copying
 ```
 
-Toán tử `==` trên tham chiếu kiểm tra hai phía có trỏ tới cùng đối tượng không. Một phương thức `equals` được lớp tự định nghĩa có thể so sánh nội dung, nên không thay thế được phép kiểm tra danh tính trong câu hỏi “có cùng đối tượng hay không”.
+The `==` operator on references checks whether both sides point to the same object. A custom `equals` method defined by a class may compare contents, so it cannot replace an identity check when asking "is it the same object?".
 
-Theo [JLS về biến mảng](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html#jls-10.2), biến mảng giữ tham chiếu tới đối tượng mảng. Phân biệt biến tham chiếu, mảng và đối tượng phần tử giúp tránh nhầm ngay từ thao tác gán.
+According to [JLS on Array Variables](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html#jls-10.2), an array variable holds a reference to an array object. Distinguishing the reference variable, the array, and the element objects helps avoid confusion right from assignment.
 
-## 3. Các cách sao chép phổ biến có cùng giới hạn độ sâu
+## 3. Common Copy Approaches Have the Same Depth Limit
 
-| Cách thực hiện | Vùng chứa kết quả | Đối tượng phần tử được tự sao chép không? |
+| Approach | Resulting container | Are element objects automatically copied? |
 | --- | --- | --- |
-| `source.clone()` | Mảng mới cùng độ dài | Không |
-| `Arrays.copyOf(source, length)` | Mảng mới theo độ dài yêu cầu | Không |
-| `Arrays.copyOfRange(source, from, to)` | Mảng mới chứa đoạn yêu cầu | Không |
-| `System.arraycopy(source, ..., target, ..., count)` | Ghi vào mảng đích đã tồn tại | Không |
+| `source.clone()` | New array of the same length | No |
+| `Arrays.copyOf(source, length)` | New array of requested length | No |
+| `Arrays.copyOfRange(source, from, to)` | New array containing requested range | No |
+| `System.arraycopy(source, ..., target, ..., count)` | Writes into an existing target array | No |
 
-Với `System.arraycopy`, việc mảng đích có độc lập với nguồn hay không còn phụ thuộc bạn truyền đối tượng nào làm `target`. Bản thân phương thức không cấp phát mảng đích. Nếu đích là một mảng mới, nó vẫn chỉ nhận các tham chiếu phần tử được chuyển từ nguồn. Xem [System.arraycopy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)).
+With `System.arraycopy`, whether the target array is independent of the source also depends on what object you pass as `target`. The method itself does not allocate a target array. If the target is a new array, it still only receives the element references transferred from the source. See [System.arraycopy](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/System.html#arraycopy(java.lang.Object,int,java.lang.Object,int,int)).
 
-Hợp đồng `clone()` của mảng được quy định trong [JLS về thành viên của mảng](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html#jls-10.7). `Arrays.copyOf` và `copyOfRange` là các cách tạo mảng mới, không phải công cụ tự đi theo mọi tham chiếu để nhân bản đối tượng. Tham khảo [Arrays.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#copyOf(T%5B%5D,int)).
+The array `clone()` contract is specified in [JLS on Array Members](https://docs.oracle.com/javase/specs/jls/se25/html/jls-10.html#jls-10.7). `Arrays.copyOf` and `copyOfRange` are ways to create new arrays, not tools that follow every reference to clone objects. See [Arrays.copyOf](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#copyOf(T%5B%5D,int)).
 
-Không cần so sánh tốc độ các API để trả lời câu hỏi về độ sâu. Đổi từ một API trong bảng sang API khác không tự biến bản sao nông thành bản sao sâu.
+There is no need to compare API speeds to answer the depth question. Switching from one API in the table to another does not automatically turn a shallow copy into a deep copy.
 
-## 4. Chương trình đầy đủ: thay ô mảng và sửa đối tượng
+## 4. Complete Program: Replacing Array Slots and Mutating Objects
 
-Lưu tệp **ShallowTaskCopyDemo.java**:
+Save the file **ShallowTaskCopyDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -149,7 +149,7 @@ public class ShallowTaskCopyDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac ShallowTaskCopyDemo.java
@@ -173,24 +173,24 @@ clone still sees source object edit: 8
 replaced copy task priority: 9
 ```
 
-### Đọc kết quả theo từng mức
+### Reading the Output Layer by Layer
 
-`copy[0].priority = 7` đi qua tham chiếu ở ô số 0 rồi sửa đối tượng tác vụ A. Mảng nguồn cũng nhìn thấy số 7 vì nó trỏ tới cùng tác vụ.
+`copy[0].priority = 7` follows the reference in slot 0 and mutates task A. The source array also sees 7 because it points to the same task.
 
-`copy[0] = new Task("C", 9)` chỉ đổi ô số 0 của mảng `copy`. Mảng `source` vẫn trỏ tới A; từ thời điểm đó ô số 0 của hai mảng không còn trỏ tới cùng tác vụ.
+`copy[0] = new Task("C", 9)` only changes slot 0 of the `copy` array. The `source` array still points to A; from that point onward, slot 0 of the two arrays no longer points to the same task.
 
-`copy[1] = null` không làm `source[1]` thành `null`, vì hai ô thuộc hai mảng khác nhau. Nhưng `alias[1] = null` có ảnh hưởng trực tiếp vì `alias` và `source` là hai tham chiếu tới cùng mảng.
+`copy[1] = null` does not make `source[1]` become `null`, because the two slots belong to two different arrays. However, `alias[1] = null` has a direct effect because `alias` and `source` are two references to the same array.
 
-Cuối cùng, thay đổi tác vụ A qua `source` vẫn được `cloned` nhìn thấy. Riêng tác vụ C của `copy` không bị ảnh hưởng bởi lần thay đổi này.
+Finally, changing task A through `source` is still seen by `cloned`. Meanwhile, task C in `copy` is unaffected by this change.
 
-## 5. Mảng kiểu nguyên thủy và phần tử bất biến
+## 5. Primitive Arrays and Immutable Elements
 
-### 5.1. Với int[], phần tử là giá trị số
+### 5.1. With int[], Elements Are Numeric Values
 
 ```java
 import java.util.Arrays;
 
-// Đoạn minh họa.
+// Illustrative snippet.
 int[] measurements = {12, 15};
 int[] edited = measurements.clone();
 
@@ -199,16 +199,16 @@ System.out.println(Arrays.toString(measurements)); // [12, 15]
 System.out.println(Arrays.toString(edited));       // [99, 15]
 ```
 
-Mỗi ô chứa một giá trị `int`, không phải tham chiếu tới một đối tượng số có thể bị sửa. Sau khi có mảng mới, gán vào ô của bản sao không ảnh hưởng ô của nguồn.
+Each slot holds an `int` value, not a reference to a mutable number object. Once there is a new array, assigning to a slot of the copy does not affect the source's slot.
 
-Không suy điều này sang `Integer[]` bằng cách coi `Integer` là `int`. `Integer[]` vẫn chứa tham chiếu; chỉ là đối tượng `Integer` bất biến nên không có thao tác đổi giá trị bên trong nó.
+Do not generalize this to `Integer[]` by treating `Integer` as `int`. `Integer[]` still holds references; it is just that `Integer` objects are immutable, so there is no operation to change the value inside them.
 
-### 5.2. Với đối tượng bất biến, dùng chung có thể là lựa chọn đúng
+### 5.2. With Immutable Objects, Sharing Can Be the Right Choice
 
-`String` là ví dụ dễ gặp. Mảng `String[]` sao chép nông vẫn chia sẻ các đối tượng chuỗi, nhưng không thể sửa nội dung bên trong một `String` đã tồn tại.
+`String` is a common example. A shallow-copied `String[]` array still shares string objects, but it is not possible to mutate the contents inside an existing `String`.
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 String[] labels = {"draft", "ready"};
 String[] renamed = labels.clone();
 
@@ -218,16 +218,16 @@ System.out.println(labels[0]);  // draft
 System.out.println(renamed[0]); // DRAFT
 ```
 
-Lời gọi `toUpperCase()` trong tình huống này trả chuỗi kết quả; phép gán đổi tham chiếu tại `renamed[0]`. Nó không sửa chuỗi `"draft"` mà mảng nguồn đang tham chiếu.
+The `toUpperCase()` call in this situation returns a resulting string; the assignment changes the reference at `renamed[0]`. It does not mutate the string `"draft"` that the source array references.
 
-Dùng chung đối tượng bất biến thường tiết kiệm cấp phát và vẫn đáp ứng nhu cầu tách biệt dữ liệu. Chỉ nên sao chép sâu khi yêu cầu của ứng dụng thực sự cần độc lập ở các phần trạng thái có thể thay đổi.
+Sharing immutable objects usually saves allocations and still satisfies data-isolation requirements. You should only deep-copy when application requirements actually demand independence in mutable state.
 
-## 6. Mảng nhiều chiều: hàng bên trong vẫn là đối tượng
+## 6. Multidimensional Arrays: Inner Rows Are Still Objects
 
-Một `int[][]` là mảng chứa các tham chiếu tới `int[]`. Dù phần tử tận cùng là số nguyên, việc sao chép mảng ngoài vẫn chia sẻ các hàng:
+An `int[][]` is an array containing references to `int[]`. Even though the innermost elements are integers, copying the outer array still shares the rows:
 
 ```java
-// Đoạn minh họa.
+// Illustrative snippet.
 int[][] table = {{3, 6}, {9, 12}};
 int[][] outerCopy = table.clone();
 
@@ -242,15 +242,15 @@ System.out.println(table[0][1]);             // 100
 System.out.println(outerCopy[0][1]);         // 8
 ```
 
-Hai biểu thức gán đi theo hai đường khác nhau:
+The two assignment expressions take two different paths:
 
-- `outerCopy[0][1] = 100` sửa hàng đang dùng chung.
-- `outerCopy[0] = ...` thay tham chiếu hàng trong mảng ngoài của bản sao.
+- `outerCopy[0][1] = 100` mutates the shared row.
+- `outerCopy[0] = ...` replaces the row reference in the copy's outer array.
 
-Nếu cần độc lập mọi giá trị của một `int[][]`, có thể tạo mảng ngoài rồi sao chép từng hàng khác `null`. Cách này dùng được với hàng dài ngắn khác nhau, không giả định mảng luôn là hình chữ nhật.
+If you need every value of an `int[][]` to be independent, you can create a new outer array and copy each non-`null` row. This approach works with rows of varying lengths without assuming the array is always rectangular.
 
 ```java
-// Phương thức thành viên minh họa; không phải chương trình độc lập.
+// Illustrative member method; not a standalone program.
 static int[][] copyIntRows(int[][] source) {
     int[][] result = new int[source.length][];
     for (int i = 0; i < source.length; i++) {
@@ -260,27 +260,27 @@ static int[][] copyIntRows(int[][] source) {
 }
 ```
 
-Với `Task[][]`, sao chép mảng ngoài và từng hàng chỉ tách các mảng; các đối tượng `Task` vẫn dùng chung. Độ sâu phải được xác định theo cấu trúc thật, không theo số lần gọi `clone`.
+With `Task[][]`, copying the outer array and each row only separates the arrays; the `Task` objects remain shared. Depth must be determined by the real data structure, not by how many times `clone` is called.
 
-## 7. Khi cần đối tượng phần tử độc lập
+## 7. When Independent Element Objects Are Needed
 
-Một bản sao phục vụ chỉnh sửa độc lập thường cần tạo đối tượng phần tử mới và sao chép những trường có thể thay đổi mà ứng dụng muốn tách biệt.
+A copy meant for independent editing usually needs to create new element objects and copy the mutable fields that the application wants to isolate.
 
-Không có một quy tắc tự động đúng cho mọi kiểu đối tượng:
+There is no single automatic rule that is right for every object type:
 
-- Trường nguyên thủy có thể lấy giá trị.
-- Trường bất biến như `String` có thể chia sẻ.
-- Danh sách có thể thay đổi cần vùng chứa danh sách mới nếu không muốn chia sẻ việc thêm/xóa.
-- Nếu phần tử trong danh sách cũng có thể thay đổi, tạo danh sách mới vẫn chưa đủ.
-- Tài nguyên như kết nối cơ sở dữ liệu, luồng I/O hoặc bộ thực thi không nên bị “nhân bản” theo một quy tắc sao chép dữ liệu chung chung.
+- Primitive fields can take their values directly.
+- Immutable fields such as `String` can be shared.
+- Mutable lists need a new list container if you do not want to share additions/removals.
+- If elements inside the list are also mutable, creating a new list is still not enough.
+- Resources such as database connections, I/O streams, or executors should not be "cloned" according to a generic data-copying rule.
 
-Hàm tạo sao chép hoặc phương thức sao chép do ứng dụng định nghĩa giúp thể hiện chính sách đó rõ ràng.
+A copy constructor or copy method defined by the application helps express that policy clearly.
 
-## 8. Chương trình đầy đủ: sao chép tài liệu để chỉnh sửa
+## 8. Complete Program: Copying Documents for Editing
 
-Trong ví dụ này, mỗi `Document` có tiêu đề `String` và danh sách nhãn `List<String>`. Tiêu đề và từng nhãn là chuỗi bất biến; danh sách nhãn và đối tượng tài liệu có thể thay đổi. Do đó cần tách đối tượng tài liệu và vùng chứa danh sách, còn các chuỗi có thể dùng chung.
+In this example, each `Document` has a `String` title and a `List<String>` list of tags. The title and each tag are immutable strings; the tag list and the document object are mutable. Therefore, we need to separate the document object and the list container, while the strings can be shared.
 
-Lưu tệp **DocumentCopyDemo.java**:
+Save the file **DocumentCopyDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -339,7 +339,7 @@ public class DocumentCopyDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac DocumentCopyDemo.java
@@ -360,24 +360,24 @@ source tags: [java]
 edited tags: [java, reviewed]
 ```
 
-`new ArrayList<>(source.tags)` tạo danh sách mới nhưng sao chép tham chiếu các phần tử của danh sách. Điều đó đáp ứng ví dụ này vì các phần tử là `String` bất biến. Nếu đổi thành `List<MutableTag>`, phải xem lại chính sách sao chép từng nhãn.
+`new ArrayList<>(source.tags)` creates a new list while copying the references of the list's elements. That works for this example because the elements are immutable `String` objects. If changed to `List<MutableTag>`, the per-tag copy policy must be revisited.
 
-Trường `tags` là `final` chỉ ngăn gán lại trường sang danh sách khác; nó không ngăn thêm/xóa phần tử của danh sách. Ví dụ cố ý cho thấy `final` không thay thế tính bất biến.
+Making the `tags` field `final` only prevents reassigning the field to another list; it does not prevent adding or removing list elements. The example intentionally shows that `final` does not replace immutability.
 
-### Phần tử lặp lại và chu trình cần chính sách riêng
+### Repeated Elements and Cycles Require a Separate Policy
 
-Nếu nguồn chứa cùng một tài liệu ở hai vị trí, `copyForEditing` tạo hai tài liệu mới riêng biệt. Nó không bảo toàn quan hệ “hai vị trí cùng trỏ một tài liệu”. Đây là lựa chọn phù hợp khi muốn chỉnh sửa từng vị trí độc lập, nhưng có thể sai với mô hình cần giữ danh tính dùng chung.
+If the source contains the same document at two positions, `copyForEditing` creates two separate new documents. It does not preserve the "two positions point to the same document" relationship. This is the right choice when each position should be edited independently, but may be wrong for models that must preserve shared identity.
 
-Nếu đồ thị đối tượng có chu trình hoặc nhiều đường tham chiếu tới cùng đối tượng, sao chép đệ quy đơn giản có thể lặp vô hạn hoặc nhân đôi sai danh tính. Khi thật sự cần sao chép dạng đồ thị, phải lưu ánh xạ theo danh tính từ đối tượng nguồn sang đối tượng đã sao chép và xác định phần nào cần giữ quan hệ. Đó là bài toán rộng hơn việc sao chép mảng.
+If an object graph has cycles or multiple reference paths to the same object, simple recursive copying can loop infinitely or wrongly duplicate identity. When you truly need graph-level copying, you must keep an identity map from source objects to copied objects and decide which parts should preserve relationships. That is a broader problem than array copying.
 
-## 9. Bản sao phòng vệ phải bảo vệ đúng mức
+## 9. Defensive Copies Must Protect at the Right Level
 
-Bản sao phòng vệ (defensive copy) giúp đối tượng không để mã bên ngoài tùy ý thay cấu trúc nội bộ.
+A defensive copy prevents an object from letting external code arbitrarily alter its internal structure.
 
-Ví dụ lớp giữ các nhãn `String[]` có thể sao chép ở cả lúc nhận vào và trả ra:
+For example, a class holding `String[]` labels can copy both on input and on output:
 
 ```java
-// Một lớp hoàn chỉnh về khai báo, không có main để chạy độc lập.
+// A complete class declaration, without main for standalone execution.
 final class LabelSet {
     private final String[] labels;
 
@@ -391,44 +391,44 @@ final class LabelSet {
 }
 ```
 
-Sao chép đầu vào ngăn bên gọi sửa các ô của mảng ban đầu rồi làm đổi cấu trúc bên trong. Sao chép đầu ra ngăn bên gọi nhận được chính mảng nội bộ. Việc dùng chung các `String` không mở đường sửa nội dung của chúng.
+Copying on input prevents callers from modifying slots of the original array and thereby changing the internal structure. Copying on output prevents callers from obtaining the internal array itself. Sharing the `String` instances opens no path to mutate their contents.
 
-Nếu thay `String[]` bằng `Task[]`, hai lần sao chép nông trên chỉ bảo vệ các ô mảng. Bên gọi vẫn có thể sửa `priority` của một `Task` dùng chung. Muốn ngăn điều đó, cần phần tử bất biến, biểu diễn chỉ đọc phù hợp hoặc bản sao độc lập theo chính sách của lớp.
+If `String[]` is replaced with `Task[]`, the two shallow copies above only protect the array slots. Callers can still mutate the `priority` of a shared `Task`. To prevent that, you need immutable elements, an appropriate read-only view, or independent copies according to the class policy.
 
-Không mặc định “getter trả mảng mới” đồng nghĩa đã bảo vệ mọi trạng thái bên trong.
+Do not assume "getter returns a new array" means all internal state is already protected.
 
-## 10. Chọn độ sâu theo quyền sở hữu dữ liệu
+## 10. Choosing Depth Based on Data Ownership
 
-| Nhu cầu | Mức sao chép thường đủ |
+| Need | Copy level usually sufficient |
 | --- | --- |
-| Thử đổi thứ tự các tham chiếu, không sửa đối tượng | Sao chép mảng ngoài |
-| Tách các giá trị trong `int[]` | Sao chép mảng |
-| Tách mọi giá trị của `int[][]` | Sao chép mảng ngoài và từng hàng |
-| Giữ tập các chuỗi nhưng cho phép mỗi bên đổi các ô riêng | Sao chép mảng `String[]` |
-| Chỉnh sửa độc lập phần tử có trạng thái thay đổi | Tạo phần tử mới và sao chép phần trạng thái cần tách |
-| Giữ cấu trúc danh tính của đồ thị đối tượng | Giao thức sao chép đồ thị có ánh xạ danh tính |
+| Try reordering references without mutating objects | Copy the outer array |
+| Isolate values in an `int[]` | Copy the array |
+| Isolate all values of an `int[][]` | Copy the outer array and each row |
+| Keep a collection of strings while allowing each side to change its own slots | Copy the `String[]` array |
+| Independently edit elements that have mutable state | Create new elements and copy the state that needs isolation |
+| Preserve the identity structure of an object graph | Graph-copying protocol with an identity map |
 
-Sao chép nông không phải lỗi tự thân. Nó phù hợp khi chủ ý chia sẻ đối tượng, khi phần tử bất biến hoặc khi chỉ cần tách cấu trúc vùng chứa. Vấn đề phát sinh khi yêu cầu cần độc lập trạng thái nhưng mã chỉ tách mảng ngoài.
+Shallow copying is not inherently a bug. It is appropriate when sharing objects is intentional, when elements are immutable, or when only the container structure needs to be isolated. Problems arise when requirements demand state independence while code only separates the outer array.
 
-Ngoài độ sâu, còn phải xét thời điểm sao chép. Nếu các luồng khác đang thay đổi nguồn hoặc đối tượng phần tử, việc sao chép mảng không tự tạo ảnh chụp nhất quán của toàn bộ dữ liệu. Khi cần tính nhất quán giữa nhiều trường, ứng dụng phải có giao thức đồng bộ hoặc sử dụng các giá trị bất biến được công bố đúng cách.
+Beyond depth, you must also consider the timing of the copy. If other threads are mutating the source or element objects, copying the array does not automatically create a consistent snapshot of all data. When consistency across multiple fields is required, the application must have a synchronization protocol or use properly published immutable values.
 
-Việc tạo mảng mới cũng không tự làm các phần tử dùng chung trở nên an toàn giữa nhiều luồng. Quyền sửa và cách phối hợp vẫn thuộc đối tượng phần tử và ứng dụng.
+Creating a new array does not automatically make shared elements thread-safe either. Mutation rights and coordination still belong to the element objects and the application.
 
-## 11. Các lỗi dễ nhầm
+## 11. Easily Confused Mistakes
 
-- **Thấy mảng khác nhau rồi kết luận dữ liệu hoàn toàn độc lập:** cần kiểm tra tiếp các tham chiếu và trạng thái có thể thay đổi.
-- **Thử nghiệm bằng thay ô mảng rồi cho rằng sửa đối tượng cũng an toàn:** phải thử cả hai kiểu thao tác.
-- **Dùng phần tử String để chứng minh mọi đối tượng đều độc lập:** chuỗi bất biến che đi tác động của việc dùng chung tham chiếu.
-- **Sao chép từng hàng rồi gọi đó là sao chép sâu cho mọi mảng hai chiều:** đúng mức cần thiết với hàng chứa nguyên thủy, chưa đủ nếu hàng chứa đối tượng có thể thay đổi.
-- **Cho rằng final làm đối tượng được tham chiếu bất biến:** final khóa phép gán lại biến hoặc trường, không khóa toàn bộ đối tượng phía sau.
-- **Dùng một hàm sao chép chung mà không định nghĩa trường nào được chia sẻ:** dễ sao chép thiếu dữ liệu cần tách hoặc sao chép cả tài nguyên không nên nhân bản.
+- **Seeing different arrays and concluding the data is completely independent:** you must check the references and mutable state further.
+- **Testing by replacing an array slot and assuming mutating an object is also safe:** you must test both kinds of operations.
+- **Using String elements to prove all objects are independent:** immutable strings mask the effect of reference sharing.
+- **Copying each row and calling it a deep copy for every two-dimensional array:** sufficient when rows hold primitives, not enough if rows hold mutable objects.
+- **Assuming final makes the referenced object immutable:** `final` locks reassignment of the variable or field, not the entire object behind it.
+- **Using a generic copy helper without defining which fields are shared:** easily under-copies data that should be separated or copies resources that should not be cloned.
 
-## 12. Thực hành để kiểm tra mô hình tư duy
+## 12. Practice to Test Your Mental Model
 
-1. Trong chương trình tác vụ, thay `copy[0].priority = 7` bằng việc gán một `Task` mới vào `copy[0]`. Dự đoán giá trị ở nguồn trước khi chạy.
-2. Đổi một mảng `String[]` thành mảng `StringBuilder[]`. Sao chép mảng rồi gọi `append` trên phần tử. Giải thích vì sao kết quả khác việc gán một chuỗi mới.
-3. Tạo `int[][]` có một hàng `null` và hai hàng dài khác nhau. Kiểm tra hàm `copyIntRows` giữ hình dạng và tách trạng thái của từng hàng có dữ liệu.
-4. Cho hai vị trí của mảng nguồn cùng trỏ tới một `Document`. Xác định bạn muốn bản sao giữ chung danh tính hay tách thành hai tài liệu; chỉ sau đó mới chọn cách sao chép.
-5. Với lớp giữ `Task[]`, liệt kê những thay đổi từ bên ngoài mà việc `clone` mảng đầu vào/đầu ra chặn được, và những thay đổi vẫn còn đi xuyên qua đối tượng phần tử.
+1. In the task program, replace `copy[0].priority = 7` with assigning a new `Task` to `copy[0]`. Predict the value in the source before running.
+2. Change a `String[]` array to a `StringBuilder[]` array. Copy the array and call `append` on an element. Explain why the result differs from assigning a new string.
+3. Create an `int[][]` with one `null` row and two rows of different lengths. Verify that `copyIntRows` preserves the shape and isolates the state of each non-null row.
+4. Have two positions of a source array point to the same `Document`. Decide whether you want the copy to preserve shared identity or split into two documents; only then choose how to copy.
+5. For a class holding `Task[]`, list the external mutations that cloning the input/output array blocks, and the mutations that still pass through the element objects.
 
-Khi đánh giá một bản sao, hãy vẽ đường tham chiếu sau thao tác và xác định chính xác đối tượng nào mới, đối tượng nào vẫn dùng chung và ai được quyền sửa chúng.
+When evaluating a copy, draw the reference paths after the operation and identify exactly which objects are new, which remain shared, and who is allowed to mutate them.

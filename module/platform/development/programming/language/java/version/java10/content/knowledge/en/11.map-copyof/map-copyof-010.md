@@ -1,75 +1,75 @@
-# Java 10 – Map.copyOf: Khả năng tái sử dụng Map nguồn phù hợp
+# Java 10 – Map.copyOf: Possibility of Reusing a Suitable Source Map
 
-> **Ngữ cảnh:** Java 10 → **Map.copyOf** → **Khả năng tái sử dụng Map nguồn phù hợp**. Bài học tập trung vào các quy tắc vẫn còn hiệu lực với Java 17+ và các JDK hiện đại. `Map.copyOf` được bổ sung ở Java 10; `Map.of` và `Map.ofEntries` có từ Java 9. Các ví dụ chính sử dụng cú pháp Java 17 trở xuống và được kiểm thử bằng `javac --release 17`.
+> **Context:** Java 10 → **Map.copyOf** → **Possibility of reusing a suitable source Map**. This lesson focuses on rules still in effect for Java 17+ and modern JDKs. `Map.copyOf` was added in Java 10; `Map.of` and `Map.ofEntries` have existed since Java 9. The main examples use Java 17 or earlier syntax and are verified with `javac --release 17`.
 
-## 1. Mục tiêu và thông điệp cốt lõi
+## 1. Objectives and Core Message
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao `Map.copyOf(source)` **có thể tái sử dụng** một Map nguồn thích hợp đã không thể sửa, thay vì luôn cấp phát một Map mới.
-2. Phân biệt rõ **cam kết API** về nội dung snapshot với **ghi chú triển khai** về khả năng tránh sao chép/khả năng cùng identity.
-3. Hiểu vì sao hai Map bằng nhau về nội dung theo `equals` nhưng không nhất thiết là cùng object (`==`), và vì sao không nên dựa vào identity của kết quả unmodifiable factory.
-4. Phân biệt Map thật sự không thể sửa cấu trúc với **unmodifiable view** tạo bằng `Collections.unmodifiableMap` trên backing Map vẫn có thể bị thay đổi.
-5. Dự đoán điều gì xảy ra khi nguồn là `HashMap`/`LinkedHashMap` mutable, `Map.of`, kết quả `Map.copyOf` khác, unmodifiable wrapper hoặc custom Map.
-6. Phân biệt **shallow structural snapshot** với **deep immutability** của key và value.
-7. Áp dụng nguyên tắc khi thiết kế DTO, config, cache snapshot và hệ thống nhiều thread; tránh tự tạo giả định về performance, iteration order, serialization hay synchronization.
-8. Kiểm thử đúng các hành vi được đặc tả trên nhiều phiên bản Java và không vô tình kiểm thử một optimization nội bộ.
+1. Explain why `Map.copyOf(source)` **can reuse** a suitable source Map that is already unmodifiable, instead of always allocating a new Map.
+2. Clearly distinguish the **API guarantee** regarding snapshot content from the **implementation note** about avoiding copying / possible identical identity.
+3. Understand why two Maps equal in content under `equals` are not necessarily the same object (`==`), and why you should not rely on the identity of unmodifiable factory results.
+4. Distinguish a truly structurally unmodifiable Map from an **unmodifiable view** created with `Collections.unmodifiableMap` over a backing Map that can still be modified.
+5. Predict what happens when the source is a mutable `HashMap`/`LinkedHashMap`, `Map.of`, another `Map.copyOf` result, an unmodifiable wrapper, or a custom Map.
+6. Distinguish a **shallow structural snapshot** from **deep immutability** of keys and values.
+7. Apply these principles when designing DTOs, configs, cache snapshots, and multithreaded systems; avoid inventing assumptions about performance, iteration order, serialization, or synchronization.
+8. Properly test specified behaviors across multiple Java versions without accidentally testing an internal optimization.
 
-**Thông điệp chính:** `Map.copyOf` công bố một **Map không cho sửa cấu trúc** với các cặp key/value tại thời điểm sao chép; API có thể **không cần tạo một Map mới** khi nguồn đã phù hợp. **Không có bảo đảm kết quả là cùng object hoặc là object khác.** Code phải dựa trên **nội dung và hợp đồng**, không dựa trên identity hay giả định về số lần cấp phát.
+**Key message:** `Map.copyOf` publishes a **structurally unmodifiable Map** with the key/value pairs at copy time; the API may **not need to create a new Map** when the source is already suitable. **There is no guarantee that the result is the same object or a different object.** Code must rely on **content and contract**, not on identity or assumptions about allocation counts.
 
-## 2. Chữ ký và hợp đồng của `Map.copyOf`
+## 2. Signature and Contract of `Map.copyOf`
 
-Trong `java.util.Map`:
+In `java.util.Map`:
 
 ~~~java
 static <K,V> Map<K,V> copyOf(Map<? extends K, ? extends V> map)
 ~~~
 
-Các ý quan trọng của tài liệu Java SE:
+Key points from the Java SE documentation:
 
-- Nhận một `Map` nguồn và trả một **unmodifiable Map** chứa các entry từ nguồn.
-- Không nhận đối số nguồn `null`.
-- Không chấp nhận bất kỳ key hoặc value `null` nào trong nguồn.
-- Nếu nguồn được **sửa sau khi thao tác copy hoàn tất**, Map kết quả **không phản ánh** những thay đổi cấu trúc/key/value mapping ấy.
-- Không cho phép thêm, xóa hoặc cập nhật entry qua API Map trả về. Các mutator như `put`, `remove`, `clear` được xác định là không được hỗ trợ.
-- **Thứ tự duyệt** entry/key/value của các Map từ unmodifiable factory này **không được cam kết**.
-- Key/value là **tham chiếu đến object**; method không thực hiện deep copy của object đó.
-- API có một **Implementation Note**: nếu đầu vào đã là một unmodifiable Map thì lời gọi `copyOf` nói chung có thể không cần tạo bản sao.
+- Takes a source `Map` and returns an **unmodifiable Map** containing the entries from the source.
+- Does not accept a `null` source argument.
+- Does not accept any `null` key or `null` value in the source.
+- If the source is **modified after the copy operation completes**, the result Map **does not reflect** those structural/key/value mapping changes.
+- Does not allow adding, removing, or updating entries through the returned Map API. Mutators such as `put`, `remove`, `clear` are defined as unsupported.
+- The **iteration order** of entries/keys/values in Maps from these unmodifiable factories is **not guaranteed**.
+- Keys/values are **object references**; the method does not perform a deep copy of those objects.
+- The API has an **Implementation Note**: if the input is already an unmodifiable Map, a `copyOf` call generally may not need to create a copy.
 
-Điểm thứ tám liên quan trực tiếp đề bài. Tài liệu cố tình dùng cách nói về **triển khai**, không biến nó thành một lời hứa về identity, object allocation hay complex­ity cố định trong mọi trường hợp.
+The eighth point relates directly to this topic. The documentation intentionally phrases it in terms of **implementation**, without turning it into a promise about identity, object allocation, or fixed complexity in every scenario.
 
-### 2.1. Phân biệt “copy” của API với việc luôn cấp phát mới
+### 2.1. Distinguishing the API's "copy" from always allocating anew
 
-Tên `copyOf` dễ khiến người đọc hiểu rằng luôn có một object mới. Nhưng mục đích quan trọng nhất là **bảo vệ khả năng bị thay đổi của cấu trúc Map đã công bố**. Nếu nguồn đã nằm trong một dạng không thể sửa cấu trúc và không phụ thuộc backing Map mutable, việc tái sử dụng object đó có thể vẫn thỏa mãn mục tiêu.
+The name `copyOf` can easily lead readers to assume a new object is always created. However, the primary goal is **protecting the published Map structure from modification**. If the source is already in a structurally unmodifiable form and does not depend on a mutable backing Map, reusing that object can still satisfy the goal.
 
-Một lớp thư viện có thể chọn:
+A library class may choose to:
 
-- Tạo Map mới unmodifiable với các entry nguồn;
-- Trả lại chính nguồn đã được công nhận là dạng unmodifiable phù hợp;
-- Dùng lại một singleton/canonical instance cho trường hợp đặc biệt như Map rỗng;
-- Đổi cách tối ưu giữa các phiên bản/implementation JDK, miễn giữ hợp đồng API.
+- Create a new unmodifiable Map with the source's entries;
+- Return the source itself, recognized as a suitable unmodifiable form;
+- Reuse a singleton/canonical instance for special cases like an empty Map;
+- Change optimization strategies across JDK versions/implementations, as long as the API contract holds.
 
-**Không nên suy luận** rằng một class cụ thể, ví dụ `java.util.ImmutableCollections$...`, là một phần của hợp đồng ổn định. Những tên class nội bộ có thể đổi, không phải loại để phụ thuộc trong code nghiệp vụ.
+**Do not infer** that a specific class, such as `java.util.ImmutableCollections$...`, is part of a stable contract. Internal class names can change and are not something business code should depend on.
 
-### 2.2. Hợp đồng API và Implementation Note khác nhau thế nào?
+### 2.2. How do the API Contract and Implementation Note differ?
 
-| Điều cần khẳng định | Mức độ |
+| Assertion | Level |
 | --- | --- |
-| Kết quả Map unmodifiable | **Hợp đồng** |
-| Kết quả chứa các cặp mapping của source tại thời điểm xử lý hợp lệ | **Hợp đồng** |
-| Sửa Map nguồn sau đó không làm kết quả đổi mapping | **Hợp đồng** |
-| Nguồn/key/value không được null | **Hợp đồng** |
-| Nguồn unmodifiable **có thể** được tái sử dụng, tránh copy | **Ghi chú triển khai/khả năng tối ưu** |
-| `Map.copyOf(source) == source` luôn true | **Không được bảo đảm** |
-| `Map.copyOf(source) != source` luôn true | **Cũng không được bảo đảm** |
-| Chỉ tốn `O(1)` khi nguồn unmodifiable | **Không có cam kết hiệu năng tổng quát** |
-| Kết quả giữ insertion order hoặc là một class nội bộ cụ thể | **Không được bảo đảm** |
+| Result Map is unmodifiable | **Contract** |
+| Result contains the source's mappings at valid processing time | **Contract** |
+| Modifying source Map afterward does not change result mappings | **Contract** |
+| Source/keys/values cannot be null | **Contract** |
+| Unmodifiable source **may** be reused, avoiding a copy | **Implementation note / optimization possibility** |
+| `Map.copyOf(source) == source` is always true | **Not guaranteed** |
+| `Map.copyOf(source) != source` is always true | **Also not guaranteed** |
+| Only takes `O(1)` when source is unmodifiable | **No general performance guarantee** |
+| Result preserves insertion order or has a specific internal class | **Not guaranteed** |
 
-Khi review code, câu hỏi tốt hơn “nó có tạo object mới không?” là: *“Nếu Map nguồn bị sửa, bản snapshot của tôi có còn đúng không? Những object key/value có thực sự an toàn để chia sẻ không?”*
+In code reviews, a better question than "does it allocate a new object?" is: *"If the source Map is modified, will my snapshot stay accurate? Are the key/value objects actually safe to share?"*
 
-## 3. Nguồn phù hợp để có thể được tái sử dụng
+## 3. Suitable Sources That May Be Reused
 
-### 3.1. `Map.of` tạo Map không sửa được ngay từ đầu
+### 3.1. `Map.of` creates an unmodifiable Map from the start
 
 ~~~java
 import java.util.Map;
@@ -81,18 +81,18 @@ System.out.println(result.equals(base)); // true
 System.out.println(result.get("a"));      // 1
 ~~~
 
-`Map.of` từ Java 9 tạo Map unmodifiable, không có backing `HashMap` mutable được đưa vào constructor. Một implementation có thể nhận ra nguồn như vậy và **dùng lại** nó khi xử lý `Map.copyOf(base)`. Nhưng dù có hay không có reuse, `result.equals(base)` vẫn là bài kiểm tra hợp đồng hợp lệ.
+`Map.of` since Java 9 creates an unmodifiable Map, with no mutable backing `HashMap` passed into a constructor. An implementation can recognize such a source and **reuse** it when handling `Map.copyOf(base)`. Yet whether reuse happens or not, `result.equals(base)` remains a valid contract check.
 
-Không viết:
+Do not write:
 
 ~~~java
-// Không phải kiểm tra hợp đồng API:
+// Not an API contract check:
 assert result == base;
 ~~~
 
-Lệnh `==` có thể true trong một JDK hiện tại hoặc với một nhóm implementation nhất định, nhưng ứng dụng không được cần điều đó để chạy đúng.
+`==` may be true on a current JDK or with a specific set of implementations, but an application must not depend on that to work correctly.
 
-### 3.2. `Map.ofEntries` cũng tạo dữ liệu unmodifiable thích hợp
+### 3.2. `Map.ofEntries` also produces suitable unmodifiable data
 
 ~~~java
 var base = Map.ofEntries(
@@ -102,11 +102,11 @@ var base = Map.ofEntries(
 var result = Map.copyOf(base);
 ~~~
 
-Với một tập entry được xây dựng bằng unmodifiable factory, Map đã có đặc tính không cho sửa cấu trúc. `copyOf` có thể tối ưu việc tạo bản sao. Tuy nhiên **đừng phụ thuộc vào việc có cùng identity**, và đừng dùng `result.entrySet().iterator().next()` để giả định entry đầu tiên luôn là `region`.
+With an entry set built by an unmodifiable factory, the Map already has structural unmodifiability. `copyOf` can optimize copy creation. However, **do not depend on having the same identity**, and do not use `result.entrySet().iterator().next()` assuming the first entry is always `region`.
 
-`Map.of`/`Map.ofEntries` từ chối key/value null và trùng key được truyền khi tạo Map; `Map.copyOf` nhận một Map **đã tồn tại** (bản thân Map theo hợp đồng không có hai entry cùng key), nên không phải API để xử lý hai duplicate key trước khi Map hình thành.
+`Map.of`/`Map.ofEntries` reject null keys/values and duplicate keys passed when constructing the Map; `Map.copyOf` takes an **already existing** Map (which by contract cannot have two entries with the same key), so it is not an API for handling duplicate keys before a Map is formed.
 
-### 3.3. Kết quả của `Map.copyOf` có thể làm đầu vào cho lần gọi tiếp theo
+### 3.3. A `Map.copyOf` result can serve as input to a subsequent call
 
 ~~~java
 Map<String, Integer> first = Map.copyOf(Map.of("x", 1));
@@ -115,11 +115,11 @@ Map<String, Integer> second = Map.copyOf(first);
 System.out.println(first.equals(second)); // true
 ~~~
 
-Về ngữ nghĩa, `second` có cùng mapping với `first` và không cho sửa. Implementation có thể tiết kiệm chi phí bằng cách tái sử dụng `first`; không có lý do ứng dụng phải hỏi nó có tạo ra object mới hay không.
+Semantically, `second` has the same mappings as `first` and is unmodifiable. The implementation can save cost by reusing `first`; there is no reason an application needs to ask whether it allocated a new object.
 
-**Quy tắc kiểm thử:** dùng `assertEquals(first, second)` hoặc so sánh mapping của từng key. Không ép `assertSame(first, second)`/`assertNotSame(first, second)` khi mục đích là kiểm tra hợp đồng Java SE.
+**Testing rule:** use `assertEquals(first, second)` or compare mappings for each key. Do not enforce `assertSame(first, second)`/`assertNotSame(first, second)` when the goal is verifying the Java SE contract.
 
-### 3.4. Map rỗng và singleton
+### 3.4. Empty Map and singletons
 
 ~~~java
 var empty = Map.<String, Integer>of();
@@ -128,17 +128,17 @@ var copiedEmpty = Map.copyOf(empty);
 System.out.println(copiedEmpty.isEmpty()); // true
 ~~~
 
-Implementation có thể sử dụng một instance rỗng có thể dùng lại. Nhưng đừng thiết kế singleton của ứng dụng dựa trên `empty == copiedEmpty`. Nếu cần shared named constant, tự nắm giữ tham chiếu trong một field:
+The implementation may use a reusable empty instance. However, do not design an application singleton based on `empty == copiedEmpty`. If you need a shared named constant, hold the reference explicitly in a field:
 
 ~~~java
 private static final Map<String, Integer> NO_COUNTERS = Map.of();
 ~~~
 
-Đây là một constant được khai báo rõ trong ứng dụng; giá trị không cho sửa, nhưng đừng dùng chính Map factory-produced này làm lock đồng bộ (`synchronized(NO_COUNTERS)`), vì các unmodifiable Map từ static factory có đặc tính value-based và không cam kết identity ổn định thích hợp cho synchronization.
+This is an explicitly declared constant in the application; its value cannot be modified, yet do not use this factory-produced Map itself as a synchronization lock (`synchronized(NO_COUNTERS)`), because unmodifiable Maps from static factories are value-based and do not guarantee stable identity suitable for synchronization.
 
-## 4. Nguồn mutable: tạo kết quả độc lập về **mapping cấu trúc**
+## 4. Mutable Sources: Producing a Result Independent in **Structural Mappings**
 
-Ví dụ nguồn là `LinkedHashMap`:
+Example with a `LinkedHashMap` source:
 
 ~~~java
 var source = new java.util.LinkedHashMap<String, Integer>();
@@ -154,9 +154,9 @@ System.out.println(snapshot.get("count")); // 1
 System.out.println(snapshot.containsKey("new")); // false
 ~~~
 
-Kết quả `snapshot` không nhận giá trị mới của key `count` và không tự xuất hiện key `new`. Đây là **hành vi API phải giữ**, không phải chi tiết implementation. Có thể source là `HashMap`, `LinkedHashMap` hoặc một Map mutable khác đáp ứng các tiền điều kiện; nguyên tắc vẫn áp dụng khi thao tác copy đã hoàn tất đúng cách.
+`snapshot` does not receive the new value for key `count` and does not automatically gain key `new`. This is **API behavior that must hold**, not an implementation detail. The source may be a `HashMap`, `LinkedHashMap`, or another mutable Map satisfying the preconditions; the principle applies whenever the copy operation completes properly.
 
-`Map.copyOf` không phải **live view** liên kết với source. Khác với:
+`Map.copyOf` is not a **live view** linked to the source. Unlike:
 
 ~~~java
 var backing = new java.util.LinkedHashMap<String, String>();
@@ -168,9 +168,9 @@ backing.put("key", "new");
 System.out.println(live.get("key")); // new
 ~~~
 
-Wrapper `live` không cho caller gọi `live.put(...)`, nhưng nguồn `backing` còn mutable và vẫn có thể làm nội dung quan sát qua wrapper thay đổi.
+The `live` wrapper prevents callers from calling `live.put(...)`, yet `backing` remains mutable and can still alter the contents observed through the wrapper.
 
-### 4.1. Hậu quả quan trọng khi copy một **unmodifiable view**
+### 4.1. Important consequence when copying an **unmodifiable view**
 
 ~~~java
 var backing = new java.util.LinkedHashMap<String, String>();
@@ -185,31 +185,31 @@ System.out.println(view.get("key"));     // new
 System.out.println(detached.get("key")); // old
 ~~~
 
-Đây là tình huống dễ nhầm khi nghe “nếu nguồn unmodifiable, Map.copyOf có thể tái sử dụng”.
+This is a situation easily misunderstood upon hearing "if the source is unmodifiable, Map.copyOf can reuse it".
 
-- `view` là một **unmodifiable Map về khả năng gọi mutator qua tham chiếu view**.
-- Nhưng `view` vẫn là **view trực tiếp** của backing Map có thể thay đổi.
-- `Map.copyOf(view)` phải giữ hợp đồng không phản ánh lần sửa nguồn xảy ra **sau** copy thành công; ví dụ JDK hiện đại tạo một kết quả tách cấu trúc khỏi backing nguồn.
-- Không được diễn giải Implementation Note thành luật “cứ là `Collections.unmodifiableMap` thì `copyOf` trả nguyên wrapper”.
-- Phân biệt **khả năng không thể gọi mutator thông qua một reference** với **khả năng dữ liệu thay đổi qua reference/alias khác**.
+- `view` is an **unmodifiable Map with respect to calling mutators through the view reference**.
+- Yet `view` is still a **direct view** over a mutable backing Map.
+- `Map.copyOf(view)` must uphold the contract of not reflecting source edits occurring **after** a successful copy; modern JDKs, for example, create a result structurally decoupled from the source backing map.
+- Do not interpret the Implementation Note as a rule saying "whenever it's `Collections.unmodifiableMap`, `copyOf` returns the wrapper as-is".
+- Distinguish **being unable to call mutators through a reference** from **data changing through another reference/alias**.
 
-Một custom unmodifiable Map do ứng dụng tự tạo cũng không nhất thiết được JDK nhận diện để tái sử dụng. Compiler/JVM không có nghĩa vụ tối ưu mọi loại Map bên ngoài dựa trên tên class hoặc việc method `put` ném lỗi. Chọn `copyOf` vì **hợp đồng bảo vệ snapshot**, không phải vì muốn ép một optimization riêng.
+An application-defined custom unmodifiable Map is also not necessarily recognized by the JDK for reuse. The compiler/JVM has no obligation to optimize every external Map type based on class name or `put` throwing an error. Choose `copyOf` for its **snapshot protection contract**, not to force a particular optimization.
 
-### 4.2. Nếu dùng `new HashMap<>(source)` thì sao?
+### 4.2. What if you use `new HashMap<>(source)`?
 
 ~~~java
 var source = java.util.Map.of("a", 1);
 var mutableCopy = new java.util.HashMap<>(source);
-mutableCopy.put("b", 2); // HỢP LỆ
+mutableCopy.put("b", 2); // VALID
 ~~~
 
-`new HashMap<>(source)` tạo Map mutable và có thể chứa null theo quy tắc `HashMap`; `Map.copyOf(source)` trả Map unmodifiable, từ chối null. Cả hai đều dùng các mapping trong input để khởi tạo, nhưng **hợp đồng khác nhau**. Nếu mục đích là xây tiếp dữ liệu mutable, dùng `HashMap`; nếu muốn đóng băng cấu trúc và công bố read-only snapshot, dùng `Map.copyOf`.
+`new HashMap<>(source)` creates a mutable Map and can contain nulls per `HashMap` rules; `Map.copyOf(source)` returns an unmodifiable Map and rejects nulls. Both use the input's mappings for initialization, but their **contracts differ**. If the goal is building further mutable data, use `HashMap`; if you want to freeze the structure and publish a read-only snapshot, use `Map.copyOf`.
 
-## 5. Một “bản sao” của Map không nhất thiết deep-copy key/value
+## 5. A "Copy" of a Map Does Not Necessarily Deep-Copy Keys/Values
 
-`Map.copyOf` xử lý **cấu trúc ánh xạ** giữa các key và value. Nó không tự tạo object key/value mới.
+`Map.copyOf` handles the **mapping structure** between keys and values. It does not automatically create new key/value objects.
 
-Xét value mutable:
+Consider a mutable value:
 
 ~~~java
 final class MutableValue {
@@ -229,31 +229,31 @@ value.rename("changed");
 System.out.println(snapshot.get("id").label()); // changed
 ~~~
 
-**Vì sao thấy `changed`?** Mapping `"id" → value reference` không đổi, nhưng field của **cùng object value** đã bị sửa. Ngay cả khi JVM tạo Map instance mới, phần tử value vẫn là cùng object trừ khi code chủ động thực hiện copy riêng.
+**Why do we see `changed`?** The mapping `"id" → value reference` did not change, yet a field of the **same value object** was modified. Even if the JVM allocates a new Map instance, the value element remains the same object unless code explicitly performs its own copy.
 
-Suy ra:
+Therefore:
 
-- `Map.copyOf` bảo vệ cấu trúc: không thể thêm/xóa/thay mapping qua kết quả.
-- `Map.copyOf` **không** biến `MutableValue` thành immutable.
-- Nếu value là `List` mutable, array hoặc custom entity có setter, caller còn nắm alias có thể làm thay đổi dữ liệu được quan sát qua Map.
-- Nếu key là object có field dùng trong `equals`/`hashCode` và field đó bị thay đổi sau khi đưa vào Map, việc lookup có thể trở nên không đáng tin; nên dùng **key immutable**.
+- `Map.copyOf` protects structure: mappings cannot be added/removed/replaced via the result.
+- `Map.copyOf` **does not** turn `MutableValue` into an immutable type.
+- If a value is a mutable `List`, array, or custom entity with setters, a caller still holding an alias can alter data observed through the Map.
+- If a key is an object with fields used in `equals`/`hashCode` and those fields are mutated after insertion into the Map, lookups can become unreliable; use **immutable keys**.
 
-### 5.1. Bản sao độc lập cấu trúc không đồng nghĩa snapshot bất biến sâu
+### 5.1. A structurally independent copy does not mean a deeply immutable snapshot
 
-| Cấp độ | `Map.copyOf` bảo đảm? | Ví dụ |
+| Level | Guaranteed by `Map.copyOf`? | Example |
 | --- | --- | --- |
-| Không thêm key mới qua result | Có | `result.put("x", value)` bị từ chối |
-| Không xóa key qua result | Có | `result.remove("x")` bị từ chối |
-| Không thay mapping qua result | Có | `result.replace("x", other)` bị từ chối |
-| Không phản ánh source `put/remove` sau copy | Có, khi copy hoàn tất hợp lệ | Source thay `count=1` thành `count=2` |
-| Không thay đổi trạng thái của object value | Không | `MutableValue.rename` vẫn hoạt động |
-| Không thay đổi trạng thái của object key | Không | Key mutable có thể phá invariant |
-| Luôn tạo Map object riêng | Không | Source immutable phù hợp có thể được tái sử dụng |
-| Luôn giữ insertion order | Không | Iteration order không được cam kết |
+| Cannot add new keys through result | Yes | `result.put("x", value)` is rejected |
+| Cannot remove keys through result | Yes | `result.remove("x")` is rejected |
+| Cannot replace mappings through result | Yes | `result.replace("x", other)` is rejected |
+| Does not reflect source `put/remove` after copy | Yes, once copy completes validly | Source changes `count=1` to `count=2` |
+| Does not change value object state | No | `MutableValue.rename` still works |
+| Does not change key object state | No | Mutable keys can break invariants |
+| Always allocates a separate Map object | No | A suitable immutable source may be reused |
+| Always preserves insertion order | No | Iteration order is not guaranteed |
 
-### 5.2. Cách tạo data snapshot có giá trị immutable
+### 5.2. How to create a data snapshot with immutable values
 
-Một ví dụ dùng `record` (tính năng chính thức từ Java 16):
+An example using `record` (standard feature since Java 16):
 
 ~~~java
 record Settings(java.util.Map<String, String> entries) {
@@ -263,7 +263,7 @@ record Settings(java.util.Map<String, String> entries) {
 }
 ~~~
 
-Nếu key/value đều là `String` immutable, record không có setter và constructor chốt Map đầu vào thì đây là cấu trúc đơn giản để công bố snapshot. Khi biến `entries` được truyền vào là một `HashMap` mutable, caller sửa map đó sau khi tạo `Settings` cũng không làm thay đổi mapping của record.
+If keys/values are both immutable `String`s, the record has no setters, and the constructor freezes the input Map, this is a simple structure to publish a snapshot. When the passed-in `entries` variable is a mutable `HashMap`, the caller modifying that map after creating `Settings` does not alter the record's mappings either.
 
 ~~~java
 var input = new java.util.HashMap<String, String>();
@@ -274,55 +274,55 @@ input.put("mode", "unsafe");
 System.out.println(settings.entries().get("mode")); // safe
 ~~~
 
-Nếu Map chứa `MutableValue`, record chứa `Map.copyOf` vẫn **chưa deep immutable**. Cần chuyển từng value thành immutable DTO hoặc defensive copy thích hợp trước khi xây Map. Việc trả trực tiếp `entries()` là phù hợp khi Map và các object lồng nhau thực sự không thể đổi; nếu value mutable thì caller vẫn có thể sửa element qua getter.
+If the Map contains `MutableValue`, a record holding `Map.copyOf` is still **not deeply immutable**. Convert each value into an immutable DTO or appropriate defensive copy before building the Map. Returning `entries()` directly is suitable when the Map and nested objects genuinely cannot change; if values are mutable, callers can still mutate elements through the getter.
 
-## 6. Identity của Map: `==` không phải tiêu chuẩn đúng cho `copyOf`
+## 6. Map Identity: `==` Is Not the Right Criterion for `copyOf`
 
-Đây là phần dễ rơi vào tối ưu hóa sai lầm nhất.
+This is the easiest area to fall into misguided optimizations.
 
-### 6.1. Bằng về nội dung khác cùng identity
+### 6.1. Content equality differs from identical identity
 
 ~~~java
 var source = java.util.Map.of("a", 1);
 var copy = java.util.Map.copyOf(source);
 
 boolean sameMappings = source.equals(copy); // true
-boolean sameReference = source == copy;     // Có thể true hoặc false; không dựa vào
+boolean sameReference = source == copy;     // May be true or false; do not rely on it
 ~~~
 
-`Map.equals` so sánh nội dung các mapping theo hợp đồng Map; còn `==` kiểm tra hai reference có trỏ đến **cùng object** hay không. Thông thường bài toán application cần `sameMappings`, không cần `sameReference`.
+`Map.equals` compares mapping contents per the Map contract; `==` checks whether two references point to **the same object**. Normally, application problems need `sameMappings`, not `sameReference`.
 
-Nếu bạn cần kiểm tra liệu một hệ thống có thay đổi **phiên bản dữ liệu**, hãy dùng `version`, `generation`, `timestamp` có hợp đồng rõ hoặc một version token do ứng dụng quản lý; không dùng identity Map factory-produced làm số phiên bản.
+If you need to check whether a system changed **data version**, use an explicit `version`, `generation`, or `timestamp` contract or an application-managed version token; do not use the identity of a factory-produced Map as a version number.
 
-### 6.2. Vì sao không nên dùng factory Map làm monitor khóa?
+### 6.2. Why should you not use a factory Map as a monitor lock?
 
-Các Map trả từ `Map.of`, `Map.ofEntries` và `Map.copyOf` được mô tả là value-based: chương trình không nên giả định identity ổn định của object kết quả.
+Maps returned from `Map.of`, `Map.ofEntries`, and `Map.copyOf` are described as value-based: programs should not assume stable identity of the returned objects.
 
-Không nên:
+Do not do:
 
 ~~~java
-// KHÔNG làm trong code đồng thời:
+// Do NOT do this in concurrent code:
 var state = java.util.Map.of("ready", true);
-// synchronized (state) { ... } // tránh đồng bộ dựa trên identity Map value-based
+// synchronized (state) { ... } // avoid synchronizing on value-based Map identity
 ~~~
 
-Nếu cần lock, dùng object monitor **riêng do ứng dụng sở hữu**:
+If a lock is needed, use a **dedicated monitor object owned by the application**:
 
 ~~~java
 private final Object lock = new Object();
 
 void doWork() {
     synchronized (lock) {
-        // cập nhật trạng thái mutable được bảo vệ
+        // update protected mutable state
     }
 }
 ~~~
 
-Đây là **đoạn minh họa bên trong một class**, không phải chương trình độc lập. Từ khóa `final` trên reference hoặc việc Map unmodifiable không biến nó thành một lock có identity được API khuyến nghị sử dụng.
+This is an **illustrative snippet inside a class**, not a standalone program. The `final` keyword on a reference or the Map being unmodifiable does not make it a lock whose identity the API recommends using.
 
-### 6.3. Đừng dùng kết quả identity test làm quyết định nghiệp vụ
+### 6.3. Do not use identity test observations for business decisions
 
-Một experiment local:
+A local experiment:
 
 ~~~java
 var src = java.util.Map.of("a", 1);
@@ -330,68 +330,68 @@ var copy = java.util.Map.copyOf(src);
 System.out.println(src == copy);
 ~~~
 
-Bạn có thể thấy `true` trên một bản OpenJDK cụ thể. Đây là **quan sát về implementation đang chạy**, không phải stdout chuẩn để dùng trong bài kiểm thử cross-JDK hoặc lý do để gỡ bỏ `copyOf` ở nơi cần hợp đồng defensive snapshot. Code tương lai, VM khác hoặc một custom Map có thể tạo kết quả khác mà vẫn tuân thủ Java SE.
+You might see `true` on a particular OpenJDK build. That is an **observation of the running implementation**, not standard stdout to use in cross-JDK tests or a reason to remove `copyOf` where a defensive snapshot contract is needed. Future code, another VM, or a custom Map could produce a different result while still complying with Java SE.
 
-## 7. Nguồn “phù hợp” cần thỏa những gì?
+## 7. What Must a "Suitable" Source Satisfy?
 
-Để một thao tác copy có thể được tối ưu thành tái sử dụng mà vẫn đúng API, hãy xét ít nhất các đặc điểm sau:
+For a copy operation to potentially optimize into reuse while staying API-compliant, consider at least the following characteristics:
 
-1. Source thực sự không thể bị thay đổi **cấu trúc và mapping** sau thời điểm trả kết quả, kể cả thông qua alias/backing Map.
-2. Kết quả phải hỗ trợ hành vi unmodifiable theo Java SE.
-3. Mọi key và value trong nguồn phải **khác null**; source phải khác null.
-4. Generic type parameter và các mapping phải phù hợp với chữ ký `Map.copyOf`; không phụ thuộc vào raw-type tricks.
-5. Không thêm yêu cầu không có trong API như “Map result phải giữ insertion order”.
-6. Để **trạng thái dữ liệu thực sự ổn định sâu**, key/value cũng cần immutable hoặc được bảo vệ riêng. Điều này không phải luôn là điều kiện để Map.copyOf hoạt động, nhưng là điều kiện cho nhiều trường hợp **chia sẻ trạng thái**.
+1. The source genuinely cannot have its **structure and mappings** modified after returning the result, even via aliases/backing Maps.
+2. The result must support unmodifiable behavior per Java SE.
+3. All keys and values in the source must be **non-null**; the source itself must be non-null.
+4. Generic type parameters and mappings must match the `Map.copyOf` signature; do not depend on raw-type tricks.
+5. Do not add requirements absent from the API, such as "the result Map must preserve insertion order".
+6. For **genuinely deep-stable data state**, keys/values must also be immutable or separately protected. This is not always a prerequisite for `Map.copyOf` to work, yet it is a prerequisite for many **shared-state** scenarios.
 
-Đây là các **yếu tố để hiểu tính hợp lệ của một optimization**, không phải một danh sách có thể kiểm tra từ source code rồi kết luận chắc chắn JVM sẽ trả cùng object. Java API không đưa ra hàm `isReusableMap` hay tiêu chuẩn công khai bảo đảm identity.
+These are **factors for understanding the validity of an optimization**, not a checklist you can inspect in source code to conclude with certainty that the JVM will return the same object. The Java API provides no `isReusableMap` function or public criterion guaranteeing identity.
 
-| Nguồn | Có thể suy ra điều gì về kết quả? | Có cam kết reuse cùng reference? |
+| Source | What can be inferred about the result? | Guaranteed to reuse the same reference? |
 | --- | --- | --- |
-| `Map.of("a", 1)` | Unmodifiable, không có backing mutable bên ngoài theo thiết kế | **Không**; optimization có thể xảy ra |
-| `Map.ofEntries(...)` | Unmodifiable, các mapping đã chốt | **Không** |
-| `Map.copyOf(previous)` | Unmodifiable structural snapshot | **Không** |
-| `new HashMap<>(...)` | Source mutable; result phải tách cấu trúc khỏi sửa đổi sau đó | **Không** |
-| `new LinkedHashMap<>(...)` | Source mutable, insertion order của source không phải order result | **Không** |
-| `Collections.unmodifiableMap(backing)` | Wrapper không cho sửa **qua wrapper**, backing có thể thay đổi | **Không**; không được suy ra sẽ reuse |
-| Custom immutable Map | Tùy hợp đồng và implementation của Map | **Không** |
-| Map có mutable values | Map result không cho sửa mapping, nhưng state của value vẫn có thể đổi | **Không** |
+| `Map.of("a", 1)` | Unmodifiable, no external mutable backing by design | **No**; optimization may occur |
+| `Map.ofEntries(...)` | Unmodifiable, finalized mappings | **No** |
+| `Map.copyOf(previous)` | Unmodifiable structural snapshot | **No** |
+| `new HashMap<>(...)` | Mutable source; result must isolate structure from later edits | **No** |
+| `new LinkedHashMap<>(...)` | Mutable source; source insertion order is not result order | **No** |
+| `Collections.unmodifiableMap(backing)` | Wrapper unmodifiable **through wrapper**, backing can change | **No**; must not assume reuse |
+| Custom immutable Map | Depends on the Map's contract and implementation | **No** |
+| Map with mutable values | Result Map disallows editing mappings, yet value state can still change | **No** |
 
-Trong production, quyết định dùng `Map.copyOf` dựa vào **yêu cầu ranh giới dữ liệu**; để JDK lựa chọn có cấp phát/copy lại hay không.
+In production, base the decision to use `Map.copyOf` on **data boundary requirements**; let the JDK decide whether to reallocate/copy or not.
 
-## 8. Map unmodifiable và null/duplicate/order
+## 8. Unmodifiable Maps and Null/Duplicates/Order
 
-### 8.1. Key hoặc value null bị từ chối
+### 8.1. Null keys or values are rejected
 
 ~~~java
 var source = new java.util.HashMap<String, String>();
 source.put("key", null);
 
-// java.util.Map.copyOf(source); // ném NullPointerException khi chạy
+// java.util.Map.copyOf(source); // throws NullPointerException at runtime
 ~~~
 
-Tương tự với null key:
+Same for a null key:
 
 ~~~java
 var source = new java.util.HashMap<String, String>();
 source.put(null, "value");
 
-// java.util.Map.copyOf(source); // ném NullPointerException khi chạy
+// java.util.Map.copyOf(source); // throws NullPointerException at runtime
 ~~~
 
-`Map.copyOf(null)` cũng ném `NullPointerException`. Trước khi công bố cấu hình từ nguồn dữ liệu bên ngoài, hãy validate/normalize null theo nghiệp vụ thay vì mong nó được giữ nguyên. `HashMap` có thể chứa null, còn unmodifiable factory Maps không cho phép.
+`Map.copyOf(null)` also throws `NullPointerException`. Before publishing configuration from external data sources, validate/normalize nulls per business rules instead of expecting them to be preserved. `HashMap` can hold null, whereas unmodifiable factory Maps disallow it.
 
-### 8.2. Duplicate keys không phải vấn đề được giải quyết bởi `Map.copyOf`
+### 8.2. Duplicate keys are not a problem solved by `Map.copyOf`
 
 ~~~java
-// mapFactory cố tạo hai entry cùng key:
-java.util.Map.of("a", 1, "a", 2); // ném IllegalArgumentException
+// mapFactory attempts to create two entries with the same key:
+java.util.Map.of("a", 1, "a", 2); // throws IllegalArgumentException
 ~~~
 
-Một Map hợp lệ không chứa **hai mapping** với cùng key theo `equals`. Khi đã có một `Map` nguồn, các phép `put` trùng key thường thay giá trị cũ; `Map.copyOf` chỉ copy các mapping còn lại. Nó không thể biết các event gốc nào đã bị overwrite trước khi Map được hình thành.
+A valid Map cannot contain **two mappings** with the same key under `equals`. Once a source `Map` exists, duplicate-key `put` calls normally replace the old value; `Map.copyOf` only copies the remaining mappings. It cannot know which original events were overwritten before the Map was formed.
 
-Nếu dữ liệu thực tế có nhiều cặp cùng key và cần chính sách first/last/reject duplicates, hãy xử lý trong quá trình tạo Map hoặc dùng `Collectors.toMap` với merge function rõ ràng. `Map.copyOf` không phải bộ xử lý duplicate key có khả năng phục hồi các bản ghi đã mất.
+If real-world data has multiple pairs with the same key and needs a first/last/reject-duplicates policy, handle it while constructing the Map or use `Collectors.toMap` with an explicit merge function. `Map.copyOf` is not a duplicate-key processor capable of recovering lost records.
 
-### 8.3. Thứ tự duyệt của Map kết quả không được cam kết
+### 8.3. Result Map iteration order is not guaranteed
 
 ~~~java
 var linked = new java.util.LinkedHashMap<String, Integer>();
@@ -400,20 +400,20 @@ linked.put("second", 2);
 var immutable = java.util.Map.copyOf(linked);
 ~~~
 
-Không được viết test đòi `immutable.keySet()` luôn duyệt theo thứ tự `first, second`. `LinkedHashMap` có insertion order nhưng `Map.copyOf` trả loại unmodifiable Map không cam kết iteration order. Nếu ứng dụng cần thứ tự xuất báo cáo, hãy sắp xếp keys hoặc cấu trúc riêng:
+Do not write tests demanding `immutable.keySet()` always iterates in `first, second` order. `LinkedHashMap` has insertion order, but `Map.copyOf` returns an unmodifiable Map type that makes no commitment to iteration order. If the application needs report output order, sort keys or use a separate structure:
 
 ~~~java
 var sortedKeys = immutable.keySet().stream().sorted().toList(); // Java 16+
 System.out.println(sortedKeys); // [first, second]
 ~~~
 
-Hoặc giữ một `List` có thứ tự bên cạnh Map, tùy domain. Đừng biến thứ tự Map factory-produced thành contract ngầm cho JSON/API hoặc test.
+Or keep an ordered `List` alongside the Map, depending on the domain. Do not turn factory-produced Map ordering into an implicit contract for JSON/APIs or tests.
 
-## 9. Khi nào tái sử dụng nguồn thực sự có ích?
+## 9. When Is Reusing the Source Truly Helpful?
 
-### 9.1. Tránh copy thừa khi dữ liệu đã được chốt
+### 9.1. Avoiding redundant copies when data is already finalized
 
-Giả sử một module đã chuẩn hóa một immutable config:
+Suppose a module has already normalized an immutable config:
 
 ~~~java
 Map<String, String> canonical = Map.of(
@@ -422,7 +422,7 @@ Map<String, String> canonical = Map.of(
 );
 ~~~
 
-Một lớp khác muốn tiếp nhận config theo hợp đồng “không cho sửa cấu trúc”:
+Another class wants to accept the config under a "structurally unmodifiable" contract:
 
 ~~~java
 class ReaderConfig {
@@ -436,47 +436,47 @@ class ReaderConfig {
 }
 ~~~
 
-Khi caller truyền `canonical`, implementation có thể tránh copy lại vì nguồn đã thích hợp. Khi caller truyền `HashMap` mutable, lời gọi **vẫn bảo vệ** kết quả khỏi thay đổi mapping của source. Đây là lợi ích lớn của việc viết một constructor **đơn giản, có hợp đồng nhất quán**, thay vì tự viết nhiều nhánh đoán concrete class Map.
+When the caller passes `canonical`, the implementation can avoid copying again because the source is already suitable. When the caller passes a mutable `HashMap`, the call **still protects** the result from source mapping changes. This is a major benefit of writing a **simple constructor with a uniform contract**, rather than writing multiple branches guessing concrete Map classes.
 
-### 9.2. Không cần tự tối ưu bằng `instanceof` implementation nội bộ
+### 9.2. No need to manually optimize with `instanceof` on internal implementations
 
-Không nên:
+Avoid:
 
 ~~~java
-// Tránh kiểu code lệ thuộc chi tiết triển khai:
+// Avoid code depending on implementation details:
 if (map.getClass().getName().contains("ImmutableCollections")) {
-    // giả định sẽ giữ nguyên identity, bỏ qua bước chốt hợp đồng
+    // assuming identity will be kept, skipping the contract-enforcing step
 }
 ~~~
 
-Tên class nội bộ không ổn định và không phải tiêu chuẩn để đánh giá source có backing mutable/alias khác hay không. Nếu API của bạn yêu cầu một Map unmodifiable snapshot, hãy viết `Map.copyOf(map)`. JVM/JDK được tự do tái sử dụng khi phù hợp.
+Internal class names are unstable and are not a criterion for evaluating whether a source has mutable backing/other aliases. If your API requires an unmodifiable snapshot Map, write `Map.copyOf(map)`. The JVM/JDK is free to reuse when appropriate.
 
-### 9.3. Không suy ra tốc độ tuyệt đối từ từ “copyOf”
+### 9.3. Do not infer absolute speed from the words "copyOf"
 
-- Có source mà copy là bước tạo và chốt entry mới; chi phí phải phụ thuộc số entry hoặc chi tiết cấu trúc.
-- Có source thích hợp mà implementation có thể dùng lại, tránh một phần allocation.
-- Trong một số workload, CPU/GC của việc tạo snapshot liên tục có thể đáng kể; cần benchmark **đúng phiên bản JDK, kích thước dữ liệu, loại nguồn và tần suất gọi**.
-- Không được hứa rằng `Map.copyOf` là `O(1)` hoặc “zero allocation” cho mọi Map unmodifiable.
-- Tránh dùng reflection để cố truy cập và dựa vào class nội bộ của `ImmutableCollections`. Chọn thiết kế dựa trên hợp đồng và đo hiệu năng khi có bằng chứng.
+- For some sources, copying creates and finalizes new entries; cost depends on entry count or structural details.
+- For suitable sources, the implementation can reuse, avoiding some allocation.
+- In certain workloads, CPU/GC from repeatedly creating snapshots can be significant; benchmark on the **exact JDK version, data size, source type, and call frequency**.
+- Do not promise that `Map.copyOf` is `O(1)` or "zero allocation" for every unmodifiable Map.
+- Avoid using reflection to access and depend on internal `ImmutableCollections` classes. Choose contract-based design and measure performance with evidence.
 
-### 9.4. Nếu không cần snapshot, đừng copy chỉ để rồi tiếp tục mutate
+### 9.4. If you do not need a snapshot, do not copy only to keep mutating
 
-Ví dụ đang xây index mutable:
+For example, while building a mutable index:
 
 ~~~java
 var index = new java.util.HashMap<String, Integer>();
 index.put("one", 1);
 index.put("two", 2);
 
-// Chỉ chốt khi cần công bố:
+// Only freeze when ready to publish:
 var snapshot = java.util.Map.copyOf(index);
 ~~~
 
-Không nên gọi `Map.copyOf(index)` sau mọi lần `put` nếu mục tiêu chỉ là hoàn thành một builder trong cùng thread. Khi hệ thống cần nhiều phiên bản snapshot vì reader đồng thời, hãy cân nhắc tradeoff giữa chi phí copy và yêu cầu nhất quán.
+Do not call `Map.copyOf(index)` after every single `put` if the goal is just finishing a builder on the same thread. When a system needs multiple snapshot versions for concurrent readers, weigh the tradeoff between copy cost and consistency requirements.
 
-## 10. Ví dụ Java 17+ hoàn chỉnh đã kiểm chứng
+## 10. Verified Complete Java 17+ Example
 
-Lưu chương trình sau vào **`MapCopyReuseDemo.java`**. Bài chạy không dựa vào việc `Map.copyOf` giữ nguyên identity, cũng không in toàn bộ HashMap ở thứ tự không được cam kết. Nó chỉ kiểm tra **các mapping** theo key, hành vi của wrapper và object value.
+Save the following program into **`MapCopyReuseDemo.java`**. The run does not depend on `Map.copyOf` preserving identity, nor does it print an entire HashMap in unguaranteed order. It only checks **mappings** by key, wrapper behavior, and value objects.
 
 ~~~java
 import java.util.Collections;
@@ -568,14 +568,14 @@ public class MapCopyReuseDemo {
 }
 ~~~
 
-Biên dịch và chạy tại thư mục chứa file:
+Compile and run in the directory containing the file:
 
 ~~~bash
 javac --release 17 MapCopyReuseDemo.java
 java MapCopyReuseDemo
 ~~~
 
-**Stdout chính xác** của chương trình:
+**Exact stdout** of the program:
 
 ~~~text
 same-content=true
@@ -594,22 +594,22 @@ repeat-equal=true
 published-flag=on
 ~~~
 
-### 10.1. Diễn giải output
+### 10.1. Interpreting the output
 
-1. `same-content=true`: hai Map bằng nhau về mapping; không kiểm tra `==`, do identity không phải hợp đồng.
-2. `immutable-a=1`: đọc kết quả từ nguồn `Map.of` hợp lệ.
-3. `source-count=2`, `snapshot-count=1` và `snapshot-has-new=false`: `Map.copyOf` không phản ánh các cập nhật mapping thực hiện **sau** khi copy.
-4. `snapshot-write=blocked`: không thể sửa cấu trúc result qua `put`.
-5. `live-view=new` nhưng `detached-copy=old`: unmodifiable wrapper vẫn đọc backing Map, còn `Map.copyOf(view)` cho kết quả không phản ánh cập nhật sau copy.
-6. `mutable-value=changed`: value object trong result vẫn bị sửa qua alias; không có deep copy.
-7. `settings-mode=safe`: record giữ một Map snapshot của nguồn mutable chứa String/String, giúp cô lập mapping cấu hình.
-8. `null-value=rejected` và `null-key=rejected`: `Map.copyOf` từ chối null key/value.
-9. `repeat-equal=true`: hai snapshot có mapping như nhau; không suy ra identity hoặc số lần cấp phát.
-10. `published-flag=on`: ứng dụng công bố một immutable mapping qua `AtomicReference`, rồi sửa source mutable sau đó không ảnh hưởng snapshot đã công bố. Đây chỉ là ví dụ logic tuần tự; để đánh giá concurrency thật phải xét hợp đồng memory consistency của các thao tác atomic và immutability của key/value.
+1. `same-content=true`: the two Maps are equal in mappings; does not check `==`, since identity is not a contract.
+2. `immutable-a=1`: reading the result from a valid `Map.of` source.
+3. `source-count=2`, `snapshot-count=1`, and `snapshot-has-new=false`: `Map.copyOf` does not reflect mapping updates made **after** copying.
+4. `snapshot-write=blocked`: cannot modify the result's structure via `put`.
+5. `live-view=new` while `detached-copy=old`: the unmodifiable wrapper still reads the backing Map, whereas `Map.copyOf(view)` yields a result that does not reflect post-copy updates.
+6. `mutable-value=changed`: the value object in the result was still mutated via an alias; no deep copy occurred.
+7. `settings-mode=safe`: the record holds a Map snapshot of a mutable source containing String/String, isolating configuration mappings.
+8. `null-value=rejected` and `null-key=rejected`: `Map.copyOf` rejects null keys/values.
+9. `repeat-equal=true`: the two snapshots have identical mappings; do not infer identity or allocation count.
+10. `published-flag=on`: the application publishes an immutable mapping via `AtomicReference`, and modifying the mutable source afterward does not affect the published snapshot. This is only a sequential logic example; evaluating real concurrency requires considering memory consistency contracts of atomic operations and immutability of keys/values.
 
-## 11. Thiết kế API an toàn khi tiếp nhận một Map từ caller
+## 11. Safe API Design When Receiving a Map from a Caller
 
-### 11.1. Pattern khuyến nghị với dữ liệu config nhỏ
+### 11.1. Recommended pattern for small configuration data
 
 ~~~java
 public final class FeatureFlags {
@@ -629,13 +629,13 @@ public final class FeatureFlags {
 }
 ~~~
 
-Đây là **đoạn minh họa cho một file class có import `java.util.Map`**, không phải chương trình chạy độc lập. Vì `String` và `Boolean` là immutable, việc lưu `Map.copyOf(input)` bảo vệ các mapping khỏi alias mutation của caller. Getter `all()` trả Map unmodifiable, nên caller không thay mapping qua getter.
+This is an **illustrative snippet for a class file with `import java.util.Map`**, not a standalone runnable program. Because `String` and `Boolean` are immutable, storing `Map.copyOf(input)` protects mappings from caller alias mutation. The `all()` getter returns an unmodifiable Map, so callers cannot replace mappings through the getter.
 
-Chính sách `enabled` ở trên coi key không tồn tại là `false`. Nếu doanh nghiệp phân biệt “chưa cấu hình” với `false`, cần công bố quy tắc rõ (có thể trả `Optional<Boolean>` hoặc phương thức khác).
+The `enabled` policy above treats a nonexistent key as `false`. If business logic distinguishes "unconfigured" from `false`, publish an explicit rule (potentially returning `Optional<Boolean>` or another method).
 
-### 11.2. Pattern cho DTO có phần tử mutable
+### 11.2. Pattern for DTOs with mutable elements
 
-Nếu value là đối tượng mutable:
+If values are mutable objects:
 
 ~~~java
 record RequestLimit(int perMinute) {}
@@ -652,21 +652,21 @@ static Map<String, RequestLimit> snapshotLimits(
 }
 ~~~
 
-Đây là **đoạn minh họa cần class `MutableLimit` có method `perMinute()`**, không phải chương trình độc lập. Ý quan trọng là chuyển từng object value sang immutable value object **trước khi** chốt Map. Đừng mặc định `Map.copyOf(incoming)` đã tạo deep copy.
+This is an **illustrative snippet requiring a `MutableLimit` class with a `perMinute()` method**, not a standalone program. The important idea is converting each value object into an immutable value object **before** finalizing the Map. Do not assume `Map.copyOf(incoming)` already creates a deep copy.
 
-### 11.3. Chỉ kiểm tra ở ranh giới, đừng tạo vòng lặp `copyOf` vô ích
+### 11.3. Only enforce at boundaries, avoid pointless `copyOf` loops
 
-Nếu service luôn trả `Map.copyOf` với key/value immutable, nhiều caller có thể tiếp nhận kết quả mà không phải tự tay clone. Tuy nhiên module khác vẫn có thể gọi lại `Map.copyOf` để thực thi hợp đồng riêng của nó; JDK có quyền tối ưu reuse. Khi profiling cho thấy một phần chi phí lớn đến từ việc xây snapshot, hãy tối ưu thiết kế/cadence dữ liệu trước, không thay giả định `copyOf` bằng một nhánh `instanceof` lỏng lẻo.
+If a service always returns `Map.copyOf` with immutable keys/values, many callers can accept the result without manually cloning. Still, another module may call `Map.copyOf` again to enforce its own contract; the JDK is entitled to optimize via reuse. When profiling shows significant cost from building snapshots, optimize data design/cadence first rather than replacing `copyOf` with a fragile `instanceof` branch.
 
-## 12. Chia sẻ Map giữa các luồng: reuse không đồng nghĩa safe publication
+## 12. Sharing Maps Across Threads: Reuse Does Not Mean Safe Publication
 
-Có ba vấn đề riêng biệt:
+There are three separate concerns:
 
-1. **Nguồn mutable có thể đổi mapping sau khi copy không?** `Map.copyOf` bảo vệ mapping kết quả sau khi thao tác hoàn tất đúng.
-2. **Key/value có mutable không?** `Map.copyOf` không đóng băng object phần tử.
-3. **Thread khác có nhận/quan sát snapshot đúng cách không?** Cần quan hệ `happens-before` hoặc cơ chế chia sẻ có memory-consistency guarantee khi công bố/cập nhật tham chiếu.
+1. **Can a mutable source change mappings after copying?** `Map.copyOf` protects the result mappings once the operation completes properly.
+2. **Are keys/values mutable?** `Map.copyOf` does not freeze element objects.
+3. **Do other threads receive/observe the snapshot properly?** You need a `happens-before` relationship or a sharing mechanism with memory-consistency guarantees when publishing/updating the reference.
 
-### 12.1. Ví dụ snapshot + `AtomicReference`
+### 12.1. Snapshot + `AtomicReference` example
 
 ~~~java
 final class Registry {
@@ -684,20 +684,20 @@ final class Registry {
 }
 ~~~
 
-Đây là đoạn minh họa đặt trong một class có thể biên dịch khi các import/kiểu đầy đủ, không phải chương trình `main` độc lập. `AtomicReference.set/get` mang các bảo đảm memory tương đương thao tác volatile phù hợp; việc xây Map rồi `set` là cách công bố một snapshot cho thread khác.
+This is an illustrative snippet placed inside a compilable class when imports/types are complete, not a standalone `main` program. `AtomicReference.set/get` carry memory guarantees equivalent to appropriate volatile operations; building the Map and calling `set` is a way to publish a snapshot to other threads.
 
-Reader nên gọi `snapshot()` một lần và dùng cùng bản đó trong một nghiệp vụ nếu cần nhất quán theo phiên bản. Nếu writer có thể thay snapshot giữa hai lần đọc, reader gọi `snapshot()` hai lần có thể quan sát hai phiên bản khác nhau. Không phụ thuộc Map instance identity để nhận dạng version; dùng version token riêng khi cần.
+Readers should call `snapshot()` once and use that same instance within a single operation when per-version consistency is needed. If a writer can swap the snapshot between two reads, a reader calling `snapshot()` twice may observe two different versions. Do not rely on Map instance identity to identify versions; use a separate version token when needed.
 
-### 12.2. Copy nguồn đang bị sửa đồng thời không tự cho atomic snapshot
+### 12.2. Copying a concurrently modified source does not automatically give an atomic snapshot
 
 ~~~java
 // Thread A: source.put(...)
 // Thread B: Map.copyOf(source)
 ~~~
 
-Nếu nguồn là `HashMap`/`LinkedHashMap` mutable và các thread sửa/duyệt không có đồng bộ, `Map.copyOf` không tự khóa nguồn. Có nguy cơ data race, lỗi duyệt hoặc dữ liệu không nhất quán. Với `ConcurrentHashMap`, thao tác concurrent được hỗ trợ theo hợp đồng riêng nhưng iterator có thể weakly consistent; việc sao chép không mặc nhiên là ảnh nguyên tử của một thời điểm toàn cục.
+If the source is a mutable `HashMap`/`LinkedHashMap` and threads mutate/iterate without synchronization, `Map.copyOf` does not lock the source. There is a risk of data races, iteration failures, or inconsistent data. With `ConcurrentHashMap`, concurrent operations are supported per its own contract, yet iterators may be weakly consistent; copying is not automatically an atomic point-in-time global snapshot.
 
-Nếu cần snapshot nhất quán, bảo vệ quá trình cập nhật/copy bằng cùng lock hoặc thiết kế immutable state được publish theo phiên bản:
+If a consistent snapshot is needed, protect updates and copying with the same lock or design versioned immutable state for publication:
 
 ~~~java
 final class SafeConfigSource {
@@ -719,19 +719,19 @@ final class SafeConfigSource {
 }
 ~~~
 
-Các thao tác phải tuân thủ cùng giao thức lock; không lộ `mutable` ra ngoài cho caller tự sửa. Với nhiều writer làm read-modify-write, một `AtomicReference.set` đơn lẻ không ngăn lost update; khi đó cần CAS/updateAndGet hoặc lock tùy yêu cầu.
+All operations must obey the same locking protocol; do not expose `mutable` outside for callers to edit directly. With multiple writers doing read-modify-write, a single `AtomicReference.set` does not prevent lost updates; in that case use CAS/`updateAndGet` or a lock as required.
 
-### 12.3. Bản thân Map unmodifiable không tự khiến object value thread-safe
+### 12.3. An unmodifiable Map itself does not automatically make value objects thread-safe
 
 ~~~java
 var flags = java.util.Map.copyOf(mutableValues);
 ~~~
 
-Nếu `mutableValues` chứa các object thay đổi bên trong (ví dụ StringBuilder, entity với setter), nhiều thread cùng đọc/sửa những object ấy có thể race dù Map không cho thêm/xóa key. Để chia sẻ an toàn, chọn immutable key/value và công bố đúng. `final` trên field tham chiếu Map cũng không thay thế cơ chế đồng bộ cho phần tử mutable.
+If `mutableValues` contains internally mutable objects (such as `StringBuilder` or entities with setters), multiple threads concurrently reading/mutating those objects can race even though the Map disallows adding/removing keys. For safe sharing, choose immutable keys/values and publish properly. `final` on a Map reference field also does not replace synchronization for mutable elements.
 
-## 13. Kiểm thử đúng hợp đồng thay vì kiểm thử tối ưu hóa
+## 13. Testing the Contract Rather Than Testing an Optimization
 
-### 13.1. Những assertion nên có
+### 13.1. Assertions you should have
 
 ~~~java
 var source = new java.util.HashMap<String, Integer>();
@@ -745,139 +745,139 @@ assert snapshot.get("a") == 1;
 assert snapshot.size() == 1;
 ~~~
 
-Lưu ý với `assert` của Java: assertion có thể bị tắt mặc định khi chạy; nếu dùng test framework như JUnit, nên dùng các assertion của framework. Đoạn trên chỉ minh họa các **điều kiện đúng cần kiểm tra**, không phải một test chạy độc lập.
+Note on Java's `assert`: assertions may be disabled by default at runtime; if using a test framework like JUnit, use the framework's assertions. The snippet above only illustrates **valid conditions to verify**, not a standalone runnable test.
 
-Nên bổ sung kiểm thử exception khi source có null, kiểm thử các method mutator bị từ chối và kiểm thử giá trị DTO immutable sau khi caller sửa nguồn. Khi test cross-JDK, đừng phụ thuộc vào thứ tự duyệt Map.
+You should add tests for exceptions when the source has nulls, tests that mutator methods are rejected, and tests for immutable DTO values after the caller mutates the source. In cross-JDK tests, do not depend on Map iteration order.
 
-### 13.2. Những assertion không nên có
+### 13.2. Assertions you should NOT have
 
 ~~~java
 var base = java.util.Map.of("a", 1);
 var copied = java.util.Map.copyOf(base);
 
-// Không phải hợp đồng Java SE:
+// Not part of the Java SE contract:
 assert copied == base;
 assert copied != base;
-// Không giả định class name:
+// Do not assume class name:
 assert copied.getClass().getName().contains("ImmutableCollections");
 ~~~
 
-Đó là kiểm thử implementation detail. Cả `assertSame` và `assertNotSame` đều không phản ánh giá trị học tập/correctness của `Map.copyOf` trong trường hợp này. Dù một bản OpenJDK hôm nay trả cùng instance, JDK/VM khác có thể vẫn tuân thủ hợp đồng nhưng không làm thế.
+Those test implementation details. Neither `assertSame` nor `assertNotSame` reflects the learning/correctness value of `Map.copyOf` in this case. Even if an OpenJDK build today returns the same instance, another JDK/VM can still satisfy the contract without doing so.
 
-### 13.3. Quan sát identity chỉ để nghiên cứu, không để quyết định hành vi
+### 13.3. Observing identity only for investigation, not for driving behavior
 
-Nếu bạn đang nghiên cứu hiệu năng, có thể in kết quả `base == Map.copyOf(base)` để thấy optimization ở môi trường cụ thể, nhưng **không dùng output đó làm tiêu chuẩn tính đúng đắn**. Muốn đánh giá chi phí thật, đo workload và JVM với công cụ profiling/benchmark phù hợp. Tránh so sánh allocation bằng vài lệnh `System.nanoTime` đơn lẻ vì JIT, escape analysis, warmup và GC có thể làm kết quả sai lệch.
+If you are studying performance, you can print `base == Map.copyOf(base)` to observe the optimization in a specific environment, yet **never use that output as a correctness criterion**. To evaluate true cost, measure your workload and JVM with proper profiling/benchmarking tools. Avoid comparing allocations with a few isolated `System.nanoTime` calls because JIT, escape analysis, warmup, and GC can skew results.
 
-## 14. Những nhầm lẫn cần sửa trong code review
+## 14. Misconceptions to Fix in Code Reviews
 
-| Nhận định sai | Cách hiểu đúng |
+| Incorrect claim | Accurate understanding |
 | --- | --- |
-| “`Map.copyOf` luôn tạo một HashMap mới” | Nó trả unmodifiable Map; implementation có thể dùng lại Map phù hợp |
-| “Nguồn unmodifiable thì `copyOf` chắc chắn trả đúng cùng instance” | Implementation Note không bảo đảm identity; không dùng `==` làm hợp đồng |
-| “`Collections.unmodifiableMap` luôn là bản copy độc lập” | Đây là view, backing Map có thể vẫn thay đổi qua alias |
-| “Map.copyOf sẽ tái sử dụng luôn unmodifiable view” | Không được suy ra; kết quả vẫn phải bảo vệ mapping khỏi sửa đổi nguồn sau copy |
-| “Map.copyOf là deep copy cả key và value” | Không; object key/value vẫn là cùng tham chiếu |
-| “Map mới khác identity thì chắc chắn dữ liệu đã immutable sâu” | Identity Map khác không biến mutable values thành immutable |
-| “Map.copyOf cho phép null như HashMap” | Không; null source/key/value bị từ chối |
-| “Map.copyOf giữ insertion order của LinkedHashMap” | Thứ tự duyệt của unmodifiable Map không được cam kết |
-| “Map.copyOf giải quyết duplicate keys trong raw events” | Map nguồn đã có unique keys; cần merge ở bước dựng Map |
-| “Tái sử dụng Map không đổi nghĩa là thread-safe mọi thứ” | Safe publication và mutable object bên trong vẫn phải được xử lý |
-| “`copyOf` có performance complexity cố định cho mọi source” | Không có bảo đảm chung; đo thực tế khi cần |
-| “Có thể đồng bộ bằng `synchronized(mapCopy)`” | Map từ factory là value-based; tránh dùng identity làm monitor |
-| “Đổi Map nguồn nhưng giữ nguyên cùng object sau copy là điều phải tránh” | Có thể reuse hợp lệ; caller nên dựa mapping và contract |
-| “Thử một phiên bản JVM rồi viết test identity cross-platform” | Quan sát implementation không phải cam kết Java SE |
+| "`Map.copyOf` always creates a new HashMap" | It returns an unmodifiable Map; the implementation may reuse a suitable Map |
+| "If the source is unmodifiable, `copyOf` definitely returns the exact same instance" | The Implementation Note does not guarantee identity; do not use `==` as a contract |
+| "`Collections.unmodifiableMap` is always an independent copy" | It is a view; the backing Map may still change through aliases |
+| "`Map.copyOf` will reuse an unmodifiable view as-is" | Must not be inferred; the result must still protect mappings from post-copy source edits |
+| "`Map.copyOf` deep-copies both keys and values" | No; key/value objects keep the same references |
+| "A new Map with different identity guarantees the data is deeply immutable" | Different Map identity does not turn mutable values into immutable ones |
+| "`Map.copyOf` allows null like HashMap" | No; null source/keys/values are rejected |
+| "`Map.copyOf` preserves LinkedHashMap insertion order" | Iteration order of unmodifiable Maps is not guaranteed |
+| "`Map.copyOf` resolves duplicate keys in raw events" | The source Map already has unique keys; merge during Map construction |
+| "Reusing an unchanging Map makes everything thread-safe" | Safe publication and inner mutable objects still must be handled |
+| "`copyOf` has fixed performance complexity for all sources" | No general guarantee; measure in practice when needed |
+| "You can synchronize using `synchronized(mapCopy)`" | Factory Maps are value-based; avoid using identity as a monitor |
+| "Changing the source Map yet keeping the same object after copying must be avoided" | Valid reuse can happen; callers should rely on mappings and contract |
+| "Test on one JVM version and write cross-platform identity tests" | Implementation observations are not Java SE guarantees |
 
-## 15. Bài tập tự kiểm tra kèm đáp án
+## 15. Self-Check Exercises with Answers
 
-**Bài 1.** Với `var a = Map.of("x", 1); var b = Map.copyOf(a);`, điều gì được bảo đảm?
+**Exercise 1.** Given `var a = Map.of("x", 1); var b = Map.copyOf(a);`, what is guaranteed?
 
-**Đáp án:** `a.equals(b)` là `true`, `b` unmodifiable. **Không** có bảo đảm `a == b` hoặc `a != b`.
+**Answer:** `a.equals(b)` is `true`, and `b` is unmodifiable. **Neither** `a == b` nor `a != b` is guaranteed.
 
-**Bài 2.** Tại sao JVM có thể tránh copy khi `source` là một Map factory-produced đã chốt?
+**Exercise 2.** Why can the JVM avoid copying when `source` is an already finalized factory-produced Map?
 
-**Đáp án:** Vì Map đó đã không cho sửa mapping, nên trả lại reference phù hợp vẫn có thể thỏa hợp đồng không phản ánh thay đổi cấu trúc nguồn. API không bắt cấp phát mới.
+**Answer:** Because that Map already disallows modifying mappings, so returning a suitable reference can still satisfy the contract of not reflecting source structural changes. The API does not mandate a fresh allocation.
 
-**Bài 3.** `Map.copyOf(new HashMap<>(Map.of("a",1)))` có yêu cầu phải cho phép put không?
+**Exercise 3.** Must `Map.copyOf(new HashMap<>(Map.of("a",1)))` allow `put`?
 
-**Đáp án:** Không. Dù source mutable, kết quả của `Map.copyOf` là unmodifiable Map, nên `put` bị từ chối.
+**Answer:** No. Even though the source is mutable, the result of `Map.copyOf` is an unmodifiable Map, so `put` is rejected.
 
-**Bài 4.** Source mutable có `"a"→1`, tạo snapshot, rồi source `put("a",2)`. Snapshot có giá trị gì?
+**Exercise 4.** A mutable source has `"a"→1`, a snapshot is created, then the source executes `put("a",2)`. What value does the snapshot have?
 
-**Đáp án:** Vẫn là `1`, với điều kiện thao tác copy nguồn hoàn thành hợp lệ trước khi sửa; Map.copyOf không phải live view.
+**Answer:** Still `1`, provided the source copy operation completed properly before modification; `Map.copyOf` is not a live view.
 
-**Bài 5.** `Collections.unmodifiableMap(backing)` có luôn an toàn để lưu như snapshot cấu hình không?
+**Exercise 5.** Is `Collections.unmodifiableMap(backing)` always safe to store as a configuration snapshot?
 
-**Đáp án:** Không, vì wrapper thường phản ánh cập nhật backing Map từ code giữ alias. Nếu cần snapshot độc lập về mapping, dùng `Map.copyOf` trên nguồn được đọc nhất quán.
+**Answer:** No, because the wrapper generally reflects updates to `backing` from code holding an alias. When a mapping-independent snapshot is needed, use `Map.copyOf` over a consistently read source.
 
-**Bài 6.** Vì sao không được kết luận `Map.copyOf(view) == view` khi `view` là unmodifiable wrapper?
+**Exercise 6.** Why must you not conclude `Map.copyOf(view) == view` when `view` is an unmodifiable wrapper?
 
-**Đáp án:** Đây không phải identity contract, và backing của wrapper vẫn có thể sửa qua alias; Map.copyOf phải giữ yêu cầu không phản ánh sửa mapping của source sau copy.
+**Answer:** That is not an identity contract, and the wrapper's backing map can still be modified via an alias; `Map.copyOf` must uphold the requirement not to reflect post-copy source mapping edits.
 
-**Bài 7.** `Map.copyOf` có tạo bản sao riêng của một object `MutableValue` không?
+**Exercise 7.** Does `Map.copyOf` create a separate copy of a `MutableValue` object?
 
-**Đáp án:** Không. Value object giữ cùng tham chiếu; sửa field qua alias có thể hiện ra khi đọc từ Map result.
+**Answer:** No. Value objects keep the same references; mutating fields through an alias can show up when reading from the result Map.
 
-**Bài 8.** Nếu một key chứa trường dùng trong `hashCode` và trường đó bị sửa sau khi đưa vào Map, điều gì nguy hiểm?
+**Exercise 8.** If a key contains a field used in `hashCode` and that field is mutated after placing it into the Map, what is the danger?
 
-**Đáp án:** Map có thể không còn lookup key nhất quán vì hash/equality biến đổi trong khi entry đã được lưu theo trạng thái cũ. Nên dùng key immutable.
+**Answer:** The Map may no longer look up the key consistently because hash/equality changed while the entry was stored under the old state. Use immutable keys.
 
-**Bài 9.** `Map.copyOf` có trả thứ tự iteration của `LinkedHashMap` nguồn không?
+**Exercise 9.** Does `Map.copyOf` preserve the iteration order of a source `LinkedHashMap`?
 
-**Đáp án:** Không được cam kết. Nếu order quan trọng, giữ danh sách có thứ tự riêng hoặc sắp xếp khóa/cặp dữ liệu khi xuất.
+**Answer:** Not guaranteed. If order matters, keep a separate ordered list or sort keys/entries when outputting.
 
-**Bài 10.** `Map.copyOf(Map.of())` có nhất thiết cấp phát Map mới không?
+**Exercise 10.** Must `Map.copyOf(Map.of())` allocate a new Map?
 
-**Đáp án:** Không. Dạng rỗng có thể dùng lại instance unmodifiable; identity vẫn không phải API contract.
+**Answer:** No. The empty form may reuse an unmodifiable instance; identity is still not an API contract.
 
-**Bài 11.** Khi nào nên dùng `new HashMap<>(source)` thay cho `Map.copyOf(source)`?
+**Exercise 11.** When should you use `new HashMap<>(source)` instead of `Map.copyOf(source)`?
 
-**Đáp án:** Khi cần một **Map mutable** để tiếp tục thêm/bớt mapping. `Map.copyOf` phù hợp khi cần công bố hoặc lưu Map không cho sửa cấu trúc.
+**Answer:** When you need a **mutable Map** to continue adding/removing mappings. `Map.copyOf` fits when you need to publish or store a structurally unmodifiable Map.
 
-**Bài 12.** Có thể đồng bộ nhiều luồng trên Map trả từ `Map.of`/`Map.copyOf` không?
+**Exercise 12.** Can multiple threads synchronize on a Map returned by `Map.of`/`Map.copyOf`?
 
-**Đáp án:** Không nên, vì đối tượng factory-produced được mô tả là value-based, không có identity contract phù hợp để làm monitor. Dùng lock object do ứng dụng sở hữu hoặc các primitive đồng bộ.
+**Answer:** Do not do so, because factory-produced objects are described as value-based and lack an identity contract suitable for acting as a monitor. Use an application-owned lock object or synchronization primitives.
 
-**Bài 13.** `Map.copyOf` có thể hoạt động đúng khi source chứa key/value null không?
+**Exercise 13.** Can `Map.copyOf` succeed when the source contains null keys/values?
 
-**Đáp án:** Không, nó ném `NullPointerException`. Validate/normalize null trước khi xây snapshot.
+**Answer:** No, it throws `NullPointerException`. Validate/normalize nulls before building the snapshot.
 
-**Bài 14.** Một `HashMap` source bị writer sửa trong khi thread khác gọi `Map.copyOf`. Bản copy có là snapshot nguyên tử không?
+**Exercise 14.** A `HashMap` source is modified by a writer while another thread calls `Map.copyOf`. Is the copy an atomic snapshot?
 
-**Đáp án:** Không có bảo đảm. Phải đồng bộ hóa mutate và copy hoặc dùng kiến trúc snapshot theo phiên bản.
+**Answer:** No guarantee. Mutations and copying must be synchronized, or use a versioned snapshot architecture.
 
-**Bài 15.** Vì sao kiểm thử `assertSame(base, Map.copyOf(base))` không phù hợp với một thư viện Java đa nền tảng?
+**Exercise 15.** Why is testing `assertSame(base, Map.copyOf(base))` unsuitable for a cross-platform Java library?
 
-**Đáp án:** Vì tái sử dụng reference là optimization có thể thay đổi; tính đúng đắn của `Map.copyOf` không phụ thuộc identity. Test nội dung, unmodifiable, null handling và sự độc lập đối với lần sửa source sau copy.
+**Answer:** Because reference reuse is an optimization subject to change; the correctness of `Map.copyOf` does not depend on identity. Test content, unmodifiability, null handling, and isolation from post-copy source edits.
 
-**Bài 16.** Một record chứa `Map<String,String>` đã defensive-copy bằng `Map.copyOf`, có tự động safe publication giữa mọi thread chưa?
+**Exercise 16.** If a record holds a `Map<String,String>` defensively copied via `Map.copyOf`, does it automatically have safe publication across all threads?
 
-**Đáp án:** Bất biến dữ liệu và công bố tham chiếu là hai vấn đề. Record có state phù hợp để chia sẻ, nhưng các lần thay thế/chuyển state giữa thread phải tuân thủ cơ chế đồng bộ/handoff của Java Memory Model khi cần.
+**Answer:** Data immutability and reference publication are two separate concerns. The record has state suitable for sharing, yet replacing/transferring state across threads must obey Java Memory Model synchronization/handoff mechanisms where needed.
 
-## 16. Checklist cho ứng dụng Java hiện đại
+## 16. Checklist for Modern Java Applications
 
-Khi dùng `Map.copyOf`, hãy xem xét:
+When using `Map.copyOf`, consider:
 
-1. Tôi muốn **unmodifiable mapping** hay một bản **mutable copy** để chỉnh sửa tiếp?
-2. Source là factory immutable Map, mutable Map hay **unmodifiable view** có backing mutable?
-3. Tôi có đang dựa vào `==`, class name hoặc một thứ tự iteration không được đặc tả?
-4. Key/value có null không? Quy tắc validate dữ liệu nguồn đã rõ?
-5. Key/value có mutable object lồng nhau không? Có cần deep copy/immutable DTO?
-6. Mapping nguồn có được đọc **nhất quán** hay đang bị writer khác thay đổi?
-7. Kết quả có được công bố cho thread khác bằng mechanism có happens-before rõ ràng không?
-8. Độ lớn Map/tần suất tạo snapshot có cần profiling? Có đang copy trong hot loop không?
-9. Test đã khẳng định **hành vi API** thay vì optimization nội bộ chưa?
-10. Hợp đồng public API có mô tả rõ unmodifiable snapshot, null, thứ tự và thread safety không?
+1. Do I want an **unmodifiable mapping** or a **mutable copy** for further editing?
+2. Is the source a factory immutable Map, a mutable Map, or an **unmodifiable view** with mutable backing?
+3. Am I relying on `==`, class names, or an unspecified iteration order?
+4. Could keys/values be null? Are source validation rules clear?
+5. Do keys/values have nested mutable objects? Are deep copies / immutable DTOs needed?
+6. Are source mappings read **consistently** or being changed by another writer?
+7. Is the result published to other threads via a mechanism with clear `happens-before`?
+8. Do Map size / snapshot frequency warrant profiling? Am I copying in a hot loop?
+9. Do tests assert **API behavior** rather than internal optimizations?
+10. Does the public API contract clearly document unmodifiable snapshots, nulls, ordering, and thread safety?
 
-## 17. Tài liệu chính thức còn áp dụng
+## 17. Current Official References
 
-- [Java SE 17 – `Map.copyOf(Map)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): chữ ký Java 10, hợp đồng unmodifiable, từ chối null, không phản ánh sửa đổi nguồn và Implementation Note về khả năng không tạo bản sao mới.
-- [Java SE 25 – `Map`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): đặc điểm unmodifiable Maps, value-based identity, iteration order và các factory hiện hành.
-- [Oracle Java 25 – Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): phân biệt unmodifiable copy với view và lý do tái sử dụng nguồn khi đã không thể sửa.
-- [Java SE 17 – `Collections.unmodifiableMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableMap(java.util.Map)): wrapper read-only view có backing Map.
-- [Java SE 17 – `HashMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HashMap.html): Map mutable và hỗ trợ null khác với Map factory.
-- [Java SE 17 – `AtomicReference`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): cách công bố/thay reference theo semantics bộ nhớ.
-- [Java Language Specification – Threads and Locks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html): Java Memory Model, happens-before và final-field semantics.
-- [OpenJDK – JEP 269](https://openjdk.org/jeps/269): convenience factory methods trong Java 9; nền tảng cho các unmodifiable collection hiện đại.
-- [OpenJDK – JEP 286](https://openjdk.org/jeps/286): `var` trong Java 10, được dùng ở ví dụ để tránh lặp kiểu cục bộ.
+- [Java SE 17 – `Map.copyOf(Map)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)): Java 10 signature, unmodifiable contract, null rejection, isolation from source edits, and Implementation Note on avoiding creating a new copy.
+- [Java SE 25 – `Map`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): characteristics of unmodifiable Maps, value-based identity, iteration order, and current factories.
+- [Oracle Java 25 – Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html): distinguishing unmodifiable copies from views and why an already unmodifiable source may be reused.
+- [Java SE 17 – `Collections.unmodifiableMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Collections.html#unmodifiableMap(java.util.Map)): read-only view wrapper with a backing Map.
+- [Java SE 17 – `HashMap`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/HashMap.html): mutable Map and null support differing from factory Maps.
+- [Java SE 17 – `AtomicReference`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html): how to publish/swap references with memory semantics.
+- [Java Language Specification – Threads and Locks](https://docs.oracle.com/javase/specs/jls/se17/html/jls-17.html): Java Memory Model, happens-before, and final-field semantics.
+- [OpenJDK – JEP 269](https://openjdk.org/jeps/269): convenience factory methods in Java 9; foundation for modern unmodifiable collections.
+- [OpenJDK – JEP 286](https://openjdk.org/jeps/286): `var` in Java 10, used in examples to avoid local type repetition.
 
-**Kết luận:** `Map.copyOf` có thể tiết kiệm allocation bằng cách **tái sử dụng một Map nguồn đã phù hợp**, nhưng đó là **quyền tối ưu của implementation**, không phải cam kết identity. Đối với caller, điều có giá trị lâu dài là Map kết quả **không thể sửa mapping**, **không phản ánh cập nhật mapping của nguồn sau khi copy** và không chứa key/value null. Khi cần dữ liệu thực sự bất biến và an toàn chia sẻ, hãy kiểm soát tiếp key/value mutable, tính nhất quán lúc đọc nguồn và safe publication giữa các luồng.
+**Conclusion:** `Map.copyOf` can save allocations by **reusing a suitable source Map**, yet that is an **implementation optimization privilege**, not an identity guarantee. For callers, what matters long-term is that the resulting Map **cannot have its mappings modified**, **does not reflect mapping updates to the source after copying**, and contains no null keys/values. When genuinely immutable and safely shared data is required, also manage mutable keys/values, consistency while reading the source, and safe publication across threads.

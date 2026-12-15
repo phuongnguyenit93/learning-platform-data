@@ -1,12 +1,12 @@
-# Điều kiện `rootDirectory` phải tuyệt đối, tồn tại, là thư mục và đọc được
+# Requirement that `rootDirectory` Must Be Absolute, Existing, a Directory, and Readable
 
-> **Chương:** API SimpleFileServer  
-> **Module học:** `JAVA_VERSION_JAVA18` — tìm hiểu các API được bổ sung từ Java 18 còn hữu ích trên JDK hiện đại.  
-> **Trọng tâm:** Hợp đồng đầu vào của `SimpleFileServer.createFileServer(...)` và `SimpleFileServer.createFileHandler(...)`, cách dùng `Path`/`Files` để chuẩn bị thư mục, cách nhận biết lỗi và giới hạn bảo mật. Nội dung dựa trên API còn được hỗ trợ trong JDK 27.
+> **Chapter:** SimpleFileServer API  
+> **Learning module:** `JAVA_VERSION_JAVA18` — exploring APIs added in Java 18 that remain useful on modern JDKs.  
+> **Focus:** Input contract of `SimpleFileServer.createFileServer(...)` and `SimpleFileServer.createFileHandler(...)`, how to use `Path`/`Files` to prepare the directory, how to diagnose errors, and security boundaries. Content is based on APIs still supported in JDK 27.
 
-## 1. `rootDirectory` có vai trò gì?
+## 1. What role does `rootDirectory` play?
 
-Từ Java 18, `SimpleFileServer` trong package `com.sun.net.httpserver`, module `jdk.httpserver`, cung cấp cách phục vụ tệp qua HTTP bằng JDK. Khác với một `HttpHandler` tự viết, file handler có sẵn nhận một **thư mục gốc** (`rootDirectory`) để biết tệp nào thuộc vùng nội dung được phục vụ.
+Starting in Java 18, `SimpleFileServer` in the `com.sun.net.httpserver` package (`jdk.httpserver` module) provides a way to serve files over HTTP using the JDK. Unlike a hand-written `HttpHandler`, the built-in file handler takes a **root directory** (`rootDirectory`) so it knows which files belong to the served content area.
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -15,7 +15,7 @@ import com.sun.net.httpserver.SimpleFileServer.OutputLevel;
 import java.net.InetSocketAddress;
 import java.nio.file.Path;
 
-// Đoạn trong main; thư mục public cần tồn tại và đọc được:
+// Snippet inside main; the public directory must exist and be readable:
 Path rootDirectory = Path.of("public").toAbsolutePath().normalize();
 InetSocketAddress address = new InetSocketAddress("127.0.0.1", 8000);
 HttpServer server = SimpleFileServer.createFileServer(
@@ -23,152 +23,152 @@ HttpServer server = SimpleFileServer.createFileServer(
 server.start();
 ```
 
-`rootDirectory` là **đường dẫn trong hệ thống tệp của máy chạy JVM**, ví dụ thư mục `public` chứa HTML, CSS, ảnh hoặc tệp thử nghiệm. Nó **không phải** URL path: URL `/hello.txt` có thể ánh xạ đến một tệp `hello.txt` dưới `rootDirectory`.
+`rootDirectory` is a **path on the filesystem of the machine running the JVM**, such as a `public` directory containing HTML, CSS, images, or test files. It is **not** a URL path: the URL `/hello.txt` can map to a `hello.txt` file under `rootDirectory`.
 
-Hai factory method liên quan cùng áp dụng hợp đồng này:
+Two related factory methods enforce this same contract:
 
 ```java
-// Đã khai báo address và rootDirectory như đoạn ở trên:
-// Tạo HttpServer có sẵn context "/" với file handler:
+// Assuming address and rootDirectory are declared as in the snippet above:
+// Create an HttpServer preconfigured with context "/" and the file handler:
 HttpServer server = SimpleFileServer.createFileServer(
         address, rootDirectory, SimpleFileServer.OutputLevel.INFO);
 
-// Hoặc chỉ tạo handler để gắn vào một HttpContext khác:
+// Or create only a handler to attach to another HttpContext:
 HttpHandler handler = SimpleFileServer.createFileHandler(rootDirectory);
 ```
 
-Đây là **hai cách dùng lựa chọn** của factory, không phải hai lệnh cần viết nối tiếp trong cùng phương thức (vì lệnh đầu đã tạo server). `createFileServer` trả `HttpServer`; `createFileHandler` trả `HttpHandler`. Ví dụ đầy đủ chạy được nằm ở phần 4.
+These are **two alternative ways** to use the factories, not two statements to write sequentially in the same method (since the first statement already creates a server). `createFileServer` returns `HttpServer`; `createFileHandler` returns `HttpHandler`. A complete runnable example appears in Section 4.
 
-## 2. Bốn điều kiện bắt buộc của `rootDirectory`
+## 2. The four mandatory conditions on `rootDirectory`
 
-Theo Javadoc của cả hai factory method, đối số `rootDirectory` phải đồng thời đáp ứng:
+According to the Javadoc for both factory methods, the `rootDirectory` argument must simultaneously satisfy:
 
-| Điều kiện | Ý nghĩa | Kiểm tra hoặc chuẩn bị bằng Java |
+| Condition | Meaning | Check or prepare in Java |
 | --- | --- | --- |
-| **1. Tuyệt đối** (*absolute*) | Tên đường dẫn xác định vị trí dựa trên gốc hệ thống tệp thay vì phụ thuộc thư mục làm việc hiện tại. | `root.isAbsolute()` và `root.toAbsolutePath()`. |
-| **2. Tồn tại** | Tài nguyên phải có trên hệ thống tệp lúc factory kiểm tra; API **không tự tạo thư mục**. | `Files.exists(root)`. |
-| **3. Là thư mục** | Tệp đơn lẻ (`hello.txt`) không thể đóng vai trò thư mục gốc; cần thư mục chứa các tài nguyên được phục vụ. | `Files.isDirectory(root)`. |
-| **4. Đọc được** | JVM đang chạy cần có quyền truy cập đọc đối với thư mục gốc. | `Files.isReadable(root)`. |
+| **1. Absolute** | The path specifies a location anchored at the filesystem root rather than depending on the current working directory. | `root.isAbsolute()` and `root.toAbsolutePath()`. |
+| **2. Existing** | The resource must exist on the filesystem when the factory checks it; the API **does not create the directory automatically**. | `Files.exists(root)`. |
+| **3. A directory** | A single regular file (`hello.txt`) cannot serve as a root directory; a directory containing the served resources is required. | `Files.isDirectory(root)`. |
+| **4. Readable** | The running JVM must have read permission on the root directory. | `Files.isReadable(root)`. |
 
-Khi vi phạm **bất kỳ điều kiện nào** trong bốn điều kiện, `createFileServer(...)` và `createFileHandler(...)` đều có thể ném `IllegalArgumentException`. Với đối số `rootDirectory = null`, lỗi là `NullPointerException`. Chưa nên suy luận rằng lỗi là `403` hoặc `404`: đây là **ngoại lệ lúc cấu hình handler/server**, trước khi có một HTTP response.
+When **any** of these four conditions is violated, both `createFileServer(...)` and `createFileHandler(...)` can throw `IllegalArgumentException`. For `rootDirectory = null`, the error is `NullPointerException`. Do not assume the error is `403` or `404`: this is a **configuration-time exception on the handler/server**, before any HTTP response exists.
 
-### 2.1. Đường dẫn tuyệt đối: `isAbsolute()`
+### 2.1. Absolute path: `isAbsolute()`
 
 ```java
 import java.nio.file.Path;
 
 Path relative = Path.of("public");
-System.out.println(relative.isAbsolute()); // Thông thường: false
+System.out.println(relative.isAbsolute()); // Typically: false
 
 Path absolute = relative.toAbsolutePath().normalize();
 System.out.println(absolute.isAbsolute()); // true
-System.out.println(absolute);             // Phụ thuộc working directory
+System.out.println(absolute);             // Depends on the working directory
 ```
 
-`Path.of("public")` thường là **tương đối**. Nó chỉ trở thành tuyệt đối sau khi thêm vị trí làm việc của tiến trình bằng `toAbsolutePath()`. `normalize()` loại bỏ các thành phần thừa như `.` và `..` theo **cú pháp đường dẫn**.
+`Path.of("public")` is normally **relative**. It only becomes absolute after prepending the process's working location via `toAbsolutePath()`. `normalize()` removes redundant components such as `.` and `..` based on **path syntax**.
 
-Ví dụ, nếu ứng dụng chạy với working directory `C:/dev/demo` trên Windows, đường dẫn `Path.of("public").toAbsolutePath().normalize()` có dạng `C:\dev\demo\public`. Trên Linux/macOS, nếu working directory là `/home/dev/demo`, kết quả sẽ có dạng `/home/dev/demo/public`. Đây chỉ là ví dụ minh họa vị trí, không phải những đường dẫn bắt buộc phải có.
+For example, if an application runs with working directory `C:/dev/demo` on Windows, `Path.of("public").toAbsolutePath().normalize()` takes the form `C:\dev\demo\public`. On Linux/macOS, if the working directory is `/home/dev/demo`, the result looks like `/home/dev/demo/public`. These are only illustrative location examples, not required directory paths.
 
-**Nhớ:** `toAbsolutePath().normalize()` chỉ chuẩn hóa **tên đường dẫn**. Nó không bảo đảm rằng thư mục đã tồn tại, đọc được hoặc không đi qua symbolic link. Cần kiểm tra ba điều kiện còn lại riêng.
+**Remember:** `toAbsolutePath().normalize()` only normalizes the **path name**. It does not guarantee that the directory exists, is readable, or does not traverse a symbolic link. You must verify the remaining three conditions separately.
 
-### 2.2. Tồn tại: `Files.exists(root)`
+### 2.2. Existence: `Files.exists(root)`
 
 ```java
 Path root = Path.of("public").toAbsolutePath().normalize();
 if (!Files.exists(root)) {
-    throw new IllegalArgumentException("Không tìm thấy thư mục: " + root);
+    throw new IllegalArgumentException("Directory not found: " + root);
 }
 ```
 
-Nếu thư mục chưa được tạo, factory không tạo nó hộ bạn. Đối với **thư mục thử nghiệm mới do ứng dụng chủ động sở hữu**, có thể tạo trước:
+If the directory has not been created yet, the factory will not create it for you. For a **new test directory intentionally owned by the application**, you can create it beforehand:
 
 ```java
 Path root = Path.of("public").toAbsolutePath().normalize();
-java.nio.file.Files.createDirectories(root); // Có thể ném IOException.
+java.nio.file.Files.createDirectories(root); // May throw IOException.
 ```
 
-`Files.createDirectories(...)` tạo những thư mục cha còn thiếu khi có quyền; nếu đường dẫn đã tồn tại là tệp thường, thao tác cũng không biến nó thành thư mục. Với đường dẫn do người dùng cung cấp hoặc một vị trí không rõ nguồn gốc, nên **xác minh lựa chọn** thay vì âm thầm tạo một thư mục ngoài ý muốn.
+`Files.createDirectories(...)` creates missing parent directories when permissions allow; if the path already exists as a regular file, the operation will not turn it into a directory either. For user-supplied paths or locations of uncertain origin, **verify the choice** instead of silently creating an unintended directory.
 
-### 2.3. Là thư mục: `Files.isDirectory(root)`
+### 2.3. Is a directory: `Files.isDirectory(root)`
 
 ```java
 Path root = Path.of("hello.txt").toAbsolutePath();
-System.out.println(Files.isDirectory(root)); // false nếu là tệp thường
+System.out.println(Files.isDirectory(root)); // false if it is a regular file
 ```
 
-Một tệp đơn lẻ dù tồn tại và có thể đọc cũng **không** đáp ứng hợp đồng. Chỉ định thư mục cha chứa những tệp được phép phục vụ, ví dụ `public/`, thay vì đường dẫn trực tiếp tới `public/hello.txt`.
+Even an existing, readable single file **does not** satisfy the contract. Specify the parent directory containing the files allowed to be served, such as `public/`, rather than a direct path to `public/hello.txt`.
 
-`Files.isDirectory(path)` mặc định **theo symbolic link** khi xác định kiểu tệp. Do đó, một symbolic link trỏ tới thư mục có thể trả `true`; điều đó chưa nói gì về việc chọn liên kết ấy có phù hợp với phạm vi dữ liệu muốn công khai hay không. Với thư mục do người khác kiểm soát, cần xem xét **đường dẫn thực** và chính sách truy cập trước khi đưa nó lên HTTP.
+`Files.isDirectory(path)` **follows symbolic links** by default when determining the file type. Therefore, a symbolic link pointing to a directory can return `true`; that alone says nothing about whether choosing that link fits the scope of data you intend to expose. For directories controlled by others, inspect the **real path** and access policy before exposing them over HTTP.
 
-### 2.4. Đọc được: `Files.isReadable(root)`
+### 2.4. Readable: `Files.isReadable(root)`
 
 ```java
 Path root = Path.of("public").toAbsolutePath().normalize();
 if (!Files.isReadable(root)) {
     throw new IllegalArgumentException(
-            "JVM không đọc được thư mục: " + root);
+            "JVM cannot read directory: " + root);
 }
 ```
 
-`Files.isReadable` kiểm tra khả năng đọc **theo quyền của chính tiến trình JVM**; kiểm tra chỉ nhìn vào quyền và trạng thái ở **thời điểm gọi**. Trên Windows có thể liên quan đến ACL; trên các hệ điều hành khác có thể phụ thuộc quyền của user/group và quyền truy cập các thư mục cha. Việc user đang mở được tệp bằng phần mềm khác không bảo đảm JVM chạy dưới tài khoản khác có cùng quyền.
+`Files.isReadable` checks readability **under the permissions of the JVM process itself**; the check inspects permissions and state only at the **moment of the call**. On Windows this can involve ACLs; on other operating systems it can depend on user/group permissions and traversal permissions on parent directories. The fact that a user can open a file in another program does not guarantee that a JVM running under another account has the same permissions.
 
-Javadoc của `Files.isReadable` còn cảnh báo kết quả kiểm tra có thể **hết hiệu lực ngay sau đó**: quyền, liên kết hoặc đối tượng thực tế có thể thay đổi trước lúc mở tệp. Vì vậy, **preflight bằng `Files` giúp báo lỗi rõ ràng nhưng không thay thế xử lý ngoại lệ của factory** và cũng không đảm bảo mọi tệp con đều đọc được trong suốt thời gian server chạy.
+The `Files.isReadable` Javadoc also warns that the check result can become **stale immediately afterward**: permissions, links, or the underlying target can change before the file is opened. Therefore, **preflight checks with `Files` help produce clear error messages, but they do not replace the factory's exception handling** and do not guarantee that every child file remains readable throughout the server's lifetime.
 
-## 3. Từ `Path.of(...)` tới một `rootDirectory` hợp lệ
+## 3. From `Path.of(...)` to a valid `rootDirectory`
 
-Trình tự thường dùng:
+Typical sequence:
 
 ```text
-Đường dẫn cấu hình, ví dụ "public"
+Configured path, e.g. "public"
              |
              v
-Path.of("public")                  -> tương đối
+Path.of("public")                  -> relative
              |
              v
-.toAbsolutePath().normalize()     -> tuyệt đối, gọn về cú pháp
+.toAbsolutePath().normalize()     -> absolute, syntactically clean
              |
              v
-Files.exists(root)?               -> có thư mục trên đĩa?
+Files.exists(root)?               -> is the directory on disk?
              |
              v
-Files.isDirectory(root)?          -> có đúng kiểu thư mục?
+Files.isDirectory(root)?          -> is it actually a directory?
              |
              v
-Files.isReadable(root)?           -> JVM có quyền đọc?
+Files.isReadable(root)?           -> does the JVM have read permission?
              |
              v
-createFileServer(..., root, ...)  -> factory kiểm tra hợp đồng
+createFileServer(..., root, ...)  -> factory validates the contract
              |
              v
-server.start()                    -> bắt đầu phục vụ HTTP
+server.start()                    -> begins serving HTTP
 ```
 
-Thứ tự kiểm tra riêng `exists`, `isDirectory`, `isReadable` rất hữu ích khi muốn **thông báo lỗi cụ thể**; về mặt kỹ thuật, `Files.isDirectory(root) == true` cũng hàm ý đã xác định đó là một thư mục đang tồn tại tại thời điểm kiểm tra. Đừng dùng bảng kiểm tra này như một bước kiểm soát an ninh duy nhất nếu hệ thống tệp có thể thay đổi đồng thời.
+Separately checking `exists`, `isDirectory`, and `isReadable` in order is useful when you want **specific error messages**; technically, `Files.isDirectory(root) == true` also implies it was verified as an existing directory at check time. Do not rely on this checklist as a sole security control if the filesystem can change concurrently.
 
-### `toAbsolutePath()`, `normalize()` và `toRealPath()` khác nhau
+### Differences between `toAbsolutePath()`, `normalize()`, and `toRealPath()`
 
-| API của `Path` | Có truy cập hệ thống tệp để xác minh? | Mục đích |
+| `Path` API | Accesses filesystem to verify? | Purpose |
 | --- | --- | --- |
-| `toAbsolutePath()` | Không bắt buộc xác minh đối tượng tồn tại | Đưa path tương đối về vị trí tuyệt đối theo file system/working directory. |
-| `normalize()` | Không; thao tác chủ yếu trên thành phần tên | Loại bỏ những thành phần `.` và `..` thừa theo cú pháp. |
-| `toRealPath()` | **Có**; thông thường yêu cầu đối tượng tồn tại và có thể ném `IOException` | Xác định đường dẫn thực, mặc định phân giải symbolic link và trả path tuyệt đối đã chuẩn hóa. |
+| `toAbsolutePath()` | Does not necessarily verify target existence | Converts a relative path into an absolute location using the filesystem/working directory. |
+| `normalize()` | No; operates primarily on name elements | Removes redundant syntactic `.` and `..` elements. |
+| `toRealPath()` | **Yes**; normally requires target existence and can throw `IOException` | Determines the real path, resolves symbolic links by default, and returns a normalized absolute path. |
 
-Ví dụ khi muốn biết **thư mục thực sự được chọn**:
+Example when you want to know the **actual directory selected**:
 
 ```java
 Path configured = Path.of("public").toAbsolutePath().normalize();
-Path actual = configured.toRealPath(); // throws IOException nếu không xác định được
+Path actual = configured.toRealPath(); // throws IOException if it cannot be resolved
 System.out.println("Configured: " + configured);
 System.out.println("Actual: " + actual);
 ```
 
-Không cần gọi `toRealPath()` chỉ để đáp ứng yêu cầu `isAbsolute()`: `toAbsolutePath()` đã làm được điều này. Nhưng `toRealPath()` có ích khi kiểm tra symbolic link hoặc vị trí sau khi chuẩn hóa. Nếu đường dẫn thực không nằm trong vùng dữ liệu bạn định chia sẻ, cần **dừng** và chọn thư mục khác; việc biết đường dẫn thực không tự động tạo cơ chế phân quyền an toàn.
+You do not need to call `toRealPath()` just to satisfy `isAbsolute()`: `toAbsolutePath()` already handles that. However, `toRealPath()` is helpful when inspecting symbolic links or the resolved location after normalization. If the real path does not lie inside the data area you intended to share, **stop** and pick another directory; knowing the real path does not automatically create safe authorization.
 
-## 4. Ví dụ Java đầy đủ: kiểm tra `rootDirectory` trước khi start
+## 4. Complete Java example: validating `rootDirectory` before start
 
-Ví dụ này chủ động nhận thư mục từ tham số dòng lệnh, mặc định là `public`, và báo rõ khi thiếu một trong bốn điều kiện. Nó bind vào `127.0.0.1` với cổng `0` để hệ điều hành chọn cổng khả dụng, rồi in cổng thực tế. Chạy trong terminal có stdin tương tác vì chương trình đợi Enter để dừng.
+This example accepts a directory from the command-line arguments, defaulting to `public`, and clearly reports when any of the four conditions is missing. It binds to `127.0.0.1` with port `0` so the OS picks an available port, then prints the actual port. Run it in a terminal with interactive stdin because the program waits for Enter to stop.
 
-Lưu thành `RootDirectoryDemo.java`:
+Save as `RootDirectoryDemo.java`:
 
 ```java
 import com.sun.net.httpserver.HttpServer;
@@ -181,24 +181,24 @@ import java.nio.file.Path;
 
 public class RootDirectoryDemo {
     private static Path checkedRoot(String configured) {
-        // Phần mềm có thể nhận chuỗi "public" từ cấu hình; phải chuẩn hóa.
+        // Software may receive "public" from config; it must be normalized.
         Path root = Path.of(configured).toAbsolutePath().normalize();
 
         if (!root.isAbsolute()) {
             throw new IllegalArgumentException(
-                    "rootDirectory phải là đường dẫn tuyệt đối: " + root);
+                    "rootDirectory must be an absolute path: " + root);
         }
         if (!Files.exists(root)) {
             throw new IllegalArgumentException(
-                    "rootDirectory không tồn tại: " + root);
+                    "rootDirectory does not exist: " + root);
         }
         if (!Files.isDirectory(root)) {
             throw new IllegalArgumentException(
-                    "rootDirectory không phải thư mục: " + root);
+                    "rootDirectory is not a directory: " + root);
         }
         if (!Files.isReadable(root)) {
             throw new IllegalArgumentException(
-                    "rootDirectory không đọc được: " + root);
+                    "rootDirectory is not readable: " + root);
         }
         return root;
     }
@@ -208,15 +208,15 @@ public class RootDirectoryDemo {
         Path root = checkedRoot(configured);
         InetSocketAddress address = new InetSocketAddress("127.0.0.1", 0);
 
-        // Factory vẫn kiểm tra lại các điều kiện; server chưa được start.
+        // Factory still re-checks the conditions; server is not yet started.
         HttpServer server = SimpleFileServer.createFileServer(
                 address, root, OutputLevel.INFO);
 
         server.start();
         int port = server.getAddress().getPort();
-        System.out.println("Thư mục phục vụ: " + root);
-        System.out.println("Địa chỉ: http://127.0.0.1:" + port + "/");
-        System.out.println("Nhấn Enter để dừng...");
+        System.out.println("Serving directory: " + root);
+        System.out.println("Address: http://127.0.0.1:" + port + "/");
+        System.out.println("Press Enter to stop...");
 
         try {
             System.in.read();
@@ -227,115 +227,115 @@ public class RootDirectoryDemo {
 }
 ```
 
-### Chuẩn bị và chạy
+### Preparation and execution
 
-Tạo một thư mục `public` chứa `hello.txt` trong **working directory**. Nếu đang viết một chương trình demo chủ động tạo dữ liệu thử nghiệm, có thể tạo thư mục/tệp bằng Java:
+Create a `public` directory containing `hello.txt` in the **working directory**. If you are writing a demo program that actively creates test data, you can create the directory/file in Java:
 
 ```java
 Path root = Files.createDirectories(Path.of("public"));
 Files.writeString(root.resolve("hello.txt"), "Hello from Java!");
 ```
 
-Đây là **đoạn chuẩn bị độc lập**; tạo thư mục và tệp trước khi chạy `RootDirectoryDemo`. Không đặt đoạn này vào `checkedRoot`, bởi vì `checkedRoot` có nhiệm vụ phát hiện và thông báo khi đường dẫn cấu hình sai.
+This is a **standalone preparation snippet**; create the directory and file before running `RootDirectoryDemo`. Do not place this snippet inside `checkedRoot`, because `checkedRoot`'s job is to detect and report misconfigured paths.
 
-Biên dịch và chạy trên JDK 18 trở lên:
+Compile and run on JDK 18 or later:
 
 ```bash
 javac RootDirectoryDemo.java
 java RootDirectoryDemo
 ```
 
-Với một đường dẫn khác, có thể truyền vào chương trình:
+For a different path, pass it to the program:
 
 ```bash
 java RootDirectoryDemo public
 ```
 
-Ví dụ cổng được in ra là `51234` (giá trị thực tế do hệ điều hành chọn, có thể khác), dùng:
+If the printed port is, say, `51234` (the actual value is chosen by the OS and may differ), use:
 
 ```bash
 curl -i http://127.0.0.1:51234/hello.txt
 curl -I http://127.0.0.1:51234/hello.txt
 ```
 
-`GET` đọc nội dung file; `HEAD` trả header mà không gửi body. Khi đường dẫn URL trỏ tới thư mục, handler có thể xuất danh sách thư mục dưới dạng HTML. Với những phương thức ngoài `GET` và `HEAD`, file handler trả `405 Method Not Allowed`. Nhấn Enter ở terminal Java để chạy `server.stop(0)`. Nếu stdin đã đóng sẵn (như một số trình chạy tự động), chương trình có thể dừng ngay; khi viết test tự động hãy dùng cơ chế điều khiển vòng đời khác.
+`GET` reads the file contents; `HEAD` returns headers without sending a body. When the URL path points to a directory, the handler can output an HTML directory listing. For methods other than `GET` and `HEAD`, the file handler returns `405 Method Not Allowed`. Press Enter in the Java terminal to run `server.stop(0)`. If stdin is already closed (as in some automated runners), the program may exit immediately; when writing automated tests, use another lifecycle control mechanism.
 
-Ở đây có hai lớp kiểm tra: `checkedRoot` báo thông điệp dễ hiểu, còn `SimpleFileServer.createFileServer` thực hiện kiểm tra hợp đồng tại thời điểm factory tạo server. Không thể thay thế phần kiểm tra thứ hai.
+There are two layers of validation here: `checkedRoot` reports a clear message, while `SimpleFileServer.createFileServer` enforces the contract when the factory creates the server. The second check cannot be bypassed.
 
-## 5. Chẩn đoán lỗi `rootDirectory` theo triệu chứng
+## 5. Diagnosing `rootDirectory` errors by symptom
 
-| Đầu vào hoặc hiện tượng | Nguyên nhân | Cách xử lý |
+| Input or symptom | Cause | How to handle |
 | --- | --- | --- |
-| `Path.of("public")` truyền thẳng vào factory | Đây thường là **relative path**. | Dùng `toAbsolutePath().normalize()` và kiểm tra vị trí kết quả. |
-| `Path.of("missing").toAbsolutePath()` | Path tuyệt đối nhưng thư mục chưa tồn tại. | Tạo thư mục thử nghiệm đúng nơi hoặc sửa giá trị cấu hình; không giả định factory sẽ tạo hộ. |
-| `Path.of("hello.txt").toAbsolutePath()` | Path tồn tại nhưng là tệp thường. | Chọn thư mục cha chứa tệp được phục vụ. |
-| Thư mục có trên đĩa nhưng `Files.isReadable(root) == false` | Tiến trình JVM không có quyền đọc, hoặc không thể xác định quyền truy cập. | Xác minh account đang chạy Java, ACL/permission và quyền trên thư mục cha. |
-| `rootDirectory == null` | Sai hợp đồng không-null. | Cấu hình giá trị thực; factory ném `NullPointerException`. |
-| Thư mục hợp lệ nhưng `createFileServer(...)` lỗi bind cổng | Lỗi I/O khi khởi tạo HTTP server, không phải lỗi đường dẫn. | Xem `UncheckedIOException` và nguyên nhân gốc; chọn cổng còn trống, ví dụ `0`. |
-| Khởi tạo server thành công nhưng `GET /hello.txt` không đọc được | Tệp con thiếu/quyền đọc đã thay đổi, URL không trỏ đúng tệp hoặc trạng thái hệ thống tệp thay đổi. | Kiểm tra nội dung thực tế dưới root và quyền truy cập tại thời điểm request. |
+| `Path.of("public")` passed straight to factory | Usually a **relative path**. | Use `toAbsolutePath().normalize()` and verify the resulting location. |
+| `Path.of("missing").toAbsolutePath()` | Absolute path, but directory does not exist yet. | Create the test directory in the right place or fix the config value; do not assume the factory creates it. |
+| `Path.of("hello.txt").toAbsolutePath()` | Path exists but is a regular file. | Choose the parent directory containing the files to be served. |
+| Directory exists on disk but `Files.isReadable(root) == false` | JVM process lacks read permission, or access cannot be determined. | Verify the account running Java, ACLs/permissions, and parent directory permissions. |
+| `rootDirectory == null` | Violates non-null contract. | Configure an actual value; the factory throws `NullPointerException`. |
+| Valid directory, but `createFileServer(...)` fails binding port | I/O error initializing HTTP server, not a path error. | Inspect `UncheckedIOException` and its root cause; choose an unused port, e.g. `0`. |
+| Server initializes fine, but `GET /hello.txt` cannot be read | Subfile missing/permissions changed, URL points to wrong file, or filesystem state changed. | Check actual contents under root and access permissions at request time. |
 
-Javadoc nêu rõ `IllegalArgumentException` cho **bốn điều kiện của thư mục**, `NullPointerException` khi đối số null; riêng `createFileServer(...)` còn có thể ném `UncheckedIOException` khi xảy ra lỗi I/O. Không nên bắt tất cả lỗi và in chung thông báo “thư mục không hợp lệ”, vì như vậy sẽ che mất nguyên nhân cổng hoặc tài nguyên mạng.
+The Javadoc specifies `IllegalArgumentException` for **the four directory conditions**, `NullPointerException` for null arguments, and `createFileServer(...)` can also throw `UncheckedIOException` on I/O errors. Do not catch all exceptions and print a generic "invalid directory" message, as that hides port or network resource errors.
 
-### Bẫy của working directory
+### The working directory trap
 
-Giả sử file `hello.txt` thực tế nằm trong `D:/project/site/public`, nhưng chương trình Java được chạy từ `D:/project`. Khi viết:
+Suppose `hello.txt` actually resides in `D:/project/site/public`, but the Java program is launched from `D:/project`. When you write:
 
 ```java
 Path root = Path.of("public").toAbsolutePath().normalize();
 ```
 
-kết quả là `D:/project/public`, **không phải** `D:/project/site/public`. Nếu ứng dụng chạy từ IDE, thư mục làm việc có thể do cấu hình Run/Debug quyết định.
+the result is `D:/project/public`, **not** `D:/project/site/public`. If the application runs from an IDE, the working directory may be determined by the Run/Debug configuration.
 
-Để biết JVM đang dùng thư mục nào, trong ứng dụng có thể in:
+To find out which directory the JVM is using, the application can print:
 
 ```java
 System.out.println("Working directory = " + Path.of("").toAbsolutePath());
 System.out.println("Configured root    = " + root);
 ```
 
-Đừng sửa bằng cách thêm bừa `../` cho đến khi chạy được. Hãy xác nhận working directory rồi chọn đường dẫn rõ ràng hoặc dùng cấu hình đường dẫn dành riêng cho môi trường chạy.
+Do not fix this by blindly adding `../` until it works. Confirm the working directory, then choose an explicit path or use an environment-specific path configuration.
 
-## 6. Quy tắc an toàn khi chọn thư mục gốc
+## 6. Safety rules when choosing a root directory
 
-`SimpleFileServer` được thiết kế **chỉ để thử nghiệm, phát triển và gỡ lỗi**. Bốn điều kiện root là yêu cầu API để khởi tạo, **không phải kiểm tra rằng dữ liệu đó an toàn để công khai**. Một thư mục tuyệt đối, tồn tại, đọc được vẫn có thể chứa tài liệu riêng.
+`SimpleFileServer` is designed **solely for testing, development, and debugging**. The four root conditions are API requirements for initialization, **not a check that the data is safe to expose publicly**. An absolute, existing, readable directory can still contain private documents.
 
-1. **Chỉ chọn thư mục chuyên phục vụ nội dung thử nghiệm**, ví dụ `public` chứa vài tệp mẫu. Tránh chọn thư mục home, gốc ổ đĩa, source code, file cấu hình, khóa riêng, token hoặc dữ liệu khách hàng.
-2. **Giới hạn bind vào loopback** như `127.0.0.1` khi chỉ cần chạy trên máy cá nhân. Bind `0.0.0.0` có thể cho phép các máy khác kết nối nếu mạng và firewall cho phép.
-3. **Xem xét symbolic link, junction hoặc mount point** nếu thư mục có thể do người khác kiểm soát. `toAbsolutePath().normalize()` không xác minh đích thật; có thể kiểm tra `toRealPath()` và đánh giá vùng dữ liệu được trỏ tới. Không giả định chuỗi đường dẫn đẹp đồng nghĩa dữ liệu an toàn.
-4. **Dữ liệu và quyền truy cập có thể đổi trong lúc server chạy.** Kiểm tra `Files.exists`/`Files.isReadable` chỉ có giá trị ở thời điểm gọi. Đừng dùng kết quả đó làm bằng chứng bảo mật lâu dài hoặc quyền truy cập vĩnh viễn.
-5. **Phân biệt đọc thư mục với đọc từng tệp:** việc root đọc được không bảo đảm mọi tệp con đều đọc được; khi thử nghiệm, kiểm tra cả các request thực tế cần phục vụ.
+1. **Choose only a directory dedicated to test content**, such as `public` with a few sample files. Avoid choosing a home directory, drive root, source code, config files, private keys, tokens, or customer data.
+2. **Restrict binding to loopback** such as `127.0.0.1` when only local execution is needed. Binding to `0.0.0.0` can allow other machines to connect if network and firewall rules permit.
+3. **Inspect symbolic links, junctions, or mount points** if the directory might be controlled by others. `toAbsolutePath().normalize()` does not verify the real target; you can inspect `toRealPath()` and evaluate the target data area. Never assume a clean path string guarantees safe data.
+4. **Data and permissions can change while the server is running.** `Files.exists`/`Files.isReadable` checks are valid only at the time of the call. Do not treat their results as long-term security proof or permanent access guarantees.
+5. **Distinguish reading the directory from reading individual files:** having read permission on the root does not guarantee every subfile is readable; when testing, verify actual requests you intend to serve.
 
-Với chương trình cần HTTPS, xác thực, phân quyền và vận hành production, cần thiết kế HTTP server phù hợp và kiểm soát quyền truy cập ở tầng ứng dụng/hệ thống. `SimpleFileServer` là công cụ tối giản để chia sẻ tệp tĩnh trong môi trường có kiểm soát.
+For programs requiring HTTPS, authentication, authorization, and production operations, design an appropriate HTTP server and enforce access control at the application/system layers. `SimpleFileServer` is a minimal tool for sharing static files in controlled environments.
 
-## 7. Bài tập thực hành và câu hỏi tự kiểm tra
+## 7. Hands-on exercises and self-check questions
 
-**Thực hành:** tạo thư mục `public` và một tệp `public/hello.txt`, sau đó thử lần lượt những đường dẫn sau trong `RootDirectoryDemo`. Quan sát xem `checkedRoot` chặn lỗi ở bước nào và vì sao.
+**Practice:** create a `public` directory and a `public/hello.txt` file, then test each of the following paths in `RootDirectoryDemo`. Observe at which step `checkedRoot` catches the error and why.
 
-| Thử nghiệm | Giá trị cấu hình | Kết quả dự đoán |
+| Test | Configured value | Expected result |
 | --- | --- | --- |
-| A | `public` khi thư mục tồn tại, đọc được | Chuyển thành path tuyệt đối, tạo server và chạy. |
-| B | `missing` khi thư mục chưa tồn tại | Báo không tồn tại. |
-| C | `public/hello.txt` | Báo không phải thư mục. |
-| D | `public/./sub/..` khi `public` tồn tại | `normalize()` đưa về path của `public` về mặt cú pháp. |
-| E | Một thư mục cố ý bị từ chối quyền đọc với JVM | Báo không đọc được khi kiểm tra phát hiện; mức quyền phụ thuộc hệ điều hành và tài khoản chạy. |
+| A | `public` when directory exists and is readable | Converts to absolute path, creates server, and runs. |
+| B | `missing` when directory does not exist | Reports that it does not exist. |
+| C | `public/hello.txt` | Reports that it is not a directory. |
+| D | `public/./sub/..` when `public` exists | `normalize()` syntactically resolves it to `public`'s path. |
+| E | A directory intentionally denied read permission to the JVM | Reports unreadable when the check detects it; permission behavior depends on OS and user account. |
 
-Sau đó thử cố tình truyền `Path.of("public")` **trực tiếp** vào `SimpleFileServer.createFileHandler(...)` trong một đoạn mã độc lập; so sánh ngoại lệ với trường hợp truyền `Path.of("public").toAbsolutePath().normalize()` khi thư mục hợp lệ. Chỉ dùng thư mục và tệp thử nghiệm, không sửa quyền của thư mục quan trọng trên máy.
+Then intentionally pass `Path.of("public")` **directly** into `SimpleFileServer.createFileHandler(...)` in a standalone snippet; compare the exception with passing `Path.of("public").toAbsolutePath().normalize()` when the directory exists. Use test directories and files only; do not alter permissions on important directories on your machine.
 
-Câu hỏi:
+Questions:
 
-1. Vì sao `Path.of("public")` chưa đủ điều kiện để truyền thẳng vào `createFileServer()`?
-2. `isAbsolute()` và `Files.exists()` kiểm tra hai điều kiện nào khác nhau?
-3. Nếu đường dẫn trỏ tới một tệp thường có quyền đọc, factory có chấp nhận không? Vì sao?
-4. Vì sao `Files.isReadable(root) == true` không đảm bảo request HTTP trong tương lai luôn thành công?
-5. `toAbsolutePath().normalize()` có làm thư mục xuất hiện trên đĩa không? `toRealPath()` khác ở đâu?
-6. Cùng một chuỗi cấu hình `public`, vì sao chạy chương trình từ IDE và terminal có thể chọn hai thư mục khác nhau?
-7. Những ngoại lệ nào được công bố cho root không hợp lệ, đối số null và lỗi I/O lúc tạo server?
-8. Tại sao chọn thư mục đọc được vẫn chưa đủ để đánh giá tính an toàn khi chia sẻ qua HTTP?
+1. Why does `Path.of("public")` fail to meet the requirements to be passed directly into `createFileServer()`?
+2. Which two different conditions do `isAbsolute()` and `Files.exists()` check?
+3. If a path points to a readable regular file, will the factory accept it? Why?
+4. Why does `Files.isReadable(root) == true` not guarantee that future HTTP requests will always succeed?
+5. Does `toAbsolutePath().normalize()` make a directory appear on disk? How does `toRealPath()` differ?
+6. With the exact same configuration string `public`, why might running the program from an IDE and from a terminal pick two different directories?
+7. Which exceptions are documented for an invalid root, a null argument, and an I/O error during server creation?
+8. Why is choosing a readable directory still insufficient for evaluating safety when sharing over HTTP?
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): hai factory method dùng `rootDirectory`, bốn điều kiện, ngoại lệ và phạm vi phục vụ tệp.
+- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): the two factory methods taking `rootDirectory`, the four conditions, exceptions, and file-serving scope.
 - [Oracle JDK 27 — `Path`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html): `isAbsolute`, `toAbsolutePath`, `normalize`, `toRealPath`.
-- [Oracle JDK 27 — `Files`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): `exists`, `isDirectory`, `isReadable`, `createDirectories` và giới hạn của việc kiểm tra quyền.
-- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): địa chỉ, cổng, start/stop và cấu hình server.
-- [Oracle JDK 18 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): so sánh hợp đồng gốc của API được giới thiệu từ Java 18.
+- [Oracle JDK 27 — `Files`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): `exists`, `isDirectory`, `isReadable`, `createDirectories`, and limitations of permission checks.
+- [Oracle JDK 27 — `HttpServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): address, port, start/stop, and server configuration.
+- [Oracle JDK 18 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): comparison with the original contract of the API introduced in Java 18.

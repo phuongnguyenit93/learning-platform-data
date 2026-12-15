@@ -1,90 +1,90 @@
-# Kiểm thử lỗi quyền, tệp biến mất và nội dung không hợp lệ trong Java 8+
+# Testing Permission Errors, Disappearing Files, and Invalid Content in Java 8+
 
-## 1. Mục tiêu: kiểm thử các tình huống lỗi của I/O, không chỉ đường thành công
+## 1. Goal: Testing I/O Failure Paths, Not Just Happy Paths
 
-Phần lớn ví dụ đọc tệp Java đều bắt đầu bằng một tệp có sẵn, đúng định dạng và được phép truy cập. Trong ứng dụng thực, có ít nhất ba nhóm tình huống phải xử lý đúng:
+Most Java file-reading examples start with an existing, well-formatted, readable file. In real applications, at least three failure categories must be handled properly:
 
-1. **Lỗi quyền (permission denied):** ứng dụng không được phép mở/đọc tệp do quyền hệ thống, ACL, chính sách file system hoặc nguyên nhân liên quan.
-2. **Tệp biến mất (missing/disappearing file):** đường dẫn không còn trỏ tới tệp khi thao tác mở bắt đầu, hoặc nội dung/tệp bị thay đổi trong quá trình xử lý.
-3. **Nội dung không hợp lệ (invalid content):** byte không giải mã được theo charset, hoặc văn bản đã giải mã nhưng không đúng schema/giá trị nghiệp vụ.
+1. **Permission errors (permission denied):** the application is not permitted to open or read the file due to system permissions, ACLs, filesystem policies, or related causes.
+2. **Disappearing / missing files:** the path no longer points to a file when opening begins, or the file/content is altered during processing.
+3. **Invalid content:** bytes fail to decode under the charset, or decoded text violates business schema/values.
 
-Kiểm thử tốt phải xác nhận **đúng loại lỗi, thời điểm lỗi, thông tin phản hồi, cách đóng tài nguyên và không công bố kết quả sai**. Chỉ kiểm tra rằng "có exception nào đó" không đủ để phát hiện sai contract.
+Good tests must verify **the exact failure type, timing, error reporting, resource closing, and that wrong results are never published**. Simply asserting "some exception was thrown" is insufficient to catch contract bugs.
 
-Bài thuộc nhóm **Tệp và I/O** của Java 8. Ta sử dụng **java.nio.file.Files**, **Path**, **BufferedReader**, **IOException**, **UncheckedIOException** cùng các API vẫn còn được hỗ trợ trong Java SE hiện hành. Các chương trình runnable gồm một bản Java 17+ và một bản tương thích Java 8, có dữ liệu tạm để tránh sửa file thật.
+This lesson belongs to Java 8 **Files and I/O**. We use **`java.nio.file.Files`**, **`Path`**, **`BufferedReader`**, **`IOException`**, and **`UncheckedIOException`**, along with APIs still supported in current Java SE. Runnable programs include a Java 17+ version and a Java 8 compatible version, using temporary fixtures to avoid modifying real files.
 
-**Nguyên tắc cốt lõi:** kiểm thử lỗi theo *hợp đồng quan sát được*; không phụ thuộc message ngoại lệ, lời đoán từ Files.exists hay mẹo chỉnh quyền không chạy ổn định trên mọi OS.
+**Core principle:** test failures against the *observable contract*; do not depend on exception message strings, guesses from `Files.exists`, or permission-tweaking tricks that behave inconsistently across OSes.
 
-## 2. Phân biệt bốn kiểu kết cục
+## 2. Distinguishing Four Outcome Types
 
-| Kết cục | Ví dụ | Tầng gặp lỗi | Hướng xử lý |
+| Outcome | Example | Failure layer | Handling approach |
 | --- | --- | --- | --- |
-| Đọc thành công | Tệp có 2 bản ghi hợp lệ | Reader + parser | Trả giá trị đầy đủ |
-| Quyền bị từ chối | Mở tệp nhưng không có quyền | File system / bước mở | Phân loại I/O, không coi như tệp vắng |
-| Không tìm thấy tệp | Tệp bị xóa trước khi mở | File system / bước mở | Phân loại missing, cho phép retry nếu nghiệp vụ quy định |
-| Byte không hợp lệ | Tệp chứa chuỗi byte không hợp lệ với UTF-8 | Charset decoder khi đọc | Báo lỗi encoding, không âm thầm sửa nội dung |
-| Bản ghi sai schema | "rice,zero" thay vì "rice,2" | Parser / validation | Báo dữ liệu không hợp lệ, chỉ rõ dòng nếu an toàn |
-| Lỗi đọc giữa chừng | I/O lỗi sau khi đã đọc một vài dòng | Reader hoặc terminal Stream | Không tự công bố một phần dữ liệu như kết quả hoàn chỉnh |
+| Read succeeds | File has 2 valid records | Reader + parser | Return complete values |
+| Permission denied | Opening file without permission | Filesystem / open step | Classify as I/O, do not treat as missing file |
+| File not found | File deleted before open | Filesystem / open step | Classify as missing, allow retry if business rules specify |
+| Invalid bytes | File contains byte sequence invalid for UTF-8 | Charset decoder while reading | Report encoding error, never silently alter content |
+| Malformed record | `"rice,zero"` instead of `"rice,2"` | Parser / validation | Report invalid data, specify line if safe |
+| Mid-stream read error | I/O failure after reading a few lines | Reader or Stream terminal op | Never publish partial data as a complete result |
 
-**Tệp không tồn tại** và **không được phép truy cập** là hai trạng thái khác nhau. Đừng dựa vào một lần Files.exists(path) trả false để kết luận chính xác rằng tệp không có: API này có thể trả false khi không xác định được sự tồn tại hoặc do vấn đề quyền.
+**A non-existent file** and **denied access** are two distinct states. Never rely on a single `Files.exists(path)` returning `false` to conclude definitively that a file is absent: this API can return `false` when existence cannot be determined or due to permission issues.
 
-**Nội dung sai** có hai lớp riêng: byte không giải mã được và chuỗi giải mã thành công nhưng sai quy tắc nghiệp vụ. Thông thường hai lỗi này cần thông báo, metric và cách xử lý khác nhau.
+**Invalid content** has two separate layers: bytes that fail decoding, and strings that decode cleanly yet violate business rules. Usually these two failures require different messages, metrics, and handling.
 
-## 3. Các kiểu ngoại lệ Java NIO hiện còn áp dụng
+## 3. Currently Applicable Java NIO Exception Types
 
-Các kiểu có từ Java 7/8 và tiếp tục được hỗ trợ:
+Types available since Java 7/8 and still supported:
 
-| Kiểu | Quan hệ kế thừa | Ý nghĩa |
+| Type | Inheritance | Meaning |
 | --- | --- | --- |
-| **IOException** | Exception checked | Lỗi I/O chung |
-| **FileSystemException** | IOException | Lỗi liên quan một hoặc hai đường dẫn |
-| **AccessDeniedException** | FileSystemException | Truy cập bị từ chối, thường do quyền hoặc kiểm tra truy cập |
-| **NoSuchFileException** | FileSystemException | Thao tác với đường dẫn không còn tệp |
-| **MalformedInputException** | CharacterCodingException → IOException | Chuỗi byte/ký tự không hợp lệ theo charset |
-| **UncheckedIOException** | RuntimeException | Wrapper của IOException cho API không khai báo checked IOException |
-| **NumberFormatException** | IllegalArgumentException → RuntimeException | Giá trị số trong bản ghi không hợp lệ |
-| **InvalidRecordException tự định nghĩa** | Có thể là RuntimeException/Exception | Vi phạm schema hoặc quy tắc của ứng dụng |
+| **IOException** | Checked exception | General I/O error |
+| **FileSystemException** | `IOException` | Error associated with one or two paths |
+| **AccessDeniedException** | `FileSystemException` | Access denied, typically due to permissions or access checks |
+| **NoSuchFileException** | `FileSystemException` | Operation on a path with no file |
+| **MalformedInputException** | `CharacterCodingException` → `IOException` | Byte/character sequence invalid for charset |
+| **UncheckedIOException** | `RuntimeException` | Wrapper around `IOException` for APIs not declaring checked `IOException` |
+| **NumberFormatException** | `IllegalArgumentException` → `RuntimeException` | Numeric value in record is invalid |
+| **Custom `InvalidRecordException`** | Can be `RuntimeException`/`Exception` | Violates application schema or rules |
 
-**Đừng khẳng định mọi file system/provider đều bắt buộc ném chính xác subclass cụ thể.** Một số exception chuyên biệt của Files API là tùy chọn theo provider; có thể thấy một IOException/FileSystemException rộng hơn trên nền tảng khác.
+**Do not assert that every filesystem/provider must throw the exact specialized subclass.** Some specialized exceptions in the `Files` API are provider-optional; you may observe a broader `IOException`/`FileSystemException` on another platform.
 
-Ví dụ thứ tự catch hợp lý khi thao tác trực tiếp có throws IOException:
+Example of sensible catch ordering when an operation directly declares `throws IOException`:
 
 ~~~java
 try (BufferedReader reader =
              Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
     String first = reader.readLine();
 } catch (AccessDeniedException denied) {
-    // Lỗi quyền được nhận diện cụ thể.
+    // Permission error specifically recognized.
 } catch (NoSuchFileException missing) {
-    // File không tồn tại khi mở.
+    // File does not exist at open time.
 } catch (IOException otherIo) {
-    // Lỗi mở, giải mã, đọc hoặc đóng còn lại.
+    // Remaining open, decode, read, or close errors.
 }
 ~~~
 
-Đây là **đoạn minh họa trong một method** có import java.io.*, java.nio.file.*, java.nio.charset.* và biến path; không phải chương trình độc lập. Các catch phải đặt lớp chuyên biệt trước IOException tổng quát để tránh unreachable catch.
+This is an **illustrative snippet inside a method** with imports `java.io.*`, `java.nio.file.*`, `java.nio.charset.*`, and a `path` variable; not a standalone program. Specialized catches must precede the general `IOException` to avoid unreachable catch blocks.
 
-## 4. Vì sao kiểm thử quyền thường thiếu ổn định?
+## 4. Why Are Permission Tests Often Unstable?
 
-Có thể thử **chmod** hoặc chỉnh ACL rồi gọi Files.newBufferedReader. Tuy nhiên:
+You could try **`chmod`** or modifying ACLs and calling `Files.newBufferedReader`. However:
 
-- Windows, Linux, macOS và network file systems có mô hình quyền khác nhau.
-- Trên POSIX, bit permission không phải yếu tố duy nhất; quyền truy cập thư mục cha, ACL hoặc mount option cũng quan trọng.
-- Một tiến trình có đặc quyền cao vẫn có thể đọc tệp dù permission mode không cho user thông thường.
-- File system có thể không hỗ trợ POSIX attribute view; thao tác setPosixFilePermissions có thể ném UnsupportedOperationException.
-- Trên Windows, ACL, file sharing và các tiến trình khác giữ handle có thể tác động kết quả.
-- Container, CI/CD runners và IDE có thể chạy dưới những danh tính khác nhau.
-- Dựa vào nội dung message kiểu "Permission denied" cũng không portable: ngôn ngữ, path và provider thay đổi.
+- Windows, Linux, macOS, and network filesystems have different permission models.
+- On POSIX, permission bits are not the only factor; parent directory permissions, ACLs, or mount options also matter.
+- A privileged process can still read a file even if permission bits deny ordinary users.
+- A filesystem may not support the POSIX attribute view; `setPosixFilePermissions` can throw `UnsupportedOperationException`.
+- On Windows, ACLs, file sharing, and other processes holding handles can affect the outcome.
+- Containers, CI/CD runners, and IDEs may run under different identities.
+- Relying on message text like `"Permission denied"` is also non-portable: locale, path, and provider vary.
 
-**Phân biệt hai mục tiêu kiểm thử:**
+**Distinguish two testing goals:**
 
-1. **Unit test đường xử lý lỗi quyền:** chủ động đưa **AccessDeniedException** vào ranh giới mở tệp, bảo đảm logic phân loại/cảnh báo/cleanup chính xác; chạy độc lập OS.
-2. **Integration test quyền thật:** chỉ chạy trong môi trường đã biết danh tính, ACL/mode, file system/provider, quyền của user và cách thiết lập sandbox; nếu môi trường không đáp ứng, ghi nhận skip rõ lý do thay vì giả định test thành công.
+1. **Unit testing permission-error handling:** actively inject **`AccessDeniedException`** at the file-open boundary to verify classification, alerting, and cleanup logic; runs OS-independently.
+2. **Real permission integration tests:** run only in environments with known identity, ACL/mode, filesystem/provider, user privileges, and sandbox setup; if the environment cannot enforce denial, log a clear skip reason instead of assuming the test passed.
 
-Cách thứ nhất thường phù hợp CI và unit tests. Cách thứ hai bổ sung bảo đảm về tích hợp hệ điều hành, chứ không thay thế kiểm thử deterministic.
+The first fits CI and unit tests. The second adds OS-integration confidence without replacing deterministic testing.
 
-## 5. Đặt ranh giới có thể giả lập ở thao tác mở Reader
+## 5. Placing an Injectable Boundary at the Reader Open Step
 
-Một thay đổi nhỏ giúp kiểm thử lỗi quyền mà không sửa permission thật:
+A small change lets you test permission failures without mutating real OS permissions:
 
 ~~~java
 @FunctionalInterface
@@ -93,16 +93,16 @@ interface ReaderOpener {
 }
 ~~~
 
-Đây là **interface bên trong class demo**. Code production có thể dùng một interface hoặc dependency tương tự để tách việc mở tệp khỏi việc đọc, parse và xử lý lỗi.
+This is an **interface inside the demo class**. Production code can use a similar interface or dependency to decouple opening the file from reading, parsing, and error handling.
 
-Implementation thật:
+Real implementation:
 
 ~~~java
 ReaderOpener real =
         path -> Files.newBufferedReader(path, StandardCharsets.UTF_8);
 ~~~
 
-Implementation giả lập lỗi:
+Error-injecting implementation:
 
 ~~~java
 ReaderOpener denied =
@@ -111,15 +111,15 @@ ReaderOpener denied =
         };
 ~~~
 
-**Tác dụng:** ta kiểm tra được rằng một lỗi quyền từ bước open khiến ứng dụng phân loại thành ACCESS_DENIED, không đánh đồng với thiếu file, không nuốt lỗi và không tạo kết quả giả.
+**Benefit:** we verify that a permission failure from the open step makes the application classify it as `ACCESS_DENIED`, rather than conflating it with a missing file, swallowing the error, or producing fake output.
 
-**Không nói rằng việc ném AccessDeniedException giả lập đã chứng minh ACL của OS đang hoạt động đúng.** Đó là một unit test cho *xử lý lỗi*, không phải bài integration test hệ điều hành.
+**Do not claim that throwing a mocked `AccessDeniedException` proves OS ACLs work properly.** It is a unit test for *error handling*, not an operating-system integration test.
 
-Một ranh giới tốt có thể là factory nhận Path và trả BufferedReader, hoặc một abstraction cao hơn trả kết quả đọc; nên chọn mức dependency injection vừa đủ để test có ý nghĩa.
+A clean boundary can be a factory taking `Path` and returning `BufferedReader`, or a higher abstraction returning read results; pick just enough dependency injection to make tests meaningful.
 
-## 6. Không dùng Files.exists hoặc Files.isReadable làm nguồn sự thật vĩnh viễn
+## 6. Do Not Use `Files.exists` or `Files.isReadable` as Permanent Truth
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ~~~java
 if (Files.exists(path) && Files.isReadable(path)) {
@@ -128,30 +128,30 @@ if (Files.exists(path) && Files.isReadable(path)) {
 return Collections.emptyList();
 ~~~
 
-Đây là snippet minh họa, **không phải cách xử lý lỗi được khuyến nghị**.
+This is an illustrative snippet, **not recommended error handling**.
 
-Vấn đề:
+Problems:
 
-- Files.exists(path) có thể trả false nếu không thể xác định có tồn tại hay không.
-- Files.isReadable(path) có thể trả false nếu tệp vắng, quyền không cho phép, hoặc khả năng truy cập không xác định.
-- Kết quả của hai phép kiểm tra có thể lỗi thời ngay lập tức.
-- Giữa pre-check và open, file có thể được xóa, di chuyển, thay thế, đổi quyền.
-- Trả **emptyList** cho cả thiếu file lẫn lỗi quyền làm mất thông tin nghiệp vụ, gây khó vận hành.
+- `Files.exists(path)` can return `false` if existence cannot be determined.
+- `Files.isReadable(path)` can return `false` if the file is absent, permissions forbid it, or readability cannot be determined.
+- The result of both checks can become stale immediately.
+- Between pre-check and open, the file can be deleted, moved, replaced, or have permissions changed.
+- Returning **`emptyList`** for both missing files and permission errors loses business context and complicates operations.
 
-**Nên thử chính thao tác cần làm** và xử lý IOException từ thao tác đó. Chỉ sử dụng pre-check khi nó thực sự cung cấp UX/gợi ý bổ sung, không coi như cơ chế đồng bộ hay quyền truy cập đảm bảo.
+**Attempt the actual operation directly** and handle `IOException` from that operation. Use pre-checks only when they provide supplementary UX/hints, never as a synchronization mechanism or guaranteed permission check.
 
-Khi đầu vào path không đáng tin, cần thêm chính sách bảo mật đường dẫn/symlink phù hợp; một lần kiểm tra rồi dùng lại path vẫn có race.
+When path inputs are untrusted, add appropriate path/symlink security policies; checking once and reusing the path still has races.
 
-## 7. Kiểm thử tệp biến mất trước thời điểm mở
+## 7. Testing Files That Disappear Before Open Time
 
-Một test dễ tái lập, không cần thread race:
+A reproducible test without thread races:
 
-1. Tạo một **thư mục tạm riêng**.
-2. Tạo tệp trong thư mục đó, ghi dữ liệu thử.
-3. Xác nhận Files.exists(file) trả true trên fixture vừa tạo.
-4. Gọi Files.delete(file) — tệp bị xóa trước bước mở.
-5. Gọi Files.newBufferedReader(file, UTF_8).
-6. Kiểm tra NoSuchFileException với provider mặc định hỗ trợ kiểu cụ thể này; ở helper tổng quát, vẫn cần xử lý IOException rộng hơn.
+1. Create an **isolated temporary directory**.
+2. Create a file inside it and write test data.
+3. Confirm `Files.exists(file)` returns `true` on the freshly created fixture.
+4. Call `Files.delete(file)` — the file is removed before opening.
+5. Call `Files.newBufferedReader(file, UTF_8)`.
+6. Assert `NoSuchFileException` on default providers supporting this specific type; in general helpers, still handle `IOException` broadly.
 
 ~~~java
 Path directory = Files.createTempDirectory("missing-test-");
@@ -165,7 +165,7 @@ try {
         reader.readLine();
         throw new AssertionError("Expected missing-file failure");
     } catch (NoSuchFileException expectedMissing) {
-        // Trên provider mặc định đã được thử trong demo.
+        // Tested on the default provider in the demo.
     }
 } finally {
     Files.deleteIfExists(file);
@@ -173,109 +173,109 @@ try {
 }
 ~~~
 
-Đây là đoạn **trong method có khai báo throws IOException**. Chương trình đầy đủ ở phần 17 có ca tương ứng.
+This snippet sits **inside a method declaring `throws IOException`**. The complete program in section 17 contains the matching case.
 
-**Không dùng một đường dẫn cố định trong máy người dùng**, chẳng hạn C:\data\report.csv, để xóa khi test. Luôn tạo fixture riêng và chỉ dọn những tệp do test vừa tạo.
+**Never use a hardcoded path on the user's machine**, such as `C:\data\report.csv`, to delete in tests. Always create isolated fixtures and delete only files created by the test itself.
 
-## 8. Check-then-open race: file còn tại check nhưng mất ở open
+## 8. Check-Then-Open Race: Present at Check, Gone at Open
 
-Một đường xử lý:
+An execution trace:
 
 ~~~text
 T0  Reader: Files.exists(path) => true
-T1  Writer khác: Files.delete(path)
+T1  Other writer: Files.delete(path)
 T2  Reader: Files.newBufferedReader(path, UTF_8)
-T3  Reader: NoSuchFileException hoặc lỗi I/O tương ứng
+T3  Reader: NoSuchFileException or corresponding I/O error
 ~~~
 
-Đây là **TOCTOU (time-of-check to time-of-use)**.
+This is **TOCTOU (time-of-check to time-of-use)**.
 
-**Hai điều phải kiểm tra:**
+**Two things to test:**
 
-- Logic có sẵn sàng đón lỗi khi open không, dù đã có exists/isReadable trước đó?
-- Khi không mở được, ứng dụng có trả trạng thái lỗi đúng thay vì một List rỗng giả thành công?
+- Is the logic ready to handle open errors even when `exists`/`isReadable` passed earlier?
+- When opening fails, does the application return the proper error state rather than a misleading empty `List`?
 
-Trong unit test, có thể chèn hành động xóa ngay giữa hai bước thông qua abstraction; trong integration test, có thể điều phối hai thread bằng CountDownLatch/Phaser để ép thứ tự **check → delete → open**.
+In unit tests, you can inject deletion right between the two steps via an abstraction; in integration tests, coordinate two threads with `CountDownLatch`/`Phaser` to enforce **check → delete → open** ordering.
 
-**Không dùng Thread.sleep(50)** rồi mong race xảy ra đúng lúc. Sleep làm test không deterministic và có thể gây flaky theo tải CI.
+**Never use `Thread.sleep(50)`** hoping the race lines up. Sleep makes tests nondeterministic and flaky under CI load.
 
-Với yêu cầu an ninh nghiêm ngặt, kiểm tra rồi mở đường dẫn theo tên có thể gặp symlink substitution; cần thiết kế đúng file-system API, sandbox và trust boundary, không chỉ tăng số lần Files.exists.
+Under strict security requirements, checking and opening by path name can fall prey to symlink substitution; design proper filesystem APIs, sandboxes, and trust boundaries rather than merely adding more `Files.exists` calls.
 
-## 9. Tệp bị xóa sau khi đã mở: không có kết quả portable duy nhất
+## 9. File Deleted After Being Opened: No Single Portable Outcome
 
-Đây là bẫy trong nhiều bài hướng dẫn kiểm thử "file biến mất".
+This is a pitfall in many tutorials testing "disappearing files".
 
-Giả sử một Reader đã mở handle tới tệp, sau đó thread khác gọi Files.delete(path):
+Suppose a `Reader` already opened a handle to a file, and then another thread calls `Files.delete(path)`:
 
-- Trên một số hệ thống kiểu POSIX, tên file có thể bị xóa nhưng handle đang mở vẫn đọc được các byte còn lại.
-- Trên một số trường hợp Windows, việc xóa file đang mở có thể bị từ chối do quy tắc chia sẻ handle.
-- File system mạng/provider khác có thể có semantics riêng.
-- Nếu file bị truncate/modify trong lúc đang stream, nội dung đọc có thể thay đổi hoặc hành vi không phù hợp kỳ vọng snapshot.
+- On some POSIX-like systems, the filename can be unlinked while the open handle continues reading the remaining bytes.
+- In some Windows cases, deleting an open file is denied due to handle-sharing rules.
+- Network filesystems and other providers may have different semantics.
+- If the file is truncated or modified while streaming, read contents may change or violate snapshot expectations.
 
-**Vì vậy không nên viết assert rằng "đã delete khi reader mở thì readLine bắt buộc ném NoSuchFileException".** Đó không phải hợp đồng chung.
+**Therefore, do not assert that "once deleted while a reader is open, `readLine` must throw `NoSuchFileException`".** That is not a universal contract.
 
-Các ca test nên tách:
+Separate the test cases:
 
-1. **Disappearing before open**: chắc chắn không còn path khi yêu cầu mở, kiểm tra missing theo provider.
-2. **Read failure after open**: giả lập IOException ở readLine lần thứ N bằng Reader có thể inject lỗi; kiểm tra partial read, cleanup, exception propagation.
-3. **OS-specific delete-while-open integration**: kiểm tra chính sách của môi trường mục tiêu, không áp expected outcome từ Unix lên Windows hoặc ngược lại.
+1. **Disappearing before open**: ensure the path is gone when open is called, checking missing-file handling per provider.
+2. **Read failure after open**: simulate `IOException` on the Nth `readLine` using an error-injecting `Reader`; verify partial read handling, cleanup, and exception propagation.
+3. **OS-specific delete-while-open integration**: test your target environment's policy rather than expecting Unix behavior on Windows or vice versa.
 
-Bài này có riêng một test ném IOException ở **lần readLine thứ hai** và xác nhận BufferedReader được đóng trong nhánh lỗi.
+This lesson includes a dedicated test throwing `IOException` on the **second `readLine` call** and verifying `BufferedReader` closes on the failure path.
 
-## 10. Kiểm thử nội dung không hợp lệ có hai tầng
+## 10. Invalid Content Testing Has Two Layers
 
-**Tầng A — encoding/decoder:** byte không hợp lệ với charset được dùng.
+**Layer A — encoding/decoder:** bytes invalid for the charset in use.
 
-Ví dụ byte sequence **0xC3, 0x28** không phải UTF-8 hợp lệ vì 0xC3 đòi một continuation byte, nhưng 0x28 không phải continuation. Ghi chính xác hai byte này vào file tạm:
+For instance, byte sequence **`0xC3, 0x28`** is not valid UTF-8 because `0xC3` requires a continuation byte, yet `0x28` is not a continuation byte. Write these exact two bytes to a temp file:
 
 ~~~java
 Files.write(badUtf8, new byte[] {(byte) 0xC3, (byte) 0x28});
 ~~~
 
-Khi đọc bằng UTF-8, decoder có thể ném **MalformedInputException** (một IOException checked). Nếu dùng **BufferedReader.lines()**, lỗi I/O phát sinh khi terminal operation lấy dòng sẽ được bọc **UncheckedIOException**.
+When reading as UTF-8, the decoder can throw **`MalformedInputException`** (a checked `IOException`). With **`BufferedReader.lines()`**, the I/O error raised when the terminal operation pulls lines is wrapped in **`UncheckedIOException`**.
 
-**Tầng B — dữ liệu logic:** bytes decode hợp lệ nhưng bản ghi không đúng schema:
+**Layer B — logical data:** bytes decode cleanly, yet the record violates schema:
 
 ~~~text
 milk,3
 rice,zero
 ~~~
 
-Chuỗi "rice,zero" vẫn là văn bản UTF-8 hợp lệ. Lỗi nằm ở việc parser cần một số nguyên dương nhưng nhận từ "zero" không parse được.
+The string `"rice,zero"` is valid UTF-8 text. The error is that the parser expects a positive integer, yet receives `"zero"` which cannot be parsed.
 
-**Không dùng một catch duy nhất rồi báo "File unreadable" cho cả hai.** Mỗi tầng có thể dẫn tới hành động hỗ trợ người dùng khác: sửa encoding hoặc sửa dữ liệu/schema.
+**Do not use a single catch reporting `"File unreadable"` for both.** Each layer calls for different user remediation: fixing encoding vs. fixing data/schema.
 
-## 11. Chọn charset tường minh và không tự thay byte lỗi bằng dữ liệu giả
+## 11. Choose Explicit Charsets and Never Silently Replace Bad Bytes with Fake Data
 
 ~~~java
 try (BufferedReader reader =
              Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
     String line;
     while ((line = reader.readLine()) != null) {
-        // Xử lý dòng khi decode thành công.
+        // Process line once decoded successfully.
     }
 }
 ~~~
 
-**Files.newBufferedReader(Path, Charset)** giải mã byte bằng charset đã nêu và thông báo IOException khi gặp byte malformed/unmappable. Với UTF-8 sai, thường có thể bắt **MalformedInputException**, nhưng nếu môi trường/provider trả IOException khác, code vẫn phải có fallback IOException.
+**`Files.newBufferedReader(Path, Charset)`** decodes bytes using the specified charset and signals `IOException` on malformed/unmappable bytes. For invalid UTF-8, you can often catch **`MalformedInputException`**, though if the environment/provider throws another `IOException`, code still needs an `IOException` fallback.
 
-**Không lấy new String(bytes, UTF_8) rồi giả định mọi byte đều đã decode nghiêm ngặt**: một số API decode có chế độ thay byte lỗi bằng ký tự replacement. Nếu nghiệp vụ bắt buộc từ chối byte lỗi, dùng API/hợp đồng decoder có error reporting thích hợp.
+**Never call `new String(bytes, UTF_8)` assuming strict decoding**: some decoding APIs silently substitute invalid bytes with replacement characters. When business rules require rejecting bad bytes, use APIs/decoders configured to report errors.
 
-**Không dựa vào charset mặc định của OS** cho dữ liệu trao đổi. Java hiện đại có quy tắc charset mặc định khác các nền tảng/phiên bản trước; định dạng file cần chỉ rõ UTF-8 (hoặc charset đúng của định dạng).
+**Do not rely on the OS default charset** for interchange data. Modern Java follows different default-charset rules from older platforms/versions; file formats should explicitly specify UTF-8 (or the format's true charset).
 
-**BOM, newline và Unicode normalization** có thể ảnh hưởng parser. Nếu file xuất từ hệ thống có BOM hoặc dấu phân cách đặc thù, định nghĩa rõ cách xử lý. Không tự cho rằng một tệp decode được thì chắc chắn hợp lệ theo nghiệp vụ.
+**BOM, newlines, and Unicode normalization** can affect parsers. If exported files have a BOM or custom delimiters, specify how to handle them. Never assume a file that decodes cleanly is automatically valid per business rules.
 
-## 12. Validation bản ghi: kiểm tra cấu trúc trước rồi mới chuyển kiểu
+## 12. Record Validation: Validate Structure First, Then Convert Types
 
-Giả sử định dạng đào tạo là một dòng **sku,quantity**, trong đó:
+Suppose the training format is a line **`sku,quantity`**, where:
 
-- Có đúng **hai trường**.
-- SKU không được rỗng sau trim.
-- Quantity là **số nguyên dương**.
-- Không cho phép trường thừa hoặc quantity không parse được.
-- Dòng nào sai làm cả file bị từ chối, không âm thầm trả kết quả một phần.
+- There are **exactly two fields**.
+- SKU is non-empty after trimming.
+- Quantity is a **positive integer**.
+- Extra fields or unparseable quantities are disallowed.
+- Any bad line rejects the whole file rather than silently returning partial results.
 
-Một parser có thể thực hiện:
+A parser can implement this as:
 
 ~~~java
 String[] fields = line.split(",", -1);
@@ -293,19 +293,19 @@ try {
 }
 ~~~
 
-Đây là **snippet thuộc method** có biến line/lineNumber, kiểu Order và InvalidRecordException được định nghĩa ở chương trình phần 17.
+This is a **method snippet** referencing `line`/`lineNumber`, `Order`, and `InvalidRecordException` defined in section 17's program.
 
-**split(",", -1) giữ cả các trường rỗng cuối**, giúp phát hiện "milk," thay vì âm thầm mất field. Với đầu vào "milk,3,extra", số phần tử là 3 nên bị từ chối.
+**`split(",", -1)` preserves trailing empty fields**, catching `"milk,"` instead of silently dropping the field. For `"milk,3,extra"`, length is 3 so it is rejected.
 
-**Đừng coi split bằng dấu phẩy là CSV parser đầy đủ**. CSV thật có thể có dấu phẩy trong field được quote, escaping, multiline fields và schema riêng. Khi cần xử lý CSV theo chuẩn, dùng parser được thiết kế cho định dạng đó và kiểm tra giới hạn kích thước/độ dài.
+**Never treat comma splitting as a full CSV parser**. Real CSV can contain commas inside quoted fields, escaping, multiline fields, and custom schemas. For standard CSV, use a parser built for that format and enforce size/length limits.
 
-**Không chỉ test các dòng điển hình.** Nên thử tệp rỗng, dòng trống, trường thiếu, giá trị âm/0, số quá lớn, ký tự Unicode, ký tự xuống dòng bất thường và tệp nhiều dòng.
+**Do not test only typical rows.** Also test empty files, blank lines, missing fields, zero/negative values, integer overflow, Unicode text, unusual line endings, and multi-line files.
 
-## 13. Không công bố partial result như thể cả file đã hợp lệ
+## 13. Never Publish Partial Results as If the Entire File Were Valid
 
-Nếu chương trình đã đọc và ghi 100 dòng vào database, rồi lỗi ở dòng 101, side effect trước đó **không tự rollback**.
+If a program reads and writes 100 rows to a database and then fails on row 101, earlier side effects **do not roll back automatically**.
 
-Trong các bài test ở đây, phương thức đọc tạo một **List local** và chỉ trả List khi đọc và validate toàn bộ tệp thành công. Nếu có exception trước khi trả, caller không nhận danh sách được quảng cáo là kết quả hoàn chỉnh.
+In these tests, the reading method builds a **local `List`** and returns it only after reading and validating the entire file cleanly. If an exception occurs before returning, the caller receives no list misrepresented as complete.
 
 ~~~java
 List<Order> load(Path path, ReaderOpener opener) throws IOException {
@@ -318,15 +318,15 @@ List<Order> load(Path path, ReaderOpener opener) throws IOException {
 }
 ~~~
 
-Đây là method của **chương trình Java 17**, dùng List.toList (Java 16+) và parse/Order đã định nghĩa.
+This method belongs to the **Java 17 program**, using `Stream.toList()` (Java 16+) and the defined `parse`/`Order`.
 
-**Lưu ý memory:** cách collect toàn bộ vào List phù hợp với fixture test nhỏ và trường hợp file vừa bộ nhớ. Trong production với file lớn, có thể xử lý streaming theo batch; nhưng muốn bảo đảm tính nguyên tử nghiệp vụ thì phải phối hợp transaction, staging, idempotency hoặc cơ chế commit thích hợp. Lazy Stream không tự biến I/O hoặc ghi database thành transaction.
+**Memory note:** collecting everything into a `List` fits small test fixtures and files that fit in memory. For large files in production, you can stream in batches; to guarantee business atomicity, combine transactions, staging, idempotency, or an appropriate commit mechanism. A lazy Stream does not automatically make I/O or database writes transactional.
 
-**Không swallow exception sau vài dòng rồi return partial List** trừ khi API có trạng thái partial result rõ ràng, kèm số dòng thành công, số dòng lỗi và quy tắc phục hồi.
+**Never swallow an exception after a few lines and return a partial `List`** unless the API defines an explicit partial-result status along with success counts, failure counts, and recovery rules.
 
-## 14. BufferedReader.lines(): IOException xảy ra muộn
+## 14. `BufferedReader.lines()`: `IOException` Surfaces Late
 
-Một nguồn dữ liệu lười:
+A lazy data source:
 
 ~~~java
 try (BufferedReader reader =
@@ -336,11 +336,11 @@ try (BufferedReader reader =
 }
 ~~~
 
-Khi gọi **reader.lines()**, Stream chỉ được dựng. Việc đọc thật xảy ra trong terminal operation **count()**.
+Calling **`reader.lines()`** only constructs the Stream. Actual reading happens in the terminal operation **`count()`**.
 
-Nếu **readLine()** ném IOException trong lúc terminal operation tiêu thụ, **BufferedReader.lines() bọc nó thành UncheckedIOException**. Đây là một RuntimeException nên không xuất hiện trong chữ ký throws của Stream.count.
+If **`readLine()`** throws `IOException` while the terminal operation consumes lines, **`BufferedReader.lines()` wraps it into `UncheckedIOException`**. Since it is a `RuntimeException`, it does not appear in `Stream.count`'s `throws` signature.
 
-Ví dụ xử lý tại ranh giới gọi:
+Handling at the call boundary:
 
 ~~~java
 try (BufferedReader reader =
@@ -349,17 +349,17 @@ try (BufferedReader reader =
     System.out.println(count);
 } catch (UncheckedIOException ex) {
     IOException cause = ex.getCause();
-    // Phân loại lỗi đọc dựa trên cause.
+    // Classify read error from cause.
 } catch (IOException ex) {
-    // Lỗi mở reader, hoặc lỗi đóng từ try-with-resources.
+    // Error opening reader, or close error from try-with-resources.
 }
 ~~~
 
-**Cẩn thận:** lỗi parser của ứng dụng phát sinh trong map(...), chẳng hạn InvalidRecordException, không tự được bọc trong UncheckedIOException chỉ vì nó nằm trong Stream pipeline. Phải phân biệt lỗi logic với lỗi I/O, đồng thời không để một exception wrapper che mất cause khi logging.
+**Watch out:** application parser errors thrown inside `map(...)`, such as `InvalidRecordException`, are not automatically wrapped in `UncheckedIOException` just for occurring in a Stream pipeline. Distinguish logic errors from I/O errors, and avoid letting wrapper exceptions hide causes in logs.
 
-## 15. Phân loại lỗi mà không lệ thuộc vào text của exception
+## 15. Classifying Errors Without Depending on Exception Text
 
-Một classifier đơn giản:
+A simple classifier:
 
 ~~~java
 static String classify(Throwable error) {
@@ -375,17 +375,17 @@ static String classify(Throwable error) {
 }
 ~~~
 
-Đây là **snippet minh họa**, class InvalidRecordException được định nghĩa trong ví dụ đầy đủ. Tại ranh giới API thực, nên dùng một enum/exception type ứng dụng thay vì chuỗi nếu cần kiểm soát compile-time.
+This is an **illustrative snippet**; `InvalidRecordException` is defined in the complete example. At real API boundaries, prefer an application enum/exception type over strings for compile-time safety.
 
-**Ưu tiên loại ngoại lệ và cause, không so sánh ex.getMessage()** vì message thay đổi giữa Windows/Linux, locale, filesystem provider và chi tiết đường dẫn.
+**Prefer exception types and causes over inspecting `ex.getMessage()`**, because messages vary across Windows/Linux, locales, filesystem providers, and path details.
 
-**Không tự chuyển mọi IOException thành MISSING**. Lỗi quyền, lỗi mạng, decoder, file system, disk hoặc close có thể cần cách xử lý khác. MISSING là một kết cục cụ thể; READ_IO là một fallback chung khi không có loại chuyên biệt.
+**Never turn every `IOException` into `MISSING`**. Permission failures, network outages, decoder errors, filesystem issues, disk failures, or close errors need distinct handling. `MISSING` is one specific outcome; `READ_IO` is a general fallback when no specialized category applies.
 
-**Không công bố path đầy đủ hoặc nội dung tệp nhạy cảm trong thông báo lỗi cho client.** Có thể ghi thông tin chẩn đoán vào log được bảo vệ, trả mã lỗi ổn định ra API bên ngoài.
+**Never expose full internal paths or sensitive file contents in client error messages.** Record diagnostic details in secure logs and return stable error codes externally.
 
-## 16. Đóng tài nguyên khi thành công và khi thất bại
+## 16. Closing Resources on Both Success and Failure
 
-**Try-with-resources** là cách hiện hành để đóng BufferedReader dù parse, decode hoặc readLine ném lỗi:
+**Try-with-resources** is the standard way to close `BufferedReader` even if parsing, decoding, or `readLine` throws:
 
 ~~~java
 try (BufferedReader reader =
@@ -394,22 +394,23 @@ try (BufferedReader reader =
 }
 ~~~
 
-Đây là method minh họa có parseAll do ứng dụng định nghĩa và throws phù hợp.
+This is an illustrative method with application-defined `parseAll` and appropriate `throws`.
 
-Khi lỗi đọc xảy ra, **reader.close() vẫn được gọi**. Nếu chính close cũng thất bại trong lúc một exception khác đang lan ra, Java có cơ chế **suppressed exceptions** để không đơn giản xóa mất lỗi chính; có thể kiểm tra Throwable.getSuppressed khi debug.
+When a read error occurs, **`reader.close()` is still invoked**. If closing itself fails while another exception is propagating, Java uses **suppressed exceptions** so the primary error is not lost; inspect `Throwable.getSuppressed` while debugging.
 
-**Không cố close bằng tay ở mọi nhánh catch** nếu try-with-resources đã sở hữu tài nguyên. Điều đó dễ dẫn tới duplicate cleanup hoặc vô tình che lỗi chính.
+**Do not manually call `close` in every catch block** when try-with-resources already owns the resource. That invites duplicate cleanup or accidentally masking the primary error.
 
-Trong chương trình phần 17, một BufferedReader giả lập cố ý ném IOException ở lần readLine thứ hai. Method close được override để cập nhật AtomicBoolean; sau lỗi, kết quả **reader closed on failure: true** chứng minh nhánh cleanup hoạt động.
+In section 17's program, a mock `BufferedReader` intentionally throws `IOException` on the second `readLine` call. `close` is overridden to update an `AtomicBoolean`; after the failure, **`reader closed on failure: true`** confirms the cleanup path executed.
 
-**Quy tắc ownership:** hàm tạo/mở nguồn và sở hữu Reader thường chịu trách nhiệm đóng nó. Nếu trả Stream ra caller, phải đặc tả ai quản lý lifetime; không trả reader.lines() từ try-with-resources rồi mong caller tiêu thụ khi reader đã đóng.
-## 17. Chương trình Java 17+ đầy đủ: kiểm thử 6 trường hợp có xác nhận
+**Ownership rule:** the function that creates/opens the source and owns the `Reader` is normally responsible for closing it. If returning a `Stream` to a caller, specify who manages its lifetime; never return `reader.lines()` from inside try-with-resources expecting the caller to consume it after the reader has closed.
 
-Chương trình sau được biên dịch và thực thi với **javac --release 17**. Mã thử cả đường thành công, quyền bị từ chối được inject, file đã xóa trước open, schema sai, byte UTF-8 sai và IOException ở lần đọc thứ hai; cuối cùng kiểm tra Reader đã đóng.
+## 17. Complete Java 17+ Program: Testing 6 Cases with Verification
 
-**Đây là test console độc lập**, không cần thư viện test ngoài. Sử dụng **record Order** và **Stream.toList()** nên yêu cầu Java 17+; các API Files, Path, BufferedReader và ngoại lệ căn bản đã có từ Java 8.
+The following program compiles and runs with **`javac --release 17`**. It exercises the happy path, injected permission denial, a file deleted before open, invalid schema, invalid UTF-8 bytes, and an `IOException` on the second read; finally it verifies the `Reader` closed.
 
-Tạo tệp **FileFailureTestsDemo.java**:
+**This is a standalone console test** needing no external test libraries. Using **`record Order`** and **`Stream.toList()`** requires Java 17+; the underlying `Files`, `Path`, `BufferedReader`, and exception APIs have existed since Java 8.
+
+Create file **FileFailureTestsDemo.java**:
 
 ~~~java
 import java.io.*;
@@ -550,14 +551,14 @@ public class FileFailureTestsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac FileFailureTestsDemo.java
 java FileFailureTestsDemo
 ~~~
 
-**Stdout của chương trình đã kiểm chứng:**
+**Verified program stdout:**
 
 ~~~text
 valid: [Order[sku=milk, quantity=3], Order[sku=rice, quantity=2]]
@@ -570,22 +571,22 @@ read fails after first line: READ_IO
 reader closed on failure: true
 ~~~
 
-**Không nhầm lẫn loại kiểm thử:**
+**Do not confuse test categories:**
 
-- **denied (injected)** kiểm tra nhánh xử lý AccessDeniedException, **không chứng minh tệp good.csv thực sự thiếu quyền**.
-- **removed before open** thật sự tạo rồi xóa file trong thư mục tạm trước khi Files.newBufferedReader được gọi, do đó kiểm tra đường dẫn mất ở thời điểm mở.
-- **invalid UTF-8** tạo byte sai thật và dùng decoder UTF-8, không inject giả lỗi encoding.
-- **invalid record** là lỗi schema từ parser, không phải IOException.
-- **read fails after first line** inject IOException ở readLine thứ hai, mô hình hóa sự cố đọc giữa chừng mà không dựa vào chi tiết OS về xóa một file đang mở.
-- **reader closed on failure** kiểm tra try-with-resources hoạt động trong nhánh đọc thất bại.
+- **denied (injected)** tests the `AccessDeniedException` handling branch, **not proving `good.csv` actually lacked permissions**.
+- **removed before open** actually creates and deletes the file in a temp directory before `Files.newBufferedReader` is called, testing a path missing at open time.
+- **invalid UTF-8** writes genuine invalid bytes and runs the UTF-8 decoder, not injecting a fake encoding error.
+- **invalid record** is a schema error from the parser, not an `IOException`.
+- **read fails after first line** injects `IOException` on the second `readLine`, modeling mid-stream failure without relying on OS details of deleting an open file.
+- **reader closed on failure** verifies try-with-resources executes on the read-failure path.
 
-Program cố ý dùng **List.toList()** vì fixture nhỏ và dễ assert; không khẳng định đây là thiết kế streaming production cho file khổng lồ. Mọi file thử được tạo dưới một thư mục tạm riêng và xóa trong finally.
+The program intentionally uses **`List.toList()`** because fixtures are small and easy to assert; do not claim it is a production streaming design for massive files. All test files are created under an isolated temp directory and deleted in `finally`.
 
-## 18. Java 8 thuần: cùng các lỗi nhưng đọc trực tiếp readLine
+## 18. Pure Java 8: Same Failures Read Directly with `readLine`
 
-Nếu dự án đặt baseline ở Java 8, vẫn có thể kiểm thử AccessDeniedException, NoSuchFileException, MalformedInputException, BufferedReader và try-with-resources.
+If a project sets its baseline at Java 8, you can still test `AccessDeniedException`, `NoSuchFileException`, `MalformedInputException`, `BufferedReader`, and try-with-resources.
 
-Tạo tệp **FileErrorsJava8Demo.java**:
+Create file **FileErrorsJava8Demo.java**:
 
 ~~~java
 import java.io.BufferedReader;
@@ -686,16 +687,16 @@ public class FileErrorsJava8Demo {
 }
 ~~~
 
-Nếu dùng **JDK 17+** để biên dịch mã tương thích Java 8:
+If using **JDK 17+** to compile Java 8 compatible code:
 
 ~~~bash
 javac --release 8 FileErrorsJava8Demo.java
 java FileErrorsJava8Demo
 ~~~
 
-Nếu dùng chính JDK 8, chỉ cần **javac FileErrorsJava8Demo.java** (tùy chọn --release được thêm ở các JDK sau). Một JDK rất mới có thể cảnh báo về việc chọn target quá cũ; đó là cảnh báo của compiler, **không phải lời khuyên chuyển từ API hiện hành sang API lỗi thời**.
+If using JDK 8 directly, just run **`javac FileErrorsJava8Demo.java`** (the `--release` flag was added in later JDKs). Very recent JDKs may warn about targeting an old release; that is a compiler warning, **not advice to switch from current APIs to obsolete ones**.
 
-**Stdout đã kiểm chứng với target Java 8:**
+**Verified stdout targeting Java 8:**
 
 ~~~text
 valid: [A, B]
@@ -706,207 +707,207 @@ invalid encoding: BAD_UTF8
 missing exists: false
 ~~~
 
-**Đối chiếu hai phiên bản:**
+**Comparing the two versions:**
 
-- Bản Java 8 sử dụng vòng **readLine()** trực tiếp, vì thế lỗi decoder là checked IOException/MalformedInputException.
-- Bản Java 17 sử dụng **reader.lines()** rồi **Stream.toList()**, nên IOException trong khi stream tiêu thụ có thể được gói thành UncheckedIOException.
-- Cả hai dùng injection ở bước mở tệp cho lỗi quyền và tạo/xóa fixture tạm để kiểm tra đường dẫn mất.
-- Cả hai phân biệt bad encoding với bad record schema và dọn file bằng finally.
+- The Java 8 version uses a direct **`readLine()`** loop, so decoder errors are checked `IOException`/`MalformedInputException`.
+- The Java 17 version uses **`reader.lines()`** then **`Stream.toList()`**, so `IOException` during stream consumption can be wrapped in `UncheckedIOException`.
+- Both inject at the open step for permission errors and create/delete temp fixtures to test missing paths.
+- Both distinguish bad encoding from bad record schema and clean up files in `finally`.
 
-**Lưu ý:** target Java 8 ở đây nhằm minh họa tính tương thích của API còn áp dụng, không đề xuất dùng bản runtime đã hết hỗ trợ bảo mật trong dự án production. Nên triển khai trên phiên bản JDK còn được nhà cung cấp hỗ trợ theo chính sách tổ chức.
+**Note:** targeting Java 8 here demonstrates compatibility of currently supported APIs, not a recommendation to run an end-of-life runtime in production. Deploy on a vendor-supported JDK version per organizational policy.
 
-## 19. Permission integration test thực tế, tránh dựa vào root/ACL tình cờ
+## 19. Real Permission Integration Tests, Avoiding Accidental Root/ACL Effects
 
-Một integration test thực sự phải chạy **dưới danh tính user mục tiêu**, trên file system mục tiêu. Ví dụ:
+A real integration test must run **under the target user identity** on the target filesystem. For example:
 
-- Linux/macOS: kiểm tra file store có hỗ trợ **PosixFileAttributeView**; tạo fixture riêng, đặt quyền đọc phù hợp, nhưng phải nhớ user đặc quyền/root và ACL khác có thể thay đổi kết quả.
-- Windows: kiểm soát ACL thực bằng test account có quyền hạn xác định; không giả định rằng thay đổi thuộc tính read-only sẽ chặn **read access**.
-- Container CI: quyền của container user có thể khác host; mount read-only không tương đương cấm tất cả thao tác đọc.
-- Network file system: quyền và message phụ thuộc server/provider, cần fixture và các điều kiện đo/ghi nhận riêng.
+- Linux/macOS: verify the file store supports **`PosixFileAttributeView`**; create an isolated fixture and set read permissions appropriately, remembering privileged/root users and ACLs can alter outcomes.
+- Windows: configure real ACLs with a test account having defined permissions; do not assume setting a read-only attribute blocks **read access**.
+- CI containers: container user privileges may differ from host; a read-only mount does not deny read operations.
+- Network filesystems: permissions and messages depend on server/provider and need dedicated fixtures and reporting.
 
-**Không buộc unit test phải set permission thật để "đáng tin"**. Unit test injection giúp xác minh logic ổn định; integration test giúp xác minh hành vi của môi trường triển khai.
+**Never insist unit tests must change real permissions to be "trustworthy"**. Injection unit tests verify logic reliably; integration tests verify deployment-environment behavior.
 
-Khi viết test chmod/ACL, phải **khôi phục quyền ban đầu trong finally** trên chính file fixture, rồi mới xóa. Nếu test chạy bằng tài khoản quá mạnh và vẫn đọc được, hãy ghi rõ rằng **môi trường không đủ điều kiện để assert deny**, không đánh dấu mã xử lý lỗi là thất bại.
+When writing `chmod`/ACL tests, **restore original permissions in `finally`** on the fixture file before deleting it. If a test runs under an overly privileged account and still reads the file, explicitly record that **the environment is unqualified to assert denial** rather than marking the error-handling code broken.
 
-Không chạy những bài test thay đổi permission trên thư mục dự án, file người dùng hay thư mục hệ thống.
+Never run permission-modifying tests on project directories, user files, or system directories.
 
-## 20. Test "file biến mất" có cần nhiều thread?
+## 20. Do "Disappearing File" Tests Require Multiple Threads?
 
-**Không nhất thiết.** Để kiểm tra xử lý NoSuchFileException khi open, việc tạo rồi xóa file trước khi mở là test deterministic và đúng mục tiêu.
+**Not necessarily.** To verify `NoSuchFileException` handling at open time, creating and then deleting the file before opening is deterministic and directly targeted.
 
-Nếu muốn kiểm tra một race cụ thể giữa check và open:
+If you want to test a specific race between check and open:
 
-1. Dùng một **thư mục tạm riêng**.
-2. Thread A làm pre-check xong thì signal latch.
-3. Thread B đợi latch rồi xóa file, signal lại.
-4. Thread A đợi tín hiệu đã xóa, sau đó gọi open và assert kết cục tương ứng.
-5. Dùng Future.get(timeout) hoặc timeout có chủ đích để tránh test kẹt.
-6. Cleanup mọi executor, file và latch liên quan trong finally.
+1. Use an **isolated temporary directory**.
+2. Thread A runs the pre-check and signals a latch.
+3. Thread B waits on the latch, deletes the file, and signals back.
+4. Thread A waits for the deletion signal, then calls open and asserts the corresponding outcome.
+5. Use `Future.get(timeout)` or an explicit timeout so the test cannot hang.
+6. Clean up all executors, files, and latches in `finally`.
 
-**Không dùng sleep để "canh" race**; timing không tạo ra happens-before cần thiết.
+**Never use `sleep` to "time" a race**; timing does not establish the necessary happens-before relationship.
 
-**Đừng ép tình huống delete sau khi handle đã mở** rồi yêu cầu kết quả giống nhau ở mọi OS. Nếu cần đảm bảo dữ liệu không đổi trong lúc đọc, phải thiết kế immutable file, write-then-atomic-move, version check, file lock hoặc protocol phù hợp theo nghiệp vụ và file system provider.
+**Never force delete-after-open scenarios** and demand identical outcomes across every OS. If data must not change during reading, design immutable files, write-then-atomic-move, version checks, file locks, or protocols appropriate for your business logic and filesystem provider.
 
-## 21. Bộ test đầu vào bất lợi nên có
+## 21. Adversarial Input Test Suite You Should Have
 
-| Fixture | Kỳ vọng kiểm thử |
+| Fixture | Test expectation |
 | --- | --- |
-| File hợp lệ, 2 dòng | Trả 2 bản ghi đầy đủ |
-| File rỗng | Theo schema: List rỗng hợp lệ hay lỗi explicit |
-| File chỉ có newline | Parser có coi dòng trống sai không |
-| Trường thiếu "A," | Báo schema/value lỗi |
-| Không có dấu phân cách "A" | Báo schema lỗi |
-| Dư trường "A,2,X" | Báo schema lỗi |
-| Số không parse được "A,abc" | Báo lỗi dữ liệu |
-| Số 0 hoặc âm | Báo lỗi nếu yêu cầu số dương |
-| Số quá lớn | NumberFormatException hoặc kết quả validation lỗi |
-| Byte UTF-8 sai | Decoder báo lỗi, không tự thay byte |
-| File mất trước open | NoSuchFileException (provider mặc định) hoặc IOException tương ứng |
-| Quyền bị từ chối tại open | Nhánh AccessDeniedException được inject; integration kiểm tra OS thật |
-| Lỗi đọc tại dòng thứ N | Không trả kết quả partial như kết quả hoàn chỉnh; reader đóng |
-| Close cũng thất bại | Lỗi chính không bị che; suppressed exception được xem xét |
-| Hai thread thay đổi file | Không dựa vào kết quả nondeterministic của delete-while-open |
-| File cực lớn | Tránh readAllLines và collect toàn file nếu không phù hợp memory |
-| Đường dẫn là thư mục/symlink | Phản hồi đúng policy và file-system provider |
-| Đường dẫn không đáng tin | Ngăn traversal/truy cập ngoài phạm vi được phép |
+| Valid file, 2 lines | Returns 2 complete records |
+| Empty file | Per schema: empty `List` valid or explicit error |
+| File with only a newline | Whether parser treats blank lines as invalid |
+| Missing field `"A,"` | Reports schema/value error |
+| Missing delimiter `"A"` | Reports schema error |
+| Extra field `"A,2,X"` | Reports schema error |
+| Unparseable number `"A,abc"` | Reports data error |
+| Zero or negative number | Reports error if positive required |
+| Overflow number | `NumberFormatException` or validation error |
+| Invalid UTF-8 bytes | Decoder reports error, never substitutes bytes |
+| File gone before open | `NoSuchFileException` (default provider) or matching `IOException` |
+| Permission denied at open | Injected `AccessDeniedException` branch; integration checks real OS |
+| Read failure at line N | Never returns partial result as complete; reader closes |
+| Close also fails | Primary error not masked; suppressed exceptions inspected |
+| Two threads modifying file | Do not rely on nondeterministic delete-while-open outcome |
+| Huge file | Avoid `readAllLines` and full-file `collect` if unsuitable for memory |
+| Path is directory/symlink | Responds per policy and filesystem provider |
+| Untrusted path | Prevents traversal/access outside allowed scope |
 
-**Các dữ liệu lỗi phải có nguồn gốc từ fixture test**, không phải một file người dùng có nội dung bí mật. Test không nên log toàn bộ payload hoặc đường dẫn có thể nhạy cảm.
+**Bad test data must come from test fixtures**, never a user file with confidential content. Tests should not log entire payloads or potentially sensitive paths.
 
-Khi kiểm thử I/O trong pipeline, cần phân biệt lỗi xảy ra **khi mở** với lỗi xảy ra **khi terminal operation bắt đầu đọc**.
+When testing I/O inside pipelines, distinguish errors occurring **on open** from errors occurring **when the terminal operation begins reading**.
 
-## 22. Các sai lầm cần tránh
+## 22. Mistakes to Avoid
 
-1. **Dựa vào Files.exists rồi giả định open chắc chắn thành công.**
-2. **Coi Files.isReadable=false đồng nghĩa chỉ có lỗi quyền** — nó còn bao gồm trường hợp khác.
-3. **Dùng chmod để unit test chạy trên mọi OS** — không portable và có thể bị quyền cao bỏ qua.
-4. **Coi test inject AccessDeniedException là test ACL thật** — hai mục tiêu khác nhau.
-5. **Assert message ngoại lệ bằng chuỗi tiếng Anh cố định** — locale/provider có thể khác.
-6. **Coi NoSuchFileException bắt buộc cho mọi provider** — subtype chuyên biệt có thể tùy chọn.
-7. **Xóa file khi reader đang mở rồi yêu cầu đọc nhất định ném exception** — hành vi OS-dependent.
-8. **Dùng sleep để tái hiện race** — flaky; dùng latch hoặc injection.
-9. **Nhầm UTF-8 malformed với bản ghi sai schema** — khác tầng, khác chính sách.
-10. **Dùng String.split đơn giản rồi tuyên bố hỗ trợ CSV phức tạp** — sai với quoted fields.
-11. **Bỏ dấu -1 trong split nếu cần phát hiện trường rỗng cuối** — có thể bỏ sót input sai.
-12. **Catch IOException nhưng quên UncheckedIOException từ BufferedReader.lines()**.
-13. **Nuốt exception parse thành empty List** — có thể báo thành công giả.
-14. **Trả partial result mà không có contract partial** — làm mất tính toàn vẹn.
-15. **Quên try-with-resources hoặc quên kiểm tra close khi lỗi giữa chừng**.
-16. **Thử lỗi trên file thật rồi cleanup sai** — có thể xóa nhầm dữ liệu.
-17. **Dùng Files.readAllLines với file không giới hạn kích thước** — dễ dùng quá nhiều heap.
-18. **Ghi log nguyên exception message/path ra client** — có thể lộ thông tin nội bộ.
-19. **Bỏ qua cleanup của thư mục tạm khi test thất bại** — tích lũy file CI.
-20. **Coi tệp đang tồn tại có nghĩa nội dung bất biến suốt phiên đọc** — writer khác có thể đổi dữ liệu.
-21. **Không kiểm thử lỗi từ giai đoạn open, read, decode, parse và close riêng** — bỏ sót các điểm thất bại.
-22. **Dùng kết quả "test pass" từ tài khoản root để chứng minh app user không thể đọc** — sai điều kiện giả định.
+1. **Relying on `Files.exists` and assuming opening is guaranteed to succeed.**
+2. **Treating `Files.isReadable=false` as strictly a permission error** — it covers other cases too.
+3. **Using `chmod` so unit tests run on every OS** — non-portable and bypassed by high privileges.
+4. **Treating injected `AccessDeniedException` tests as real ACL tests** — two distinct goals.
+5. **Asserting exception messages against fixed English strings** — locale/provider can differ.
+6. **Assuming `NoSuchFileException` is mandatory on every provider** — specialized subtypes can be optional.
+7. **Deleting a file while a reader is open and demanding reads throw an exception** — OS-dependent behavior.
+8. **Using `sleep` to reproduce races** — flaky; use latches or injection.
+9. **Confusing malformed UTF-8 with malformed record schemas** — different layers, different policies.
+10. **Using simple `String.split` and claiming full CSV support** — breaks on quoted fields.
+11. **Omitting `-1` in `split` when trailing empty fields must be caught** — can miss bad input.
+12. **Catching `IOException` yet forgetting `UncheckedIOException` from `BufferedReader.lines()`**.
+13. **Swallowing parse exceptions into an empty `List`** — reports false success.
+14. **Returning partial results without a partial-result contract** — breaks integrity.
+15. **Forgetting try-with-resources or failing to verify close on mid-stream errors**.
+16. **Testing failure modes on real files with buggy cleanup** — risks deleting real data.
+17. **Using `Files.readAllLines` on unbounded file sizes** — easily exhausts heap.
+18. **Returning raw exception messages/paths to clients** — can leak internal information.
+19. **Skipping temp-directory cleanup when a test fails** — accumulates CI clutter.
+20. **Assuming an existing file's content stays immutable throughout reading** — another writer can alter it.
+21. **Failing to test open, read, decode, parse, and close errors separately** — misses failure points.
+22. **Using a "passing" test under a root account to prove an app user cannot read** — invalid test assumption.
 
-## 23. Bài tập thực hành kèm lời giải
+## 23. Practice Exercises with Solutions
 
-**Bài 1 — Lỗi quyền:** Unit test nào nên dùng để xác minh logic của service trả trạng thái ACCESS_DENIED?
+**Exercise 1 — Permission error:** Which unit test verifies that service logic returns `ACCESS_DENIED`?
 
-**Đáp án:** Inject một ReaderOpener ném AccessDeniedException. Assert service phân loại đúng và không trả dữ liệu giả. Integration quyền thật là bài riêng.
+**Answer:** Inject a `ReaderOpener` throwing `AccessDeniedException`. Assert the service classifies it properly and returns no fake data. Real permission integration is a separate test.
 
-**Bài 2 — Missing file:** Tạo file tạm rồi delete trước newBufferedReader; expected exception thuộc nhóm nào?
+**Exercise 2 — Missing file:** Create a temp file and delete it before `newBufferedReader`; which exception category is expected?
 
-**Đáp án:** Một IOException cho mở path không tồn tại, thường là **NoSuchFileException** trên provider mặc định. Không assert mọi provider luôn cùng subclass.
+**Answer:** An `IOException` for opening a non-existent path, typically **`NoSuchFileException`** on the default provider. Do not assert every provider always throws that exact subclass.
 
-**Bài 3 — TOCTOU:** Files.exists(path) trả true, liệu open tiếp theo chắc chắn thành công?
+**Exercise 3 — TOCTOU:** `Files.exists(path)` returns `true`; is the subsequent open guaranteed to succeed?
 
-**Đáp án:** Không. File có thể bị xóa/đổi quyền ngay sau check; phải bắt lỗi tại open.
+**Answer:** No. The file can be deleted or have permissions changed right after the check; handle errors at open time.
 
-**Bài 4 — Delete after open:** Xóa path khi stream đã mở có chắc khiến lần đọc kế tiếp thất bại?
+**Exercise 4 — Delete after open:** Does deleting a path while a stream is open guarantee the next read fails?
 
-**Đáp án:** Không. Unix/Windows/provider có hành vi handle và delete khác nhau; test không nên phụ thuộc một kết quả chung.
+**Answer:** No. Unix, Windows, and different providers handle open handles and deletion differently; tests should not depend on a single universal outcome.
 
-**Bài 5 — Encoding:** Byte 0xC3 0x28 được giải mã với UTF-8 có phải dữ liệu hợp lệ không?
+**Exercise 5 — Encoding:** Are bytes `0xC3 0x28` valid when decoded as UTF-8?
 
-**Đáp án:** Không. Decoder theo hợp đồng báo lỗi malformed input, thường là MalformedInputException ở direct Reader read.
+**Answer:** No. By contract the decoder reports malformed input, typically `MalformedInputException` on direct `Reader` reads.
 
-**Bài 6 — Stream wrapper:** Với reader.lines().count(), IOException phát sinh ở readLine được bọc thành gì?
+**Exercise 6 — Stream wrapper:** With `reader.lines().count()`, what wraps an `IOException` thrown in `readLine`?
 
-**Đáp án:** **UncheckedIOException**, cần inspect getCause() để phân loại lỗi I/O gốc.
+**Answer:** **`UncheckedIOException`**; inspect `getCause()` to classify the underlying I/O failure.
 
-**Bài 7 — Schema:** "rice,zero" được decode UTF-8 thành công nhưng parser cần int. Đây là I/O error không?
+**Exercise 7 — Schema:** `"rice,zero"` decodes cleanly as UTF-8 yet the parser expects an `int`. Is this an I/O error?
 
-**Đáp án:** Không. Đây là **lỗi nội dung/validation**, ví dụ BadRow hoặc InvalidRecordException.
+**Answer:** No. It is a **content/validation error**, e.g. `BadRow` or `InvalidRecordException`.
 
-**Bài 8 — Partial result:** Đã đọc ba dòng, dòng bốn lỗi. Có nên return List của ba dòng và gọi là thành công?
+**Exercise 8 — Partial result:** Three lines read cleanly, line four fails. Should you return a `List` of the three lines and call it success?
 
-**Đáp án:** Không nếu API không có partial-result contract. Giữ result local, propagate lỗi hoặc có transactional design.
+**Answer:** No, unless the API has an explicit partial-result contract. Keep results local, propagate errors, or use a transactional design.
 
-**Bài 9 — Resource:** Khi callback Stream ném lỗi, Reader trong try-with-resources có được đóng không?
+**Exercise 9 — Resource:** When a Stream callback throws an error, is the `Reader` inside try-with-resources closed?
 
-**Đáp án:** Có, try-with-resources gọi close; test bằng tracking reader để xác minh.
+**Answer:** Yes, try-with-resources calls `close`; verify with a tracking reader in tests.
 
-**Bài 10 — Cross platform:** chmod 000 trên tệp tạm rồi Files.isReadable vẫn true. Có nên coi Java bị lỗi?
+**Exercise 10 — Cross-platform:** You run `chmod 000` on a temp file and `Files.isReadable` still returns `true`. Is Java broken?
 
-**Đáp án:** Không vội. Process có thể có đặc quyền hoặc ACL khác; cần kiểm tra chính xác môi trường/identity và ghi nhận test không đủ điều kiện.
+**Answer:** Do not jump to conclusions. The process may have elevated privileges or different ACLs; inspect the exact environment/identity and mark the test unqualified.
 
-**Bài 11 — Test fixture:** Vì sao dùng Files.createTempDirectory thay vì path cứng?
+**Exercise 11 — Test fixture:** Why use `Files.createTempDirectory` instead of hardcoded paths?
 
-**Đáp án:** Giảm va chạm, tránh xóa file thật, cô lập các test. Cleanup chỉ đúng file/dir tự tạo.
+**Answer:** Reduces collisions, prevents deleting real files, and isolates tests. Clean up only the files/directories created by the test.
 
-**Bài 12 — Retry:** Có nên retry vô hạn khi gặp AccessDeniedException?
+**Exercise 12 — Retries:** Should you retry indefinitely upon `AccessDeniedException`?
 
-**Đáp án:** Không. Lỗi quyền có thể không tự hết; retry cần phân loại nguyên nhân, deadline, số lần và chính sách bảo mật cụ thể.
+**Answer:** No. Permission failures may not resolve on their own; retries require cause classification, deadlines, attempt caps, and explicit security policies.
 
-**Bài 13 — Invalid UTF-8:** Dùng String constructor có chế độ thay thế byte lỗi để test encoder strict có đủ không?
+**Exercise 13 — Invalid UTF-8:** Is testing with a `String` constructor that replaces bad bytes enough to verify strict decoding?
 
-**Đáp án:** Không. Cần decoder/API có reporting mode, như Files.newBufferedReader với charset phù hợp, và assert lỗi decode trên byte fixture thật.
+**Answer:** No. You need a decoder/API in error-reporting mode, like `Files.newBufferedReader` with the proper charset, asserting decode failure on real bad byte fixtures.
 
-**Bài 14 — Race:** Có thể dùng CountDownLatch để ép thứ tự check→delete→open không?
+**Exercise 14 — Races:** Can you use `CountDownLatch` to enforce `check → delete → open` ordering?
 
-**Đáp án:** Có. Đồng bộ rõ quan hệ giữa các bước; test kết quả open-time missing, không suy ra mọi thứ về việc xóa file đang mở.
+**Answer:** Yes. It cleanly synchronizes ordering between steps; it tests open-time missing behavior without assuming anything about deleting an already-open file.
 
-## 24. Checklist trước khi đưa vào production
+## 24. Pre-Production Checklist
 
-**Contract lỗi:** phân biệt ACCESS_DENIED, MISSING, BAD_ENCODING, INVALID_DATA và OTHER_IO; có status cho caller, không chỉ một message chung.
+**Error contract:** distinguish `ACCESS_DENIED`, `MISSING`, `BAD_ENCODING`, `INVALID_DATA`, and `OTHER_IO`; provide structured statuses to callers rather than one generic message.
 
-**Testability:** thao tác open có ranh giới để inject, parse là logic riêng, test unit không phụ thuộc quyền OS.
+**Testability:** keep an injectable boundary on open, keep parsing logic separate, and ensure unit tests do not depend on OS permissions.
 
-**I/O:** dùng Path/Files, chọn UTF-8 tường minh; trong Stream, unwrap UncheckedIOException khi cần phân loại.
+**I/O:** use `Path`/`Files` with explicit UTF-8; inside Streams, unwrap `UncheckedIOException` when classifying.
 
-**Laziness:** nếu dùng Files.lines hoặc reader.lines, nhớ rằng lỗi có thể đến từ terminal operation chứ không chỉ lúc tạo Stream.
+**Laziness:** when using `Files.lines` or `reader.lines`, remember errors can surface from the terminal operation rather than just stream creation.
 
-**Cleanup:** mọi Reader/Stream có ownership rõ; try-with-resources; cleanup file tạm trong finally; không tác động file thật.
+**Cleanup:** every `Reader`/`Stream` has clear ownership; use try-with-resources; clean up temporary files in `finally`; never touch real files.
 
-**Disappearing file:** logic chịu được TOCTOU, không chờ Files.exists/isReadable bảo đảm, không giả định delete-while-open portable.
+**Disappearing files:** handle TOCTOU, never rely on `Files.exists`/`isReadable` as guarantees, and never assume delete-while-open is portable.
 
-**Invalid input:** tách malformed bytes và invalid record; strict validation, kiểm tra tràn số/trường rỗng/schema, không tự dùng kết quả một phần.
+**Invalid input:** separate malformed bytes from invalid records; enforce strict validation, check numeric overflow/empty fields/schema, and never silently return partial results.
 
-**Cross-platform:** test permission thật cần môi trường có danh tính và file system xác định; skip có lý do khi không đáp ứng; kiểm tra Windows/Linux nếu sản phẩm hỗ trợ cả hai.
+**Cross-platform:** real permission tests require known user identities and filesystems; skip with a reason when unqualified; verify both Windows and Linux if both are supported.
 
-**Security:** không tiết lộ path/bytes riêng tư ra client; nếu user cung cấp path, kiểm soát phạm vi truy cập/symlink; không dùng một pre-check dễ race làm biện pháp bảo vệ duy nhất.
+**Security:** never leak private paths/bytes to clients; constrain scope/symlinks for user-provided paths; never rely solely on a race-prone pre-check for protection.
 
-**Operational readiness:** có metric theo loại lỗi, thông điệp hỗ trợ sửa lỗi dữ liệu, cảnh báo lỗi I/O bất thường, chính sách retry/timeout/idempotency khi phù hợp.
+**Operational readiness:** emit metrics by error type, actionable data-fix error details, alerts on abnormal I/O errors, and retry/timeout/idempotency policies where appropriate.
 
-## 25. Tổng kết và tham khảo chính thức
+## 25. Summary and Official References
 
-**12 điều cần nhớ:**
+**12 takeaways:**
 
-1. Kiểm thử lỗi I/O phải phủ **open, read, decode, parse và close**.
-2. **AccessDeniedException** là một IOException chuyên biệt về truy cập bị từ chối; unit test có thể inject.
-3. **NoSuchFileException** mô tả tệp không tồn tại; trên nhiều provider đây là lỗi thường gặp khi open path vừa bị xóa.
-4. **Files.exists/isReadable** không khóa tệp và không bảo đảm hành động tiếp theo thành công.
-5. Tệp **biến mất trước open** khác với việc **xóa tên file sau khi đã mở handle**.
-6. Test quyền bằng ACL/chmod phụ thuộc OS và danh tính process; không nên dùng làm unit test portable duy nhất.
-7. **MalformedInputException** liên quan charset/byte; bản ghi "rice,zero" sai schema là lỗi khác.
-8. **BufferedReader.lines** có thể bọc IOException trong **UncheckedIOException** tại terminal operation.
-9. **Không dựa vào text của exception message** để phân loại lỗi.
-10. **Không công bố partial results như kết quả đầy đủ** khi parse/read thất bại giữa chừng.
-11. **Try-with-resources** giúp đóng Reader khi callback ném lỗi; fixture tạm phải được dọn đúng scope.
-12. **Dùng các API Java NIO hiện hành** và kiểm thử với phiên bản JDK được hỗ trợ.
+1. File I/O error testing must cover **open, read, decode, parse, and close**.
+2. **`AccessDeniedException`** is a specialized `IOException` for denied access; unit tests can inject it.
+3. **`NoSuchFileException`** represents a non-existent file; on many providers this occurs when opening a recently deleted path.
+4. **`Files.exists`/`isReadable`** do not lock files and do not guarantee subsequent operations succeed.
+5. A file **disappearing before open** differs from **unlinking a filename after a handle is already open**.
+6. Permission tests via ACL/`chmod` depend on OS and process identity; never use them as your sole portable unit tests.
+7. **`MalformedInputException`** relates to charset/bytes; a schema-invalid `"rice,zero"` record is a different error class.
+8. **`BufferedReader.lines`** can wrap `IOException` inside **`UncheckedIOException`** at the terminal operation.
+9. **Never rely on exception message text** to classify errors.
+10. **Never publish partial results as complete** when parsing or reading fails mid-way.
+11. **Try-with-resources** closes the `Reader` when callbacks throw; temporary fixtures must be cleaned up in proper scope.
+12. **Use current Java NIO APIs** and test against supported JDK versions.
 
-**Tài liệu Oracle Java SE 26 (API hiện hành, không dùng kỹ thuật legacy):**
+**Oracle Java SE 26 Documentation (current APIs, no legacy techniques):**
 
-- **Files** — newBufferedReader, write, delete, exists, isReadable, Files.lines, permission checks và TOCTOU: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html
-- **AccessDeniedException** — exception khi quyền truy cập không cho phép: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/AccessDeniedException.html
-- **NoSuchFileException** — truy cập đường dẫn không có tệp: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/NoSuchFileException.html
-- **FileSystemException** — cơ sở cho các lỗi file-system cụ thể: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystemException.html
-- **MalformedInputException** — byte hoặc ký tự không hợp lệ theo charset: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/MalformedInputException.html
-- **BufferedReader** — readLine, lines, đóng tài nguyên và UncheckedIOException: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedReader.html
-- **UncheckedIOException** — unchecked wrapper của IOException: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/UncheckedIOException.html
-- **Java NIO file attribute views** — kiểm thử permission tùy platform: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/package-summary.html
+- **Files** — `newBufferedReader`, `write`, `delete`, `exists`, `isReadable`, `Files.lines`, permission checks, and TOCTOU: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html
+- **AccessDeniedException** — exception when access permission is denied: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/AccessDeniedException.html
+- **NoSuchFileException** — accessing a path where no file exists: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/NoSuchFileException.html
+- **FileSystemException** — base class for specific filesystem errors: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystemException.html
+- **MalformedInputException** — byte or character sequence invalid for charset: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/MalformedInputException.html
+- **BufferedReader** — `readLine`, `lines`, resource closing, and `UncheckedIOException`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/BufferedReader.html
+- **UncheckedIOException** — unchecked wrapper around `IOException`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/UncheckedIOException.html
+- **Java NIO file attribute views** — platform-specific permission testing: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/package-summary.html
 
-**Phạm vi phiên bản:** Các lớp Path, Files và exception chuyên biệt còn áp dụng từ Java 7/8 đến các JDK hiện đại. Chương trình Java 17 dùng record, List.toList và Files.writeString nên cần Java 17+. Chương trình Java 8 dùng readLine trực tiếp, Files.write(byte[]) và các API có từ Java 8; đã biên dịch ở mức target Java 8.
+**Version scope:** `Path`, `Files`, and the specialized exception classes have applied from Java 7/8 through modern JDKs. The Java 17 program uses `record`, `List.toList`, and `Files.writeString`, so it requires Java 17+. The Java 8 program uses `readLine` directly, `Files.write(byte[])`, and Java 8 APIs; it compiled targeting Java 8.
 
-**Kết luận:** kiểm thử mạnh về file I/O không tạo các race ngẫu nhiên rồi hy vọng gặp lỗi. Hãy kiểm thử có kiểm soát từng failure mode, giữ ranh giới dễ inject, xác nhận đúng loại lỗi và cleanup, đồng thời bổ sung các bài integration test quyền thật trên môi trường mục tiêu.
+**Conclusion:** robust file I/O testing does not create random races and hope for failures. Test each failure mode under controlled conditions, keep boundaries injectable, verify exact error types and cleanup, and supplement with real-permission integration tests in the target environment.

@@ -1,89 +1,89 @@
-# Cấu hình javac --release 16 để kiểm tra cú pháp, API và bytecode đích
+# Configuring javac --release 16 to Validate Syntax, APIs, and Target Bytecode
 
-> **Chương:** Định hướng Java 16  
-> **Phạm vi:** Dùng một JDK hiện đại còn được hỗ trợ để biên dịch mã theo baseline Java 16. Bài học giải thích chính xác `--release` kiểm tra điều gì, khác `--source`/`--target` ra sao, cách cấu hình build và những giới hạn cần kiểm thử thêm.
+> **Chapter:** Java 16 Overview  
+> **Scope:** Use a modern, supported JDK to compile code against a Java 16 baseline. This lesson explains exactly what `--release` checks, how it differs from `--source`/`--target`, how to configure build tools, and which limitations still require runtime testing.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích `javac --release 16` khóa đồng thời quy tắc ngôn ngữ, API nền tảng và phiên bản class file.
-2. Phân biệt `--release` với `--source` và `--target`.
-3. Biên dịch tính năng Java 16 chính thức bằng JDK LTS mới hơn.
-4. Xác minh bytecode bằng `javap` và đọc lỗi khi API không thuộc baseline.
-5. Cấu hình Maven, Gradle và IDE để không vô tình biên dịch bằng JDK hoặc API mới hơn mục tiêu.
-6. Nhận biết những điều `--release` không kiểm tra, đặc biệt thư viện bên thứ ba và hành vi runtime.
+1. Explain how `javac --release 16` simultaneously locks language rules, platform APIs, and class file version.
+2. Distinguish `--release` from `--source` and `--target`.
+3. Compile finalized Java 16 features using a newer LTS JDK.
+4. Verify bytecode with `javap` and read errors when an API exceeds the baseline.
+5. Configure Maven, Gradle, and IDEs to avoid accidentally compiling against a newer JDK or API than intended.
+6. Recognize what `--release` does not verify—especially third-party libraries and runtime behavior.
 
-## 1. Vì sao cần `--release`?
+## 1. Why Is `--release` Needed?
 
-Một dự án có thể được biên dịch trên máy dùng JDK mới nhưng cần chạy trên một phiên bản Java thấp hơn. Ví dụ, nhóm phát triển đã cài JDK 25, nhưng ứng dụng cần duy trì khả năng chạy trên Java 16.
+A project may be built on a machine running a new JDK while still needing to run on an older Java version. For example, a team may have JDK 25 installed, yet the application must remain runnable on Java 16.
 
-Nếu chỉ yêu cầu compiler tạo file class tương thích Java 16, mã nguồn vẫn có thể vô tình gọi một API mới hơn chỉ tồn tại trong JDK 25. Khi chạy trên Java 16, chương trình có thể lỗi `NoSuchMethodError` hoặc `NoClassDefFoundError`.
+If you only instruct the compiler to emit Java 16-compatible class files, source code could still accidentally call a newer API that exists only in JDK 25. At runtime on Java 16, the program can fail with `NoSuchMethodError` or `NoClassDefFoundError`.
 
-Tùy chọn **`javac --release 16`** giải quyết phần kiểm tra ở cấp compiler: biên dịch theo quy tắc ngôn ngữ Java 16, chỉ cho phép dùng API được hỗ trợ trong Java 16 và tạo class file nhắm đến Java 16.
+The **`javac --release 16`** option handles compiler-side validation: it compiles under Java 16 language rules, allows only APIs supported in Java 16, and emits class files targeting Java 16.
 
-Điểm quan trọng: `--release 16` **không hạ cấp JDK đang cài**. Compiler vẫn là compiler của JDK hiện đại; chỉ nền tảng đích của lần biên dịch được đặt về Java 16. Đây là cách phù hợp để học và duy trì baseline Java 16 bằng một JDK còn nhận cập nhật bảo mật.
+Key point: `--release 16` **does not downgrade the installed JDK**. The compiler is still the modern JDK's compiler; only the compilation target platform is set to Java 16. This is the recommended way to learn and maintain a Java 16 baseline using a JDK that still receives security updates.
 
-## 2. `--release` kiểm soát ba lớp
+## 2. `--release` Controls Three Layers
 
-Khi gọi:
+When you invoke:
 
 ```bash
 javac --release 16 MyClass.java
 ```
 
-compiler áp dụng đồng thời:
+the compiler applies all three constraints at once:
 
-| Lớp | Điều được kiểm tra/đặt | Ví dụ |
+| Layer | What Is Checked / Set | Example |
 | --- | --- | --- |
-| **Ngôn ngữ** | Cú pháp và quy tắc ngôn ngữ của Java 16 | `record` và pattern matching cho `instanceof` được chấp nhận vì đã chính thức ở Java 16 |
-| **API nền tảng** | API Java SE và JDK được hỗ trợ, tài liệu hóa trong release 16 | `Stream.toList()` có từ 16; API xuất hiện sau Java 16 không được gọi |
-| **Bytecode** | Định dạng class file tương thích release 16 | Major version là **60** |
+| **Language** | Java 16 syntax and language rules | `record` and pattern matching for `instanceof` are accepted because they were finalized in Java 16 |
+| **Platform API** | Supported, documented Java SE and JDK APIs in release 16 | `Stream.toList()` exists in 16; APIs introduced after Java 16 cannot be called |
+| **Bytecode** | Class file format compatible with release 16 | Major version is **60** |
 
-Vì vậy, `--release` thường là lựa chọn đúng khi dự án cần một baseline Java cụ thể. Đây cũng là khuyến nghị trong tài liệu di chuyển JDK của Oracle cho compiler từ JDK 11 trở lên.
+Therefore, `--release` is generally the right choice whenever a project needs a specific Java baseline. This is also the recommendation in Oracle's JDK migration guide for compilers from JDK 11 onward.
 
-### API nào được phép dùng?
+### Which APIs Are Allowed?
 
-Tài liệu `javac` của JDK 25 mô tả `--release` biên dịch theo quy tắc ngôn ngữ của Java SE release được chọn và biên dịch mã dựa trên **tập hợp API Java SE và JDK của release đó**. Với release cũ, tập API được xác định theo phiên bản cũ tương ứng.
+The JDK 25 `javac` documentation states that `--release` compiles according to the language rules of the specified Java SE release and against the **set of Java SE and JDK APIs for that release**. For earlier releases, the API surface is determined by that older release.
 
-Đây là các API công khai, được hỗ trợ và có tài liệu. `--release` không cho phép mã dựa vào lớp nội bộ của JDK, cũng không thể dùng các tùy chọn phá vỡ đóng gói để mở rộng bề mặt API của release mục tiêu. Điều này giúp mã ít phụ thuộc vào chi tiết triển khai và bền vững hơn khi nâng cấp.
+These are public, supported, documented APIs. `--release` does not allow code to rely on internal JDK classes, nor can encapsulation-breaking flags be used to expand the API surface of the target release. This keeps code less coupled to implementation details and more resilient during upgrades.
 
-Không hiểu `--release` là “chỉ cho phép package `java.*`”. Một release có các API JDK được tài liệu hóa và export theo đặc tả của release đó. Hãy dựa vào Javadoc và tài liệu `javac` chính thức để xác định API cụ thể.
+Do not interpret `--release` as "only `java.*` packages are allowed." A release includes documented and exported JDK APIs as specified for that release. Consult official Javadoc and `javac` documentation to verify specific APIs.
 
-## 3. Khác nhau giữa `--source`, `--target` và `--release`
+## 3. Differences Among `--source`, `--target`, and `--release`
 
-Ba tùy chọn có vai trò khác nhau:
+These three options serve distinct roles:
 
-| Tùy chọn | Chức năng chính | Giới hạn nếu dùng riêng |
+| Option | Primary Role | Limitation If Used Alone |
 | --- | --- | --- |
-| `--source 16` | Yêu cầu compiler chấp nhận quy tắc ngôn ngữ Java 16 | Không tự giới hạn API mà compiler nhìn thấy |
-| `--target 16` | Tạo class file có định dạng đích Java 16 | Không tự giới hạn cú pháp và API |
-| `--release 16` | Kết hợp mức ngôn ngữ, API nền tảng và class file của Java 16 | Không kiểm tra đầy đủ dependency, môi trường và hành vi runtime |
+| `--source 16` | Accepts Java 16 language/syntax rules | Does not restrict the APIs visible to the compiler |
+| `--target 16` | Emits class files targeting Java 16 format | Does not restrict syntax or APIs |
+| `--release 16` | Combines Java 16 language rules, platform APIs, and class file format | Does not fully validate dependencies, environment, or runtime behavior |
 
-Ví dụ rủi ro: compiler chạy trên JDK 25, mã chỉ dùng cú pháp Java 11 nhưng gọi `Stream.toList()`. Nếu chỉ đặt `--source 11 --target 11`, compiler vẫn có thể nhìn thấy API Stream của JDK 25. Class file tạo ra có thể mang major version 55 nhưng chứa tham chiếu đến phương thức không tồn tại trong Java 11. Khi chạy trên Java 11, lỗi liên kết có thể xuất hiện dưới dạng `NoSuchMethodError`.
+Risk example: the compiler runs on JDK 25, and code uses only Java 11 syntax while calling `Stream.toList()`. If you pass only `--source 11 --target 11`, the compiler can still see JDK 25's Stream API. The resulting class file has major version 55 yet references a method that does not exist in Java 11. On Java 11, linkage can fail with `NoSuchMethodError`.
 
-Với `--release 11`, compiler dùng API nền tảng Java 11 nên lời gọi `Stream.toList()` bị từ chối ngay lúc biên dịch.
+With `--release 11`, the compiler uses Java 11 platform APIs, so the call to `Stream.toList()` is rejected at compile time.
 
-### Không ghép `--release` với `--source` hoặc `--target`
+### Do Not Combine `--release` with `--source` or `--target`
 
-Không viết:
+Do not write:
 
 ```bash
-# Sai: javac không cho dùng --release cùng --source/--target.
+# Invalid: javac rejects --release combined with --source/--target.
 javac --release 16 --source 16 --target 16 MyClass.java
 ```
 
-Chỉ cần:
+Use only:
 
 ```bash
 javac --release 16 MyClass.java
 ```
 
-`--release` đã thiết lập cả ba yêu cầu. Thêm `--source`/`--target` không làm kiểm tra chặt hơn mà khiến compiler báo cấu hình xung đột.
+`--release` already sets all three. Adding `--source`/`--target` does not make checks stricter; it causes the compiler to report conflicting options.
 
-## 4. Ví dụ: dùng tính năng chính thức Java 16
+## 4. Example: Using Finalized Java 16 Features
 
-Tạo file `Java16ReleaseDemo.java`:
+Create `Java16ReleaseDemo.java`:
 
 ```java
 import java.util.List;
@@ -122,46 +122,46 @@ public class Java16ReleaseDemo {
 }
 ```
 
-Ví dụ kết hợp:
+What the example combines:
 
-- `record OrderLine(...)`: mô hình hóa dữ liệu bằng record, chính thức từ Java 16.
-- `value instanceof OrderLine line`: pattern matching cho `instanceof`, chính thức từ Java 16.
-- `mapMulti(...)` và `toList()`: các phương thức Stream có từ Java 16.
-- `var`: cú pháp `var` cho biến cục bộ có từ Java 10; đây không phải tính năng mới của Java 16.
+- `record OrderLine(...)`: data modeling with records, finalized in Java 16.
+- `value instanceof OrderLine line`: pattern matching for `instanceof`, finalized in Java 16.
+- `mapMulti(...)` and `toList()`: Stream methods introduced in Java 16.
+- `var`: local variable type inference introduced in Java 10; not a new Java 16 feature.
 
-Giả sử JDK 25 đã được cài và `javac --version` xác nhận compiler đang dùng là JDK 25:
+Assuming JDK 25 is installed and `javac --version` confirms the compiler is JDK 25:
 
 ```bash
 javac --release 16 -d out Java16ReleaseDemo.java
 java -cp out Java16ReleaseDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 [2, 3]
 BOOK x 2
 ```
 
-Bạn đã dùng compiler của JDK 25 để kiểm tra mã theo Java 16 và chạy class file trên runtime JDK 25. Không cần bật preview vì tất cả tính năng trong ví dụ đều là tính năng chính thức của Java 16.
+You used the JDK 25 compiler to validate code against Java 16 and ran the compiled class files on the JDK 25 runtime. No preview flag is required because every feature in the example is finalized in Java 16.
 
-## 5. Xác minh bytecode đích
+## 5. Verifying the Target Bytecode
 
-Sau khi biên dịch, dùng `javap`:
+After compiling, run `javap`:
 
 ```bash
 javap -verbose -classpath out Java16ReleaseDemo
 ```
 
-Tìm dòng:
+Locate the line:
 
 ```text
 major version: 60
 ```
 
-Major version 60 là định dạng class file của Java 16. Một số mốc phổ biến:
+Major version 60 is the Java 16 class file format. Common milestones:
 
-| Java | Class file major version |
+| Java | Class File Major Version |
 | --- | ---: |
 | 8 | 52 |
 | 11 | 55 |
@@ -170,9 +170,9 @@ Major version 60 là định dạng class file của Java 16. Một số mốc p
 | 21 | 65 |
 | 25 | 69 |
 
-Kiểm tra major version cho biết định dạng bytecode, không chứng minh ứng dụng tương thích hoàn toàn với mọi runtime ở phiên bản đó. Một ứng dụng còn phụ thuộc API, module, thư viện bên thứ ba, native library và hành vi của JVM.
+Checking the major version verifies bytecode format; it does not prove full compatibility with every runtime of that version. An application also depends on APIs, modules, third-party libraries, native libraries, and JVM behavior.
 
-### Kiểm tra nhanh phiên bản compiler
+### Quick Compiler Version Check
 
 ```bash
 javac --version
@@ -180,13 +180,13 @@ java --version
 javac --help
 ```
 
-Hai lệnh đầu có thể trỏ đến các bản JDK khác nhau nếu `PATH` cấu hình sai. `javac --help` hiển thị các release mà compiler hiện tại hỗ trợ. Tài liệu `javac` quy định giá trị `--release` được hỗ trợ là release hiện tại và một số release trước đó; danh sách cụ thể phụ thuộc phiên bản compiler. JDK 25 hỗ trợ mục tiêu Java 16.
+The first two commands may point to different JDK installations if `PATH` is misconfigured. `javac --help` lists the releases supported by the current compiler. The `javac` documentation specifies that supported `--release` values cover the current release and a set of earlier releases; the exact list depends on the compiler version. JDK 25 supports target Java 16.
 
-Nếu compiler báo `release version 16 not supported`, hãy kiểm tra `javac --version` và đường dẫn compiler. Lỗi này thường có nghĩa bạn đang gọi một compiler quá cũ hoặc một JDK khác với dự định.
+If the compiler reports `release version 16 not supported`, check `javac --version` and your compiler path. This error usually means you are invoking an overly old compiler or a different JDK than intended.
 
-## 6. Kiểm chứng API bằng một ví dụ độc lập
+## 6. Verifying APIs with an Isolated Example
 
-Để tách lỗi API khỏi lỗi cú pháp, tạo `StreamApiCheck.java`:
+To separate API errors from syntax errors, create `StreamApiCheck.java`:
 
 ```java
 import java.util.List;
@@ -202,23 +202,23 @@ public class StreamApiCheck {
 }
 ```
 
-Biên dịch theo Java 16:
+Compile for Java 16:
 
 ```bash
 javac --release 16 -d out16 StreamApiCheck.java
 ```
 
-Lệnh phải thành công vì `Stream.toList()` có từ Java 16. Thử lại theo Java 11:
+This succeeds because `Stream.toList()` has existed since Java 16. Now try Java 11:
 
 ```bash
 javac --release 11 -d out11 StreamApiCheck.java
 ```
 
-Compiler sẽ báo không tìm thấy phương thức `toList()` trên `Stream`, bởi API này chưa tồn tại trong Java 11. Dùng phép thử độc lập này khi cần xác định chính xác một API xuất hiện ở release nào.
+The compiler reports that it cannot find `toList()` on `Stream`, because that API did not exist in Java 11. Use this isolated test whenever you need to verify which release introduced an API.
 
-### Kiểm chứng cú pháp riêng
+### Verifying Syntax Separately
 
-Tạo `RecordSyntaxCheck.java`:
+Create `RecordSyntaxCheck.java`:
 
 ```java
 public class RecordSyntaxCheck {
@@ -226,21 +226,21 @@ public class RecordSyntaxCheck {
 }
 ```
 
-Biên dịch:
+Compile:
 
 ```bash
 javac --release 16 -d out16 RecordSyntaxCheck.java
 ```
 
-Lệnh thành công vì record là tính năng chính thức ở Java 16. Nếu thử `--release 11`, compiler từ chối cú pháp record. Như vậy, một phép thử kiểm tra **ngôn ngữ**, phép thử còn lại kiểm tra **API**.
+This succeeds because records are finalized in Java 16. Under `--release 11`, the compiler rejects `record` syntax. Thus, one check tests **language syntax**, and the other tests **API availability**.
 
-## 7. Cấu hình `--release 16` trong hệ thống build
+## 7. Configuring `--release 16` in Build Systems
 
-Khi làm việc với Maven hoặc Gradle, hãy khai báo baseline trong cấu hình dự án để terminal, IDE và CI dùng cùng một mục tiêu.
+When working with Maven or Gradle, declare the baseline in project configuration so the terminal, IDE, and CI share the same target.
 
 ### Maven
 
-Với phiên bản `maven-compiler-plugin` hỗ trợ thuộc tính `maven.compiler.release`:
+With a `maven-compiler-plugin` version that supports `maven.compiler.release`:
 
 ```xml
 <properties>
@@ -248,11 +248,11 @@ Với phiên bản `maven-compiler-plugin` hỗ trợ thuộc tính `maven.compi
 </properties>
 ```
 
-Nếu dự án khai báo plugin tường minh, xác nhận phiên bản plugin hỗ trợ JDK dùng để build và thuộc tính `release`. JDK chạy Maven/toolchain là JDK hiện đại; thuộc tính trên đặt mức Java mục tiêu của mã nguồn. Không nhầm hai cấu hình này.
+If the project configures the plugin explicitly, verify that the plugin version supports both the build JDK and the `release` property. The JDK running Maven/toolchain is a modern JDK; the property sets the target Java level of the source code. Do not confuse these two settings.
 
 ### Gradle (Kotlin DSL)
 
-Chọn JDK 25 làm compiler toolchain, đặt release target 16:
+Select JDK 25 as the compiler toolchain and set the release target to 16:
 
 ```kotlin
 java {
@@ -266,130 +266,130 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Toolchain xác định JDK thực hiện biên dịch; `options.release` giới hạn ngôn ngữ/API và bytecode đầu ra. Cần dùng phiên bản Gradle hỗ trợ JDK 25 và kiểm tra tài liệu DSL của phiên bản Gradle trong dự án.
+The toolchain determines which JDK executes compilation; `options.release` constrains language, APIs, and output bytecode. Use a Gradle version that supports JDK 25 and check DSL syntax against your project's Gradle plugin docs.
 
 ### IDE
 
-Trong IntelliJ IDEA, Eclipse hoặc VS Code với Java extensions:
+In IntelliJ IDEA, Eclipse, or VS Code with Java extensions:
 
-1. Chọn JDK 25 làm JDK/toolchain của dự án.
-2. Đặt compiler release là 16 nếu dự án cần baseline Java 16.
-3. Đồng bộ cấu hình Maven/Gradle; tránh để IDE dùng một compiler khác cấu hình trong terminal.
-4. Kiểm tra lệnh build thực tế trong log để xác nhận có `--release 16`.
+1. Select JDK 25 as the project JDK/toolchain.
+2. Set the compiler release to 16 if the project requires a Java 16 baseline.
+3. Sync Maven/Gradle configuration; avoid letting the IDE use a different compiler than the terminal.
+4. Inspect the actual build command in logs to confirm `--release 16` is passed.
 
-Nếu IDE đánh dấu cú pháp là lỗi nhưng command line biên dịch thành công, kiểm tra language level và Project SDK. Nếu IDE chạy được còn CI thất bại, kiểm tra JDK, toolchain và cấu hình compiler trong pipeline.
+If the IDE highlights syntax as an error while the command line compiles cleanly, check the language level and Project SDK. If the IDE succeeds while CI fails, check the JDK, toolchain, and compiler configuration in the pipeline.
 
-## 8. Giới hạn của `--release`: những gì vẫn phải kiểm thử?
+## 8. Limitations of `--release`: What Still Requires Testing?
 
-`--release` là kiểm tra quan trọng ở compile time, nhưng **không phải trình mô phỏng toàn bộ môi trường Java 16**.
+`--release` is an essential compile-time check, but **it is not a full emulator of a Java 16 environment**.
 
-| Hạng mục | `--release 16` kiểm tra? | Cần làm thêm |
+| Item | Checked by `--release 16`? | Additional Work Needed |
 | --- | --- | --- |
-| Cú pháp/ngữ nghĩa ngôn ngữ Java 16 | Có | Kiểm tra tính năng preview riêng nếu có; ưu tiên tính năng đã final |
-| API Java SE/JDK được hỗ trợ trong release 16 | Có | Đọc Javadoc để hiểu hợp đồng, ngoại lệ và hành vi |
-| Class file target Java 16 | Có | Dùng `javap -verbose` xác minh major version 60 |
-| API của thư viện bên thứ ba | Không | Kiểm tra phiên bản thư viện, yêu cầu JDK và release notes |
-| Bytecode của dependency | Không tự hạ cấp | Kiểm tra artifact/dependency có hỗ trợ runtime mục tiêu không |
-| Reflection, service loading, cấu hình động | Không đầy đủ | Chạy integration test với cấu hình thực tế |
-| Native library, hệ điều hành, kiến trúc CPU | Không | Kiểm thử trên nền tảng triển khai |
-| GC, JIT, hiệu năng và hành vi của JVM cụ thể | Không | Benchmark và quan sát trên runtime mục tiêu |
-| Công cụ đóng gói/runtime image | Không | Kiểm thử `jlink`, `jpackage` và gói triển khai riêng |
+| Java 16 language syntax and semantics | Yes | Check preview features separately if any; prefer finalized features |
+| Supported Java SE/JDK APIs in release 16 | Yes | Read Javadoc for contracts, exceptions, and behavior |
+| Java 16 class file target | Yes | Verify major version 60 with `javap -verbose` |
+| Third-party library APIs | No | Check library versions, JDK requirements, and release notes |
+| Dependency bytecode | Not downgraded | Verify artifacts/dependencies support the target runtime |
+| Reflection, service loading, dynamic configuration | Incomplete | Run integration tests with realistic configuration |
+| Native libraries, OS, CPU architecture | No | Test on the deployment platform |
+| GC, JIT, performance, specific JVM behavior | No | Benchmark and observe on the target runtime |
+| Packaging tools / runtime images | No | Test `jlink`, `jpackage`, and distribution packages separately |
 
-### Dependency có thể phá vỡ baseline
+### Dependencies Can Break Your Baseline
 
-Giả sử mã ứng dụng được biên dịch bằng `--release 16`, nhưng một thư viện bên thứ ba được build bằng Java 21. File class của thư viện đó có thể mang major version 65. Runtime Java 16 không đọc được class file này, dù class file của ứng dụng là major version 60.
+Suppose your application code is compiled with `--release 16`, yet a third-party library was built with Java 21. That library's class files may have major version 65. A Java 16 runtime cannot load those class files even though your application's own class files are major version 60.
 
-Vì vậy:
+Therefore:
 
-- Kiểm tra ma trận hỗ trợ JDK của từng thư viện và framework.
-- Kiểm tra bytecode/dependency khi dự án yêu cầu chạy trên Java 16.
-- Đọc release notes của thư viện khi nâng phiên bản.
-- Chạy integration test trên runtime nhỏ nhất được hỗ trợ.
+- Check the JDK support matrix of every library and framework.
+- Inspect dependency bytecode when a project requires running on Java 16.
+- Read library release notes when upgrading versions.
+- Run integration tests on the minimum supported runtime.
 
-Không kết luận “ứng dụng chạy được trên Java 16” chỉ từ việc module nguồn của ứng dụng biên dịch thành công với `--release 16`.
+Do not conclude "the application runs on Java 16" merely because your application module compiles with `--release 16`.
 
-### Annotation processor và plugin build
+### Annotation Processors and Build Plugins
 
-Annotation processor, compiler plugin và một số công cụ build được **chạy trong JDK dùng để build**, không nhất thiết trong release đích. Chúng có thể yêu cầu JDK mới hơn, hoặc sinh mã nguồn/bytecode có yêu cầu riêng. Hãy kiểm tra phiên bản processor/plugin, cấu hình toolchain và đầu ra được sinh ra.
+Annotation processors, compiler plugins, and some build tools **execute on the JDK running the build**, not necessarily the target release. They may require a newer JDK or generate source/bytecode with their own requirements. Check processor/plugin versions, toolchain settings, and generated outputs.
 
-## 9. Preview features và API nội bộ không thuộc mục tiêu `--release 16`
+## 9. Preview Features and Internal APIs Are Outside `--release 16` Scope
 
-Mục tiêu của bài là các tính năng chính thức của Java 16. Cần phân biệt:
+The focus here is finalized Java 16 features. Keep these distinctions clear:
 
-- `record` và pattern matching cho `instanceof` đã chính thức trong Java 16, nên không cần `--enable-preview`.
-- Sealed classes ở Java 16 vẫn là preview; chúng trở thành chính thức trong Java 17. Không dùng cú pháp preview Java 16 làm ví dụ ổn định cho baseline này.
-- Vector API và Foreign-Memory Access API từng ở incubator trong Java 16; không coi API incubator cũ là hợp đồng ổn định.
-- API nội bộ JDK không phải API tương thích được bảo đảm. `--release` giới hạn mã vào API được hỗ trợ/tài liệu hóa và không mở các gói nội bộ bằng tùy chọn phá vỡ encapsulation.
+- `record` and pattern matching for `instanceof` were finalized in Java 16 and do not require `--enable-preview`.
+- Sealed classes were still preview in Java 16; they became final in Java 17. Do not use Java 16 preview syntax as a stable baseline example.
+- The Vector API and Foreign-Memory Access API were in incubator status in Java 16; do not treat old incubator APIs as stable contracts.
+- Internal JDK APIs are not guaranteed compatibility surfaces. `--release` restricts code to supported/documented APIs and does not open internal packages with encapsulation-breaking flags.
 
-`--enable-preview` của một compiler hiện đại dành cho preview features của chính release compiler đó. Không thể dùng JDK 25 với `--release 16 --enable-preview` để tái kích hoạt preview của Java 16. Nếu dự án cần một tính năng đã preview trước đây, hãy tìm phiên bản chính thức hiện tại và chuyển sang API/cú pháp đã final.
+`--enable-preview` on a modern compiler applies only to preview features of that compiler's own release. You cannot pass `--release 16 --enable-preview` on JDK 25 to re-enable Java 16 preview features. If a project needs a previously previewed feature, look up its current finalized version and adopt the finalized API/syntax.
 
-## 10. Đọc và xử lý lỗi thường gặp
+## 10. Diagnosing Common Errors
 
-| Thông báo/tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Message / Situation | Common Cause | How to Resolve |
 | --- | --- | --- |
-| `release version 16 not supported` | Compiler đang dùng không hỗ trợ release 16 | Kiểm tra `javac --version`, `PATH`, `JAVA_HOME`; dùng JDK hiện đại |
-| `invalid flag: --release` | Compiler quá cũ | Cài và gọi JDK mới hơn; `--release` được giới thiệu từ JDK 9 |
-| `cannot find symbol: method toList()` khi nhắm Java 11 | API chỉ có từ Java 16 | Nâng baseline lên 16 nếu được phép, hoặc dùng API có trong baseline cũ |
-| Lỗi cú pháp tại khai báo `record` khi nhắm Java 11 | Record chưa thuộc ngôn ngữ Java 11 | Chọn baseline phù hợp; không chỉ thay `--target` |
-| `class file has wrong version` hoặc `UnsupportedClassVersionError` | Runtime cũ hơn bytecode đang chạy | Nâng runtime hoặc build lại toàn bộ ứng dụng/dependency theo baseline phù hợp |
-| `NoSuchMethodError` dù class file có major version đúng | Dependency/runtime thiếu API được tham chiếu hoặc xung đột phiên bản | Kiểm tra dependency tree, API runtime và chạy test trên runtime mục tiêu |
-| IDE và CI cho kết quả khác nhau | JDK/toolchain hoặc `--release` không thống nhất | Đồng bộ Project SDK, Maven/Gradle toolchain và pipeline |
-| `--release` xung đột với `--source`/`--target` | Cấu hình đồng thời các tùy chọn loại trừ nhau | Chỉ giữ `--release` |
+| `release version 16 not supported` | Current compiler does not support release 16 | Check `javac --version`, `PATH`, `JAVA_HOME`; use a modern JDK |
+| `invalid flag: --release` | Compiler is too old | Install and invoke a newer JDK; `--release` was introduced in JDK 9 |
+| `cannot find symbol: method toList()` when targeting Java 11 | API added in Java 16 | Raise baseline to 16 if allowed, or use an API available in the older baseline |
+| Syntax error on `record` declaration when targeting Java 11 | Records are not part of Java 11 language | Pick an appropriate baseline; do not change only `--target` |
+| `class file has wrong version` or `UnsupportedClassVersionError` | Runtime is older than the bytecode being loaded | Upgrade the runtime or rebuild all application/dependency artifacts for the target baseline |
+| `NoSuchMethodError` despite matching major version | Dependency/runtime lacks the referenced API or has a version conflict | Inspect dependency tree, runtime APIs, and test on the target runtime |
+| IDE and CI give different results | JDK/toolchain or `--release` mismatch | Align Project SDK, Maven/Gradle toolchains, and pipeline |
+| `--release` conflicts with `--source`/`--target` | Mutually exclusive flags configured together | Keep only `--release` |
 
-Khi compiler từ chối một API, hãy đọc lỗi đầu tiên và tra Javadoc của đúng phương thức. Khi lỗi xuất hiện lúc chạy, kiểm tra cả runtime và dependency; không vội thay đổi tùy chọn compiler nếu nguyên nhân là thư viện.
+When the compiler rejects an API, read the first error and inspect Javadoc for that exact method. When a failure occurs at runtime, inspect both the runtime and dependencies; do not rush to change compiler flags if a library is the culprit.
 
-## 11. Quy trình chuẩn cho một dự án có baseline Java 16
+## 11. Standard Workflow for a Project with a Java 16 Baseline
 
 ```mermaid
 flowchart TD
-    A["Chọn JDK hiện còn hỗ trợ để build"] --> B["Kiểm tra javac --version"]
-    B --> C["Cấu hình --release 16"]
-    C --> D["Biên dịch mã nguồn và annotation processors"]
-    D --> E{"Compile thành công?"}
-    E -->|Không| F["Đọc lỗi: cú pháp, API hoặc cấu hình"]
+    A["Choose a currently supported JDK for builds"] --> B["Check javac --version"]
+    B --> C["Configure --release 16"]
+    C --> D["Compile source code and annotation processors"]
+    D --> E{"Compilation succeeds?"}
+    E -->|No| F["Read error: syntax, API, or config"]
     F --> C
-    E -->|Có| G["Kiểm tra major version 60 bằng javap"]
-    G --> H["Kiểm tra dependency và module"]
-    H --> I["Chạy unit/integration test trên runtime mục tiêu"]
-    I --> J{"Tương thích?"}
-    J -->|Không| K["Sửa dependency, runtime hoặc baseline"]
+    E -->|Yes| G["Verify major version 60 with javap"]
+    G --> H["Check dependencies and modules"]
+    H --> I["Run unit/integration tests on target runtime"]
+    I --> J{"Compatible?"}
+    J -->|No| K["Fix dependency, runtime, or baseline"]
     K --> C
-    J -->|Có| L["Đóng gói và phát hành theo nền tảng"]
+    J -->|Yes| L["Package and release for target platform"]
 ```
 
-Các bước này tách rõ việc compiler kiểm tra mã nguồn với việc kiểm chứng runtime. Nếu hệ thống thực tế đã chuyển sang JDK LTS mới hơn, hãy đặt baseline theo yêu cầu thật của hệ thống; chỉ giữ `--release 16` khi còn cần tương thích Java 16.
+These steps separate compiler-side source validation from runtime verification. If your production system has already moved to a newer LTS JDK, set the baseline to match your system's actual requirements; keep `--release 16` only while Java 16 compatibility is needed.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài 1 — Phân biệt ba tùy chọn
+### Exercise 1 — Distinguish the Three Options
 
-Giải thích vì sao `--source 16 --target 16` chưa bảo đảm API Java 16 khi compiler chạy trên JDK 25. Viết lại lệnh bằng `--release 16` và nêu ba điều được khóa.
+Explain why `--source 16 --target 16` does not guarantee Java 16 API compliance when compiling on JDK 25. Rewrite the command using `--release 16` and list the three aspects it locks.
 
-### Bài 2 — Kiểm tra một API
+### Exercise 2 — Check an API
 
-Tạo chương trình dùng `Stream.toList()`. Biên dịch với `--release 16`, sau đó `--release 11`. Ghi lại lỗi và đối chiếu `Since: 16` trong Javadoc `Stream`.
+Create a program calling `Stream.toList()`. Compile it with `--release 16`, then with `--release 11`. Record the error and cross-reference `Since: 16` in the `Stream` Javadoc.
 
-### Bài 3 — Kiểm tra bytecode
+### Exercise 3 — Inspect Bytecode
 
-Biên dịch một class bằng `--release 16`, chạy `javap -verbose`, tìm `major version`. Giải thích vì sao major version 60 chưa chứng minh dependency tương thích với Java 16.
+Compile a class with `--release 16`, run `javap -verbose`, and locate `major version`. Explain why major version 60 alone does not prove dependencies are compatible with Java 16.
 
-### Bài 4 — Kiểm tra cấu hình build
+### Exercise 4 — Inspect Build Configuration
 
-Trong một dự án Maven hoặc Gradle, ghi lại JDK toolchain, release target, phiên bản compiler plugin và runtime CI. Đảm bảo IDE và CI dùng cùng baseline; giải thích cách kiểm tra lệnh compiler thực tế.
+In a Maven or Gradle project, record the JDK toolchain, release target, compiler plugin version, and CI runtime. Ensure the IDE and CI use the same baseline; explain how to verify the actual compiler invocation.
 
-### Bài 5 — Chẩn đoán lỗi
+### Exercise 5 — Diagnose a Failure
 
-Một ứng dụng biên dịch thành công với `--release 16` nhưng chạy trên Java 16 gặp `UnsupportedClassVersionError` khi nạp một thư viện bên thứ ba. Hãy nêu nguyên nhân và các bước kiểm tra artifact, dependency tree, ma trận hỗ trợ của thư viện.
+An application compiles cleanly with `--release 16`, but running on Java 16 throws `UnsupportedClassVersionError` when loading a third-party library. Identify the cause and list the steps to check the artifact, dependency tree, and library compatibility matrix.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [The `javac` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — mô tả `--release`, API Java SE/JDK, các tùy chọn loại trừ và release được hỗ trợ.
-- [JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247) — thiết kế và mục tiêu của tùy chọn `--release`.
-- [Oracle JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html) — khuyến nghị dùng `--release` thay cho cặp `-source`/`-target` khi biên dịch bằng JDK hiện đại.
-- [Preview Language and VM Features — Java SE 25](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html) — quy tắc bật preview theo đúng phiên bản JDK tạo ra tính năng preview.
-- [Java SE 16 API Specification](https://docs.oracle.com/en/java/javase/16/docs/api/index.html) — đối chiếu API của Java 16.
-- [Java SE 16 — Stream API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) — `Since` và hợp đồng của `toList()`/`mapMulti()`.
-- [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394) và [JEP 395 — Records](https://openjdk.org/jeps/395) — hai tính năng ngôn ngữ chính thức Java 16.
-- [JEP 397 — Sealed Classes (Second Preview)](https://openjdk.org/jeps/397) và [JEP 409 — Sealed Classes](https://openjdk.org/jeps/409) — phân biệt preview Java 16 với mốc final Java 17.
+- [The `javac` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — details on `--release`, Java SE/JDK APIs, mutually exclusive flags, and supported releases.
+- [JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247) — design and goals of `--release`.
+- [Oracle JDK 25 Migration Guide](https://docs.oracle.com/en/java/javase/25/migrate/preparing-migration.html) — recommendation to use `--release` instead of `-source`/`-target` when compiling on modern JDKs.
+- [Preview Language and VM Features — Java SE 25](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html) — rules tying `--enable-preview` to the specific JDK release that defines a preview feature.
+- [Java SE 16 API Specification](https://docs.oracle.com/en/java/javase/16/docs/api/index.html) — Java 16 API reference.
+- [Java SE 16 — Stream API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html) — `Since` and contracts for `toList()` and `mapMulti()`.
+- [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394) and [JEP 395 — Records](https://openjdk.org/jeps/395) — finalized Java 16 language features.
+- [JEP 397 — Sealed Classes (Second Preview)](https://openjdk.org/jeps/397) and [JEP 409 — Sealed Classes](https://openjdk.org/jeps/409) — distinguish Java 16 preview from Java 17 finalization.
 
-**Nguyên tắc áp dụng:** Dùng compiler của JDK hiện còn được hỗ trợ và đặt `--release 16` khi cần kiểm tra mã theo baseline Java 16. Tùy chọn này khóa quy tắc ngôn ngữ, API nền tảng được hỗ trợ và bytecode đích; sau đó vẫn phải kiểm tra dependency, module, runtime, hệ điều hành và hành vi thực tế trước khi phát hành.
+**Rule of thumb:** Use a currently supported JDK compiler and set `--release 16` when validating code against a Java 16 baseline. This option locks language rules, supported platform APIs, and target bytecode; afterward, still verify dependencies, modules, runtime behavior, OS, and actual application behavior before releasing.

@@ -1,36 +1,36 @@
-# Tra cứu nguồn gốc tính năng và hợp đồng API hiện hành (Java 7)
+# Looking Up Feature Origins and Current API Contracts (Java 7)
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Một câu hỏi như “`Files.readAllLines` là tính năng Java 7 phải không?” thực ra có **hai phần khác nhau**: *nguồn gốc* (xuất hiện từ phiên bản nào?) và *hợp đồng hiện hành* (trên phiên bản JDK đang được dùng, phương thức bảo đảm điều gì?). Biết một tên API từ Java 7 chưa đủ để chọn nó cho ứng dụng hôm nay. Cần kiểm chứng chữ ký cụ thể, quy tắc ngôn ngữ, phiên bản hỗ trợ, hành vi được đặc tả và trường hợp lỗi.
+A question such as "Is `Files.readAllLines` a Java 7 feature?" actually has **two distinct parts**: *origin* (which version did it appear in?) and *current contract* (on the JDK version currently in use, what does the method guarantee?). Knowing an API name from Java 7 is not enough to choose it for an application today. You need to verify the exact signature, language rules, supported versions, specified behavior, and failure cases.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Truy nguồn một **cú pháp Java** bằng release notes và Java Language Specification (JLS).
-- Truy nguồn một **API** bằng tài liệu Java SE theo phiên bản, `Since` và chữ ký chính xác của từng overload.
-- Đọc hợp đồng phương thức: tham số, giá trị trả về, exception, charset, thứ tự, tài nguyên, giới hạn bộ nhớ và những điều **không được bảo đảm**.
-- Tách hành vi đặc tả khỏi hành vi riêng của một triển khai OpenJDK hoặc một lần thử nghiệm.
-- Chứng minh kết luận bằng tài liệu chính thức và ví dụ Java 17+ có thể biên dịch/chạy.
+- Trace the origin of a **Java syntax feature** using release notes and the Java Language Specification (JLS).
+- Trace the origin of an **API** using versioned Java SE documentation, `Since` tags, and exact signatures of each overload.
+- Read a method contract: parameters, return value, exceptions, charset, ordering, resources, memory bounds, and what is **not guaranteed**.
+- Separate specified behavior from behavior specific to one OpenJDK implementation or a single test run.
+- Substantiate conclusions with official documentation and compilable/runnable Java 17+ examples.
 
-**Giới hạn phạm vi:** Java 7 là **mốc lịch sử để xác định nguồn gốc**, không phải bản JDK được khuyên triển khai mới. Các kỹ thuật dưới đây dùng được khi làm việc với Java hiện đại; chỉ tra tài liệu bản cũ để xác nhận thời điểm tính năng xuất hiện, không sao chép hướng dẫn đã lỗi thời.
+**Scope boundary:** Java 7 is a **historical milestone for determining origins**, not a JDK version recommended for new deployments. The techniques below work when working with modern Java; only consult older release docs to confirm when a feature appeared, without copying outdated guidance.
 
-## 1. Ba loại câu hỏi cần ba loại nguồn
+## 1. Three Types of Questions Require Three Types of Sources
 
-| Muốn biết | Nguồn chính | Cách đọc |
+| What you want to know | Primary source | How to read |
 | --- | --- | --- |
-| Từ khi nào có `try-with-resources`, multi-catch, diamond `<>`, `switch` với `String`? | Tài liệu ngôn ngữ Java SE 7 và **JLS của phiên bản mục tiêu** | Release gốc cho mốc xuất hiện; JLS hiện hành cho cú pháp và ngữ nghĩa |
-| Có từ khi nào và dùng thế nào `Files.readAllLines(Path, Charset)`? | **Java SE API Specification / JavaDoc** hiện hành, kết hợp API tại release gốc | So đúng package, tên phương thức, kiểu/số lượng tham số và `Since` |
-| Tại sao OpenJDK trên một hệ điều hành xử lý như vậy? | Mã nguồn, issue và phép thử của **đúng bản JDK/vendor** | Cung cấp bằng chứng triển khai, không mặc nhiên là lời hứa cho mọi JDK |
+| When were `try-with-resources`, multi-catch, diamond `<>`, or `switch` with `String` added? | Java SE 7 language documentation and the **JLS of the target version** | Original release for origin milestone; current JLS for syntax and semantics |
+| When was `Files.readAllLines(Path, Charset)` added and how is it used? | Current **Java SE API Specification / JavaDoc**, combined with the original release API | Match exact package, method name, parameter types/count, and `Since` |
+| Why does OpenJDK behave a certain way on one OS? | Source code, issues, and tests of that **exact JDK/vendor build** | Provides implementation evidence, not an automatic promise for every JDK |
 
-Một **hợp đồng API** là phần hành vi tài liệu công khai cam kết để code dựa vào. Mã nguồn có thể giúp hiểu cách thực hiện nhưng thuật toán nội bộ có thể thay đổi. Thực nghiệm trên một JDK cũng không đủ để khẳng định hành vi mang tính portable nếu đặc tả không nói rõ.
+An **API contract** is the behavior the public documentation commits to so code can rely on it. Source code helps explain how something is implemented, though internal algorithms may change. Experimenting on a single JDK is also insufficient to claim portable behavior if the specification does not state it clearly.
 
-Thứ tự tham khảo nên dùng: (1) **Java SE API/JLS** theo JDK mục tiêu, (2) API/release notes/JEP/CSR chính thức cho lịch sử và thay đổi, (3) mã nguồn và kiểm thử OpenJDK, (4) bài viết cộng đồng. Không phải mọi tính năng Java 7 đều có một JEP riêng; việc không tìm thấy JEP không phủ nhận một tính năng đã xuất hiện.
+The reference order to follow: (1) **Java SE API/JLS** for the target JDK, (2) official APIs/release notes/JEPs/CSRs for history and changes, (3) OpenJDK source code and tests, (4) community articles. Not every Java 7 feature has its own JEP; failing to find a JEP does not mean a feature did not exist.
 
-## 2. Quy trình tra cứu từng bước
+## 2. Step-by-Step Lookup Process
 
-### Bước 1 — Ghim phiên bản và câu hỏi
+### Step 1 — Pin the Versions and the Question
 
-Ghi rõ **JDK dùng biên dịch**, **JDK runtime**, phiên bản Java thấp nhất mà dự án hỗ trợ và đối tượng cần tra. Ví dụ: `java.nio.file.Files.readAllLines(Path, Charset)` trên Java 17+, chứ không chỉ “Files trong Java”.
+Write down the **compile JDK**, **runtime JDK**, minimum Java version supported by the project, and the exact target to inspect. For example: `java.nio.file.Files.readAllLines(Path, Charset)` on Java 17+, rather than merely "Files in Java."
 
 ~~~bash
 java -version
@@ -38,69 +38,69 @@ javac -version
 javac --help
 ~~~
 
-`javac --release N` kiểm tra cú pháp và API công khai theo release `N`, với điều kiện compiler hiện tại hỗ trợ `N`. Danh sách release được hỗ trợ thay đổi theo phiên bản compiler và được nêu trong `javac --help`. Đừng giả định JDK mới luôn hỗ trợ `--release 7`. Không dùng `--source`/`--target` riêng lẻ thay cho việc kiểm tra tập API bằng `--release`. Kết quả biên dịch cũng chưa thay thế được kiểm thử trên runtime mục tiêu.
+`javac --release N` checks syntax and public APIs against release `N`, provided the current compiler supports `N`. The list of supported releases varies by compiler version and is printed in `javac --help`. Do not assume newer JDKs always support `--release 7`. Do not use `--source`/`--target` alone as a substitute for checking the API surface with `--release`. Compilation alone also does not replace testing on the target runtime.
 
-### Bước 2 — Tìm đúng đối tượng và đối chiếu nguồn gốc
+### Step 2 — Locate the Exact Target and Cross-Check Origins
 
-**Với cú pháp**, mở [Java SE 7 Language Enhancements](https://docs.oracle.com/javase/7/docs/technotes/guides/language/enhancements.html) để xác minh mốc xuất hiện; rồi mở [JLS §14.20.3 của Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3) khi cần quy tắc `try-with-resources` hiện hành. Cú pháp có thể được **mở rộng ở các phiên bản sau**, vì thế mốc đầu tiên không chứng minh toàn bộ cú pháp hiện tại đều hợp lệ trong Java 7.
+**For syntax**, open [Java SE 7 Language Enhancements](https://docs.oracle.com/javase/7/docs/technotes/guides/language/enhancements.html) to verify when it appeared; then open [JLS §14.20.3 of Java SE 25](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3) when you need the current rules for `try-with-resources`. Syntax can be **extended in later versions**, so the initial milestone does not prove all current syntactic forms were valid in Java 7.
 
-**Với API**, mở JavaDoc đúng bản JDK, tìm **đúng overload**; xem `Since` ở lớp và ngay tại thành viên. Nếu không có `Since` riêng, đừng tự suy ra tất cả overload ra đời cùng lúc: đối chiếu API của release gốc và các release liên tiếp. Ví dụ, phải phân biệt `readAllLines(Path, Charset)` với `readAllLines(Path)`, dù chỉ khác một tham số.
+**For APIs**, open the JavaDoc for the right JDK version and find the **exact overload**; inspect `Since` on both the class and the individual member. If a member has no separate `Since`, do not assume all overloads appeared together: compare the API in the original release and subsequent releases. For instance, you must distinguish `readAllLines(Path, Charset)` from `readAllLines(Path)`, even though they differ by only one parameter.
 
-**Với JEP/CSR/release notes**, kiểm tra trạng thái và bản phát hành thực sự; đề xuất chưa đồng nghĩa với tính năng ổn định đã có mặt. Khi không có JEP, tài liệu release và Java SE specification vẫn có thể xác nhận nguồn gốc.
+**For JEPs/CSRs/release notes**, check the status and actual release version; a proposal does not mean a stable feature is present. When no JEP exists, release documentation and the Java SE specification still confirm origins.
 
-### Bước 3 — Tách các điều khoản của hợp đồng hiện tại
+### Step 3 — Extract the Clauses of the Current Contract
 
-Đọc JavaDoc theo thứ tự: mô tả phương thức → `Parameters`/`Returns` → `Throws` → `API Note`/`Implementation Requirements` → `Since`/`Deprecated` → `See Also`. Đặt các câu hỏi sau:
+Read JavaDoc in order: method description → `Parameters`/`Returns` → `Throws` → `API Note`/`Implementation Requirements` → `Since`/`Deprecated` → `See Also`. Ask these questions:
 
-- `null` có hợp lệ không? Những ngoại lệ checked và unchecked nào được nêu?
-- Phương thức trả dữ liệu đã gom hết vào bộ nhớ hay mở một stream? Ai đóng resource?
-- Có cam kết về charset, thứ tự, thời gian đóng, tính mutable của collection, tính atomic, thread safety không?
-- Lỗi giải mã, quyền truy cập, file biến mất, tài nguyên không đủ hoặc filesystem khác nhau ảnh hưởng thế nào?
-- API có `Deprecated`, `forRemoval`, preview/incubator hay giới hạn module không? Có lựa chọn phù hợp hơn với ứng dụng hiện tại không?
+- Is `null` valid? Which checked and unchecked exceptions are listed?
+- Does the method return data already loaded into memory or open a stream? Who closes the resource?
+- Are there guarantees about charset, ordering, closing time, collection mutability, atomicity, or thread safety?
+- How do decoding errors, access permissions, disappearing files, resource exhaustion, or different filesystems behave?
+- Is the API marked `Deprecated`, `forRemoval`, preview/incubator, or subject to module boundaries? Is there a better option for today's applications?
 
-Nếu đặc tả **không hứa** một tính chất, hãy viết “không được bảo đảm”, dù triển khai bạn đang chạy tình cờ có tính chất đó.
+If the specification **does not promise** a property, write "not guaranteed," even if the implementation you happen to run exhibits that property.
 
-### Bước 4 — Kiểm chứng bằng trường hợp tái hiện
+### Step 4 — Verify with a Reproducible Case
 
-Tạo chương trình nhỏ có input độc lập, ghi lệnh compile/run, stdout và phiên bản JDK. Khi quan trọng, thêm trường hợp lỗi; sau đó so với đoạn JavaDoc/JLS đã đọc. Việc chạy thành công **xác nhận một trường hợp**, còn tài liệu đặc tả xác định hành vi mà các triển khai phải tuân theo.
+Write a small program with self-contained inputs, recording compile/run commands, stdout, and JDK version. When important, add failure cases; then compare against the JavaDoc/JLS passages you read. A successful run **verifies one case**, whereas the specification defines the behavior implementations must obey.
 
-### Bước 5 — Lưu kết luận có thể kiểm tra lại
+### Step 5 — Record a Verifiable Conclusion
 
-Ghi: tên đầy đủ và chữ ký; release đầu tiên có bằng chứng; JDK biên dịch/runtime mục tiêu; link đến **đúng phần** API/JLS; hành vi được bảo đảm, giới hạn và ngoại lệ; lựa chọn sử dụng; bằng chứng biên dịch/chạy. Đây là cách tạo một quyết định kỹ thuật có thể review trong quá trình nâng cấp Java.
+Record: full name and signature; earliest release with evidence; target compile/runtime JDK; links to the **exact** API/JLS sections; guaranteed behaviors, limits, and exceptions; usage decision; compile/run evidence. This creates a technical decision that can be reviewed during Java upgrades.
 
-## 3. Ví dụ thực tế: `Files.readAllLines(Path, Charset)`
+## 3. Practical Example: `Files.readAllLines(Path, Charset)`
 
-### 3.1. Xác minh lịch sử mà không nhầm overload
+### 3.1. Verifying History Without Confusing Overloads
 
-[Java SE 7 `Files` API](https://docs.oracle.com/javase/7/docs/api/java/nio/file/Files.html) có lớp `java.nio.file.Files` (`Since: 1.7`) và phương thức `readAllLines(Path, Charset)`. Điều đó xác nhận **overload nhận hai tham số** đã có ở Java 7.
+The [Java SE 7 `Files` API](https://docs.oracle.com/javase/7/docs/api/java/nio/file/Files.html) contains class `java.nio.file.Files` (`Since: 1.7`) and method `readAllLines(Path, Charset)`. That confirms the **two-parameter overload** existed in Java 7.
 
-Trong [Java SE 25 `Files` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html), cũng có:
+In the [Java SE 25 `Files` API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html), there are also:
 
-| Chữ ký | Mốc xuất hiện | Lưu ý |
+| Signature | Origin milestone | Notes |
 | --- | --- | --- |
-| `readAllLines(Path, Charset)` | Java 7 | Chỉ định charset tường minh |
-| `readAllLines(Path)` | Java 8 (`Since: 1.8`) | Dùng UTF-8 |
-| `readString(Path)` | Java 11 (`Since: 11`) | Đọc toàn bộ văn bản thành String, bao gồm dấu xuống dòng |
-| `lines(Path, Charset)` | Java 8 (`Since: 1.8`) | Trả Stream giữ file mở, phải đóng stream sau sử dụng |
+| `readAllLines(Path, Charset)` | Java 7 | Explicit charset specified |
+| `readAllLines(Path)` | Java 8 (`Since: 1.8`) | Uses UTF-8 |
+| `readString(Path)` | Java 11 (`Since: 11`) | Reads entire text as a String, including line terminators |
+| `lines(Path, Charset)` | Java 8 (`Since: 1.8`) | Returns a Stream keeping the file open; stream must be closed after use |
 
-**Bài học:** `Since: 1.7` của **lớp** không đồng nghĩa mọi phương thức hoặc overload trong lớp đều có từ Java 7. Khi code phải hỗ trợ một bản Java tối thiểu, so chữ ký đầy đủ với API ở bản đó.
+**Lesson:** `Since: 1.7` on a **class** does not mean every method or overload in the class dates back to Java 7. When code must support a minimum Java version, check the full signature against that version's API.
 
-### 3.2. Hợp đồng hiện còn áp dụng
+### 3.2. The Contract Still Applies Today
 
-Theo JavaDoc hiện hành, `Files.readAllLines(Path, Charset)`:
+According to current JavaDoc, `Files.readAllLines(Path, Charset)`:
 
-- Đọc **toàn bộ các dòng** vào `List<String>`, giải mã bằng charset được truyền.
-- **Đóng file** khi đã đọc xong hoặc khi lỗi I/O/runtime xảy ra trong lúc đọc; bên gọi không nhận stream mở cần đóng.
-- Nhận biết `CRLF`, `LF` và `CR`; dữ liệu `List<String>` chứa các dòng, không giữ nguyên dấu phân cách. Trong tương lai có thể nhận biết thêm ký tự xuống dòng Unicode.
-- Ném `IOException` nếu đọc hoặc giải mã byte gặp lỗi; các unchecked exception khác vẫn có thể phát sinh theo điều kiện liên quan.
-- **Không cam kết** danh sách trả về có thể chỉnh sửa; JavaDoc nói tính modifiable phụ thuộc triển khai.
-- **Không dành cho file rất lớn**, bởi mọi dòng đều nằm trong bộ nhớ.
+- Reads **all lines** into a `List<String>`, decoding with the supplied charset.
+- **Closes the file** once all lines are read or if an I/O or runtime error occurs while reading; the caller does not receive an open stream to close.
+- Recognizes `CRLF`, `LF`, and `CR`; the resulting `List<String>` contains the lines without retaining line terminators. Future releases may recognize additional Unicode line terminators.
+- Throws `IOException` if an I/O or byte-decoding error occurs; other unchecked exceptions may still arise under relevant conditions.
+- **Does not guarantee** the returned list is modifiable; JavaDoc notes that mutability is implementation-dependent.
+- **Is not intended for very large files**, since all lines reside in memory.
 
-Từ hợp đồng này có thể kết luận: dùng cho file văn bản nhỏ, charset đã biết; không suy ra `lines.add("x")` luôn thành công, không dùng nó làm giải pháp stream dữ liệu lớn.
+From this contract we can conclude: use it for small text files with a known charset; do not assume `lines.add("x")` always succeeds, and do not use it as a streaming solution for large data.
 
-### 3.3. Chương trình Java 17+ độc lập
+### 3.3. Standalone Java 17+ Program
 
-Tạo tệp `ApiContractDemo.java`:
+Create `ApiContractDemo.java`:
 
 ~~~java
 import java.io.IOException;
@@ -133,25 +133,25 @@ javac --release 17 ApiContractDemo.java
 java ApiContractDemo
 ~~~
 
-Kết quả trên hệ thống cho phép tạo/đọc/ghi file tạm:
+Output on a system permitting temp file creation/reading/writing:
 
 ~~~text
 count=2
 first=alpha
 ~~~
 
-`Files.write` tạo hai dòng UTF-8; `readAllLines` thu được đúng hai phần tử. `finally` dọn **tệp tạm**, khác với việc phương thức đọc đã tự đóng file handle. Đây là kiểm tra nhánh thành công; không chứng minh danh sách mutable hay mức sử dụng RAM với file lớn.
+`Files.write` writes two UTF-8 lines; `readAllLines` retrieves two elements. `finally` cleans up the **temp file**, which is distinct from the read method closing the file handle itself. This checks the success path; it does not prove the list is mutable or test RAM consumption on large files.
 
-### 3.4. Khi nhu cầu thay đổi, chọn API hiện hành phù hợp
+### 3.4. When Requirements Change, Pick the Right Current API
 
-| Nhu cầu thực tế | API phù hợp | Điều cần nhớ |
+| Actual need | Appropriate API | What to remember |
 | --- | --- | --- |
-| File nhỏ, cần `List<String>` | `Files.readAllLines(path, charset)` | Không bảo đảm tính mutable của List |
-| File nhỏ, cần **toàn bộ chuỗi** và dấu xuống dòng | `Files.readString(path, charset)` (Java 11+) | Đọc hết vào bộ nhớ; kiểm tra mức JDK tối thiểu |
-| File lớn, cần xử lý từng dòng | `Files.newBufferedReader(path, charset)` | Đọc dần trong `try-with-resources` |
-| Cần Stream API | `Files.lines(path, charset)` (Java 8+) | Đóng stream bằng `try-with-resources`; không để resource sống quá lâu |
+| Small file, need `List<String>` | `Files.readAllLines(path, charset)` | List mutability is not guaranteed |
+| Small file, need the **entire string** including newlines | `Files.readString(path, charset)` (Java 11+) | Loads everything into memory; check minimum JDK level |
+| Large file, need line-by-line processing | `Files.newBufferedReader(path, charset)` | Reads incrementally inside `try-with-resources` |
+| Need the Stream API | `Files.lines(path, charset)` (Java 8+) | Close the stream with `try-with-resources`; do not keep the resource open too long |
 
-Đoạn minh họa trong một phương thức (`path` và `process` do code gọi cung cấp), dùng cách đọc từng dòng vẫn phù hợp ngày nay:
+Illustrative snippet inside a method (`path` and `process` supplied by caller), using a line-by-line reading pattern still appropriate today:
 
 ~~~java
 try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
@@ -162,18 +162,18 @@ try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
 }
 ~~~
 
-`var` là cú pháp biến cục bộ từ Java 10; đây là cách viết hiện đại. Nếu target yêu cầu ngôn ngữ cũ hơn, thay `var` bằng `BufferedReader`. Ví dụ về **API đã có từ Java 7** không đồng nghĩa mọi cú pháp xung quanh cũng xuất hiện ở Java 7.
+`var` is local variable syntax from Java 10; this is modern style. If targeting an older language level, replace `var` with `BufferedReader`. An example featuring an **API from Java 7** does not mean all surrounding syntax also appeared in Java 7.
 
-## 4. Ví dụ cú pháp: nguồn gốc và hợp đồng `try-with-resources`
+## 4. Syntax Example: Origin and Contract of `try-with-resources`
 
-Tài liệu [Java SE 7 Language Enhancements](https://docs.oracle.com/javase/7/docs/technotes/guides/language/enhancements.html) ghi nhận `try-with-resources` được bổ sung ở Java 7; interface [`AutoCloseable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html) có `Since: 1.7`. [JLS §14.20.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3) giải thích ngữ nghĩa hiện hành:
+[Java SE 7 Language Enhancements](https://docs.oracle.com/javase/7/docs/technotes/guides/language/enhancements.html) documents that `try-with-resources` was added in Java 7; the [`AutoCloseable`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html) interface has `Since: 1.7`. [JLS §14.20.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3) explains the current semantics:
 
-- Resource được khởi tạo **từ trái sang phải**, đóng **theo thứ tự ngược**.
-- Nếu khởi tạo resource sau gặp lỗi, các resource đã khởi tạo vẫn được đóng.
-- Nếu phần thân `try` ném exception và `close()` cũng ném exception, exception của thân `try` là **primary**; exception đóng được giữ trong `getSuppressed()`.
-- Các phiên bản sau Java 7 mở rộng cú pháp resource để có thể tham chiếu một biến có sẵn nếu nó `final` hoặc effectively final. Vì vậy cần tra JLS của **mức ngôn ngữ đang áp dụng**, không gán mọi biến thể cú pháp hiện hành cho Java 7.
+- Resources are initialized **from left to right** and closed **in reverse order**.
+- If initializing a later resource fails, previously initialized resources are still closed.
+- If the `try` body throws an exception and `close()` also throws an exception, the `try` body's exception is **primary**; the close exception is recorded in `getSuppressed()`.
+- Versions after Java 7 extended resource syntax to reference an existing variable if it is `final` or effectively final. Thus check the JLS for the **applicable language level**, and do not attribute all current syntax variants to Java 7.
 
-Chương trình độc lập `CloseContractDemo.java`:
+Standalone program `CloseContractDemo.java`:
 
 ~~~java
 public class CloseContractDemo {
@@ -207,61 +207,61 @@ body
 close
 ~~~
 
-Lỗi `body` là primary; lỗi `close` là suppressed. Trong code ứng dụng, `close()` phải được thiết kế theo hợp đồng resource thực tế; việc chủ động ném lỗi chỉ nhằm chứng minh ngữ nghĩa đã được đặc tả. Cơ chế quản lý tài nguyên bằng `try-with-resources` vẫn phù hợp cho file, socket, JDBC và nhiều resource hiện hành.
+The `body` error is primary; the `close` error is suppressed. In application code, `close()` must be designed around real resource contracts; deliberately throwing here only proves the specified semantics. Resource management with `try-with-resources` remains appropriate for files, sockets, JDBC, and many current resources.
 
-## 5. Những lỗi thường gặp khi tra API
+## 5. Common Mistakes When Looking Up APIs
 
-1. **Nhầm bản tài liệu:** trang Java SE 7 dùng để biết **lịch sử**, nhưng hợp đồng vận hành phải đọc ở Java SE của bản JDK mà dự án dùng.
-2. **Nhầm overload:** chung tên phương thức không có nghĩa cùng `Since`; kiểm tra đầy đủ kiểu và số lượng tham số.
-3. **Nhầm implementation với specification:** code OpenJDK và thử nghiệm có thể giúp debug, nhưng không biến hành vi chưa được bảo đảm thành hợp đồng đa nền tảng.
-4. **Nhầm output thử nghiệm với cam kết:** thấy một `List` sửa được không chứng minh bản JDK khác cũng như vậy; thấy stdout đúng không xác nhận nhánh exception.
-5. **Bỏ qua vòng đời tài nguyên:** `Files.readAllLines` tự đóng file của nó; `Files.lines` trả stream giữ file mở và bên gọi cần đóng.
-6. **Không kiểm tra giới hạn dữ liệu:** API vẫn hợp lệ nhưng dùng `readAllLines` với file quá lớn có thể ngốn bộ nhớ; khi cần streaming hãy dùng API xử lý từng dòng.
-7. **Nhầm mốc xuất hiện với tính phù hợp hiện tại:** kiểm tra deprecation/`forRemoval`, preview/incubator, JDK runtime thực tế và release notes trước khi chọn API.
-8. **Dùng `--release` thiếu kiểm chứng:** compiler chỉ chấp nhận một số release; còn phải chạy test trên JDK runtime mục tiêu, đặc biệt với I/O, charset và môi trường hệ thống.
+1. **Wrong documentation version:** Java SE 7 pages tell you **history**, while operational contracts must be read in the Java SE version of the JDK your project uses.
+2. **Confusing overloads:** sharing a method name does not mean sharing the same `Since`; inspect full parameter types and counts.
+3. **Confusing implementation with specification:** OpenJDK source and experiments help with debugging, but do not turn unguaranteed behavior into a cross-platform contract.
+4. **Confusing test output with a guarantee:** seeing a mutable `List` does not prove another JDK behaves identically; seeing correct stdout does not verify exception paths.
+5. **Overlooking resource lifecycles:** `Files.readAllLines` closes its file automatically; `Files.lines` returns a stream holding the file open that the caller must close.
+6. **Ignoring data size limits:** an API may be valid, yet using `readAllLines` on huge files can exhaust memory; when streaming is needed, use line-by-line APIs.
+7. **Confusing origin milestone with current suitability:** check deprecation/`forRemoval`, preview/incubator status, actual runtime JDK, and release notes before choosing an API.
+8. **Using `--release` without verification:** the compiler only accepts certain releases; you must still run tests on the target runtime JDK, especially for I/O, charsets, and OS environment behavior.
 
-## 6. Mẫu biên bản tra cứu cho code review
+## 6. Lookup Record Template for Code Review
 
 ~~~text
-Câu hỏi: Files.readAllLines(Path, Charset) dùng được trên Java 17?
-Tên/chữ ký: java.nio.file.Files.readAllLines(Path, Charset)
-Nguồn gốc: xuất hiện trong Java SE 7 Files API.
-JDK mục tiêu: Java 17+; tài liệu hợp đồng đối chiếu: Java SE 25 Files API.
-Cam kết: giải mã theo charset chỉ định, trả toàn bộ dòng,
-          đóng file, IOException khi lỗi đọc/giải mã.
-Không cam kết: List trả về có thể chỉnh sửa.
-Giới hạn: không chọn cho file lớn.
-Kiểm tra: javac --release 17 ApiContractDemo.java
-          java ApiContractDemo -> count=2 / first=alpha
-Quyết định: dùng cho input văn bản nhỏ có giới hạn dung lượng;
-            trường hợp dữ liệu lớn dùng BufferedReader hoặc Stream có đóng.
-Bằng chứng: link Java SE 7 API, Java SE 25 API và mã kiểm tra.
+Question: Can Files.readAllLines(Path, Charset) be used on Java 17?
+Name/Signature: java.nio.file.Files.readAllLines(Path, Charset)
+Origin: appeared in Java SE 7 Files API.
+Target JDK: Java 17+; contract checked against: Java SE 25 Files API.
+Guaranteed: decodes using specified charset, returns all lines,
+            closes file, throws IOException on read/decode errors.
+Not guaranteed: returned List is modifiable.
+Limits: do not select for large files.
+Verification: javac --release 17 ApiContractDemo.java
+              java ApiContractDemo -> count=2 / first=alpha
+Decision: use for size-bounded small text inputs;
+          for large data use BufferedReader or a closed Stream.
+Evidence: Java SE 7 API link, Java SE 25 API link, and test code.
 ~~~
 
-Một kết luận đáng tin cần có **phiên bản, chữ ký, hành vi được đặc tả, giới hạn và liên kết kiểm chứng**; không sao chép nguyên quyết định sang dự án có minimum JDK hoặc khối lượng dữ liệu khác.
+A reliable conclusion requires **version, signature, specified behavior, limits, and verification links**; do not copy a decision blindly to a project with a different minimum JDK or data volume.
 
-## 7. Câu hỏi tự kiểm tra
+## 7. Self-Check Questions
 
-**1.** `Files` có `Since: 1.7`, vậy `Files.readString(Path)` cũng có từ Java 7?  
-**Đáp án:** Không. Xem `Since` của **overload cụ thể**: `readString(Path)` có từ Java 11.
+**1.** `Files` has `Since: 1.7`, so has `Files.readString(Path)` also existed since Java 7?  
+**Answer:** No. Check the `Since` of the **specific overload**: `readString(Path)` has existed since Java 11.
 
-**2.** Có thể giả định `Files.readAllLines(path, cs).add("new")` luôn chạy được?  
-**Đáp án:** Không. JavaDoc không cam kết tính mutable; nếu cần sửa, tạo collection riêng, chẳng hạn `new ArrayList<>(lines)`.
+**2.** Can you assume `Files.readAllLines(path, cs).add("new")` always works?  
+**Answer:** No. JavaDoc does not guarantee mutability; if modification is needed, create your own collection, such as `new ArrayList<>(lines)`.
 
-**3.** Nếu thân `try-with-resources` và `close()` cùng lỗi, nên kiểm tra ở đâu?  
-**Đáp án:** Exception của thân `try` là primary; dùng `getSuppressed()` để xem lỗi đóng.
+**3.** If both the `try-with-resources` body and `close()` fail, where should you look?  
+**Answer:** The `try` body's exception is primary; use `getSuppressed()` to inspect close errors.
 
-**4.** Chương trình chạy ổn trên một JDK có đủ bằng chứng về API portable?  
-**Đáp án:** Chưa. Cần đối chiếu đúng Java SE API Specification/JLS của release mục tiêu, rồi dùng test để bổ trợ.
+**4.** Is a program running cleanly on one JDK sufficient proof of API portability?  
+**Answer:** Not yet. Cross-check the exact Java SE API Specification/JLS for the target release, and use tests as supporting evidence.
 
-## Nguồn chính thống
+## Official Sources
 
-- [Java SE Documentation](https://docs.oracle.com/en/java/javase/) — danh mục các bản JDK, chọn đúng bản dự án đang sử dụng.
-- [Java SE 7 — Language Enhancements](https://docs.oracle.com/javase/7/docs/technotes/guides/language/enhancements.html) — chứng cứ nguồn gốc những cải tiến ngôn ngữ Java 7.
-- [Java SE 7 — Files API](https://docs.oracle.com/javase/7/docs/api/java/nio/file/Files.html) — chứng cứ chữ ký `Files.readAllLines(Path, Charset)` đã có ở Java 7.
-- [Java SE 25 — Files API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html) — hợp đồng API, overload, `Since` và giới hạn hiện hành.
-- [Java SE 25 — AutoCloseable API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html) và [JLS 25 §14.20.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3) — hợp đồng đóng resource, thứ tự và suppressed exceptions.
-- [Tài liệu `javac` hiện hành về `--release`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html) — hỗ trợ biên dịch theo release và giới hạn.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — nguồn tra cứu các thay đổi và cảnh báo gần đây; khi thực hiện nâng cấp phải xem bản tương ứng của **runtime thực tế**.
+- [Java SE Documentation](https://docs.oracle.com/en/java/javase/) — index of JDK releases; pick the exact version your project uses.
+- [Java SE 7 — Language Enhancements](https://docs.oracle.com/javase/7/docs/technotes/guides/language/enhancements.html) — origin evidence for Java 7 language improvements.
+- [Java SE 7 — Files API](https://docs.oracle.com/javase/7/docs/api/java/nio/file/Files.html) — evidence that the `Files.readAllLines(Path, Charset)` signature existed in Java 7.
+- [Java SE 25 — Files API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html) — current API contract, overloads, `Since`, and limits.
+- [Java SE 25 — AutoCloseable API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html) and [JLS 25 §14.20.3](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3) — resource closing contract, ordering, and suppressed exceptions.
+- [Current `javac` documentation on `--release`](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javac.html) — release compilation support and limits.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html) — source for recent changes and caveats; when upgrading, inspect the release notes matching your **actual runtime**.
 
-**Ghi nhớ:** Lịch sử Java 7 cho biết tính năng **đến từ đâu**; JavaDoc và JLS đúng phiên bản JDK mục tiêu cho biết code **có thể dựa vào điều gì hôm nay**.
+**Remember:** Java 7 history tells you **where a feature came from**; the JavaDoc and JLS for your target JDK version tell you **what code can rely on today**.

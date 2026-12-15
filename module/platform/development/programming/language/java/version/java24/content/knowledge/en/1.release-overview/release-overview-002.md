@@ -1,153 +1,153 @@
-# Phân biệt Java SE 24, JDK 24, OpenJDK và bản phân phối JDK
+# Distinguishing Java SE 24, JDK 24, OpenJDK, and JDK Distributions
 
-> **Phạm vi bài học — Tổng quan Java 24.** Bài học phân biệt **đặc tả nền tảng**, **bộ công cụ phát triển**, **dự án mã nguồn mở** và **gói JDK do nhà cung cấp phát hành**. Thông tin về vòng đời được đặt trong bối cảnh **29/11/2026** để tránh chọn bản JDK đã ngừng cập nhật cho dự án mới.
+> **Lesson Scope — Java 24 Overview.** This lesson distinguishes between **the platform specification**, **the development kit**, **the open-source project**, and **vendor-distributed JDK packages**. Lifecycle details are framed in the context of **November 29, 2026** to avoid choosing a JDK that has stopped receiving updates for new projects.
 
-## 1. Vì sao cần phân biệt bốn khái niệm?
+## 1. Why Distinguish These Four Concepts?
 
-Một nhóm phát triển có thể nói: “Dự án dùng Java 24”, “Cài OpenJDK 24” hoặc “Chuyển sang Temurin 24”. Ba câu đó không cung cấp cùng một mức thông tin:
+An engineering team might say: "The project uses Java 24", "Install OpenJDK 24", or "Switch to Temurin 24". Those three statements do not provide the same level of detail:
 
-- **Java 24** thường nói về mức phiên bản của ngôn ngữ/nền tảng mà ứng dụng hướng tới.
-- **JDK 24** nói về bộ công cụ và môi trường chạy mang phiên bản tính năng (*feature release*) 24.
-- **OpenJDK** chỉ dự án phát triển mã nguồn mở của JDK; trong ngữ cảnh tải xuống, từ này cũng có thể chỉ một bản JDK được xây dựng từ mã nguồn OpenJDK.
-- **Temurin 24**, **Oracle JDK 24** hay một bản JDK 24 khác nói thêm **ai đóng gói và phân phối**, kèm điều khoản cấp phép, nền tảng hỗ trợ, lịch cập nhật.
+- **Java 24** usually refers to the language/platform version level that the application targets.
+- **JDK 24** refers to the development kit and runtime environment carrying *feature release* version 24.
+- **OpenJDK** refers to the open-source development project for the JDK; in a download context, it can also refer to a JDK build compiled from OpenJDK source code.
+- **Temurin 24**, **Oracle JDK 24**, or another JDK 24 build additionally specifies **who packages and distributes it**, along with licensing terms, supported platforms, and update schedules.
 
-Để chọn đúng công cụ, cần trả lời riêng bốn câu hỏi: **ứng dụng cần chuẩn Java nào, dùng JDK nào để biên dịch, chạy trên bản phân phối nào và bản đó còn nhận bản vá hay không?**
+To select the right tooling, you need to answer four separate questions: **which Java standard does the application require, which JDK compiles it, which distribution runs it, and does that build still receive patches?**
 
-## 2. Java SE 24: đặc tả nền tảng
+## 2. Java SE 24: The Platform Specification
 
-**Java Platform, Standard Edition 24 (Java SE 24)** là **bộ đặc tả** quy định các thành phần và hành vi tương thích của nền tảng Java SE phiên bản 24. Đặc tả được chuẩn hóa theo **JSR 399**, bao gồm các yêu cầu liên quan đến ngôn ngữ Java, Java Virtual Machine (JVM) và các thư viện/API Java SE.
+**Java Platform, Standard Edition 24 (Java SE 24)** is **the specification suite** defining the components and conforming behavior of the Java SE platform version 24. Standardized under **JSR 399**, it covers requirements for the Java programming language, the Java Virtual Machine (JVM), and the Java SE libraries/APIs.
 
-Vì là **chuẩn**, Java SE 24 không phải một trình cài đặt và cũng không phải tên nhà cung cấp. Ví dụ:
+Because it is a **standard**, Java SE 24 is neither an installer nor a vendor name. For example:
 
-- Cú pháp ngôn ngữ được định nghĩa trong *Java Language Specification*.
-- Định dạng tệp `.class`, mô hình thực thi bytecode và nhiều quy tắc của JVM được định nghĩa trong *Java Virtual Machine Specification*.
-- Các API chuẩn, chẳng hạn `java.lang`, `java.util`, `java.util.stream`, được mô tả trong Java SE API Specification.
+- Language syntax is defined in the *Java Language Specification*.
+- The `.class` file format, bytecode execution model, and many JVM rules are defined in the *Java Virtual Machine Specification*.
+- Standard APIs, such as `java.lang`, `java.util`, and `java.util.stream`, are described in the Java SE API Specification.
 
-Một bản JDK muốn được xác nhận tương thích Java SE 24 phải đáp ứng các yêu cầu tương ứng; quy trình kiểm tra tương thích sử dụng **Java Compatibility Kit (JCK)**, thường được gọi là **TCK** của Java SE. Không nên coi mọi sản phẩm ghi “Java 24” đều đã được kiểm tra giống nhau; cần đọc công bố tương thích của nhà cung cấp.
+Any JDK build claiming Java SE 24 compatibility must satisfy the corresponding requirements; conformance testing uses the **Java Compatibility Kit (JCK)**, commonly referred to as the Java SE **TCK**. You should not assume every product labeled "Java 24" has been tested identically; read the vendor's compatibility statement.
 
-**Phân biệt quan trọng:** “API có trong một bản JDK” không tự động có nghĩa “API thuộc đặc tả Java SE”. JDK còn cung cấp các công cụ, API và tùy chọn triển khai bên ngoài phần API Java SE chuẩn.
+**Important distinction:** "An API exists in a JDK build" does not automatically mean "the API belongs to the Java SE specification." A JDK also ships tools, APIs, and implementation options outside the standard Java SE API set.
 
-## 3. JDK 24: môi trường để phát triển và chạy Java 24
+## 3. JDK 24: The Environment to Develop and Run Java 24
 
-**Java Development Kit 24 (JDK 24)** là bộ phần mềm gồm **môi trường chạy Java** và **các công cụ phát triển**. JSR 399 xác định **JDK phiên bản 24** là *reference implementation* (hiện thực tham chiếu) của Java SE 24; dự án JDK trong cộng đồng OpenJDK phát triển mã nguồn của hiện thực này.
+**Java Development Kit 24 (JDK 24)** is the software bundle containing the **Java runtime environment** and **development tools**. JSR 399 designates **JDK version 24** as the *reference implementation* of Java SE 24; the JDK project in the OpenJDK community develops the source code for this implementation.
 
-Các thành phần thường dùng trong một bản JDK 24:
+Commonly used components in a JDK 24 installation:
 
-| Công cụ/thành phần | Vai trò thực tế |
+| Tool / Component | Practical Role |
 | --- | --- |
-| `java` và JVM | Khởi chạy ứng dụng, thực thi bytecode theo mô hình Java |
-| `javac` | Biên dịch mã nguồn `.java` thành tệp `.class` |
-| Thư viện Java SE | Cung cấp các API tiêu chuẩn cho ứng dụng |
-| `jar` | Đóng gói và thao tác với tệp JAR |
-| `jlink` | Tạo ảnh runtime tùy biến theo các module cần thiết |
-| `jpackage` | Tạo gói cài ứng dụng theo nền tảng được hỗ trợ |
-| `jdeps`, `jcmd`, `jfr` | Phân tích phụ thuộc, chẩn đoán và theo dõi hành vi runtime |
+| `java` and the JVM | Launches applications and executes bytecode according to the Java model |
+| `javac` | Compiles `.java` source code into `.class` files |
+| Java SE libraries | Provides standard APIs to applications |
+| `jar` | Packages and manipulates JAR files |
+| `jlink` | Builds a custom runtime image containing only required modules |
+| `jpackage` | Creates native application installers for supported platforms |
+| `jdeps`, `jcmd`, `jfr` | Analyzes dependencies, diagnoses issues, and monitors runtime behavior |
 
-Vì vậy, khi phát triển ứng dụng Java trên JDK hiện đại, **cài JDK là đủ để biên dịch và chạy chương trình cơ bản**. Khi phân phối ứng dụng, nhóm có thể cung cấp một ảnh runtime rút gọn bằng `jlink` hoặc một gói ứng dụng tạo bằng `jpackage`; không cần mặc định yêu cầu người dùng cài một JRE độc lập.
+Accordingly, when developing Java applications on modern JDKs, **installing the JDK is sufficient to compile and run basic programs**. When distributing an application, a team can ship a trimmed runtime image built with `jlink` or an application package built with `jpackage`; there is no need to assume users must install a standalone JRE.
 
-Tên “JDK 24” mới xác định **dòng phiên bản tính năng**, chưa xác định chính xác nhà cung cấp, số bản vá, kiến trúc CPU hay chính sách hỗ trợ. Một bản phát hành cụ thể có thể mang phiên bản như `24.0.2`.
+The name "JDK 24" only identifies the **feature release line**; it does not specify the exact vendor, patch number, CPU architecture, or support policy. A concrete build may carry a version such as `24.0.2`.
 
-## 4. OpenJDK: dự án và mã nguồn, không đồng nghĩa một nhà cung cấp duy nhất
+## 4. OpenJDK: Project and Source Code, Not a Single Vendor
 
-**OpenJDK** là cộng đồng/dự án mã nguồn mở nơi mã nguồn JDK được phát triển và duy trì. Nhiều công ty, cộng tác viên và dự án có thể dùng mã nguồn này để tạo ra các bản JDK chạy được trên hệ điều hành, kiến trúc và môi trường triển khai khác nhau.
+**OpenJDK** is the open-source community/project where the JDK source code is developed and maintained. Many companies, contributors, and projects can use this source code to produce JDK builds that run across different operating systems, architectures, and deployment environments.
 
-Các phần lớn của mã nguồn OpenJDK được phát hành theo **GPL phiên bản 2 với Classpath Exception** (và các điều khoản áp dụng cho từng thành phần). Điều này **không có nghĩa mọi gói JDK do mọi nhà cung cấp phát hành đều mang cùng một giấy phép**: giấy phép của *mã nguồn*, *gói nhị phân* và *dịch vụ hỗ trợ thương mại* cần được xem riêng.
+Large portions of the OpenJDK source code are released under **GPL version 2 with the Classpath Exception** (along with component-specific terms). This **does not mean every JDK package distributed by every vendor carries the exact same license**: the licenses for the *source code*, *binary package*, and *commercial support services* must be reviewed separately.
 
-Trong tài liệu kỹ thuật, “OpenJDK 24” có thể mang một trong hai ý:
+In technical documentation, "OpenJDK 24" can mean either of two things:
 
-1. **Mã nguồn / dự án JDK 24** thuộc OpenJDK.
-2. **Bản nhị phân xây dựng từ OpenJDK 24**, do một bên cụ thể cung cấp.
+1. **The JDK 24 source code / project** within OpenJDK.
+2. **A binary build compiled from OpenJDK 24**, provided by a specific party.
 
-Vì vậy, câu “chúng ta sử dụng OpenJDK” vẫn **chưa đủ để xác định chính xác artifact triển khai**. Cần ghi thêm **nhà phân phối, phiên bản đầy đủ, nền tảng và nguồn tải**.
+Therefore, saying "we use OpenJDK" is **not enough to identify the exact deployment artifact**. You must also record **the distributor, full version, platform, and download source**.
 
-### Quan hệ giữa bốn khái niệm
+### Relationship Between the Four Concepts
 
 ```mermaid
 flowchart TD
-    A["Java SE 24<br/>Đặc tả JSR 399"]
-    B["JDK 24<br/>Bộ runtime và công cụ<br/>(có hiện thực tham chiếu)"]
-    C["OpenJDK<br/>Dự án và mã nguồn JDK"]
-    D["Các bản phân phối JDK 24<br/>Oracle JDK, Temurin, ..."]
-    A -->|"Quy định hành vi tương thích"| B
-    C -->|"Cung cấp mã nguồn để xây dựng"| B
-    C -->|"Được dùng làm cơ sở build và đóng gói"| D
-    D -.->|"Có thể được kiểm tra tương thích JCK/TCK"| A
+    A["Java SE 24<br/>JSR 399 Specification"]
+    B["JDK 24<br/>Runtime and Tools<br/>(includes Reference Implementation)"]
+    C["OpenJDK<br/>JDK Project and Source Code"]
+    D["JDK 24 Distributions<br/>Oracle JDK, Temurin, ..."]
+    A -->|"Defines compatible behavior"| B
+    C -->|"Provides source code to build"| B
+    C -->|"Used as base for builds and packaging"| D
+    D -.->|"Can be tested for JCK/TCK compatibility"| A
 ```
 
-Sơ đồ cho thấy **“chuẩn” khác với “sản phẩm cài đặt”**: ứng dụng dựa vào hành vi Java SE; nhóm phát triển chọn một JDK và một bản phân phối cụ thể để biên dịch, kiểm thử, triển khai.
+The diagram shows that **"the standard" differs from "the installed product"**: applications rely on Java SE behavior; engineering teams select a specific JDK and distribution to compile, test, and deploy.
 
-## 5. Bản phân phối JDK là gì? Chọn khác nhau ở đâu?
+## 5. What Is a JDK Distribution? Where Do Choices Differ?
 
-**Bản phân phối JDK** (*JDK distribution*) là bộ nhị phân đã được xây dựng, kiểm thử và đóng gói bởi nhà cung cấp cho một hoặc nhiều hệ điều hành, CPU và phương thức cài đặt. Các bản phân phối có thể cùng dựa trên OpenJDK và cùng nhắm đến một phiên bản Java SE, nhưng **không nhất thiết giống nhau từng bit hoặc giống chính sách hỗ trợ**.
+A **JDK distribution** is a set of binaries built, tested, and packaged by a vendor for one or more operating systems, CPUs, and installation methods. Distributions can be based on the same OpenJDK codebase and target the same Java SE version, yet **they are not necessarily bit-for-bit identical or governed by the same support policy**.
 
-| Ví dụ | Cách hiểu đúng | Điều cần kiểm tra |
+| Example | Accurate Understanding | What to Check |
 | --- | --- | --- |
-| **Oracle JDK** | Bản JDK do Oracle phát hành | Giấy phép áp dụng **cho đúng dòng và bản cập nhật**; lộ trình hỗ trợ |
-| **Oracle OpenJDK builds** | Các bản nhị phân OpenJDK do Oracle phát hành theo giấy phép mã nguồn mở | Phiên bản đang được cộng đồng duy trì và thời hạn cung cấp cập nhật |
-| **Eclipse Temurin (Adoptium)** | Bản JDK xây dựng từ OpenJDK, qua kiểm thử tương thích và AQAvit | Phiên bản và OS/CPU được phát hành, lịch kết thúc bảo trì |
-| **Amazon Corretto, Azul Zulu, BellSoft Liberica, ...** | Những dòng JDK khác được các nhà cung cấp đóng gói và bảo trì | Hệ điều hành, chứng nhận tương thích, JVM/cấu hình, giấy phép, hỗ trợ và cập nhật bảo mật |
+| **Oracle JDK** | JDK distribution released by Oracle | License applicable **to the exact line and update release**; support roadmap |
+| **Oracle OpenJDK builds** | OpenJDK binary builds released by Oracle under an open-source license | Currently community-maintained versions and update availability window |
+| **Eclipse Temurin (Adoptium)** | JDK builds compiled from OpenJDK and tested for compatibility and AQAvit | Released versions and OS/CPU targets, end-of-service-life schedule |
+| **Amazon Corretto, Azul Zulu, BellSoft Liberica, ...** | Other JDK lines packaged and maintained by respective vendors | Supported OSes, compatibility certifications, JVM/configuration, licensing, support, and security updates |
 
-*Đây là ví dụ về các dòng sản phẩm JDK, không có nghĩa mỗi nhà cung cấp vẫn phát hành hoặc hỗ trợ JDK 24 tại thời điểm đọc bài.*
+*These are examples of JDK product lines; listing them does not imply that each vendor still releases or supports JDK 24 at the time you read this.*
 
-Các yếu tố **không được suy ra chỉ từ số “24”**:
+Factors you **must not infer solely from the number "24"**:
 
-- **Bản vá bảo mật:** `24` và `24.0.2` không phải cùng mức cập nhật; gói cũ có thể có lỗ hổng đã được sửa ở gói khác.
-- **Vòng đời:** bản không LTS thường có thời gian nhận bản vá ngắn; lịch hỗ trợ của từng vendor khác nhau.
-- **Giấy phép và phân phối lại:** ví dụ, Oracle JDK 24 thuộc **Oracle No-Fee Terms and Conditions (NFTC)**; các bản Oracle OpenJDK thuộc GPLv2 với Classpath Exception. Cần đọc điều khoản gắn với gói thực tế.
-- **Nền tảng và runtime:** hệ điều hành/kiến trúc, chứng chỉ CA, trình cung cấp mật mã, thiết lập mặc định, công cụ đóng gói và hỗ trợ kỹ thuật có thể khác nhau.
-- **Tùy chọn JVM:** các cờ `-X`/`-XX` và API nội bộ thường là chi tiết của runtime, không phải lời hứa ổn định của Java SE.
+- **Security patches:** `24` and `24.0.2` are not at the same patch level; an older package may contain vulnerabilities fixed in a later one.
+- **Lifecycle:** non-LTS releases typically have a short patch window; vendor support schedules differ.
+- **Licensing and redistribution:** for instance, Oracle JDK 24 falls under the **Oracle No-Fee Terms and Conditions (NFTC)**; Oracle OpenJDK builds fall under GPLv2 with the Classpath Exception. Always read the terms tied to the actual package.
+- **Platform and runtime:** OS/architecture support, CA certificates, cryptographic providers, default settings, packaging tools, and technical support can vary.
+- **JVM options:** `-X`/`-XX` flags and internal APIs are usually runtime implementation details, not Java SE stability guarantees.
 
-**Tương thích Java SE** là điều kiện để mã Java chuẩn có hành vi dự đoán được; nó không thay thế việc **kiểm thử ứng dụng thật** trên đúng bản phân phối JDK sẽ chạy trong production.
+**Java SE compatibility** enables standard Java code to behave predictably; it does not replace **testing the actual application** on the exact JDK distribution that will run in production.
 
-## 6. Kiểm tra JDK thực sự được dùng trên máy
+## 6. Checking Which JDK Is Actually Used on a Machine
 
-Giả sử máy có nhiều JDK cùng được cài đặt. Lệnh `java` và `javac` có thể được lấy từ **hai thư mục khác nhau** do `PATH` hoặc cấu hình IDE/build tool. Vì vậy cần kiểm tra cả **runtime**, **compiler** và **nhà cung cấp**.
+Suppose a machine has multiple JDKs installed. The `java` and `javac` commands might come from **two different directories** due to `PATH` or IDE/build-tool settings. You should therefore verify the **runtime**, **compiler**, and **vendor**.
 
-### Bước 1 — Xem phiên bản runtime và compiler
+### Step 1 — Inspect Runtime and Compiler Versions
 
 ```sh
 java --version
 javac --version
 ```
 
-Với JDK 24, cả hai nên có **phiên bản tính năng 24** nếu bạn chủ đích biên dịch và chạy bằng JDK 24. Dòng đầu của `java --version` có thể kèm thông tin build/vendor, nhưng **định dạng hiển thị khác nhau** giữa các bản phân phối.
+For JDK 24, both should report **feature version 24** if you intend to compile and run with JDK 24. The first line of `java --version` may include build/vendor details, though **the output format varies** across distributions.
 
-### Bước 2 — Xem thuộc tính runtime
+### Step 2 — Inspect Runtime Properties
 
 ```sh
 java -XshowSettings:properties -version
 ```
 
-Trong kết quả, tìm các thuộc tính:
+In the output, look for these properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `java.version` | Phiên bản Java runtime, gồm số cập nhật nếu có |
-| `java.vendor` | Nhà cung cấp runtime |
-| `java.home` | Thư mục cài đặt runtime đang chạy |
-| `java.vm.name` | Tên triển khai JVM |
-| `java.vm.vendor` | Nhà cung cấp của JVM |
-| `os.arch` | Kiến trúc mà runtime nhận diện |
+| `java.version` | Java runtime version, including update number if present |
+| `java.vendor` | Runtime vendor |
+| `java.home` | Installation directory of the running runtime |
+| `java.vm.name` | JVM implementation name |
+| `java.vm.vendor` | JVM vendor |
+| `os.arch` | Architecture detected by the runtime |
 
-Các thuộc tính này trả lời **đang chạy gói nào**, còn việc chứng minh **gói đó có được hỗ trợ hay không** vẫn cần kiểm tra trang nhà cung cấp.
+These properties answer **which package is currently running**, while verifying **whether that package is still supported** still requires checking the vendor's site.
 
-### Bước 3 — Kiểm tra vị trí lệnh và cấu hình build
+### Step 3 — Check Executable Locations and Build Configuration
 
 ```sh
 # Linux/macOS
 command -v java
 command -v javac
 
-# Windows (PowerShell hoặc Command Prompt)
+# Windows (PowerShell or Command Prompt)
 where.exe java
 where.exe javac
 ```
 
-Với IDE, Gradle hoặc Maven, kiểm tra thêm **JDK của project**, **JDK dùng chạy build** và **JDK của môi trường deploy**. `JAVA_HOME` có thể giúp chọn JDK, nhưng **không bảo đảm mọi công cụ đều dùng cùng đường dẫn** nếu có cấu hình ghi đè.
+In IDEs, Gradle, or Maven, also check the **project JDK**, **build-execution JDK**, and **deployment runtime JDK**. `JAVA_HOME` helps select a JDK, but **it does not guarantee every tool uses the same path** if overrides are configured.
 
-### Bước 4 — Chạy mã Java để xác nhận runtime
+### Step 4 — Run Java Code to Confirm the Runtime
 
-Lưu tệp `JdkIdentity.java`:
+Save `JdkIdentity.java`:
 
 ```java
 public final class JdkIdentity {
@@ -161,18 +161,18 @@ public final class JdkIdentity {
 }
 ```
 
-Biên dịch và chạy với JDK đang được chọn:
+Compile and run with the selected JDK:
 
 ```sh
 javac JdkIdentity.java
 java JdkIdentity
 ```
 
-Nếu chạy bằng JDK 24, `Java feature = 24`. Giá trị `Vendor` phụ thuộc bản phân phối thực tế; **không nên hard-code tên vendor để xác định mức tương thích Java SE**.
+When run on JDK 24, `Java feature = 24`. The `Vendor` value depends on the actual distribution; **do not hard-code vendor strings to determine Java SE compatibility**.
 
-## 7. Phân biệt phiên bản biên dịch với phiên bản chạy
+## 7. Distinguishing Compilation Version from Runtime Version
 
-Ví dụ: đội phát triển **cài JDK 24** nhưng ứng dụng phải **chạy trên JDK 21**.
+Example: the development team **has JDK 24 installed**, but the application must **run on JDK 21**.
 
 ```java
 public class Hello {
@@ -182,81 +182,81 @@ public class Hello {
 }
 ```
 
-Biên dịch bằng `javac` của JDK 24, nhưng giới hạn ngôn ngữ, bytecode và API theo Java 21:
+Compile with JDK 24's `javac`, while constraining language level, bytecode, and APIs to Java 21:
 
 ```sh
 javac --release 21 Hello.java
 ```
 
-Cờ `--release 21` phù hợp hơn việc chỉ hạ `-source` và `-target` vì nó đồng thời giới hạn **các API chuẩn có thể dùng**. Sau khi biên dịch, hãy **chạy kiểm thử trên chính JDK 21 của môi trường đích**; cờ `--release` không thể kiểm tra thay các thư viện ngoài, JNI, cấu hình bảo mật hoặc khác biệt vận hành.
+The `--release 21` flag is preferable to merely lowering `-source` and `-target` because it simultaneously restricts **the standard APIs that can be used**. After compiling, **run tests on the target environment's actual JDK 21**; `--release` cannot check third-party libraries, JNI, security settings, or operational differences.
 
-Ngược lại, nếu biên dịch mặc định trên JDK 24, tệp class có thể dùng **class-file major version 68**, tương ứng Java 24; JDK 21 sẽ không thể tải class phiên bản này. Điều đó giải thích vì sao câu “biên dịch thành công trên JDK 24” **không đủ để kết luận ứng dụng chạy được trên runtime cũ**.
+Conversely, compiling with JDK 24 defaults can produce class files using **class-file major version 68**, corresponding to Java 24; JDK 21 cannot load class files of that version. That explains why "compiled cleanly on JDK 24" **is not sufficient to conclude the application runs on an older runtime**.
 
-## 8. Java 24 có tính năng nào thuộc chuẩn, tính năng nào phụ thuộc JDK?
+## 8. Which Java 24 Features Are Standard and Which Depend on the JDK?
 
-Trong phạm vi Java 24, **cần xem từng tính năng ở đúng trạng thái phát hành**, thay vì gộp mọi JEP thành “API Java SE ổn định”:
+Within Java 24, **each feature must be evaluated at its actual release status**, rather than lumping every JEP together as a "stable Java SE API":
 
-| Nhóm | Ví dụ trong JDK 24 | Cách đánh giá khi dùng |
+| Category | Examples in JDK 24 | How to Evaluate When Adopting |
 | --- | --- | --- |
-| **API được chuẩn hóa** | **Stream Gatherers (JEP 485)**, **Class-File API (JEP 484)** | Có thể dùng theo API chính thức của phiên bản đã chuẩn hóa; kiểm tra khi đặt `--release` thấp hơn |
-| **Cải tiến runtime/JVM** | Giảm tình trạng *pinning* của virtual threads khi dùng `synchronized` (**JEP 491**) | Đo hiệu năng và hành vi trên bản JDK/JVM thực tế; không coi chi tiết nội bộ JVM là một API Java SE |
-| **Khả năng/công cụ gắn với JDK** | AOT Class Loading & Linking (**JEP 483**) | Cần kiểm tra tùy chọn, quy trình tạo cache và mức hỗ trợ ở bản JDK đang triển khai; các JDK sau có thể thay đổi quy trình |
-| **Thuật toán mật mã và provider** | ML-KEM (**JEP 496**), ML-DSA (**JEP 497**) | Kiểm tra thuật toán/provider thực tế, cấu hình an ninh, khả năng liên thông với các hệ thống ngoài |
-| **Preview/incubator** | Những API/tính năng được ghi rõ trạng thái *preview* hoặc *incubator* trong tài liệu phát hành | Không mặc định coi là API cuối cùng; điều kiện biên dịch/chạy và khả năng thay đổi khác tính năng đã ổn định |
+| **Standardized APIs** | **Stream Gatherers (JEP 485)**, **Class-File API (JEP 484)** | Can be used as official APIs of the standardized release; check behavior when setting a lower `--release` |
+| **Runtime/JVM improvements** | Reducing virtual-thread *pinning* when using `synchronized` (**JEP 491**) | Measure performance and behavior on the actual JDK/JVM; do not treat JVM internals as a Java SE API |
+| **JDK-tied capabilities/tools** | AOT Class Loading & Linking (**JEP 483**) | Check options, cache-generation workflows, and support levels on the deployed JDK; later JDKs may change the workflow |
+| **Cryptographic algorithms and providers** | ML-KEM (**JEP 496**), ML-DSA (**JEP 497**) | Check available algorithms/providers, security configurations, and interoperability with external systems |
+| **Preview / incubator** | APIs/features explicitly marked *preview* or *incubator* in release documentation | Do not assume they are final APIs; compilation/runtime requirements and change risk differ from finalized features |
 
-Điều quan trọng là **phân biệt nguồn gốc tính năng**:
+It is essential to **distinguish the origin of a feature**:
 
-- **Đặc tả Java SE 24** xác định phần tiêu chuẩn cần tuân thủ.
-- **JDK/OpenJDK 24** cung cấp hiện thực cụ thể và nhiều công cụ vận hành.
-- **Bản phân phối JDK** quyết định các gói, bản vá, lịch hỗ trợ và chi tiết môi trường bạn đang sử dụng.
+- **The Java SE 24 specification** defines the standard compliance baseline.
+- **JDK/OpenJDK 24** provides the concrete implementation and many operational tools.
+- **The JDK distribution** determines the packages, patches, support schedule, and environment details you run.
 
-Một API hoàn thiện trong Java 24 không vì vậy trở thành “không dùng được” khi Java 24 hết vòng hỗ trợ. Thông thường, có thể dùng API ấy trong **dòng Java mới hơn vẫn được bảo trì**, sau khi xác minh tính tương thích và trạng thái tính năng ở phiên bản đích.
+An API finalized in Java 24 does not become "unusable" when Java 24 reaches end of support. Typically, you can use that API in **a newer maintained Java line**, after verifying compatibility and feature status in the target version.
 
-## 9. Tình trạng hỗ trợ Java 24 và lựa chọn hiện nay
+## 9. Java 24 Support Status and Present-Day Choices
 
-**Java 24 ra mắt ngày 18/03/2025 và là bản không LTS (*non-LTS*).** Vòng cập nhật thông thường của dòng Java 24 kết thúc vào khoảng **tháng 09/2025** theo lộ trình Oracle; **Eclipse Temurin 24** cũng đã được Adoptium đánh dấu **EOSL** (ngừng bảo trì, không dự kiến thêm bản build). Điều này vẫn đúng tại thời điểm **29/11/2026**.
+**Java 24 launched on March 18, 2025 and is a *non-LTS* release.** The regular update cycle for the Java 24 line ended around **September 2025** on Oracle's roadmap; **Eclipse Temurin 24** has also been marked **EOSL** by Adoptium (end of service life, with no further builds planned). This remains true as of **November 29, 2026**.
 
-Vì vậy:
+Therefore:
 
-- **Để nghiên cứu API và hành vi từng xuất hiện ở Java 24:** có thể dùng JDK 24 trong môi trường thử nghiệm được cô lập, hiểu rằng nhánh này đã cũ và cần kiểm soát nguồn tải.
-- **Để xây dựng dịch vụ dài hạn:** ưu tiên **dòng JDK LTS còn nhận bản vá**, ví dụ **Java 25 LTS** tại thời điểm biên soạn, và chọn nhà cung cấp có cam kết phù hợp với hệ điều hành, kiến trúc, chính sách bảo mật và triển khai của tổ chức.
-- **Nếu bắt buộc giữ Java 24:** phải xác nhận độc lập có nhà cung cấp nào còn cung cấp **bản vá và hỗ trợ theo hợp đồng cụ thể**; không suy từ việc vẫn tải được bản cũ rằng nó còn được bảo trì.
+- **To study APIs and behaviors introduced in Java 24:** you can use JDK 24 in an isolated test environment, understanding that the line is outdated and requires controlled download sources.
+- **To build long-lived services:** prefer **an LTS JDK line still receiving patches**, such as **Java 25 LTS** at the time of writing, and choose a vendor whose commitments fit your organization's OS, architecture, security policies, and deployment model.
+- **If forced to remain on Java 24:** independently confirm whether any vendor provides **patches and support under a specific contract**; never infer from a build still being downloadable that it is still maintained.
 
-Vòng đời **dòng Java** và vòng đời **gói của nhà cung cấp** là hai thông tin khác nhau; hãy ghi cả hai trong hồ sơ vận hành.
+The lifecycle of a **Java release line** and the lifecycle of a **vendor package** are two separate pieces of information; record both in operational documentation.
 
-## 10. Ba tình huống chọn đúng khái niệm
+## 10. Three Scenarios for Applying the Right Concept
 
-**Tình huống A — “Dự án yêu cầu Java SE 24”.** Đây là ràng buộc về **phiên bản nền tảng/API**. Hãy xác định code cần tính năng nào của Java 24, chọn bộ JDK thực thi tương thích, sau đó cân nhắc chạy trên một JDK mới hơn được hỗ trợ nếu ứng dụng và thư viện cho phép.
+**Scenario A — "The project requires Java SE 24."** This is a **platform/API version** constraint. Identify which Java 24 features the code requires, select a compatible JDK implementation, and then consider running on a newer supported JDK if the application and libraries allow.
 
-**Tình huống B — “Cả dev và production đều đã cài JDK 24”.** Vẫn có thể tồn tại khác biệt về vendor, số bản vá, cấu hình JVM và bộ chứng chỉ. Cần kiểm tra **chuỗi phiên bản đầy đủ, vendor, OS/CPU, khóa cấu hình bảo mật và bản vá**; chạy test tích hợp trên image sẽ triển khai thật.
+**Scenario B — "Both dev and production already have JDK 24 installed."** Differences in vendor, patch number, JVM settings, and certificate stores can still exist. Verify the **full version string, vendor, OS/CPU, security configuration locks, and patch level**; run integration tests on the exact image to be deployed.
 
-**Tình huống C — “Đổi từ Oracle JDK sang Temurin cùng phiên bản 24”.** Không có nghĩa phải viết lại mã chỉ vì đổi vendor khi dùng API tiêu chuẩn, nhưng vẫn cần **test tương thích, hiệu năng, TLS/mật mã, native libraries, cờ JVM và điều kiện cấp phép**. Đồng thời phải xử lý vấn đề quan trọng hơn: **JDK 24 đã ra khỏi vòng bảo trì thông thường**, nên kế hoạch nâng sang phiên bản được hỗ trợ cần được ưu tiên.
+**Scenario C — "Switching from Oracle JDK to Temurin on the same version 24."** Standard API usage does not require rewriting code just because the vendor changed, yet you still must **test compatibility, performance, TLS/cryptography, native libraries, JVM flags, and license terms**. At the same time, address the larger issue: **JDK 24 is already out of standard maintenance**, so planning an upgrade to a supported version should take priority.
 
-## 11. Checklist cho một lựa chọn JDK có thể tái lập
+## 11. Checklist for a Reproducible JDK Selection
 
-Trước khi khóa cấu hình phát triển hoặc production, ghi lại:
+Before locking down a development or production setup, document:
 
-1. **Mức Java đích:** version để biên dịch (ví dụ `--release 21`), các API bắt buộc, có dùng preview/incubator hay không.
-2. **Nhà cung cấp và artifact:** tên bản phân phối, JDK đầy đủ đến patch/build, hệ điều hành, CPU, checksum/signature và nguồn tải chính thức.
-3. **Hỗ trợ:** dòng LTS hay non-LTS, ngày kết thúc cập nhật, phạm vi bản vá bảo mật và quyền hỗ trợ từ nhà cung cấp.
-4. **Tuân thủ và pháp lý:** công bố Java SE compatibility/JCK và **điều khoản cấp phép của đúng bản nhị phân**.
-5. **Kiểm thử:** đơn vị/tích hợp, startup, GC, virtual threads, TLS/provider mật mã, JNI, container và các cờ JVM có sử dụng.
-6. **Khả năng tái lập:** đồng bộ JDK của IDE, CI, build và production; ghim artifact/container theo phiên bản, có quy trình cập nhật và rollback.
+1. **Target Java level:** compilation target (e.g., `--release 21`), required APIs, and whether any preview/incubator features are used.
+2. **Vendor and artifact:** distribution name, full JDK version down to patch/build, OS, CPU, checksum/signature, and official download source.
+3. **Support:** LTS or non-LTS line, end-of-updates date, security patch scope, and vendor support entitlement.
+4. **Compliance and legal:** Java SE compatibility/JCK statements and **license terms of the exact binary**.
+5. **Testing:** unit/integration tests, startup, GC, virtual threads, TLS/crypto providers, JNI, containers, and any JVM flags used.
+6. **Reproducibility:** align JDKs across IDE, CI, builds, and production; pin artifacts/containers by version, with update and rollback procedures.
 
-Khi báo cáo kỹ thuật, cách mô tả rõ ràng hơn “dùng Java 24” là:
+In technical reports, a clearer description than "uses Java 24" is:
 
-> “Mã nguồn biên dịch với `--release 21`; CI sử dụng JDK 25 LTS của nhà cung cấp X ở phiên bản build Y; production chạy cùng dòng build đã kiểm thử trên nền tảng Z.”
+> "Source compiled with `--release 21`; CI uses vendor X's JDK 25 LTS at build version Y; production runs the same tested build line on platform Z."
 
-Đây là **mẫu cách ghi thông tin**; X/Y/Z phải là dữ liệu thực tế của hệ thống, không phải giá trị mặc định.
+This is a **reporting template**; X/Y/Z must come from actual system data rather than placeholder defaults.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [JSR 399 — Java SE 24](https://jcp.org/en/jsr/detail?id=399): phạm vi đặc tả và hiện thực tham chiếu JDK 24.
-- [Oracle — JDK 24 Installation Guide](https://docs.oracle.com/en/java/javase/24/install/): thành phần và cài đặt JDK 24.
-- [Oracle — `javac` trong JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html): tùy chọn `--release` và biên dịch tương thích.
-- [Oracle — `java` trong JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): runtime, tùy chọn `-XshowSettings` và sự khác biệt giữa tùy chọn chuẩn/triển khai.
-- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): lộ trình hỗ trợ LTS/non-LTS.
-- [Oracle — JDK Licensing FAQs](https://www.oracle.com/java/technologies/javase/jdk-faqs.html): phân biệt giấy phép Oracle JDK và Oracle OpenJDK theo phiên bản.
-- [Eclipse Adoptium — Temurin Support](https://adoptium.net/support/): lịch phát hành, trạng thái EOSL và các dòng còn được duy trì.
-- [Eclipse Adoptium — Secure Software Development Practices](https://adoptium.net/docs/secure-software): kiểm thử Java compatibility/JCK và AQAvit.
-- [Oracle — Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-24.html): trạng thái tính năng và khác biệt giữa API cuối cùng, preview, incubator.
+- [JSR 399 — Java SE 24](https://jcp.org/en/jsr/detail?id=399): specification scope and the JDK 24 reference implementation.
+- [Oracle — JDK 24 Installation Guide](https://docs.oracle.com/en/java/javase/24/install/): JDK 24 components and installation.
+- [Oracle — `javac` in JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html): the `--release` option and compatible compilation.
+- [Oracle — `java` in JDK 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/java.html): runtime behavior, `-XshowSettings`, and differences between standard and implementation options.
+- [Oracle — Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html): LTS/non-LTS support roadmap.
+- [Oracle — JDK Licensing FAQs](https://www.oracle.com/java/technologies/javase/jdk-faqs.html): distinguishing Oracle JDK and Oracle OpenJDK licenses by version.
+- [Eclipse Adoptium — Temurin Support](https://adoptium.net/support/): release schedule, EOSL status, and maintained lines.
+- [Eclipse Adoptium — Secure Software Development Practices](https://adoptium.net/docs/secure-software): Java compatibility/JCK and AQAvit testing.
+- [Oracle — Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/25/migrate/significant-changes-jdk-24.html): feature status and differences among final, preview, and incubator features.

@@ -1,12 +1,12 @@
-# Phân biệt hằng giữ tham chiếu với đối tượng bất biến sâu
+# Distinguishing a Constant Reference Holder from a Deeply Immutable Object
 
-Trong Java, từ khóa final trên một trường tham chiếu chỉ ngăn trường đó được gán sang một tham chiếu khác sau khi đã khởi tạo. Nó không làm cho đối tượng được tham chiếu trở nên bất biến. Một đối tượng chỉ bất biến sâu khi trạng thái của chính nó và toàn bộ trạng thái có thể truy cập thông qua nó không thể bị thay đổi từ bất kỳ alias nào.
+In Java, the final keyword on a reference field only prevents that field from being reassigned to a different reference after initialization. It does not make the referenced object immutable. An object is deeply immutable only when its own state and all state reachable through it cannot be modified through any alias.
 
-Sự khác biệt này rất quan trọng khi chia sẻ dữ liệu giữa nhiều thread, xây dựng cache, giữ cấu hình dùng chung và áp dụng Lazy Constants của Java 26. LazyConstant bảo đảm nội dung được gán tối đa một lần và có thể được JVM tối ưu như hằng số; bản thân đối tượng T mà nó giữ vẫn có thể là mutable. Vì vậy, hằng giữ tham chiếu, giá trị được khởi tạo trễ và đối tượng bất biến sâu là ba khái niệm cần phân biệt.
+This distinction is critical when sharing data across multiple threads, building caches, holding shared configuration, and applying Java 26 Lazy Constants. LazyConstant guarantees its content is assigned at most once and may be optimized as a constant by the JVM; the T object it holds can still be mutable. Therefore, a constant reference holder, a lazily initialized value, and a deeply immutable object are three distinct concepts.
 
-## 1. final khóa biến tham chiếu, không khóa trạng thái đối tượng
+## 1. final Locks the Reference Variable, Not the Object State
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.ArrayList;
@@ -21,22 +21,22 @@ public class FinalReferenceDemo {
 
         System.out.println(NAMES);
 
-        // Không hợp lệ: không thể gán NAMES sang một List khác.
+        // Invalid: cannot reassign NAMES to another List.
         // NAMES = new ArrayList<>();
     }
 }
 ~~~
 
-NAMES là trường final, nên sau khi được gán, trường luôn giữ cùng một tham chiếu đến đối tượng List. Nhưng lời gọi add vẫn thay đổi trạng thái của ArrayList đó.
+NAMES is a final field, so once assigned, the field always holds the same reference to the List object. However, add calls still modify the state of that ArrayList.
 
-Có thể hiểu theo hai lớp:
+This can be understood in two layers:
 
-- **Tham chiếu**: final ngăn việc gán lại trường để trỏ sang đối tượng khác.
-- **Đối tượng**: các phương thức của đối tượng vẫn có thể thay đổi dữ liệu nội bộ nếu lớp cho phép.
+- **Reference**: final prevents reassigning the field to point to another object.
+- **Object**: the object's methods can still mutate internal data if the class permits it.
 
-Cùng nguyên tắc này áp dụng cho mảng, Date, StringBuilder, Map, Set, các đối tượng cấu hình và các lớp tự viết. Khai báo final chỉ tác động lên biến hoặc trường được khai báo.
+The same principle applies to arrays, Date, StringBuilder, Map, Set, configuration objects, and custom classes. The final modifier affects only the declared variable or field.
 
-### 1.1. final không phải deep freeze
+### 1.1. final Is Not a Deep Freeze
 
 ~~~java
 final class Account {
@@ -54,7 +54,7 @@ final class Account {
 }
 ~~~
 
-Trường id tham chiếu đến String, một kiểu bất biến. Trường roles là final nhưng tham chiếu đến List có thể thay đổi. Ngoài ra, constructor giữ nguyên tham chiếu do caller truyền vào và accessor trả trực tiếp tham chiếu đó ra ngoài. Bất kỳ bên nào giữ alias của list đều có thể thêm hoặc xóa role.
+Field id references String, an immutable type. Field roles is final, yet it references a mutable List. Furthermore, the constructor keeps the exact reference passed by the caller and the accessor returns that reference directly. Any party holding an alias to the list can add or remove roles.
 
 ~~~java
 List<String> input = new ArrayList<>();
@@ -62,37 +62,37 @@ input.add("reader");
 
 Account account = new Account("A-01", input);
 
-input.add("admin");                 // Thay đổi trạng thái nhìn thấy từ account.
-account.roles().add("operator");    // Caller cũng sửa được trực tiếp.
+input.add("admin");                 // Mutates state observed via account.
+account.roles().add("operator");    // Caller can also mutate directly.
 ~~~
 
-Đây là ví dụ về tham chiếu final nhưng trạng thái đối tượng không được đóng gói và không bất biến.
+This is an example of a final reference whose object state is neither encapsulated nor immutable.
 
-## 2. Ba khái niệm cần tách biệt
+## 2. Three Concepts to Keep Separate
 
-| Khái niệm | Điều được bảo đảm | Điều không được bảo đảm |
+| Concept | What Is Guaranteed | What Is Not Guaranteed |
 |---|---|---|
-| final reference | Trường hoặc biến không được gán lại sau khi khởi tạo | Đối tượng được tham chiếu không tự động bất biến |
-| Shallow immutability | Lớp giữ nguyên các tham chiếu hoặc nội dung ở lớp ngoài sau khi khởi tạo | Đối tượng con hoặc phần tử bên trong có thể vẫn mutable |
-| Deep immutability | Trạng thái của toàn bộ object graph có thể truy cập không thể thay đổi | Không tự có được chỉ bằng cách thêm final vào mọi trường |
+| final reference | Field or variable cannot be reassigned after initialization | The referenced object does not automatically become immutable |
+| Shallow immutability | Class retains the same outer-layer references or contents after initialization | Child objects or inner elements may still be mutable |
+| Deep immutability | State of the entire reachable object graph cannot change | Not achieved merely by adding final to every field |
 
-Deep immutability phụ thuộc vào toàn bộ object graph, không chỉ vào khai báo của lớp ngoài. Nếu một đối tượng giữ List, và list giữ các đối tượng mutable, thì việc không thể thay thế trường List vẫn chưa đủ.
+Deep immutability depends on the entire object graph, not only the outer class declaration. If an object holds a List, and the list holds mutable objects, merely preventing the List field from being replaced is not enough.
 
-Một object graph được xem là bất biến sâu khi:
+An object graph is considered deeply immutable when:
 
-- Mọi trường trạng thái đều được khởi tạo một lần và không có phương thức thay đổi trạng thái.
-- Không giữ hoặc để lộ alias có thể sửa các đối tượng con.
-- Các thành phần được tham chiếu cũng bất biến sâu, hoặc được sao chép/phòng vệ để caller không thể sửa trạng thái nội bộ.
-- Mảng và collection không bị trả trực tiếp ra ngoài nếu caller có thể sửa chúng.
-- Constructor không để lộ this trước khi khởi tạo hoàn tất.
+- All state fields are initialized once and no methods mutate state.
+- No aliases that can mutate child objects are retained or exposed.
+- Referenced components are also deeply immutable, or defensively copied so callers cannot mutate internal state.
+- Arrays and collections are not returned directly if callers can mutate them.
+- Constructors do not leak this before initialization finishes.
 
-Java không có từ khóa hoặc annotation phổ quát để compiler tự xác nhận một object graph bất biến sâu. Đây là thuộc tính của thiết kế và hợp đồng API.
+Java has no universal keyword or annotation for the compiler to verify that an object graph is deeply immutable. This is a property of design and API contract.
 
-## 3. Collection không sửa được chưa chắc bất biến sâu
+## 3. An Unmodifiable Collection Is Not Necessarily Deeply Immutable
 
-Java có nhiều API tạo collection không cho phép caller sửa cấu trúc. Tuy nhiên, cần phân biệt unmodifiable view, unmodifiable snapshot và tính bất biến của phần tử.
+Java provides multiple APIs creating collections that forbid structural modification by callers. However, you must distinguish an unmodifiable view, an unmodifiable snapshot, and element immutability.
 
-### 3.1. Collections.unmodifiableList tạo view
+### 3.1. Collections.unmodifiableList Creates a View
 
 ~~~java
 List<String> source = new ArrayList<>();
@@ -106,9 +106,9 @@ source.add("write");
 System.out.println(view); // [read, write]
 ~~~
 
-view chặn thao tác sửa thông qua chính view đó, nhưng vẫn phản ánh thay đổi từ source. Nó là một lớp bọc không cho sửa qua một đường truy cập cụ thể, không phải bản sao độc lập của dữ liệu.
+view blocks modifications through the view itself, yet still reflects changes from source. It is a wrapper forbidding modification via one specific access path, not an independent copy of the data.
 
-### 3.2. List.copyOf tạo snapshot không sửa được
+### 3.2. List.copyOf Creates an Unmodifiable Snapshot
 
 ~~~java
 List<String> source = new ArrayList<>();
@@ -120,9 +120,9 @@ source.add("write");
 System.out.println(snapshot); // [read]
 ~~~
 
-List.copyOf tạo collection không sửa được và không phản ánh thay đổi cấu trúc về sau của source. Đây là lựa chọn tốt để phòng vệ với collection đầu vào nếu phần tử cũng là kiểu bất biến.
+List.copyOf creates an unmodifiable collection that does not reflect subsequent structural changes to source. This is a good choice for defensively copying input collections when elements are also immutable types.
 
-Tuy nhiên, List.copyOf chỉ sao chép cấu trúc collection. Nó không sao chép sâu từng phần tử. Nếu phần tử là đối tượng mutable, caller vẫn có thể thay đổi đối tượng đó qua alias khác.
+However, List.copyOf only copies the collection structure. It does not deep-copy individual elements. If elements are mutable objects, a caller can still modify those objects through another alias.
 
 ~~~java
 final class Permission {
@@ -151,13 +151,13 @@ read.rename("admin");
 System.out.println(copy.get(0).name()); // admin
 ~~~
 
-Collection không cho thêm/xóa phần tử, nhưng trạng thái của phần tử Permission vẫn thay đổi. Vì vậy, collection không sửa được không đồng nghĩa với deep immutability.
+The collection forbids adding or removing elements, yet the state of the Permission element still changes. Hence, an unmodifiable collection does not equal deep immutability.
 
-## 4. Record cũng chỉ bất biến nông nếu thành phần có thể mutable
+## 4. Records Are Also Shallowly Immutable If Components Are Mutable
 
-Record tự sinh các component field final và accessor tương ứng. Điều đó giúp record phù hợp để mô hình hóa dữ liệu, nhưng record không tự động làm bất biến các đối tượng được tham chiếu.
+A record automatically generates final component fields and corresponding accessors. That makes records suitable for data modeling, yet a record does not automatically make referenced objects immutable.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -165,9 +165,9 @@ import java.util.List;
 record UserProfile(String name, List<String> tags) { }
 ~~~
 
-Hai component field là final. Tuy nhiên, constructor mặc định nhận nguyên tham chiếu List từ caller và accessor tags() trả lại tham chiếu đó. Nếu list có thể sửa, trạng thái quan sát được của UserProfile vẫn thay đổi.
+Both component fields are final. However, the default constructor takes the caller's List reference as-is and the tags() accessor returns that same reference. If the list is mutable, the observable state of UserProfile can still change.
 
-Có thể tạo snapshot cho thành phần collection trong compact constructor:
+You can create a snapshot for collection components in the compact constructor:
 
 ~~~java
 import java.util.List;
@@ -179,13 +179,13 @@ record UserProfile(String name, List<String> tags) {
 }
 ~~~
 
-Với ví dụ này, String là bất biến và tags là snapshot không sửa được. Object graph của UserProfile có thể được xem là bất biến sâu theo các thành phần đang có.
+In this example, String is immutable and tags is an unmodifiable snapshot. UserProfile's object graph can be regarded as deeply immutable given its components.
 
-Nếu record chứa List<Permission> mà Permission mutable, List.copyOf vẫn chỉ bảo vệ cấu trúc list. Cần làm cho Permission bất biến sâu hoặc chuyển các phần tử thành kiểu dữ liệu bất biến riêng trước khi lưu.
+If a record contains List<Permission> where Permission is mutable, List.copyOf still protects only the list structure. You need to make Permission deeply immutable or convert elements into immutable data types before storing them.
 
-## 5. Sao chép phòng vệ với mảng
+## 5. Defensive Copying with Arrays
 
-Mảng trong Java luôn có thể sửa phần tử. Một trường final chứa mảng chỉ khóa tham chiếu mảng:
+Arrays in Java always have mutable elements. A final field holding an array only locks the array reference:
 
 ~~~java
 final class Digest {
@@ -201,7 +201,7 @@ final class Digest {
 }
 ~~~
 
-Caller có thể sửa mảng đầu vào sau khi tạo Digest hoặc sửa mảng lấy từ accessor. Cần sao chép cả lúc nhận và lúc trả dữ liệu:
+A caller can mutate the input array after creating Digest or mutate the array retrieved from the accessor. You must copy both on input and on output:
 
 ~~~java
 final class Digest {
@@ -217,22 +217,22 @@ final class Digest {
 }
 ~~~
 
-Với byte[] như ví dụ, clone sao chép toàn bộ phần tử byte vì byte là primitive. Với Object[], clone chỉ sao chép mảng ngoài; các tham chiếu đến phần tử vẫn trỏ đến cùng đối tượng. Nếu phần tử có thể mutable, cần sao chép sâu hoặc chuyển chúng thành kiểu bất biến.
+For byte[] as in this example, clone copies all byte elements because byte is a primitive. For Object[], clone copies only the outer array; element references still point to the same objects. If elements are mutable, you must deep-copy them or convert them to immutable types.
 
-## 6. Cách thiết kế một object bất biến sâu
+## 6. How to Design a Deeply Immutable Object
 
-Có thể dùng quy trình sau khi xây dựng lớp cấu hình, dữ liệu nghiệp vụ hoặc đối tượng dùng chung giữa nhiều thread.
+You can follow this process when building configuration classes, business data, or objects shared across multiple threads.
 
-1. Khai báo các trường trạng thái là private final.
-2. Khởi tạo đầy đủ trong constructor hoặc factory trước khi đối tượng được chia sẻ.
-3. Sao chép phòng vệ dữ liệu đầu vào nếu caller có thể tiếp tục sửa nó.
-4. Không cung cấp setter hoặc phương thức thay đổi trạng thái.
-5. Không trả trực tiếp mảng, collection hoặc đối tượng mutable nội bộ.
-6. Với collection, tạo snapshot không sửa được và bảo đảm phần tử cũng bất biến sâu.
-7. Với mảng, clone khi nhận và khi trả; nếu là mảng đối tượng, đánh giá nhu cầu sao chép từng phần tử.
-8. Không để this thoát khỏi constructor qua callback, đăng ký listener hoặc thread trước khi khởi tạo hoàn tất.
+1. Declare state fields as private final.
+2. Initialize completely in a constructor or factory before the object is shared.
+3. Defensively copy input data if the caller might continue modifying it.
+4. Provide no setters or state-mutating methods.
+5. Do not directly return internal arrays, collections, or mutable objects.
+6. For collections, create an unmodifiable snapshot and ensure elements are also deeply immutable.
+7. For arrays, clone on receipt and on return; for object arrays, evaluate the need to copy individual elements.
+8. Do not let this escape from the constructor via callbacks, listener registrations, or threads before initialization completes.
 
-Ví dụ một cấu hình bất biến sâu:
+Example of a deeply immutable configuration:
 
 ~~~java
 import java.util.List;
@@ -255,11 +255,11 @@ record ServiceConfig(String name, List<Endpoint> endpoints) {
 }
 ~~~
 
-Endpoint chỉ chứa String và int; cả hai không thể bị sửa trạng thái. ServiceConfig giữ một snapshot List không sửa được của các Endpoint bất biến. Không có đường truy cập nào cho caller thay đổi cấu trúc list hoặc trạng thái endpoint, nên object graph này bất biến sâu theo mô hình dữ liệu đã định nghĩa.
+Endpoint contains only String and int; neither can be mutated. ServiceConfig holds an unmodifiable List snapshot of immutable Endpoints. There is no access path for callers to alter list structure or endpoint state, so this object graph is deeply immutable under the defined data model.
 
-## 7. LazyConstant giữ giá trị một lần, không làm đối tượng bên trong bất biến sâu
+## 7. LazyConstant Holds a Value Once; It Does Not Make the Inner Object Deeply Immutable
 
-Lazy Constants là cải tiến thư viện trong Java 26. API java.lang.LazyConstant được giới thiệu dưới dạng preview trong JEP 526 (Second Preview). Một LazyConstant ban đầu chưa có nội dung; lần gọi get() đầu tiên thực hiện computing function và lưu kết quả. Những lần gọi sau trả lại cùng nội dung đã được khởi tạo.
+Lazy Constants are a library enhancement in Java 26. The java.lang.LazyConstant API is introduced as a preview feature in JEP 526 (Second Preview). A LazyConstant initially holds no content; the first get() call runs the computing function and stores the result. Subsequent calls return the same initialized content.
 
 ~~~java
 import java.lang.LazyConstant;
@@ -281,14 +281,14 @@ final class SharedSettings {
 }
 ~~~
 
-Ở đây có hai lớp bảo đảm:
+Here there are two layers of guarantees:
 
-- LazyConstant bảo đảm nội dung được thiết lập tối đa một lần; các thread cạnh tranh gọi get() chỉ có một thread chạy computing function, những thread còn lại chờ kết quả.
-- ServiceConfig phải tự bảo đảm bất biến sâu nếu ứng dụng muốn chia sẻ cấu hình mà không cần khóa đồng bộ cho mọi thao tác đọc.
+- LazyConstant guarantees the content is set at most once; among competing threads calling get(), only one runs the computing function while the others wait for the result.
+- ServiceConfig must itself guarantee deep immutability if the application wants to share the configuration without synchronization locks on every read.
 
-Nếu thay ServiceConfig bằng một ArrayList hoặc một đối tượng mutable, LazyConstant vẫn giữ cùng tham chiếu đó sau khi khởi tạo. Các lời gọi get() trả lại cùng đối tượng; chúng không tạo bản sao và không khóa các phương thức sửa trạng thái của đối tượng.
+If ServiceConfig is replaced with an ArrayList or a mutable object, LazyConstant still holds that same reference after initialization. Calls to get() return the same object; they do not make copies and do not lock state-mutating methods of the object.
 
-Ví dụ sau minh họa sự khác biệt:
+The following example illustrates the difference:
 
 ~~~java
 import java.lang.LazyConstant;
@@ -311,70 +311,70 @@ public class ShallowLazyDemo {
 }
 ~~~
 
-LazyConstant giữ cùng tham chiếu List sau lần khởi tạo đầu tiên. Việc thêm phần tử vẫn thay đổi List vì ArrayList mutable. Tính ổn định của holder không biến giá trị thành immutable.
+LazyConstant keeps the same List reference after initial creation. Adding an element still mutates the List because ArrayList is mutable. Stability of the holder does not turn the value into an immutable object.
 
-### 7.1. Thread safety không đồng nghĩa deep immutability
+### 7.1. Thread Safety Does Not Mean Deep Immutability
 
-LazyConstant bảo đảm việc khởi tạo là atomic và at most once. Việc khởi tạo cùng nội dung được thiết lập trước khi các thread khác đọc giá trị, theo quan hệ happens-before được API quy định. Điều này giúp công bố an toàn đối tượng vừa tạo, bao gồm các trường final của nó.
+LazyConstant guarantees atomic, at-most-once initialization. Initialization along with the content is established before other threads read the value, per the happens-before relationship specified by the API. This enables safe publication of the newly created object, including its final fields.
 
-Nhưng sau khi get() trả về, nếu đối tượng được giữ có phương thức thay đổi trạng thái thì các thread vẫn có thể cùng sửa nó. Những thao tác đó cần thiết kế đồng bộ riêng hoặc loại bỏ bằng cách dùng kiểu bất biến sâu.
+However, after get() returns, if the held object has state-mutating methods, threads can still concurrently mutate it. Those operations require separate synchronization design or elimination via deeply immutable types.
 
-JVM có thể constant-fold nội dung LazyConstant khi holder được tham chiếu trực tiếp từ trường static final hoặc đi qua chuỗi trường được JVM tin cậy. Đây là quyền tối ưu hóa của implementation, không phải cam kết rằng mọi LazyConstant ở mọi vị trí đều được thay bằng hằng trong mã máy. Đặt holder ở vị trí phù hợp và đo workload thực tế trước khi kết luận có lợi ích hiệu năng.
+The JVM may constant-fold LazyConstant content when the holder is referenced directly from a static final field or through a chain of fields trusted by the JVM. This is an implementation optimization capability, not a guarantee that every LazyConstant anywhere will be replaced with a constant in machine code. Place holders appropriately and measure real workloads before concluding performance gains.
 
-LazyConstant giữ tham chiếu mạnh đến nội dung sau khi khởi tạo. Nội dung không thể được xóa khỏi holder; nếu holder sống lâu hơn nhu cầu của ứng dụng, đối tượng lớn hoặc tài nguyên được giữ lại có thể làm tăng bộ nhớ sử dụng. Computing function cũng chạy trên thread đầu tiên gọi get(); nếu hàm chặn vô thời hạn, các thread khác đang chờ cùng holder có thể chặn theo.
+LazyConstant holds a strong reference to its content after initialization. Content cannot be cleared from the holder; if a holder outlives the application's need, large objects or retained resources can increase memory usage. The computing function also runs on the first thread calling get(); if the function blocks indefinitely, other threads waiting on the same holder may block as well.
 
-Không nên diễn giải guarantee của LazyConstant thành:
+Do not interpret LazyConstant's guarantees as meaning:
 
-- Mọi trường bên trong đối tượng đều tự động final.
-- Các collection bên trong tự động chuyển thành unmodifiable.
-- Mọi lần truy cập đến đối tượng đều được khóa.
-- Mọi phương thức của đối tượng đều thread-safe.
+- Every field inside the object automatically becomes final.
+- Inner collections automatically become unmodifiable.
+- Every access to the object is locked.
+- Every method on the object is thread-safe.
 
-Bảo đảm chỉ áp dụng cho việc thiết lập nội dung của LazyConstant. Đối tượng T phải tự đáp ứng hợp đồng về tính bất biến hoặc thread safety của nó.
+The guarantee applies only to setting the LazyConstant's content. Object T must still uphold its own contract for immutability or thread safety.
 
-## 8. Trạng thái preview và thay đổi API theo JDK
+## 8. Preview Status and API Changes Across JDKs
 
-LazyConstant chưa phải API chính thức trong Java 26. Cần bật preview khi biên dịch và chạy chương trình. Trạng thái hiện hành đến ngày 27-11-2026:
+LazyConstant is not yet a standard API in Java 26. Preview must be enabled when compiling and running programs. Current status as of 2026-11-27:
 
-| Phiên bản JDK | JEP và trạng thái | Ghi chú |
+| JDK Version | JEP and Status | Notes |
 |---|---|---|
-| JDK 25 | JEP 502, Stable Values (Preview) | Tên và thiết kế API preview ban đầu; không dùng tên StableValue cho code Java 26 |
-| JDK 26 | JEP 526, Lazy Constants (Second Preview) | Có java.lang.LazyConstant; preview API |
-| JDK 27 | JEP 531, Lazy Constants (Third Preview) | Vẫn preview; API đã được tinh gọn |
+| JDK 25 | JEP 502, Stable Values (Preview) | Initial preview name and API design; do not use StableValue for Java 26 code |
+| JDK 26 | JEP 526, Lazy Constants (Second Preview) | Introduces java.lang.LazyConstant; preview API |
+| JDK 27 | JEP 531, Lazy Constants (Third Preview) | Still preview; API has been streamlined |
 
-Ở JDK 26, có các phương thức isInitialized() và orElse() trong API preview. Trong JDK 27, hai phương thức này đã bị loại bỏ. Vì vậy, ví dụ trong bài chỉ sử dụng of() và get(), là các thao tác cốt lõi tiếp tục có trong JDK 27. Không sao chép code dùng các API preview cũ mà không kiểm tra Javadoc của đúng JDK mục tiêu.
+In JDK 26, the preview API included methods isInitialized() and orElse(). In JDK 27, both methods were removed. Therefore, the examples in this lesson use only of() and get(), which are core operations retained in JDK 27. Do not copy code using older preview APIs without checking the Javadoc of the exact target JDK.
 
-JDK 27 cũng thay đổi cách xử lý lỗi của computing function: nếu hàm trả về null hoặc ném unchecked exception, LazyConstant chuyển sang error state; lần get() gây lỗi nhận NoSuchElementException có nguyên nhân, và các lần get() sau tiếp tục nhận NoSuchElementException mà không chạy lại computing function. Hành vi này khác với đặc tả JDK 26 preview, trong đó lỗi tính toán có thể để holder chưa khởi tạo và một lần get() sau có thể thử tính toán lại. Không xây dựng logic retry dựa vào hành vi của một bản preview cũ.
+JDK 27 also changed error handling for the computing function: if the function returns null or throws an unchecked exception, LazyConstant transitions to an error state; the failing get() receives NoSuchElementException with a cause, and subsequent get() calls continue receiving NoSuchElementException without re-running the computing function. This behavior differs from the JDK 26 preview specification, where computation errors could leave the holder uninitialized and a later get() could retry computation. Do not build retry logic relying on the behavior of an older preview release.
 
-### 8.1. Biên dịch và chạy với JDK 26
+### 8.1. Compiling and Running with JDK 26
 
-Với file SharedSettings.java hoặc ShallowLazyDemo.java:
+For SharedSettings.java or ShallowLazyDemo.java:
 
 ~~~sh
 javac --enable-preview --release 26 SharedSettings.java
 java --enable-preview SharedSettings
 ~~~
 
-Cả compiler và JVM đều phải bật preview của cùng bản JDK. Nếu chạy bằng JDK 26, dùng --release 26 và --enable-preview. Không lấy class file được biên dịch bằng preview của JDK 26 để chạy bằng JDK 27 hoặc JDK khác.
+Both the compiler and the JVM must enable preview for the same JDK release. If running with JDK 26, use --release 26 and --enable-preview. Do not take class files compiled with JDK 26 preview and run them on JDK 27 or another JDK.
 
-### 8.2. Kiểm tra với JDK 27 hiện hành
+### 8.2. Testing with Current JDK 27
 
-JDK 27 vẫn cung cấp LazyConstant dưới dạng preview lần thứ ba. Biên dịch lại source bằng chính JDK 27:
+JDK 27 still provides LazyConstant as a third preview. Recompile source code using JDK 27 itself:
 
 ~~~sh
 javac --enable-preview --release 27 SharedSettings.java
 java --enable-preview SharedSettings
 ~~~
 
-Không dùng lại class file preview từ JDK 26. Đặc biệt, code gọi isInitialized() hoặc orElse() theo API JDK 26 sẽ không biên dịch với API JDK 27.
+Do not reuse preview class files from JDK 26. In particular, code calling isInitialized() or orElse() per the JDK 26 API will not compile with the JDK 27 API.
 
-Vì LazyConstant vẫn là preview, không xem nó là hợp đồng API ổn định cho thư viện hoặc ứng dụng production cần nâng cấp JDK độc lập. Nếu dùng để thử nghiệm, khóa phiên bản JDK, bật preview nhất quán trong IDE, build, test và runtime, rồi kiểm tra lại API khi chuyển JDK.
+Because LazyConstant remains preview, do not treat it as a stable API contract for libraries or production applications needing independent JDK upgrades. If using it for experimentation, pin the JDK version, enable preview consistently across IDE, build, tests, and runtime, and re-check the API when changing JDKs.
 
-## 9. Lựa chọn thay thế khi không dùng preview
+## 9. Alternatives Without Using Preview Features
 
-Với ứng dụng production cần API ổn định, hãy chọn cách khởi tạo phù hợp với yêu cầu:
+For production applications requiring stable APIs, select an initialization pattern matching your requirements:
 
-### 9.1. Khởi tạo eager bằng static final
+### 9.1. Eager Initialization with static final
 
 ~~~java
 final class AppConfig {
@@ -391,9 +391,9 @@ final class AppConfig {
 }
 ~~~
 
-Đơn giản, dễ hiểu và dùng API ổn định. Đổi lại, class initialization tạo cấu hình khi lớp được khởi tạo, dù ứng dụng có sử dụng giá trị đó hay không.
+Simple, easy to understand, and uses stable APIs. In return, class initialization constructs the configuration when the class is initialized, whether the application uses that value or not.
 
-### 9.2. Initialization-on-demand holder
+### 9.2. Initialization-on-Demand Holder
 
 ~~~java
 final class AppConfig {
@@ -416,46 +416,45 @@ final class AppConfig {
 }
 ~~~
 
-Class Holder chỉ được khởi tạo khi config() được gọi lần đầu. Cơ chế khởi tạo class của JVM bảo đảm việc khởi tạo thread-safe. Đây là lựa chọn ổn định cho singleton hoặc cấu hình khởi tạo trễ không cần API preview.
+Class Holder is initialized only when config() is called for the first time. The JVM's class initialization mechanism guarantees thread-safe initialization. This is a stable choice for lazily initialized singletons or configurations without needing preview APIs.
 
-Cả hai cách trên vẫn cần ServiceConfig được thiết kế bất biến sâu nếu muốn chia sẻ an toàn. Cách khởi tạo trễ không thay thế thiết kế dữ liệu bất biến.
+Both approaches still require ServiceConfig to be designed as deeply immutable if it is to be shared safely. Lazy initialization is no substitute for immutable data design.
 
-## 10. Lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-| Cách hiểu sai | Thực tế | Cách xử lý |
+| Misconception | Reality | How to Handle |
 |---|---|---|
-| Trường final làm đối tượng bất biến | Chỉ khóa việc gán lại tham chiếu | Kiểm tra mọi đường sửa trạng thái của đối tượng |
-| Record tự động deep immutable | Component field final nhưng component object có thể mutable | Sao chép phòng vệ và bảo đảm component bất biến |
-| Collections.unmodifiableList là bản sao | Đây là view không sửa được, vẫn phản ánh thay đổi từ collection nền | Dùng List.copyOf khi cần snapshot cấu trúc |
-| List.copyOf sao chép sâu | Chỉ tạo snapshot cấu trúc; phần tử vẫn được dùng chung | Dùng phần tử bất biến hoặc sao chép từng phần tử |
-| Mảng final không thể bị sửa | Có thể sửa từng phần tử qua mọi alias | Clone khi nhận và khi trả; clone sâu nếu là mảng object |
-| LazyConstant làm T immutable | Chỉ đảm bảo nội dung holder được thiết lập một lần | Thiết kế T bất biến sâu hoặc tự quản lý đồng bộ |
-| LazyConstant get() luôn là cache thread-safe cho mọi trạng thái bên trong | Chỉ quá trình khởi tạo holder được bảo đảm | Không sửa T sau khi công bố hoặc đồng bộ riêng |
-| Preview của JDK 26 có thể dùng nguyên trạng trên JDK 27 | Preview API có thể thay đổi giữa các bản phát hành | Biên dịch và chạy bằng đúng JDK mục tiêu; kiểm tra Javadoc |
-| LazyConstant đã là API production ổn định | JDK 26 và JDK 27 đều ghi nhận API preview | Dùng phương án khởi tạo ổn định nếu không chấp nhận preview |
+| A final field makes the object immutable | Only locks reference reassignment | Inspect every path that can mutate object state |
+| Records are automatically deeply immutable | Component fields are final, but component objects may be mutable | Defensively copy and ensure components are immutable |
+| Collections.unmodifiableList is a copy | It is an unmodifiable view that still reflects changes from the backing collection | Use List.copyOf when a structural snapshot is needed |
+| List.copyOf deep-copies elements | Only creates a structural snapshot; elements are still shared | Use immutable elements or copy individual elements |
+| A final array cannot be modified | Individual elements can be modified via any alias | Clone on receipt and on return; deep-clone object arrays |
+| LazyConstant makes T immutable | Only guarantees holder content is set once | Design T to be deeply immutable or manage synchronization separately |
+| LazyConstant get() is always a thread-safe cache for inner state | Only holder initialization is guaranteed | Do not mutate T after publication or synchronize separately |
+| JDK 26 preview works as-is on JDK 27 | Preview APIs may change across releases | Compile and run with the exact target JDK; check Javadoc |
+| LazyConstant is already a stable production API | Both JDK 26 and JDK 27 list the API as preview | Use stable initialization options if preview is unacceptable |
 
-## 11. Checklist đánh giá một hằng tham chiếu
+## 11. Checklist for Evaluating a Constant Reference
 
-- [ ] Trường final chỉ được xem là khóa tham chiếu, không mặc định là khóa trạng thái đối tượng.
-- [ ] Đã xác định mọi alias giữ tham chiếu đến đối tượng và các thành phần con.
-- [ ] Collection đầu vào đã được sao chép phòng vệ nếu caller có thể sửa.
-- [ ] Collection trả ra không để lộ trạng thái nội bộ có thể thay đổi.
-- [ ] Phần tử của collection cũng bất biến hoặc được sao chép sâu.
-- [ ] Mảng được clone khi nhận và khi trả.
-- [ ] Record được đánh giá theo từng component, không chỉ theo modifier final.
-- [ ] Constructor không để lộ this trước khi hoàn tất khởi tạo.
-- [ ] Nếu chia sẻ giữa thread, đã phân biệt safe publication với thread safety của các thao tác về sau.
-- [ ] Nếu dùng LazyConstant, đã xác nhận JDK và preview version; không giả định nó làm đối tượng T bất biến sâu.
-- [ ] Với production không bật preview, đã cân nhắc static final hoặc initialization-on-demand holder.
+- [ ] A final field is treated only as locking the reference, not assumed to lock object state.
+- [ ] All aliases holding references to the object and its child components have been identified.
+- [ ] Input collections are defensively copied if callers could mutate them.
+- [ ] Returned collections do not expose mutable internal state.
+- [ ] Collection elements are also immutable or deep-copied.
+- [ ] Arrays are cloned when received and when returned.
+- [ ] Records are evaluated component by component, not solely by the final modifier.
+- [ ] Constructors do not leak this before initialization finishes.
+- [ ] When shared across threads, safe publication is distinguished from thread safety of subsequent operations.
+- [ ] If using LazyConstant, JDK and preview versions are verified; it is not assumed to make T deeply immutable.
+- [ ] For production without preview enabled, static final or initialization-on-demand holder is considered.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 26 LazyConstant API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html): nội dung chỉ được thiết lập tối đa một lần, thread safety, happens-before và preview API.
-- [JEP 526 — Lazy Constants (Second Preview)](https://openjdk.org/jeps/526): thiết kế LazyConstant trong JDK 26.
-- [Java SE 27 LazyConstant API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html): API và xử lý lỗi trong preview JDK 27.
-- [JEP 531 — Lazy Constants (Third Preview)](https://openjdk.org/jeps/531): thay đổi trong preview JDK 27.
-- [Java SE 26 List API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html): List.of, List.copyOf và collection không sửa được.
-- [Java SE 26 Record Classes](https://docs.oracle.com/en/java/javase/26/language/records.html): record components và đặc tính của record.
-- [Java Language Specification, Chapter 17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): final field semantics và memory model.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): xác nhận Lazy Constants là third preview trong JDK 27.
-
+- [Java SE 26 LazyConstant API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/LazyConstant.html): content set at most once, thread safety, happens-before, and preview API.
+- [JEP 526 — Lazy Constants (Second Preview)](https://openjdk.org/jeps/526): design of LazyConstant in JDK 26.
+- [Java SE 27 LazyConstant API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/LazyConstant.html): API and error handling in JDK 27 preview.
+- [JEP 531 — Lazy Constants (Third Preview)](https://openjdk.org/jeps/531): changes in JDK 27 preview.
+- [Java SE 26 List API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html): List.of, List.copyOf, and unmodifiable collections.
+- [Java SE 26 Record Classes](https://docs.oracle.com/en/java/javase/26/language/records.html): record components and record characteristics.
+- [Java Language Specification, Chapter 17 — Threads and Locks](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html): final field semantics and memory model.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): confirms Lazy Constants as third preview in JDK 27.

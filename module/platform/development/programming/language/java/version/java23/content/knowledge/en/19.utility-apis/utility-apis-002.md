@@ -1,22 +1,22 @@
-# Khoảng thời gian âm, bằng không và giới hạn biểu diễn
+# Negative, Zero, and Representation Limits for Time Intervals
 
-`Duration` biểu diễn một lượng thời gian có hướng: khoảng thời gian có thể dương, bằng không hoặc âm. `Instant` biểu diễn một điểm trên Java Time-Scale, với epoch `1970-01-01T00:00:00Z`. Khi tính thời gian giữa hai mốc, kết quả âm không phải lỗi tự động; nó thường có nghĩa mốc kết thúc đứng trước mốc bắt đầu. Ngược lại, khi cộng/trừ vượt phạm vi biểu diễn, API có thể ném `DateTimeException` hoặc `ArithmeticException`.
+`Duration` represents a directed amount of time: an interval can be positive, zero, or negative. `Instant` represents a point on the Java Time-Scale, with epoch `1970-01-01T00:00:00Z`. When computing the time between two points, a negative result is not automatically an error; it usually means the end point is before the start point. Conversely, when addition/subtraction exceeds the representable range, the API may throw `DateTimeException` or `ArithmeticException`.
 
-Trong các API tiện ích của Java hiện đại, cần phân biệt ba việc: kiểm tra dấu của `Duration`, so sánh hai thời điểm/khoảng thời gian mà không ép về đơn vị nhỏ hơn, và xử lý rõ ràng khi kết quả vượt giới hạn biểu diễn. Bài này sử dụng API chuẩn `java.time` theo tài liệu Java SE 27; không cần preview flag hoặc thư viện bên ngoài.
+In modern Java utility APIs, three tasks must be distinguished: checking the sign of a `Duration`, comparing two instants/durations without forcing conversion to smaller units, and explicitly handling cases where results exceed representation limits. This article uses standard `java.time` APIs according to Java SE 27 documentation; no preview flags or external libraries are required.
 
-## 1. Duration là khoảng thời gian có hướng
+## 1. `Duration` Is a Directed Time Interval
 
-`Duration` lưu lượng thời gian theo giây và nano giây. Nó không phải cặp ngày/giờ trên lịch mà là độ dài thời gian dựa trên các đơn vị cố định. `Duration.ofDays(1)` luôn bằng 24 giờ (86.400 giây), không phải “ngày lịch kế tiếp” trong một múi giờ.
+`Duration` stores an amount of time in seconds and nanoseconds. It is not a calendar date/time pair, but a time length based on fixed units. `Duration.ofDays(1)` is always 24 hours (86,400 seconds), not the "next calendar day" in a time zone.
 
-Ba trạng thái dấu được kiểm tra trực tiếp:
+Three sign states can be checked directly:
 
-| Trạng thái | Kiểm tra | Ý nghĩa |
+| State | Check | Meaning |
 | --- | --- | --- |
-| Âm | `duration.isNegative()` | Độ dài nhỏ hơn 0 |
-| Bằng không | `duration.isZero()` | Không có khoảng cách thời gian |
-| Dương | `duration.isPositive()` | Độ dài lớn hơn 0 |
+| Negative | `duration.isNegative()` | Length is less than 0 |
+| Zero | `duration.isZero()` | No time distance |
+| Positive | `duration.isPositive()` | Length is greater than 0 |
 
-`isPositive()` có từ Java 18; cả ba method đều có trong JDK 27. Không nên suy luận dấu bằng cách chỉ nhìn `getNano()` hoặc chuyển đổi sang milliseconds.
+`isPositive()` has been available since Java 18; all three methods exist in JDK 27. Do not infer sign merely by inspecting `getNano()` or converting to milliseconds.
 
 ```java
 import java.time.Duration;
@@ -43,7 +43,7 @@ public class DurationSignDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 negative: negative=true, zero=false, positive=false
@@ -51,13 +51,13 @@ zero: negative=false, zero=true, positive=false
 positive: negative=false, zero=false, positive=true
 ```
 
-Không có một giá trị `Duration` vừa âm vừa bằng không. Hãy kiểm tra `isZero()` riêng nếu nghiệp vụ cần phân biệt timeout bằng 0 với timeout âm.
+No `Duration` value is both negative and zero. Check `isZero()` separately if business logic needs to distinguish a zero timeout from a negative timeout.
 
-## 2. Cách lưu Duration âm dễ gây nhầm lẫn
+## 2. How Negative `Duration` Storage Causes Confusion
 
-`Duration` được lưu bằng một `long` seconds và một `int` nano-of-second. Thành phần nano luôn nằm trong khoảng `0..999_999_999`, kể cả khi tổng khoảng thời gian là âm. Dấu âm được biểu diễn ở thành phần giây.
+`Duration` is stored as a `long` seconds and an `int` nano-of-second. The nano component is always in the range `0..999_999_999`, even when the total duration is negative. The negative sign is represented in the seconds component.
 
-Ví dụ một nano giây âm:
+Example of a negative nanosecond:
 
 ```java
 Duration value = Duration.ofNanos(-1);
@@ -68,13 +68,13 @@ System.out.println(value.getNano());    // 999999999
 System.out.println(value.isNegative()); // true
 ```
 
-Giá trị này được chuẩn hóa như sau:
+This value is normalized as follows:
 
 <math block value="-1\\,\\text{ns} = -1\\,\\text{s} + 999\\,999\\,999\\,\\text{ns}" />
 
-Vì vậy, `getNano()` không phải “phần lẻ có dấu”. Nó luôn là phần nano-of-second không âm. Đừng tự kiểm tra `getNano() < 0` để nhận biết Duration âm. Hãy dùng `isNegative()`.
+Therefore, `getNano()` is not a "signed fractional part." It is always a non-negative nano-of-second component. Do not manually check `getNano() < 0` to detect a negative `Duration`. Use `isNegative()`.
 
-`Duration.parse(...)` cũng chấp nhận biểu diễn ISO-8601 có dấu âm:
+`Duration.parse(...)` also accepts ISO-8601 representations with a negative sign:
 
 ```java
 Duration halfSecondBefore = Duration.parse("PT-0.5S");
@@ -84,17 +84,17 @@ System.out.println(halfSecondBefore.isNegative()); // true
 System.out.println(oneAndHalfSecondsBefore);       // PT-1.5S
 ```
 
-Một chuỗi có dấu ở cấp tổng thể khác với chuỗi có dấu ở từng thành phần. Ví dụ `PT-6H3M` có nghĩa `-6 giờ + 3 phút`, còn `-PT6H3M` có nghĩa `-6 giờ - 3 phút`. Khi nhận dữ liệu thời gian từ hệ thống khác, cần thống nhất định dạng thay vì tự tách chuỗi bằng dấu `-`.
+A string with a leading overall sign differs from a string with signs on individual components. For example, `PT-6H3M` means `-6 hours + 3 minutes`, whereas `-PT6H3M` means `-6 hours - 3 minutes`. When receiving time data from external systems, standardize the format rather than manually splitting strings on `-`.
 
-## 3. Tính khoảng thời gian: kết quả âm và bằng không
+## 3. Computing Intervals: Negative and Zero Results
 
-`Duration.between(start, end)` trả về khoảng cách có hướng từ `start` đến `end`:
+`Duration.between(start, end)` returns the directed distance from `start` to `end`:
 
-- `end` sau `start`: Duration dương.
-- `end` bằng `start`: `Duration.ZERO`.
-- `end` trước `start`: Duration âm.
+- `end` after `start`: positive `Duration`.
+- `end` equals `start`: `Duration.ZERO`.
+- `end` before `start`: negative `Duration`.
 
-Với hai `Instant` hợp lệ, toàn bộ khoảng cách trong phạm vi Instant có thể biểu diễn bằng Duration. Với `Temporal` tổng quát khác, `between` có thể ném `DateTimeException` nếu không lấy được số giây hoặc `ArithmeticException` nếu khoảng cách vượt phạm vi Duration.
+For two valid `Instant` values, every distance within the `Instant` range can be represented by `Duration`. For other general `Temporal` objects, `between` may throw `DateTimeException` if seconds cannot be obtained, or `ArithmeticException` if the distance exceeds the `Duration` range.
 
 ```java
 import java.time.Duration;
@@ -117,30 +117,30 @@ public class DurationBetweenDemo {
 }
 ```
 
-Đừng tự động gọi `abs()` cho mọi kết quả âm. Nếu đang tính “thời gian còn lại đến hạn”, một deadline đã qua nên cho kết quả âm để chương trình biết đã trễ. Nếu đang tính độ chênh không quan tâm hướng, khi đó mới cân nhắc `abs()` và xử lý trường hợp tràn của nó.
+Do not automatically call `abs()` on every negative result. If computing "time remaining until deadline," a passed deadline should yield a negative result so the program knows it is overdue. If computing a directionless difference, only then consider `abs()` and handle its overflow case.
 
-Ví dụ kiểm tra deadline:
+Deadline check example:
 
-Giả sử `deadline` đã được cung cấp bởi ứng dụng:
+Assume `deadline` is provided by the application:
 
 ```java
 Duration remaining = Duration.between(Instant.now(), deadline);
 
 if (remaining.isNegative()) {
-    System.out.println("Đã quá hạn");
+    System.out.println("Overdue");
 } else if (remaining.isZero()) {
-    System.out.println("Đến đúng thời điểm hạn");
+    System.out.println("Exactly at deadline");
 } else {
-    System.out.println("Còn " + remaining + " trước hạn");
+    System.out.println(remaining + " remaining until deadline");
 }
 ```
 
-## 4. So sánh Duration và Instant mà không làm mất độ chính xác
+## 4. Comparing `Duration` and `Instant` Without Losing Precision
 
-`Duration` và `Instant` đều triển khai `Comparable`. Dùng `compareTo`, `isBefore`, `isAfter`, `isNegative`, `isZero` thay vì đổi mọi giá trị sang milliseconds hoặc nanoseconds để so sánh.
+Both `Duration` and `Instant` implement `Comparable`. Use `compareTo`, `isBefore`, `isAfter`, `isNegative`, and `isZero` instead of converting all values to milliseconds or nanoseconds for comparison.
 
 ```java
-// Đoạn mã minh họa; khai báo các biến first/second trước khi so sánh.
+// Illustrative snippet; declare first/second variables before comparing.
 Duration a = Duration.ofSeconds(3, 900_000_000);
 Duration b = Duration.ofSeconds(4);
 
@@ -150,27 +150,27 @@ Instant first = Instant.parse("2026-11-29T10:00:00.000000001Z");
 Instant second = Instant.parse("2026-11-29T10:00:00.000000002Z");
 
 System.out.println(first.isBefore(second)); // true
-System.out.println(first.compareTo(second)); // số âm
+System.out.println(first.compareTo(second)); // negative number
 ```
 
-So sánh trực tiếp giữ được phần nano giây. Nếu chuyển hai Instant sang epoch milliseconds, hai mốc khác nhau một nano giây có thể trở thành cùng một millisecond.
+Direct comparison preserves the nanosecond component. If two `Instant` values are converted to epoch milliseconds, two points differing by one nanosecond may collapse into the same millisecond.
 
-Không dùng phép trừ hai `long` epoch values để tự so sánh nếu không kiểm soát overflow. `Instant.compareTo` đã so sánh theo vị trí trên timeline và nhất quán với `equals`.
+Do not subtract two `long` epoch values manually to compare them without overflow control. `Instant.compareTo` already compares by position on the timeline and is consistent with `equals`.
 
-## 5. Độ chính xác nanosecond không đồng nghĩa đồng hồ chính xác nanosecond
+## 5. Nanosecond Precision Does Not Mean a Nanosecond-Accurate Clock
 
-`Instant` lưu epoch seconds và nano-of-second. Phần nano nằm trong khoảng `0..999_999_999`; đây là độ phân giải biểu diễn của kiểu dữ liệu. Nó không cam kết đồng hồ hệ thống có độ chính xác hoặc độ phân giải thật đến một nano giây.
+`Instant` stores epoch seconds and nano-of-second. The nano component is in the range `0..999_999_999`; this is the representational resolution of the data type. It does not guarantee that the system clock has actual precision or accuracy down to one nanosecond.
 
-Tài liệu `Instant` nêu rõ implementation của clock không bắt buộc cung cấp đồng hồ chính xác dưới một giây, cũng không bắt buộc clock tiến đều hoặc đơn điệu. Do đó:
+The `Instant` documentation states that clock implementations are not required to provide sub-second accuracy, nor are they required to advance uniformly or monotonically. Therefore:
 
-- Dùng `Instant` để biểu diễn mốc thời gian toàn cục, timestamp ghi nhận sự kiện hoặc deadline theo wall clock.
-- Dùng `System.nanoTime()` để đo thời lượng trôi qua trong cùng một tiến trình; giá trị này có origin tùy ý, không phải epoch timestamp.
-- Dùng `Clock` được truyền vào để có thể kiểm thử logic thời gian bằng `Clock.fixed(...)` hoặc clock giả lập.
+- Use `Instant` to represent global points in time, event timestamps, or wall-clock deadlines.
+- Use `System.nanoTime()` to measure elapsed time within the same process; this value has an arbitrary origin and is not an epoch timestamp.
+- Pass in a `Clock` so time-dependent logic can be tested using `Clock.fixed(...)` or a mock clock.
 
-Ví dụ đo thời gian thực thi:
+Execution timing example:
 
 ```java
-// Đoạn mã minh họa; doWork() là công việc của ứng dụng.
+// Illustrative snippet; doWork() is application work.
 long started = System.nanoTime();
 
 doWork();
@@ -180,9 +180,9 @@ Duration elapsed = Duration.ofNanos(elapsedNanos);
 System.out.println("Elapsed: " + elapsed);
 ```
 
-Phép trừ `nanoTime` là cách được thiết kế để đo khoảng thời gian; không diễn giải riêng từng giá trị `nanoTime()` thành ngày giờ. Cách tính hiệu này phù hợp cho khoảng thời gian nhỏ hơn `2^63` nano giây (xấp xỉ 292 năm), là giới hạn cần giữ để hiệu có dấu không mơ hồ.
+Subtracting `nanoTime` values is the intended way to measure elapsed intervals; do not interpret a standalone `nanoTime()` value as a date or time. This difference calculation is suitable for intervals smaller than `2^63` nanoseconds (approximately 292 years), which is the limit to keep the signed difference unambiguous.
 
-Để kiểm thử logic dùng `Instant.now()`, truyền `Clock` vào thay vì hard-code system clock:
+To test logic that uses `Instant.now()`, inject `Clock` instead of hard-coding the system clock:
 
 ```java
 import java.time.Clock;
@@ -195,17 +195,17 @@ Clock testClock = Clock.fixed(
 Instant now = Instant.now(testClock);
 ```
 
-## 6. Giới hạn biểu diễn của Duration
+## 6. Representation Limits of `Duration`
 
-`Duration` có phạm vi rất lớn nhưng hữu hạn. Nó lưu seconds bằng `long` và nano-of-second bằng `int`:
+`Duration` has a very large but finite range. It stores seconds as `long` and nano-of-second as `int`:
 
-| Hằng số | Giá trị |
+| Constant | Value |
 | --- | --- |
-| `Duration.MIN` | `Long.MIN_VALUE` giây, 0 nano giây |
-| `Duration.MAX` | `Long.MAX_VALUE` giây, 999.999.999 nano giây |
-| `Duration.ZERO` | 0 giây, 0 nano giây |
+| `Duration.MIN` | `Long.MIN_VALUE` seconds, 0 nanoseconds |
+| `Duration.MAX` | `Long.MAX_VALUE` seconds, 999,999,999 nanoseconds |
+| `Duration.ZERO` | 0 seconds, 0 nanoseconds |
 
-Các phép tính tạo Duration có thể vượt phạm vi này. Những phép toán như `plus`, `minus`, `multipliedBy`, `negated`, `abs`, hoặc factory nhân ngày/giờ thành giây có thể ném `ArithmeticException` khi kết quả không biểu diễn được.
+Operations that produce a `Duration` can exceed this range. Operations such as `plus`, `minus`, `multipliedBy`, `negated`, `abs`, or factories that multiply days/hours into seconds can throw `ArithmeticException` when the result cannot be represented.
 
 ```java
 import java.time.Duration;
@@ -239,33 +239,33 @@ public class DurationOverflowDemo {
 }
 ```
 
-### Vì sao `toNanos()` nguy hiểm với Duration dài?
+### Why Is `toNanos()` Dangerous for Long Durations?
 
-Một `Duration` có thể chứa hàng trăm tỷ năm vì giây được lưu bằng `long`. Nhưng tổng nanosecond phải nằm trong một `long` khác nếu gọi `toNanos()`. Phạm vi `long` nanosecond chỉ tương đương khoảng 292 năm. Do đó một Duration hợp lệ vẫn có thể không chuyển được sang nanosecond `long`.
+A `Duration` can hold hundreds of billions of years because seconds are stored as a `long`. However, total nanoseconds must fit in another `long` when calling `toNanos()`. The `long` nanosecond range corresponds to only about 292 years. Thus, a valid `Duration` may still be impossible to convert into `long` nanoseconds.
 
-Các phép đổi sang đơn vị lớn hơn như `toDays()` chia tổng số giây cho 86.400 và bỏ phần lẻ. Vì phép chia số nguyên làm tròn về 0, `Duration.ofHours(-23).toDays()` trả `0` dù Duration vẫn âm. Không dùng giá trị `toDays()` để kết luận dấu của khoảng thời gian.
+Conversions to larger units such as `toDays()` divide total seconds by 86,400 and discard the remainder. Because integer division truncates toward zero, `Duration.ofHours(-23).toDays()` returns `0` even though the `Duration` is negative. Do not use `toDays()` to determine the sign of an interval.
 
-`toMillis()` có phạm vi lớn hơn `toNanos()` nhưng vẫn hữu hạn; Duration đủ dài vẫn có thể gây `ArithmeticException`. Đừng giả định `toMillis()` luôn an toàn chỉ vì giá trị nguồn là một `Duration` hợp lệ.
+`toMillis()` has a larger range than `toNanos()` but is still finite; a sufficiently long `Duration` can still cause `ArithmeticException`. Do not assume `toMillis()` is always safe merely because the source value is a valid `Duration`.
 
-Khi cần so sánh hai khoảng thời gian, dùng `compareTo`. Khi cần tính thời gian còn lại, giữ kết quả ở kiểu `Duration`. Chỉ chuyển sang `long` milliseconds/nanoseconds tại biên API thật sự yêu cầu đơn vị đó, và xử lý `ArithmeticException`.
+When comparing two intervals, use `compareTo`. When computing remaining time, keep the result as `Duration`. Convert to `long` milliseconds/nanoseconds only at API boundaries that strictly require those units, and handle `ArithmeticException`.
 
-### `abs()` và `negated()` có một trường hợp biên đặc biệt
+### `abs()` and `negated()` Have a Special Edge Case
 
-Với số nguyên có dấu, trị tuyệt đối của giá trị nhỏ nhất không biểu diễn được bằng cùng kiểu vì không có số dương tương ứng. `Duration.MIN` có cùng vấn đề: `Duration.MIN.abs()` và `Duration.MIN.negated()` ném `ArithmeticException`.
+For signed integers, the absolute value of the minimum value cannot be represented in the same type because there is no corresponding positive number. `Duration.MIN` has the same issue: `Duration.MIN.abs()` and `Duration.MIN.negated()` throw `ArithmeticException`.
 
-Nếu nghiệp vụ cần độ lớn không dấu của mọi Duration, không thể luôn trả về một `Duration` dương. Hãy giữ dấu và so sánh trực tiếp, hoặc dùng một biểu diễn số lớn hơn như `BigInteger` khi thật sự cần trị tuyệt đối vượt giới hạn.
+If business logic requires the unsigned magnitude of any `Duration`, it cannot always return a positive `Duration`. Keep the sign and compare directly, or use a larger numeric representation such as `BigInteger` when an absolute value exceeding the limit is genuinely needed.
 
-## 7. Giới hạn biểu diễn của Instant
+## 7. Representation Limits of `Instant`
 
-`Instant` biểu diễn một điểm trên timeline Java với epoch seconds và nano-of-second. JDK 27 định nghĩa giới hạn:
+`Instant` represents a point on the Java timeline with epoch seconds and nano-of-second. JDK 27 defines the limits:
 
-| Hằng số | Giá trị |
+| Constant | Value |
 | --- | --- |
 | `Instant.MIN` | `-1000000000-01-01T00:00:00Z` |
 | `Instant.MAX` | `+1000000000-12-31T23:59:59.999999999Z` |
 | `Instant.EPOCH` | `1970-01-01T00:00:00Z` |
 
-Phạm vi này lớn hơn rất nhiều so với lịch sử và tương lai thường dùng trong ứng dụng, nhưng vẫn hữu hạn. `Instant.ofEpochSecond(long)` nhận tham số `long` không có nghĩa mọi giá trị `long` đều là Instant hợp lệ.
+This range is far larger than historical and future dates normally used in applications, but it is still finite. `Instant.ofEpochSecond(long)` accepting a `long` parameter does not mean every `long` value is a valid `Instant`.
 
 ```java
 import java.time.DateTimeException;
@@ -293,61 +293,61 @@ public class InstantRangeDemo {
 }
 ```
 
-`Instant.ofEpochSecond(epochSecond, nanoAdjustment)` cho phép nano adjustment âm hoặc lớn hơn một giây và tự chuẩn hóa về seconds/nano hợp lệ. Tuy nhiên, nếu kết quả sau chuẩn hóa nằm ngoài `Instant.MIN..Instant.MAX`, API ném `DateTimeException`; nếu phép tính số học bên trong tràn, API có thể ném `ArithmeticException`.
+`Instant.ofEpochSecond(epochSecond, nanoAdjustment)` allows negative nano adjustments or adjustments greater than one second and normalizes them into valid seconds/nanos. However, if the normalized result falls outside `Instant.MIN..Instant.MAX`, the API throws `DateTimeException`; if internal arithmetic overflows, the API may throw `ArithmeticException`.
 
-## 8. Phân biệt DateTimeException và ArithmeticException
+## 8. Distinguishing `DateTimeException` and `ArithmeticException`
 
-Hai exception biểu thị hai loại giới hạn khác nhau:
+The two exceptions indicate two different kinds of limits:
 
-| Exception | Ý nghĩa | Ví dụ |
+| Exception | Meaning | Example |
 | --- | --- | --- |
-| `DateTimeException` | Kết quả không phải một giá trị thời gian hợp lệ trong phạm vi kiểu | `Instant.MAX.plusNanos(1)` |
-| `ArithmeticException` | Phép tính số học trung gian hoặc chuyển đổi số bị tràn | `Duration.toNanos()` với Duration quá lớn; `Duration.MIN.negated()` |
-| `DateTimeParseException` | Chuỗi không thể parse thành biểu diễn thời gian | `Duration.parse("not-a-duration")` |
+| `DateTimeException` | The result is not a valid time value within the type's range | `Instant.MAX.plusNanos(1)` |
+| `ArithmeticException` | Intermediate arithmetic or numeric conversion overflowed | `Duration.toNanos()` on a very large `Duration`; `Duration.MIN.negated()` |
+| `DateTimeParseException` | A string cannot be parsed into a time representation | `Duration.parse("not-a-duration")` |
 
-`Instant.plus(Duration)` và `minus(Duration)` có thể ném `DateTimeException` khi kết quả vượt MIN/MAX và `ArithmeticException` khi phép tính số học tràn. Hãy bắt exception theo chính sách nghiệp vụ; không bắt chung `RuntimeException` rồi âm thầm thay bằng zero vì sẽ che giấu dữ liệu đầu vào hoặc deadline sai.
+`Instant.plus(Duration)` and `minus(Duration)` can throw `DateTimeException` when the result exceeds MIN/MAX and `ArithmeticException` when arithmetic overflows. Catch exceptions according to business policy; do not catch broad `RuntimeException` and silently replace it with zero, as that hides invalid input data or bad deadlines.
 
 ```java
-// Đoạn mã minh họa; base và amount là giá trị do caller cung cấp.
+// Illustrative snippet; base and amount are caller-supplied values.
 static Instant addStrictly(Instant base, Duration amount) {
     try {
         return base.plus(amount);
     } catch (java.time.DateTimeException ex) {
         throw new IllegalArgumentException(
-                "Kết quả nằm ngoài phạm vi Instant", ex);
+                "Result is outside Instant range", ex);
     } catch (ArithmeticException ex) {
         throw new IllegalArgumentException(
-                "Phép tính thời gian bị tràn số", ex);
+                "Time calculation overflowed", ex);
     }
 }
 ```
 
-Đoạn code trên chuyển exception thư viện thành exception của miền ứng dụng và giữ nguyên cause để chẩn đoán. Nếu caller cần phân biệt hai trường hợp, có thể để exception gốc đi qua hoặc định nghĩa hai loại exception riêng.
+The snippet above translates library exceptions into application-domain exceptions and preserves the cause for diagnostics. If callers need to distinguish the two cases, you can let the original exceptions propagate or define two separate exception types.
 
-## 9. So sánh an toàn và không ép Duration sang đơn vị nhỏ hơn
+## 9. Safe Comparisons Without Forcing `Duration` to Smaller Units
 
-Một lỗi phổ biến là dùng `toNanos()` để so sánh timeout:
+A common mistake is using `toNanos()` to compare timeouts:
 
 ```java
-// Không an toàn với Duration rất lớn:
+// Unsafe for very large Durations:
 boolean expired = elapsed.toNanos() >= timeout.toNanos();
 ```
 
-Hai phép chuyển đổi có thể ném `ArithmeticException`. Cách trực tiếp là:
+Both conversions can throw `ArithmeticException`. The direct way is:
 
 ```java
 boolean expired = elapsed.compareTo(timeout) >= 0;
 ```
 
-Tương tự, kiểm tra độ dài dương/âm bằng `isNegative`, `isZero`, `isPositive`; kiểm tra mốc thời gian bằng `isBefore`, `isAfter`, `compareTo`. Những API này làm việc trên biểu diễn nội bộ đã chuẩn hóa và không yêu cầu ép về một đơn vị có phạm vi hẹp hơn.
+Similarly, check positive/negative length with `isNegative`, `isZero`, and `isPositive`; check points in time with `isBefore`, `isAfter`, and `compareTo`. These APIs operate on the normalized internal representation and do not require forcing conversion into a narrower unit.
 
-Nếu thật sự cần milliseconds cho giao thức bên ngoài, hãy xác định rõ chính sách:
+If milliseconds are truly required for an external protocol, define a clear policy:
 
-- Từ chối giá trị quá lớn bằng exception.
-- Giới hạn giá trị trong ngưỡng cho phép (clamp/saturate) nếu nghiệp vụ định nghĩa như vậy.
-- Giữ đơn vị seconds + nanos nếu giao thức cho phép.
+- Reject overly large values with an exception.
+- Clamp/saturate values to an allowed threshold if the business logic defines it that way.
+- Keep seconds + nanos if the protocol allows it.
 
-Không tự viết phép `seconds * 1_000_000_000 + nanos` bằng `long` mà không kiểm tra overflow. Nếu cần tổng số nanosecond vượt phạm vi `long`, có thể tính bằng `BigInteger`:
+Do not manually write `seconds * 1_000_000_000 + nanos` with `long` without checking overflow. If total nanoseconds exceeding `long` range are needed, compute using `BigInteger`:
 
 ```java
 import java.math.BigInteger;
@@ -360,19 +360,19 @@ static BigInteger toBigNanos(Duration duration) {
 }
 ```
 
-Biểu diễn này giữ được dấu và toàn bộ độ chính xác nano của Duration. Chỉ dùng khi hệ thống thực sự cần giá trị số nguyên tổng hợp; các thao tác thời gian thông thường nên tiếp tục dùng `Duration`.
+This representation preserves the sign and full nanosecond precision of `Duration`. Use it only when the system genuinely needs a combined integer value; normal time operations should continue using `Duration`.
 
-## 10. Deadline và saturated arithmetic trong JDK 27
+## 10. Deadlines and Saturated Arithmetic in JDK 27
 
-`Instant.plus(Duration)` ném exception nếu kết quả vượt phạm vi `Instant`. Từ Java 26, `Instant` có thêm `plusSaturating(Duration)`, do đó JDK 27 có thể dùng API này khi chính sách nghiệp vụ muốn giới hạn kết quả ở biên thay vì thất bại:
+`Instant.plus(Duration)` throws an exception if the result exceeds the `Instant` range. Since Java 26, `Instant` has `plusSaturating(Duration)`, so JDK 27 can use this API when business policy prefers clamping the result at the boundary rather than failing:
 
 ```java
 Instant deadline = Instant.now().plusSaturating(timeout);
 ```
 
-Nếu phép cộng vượt `Instant.MAX`, kết quả là `Instant.MAX`; nếu cộng Duration âm làm kết quả sớm hơn `Instant.MIN`, kết quả là `Instant.MIN`. Phương thức này không ném `DateTimeException` hoặc `ArithmeticException` do vượt phạm vi/overflow của phép cộng. Đây là lựa chọn phù hợp khi tạo deadline có thể đến từ cấu hình rất lớn và hệ thống định nghĩa “vượt quá phạm vi thì coi như vô hạn về phía đó”.
+If addition exceeds `Instant.MAX`, the result is `Instant.MAX`; if adding a negative `Duration` makes the result earlier than `Instant.MIN`, the result is `Instant.MIN`. This method does not throw `DateTimeException` or `ArithmeticException` due to range overflow on addition. It is a suitable choice when constructing deadlines that may come from very large configurations and the system defines "out of range means infinite in that direction."
 
-Lưu ý: JDK 27 có `Instant.plusSaturating(Duration)`; không có method đối xứng `minusSaturating(Duration)`. Nếu cần trừ theo kiểu saturating, phải định nghĩa chính sách và xử lý trường hợp `Duration.MIN` mà `negated()` không biểu diễn được. Ví dụ helper sau dùng quy tắc toán học rằng trừ `Duration.MIN` luôn vượt `Instant.MAX` vì độ lớn của nó lớn hơn toàn bộ phạm vi Instant:
+Note: JDK 27 has `Instant.plusSaturating(Duration)`; there is no symmetric `minusSaturating(Duration)` method. If saturating subtraction is needed, you must define a policy and handle the `Duration.MIN` case that `negated()` cannot represent. For example, the following helper uses the mathematical fact that subtracting `Duration.MIN` always exceeds `Instant.MAX` because its magnitude is larger than the entire `Instant` range:
 
 ```java
 import java.time.Duration;
@@ -388,11 +388,11 @@ static Instant minusSaturating(Instant instant, Duration amount) {
 }
 ```
 
-Đây là helper do ứng dụng định nghĩa, không phải method có sẵn trong `Instant`. Chỉ dùng khi chính sách nghiệp vụ thực sự yêu cầu saturation. Với deadline cần phát hiện cấu hình sai, `plus()` và xử lý exception thường phù hợp hơn vì không che giấu giá trị vượt giới hạn.
+This is an application-defined helper, not a built-in method on `Instant`. Use it only when business policy genuinely requires saturation. For deadlines where misconfiguration should be detected, `plus()` with exception handling is usually better because it does not hide out-of-range values.
 
-## 11. Duration ngày và ngày lịch không giống nhau
+## 11. `Duration` Days and Calendar Days Are Not the Same
 
-`Duration` là thời lượng cố định. Một ngày trong Duration luôn bằng 24 giờ. Một ngày lịch ở múi giờ có thể dài 23, 24 hoặc 25 giờ do quy tắc daylight saving time.
+`Duration` is a fixed length of time. One day in `Duration` is always 24 hours. A calendar day in a time zone can be 23, 24, or 25 hours long due to daylight saving time rules.
 
 ```java
 import java.time.Duration;
@@ -412,28 +412,28 @@ System.out.println(Duration.between(beforeTransition, nextCalendarDay));
 System.out.println(Duration.between(beforeTransition, after24Hours));
 ```
 
-Khi nghiệp vụ nói “ngày mai cùng giờ địa phương”, dùng phép toán trên `ZonedDateTime` hoặc `LocalDate`/`Period`. Khi nghiệp vụ nói “sau đúng 24 giờ”, dùng `Duration.ofHours(24)`. Không thay thế hai khái niệm cho nhau.
+When the business requirement says "tomorrow at the same local time," use operations on `ZonedDateTime` or `LocalDate`/`Period`. When the requirement says "after exactly 24 hours," use `Duration.ofHours(24)`. Do not interchange the two concepts.
 
-## 12. Checklist tính toán thời gian an toàn
+## 12. Checklist for Safe Time Calculations
 
-1. **Xác định hướng:** `Duration.between(start, end)` âm có thể là dữ liệu hợp lệ; chỉ gọi `abs()` nếu không cần giữ hướng.
-2. **Phân biệt zero với negative:** dùng `isZero()` và `isNegative()` riêng; không xem timeout 0 là timeout âm.
-3. **So sánh trực tiếp:** dùng `Duration.compareTo()` và `Instant.compareTo()` thay vì chuyển sang nanos/millis.
-4. **Giữ độ chính xác:** Instant lưu nano giây, nhưng clock thực tế có thể không đạt độ chính xác nano; đừng coi precision là accuracy.
-5. **Kiểm tra phép chuyển đổi:** `Duration.toMillis()`/`toNanos()` và `Instant.toEpochMilli()` có thể làm mất precision hoặc ném `ArithmeticException` nếu vượt phạm vi đích.
-6. **Xử lý biên Instant:** `plus`/`minus` có thể ném `DateTimeException` khi vượt `MIN`/`MAX`.
-7. **Xử lý overflow Duration:** `plus`, `minus`, `multipliedBy`, `abs`, `negated` và factory có nhân đơn vị có thể ném `ArithmeticException`.
-8. **Chọn strict hay saturating:** dùng `Instant.plus()` khi vượt biên là lỗi cần phát hiện; dùng `plusSaturating()` khi nghiệp vụ chủ động muốn chặn tại MIN/MAX.
-9. **Đo thời gian trôi qua:** dùng hiệu `System.nanoTime()` thay vì trừ hai `Instant.now()` nếu cần đo elapsed time trong cùng tiến trình.
-10. **Phân biệt thời lượng và lịch:** dùng `Duration` cho thời gian cố định; dùng `Period`/`ZonedDateTime` cho ngày tháng theo lịch.
+1. **Determine direction:** a negative `Duration.between(start, end)` can be valid data; call `abs()` only if direction does not need to be preserved.
+2. **Distinguish zero from negative:** use `isZero()` and `isNegative()` separately; do not treat a zero timeout as a negative timeout.
+3. **Compare directly:** use `Duration.compareTo()` and `Instant.compareTo()` instead of converting to nanos/millis.
+4. **Preserve precision:** `Instant` stores nanoseconds, but real clocks may not achieve nanosecond accuracy; do not confuse precision with accuracy.
+5. **Check conversions:** `Duration.toMillis()`/`toNanos()` and `Instant.toEpochMilli()` can lose precision or throw `ArithmeticException` if exceeding target range.
+6. **Handle `Instant` boundaries:** `plus`/`minus` can throw `DateTimeException` when exceeding `MIN`/`MAX`.
+7. **Handle `Duration` overflow:** `plus`, `minus`, `multipliedBy`, `abs`, `negated`, and unit-multiplying factories can throw `ArithmeticException`.
+8. **Choose strict or saturating:** use `Instant.plus()` when exceeding bounds is an error to detect; use `plusSaturating()` when business logic intentionally wants to clamp at MIN/MAX.
+9. **Measure elapsed time:** use the difference of `System.nanoTime()` instead of subtracting two `Instant.now()` calls when measuring elapsed time in the same process.
+10. **Distinguish duration from calendar:** use `Duration` for fixed time lengths; use `Period`/`ZonedDateTime` for calendar dates and months.
 
-## 13. Tài liệu tham khảo Java SE 27
+## 13. Java SE 27 References
 
-- [Duration — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Duration.html) — dấu âm/zero/dương, biểu diễn seconds+nanos, MIN/MAX, phép tính và overflow khi chuyển đổi.
-- [Instant — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html) — MIN/MAX, epoch seconds, nano precision, arithmetic, `plusSaturating` và giới hạn clock.
-- [Clock — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html) — time source có thể thay thế để kiểm thử.
-- [System.nanoTime — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#nanoTime()) — đo thời gian trôi qua, không phải timestamp wall-clock.
-- [Temporal — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/temporal/Temporal.html) — phép toán plus/minus và exception contract.
-- [ChronoUnit — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/temporal/ChronoUnit.html) — phân biệt unit thời gian cố định và unit ngày/tháng theo lịch.
+- [Duration — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Duration.html) — negative/zero/positive sign, seconds+nanos representation, MIN/MAX, operations, and conversion overflow.
+- [Instant — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html) — MIN/MAX, epoch seconds, nano precision, arithmetic, `plusSaturating`, and clock limitations.
+- [Clock — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html) — replaceable time source for testing.
+- [System.nanoTime — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/System.html#nanoTime()) — measuring elapsed time, not wall-clock timestamps.
+- [Temporal — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/temporal/Temporal.html) — plus/minus operations and exception contracts.
+- [ChronoUnit — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/temporal/ChronoUnit.html) — distinguishing fixed-time units from calendar date/month units.
 
-Khi xử lý khoảng thời gian trong ứng dụng Java, hãy giữ nguyên `Duration` và `Instant` càng lâu càng tốt. Kiểm tra dấu bằng API chuyên dụng, so sánh trực tiếp, chọn rõ cách xử lý overflow và chỉ chuyển sang số milliseconds/nanoseconds khi hợp đồng bên ngoài yêu cầu. Cách này giữ được hướng thời gian, độ chính xác và khả năng phát hiện lỗi ở biên biểu diễn.
+When handling time intervals in Java applications, keep `Duration` and `Instant` intact as long as possible. Check signs with dedicated APIs, compare directly, choose an explicit overflow policy, and convert to millisecond/nanosecond numbers only when external contracts demand it. This approach preserves time direction, precision, and error detection at representation boundaries.

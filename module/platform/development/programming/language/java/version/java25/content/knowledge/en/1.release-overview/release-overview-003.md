@@ -1,165 +1,165 @@
-# Lộ trình hỗ trợ dài hạn và cập nhật bảo mật theo nhà phân phối JDK
+# Long-Term Support Roadmaps and Security Updates by JDK Vendor
 
-> **Mốc kiểm chứng thông tin: 27/11/2026.** Các mốc hỗ trợ và lịch phát hành bản vá có thể được nhà phân phối cập nhật; trước quyết định mua hỗ trợ hoặc triển khai production, luôn đối chiếu roadmap, release notes, điều khoản license và gói hỗ trợ áp dụng cho đúng bản JDK đang dùng.
+> **Verification date: 2026-11-27.** Support milestones and patch schedules may be updated by vendors; before deciding to purchase support or deploy to production, always cross-check the roadmap, release notes, license terms, and support package applicable to the exact JDK build in use.
 
-## 1. Java 25 LTS nghĩa là gì đối với một ứng dụng đang vận hành?
+## 1. What does Java 25 LTS mean for a running application?
 
-**JAVA_VERSION_JAVA25** tập trung vào các khả năng của Java 25 còn hữu ích trong phát triển Java hiện đại, từ chương trình nguồn gọn, module import, flexible constructor bodies, `ScopedValue`, API dẫn xuất khóa, AOT cache đến quan sát JFR và đánh giá khi nâng cấp JDK. Tuy nhiên, trước khi áp dụng những khả năng đó vào hệ thống chạy nhiều năm, đội phát triển phải chọn được **nhà phân phối JDK (JDK distribution/vendor)** có chính sách cập nhật bảo mật và thời hạn hỗ trợ phù hợp.
+**JAVA_VERSION_JAVA25** focuses on Java 25 capabilities that remain useful in modern Java development—from compact source files, module imports, flexible constructor bodies, `ScopedValue`, and the key derivation API to AOT cache, JFR observability, and JDK upgrade evaluation. However, before adopting those capabilities in systems expected to run for years, development teams must choose a **JDK distribution/vendor** with an appropriate security update policy and support timeline.
 
-Java 25 phát hành chính thức ngày **16/09/2025** và thuộc dòng **LTS (Long-Term Support)**. LTS cho biết nhiều nhà phân phối cam kết duy trì dòng này lâu hơn các bản Java phát hành theo chu kỳ sáu tháng; nó **không** có nghĩa tất cả nhà phân phối sẽ:
+Java 25 reached general availability on **2025-09-16** and belongs to an **LTS (Long-Term Support)** line. LTS indicates that many vendors commit to maintaining this line longer than six-month feature releases; it does **not** mean all vendors will:
 
-- Phát hành bản vá đến cùng một ngày.
-- Cung cấp cùng mức hỗ trợ kỹ thuật hoặc cùng SLA.
-- Áp dụng cùng license, mức phí, quyền thương mại hay quyền truy cập binary.
-- Đưa bản vá ra cùng giờ hoặc cùng ngày.
-- Hỗ trợ cùng hệ điều hành, CPU architecture và container base image.
+- Deliver patches until the same end date.
+- Provide the same level of technical support or the same SLA.
+- Apply the same license, pricing, commercial rights, or binary access terms.
+- Release patches at the exact same hour or on the exact same day.
+- Support the same operating systems, CPU architectures, and container base images.
 
-Vào cuối tháng 11/2026, Java 27 đã là bản feature release mới hơn, nhưng **Java 25 vẫn là dòng LTS** và vẫn phù hợp khi một tổ chức ưu tiên ổn định, hỗ trợ dài hạn và cập nhật bảo mật đều đặn. Đừng hiểu “JDK mới nhất” đồng nghĩa “dòng hỗ trợ lâu dài nhất”.
+As of late November 2026, Java 27 is a newer feature release, yet **Java 25 remains an LTS line** and remains appropriate when an organization prioritizes stability, long-term support, and regular security updates. Do not equate "newest JDK" with "longest-supported line."
 
-### Ba khái niệm cần tách biệt
+### Three concepts to keep separate
 
-| Khái niệm | Ý nghĩa | Câu hỏi cần hỏi vendor |
+| Concept | Meaning | Question to ask the vendor |
 |---|---|---|
-| **Java SE / OpenJDK version** | Phiên bản nền tảng/ngôn ngữ, ví dụ `25.0.5.1` | Ứng dụng có tương thích Java 25 và các bản cập nhật `25.0.x` không? |
-| **Distribution** | Binary được build, kiểm thử và phát hành bởi Oracle, Eclipse Adoptium, Amazon, Microsoft, Azul, Red Hat... | Ai phát hành và chịu trách nhiệm cung cấp bản vá cho binary đang chạy? |
-| **Support contract/lifecycle** | Chính sách cập nhật, thời hạn, SLA, tư vấn, backport và điều kiện thương mại | Gói đang dùng có bản vá bảo mật, hỗ trợ sự cố và quyền sử dụng production đến khi nào? |
+| **Java SE / OpenJDK version** | Platform/language version, e.g. `25.0.5.1` | Is the application compatible with Java 25 and `25.0.x` updates? |
+| **Distribution** | Binaries built, tested, and released by Oracle, Eclipse Adoptium, Amazon, Microsoft, Azul, Red Hat, etc. | Who builds and is responsible for delivering patches for the running binary? |
+| **Support contract/lifecycle** | Update policy, duration, SLA, advisory, backports, and commercial terms | Until when does the current package include security patches, incident support, and production usage rights? |
 
-**Quy tắc cốt lõi:** “Java 25 LTS” là lựa chọn **dòng sản phẩm**; “Oracle JDK 25”, “Eclipse Temurin 25” hoặc “Amazon Corretto 25” là lựa chọn **kênh phân phối và vận hành**. Một ứng dụng phải ghi nhận cả hai.
+**Core rule:** "Java 25 LTS" is a **product-line** choice; "Oracle JDK 25", "Eclipse Temurin 25", or "Amazon Corretto 25" is a **distribution and operational channel** choice. An application must track both.
 
-## 2. Bức tranh vòng đời Java 25 và các bản phát hành kế tiếp
+## 2. Lifecycle picture for Java 25 and subsequent releases
 
 ```mermaid
 timeline
-    title Lộ trình Java 25 và các mốc tham khảo (tính đến 27/11/2026)
+    title Java 25 Roadmap and Reference Milestones (as of 2026-11-27)
     2025-09 : Java 25 LTS GA
     2026-11 : Oracle Java 25.0.5.1 CSPU
-    2027-09 : Java 29 LTS dự kiến
-    2028-09 : Oracle dự kiến kết thúc giai đoạn NFTC cho cập nhật JDK 25
-    2030-09 : Oracle Premier Support kết thúc
-    2031-09 : Temurin 25 cam kết ít nhất đến mốc này
-    2032-10 : Corretto 25 EOL dự kiến
-    2033-09 : Oracle Extended Support kết thúc
+    2027-09 : Java 29 LTS projected
+    2028-09 : Oracle projected end of NFTC period for JDK 25 updates
+    2030-09 : Oracle Premier Support ends
+    2031-09 : Temurin 25 committed at least until this date
+    2032-10 : Corretto 25 projected EOL
+    2033-09 : Oracle Extended Support ends
 ```
 
-Các mốc trên thuộc **nhiều chính sách khác nhau**. Ví dụ năm 2028 là cột mốc **license của các cập nhật Oracle JDK 25**, không phải ngày Java 25 hết được vá; năm 2030 là cuối **Premier Support của Oracle**, không phải ngày hết hỗ trợ của Temurin hay Corretto. Mốc Java 29 LTS vào tháng 9/2027 là **dự kiến**, chưa phải điều kiện buộc nâng cấp ngay.
+The milestones above belong to **different policies**. For example, 2028 is the **license milestone for Oracle JDK 25 updates**, not the date Java 25 stops receiving patches; 2030 is the end of **Oracle Premier Support**, not the end of support for Temurin or Corretto. The Java 29 LTS milestone in September 2027 is **projected**, not a mandate forcing an immediate upgrade.
 
-Trong lập kế hoạch, nên có ba chân trời:
+In planning, maintain three horizons:
 
-1. **Bản vá gần nhất:** binary đã có CPU/CSPU nào? Có lỗ hổng mới cần xử lý trước lịch vá định kỳ không?
-2. **Chu kỳ ngân sách năm:** hệ điều hành, container image, thư viện, CI, nhà phân phối và hợp đồng hỗ trợ có còn phù hợp trong 12 tháng tới không?
-3. **Kế hoạch chuyển LTS:** trước khi kết thúc giai đoạn support có security fixes, phải có thời gian nâng ứng dụng và đánh giá compatibility với LTS kế tiếp, thay vì đợi sát EOL.
+1. **Nearest patch:** Does the binary already include the latest CPU/CSPU? Are there newly disclosed vulnerabilities requiring action before the scheduled patch cycle?
+2. **Annual budget cycle:** Will the OS, container image, libraries, CI, vendor, and support contract remain suitable over the next 12 months?
+3. **LTS transition plan:** Before the period of support with security fixes ends, allocate time to upgrade the application and evaluate compatibility with the next LTS rather than waiting until just before EOL.
 
-Độ dài đường đời ứng dụng có thể vượt thời gian hỗ trợ một bản JDK. Cần lên lịch **chuyển LTS kế tiếp** ngay cả khi hiện tại Java 25 vẫn hoạt động tốt.
+An application's lifespan may exceed the support window of a single JDK release. Schedule the **next LTS migration** even while Java 25 is still running smoothly.
 
-## 3. Đối chiếu roadmap Java 25 theo nhà phân phối
+## 3. Comparing Java 25 roadmaps across vendors
 
-Bảng sau tổng hợp thông tin từ **trang hỗ trợ chính thức của từng nhà phân phối** tại mốc kiểm chứng. “Đến” chỉ là mốc theo roadmap hiện tại; mức quyền lợi thực tế phụ thuộc kênh nhận bản vá, hợp đồng và nền tảng triển khai.
+The table below summarizes information from **each vendor's official support page** as of the verification date. "Until" reflects current roadmap targets only; actual entitlements depend on the patch channel, contract, and deployment platform.
 
-| Nhà phân phối | Kênh/cam kết cho Java 25 | Mốc công bố | Điều kiện cần kiểm tra |
+| Vendor | Channel/commitment for Java 25 | Published milestone | Conditions to verify |
 |---|---|---|---|
-| **Oracle JDK 25** | **Premier Support** đến **09/2030**; **Extended Support** đến **09/2033**; Sustaining Support sau đó theo chính sách Oracle | Oracle Java SE Support Roadmap | Premier/Extended áp dụng cho khách hàng có entitlement; **Sustaining không tương đương tiếp tục nhận security fixes mới**. License binary/cập nhật xét riêng |
-| **Eclipse Temurin 25 (Adoptium)** | Cung cấp build và community support ít nhất đến **09/2031** | Temurin Support Roadmap | Eclipse **không cung cấp SLA thương mại trực tiếp**; cần hợp đồng riêng với bên hỗ trợ nếu workload yêu cầu SLA |
-| **Amazon Corretto 25** | **Last Planned Update: 07/2032**; **End of Life: 10/2032** | Corretto FAQ | Đây là lịch dự kiến của dòng Corretto; cần xem kênh distro, patch mới và hỗ trợ sự cố qua AWS Support khi áp dụng |
-| **Microsoft Build of OpenJDK 25** | **Earliest end-of-support: 09/2030**; cập nhật miễn phí hàng quý | Microsoft Support Roadmap | Microsoft có thể gia hạn mốc này; **commercial support** giới hạn ở workload Azure/Azure Stack/Azure Arc thuộc phạm vi support |
-| **Azul Zulu / Azul Core 25** | **Production Support** đến **09/2033**; thêm **2 năm Extended Support** theo chính sách LTS của Azul | Azul Support Roadmap | Sau Production Support, Extended Support thiên về **tư vấn/hỗ trợ di chuyển**; không mặc định được nhận cùng loại security fixes như Production Support |
-| **Red Hat build of OpenJDK 25 trên RHEL** | **Full Support** đến **31/12/2030**; **ELS-1** đến **30/09/2033** | Red Hat OpenJDK Lifecycle | ELS-1 là giai đoạn gia hạn với điều kiện/subscription riêng; còn phụ thuộc lifecycle của RHEL và nền tảng hỗ trợ |
+| **Oracle JDK 25** | **Premier Support** until **09/2030**; **Extended Support** until **09/2033**; Sustaining Support thereafter per Oracle policy | Oracle Java SE Support Roadmap | Premier/Extended apply to entitled customers; **Sustaining does not equate to continuing to receive new security fixes**. Binary/update licensing is evaluated separately |
+| **Eclipse Temurin 25 (Adoptium)** | Provides builds and community support at least until **09/2031** | Temurin Support Roadmap | Eclipse **does not directly provide a commercial SLA**; a separate support contract with a third-party provider is needed if the workload requires an SLA |
+| **Amazon Corretto 25** | **Last Planned Update: 07/2032**; **End of Life: 10/2032** | Corretto FAQ | This is the projected schedule for the Corretto line; check distro channels, new patches, and incident support via AWS Support when applicable |
+| **Microsoft Build of OpenJDK 25** | **Earliest end-of-support: 09/2030**; free quarterly updates | Microsoft Support Roadmap | Microsoft may extend this date; **commercial support** is limited to Azure/Azure Stack/Azure Arc workloads covered under support |
+| **Azul Zulu / Azul Core 25** | **Production Support** until **09/2033**; plus **2 years Extended Support** under Azul's LTS policy | Azul Support Roadmap | After Production Support, Extended Support focuses on **migration advisory/assistance**; it does not by default include the same security fixes as Production Support |
+| **Red Hat build of OpenJDK 25 on RHEL** | **Full Support** until **2030-12-31**; **ELS-1** until **2033-09-30** | Red Hat OpenJDK Lifecycle | ELS-1 is an extended phase with separate conditions/subscriptions; also depends on RHEL lifecycle and supported platforms |
 
-Nguồn đối chiếu: [Oracle Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html), [Adoptium Support](https://adoptium.net/support), [Corretto FAQ](https://aws.amazon.com/corretto/faqs/), [Microsoft Support](https://learn.microsoft.com/en-us/java/openjdk/support), [Azul Support](https://www.azul.com/products/azul-support-roadmap/), [Red Hat Lifecycle](https://access.redhat.com/articles/1299013).
+Reference sources: [Oracle Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html), [Adoptium Support](https://adoptium.net/support), [Corretto FAQ](https://aws.amazon.com/corretto/faqs/), [Microsoft Support](https://learn.microsoft.com/en-us/java/openjdk/support), [Azul Support](https://www.azul.com/products/azul-support-roadmap/), [Red Hat Lifecycle](https://access.redhat.com/articles/1299013).
 
-### 3.1. Oracle: support, license và quyền sử dụng là ba câu chuyện khác nhau
+### 3.1. Oracle: support, licensing, and usage rights are three separate topics
 
-Oracle JDK 25 được phát hành theo **Oracle No-Fee Terms and Conditions (NFTC)**, cho phép các trường hợp sử dụng thuộc điều khoản của license trong giai đoạn được công bố. Theo roadmap Oracle cập nhật ngày 20/10/2026, **các update của Oracle JDK 25 phát hành sau tháng 9/2028 dự kiến chuyển sang Java SE OTN license**. Vì vậy phải kiểm tra lại quyền sử dụng bản vá tương lai trong môi trường sản xuất, thay vì giả định “đã tải Oracle JDK 25 miễn phí một lần” thì các cập nhật sau năm 2028 luôn giữ cùng điều khoản.
+Oracle JDK 25 is released under the **Oracle No-Fee Terms and Conditions (NFTC)**, permitting uses covered by the license terms during the published period. According to Oracle's roadmap updated on 2026-10-20, **updates to Oracle JDK 25 released after September 2028 are projected to transition to the Java SE OTN license**. Therefore, verify usage rights for future patches in production rather than assuming that "having downloaded Oracle JDK 25 for free once" means updates after 2028 keep the same terms.
 
-Cần phân biệt rõ:
+Distinguish clearly:
 
-- **NFTC hiện tại**: điều khoản áp dụng cho các bản Oracle JDK 25 được phát hành trong giai đoạn NFTC.
-- **OTN cho các cập nhật tương lai**: có các quyền sử dụng miễn phí nhất định nhưng **không phải giấy phép miễn phí phổ quát cho production thương mại**. Đọc đúng điều khoản khi chọn cập nhật.
-- **Premier/Extended Support**: thời hạn thương mại của Oracle dành cho người có entitlement phù hợp; đây không phải cam kết rằng mọi binary tải tự do đều có hợp đồng hỗ trợ.
-- **Sustaining Support**: không nên đọc là bảo đảm có bản vá CVE mới mãi mãi.
+- **Current NFTC:** terms applying to Oracle JDK 25 builds released during the NFTC period.
+- **OTN for future updates:** includes certain no-fee usage rights but **is not a universal free license for commercial production**. Read the exact terms when selecting updates.
+- **Premier/Extended Support:** Oracle's commercial support periods for customers with valid entitlements; this is not a guarantee that any freely downloaded binary carries a support contract.
+- **Sustaining Support:** should not be read as a guarantee of receiving new CVE patches forever.
 
-Nếu đội sản phẩm dự định sử dụng Oracle JDK 25 đến sau 09/2028, hãy yêu cầu bộ phận pháp lý/procurement xác nhận **license cho từng bản cập nhật và hình thức triển khai**. Một lựa chọn khác là đánh giá OpenJDK distributions với điều khoản và lộ trình riêng.
+If a product team plans to run Oracle JDK 25 beyond 09/2028, ask legal/procurement to confirm **licensing for each update and deployment model**. Another option is evaluating OpenJDK distributions with their own terms and roadmaps.
 
-### 3.2. Temurin: cộng đồng lâu dài khác với hỗ trợ có SLA
+### 3.2. Temurin: long-term community maintenance vs. SLA-backed support
 
-Eclipse Temurin 25 có dự kiến duy trì binary ít nhất đến tháng 9/2031 và công bố bản cập nhật dựa trên upstream OpenJDK. Adoptium có quy trình build/test riêng, vì vậy binary Temurin **không nhất thiết có sẵn cùng ngày** với Oracle CPU/CSPU. Trang roadmap lưu ý có thể có độ trễ từ vài ngày đến một số tuần để kiểm thử trên từng nền tảng.
+Eclipse Temurin 25 is scheduled to maintain binaries at least until September 2031 and publishes updates based on upstream OpenJDK. Adoptium runs its own build/test pipeline, so Temurin binaries **are not necessarily available on the exact same day** as Oracle CPU/CSPU releases. The roadmap page notes there can be a lag of several days to a few weeks for testing across platforms.
 
-Adoptium cung cấp **community support** qua issue và cộng đồng, không trực tiếp ký SLA thương mại. Nếu hệ thống yêu cầu thời gian phản hồi sự cố, hỗ trợ 24/7 hoặc backport theo hợp đồng, cần chọn bên cung cấp support thương mại cho Temurin hoặc cân nhắc distro khác.
+Adoptium provides **community support** via issues and community channels rather than signing direct commercial SLAs. If a system requires incident response times, 24/7 support, or contractual backports, choose a commercial support provider for Temurin or consider another distribution.
 
-### 3.3. Corretto, Microsoft, Azul và Red Hat: ngữ cảnh vận hành quan trọng
+### 3.3. Corretto, Microsoft, Azul, and Red Hat: important operational context
 
-- **Corretto** phù hợp khi tổ chức sử dụng hệ sinh thái AWS hoặc muốn OpenJDK distribution có lộ trình LTS rõ. Mốc `Last Planned Update` có thể **sớm hơn** `End of Life`, vì vậy cần dùng đúng mốc khi đánh giá khoảng thời gian còn nhận patch.
-- **Microsoft Build of OpenJDK** có cập nhật quý miễn phí cho tất cả người dùng, nhưng commercial support của Microsoft chỉ áp dụng trong phạm vi tài nguyên Azure/Azure Stack/Azure Arc theo chính sách và kế hoạch hỗ trợ. Trên máy riêng ngoài Azure vẫn dùng được binary, nhưng điều kiện hỗ trợ khác.
-- **Azul** có các sản phẩm/điều khoản hỗ trợ khác nhau; roadmap công bố 8 năm Production Support cho Java 25 và thêm 2 năm Extended Support. Không trộn thời gian hỗ trợ của Azul Core với quyền lợi khác của Azul Prime hoặc Zulu community binary.
-- **Red Hat build of OpenJDK** phải được xét cùng release và vòng đời **RHEL**; chính sách công bố Java 25 hỗ trợ RHEL **9.7+ và 10.1+**. Một phiên bản RHEL hết hạn sớm hơn có thể làm mất đường nhận hỗ trợ JDK cho môi trường đó dù roadmap Java 25 còn thời gian.
+- **Corretto** fits organizations using the AWS ecosystem or wanting an OpenJDK distribution with a clear LTS schedule. `Last Planned Update` can be **earlier than** `End of Life`, so use the right milestone when evaluating how long patches continue to arrive.
+- **Microsoft Build of OpenJDK** offers free quarterly updates to all users, while Microsoft commercial support applies only within Azure/Azure Stack/Azure Arc resources under applicable policies and support plans. Outside Azure on private hosts, the binaries still run, but support terms differ.
+- **Azul** offers distinct products/support terms; the roadmap states 8 years of Production Support for Java 25 plus 2 years of Extended Support. Do not conflate Azul Core support timelines with terms of Azul Prime or Zulu community binaries.
+- **Red Hat build of OpenJDK** must be evaluated alongside the **RHEL** release and lifecycle; published policy states Java 25 supports RHEL **9.7+ and 10.1+**. An earlier-expiring RHEL version can cut off JDK support for that environment even if the Java 25 roadmap still has time left.
 
-## 4. LTS không có nghĩa chỉ vá vào tháng 1, 4, 7 và 10
+## 4. LTS does not mean patching only in January, April, July, and October
 
-### 4.1. Chu kỳ CPU cơ bản
+### 4.1. Baseline CPU cadence
 
-Cơ chế cập nhật bảo mật Java lâu nay có lịch **CPU (Critical Patch Update)** vào các tháng:
+Java's long-standing security update mechanism follows a **CPU (Critical Patch Update)** schedule in the months of:
 
-| Tháng | Loại đợt định kỳ | Mục đích |
+| Month | Scheduled cycle type | Purpose |
 |---|---|---|
-| **01** | CPU | Bản vá bảo mật và sửa lỗi tích lũy theo lịch |
-| **04** | CPU | Bản vá bảo mật và sửa lỗi tích lũy theo lịch |
-| **07** | CPU | Bản vá bảo mật và sửa lỗi tích lũy theo lịch |
-| **10** | CPU | Bản vá bảo mật và sửa lỗi tích lũy theo lịch |
+| **01** | CPU | Scheduled cumulative security patches and bug fixes |
+| **04** | CPU | Scheduled cumulative security patches and bug fixes |
+| **07** | CPU | Scheduled cumulative security patches and bug fixes |
+| **10** | CPU | Scheduled cumulative security patches and bug fixes |
 
-Đa số nhà phân phối Java LTS hiện vẫn cam kết hoặc ưu tiên nhịp cập nhật hàng quý tương ứng, nhưng **ngày phân phối binary có thể chậm hơn ngày upstream công bố**. Sau khi vendor phát hành, application team mới thực hiện bước test, rebuild image và deploy; do đó **ngày upstream ra patch** và **ngày workload đã được vá** là hai mốc khác nhau.
+Most Java LTS vendors still commit to or prioritize the corresponding quarterly cadence, though **binary distribution dates can lag upstream disclosure**. After a vendor releases, the application team still needs to test, rebuild images, and deploy; thus **upstream patch date** and **workload patched date** are two distinct milestones.
 
-### 4.2. Thay đổi cần biết trong năm 2026: CSPU ngoài lịch quý
+### 4.2. Change to know in 2026: out-of-band CSPUs outside the quarterly schedule
 
-Oracle đã bổ sung **Critical Security Patch Update (CSPU)** nhằm xử lý sớm các lỗ hổng ưu tiên cao trong những tháng **không có CPU**. Oracle đã phát hành CSPU vào **18/08/2026** và **17/11/2026**. Theo thông báo cập nhật ngày **24/11/2026**, Oracle dự kiến nhiều đợt CSPU trong năm 2027 bên cạnh các CPU tháng 1, 4, 7, 10.
+Oracle added **Critical Security Patch Updates (CSPU)** to address high-priority vulnerabilities earlier during months **without a CPU**. Oracle released CSPUs on **2026-08-18** and **2026-11-17**. According to an update announcement on **2026-11-24**, Oracle plans multiple CSPU cycles in 2027 alongside the January, April, July, and October CPUs.
 
-Một ví dụ cụ thể:
+A concrete example:
 
-- CPU tháng 10/2026 nằm trong lịch hằng quý.
-- **17/11/2026**: Oracle công bố Java 25 **`25.0.5.1`** trong đợt CSPU tháng 11.
-- **15/12/2026**: Oracle thông báo lịch CSPU dự kiến; ở mốc viết bài đây vẫn là **ngày trong tương lai**.
-- Trong các tháng 2027, cần theo dõi lịch CSPU được công bố từng đợt, thay vì quy tắc cố định “chỉ cần kiểm tra bốn lần mỗi năm”.
+- The October 2026 CPU fell on the quarterly schedule.
+- **2026-11-17:** Oracle published Java 25 **`25.0.5.1`** in the November CSPU cycle.
+- **2026-12-15:** Oracle announced a projected CSPU date; at the time of writing this remains a **future date**.
+- Throughout 2027, monitor published per-cycle CSPU schedules instead of relying on a rigid "check only four times a year" rule.
 
-Nguồn: [Oracle — Transitioning Java to More Frequent Security Updates](https://blogs.oracle.com/java/transitioning-java-to-more-frequent-security-updates), [CSPU November 2026](https://www.oracle.com/security-alerts/cspunov2026.html), [Oracle Java Management Release Notes, 25.0.5.1](https://docs.oracle.com/en-us/iaas/releasenotes/java-management/jdk-cspu-november-2026.htm).
+Sources: [Oracle — Transitioning Java to More Frequent Security Updates](https://blogs.oracle.com/java/transitioning-java-to-more-frequent-security-updates), [CSPU November 2026](https://www.oracle.com/security-alerts/cspunov2026.html), [Oracle Java Management Release Notes, 25.0.5.1](https://docs.oracle.com/en-us/iaas/releasenotes/java-management/jdk-cspu-november-2026.htm).
 
-Đây **không đồng nghĩa mọi vendor sẽ cung cấp CSPU đúng cùng thời điểm**. Adoptium nêu chính sách phát hành khi OpenJDK phát hành CSPU; Microsoft công bố nhịp quý; với Corretto/Azul/Red Hat cần kiểm tra release notes và security advisories của **chính distribution** trước khi kết luận patch nào đã được backport.
+This **does not mean every vendor will ship a CSPU at the exact same time**. Adoptium states a policy of releasing when OpenJDK releases a CSPU; Microsoft publishes a quarterly cadence; for Corretto/Azul/Red Hat, check the release notes and security advisories of **that specific distribution** before concluding which patches have been backported.
 
-### 4.3. CPU, CSPU, release build và CVE là các lớp thông tin khác nhau
+### 4.3. CPU, CSPU, release build, and CVE are distinct layers of information
 
-| Thuật ngữ | Dùng để làm gì? | Không nên hiểu thành |
+| Term | What is it for? | Do not mistake it for |
 |---|---|---|
-| **CPU** | Đợt cập nhật bảo mật tích lũy định kỳ của Oracle | Một artifact binary chung cho mọi nhà phân phối |
-| **CSPU** | Bản vá bảo mật ưu tiên cao ngoài nhịp CPU thông thường | Chắc chắn mọi vendor đã phát hành cùng build |
-| **PSU / bug-fix stream** | Bản cập nhật có thể bổ sung các sửa lỗi khác tùy policy | Luôn là lựa chọn an toàn hơn CPU về mức ổn định |
-| **Version/build metadata** | Xác định binary cụ thể như `25.0.5.1+...` | Chứng minh nguồn gốc nếu không kiểm chữ ký/hash |
-| **CVE/advisory** | Mô tả rủi ro, phạm vi ảnh hưởng và hướng xử lý | Mọi JVM cùng major version đều chịu ảnh hưởng như nhau |
-| **SBOM** | Thống kê runtime, thư viện ứng dụng và OS packages | Tự động chứng minh không có lỗ hổng |
+| **CPU** | Oracle's scheduled cumulative security update cycle | A single shared binary artifact across all vendors |
+| **CSPU** | High-priority security patch outside the regular CPU cadence | A guarantee that every vendor has shipped the same build |
+| **PSU / bug-fix stream** | Update that may include additional non-security bug fixes depending on policy | Always safer than CPU in terms of behavioral stability |
+| **Version/build metadata** | Identifies a specific binary such as `25.0.5.1+...` | Proof of provenance without verifying signatures/hashes |
+| **CVE/advisory** | Describes risk, affected scope, and remediation | Every JVM sharing the major version being affected identically |
+| **SBOM** | Inventory of runtime, application libraries, and OS packages | Automatic proof of zero vulnerabilities |
 
-Cần đọc **security advisory của vendor**, mức ảnh hưởng phù hợp workload và nguồn patch. CVE ở JDK, thư viện Maven/Gradle và base OS đều có thể ảnh hưởng ứng dụng, nhưng không nên gộp thành một số “lỗ hổng Java 25” thiếu phân loại.
+Read the **vendor's security advisory**, assess applicability to your workload, and verify the patch source. CVEs in the JDK, Maven/Gradle libraries, and base OS can all impact an application, but should not be lumped into a single uncategorized "Java 25 vulnerability" count.
 
-## 5. Tìm chính xác JDK đang chạy, không chỉ JDK dùng để build
+## 5. Find the exact JDK running in production, not just the build JDK
 
-Một ứng dụng có thể compile bằng Java 25 trên CI nhưng chạy trong image chứa JDK 21 hoặc một bản Java 25 cũ. Trong Kubernetes, một số service có thể chạy JRE từ vendor khác với máy build.
+An application may be compiled with Java 25 on CI yet run inside an image containing JDK 21 or an older Java 25 build. In Kubernetes, some services may run a JRE from a different vendor than the build machine.
 
-Kiểm tra trên **đúng process/container**:
+Check on the **actual running process/container**:
 
 ```bash
 java -version
 java -XshowSettings:properties -version
 echo "$JAVA_HOME"
 
-# Nếu dùng Maven / Gradle, kiểm tra JVM mà công cụ build thực sự sử dụng:
+# If using Maven / Gradle, verify which JVM the build tool actually uses:
 mvn -version
 ./gradlew -version
 ```
 
-Thông tin cần ghi:
+Details to record:
 
-- `java.version`, `java.runtime.version` hoặc version string thực tế.
-- `java.vendor` và `java.vm.vendor`.
-- `java.home` và vị trí `java` trên `PATH`.
-- OS, CPU architecture, container base image, image digest.
-- Runtime trong **production** và trong pipeline test; cần kiểm tra tất cả bản sao chạy (pod/VM/task).
+- `java.version`, `java.runtime.version`, or the actual version string.
+- `java.vendor` and `java.vm.vendor`.
+- `java.home` and the location of `java` on `PATH`.
+- OS, CPU architecture, container base image, and image digest.
+- Runtimes in **production** and in test pipelines; check all running replicas (pods/VMs/tasks).
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 java -version
@@ -168,11 +168,11 @@ where.exe java
 $env:JAVA_HOME
 ```
 
-**Quan trọng:** `java -version` có thể cho biết vendor và build, nhưng trong một số trường hợp cần xem release file `$JAVA_HOME/release`, package metadata hoặc provenance của container để xác nhận chính xác distribution. Không suy vendor chỉ từ việc source code khai báo `JavaLanguageVersion.of(25)`; cấu hình toolchain chọn **ngôn ngữ/toolchain** chứ không thay thế kiểm tra runtime production.
+**Important:** `java -version` can indicate vendor and build, but in some cases you must inspect the `$JAVA_HOME/release` file, package metadata, or container provenance to confirm the exact distribution. Do not infer the vendor merely from `JavaLanguageVersion.of(25)` in source build configuration; toolchain settings select the **language/build toolchain**, not a substitute for checking the production runtime.
 
-### Ví dụ manifest theo dõi phiên bản
+### Example version-tracking manifest
 
-Thay vì ghi duy nhất “Java 25”, tạo một bản ghi vận hành có thể truy vết:
+Instead of recording only "Java 25", maintain a traceable operational record:
 
 ```yaml
 service: orders-api
@@ -180,7 +180,7 @@ environment: production
 javaMajor: 25
 distribution: Eclipse Temurin
 runtimeVersion: "25.0.5.1"
-imageDigest: "sha256:<digest-tu-registry-noi-bo>"
+imageDigest: "sha256:<digest-from-internal-registry>"
 supportPolicyUrl: "https://adoptium.net/support"
 owner: platform-runtime
 lastVerifiedAt: "2026-11-27"
@@ -188,85 +188,85 @@ patchSource: "official-vendor-release"
 nextReview: "after-next-security-advisory"
 ```
 
-Đây là **ví dụ định dạng metadata**, không phải bản kê khai binary có thật. Điền `runtimeVersion` và digest từ bản build thực tế, không dùng những giá trị trên để tạo xác nhận tuân thủ bảo mật. Nếu sản phẩm không hỗ trợ đúng update version nào đó tại ngày kiểm tra, thông tin phải phản ánh release đã tồn tại.
+This is a **metadata format example**, not a real binary inventory entry. Populate `runtimeVersion` and digest from actual builds; do not use the placeholder values above to claim security compliance. If a product does not support a given update version on the verification date, records must reflect releases that actually exist.
 
-## 6. Chọn distribution bằng tiêu chí vận hành
+## 6. Choose a distribution using operational criteria
 
-Không có một lựa chọn tốt nhất cho mọi doanh nghiệp. Nên quyết định theo danh sách tiêu chí có thể kiểm chứng:
+No single choice fits every enterprise. Decide against a verifiable checklist of criteria:
 
-| Tiêu chí | Cần đánh giá | Ví dụ bằng chứng |
+| Criterion | What to evaluate | Example evidence |
 |---|---|---|
-| **Dòng LTS** | Java 25 còn nhận bản vá đến thời điểm dự kiến chuyển LTS khác? | Roadmap chính thức, ngày review |
-| **Tốc độ nhận security fixes** | Vendor thường ra bản vá sau upstream bao lâu? Có bản CSPU khẩn? | Release notes 2–3 đợt gần nhất |
-| **Hệ điều hành/CPU** | OS và `x64`/`aarch64`/kiến trúc khác có được hỗ trợ chính thức? | Platform matrix, TCK/binary checksum |
-| **Bản quyền** | Có được sử dụng, phân phối và cập nhật trong production theo điều khoản hiện hành? | License text của binary và xác nhận procurement |
-| **SLA** | Thời gian phản hồi sự cố, backport, 24/7 và escalation như thế nào? | Support contract, RACI, mức phí |
-| **Nguồn binary** | Artifact có nguồn chính thức, ký số/checksum, SBOM và provenance? | URL chính thức, digest, signature, build logs |
-| **Runtime stack** | Container, Kubernetes, RHEL, Azure hoặc AWS có cơ chế patch riêng không? | Hướng dẫn nhà cung cấp platform |
-| **Công cụ giám sát** | Có quản lý version inventory, CVE advisory, health, JFR, runtime metrics? | POC, báo cáo bản vá |
-| **Khả năng chuyển đổi** | Thay vendor có làm ứng dụng phụ thuộc API/crypto/provider riêng? | Test matrix, kiểm tra TLS/cert/JNI |
-| **Chi phí vòng đời** | Bao gồm binary, SLA, phí license, vận hành và rủi ro hết hạn | TCO, support timeline, migration budget |
+| **LTS line** | Will Java 25 still receive patches past the planned transition to the next LTS? | Official roadmap, review date |
+| **Security fix turnaround** | How soon after upstream does the vendor typically release patches? Are urgent CSPUs provided? | Release notes from the last 2–3 cycles |
+| **OS/CPU** | Are the OS and `x64`/`aarch64`/other architectures officially supported? | Platform matrix, TCK/binary checksums |
+| **Licensing** | Permitted to use, distribute, and update in production under current terms? | Binary license text and procurement sign-off |
+| **SLA** | Incident response times, backports, 24/7 coverage, and escalation paths? | Support contract, RACI, pricing |
+| **Binary source** | Are artifacts from official sources with signatures/checksums, SBOM, and provenance? | Official URL, digest, signature, build logs |
+| **Runtime stack** | Do containers, Kubernetes, RHEL, Azure, or AWS have their own patch mechanisms? | Platform provider guidance |
+| **Observability & tooling** | Version inventory, CVE advisory tracking, health checks, JFR, runtime metrics? | POC, patch reports |
+| **Portability** | Does switching vendors tie the app to proprietary APIs/crypto/providers? | Test matrix, TLS/cert/JNI checks |
+| **Lifecycle cost** | Includes binaries, SLA, licensing fees, operations, and expiration risk | TCO, support timeline, migration budget |
 
-Một ma trận quyết định ngắn:
+A short decision matrix:
 
-- **Cần Oracle JDK 25 và entitlement thương mại rõ ràng**: theo dõi đồng thời roadmap **Premier/Extended** và điều khoản **NFTC/OTN** khi nhận các update sau 09/2028.
-- **Muốn OpenJDK community binaries với hỗ trợ cộng đồng**: Temurin là một phương án phổ biến; nếu yêu cầu SLA, ký hợp đồng với đơn vị hỗ trợ Temurin phù hợp.
-- **Ưu tiên AWS hoặc Azure**: Corretto/Microsoft Build of OpenJDK có lợi thế trong hệ sinh thái tương ứng, nhưng vẫn phải kiểm tra trách nhiệm patch theo loại dịch vụ managed hay self-managed.
-- **Cần hợp đồng hỗ trợ dài hơn hoặc nền tảng Linux doanh nghiệp**: đánh giá gói Azul hay Red Hat thực sự được mua; quan tâm ELS và vòng đời OS chứ không chỉ major version Java.
+- **Need Oracle JDK 25 and clear commercial entitlement:** track both the **Premier/Extended** roadmap and **NFTC/OTN** licensing terms when receiving updates after 09/2028.
+- **Want OpenJDK community binaries with community support:** Temurin is a common option; if an SLA is required, contract with an appropriate Temurin support provider.
+- **Prioritizing AWS or Azure:** Corretto/Microsoft Build of OpenJDK offer advantages within their respective ecosystems, though you must still verify patching responsibilities across managed vs. self-managed services.
+- **Need longer support contracts or enterprise Linux alignment:** evaluate the exact Azul or Red Hat tier being purchased; account for ELS and OS lifecycle rather than Java major version alone.
 
-Đừng chọn distribution chỉ vì một bảng ngày EOL. Nếu môi trường không có binary chính thức cho kiến trúc CPU đang dùng, hoặc chưa có hỗ trợ cho bộ mật mã/hardware cụ thể, ngày hỗ trợ xa hơn cũng không giải quyết được rủi ro vận hành.
+Do not pick a distribution based solely on an EOL date table. If an environment lacks official binaries for the target CPU architecture or lacks support for required cryptography/hardware, a later support end date will not solve operational risk.
 
-## 7. Quy trình bảo mật khi có CPU/CSPU mới
+## 7. Security workflow when a new CPU/CSPU arrives
 
-Có thể triển khai thành chu kỳ bắt đầu từ bản advisory của vendor và kết thúc ở **binary đã chạy trong production**:
+This can be implemented as a cycle starting from the vendor advisory and ending with **the verified binary running in production**:
 
 ```mermaid
 flowchart TD
-    A["Advisory / CPU / CSPU được công bố"] --> B["Xác minh version và vendor đang chạy"]
-    B --> C["Đánh giá CVE / exposure / SLA"]
-    C --> D["Tải bản vá từ nguồn vendor chính thức"]
-    D --> E["Xác thực checksum / signature / provenance"]
-    E --> F["Rebuild ứng dụng và container image"]
-    F --> G["Test chức năng, bảo mật, hiệu năng"]
-    G --> H["Canary / rollout có giám sát"]
-    H --> I["Kiểm tra runtime version production"]
-    I --> J["Cập nhật inventory + bằng chứng"]
-    G -->|"Không đạt"| K["Phân tích incompatibility / kế hoạch xử lý"]
-    H -->|"Lỗi"| K
+    A["Advisory / CPU / CSPU published"] --> B["Verify running version and vendor"]
+    B --> C["Assess CVE / exposure / SLA"]
+    C --> D["Download patch from official vendor source"]
+    D --> E["Verify checksum / signature / provenance"]
+    E --> F["Rebuild application and container image"]
+    F --> G["Functional, security, and performance tests"]
+    G --> H["Monitored canary / rollout"]
+    H --> I["Verify production runtime version"]
+    I --> J["Update inventory + evidence"]
+    G -->|"Failed"| K["Analyze incompatibility / remediation plan"]
+    H -->|"Error"| K
 ```
 
-### Bước 1 — Nhận tín hiệu đáng tin cậy
+### Step 1 — Receive reliable signals
 
-Theo dõi các nguồn chính thức của distribution đang dùng: advisory, release notes, security page, thông báo cập nhật và repository phát hành. Tối thiểu có:
+Monitor official channels of the distribution in use: advisories, release notes, security pages, update announcements, and release repositories. At minimum, include:
 
-- Lịch kiểm tra CPU tháng 1, 4, 7, 10 và các **CSPU** mới khi vendor công bố.
-- Theo dõi thông báo khẩn có thể xuất hiện ngoài lịch.
-- Theo dõi distro/container image và OS package updates có liên quan.
-- Danh sách ứng dụng, version và chủ sở hữu để đối chiếu ảnh hưởng của mỗi bản vá.
+- Scheduled CPU checks in January, April, July, and October, plus new **CSPUs** when published by the vendor.
+- Tracking urgent out-of-band announcements that can appear off-cycle.
+- Tracking relevant distro/container images and OS package updates.
+- An inventory of applications, versions, and owners to map the impact of each patch.
 
-Việc nhận thông báo **không tự làm runtime an toàn hơn**; mục tiêu là biến advisory thành ticket/deployment có chủ sở hữu và thời hạn xử lý.
+Receiving notifications **does not by itself make runtimes safer**; the goal is turning an advisory into a ticket/deployment with an owner and a deadline.
 
-### Bước 2 — Ưu tiên dựa trên rủi ro thật
+### Step 2 — Prioritize based on real risk
 
-Với mỗi advisory, ghi:
+For each advisory, record:
 
-1. CVE/advisory ID, mức độ nghiêm trọng, phạm vi phiên bản bị ảnh hưởng.
-2. Workload có thực sự sử dụng thành phần bị ảnh hưởng không? Có đường khai thác qua network, dữ liệu không tin cậy, client/browser hoặc quyền local không?
-3. Bản vá tối thiểu vendor xác nhận là đã sửa và alternative mitigation nếu chưa có binary.
-4. Thời gian phơi nhiễm, dữ liệu nhạy cảm, môi trường, internet exposure, tính sẵn sàng.
-5. Owner chấp nhận rủi ro nếu chưa thể triển khai ngay và thời điểm rà soát lại.
+1. CVE/advisory ID, severity, and affected version range.
+2. Does the workload actually use the affected component? Is there an exploit path via network, untrusted input, client/browser, or local privileges?
+3. Minimum build confirmed by the vendor as fixed, and alternative mitigations if binaries are not yet available.
+4. Exposure duration, sensitive data, environment, internet exposure, and availability requirements.
+5. Risk-accepting owner and re-evaluation date if immediate deployment is not possible.
 
-**Ví dụ chính sách nội bộ minh họa:** CVE critical có khả năng khai thác từ Internet được triage trong 24 giờ, triển khai bản vá theo emergency change khi đủ xác nhận; các bản CPU thông thường được thử nghiệm và rollout trong 7–14 ngày. Đây **không phải SLA bắt buộc của Oracle/OpenJDK**; phải điều chỉnh theo quy định tổ chức và mức độ rủi ro.
+**Illustrative internal policy example:** Critical CVEs exploitable from the Internet are triaged within 24 hours and patched via emergency change once verified; routine CPU releases are tested and rolled out within 7–14 days. This is **not a mandatory Oracle/OpenJDK SLA**; adapt it to organizational policy and risk level.
 
-### Bước 3 — Chuẩn bị binary có thể truy vết
+### Step 3 — Prepare traceable binaries
 
-- Download từ vendor hoặc repository được ủy quyền.
-- Xác minh package signature/hash theo hướng dẫn của vendor.
-- Ghi image digest, JDK build number, SBOM và artifact hash.
-- Dùng image base đã cập nhật, rebuild ứng dụng, quét lại JDK + OS + dependencies.
-- Đảm bảo môi trường CI, staging và production được chuyển theo thứ tự, không để patch chỉ tồn tại trên máy developer.
+- Download from the vendor or an authorized repository.
+- Verify package signatures/hashes according to vendor instructions.
+- Record image digest, JDK build number, SBOM, and artifact hash.
+- Use an updated base image, rebuild the application, and rescan JDK + OS + dependencies.
+- Ensure CI, staging, and production move in order rather than letting patches live only on developer laptops.
 
-Nếu Dockerfile dùng:
+If a Dockerfile uses:
 
 ```dockerfile
 FROM eclipse-temurin:25-jre
@@ -275,163 +275,163 @@ COPY build/libs/app.jar app.jar
 ENTRYPOINT ["java", "-jar", "app.jar"]
 ```
 
-thì tag `25-jre` **không bảo đảm container đang chạy đã tự được vá**: phải pull base mới, rebuild và triển khai image mới. Trong production, dùng image digest/metadata lock theo chính sách supply chain để bảo đảm tái lập và có thao tác **cập nhật digest có kiểm soát** khi bản vá xuất hiện. Không pin digest mãi mãi mà không có cơ chế review cập nhật.
+then the `25-jre` tag **does not guarantee running containers are automatically patched**: you must pull the updated base, rebuild, and deploy a new image. In production, use image digests/metadata locking per supply-chain policy for reproducibility, paired with a **controlled digest-update workflow** when patches arrive. Do not pin a digest forever without an update review mechanism.
 
-### Bước 4 — Kiểm thử khi nâng patch trên cùng Java 25
+### Step 4 — Testing when applying a patch update within Java 25
 
-Ngay cả update `25.0.x` cũng có thể làm thay đổi hành vi JVM hoặc security defaults. Bộ regression test tối thiểu nên gồm:
+Even a `25.0.x` update can alter JVM behavior or security defaults. A minimum regression suite should cover:
 
-| Nhóm | Điều cần kiểm tra |
+| Group | What to verify |
 |---|---|
-| **Chức năng** | Unit/integration, serialization, concurrency, module boundaries, batch jobs |
-| **Kết nối bảo mật** | TLS, mTLS, truststore, certificate validation, cipher suites, kết nối JDBC/HTTP |
-| **Crypto** | JCA provider, KDF, keystore và thuật toán đang dùng; không phụ thuộc thuật toán bị vô hiệu vì yếu |
-| **Hiệu năng** | Startup, RSS/heap, GC pause, p95/p99 latency, throughput ở tải đại diện |
-| **Công cụ** | Maven/Gradle, annotation processors, bytecode agents, test coverage, profilers, JFR |
-| **Triển khai** | Khởi động lại, readiness/liveness, graceful shutdown, canary rollback |
-| **Supply chain** | Signature/hash, CVE scan, SBOM, Image digest, JDK vendor và runtime version |
+| **Functional** | Unit/integration, serialization, concurrency, module boundaries, batch jobs |
+| **Secure connectivity** | TLS, mTLS, truststores, certificate validation, cipher suites, JDBC/HTTP connections |
+| **Crypto** | JCA providers, KDF, keystores, and active algorithms; no reliance on disabled weak algorithms |
+| **Performance** | Startup, RSS/heap, GC pauses, p95/p99 latency, throughput under representative load |
+| **Tooling** | Maven/Gradle, annotation processors, bytecode agents, test coverage, profilers, JFR |
+| **Deployment** | Restarts, readiness/liveness, graceful shutdown, canary rollback |
+| **Supply chain** | Signatures/hashes, CVE scan, SBOM, image digest, JDK vendor and runtime version |
 
-Java 25 có các API và công cụ mới đáng dùng như `ScopedValue` và JFR; tuy nhiên ở bài này **trọng tâm là vòng đời và an toàn của bản JDK**, không phải yêu cầu viết lại ứng dụng theo mọi tính năng mới trước khi vá bảo mật. Nên tách **patch/security upgrade** khỏi **refactor tính năng** để giảm phạm vi rủi ro mỗi lần phát hành.
+Java 25 offers valuable new APIs and tools like `ScopedValue` and JFR; however, **the focus here is JDK lifecycle and security**, not rewriting applications to use every new feature before patching. Separate **patch/security upgrades** from **feature refactoring** to reduce blast radius per release.
 
-### Bước 5 — Canary và xác nhận vá xong
+### Step 5 — Canary and verify patch completion
 
-Kiểm tra **trên chính container/pod đang chạy** bằng `java -version` hoặc cơ chế inventory được chuẩn hóa; xác nhận đúng vendor/build và tỷ lệ workload đã được cập nhật. Tập trung thêm crash rate, TLS failures, throughput, p99, JFR/JVM telemetry và các dấu hiệu bất thường so với baseline.
+Verify **on the running container/pod itself** via `java -version` or standardized inventory mechanisms; confirm the exact vendor/build and percentage of updated workloads. Watch crash rates, TLS failures, throughput, p99, JFR/JVM telemetry, and anomalies against baseline.
 
-Khi cần rollback, cân nhắc rủi ro **quay lại bản JDK có CVE**; lựa chọn rollback phải có phân loại mức độ rủi ro, mitigation và thời hạn sửa. Bằng chứng cuối cùng là production đang chạy bản đã vá, không chỉ ticket đánh dấu done hay pipeline build thành công.
+If rollback is required, weigh the risk of **reverting to a JDK build with a known CVE**; any rollback must carry risk classification, mitigation, and a remediation deadline. Final proof is production running the patched build—not just a ticket marked done or a green CI build.
 
-## 8. Ví dụ vận hành: vá Java 25 sau CSPU tháng 11/2026
+## 8. Operational example: patching Java 25 after the November 2026 CSPU
 
-Giả sử `orders-api` đang chạy một bản Java 25 phát hành trước 17/11/2026. Đội bảo mật thấy Oracle thông báo **Java 25.0.5.1** trong CSPU tháng 11. Quy trình hợp lý:
+Suppose `orders-api` runs a Java 25 build released prior to 2026-11-17. The security team sees Oracle announce **Java 25.0.5.1** in the November CSPU. A sound workflow:
 
-1. **Xác định distro thật:** nếu production là Oracle JDK 25, so với advisory và release notes Oracle; nếu là Temurin/Corretto/Microsoft, tra **bản tương ứng của vendor đó**. Không tự gán version Oracle sang distro khác khi vendor chưa phát hành.
-2. **Đánh giá lỗ hổng:** xem CVE nào áp dụng cho Java 25 và thành phần ứng dụng đang dùng, mức network exposure và các biện pháp giảm thiểu tạm thời.
-3. **Lấy bản đã sửa:** dùng kênh vendor chính thức, xác minh checksum và build number; lưu artifact hash.
-4. **Kiểm thử:** chạy test API, TLS/JDBC, batch/concurrency, JFR và benchmark mức tải trọng yếu.
-5. **Rollout:** canary một phần traffic rồi tăng dần; quan sát chênh lệch CPU, memory, GC, latency và error rate.
-6. **Chứng minh trạng thái:** inventory production cho thấy build đã vá ở tất cả instance thuộc phạm vi, có ngày triển khai và owner.
+1. **Identify the actual distro:** if production runs Oracle JDK 25, cross-check Oracle's advisory and release notes; if it runs Temurin/Corretto/Microsoft, look up **that vendor's corresponding release**. Do not map Oracle's version string onto another distro before that vendor releases.
+2. **Assess vulnerabilities:** determine which CVEs apply to Java 25 and active application components, network exposure, and temporary mitigations.
+3. **Acquire the fixed release:** fetch from the official vendor channel, verify checksum and build number, and store artifact hashes.
+4. **Test:** run API, TLS/JDBC, batch/concurrency, JFR, and load-level benchmarks.
+5. **Roll out:** canary a slice of traffic and ramp up; monitor CPU, memory, GC, latency, and error rates.
+6. **Prove state:** production inventory shows the patched build on all in-scope instances, with deployment date and owner.
 
-**Điểm khác biệt của năm 2026:** chỉ lịch công việc “mỗi quý vá một lần” là chưa đủ khi vendor đã phát hành CSPU giữa kỳ. Quy trình cần **cửa tiếp nhận advisory bổ sung và đường rollout khẩn**. Nhưng cũng không nên tự động áp dụng mọi bản build chưa được kiểm chứng chỉ vì số version lớn hơn.
+**What changed in 2026:** a "patch once per quarter" calendar alone is no longer sufficient when vendors issue mid-cycle CSPUs. Processes need an **intake path for supplemental advisories and an emergency rollout lane**. At the same time, never auto-deploy unverified builds merely because a version number is higher.
 
-## 9. Trách nhiệm cập nhật khi chạy cloud và container
+## 9. Update responsibilities in cloud and container environments
 
-Mô hình phân chia trách nhiệm phụ thuộc nơi runtime được quản lý:
+The shared-responsibility model depends on where the runtime is managed:
 
-| Môi trường | Ai cập nhật JDK? | Việc đội ứng dụng vẫn phải làm |
+| Environment | Who updates the JDK? | What the application team still must do |
 |---|---|---|
-| VM tự quản | Đội vận hành/ứng dụng | Patch OS/JDK, restart service, kiểm tra version production |
-| Container tự build trên Kubernetes | Đội sở hữu image và release pipeline | Rebuild từ patched base, scan, push, deploy, kiểm tra pod |
-| Managed Java runtime (một số PaaS) | Nhà cung cấp nền tảng có thể bảo trì JDK nền | Chọn dòng runtime được hỗ trợ, theo dõi ngày ngừng hỗ trợ của **dịch vụ**, kiểm thử application |
-| Serverless có Java managed runtime | Provider có thể thay runtime theo chính sách riêng | Xác minh runtime identifier, changelog, compatibility và trách nhiệm với thư viện |
-| Ứng dụng nhúng/custom runtime bằng `jlink` | Đội đóng gói ứng dụng | Rebuild runtime image khi có patch; phân phối gói và xác nhận version |
-| Workstation developer/CI | Chủ quản máy hoặc CI image | Cập nhật JDK toolchain, đảm bảo test đúng nền sản xuất |
+| Self-managed VM | Ops/application team | Patch OS/JDK, restart services, verify production version |
+| Self-built container on Kubernetes | Image and release-pipeline owner | Rebuild from patched base, scan, push, deploy, verify pods |
+| Managed Java runtime (some PaaS) | Platform provider may maintain the underlying JDK | Select supported runtime line, track **service** end-of-support dates, test app |
+| Serverless with managed Java runtime | Provider may rotate runtime per its own policy | Verify runtime identifier, changelog, compatibility, and library behavior |
+| Embedded/custom runtime via `jlink` | Application packaging team | Rebuild runtime image when patched; distribute package and verify version |
+| Developer workstation / CI | Machine or CI-image owner | Update JDK toolchain, ensure tests match production baseline |
 
-Không suy “AWS/ Azure quản lý hạ tầng” thành “nhà cung cấp tự vá JDK trong Docker image do mình build”. Với managed service, **lịch support của dịch vụ** có thể khác roadmap distro. Tài liệu Microsoft cũng nhấn mạnh phân biệt hỗ trợ của Microsoft Build of OpenJDK với hỗ trợ phiên bản Java trong App Service/Functions.
+Do not equate "AWS/Azure manages infrastructure" with "the provider automatically patches the JDK inside my custom Docker image." With managed services, the **service's support schedule** may differ from a distribution's roadmap. Microsoft's documentation also stresses distinguishing support for Microsoft Build of OpenJDK from Java version support in App Service/Functions.
 
-Một cách hiệu quả là lập bảng **service → deployed image digest → distro → Java build → support deadline → owner** và dùng inventory để tìm service còn dùng build cũ sau mỗi đợt CPU/CSPU.
+An effective practice is maintaining a table of **service → deployed image digest → distro → Java build → support deadline → owner** and querying inventory after every CPU/CSPU to spot services still on old builds.
 
-## 10. Lập lịch nâng từ Java 25 sang LTS kế tiếp
+## 10. Planning the upgrade from Java 25 to the next LTS
 
-Java 25 có đời hỗ trợ dài, nhưng chọn LTS không có nghĩa trì hoãn nâng cấp vô thời hạn. Java 29 hiện được Oracle **dự kiến** là LTS kế tiếp vào **09/2027**, các mốc có thể thay đổi. Tổ chức có thể dự kiến kế hoạch theo pha:
+Java 25 has a long support window, but choosing LTS does not mean postponing upgrades indefinitely. Oracle currently **projects** Java 29 as the next LTS in **09/2027**, though dates can change. Organizations can outline a phased plan:
 
-| Thời điểm tương đối | Công việc |
+| Relative timing | Tasks |
 |---|---|
-| **Ngay trong 2026** | Chuẩn hóa inventory, distro, license, lịch CPU/CSPU, CI toolchain và quy trình hotfix |
-| **Khi LTS kế tiếp có GA** | Đánh giá compatibility framework/driver/agent, tạo nhánh thử nghiệm, thử lại tính năng runtime quan trọng |
-| **Trước hạn support/entitlement 12–18 tháng** | Chốt ngân sách, thứ tự dịch vụ, chuẩn bị rollback và business acceptance tests |
-| **Sau khi hoàn tất chuyển LTS** | Đóng phạm vi Java 25, kiểm tra không còn instance cũ, cập nhật hồ sơ support và SBOM |
+| **Immediately in 2026** | Standardize inventory, distro, licensing, CPU/CSPU cadence, CI toolchains, and hotfix procedures |
+| **When the next LTS reaches GA** | Evaluate framework/driver/agent compatibility, create an experimental branch, re-test key runtime features |
+| **12–18 months before support/entitlement ends** | Finalize budget, service order, rollback plans, and business acceptance tests |
+| **After LTS migration completes** | Retire Java 25 scope, confirm no stale instances remain, update support records and SBOMs |
 
-Đừng dùng bản feature release non-LTS chỉ vì đã ra mới hơn nếu tổ chức cần ổn định và không có năng lực nâng mỗi sáu tháng. Ngược lại, nếu đội cần một tính năng mới chỉ có ở phiên bản cao hơn và chấp nhận cadence ngắn, có thể chọn non-LTS với chính sách cập nhật rõ ràng.
+Do not adopt non-LTS feature releases merely because they are newer if the organization requires stability and lacks the capacity to upgrade every six months. Conversely, if a team needs a feature available only in a higher release and accepts the short cadence, it may choose non-LTS with an explicit update policy.
 
-### Câu hỏi bắt buộc khi lập kế hoạch
+### Mandatory planning questions
 
-- Hệ thống sẽ tồn tại bao lâu và khi nào cần major Java upgrade?
-- Distro hiện tại có security fixes tới **sau ngày chuyển đổi dự kiến** không?
-- Hợp đồng support/ELS có tự động tiếp tục không hay phải ký mới?
-- Runtime ở production do ai quản lý? Có managed service EOL riêng không?
-- Cần hỗ trợ cho tính năng mã hóa, hardware, agent, native library hoặc profile/container nào?
-- Lịch nâng LTS kế tiếp có xung đột với EOL của Spring Boot/framework/database không?
+- How long will the system live, and when will it need a major Java upgrade?
+- Does the current distro provide security fixes **beyond the planned migration date**?
+- Do support/ELS contracts renew automatically or require new procurement?
+- Who manages the production runtime? Does a managed service have its own EOL?
+- Is support needed for specific cryptography, hardware, agents, native libraries, or container profiles?
+- Does the next LTS timeline conflict with Spring Boot/framework/database EOLs?
 
-## 11. Những ngộ nhận cần tránh
+## 11. Misconceptions to avoid
 
-**“Java 25 là LTS nên tất cả vendor hỗ trợ đến năm 2033.”** Không đúng. Oracle Extended Support tới 09/2033, Temurin công bố ít nhất 09/2031, Corretto EOL 10/2032 và Microsoft công bố earliest 09/2030. Gói commercial support của mỗi nơi cũng khác nhau.
+**"Java 25 is LTS, so all vendors support it until 2033."** Incorrect. Oracle Extended Support runs to 09/2033, Temurin commits at least until 09/2031, Corretto EOL is 10/2032, and Microsoft states earliest 09/2030. Commercial support packages also vary across vendors.
 
-**“Oracle cho phép dùng Java 25 miễn phí, nên update 25 sau này luôn miễn phí cho mọi production.”** Không có cơ sở để khẳng định. Oracle dự kiến các update **sau 09/2028** chuyển sang OTN license, cần đọc quyền sử dụng từng giai đoạn và entitlement.
+**"Oracle lets us use Java 25 for free, so future 25 updates will always be free for all production."** Unfounded. Oracle projects updates **after 09/2028** will move to the OTN license; check usage rights for each period and entitlement.
 
-**“Sustaining Support indefinite nghĩa là được vá mọi CVE vô thời hạn.”** Sustaining Support không đồng nghĩa cung cấp toàn bộ security fixes mới; cần xem chính sách của Oracle và entitlement tương ứng.
+**"Indefinite Sustaining Support means CVE patches forever."** Sustaining Support does not guarantee delivery of all new security fixes; verify Oracle's policy and applicable entitlements.
 
-**“Bản vá mới luôn có đúng ngày trên mọi distribution.”** Mỗi vendor kiểm thử, build và phát hành theo lịch riêng; một số còn chưa cam kết cùng nhịp CSPU ngoài CPU. Theo dõi release notes của binary thực tế.
+**"New patches land on the exact same day across every distribution."** Each vendor tests, builds, and publishes on its own schedule; some have not committed to matching off-cycle CSPUs simultaneously. Follow release notes for your actual binary.
 
-**“Cứ đến tháng 1, 4, 7, 10 là đủ.”** Oracle đã có các CSPU ngoài lịch quý, ví dụ 17/11/2026; quy trình hiện tại phải theo dõi thêm advisory và thông báo khẩn.
+**"Checking in January, April, July, and October is enough."** Oracle has already shipped out-of-band CSPUs, such as 2026-11-17; modern processes must also track supplemental advisories and urgent announcements.
 
-**“Đổi image tag `25` sẽ tự vá mọi pod đang chạy.”** Tag có thể trỏ tới binary mới khi pull, nhưng container đã deploy không tự cập nhật; phải rebuild/redeploy và xác nhận runtime version.
+**"Using image tag `25` automatically patches all running pods."** A tag may point to a newer binary on pull, but already-deployed containers do not update themselves; rebuild/redeploy and verify the runtime version.
 
-**“Bản Java 25 mới nhất đã sửa tất cả CVE của ứng dụng.”** Thư viện Maven/Gradle, OS packages, container layer và cài đặt TLS/JCA riêng đều có rủi ro khác; cần quét và kiểm tra từng lớp.
+**"The latest Java 25 release fixes every CVE in our application."** Maven/Gradle libraries, OS packages, container layers, and custom TLS/JCA settings carry separate risks; scan and verify every layer.
 
-**“Không gặp lỗi sau deploy nên đã an toàn.”** Cần kiểm chứng security advisory, provenance, runtime inventory, kiểm soát quyền sử dụng, test và bằng chứng patch tới từng instance.
+**"No errors after deployment means we are safe."** Verify security advisories, provenance, runtime inventory, license/entitlement compliance, tests, and patch evidence across every instance.
 
-## 12. Bài thực hành: ra quyết định phân phối JDK và bản vá
+## 12. Hands-on exercise: making JDK distribution and patch decisions
 
-Giả sử một doanh nghiệp có 3 dịch vụ chạy Java 25:
+Suppose an enterprise runs 3 services on Java 25:
 
-| Dịch vụ | Nền tảng | Yêu cầu |
+| Service | Platform | Requirements |
 |---|---|---|
-| `payment-service` | Kubernetes tự quản | SLA nghiêm ngặt, mTLS, mã hóa, không chấp nhận patch chậm |
-| `report-service` | VM trên Azure | Được phép batch downtime theo lịch, cần support vendor rõ |
-| `notification-worker` | AWS | Tải biến động, nhiều event, cần image cập nhật dễ tự động hóa |
+| `payment-service` | Self-managed Kubernetes | Strict SLA, mTLS, encryption, cannot tolerate slow patches |
+| `report-service` | VM on Azure | Scheduled batch downtime allowed, needs clear vendor support |
+| `notification-worker` | AWS | Variable load, event-heavy, needs easy automated image updates |
 
-**Bước thực hành:**
+**Exercise steps:**
 
-1. Thu `java -version` từ từng runtime đang chạy, ghi distribution và version cụ thể.
-2. Đối chiếu mục Java 25 trên **ít nhất ba roadmap** Oracle/Temurin/Corretto/Microsoft/Azul/Red Hat. Đánh dấu ngày còn security fixes, ngày end-of-support và điều kiện hợp đồng.
-3. Lập bảng *binary thực tế → bản vá vendor mới nhất → CVE liên quan → thời hạn triển khai*.
-4. Thiết kế pipeline rebuild image/VM patch sau CPU/CSPU; mô tả cách xác minh checksum/signature và lấy bằng chứng rollout.
-5. Chọn một distro cho từng dịch vụ có giải thích về SLA, cloud, OS/architecture, license và TCO. Có thể chọn một distro duy nhất cho cả ba nếu có lý do vận hành hợp lệ; không có đáp án vendor duy nhất.
-6. Mô phỏng thông báo CSPU 17/11/2026: quyết định service nào cần emergency patch, service nào có thể chạy đợt chuẩn sau triage.
-7. Trình bày kế hoạch chuyển LTS kế tiếp trước ngày support/entitlement của distro đã chọn.
+1. Collect `java -version` from each running runtime, recording exact distribution and version.
+2. Cross-check Java 25 entries across **at least three roadmaps** among Oracle/Temurin/Corretto/Microsoft/Azul/Red Hat. Mark security-fix end dates, end-of-support dates, and contract conditions.
+3. Build a table of *actual binary → latest vendor patch → relevant CVEs → deployment deadline*.
+4. Design an image/VM rebuild pipeline triggered after a CPU/CSPU; describe checksum/signature verification and rollout evidence collection.
+5. Select a distro for each service, justifying SLA, cloud fit, OS/architecture, licensing, and TCO. Selecting a single distro for all three is valid if operationally justified; there is no single mandated vendor answer.
+6. Simulate the 2026-11-17 CSPU notice: decide which service needs an emergency patch and which can follow the standard batch after triage.
+7. Outline a migration plan to the next LTS before the chosen distro's support/entitlement expires.
 
-### Mẫu bảng kết quả
+### Output table template
 
-| Trường | Điền thông tin |
+| Field | Details |
 |---|---|
-| Service và owner | ... |
+| Service and owner | ... |
 | Java major / runtime build / vendor | ... |
-| Hệ điều hành và architecture | ... |
-| License và support entitlement | ... |
-| Support deadline và patch channel | ... |
-| Advisory/CVE đã kiểm tra | ... |
-| Bản vá được lựa chọn / ngày phát hành | ... |
+| OS and architecture | ... |
+| License and support entitlement | ... |
+| Support deadline and patch channel | ... |
+| Advisories/CVEs reviewed | ... |
+| Selected patch / release date | ... |
 | SHA-256 / image digest | ... |
-| Regression tests và rủi ro còn lại | ... |
-| Canary / deploy / runtime version sau rollout | ... |
-| Next advisory review / kế hoạch chuyển LTS | ... |
+| Regression tests and residual risk | ... |
+| Canary / deploy / post-rollout runtime version | ... |
+| Next advisory review / LTS migration plan | ... |
 
-**Tiêu chí đạt:** người học phải chứng minh lựa chọn hỗ trợ dựa trên roadmap của **distro thật**, phân biệt license với technical support, nhận ra CPU và CSPU có lịch khác nhau, và biết cách kiểm tra một bản JDK đã thực sự được vá trên production.
+**Pass criteria:** learners justify support choices using **real distro roadmaps**, distinguish licensing from technical support, recognize that CPUs and CSPUs follow different cadences, and demonstrate how to verify that a JDK build is genuinely patched in production.
 
-## 13. Checklist dành cho đội phát triển và vận hành
+## 13. Checklist for development and operations teams
 
-- [ ] Biết Java 25 GA 09/2025 và là dòng LTS; hiểu LTS không phải SLA thống nhất cho mọi vendor.
-- [ ] Đã xác định **vendor/distribution + exact build** của JDK trong từng workload production.
-- [ ] Đã kiểm tra roadmap cho đúng distro, OS/CPU và loại support contract.
-- [ ] Nếu dùng Oracle JDK, đã phân biệt NFTC, các cập nhật sau 09/2028 theo OTN, Premier, Extended và Sustaining.
-- [ ] Nếu dùng Temurin, đã phân biệt community support với hợp đồng SLA thương mại.
-- [ ] Nếu dùng Corretto/Microsoft/Azul/Red Hat, đã kiểm tra điều kiện support riêng và EOL của nền tảng cloud/OS.
-- [ ] Có nguồn nhận CPU hằng quý và CSPU/advisory ngoài lịch, theo dõi **bản thực tế** vendor phát hành.
-- [ ] Có quy trình triage CVE theo exposure, severity, exploitability và deadline nội bộ.
-- [ ] Binary được tải từ nguồn chính thức, có checksum/signature và provenance đáng tin.
-- [ ] Có CI/test cho TLS, crypto, drivers, agent, JFR, compatibility và hiệu năng khi đổi JDK build.
-- [ ] Có cơ chế rebuild/redeploy image; không giả định JDK bên trong container tự cập nhật.
-- [ ] Có canary, rollback/mitigation có kiểm soát và xác nhận phiên bản thật trên toàn bộ instance.
-- [ ] Có kế hoạch trước khi hết hỗ trợ/bản quyền hoặc trước ngày chuyển sang LTS kế tiếp.
+- [ ] Know that Java 25 GA was 09/2025 and is an LTS line; understand LTS is not a uniform SLA across vendors.
+- [ ] Identified **vendor/distribution + exact build** of the JDK in every production workload.
+- [ ] Checked the roadmap for the exact distro, OS/CPU, and support contract type.
+- [ ] If using Oracle JDK, distinguished NFTC, post-09/2028 updates under OTN, Premier, Extended, and Sustaining.
+- [ ] If using Temurin, distinguished community support from commercial SLA contracts.
+- [ ] If using Corretto/Microsoft/Azul/Red Hat, checked vendor-specific support terms and cloud/OS EOLs.
+- [ ] Have a feed for quarterly CPUs and out-of-band CSPUs/advisories, tracking **actual vendor-released builds**.
+- [ ] Have a CVE triage process based on exposure, severity, exploitability, and internal SLAs.
+- [ ] Binaries are fetched from official sources with verified checksums/signatures and trusted provenance.
+- [ ] Have CI/tests covering TLS, crypto, drivers, agents, JFR, compatibility, and performance across JDK build updates.
+- [ ] Have image rebuild/redeploy automation; never assume JDKs inside containers self-update.
+- [ ] Have canary rollouts, controlled rollback/mitigation, and runtime version verification across all instances.
+- [ ] Have a plan ahead of support/license expiration or the transition date to the next LTS.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-1. [Oracle — Java SE Support Roadmap (cập nhật 20/10/2026)](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)
-2. [Oracle — Transitioning Java to More Frequent Security Updates (cập nhật 24/11/2026)](https://blogs.oracle.com/java/transitioning-java-to-more-frequent-security-updates)
+1. [Oracle — Java SE Support Roadmap (updated 2026-10-20)](https://www.oracle.com/java/technologies/java-se-support-roadmap.html)
+2. [Oracle — Transitioning Java to More Frequent Security Updates (updated 2026-11-24)](https://blogs.oracle.com/java/transitioning-java-to-more-frequent-security-updates)
 3. [Oracle — Critical Security Patch Update November 2026](https://www.oracle.com/security-alerts/cspunov2026.html)
 4. [Oracle Java Management — Java 25.0.5.1 CSPU November 2026](https://docs.oracle.com/en-us/iaas/releasenotes/java-management/jdk-cspu-november-2026.htm)
 5. [Eclipse Adoptium — Temurin Support Roadmap](https://adoptium.net/support)
-6. [Amazon AWS — Corretto FAQ và lịch hỗ trợ](https://aws.amazon.com/corretto/faqs/)
+6. [Amazon AWS — Corretto FAQ and support schedule](https://aws.amazon.com/corretto/faqs/)
 7. [Microsoft Learn — Microsoft Build of OpenJDK Support Roadmap](https://learn.microsoft.com/en-us/java/openjdk/support)
-8. [Azul — Java Support Roadmap và các giai đoạn support](https://www.azul.com/products/azul-support-roadmap/)
+8. [Azul — Java Support Roadmap and support phases](https://www.azul.com/products/azul-support-roadmap/)
 9. [Red Hat — OpenJDK Life Cycle and Support Policy](https://access.redhat.com/articles/1299013)
-10. [OpenJDK — Trang dự án, bản phát hành và source](https://openjdk.org/projects/jdk/)
+10. [OpenJDK — Project page, releases, and source](https://openjdk.org/projects/jdk/)

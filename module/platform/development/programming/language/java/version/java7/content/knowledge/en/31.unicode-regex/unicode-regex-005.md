@@ -1,37 +1,37 @@
-# `UNICODE_CHARACTER_CLASS` và lớp ký tự định sẵn trong Java Regex
+# `UNICODE_CHARACTER_CLASS` and Predefined Character Classes in Java Regex
 
-Trong `java.util.regex`, những mẫu ngắn như `\w`, `\d` và `\s` rất tiện để nhận diện ký tự. Nhưng **mặc định chúng không bao phủ toàn bộ Unicode**. Khi xử lý tên tiếng Việt, số của hệ chữ viết khác hoặc khoảng trắng Unicode, cần hiểu chính xác `Pattern.UNICODE_CHARACTER_CLASS` thay đổi những gì. Đây là API vẫn được hỗ trợ trong Java hiện đại, bao gồm Java 17+.
+In `java.util.regex`, shorthand patterns such as `\w`, `\d`, and `\s` are convenient for matching characters. However, **by default they do not cover all of Unicode**. When processing Vietnamese names, digits from other writing systems, or Unicode whitespace, you need to understand exactly what `Pattern.UNICODE_CHARACTER_CLASS` changes. This API remains supported in modern Java, including Java 17+.
 
-## 1. Ý tưởng cốt lõi
+## 1. Core Idea
 
-- Một **lớp ký tự định sẵn** (predefined character class) như `\d` khớp **một ký tự** thuộc nhóm tương ứng. Thêm `+` thành `\d+` để khớp một hoặc nhiều ký tự; dùng `Matcher.matches()` để kiểm tra toàn bộ chuỗi, `Matcher.find()` để tìm một đoạn khớp.
-- Nếu không bật `UNICODE_CHARACTER_CLASS` (viết tắt **UCC**), ba lớp phổ biến `\d`, `\s`, `\w` theo bộ ký tự cơ bản thiên về ASCII. Chuỗi đầu vào vẫn là Unicode; **không bật UCC không có nghĩa Java Regex không hỗ trợ Unicode**.
-- Khi bật UCC, các lớp định sẵn liên quan và nhóm lớp POSIX chuyển sang cách phân loại ký tự theo thuộc tính Unicode. Đây là thay đổi về **điều kiện một ký tự có khớp hay không**, không phải chuyển đổi mã hóa hay chuẩn hóa văn bản.
-- Có thể bật bằng tham số của `Pattern.compile(...)` hoặc cờ nội tuyến `(?U)`; chữ `U` viết hoa rất quan trọng.
+- A **predefined character class** such as `\d` matches **one character** belonging to the corresponding group. Add `+` to make `\d+` match one or more characters; use `Matcher.matches()` to validate the entire string, and `Matcher.find()` to search for a matching subsequence.
+- Without `UNICODE_CHARACTER_CLASS` (abbreviated **UCC**), the three common classes `\d`, `\s`, and `\w` follow an ASCII-oriented basic character set. Input strings are still Unicode; **not enabling UCC does not mean Java Regex lacks Unicode support**.
+- When UCC is enabled, the relevant predefined classes and POSIX-style classes switch to classifying characters according to Unicode properties. This changes **the condition for whether a character matches**, not the character encoding or text normalization.
+- It can be enabled via a flag passed to `Pattern.compile(...)` or the inline flag `(?U)`; the uppercase `U` is crucial.
 
-## 2. Các lớp định sẵn thay đổi ra sao?
+## 2. How Do Predefined Classes Change?
 
-| Mẫu regex | Không bật UCC | Bật UCC |
+| Regex Pattern | Without UCC | With UCC Enabled |
 | --- | --- | --- |
-| `\d` | Chữ số ASCII `0`–`9` | Chữ số thập phân Unicode (`\p{IsDigit}`, thuộc nhóm `Nd`), ví dụ `3`, `١`, `३` |
-| `\D` | Bất kỳ ký tự nào không thuộc `\d` mặc định | Phần bù của `\d` Unicode |
-| `\w` | `[a-zA-Z_0-9]` | Ký tự mang thuộc tính Alphabetic, dấu kết hợp (`Mark`), chữ số thập phân, dấu nối thuộc `Connector_Punctuation` và `Join_Control` |
-| `\W` | Phần bù của `\w` mặc định | Phần bù của `\w` Unicode |
-| `\s` | Khoảng trắng ASCII quen thuộc: space, tab, LF, VT, FF, CR | Ký tự có thuộc tính Unicode `White_Space` (`\p{IsWhite_Space}`), bao gồm cả NBSP (`U+00A0`) |
-| `\S` | Phần bù của `\s` mặc định | Phần bù của `\s` Unicode |
+| `\d` | ASCII digits `0`–`9` | Unicode decimal digits (`\p{IsDigit}`, category `Nd`), e.g., `3`, `١`, `३` |
+| `\D` | Any character not in default `\d` | Complement of Unicode `\d` |
+| `\w` | `[a-zA-Z_0-9]` | Characters with the `Alphabetic` property, combining marks (`Mark`), decimal digits, and connectors in `Connector_Punctuation` and `Join_Control` |
+| `\W` | Complement of default `\w` | Complement of Unicode `\w` |
+| `\s` | Familiar ASCII whitespace: space, tab, LF, VT, FF, CR | Characters with the Unicode `White_Space` property (`\p{IsWhite_Space}`), including NBSP (`U+00A0`) |
+| `\S` | Complement of default `\s` | Complement of Unicode `\s` |
 
-Ví dụ, `café` không khớp toàn bộ `\w+` mặc định vì ký tự `é` nằm ngoài `[a-zA-Z_0-9]`, nhưng khớp `(?U)\w+`. Tương tự, `١٢٣` (chữ số Arabic-Indic) khớp `(?U)\d+` nhưng không khớp `\d+` mặc định.
+For example, `café` does not match default `\w+` in full because `é` is outside `[a-zA-Z_0-9]`, whereas it matches `(?U)\w+`. Likewise, `١٢٣` (Arabic-Indic digits) matches `(?U)\d+` but not default `\d+`.
 
-**Hai giới hạn thường bị bỏ qua:**
+**Two frequently overlooked limitations:**
 
-1. `\d` ở chế độ Unicode biểu diễn **chữ số thập phân**, không phải mọi ký tự thuộc nhóm số Unicode như phân số hay ký hiệu số La Mã. Nếu nghiệp vụ chỉ chấp nhận `0`–`9`, hãy dùng `[0-9]` rõ ràng.
-2. `\w` ở chế độ Unicode **không đồng nghĩa “chỉ chữ cái”**: nó cũng có số, dấu gạch dưới, dấu kết hợp và các ký tự nối. Nó cũng không phải bộ tách từ ngôn ngữ tự nhiên hay bộ kiểm tra tên người.
+1. `\d` in Unicode mode represents **decimal digits**, not every Unicode numeric character such as fractions or Roman numeral symbols. If business rules only accept `0`–`9`, use `[0-9]` explicitly.
+2. `\w` in Unicode mode **does not mean "letters only"**: it also includes digits, underscores, combining marks, and connector characters. Nor is it a natural-language word segmenter or a person-name validator.
 
-Các mẫu `\h`/`\H` (khoảng trắng ngang và phần bù), `\v`/`\V` (khoảng trắng dọc và phần bù) có định nghĩa riêng và không cần UCC để trở thành các nhóm khoảng trắng chỉ ASCII. Dấu `.` có quy tắc riêng về dấu xuống dòng; muốn `.` khớp cả line terminator thì xét `Pattern.DOTALL`, không phải UCC.
+The patterns `\h`/`\H` (horizontal whitespace and complement) and `\v`/`\V` (vertical whitespace and complement) have their own definitions and do not require UCC to act as non-ASCII-only whitespace groups. The dot `.` has its own rules for line terminators; to make `.` match line terminators as well, use `Pattern.DOTALL`, not UCC.
 
-## 3. Bật Unicode character classes trong Java
+## 3. Enabling Unicode Character Classes in Java
 
-### Cách 1: Cờ khi biên dịch `Pattern`
+### Approach 1: Flag When Compiling `Pattern`
 
 ```java
 import java.util.regex.Pattern;
@@ -40,27 +40,27 @@ Pattern word = Pattern.compile("\\w+", Pattern.UNICODE_CHARACTER_CLASS);
 boolean accepted = word.matcher("café").matches(); // true
 ```
 
-### Cách 2: Cờ nội tuyến trong regex
+### Approach 2: Inline Flag Inside the Regex
 
 ```java
 Pattern word = Pattern.compile("(?U)\\w+");
 boolean accepted = word.matcher("café").matches(); // true
 ```
 
-Có thể giới hạn cờ ở một nhóm bằng `(?U:...)` nếu cần phối hợp các đoạn regex với quy tắc khác nhau:
+You can scope the flag to a group using `(?U:...)` when mixing regex segments with different rules:
 
 ```java
 Pattern mixed = Pattern.compile("[A-Z]+-(?U:\\w+)");
 boolean accepted = mixed.matcher("ID-café").matches(); // true
 ```
 
-**Cách viết escape:** Trong regex thực tế ta viết `\w`, `\d`, `\s`, `\p{L}`; trong *chuỗi Java* phải nhân đôi dấu gạch chéo ngược: `"\\w"`, `"\\d"`, `"\\s"`, `"\\p{L}"`. Viết `"\w"` trực tiếp vào Java string sẽ không biên dịch. Cờ `(?U)` là một phần của regex, vì vậy `"(?U)\\w+"` hợp lệ.
+**How to write escapes:** In raw regex you write `\w`, `\d`, `\s`, `\p{L}`; in a *Java string* you must double the backslash: `"\\w"`, `"\\d"`, `"\\s"`, `"\\p{L}"`. Writing `"\w"` directly in a Java string will not compile. The flag `(?U)` is part of the regex itself, so `"(?U)\\w+"` is valid.
 
-**Phân biệt `U` và `u`:** `(?U)` bật `UNICODE_CHARACTER_CLASS`; `(?u)` chỉ bật `UNICODE_CASE` (quy tắc gấp chữ hoa/thường theo Unicode) và **không tự biến `\w`, `\d`, `\s` thành lớp Unicode**.
+**Distinguishing `U` and `u`:** `(?U)` enables `UNICODE_CHARACTER_CLASS`; `(?u)` only enables `UNICODE_CASE` (Unicode-aware case folding) and **does not turn `\w`, `\d`, `\s` into Unicode classes**.
 
-## 4. Ví dụ Java 17+ chạy độc lập
+## 4. Standalone Java 17+ Example
 
-Lưu đoạn sau trong tệp `UnicodeClassDemo.java` dưới dạng UTF-8:
+Save the following code in `UnicodeClassDemo.java` with UTF-8 encoding:
 
 ```java
 import java.util.regex.Pattern;
@@ -94,7 +94,7 @@ public class UnicodeClassDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 UnicodeClassDemo.java
@@ -112,61 +112,61 @@ inline: true
 fold: true
 ```
 
-Giải thích:
+Explanation:
 
-- `word`: `é` được nhận diện là ký tự từ khi bật UCC.
-- `digits`: các chữ số Arabic-Indic thuộc tập số thập phân Unicode.
-- `space`: NBSP là Unicode `White_Space` nhưng không thuộc `\s` mặc định.
-- `alpha`: `\p{Alpha}` là một lớp POSIX chịu tác động của UCC, nên nhận `Đà`.
-- `inline`: `(?U)` hoạt động tương đương việc truyền cờ khi biên dịch cho phạm vi regex tương ứng.
-- `fold`: UCC **ngầm bật `UNICODE_CASE`**; khi kết hợp với `CASE_INSENSITIVE`, việc so khớp hoa/thường có nhận biết Unicode. Chỉ bật UCC mà không bật `CASE_INSENSITIVE` không khiến regex tự bỏ qua chữ hoa/thường.
+- `word`: `é` is recognized as a word character when UCC is enabled.
+- `digits`: Arabic-Indic digits belong to Unicode decimal digits.
+- `space`: NBSP is Unicode `White_Space` but is not in default `\s`.
+- `alpha`: `\p{Alpha}` is a POSIX-style class affected by UCC, so it matches `Đà`.
+- `inline`: `(?U)` behaves equivalently to passing the flag at compile time for the corresponding regex scope.
+- `fold`: UCC **implicitly enables `UNICODE_CASE`**; when combined with `CASE_INSENSITIVE`, case matching becomes Unicode-aware. Enabling UCC without `CASE_INSENSITIVE` does not make the regex case-insensitive on its own.
 
-Đoạn này dùng `matches()` nên đòi hỏi toàn bộ `value` khớp. Với văn bản dài, dùng `Matcher.find()` để lặp qua các đoạn khớp; đừng đổi hai phương thức cho nhau khi viết validator.
+This snippet uses `matches()`, which requires the entire `value` to match. For longer text, use `Matcher.find()` to iterate over matching segments; do not swap the two methods when writing validators.
 
-## 5. Lớp POSIX và thuộc tính Unicode tường minh
+## 5. POSIX Classes and Explicit Unicode Properties
 
-Ngoài `\w`, `\d`, `\s`, Java Regex hỗ trợ các lớp kiểu POSIX như:
+Beyond `\w`, `\d`, and `\s`, Java Regex supports POSIX-style classes such as:
 
-| Mẫu | Ý nghĩa mặc định | Khi bật UCC |
+| Pattern | Default Meaning | With UCC Enabled |
 | --- | --- | --- |
-| `\p{Alpha}` | Chữ cái ASCII `[A-Za-z]` | Thuộc tính Unicode `Alphabetic` |
-| `\p{Lower}` / `\p{Upper}` | Chữ thường/hoa ASCII | Thuộc tính Unicode `Lowercase` / `Uppercase` |
-| `\p{Digit}` | Chữ số ASCII `[0-9]` | Chữ số thập phân Unicode |
-| `\p{Alnum}` | Chữ cái hoặc chữ số ASCII | Chữ cái hoặc chữ số theo thuộc tính Unicode |
-| `\p{Space}` | Nhóm khoảng trắng ASCII | Thuộc tính Unicode `White_Space` |
-| `\p{ASCII}` | U+0000 đến U+007F | **Vẫn là ASCII**, không mở rộng |
+| `\p{Alpha}` | ASCII letters `[A-Za-z]` | Unicode `Alphabetic` property |
+| `\p{Lower}` / `\p{Upper}` | ASCII lowercase / uppercase | Unicode `Lowercase` / `Uppercase` property |
+| `\p{Digit}` | ASCII digits `[0-9]` | Unicode decimal digits |
+| `\p{Alnum}` | ASCII letters or digits | Letters or digits by Unicode properties |
+| `\p{Space}` | ASCII whitespace group | Unicode `White_Space` property |
+| `\p{ASCII}` | U+0000 to U+007F | **Remains ASCII**, not expanded |
 
-Khi yêu cầu nghiệp vụ đã xác định rõ tập ký tự, có thể chọn **Unicode property tường minh** mà không cần bật UCC:
+When business requirements specify an exact character set, you can choose **explicit Unicode properties** without enabling UCC:
 
-| Mẫu | Diễn giải |
+| Pattern | Interpretation |
 | --- | --- |
-| `\p{L}` | Ký tự thuộc general category `Letter` của Unicode |
-| `\p{M}` | Dấu kết hợp (`Mark`), hữu ích với văn bản ở dạng decomposed |
-| `\p{Nd}` | Chữ số thập phân Unicode |
-| `\p{IsAlphabetic}` | Ký tự có thuộc tính nhị phân Unicode `Alphabetic` |
-| `\p{IsWhite_Space}` | Ký tự có thuộc tính Unicode `White_Space` |
-| `\p{sc=Latin}` hoặc `\p{IsLatin}` | Ký tự thuộc script Latin |
-| `\P{L}` | Bất kỳ ký tự nào **không** thuộc nhóm Letter |
+| `\p{L}` | Character in Unicode general category `Letter` |
+| `\p{M}` | Combining mark (`Mark`), useful for decomposed text |
+| `\p{Nd}` | Unicode decimal digit |
+| `\p{IsAlphabetic}` | Character with the Unicode binary property `Alphabetic` |
+| `\p{IsWhite_Space}` | Character with the Unicode `White_Space` property |
+| `\p{sc=Latin}` or `\p{IsLatin}` | Character belonging to the Latin script |
+| `\P{L}` | Any character **not** in the Letter category |
 
-`\\p{L}` trong chuỗi Java tương ứng với regex `\p{L}`. Đừng nhầm **script** (hệ chữ viết, như Latin) với **block** (vùng mã Unicode, như `\p{InBasic_Latin}`), hoặc `\p{L}` với `\w`: chúng có tập ký tự khác nhau.
+`"\\p{L}"` in a Java string corresponds to the regex `\p{L}`. Do not confuse **script** (writing system, such as Latin) with **block** (Unicode code range, such as `\p{InBasic_Latin}`), or `\p{L}` with `\w`: they match different character sets.
 
-Ví dụ, nếu chỉ cần các chữ cái và dấu kết hợp, `[\p{L}\p{M}]+` thể hiện yêu cầu rõ hơn `(?U)\w+`, vì loại trừ số và dấu gạch dưới. Đó vẫn chỉ là một **điều kiện ký tự**; quy tắc tên người, số từ, khoảng trắng, dấu nối và giới hạn độ dài phải do nghiệp vụ quyết định.
+For instance, if you only want letters and combining marks, `[\p{L}\p{M}]+` expresses that requirement more clearly than `(?U)\w+`, because it excludes digits and underscores. That is still only a **character-level condition**; rules for person names, word count, spaces, hyphens, and length limits must be defined by business logic.
 
-## 6. Áp dụng vào xử lý văn bản thực tế
+## 6. Applying to Real-World Text Processing
 
-### 6.1. Tách theo khoảng trắng Unicode
+### 6.1. Splitting on Unicode Whitespace
 
-Đoạn mã minh họa trong một phương thức:
+Illustrative snippet inside a method:
 
 ```java
 String text = "một\u00A0hai\tba";
 String[] tokens = text.split("(?U)\\s+");
-// tokens gồm "một", "hai", "ba"
+// tokens contains "một", "hai", "ba"
 ```
 
-Dùng `(?U)\s+` khi nguồn dữ liệu có NBSP hoặc khoảng trắng Unicode khác. Nếu hợp đồng dữ liệu chỉ có tab, CR, LF, space ASCII, `\s+` mặc định có thể là lựa chọn có chủ đích. `\s` với UCC không nhất thiết có tập ký tự trùng `Character.isWhitespace()` hoặc `String.strip()`; các API sử dụng định nghĩa khoảng trắng khác nhau.
+Use `(?U)\s+` when the data source may contain NBSP or other Unicode whitespace. If the data contract strictly contains ASCII tab, CR, LF, and space, default `\s+` may be an intentional choice. `\s` with UCC does not necessarily match the exact same character set as `Character.isWhitespace()` or `String.strip()`; those APIs use different whitespace definitions.
 
-### 6.2. Tìm token Unicode
+### 6.2. Finding Unicode Tokens
 
 ```java
 Pattern tokens = Pattern.compile("(?U)\\w+");
@@ -176,9 +176,9 @@ while (matcher.find()) {
 }
 ```
 
-Đây là ví dụ dùng `find()` để lấy các đoạn khớp. `\w+` không nhận khoảng trắng hay dấu câu làm phần của token, nhưng vẫn có thể nhận số, `_` và dấu kết hợp. Không dùng kết quả này làm thuật toán phân đoạn từ tiếng Việt hoàn chỉnh. Nếu cần một tập ký tự cụ thể, dùng các Unicode property và quy tắc ranh giới được thiết kế cho yêu cầu đó.
+This example uses `find()` to extract matching segments. `\w+` excludes whitespace and punctuation from tokens, but can still include digits, `_`, and combining marks. Do not use this as a complete Vietnamese word segmentation algorithm. If a specific character set is required, use Unicode properties and boundary rules designed for that requirement.
 
-### 6.3. Validator: chọn đúng hợp đồng đầu vào
+### 6.3. Validators: Choosing the Right Input Contract
 
 ```java
 Pattern asciiCode = Pattern.compile("[A-Za-z][A-Za-z0-9_]*");
@@ -186,54 +186,54 @@ Pattern asciiDigits = Pattern.compile("[0-9]+");
 Pattern unicodeLettersAndMarks = Pattern.compile("[\\p{L}\\p{M}]+");
 ```
 
-- Mã hệ thống bắt buộc ASCII: dùng tập ASCII tường minh, không phụ thuộc việc nơi gọi đã bật UCC.
-- Số nhập chỉ cho phép `0`–`9`: dùng `[0-9]+`, kể cả khi các regex khác xử lý Unicode.
-- Văn bản cần chữ cái đa ngôn ngữ: dùng `\p{L}` và cân nhắc `\p{M}` nếu có dấu kết hợp. Không suy diễn rằng “Unicode-aware” đồng nghĩa mọi chuỗi đều an toàn hoặc hợp lệ cho tên tài khoản.
+- System codes strictly requiring ASCII: use an explicit ASCII set, independent of whether the caller enabled UCC.
+- Numeric input allowing only `0`–`9`: use `[0-9]+`, even when other regexes handle Unicode.
+- Text requiring multilingual letters: use `\p{L}` and consider `\p{M}` if combining marks may appear. Do not infer that "Unicode-aware" means every string is safe or valid as an account name.
 
-## 7. Những điểm UCC không giải quyết
+## 7. What UCC Does Not Solve
 
-**Chuẩn hóa Unicode.** Cùng một chữ nhìn giống nhau có thể có nhiều biểu diễn: `é` dạng NFC (U+00E9) và `e` + dấu sắc kết hợp (U+0065 U+0301). Một regex chứa ký tự `é` literal không mặc nhiên coi hai chuỗi là tương đương chỉ vì bật UCC. Khi cần so khớp theo một dạng chuẩn, chuẩn hóa dữ liệu nhất quán trước khi kiểm tra:
+**Unicode normalization.** The same visible character can have multiple representations: precomposed NFC `é` (U+00E9) and `e` + combining acute accent (U+0065 U+0301). A regex containing a literal `é` does not automatically treat both strings as equivalent just because UCC is enabled. When matching against a canonical form is required, normalize data consistently before checking:
 
 ```java
 import java.text.Normalizer;
 import java.util.regex.Pattern;
 
-// Các lệnh sau minh họa trong thân một phương thức:
+// The statements below illustrate usage inside a method body:
 String normalized = Normalizer.normalize(input, Normalizer.Form.NFC);
 boolean hasOnlyLettersAndMarks = Pattern.compile("[\\p{L}\\p{M}]+")
         .matcher(normalized).matches();
 ```
 
-**Chữ hoa/thường.** `UNICODE_CHARACTER_CLASS` ngầm kích hoạt `UNICODE_CASE`, nhưng so khớp không phân biệt hoa/thường còn cần `CASE_INSENSITIVE`. `UNICODE_CASE` không tự chuẩn hóa chuỗi và không tương đương quy tắc biến đổi chữ hoa/thường đặc thù của từng ngôn ngữ/locale.
+**Letter case.** `UNICODE_CHARACTER_CLASS` implicitly enables `UNICODE_CASE`, but case-insensitive matching still requires `CASE_INSENSITIVE`. `UNICODE_CASE` does not normalize strings and is not equivalent to language- or locale-specific case conversion rules.
 
-**Ranh giới ký tự và từ.** `\b` là **word boundary** có độ rộng bằng 0; nó không phải tập ký tự giống `\w`. Với từ nhiều dấu kết hợp, emoji hoặc nhiều hệ chữ viết, cần kiểm thử ranh giới trên JDK đang triển khai. Việc `\w+` khớp một chuỗi không chứng minh chuỗi đó là một từ ngữ nghĩa. Nếu bài toán cần xử lý grapheme cluster, Java Regex còn có `\X` và `\b{g}`, nhưng đó là khái niệm khác với UCC.
+**Character and word boundaries.** `\b` is a zero-width **word boundary**; it is not a character class like `\w`. With words containing multiple combining marks, emoji, or multiple scripts, test boundaries on your target JDK. Having `\w+` match a string does not prove the string is a semantic word. When a problem requires grapheme clusters, Java Regex also provides `\X` and `\b{g}`, which are distinct concepts from UCC.
 
-**Phiên bản Unicode và hiệu năng.** Các tập Unicode phụ thuộc dữ liệu Unicode mà JDK hỗ trợ; test những ký tự quan trọng trên đúng phiên bản JDK triển khai. UCC có thể làm regex tốn chi phí hơn trong một số trường hợp; nên biên dịch `Pattern` một lần nếu tái sử dụng thường xuyên. `Pattern` có thể dùng chung giữa các luồng, còn `Matcher` lưu trạng thái và không nên dùng chung đồng thời.
+**Unicode version and performance.** Unicode sets depend on the Unicode data supported by the JDK; test critical characters on the exact deployment JDK version. UCC can make regex matching more expensive in some cases; compile `Pattern` once if reused frequently. `Pattern` can be shared across threads, whereas `Matcher` is stateful and should not be shared concurrently.
 
-**An toàn đầu vào.** UCC mở rộng tập ký tự được chấp nhận, không tự phát hiện ký tự dễ gây nhầm lẫn về hình dạng, không tự bảo vệ trước Unicode spoofing, không tự áp dụng giới hạn độ dài hay chuẩn nghiệp vụ. Với định danh, URL, mã đơn hàng hoặc token máy đọc, hãy viết allowlist theo đúng hợp đồng dữ liệu; với văn bản người dùng, xác định thêm chiến lược chuẩn hóa và kiểm tra.
+**Input safety.** UCC expands the accepted character set; it does not detect visually confusable characters, protect against Unicode spoofing, or enforce length limits and business standards. For identifiers, URLs, order codes, or machine-readable tokens, write an allowlist matching the exact data contract; for user-facing text, define an additional normalization and validation strategy.
 
-## 8. Các lỗi phổ biến và cách tránh
+## 8. Common Mistakes and How to Avoid Them
 
-1. **Nghĩ `\w` luôn nhận tiếng Việt:** mặc định `[a-zA-Z_0-9]`; bật UCC hoặc mô tả tập Unicode mong muốn bằng `\p{...}`.
-2. **Nghĩ `(?u)` và `(?U)` giống nhau:** chữ thường `u` là Unicode case folding; chữ hoa `U` là Unicode character classes.
-3. **Dùng `\d` cho mã số ASCII rồi vô tình bật UCC:** nhiều chữ số từ hệ chữ viết khác sẽ được chấp nhận. Dùng `[0-9]` nếu chỉ cần ASCII.
-4. **Dùng `(?U)\w+` để kiểm tra tên thuần chữ:** mẫu cũng cho phép chữ số và dấu nối; có thể cần `[\p{L}\p{M}]+` cùng quy tắc nghiệp vụ.
-5. **Quên escape trong Java string:** regex `\p{L}` phải viết `"\\p{L}"`; nếu đọc regex từ tệp/cấu hình thì số lớp escape khác với literal trong mã Java.
-6. **Đồng nhất Unicode classes với chuẩn hóa/locale:** UCC không biến NFD thành NFC và không thực hiện đối chiếu ngôn ngữ tự nhiên.
-7. **Nhầm `matches()` với `find()`:** một cái khớp cả đầu vào, cái kia tìm đoạn con.
-8. **Giả định mọi lớp đều thay đổi bởi UCC:** `\p{ASCII}` vẫn chỉ ASCII; `[a-z]`, `[0-9]` vẫn là dải ký tự viết tường minh.
+1. **Thinking `\w` always matches Vietnamese:** by default it is `[a-zA-Z_0-9]`; enable UCC or specify the desired Unicode set with `\p{...}`.
+2. **Thinking `(?u)` and `(?U)` are the same:** lowercase `u` is Unicode case folding; uppercase `U` is Unicode character classes.
+3. **Using `\d` for ASCII codes and accidentally enabling UCC:** digits from other scripts will be accepted. Use `[0-9]` when only ASCII is desired.
+4. **Using `(?U)\w+` to validate letter-only names:** the pattern also permits digits and connector characters; you may need `[\p{L}\p{M}]+` along with business rules.
+5. **Forgetting escaping in Java strings:** regex `\p{L}` must be written `"\\p{L}"`; if loading regexes from files or configuration, the escaping layers differ from Java source literals.
+6. **Equating Unicode classes with normalization/locale:** UCC does not convert NFD to NFC and does not perform natural-language collation.
+7. **Confusing `matches()` with `find()`:** one matches the entire input, while the other finds a subsequence.
+8. **Assuming UCC changes every class:** `\p{ASCII}` remains ASCII-only; `[a-z]` and `[0-9]` remain explicit character ranges.
 
-## 9. Checklist lựa chọn regex
+## 9. Regex Selection Checklist
 
-- Cần khớp các khoảng trắng/số/ký tự từ trên nhiều hệ chữ viết? Cân nhắc `Pattern.UNICODE_CHARACTER_CLASS` hoặc `(?U)`.
-- Cần tập ký tự chính xác, ví dụ chỉ `A`–`Z` hoặc `0`–`9`? Ghi dải ASCII trực tiếp.
-- Cần “chữ cái” thay vì “word character”? Dùng Unicode category/property phù hợp, cân nhắc dấu kết hợp.
-- Cần so khớp không phân biệt hoa/thường? Thêm `CASE_INSENSITIVE`; UCC mang theo `UNICODE_CASE`.
-- Cần đối chiếu các cách biểu diễn Unicode tương đương? Chuẩn hóa (thường là NFC) nhất quán.
-- Có dữ liệu ngoài ASCII trong test? Kiểm thử NBSP, dấu tiếng Việt dạng dựng sẵn/dạng kết hợp, chữ số khác hệ viết và ký tự bổ sung theo JDK mục tiêu.
+- Need to match whitespace, digits, or word characters across multiple scripts? Consider `Pattern.UNICODE_CHARACTER_CLASS` or `(?U)`.
+- Need an exact character set, such as only `A`–`Z` or `0`–`9`? Write explicit ASCII ranges directly.
+- Need "letters" rather than "word characters"? Use the appropriate Unicode category/property, and consider combining marks.
+- Need case-insensitive matching? Add `CASE_INSENSITIVE`; UCC carries `UNICODE_CASE` with it.
+- Need to match canonically equivalent Unicode representations? Normalize consistently (usually NFC).
+- Have non-ASCII data in tests? Test NBSP, Vietnamese diacritics in precomposed and decomposed forms, digits from other scripts, and supplementary characters on the target JDK.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 — `java.util.regex.Pattern`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html): predefined classes, POSIX classes, Unicode support và `UNICODE_CHARACTER_CLASS`.
-- [Java SE 17 — `java.util.regex.Pattern`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/regex/Pattern.html): đối chiếu API được hỗ trợ trên Java 17.
-- [Java SE 26 — `java.text.Normalizer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): chuẩn hóa NFC/NFD khi cần xử lý chuỗi Unicode tương đương.
+- [Java SE 26 — `java.util.regex.Pattern`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html): predefined classes, POSIX classes, Unicode support, and `UNICODE_CHARACTER_CLASS`.
+- [Java SE 17 — `java.util.regex.Pattern`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/regex/Pattern.html): reference for APIs supported on Java 17.
+- [Java SE 26 — `java.text.Normalizer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): NFC/NFD normalization when handling equivalent Unicode strings.

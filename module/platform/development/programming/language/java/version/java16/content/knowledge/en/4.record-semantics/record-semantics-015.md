@@ -1,22 +1,22 @@
-# Bất biến sâu, xuất bản an toàn và giới hạn thread safety của record
+# Deep Immutability, Safe Publication, and Thread-Safety Limits of Records
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Ngữ nghĩa record  
-**Áp dụng:** Java 16 trở lên, bao gồm Java hiện đại.
+**Chapter:** Record Semantics  
+**Applies to:** Java 16 and later, including modern Java.
 
-Record được thiết kế để mang dữ liệu. Các trường ứng với record component là `final`, vì vậy tham chiếu được lưu không thể được gán sang object khác sau khi khởi tạo. Nhưng điều đó **không tự làm object được tham chiếu trở nên bất biến**, không bảo đảm toàn bộ object graph bất biến sâu và cũng không tự làm mọi thao tác trên record thread-safe.
+Records are designed to carry data. Fields corresponding to record components are `final`, so stored references cannot be reassigned to other objects after initialization. However, that **does not automatically make referenced objects immutable**, does not guarantee deep immutability across the entire object graph, and does not automatically make all operations on a record thread-safe.
 
-Để chia sẻ record an toàn giữa nhiều thread, cần xem xét ba lớp vấn đề:
+To share a record safely across multiple threads, three layers of concerns must be addressed:
 
-1. **Bất biến sâu:** component và mọi object có thể truy cập từ component có bị thay đổi ngoài ý muốn không?
-2. **Xuất bản an toàn:** thread khác nhận được tham chiếu record qua cơ chế nào và nhìn thấy trạng thái khởi tạo ra sao?
-3. **Thread safety:** sau khi chia sẻ, các thao tác đọc/ghi trên component có được bảo vệ và phối hợp đúng không?
+1. **Deep immutability:** can components or any objects reachable from components be mutated unintentionally?
+2. **Safe publication:** through what mechanism do other threads receive the record reference and how do they observe initialized state?
+3. **Thread safety:** after sharing, are reads and writes on components properly protected and coordinated?
 
-Record bất biến sâu, được khởi tạo đúng và xuất bản an toàn là một cách rất tốt để chia sẻ snapshot dữ liệu chỉ đọc. Tuy nhiên, từ khóa `record` tự nó không cung cấp các bảo đảm đó cho component mutable.
+A deeply immutable, properly initialized, and safely published record is an excellent way to share read-only data snapshots. However, the `record` keyword itself does not provide those guarantees for mutable components.
 
-## 1. Trường final component chỉ cố định tham chiếu
+## 1. `final` Component Fields Only Fix the Reference
 
-Xét record chứa danh sách:
+Consider a record holding a list:
 
 ```java
 import java.util.ArrayList;
@@ -31,19 +31,19 @@ source.add("premium");
 System.out.println(state.filters()); // [active, premium]
 ```
 
-Trường `filters` của record là `final`, nhưng nó đang giữ tham chiếu đến một `ArrayList` có thể thay đổi. Khi mã bên ngoài sửa danh sách nguồn, record quan sát được thay đổi đó.
+The record's `filters` field is `final`, yet it holds a reference to a mutable `ArrayList`. When external code mutates the source list, the record observes that change.
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Final reference:** tham chiếu trong trường không thể được gán lại.
-- **Shallow immutability:** trạng thái trực tiếp của object có thể không thay đổi, nhưng object mà nó tham chiếu tới vẫn có thể mutable.
-- **Deep immutability:** toàn bộ trạng thái có thể truy cập từ object không thể bị thay đổi sau khi được tạo, theo hợp đồng của kiểu dữ liệu.
+- **Final reference:** the reference in the field cannot be reassigned.
+- **Shallow immutability:** the object's direct fields may not change, yet objects it references can still be mutable.
+- **Deep immutability:** all state reachable from the object cannot be modified after creation, according to the data types' contracts.
 
-Record bảo đảm các trường component là final. Việc có đạt deep immutability hay không phụ thuộc vào kiểu component và cách constructor/accessor bảo vệ dữ liệu.
+Records guarantee that component fields are `final`. Whether deep immutability is achieved depends on component types and how constructors/accessors protect the data.
 
-## 2. Sao chép collection để tạo snapshot cấu trúc
+## 2. Copying Collections to Create Structural Snapshots
 
-Với danh sách chứa phần tử immutable như `String`, có thể tạo snapshot độc lập trong compact constructor:
+For lists holding immutable elements such as `String`, an independent snapshot can be created in the compact constructor:
 
 ```java
 import java.util.ArrayList;
@@ -67,11 +67,11 @@ source.add("premium");
 System.out.println(state.filters()); // [active]
 ```
 
-Constructor tạo một bản sao cấu trúc trước, sau đó tạo danh sách không thể sửa. Accessor tự sinh trả về danh sách snapshot đó. Vì phần tử là `String` immutable, nội dung quan sát được của record không bị thay đổi qua tham chiếu đầu vào.
+The constructor first makes a structural copy, then produces an unmodifiable list. The auto-generated accessor returns that snapshot list. Since elements are immutable `String`s, the record's observable contents cannot be altered via the input reference.
 
-Có một chi tiết đáng chú ý: `List.copyOf(collection)` có thể tái sử dụng collection đầu vào nếu nó đã là một danh sách không thể sửa. Một wrapper như `Collections.unmodifiableList(source)` không cho sửa qua wrapper, nhưng vẫn phản ánh thay đổi nếu nơi khác sửa `source`. Nếu yêu cầu là snapshot độc lập với mọi collection đầu vào, tạo bản sao như `new ArrayList<>(input)` trước khi gọi `List.copyOf`.
+One detail worth noting: `List.copyOf(collection)` may reuse the input collection if it is already an unmodifiable list. A wrapper such as `Collections.unmodifiableList(source)` disallows mutation through the wrapper, yet still reflects changes if `source` is mutated elsewhere. If an independent snapshot from any input collection is required, make a copy like `new ArrayList<>(input)` before calling `List.copyOf`.
 
-Ví dụ view không thể sửa nhưng vẫn bị ảnh hưởng bởi nguồn:
+Example of an unmodifiable view still affected by its source:
 
 ```java
 import java.util.ArrayList;
@@ -85,11 +85,11 @@ source.add("premium");
 System.out.println(view); // [active, premium]
 ```
 
-Vì vậy, “không thể sửa qua accessor” và “không bị thay đổi qua bất kỳ alias nào” là hai yêu cầu khác nhau.
+Thus, "cannot be modified through the accessor" and "cannot be mutated through any alias" are two distinct requirements.
 
-## 3. Sao chép nông không bảo vệ object mutable bên trong
+## 3. Shallow Copies Do Not Protect Inner Mutable Objects
 
-Ngay cả khi đã tạo snapshot danh sách, các phần tử bên trong vẫn có thể mutable:
+Even after snapshotting a list, elements inside it can still be mutable:
 
 ```java
 import java.util.List;
@@ -123,9 +123,9 @@ tag.rename("records");
 System.out.println(collection.tags().get(0).name()); // records
 ```
 
-`List.copyOf` bảo vệ cấu trúc danh sách, nhưng vẫn giữ tham chiếu đến cùng object `MutableTag`. Khi object đó đổi trạng thái, record cũng quan sát thấy thay đổi.
+`List.copyOf` protects the list structure, yet still holds references to the same `MutableTag` objects. When those objects change state, the record observes the changes too.
 
-Nếu record cần đại diện cho một snapshot bất biến, hãy chuyển phần tử sang kiểu bất biến hoặc sao chép sâu theo mô hình dữ liệu. Ví dụ:
+If the record must represent an immutable snapshot, convert elements to an immutable type or deep-copy according to the data model. Example:
 
 ```java
 import java.util.ArrayList;
@@ -155,13 +155,13 @@ source.get(0).rename("records");
 System.out.println(collection.tags()); // [TagSnapshot[name=java]]
 ```
 
-`TagSnapshot` chỉ chứa `String` immutable. Thông tin được copy thành giá trị riêng nên thay đổi object nguồn không làm thay đổi snapshot. `Stream.toList()` có từ Java 16 và trả về danh sách không thể sửa; constructor vẫn tự tạo snapshot theo hợp đồng của record.
+`TagSnapshot` holds only immutable `String`. Data is copied into distinct values, so mutating source objects does not affect the snapshot. `Stream.toList()` has existed since Java 16 and returns an unmodifiable list; the constructor still creates its own snapshot per the record's contract.
 
-Không có một thao tác clone sâu tổng quát phù hợp cho mọi object graph. Khi sao chép sâu, cần xác định cách xử lý object dùng chung, chu trình tham chiếu, kiểu immutable, object không thể sao chép và các quan hệ identity cần giữ.
+There is no single generic deep-clone operation suitable for every object graph. When deep-copying, determine how to handle shared objects, reference cycles, immutable types, non-copyable objects, and identity relationships that must be preserved.
 
-## 4. Mảng cũng cần sao chép phòng vệ
+## 4. Arrays Also Require Defensive Copying
 
-Mảng là mutable. Nếu record giữ trực tiếp mảng đầu vào, mã gọi có thể thay đổi nội dung sau khi tạo record:
+Arrays are mutable. If a record directly holds the input array, callers can mutate its contents after record creation:
 
 ```java
 record Packet(byte[] payload) {}
@@ -173,7 +173,7 @@ source[0] = 99;
 System.out.println(packet.payload()[0]); // 99
 ```
 
-Để tạo snapshot độc lập, sao chép mảng trong constructor và trả bản sao từ accessor:
+To create an independent snapshot, copy the array in the constructor and return a copy from the accessor:
 
 ```java
 import java.util.Objects;
@@ -189,15 +189,15 @@ record Packet(byte[] payload) {
 }
 ```
 
-Constructor bảo vệ khỏi thay đổi qua tham chiếu đầu vào; accessor bảo vệ khỏi thay đổi qua tham chiếu đầu ra. Mảng nội bộ không bị lộ trực tiếp.
+The constructor protects against mutation through the input reference; the accessor protects against mutation through the output reference. The internal array is never exposed directly.
 
-Với mảng lồng nhau như `int[][]`, `clone()` trên mảng ngoài chỉ sao chép nông. Cần sao chép từng mảng con nếu muốn snapshot sâu. Nếu mảng là component của value record và equality phải dựa trên nội dung, còn cần tùy chỉnh đồng bộ `equals`/`hashCode` bằng `Arrays.equals`/`Arrays.hashCode` hoặc cặp deep tương ứng. Defensive copy không tự thay đổi equality mặc định của mảng.
+For nested arrays such as `int[][]`, `clone()` on the outer array performs only a shallow copy. Copy each sub-array as well if a deep snapshot is needed. If an array is a component of a value record whose equality must be content-based, also customize `equals`/`hashCode` together using `Arrays.equals`/`Arrays.hashCode` or their deep counterparts. Defensive copying does not automatically change an array's default equality.
 
-## 5. Record không tự làm component thread-safe
+## 5. Records Do Not Automatically Make Components Thread-Safe
 
-Một record có thể chứa `ArrayList`, `HashMap` hoặc object mutable bất kỳ. Từ khóa `record` không thêm khóa đồng bộ, không biến collection thành concurrent collection và không tự ngăn các thread cùng sửa trạng thái.
+A record can hold an `ArrayList`, `HashMap`, or any mutable object. The `record` keyword adds no synchronization locks, does not turn collections into concurrent collections, and does not prevent threads from concurrently mutating state.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 import java.util.ArrayList;
@@ -215,35 +215,35 @@ state.events().add("started");
 int count = state.events().size();
 ```
 
-Nếu hai thread truy cập cùng `ArrayList` mà không có cơ chế phối hợp, việc đọc/ghi đồng thời không được bảo đảm an toàn. Có thể quan sát trạng thái không nhất quán hoặc gặp lỗi trong quá trình duyệt/sử dụng collection. Trường component `final` chỉ bảo đảm tham chiếu `events` không bị gán lại; nó không đồng bộ các thao tác trên danh sách.
+If two threads access the same `ArrayList` without coordination, concurrent reads and writes are not guaranteed safe. Inconsistent state or errors during collection iteration/usage can occur. The `final` component field only ensures the `events` reference is not reassigned; it does not synchronize operations on the list.
 
-Nếu cần dữ liệu snapshot chỉ đọc, hãy dùng component immutable và không cung cấp alias mutable. Nếu cần trạng thái thay đổi đồng thời, chọn cấu trúc dữ liệu concurrent hoặc một class có trách nhiệm đồng bộ hóa rõ ràng.
+If read-only snapshot data is needed, use immutable components and expose no mutable aliases. If concurrently mutable state is needed, choose a concurrent data structure or a class with explicit synchronization responsibilities.
 
-## 6. Final-field semantics không đồng nghĩa thread safety toàn diện
+## 6. Final-Field Semantics Does Not Mean Comprehensive Thread Safety
 
-Java Memory Model có quy tắc đặc biệt cho final field. Khi object được khởi tạo đúng cách, các thread quan sát object có bảo đảm đặc biệt về giá trị các trường final sau khi constructor hoàn tất. Với final reference, quy tắc này còn liên quan đến trạng thái được khởi tạo trước thời điểm hoàn tất constructor của object mà reference trỏ tới.
+The Java Memory Model has special rules for `final` fields. When an object is properly constructed, threads observing the object have special visibility guarantees regarding `final` field values after the constructor completes. For `final` references, this rule also covers state initialized prior to constructor completion in the referenced objects.
 
-Điều đó hữu ích cho record vì các trường component là final. Tuy nhiên, không nên suy rộng thành “mọi thứ mà record tham chiếu đều thread-safe”:
+This helps records because component fields are `final`. However, do not overgeneralize this into "everything a record references is thread-safe":
 
-- Quy tắc final-field bảo vệ việc quan sát trạng thái khởi tạo đúng cách; nó không làm các thao tác mutable sau constructor trở nên an toàn.
-- Nó không làm `ArrayList` hoặc `HashMap` thành cấu trúc concurrent.
-- Nó không bảo đảm các cập nhật sau khi object được tạo sẽ tự động hiển thị nhất quán cho thread khác.
-- Nó không làm một chuỗi thao tác gồm nhiều bước trở thành atomic.
-- Nó không ngăn data race trên trạng thái mutable được chia sẻ.
+- Final-field semantics protects observing properly initialized state; it does not make post-constructor mutable operations safe.
+- It does not turn `ArrayList` or `HashMap` into concurrent structures.
+- It does not guarantee updates made after object creation become consistently visible to other threads.
+- It does not make a multi-step sequence of operations atomic.
+- It does not prevent data races on shared mutable state.
 
-Không để `this` thoát ra ngoài trong lúc constructor đang chạy. Ví dụ không đăng ký listener, đưa `this` vào static field hoặc gọi callback có thể công bố object trước khi các component được thiết lập đầy đủ. Với record, constructor tùy chỉnh vẫn cần tuân thủ nguyên tắc khởi tạo an toàn này.
+Never let `this` escape while a constructor is running. For example, do not register listeners, store `this` into a static field, or invoke callbacks that could publish the object before components are fully initialized. In records, custom constructors must still adhere to this safe-initialization principle.
 
-## 7. Xuất bản an toàn một record bất biến
+## 7. Safely Publishing an Immutable Record
 
-Khi nhiều thread cần đọc cùng một snapshot, hãy dùng cơ chế xuất bản an toàn. Những cách phổ biến gồm:
+When multiple threads need to read the same snapshot, use a safe publication mechanism. Common approaches include:
 
-- Gán vào trường `volatile`.
-- Gán hoặc đọc dưới cùng một `synchronized` lock.
-- Khởi tạo qua static initializer hoặc static final field.
-- Đưa vào một concurrent collection hoặc cơ chế truyền task có bảo đảm memory-consistency phù hợp.
-- Dùng `AtomicReference` khi cần thay thế snapshot hoặc cập nhật tham chiếu nguyên tử.
+- Assigning to a `volatile` field.
+- Writing and reading under the same `synchronized` lock.
+- Initializing via a static initializer or `static final` field.
+- Placing into a concurrent collection or task-submission mechanism with appropriate memory-consistency guarantees.
+- Using `AtomicReference` when snapshots must be swapped or references updated atomically.
 
-Ví dụ dùng `volatile` để công bố một snapshot chỉ đọc:
+Example using `volatile` to publish a read-only snapshot:
 
 ```java
 import java.util.ArrayList;
@@ -272,13 +272,13 @@ final class CatalogStore {
 }
 ```
 
-Writer tạo một snapshot mới rồi gán vào trường volatile. Reader đọc tham chiếu qua cùng trường volatile. Việc ghi volatile *happens-before* các lần đọc volatile tương ứng sau đó, giúp công bố trạng thái đã khởi tạo. Vì snapshot và danh sách của nó không thể thay đổi qua alias, nhiều reader có thể đọc đồng thời mà không cần khóa cho từng lần đọc.
+The writer creates a new snapshot and assigns it to the `volatile` field. Readers read the reference via the same `volatile` field. A volatile write *happens-before* subsequent volatile reads of that field, safely publishing the initialized state. Because the snapshot and its list cannot be mutated through any alias, multiple readers can read concurrently without per-read locking.
 
-`volatile` chỉ bảo vệ việc đọc/ghi tham chiếu và thứ tự hiển thị theo memory model; nó không biến một component mutable bên trong thành thread-safe. Nếu `CatalogSnapshot` giữ `ArrayList` mutable có alias khác, vấn đề vẫn còn.
+`volatile` only protects reference reads/writes and visibility ordering under the memory model; it does not make an inner mutable component thread-safe. If `CatalogSnapshot` held a mutable `ArrayList` with another alias, the problem would remain.
 
-## 8. Dùng AtomicReference để thay thế snapshot
+## 8. Using `AtomicReference` to Replace Snapshots
 
-Khi cần cập nhật dựa trên snapshot trước đó, `AtomicReference` cung cấp các thao tác nguyên tử trên tham chiếu:
+When updates depend on the previous snapshot, `AtomicReference` provides atomic operations on the reference:
 
 ```java
 import java.util.HashMap;
@@ -304,74 +304,74 @@ current.updateAndGet(previous -> {
 });
 ```
 
-Mỗi lần cập nhật tạo một map mới và một record snapshot mới. `updateAndGet` thay thế tham chiếu nguyên tử; reader lấy một snapshot nhất quán tại thời điểm đọc.
+Each update creates a new map and a new snapshot record. `updateAndGet` atomically swaps the reference; readers obtain a consistent point-in-time snapshot.
 
-Hàm truyền vào `updateAndGet` có thể được gọi lại khi có tranh chấp cập nhật. Vì vậy, giữ hàm cập nhật không có side effect bên ngoài; không gửi email, ghi file hoặc tăng một bộ đếm ngoài trong lambda rồi giả định lambda chỉ chạy một lần.
+The function passed to `updateAndGet` may be invoked multiple times under update contention. Therefore, keep the update function free of external side effects; do not send emails, write files, or increment external counters inside the lambda assuming it runs only once.
 
-`Map.copyOf` tạo map không thể sửa qua API map. Ví dụ này an toàn vì khóa `String` và giá trị `Integer` là immutable. Nếu map chứa value mutable, cần snapshot hoặc đồng bộ hóa các value đó riêng.
+`Map.copyOf` creates a map unmodifiable through the map API. This example is safe because `String` keys and `Integer` values are immutable. If a map holds mutable values, snapshot or synchronize those values separately.
 
-## 9. Khi nào dùng concurrent component thay cho snapshot?
+## 9. When to Use Concurrent Components Instead of Snapshots?
 
-Không phải hệ thống nào cũng phù hợp với mô hình snapshot bất biến. Nếu nghiệp vụ cần nhiều thread cùng cập nhật một cấu trúc dữ liệu, hãy chọn một abstraction được thiết kế cho cập nhật đồng thời:
+Not every system suits an immutable-snapshot model. If business logic requires multiple threads to concurrently update a data structure, choose an abstraction designed for concurrent updates:
 
-| Nhu cầu | Hướng thiết kế |
+| Requirement | Design approach |
 | --- | --- |
-| Nhiều thread đọc cùng một cấu hình ít thay đổi | Record snapshot bất biến, công bố bằng `volatile` hoặc `AtomicReference`. |
-| Nhiều thread cập nhật map theo từng khóa | Dùng `ConcurrentHashMap` và xác định rõ atomicity cần thiết cho từng thao tác. |
-| Cập nhật một bộ đếm | Dùng `AtomicInteger`, `LongAdder` hoặc cơ chế đồng bộ phù hợp với yêu cầu. |
-| Nhiều thao tác phải cùng thành công/thất bại | Dùng một lock hoặc transaction/abstraction có atomicity phù hợp; không giả định nhiều lời gọi concurrent tự tạo thành một transaction. |
-| Muốn lưu lịch sử bất biến theo từng phiên bản | Tạo record snapshot mới cho mỗi phiên bản và công bố tham chiếu mới. |
+| Many threads reading a rarely changing configuration | Immutable record snapshot, published via `volatile` or `AtomicReference`. |
+| Many threads updating a map by individual keys | Use `ConcurrentHashMap` and clearly define required atomicity per operation. |
+| Updating a counter | Use `AtomicInteger`, `LongAdder`, or synchronization matching requirements. |
+| Multiple operations must succeed/fail together | Use a lock or transaction/abstraction with appropriate atomicity; do not assume multiple concurrent calls form a transaction. |
+| Retaining immutable history per version | Create a new snapshot record per version and publish the new reference. |
 
-Có thể đặt một concurrent object bên trong record, nhưng cần hiểu equality của component đó, quyền sở hữu và cách thao tác được đồng bộ. Record chỉ mang tham chiếu; nó không tự cung cấp chính sách cập nhật.
+A concurrent object can be placed inside a record, provided you understand that component's equality, ownership, and how operations are synchronized. The record only carries the reference; it does not supply an update policy.
 
-## 10. An toàn khi chia sẻ khác với bất biến nghiệp vụ
+## 10. Safety When Sharing Differs from Business Immutability
 
-Một object có thể thread-safe nhưng vẫn mutable. Ví dụ collection concurrent có thể cho phép nhiều thread cập nhật an toàn, nhưng nội dung của nó vẫn thay đổi theo thời gian. Ngược lại, một record có component immutable nhưng được truy cập qua một đường công bố không phù hợp vẫn cần xem xét memory visibility và vòng đời tham chiếu.
+An object can be thread-safe yet mutable. For instance, a concurrent collection allows multiple threads to update safely while its contents change over time. Conversely, a record with immutable components accessed via an improper publication path still requires attention to memory visibility and reference lifecycle.
 
-Phân biệt:
+Distinguish:
 
-- **Immutable:** trạng thái không thay đổi sau khi tạo.
-- **Thread-safe:** các thao tác đồng thời tuân thủ hợp đồng của abstraction.
-- **Safely published:** thread nhận được tham chiếu theo cơ chế có bảo đảm visibility và ordering phù hợp.
-- **Atomic:** thao tác được quan sát như một đơn vị không thể bị xen giữa theo hợp đồng của API.
+- **Immutable:** state does not change after creation.
+- **Thread-safe:** concurrent operations uphold the abstraction's contract.
+- **Safely published:** threads receive the reference via a mechanism guaranteeing proper visibility and ordering.
+- **Atomic:** an operation is observed as an indivisible unit per the API's contract.
 
-Các khái niệm này liên quan nhưng không thay thế nhau. Với record snapshot, mục tiêu thường là immutable + safe publication để nhiều thread chỉ đọc. Với cấu trúc cập nhật liên tục, cần concurrent abstraction hoặc đồng bộ hóa phù hợp.
+These concepts are related but do not substitute for one another. For snapshot records, the goal is usually immutability + safe publication for multi-reader access. For continuously updated structures, concurrent abstractions or proper synchronization are required.
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Misconceptions to Avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or False? | Explanation |
 | --- | --- | --- |
-| Component là `final` nên object bên trong không thể thay đổi. | **Sai** | `final` cố định tham chiếu, không đóng băng object được tham chiếu. |
-| `List.copyOf` tự sao chép sâu mọi phần tử. | **Sai** | Nó bảo vệ cấu trúc danh sách, không clone phần tử mutable. |
-| `Collections.unmodifiableList` luôn là snapshot độc lập. | **Sai** | Wrapper có thể phản ánh thay đổi từ collection nguồn. |
-| Record tự làm `ArrayList` thread-safe. | **Sai** | Các thao tác trên component vẫn theo hợp đồng của `ArrayList`. |
-| Final-field semantics làm mọi cập nhật sau constructor hiển thị an toàn. | **Sai** | Nó không đồng bộ các mutation về sau. |
-| Snapshot immutable được công bố bằng `volatile` phù hợp cho nhiều reader. | **Đúng** | Ghi/đọc volatile thiết lập quan hệ happens-before; snapshot phải thật sự không mutable qua alias. |
-| `AtomicReference` làm object được tham chiếu tự thread-safe. | **Sai** | Nó bảo vệ thao tác trên tham chiếu; trạng thái object vẫn cần thiết kế riêng. |
-| Record có thể chứa một concurrent component. | **Đúng** | Nhưng quyền sở hữu, equality và thao tác concurrent vẫn phải được xác định. |
+| Components are `final`, so inner objects cannot change. | **False** | `final` fixes the reference, not freezing the referenced object. |
+| `List.copyOf` automatically deep-copies all elements. | **False** | It protects list structure, without cloning mutable elements. |
+| `Collections.unmodifiableList` is always an independent snapshot. | **False** | The wrapper can reflect mutations from the source collection. |
+| Records automatically make `ArrayList` thread-safe. | **False** | Operations on the component still follow `ArrayList`'s contract. |
+| Final-field semantics makes all post-constructor updates safely visible. | **False** | It does not synchronize subsequent mutations. |
+| Immutable snapshots published via `volatile` suit multiple readers. | **True** | Volatile write/read establishes happens-before; the snapshot must truly be non-mutable via aliases. |
+| `AtomicReference` automatically makes the referenced object thread-safe. | **False** | It protects operations on the reference; object state still requires separate design. |
+| A record can hold a concurrent component. | **True** | Yet ownership, equality, and concurrent operations must still be defined. |
 
-## 12. Checklist thiết kế record dùng giữa nhiều thread
+## 12. Checklist for Designing Records Shared Across Threads
 
-1. Component nào immutable, component nào mutable?
-2. Có alias bên ngoài nào còn giữ quyền sửa object được record tham chiếu tới không?
-3. Collection đã được snapshot độc lập chưa, kể cả trường hợp đầu vào là unmodifiable view?
-4. Phần tử bên trong collection có mutable không? Có cần chuyển thành immutable snapshot hoặc sao chép sâu không?
-5. Array đã được sao chép ở constructor và accessor chưa?
-6. Constructor có để `this` thoát ra ngoài trước khi khởi tạo hoàn tất không?
-7. Record được công bố qua `volatile`, lock, static initialization, concurrent collection hay cơ chế nào?
-8. Các mutation sau khi công bố có được đồng bộ hoặc thay bằng snapshot mới không?
-9. Có cần atomic update nhiều trường như một đơn vị không?
-10. Nếu dùng `AtomicReference` update function, hàm có tránh side effect vì có thể được gọi lại không?
-11. Equality/hash của record có phụ thuộc vào component mutable không?
-12. Mô hình phù hợp là snapshot immutable hay một concurrent object có vòng đời cập nhật?
+1. Which components are immutable, and which are mutable?
+2. Does any external alias still retain ability to mutate objects referenced by the record?
+3. Are collections independently snapshotted, including when inputs are unmodifiable views?
+4. Are elements inside collections mutable? Do they need conversion to immutable snapshots or deep copying?
+5. Are arrays copied in both constructor and accessor?
+6. Does the constructor allow `this` to escape before initialization completes?
+7. Is the record published via `volatile`, a lock, static initialization, a concurrent collection, or another mechanism?
+8. Are post-publication mutations synchronized or replaced with new snapshots?
+9. Do multiple fields need atomic updates as a single unit?
+10. If using an `AtomicReference` update function, does it avoid side effects since it may be retried?
+11. Does the record's equality/hash depend on mutable components?
+12. Is the right model an immutable snapshot or a concurrent object with an update lifecycle?
 
-**Ghi nhớ:** Record chỉ làm final các tham chiếu component. Muốn chia sẻ an toàn, hãy tạo dữ liệu bất biến sâu bằng snapshot và defensive copy, không để alias mutable thoát ra ngoài, khởi tạo object đúng cách và công bố qua cơ chế memory-consistency phù hợp. Nếu trạng thái cần cập nhật đồng thời, dùng concurrent abstraction hoặc đồng bộ hóa rõ ràng; record tự nó không làm component thread-safe.
+**Key Takeaway:** Records make only component references `final`. For safe sharing, create deeply immutable data via snapshots and defensive copies, prevent mutable aliases from escaping, construct objects properly, and publish through an appropriate memory-consistency mechanism. If state needs concurrent updates, use concurrent abstractions or explicit synchronization; a record by itself does not make components thread-safe.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Java Language Specification, Section 8.10 — Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
 - [Java Language Specification, Section 17.5 — Final Field Semantics](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html#jls-17.5).
 - [Java Language Specification, Section 17.4.5 — Happens-before Order](https://docs.oracle.com/javase/specs/jls/se26/html/jls-17.html#jls-17.4.5).
 - [Java SE 26 API — `java.util.List.copyOf`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)).
 - [Java SE 26 API — `java.util.concurrent.atomic.AtomicReference`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/AtomicReference.html).
-- [JEP 395 — Records, tính năng chính thức trong Java 16](https://openjdk.org/jeps/395).
+- [JEP 395 — Records, permanent feature in Java 16](https://openjdk.org/jeps/395).

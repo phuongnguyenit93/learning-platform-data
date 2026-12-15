@@ -1,22 +1,22 @@
-# Đọc bản ghi JFR: Lọc theo loại, khoảng thời gian và ngữ cảnh (Java 11)
+# Reading JFR Recordings: Filtering by Type, Time Range, and Context (Java 11)
 
-## 1. Vì sao phải lọc một bản ghi JFR?
+## 1. Why Must a JFR Recording Be Filtered?
 
-Một file **JDK Flight Recorder (JFR)** có thể chứa hàng nghìn đến hàng triệu sự kiện từ JVM, JDK và ứng dụng: GC, CPU sampling, thread park, lock contention, file/socket I/O và custom events. Khi điều tra một sự cố, in ra toàn bộ `.jfr` thường tạo quá nhiều dữ liệu và che mất nguyên nhân.
+A **JDK Flight Recorder (JFR)** file can hold thousands to millions of events from the JVM, JDK, and application: GC, CPU sampling, thread park, lock contention, file/socket I/O, and custom events. When investigating an incident, printing an entire `.jfr` file usually creates too much noise and obscures the root cause.
 
-Ba câu hỏi nền tảng:
+Three foundational questions:
 
-1. **Loại sự kiện nào?** Ví dụ `jdk.GarbageCollection`, `jdk.SocketRead` hoặc custom type `lesson.Work`.
-2. **Khoảng thời gian nào?** Chỉ quan tâm 10:02–10:05 UTC, hoặc khoảng trước/sau một đợt tăng latency.
-3. **Ngữ cảnh nào?** Chỉ các event có `operation="load"`, `outcome="OK"`, cùng một correlation code an toàn, hoặc thuộc thread/stack/call site cần khảo sát.
+1. **Which event type?** For example `jdk.GarbageCollection`, `jdk.SocketRead`, or custom type `lesson.Work`.
+2. **Which time range?** Interested only in 10:02–10:05 UTC, or the interval before/after a latency spike.
+3. **Which context?** Only events with `operation="load"`, `outcome="OK"`, a safe correlation code, or belonging to the target thread/stack/call site under investigation.
 
-Cách làm có hệ thống là **lọc theo phép giao (AND)** trên ba chiều, sau đó mới tổng hợp số lượng, duration, byte count hoặc phát hiện bất thường. Trong Java 11, bạn có thể dùng **`jdk.jfr.consumer.RecordingFile`** và **`RecordedEvent`** để đọc file JFR theo từng sự kiện, không cần nạp toàn bộ file vào heap.
+A systematic approach is **filtering by intersection (AND)** across all three dimensions, and only then aggregating counts, durations, byte counts, or anomaly detection. In Java 11, you can use **`jdk.jfr.consumer.RecordingFile`** and **`RecordedEvent`** to read a JFR file event-by-event without loading the entire file into the heap.
 
-**Mục tiêu bài học:** hiểu đúng type/time/context, sử dụng `Instant` và khoảng nửa mở `[from, to)`, kiểm tra field schema trước khi đọc, phân biệt start time với duration overlap, chạy ví dụ Java 11 hoàn chỉnh, dùng `jfr` CLI khi phù hợp, và tránh các lỗi performance/privacy/correlation.
+**Lesson goal:** understand type/time/context properly, use `Instant` and half-open intervals `[from, to)`, validate field schemas before reading, distinguish start time from duration overlap, run a complete Java 11 example, use the `jfr` CLI when appropriate, and avoid performance/privacy/correlation pitfalls.
 
-**Phạm vi phiên bản:** JFR được tích hợp vào OpenJDK 11 theo JEP 328. `RecordingFile`, `RecordedEvent`, `EventType` và `RecordedThread` còn được hỗ trợ trên JDK hiện đại. Không dùng `RecordingStream` trong mã phải biên dịch `--release 11`: **JFR Event Streaming ra đời ở JDK 14 (JEP 349)**. Bài dùng API Java 11 và những quy tắc vẫn áp dụng hiện nay.
+**Version scope:** JFR was integrated into OpenJDK 11 under JEP 328. `RecordingFile`, `RecordedEvent`, `EventType`, and `RecordedThread` remain supported on modern JDKs. Do not use `RecordingStream` in code that must compile with `--release 11`: **JFR Event Streaming arrived in JDK 14 (JEP 349)**. This lesson uses Java 11 APIs and rules that still apply today.
 
-## 2. Sơ đồ đọc: file → event → predicate → kết quả
+## 2. Reading Diagram: File → Event → Predicate → Result
 
 ```text
                          incident.jfr
@@ -34,42 +34,42 @@ Cách làm có hệ thống là **lọc theo phép giao (AND)** trên ba chiều
               |               |                 |
               +---------------+-----------------+
                               |
-                  Tất cả điều kiện đúng?
+                   All conditions true?
                        /             \
-                     KHÔNG           CÓ
+                     NO              YES
                       |               |
-                    bỏ qua     count / duration / sum
+                    skip      count / duration / sum
                               |
-                       báo cáo tối thiểu
+                       minimal report
 ```
 
-JFR event đã có **cấu trúc**, không nên parse output text của `RecordedEvent.toString()` như thể mỗi event là một dòng log ổn định. Dùng API lấy từng trường có kiểu rõ ràng.
+JFR events are already **structured**; do not parse text output of `RecordedEvent.toString()` as though each event were a stable log line. Use the API to retrieve strongly typed fields.
 
-Các lớp quan trọng trong Java 11:
+Key classes in Java 11:
 
-| API | Vai trò | Điểm cần nhớ |
+| API | Role | Things to Remember |
 | --- | --- | --- |
-| `RecordingFile(Path)` | Mở một file `.jfr` | Chỉ đọc file từ nguồn đáng tin; đóng bằng try-with-resources |
-| `hasMoreEvents()` | Kiểm tra còn event chưa đọc | Kết hợp với `readEvent()` |
-| `readEvent()` | Đọc sự kiện kế tiếp | Có thể ném `IOException` khi file sai hoặc lỗi I/O |
-| `RecordedEvent.getEventType()` | Lấy type metadata | `getName()` là định danh, không phải `getLabel()` |
-| `RecordedEvent.getStartTime()` | `Instant` thời điểm bắt đầu | Tốt cho lọc theo thời gian bắt đầu |
-| `RecordedEvent.getEndTime()` | `Instant` kết thúc | Với instant event, end = start |
-| `RecordedEvent.getDuration()` | `Duration` của event | Không phải mọi loại event có duration hữu ích |
-| `RecordedEvent.hasField(name)` | Kiểm tra schema có field không | Nên dùng trước khi đọc field giữa nhiều JDK/schema |
-| `getString(name)`, `getInt(name)` | Đọc field có kiểu | Sai tên/kiểu có thể ném `IllegalArgumentException` |
-| `RecordedEvent.getThread()` | Thread gắn với event, nếu có | Có thể là `null` |
-| `RecordedEvent.getStackTrace()` | Stack trace, nếu được ghi | Có thể là `null` vì settings hoặc event type |
-| `RecordingFile.readEventTypes()` | Xem type metadata trong file | Có thể dùng xác nhận schema trước khi lọc |
-| `RecordingFile.readAllEvents(path)` | Nạp toàn bộ event thành `List` | Javadoc nói **không dành cho file lớn** |
+| `RecordingFile(Path)` | Opens a `.jfr` file | Read only from trusted sources; close with try-with-resources |
+| `hasMoreEvents()` | Checks if unread events remain | Pair with `readEvent()` |
+| `readEvent()` | Reads the next event | May throw `IOException` on invalid file or I/O error |
+| `RecordedEvent.getEventType()` | Retrieves type metadata | `getName()` is the identifier, not `getLabel()` |
+| `RecordedEvent.getStartTime()` | Start timestamp `Instant` | Good for filtering by start time |
+| `RecordedEvent.getEndTime()` | End timestamp `Instant` | For instant events, end = start |
+| `RecordedEvent.getDuration()` | Event `Duration` | Not every event type has a meaningful duration |
+| `RecordedEvent.hasField(name)` | Checks if schema has field | Use before reading fields across JDKs/schemas |
+| `getString(name)`, `getInt(name)` | Reads typed field | Wrong name/type may throw `IllegalArgumentException` |
+| `RecordedEvent.getThread()` | Thread associated with event, if any | May be `null` |
+| `RecordedEvent.getStackTrace()` | Stack trace, if recorded | May be `null` due to settings or event type |
+| `RecordingFile.readEventTypes()` | Inspects type metadata in file | Can verify schema before filtering |
+| `RecordingFile.readAllEvents(path)` | Loads all events into a `List` | Javadoc notes **not intended for large files** |
 
-Phân biệt **loại sự kiện** (được khai báo và metadata hóa khi ghi) với **bản ghi cụ thể** (có start time, thread, values). Bạn không thể lấy `event.getString("operation")` một cách an toàn trên mọi event type, bởi `jdk.GarbageCollection` chưa chắc có field `operation` của custom event.
+Distinguish the **event type** (declared and recorded as metadata) from a **specific record** (carrying start time, thread, values). You cannot safely call `event.getString("operation")` on every event type, because `jdk.GarbageCollection` does not have the custom event's `operation` field.
 
-## 3. Chọn đúng sự kiện bằng type name
+## 3. Selecting the Right Events by Type Name
 
-### 3.1. Định danh type không phải label hoặc category
+### 3.1. Type Identifier Is Neither Label Nor Category
 
-JFR có type name như:
+JFR has type names such as:
 
 ```text
 jdk.GarbageCollection
@@ -79,7 +79,7 @@ jdk.SocketRead
 lesson.Work
 ```
 
-Với custom event:
+With a custom event:
 
 ```java
 @Name("lesson.Work")
@@ -90,25 +90,25 @@ static class WorkEvent extends Event {
 }
 ```
 
-Đây là **trích đoạn** đặt trong một lớp Java khác; cần import `jdk.jfr.*`. Khi đọc, lọc đúng tên:
+This is a **snippet** placed inside another Java class; it requires importing `jdk.jfr.*`. When reading, filter by exact name:
 
 ```java
 if ("lesson.Work".equals(event.getEventType().getName())) {
-    // Chỉ lúc này mới đọc schema riêng của lesson.Work.
+    // Only now read the schema specific to lesson.Work.
 }
 ```
 
-`@Name` là **machine-readable identifier**. `@Label` là tên hiển thị; `@Category` là đường dẫn nhóm cho giao diện JFR. Filter theo label có thể bị hỏng khi người phát triển chỉnh văn bản trình bày; giữ type name cố định sẽ ổn định hơn cho consumer.
+`@Name` is the **machine-readable identifier**. `@Label` is the display name; `@Category` is the grouping path for JFR UIs. Filtering by label can break when developers edit display text; keeping the type name fixed is much more stable for consumers.
 
-Không lọc bằng Java simple class name `WorkEvent` nếu `@Name` đã đặt tên khác. Khi không có `@Name`, type name thường dựa trên tên class đầy đủ, nhưng refactor package/class cũng có thể đổi tên và làm mất sự kiện trong truy vấn cũ.
+Do not filter by simple Java class name `WorkEvent` if `@Name` specifies another name. Without `@Name`, the type name usually derives from the fully qualified class name, though refactoring packages/classes can change the name and lose events in old queries.
 
-### 3.2. Khác event type và event field
+### 3.2. Event Type vs. Event Field
 
-`jdk.CPULoad` là type; `jvmUser` hoặc `jvmSystem` là field theo schema của loại đó. `lesson.Work` là type; các field do bài học định nghĩa gồm `operation`, `context`, `outcome` và `units`.
+`jdk.CPULoad` is a type; `jvmUser` or `jvmSystem` are fields in that type's schema. `lesson.Work` is a type; fields defined by this lesson include `operation`, `context`, `outcome`, and `units`.
 
-Không dùng `hasField("outcome")` để đoán event là `lesson.Work`: nhiều loại khác cũng có thể có field cùng tên nhưng ý nghĩa/kiểu khác. **Kiểm tra type trước, sau đó mới kiểm tra field.**
+Do not use `hasField("outcome")` to guess that an event is `lesson.Work`: many other types may share a field name with different meanings/types. **Check the type first, then check the fields.**
 
-Predicate chuẩn:
+Standard predicate:
 
 ```java
 if (!"lesson.Work".equals(event.getEventType().getName())) {
@@ -122,11 +122,11 @@ if (!event.hasField("context") ||
 }
 ```
 
-Đây là **trích đoạn bên trong phương thức `throws IOException`**, có biến `RecordedEvent event` và nằm trong vòng lặp đọc. Chương trình hoàn chỉnh ở phần sau dùng đúng cách này.
+This is a **snippet inside a `throws IOException` method** with a `RecordedEvent event` variable inside a read loop. The complete program later uses this exact pattern.
 
-### 3.3. Lọc một hoặc nhiều loại
+### 3.3. Filtering One or More Types
 
-Nếu cần GC và monitor contention:
+If GC and monitor contention are needed:
 
 ```java
 String name = event.getEventType().getName();
@@ -136,33 +136,33 @@ if (!"jdk.GarbageCollection".equals(name) &&
 }
 ```
 
-Đây là **trích đoạn**, cho phép hai type (**OR**). Sau đó phải phân nhánh theo từng type để đọc đúng fields. Đừng chạy `getInt("units")` cho tất cả chỉ vì các type đã lọt qua filter.
+This is a **snippet** allowing two types (**OR**). Afterward, branch per type to read the right fields. Do not run `getInt("units")` for all events just because those types passed the filter.
 
-Trong ứng dụng lớn có thể dùng một `Set<String>` immutable cho danh sách tên loại; nhưng tập tên phải đến từ cấu hình được duyệt, không cho user truyền regex/glob không giới hạn lên file khổng lồ mà không đặt quota.
+In large applications, you can use an immutable `Set<String>` for the type name list; however, the type set must come from an approved configuration—do not let users pass unbounded regex/glob patterns over massive files without setting quotas.
 
-## 4. Lọc theo khoảng thời gian: dùng `Instant` và biên rõ ràng
+## 4. Filtering by Time Range: Using `Instant` and Explicit Boundaries
 
-### 4.1. Biểu diễn mốc thời gian với múi giờ
+### 4.1. Representing Timestamps with Time Zones
 
-`RecordedEvent.getStartTime()` trả `java.time.Instant`, đại diện một thời điểm trên trục thời gian, độc lập timezone hiển thị. Một API consumer nên nhận từ–đến ở format **ISO-8601 có offset**, rồi chuẩn hóa về `Instant`.
+`RecordedEvent.getStartTime()` returns a `java.time.Instant`, representing a point on the timeline independent of display time zone. A consumer API should accept from–to in **ISO-8601 format with offset**, then normalize to `Instant`.
 
-Ví dụ:
+Example:
 
 ```java
 Instant from = Instant.parse("2026-11-07T03:00:00Z");
 Instant to = Instant.parse("2026-11-07T03:05:00Z");
 ```
 
-Hai dòng là **trích đoạn**, cần `java.time.Instant`. Chỉ dùng **mốc thời gian minh họa**, không có file recording thật kèm theo. Hậu tố `Z` là UTC; khi người dùng nhập giờ địa phương, chuyển rõ qua `ZonedDateTime`/`OffsetDateTime` trước khi so với `Instant`. Tránh dùng chuỗi `"2026-11-07 10:00"` không timezone rồi đoán múi giờ của server.
+These two lines are a **snippet** requiring `java.time.Instant`. They use **illustrative timestamps** with no accompanying real recording file. The `Z` suffix means UTC; when users input local time, convert explicitly via `ZonedDateTime`/`OffsetDateTime` before comparing with `Instant`. Avoid timezone-less strings like `"2026-11-07 10:00"` and guessing the server's time zone.
 
-### 4.2. Định nghĩa khoảng nửa mở `[from, to)`
+### 4.2. Defining the Half-Open Interval `[from, to)`
 
-Đối với lọc theo **thời điểm bắt đầu**:
+When filtering by **start time**:
 
-- **Bao gồm** event nếu `start >= from`.
-- **Loại** event nếu `start >= to`.
-- Tương đương `!start.isBefore(from) && start.isBefore(to)`.
-- Yêu cầu `from.isBefore(to)`; nếu ngược hoặc bằng nhau thì xử lý như input không hợp lệ hoặc kết quả rỗng theo hợp đồng API.
+- **Include** the event if `start >= from`.
+- **Exclude** the event if `start >= to`.
+- Equivalent to `!start.isBefore(from) && start.isBefore(to)`.
+- Require `from.isBefore(to)`; if reversed or equal, handle as invalid input or empty result per API contract.
 
 ```java
 Instant start = event.getStartTime();
@@ -170,22 +170,22 @@ boolean inWindow =
         !start.isBefore(from) && start.isBefore(to);
 ```
 
-Khoảng nửa mở loại bỏ đếm trùng tại điểm nối hai khoảng:
+Half-open intervals eliminate double counting at the junction between two adjacent windows:
 
 ```text
 Window A: [10:00:00Z, 10:05:00Z)
 Window B: [10:05:00Z, 10:10:00Z)
 
-Event bắt đầu đúng 10:05:00Z:
-  Không thuộc A
-  Thuộc B
+Event starting at exactly 10:05:00Z:
+  Not in A
+  In B
 ```
 
-Nếu dùng cả hai đầu **đóng** `[from,to]`, event đúng biên chung có thể bị tính hai lần khi xử lý các cửa sổ liên tiếp. Nếu dùng cả hai đầu mở, có thể bỏ lỡ event tại biên.
+If both ends were **closed** `[from,to]`, an event right on the shared boundary could be counted twice across consecutive windows. If both ends were open, boundary events could be missed.
 
-### 4.3. Thời điểm bắt đầu khác sự kiện chồng lấn khoảng
+### 4.3. Start Time vs. Events Overlapping the Interval
 
-Một **duration event** có `startTime` và `endTime`. Khi truy vấn những event **bắt đầu** trong một khoảng, dùng `getStartTime` như trên. Khi muốn tìm event **có ít nhất một phần duration** xảy ra trong khoảng, predicate khác:
+A **duration event** has `startTime` and `endTime`. When querying events that **started** within an interval, use `getStartTime` as above. When looking for events with **at least part of their duration** occurring in the interval, the predicate differs:
 
 ```java
 boolean overlaps =
@@ -193,7 +193,7 @@ boolean overlaps =
         event.getEndTime().isAfter(from);
 ```
 
-Với hai interval nửa mở có **duration dương** `[eventStart,eventEnd)` và `[from,to)`, điều kiện trên đúng khi có phần giao không rỗng. Nhưng với **instant event** (start=end), predicate overlap này **không** giống “timestamp nằm trong cửa sổ”. Nếu muốn xử lý cả hai, ví dụ:
+For two half-open intervals with **positive duration** `[eventStart,eventEnd)` and `[from,to)`, the condition holds when their intersection is non-empty. However, for **instant events** (`start=end`), this overlap predicate is **not** equivalent to "timestamp lies in window". To handle both, for example:
 
 ```java
 boolean match;
@@ -206,55 +206,55 @@ if (event.getStartTime().equals(event.getEndTime())) {
 }
 ```
 
-Đây là **trích đoạn**, không phải chương trình tự chạy; cần biến `RecordedEvent event` và `Instant from/to` đã hợp lệ. Trong bài demo chính, chúng ta **chỉ lọc theo start time**, nên output không phụ thuộc các trường hợp overlap.
+This is a **snippet**, not a standalone runnable program; it requires `RecordedEvent event` and valid `Instant from/to`. In the main demo, we **filter only by start time**, so output does not depend on overlap cases.
 
-**Ví dụ quan trọng:** một I/O event bắt đầu 10:04:59 và kết thúc 10:05:02. Nếu cửa sổ là `[10:05:00,10:06:00)`, lọc theo **start** loại nó; lọc theo **overlap** nhận nó. Hai cách có mục đích khác nhau, không phải một trong hai luôn đúng.
+**Important example:** an I/O event starts at 10:04:59 and ends at 10:05:02. If the window is `[10:05:00,10:06:00)`, filtering by **start** excludes it; filtering by **overlap** includes it. The two approaches serve different purposes; neither is universally the only right one.
 
-### 4.4. Timestamp không phải thứ tự xử lý tuyệt đối
+### 4.4. Timestamps Are Not Absolute Processing Order
 
-JFR lưu timestamp độ chính xác cao, nhưng đừng giả định:
+JFR stores high-precision timestamps, yet do not assume:
 
-- Mọi event được in theo cùng một thứ tự logic với business transactions.
-- Duration/stack samples phản ánh mọi operation thật.
-- Hai event của hai thread khác nhau có quan hệ *happens-before* chỉ vì timestamp gần nhau.
-- Timezone từ UI giống timezone của máy ghi hay máy đọc.
-- Không có event trong khoảng đồng nghĩa ứng dụng hoàn toàn không làm việc.
+- Every event is printed in the same logical order as business transactions.
+- Duration/stack samples reflect every real operation.
+- Two events on different threads share a *happens-before* relationship just because their timestamps are close.
+- The UI's time zone matches the recording or reading machine's time zone.
+- Absence of events in a window means the application did no work at all.
 
-Khi điều tra đa JVM/máy, clock skew và đồng bộ thời gian hạ tầng ảnh hưởng việc so mốc trên nhiều file. `Instant` giúp so cùng trục thời gian; nó không tự sửa clock drift.
+In multi-JVM/multi-host investigations, clock skew and infrastructure time sync affect comparing timestamps across multiple files. `Instant` aligns timestamps on a common timeline; it does not automatically fix clock drift.
 
-## 5. “Ngữ cảnh” là gì khi đọc file JFR?
+## 5. What Is "Context" When Reading a JFR File?
 
-Từ **ngữ cảnh** có thể chỉ những thứ rất khác nhau. Để lọc đúng cần nêu **nguồn và ngữ nghĩa** của context:
+The word **context** can refer to very different things. To filter accurately, state the **source and semantics** of the context:
 
-| Nguồn ngữ cảnh | Ví dụ | Có sẵn tự động? | Cách lọc |
+| Context Source | Example | Automatically Available? | How to Filter |
 | --- | --- | --- | --- |
-| **Custom field** | `context="run-demo"` | **Chỉ khi code đã ghi** | `hasField` và `getString("context")` |
-| **Mã operation** | `operation="load"` | Chỉ khi event schema có field đó | So đúng mã cố định |
-| **Outcome/error class** | `outcome="OK"` hoặc mã lỗi | Theo loại event | Lọc cùng field type/semantics |
-| **Thread** | `event.getThread().getJavaName()` | Có thể có, tùy event/settings | Kiểm tra `null` và so thread name an toàn |
-| **Stack trace** | Method/class trong call stack | Có thể vắng nếu disabled | `getStackTrace()` + kiểm tra frames |
-| **Event category** | `Application / Diagnostics` | Metadata type nếu có | `EventType.getCategoryNames()` |
-| **JVM/process metadata** | JVM name, process ID, host | Tùy event/file/environment | Đọc metadata phù hợp, không suy từ field không có |
-| **Distributed trace/span** | Correlation token an toàn | **Không có mặc định** chỉ vì dùng JFR | Phải tích hợp theo thư viện/giao thức được duyệt |
+| **Custom field** | `context="run-demo"` | **Only when code recorded it** | `hasField` and `getString("context")` |
+| **Operation code** | `operation="load"` | Only when event schema has that field | Match exact fixed code |
+| **Outcome/error class** | `outcome="OK"` or error code | Depends on event type | Filter with matching field type/semantics |
+| **Thread** | `event.getThread().getJavaName()` | May be present, depends on event/settings | Check `null` and compare thread name safely |
+| **Stack trace** | Method/class in call stack | May be absent if disabled | `getStackTrace()` + inspect frames |
+| **Event category** | `Application / Diagnostics` | Type metadata if present | `EventType.getCategoryNames()` |
+| **JVM/process metadata** | JVM name, process ID, host | Depends on event/file/environment | Read appropriate metadata; do not infer from absent fields |
+| **Distributed trace/span** | Safe correlation token | **Not present by default** just from using JFR | Must integrate via approved library/protocol |
 
-**JFR không tự gắn một distributed trace ID cho mọi event trong JVM Java 11.** Nếu cần correlation theo request, ứng dụng phải đưa một mã tương quan được phép vào **custom event**, hoặc dùng công cụ tích hợp trace context có thiết kế và bảo mật riêng.
+**JFR does not automatically attach a distributed trace ID to every event in a Java 11 JVM.** If per-request correlation is needed, the application must put an allowed correlation code into a **custom event**, or use a trace-context integration tool with dedicated design and security.
 
-Không lấy **user email, access token, session cookie, raw URL hoặc request body** làm context. JFR file có thể được dump và chia sẻ cho đội điều tra. Dùng code tổng hợp `run-demo` trong bài học; trong hệ thống thật dùng mã ngắn hạn, không chứa bí mật và có chính sách retention phù hợp.
+Do not use **user emails, access tokens, session cookies, raw URLs, or request bodies** as context. JFR files can be dumped and shared with investigation teams. Use the synthetic code `run-demo` in lessons; in real systems use short-lived, secret-free codes with an appropriate retention policy.
 
-### 5.1. Context string nên là gì?
+### 5.1. What Should a Context String Look Like?
 
-Trong ví dụ, `context="run-demo"` là **mã test tổng hợp**, không định danh người dùng hay đối tác. Khi mở rộng:
+In the example, `context="run-demo"` is a **synthetic test code**, identifying no user or partner. When extending:
 
-- `operation`: giá trị từ một danh mục ổn định, ví dụ `load`, `transform`, `save`.
-- `outcome`: mã an toàn, ví dụ `OK`, `ERROR`, `TIMEOUT`.
-- `context`: correlation code phi bí mật, ngắn hạn, chỉ được thêm nếu cần xác định nhóm event cụ thể.
-- `units`: primitive number để cộng/tính trung bình không cần lưu raw payload.
+- `operation`: value from a stable catalog, e.g., `load`, `transform`, `save`.
+- `outcome`: safe code, e.g., `OK`, `ERROR`, `TIMEOUT`.
+- `context`: non-secret, short-lived correlation code, added only if needed to identify a specific event group.
+- `units`: primitive number for summing/averaging without storing raw payloads.
 
-Tránh gắn hàng trăm field String lớn hoặc dùng `toString()` trên object nghiệp vụ: vừa tăng CPU/heap/recording size, vừa dễ lộ PII/credentials.
+Avoid attaching hundreds of large `String` fields or calling `toString()` on business objects: it increases CPU/heap/recording size and easily exposes PII/credentials.
 
-### 5.2. Thread không đồng nghĩa request
+### 5.2. Thread Is Not Synonymous with Request
 
-Trong backend dùng thread pool, một thread có thể xử lý **nhiều request liên tiếp**. Một request reactive/async có thể chạy trên **nhiều thread**. Vì thế, `RecordedEvent.getThread()` là một **gợi ý điều tra kỹ thuật**, không phải định danh đáng tin của request.
+In backends using thread pools, one thread can process **many requests sequentially**. One reactive/async request can run across **multiple threads**. Thus, `RecordedEvent.getThread()` is a **technical investigation hint**, not a reliable request identifier.
 
 ```java
 RecordedThread thread = event.getThread();
@@ -262,24 +262,24 @@ String threadName = thread == null
         ? "(no-thread)" : thread.getJavaName();
 ```
 
-Đây là **trích đoạn**; cần import `jdk.jfr.consumer.RecordedThread` và một `RecordedEvent event`. Đừng lọc chỉ theo tên `pool-1-thread-3` rồi kết luận mọi event là của cùng một yêu cầu.
+This is a **snippet** requiring `import jdk.jfr.consumer.RecordedThread` and a `RecordedEvent event`. Do not filter solely by `pool-1-thread-3` and conclude all events belong to the same request.
 
-### 5.3. Stack trace có thể không tồn tại
+### 5.3. Stack Traces May Not Exist
 
 ```java
 RecordedStackTrace stack = event.getStackTrace();
 if (stack != null) {
-    // Chỉ xét frames khi JFR thật sự ghi stack trace.
+    // Only inspect frames when JFR actually recorded a stack trace.
 }
 ```
 
-Đây là **trích đoạn**, cần `jdk.jfr.consumer.RecordedStackTrace`. Recording có thể tắt `stackTrace` để giảm overhead; event type có thể không ghi stack, hoặc sampling/threshold có quy tắc riêng. **Không có stack** không có nghĩa thao tác “không đi qua method nào”.
+This is a **snippet** requiring `jdk.jfr.consumer.RecordedStackTrace`. A recording may disable `stackTrace` to reduce overhead; an event type may not capture stacks, or sampling/thresholds may have their own rules. **Having no stack** does not mean the operation "went through no methods".
 
-Khi thực sự muốn lọc theo method, cần duyệt `RecordedFrame`/`RecordedMethod` và so class/method theo tên; kiểm tra null/availability, không parse `toString()` của cả stack, và không xuất stack ra file công khai.
+When you truly want to filter by method, iterate `RecordedFrame`/`RecordedMethod` and match class/method by name; check null/availability, do not parse `toString()` of the entire stack, and do not export stacks to public files.
 
-## 6. Phép lọc ba chiều phải là phép giao
+## 6. Three-Dimensional Filtering Must Be an Intersection
 
-Một truy vấn đầy đủ:
+A complete query:
 
 ```text
 MATCH(event) =
@@ -290,13 +290,13 @@ MATCH(event) =
   AND (event.outcome == "OK")
 ```
 
-Sắp xếp điều kiện có lợi:
+Beneficial ordering of conditions:
 
-1. **Type trước:** tránh đọc field sai schema.
-2. **Time tiếp:** thường là predicate rẻ, không cần decode nhiều field.
-3. **Schema check:** xác nhận field cần dùng tồn tại.
-4. **Context/operation/outcome:** đọc đúng kiểu `String`/`int`, không ép kiểu tùy tiện.
-5. **Aggregate:** tăng count, cộng số units, tính duration hoặc ghi **chỉ các trường cần thiết**.
+1. **Type first:** avoids reading fields under the wrong schema.
+2. **Time next:** typically a cheap predicate without decoding many fields.
+3. **Schema check:** verifies required fields exist.
+4. **Context/operation/outcome:** reads proper `String`/`int` types without arbitrary casting.
+5. **Aggregate:** increments count, sums units, calculates duration, or records **only needed fields**.
 
 ```java
 if (!"lesson.Work".equals(event.getEventType().getName())) {
@@ -316,64 +316,64 @@ count++;
 totalUnits += event.getInt("units");
 ```
 
-Đây là **trích đoạn**, cần thêm lọc `operation/outcome` nếu truy vấn yêu cầu; chương trình mục 8 dùng đầy đủ. Nếu schema bắt buộc bị thiếu, ứng dụng nên **fail với thông báo rõ** thay vì âm thầm đếm 0 và kết luận “không có lỗi”.
+This is a **snippet**; add `operation/outcome` filters if required by the query; the program in section 8 includes all of them. If a required schema field is missing, the application should **fail with a clear message** rather than silently counting 0 and concluding "no errors".
 
-### 6.1. Bảng đối chiếu các điều kiện
+### 6.1. Condition Truth Table
 
-Giả sử cửa sổ `[t1,t4)` và context `run-demo`, operation `load`, outcome `OK`:
+Assume window `[t1,t4)` and context `run-demo`, operation `load`, outcome `OK`:
 
-| Event | Type | Thời điểm | Context | Operation | Outcome | Kết luận |
+| Event | Type | Timestamp | Context | Operation | Outcome | Result |
 | --- | --- | --- | --- | --- | --- | --- |
-| A | `lesson.Work` | `t1` | `run-demo` | `load` | `OK` | **Giữ** |
-| B | `lesson.Work` | `t2` | `run-demo` | `load` | `OK` | **Giữ** |
-| C | `lesson.Work` | `t3` | `another-run` | `load` | `OK` | **Bỏ — context** |
-| D | `lesson.Work` | `t4` | `run-demo` | `load` | `ERROR` | **Bỏ — đúng biên trên và outcome** |
-| E | `lesson.Marker` | bất kỳ | — | — | — | **Bỏ — type** |
+| A | `lesson.Work` | `t1` | `run-demo` | `load` | `OK` | **Keep** |
+| B | `lesson.Work` | `t2` | `run-demo` | `load` | `OK` | **Keep** |
+| C | `lesson.Work` | `t3` | `another-run` | `load` | `OK` | **Drop — context** |
+| D | `lesson.Work` | `t4` | `run-demo` | `load` | `ERROR` | **Drop — on upper bound and outcome** |
+| E | `lesson.Marker` | any | — | — | — | **Drop — type** |
 
-Điều này minh họa **AND**: chỉ A+B được cộng, không phải hợp của tất cả event thỏa từng điều kiện riêng rẽ.
+This illustrates **AND**: only A+B are summed, not the union of all events satisfying any individual condition.
 
-## 7. Đọc tuần tự để giữ heap ổn định
+## 7. Sequential Reading to Keep Heap Stable
 
-### 7.1. Cách đọc khuyến nghị
+### 7.1. Recommended Reading Pattern
 
 ```java
 try (RecordingFile input = new RecordingFile(pathToJfr)) {
     while (input.hasMoreEvents()) {
         RecordedEvent event = input.readEvent();
-        // Filter và aggregate ngay, không giữ toàn bộ event.
+        // Filter and aggregate immediately; do not retain all events.
     }
 }
 ```
 
-Đây là **trích đoạn**; cần `Path pathToJfr`, `RecordingFile`, `RecordedEvent` và xử lý `IOException`. `try-with-resources` bảo đảm đóng file kể cả khi filter lỗi.
+This is a **snippet**; it requires `Path pathToJfr`, `RecordingFile`, `RecordedEvent`, and `IOException` handling. `try-with-resources` ensures the file closes even if filtering errors out.
 
-`RecordingFile.readAllEvents(path)` có thể tiện cho **file nhỏ**, nhưng Javadoc Java 11 nêu rõ phương thức này **không nhằm đọc file lớn**. Trên file nhiều GB, việc giữ toàn bộ `List<RecordedEvent>` có thể tạo áp lực heap hoặc OutOfMemoryError.
+`RecordingFile.readAllEvents(path)` can be convenient for **small files**, but Java 11 Javadoc explicitly states this method is **not intended for large files**. On multi-GB files, retaining an entire `List<RecordedEvent>` can cause heap pressure or `OutOfMemoryError`.
 
-### 7.2. Không nhầm “đọc từng event” với random-access index
+### 7.2. Do Not Confuse "Event-by-Event Reading" with a Random-Access Index
 
-Vòng lặp `hasMoreEvents()/readEvent()` xử lý từng event; nó **không** biến `RecordingFile` thành một index database tối ưu cho mọi truy vấn. Để biết một event có nằm trong khoảng sau hay không, parser vẫn có thể phải đi qua nhiều event/chunk, vì vậy:
+The `hasMoreEvents()/readEvent()` loop processes one event at a time; it does **not** turn `RecordingFile` into an indexed database optimized for arbitrary queries. To know whether an event falls in a later range, the parser may still need to scan through many events/chunks, so:
 
-- Hạn chế file nguồn theo thời gian incident nếu có thể.
-- Dùng event type filter càng sớm càng tốt ở chương trình.
-- Chỉ trích xuất fields cần dùng; không xây lại JSON khổng lồ.
-- Không in raw event khi không cần, vì tạo string và I/O rất tốn kém.
-- Đặt quota thời gian, kích thước file, số lượng file và số event xử lý.
-- Với báo cáo nhiều file, tổng hợp kết quả kiểu count/sum/percentile có giới hạn memory, không giữ toàn bộ event objects.
+- Scope source files by incident time if possible.
+- Apply the event type filter as early as possible in the program.
+- Extract only needed fields; do not construct gigantic JSON structures.
+- Avoid printing raw events unnecessarily, since string building and I/O are costly.
+- Enforce quotas on processing time, file size, file count, and event count.
+- For multi-file reports, aggregate memory-bounded metrics like counts/sums/percentiles rather than retaining all event objects.
 
-**Không suy rằng vòng lặp trên là O(1) CPU.** CPU còn phụ thuộc kích thước recording và các event cần decode. Lợi ích chủ yếu là **không giữ mọi event trong bộ nhớ cùng lúc**.
+**Do not assume that loop is O(1) CPU.** CPU cost still depends on recording size and events decoded. Its primary benefit is **not keeping all events in memory simultaneously**.
 
-## 8. Chương trình Java 11 đầy đủ: tạo file JFR và lọc theo type, time, context
+## 8. Complete Java 11 Program: Creating a JFR File and Filtering by Type, Time, and Context
 
-Ví dụ tự chạy này minh họa **cả ba chiều lọc** trong một JVM, không cần network/server, không dùng dữ liệu thật. Nó tạo:
+This self-contained example demonstrates **all three filter dimensions** in a single JVM, without network/server dependencies or real user data. It creates:
 
-- 4 event kiểu **`lesson.Work`** có `operation`, `context`, `outcome` và `units` khác nhau.
-- 1 event kiểu **`lesson.Marker`** để kiểm tra type filtering.
-- Một recording chỉ bật hai custom types trong test.
-- Một file `.jfr` tạm, được đọc **hai lượt tuần tự**: lượt đầu lấy mốc thời gian từ chính bản ghi tổng hợp, lượt hai áp dụng đủ predicate.
+- 4 **`lesson.Work`** events with varying `operation`, `context`, `outcome`, and `units`.
+- 1 **`lesson.Marker`** event to test type filtering.
+- A recording enabling only the two custom types in the test.
+- A temporary `.jfr` file, read in **two sequential passes**: the first pass derives time bounds from the synthetic recording itself, and the second applies the full predicate.
 
-**Tại sao lấy mốc từ dữ liệu test thay vì hardcode giờ?** Vì `Instant.now()` và lịch chạy JFR khác nhau giữa máy/CI. Lấy start time của event `units=2` làm `from` và event `units=7` làm `to` tạo cửa sổ có biên xác minh được. `Thread.sleep(40)` chỉ **tách khoảng cách timestamp của dữ liệu demo**, không phải cách chờ JFR đồng bộ; chương trình đã `stop()/dump()` trước khi đọc.
+**Why derive bounds from test data instead of hardcoding times?** Because `Instant.now()` and JFR execution timing vary across machines/CI. Taking the start time of the `units=2` event as `from` and the `units=7` event as `to` establishes a verifiable bounded window. `Thread.sleep(40)` merely **separates the demo data timestamps**, not to wait for JFR synchronization; the program calls `stop()/dump()` before reading.
 
-Chương trình **đã được biên dịch với `javac --release 11` và chạy xác minh trên OpenJDK hiện đại**. Tạo tệp **`JfrWindowFilterDemo.java`**:
+The program **has been compiled with `javac --release 11` and verified on modern OpenJDK**. Create **`JfrWindowFilterDemo.java`**:
 
 ```java
 import jdk.jfr.*;
@@ -512,16 +512,16 @@ public class JfrWindowFilterDemo {
 }
 ```
 
-### 8.1. Biên dịch và chạy
+### 8.1. Compiling and Running
 
-Trên JDK có module `jdk.jfr`, dùng:
+On a JDK with the `jdk.jfr` module, run:
 
 ```bash
 javac --release 11 -encoding UTF-8 JfrWindowFilterDemo.java
 java JfrWindowFilterDemo
 ```
 
-**Output kiểm chứng khi JFR khả dụng:**
+**Verified output when JFR is available:**
 
 ```text
 window_valid=true
@@ -530,36 +530,36 @@ matched_units=5
 verified=true
 ```
 
-Code không in timestamp hay đường dẫn tệp vì chúng thay đổi theo lần chạy. Dữ liệu tổng hợp xác định: event đầu có `units=2`, event thứ hai `units=3`, tổng `5`. Event `another-run` có `units=5` nhưng bị loại bởi context. Event `units=7` nằm **chính tại biên trên** `to` nên bị loại; nó còn có `outcome=ERROR` nên cũng không đạt predicate nếu mở rộng window. `MarkerEvent` bị loại ngay theo type name.
+The code does not print timestamps or file paths because they vary across runs. The synthetic data is deterministic: the first event has `units=2`, the second has `units=3`, totaling `5`. The `another-run` event has `units=5` but is excluded by context. The `units=7` event lies **right on the upper bound** `to`, so it is excluded; it also has `outcome=ERROR`, so it would still fail the predicate even if the window were widened. `MarkerEvent` is excluded immediately by type name.
 
-### 8.2. Giải thích từng lớp và bước
+### 8.2. Step-by-Step Explanation of Classes and Logic
 
-1. **`WorkEvent`** khai báo schema có 4 field, category `Application/Diagnostics` và name ổn định `lesson.Work`.
-2. **`MarkerEvent`** có type `lesson.Marker`. Dù cùng category, nó không lọt qua điều kiện `lesson.Work`.
-3. **`emit(...)`** tạo instance và `commit()`. Chúng là event tổng hợp, không liên quan request hay user thật.
-4. **Recording** bật hai loại event và `withoutThreshold()` để các event rất ngắn không bị lọc trong test; `withoutStackTrace()` tránh dữ liệu không cần.
-5. Các lần `Thread.sleep(40)` chỉ làm timestamp trong file tách nhau, **không phải** đợi `commit()` hoàn tất ở thread khác.
-6. **`recording.stop(); recording.dump(dump)`** chốt dữ liệu để phân tích trong một file ổn định.
-7. **Lượt đọc đầu** chọn `from` và `to` từ event có `units=2` và `units=7`, vì đây là dataset tổng hợp chúng ta kiểm soát. Không dùng cách chọn bằng `units` làm heuristic trên file production.
-8. **`scan`** kiểm tra `from < to`, mở file và đọc tuần tự. Type predicate chạy trước, sau đó start-time `[from,to)`, rồi schema fields, context, operation và outcome.
-9. **`hasField`** ngăn việc đọc nhầm field thiếu; nếu schema không đúng, code fail rõ thay vì âm thầm nói có 0 event.
-10. **`Summary`** chỉ giữ `matches` và `units`, không gom toàn bộ `RecordedEvent` vào một list.
-11. **`finally`** xóa file temp kể cả khi assertion thất bại; file incident thật phải có retention và permissions riêng.
-12. `FlightRecorder.isAvailable()` xử lý trường hợp JFR không khả dụng trên runtime có module; một custom runtime image thiếu cả `jdk.jfr` cần được cấu hình thêm module trước khi chạy code.
+1. **`WorkEvent`** declares a 4-field schema, category `Application/Diagnostics`, and stable name `lesson.Work`.
+2. **`MarkerEvent`** has type `lesson.Marker`. Even though it shares the category, it does not pass the `lesson.Work` condition.
+3. **`emit(...)`** creates an instance and calls `commit()`. These are synthetic events, unrelated to real requests or users.
+4. **Recording** enables both event types with `withoutThreshold()` so very short events are not filtered out in the test; `withoutStackTrace()` avoids unneeded data.
+5. The `Thread.sleep(40)` calls merely separate timestamps in the file, **not** wait for `commit()` to finish on another thread.
+6. **`recording.stop(); recording.dump(dump)`** finalizes the data for analysis into a stable file.
+7. **The first pass** selects `from` and `to` from the events with `units=2` and `units=7`, because this is a controlled synthetic dataset. Do not use `units`-based selection as a heuristic on production files.
+8. **`scan`** validates `from < to`, opens the file, and iterates sequentially. The type predicate runs first, followed by start-time `[from,to)`, then schema fields, context, operation, and outcome.
+9. **`hasField`** prevents reading missing fields; if the schema is wrong, the code fails loudly instead of silently reporting 0 events.
+10. **`Summary`** keeps only `matches` and `units`, without collecting all `RecordedEvent` instances in a list.
+11. **`finally`** deletes the temp file even if assertions fail; real incident files require dedicated retention and permissions.
+12. `FlightRecorder.isAvailable()` handles cases where JFR is unavailable on a runtime that includes the module; a custom runtime image lacking `jdk.jfr` altogether must be configured to add the module before running the code.
 
-**Điểm cần nhớ:** bộ lọc chính xác được đặt trong `scan`. Lượt đầu tạo mốc chỉ nhằm test kết quả xác định không phụ thuộc ngày/giờ của máy. Trong production, truyền `from`/`to` từ user hoặc alert (được parse/validate) và gọi `scan` trực tiếp.
+**Point to remember:** the exact filter resides in `scan`. The first pass creates bounds only to test deterministic results independent of the machine's date/time. In production, pass validated user- or alert-supplied `from`/`to` bounds and call `scan` directly.
 
-### 8.3. Tại sao không truyền `Instant.now()` tùy tiện?
+### 8.3. Why Not Pass `Instant.now()` Arbitrarily?
 
-Nếu đo `Instant from = Instant.now()` ngay trước hoặc sau `event.commit()`, bạn có thể vô tình tạo boundary không chứa event do khác thời điểm đo, chuyển đổi JFR timestamps hoặc scheduling. Lấy mốc từ event thật ở test ổn định hơn cho minh họa. Trong hệ thống production, mốc incident đến từ monitoring và phải có timezone/clock policy rõ.
+If you capture `Instant from = Instant.now()` right before or after `event.commit()`, you might accidentally create a boundary excluding the event due to measurement timing differences, JFR timestamp conversions, or scheduling. Deriving bounds from real events in tests is more reliable for demonstration. In production systems, incident timestamps come from monitoring and must follow a clear time zone/clock policy.
 
-### 8.4. Chi phí của hai lượt đọc
+### 8.4. Cost of Two Passes
 
-Hai lượt đọc ở demo giúp **tự tạo window**, không phải yêu cầu của JFR. Nếu biết sẵn `from/to` và context, production chỉ cần **một lượt**. Đọc hai lượt trên file hàng GB làm tăng I/O; không nên làm nếu không có lý do.
+Two passes in the demo **self-construct the window**; JFR does not require two passes. When `from/to` and context are known upfront, production needs only **one pass**. Scanning multi-GB files twice increases I/O; avoid doing so without good reason.
 
-## 9. Bộ lọc có thể tái dùng trên file thật
+## 9. A Filter Reusable on Real Files
 
-Nếu làm công cụ phân tích incident thực tế, nên nhận đầu vào rõ:
+When building a real-world incident analysis tool, accept explicit inputs:
 
 ```text
 file      = /secure-jfr/incident.jfr
@@ -571,7 +571,7 @@ operation = load
 outcome   = OK
 ```
 
-Đây là **ví dụ cấu hình**, không phải một file hoặc incident có thật. Chuyển mốc bằng:
+This is an **example configuration**, not a real file or incident. Parse timestamps via:
 
 ```java
 Instant from = Instant.parse(fromArg);
@@ -581,7 +581,7 @@ if (!from.isBefore(to)) {
 }
 ```
 
-Đây là **trích đoạn**, hai biến `String fromArg/toArg` đến từ input đã validate; không phải chương trình hoàn chỉnh. Nếu cần chấp nhận offset `+07:00`, có thể dùng:
+This is a **snippet**; the two `String fromArg/toArg` variables come from validated input; it is not a complete program. If `+07:00` offsets must be accepted, use:
 
 ```java
 Instant from = java.time.OffsetDateTime
@@ -589,41 +589,41 @@ Instant from = java.time.OffsetDateTime
         .toInstant();
 ```
 
-Giá trị này **bằng** `2026-11-07T03:00:00Z`. Không sửa timestamp bằng cách trừ 7 giờ thủ công ở nhiều nơi; để API thời gian xử lý timezone/offset, nhất là hệ thống chạy ở nhiều vùng địa lý.
+This value **equals** `2026-11-07T03:00:00Z`. Do not adjust timestamps by manually subtracting 7 hours in scattered places; let the time API handle time zones/offsets, especially in systems running across multiple regions.
 
-Nên giới hạn:
+Bound the following:
 
-- Độ dài cửa sổ tối đa theo nghiệp vụ.
-- File size và lượng file input.
-- Event types được phép query, nếu chạy từ giao diện người dùng.
-- Số dòng/tổng dữ liệu trả về; ưu tiên aggregation và pagination có giới hạn.
-- Thời gian xử lý/I/O và CPU.
-- Quyền truy cập file và tính nhạy cảm của fields.
-- Lỗi parse/unsupported schema, không hiển thị exception chứa raw event payload.
+- Maximum window length per business rules.
+- File size and input file count.
+- Allowed event types for querying, if exposed via a UI.
+- Output row count/total data size; prefer aggregation and bounded pagination.
+- Processing/I/O time and CPU.
+- File access permissions and field sensitivity.
+- Parse/unsupported-schema errors, without exposing exceptions containing raw event payloads.
 
-## 10. Bộ lọc theo thời gian xảy ra khác bộ lọc lúc capture
+## 10. Filtering at Read Time Differs from Filtering at Capture Time
 
-Hai giai đoạn cần phân biệt:
+Two stages must be distinguished:
 
-| Giai đoạn | Việc đang làm | Ảnh hưởng |
+| Stage | What Happens | Impact |
 | --- | --- | --- |
-| **Capture** | Enable `jdk.SocketRead` hoặc custom `lesson.Work`, chọn threshold/period/stack trace | Quyết định event nào **được ghi** vào repository/file |
-| **Consumer** | Đọc file và lọc type/time/context | Chỉ chọn trong số event **đã có trong file** |
+| **Capture** | Enable `jdk.SocketRead` or custom `lesson.Work`, choose threshold/period/stack trace | Determines which events **get written** to the repository/file |
+| **Consumer** | Read the file and filter by type/time/context | Selects only from events **already in the file** |
 
-Một consumer không thể “khôi phục” event chưa bao giờ được ghi vì:
+A consumer cannot "recover" events that were never recorded because:
 
-- Event bị disabled.
-- Duration không vượt threshold.
-- Sampling bỏ qua lần hoạt động đó.
-- Rolling retention đã loại chunk cũ.
-- Recording thiếu khoảng thời gian cần tìm.
-- JVM/process kết thúc trước khi dump hoặc dump thất bại.
+- The event was disabled.
+- Duration did not exceed the threshold.
+- Sampling skipped that execution.
+- Rolling retention purged older chunks.
+- The recording missed the target time range.
+- The JVM/process exited before dumping, or dumping failed.
 
-Ví dụ, nếu recording chỉ bật `jdk.CPULoad` nhưng không bật custom `lesson.Work`, sau đó lọc `lesson.Work` sẽ có **0 event**. Đó **không** chứng minh không có công việc `load`. Vì vậy, báo cáo nên ghi **cấu hình recording, file coverage và lý do có thể không quan sát được**.
+For example, if the recording enabled `jdk.CPULoad` but did not enable custom `lesson.Work`, filtering for `lesson.Work` afterward yields **0 events**. That does **not** prove no `load` work occurred. Therefore, reports should state **recording configuration, file coverage, and reasons events might not be observable**.
 
-### 10.1. Kiểm tra schema trước khi lập báo cáo
+### 10.1. Checking Schema Before Generating Reports
 
-Java 11 cho phép đọc type metadata đã lưu:
+Java 11 allows reading stored type metadata:
 
 ```java
 try (RecordingFile input = new RecordingFile(pathToJfr)) {
@@ -635,11 +635,11 @@ try (RecordingFile input = new RecordingFile(pathToJfr)) {
 }
 ```
 
-Đây là **trích đoạn**, cần `Path pathToJfr`, `RecordingFile` và import phù hợp. Metadata hiện diện **không bảo đảm file chứa một instance** trong cửa sổ bạn chọn; metadata vắng thì cần xem file/version/recording settings. Không kết luận nghiệp vụ không xảy ra chỉ từ bộ lọc trả rỗng.
+This is a **snippet** requiring `Path pathToJfr`, `RecordingFile`, and appropriate imports. Presence of metadata **does not guarantee the file contains an instance** inside your chosen window; absence of metadata requires checking the file/version/recording settings. Do not conclude a business activity did not occur just because a filter returns empty.
 
-## 11. Dùng `jfr` CLI để lọc nhanh theo loại hoặc category
+## 11. Using the `jfr` CLI to Quickly Filter by Type or Category
 
-JDK có công cụ `jfr` cho việc xem file JFR. Với file đã được tạo và bạn có quyền đọc:
+The JDK provides the `jfr` tool for inspecting JFR files. With a generated file you have permission to read:
 
 ```bash
 jfr summary /secure-jfr/incident.jfr
@@ -649,37 +649,37 @@ jfr print --events lesson.Work /secure-jfr/incident.jfr
 jfr print --categories Application /secure-jfr/incident.jfr
 ```
 
-**`/secure-jfr/incident.jfr` chỉ là đường dẫn minh họa**. Trên Windows, dùng đường dẫn phù hợp; đọc từ file của nguồn tin cậy. `jfr summary` giúp xem tổng quan event counts/types; `jfr metadata` giúp kiểm tra type schema; `jfr print` hiển thị nội dung đã chọn.
+**`/secure-jfr/incident.jfr` is only an illustrative path**. On Windows, use an appropriate path; read from files from trusted sources. `jfr summary` gives an overview of event counts/types; `jfr metadata` inspects type schemas; `jfr print` displays selected content.
 
-**Một lưu ý về tổ hợp filter rất dễ sai:**
+**A subtle CLI filter combination pitfall:**
 
 ```bash
 jfr print --events jdk.CPULoad --categories GC /secure-jfr/incident.jfr
 ```
 
-Theo hướng dẫn `jfr`, khi cung cấp cả `--events` và `--categories`, kết quả gồm các event phù hợp **một trong hai** filter (phép **OR/union**), **không** phải “chỉ CPULoad thuộc GC” (phép AND). Do đó **không thể dựa vào tổ hợp CLI này để khẳng định lọc ba chiều type AND time AND context**.
+Per the `jfr` documentation, when both `--events` and `--categories` are provided, the output includes events matching **either** filter (**OR/union**), **not** "only CPULoad belonging to GC" (AND). Therefore, **you cannot rely on this CLI combination to achieve three-dimensional filtering type AND time AND context**.
 
-Các phiên bản `jfr` có thể hỗ trợ `--json` hoặc `--xml` khi in:
+Versions of `jfr` may support `--json` or `--xml` when printing:
 
 ```bash
 jfr print --json --events lesson.Work /secure-jfr/incident.jfr
 ```
 
-Nếu xử lý máy, JSON từ CLI có thể dùng trong một pipeline riêng, nhưng phải kiểm tra version công cụ, schema và kích thước output. Với Java 11, lựa chọn rõ ràng, kiểm soát memory tốt cho điều kiện **thời gian + context + nhiều field** vẫn là **`RecordingFile` với predicate Java**. Đừng tự khẳng định `jfr print` Java 11 có tham số thời gian `--from/--to` mà chưa kiểm tra `jfr help print` ở JDK đang dùng.
+For machine processing, JSON from the CLI can be used in a separate pipeline, provided you check tool version, schema, and output size. For Java 11, the clear, memory-controlled choice for **time + context + multi-field** conditions remains **`RecordingFile` with Java predicates**. Do not assume Java 11's `jfr print` has `--from/--to` time flags without checking `jfr help print` on your JDK.
 
-### 11.1. CLI không phải backend truy vấn tùy ý
+### 11.1. The CLI Is Not an Arbitrary Query Backend
 
-`jfr print --events ...` lọc theo **symbolic event name**, `--categories` lọc nhóm, chứ không hiểu chuỗi điều kiện như SQL. Để giới hạn theo field như `context="run-demo"` và start time nửa mở, nên dùng Java consumer hoặc công cụ phân tích JFR phù hợp.
+`jfr print --events ...` filters by **symbolic event name**, and `--categories` filters groups, rather than evaluating SQL-like predicates. To filter by fields like `context="run-demo"` and half-open start times, use a Java consumer or an appropriate JFR analysis tool.
 
-Ngoài ra, output của `jfr print` có thể chứa **stack traces, hostnames, file paths, network addresses và custom field values**. Đừng đăng thẳng nguyên dump lên ticket/chat không được phân quyền.
+In addition, `jfr print` output may contain **stack traces, hostnames, file paths, network addresses, and custom field values**. Do not paste raw dumps directly into unauthorized tickets/chats.
 
-## 12. Context và correlated events giữa các thread/process
+## 12. Context and Correlated Events Across Threads/Processes
 
-### 12.1. Một request không nằm mãi trên một thread
+### 12.1. A Request Does Not Stay on One Thread Forever
 
-Với executors, CompletableFuture hoặc các framework reactive, một request có thể đi qua nhiều thread. Cùng tên `pool-worker-1` lại có thể xử lý nhiều request liên tiếp. Vì vậy, filter `getThread().getJavaName()` chỉ trả lời **“event ghi trên thread này”**, không chứng minh **“cùng một request”**.
+With executors, `CompletableFuture`, or reactive frameworks, a single request can traverse multiple threads. Conversely, a thread named `pool-worker-1` can process many requests sequentially. Therefore, filtering `getThread().getJavaName()` only answers **"events recorded on this thread"**, not **"the same request"**.
 
-Ví dụ:
+Example:
 
 ```text
 HTTP request R
@@ -687,244 +687,244 @@ HTTP request R
   ├─ thread-B: downstream call
   └─ thread-C: write result
 
-Nếu cả ba event có context="run-demo":
-  filter context có thể nối đúng nhóm các custom events.
+If all three events have context="run-demo":
+  context filtering can link the right group of custom events.
 
-Nếu chỉ filter thread-A:
-  dễ bỏ lỡ B/C.
+If filtering only thread-A:
+  B/C are easily missed.
 ```
 
-**Không có tự động propagation** của application context chỉ vì dùng JFR. Bạn phải thiết kế event fields và propagation của mã correlation theo các boundary async/thread một cách an toàn. Với thư viện tracing, có thể tương tác với trace context, nhưng phải xem quy tắc API/version và bảo vệ privacy.
+**There is no automatic propagation** of application context merely from using JFR. You must design event fields and propagate correlation codes safely across async/thread boundaries. With tracing libraries, integration with trace context is possible, subject to API/version rules and privacy protection.
 
-### 12.2. Correlation ID không phải credential
+### 12.2. A Correlation ID Is Not a Credential
 
-Mã `context` lý tưởng:
+An ideal `context` code:
 
-- Không tiết lộ user identity trực tiếp.
-- Không phải session token hoặc bearer token có thể dùng để đăng nhập.
-- Chỉ giữ trong thời hạn incident/recording cần thiết.
-- Có namespace/phạm vi rõ để tránh va chạm ngoài dự kiến.
-- Không thay đổi tùy từng event trong cùng một đơn vị cần liên kết.
-- Có tài liệu mô tả ý nghĩa: request ID, batch ID hay operation group.
+- Does not directly expose user identity.
+- Is not a session token or bearer token usable for login.
+- Is retained only for the required incident/recording lifetime.
+- Has a clear namespace/scope to prevent unintended collisions.
+- Does not change between events within the same correlated unit.
+- Has documentation defining its meaning: request ID, batch ID, or operation group.
 
-Ngay cả một ID “ngẫu nhiên” có thể liên kết hành vi sử dụng hệ thống nếu lưu dài và ghép với nguồn khác. Hãy thiết kế dựa trên threat model/privacy policy, không mặc định mọi correlation ID đều vô hại.
+Even a "random" ID can correlate system usage behavior if retained long-term and joined with other sources. Design against your threat model/privacy policy; do not assume all correlation IDs are harmless.
 
-### 12.3. Type + thread + stack không thay thế context thật
+### 12.3. Type + Thread + Stack Do Not Replace True Context
 
-Một event `jdk.SocketRead` và một event custom `lesson.Work` xảy ra gần nhau trên cùng thread có thể là dấu hiệu liên quan, nhưng **chưa đủ để chứng minh causal link**. Giữa chúng có thể là queue/async boundary hoặc operation khác. Khi cần xác định nhân quả nghiệp vụ, dựa vào explicit context/spans/traces đã xác thực, kết hợp timeline JFR như một nguồn chẩn đoán.
+A `jdk.SocketRead` event and a custom `lesson.Work` event occurring close together on the same thread may indicate a relationship, but are **not enough to prove a causal link**. A queue/async boundary or another operation could lie in between. When establishing business causality, rely on validated explicit contexts/spans/traces, combining the JFR timeline as a diagnostic source.
 
-## 13. Schema compatibility giữa JDK và version ứng dụng
+## 13. Schema Compatibility Across JDK and Application Versions
 
-Không nên đọc tùy tiện field với giả định mọi runtime JDK có schema giống nhau:
+Do not read fields carelessly assuming all JDK runtimes share the same schema:
 
-- Tên event built-in có thể thay đổi/tồn tại khác tùy bản JDK và loại collector.
-- Fields có thể thêm, đổi kiểu hoặc vắng theo JDK/provider/runtime.
-- Custom event `@Name` và field `@Name` có thể thay đổi trong ứng dụng.
-- `getString("field")` yêu cầu kiểu String; `getInt("field")` yêu cầu primitive tương thích.
-- `EventType.getLabel()` không phải machine key. Dùng `getName()` và danh sách field descriptors.
-- Category là đường dẫn trình bày; không suy `@Category` là field ở mỗi event instance.
-- Event ID (metadata numeric) có thể thay đổi giữa JVM/session; không dùng làm persistent identifier mặc định.
+- Built-in event names may change or differ in presence depending on JDK version and collector type.
+- Fields may be added, retyped, or absent across JDKs/providers/runtimes.
+- Custom event `@Name` and field `@Name` can change within an application.
+- `getString("field")` requires type `String`; `getInt("field")` requires a compatible primitive.
+- `EventType.getLabel()` is not a machine key. Use `getName()` and field descriptor lists.
+- Category is a display grouping path; do not assume `@Category` is a field on each event instance.
+- Event IDs (numeric metadata) can change across JVMs/sessions; do not use them as default persistent identifiers.
 
-**Cách fail rõ:** với một schema bắt buộc, sau khi xác nhận type hãy kiểm tra `hasField` trước, rồi đọc đúng getter; nếu thiếu/khác kiểu thì trả một lỗi schema actionable. Không âm thầm bỏ event sai để báo “0 event OK” khiến điều tra bị lệch.
+**How to fail clearly:** for a required schema, after confirming the type, check `hasField` first, then read with the matching getter; if missing/mistyped, return an actionable schema error. Do not silently drop invalid events and report "0 OK events", skewing the investigation.
 
-**Cách hỗ trợ nhiều version:** định nghĩa adapter per schema version, hoặc dùng type name/version riêng khi thay đổi breaking. Test với fixtures `.jfr` thực từ những version được hỗ trợ, thay vì test toàn bộ bằng dữ liệu chỉ sinh trên một JDK mới.
+**How to support multiple versions:** define per-schema-version adapters, or use distinct versioned type names for breaking changes. Test with real `.jfr` fixtures from supported versions rather than testing exclusively on data generated by a single new JDK.
 
-## 14. Thời gian sự cố, timezone và giới hạn bản ghi
+## 14. Incident Timing, Time Zones, and Recording Boundaries
 
-Một incident thường có thời gian xuất phát từ dashboard ở múi giờ người vận hành, trong khi JFR lưu timestamp dạng `Instant`. Trước khi lọc:
+An incident often comes with a timestamp from an operator-timezone dashboard, whereas JFR stores timestamps as `Instant`. Before filtering:
 
-1. Ghi rõ timezone của alert.
-2. Chuyển sang UTC/`Instant`.
-3. Nới khoảng trước/sau một cách có lý do để tìm nguyên nhân dẫn đến spike (ví dụ 2 phút trước, 1 phút sau).
-4. Chọn **start-in-window** hay **duration-overlap**, và ghi vào báo cáo.
-5. Kiểm tra file JFR có **coverage** phần thời gian đó.
-6. Nếu nhiều JVM, kiểm tra clock sync/skew.
-7. Không trộn timestamp event với thời gian file được dump/export.
+1. Note the alert's time zone.
+2. Convert to UTC/`Instant`.
+3. Pad the window before/after reasonably to catch causes leading up to the spike (e.g., 2 minutes before, 1 minute after).
+4. Choose **start-in-window** or **duration-overlap**, and document it in the report.
+5. Verify the JFR file has **coverage** over that period.
+6. Across multiple JVMs, check clock sync/skew.
+7. Do not confuse event timestamps with the time the file was dumped/exported.
 
-**Ví dụ sai:** file dump được tạo lúc 10:10 thì suy ra mọi event đều xảy ra lúc 10:10. Thời điểm dump chỉ là lúc xuất file, không phải timestamp mỗi event. Một JFR recording kéo dài 30 phút có thể chứa nhiều thời điểm trước dump.
+**Wrong example:** a dump file created at 10:10 does not mean all events occurred at 10:10. Dump time is only when the file was exported, not each event's timestamp. A 30-minute JFR recording can contain many timestamps prior to the dump.
 
-**Ví dụ thời gian biên:** event bắt đầu đúng `2026-11-07T03:05:00Z` bị loại khỏi window kết thúc ở mốc ấy, theo định nghĩa `[from,to)`, dù UI có thể làm tròn thành `10:05:00` giờ địa phương. So sánh bằng `Instant` tránh sai lệch do format hiển thị.
+**Boundary timing example:** an event starting at exactly `2026-11-07T03:05:00Z` is excluded from a window ending at that point under `[from,to)`, even if a UI formats it as `10:05:00` local time. Comparing via `Instant` avoids formatting discrepancies.
 
-## 15. Hiệu năng và độ tin cậy của consumer
+## 15. Consumer Performance and Reliability
 
-| Rủi ro | Sai lầm phổ biến | Hướng đúng |
+| Risk | Common Mistake | Correct Direction |
 | --- | --- | --- |
-| OOME | `readAllEvents` trên file nhiều GB | `RecordingFile` tuần tự |
-| CPU cao | Format/parse toàn bộ `toString()` dù không match | Lọc type/time trước, chỉ đọc field cần |
-| Output quá lớn | In hàng triệu event | Tổng hợp count/sum, giới hạn rows/bytes |
-| Schema sai | Gọi `getInt("units")` cho GC event | Kiểm tra type và `hasField` |
-| Mốc thời gian sai | So `String` timestamp theo định dạng địa phương | `Instant`, UTC và boundary policy |
-| Filter sai logic | Dùng OR giữa type/time/context | Điều kiện AND theo truy vấn |
-| Thống kê sai | Sampling event được coi là toàn bộ hành vi | Ghi rõ threshold/period/sampling |
-| File không đáng tin | Parse recording upload từ người lạ trong JVM có quyền cao | Chỉ nguồn được kiểm duyệt, sandbox/quota |
-| IO lỗi giữa chừng | Coi thống kê partial là kết quả đầy đủ | Fail/report partial status rõ |
-| Data leak | Dump raw URL/secret/stack vào báo cáo | Allowlist, redaction, access control |
-| Multi-file duplicate | Cộng trùng các file snapshot có khoảng chồng | Kiểm tra coverage/overlap/dedup policy |
-| Khác clock | Ghép nhiều JVM bằng timestamp giả định đồng bộ | NTP/clock skew margin, correlation |
-| Concurrency | Dùng chung một `RecordingFile` qua nhiều thread tùy ý | Dùng consumer tuần tự hoặc chia file an toàn |
+| OOME | `readAllEvents` on multi-GB files | Sequential `RecordingFile` |
+| High CPU | Formatting/parsing full `toString()` even on non-matches | Filter type/time first; read only needed fields |
+| Huge output | Printing millions of events | Aggregate counts/sums; cap rows/bytes |
+| Wrong schema | Calling `getInt("units")` on a GC event | Check type and `hasField` |
+| Wrong timestamps | Comparing locally formatted `String` timestamps | `Instant`, UTC, and boundary policy |
+| Wrong filter logic | Using OR across type/time/context | AND conditions per query |
+| Wrong statistics | Treating sampled events as complete behavior | Explicitly note threshold/period/sampling |
+| Untrusted file | Parsing stranger-uploaded recordings in a privileged JVM | Only vetted sources, sandbox/quotas |
+| Mid-stream I/O error | Treating partial stats as full results | Fail or report partial status clearly |
+| Data leak | Dumping raw URLs/secrets/stacks into reports | Allowlisting, redaction, access control |
+| Multi-file duplicates | Double-counting overlapping snapshot files | Check coverage/overlap/dedup policy |
+| Clock differences | Joining multiple JVMs assuming synchronized timestamps | Account for NTP/clock skew margins and correlation |
+| Concurrency | Sharing one `RecordingFile` arbitrarily across threads | Sequential consumer or safe file partitioning |
 
-Một hàm lọc chỉ an toàn về mặt vận hành khi có giới hạn **size, thời gian, CPU, memory, quyền đọc và dữ liệu xuất**. Nếu cần phân tích hàng trăm recording, cân nhắc pipeline riêng có lưu chỉ số đã tổng hợp, thay vì liên tục nạp file và xây một list event khổng lồ.
+A filtering function is operationally safe only when bounded by **size, time, CPU, memory, read permissions, and output data**. If analyzing hundreds of recordings, consider a dedicated pipeline storing aggregated metrics instead of repeatedly loading files into giant event lists.
 
-### 15.1. Event nào được ghi còn tùy capture settings
+### 15.1. Which Events Are Recorded Depends on Capture Settings
 
-JFR không phải audit log chính xác cho mọi operation. Các event duration có thể chỉ xuất hiện nếu vượt `threshold`; execution samples không phải số lần method thực thi; event có thể bị tắt hoặc rolling retention đã loại dữ liệu cũ. Không có match cần được diễn giải là **“không quan sát thấy event phù hợp trong file với các điều kiện này”**, không phải “ứng dụng không xảy ra hoạt động đó”.
+JFR is not an exact audit log for every operation. Duration events may appear only when exceeding a `threshold`; execution samples are not method invocation counts; events may be disabled or dropped by rolling retention. Zero matches should be interpreted as **"no matching events observed in the file under these conditions"**, not "that activity did not happen in the application".
 
-### 15.2. Đọc file từ nguồn tin cậy
+### 15.2. Reading Files from Trusted Sources
 
-Javadoc Java SE 11 của `RecordingFile` nói chỉ nên dùng với recording files từ **nguồn tin cậy**. Nếu ứng dụng cho người lạ upload file `.jfr`, hãy thiết kế sandbox, file size limit, timeout, quota, parser isolation, giảm quyền và chống path traversal. Đừng chạy parser trong JVM chứa khóa và quyền cao rồi trả toàn bộ stack/field qua HTTP công khai.
+Java SE 11 Javadoc for `RecordingFile` states it should only be used with recording files from **trusted sources**. If an application allows external `.jfr` uploads, design sandboxing, file size limits, timeouts, quotas, parser isolation, least privilege, and path traversal prevention. Do not run the parser inside a JVM holding sensitive keys and high privileges and return full stacks/fields over public HTTP.
 
-## 16. Dùng kết quả lọc để tìm nguyên nhân, không chỉ đếm event
+## 16. Using Filter Results to Find Root Causes, Not Just Count Events
 
-Đếm `2` event ở ví dụ là bài thực hành; khi điều tra thật cần chuyển match thành một giả thuyết có bằng chứng.
+Counting `2` events in the example is an exercise; in real investigations, convert matches into evidence-backed hypotheses.
 
-Một workflow ví dụ:
+An example workflow:
 
-1. Metrics báo spike p99 latency.
-2. Chọn timestamp alert đã chuẩn hóa UTC và window trước/sau.
-3. Kiểm tra file JFR có đúng khoảng thời gian và event types cần phân tích.
-4. Lọc `jdk.JavaMonitorEnter`, `jdk.ThreadPark`, `jdk.SocketRead` trong window để tìm wait/I/O.
-5. Lọc custom event theo `operationCode` và `outcome` nếu ứng dụng có instrument.
-6. So duration distribution, byte count hoặc mẫu stack ở cùng thời điểm.
-7. Liên kết bằng correlation context đã được ghi an toàn nếu có, không tự nhận một thread = một request.
-8. Tách hiện tượng đồng thời khỏi quan hệ nhân quả, đối chiếu logs/traces.
-9. Thử tái hiện trong staging bằng load và settings tương đương.
-10. Ghi kết luận kèm **độ bao phủ recording, filters, threshold, sampling** và hạn chế.
+1. Metrics report a p99 latency spike.
+2. Pick the UTC-normalized alert timestamp and a before/after window.
+3. Verify the JFR file covers the required time range and event types.
+4. Filter `jdk.JavaMonitorEnter`, `jdk.ThreadPark`, `jdk.SocketRead` in the window for waits/I/O.
+5. Filter custom events by `operationCode` and `outcome` if the app is instrumented.
+6. Compare duration distributions, byte counts, or stack patterns at the same time.
+7. Correlate via safely recorded correlation context if present; do not assume one thread = one request.
+8. Separate concurrency from causality; cross-check logs/traces.
+9. Reproduce in staging with comparable load and settings.
+10. Document conclusions with **recording coverage, filters, thresholds, sampling**, and limitations.
 
-**Ví dụ:** thấy nhiều `jdk.SocketRead` dài trong window không chứng minh dịch vụ mạng là nguồn duy nhất gây chậm. Có thể service đã chờ lock hoặc GC trước I/O. Nên xem timeline chung và mức độ liên hệ với request/operation được báo chậm.
+**Example:** seeing many long `jdk.SocketRead` events in the window does not prove the network service is the sole slowdown source. The service might have waited on locks or GC before I/O. Inspect the overall timeline and correlation with the slow request/operation.
 
-## 17. Kiểm thử: những trường hợp bắt buộc
+## 17. Testing: Mandatory Cases
 
-| Tình huống | Test input | Kỳ vọng |
+| Scenario | Test Input | Expectation |
 | --- | --- | --- |
-| Lọc đúng event type | `lesson.Work` và `lesson.Marker` cùng file | Chỉ `lesson.Work` được xét tiếp |
-| Biên dưới `from` | Event bắt đầu đúng `from` | Được tính |
-| Biên trên `to` | Event bắt đầu đúng `to` | Bị loại |
-| Khoảng ngược | `from >= to` | Báo lỗi, không âm thầm dùng window khác |
-| Context khác | `another-run` | Bị loại |
-| Operation khác | `transform` thay vì `load` | Bị loại |
-| Outcome khác | `ERROR` thay `OK` | Bị loại |
-| Schema thiếu | Không có field `context` | Lỗi schema rõ, hoặc chính sách explicit skip |
-| Event type khác schema | Built-in GC cùng file | Không gọi getter của custom type |
-| Instant event | `start==end` | Lọc start theo `[from,to)` |
-| Duration crossing window | `start<from<end` | Khác giữa start-based và overlap-based |
-| Không có event phù hợp | Filter hợp lệ nhưng không match | Count 0, ghi rõ không quan sát thấy |
-| Sampling/threshold | Event bị disable/lọc từ capture | Consumer không tự khôi phục được |
-| File lớn | Nhiều event nhiều GB | Duyệt tuần tự với quota; không OOME |
-| File lỗi/không tin cậy | Không phải JFR, truncated hoặc corrupt | IOException/fail closed |
-| Clock khác nguồn | File JVM A/B khác timezone/skew | Chuẩn hóa Instant, ghi giới hạn |
-| Privacy | Context có secret giả | Test phát hiện và cấm xuất secret |
-| Multi-file overlap | Hai dump có thời gian chồng nhau | Không cộng trùng mà không có chính sách |
+| Exact event type filter | `lesson.Work` and `lesson.Marker` in same file | Only `lesson.Work` proceeds |
+| Lower bound `from` | Event starting at exactly `from` | Included |
+| Upper bound `to` | Event starting at exactly `to` | Excluded |
+| Reversed window | `from >= to` | Error reported; do not silently substitute another window |
+| Different context | `another-run` | Excluded |
+| Different operation | `transform` instead of `load` | Excluded |
+| Different outcome | `ERROR` instead of `OK` | Excluded |
+| Missing schema | Missing `context` field | Clear schema error, or explicit skip policy |
+| Different-schema event type | Built-in GC in same file | Custom-type getters not called |
+| Instant event | `start==end` | Start filtered by `[from,to)` |
+| Duration crossing window | `start<from<end` | Differs between start-based and overlap-based |
+| No matching events | Valid filter with no matches | Count 0, explicitly noted as not observed |
+| Sampling/threshold | Event disabled/filtered at capture | Consumer cannot recover it |
+| Large file | Many events, multi-GB | Sequential scan with quotas; no OOME |
+| Invalid/untrusted file | Not JFR, truncated, or corrupt | `IOException` / fail closed |
+| Different clock sources | JVM A/B files with different time zones/skew | Normalize `Instant`, note limitations |
+| Privacy | Context with fake secret | Test detects and forbids printing secret |
+| Multi-file overlap | Two dumps with overlapping time ranges | Do not double-count without a policy |
 
-**Một test quan trọng của bài:** event `units=2` nằm đúng `from`, event `units=7` nằm đúng `to`; vậy kể cả khi context/outcome thay đổi, **quy tắc biên** vẫn xác định. Các event ở giữa chỉ được giữ khi đủ cả type và context/operation/outcome.
+**A key test in this lesson:** the `units=2` event sits right at `from`, and the `units=7` event sits right at `to`; thus even if context/outcome change, the **boundary rule** remains deterministic. Intermediate events are retained only when type and context/operation/outcome all match.
 
-## 18. Những hiểu nhầm thường gặp
+## 18. Common Misconceptions
 
-| Hiểu nhầm | Điều đúng cần nhớ |
+| Misconception | Truth to Remember |
 | --- | --- |
-| “In toàn bộ `.jfr` rồi grep là đủ” | Nên dùng typed fields, Instant và predicate có cấu trúc |
-| “Label là event name” | `EventType.getName()` mới là định danh filter ổn định |
-| “Category là field của từng event instance” | Category là **metadata event type** để nhóm hiển thị |
-| “Kết hợp `--categories` và `--events` trong CLI là AND” | Tài liệu `jfr print` nói **union/OR**, không phải phép giao |
-| “`jfr print` Java 11 chắc chắn có `--from/--to`” | Không tự suy đoán; dùng API Java `RecordingFile` để lọc thời gian |
-| “Dùng `LocalDateTime` thiếu timezone vẫn ổn” | Dễ lệch múi giờ; dùng `Instant`/offset rõ |
-| “Khoảng `[from,to]` và `[from,to)` giống nhau” | Khác ở biên trên, có thể bị double count |
-| “Bắt đầu trong window = overlap window” | Duration event có thể bắt đầu trước nhưng còn kéo dài vào window |
-| “`getThread()` luôn không null” | Có event không ghi thread |
-| “Thread name là request ID” | Thread pool tái dùng thread, async đổi thread |
-| “Stack trace luôn có” | Phụ thuộc event/settings, có thể null |
-| “JFR tự thu trace ID cho tất cả event” | Cần instrument/correlation theo protocol ứng dụng |
-| “Không thấy event là không có hoạt động” | Threshold/period/sampling/retention có thể loại event |
-| “`hasField` là đủ không cần kiểm type” | Hai event types có thể có field trùng tên nhưng khác nghĩa |
-| “`readAllEvents` an toàn với mọi file” | Javadoc không khuyến nghị cho file lớn |
-| “Snapshot liên tiếp không chồng nội dung” | Dump có thể chứa cùng chunk/event đã giữ |
-| “JFR file là file công khai được” | Có thể chứa hostname, paths, stack, PII và secrets |
-| “`RecordingStream` đã có trong Java 11” | API Event Streaming xuất hiện từ JDK 14 |
-| “Cứ đúng timestamp là cùng transaction” | Cần correlation/causal evidence thực, không chỉ cùng thời điểm |
+| "Printing the whole `.jfr` and grepping is enough" | Use typed fields, `Instant`, and structured predicates |
+| "Label is the event name" | `EventType.getName()` is the stable filter identifier |
+| "Category is a field on each event instance" | Category is **event type metadata** for display grouping |
+| "Combining `--categories` and `--events` in the CLI is AND" | `jfr print` docs state **union/OR**, not intersection |
+| "Java 11 `jfr print` definitely supports `--from/--to`" | Do not guess; use the Java `RecordingFile` API for time filtering |
+| "Timezone-less `LocalDateTime` is fine" | Prone to timezone skew; use explicit `Instant`/offset |
+| "Intervals `[from,to]` and `[from,to)` are the same" | Differ at the upper bound; closed intervals can double-count |
+| "Starting in window = overlapping window" | Duration events can start earlier and extend into the window |
+| "`getThread()` is always non-null" | Some events do not record a thread |
+| "Thread name is the request ID" | Thread pools reuse threads; async switches threads |
+| "Stack trace is always present" | Depends on event/settings; can be null |
+| "JFR automatically captures trace IDs for all events" | Must instrument/correlate per application protocol |
+| "No events seen means no activity occurred" | Threshold/period/sampling/retention may exclude events |
+| "`hasField` is enough without checking type" | Two event types can share a field name with different meanings |
+| "`readAllEvents` is safe for all files" | Javadoc advises against it for large files |
+| "Consecutive snapshots have non-overlapping contents" | Dumps may retain overlapping chunks/events |
+| "JFR files can be made public" | Can contain hostnames, paths, stacks, PII, and secrets |
+| "`RecordingStream` existed in Java 11" | Event Streaming API arrived in JDK 14 |
+| "Matching timestamps mean the same transaction" | Requires real correlation/causal evidence, not just same timestamp |
 
-## 19. Bài luyện tập có đáp án
+## 19. Practice Exercises with Answers
 
-**Bài 1.** File chứa `jdk.GarbageCollection` và `lesson.Work`. Vì sao cần lọc type trước khi `getString("context")`?
+**Exercise 1.** A file contains `jdk.GarbageCollection` and `lesson.Work`. Why filter type before `getString("context")`?
 
-**Đáp án:** Không phải event type nào cũng có field `context`. Nếu gọi getter không kiểm tra schema, code có thể ném `IllegalArgumentException` hoặc diễn giải sai. So `getEventType().getName()` trước rồi `hasField`.
+**Answer:** Not every event type has a `context` field. Calling the getter without checking the schema can throw `IllegalArgumentException` or misinterpret data. Match `getEventType().getName()` first, then `hasField`.
 
-**Bài 2.** Với window `[10:00:00,10:05:00)`, event bắt đầu đúng 10:05:00 có được tính?
+**Exercise 2.** With window `[10:00:00,10:05:00)`, is an event starting at exactly 10:05:00 counted?
 
-**Đáp án:** **Không.** Khoảng nửa mở loại biên trên. Event đó thuộc cửa sổ tiếp theo `[10:05:00,10:10:00)` nếu dữ liệu vẫn được ghi.
+**Answer:** **No.** A half-open interval excludes the upper bound. That event belongs to the next window `[10:05:00,10:10:00)` if data is still recorded.
 
-**Bài 3.** Event bắt đầu 10:04:59, kết thúc 10:05:02; truy vấn `[10:05,10:06)` thì sao?
+**Exercise 3.** An event starts at 10:04:59 and ends at 10:05:02; what happens for query `[10:05,10:06)`?
 
-**Đáp án:** Lọc **start-in-window** loại event; lọc **duration-overlap** giữ event. Cần chọn đúng semantics theo mục tiêu điều tra và xử lý instant events riêng.
+**Answer:** **Start-in-window** excludes it; **duration-overlap** retains it. Choose the right semantics for the investigation goal and handle instant events separately.
 
-**Bài 4.** `jfr print --events jdk.CPULoad --categories GC file.jfr` trả event nào?
+**Exercise 4.** What events does `jfr print --events jdk.CPULoad --categories GC file.jfr` return?
 
-**Đáp án:** Sự kiện phù hợp **CPULoad hoặc category GC**. Theo tài liệu, các filter CLI này kết hợp **OR**, không phải chỉ CPULoad thuộc GC.
+**Answer:** Events matching **CPULoad or the GC category**. Per documentation, these CLI filters combine with **OR**, not only CPULoad within GC.
 
-**Bài 5.** Trong ví dụ Java, tại sao `matched_events=2` và `matched_units=5`?
+**Exercise 5.** In the Java example, why are `matched_events=2` and `matched_units=5`?
 
-**Đáp án:** Chỉ hai `lesson.Work` có start time trong `[from,to)`, `context=run-demo`, `operation=load`, `outcome=OK` được tính, với `units=2` và `3`. Các event còn lại bị loại bởi type/context/biên trên/outcome.
+**Answer:** Only two `lesson.Work` events with start times in `[from,to)`, `context=run-demo`, `operation=load`, `outcome=OK` are counted, having `units=2` and `3`. The remaining events are filtered out by type/context/upper bound/outcome.
 
-**Bài 6.** Vì sao không dùng `RecordingFile.readAllEvents` cho file 8 GiB?
+**Exercise 6.** Why not use `RecordingFile.readAllEvents` for an 8 GiB file?
 
-**Đáp án:** Nó dựng danh sách toàn bộ event trong heap, không dành cho file lớn. Duyệt tuần tự bằng `RecordingFile.hasMoreEvents/readEvent` và aggregate ngay; vẫn đặt quota CPU/I/O.
+**Answer:** It builds a list of all events on the heap and is not intended for large files. Iterate sequentially using `RecordingFile.hasMoreEvents/readEvent` and aggregate on the fly; still apply CPU/I/O quotas.
 
-**Bài 7.** Có thể lọc mọi request chỉ dựa trên `getThread().getJavaName()`?
+**Exercise 7.** Can all requests be filtered using only `getThread().getJavaName()`?
 
-**Đáp án:** Không. Thread pool tái dùng thread và request async có thể qua nhiều thread. Cần field correlation hợp lệ được instrument, hoặc tracing phù hợp.
+**Answer:** No. Thread pools reuse threads and async requests can cross multiple threads. You need a properly instrumented correlation field or appropriate tracing.
 
-**Bài 8.** Vì sao JFR trống trong window không chứng minh JVM không bị GC?
+**Exercise 8.** Why doesn't an empty JFR window prove the JVM had no GC?
 
-**Đáp án:** Cần xem file coverage, event enabled, recording settings, threshold/sampling và rolling retention. “Không quan sát thấy” khác “không xảy ra”.
+**Answer:** You must check file coverage, enabled events, recording settings, threshold/sampling, and rolling retention. "Not observed" differs from "did not happen".
 
-**Bài 9.** Vì sao dùng `Instant` thay vì so chuỗi giờ `"10:00"`?
+**Exercise 9.** Why use `Instant` instead of comparing time strings like `"10:00"`?
 
-**Đáp án:** Chuỗi thiếu múi giờ/ngày, có thể có định dạng khác nhau; `Instant` so những thời điểm tuyệt đối. Chuyển input với offset/timezone rõ trước khi lọc.
+**Answer:** Strings lack time zone/date and can vary in format; `Instant` compares absolute points in time. Convert inputs with explicit offset/time zone before filtering.
 
-**Bài 10.** Nếu muốn tìm event bị block kéo dài xuyên đầu window, dùng start-time hay overlap?
+**Exercise 10.** To find blocking events stretching across the start of a window, use start-time or overlap?
 
-**Đáp án:** Dùng **overlap** với `getStartTime()/getEndTime()` cho duration events, đồng thời xử lý instant events và ranh giới nửa mở đúng.
+**Answer:** Use **overlap** with `getStartTime()/getEndTime()` for duration events, while handling instant events and half-open boundaries properly.
 
-**Bài 11.** Tại sao không in raw `RecordedEvent.toString()` lên ticket production?
+**Exercise 11.** Why not print raw `RecordedEvent.toString()` onto production tickets?
 
-**Đáp án:** Có thể rò hostnames, stack traces, đường dẫn, custom field chứa bí mật và tạo output lớn. Chỉ xuất các trường đã allowlist và tổng hợp sau khi phân quyền.
+**Answer:** It can leak hostnames, stack traces, paths, custom fields containing secrets, and produce huge output. Export only allowlisted fields and summaries after authorization checks.
 
-**Bài 12.** Java 11 báo không có `RecordingStream`. Cách làm tương đương trong bài này?
+**Exercise 12.** Java 11 reports `RecordingStream` does not exist. What is the equivalent approach in this lesson?
 
-**Đáp án:** Dùng `Recording`/`jcmd` để ghi và `RecordingFile` để đọc snapshot `.jfr`. Nếu thực sự cần Event Streaming gần realtime, đó là API được bổ sung từ JDK 14, phải nâng runtime hoặc dùng giải pháp phù hợp riêng.
+**Answer:** Use `Recording`/`jcmd` to record and `RecordingFile` to read `.jfr` snapshots. If near-realtime Event Streaming is truly needed, that API was added in JDK 14, requiring a runtime upgrade or a separate suitable solution.
 
-## 20. Checklist trước khi chốt kết quả điều tra
+## 20. Checklist Before Finalizing Investigation Results
 
-- [ ] Đã chọn **event type names** thực sự có trong file, không dùng labels làm machine keys?
-- [ ] Đã xác định file `.jfr` đúng JVM, version và khoảng dữ liệu bao phủ?
-- [ ] `from/to` có timezone/offset rõ, được chuẩn hóa thành `Instant`?
-- [ ] Đã định nghĩa start-in-window hay duration-overlap? Ranh giới `[from,to)` nhất quán?
-- [ ] Type filter chạy trước field getters để không đọc sai schema?
-- [ ] Có kiểm tra `hasField`, kiểu field và khác biệt JDK/schema?
-- [ ] Context/operation/outcome đã được ghi từ application, không tự suy từ thread?
-- [ ] Thread/stack có kiểm tra null và không bị dùng như request ID?
-- [ ] Logic của các điều kiện là **AND** như mục tiêu, không nhầm CLI union/OR?
-- [ ] Đọc file tuần tự, giới hạn kích thước/CPU/I/O/output, không giữ tất cả events?
-- [ ] Có tôn trọng threshold/period/sampling và retention khi diễn giải trường hợp không match?
-- [ ] Correlation field không chứa credential, user PII hay dữ liệu không được phép?
-- [ ] File chỉ đến từ nguồn tin cậy, xử lý lỗi parse và bảo vệ snapshot đúng chính sách?
-- [ ] Đã test event ở biên `from` và `to`, khác type/context, missing field và file hỏng?
-- [ ] Báo cáo ghi rõ cửa sổ, loại event, predicate, số match và giới hạn về độ bao phủ?
+- [ ] Selected **event type names** actually present in the file, without using labels as machine keys?
+- [ ] Verified the `.jfr` file matches the right JVM, version, and time coverage?
+- [ ] `from/to` have explicit time zone/offset and are normalized to `Instant`?
+- [ ] Defined start-in-window vs. duration-overlap, with consistent `[from,to)` boundaries?
+- [ ] Type filter runs before field getters to avoid reading the wrong schema?
+- [ ] Checked `hasField`, field types, and JDK/schema differences?
+- [ ] Context/operation/outcome were recorded by the application, not guessed from threads?
+- [ ] Thread/stack are null-checked and not treated as request IDs?
+- [ ] Condition logic is **AND** as intended, not confused with CLI union/OR?
+- [ ] Sequential file reading, bounded size/CPU/I/O/output, without retaining all events?
+- [ ] Respected threshold/period/sampling and retention when interpreting zero matches?
+- [ ] Correlation fields contain no credentials, user PII, or unauthorized data?
+- [ ] Files come only from trusted sources, parse errors are handled, and snapshots are protected per policy?
+- [ ] Tested events on `from` and `to` boundaries, different types/contexts, missing fields, and corrupted files?
+- [ ] Report states window, event types, predicates, match counts, and coverage limitations?
 
-## 21. Ghi nhớ và tài liệu chính thức
+## 21. Key Takeaways and Official Documentation
 
-**Công thức đơn giản của bài:** lọc **đúng type** (`getEventType().getName()`), **đúng time** (`getStartTime()` và `Instant` với `[from,to)`), **đúng context** (các fields được instrument/validate), rồi tổng hợp theo đúng metric. Khi điều tra event duration giao với window, cân nhắc `getEndTime()` và xử lý instant events riêng.
+**Simple formula from this lesson:** filter for the **right type** (`getEventType().getName()`), **right time** (`getStartTime()` and `Instant` with `[from,to)`), and **right context** (instrumented/validated fields), then aggregate with the right metric. When investigating duration events intersecting the window, consider `getEndTime()` and handle instant events separately.
 
-**Đừng nhầm JFR với audit log hoặc hệ thống tracing tự động**: chỉ phân tích những gì recording đã giữ; event type có threshold/sampling; request context chỉ tồn tại nếu instrument đúng. Dùng `RecordingFile` tuần tự để giảm áp lực heap; không log thô secrets.
+**Do not mistake JFR for an audit log or automatic tracing system**: analyze only what the recording actually kept; event types have thresholds/sampling; request context exists only if properly instrumented. Use `RecordingFile` sequentially to reduce heap pressure; do not log raw secrets.
 
-Nguồn có thẩm quyền, còn phù hợp với JDK hiện đại:
+Authoritative sources, still applicable on modern JDKs:
 
-- [Oracle Java SE 11 — `RecordingFile`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): mở, đọc từng event, `hasMoreEvents`, `readEventTypes` và cảnh báo về file lớn/nguồn tin cậy.
+- [Oracle Java SE 11 — `RecordingFile`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): open, read event-by-event, `hasMoreEvents`, `readEventTypes`, and warnings about large files/trusted sources.
 - [Oracle Java SE 11 — `RecordedEvent`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): `getStartTime`/`getEndTime`/`getDuration`, event type, thread, stack.
-- [Oracle Java SE 11 — `RecordedObject`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): `hasField`, `getString`, `getInt` và typed getters.
-- [Oracle Java SE 11 — `RecordedThread`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedThread.html): thread metadata có thể dùng làm ngữ cảnh kỹ thuật.
-- [Oracle Java SE 11 — `EventType`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventType.html): tên event, label, category và field schema.
-- [Oracle Java SE 11 — `Recording`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): ghi event và dump ra file.
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): tích hợp JFR vào Java 11.
-- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): API streaming từ JDK 14, phân biệt với consumer Java 11.
-- [Oracle Java SE 11 — Diagnostic Tools/JFR](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html): JFR trong chẩn đoán, presets và công cụ.
-- [Oracle Java SE 17 — `jfr` CLI](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html): `jfr print` theo type/category và cơ chế hợp các filters, hỗ trợ phân tích tương ứng.
-- [Oracle Java SE 25 — `RecordedEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): đối chiếu khả năng tiêu thụ event còn hiện diện trong JDK hiện đại.
+- [Oracle Java SE 11 — `RecordedObject`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedObject.html): `hasField`, `getString`, `getInt`, and typed getters.
+- [Oracle Java SE 11 — `RecordedThread`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedThread.html): thread metadata usable as technical context.
+- [Oracle Java SE 11 — `EventType`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/EventType.html): event name, label, category, and field schema.
+- [Oracle Java SE 11 — `Recording`](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): recording events and dumping to file.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): integrating JFR into Java 11.
+- [OpenJDK JEP 349 — JFR Event Streaming](https://openjdk.org/jeps/349): streaming API from JDK 14, distinguished from the Java 11 consumer.
+- [Oracle Java SE 11 — Diagnostic Tools/JFR](https://docs.oracle.com/en/java/javase/11/troubleshoot/diagnostic-tools.html): JFR in diagnostics, presets, and tools.
+- [Oracle Java SE 17 — `jfr` CLI](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jfr.html): `jfr print` by type/category and filter union behavior, supporting corresponding analysis.
+- [Oracle Java SE 25 — `RecordedEvent`](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordedEvent.html): verify event consumption remains present in modern JDKs.

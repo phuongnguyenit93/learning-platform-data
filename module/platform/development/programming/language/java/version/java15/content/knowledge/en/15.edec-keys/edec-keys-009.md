@@ -1,94 +1,94 @@
-# Java 15 — Phân biệt byte khóa thô với định dạng chứa khóa EdEC
+# Java 15 — Distinguishing Raw Key Bytes from EdEC Key Container Formats
 
-## 1. Mục tiêu bài học và sai lầm cần tránh
+## 1. Lesson Objectives and Mistakes to Avoid
 
-Trong Java 15+, các khóa chữ ký số **Ed25519** và **Ed448** thuộc họ **EdEC** (Edwards-Curve). Khi trao đổi hoặc lưu trữ khóa, một lỗi phổ biến là nhìn thấy một mảng byte rồi cho rằng nó có thể dùng ở mọi API. Thực tế cần phân biệt:
+In Java 15+, **Ed25519** and **Ed448** digital signature keys belong to the **EdEC** (Edwards-Curve) family. When exchanging or storing keys, a common mistake is seeing a byte array and assuming it works with every API. In practice, you must distinguish:
 
-1. **Raw public key**: bytes biểu diễn **điểm công khai** theo RFC 8032, không tự kèm tên thuật toán, cấu trúc ASN.1 hay metadata.
-2. **Raw private key/seed**: bytes bí mật dùng làm input cho quá trình suy ra khóa và ký EdDSA, không phải public key cũng không phải cấu trúc PKCS#8.
-3. **X.509 SubjectPublicKeyInfo (SPKI) DER**: **cấu trúc chứa public key**, bao gồm thông tin thuật toán và giá trị public key.
-4. **PKCS#8 PrivateKeyInfo DER** (hoặc cấu trúc `OneAsymmetricKey` liên quan): **cấu trúc chứa private key** và thông tin thuật toán.
-5. **PEM**: một cách biểu diễn **Base64 + nhãn mở/đóng**, thường bọc SPKI DER hoặc PKCS#8 DER, **không biến dữ liệu thành dạng raw**.
+1. **Raw public key**: bytes representing a **public point** per RFC 8032, without an embedded algorithm name, ASN.1 structure, or metadata.
+2. **Raw private key/seed**: secret bytes used as input to key derivation and EdDSA signing, neither a public key nor a PKCS#8 structure.
+3. **X.509 SubjectPublicKeyInfo (SPKI) DER**: a **container structure holding a public key**, including algorithm info and the public key value.
+4. **PKCS#8 PrivateKeyInfo DER** (or related `OneAsymmetricKey` structure): a **container structure holding a private key** and algorithm info.
+5. **PEM**: a **Base64 + opening/closing label** representation, typically wrapping SPKI DER or PKCS#8 DER; it **does not turn data into raw form**.
 
-Các lớp EdEC, EdDSA và `NamedParameterSpec.ED25519`/`ED448` là API chính thức được giới thiệu từ Java 15 (JEP 339) và **vẫn dùng được trên JDK hiện đại**. Đây là trọng tâm bài, không dùng API cũ đã bị loại bỏ.
+The EdEC, EdDSA, and `NamedParameterSpec.ED25519`/`ED448` classes are official APIs introduced in Java 15 (JEP 339) and **remain usable on modern JDKs**. That is the focus of this lesson, without using deprecated old APIs.
 
-Sau bài này, bạn sẽ biết vì sao **32 byte Ed25519 raw public key không thể đưa thẳng vào `new X509EncodedKeySpec(...)`**, vì sao `privateKey.getEncoded()` không giống `EdECPrivateKey.getBytes()`, và cách import/export an toàn qua `KeyFactory` với đúng loại `KeySpec`.
+After this lesson, you will know why **32 raw Ed25519 public key bytes cannot be passed directly into `new X509EncodedKeySpec(...)`**, why `privateKey.getEncoded()` differs from `EdECPrivateKey.getBytes()`, and how to safely import/export via `KeyFactory` with the right `KeySpec` class.
 
-## 2. Bảng so sánh những biểu diễn thường gặp
+## 2. Comparison Table of Common Representations
 
-| Kiểu dữ liệu | Nội dung | Ed25519 | Ed448 | Java API phù hợp |
+| Data Type | Contents | Ed25519 | Ed448 | Appropriate Java APIs |
 | --- | --- | ---: | ---: | --- |
-| Raw public key RFC 8032 | Điểm công khai nén: tọa độ `y` little-endian và một bit cho dấu/parity `x` | **32 byte** | **57 byte** | `EdECPublicKey.getPoint()`, `EdECPoint`, `EdECPublicKeySpec` |
-| Raw private key / seed RFC 8032 | Byte bí mật để thuật toán suy ra scalar và khóa công khai | **32 byte** | **57 byte** | `EdECPrivateKey.getBytes()` (nếu xuất được), `EdECPrivateKeySpec` |
-| SPKI DER (`X.509` trong Java) | ASN.1 DER: AlgorithmIdentifier + BIT STRING chứa raw public key | **Lớn hơn raw** | **Lớn hơn raw** | `PublicKey.getEncoded()`, `X509EncodedKeySpec` |
-| PKCS#8 DER (`PKCS#8` trong Java) | ASN.1 DER: version + thuật toán + OCTET STRING chứa khóa bí mật | **Lớn hơn raw** | **Lớn hơn raw** | `PrivateKey.getEncoded()`, `PKCS8EncodedKeySpec` |
-| PEM `PUBLIC KEY` / `PRIVATE KEY` | Base64 của DER với header/footer dạng text | Phụ thuộc độ dài DER | Phụ thuộc độ dài DER | `Base64` + `KeyFactory` / `KeySpec` |
-| Certificate X.509 DER/PEM | Chứng chỉ: subject, issuer, validity, signature, SPKI... | Không phải chỉ public key | Không phải chỉ public key | `CertificateFactory`, rồi `getPublicKey()` |
+| Raw public key RFC 8032 | Compressed public point: little-endian `y` coordinate and one bit for `x` sign/parity | **32 bytes** | **57 bytes** | `EdECPublicKey.getPoint()`, `EdECPoint`, `EdECPublicKeySpec` |
+| Raw private key / seed RFC 8032 | Secret bytes from which the algorithm derives scalar and public key | **32 bytes** | **57 bytes** | `EdECPrivateKey.getBytes()` (if exportable), `EdECPrivateKeySpec` |
+| SPKI DER (`X.509` in Java) | ASN.1 DER: AlgorithmIdentifier + BIT STRING holding raw public key | **Larger than raw** | **Larger than raw** | `PublicKey.getEncoded()`, `X509EncodedKeySpec` |
+| PKCS#8 DER (`PKCS#8` in Java) | ASN.1 DER: version + algorithm + OCTET STRING holding secret key | **Larger than raw** | **Larger than raw** | `PrivateKey.getEncoded()`, `PKCS8EncodedKeySpec` |
+| PEM `PUBLIC KEY` / `PRIVATE KEY` | Base64 of DER with text header/footer | Depends on DER length | Depends on DER length | `Base64` + `KeyFactory` / `KeySpec` |
+| X.509 Certificate DER/PEM | Certificate: subject, issuer, validity, signature, SPKI... | Not just public key | Not just public key | `CertificateFactory`, then `getPublicKey()` |
 
-**Quan trọng:** những con số 32/57 byte là kích thước **raw** theo RFC 8032; độ dài của DER phụ thuộc cấu trúc và cách encoding. Với provider tích hợp trong JDK được kiểm thử ở bài, Ed25519 có SPKI **44 byte**, PKCS#8 **48 byte**; Ed448 có SPKI **69 byte**, PKCS#8 **73 byte**. **Không** dùng các con số DER đó để viết parser “bỏ 12 hoặc 16 byte đầu”. Chúng là output quan sát của một provider/encoding cụ thể, không phải lý do để bỏ qua ASN.1.
+**Important:** the numbers 32/57 bytes are **raw** sizes per RFC 8032; DER length depends on structure and encoding. With the built-in JDK provider tested in this article, Ed25519 has SPKI **44 bytes**, PKCS#8 **48 bytes**; Ed448 has SPKI **69 bytes**, PKCS#8 **73 bytes**. **Do not** use those DER numbers to write a parser that "skips the first 12 or 16 bytes." They are observed outputs of a specific provider/encoding, not a reason to ignore ASN.1.
 
-### 2.1. “Key” không đồng nghĩa “mảng byte”
+### 2.1. "Key" Is Not Synonymous with "Byte Array"
 
-Một object `java.security.Key` gồm thông tin thuật toán, phương thức `getFormat()` và cách xuất dữ liệu bằng `getEncoded()` **nếu provider cho phép**. Một object khóa do HSM/provider bảo vệ có thể không cho xuất:
+A `java.security.Key` object includes algorithm info, `getFormat()`, and data export via `getEncoded()` **if the provider permits**. A key object protected by an HSM/provider may forbid export:
 
-- `getEncoded() == null` nếu khóa không hỗ trợ export sang định dạng byte tiêu chuẩn;
-- `getFormat() == null` nếu không có format xuất được;
-- `EdECPrivateKey.getBytes()` trả `Optional.empty()` nếu implementation không cho lấy raw private bytes.
+- `getEncoded() == null` if the key does not support export to a standard byte format;
+- `getFormat() == null` if no exportable format exists;
+- `EdECPrivateKey.getBytes()` returns `Optional.empty()` if the implementation disallows retrieving raw private bytes.
 
-Không phải cứ object có thể ký là phải được phép trích xuất seed bí mật. **Không** “khắc phục” bằng cách log, reflection hoặc chuyển khóa sang provider khác để buộc xuất secret.
+Just because an object can sign does not mean secret seed extraction must be permitted. **Never** "work around" this via logging, reflection, or moving the key to another provider to force secret export.
 
-## 3. Raw public key: không có ASN.1, chỉ có điểm công khai
+## 3. Raw Public Key: No ASN.1, Only the Public Point
 
-Theo **RFC 8032**, public key của Ed25519 hoặc Ed448 là một điểm trên đường cong Edwards, được biểu diễn gọn dưới dạng mảng byte:
+Per **RFC 8032**, an Ed25519 or Ed448 public key is a point on an Edwards curve, compactly represented as a byte array:
 
-- Ed25519: **32 byte**;
-- Ed448: **57 byte**.
+- Ed25519: **32 bytes**;
+- Ed448: **57 bytes**.
 
-Giá trị public key raw được tạo từ **tọa độ `y` theo thứ tự little-endian**; bit cao nhất của byte cuối lưu **tính chẵn/lẻ của `x`** (x-odd/sign bit). Với Ed448, phần lớn các bit còn lại ở byte cuối là bit dành riêng phải bằng 0 trong biểu diễn chuẩn.
+The raw public key value is formed from the **`y` coordinate in little-endian order**; the most significant bit of the final byte stores the **even/odd parity of `x`** (x-odd/sign bit). For Ed448, the remaining bits in the final byte are reserved bits that must be 0 in canonical representation.
 
-Có thể hình dung:
+Visualized:
 
 ~~~text
 Raw Ed25519 public (32 bytes):
-[ y little-endian ... ][bit 7 = xOdd, bit 0..6 = y còn lại]
+[ y little-endian ... ][bit 7 = xOdd, bit 0..6 = remaining y]
 
 Raw Ed448 public (57 bytes):
 [ y little-endian ... ][bit 7 = xOdd, bit 0..6 = 0]
 ~~~
 
-Đây là sơ đồ về cách **đóng gói điểm**, không phải cách xác minh mọi điểm có nằm trên đường cong hay có bậc phù hợp hay không. Một decoder tự viết chỉ kiểm tra độ dài và bit cao nhất **chưa đủ** làm bước validation mật mã cho input không tin cậy. Với dữ liệu ngoài hệ thống, dùng thư viện/provider cryptography uy tín và kiểm thử negative cases.
+This is a diagram of how the **point is packed**, not how to verify every point lies on the curve or has the right order. A custom decoder checking only length and the highest bit is **not enough** as cryptographic validation for untrusted input. For external data, use a reputable cryptography library/provider and test negative cases.
 
-### 3.1. Java thể hiện public key bằng `EdECPoint`, không tự trả raw bytes
+### 3.1. Java Represents Public Keys with `EdECPoint`, Not Raw Bytes Directly
 
-`java.security.interfaces.EdECPublicKey` công bố:
+`java.security.interfaces.EdECPublicKey` declares:
 
 ~~~java
 EdECPoint getPoint();
 NamedParameterSpec getParams();
 ~~~
 
-Đây là chữ ký mô tả **các thành viên của interface**, không phải chương trình độc lập. `EdECPoint` có hai thuộc tính cần thiết: `getY()` trả `BigInteger` và `isXOdd()` trả `boolean`. Để chuyển thành raw 32/57 byte theo RFC, phải **tự encoding point theo little-endian với sign bit**, hoặc dùng thư viện tin cậy hỗ trợ đúng raw format.
+These are signatures describing **interface members**, not a standalone program. `EdECPoint` has two needed properties: `getY()` returning `BigInteger` and `isXOdd()` returning `boolean`. To convert into RFC 32/57 raw bytes, you must **encode the point yourself in little-endian with the sign bit**, or use a trusted library supporting the raw format.
 
-**Không dùng:**
+**Do not use:**
 
 ~~~java
-byte[] rawPublic = publicKey.getEncoded(); // Sai tên biến / sai định dạng!
+byte[] rawPublic = publicKey.getEncoded(); // Wrong variable name / wrong format!
 ~~~
 
-`getEncoded()` thông thường trả **SPKI DER** khi `getFormat()` là `"X.509"`; nó không trả trực tiếp 32/57 byte raw. Cách đặt tên chính xác:
+`getEncoded()` typically returns **SPKI DER** when `getFormat()` is `"X.509"`; it does not directly return 32/57 raw bytes. Proper naming:
 
 ~~~java
 byte[] spkiDer = publicKey.getEncoded();
 EdECPoint point = ((EdECPublicKey) publicKey).getPoint();
 ~~~
 
-Các đoạn code trên là **minh họa bên trong phương thức**, giả sử `publicKey` là khóa EdEC có thể export và đã import `EdECPublicKey`/`EdECPoint`.
+The snippets above are **illustrative inside a method**, assuming `publicKey` is an exportable EdEC key with `EdECPublicKey`/`EdECPoint` imported.
 
-### 3.2. Cần biết curve trước khi hiểu raw public bytes
+### 3.2. Curve Must Be Known Before Interpreting Raw Public Bytes
 
-Raw public bytes **không chứa OID** hoặc string `"Ed25519"` / `"Ed448"`. Khi đọc một mảng byte raw, ứng dụng phải biết thuật toán từ **protocol hoặc metadata đã xác thực**. Không đoán algorithm chỉ từ độ dài nếu điều đó có thể dẫn đến algorithm confusion hoặc dữ liệu nằm trong nhiều cấu trúc khác nhau.
+Raw public bytes **contain no OID** or `"Ed25519"` / `"Ed448"` string. When reading a raw byte array, the application must know the algorithm from **protocol or authenticated metadata**. Do not guess the algorithm solely from length if doing so could cause algorithm confusion or if data appears in multiple structures.
 
-`EdECPublicKeySpec` yêu cầu **`NamedParameterSpec` + `EdECPoint`**, nghĩa là người dùng API cung cấp rõ curve:
+`EdECPublicKeySpec` requires **`NamedParameterSpec` + `EdECPoint`**, meaning the API caller explicitly supplies the curve:
 
 ~~~java
 EdECPublicKeySpec spec =
@@ -97,22 +97,22 @@ PublicKey publicKey = KeyFactory.getInstance("Ed25519")
         .generatePublic(spec);
 ~~~
 
-Đoạn này **minh họa**, yêu cầu biến `point` hợp lệ. Nó không tạo public key từ một mảng raw bằng cách “truyền thẳng byte[] vào constructor”.
+This snippet is **illustrative**, requiring a valid `point` variable. It does not build a public key from a raw array by "passing `byte[]` directly into the constructor."
 
-## 4. Raw private key: seed bí mật khác với cấu trúc khóa
+## 4. Raw Private Key: Secret Seed Differs from Key Containers
 
-Ed25519 dùng **seed 32 byte**; Ed448 dùng **seed 57 byte** theo RFC 8032. Khi ký, thuật toán suy ra scalar và các giá trị phục vụ chữ ký từ seed theo quy tắc EdDSA. Seed **không đồng nghĩa** với public key raw dù hai loại có cùng độ dài theo từng curve.
+Ed25519 uses a **32-byte seed**; Ed448 uses a **57-byte seed** per RFC 8032. When signing, the algorithm derives the scalar and signing values from the seed per EdDSA rules. A seed **is not synonymous** with a raw public key even though both share the same length per curve.
 
-Đặc biệt:
+Specifically:
 
-- **Private seed**: thông tin tuyệt mật, có thể dẫn tới quyền tạo chữ ký; tuyệt đối không log ra stdout, telemetry, URL hay exception message.
-- **Public key**: thông tin dùng xác minh chữ ký, có thể phân phối công khai theo protocol.
-- **Private expanded scalar / hash intermediate**: là giá trị nội bộ phát sinh từ seed trong thuật toán, **không** tự coi là định dạng raw private seed của Java.
-- **PKCS#8**: cấu trúc mang thông tin về thuật toán và key bytes, không giống mảng seed.
+- **Private seed**: top-secret material that grants signing authority; never log it to stdout, telemetry, URLs, or exception messages.
+- **Public key**: material used to verify signatures; can be distributed publicly per protocol.
+- **Private expanded scalar / intermediate hash**: internal values derived from the seed inside the algorithm; **do not** mistake them for Java's raw private seed format.
+- **PKCS#8**: a container carrying algorithm info and key bytes, unlike a raw seed array.
 
-`EdECPrivateKey` cung cấp `Optional<byte[]> getBytes()`, không phải `byte[]` chắc chắn luôn có. Tài liệu Javadoc ghi rõ implementation **có thể không cho xuất giá trị private key**, nên phải xử lý `Optional.empty()`. Nếu provider cho xuất, Java trả một bản sao của mảng byte và nên coi nó là dữ liệu cực kỳ nhạy cảm.
+`EdECPrivateKey` provides `Optional<byte[]> getBytes()`, not a guaranteed `byte[]`. The Javadoc explicitly states implementations **may disallow exporting the private key value**, so `Optional.empty()` must be handled. If the provider allows export, Java returns a copy of the byte array, which must be treated as highly sensitive data.
 
-Import một seed raw trong Java:
+Importing a raw seed in Java:
 
 ~~~java
 EdECPrivateKeySpec rawSpec =
@@ -121,19 +121,19 @@ PrivateKey privateKey = KeyFactory.getInstance("Ed25519")
         .generatePrivate(rawSpec);
 ~~~
 
-Đây là **mã minh họa trong method**; `rawSeed` phải đến từ nguồn đáng tin, có độ dài và quyền truy cập phù hợp. Không thay `rawSpec` bằng `new PKCS8EncodedKeySpec(rawSeed)`: constructor PKCS#8 chờ **DER container**, không chờ seed.
+This is **illustrative code inside a method**; `rawSeed` must come from a trusted source with appropriate length and access rights. Do not replace `rawSpec` with `new PKCS8EncodedKeySpec(rawSeed)`: the PKCS#8 constructor expects a **DER container**, not a seed.
 
-### 4.1. Vì sao cùng 32 byte vẫn có thể là hai ý nghĩa hoàn toàn khác nhau?
+### 4.1. Why Can the Same 32 Bytes Have Two Completely Different Meanings?
 
-Một Ed25519 public key và một Ed25519 private seed đều có độ dài **32 byte**. Không thể kết luận mảng byte nào là public/private chỉ bằng `bytes.length == 32`. Loại dữ liệu được quyết định bởi **hợp đồng API/protocol và ngữ cảnh bảo mật**.
+An Ed25519 public key and an Ed25519 private seed are both **32 bytes** long. You cannot determine whether a byte array is public or private merely from `bytes.length == 32`. The data type is determined by **the API/protocol contract and security context**.
 
-Ví dụ một hệ thống có hai trường `publicKeyRaw` và `privateSeedRaw` phải giữ chúng **tách biệt**, có validation, quyền lưu trữ và nhãn xuất/nhập khác nhau. Truyền private seed vào vị trí public point không chỉ làm sai kỹ thuật mà còn có thể gây **rò rỉ khóa bí mật**.
+For example, a system with two fields `publicKeyRaw` and `privateSeedRaw` must keep them **strictly separated**, with distinct validation, storage permissions, and import/export labels. Passing a private seed where a public point is expected is not only technically wrong but can also cause **secret key leakage**.
 
-## 5. X.509 SubjectPublicKeyInfo (SPKI): public key kèm AlgorithmIdentifier
+## 5. X.509 SubjectPublicKeyInfo (SPKI): Public Key with AlgorithmIdentifier
 
-Trong Java, `PublicKey.getFormat()` của Ed25519/Ed448 thông thường là `"X.509"`. Ở đây, tên format **X.509** được dùng cho **SubjectPublicKeyInfo**, không có nghĩa byte trả về là một chứng chỉ.
+In Java, `PublicKey.getFormat()` for Ed25519/Ed448 is typically `"X.509"`. Here, the format name **X.509** is used for **SubjectPublicKeyInfo**, not meaning the returned bytes are a certificate.
 
-Cấu trúc ASN.1 khái niệm (từ RFC 8410):
+Conceptual ASN.1 structure (from RFC 8410):
 
 ~~~text
 SubjectPublicKeyInfo ::= SEQUENCE {
@@ -143,22 +143,22 @@ SubjectPublicKeyInfo ::= SEQUENCE {
 
 AlgorithmIdentifier ::= SEQUENCE {
     algorithm  OBJECT IDENTIFIER,
-    parameters  OPTIONAL (phải vắng mặt với Ed25519/Ed448)
+    parameters  OPTIONAL (must be absent for Ed25519/Ed448)
 }
 ~~~
 
-Các OID tiêu chuẩn:
+Standard OIDs:
 
-| Thuật toán | OID |
+| Algorithm | OID |
 | --- | --- |
 | Ed25519 | `1.3.101.112` |
 | Ed448 | `1.3.101.113` |
-| X25519 (key agreement, **không phải Ed25519**) | `1.3.101.110` |
-| X448 (key agreement, **không phải Ed448**) | `1.3.101.111` |
+| X25519 (key agreement, **not Ed25519**) | `1.3.101.110` |
+| X448 (key agreement, **not Ed448**) | `1.3.101.111` |
 
-Trong SPKI của EdDSA, trường `subjectPublicKey` chứa **raw public point bytes** trong một BIT STRING ASN.1. Bên ngoài còn có SEQUENCE, AlgorithmIdentifier và độ dài DER. Vì vậy toàn bộ SPKI sẽ dài hơn raw public key và cho phần mềm biết khóa dùng thuật toán nào.
+In EdDSA SPKI, the `subjectPublicKey` field contains the **raw public point bytes** inside an ASN.1 BIT STRING. Wrapping it are the SEQUENCE, AlgorithmIdentifier, and DER length octets. Consequently, the complete SPKI is longer than the raw public key and tells software which algorithm the key uses.
 
-Import/export đúng định dạng:
+Importing/exporting in the right format:
 
 ~~~java
 byte[] spkiDer = pair.getPublic().getEncoded();
@@ -166,38 +166,38 @@ PublicKey restored = KeyFactory.getInstance("Ed25519")
         .generatePublic(new X509EncodedKeySpec(spkiDer));
 ~~~
 
-Đoạn code này ở trong method, yêu cầu `pair` chứa khóa Ed25519 exportable. `X509EncodedKeySpec` yêu cầu **SPKI DER hoàn chỉnh**, không chấp nhận raw 32 byte đơn lẻ.
+This snippet is inside a method, requiring `pair` to hold an exportable Ed25519 key. `X509EncodedKeySpec` requires **complete SPKI DER**, rejecting standalone raw 32 bytes.
 
-### 5.1. SPKI không phải X.509 certificate
+### 5.1. SPKI Is Not an X.509 Certificate
 
-Những điều sau **khác nhau**:
+The following are **distinct**:
 
-- `certificate.getEncoded()`: DER của **toàn bộ chứng chỉ** X.509, có subject/issuer, thời hạn, signature và nhiều thông tin khác.
-- `certificate.getPublicKey().getEncoded()`: cách xuất **key object**, thường ở dạng SPKI DER.
-- Raw public point 32/57 byte: chỉ là phần giá trị key, không phải certificate hay SPKI.
+- `certificate.getEncoded()`: DER of the **entire X.509 certificate**, containing subject/issuer, validity period, signature, and much more.
+- `certificate.getPublicKey().getEncoded()`: exports the **key object**, typically as SPKI DER.
+- Raw 32/57-byte public point: solely the key value, neither a certificate nor SPKI.
 
-Nếu API nhận **chứng chỉ**, dùng `CertificateFactory` để parse certificate. Nếu API nhận **SPKI**, dùng `KeyFactory` + `X509EncodedKeySpec`. Nếu API nhận **raw point**, phải chuyển đúng raw theo curve trước khi dùng `EdECPublicKeySpec` hoặc thư viện phù hợp. Không nhầm lẫn ba loại do cùng có từ “public key”.
+If an API receives a **certificate**, use `CertificateFactory` to parse the certificate. If an API receives **SPKI**, use `KeyFactory` + `X509EncodedKeySpec`. If an API receives a **raw point**, convert the raw bytes according to the curve before using `EdECPublicKeySpec` or a suitable library. Do not confuse the three simply because all involve "public keys."
 
-## 6. PKCS#8: private seed được đóng trong cấu trúc mang thuật toán
+## 6. PKCS#8: Private Seed Wrapped in an Algorithm-Carrying Structure
 
-`PrivateKey.getFormat()` của khóa EdEC có thể export trong provider phổ biến là `"PKCS#8"`. Với RFC 8410, private key được đóng gói thành cấu trúc ASN.1 chứa thuật toán và trường private key; private bytes bên trong còn được biểu diễn bởi một OCTET STRING thuật toán cụ thể.
+`PrivateKey.getFormat()` for exportable EdEC keys on common providers is `"PKCS#8"`. Under RFC 8410, the private key is packaged into an ASN.1 structure containing the algorithm and private key field; the inner private bytes are further represented by an algorithm-specific OCTET STRING.
 
-Cấu trúc mô tả khái niệm:
+Conceptual structure:
 
 ~~~text
 PrivateKeyInfo / OneAsymmetricKey ::= SEQUENCE {
     version,
     privateKeyAlgorithm AlgorithmIdentifier,
-    privateKey OCTET STRING,    -- chứa CurvePrivateKey đã DER-encode
-    ... optional attributes / publicKey (tùy cấu trúc)
+    privateKey OCTET STRING,    -- contains DER-encoded CurvePrivateKey
+    ... optional attributes / publicKey (depending on structure)
 }
 
-CurvePrivateKey ::= OCTET STRING  -- raw seed RFC 8032
+CurvePrivateKey ::= OCTET STRING  -- RFC 8032 raw seed
 ~~~
 
-Điểm cần nhớ: nếu nhìn DER bằng hex, seed **không đơn giản là “n byte đầu hoặc n byte cuối không có metadata” theo một quy ước vĩnh viễn**. Có độ dài ASN.1, OID và các trường optional trong những biến thể cấu trúc. Nên nhờ `KeyFactory` xử lý container DER thay vì viết substring/hardcoded offset.
+Point to remember: when viewing DER in hex, the seed is **not simply "the first n or last n bytes without metadata" by any permanent convention**. There are ASN.1 lengths, OIDs, and optional fields across structural variants. Let `KeyFactory` handle the DER container instead of writing substrings or hardcoded offsets.
 
-Import/export PKCS#8 đúng kiểu:
+Importing/exporting PKCS#8 properly:
 
 ~~~java
 byte[] pkcs8Der = pair.getPrivate().getEncoded();
@@ -205,19 +205,19 @@ PrivateKey restored = KeyFactory.getInstance("Ed25519")
         .generatePrivate(new PKCS8EncodedKeySpec(pkcs8Der));
 ~~~
 
-Đây là code minh họa trong method với `pair` exportable. `PKCS8EncodedKeySpec` nhận **DER PKCS#8**, không nhận seed 32 byte. **Không** đưa PEM text chưa giải Base64 thẳng vào `PKCS8EncodedKeySpec`.
+This is illustrative code inside a method with an exportable `pair`. `PKCS8EncodedKeySpec` accepts **PKCS#8 DER**, not a 32-byte seed. Do **not** pass un-decoded PEM text directly into `PKCS8EncodedKeySpec`.
 
-### 6.1. PKCS#8 không tự có nghĩa “được mã hóa bảo mật”
+### 6.1. PKCS#8 Does Not Automatically Mean "Securely Encrypted"
 
-**PKCS#8 không mã hóa (`PRIVATE KEY`)** là cấu trúc chứa thông tin private key, có thể để lộ seed khi bị đọc. **Encrypted PKCS#8 (`ENCRYPTED PRIVATE KEY`)** là dạng khác có lớp mã hóa và thông tin giải mã. Không coi mọi PKCS#8 DER là encrypted.
+**Unencrypted PKCS#8 (`PRIVATE KEY`)** is a structure holding private key material, which can expose the seed when read. **Encrypted PKCS#8 (`ENCRYPTED PRIVATE KEY`)** is a different form with an encryption layer and decryption parameters. Never assume every PKCS#8 DER is encrypted.
 
-Hệ thống thực nên ưu tiên kho khóa chuyên dụng, keystore hoặc HSM theo threat model; nếu bắt buộc xuất PKCS#8, cần chính sách bảo vệ khi lưu, phân phối, backup và rotation. Không cho phép plaintext private key xuất hiện trong log hoặc output của bài thực hành.
+Real systems should prefer dedicated key vaults, keystores, or HSMs per their threat model; if exporting PKCS#8 is unavoidable, enforce policies for storage, distribution, backup, and rotation. Never allow plaintext private keys to appear in logs or practice exercise outputs.
 
-## 7. Chương trình Java 17+ hoàn chỉnh: so sánh raw, SPKI, PKCS#8 và round-trip
+## 7. Complete Java 17+ Program: Comparing Raw, SPKI, PKCS#8, and Round-Trip
 
-Đây là ví dụ kiểm chứng chính. Mã tạo khóa **mới** cho Ed25519 và Ed448 qua provider JDK, xuất public/private DER, lấy private seed nếu provider cho phép và chuyển point thành raw public đúng theo RFC 8032. Sau đó mã import lại từ **cả hai dạng** bằng đúng `KeySpec`, ký và xác minh chữ ký. Chương trình **không in bất kỳ byte khóa bí mật nào**.
+This is the main verification example. The code generates **new** keys for Ed25519 and Ed448 via the JDK provider, exports public/private DER, extracts the private seed if allowed by the provider, and converts the point into a raw public key per RFC 8032. It then imports back from **both forms** using the proper `KeySpec`, signs, and verifies a signature. The program **prints no secret key bytes whatsoever**.
 
-Lưu toàn bộ vào **`EdECKeyFormatsDemo.java`**:
+Save the complete code in **`EdECKeyFormatsDemo.java`**:
 
 ~~~java
 import java.math.BigInteger;
@@ -379,14 +379,14 @@ public class EdECKeyFormatsDemo {
 }
 ~~~
 
-Biên dịch và chạy trong thư mục có tệp nguồn:
+Compile and run in the directory containing the source file:
 
 ~~~bash
 javac --release 17 -Xlint:all EdECKeyFormatsDemo.java
 java EdECKeyFormatsDemo
 ~~~
 
-**Stdout chính xác trên provider EdEC mặc định của JDK được kiểm thử:**
+**Exact stdout on the tested JDK default EdEC provider:**
 
 ~~~text
 Ed25519 formats=X.509/PKCS#8
@@ -403,32 +403,32 @@ Ed448 verifies=true
 Ed448 rejectRawAsDER=true
 ~~~
 
-### 7.1. Những kết luận thực sự có thể rút ra từ output
+### 7.1. Conclusions That Can Actually Be Drawn from the Output
 
-- **`formats=X.509/PKCS#8`**: `getEncoded()` được export thành DER **container tiêu chuẩn** với provider được kiểm thử.
-- **`rawPub` và `rawSeed` đều 32 hoặc 57**: độ dài bằng nhau theo từng curve **không có nghĩa nội dung giống nhau**.
-- **SPKI 44/69 và PKCS#8 48/73**: provider trả về một kiểu đóng gói cụ thể lớn hơn raw. Đây là **kết quả kiểm thử**, không yêu cầu mọi provider luôn xuất byte-identical DER.
-- **`derRoundTrip=true`**: `X509EncodedKeySpec`/`PKCS8EncodedKeySpec` tương thích với DER xuất bởi provider trong chương trình này.
-- **`rawRoundTrip=true`**: khi chuyển raw public point thành `EdECPoint` rồi đưa vào `EdECPublicKeySpec`, và raw private seed vào `EdECPrivateKeySpec`, ta nhận lại khóa cùng giá trị với nguồn.
-- **`verifies=true`**: chữ ký tạo từ private key import **raw** được public key import **raw** xác minh thành công. Việc ký/xác minh thể hiện khóa khớp nhau, không chỉ so sánh số byte.
-- **`rejectRawAsDER=true`**: `KeyFactory` được kiểm thử từ chối mảng raw khi nó bị gói sai vào `X509EncodedKeySpec` hoặc `PKCS8EncodedKeySpec`.
+- **`formats=X.509/PKCS#8`**: `getEncoded()` exports as **standard DER containers** on the tested provider.
+- **`rawPub` and `rawSeed` are both 32 or 57**: matching lengths per curve **do not mean identical contents**.
+- **SPKI 44/69 and PKCS#8 48/73**: the provider returns a specific packaging larger than raw. This is a **test observation**, not a requirement that every provider always emits byte-identical DER.
+- **`derRoundTrip=true`**: `X509EncodedKeySpec`/`PKCS8EncodedKeySpec` are compatible with the DER exported by the provider in this program.
+- **`rawRoundTrip=true`**: converting a raw public point to `EdECPoint` and passing it into `EdECPublicKeySpec`, and a raw private seed into `EdECPrivateKeySpec`, yields keys with the same values as the source.
+- **`verifies=true`**: a signature created from the **raw**-imported private key is successfully verified by the **raw**-imported public key. Signing/verifying demonstrates the keys match, not just byte-count comparison.
+- **`rejectRawAsDER=true`**: the tested `KeyFactory` rejects raw arrays when wrongly wrapped in `X509EncodedKeySpec` or `PKCS8EncodedKeySpec`.
 
-### 7.2. Điều kiện và giới hạn của mã thử nghiệm
+### 7.2. Conditions and Limitations of the Test Code
 
-Đây là chương trình đào tạo trên provider tích hợp của JDK, cho phép xuất khóa. Trên HSM/provider khác, `EdECPrivateKey.getBytes()` có thể rỗng, `getEncoded()` có thể trả `null`, thuật toán `Ed448` có thể không được provider hỗ trợ, hoặc byte DER có thể được serialize khác dù khóa hợp lệ. Chương trình cố ý thông báo rõ khi export không được hỗ trợ.
+This is a training program running on the JDK's built-in provider, which allows key export. On an HSM or other provider, `EdECPrivateKey.getBytes()` may be empty, `getEncoded()` may return `null`, `Ed448` might be unsupported, or DER bytes might be serialized differently while still representing a valid key. The program intentionally reports clearly if export is unsupported.
 
-Hai hàm `toRawPublic` và `fromRawPublic` minh họa **biểu diễn RFC 8032** của public point: little-endian `y`, bit x-odd, độ dài và kiểm tra `y < p`/bit reserved. **Không coi chúng là thư viện xác thực public key không tin cậy hoàn chỉnh**. Phần lớn ứng dụng nên giữ khóa ở dạng `PublicKey`/`PrivateKey`, dùng `KeyFactory` hoặc thư viện có parser raw-key được kiểm thử, thay vì tự xử lý ASN.1 hay toán học đường cong.
+The two functions `toRawPublic` and `fromRawPublic` illustrate RFC 8032's **representation** of public points: little-endian `y`, x-odd bit, length, and `y < p`/reserved-bit checks. **Do not treat them as a complete validation library for untrusted public keys**. Most applications should keep keys as `PublicKey`/`PrivateKey`, using `KeyFactory` or a library with a vetted raw-key parser, rather than handling ASN.1 or curve math manually.
 
-`Arrays.fill(rawSeed, 0)` và xóa `pkcs8` cuối ví dụ giảm thời gian sống của **một số mảng byte do ứng dụng giữ**, nhưng không thể đảm bảo xóa mọi bản sao/đối tượng khóa/provider state khỏi memory. Hạn chế tối đa việc export private seed, không lưu bản sao ở `String` hoặc biến toàn cục, và dùng giải pháp quản lý khóa phù hợp khi sản phẩm cần mức bảo vệ cao.
+`Arrays.fill(rawSeed, 0)` and clearing `pkcs8` at the end of the example shorten the lifetime of **some byte arrays held by the application**, but cannot guarantee erasure of every copy/key object/provider state from memory. Minimize exporting private seeds, never store copies in `String`s or global variables, and use an appropriate key management solution when production demands high protection.
 
-## 8. Import/export đúng định dạng bằng `KeyFactory` và `KeySpec`
+## 8. Importing/Exporting in the Proper Format Using `KeyFactory` and `KeySpec`
 
-Đây là sơ đồ lựa chọn API:
+Here is the API selection diagram:
 
 ~~~text
-ĐẦU VÀO PUBLIC KEY
+PUBLIC KEY INPUT
   32/57 bytes raw RFC 8032
-       --> decode point (xOdd, y), biết curve
+       --> decode point (xOdd, y), curve known
        --> EdECPublicKeySpec(params, point)
        --> KeyFactory.generatePublic(...)
 
@@ -437,68 +437,69 @@ Hai hàm `toRawPublic` và `fromRawPublic` minh họa **biểu diễn RFC 8032**
        --> KeyFactory.generatePublic(...)
 
   PEM "-----BEGIN PUBLIC KEY-----"
-       --> bỏ armor + Base64 decode --> SPKI DER
+       --> strip armor + Base64 decode --> SPKI DER
        --> X509EncodedKeySpec(der)
        --> KeyFactory.generatePublic(...)
 
-ĐẦU VÀO PRIVATE KEY
-  32/57 bytes raw EdDSA seed (nếu được phép export/import)
+PRIVATE KEY INPUT
+  32/57 bytes raw EdDSA seed (if export/import permitted)
        --> EdECPrivateKeySpec(params, seed)
        --> KeyFactory.generatePrivate(...)
 
-  DER PKCS#8 không mã hóa
+  Unencrypted PKCS#8 DER
        --> PKCS8EncodedKeySpec(der)
        --> KeyFactory.generatePrivate(...)
 
   PEM "-----BEGIN PRIVATE KEY-----"
-       --> bỏ armor + Base64 decode --> PKCS#8 DER
+       --> strip armor + Base64 decode --> PKCS#8 DER
        --> PKCS8EncodedKeySpec(der)
+       --> KeyFactory.generatePrivate(...)
 
   PEM "-----BEGIN ENCRYPTED PRIVATE KEY-----"
-       --> giải mã đúng chuẩn bằng công cụ thích hợp
-       --> PKCS#8 DER đã được giải mã
+       --> decrypt properly using an appropriate tool
+       --> decrypted PKCS#8 DER
        --> PKCS8EncodedKeySpec(der)
 ~~~
 
-**Điều kiện chung:** tên algorithm/curve phải phù hợp với vật liệu khóa. Ví dụ `KeyFactory.getInstance("Ed25519")` dùng cho Ed25519, không tự diễn giải một mảng 57 byte là Ed448 hoặc một khóa X25519.
+**General condition:** the algorithm/curve name must match the key material. For example, `KeyFactory.getInstance("Ed25519")` is for Ed25519; never interpret a 57-byte array as Ed448 or an X25519 key arbitrarily.
 
-### 8.1. Cấu trúc dữ liệu “raw” không bao gồm tên thuật toán
+### 8.1. "Raw" Data Structures Do Not Include the Algorithm Name
 
-Nếu một API yêu cầu nhập `raw public key`, phải có thông tin rõ ràng nó là **Ed25519 hay Ed448**. Nếu metadata được truyền cùng input, cần kiểm tra nó không thể bị thay đổi nhằm ép hệ thống dùng sai thuật toán. Trong nhiều giao thức, việc gắn algorithm với key là trách nhiệm của envelope/protocol hoặc cách định nghĩa schema.
+If an API expects a `raw public key`, it must have clear information on whether it is **Ed25519 or Ed448**. If metadata is transmitted alongside the input, ensure it cannot be tampered with to force the system into using the wrong algorithm. In many protocols, binding algorithm to key is the responsibility of the envelope/protocol or schema definition.
 
-Đừng xem `Ed25519`, `Ed448`, `X25519` và `X448` như những tên có thể đổi cho nhau: Ed25519/Ed448 là thuật toán **chữ ký số EdDSA**; X25519/X448 thuộc họ **trao đổi khóa Diffie–Hellman**. Dù một số thuật toán có số byte tương tự, ý nghĩa và API khác nhau.
+Do not treat `Ed25519`, `Ed448`, `X25519`, and `X448` as interchangeable names: Ed25519/Ed448 are **EdDSA digital signature** algorithms; X25519/X448 belong to the **Diffie–Hellman key exchange** family. Even though some algorithms share similar byte counts, their meanings and APIs differ.
 
-### 8.2. Khi nào nên giữ nguyên DER, khi nào cần raw?
+### 8.2. When to Keep DER vs. When Raw Is Needed?
 
-**Giữ DER SPKI/PKCS#8** nếu làm việc với Java `KeyFactory`, kho khóa, chuẩn X.509/PKCS#8, tệp PEM tiêu chuẩn hoặc API đã yêu cầu container. DER chứa AlgorithmIdentifier giúp thư viện biết rõ khóa.
+**Keep SPKI/PKCS#8 DER** when working with Java `KeyFactory`, keystores, X.509/PKCS#8 standards, standard PEM files, or APIs expecting containers. DER contains an AlgorithmIdentifier so libraries clearly know the key type.
 
-**Chuyển sang raw** chỉ khi giao thức đích **quy định cụ thể** raw Ed25519/Ed448, chẳng hạn một định dạng gọn cho public key. Việc chuyển đổi phải bảo đảm algorithm/curve, thứ tự byte, quy tắc sign bit và validation phù hợp. Một hệ thống không nên tự bỏ header DER theo offset cứng để tiết kiệm vài byte.
+**Convert to raw** only when the target protocol **specifically prescribes** raw Ed25519/Ed448, such as a compact public key format. Conversion must ensure proper algorithm/curve, byte order, sign-bit rules, and validation. A system should never strip DER headers using hardcoded offsets just to save a few bytes.
 
-## 9. PEM: armor của DER, không phải “chuỗi raw”
+## 9. PEM: Armor Around DER, Not a "Raw String"
 
-PEM thường là Base64 của DER với một cặp dòng marker:
+PEM is typically Base64 of DER with a pair of marker lines:
 
 ~~~text
 -----BEGIN PUBLIC KEY-----
-[Base64 của SPKI DER]
+[Base64 of SPKI DER]
 -----END PUBLIC KEY-----
 ~~~
 
-Dấu ngoặc vuông trên chỉ là **ký hiệu minh họa**, không phải một khóa thực. Khi decode, `Base64` trả lại **DER SPKI**, không trả raw 32/57 byte. Chú ý nhãn:
+The brackets above are purely **illustrative notation**, not an actual key. Once decoded, `Base64` returns **SPKI DER**, not raw 32/57 bytes. Watch the labels:
 
-| PEM label | Ý nghĩa thường gặp | API Java sau khi decode |
+| PEM Label | Common Meaning | Java API After Decoding |
 | --- | --- | --- |
 | `BEGIN PUBLIC KEY` | SPKI DER | `X509EncodedKeySpec` |
-| `BEGIN PRIVATE KEY` | PKCS#8 DER không mã hóa | `PKCS8EncodedKeySpec` |
-| `BEGIN ENCRYPTED PRIVATE KEY` | PKCS#8 đã mã hóa | Phải **giải mã** trước khi tạo `PKCS8EncodedKeySpec` |
-| `BEGIN CERTIFICATE` | Certificate X.509 | `CertificateFactory`, không đưa thẳng vào `X509EncodedKeySpec` |
-| `BEGIN OPENSSH PRIVATE KEY` | Định dạng private key riêng OpenSSH | Không phải PKCS#8; cần parser/interop phù hợp |
+| `BEGIN PRIVATE KEY` | Unencrypted PKCS#8 DER | `PKCS8EncodedKeySpec` |
+| `BEGIN ENCRYPTED PRIVATE KEY` | Encrypted PKCS#8 | Must **decrypt** before constructing `PKCS8EncodedKeySpec` |
+| `BEGIN CERTIFICATE` | X.509 Certificate | `CertificateFactory`, do not pass directly to `X509EncodedKeySpec` |
+| `BEGIN OPENSSH PRIVATE KEY` | OpenSSH private key format | Not PKCS#8; requires appropriate parser/interop |
 
-`Base64` chỉ thay đổi cách biểu diễn dữ liệu, **không mã hóa bảo mật**. Một PEM `PRIVATE KEY` chưa mã hóa có độ nhạy tương đương dữ liệu private key ở bên trong.
+`Base64` only changes data representation, **not security encryption**. An unencrypted `PRIVATE KEY` PEM is just as sensitive as the private key material inside.
 
-### 9.1. Ví dụ độc lập: PEM public key Ed25519 round-trip
+### 9.1. Standalone Example: Ed25519 Public Key PEM Round-Trip
 
-Ví dụ sau chỉ xuất **public key**, không in dữ liệu bí mật. Lưu file **`EdECPemPublicDemo.java`**:
+The following example exports only the **public key**, printing no secret data. Save as **`EdECPemPublicDemo.java`**:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -549,7 +550,7 @@ javac --release 17 -Xlint:all EdECPemPublicDemo.java
 java EdECPemPublicDemo
 ~~~
 
-**Stdout chính xác với provider được kiểm thử:**
+**Exact stdout on the tested provider:**
 
 ~~~text
 header=-----BEGIN PUBLIC KEY-----
@@ -558,158 +559,158 @@ restoredFormat=X.509
 sameEncoding=true
 ~~~
 
-Sau khi bóc nhãn PEM và Base64 decode, `parsedDer` **khớp toàn bộ `spki`** (có AlgorithmIdentifier), và `KeyFactory` import lại bằng `X509EncodedKeySpec`. Ví dụ **không in raw point** và không giả định byte public key cố định vì keypair được tạo ngẫu nhiên.
+After stripping PEM labels and Base64 decoding, `parsedDer` **matches the full `spki`** (with AlgorithmIdentifier), and `KeyFactory` re-imports it via `X509EncodedKeySpec`. The example **does not print the raw point** and does not assume fixed public key bytes since the keypair is randomly generated.
 
-**Giới hạn của cách parse PEM này:** chương trình tự tạo một PEM đơn giản với nhãn chính xác. Trong production, dùng parser PEM/ASN.1 có kiểm tra marker, header, kích thước, số block, encoding và format; không dùng `String.replace` đơn giản để xử lý PEM đến từ nguồn không tin cậy.
+**Limitations of this PEM parsing:** the program constructs a simple PEM with exact labels itself. In production, use a PEM/ASN.1 parser that validates markers, headers, sizes, block counts, encoding, and format; do not use naive `String.replace` to process PEM from untrusted sources.
 
-## 10. Vì sao không thể “đổi tên `KeySpec`” khi có mảng byte?
+## 10. Why Can't You "Rename `KeySpec`" When Holding a Byte Array?
 
-`KeySpec` nói cho `KeyFactory` **cách hiểu dữ liệu**. Nếu dữ liệu là raw, phải dùng kiểu spec cho raw; nếu dữ liệu là DER container, phải dùng kiểu spec cho DER.
+`KeySpec` tells `KeyFactory` **how to interpret the data**. If the data is raw, use the spec class for raw; if the data is a DER container, use the spec class for DER.
 
-| Dữ liệu thực tế | Spec đúng | Spec sai thường gặp |
+| Actual Data | Right Spec | Common Wrong Spec |
 | --- | --- | --- |
-| Ed25519 raw seed 32 byte | `EdECPrivateKeySpec(ED25519, seed)` | `PKCS8EncodedKeySpec(seed)` |
-| Ed448 raw seed 57 byte | `EdECPrivateKeySpec(ED448, seed)` | `PKCS8EncodedKeySpec(seed)` |
-| Ed25519 raw public point 32 byte | `EdECPublicKeySpec(ED25519, point)` sau decode point | `X509EncodedKeySpec(rawPointBytes)` |
-| Ed448 raw public point 57 byte | `EdECPublicKeySpec(ED448, point)` sau decode point | `X509EncodedKeySpec(rawPointBytes)` |
-| Ed25519/Ed448 SPKI DER | `X509EncodedKeySpec(spkiDer)` | `EdECPublicKeySpec` chưa chuyển DER thành point |
-| Ed25519/Ed448 PKCS#8 DER | `PKCS8EncodedKeySpec(pkcs8Der)` | `EdECPrivateKeySpec` chưa giải mã seed |
-| PEM public key text | Base64 decode → SPKI DER → `X509EncodedKeySpec` | Dùng bytes của chính văn bản PEM làm DER |
+| Ed25519 32-byte raw seed | `EdECPrivateKeySpec(ED25519, seed)` | `PKCS8EncodedKeySpec(seed)` |
+| Ed448 57-byte raw seed | `EdECPrivateKeySpec(ED448, seed)` | `PKCS8EncodedKeySpec(seed)` |
+| Ed25519 32-byte raw public point | `EdECPublicKeySpec(ED25519, point)` after decoding point | `X509EncodedKeySpec(rawPointBytes)` |
+| Ed448 57-byte raw public point | `EdECPublicKeySpec(ED448, point)` after decoding point | `X509EncodedKeySpec(rawPointBytes)` |
+| Ed25519/Ed448 SPKI DER | `X509EncodedKeySpec(spkiDer)` | `EdECPublicKeySpec` without converting DER to point |
+| Ed25519/Ed448 PKCS#8 DER | `PKCS8EncodedKeySpec(pkcs8Der)` | `EdECPrivateKeySpec` without decoding seed |
+| PEM public key text | Base64 decode → SPKI DER → `X509EncodedKeySpec` | Using bytes of the PEM text itself as DER |
 | Certificate DER | `CertificateFactory` | `X509EncodedKeySpec(certDer)` |
 
-Trong ví dụ chính, hai phép nhập sai `new X509EncodedKeySpec(rawPublic)` và `new PKCS8EncodedKeySpec(rawSeed)` bị provider từ chối bằng `InvalidKeySpecException`. Đừng dựa vào một exception message cụ thể vì provider/version có thể khác nhau; **phân biệt loại dữ liệu từ hợp đồng trước khi gọi API**.
+In the main example, the two invalid imports `new X509EncodedKeySpec(rawPublic)` and `new PKCS8EncodedKeySpec(rawSeed)` are rejected by the provider with `InvalidKeySpecException`. Do not depend on a specific exception message because providers/versions can differ; **distinguish the data type from the contract before calling the API**.
 
-## 11. Tương tác với định dạng khác: OpenSSH, JWK và chứng chỉ
+## 11. Interacting with Other Formats: OpenSSH, JWK, and Certificates
 
-**OpenSSH `ssh-ed25519 ...`:** dòng public key SSH chứa một blob theo protocol SSH, trong đó có **tên loại khóa** và raw public bytes. Chuỗi Base64 sau `ssh-ed25519` **không phải SPKI DER**. Nếu muốn dùng trong Java `KeyFactory`, cần decoder SSH đúng cấu trúc rồi ánh xạ sang `EdECPoint`/`EdECPublicKeySpec`, hoặc thư viện liên thông SSH phù hợp.
+**OpenSSH `ssh-ed25519 ...`:** an SSH public key line contains a blob per the SSH protocol, including the **key type name** and raw public bytes. The Base64 string after `ssh-ed25519` **is not SPKI DER**. To use it with Java `KeyFactory`, you need a properly structured SSH decoder mapping to `EdECPoint`/`EdECPublicKeySpec`, or an appropriate SSH interop library.
 
-**OpenSSH private key:** `BEGIN OPENSSH PRIVATE KEY` không đồng nghĩa `BEGIN PRIVATE KEY`; format đóng gói và chính sách mã hóa khác. Không đưa byte sau Base64 decode vào `PKCS8EncodedKeySpec` mà chưa chuyển đúng.
+**OpenSSH private key:** `BEGIN OPENSSH PRIVATE KEY` is not synonymous with `BEGIN PRIVATE KEY`; the packaging format and encryption policy differ. Do not feed the Base64-decoded bytes into `PKCS8EncodedKeySpec` without proper conversion.
 
-**JSON Web Key (JWK) cho Ed25519/Ed448:** mô hình `kty="OKP"`, `crv="Ed25519"` hoặc `"Ed448"`; trường `x` là Base64url của **raw public key**, và `d` (nếu có) chứa material bí mật ở dạng raw seed tương ứng theo profile. JWK **không phải SPKI/PKCS#8 DER**. Đặc biệt, không serialize/log `d` khi chỉ cần public key.
+**JSON Web Key (JWK) for Ed25519/Ed448:** uses `kty="OKP"`, `crv="Ed25519"` or `"Ed448"`; the `x` field is Base64url of the **raw public key**, and `d` (if present) holds secret material in corresponding raw seed form per profile. JWK **is not SPKI/PKCS#8 DER**. Specifically, never serialize/log `d` when only the public key is needed.
 
-**Chứng chỉ X.509:** `CertificateFactory.getInstance("X.509")` đọc certificate DER/PEM, còn `getPublicKey()` cho ra một đối tượng `PublicKey` có thể export dạng SPKI. Chứng chỉ cung cấp thêm danh tính, chữ ký CA, thời hạn và chính sách tin cậy; **public key đơn thuần không tự chứng minh danh tính**.
+**X.509 certificates:** `CertificateFactory.getInstance("X.509")` reads DER/PEM certificates, and `getPublicKey()` yields a `PublicKey` object exportable as SPKI. Certificates additionally carry identity, CA signatures, validity periods, and trust policies; **a bare public key does not prove identity**.
 
-**Tránh đánh đồng interop với trust:** có thể parse được SPKI hoặc JWK **không chứng minh khóa thuộc về người dùng/đối tác nào**. Quy trình xác minh certificate chain, trust anchor, pinning hoặc quản lý định danh khóa cần được thiết kế riêng theo giao thức.
+**Avoid equating interop with trust:** being able to parse SPKI or JWK **does not prove which user/partner owns the key**. Certificate chain verification, trust anchors, pinning, or key identity management must be designed separately per protocol.
 
-## 12. Bảo vệ khóa bí mật khi làm việc với raw/PKCS#8
+## 12. Protecting Secret Keys When Working with Raw/PKCS#8
 
-Việc xuất seed bằng `getBytes()` hoặc xuất PKCS#8 bằng `getEncoded()` đưa **vật liệu bí mật vào bộ nhớ ứng dụng**. Những yêu cầu cần cân nhắc:
+Exporting the seed via `getBytes()` or PKCS#8 via `getEncoded()` places **secret material into application memory**. Requirements to consider:
 
-- **Không ghi log secret:** kể cả để debug lỗi import, chỉ log algorithm, format, độ dài (nếu được phép) và mã lỗi; không in seed, private DER, private PEM hoặc full exception payload nhạy cảm.
-- **Hạn chế export:** nếu provider/HSM giữ khóa không export được, hãy ký/xác minh qua provider trực tiếp; đừng đổi provider chỉ để lấy seed.
-- **Chính sách lưu trữ và truyền:** dùng cơ chế quản lý khóa, ACL, encryption at rest, backup/rotation và kênh truyền phù hợp; Base64/PEM không cung cấp bảo mật.
-- **Không đưa private byte[] vào `String`:** chuỗi immutable khó kiểm soát vòng đời và xóa dữ liệu; nếu phải xử lý bytes, hạn chế copies và đặt phạm vi sử dụng ngắn.
-- **Cân nhắc `Arrays.fill` cho buffer riêng:** có thể xóa một số byte[] do ứng dụng sở hữu sau khi dùng; không có bảo đảm xóa toàn bộ bản sao trong provider, GC, native memory hoặc JIT.
-- **Không lưu raw seed bên cạnh public key trong cùng phản hồi API:** phân tách quyền truy cập, DTO và đường dữ liệu rõ ràng.
-- **Có xác thực đầu vào cryptographic:** kiểm tra algorithm, độ dài, encoding chuẩn và ràng buộc giao thức; không chỉ dựa vào việc DER parser không ném lỗi.
-- **Chữ ký cần xác minh trên đúng thông điệp và đúng algorithm:** tạo được object `PublicKey` không tự bảo đảm nguồn khóa đáng tin.
+- **Never log secrets:** even when debugging import errors, log only algorithm, format, length (if permitted), and error codes; never print seeds, private DER, private PEM, or sensitive full exception payloads.
+- **Minimize exports:** if a provider/HSM keeps keys non-exportable, sign/verify through the provider directly; never switch providers just to extract the seed.
+- **Storage and transit policies:** use key management, ACLs, encryption at rest, backup/rotation, and secure channels; Base64/PEM provides no security.
+- **Do not put private `byte[]` into `String`:** immutable strings make lifecycle control and data erasure difficult; if you must handle bytes, minimize copies and keep scopes short.
+- **Consider `Arrays.fill` for your own buffers:** can clear some application-owned `byte[]` after use; there is no guarantee of wiping every copy inside providers, GC, native memory, or JIT.
+- **Do not return raw seeds alongside public keys in the same API response:** clearly separate access rights, DTOs, and data paths.
+- **Enforce cryptographic input validation:** check algorithm, length, canonical encoding, and protocol constraints; do not rely merely on a DER parser not throwing.
+- **Signatures must be verified against exact messages and exact algorithms:** creating a `PublicKey` object does not ensure the key source is trusted.
 
-**Ghi nhớ:** raw/DER/PEM là câu chuyện **định dạng**; an toàn hay không phụ thuộc vào quyền truy cập khóa, thuật toán, trust model và cách quản lý secret.
+**Remember:** raw/DER/PEM are **format** questions; security depends on key access rights, algorithms, trust models, and secret management.
 
-## 13. Lỗi thường gặp, nguyên nhân và cách sửa
+## 13. Common Mistakes, Causes, and Fixes
 
-**Lỗi 1 — “`getEncoded()` trả raw public 32 byte.”**  
-Sai với `EdECPublicKey` của provider thông thường: `getFormat() == "X.509"` và bytes là **SPKI DER**. Nếu protocol cần raw, chuyển `getPoint()` sang RFC 8032 representation đúng cách.
+**Mistake 1 — "`getEncoded()` returns 32 raw public bytes."**  
+False for `EdECPublicKey` on typical providers: `getFormat() == "X.509"` and the bytes are **SPKI DER**. If the protocol needs raw, convert `getPoint()` to RFC 8032 representation properly.
 
-**Lỗi 2 — “`getEncoded()` và `getBytes()` của EdECPrivateKey giống nhau.”**  
-Sai: `getEncoded()` có thể trả **PKCS#8 DER**, `getBytes()` (nếu có) trả **raw seed**. Cả hai chứa dữ liệu bí mật nhưng có cấu trúc khác.
+**Mistake 2 — "`getEncoded()` and `getBytes()` on EdECPrivateKey are identical."**  
+False: `getEncoded()` may return **PKCS#8 DER**, whereas `getBytes()` (if present) returns the **raw seed**. Both contain secret data yet have different structures.
 
-**Lỗi 3 — “32 byte là Ed25519 public hay private tùy ý.”**  
-Sai. Public point và private seed có cùng độ dài nhưng ý nghĩa và quyền hoàn toàn khác. Phải xác định loại từ schema/protocol.
+**Mistake 3 — "32 bytes can be Ed25519 public or private interchangeably."**  
+False. Public points and private seeds share the same length yet have completely different meanings and privileges. You must determine the type from schema/protocol.
 
-**Lỗi 4 — “Cắt 12 byte đầu SPKI là cách chuyển đổi chuẩn.”**  
-Không. Đó là giả định về một bản DER hiện quan sát được, không phải parser ASN.1. Chọn KeyFactory hoặc thư viện chuẩn, không hardcode offset.
+**Mistake 4 — "Slicing the first 12 bytes off SPKI is a standard conversion."**  
+No. That is an assumption about one observed DER output, not an ASN.1 parser. Use `KeyFactory` or a standard library, never hardcoded offsets.
 
-**Lỗi 5 — “`X509EncodedKeySpec` có thể nhận certificate DER.”**  
-Không. Nó dùng cho **SPKI DER**, còn chứng chỉ phải được parse bằng `CertificateFactory`.
+**Mistake 5 — "`X509EncodedKeySpec` can accept certificate DER."**  
+No. It is for **SPKI DER**, while certificates must be parsed using `CertificateFactory`.
 
-**Lỗi 6 — “PEM là raw key sau Base64 decode.”**  
-Không. Với nhãn `PUBLIC KEY` hoặc `PRIVATE KEY` thông thường, Base64 decode cho **DER container** tương ứng.
+**Mistake 6 — "PEM is a raw key after Base64 decoding."**  
+No. With standard `PUBLIC KEY` or `PRIVATE KEY` labels, Base64 decoding yields the corresponding **DER container**.
 
-**Lỗi 7 — “PKCS#8 luôn có mật khẩu.”**  
-Sai. `BEGIN PRIVATE KEY` thường là PKCS#8 **không mã hóa**. `BEGIN ENCRYPTED PRIVATE KEY` phải giải mã đúng quy trình trước khi import.
+**Mistake 7 — "PKCS#8 always has a password."**  
+False. `BEGIN PRIVATE KEY` is typically **unencrypted** PKCS#8. `BEGIN ENCRYPTED PRIVATE KEY` must be decrypted properly before importing.
 
-**Lỗi 8 — “Không export được seed nghĩa là khóa không dùng được.”**  
-Sai. Provider có thể cho ký bằng private key nhưng không cho xuất private material; đây thường là chính sách bảo vệ.
+**Mistake 8 — "Being unable to export the seed means the key is unusable."**  
+False. A provider can allow signing with the private key while forbidding private material export; this is usually a protection policy.
 
-**Lỗi 9 — “Ed25519 có thể thay bằng X25519 vì cùng curve và 32 byte.”**  
-Sai. Ed25519 là chữ ký EdDSA, X25519 là trao đổi khóa; key format, algorithm identifiers và cách dùng khác.
+**Mistake 9 — "Ed25519 can be replaced by X25519 because of the same curve and 32 bytes."**  
+False. Ed25519 is EdDSA signing, while X25519 is key exchange; key formats, algorithm identifiers, and usage differ.
 
-**Lỗi 10 — “Có raw point là KeyFactory phải chấp nhận mọi byte.”**  
-Sai. Point cần encoding hợp lệ và có thể cần kiểm tra giá trị/canonicality/các điều kiện bảo mật theo provider/protocol.
+**Mistake 10 — "Having a raw point means KeyFactory must accept any bytes."**  
+False. The point needs valid encoding and may require value/canonicality/security checks per provider/protocol.
 
-**Lỗi 11 — “Chỉ cần so sánh byte[] của hai DER để chứng minh khóa giống nhau trên mọi provider.”**  
-Không nhất thiết. Hai định dạng hợp lệ có thể khác metadata/encoding; với interop, kiểm tra key material, đối chiếu thuật toán và dùng chữ ký test nếu thích hợp. `Arrays.equals(...)` trong bài chỉ kiểm chứng provider được dùng.
+**Mistake 11 — "Just comparing `byte[]` of two DERs proves keys are identical across all providers."**  
+Not necessarily. Two valid encodings can differ in metadata/encoding; for interop, inspect key material, verify algorithm, and use test signatures when appropriate. `Arrays.equals(...)` in the article verifies only the tested provider.
 
-**Lỗi 12 — “Đưa private PEM lên bug tracker để tái hiện.”**  
-Không. Chỉ dùng khóa demo sinh mới và không bao giờ đưa secret production vào log, ticket, chat hoặc file công khai.
+**Mistake 12 — "Posting a private PEM on a bug tracker to reproduce an issue."**  
+No. Use only freshly generated demo keys and never place production secrets into logs, tickets, chats, or public files.
 
-**Lỗi 13 — “Từ `getY()` BigInteger có thể viết thẳng `toByteArray()` làm raw.”**  
-Không. `BigInteger.toByteArray()` mặc định **big-endian có sign byte**, trong khi RFC 8032 raw public dùng **little-endian với x-odd bit ở byte cuối**. Cần encode đúng chiều, đúng độ dài và đúng sign bit.
+**Mistake 13 — "From `getY()` BigInteger you can directly call `toByteArray()` for raw."**  
+No. `BigInteger.toByteArray()` defaults to **big-endian with a sign byte**, whereas RFC 8032 raw public uses **little-endian with the x-odd bit in the final byte**. Encode with the right byte order, length, and sign bit.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Câu 1.** Public key Ed25519 raw có 32 byte. Gọi `new X509EncodedKeySpec(rawBytes)` có đúng không?  
-**Đáp án:** Không. `X509EncodedKeySpec` yêu cầu **SPKI DER**. Raw phải được giải mã thành `EdECPoint` và đi với `NamedParameterSpec.ED25519`/`EdECPublicKeySpec` hoặc qua thư viện phù hợp.
+**Question 1.** A raw Ed25519 public key is 32 bytes. Is calling `new X509EncodedKeySpec(rawBytes)` valid?  
+**Answer:** No. `X509EncodedKeySpec` requires **SPKI DER**. Raw must be decoded into `EdECPoint` and paired with `NamedParameterSpec.ED25519`/`EdECPublicKeySpec` or handled via an appropriate library.
 
-**Câu 2.** Khóa Ed448 private seed và public key raw đều có bao nhiêu byte?  
-**Đáp án:** **57 byte**, nhưng đó là hai giá trị và mục đích sử dụng khác nhau.
+**Question 2.** How many bytes are an Ed448 private seed and raw public key each?  
+**Answer:** **57 bytes**, though they are two distinct values with different purposes.
 
-**Câu 3.** `EdECPrivateKey.getBytes()` có chắc trả về raw seed hay không?  
-**Đáp án:** Không chắc: trả `Optional<byte[]>` và có thể rỗng nếu implementation không cho export.
+**Question 3.** Does `EdECPrivateKey.getBytes()` always return a raw seed?  
+**Answer:** Not guaranteed: it returns `Optional<byte[]>` and can be empty if the implementation disallows export.
 
-**Câu 4.** DER SPKI có chứa tên thuật toán không?  
-**Đáp án:** Có thông tin thuật toán dạng **ASN.1 AlgorithmIdentifier/OID**, ví dụ `1.3.101.112` cho Ed25519.
+**Question 4.** Does SPKI DER contain the algorithm name?  
+**Answer:** It contains algorithm information as an **ASN.1 AlgorithmIdentifier/OID**, such as `1.3.101.112` for Ed25519.
 
-**Câu 5.** PEM `BEGIN PUBLIC KEY` sau Base64 decode thành gì?  
-**Đáp án:** **SPKI DER**, không phải raw point 32/57 byte.
+**Question 5.** What does a `BEGIN PUBLIC KEY` PEM become after Base64 decoding?  
+**Answer:** **SPKI DER**, not a 32/57-byte raw point.
 
-**Câu 6.** `BEGIN CERTIFICATE` có thể nhập như `PUBLIC KEY` SPKI không?  
-**Đáp án:** Không. Certificate là cấu trúc lớn hơn, parse bằng `CertificateFactory`.
+**Question 6.** Can `BEGIN CERTIFICATE` be imported as an SPKI `PUBLIC KEY`?  
+**Answer:** No. A certificate is a larger structure parsed with `CertificateFactory`.
 
-**Câu 7.** Dùng `BigInteger.toByteArray()` để export Ed25519 raw point có vấn đề gì?  
-**Đáp án:** Byte order và sign byte có thể sai; raw yêu cầu little-endian, độ dài cố định, x-odd bit ở cuối.
+**Question 7.** What is the problem with using `BigInteger.toByteArray()` to export a raw Ed25519 point?  
+**Answer:** Byte order and sign byte can be wrong; raw requires little-endian, fixed length, and the x-odd bit at the end.
 
-**Câu 8.** Vì sao không lưu raw seed dưới dạng Base64 trong log?  
-**Đáp án:** Base64 không mã hóa bảo mật, khôi phục lại seed rất dễ và có thể dẫn tới giả mạo chữ ký.
+**Question 8.** Why should raw seeds not be stored as Base64 in logs?  
+**Answer:** Base64 is not security encryption; recovering the seed is trivial and can lead to forged signatures.
 
-**Câu 9.** Có thể import private key PKCS#8 DER bằng `EdECPrivateKeySpec` trực tiếp không?  
-**Đáp án:** Không. Dùng `PKCS8EncodedKeySpec` cho DER; nếu cần raw seed phải giải mã đúng định dạng trước.
+**Question 9.** Can a PKCS#8 DER private key be imported directly via `EdECPrivateKeySpec`?  
+**Answer:** No. Use `PKCS8EncodedKeySpec` for DER; if you need the raw seed, decode the format properly first.
 
-**Câu 10.** Vì sao stdout `rejectRawAsDER=true` hữu ích?  
-**Đáp án:** Nó minh họa provider phát hiện việc nhầm **raw key bytes** với **ASN.1 DER container**, thay vì chỉ suy luận từ độ dài.
+**Question 10.** Why is the stdout `rejectRawAsDER=true` useful?  
+**Answer:** It demonstrates that the provider catches confusing **raw key bytes** with an **ASN.1 DER container**, rather than guessing from length.
 
-**Câu 11.** Public key trong SSH `ssh-ed25519 AAAA...` có phải Base64 SPKI DER không?  
-**Đáp án:** Không. SSH dùng format wire riêng, cần decoder hoặc thư viện interop phù hợp.
+**Question 11.** Is an SSH public key `ssh-ed25519 AAAA...` Base64-encoded SPKI DER?  
+**Answer:** No. SSH uses its own wire format, requiring a dedicated decoder or interop library.
 
-**Câu 12.** Một public key import thành công có chứng minh người gửi là ai không?  
-**Đáp án:** Không. Cần gắn key với danh tính/trust policy của giao thức, certificate chain/pinning khi áp dụng.
+**Question 12.** Does a successfully imported public key prove who the sender is?  
+**Answer:** No. You must bind the key to an identity/protocol trust policy, certificate chain/pinning where applicable.
 
-## 15. Checklist khi xây hệ thống import/export khóa EdEC
+## 15. Checklist When Building an EdEC Key Import/Export System
 
-- [ ] Tài liệu interface/API ghi **rõ input là raw, SPKI DER, PKCS#8 DER, PEM, certificate, SSH hay JWK**.
-- [ ] Đã phân biệt `Ed25519` và `Ed448`, không lấy `X25519`/`X448` thay cho EdDSA.
-- [ ] Nếu raw public: có curve parameter, độ dài 32/57, quy tắc point encoding/canonicality và parser tin cậy.
-- [ ] Nếu raw private: có chính sách bảo vệ seed, độ dài 32/57, API `EdECPrivateKeySpec` khi thực sự cần import.
-- [ ] Nếu SPKI: dùng `X509EncodedKeySpec`, không cắt header DER thủ công.
-- [ ] Nếu PKCS#8: dùng `PKCS8EncodedKeySpec` cho dạng đã giải mã; không coi mọi PKCS#8 là encrypted.
-- [ ] Nếu PEM: kiểm tra nhãn, Base64 decode, giới hạn kích thước, sau đó mới parse đúng cấu trúc DER.
-- [ ] Nếu certificate: dùng `CertificateFactory` và thực hiện kiểm tra trust đúng ứng dụng.
-- [ ] Xử lý được `getEncoded() == null` và `EdECPrivateKey.getBytes().isEmpty()` khi provider không export.
-- [ ] Không log raw seed, PKCS#8 private DER, private PEM hoặc JWK có `d`.
-- [ ] Có test round-trip tạo khóa → export/import → ký/xác minh trên JDK/provider thực tế.
-- [ ] Có negative test: raw bị nhầm là DER, sai algorithm, sai length, PEM label sai, điểm không hợp lệ, dữ liệu bị sửa.
-- [ ] Không gắn trust vào “parse được khóa”; có policy xác định chủ sở hữu khóa, nguồn tin cậy, rotation.
-- [ ] Đối với ứng dụng quan trọng, ưu tiên provider/keystore/HSM và thư viện ASN.1 được duy trì thay vì viết decoder tự chế.
+- [ ] Interface/API docs **clearly state whether input is raw, SPKI DER, PKCS#8 DER, PEM, certificate, SSH, or JWK**.
+- [ ] `Ed25519` and `Ed448` are distinguished; `X25519`/`X448` are never substituted for EdDSA.
+- [ ] For raw public: curve parameter, 32/57 length, point encoding/canonicality rules, and a trusted parser are present.
+- [ ] For raw private: seed protection policy, 32/57 length, and `EdECPrivateKeySpec` API when import is genuinely needed.
+- [ ] For SPKI: use `X509EncodedKeySpec`; never strip DER headers manually.
+- [ ] For PKCS#8: use `PKCS8EncodedKeySpec` for decrypted forms; never assume all PKCS#8 is encrypted.
+- [ ] For PEM: verify label, Base64 decode, enforce size limits, and only then parse the DER structure properly.
+- [ ] For certificates: use `CertificateFactory` and perform application-appropriate trust checks.
+- [ ] Handle `getEncoded() == null` and `EdECPrivateKey.getBytes().isEmpty()` when providers disallow export.
+- [ ] Never log raw seeds, PKCS#8 private DER, private PEMs, or JWKs containing `d`.
+- [ ] Have round-trip tests (generate → export/import → sign/verify) on the real JDK/provider.
+- [ ] Have negative tests: raw mistaken for DER, wrong algorithm, wrong length, wrong PEM label, invalid points, modified data.
+- [ ] Never equate "key parsed" with trust; enforce policies determining key ownership, trust origin, and rotation.
+- [ ] For critical applications, prefer providers/keystores/HSMs and maintained ASN.1 libraries instead of writing homemade decoders.
 
-## 16. Tài liệu chuẩn còn áp dụng
+## 16. Standard Documentation Still Applicable
 
-- [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): Java 15 bổ sung Ed25519/Ed448 và các API tương ứng.
-- [Java SE 25 — `EdECPrivateKey`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/interfaces/EdECPrivateKey.html): `getBytes()` trả `Optional<byte[]>`, có thể không export được seed.
-- [Java SE 25 — `EdECPublicKey`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/interfaces/EdECPublicKey.html): `getPoint()` và thông tin curve cho khóa công khai.
-- [Java SE 25 — `EdECPrivateKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPrivateKeySpec.html): spec chứa raw private key material và named parameters.
-- [Java SE 25 — `EdECPublicKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPublicKeySpec.html): spec biểu diễn public key bằng `EdECPoint`.
-- [Java SE 25 — `Key.getEncoded()/getFormat()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Key.html): khái niệm encoded form, `"X.509"`/`"PKCS#8"` và trường hợp không export được.
-- [Java SE 25 — `X509EncodedKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html) và [`PKCS8EncodedKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html): import cấu trúc DER, không phải raw bytes.
-- [RFC 8032 — EdDSA: Ed25519 and Ed448](https://www.rfc-editor.org/rfc/rfc8032): kích thước raw seed/public, point encoding và quy tắc chữ ký.
-- [RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, X448](https://www.rfc-editor.org/rfc/rfc8410): OID, SubjectPublicKeyInfo, private key ASN.1 và cách biểu diễn X.509/PKCS#8.
+- [OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)](https://openjdk.org/jeps/339): Java 15 added Ed25519/Ed448 and corresponding APIs.
+- [Java SE 25 — `EdECPrivateKey`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/interfaces/EdECPrivateKey.html): `getBytes()` returns `Optional<byte[]>`, seed may not be exportable.
+- [Java SE 25 — `EdECPublicKey`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/interfaces/EdECPublicKey.html): `getPoint()` and curve info for public keys.
+- [Java SE 25 — `EdECPrivateKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPrivateKeySpec.html): spec holding raw private key material and named parameters.
+- [Java SE 25 — `EdECPublicKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/EdECPublicKeySpec.html): spec representing public key via `EdECPoint`.
+- [Java SE 25 — `Key.getEncoded()/getFormat()`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/Key.html): encoded form concepts, `"X.509"`/`"PKCS#8"`, and non-exportable cases.
+- [Java SE 25 — `X509EncodedKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/X509EncodedKeySpec.html) and [`PKCS8EncodedKeySpec`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/security/spec/PKCS8EncodedKeySpec.html): importing DER structures, not raw bytes.
+- [RFC 8032 — EdDSA: Ed25519 and Ed448](https://www.rfc-editor.org/rfc/rfc8032): raw seed/public sizes, point encoding, and signature rules.
+- [RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, and X448](https://www.rfc-editor.org/rfc/rfc8410): OIDs, SubjectPublicKeyInfo, private key ASN.1, and X.509/PKCS#8 representations.

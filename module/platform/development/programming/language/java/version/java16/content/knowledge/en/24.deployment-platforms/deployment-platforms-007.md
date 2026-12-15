@@ -1,47 +1,47 @@
-# Giới hạn tính di động của application image và runtime image
+# Portability Limits of Application Images and Runtime Images
 
-Trong hệ sinh thái Java, JAR chứa bytecode thường có thể chạy trên nhiều hệ điều hành và kiến trúc nếu JDK đích tương thích. Tuy nhiên, runtime image tạo bằng `jlink` và application image tạo bằng `jpackage` thường gắn với một nền tảng cụ thể vì chúng chứa launcher, JVM và thư viện native của hệ điều hành/CPU đó.
+In the Java ecosystem, a JAR containing bytecode can usually run across multiple operating systems and architectures if the target JDK is compatible. However, a runtime image created with `jlink` and an application image created with `jpackage` are typically tied to a specific platform because they contain a launcher, JVM, and native libraries for that OS/CPU.
 
-Vì vậy, cần phân biệt artifact ứng dụng có thể dùng chung với runtime và gói ứng dụng phải tạo riêng theo target. Bài viết dùng thuật ngữ **runtime image** cho đầu ra của `jlink` và **application image** cho kiểu gói `app-image` của `jpackage`. Application image trong bài này không phải Docker/OCI image.
+Therefore, you must distinguish between application artifacts that can be shared and runtimes or application packages that must be created per target. This article uses the term **runtime image** for the output of `jlink` and **application image** for the `app-image` package type of `jpackage`. Application image here does not mean a Docker/OCI image.
 
-## 1. Phân biệt JAR, runtime image và application image
+## 1. Distinguishing JARs, runtime images, and application images
 
-Ba loại artifact giải quyết các nhu cầu khác nhau:
+The three artifact types address different needs:
 
-| Artifact | Chứa gì? | Tính di động điển hình |
+| Artifact | What does it contain? | Typical portability |
 |---|---|---|
-| JAR ứng dụng | Bytecode `.class`, metadata và tài nguyên ứng dụng | Thường dùng chung giữa các OS/CPU nếu class-file version, API và dependency tương thích |
-| Runtime image (`jlink`) | JVM, module Java được chọn, launcher và thư viện native của runtime | Gắn với OS/CPU và ABI của JDK dùng để tạo image |
-| Application image (`jpackage --type app-image`) | Launcher ứng dụng, application files, runtime image và cấu trúc thư mục theo nền tảng | Gắn với OS/CPU; có thể còn phụ thuộc phiên bản hệ điều hành và native dependencies |
+| Application JAR | `.class` bytecode, metadata, and application resources | Usually shared across OS/CPU if class-file version, APIs, and dependencies are compatible |
+| Runtime image (`jlink`) | JVM, selected Java modules, launcher, and runtime native libraries | Tied to the OS/CPU and ABI of the JDK used to build the image |
+| Application image (`jpackage --type app-image`) | Application launcher, application files, runtime image, and platform-specific directory layout | Tied to OS/CPU; may also depend on OS version and native dependencies |
 
-Ví dụ, `orders-service.jar` thuần Java có thể chạy trên Windows x64 và Linux ARM64. Nhưng runtime image tạo từ JDK Windows x64 không thể được copy sang Linux ARM64 để chạy. Application image được tạo từ runtime Windows x64 cũng không trở thành gói Linux chỉ bằng cách đổi tên thư mục.
+For example, a pure Java `orders-service.jar` can run on Windows x64 and Linux ARM64. However, a runtime image created from a Windows x64 JDK cannot be copied to Linux ARM64 to run. An application image created from a Windows x64 runtime also does not become a Linux package just by renaming directories.
 
-## 2. JAR có thể dùng chung, nhưng vẫn có điều kiện
+## 2. JARs can be shared, with conditions
 
-Bytecode Java không chứa lệnh máy x64 hoặc ARM64. JVM đọc bytecode và diễn giải hoặc JIT biên dịch thành mã máy phù hợp với kiến trúc đang chạy. Do đó, cùng một JAR có thể được sử dụng trên nhiều nền tảng khi:
+Java bytecode does not contain x64 or ARM64 machine instructions. The JVM reads bytecode and interprets or JIT-compiles it into machine code matching the running architecture. Consequently, the same JAR can be used on multiple platforms when:
 
-- JDK đích hỗ trợ class-file version của ứng dụng.
-- Các API Java mà ứng dụng sử dụng tồn tại trong JDK đích.
-- Dependency Java tương thích với phiên bản Java đó.
-- Native dependency, nếu có, có biến thể đúng OS/CPU/ABI.
-- Cấu hình bên ngoài, tài nguyên và đường dẫn không giả định một hệ điều hành cụ thể.
+- The target JDK supports the application's class-file version.
+- The Java APIs used by the application exist in the target JDK.
+- Java dependencies are compatible with that Java version.
+- Native dependencies, if any, have variants matching the OS/CPU/ABI.
+- External configuration, resources, and paths do not assume a specific operating system.
 
-Ví dụ, có thể biên dịch ứng dụng theo Java 21 để giữ khả năng chạy trên các JDK tương thích:
+For example, an application can be compiled for Java 21 to maintain compatibility across compatible JDKs:
 
 ```sh
 javac --release 21 -d out src/com/example/Main.java
 jar --create --file app.jar --main-class com.example.Main -C out .
 ```
 
-`--release 21` kiểm soát mức ngôn ngữ, class-file version và tập API được phép sử dụng. Nó không tạo JAR riêng cho x64 hay ARM64.
+`--release 21` controls the language level, class-file version, and allowed set of APIs. It does not create separate JARs for x64 or ARM64.
 
-Tính portable của JAR không đồng nghĩa ứng dụng chắc chắn portable. Nếu thư viện tải `libcodec.so`, `codec.dll` hoặc executable phụ trợ, cần kiểm tra các file đó theo từng target. Ứng dụng cũng có thể phụ thuộc vào shell, đường dẫn file, biến môi trường, timezone, font hoặc certificate store của hệ điều hành.
+JAR portability does not guarantee that the application itself is portable. If a library loads `libcodec.so`, `codec.dll`, or helper executables, those files must be verified per target. An application can also depend on shells, file paths, environment variables, timezones, fonts, or OS certificate stores.
 
-## 3. Runtime image của jlink gắn với nền tảng nào?
+## 3. Which platform is a jlink runtime image tied to?
 
-`jlink` liên kết các module Java cần thiết cùng thành phần runtime thành một runtime image nhỏ hơn JDK đầy đủ. Image này thường có thư mục `bin`, thư viện JVM, module và các thành phần native cần để chạy trên nền tảng đích.
+`jlink` links the required Java modules together with runtime components into a runtime image smaller than a full JDK. This image typically includes a `bin` directory, JVM libraries, modules, and native components needed to run on the target platform.
 
-Ví dụ tạo runtime image:
+Example of creating a runtime image:
 
 ```sh
 jlink \
@@ -53,29 +53,29 @@ jlink \
   --output runtime
 ```
 
-Ví dụ chỉ chọn `java.base` và `java.logging` để minh họa cú pháp. Với ứng dụng thật, cần xác định đầy đủ module phụ thuộc. Có thể dùng `jdeps` để hỗ trợ phân tích dependency tĩnh:
+The example selects only `java.base` and `java.logging` to illustrate syntax. For a real application, determine the full set of module dependencies. You can use `jdeps` to assist with static dependency analysis:
 
 ```sh
 jdeps --multi-release 21 --print-module-deps app.jar
 ```
 
-`jdeps` không thể phát hiện chắc chắn mọi module được tải động qua reflection, service loading, plugin hoặc tên class được cấu hình lúc chạy. Hãy bổ sung module cần thiết dựa trên kiến trúc ứng dụng và kiểm thử các chức năng thực tế. Tùy nhu cầu, có thể dùng `--bind-services` để liên kết các provider service phù hợp.
+`jdeps` cannot reliably detect modules loaded dynamically via reflection, service loading, plugins, or class names configured at runtime. Add needed modules based on application architecture and test real functionality. Depending on needs, you can use `--bind-services` to link matching service providers.
 
-Runtime image do `jlink` tạo chứa binary của JDK đầu vào. Do đó:
+A runtime image created by `jlink` contains binaries from the input JDK. Therefore:
 
-- Runtime image Windows x64 dành cho Windows x64.
-- Runtime image Windows ARM64 dành cho tiến trình Windows ARM64.
-- Runtime image Linux x64 cần phù hợp ABI/libc của Linux target.
-- Runtime image Linux ARM64 musl dành cho môi trường ARM64/musl tương ứng.
-- Runtime image macOS ARM64 dành cho macOS ARM64.
+- A Windows x64 runtime image is for Windows x64.
+- A Windows ARM64 runtime image is for Windows ARM64 processes.
+- A Linux x64 runtime image must match the ABI/libc of the Linux target.
+- A Linux ARM64 musl runtime image is for the corresponding ARM64/musl environment.
+- A macOS ARM64 runtime image is for macOS ARM64.
 
-`jlink` không phải công cụ cross-compiler để chuyển một runtime x64 thành ARM64 hoặc chuyển runtime glibc thành musl. Hãy tạo runtime bằng JDK/module phù hợp với nền tảng đích. Nếu cần nhiều target, duy trì nhiều runtime image riêng.
+`jlink` is not a cross-compiler to convert an x64 runtime into ARM64 or a glibc runtime into musl. Build the runtime using a JDK/modules matching the target platform. If multiple targets are needed, maintain separate runtime images.
 
-## 4. Application image của jpackage chứa gì?
+## 4. What does a jpackage application image contain?
 
-`jpackage --type app-image` tạo một thư mục ứng dụng có launcher và cấu trúc tài nguyên theo hệ điều hành. Thông thường, application image có runtime riêng được tạo từ JDK dùng để chạy `jpackage`, hoặc dùng runtime image được cung cấp qua `--runtime-image`.
+`jpackage --type app-image` creates an application directory with a launcher and resource layout specific to the operating system. Typically, an application image has its own runtime created from the JDK used to run `jpackage`, or uses a runtime image supplied via `--runtime-image`.
 
-Ví dụ tạo application image từ một runtime image đã tạo trước:
+Example of creating an application image from a previously created runtime image:
 
 ```sh
 jpackage \
@@ -86,65 +86,65 @@ jpackage \
   --runtime-image runtime
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `--type app-image` yêu cầu tạo application image dạng thư mục.
-- `--input target` chỉ thư mục chứa application input, chẳng hạn JAR và dependency cần đóng gói.
-- `--main-jar` chỉ JAR khởi chạy.
-- `--runtime-image` đưa runtime image đã chuẩn bị vào application image.
+- `--type app-image` requests creating a directory-based application image.
+- `--input target` points to the directory containing application inputs, such as JARs and dependencies to package.
+- `--main-jar` specifies the main launch JAR.
+- `--runtime-image` places the prepared runtime image into the application image.
 
-Nếu bỏ `--runtime-image`, `jpackage` tạo runtime image bằng `jlink` từ JDK đang dùng, với module cần thiết được xác định theo cấu hình đóng gói. Vì vậy, kiến trúc và nền tảng của JDK chạy `jpackage` ảnh hưởng đến runtime được tạo.
+If `--runtime-image` is omitted, `jpackage` builds a runtime image using `jlink` from the currently running JDK, with required modules determined by the packaging configuration. Therefore, the architecture and platform of the JDK running `jpackage` affect the generated runtime.
 
-Application image là thư mục có thể chạy trên target phù hợp; nó chưa nhất thiết là installer. `jpackage` còn có thể tạo định dạng cài đặt của từng hệ điều hành như MSI/EXE, PKG/DMG, DEB hoặc RPM tùy nền tảng và công cụ hỗ trợ.
+An application image is a directory that can run on the matching target; it is not necessarily an installer. `jpackage` can also create OS-specific installer formats such as MSI/EXE, PKG/DMG, DEB, or RPM depending on the platform and supporting tools.
 
-## 5. Application image và runtime image có giới hạn di động khác nhau ra sao?
+## 5. How do application images and runtime images differ in portability limits?
 
-Runtime image chủ yếu đóng gói môi trường chạy Java. Application image bổ sung launcher và nội dung ứng dụng, nhưng thường chứa runtime nên kế thừa giới hạn nền tảng của runtime đó.
+A runtime image mainly packages the Java execution environment. An application image adds a launcher and application contents, and typically contains a runtime, so it inherits that runtime's platform limits.
 
-| Tiêu chí | Runtime image (`jlink`) | Application image (`jpackage`) |
+| Criterion | Runtime image (`jlink`) | Application image (`jpackage`) |
 |---|---|---|
-| Mục tiêu | Cung cấp runtime Java đã tinh gọn | Cung cấp ứng dụng có launcher và runtime để chạy |
-| Thành phần chính | JVM, module Java, native runtime files | Launcher, application files, runtime và cấu trúc theo OS |
-| Phụ thuộc OS/CPU | Có | Có |
-| Có chứa ứng dụng không? | Không nhất thiết; có thể chỉ chứa runtime | Có application input và launcher |
-| Có thể dùng chung giữa Windows/Linux/macOS không? | Không | Không |
-| Có thể dùng cho nhiều app cùng target không? | Có thể, nếu chính sách cập nhật và module phù hợp | Thường gắn với một ứng dụng cụ thể |
-| Tạo riêng theo target? | Có | Có |
+| Goal | Provide a trimmed-down Java runtime | Provide an application with a launcher and runtime to execute |
+| Main components | JVM, Java modules, native runtime files | Launcher, application files, runtime, and OS-specific layout |
+| OS/CPU dependent | Yes | Yes |
+| Contains application? | Not necessarily; may contain runtime only | Contains application input and launcher |
+| Shareable across Windows/Linux/macOS? | No | No |
+| Shareable across multiple apps on same target? | Possible, if update policy and modules fit | Usually tied to a specific application |
+| Built per target? | Yes | Yes |
 
-Application image không phải một lớp trừu tượng làm cho runtime trở nên portable. Nó là gói ứng dụng hoàn chỉnh hơn, vì vậy còn có thêm các yếu tố phụ thuộc như launcher native, file cấu hình, script và native dependency của ứng dụng.
+An application image is not an abstraction layer that makes a runtime portable. It is a more complete application package, so it introduces additional dependent elements such as the native launcher, configuration files, scripts, and the application's native dependencies.
 
-## 6. Các yếu tố làm giảm tính di động của gói
+## 6. Factors that reduce package portability
 
-Ngay cả khi runtime và JAR đã đúng kiến trúc, application image vẫn có thể không chạy ở môi trường khác vì:
+Even when the runtime and JAR match the architecture, an application image can still fail to run in another environment because of:
 
-- **OS ABI và thư viện hệ thống:** Linux glibc và Alpine musl có thể không tương thích nhị phân; Windows/macOS cũng có yêu cầu runtime riêng.
-- **Kiến trúc CPU:** x64 và ARM64 cần JVM và native library phù hợp với tiến trình.
-- **Phiên bản hệ điều hành:** binary có thể phụ thuộc API hoặc system library chỉ có trên phiên bản OS mới hơn.
-- **Native dependency:** JNI/JNA, Java agent, codec, driver hoặc executable phụ trợ cần đúng target.
-- **Cấu hình và filesystem:** đường dẫn, separator, quyền file, thư mục tạm, case sensitivity và vị trí cài đặt khác nhau.
-- **Tài nguyên hệ thống:** certificate store, timezone database, locale, font và cấu hình DNS có thể khác.
-- **Cơ chế bảo mật và ký mã:** Windows code signing, macOS signing/notarization, quyền thực thi và chính sách endpoint có thể ảnh hưởng việc cài/chạy.
+- **OS ABI and system libraries:** Linux glibc and Alpine musl may not be binary-compatible; Windows/macOS also have their own runtime requirements.
+- **CPU architecture:** x64 and ARM64 require a JVM and native libraries matching the process.
+- **OS version:** binaries may depend on APIs or system libraries available only on newer OS versions.
+- **Native dependencies:** JNI/JNA, Java agents, codecs, drivers, or helper executables must match the target.
+- **Configuration and filesystem:** paths, separators, file permissions, temp directories, case sensitivity, and installation locations differ.
+- **System resources:** certificate stores, timezone databases, locales, fonts, and DNS configurations may differ.
+- **Security and code signing:** Windows code signing, macOS signing/notarization, execute permissions, and endpoint policies can affect installation and execution.
 
-Do đó, “cùng OS và CPU” cũng chưa chắc đủ. Cần xác định phiên bản hệ điều hành tối thiểu, ABI, thư viện native và yêu cầu vận hành của gói.
+Therefore, "same OS and CPU" is not necessarily enough. You need to define the minimum OS version, ABI, native libraries, and operational requirements of the package.
 
-## 7. Ví dụ ma trận artifact cho nhiều nền tảng
+## 7. Example multi-platform artifact matrix
 
-Một ứng dụng phát hành cho Windows x64, Windows ARM64, Linux x64 glibc, Linux ARM64 musl và macOS ARM64 có thể tổ chức artifact như sau:
+An application released for Windows x64, Windows ARM64, Linux x64 glibc, Linux ARM64 musl, and macOS ARM64 can organize artifacts as follows:
 
-| Artifact | Có thể dùng chung? | Ghi chú |
+| Artifact | Shareable? | Notes |
 |---|---|---|
-| `orders-app.jar` | Thường có | Chỉ khi bytecode/API và dependency tương thích |
-| `runtime-windows-x64` | Không | JVM và launcher Windows x64 |
-| `runtime-windows-arm64` | Không | JVM và launcher Windows ARM64 |
-| `runtime-linux-x64-glibc` | Không | Binary ELF x64 gắn với glibc target |
-| `runtime-linux-arm64-musl` | Không | Binary ELF ARM64 gắn với musl target |
-| `runtime-macos-arm64` | Không | Runtime Mach-O ARM64 |
-| JNI/JNA native files | Không, trừ khi binary universal/multi-arch hợp lệ | Cần đúng OS/CPU/ABI |
-| Application image | Không | Chứa launcher/runtime và cấu trúc theo target |
+| `orders-app.jar` | Usually yes | Only when bytecode/APIs and dependencies are compatible |
+| `runtime-windows-x64` | No | Windows x64 JVM and launcher |
+| `runtime-windows-arm64` | No | Windows ARM64 JVM and launcher |
+| `runtime-linux-x64-glibc` | No | x64 ELF binaries tied to glibc target |
+| `runtime-linux-arm64-musl` | No | ARM64 ELF binaries tied to musl target |
+| `runtime-macos-arm64` | No | ARM64 Mach-O runtime |
+| JNI/JNA native files | No, unless valid universal/multi-arch binaries | Must match OS/CPU/ABI |
+| Application image | No | Contains launcher/runtime and target-specific structure |
 
-Pipeline có thể build JAR một lần, sau đó tạo runtime image và application image riêng cho từng target. Nếu ứng dụng có native dependency, pipeline cần lấy hoặc build native artifact riêng theo OS/CPU/libc.
+A pipeline can build the JAR once, then generate separate runtime images and application images for each target. If the application has native dependencies, the pipeline must fetch or build separate native artifacts per OS/CPU/libc.
 
-Ví dụ đặt tên đầu ra:
+Example output naming:
 
 ```text
 orders-app-2.4.0.jar
@@ -155,24 +155,24 @@ orders-app-2.4.0-linux-arm64-musl-app-image.tar.gz
 orders-app-2.4.0-macos-arm64-app-image.zip
 ```
 
-Tên file chỉ là quy ước để nhận diện target. Trong release metadata, nên ghi thêm JDK vendor/version, OS minimum, architecture, libc/ABI, native dependencies và checksum.
+Filenames are just a convention to identify the target. In release metadata, also record the JDK vendor/version, minimum OS, architecture, libc/ABI, native dependencies, and checksums.
 
-## 8. Tạo runtime và application image theo từng target
+## 8. Building runtime and application images per target
 
-Quy trình build tổng quát cho mỗi target:
+General build workflow for each target:
 
-1. Build JAR ứng dụng bằng mức Java đã thống nhất, ví dụ `--release 21`.
-2. Xác định module Java cần có trong runtime image.
-3. Dùng JDK đúng OS/CPU/libc để chạy `jlink`.
-4. Kiểm tra runtime image bằng cách chạy `runtime/bin/java -version` và đọc `os.arch`.
-5. Dùng `jpackage --type app-image --runtime-image runtime` để đóng gói application image.
-6. Kiểm tra cấu trúc thư mục, launcher, runtime và native dependency trong gói cuối.
-7. Chạy smoke test và integration test trên target thực tế.
-8. Lưu checksum/digest, thông tin JDK và kết quả test cùng artifact.
+1. Build the application JAR using an agreed Java level, such as `--release 21`.
+2. Determine the Java modules needed in the runtime image.
+3. Run `jlink` using a JDK matching the target OS/CPU/libc.
+4. Verify the runtime image by running `runtime/bin/java -version` and reading `os.arch`.
+5. Use `jpackage --type app-image --runtime-image runtime` to package the application image.
+6. Verify the directory structure, launcher, runtime, and native dependencies in the final package.
+7. Run smoke tests and integration tests on the actual target.
+8. Store checksums/digests, JDK info, and test results alongside the artifact.
 
-`jlink` và `jpackage` là công cụ đóng gói theo nền tảng. Không nên giả định có thể chạy một lần trên Windows x64 rồi tạo ra runtime Windows ARM64, Linux ARM64 hoặc macOS ARM64 chỉ bằng cách đổi tham số tên kiến trúc. Hãy dùng runner hoặc môi trường build đúng target, hoặc dùng quy trình cross-build được nhà cung cấp JDK và công cụ đóng gói hỗ trợ rõ ràng.
+`jlink` and `jpackage` are platform-specific packaging tools. Do not assume you can run once on Windows x64 and produce a Windows ARM64, Linux ARM64, or macOS ARM64 runtime simply by changing an architecture flag. Use a build runner or environment matching the target, or use a cross-build workflow explicitly supported by the JDK vendor and packaging tools.
 
-Ví dụ pipeline trên runner Linux ARM64:
+Example pipeline on a Linux ARM64 runner:
 
 ```sh
 java -version
@@ -191,63 +191,63 @@ jpackage \
   --runtime-image runtime
 ```
 
-Đây là ví dụ trên một target Linux ARM64; module list cần được điều chỉnh cho ứng dụng. Nếu target là Alpine, JDK và runtime phải là bản musl phù hợp. Nếu target là Linux glibc, dùng JDK tương thích glibc và xác định mức glibc tối thiểu được hỗ trợ.
+This is an example on a Linux ARM64 target; the module list must be tailored to the application. If the target is Alpine, the JDK and runtime must be compatible musl builds. If the target is glibc Linux, use a glibc-compatible JDK and establish the minimum supported glibc level.
 
-## 9. Cập nhật runtime và ứng dụng
+## 9. Updating the runtime and application
 
-Đóng gói runtime cùng application image giúp ứng dụng ít phụ thuộc JDK cài sẵn trên máy người dùng. Tuy nhiên, nhóm phát triển chịu trách nhiệm cập nhật runtime trong mỗi bản phát hành.
+Bundling the runtime with the application image reduces dependency on a pre-installed JDK on the user's machine. However, the development team becomes responsible for updating the runtime in every release.
 
-Khi JDK có bản vá bảo mật:
+When a JDK security patch is released:
 
-- Chọn patch release mới từ nhà cung cấp đang dùng.
-- Tạo lại runtime image bằng JDK mới và module list đã kiểm thử.
-- Tạo lại application image/installer theo từng target.
-- Chạy regression test và kiểm tra native dependency.
-- Phát hành artifact mới cùng checksum hoặc chữ ký.
-- Có quy trình cập nhật/rollback cho người dùng đã cài ứng dụng.
+- Select the new patch release from the current vendor.
+- Rebuild the runtime image using the new JDK and tested module list.
+- Rebuild the application image/installer for each target.
+- Run regression tests and check native dependencies.
+- Publish the new artifacts along with checksums or signatures.
+- Provide an update/rollback workflow for users who have installed the application.
 
-Không nên copy runtime cũ sang gói ứng dụng mới vô thời hạn. Runtime được đóng gói riêng vẫn cần nhận CPU/security update như JDK cài đặt tập trung.
+Do not copy an old runtime into new application packages indefinitely. A bundled custom runtime still needs CPU/security updates just like a centrally installed JDK.
 
-Nếu nhiều ứng dụng cùng dùng một runtime image, cần quản lý tương thích và vòng đời runtime đó. Runtime dùng chung có thể giảm dung lượng lưu trữ, nhưng cập nhật runtime có thể ảnh hưởng nhiều ứng dụng cùng lúc; lựa chọn này cần được kiểm thử và quản trị như một thành phần nền tảng.
+If multiple applications share a single runtime image, manage compatibility and the lifecycle of that runtime. A shared runtime can save storage space, but updating it can affect multiple applications at once; this choice needs to be tested and governed as a platform component.
 
-## 10. Application image không phải Docker/OCI image
+## 10. An application image is not a Docker/OCI image
 
-Hai thuật ngữ “image” dễ gây nhầm lẫn:
+Two "image" terms are easily confused:
 
-- **`jpackage` application image:** thư mục ứng dụng gồm launcher, runtime và application files theo nền tảng desktop/server.
-- **Docker/OCI image:** filesystem layers và metadata dùng để tạo container, thường chứa JRE/JDK, application JAR, cấu hình và entrypoint.
+- **`jpackage` application image:** an application directory containing a launcher, runtime, and application files for desktop/server platforms.
+- **Docker/OCI image:** filesystem layers and metadata used to create containers, typically containing a JRE/JDK, application JAR, configuration, and entrypoint.
 
-Một Docker image cũng bị ràng buộc bởi kiến trúc CPU và môi trường hệ điều hành/container runtime. Docker manifest list có thể trỏ đến nhiều image cho `linux/amd64` và `linux/arm64`, nhưng từng image con vẫn chứa runtime và native dependency của kiến trúc tương ứng.
+A Docker image is also constrained by CPU architecture and the OS/container runtime environment. A Docker manifest list can point to multiple images for `linux/amd64` and `linux/arm64`, yet each child image still contains the runtime and native dependencies for its respective architecture.
 
-Application image do `jpackage` tạo có thể được đưa vào một Docker image nếu cách đóng gói và launcher phù hợp, nhưng hai định dạng không thay thế cho nhau. Với dịch vụ container, thường nên chọn base image JDK/JRE phù hợp rồi copy JAR hoặc runtime image vào container; với ứng dụng desktop, `jpackage` app image/installer có thể phù hợp hơn.
+A `jpackage`-generated application image can be placed inside a Docker image if the packaging and launcher fit, though the two formats do not replace each other. For containerized services, it is usually better to choose an appropriate JDK/JRE base image and copy the JAR or runtime image into the container; for desktop apps, a `jpackage` app image/installer may be more suitable.
 
-## 11. Kiểm thử tính di động của gói cuối
+## 11. Testing portability of the final package
 
-Không kiểm thử chỉ bằng JAR nếu sản phẩm sẽ phát hành application image. Cần kiểm tra đúng artifact người dùng sẽ cài hoặc chạy.
+Do not test only with the JAR if the product releases an application image. Verify the exact artifact users will install or run.
 
 Checklist:
 
-- [ ] JAR có class-file version và API phù hợp với runtime đích.
-- [ ] Runtime image được tạo từ JDK đúng OS, CPU và libc/ABI.
-- [ ] `runtime/bin/java -version` và `os.arch` xác nhận đúng runtime.
-- [ ] Application image chứa launcher, runtime và application files như mong đợi.
-- [ ] JNI/JNA, agent, native library và executable phụ trợ khớp kiến trúc tiến trình.
-- [ ] Kiểm tra quyền file, thư mục tạm, đường dẫn, chứng chỉ và tài nguyên hệ thống.
-- [ ] Chạy smoke test, integration test và quy trình cài đặt/nâng cấp/gỡ bỏ trên target.
-- [ ] Kiểm tra bản vá JDK và quy trình phát hành lại application image.
-- [ ] Ghi nhận OS minimum, architecture, libc/ABI, vendor/version và checksum.
+- [ ] JAR has a class-file version and APIs compatible with the target runtime.
+- [ ] Runtime image is created from a JDK matching OS, CPU, and libc/ABI.
+- [ ] `runtime/bin/java -version` and `os.arch` confirm the right runtime.
+- [ ] Application image contains the expected launcher, runtime, and application files.
+- [ ] JNI/JNA, agents, native libraries, and helper executables match the process architecture.
+- [ ] File permissions, temp directories, paths, certificates, and system resources are tested.
+- [ ] Run smoke tests, integration tests, and install/upgrade/uninstall flows on the target.
+- [ ] Verify JDK patching and the application image re-release process.
+- [ ] Record minimum OS, architecture, libc/ABI, vendor/version, and checksums.
 
-Nếu một application image chạy trên máy build nhưng lỗi trên máy đích, hãy kiểm tra kiến trúc JVM, native dependencies, OS minimum và cấu hình môi trường trước khi kết luận JAR có vấn đề.
+If an application image runs on the build machine but fails on the target machine, inspect the JVM architecture, native dependencies, minimum OS, and environment configuration before concluding the JAR is at fault.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- JAR thuần Java thường portable giữa các nền tảng có JDK tương thích.
-- Runtime image do `jlink` tạo chứa JVM và native runtime files, nên gắn với OS/CPU/ABI.
-- Application image do `jpackage` tạo chứa launcher, ứng dụng và thường có runtime riêng; nó kế thừa giới hạn nền tảng của runtime.
-- `jlink` không chuyển runtime x64 thành ARM64 hoặc glibc thành musl.
-- Muốn phát hành nhiều target, build runtime và application image riêng theo target.
-- Native dependency, OS minimum, libc, cấu hình và quyền hệ thống đều ảnh hưởng tính di động.
-- Runtime đóng gói cùng ứng dụng vẫn cần cập nhật bảo mật.
-- `jpackage` application image khác Docker/OCI image.
+- Pure Java JARs are generally portable across platforms with a compatible JDK.
+- A runtime image created by `jlink` contains the JVM and native runtime files, tying it to OS/CPU/ABI.
+- An application image created by `jpackage` contains the launcher, application, and usually its own runtime; it inherits the runtime's platform limits.
+- `jlink` does not convert an x64 runtime to ARM64 or glibc to musl.
+- To release for multiple targets, build separate runtime and application images per target.
+- Native dependencies, minimum OS, libc, configuration, and system permissions all affect portability.
+- Runtimes bundled with the application still require security updates.
+- A `jpackage` application image is different from a Docker/OCI image.
 
-Hãy xem JAR là artifact ứng dụng có thể dùng chung khi các dependency cho phép; runtime image và application image là artifact triển khai cần xác định rõ target. Cách phân chia này giúp pipeline build, kiểm thử và cập nhật runtime có thể lặp lại trên các nền tảng Java hiện đại.
+Treat the JAR as a shareable application artifact when dependencies allow, and treat runtime images and application images as deployment artifacts that require explicitly defined targets. This separation keeps build pipelines, testing, and runtime updates repeatable across modern Java platforms.

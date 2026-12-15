@@ -1,114 +1,114 @@
-# Hai card table trong cải tiến JEP 522 của Java 26
+# Two Card Tables in Java 26's JEP 522 Improvement
 
-> **Mốc cập nhật: 27-11-2026.** JEP 522 được tích hợp từ JDK 26 và tiếp tục là cải tiến của G1 trong JDK 27. Đây là thay đổi nội bộ của HotSpot, không phải API Java, Preview hay Incubator feature. Bài tập trung vào hai card table: bảng dành cho application threads (mutators) và bảng dành cho concurrent refinement/GC threads.
+> **Updated as of: 27-11-2026.** JEP 522 was integrated in JDK 26 and continues as a G1 improvement in JDK 27. This is an internal HotSpot change, not a Java API, Preview, or Incubator feature. This lesson focuses on the two card tables: the table for application threads (mutators) and the table for concurrent refinement/GC threads.
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-G1 (Garbage-First) chia Java heap thành các region và thu gom theo collection set. Khi một object ở region này giữ reference tới object ở region khác, G1 cần biết các vùng nhớ chứa reference đó để có thể tìm và xử lý reference khi thu gom một region mà không phải quét toàn bộ heap.
+G1 (Garbage-First) divides the Java heap into regions and collects by collection set. When an object in one region holds a reference to an object in another region, G1 needs to know the memory areas containing that reference so it can find and process references when collecting a region without scanning the entire heap.
 
-G1 sử dụng **card table** để theo dõi các vùng heap đã bị thay đổi bởi thao tác ghi reference. Một write barrier được JVM chèn vào mã máy tại các điểm ghi reference phù hợp. Barrier đánh dấu card chứa field vừa được cập nhật là dirty. Các luồng concurrent refinement đọc các card dirty, tìm reference liên vùng và cập nhật remembered sets (RSet).
+G1 uses a **card table** to track heap areas modified by reference write operations. A write barrier is inserted by the JVM into machine code at appropriate reference write points. The barrier marks the card containing the newly updated field as dirty. Concurrent refinement threads read dirty cards, locate cross-region references, and update remembered sets (RSets).
 
-Trong workload có nhiều thao tác thay đổi object references, đường ghi reference này chạy rất thường xuyên. Trước JEP 522, việc phối hợp giữa application threads và refinement threads làm post-write barrier phức tạp, cần đồng bộ chi tiết và phải đưa địa chỉ card vào dirty-card queues. Chi phí đó có thể làm giảm throughput và cản trở một số tối ưu hóa của JIT.
+In workloads with heavy object reference modification operations, this reference write path executes very frequently. Before JEP 522, coordination between application threads and refinement threads made the post-write barrier complex, requiring fine-grained synchronization and placing card addresses into dirty-card queues. That overhead could reduce throughput and hinder certain JIT optimizations.
 
-JEP 522 đưa vào **card table thứ hai** để hai nhóm thread làm việc trên hai vùng dữ liệu tách biệt. Application threads tiếp tục đánh dấu card trên bảng đang hoạt động; refinement threads xử lý bảng còn lại. Khi cần chuyển giao công việc, G1 hoán đổi vai trò hai bảng ở một điểm đồng bộ thô hơn, thay vì phải phối hợp ở mỗi lần ghi reference.
+JEP 522 introduces a **second card table** so the two thread groups operate on two separate data areas. Application threads continue marking cards on the active table; refinement threads process the other table. When work needs to be handed over, G1 swaps the roles of the two tables at a coarser synchronization point, rather than coordinating on every reference write.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích card table, dirty card, remembered set và write barrier.
-- Phân biệt hai card table theo vai trò của mutator và refinement.
-- Mô tả quy trình swap, refine, clear và merge khi GC pause xảy ra.
-- Hiểu vì sao JEP 522 giảm đồng bộ trên đường ghi reference.
-- Phân biệt post-write card-mark barrier với SATB pre-write barrier.
-- Đánh giá mức cải thiện hiệu năng và chi phí native memory.
-- Kiểm tra lợi ích trên ứng dụng thực tế khi nâng cấp từ JDK 25 lên JDK 26/27.
+- Explain the card table, dirty card, remembered set, and write barrier.
+- Distinguish the two card tables by mutator and refinement roles.
+- Describe the swap, refine, clear, and merge workflow when a GC pause occurs.
+- Understand why JEP 522 reduces synchronization on the reference write path.
+- Distinguish the post-write card-mark barrier from the SATB pre-write barrier.
+- Evaluate performance improvements and native memory cost.
+- Verify benefits on real applications when upgrading from JDK 25 to JDK 26/27.
 
-## 2. Card table và remembered set trong G1
+## 2. Card Table and Remembered Set in G1
 
-### 2.1. Heap được chia thành region và card
+### 2.1. The Heap Is Divided into Regions and Cards
 
-G1 chia heap thành nhiều region có kích thước bằng nhau. Một region có thể chứa nhiều object. Card table chia địa chỉ heap thành những vùng nhỏ hơn gọi là **card** và lưu trạng thái của từng card.
+G1 divides the heap into multiple equal-sized regions. A region can contain many objects. The card table divides heap addresses into smaller areas called **cards** and stores the state of each card.
 
-Khi chương trình cập nhật một reference field, JVM có thể đánh dấu card chứa địa chỉ field đó là dirty. Card dirty cho biết vùng nhớ đó có thể chứa reference cần được xem xét khi GC xây dựng hoặc cập nhật thông tin liên vùng.
+When a program updates a reference field, the JVM may mark the card containing that field address as dirty. A dirty card indicates that the memory area may contain references needing examination when GC builds or updates cross-region information.
 
-Card table không lưu toàn bộ danh sách object reference. Nó là cấu trúc đánh dấu thô theo vùng nhớ. Khi refinement xử lý một card dirty, G1 quét vùng heap tương ứng để tìm các reference thực sự có ý nghĩa.
+The card table does not store the full list of object references. It is a coarse marking structure by memory region. When refinement processes a dirty card, G1 scans the corresponding heap area to find truly meaningful references.
 
-### 2.2. Remembered set lưu thông tin reference liên vùng
+### 2.2. Remembered Sets Store Cross-Region Reference Information
 
-Ví dụ:
+Example:
 
-- Object A nằm trong region R1.
-- Object B nằm trong region R2.
-- Field `A.next` trỏ tới B.
+- Object A is in region R1.
+- Object B is in region R2.
+- Field `A.next` points to B.
 
-Khi G1 cần thu gom R2, nó cần biết có reference từ region khác trỏ vào R2. Remembered set của R2 giúp G1 tìm những vùng nguồn có thể chứa các reference đó mà không phải quét toàn bộ heap.
+When G1 needs to collect R2, it needs to know there is a reference from another region pointing into R2. R2's remembered set helps G1 find source areas that may contain those references without scanning the entire heap.
 
-Card table và remembered set có nhiệm vụ khác nhau:
+The card table and remembered set have different responsibilities:
 
-| Cấu trúc | Vai trò |
+| Structure | Role |
 |---|---|
-| Card table | Ghi nhận các card trong heap đã bị thay đổi và cần được xem xét. |
-| Dirty card | Trạng thái của card cho biết cần refinement hoặc scan. |
-| Remembered set (RSet) | Ghi nhận các reference từ region khác trỏ vào region đích. |
-| Concurrent refinement | Xử lý card dirty và cập nhật remembered sets trước khi GC cần dùng chúng. |
+| Card table | Records cards in the heap that have been modified and need to be examined. |
+| Dirty card | Card state indicating that refinement or scanning is needed. |
+| Remembered set (RSet) | Records references from other regions pointing into a target region. |
+| Concurrent refinement | Processes dirty cards and updates remembered sets before GC needs to use them. |
 
-Card table là tín hiệu thay đổi; remembered set là cấu trúc dữ liệu phục vụ việc tìm reference liên vùng. Không nên gọi hai cấu trúc này là cùng một thứ.
+The card table is a change signal; the remembered set is a data structure serving cross-region reference lookup. Do not call these two structures the same thing.
 
-### 2.3. Write barrier được chạy khi ghi reference
+### 2.3. Write Barriers Execute on Reference Writes
 
-Một phép gán như:
+An assignment such as:
 
 ```java
 order.customer = customer;
 ```
 
-có thể cần post-write barrier của G1 nếu reference được ghi là reference liên vùng cần theo dõi. Barrier xác định card chứa field, áp dụng các bộ lọc cần thiết và đánh dấu card dirty.
+may require G1's post-write barrier if the written reference is a cross-region reference needing tracking. The barrier identifies the card containing the field, applies necessary filters, and marks the card dirty.
 
-Không phải mọi phép ghi đều phải thực hiện đầy đủ công việc refinement:
+Not every write must perform full refinement work:
 
-- Ghi `null` không tạo reference liên vùng mới.
-- Reference trỏ tới object trong cùng region không cần cập nhật RSet liên vùng.
-- Card đã ở trạng thái không-clean có thể không cần đánh dấu lại.
-- Một số trường hợp ghi object mới cấp phát có thể được JIT loại bỏ barrier khi chứng minh được điều kiện an toàn.
+- Writing `null` does not create a new cross-region reference.
+- References pointing to objects in the same region do not need cross-region RSet updates.
+- Cards already in a non-clean state may not need to be re-marked.
+- Some writes to newly allocated objects can have their barriers elided by the JIT when safety conditions are proven.
 
-JEP 522 giảm chi phí phối hợp khi đánh dấu card; nó không loại bỏ yêu cầu G1 phải theo dõi reference liên vùng.
+JEP 522 reduces coordination overhead when marking cards; it does not eliminate G1's requirement to track cross-region references.
 
-## 3. Trước JEP 522: một đường phối hợp dùng chung
+## 3. Before JEP 522: A Shared Coordination Path
 
-Trước cải tiến, G1 sử dụng dirty-card queues (DCQ) và dirty-card queue sets (DCQS) để chuyển các card cần refinement từ application threads sang refinement threads.
+Before the improvement, G1 used dirty-card queues (DCQs) and dirty-card queue sets (DCQS) to transfer cards needing refinement from application threads to refinement threads.
 
-Ở mức khái niệm, một phép ghi reference cần thực hiện các bước:
+Conceptually, a reference write had to perform the following steps:
 
-1. Kiểm tra các trường hợp không cần đánh dấu card, chẳng hạn ghi `null` hoặc reference cùng region.
-2. Kiểm tra trạng thái card và phối hợp đồng bộ với refinement threads để tránh mất cập nhật.
-3. Đánh dấu card dirty.
-4. Đưa địa chỉ card vào dirty-card queue cục bộ của thread.
-5. Khi buffer đầy, chuyển buffer vào queue set để refinement threads xử lý.
+1. Check cases that do not require marking a card, such as writing `null` or a same-region reference.
+2. Check card state and synchronously coordinate with refinement threads to avoid losing updates.
+3. Mark the card dirty.
+4. Enqueue the card address into the thread-local dirty-card queue.
+5. When the buffer is full, transfer the buffer into the queue set for refinement threads to process.
 
-Đường đi này tạo ra nhiều công việc trên hot path của ứng dụng. Barrier có thể cần các thao tác đồng bộ, kiểm tra queue, ghi buffer và gọi runtime khi buffer đầy. Khi ứng dụng có nhiều thread cập nhật reference, chi phí này cộng dồn trên số lượng phép ghi rất lớn.
+This path created considerable work on the application's hot path. The barrier could need synchronization operations, queue checks, buffer writes, and runtime calls when buffers filled. When an application has many threads updating references, this cost accumulates across a vast number of writes.
 
-| Vấn đề trước JEP 522 | Hệ quả |
+| Issue before JEP 522 | Consequence |
 |---|---|
-| Mutator và refinement threads phải phối hợp khi cập nhật cùng card-tracking state. | Cần synchronization chi tiết để tránh mất thông tin. |
-| Mỗi card cần được enqueue vào dirty-card queue. | Có thêm thao tác ghi buffer, kiểm tra buffer và xử lý khi đầy. |
-| Post-write barrier có nhiều nhánh và slow path. | Tăng số instruction và code footprint. |
-| Barrier xuất hiện trong nhiều đoạn mã ghi reference. | Có thể cản trở inlining, loop unrolling và các tối ưu JIT khác. |
+| Mutator and refinement threads had to coordinate when updating the same card-tracking state. | Fine-grained synchronization needed to avoid losing information. |
+| Each card had to be enqueued into a dirty-card queue. | Extra buffer writes, buffer checks, and full-buffer handling. |
+| Post-write barrier had many branches and slow paths. | Increased instruction count and code footprint. |
+| Barrier appeared in many reference-write code sequences. | Could hinder inlining, loop unrolling, and other JIT optimizations. |
 
-Không phải bản thân card table là cấu trúc không hiệu quả. Nút thắt là cách nhiều nhóm thread cùng phối hợp trên dữ liệu card-tracking và chi phí đưa card vào queue trên đường ghi reference.
+It was not the card table structure itself that was inefficient. The bottleneck was how multiple thread groups coordinated on card-tracking data and the overhead of enqueuing cards on the reference write path.
 
-## 4. Thiết kế mới: hai card table, hai vai trò
+## 4. The New Design: Two Card Tables, Two Roles
 
-JEP 522 duy trì hai card table có cùng cách ánh xạ địa chỉ heap:
+JEP 522 maintains two card tables with the same heap address mapping:
 
-| Card table | Thread sử dụng | Nhiệm vụ |
+| Card table | Threads using it | Responsibility |
 |---|---|---|
-| Primary/active card table | Application threads (mutators) | Ghi nhận card dirty sau các phép ghi reference phù hợp. |
-| Refinement table | Concurrent refinement threads và GC trong một số giai đoạn | Quét card dirty, cập nhật remembered sets rồi clear card đã xử lý. |
+| Primary/active card table | Application threads (mutators) | Record dirty cards after qualifying reference writes. |
+| Refinement table | Concurrent refinement threads and GC in certain stages | Scan dirty cards, update remembered sets, and clear processed cards. |
 
-Hai nhóm thread làm việc trên hai bảng khác nhau. Khi mutator đánh dấu card trên active table, refinement threads không đồng thời sửa cùng bảng đó. Khi refinement threads quét refinement table, mutator tiếp tục đánh dấu trên active table.
+The two thread groups work on two different tables. When mutators mark cards on the active table, refinement threads do not concurrently modify that same table. When refinement threads scan the refinement table, mutators continue marking on the active table.
 
-Dirty-card queue cũ được thay thế bởi refinement table. Vì địa chỉ card không cần được enqueue theo từng lần ghi như trước, post-write barrier được rút gọn.
+The old dirty-card queues are replaced by the refinement table. Because card addresses no longer need to be enqueued per write as before, the post-write barrier is streamlined.
 
-### 4.1. Sơ đồ hai bảng
+### 4.1. Diagram of the Two Tables
 
 ```mermaid
 flowchart LR
@@ -117,60 +117,60 @@ flowchart LR
     D --> E["Scan dirty cards"]
     E --> F["Update remembered sets"]
     F --> G["Clear processed cards"]
-    B -. "Swap khi đạt ngưỡng" .-> D
-    D -. "Swap vai trò" .-> B
+    B -. "Swap when threshold reached" .-> D
+    D -. "Swap roles" .-> B
 ```
 
-Sơ đồ thể hiện vai trò logic. Sau mỗi lần swap, tên active/refinement gắn với bảng theo vai trò mới; không có một bảng cố định luôn thuộc về application threads.
+The diagram shows logical roles. After each swap, the active/refinement names attach to the tables according to their new roles; neither table is permanently fixed to application threads.
 
-### 4.2. Hai bảng không đại diện cho hai thế hệ heap
+### 4.2. The Two Tables Do Not Represent Two Heap Generations
 
-Đừng nhầm hai card table với:
+Do not confuse the two card tables with:
 
-- Một bảng dành riêng cho Young Generation và một bảng dành riêng cho Old Generation.
-- Một bảng cho Eden và một bảng cho Survivor.
-- Một bảng cho heap nguồn và một bảng cho heap đích.
-- Hai remembered sets độc lập.
+- One table dedicated to the Young Generation and one dedicated to the Old Generation.
+- One table for Eden and one table for Survivor.
+- One table for the source heap and one table for the target heap.
+- Two independent remembered sets.
 
-Cả hai bảng theo dõi các card của cùng heap. Khác biệt nằm ở **ai đang ghi nhận thay đổi và ai đang xử lý các thay đổi đã được bàn giao**.
+Both tables track cards of the same heap. The difference lies in **who is recording changes and who is processing changes that have been handed over**.
 
-## 5. Quy trình swap và refinement
+## 5. Swap and Refinement Workflow
 
-### 5.1. Trạng thái ban đầu
+### 5.1. Initial State
 
-Khi bắt đầu, cả active card table và refinement table đều có trạng thái clean. Application threads bắt đầu ghi reference và đánh dấu các card cần theo dõi trên active table.
+At the beginning, both the active card table and the refinement table are in a clean state. Application threads start writing references and marking cards to track on the active table.
 
-Refinement threads chưa xử lý cùng các card đang được mutator ghi trên bảng này.
+Refinement threads do not concurrently process the same cards being written by mutators on this table.
 
-### 5.2. G1 quyết định swap
+### 5.2. G1 Decides to Swap
 
-G1 theo dõi lượng card dirty, tốc độ mutator làm dirty card và tốc độ refinement xử lý card. Heuristic quyết định khi nào cần chuyển bảng để giữ khối lượng card còn phải scan trong GC pause ở mức phù hợp với pause-time goal.
+G1 monitors the amount of dirty cards, the rate at which mutators dirty cards, and the rate at which refinement processes cards. Heuristics decide when to switch tables to keep the volume of cards still needing to be scanned in a GC pause within the pause-time goal.
 
-Khi cần swap:
+When a swap is needed:
 
-1. G1 hoán đổi global card-table references.
-2. G1 cập nhật card-table base pointer trong thread-local storage của các Java threads bằng thread handshake.
-3. Các GC/refinement threads được đồng bộ để dùng đúng bảng mới.
-4. Bảng vừa chứa nhiều card dirty trở thành refinement table.
-5. Bảng sạch trước đó trở thành active card table.
+1. G1 swaps the global card-table references.
+2. G1 updates the card-table base pointer in thread-local storage of Java threads via a thread handshake.
+3. GC/refinement threads are synchronized to use the new correct table.
+4. The table containing dirty cards becomes the refinement table.
+5. The previously clean table becomes the active card table.
 
-Đây là điểm đồng bộ theo đợt. Sau khi cập nhật xong, mutator có thể tiếp tục ghi trên bảng mới mà không phải đồng bộ chi tiết với refinement workers cho từng reference write.
+This is a batched synchronization point. After updating, mutators can continue writing on the new table without fine-grained synchronization with refinement workers for each reference write.
 
-### 5.3. Refinement xử lý bảng đã bàn giao
+### 5.3. Refinement Processes the Handed-Over Table
 
-Refinement workers quét các card dirty trong refinement table:
+Refinement workers scan dirty cards in the refinement table:
 
-1. Xác định vùng heap tương ứng với card.
-2. Quét các reference trong vùng đó.
-3. Tìm các reference liên vùng cần ghi nhận.
-4. Cập nhật remembered set của region đích tương ứng.
-5. Clear card đã xử lý để bảng sẵn sàng cho lần swap tiếp theo.
+1. Determine the heap area corresponding to the card.
+2. Scan references in that area.
+3. Locate cross-region references needing recording.
+4. Update the remembered set of the corresponding target region.
+5. Clear processed cards so the table is ready for the next swap.
 
-Trong khi đó, application threads tiếp tục đánh dấu card trên active table mới. Refinement có thể chạy đồng thời với ứng dụng mà không tranh chấp fine-grained trên cùng card table.
+Meanwhile, application threads continue marking cards on the new active table. Refinement can run concurrently with the application without fine-grained contention on the same card table.
 
-### 5.4. Swap lặp lại
+### 5.4. Repeated Swapping
 
-Sau khi refinement table được xử lý xong và trở lại trạng thái clean, G1 có thể tiếp tục dùng nó ở lần swap sau. Hai bảng thay phiên nhau:
+After the refinement table finishes processing and returns to a clean state, G1 can reuse it in the next swap. The two tables alternate:
 
 ```mermaid
 sequenceDiagram
@@ -180,21 +180,21 @@ sequenceDiagram
     participant GC as Refinement workers
 
     App->>Active: Mark dirty cards
-    Note over Active: Dirty cards tăng
-    Note over Active,Ref: G1 quyết định swap
-    Active->>Ref: Đổi vai trò bằng handshake
-    Ref->>GC: Bàn giao card dirty
-    App->>Active: Tiếp tục mark trên bảng sạch mới
-    GC->>Ref: Scan card và cập nhật RSet
-    GC->>Ref: Clear card đã xử lý
-    Note over Ref: Sẵn sàng cho lần swap sau
+    Note over Active: Dirty cards increase
+    Note over Active,Ref: G1 decides to swap
+    Active->>Ref: Swap roles via handshake
+    Ref->>GC: Hand over dirty cards
+    App->>Active: Continue marking on new clean table
+    GC->>Ref: Scan cards and update RSets
+    GC->>Ref: Clear processed cards
+    Note over Ref: Ready for next swap
 ```
 
-Điểm quan trọng là ứng dụng không phải đợi refinement xử lý xong toàn bộ bảng cũ mới được ghi reference. Nó tiếp tục trên bảng active mới.
+The key point is that the application does not have to wait for refinement to finish processing the entire old table before writing references. It continues on the new active table.
 
-## 6. Post-write barrier sau JEP 522
+## 6. Post-Write Barrier After JEP 522
 
-Sau cải tiến, post-write barrier có thể được hiểu ở mức khái niệm như sau:
+After the improvement, the post-write barrier can be understood conceptually as follows:
 
 ```text
 store reference x.field = y
@@ -213,162 +213,162 @@ if card is not CLEAN:
 card = DIRTY
 ```
 
-Đây là pseudocode giải thích ý tưởng, không phải mã nguồn assembly chính xác. Các filter cụ thể và cách sinh mã còn phụ thuộc JIT, CPU architecture và loại store.
+This is pseudocode explaining the concept, not exact assembly source code. Specific filters and code generation also depend on the JIT, CPU architecture, and store type.
 
-Khác biệt quan trọng:
+Key differences:
 
-- Không còn phải enqueue địa chỉ card vào dirty-card queue cho mỗi lần ghi cần đánh dấu.
-- Mutator đánh dấu trên active card table riêng.
-- Refinement worker xử lý bảng khác.
-- Không cần fine-grained synchronization giữa hai nhóm thread ở từng mutator write.
-- Việc chuyển giao công việc được gom vào thao tác swap theo đợt.
+- No longer necessary to enqueue the card address into a dirty-card queue for each write needing marking.
+- Mutators mark on their own active card table.
+- Refinement workers process a different table.
+- No fine-grained synchronization needed between the two thread groups on each mutator write.
+- Work handoff is batched into periodic swap operations.
 
-Các filter vẫn cần thiết để hạn chế số card dirty. G1 không đánh dấu card một cách mù quáng cho mọi phép gán reference.
+Filters remain necessary to limit the number of dirty cards. G1 does not blindly mark cards for every reference assignment.
 
-### 6.1. JEP 522 thay đổi post-write barrier, không loại bỏ mọi barrier
+### 6.1. JEP 522 Changes the Post-Write Barrier, Not All Barriers
 
-G1 có các cơ chế barrier khác nhau cho các mục đích khác nhau:
+G1 has different barrier mechanisms for different purposes:
 
-| Barrier | Mục đích | JEP 522 có loại bỏ không? |
+| Barrier | Purpose | Does JEP 522 remove it? |
 |---|---|---|
-| SATB pre-write barrier | Trong concurrent marking, ghi nhận giá trị reference cũ trước khi bị ghi đè để bảo đảm snapshot-at-the-beginning. | Không. |
-| Post-write card-mark barrier | Ghi nhận card có thể chứa reference liên vùng mới và cần refinement. | Được đơn giản hóa. |
-| Các barrier/kiểm tra khác của runtime | Bảo đảm các quy tắc GC và truy cập object tương ứng. | Không phải mục tiêu loại bỏ của JEP 522. |
+| SATB pre-write barrier | During concurrent marking, records the old reference value before overwrite to ensure snapshot-at-the-beginning. | No. |
+| Post-write card-mark barrier | Records cards that may contain new cross-region references and need refinement. | Simplified. |
+| Other runtime barriers/checks | Ensures corresponding GC and object access rules. | Not a removal target of JEP 522. |
 
-Do đó, không nên diễn giải JEP 522 thành “G1 không còn write barrier” hoặc “mọi phép ghi reference đều miễn phí”. Cải tiến nhắm vào chi phí đồng bộ và queueing của post-write card-mark path.
+Therefore, JEP 522 should not be interpreted as "G1 no longer has write barriers" or "every reference write is free." The improvement targets synchronization and queueing costs of the post-write card-mark path.
 
-## 7. Vì sao hai bảng giúp giảm synchronization?
+## 7. Why Do Two Tables Reduce Synchronization?
 
-Trước JEP 522, mutator và refinement threads cần phối hợp khi cùng tham gia quá trình theo dõi card. Việc này đòi hỏi kiểm tra và đồng bộ chi tiết để bảo đảm refinement không xóa hoặc bỏ sót một card vừa được mutator đánh dấu.
+Before JEP 522, mutator and refinement threads had to coordinate while jointly participating in card tracking. This required fine-grained checks and synchronization to ensure refinement did not clear or miss a card just marked by a mutator.
 
-Sau JEP 522, hai nhóm làm việc trên hai bảng riêng:
+After JEP 522, the two groups work on separate tables:
 
-- Mutator chỉ cập nhật active card table.
-- Refinement workers chỉ xử lý refinement table.
-- Một card table không bị hai nhóm thread cùng ghi theo đường thông thường.
-- Bàn giao dữ liệu xảy ra tại thời điểm swap có handshake.
-- Không cần queue card address cho từng mutator write.
+- Mutators only update the active card table.
+- Refinement workers only process the refinement table.
+- A card table is not written to by both thread groups simultaneously on the normal path.
+- Data handoff happens at swap time with a handshake.
+- No need to queue card addresses for individual mutator writes.
 
-Vì vậy, synchronization được chuyển từ đường nóng của từng phép ghi sang thao tác swap thưa hơn. Đây là thay đổi kiến trúc chính tạo ra lợi ích throughput.
+Thus, synchronization is moved from the hot path of every write to less frequent swap operations. This is the primary architectural change generating throughput gains.
 
-Không có nghĩa toàn bộ G1 trở thành lock-free hoặc không cần safepoint. G1 vẫn có các điểm đồng bộ cho GC pause, thread lifecycle, heap management và các hoạt động runtime khác. JEP 522 giảm một loại synchronization cụ thể giữa mutator và concurrent refinement.
+This does not mean all of G1 becomes lock-free or needs no safepoints. G1 still has synchronization points for GC pauses, thread lifecycles, heap management, and other runtime activities. JEP 522 reduces a specific form of synchronization between mutators and concurrent refinement.
 
-## 8. GC pause xảy ra khi refinement chưa hoàn tất
+## 8. When a GC Pause Occurs Before Refinement Finishes
 
-Concurrent refinement có thể bị GC pause ngắt giữa chừng. Nếu refinement table còn card dirty chưa xử lý, G1 phải bảo đảm card đó vẫn được xem xét trước khi GC scan các card liên quan.
+Concurrent refinement can be interrupted mid-way by a GC pause. If the refinement table still has unprocessed dirty cards, G1 must ensure those cards are still examined before GC scans the relevant cards.
 
-Trong tình huống này, G1 merge phần refinement table còn lại trở lại active card table và clear trạng thái tương ứng trước khi scan dirty cards. GC pause vì vậy không bỏ qua những cập nhật reference chưa được refinement hoàn tất.
+In this situation, G1 merges the remaining part of the refinement table back into the active card table and clears the corresponding state before scanning dirty cards. The GC pause therefore does not overlook reference updates that refinement had not finished processing.
 
-Trong một số tình huống, refinement workers cũng đánh dấu riêng card có reference vào collection set hiện tại. Nếu mutator ghi đè trạng thái đó trong lúc có race, điều này vẫn an toàn vì G1 sẽ scan toàn bộ card tương ứng trong GC pause. Cách đánh dấu đặc biệt giúp refinement không phải lặp lại công việc đã biết là không cần thiết.
+In some situations, refinement workers also specially mark cards that hold references into the current collection set. If a mutator overwrites that state during a race, it remains safe because G1 will scan the entire corresponding card during the GC pause. This special marking helps refinement avoid repeating work already known to be unnecessary.
 
-Điểm cần ghi nhớ:
+Points to remember:
 
-- Swap không được làm mất dirty card.
-- Refinement chưa xong phải được merge hoặc tiếp tục xử lý theo protocol của G1.
-- Remembered sets phải được cập nhật hoặc card phải còn được giữ để GC scan.
-- Tính đúng đắn của GC được duy trì; JEP 522 thay đổi cách phối hợp và lưu trạng thái, không thay đổi hợp đồng thu gom rác đối với ứng dụng.
+- Swaps must never lose dirty cards.
+- Unfinished refinement must be merged or continued according to G1's protocol.
+- Remembered sets must be updated or cards must remain preserved for GC scanning.
+- GC correctness is maintained; JEP 522 changes coordination and state storage, not the garbage collection contract for applications.
 
-## 9. Lợi ích hiệu năng và chi phí bộ nhớ
+## 9. Performance Benefits and Memory Cost
 
-### 9.1. Kết quả throughput được công bố
+### 9.1. Published Throughput Results
 
-Theo bài tổng hợp hiệu năng JDK 26 của nhóm Java tại Oracle, các kết quả được quan sát gồm:
+According to the JDK 26 performance summary from Oracle's Java team, observed results include:
 
-| Chỉ số | Kết quả được công bố |
+| Metric | Published result |
 |---|---:|
-| Throughput trên workload cập nhật reference nhiều | Tăng khoảng 5–15% |
-| Workload cập nhật reference nhẹ | Có trường hợp tăng đến khoảng 5% |
-| Write-barrier instructions trên x64 | Giảm khoảng 50 xuống khoảng 12 instructions |
-| Pause time | Không tăng; có thể giảm nhẹ |
-| Native memory cho card table bổ sung | Khoảng 0,2% dung lượng Java heap, tương đương khoảng 2 MB/1 GB heap |
+| Throughput on heavy reference-update workloads | Increase of about 5–15% |
+| Light reference-update workloads | Cases with gains up to about 5% |
+| Write-barrier instructions on x64 | Reduced from ~50 to ~12 instructions |
+| Pause time | No increase; may decrease slightly |
+| Native memory for additional card table | ~0.2% of Java heap capacity, or ~2 MB/1 GB heap |
 
-Các con số trên là kết quả từ những benchmark/workload được đo, không phải cam kết hiệu năng cho mọi ứng dụng. Mức cải thiện phụ thuộc tỷ lệ ghi reference, CPU, JIT, heap size, cấu hình G1, mức tải và hành vi cấp phát.
+These figures come from measured benchmarks/workloads, not performance guarantees for every application. Improvement depends on reference write rate, CPU, JIT, heap size, G1 settings, load level, and allocation behavior.
 
-### 9.2. Vì sao workload ghi reference nhiều được lợi?
+### 9.2. Why Do Reference-Write-Heavy Workloads Benefit?
 
-Các ứng dụng có nhiều thao tác như:
+Applications with many operations such as:
 
-- Cập nhật field reference của object.
-- Thay đổi liên kết trong cache hoặc object graph.
-- Cập nhật cấu trúc dữ liệu trong bộ nhớ.
-- Xử lý nhiều request đồng thời với object state thay đổi liên tục.
-- Cập nhật collection hoặc graph dữ liệu trong các vòng lặp nóng.
+- Updating object reference fields.
+- Changing links in caches or object graphs.
+- Updating in-memory data structures.
+- Handling many concurrent requests with continuously changing object state.
+- Updating collections or data graphs in hot loops.
 
-có thể chạy post-write barrier rất thường xuyên. Khi barrier ít instruction hơn và không cần queue/synchronization ở mỗi lần ghi, CPU có thêm thời gian cho logic nghiệp vụ.
+can execute the post-write barrier very frequently. When the barrier has fewer instructions and needs no queueing/synchronization on each write, the CPU has more time for business logic.
 
-### 9.3. Chi phí native memory
+### 9.3. Native Memory Cost
 
-Card table thứ hai cần thêm native memory. Mức tham khảo được công bố là khoảng 0,2% Java heap, tương đương khoảng 2 MB native memory cho mỗi 1 GB heap.
+The second card table requires additional native memory. The published reference figure is about 0.2% of the Java heap, equivalent to about 2 MB of native memory per 1 GB of heap.
 
-Tuy nhiên, JEP 522 đồng thời loại bỏ dirty-card queues và một số cấu trúc dữ liệu hỗ trợ trước đây. Do đó, chênh lệch native memory thực tế có thể thấp hơn con số thô của một card table bổ sung; ở một số workload, phần tiết kiệm từ cấu trúc cũ có thể bù một phần chi phí mới.
+However, JEP 522 simultaneously removes dirty-card queues and several previous supporting data structures. Consequently, the actual native memory delta may be lower than the raw cost of an additional card table; in some workloads, savings from removing old structures can partially offset the new cost.
 
-Không tính card table thứ hai như một mảng Java object trong heap. Đây là cấu trúc nội bộ của HotSpot được quản lý trong native memory.
+Do not count the second card table as a Java object array inside the heap. It is an internal HotSpot structure managed in native memory.
 
-## 10. JDK 26 và JDK 27: cải tiến còn áp dụng
+## 10. JDK 26 and JDK 27: The Improvement Still Applies
 
-JEP 522 được đưa vào JDK 26 và tiếp tục là implementation của G1 trong JDK 27. JDK 27 có thêm JEP 523, thay đổi lựa chọn garbage collector mặc định.
+JEP 522 was introduced in JDK 26 and remains G1's implementation in JDK 27. JDK 27 adds JEP 523, which changes default garbage collector selection.
 
-| Phiên bản | Hành vi G1 mặc định | Ý nghĩa |
+| Version | Default G1 behavior | Significance |
 |---|---|---|
-| JDK 25 | G1 là mặc định trên server-class machine; môi trường giới hạn có thể chọn Serial GC theo ergonomics. | Không có kiến trúc hai card table của JEP 522. |
-| JDK 26 | JEP 522 cải thiện G1; G1 tiếp tục là mặc định trong môi trường server-class. | Ứng dụng dùng G1 nhận cải tiến post-write barrier mà không cần sửa code. |
-| JDK 27 | JEP 522 tiếp tục được giữ; JEP 523 làm G1 thành GC mặc định trong mọi môi trường. | G1 được chọn cả trong các môi trường trước đây có thể dùng Serial GC. |
+| JDK 25 | G1 is default on server-class machines; constrained environments may select Serial GC by ergonomics. | Does not have JEP 522's two-card-table architecture. |
+| JDK 26 | JEP 522 improves G1; G1 remains default in server-class environments. | Applications using G1 receive post-write barrier improvements without code changes. |
+| JDK 27 | JEP 522 is retained; JEP 523 makes G1 the default GC in all environments. | G1 is chosen even in environments that previously might have used Serial GC. |
 
-JEP 523 thay đổi lựa chọn mặc định, không phải là một phiên bản khác của thiết kế hai card table. G1 vẫn có thể không phải lựa chọn tối ưu cho mọi workload; Serial GC vẫn có thể được chọn tường minh nếu benchmark chứng minh phù hợp hơn.
+JEP 523 changes default collector selection, not a different version of the two-card-table design. G1 may still not be optimal for every workload; Serial GC can still be chosen explicitly if benchmarks prove it more suitable.
 
-Không cần bật một preview flag hoặc incubator module để dùng cải tiến JEP 522. Đây là thay đổi trong HotSpot G1 được tích hợp sẵn trong JDK 26 trở đi. Nếu ứng dụng chạy G1, cải tiến được áp dụng tự động khi dùng bản JDK có implementation này.
+No preview flag or incubator module needs to be enabled to use JEP 522 improvements. It is a built-in HotSpot G1 change from JDK 26 onward. If an application runs G1, the improvement applies automatically when using a JDK build with this implementation.
 
-## 11. Kiểm tra collector và cấu hình đang chạy
+## 11. Checking the Collector and Running Configuration
 
-Có thể kiểm tra phiên bản runtime:
+You can check the runtime version:
 
 ```text
 java -version
 ```
 
-Có thể xem các cờ GC đang được đặt:
+You can view set GC flags:
 
 ```text
 java -XX:+PrintCommandLineFlags -version
 ```
 
-Nếu muốn chọn G1 tường minh trong môi trường có thể chọn collector khác:
+If you want to select G1 explicitly in an environment that might pick another collector:
 
 ```text
 java -XX:+UseG1GC -jar application.jar
 ```
 
-Trên JDK 27, G1 đã là collector mặc định trong mọi môi trường nếu không chọn collector khác. Nếu muốn kiểm tra lựa chọn thay thế trên môi trường giới hạn tài nguyên, có thể benchmark Serial GC:
+On JDK 27, G1 is already the default collector in all environments if no other collector is selected. If you want to test an alternative in resource-constrained environments, you can benchmark Serial GC:
 
 ```text
 java -XX:+UseSerialGC -jar application.jar
 ```
 
-Không nên đổi collector chỉ vì một benchmark micro. Cần đo với tải thực và các mục tiêu throughput, tail latency, memory footprint, startup và pause time.
+Do not switch collectors based on a single microbenchmark. Measure under realistic load with throughput, tail latency, memory footprint, startup, and pause time targets.
 
-## 12. Đo tác động của JEP 522 trong ứng dụng
+## 12. Measuring JEP 522's Impact in Applications
 
-Để xác định ứng dụng có được lợi hay không, so sánh JDK 25 với JDK 26/27 trên cùng môi trường.
+To determine whether an application benefits, compare JDK 25 with JDK 26/27 in the same environment.
 
-### 12.1. Giữ điều kiện thử nghiệm nhất quán
+### 12.1. Keep Testing Conditions Consistent
 
-- Dùng cùng máy, CPU, hệ điều hành và container limits.
-- Giữ heap size, GC selection, GC tuning và workload giống nhau.
-- Dùng cùng dữ liệu đầu vào, số request, concurrency và thời gian warm-up.
-- Chạy nhiều lượt, luân phiên thứ tự phiên bản JDK.
-- Không chạy benchmark cạnh tranh CPU hoặc memory trên cùng máy.
-- Kiểm tra đúng vendor/build của JDK vì bản phân phối có thể chứa patch riêng.
+- Use the same machine, CPU, OS, and container limits.
+- Keep heap size, GC selection, GC tuning, and workload identical.
+- Use the same input data, request count, concurrency, and warm-up duration.
+- Run multiple iterations, alternating the order of JDK versions.
+- Do not run benchmarks competing for CPU or memory on the same machine.
+- Verify exact JDK vendor/build because distributions may contain custom patches.
 
-### 12.2. Chọn workload đại diện
+### 12.2. Select Representative Workloads
 
-Nên có ít nhất hai nhóm workload:
+There should be at least two workload groups:
 
-| Workload | Đặc điểm | Mục tiêu |
+| Workload | Characteristics | Goal |
 |---|---|---|
-| Reference-write-heavy | Nhiều object field/reference được cập nhật trong hot path. | Kiểm tra lợi ích chính của JEP 522. |
-| Reference-write-light | Ít reference mutation, chủ yếu tính toán hoặc xử lý primitive. | Kiểm tra mức ảnh hưởng nền và overhead tổng thể. |
+| Reference-write-heavy | Many object fields/references updated on the hot path. | Test the primary benefit of JEP 522. |
+| Reference-write-light | Little reference mutation, mainly computation or primitive processing. | Test baseline effects and overall overhead. |
 
-Một ví dụ đơn giản về workload thay đổi object graph:
+A simple example of a workload mutating an object graph:
 
 ```java
 final class Node {
@@ -385,87 +385,87 @@ static void updateReferences(Node[] nodes, int rounds) {
 }
 ```
 
-Đây chỉ là đoạn minh họa thao tác ghi reference, không phải benchmark hoàn chỉnh. Một benchmark đáng tin cậy phải ngăn JIT loại bỏ công việc, dùng dữ liệu đại diện và đo bằng JMH hoặc workload của ứng dụng.
+This is just a snippet illustrating reference write operations, not a complete benchmark. A reliable benchmark must prevent the JIT from eliminating work, use representative data, and measure with JMH or an application workload.
 
-### 12.3. Các chỉ số nên thu thập
+### 12.3. Metrics to Collect
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Throughput (ops/s hoặc requests/s) | Số lượng công việc hoàn tất mỗi giây. |
-| CPU utilization | Xác định barrier/refinement có tiêu thụ ít CPU hơn không. |
-| p50/p95/p99 latency | Đánh giá cả độ trễ điển hình và tail latency. |
-| GC pause duration | Xác định pause có thay đổi không. |
-| Concurrent GC CPU time | Theo dõi chi phí refinement/GC chạy đồng thời. |
-| Heap occupancy và allocation rate | Phân biệt tác động của GC với thay đổi workload. |
-| Native memory | Theo dõi chi phí cấu trúc hỗ trợ G1. |
+| Throughput (ops/s or requests/s) | Amount of work completed per second. |
+| CPU utilization | Determine whether barriers/refinement consume less CPU. |
+| p50/p95/p99 latency | Evaluate both typical latency and tail latency. |
+| GC pause duration | Determine whether pauses change. |
+| Concurrent GC CPU time | Track cost of concurrent refinement/GC. |
+| Heap occupancy and allocation rate | Separate GC effects from workload changes. |
+| Native memory | Track cost of G1 supporting structures. |
 
-Có thể bật unified GC logging trong môi trường kiểm thử:
+Unified GC logging can be enabled in test environments:
 
 ```text
 -Xlog:gc*,gc+remset=debug
 ```
 
-Log giúp quan sát các pha GC, remembered-set work và pause. Mức log cao có thể tạo nhiều output và ảnh hưởng phép đo; chỉ bật mức chi tiết cần thiết, sau đó chạy lại benchmark không bật log để lấy số liệu hiệu năng cuối cùng.
+Logs help observe GC phases, remembered-set work, and pauses. High log levels can produce large output and affect measurements; enable only necessary detail, then re-run benchmarks without logging to gather final performance figures.
 
-### 12.4. Đọc kết quả
+### 12.4. Interpreting Results
 
-- Nếu throughput tăng rõ trên workload reference-heavy nhưng gần như không đổi trên workload reference-light, đó là kết quả phù hợp với mục tiêu JEP 522.
-- Nếu p99 cải thiện trong khi throughput tương đương, có thể lợi ích đến từ việc giảm contention hoặc giảm công việc GC đồng thời.
-- Nếu throughput không đổi, có thể bottleneck nằm ở database, lock ứng dụng, allocation, I/O hoặc một phần khác của JVM.
-- Nếu native memory tăng, so sánh tổng memory footprint và kiểm tra mức tiết kiệm từ các cấu trúc cũ đã được loại bỏ.
-- Nếu G1 pause tăng mạnh, kiểm tra heap sizing, pause-time target, allocation rate và log refinement; không kết luận ngay là do card table thứ hai.
+- If throughput clearly increases on reference-heavy workloads while staying roughly unchanged on reference-light workloads, that matches JEP 522's goal.
+- If p99 improves while throughput is similar, benefits may come from reduced contention or reduced concurrent GC work.
+- If throughput does not change, the bottleneck may lie in databases, application locks, allocation, I/O, or another part of the JVM.
+- If native memory increases, compare total memory footprint and check savings from removed legacy structures.
+- If G1 pauses increase sharply, check heap sizing, pause-time target, allocation rate, and refinement logs; do not immediately blame the second card table.
 
-## 13. Các hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Hai card table tương ứng Young và Old Generation. | Cả hai theo dõi cùng heap; khác nhau ở vai trò mutator và refinement. |
-| JEP 522 loại bỏ toàn bộ write barrier. | Chỉ đơn giản hóa post-write card-mark barrier; SATB pre-write barrier vẫn cần khi concurrent marking. |
-| G1 không còn synchronization. | Synchronization chi tiết trên mỗi mutator write được giảm; swap, GC pause và các hoạt động runtime khác vẫn cần phối hợp. |
-| Mỗi lần ghi reference đều cập nhật remembered set ngay lập tức. | Mutator đánh dấu card; refinement workers quét card và cập nhật RSet sau đó. |
-| Refinement table có thể bỏ đi khi GC pause xảy ra. | Dirty cards chưa xử lý phải được merge/giữ lại để GC scan an toàn. |
-| Throughput luôn tăng 5–15%. | Đây là kết quả benchmark ở workload được đo, đặc biệt reference-heavy; ứng dụng khác có thể khác. |
-| Phải thêm một JVM flag để bật JEP 522. | Không có flag bật riêng; cải tiến được tích hợp trong G1 của JDK 26+. |
-| JEP 523 và JEP 522 là cùng một thay đổi. | JEP 522 tối ưu card tracking; JEP 523 thay đổi G1 thành default collector trong mọi môi trường ở JDK 27. |
+| Two card tables correspond to Young and Old Generations. | Both track the same heap; they differ in mutator and refinement roles. |
+| JEP 522 removes all write barriers. | Only simplifies the post-write card-mark barrier; the SATB pre-write barrier is still needed during concurrent marking. |
+| G1 has no more synchronization. | Fine-grained synchronization per mutator write is reduced; swaps, GC pauses, and other runtime activities still need coordination. |
+| Every reference write updates the remembered set immediately. | Mutators mark cards; refinement workers scan cards and update RSets afterward. |
+| The refinement table can be discarded when a GC pause occurs. | Unprocessed dirty cards must be merged/retained for safe GC scanning. |
+| Throughput always increases by 5–15%. | That is a benchmark result on tested workloads, especially reference-heavy ones; other applications may differ. |
+| A JVM flag must be added to enable JEP 522. | There is no separate enable flag; the improvement is built into G1 in JDK 26+. |
+| JEP 523 and JEP 522 are the same change. | JEP 522 optimizes card tracking; JEP 523 makes G1 the default collector in all environments in JDK 27. |
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-1. Vẽ sơ đồ heap gồm ba region và hai object có reference liên vùng. Xác định card nào cần dirty khi field reference thay đổi.
-2. Mô tả vai trò của active card table và refinement table trong một phép gán reference.
-3. Giải thích vì sao dirty-card queue không còn cần thiết trong thiết kế JEP 522.
-4. Mô tả các bước global table swap và cập nhật thread-local card table pointer.
-5. Giải thích refinement worker cập nhật remembered set và clear card như thế nào.
-6. Xem xét trường hợp GC pause xảy ra khi refinement table còn dirty cards; mô tả cách merge để không mất thông tin.
-7. Phân biệt SATB pre-write barrier và post-write card-mark barrier.
-8. Thiết kế hai workload: một workload ghi reference nhiều và một workload ghi reference ít.
-9. Đo throughput, p95/p99, GC pause và native memory trên JDK 25, 26 và 27.
-10. Giải thích vì sao JDK 27 dùng G1 mặc định trong môi trường trước đây có thể dùng Serial GC và cách benchmark lựa chọn collector.
-11. Đánh giá kết quả thực tế so với số liệu tham khảo 5–15% và giải thích nếu ứng dụng không có cải thiện rõ rệt.
+1. Draw a heap diagram with three regions and two objects holding a cross-region reference. Identify which card needs to be dirtied when the reference field changes.
+2. Describe the roles of the active card table and refinement table during a reference assignment.
+3. Explain why dirty-card queues are no longer needed in JEP 522's design.
+4. Describe the steps of a global table swap and updating thread-local card table pointers.
+5. Explain how refinement workers update remembered sets and clear cards.
+6. Consider the case where a GC pause occurs while the refinement table still has dirty cards; describe how merging avoids losing information.
+7. Distinguish the SATB pre-write barrier from the post-write card-mark barrier.
+8. Design two workloads: one heavy on reference writes and one light on reference writes.
+9. Measure throughput, p95/p99, GC pauses, and native memory on JDK 25, 26, and 27.
+10. Explain why JDK 27 uses G1 by default in environments that previously might have used Serial GC and how to benchmark collector selection.
+11. Evaluate actual results against the 5–15% reference figure and explain if an application shows no noticeable improvement.
 
-Bảng ghi nhận:
+Recording table:
 
-| Thử nghiệm | JDK | GC | Throughput | p95/p99 | Pause time | Native memory |
+| Test | JDK | GC | Throughput | p95/p99 | Pause time | Native memory |
 |---|---|---|---:|---:|---:|---:|
 | Baseline | 25 | G1 | | | | |
-| Sau JEP 522 | 26 | G1 | | | | |
-| Hiện hành | 27 | G1 | | | | |
-| Đối chứng | 27 | Serial | | | | |
+| After JEP 522 | 26 | G1 | | | | |
+| Current | 27 | G1 | | | | |
+| Control | 27 | Serial | | | | |
 
-## 15. Checklist trước khi đánh giá nâng cấp
+## 15. Pre-Upgrade Evaluation Checklist
 
-- [ ] Xác nhận ứng dụng thực sự đang dùng G1.
-- [ ] Xác nhận JDK 26 hoặc mới hơn có implementation JEP 522.
-- [ ] Hiểu card table, remembered set và concurrent refinement là các cấu trúc/quy trình khác nhau.
-- [ ] Hiểu hai bảng thay đổi vai trò sau mỗi lần swap.
-- [ ] Không nhầm cải tiến post-write barrier với việc loại bỏ SATB pre-write barrier.
-- [ ] Không thêm flag không cần thiết để bật JEP 522.
-- [ ] Đo workload có mức reference mutation tương tự production.
-- [ ] So sánh throughput, tail latency, GC pause, CPU và native memory.
-- [ ] Dùng cùng heap, CPU quota và dữ liệu khi so sánh các JDK.
-- [ ] Kiểm tra JDK 27 default G1 trong mọi môi trường và benchmark Serial nếu có lý do.
-- [ ] Không coi mức tăng throughput công bố là cam kết cho mọi ứng dụng.
+- [ ] Confirm the application is actually using G1.
+- [ ] Confirm JDK 26 or newer includes the JEP 522 implementation.
+- [ ] Understand that card table, remembered set, and concurrent refinement are distinct structures/processes.
+- [ ] Understand that the two tables switch roles after each swap.
+- [ ] Do not confuse post-write barrier improvements with removing the SATB pre-write barrier.
+- [ ] Do not add unnecessary flags to enable JEP 522.
+- [ ] Measure workloads with reference mutation rates similar to production.
+- [ ] Compare throughput, tail latency, GC pauses, CPU, and native memory.
+- [ ] Use identical heap, CPU quota, and data when comparing JDKs.
+- [ ] Check JDK 27's default G1 in all environments and benchmark Serial if warranted.
+- [ ] Do not treat published throughput gains as guarantees for every application.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [JEP 522: G1 GC: Improve Throughput by Reducing Synchronization](https://openjdk.org/jeps/522)
 - [JDK 26 Release Notes — G1 throughput improvement](https://docs.oracle.com/en/java/javase/26/migrate/significant-changes-jdk-26-release.html)
@@ -474,4 +474,3 @@ Bảng ghi nhận:
 - [OpenJDK G1BarrierSet source](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/gc/g1/g1BarrierSet.hpp)
 - [JDK 27 Release Notes — G1 default in all environments](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html)
 - [JEP 523: Make G1 the Default Garbage Collector in All Environments](https://openjdk.org/jeps/523)
-

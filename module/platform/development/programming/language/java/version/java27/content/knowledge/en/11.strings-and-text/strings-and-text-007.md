@@ -1,60 +1,60 @@
-# ResourceBundle, Locale và định dạng theo vùng trong Java 27
+# ResourceBundle, Locale, and Locale-Aware Formatting in Java 27
 
-Ứng dụng phục vụ người dùng ở nhiều quốc gia thường phải thay đổi **ngôn ngữ hiển thị**, **cách viết số**, **tiền tệ**, **ngày giờ** và một số quy tắc xử lý văn bản. Trong Java 27, ba nhóm API quan trọng giúp giải quyết các yêu cầu này là:
+Applications serving users across multiple countries often need to vary **display language**, **number formatting**, **currency**, **dates and times**, and certain text-processing rules. In Java 27, three key groups of APIs address these requirements:
 
-- `java.util.Locale`: biểu diễn lựa chọn ngôn ngữ, chữ viết và vùng của người dùng.
-- `java.util.ResourceBundle`: truy xuất thông điệp, nhãn và tài nguyên đã được dịch theo `Locale`.
-- Các API định dạng như `java.text.MessageFormat`, `java.text.NumberFormat` và `java.time.format.DateTimeFormatter`: tạo văn bản, số và ngày giờ theo quy ước của từng locale.
+- `java.util.Locale`: represents the user's choice of language, script, and region.
+- `java.util.ResourceBundle`: retrieves messages, labels, and resources translated for a `Locale`.
+- Formatting APIs such as `java.text.MessageFormat`, `java.text.NumberFormat`, and `java.time.format.DateTimeFormatter`: produce text, numbers, and dates/times following each locale's conventions.
 
-Bài học tập trung vào cách dùng các API hiện hành của Java SE 27, cách tổ chức bản dịch UTF-8, cơ chế fallback và những lưu ý khi triển khai ứng dụng thực tế.
+This lesson focuses on using current Java SE 27 APIs, organizing UTF-8 translations, fallback mechanisms, and practical considerations for real-world application deployment.
 
-## 1. Quốc tế hóa và bản địa hóa
+## 1. Internationalization and Localization
 
-**Quốc tế hóa (internationalization, i18n)** là thiết kế ứng dụng sao cho có thể thích nghi với nhiều ngôn ngữ và vùng mà không phải sửa logic nghiệp vụ cho từng thị trường.
+**Internationalization (i18n)** is designing an application so it can adapt to multiple languages and regions without modifying business logic for each market.
 
-**Bản địa hóa (localization, l10n)** là cung cấp bản dịch và các quy tắc trình bày cụ thể cho một ngôn ngữ hoặc vùng.
+**Localization (l10n)** is providing translations and specific presentation rules for a given language or region.
 
-Ví dụ, một ứng dụng đặt hàng có cùng dữ liệu:
+For example, an ordering application has the same underlying data:
 
 ~~~text
-Tên người dùng: An
-Số đơn hàng: 1250
-Ngày giao dự kiến: 2026-12-02
-Giá trị thanh toán: 1250000 VND
+User name: An
+Order count: 1250
+Expected delivery date: 2026-12-02
+Payment amount: 1250000 VND
 ~~~
 
-Nhưng có thể hiển thị bằng tiếng Việt hoặc tiếng Anh, với cách viết số và ngày tương ứng. **Giá trị dữ liệu không đổi**, còn biểu diễn cho người dùng thay đổi theo locale.
+Yet it can be displayed in Vietnamese or English, with corresponding number and date conventions. **The data values do not change**, while the user-facing representation varies by locale.
 
-Cần phân biệt ba vấn đề:
+Three concerns must be separated:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Answers the question | Example |
 |---|---|---|
-| Ngôn ngữ | Người dùng đọc thông điệp bằng tiếng gì? | Tiếng Việt, tiếng Anh |
-| Vùng và quy ước hiển thị | Số, ngày và ký hiệu được trình bày thế nào? | `vi-VN`, `en-US` |
-| Múi giờ | Một thời điểm xảy ra lúc mấy giờ tại nơi quan sát? | `Asia/Ho_Chi_Minh`, `Europe/Paris` |
+| Language | What language does the user read messages in? | Vietnamese, English |
+| Region and display conventions | How are numbers, dates, and symbols formatted? | `vi-VN`, `en-US` |
+| Time zone | What local time did an instant occur at the observer's location? | `Asia/Ho_Chi_Minh`, `Europe/Paris` |
 
-`Locale` không tự dịch văn bản do ứng dụng viết và cũng không tự xác định múi giờ. Cần cung cấp bản dịch bằng `ResourceBundle` và chọn `ZoneId` khi bài toán liên quan đến thời điểm tuyệt đối.
+`Locale` does not automatically translate application-authored text and does not determine the time zone. Provide translations via `ResourceBundle` and choose a `ZoneId` when the problem involves absolute instants.
 
-## 2. Locale: ngôn ngữ, vùng và BCP 47
+## 2. Locale: Language, Region, and BCP 47
 
-`Locale` thuộc gói `java.util`. Đối tượng này mô tả sở thích ngôn ngữ và vùng, thường dựa trên **thẻ ngôn ngữ BCP 47** (language tag).
+`Locale` belongs to the `java.util` package. This object describes language and regional preferences, typically based on a **BCP 47 language tag**.
 
-Một số ví dụ:
+Examples:
 
-| Language tag | Ý nghĩa thông thường |
+| Language tag | Common meaning |
 |---|---|
-| `vi` | Tiếng Việt, chưa chỉ định vùng |
-| `vi-VN` | Tiếng Việt tại Việt Nam |
-| `en-US` | Tiếng Anh tại Hoa Kỳ |
-| `en-GB` | Tiếng Anh tại Vương quốc Anh |
-| `fr-FR` | Tiếng Pháp tại Pháp |
-| `zh-Hant-TW` | Tiếng Trung, chữ phồn thể, tại Đài Loan |
+| `vi` | Vietnamese, region unspecified |
+| `vi-VN` | Vietnamese in Vietnam |
+| `en-US` | English in the United States |
+| `en-GB` | English in the United Kingdom |
+| `fr-FR` | French in France |
+| `zh-Hant-TW` | Chinese, Traditional script, in Taiwan |
 
-Trong language tag, các thành phần thường được nối bằng dấu gạch ngang (`-`). Mã ngôn ngữ thường viết thường, mã vùng thường viết hoa và mã chữ viết sử dụng cách viết như `Hant` hoặc `Latn`.
+In a language tag, subtags are typically joined with hyphens (`-`). Language codes are usually lowercase, region codes uppercase, and script codes written like `Hant` or `Latn`.
 
-### 2.1. Tạo và đọc Locale
+### 2.1. Creating and Reading a Locale
 
-Với Java 27, cách đơn giản là `Locale.forLanguageTag(...)`:
+In Java 27, the simplest approach is `Locale.forLanguageTag(...)`:
 
 ~~~java
 import java.util.Locale;
@@ -64,25 +64,25 @@ public class LocaleExample {
         Locale vietnam = Locale.forLanguageTag("vi-VN");
         Locale britishEnglish = Locale.forLanguageTag("en-GB");
 
-        System.out.println(vietnam.getLanguage());      // vi
-        System.out.println(vietnam.getCountry());       // VN
-        System.out.println(vietnam.toLanguageTag());    // vi-VN
+        System.out.println(vietnam.getLanguage());         // vi
+        System.out.println(vietnam.getCountry());          // VN
+        System.out.println(vietnam.toLanguageTag());       // vi-VN
         System.out.println(britishEnglish.toLanguageTag()); // en-GB
     }
 }
 ~~~
 
-Bạn cũng có thể dùng `Locale.of("vi", "VN")` nếu đã có riêng mã ngôn ngữ và mã vùng. Với dữ liệu đầu vào là language tag, `forLanguageTag` thể hiện rõ ý định và giữ các thành phần BCP 47 phù hợp.
+You can also use `Locale.of("vi", "VN")` when you already have separate language and region codes. When input arrives as a language tag, `forLanguageTag` expresses intent clearly and preserves appropriate BCP 47 components.
 
-`Locale.ROOT` là locale trung lập về ngôn ngữ và vùng. Nó hữu ích cho một số thao tác cần kết quả độc lập với ngôn ngữ người dùng; đây không phải lựa chọn để dịch hoặc trình bày nội dung cho người dùng.
+`Locale.ROOT` is the language- and region-neutral locale. It is useful for operations needing results independent of the user's language; it is not a choice for translating or presenting user-facing content.
 
-### 2.2. Language tag hợp lệ khác với bản dịch được hỗ trợ
+### 2.2. Valid Language Tags Differ from Supported Translations
 
-`Locale.forLanguageTag("fr-FR")` tạo ra một đối tượng `Locale`; điều đó **không có nghĩa** ứng dụng đã có bản dịch tiếng Pháp.
+`Locale.forLanguageTag("fr-FR")` creates a `Locale` object; that **does not mean** the application already has French translations.
 
-Tương tự, runtime có thể có dữ liệu định dạng cho một locale, nhưng ứng dụng vẫn cần tự cung cấp nhãn, nội dung và thông điệp phù hợp.
+Similarly, the runtime may include formatting data for a locale, yet the application must still supply its own labels, content, and messages.
 
-`Locale.forLanguageTag` có cách xử lý linh hoạt đối với một số thẻ không đúng cú pháp. Khi đầu vào là chuỗi do người dùng gửi, hãy xác thực và kiểm tra danh sách locale thực sự được ứng dụng hỗ trợ. Nếu cần kiểm tra nghiêm ngặt cú pháp BCP 47, có thể dùng `Locale.Builder`:
+`Locale.forLanguageTag` handles certain malformed tags leniently. When input is a user-submitted string, validate it and check against the list of locales the application actually supports. If strict BCP 47 syntax validation is needed, use `Locale.Builder`:
 
 ~~~java
 import java.util.IllformedLocaleException;
@@ -95,17 +95,17 @@ static Locale parseStrictly(String tag) {
                 .build();
     } catch (IllformedLocaleException ex) {
         throw new IllegalArgumentException(
-                "Language tag không hợp lệ: " + tag, ex
+                "Invalid language tag: " + tag, ex
         );
     }
 }
 ~~~
 
-Kiểm tra cú pháp chỉ là một bước; ứng dụng còn phải quyết định có hỗ trợ locale đó hay không.
+Syntax validation is only one step; the application must also decide whether to support that locale.
 
-### 2.3. Default Locale và Locale.Category
+### 2.3. Default Locale and Locale.Category
 
-JVM có locale mặc định. Có thể đọc bằng:
+The JVM has a default locale. You can read it via:
 
 ~~~java
 Locale current = Locale.getDefault();
@@ -117,28 +117,28 @@ Locale forDisplay =
         Locale.getDefault(Locale.Category.DISPLAY);
 ~~~
 
-Hai category có ý nghĩa khác nhau: `FORMAT` dành cho quy ước định dạng, còn `DISPLAY` liên quan đến tên hiển thị của ngôn ngữ và vùng.
+The two categories serve different meanings: `FORMAT` governs formatting conventions, whereas `DISPLAY` applies to display names of languages and regions.
 
-Trong ứng dụng có nhiều người dùng hoặc nhiều yêu cầu xử lý đồng thời, nên **truyền Locale tường minh** vào API cần sử dụng:
+In applications with multiple users or concurrent requests, **pass Locale explicitly** to the APIs being used:
 
 ~~~java
 Locale locale = Locale.forLanguageTag("vi-VN");
 NumberFormat format = NumberFormat.getNumberInstance(locale);
 ~~~
 
-`Locale.setDefault(...)` thay đổi cài đặt chung trong JVM, có thể ảnh hưởng tới các thành phần khác. Vì thế, không nên thay đổi locale mặc định toàn ứng dụng mỗi khi một người dùng chuyển ngôn ngữ.
+`Locale.setDefault(...)` alters a global JVM setting and can affect other components. Therefore, never mutate the application-wide default locale whenever a single user switches languages.
 
-## 3. ResourceBundle là gì?
+## 3. What Is ResourceBundle?
 
-`ResourceBundle` là API dùng để tra cứu tài nguyên theo **khóa (key)** và locale. Một bộ tài nguyên thường chứa các nhãn, tiêu đề, thông báo và mẫu câu của ứng dụng.
+`ResourceBundle` is an API for looking up resources by **key** and locale. A resource bundle typically stores application labels, headings, notifications, and sentence templates.
 
-Ví dụ, thay vì viết trực tiếp:
+For instance, instead of hardcoding:
 
 ~~~java
-System.out.println("Chào mừng bạn quay lại!");
+System.out.println("Welcome back!");
 ~~~
 
-ứng dụng có thể tra cứu:
+an application can look it up:
 
 ~~~java
 ResourceBundle bundle =
@@ -147,23 +147,23 @@ ResourceBundle bundle =
 System.out.println(bundle.getString("welcome.back"));
 ~~~
 
-Lời gọi trên tìm giá trị của khóa `welcome.back` trong bộ tài nguyên thích hợp với `locale`. Văn bản tiếng Việt hay tiếng Anh nằm trong các file tài nguyên, còn mã nghiệp vụ chỉ quan tâm đến khóa.
+This call searches for the value of key `welcome.back` in the bundle appropriate for `locale`. Vietnamese or English text lives in resource files, while business code only references the key.
 
-Ưu điểm:
+Benefits:
 
-- Tách bản dịch khỏi mã Java.
-- Giữ các khóa dùng chung giữa các ngôn ngữ.
-- Hỗ trợ chọn bản dịch theo ngôn ngữ và vùng.
-- Có cơ chế tìm tài nguyên ở locale cha khi khóa hoặc bundle cụ thể không có.
-- Cho phép đưa thêm ngôn ngữ mà không phải sao chép logic nghiệp vụ.
+- Separates translations from Java code.
+- Keeps shared keys consistent across languages.
+- Supports selecting translations by language and region.
+- Includes a parent-locale lookup mechanism when a key or specific bundle is missing.
+- Allows adding new languages without duplicating business logic.
 
-**ResourceBundle không phải hệ thống dịch tự động.** Nội dung của mỗi khóa phải do ứng dụng hoặc quy trình dịch thuật cung cấp.
+**ResourceBundle is not an automatic translation system.** The content for each key must be supplied by the application or a localization workflow.
 
-## 4. Tổ chức bundle bằng file .properties
+## 4. Organizing Bundles with `.properties` Files
 
-Đối với bản dịch chuỗi đơn giản, cách triển khai phổ biến là file `.properties` được Java nạp thông qua `PropertyResourceBundle`.
+For plain string translations, the standard implementation uses `.properties` files loaded by Java through `PropertyResourceBundle`.
 
-Ví dụ cấu trúc dự án:
+Example project layout:
 
 ~~~text
 locale-demo/
@@ -178,20 +178,20 @@ locale-demo/
 └── out/
 ~~~
 
-Các file thuộc cùng một họ (bundle family) với **base name** là `i18n.messages`.
+These files belong to the same bundle family with the **base name** `i18n.messages`.
 
-| File | Trường hợp áp dụng |
+| File | When applied |
 |---|---|
-| `messages.properties` | Bundle gốc, dùng làm tài nguyên dự phòng |
-| `messages_vi.properties` | Bản dịch tiếng Việt nói chung |
-| `messages_vi_VN.properties` | Điều chỉnh riêng cho tiếng Việt tại Việt Nam |
-| `messages_en.properties` | Bản dịch tiếng Anh |
+| `messages.properties` | Root bundle, used as the fallback resource |
+| `messages_vi.properties` | General Vietnamese translation |
+| `messages_vi_VN.properties` | Regional overrides for Vietnamese in Vietnam |
+| `messages_en.properties` | English translation |
 
-Lưu ý sự khác biệt: language tag dùng dấu gạch ngang (`vi-VN`), trong khi tên file bundle dùng dấu gạch dưới (`messages_vi_VN.properties`). Dấu chấm trong base name `i18n.messages` tương ứng với thư mục `i18n/messages...`.
+Note the difference: language tags use hyphens (`vi-VN`), whereas bundle filenames use underscores (`messages_vi_VN.properties`). Dots in the base name `i18n.messages` correspond to the directory path `i18n/messages...`.
 
-### 4.1. Khai báo nội dung cho từng bundle
+### 4.1. Defining Content for Each Bundle
 
-Nội dung `resources/i18n/messages.properties`:
+Contents of `resources/i18n/messages.properties`:
 
 ~~~properties
 app.title=Localization example
@@ -200,7 +200,7 @@ order.count=You have {0,number,integer} orders.
 delivery.date=Expected delivery date:
 ~~~
 
-Nội dung `resources/i18n/messages_vi.properties`:
+Contents of `resources/i18n/messages_vi.properties`:
 
 ~~~properties
 app.title=Ví dụ bản địa hóa
@@ -209,13 +209,13 @@ order.count=Bạn có {0,number,integer} đơn hàng.
 delivery.date=Ngày giao hàng dự kiến:
 ~~~
 
-Nội dung `resources/i18n/messages_vi_VN.properties`:
+Contents of `resources/i18n/messages_vi_VN.properties`:
 
 ~~~properties
 app.title=Ví dụ bản địa hóa tại Việt Nam
 ~~~
 
-Nội dung `resources/i18n/messages_en.properties`:
+Contents of `resources/i18n/messages_en.properties`:
 
 ~~~properties
 app.title=Localization example
@@ -224,23 +224,23 @@ order.count=You have {0,number,integer} orders.
 delivery.date=Expected delivery date:
 ~~~
 
-File `messages_vi_VN.properties` chỉ ghi đè khóa `app.title`. Các khóa khác có thể được tìm trong bundle cha `messages_vi.properties` rồi đến bundle gốc.
+`messages_vi_VN.properties` overrides only the `app.title` key. Other keys can be resolved from the parent bundle `messages_vi.properties` and then the root bundle.
 
-### 4.2. UTF-8 trong Java 27
+### 4.2. UTF-8 in Java 27
 
-File `.properties` chứa tiếng Việt nên được lưu bằng **UTF-8**. `PropertyResourceBundle` trong Java hiện đại hỗ trợ đọc UTF-8 theo mặc định khi được nạp từ luồng byte; có cơ chế thử đọc lại với ISO-8859-1 nếu phát hiện dữ liệu UTF-8 không hợp lệ trong chế độ mặc định.
+`.properties` files containing Vietnamese should be saved in **UTF-8**. `PropertyResourceBundle` in modern Java supports reading UTF-8 by default when loaded from byte streams; it includes fallback to ISO-8859-1 if invalid UTF-8 sequences are detected in default mode.
 
-Với dự án mới, nên chuẩn hóa toàn bộ file bản dịch thành UTF-8 để có thể đọc và chỉnh sửa trực tiếp:
+For new projects, standardize all translation files on UTF-8 so they can be read and edited directly:
 
 ~~~properties
-account.created=Tài khoản đã được tạo thành công.
+account.created=Your account has been created successfully.
 ~~~
 
-Không cần chuyển mọi chữ tiếng Việt sang chuỗi escape Unicode kiểu cũ. Tuy nhiên, **các ký tự cú pháp của file properties vẫn có ý nghĩa riêng**, chẳng hạn `=`, `:`, `#`, `!` hoặc dấu gạch chéo ngược. Nếu cần chúng ở vị trí đặc biệt trong khóa hoặc giá trị, phải áp dụng quy tắc escaping của định dạng properties.
+There is no need to convert every accented character into legacy Unicode escape sequences. However, **syntax characters of properties files still carry special meaning**, such as `=`, `:`, `#`, `!`, or backslashes. If they are needed in special positions within a key or value, apply properties-format escaping rules.
 
-## 5. Ví dụ hoàn chỉnh: nạp ResourceBundle theo Locale
+## 5. Complete Example: Loading ResourceBundle by Locale
 
-Tạo file `src/I18nDemo.java`:
+Create `src/I18nDemo.java`:
 
 ~~~java
 import java.text.MessageFormat;
@@ -286,37 +286,37 @@ public class I18nDemo {
 }
 ~~~
 
-Chương trình nhận language tag qua đối số dòng lệnh, dùng cùng locale cho cả bản dịch thông điệp và định dạng dữ liệu.
+The program accepts a language tag via command-line arguments and uses the same locale for both message translations and data formatting.
 
-Từ thư mục gốc dự án, biên dịch:
+From the project root directory, compile:
 
 ~~~shell
 javac -encoding UTF-8 -d out src/I18nDemo.java
 ~~~
 
-Chạy trên **Windows**:
+Run on **Windows**:
 
 ~~~powershell
 java -cp "out;resources" I18nDemo vi-VN
 java -cp "out;resources" I18nDemo en-US
 ~~~
 
-Chạy trên **Linux/macOS**:
+Run on **Linux/macOS**:
 
 ~~~shell
 java -cp "out:resources" I18nDemo vi-VN
 java -cp "out:resources" I18nDemo en-US
 ~~~
 
-Thư mục `resources` cần có trên class path để JVM tìm thấy `i18n/messages.properties`. Lệnh `javac` biên dịch mã Java; nó **không tự sao chép các file .properties** vào thư mục `out`.
+The `resources` directory must be on the classpath so the JVM can locate `i18n/messages.properties`. The `javac` command compiles Java code; it **does not automatically copy `.properties` files** into `out`.
 
-Khi chạy bằng `vi-VN`, chương trình sẽ chọn tiêu đề của `messages_vi_VN.properties`, kế thừa các thông điệp khác từ bundle tiếng Việt, rồi định dạng số và ngày theo dữ liệu locale tương ứng. Với `en-US`, chương trình dùng bundle tiếng Anh và các quy ước định dạng tiếng Anh tại Hoa Kỳ.
+When run with `vi-VN`, the program picks the title from `messages_vi_VN.properties`, inherits the remaining messages from the Vietnamese bundle, and formats numbers and dates using the corresponding locale data. With `en-US`, the program uses the English bundle and US English formatting conventions.
 
-Dấu phân cách hàng nghìn, cách viết tháng và một số chi tiết trình bày có thể thay đổi theo dữ liệu locale đi kèm JDK. Do đó, không nên lấy một chuỗi kết quả đã in trên máy A làm hợp đồng bắt buộc cho mọi bản JDK hoặc mọi hệ điều hành.
+Thousands separators, month names, and presentation details can vary depending on the locale data bundled with the JDK. Therefore, do not treat a formatted output string printed on machine A as an immutable contract across every JDK release or operating system.
 
-## 6. Cơ chế tìm kiếm và fallback của ResourceBundle
+## 6. ResourceBundle Lookup and Fallback Mechanism
 
-Lời gọi:
+The call:
 
 ~~~java
 Locale locale = Locale.forLanguageTag("vi-VN");
@@ -324,7 +324,7 @@ ResourceBundle bundle =
         ResourceBundle.getBundle("i18n.messages", locale);
 ~~~
 
-thường tìm các ứng viên theo thứ tự cụ thể nhất đến tổng quát hơn:
+typically looks up candidates from most specific to most general:
 
 ~~~text
 i18n/messages_vi_VN.properties
@@ -336,9 +336,9 @@ i18n/messages_vi.properties
 i18n/messages.properties
 ~~~
 
-Nếu bundle `vi_VN` tồn tại nhưng không chứa khóa `welcome`, Java có thể tìm khóa đó ở bundle cha `vi`. Nếu các file của ngôn ngữ được yêu cầu không có, thuật toán tải bundle mặc định còn có thể xét **locale mặc định của JVM** trước khi dùng bundle gốc. Vì vậy, không nên hiểu fallback là một phép ánh xạ luôn luôn đi thẳng từ locale không hỗ trợ đến tiếng Anh.
+If the `vi_VN` bundle exists but does not contain the key `welcome`, Java can find that key in the parent `vi` bundle. If files for the requested language do not exist, the default bundle-loading algorithm may also check the **JVM's default locale** before falling back to the root bundle. Thus, do not assume fallback always maps directly from an unsupported locale to English.
 
-### 6.1. Kiểm tra locale thực tế của bundle
+### 6.1. Checking the Actual Selected Bundle Locale
 
 ~~~java
 Locale requested = Locale.forLanguageTag("vi-VN");
@@ -346,19 +346,19 @@ Locale requested = Locale.forLanguageTag("vi-VN");
 ResourceBundle bundle =
         ResourceBundle.getBundle("i18n.messages", requested);
 
-System.out.println("Yêu cầu: " + requested.toLanguageTag());
+System.out.println("Requested: " + requested.toLanguageTag());
 System.out.println("Bundle: " + bundle.getLocale().toLanguageTag());
 ~~~
 
-`getLocale()` cho biết locale của **bundle thực tế được chọn**, có thể khác locale yêu cầu khi fallback. Đối với bundle gốc, locale trả về có thể là `Locale.ROOT`.
+`getLocale()` reports the locale of the **actual selected bundle**, which can differ from the requested locale after fallback. For the root bundle, the returned locale may be `Locale.ROOT`.
 
-Phương thức này hữu ích khi chẩn đoán bản dịch bị thiếu. Tuy nhiên, nó không cho biết một khóa riêng lẻ được lấy từ bundle hiện tại hay một bundle cha.
+This method helps diagnose missing translations. However, it does not tell whether an individual key came from the leaf bundle or a parent bundle.
 
-### 6.2. Điều gì xảy ra khi không tìm được bundle hoặc khóa?
+### 6.2. What Happens When a Bundle or Key Cannot Be Found?
 
-Nếu không tìm thấy bất kỳ bundle nào phù hợp với base name, `ResourceBundle.getBundle` ném `MissingResourceException`.
+If no bundle matching the base name is found, `ResourceBundle.getBundle` throws `MissingResourceException`.
 
-Nếu tìm thấy bundle nhưng một khóa không tồn tại trong bundle và toàn bộ chuỗi cha, `bundle.getString(key)` cũng ném `MissingResourceException`.
+If a bundle is found but a key is missing from that bundle and its entire parent chain, `bundle.getString(key)` also throws `MissingResourceException`.
 
 ~~~java
 import java.util.MissingResourceException;
@@ -368,15 +368,15 @@ try {
     String label = bundle.getString("menu.settings");
     System.out.println(label);
 } catch (MissingResourceException ex) {
-    System.err.println("Thiếu khóa bản dịch: menu.settings");
+    System.err.println("Missing translation key: menu.settings");
 }
 ~~~
 
-Trong mã ví dụ, `bundle` được hiểu là đối tượng đã tải ở bước trước. Ở ứng dụng thực tế, nên kiểm tra thiếu khóa trong kiểm thử và quy trình phát hành. Bắt ngoại lệ để hiển thị văn bản tạm thời chỉ nên là lựa chọn đã được thiết kế rõ ràng, không phải cách bỏ qua lỗi dịch thuật một cách âm thầm.
+In the snippet above, `bundle` is assumed to be the object loaded in the previous step. In real applications, catch missing keys in tests and release checks. Catching the exception to display placeholder text should only be an explicit design decision, not a way to silently ignore localization bugs.
 
-### 6.3. Kiểm soát chính sách fallback
+### 6.3. Controlling Fallback Policy
 
-Đối với sản phẩm chỉ hỗ trợ một tập ngôn ngữ xác định, nên chọn locale ứng dụng hỗ trợ **trước khi** gọi `getBundle`:
+For products supporting only a defined set of languages, resolve the application's supported locale **before** calling `getBundle`:
 
 ~~~java
 import java.util.Locale;
@@ -393,38 +393,38 @@ static Locale selectSupportedLocale(String input) {
 }
 ~~~
 
-Đây là ví dụ whitelist đơn giản; sản phẩm thực tế có thể cần chuẩn hóa các language tag hợp lệ và cho phép lựa chọn ngôn ngữ theo sở thích người dùng.
+This is a simple allowlist example; production systems may also need to normalize valid language tags and match user preferences.
 
-Nếu cần chính sách fallback đặc biệt cho ứng dụng không dùng module đặt tên, `ResourceBundle.Control` có thể tùy chỉnh quá trình tìm bundle. **Trong named module, các overload của `getBundle` nhận `ResourceBundle.Control` không được hỗ trợ.** Với thiết kế module hiện đại cần provider riêng, hãy tìm hiểu cơ chế `ResourceBundleProvider`.
+If custom fallback logic is needed in an unnamed-module application, `ResourceBundle.Control` can customize bundle lookup. **In named modules, `getBundle` overloads taking `ResourceBundle.Control` are not supported.** In modern modular designs needing custom providers, look into the `ResourceBundleProvider` mechanism.
 
-Cách đơn giản nhất với nhiều ứng dụng vẫn là tổ chức đầy đủ file bundle, chỉ hỗ trợ locale đã kiểm thử và có bundle gốc hợp lệ.
+The simplest approach for most applications remains organizing complete bundle files, supporting only tested locales, and keeping a valid root bundle.
 
-## 7. Thông điệp có tham số bằng MessageFormat
+## 7. Parameterized Messages with MessageFormat
 
-Đối với thông báo chứa tên người dùng, số lượng hoặc dữ liệu động, không nên ghép chuỗi theo trật tự cố định trong mã Java:
+For messages containing user names, counts, or dynamic values, avoid concatenating fragments in fixed Java word order:
 
 ~~~java
-// Khó dịch khi mỗi ngôn ngữ có trật tự từ khác nhau
-String message = "Xin chào, " + name + "!";
+// Hard to translate when each language has different word order
+String message = "Hello, " + name + "!";
 ~~~
 
-Hãy định nghĩa cả câu trong file tài nguyên và chèn dữ liệu thông qua placeholder.
+Define the entire sentence in the resource file and insert data via placeholders.
 
-Ví dụ `messages_vi.properties`:
+Example `messages_vi.properties`:
 
 ~~~properties
 greeting=Xin chào, {0}!
 payment=Đơn {0} có {1,number,integer} sản phẩm.
 ~~~
 
-Ví dụ `messages_en.properties`:
+Example `messages_en.properties`:
 
 ~~~properties
 greeting=Hello, {0}!
 payment=Order {0} has {1,number,integer} items.
 ~~~
 
-Mã Java:
+Java code:
 
 ~~~java
 import java.text.MessageFormat;
@@ -444,7 +444,7 @@ static String translate(
 }
 ~~~
 
-Gọi phương thức:
+Calling the method:
 
 ~~~java
 String message = translate(
@@ -456,42 +456,42 @@ String message = translate(
 );
 ~~~
 
-Các placeholder quan trọng:
+Key placeholders:
 
-| Mẫu | Ý nghĩa |
+| Pattern | Meaning |
 |---|---|
-| `{0}` | Đối số thứ nhất |
-| `{1}` | Đối số thứ hai |
-| `{1,number}` | Đối số thứ hai, định dạng số theo locale |
-| `{1,number,integer}` | Đối số thứ hai, định dạng như số nguyên |
-| `{1,number,percent}` | Đối số thứ hai, định dạng tỷ lệ phần trăm |
+| `{0}` | First argument |
+| `{1}` | Second argument |
+| `{1,number}` | Second argument, formatted as a locale-aware number |
+| `{1,number,integer}` | Second argument, formatted as an integer |
+| `{1,number,percent}` | Second argument, formatted as a percentage |
 
-Người dịch có thể đổi thứ tự `{0}` và `{1}` theo ngữ pháp của ngôn ngữ đích mà không thay đổi mã Java.
+Translators can reorder `{0}` and `{1}` to match the grammar of the target language without altering Java code.
 
-### 7.1. Dấu nháy đơn trong MessageFormat
+### 7.1. Single Quotes in MessageFormat
 
-`MessageFormat` sử dụng dấu nháy đơn `'` để đánh dấu đoạn văn bản không phân tích placeholder. Vì vậy, muốn hiển thị một dấu nháy đơn trong mẫu, cần viết hai dấu nháy liên tiếp.
+`MessageFormat` uses single quotes `'` to mark text segments that should not be parsed for placeholders. Therefore, to display a literal single quote in a pattern, write two consecutive single quotes.
 
-Ví dụ:
+Example:
 
 ~~~properties
 # messages_en.properties
 message=You''re viewing {0}.
 ~~~
 
-Khi truyền `"Java"`, thông điệp hiển thị là `You're viewing Java.`.
+When `"Java"` is passed, the displayed message is `You're viewing Java.`.
 
-Nếu người dịch viết sai quy tắc escaping, placeholder có thể không được thay thế như mong đợi. Hãy kiểm tra tất cả message pattern trong quá trình kiểm thử bản địa hóa.
+If a translator violates escaping rules, placeholders may fail to substitute as expected. Validate all message patterns during localization testing.
 
-### 7.2. Giới hạn khi xử lý số nhiều và ngữ pháp phức tạp
+### 7.2. Limitations with Plurals and Complex Grammar
 
-Không phải mọi ngôn ngữ đều tạo câu số nhiều bằng cách thêm một hậu tố. `MessageFormat` chuẩn của Java hỗ trợ các kiểu định dạng và điều kiện nhất định, nhưng việc xử lý đầy đủ các quy tắc plural/gender đặc thù của từng ngôn ngữ cần được thiết kế cẩn thận.
+Not every language forms plural sentences by adding a single suffix. Standard Java `MessageFormat` supports certain formatting styles and choices, yet fully handling language-specific plural and gender rules requires careful design.
 
-Với sản phẩm có yêu cầu pluralization phức tạp, hãy chọn giải pháp có hỗ trợ quy tắc của các locale mục tiêu và kiểm thử với người dịch. Không nên tự ghép thêm "s" hoặc sao chép cấu trúc số nhiều của tiếng Anh cho tất cả các ngôn ngữ.
+For products with complex pluralization requirements, choose a solution supporting the target locales' rules and test with translators. Do not manually append `"s"` or copy English plural structures across all languages.
 
-## 8. Định dạng số, tỷ lệ và tiền tệ
+## 8. Formatting Numbers, Percentages, and Currencies
 
-`NumberFormat` nằm trong `java.text`, cung cấp các định dạng số phụ thuộc locale. Ví dụ:
+`NumberFormat` in `java.text` provides locale-dependent number formats. Example:
 
 ~~~java
 import java.text.NumberFormat;
@@ -522,15 +522,15 @@ public class NumberLocaleExample {
 }
 ~~~
 
-`getNumberInstance(locale)` chọn cách viết chữ số, dấu nhóm và dấu thập phân theo locale. `getPercentInstance(locale)` nhận một tỷ lệ, ví dụ `0.125` tương ứng với 12,5% về mặt toán học; cách hiển thị và làm tròn tùy quy tắc định dạng.
+`getNumberInstance(locale)` chooses digits, grouping separators, and decimal separators per locale. `getPercentInstance(locale)` takes a ratio, such as `0.125` mathematically corresponding to 12.5%; display and rounding depend on formatting rules.
 
-Không nên lưu dữ liệu nghiệp vụ hoặc truyền dữ liệu qua API bằng chuỗi số đã định dạng cho người dùng. Trong tính toán hãy giữ kiểu số phù hợp, còn bản địa hóa chỉ áp dụng ở lớp trình bày.
+Do not store business data or pass API payloads using user-formatted number strings. Keep appropriate numeric types for computation, and apply localization only at the presentation layer.
 
-### 8.1. Tiền tệ phụ thuộc cả locale và đơn vị tiền
+### 8.1. Currency Depends on Both Locale and Currency Unit
 
-`NumberFormat.getCurrencyInstance(locale)` thường dùng đơn vị tiền mặc định gắn với locale. Tuy nhiên, **đồng tiền của giao dịch** là dữ liệu nghiệp vụ riêng biệt.
+`NumberFormat.getCurrencyInstance(locale)` usually defaults to the currency associated with that locale. However, the **transaction currency** is a separate piece of business data.
 
-Ví dụ: một khách hàng ở Hoa Kỳ có thể đang xem giá sản phẩm bằng VND. Để định dạng số tiền với locale của người đọc và mã tiền tệ cụ thể, kết hợp `NumberFormat` và `Currency`:
+For example, a customer in the United States might view a product price in VND. To format an amount using the reader's locale and a specific currency code, combine `NumberFormat` and `Currency`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -560,21 +560,21 @@ public class CurrencyExample {
 }
 ~~~
 
-`setCurrency` thay đổi đơn vị tiền của formatter nhưng **không tự bảo đảm cập nhật số chữ số thập phân**. Vì vậy, đoạn mã trên áp dụng số chữ số thập phân mặc định của đồng tiền khi giá trị này được xác định.
+`setCurrency` changes the formatter's currency unit, yet **does not automatically guarantee updating the fraction digit count**. Therefore, the snippet explicitly applies the currency's default fraction digits when defined.
 
-Trong hệ thống tài chính, quy tắc làm tròn, số chữ số và cách biểu diễn có thể phải tuân theo nghiệp vụ riêng. `Locale` chỉ giải quyết quy ước trình bày.
+In financial systems, rounding rules, decimal precision, and representation may follow dedicated domain rules. `Locale` addresses presentation conventions only.
 
-### 8.2. Định dạng không đồng nghĩa xác thực đầu vào
+### 8.2. Formatting Is Not Input Validation
 
-`NumberFormat` cũng có thể đọc một chuỗi số theo locale bằng `parse(...)`. Tuy nhiên, việc parse có thể chấp nhận một phần của chuỗi tùy chế độ và cấu hình.
+`NumberFormat` can also parse a locale-formatted number string with `parse(...)`. However, parsing may accept only a prefix of the string depending on mode and configuration.
 
-Đối với form nhập liệu, cần kiểm tra việc toàn bộ chuỗi đã được phân tích và xác thực các quy tắc nghiệp vụ. Đừng tự ý xóa mọi dấu phẩy hoặc dấu chấm trước khi parse, vì các ký tự đó có thể mang ý nghĩa khác nhau ở từng locale.
+For input forms, verify that the entire string was parsed and validate business rules. Do not blindly strip commas or periods before parsing, because those characters carry different meanings across locales.
 
-## 9. Định dạng ngày giờ bằng java.time
+## 9. Formatting Dates and Times with java.time
 
-Với Java 27, `java.time` và `DateTimeFormatter` là lựa chọn phù hợp để làm việc với ngày giờ. API này hỗ trợ định dạng theo locale, đồng thời tách rõ ngày giờ, thời điểm và múi giờ.
+In Java 27, `java.time` and `DateTimeFormatter` are the right choices for working with dates and times. These APIs support locale-aware formatting while cleanly separating dates/times, instants, and time zones.
 
-Ví dụ định dạng ngày:
+Example formatting a date:
 
 ~~~java
 import java.time.LocalDate;
@@ -603,13 +603,13 @@ public class DateLocaleExample {
 }
 ~~~
 
-`FormatStyle` có các mức như `SHORT`, `MEDIUM`, `LONG` và `FULL`. Tùy locale và loại ngày giờ, mức này ảnh hưởng cách hiển thị tên tháng, thứ, thứ tự thành phần và độ dài biểu diễn.
+`FormatStyle` provides levels such as `SHORT`, `MEDIUM`, `LONG`, and `FULL`. Depending on the locale and date-time type, this affects month names, weekdays, component ordering, and output verbosity.
 
-Không nên dùng cùng một pattern cố định cho mọi ngôn ngữ khi muốn hiển thị theo quy ước vùng.
+Avoid using a single hardcoded pattern across all languages when you intend to display according to regional conventions.
 
-### 9.1. Locale không phải múi giờ
+### 9.1. Locale Is Not a Time Zone
 
-Một `Instant` biểu diễn một thời điểm trên dòng thời gian. Để hiển thị thời điểm đó cho người dùng, phải xác định múi giờ.
+An `Instant` represents a point on the timeline. To display that instant to a user, a time zone must be specified.
 
 ~~~java
 import java.time.Instant;
@@ -637,21 +637,21 @@ public class ZonedDateExample {
 }
 ~~~
 
-Ở đây, `Asia/Ho_Chi_Minh` quyết định giờ địa phương, còn `vi-VN` quyết định cách diễn đạt ngày giờ. Hai lựa chọn có thể độc lập: người dùng chọn tiếng Anh vẫn có thể muốn xem giờ tại Việt Nam.
+Here, `Asia/Ho_Chi_Minh` determines the local wall-clock time, while `vi-VN` determines how the date and time are phrased. The two choices can vary independently: a user selecting English may still want to view times in Vietnam.
 
-Đối với dữ liệu trao đổi giữa các hệ thống, nên dùng định dạng thời gian chuẩn hóa phù hợp như ISO 8601 hoặc một instant xác định. Dạng hiển thị theo locale dành cho giao diện người dùng.
+For data exchanged between systems, use standardized time formats such as ISO 8601 or an explicit instant. Locale-based formatting belongs in the user interface.
 
-### 9.2. DateTimeFormatter và khả năng dùng đồng thời
+### 9.2. DateTimeFormatter and Concurrency
 
-`DateTimeFormatter` là một đối tượng không thay đổi sau khi tạo (immutable) và có thể được tái sử dụng an toàn giữa các luồng.
+`DateTimeFormatter` is immutable once created and can be safely reused across threads.
 
-Ngược lại, các formatter như `NumberFormat` và `MessageFormat` nhìn chung không được đồng bộ hóa để dùng chung khi có nhiều luồng cùng thao tác. Nên tạo formatter riêng cho từng xử lý hoặc bảo vệ việc truy cập đồng thời theo thiết kế ứng dụng.
+By contrast, formatters such as `NumberFormat` and `MessageFormat` are generally not synchronized for shared concurrent use across threads. Create separate instances per operation or guard concurrent access according to your application design.
 
-## 10. Sắp xếp chuỗi và chuyển chữ hoa, chữ thường
+## 10. String Sorting and Case Conversion
 
-Bản địa hóa còn ảnh hưởng cách xử lý văn bản. Thứ tự sắp xếp theo ngôn ngữ không nhất thiết trùng với thứ tự mã Unicode của `String.compareTo`.
+Localization also affects text processing. Linguistic sorting order does not necessarily match the Unicode code-unit order of `String.compareTo`.
 
-### 10.1. Dùng Collator cho thứ tự theo ngôn ngữ
+### 10.1. Using Collator for Linguistic Ordering
 
 ~~~java
 import java.text.Collator;
@@ -673,11 +673,11 @@ public class CollationExample {
 }
 ~~~
 
-`Collator` áp dụng quy tắc đối chiếu văn bản theo locale khi dữ liệu runtime hỗ trợ. Có thể điều chỉnh mức độ phân biệt chữ hoa, chữ thường hoặc dấu theo yêu cầu; đừng giả định thứ tự kết quả luôn giống nhau giữa mọi bộ dữ liệu locale.
+`Collator` applies locale-specific text collation rules when supported by runtime data. You can tune sensitivity to case or diacritics as required; do not assume sort results remain identical across every locale dataset.
 
-Khi cần một thứ tự ổn định cho khóa máy hoặc giao thức, hãy xác định quy tắc riêng; thứ tự theo locale thường phù hợp cho danh sách hiển thị cho người dùng.
+When a stable order is needed for machine keys or protocols, define explicit rules; locale-based ordering is typically suited for user-facing lists.
 
-### 10.2. Chuyển chữ hoa và chữ thường theo Locale
+### 10.2. Locale-Aware Case Conversion
 
 ~~~java
 String input = "Istanbul";
@@ -689,15 +689,15 @@ String forMachine =
         input.toLowerCase(Locale.ROOT);
 ~~~
 
-Một số ngôn ngữ có quy tắc chuyển chữ khác tiếng Anh. Vì vậy, khi chuyển chữ cho nội dung hiển thị hoặc tìm kiếm theo ngôn ngữ người dùng, hãy xem xét locale cụ thể.
+Some languages have case-conversion rules that differ from English. Therefore, when converting case for displayed content or user-language search, account for the specific locale.
 
-`Locale.ROOT` hữu ích khi muốn giảm phụ thuộc vào locale mặc định trong thao tác trên các định danh kỹ thuật. Tuy nhiên, chuyển chữ thường không phải phép chuẩn hóa đủ cho mọi loại mã định danh hay mọi bài toán so khớp Unicode.
+`Locale.ROOT` is useful when reducing dependence on the default locale in operations on technical identifiers. However, lowercasing alone is not sufficient normalization for every identifier type or Unicode matching problem.
 
-## 11. Tổ chức tài nguyên khi đóng gói ứng dụng
+## 11. Packaging Resources When Building Applications
 
-Trong ví dụ chạy từ dòng lệnh, chúng ta thêm cả thư mục `out` và `resources` vào class path. Khi dùng Maven, Gradle hoặc một công cụ build khác, hãy cấu hình để file tài nguyên được **đóng gói vào vị trí tương ứng trên runtime class path hoặc bên trong module**.
+In the command-line example, we added both `out` and `resources` to the classpath. When using Maven, Gradle, or another build tool, configure resource files so they are **packaged into the matching location on the runtime classpath or inside the module**.
 
-Ví dụ, trong JAR thông thường:
+For example, in a standard JAR:
 
 ~~~text
 app.jar
@@ -709,101 +709,101 @@ app.jar
     └── messages_en.properties
 ~~~
 
-Khi đó, `ResourceBundle.getBundle("i18n.messages", locale)` có thể tìm tài nguyên tương ứng.
+`ResourceBundle.getBundle("i18n.messages", locale)` can then locate the appropriate resources.
 
-Với ứng dụng dùng Java Platform Module System, việc nạp tài nguyên còn chịu các quy tắc đóng gói và khả năng truy cập tài nguyên của module. Tài nguyên nằm trong module đang gọi có thể được nạp theo cách thích hợp; khi phân phối bundle qua các provider module riêng, cần dùng các cơ chế module và `ResourceBundleProvider` tương ứng.
+In applications using the Java Platform Module System, resource loading is also governed by module encapsulation and resource accessibility rules. Resources inside the calling module can be loaded appropriately; when distributing bundles across separate provider modules, use the module mechanisms and `ResourceBundleProvider`.
 
-`ResourceBundle` cũng có cơ chế cache. Việc thay đổi file `.properties` trong lúc ứng dụng đang chạy không bảo đảm các lần gọi tiếp theo sẽ lập tức thấy bản dịch mới. Nếu sản phẩm cần nạp lại bản dịch lúc runtime, phải thiết kế rõ cơ chế reload và vòng đời cache.
+`ResourceBundle` also caches loaded bundles. Modifying `.properties` files while the application is running does not guarantee subsequent calls will immediately see new translations. If a product requires runtime translation reloading, design cache invalidation and reload lifecycles explicitly.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Fixes
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `MissingResourceException` khi gọi `getBundle` | Không tìm thấy bộ tài nguyên phù hợp với base name | Kiểm tra tên package, đường dẫn tài nguyên, class path hoặc cấu hình module |
-| `MissingResourceException` khi gọi `getString` | Khóa không có trong bundle và các bundle cha | So sánh bộ khóa giữa các file, thêm khóa bị thiếu hoặc xây dựng fallback có chủ đích |
-| Bản dịch không đúng ngôn ngữ yêu cầu | Xảy ra fallback sang locale mặc định hoặc bundle gốc | Kiểm tra `bundle.getLocale()` và danh sách ngôn ngữ đã hỗ trợ |
-| Tiếng Việt bị lỗi ký tự | File không phải UTF-8 hoặc xử lý encoding sai | Lưu resources bằng UTF-8 và kiểm tra quá trình đóng gói |
-| Placeholder `{0}` không được thay | Chưa gọi `MessageFormat` hoặc mẫu có lỗi dấu nháy | Kiểm tra pattern và quy tắc escaping dấu `'` |
-| Số và ngày có định dạng không nhất quán | Dùng locale mặc định ở một vài nhánh xử lý | Truyền cùng `Locale` tường minh đến các formatter |
-| Tiền tệ hiển thị sai đơn vị | Lấy đơn vị tiền mặc định của locale thay vì từ giao dịch | Lưu ISO currency code và chọn `Currency` theo nghiệp vụ |
-| Giờ hiển thị sai | Chỉ đổi locale mà không xác định `ZoneId` | Chuyển `Instant` sang múi giờ mong muốn trước khi định dạng |
-| Thứ tự danh sách tên không đúng kỳ vọng | Sắp xếp bằng `String.compareTo` theo mã ký tự | Cân nhắc `Collator` ứng với ngôn ngữ người dùng |
-| Thay file dịch mà ứng dụng vẫn hiển thị bản cũ | Bundle được cache hoặc file chưa được đóng gói lại | Thiết kế quy trình triển khai/reload và kiểm tra nội dung gói chạy |
+| `MissingResourceException` when calling `getBundle` | No resource bundle matches the base name | Check package name, resource path, classpath, or module configuration |
+| `MissingResourceException` when calling `getString` | Key is absent from the bundle and parent bundles | Compare key sets across files, add missing keys, or build intentional fallback |
+| Translation appears in the wrong language | Fell back to the default locale or root bundle | Inspect `bundle.getLocale()` and the supported language list |
+| Vietnamese characters are corrupted | File is not UTF-8 or encoding handling is wrong | Save resources in UTF-8 and inspect packaging |
+| Placeholder `{0}` is not substituted | `MessageFormat` was not called, or pattern has quote errors | Check the pattern and single-quote `'` escaping rules |
+| Numbers and dates format inconsistently | Default locale used in some code paths | Pass the same explicit `Locale` to all formatters |
+| Currency shows the wrong unit | Used locale's default currency instead of transaction currency | Store ISO currency code and select `Currency` from business data |
+| Displayed time is wrong | Changed locale without setting `ZoneId` | Convert `Instant` to the target time zone before formatting |
+| List of names sorts unexpectedly | Sorted with `String.compareTo` by character codes | Consider `Collator` matching the user's language |
+| Updating translation files still shows old text | Bundle is cached or file was not repackaged | Design deployment/reload workflow and inspect runtime artifact |
 
-### 12.1. Đừng dùng kết quả hiển thị để kiểm tra chính xác dữ liệu
+### 12.1. Do Not Use Display Output to Verify Data Accuracy
 
-Dấu nhóm hàng nghìn, dấu thập phân, cách viết tháng và tên tiền tệ là phần **trình bày**. Tại tầng dữ liệu và logic nghiệp vụ, dùng kiểu phù hợp như `BigDecimal`, `LocalDate`, `Instant` và mã tiền tệ ISO.
+Thousands separators, decimal points, month spellings, and currency symbols belong to **presentation**. At the data and business-logic layers, use appropriate types such as `BigDecimal`, `LocalDate`, `Instant`, and ISO currency codes.
 
-Khi viết kiểm thử, hãy tách hai nhóm:
+When writing tests, separate two categories:
 
-- Kiểm thử **giá trị nghiệp vụ** không phụ thuộc locale.
-- Kiểm thử **bản địa hóa** theo các locale và phiên bản dữ liệu runtime được ứng dụng hỗ trợ.
+- Tests for **business values** independent of locale.
+- Tests for **localization** across the locales and runtime data versions supported by the application.
 
-Các chuỗi đầu ra có thể chịu ảnh hưởng của phiên bản CLDR và JDK, do đó cần kiểm soát môi trường chạy khi so sánh văn bản định dạng chính xác.
+Formatted strings can be affected by CLDR and JDK versions, so control the runtime environment when asserting exact formatted text.
 
-### 12.2. Kiểm thử ResourceBundle theo một ma trận locale
+### 12.2. Testing ResourceBundle Across a Locale Matrix
 
-Ví dụ ứng dụng hỗ trợ `vi-VN` và `en-US`. Có thể kiểm tra:
+Suppose an application supports `vi-VN` and `en-US`. You can verify:
 
-1. Mỗi locale được hỗ trợ tải được bundle thành công.
-2. Các khóa bắt buộc như `app.title`, `welcome` và `order.count` đều tồn tại.
-3. Các pattern `MessageFormat` hợp lệ và giữ đúng placeholder.
-4. Một số đầu vào đại diện được định dạng đúng: `0`, số âm, số thập phân, tỷ lệ phần trăm, ngày gần ranh giới tháng/năm.
-5. Nội dung tiếng Việt còn nguyên dấu sau build và đóng gói.
-6. Locale không được hỗ trợ được xử lý đúng theo chính sách của ứng dụng.
-7. Thời điểm được định dạng bằng múi giờ đã chọn, độc lập với ngôn ngữ.
+1. Each supported locale loads its bundle successfully.
+2. Required keys such as `app.title`, `welcome`, and `order.count` exist.
+3. `MessageFormat` patterns are syntactically valid and retain the right placeholders.
+4. Representative inputs format properly: `0`, negative numbers, decimals, percentages, and dates near month/year boundaries.
+5. Vietnamese diacritics remain intact after build and packaging.
+6. Unsupported locales are handled per application policy.
+7. Instants format using the selected time zone, independent of language.
 
-## 13. Quy trình áp dụng trong dự án thực tế
+## 13. Applying This Workflow in Real Projects
 
-Một cách tổ chức dễ duy trì là:
+A maintainable architecture looks like:
 
 ~~~text
-Request / cấu hình người dùng
+Request / user preferences
            |
            v
-  Xác định language tag
+   Determine language tag
            |
            v
-  Kiểm tra locale hỗ trợ
+  Validate supported locale
            |
            v
-    Locale của yêu cầu
-       /           \
-      v             v
-ResourceBundle   Formatter theo locale
-   (thông điệp)   (số, ngày, tiền tệ)
-      \             /
-       v           v
-        Giao diện hiển thị
+     Request Locale
+       /          \
+      v            v
+ResourceBundle   Locale-aware formatters
+  (messages)     (numbers, dates, currency)
+      \            /
+       v          v
+       Presentation UI
 ~~~
 
-Đối với mỗi request hoặc phiên làm việc, sử dụng locale đã chọn một cách nhất quán. Khi hiển thị thời điểm, tiếp tục dùng múi giờ đã xác định. Khi hiển thị tiền tệ, dùng mã tiền của giao dịch và quy tắc làm tròn nghiệp vụ.
+For each request or session, use the selected locale consistently. When displaying instants, also apply the determined time zone. When displaying currency, use the transaction's currency code and business rounding rules.
 
-Một số nguyên tắc thực hành:
+Practical guidelines:
 
-- Đặt tên khóa theo ý nghĩa ổn định, ví dụ `checkout.total` hoặc `account.created`.
-- Dịch toàn bộ câu, không ghép các mảnh câu cố định theo ngữ pháp của một ngôn ngữ.
-- Giữ thống nhất tên và kiểu placeholder giữa các bản dịch.
-- Đảm bảo các file tài nguyên được đóng gói cùng ứng dụng và lưu dưới UTF-8.
-- Dùng `MessageFormat` cho thông điệp tham số, `NumberFormat` cho số/tiền tệ và `DateTimeFormatter` cho ngày giờ.
-- Tách locale, múi giờ và mã tiền tệ; ba khái niệm này phục vụ ba mục đích khác nhau.
-- Kiểm tra fallback, khóa thiếu và bản dịch thiếu trước khi phát hành.
-- Không thay đổi locale mặc định của toàn JVM theo từng người dùng.
+- Name keys after stable semantics, e.g., `checkout.total` or `account.created`.
+- Translate complete sentences; do not concatenate sentence fragments based on one language's grammar.
+- Keep placeholder names/indexes and types consistent across translations.
+- Ensure resource files are packaged with the application and saved as UTF-8.
+- Use `MessageFormat` for parameterized messages, `NumberFormat` for numbers/currencies, and `DateTimeFormatter` for dates/times.
+- Keep locale, time zone, and currency code separate; they serve three distinct purposes.
+- Check fallbacks, missing keys, and missing translations before release.
+- Never alter the JVM-wide default locale per user.
 
-## 14. Những điểm cần ghi nhớ
+## 14. Key Takeaways
 
-- `Locale` biểu diễn ngôn ngữ/vùng, nhưng không tự cung cấp bản dịch ứng dụng.
-- `ResourceBundle` nạp tài nguyên theo base name và locale, hỗ trợ tìm khóa qua chuỗi bundle cha.
-- Tên file `.properties` dùng hậu tố như `_vi_VN`, trong khi language tag BCP 47 dùng `vi-VN`.
-- Java 27 hỗ trợ file `.properties` UTF-8; nên lưu tiếng Việt trực tiếp dưới UTF-8.
-- `ResourceBundle` có fallback qua locale cha và có thể xét locale mặc định của JVM; cần kiểm tra chính sách fallback.
-- `MessageFormat` cho phép thay đổi trật tự placeholder theo từng ngôn ngữ.
-- `NumberFormat` và `DateTimeFormatter` nhận locale tường minh để trình bày dữ liệu theo vùng.
-- `Currency` và `ZoneId` là dữ liệu riêng: locale không đủ để xác định tiền tệ giao dịch hoặc múi giờ.
-- `Collator` phù hợp hơn phép so sánh mã ký tự khi sắp xếp văn bản cho người dùng.
-- Để ứng dụng ổn định, hãy lưu dữ liệu dưới dạng có cấu trúc, bản địa hóa ở lớp hiển thị và kiểm thử các locale thực sự được hỗ trợ.
+- `Locale` represents language/region, but does not automatically supply application translations.
+- `ResourceBundle` loads resources by base name and locale, supporting key lookup along a parent bundle chain.
+- `.properties` filenames use suffixes like `_vi_VN`, whereas BCP 47 language tags use `vi-VN`.
+- Java 27 supports UTF-8 `.properties` files; save Vietnamese text directly in UTF-8.
+- `ResourceBundle` falls back through parent locales and may consult the JVM default locale; verify your fallback policy.
+- `MessageFormat` allows placeholder order to vary by language.
+- `NumberFormat` and `DateTimeFormatter` accept explicit locales to format data regionally.
+- `Currency` and `ZoneId` are independent data: a locale alone does not determine transaction currency or time zone.
+- `Collator` is better suited than character-code comparison when sorting user-facing text.
+- For a reliable application, store structured data, localize at the presentation layer, and test the locales actually supported.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Locale — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.html)
 - [ResourceBundle — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/ResourceBundle.html)

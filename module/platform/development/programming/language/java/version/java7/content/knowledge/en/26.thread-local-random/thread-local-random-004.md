@@ -1,116 +1,116 @@
-# ThreadLocalRandom: giới hạn cận và xử lý đầu vào không hợp lệ trong Java
+# ThreadLocalRandom: Bound Limits and Handling Invalid Inputs in Java
 
-**Chủ đề:** Java 7 — ThreadLocalRandom  
-**Bài học:** Giới hạn cận và đầu vào không hợp lệ  
-**Môi trường thực hành:** Java 17+; `java.util.concurrent.ThreadLocalRandom` ra mắt từ Java 7 nhưng **vẫn là API hiện hành**. Các ví dụ dùng thư viện chuẩn Java, ưu tiên các kỹ thuật đang được hỗ trợ; không sử dụng kiến thức lỗi thời hoặc API legacy.
+**Topic:** Java 7 — ThreadLocalRandom  
+**Lesson:** Bound limits and invalid inputs  
+**Practice environment:** Java 17+; `java.util.concurrent.ThreadLocalRandom` debuted in Java 7 yet **remains a current API**. Examples use the Java standard library, preferring currently supported techniques; no obsolete knowledge or legacy APIs are used.
 
-## 1. Tại sao giới hạn cận quan trọng?
+## 1. Why do bound limits matter?
 
-Một ứng dụng thường không cần mọi giá trị có thể có của một kiểu số. Nó cần giá trị trong **một miền có ý nghĩa nghiệp vụ**: index của danh sách, thời gian chờ retry, một con xúc xắc 1–6, tỷ lệ sampling, giá trị mô phỏng trong khoảng cho trước.
+An application rarely needs every possible value of a numeric type. It needs values in **a domain with business meaning**: a list index, retry wait time, a 1–6 die, a sampling ratio, or simulation values within a given interval.
 
-`ThreadLocalRandom.current()` lấy bộ sinh giả ngẫu nhiên phù hợp với **luồng đang thực thi**. Nhưng bộ sinh **không thể đoán ý nghĩa nghiệp vụ của cận**. Nó chỉ thực thi hợp đồng của phương thức. Nếu ứng dụng truyền cận sai, có thể có ba vấn đề:
+`ThreadLocalRandom.current()` obtains the pseudorandom generator appropriate for **the currently executing thread**. However, the generator **cannot guess the business meaning of the bounds**. It only enforces the method's contract. If the application passes wrong bounds, three problems can happen:
 
-1. Java ném `IllegalArgumentException` vì range **không hợp lệ**.
-2. Java vẫn tạo số hợp lệ theo API, nhưng ứng dụng lại **hiểu sai cận trên** dẫn đến off-by-one.
-3. Trước khi gọi API, ứng dụng **tự tính cận bị overflow**, làm đầu vào truyền đi khác với ý định.
+1. Java throws `IllegalArgumentException` because the range is **invalid**.
+2. Java still generates a valid number per the API, yet the application **misunderstands the upper bound**, leading to off-by-one bugs.
+3. Before calling the API, the application **computes a bound that overflows**, causing the passed input to differ from what was intended.
 
-Ví dụ, với danh sách 5 phần tử, các chỉ số hợp lệ là 0..4. Lời gọi đúng là:
+For instance, for a 5-element list, valid indices are `0..4`. The right call is:
 
 ```java
 int index = ThreadLocalRandom.current().nextInt(5);
 ```
 
-Với xúc xắc có mặt 1..6:
+For a die with faces `1..6`:
 
 ```java
 int die = ThreadLocalRandom.current().nextInt(1, 7);
 ```
 
-**Hai lời gọi không dùng cùng cận đầu vào** vì cách biểu diễn miền khác nhau. Hiểu rõ `origin` (cận dưới) và `bound` (cận trên **không bao gồm**) là nền tảng để dùng random an toàn.
+**The two calls do not use the same input bounds** because they represent domains differently. Clearly understanding `origin` (lower bound) and `bound` (**exclusive** upper bound) is the foundation for using randomness safely.
 
-### 1.1. Ba mục tiêu của bài
+### 1.1. Three goals of this lesson
 
-- Đọc chính xác hợp đồng của các overload `nextInt`, `nextLong`, `nextDouble` và phát hiện trường hợp không hợp lệ.
-- Bảo vệ application boundary: validate input, tránh overflow, tránh chọn index sai, tránh đưa NaN/Infinity vào khoảng xác suất.
-- Viết test đúng với dữ liệu giả ngẫu nhiên: **kiểm tra thuộc tính và ngoại lệ**, không hard-code một số tình cờ được tạo ra.
+- Read the contracts of the `nextInt`, `nextLong`, and `nextDouble` overloads accurately and spot invalid cases.
+- Protect application boundaries: validate inputs, prevent overflow, avoid wrong index selection, and keep `NaN`/Infinity out of probability ranges.
+- Write tests properly for pseudorandom data: **check properties and exceptions**, rather than hardcoding an incidentally generated number.
 
-Đây là nội dung về **bounds và invalid inputs**, không phải một bài khẳng định hiệu năng của `ThreadLocalRandom` hoặc hướng dẫn tạo khóa bảo mật bằng PRNG.
+This material covers **bounds and invalid inputs**, not a lesson claiming `ThreadLocalRandom` performance or instructing how to create security keys with a PRNG.
 
-## 2. Quy tắc trung tâm: khoảng nửa mở [origin, bound)
+## 2. Central rule: the half-open interval [origin, bound)
 
-Với overload hai cận:
+For two-bound overloads:
 
 ```java
 int value = ThreadLocalRandom.current().nextInt(origin, bound);
 ```
 
-Giá trị thỏa mãn:
+The value satisfies:
 
 ```text
 origin <= value < bound
 
-Cận dưới: bao gồm origin.
-Cận trên: KHÔNG bao gồm bound.
-Điều kiện hợp lệ: origin < bound.
+Lower bound: origin inclusive.
+Upper bound: bound EXCLUSIVE.
+Validity condition: origin < bound.
 ```
 
-Ví dụ `nextInt(-3, 4)` có thể sinh: `-3, -2, -1, 0, 1, 2, 3` — **không bao giờ sinh 4**.
+For example, `nextInt(-3, 4)` can generate `-3, -2, -1, 0, 1, 2, 3` — **never 4**.
 
-Không phải là khoảng đóng `[origin,bound]`. Không phải là khoảng mở hai đầu `(origin,bound)`. Cú pháp `[a,b)` được gọi là **half-open interval**.
+It is not a closed interval `[origin,bound]`. It is not an open-both-ends interval `(origin,bound)`. The notation `[a,b)` is called a **half-open interval**.
 
-### 2.1. Vì sao thiết kế nửa mở hữu ích?
+### 2.1. Why is the half-open design useful?
 
-- Độ dài dải mảng `[lo, hi)` bằng `hi-lo` khi hiệu đó không overflow.
-- Hai dải liền nhau `[0,5)` và `[5,10)` không chồng lấp, không bỏ sót.
-- `nextInt(list.size())` tạo chỉ số tự nhiên 0..size-1.
-- Vòng `for (int i=0; i<length; i++)` dùng cùng quy ước.
-- Hai khoảng `[1,6)` và `[1,7)` khác nhau đúng một giá trị 6; dễ kiểm tra off-by-one.
+- The length of an array slice `[lo, hi)` equals `hi-lo` when that difference does not overflow.
+- Two adjacent intervals `[0,5)` and `[5,10)` neither overlap nor leave gaps.
+- `nextInt(list.size())` naturally yields indices `0..size-1`.
+- `for (int i=0; i<length; i++)` loops use the same convention.
+- `[1,6)` and `[1,7)` differ by exactly one value, 6; easy to check for off-by-one errors.
 
-**Lưu ý overflow:** dù giá trị được biểu diễn bằng half-open interval, không phải lúc nào tính `bound-origin` bằng kiểu `int`/`long` cũng an toàn. Phần sau tách riêng lỗi này.
+**Overflow note:** even though values are represented as half-open intervals, computing `bound-origin` in `int`/`long` is not always safe. A later section isolates this bug.
 
-### 2.2. Bảng tổng hợp overload và invalid inputs
+### 2.2. Summary table of overloads and invalid inputs
 
-| API | Miền kết quả | Điều kiện hợp lệ | Lỗi thường gặp |
+| API | Result domain | Validity condition | Common mistake |
 | --- | --- | --- | --- |
-| `nextInt()` | Toàn miền `int` | Không có bound | Cố ép không âm bằng `Math.abs` |
-| `nextInt(bound)` | `[0,bound)` | `bound > 0` | `bound = 0` cho list rỗng |
-| `nextInt(origin,bound)` | `[origin,bound)` | `origin < bound` | Nhầm bound inclusive; hai cận bằng nhau |
-| `nextLong()` | Toàn miền `long` | Không có bound | Giả định kết quả không âm |
-| `nextLong(bound)` | `[0,bound)` | `bound > 0` | Bound 0/âm hoặc tính bound overflow |
-| `nextLong(origin,bound)` | `[origin,bound)` | `origin < bound` | Tự tính width long bị overflow |
-| `nextDouble()` | `[0.0,1.0)` | Không truyền cận | Dùng `<= 1.0` làm test thiếu chặt chẽ |
-| `nextDouble(bound)` | `[0.0,bound)` | Bound dương theo contract | Bound 0/âm; dùng non-finite input từ ngoài |
-| `nextDouble(origin,bound)` | `[origin,bound)` | Origin phải nhỏ hơn bound | Cận bằng nhau, đảo ngược hoặc tham số không hữu hạn |
-| `nextBoolean()` | `true`/`false` | Không truyền cận | Tưởng rằng boolean random tự xác nhận phân quyền |
+| `nextInt()` | Full `int` domain | No bound | Trying to force non-negative with `Math.abs` |
+| `nextInt(bound)` | `[0,bound)` | `bound > 0` | `bound = 0` for an empty list |
+| `nextInt(origin,bound)` | `[origin,bound)` | `origin < bound` | Confusing bound as inclusive; equal bounds |
+| `nextLong()` | Full `long` domain | No bound | Assuming result is non-negative |
+| `nextLong(bound)` | `[0,bound)` | `bound > 0` | Zero/negative bound or overflowing bound computation |
+| `nextLong(origin,bound)` | `[origin,bound)` | `origin < bound` | Computing `long` width manually and overflowing |
+| `nextDouble()` | `[0.0,1.0)` | No bounds passed | Using `<= 1.0` as a loose test |
+| `nextDouble(bound)` | `[0.0,bound)` | Positive bound per contract | Zero/negative bound; external non-finite input |
+| `nextDouble(origin,bound)` | `[origin,bound)` | Origin must be less than bound | Equal, reversed, or non-finite arguments |
+| `nextBoolean()` | `true`/`false` | No bounds passed | Thinking random boolean itself verifies authorization |
 
-Đối với `double`, ứng dụng nên **validate finite values bằng `Double.isFinite`** trước khi gọi nếu cận xuất phát từ input không tin cậy. Việc một phép toán floating-point chấp nhận/chuyển đổi vô cực theo implementation không phải lý do để xem NaN/Infinity là một khoảng xác suất có ý nghĩa.
+For `double`, applications should **validate finite values with `Double.isFinite`** before calling if bounds come from untrusted input. That a floating-point operation accepts/converts infinities in some implementation is no reason to treat `NaN`/Infinity as a meaningful probability range.
 
-### 2.3. Một giá trị duy nhất vẫn là khoảng hợp lệ
+### 2.3. A single value is still a valid range
 
-`nextInt(5,6)` luôn trả 5. `nextLong(100L,101L)` luôn trả 100. Khoảng nửa mở có thể chứa **đúng một giá trị nguyên**.
+`nextInt(5,6)` always returns 5. `nextLong(100L,101L)` always returns 100. A half-open interval can contain **exactly one integer value**.
 
-Ngược lại `nextInt(5,5)` là **khoảng rỗng**, ném `IllegalArgumentException`. Nếu ứng dụng muốn xử lý miền rỗng như “không có lựa chọn”, hãy định nghĩa rõ logic và trả `Optional`/thông báo lỗi; không chờ PRNG tự tạo một giá trị giả.
+Conversely, `nextInt(5,5)` is an **empty range** and throws `IllegalArgumentException`. If an application wants to treat an empty domain as "no choice available," define that logic explicitly and return `Optional`/an error message; do not expect the PRNG to invent a dummy value.
 
-## 3. Đọc tham số nextInt và kiểm thử lỗi thực tế
+## 3. Reading nextInt arguments and testing real error cases
 
-### 3.1. Bốn tình huống cần phân biệt
+### 3.1. Four cases to distinguish
 
 ```java
 ThreadLocalRandom rng = ThreadLocalRandom.current();
 
-int any = rng.nextInt();       // Có thể âm, 0 hoặc dương.
+int any = rng.nextInt();       // Can be negative, 0, or positive.
 int index = rng.nextInt(10);   // 0..9.
 int value = rng.nextInt(-3, 4); // -3..3.
-int one = rng.nextInt(5, 6);   // Luôn 5.
+int one = rng.nextInt(5, 6);   // Always 5.
 ```
 
-Đây là snippet dùng trong class/method phù hợp, cần import `ThreadLocalRandom`. Với `nextInt(bound)`, bound phải **dương**. Với hai cận, origin có thể âm, miễn nhỏ hơn bound.
+This is a snippet used inside an appropriate class/method, requiring `ThreadLocalRandom` imported. For `nextInt(bound)`, `bound` must be **positive**. With two bounds, `origin` can be negative as long as it is less than `bound`.
 
-`nextInt(0)`, `nextInt(-1)`, `nextInt(3,3)` và `nextInt(4,3)` đều là những input không hợp lệ và nên có test.
+`nextInt(0)`, `nextInt(-1)`, `nextInt(3,3)`, and `nextInt(4,3)` are all invalid inputs and should have tests.
 
-### 3.2. Chương trình runnable: phạm vi int và bốn ngoại lệ
+### 3.2. Runnable program: int ranges and four exceptions
 
-Tạo `IntBoundsDemo.java`:
+Create `IntBoundsDemo.java`:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -139,7 +139,7 @@ javac -encoding UTF-8 -Xlint:all IntBoundsDemo.java
 java IntBoundsDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 range-valid=true
@@ -147,35 +147,35 @@ single-value=5
 invalid-rejected=4
 ```
 
-**Giải thích:** 10.000 mẫu từ [-11,12) được kiểm tra theo **bất biến của API** chứ không in số thực tế. Lời gọi `nextInt(5,6)` có duy nhất giá trị hợp lệ là 5. Bốn lời gọi sai được catch theo **kiểu ngoại lệ dự kiến**, không bắt `Exception` chung rồi lặng lẽ bỏ qua.
+**Explanation:** 10,000 samples from `[-11,12)` are checked against the **API invariant** rather than printing actual numbers. The `nextInt(5,6)` call has 5 as its only valid value. Four invalid calls are caught by their **expected exception type**, rather than catching broad `Exception` and silently ignoring it.
 
-### 3.3. Đầu vào hợp lệ nhưng không đúng mục tiêu
+### 3.3. Valid input for Java, yet wrong for the target
 
-Ví dụ `nextInt(1,6)` **hợp lệ** theo Java, nhưng nếu dự định tung xúc xắc sáu mặt thì **sai nghiệp vụ** vì chỉ có các mặt 1..5. Đây là lỗi khó phát hiện bằng test chỉ bắt exception — cần test chính sách cận bằng cách kiểm tra **quy ước đầu vào**.
+For example, `nextInt(1,6)` is **valid** in Java, but if you intend to roll a six-sided die it is **wrong for business logic** because it only yields `1..5`. This bug is hard to catch with tests that only catch exceptions — you must test the bound policy by verifying **input conventions**.
 
-Ngược lại, `nextInt(1,7)` là đúng cho 1..6. Không dùng số 6 được tạo ra “bao nhiêu lần” làm acceptance test; xác nhận logic cận đã biểu diễn đủ 6 giá trị.
+Conversely, `nextInt(1,7)` is correct for `1..6`. Do not use "how many times 6 appeared" as an acceptance test; verify that the bound logic represents all 6 values.
 
-## 4. nextLong: giới hạn lớn và range bị overflow khi trừ
+## 4. nextLong: large limits and subtraction overflow
 
-Một giá trị `long` có miền rộng hơn `int`. Sử dụng:
+A `long` value has a wider domain than `int`. Usage:
 
 ```java
 long number = ThreadLocalRandom.current().nextLong(1_000L, 2_000L);
 ```
 
-Giá trị thỏa `1000 <= number < 2000`.
+The value satisfies `1000 <= number < 2000`.
 
-**Không tự tính kích thước khoảng** bằng:
+**Do not compute range size manually** via:
 
 ```java
 long width = upperExclusive - lowerInclusive;
 ```
 
-...khi hai cận có thể gần `Long.MIN_VALUE` và `Long.MAX_VALUE`. Phép trừ có thể overflow mặc dù **`lowerInclusive < upperExclusive`** là đúng. `ThreadLocalRandom.nextLong(origin,bound)` tự xử lý phạm vi theo contract; không cần bắt ứng dụng tạo width trong `long` rồi thực hiện modulo thủ công.
+...when both bounds can be near `Long.MIN_VALUE` and `Long.MAX_VALUE`. The subtraction can overflow even though **`lowerInclusive < upperExclusive`** holds. `ThreadLocalRandom.nextLong(origin,bound)` handles the range per contract; there is no need for the application to compute a `long` width and apply manual modulo.
 
-### 4.1. Chương trình runnable: khoảng gần toàn miền long
+### 4.1. Runnable program: range spanning nearly the whole long domain
 
-Tạo `LongBoundsDemo.java`:
+Create `LongBoundsDemo.java`:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -203,7 +203,7 @@ javac -encoding UTF-8 -Xlint:all LongBoundsDemo.java
 java LongBoundsDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 extreme-range-valid=true
@@ -211,21 +211,21 @@ single-long=100
 invalid-rejected=3
 ```
 
-**Điểm quan trọng:** `Long.MIN_VALUE` và `Long.MAX_VALUE` có thể là hai cận hợp lệ của overload hai tham số vì origin nhỏ hơn bound, dù hiệu số toán học giữa chúng lớn hơn `Long.MAX_VALUE`. **Đừng tự viết `Math.abs(nextLong()) % width`** để thay thế vì overflow, modulo bias và các lỗi cận.
+**Key point:** `Long.MIN_VALUE` and `Long.MAX_VALUE` can be valid bounds to the two-argument overload because `origin` is less than `bound`, even though their mathematical difference exceeds `Long.MAX_VALUE`. **Do not replace this with `Math.abs(nextLong()) % width`** due to overflow, modulo bias, and bound bugs.
 
-### 4.2. Muốn lấy toàn bộ miền long
+### 4.2. Wanting the entire long domain
 
-Nếu không cần giới hạn, dùng `rng.nextLong()`. Nó có thể trả số âm hoặc dương, kể cả những giá trị gần cực trị. Nếu một code path đòi long luôn dương, hãy dùng `rng.nextLong(positiveBound)` hoặc có validation riêng, không sử dụng `Math.abs` cho mọi giá trị có thể.
+If no limit is needed, use `rng.nextLong()`. It can return negative or positive numbers, including values near the extremes. If a code path requires a strictly positive `long`, use `rng.nextLong(positiveBound)` or separate validation, rather than applying `Math.abs` to all possible values.
 
-### 4.3. Một khoảng quá lớn không nhất thiết là “invalid”
+### 4.3. A huge range is not necessarily "invalid"
 
-Tự tính width mà bị overflow là **lỗi tính toán của ứng dụng**, không chứng minh bộ sinh không thể xử lý khoảng. Tuy nhiên nếu domain yêu cầu giới hạn width tối đa (ví dụ một request chỉ được chọn trong 1.000 ids), bạn cần kiểm tra bằng kiểu rộng hơn hoặc phép trừ có kiểm tra overflow rồi báo **lỗi nghiệp vụ**, không gán trực tiếp giới hạn kỹ thuật của RNG thành policy.
+Manually computing `width` and overflowing is an **application calculation bug**, not proof that the generator cannot handle the range. However, if the domain imposes a maximum width limit (e.g., one request can only pick across 1,000 IDs), check using a wider type or overflow-checked subtraction and report a **business error**, rather than mistaking the RNG's technical limits for a policy.
 
-## 5. nextDouble: nửa mở với số thực và input không hữu hạn
+## 5. nextDouble: half-open with floating point and non-finite inputs
 
-`nextDouble()` trả về giá trị trong `[0.0,1.0)`. Các overload có bound hoặc origin/bound cũng dùng cận trên không bao gồm.
+`nextDouble()` returns a value in `[0.0,1.0)`. Overloads with `bound` or `origin`/`bound` also use an exclusive upper bound.
 
-Ví dụ:
+Example:
 
 ```java
 double p = ThreadLocalRandom.current().nextDouble();
@@ -233,20 +233,20 @@ double x = ThreadLocalRandom.current().nextDouble(-0.75, 0.5);
 double y = ThreadLocalRandom.current().nextDouble(0.75);
 ```
 
-Đây là snippet. Ta có `0.0 <= p < 1.0`, `-0.75 <= x < 0.5` và `0.0 <= y < 0.75`.
+This is a snippet. We have `0.0 <= p < 1.0`, `-0.75 <= x < 0.5`, and `0.0 <= y < 0.75`.
 
-**Kiểm tra đầu vào double phải nghiêm hơn kiểm tra int/long** nếu lấy dữ liệu từ request:
+**Validation for `double` inputs must be stricter than for `int`/`long`** when data comes from requests:
 
-- `NaN` làm các phép so sánh thông thường bất thường: `NaN < 1.0` là false và `NaN >= 1.0` cũng false.
-- `Double.POSITIVE_INFINITY` hoặc `Double.NEGATIVE_INFINITY` không có ý nghĩa trong nhiều khoảng phục vụ xác suất hoặc latency.
-- `origin == bound` kể cả khi cả hai là `0.0` hoặc `-0.0` không tạo miền có độ rộng dương.
-- Không tự gọi `nextDouble(Double.NaN,1.0)` rồi phụ thuộc vào kết quả cho business logic.
-- Validate cả `Double.isFinite(origin)` và `Double.isFinite(bound)` trước khi áp dụng numeric policy.
-- Với độ chính xác rất lớn, phải xem xét rounding; không tự kết luận một khoảng giữa hai số thực **luôn có vô hạn giá trị double biểu diễn được**.
+- `NaN` makes ordinary comparisons behave unusually: `NaN < 1.0` is `false` and `NaN >= 1.0` is also `false`.
+- `Double.POSITIVE_INFINITY` or `Double.NEGATIVE_INFINITY` makes no sense in many probability or latency ranges.
+- `origin == bound`, even when both are `0.0` or `-0.0`, does not form a domain of positive width.
+- Do not call `nextDouble(Double.NaN,1.0)` and rely on the result for business logic.
+- Validate both `Double.isFinite(origin)` and `Double.isFinite(bound)` before applying numeric policies.
+- At very high precision, consider rounding; do not assume a range between two real numbers **always has infinitely many representable `double` values**.
 
-### 5.1. Chương trình runnable: double range và invalid bounds
+### 5.1. Runnable program: double ranges and invalid bounds
 
-Tạo `DoubleBoundsDemo.java`:
+Create `DoubleBoundsDemo.java`:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -274,35 +274,35 @@ javac -encoding UTF-8 -Xlint:all DoubleBoundsDemo.java
 java DoubleBoundsDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 finite-range-valid=true
 invalid-rejected=3
 ```
 
-Không in mẫu ngẫu nhiên, vì chúng khác nhau giữa các runs. **Kiểm thử** nằm ở bất biến numeric và số exceptions cho các bounds rõ ràng sai.
+Random samples are not printed because they differ across runs. **Testing** rests on numeric invariants and exception counts for clearly invalid bounds.
 
-### 5.2. Vì sao không nên tự sinh bằng `origin + rng.nextDouble()*(bound-origin)`?
+### 5.2. Why not generate with `origin + rng.nextDouble()*(bound-origin)`?
 
-Cách tự biến đổi có thể gặp:
+A manual transformation can run into:
 
-- Overflow hoặc Infinity ở `bound-origin` ngay cả khi hai cận được biểu diễn hữu hạn.
-- Rounding tạo kết quả tại/ngoài bound mong muốn nếu không xử lý kỹ.
-- NaN/Infinity từ input.
-- Phân phối khác điều bạn nghĩ khi xử lý cận bất thường.
+- Overflow or Infinity in `bound-origin` even when both bounds are finitely representable.
+- Rounding producing results at or outside the desired bound if not carefully handled.
+- `NaN`/Infinity from input.
+- A distribution different from what you expect when handling unusual bounds.
 
-Ưu tiên `rng.nextDouble(origin,bound)`, kết hợp validation bên ngoài cho các yêu cầu domain. Không tự viết numeric sampler nếu chưa có lý do và test toán học rõ ràng.
+Prefer `rng.nextDouble(origin,bound)`, combined with external validation for domain rules. Do not write a custom numeric sampler without clear justification and mathematical tests.
 
-## 6. Validate input ở ranh giới ứng dụng trước khi gọi RNG
+## 6. Validating inputs at the application boundary before calling the RNG
 
-Với số đến từ form, HTTP request, config hoặc database, xử lý thành ba lớp:
+For numbers arriving from forms, HTTP requests, config, or databases, process in three layers:
 
 ```text
 Raw input (string/JSON)
        |
        v
-Parse đúng kiểu, phát hiện NumberFormatException
+Parse to exact type, catch NumberFormatException
        |
        v
 Validate domain (origin < bound, max width, quotas, finite)
@@ -311,14 +311,14 @@ Validate domain (origin < bound, max width, quotas, finite)
 ThreadLocalRandom.current().nextInt/nextLong/nextDouble
        |
        v
-Sử dụng kết quả với quy tắc nghiệp vụ rõ ràng
+Use result under explicit business rules
 ```
 
-**Đừng chỉ dựa vào exception của PRNG làm toàn bộ thông báo đầu vào.** Nó biết cận hợp lệ hay không, nhưng không biết business rule “mỗi request chỉ được chọn tối đa 1.000 mã”.
+**Do not rely solely on the PRNG's exceptions for all input validation.** It knows whether bounds are valid, not business rules like "each request may select across at most 1,000 IDs."
 
-### 6.1. Kiểm tra width mà không overflow int
+### 6.1. Checking width without int overflow
 
-Nếu `origin` và `exclusiveBound` là `int`, việc trừ bằng `long` tránh overflow:
+If `origin` and `exclusiveBound` are `int`, subtracting in `long` avoids overflow:
 
 ```java
 long width = (long) exclusiveBound - origin;
@@ -327,17 +327,17 @@ if (origin >= exclusiveBound || width > maxAllowedWidth) {
 }
 ```
 
-Đây là snippet; `maxAllowedWidth` do ứng dụng định nghĩa. Ép kiểu sang `long` phải xảy ra **trước phép trừ**, không phải sau:
+This is a snippet; `maxAllowedWidth` is defined by the application. The cast to `long` must occur **before the subtraction**, not after:
 
 ```java
-long wrong = (long) (exclusiveBound - origin); // Đã có thể overflow ở phép trừ int.
+long wrong = (long) (exclusiveBound - origin); // Int subtraction may already overflow.
 ```
 
-Đây là snippet **minh họa sai**. Nếu width lấy từ kiểu `long` có thể tràn ngay trong long, cần policy dùng `Math.subtractExact`/`BigInteger`/quy tắc so sánh khác.
+This is a snippet **illustrating a bug**. If `width` from `long` bounds can overflow within `long` itself, use a policy with `Math.subtractExact`/`BigInteger`/other comparison rules.
 
-### 6.2. Chương trình runnable: parse và giới hạn domain
+### 6.2. Runnable program: parsing and enforcing domain limits
 
-Tạo `BoundsValidationDemo.java`:
+Create `BoundsValidationDemo.java`:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -367,7 +367,7 @@ javac -encoding UTF-8 -Xlint:all BoundsValidationDemo.java
 java BoundsValidationDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 sample-valid=true
@@ -375,38 +375,38 @@ input-errors=4
 max-width-accepted=true
 ```
 
-**Bốn lỗi được đếm:**
+**Four errors counted:**
 
-1. `origin==bound` tạo miền rỗng.
-2. `origin>bound` đảo ngược cận.
-3. `width=2.000` vượt quota 1.000.
-4. Chuỗi "2147483648" vượt giới hạn `Integer.MAX_VALUE` nên `Integer.parseInt` ném `NumberFormatException`.
+1. `origin==bound` creates an empty domain.
+2. `origin>bound` reverses the bounds.
+3. `width=2,000` exceeds the 1,000 quota.
+4. The string `"2147483648"` exceeds `Integer.MAX_VALUE`, so `Integer.parseInt` throws `NumberFormatException`.
 
-Chương trình tách rõ **lỗi parse**, **lỗi numeric range** và **lỗi policy width**. Đây là ba lý do khác nhau có thể quy ra thông báo người dùng/API response thích hợp.
+The program cleanly separates **parse errors**, **numeric range errors**, and **width policy errors**. These are three distinct reasons that can map to appropriate user messages/API responses.
 
-### 6.3. Vì sao điều kiện width>1.000 không thay thế điều kiện origin<bound?
+### 6.3. Why does width>1,000 not replace origin<bound?
 
-Với `origin==bound`, width=0, không lớn hơn 1.000 nhưng vẫn là **miền rỗng**. Với `origin>bound`, width âm, điều kiện upper width cũng không bắt được. Vì vậy validate **origin < bound** trước; width quota là bước sau.
+When `origin==bound`, `width=0`, which is not greater than 1,000 yet is still an **empty domain**. When `origin>bound`, `width` is negative, so an upper-width check also fails to catch it. Therefore validate **`origin < bound`** first; the width quota comes afterward.
 
-### 6.4. Phân biệt số lượng samples với width
+### 6.4. Distinguish sample count from width
 
-Một request có thể yêu cầu `nextInt(0,10)` **100 triệu lần**. Cận hợp lệ và width nhỏ nhưng job vẫn có thể gây DoS CPU. Do đó phải kiểm tra **sampleCount**, deadline, concurrency quota và output volume **ngoài** checks của bounds.
+A request might ask for `nextInt(0,10)` **100 million times**. Bounds are valid and width is small, yet the job can still cause CPU DoS. Hence you must check **`sampleCount`**, deadlines, concurrency quotas, and output volume **in addition to** bound checks.
 
-## 7. Khoảng đóng [min,max] và lỗi max+1
+## 7. Closed intervals [min,max] and the max+1 bug
 
-Giao diện `ThreadLocalRandom.nextInt(origin,bound)` dùng **bound exclusive**, nhưng nghiệp vụ đôi khi dùng **cả hai cận inclusive**.
+The `ThreadLocalRandom.nextInt(origin,bound)` interface uses an **exclusive bound**, whereas business rules sometimes specify **both bounds inclusive**.
 
-Một ví dụ dễ sai:
+An error-prone example:
 
 ```java
 int number = ThreadLocalRandom.current().nextInt(min, max + 1);
 ```
 
-Đây là snippet **có điều kiện**: nếu `max==Integer.MAX_VALUE` thì `max+1` overflow thành `Integer.MIN_VALUE`. Khi đó lời gọi nhận cận trên âm và có thể ném exception hoặc biểu diễn sai range.
+This snippet is **conditional**: if `max==Integer.MAX_VALUE`, `max+1` overflows to `Integer.MIN_VALUE`. The call then receives a negative upper bound and may throw an exception or represent the wrong range.
 
-### 7.1. Cách an toàn cho mọi khoảng đóng của int
+### 7.1. Safe approach for any closed int interval
 
-Với kiểu `int`, có thể chuyển cận sang `long` **trước khi cộng 1**:
+For `int`, you can convert the bound to `long` **before adding 1**:
 
 ```java
 static int randomInclusive(int min, int max) {
@@ -416,13 +416,13 @@ static int randomInclusive(int min, int max) {
 }
 ```
 
-Đây là snippet method hoàn chỉnh đặt trong một class có import phù hợp. Khi `max==Integer.MAX_VALUE`, `upperExclusive==2_147_483_648L` vẫn biểu diễn được trong `long`. Kết quả `nextLong` luôn nằm trong miền int đầu vào; `Math.toIntExact` xác minh kết quả khi chuyển kiểu.
+This is a complete method snippet placed in a class with proper imports. When `max==Integer.MAX_VALUE`, `upperExclusive==2_147_483_648L` is still representable in `long`. The `nextLong` result always lies in the input `int` domain; `Math.toIntExact` verifies the result upon narrowing.
 
-**Không tự áp dụng công thức tương tự cho long bằng `Long.MAX_VALUE+1`.** Toàn miền `long` có thể lấy bằng `nextLong()`, hoặc khi cần khoảng đóng đặc biệt có max lớn nhất phải thiết kế lại không dùng phép cộng vượt miền long.
+**Do not blindly apply a similar formula to `long` using `Long.MAX_VALUE+1`.** The full `long` domain can be obtained with `nextLong()`, or when a special closed interval with maximum `long` is needed, redesign without adding past the `long` limit.
 
-### 7.2. Chương trình runnable: int inclusive kể cả Integer.MAX_VALUE
+### 7.2. Runnable program: inclusive int including Integer.MAX_VALUE
 
-Tạo `InclusiveIntDemo.java`:
+Create `InclusiveIntDemo.java`:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -459,7 +459,7 @@ javac -encoding UTF-8 -Xlint:all InclusiveIntDemo.java
 java InclusiveIntDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 closed-range-valid=true
@@ -468,29 +468,29 @@ full-domain-valid=true
 inverted-rejected=true
 ```
 
-**Không nên diễn giải sai test toàn miền:** `value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE` luôn đúng cho một `int`, nên dòng đó xác minh API chạy được mà không exception trên extreme bounds, **không** chứng minh phân phối đều hay có khả năng tạo chính xác hai cực trị trong 100 draws. Với test phân phối, cần kỹ thuật kiểm định thống kê riêng và không assert mọi giá trị hiếm sẽ xuất hiện.
+**Do not misinterpret the full-domain check:** `value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE` is always `true` for an `int`, so that line verifies the API runs without throwing on extreme bounds, **not** that the distribution is uniform or likely to hit both extremes in 100 draws. Distribution tests require dedicated statistical techniques and should not assert that every rare value appears.
 
-### 7.3. Có cách đơn giản hơn nếu chỉ muốn toàn miền?
+### 7.3. Is there a simpler way if you only want the full domain?
 
-Có: `ThreadLocalRandom.current().nextInt()`. Helper inclusive có ích khi input thay đổi và phải hỗ trợ một khoảng đóng bất kỳ. Nếu domain luôn là toàn miền int, gọi method không bound dễ hiểu hơn.
+Yes: `ThreadLocalRandom.current().nextInt()`. The inclusive helper is useful when inputs vary and any closed interval must be supported. If the domain is always the entire `int` range, calling the unbounded method is clearer.
 
-## 8. Tràn số và phép Math.abs không sửa được mọi giá trị
+## 8. Overflow and why Math.abs cannot fix every value
 
-Ba anti-pattern thường gặp:
+Three common anti-patterns:
 
 ```java
 int x = Integer.MAX_VALUE + 1;                       // Overflow.
-int y = Math.abs(ThreadLocalRandom.current().nextInt()); // Có thể âm.
-int z = Math.abs(ThreadLocalRandom.current().nextInt()) % size; // Bias/race với size=0.
+int y = Math.abs(ThreadLocalRandom.current().nextInt()); // Can be negative.
+int z = Math.abs(ThreadLocalRandom.current().nextInt()) % size; // Bias/error when size=0.
 ```
 
-Đây là snippets minh họa **không nên dùng** cho index/range code. Trong Java, arithmetic với `int` có thể wrap khi overflow. `Math.abs(Integer.MIN_VALUE)` vẫn trả một số âm, vì magnitude của MIN không biểu diễn được bằng int dương.
+These snippets illustrate **what not to use** in index/range code. In Java, `int` arithmetic wraps on overflow. `Math.abs(Integer.MIN_VALUE)` still returns a negative number because the magnitude of `MIN` cannot be represented as a positive `int`.
 
-Thay vì lấy random bất kỳ rồi biến đổi, dùng **overload bounded** `nextInt(size)` với size dương. Khi ứng dụng cần kiểm soát overflow, dùng `Math.addExact`, `Math.subtractExact`, ép sang kiểu rộng hơn **trước phép tính**, hoặc `BigInteger` nếu miền vượt long.
+Instead of drawing an arbitrary random number and transforming it, use the **bounded overload** `nextInt(size)` with positive `size`. When applications need overflow protection, use `Math.addExact`, `Math.subtractExact`, cast to a wider type **before the arithmetic**, or use `BigInteger` if the domain exceeds `long`.
 
-### 8.1. Chương trình runnable: nhìn thấy overflow mà không dựa vào số random
+### 8.1. Runnable program: seeing overflow without depending on random numbers
 
-Tạo `OverflowPitfallsDemo.java`:
+Create `OverflowPitfallsDemo.java`:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -513,7 +513,7 @@ javac -encoding UTF-8 -Xlint:all OverflowPitfallsDemo.java
 java OverflowPitfallsDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 int-upper-overflow=true
@@ -522,22 +522,22 @@ abs-min-negative=true
 dice-valid=true
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- `Integer.MAX_VALUE+1` tính trong int → wrap thành giá trị âm.
-- `(long)Integer.MAX_VALUE+1` tính trong long → tạo `2147483648L` hợp lệ.
-- `Math.abs(Integer.MIN_VALUE)` âm → sai nếu bạn tưởng absolute value luôn không âm.
-- `nextInt(1,7)` trả 1..6 → không cần modulo, absolute hoặc cộng bound tự phát.
+- `Integer.MAX_VALUE+1` evaluated in `int` → wraps to a negative value.
+- `(long)Integer.MAX_VALUE+1` evaluated in `long` → produces valid `2147483648L`.
+- `Math.abs(Integer.MIN_VALUE)` is negative → wrong if you assume absolute value is always non-negative.
+- `nextInt(1,7)` returns `1..6` → no need for modulo, absolute value, or ad-hoc bound additions.
 
-### 8.2. Modulo bias là gì?
+### 8.2. What is modulo bias?
 
-Nếu bạn lấy một số giả ngẫu nhiên trên miền có K khả năng rồi lấy `%n` với n không chia hết K, có phần dư có nhiều tiền ảnh hơn phần dư khác. Kết quả có thể **bị thiên lệch**. `nextInt(n)` có logic bounded generation phù hợp hơn, giảm những lỗi chuyển miền phổ biến.
+If you draw a pseudorandom number over a domain of `K` possibilities and take `%n` where `n` does not divide `K`, some remainders have more preimages than others. The result can be **biased**. `nextInt(n)` has proper bounded generation logic, eliminating common range-conversion bugs.
 
-**Không** khẳng định `%n` luôn sinh phân bố sai với mọi n/nguồn; vấn đề là bạn không có bảo đảm chung nếu tự chế phép biến đổi. Hãy dùng API bounded trực tiếp khi mục tiêu là random index/bucket.
+Do **not** claim `%n` always produces a wrong distribution for every `n`/source; the issue is that you have no general guarantee if you invent the transformation yourself. Use the bounded API directly when the goal is a random index/bucket.
 
-## 9. Danh sách rỗng và lỗi chỉ số
+## 9. Empty lists and index errors
 
-Chọn một phần tử từ `List<T>` là use case phổ biến nhất của `nextInt(size)`:
+Picking an element from `List<T>` is the most common use case for `nextInt(size)`:
 
 ```java
 List<String> names = List.of("A", "B", "C");
@@ -545,13 +545,13 @@ int index = ThreadLocalRandom.current().nextInt(names.size());
 String name = names.get(index);
 ```
 
-Đây là snippet. Với list 3 phần tử, index 0..2 hợp lệ. Nhưng nếu list rỗng, `names.size()==0` → `nextInt(0)` ném `IllegalArgumentException`.
+This is a snippet. For a 3-element list, indices `0..2` are valid. However, if the list is empty, `names.size()==0` → `nextInt(0)` throws `IllegalArgumentException`.
 
-**Hãy validate trước** thay vì bắt lỗi RNG rồi gọi là “list index out of bounds”. Với input null, error khác là `NullPointerException` khi đọc `items.size()`; API service nên xác định rõ null có được phép không.
+**Validate first** instead of catching the RNG error and calling it "list index out of bounds." For `null` input, a different error is `NullPointerException` when reading `items.size()`; service APIs should explicitly define whether `null` is allowed.
 
-### 9.1. Chương trình runnable: chọn phần tử và xử lý empty/null
+### 9.1. Runnable program: picking an element and handling empty/null
 
-Tạo `ChoiceValidationDemo.java`:
+Create `ChoiceValidationDemo.java`:
 
 ```java
 import java.util.*;
@@ -580,7 +580,7 @@ javac -encoding UTF-8 -Xlint:all ChoiceValidationDemo.java
 java ChoiceValidationDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 choice-valid=true
@@ -588,36 +588,36 @@ empty-rejected=true
 null-rejected=true
 ```
 
-### 9.2. Có nên chọn lại nếu list đang thay đổi?
+### 9.2. Should you re-pick if the list is concurrently changing?
 
-Nếu list được thread khác thêm/xóa sau khi đọc `size` nhưng trước khi `get(index)`, dù random index hợp lệ đối với snapshot cũ, một `ArrayList` không được đồng bộ vẫn có thể thay đổi và gây lỗi hoặc data race.
+If the list is modified by another thread after reading `size` but before `get(index)`, even though the random index was valid for the old snapshot, an unsynchronized `ArrayList` can still change and cause an exception or data race.
 
-**ThreadLocalRandom không làm List thread-safe.** Giải pháp là snapshot immutable như `List.copyOf` khi thích hợp, giữ lock quanh bước chọn theo chính sách, hoặc dùng cấu trúc concurrent và thuật toán phù hợp. Đừng hiểu check `index<size` là một giao thức an toàn trong môi trường concurrent.
+**`ThreadLocalRandom` does not make `List` thread-safe.** Solutions include an immutable snapshot like `List.copyOf` when appropriate, holding a lock around the selection step per policy, or using concurrent structures and suitable algorithms. Do not treat an `index<size` check as a safe protocol in a concurrent environment.
 
 ### 9.3. Uniform over entries ≠ uniform over business entities
 
-Nếu `List` chứa bản ghi trùng một khách hàng nhiều lần, xác suất chọn theo **index** không đồng nghĩa xác suất mỗi khách hàng bằng nhau. Valid bounds chỉ xác nhận index không vượt mảng, không xác nhận policy fairness ở tầng nghiệp vụ.
+If a `List` contains duplicate records for one customer multiple times, uniform selection by **index** does not mean equal probability per customer. Valid bounds only ensure the index does not exceed the array; they do not enforce business-tier fairness policies.
 
-## 10. Xác suất: hợp đồng [0.0, 1.0] đối với input probability
+## 10. Probability: the [0.0, 1.0] contract for input probability
 
-Với ngẫu nhiên kiểu event:
+For event-style randomness:
 
 ```java
 boolean happens = ThreadLocalRandom.current().nextDouble() < p;
 ```
 
-Đây là snippet. `p` là tham số xác suất nghiệp vụ, thường được phép nằm trong **[0.0,1.0]**:
+This is a snippet. `p` is a business probability parameter, usually allowed in **[0.0,1.0]**:
 
-- `p==0.0`: event **luôn false** vì random ≥0.
-- `p==1.0`: event **luôn true** vì random <1.
-- `0<p<1`: kết quả thay đổi; không có bảo đảm tỷ lệ đúng tuyệt đối trên một sample nhỏ.
-- `p<0`, `p>1`, NaN hoặc Infinity: input **không hợp lệ theo domain**. Quyết định throw/reject thay vì tự clamp ngầm nếu API không công bố policy clamp.
+- `p==0.0`: event is **always `false`** because random ≥ 0.
+- `p==1.0`: event is **always `true`** because random < 1.
+- `0<p<1`: results vary; no guarantee of an exact ratio on a small sample.
+- `p<0`, `p>1`, `NaN`, or `Infinity`: **domain-invalid** input. Decide to throw/reject rather than silently clamping if the API does not publish a clamping policy.
 
-**Đừng nhầm `[0,1]` của xác suất đầu vào với `[0,1)` của `nextDouble()`:** đầu vào `p=1.0` hợp lệ cho event luôn đúng dù `nextDouble()` không tự trả chính xác 1.0.
+**Do not confuse `[0,1]` for input probability with `[0,1)` of `nextDouble()`:** input `p=1.0` is valid for an always-true event even though `nextDouble()` never returns `1.0` itself.
 
-### 10.1. Chương trình runnable: validate xác suất finite
+### 10.1. Runnable program: validating finite probabilities
 
-Tạo `ProbabilityValidationDemo.java`:
+Create `ProbabilityValidationDemo.java`:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -645,7 +645,7 @@ javac -encoding UTF-8 -Xlint:all ProbabilityValidationDemo.java
 java ProbabilityValidationDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 zero-always-false=true
@@ -653,17 +653,17 @@ one-always-true=true
 invalid-probabilities=5
 ```
 
-**Vì sao dùng `Double.isFinite` trước so sánh?** NaN có các quy tắc so sánh đặc biệt, dễ khiến điều kiện `p<0||p>1` **không nhận diện được** NaN. Test cũng bao gồm cả hai hướng Infinity.
+**Why use `Double.isFinite` before comparing?** `NaN` has special comparison rules that easily cause `p<0||p>1` **not to detect** `NaN`. The test also covers both `Infinity` directions.
 
-### 10.2. Không viết test tỷ lệ ngẫu nhiên kiểu “trăm lần phải đúng 10 lần”
+### 10.2. Do not write random-ratio tests like "100 trials must give exactly 10"
 
-Nếu `p=0.1`, số event true trong 100 lần thử là một biến ngẫu nhiên. Không có bảo đảm đúng 10 lần. Muốn test thống kê phải có ngưỡng xác suất, sample size và confidence hợp lý; unit test correctness nên tập trung vào **cận, invalid input và các trường hợp chắc chắn như p=0/p=1**.
+If `p=0.1`, the count of `true` events in 100 trials is a random variable. There is no guarantee of exactly 10. Statistical tests require proper probability thresholds, sample sizes, and confidence levels; correctness unit tests should focus on **bounds, invalid inputs, and deterministic cases like `p=0`/`p=1`**.
 
-## 11. Tái lập test: đừng hard-code kết quả của current()
+## 11. Test reproducibility: do not hardcode results of current()
 
-`ThreadLocalRandom.current()` **không có seed setter hợp lệ cho client**. `setSeed` trên `ThreadLocalRandom` ném `UnsupportedOperationException`; không được dùng nó để “khóa” chuỗi random trong test.
+`ThreadLocalRandom.current()` **has no valid client seed setter**. `setSeed` on `ThreadLocalRandom` throws `UnsupportedOperationException`; do not try to use it to "lock" the random sequence in tests.
 
-Nếu logic số ngẫu nhiên là một phần của business helper, hãy nhận abstraction `java.util.random.RandomGenerator` (có từ Java 17) rồi truyền implementation vào:
+If random number logic is part of a business helper, accept the `java.util.random.RandomGenerator` abstraction (available since Java 17) and pass the implementation in:
 
 ```java
 static int sample(RandomGenerator generator, int origin, int bound) {
@@ -672,11 +672,11 @@ static int sample(RandomGenerator generator, int origin, int bound) {
 }
 ```
 
-Đây là snippet method, cần import `RandomGenerator` và class bao ngoài. Production có thể truyền `ThreadLocalRandom.current()`, trong khi test truyền `SplittableRandom(seed)`.
+This is a method snippet requiring `RandomGenerator` imported and an enclosing class. Production can pass `ThreadLocalRandom.current()`, while tests pass `SplittableRandom(seed)`.
 
-### 11.1. Chương trình runnable: seeded tests và setSeed bị từ chối
+### 11.1. Runnable program: seeded tests and rejected setSeed
 
-Tạo `SeededBoundsTestDemo.java`:
+Create `SeededBoundsTestDemo.java`:
 
 ```java
 import java.util.*;
@@ -711,7 +711,7 @@ javac -encoding UTF-8 -Xlint:all SeededBoundsTestDemo.java
 java SeededBoundsTestDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 repeatable=true
@@ -719,34 +719,34 @@ range-valid=true
 threadlocal-seed-rejected=true
 ```
 
-**Không diễn giải “repeatable=true” là chứng minh ThreadLocalRandom tái lập bằng seed.** Tính lặp lại ở đây là từ **hai `SplittableRandom` độc lập nhận cùng seed**, cùng thuật toán và cùng thứ tự lời gọi. `ThreadLocalRandom` được thử riêng để xác nhận `setSeed` bị từ chối.
+**Do not interpret `repeatable=true` as proof that `ThreadLocalRandom` is seed-reproducible.** Repeatability here comes from **two independent `SplittableRandom` instances receiving the same seed**, same algorithm, and same call order. `ThreadLocalRandom` is tested separately to confirm `setSeed` is rejected.
 
-### 11.2. Unit test nên kiểm những gì?
+### 11.2. What should unit tests check?
 
-- **Positive cases:** sample luôn trong range mong muốn.
-- **Negative cases:** invalid ranges ném `IllegalArgumentException`, input parse sai ném `NumberFormatException`.
-- **Boundary cases:** origin==bound, đảo ngược, bound=0, số nguyên cực trị, xác suất 0/1.
-- **Deterministic paths:** helper nhận seeded generator để tái tạo inputs trong môi trường kiểm soát.
-- **Concurrency:** kết quả luôn hợp lệ khi nhiều workers gọi `current()`, không assert thứ tự thread.
-- **Performance:** benchmark riêng, không coi unit test làm benchmark phân phối.
+- **Positive cases:** samples are always within the desired range.
+- **Negative cases:** invalid ranges throw `IllegalArgumentException`, unparseable inputs throw `NumberFormatException`.
+- **Boundary cases:** `origin==bound`, reversed bounds, `bound=0`, extreme integers, probabilities `0`/`1`.
+- **Deterministic paths:** helpers accept seeded generators to reproduce inputs in a controlled environment.
+- **Concurrency:** results remain valid when multiple workers call `current()`, without asserting thread ordering.
+- **Performance:** benchmark separately; do not treat unit tests as distribution benchmarks.
 
-### 11.3. Không sử dụng PRNG làm khóa bảo mật
+### 11.3. Do not use a PRNG as security keys
 
-Một seeded generator như `SplittableRandom` giúp test ổn định, **không** nên dùng để tạo API token, password reset token, session secret hoặc cryptographic nonce. `ThreadLocalRandom` cũng không thích hợp cho security-sensitive randomness. Phần 14 có ví dụ phân biệt.
+A seeded generator like `SplittableRandom` helps stabilize tests, yet should **not** be used to generate API tokens, password reset tokens, session secrets, or cryptographic nonces. Nor is `ThreadLocalRandom` suitable for security-sensitive randomness. Section 14 has an example distinguishing them.
 
-## 12. Nhiều threads: kiểm tra bounds nhưng không giả định thứ tự
+## 12. Multiple threads: verify bounds without assuming ordering
 
-Một điểm tốt của `ThreadLocalRandom.current()` là các worker threads có thể sinh random mà không yêu cầu cùng cập nhật một shared `Random` object. Tuy nhiên:
+A benefit of `ThreadLocalRandom.current()` is that worker threads can generate randomness without updating a shared `Random` object. However:
 
-- `ThreadLocalRandom` không bảo đảm mỗi task có một seed riêng theo logical task ID.
-- Không khẳng định hai tasks có outputs không bao giờ trùng nhau.
-- Không assert một thread chạy trước thread khác.
-- Không dùng kết quả random để xác nhận một shared mutable object đã thread-safe.
-- Nếu cần giới hạn CPU/RAM/thời gian, có quotas ở cấp service, không phó mặc vào bounds hợp lệ.
+- `ThreadLocalRandom` does not guarantee each task gets a separate seed per logical task ID.
+- Do not claim two tasks' outputs can never collide.
+- Do not assert one thread runs before another thread.
+- Do not use random results to verify that a shared mutable object is thread-safe.
+- If CPU/RAM/time limits are needed, enforce service-level quotas rather than relying on valid bounds.
 
-### 12.1. Chương trình runnable: 4 tasks × 1.000 mẫu
+### 12.1. Runnable program: 4 tasks × 1,000 samples
 
-Tạo `ConcurrentBoundsDemo.java`:
+Create `ConcurrentBoundsDemo.java`:
 
 ```java
 import java.util.*;
@@ -786,7 +786,7 @@ javac -encoding UTF-8 -Xlint:all ConcurrentBoundsDemo.java
 java ConcurrentBoundsDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 tasks=4
@@ -794,40 +794,40 @@ samples=4000
 violations=0
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Mỗi `Callable` lấy `ThreadLocalRandom.current()` **trong worker thực hiện nó**, không phải tại main.
-2. Mỗi task tự đếm violations, không có shared non-atomic counter.
-3. Main dùng `ExecutorService.invokeAll` **có timeout**, sau đó `Future.get()` để nhận số lỗi từ từng task.
-4. Test không in random values hoặc thread names, nên output ổn định khi scheduling thay đổi.
-5. Nếu worker vượt thời hạn hoặc bị cancel, `Future.get` có thể ném lỗi; demo không lặng lẽ coi canceled tasks là PASS.
+1. Each `Callable` obtains `ThreadLocalRandom.current()` **inside the worker executing it**, not in `main`.
+2. Each task counts violations locally, with no shared non-atomic counter.
+3. `main` uses `ExecutorService.invokeAll` **with a timeout**, then `Future.get()` to retrieve the error count from each task.
+4. The test prints neither random values nor thread names, so output stays stable across scheduling variations.
+5. If a worker exceeds the timeout or is canceled, `Future.get` can throw; the demo does not silently treat canceled tasks as PASS.
 
-### 12.2. Vì sao không dùng Math.random() trong ví dụ?
+### 12.2. Why not use Math.random() in the example?
 
-`Math.random()` vẫn hợp lệ cho code rất đơn giản, nhưng nó không bộc lộ lựa chọn generator theo thread tại callsite. Bài tập trung `ThreadLocalRandom.current()` để người học hiểu per-thread generation. Đó không phải tuyên bố `Math.random()` là API đã lỗi thời.
+`Math.random()` remains valid for very simple code, but it does not expose per-thread generator selection at the callsite. The lesson focuses on `ThreadLocalRandom.current()` so learners understand per-thread generation. That is not a claim that `Math.random()` is deprecated.
 
-## 13. Case thực tế: random jitter/backoff và tràn số khi cộng cận
+## 13. Real-world case: random jitter/backoff and bound-addition overflow
 
-Giả sử service muốn chọn delay từ 200 đến **dưới 500 milliseconds**:
+Suppose a service wants to choose a delay from 200 to **under 500 milliseconds**:
 
 ```java
 long delayMs = ThreadLocalRandom.current().nextLong(200L, 500L);
 ```
 
-Đây là snippet. Kết quả 200..499 ms, **không bao gồm 500**.
+This is a snippet. Results are `200..499` ms, **excluding 500**.
 
-Nếu cận tính bằng `base + window`, có nguy cơ overflow:
+If the bound is computed as `base + window`, there is an overflow risk:
 
 ```java
-long upper = Math.addExact(base, window); // Ném ArithmeticException khi overflow.
+long upper = Math.addExact(base, window); // Throws ArithmeticException on overflow.
 long jitter = ThreadLocalRandom.current().nextLong(base, upper);
 ```
 
-Đây là snippet yêu cầu `base`, `window` và policy hợp lệ. `Math.addExact` giúp phát hiện overflow thay vì để `long` wrap rồi truyền một range sai vào `nextLong`.
+This snippet requires valid `base`, `window`, and policy. `Math.addExact` detects overflow instead of letting `long` wrap and pass a wrong range into `nextLong`.
 
-### 13.1. Chương trình runnable: jitter hợp lệ và vùng sát Long.MAX_VALUE
+### 13.1. Runnable program: valid jitter and values near Long.MAX_VALUE
 
-Tạo `BackoffBoundsDemo.java`:
+Create `BackoffBoundsDemo.java`:
 
 ```java
 import java.util.concurrent.ThreadLocalRandom;
@@ -857,7 +857,7 @@ javac -encoding UTF-8 -Xlint:all BackoffBoundsDemo.java
 java BackoffBoundsDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 normal-valid=true
@@ -866,29 +866,29 @@ empty-delay-rejected=true
 overflow-detected=true
 ```
 
-**Không nên lấy Long.MAX_VALUE làm thời gian chờ production chỉ vì RNG cho phép.** Đây là bài kiểm thử numeric boundary, không phải một deadline hợp lý. Hệ thống cần max delay, max retries, overall request deadline và scheduling policy; tránh sleep blocking trong event-loop/critical thread.
+**Do not use `Long.MAX_VALUE` as a production wait time just because the RNG allows it.** This is a numeric boundary check, not a sensible deadline. Systems need a max delay, max retries, an overall request deadline, and a scheduling policy; avoid blocking sleeps on event-loop/critical threads.
 
-### 13.2. Không dùng jitter thay cho rate limits
+### 13.2. Do not use jitter in place of rate limits
 
-Random delay giúp phân tán retry storms nhưng không có tính đảm bảo rằng 100 tasks sẽ dàn đều từng milliseconds. Backpressure/quotas vẫn cần thiết nếu hệ thống thực có CPU/network/database limits.
+Random delays help spread out retry storms, yet carry no guarantee that 100 tasks will spread evenly down to the millisecond. Backpressure/quotas remain necessary when the system has real CPU/network/database limits.
 
-## 14. Bounds hợp lệ không có nghĩa là ngẫu nhiên đủ an toàn cho bí mật
+## 14. Valid bounds do not mean randomness safe enough for secrets
 
-`ThreadLocalRandom` là một PRNG **không dành cho mật mã**. Ngay cả khi bạn gọi `nextLong(Long.MIN_VALUE,Long.MAX_VALUE)` và có rất nhiều khả năng, điều đó **không** làm output trở thành secure secret.
+`ThreadLocalRandom` is a **non-cryptographic** PRNG. Even if you call `nextLong(Long.MIN_VALUE,Long.MAX_VALUE)` with a huge number of possibilities, that does **not** make the output a secure secret.
 
-**Không dùng `ThreadLocalRandom` cho:**
+**Do not use `ThreadLocalRandom` for:**
 
 - Session tokens, password reset tokens.
-- API key hoặc authorization secret.
-- OTP/challenge nếu cần khả năng chống đoán.
-- Cryptographic keys, nonce theo một giao thức mật mã.
-- Token có thể bị kẻ tấn công đoán và lạm dụng.
+- API keys or authorization secrets.
+- OTPs/challenges when guess resistance is needed.
+- Cryptographic keys, nonces in a cryptographic protocol.
+- Tokens that attackers could predict and abuse.
 
-Dùng `java.security.SecureRandom` và chọn entropy/token length theo threat model. Validate token format/length **không đủ** để chứng minh secure generation; nguồn randomness phải đúng.
+Use `java.security.SecureRandom` and choose entropy/token length based on the threat model. Validating token format/length is **insufficient** to prove secure generation; the randomness source must be right.
 
-### 14.1. Chương trình runnable: phân biệt mô phỏng và secret bytes
+### 14.1. Runnable program: distinguishing simulation from secret bytes
 
-Tạo `SecureVsNonSecureDemo.java`:
+Create `SecureVsNonSecureDemo.java`:
 
 ```java
 import java.security.SecureRandom;
@@ -914,7 +914,7 @@ javac -encoding UTF-8 -Xlint:all SecureVsNonSecureDemo.java
 java SecureVsNonSecureDemo
 ```
 
-**stdout đã kiểm thử:**
+**Verified stdout:**
 
 ```text
 simulation-valid=true
@@ -923,37 +923,37 @@ token-created=true
 not-printed=true
 ```
 
-**Giải thích:** chương trình chỉ in số bytes và một thuộc tính của sample, không đưa bí mật vào stdout. `SecureRandom` cung cấp primitive phù hợp hơn cho secret bytes. Việc tạo 32 bytes là minh họa; ứng dụng thực phải định nghĩa token expiration, access control, encoding, rotation và token-handling policy.
+**Explanation:** the program only prints the byte count and a sample property, without emitting secrets to stdout. `SecureRandom` provides a more appropriate primitive for secret bytes. Generating 32 bytes is illustrative; real applications must define token expiration, access control, encoding, rotation, and token-handling policies.
 
-**Không test security bằng cách assert token có ít nhất một byte khác 0.** Một CSPRNG hợp lệ vẫn có thể tạo mẫu toàn 0 với xác suất cực nhỏ; “trông ngẫu nhiên” không phải phép thử security. `allZero` trong ví dụ chỉ được tính cục bộ và **không dùng làm tiêu chí PASS**. Các thuộc tính security phải được đánh giá theo thuật toán/provider và threat model.
+**Do not test security by asserting a token has at least one non-zero byte.** A valid CSPRNG can still produce an all-zero sample with extremely small probability; "looking random" is not a security test. `allZero` in the example is only computed locally and **not used as a PASS criterion**. Security properties must be evaluated by algorithm/provider and threat model.
 
-## 15. Bảng quyết định: lỗi là của API hay của nghiệp vụ?
+## 15. Decision table: is the bug in the API or business logic?
 
-| Tình huống | Loại vấn đề | Cách xử lý |
+| Situation | Issue type | How to handle |
 | --- | --- | --- |
-| `nextInt(0)` | Input không hợp lệ với API | Validate size>0; trả lỗi miền rỗng |
-| `nextInt(-1)` | Bound âm | Reject |
-| `nextInt(8,8)` | Hai cận bằng nhau | Reject hoặc định nghĩa case single-value theo [8,9) |
-| `nextInt(9,8)` | Đảo cận | Reject |
-| `nextInt(1,6)` dùng cho xúc xắc 1–6 | Java chấp nhận nhưng **sai business** | Đổi thành [1,7) |
-| `nextLong(Long.MIN_VALUE,Long.MAX_VALUE)` | Khoảng hợp lệ, width toán học lớn | Gọi API trực tiếp; đừng tự tính width signed long |
-| `nextDouble(0.0)` | Bound không dương | Reject |
-| `probability=NaN` | Domain không hợp lệ, so sánh khác thường | `Double.isFinite` rồi kiểm [0,1] |
-| `probability=+Infinity` | Domain không hợp lệ | Reject |
-| `maxInclusive=Integer.MAX_VALUE`, gọi max+1 bằng int | Overflow trước khi gọi API | Nâng sang long trước phép cộng |
-| `maxInclusive=Long.MAX_VALUE`, gọi max+1 bằng long | Overflow, vượt miền long | Thiết kế khác hoặc dùng `nextLong()` nếu toàn miền |
-| `Math.abs(Integer.MIN_VALUE)` | Arithmetic cực trị | Dùng bounded RNG thay vì abs/modulo |
-| List rỗng | `nextInt(list.size())` có bound 0 | Validate empty/null |
-| List concurrent bị sửa giữa size và get | Shared-state race | Snapshot/lock/ownership |
-| Yêu cầu 1 tỷ samples | Bound có thể hợp lệ nhưng tài nguyên bị lạm dụng | CPU/memory quotas, deadline |
-| Security token dùng `ThreadLocalRandom` | Sai cấp độ RNG | `SecureRandom` |
-| Test assert một random number cụ thể | Test flaky | Assert bounds hoặc inject seeded generator |
+| `nextInt(0)` | Invalid input to API | Validate `size>0`; return empty-domain error |
+| `nextInt(-1)` | Negative bound | Reject |
+| `nextInt(8,8)` | Equal bounds | Reject or define single-value case as `[8,9)` |
+| `nextInt(9,8)` | Reversed bounds | Reject |
+| `nextInt(1,6)` used for a 1–6 die | Java accepts it, yet **wrong business logic** | Change to `[1,7)` |
+| `nextLong(Long.MIN_VALUE,Long.MAX_VALUE)` | Valid range, huge mathematical width | Call API directly; do not compute signed `long` width manually |
+| `nextDouble(0.0)` | Non-positive bound | Reject |
+| `probability=NaN` | Invalid domain, unusual comparisons | `Double.isFinite` then check `[0,1]` |
+| `probability=+Infinity` | Invalid domain | Reject |
+| `maxInclusive=Integer.MAX_VALUE`, calling `max+1` in `int` | Overflow before calling API | Promote to `long` before adding |
+| `maxInclusive=Long.MAX_VALUE`, calling `max+1` in `long` | Overflow, exceeds `long` domain | Redesign or use `nextLong()` if full domain |
+| `Math.abs(Integer.MIN_VALUE)` | Extreme arithmetic | Use bounded RNG instead of `abs`/modulo |
+| Empty list | `nextInt(list.size())` passes bound 0 | Validate empty/null |
+| Concurrent list mutated between `size` and `get` | Shared-state race | Snapshot/lock/ownership |
+| Requesting 1 billion samples | Bounds may be valid yet resources are abused | CPU/memory quotas, deadline |
+| Security token using `ThreadLocalRandom` | Wrong RNG tier | `SecureRandom` |
+| Test asserting a specific random number | Flaky test | Assert bounds or inject a seeded generator |
 
-### 15.1. Có nên bắt IllegalArgumentException từ RNG không?
+### 15.1. Should you catch IllegalArgumentException from the RNG?
 
-Ở boundary nơi input không tin cậy, **validate trước** để đưa lỗi rõ ràng cho người dùng và không dùng exception làm vòng điều khiển bình thường. Ở tầng thấp, `IllegalArgumentException` của API vẫn hữu ích vì chặn trạng thái sai.
+At boundaries where inputs are untrusted, **validate first** to give clear errors to users and avoid using exceptions for normal control flow. At lower layers, the API's `IllegalArgumentException` remains helpful because it blocks invalid states.
 
-Tránh:
+Avoid:
 
 ```java
 try {
@@ -963,215 +963,215 @@ try {
 }
 ```
 
-Đây là snippet **anti-pattern**: nó che lấp invalid input bằng 0, có thể là index hợp lệ nhưng **không phản ánh lựa chọn của người dùng**. Nếu muốn default 0, phải có quy tắc business rõ ràng và kiểm tra miền trước.
+This snippet is an **anti-pattern**: it hides invalid input behind 0, which may be a valid index yet **does not reflect the user's choice**. If you want a default of 0, define an explicit business rule and check the domain first.
 
-### 15.2. Phân loại lỗi trong REST API
+### 15.2. Categorizing errors in a REST API
 
-Ví dụ một API nhận `min`, `maxExclusive`, `count`:
+Suppose an API accepts `min`, `maxExclusive`, `count`:
 
-- Parse lỗi hoặc range sai: thường là **4xx validation response** (tùy API contract).
-- Hết quota công việc: trả trạng thái busy/rate-limited theo hợp đồng.
-- Lỗi resource hoặc internal failure: phân loại riêng, không báo là lỗi random range.
-- Các lỗi non-finite probability: reject trước khi tạo random.
+- Parse errors or invalid ranges: usually a **4xx validation response** (per API contract).
+- Exhausted work quota: return a busy/rate-limited status per contract.
+- Resource errors or internal failures: classify separately, do not report as a random range error.
+- Non-finite probability errors: reject before generating randomness.
 
-Đây là nguyên tắc thiết kế API, không bắt buộc mọi hệ thống sử dụng cùng một HTTP status code. Quan trọng là **không biến mọi ngoại lệ thành “random failed” mơ hồ**.
+This is an API design principle, not a requirement that every system use the exact same HTTP status codes. What matters is **not turning every exception into a vague "random failed."**
 
-## 16. Kiểm thử tốt cho random bounds
+## 16. Good testing for random bounds
 
-### 16.1. Test thuộc tính thay vì số cụ thể
+### 16.1. Test properties instead of specific numbers
 
-Cách không ổn định:
+Unstable approach:
 
 ```java
-// Sai về mục tiêu unit test: số có thể khác qua mỗi lần chạy.
+// Wrong goal for a unit test: the number can differ across runs.
 assertEquals(6, ThreadLocalRandom.current().nextInt(1, 7));
 ```
 
-Đây là snippet minh họa một test **flaky**; `assertEquals` thuộc một test framework chứ không phải API Java SE mặc định. Cách phù hợp hơn:
+This snippet illustrates a **flaky** test; `assertEquals` belongs to a test framework rather than the default Java SE API. Better approach:
 
 ```java
 int sample = ThreadLocalRandom.current().nextInt(1, 7);
 assertTrue(sample >= 1 && sample < 7);
 ```
 
-Đây là snippet, `assertTrue` cũng là method của test framework. Trong bài runnable, chúng ta dùng `System.out.println` để in các invariants thay vì phụ thuộc một test library.
+This is a snippet; `assertTrue` is also a test-framework method. In our runnable examples, we use `System.out.println` to print invariants rather than depending on a test library.
 
-### 16.2. Test invalid input theo exception cụ thể
+### 16.2. Test invalid inputs by specific exception
 
-Với unit test hiện đại, có thể dùng `assertThrows(IllegalArgumentException.class, () -> rng.nextInt(0))` trong JUnit nếu dự án đã có JUnit. Đừng nghĩ JUnit là một phần của Java SE; các ví dụ standalone ở đây sử dụng try/catch để không cần dependency.
+In modern unit tests, you can use `assertThrows(IllegalArgumentException.class, () -> rng.nextInt(0))` in JUnit if the project already includes JUnit. Do not assume JUnit is part of Java SE; the standalone examples here use `try/catch` to avoid dependencies.
 
-### 16.3. Boundary tests cần kiểm tra từng lớp
+### 16.3. Boundary tests needed per type
 
-Đối với int:
+For `int`:
 
 - `bound==0`, `bound==-1`.
 - `origin==bound`.
 - `origin>bound`.
-- Khoảng chỉ một giá trị `[k,k+1)`.
-- Khoảng có số âm, có 0, hoặc gần cực trị.
-- Inclusive upper bound là `Integer.MAX_VALUE`.
-- List rỗng/null và list có một phần tử.
+- Single-value range `[k,k+1)`.
+- Ranges with negative numbers, 0, or near extremes.
+- Inclusive upper bound equal to `Integer.MAX_VALUE`.
+- Empty/null lists and single-element lists.
 
-Đối với long:
+For `long`:
 
-- `bound==0`/âm.
-- Hai cận bằng nhau và đảo cận.
-- Khoảng `[Long.MIN_VALUE,Long.MAX_VALUE)`.
-- Khoảng gần `Long.MAX_VALUE`.
-- Full domain dùng `nextLong()` khi thích hợp.
-- Nghiệp vụ cộng width có thể overflow và cần `Math.addExact`.
+- `bound==0`/negative.
+- Equal bounds and reversed bounds.
+- `[Long.MIN_VALUE,Long.MAX_VALUE)` range.
+- Ranges near `Long.MAX_VALUE`.
+- Full domain using `nextLong()` when appropriate.
+- Business width addition that can overflow and needs `Math.addExact`.
 
-Đối với double/probability:
+For `double`/probability:
 
-- `bound==0.0`/âm.
-- Hai cận bằng nhau.
-- NaN/±Infinity từ input; reject theo policy finite.
+- `bound==0.0`/negative.
+- Equal bounds.
+- `NaN`/`±Infinity` from input; reject per finite policy.
 - `p==0.0`, `p==1.0`, `0<p<1`.
-- Cận rất gần nhau có thể cần test về rounding/precision.
-- Đừng kiểm tần suất chính xác của một batch nhỏ.
+- Very close bounds may need rounding/precision tests.
+- Do not assert exact frequencies of a small batch.
 
 ### 16.4. Metamorphic/property-based checks
 
-Một số thuộc tính hữu ích:
+Useful properties:
 
-- Với input valid, **mọi** output nằm trong [origin,bound).
-- Với int range một phần tử, output luôn bằng phần tử đó.
-- Với invalid origin>=bound, method ném `IllegalArgumentException`.
-- Với seeded generator cùng seed và call order, results có thể được tái lập trong môi trường được kiểm soát.
-- Với list size n>0, index luôn thuộc `[0,n)`.
-- Với probability 0/1, event luôn false/true.
-- Với concurrency, mỗi sample của từng worker vẫn nằm trong range; aggregation không có lost updates nếu state per task.
+- For valid inputs, **every** output lies in `[origin,bound)`.
+- For a single-element `int` range, output always equals that element.
+- For invalid `origin>=bound`, the method throws `IllegalArgumentException`.
+- For a seeded generator with the same seed and call order, results are reproducible in a controlled environment.
+- For a list of size `n>0`, the index always belongs to `[0,n)`.
+- For probability `0`/`1`, the event is always `false`/`true`.
+- Under concurrency, every worker's sample stays in range; aggregation has no lost updates when state is per-task.
 
-**Không thể chứng minh uniform distribution chỉ từ 10.000 lần thử trả về trong range.** Range test là **correctness of bounds**, còn randomness quality là một loại kiểm định khác.
+**You cannot prove a uniform distribution solely from 10,000 trials returning values in range.** Range testing verifies **correctness of bounds**, whereas randomness quality is a different kind of check.
 
-## 17. Hiệu năng và độ an toàn trong sản phẩm
+## 17. Performance and safety in production
 
-### 17.1. Tránh công việc quá lớn do input hợp lệ về mặt numeric
+### 17.1. Avoid excessive work from numerically valid inputs
 
-Một request có thể có cận hợp lệ mà vẫn gây tải rất nặng:
+A request can have valid bounds and still trigger massive load:
 
 ```text
 min=0, maxExclusive=10
 count=1000000000
 ```
 
-Đầu vào không sai với RNG, nhưng yêu cầu tạo một tỷ mẫu có thể chiếm CPU, bộ nhớ, network nếu trả toàn bộ output. Bắt buộc kiểm soát **count**, payload bytes, timeout, concurrency quota và rate limit theo service.
+The inputs are not wrong for the RNG, yet requesting a billion samples can consume CPU, memory, and network if returning the entire output. You must enforce **`count`**, payload bytes, timeouts, concurrency quotas, and service-level rate limits.
 
-### 17.2. nextInt() nhanh không cứu một thuật toán O(n²)
+### 17.2. Fast nextInt() will not rescue an O(n²) algorithm
 
-Trong một hot loop, chi phí PRNG thường không phải bottleneck duy nhất. Trước khi tối ưu:
+In a hot loop, PRNG cost is rarely the sole bottleneck. Before optimizing:
 
-1. Tách chi phí tạo số khỏi chi phí xử lý đối tượng và ghi dữ liệu.
-2. Đo JIT-warmed workload với JMH nếu cần microbenchmark.
-3. So `Random` local/shared, `ThreadLocalRandom`, `SplittableRandom` trong đúng concurrency pattern.
-4. Đừng in từng random value trong benchmark.
-5. Đảm bảo test correctness và constraints không bị bỏ để tăng tốc.
-6. Không đưa crypto API vào benchmark nonsecure rồi kết luận về security.
-7. Không chạy test stress vô hạn; đặt time/memory limits.
+1. Separate number-generation cost from object-processing and data-writing costs.
+2. Measure a JIT-warmed workload with JMH if a microbenchmark is needed.
+3. Compare local/shared `Random`, `ThreadLocalRandom`, and `SplittableRandom` under the right concurrency pattern.
+4. Do not print each random value in a benchmark.
+5. Ensure correctness tests and constraints are not dropped for speed.
+6. Do not put crypto APIs in non-secure benchmarks and draw conclusions about security.
+7. Do not run unbounded stress tests; set time/memory limits.
 
-### 17.3. Nếu cần deterministic replay
+### 17.3. If deterministic replay is needed
 
-Dùng `RandomGenerator` abstraction được cung cấp từ Java 17 và `SplittableRandom(seed)` (hoặc implementation có seed khác) theo ownership per test/task. `ThreadLocalRandom.current()` phù hợp cho workloads đa luồng không cần replay sequence theo task.
+Use the `RandomGenerator` abstraction provided since Java 17 and `SplittableRandom(seed)` (or another seeded implementation) with per-test/per-task ownership. `ThreadLocalRandom.current()` fits multithreaded workloads that do not require per-task sequence replay.
 
-Không dùng một mutable `SplittableRandom` instance **chia sẻ cho nhiều threads** vì nó không được thiết kế để thread-safe. Không giả định thread pool giữ mỗi task trên cùng một worker qua các lần chạy.
+Do not use a mutable `SplittableRandom` instance **shared across multiple threads** because it is not designed to be thread-safe. Do not assume a thread pool keeps each task on the same worker across runs.
 
-### 17.4. Nếu cần bảo mật
+### 17.4. If security is needed
 
-Chọn `SecureRandom` và threat model phù hợp. Không dùng `nextInt(Integer.MAX_VALUE)` như một “mã OTP mạnh” chỉ vì range lớn. Entropy, secrecy, session life cycle và retry/rate limits là các phần khác nhau của thiết kế an toàn.
+Choose `SecureRandom` and an appropriate threat model. Do not use `nextInt(Integer.MAX_VALUE)` as a "strong OTP code" merely because the range is large. Entropy, secrecy, session lifecycle, and retry/rate limits are distinct parts of secure design.
 
-## 18. Checklist code review cho bounds
+## 18. Code review checklist for bounds
 
-1. `ThreadLocalRandom.current()` được gọi trong thread đang chạy computation cần random chưa?
-2. Đây là random **không bảo mật** hay đầu ra được dùng cho bí mật? Nếu là bí mật, đã dùng `SecureRandom` chưa?
-3. Với `nextInt(bound)`/`nextLong(bound)`, có validate `bound>0` không?
-4. Với hai cận, có validate **`origin<bound`** không?
-5. Code có hiểu **origin inclusive, bound exclusive** không?
-6. Range có thể chứa số âm không, và code có cố ép mọi số không âm sai cách không?
-7. Nếu list rỗng hoặc null, có business policy rõ trước `nextInt(size)` không?
-8. Có tránh gọi `Math.abs(Integer.MIN_VALUE)` hoặc modulo thủ công để lấy index không?
-9. Có chỗ nào dùng `maxInclusive+1` bằng int/long rồi overflow không?
-10. Với int inclusive full range, có nâng cận lên `long` trước khi cộng 1 không?
-11. Với long extreme range, có tránh tự tính width signed long bị overflow không?
-12. Nếu tính interval width, đã ép kiểu rộng trước phép trừ và đặt quota riêng chưa?
-13. Input số từ string có được parse và bắt `NumberFormatException` rõ không?
-14. Nếu có double bounds, đã reject NaN/Infinity theo domain policy chưa?
-15. Xác suất `p` có nằm trong **[0,1]** và kiểm bằng `Double.isFinite` không?
-16. Có phân biệt p=1 hợp lệ với bound=1 exclusive của generator không?
-17. Có dùng property-based assertions thay vì assert một số bất kỳ từ current không?
-18. Nếu test cần cùng chuỗi, có seeded generator injection không?
-19. Có tránh gọi `ThreadLocalRandom.current().setSeed` không?
-20. Có không biến invalid range thành default giá trị im lặng không?
-21. Có không trộn lỗi RNG với lỗi ứng dụng như count quota, parsing, security không?
-22. Có xử lý concurrency riêng của list, array, map hoặc accumulators không?
-23. Có giới hạn sampleCount, memory, CPU và request deadline không?
-24. Nếu dùng jitter, có min/max, overflow check, max retries và max total deadline không?
-25. Có xác nhận API Java 17+ còn hiện hành và tránh APIs chỉ có ở JDK mới hơn nếu yêu cầu 17 không?
-26. Có biên dịch, chạy và xác nhận output theo thuộc tính thay vì random values cụ thể chưa?
+1. Is `ThreadLocalRandom.current()` called on the thread running the computation needing randomness?
+2. Is this **non-security** randomness or used for secrets? If secrets, is `SecureRandom` used?
+3. For `nextInt(bound)`/`nextLong(bound)`, is `bound>0` validated?
+4. For two bounds, is **`origin<bound`** validated?
+5. Does the code honor **origin inclusive, bound exclusive**?
+6. Can the range contain negative numbers, and does the code avoid wrongly forcing everything non-negative?
+7. If a list is empty or `null`, is there a clear business policy before `nextInt(size)`?
+8. Are `Math.abs(Integer.MIN_VALUE)` or manual modulo avoided for index picking?
+9. Is `maxInclusive+1` in `int`/`long` avoided where it could overflow?
+10. For full-range inclusive `int`, are bounds promoted to `long` before adding 1?
+11. For extreme `long` ranges, is manual signed-`long` width computation avoided so it doesn't overflow?
+12. When computing interval width, is widening cast applied before subtraction and a separate quota enforced?
+13. Are numeric inputs from strings parsed with explicit `NumberFormatException` handling?
+14. For `double` bounds, are `NaN`/Infinity rejected per domain policy?
+15. Is probability `p` in **[0,1]** and checked with `Double.isFinite`?
+16. Is valid `p=1` distinguished from the generator's exclusive `bound=1`?
+17. Are property-based assertions used instead of asserting an arbitrary number from `current`?
+18. If tests need the same sequence, is a seeded generator injected?
+19. Are calls to `ThreadLocalRandom.current().setSeed` avoided?
+20. Are invalid ranges not silently converted into default values?
+21. Are RNG errors kept separate from application errors like count quotas, parsing, and security?
+22. Is concurrency handled separately for lists, arrays, maps, or accumulators?
+23. Are `sampleCount`, memory, CPU, and request deadlines bounded?
+24. When using jitter, are min/max, overflow checks, max retries, and max total deadline present?
+25. Are current Java 17+ APIs confirmed and APIs exclusive to newer JDKs avoided if targeting 17?
+26. Have examples been compiled, run, and verified by properties rather than specific random values?
 
-## 19. Bài tập và đáp án định hướng
+## 19. Exercises and guided answers
 
-**Bài 1 — Hai cận int.** Chạy `IntBoundsDemo`; thay `[-11,12)` bằng `[-2,3)`. Liệt kê các giá trị hợp lệ, không đưa 3 vào đáp án.
+**Exercise 1 — Two int bounds.** Run `IntBoundsDemo`; replace `[-11,12)` with `[-2,3)`. List the valid values without including 3.
 
-**Bài 2 — Bound bằng 0.** Thử `nextInt(0)` và `nextLong(0)`. Viết assertion kiểm đúng `IllegalArgumentException`.
+**Exercise 2 — Zero bound.** Try `nextInt(0)` and `nextLong(0)`. Write an assertion checking specifically for `IllegalArgumentException`.
 
-**Bài 3 — Hai cận bằng nhau.** Thử `nextInt(7,7)`. Vì sao không được hiểu là một khoảng có một phần tử 7? Sửa thành `nextInt(7,8)`.
+**Exercise 3 — Equal bounds.** Try `nextInt(7,7)`. Why must it not be interpreted as a range with the single element 7? Fix it to `nextInt(7,8)`.
 
-**Bài 4 — List empty.** Chạy `ChoiceValidationDemo`, đổi helper thành trả `Optional<T>` khi list rỗng. Giải thích trade-off giữa return empty và throw.
+**Exercise 4 — Empty list.** Run `ChoiceValidationDemo` and change the helper to return `Optional<T>` when the list is empty. Explain the trade-off between returning empty and throwing.
 
-**Bài 5 — Long extremes.** Chạy `LongBoundsDemo` với cận `Long.MIN_VALUE` và `Long.MAX_VALUE`. Vì sao `bound-origin` có thể overflow dù API hợp lệ?
+**Exercise 5 — Long extremes.** Run `LongBoundsDemo` with bounds `Long.MIN_VALUE` and `Long.MAX_VALUE`. Why can `bound-origin` overflow even though the API call is valid?
 
-**Bài 6 — Double range.** Chạy `DoubleBoundsDemo`; bổ sung thử nghiệm `nextDouble(-0.25,0.25)`; assert mọi giá trị trong nửa khoảng.
+**Exercise 6 — Double range.** Run `DoubleBoundsDemo`; add a check for `nextDouble(-0.25,0.25)`; assert every value lies in the half-open interval.
 
-**Bài 7 — Invalid doubles.** Viết hàm `sampleFinite` validate `Double.isFinite` với input user và reject NaN, Infinity, đảo cận.
+**Exercise 7 — Invalid doubles.** Write a `sampleFinite` function validating `Double.isFinite` on user input and rejecting `NaN`, Infinity, and reversed bounds.
 
-**Bài 8 — Domain quota.** Chạy `BoundsValidationDemo`, đổi max width từ 1000 sang 256. Tại sao origin<bound không đủ để enforce quota?
+**Exercise 8 — Domain quota.** Run `BoundsValidationDemo` and change max width from 1000 to 256. Why is `origin<bound` insufficient to enforce the quota?
 
-**Bài 9 — Inclusive max.** Chạy `InclusiveIntDemo`; thử khoảng `[Integer.MAX_VALUE-2,Integer.MAX_VALUE]`. Vì sao `(long)max+1` an toàn còn `max+1` bằng int không an toàn?
+**Exercise 9 — Inclusive max.** Run `InclusiveIntDemo`; test `[Integer.MAX_VALUE-2,Integer.MAX_VALUE]`. Why is `(long)max+1` safe while `max+1` in `int` is unsafe?
 
-**Bài 10 — Full domain int.** So `nextInt()` với helper `randomInclusive(Integer.MIN_VALUE,Integer.MAX_VALUE)` về tính hợp lệ; phương án nào rõ nhất nếu luôn muốn toàn miền?
+**Exercise 10 — Full int domain.** Compare `nextInt()` with `randomInclusive(Integer.MIN_VALUE,Integer.MAX_VALUE)` for validity; which option is clearest if you always want the full domain?
 
-**Bài 11 — Math.abs issue.** Chạy `OverflowPitfallsDemo` và giải thích giá trị `Math.abs(Integer.MIN_VALUE)`. Viết cách lấy random index đúng.
+**Exercise 11 — Math.abs issue.** Run `OverflowPitfallsDemo` and explain the value of `Math.abs(Integer.MIN_VALUE)`. Write the proper way to pick a random index.
 
-**Bài 12 — Xúc xắc.** Tạo xúc xắc 1..6 bằng hai cách `nextInt(1,7)` và `nextInt(6)+1`; giải thích điều kiện khiến cách cộng có thể nguy hiểm ở miền lớn hơn.
+**Exercise 12 — Dice.** Roll a `1..6` die in two ways: `nextInt(1,7)` and `nextInt(6)+1`; explain the condition under which the addition approach can be dangerous on larger domains.
 
-**Bài 13 — Xác suất.** Chạy `ProbabilityValidationDemo`. Kiểm tra p=0, p=1 và 5 invalid probabilities. Tại sao không so tần suất đúng trên 100 lần?
+**Exercise 13 — Probability.** Run `ProbabilityValidationDemo`. Check `p=0`, `p=1`, and the 5 invalid probabilities. Why not compare exact frequencies over 100 trials?
 
-**Bài 14 — Reproducible test.** Chạy `SeededBoundsTestDemo`. Thay seed 2026 bằng 42 ở cả hai generators và xác nhận cùng call order cho cùng results.
+**Exercise 14 — Reproducible test.** Run `SeededBoundsTestDemo`. Replace seed 2026 with 42 in both generators and confirm the same call order gives the same results.
 
-**Bài 15 — Nhiều workers.** Chạy `ConcurrentBoundsDemo` với 8 tasks trên pool 4 threads. Không assert threads chạy theo thứ tự và không dùng chung mutable counters.
+**Exercise 15 — Multiple workers.** Run `ConcurrentBoundsDemo` with 8 tasks on a 4-thread pool. Do not assert thread execution order and do not share mutable counters.
 
-**Bài 16 — Thread-local vs task-local.** Chạy hai tasks nối tiếp trên một worker thread và phân tích vì sao `current()` không tạo một seed theo logical task ID.
+**Exercise 16 — Thread-local vs task-local.** Run two tasks sequentially on a single-worker thread and analyze why `current()` does not create a seed per logical task ID.
 
-**Bài 17 — Backoff.** Chạy `BackoffBoundsDemo`; thêm max attempts, overall deadline và `Math.addExact` khi tính upper bound.
+**Exercise 17 — Backoff.** Run `BackoffBoundsDemo`; add max attempts, overall deadline, and `Math.addExact` when computing the upper bound.
 
-**Bài 18 — API validation.** Thiết kế endpoint nhận `origin, bound, count`, trả lỗi riêng cho parse, empty range, quá rộng và count vượt quota.
+**Exercise 18 — API validation.** Design an endpoint accepting `origin, bound, count`, returning distinct errors for parse failure, empty range, too-wide range, and count exceeding quota.
 
-**Bài 19 — Secure random.** Chạy `SecureVsNonSecureDemo`. Giải thích vì sao không dùng `ThreadLocalRandom` tạo reset token và không in secret bytes.
+**Exercise 19 — Secure random.** Run `SecureVsNonSecureDemo`. Explain why `ThreadLocalRandom` is not used to generate reset tokens and why secret bytes are not printed.
 
-**Bài 20 — Test matrix.** Xây ma trận int/long/double gồm normal, empty, reversed, extreme, non-finite và boundary conditions; kiểm chứng bằng JDK 17 với deadline, không gây treo hoặc tạo lượng random quá lớn.
+**Exercise 20 — Test matrix.** Build an `int`/`long`/`double` matrix covering normal, empty, reversed, extreme, non-finite, and boundary conditions; verify on JDK 17 with a deadline, without hanging or generating excessive random counts.
 
-## 20. Tổng kết
+## 20. Summary
 
-- `ThreadLocalRandom.current()` là cách lấy generator cho luồng hiện tại, phù hợp cho **nonsecurity randomness** trong Java hiện hành.
-- `nextInt`, `nextLong`, `nextDouble` với cận dùng **[origin,bound)**: origin bao gồm, bound không bao gồm.
-- `nextInt(bound)`/`nextLong(bound)` yêu cầu bound dương; overload hai cận yêu cầu origin nhỏ hơn bound. Input không hợp lệ được báo bằng `IllegalArgumentException`.
-- Đừng tự đoán các con số ngẫu nhiên trong unit test; hãy test **range, exceptions và invariants**.
-- `Math.abs(Integer.MIN_VALUE)` không làm ra số dương, và `maxInclusive+1` có thể overflow nếu tính bằng cùng kiểu; dùng bounded methods và kiểu rộng hơn đúng chỗ.
-- Với long cực trị, không tự tính width signed long; gọi overload `nextLong(origin,bound)` theo contract.
-- Dữ liệu ứng dụng cần validation thêm: list không rỗng, xác suất hữu hạn trong [0,1], max range width, sampleCount quota, deadline.
-- Seed của `ThreadLocalRandom` không thể đặt thủ công qua `setSeed`; khi test cần tái lập, inject `RandomGenerator` có seed.
-- Một RNG thân thiện với concurrency **không tự làm shared state thread-safe**.
-- Không dùng `ThreadLocalRandom` cho secrets; dùng `SecureRandom` và chính sách bảo mật phù hợp.
-- Các API và kiến thức được trình bày **vẫn áp dụng trên Java 17+**, không dựa vào kỹ thuật đã lỗi thời/legacy.
+- `ThreadLocalRandom.current()` is how you obtain the generator for the current thread, suitable for **nonsecurity randomness** in modern Java.
+- Bounded `nextInt`, `nextLong`, and `nextDouble` use **[origin,bound)**: `origin` inclusive, `bound` exclusive.
+- `nextInt(bound)`/`nextLong(bound)` require positive `bound`; two-bound overloads require `origin` less than `bound`. Invalid inputs are signaled via `IllegalArgumentException`.
+- Do not try to guess random numbers in unit tests; test **ranges, exceptions, and invariants**.
+- `Math.abs(Integer.MIN_VALUE)` does not yield a positive number, and `maxInclusive+1` can overflow if computed in the same type; use bounded methods and wider types where appropriate.
+- For extreme `long` values, do not manually compute signed `long` width; call `nextLong(origin,bound)` per contract.
+- Application data needs additional validation: non-empty lists, finite probabilities in `[0,1]`, max range width, `sampleCount` quotas, and deadlines.
+- `ThreadLocalRandom`'s seed cannot be set manually via `setSeed`; when tests need reproducibility, inject a seeded `RandomGenerator`.
+- A concurrency-friendly RNG **does not automatically make shared state thread-safe**.
+- Do not use `ThreadLocalRandom` for secrets; use `SecureRandom` and an appropriate security policy.
+- The APIs and concepts presented **still apply in Java 17+**, without relying on obsolete/legacy techniques.
 
-## Tài liệu chính thức
+## Official documentation
 
-- [ThreadLocalRandom — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): overload bounds, `current()`, `setSeed`, per-thread pseudorandom.
-- [ThreadLocalRandom — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): xác nhận các API vẫn được hỗ trợ.
-- [RandomGenerator — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/random/RandomGenerator.html): contract `nextInt/nextLong/nextDouble`, testable abstraction.
-- [SplittableRandom — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SplittableRandom.html): seeded generator có thể dùng cho reproducible tests với ownership rõ.
-- [Math — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html): `abs`, `addExact`, `toIntExact` và hành vi overflow.
-- [Integer — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Integer.html): các giá trị cực trị và `parseInt`.
-- [Double — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Double.html): `isFinite`, NaN/Infinity.
-- [SecureRandom — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html): random mật mã.
-- [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): bounded task execution và lifecycle của executor.
+- [ThreadLocalRandom — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): bound overloads, `current()`, `setSeed`, per-thread pseudorandomness.
+- [ThreadLocalRandom — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadLocalRandom.html): confirms the APIs remain supported.
+- [RandomGenerator — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/random/RandomGenerator.html): `nextInt`/`nextLong`/`nextDouble` contract, testable abstraction.
+- [SplittableRandom — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/SplittableRandom.html): seeded generator usable for reproducible tests with clear ownership.
+- [Math — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html): `abs`, `addExact`, `toIntExact`, and overflow behavior.
+- [Integer — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Integer.html): extreme values and `parseInt`.
+- [Double — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Double.html): `isFinite`, `NaN`/Infinity.
+- [SecureRandom — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/SecureRandom.html): cryptographic randomness.
+- [ExecutorService — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html): bounded task execution and executor lifecycle.

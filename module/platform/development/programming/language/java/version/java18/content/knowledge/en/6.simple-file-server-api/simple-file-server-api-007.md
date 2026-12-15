@@ -1,19 +1,19 @@
-# `OutputLevel.NONE`, `INFO` và `VERBOSE`: cân bằng quan sát với dữ liệu xuất hiện trong log
+# `OutputLevel.NONE`, `INFO`, and `VERBOSE`: Balancing Observability with Data Logged
 
-> **Chương:** API SimpleFileServer  
-> **Module học:** `JAVA_VERSION_JAVA18` — `SimpleFileServer` được bổ sung từ Java 18 và vẫn có trong JDK hiện đại.  
-> **Mục tiêu:** Chọn đúng mức ghi log, phân biệt log tích hợp của `createFileServer` với `createOutputFilter`, hiểu nội dung được ghi ở `INFO`/`VERBOSE`, và tránh để log làm lộ thông tin nhạy cảm.
+> **Chapter:** SimpleFileServer API  
+> **Learning module:** `JAVA_VERSION_JAVA18` — `SimpleFileServer` was added in Java 18 and remains in modern JDKs.  
+> **Goal:** Choose the right logging level, distinguish the built-in logging of `createFileServer` from `createOutputFilter`, understand what is logged at `INFO`/`VERBOSE`, and avoid exposing sensitive information in logs.
 
-## 1. Log của SimpleFileServer dùng để làm gì?
+## 1. What is SimpleFileServer logging used for?
 
-`SimpleFileServer` là file server HTTP tối giản, được thiết kế cho **testing, development và debugging**. Khi thử nghiệm, log giúp trả lời những câu hỏi như:
+`SimpleFileServer` is a minimal HTTP file server designed for **testing, development, and debugging**. During testing, logs help answer questions such as:
 
-- Client nào vừa gửi request đến server?
-- Client yêu cầu đường dẫn nào, dùng phương thức HTTP nào?
-- Server trả về status code nào?
-- Khi bật mức chi tiết, request/response headers và tệp thực tế nào được phục vụ?
+- Which client just sent a request to the server?
+- Which path did the client request, and with which HTTP method?
+- Which status code did the server return?
+- When verbose output is enabled, which request/response headers and actual file were served?
 
-Java 18 cung cấp enum `SimpleFileServer.OutputLevel` với ba giá trị:
+Java 18 provides the `SimpleFileServer.OutputLevel` enum with three values:
 
 ```java
 SimpleFileServer.OutputLevel.NONE
@@ -21,13 +21,13 @@ SimpleFileServer.OutputLevel.INFO
 SimpleFileServer.OutputLevel.VERBOSE
 ```
 
-Đây là **các mức chọn đầu ra**, không phải logger framework tổng quát như SLF4J hoặc JUL. `SimpleFileServer` không cung cấp sẵn cấu hình rolling file, retention, structured JSON, redaction theo tên header hoặc bộ lọc theo mức log tùy ý. Nếu ứng dụng cần các chức năng vận hành đó, cần tự xây dựng cơ chế logging phù hợp.
+These are **output selection levels**, not a general-purpose logging framework like SLF4J or JUL. `SimpleFileServer` does not provide built-in rolling file configuration, retention, structured JSON, header-name redaction, or arbitrary log-level filtering. If an application requires those operational features, you must build an appropriate logging mechanism yourself.
 
-## 2. Ba mức `NONE`, `INFO`, `VERBOSE`
+## 2. The three levels: `NONE`, `INFO`, `VERBOSE`
 
-### 2.1. `OutputLevel.NONE`: không ghi log
+### 2.1. `OutputLevel.NONE`: no logging
 
-`NONE` yêu cầu file server không in log trao đổi HTTP:
+`NONE` instructs the file server not to print HTTP exchange logs:
 
 ```java
 HttpServer server = SimpleFileServer.createFileServer(
@@ -35,49 +35,49 @@ HttpServer server = SimpleFileServer.createFileServer(
 server.start();
 ```
 
-Đây là lựa chọn phù hợp khi test không cần quan sát từng request hoặc muốn giữ terminal output gọn. Nó **không tắt HTTP server**, không chặn request và không làm thay đổi status/body của response. Server vẫn phục vụ nội dung như bình thường.
+This is the right choice when tests do not need to observe every request or when you want to keep terminal output clean. It **does not turn off the HTTP server**, does not block requests, and does not alter response status or body. The server still serves content normally.
 
-Với factory `createOutputFilter(...)`, có một điểm khác: `OutputLevel.NONE` **không hợp lệ**. Nếu không muốn ghi log, hãy **không gắn output filter**. Truyền `NONE` vào `createOutputFilter` sẽ ném `IllegalArgumentException`.
+With the `createOutputFilter(...)` factory, there is one difference: `OutputLevel.NONE` is **invalid**. If you do not want logging, **do not attach an output filter**. Passing `NONE` to `createOutputFilter` throws `IllegalArgumentException`.
 
-### 2.2. `OutputLevel.INFO`: thông tin request cơ bản
+### 2.2. `OutputLevel.INFO`: basic request information
 
-`INFO` ghi một dòng log theo định dạng dựa trên **Common Logfile Format (CLF)**. Dòng log có các trường:
+`INFO` writes a log line in a format based on the **Common Logfile Format (CLF)**. The log line has these fields:
 
 ```text
 remotehost rfc931 authuser [date] "request" status bytes
 ```
 
-Ví dụ minh họa trong Javadoc:
+Illustrative example from the Javadoc:
 
 ```text
 127.0.0.1 - - [22/Jun/2000:13:55:36 -0700] "GET /example.txt HTTP/1.1" 200 -
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `remotehost` | Địa chỉ client mà server quan sát được. |
-| `rfc931` | Trường định danh theo CLF. |
-| `authuser` | Tên người dùng đã xác thực theo định dạng CLF. |
-| `[date]` | Thời điểm xử lý request. |
-| `"request"` | Request line, gồm phương thức, request target và phiên bản HTTP. |
-| `status` | Mã trạng thái HTTP server trả về. |
-| `bytes` | Trường số byte của response theo CLF. |
+| `remotehost` | Client address observed by the server. |
+| `rfc931` | Identifier field per CLF. |
+| `authuser` | Authenticated username per CLF format. |
+| `[date]` | Timestamp when the request was processed. |
+| `"request"` | Request line, including method, request target, and HTTP version. |
+| `status` | HTTP status code returned by the server. |
+| `bytes` | Response byte count field per CLF. |
 
-**Lưu ý theo implementation note của Javadoc:** triển khai JDK hiện hành không thu thập các trường `rfc931`, `authuser` và `bytes`; chúng luôn được biểu diễn bằng dấu gạch ngang (`-`). Vì vậy không dùng trường `bytes` trong log này để đo dung lượng response hoặc tính traffic.
+**Note from the Javadoc implementation note:** the current JDK implementation does not collect the `rfc931`, `authuser`, and `bytes` fields; they are always represented by a hyphen (`-`). Therefore, do not use the `bytes` field in this log to measure response size or compute traffic.
 
-`INFO` phù hợp cho việc quan sát request/status khi phát triển. Tuy vậy, request line có thể chứa query string; nếu ứng dụng đặt token, email, mã định danh hoặc dữ liệu cá nhân trong URL, thông tin đó có thể xuất hiện trong log ngay cả khi không bật `VERBOSE`.
+`INFO` is suitable for observing requests and statuses during development. However, the request line can contain a query string; if an application places tokens, emails, identifiers, or personal data in the URL, that information can appear in the log even without `VERBOSE` enabled.
 
-### 2.3. `OutputLevel.VERBOSE`: thêm headers và đường dẫn tài nguyên
+### 2.3. `OutputLevel.VERBOSE`: adds headers and resource path
 
-`VERBOSE` bao gồm thông tin của `INFO`, đồng thời ghi:
+`VERBOSE` includes the `INFO` information and also logs:
 
 - Request headers.
 - Response headers.
-- Đường dẫn tuyệt đối của tài nguyên được phục vụ.
+- The absolute path of the served resource.
 
-Ví dụ, khi client gửi:
+For example, when a client sends:
 
 ```http
 GET /report.csv HTTP/1.1
@@ -86,21 +86,21 @@ Authorization: Bearer example-token
 Cookie: session=example-session
 ```
 
-Mức `VERBOSE` có thể làm các header như `Authorization` hoặc `Cookie` xuất hiện trong log. Ở chiều response, những header như `Set-Cookie` hoặc header tùy biến chứa token cũng có thể bị ghi. Đường dẫn tuyệt đối có thể tiết lộ cấu trúc thư mục của máy chạy server.
+The `VERBOSE` level can cause headers like `Authorization` or `Cookie` to appear in the log. On the response side, headers like `Set-Cookie` or custom headers containing tokens can also be logged. The absolute path can reveal the directory structure of the machine running the server.
 
-Do đó, **không bật `VERBOSE` một cách mặc định trên dữ liệu thật**. Chỉ bật khi cần chẩn đoán, trong thời gian ngắn và với dữ liệu thử nghiệm không nhạy cảm. Nếu phải ghi log chi tiết trong môi trường có thông tin riêng tư, cần cơ chế redaction có chủ đích; output filter có sẵn không cung cấp cấu hình che header.
+Therefore, **do not enable `VERBOSE` by default on real data**. Enable it only when diagnosing issues, for a short duration, and with non-sensitive test data. If detailed logging is necessary in an environment with private information, intentional redaction is required; the built-in output filter does not offer configuration for masking headers.
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison table
 
-| Mức | Nội dung chính | Đích ghi của `createFileServer` | Có phù hợp khi không muốn log? |
+| Level | Primary content | Output destination of `createFileServer` | Suitable when no logs are wanted? |
 | --- | --- | --- | --- |
-| `NONE` | Không ghi log | Không in ra `System.out` | Có |
-| `INFO` | CLF: remote host, ngày giờ, request line, status; một số trường luôn là `-` | `System.out` | Không |
-| `VERBOSE` | INFO + request/response headers + đường dẫn tuyệt đối của tài nguyên | `System.out` | Không |
+| `NONE` | No logs | Does not print to `System.out` | Yes |
+| `INFO` | CLF: remote host, timestamp, request line, status; some fields are always `-` | `System.out` | No |
+| `VERBOSE` | INFO + request/response headers + absolute path of resource | `System.out` | No |
 
-Mức càng chi tiết thì lượng dữ liệu được ghi càng lớn, và nguy cơ lộ thông tin càng cao. Không nên coi `VERBOSE` là “tốt hơn” trong mọi trường hợp.
+The more detailed the level, the larger the volume of logged data and the higher the risk of information exposure. Do not treat `VERBOSE` as "better" in all cases.
 
-## 3. Log tích hợp trong `createFileServer(...)`
+## 3. Built-in logging in `createFileServer(...)`
 
 Factory:
 
@@ -111,9 +111,9 @@ HttpServer createFileServer(
         SimpleFileServer.OutputLevel outputLevel)
 ```
 
-Khi dùng factory này, mức log được chọn trực tiếp trong tham số thứ ba. Nếu chọn `INFO` hoặc `VERBOSE`, thông tin được ghi vào **`System.out`**. Nếu chọn `NONE`, server không in log trao đổi HTTP.
+When using this factory, the log level is chosen directly in the third parameter. If `INFO` or `VERBOSE` is chosen, information is written to **`System.out`**. If `NONE` is chosen, the server does not print HTTP exchange logs.
 
-Ví dụ:
+Example:
 
 ```java
 Path root = Path.of("public").toAbsolutePath().normalize();
@@ -128,9 +128,9 @@ server.start();
 System.out.println("File server port: " + port);
 ```
 
-Trong ví dụ, log request do file server ghi ra stdout. Lệnh `System.out.println` cuối cùng cũng ghi ra stdout, nhưng đó là thông báo do ứng dụng tự in, không phải một dòng log của `SimpleFileServer`.
+In the example, request logs are written by the file server to stdout. The final `System.out.println` also writes to stdout, but that is a message printed by the application itself, not a `SimpleFileServer` log line.
 
-Nếu muốn kiểm soát mức chi tiết, chỉ cần thay enum:
+To control verbosity, simply change the enum value:
 
 ```java
 SimpleFileServer.OutputLevel.NONE
@@ -138,11 +138,11 @@ SimpleFileServer.OutputLevel.INFO
 SimpleFileServer.OutputLevel.VERBOSE
 ```
 
-Không cần tạo thêm `Filter` nếu chỉ dùng log tích hợp của `createFileServer`. Tránh gắn một output filter giống chức năng vào cùng context nếu không muốn cùng một exchange bị ghi lặp.
+There is no need to create an extra `Filter` if you only use `createFileServer`'s built-in logging. Avoid attaching an output filter with the same purpose to the same context unless you want each exchange logged twice.
 
-## 4. Dùng `createOutputFilter(...)` để chọn đích ghi
+## 4. Using `createOutputFilter(...)` to choose the log destination
 
-Khi ứng dụng đã có `HttpServer` và muốn tự chọn nơi ghi log, dùng factory:
+When the application already has an `HttpServer` and wants to choose where logs are written, use the factory:
 
 ```java
 Filter createOutputFilter(
@@ -150,9 +150,9 @@ Filter createOutputFilter(
         SimpleFileServer.OutputLevel outputLevel)
 ```
 
-Filter được tạo là **post-processing filter**: nó ghi thông tin về các exchange đã đi qua handler/chuỗi filter. Log được ghi vào `OutputStream` truyền vào, sử dụng **UTF-8**. Factory chấp nhận `INFO` và `VERBOSE`; truyền `NONE` sẽ ném `IllegalArgumentException`. Nếu không muốn log, không gắn filter.
+The created filter is a **post-processing filter**: it logs information about exchanges that have passed through the context's handler/filter chain. Logs are written to the passed `OutputStream` using **UTF-8**. The factory accepts `INFO` and `VERBOSE`; passing `NONE` throws `IllegalArgumentException`. If no logging is desired, do not attach the filter.
 
-### 4.1. Ghi log ra `System.out`
+### 4.1. Logging to `System.out`
 
 ```java
 Path root = Path.of("public").toAbsolutePath().normalize();
@@ -170,11 +170,11 @@ files.getFilters().add(output);
 server.start();
 ```
 
-Đây là cách dùng khi muốn tạo server thủ công, gắn file handler vào context riêng và chọn filter. Log chỉ áp dụng cho context `/files` vì filter được thêm vào `files.getFilters()`; nó không tự động áp dụng cho mọi context của server.
+Use this pattern when creating a server manually, attaching the file handler to a custom context, and choosing filters. Logging applies only to the `/files` context because the filter was added to `files.getFilters()`; it does not automatically apply to every context on the server.
 
-### 4.2. Ghi log vào file UTF-8
+### 4.2. Logging to a UTF-8 file
 
-Ví dụ sau tạo log file riêng, dùng chế độ append và đặt nó **bên ngoài thư mục gốc đang được phục vụ**:
+The following example creates a separate log file in append mode and places it **outside the root directory being served**:
 
 ```java
 import com.sun.net.httpserver.Filter;
@@ -195,14 +195,14 @@ public class FileServerWithLogFile {
     public static void main(String[] args) throws IOException {
         Path root = Path.of("public").toAbsolutePath().normalize();
         if (!Files.isDirectory(root) || !Files.isReadable(root)) {
-            throw new IllegalArgumentException("Thư mục public không hợp lệ: " + root);
+            throw new IllegalArgumentException("Invalid public directory: " + root);
         }
 
         Path logPath = Path.of("logs", "simple-file-server.log")
                 .toAbsolutePath().normalize();
         if (logPath.startsWith(root)) {
             throw new IllegalArgumentException(
-                    "Log phải nằm ngoài thư mục được phục vụ: " + logPath);
+                    "Log must reside outside the served directory: " + logPath);
         }
         Files.createDirectories(logPath.getParent());
 
@@ -229,114 +229,114 @@ public class FileServerWithLogFile {
 }
 ```
 
-Biên dịch và chạy trên JDK 18 trở lên sau khi tạo thư mục `public`:
+Compile and run on JDK 18 or later after creating the `public` directory:
 
 ```bash
 javac FileServerWithLogFile.java
 java FileServerWithLogFile
 ```
 
-`try-with-resources` đóng log stream sau khi khối xử lý kết thúc; `finally` dừng server trước. Không đóng `System.out` khi truyền stream này vào filter.
+`try-with-resources` closes the log stream after the block finishes; `finally` stops the server first. Do not close `System.out` when passing it to a filter.
 
-**Vì sao phải để log ngoài root?** File handler phục vụ các tệp dưới thư mục gốc. Nếu log file được đặt trong `public`, client có thể request chính đường dẫn log và đọc nội dung đã ghi. Việc ghi log ra đĩa không tự tạo vùng riêng tư; vị trí file và quyền hệ thống tệp rất quan trọng.
+**Why keep the log outside the root?** The file handler serves files under the root directory. If the log file is placed inside `public`, clients can request the log path directly and read what was logged. Writing logs to disk does not automatically make them private; file location and filesystem permissions matter.
 
-## 5. Chọn mức log theo mục tiêu
+## 5. Choosing a log level by goal
 
-| Tình huống | Lựa chọn đề xuất | Lý do |
+| Scenario | Recommended choice | Reason |
 | --- | --- | --- |
-| Test tự động chỉ cần kiểm tra status/body | `NONE` | Giữ output test gọn, tránh log không cần thiết. |
-| Phát triển cục bộ, cần biết request và status | `INFO` | Đủ thông tin cơ bản để quan sát trao đổi HTTP. |
-| Điều tra lỗi tạm thời cần xem headers hoặc tệp được phục vụ | `VERBOSE` | Cung cấp dữ liệu chi tiết hơn; cần kiểm soát nội dung và thời gian bật. |
-| Muốn ghi log vào file/stream do ứng dụng quản lý | `createOutputFilter(out, INFO/VERBOSE)` | Chọn được `OutputStream` đích thay vì mặc định stdout. |
-| Không muốn log ở context cụ thể | Không gắn output filter vào context đó | `createOutputFilter(..., NONE)` không hợp lệ. |
-| Cần log JSON, che token, xoay vòng file, retention hoặc gửi log tập trung | Logger/filter riêng | Output filter có sẵn không cung cấp các tùy chỉnh này. |
+| Automated tests that only check status/body | `NONE` | Keeps test output clean, avoids unnecessary logs. |
+| Local development needing request and status visibility | `INFO` | Enough basic information to observe HTTP exchanges. |
+| Temporary debugging needing headers or served file path | `VERBOSE` | Provides finer details; must control content and duration enabled. |
+| Logging to an application-managed file or stream | `createOutputFilter(out, INFO/VERBOSE)` | Allows choosing the target `OutputStream` instead of defaulting to stdout. |
+| No logging desired on a specific context | Do not attach an output filter to that context | `createOutputFilter(..., NONE)` is invalid. |
+| Need JSON logs, token masking, log rotation, retention, or centralized shipping | Custom logger/filter | Built-in output filter does not offer these options. |
 
-Một quy trình thực tế có thể là:
+A practical workflow can be:
 
-1. Dùng `NONE` cho test không cần quan sát.
-2. Dùng `INFO` khi phát triển để biết request nào trả status bất thường.
-3. Chỉ chuyển sang `VERBOSE` khi cần xem headers/đường dẫn, dùng dữ liệu thử nghiệm và tắt ngay sau khi tìm được nguyên nhân.
-4. Nếu cần giữ log dài hạn hoặc có dữ liệu nhạy cảm, tự định nghĩa trường log và chính sách che dữ liệu thay vì ghi toàn bộ headers.
+1. Use `NONE` for tests that do not need observation.
+2. Use `INFO` during development to see which requests return unexpected statuses.
+3. Switch to `VERBOSE` only when headers/paths are needed, using test data, and turn it off right after finding the cause.
+4. For long-term log retention or sensitive data, define your own log fields and masking policy instead of logging all headers.
 
-## 6. Dữ liệu nhạy cảm có thể lọt vào log như thế nào?
+## 6. How can sensitive data leak into logs?
 
-### 6.1. Dữ liệu trong URL
+### 6.1. Data in URLs
 
-Mức `INFO` ghi request line, vì vậy request target có thể xuất hiện trong log:
+The `INFO` level logs the request line, so the request target can appear in the log:
 
 ```text
 GET /download?token=example-secret HTTP/1.1
 ```
 
-Không đặt mật khẩu, access token, session ID, email hoặc dữ liệu cá nhân trong query string nếu có thể tránh. URL thường xuất hiện ở nhiều nơi khác nhau như lịch sử trình duyệt, proxy, analytics và log server.
+Avoid putting passwords, access tokens, session IDs, emails, or personal data in query strings whenever possible. URLs commonly appear in many places such as browser history, proxies, analytics, and server logs.
 
-### 6.2. Dữ liệu trong headers
+### 6.2. Data in headers
 
-`VERBOSE` ghi request/response headers. Các header cần đặc biệt chú ý:
+`VERBOSE` logs request/response headers. Headers requiring special attention:
 
-| Header | Nguy cơ khi ghi log |
+| Header | Risk when logged |
 | --- | --- |
-| `Authorization` | Có thể chứa bearer token hoặc thông tin xác thực. |
-| `Cookie` | Có thể chứa session identifier hoặc trạng thái đăng nhập. |
-| `Set-Cookie` | Response có thể cấp session cookie hoặc thông tin xác thực phiên. |
-| Header tùy biến như `X-Api-Key` | Có thể chứa API key hoặc credential riêng. |
-| Header định danh nội bộ | Có thể tiết lộ ID người dùng, tenant hoặc thông tin hệ thống. |
+| `Authorization` | May contain bearer tokens or credentials. |
+| `Cookie` | May contain session identifiers or login state. |
+| `Set-Cookie` | Response may issue session cookies or session authentication details. |
+| Custom headers like `X-Api-Key` | May contain API keys or private credentials. |
+| Internal identity headers | May reveal user IDs, tenants, or system metadata. |
 
-Ngoài ra, đường dẫn tuyệt đối của tài nguyên có thể để lộ username hệ điều hành, tên ổ đĩa, cấu trúc thư mục hoặc tên dự án nội bộ.
+Additionally, the resource's absolute path can expose the OS username, drive names, directory structure, or internal project names.
 
-### 6.3. Cách giảm rủi ro
+### 6.3. Ways to reduce risk
 
-- Không bật `VERBOSE` trên request chứa thông tin thật nếu chưa đánh giá dữ liệu sẽ ghi.
-- Không đưa credential vào query string hoặc URL path.
-- Chỉ ghi log vào nơi có quyền truy cập giới hạn; tránh thư mục được file server phục vụ.
-- Nếu log được gửi tới CI artifact, log aggregation hoặc ticket hỗ trợ, xem đó là một bản sao dữ liệu cần kiểm soát quyền truy cập và thời gian lưu.
-- Khi cần redaction, hãy dùng filter/logger riêng để chỉ ghi các trường đã chọn. `createOutputFilter` không có API cấu hình danh sách header được phép hoặc header phải che.
-- Không xem log `INFO` là hoàn toàn không nhạy cảm: request line vẫn có thể chứa dữ liệu do ứng dụng đặt trong URL.
+- Do not enable `VERBOSE` on requests containing real data without first evaluating what will be logged.
+- Do not put credentials in query strings or URL paths.
+- Write logs only to locations with restricted permissions; avoid directories served by the file server.
+- If logs are sent to CI artifacts, log aggregation, or support tickets, treat them as a data copy requiring access control and retention limits.
+- When redaction is needed, use a custom filter/logger to write only selected fields. `createOutputFilter` has no API for configuring allowlisted or masked headers.
+- Do not assume `INFO` logs are completely non-sensitive: the request line can still contain data placed in the URL by the application.
 
-## 7. Phân biệt log của file server và log do ứng dụng tự tạo
+## 7. Distinguishing file server logs from application logs
 
-`SimpleFileServer` chỉ ghi những trường do mức output của nó quy định. Nó không phải logger tổng quát cho toàn bộ ứng dụng:
+`SimpleFileServer` only logs fields defined by its output level. It is not a general-purpose logger for the entire application:
 
-- `createFileServer(..., INFO/VERBOSE)` ghi log của file server ra `System.out`.
-- `createOutputFilter(out, level)` ghi log các exchange đi qua context gắn filter vào `OutputStream` chỉ định.
-- `createFileHandler(root)` tự nó không thêm logging filter.
-- Log của endpoint khác, exception trong nghiệp vụ, thời gian xử lý chi tiết, correlation ID hoặc dữ liệu audit cần được ứng dụng ghi riêng.
+- `createFileServer(..., INFO/VERBOSE)` writes file server logs to `System.out`.
+- `createOutputFilter(out, level)` writes logs for exchanges passing through the filter's context to the specified `OutputStream`.
+- `createFileHandler(root)` by itself does not add any logging filter.
+- Logs for other endpoints, business exceptions, detailed latency, correlation IDs, or audit events must be recorded separately by the application.
 
-Không nên gắn cùng một output filter hai lần vào cùng context hoặc vừa bật log tích hợp vừa thêm filter tương đương nếu không muốn log trùng. Nếu server có nhiều context, mỗi context có danh sách filter riêng; muốn quan sát nhiều route cần gắn filter phù hợp vào từng context.
+Do not attach the same output filter twice to the same context, or enable built-in logging while also adding an equivalent filter, unless you want duplicate log entries. If a server has multiple contexts, each context has its own filter list; to observe multiple routes, attach appropriate filters to each context.
 
-Nếu muốn kiểm soát sâu hơn, có thể tự viết `Filter` dùng `beforeHandler`, `afterHandler` hoặc triển khai `doFilter`. Khi đó hãy ghi đúng những dữ liệu cần thiết, tránh log body hoặc credential, và bảo đảm xử lý đồng thời/đóng stream phù hợp với lifecycle của server.
+For finer control, you can write a custom `Filter` using `beforeHandler`, `afterHandler`, or implementing `doFilter`. In doing so, log only the necessary data, avoid logging bodies or credentials, and handle concurrency and stream closing consistently with the server lifecycle.
 
-## 8. Các lỗi thường gặp
+## 8. Common errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to fix |
 | --- | --- | --- |
-| `createOutputFilter(System.out, NONE)` ném `IllegalArgumentException` | `NONE` không hợp lệ cho output filter. | Không gắn filter nếu không cần log. |
-| Chọn `INFO` nhưng không thấy request/response headers | Headers chỉ xuất hiện ở `VERBOSE`. | Chỉ bật `VERBOSE` tạm thời khi dữ liệu an toàn. |
-| Chọn `VERBOSE` nhưng log chứa token/cookie | Filter ghi toàn bộ request/response headers. | Tắt verbose; dùng filter riêng có redaction nếu cần. |
-| Không thấy log của một endpoint | Filter chỉ được gắn vào context khác. | Gắn filter vào context xử lý endpoint đó. |
-| Log file rỗng dù filter đã tạo | Server chưa start, request không đi qua context hoặc stream chưa được flush/đóng đúng lifecycle. | Kiểm tra start, route, filter và đóng stream sau stop. |
-| Client tải được file log | Log nằm dưới `rootDirectory` đang phục vụ. | Chuyển log ra thư mục ngoài root và giới hạn quyền đọc. |
-| Thấy dấu gạch ngang ở trường `bytes` | JDK implementation không thu thập trường này trong CLF output. | Không dùng trường đó để thống kê dung lượng; tự đo bằng cơ chế khác nếu cần. |
+| `createOutputFilter(System.out, NONE)` throws `IllegalArgumentException` | `NONE` is invalid for the output filter. | Omit the filter if no logging is needed. |
+| Selected `INFO` but no request/response headers appear | Headers appear only at `VERBOSE`. | Enable `VERBOSE` temporarily only with safe data. |
+| Selected `VERBOSE` and logs contain tokens/cookies | The filter logs all request/response headers. | Disable verbose; use a custom filter with redaction if needed. |
+| No logs appear for an endpoint | Filter was attached only to another context. | Attach the filter to the context handling that endpoint. |
+| Log file is empty despite creating the filter | Server not started, requests do not hit the context, or stream not flushed/closed properly in lifecycle. | Check start, route, filter, and stream close after stop. |
+| Client can download the log file | Log resides under the served `rootDirectory`. | Move log outside root and restrict read permissions. |
+| Hyphen appears in the `bytes` field | JDK implementation does not collect this field in CLF output. | Do not use that field for bandwidth metrics; measure separately if needed. |
 
-## 9. Bài tập và câu hỏi tự kiểm tra
+## 9. Exercises and self-check questions
 
-**Bài thực hành:** chạy file server ba lần với `NONE`, `INFO`, `VERBOSE`; gửi lần lượt `GET /hello.txt` và `HEAD /hello.txt`. So sánh output. Sau đó dùng `createOutputFilter` với một file log bên ngoài `rootDirectory`, xác nhận nội dung được ghi UTF-8 và client không thể request file log qua file server.
+**Hands-on exercise:** run the file server three times with `NONE`, `INFO`, and `VERBOSE`; send `GET /hello.txt` and `HEAD /hello.txt` in turn. Compare the outputs. Then use `createOutputFilter` with a log file outside `rootDirectory`, verify that the content is written as UTF-8, and confirm clients cannot request the log file through the file server.
 
-1. `OutputLevel.NONE` có làm file server ngừng phục vụ request không?
-2. Vì sao `NONE` hợp lệ với `createFileServer` nhưng không hợp lệ với `createOutputFilter`?
-3. `INFO` dựa trên định dạng log nào? Những trường nào JDK implementation hiện hành luôn ghi là `-`?
-4. `VERBOSE` bổ sung những thông tin gì so với `INFO`?
-5. Vì sao `INFO` vẫn có thể làm lộ token nếu ứng dụng đặt token trong query string?
-6. Những header nào thường chứa dữ liệu nhạy cảm và có thể xuất hiện ở `VERBOSE`?
-7. `createFileServer(..., INFO)` ghi log ra đâu? `createOutputFilter(out, INFO)` ghi log ra đâu và dùng encoding nào?
-8. Vì sao output filter không tự động áp dụng cho mọi context của server?
-9. Vì sao log file cần được đặt ngoài `rootDirectory`?
-10. Khi cần redaction, JSON log hoặc retention, vì sao nên viết filter/logger riêng?
+1. Does `OutputLevel.NONE` stop the file server from serving requests?
+2. Why is `NONE` valid for `createFileServer` but invalid for `createOutputFilter`?
+3. What log format is `INFO` based on? Which fields does the current JDK implementation always write as `-`?
+4. What information does `VERBOSE` add compared to `INFO`?
+5. Why can `INFO` still leak tokens if the application places tokens in the query string?
+6. Which headers commonly hold sensitive data and can appear in `VERBOSE`?
+7. Where does `createFileServer(..., INFO)` write logs? Where does `createOutputFilter(out, INFO)` write logs, and with what encoding?
+8. Why does an output filter not automatically apply to all contexts on the server?
+9. Why should the log file be placed outside `rootDirectory`?
+10. When redaction, JSON logs, or retention are needed, why should you write a custom filter/logger?
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Oracle JDK 27 — `SimpleFileServer.OutputLevel`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.OutputLevel.html): ý nghĩa `NONE`, `INFO`, `VERBOSE`; Common Logfile Format; trường không được thu thập; headers và absolute path ở verbose.
-- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): `createFileServer`, `createOutputFilter`, stdout, UTF-8, post-processing và ngoại lệ khi dùng `NONE`.
-- [Oracle JDK 27 — `Filter`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/Filter.html): vị trí filter trong chuỗi xử lý HTTP.
-- [Oracle JDK 27 — `HttpContext`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): danh sách filter được gắn theo context.
-- [Oracle JDK 18 — `SimpleFileServer.OutputLevel`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.OutputLevel.html): đối chiếu enum và các mức log từ phiên bản giới thiệu.
+- [Oracle JDK 27 — `SimpleFileServer.OutputLevel`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.OutputLevel.html): meanings of `NONE`, `INFO`, `VERBOSE`; Common Logfile Format; uncollected fields; headers and absolute path in verbose mode.
+- [Oracle JDK 27 — `SimpleFileServer`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html): `createFileServer`, `createOutputFilter`, stdout, UTF-8, post-processing, and exceptions when using `NONE`.
+- [Oracle JDK 27 — `Filter`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/Filter.html): filter position in the HTTP processing chain.
+- [Oracle JDK 27 — `HttpContext`](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpContext.html): per-context filter list.
+- [Oracle JDK 18 — `SimpleFileServer.OutputLevel`](https://docs.oracle.com/en/java/javase/18/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.OutputLevel.html): cross-reference for enum and log levels from the introducing release.

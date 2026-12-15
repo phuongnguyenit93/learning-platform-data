@@ -1,58 +1,58 @@
-# Arrays.parallelSort cho object và primitive trong Java 8+
+# Arrays.parallelSort for Objects and Primitives in Java 8+
 
-## 1. Tổng quan: sắp xếp mảng mà vẫn tận dụng khả năng song song
+## 1. Overview: Sorting Arrays While Leveraging Parallelism
 
-**Arrays.parallelSort(...)** là nhóm phương thức của **java.util.Arrays** được giới thiệu từ **Java 8**, vẫn có mặt trong các bản Java hiện đại. Chúng sắp xếp mảng trực tiếp, có thể chia dữ liệu thành nhiều đoạn để xử lý song song, sau đó ghép kết quả thành một thứ tự thống nhất.
+**Arrays.parallelSort(...)** is a group of methods in **java.util.Arrays** introduced in **Java 8** and still present in modern Java releases. They sort an array in place, can split the data into multiple segments for parallel processing, and then merge the results into a unified order.
 
-Nhu cầu thường gặp: sắp điểm thi dạng **int[]**, thời gian dạng **long[]**, giá trị đo dạng **double[]**, tên dạng **String[]**, hoặc object nghiệp vụ theo một hay nhiều trường. Cần hiểu đúng API trước khi chọn vì những mảng này có **kiểu phần tử** và **khả năng cung cấp Comparator** khác nhau.
+Common use cases include sorting exam scores as **int[]**, timestamps as **long[]**, measurements as **double[]**, names as **String[]**, or business objects by one or more fields. You need to understand the API properly before choosing because these arrays differ in **element types** and **ability to provide a Comparator**.
 
-Ba quy tắc cốt lõi:
+Three core rules:
 
-1. **Arrays.parallelSort sửa ngay mảng truyền vào và trả void**, không tạo hay trả một mảng kết quả riêng.
-2. **Primitive array** được sắp theo thứ tự định nghĩa của kiểu, còn **object array** có thể dùng natural ordering hoặc Comparator. **Object parallelSort được bảo đảm stable**.
-3. Chữ **parallel** không bảo đảm nhanh hơn **Arrays.sort** trong mọi tình huống. Với mảng nhỏ, thư viện có thể dùng sắp xếp tuần tự; khi cần parallel tasks, nó sử dụng **ForkJoin common pool**.
+1. **Arrays.parallelSort modifies the passed-in array in place and returns void**, without creating or returning a separate result array.
+2. **Primitive arrays** are sorted according to the order defined by their type, whereas **object arrays** can use natural ordering or a Comparator. **Object parallelSort is guaranteed to be stable**.
+3. The word **parallel** does not guarantee faster execution than **Arrays.sort** in every situation. For small arrays, the library may use sequential sorting; when parallel tasks are needed, it uses the **ForkJoin common pool**.
 
-Sau bài này, bạn có thể chọn overload chính xác; kiểm tra kết quả với số đặc biệt, null và phần tử có khóa bằng nhau; dùng đúng **[fromIndex, toIndex)**; tránh sửa nguồn khi muốn kết quả mới; và đánh giá hiệu năng mà không dựa vào những giả định không được API cam kết.
+After this lesson, you will be able to choose the exact overload; verify results with special numbers, null values, and elements with equal keys; use **[fromIndex, toIndex)** properly; avoid mutating the source when a new result is desired; and evaluate performance without relying on assumptions not guaranteed by the API.
 
-## 2. Những overload quan trọng
+## 2. Important Overloads
 
-Các mảng primitive được hỗ trợ:
+Supported primitive arrays:
 
-| Kiểu primitive | Gọi toàn mảng | Thứ tự |
+| Primitive type | Whole-array call | Order |
 | --- | --- | --- |
-| byte[] | Arrays.parallelSort(byte[]) | Giá trị byte có dấu, tăng dần |
-| short[] | Arrays.parallelSort(short[]) | Giá trị short có dấu, tăng dần |
-| char[] | Arrays.parallelSort(char[]) | Giá trị char (UTF-16 code unit), tăng dần |
-| int[] | Arrays.parallelSort(int[]) | Giá trị int, tăng dần |
-| long[] | Arrays.parallelSort(long[]) | Giá trị long, tăng dần |
-| float[] | Arrays.parallelSort(float[]) | Thứ tự số tăng dần với quy tắc NaN và signed zero |
-| double[] | Arrays.parallelSort(double[]) | Tương tự float |
+| byte[] | Arrays.parallelSort(byte[]) | Signed byte values, ascending |
+| short[] | Arrays.parallelSort(short[]) | Signed short values, ascending |
+| char[] | Arrays.parallelSort(char[]) | char values (UTF-16 code units), ascending |
+| int[] | Arrays.parallelSort(int[]) | int values, ascending |
+| long[] | Arrays.parallelSort(long[]) | long values, ascending |
+| float[] | Arrays.parallelSort(float[]) | Ascending numeric order with NaN and signed zero rules |
+| double[] | Arrays.parallelSort(double[]) | Same as float |
 
-**Không có overload Arrays.parallelSort(boolean[])**. Java không áp đặt natural ordering cho boolean trong API này. Cũng không có overload truyền **Comparator** trực tiếp cho **int[]**, **long[]** hoặc các mảng primitive khác.
+**There is no Arrays.parallelSort(boolean[]) overload**. Java does not impose a natural ordering on boolean in this API. There are also no overloads that accept a **Comparator** directly for **int[]**, **long[]**, or other primitive arrays.
 
-Với object array, các dạng tổng quát là:
+For object arrays, the general forms are:
 
 ~~~java
-// Các phần tử có natural ordering tương thích (Comparable):
+// Elements have a compatible natural ordering (Comparable):
 Arrays.parallelSort(objects);
 
-// Có comparator do ứng dụng định nghĩa:
+// With an application-defined comparator:
 Arrays.parallelSort(objects, comparator);
 
-// Chỉ sắp khoảng [fromIndex, toIndex):
+// Sort only the range [fromIndex, toIndex):
 Arrays.parallelSort(objects, fromIndex, toIndex);
 
-// Sắp khoảng với comparator:
+// Sort a range with a comparator:
 Arrays.parallelSort(objects, fromIndex, toIndex, comparator);
 ~~~
 
-Đây là đoạn **minh họa các overload**; các biến objects, comparator, fromIndex và toIndex cần được khai báo ở nơi gọi. Mỗi kiểu primitive cũng có overload **parallelSort(array, fromIndex, toIndex)** tương ứng.
+This snippet **illustrates the overloads**; the variables `objects`, `comparator`, `fromIndex`, and `toIndex` must be declared at the call site. Each primitive type also has a corresponding **parallelSort(array, fromIndex, toIndex)** overload.
 
-**Điểm phân biệt:** **int[]** chứa primitive int, còn **Integer[]** là array của object Integer. Vì Integer hỗ trợ Comparable, **Integer[]** có thể sắp tự nhiên và cũng có thể dùng một Comparator, chẳng hạn đảo thứ tự.
+**Key distinction:** **int[]** holds primitive `int` values, whereas **Integer[]** is an array of `Integer` objects. Because `Integer` implements `Comparable`, **Integer[]** can be sorted naturally and can also use a `Comparator`, such as reversing the order.
 
-## 3. Sắp xếp primitive int[], long[] và các kiểu số nguyên
+## 3. Sorting Primitive int[], long[], and Integer Types
 
-Mã ngắn:
+Short code:
 
 ~~~java
 int[] scores = {30, 10, 20, 10};
@@ -64,9 +64,9 @@ Arrays.parallelSort(ids);
 // ids: [-3, 5, 10]
 ~~~
 
-**Không có bước boxing** sang Integer/Long: phương thức làm việc trực tiếp với các phần tử primitive của mảng.
+**There is no boxing step** to `Integer`/`Long`: the method operates directly on the primitive elements of the array.
 
-Với các kiểu nhỏ:
+For smaller types:
 
 ~~~java
 byte[] a = {4, -2, 0};
@@ -79,21 +79,21 @@ Arrays.parallelSort(b);
 
 char[] c = {'z', 'A', 'b'};
 Arrays.parallelSort(c);
-// [A, b, z] theo giá trị char.
+// [A, b, z] by char value.
 ~~~
 
-Mảng **char[]** được sắp theo giá trị **UTF-16 code unit**. Đây **không phải** một phép sắp xếp theo bảng chữ cái của tiếng Việt, tiếng Anh hay locale cụ thể; cũng không xử lý surrogate pairs như các ký tự Unicode có nghĩa trọn vẹn. Khi sắp **tên người, thành phố hoặc văn bản**, thường nên làm việc với String và bộ so sánh được thiết kế theo yêu cầu ngôn ngữ.
+A **char[]** array is sorted by **UTF-16 code unit** value. This is **not** an alphabetical sort for Vietnamese, English, or a specific locale; nor does it handle surrogate pairs as complete meaningful Unicode characters. When sorting **people's names, cities, or text**, it is usually better to work with `String` and a comparator designed for the language requirements.
 
-### Primitive muốn giảm dần thì sao?
+### What if you want primitives in descending order?
 
-Không biên dịch được cách viết:
+This does not compile:
 
 ~~~java
 int[] values = {3, 1, 2};
-// Arrays.parallelSort(values, Comparator.reverseOrder()); // Không có overload.
+// Arrays.parallelSort(values, Comparator.reverseOrder()); // No such overload.
 ~~~
 
-Nếu chỉ cần **int[] giảm dần**, hãy sắp tăng dần rồi đảo mảng tại chỗ:
+If you just need **int[] in descending order**, sort ascending and then reverse the array in place:
 
 ~~~java
 int[] values = {3, 1, 2};
@@ -107,7 +107,7 @@ for (int l = 0, r = values.length - 1; l < r; l++, r--) {
 // values = [3, 2, 1]
 ~~~
 
-Cách khác là dùng **Integer[]**:
+Another option is to use **Integer[]**:
 
 ~~~java
 Integer[] values = {3, 1, 2};
@@ -115,19 +115,19 @@ Arrays.parallelSort(values, Comparator.reverseOrder());
 // [3, 2, 1]
 ~~~
 
-Lựa chọn Integer[] có thêm chi phí wrapper/bộ nhớ; không nhất thiết đáng dùng nếu chỉ cần đảo một mảng primitive đã sắp.
+The `Integer[]` option adds wrapper/memory overhead; it is not necessarily worthwhile if you only need to reverse an already-sorted primitive array.
 
-## 4. float[] và double[]: NaN, Infinity, dấu của số 0
+## 4. float[] and double[]: NaN, Infinity, and Signed Zero
 
-Với floating-point primitives, thứ tự tăng dần của **Arrays.parallelSort** có quy tắc cho những trường hợp đặc biệt:
+For floating-point primitives, the ascending order of **Arrays.parallelSort** has rules for special cases:
 
-- **-Infinity** nhỏ hơn các số hữu hạn.
-- Các số hữu hạn được sắp tăng dần.
-- **-0.0** đứng trước **+0.0**, dù khi so sánh primitive bằng **==**, hai số này được coi bằng nhau.
-- **+Infinity** đứng sau tất cả các số hữu hạn.
-- **NaN** được đặt sau mọi giá trị số, kể cả +Infinity.
+- **-Infinity** is smaller than all finite numbers.
+- Finite numbers are sorted in ascending order.
+- **-0.0** comes before **+0.0**, even though when comparing primitives with **==**, the two are considered equal.
+- **+Infinity** comes after all finite numbers.
+- **NaN** is placed after all numeric values, including +Infinity.
 
-Ví dụ đã kiểm chứng:
+Verified example:
 
 ~~~java
 double[] measurements = {
@@ -140,13 +140,13 @@ System.out.println(Arrays.toString(measurements));
 // [-2.0, -0.0, 0.0, 3.5, NaN]
 ~~~
 
-Mảng đã sắp không tự loại NaN hoặc đổi nghĩa của số âm 0. Khi dùng dữ liệu đo lường, các giá trị NaN/Infinity cần được xử lý theo quy tắc nghiệp vụ của phép tính thống kê tiếp theo.
+The sorted array does not automatically remove `NaN` or change the meaning of negative zero. When working with measurement data, `NaN`/`Infinity` values must be handled according to the business rules of subsequent statistical calculations.
 
-Nếu sắp **Double[]** object theo custom comparator, dùng **Double.compare** hoặc **Comparator.comparingDouble(...)** thay vì tự trừ hai giá trị; phép trừ có thể gây sai quy tắc cho NaN và signed zero.
+If sorting **Double[]** objects with a custom comparator, use **Double.compare** or **Comparator.comparingDouble(...)** instead of subtracting two values; subtraction can violate the rules for `NaN` and signed zero.
 
-## 5. Object array với natural ordering
+## 5. Object Arrays with Natural Ordering
 
-Mảng object không truyền Comparator dùng **natural ordering** của các phần tử. Kiểu phần tử cần triển khai **Comparable** thích hợp và các phần tử phải so sánh được lẫn nhau.
+Object arrays passed without a `Comparator` use the **natural ordering** of the elements. The element type must implement an appropriate **Comparable**, and the elements must be mutually comparable.
 
 ~~~java
 String[] words = {"pear", "apple", "banana"};
@@ -157,7 +157,7 @@ System.out.println(Arrays.toString(words));
 // [apple, banana, pear]
 ~~~
 
-Với Integer[]:
+With Integer[]:
 
 ~~~java
 Integer[] numbers = {4, 1, 3};
@@ -165,13 +165,13 @@ Arrays.parallelSort(numbers);
 // [1, 3, 4]
 ~~~
 
-**String.compareTo** sắp theo thứ tự tự nhiên của chuỗi, không phải đối chiếu với các quy tắc collation của một ngôn ngữ người dùng. Nếu UI cần sắp chữ có dấu, hãy xây Comparator/Collator phù hợp và kiểm tra yêu cầu locale.
+**String.compareTo** sorts according to the natural order of strings, not according to the collation rules of a user's language. If a UI needs to sort accented characters, build an appropriate `Comparator`/`Collator` and verify locale requirements.
 
-**Object không có Comparable:** nếu Student là một class/record không triển khai Comparable, viết **Arrays.parallelSort(students)** không phải lựa chọn đúng. Hãy cung cấp Comparator, chẳng hạn theo score, id hoặc timestamp.
+**Objects without Comparable:** if `Student` is a class/record that does not implement `Comparable`, writing **Arrays.parallelSort(students)** is not a valid choice. Provide a `Comparator`, for example by `score`, `id`, or `timestamp`.
 
-## 6. Object array với Comparator do ứng dụng quyết định
+## 6. Object Arrays with an Application-Defined Comparator
 
-Với dữ liệu Student có **id()** và **score()**, ta có thể sắp điểm giảm dần:
+With `Student` data having **id()** and **score()**, we can sort by descending score:
 
 ~~~java
 Arrays.parallelSort(
@@ -179,9 +179,9 @@ Arrays.parallelSort(
         Comparator.comparingInt(Student::score).reversed());
 ~~~
 
-**Comparator.comparingInt** đọc một trường int, tránh boxing để so từng khóa. **reversed()** đảo kết quả so sánh; không cần viết phép trừ.
+**Comparator.comparingInt** reads an `int` field, avoiding boxing when comparing each key. **reversed()** reverses the comparison result; there is no need to write subtraction.
 
-Muốn điểm giảm nhưng cùng điểm thì id tăng:
+To sort by descending score, and ascending `id` for equal scores:
 
 ~~~java
 Comparator<Student> byScoreThenId =
@@ -192,9 +192,9 @@ Comparator<Student> byScoreThenId =
 Arrays.parallelSort(students, byScoreThenId);
 ~~~
 
-Đây là cách định nghĩa **nhiều khóa so sánh**, không phụ thuộc thứ tự ban đầu để xử lý trường hợp cùng điểm.
+This is how to define **multiple comparison keys**, without relying on the initial order to break ties.
 
-Với chuỗi có thể null:
+With strings that may be null:
 
 ~~~java
 String[] names = {"Bob", null, "Alice"};
@@ -206,53 +206,53 @@ Arrays.parallelSort(
 // [Alice, Bob, null]
 ~~~
 
-**Comparator.nullsFirst/nullsLast** có từ Java 8. Chúng chỉ phù hợp khi nghiệp vụ cho phép null là phần tử được sắp xếp. Nếu null là dữ liệu lỗi, nên validate hoặc lọc bỏ trước.
+**Comparator.nullsFirst/nullsLast** have been available since Java 8. They are only suitable when business rules allow `null` as a sortable element. If `null` indicates invalid data, validate or filter it out beforehand.
 
-## 7. Stable sorting trên object: bảo đảm chính thức
+## 7. Stable Sorting on Objects: Official Guarantee
 
-Java API bảo đảm các overload **parallelSort dành cho object** là **stable**: phần tử được coi là bằng nhau theo phép so sánh vẫn giữ nguyên **thứ tự tương đối** sau sắp xếp.
+The Java API guarantees that the **parallelSort overloads for objects** are **stable**: elements considered equal by the comparison retain their **relative order** after sorting.
 
-Ví dụ ban đầu:
+Initial example:
 
-| Thứ tự ban đầu | Student | Score |
+| Initial order | Student | Score |
 | ---: | --- | ---: |
 | 1 | S1 | 90 |
 | 2 | S2 | 80 |
 | 3 | S3 | 90 |
 | 4 | S4 | 80 |
 
-Khi chỉ sắp theo score giảm dần, kết quả là:
+When sorting only by descending score, the result is:
 
 ~~~text
 S1, S3, S2, S4
 ~~~
 
-**S1 và S3** cùng điểm 90 nên giữ thứ tự S1 trước S3. **S2 và S4** cùng điểm 80 nên giữ S2 trước S4. Toàn bộ thứ tự đã đạt yêu cầu score giảm.
+**S1 and S3** both have score 90, so they keep the order S1 before S3. **S2 and S4** both have score 80, so they keep S2 before S4. The overall order satisfies descending score.
 
-**Stable không có nghĩa Java ngầm hiểu id.** Nếu comparator chỉ dùng score, ổn định được xét ở giá trị compare == 0. Nếu muốn đổi thứ tự id trong một nhóm cùng điểm, thêm quy tắc thứ cấp bằng **thenComparing**.
+**Stable does not mean Java implicitly knows about id.** If the comparator only uses `score`, stability is evaluated where `compare == 0`. If you want to order by `id` within a tied score group, add a secondary rule using **thenComparing**.
 
-Với **primitive**, hai phần tử cùng giá trị không có id/trường phụ để phân biệt đã đổi thứ tự tương đối. Do đó bảo đảm ổn định có ý nghĩa thực tế nổi bật nhất khi sắp các object có nhiều thuộc tính.
+For **primitives**, two elements with the same value have no `id` or secondary field to distinguish whether their relative order changed. Therefore, the stability guarantee has its most prominent practical significance when sorting multi-attribute objects.
 
-## 8. Chỉ sắp một đoạn: [fromIndex, toIndex)
+## 8. Sorting Only a Subrange: [fromIndex, toIndex)
 
-Overload có chỉ số tuân theo khoảng **nửa mở**:
+The indexed overloads follow a **half-open** interval:
 
-- **fromIndex**: inclusive, bao gồm vị trí này.
-- **toIndex**: exclusive, không bao gồm vị trí này.
-- Các phần tử ngoài khoảng giữ nguyên vị trí.
+- **fromIndex**: inclusive, includes this position.
+- **toIndex**: exclusive, does not include this position.
+- Elements outside the range remain in their original positions.
 
 ~~~java
 int[] a = {50, 9, 2, 8, 1, 60};
 
 Arrays.parallelSort(a, 1, 5);
 
-// Chỉ index 1,2,3,4 được sắp.
+// Only indices 1, 2, 3, 4 are sorted.
 // a = [50, 1, 2, 8, 9, 60]
 ~~~
 
-Khoảng ban đầu có các giá trị [9, 2, 8, 1], sắp tăng dần thành [1, 2, 8, 9], nên phần tử tại index 0 và index 5 không bị di chuyển.
+The initial range has values `[9, 2, 8, 1]`, sorted ascending to `[1, 2, 8, 9]`, so elements at index 0 and index 5 are not moved.
 
-Object array cũng có overload đoạn:
+Object arrays also have a range overload:
 
 ~~~java
 String[] words = {"Z", "pear", "apple", "banana", "Y"};
@@ -260,7 +260,7 @@ Arrays.parallelSort(words, 1, 4);
 // [Z, apple, banana, pear, Y]
 ~~~
 
-Nếu cần Comparator:
+If a Comparator is needed:
 
 ~~~java
 Arrays.parallelSort(
@@ -268,36 +268,36 @@ Arrays.parallelSort(
         Comparator.comparingInt(Student::score));
 ~~~
 
-Đoạn trên là **mã minh họa** cần biến students và kiểu Student đã được định nghĩa. Vị trí 0 được giữ nguyên, các vị trí 1 đến cuối được sắp theo score tăng.
+The snippet above is **illustrative code** requiring the `students` variable and `Student` type to already be defined. Index 0 is preserved, and indices 1 to the end are sorted by ascending score.
 
-### Kiểm tra cận đúng
+### Checking valid bounds
 
 ~~~text
 0 <= fromIndex <= toIndex <= array.length
 ~~~
 
-- **fromIndex == toIndex**: khoảng rỗng hợp lệ.
+- **fromIndex == toIndex**: valid empty range.
 - **fromIndex > toIndex**: **IllegalArgumentException**.
-- **fromIndex < 0** hoặc **toIndex > array.length**: **ArrayIndexOutOfBoundsException**.
-- **array == null**: **NullPointerException** khi thao tác với mảng.
+- **fromIndex < 0** or **toIndex > array.length**: **ArrayIndexOutOfBoundsException**.
+- **array == null**: **NullPointerException** when operating on the array.
 
-Dùng **[0, array.length)** nếu muốn cả mảng. Không nhầm cận trên với chỉ số phần tử cuối (array.length - 1).
+Use **[0, array.length)** if you want the whole array. Do not confuse the upper bound with the last element's index (`array.length - 1`).
 
-## 9. Arrays.parallelSort sửa nguồn, không trả mảng mới
+## 9. Arrays.parallelSort Mutates the Source, Does Not Return a New Array
 
-Tất cả overload **parallelSort trả void**. Vì vậy:
+All **parallelSort overloads return void**. Therefore:
 
 ~~~java
 int[] original = {9, 3, 7, 1};
 
-// Sai kiểu: không thể gán kết quả void vào int[].
+// Type error: cannot assign a void result to int[].
 // int[] sorted = Arrays.parallelSort(original);
 
 Arrays.parallelSort(original);
-// original đã bị sửa thành [1, 3, 7, 9].
+// original has been modified to [1, 3, 7, 9].
 ~~~
 
-Nếu muốn đầu vào vẫn nguyên, hãy tạo **clone** trước:
+If you want to keep the input intact, create a **clone** first:
 
 ~~~java
 int[] original = {9, 3, 7, 1};
@@ -309,11 +309,11 @@ Arrays.parallelSort(sorted);
 // sorted:   [1, 3, 7, 9]
 ~~~
 
-Các biến khác cùng tham chiếu đến một mảng sẽ quan sát kết quả sau khi sort. **sorted = original** chỉ là alias, không tạo bản sao.
+Other variables referencing the same array will observe the sorted result. **sorted = original** is only an alias, not a copy.
 
-Với object array, **clone()** là shallow copy: tạo mảng mới nhưng giữ tham chiếu tới **cùng các object phần tử**. Sort bản sao không hoán vị các vị trí của mảng nguồn, tuy nhiên thay đổi trạng thái của một object mutable có thể được cả hai mảng quan sát.
+For object arrays, **clone()** is a shallow copy: it creates a new array while keeping references to the **same element objects**. Sorting the copy does not permute positions in the source array, yet mutating the state of a mutable object can be observed through both arrays.
 
-Nếu chỉ muốn một đoạn bản sao:
+If you only want a copy of a range:
 
 ~~~java
 int[] original = {50, 9, 2, 8, 1, 60};
@@ -321,14 +321,14 @@ int[] part = Arrays.copyOfRange(original, 1, 5);
 Arrays.parallelSort(part);
 
 // part = [1, 2, 8, 9]
-// original không bị sửa.
+// original is not modified.
 ~~~
 
-**In-place không đồng nghĩa không dùng bộ nhớ phụ.** Implementation sort-merge song song có thể cấp vùng tạm để ghép các đoạn; việc sort sửa trực tiếp mảng đầu ra không phải lời hứa thuật toán luôn O(1) memory.
+**In-place does not mean zero auxiliary memory.** A parallel sort-merge implementation may allocate temporary workspace to merge segments; sorting the output array in place is not an algorithmic promise of always using O(1) memory.
 
-## 10. Chương trình Java 17 độc lập, chạy và kiểm chứng kết quả
+## 10. Standalone Java 17 Program to Run and Verify Results
 
-Tạo tệp **ParallelSortArraysDemo.java**:
+Create the file **ParallelSortArraysDemo.java**:
 
 ~~~java
 import java.util.*;
@@ -402,14 +402,14 @@ public class ParallelSortArraysDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ~~~bash
 javac ParallelSortArraysDemo.java
 java ParallelSortArraysDemo
 ~~~
 
-**Đầu ra chính xác đã kiểm chứng bằng Java 17-compatible compiler:**
+**Exact output verified with a Java 17-compatible compiler:**
 
 ~~~text
 primitive int: [1, 3, 5, 7, 9]
@@ -425,103 +425,103 @@ boxed integers: [1, 3, 4]
 bad range: IllegalArgumentException
 ~~~
 
-**Lưu ý phiên bản:** record Student là cú pháp chính thức từ Java 16; chương trình đầy đủ dùng Java 17+. Bản thân **Arrays.parallelSort**, **Comparator.comparingInt**, **Comparator.nullsLast** đều có từ Java 8. Nếu dự án giới hạn JDK 8, thay record bằng class có constructor và hai phương thức id()/score() tương ứng.
+**Version note:** `record Student` is official syntax since Java 16; the full program requires Java 17+. **Arrays.parallelSort**, **Comparator.comparingInt**, and **Comparator.nullsLast** themselves have all been available since Java 8. If the project is restricted to JDK 8, replace the record with a class having a constructor and corresponding `id()`/`score()` methods.
 
-Chương trình dùng mảng nhỏ để kiểm tra tính đúng và hiện tượng stable. Nó **không** phải benchmark để chứng minh tốc độ.
+The program uses small arrays to check correctness and stability. It is **not** a benchmark to prove speed.
 
-## 11. Phân tích kết quả chương trình
+## 11. Analyzing Program Results
 
-| Dòng in | Điều được xác nhận |
+| Printed line | What is confirmed |
 | --- | --- |
-| primitive int | int[] sắp tăng và mảng nguồn bị sửa |
-| original copy | bản sao được tạo trước vẫn có thứ tự cũ |
-| primitive long | sắp giá trị long có dấu |
-| primitive double | NaN ở cuối, -0.0 trước 0.0 |
-| primitive char | sắp theo giá trị char |
-| natural objects | String dùng Comparable/natural order |
-| stable student ids | cùng score giữ thứ tự tương đối |
-| range [1,5) | chỉ vị trí 1 đến 4 được sắp |
-| nulls last | Comparator chủ động xử lý phần tử null |
-| boxed integers | Integer[] hỗ trợ object overload |
-| bad range | fromIndex > toIndex gây IllegalArgumentException |
+| primitive int | `int[]` sorted ascending and source array mutated |
+| original copy | copy created beforehand still holds the old order |
+| primitive long | signed `long` values sorted |
+| primitive double | `NaN` at the end, `-0.0` before `0.0` |
+| primitive char | sorted by `char` value |
+| natural objects | `String` uses `Comparable`/natural order |
+| stable student ids | equal scores retain relative order |
+| range [1,5) | only indices 1 through 4 are sorted |
+| nulls last | Comparator explicitly handles `null` elements |
+| boxed integers | `Integer[]` supports the object overload |
+| bad range | `fromIndex > toIndex` throws `IllegalArgumentException` |
 
-Không suy ra thời điểm mapper/comparator được chạy từ thứ tự dòng in: chương trình chỉ in **sau** khi mỗi lần parallelSort đã hoàn tất. Những so sánh nội bộ có thể được thực thi song song tùy kích thước và runtime.
+Do not infer when mappers/comparators ran from the order of printed lines: the program only prints **after** each `parallelSort` finishes. Internal comparisons may execute in parallel depending on size and runtime.
 
-## 12. Comparator hợp lệ quan trọng hơn mức song song
+## 12. A Valid Comparator Matters More Than Parallelism
 
-Một **Comparator** cần tạo thứ tự nhất quán, đặc biệt phải đáp ứng tính bắc cầu và quy tắc so sánh đối xứng về dấu. Với kiểu số nguyên, tránh tự dùng phép trừ:
+A **Comparator** must establish a consistent ordering, specifically satisfying transitivity and sign-symmetry comparison rules. For integer types, avoid manual subtraction:
 
 ~~~java
 Comparator<Integer> bad = (a, b) -> a - b;
-// Có thể overflow khi a và b ở hai đầu miền int.
+// Can overflow when a and b are at opposite ends of the int range.
 
 Comparator<Integer> good = Integer::compare;
 ~~~
 
-Với Student có điểm số int:
+For `Student` with an `int` score:
 
 ~~~java
 Comparator<Student> byScore =
         Comparator.comparingInt(Student::score);
 ~~~
 
-**Đừng dùng comparator ngẫu nhiên hoặc phụ thuộc biến mutable bị thay đổi trong lúc sort.** Khi parallelSort chia việc, comparator có thể được gọi đồng thời từ nhiều worker, nên shared mutable state thiếu đồng bộ có thể gây race và khiến thứ tự không nhất quán.
+**Do not use a random comparator or one that depends on mutable variables modified during the sort.** When `parallelSort` splits work, the comparator may be invoked concurrently from multiple workers, so unsynchronized shared mutable state can cause races and produce inconsistent ordering.
 
-Ví dụ phản tác dụng:
+Counter-productive example:
 
 ~~~java
 int[] counter = {0};
 
 Comparator<Student> unsafe = (a, b) -> {
-    counter[0]++; // Side effect trên bộ đếm dùng chung.
+    counter[0]++; // Side effect on shared counter.
     return Integer.compare(a.score(), b.score());
 };
 ~~~
 
-Đây là **phản ví dụ**, không phải code nên đưa vào production. Hãy dùng comparator thuần và công cụ profiling riêng nếu muốn biết chi phí so sánh.
+This is a **counter-example**, not code to put into production. Use a pure comparator and dedicated profiling tools if you want to measure comparison cost.
 
-**Nếu comparator vi phạm hợp đồng**, implementation **có thể** phát hiện và ném IllegalArgumentException, nhưng không có bảo đảm mọi lỗi đều được phát hiện. Hãy unit test comparator với các giá trị biên, bằng nhau, min/max và chuỗi null nếu có.
+**If a comparator violates its contract**, the implementation **may** detect it and throw `IllegalArgumentException`, but there is no guarantee every violation will be caught. Unit-test comparators with boundary values, equal values, min/max values, and null strings if applicable.
 
-## 13. Lỗi với null, Comparable và exception
+## 13. Errors with Null, Comparable, and Exceptions
 
-### Null khi sắp object array
+### Null when sorting object arrays
 
-Với natural ordering, phần tử null không có compareTo nên có thể gây **NullPointerException**. Nếu null là dữ liệu hợp lệ, chọn **Comparator.nullsFirst** hoặc **Comparator.nullsLast**. Nếu null không hợp lệ, validate trước sort để báo lỗi có ngữ cảnh.
+With natural ordering, a `null` element has no `compareTo` and can cause a **NullPointerException**. If `null` is valid data, choose **Comparator.nullsFirst** or **Comparator.nullsLast**. If `null` is invalid, validate before sorting to report a contextual error.
 
-### Object không có natural ordering
+### Objects without natural ordering
 
-Một class không triển khai Comparable không thể được sắp tự nhiên chỉ bằng Arrays.parallelSort(objectArray) theo kiểu API generic phù hợp. Hãy dùng overload nhận Comparator. Nếu đối tượng trong phạm vi không thể so sánh với nhau, có thể gặp **ClassCastException**.
+A class that does not implement `Comparable` cannot be sorted naturally with just `Arrays.parallelSort(objectArray)` under proper generic typing. Use the overload taking a `Comparator`. If objects in the range are not mutually comparable, a **ClassCastException** may occur.
 
-### Sai khoảng chỉ số
+### Invalid index ranges
 
-- **IllegalArgumentException** khi fromIndex > toIndex.
-- **ArrayIndexOutOfBoundsException** khi fromIndex âm hoặc toIndex lớn hơn array.length.
-- **NullPointerException** khi mảng đầu vào null.
+- **IllegalArgumentException** when `fromIndex > toIndex`.
+- **ArrayIndexOutOfBoundsException** when `fromIndex` is negative or `toIndex` is greater than `array.length`.
+- **NullPointerException** when the input array is null.
 
-### Nếu sort thất bại giữa chừng
+### If the sort fails midway
 
-**Arrays.parallelSort không có hợp đồng transaction/rollback.** Nếu comparator ném exception hoặc dữ liệu bị sửa đồng thời, đừng dựa vào việc mảng vẫn nguyên trạng. Khi dữ liệu gốc phải được giữ an toàn, hãy clone/copy, sort bản sao, rồi chỉ công bố kết quả nếu hoàn thành thành công.
+**Arrays.parallelSort has no transaction/rollback contract.** If a comparator throws an exception or data is modified concurrently, do not rely on the array remaining intact. When original data must be preserved safely, clone/copy, sort the copy, and only publish the result if it completes successfully.
 
-## 14. Arrays.sort và Arrays.parallelSort: điểm giống và khác
+## 14. Arrays.sort vs. Arrays.parallelSort: Similarities and Differences
 
-| Tiêu chí | Arrays.sort | Arrays.parallelSort |
+| Criterion | Arrays.sort | Arrays.parallelSort |
 | --- | --- | --- |
-| Sửa mảng nhận vào | Có | Có |
-| Trả mảng mới | Không, trả void | Không, trả void |
-| Mảng primitive | Có | Có |
-| Object natural order và Comparator | Có | Có |
-| Object sort stable | Có | Có |
-| Song song hóa sắp xếp | Không phải mục tiêu API | Có thể chia việc để dùng nhiều worker |
-| Trường hợp mảng nhỏ | Thường có overhead thấp | Có thể dùng sort tuần tự thay vì chia việc |
-| Bộ nhớ tạm | Phụ thuộc thuật toán/kiểu mảng | Parallel merge có thể cần thêm vùng làm việc tạm |
+| Modifies input array | Yes | Yes |
+| Returns new array | No, returns void | No, returns void |
+| Primitive arrays | Yes | Yes |
+| Object natural order and Comparator | Yes | Yes |
+| Object sort is stable | Yes | Yes |
+| Parallelizes sorting | Not the API's goal | Can split work across multiple workers |
+| Small array case | Usually low overhead | May use sequential sort instead of splitting |
+| Temporary memory | Depends on algorithm/array type | Parallel merge may need extra working space |
 
-**Arrays.parallelSort không cam kết nhanh hơn Arrays.sort.** Việc chia/ghép, cấp phát vùng làm việc, cạnh tranh common pool và lịch CPU có thể khiến kết quả ngược lại trên mảng nhỏ hoặc hệ thống đang tải nặng.
+**Arrays.parallelSort does not promise to be faster than Arrays.sort.** Splitting/merging, allocating workspace, common pool contention, and CPU scheduling can produce the opposite result on small arrays or heavily loaded systems.
 
-Tài liệu Arrays mô tả **parallel sort-merge**: chia mảng thành những đoạn, sắp từng đoạn bằng phương thức thích hợp khi đủ nhỏ, rồi gộp. Parallel tasks dùng **ForkJoin common pool**. Đừng dựa vào một ngưỡng nội bộ cố định để thiết kế correctness vì chi tiết triển khai có thể thay đổi giữa các phiên bản JDK.
+The `Arrays` documentation describes **parallel sort-merge**: splitting the array into subarrays, sorting each subarray with an appropriate method when small enough, and then merging. Parallel tasks use the **ForkJoin common pool**. Do not rely on a fixed internal threshold for correctness design, as implementation details can change across JDK versions.
 
-## 15. Mảng nguồn và Stream.sorted là hai mô hình khác nhau
+## 15. Source Array vs. Stream.sorted Are Different Models
 
-Khi muốn trực tiếp sửa mảng hiện có:
+When you want to directly mutate an existing array:
 
 ~~~java
 int[] a = {3, 1, 2};
@@ -529,7 +529,7 @@ Arrays.parallelSort(a);
 // a = [1, 2, 3]
 ~~~
 
-Khi muốn kết quả mới từ pipeline:
+When you want a new result from a pipeline:
 
 ~~~java
 int[] a = {3, 1, 2};
@@ -542,9 +542,9 @@ int[] sorted = Arrays.stream(a)
 // sorted = [1, 2, 3]
 ~~~
 
-Ở ví dụ Stream, **Arrays.stream(int[])** trả IntStream, **sorted()** là intermediate operation và **toArray()** materialize mảng mới. Đừng nhầm **Arrays.parallelSort(a)** với **Arrays.stream(a).parallel().sorted().toArray()**: đoạn thứ hai trả kết quả mới, còn đoạn đầu sửa mảng.
+In the Stream example, **Arrays.stream(int[])** returns an `IntStream`, **sorted()** is an intermediate operation, and **toArray()** materializes a new array. Do not confuse **Arrays.parallelSort(a)** with **Arrays.stream(a).parallel().sorted().toArray()**: the second returns a new result, while the first mutates the array.
 
-Với object:
+With objects:
 
 ~~~java
 String[] words = {"pear", "apple", "banana"};
@@ -554,78 +554,78 @@ String[] sorted = Arrays.stream(words)
         .toArray(String[]::new);
 ~~~
 
-Object Stream có overload **sorted(Comparator)**. **List.sort** là mutator của List, không phải phương thức của mảng.
+Object `Stream` has a **sorted(Comparator)** overload. **List.sort** is a `List` mutator, not an array method.
 
-Nếu chỉ cần sort một đoạn mà giữ nguyên nguồn, **Arrays.copyOfRange** rồi **parallelSort** rõ ràng hơn việc dựng một pipeline phức tạp.
+If you only need to sort a range while preserving the source, **Arrays.copyOfRange** followed by **parallelSort** is clearer than constructing a complex pipeline.
 
-## 16. Hiệu năng và ForkJoin common pool
+## 16. Performance and the ForkJoin Common Pool
 
-Song song hóa không miễn phí. ParallelSort có thể phân chia nhiều đoạn, chạy công việc trên ForkJoin workers, rồi gộp kết quả. Tài liệu API mô tả việc dùng **ForkJoin common pool** cho các tác vụ song song và fallback sang sắp xếp tuần tự với dữ liệu nhỏ.
+Parallelization is not free. `ParallelSort` may partition into multiple segments, run work on ForkJoin workers, and merge results. The API documentation describes using the **ForkJoin common pool** for parallel tasks and falling back to sequential sorting for small data.
 
-Những yếu tố chi phối:
+Governing factors:
 
-1. **Kích thước mảng** — quá nhỏ không đủ việc để vượt overhead điều phối.
-2. **Số lõi/CPU thực tế** — máy ít lõi, bị giới hạn CPU hoặc đang tải nặng có thể không hưởng lợi.
-3. **Phân bố dữ liệu** — gần sắp, đảo ngược, nhiều phần tử trùng hay ngẫu nhiên có hành vi hiệu năng khác.
-4. **Chi phí comparator** — nhiều field hoặc xử lý phức tạp làm số phép so sánh tốn thời gian hơn.
-5. **Vùng nhớ tạm/GC** — thuật toán song song có thể cần bộ đệm ghép; mảng object có nhiều tham chiếu có chi phí riêng.
-6. **Cạnh tranh common pool** — những tác vụ Parallel Stream hoặc CompletableFuture async mặc định khác có thể dùng chung worker.
+1. **Array size** — too small does not provide enough work to overcome coordination overhead.
+2. **Available cores/CPU** — low-core machines, CPU-throttled environments, or heavily loaded systems may not benefit.
+3. **Data distribution** — nearly sorted, reversed, many duplicates, or random data behave differently in performance.
+4. **Comparator cost** — multiple fields or complex processing make comparisons more expensive.
+5. **Temporary memory/GC** — parallel algorithms may need merge buffers; object arrays with many references have their own costs.
+6. **Common pool contention** — other default async Parallel Stream or `CompletableFuture` tasks may share the same workers.
 
-**Không gọi HTTP, JDBC, sleep hoặc lock kéo dài trong Comparator.** Đây không phải cách làm sorting scalable: comparator có thể được gọi rất nhiều lần và có nguy cơ giữ worker của common pool. Nếu phải lấy dữ liệu ngoài làm khóa sắp xếp, hãy tải và chuẩn bị khóa **trước** rồi sort với comparator thuần.
+**Do not make HTTP calls, JDBC queries, sleep, or hold long locks inside a Comparator.** That is not scalable sorting: the comparator can be called very many times and risks tying up common pool workers. If external data is required as sort keys, fetch and prepare the keys **beforehand** and sort with a pure comparator.
 
-**Arrays.parallelSort là lời gọi đồng bộ từ góc nhìn người gọi**: phương thức trả về khi sắp xếp xong (hoặc ném exception), dù bên trong có task song song. Nó không trả Future và không tự động trở thành non-blocking API.
+**Arrays.parallelSort is a synchronous call from the caller's perspective**: the method returns when sorting finishes (or throws an exception), even though parallel tasks run internally. It does not return a `Future` and does not automatically become a non-blocking API.
 
-### Đo để quyết định
+### Measure to decide
 
-Sử dụng dữ liệu đại diện và tạo bản sao tương đương cho hai phép thử:
+Use representative data and create equivalent copies for both tests:
 
-- Chạy Arrays.sort trên một bản sao và Arrays.parallelSort trên bản sao khác.
-- Không benchmark bằng cách chạy lần thứ hai trên mảng đã được lần thứ nhất sắp xếp.
-- Warm-up JVM và lặp lại nhiều lượt; quan sát GC, CPU, bộ nhớ và latency.
-- Dùng JMH hoặc công cụ benchmark tin cậy khi hiệu năng là yêu cầu quan trọng.
-- Đảm bảo kết quả có thứ tự đúng và là permutation của dữ liệu nguồn.
+- Run `Arrays.sort` on one copy and `Arrays.parallelSort` on the other copy.
+- Do not benchmark by running the second sort on an array already sorted by the first.
+- Warm up the JVM and repeat across multiple iterations; observe GC, CPU, memory, and latency.
+- Use JMH or a reliable benchmark tool when performance is a critical requirement.
+- Ensure the result has the correct order and is a permutation of the source data.
 
-**Không tự công bố một con số N cố định** mà tại đó parallelSort luôn thắng: ngưỡng thực tế thay đổi theo máy, JDK, comparator và dữ liệu.
+**Do not declare a fixed number N** at which `parallelSort` always wins: the actual threshold varies by machine, JDK, comparator, and data.
 
-## 17. An toàn đồng thời và ownership của mảng
+## 17. Concurrency Safety and Array Ownership
 
-Arrays.parallelSort sửa **một object mảng có thể bị nhiều tham chiếu chia sẻ**. Không để thread khác đồng thời thay đổi mảng khi sort đang chạy; không để reader sử dụng dữ liệu đang được hoán vị mà thiếu phối hợp đúng.
+`Arrays.parallelSort` mutates **an array object that may be shared across multiple references**. Do not let another thread concurrently modify the array while sorting is in progress; do not let readers consume data currently being permuted without proper coordination.
 
-Với object array, còn cần bảo đảm **trạng thái dùng để so sánh không bị thay đổi** trong khi sort. Nếu điểm Student là mutable và thread khác thay đổi score liên tục, một comparator dù viết đúng cũng có thể quan sát dữ liệu không nhất quán.
+For object arrays, also ensure **the state used for comparison is not mutated** during the sort. If a `Student`'s score is mutable and another thread modifies `score` continuously, even a properly written comparator can observe inconsistent data.
 
-Các lựa chọn thực tế:
+Practical options:
 
-- **Ownership riêng:** module xử lý sở hữu mảng và độc quyền thay đổi nó trong suốt thời gian sort.
-- **Snapshot:** clone/copy mảng rồi sort, công bố bản đã hoàn tất.
-- **Dữ liệu phần tử bất biến:** record/immutable DTO giúp comparator không thấy giá trị thay đổi ngoài ý muốn.
-- **Đồng bộ phù hợp:** nếu cấu trúc bị chia sẻ cho nhiều thread và cần cập nhật, thiết kế điểm giao nhận rõ thay vì để việc đọc/sắp xảy ra đồng thời tự do.
+- **Exclusive ownership:** the processing module owns the array and has exclusive rights to mutate it throughout the sort.
+- **Snapshot:** clone/copy the array, sort it, and publish the completed copy.
+- **Immutable element data:** records/immutable DTOs prevent the comparator from seeing unexpected value changes.
+- **Appropriate synchronization:** if a structure is shared across threads and needs updates, design explicit handoff points instead of letting reads and sorts happen concurrently unchecked.
 
-Sắp xếp trên array clone vẫn chỉ là **shallow copy** của các object phần tử; không thay thế yêu cầu immutable data nếu giá trị trong object cũng có thể bị sửa.
+Sorting a cloned array is still only a **shallow copy** of the element objects; it does not replace the need for immutable data if values inside the objects can also be modified.
 
-## 18. Checklist kiểm thử tính đúng
+## 18. Correctness Testing Checklist
 
-Một bộ kiểm tra có ích nên bao gồm:
+A useful test suite should include:
 
-| Dữ liệu thử | Mong muốn |
+| Test data | Expectation |
 | --- | --- |
-| Mảng rỗng | Xử lý hợp lệ, kết quả vẫn rỗng |
-| Mảng một phần tử | Không thay đổi |
-| Mảng đã sắp | Vẫn có thứ tự đúng |
-| Mảng đảo ngược | Trở thành thứ tự tăng hoặc theo comparator |
-| Nhiều giá trị trùng | Không mất phần tử; với object, stable nếu compare == 0 |
-| Giá trị cực trị int/long | Comparator không tràn, kết quả đúng |
-| double NaN, -0.0, +0.0 | Quy tắc thứ tự đặc biệt được tôn trọng |
-| Null trong object[] | Có chính sách validate hoặc comparator xử lý null |
-| Khoảng [1,5) | Phần tử ngoài đoạn giữ nguyên |
-| Chỉ số sai | Exception đúng loại |
-| Mảng object clone | Vị trí của mảng nguồn không bị hoán vị |
-| Comparator nhiều khóa | Tie-breaker hoạt động theo yêu cầu |
+| Empty array | Handled cleanly, result remains empty |
+| Single-element array | Unchanged |
+| Already-sorted array | Remains in correct order |
+| Reversed array | Becomes ascending or matches comparator |
+| Many duplicate values | No elements lost; for objects, stable when `compare == 0` |
+| `int`/`long` extreme values | Comparator does not overflow, result correct |
+| `double` `NaN`, `-0.0`, `+0.0` | Special ordering rules respected |
+| `null` in `object[]` | Validation policy or comparator handles `null` |
+| Range `[1,5)` | Elements outside the segment remain unchanged |
+| Invalid indices | Correct exception type thrown |
+| Cloned object array | Positions in the source array are not permuted |
+| Multi-key comparator | Tie-breakers work as required |
 
-Với dữ liệu lớn, có thể kiểm tra tính **sorted** theo comparator và tính **permutation** bằng một tập test nhỏ có oracle đáng tin; đừng chỉ nhìn vài phần tử đầu/cuối. Với stable object sort, cần ghi nhớ thứ tự ban đầu của các phần tử có cùng khóa.
+For large datasets, you can verify **sortedness** according to the comparator and the **permutation** property alongside a small test suite with a trusted oracle; do not just inspect a few elements at the start or end. For stable object sorting, record the initial order of elements with equal keys.
 
-## 19. Luyện tập có lời giải
+## 19. Practice Exercises with Solutions
 
-### Bài 1 — Sắp tăng primitive mà vẫn giữ bản gốc
+### Exercise 1 — Sort primitives ascending while preserving the original
 
 ~~~java
 int[] source = {7, 2, 9};
@@ -637,9 +637,9 @@ Arrays.parallelSort(result);
 // result = [2, 7, 9]
 ~~~
 
-Giải thích: phép sắp chỉ sửa result. **Clone** tạo mảng mới trước khi gọi.
+Explanation: sorting only modifies `result`. **Clone** creates a new array before calling.
 
-### Bài 2 — Sắp điểm giảm với object
+### Exercise 2 — Sort objects by descending score
 
 ~~~java
 Arrays.parallelSort(
@@ -647,9 +647,9 @@ Arrays.parallelSort(
         Comparator.comparingInt(Student::score).reversed());
 ~~~
 
-Giải thích: chọn overload object với comparator. Các Student cùng điểm giữ thứ tự tương đối ban đầu nhờ stable sort. Nếu muốn cùng điểm xếp id tăng, thêm thenComparing(Student::id).
+Explanation: choose the object overload with a comparator. Students with equal scores keep their initial relative order thanks to stable sort. If tied scores should be ordered by ascending `id`, add `.thenComparing(Student::id)`.
 
-### Bài 3 — Khoảng chỉ số exclusive
+### Exercise 3 — Exclusive index range
 
 ~~~java
 int[] a = {5, 9, 1, 3, 8};
@@ -657,13 +657,13 @@ Arrays.parallelSort(a, 1, 4);
 // [5, 1, 3, 9, 8]
 ~~~
 
-Index 1, 2, 3 được sắp; index 0 và 4 giữ nguyên.
+Indices 1, 2, and 3 are sorted; indices 0 and 4 remain unchanged.
 
-### Bài 4 — Muốn int[] giảm dần bằng Comparator?
+### Exercise 4 — Sort int[] descending using a Comparator?
 
-Không có overload **parallelSort(int[], Comparator)**. Có thể sort tăng rồi đảo mảng, hoặc sử dụng **Integer[]** nếu thật sự cần comparator và chấp nhận chi phí wrapper.
+There is no **parallelSort(int[], Comparator)** overload. You can sort ascending and reverse the array, or use **Integer[]** if a comparator is genuinely needed and the wrapper overhead is acceptable.
 
-### Bài 5 — Có một phần tử null trong String[]
+### Exercise 5 — Handling a null element in String[]
 
 ~~~java
 String[] names = {"B", null, "A"};
@@ -674,38 +674,38 @@ Arrays.parallelSort(
 // [A, B, null]
 ~~~
 
-Chọn comparator để null có vị trí rõ; nếu null là dữ liệu sai, nên validate thay vì che lỗi.
+Choose a comparator so `null` has an explicit position; if `null` is invalid data, validate instead of masking the error.
 
-### Bài 6 — Stable nghĩa là sao khi hai object cùng score?
+### Exercise 6 — What does stable mean when two objects have the same score?
 
-Comparator theo score trả 0 khi bằng điểm. Với object sort stable, những object ấy giữ thứ tự tương đối từ mảng gốc; stable không tự ưu tiên id nếu id không có trong comparator.
+The comparator by score returns 0 when scores are equal. With stable object sorting, those objects preserve their relative order from the original array; stability does not automatically prioritize `id` if `id` is not part of the comparator.
 
-### Bài 7 — ParallelSort có luôn dùng nhiều thread?
+### Exercise 7 — Does parallelSort always use multiple threads?
 
-Không. Mảng nhỏ có thể dùng phương pháp sắp tuần tự. Khi phải tạo task song song, implementation dùng common pool; hiệu năng chịu ảnh hưởng kích thước, dữ liệu và mức tải.
+No. Small arrays may use a sequential sorting method. When parallel tasks must be created, the implementation uses the common pool; performance is affected by size, data, and load.
 
-### Bài 8 — Comparator ném exception thì mảng có chắc nguyên trạng?
+### Exercise 8 — If the comparator throws an exception, is the array guaranteed to remain intact?
 
-Không. Đây là một mutator, không phải transaction có rollback. Khi nguồn phải được bảo toàn, hãy clone/copy và sort trên bản sao trước khi công bố nó.
+No. This is a mutator, not a transaction with rollback. When the source must be preserved, clone/copy and sort the copy before publishing it.
 
-## 20. Ghi nhớ và tài liệu đang áp dụng
+## 20. Summary and Applicable Documentation
 
-1. **Arrays.parallelSort (Java 8+)** vẫn là API hiện hành; sắp trực tiếp mảng primitive hoặc object, trả **void**.
-2. Primitive hỗ trợ **byte, short, char, int, long, float, double**, không hỗ trợ boolean[] và không có comparator overload.
-3. Object có natural ordering qua Comparable hoặc Comparator; **object parallelSort được bảo đảm stable**.
-4. Khoảng index là **[fromIndex, toIndex)**; cận trên exclusive.
-5. float/double có thứ tự đặc biệt: **-0.0 đứng trước +0.0**, **NaN ở cuối**.
-6. Muốn giữ nguyên mảng nguồn, hãy clone/copy trước; object array clone chỉ sao chép nông.
-7. **Arrays.parallelSort không luôn nhanh hơn Arrays.sort**; các tác vụ song song dùng common pool và có thể cần vùng nhớ tạm.
-8. Comparator cần nhất quán, thuần, thread-safe và tránh các phép trừ có nguy cơ overflow.
-9. Chọn **Stream.sorted + toArray** khi cần tạo kết quả mới, thay vì sửa mảng hiện có.
-10. Kiểm chứng cả tính đúng, phạm vi sắp, độ ổn định object, thời gian và mức sử dụng tài nguyên trước khi tối ưu.
+1. **Arrays.parallelSort (Java 8+)** remains a current API; it sorts primitive or object arrays in place and returns **void**.
+2. Supported primitives are **byte, short, char, int, long, float, double**; `boolean[]` is not supported and there are no comparator overloads for primitives.
+3. Objects support natural ordering via `Comparable` or a `Comparator`; **object parallelSort is guaranteed to be stable**.
+4. Index ranges are **[fromIndex, toIndex)**; the upper bound is exclusive.
+5. `float`/`double` have special ordering: **-0.0 comes before +0.0**, and **NaN comes last**.
+6. To preserve the source array, clone/copy beforehand; cloning an object array is only a shallow copy.
+7. **Arrays.parallelSort is not always faster than Arrays.sort**; parallel tasks use the common pool and may need temporary memory.
+8. Comparators must be consistent, pure, thread-safe, and avoid subtraction that risks overflow.
+9. Choose **Stream.sorted + toArray** when you need to produce a new result instead of mutating the existing array.
+10. Verify correctness, sorted range, object stability, timing, and resource usage before optimizing.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- **Java SE 26 — java.util.Arrays**, các overload parallelSort, stable object sort, algorithm, common pool: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html
-- **Java SE 26 — Comparator**, comparingInt, reversed, thenComparing, nullsFirst/nullsLast và hợp đồng so sánh: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html
-- **Java SE 26 — ForkJoinPool**, common pool và tài nguyên song song: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
-- **Java SE 26 — Stream/IntStream**, sorted và toArray khi cần tạo mảng kết quả: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html và https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html
+- **Java SE 26 — java.util.Arrays**, `parallelSort` overloads, stable object sort, algorithm, common pool: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html
+- **Java SE 26 — Comparator**, `comparingInt`, `reversed`, `thenComparing`, `nullsFirst`/`nullsLast`, and comparison contract: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html
+- **Java SE 26 — ForkJoinPool**, common pool and parallel resources: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
+- **Java SE 26 — Stream/IntStream**, `sorted` and `toArray` when a new result array is needed: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html and https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/IntStream.html
 
-**Tương thích phiên bản:** mã chạy độc lập dùng **record Student**, nên cần JDK 17+; bản thân **Arrays.parallelSort**, **Comparator.comparingInt**, **Comparator.nullsLast** đã có trong Java 8 và vẫn áp dụng ở Java hiện hành.
+**Version compatibility:** the standalone runnable code uses **record Student**, so it requires JDK 17+; **Arrays.parallelSort**, **Comparator.comparingInt**, and **Comparator.nullsLast** themselves have existed since Java 8 and still apply in current Java.

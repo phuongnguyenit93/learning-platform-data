@@ -1,56 +1,56 @@
-# Chẩn đoán khai báo serialization sai bằng JFR khi phải tương thích dữ liệu sẵn có
+# Diagnosing Incorrect Serialization Declarations with JFR When Maintaining Compatibility with Existing Data
 
-> Cập nhật ngày 29-11-2026 theo JDK 27. JFR Deserialization Event (`jdk.Deserialization`) đã có từ Java 17 và dùng được trên JDK 27, không phải preview hay incubator. Serialization Filter API (`ObjectInputFilter`) ổn định từ Java 9. Bộ lọc không được bật mặc định: ứng dụng phải cấu hình rõ ràng. Bài này dùng JFR để quan sát hoạt động deserialization và dùng serial filter để giới hạn class/độ phức tạp của object graph; hai cơ chế có mục đích khác nhau.
+> Updated November 29, 2026 for JDK 27. The JFR Deserialization Event (`jdk.Deserialization`) has existed since Java 17 and works in JDK 27 without preview or incubator flags. The Serialization Filter API (`ObjectInputFilter`) has been stable since Java 9. Filtering is not enabled by default: applications must configure it explicitly. This guide uses JFR to observe deserialization activity and serial filters to restrict classes and object-graph complexity; the two mechanisms serve different purposes.
 
-Khi ứng dụng phải đọc file, cache, message hoặc bản ghi Java Serialization đã tồn tại nhiều năm, việc thay đổi class có thể gây `InvalidClassException`, `ClassNotFoundException`, `StreamCorruptedException` hoặc lỗi validation. Đồng thời, việc nới allow-list để đọc được dữ liệu cũ có thể mở rộng bề mặt tấn công deserialization.
+When an application must read files, caches, messages, or Java Serialization records created years ago, class changes can trigger `InvalidClassException`, `ClassNotFoundException`, `StreamCorruptedException`, or validation errors. At the same time, broadening an allow-list to read legacy data can widen the deserialization attack surface.
 
-JFR giúp trả lời những câu hỏi như: tiến trình đang deserializing class nào, filter có được cấu hình không, class bị filter cho phép hay từ chối, object graph sâu đến đâu và stream đã đọc bao nhiêu byte. Những dữ liệu này giúp tìm nguyên nhân mà không cần ghi nội dung object hoặc byte stream ra log. Tuy nhiên, JFR không tự xác định `serialVersionUID` cũ, không kiểm tra tính đúng đắn của field và không thay thế việc kiểm thử tương thích.
+JFR helps answer questions such as: which classes is the process deserializing, is a filter configured, did the filter allow or reject a class, how deep is the object graph, and how many bytes has the stream read. These insights help pinpoint root causes without logging object contents or byte streams. However, JFR does not determine historical `serialVersionUID` values, verify field correctness, or replace compatibility testing.
 
-## 1. Phân biệt chẩn đoán JFR và bảo vệ bằng serial filter
+## 1. Distinguishing JFR Diagnostics from Serial Filter Protection
 
-Hai cơ chế thường được dùng cùng nhau nhưng không thay thế nhau:
+Both mechanisms are typically used together, yet neither replaces the other:
 
-| Cơ chế | Vai trò | Trả lời câu hỏi |
+| Mechanism | Role | Questions Answered |
 | --- | --- | --- |
-| JFR `jdk.Deserialization` | Quan sát hoạt động deserialization tại runtime | Class nào được đọc? Filter có cấu hình không? Quyết định là `ALLOWED` hay `REJECTED`? Graph sâu và lớn đến đâu? |
-| `ObjectInputFilter` | Kiểm soát class và tài nguyên của object graph trước khi object được chấp nhận | Class này có thuộc tập được phép không? Array, depth, references hoặc bytes có vượt giới hạn không? |
-| `java.io.serialization` logger | Chẩn đoán quyết định của serial filter | Filter đã khởi tạo và từ chối/cho phép đối tượng nào? |
-| Kiểm thử compatibility | Xác minh dữ liệu lịch sử có thể được đọc và khôi phục đúng | Field, class hierarchy, `serialVersionUID` và dữ liệu nghiệp vụ có tương thích không? |
+| JFR `jdk.Deserialization` | Observes runtime deserialization activity | Which classes are read? Is a filter configured? Is the decision `ALLOWED` or `REJECTED`? How deep and large is the graph? |
+| `ObjectInputFilter` | Controls classes and object-graph resources before objects are accepted | Is this class in the allowed set? Do array length, depth, references, or bytes exceed limits? |
+| `java.io.serialization` logger | Diagnoses serial filter decisions | How did the filter initialize, and which objects were rejected or allowed? |
+| Compatibility testing | Verifies historical data can be read and restored accurately | Are fields, class hierarchy, `serialVersionUID`, and business data compatible? |
 
-JFR là công cụ quan sát. Nó không tự bật filter và cũng không chặn class nguy hiểm. Serial filter là cơ chế kiểm soát. Nó không tự chứng minh dữ liệu sau khi đọc có đúng nghiệp vụ. Muốn vừa chẩn đoán vừa bảo vệ, cần ghi JFR và cấu hình filter một cách độc lập.
+JFR is an observation tool. It neither enables filters nor blocks dangerous classes. A serial filter is an enforcement control. It does not prove that read data is business-valid afterward. To diagnose while staying protected, record JFR and configure filters independently.
 
-## 2. JFR Deserialization Event ghi nhận điều gì?
+## 2. What Does the JFR Deserialization Event Record?
 
-Từ Java 17, JFR có event `jdk.Deserialization` cho hoạt động của `java.io.ObjectInputStream`. Event được tạo cho mỗi object mới được đọc trong stream khi object graph được tái tạo. Một lần gọi `readObject()` có thể tạo nhiều event vì object gốc có thể tham chiếu đến nhiều object con.
+Since Java 17, JFR provides the `jdk.Deserialization` event for `java.io.ObjectInputStream` operations. An event is emitted for each new object read from the stream while reconstructing the object graph. A single `readObject()` call can emit multiple events because a root object may reference many nested objects.
 
-Các trường quan trọng của event:
+Key event fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `filterConfigured` | Có serial filter được cấu hình cho stream hay không |
-| `filterStatus` | Kết quả filter: thường là `ALLOWED`, `REJECTED`, `UNDECIDED` hoặc `N/A` khi không có filter |
-| `type` | Class của object đang được deserializing, thường kèm thông tin class loader |
-| `arrayLength` | Số phần tử nếu object đang xét là array; `-1` nếu không phải array |
-| `objectReferences` | Số object reference đã được đọc tại thời điểm event |
-| `depth` | Độ sâu hiện tại của object graph |
-| `bytesRead` | Số byte đã đọc từ stream tại thời điểm event |
-| `exceptionType`, `exceptionMessage` | Thông tin exception do chính serial filter ném ra, nếu có |
-| `eventThread` | Thread thực hiện deserialization |
-| `stackTrace` | Stack trace nếu bật cấu hình ghi stack trace |
+| `filterConfigured` | Whether a serial filter is configured for the stream |
+| `filterStatus` | Filter outcome: typically `ALLOWED`, `REJECTED`, `UNDECIDED`, or `N/A` when no filter is set |
+| `type` | Class of the object being deserialized, typically with class loader details |
+| `arrayLength` | Element count if the object is an array; `-1` if not an array |
+| `objectReferences` | Number of object references read so far at event time |
+| `depth` | Current depth of the object graph |
+| `bytesRead` | Bytes read from the stream at event time |
+| `exceptionType`, `exceptionMessage` | Details of an exception thrown by the serial filter itself, if any |
+| `eventThread` | Thread performing deserialization |
+| `stackTrace` | Stack trace if stack-trace recording is enabled |
 
-Event được tạo độc lập với việc có filter hay không. Vì vậy, `filterConfigured=false` không có nghĩa JFR không theo dõi deserialization; nó có nghĩa stream đó chưa có filter. Nếu filter được cấu hình, `filterStatus` cho biết quyết định tại object đang xét.
+Events are emitted regardless of whether a filter is active. Thus, `filterConfigured=false` does not mean JFR missed deserialization; it means the stream had no filter configured. When a filter is configured, `filterStatus` reports the decision for the evaluated object.
 
-Một số giới hạn quan trọng:
+Important limitations:
 
-- Event chỉ theo dõi Java Object Serialization thông qua `ObjectInputStream`. Nó không tự quan sát JSON, XML, Protocol Buffers, Kryo hoặc bộ giải mã riêng của thư viện khác.
-- Event được tạo cho object mới trong stream; back-reference tới object đã đọc trước đó không phải object mới.
-- Event không ghi giá trị field, nội dung object, serialized byte array hoặc payload gốc.
-- Event không phải báo cáo đầy đủ mọi exception của `ObjectInputStream`. `exceptionType` và `exceptionMessage` mô tả exception do filter ném ra; không dùng hai trường này để kết luận rằng không có `InvalidClassException` hay lỗi giải mã khác.
-- JFR không ghi trực tiếp `serialVersionUID` của stream và local class. Cần kết hợp event với exception đã được ứng dụng xử lý và thông tin descriptor của class.
+- The event monitors Java Object Serialization via `ObjectInputStream` only. It does not automatically observe JSON, XML, Protocol Buffers, Kryo, or custom library decoders.
+- Events are emitted for new objects in the stream; back-references to previously read objects are not new objects.
+- The event does not record field values, object contents, serialized byte arrays, or raw payloads.
+- The event is not a complete report of all `ObjectInputStream` exceptions. `exceptionType` and `exceptionMessage` describe exceptions thrown by the filter; do not use them to conclude no `InvalidClassException` or decoding failure occurred.
+- JFR does not directly record the stream's and local class's `serialVersionUID`. Correlate events with application-handled exceptions and class descriptor metadata.
 
-## 3. Bật event `jdk.Deserialization` trong JFR
+## 3. Enabling the `jdk.Deserialization` Event in JFR
 
-Không nên giả định mọi JFR recording đều bật event này. Hãy bật rõ ràng trong file cấu hình `.jfc`. Có thể tạo một cấu hình nhỏ chỉ thu thập event cần chẩn đoán:
+Do not assume every JFR recording enables this event. Enable it explicitly in a `.jfc` configuration file. You can create a minimal configuration collecting only the diagnostic event needed:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -62,9 +62,9 @@ Không nên giả định mọi JFR recording đều bật event này. Hãy bậ
 </configuration>
 ```
 
-Lưu cấu hình thành `deserialization.jfc`. `stackTrace=true` hữu ích khi cần tìm call path tạo `ObjectInputStream`, nhưng làm recording lớn hơn và có thể để lộ tên class, package hoặc cấu trúc nội bộ. Chỉ bật stack trace trong thời gian điều tra cần thiết và bảo vệ file recording như dữ liệu vận hành nội bộ.
+Save the configuration as `deserialization.jfc`. `stackTrace=true` helps trace call paths creating `ObjectInputStream`, though it enlarges recordings and can expose class names, packages, or internal structure. Enable stack traces only during active investigation and protect recording files as internal operational data.
 
-Ví dụ khởi chạy ứng dụng trên Windows PowerShell với JDK 27:
+Example launching an application in Windows PowerShell on JDK 27:
 
 ```powershell
 java `
@@ -72,7 +72,7 @@ java `
   -jar app.jar
 ```
 
-JFR bắt đầu ghi khi JVM khởi chạy và tự dừng recording sau 10 phút. Nếu ứng dụng đang chạy, có thể điều khiển recording bằng `jcmd`:
+JFR begins recording at JVM startup and automatically stops after 10 minutes. For an already running application, control recordings with `jcmd`:
 
 ```powershell
 jcmd <pid> JFR.start name=Deserialization settings=deserialization.jfc
@@ -80,11 +80,11 @@ jcmd <pid> JFR.dump name=Deserialization filename=deserialization.jfr
 jcmd <pid> JFR.stop name=Deserialization
 ```
 
-Thay `<pid>` bằng PID của JVM cần chẩn đoán. Khi ứng dụng có nhiều instance, phải xác định đúng process và recording name. Không ghi recording vào thư mục public hoặc thư mục có quyền đọc rộng.
+Replace `<pid>` with the target JVM PID. When multiple application instances run, identify the exact process and recording name. Do not write recordings to public or broadly readable directories.
 
-## 4. Đọc event bằng công cụ `jfr`
+## 4. Reading Events with the `jfr` Tool
 
-JDK 27 cung cấp `jfr print`, `jfr summary` và `jfr metadata` để kiểm tra recording:
+JDK 27 provides `jfr print`, `jfr summary`, and `jfr metadata` for inspecting recordings:
 
 ```powershell
 jfr summary deserialization.jfr
@@ -92,13 +92,13 @@ jfr metadata --events jdk.Deserialization deserialization.jfr
 jfr print --events jdk.Deserialization deserialization.jfr
 ```
 
-`jfr print --events jdk.Deserialization` giới hạn đầu ra ở event deserialization, tránh in toàn bộ recording. Nếu cần xuất JSON để xử lý bằng công cụ nội bộ:
+`jfr print --events jdk.Deserialization` limits output to deserialization events, avoiding printing the whole recording. To export JSON for internal tooling:
 
 ```powershell
 jfr print --json --events jdk.Deserialization deserialization.jfr
 ```
 
-Ví dụ event có filter được cấu hình và từ chối một class:
+Example event where a configured filter rejects a class:
 
 ```text
 jdk.Deserialization {
@@ -115,15 +115,15 @@ jdk.Deserialization {
 }
 ```
 
-Đây là metadata chẩn đoán, không phải nội dung của `LegacyOrder`. Có thể dùng `type`, `filterStatus`, `depth`, `objectReferences`, `bytesRead` và `eventThread` để khoanh vùng class bị từ chối và độ phức tạp của object graph.
+This is diagnostic metadata, not the contents of `LegacyOrder`. Use `type`, `filterStatus`, `depth`, `objectReferences`, `bytesRead`, and `eventThread` to pinpoint rejected classes and graph complexity.
 
-Nếu recording không có event, chưa thể kết luận ứng dụng không deserializing. Hãy kiểm tra event đã được bật trong `.jfc`, recording có bao phủ đúng thời điểm tải dữ liệu, process có dùng `ObjectInputStream` hay không và recording có đúng JDK/process không.
+If the recording contains no events, do not conclude the application performs no deserialization. Verify that the event was enabled in `.jfc`, the recording covered the actual data-loading window, the process uses `ObjectInputStream`, and the recording came from the right JDK/process.
 
-## 5. Cấu hình serial filter: không để deserialization ở trạng thái mặc định
+## 5. Configuring a Serial Filter: Never Leave Deserialization in Its Default State
 
-Theo JDK 27, serial filtering không được bật mặc định. Nếu không đặt system property, Security Property hoặc filter qua `ObjectInputFilter`, `ObjectInputStream` có thể đọc class mà không có chính sách filter do ứng dụng cấu hình.
+In JDK 27, serial filtering is not enabled by default. Without setting a system property, Security Property, or filter via `ObjectInputFilter`, `ObjectInputStream` can read classes with no application-defined filter policy.
 
-Có thể đặt filter JVM-wide bằng system property khi khởi chạy:
+You can set a JVM-wide filter via a system property at startup:
 
 ```powershell
 java `
@@ -131,67 +131,67 @@ java `
   -jar app.jar
 ```
 
-Đây là ví dụ minh họa, không phải allow-list có thể dùng nguyên trạng cho mọi ứng dụng. Hãy thay class bằng tập kiểu thực sự có trong serialized form hợp lệ của hệ thống. `java.lang.String`, wrapper, collection và các lớp proxy chỉ được đưa vào khi dữ liệu hiện có thực sự cần chúng.
+This is an illustrative example, not an allow-list ready to copy unchanged for every application. Replace the classes with the exact types present in your system's valid serialized forms. Include `java.lang.String`, wrappers, collections, and proxy classes only if existing data genuinely requires them.
 
-Các thành phần trong ví dụ:
+Components in the example:
 
-- `maxdepth=16`: giới hạn độ sâu object graph.
-- `maxrefs=10000`: giới hạn số object reference.
-- `maxbytes=1048576`: giới hạn số byte stream đã đọc, ở đây là 1 MiB.
-- `maxarray=100000`: giới hạn độ dài array.
-- Các tên class tiếp theo là allow-list minh họa.
-- `!*`: từ chối class không khớp pattern nào trước đó.
+- `maxdepth=16`: limits object-graph depth.
+- `maxrefs=10000`: limits object reference count.
+- `maxbytes=1048576`: limits stream bytes read, here 1 MiB.
+- `maxarray=100000`: limits array length.
+- Subsequent class names form the illustrative allow-list.
+- `!*`: rejects any class not matching a preceding pattern.
 
-Các giá trị số phải được chọn theo dữ liệu hợp lệ lớn nhất, kích thước graph và giới hạn tài nguyên của ứng dụng. Nếu giới hạn quá thấp, dữ liệu lịch sử hợp lệ có thể bị từ chối. Nếu quá cao, filter vẫn có thể để object graph chiếm nhiều bộ nhớ hoặc CPU.
+Numeric limits should be chosen based on the largest valid payload, graph size, and resource bounds of the application. If set too low, valid historical data may be rejected. If set too high, an object graph can still consume substantial memory or CPU.
 
-## 6. Quy tắc pattern và class allow-list
+## 6. Pattern Rules and Class Allow-Lists
 
-Pattern filter dùng chuỗi các pattern phân tách bằng dấu chấm phẩy. Khoảng trắng có ý nghĩa và được xem là một phần của pattern.
+Filter patterns use semicolon-separated entries. Whitespace is significant and treated as part of a pattern.
 
-| Pattern | Ý nghĩa |
+| Pattern | Meaning |
 | --- | --- |
-| `com.example.Order` | Chỉ khớp class có tên chính xác này |
-| `com.example.dto.*` | Khớp các class trực tiếp trong package `com.example.dto` |
-| `com.example.dto.**` | Khớp class trong package và mọi subpackage |
-| `!com.example.UnsafeType` | Từ chối class khớp tên này |
-| `!*` | Từ chối mọi class không khớp pattern đứng trước |
+| `com.example.Order` | Matches only the class with this exact name |
+| `com.example.dto.*` | Matches classes directly inside package `com.example.dto` |
+| `com.example.dto.**` | Matches classes in the package and all subpackages |
+| `!com.example.UnsafeType` | Rejects the class matching this name |
+| `!*` | Rejects any class not matched by preceding patterns |
 
-Các giới hạn tài nguyên được kiểm tra trước phần pattern class. Những pattern class được xét từ trái sang phải; pattern đầu tiên khớp sẽ quyết định `ALLOWED` hoặc `REJECTED`. Nếu không có pattern nào khớp, class được cho phép nếu không có catch-all `!*`.
+Resource limits are evaluated before class patterns. Class patterns are evaluated left to right; the first matching pattern decides `ALLOWED` or `REJECTED`. If no pattern matches, the class is allowed unless a catch-all `!*` is present.
 
-Để tạo allow-list thật sự, phải có `!*` ở cuối. Nếu quên catch-all, mọi class chưa được nêu tên vẫn có thể được chấp nhận. Đây là lỗi cấu hình phổ biến khi người viết tưởng rằng chỉ khai báo vài class đồng nghĩa với việc từ chối phần còn lại.
+To build a true allow-list, you must include `!*` at the end. Forgetting the catch-all allows any unnamed class to pass. This is a common misconfiguration when authors assume listing a few classes implicitly rejects everything else.
 
-Một số giới hạn của pattern filter:
+Limitations of pattern filters:
 
-- Pattern không khớp theo superclass hoặc interface mà class triển khai.
-- Với array, tên class được so khớp theo element type, không phải tên array type.
-- Pattern không thể đặt giới hạn array khác nhau tùy class.
-- Pattern không giữ state để đưa ra quyết định dựa trên object đã đọc trước đó.
-- Package wildcard rộng như `java.util.*`, `java.base/*` hoặc `com.example.**` có thể cho phép nhiều kiểu hơn nhu cầu thực tế.
+- Patterns do not match against superclasses or implemented interfaces.
+- For arrays, the class name is matched against the element type rather than the array type name.
+- Patterns cannot specify distinct array limits per class.
+- Patterns are stateless and cannot decide based on previously read objects.
+- Broad package wildcards like `java.util.*`, `java.base/*`, or `com.example.**` may admit far more types than required.
 
-Khi cần chính sách theo từng use case, hãy ưu tiên class allow-list rõ ràng. Nếu một ứng dụng phải đọc nhiều định dạng serialized khác nhau, filter factory có thể chọn filter riêng cho từng context thay vì tạo một allow-list toàn JVM quá rộng.
+When distinct use cases need separate policies, prefer explicit class allow-lists. If an application must read multiple serialized formats, a filter factory can select a tailored filter per context instead of maintaining an overly broad JVM-wide allow-list.
 
-## 7. Giới hạn object graph và cách đọc số liệu
+## 7. Object-Graph Limits and Reading Metrics
 
-`ObjectInputFilter.FilterInfo` cung cấp class, độ dài array, depth, references và số byte đã đọc. Bốn giới hạn pattern có ý nghĩa khác nhau:
+`ObjectInputFilter.FilterInfo` exposes the class, array length, depth, references, and bytes read. The four pattern limits address different dimensions:
 
-| Giới hạn | Đo gì | Giúp hạn chế |
+| Limit | Measures | Helps Mitigate |
 | --- | --- | --- |
-| `maxdepth` | Độ sâu của graph | Graph lồng nhau quá sâu, đệ quy và cấu trúc khó xử lý |
-| `maxrefs` | Số reference trong stream | Graph có quá nhiều object/reference |
-| `maxbytes` | Số byte đã đọc từ stream | Stream quá lớn |
-| `maxarray` | Số phần tử của array | Array rất lớn gây áp lực bộ nhớ |
+| `maxdepth` | Graph depth | Deeply nested graphs, recursion, and hard-to-process structures |
+| `maxrefs` | References in the stream | Graphs with excessive objects/references |
+| `maxbytes` | Bytes read from the stream | Oversized streams |
+| `maxarray` | Elements in an array | Huge arrays causing memory pressure |
 
-Ví dụ, nếu JFR cho thấy `depth` tăng cao trong khi `objectReferences` và `bytesRead` tăng nhanh, dữ liệu có thể chứa graph lồng sâu hoặc quá nhiều object. Nếu `arrayLength` vượt ngưỡng, hãy kiểm tra class array và nguồn tạo dữ liệu. Nếu `bytesRead` gần giới hạn, cần kiểm tra kích thước stream hợp lệ lớn nhất trước khi điều chỉnh `maxbytes`.
+For example, if JFR shows `depth` climbing high while `objectReferences` and `bytesRead` rise rapidly, the payload may contain a deeply nested graph or too many objects. If `arrayLength` crosses the threshold, inspect the array class and data source. If `bytesRead` approaches the limit, verify the largest legitimate stream size before adjusting `maxbytes`.
 
-Các số liệu này là giá trị tại thời điểm filter/event được gọi, không phải báo cáo tổng kết sau khi toàn bộ stream đã đọc xong. Chúng giúp nhận diện xu hướng và giới hạn bị chạm, nhưng không thay thế việc đo kích thước file/message ở tầng transport hoặc storage.
+These metrics represent values at the moment the filter/event is invoked, not final totals after reading the entire stream. They help detect trends and hit thresholds, but do not replace checking file/message sizes at the transport or storage layer.
 
-Filter cũng không kiểm tra giá trị field. Ví dụ, filter có thể cho phép `com.example.Account` và giới hạn graph, nhưng không biết `account.balance` có âm hay `account.role` có hợp lệ không. Các invariant nghiệp vụ vẫn phải được kiểm tra trong logic khôi phục object hoặc sau khi đọc.
+Filters also do not validate field values. For example, a filter may allow `com.example.Account` and bound the graph, yet cannot know whether `account.balance` is negative or `account.role` is valid. Business invariants must still be enforced during object reconstruction or after reading.
 
-## 8. Dùng filter theo từng stream và filter factory
+## 8. Per-Stream Filters and Filter Factories
 
-Một filter JVM-wide phù hợp khi mọi luồng deserialization có cùng tập class và giới hạn. Trong ứng dụng lớn, mỗi module có thể đọc một loại dữ liệu khác nhau. Ví dụ, cache nội bộ đọc `CachedUser`, còn import legacy chỉ đọc `LegacyOrder` và `LegacyLine`.
+A single JVM-wide filter fits when every deserialization path shares the same classes and limits. In larger applications, different modules read different payloads—for example, an internal cache reads `CachedUser`, while legacy import reads only `LegacyOrder` and `LegacyLine`.
 
-JDK cung cấp `ObjectInputFilter.Config.setSerialFilterFactory(...)` và system/security property `jdk.serialFilterFactory` để chọn hoặc kết hợp filter theo context. Factory được gọi khi tạo `ObjectInputStream` và khi gắn stream-specific filter. Nó có thể dùng thông tin thread context, caller, module, library hoặc class loader để xác định chính sách phù hợp.
+The JDK provides `ObjectInputFilter.Config.setSerialFilterFactory(...)` and the system/security property `jdk.serialFilterFactory` to choose or combine filters by context. The factory is invoked when an `ObjectInputStream` is constructed and when a stream-specific filter is set. It can inspect thread context, caller, module, library, or class loader to choose an appropriate policy.
 
 ```java
 ObjectInputFilter cacheFilter = ObjectInputFilter.Config.createFilter(
@@ -204,65 +204,65 @@ ObjectInputFilter legacyImportFilter = ObjectInputFilter.Config.createFilter(
         + "java.lang.String;java.lang.Integer;java.util.ArrayList;!*");
 ```
 
-Đoạn code chỉ minh họa việc tạo hai policy khác nhau; nó chưa đăng ký filter factory và chưa gắn filter vào stream. Trong ứng dụng thật, factory cần có logic xác định context rõ ràng, tránh dựa vào một thread name hoặc caller string không đáng tin cậy. Nếu cấu hình filter bằng `jdk.serialFilterFactory`, lớp factory phải có constructor public không tham số và được application class loader truy cập.
+This snippet merely illustrates constructing two distinct policies; it neither registers a filter factory nor attaches a filter to a stream. In real applications, the factory needs unambiguous context-detection logic rather than relying on an untrusted thread name or caller string. If configured via `jdk.serialFilterFactory`, the factory class must have a public no-arg constructor and be accessible to the application class loader.
 
-Lưu ý:
+Notes:
 
-- JVM-wide filter chỉ được thiết lập một lần. `Config.setSerialFilter(...)` phải được gọi trước khi tạo bất kỳ `ObjectInputStream` nào.
-- Đặt `jdk.serialFilter` bằng `System.setProperty(...)` sau khi JVM đã khởi tạo `ObjectInputFilter.Config` không có tác dụng cấu hình filter.
-- Filter factory cũng chỉ được thiết lập một lần và phải được cấu hình trước khi có `ObjectInputStream`.
-- Không thay thế filter hiện hữu bằng `null` hoặc một filter dễ dãi hơn ngoài ý muốn; filter factory phải bảo toàn quyết định từ chối của filter trước.
-- Khi dùng stream-specific filter, phải hiểu cách filter factory kết hợp filter JVM-wide và filter theo stream.
+- The JVM-wide filter can be set only once. `Config.setSerialFilter(...)` must be called before any `ObjectInputStream` is created.
+- Calling `System.setProperty(...)` for `jdk.serialFilter` after `ObjectInputFilter.Config` has initialized has no effect on filter configuration.
+- The filter factory can likewise be set only once and must be configured prior to creating any `ObjectInputStream`.
+- Never inadvertently replace an existing filter with `null` or a looser filter; the filter factory must preserve rejections from prior filters.
+- When using stream-specific filters, understand how the filter factory merges the JVM-wide filter and the per-stream filter.
 
-## 9. Chẩn đoán filter rejection bằng JFR và serialization logger
+## 9. Diagnosing Filter Rejections with JFR and the Serialization Logger
 
-Khi event có `filterConfigured=true` và `filterStatus=REJECTED`, bắt đầu bằng việc đọc `type` và các metric liên quan. Có thể dùng logger chuyên biệt của serialization để xem quyết định filter chi tiết hơn.
+When an event shows `filterConfigured=true` and `filterStatus=REJECTED`, start by checking `type` and related metrics. You can enable the dedicated serialization logger to see filter decisions in finer detail.
 
-Trong `$JAVA_HOME/conf/logging.properties`, thêm:
+In `$JAVA_HOME/conf/logging.properties`, add:
 
 ```properties
 java.io.serialization.level = FINE
 ```
 
-`FINE` ghi các lần bị từ chối. Khi cần xác nhận cả các lần cho phép và từ chối trong một cửa sổ ngắn, có thể tạm dùng:
+`FINE` logs rejected checks. When you need to verify both allowed and rejected decisions over a short window, temporarily use:
 
 ```properties
 java.io.serialization.level = FINEST
 ```
 
-Logger này ghi thông tin khởi tạo và hành động của serial filter; nó không phải logger để ghi payload. `FINEST` có thể tạo lượng log lớn vì filter được gọi nhiều lần trong object graph. Chỉ bật trong môi trường kiểm thử hoặc thời gian điều tra ngắn, sau đó khôi phục mức log phù hợp.
+This logger records serial filter initialization and actions; it is not a payload logger. `FINEST` can produce high log volume because the filter runs repeatedly across an object graph. Enable it only in test environments or short diagnostic windows, then restore an appropriate log level.
 
-Quy trình đối chiếu:
+Correlation workflow:
 
-1. Dùng JFR xác định `type`, `filterStatus`, `depth`, `objectReferences`, `arrayLength` và `bytesRead` tại thời điểm bị từ chối.
-2. Đối chiếu cùng khoảng thời gian với `java.io.serialization` logger để biết filter pattern hoặc điều kiện nào dẫn đến reject.
-3. Xác định object đó có thật sự thuộc serialized form hợp lệ được hỗ trợ hay là class lạ/không mong đợi.
-4. Nếu class hợp lệ, cập nhật allow-list ở đúng context và bổ sung fixture dữ liệu lịch sử để kiểm thử.
-5. Nếu graph vượt giới hạn, kiểm tra dữ liệu hợp lệ lớn nhất và giới hạn tài nguyên trước khi nâng ngưỡng.
-6. Lặp lại test với filter bật và xác nhận JFR cho thấy class cần thiết được `ALLOWED`, các class ngoài hợp đồng vẫn `REJECTED`.
+1. Use JFR to inspect `type`, `filterStatus`, `depth`, `objectReferences`, `arrayLength`, and `bytesRead` at rejection time.
+2. Correlate the same timeframe with the `java.io.serialization` logger to see which pattern or limit triggered the rejection.
+3. Determine whether the object legitimately belongs to a supported serialized form or is an unexpected/foreign class.
+4. If the class is legitimate, update the allow-list in the proper context and add historical data fixtures to tests.
+5. If the graph exceeded limits, inspect the largest valid payload and resource limits before raising thresholds.
+6. Re-run tests with the filter enabled and confirm JFR reports `ALLOWED` for required classes while out-of-contract classes remain `REJECTED`.
 
-Không mở allow-list chỉ vì một class xuất hiện trong recording. Event chỉ cho biết class được đọc; nó không chứng minh class đáng tin hoặc cần được hỗ trợ. Hãy xác minh nguồn dữ liệu, hợp đồng serialized form và các class phụ thuộc trước khi cho phép.
+Never add a class to an allow-list solely because it appeared in a recording. The event tells you the class was read; it does not prove the class is trustworthy or required. Verify the data source, serialized-form contract, and dependent classes before permitting it.
 
-## 10. Phân biệt filter rejection với lỗi tương thích class
+## 10. Distinguishing Filter Rejections from Class Compatibility Errors
 
-Một điểm dễ nhầm là `filterStatus=ALLOWED` không có nghĩa deserialization sẽ thành công. Filter chỉ quyết định class và giới hạn graph; sau đó Java Serialization còn phải kiểm tra class descriptor, `serialVersionUID`, field, superclass, custom serialization methods và invariant của object.
+A frequent misconception is that `filterStatus=ALLOWED` guarantees deserialization succeeds. The filter decides only class permission and graph bounds; Java Serialization still validates class descriptors, `serialVersionUID`, fields, superclasses, custom serialization methods, and object invariants.
 
-| Dấu hiệu | Nguyên nhân có thể | Cần kiểm tra |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| `filterStatus=REJECTED` | Class không nằm trong allow-list hoặc vượt giới hạn graph | Pattern, class name, array length, depth, references, bytes |
-| `filterConfigured=false` | Stream không có filter | JVM-wide property, stream filter, filter factory và thời điểm tạo `ObjectInputStream` |
-| `filterStatus=ALLOWED` nhưng ứng dụng ném `InvalidClassException` | SUID không khớp, field/type không tương thích, superclass không hợp lệ hoặc lỗi descriptor | Exception message đã làm sạch, local SUID, stream descriptor và class version cũ |
-| `ClassNotFoundException` | Không tìm thấy class được ghi trong stream | Dependency, class loader, module path và class đã bị đổi package/tên |
-| `StreamCorruptedException` hoặc `EOFException` | Stream bị cắt, sai header, đọc sai định dạng hoặc dữ liệu không phải Java serialization | Nguồn file/message, framing, encoding, version của producer |
-| `InvalidObjectException` | Object validation hoặc constructor của record từ chối state | `readObject`, `readResolve`, validation callback hoặc canonical constructor |
+| `filterStatus=REJECTED` | Class not in allow-list or graph limits exceeded | Patterns, class name, array length, depth, references, bytes |
+| `filterConfigured=false` | Stream has no filter | JVM-wide property, stream filter, filter factory, and `ObjectInputStream` creation timing |
+| `filterStatus=ALLOWED` but application throws `InvalidClassException` | SUID mismatch, incompatible field/type, invalid superclass, or descriptor error | Sanitized exception message, local SUID, stream descriptor, and older class version |
+| `ClassNotFoundException` | Class named in the stream cannot be found | Dependencies, class loaders, module path, and renamed/repackaged classes |
+| `StreamCorruptedException` or `EOFException` | Truncated stream, bad header, wrong format, or non-Java-serialization data | File/message source, framing, encoding, producer version |
+| `InvalidObjectException` | Object validation or record constructor rejected the state | `readObject`, `readResolve`, validation callbacks, or canonical constructor |
 
-JFR `exceptionType` và `exceptionMessage` chỉ phản ánh exception do filter ném ra. Ví dụ, nếu class được filter cho phép nhưng `ObjectInputStream` phát hiện `serialVersionUID` không khớp, không được kỳ vọng trường exception của filter sẽ mô tả lỗi đó. Hãy thu exception ở ranh giới ứng dụng, ghi loại exception và class liên quan đã được làm sạch, rồi ghép với JFR theo thời gian, thread và request correlation ID.
+JFR's `exceptionType` and `exceptionMessage` reflect only exceptions thrown by the filter. For instance, if a class passes the filter yet `ObjectInputStream` detects a `serialVersionUID` mismatch, do not expect the filter's exception fields to describe that error. Catch exceptions at the application boundary, log sanitized exception types and class identifiers, and join them with JFR via timestamp, thread, and request correlation ID.
 
-## 11. Kiểm tra khai báo serialization bằng `@Serial`
+## 11. Verifying Serialization Declarations with `@Serial`
 
-Một lỗi phổ biến là khai báo `serialVersionUID`, `serialPersistentFields` hoặc các special method sai chữ ký. Compiler không thể tự suy ra mọi ý định tương thích, nhưng `@Serial` giúp phát hiện nhiều khai báo sai ngay lúc biên dịch.
+A common bug is declaring `serialVersionUID`, `serialPersistentFields`, or special serialization methods with incorrect signatures. The compiler cannot infer every compatibility intent, yet `@Serial` catches many structural declaration mistakes at compile time.
 
-Ví dụ khai báo đúng:
+Example of valid declarations:
 
 ```java
 import java.io.IOException;
@@ -300,42 +300,42 @@ public final class LegacyOrder implements Serializable {
 }
 ```
 
-Các chữ ký serialization đặc biệt cần chính xác:
+Required special serialization signatures:
 
-| Thành phần | Khai báo bắt buộc |
+| Member | Required Declaration |
 | --- | --- |
 | `serialVersionUID` | `static final long` |
 | `serialPersistentFields` | `private static final ObjectStreamField[]` |
 | `writeObject` | `private void writeObject(ObjectOutputStream)` |
 | `readObject` | `private void readObject(ObjectInputStream)` |
 | `readObjectNoData` | `private void readObjectNoData()` |
-| `writeReplace` | `Object writeReplace()` với quyền truy cập phù hợp |
-| `readResolve` | `Object readResolve()` với quyền truy cập phù hợp |
+| `writeReplace` | `Object writeReplace()` with appropriate access modifier |
+| `readResolve` | `Object readResolve()` with appropriate access modifier |
 
-Các special method có thể khai báo các checked exception đúng theo hợp đồng API. Không đổi tên tham số để thay đổi hành vi; serialization nhận diện method bằng tên, kiểu tham số, kiểu trả về và modifier theo đặc tả.
+Special methods may declare checked exceptions matching the API contract. Do not rely on parameter names to alter behavior; serialization matches methods by name, parameter types, return type, and modifiers per the specification.
 
-`@Serial` có từ Java 14. Compiler được khuyến nghị kiểm tra field/method được đánh dấu có đúng là thành phần serialization hợp lệ hay không. Đây là kiểm tra cấu trúc khai báo, không chứng minh rằng giá trị `serialVersionUID` đã chọn tương thích với mọi file lịch sử.
+`@Serial` was introduced in Java 14. Compilers are recommended to validate that annotated fields/methods match valid serialization members. This is a structural declaration check; it does not prove that the chosen `serialVersionUID` value matches all historical files.
 
-Lưu ý về loại class:
+Notes by class kind:
 
-- `enum` có `serialVersionUID` cố định `0L`; khai báo UID hoặc special methods thông thường không có tác dụng.
-- Với `Externalizable`, `writeObject`, `readObject`, `readObjectNoData` và `serialPersistentFields` không phải cơ chế định dạng được sử dụng. Class phải triển khai `writeExternal`/`readExternal` và có public no-arg constructor.
-- Với record, serialization dùng canonical constructor; `readObject`, `writeObject` và `serialPersistentFields` bị bỏ qua. UID mặc định của record là `0L` và quy tắc matching UID được miễn theo đặc tả record.
+- `enum` types have a fixed `serialVersionUID` of `0L`; declaring a UID or ordinary special methods has no effect.
+- For `Externalizable`, `writeObject`, `readObject`, `readObjectNoData`, and `serialPersistentFields` are not used for format control. The class must implement `writeExternal`/`readExternal` and provide a public no-arg constructor.
+- For records, serialization uses the canonical constructor; `readObject`, `writeObject`, and `serialPersistentFields` are ignored. A record's default UID is `0L` and UID matching is waived per the record serialization specification.
 
-## 12. `serialVersionUID` và dữ liệu được ghi bởi phiên bản cũ
+## 12. `serialVersionUID` and Data Written by Older Versions
 
-Mỗi serializable class có một version identifier là `serialVersionUID`. Khi đọc, serialization runtime so sánh UID trong stream với UID của class đang được nạp. Nếu không khớp, `InvalidClassException` được ném.
+Every serializable class has a version identifier called `serialVersionUID`. When reading, the serialization runtime compares the stream's UID with the loaded class's UID. If they differ, `InvalidClassException` is thrown.
 
-Nên khai báo UID tường minh cho serializable class thông thường:
+Explicitly declare a UID for ordinary serializable classes:
 
 ```java
 @Serial
 private static final long serialVersionUID = 3L;
 ```
 
-Không lấy một giá trị bất kỳ như `1L` rồi thêm vào class mới để làm biến mất exception. UID phải phản ánh quyết định tương thích của serialized form. Nếu phiên bản cũ đã phát hành và lưu dữ liệu, hãy lấy đúng UID đã dùng khi ghi dữ liệu đó hoặc xác định rõ chiến lược migration. Giữ cùng UID cũng không biến một thay đổi field/type không tương thích thành tương thích.
+Do not pick an arbitrary value such as `1L` and add it to a newer class merely to silence an exception. The UID must reflect a deliberate serialized-form compatibility decision. If an older version was shipped and persisted data, obtain the exact UID used when writing that data or define an explicit migration strategy. Keeping the same UID also does not make incompatible field or type changes compatible.
 
-Có thể xem UID của class hiện tại bằng API:
+You can inspect the current class's UID via API:
 
 ```java
 import java.io.ObjectStreamClass;
@@ -344,13 +344,13 @@ ObjectStreamClass descriptor = ObjectStreamClass.lookup(LegacyOrder.class);
 long localSerialVersionUID = descriptor.getSerialVersionUID();
 ```
 
-Giá trị này là UID của class đang chạy, không phải phép đọc UID cũ từ mọi file lưu trữ. Để điều tra UID mismatch, cần lấy exception đã được làm sạch, đối chiếu class artifact của producer và descriptor trong dữ liệu lịch sử bằng công cụ kiểm tra được kiểm soát. Không giải quyết mismatch bằng cách bỏ filter hoặc cho phép mọi class.
+This value is the UID of the running class, not an inspection of legacy UIDs across archived files. To investigate a UID mismatch, examine the sanitized exception, compare the producer class artifact with descriptors in historical data using controlled inspection tools. Never resolve mismatches by removing filters or allowing arbitrary classes.
 
-UID mặc định được tính từ nhiều chi tiết cấu trúc class và có thể thay đổi do chỉnh sửa method, field, modifier hoặc khác biệt compiler. Vì vậy, khai báo tường minh từ phiên bản đầu tiên là cách giảm bất ngờ khi class được biên dịch bằng toolchain khác nhau.
+Default UIDs are computed from numerous class-structure details and can change due to method edits, field edits, modifier changes, or compiler differences. Explicit declaration from version one minimizes surprises across toolchains.
 
-## 13. `serialPersistentFields` và tiến hóa serialized form
+## 13. `serialPersistentFields` and Serialized-Form Evolution
 
-Mặc định, serialized fields của `Serializable` class là các field không `static` và không `transient`. Có thể khai báo `serialPersistentFields` để định nghĩa một serialized form ổn định ngay cả khi cấu trúc field nội bộ thay đổi:
+By default, a `Serializable` class's serialized fields are its non-`static`, non-`transient` fields. You can declare `serialPersistentFields` to maintain a stable serialized form even as internal field layout evolves:
 
 ```java
 import java.io.ObjectStreamField;
@@ -364,9 +364,9 @@ private static final ObjectStreamField[] serialPersistentFields = {
 };
 ```
 
-Field này phải có đúng modifier và kiểu dữ liệu. Nếu giá trị null, không phải `ObjectStreamField[]` hoặc modifier sai, hành vi được xem như không khai báo field đó.
+This field must have exact modifiers and type. If null, not `ObjectStreamField[]`, or mis-modified, serialization behaves as though it were absent.
 
-Khi dùng serialized fields riêng, `writeObject`/`readObject` có thể ánh xạ giữa implementation nội bộ và field protocol. `PutField`/`GetField` cho phép ghi/đọc field theo tên:
+When using explicit serialized fields, `writeObject`/`readObject` map between internal representation and the field protocol. `PutField`/`GetField` read and write fields by name:
 
 ```java
 @Serial
@@ -389,66 +389,66 @@ private void readObject(ObjectInputStream in)
 }
 ```
 
-Đây là ví dụ về mapping serialized form; class hoàn chỉnh cần khai báo field và kiểu phù hợp. Khi dữ liệu lịch sử đã tồn tại, không đổi tên hoặc kiểu field protocol chỉ vì tên field nội bộ được refactor. Giữ một serialized form ổn định giúp tách schema lưu trữ khỏi implementation hiện tại.
+This snippet illustrates serialized-form mapping; a complete class must declare appropriate fields and types. Once historical data exists, do not rename protocol fields or change their types solely because internal fields were refactored. Preserving a stable serialized form decouples storage schema from current implementation.
 
-## 14. Những thay đổi tương thích và không tương thích
+## 14. Compatible vs. Incompatible Changes
 
-Java Serialization hỗ trợ một số kiểu tiến hóa class, nhưng không tự chuyển đổi mọi kiểu dữ liệu. Bảng dưới đây là các quy tắc cần xem xét khi ứng dụng phải đọc dữ liệu từ phiên bản cũ:
+Java Serialization supports certain forms of class evolution, but does not convert arbitrary data types automatically. Review these rules when reading older versions:
 
-| Thay đổi class | Hành vi thường gặp khi đọc dữ liệu cũ |
+| Class Change | Typical Behavior Reading Legacy Data |
 | --- | --- |
-| Thêm field | Field mới không có trong stream nhận giá trị mặc định; `readObject` có thể khởi tạo giá trị nghiệp vụ cần thiết |
-| Thêm serializable class vào hierarchy | State của class mới không có trong stream nên field nhận giá trị mặc định; cần kiểm tra invariant |
-| Xóa field khỏi class mới | Khi class mới đọc stream cũ, dữ liệu của field đã xóa không được map vào field hiện tại; khi class cũ đọc stream mới không còn field đó, field ở class cũ nhận giá trị mặc định |
-| Đổi kiểu primitive field | Không tương thích; dữ liệu primitive trong stream không khớp kiểu field hiện tại |
-| Đổi vị trí class trong hierarchy | Không tương thích vì thứ tự dữ liệu superclass/subclass trong stream thay đổi |
-| Đổi `Serializable` sang `Externalizable` hoặc ngược lại | Không tương thích vì serialized form khác nhau |
-| Xóa `Serializable`/`Externalizable` | Không tương thích với stream cũ cần state của class |
-| Thêm/bỏ `writeObject` hoặc `readObject` | Phải giữ nhất quán việc đọc/ghi default fields và optional data; thay đổi thứ tự optional data có thể phá format |
-| Thêm/bỏ `writeReplace` hoặc `readResolve` | Có thể không tương thích nếu object thay thế không phù hợp với phiên bản cũ |
+| Adding a field | New field absent from stream gets default value; `readObject` can initialize needed business defaults |
+| Adding a serializable class to the hierarchy | State for the new class is absent from stream so its fields get defaults; verify invariants |
+| Removing a field in the newer class | Newer class reading old stream ignores the removed field's data; older class reading newer stream sets the missing field to its default |
+| Changing a primitive field type | Incompatible; primitive data in stream does not match current field type |
+| Moving a class within the hierarchy | Incompatible because superclass/subclass data order in the stream changes |
+| Switching `Serializable` to `Externalizable` or vice versa | Incompatible due to differing serialized forms |
+| Removing `Serializable`/`Externalizable` | Incompatible with older streams requiring class state |
+| Adding/removing `writeObject` or `readObject` | Must preserve consistent reading/writing of default fields and optional data; changing optional data order breaks format |
+| Adding/removing `writeReplace` or `readResolve` | May be incompatible if replacement object does not match older versions |
 
-Khi thêm field mà cần giá trị khác `null`, `0` hoặc `false`, `readObject` nên gọi `defaultReadObject()` trước rồi khởi tạo giá trị mặc định tương thích. Với dữ liệu custom optional, phải giữ thứ tự và kiểu dữ liệu đọc/ghi đồng nhất giữa các version.
+When adding fields that need non-`null`, non-`0`, or non-`false` values, `readObject` should invoke `defaultReadObject()` first and then assign compatible defaults. For custom optional data, keep read/write ordering and types consistent across versions.
 
-Với `Externalizable`, class chịu trách nhiệm hoàn toàn về format và versioning của dữ liệu. Nên có version marker trong format, đọc được các version cũ đã phát hành và chỉ thêm trường mới theo cách có thể phân biệt/skip. `serialVersionUID` không thay thế version marker của custom data.
+With `Externalizable`, the class owns the data format and versioning completely. Include an explicit version marker in the format, retain support for previously shipped versions, and add new fields only in ways older/newer paths can distinguish or skip. `serialVersionUID` does not substitute for versioning custom data.
 
-## 15. Dùng JFR để phân loại lỗi trong dữ liệu sẵn có
+## 15. Using JFR to Triage Errors in Existing Data
 
-Khi phải giữ khả năng đọc các file hoặc message cũ, hãy dùng một corpus dữ liệu đại diện theo phiên bản producer và theo nguồn. Đọc thử trong môi trường cô lập, bật JFR event và serial filter, rồi phân loại lỗi.
+When compatibility with legacy files or messages must be maintained, assemble a representative corpus segmented by producer version and source. Read it in an isolated environment with JFR events and serial filters enabled, then triage failures.
 
-### Trường hợp A: class hợp lệ bị filter từ chối
+### Case A: Valid Class Rejected by Filter
 
-JFR cho thấy `filterConfigured=true`, `filterStatus=REJECTED`, `type=com.example.legacy.LegacyOrder`. Kiểm tra xem class này có nằm trong serialized form được hỗ trợ không. Nếu đúng, bổ sung class cùng dependency cần thiết vào allow-list của context import legacy. Không mở rộng cả package hoặc `java.*` chỉ để hết lỗi.
+JFR reports `filterConfigured=true`, `filterStatus=REJECTED`, `type=com.example.legacy.LegacyOrder`. Verify whether the class belongs to a supported serialized form. If so, add the class and required dependencies to the legacy import context's allow-list. Do not open entire packages or `java.*` merely to silence errors.
 
-### Trường hợp B: class được allow nhưng `InvalidClassException`
+### Case B: Class Allowed, Yet `InvalidClassException`
 
-JFR có thể cho thấy class được filter cho phép, trong khi ứng dụng ghi nhận `InvalidClassException`. Kiểm tra UID của producer/consumer, tên và kiểu serializable fields, class hierarchy, `readObject`, `serialPersistentFields` và loại class (`Serializable`, `Externalizable`, record hoặc enum). JFR không thay thế việc kiểm tra descriptor/UID.
+JFR shows the filter allowed the class, while the application logs `InvalidClassException`. Inspect producer and consumer UIDs, serializable field names and types, class hierarchy, `readObject`, `serialPersistentFields`, and serialization kind (`Serializable`, `Externalizable`, record, or enum). JFR does not replace descriptor/UID inspection.
 
-### Trường hợp C: graph vượt giới hạn
+### Case C: Graph Exceeds Limits
 
-JFR cho thấy `depth`, `objectReferences`, `arrayLength` hoặc `bytesRead` tăng đến ngưỡng filter. Đối chiếu với dữ liệu hợp lệ lớn nhất và mức tài nguyên của dịch vụ. Nếu đó là dữ liệu hợp lệ, thay đổi giới hạn có kiểm soát và thêm regression fixture. Nếu dữ liệu bất thường, giữ reject và điều tra nguồn phát.
+JFR reveals `depth`, `objectReferences`, `arrayLength`, or `bytesRead` reaching filter thresholds. Compare against the largest valid payload and service resource budgets. If the data is legitimate, raise limits deliberately and add a regression fixture. If abnormal, keep rejecting it and investigate the producer.
 
-### Trường hợp D: class không tìm thấy hoặc stream hỏng
+### Case D: Missing Class or Corrupted Stream
 
-Nếu có `ClassNotFoundException`, kiểm tra artifact và class loader của ứng dụng, không chỉ tăng allow-list. Nếu có `StreamCorruptedException`, `EOFException` hoặc lỗi header, kiểm tra framing, truncation, file bị hỏng hoặc dữ liệu không phải Java Serialization. Filter không sửa được stream format sai.
+For `ClassNotFoundException`, inspect application artifacts and class loaders rather than expanding the allow-list. For `StreamCorruptedException`, `EOFException`, or header errors, examine framing, truncation, file corruption, or non-Java-serialization payloads. Filters cannot repair malformed stream formats.
 
-## 16. Bảo vệ bí mật khi điều tra
+## 16. Protecting Secrets During Investigation
 
-JFR Deserialization Event hữu ích vì nó ghi class và metric thay vì giá trị field của object. Dù vậy, recording vẫn có thể chứa metadata nhạy cảm như class name nội bộ, thread name, stack trace, system properties hoặc command-line arguments từ các event khác.
+The JFR Deserialization Event is helpful because it records class metadata and graph metrics rather than object field values. Even so, recordings can hold sensitive metadata such as internal class names, thread names, stack traces, system properties, or command-line arguments from other events.
 
-JDK 27 có JEP 536 — JFR In-Process Data Redaction — để redaction command-line arguments và giá trị ban đầu của environment variables/system properties trước khi dữ liệu rời process. Cơ chế này không phải bộ lọc chung cho mọi event: nó không tự xóa payload trong custom event, exception message, log ứng dụng hoặc dữ liệu do code tự ghi.
+JDK 27 introduces JEP 536 — JFR In-Process Data Redaction — to redact sensitive command-line arguments and initial environment variable/system property values before data leaves the process. This mechanism is not a universal filter for all events: it does not automatically scrub payloads inside custom events, exception messages, application logs, or data logged by application code.
 
-Các nguyên tắc an toàn:
+Safety principles:
 
-- Không ghi serialized bytes, Base64/hex payload, nội dung file, giá trị field, token, password hoặc `toString()` của object vào JFR hay log.
-- Không đưa payload hoặc dữ liệu người dùng vào message của exception do filter ném ra. Dùng mã lỗi và lý do cố định, ví dụ `SERIAL_FILTER_REJECTED_CLASS`, thay vì nối nội dung object vào message.
-- Ghi correlation ID ngẫu nhiên hoặc mã request không chứa PII để ghép JFR với application log; không dùng dữ liệu cá nhân làm thread name.
-- Chỉ bật stack trace và `FINEST` trong khoảng thời gian cần thiết. Tắt sau khi đã thu đủ bằng chứng.
-- Hạn chế quyền đọc `.jfr`, log và thư mục recording; áp dụng retention ngắn và quy trình phê duyệt trước khi chia sẻ.
-- Dùng `jfr print --events jdk.Deserialization` để giới hạn đầu ra. Không in toàn bộ recording nếu không cần.
-- `jfr scrub` có thể loại bỏ event/category/thread khỏi recording trước khi chia sẻ; nó không phải công cụ redaction tùy ý cho mọi field hoặc payload do ứng dụng tự ghi.
-- Kiểm tra recording sau khi redaction/scrub và trước khi gửi ra ngoài môi trường kiểm soát.
+- Never write serialized bytes, Base64/hex payloads, file contents, field values, tokens, passwords, or object `toString()` outputs into JFR or logs.
+- Never embed payloads or user data into filter-thrown exception messages. Use fixed error codes and reasons such as `SERIAL_FILTER_REJECTED_CLASS` instead of concatenating object data.
+- Log random correlation IDs or PII-free request IDs to join JFR with application logs; never use personal data as thread names.
+- Enable stack traces and `FINEST` only for the required window. Turn them off once evidence is collected.
+- Restrict read permissions on `.jfr` files, logs, and recording directories; enforce short retention and approval workflows before sharing.
+- Use `jfr print --events jdk.Deserialization` to restrict output. Avoid dumping entire recordings unnecessarily.
+- `jfr scrub` can strip events/categories/threads from a recording prior to sharing; it is not an arbitrary redactor for application-written fields or payloads.
+- Inspect recordings after redaction/scrubbing and before sending them outside controlled environments.
 
-Ví dụ một diagnostic an toàn ở tầng ứng dụng:
+Example of safe application-layer diagnostics:
 
 ```java
 catch (InvalidClassException e) {
@@ -461,39 +461,39 @@ catch (InvalidClassException e) {
 }
 ```
 
-`safeClassName` nên lấy từ metadata đã kiểm tra và được giới hạn độ dài; `correlationId` không chứa dữ liệu người dùng. Tránh ghi `e.getMessage()` một cách mù quáng nếu message có thể chứa tên file, đường dẫn hoặc dữ liệu do bên ngoài kiểm soát. Exception vẫn có thể được truyền lên để xử lý; điều cần tránh là sao chép payload hoặc bí mật vào telemetry.
+`safeClassName` should come from validated metadata and be length-bounded; `correlationId` must contain no user data. Avoid blindly logging `e.getMessage()` if the message might contain filenames, paths, or externally controlled strings. The exception can still propagate for handling; what matters is avoiding copying payloads or secrets into telemetry.
 
-## 17. Quy trình kiểm chứng tương thích trước khi mở rộng allow-list
+## 17. Compatibility Verification Workflow Before Expanding an Allow-List
 
-Một quy trình thực tế có thể thực hiện theo thứ tự:
+A practical sequence:
 
-1. **Lập inventory:** xác định các nguồn dữ liệu Java Serialization còn phải hỗ trợ, phiên bản producer, class root và thời gian lưu trữ.
-2. **Tạo corpus an toàn:** chọn bản sao dữ liệu lịch sử đã được ẩn danh hoặc dữ liệu test đại diện; không dùng payload production có bí mật trong môi trường không kiểm soát.
-3. **Bật JFR:** bật `jdk.Deserialization`, ghi trong thời gian có giới hạn và bật stack trace khi cần xác định call path.
-4. **Bật filter:** bắt đầu bằng allow-list theo context và giới hạn depth/references/bytes/array phù hợp dữ liệu hợp lệ.
-5. **Phân loại rejection:** dùng JFR và `java.io.serialization` logger để xác định class/metric bị từ chối.
-6. **Kiểm tra khai báo:** xác minh `@Serial`, UID, `serialPersistentFields`, special method signatures, superclass và loại serialization.
-7. **Chạy compatibility matrix:** đọc dữ liệu từ từng phiên bản producer bằng consumer hiện tại; kiểm tra field, default value, invariant và kết quả nghiệp vụ.
-8. **Thêm regression test:** giữ fixture đại diện cho từng format/version; xác nhận class hợp lệ được allow và class ngoài hợp đồng vẫn reject.
-9. **Canary và quan sát:** triển khai filter trên một nhóm instance, theo dõi rejection rate, exception rate, bytes/depth và hiệu năng.
-10. **Chốt chính sách:** chỉ mở rộng allow-list hoặc giới hạn khi có bằng chứng và phê duyệt; ghi lại lý do và tập dữ liệu đã kiểm thử.
+1. **Inventory:** identify all Java Serialization sources still requiring support, producer versions, root classes, and retention periods.
+2. **Build a safe corpus:** gather anonymized copies of historical data or representative test fixtures; never use production payloads containing secrets in uncontrolled environments.
+3. **Enable JFR:** turn on `jdk.Deserialization`, record over a bounded window, and enable stack traces when call paths are needed.
+4. **Enable filters:** start with context-specific allow-lists and depth/references/bytes/array bounds matching valid data.
+5. **Triage rejections:** use JFR and the `java.io.serialization` logger to identify rejected classes and metrics.
+6. **Audit declarations:** verify `@Serial`, UIDs, `serialPersistentFields`, special method signatures, superclasses, and serialization kind.
+7. **Run compatibility matrix:** read payloads from each producer version with the current consumer; validate fields, defaults, invariants, and business results.
+8. **Add regression tests:** keep representative fixtures per format/version; confirm valid classes pass and out-of-contract classes remain rejected.
+9. **Canary and monitor:** deploy the filter to a subset of instances, monitoring rejection rates, exception rates, bytes/depth, and performance.
+10. **Lock policy:** expand allow-lists or thresholds only with evidence and approval; document rationale and tested datasets.
 
-Không nên thay đổi `serialVersionUID`, bỏ filter hoặc tăng mọi giới hạn cùng lúc để làm build/test qua. Mỗi thay đổi phải gắn với một lỗi đã xác định và một fixture tái hiện được.
+Never alter `serialVersionUID`, remove filters, or raise all limits simultaneously just to make builds/tests green. Every adjustment should tie to an identified failure and a reproducible fixture.
 
-## 18. Trạng thái API và điểm cần nhớ trên JDK 27
+## 18. API Status and Key Takeaways on JDK 27
 
-| Thành phần | Trạng thái trên JDK 27 | Ghi chú |
+| Component | Status on JDK 27 | Notes |
 | --- | --- | --- |
-| `ObjectInputFilter` | API ổn định từ Java 9 | Dùng để lọc class và giới hạn object graph; filter không được bật mặc định |
-| `ObjectInputFilter.Config` | API ổn định từ Java 9; filter factory từ Java 17 | Có JVM-wide filter, stream filter và filter factory |
-| JFR `jdk.Deserialization` | Có từ Java 17 | Bật trong `.jfc` để quan sát `ObjectInputStream` |
-| `java.io.serialization` logger | API vận hành hiện hành | `FINE` ghi rejection; `FINEST` ghi mọi filter result |
-| `@Serial` | API ổn định từ Java 14 | Hỗ trợ compiler phát hiện khai báo serialization sai cấu trúc |
-| JEP 536 — JFR In-Process Data Redaction | Tích hợp trong JDK 27 | Redact command-line args và initial env/system properties; không redaction payload/log tùy ý |
+| `ObjectInputFilter` | Stable API since Java 9 | Filters classes and bounds object graphs; filtering is off by default |
+| `ObjectInputFilter.Config` | Stable since Java 9; filter factory since Java 17 | Provides JVM-wide filters, stream filters, and filter factories |
+| JFR `jdk.Deserialization` | Available since Java 17 | Enable in `.jfc` to observe `ObjectInputStream` |
+| `java.io.serialization` logger | Current operational API | `FINE` logs rejections; `FINEST` logs all filter results |
+| `@Serial` | Stable API since Java 14 | Helps compilers catch malformed serialization declarations |
+| JEP 536 — JFR In-Process Data Redaction | Integrated in JDK 27 | Redacts command-line args and initial env/system properties; does not redact arbitrary payloads/logs |
 
-Java Serialization vẫn có mặt trong JDK 27 để tương thích dữ liệu và giao tiếp hiện có. Khi phải giữ dữ liệu lịch sử, hãy dùng filter theo context, kiểm tra schema/UID, kiểm thử fixture cũ và quan sát bằng JFR. Không coi việc một class được allow hoặc một event được ghi là bằng chứng dữ liệu đã tương thích về nghiệp vụ.
+Java Serialization remains present in JDK 27 for compatibility with existing data and protocols. When supporting historical data, apply context-scoped filters, verify schemas/UIDs, test legacy fixtures, and observe via JFR. Never treat a class being allowed or an event being recorded as proof of business-level data compatibility.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle JDK 27 — Addressing Deserialization Vulnerabilities](https://docs.oracle.com/en/java/javase/27/core/addressing-serialization-vulnerabilities.html)
 - [Oracle Java SE 27 — ObjectInputFilter](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/io/ObjectInputFilter.html)

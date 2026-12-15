@@ -1,16 +1,16 @@
-# IndexOutOfBoundsException(long) và giới hạn phụ thuộc chuỗi thông báo
+# IndexOutOfBoundsException(long) and Message String Dependency Limits
 
-Từ Java 16, lớp **IndexOutOfBoundsException** có thêm constructor nhận chỉ số kiểu **long**. Thay đổi này cho phép API và ứng dụng làm việc với vùng dữ liệu có chỉ số hoặc offset vượt giới hạn của **int** truyền trực tiếp giá trị sai vào exception mà không phải ép kiểu gây mất dữ liệu.
+Starting in Java 16, the **IndexOutOfBoundsException** class gained a constructor taking a **long** index. This change allows APIs and applications working with data regions whose indices or offsets exceed the **int** limit to pass the invalid value directly into the exception without lossy casting.
 
-Điểm quan trọng đi kèm constructor mới là giới hạn của detail message: tài liệu Java bảo đảm chỉ số được đưa vào thông điệp, nhưng **không quy định định dạng chính xác của chuỗi đó**. Vì vậy, code có thể dùng message để hỗ trợ chẩn đoán cho con người, nhưng không nên phân tích chuỗi message để lấy chỉ số, kiểm tra logic nghiệp vụ hoặc làm hợp đồng giữa các thành phần.
+An important limitation accompanying the new constructor concerns the detail message: the Java documentation guarantees that the index is included in the message, but **does not specify the exact format of that string**. Therefore, code can use the message to aid human diagnosis, but should not parse the message string to extract the index, drive business logic, or form a contract between components.
 
-Java 16 cũng bổ sung các phương thức kiểm tra index và range kiểu long trong **java.util.Objects**. Đây là cách dùng ổn định để kiểm tra biên cho API có vùng dữ liệu lớn. Những kiến thức này vẫn áp dụng trong Java hiện đại, đặc biệt khi làm việc với storage abstraction hoặc Foreign Function & Memory API đã được hoàn thiện trong Java 22.
+Java 16 also added `long`-typed index and range-checking methods in **java.util.Objects**. This is the stable approach for boundary checks in APIs with large data regions. This knowledge continues to apply in modern Java, especially when working with storage abstractions or the Foreign Function & Memory API finalized in Java 22.
 
-## 1. IndexOutOfBoundsException là gì?
+## 1. What Is IndexOutOfBoundsException?
 
-**IndexOutOfBoundsException** là unchecked exception thuộc nhóm RuntimeException. Nó báo rằng một chỉ số hoặc khoảng dữ liệu nằm ngoài phạm vi hợp lệ của đối tượng hay vùng dữ liệu.
+**IndexOutOfBoundsException** is an unchecked exception in the `RuntimeException` hierarchy. It indicates that an index or data range lies outside the valid bounds of an object or data region.
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] values = {10, 20, 30};
@@ -18,24 +18,24 @@ int[] values = {10, 20, 30};
 int value = values[3]; // ArrayIndexOutOfBoundsException
 ~~~
 
-Mảng có ba phần tử nên chỉ số hợp lệ là 0, 1 và 2. Truy cập chỉ số 3 gây lỗi.
+The array has three elements, so valid indices are 0, 1, and 2. Accessing index 3 triggers an error.
 
-Các API khác cũng dùng IndexOutOfBoundsException khi index, offset hoặc range không hợp lệ. Exception này có hai nhóm constructor thường gặp:
+Other APIs also throw `IndexOutOfBoundsException` when an index, offset, or range is invalid. This exception has two common constructor groups:
 
-| Constructor | Mục đích | Phiên bản |
+| Constructor | Purpose | Version |
 | --- | --- | --- |
-| IndexOutOfBoundsException() | Tạo exception không có detail message | Java 1.0 |
-| IndexOutOfBoundsException(String) | Tạo exception với message do caller cung cấp | Java 1.0 |
-| IndexOutOfBoundsException(int) | Đưa chỉ số sai kiểu int vào detail message | Java 9 |
-| IndexOutOfBoundsException(long) | Đưa chỉ số sai kiểu long vào detail message | Java 16 |
+| IndexOutOfBoundsException() | Creates an exception with no detail message | Java 1.0 |
+| IndexOutOfBoundsException(String) | Creates an exception with a caller-supplied message | Java 1.0 |
+| IndexOutOfBoundsException(int) | Includes the out-of-bounds `int` index in the detail message | Java 9 |
+| IndexOutOfBoundsException(long) | Includes the out-of-bounds `long` index in the detail message | Java 16 |
 
-Constructor nhận **long** là bổ sung mới của Java 16. Nó hữu ích khi chỉ số đến từ một API có miền dữ liệu được biểu diễn bằng long.
+The constructor taking **long** is a new addition in Java 16. It is useful when an index comes from an API whose data domain is represented by `long`.
 
-## 2. Vì sao cần constructor nhận long?
+## 2. Why Is a long Constructor Needed?
 
-Trước Java 16, constructor nhận chỉ số của IndexOutOfBoundsException chỉ nhận int. Khi một API quản lý vùng dữ liệu có offset kiểu long gặp chỉ số không hợp lệ, code phải tự chuyển thành chuỗi hoặc ép kiểu về int.
+Before Java 16, the index-accepting constructor of `IndexOutOfBoundsException` only accepted `int`. When an API managing a data region with `long` offsets encountered an invalid index, code had to format a string manually or cast to `int`.
 
-Ép kiểu có thể làm mất giá trị:
+Casting can lose data:
 
 ~~~java
 long index = 3_000_000_000L;
@@ -44,9 +44,9 @@ int truncated = (int) index;
 System.out.println(truncated); // -1294967296
 ~~~
 
-Giá trị ban đầu lớn hơn Integer.MAX_VALUE. Khi ép sang int, phần giá trị không biểu diễn được bị mất và kết quả trở thành số âm khác. Nếu dùng giá trị đã ép kiểu để tạo exception, thông tin chẩn đoán sẽ sai.
+The original value is larger than `Integer.MAX_VALUE`. When cast to `int`, the unrepresentable portion is lost and the result becomes a different, negative number. Creating an exception with the cast value produces misleading diagnostic information.
 
-Từ Java 16, có thể truyền trực tiếp:
+Since Java 16, you can pass it directly:
 
 ~~~java
 long index = 3_000_000_000L;
@@ -54,24 +54,24 @@ long index = 3_000_000_000L;
 throw new IndexOutOfBoundsException(index);
 ~~~
 
-Constructor nhận long giữ được giá trị chỉ số gốc trong detail message. Không cần ép về int và cũng không cần tự ghép chuỗi chỉ để đưa index vào thông báo.
+The `long` constructor preserves the original index value in the detail message. There is no need to cast to `int` or manually concatenate strings just to include the index in the message.
 
-### Trường hợp sử dụng
+### Use Cases
 
-Constructor này hữu ích với các API hoặc abstraction có index/offset kiểu long, ví dụ:
+This constructor is useful for APIs or abstractions with `long` indices or offsets, such as:
 
-- Một storage abstraction tự quản lý vùng dữ liệu lớn.
-- Một lớp đọc file hoặc vùng dữ liệu có offset kiểu long.
-- Vùng nhớ native hoặc mapped memory có kích thước được biểu diễn bằng long.
-- API thao tác trên MemorySegment trong Foreign Function & Memory API hiện đại.
+- A storage abstraction managing large data regions.
+- A class reading files or data regions with `long` offsets.
+- Native or mapped memory regions whose size is represented as `long`.
+- APIs operating on `MemorySegment` in the modern Foreign Function & Memory API.
 
-Java 16 bổ sung long range checks cùng thời điểm với constructor này. Một động lực quan trọng là các API vùng nhớ ngoài heap cần kiểm tra offset và kích thước vượt miền int. Foreign Function & Memory API đã trở thành API chuẩn từ Java 22; khi đọc tài liệu hoặc viết ứng dụng hiện đại, hãy dùng API chuẩn của JDK đang triển khai thay vì các bản incubator cũ.
+Java 16 added `long` range checks alongside this constructor. A major motivation was off-heap memory APIs needing to validate offsets and sizes beyond the `int` range. The Foreign Function & Memory API became standard in Java 22; when reading documentation or writing modern applications, use the standard API of your target JDK rather than older incubator versions.
 
-## 3. Constructor long không làm mảng Java nhận chỉ số long
+## 3. The long Constructor Does Not Make Java Arrays Accept long Indices
 
-Cần phân biệt kiểu của chỉ số với giới hạn của cấu trúc dữ liệu.
+It is necessary to distinguish the index type from the data structure's limits.
 
-Theo Java Language Specification, truy cập phần tử mảng Java dùng index kiểu int. Một biểu thức truy cập mảng với index kiểu long không hợp lệ và bị lỗi biên dịch.
+According to the Java Language Specification, Java array element access uses `int` indices. An array access expression with a `long` index is invalid and causes a compile-time error.
 
 ~~~java
 int[] values = {10, 20, 30};
@@ -80,9 +80,9 @@ long index = 1L;
 // int value = values[index]; // Compile-time error
 ~~~
 
-Việc IndexOutOfBoundsException có constructor long không thay đổi quy tắc này. Nó chỉ cho phép biểu diễn chỉ số lỗi của những API có thể nhận chỉ số kiểu long.
+Having a `long` constructor on `IndexOutOfBoundsException` does not change this rule. It only allows representing erroneous indices from APIs that accept `long` indices.
 
-Nếu một API của ứng dụng nhận long nhưng cuối cùng truy cập mảng Java, phải kiểm tra phạm vi trước rồi mới chuyển sang int:
+If an application API accepts `long` but ultimately accesses a Java array, it must validate the range first and then convert to `int`:
 
 ~~~java
 static int get(int[] values, long index) {
@@ -91,9 +91,9 @@ static int get(int[] values, long index) {
 }
 ~~~
 
-Sau khi check thành công, index nằm trong khoảng từ 0 đến values.length - 1. Vì độ dài mảng Java được biểu diễn bằng int, phép chuyển sang int ở bước truy cập mảng là an toàn.
+After the check succeeds, `index` lies between 0 and `values.length - 1`. Because Java array lengths are represented by `int`, converting to `int` at the array access step is safe.
 
-Không ép kiểu trước khi kiểm tra:
+Do not cast before checking:
 
 ~~~java
 static int unsafeGet(int[] values, long index) {
@@ -102,29 +102,29 @@ static int unsafeGet(int[] values, long index) {
 }
 ~~~
 
-Nếu index lớn hơn miền int, phép ép kiểu có thể biến nó thành một giá trị khác. Việc kiểm tra sau khi ép kiểu sẽ không còn kiểm tra chỉ số ban đầu.
+If `index` exceeds the `int` range, casting can turn it into a different value. Checking after casting will no longer validate the original index.
 
-## 4. Kết hợp với Objects.checkIndex(long, long)
+## 4. Combining with Objects.checkIndex(long, long)
 
-Java 16 bổ sung overload long cho phương thức **Objects.checkIndex**:
+Java 16 added a `long` overload for **Objects.checkIndex**:
 
 ~~~java
 long checkedIndex = Objects.checkIndex(index, length);
 ~~~
 
-Phạm vi hợp lệ là khoảng nửa mở:
+The valid range is the half-open interval:
 
 \[
 0 \le index < length
 \]
 
-Phương thức:
+The method:
 
-- Trả lại index nếu chỉ số hợp lệ.
-- Ném IndexOutOfBoundsException nếu index âm, index lớn hơn hoặc bằng length, hoặc length âm.
-- Trả về long nên không làm mất kiểu của chỉ số.
+- Returns `index` if the index is valid.
+- Throws `IndexOutOfBoundsException` if `index` is negative, `index` is greater than or equal to `length`, or `length` is negative.
+- Returns `long`, preserving the index type.
 
-Ví dụ xây dựng API đọc từ một vùng dữ liệu có chỉ số long:
+Example building an API that reads from a `long`-indexed data region:
 
 ~~~java
 interface LongByteStore {
@@ -138,38 +138,38 @@ static byte read(LongByteStore store, long index) {
 }
 ~~~
 
-Ở đây LongByteStore là abstraction minh họa. API cụ thể có thể đại diện cho file, vùng nhớ hoặc một storage khác có khả năng nhận offset long.
+Here `LongByteStore` is an illustrative abstraction. Concrete APIs may represent a file, memory region, or another storage layer capable of accepting `long` offsets.
 
-Dùng Objects.checkIndex giúp tập trung quy tắc biên vào một phương thức chuẩn, giảm nguy cơ mỗi nơi viết một điều kiện khác nhau.
+Using `Objects.checkIndex` centralizes boundary rules in a standard method, reducing the risk of inconsistent conditions written in different places.
 
-## 5. Kiểm tra một khoảng bằng Objects.checkFromToIndex
+## 5. Checking a Range with Objects.checkFromToIndex
 
-Khi API nhận điểm bắt đầu và điểm kết thúc, Java 16 cung cấp overload long:
+When an API takes a start point and an end point, Java 16 provides the `long` overload:
 
 ~~~java
 long checkedFrom = Objects.checkFromToIndex(fromIndex, toIndex, length);
 ~~~
 
-Khoảng được hiểu theo dạng:
+The range is interpreted as:
 
 \[
 [fromIndex,\ toIndex)
 \]
 
-Điều kiện hợp lệ:
+Validity condition:
 
 \[
 0 \le fromIndex \le toIndex \le length
 \]
 
-Trong đó:
+Where:
 
-- fromIndex được tính vào khoảng.
-- toIndex là giới hạn kết thúc và không được tính vào khoảng.
-- Khoảng rỗng được phép khi fromIndex bằng toIndex.
-- length phải không âm.
+- `fromIndex` is included in the range.
+- `toIndex` is the end bound and is excluded from the range.
+- An empty range is allowed when `fromIndex` equals `toIndex`.
+- `length` must be non-negative.
 
-Ví dụ:
+Example:
 
 ~~~java
 static long checkedRangeStart(
@@ -181,37 +181,37 @@ static long checkedRangeStart(
 }
 ~~~
 
-Một số trường hợp:
+Some cases:
 
-| fromIndex | toIndex | length | Kết quả |
+| fromIndex | toIndex | length | Result |
 | ---: | ---: | ---: | --- |
-| 0 | 10 | 10 | Hợp lệ |
-| 3 | 7 | 10 | Hợp lệ |
-| 5 | 5 | 10 | Hợp lệ, khoảng rỗng |
-| -1 | 3 | 10 | Không hợp lệ |
-| 8 | 7 | 10 | Không hợp lệ |
-| 0 | 11 | 10 | Không hợp lệ |
+| 0 | 10 | 10 | Valid |
+| 3 | 7 | 10 | Valid |
+| 5 | 5 | 10 | Valid, empty range |
+| -1 | 3 | 10 | Invalid |
+| 8 | 7 | 10 | Invalid |
+| 0 | 11 | 10 | Invalid |
 
-Dùng phương thức này khi API đã có hai đầu mút from/to. Không tự đổi ý nghĩa đầu mút nếu hợp đồng API đang sử dụng khoảng đóng hoặc quy ước khác.
+Use this method when an API already has both `from` and `to` endpoints. Do not silently alter endpoint semantics if the API contract uses a closed range or another convention.
 
-## 6. Kiểm tra offset và size bằng Objects.checkFromIndexSize
+## 6. Checking Offset and Size with Objects.checkFromIndexSize
 
-Khi API nhận vị trí bắt đầu và số phần tử cần đọc/ghi, dùng overload long của **Objects.checkFromIndexSize**:
+When an API takes a start position and a count of elements to read/write, use the `long` overload of **Objects.checkFromIndexSize**:
 
 ~~~java
 long checkedFrom = Objects.checkFromIndexSize(fromIndex, size, length);
 ~~~
 
-Điều kiện hợp lệ:
+Validity conditions:
 
-- fromIndex không âm.
-- size không âm.
-- fromIndex + size không vượt quá length.
-- length không âm.
+- `fromIndex` is non-negative.
+- `size` is non-negative.
+- `fromIndex + size` does not exceed `length`.
+- `length` is non-negative.
 
-Phương thức trả về fromIndex khi hợp lệ và ném IndexOutOfBoundsException khi range không hợp lệ.
+The method returns `fromIndex` when valid and throws `IndexOutOfBoundsException` when the range is invalid.
 
-Ví dụ:
+Example:
 
 ~~~java
 static long validateRead(
@@ -227,11 +227,11 @@ static long validateRead(
 }
 ~~~
 
-Đây là lựa chọn phù hợp cho thao tác đọc/ghi một đoạn dữ liệu, chẳng hạn offset và số byte cần xử lý.
+This is the appropriate choice for reading or writing a data segment given an offset and byte count.
 
-### Tránh lỗi overflow khi tự kiểm tra range
+### Avoiding Overflow When Checking Ranges Manually
 
-Không nên viết kiểm tra như sau:
+Do not write checks like this:
 
 ~~~java
 if (fromIndex + size > length) {
@@ -239,49 +239,49 @@ if (fromIndex + size > length) {
 }
 ~~~
 
-Phép cộng long có thể overflow. Ví dụ fromIndex gần Long.MAX_VALUE và size dương có thể làm kết quả quay về số âm. Điều kiện so sánh sau đó có thể đánh giá sai và cho phép range không hợp lệ.
+`long` addition can overflow. For example, a `fromIndex` near `Long.MAX_VALUE` and a positive `size` can wrap the result around to a negative number. Subsequent comparisons can evaluate incorrectly and allow an invalid range.
 
-Objects.checkFromIndexSize được thiết kế để xử lý trường hợp overflow trong kiểm tra range. Hãy ưu tiên dùng phương thức này thay cho việc tự cộng rồi so sánh.
+`Objects.checkFromIndexSize` is designed to handle overflow during range checks. Prefer this method over manual addition and comparison.
 
-## 7. So sánh ba phương thức kiểm tra long
+## 7. Comparing the Three long Checking Methods
 
-| Phương thức | Đầu vào | Điều kiện chính | Giá trị trả về |
+| Method | Input | Main condition | Return value |
 | --- | --- | --- | --- |
-| Objects.checkIndex(index, length) | Một chỉ số | 0 ≤ index < length | index |
-| Objects.checkFromToIndex(from, to, length) | Hai đầu mút | 0 ≤ from ≤ to ≤ length | from |
-| Objects.checkFromIndexSize(from, size, length) | Điểm đầu và số lượng | from ≥ 0, size ≥ 0, from + size ≤ length, xử lý overflow | from |
+| Objects.checkIndex(index, length) | Single index | 0 ≤ index < length | index |
+| Objects.checkFromToIndex(from, to, length) | Two endpoints | 0 ≤ from ≤ to ≤ length | from |
+| Objects.checkFromIndexSize(from, size, length) | Start point and count | from ≥ 0, size ≥ 0, from + size ≤ length, handles overflow | from |
 
-Các overload nhận long được bổ sung trong Java 16. Các overload int tương ứng đã có từ Java 9. Nếu dữ liệu và hợp đồng API dùng int, tiếp tục dùng overload int; nếu miền chỉ số thực sự là long, dùng overload long để tránh ép kiểu và kiểm tra thiếu chính xác.
+The `long` overloads were added in Java 16. The corresponding `int` overloads have existed since Java 9. If your data and API contract use `int`, continue using the `int` overloads; if the index domain is genuinely `long`, use the `long` overloads to avoid lossy casting and inaccurate checks.
 
-Các phương thức kiểm tra này chỉ xác minh quan hệ số học giữa index/range và length. Chúng không tự xác minh rằng resource còn mở, vùng nhớ còn hiệu lực, thread hiện tại có quyền truy cập hay thao tác có đúng alignment. Những điều kiện đó thuộc hợp đồng của API resource tương ứng.
+These checking methods only verify the arithmetic relationship between the index/range and length. They do not verify that a resource is open, a memory region is still alive, the current thread has access permission, or the operation satisfies alignment rules. Those conditions belong to the respective resource API's contract.
 
-## 8. Giới hạn của detail message: không có định dạng chuỗi cố định
+## 8. Detail Message Limitations: No Fixed String Format
 
-Đây là điểm quan trọng nhất của constructor long.
+This is the most important point about the `long` constructor.
 
-Tài liệu Java SE 16 mô tả constructor nhận int và long như sau: chỉ số sai được đưa vào detail message, nhưng **định dạng trình bày chính xác của detail message không được quy định**.
+The Java SE 16 documentation describes the `int` and `long` constructors as follows: the out-of-range index is included in the detail message, yet **the exact presentation format of the detail message is unspecified**.
 
-Điều đó có nghĩa ứng dụng có thể dựa vào việc thông tin index được đưa vào message, nhưng không được giả định chuỗi luôn có một mẫu cố định như:
+This means applications can rely on the index information being present in the message, but must not assume the string always follows a fixed pattern like:
 
 ~~~text
 Index out of range: 3000000000
 ~~~
 
-Một JDK hoặc implementation khác có thể trình bày thông tin theo định dạng khác. Nội dung message cũng có thể khác giữa các API ném exception, vì từng API có thể tự tạo detail message riêng.
+Another JDK or implementation may format the information differently. Message content can also vary across APIs that throw the exception, since each API may construct its own detail message.
 
-Phân biệt hai trường hợp:
+Distinguish these cases:
 
-| Cách tạo exception | Điều có thể dựa vào |
+| Exception creation | What can be relied upon |
 | --- | --- |
-| new IndexOutOfBoundsException(long) | Index được đưa vào message; định dạng chính xác không được cam kết |
-| new IndexOutOfBoundsException(String) | Detail message do caller truyền vào được lưu làm message |
-| new IndexOutOfBoundsException() | Không có detail message |
+| new IndexOutOfBoundsException(long) | The index is included in the message; the exact format is not guaranteed |
+| new IndexOutOfBoundsException(String) | The detail message passed by the caller is stored as the message |
+| new IndexOutOfBoundsException() | No detail message |
 
-Ngay cả khi ứng dụng tự cung cấp String message, không nên dùng message làm giao thức dữ liệu. Chuỗi có thể được chỉnh sửa, dịch, thay đổi theo phiên bản hoặc thay đổi khi exception được bọc trong một exception khác.
+Even when an application supplies its own `String` message, do not use the message as a data protocol. Strings may be edited, localized, changed across versions, or altered when an exception is wrapped inside another exception.
 
-## 9. Vì sao không nên parse getMessage()?
+## 9. Why Should You Not Parse getMessage()?
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ~~~java
 try {
@@ -290,14 +290,14 @@ try {
     String message = exception.getMessage();
 
     if (message.contains("Index out of range")) {
-        // Dựa vào định dạng message để điều khiển logic
+        // Relying on message format to control logic
     }
 }
 ~~~
 
-Đoạn code phụ thuộc vào một phần văn bản không được API bảo đảm. Nếu format thay đổi, logic có thể ngừng hoạt động dù exception type và hành vi kiểm tra biên vẫn đúng.
+This snippet depends on text not guaranteed by the API. If the format changes, the logic can break even though the exception type and boundary-checking behavior remain correct.
 
-Cách phù hợp là giữ lại dữ liệu đầu vào ở biến riêng:
+The proper approach is to keep the input data in separate variables:
 
 ~~~java
 try {
@@ -312,9 +312,9 @@ try {
 }
 ~~~
 
-Ở đây index và length đến từ dữ liệu của chương trình, không cần trích xuất lại từ message.
+Here `index` and `length` come from the program's own data, so there is no need to extract them from the message.
 
-Nếu cần thông tin có cấu trúc cho tầng gọi, API nên trả về kết quả hoặc dùng exception riêng có field rõ ràng:
+If callers need structured information, the API should return a result or use a custom exception with explicit fields:
 
 ~~~java
 final class StorageIndexException
@@ -339,13 +339,13 @@ final class StorageIndexException
 }
 ~~~
 
-Exception riêng giữ dữ liệu index và length thành field có thể truy cập trực tiếp. Detail message chỉ phục vụ đọc log hoặc chẩn đoán.
+A custom exception stores `index` and `length` in directly accessible fields. The detail message serves only for log reading or diagnostics.
 
-## 10. Kiểm thử exception đúng cách
+## 10. Testing Exceptions Properly
 
-Khi kiểm thử một phương thức sử dụng Objects.checkIndex, hãy xác nhận exception type và điều kiện gây lỗi.
+When testing a method that uses `Objects.checkIndex`, assert the exception type and the failure condition.
 
-Ví dụ với JUnit 5:
+Example with JUnit 5:
 
 ~~~java
 @Test
@@ -360,7 +360,7 @@ void rejectsIndexOutsideRange() {
 }
 ~~~
 
-Không nên kiểm tra chuỗi message mặc định:
+Do not assert the exact default message string:
 
 ~~~java
 assertEquals(
@@ -369,13 +369,13 @@ assertEquals(
 );
 ~~~
 
-Test như vậy phụ thuộc định dạng không được đặc tả. Nó có thể thất bại khi đổi JDK dù hành vi API vẫn đúng.
+Such a test depends on an unspecified format. It can fail across JDK updates even while API behavior remains correct.
 
-Nếu đang kiểm thử exception do chính ứng dụng tạo với message riêng, có thể kiểm tra message đó như một phần hợp đồng nội bộ mà ứng dụng chủ động duy trì. Nhưng hãy phân biệt message do ứng dụng định nghĩa với message do thư viện JDK tạo.
+If you are testing an exception constructed by your own application with a custom message, you may test that message as part of an internal contract your application actively maintains. Still, distinguish application-defined messages from messages generated by JDK libraries.
 
-## 11. Ví dụ tổng hợp: kiểm tra vùng dữ liệu long-indexed
+## 11. Synthesis Example: Validating a long-Indexed Data Region
 
-Giả sử một storage có dung lượng biểu diễn bằng long. API cần đọc một vùng từ offset và số byte:
+Suppose a storage layer has a capacity represented as `long`. An API needs to read a region given an offset and byte count:
 
 ~~~java
 interface ByteRegion {
@@ -409,31 +409,31 @@ static void validateCopy(
 }
 ~~~
 
-Hai lần kiểm tra đảm bảo vùng nguồn và vùng đích đều chứa đủ số byte cần xử lý. Cách kiểm tra này không cần tự cộng offset và byteCount, nên tránh lỗi overflow trong biểu thức range.
+The two checks ensure both source and target regions contain enough bytes for the operation. This avoids manually adding offset and byteCount, preventing overflow in range expressions.
 
-Đây là ví dụ về abstraction có long offset, không phải cách truy cập mảng Java trực tiếp. Với MemorySegment trên JDK hiện đại, API access operation cũng nhận offset long và tự áp dụng các quy tắc an toàn riêng của segment như bounds, lifetime, thread access và alignment.
+This is an example of an abstraction with `long` offsets, not direct Java array access. With `MemorySegment` on modern JDKs, access operations also take `long` offsets and enforce the segment's own safety rules such as bounds, lifetime, thread access, and alignment.
 
-## 12. Những hiểu lầm cần tránh
+## 12. Misconceptions to Avoid
 
-| Hiểu lầm | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| Mảng Java từ Java 16 có thể dùng index long | Mảng Java vẫn dùng index int theo JLS |
-| Constructor long làm mọi API hỗ trợ dữ liệu lớn | Chỉ API có hợp đồng nhận index/range long mới tận dụng được |
-| getMessage() luôn có format cố định | Constructor int/long ghi rõ format chính xác không được quy định |
-| Có thể lấy index bằng cách parse message | Nên giữ index trong biến hoặc field có kiểu |
-| Tự kiểm tra from + size luôn an toàn | Phép cộng long có thể overflow |
-| Objects.checkFromIndexSize kiểm tra toàn bộ trạng thái resource | Nó kiểm tra số học range; lifetime, thread, alignment và quyền truy cập do API resource quản lý |
-| Constructor long thay thế mọi constructor khác | String constructor vẫn hữu ích khi ứng dụng chủ động định nghĩa message |
+| Java arrays since Java 16 can use `long` indices | Java arrays still use `int` indices per the JLS |
+| The `long` constructor makes every API support large data | Only APIs contracted to accept `long` indices/ranges benefit |
+| `getMessage()` always has a fixed format | The `int`/`long` constructors explicitly note the exact format is unspecified |
+| Indices can be extracted by parsing the message | Keep the index in a typed variable or field instead |
+| Manually checking `from + size` is always safe | `long` addition can overflow |
+| `Objects.checkFromIndexSize` validates all resource state | It checks range arithmetic; lifetime, thread, alignment, and access rights are managed by the resource API |
+| The `long` constructor replaces all other constructors | The `String` constructor remains useful when applications define custom messages |
 
-## 13. Kết luận
+## 13. Conclusion
 
-Java 16 bổ sung **IndexOutOfBoundsException(long)** để biểu diễn trực tiếp chỉ số sai kiểu long. Constructor này hữu ích cho API có index hoặc offset lớn và tránh việc ép về int làm mất dữ liệu.
+Java 16 added **IndexOutOfBoundsException(long)** to directly represent invalid `long`-typed indices. This constructor is useful for APIs with large indices or offsets and avoids lossy casts to `int`.
 
-Đi cùng thay đổi đó, **Objects.checkIndex(long, long)**, **checkFromToIndex(long, long, long)** và **checkFromIndexSize(long, long, long)** cung cấp cách kiểm tra index/range thống nhất, trong đó kiểm tra from/size xử lý cả overflow.
+Alongside this change, **Objects.checkIndex(long, long)**, **checkFromToIndex(long, long, long)**, and **checkFromIndexSize(long, long, long)** provide a unified way to validate indices and ranges, with the from/size check handling overflow as well.
 
-Giới hạn cần nhớ là detail message của constructor int/long chỉ bảo đảm chứa index; định dạng chính xác không được cam kết. Vì vậy, hãy kiểm tra exception theo type và điều kiện, giữ dữ liệu index/length ở dạng số có cấu trúc, và chỉ dùng message cho mục đích chẩn đoán. Đồng thời, đừng nhầm long-indexed resource với mảng Java: mảng vẫn dùng int index theo đặc tả ngôn ngữ.
+The key limitation to remember is that the detail message of the `int`/`long` constructors only guarantees inclusion of the index; the exact format is not promised. Therefore, test exceptions by type and conditions, keep index/length values in structured numeric forms, and use the message solely for diagnostics. At the same time, do not confuse `long`-indexed resources with Java arrays: arrays still use `int` indices per the language specification.
 
-## Tài liệu tham khảo
+## References
 
 - [IndexOutOfBoundsException — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/lang/IndexOutOfBoundsException.html)
 - [Objects — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/Objects.html)
@@ -442,4 +442,3 @@ Giới hạn cần nhớ là detail message của constructor int/long chỉ b�
 - [JLS — Arrays, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-10.html)
 - [JEP 454: Foreign Function & Memory API](https://openjdk.org/jeps/454)
 - [MemorySegment — Java SE 22 API](https://docs.oracle.com/en/java/javase/22/docs/api/java.base/java/lang/foreign/MemorySegment.html)
-

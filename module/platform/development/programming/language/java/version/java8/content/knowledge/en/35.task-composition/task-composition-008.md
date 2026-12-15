@@ -1,24 +1,24 @@
-# `whenComplete` và quan sát không thay ý nghĩa kết quả trong `CompletableFuture` (Java 8+)
+# `whenComplete` and Observing Outcomes Without Changing Result Meaning in `CompletableFuture` (Java 8+)
 
-Một chuỗi xử lý bất đồng bộ thường có hai nhu cầu **khác nhau**: (1) *biến đổi kết quả hoặc xử lý lỗi* và (2) *quan sát kết quả hoặc lỗi để ghi log, đo metric, trace*. Java 8 cung cấp `CompletableFuture.whenComplete(BiConsumer<T, Throwable>)` cho mục tiêu thứ hai. Nó được gọi khi stage kết thúc **thành công hoặc thất bại**, thấy cả `result` và `Throwable`, nhưng **không có giá trị trả về để thay kết quả nghiệp vụ**.
+An asynchronous processing chain often has two **distinct** needs: (1) *transforming the result or handling errors*, and (2) *observing the result or error for logging, metrics, or tracing*. Java 8 provides `CompletableFuture.whenComplete(BiConsumer<T, Throwable>)` for the second goal. It is invoked when a stage finishes **successfully or with failure**, sees both `result` and `Throwable`, and **has no return value to alter the business result**.
 
-Điều quan trọng hơn tên API: `whenComplete` **không phải một bảo đảm tuyệt đối rằng toàn bộ pipeline sẽ không đổi**. Nếu callback quan sát **trả về bình thường**, stage phụ thuộc nhận lại **cùng kết quả hoặc cùng trạng thái thất bại** của stage nguồn; nếu callback **ném ngoại lệ**, stage phụ thuộc có thể chuyển thành thất bại. Tác vụ logging chậm cũng làm chậm pipeline nếu các bước tiếp theo phụ thuộc vào stage `whenComplete` trả về. Vì thế muốn *quan sát không thay ý nghĩa kết quả*, ta cần chọn đúng vị trí trong pipeline và giữ callback quan sát **ngắn, an toàn, không ném lỗi**.
+More important than the API name: `whenComplete` is **not an absolute guarantee that the entire pipeline remains unchanged**. If the observation callback **returns normally**, the dependent stage receives **the same result or the same failure state** as the source stage; if the callback **throws an exception**, the dependent stage may become failed. Slow logging work also delays the pipeline if subsequent steps depend on the stage returned by `whenComplete`. Therefore, to *observe without changing result meaning*, choose the right pipeline position and keep the observation callback **short, safe, and non-throwing**.
 
-Bài này dùng `CompletableFuture`, `CompletionStage`, `BiConsumer`, `whenComplete`, `whenCompleteAsync`, `handle`, `exceptionally` và `Executor`. Các API cốt lõi ở đây có từ Java 8 và vẫn được hỗ trợ trong Java hiện đại. Ví dụ đầy đủ biên dịch bằng JDK 17 và sử dụng các hàm có từ Java 8.
+This lesson uses `CompletableFuture`, `CompletionStage`, `BiConsumer`, `whenComplete`, `whenCompleteAsync`, `handle`, `exceptionally`, and `Executor`. The core APIs here exist since Java 8 and remain supported in modern Java. The full example compiles on JDK 17 using Java 8 functions.
 
-## 1. Thế nào là một `CompletionStage` đã kết thúc?
+## 1. What Is a Completed `CompletionStage`?
 
-Một `CompletionStage<T>` mô tả giai đoạn xử lý có thể kết thúc:
+A `CompletionStage<T>` represents a processing stage that can finish in one of these states:
 
-- **Bình thường:** có giá trị kiểu `T`. Giá trị này **có thể là `null`**; ví dụ `CompletableFuture.completedFuture(null)` vẫn là thành công.
-- **Bất thường:** có ngoại lệ liên quan. Ngoại lệ có thể xuất phát từ phép xử lý trước, từ `completeExceptionally(...)` hoặc từ việc hủy `CompletableFuture`.
-- **Chưa xong:** chưa có kết quả hoặc ngoại lệ cuối cùng; action phụ thuộc chưa được thực hiện cho đến khi stage hoàn tất.
+- **Normal:** holds a value of type `T`. That value **may be `null`**; for instance, `CompletableFuture.completedFuture(null)` is still a success.
+- **Exceptional:** holds an associated exception. The exception may come from an earlier computation, `completeExceptionally(...)`, or cancelling a `CompletableFuture`.
+- **Incomplete (pending):** no final result or exception yet; dependent actions do not execute until the stage finishes.
 
-Bất đồng bộ ở đây nói về **khả năng hoàn thành sau**, không hứa rằng mọi callback đều chạy trên thread khác. `whenComplete` là một action phụ thuộc có thể chạy theo chính sách non-async của `CompletableFuture`; `whenCompleteAsync` dùng cơ sở thực thi bất đồng bộ.
+Asynchronous here means **capable of completing later**, not a promise that every callback runs on a separate thread. `whenComplete` is a dependent action governed by `CompletableFuture`'s non-async policy; `whenCompleteAsync` uses an asynchronous execution facility.
 
-### 1.1. Hai tham số của callback
+### 1.1. The Two Callback Parameters
 
-Chữ ký ý tưởng:
+Conceptual signature:
 
 ~~~java
 CompletionStage<T> observed = stage.whenComplete(
@@ -27,33 +27,33 @@ CompletionStage<T> observed = stage.whenComplete(
     });
 ~~~
 
-Đây là snippet minh họa với biến `stage` kiểu `CompletionStage<T>`. `whenComplete` nhận `BiConsumer<? super T, ? super Throwable>`, nên action **không trả lại giá trị T**. Khi chạy:
+This is an illustrative snippet with `stage` of type `CompletionStage<T>`. `whenComplete` takes `BiConsumer<? super T, ? super Throwable>`, so the action **does not return a T value**. At runtime:
 
-| Kết cục nguồn | `value` | `error` |
+| Source outcome | `value` | `error` |
 | --- | --- | --- |
-| Thành công với chuỗi `"OK"` | `"OK"` | `null` |
-| Thành công với giá trị `null` | `null` | `null` |
-| Thất bại | `null` | `Throwable` khác `null` |
-| Hủy `CompletableFuture` nguồn | Thường `null` | Ngoại lệ liên quan `CancellationException` |
+| Succeeded with `"OK"` | `"OK"` | `null` |
+| Succeeded with `null` | `null` | `null` |
+| Failed | `null` | Non-null `Throwable` |
+| Source `CompletableFuture` cancelled | Usually `null` | Exception related to `CancellationException` |
 
-**Phân biệt thất bại bằng `error != null`, không phải `value == null`.** Một stage `CompletableFuture<Void>` thành công thường có `value == null`; nếu coi giá trị null là lỗi thì metric sai.
+**Detect failure via `error != null`, not `value == null`.** A successful `CompletableFuture<Void>` normally has `value == null`; treating null values as failures corrupts metrics.
 
-### 1.2. Kết quả trả về là một **stage mới**
+### 1.2. The Return Value Is a **New Stage**
 
-Với biến `CompletableFuture<T> source`, lời gọi:
+Given `CompletableFuture<T> source`, the call:
 
 ~~~java
 CompletableFuture<T> observed =
         source.whenComplete((value, error) -> record(value, error));
 ~~~
 
-trả về một `CompletableFuture<T>` **phụ thuộc**. `observed` không phải `source`. Stage mới hoàn thành khi action `whenComplete` hoàn tất. Do đó mọi phép `thenApply`, `thenCompose`, `join` gắn **sau `observed`** có thể chờ cả action quan sát.
+returns a **dependent** `CompletableFuture<T>`. `observed` is not `source`. The new stage completes only when the `whenComplete` action finishes. Hence any `thenApply`, `thenCompose`, or `join` attached **after `observed`** waits for the observation action as well.
 
-`record(value,error)` ở đây là hàm minh họa do ứng dụng cung cấp; hãy giữ nó không ném ngoại lệ nếu mục tiêu là bảo toàn kết cục nguồn.
+`record(value,error)` here is an illustrative application-supplied function; keep it non-throwing if the goal is preserving the source outcome.
 
-## 2. Hợp đồng trung tâm của `whenComplete`
+## 2. Core Contract of `whenComplete`
 
-Giả sử:
+Suppose:
 
 ~~~java
 CompletableFuture<String> source =
@@ -68,24 +68,24 @@ String result = observed.thenApply(x -> "id=" + x).join();
 // id=42.
 ~~~
 
-Khi action quan sát không ném lỗi, stage `observed` giữ cùng `"42"`. Với source thất bại, callback vẫn chạy để thấy ngoại lệ, rồi kết quả phụ thuộc vẫn thất bại; `whenComplete` **không tự phục hồi lỗi**.
+When the observation action does not throw, `observed` preserves the same `"42"`. For a failed source, the callback still runs to see the exception, and the dependent result still fails; `whenComplete` **does not recover errors**.
 
-Bảng quy tắc **đã được đặc tả**:
+Specified rule table:
 
-| Nguồn | Callback `whenComplete` | Stage trả về |
+| Source | `whenComplete` callback | Returned stage |
 | --- | --- | --- |
-| Thành công với `x` | Trả về bình thường | Thành công với **cùng `x`** |
-| Thất bại với `e` | Trả về bình thường | Thất bại với **`e`** (theo quy tắc propagation) |
-| Thành công với `x` | Ném `logError` | **Thất bại với `logError`** |
-| Thất bại với `e` | Ném `logError` | **Ưu tiên thất bại nguồn `e`** |
+| Succeeds with `x` | Returns normally | Succeeds with the **same `x`** |
+| Fails with `e` | Returns normally | Fails with **`e`** (per propagation rules) |
+| Succeeds with `x` | Throws `logError` | **Fails with `logError`** |
+| Fails with `e` | Throws `logError` | **Prioritizes source failure `e`** |
 
-Vì thế phát biểu **“`whenComplete` luôn giữ nguyên kết quả”** là không đủ chính xác. Cách phát biểu đúng:
+Therefore, saying **"`whenComplete` always keeps the result unchanged"** is inaccurate. The accurate statement is:
 
-> **`whenComplete` được thiết kế cho hành động quan sát; nó bảo toàn kết cục nguồn ở stage phụ thuộc khi callback hoàn tất bình thường.**
+> **`whenComplete` is designed for observation; it preserves the source outcome on the dependent stage when the callback completes normally.**
 
-Ngoại lệ ban đầu được ưu tiên nếu *cả source lẫn callback* đều thất bại. Đây là hợp đồng hiện hành của `CompletionStage.whenComplete`, không phải hành vi ngẫu nhiên của một phiên bản JVM.
+The original exception takes precedence if *both source and callback* fail. This is the current `CompletionStage.whenComplete` contract, not accidental behavior of one JVM build.
 
-## 3. Ví dụ thành công: thêm log không biến đổi `T`
+## 3. Success Example: Logging Without Transforming `T`
 
 ~~~java
 CompletableFuture<String> lookup =
@@ -104,21 +104,21 @@ String result = observed.thenApply(id -> "confirmed:" + id).join();
 // confirmed:order-42.
 ~~~
 
-**Luồng thực hiện theo dependency**:
+**Dependency execution flow**:
 
 ~~~text
 lookup: "order-42"
         |
         v
-whenComplete: ghi nhận thành công, không đổi giá trị
+whenComplete: records success, value unchanged
         |
         v
 thenApply: "confirmed:order-42"
 ~~~
 
-Ở đây giá trị được biến đổi bởi **`thenApply`**, không phải `whenComplete`. Callback `whenComplete` có thể dùng để cập nhật metric thành công, tính thời gian xử lý từ dữ liệu đo sẵn hoặc ghi log với correlation ID. Nếu callback ném lỗi, bước `thenApply` sau nó sẽ không được gọi vì stage nhận đầu vào bị thất bại.
+Here the value is transformed by **`thenApply`**, not `whenComplete`. The `whenComplete` callback can update a success metric, compute duration from pre-recorded timestamps, or log with a correlation ID. If the callback throws, the subsequent `thenApply` does not run because it receives a failed stage.
 
-### Nếu kết quả thành công là null
+### When the Success Result Is Null
 
 ~~~java
 CompletableFuture<String> empty =
@@ -132,11 +132,11 @@ String state = empty.whenComplete((value, error) -> {
 // success.
 ~~~
 
-Đừng dùng `if (value != null)` làm điều kiện duy nhất của log thành công. Với `CompletableFuture<Void>`, null là kết quả bình thường.
+Do not use `if (value != null)` as the sole condition for logging success. For `CompletableFuture<Void>`, null is the normal result.
 
-## 4. Quan sát lỗi nhưng **không nuốt lỗi**
+## 4. Observing Errors Without **Swallowing Errors**
 
-Một stage thất bại có thể được tạo bằng:
+A failed stage can be created via:
 
 ~~~java
 CompletableFuture<String> failed = new CompletableFuture<>();
@@ -144,7 +144,7 @@ failed.completeExceptionally(
         new IllegalStateException("db unavailable"));
 ~~~
 
-Gắn một callback quan sát:
+Attach an observation callback:
 
 ~~~java
 CompletableFuture<String> observed = failed.whenComplete(
@@ -155,9 +155,9 @@ CompletableFuture<String> observed = failed.whenComplete(
     });
 ~~~
 
-Nếu action không ném, `observed` vẫn **thất bại**. Cả `observed.join()` và các dependent stage yêu cầu thành công đều phản ánh thất bại đó. `whenComplete` không tự chuyển lỗi thành chuỗi dự phòng.
+If the action does not throw, `observed` stays **failed**. Both `observed.join()` and dependent stages requiring success reflect that failure. `whenComplete` does not turn the error into a fallback string.
 
-Để phục hồi thật sự:
+To genuinely recover:
 
 ~~~java
 String result = failed
@@ -169,17 +169,17 @@ String result = failed
 // fallback.
 ~~~
 
-**`exceptionally`** mới là stage chọn giá trị thay thế khi bị lỗi. Nếu muốn mapping trên **cả** nhánh thành công và lỗi, dùng `handle`; nếu cần chuyển sang một tác vụ bất đồng bộ mới theo điều kiện, chọn API composition thích hợp (`thenCompose` hoặc recovery API được hỗ trợ).
+**`exceptionally`** is the stage that picks a replacement value on error. To map **both** success and error branches, use `handle`; to switch conditionally to a new asynchronous task, pick an appropriate composition API (`thenCompose` or a supported recovery API).
 
-### Nguyên tắc nguồn lỗi
+### Error-Source Principles
 
-Đối số `Throwable error` có thể là lỗi gốc hoặc `CompletionException` bao lỗi tùy stage nguồn và cách lỗi được lan truyền. Đừng mã hóa điều kiện duy nhất kiểu `error instanceof IllegalStateException` cho mọi pipeline nếu ở tầng trên đã wrap thành `CompletionException`. Khi phân tích log, có thể kiểm tra `getCause()` có kiểm soát và lưu cả exception type, stack trace; **không tự suy rằng `error.getCause()` luôn tồn tại**.
+The `Throwable error` argument may be the raw error or a wrapping `CompletionException` depending on the source stage and how the error propagated. Do not hardcode a single check like `error instanceof IllegalStateException` across every pipeline if an upper stage wrapped it in `CompletionException`. When analyzing logs, inspect `getCause()` in a controlled way and record both exception type and stack trace; **do not assume `error.getCause()` always exists**.
 
-`join()` thường ném `CompletionException` không checked cho exceptional completion; `get()` dùng `ExecutionException` (checked) và có thể ném `InterruptedException`. Với nguồn được hủy, `CancellationException` cũng cần được xét. Không gọi `join()` trên chính source **bên trong** callback để “tìm lỗi”; callback đã nhận cả hai tham số.
+`join()` typically throws unchecked `CompletionException` for exceptional completion; `get()` uses checked `ExecutionException` and can throw `InterruptedException`. For cancelled sources, `CancellationException` must also be considered. Do not call `join()` on the source itself **inside** the callback to "find the error"; the callback already receives both parameters.
 
-## 5. Trường hợp nguy hiểm: callback quan sát tự ném lỗi
+## 5. Dangerous Case: The Observation Callback Throws an Error
 
-Giả sử nghiệp vụ đã chạy thành công:
+Suppose business logic succeeded:
 
 ~~~java
 CompletableFuture<String> source =
@@ -191,39 +191,39 @@ CompletableFuture<String> observed = source.whenComplete(
         });
 ~~~
 
-`source` vẫn thành công với `"42"`, nhưng **`observed` thất bại** vì action quan sát ném lỗi. Nếu nối bước nghiệp vụ tiếp theo **sau `observed`**, pipeline có thể bị dừng chỉ vì metric/logging bị lỗi. Điều này trái với mục tiêu “quan sát không thay ý nghĩa kết quả”.
+`source` still succeeds with `"42"`, yet **`observed` fails** because the observation action threw. If subsequent business steps are chained **after `observed`**, the pipeline can fail solely because metrics/logging failed. That contradicts the goal of "observing without changing result meaning".
 
-Ngược lại, nếu `source` đã thất bại với `IllegalStateException("db unavailable")` và callback lại ném `IllegalArgumentException("logger down")`, stage phụ thuộc theo đặc tả **ưu tiên lỗi nguồn `db unavailable`**. Không giả định lỗi logger luôn thay thế lỗi nguồn, và cũng không dựa vào việc lỗi logger nhất thiết được gắn `suppressed` vào Throwable gốc.
+Conversely, if `source` already failed with `IllegalStateException("db unavailable")` and the callback throws `IllegalArgumentException("logger down")`, the dependent stage per spec **prioritizes the source error `db unavailable`**. Do not assume the logger error replaces the source error, nor rely on the logger error necessarily being attached as `suppressed` on the original Throwable.
 
-**Biện pháp:** xử lý lỗi ghi nhận ở ngay callback bằng chính sách rõ ràng, giữ action quan sát kết thúc bình thường nếu telemetry là **best-effort**. Đừng lạm dụng `catch(Throwable)` để che giấu các lỗi nghiêm trọng của JVM; cân nhắc bắt ngoại lệ runtime đã biết từ client logging/metrics.
+**Mitigation:** handle recording errors right inside the callback under an explicit policy so the observation action completes normally when telemetry is **best-effort**. Do not abuse `catch(Throwable)` to hide fatal JVM errors; catch known runtime exceptions from logging/metrics clients.
 
 ~~~java
 CompletableFuture<String> safe = source.whenComplete((value, error) -> {
     try {
         metricsClient.recordOutcome(error == null);
     } catch (RuntimeException telemetryError) {
-        // Chính sách best-effort: báo qua kênh dự phòng an toàn;
-        // không được để lỗi telemetry phủ lên kết cục nghiệp vụ.
+        // Best-effort policy: report via a safe fallback channel;
+        // never let telemetry failures override the business outcome.
     }
 });
 ~~~
 
-Đây là **snippet tích hợp**, giả định `metricsClient` là dependency đã được cung cấp và `source` là một `CompletableFuture<String>`. Phải quyết định trước liệu việc mất metric/log có được bỏ qua theo yêu cầu kiểm toán hay không; với audit bắt buộc, không nên giả vờ đó là quan sát best-effort.
+This is an **integration snippet**, assuming `metricsClient` is a provided dependency and `source` is a `CompletableFuture<String>`. Decide upfront whether losing metrics/logs is acceptable under audit requirements; for mandatory auditing, do not pretend it is best-effort observation.
 
-**Không được suy ra “không ném lỗi” nghĩa là không tác động bên ngoài.** Callback vẫn thực hiện side effect; nếu nó chỉnh sửa object kết quả mutable, ghi vào database hoặc thay đổi shared state, ý nghĩa nghiệp vụ có thể thay đổi dù `CompletableFuture` trả cùng tham chiếu. Dùng DTO bất biến, dữ liệu snapshot hoặc chỉ đọc để giảm nguy cơ.
+**Do not infer that "not throwing" means "no external impact".** The callback still executes side effects; if it mutates a mutable result object, writes to a database, or modifies shared state, business semantics can change even though `CompletableFuture` returns the same reference. Use immutable DTOs, snapshots, or read-only inspection to reduce risk.
 
-## 6. Phân biệt `whenComplete`, `handle`, `exceptionally` và `thenApply`
+## 6. Distinguishing `whenComplete`, `handle`, `exceptionally`, and `thenApply`
 
-| API | Chạy khi thành công? | Chạy khi thất bại? | Giá trị trả về của callback | Vai trò chính |
+| API | Runs on success? | Runs on failure? | Callback return value | Primary role |
 | --- | --- | --- | --- | --- |
-| `thenApply(Function<T,U>)` | Có | Không | `U` | Biến đổi giá trị thành công |
-| `thenAccept(Consumer<T>)` | Có | Không | `void` | Dùng kết quả cho side effect trên nhánh thành công; stage phụ thuộc thường là `Void` |
-| `thenRun(Runnable)` | Có | Không | `void` | Chạy action không nhận kết quả khi thành công |
-| `whenComplete(BiConsumer<T,Throwable>)` | Có | Có | `void` | Quan sát cả kết quả và lỗi, giữ kết cục nguồn nếu action không ném |
-| `handle(BiFunction<T,Throwable,U>)` | Có | Có | `U` | **Ánh xạ** cả thành công và lỗi thành kết cục mới |
-| `exceptionally(Function<Throwable,T>)` | Không (trong nhánh thành công) | Có | `T` | Trả kết quả dự phòng khi lỗi |
+| `thenApply(Function<T,U>)` | Yes | No | `U` | Transform successful value |
+| `thenAccept(Consumer<T>)` | Yes | No | `void` | Consume result for side effect on success path; dependent stage is usually `Void` |
+| `thenRun(Runnable)` | Yes | No | `void` | Run action taking no result on success |
+| `whenComplete(BiConsumer<T,Throwable>)` | Yes | Yes | `void` | Observe both result and error, preserving source outcome if action does not throw |
+| `handle(BiFunction<T,Throwable,U>)` | Yes | Yes | `U` | **Map** both success and failure into a new outcome |
+| `exceptionally(Function<Throwable,T>)` | No (on success path) | Yes | `T` | Return fallback result on failure |
 
-Ví dụ thành công:
+Success example:
 
 ~~~java
 CompletableFuture<Integer> source =
@@ -235,22 +235,22 @@ int transformed = source.thenApply(x -> x * 2).join();
 int observed = source.whenComplete((x, error) -> {
     if (error == null) System.out.println("received=" + x);
 }).join();
-// 5, không phải 10.
+// 5, not 10.
 
 String handled = source.handle((x, error) ->
         error == null ? "value=" + x : "failed").join();
 // value=5.
 ~~~
 
-Ở nhánh thất bại, `thenApply` không chạy và stage phụ thuộc nhận lỗi, còn `whenComplete` vẫn chạy để ghi nhận lỗi. `handle` có thể trả về `"failed"` để **biến thất bại thành thành công**, còn `exceptionally` thường thích hợp cho fallback chỉ trên nhánh lỗi.
+On the failure branch, `thenApply` does not run and the dependent stage receives the error, whereas `whenComplete` still runs to record the failure. `handle` can return `"failed"` to **turn failure into success**, while `exceptionally` fits fallbacks restricted to the error branch.
 
-### 6.1. `whenComplete` không phải `finally` có thể tùy ý viết lại dữ liệu
+### 6.1. `whenComplete` Is Not a `finally` That Can Arbitrarily Rewrite Data
 
-Có thể ví von `whenComplete` với hành động cleanup hoặc `finally`: nó nhìn thấy cả hai kết cục. Nhưng khác một khối `finally` thông thường ở chỗ callback thuộc về **stage phụ thuộc**, lịch chạy của nó chịu completion model và executor. Nếu action ném lỗi, hậu quả tuân theo đặc tả `CompletionStage`.
+One can liken `whenComplete` to cleanup or `finally`: it sees both outcomes. Yet it differs from a normal `finally` block because the callback belongs to a **dependent stage**, whose execution schedule follows the completion model and executor. If the action throws, consequences follow the `CompletionStage` specification.
 
-Đừng coi `whenComplete` là transaction boundary. Nếu một bước thật sự cần commit log audit thành công trước khi trả kết quả cho khách, hãy mô hình hóa **một thao tác nghiệp vụ có xử lý thất bại**, có retry/idempotency/transaction phù hợp, không chèn một `whenComplete` best-effort rồi tuyên bố audit chắc chắn đã lưu.
+Do not treat `whenComplete` as a transaction boundary. If a step truly must commit an audit log before returning a response to a customer, model it as **a business operation with failure handling**, proper retries/idempotency/transactions—do not insert a best-effort `whenComplete` and claim the audit is guaranteed saved.
 
-### 6.2. Thứ tự trước và sau quan sát tạo khác biệt
+### 6.2. Order Before and After Observation Makes a Difference
 
 ~~~java
 CompletableFuture<String> result = fetchAsync()
@@ -259,18 +259,18 @@ CompletableFuture<String> result = fetchAsync()
     .thenApply(this::formatResult);
 ~~~
 
-Đây là **minh họa trong một service** có các method `fetchAsync`, `validate`, `recordOutcome`, `formatResult` được định nghĩa bởi ứng dụng. Giả sử các bước đều hoạt động theo hợp đồng và `recordOutcome` không ném:
+This is an **illustration inside a service** with `fetchAsync`, `validate`, `recordOutcome`, and `formatResult` defined by the application. Assuming each step follows contract and `recordOutcome` does not throw:
 
-- `whenComplete` nhìn thấy kết quả **sau validate** và cả lỗi của các bước trước.
-- Nếu `formatResult` tự thất bại, callback `recordOutcome` ở trên **không quan sát lỗi ấy**, vì nó nằm **trước** bước format.
-- Nếu muốn quan sát toàn bộ phép tính, gắn `whenComplete` ở cuối chuỗi cần được theo dõi.
-- Nếu callback ném, `formatResult` ở sau không chạy vì nhận một stage thất bại.
+- `whenComplete` sees the result **after validate** as well as errors from preceding steps.
+- If `formatResult` itself fails, the `recordOutcome` callback above **does not observe that error**, because it sits **before** formatting.
+- To observe the entire computation, attach `whenComplete` at the end of the chain being tracked.
+- If the callback throws, `formatResult` afterward does not run because it receives a failed stage.
 
-Vị trí của observer thể hiện **phạm vi kết quả** được quan sát; đừng đặt tên log "request finished successfully" ở một stage mà request vẫn còn các bước có thể thất bại.
+Observer placement defines the **scope of results** observed; do not log `"request finished successfully"` at a stage where subsequent steps can still fail.
 
-## 7. `whenCompleteAsync`: nơi chạy callback không có nghĩa bảo toàn pipeline
+## 7. `whenCompleteAsync`: Where the Callback Runs Does Not Mean Bypassing the Pipeline
 
-`whenCompleteAsync` có hai overload:
+`whenCompleteAsync` has two overloads:
 
 ~~~java
 CompletableFuture<T> observed =
@@ -281,13 +281,13 @@ CompletableFuture<T> observedOnPool =
                                  observerExecutor);
 ~~~
 
-Đây là snippet minh họa với biến nguồn, `audit` và `observerExecutor` do ứng dụng cung cấp.
+This is an illustrative snippet with `source`, `audit`, and `observerExecutor` supplied by the application.
 
-- `whenComplete(...)` là **non-async**. Theo chính sách `CompletableFuture`, action có thể chạy trên thread hoàn thành nguồn hoặc thread khác tham gia completion; nếu stage đã xong trước khi đăng ký, thực tế có thể chạy ngay khi đăng ký. **Không dựa vào tên thread cụ thể**.
-- `whenCompleteAsync(action)` dùng **default asynchronous execution facility** của stage. Với `CompletableFuture` thông thường, đây thường là `ForkJoinPool.commonPool()` theo quy tắc tài liệu; không được giả định mọi môi trường đều có common-pool đủ tài nguyên hoặc cùng tên worker.
-- `whenCompleteAsync(action, executor)` dùng `Executor` được cung cấp. Bạn có thể dành một executor riêng cho telemetry có kiểm soát tài nguyên, hàng đợi và chính sách từ chối.
+- `whenComplete(...)` is **non-async**. By `CompletableFuture`'s policy, the action may run on the source-completing thread or another thread participating in completion; if the stage is already done upon registration, it may run immediately during registration. **Do not rely on a specific thread name.**
+- `whenCompleteAsync(action)` uses the stage's **default asynchronous execution facility**. For standard `CompletableFuture`, this is typically `ForkJoinPool.commonPool()` per the docs; do not assume every environment has enough common-pool capacity or identical worker names.
+- `whenCompleteAsync(action, executor)` uses the supplied `Executor`. You can dedicate a separate telemetry executor with controlled resources, queues, and rejection policy.
 
-**Quan trọng:** `whenCompleteAsync` vẫn trả về stage **phụ thuộc vào việc callback xong**. Nếu bạn viết:
+**Important:** `whenCompleteAsync` still returns a stage that **depends on the callback finishing**. If you write:
 
 ~~~java
 CompletableFuture<String> result = source
@@ -295,9 +295,9 @@ CompletableFuture<String> result = source
         .thenApply(this::nextBusinessStep);
 ~~~
 
-thì `nextBusinessStep` **chờ callback audit hoàn thành**. Chữ `Async` chỉ nói cách action được lên lịch thực thi, **không bảo đảm** rằng callback chậm sẽ không làm chậm nhánh phụ thuộc.
+then `nextBusinessStep` **waits for the audit callback to complete**. The `Async` suffix only states how the action is scheduled; it **does not guarantee** that a slow callback will not delay dependent branches.
 
-Ngược lại, nếu chỉ muốn một observer tách nhánh:
+Conversely, if you want a branched-off observer:
 
 ~~~java
 CompletableFuture<String> source = fetchAsync();
@@ -309,19 +309,19 @@ CompletableFuture<String> businessBranch =
         source.thenApply(this::nextBusinessStep);
 ~~~
 
-`businessBranch` không phụ thuộc trực tiếp vào `auditBranch`, nên callback audit chậm **không phải điều kiện hoàn thành** của `businessBranch`. Tuy nhiên, hai nhánh vẫn có thể cạnh tranh tài nguyên chung và không có thứ tự thực thi được bảo đảm. Nếu người gọi bỏ qua `auditBranch`, lỗi callback có thể không được ai xử lý. Nếu công việc audit cần đảm bảo bền vững, **không** nên mô hình hóa nó như fire-and-forget branch không được quản lý.
+`businessBranch` does not depend directly on `auditBranch`, so a slow audit callback is **not a completion prerequisite** for `businessBranch`. Still, both branches can contend for shared resources and have no guaranteed execution order. If callers discard `auditBranch`, callback errors may go unhandled. If auditing requires durability, do **not** model it as an unmanaged fire-and-forget branch.
 
-### 7.1. Đừng chặn common pool bằng tác vụ logging nặng
+### 7.1. Do Not Block the Common Pool With Heavy Logging
 
-Không đặt các thao tác block I/O lâu, chờ semaphore không giới hạn, hoặc gọi `join()` trên future có quan hệ phụ thuộc ngược trong một callback đang chạy trong pool hạn chế. Các hành động này có thể làm tăng độ trễ, bão hòa thread, thậm chí gây deadlock ở thiết kế không đúng.
+Do not place long-blocking I/O, unbounded semaphore waits, or `join()` on reverse-dependent futures inside a callback running on a bounded pool. Such actions increase latency, saturate threads, and can deadlock poorly structured designs.
 
-Nếu ghi log cần I/O, cân nhắc logging async có backpressure/queue policy rõ ràng hoặc hệ telemetry chuyên trách. Việc tách executor **không thay thế** timeout, giới hạn hàng đợi hoặc cơ chế vận hành khi executor từ chối task.
+If logging requires I/O, consider async logging with explicit backpressure/queue policies or a dedicated telemetry pipeline. Isolating an executor **does not replace** timeouts, queue limits, or rejection handling.
 
-### 7.2. Executor có thể từ chối
+### 7.2. An Executor Can Reject Tasks
 
-Nếu `executor.execute(...)` từ chối tác vụ, stage phụ thuộc có thể hoàn thành bất thường; callback không nhất thiết đã được chạy. Vì thế không thể hứa tuyệt đối "callback quan sát luôn thực hiện được" khi ứng dụng đóng, executor shutdown hoặc hệ thống quá tải. Với metric best-effort, lựa chọn chính sách mất dữ liệu có chủ đích; với audit bắt buộc, lưu thông điệp audit theo kiến trúc durable riêng.
+If `executor.execute(...)` rejects the task, the dependent stage may complete exceptionally; the callback is not guaranteed to have run. Thus you can never unconditionally promise "observation callbacks always execute" during app shutdown, executor shutdown, or overload. For best-effort metrics, make data-loss policies explicit; for mandatory audits, persist audit messages via a durable architecture.
 
-## 8. Một ví dụ `whenCompleteAsync` với executor chủ động
+## 8. An Explicit `whenCompleteAsync` Example With an Executor
 
 ~~~java
 ExecutorService observerPool =
@@ -340,19 +340,19 @@ try {
         observerPool);
 
     String sameValue = observed.join();
-    // Khi action không ném, sameValue = "42".
+    // When action does not throw, sameValue = "42".
 } finally {
     observerPool.shutdown();
 }
 ~~~
 
-Đây là ví dụ Java cần `import java.util.concurrent.*;`. Vì cung cấp `ThreadFactory` với tên `audit-executor` nên ví dụ có tên thread xác định; ứng dụng thực tế nên quản lý lifecycle của executor, giám sát queue, không tạo một pool mới cho từng request.
+This Java example requires `import java.util.concurrent.*;`. Supplying a `ThreadFactory` naming threads `audit-executor` gives deterministic thread naming; real applications should manage executor lifecycle, monitor queues, and never create a pool per request.
 
-`observed.join()` đợi action `whenCompleteAsync` hoàn thành, cho thấy phần quan sát là một mắt xích phụ thuộc. Không dựa vào việc gọi `shutdown()` đồng nghĩa mọi task đã xong; trong ví dụ này `join()` đã xác nhận stage quan sát kết thúc trước khi đóng pool.
+`observed.join()` waits for the `whenCompleteAsync` action to finish, demonstrating that observation is a dependent link. Do not rely on `shutdown()` alone meaning every task finished; here `join()` confirms the observation stage completed before closing the pool.
 
-## 9. Quan sát cancellation đúng ý nghĩa
+## 9. Observing Cancellation Properly
 
-`CompletableFuture.cancel(...)` được mô hình hóa là **exceptional completion** với `CancellationException`. Callback `whenComplete` được gọi với `error != null` khi cancellation lan tới stage đang được theo dõi.
+`CompletableFuture.cancel(...)` is modeled as **exceptional completion** with `CancellationException`. The `whenComplete` callback is invoked with `error != null` when cancellation reaches the observed stage.
 
 ~~~java
 CompletableFuture<String> source = new CompletableFuture<>();
@@ -367,17 +367,17 @@ CompletableFuture<String> observed = source.whenComplete(
 source.cancel(false);
 ~~~
 
-Một số điều cần phân biệt:
+Points to distinguish:
 
-- `source.isCancelled()` thể hiện trạng thái hủy của chính source.
-- Stage phụ thuộc `observed` có thể hoàn thành bất thường với `CompletionException` bao `CancellationException`; không mặc định mọi dependent đều trả `isCancelled() == true`.
-- `cancel(true)` trong `CompletableFuture` không bảo đảm ngắt thread đang chạy; tham số `mayInterruptIfRunning` không kiểm soát việc interrupt processing theo hợp đồng triển khai của lớp này.
-- Hủy future **không** tự rollback side effect đã bắt đầu (ghi DB, gọi HTTP, log).
-- Nếu task của bạn có cancellation token riêng, hãy mô hình hóa quy tắc hủy và cleanup rõ trong domain; không chỉ dựa vào log của `whenComplete`.
+- `source.isCancelled()` reflects the cancellation state of `source` itself.
+- The dependent stage `observed` may complete exceptionally with `CompletionException` wrapping `CancellationException`; do not assume every dependent reports `isCancelled() == true`.
+- `cancel(true)` on `CompletableFuture` does not guarantee interrupting a running thread; `mayInterruptIfRunning` does not control interrupting processing per this class's implementation contract.
+- Cancelling a future does **not** roll back already-started side effects (DB writes, HTTP calls, logs).
+- If your task has its own cancellation token, model cancellation and cleanup rules explicitly in the domain rather than relying solely on `whenComplete` logs.
 
-## 10. Nhánh thành công, lỗi và null trong điều kiện quan sát
+## 10. Success, Failure, and Null Branches in Observation Logic
 
-Một callback có thể phân loại kết cục như sau:
+A callback can classify outcomes like this:
 
 ~~~java
 CompletableFuture<String> observed = source.whenComplete(
@@ -392,34 +392,34 @@ CompletableFuture<String> observed = source.whenComplete(
         });
 ~~~
 
-Ở đây `metrics` là một dependency do ứng dụng cung cấp. Nếu `metrics.increment...()` có thể ném, chuỗi trên **chưa** thỏa mục tiêu bảo toàn kết cục; phải có chính sách best-effort hoặc xử lý telemetry với kênh tin cậy riêng.
+Here `metrics` is an application-supplied dependency. If `metrics.increment...()` can throw, the snippet above does **not** yet satisfy outcome preservation; you need a best-effort policy or a separate reliable telemetry channel.
 
-Đừng kiểm tra `value == null` để quyết định failure, vì `CompletableFuture<Void>` và những stage thành công null vẫn hợp lệ. Đừng mặc định mọi `Throwable` trực tiếp là `CancellationException`: trong pipeline, có thể xuất hiện `CompletionException` bọc cause. Khi cần thống kê cancellation chính xác theo nguồn, phải xác định muốn đo "source bị cancel" hay "stage phụ thuộc thất bại vì cancellation".
+Do not check `value == null` to decide failure, because `CompletableFuture<Void>` and null-returning successes are valid. Do not assume every `Throwable` directly satisfies `instanceof CancellationException`: in pipelines, a `CompletionException` may wrap the cause. When accurate source-cancellation counts are needed, decide whether you are measuring "source cancelled" or "dependent stage failed due to cancellation".
 
-### 10.1. Đối với thành công, log gì là đủ?
+### 10.1. For Success, What Is Enough to Log?
 
-Tập thông tin quan sát thường gồm mã tác vụ, correlation/trace ID, thời lượng xử lý đo bằng nguồn clock phù hợp, loại kết cục và error type. Hạn chế ghi nguyên payload chứa thông tin nhạy cảm vào log. Không dựa vào `value.toString()` cho DTO lớn, có thể lỗi hoặc lộ dữ liệu.
+Typical observation fields include task identifier, correlation/trace ID, duration measured via an appropriate clock, outcome category, and error type. Avoid logging raw payloads containing sensitive data. Do not rely on `value.toString()` for large DTOs, which can fail or leak data.
 
-Khi ghi exception, ưu tiên log stack trace/cause theo chính sách bảo mật và cấu trúc logging. Không đổ lặp cả stack trace ở mọi stage, vì một lỗi có thể đi qua nhiều `whenComplete` và gây log trùng.
+When logging exceptions, log stack traces/causes per security policy and structured logging standards. Avoid dumping the full stack trace at every stage, since one error passing through multiple `whenComplete` stages would duplicate logs.
 
-## 11. Từ "quan sát" tới "không thay ý nghĩa": những bất biến cần giữ
+## 11. From "Observation" to "Without Changing Meaning": Invariants to Maintain
 
-Một thiết kế observer tốt cần kiểm tra:
+A good observer design checks:
 
-1. **Bình thường:** `source.join()` và `observed.join()` trả cùng kết quả `T` nếu callback không ném.
-2. **Bất thường:** lỗi nguồn vẫn đến nhánh phục hồi/caller, không bị observer tự đổi thành fallback.
-3. **Thành công null:** observer báo success khi `error == null`.
-4. **Callback lỗi:** biết rõ failure từ callback có thể làm stage phụ thuộc thất bại; không gọi nó là an toàn nếu chưa xử lý.
-5. **Thời gian:** callback chậm có thể làm chậm các stage nối sau nó; nếu tách nhánh, không suy có thứ tự hoàn thành.
-6. **Concurrency:** side effect thread-safe, không dùng shared `ArrayList` chưa đồng bộ từ nhiều callback chạy đồng thời.
-7. **Tính bất biến của data:** observer không sửa DTO mutable hoặc nguồn dữ liệu mà business branch đang dùng.
-8. **Vận hành:** executor có lifecycle/queue/circuit-breaker hoặc cơ chế telemetry phù hợp.
-9. **Nhạy cảm dữ liệu:** log/metric không tiết lộ token, tài khoản, thông tin cá nhân ngoài phạm vi cho phép.
-10. **Chính sách bắt buộc:** audit phải chắc chắn không nên phụ thuộc vào best-effort callback đơn lẻ.
+1. **Normal:** `source.join()` and `observed.join()` return the same `T` result when the callback does not throw.
+2. **Exceptional:** source errors still reach callers/recovery handlers without being turned into a fallback by the observer.
+3. **Null success:** the observer records success when `error == null`.
+4. **Callback failure:** understand that callback failures can fail the dependent stage; do not call it safe unless handled.
+5. **Timing:** slow callbacks can delay stages chained after them; if branched, do not assume completion order.
+6. **Concurrency:** thread-safe side effects; never mutate an unsynchronized shared `ArrayList` from concurrent callbacks.
+7. **Data immutability:** the observer must not mutate DTOs or data structures used by the business branch.
+8. **Operations:** executors have lifecycles, queues, circuit breakers, or appropriate telemetry mechanisms.
+9. **Data sensitivity:** logs/metrics never expose tokens, credentials, or private info beyond permitted scope.
+10. **Mandatory policies:** required audits must not rely on a single best-effort callback.
 
-## 12. Chương trình Java độc lập: kiểm chứng cả hai kết cục và lỗi observer
+## 12. Standalone Java Program: Verifying Both Outcomes and Observer Failures
 
-Tạo file **`WhenCompleteObservationDemo.java`**. Chương trình dùng các API `CompletableFuture` có từ Java 8, chạy được trên JDK 17+. Các future cho kết quả đã biết, log không phụ thuộc tên thread của common pool; phần `whenCompleteAsync` dùng một executor có tên `audit-executor`. Chương trình còn tự kiểm tra các bất biến bằng `check(...)`, và in `all checks passed` chỉ khi thành công.
+Create **`WhenCompleteObservationDemo.java`**. The program uses `CompletableFuture` APIs available since Java 8 and runs on JDK 17+. Futures produce known results, logs do not depend on common-pool thread names, and the `whenCompleteAsync` section uses a dedicated executor named `audit-executor`. The program also self-verifies invariants with `check(...)` and prints `all checks passed` only on success.
 
 ~~~java
 import java.util.concurrent.*;
@@ -534,14 +534,14 @@ public class WhenCompleteObservationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 WhenCompleteObservationDemo.java
 java WhenCompleteObservationDemo
 ~~~
 
-**Stdout tham chiếu**, đã kiểm thử với JVM và đầu vào cố định:
+**Reference stdout**, verified on a JVM with fixed inputs:
 
 ~~~text
 observed: 42, error=null
@@ -561,31 +561,31 @@ async result: 42
 all checks passed
 ~~~
 
-### Giải thích những dòng quan trọng
+### Explanation of Key Lines
 
-1. `observed: 42, error=null`: callback thấy giá trị thành công và không có ngoại lệ. `pipeline: id=42` đến từ `thenApply` sau quan sát, không phải callback `whenComplete`.
-2. `source unchanged: 42`: future nguồn vẫn hoàn thành thành công.
-3. `failure observed: IllegalStateException: db unavailable`: lỗi nguồn được truyền vào đối số `Throwable`. `failure propagates` cho thấy stage do `whenComplete` trả về vẫn thất bại.
-4. `observer throws on success`: observer ném `IllegalArgumentException`, làm **dependent stage** thất bại; `original still: ok: 42` chứng minh source vẫn thành công.
-5. `observer throws on failure`: cả nguồn và observer đều lỗi; lỗi nguồn `db unavailable` có quyền ưu tiên trong stage phụ thuộc.
-6. `exceptionally recovers: fallback` và `handle maps failure: handled`: hai API này **biến đổi kết cục**, trái với mục đích `whenComplete` quan sát.
-7. `cancel observed` thấy `CancellationException`; `dependent after cancel` nhận exceptional completion, có thể biểu diễn dưới dạng `CompletionException` với cause hủy.
-8. `async callback thread: audit-executor` chứng minh action thực thi qua executor cung cấp; `async result: 42` xác nhận giữ nguyên giá trị thành công.
-9. Các phép `check(...)` bảo đảm kết quả observer, lỗi nguồn, ngoại lệ callback, cancellation và nhánh async không trái hợp đồng.
+1. `observed: 42, error=null`: the callback sees the successful value and no exception. `pipeline: id=42` comes from `thenApply` after observation, not the `whenComplete` callback.
+2. `source unchanged: 42`: the source future still completed successfully.
+3. `failure observed: IllegalStateException: db unavailable`: the source error is passed into the `Throwable` argument. `failure propagates` shows the stage returned by `whenComplete` still fails.
+4. `observer throws on success`: the observer throws `IllegalArgumentException`, failing the **dependent stage**; `original still: ok: 42` proves `source` still succeeded.
+5. `observer throws on failure`: both source and observer fail; the source error `db unavailable` takes precedence on the dependent stage.
+6. `exceptionally recovers: fallback` and `handle maps failure: handled`: these two APIs **transform the outcome**, unlike `whenComplete`'s observation role.
+7. `cancel observed` sees `CancellationException`; `dependent after cancel` receives exceptional completion, representable as `CompletionException` with a cancellation cause.
+8. `async callback thread: audit-executor` proves the action ran on the supplied executor; `async result: 42` confirms the success value is preserved.
+9. The `check(...)` assertions confirm observer outputs, source errors, callback exceptions, cancellation, and the async branch all match contract.
 
-### Những điều demo cố tình không hứa
+### What the Demo Deliberately Does Not Promise
 
-- Đây là ví dụ chạy với nguồn đã hoàn thành, **không** khẳng định các callback non-async luôn chạy tại thread gọi `whenComplete`.
-- Đây không phải bảo đảm callback sẽ thực thi trong mọi tình huống executor từ chối task, máy bị tắt hoặc tiến trình dừng.
-- Một exception có thể có wrapper `CompletionException` ở các pipeline khác; `getClass().getSimpleName()` trong ví dụ ổn định nhờ nguồn được tạo trực tiếp bằng `completeExceptionally`.
-- Ví dụ dùng `ArrayList` cho action non-async gắn trên future đã hoàn thành, có đường đi đơn giản; khi nhiều callback chạy đồng thời trên thread khác, cần cấu trúc thread-safe hoặc context riêng.
-- `whenComplete` không đưa ra giao dịch đảm bảo dữ liệu observability được ghi bền vững; chọn kiến trúc audit khác nếu yêu cầu đúng một lần/không mất bản ghi.
+- This example runs on an already-completed source and does **not** claim non-async callbacks always run on the thread calling `whenComplete`.
+- It does not guarantee callbacks execute if an executor rejects tasks, the machine shuts down, or the process terminates.
+- An exception may carry a `CompletionException` wrapper in other pipelines; `getClass().getSimpleName()` in the example is stable because the source was failed directly via `completeExceptionally`.
+- The example uses `ArrayList` for a non-async action attached to an already-completed future along a simple path; when multiple callbacks run concurrently on other threads, use thread-safe structures or isolated context.
+- `whenComplete` does not provide transactional durability guarantees for observability data; choose a different audit architecture if once-only/zero-loss recording is required.
 
-## 13. Thực hành: gắn quan sát đúng vị trí để không làm sai kết quả
+## 13. Practice: Placing Observation Properly to Avoid Distorting Results
 
-### 13.1. Theo dõi kết cục cuối cùng của pipeline
+### 13.1. Tracking the Final Outcome of a Pipeline
 
-Giả sử có ba bước bất đồng bộ: lấy hồ sơ, chuẩn hóa, tính tổng. Nếu muốn ghi một metric phản ánh **toàn bộ** nghiệp vụ, gắn callback ở sau bước cuối:
+Suppose three async steps: fetch profile, normalize, compute total. To record a metric reflecting the **entire** business operation, attach the callback after the final step:
 
 ~~~java
 CompletableFuture<Integer> pipeline =
@@ -605,22 +605,22 @@ System.out.println(pipeline.join());
 // 24
 ~~~
 
-Ví dụ có source hoàn thành ngay và action không ném; stdout thể hiện quan sát kết cục cuối rồi lấy kết quả. Nếu muốn theo dõi từng bước cụ thể, có thể gắn các observer ở từng ranh giới, nhưng cần gắn nhãn `stepName` chính xác để không báo thành công toàn giao dịch quá sớm.
+This example uses an immediately completed source and a non-throwing action; stdout shows observing the final outcome and then reading the result. To track individual steps, attach observers at each boundary, labeling `stepName` accurately so you never report full-transaction success prematurely.
 
-### 13.2. Gắn observer trước hay sau fallback?
+### 13.2. Placing the Observer Before or After a Fallback?
 
 ~~~java
 CompletableFuture<String> source = new CompletableFuture<>();
 source.completeExceptionally(new IllegalStateException("service unavailable"));
 
-// Theo dõi lỗi gốc trước khi recovery:
+// Track original error before recovery:
 CompletableFuture<String> a = source
     .whenComplete((value, error) -> {
         if (error != null) System.out.println("original attempt failed");
     })
     .exceptionally(error -> "fallback");
 
-// Theo dõi kết cục sau recovery:
+// Track outcome after recovery:
 CompletableFuture<String> b = source
     .exceptionally(error -> "fallback")
     .whenComplete((value, error) -> {
@@ -628,11 +628,11 @@ CompletableFuture<String> b = source
     });
 ~~~
 
-Cả `a.join()` và `b.join()` đều là `"fallback"` nếu callback không ném, **nhưng thông tin được quan sát khác nhau**. Với nhánh A, observer thấy lỗi nguồn. Với nhánh B, observer thấy kết quả đã được recovery thành công. Một hệ thống metric thường cần đo **số lần thử thất bại** và **số request cuối cùng thất bại** bằng hai metric riêng, chứ không gộp chúng vào một cờ.
+Both `a.join()` and `b.join()` yield `"fallback"` if callbacks do not throw, **yet what gets observed differs**. In branch A, the observer sees the source failure. In branch B, the observer sees the successfully recovered result. A metrics system often needs to measure **failed attempts** and **ultimately failed requests** as two separate metrics rather than collapsing them into one flag.
 
-### 13.3. Không làm mất trace context
+### 13.3. Do Not Lose Trace Context
 
-Khi callback chạy qua `whenCompleteAsync(..., executor)`, các context gắn với thread như MDC/ThreadLocal **không mặc nhiên chuyển** sang thread mới. Nếu cần correlation ID, truyển ID tường minh bằng biến bất biến được capture, hoặc dùng cơ chế propagation chính thức của framework.
+When a callback runs via `whenCompleteAsync(..., executor)`, thread-bound context like MDC/`ThreadLocal` **does not automatically transfer** to the new thread. If a correlation ID is needed, pass it explicitly via an immutable captured variable, or use your framework's official context propagation mechanism.
 
 ~~~java
 String correlationId = "req-42";
@@ -646,124 +646,124 @@ CompletableFuture<String> observed = source.whenComplete(
     });
 ~~~
 
-Ví dụ này không tự phụ thuộc vào ThreadLocal hoặc thông tin nhạy cảm. Trong hệ thống thật, cần quản lý lifecycle và giới hạn kích thước log. Không nên ghi toàn bộ payload kết quả vào log chỉ vì callback nhận được nó.
+This example does not rely on `ThreadLocal` or sensitive data. In real systems, manage log lifecycle and size limits. Do not log entire result payloads just because the callback receives them.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-| Sai lầm | Hệ quả | Cách làm đúng |
+| Mistake | Consequence | Right approach |
 | --- | --- | --- |
-| Nghĩ `whenComplete` luôn là một observer hoàn toàn “vô hình” | Callback ném có thể làm stage phụ thuộc thất bại | Action quan sát nên hoàn thành bình thường; test lỗi observer |
-| Dùng `whenComplete` để trả fallback | `BiConsumer` không trả `T` | `exceptionally` hoặc `handle` |
-| Dùng `handle` chỉ để in log rồi trả đại một giá trị | Có thể vô tình đổi kết quả/lỗi | `whenComplete` nếu chỉ quan sát |
-| Dùng `thenAccept` để quan sát cả thất bại | Chỉ chạy khi thành công | `whenComplete` cho cả hai |
-| Phân loại `value == null` là lỗi | Thành công null/`Void` bị tính sai | Kiểm tra `error != null` |
-| Gọi `whenComplete` rồi chỉ dùng `source` và nghĩ observer chắc chắn hoàn tất trước | Hai nhánh không có dependency chờ observer | Theo dõi `observed` hoặc thiết kế telemetry riêng |
-| Dùng `whenCompleteAsync` rồi tưởng nhánh nối sau không chờ callback | Stage `whenCompleteAsync` hoàn thành sau callback | Tách nhánh nếu telemetry không phải điều kiện nghiệp vụ |
-| Chạy log I/O nặng trên thread completion | Tắc thread đang hoàn tất tác vụ | Callback ngắn; executor/telemetry pipeline phù hợp |
-| Dùng shared `ArrayList` không đồng bộ cho nhiều callback chạy song song | Race condition, sai metric | Dùng counter thread-safe/queue chuyên dụng |
-| Callback ghi đè, sửa DTO kết quả mutable | Business branch thấy dữ liệu đã đổi | Quan sát bất biến hoặc snapshot |
-| Giả định `whenComplete` luôn chạy trên thread gọi đăng ký | Chính sách non-async không hứa thread cố định | Không lệ thuộc tên thread, dùng executor khi cần |
-| Giả định `whenCompleteAsync` luôn chạy trên commonPool giống nhau | Implementation/default facility có chính sách riêng | Cung cấp executor nếu cần kiểm soát |
-| Không xử lý lỗi executor từ chối | Telemetry có thể không chạy và dependent fail | Quản lý queue, rejection và shutdown |
-| Đặt `whenComplete` trước stage còn có thể lỗi nhưng log “request succeeded” | Metric thành công sai phạm vi | Đặt ở cuối phần nghiệp vụ cần đo |
-| Gắn observer sau fallback và gọi đó là số lỗi nguồn | Lỗi đã được phục hồi | Quan sát trước fallback để đo attempt failure |
-| Nuốt mọi `Throwable` từ observer, kể cả lỗi nghiêm trọng của VM | Che giấu sự cố quan trọng | Chính sách bắt lỗi cụ thể/giám sát an toàn |
-| Coi `CancellationException` luôn là hủy trực tiếp của mọi dependent | Hủy có thể được wrap thành lỗi dependency | Theo dõi source, unwrap có kiểm soát |
-| Gọi `join()` trên future đang đợi chính callback hiện tại | Có thể chặn hoặc deadlock | Dùng tham số `value`, `error` đã có |
-| Coi fire-and-forget observer là audit không mất dữ liệu | Process crash/reject có thể bỏ qua log | Thiết kế durable audit/outbox nếu bắt buộc |
-| Log token, mật khẩu, nguyên request hoặc payload nhạy cảm | Rò rỉ thông tin | Redaction và telemetry schema tối thiểu |
-| Chỉ unit test trường hợp success | Bỏ qua lỗi nguồn, lỗi callback và cancellation | Ma trận test đầy đủ |
+| Thinking `whenComplete` is always a completely "invisible" observer | A throwing callback can fail the dependent stage | Observation actions should finish normally; test observer errors |
+| Using `whenComplete` to return a fallback | `BiConsumer` does not return `T` | `exceptionally` or `handle` |
+| Using `handle` just to log and returning a makeshift value | Can accidentally alter result/error | `whenComplete` when only observing |
+| Using `thenAccept` to observe failures too | Only runs on success | `whenComplete` for both |
+| Classifying `value == null` as failure | Null/`Void` successes miscounted | Check `error != null` |
+| Calling `whenComplete` then using only `source`, thinking observer finishes first | Two branches have no dependency waiting on observer | Track `observed` or design telemetry separately |
+| Using `whenCompleteAsync` thinking downstream does not wait for callback | `whenCompleteAsync` stage completes after callback | Branch separately if telemetry is not a business prerequisite |
+| Running heavy I/O logging on completion thread | Stalls the task-completing thread | Short callback; dedicated executor/telemetry pipeline |
+| Using unsynchronized shared `ArrayList` across concurrent callbacks | Race conditions, wrong metrics | Thread-safe counters/dedicated queues |
+| Callback mutating a mutable result DTO | Business branch sees mutated data | Read-only observation or snapshots/immutability |
+| Assuming `whenComplete` always runs on the registering thread | Non-async policy promises no fixed thread | Do not rely on thread names; use executor when needed |
+| Assuming `whenCompleteAsync` always runs on the same commonPool | Implementations/default facilities have their own policies | Supply an executor when control is needed |
+| Not handling executor rejection | Telemetry may not run and dependent fails | Manage queues, rejection, and shutdown |
+| Placing `whenComplete` before fallible stages while logging "request succeeded" | Wrong metric scope | Place after the full business scope being measured |
+| Placing observer after fallback and calling it source error rate | Errors were already recovered | Observe before fallback to measure attempt failures |
+| Swallowing all `Throwable` in observer including fatal VM errors | Hides critical failures | Targeted catch policy/safe monitoring |
+| Treating `CancellationException` as direct cancellation of every dependent | Cancellation may be wrapped as a dependency failure | Track source, unwrap in a controlled way |
+| Calling `join()` on the future awaiting the current callback | Can block or deadlock | Use the `value` and `error` parameters already provided |
+| Treating a fire-and-forget observer as lossless auditing | Process crash/rejection can drop logs | Design durable audit/outbox if mandatory |
+| Logging tokens, passwords, full requests, or sensitive payloads | Data leaks | Redaction and minimal telemetry schemas |
+| Unit testing only the success case | Misses source errors, callback errors, and cancellations | Full test matrix |
 
-## 15. Bài tập tự luyện có lời giải
+## 15. Self-Practice Exercises with Solutions
 
-### Bài 1 — Thành công giữ nguyên
+### Exercise 1 — Preserving Success
 
-`CompletableFuture.completedFuture(10).whenComplete((v,e)-> System.out.println(v)).join()` trả về gì?
+What does `CompletableFuture.completedFuture(10).whenComplete((v,e)-> System.out.println(v)).join()` return?
 
-**Đáp án:** Số `10`. Action nhìn thấy giá trị 10 và trả về bình thường, nên dependent stage giữ cùng kết quả. Giá trị do `System.out.println` trả về (void) không biến đổi T.
+**Answer:** The number `10`. The action sees 10 and returns normally, so the dependent stage preserves the same result. The void return of `System.out.println` does not change `T`.
 
-### Bài 2 — Source đã thất bại
+### Exercise 2 — Failed Source
 
-Một stage hoàn thành bất thường với `IllegalStateException("network")`. Callback `whenComplete` chỉ ghi log rồi kết thúc. `join()` trên stage phụ thuộc trả fallback hay ném?
+A stage completes exceptionally with `IllegalStateException("network")`. The `whenComplete` callback only logs and returns. Does `join()` on the dependent stage return a fallback or throw?
 
-**Đáp án:** Ném exceptional completion; `whenComplete` không phục hồi. Dùng `exceptionally(ex -> fallback)` nếu chủ đích là trả giá trị dự phòng.
+**Answer:** It throws exceptional completion; `whenComplete` does not recover. Use `exceptionally(ex -> fallback)` if returning a fallback value is intended.
 
-### Bài 3 — Logger cũng ném lỗi
+### Exercise 3 — Logger Also Throws
 
-Source đã thành công `"OK"`, nhưng callback `whenComplete` ném `IllegalArgumentException("log failed")`. Stage nào bị lỗi?
+Source succeeded with `"OK"`, yet the `whenComplete` callback throws `IllegalArgumentException("log failed")`. Which stage fails?
 
-**Đáp án:** Stage phụ thuộc trả về bởi `whenComplete` bị lỗi với ngoại lệ của callback; source `"OK"` vẫn thành công.
+**Answer:** The dependent stage returned by `whenComplete` fails with the callback's exception; source `"OK"` remains successful.
 
-### Bài 4 — Hai lỗi cùng lúc
+### Exercise 4 — Two Errors Simultaneously
 
-Source thất bại với `IllegalStateException("business")`, callback ném `IllegalArgumentException("log")`. Stage `whenComplete` trả về ưu tiên lỗi nào?
+Source fails with `IllegalStateException("business")`, and the callback throws `IllegalArgumentException("log")`. Which error does the stage returned by `whenComplete` prioritize?
 
-**Đáp án:** Theo hợp đồng của `CompletionStage`, **lỗi nguồn có quyền ưu tiên**. Không giả định lỗi callback được tự động bảo đảm xuất hiện trong `suppressed`.
+**Answer:** By the `CompletionStage` contract, **the source error takes precedence**. Do not assume the callback error is guaranteed to appear in `suppressed`.
 
-### Bài 5 — Thành công với null
+### Exercise 5 — Succeeding With Null
 
-`CompletableFuture.completedFuture(null)` có phải là thất bại vì callback nhìn thấy `value == null`?
+Is `CompletableFuture.completedFuture(null)` a failure because the callback sees `value == null`?
 
-**Đáp án:** Không. `error == null` mới là dấu hiệu callback thấy thành công. Đây là trường hợp bình thường của nhiều `CompletableFuture<Void>`.
+**Answer:** No. `error == null` is the signal that the callback saw success. This is normal for many `CompletableFuture<Void>` stages.
 
-### Bài 6 — Chọn `handle` hay `whenComplete`
+### Exercise 6 — Choosing `handle` or `whenComplete`
 
-Bạn cần biến mọi lỗi thành chuỗi `"unavailable"` để UI hiển thị, và mọi thành công thành `"available: " + value`. API nào thích hợp?
+You need to turn every error into the string `"unavailable"` for UI display, and every success into `"available: " + value`. Which API fits?
 
-**Đáp án:** `handle((v,e) -> e == null ? "available: " + v : "unavailable")` vì nó **trả một giá trị mới** cho cả hai trạng thái; `whenComplete` chỉ dùng để quan sát.
+**Answer:** `handle((v,e) -> e == null ? "available: " + v : "unavailable")` because it **returns a new value** for both states; `whenComplete` is only for observation.
 
-### Bài 7 — Callback chậm trên nhánh chính
+### Exercise 7 — Slow Callback on the Main Branch
 
-Một request có pipeline `fetch().whenCompleteAsync(audit,pool).thenApply(render)`. Audit mất 4 giây, fetch trả ngay. Render có phải chờ audit không?
+A request has the pipeline `fetch().whenCompleteAsync(audit,pool).thenApply(render)`. Audit takes 4 seconds; fetch returns immediately. Must render wait for audit?
 
-**Đáp án:** Có, vì `thenApply(render)` phụ thuộc vào stage trả về bởi `whenCompleteAsync`. Nếu muốn nhánh business không chờ audit, tách các dependent từ `fetch()`, đồng thời quản lý giám sát lỗi và độ bền của nhánh telemetry.
+**Answer:** Yes, because `thenApply(render)` depends on the stage returned by `whenCompleteAsync`. If the business branch should not wait for audit, branch dependents separately off `fetch()`, while still managing error monitoring and telemetry durability.
 
-### Bài 8 — Quan sát lỗi trước/sau phục hồi
+### Exercise 8 — Observing Errors Before vs. After Recovery
 
-Tại sao `source.whenComplete(observe).exceptionally(recover)` cho metric khác `source.exceptionally(recover).whenComplete(observe)`?
+Why do `source.whenComplete(observe).exceptionally(recover)` and `source.exceptionally(recover).whenComplete(observe)` produce different metrics?
 
-**Đáp án:** Observer đầu nhìn thấy lỗi gốc, observer sau nhìn thấy kết quả đã phục hồi nếu recovery thành công. Cả hai cách có thể đúng nhưng đo những chỉ tiêu khác nhau.
+**Answer:** The first observer sees the original error, while the second sees the recovered result if recovery succeeded. Both can be valid, but they measure different metrics.
 
-### Bài 9 — Cancellation
+### Exercise 9 — Cancellation
 
-Hủy một `CompletableFuture` có nghĩa callback `whenComplete` chắc chắn chạy với `error == null` và `value == null`?
+Does cancelling a `CompletableFuture` mean the `whenComplete` callback definitely runs with `error == null` and `value == null`?
 
-**Đáp án:** Không. Cancellation là exceptional completion; callback nhận lỗi liên quan đến `CancellationException`. Dependent stage có thể bọc nó bằng `CompletionException`. Hủy không tự rollback side effect.
+**Answer:** No. Cancellation is exceptional completion; the callback receives an error related to `CancellationException`. Dependent stages may wrap it in `CompletionException`. Cancellation does not roll back side effects.
 
-### Bài 10 — Quan sát không làm đổi dữ liệu mutable
+### Exercise 10 — Observing Without Mutating Mutable Data
 
-Stage trả một `List<String>` có thể sửa. Callback `whenComplete` làm `list.clear()`, nhưng không ném. Stage có giữ nguyên kết quả theo hợp đồng không?
+A stage returns a mutable `List<String>`. The `whenComplete` callback calls `list.clear()` without throwing. Does the stage preserve the result per contract?
 
-**Đáp án:** Về kết cục `CompletableFuture`, stage vẫn có cùng đối tượng tham chiếu; **nhưng nội dung list đã bị sửa**. Vì vậy “quan sát không thay ý nghĩa” đòi callback chỉ đọc hoặc sử dụng snapshot/kiểu bất biến.
+**Answer:** In terms of `CompletableFuture` completion, the stage still holds the same object reference; **yet the list's contents were mutated**. Thus "observing without changing meaning" requires read-only callbacks or snapshots/immutable types.
 
-## 16. Checklist code review
+## 16. Code Review Checklist
 
-- [ ] `whenComplete` chỉ dùng để quan sát, không dùng để phục hồi hoặc biến đổi kết quả?
-- [ ] Callback có thể ném không; nếu có, hậu quả với stage phụ thuộc đã được xử lý?
-- [ ] Nguồn thất bại vẫn đi tới caller/recovery theo hợp đồng?
-- [ ] Đã test source thành công, thất bại, thành công null và cancellation?
-- [ ] Khi cả nguồn và callback đều lỗi, đã biết lỗi nguồn được ưu tiên?
-- [ ] Đã phân biệt `handle`, `exceptionally`, `thenApply`, `thenAccept` và `whenComplete`?
-- [ ] Observer đặt trước/sau fallback đúng phạm vi metric?
-- [ ] Observer đặt sau mọi bước cần được đo như một operation?
-- [ ] Nếu dùng `whenCompleteAsync`, executor có lifecycle, backpressure và policy rejection?
-- [ ] Có tránh block I/O trong callback non-async/completion thread?
-- [ ] Nhánh business có thật sự phải chờ action quan sát hay nên tách dependency?
-- [ ] Khi tách nhánh, đã xác định cách theo dõi lỗi và độ tin cậy telemetry?
-- [ ] Side effect observer có thread-safe, không đổi DTO/shared state?
-- [ ] Không phụ thuộc vào thread name hoặc thứ tự hai nhánh không có ràng buộc?
-- [ ] Error logging có xử lý `CompletionException` và cancellation theo nguồn cụ thể?
-- [ ] Dữ liệu log đã được hạn chế/redact để tránh lộ thông tin nhạy cảm?
-- [ ] Audit bắt buộc có kiến trúc lưu tin cậy thay vì chỉ một callback best-effort?
-- [ ] Mã Java và kết quả stdout được biên dịch, chạy và đối chiếu thực tế?
+- [ ] Is `whenComplete` used only for observation, not recovery or result transformation?
+- [ ] Can the callback throw; if so, are consequences for dependent stages handled?
+- [ ] Do source failures still reach callers/recovery per contract?
+- [ ] Are source success, failure, null success, and cancellation tested?
+- [ ] When both source and callback fail, is it understood that the source error takes precedence?
+- [ ] Are `handle`, `exceptionally`, `thenApply`, `thenAccept`, and `whenComplete` properly distinguished?
+- [ ] Is the observer placed before or after fallback to match the intended metric scope?
+- [ ] Is the observer placed after all steps that should be measured as one operation?
+- [ ] If using `whenCompleteAsync`, does the executor have lifecycle, backpressure, and rejection policies?
+- [ ] Is blocking I/O avoided inside non-async callbacks / completion threads?
+- [ ] Should the business branch truly wait for the observation action, or should dependencies be branched?
+- [ ] When branching, are error tracking and telemetry reliability defined?
+- [ ] Are observer side effects thread-safe without mutating DTOs or shared state?
+- [ ] Is code free of dependencies on thread names or ordering across unconstrained branches?
+- [ ] Does error logging handle `CompletionException` and cancellation per specific source?
+- [ ] Is logged data restricted/redacted to prevent leaking sensitive info?
+- [ ] Do mandatory audits have a reliable storage architecture rather than a single best-effort callback?
+- [ ] Have the Java code and stdout results been compiled, run, and verified in practice?
 
-**Kết luận:** `CompletableFuture.whenComplete` là công cụ **quan sát cả thành công và thất bại mà không chủ động ánh xạ kết quả**, không phải phương pháp xử lý lỗi. Nếu callback hoàn thành bình thường, stage trả về giữ cùng kết quả hoặc sự thất bại nguồn; nếu callback ném, stage phụ thuộc có thể thất bại khác với nguồn. `whenCompleteAsync` quyết định nơi chạy observer nhưng không tự loại bỏ dependency chờ. Muốn bảo toàn ngữ nghĩa nghiệp vụ, dùng callback ngắn, an toàn, không thay đổi kết quả mutable và đặt ở đúng ranh giới đo lường.
+**Conclusion:** `CompletableFuture.whenComplete` is a tool for **observing both success and failure without actively mapping the result**, not an error-handling method. When the callback completes normally, the returned stage preserves the source's result or failure; when the callback throws, the dependent stage may fail differently from the source. `whenCompleteAsync` controls where the observer runs without eliminating the waiting dependency. To preserve business semantics, keep callbacks short and safe, never mutate mutable results, and place observers at the right measurement boundary.
 
-### Tài liệu chính thức còn được hỗ trợ
+### Currently Supported Official Documentation
 
-- [`CompletionStage` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html): `whenComplete` và `whenCompleteAsync`; quy tắc ưu tiên lỗi nguồn, phân biệt `handle` và `exceptionally`.
-- [`CompletableFuture` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): triển khai các stage phụ thuộc, chính sách non-async/async, `join`/`get`, cancellation và executor.
-- [`BiConsumer` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/BiConsumer.html): callback nhận hai tham số và không trả giá trị.
-- [`CompletionException` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionException.html): wrapper cho exceptional completion của các stage.
-- [`Executor` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executor.html): chạy tác vụ và chính sách chấp nhận.
-- [`CancellationException` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CancellationException.html): biểu diễn hủy future.
+- [`CompletionStage` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionStage.html): `whenComplete` and `whenCompleteAsync`; source-error precedence rules, distinguishing `handle` and `exceptionally`.
+- [`CompletableFuture` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): dependent stage implementation, non-async/async policies, `join`/`get`, cancellation, and executors.
+- [`BiConsumer` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/function/BiConsumer.html): callback taking two arguments and returning no value.
+- [`CompletionException` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionException.html): wrapper for exceptional completion of stages.
+- [`Executor` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executor.html): running tasks and admission policies.
+- [`CancellationException` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CancellationException.html): representing future cancellation.

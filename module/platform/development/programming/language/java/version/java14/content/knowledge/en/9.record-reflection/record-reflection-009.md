@@ -1,23 +1,23 @@
-# Kiểm tra thư viện ánh xạ dữ liệu hỗ trợ record chính thức
+# Verifying Official Record Support in Data-Mapping Libraries
 
-## Mục tiêu
+## Goal
 
-Java `record` có cấu trúc rõ ràng và có API **reflection** chuẩn, nhưng điều đó **không đồng nghĩa mọi thư viện ánh xạ dữ liệu (data mapping)** tự động hiểu cách tạo một đối tượng `record`. Khi chuyển JSON, hàng SQL hoặc một DTO sang `record`, thư viện phải có khả năng đọc **record components**, xác định **canonical constructor**, liên kết tên/kiểu dữ liệu với đúng tham số và xây dựng đối tượng mà không dựa vào setter của JavaBean.
+A Java `record` has a clean structure and standard **reflection** APIs, yet that **does not mean every data-mapping library** automatically knows how to construct a `record` object. When converting JSON, SQL rows, or DTOs into a `record`, the library must be able to read **record components**, locate the **canonical constructor**, bind field names/types to the right parameters, and build instances without relying on JavaBean setters.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt **JDK có thể phản chiếu record** với **thư viện bên ngoài tuyên bố hỗ trợ record chính thức**.
-- Kiểm tra đúng phiên bản JDK và phiên bản thư viện **thực sự được giải quyết trong build**, thay vì chỉ nhìn tên dependency trong source.
-- Đọc tài liệu nhà phát triển, release notes và phạm vi hỗ trợ của thư viện (JSON, mapper DTO, JDBC, ORM).
-- Tự viết **compatibility smoke test** chứng minh serialize/deserialze, khởi tạo qua canonical constructor, mapping danh sách, validation và trường hợp lỗi.
-- Nhận diện những bẫy về tên component, annotations, null, generic type, nested records, Java Platform Module System (JPMS) và native image.
-- Đưa ra quyết định triển khai có kiểm chứng: tiếp tục dùng thư viện, nâng cấp, thêm adapter tùy biến hoặc thay đổi loại dữ liệu đích.
+- Distinguish **JDK ability to reflect on records** from **third-party libraries claiming official record support**.
+- Verify the exact JDK version and library version **actually resolved in the build**, rather than merely looking at dependency names in source.
+- Read vendor documentation, release notes, and library support scope (JSON, DTO mappers, JDBC, ORM).
+- Write a **compatibility smoke test** proving serialization/deserialization, canonical constructor instantiation, list mapping, validation, and error cases.
+- Spot pitfalls around component names, annotations, nulls, generic types, nested records, the Java Platform Module System (JPMS), and native images.
+- Make a verified implementation decision: keep the library, upgrade, add a custom adapter, or change the target data type.
 
-**Ngữ cảnh phiên bản:** `record` xuất hiện dưới dạng preview trong Java 14 và trở thành tính năng **chính thức từ Java 16** ([JEP 395](https://openjdk.org/jeps/395)). Ví dụ của bài chạy **Java 17+** theo cú pháp record chuẩn, không dùng `--enable-preview` hay cơ chế reflection tự chế đã lỗi thời. Các phiên bản thư viện cụ thể được nêu là phiên bản có bằng chứng hỗ trợ; khi áp dụng ở dự án thực, vẫn cần kiểm tra tài liệu của chính phiên bản đã cài.
+**Version context:** `record` appeared in preview in Java 14 and became an **official feature in Java 16** ([JEP 395](https://openjdk.org/jeps/395)). The examples in this lesson run on **Java 17+** using standard record syntax, without `--enable-preview` or outdated DIY reflection hacks. Specific library versions mentioned are versions with documented evidence of support; in real projects, always check the documentation of the exact installed version.
 
-## 1. Vì sao nhận diện `record` chưa đủ để ánh xạ dữ liệu?
+## 1. Why Identifying a `record` Is Not Enough for Data Mapping
 
-Một record được khai báo như sau:
+Consider a record declared as follows:
 
 ~~~java
 public record OrderDto(String orderId, int units) {
@@ -29,33 +29,33 @@ public record OrderDto(String orderId, int units) {
 }
 ~~~
 
-Đoạn này là **định nghĩa kiểu minh họa**, đặt trong tệp `OrderDto.java` nếu dùng `public record` ở cấp cao nhất. Nó có hai component: `orderId` và `units`; canonical constructor nhận (`String`, `int`) đúng thứ tự đó.
+This is an **illustrative type definition**, placed in `OrderDto.java` if used as a top-level `public record`. It has two components: `orderId` and `units`; the canonical constructor accepts (`String`, `int`) in that exact order.
 
-Java tạo các accessor `orderId()` và `units()`, **không bắt buộc phải có** `getOrderId()`, `getUnits()` hoặc các setter như một JavaBean thông thường. Component fields là `private final`; record **không có một no-argument constructor ngầm định** chỉ vì nó là kiểu dữ liệu.
+Java generates accessors `orderId()` and `units()`, and **does not require** `getOrderId()`, `getUnits()`, or setters like a regular JavaBean. Component fields are `private final`; a record **does not have an implicit no-argument constructor** merely because it is a data type.
 
-Do đó:
+Therefore:
 
-- Thư viện chỉ biết tạo object bằng **`new T()` + `setX(...)`** có thể thất bại khi target là record.
-- Thư viện hỗ trợ record có thể **đọc component metadata**, chọn constructor phù hợp và truyền các giá trị đã convert theo đúng thứ tự/tên.
-- Thư viện tạo được instance nhưng **làm mất/null hóa một trường**, không xử lý danh sách generic, hoặc bỏ qua constructor validation vẫn **chưa đạt yêu cầu mapping của ứng dụng**.
-- Thư viện hỗ trợ record trong **đầu vào JSON** chưa chắc hỗ trợ dùng record như **entity có identity và lifecycle trong ORM**.
+- A library that only knows how to construct objects via **`new T()` + `setX(...)`** can fail when the target is a record.
+- A library supporting records can **read component metadata**, pick the right constructor, and pass converted values in the right order/names.
+- A library that instantiates an object yet **drops/nulls a field**, mishandles generic lists, or bypasses constructor validation still **fails the application's mapping requirements**.
+- A library supporting records for **JSON input** does not necessarily support using records as **ORM entities with identity and lifecycle**.
 
-Cần phân biệt ba lớp năng lực:
+Distinguish three capability layers:
 
-| Lớp kiểm tra | Câu hỏi | Có đủ để kết luận thư viện hỗ trợ record không? |
+| Verification layer | Question | Enough to conclude the library supports records? |
 |---|---|---|
-| JDK reflection | `Class.isRecord()`, `getRecordComponents()`, canonical constructor có hoạt động? | **Không.** Chỉ chứng minh JVM/JDK thấy metadata record. |
-| Cam kết từ thư viện | Tài liệu chính thức có ghi serialize/deserialize/map **Java records** không? Từ phiên bản nào, chiều nào? | **Chưa đủ một mình.** Cần kiểm tra đúng artifact/configuration và use case. |
-| Kiểm thử thực tế | Dùng dependency đã giải quyết trong build, round-trip và negative cases có đúng không? | **Có sức thuyết phục nhất** cho phạm vi được kiểm thử; không khẳng định các trường hợp chưa thử. |
+| JDK reflection | Do `Class.isRecord()`, `getRecordComponents()`, and canonical constructor lookup work? | **No.** Only proves the JVM/JDK sees record metadata. |
+| Library commitment | Does official documentation state serialize/deserialize/map support for **Java records**? From which version, in which direction? | **Not sufficient alone.** Must verify exact artifact/configuration and use cases. |
+| Practical testing | Using the resolved dependency in the build, do round-trip and negative cases behave properly? | **Most convincing** for the tested scope; does not prove untested cases. |
 
-**Ý nghĩa “hỗ trợ chính thức”:** Tính năng phải được người duy trì thư viện **ghi nhận trong tài liệu, release notes hoặc hướng dẫn API**, thay vì chỉ có một ví dụ cộng đồng chạy được bằng cách mở private fields/`Unsafe`. Việc thử nghiệm thành công là bằng chứng bổ sung, **không thay thế** cam kết hỗ trợ/phiên bản từ nhà cung cấp.
+**Meaning of "official support":** The feature must be **documented by library maintainers in docs, release notes, or API guides**, rather than merely having a community snippet that happens to work by opening private fields/`Unsafe`. Successful testing is supporting evidence, **not a substitute** for vendor support/version commitments.
 
-## 2. JDK reflection tiêu chuẩn dành cho record
+## 2. Standard JDK Reflection for Records
 
-Java hiện đại có API chính thức:
+Modern Java provides official APIs:
 
 ~~~java
-// Đoạn trích minh họa; giả sử OrderDto đã được khai báo.
+// Illustrative excerpt; assumes OrderDto is already declared.
 Class<?> type = OrderDto.class;
 boolean record = type.isRecord();
 
@@ -68,18 +68,18 @@ for (java.lang.reflect.RecordComponent component : components) {
 }
 ~~~
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `Class.isRecord()` cho biết lớp có phải `record` theo JVM hay không.
-- `Class.getRecordComponents()` trả các component theo thứ tự khai báo khi lớp là record; với kiểu không phải record, phương thức trả `null`.
-- Mỗi `RecordComponent` có `getName()`, `getType()`, `getGenericType()`, `getAccessor()` và API đọc annotations.
-- `Class.getDeclaredConstructor(...)` cho phép tìm constructor có các kiểu tham số tương ứng với components (bao gồm canonical constructor).
-- `getDeclaredConstructor(...)` **chỉ chứng minh constructor tồn tại**, không chứng minh mapping framework dùng đúng constructor hoặc được phép gọi nó trong mọi bối cảnh access/JPMS.
+- `Class.isRecord()` tells whether a class is a `record` according to the JVM.
+- `Class.getRecordComponents()` returns components in declaration order when the class is a record; for non-record types, it returns `null`.
+- Each `RecordComponent` has `getName()`, `getType()`, `getGenericType()`, `getAccessor()`, and annotation-reading APIs.
+- `Class.getDeclaredConstructor(...)` lets you find a constructor with parameter types matching the components (including the canonical constructor).
+- `getDeclaredConstructor(...)` **only proves the constructor exists**; it does not prove a mapping framework uses that constructor or is permitted to invoke it across all access/JPMS contexts.
 
-Ví dụ nhận diện constructor:
+Constructor lookup example:
 
 ~~~java
-// Đoạn trích minh họa; cần import java.lang.reflect.RecordComponent.
+// Illustrative excerpt; requires import java.lang.reflect.RecordComponent.
 RecordComponent[] parts = OrderDto.class.getRecordComponents();
 Class<?>[] types = java.util.Arrays.stream(parts)
         .map(RecordComponent::getType)
@@ -88,81 +88,81 @@ Class<?>[] types = java.util.Arrays.stream(parts)
 var canonical = OrderDto.class.getDeclaredConstructor(types);
 ~~~
 
-Phần code trên **không yêu cầu gọi `setAccessible(true)`**; nó chỉ lấy metadata. Thử ép truy cập private constructor/fields và sửa trạng thái `final` bằng reflection không phải chiến lược tương thích record bền vững.
+The code above **does not require `setAccessible(true)`**; it only fetches metadata. Trying to force access to private constructors/fields and mutate `final` state via reflection is not a sustainable record compatibility strategy.
 
-**Kiểm tra annotations đúng nơi:** Một số annotation trên component có thể xuất hiện trên field, accessor, constructor parameter và/hoặc record component tùy `@Target` và quy tắc lan truyền. Mỗi thư viện có chiến lược đọc metadata riêng. Nếu mapping phụ thuộc `@JsonProperty`, `@SerializedName` hoặc một annotation của ORM, phải kiểm thử hành vi **thực tế**, không chỉ thấy một annotation tồn tại ở nơi khác qua reflection.
+**Check annotations in the right place:** Some annotations on a component can appear on the field, accessor, constructor parameter, and/or record component depending on `@Target` and propagation rules. Each library has its own metadata-reading strategy. If mapping relies on `@JsonProperty`, `@SerializedName`, or an ORM annotation, test **actual behavior**, not merely seeing an annotation present elsewhere via reflection.
 
-## 3. Xác nhận phạm vi hỗ trợ theo loại thư viện
+## 3. Confirming Support Scope by Library Category
 
-Không nên đưa ra kết luận chung “thư viện X hỗ trợ record” mà bỏ qua **dạng ánh xạ**, **phiên bản** và **vai trò của record**.
+Do not make a blanket claim that "library X supports records" while ignoring **mapping direction/kind**, **version**, and **the record's role**.
 
-| Thư viện/hướng dùng | Bằng chứng hỗ trợ chính thức | Phạm vi cần xác minh trong dự án |
+| Library / approach | Official support evidence | Scope to verify in your project |
 |---|---|---|
-| **Gson** (JSON ↔ record) | [Gson 2.10 changelog](https://github.com/google/gson/blob/main/CHANGELOG.md) ghi hỗ trợ **serialize và deserialize Java records trên Java 16+**. | Đúng artifact `com.google.code.gson:gson`, phiên bản đã resolved, generic lists, naming policy, null, TypeAdapter tùy biến. |
-| **Jackson** (JSON ↔ record) | [Jackson 2.12 release notes](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.12) ghi hỗ trợ `java.lang.Record`; Jackson **2.x còn được duy trì**, **3.x là dòng mới**. | Xác minh **đúng major**: Jackson 2.x dùng nhóm/package `com.fasterxml.jackson`; Jackson 3.x dùng `tools.jackson` ở nhiều module/API, không nâng cấp bằng cách chỉ đổi version. Kiểm tra annotations/modules và round-trip. |
-| **MapStruct** (object ↔ DTO/record) | [MapStruct reference](https://mapstruct.org/documentation/reference-guide/) và [release notes 1.6.3](https://mapstruct.org/news/2024-11-09-mapstruct-1_6_3_bug-fix-released/) có hỗ trợ mapping Java records. | Đây là **mapper sinh mã lúc biên dịch**. Test annotation processor, tạo target qua constructor, source/target names, chính sách null. Không suy ra nó tự xử lý JSON/SQL. |
-| **Spring JDBC `DataClassRowMapper`** (SQL row → record) | [Javadoc `DataClassRowMapper`](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/core/DataClassRowMapper.html) ghi rõ Java records là “data class” được map qua constructor có tên tham số. | Kiểm tra target là top-level hoặc static nested class; tên cột/alias, kiểu JDBC, null cho primitive, constructor mapping, hiệu năng. |
-| **Hibernate ORM** (database mapping) | [Hibernate ORM guide — Embeddable objects](https://docs.hibernate.org/stable/orm/introduction/html_single/#entities-embeddable-objects) mô tả `@Embeddable record` như một **value component**. | **Không suy ra `record @Entity` tự nhiên được hỗ trợ.** Phân biệt embeddable, DTO projection, mapped entity, lazy-loading/identifier; xem tài liệu đúng version Hibernate/Jakarta Persistence. |
+| **Gson** (JSON ↔ record) | [Gson 2.10 changelog](https://github.com/google/gson/blob/main/CHANGELOG.md) documents support for **serializing and deserializing Java records on Java 16+**. | Exact artifact `com.google.code.gson:gson`, resolved version, generic lists, naming policy, nulls, custom `TypeAdapter`. |
+| **Jackson** (JSON ↔ record) | [Jackson 2.12 release notes](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.12) document `java.lang.Record` support; Jackson **2.x remains maintained**, **3.x is the new line**. | Verify **exact major**: Jackson 2.x uses group/package `com.fasterxml.jackson`; Jackson 3.x uses `tools.jackson` in many modules/APIs, so do not upgrade merely by changing a version number. Check annotations/modules and round-trip. |
+| **MapStruct** (object ↔ DTO/record) | [MapStruct reference](https://mapstruct.org/documentation/reference-guide/) and [1.6.3 release notes](https://mapstruct.org/news/2024-11-09-mapstruct-1_6_3_bug-fix-released/) support mapping Java records. | This is a **compile-time code-generating mapper**. Test annotation processor, target creation via constructor, source/target names, null policy. Do not assume it handles JSON/SQL automatically. |
+| **Spring JDBC `DataClassRowMapper`** (SQL row → record) | [`DataClassRowMapper` Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/core/DataClassRowMapper.html) explicitly documents Java records as "data classes" mapped via parameter-named constructors. | Verify target is top-level or static nested class; column names/aliases, JDBC types, nulls for primitives, constructor mapping, performance. |
+| **Hibernate ORM** (database mapping) | [Hibernate ORM guide — Embeddable objects](https://docs.hibernate.org/stable/orm/introduction/html_single/#entities-embeddable-objects) describes `@Embeddable record` as a **value component**. | **Do not assume `@Entity` records are naturally supported.** Distinguish embeddable, DTO projection, mapped entity, lazy-loading/identifier; consult docs for the exact Hibernate/Jakarta Persistence version. |
 
-**Đọc bảng đúng cách:**
+**How to read the table properly:**
 
-1. Tên thư viện không phải chứng cứ; **đúng module + version + mục tiêu dùng** mới quan trọng.
-2. Bằng chứng “hỗ trợ đọc/ghi JSON” không tương đương “có thể làm JPA entity”.
-3. Bằng chứng “có thể map một record đơn giản” chưa chứng minh mọi annotation, nested record, generic collection hoặc custom converter đều đúng.
-4. Khi dự án dùng framework quản lý dependencies (ví dụ Spring Boot BOM), version có hiệu lực thường do BOM/dependency management quyết định, không nhất thiết là phiên bản bạn nhìn thấy trong một tài liệu độc lập.
+1. A library name is not proof; **exact module + version + use case** matter.
+2. Evidence of "supporting JSON read/write" is not equivalent to "usable as a JPA entity."
+3. Evidence of "able to map a simple record" does not prove every annotation, nested record, generic collection, or custom converter works.
+4. When a project uses a dependency-management framework (e.g., Spring Boot BOM), the effective version is typically determined by the BOM/dependency management, not necessarily the version shown in standalone documentation.
 
-**Cập nhật phù hợp hệ sinh thái hiện đại:** Tại thời điểm soạn bài (2026), Gson 2.15.0 là một bản phát hành công khai trên Maven Central; Jackson 3.x được dự án Jackson giới thiệu là dòng thích hợp cho dự án mới, trong khi 2.x vẫn được duy trì. Đừng chọn thư viện “càng cũ càng dễ chạy”; dùng nhánh được bảo trì và tương thích với stack đang vận hành.
+**Modern ecosystem update:** At the time of writing (2026), Gson 2.15.0 is a public release on Maven Central; Jackson 3.x is presented by the Jackson project as the preferred line for new projects, while 2.x remains maintained. Do not pick "older just because it runs"; use a maintained branch compatible with your active stack.
 
-## 4. Quy trình kiểm tra một thư viện trước khi dùng
+## 4. Process for Evaluating a Library Before Use
 
-### Bước 1 — Xác định chính xác bài toán ánh xạ
+### Step 1 — Define the Exact Mapping Problem
 
-Ghi rõ:
+Specify:
 
-- **Nguồn:** JSON object, JSON array, một hàng JDBC, một entity, file CSV hay một object có sẵn?
-- **Đích:** record làm **DTO** trả từ API, record làm **request body**, record làm key hoặc record làm **embeddable**?
-- **Chiều:** chỉ serialize, chỉ deserialize, hay **hai chiều**?
-- **Dữ liệu:** primitive, `String`, `BigDecimal`, `LocalDate`, `enum`, danh sách generic, nested record, record có validation?
-- **Yêu cầu:** dữ liệu thiếu/null phải bị từ chối, cho phép trường chưa biết, tên cột camelCase/snake_case, module boundary, native-image?
+- **Source:** JSON object, JSON array, a JDBC row, an entity, a CSV file, or an existing object?
+- **Target:** record as API response **DTO**, record as **request body**, record as key, or record as **embeddable**?
+- **Direction:** serialize only, deserialize only, or **bidirectional**?
+- **Data:** primitives, `String`, `BigDecimal`, `LocalDate`, `enum`, generic lists, nested records, records with validation?
+- **Requirements:** missing/null data must be rejected, unknown fields allowed, camelCase/snake_case column names, module boundaries, native-image?
 
-Ví dụ câu hỏi tốt:
+Example of a good question:
 
-> “Gson 2.15.0 trên JDK 17 có deserialize JSON object thành `OrderDto(String orderId, int units)` bằng canonical constructor, rồi serialize ngược và từ chối số lượng không hợp lệ không?”
+> "Does Gson 2.15.0 on JDK 17 deserialize a JSON object into `OrderDto(String orderId, int units)` via the canonical constructor, serialize it back, and reject invalid quantities?"
 
-Câu hỏi này kiểm thử được. Câu “Gson có hỗ trợ Java 14 không?” vừa rộng vừa lẫn giữa **JDK**, **record preview** và **bản Gson**.
+This question is testable. Asking "Does Gson support Java 14?" is overly broad and conflates **JDK**, **preview records**, and **Gson versions**.
 
-### Bước 2 — Kiểm tra Java target và build dependency thực tế
+### Step 2 — Check the Java Target and Actual Build Dependencies
 
-- `java -version`: JDK chạy.
-- `javac --version`: compiler đang dùng.
-- `mvn dependency:tree`, hoặc `./gradlew dependencies --configuration runtimeClasspath`: thư viện được resolved, bao gồm transitives.
-- `mvn help:effective-pom` hoặc báo cáo dependency-management của framework: xem version do parent/BOM điều khiển.
-- Module JSON hoặc annotation processor phù hợp phải nằm ở classpath/processor path khi biên dịch và chạy.
+- `java -version`: runtime JDK.
+- `javac --version`: compiler in use.
+- `mvn dependency:tree`, or `./gradlew dependencies --configuration runtimeClasspath`: resolved libraries, including transitives.
+- `mvn help:effective-pom` or framework dependency-management report: inspect versions controlled by parent/BOM.
+- Appropriate JSON modules or annotation processors must be on the classpath/processor path during compilation and runtime.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~bash
 java -version
 mvn dependency:tree -Dincludes=com.google.code.gson:gson
 ~~~
 
-Với một project dùng Jackson, tra đầy đủ nhóm modules đi kèm. **Không giả định** có Jackson 3 chỉ vì thấy `jackson-core` có phiên bản 3.x trong một dependency, hoặc Jackson 2 tự động hoạt động cùng mọi dependency dùng package của Jackson 3.
+For a project using Jackson, inspect the full set of accompanying modules. **Do not assume** you have Jackson 3 merely because a transitive dependency pulls in a 3.x `jackson-core`, or that Jackson 2 works seamlessly with dependencies using Jackson 3 packages.
 
-### Bước 3 — Tìm nguồn chính thức
+### Step 3 — Consult Official Sources
 
-Thứ tự nên ưu tiên:
+Priority order:
 
-1. Documentation/release notes/changelog **từ tác giả hoặc nhà duy trì** của thư viện.
-2. Javadoc/reference guide và ví dụ do dự án bảo trì.
-3. Mã kiểm thử trong repository chính thức, đặc biệt với case mapping record.
-4. Issue tracker về giới hạn, regression và xử lý nâng cấp.
-5. Bài blog/Q&A cộng đồng chỉ là tham khảo thêm, **không thay thế** nguồn chính thức.
+1. Documentation/release notes/changelogs **from the library authors or maintainers**.
+2. Javadoc/reference guides and project-maintained examples.
+3. Test suites in the official repository, especially record-mapping cases.
+4. Issue trackers for known limitations, regressions, and upgrade guidance.
+5. Community blogs/Q&A are supplemental references only, **never a substitute** for official sources.
 
-Cần trích ra một kết luận cụ thể: **từ phiên bản nào**, **hỗ trợ chiều mapping nào**, **cần module/plugin nào**, **hạn chế nào**. Nếu tài liệu chỉ nói “POJO mapping” mà không đề cập record, **chưa được phép kết luận** record sẽ hoạt động chỉ vì record có accessor.
+Extract concrete facts: **since which version**, **which mapping direction**, **which modules/plugins are required**, and **what limitations exist**. If documentation mentions only "POJO mapping" without mentioning records, **you may not assume** records will work just because they have accessors.
 
-### Bước 4 — Kiểm tra JDK reflection nhận diện record
+### Step 4 — Verify JDK Reflection Recognizes the Record
 
-Trước khi đổ lỗi cho library, xác minh:
+Before blaming the library, verify:
 
 ~~~java
 System.out.println(OrderDto.class.isRecord());
@@ -170,41 +170,41 @@ System.out.println(
         java.util.Arrays.toString(OrderDto.class.getRecordComponents()));
 ~~~
 
-Đây chỉ là **sanity check metadata**, không phải chứng minh framework mapping thành công. Dùng `getRecordComponents()` và `getDeclaredConstructor(...)` nếu cần giải thích vì sao một thư viện có thể tạo record mà không có setter.
+This is only a **metadata sanity check**, not proof that framework mapping succeeds. Use `getRecordComponents()` and `getDeclaredConstructor(...)` if you need to explain why a library can instantiate records without setters.
 
-### Bước 5 — Viết smoke test hai chiều và negative test
+### Step 5 — Write Bidirectional Smoke Tests and Negative Tests
 
-Chọn một record nhỏ có constructor validation, một giá trị hợp lệ, một giá trị sai và một list generic; chạy bằng **dependency thực tế**.
+Pick a small record with constructor validation, one valid input, one invalid input, and a generic list; run with the **actual resolved dependency**.
 
-Kiểm tra tối thiểu:
+Minimum checks:
 
-- **Đọc:** JSON/dòng dữ liệu → record, đúng giá trị từng component.
-- **Ghi:** record → JSON/DTO, nội dung mong đợi (không nhất thiết dựa thứ tự thuộc tính JSON).
-- **Round-trip:** record → dữ liệu → record bằng `equals` khi định dạng được thiết kế bảo toàn thông tin.
-- **Sai dữ liệu:** validation trong canonical constructor có thực thi không?
-- **Generic:** `List<RecordType>` hoặc kiểu chứa record có được map đúng phần tử không?
-- **Hạn chế:** thiếu trường, null, sai kiểu, trường thừa, trường đổi tên, nested record, ngày/giờ.
+- **Read:** JSON/data row → record, exact values on every component.
+- **Write:** record → JSON/DTO, expected content (without necessarily relying on JSON property order).
+- **Round-trip:** record → data → record compared via `equals` when the format is designed to preserve data.
+- **Invalid data:** does validation in the canonical constructor actually execute?
+- **Generics:** is `List<RecordType>` or a container holding records mapped to the right element type?
+- **Edge cases:** missing fields, nulls, wrong types, extra fields, renamed fields, nested records, dates/times.
 
-### Bước 6 — Phân loại kết quả và ghi quyết định
+### Step 6 — Classify Results and Record the Decision
 
-| Kết quả | Cách xử lý |
+| Outcome | Action |
 |---|---|
-| Docs chính thức có hỗ trợ; smoke test và negative cases đều pass | Chấp nhận trong **phạm vi đã kiểm thử**, lưu version và test trong CI. |
-| Có hỗ trợ nhưng sai null/naming/format ngày | Cấu hình đúng module/naming strategy, converter hoặc type adapter; kiểm thử lại. |
-| Thư viện chỉ hỗ trợ một chiều | Dùng cho đúng chiều; chuyển đổi chiều còn lại bằng mapper khác hoặc adapter riêng. |
-| Thư viện không hỗ trợ record target mà chỉ setter-based JavaBean | Không cố sửa final fields bằng reflection/`Unsafe`; thay thư viện, nâng cấp hoặc chuyển sang DTO class phù hợp. |
-| Docs không nói rõ, thử nghiệm pass nhưng không có cam kết | Ghi rõ **chưa xác nhận chính thức**; đánh giá rủi ro nâng cấp và cân nhắc adapter có test. |
-| Muốn dùng record làm entity JPA trong khi tài liệu chỉ nói embeddable/DTO | Tách entity và immutable DTO/value record; không giả định các hạn chế JPA đã biến mất. |
+| Official docs confirm support; smoke test and negative cases pass | Accept within the **tested scope**, pin version and tests in CI. |
+| Supported, yet null/naming/date formatting behaves wrongly | Configure proper module/naming strategy, converter, or type adapter; retest. |
+| Library supports only one direction | Use for that direction only; handle the other direction with another mapper or custom adapter. |
+| Library lacks record target support and requires setter-based JavaBeans | Do not try mutating final fields via reflection/`Unsafe`; switch libraries, upgrade, or use an appropriate DTO class. |
+| Docs are unclear, experiment passes without vendor commitment | Document as **officially unconfirmed**; assess upgrade risk and consider tested adapters. |
+| Wanting to use a record as a JPA entity when docs only mention embeddable/DTO | Separate entities from immutable DTO/value records; do not assume JPA constraints disappeared. |
 
-## 5. Ví dụ kiểm chứng thật: Gson và Java 17
+## 5. Real Verification Example: Gson and Java 17
 
-Mục tiêu là chứng minh **cả metadata reflection và thực tế JSON mapping**. Ví dụ sử dụng:
+The goal is to prove **both reflection metadata and real JSON mapping**. This example uses:
 
-- **Java 17**: record chuẩn.
-- **Gson 2.15.0**: phiên bản công khai hiện hành khi soạn ví dụ, có dòng hỗ trợ record đã được tài liệu Gson xác nhận từ 2.10.
-- **Maven** để resolve dependency và chạy; không cần thư viện kiểm thử riêng.
+- **Java 17**: standard records.
+- **Gson 2.15.0**: current public release when writing this example, with record support documented by Gson since 2.10.
+- **Maven** to resolve the dependency and run; no separate test framework needed.
 
-### 5.1. Cấu trúc dự án
+### 5.1. Project Structure
 
 ~~~text
 record-mapping-check/
@@ -215,7 +215,7 @@ record-mapping-check/
             └── RecordMappingSupportCheck.java
 ~~~
 
-### 5.2. Tệp `pom.xml`
+### 5.2. The `pom.xml` File
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -259,11 +259,11 @@ record-mapping-check/
 </project>
 ~~~
 
-**Vì sao chỉ có một dependency?** `Gson` là thư viện JSON cần kiểm thử. Maven xử lý các dependency phụ và plugin tự động; không tự cấu hình `Unsafe` hoặc reflection hack để ép record hoạt động.
+**Why only one dependency?** `Gson` is the JSON library under test. Maven handles transitive dependencies and plugins automatically; do not configure `Unsafe` or reflection hacks to force records to work.
 
-**Trong dự án thật:** nếu framework cung cấp BOM/dependency management, hãy đồng bộ phiên bản với cấu hình được hỗ trợ thay vì gắn cứng dependency mới vào một tổ hợp chưa được kiểm thử. POM trên là một **project kiểm chứng độc lập**, không phải chỉ dẫn tự động nâng toàn bộ ứng dụng lên Gson 2.15.0.
+**In a real project:** if a framework provides a BOM/dependency management, align the version with the supported configuration rather than hardcoding a new dependency into an untested combination. The POM above is a **standalone verification project**, not an instruction to automatically upgrade an entire application to Gson 2.15.0.
 
-### 5.3. Tệp `src/main/java/RecordMappingSupportCheck.java`
+### 5.3. The `src/main/java/RecordMappingSupportCheck.java` File
 
 ~~~java
 import com.google.gson.Gson;
@@ -289,7 +289,7 @@ public class RecordMappingSupportCheck {
     public static void main(String[] args) throws Exception {
         Class<OrderDto> type = OrderDto.class;
 
-        // (1) JDK reflection: record shape và canonical constructor.
+        // (1) JDK reflection: record shape and canonical constructor.
         System.out.println("isRecord=" + type.isRecord());
         RecordComponent[] parts = type.getRecordComponents();
 
@@ -307,30 +307,30 @@ public class RecordMappingSupportCheck {
 
         Gson gson = new Gson();
 
-        // (2) JSON -> record: kiểm tra dữ liệu đến đúng components.
+        // (2) JSON -> record: verify data reaches exact components.
         OrderDto order = gson.fromJson(
                 "{\"orderId\":\"A-7\",\"units\":2}", OrderDto.class);
         System.out.println("read=" + order);
 
-        // (3) record -> JSON -> record: so sánh bằng equals của record.
+        // (3) record -> JSON -> record: compare using record equals.
         String json = gson.toJson(order);
         System.out.println("roundTrip=" +
                 order.equals(gson.fromJson(json, OrderDto.class)));
 
-        // (4) Generic list: giữ kiểu OrderDto, không chỉ List raw.
+        // (4) Generic list: preserve OrderDto type, not just raw List.
         Type listType = new TypeToken<List<OrderDto>>() {}.getType();
         List<OrderDto> rows = gson.fromJson(
                 "[{\"orderId\":\"A-7\",\"units\":2}]", listType);
         System.out.println("listSize=" + rows.size());
 
-        // (5) Negative test: canonical constructor phải từ chối units=0.
+        // (5) Negative test: canonical constructor must reject units=0.
         boolean invalidRejected;
         try {
             gson.fromJson(
                     "{\"orderId\":\"A-7\",\"units\":0}", OrderDto.class);
             invalidRejected = false;
         } catch (RuntimeException ex) {
-            // Không phụ thuộc lớp exception wrapper của phiên bản thư viện.
+            // Do not depend on wrapper exception class of a specific library version.
             invalidRejected = true;
         }
         System.out.println("invalidRejected=" + invalidRejected);
@@ -338,17 +338,17 @@ public class RecordMappingSupportCheck {
 }
 ~~~
 
-**Điểm QA quan trọng:** `invalidRejected=true` chỉ chứng minh lời gọi đã ném một `RuntimeException` ở trường hợp dữ liệu sai. Khi làm kiểm thử sản phẩm, nên kiểm tra sâu **nguyên nhân** và kiểu ngoại lệ cụ thể để phân biệt lỗi validation đúng chủ đích với lỗi mapping/visibility không mong muốn. Trong ví dụ ngắn này, các đường thành công và reflection đều chạy trước negative test, làm kết luận đáng tin cậy hơn.
+**Important QA note:** `invalidRejected=true` only proves the call threw a `RuntimeException` on the invalid input case. In production test suites, inspect the deeper **cause** and exact exception type to distinguish intentional validation errors from unexpected mapping/visibility failures. In this short example, the happy paths and reflection checks run before the negative test, making the conclusion more reliable.
 
-### 5.4. Chạy và đầu ra
+### 5.4. Running and Output
 
-Trong thư mục chứa `pom.xml`:
+In the directory containing `pom.xml`:
 
 ~~~bash
 mvn -q compile exec:java
 ~~~
 
-**Đầu ra thực tế đã kiểm chứng bằng Maven và Java compiler sử dụng `release 17`:**
+**Actual output verified with Maven and Java compiler using `release 17`:**
 
 ~~~text
 isRecord=true
@@ -360,205 +360,205 @@ listSize=1
 invalidRejected=true
 ~~~
 
-**Diễn giải chính xác:**
+**Exact interpretation:**
 
-1. `isRecord=true` cho biết đây là record theo JDK.
-2. `components=orderId:String,units:int` chứng minh tên, kiểu và thứ tự các components.
-3. `canonical=true` cho biết constructor mang đúng kiểu tham số của các components tồn tại.
-4. `read=OrderDto[...]` chứng minh JSON đầu vào tạo đối tượng với hai giá trị mong đợi.
-5. `roundTrip=true` dùng `equals` của record, không phụ thuộc thứ tự hai thuộc tính trong văn bản JSON.
-6. `listSize=1` cho thấy `TypeToken<List<OrderDto>>` cho phép biểu diễn kiểu phần tử generic khi deserialize.
-7. `invalidRejected=true` là kết quả khi JSON cung cấp `units=0`, trái invariant `units > 0` trong canonical constructor.
+1. `isRecord=true` confirms this is a record according to the JDK.
+2. `components=orderId:String,units:int` verifies component names, types, and order.
+3. `canonical=true` confirms the constructor with matching component parameter types exists.
+4. `read=OrderDto[...]` proves input JSON creates the object with the two expected values.
+5. `roundTrip=true` uses record `equals`, independent of property order in JSON text.
+6. `listSize=1` shows `TypeToken<List<OrderDto>>` preserves the generic element type during deserialization.
+7. `invalidRejected=true` is the result when JSON supplies `units=0`, violating the `units > 0` invariant in the canonical constructor.
 
-**Phạm vi kết luận hợp lệ:** Test này xác nhận Gson 2.15.0 với record ví dụ trên chạy theo các đường đã kiểm thử. Nó **không** có nghĩa mọi record generic phức tạp, mọi annotation, mọi giá trị `null`, mọi cấu hình runtime hoặc mọi thư viện khác đều được hỗ trợ như nhau.
+**Valid scope of conclusion:** This test confirms Gson 2.15.0 works with the example record along the tested paths. It **does not** mean every complex generic record, every annotation, every `null` value, every runtime configuration, or every other library is supported equally.
 
-## 6. Mở rộng checklist test để kiểm tra “hỗ trợ chính thức” trong hệ thống
+## 6. Expanding the Test Checklist to Verify "Official Support" in Your System
 
-Bài test trên là điểm khởi đầu. Khi đưa record vào API thực, tạo các test nhỏ có tên và kỳ vọng riêng.
+The test above is a starting point. When introducing records into a real API, create small, named tests with explicit expectations.
 
-| Test | Đầu vào hoặc thao tác | Điều cần khẳng định |
+| Test | Input or operation | What to assert |
 |---|---|---|
-| Record nguyên thủy | `record Pair(String key, int value)` | Tạo đúng canonical constructor, không cần setter. |
-| Record một component | `record Code(String value)` từ `{"value":"A"}` | JSON object hay scalar được xử lý đúng **theo hợp đồng phiên bản và cấu hình**. |
-| Đổi tên thuộc tính | JSON `"order_id"`, component `orderId` | Naming strategy/annotation thật sự áp dụng với record. |
-| Record lồng record | `record Outer(Inner inner)` | Mapped đúng inner, không thay bằng `Map` không định kiểu. |
-| Generic collection | `List<OrderDto>` | Phần tử là `OrderDto`, không chỉ `LinkedTreeMap` hay `Map`. |
-| Dữ liệu thiếu | Thiếu `units` hoặc `orderId` | Giá trị mặc định/null hoặc báo lỗi **đúng chính sách**; không âm thầm coi “missing” là hợp lệ. |
-| Explicit `null` | `{"orderId":null,"units":2}` | Bị từ chối/được xử lý đúng theo validation và cách framework bọc lỗi. |
-| Sai kiểu | `{"units":"not-number"}` | Chuyển đổi số lỗi rõ ràng; không trả giá trị sai âm thầm. |
-| Trường thừa | JSON có `"extra":...` | Theo cấu hình, bỏ qua hoặc báo lỗi; không mặc định tất cả library giống nhau. |
-| Kiểu ngày giờ | `LocalDate`, `Instant` | Đúng module/adapter và chuẩn hóa timezone theo thiết kế. |
-| Invariant giữa fields | `start < end` trong compact constructor | Mapping không bỏ qua constructor validation. |
-| Access/nested type | Top-level, `public static` nested record | Mapping được trong môi trường thực; phân biệt với local record/record private. |
-| Module/native image | Ứng dụng có `module-info.java` hoặc native build | Cấu hình `opens`/reflection/metadata phù hợp với library, không lỗi lúc deploy. |
-| Tính ổn định khi nâng cấp | Chạy cùng test trên release hiện hành + dependency tree | Bắt regression về naming, constructor, coercion, annotation handling. |
+| Primitive record | `record Pair(String key, int value)` | Uses exact canonical constructor, no setters needed. |
+| Single-component record | `record Code(String value)` from `{"value":"A"}` | JSON object vs. scalar handled correctly **per version contract and config**. |
+| Renamed property | JSON `"order_id"`, component `orderId` | Naming strategy/annotation actually applies to records. |
+| Nested record | `record Outer(Inner inner)` | Mapped to exact inner record, not replaced with untyped `Map`. |
+| Generic collection | `List<OrderDto>` | Elements are `OrderDto`, not merely `LinkedTreeMap` or `Map`. |
+| Missing data | Missing `units` or `orderId` | Default/null or error reported **per policy**; never silently treat "missing" as valid. |
+| Explicit `null` | `{"orderId":null,"units":2}` | Rejected/handled according to validation and how the framework wraps errors. |
+| Wrong type | `{"units":"not-number"}` | Numeric conversion fails clearly; never silently returns wrong values. |
+| Unknown fields | JSON contains `"extra":...` | Ignored or rejected per configuration; never assume all libraries behave identically. |
+| Date/time types | `LocalDate`, `Instant` | Proper module/adapter and timezone normalization per design. |
+| Cross-field invariant | `start < end` in compact constructor | Mapping does not bypass constructor validation. |
+| Access/nested type | Top-level, `public static` nested record | Mapped properly in real environment; distinguish from local or private records. |
+| Module/native image | App has `module-info.java` or native build | Proper `opens`/reflection/metadata config for the library, no deploy-time errors. |
+| Upgrade stability | Run same tests on current release + dependency tree | Catch regressions in naming, constructors, coercion, and annotation handling. |
 
-**Không nên dùng duy nhất `assertNotNull(result)`:** một đối tượng record không null vẫn có thể sai `units` hoặc `orderId`, nhất là khi dữ liệu đến từ schema thay đổi. So sánh **từng component** và thực hiện kiểm thử lỗi có chủ đích.
+**Do not rely solely on `assertNotNull(result)`:** a non-null record object can still have wrong `units` or `orderId`, especially when data arrives from changing schemas. Compare **each component** and include deliberate failure tests.
 
-### Một cách viết test phản chứng tốt
+### A Good Counterexample Test
 
-Với mã Gson ở phần 5, thay riêng JSON:
+Using the Gson code from Section 5, swap only the JSON:
 
 ~~~json
 {"orderId":"A-7","units":0}
 ~~~
 
-Nếu `units > 0` là bất biến, mapping phải **không tạo ra một `OrderDto` hợp lệ giả**. Khi framework bọc ngoại lệ từ constructor, test nên xác minh nguyên nhân nội bộ (nếu API cho phép) và tránh kết luận “hỗ trợ” chỉ từ việc nó ném bất kỳ exception nào.
+If `units > 0` is an invariant, mapping must **not create a bogus valid `OrderDto`**. When a framework wraps constructor exceptions, tests should check the underlying cause (if API permits) and avoid concluding "support" solely because some exception was thrown.
 
-Nếu thiếu `units`, **không tự giả định** thư viện sẽ ném lỗi. Với một primitive `int`, các thư viện/configuration khác nhau có thể dùng giá trị mặc định hoặc có chính sách thiếu thuộc tính riêng. Đây là lý do bắt buộc kiểm thử “missing” tách biệt với “explicit null”.
+If `units` is missing, **do not assume** the library will throw an error. For a primitive `int`, different libraries/configurations may use a default value or have distinct missing-property policies. This is why "missing" must be tested separately from "explicit null."
 
-## 7. Đi sâu theo từng nhóm mapper
+## 7. Deep Dive by Mapper Category
 
-### 7.1. Gson và Jackson — JSON mapping
+### 7.1. Gson and Jackson — JSON Mapping
 
-Cả Gson và Jackson đều là thư viện JSON, nhưng **API và chính sách mặc định không giống nhau**.
+Both Gson and Jackson are JSON libraries, yet their **APIs and default policies differ**.
 
-- **Gson:** tài liệu changelog chính thức nêu hỗ trợ record từ 2.10 khi JVM là Java 16 trở lên; dùng `Gson.toJson` và `Gson.fromJson`. Với generic, truyền `TypeToken` hoặc `Type` đủ thông tin.
-- **Jackson:** record support được thêm ở Jackson 2.12, với khả năng đọc/ghi bằng record accessors/constructor. Với một record chỉ có **một component**, Jackson 2.12 thay đổi mặc định để dùng **property-based binding**; đừng dựa vào hành vi kiểu “scalar” của một bản rất cũ.
-- **Jackson major 3:** dự án Jackson đã đổi namespace của nhiều module/API sang `tools.jackson` và yêu cầu Java 17+. Nếu đang duy trì Spring hoặc hệ thống dùng Jackson 2.x, nâng version phải dựa trên **compatibility guide**, không chỉ thay một chữ số ở POM. Chọn nhánh bảo trì phù hợp hệ sinh thái, không trộn Java packages và annotation modules tùy ý.
+- **Gson:** official changelog documents record support since 2.10 on Java 16+; use `Gson.toJson` and `Gson.fromJson`. For generics, pass `TypeToken` or a sufficiently detailed `Type`.
+- **Jackson:** record support was added in Jackson 2.12, enabling reading/writing via record accessors/constructors. For **single-component records**, Jackson 2.12 changed the default to **property-based binding**; do not rely on scalar-like behavior from very old versions.
+- **Jackson major 3:** the Jackson project changed the namespace of many modules/APIs to `tools.jackson` and requires Java 17+. If maintaining Spring or systems on Jackson 2.x, version upgrades must follow the **compatibility guide**, not just changing a digit in the POM. Choose the maintained branch fitting your ecosystem, and do not mix Java packages and annotation modules arbitrarily.
 
-Ví dụ khai báo kiểu cho JSON:
+Example type declaration for JSON:
 
 ~~~java
 record CustomerResponse(String customerId, int points) {}
 ~~~
 
-Đoạn trên **chỉ minh họa kiểu**, không phải chương trình đầy đủ. Thư viện JSON cần map tên thuộc tính JSON vào `customerId`, `points` và truyền đúng giá trị cho constructor; không thể giả định sẽ gọi setter `setCustomerId` vì record không có setter.
+This snippet **only illustrates the type**, not a full program. The JSON library must map JSON property names to `customerId`, `points` and pass exact values to the constructor; it cannot assume it will call a `setCustomerId` setter because records have no setters.
 
-Các tiêu chí riêng cho JSON còn gồm: chính sách null, bỏ qua/không bỏ qua trường lạ, hỗ trợ `enum`, kiểu thời gian, serialization format và cấu hình naming strategy.
+JSON-specific criteria also include: null handling, ignoring/rejecting unknown properties, `enum` support, date/time types, serialization formats, and naming-strategy configuration.
 
-### 7.2. MapStruct — object-to-object mapping lúc biên dịch
+### 7.2. MapStruct — Compile-Time Object-to-Object Mapping
 
-MapStruct sinh mã ánh xạ tại **compile time**. Với target record, generated mapper thường phải đi theo kiểu **constructor-based mapping** thay vì setter-based mapping.
+MapStruct generates mapping code at **compile time**. For a record target, the generated mapper typically uses **constructor-based mapping** rather than setter-based mapping.
 
-Điều cần kiểm tra:
+What to check:
 
-1. Version `mapstruct` **và** `mapstruct-processor`.
-2. Annotation processing đã bật và class generated thực sự xuất hiện.
-3. Source property được tìm đúng tên; target component được truyền đúng vào constructor.
-4. Chuyển đổi `null`, kiểu số, collection, nested DTO và mapping custom theo chính sách.
-5. Code generated compile và unit tests pass trên đúng JDK project dùng.
+1. Versions of both `mapstruct` **and** `mapstruct-processor`.
+2. Annotation processing is enabled and the generated class actually appears.
+3. Source properties match by name; target components are passed properly to the constructor.
+4. `null` conversion, numeric types, collections, nested DTOs, and custom mappings follow policy.
+5. Generated code compiles and unit tests pass on the exact JDK used by the project.
 
-**Không suy ra** “MapStruct hỗ trợ Java records” tức là nó xử lý luôn JSON hoặc nắm mọi chính sách ORM. Nó ánh xạ giữa object được định nghĩa trong Java; JSON parsing và persistence là trách nhiệm của tầng khác.
+**Do not infer** from "MapStruct supports Java records" that it also handles JSON or knows ORM policies. It maps between Java-defined objects; JSON parsing and persistence are responsibilities of other layers.
 
-### 7.3. Spring JDBC — ánh xạ hàng SQL
+### 7.3. Spring JDBC — Mapping SQL Rows
 
-Spring cung cấp `DataClassRowMapper` với tài liệu chính thức ghi hỗ trợ Java records (cùng với Kotlin data classes và lớp có constructor theo tên tham số). Ví dụ minh họa API:
+Spring provides `DataClassRowMapper`, whose official documentation states support for Java records (alongside Kotlin data classes and classes with parameter-named constructors). Illustrative API snippet:
 
 ~~~java
-// Đoạn trích, không độc lập; cần Spring JDBC trên classpath.
+// Excerpt, not standalone; requires Spring JDBC on the classpath.
 record UserRow(long id, String displayName) {}
 
 var rowMapper =
         new org.springframework.jdbc.core.DataClassRowMapper<>(UserRow.class);
 ~~~
 
-Lưu ý **quan trọng về phạm vi kiểu**: Javadoc yêu cầu class target là **top-level hoặc static nested**. `UserRow` bên trên là record cấp tệp nếu khai báo ngoài một phương thức; không dùng **local record bên trong method** làm target mặc định rồi suy ra sẽ hoạt động. Khi dùng SQL:
+**Important note on type scope:** Javadoc requires the target class to be **top-level or static nested**. `UserRow` above is a file-level record if declared outside a method; do not use a **local record inside a method** as the default target and assume it will work. When using SQL:
 
-- `SELECT user_id AS id, display_name AS display_name` phải có quy tắc nối tên tương thích với `id` và `displayName` (kiểm tra behavior thực tế theo library).
-- Null từ database vào component primitive cần chính sách rõ ràng.
-- Kiểu JDBC và kiểu Java phải chuyển đổi được, nhất là ngày/giờ, `BigDecimal`, UUID.
-- `DataClassRowMapper` ưu tiên tính tiện dụng hơn hiệu năng tối đa; với hot path quan trọng, custom `RowMapper` có thể thích hợp.
+- `SELECT user_id AS id, display_name AS display_name` must follow name-matching rules compatible with `id` and `displayName` (verify actual behavior per library).
+- Nulls from the database into primitive components require an explicit policy.
+- JDBC types and Java types must be convertible, especially dates/times, `BigDecimal`, and UUIDs.
+- `DataClassRowMapper` prioritizes convenience over maximum throughput; on critical hot paths, a custom `RowMapper` may be preferable.
 
-Đây là **mapping từ SQL row sang object**, không tự biến record thành một JPA entity.
+This is **SQL-row-to-object mapping**, and does not turn a record into a JPA entity.
 
-### 7.4. Hibernate ORM — phân biệt record value và entity
+### 7.4. Hibernate ORM — Distinguishing Value Records from Entities
 
-JPA/Hibernate quản lý **entity identity, lifecycle, dirty checking và quan hệ persistence**. Một record có các component fields final và không có no-arg constructor tự sinh; nó phù hợp với **value object/DTO** hơn là một mutable entity truyền thống.
+JPA/Hibernate manages **entity identity, lifecycle, dirty checking, and persistence relationships**. A record has final component fields and no generated no-arg constructor; it fits a **value object/DTO** far better than a traditional mutable entity.
 
-Tài liệu Hibernate hiện đại cho phép dùng record làm **`@Embeddable`** trong ngữ cảnh được hỗ trợ:
+Modern Hibernate documentation allows using records as **`@Embeddable`** in supported contexts:
 
 ~~~java
-// Đoạn minh họa, chỉ dùng trong project đã cấu hình Jakarta Persistence/Hibernate.
+// Illustrative snippet; use only in projects configured with Jakarta Persistence/Hibernate.
 @jakarta.persistence.Embeddable
 public record Name(String firstName, String lastName) {}
 ~~~
 
-Với record embeddable, yêu cầu no-args constructor được xử lý theo khả năng của Hibernate phiên bản phù hợp. **Không tự suy ra** từ ví dụ này rằng `@Entity public record User(...)` là mapping entity đầy đủ hoặc portable theo mọi chuẩn Jakarta Persistence.
+For embeddable records, the no-args constructor requirement is handled according to the capabilities of the corresponding Hibernate version. **Do not infer** from this example that `@Entity public record User(...)` is a complete or portable entity mapping across all Jakarta Persistence specifications.
 
-Nếu cần trả record từ truy vấn, cân nhắc **DTO projection** bằng constructor/projection API được ORM hỗ trợ; đó là một bài toán khác với persist record như entity.
+If you need to return records from queries, consider **DTO projections** using ORM-supported constructor/projection APIs; that is a different problem from persisting records as entities.
 
-**Quy tắc thực dụng:** Trước khi đổi entity class sang record, kiểm tra chính xác: có cần identity/proxy/no-arg constructor không, lazy loading thế nào, phiên bản Hibernate và Jakarta Persistence là gì, kiểu dữ liệu đó là entity hay immutable value/DTO? Đừng trộn vai trò.
+**Practical rule:** Before converting an entity class into a record, check carefully: does it need identity/proxies/no-arg constructors, how does lazy loading work, which Hibernate and Jakarta Persistence versions are in use, and is the type an entity or an immutable value/DTO? Do not mix roles.
 
-## 8. Những lỗi thường gặp khi đánh giá record compatibility
+## 8. Common Mistakes When Evaluating Record Compatibility
 
-| Sai lầm | Hậu quả | Cách kiểm tra/sửa |
+| Mistake | Consequence | How to check/fix |
 |---|---|---|
-| Thấy `clazz.isRecord() == true` rồi kết luận framework map được | Reflection JDK hoạt động nhưng mapper có thể vẫn đòi setter/no-arg constructor | Chạy deserialize/map thực tế với dependency hiện dùng. |
-| Chỉ thử serialize mà không thử deserialize | Thư viện có thể ghi JSON từ accessor nhưng không khởi tạo record | Test hai chiều, nhất là canonical constructor và dữ liệu thiếu. |
-| Dựa vào câu trả lời cộng đồng mà bỏ qua phiên bản | Kết quả đúng với một release nhưng sai trên release project dùng | Chỉ dùng official docs/release notes đúng version và test. |
-| Dùng dependency do BOM kéo về mà không biết | Code theo tài liệu phiên bản khác, hành vi null/naming khác | Đọc dependency tree và effective POM/Gradle graph. |
-| Cố gọi setter trên record | Record không có setters theo component | Dùng mapper có constructor-based record support. |
-| Giả định `@JsonProperty` hoặc `@Column` luôn được mọi thư viện đọc giống nhau | Tên component bị map nhầm; annotations ở nhiều target khác nhau | Kiểm tra tài liệu annotation, đặt test đổi tên và chạy đúng provider. |
-| Mapping thành công nhưng bỏ qua invariant | Record chứa giá trị sai, dữ liệu âm hoặc null | Thêm compact constructor validation, test negative cases. |
-| Dùng `List.class` thay vì generic token | Mất kiểu phần tử, phần tử thành `Map` hoặc kiểu trung gian | Dùng `TypeToken<List<T>>` (Gson) hay generic type API tương đương. |
-| Giả định JSON object một trường tương đương JSON scalar | Khác contract và có thể đổi giữa versions | Kiểm thử đúng JSON shape, cấu hình creator khi thư viện hỗ trợ. |
-| Giả định SQL mapper và JSON mapper có cùng naming convention | Sai `snake_case` ↔ `camelCase`, null hoặc kiểu ngày | Test từng tầng và aliases/converters cụ thể. |
-| Cho rằng `@Embeddable record` đồng nghĩa `@Entity record` | Lỗi mô hình ORM, proxy/lifecycle/identity | Tách DTO/value record khỏi entity, đối chiếu guide đúng version. |
-| Dựa vào reflection mở field final/`Unsafe` | Mất invariant, vi phạm module encapsulation, dễ vỡ ở JDK mới | Ưu tiên canonical constructor và adapter chính thức. |
-| Không kiểm tra JPMS/native-image | Chạy local JVM được nhưng lỗi khi deploy | Kiểm thử môi trường build/runtime thực, cấu hình metadata và quyền truy cập cần thiết. |
-| Kết luận “hỗ trợ mọi record” sau một smoke test | Bỏ sót generic, nested, recursive, null và custom adapter | Có ma trận compatibility theo các cấu trúc thực dùng. |
+| Seeing `clazz.isRecord() == true` and concluding the framework can map it | JDK reflection works, yet the mapper may still require setters/no-arg constructors | Run actual deserialization/mapping with the current dependency. |
+| Testing serialization only without testing deserialization | Library may write JSON from accessors yet fail to instantiate records | Test both directions, especially canonical constructors and missing data. |
+| Relying on community answers while ignoring versions | Works on one release yet fails on the release the project uses | Use only official docs/release notes for the exact version and test. |
+| Using a BOM-managed dependency unknowingly | Coding against docs of a different version with different null/naming behavior | Inspect dependency tree and effective POM/Gradle graph. |
+| Trying to call setters on a record | Records have no component setters | Use a mapper with constructor-based record support. |
+| Assuming `@JsonProperty` or `@Column` is read identically by all libraries | Component names map wrongly; annotations apply at different targets | Check annotation docs, add rename tests, and run with the actual provider. |
+| Mapping succeeds while bypassing invariants | Record holds invalid, negative, or null data | Add compact constructor validation and test negative cases. |
+| Using `List.class` instead of a generic token | Element type is lost, becoming `Map` or intermediate types | Use `TypeToken<List<T>>` (Gson) or equivalent generic type API. |
+| Assuming a single-field JSON object equals a JSON scalar | Different contract and may vary across versions | Test exact JSON shape and configure creators when supported. |
+| Assuming SQL mappers and JSON mappers share naming conventions | Mismatched `snake_case` ↔ `camelCase`, nulls, or date types | Test each layer and specific aliases/converters. |
+| Thinking `@Embeddable record` means `@Entity record` | ORM model failure around proxies/lifecycle/identity | Keep DTO/value records separate from entities; check exact version guide. |
+| Relying on reflection to open final fields/`Unsafe` | Breaks invariants, violates module encapsulation, fragile on newer JDKs | Prefer canonical constructors and official adapters. |
+| Failing to test JPMS/native-image | Works on local JVM yet fails on deployment | Test on real build/runtime targets, configuring required metadata and access rights. |
+| Concluding "supports all records" after one smoke test | Misses generics, nested, recursive, null, and custom adapters | Maintain a compatibility matrix for structures actually used. |
 
-## 9. Checklist dùng để quyết định trong code review
+## 9. Decision Checklist for Code Reviews
 
-Khi một pull request muốn thay JavaBean DTO bằng record, có thể ghi bảng sau trong phần mô tả:
+When a pull request proposes replacing JavaBean DTOs with records, you can include the following table in the description:
 
-| Hạng mục | Bằng chứng cần có |
+| Item | Required evidence |
 |---|---|
-| **JDK** | Java target/runtime từ 16+; dự án biên dịch/có thể chạy record chuẩn, ví dụ `--release 17`. |
-| **Vai trò dữ liệu** | JSON request/response, mapper DTO, SQL row mapper hay ORM embeddable? Không nhập nhằng với entity. |
-| **Thư viện & module** | Tên artifact, resolved version, processor/add-on modules đã xác nhận. |
-| **Chứng cứ chính thức** | URL release note/Javadoc có nêu rõ record support và phạm vi. |
-| **Mapping hợp lệ** | Đọc/ghi đúng components, không mất dữ liệu và không phụ thuộc thứ tự JSON object. |
-| **Canonical constructor** | Có được gọi và kiểm tra bất biến? Dữ liệu sai bị từ chối đúng cách? |
-| **Biên dữ liệu** | Missing/null, tên thuộc tính, kiểu số, ngày giờ, generic, nested, unknown property được thử. |
-| **Môi trường chạy** | Unit + integration test trên JVM/module/native target thực tế. |
-| **Nâng cấp** | CI giữ regression tests; có kế hoạch xử lý khác biệt major version. |
+| **JDK** | Java target/runtime 16+; project compiles/runs standard records, e.g. `--release 17`. |
+| **Data role** | JSON request/response, DTO mapper, SQL row mapper, or ORM embeddable? Not conflated with entity. |
+| **Library & modules** | Artifact name, resolved version, confirmed processors/add-on modules. |
+| **Official evidence** | Release note/Javadoc URL explicitly stating record support and scope. |
+| **Valid mapping** | Reads/writes exact components without data loss or relying on JSON object key order. |
+| **Canonical constructor** | Invoked and checks invariants? Invalid data properly rejected? |
+| **Data boundaries** | Missing/null, property names, numeric types, dates/times, generics, nesting, unknown properties tested. |
+| **Runtime environment** | Unit + integration tests on actual target JVM/module/native setup. |
+| **Upgrades** | CI keeps regression tests; plan exists for major version differences. |
 
-**Quy tắc kết luận:** Viết “*Gson 2.15.0 hỗ trợ JSON ↔ `OrderDto` của dự án, đã thử read/write/list/validation trên JDK 17*” thì có thể kiểm chứng. Không nên viết “*bất kỳ thư viện mapping nào cũng hỗ trợ record vì Java 14 có record*”.
+**Conclusion rule:** Writing "*Gson 2.15.0 supports JSON ↔ `OrderDto` in this project, tested read/write/list/validation on JDK 17*" is verifiable. Never write "*any mapping library supports records because Java 14 has records*."
 
-## 10. Bài luyện tập
+## 10. Practice Exercises
 
-**Câu 1 — Reflection hay mapping?** `OrderDto.class.isRecord()` trả `true`, nhưng mapper báo không tìm thấy setter `setUnits`. Có thể kết luận gì?
+**Question 1 — Reflection or mapping?** `OrderDto.class.isRecord()` returns `true`, yet the mapper reports it cannot find setter `setUnits`. What can you conclude?
 
-**Đáp án:** JDK nhận diện record chính xác, nhưng mapper hiện tại chưa chứng minh có record constructor mapping. Xem official docs của đúng phiên bản, kiểm tra configuration; có thể cần nâng cấp hoặc thay mapper. Không thêm setter để sửa record.
+**Answer:** The JDK recognizes the record accurately, but the current mapper has not demonstrated record constructor mapping. Check official docs for the exact version and review configuration; you may need to upgrade or switch mappers. Do not add setters to "fix" the record.
 
-**Câu 2 — Thư viện khác nhiệm vụ.** Dự án dùng MapStruct 1.6.3 để đổi entity sang DTO record, nhưng deserialize JSON thành DTO lỗi. MapStruct đã “không hỗ trợ record” chưa?
+**Question 2 — Different library responsibilities.** A project uses MapStruct 1.6.3 to convert entities into record DTOs, yet deserializing JSON into DTOs fails. Does MapStruct "not support records"?
 
-**Đáp án:** Chưa. MapStruct xử lý object-to-object mapping ở compile time; JSON deserialize do thư viện HTTP/JSON như Gson hoặc Jackson. Phải xác định tầng lỗi và kiểm tra đúng thư viện.
+**Answer:** No. MapStruct handles compile-time object-to-object mapping; JSON deserialization belongs to the HTTP/JSON library such as Gson or Jackson. Isolate the failing layer and inspect the right library.
 
-**Câu 3 — Dùng record với Hibernate.** Một nhóm thấy tài liệu Hibernate cho phép `@Embeddable record Name(...)` và muốn chuyển mọi `@Entity` thành record. Đây có phải kết luận hợp lệ không?
+**Question 3 — Using records with Hibernate.** A team sees Hibernate docs allowing `@Embeddable record Name(...)` and wants to convert every `@Entity` into a record. Is this a valid conclusion?
 
-**Đáp án:** Không. `@Embeddable` là value component; entity có yêu cầu identity và lifecycle riêng. Đối chiếu tài liệu đúng phiên bản và cân nhắc record cho DTO/value object/projection trước.
+**Answer:** No. `@Embeddable` is a value component; entities have distinct identity and lifecycle requirements. Consult docs for the exact version and consider records for DTOs/value objects/projections first.
 
-**Câu 4 — Record một component.** Một endpoint cũ nhận JSON scalar `"A-7"`, một endpoint mới dùng `record Code(String value)` và JSON object `{"value":"A-7"}`. Vì sao cần test trước khi nâng Jackson?
+**Question 4 — Single-component record.** An old endpoint receives JSON scalar `"A-7"`, while a new endpoint uses `record Code(String value)` and JSON object `{"value":"A-7"}`. Why test before upgrading Jackson?
 
-**Đáp án:** Jackson đã có thay đổi hành vi mặc định với **single-component records** từ 2.12 (properties-based binding). JSON scalar và JSON object là hai contract khác nhau; cần xác nhận version, config và compatibility với client.
+**Answer:** Jackson changed its default behavior for **single-component records** in 2.12 (property-based binding). JSON scalars and JSON objects are two different contracts; verify version, configuration, and client compatibility.
 
-**Câu 5 — Test âm tính.** Chỉ kiểm tra `gson.fromJson(validJson, OrderDto.class) != null` đã đủ chưa?
+**Question 5 — Negative testing.** Is checking `gson.fromJson(validJson, OrderDto.class) != null` sufficient?
 
-**Đáp án:** Chưa. Kiểm tra giá trị từng component, round-trip, null/missing fields, generic list và việc constructor validation từ chối dữ liệu sai. Một object không null có thể chứa dữ liệu không hợp lệ.
+**Answer:** No. Verify every component value, round-trip, null/missing fields, generic lists, and that constructor validation rejects invalid data. A non-null object can still hold invalid data.
 
-**Câu 6 — Version conflict.** Dependency trực tiếp là Gson 2.15.0 nhưng runtime chọn một Gson khác theo dependency management. Nên báo “đã test Gson 2.15.0 trên production” chưa?
+**Question 6 — Version conflict.** Direct dependency is Gson 2.15.0, yet runtime picks another Gson version via dependency management. Should you report "tested Gson 2.15.0 in production"?
 
-**Đáp án:** Không. Phải xem **resolved runtime dependency**, sửa xung đột hoặc test đúng dependency mà runtime thật nạp. Tên version trong một file build chưa đủ chứng minh.
+**Answer:** No. Inspect the **resolved runtime dependency**, resolve the conflict, or test the exact dependency loaded at runtime. A version string in one build file is not enough proof.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [OpenJDK — JEP 395: Records](https://openjdk.org/jeps/395): records được chuẩn hóa tại Java 16.
-- [Oracle Java 17 API — `Class.isRecord()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#isRecord()): API nhận diện record.
-- [Oracle Java 17 API — `Class.getRecordComponents()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#getRecordComponents()): API đọc components.
-- [Oracle Java 17 API — `RecordComponent`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/RecordComponent.html): tên, kiểu, generic type, accessor và annotations.
-- [Gson changelog](https://github.com/google/gson/blob/main/CHANGELOG.md): hỗ trợ JSON serialize/deserialize Java records từ 2.10 trên Java 16+.
-- [Gson releases](https://github.com/google/gson/releases): thông tin phát hành, gồm các bản 2.15.x hiện đại.
-- [Gson User Guide](https://github.com/google/gson/blob/main/UserGuide.md): cách dùng API, dependency và generic type.
-- [Jackson Release 2.12](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.12): hỗ trợ `java.lang.Record` và trường hợp record một component.
-- [Jackson Project Portal](https://github.com/FasterXML/jackson): nhánh 2.x/3.x, tình trạng duy trì và hướng dẫn nâng major version.
-- [MapStruct Reference Guide](https://mapstruct.org/documentation/reference-guide/): generator mapper và hỗ trợ các kiểu target/source.
-- [MapStruct 1.6.3 release notes](https://mapstruct.org/news/2024-11-09-mapstruct-1_6_3_bug-fix-released/): các sửa lỗi liên quan tới record mapping.
-- [Spring JDBC DataClassRowMapper Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/core/DataClassRowMapper.html): hỗ trợ Java record qua constructor mapping và giới hạn target type.
-- [Hibernate ORM — A Short Guide](https://docs.hibernate.org/stable/orm/introduction/html_single/): mô hình `@Embeddable` với record và khác biệt entity/value component.
-- [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): cách dùng `--release` và kiểm tra mức Java.
-- [Maven Exec Plugin](https://www.mojohaus.org/exec-maven-plugin/): chạy chương trình Java trong project Maven.
+- [OpenJDK — JEP 395: Records](https://openjdk.org/jeps/395): records standardized in Java 16.
+- [Oracle Java 17 API — `Class.isRecord()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#isRecord()): record identification API.
+- [Oracle Java 17 API — `Class.getRecordComponents()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#getRecordComponents()): component retrieval API.
+- [Oracle Java 17 API — `RecordComponent`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/RecordComponent.html): name, type, generic type, accessor, and annotations.
+- [Gson changelog](https://github.com/google/gson/blob/main/CHANGELOG.md): JSON serialization/deserialization support for Java records since 2.10 on Java 16+.
+- [Gson releases](https://github.com/google/gson/releases): release info, including modern 2.15.x versions.
+- [Gson User Guide](https://github.com/google/gson/blob/main/UserGuide.md): API usage, dependencies, and generic types.
+- [Jackson Release 2.12](https://github.com/FasterXML/jackson/wiki/Jackson-Release-2.12): `java.lang.Record` support and single-component record handling.
+- [Jackson Project Portal](https://github.com/FasterXML/jackson): 2.x/3.x branches, maintenance status, and major-version upgrade guidance.
+- [MapStruct Reference Guide](https://mapstruct.org/documentation/reference-guide/): mapper generator and supported target/source types.
+- [MapStruct 1.6.3 release notes](https://mapstruct.org/news/2024-11-09-mapstruct-1_6_3_bug-fix-released/): bug fixes related to record mapping.
+- [Spring JDBC DataClassRowMapper Javadoc](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jdbc/core/DataClassRowMapper.html): Java record support via constructor mapping and target type restrictions.
+- [Hibernate ORM — A Short Guide](https://docs.hibernate.org/stable/orm/introduction/html_single/): `@Embeddable` model with records and entity/value component differences.
+- [Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/): using `--release` and verifying Java level.
+- [Maven Exec Plugin](https://www.mojohaus.org/exec-maven-plugin/): running Java programs in a Maven project.
 
-**Ghi nhớ:** **Java reflection thấy record không có nghĩa data mapper hỗ trợ record chính thức.** Hãy tìm bằng chứng từ nhà cung cấp cho **đúng module/phiên bản/phạm vi**, đối chiếu dependency runtime, rồi chạy smoke test **constructor + đọc/ghi + generic + dữ liệu sai**. Chỉ chấp nhận kết luận tương thích cho những trường hợp đã được kiểm chứng và đưa các kiểm thử đó vào CI.
+**Takeaway:** **Java reflection seeing a record does not mean a data mapper officially supports records.** Look for vendor evidence covering the **exact module/version/scope**, verify resolved runtime dependencies, and then run smoke tests covering **constructor + read/write + generics + invalid data**. Accept compatibility conclusions only for verified cases and keep those tests in CI.

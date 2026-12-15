@@ -1,68 +1,68 @@
-# Khác biệt giữa chuẩn hóa Unicode với đổi hoa, thường trong Java
+# Differences Between Unicode Normalization and Case Conversion in Java
 
-**Chuẩn hóa Unicode (Unicode normalization)** và **đổi chữ hoa/chữ thường (case conversion)** là hai phép biến đổi **khác mục đích, khác quy tắc và khác hệ quả**. Một phép giải quyết các cách biểu diễn Unicode tương đương ở mức ký tự; phép kia thay đổi dạng chữ theo quy tắc chữ hoa/chữ thường, có thể phụ thuộc ngôn ngữ. Không nên thay thế chúng cho nhau.
+**Unicode normalization** and **case conversion** are two transformations with **different goals, different rules, and different consequences**. One resolves equivalent Unicode representations at the character level; the other changes letter casing according to uppercase/lowercase rules, which may be language-dependent. They should not be used interchangeably.
 
-Ví dụ, `"é"` (ký tự `U+00E9`) và `"e\u0301"` (chữ `e` rồi dấu sắc kết hợp `U+0301`) trông giống nhau nhưng là hai chuỗi mã khác nhau. `Normalizer.normalize(..., NFC)` có thể đưa chúng về cùng dạng. Trong khi đó, `"TITLE".toLowerCase(Locale.ROOT)` biến thành `"title"`, nhưng **không tự đưa các dấu kết hợp về dạng NFC**, và việc chuẩn hóa NFC **không tự đổi chữ hoa thành chữ thường**.
+For example, `"é"` (character `U+00E9`) and `"e\u0301"` (the letter `e` followed by combining acute accent `U+0301`) look alike yet are two different code sequences. `Normalizer.normalize(..., NFC)` brings them to the same form. Meanwhile, `"TITLE".toLowerCase(Locale.ROOT)` becomes `"title"`, but **does not automatically normalize combining marks to NFC**, and NFC normalization **does not convert uppercase letters to lowercase**.
 
-Trong Java hiện hành, sử dụng `java.text.Normalizer` cho NFC/NFD/NFKC/NFKD, `String.toLowerCase(Locale)`/`toUpperCase(Locale)` cho biến đổi dạng chữ, và các API so sánh thích hợp cho ý định của ứng dụng. **Từ JDK 26**, `String.equalsFoldCase` còn hỗ trợ *full Unicode case folding* cho so sánh không phân biệt hoa/thường. Các API cơ bản đã có trong Java 17+, vẫn được sử dụng trên JDK 27.
+In current Java, use `java.text.Normalizer` for NFC/NFD/NFKC/NFKD, `String.toLowerCase(Locale)`/`toUpperCase(Locale)` for letter case transformation, and appropriate comparison APIs for your application's intent. **Starting from JDK 26**, `String.equalsFoldCase` also supports *full Unicode case folding* for case-insensitive comparison. The core APIs have been present in Java 17+ and remain supported in JDK 27.
 
-Bài học tập trung vào sự khác nhau, kết quả thực tế trên Java 17+, thứ tự áp dụng khi cần cả hai, trường hợp tiếng Việt/Turkish/ß, và rủi ro khi dùng các phép biến đổi để tạo khóa định danh hoặc tìm kiếm.
+This lesson focuses on the differences, actual Java 17+ behavior, order of operations when both are needed, Vietnamese/Turkish/ß cases, and risks when using transformations to build identifier or search keys.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Giải thích được vì sao hai chuỗi hiển thị giống nhau vẫn có thể `equals()==false`.
-2. Phân biệt **canonical equivalence** và **compatibility equivalence**; chọn đúng NFC, NFD, NFKC hoặc NFKD.
-3. Phân biệt chuẩn hóa với `toLowerCase`, `toUpperCase` và **case folding**.
-4. Chọn đúng `Locale.ROOT` hay locale của người dùng khi đổi hoa/thường.
-5. Biết giới hạn của `equalsIgnoreCase` trên Java 17+ và API `equalsFoldCase` từ JDK 26.
-6. Thiết kế so sánh/tìm kiếm có chính sách rõ ràng, tránh mất dấu tiếng Việt, xung đột khóa và lỗi bảo mật.
-7. Tự biên dịch/chạy chương trình Java 17+ kiểm tra trực tiếp các trường hợp dễ nhầm.
+1. Explain why two visually identical strings can still return `equals()==false`.
+2. Distinguish **canonical equivalence** and **compatibility equivalence**; pick NFC, NFD, NFKC, or NFKD appropriately.
+3. Distinguish normalization from `toLowerCase`, `toUpperCase`, and **case folding**.
+4. Choose properly between `Locale.ROOT` and a user locale when converting case.
+5. Know the limitations of `equalsIgnoreCase` in Java 17+ and the `equalsFoldCase` API introduced in JDK 26.
+6. Design comparisons and searches with clear policies, avoiding lost Vietnamese accents, key collisions, and security bugs.
+7. Compile and run a Java 17+ program to directly verify commonly confused cases.
 
-## 2. Mô hình tư duy: mã Unicode, cách biểu diễn, kiểu chữ
+## 2. Mental Model: Unicode Codes, Representation, Letter Case
 
-Một `String` Java chứa dãy **UTF-16 code units**. Unicode còn có khái niệm **code point**, **combining mark** và **grapheme cluster** (đơn vị mà người dùng cảm nhận như một ký tự). Những mức này không phải lúc nào cũng là một:
+A Java `String` holds a sequence of **UTF-16 code units**. Unicode also has concepts of **code point**, **combining mark**, and **grapheme cluster** (the unit a user perceives as one character). These levels are not always identical:
 
-- `"é"` dựng sẵn: một code point `U+00E9`.
-- `"e\u0301"`: hai code points `U+0065 U+0301`.
-- Cả hai có thể hiển thị giống `é` trong font/giao diện hỗ trợ.
-- `String.equals` so **đúng dãy UTF-16 code units**, không so nét chữ nhìn thấy hay equivalence Unicode.
-- `String.length()` đếm **UTF-16 code units**, không phải số “chữ” trong ngôn ngữ tự nhiên.
-- Một code point ngoài Basic Multilingual Plane thường được biểu diễn bằng **surrogate pair** (hai `char`), còn một grapheme có thể gồm nhiều code points.
+- Precomposed `"é"`: one code point `U+00E9`.
+- `"e\u0301"`: two code points `U+0065 U+0301`.
+- Both can display as `é` in supporting fonts and UIs.
+- `String.equals` compares **exact UTF-16 code unit sequences**, not visible strokes or Unicode equivalence.
+- `String.length()` counts **UTF-16 code units**, not the number of natural-language “letters”.
+- A code point outside the Basic Multilingual Plane is normally represented by a **surrogate pair** (two `char`s), and a grapheme can consist of multiple code points.
 
-Ba thao tác cần tách biệt:
+Three operations to keep distinct:
 
-| Thao tác | Câu hỏi giải quyết | Ví dụ |
+| Operation | Question Addressed | Example |
 | --- | --- | --- |
-| **Unicode normalization** | Hai dãy code points có biểu diễn cùng nội dung theo một **normalization form** không? | `"é"` so với `"e\u0301"` bằng NFC/NFD. |
-| **Case conversion** | Dạng hoa/thường của chữ này theo quy tắc ngôn ngữ là gì? | `"Java"` → `"java"`, `"straße"` → `"STRASSE"` khi uppercase. |
-| **Caseless comparison / case folding** | Hai chuỗi được coi là giống nhau nếu bỏ qua khác biệt về case theo quy tắc nào? | `"Fuß"` và `"FUSS"` có full case-fold equivalence từ JDK 26. |
+| **Unicode normalization** | Do two code point sequences represent the same content under a **normalization form**? | `"é"` vs. `"e\u0301"` via NFC/NFD. |
+| **Case conversion** | What is the uppercase/lowercase form of this text under language rules? | `"Java"` → `"java"`, `"straße"` → `"STRASSE"` when uppercased. |
+| **Caseless comparison / case folding** | Under what rules are two strings considered equal when ignoring case differences? | `"Fuß"` and `"FUSS"` have full case-fold equivalence from JDK 26. |
 
-Một chuỗi có thể đã ở NFC mà vẫn chứa chữ hoa; một chuỗi đã lowercase vẫn có thể chưa ở NFC. Việc “nhìn giống nhau” cũng không đảm bảo là Unicode canonical equivalence: các ký tự giống hình nhưng thuộc script khác nhau có thể vẫn khác về mã và ý nghĩa.
+A string can already be in NFC while still containing uppercase letters; a lowercased string can still not be in NFC. “Looking alike” also does not guarantee Unicode canonical equivalence: visually similar characters from different scripts can still differ in code and meaning.
 
-## 3. Unicode normalization là gì?
+## 3. What Is Unicode Normalization?
 
-Unicode chuẩn định nghĩa nhiều cách biểu diễn một số ký tự hoặc chuỗi có thể được quy về dạng chuẩn. `java.text.Normalizer` triển khai quy tắc **Unicode Standard Annex #15 (UAX #15)** bằng bốn giá trị của `Normalizer.Form`.
+The Unicode Standard defines multiple representations for some characters or sequences that can be normalized to a canonical form. `java.text.Normalizer` implements **Unicode Standard Annex #15 (UAX #15)** via the four values of `Normalizer.Form`.
 
-| Form | Tên | Đặc điểm | Tình huống hữu ích |
+| Form | Name | Characteristics | Useful Situations |
 | --- | --- | --- | --- |
-| **NFD** | Canonical Decomposition | Tách ký tự dựng sẵn thành các thành phần canonical; sắp xếp dấu kết hợp theo quy tắc. | Phân tích code points, xử lý combining marks có chủ đích. |
-| **NFC** | Canonical Decomposition rồi Composition | Quy về dạng canonical **ghép khi có thể**; giữ khác biệt compatibility. | Biểu diễn ổn định cho dữ liệu văn bản thông thường, so sánh canonical. |
-| **NFKD** | Compatibility Decomposition | Bao gồm phân rã compatibility, có thể biến ligature/kiểu chữ trang trí thành dạng khác. | Một số công cụ tìm kiếm/đối chiếu có policy chấp nhận mất phân biệt compatibility. |
-| **NFKC** | Compatibility Decomposition rồi Composition | Quy về dạng ghép, đồng thời hợp nhất cả một số compatibility characters. | Chuẩn hóa đầu vào theo profile quy định rõ, ví dụ một số quy tắc tìm kiếm/định danh. |
+| **NFD** | Canonical Decomposition | Decomposes precomposed characters into canonical components; orders combining marks per rules. | Inspecting code points, deliberate processing of combining marks. |
+| **NFC** | Canonical Decomposition then Composition | Normalizes to canonical **composed form when possible**; preserves compatibility distinctions. | Stable representation for general text data, canonical comparison. |
+| **NFKD** | Compatibility Decomposition | Includes compatibility decomposition; can turn ligatures/styled letters into other forms. | Certain search/matching tools with a policy accepting loss of compatibility distinctions. |
+| **NFKC** | Compatibility Decomposition then Composition | Normalizes to composed form while also folding certain compatibility characters. | Input normalization under an explicitly defined profile, such as certain search/identifier rules. |
 
-**Canonical** không có nghĩa “xóa dấu”. Với `"é"` và `"e\u0301"`, NFC đưa về một dạng, NFD đưa về dạng phân tách. Cả hai vẫn **giữ dấu sắc**.
+**Canonical** does not mean “strip accents”. For `"é"` and `"e\u0301"`, NFC brings them to one form, NFD to the decomposed form. Both still **preserve the acute accent**.
 
-**Compatibility** có thể làm thay đổi sự phân biệt có ý nghĩa với ứng dụng. Ví dụ ký tự ligature `"ﬃ"` (`U+FB03`) có compatibility decomposition là chuỗi `"ffi"`; NFC thường **không** biến `ﬃ` thành `ffi`, nhưng NFKC thì có. Unicode normalization **không phải phép mã hóa có thể đảo ngược** từ bất kỳ dữ liệu gốc nào: nếu cần đúng từng code point ban đầu, giữ nguyên bản gốc.
+**Compatibility** can alter distinctions meaningful to an application. For example, the ligature `"ﬃ"` (`U+FB03`) has compatibility decomposition `"ffi"`; NFC generally **does not** convert `ﬃ` into `ffi`, whereas NFKC does. Unicode normalization **is not a reversible encoding** from arbitrary original data: if exact original code points are needed, keep the raw original.
 
-### 3.1. Dùng `Normalizer` trong Java
+### 3.1. Using `Normalizer` in Java
 
 ```java
 import java.text.Normalizer;
 import java.text.Normalizer.Form;
 
-// Mảnh code tích hợp vào một method có biến String input:
+// Snippet integrated inside a method having String variable input:
 String nfc  = Normalizer.normalize(input, Form.NFC);
 String nfd  = Normalizer.normalize(input, Form.NFD);
 String nfkc = Normalizer.normalize(input, Form.NFKC);
@@ -71,16 +71,16 @@ String nfkd = Normalizer.normalize(input, Form.NFKD);
 boolean alreadyNfc = Normalizer.isNormalized(input, Form.NFC);
 ```
 
-- `normalize(CharSequence, Form)` trả `String` sau biến đổi theo form.
-- `isNormalized(CharSequence, Form)` kiểm tra dữ liệu đã ở đúng form hay chưa.
-- `null` cho input hoặc form sẽ gây `NullPointerException`; validator API nên xác định policy cho input thiếu trước khi gọi.
-- Phần lớn use case cần **chọn một form nhất quán** thay vì lần nào cũng chuyển tất cả các form.
-- `Normalizer.normalize` không tự chuyển case, bỏ dấu, transliteration, làm sạch HTML hay kiểm tra Unicode spoofing.
+- `normalize(CharSequence, Form)` returns the transformed `String` per the form.
+- `isNormalized(CharSequence, Form)` checks whether data is already in that form.
+- `null` for input or form throws `NullPointerException`; API validators should define a policy for missing inputs before calling.
+- Most use cases should **choose one consistent form** rather than converting across all forms every time.
+- `Normalizer.normalize` does not convert case, strip accents, transliterate, sanitize HTML, or check for Unicode spoofing.
 
-### 3.2. Kiểm thử bằng mã Unicode để không phụ thuộc font
+### 3.2. Testing with Unicode Escapes to Avoid Font Dependency
 
 ```java
-// Hai dãy code points khác nhau cùng biểu diễn ký tự é.
+// Two different code point sequences representing the character é.
 String composed   = "\u00E9";   // U+00E9
 String decomposed = "e\u0301";  // U+0065 U+0301
 
@@ -91,87 +91,87 @@ String canonicalB = Normalizer.normalize(decomposed, Form.NFC);
 System.out.println(canonicalA.equals(canonicalB)); // true
 ```
 
-Đây là **mảnh code**, cần import `Normalizer` và `Form`; chương trình độc lập nằm ở mục 8. Lưu ý `Normalizer` làm việc trên **dữ liệu Unicode đã giải mã**. Nếu file đã bị đọc sai charset, chuẩn hóa **không sửa được** những code points bị hỏng do decoding.
+This is a **code snippet** requiring imports `Normalizer` and `Form`; the standalone program is in section 8. Note that `Normalizer` operates on **already-decoded Unicode data**. If a file was read with the wrong charset, normalizing **cannot fix** code points corrupted during decoding.
 
-### 3.3. Độ dài và chỉ số có thể thay đổi
+### 3.3. Length and Indices Can Change
 
-NFD có thể tăng số code points/code units vì tách ký tự dựng sẵn; NFC có thể giảm. NFKC/NFKD có thể thay đổi số lượng ký tự theo compatibility mapping. Không áp dụng những offset/cursor selection của chuỗi gốc lên chuỗi đã normalized như thể độ dài giữ nguyên.
+NFD can increase the number of code points/code units by decomposing precomposed characters; NFC can decrease them. NFKC/NFKD can change character counts through compatibility mappings. Do not apply offsets or cursor selections from the original string onto the normalized string as if length stayed constant.
 
-Ví dụ vị trí con trỏ trong editor dùng UTF-16 offsets; nếu bạn lưu vị trí ở bản chưa chuẩn rồi gửi cho bản NFC, vị trí có thể lệch. Cần mapping hoặc chỉ chuẩn hóa ở ranh giới lưu trữ/so sánh, bảo toàn text mà editor đang hiển thị tùy thiết kế.
+For example, editor cursor positions use UTF-16 offsets; if you save a position on the unnormalized version and pass it to the NFC version, the position can shift. Either map offsets or normalize only at storage/comparison boundaries while keeping the text the editor renders, depending on design.
 
-## 4. Đổi chữ hoa và chữ thường giải quyết vấn đề khác
+## 4. Uppercase and Lowercase Conversion Solves a Different Problem
 
-`String.toLowerCase(Locale)` và `String.toUpperCase(Locale)` làm **case mapping**. Chúng không phải Unicode normalization:
+`String.toLowerCase(Locale)` and `String.toUpperCase(Locale)` perform **case mapping**. They are not Unicode normalization:
 
 ```java
 import java.util.Locale;
 
-// Mảnh minh họa Java 17+:
+// Java 17+ illustrative snippet:
 String lower = "TITLE".toLowerCase(Locale.ROOT); // "title"
 String upper = "Stra\u00DFe".toUpperCase(Locale.ROOT); // "STRASSE"
 ```
 
-Case mapping có thể:
+Case mapping can:
 
-- Chuyển một ký tự thành nhiều ký tự: `ß` uppercase có thể thành `SS`.
-- Phụ thuộc **locale**: tiếng Thổ Nhĩ Kỳ có quy tắc riêng cho chữ `I`, `i`, `İ`, `ı`.
-- Phụ thuộc **ngữ cảnh trong chuỗi**: ví dụ lowercase của sigma Hy Lạp có thể khác theo vị trí trong từ.
-- Thay đổi số lượng UTF-16 code units. Không có bảo đảm lowercase/uppercase là một phép biến đổi 1:1.
-- Không nhất thiết bảo đảm chuỗi sau case mapping ở NFC, NFD hay bất kỳ form nào.
+- Expand one character into multiple characters: uppercasing `ß` can produce `SS`.
+- Depend on **locale**: Turkish has distinct rules for `I`, `i`, `İ`, `ı`.
+- Depend on **context within the string**: for instance, lowercasing Greek sigma can vary by word position.
+- Change the number of UTF-16 code units. There is no guarantee lowercase/uppercase is a 1:1 transformation.
+- Not necessarily leave the result in NFC, NFD, or any specific normalization form.
 
-Không nên đổi case theo từng `char` bằng `Character.toLowerCase(char)` rồi coi đó tương đương `String.toLowerCase(Locale)`: dạng xử lý theo code point của `Character` cũng không thay thế đầy đủ case mapping cả chuỗi, đặc biệt với mapping 1:N hoặc phụ thuộc ngữ cảnh.
+Do not convert case character-by-character with `Character.toLowerCase(char)` and assume it equals `String.toLowerCase(Locale)`: even the code-point overload on `Character` cannot replace full-string case mapping, especially for 1:N or context-sensitive mappings.
 
-### 4.1. Tại sao cần `Locale`?
+### 4.1. Why Is `Locale` Needed?
 
-Overload không có tham số `"TITLE".toLowerCase()` sử dụng **`Locale.getDefault()` của tiến trình**. Điều đó khiến kết quả phụ thuộc môi trường. Trong locale Turkish:
+The no-argument overload `"TITLE".toLowerCase()` uses **the process's `Locale.getDefault()`**. That makes results environment-dependent. In the Turkish locale:
 
 ```java
 String tr = "TITLE".toLowerCase(Locale.forLanguageTag("tr"));
 String root = "TITLE".toLowerCase(Locale.ROOT);
 ```
 
-- `root` là `"title"`.
-- `tr` chứa ký tự **`ı`** (`U+0131`, dotless i), không giống `"title"` trong root locale.
-- `Locale.forLanguageTag("tr")` hoạt động trên Java 17+; không cần dùng API locale mới hơn.
+- `root` is `"title"`.
+- `tr` contains the character **`ı`** (`U+0131`, dotless i), which differs from `"title"` in the root locale.
+- `Locale.forLanguageTag("tr")` works on Java 17+; no newer locale API is needed.
 
-**Chọn đúng policy:**
+**Choose the right policy:**
 
-- **Nội dung hiển thị cho người dùng**: dùng locale tương ứng ngôn ngữ/người dùng khi ý nghĩa chuyển hoa/thường cần tự nhiên.
-- **Các khóa giao thức, field name, cấu hình hoặc mã máy dùng quy tắc không phụ thuộc ngôn ngữ**: nếu thực sự cần lowercase, dùng `Locale.ROOT` thay vì locale mặc định.
-- **So sánh tên/chuỗi bất kỳ không phân biệt hoa/thường**: cân nhắc case folding hoặc collator, không mặc định `toLowerCase(Locale.ROOT)` là thuật toán full Unicode caseless equivalence.
+- **User-facing display text**: use the language/user locale when case conversion needs to feel linguistically natural.
+- **Protocol keys, field names, configs, or machine identifiers using language-independent rules**: if lowercasing is genuinely required, use `Locale.ROOT` instead of the default locale.
+- **General case-insensitive string/name comparison**: consider case folding or a collator; do not assume `toLowerCase(Locale.ROOT)` is full Unicode caseless equivalence.
 
-**Không dùng `Locale.ROOT` như lời khẳng định rằng lowercase là Unicode full case folding.** Hai khái niệm và tập quy tắc khác nhau.
+**Do not use `Locale.ROOT` as a claim that lowercasing equals Unicode full case folding.** They are different concepts and rule sets.
 
-## 5. Case conversion không đồng nghĩa case-insensitive comparison
+## 5. Case Conversion Is Not Case-Insensitive Comparison
 
-Khi yêu cầu “không phân biệt hoa/thường”, nhiều developer nghĩ ngay:
+When asked for “case-insensitive comparison”, many developers immediately think of:
 
 ```java
 a.toLowerCase(Locale.ROOT).equals(b.toLowerCase(Locale.ROOT))
 ```
 
-Đó là một **quy ước tự chọn**: bạn đang so sánh **các kết quả của một phép lowercase cụ thể**. Nó không đảm bảo làm đúng mọi phép đối chiếu caseless theo Unicode, cũng không phải phép so sánh ngôn ngữ tự nhiên.
+That is a **self-chosen convention**: you are comparing **the outputs of a specific lowercase operation**. It does not guarantee correct Unicode caseless matching in all cases, nor is it natural-language comparison.
 
 ### 5.1. `equalsIgnoreCase` (Java 17+)
 
-`String.equalsIgnoreCase(String)` thực hiện so sánh đơn giản bỏ qua khác biệt case, **không dùng locale**. Nó không chuẩn hóa NFC/NFD trước khi so sánh, và không hỗ trợ mọi trường hợp full Unicode case folding, đặc biệt mapping nhiều code points.
+`String.equalsIgnoreCase(String)` performs simple case-insensitive comparison **without a locale**. It does not normalize to NFC/NFD before comparing, and does not support all full Unicode case folding cases, especially multi-code-point mappings.
 
-Ví dụ:
+Example:
 
 ```java
 String x = "Stra\u00DFe";
 String y = "STRASSE";
-System.out.println(x.equalsIgnoreCase(y)); // false trên JDK 24 kiểm thử
+System.out.println(x.equalsIgnoreCase(y)); // false on tested JDK 24
 ```
 
-`"ß"` và `"SS"` không thể được coi tương đương chỉ bằng phép đối chiếu từng code point như `equalsIgnoreCase`. Ngoài ra `equalsIgnoreCase` trên `"É"` và `"e\u0301"` cũng trả `false` do khác dạng biểu diễn. Từ đó thấy có **hai trục khác biệt độc lập**: Unicode canonical representation và case.
+`"ß"` and `"SS"` cannot be treated as equivalent using simple code-point comparison like `equalsIgnoreCase`. Furthermore, `equalsIgnoreCase` on `"É"` and `"e\u0301"` also returns `false` due to differing representation forms. This reveals **two independent axes of difference**: Unicode canonical representation and case.
 
-### 5.2. Full Unicode case folding: API Java 26+
+### 5.2. Full Unicode Case Folding: Java 26+ API
 
-**JDK 26** bổ sung các API `String.equalsFoldCase(String)`, `compareToFoldCase(String)` và comparator `String.UNICODE_CASEFOLD_ORDER`; JDK 27 tiếp tục hỗ trợ. Chúng áp dụng **Unicode full case folding** (có mapping một code point thành nhiều code points), dùng cho so sánh không phân biệt case một cách **không phụ thuộc locale**.
+**JDK 26** introduces `String.equalsFoldCase(String)`, `compareToFoldCase(String)`, and the comparator `String.UNICODE_CASEFOLD_ORDER`; JDK 27 continues supporting them. They apply **Unicode full case folding** (which maps one code point to multiple code points), providing **locale-independent** case-insensitive comparison.
 
 ```java
-// Mảnh code dành riêng cho JDK 26+, KHÔNG biên dịch với --release 17.
+// Snippet specific to JDK 26+, does NOT compile with --release 17.
 String a = "Fu\u00DF";
 String b = "FUSS";
 
@@ -180,47 +180,47 @@ boolean folded = a.equalsFoldCase(b);   // true
 int ordering = a.compareToFoldCase(b);  // 0
 ```
 
-Kết quả trên được xác nhận theo **tài liệu API JDK 26/27**; môi trường ví dụ chạy thực tế ở mục 8 dùng JDK 24 nên **không kiểm thử thực thi** các method chỉ xuất hiện từ 26. Không trình bày `equalsFoldCase` như method có trên Java 17, 21, 24 hay 25.
+The results above are confirmed from **JDK 26/27 API documentation**; the runtime environment for section 8 uses JDK 24, so methods introduced in 26 were **not execution-tested** there. Do not present `equalsFoldCase` as available on Java 17, 21, 24, or 25.
 
-**Quan trọng:** Unicode case folding không tự có nghĩa là **normalization**. Nếu bài toán còn muốn canonical-equivalent sequences như `"é"` và `"e\u0301"` được coi bằng nhau, hãy có **bước normalize riêng với form nhất quán** rồi mới so sánh caseless, theo chính sách của hệ thống. Để tạo ra **chuỗi key đã case-folded** (không chỉ kiểm tra equality), hãy chọn thư viện/quy tắc mã hóa có hỗ trợ full Unicode folding phù hợp; `equalsFoldCase` chỉ là phép so sánh, không cung cấp `String.toFoldCase()`.
+**Important:** Unicode case folding does not automatically imply **normalization**. If the task also requires canonically equivalent sequences like `"é"` and `"e\u0301"` to compare equal, include a **separate normalization step with a consistent form** before caseless comparison per system policy. To produce a **case-folded key string** (not just check equality), choose a library/encoding rule supporting full Unicode folding; `equalsFoldCase` is only a comparison method and does not provide `String.toFoldCase()`.
 
-### 5.3. Locale-aware comparison không giống case folding
+### 5.3. Locale-Aware Comparison Differs from Case Folding
 
-`java.text.Collator` là API cho so sánh/sắp xếp chuỗi nhạy với locale. Với giao diện người dùng, khi tìm kiếm/sắp xếp tên theo quy tắc văn hóa, cân nhắc `Collator.getInstance(locale)` và cấu hình strength/decomposition phù hợp.
+`java.text.Collator` is the API for locale-sensitive string comparison and sorting. For UIs searching or sorting names according to cultural rules, consider `Collator.getInstance(locale)` with appropriate strength/decomposition settings.
 
 ```java
-// Mảnh minh họa Java 17+, không phải chương trình độc lập.
+// Java 17+ illustrative snippet, not a standalone program.
 java.text.Collator collator = java.text.Collator.getInstance(
         Locale.forLanguageTag("vi-VN"));
 collator.setStrength(java.text.Collator.PRIMARY);
 int order = collator.compare("A", "a");
 ```
 
-- `PRIMARY` có thể gộp các khác biệt case/diacritics theo quy tắc collator của locale; đây là **chính sách đối chiếu ngôn ngữ tự nhiên**, không phải `String.equals()`.
-- Kết quả thứ tự/so sánh có thể phụ thuộc bộ dữ liệu collation, locale và JDK/CLDR; không dùng nó làm hash key định danh nếu bạn chưa định nghĩa một quy tắc bền vững.
-- Đừng dùng `equalsIgnoreCase` hoặc `equalsFoldCase` thay `Collator` khi yêu cầu thứ tự sắp xếp tự nhiên của người dùng.
+- `PRIMARY` can fold case/diacritic differences per the locale's collator rules; this is a **natural-language collation policy**, not `String.equals()`.
+- Ordering/comparison results can depend on collation data, locale, and JDK/CLDR; do not use it as a hash identity key unless you have defined a durable rule.
+- Do not use `equalsIgnoreCase` or `equalsFoldCase` in place of `Collator` when natural user-facing sort order is required.
 
-## 6. So sánh bốn mục đích phổ biến
+## 6. Comparing Four Common Goals
 
-| Mục đích | Hướng chọn | Không phù hợp khi |
+| Goal | Recommended Approach | Unsuitable When |
 | --- | --- | --- |
-| **Giữ nguyên nội dung từng code unit** | `String.equals` với chuỗi gốc. | Muốn gộp composed/decomposed equivalents. |
-| **Canonical-equivalent matching, giữ khác biệt case** | Normalize cả hai về **NFC** rồi `equals`. | Muốn bỏ qua hoa/thường. |
-| **Bỏ qua case theo chính sách đơn giản** | Java 17+: normalize trước, rồi xét `equalsIgnoreCase` hoặc lowercase `Locale.ROOT` với giới hạn đã biết. | Cần full Unicode case folding/locale-specific rules. |
-| **Full Unicode caseless matching** | JDK 26+: normalize NFC hai phía, rồi `equalsFoldCase` theo chính sách đã kiểm thử. | Cần sắp xếp ngôn ngữ tự nhiên, hoặc hệ đang dùng Java thấp hơn 26. |
-| **Biến đổi compatibility** | `NFKC` hoặc `NFKD` chỉ khi product spec chấp nhận hợp nhất compatibility characters. | Muốn giữ sự phân biệt ký tự gốc/kiểu trình bày. |
-| **Sắp xếp/tìm kiếm theo ngôn ngữ** | `Collator` với locale/strength/decomposition thích hợp. | Cần khóa identity byte-for-byte ổn định trên nhiều runtime. |
-| **Tìm kiếm “không dấu”** | Thiết kế **một index tìm kiếm phụ** có xử lý combining marks và các ngoại lệ ngôn ngữ. | Cần lưu/gán lại giá trị nguồn không mất dấu. |
+| **Preserve exact code unit content** | `String.equals` on original strings. | Wanting to unify composed/decomposed equivalents. |
+| **Canonically equivalent matching, case-sensitive** | Normalize both to **NFC**, then `equals`. | Wanting to ignore uppercase/lowercase. |
+| **Ignore case under a simple policy** | Java 17+: normalize first, then consider `equalsIgnoreCase` or `Locale.ROOT` lowercase with known limits. | Needing full Unicode case folding / locale-specific rules. |
+| **Full Unicode caseless matching** | JDK 26+: NFC-normalize both sides, then `equalsFoldCase` per tested policy. | Needing natural linguistic sorting, or running Java older than 26. |
+| **Compatibility transformation** | `NFKC` or `NFKD` only when product spec accepts merging compatibility characters. | Needing to preserve original characters/presentation styles. |
+| **Linguistic sorting/search** | `Collator` with suitable locale/strength/decomposition. | Needing a stable byte-for-byte identity key across runtimes. |
+| **“Accent-free” search** | Design a **secondary search index** handling combining marks and language exceptions. | Needing to store/reassign source values without losing accents. |
 
-**Thứ tự tư duy:** xác định “bằng nhau” theo **ý nghĩa nghiệp vụ** trước, rồi mới chọn biến đổi và API. “Chuẩn hóa trước, lowercase sau” không phải giải pháp vạn năng cho mọi language/script hoặc security profile.
+**Order of thought:** define “equality” by **business semantics** first, then select the transformations and APIs. “Normalize first, lowercase second” is not a universal solution for every language/script or security profile.
 
-## 7. Vì sao đổi hoa/thường có thể làm lệch normalization?
+## 7. Why Can Case Conversion Disturb Normalization?
 
-Giả sử chuỗi có chữ hoa có dấu, ký tự kết hợp và các quy tắc case không 1:1. Case mapping là một phép biến đổi dãy code points, và kết quả **không được `String.toLowerCase` bảo đảm** luôn ở form NFC. Vì thế, với một index/lookup mà bạn chọn policy **NFC + lowercase**, nên **chuẩn hóa lại NFC ở cuối** nếu cần bảo đảm key luôn canonical:
+Suppose a string has accented uppercase letters, combining characters, and non-1:1 case rules. Case mapping transforms a code point sequence, and the output is **not guaranteed by `String.toLowerCase`** to remain in NFC. Thus, for an index/lookup choosing the **NFC + lowercase** policy, **re-normalize to NFC at the end** if the key must stay canonical:
 
 ```java
-// Mảnh code Java 17+, cố ý là chính sách lowercase đơn giản,
-// không phải full Unicode case folding:
+// Java 17+ snippet, intentionally a simple lowercase policy,
+// NOT full Unicode case folding:
 static String simpleSearchKey(String input) {
     String nfc = Normalizer.normalize(input, Normalizer.Form.NFC);
     String lower = nfc.toLowerCase(Locale.ROOT);
@@ -228,22 +228,22 @@ static String simpleSearchKey(String input) {
 }
 ```
 
-Để dùng, cần import `java.text.Normalizer`, `java.util.Locale`. Helper tạo một **key phụ** cho những use case chấp nhận quy tắc đơn giản này; không bảo đảm phù hợp với mọi hệ chữ, không thay thế case folding đầy đủ từ JDK 26 và không thay bản gốc hiển thị.
+To use it, import `java.text.Normalizer` and `java.util.Locale`. This helper produces a **secondary key** for use cases accepting this simple rule; it is not guaranteed suitable for all scripts, does not replace full case folding from JDK 26, and does not replace the display original.
 
-**Các nguyên tắc cần xác định thành hợp đồng dữ liệu:**
+**Rules to establish as a data contract:**
 
-1. Form nào? NFC hay NFKC? Không thay đổi ngầm theo yêu cầu cảm tính.
-2. Có bỏ qua case không? Nếu có, dùng thuật toán nào và phiên bản dữ liệu Unicode nào?
-3. Có phụ thuộc locale không? Nếu có, locale nào được áp dụng cho từng giá trị?
-4. Có bỏ dấu không? Nếu có, đây là thay đổi **lossy**, không còn là normalization canonical.
-5. Khóa có được dùng cho authentication, uniqueness và database indexes không? Nếu có, collision policy phải rõ ràng.
-6. Khi nâng JDK/thư viện, hành vi mapping Unicode có thể thay đổi; cần regression tests và migration plan cho những key lưu lâu dài.
+1. Which form? NFC or NFKC? Never change implicitly on a whim.
+2. Is case ignored? If yes, using which algorithm and which Unicode data version?
+3. Is it locale-dependent? If yes, which locale applies to each value?
+4. Are accents stripped? If yes, this is a **lossy** change, no longer canonical normalization.
+5. Is the key used for authentication, uniqueness, and database indexes? If yes, the collision policy must be explicit.
+6. When upgrading JDK/libraries, Unicode mapping behavior can change; maintain regression tests and a migration plan for long-lived stored keys.
 
-Khi dữ liệu đi qua nhiều service (Java, JavaScript, Python, database collation), cùng một chữ có thể được normalize/case-fold khác nhau nếu mỗi nơi tự đặt policy. Tốt nhất có một lớp xử lý chuẩn hóa được dùng và kiểm thử chung tại ranh giới nhập/indexing.
+When data flows across multiple services (Java, JavaScript, Python, database collations), the same text can be normalized/case-folded differently if each service invents its own policy. It is best to share and test a single normalization layer at ingestion/indexing boundaries.
 
-## 8. Chương trình Java 17+ đầy đủ: kiểm chứng 13 kết quả
+## 8. Complete Java 17+ Program: Verifying 13 Outcomes
 
-Tạo file **`UnicodeNormalizationVsCaseDemo.java`**. Chương trình sau không phụ thuộc terminal, font hiển thị tiếng Việt hay thư viện bên ngoài. Chúng ta dùng Unicode escapes để kiểm tra chính xác code points; code có thể chạy với Java 17+.
+Create **`UnicodeNormalizationVsCaseDemo.java`**. The following program does not depend on terminal settings, Vietnamese display fonts, or external libraries. We use Unicode escapes to verify exact code points; the code runs on Java 17+.
 
 ```java
 import java.text.Normalizer;
@@ -300,14 +300,14 @@ public final class UnicodeNormalizationVsCaseDemo {
 }
 ```
 
-Chạy từ thư mục chứa tệp:
+Run from the directory containing the file:
 
 ```bash
 javac --release 17 -encoding UTF-8 UnicodeNormalizationVsCaseDemo.java
 java UnicodeNormalizationVsCaseDemo
 ```
 
-**Stdout đã thực sự kiểm chứng bằng `javac/java` trên JDK 24:**
+**Actual stdout verified with `javac/java` on JDK 24:**
 
 ```text
 raw.equals=false
@@ -326,254 +326,254 @@ nfc.keeps.case=CAFÉ
 removeMarks.Dang=Đang
 ```
 
-### Đọc kết quả theo từng nhóm
+### Reading Results by Group
 
-**Các dòng 1–4: canonical equivalence**
+**Lines 1–4: canonical equivalence**
 
-- `raw.equals=false`: `é` dựng sẵn và `e + U+0301` không có cùng dãy UTF-16 units.
-- `nfc.equals=true`: chuẩn hóa cả hai về NFC xử lý khác biệt biểu diễn canonical.
-- `nfd.codepoints=U+0065 U+0301`: NFD tách `U+00E9` thành chữ `e` và combining acute accent.
-- `nfc.check.decomposed=false`: dãy `e\u0301` chưa ở NFC, dù hiển thị giống một chữ có dấu.
+- `raw.equals=false`: precomposed `é` and `e + U+0301` do not share the same UTF-16 unit sequence.
+- `nfc.equals=true`: normalizing both to NFC resolves the canonical representation difference.
+- `nfd.codepoints=U+0065 U+0301`: NFD decomposes `U+00E9` into `e` and combining acute accent.
+- `nfc.check.decomposed=false`: `e\u0301` is not in NFC, even though it renders as an accented letter.
 
-**Các dòng 5–6: canonical vs compatibility**
+**Lines 5–6: canonical vs. compatibility**
 
-- `ligature.nfcEqualsFfi=false`: NFC không có nhiệm vụ hợp nhất compatibility ligature `ﬃ` thành `ffi`.
-- `ligature.nfkcEqualsFfi=true`: NFKC có compatibility mapping cho ký tự này. Không được kết luận NFKC phù hợp với mọi trường hợp lưu trữ.
+- `ligature.nfcEqualsFfi=false`: NFC is not responsible for folding compatibility ligature `ﬃ` into `ffi`.
+- `ligature.nfkcEqualsFfi=true`: NFKC has a compatibility mapping for this character. Do not infer that NFKC suits all storage cases.
 
-**Các dòng 7–10: chữ hoa/thường**
+**Lines 7–10: uppercase/lowercase**
 
-- `turkish.lower.points` chứa `U+0131` là chữ `ı` không có chấm; uppercase/lowercase locale-specific là quyết định riêng.
-- `root.lower=title` với `Locale.ROOT`.
-- `sharp.upper=STRASSE`: case mapping có thể mở rộng một code point thành nhiều ký tự.
-- `sharp.equalsIgnoreCase=false`: phép so sánh đơn giản không tương đương full Unicode case folding.
+- `turkish.lower.points` contains `U+0131`, dotless `ı`; locale-specific uppercasing/lowercasing is a distinct choice.
+- `root.lower=title` with `Locale.ROOT`.
+- `sharp.upper=STRASSE`: case mapping can expand one code point into multiple characters.
+- `sharp.equalsIgnoreCase=false`: simple comparison is not equivalent to full Unicode case folding.
 
-**Các dòng 11–13: hai trục khác nhau và mất dấu**
+**Lines 11–13: two separate axes and accent removal**
 
-- `case.only.equals=false`: chỉ bỏ case bằng `equalsIgnoreCase` chưa giải quyết `É` vs `e\u0301`.
-- `nfc.then.case.equals=true`: sau khi NFC, so sánh case-insensitive đơn giản đủ cho ví dụ cụ thể.
-- `nfc.keeps.case=CAFÉ`: NFC **không lowercase**, giữ chữ hoa.
-- `removeMarks.Dang=Đang`: bỏ combining marks khỏi NFD của `Đặng` **không** tự đổi chữ `Đ` thành `D`. Việc xóa dấu là một phép biến đổi khác, không phải normalization canonical.
+- `case.only.equals=false`: ignoring case with `equalsIgnoreCase` alone does not resolve `É` vs. `e\u0301`.
+- `nfc.then.case.equals=true`: after NFC, simple case-insensitive comparison suffices for this specific example.
+- `nfc.keeps.case=CAFÉ`: NFC **does not lowercase**; it preserves uppercase.
+- `removeMarks.Dang=Đang`: stripping combining marks from NFD of `Đặng` **does not** turn `Đ` into `D`. Stripping accents is a different transformation, not canonical normalization.
 
-### Vì sao ví dụ dùng `codePoints()`?
+### Why Does the Example Use `codePoints()`?
 
-`String.codePoints()` tạo `IntStream` các Unicode code points, tránh nhầm giữa một Unicode code point và một UTF-16 `char`. Cặp surrogate vẫn được xử lý thành một code point. `String.length()` không phải phép đo số grapheme mà người dùng nhìn thấy, đặc biệt với combining marks và emoji sequences.
+`String.codePoints()` creates an `IntStream` of Unicode code points, avoiding confusion between a Unicode code point and a UTF-16 `char`. Surrogate pairs are handled as one code point. `String.length()` does not measure the number of graphemes the user sees, especially with combining marks and emoji sequences.
 
-### Kết quả có phụ thuộc môi trường không?
+### Are the Results Environment-Dependent?
 
-Trong test, các trường hợp có Unicode escapes và `Locale.ROOT`/`Locale.forLanguageTag("tr")` cho ra kết quả như đã in. Các trường hợp mapping/đối chiếu khác có thể bị ảnh hưởng bởi phiên bản Unicode data của JDK, vì vậy **cần kiểm thử lại khi đổi runtime nếu key persisted phụ thuộc vào chúng**. Chương trình này không sử dụng API mới chỉ có ở JDK 26, nên tương thích Java 17+.
+In the test, cases using Unicode escapes and `Locale.ROOT`/`Locale.forLanguageTag("tr")` produce the printed output. Other mapping/collation cases can be affected by the JDK's Unicode data version, so **re-test when changing runtimes if persisted keys depend on them**. This program uses no APIs introduced only in JDK 26, so it is compatible with Java 17+.
 
-## 9. Tiếng Việt: dấu, chữ đ và chuẩn hóa đúng
+## 9. Vietnamese: Accents, the Letter đ, and Proper Normalization
 
-Tiếng Việt có nhiều tổ hợp dấu phụ (ví dụ dấu mũ, dấu móc, dấu thanh). Unicode có thể biểu diễn một số chữ có dấu bằng một code point dựng sẵn hoặc nhiều code points ghép dấu.
+Vietnamese has many combinations of vowel-shaping marks (circumflex, horn, breve) and tone marks. Unicode can represent some accented letters with one precomposed code point or multiple mark-combining code points.
 
-Ví dụ:
+Example:
 
 ```text
-"ấ"                  (một code point được dựng sẵn)
-"a" + U+0302 + U+0301  (a + mũ + sắc, dạng phân tách)
+"ấ"                  (one precomposed code point)
+"a" + U+0302 + U+0301  (a + circumflex + acute, decomposed form)
 ```
 
-NFC chuẩn hóa về dạng ghép khi Unicode định nghĩa ánh xạ canonical phù hợp. NFD tách thành thành phần, sắp xếp combining marks theo quy tắc. **Cả hai vẫn giữ nghĩa và dấu**.
+NFC normalizes to the composed form when Unicode defines an appropriate canonical mapping. NFD separates into components and orders combining marks per rules. **Both preserve meaning and accents**.
 
-**Bỏ dấu để tìm kiếm là một thao tác thứ ba**, thường làm bằng: NFD → xóa combining marks → xử lý ngoại lệ nếu product yêu cầu, chẳng hạn `đ/Đ`. Ví dụ `Đặng` sau bỏ combining marks theo `\p{M}` trở thành `Đang`; `Đ` không tự biến thành `D`. Nếu muốn `Dang`, bạn phải **tự quy định thêm phép biến đổi `Đ` → `D`** và quyết định có chấp nhận mất phân biệt giữa các từ hay không.
+**Stripping accents for search is a third operation**, usually done by: NFD → delete combining marks → handle exceptions if the product requires, such as `đ/Đ`. For example, `Đặng` after removing combining marks via `\p{M}` becomes `Đang`; `Đ` does not automatically become `D`. If you want `Dang`, you must **explicitly add a `Đ` → `D` mapping** and decide whether losing distinctions between words is acceptable.
 
 ```java
-// Mảnh code minh họa có chủ đích LOSSY cho search index phụ.
-// Không dùng để thay tên người đã lưu.
+// Intentionally LOSSY snippet for a secondary search index.
+// Do not use to replace stored personal names.
 static String stripCombiningMarks(String value) {
     return Normalizer.normalize(value, Normalizer.Form.NFD)
             .replaceAll("\\p{M}+", "");
 }
 ```
 
-- `\p{M}` là nhóm Unicode combining marks, không phải “mọi thứ trông như dấu” hay mapping transliteration.
-- Xóa marks có thể làm **nhiều từ khác nhau biến thành cùng dạng**, gây nhầm lẫn/đụng khóa.
-- Với văn bản đa ngôn ngữ, combining marks đôi khi là phần thiết yếu chứ không phải decoration.
-- Search UI có thể có index “không dấu” riêng, còn bản gốc cho hiển thị, lưu hồ sơ và audit phải được bảo toàn.
+- `\p{M}` is the Unicode combining marks group, not “everything looking like an accent” or a transliteration mapping.
+- Deleting marks can **collapse distinct words into the same form**, causing confusion and key collisions.
+- In multilingual text, combining marks are sometimes essential content rather than decoration.
+- Search UI can maintain a separate “accent-free” index while preserving the original for display, profiles, and audits.
 
-**Đừng coi đổi hoa/thường là phép xóa dấu.** `"ĐẶNG".toLowerCase(Locale.forLanguageTag("vi"))` tạo lowercase phù hợp nhưng không nhất thiết làm mất dấu, còn `Normalizer.normalize("ĐẶNG", NFC)` không tự lowercase hoặc xóa dấu.
+**Do not treat case conversion as accent removal.** `"ĐẶNG".toLowerCase(Locale.forLanguageTag("vi"))` produces the appropriate lowercase form without stripping accents, and `Normalizer.normalize("ĐẶNG", NFC)` neither lowercases nor strips accents.
 
-## 10. Case folding, collation và các quy tắc tìm kiếm khác
+## 10. Case Folding, Collation, and Other Search Rules
 
-### 10.1. Case folding là phép biến đổi phục vụ matching
+### 10.1. Case Folding Is a Transformation for Matching
 
-Case folding dùng để loại bỏ khác biệt chữ hoa/thường theo Unicode. Nó có **định nghĩa kỹ thuật riêng** trong dữ liệu Unicode `CaseFolding.txt`. JDK 26+ `String.equalsFoldCase` làm so sánh full folding; đây không phải `toLowerCase(Locale.ROOT)` với một cái tên mới.
+Case folding removes uppercase/lowercase differences according to Unicode. It has its own **technical specification** in Unicode `CaseFolding.txt` data. JDK 26+ `String.equalsFoldCase` performs full folding comparison; it is not `toLowerCase(Locale.ROOT)` under a new name.
 
-Nếu vẫn hỗ trợ Java 17, có hai lựa chọn:
+If still supporting Java 17, there are two options:
 
-- Với tập ký tự/locale đã kiểm soát và các case được test, dùng pipeline NFC + `equalsIgnoreCase`/lowercase có giới hạn.
-- Nếu cần **Unicode full folding** trên các JDK cũ, sử dụng thư viện Unicode phù hợp (ví dụ ICU4J) cùng phiên bản/quy tắc được xác định, thay vì tự dựng bảng cho mọi ngôn ngữ bằng vài phép `replace`.
+- For controlled character sets/locales and tested cases, use an NFC + `equalsIgnoreCase`/limited lowercasing pipeline.
+- If **full Unicode folding** is needed on older JDKs, use an appropriate Unicode library (such as ICU4J) with a defined version and policy rather than building a few-line `replace` table for every language.
 
-Không tạo normalized lowercase “canonical identifier” một cách vô tình rồi đổi chính sách ở phiên bản sau: nó có thể làm hai tài khoản hoặc hai tên file vốn khác nhau va vào cùng khóa.
+Do not inadvertently create a lowercased “canonical identifier” and later change the policy in a subsequent release: doing so can cause two previously distinct accounts or filenames to collide onto the same key.
 
-### 10.2. Collation phục vụ sắp xếp ngôn ngữ tự nhiên
+### 10.2. Collation Serves Natural-Language Sorting
 
-Người dùng muốn tìm/sắp xếp tên người trong tiếng Việt hoặc Turkish không chỉ yêu cầu bỏ case. Họ còn quan tâm accent weight, thứ tự chữ cái và tùy chọn văn hóa.
+Users searching or sorting personal names in Vietnamese or Turkish do not only care about ignoring case. They also care about accent weights, alphabetical order, and cultural preferences.
 
-`Collator` có thể được cấu hình `PRIMARY`, `SECONDARY`, `TERTIARY` và decomposition mode, nhưng nó có mục đích **locale-sensitive sorting/comparison**, không phải Unicode normalization algorithm, không tự tạo ra khóa String chuẩn hóa bền vững cho database. Cần test với locale và JDK data thực tế.
+`Collator` can be configured with `PRIMARY`, `SECONDARY`, `TERTIARY`, and decomposition modes, yet its purpose is **locale-sensitive sorting/comparison**, not the Unicode normalization algorithm, and it does not produce a durable standardized String key for databases. Test against actual locales and JDK data.
 
-**Không so sánh các chuỗi theo kết quả nhìn thấy của GUI**: fonts có thể render cùng hình cho các code points khác nhau; Unicode confusables (kí tự Latin và Cyrillic giống hình, v.v.) không được NFC hay lowercase mặc định hợp nhất.
+**Do not compare strings by how they look in a GUI**: fonts can render identical shapes for different code points; Unicode confusables (similar-looking Latin and Cyrillic letters, etc.) are not merged by default by NFC or lowercasing.
 
-### 10.3. NFKC không phải bộ lọc an ninh hoàn chỉnh
+### 10.3. NFKC Is Not a Complete Security Filter
 
-NFKC có thể hợp nhất những ký tự compatibility, nhưng **không giải quyết tất cả Unicode spoofing/confusables, mixed-script attacks hay bidi controls**. Nếu bạn định nghĩa username, domain, identifier hoặc dữ liệu chịu ràng buộc bảo mật, hãy áp dụng **profile tiêu chuẩn phù hợp domain** (ví dụ quy định cho username/domain) và validation cụ thể, thay vì mặc định `NFKC + toLowerCase` sẽ chống giả mạo.
+NFKC can merge compatibility characters, but **it does not address all Unicode spoofing/confusables, mixed-script attacks, or bidi controls**. If you define usernames, domains, identifiers, or security-constrained data, apply a **domain-appropriate standard profile** (such as rules for usernames/domains) and explicit validation, rather than assuming `NFKC + toLowerCase` blocks impersonation.
 
-Dấu tiếng Việt hoặc ký tự đặc thù ngôn ngữ có thể mang ý nghĩa. Việc bỏ dấu/hợp nhất tùy tiện có thể tạo ra **false positives**, **false negatives** hoặc lỗi cấp quyền.
+Vietnamese accents or language-specific letters can carry meaning. Arbitrary accent stripping or folding can produce **false positives**, **false negatives**, or authorization bugs.
 
-## 11. Ứng dụng thực tế: lưu trữ, so sánh, index và UI
+## 11. Practical Applications: Storage, Comparison, Indexing, and UI
 
-### 11.1. Chuỗi hiển thị và chuỗi khóa là hai tầng dữ liệu
+### 11.1. Display Strings and Key Strings Are Two Data Layers
 
-Một thiết kế thường hữu ích:
+A commonly useful design:
 
 ```text
-Input từ người dùng
+User input
     |
     +----------------------------> originalDisplayName
-    |                              (bảo toàn nội dung nhập)
+    |                              (preserves entered content)
     |
-    +--> validation theo domain
+    +--> domain validation
              |
-             +--> normalization có policy rõ ràng
+             +--> policy-defined normalization
                        |
                        +--> comparison/search key
-                                  (có version + collision checks)
+                                  (versioned + collision checks)
 ```
 
-Giữ `originalDisplayName` để hiển thị hoặc audit khi cần; tạo search key phụ theo policy đã công bố. Nếu muốn dữ liệu được lưu duy nhất ở NFC, cần xác định rõ đây là hợp đồng của hệ thống và áp dụng nhất quán trước khi ghi, không chỉ ở chỗ tìm kiếm.
+Keep `originalDisplayName` for display or audit when needed; derive secondary search keys per published policy. If you want data stored strictly in NFC, explicitly make that the system contract and apply it consistently before writing, not only during search.
 
-### 11.2. Khóa máy độc lập với locale
+### 11.2. Locale-Independent Machine Keys
 
-Một số khóa giao thức hoặc cấu hình chỉ chấp nhận ASCII: nếu vậy tốt nhất **validate ASCII theo quy tắc của giao thức** rồi xử lý case trong miền được phép, không cần dùng thuật toán Unicode quá rộng cho một domain vốn không cho phép Unicode.
+Some protocol or configuration keys only allow ASCII: in that case, it is best to **validate ASCII per protocol rules** and handle case within the allowed domain, rather than applying broad Unicode algorithms to a domain that forbids Unicode.
 
-Với khóa cho phép Unicode, cần xem xét:
+For keys permitting Unicode, consider:
 
-- Unicode normalization form nào được chấp nhận?
-- Có chính sách case-insensitive hay không?
-- Case folding là full Unicode hay xử lý đơn giản?
-- Chấp nhận compatibility forms không?
-- Thông tin phiên bản policy nào được lưu để migration?
-- Hai giá trị khác nhau sau normalization/folding lại thành cùng một key thì báo lỗi hay hợp nhất?
+- Which Unicode normalization form is accepted?
+- Is there a case-insensitive policy?
+- Is case folding full Unicode or simple handling?
+- Are compatibility forms accepted?
+- What policy version metadata is stored for migrations?
+- If two distinct values collapse to the same key after normalization/folding, is that an error or a merge?
 
-Lưu key nhất quán trong database và cùng cách tính trong lookup, uniqueness constraints, cache, job deduplication. Không normalize ở API nhưng quên ở DB constraint.
+Store keys consistently in the database and compute them the same way in lookups, uniqueness constraints, caches, and deduplication jobs. Do not normalize at the API yet forget the DB constraint.
 
-### 11.3. Database collation khác `Normalizer`
+### 11.3. Database Collation Differs from `Normalizer`
 
-Nhiều database có collation case-insensitive hoặc accent-insensitive riêng. Nó có thể không tương đương hoàn toàn với Java Normalizer, `equalsIgnoreCase` hay JDK 26 `equalsFoldCase`. Nếu ứng dụng chuẩn hóa tại Java còn DB so sánh theo collation khác, uniqueness/query behavior có thể không nhất quán. Cần test end-to-end.
+Many databases have their own case-insensitive or accent-insensitive collations. They may not behave identically to Java Normalizer, `equalsIgnoreCase`, or JDK 26 `equalsFoldCase`. If the application normalizes in Java while the DB compares under a different collation, uniqueness and query behavior can diverge. Test end-to-end.
 
-### 11.4. Thứ tự và idempotence
+### 11.4. Ordering and Idempotence
 
-Unicode normalization với một form cố định là **idempotent**: áp dụng lại cùng form trên dữ liệu đã normalized không tạo thay đổi mới.
+Unicode normalization with a fixed form is **idempotent**: applying the same form again to already normalized data produces no further changes.
 
 ```java
-// Mảnh minh họa Java 17+:
+// Java 17+ illustrative snippet:
 String once  = Normalizer.normalize(input, Normalizer.Form.NFC);
 String twice = Normalizer.normalize(once, Normalizer.Form.NFC);
 boolean same = once.equals(twice); // true
 ```
 
-Không được suy ra mỗi phép biến đổi trong pipeline có thể tráo thứ tự tùy ý hoặc toàn bộ pipeline tự idempotent trong mọi trường hợp. Khi kết hợp compatibility normalization, locale-aware case mapping, stripping marks và biến đổi ứng dụng, hãy **chốt thứ tự** và viết test về tính ổn định trước khi dùng làm key.
+Do not assume transformations in a pipeline can be reordered arbitrarily or that the whole pipeline is automatically idempotent in all cases. When combining compatibility normalization, locale-aware case mapping, mark stripping, and application transforms, **lock down the order** and write stability tests before using it as a key.
 
-## 12. Các lỗi phổ biến
+## 12. Common Mistakes
 
-| Nhầm lẫn | Vì sao sai | Cách đúng |
+| Misconception | Why Wrong | Right Approach |
 | --- | --- | --- |
-| `toLowerCase()` “chuẩn hóa Unicode” | Nó đổi case theo default locale, không làm NFC/NFD. | Dùng `Normalizer` cho canonical/compatibility forms. |
-| `Normalizer.normalize(..., NFC)` “không phân biệt hoa/thường” | NFC vẫn giữ khác biệt case. | Thêm bước caseless comparison theo policy. |
-| `equalsIgnoreCase` xử lý mọi Unicode case | Nó là so sánh đơn giản, không full 1:N folding. | Trên JDK 26+ cân nhắc `equalsFoldCase`; JDK cũ dùng công cụ phù hợp. |
-| `toLowerCase(Locale.ROOT)` luôn giống full Unicode folding | Case mapping và case folding có định nghĩa khác. | Chỉ dùng đơn giản khi đáp ứng spec của sản phẩm. |
-| Dùng `toLowerCase()` mặc định cho protocol key | Kết quả phụ thuộc default locale (ví dụ Turkish). | Dùng `Locale.ROOT` nếu policy là locale-neutral và case mapping được cho phép. |
-| Nghĩ NFKC và NFC giống nhau | NFKC xử lý compatibility, NFC chủ yếu canonical. | Chọn form theo mức độ bảo toàn thông tin cần thiết. |
-| NFD tự xóa dấu | NFD **phân tách** nhưng vẫn giữ combining marks. | Xóa marks là thao tác riêng và **lossy** nếu nghiệp vụ yêu cầu. |
-| Bỏ dấu tiếng Việt xong mọi `đ` thành `d` | `đ` không tự phân rã thành `d + mark`. | Quy định mapping riêng nếu search index cần và chấp nhận mất nghĩa. |
-| Chỉ kiểm tra UTF-16 `length()` như số ký tự hiển thị | Có surrogate pair và combining marks. | Phân biệt code units, code points và grapheme clusters. |
-| Dựa vào glyph/font để so sánh identity | Hai mã khác nhau có thể trông giống nhau. | Dùng domain-aware validation, không dựa vào render. |
-| Chuẩn hóa sau khi tính text offsets rồi dùng offsets cũ | Độ dài và vị trí có thể đổi. | Chuẩn hóa ở thời điểm phù hợp hoặc mapping vị trí. |
-| Áp NFKC cho tất cả user input | Có thể hợp nhất các ký tự trước đó có ý nghĩa khác. | Cần policy định danh/search rõ ràng và collision test. |
-| Đổi policy mà không migration | Các key đã lưu có thể thay đổi khi nâng JDK/Unicode data. | Version hóa policy, test và có quy trình migration. |
-| Dùng `Collator.PRIMARY` làm khóa identity | Locale/collation data có thể thay đổi. | Dùng key/collation được định nghĩa cho domain, không trộn nghĩa. |
-| Nghĩ `equalsFoldCase` có trên Java 17 | API này chỉ mới có từ **JDK 26**. | Giữ mẫu Java 17 với API hiện có; nâng toolchain hoặc dùng thư viện nếu cần. |
+| `toLowerCase()` “normalizes Unicode” | It converts case per default locale; does not run NFC/NFD. | Use `Normalizer` for canonical/compatibility forms. |
+| `Normalizer.normalize(..., NFC)` “ignores uppercase/lowercase” | NFC preserves case differences. | Add a caseless comparison step per policy. |
+| `equalsIgnoreCase` handles all Unicode cases | It is simple comparison, not full 1:N folding. | On JDK 26+ consider `equalsFoldCase`; older JDKs use suitable tools. |
+| `toLowerCase(Locale.ROOT)` always equals full Unicode folding | Case mapping and case folding have different definitions. | Use simple conversion only when it meets product spec. |
+| Using default `toLowerCase()` for protocol keys | Depends on default locale (e.g., Turkish). | Use `Locale.ROOT` if policy is locale-neutral and case mapping is permitted. |
+| Thinking NFKC and NFC are the same | NFKC handles compatibility; NFC mainly canonical. | Choose form based on required information preservation. |
+| NFD strips accents automatically | NFD **decomposes** while keeping combining marks. | Stripping marks is a separate, **lossy** operation if business requires it. |
+| Stripping Vietnamese accents turns every `đ` into `d` | `đ` does not decompose into `d + mark`. | Define explicit mapping if search index needs it and accepts loss. |
+| Checking UTF-16 `length()` as visible character count | Surrogate pairs and combining marks exist. | Distinguish code units, code points, and grapheme clusters. |
+| Relying on glyph/font to compare identity | Two different codes can look alike. | Use domain-aware validation, not visual rendering. |
+| Normalizing after computing text offsets and reusing old offsets | Length and positions can shift. | Normalize at the right stage or map positions. |
+| Applying NFKC to all user input | Can merge characters that had distinct meanings. | Require explicit identifier/search policy and collision tests. |
+| Changing policy without migration | Stored keys can break when upgrading JDK/Unicode data. | Version policy, test, and have a migration process. |
+| Using `Collator.PRIMARY` as an identity key | Locale/collation data can change. | Use keys/collations defined for the domain; do not conflate them. |
+| Thinking `equalsFoldCase` exists in Java 17 | This API was introduced in **JDK 26**. | Keep Java 17 samples on existing APIs; upgrade toolchain or use a library if needed. |
 
-## 13. Checklist khi triển khai
+## 13. Implementation Checklist
 
-- [ ] Đã phân biệt canonical equivalence, compatibility equivalence và case-insensitive matching?
-- [ ] Đã xác định form NFC/NFD/NFKC/NFKD cho mục đích cụ thể?
-- [ ] Đã biết input/output có đúng UTF-8 hoặc encoding contract trước khi normalize?
-- [ ] Đã chọn `Locale.ROOT` hay locale của người dùng có chủ đích?
-- [ ] Đã kiểm tra các trường hợp Turkish `I/İ/ı` và tiếng Đức `ß` nếu hỗ trợ đa ngôn ngữ?
-- [ ] Đã cân nhắc Java 17 `equalsIgnoreCase` so với Java 26+ `equalsFoldCase`?
-- [ ] Đã quyết định có cần normalize **trước khi** so sánh caseless?
-- [ ] Đã không coi xóa dấu/transliterate là Unicode normalization canonical?
-- [ ] Đã giữ text gốc khi normalization hoặc accent-folding có nguy cơ mất thông tin?
-- [ ] Đã test conflict/collision của index/uniqueness sau mọi biến đổi?
-- [ ] Đã đồng bộ policy giữa Java application, database, search engine và client?
-- [ ] Đã kiểm tra text offsets sau biến đổi nếu editor UI cần highlight/chọn vùng?
-- [ ] Đã có regression tests khi thay JDK/Unicode data/library collation?
-- [ ] Đã dùng policy chống spoofing phù hợp domain nếu chuỗi liên quan đến tài khoản/định danh bảo mật?
+- [ ] Distinguished canonical equivalence, compatibility equivalence, and case-insensitive matching?
+- [ ] Specified NFC/NFD/NFKC/NFKD form for the exact purpose?
+- [ ] Confirmed input/output obey UTF-8 or encoding contract before normalizing?
+- [ ] Deliberately chose `Locale.ROOT` vs. user locale?
+- [ ] Checked Turkish `I/İ/ı` and German `ß` cases if supporting multilingual text?
+- [ ] Considered Java 17 `equalsIgnoreCase` vs. Java 26+ `equalsFoldCase`?
+- [ ] Decided whether to normalize **before** caseless comparison?
+- [ ] Avoided treating accent stripping/transliteration as canonical Unicode normalization?
+- [ ] Preserved original text when normalization or accent folding risks information loss?
+- [ ] Tested index/uniqueness conflicts and collisions after all transformations?
+- [ ] Synchronized policies across Java application, database, search engine, and clients?
+- [ ] Checked text offsets after transformation if editor UI highlights or selects ranges?
+- [ ] Maintained regression tests for JDK/Unicode data/collation library upgrades?
+- [ ] Applied domain-appropriate anti-spoofing policies if strings relate to accounts/security identifiers?
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-**Bài tập A — Canonical equivalence:** thay `"é"` bằng một chữ tiếng Việt như `"ấ"` và dạng decomposed tương đương. In code points trước/sau `NFD` và `NFC`; xác nhận hai dạng cho `equals()==false` trước nhưng bằng nhau sau NFC.
+**Exercise A — Canonical equivalence:** replace `"é"` with a Vietnamese character like `"ấ"` and its equivalent decomposed sequence. Print code points before/after `NFD` and `NFC`; confirm both forms give `equals()==false` initially yet equal after NFC.
 
-**Bài tập B — Compatibility:** thử ký tự full-width Latin hoặc Roman numeral dạng compatibility. So sánh `NFC` và `NFKC`; ghi rõ những khác biệt về nghĩa có thể xuất hiện trong dữ liệu thật.
+**Exercise B — Compatibility:** test a full-width Latin character or compatibility Roman numeral. Compare `NFC` and `NFKC`; document semantic differences that could arise in real data.
 
-**Bài tập C — Locale:** với `"TITLE"`, dùng `Locale.ROOT` và locale Turkish. In `codePoints()`, đừng chỉ nhìn font.
+**Exercise C — Locale:** with `"TITLE"`, use `Locale.ROOT` and the Turkish locale. Print `codePoints()`, not just font output.
 
-**Bài tập D — Case folding:** nếu có JDK 26+, thử `"Fuß".equalsFoldCase("FUSS")` và `equalsIgnoreCase`. Trên JDK 17, giải thích vì sao không thể gọi method mới; không tự viết bảng case folding một vài ký tự rồi tuyên bố hỗ trợ toàn Unicode.
+**Exercise D — Case folding:** if you have JDK 26+, test `"Fuß".equalsFoldCase("FUSS")` and `equalsIgnoreCase`. On JDK 17, explain why the new method cannot be called; do not hand-write a case-folding table for a few characters and claim full Unicode support.
 
-**Bài tập E — Index phụ:** viết `simpleSearchKey(...)` với NFC + lowercase ROOT + NFC; test composed/decomposed, input chữ hoa và kết quả khác biệt với full case folding. Giữ bản gốc hiển thị.
+**Exercise E — Secondary index:** implement `simpleSearchKey(...)` with NFC + lowercase ROOT + NFC; test composed/decomposed, uppercase inputs, and differences from full case folding. Keep the display original.
 
-**Bài tập F — Tiếng Việt:** NFD `"Đặng"` rồi xóa `\p{M}`, quan sát `"Đang"`. Giải thích vì sao cần thêm mapping riêng nếu muốn `"Dang"`; nói rõ rủi ro collision khi tìm kiếm không dấu.
+**Exercise F — Vietnamese:** NFD `"Đặng"` then strip `\p{M}`, observing `"Đang"`. Explain why an explicit mapping is needed to get `"Dang"`; describe collision risks in accent-free search.
 
-**Bài tập G — Dữ liệu ổn định:** thiết kế một migration plan khi muốn chuyển khóa tìm kiếm từ NFC + lowercase ROOT sang NFKC + full Unicode folding. Mô tả cách phát hiện xung đột và cập nhật index mà không làm mất tên gốc.
+**Exercise G — Stable data:** design a migration plan for switching search keys from NFC + lowercase ROOT to NFKC + full Unicode folding. Describe how to detect conflicts and update indexes without losing original names.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** NFC có làm `"CAFÉ"` trở thành `"café"` không?
+**Question 1.** Does NFC turn `"CAFÉ"` into `"café"`?
 
-**Đáp án:** Không. NFC thống nhất biểu diễn canonical, không đổi case. Muốn lowercase phải có case conversion riêng.
+**Answer:** No. NFC unifies canonical representations; it does not change case. Lowercasing requires separate case conversion.
 
-**Câu 2.** NFD của `"é"` có xóa dấu sắc không?
+**Question 2.** Does NFD of `"é"` delete the acute accent?
 
-**Đáp án:** Không. Nó tạo chuỗi `U+0065 U+0301` — dấu sắc vẫn có mặt dưới dạng combining mark.
+**Answer:** No. It creates `U+0065 U+0301` — the acute accent remains present as a combining mark.
 
-**Câu 3.** Khi nào `"é".equals("e\u0301")` có thể trở thành `true`?
+**Question 3.** When can `"é".equals("e\u0301")` become `true`?
 
-**Đáp án:** Bản thân `equals` là false với hai dãy code units khác nhau. Sau khi chuẩn hóa **cả hai** bằng cùng form NFC hoặc NFD, so sánh `equals` sẽ true.
+**Answer:** `equals` itself is false for two different code unit sequences. After normalizing **both** using the same NFC or NFD form, `equals` returns true.
 
-**Câu 4.** Vì sao không nên dùng `"TITLE".toLowerCase()` cho một protocol key đa ngôn ngữ?
+**Question 4.** Why should `"TITLE".toLowerCase()` not be used for a multilingual protocol key?
 
-**Đáp án:** Overload không đối số dùng default locale; ví dụ Turkish tạo chữ dotless `ı`. Nếu spec yêu cầu locale-neutral lowercase, chọn `Locale.ROOT`.
+**Answer:** The no-argument overload uses the default locale; for instance, Turkish produces dotless `ı`. If the spec calls for locale-neutral lowercasing, choose `Locale.ROOT`.
 
-**Câu 5.** NFC và NFKC có đồng nhất ký tự ligature `ﬃ` với `ffi` như nhau không?
+**Question 5.** Do NFC and NFKC unify the ligature `ﬃ` with `ffi` identically?
 
-**Đáp án:** Không. NFC giữ khác biệt compatibility này; NFKC hợp nhất chúng.
+**Answer:** No. NFC preserves this compatibility distinction; NFKC folds them.
 
-**Câu 6.** `equalsIgnoreCase` có phải full Unicode case folding không?
+**Question 6.** Is `equalsIgnoreCase` full Unicode case folding?
 
-**Đáp án:** Không. Java 17+ `equalsIgnoreCase` dùng quy tắc đơn giản trên code points. JDK 26+ có `equalsFoldCase` hỗ trợ full Unicode folding, bao gồm mapping `ß` thành `ss` khi so sánh.
+**Answer:** No. Java 17+ `equalsIgnoreCase` uses simple code-point rules. JDK 26+ provides `equalsFoldCase`, supporting full Unicode folding including mapping `ß` to `ss` during comparison.
 
-**Câu 7.** `equalsFoldCase` tự chuẩn hóa NFC mọi dữ liệu đầu vào không?
+**Question 7.** Does `equalsFoldCase` automatically NFC-normalize all input data?
 
-**Đáp án:** Đừng giả định như vậy. Nó mô tả phép so sánh dựa trên case folding; nếu muốn gộp composed/decomposed theo canonical equivalence, xác định thêm bước normalize thống nhất.
+**Answer:** Do not assume so. It defines comparison based on case folding; if you also want composed/decomposed canonical equivalence unified, add an explicit consistent normalization step.
 
-**Câu 8.** Vì sao bỏ `\p{M}` sau NFD của tiếng Việt không phải chuẩn hóa Unicode?
+**Question 8.** Why is stripping `\p{M}` after NFD on Vietnamese not Unicode normalization?
 
-**Đáp án:** Vì đó là phép **xóa thông tin dấu**, có thể thay đổi từ/nghĩa và gây collision; NFD không xóa marks.
+**Answer:** Because it is **accent information deletion**, which can change words/meanings and cause collisions; NFD does not delete marks.
 
-**Câu 9.** Có nên chuẩn hóa tên hiển thị bằng NFKC rồi bỏ luôn bản gốc khi làm ứng dụng quản lý người dùng?
+**Question 9.** Should display names be NFKC-normalized and the originals discarded in a user-management app?
 
-**Đáp án:** Chỉ khi policy dữ liệu công khai cho phép và đã xem xét tác động mất thông tin. Thường nên giữ original display name và index/key phụ được chuẩn hóa theo yêu cầu tìm kiếm/identity.
+**Answer:** Only when an explicit data policy allows it and information loss has been evaluated. Usually you should keep the original display name and maintain normalized secondary indexes/keys for search or identity.
 
-## 16. Tài liệu chính thức hiện hành
+## 16. Current Official References
 
-- [Normalizer — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/Normalizer.html): `normalize`, `isNormalized` và hợp đồng chuẩn hóa.
+- [Normalizer — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/Normalizer.html): `normalize`, `isNormalized`, and normalization contracts.
 - [Normalizer.Form — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/Normalizer.Form.html): NFC/NFD/NFKC/NFKD.
-- [String — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html): `toLowerCase`, `toUpperCase`, `equalsIgnoreCase` và case folding APIs (từ JDK 26).
-- [Character — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.html): code points, Unicode categories và case information.
+- [String — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/String.html): `toLowerCase`, `toUpperCase`, `equalsIgnoreCase`, and case folding APIs (from JDK 26).
+- [Character — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Character.html): code points, Unicode categories, and case information.
 - [Collator — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/text/Collator.html): locale-sensitive collation.
-- [Unicode Standard Annex #15 — Unicode Normalization Forms](https://unicode.org/reports/tr15/): cơ sở tiêu chuẩn cho bốn dạng.
-- [Unicode Default Case Algorithms](https://www.unicode.org/versions/latest/core-spec/chapter-3/#G33992): khác biệt case mapping và folding.
-- [Java SE 26 new APIs](https://docs.oracle.com/en/java/javase/26/docs/api/new-list.html): xác nhận `String.equalsFoldCase`/`compareToFoldCase` được thêm từ Java 26.
+- [Unicode Standard Annex #15 — Unicode Normalization Forms](https://unicode.org/reports/tr15/): standard foundation for the four forms.
+- [Unicode Default Case Algorithms](https://www.unicode.org/versions/latest/core-spec/chapter-3/#G33992): differences between case mapping and folding.
+- [Java SE 26 new APIs](https://docs.oracle.com/en/java/javase/26/docs/api/new-list.html): confirms `String.equalsFoldCase`/`compareToFoldCase` were added in Java 26.
 
-**Ghi nhớ:** Unicode normalization giải quyết **biểu diễn canonical/compatibility**, case conversion giải quyết **dạng chữ hoa/thường**, còn case folding giải quyết **caseless equivalence**. Chúng không đồng nghĩa và không thể hoán đổi tùy ý. Dùng `Normalizer` cho NFC/NFD/NFKC/NFKD, `String.toLowerCase/toUpperCase(Locale)` theo ngôn ngữ hoặc `Locale.ROOT` đúng chỗ, và API caseless phù hợp với Java version. Trước khi dùng kết quả làm khóa đăng nhập/tìm kiếm/database, hãy định nghĩa collision policy, giữ dữ liệu gốc nếu cần và kiểm thử với Unicode thực tế.
+**Key takeaway:** Unicode normalization addresses **canonical/compatibility representation**, case conversion addresses **letter case forms**, and case folding addresses **caseless equivalence**. They are not synonymous and cannot be swapped arbitrarily. Use `Normalizer` for NFC/NFD/NFKC/NFKD, `String.toLowerCase/toUpperCase(Locale)` per language or `Locale.ROOT` where appropriate, and the right caseless API for your Java version. Before using results as login/search/database keys, define a collision policy, preserve original data when needed, and test with real Unicode inputs.

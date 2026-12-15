@@ -1,73 +1,73 @@
-# Đồng bộ JDK của IDE, javac, java và công cụ build cho từng bài thực hành
+# Aligning the JDK of the IDE, javac, java, and Build Tools for Each Exercise
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Một bài Java có thể chạy được trong IDE nhưng thất bại ở terminal, hoặc biên dịch được nhưng không chạy được. Trước khi sửa thuật toán, cần xác định **chương trình nào đang dùng JDK nào**. Cài một JDK mới chưa đủ để mọi công cụ tự chuyển sang JDK đó.
+A Java exercise may run in an IDE yet fail in the terminal, or compile yet fail to run. Before fixing your algorithm, you need to determine **which program is using which JDK**. Installing a new JDK is not enough for all tools to switch to it automatically.
 
-Trong chương **Vận dụng và nâng cấp** của module Java 22, bài này giúp bạn:
+In the **Practice and Migration** chapter of the Java 22 module, this lesson helps you:
 
-- Chọn phiên bản thực hành trước khi viết mã.
-- Kiểm tra đường dẫn thực của `java`, `javac` và JVM chạy công cụ build.
-- Đồng bộ IDE, compiler, JVM chạy test và JVM chạy ứng dụng.
-- Dùng toolchain và `--release` đúng vai trò.
-- Đưa cùng cấu hình vào máy khác hoặc CI và chẩn đoán lỗi lệch phiên bản.
+- Choose a practice version before writing code.
+- Check the actual paths of `java`, `javac`, and the JVM running the build tool.
+- Align the IDE, compiler, test JVM, and application JVM.
+- Use toolchains and `--release` in their proper roles.
+- Reproduce the same configuration on another machine or CI and diagnose version mismatch errors.
 
-Ta học những kiến thức của Java 22 còn dùng được ở Java hiện đại. Ví dụ xuyên suốt dùng **unnamed variable `_` trong `catch`**, tính năng đã trở thành chính thức ở Java 22 và vẫn có trong Java 25. Bài không yêu cầu bật preview. Xem [bảng tính năng ngôn ngữ theo phiên bản của Oracle](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-summary.html).
+We study Java 22 knowledge that remains usable in modern Java. The running example uses the **unnamed variable `_` in `catch`**, a feature that became permanent in Java 22 and remains in Java 25. This lesson does not require enabling preview. See [Oracle's summary of Java language changes by release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-summary.html).
 
-**Quy ước thực hành:** cấu hình mặc định dùng JDK 25, biên dịch cho Java 25 và chạy trên Java 25. Đây là một mốc hiện đại cụ thể để các ví dụ nhất quán; khi dự án chọn mốc khác, thay đổi theo hợp đồng phiên bản của dự án. Nhánh tùy chọn `--release 22` chỉ minh họa việc giữ mức tương thích Java 22 cho tính năng đã ổn định, không yêu cầu lấy JDK 22 làm môi trường mặc định.
+**Practice convention:** the default configuration uses JDK 25, compiles for Java 25, and runs on Java 25. This serves as a concrete modern baseline so that examples remain consistent; when a project chooses another baseline, update it according to the project's version contract. The optional `--release 22` branch only illustrates preserving Java 22 compatibility for a finalized feature; it does not require making JDK 22 the default environment.
 
-Các tệp Java, POM và Gradle bên dưới là mẫu cho **một project thực hành riêng**. Chọn Maven hoặc Gradle theo project; không cần đưa cả hai vào cùng một bài.
+The Java, POM, and Gradle files below are templates for **a standalone practice project**. Choose either Maven or Gradle for the project; do not put both into the same exercise.
 
-## 2. Hiểu các lớp phiên bản trước khi đồng bộ
+## 2. Understanding the Version Layers Before Aligning
 
-| Thành phần | Quyết định điều gì? | Bằng chứng nên kiểm tra |
+| Component | What It Determines | Evidence to Inspect |
 | --- | --- | --- |
-| JDK chạy IDE hoặc language server | Vận hành phần mềm hỗ trợ lập trình | Thông tin runtime của IDE/extension |
-| Project SDK và module SDK | Thư viện nền tảng và môi trường dự án trong IDE | Project/module settings |
-| Language level | Cú pháp mà IDE phân tích và cho phép | Cấu hình dự án sau khi import build |
-| `javac` hoặc compiler toolchain | Trình biên dịch thực sự được dùng | Đường dẫn compiler và build log |
-| `--release` | Mức ngôn ngữ, API nền tảng và định dạng class đầu ra | Cấu hình compiler có hiệu lực |
-| JVM chạy Maven hoặc Gradle | Chạy plugin, build script và điều phối build | Wrapper `--version` hoặc `-v` |
-| JVM chạy test | Thực thi các test của ứng dụng | Toolchain/launcher và log trong test |
-| JVM chạy ứng dụng | Nạp và thực thi class đầu ra | `java.home`, `java.version` trong ứng dụng |
+| JDK running the IDE or language server | Runs the development tooling | IDE/extension runtime info |
+| Project SDK and module SDK | Platform libraries and project environment inside the IDE | Project/module settings |
+| Language level | Syntax the IDE parses and allows | Project configuration after importing the build |
+| `javac` or compiler toolchain | The compiler actually invoked | Compiler path and build log |
+| `--release` | Language level, platform APIs, and output class format | Effective compiler configuration |
+| JVM running Maven or Gradle | Executes plugins, build scripts, and build orchestration | Wrapper `--version` or `-v` |
+| JVM running tests | Executes the application's tests | Toolchain/launcher and logs from tests |
+| JVM running the application | Loads and executes output classes | `java.home`, `java.version` in the application |
 
-Với bài đơn giản, chọn cùng major version cho compiler, test và ứng dụng giúp giảm số biến cần kiểm tra. Tuy nhiên, JVM chạy build tool có thể khác compiler toolchain nếu tổ hợp đó được công cụ hỗ trợ và đã cấu hình rõ ràng. Maven có thể chọn một JDK build khác JDK đang chạy Maven; Gradle cũng phân biệt JVM của build với toolchain cho các task. Xem [Maven Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html) và [Gradle Toolchains](https://docs.gradle.org/current/userguide/toolchains.html).
+For simple exercises, picking the same major version for the compiler, tests, and application reduces the number of variables to inspect. However, the JVM running the build tool can differ from the compiler toolchain if the combination is supported by the tool and configured explicitly. Maven can select a build JDK different from the JDK running Maven; Gradle likewise separates the build JVM from task toolchains. See [Maven Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html) and [Gradle Toolchains](https://docs.gradle.org/current/userguide/toolchains.html).
 
-Hai ví dụ cần phân biệt:
+Distinguish these two examples:
 
 ```text
-Bài thực hành mặc định:
-IDE project SDK 25 → compiler JDK 25 → release 25 → chạy/test Java 25
+Default practice exercise:
+IDE project SDK 25 → compiler JDK 25 → release 25 → run/test Java 25
 
-Biên dịch cho mức tương thích Java 22:
+Compiling for Java 22 compatibility:
 IDE project SDK 25, language level 22
-                   → compiler JDK 25 → release 22 → chạy trên Java 25
+                   → compiler JDK 25 → release 22 → run on Java 25
 ```
 
-Ví dụ thứ hai không chứng minh ứng dụng đã được kiểm thử trên Java 22. Nó chỉ cho biết compiler tạo đầu ra theo mức 22; muốn cam kết hỗ trợ runtime 22 phải chạy thử trên runtime đó, kiểm tra dependency và những hành vi liên quan.
+The second example does not prove the application has been tested on Java 22. It only shows that the compiler targets level 22; to commit to supporting a Java 22 runtime, you must run tests on that runtime and verify dependencies and related behaviors.
 
-## 3. Chốt hợp đồng phiên bản cho từng bài
+## 3. Locking Down the Version Contract for Each Exercise
 
-Trước khi bắt đầu, ghi được các giá trị sau từ cấu hình project hoặc yêu cầu bài học:
+Before starting, record the following values from the project configuration or lesson requirements:
 
-| Thuộc tính | Mẫu mặc định trong bài |
+| Property | Default Template in This Lesson |
 | --- | --- |
 | Compiler JDK | 25 |
-| Release đích | 25 |
-| Runtime ứng dụng | 25 |
-| Runtime test nếu có | 25 |
-| Preview | Tắt |
-| Build tool | Phiên bản được cố định bằng Wrapper và tương thích JDK đã chọn |
+| Target release | 25 |
+| Application runtime | 25 |
+| Test runtime, if present | 25 |
+| Preview | Disabled |
+| Build tool | Version pinned by Wrapper and compatible with the chosen JDK |
 
-Phân biệt **major version** và **bản vá**. `25.0.x` cùng thuộc major 25, nhưng để tái lập một kết quả cụ thể có thể cần ghi thêm vendor, bản vá, hệ điều hành và kiến trúc. Cấu hình toolchain chỉ chọn major 25 chưa khóa toàn bộ các thông tin đó.
+Distinguish between **major version** and **patch update**. `25.0.x` all belong to major 25, but reproducing a specific result may also require recording the vendor, patch version, operating system, and architecture. A toolchain configuration specifying only major 25 does not lock down all of those details.
 
-Không suy phiên bản JDK đang chạy từ tên folder bài học, tên repository hoặc chỉ từ nhãn SDK trong IDE. Dùng cấu hình có hiệu lực và đường dẫn được công cụ báo ra.
+Do not infer the running JDK version from the lesson folder name, repository name, or IDE SDK label alone. Rely on the effective configuration and paths reported by the tools.
 
-## 4. Kiểm tra terminal: JAVA_HOME và PATH là hai đầu vào khác nhau
+## 4. Checking the Terminal: JAVA_HOME and PATH Are Different Inputs
 
-### 4.1. Thu thập bằng chứng trên PowerShell
+### 4.1. Collecting Evidence in PowerShell
 
-Chạy trong terminal mà bạn sẽ dùng để build:
+Run in the terminal you will use to build:
 
 ```powershell
 $env:JAVA_HOME
@@ -79,24 +79,24 @@ java --version
 javac --version
 ```
 
-`Get-Command` giúp phát hiện cả alias hoặc function có cùng tên. `where.exe` liệt kê executable được tìm thấy theo cơ chế tìm đường dẫn của Windows. Nếu hai lệnh chỉ tới hai bộ cài khác nhau, sửa cách chọn executable trước khi sửa source code.
+`Get-Command` detects aliases or functions with the same name as well. `where.exe` lists executables found via Windows path resolution. If the two commands point to different installations, fix executable selection before touching source code.
 
-`JAVA_HOME` nên trỏ tới **thư mục gốc JDK**, chẳng hạn `C:\Java\jdk-25`, nơi có `bin\java.exe` và `bin\javac.exe`. `PATH` thường cần mục `C:\Java\jdk-25\bin`. Giá trị `JAVA_HOME` không chứa sẵn dấu ngoặc kép và không kết thúc bằng `\bin`.
+`JAVA_HOME` should point to the **JDK root directory**, such as `C:\Java\jdk-25`, where `bin\java.exe` and `bin\javac.exe` reside. `PATH` typically needs `C:\Java\jdk-25\bin`. The `JAVA_HOME` value should not include quotes and should not end with `\bin`.
 
-Đặt `JAVA_HOME` không tự thay executable mà lệnh `java` trên terminal tìm thấy. Một mục PATH cũ, shim của trình quản lý phiên bản hoặc alias vẫn có thể được chọn.
+Setting `JAVA_HOME` does not automatically change the executable found by `java` in the terminal. An older `PATH` entry, a version-manager shim, or an alias may still take precedence.
 
-### 4.2. Chọn JDK trong phiên terminal hiện tại
+### 4.2. Selecting a JDK in the Current Terminal Session
 
-Thay đường dẫn dưới đây bằng bộ JDK đã cài trên máy:
+Replace the path below with the JDK installed on your machine:
 
 ```powershell
 $practiceJdkPath = 'C:\Java\jdk-25'
 
 if (-not (Test-Path -LiteralPath "$practiceJdkPath\bin\java.exe")) {
-    throw 'Không tìm thấy java.exe của JDK thực hành'
+    throw 'java.exe for the practice JDK was not found'
 }
 if (-not (Test-Path -LiteralPath "$practiceJdkPath\bin\javac.exe")) {
-    throw 'Không tìm thấy javac.exe của JDK thực hành'
+    throw 'javac.exe for the practice JDK was not found'
 }
 
 $env:JAVA_HOME = $practiceJdkPath
@@ -108,14 +108,14 @@ java --version
 javac --version
 ```
 
-Hai lời gọi có đường dẫn tuyệt đối xác nhận bộ cài mong muốn. Hai lời gọi cuối kiểm tra cách terminal phân giải lệnh. Nếu kết quả khác nhau, quay lại `Get-Command`; không mặc định cho rằng thay PATH đã xử lý được alias hoặc function.
+The two invocations using absolute paths confirm the intended installation. The final two invocations check how the terminal resolves the commands. If the results differ, revisit `Get-Command`; do not assume modifying `PATH` overrides aliases or functions.
 
-Thay đổi trên chỉ áp dụng cho process PowerShell này và process con được tạo sau đó. Một IDE đã mở trước đó không nhận lại môi trường mới từ terminal này. Sau khi sửa biến môi trường ở cấp hệ điều hành, mở terminal mới và khởi động lại IDE khi cần.
+The changes above apply only to this PowerShell process and child processes spawned afterward. An IDE opened earlier will not pick up the new environment from this terminal. After editing OS-level environment variables, open a new terminal and restart the IDE when needed.
 
-Trên Bash hoặc Zsh, thực hiện bước tương đương:
+On Bash or Zsh, perform the equivalent steps:
 
 ```bash
-export JAVA_HOME=/duong/dan/toi/jdk-25
+export JAVA_HOME=/path/to/jdk-25
 export PATH="$JAVA_HOME/bin:$PATH"
 command -v java
 command -v javac
@@ -123,39 +123,39 @@ java --version
 javac --version
 ```
 
-Các lệnh terminal chỉ xác nhận terminal. IDE và build tool có thể có lựa chọn JDK riêng.
+Terminal commands verify only the terminal. IDEs and build tools may have separate JDK selections.
 
-## 5. Hiểu đúng --release
+## 5. Understanding --release Properly
 
-Với JDK 25, lệnh sau biên dịch theo Java 25:
+With JDK 25, the following command compiles for Java 25:
 
 ```powershell
 javac --release 25 -encoding UTF-8 -d out src/main/java/lab/JdkAlignmentDemo.java
 ```
 
-`--release` kiểm soát mức ngôn ngữ, API nền tảng được tham chiếu và class file đích. Tùy chọn này không cài JDK, không thay JVM chạy ứng dụng và không đổi phiên bản thư viện bên thứ ba. Không thể dùng compiler JDK 21 để yêu cầu `--release 25`. Danh sách release mà một compiler hỗ trợ có trong `javac --help`. Xem [đặc tả lệnh javac](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
+`--release` controls the language level, the referenced platform APIs, and the target class file version. It does not install a JDK, switch the JVM running the application, or alter third-party library versions. You cannot use a JDK 21 compiler to request `--release 25`. The list of releases supported by a compiler appears in `javac --help`. See [the javac command specification](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html).
 
-Nếu bài chỉ dùng tính năng chính thức đã có ở Java 22, JDK 25 có thể biên dịch cùng source cho release 22:
+If an exercise uses only permanent features already present in Java 22, JDK 25 can compile the same source for release 22:
 
 ```powershell
 javac --release 22 -encoding UTF-8 -d out22 src/main/java/lab/JdkAlignmentDemo.java
 ```
 
-Chọn `22` chỉ khi đó là mục tiêu tương thích của bài. Nếu source dùng một tính năng hoặc API mới hơn 22, compiler phải báo lỗi ở chế độ này. Giữ cấu hình `release` trong build file thay vì phụ thuộc vào tùy chọn gõ tay.
+Choose `22` only when that is the compatibility target of the exercise. If the source uses a feature or API newer than 22, the compiler must report an error in this mode. Keep the `release` setting in the build file rather than relying on manual CLI flags.
 
-Ví dụ về ba câu hỏi độc lập:
+Think in terms of three independent questions:
 
-| Câu hỏi | Đầu vào cần xem |
+| Question | Input to Inspect |
 | --- | --- |
-| Ai biên dịch? | JDK compiler/toolchain |
-| Biên dịch cho mức nào? | `--release` |
-| Ai thực thi kết quả? | Java launcher/runtime |
+| Who compiles? | JDK compiler/toolchain |
+| For what target level? | `--release` |
+| Who executes the result? | Java launcher/runtime |
 
-Maven cũng khuyến khích dùng thuộc tính `maven.compiler.release` để biểu đạt mức Java đích. Xem [hướng dẫn chọn Java target của Maven](https://maven.apache.org/guides/mini/guide-java-target.html).
+Maven also recommends using the `maven.compiler.release` property to express the target Java level. See [Maven's guide on targeting Java](https://maven.apache.org/guides/mini/guide-java-target.html).
 
-## 6. Chương trình kiểm tra dùng tính năng chính thức từ Java 22
+## 6. Verification Program Using a Permanent Java 22 Feature
 
-Tạo `src/main/java/lab/JdkAlignmentDemo.java` trong project thực hành:
+Create `src/main/java/lab/JdkAlignmentDemo.java` in the practice project:
 
 ```java
 package lab;
@@ -197,47 +197,47 @@ public class JdkAlignmentDemo {
 }
 ```
 
-Đây là bài kiểm tra đầu vào có parse được hay không, nên khối `catch` chỉ cần loại ngoại lệ và không cần giữ đối tượng ngoại lệ. `_` thể hiện điều đó; không thể đọc giá trị của `_` ở bên trong khối. Cú pháp này thuộc tính năng chính thức của Java 22, không cần `--enable-preview` khi dùng JDK 22 hoặc 25. Xem [unnamed variables và patterns trong tài liệu Java 25](https://docs.oracle.com/en/java/javase/25/language/unnamed-variables-patterns.html).
+This checks whether inputs can be parsed, so the `catch` block only needs the exception type and does not need to keep the exception object. `_` expresses that intent; the value of `_` cannot be read inside the block. This syntax is a permanent feature of Java 22 and does not require `--enable-preview` on JDK 22 or 25. See [unnamed variables and patterns in the Java 25 documentation](https://docs.oracle.com/en/java/javase/25/language/unnamed-variables-patterns.html).
 
-Biên dịch và chạy trực tiếp từ thư mục gốc project:
+Compile and run directly from the project root directory:
 
 ```powershell
 javac --release 25 -encoding UTF-8 -d out src/main/java/lab/JdkAlignmentDemo.java
-if ($LASTEXITCODE -ne 0) { throw 'Biên dịch thất bại' }
+if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
 java -cp out lab.JdkAlignmentDemo
-if ($LASTEXITCODE -ne 0) { throw 'Chạy kiểm tra thất bại' }
+if ($LASTEXITCODE -ne 0) { throw 'Verification run failed' }
 ```
 
-Đầu ra phải có `java.version` thuộc major 25, `java.home` trỏ đúng bộ cài và dòng cuối:
+The output must show `java.version` in major 25, `java.home` pointing to the expected installation, and the final line:
 
 ```text
 accepted=2, rejected=1
 ```
 
-Chương trình chỉ báo runtime đang thực thi; nó không tự xác nhận JDK từng biên dịch class. Để kiểm tra compiler, vẫn cần đường dẫn `javac` và log toolchain.
+The program reports only the executing runtime; it does not by itself confirm which JDK compiled the class. To check the compiler, you still need the `javac` path and toolchain log.
 
-Kiểm tra thêm đầu ra compiler:
+Inspect the compiler output further:
 
 ```powershell
 javap -verbose -classpath out lab.JdkAlignmentDemo |
     Select-String 'minor version|major version'
 ```
 
-Release 25 thông thường cho `major version: 69`; release 22 cho `major version: 66`. Class thông thường trong ví dụ có minor version 0. Class phụ thuộc preview có quy tắc minor version riêng; không diễn giải major version như bằng chứng về vendor hay bản vá compiler. Xem [định dạng class file trong JVM Specification](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html).
+Release 25 normally yields `major version: 69`; release 22 yields `major version: 66`. Normal classes in this example have minor version 0. Preview-dependent classes follow separate minor version rules; do not interpret the major version as proof of the compiler vendor or patch update. See [the class file format in the JVM Specification](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html).
 
-Nếu biên dịch vào `out22`, có thể chạy kết quả trên Java 25:
+If compiled into `out22`, you can run the output on Java 25:
 
 ```powershell
 java -cp out22 lab.JdkAlignmentDemo 25
 ```
 
-Tham số `25` là runtime mong đợi, không phải release từng dùng để biên dịch. Nếu có một runtime 22 dành riêng cho kiểm tra tương thích, chạy bằng đường dẫn tuyệt đối tới runtime đó và truyền `22`.
+The argument `25` is the expected runtime, not the release used to compile. If you have a dedicated Java 22 runtime for compatibility checks, run it using the absolute path to that runtime and pass `22`.
 
-## 7. Nhánh Maven: cố định toolchain và release
+## 7. Maven Branch: Pinning Toolchain and Release
 
-### 7.1. POM cho bài thực hành
+### 7.1. POM for the Practice Exercise
 
-Mẫu này dùng Maven 3.9.x qua Wrapper của project. Các phiên bản plugin được ghi rõ để ví dụ có cấu hình xác định; chúng không biểu đạt yêu cầu phải dùng bản mới nhất tại mọi thời điểm.
+This template uses Maven 3.9.x via the project Wrapper. Plugin versions are written explicitly so that the example has a deterministic configuration; they do not express a requirement to always use the newest versions.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -296,11 +296,11 @@ Mẫu này dùng Maven 3.9.x qua Wrapper của project. Các phiên bản plugin
 </project>
 ```
 
-Goal `toolchain` chọn toolchain trong phase `validate`, trước phase biên dịch. Việc có cấu hình plugin mà không có execution sẽ không tự chạy goal này trong lifecycle. Xem [maven-toolchains-plugin:toolchain](https://maven.apache.org/plugins/maven-toolchains-plugin/toolchain-mojo.html).
+The `toolchain` goal selects the toolchain in the `validate` phase, before compilation. Configuring the plugin without an execution will not run this goal automatically in the lifecycle. See [maven-toolchains-plugin:toolchain](https://maven.apache.org/plugins/maven-toolchains-plugin/toolchain-mojo.html).
 
-### 7.2. Ánh xạ JDK trên từng máy
+### 7.2. Mapping the JDK on Each Machine
 
-Với cơ chế toolchain khai báo tường minh của mẫu trên, đặt ánh xạ trong `toolchains.xml` thuộc thư mục `.m2` của tài khoản người dùng. Trên Windows, vị trí mặc định thường là `%USERPROFILE%\.m2\toolchains.xml`:
+With the explicit toolchain mechanism in the template above, place the mapping in `toolchains.xml` under the user account's `.m2` directory. On Windows, the default location is typically `%USERPROFILE%\.m2\toolchains.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -317,59 +317,59 @@ Với cơ chế toolchain khai báo tường minh của mẫu trên, đặt ánh
 </toolchains>
 ```
 
-Thay `jdkHome` bằng đường dẫn thật. Nhãn `<version>25</version>` do người cấu hình khai báo; cần kiểm tra executable ở `jdkHome` thực sự thuộc JDK 25. Không coi nhãn đó là bằng chứng thay thế cho `java --version` và `javac --version`.
+Replace `jdkHome` with the actual path. The `<version>25</version>` label is declared by the person writing the configuration; verify that the executables at `jdkHome` actually belong to JDK 25. Do not treat that label as a substitute for `java --version` and `javac --version`.
 
-POM giữ yêu cầu của project; `toolchains.xml` giữ vị trí bộ cài trên máy. Không đưa đường dẫn cá nhân vào POM dùng chung. Xem [cách khai báo và chọn toolchain Maven](https://maven.apache.org/plugins/maven-toolchains-plugin/usage.html).
+The POM holds project requirements; `toolchains.xml` holds machine-local installation paths. Do not put personal paths into a shared POM. See [declaring and selecting Maven toolchains](https://maven.apache.org/plugins/maven-toolchains-plugin/usage.html).
 
-### 7.3. Xác minh bằng Wrapper
+### 7.3. Verifying with the Wrapper
 
-Nếu project đã có Maven Wrapper:
+If the project already has the Maven Wrapper:
 
 ```powershell
 .\mvnw.cmd -v
 .\mvnw.cmd clean verify
-if ($LASTEXITCODE -ne 0) { throw 'Maven build thất bại' }
+if ($LASTEXITCODE -ne 0) { throw 'Maven build failed' }
 java -cp target/classes lab.JdkAlignmentDemo
 ```
 
-Trên Linux/macOS, dùng `./mvnw`. Nếu chưa có Wrapper, có thể kiểm tra ban đầu bằng `mvn` đã cài, nhưng cần cố định phiên bản Maven theo quy ước project trước khi dùng kết quả cho máy khác hoặc CI.
+On Linux/macOS, use `./mvnw`. If no Wrapper exists yet, you can perform initial checks with an installed `mvn`, but pin the Maven version according to project conventions before sharing results across machines or CI.
 
-Đọc kết quả theo từng vai trò:
+Read the output by role:
 
-- `mvnw -v` cho biết JVM đang chạy Maven.
-- Build log phải cho thấy toolchain phù hợp và đường dẫn JDK được chọn.
-- `maven.compiler.release` quyết định release đích.
-- Lệnh `java -cp ...` ở cuối dùng Java mà terminal phân giải; kiểm tra `java.home` được chương trình in ra.
+- `mvnw -v` shows the JVM running Maven.
+- The build log must show the matching toolchain and selected JDK path.
+- `maven.compiler.release` determines the target release.
+- The `java -cp ...` command at the end uses whatever Java the terminal resolves; inspect the `java.home` printed by the program.
 
-Surefire mặc định có thể dùng JDK toolchain của Maven để khởi chạy JVM test. Nếu project có `<jvm>`, `<jdkToolchain>` riêng hoặc cấu hình không fork, phải đối chiếu lại; ví dụ trên dùng fork để test có JVM riêng. Chỉ plugin hỗ trợ toolchain mới nhận lựa chọn đó. Xem [Surefire và Maven Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains.html).
+By default, Surefire can use Maven's JDK toolchain to launch the test JVM. If the project specifies `<jvm>`, `<jdkToolchain>`, or a non-forking configuration, cross-check those settings; the example above uses forking so tests get their own JVM. Only toolchain-aware plugins honor that selection. See [Surefire and Maven Toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains.html).
 
-Mẫu không thêm framework unit test. Vì vậy `verify` thành công khi chưa có test **không phải** bằng chứng rằng JVM test đã chạy. Với bài có test, kiểm tra test thực sự được thực thi và ghi `java.home`, `java.version` ngay từ test khi cần xác minh runner.
+The template adds no unit test framework. Therefore, a passing `verify` with no tests is **not** evidence that a test JVM ran. For exercises with tests, verify that tests actually executed and log `java.home` and `java.version` from inside a test when runner verification is needed.
 
-Khi cần chẩn đoán cấu hình Maven kế thừa từ parent hoặc profile, xem effective POM và log chi tiết:
+When diagnosing Maven configurations inherited from parent POMs or profiles, inspect the effective POM and debug logs:
 
 ```powershell
 .\mvnw.cmd help:effective-pom
 .\mvnw.cmd -X test
 ```
 
-Kiểm tra cấu hình có hiệu lực thay vì chỉ nhìn một thuộc tính vừa sửa. Không đăng nguyên log chi tiết nếu log có đường dẫn nội bộ hoặc thông tin cấu hình không cần thiết cho người nhận.
+Inspect the effective configuration rather than looking only at a single property you just edited. Do not share raw debug logs if they contain internal paths or configuration details unnecessary for the recipient.
 
-## 8. Nhánh Gradle: phân biệt daemon JVM và task toolchain
+## 8. Gradle Branch: Distinguishing Daemon JVM and Task Toolchains
 
-### 8.1. Chọn Wrapper tương thích
+### 8.1. Choosing a Compatible Wrapper
 
-JDK chạy Gradle và JDK dùng để compile là hai điều kiện tương thích khác nhau. Mốc hỗ trợ đã được công bố:
+The JDK running Gradle and the JDK used to compile have separate compatibility requirements. Published support milestones:
 
-| JDK | Gradle bắt đầu hỗ trợ toolchain | Gradle bắt đầu chạy được trên JDK đó |
+| JDK | Gradle Version Supporting Toolchain | Gradle Version Able to Run on That JDK |
 | --- | --- | --- |
 | 22 | 8.7 | 8.8 |
 | 25 | 9.1.0 | 9.1.0 |
 
-Đây là mốc tối thiểu liên quan đến Java, không phải đề xuất giữ mãi các bản Gradle đầu tiên ấy. Chọn bản Wrapper được dự án duyệt, kiểm tra plugin đi kèm và [ma trận tương thích chính thức](https://docs.gradle.org/current/userguide/compatibility.html).
+These are minimum milestones related to Java, not recommendations to stay on those earliest Gradle versions indefinitely. Choose a project-approved Wrapper version, check accompanying plugins, and consult the [official compatibility matrix](https://docs.gradle.org/current/userguide/compatibility.html).
 
-### 8.2. build.gradle.kts cho bài thực hành
+### 8.2. build.gradle.kts for the Practice Exercise
 
-Mẫu dưới đây chọn compiler, runtime của task `Test` và runtime của task `JavaExec` ở cùng major 25:
+The template below selects major 25 for the compiler, the `Test` task runtime, and the `JavaExec` task runtime:
 
 ```kotlin
 import org.gradle.api.tasks.JavaExec
@@ -424,29 +424,29 @@ tasks.register("showPracticeJdk") {
 }
 ```
 
-Compiler và launcher được gắn tường minh giúp quan sát từng vai trò trong bài này. Xem [cách cấu hình Java task của Gradle](https://docs.gradle.org/current/userguide/building_java_projects.html). Plugin `application` cung cấp task `run` để chạy main class; xem [Gradle Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html).
+The compiler and launcher are wired explicitly so each role is visible in this lesson. See [configuring Gradle Java tasks](https://docs.gradle.org/current/userguide/building_java_projects.html). The `application` plugin provides the `run` task for launching the main class; see [Gradle Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html).
 
-Chạy từ thư mục gốc project có Gradle Wrapper:
+Run from the project root directory containing the Gradle Wrapper:
 
 ```powershell
 .\gradlew.bat --version
 .\gradlew.bat -q javaToolchains
 .\gradlew.bat showPracticeJdk
 .\gradlew.bat clean build run --info
-if ($LASTEXITCODE -ne 0) { throw 'Gradle build hoặc chạy thất bại' }
+if ($LASTEXITCODE -ne 0) { throw 'Gradle build or run failed' }
 ```
 
-Trên Linux/macOS, dùng `./gradlew`. Phân biệt thông tin JVM launcher/daemon trong `--version`, danh sách JDK phát hiện được trong `javaToolchains`, và JDK đã chọn cho task trong `showPracticeJdk` hoặc log task. Có JDK trong danh sách không có nghĩa task đã chọn JDK đó.
+On Linux/macOS, use `./gradlew`. Distinguish the launcher/daemon JVM info in `--version`, the list of detected JDKs in `javaToolchains`, and the JDK selected for tasks in `showPracticeJdk` or task logs. Having a JDK in the detected list does not mean tasks selected that JDK.
 
-Gradle cần tìm thấy JDK đáp ứng yêu cầu. Nếu không tìm thấy, cài hoặc khai báo đúng vị trí JDK, hay dùng cơ chế tải toolchain đã cấu hình của project. Khai báo `JavaLanguageVersion.of(25)` không đồng nghĩa mọi máy tự tải được JDK mà không có cấu hình bổ sung.
+Gradle must locate a JDK that satisfies the requirement. If none is found, install or configure the JDK location, or use the project's configured toolchain provisioning mechanism. Declaring `JavaLanguageVersion.of(25)` does not imply every machine will download a JDK automatically without additional configuration.
 
-Nếu project không có test, task `test` có thể báo `NO-SOURCE`; khi ấy chưa có JVM test thực thi mã. Với project có test, xác nhận test chạy thật và quan sát runtime ngay trong test. Xem [các task của Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html).
+If a project has no tests, the `test` task may report `NO-SOURCE`; in that case, no test JVM executed code. For projects with tests, verify that tests actually run and inspect the runtime from inside the tests. See [Java Plugin tasks](https://docs.gradle.org/current/userguide/java_plugin.html).
 
-### 8.3. Khi daemon hoặc cấu hình riêng làm kết quả khác dự kiến
+### 8.3. When the Daemon or Custom Settings Cause Unexpected Results
 
-Sau khi đổi JDK, kiểm tra cấu hình JVM của IDE, `org.gradle.java.home` và tiêu chí JVM daemon nếu project đã dùng tính năng đó. Toolchain task không tự thay JVM chạy daemon.
+After switching JDKs, check IDE JVM settings, `org.gradle.java.home`, and daemon JVM criteria if the project uses that feature. Task toolchains do not automatically switch the JVM running the daemon.
 
-Có thể dừng daemon của phiên bản Gradle đang dùng rồi build lại để loại bỏ nhầm lẫn khi chẩn đoán:
+You can stop the daemon of the active Gradle version and rebuild to eliminate confusion while diagnosing:
 
 ```powershell
 .\gradlew.bat --stop
@@ -454,31 +454,31 @@ Có thể dừng daemon của phiên bản Gradle đang dùng rồi build lại 
 .\gradlew.bat clean build run --info
 ```
 
-Dừng daemon không sửa được một đường dẫn JDK đã cấu hình sai. Cần tìm lựa chọn có hiệu lực, sửa nó và kiểm tra lại đường dẫn task.
+Stopping the daemon does not fix a misconfigured JDK path. Locate the effective selection, fix it, and re-verify the task paths.
 
-## 9. Đồng bộ IDE theo cấu hình build
+## 9. Aligning the IDE with the Build Configuration
 
 ### 9.1. IntelliJ IDEA
 
-Kiểm tra các lớp cấu hình tương ứng với cách bạn chạy bài:
+Check the configuration layers matching how you run the exercise:
 
-1. Thêm JDK thật vào danh sách SDK của IDE; chọn thư mục gốc JDK.
-2. Chọn Project SDK 25 và để các module thực hành kế thừa SDK đó, trừ khi bài có yêu cầu riêng.
-3. Chọn language level tương ứng release đích và tắt preview cho bài này.
-4. Trong cấu hình Run/Debug của ứng dụng và test, kiểm tra JRE/JDK được chọn.
-5. Reload project từ Maven hoặc Gradle sau khi thay build file.
+1. Add the actual JDK to the IDE's SDK list; select the JDK root directory.
+2. Select Project SDK 25 and let practice modules inherit it unless an exercise requires otherwise.
+3. Select the language level matching the target release and disable preview for this exercise.
+4. In Run/Debug configurations for the application and tests, verify the selected JRE/JDK.
+5. Reload the project from Maven or Gradle after changing the build file.
 
-Project SDK và module SDK là các lựa chọn riêng; một module vẫn có thể giữ SDK cũ dù Project SDK đã đổi. Xem [cấu hình SDK của IntelliJ IDEA](https://www.jetbrains.com/help/idea/sdk.html).
+Project SDK and module SDK are separate settings; a module can retain an old SDK even after the Project SDK changes. See [IntelliJ IDEA SDK configuration](https://www.jetbrains.com/help/idea/sdk.html).
 
-Với Maven, kiểm tra thêm **JDK for importer** và **Maven Runner JRE**. JVM dùng để import hoặc chạy Maven goals không tự chứng minh compiler đã chọn đúng toolchain. Xem [tích hợp Maven trong IntelliJ IDEA](https://www.jetbrains.com/help/idea/maven-support.html).
+For Maven, also check **JDK for importer** and **Maven Runner JRE**. The JVM used to import or run Maven goals does not by itself prove the compiler selected the right toolchain. See [Maven integration in IntelliJ IDEA](https://www.jetbrains.com/help/idea/maven-support.html).
 
-Với Gradle, kiểm tra **Gradle JVM**, chọn Wrapper của project và thống nhất cách build/run/test. Trong bài này, dùng Gradle để build và chạy test giúp bám cấu hình task đã khai báo. Nếu dùng runner riêng của IDE, kiểm tra runtime riêng của runner đó. Xem [Gradle settings của IntelliJ IDEA](https://www.jetbrains.com/help/idea/gradle-settings.html).
+For Gradle, check **Gradle JVM**, select the project Wrapper, and keep build/run/test execution consistent. In this lesson, using Gradle to build and run tests adheres to the declared task configuration. If using a separate IDE runner, check that runner's runtime separately. See [IntelliJ IDEA Gradle settings](https://www.jetbrains.com/help/idea/gradle-settings.html).
 
-Tên hoặc vị trí một số mục có thể thay đổi giữa các bản IDE; đối chiếu theo vai trò trên. Runtime dùng để khởi động IDE có thể do IDE quản lý riêng, không cần thay nó chỉ để đổi JDK của project.
+Exact names or locations of some settings may vary across IDE versions; match by the roles above. The runtime used to launch the IDE itself may be managed separately by the IDE and does not need to be changed merely to switch a project's JDK.
 
 ### 9.2. Visual Studio Code
 
-Dùng lệnh **Java: Configure Java Runtime** để xem các runtime của project. Có thể ánh xạ JDK đã cài trong thiết lập cá nhân hoặc workspace phù hợp:
+Use **Java: Configure Java Runtime** to inspect project runtimes. You can map installed JDKs in the appropriate user or workspace settings:
 
 ```json
 {
@@ -492,75 +492,75 @@ Dùng lệnh **Java: Configure Java Runtime** để xem các runtime của proje
 }
 ```
 
-`default: true` dành cho folder Java không có build tool quản lý. Với project Maven/Gradle, vẫn phải sửa `pom.xml` hoặc Gradle build rồi import lại. JDK vận hành language server là lớp cấu hình khác; kiểm tra yêu cầu của extension đang dùng khi lớp đó gặp lỗi. Xem [quản lý Java project trong VS Code](https://code.visualstudio.com/docs/java/java-project).
+`default: true` applies to Java folders not managed by a build tool. For Maven/Gradle projects, you still must update `pom.xml` or the Gradle build and re-import. The JDK running the language server is a separate configuration layer; check the extension's requirements if that layer fails. See [managing Java projects in VS Code](https://code.visualstudio.com/docs/java/java-project).
 
-Sau khi cấu hình, chạy `JdkAlignmentDemo` bằng nút Run của IDE và bằng Wrapper ở terminal. So sánh `java.home`, major version và kết quả nghiệp vụ nhỏ trong ví dụ. Nếu hai nơi khác nhau, đã có bằng chứng để tìm runner đang dùng JDK ngoài dự kiến.
+After configuring, run `JdkAlignmentDemo` via the IDE Run button and via the Wrapper in the terminal. Compare `java.home`, major version, and the small business output in the example. If the two differ, you have evidence to locate a runner using an unexpected JDK.
 
-## 10. Preview: chỉ bật khi bài thực sự yêu cầu
+## 10. Preview: Enable Only When an Exercise Actually Requires It
 
-Một tính năng từng ở trạng thái preview tại Java 22 có thể có cú pháp hoặc API khác khi trở thành chính thức. Với bài học hiện đại, dùng dạng chính thức ở release đích và bỏ cờ preview nếu không còn tính năng preview nào được dùng.
+A feature that was in preview in Java 22 may have different syntax or APIs once finalized. For modern exercises, use the permanent form at the target release and drop preview flags if no preview features remain in use.
 
-Quy tắc cần nhớ:
+Rules to remember:
 
-- Preview gắn với một release cụ thể.
-- Compiler dùng preview phải thuộc chính release đó; không dùng JDK 25 với `--enable-preview --release 22` để tái hiện preview của Java 22.
-- Chương trình phụ thuộc preview cần được bật preview ở runtime và các runner liên quan; bật ở IDE hoặc compiler một nơi chưa đủ.
-- Với `_` trong ví dụ này, preview phải để tắt.
+- Preview is tied to a specific release.
+- The compiler using preview must belong to that exact release; do not use JDK 25 with `--enable-preview --release 22` to reproduce Java 22 preview features.
+- A program depending on preview must have preview enabled at runtime and in all relevant runners; enabling it in the IDE or compiler alone is insufficient.
+- For `_` in this example, preview must remain off.
 
-Xem [quy tắc biên dịch và chạy preview của Oracle](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html). Không dùng `--enable-preview` như một cách sửa chung cho mọi lỗi cú pháp mới.
+See [Oracle's rules for compiling and running preview features](https://docs.oracle.com/en/java/javase/25/language/preview-language-vm-features.html). Do not use `--enable-preview` as a catch-all fix for unfamiliar syntax errors.
 
-## 11. Chẩn đoán theo triệu chứng
+## 11. Symptom-Based Diagnosis
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Bước xác minh hoặc sửa |
+| Symptom | Hypothesis to Check | Verification or Fix Step |
 | --- | --- | --- |
-| `java` là 25 nhưng `javac` là 21 | Hai lệnh trỏ vào hai bộ cài | Xem `Get-Command -All`, PATH và đường dẫn tuyệt đối |
-| `release version 25 not supported` | Compiler thực tế chưa hỗ trợ release 25 | Xem compiler toolchain và `javac --help`; đổi compiler đúng hợp đồng |
-| `UnsupportedClassVersionError` | Runtime đang nạp class có phiên bản cao hơn nó hỗ trợ | Xem tên class trong lỗi; đối chiếu JVM thực thi và class file, kể cả dependency |
-| IDE báo lỗi `_` nhưng Wrapper build được | Language level, SDK hoặc bộ phân tích của IDE không phù hợp | Kiểm tra SDK, language level, hỗ trợ phiên bản Java của IDE rồi reload build |
-| IDE chạy được nhưng terminal không chạy | Terminal phân giải Java khác Run configuration | So sánh `java.home` của hai lần chạy |
-| Maven báo không có toolchain phù hợp | Yêu cầu POM không khớp ánh xạ JDK máy | Kiểm tra `toolchains.xml`, nhãn version và `jdkHome` thật |
-| Gradle không tìm thấy toolchain | Không có hoặc không phát hiện được JDK yêu cầu | Xem `javaToolchains`, vị trí JDK và cấu hình tải toolchain |
-| Gradle lỗi trước phase compile sau khi đổi Java | Wrapper hoặc plugin không tương thích JVM chạy build | Đối chiếu ma trận tương thích và JVM daemon |
-| Test lỗi class version nhưng main chạy được | JVM test và JVM ứng dụng khác nhau | Kiểm tra Surefire/Gradle Test launcher hoặc IDE test runner |
-| `NoSuchMethodError` sau build thành công | API/runtime hoặc các bản dependency không khớp | Xem method/class trong lỗi, release đích và classpath thực tế |
-| `verify` hoặc `build` xanh nhưng chưa có bằng chứng JVM test | Không có test, test bị bỏ qua hoặc bị skip | Xem số test chạy và runtime được ghi ngay trong test |
+| `java` is 25 but `javac` is 21 | The two commands point to different installations | Inspect `Get-Command -All`, `PATH`, and absolute paths |
+| `release version 25 not supported` | The actual compiler does not yet support release 25 | Inspect compiler toolchain and `javac --help`; switch to the contracted compiler |
+| `UnsupportedClassVersionError` | The runtime is loading a class compiled for a newer version than it supports | Inspect the class name in the error; compare executing JVM and class file, including dependencies |
+| IDE flags `_` as an error while Wrapper builds | IDE language level, SDK, or analyzer is unsuitable | Check SDK, language level, IDE Java version support, then reload the build |
+| IDE runs fine but terminal fails | Terminal resolves a different Java than the Run configuration | Compare `java.home` across both runs |
+| Maven reports no matching toolchain | POM requirement does not match machine JDK mapping | Inspect `toolchains.xml`, version labels, and actual `jdkHome` |
+| Gradle cannot find toolchain | Required JDK is missing or undetected | Inspect `javaToolchains`, JDK location, and toolchain provisioning config |
+| Gradle fails before compile phase after changing Java | Wrapper or plugin is incompatible with the build JVM | Check the compatibility matrix and daemon JVM |
+| Tests fail with class version error while main runs | Test JVM and application JVM differ | Inspect Surefire/Gradle Test launcher or IDE test runner |
+| `NoSuchMethodError` after a successful build | Runtime API or dependency versions do not match | Inspect method/class in error, target release, and actual classpath |
+| `verify` or `build` passes with no test JVM evidence | No tests exist, tests were skipped, or excluded | Check executed test count and log runtime from inside tests |
 
-Đây là các giả thuyết khởi đầu, không phải ánh xạ tuyệt đối. Ví dụ `UnsupportedClassVersionError` có thể đến từ plugin được build bằng Java mới hơn JVM chạy Maven/Gradle, trước khi compiler đụng tới mã ứng dụng. Xác định process và class gây lỗi trước khi đổi cấu hình.
+These are starting hypotheses, not strict one-to-one mappings. For instance, `UnsupportedClassVersionError` can originate from a plugin built with a newer Java than the JVM running Maven/Gradle, before the compiler touches application code. Identify the failing process and class before changing configuration.
 
-## 12. Quy trình lặp lại cho từng bài và trên CI
+## 12. Repeatable Workflow for Each Exercise and CI
 
-1. **Đọc yêu cầu bài:** xác định tính năng nào đã chính thức, release đích và runtime cần kiểm tra.
-2. **Chọn compiler JDK:** cấu hình toolchain thay vì trông vào JDK tình cờ đứng đầu PATH.
-3. **Kiểm tra terminal:** lưu thông tin version và đường dẫn `java`, `javac` cần thiết cho việc tái lập.
-4. **Kiểm tra Wrapper:** xác nhận phiên bản build tool và JVM chạy nó tương thích nhau.
-5. **Đồng bộ IDE:** Project/module SDK, language level, build JVM và Run/Debug runner.
-6. **Build sạch một lần sau khi đổi hợp đồng:** tránh kết luận từ class cũ; dùng thư mục đầu ra riêng khi thử nhiều release bằng `javac`.
-7. **Chạy kiểm tra thực tế:** compile tính năng trong bài, chạy main, chạy test nếu có và xem runtime từ chính process đó.
-8. **Lặp lại bằng Wrapper ngoài IDE:** một kết quả chỉ có trong IDE chưa đủ chứng minh máy khác build được.
+1. **Read exercise requirements:** identify finalized features, target release, and runtimes to verify.
+2. **Select the compiler JDK:** configure a toolchain instead of relying on whichever JDK happens to be first on `PATH`.
+3. **Check the terminal:** record version info and the `java` and `javac` paths needed for reproducibility.
+4. **Check the Wrapper:** confirm the build tool version and the JVM running it are compatible.
+5. **Align the IDE:** Project/module SDK, language level, build JVM, and Run/Debug runners.
+6. **Run a clean build once after changing contracts:** avoid drawing conclusions from stale classes; use separate output directories when testing multiple releases with `javac`.
+7. **Run actual verification:** compile the lesson feature, run main, run tests if present, and inspect the runtime from that process itself.
+8. **Repeat with the Wrapper outside the IDE:** passing only inside the IDE does not prove another machine can build.
 
-Trên CI, áp dụng đúng hợp đồng như máy cá nhân: cung cấp JDK mong muốn, dùng Wrapper đã commit, cấu hình toolchain và chạy cùng lệnh kiểm tra. Nếu có container build hoặc container chạy ứng dụng, kiểm tra JDK bên trong từng container; JDK trên host không quyết định runtime bên trong chúng.
+On CI, apply the exact same contract as on local machines: provide the expected JDK, use the committed Wrapper, configure toolchains, and run the same verification commands. When using build or runtime containers, inspect the JDK inside each container; the host JDK does not govern the runtime inside them.
 
-Giữ yêu cầu phiên bản trong build file dùng chung, còn vị trí cài JDK ở cấu hình của máy hoặc môi trường CI. Khi hai máy cùng major nhưng vẫn cho kết quả khác, bổ sung thông tin vendor, bản vá, kiến trúc, dependency và cấu hình chạy vào bằng chứng chẩn đoán.
+Keep version requirements in shared build files, and keep JDK install locations in machine or CI environment configuration. When two machines share the same major version yet behave differently, add vendor, patch version, architecture, dependencies, and launch configuration to your diagnostic evidence.
 
-## 13. Bài thực hành và tiêu chí hoàn thành
+## 13. Practice Exercise and Completion Criteria
 
-Thực hiện tuần tự trong project thực hành:
+Follow these steps in sequence in your practice project:
 
-1. Chạy các lệnh kiểm tra terminal, ghi lại `JAVA_HOME` và đường dẫn hai executable.
-2. Biên dịch/chạy `JdkAlignmentDemo` trực tiếp với release 25.
-3. Chọn Maven hoặc Gradle, áp dụng cấu hình mẫu và build bằng Wrapper.
-4. Chạy lại bằng IDE; đối chiếu `java.home` với lần chạy terminal.
-5. Biên dịch cùng source với `--release 22`, dùng thư mục `out22` riêng và xem major version bằng `javap`.
-6. Chạy bản `out22` trên Java 25 và giải thích vì sao runtime vẫn là 25.
-7. Tạo lỗi có kiểm soát bằng cách chạy trên Java 25 nhưng truyền kỳ vọng 22: `java -cp out22 lab.JdkAlignmentDemo 22`. Chương trình phải báo runtime không khớp; chạy lại với kỳ vọng 25 để hoàn tất.
+1. Run the terminal checks, recording `JAVA_HOME` and the paths of both executables.
+2. Compile and run `JdkAlignmentDemo` directly with release 25.
+3. Choose Maven or Gradle, apply the template configuration, and build with the Wrapper.
+4. Run again via the IDE; compare `java.home` against the terminal run.
+5. Compile the same source with `--release 22` into a separate `out22` directory and inspect the major version with `javap`.
+6. Run the `out22` build on Java 25 and explain why the runtime is still 25.
+7. Trigger a controlled failure by running on Java 25 while passing expected runtime 22: `java -cp out22 lab.JdkAlignmentDemo 22`. The program must report a runtime mismatch; run again expecting 25 to finish.
 
-Đạt yêu cầu khi bạn có thể chỉ ra:
+You meet the criteria when you can identify:
 
-- Compiler thực sự dùng thuộc JDK nào và ở đường dẫn nào.
-- Release đích nằm ở đâu trong build file.
-- JVM chạy build tool và JVM chạy ứng dụng có đúng hợp đồng hay không.
-- JVM test được chọn thế nào, và có test thực sự chạy hay chưa.
-- Cách IDE lấy cấu hình từ build và cách phát hiện một runner riêng đang dùng JDK khác.
-- Lý do ví dụ `_` chạy được mà không bật preview.
+- Which JDK and path the compiler actually used.
+- Where the target release is defined in the build file.
+- Whether the build tool JVM and application JVM match the contract.
+- How the test JVM is selected, and whether tests actually executed.
+- How the IDE derives configuration from the build and how to spot a separate runner using another JDK.
+- Why the `_` example runs without enabling preview.
 
-Kết quả cần đạt là một bài thực hành có cấu hình rõ ràng và kiểm chứng được ở từng process. Khi đổi bài hoặc nâng JDK, áp dụng lại quy trình này thay vì tiếp tục dựa vào một môi trường chưa được xác nhận.
+The goal is a practice project with clear configuration verified per process. When switching exercises or upgrading JDKs, repeat this workflow rather than continuing to rely on an unverified environment.

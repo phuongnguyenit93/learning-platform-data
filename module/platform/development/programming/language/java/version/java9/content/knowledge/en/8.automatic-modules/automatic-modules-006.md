@@ -1,16 +1,16 @@
-# Giới hạn --add-reads và ý nghĩa ALL-UNNAMED
+# Limitations of --add-reads and the Meaning of ALL-UNNAMED
 
-Trong Java Platform Module System (JPMS), một module chỉ được phép tham chiếu các kiểu public của module khác khi nó **đọc** module đó và package chứa kiểu được **export** cho module đang gọi. Hai điều kiện này độc lập: readability trả lời câu hỏi “module này có thể phụ thuộc vào module kia không?”, còn exports quyết định “package nào được phép dùng từ bên ngoài?”.
+In the Java Platform Module System (JPMS), a module is only permitted to reference public types of another module when it **reads** that module and the package containing the type is **exported** to the calling module. These two conditions are independent: readability answers the question “can this module depend on that module?”, while exports determine “which packages are allowed to be used from outside?”.
 
-Tùy chọn **--add-reads** bổ sung một cạnh đọc vào module graph khi biên dịch hoặc chạy chương trình. Nó hữu ích khi tích hợp thư viện cũ, kiểm thử hoặc xử lý một ranh giới module đặc biệt mà chưa thể thay đổi module descriptor. Tùy chọn này không sửa tệp **module-info.java**, không tự export package và không mở quyền reflection.
+The **--add-reads** option adds a read edge to the module graph when compiling or running a program. It is useful when integrating legacy libraries, testing, or handling a special module boundary without yet being able to modify the module descriptor. This option does not modify the **module-info.java** file, does not automatically export packages, and does not grant reflection permissions.
 
-**ALL-UNNAMED** là tên đích đặc biệt có thể dùng với **--add-reads**. Nó biểu thị tất cả unnamed module, thường là mã được nạp từ classpath. Vì phạm vi này có thể rộng hơn nhiều so với một thư viện cụ thể, cần hiểu rõ quyền được cấp trước khi đưa cấu hình vào production.
+**ALL-UNNAMED** is a special target name that can be used with **--add-reads**. It represents all unnamed modules, typically code loaded from the classpath. Because this scope can be much broader than a single specific library, you need to understand clearly what permissions are being granted before putting the configuration into production.
 
-Các ví dụ trong bài dùng cú pháp Java 17 trở lên và đã được kiểm tra trên JDK 24.
+The examples in this article use Java 17+ syntax and have been verified on JDK 24.
 
-## 1. Readability trong module graph là gì?
+## 1. What is readability in the module graph?
 
-Một named module có thể khai báo dependency trực tiếp trong **module-info.java**:
+A named module can declare dependencies directly in **module-info.java**:
 
 ~~~java
 module com.example.application {
@@ -18,135 +18,135 @@ module com.example.application {
 }
 ~~~
 
-Directive **requires** tạo quan hệ đọc từ **com.example.application** tới **com.example.service**. Mã trong application có thể tham chiếu các kiểu public thuộc package mà service export cho application.
+The **requires** directive creates a read relationship from **com.example.application** to **com.example.service**. Code in application can reference public types belonging to packages that service exports to application.
 
-Nếu module descriptor không có **requires**, module application không mặc nhiên đọc mọi named module chỉ vì module đó có mặt trên module path. Việc đặt một JAR trên module path cũng không tự tạo quan hệ đọc giữa tất cả các module.
+If the module descriptor lacks **requires**, the application module does not implicitly read every named module just because that module is present on the module path. Placing a JAR on the module path also does not automatically create read relationships among all modules.
 
-Có thể hình dung điều kiện truy cập API public như sau:
+You can visualize the conditions for accessing a public API as follows:
 
-1. Module gọi phải đọc module chứa API.
-2. Package chứa API phải được module nguồn export cho module gọi.
-3. Kiểu và thành viên được sử dụng phải đáp ứng quy tắc truy cập Java thông thường.
+1. The calling module must read the module containing the API.
+2. The package containing the API must be exported by the source module to the calling module.
+3. The types and members used must satisfy standard Java access rules.
 
-**--add-reads** chỉ giải quyết điều kiện thứ nhất. Nó không thay thế điều kiện export và cũng không thay đổi modifier **public**, **protected**, **package-private** hoặc **private** của class/member.
+**--add-reads** only addresses the first condition. It does not replace the export condition and does not change the **public**, **protected**, **package-private**, or **private** modifiers of classes/members.
 
-## 2. Cú pháp của --add-reads
+## 2. Syntax of --add-reads
 
-Cú pháp trên Java launcher:
+Syntax on the Java launcher:
 
 ~~~text
 --add-reads <source-module>=<target-module>(,<target-module>)*
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 java --add-reads=com.example.application=com.example.service -m com.example.application/com.example.application.Main
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **source-module** là named module được bổ sung quyền đọc.
-- **target-module** là named module mà source module cần đọc.
-- Có thể chỉ định nhiều target module bằng dấu phẩy.
-- Quan hệ được thêm theo một chiều: application đọc service không có nghĩa service tự động đọc application.
+- **source-module** is the named module being granted read access.
+- **target-module** is the named module that the source module needs to read.
+- Multiple target modules can be specified separated by commas.
+- The relationship is added in one direction: application reading service does not mean service automatically reads application.
 
-Tùy chọn cũng có trên **javac** để compiler chấp nhận quan hệ đọc bổ sung trong lúc biên dịch:
+The option also exists on **javac** so the compiler accepts the additional read relationship during compilation:
 
 ~~~bash
 javac --add-reads com.example.application=com.example.service ...
 ~~~
 
-Nếu chương trình được biên dịch nhờ một read edge bổ sung, runtime cũng cần có cấu hình tương ứng. **javac --add-reads** không ghi một directive mới vào **module-info.class** và không tự mang cấu hình đó sang lệnh **java**.
+If the program is compiled using an additional read edge, runtime also needs the corresponding configuration. **javac --add-reads** does not write a new directive into **module-info.class** and does not automatically carry that configuration over to the **java** command.
 
-Khi cần một dependency ổn định và là một phần của thiết kế ứng dụng, nên khai báo **requires** trong module descriptor. **--add-reads** phù hợp hơn với cấu hình build/test, migration hoặc tích hợp có phạm vi rõ ràng.
+When a stable dependency is needed as part of the application design, declare **requires** in the module descriptor. **--add-reads** is better suited for build/test configurations, migration, or clearly scoped integration.
 
-## 3. Giới hạn thứ nhất: chỉ thêm readability, không export package
+## 3. First limitation: only adds readability, does not export packages
 
-Giả sử module **com.example.library** có descriptor:
+Suppose module **com.example.library** has the descriptor:
 
 ~~~java
 module com.example.library {
-    // Package com.example.library.internal không được export.
+    // Package com.example.library.internal is not exported.
 }
 ~~~
 
-Module application thêm:
+The application module adds:
 
 ~~~bash
 --add-reads=com.example.application=com.example.library
 ~~~
 
-Application có thể đọc module library trong module graph, nhưng vẫn không thể import kiểu nằm trong package **com.example.library.internal** vì package này chưa được export.
+Application can read the library module in the module graph, yet still cannot import types located in package **com.example.library.internal** because this package has not been exported.
 
-Nếu cần truy cập API public của package được export có giới hạn, hãy kiểm tra directive **exports**. Nếu package chưa được export và có lý do hợp lệ để cho phép truy cập, tùy chọn phù hợp là **--add-exports**. Nếu framework cần deep reflection vào thành viên không public, cơ chế liên quan là **opens** hoặc **--add-opens**.
+If you need to access the public API of a restrictedly exported package, check the **exports** directive. If the package is not exported and there is a valid reason to allow access, the appropriate option is **--add-exports**. If a framework needs deep reflection into non-public members, the relevant mechanism is **opens** or **--add-opens**.
 
-| Nhu cầu | Directive/tùy chọn liên quan |
+| Need | Related directive/option |
 |---|---|
-| Module A cần đọc module B | **requires** hoặc **--add-reads** |
-| Module A cần dùng kiểu public trong package B đã export | **exports** |
-| Cấp quyền dùng package public chưa export cho một module | **--add-exports** |
-| Cấp quyền deep reflection vào package | **opens** hoặc **--add-opens** |
+| Module A needs to read module B | **requires** or **--add-reads** |
+| Module A needs to use public types in an exported package of B | **exports** |
+| Grant permission to use public types of an unexported package to a module | **--add-exports** |
+| Grant permission for deep reflection into a package | **opens** or **--add-opens** |
 
-Đừng dùng **--add-reads** để xử lý lỗi package không được export. Cũng đừng dùng **--add-exports** để giải quyết lỗi module không đọc module khác. Hãy xác định chính xác điều kiện nào đang thiếu từ thông báo compiler/runtime.
+Do not use **--add-reads** to fix an unexported package error. Likewise, do not use **--add-exports** to resolve a missing module read error. Identify exactly which condition is missing from the compiler/runtime message.
 
-## 4. Giới hạn thứ hai: module đích phải được resolve
+## 4. Second limitation: the target module must be resolved
 
-Một named module có thể nằm trên module path nhưng chưa chắc đã được đưa vào module graph của tiến trình. Nếu **--add-reads** nhắc tới một module chưa được resolve, runtime có thể cảnh báo module không xác định và lớp cần dùng không được nạp.
+A named module may sit on the module path without necessarily being included in the process's module graph. If **--add-reads** references an unresolved module, runtime may warn about an unknown module and the needed classes will not be loaded.
 
-Ví dụ, nếu application cần đọc **com.example.provider**, có thể chủ động resolve module đó bằng:
+For example, if application needs to read **com.example.provider**, you can explicitly resolve that module using:
 
 ~~~bash
 --add-modules com.example.provider
 ~~~
 
-Kết hợp:
+Combined:
 
 ~~~bash
 java --module-path mods --add-modules com.example.provider --add-reads=com.example.application=com.example.provider -m com.example.application/com.example.application.Main
 ~~~
 
-**--add-modules** và **--add-reads** có hai vai trò khác nhau:
+**--add-modules** and **--add-reads** serve two distinct roles:
 
-- **--add-modules** yêu cầu resolve module được chỉ định vào module graph.
-- **--add-reads** thêm cạnh đọc từ source module tới target module.
+- **--add-modules** requests resolving the specified module into the module graph.
+- **--add-reads** adds a read edge from the source module to the target module.
 
-Không phải lúc nào cũng cần thêm **--add-modules**. Nếu module đích đã được resolve qua dependency khác hoặc là root module của ứng dụng, nó đã có mặt trong graph. Khi module chỉ nằm trên module path và chưa được resolve, hãy kiểm tra bằng **--show-module-resolution** và bổ sung **--add-modules** nếu cần.
+You do not always need to add **--add-modules**. If the target module has already been resolved through another dependency or is a root module of the application, it is already in the graph. When a module is merely on the module path and has not been resolved, inspect with **--show-module-resolution** and add **--add-modules** if needed.
 
-Với một named target module, cần dùng đúng tên module thực tế. Tên artifact JAR, tên file Maven hoặc tên thư mục không nhất thiết trùng với module name. Có thể kiểm tra module descriptor bằng:
+For a named target module, use its exact actual module name. The JAR artifact name, Maven file name, or directory name does not necessarily match the module name. You can inspect the module descriptor with:
 
 ~~~bash
 jar --describe-module --file path/to/library.jar
 ~~~
 
-## 5. ALL-UNNAMED biểu thị điều gì?
+## 5. What does ALL-UNNAMED represent?
 
-Trong JPMS, code trên classpath thuộc unnamed module. Mỗi class loader có thể có unnamed module tương ứng; các lớp không thuộc named module được tổ chức trong unnamed module thay vì một named module có tên trong **module-info.java**.
+In JPMS, code on the classpath belongs to the unnamed module. Each class loader can have a corresponding unnamed module; classes not belonging to a named module are organized in an unnamed module rather than a named module with a name in **module-info.java**.
 
-**ALL-UNNAMED** là target đặc biệt của tùy chọn module command line. Trong:
+**ALL-UNNAMED** is a special target of module command-line options. In:
 
 ~~~bash
 --add-reads=com.example.application=ALL-UNNAMED
 ~~~
 
-named module **com.example.application** được cấp readability tới tất cả unnamed module. Điều này thường cho phép code trong named module tham chiếu các kiểu public của thư viện đặt trên classpath, với điều kiện các kiểu đó có thể được tìm thấy và các quy tắc truy cập còn lại được đáp ứng.
+the named module **com.example.application** is granted readability to all unnamed modules. This generally allows code in the named module to reference public types of libraries placed on the classpath, provided those types can be found and the remaining access rules are satisfied.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- **ALL-UNNAMED không phải tên một named module.** Không khai báo **requires ALL-UNNAMED** trong **module-info.java**.
-- Đây là target đặc biệt của tùy chọn dòng lệnh, không phải cú pháp module declaration.
-- Quyền đọc được cấp từ source module tới mọi unnamed module; nó không tự tạo quan hệ ngược chiều.
-- Phạm vi bao gồm các unnamed module, không chỉ một JAR hay một thư mục classpath cụ thể.
-- Nó không thêm JAR vào classpath hoặc module path. Vẫn phải cấu hình đường dẫn để class loader tìm được thư viện.
-- Nó không export package của một named module khác và không mở package cho deep reflection.
+- **ALL-UNNAMED is not the name of a named module.** Do not declare **requires ALL-UNNAMED** in **module-info.java**.
+- It is a special target for command-line options, not module declaration syntax.
+- Read access is granted from the source module to every unnamed module; it does not automatically create the reverse relationship.
+- The scope covers all unnamed modules, not just a specific JAR or a single classpath directory.
+- It does not add JARs to the classpath or module path. Paths must still be configured so the class loader can find the library.
+- It does not export packages of another named module and does not open packages for deep reflection.
 
-Vì phạm vi rộng, **ALL-UNNAMED** thường hữu ích khi một named module cần tích hợp với nhiều thư viện legacy còn chạy trên classpath. Nếu chỉ cần đọc một named module cụ thể, hãy dùng đúng tên module thay vì mở rộng tới mọi unnamed module.
+Because of its broad scope, **ALL-UNNAMED** is typically useful when a named module needs to integrate with multiple legacy libraries still running on the classpath. If you only need to read a specific named module, use the exact module name instead of broadening to all unnamed modules.
 
-## 6. Ví dụ 1: thêm read edge tới một named module
+## 6. Example 1: adding a read edge to a named module
 
-Ví dụ có hai named module. Module provider export API public; module application không khai báo **requires** trong descriptor. Read edge được thêm bằng tùy chọn compiler và runtime.
+This example has two named modules. The provider module exports a public API; the application module does not declare **requires** in its descriptor. The read edge is added using compiler and runtime options.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 project/
@@ -161,7 +161,7 @@ project/
   mods/
 ~~~
 
-**Tệp provider-src/com.example.provider/module-info.java:**
+**File provider-src/com.example.provider/module-info.java:**
 
 ~~~java
 module com.example.provider {
@@ -169,7 +169,7 @@ module com.example.provider {
 }
 ~~~
 
-**Tệp provider-src/com.example.provider/com/example/provider/api/Greeting.java:**
+**File provider-src/com.example.provider/com/example/provider/api/Greeting.java:**
 
 ~~~java
 package com.example.provider.api;
@@ -184,14 +184,14 @@ public final class Greeting {
 }
 ~~~
 
-**Tệp app-src/com.example.app/module-info.java:**
+**File app-src/com.example.app/module-info.java:**
 
 ~~~java
 module com.example.app {
 }
 ~~~
 
-**Tệp app-src/com.example.app/com/example/app/Main.java:**
+**File app-src/com.example.app/com/example/app/Main.java:**
 
 ~~~java
 package com.example.app;
@@ -205,38 +205,38 @@ public class Main {
 }
 ~~~
 
-Tạo thư mục output cho provider và biên dịch module này:
+Create the output directory for provider and compile this module:
 
 ~~~bash
 mkdir -p mods/com.example.provider
 javac --release 17 -d mods/com.example.provider provider-src/com.example.provider/module-info.java provider-src/com.example.provider/com/example/provider/api/Greeting.java
 ~~~
 
-Biên dịch application với read edge và yêu cầu resolve provider:
+Compile application with the read edge and request resolving provider:
 
 ~~~bash
 javac --release 17 --module-path mods --add-modules com.example.provider --add-reads com.example.app=com.example.provider --module-source-path app-src -d mods -m com.example.app
 ~~~
 
-Chạy application với cùng quan hệ đọc:
+Run application with the same read relationship:
 
 ~~~bash
 java --module-path mods --add-modules com.example.provider --add-reads=com.example.app=com.example.provider -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 named-module
 ~~~
 
-Trong ví dụ, package **com.example.provider.api** được export nên application có thể dùng kiểu public sau khi được cấp readability. Nếu bỏ **--add-reads**, application không có quan hệ đọc provider dù provider đã nằm trên module path. Nếu bỏ **--add-modules** trong một tình huống provider chưa được resolve, runtime có thể không nhận ra target module và không nạp được class.
+In the example, package **com.example.provider.api** is exported so application can use its public types once granted readability. If **--add-reads** is omitted, application has no read relationship to provider even though provider is already on the module path. If **--add-modules** is omitted in a situation where provider is not yet resolved, runtime may fail to recognize the target module and fail to load the class.
 
-## 7. Ví dụ 2: đọc thư viện classpath bằng ALL-UNNAMED
+## 7. Example 2: reading a classpath library using ALL-UNNAMED
 
-Ví dụ tiếp theo dùng một thư viện legacy đặt trên classpath. Module application không khai báo **requires** cho thư viện vì thư viện không phải named module.
+The next example uses a legacy library placed on the classpath. The application module does not declare **requires** for the library because the library is not a named module.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 project/
@@ -250,7 +250,7 @@ project/
   mods/
 ~~~
 
-**Tệp legacy-src/legacy/util/LegacyFormatter.java:**
+**File legacy-src/legacy/util/LegacyFormatter.java:**
 
 ~~~java
 package legacy.util;
@@ -265,21 +265,21 @@ public final class LegacyFormatter {
 }
 ~~~
 
-Biên dịch thư viện legacy vào classpath output:
+Compile the legacy library into the classpath output:
 
 ~~~bash
 mkdir -p legacy-classes
 javac --release 17 -d legacy-classes legacy-src/legacy/util/LegacyFormatter.java
 ~~~
 
-**Tệp app-src/com.example.app/module-info.java:**
+**File app-src/com.example.app/module-info.java:**
 
 ~~~java
 module com.example.app {
 }
 ~~~
 
-**Tệp app-src/com.example.app/com/example/app/Main.java:**
+**File app-src/com.example.app/com/example/app/Main.java:**
 
 ~~~java
 package com.example.app;
@@ -293,56 +293,56 @@ public class Main {
 }
 ~~~
 
-Biên dịch module application với classpath và read edge tới tất cả unnamed module:
+Compile the application module with the classpath and a read edge to all unnamed modules:
 
 ~~~bash
 javac --release 17 --class-path legacy-classes --add-reads com.example.app=ALL-UNNAMED --module-source-path app-src -d mods -m com.example.app
 ~~~
 
-Chạy với cùng classpath và read edge:
+Run with the same classpath and read edge:
 
 ~~~bash
 java --module-path mods --class-path legacy-classes --add-reads=com.example.app=ALL-UNNAMED -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 unnamed-module
 ~~~
 
-Ở đây, **LegacyFormatter** thuộc unnamed module vì được nạp từ classpath. **ALL-UNNAMED** cho phép named module application đọc unnamed module đó. Không cần và cũng không thể viết **requires ALL-UNNAMED** trong descriptor.
+Here, **LegacyFormatter** belongs to the unnamed module because it is loaded from the classpath. **ALL-UNNAMED** allows the named application module to read that unnamed module. It is neither necessary nor possible to write **requires ALL-UNNAMED** in the descriptor.
 
-Ví dụ này cho thấy cách tương thích với thư viện cũ trong khi module application vẫn là named module. Tuy nhiên, quyền đọc được cấp cho tất cả unnamed module, nên nếu classpath chứa nhiều thư viện không liên quan, chúng cũng nằm trong phạm vi readability đó.
+This example shows how to remain compatible with legacy libraries while keeping the application module as a named module. However, read access is granted to all unnamed modules, so if the classpath contains many unrelated libraries, they also fall within that readability scope.
 
-## 8. Phân biệt requires, --add-reads và ALL-UNNAMED
+## 8. Distinguishing requires, --add-reads, and ALL-UNNAMED
 
-| Cơ chế | Nơi khai báo | Target | Tính chất |
+| Mechanism | Where Declared | Target | Nature |
 |---|---|---|---|
-| **requires module.name;** | module-info.java | Một named module | Dependency được ghi trong module descriptor |
-| **--add-reads=source=target** | javac/java command line | Named module đã được resolve | Thêm read edge cho lần biên dịch hoặc lần chạy được cấu hình |
-| **--add-reads=source=ALL-UNNAMED** | javac/java command line | Tất cả unnamed module | Mở rộng readability tới code trên classpath |
-| **--add-modules module.name** | java/javac command line | Named module | Yêu cầu resolve module vào graph; không tự cấp read edge |
+| **requires module.name;** | module-info.java | A named module | Dependency recorded in the module descriptor |
+| **--add-reads=source=target** | javac/java command line | Resolved named module | Adds a read edge for the configured compilation or execution |
+| **--add-reads=source=ALL-UNNAMED** | javac/java command line | All unnamed modules | Extends readability to code on the classpath |
+| **--add-modules module.name** | java/javac command line | Named module | Requests resolving the module into the graph; does not itself grant a read edge |
 
-Ưu tiên **requires** khi dependency là một phần ổn định của kiến trúc. Tùy chọn **--add-reads** phù hợp khi cần bổ sung readability tạm thời hoặc theo môi trường. **ALL-UNNAMED** chỉ nên dùng khi thực sự cần tích hợp với code không có module name.
+Prefer **requires** when a dependency is a stable part of the architecture. The **--add-reads** option fits when adding temporary or environment-specific readability. **ALL-UNNAMED** should only be used when truly integrating with code without a module name.
 
-Cấu hình command line có thể bị bỏ sót ở một môi trường. Ví dụ, IDE truyền option khi chạy ứng dụng nhưng test runner hoặc container production lại không truyền. Vì vậy, hãy quản lý các option này trong build profile hoặc cấu hình triển khai có kiểm soát, đồng thời kiểm tra lệnh JVM thực tế.
+Command-line configurations can be overlooked in an environment. For instance, an IDE might pass the option when running the app while a test runner or production container does not. Therefore, manage these options in controlled build profiles or deployment configurations, and verify the actual JVM command line.
 
-## 9. Chẩn đoán lỗi liên quan tới --add-reads
+## 9. Diagnosing errors related to --add-reads
 
-Khi gặp lỗi module access, trước hết phân loại lỗi theo điều kiện còn thiếu.
+When encountering a module access error, first classify the error by which condition is missing.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Compiler báo module không đọc module khác | Thiếu read edge | Thêm **requires** hoặc **--add-reads** phù hợp |
-| Runtime cảnh báo Unknown module khi dùng **--add-reads** | Target named module chưa được resolve hoặc tên module sai | Kiểm tra tên module và thêm **--add-modules** khi cần |
-| Compiler báo package không được export | Readability đã có nhưng package chưa export | Kiểm tra **exports** hoặc **--add-exports** |
-| Reflection ném **InaccessibleObjectException** | Package chưa mở cho deep reflection | Kiểm tra **opens** hoặc **--add-opens** |
-| Không tìm thấy class sau khi thêm **ALL-UNNAMED** | Thư viện không nằm trên classpath hoặc sai đường dẫn | Kiểm tra **--class-path** và cấu trúc package/class |
-| Ứng dụng chạy ở IDE nhưng lỗi trong production | JVM production thiếu option đã dùng khi test | Kiểm tra command line thực tế của tiến trình production |
-| Module khác vẫn không đọc application | Read edge chỉ được thêm theo một chiều | Cấp read edge riêng nếu kiến trúc thật sự cần chiều ngược lại |
+| Compiler reports module does not read another module | Missing read edge | Add **requires** or appropriate **--add-reads** |
+| Runtime warns Unknown module when using **--add-reads** | Target named module is not resolved or module name is wrong | Check the module name and add **--add-modules** if needed |
+| Compiler reports package is not exported | Readability exists but package is not exported | Check **exports** or **--add-exports** |
+| Reflection throws **InaccessibleObjectException** | Package is not open for deep reflection | Check **opens** or **--add-opens** |
+| Class not found after adding **ALL-UNNAMED** | Library is not on the classpath or path is wrong | Check **--class-path** and package/class structure |
+| App runs in IDE but fails in production | Production JVM lacks options used during testing | Inspect the actual command line of the production process |
+| Other module still cannot read application | Read edge is only added in one direction | Grant a separate read edge if the architecture genuinely requires the reverse direction |
 
-Các công cụ hỗ trợ chẩn đoán:
+Diagnostic helper tools:
 
 ~~~bash
 java --show-module-resolution --module-path mods -m com.example.app/com.example.app.Main
@@ -350,36 +350,36 @@ java --list-modules
 jar --describe-module --file path/to/library.jar
 ~~~
 
-**--show-module-resolution** giúp xem quá trình resolve module khi khởi động. **--list-modules** liệt kê các module có thể được quan sát từ runtime. **jar --describe-module** giúp kiểm tra tên module, package export và descriptor của một JAR.
+**--show-module-resolution** lets you inspect module resolution at startup. **--list-modules** lists modules observable from the runtime. **jar --describe-module** helps verify the module name, exported packages, and descriptor of a JAR.
 
-Nếu lỗi xảy ra ở bước biên dịch, xem thông báo của **javac** và xác định compiler thiếu readability hay thiếu export. Nếu lỗi xảy ra lúc chạy, kiểm tra option có được truyền tới đúng JVM process hay không.
+If the error occurs at compile time, inspect the **javac** message to determine whether the compiler lacks readability or lacks an export. If the error occurs at runtime, check whether the option is being passed to the right JVM process.
 
-## 10. Giới hạn và lưu ý bảo mật
+## 10. Limitations and security notes
 
-- **Read edge có hướng:** cấp quyền cho A đọc B không tự động cấp cho B đọc A.
-- **Không phải quyền truy cập reflection:** readability không mở private field, constructor hoặc method.
-- **Không thay thế exports:** module đọc được target vẫn cần package được export để dùng kiểu public qua mã Java thông thường.
-- **Không tự resolve target:** module đích cần có mặt trong module graph; dùng **--add-modules** nếu nó chưa được resolve.
-- **ALL-UNNAMED có phạm vi rộng:** mọi unnamed module có thể nằm trong phạm vi, không chỉ dependency đang cần.
-- **Không thay đổi module descriptor:** các option command line không sửa **module-info.java** hay artifact đã đóng gói.
-- **Compile và runtime là hai lần cấu hình:** nếu compiler cần read edge thì thêm option cho **javac**; nếu ứng dụng cần edge lúc chạy thì thêm option cho **java**.
-- **Không dùng tên file JAR thay module name:** target named module phải dùng module name được khai báo hoặc suy ra theo quy tắc module.
-- **Không đưa option migration vào production vô thời hạn:** ghi lại lý do, phạm vi, môi trường áp dụng và kế hoạch chuyển sang dependency/module descriptor ổn định nếu phù hợp.
+- **Read edges are directional:** granting A permission to read B does not automatically grant B permission to read A.
+- **Not reflection permission:** readability does not open private fields, constructors, or methods.
+- **Does not replace exports:** a module that reads a target still needs the package to be exported to use public types via normal Java code.
+- **Does not auto-resolve the target:** the target module must be present in the module graph; use **--add-modules** if it is not yet resolved.
+- **ALL-UNNAMED has broad scope:** every unnamed module can fall within scope, not just the intended dependency.
+- **Does not modify module descriptors:** command-line options do not alter **module-info.java** or packaged artifacts.
+- **Compile and runtime are two separate configurations:** if the compiler needs the read edge, pass the option to **javac**; if the application needs the edge at runtime, pass the option to **java**.
+- **Do not use a JAR file name in place of a module name:** a named target module must use the declared or module-rule-derived module name.
+- **Do not leave migration options in production indefinitely:** document the reason, scope, applicable environments, and a plan to transition to stable dependencies/module descriptors where appropriate.
 
-## 11. Checklist trước khi thêm --add-reads
+## 11. Checklist before adding --add-reads
 
-- [ ] Đã xác định source module và target module thực tế.
-- [ ] Đã xác định lỗi là thiếu readability, không phải thiếu export hoặc opens.
-- [ ] Target named module đã được resolve; nếu cần đã cấu hình **--add-modules**.
-- [ ] Nếu target là classpath code, đã hiểu **ALL-UNNAMED** bao phủ mọi unnamed module.
-- [ ] Đã cân nhắc **requires** trong module descriptor cho dependency ổn định.
-- [ ] Đã thêm option cho cả compiler và runtime nếu cả hai cần read edge.
-- [ ] Đã kiểm tra module graph và classpath/module path thực tế.
-- [ ] Không dùng **ALL-UNNAMED** chỉ để né việc xác định một named dependency cụ thể.
-- [ ] Cấu hình được giới hạn trong đúng build/test/deployment profile.
-- [ ] Có kiểm thử trên đúng JDK và môi trường triển khai mục tiêu.
+- [ ] Identified the actual source module and target module.
+- [ ] Confirmed the error is missing readability, not missing export or opens.
+- [ ] Target named module is resolved; configured **--add-modules** if necessary.
+- [ ] If the target is classpath code, understood that **ALL-UNNAMED** covers all unnamed modules.
+- [ ] Considered **requires** in the module descriptor for stable dependencies.
+- [ ] Added the option for both compiler and runtime if both need the read edge.
+- [ ] Verified the actual module graph and classpath/module path.
+- [ ] Not using **ALL-UNNAMED** merely to avoid identifying a specific named dependency.
+- [ ] Configuration is scoped to the proper build/test/deployment profile.
+- [ ] Tested on the exact target JDK and deployment environment.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Java SE 25 — java launcher options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 - [Java SE 25 — javac compiler options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)

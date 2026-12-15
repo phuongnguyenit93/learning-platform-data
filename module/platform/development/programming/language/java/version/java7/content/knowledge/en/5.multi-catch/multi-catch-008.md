@@ -1,82 +1,82 @@
-# Multi-catch trong Java: Giữ nguyên nguyên nhân và thông tin chẩn đoán
+# Multi-catch in Java: Preserving Cause and Diagnostic Information
 
-## 1. Mục tiêu: bắt lỗi nhưng vẫn biết vì sao lỗi xảy ra
+## 1. Goal: catching errors while still knowing why they happened
 
-Khi một thao tác thất bại, việc ứng dụng chỉ thông báo "Có lỗi" chưa đủ để chẩn đoán. Ta cần biết **loại lỗi gốc**, **thông điệp**, **vị trí phát sinh**, **chuỗi nguyên nhân** và, khi có, **các lỗi phụ lúc dọn dẹp tài nguyên**.
+When an operation fails, having the application merely report "An error occurred" is not enough for diagnosis. We need to know the **original error type**, **message**, **originating location**, **causal chain**, and, when present, **suppressed errors during resource cleanup**.
 
-Từ Java 7, cú pháp **multi-catch** cho phép gom một số exception type vào một `catch` khi chúng dùng chung hành động xử lý:
+Since Java 7, **multi-catch** syntax lets you group multiple exception types into a single `catch` when they share a handling action:
 
 ```java
 try {
     performOperation();
 } catch (IOException | ParseException e) {
-    // Cùng chính sách xử lý cho lỗi đọc dữ liệu và lỗi phân tích dữ liệu.
+    // Shared handling policy for data read errors and data parsing errors.
 }
 ```
 
-Trong ngữ cảnh trên, giả sử `performOperation()` có khai báo `throws IOException, ParseException`. `e` là **chính đối tượng exception đã được ném ra**, dù nhánh bắt liệt kê hai kiểu. Multi-catch **không tạo một exception mới**, không tự xoá thông tin, và không biến một `ParseException` thành `IOException`.
+In this context, assume `performOperation()` declares `throws IOException, ParseException`. `e` is **the exact exception object that was thrown**, even though the catch clause lists two types. Multi-catch **does not create a new exception**, does not automatically strip information, and does not convert a `ParseException` into an `IOException`.
 
-**Quy tắc quan trọng nhất:** Nếu cần truyền lỗi lên tầng trên dưới dạng exception khác, phải **gắn exception gốc làm `cause`**; nếu giữ nguyên loại lỗi thì có thể `throw e;`. Đừng chỉ lấy `e.getMessage()` rồi tạo exception mới mà bỏ đối tượng gốc.
+**Most important rule:** If you need to propagate the error upward as a different exception, you must **attach the original exception as `cause`**; if keeping the same error type, you can `throw e;`. Do not extract only `e.getMessage()` and construct a new exception while discarding the original object.
 
-Các API và cú pháp trình bày ở đây vẫn được hỗ trợ trong Java hiện đại, bao gồm Java 17+.
+The APIs and syntax presented here remain supported in modern Java, including Java 17+.
 
-## 2. Những thông tin có trong một `Throwable`
+## 2. Information carried inside a `Throwable`
 
-Hầu hết exception ở Java kế thừa `java.lang.Throwable`. Một exception mang những thông tin độc lập, mỗi loại phục vụ việc phân tích lỗi khác nhau:
+Most exceptions in Java inherit from `java.lang.Throwable`. An exception carries independent pieces of information, each serving a different role in failure analysis:
 
-| Thành phần | API thường dùng | Ý nghĩa |
+| Component | Commonly used API | Meaning |
 | --- | --- | --- |
-| Loại exception thực tế | `e.getClass()` | Phân biệt `IOException`, `ParseException`, exception nghiệp vụ... |
-| Thông điệp | `e.getMessage()` | Mô tả ngắn; có thể là `null` |
-| Stack trace | `e.getStackTrace()` hoặc logger nhận `Throwable` | Dấu vết lời gọi lúc stack trace của exception được tạo/ghi |
-| Nguyên nhân | `e.getCause()` | Exception đã gây ra exception hiện tại; có thể là `null` |
-| Lỗi bị ẩn để ưu tiên lỗi chính | `e.getSuppressed()` | Thường là lỗi xảy ra khi đóng tài nguyên bằng `try-with-resources` |
-| Thông tin riêng theo loại exception | Ví dụ `ParseException.getErrorOffset()` | Chi tiết chuyên biệt giúp định vị lỗi |
+| Actual exception type | `e.getClass()` | Distinguishes `IOException`, `ParseException`, business exceptions, etc. |
+| Message | `e.getMessage()` | Brief description; may be `null` |
+| Stack trace | `e.getStackTrace()` or a logger accepting `Throwable` | Call trace at the time the exception's stack trace was created/recorded |
+| Cause | `e.getCause()` | The exception that caused the current exception; may be `null` |
+| Errors suppressed in favor of primary error | `e.getSuppressed()` | Typically errors that occurred while closing resources with `try-with-resources` |
+| Type-specific details | E.g., `ParseException.getErrorOffset()` | Specialized details helping pinpoint the failure |
 
-**Thông điệp không thay thế stack trace hay cause.** Hai lỗi cùng nội dung `"read failed"` có thể phát sinh tại hai vị trí khác nhau, và một lỗi cấp cao có thể cần thêm ngữ cảnh nghiệp vụ mà lỗi cấp thấp không biết.
+**A message does not replace a stack trace or cause.** Two errors with the exact same `"read failed"` text can originate in two completely different places, and a high-level error may need business context that a low-level error cannot know.
 
-Một chuỗi nguyên nhân thường có dạng:
+A causal chain typically looks like:
 
 ```text
 ServiceException("Cannot process job")
   └── cause: IOException("disk unavailable")
-         └── stack trace: nơi lỗi đọc dữ liệu được tạo
+         └── stack trace: where the read error was created
 ```
 
-Trong thực tế, cause cũng có thể có cause riêng, tạo thành một **exception chain**. Khi đưa cả đối tượng `Throwable` cho công cụ ghi log, công cụ phù hợp sẽ thể hiện loại lỗi, thông điệp, stack trace và chuỗi cause; nếu chỉ đưa chuỗi `e.getMessage()` thì thông tin này không tự xuất hiện.
+In practice, a cause can have its own cause, forming an **exception chain**. When passing the entire `Throwable` object to a logging facility, a proper logger captures the error type, message, stack trace, and cause chain; passing only the `e.getMessage()` string does not include any of that information automatically.
 
-## 3. Multi-catch giữ lại exception gốc như thế nào?
+## 3. How does multi-catch preserve the original exception?
 
-### 3.1. Một biến `e` cho nhiều loại lỗi
+### 3.1. One variable `e` for multiple error types
 
 ```java
 import java.io.IOException;
 import java.text.ParseException;
 
 static void runStep() throws IOException, ParseException {
-    // Ví dụ: có thể thất bại khi đọc hoặc khi phân tích dữ liệu.
+    // Example: may fail while reading or parsing data.
 }
 
 static void execute() throws IOException, ParseException {
     try {
         runStep();
     } catch (IOException | ParseException e) {
-        throw e; // ném lại chính đối tượng đã bắt
+        throw e; // rethrows the exact object that was caught
     }
 }
 ```
 
-Đây là đoạn **minh họa đặt trong một lớp** (không phải tệp Java độc lập): khi `e` thực tế là `IOException`, `throw e;` ném lại đúng đối tượng đó; khi là `ParseException`, kết quả tương tự.
+This is an **illustrative snippet placed inside a class** (not a standalone Java file): when `e` is actually an `IOException`, `throw e;` rethrows that exact object; when it is a `ParseException`, the result is analogous.
 
-- Multi-catch dùng dấu `|` để liệt kê **những kiểu exception thay thế**.
-- Các kiểu trong một multi-catch không được có quan hệ kiểu con/kiểu cha trực tiếp. Ví dụ `catch (FileNotFoundException | IOException e)` là lỗi biên dịch vì `FileNotFoundException extends IOException`.
-- Biến exception của multi-catch **ngầm là `final`**: không thể gán `e = new IOException();`.
-- Kiểu khai báo của `e` được suy ra từ kiểu chung thích hợp của các nhánh. Vì vậy, trong thân `catch`, hãy dùng các API chung có trên `Throwable`/`Exception` hoặc kiểm tra subtype khi thật sự cần.
-- Java hỗ trợ **precise rethrow** trong tình huống này: khi `throw e;`, trình biên dịch có thể phân tích các checked exception thực sự có thể được ném từ `try`, thay vì buộc ta khai báo một kiểu tổng quát không cần thiết.
+- Multi-catch uses `|` to list **alternative exception types**.
+- Types in a multi-catch cannot have a direct subclass/superclass relationship. For instance, `catch (FileNotFoundException | IOException e)` is a compile error because `FileNotFoundException extends IOException`.
+- The exception parameter of a multi-catch is **implicitly `final`**: you cannot assign `e = new IOException();`.
+- The declared type of `e` is inferred from the appropriate common type of the branches. Therefore, inside the `catch` body, use common APIs on `Throwable`/`Exception` or check subtypes only when truly needed.
+- Java supports **precise rethrow** in this situation: on `throw e;`, the compiler can analyze which checked exceptions can actually be thrown from `try`, rather than forcing you to declare an unnecessarily broad type.
 
-Nếu hai loại lỗi cần cách xử lý khác nhau, có thể tách thành nhiều `catch` hoặc kiểm tra subtype có chủ đích. Đừng gom chúng chỉ để tiết kiệm dòng code.
+If two error types need different handling, split into multiple `catch` blocks or inspect subtypes intentionally. Do not merge them just to save lines of code.
 
-### 3.2. Giữ nguyên đối tượng bằng `throw e;`
+### 3.2. Preserving the exact object with `throw e;`
 
 ```java
 try {
@@ -86,13 +86,13 @@ try {
 }
 ```
 
-Đoạn này là **minh họa trong phương thức** mà `loadRecord()` có thể ném hai exception nói trên; phương thức bao ngoài cần khai báo hoặc xử lý các checked exception tương ứng.
+This snippet is an **illustration inside a method** where `loadRecord()` can throw both exceptions listed above; the enclosing method must declare or handle the corresponding checked exceptions.
 
-**Ưu điểm:** giữ **chính exception ban đầu**, bao gồm class cụ thể, message, stack trace và cause đã có. Việc rethrow không tự biến lỗi thành một đối tượng khác. Phù hợp khi tầng hiện tại chưa có trách nhiệm chuyển đổi exception sang khái niệm của tầng khác.
+**Advantage:** preserves **the exact original exception**, including its concrete class, message, stack trace, and existing cause. Rethrowing does not turn the error into a different object. Appropriate when the current layer is not responsible for translating exceptions into another layer's concepts.
 
-**Giới hạn:** tầng gọi tiếp theo phải hiểu và xử lý những kiểu exception đó nếu chúng là checked exception. Đừng để API nghiệp vụ lộ quá nhiều chi tiết hạ tầng khi thực sự cần một ranh giới trừu tượng rõ ràng.
+**Limitation:** the next calling layer must understand and handle those exception types if they are checked exceptions. Do not let a business API leak too many infrastructure details when a clear abstraction boundary is genuinely needed.
 
-### 3.3. Bọc lỗi có ngữ cảnh nhưng giữ `cause`
+### 3.3. Wrapping errors with context while preserving `cause`
 
 ```java
 final class ImportException extends RuntimeException {
@@ -101,7 +101,7 @@ final class ImportException extends RuntimeException {
     }
 }
 
-// Bên trong phương thức import của ứng dụng:
+// Inside an application's import method:
 try {
     readAndParse();
 } catch (IOException | ParseException e) {
@@ -109,29 +109,29 @@ try {
 }
 ```
 
-Đây là hai **đoạn minh họa trong cấu trúc lớp/phương thức tương ứng**. Điểm quyết định là đối số thứ hai `e` được truyền cho constructor `super(message, cause)`.
+These are two **illustrative snippets inside their respective class/method structures**. The decisive detail is passing `e` as the second argument to the `super(message, cause)` constructor.
 
-Lỗi mới có:
+The new error has:
 
-- Message riêng của tầng nghiệp vụ, ví dụ ID lô xử lý hoặc tên thao tác **không chứa dữ liệu nhạy cảm**.
-- **Cause chính là exception gốc**: `wrapped.getCause() == e` là `true`.
-- Stack trace của lỗi mới ở vị trí chuyển đổi exception, và stack trace **riêng của cause** ở vị trí xảy ra lỗi ban đầu.
-- Những thông tin chuyên biệt của `IOException` hoặc `ParseException` vẫn có thể truy cập qua cause nếu tầng xử lý cần.
+- A business-layer message, such as a batch ID or operation name **containing no sensitive data**.
+- **Its cause set to the original exception**: `wrapped.getCause() == e` is `true`.
+- A stack trace for the new error at the translation site, plus a **separate stack trace on the cause** at the location where the initial error occurred.
+- Specialized details of `IOException` or `ParseException` remaining accessible via the cause if a handling layer needs them.
 
-**Không làm như sau:**
+**Do not do this:**
 
 ```java
-// Sai nếu mục tiêu là giữ nguyên nguyên nhân:
+// Wrong if the goal is to preserve the original cause:
 throw new ImportException(e.getMessage(), null);
 ```
 
-Dù message nghe giống nhau, cause đã bị bỏ. Tương tự, `throw new RuntimeException("Import failed");` sẽ cắt mất mối liên hệ với exception gốc nếu không truyền `e`.
+Even though the message looks similar, the cause has been discarded. Likewise, `throw new RuntimeException("Import failed");` breaks the link to the original exception if `e` is not passed.
 
-## 4. Chương trình Java 17+ đầy đủ: giữ cause và thông tin chẩn đoán
+## 4. Complete Java 17+ program: preserving cause and diagnostic info
 
-Chương trình sau dùng hai checked exception khác nhau trong cùng một multi-catch, bọc lỗi vào `ServiceException` có ngữ cảnh, rồi truy vấn cause, message, vị trí phát sinh. Phần cuối còn mô phỏng lỗi đóng tài nguyên để giải thích `getSuppressed()`.
+The following program catches two different checked exceptions in the same multi-catch, wraps the error into a contextual `ServiceException`, and then queries the cause, message, and originating location. The final section also simulates a resource-closing failure to explain `getSuppressed()`.
 
-Lưu đúng tên tệp **`MultiCatchDiagnosticsDemo.java`**:
+Save with the exact filename **`MultiCatchDiagnosticsDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -202,14 +202,14 @@ public final class MultiCatchDiagnosticsDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc phiên bản Java hiện đại tương thích:
+Compile and run with JDK 17 or a compatible modern Java version:
 
 ```bash
 javac MultiCatchDiagnosticsDemo.java
 java MultiCatchDiagnosticsDemo
 ```
 
-**Stdout của chương trình:**
+**Program stdout:**
 
 ```text
 io: IOException
@@ -225,55 +225,55 @@ suppressed=1
 suppressedMessage=close failed
 ```
 
-**Phân tích:**
+**Analysis:**
 
-1. `load("io")` ném `IOException` và `load("parse")` ném `ParseException`. Hai trường hợp đều vào cùng `catch (IOException | ParseException e)`.
-2. Tầng `process` tạo `ServiceException` nhưng **truyền `e` làm cause**; do đó `getCause()` trả đúng loại lỗi đã phát sinh.
-3. `context` mô tả thao tác cấp cao; `cause` mô tả lỗi cấp thấp. Cả hai đều hữu ích, không nên chọn một và bỏ cái kia.
-4. `root.getStackTrace()[0].getMethodName()` là `load` trong chương trình này vì exception chuẩn được tạo tại đó. Trong ứng dụng tổng quát, đừng giả định stack trace luôn có phần tử: một exception có thể được cấu hình không ghi stack trace; khi cần ghi log hãy chuyển **toàn bộ đối tượng exception** cho logger.
-5. `demonstrateSuppressed()` có lỗi chính ở thân `try` là `"body failed"`. Khi `close()` tiếp tục thất bại, lỗi `"close failed"` được giữ trong `getSuppressed()`, thay vì che mất lỗi chính.
+1. `load("io")` throws `IOException` and `load("parse")` throws `ParseException`. Both cases enter the same `catch (IOException | ParseException e)`.
+2. The `process` layer constructs `ServiceException` while **passing `e` as cause**; hence `getCause()` returns the exact error type that occurred.
+3. `context` describes the high-level operation; `cause` describes the low-level failure. Both are useful—do not pick one and discard the other.
+4. `root.getStackTrace()[0].getMethodName()` is `load` in this program because standard exceptions were created there. In general applications, do not assume a stack trace always has elements: an exception can be configured not to record a stack trace; when logging, pass **the entire exception object** to the logger.
+5. `demonstrateSuppressed()` has a primary failure in the `try` body of `"body failed"`. When `close()` also fails, the `"close failed"` error is preserved in `getSuppressed()` rather than masking the primary error.
 
-Đây là chương trình **hoàn chỉnh**, không cần thư viện bên ngoài. Các ví dụ minh họa rời ở những mục khác chỉ nhằm giải thích quy tắc và cần đặt vào lớp/phương thức phù hợp nếu muốn biên dịch.
+This is a **complete** program requiring no external libraries. Standalone illustrative snippets in other sections serve only to explain rules and must be placed in appropriate classes/methods if you wish to compile them.
 
-## 5. Cause và suppressed exception không phải một
+## 5. Cause and suppressed exceptions are not the same
 
-### 5.1. Cause: lỗi gốc dẫn đến lỗi ở tầng khác
+### 5.1. Cause: a root error leading to an error at another layer
 
-Giả sử xử lý đơn hàng gọi tầng lưu trữ. Khi tầng lưu trữ ném `IOException`, dịch vụ có thể bọc nó bằng `OrderProcessingException`:
+Suppose order processing calls a storage layer. When the storage layer throws `IOException`, the service can wrap it in `OrderProcessingException`:
 
 ```java
 throw new OrderProcessingException(
         "Cannot complete order update", ioException);
 ```
 
-Constructor của `OrderProcessingException` cần gọi `super(message, cause)`. Đây là **quan hệ nguyên nhân**: một exception ở tầng dưới dẫn tới exception mới ở tầng trên.
+`OrderProcessingException`'s constructor must call `super(message, cause)`. This is a **causal relationship**: a lower-layer exception leads to a new exception at an upper layer.
 
-### 5.2. Suppressed: lỗi khác được giữ lại khi lỗi chính được ưu tiên
+### 5.2. Suppressed: another error kept when a primary error takes precedence
 
-Ngược lại, ở `try-with-resources`, một lỗi trong thân `try` và một lỗi khi `close()` đều có thể xảy ra trong cùng lượt thực thi:
+By contrast, in `try-with-resources`, an error in the `try` body and an error during `close()` can both occur in the same execution:
 
 ```java
 try (Resource resource = openResource()) {
-    updateResource(resource); // có thể ném lỗi chính
+    updateResource(resource); // may throw primary error
 }
-// Trình biên dịch đảm bảo gọi close() theo quy tắc AutoCloseable.
+// The compiler ensures close() is called per AutoCloseable rules.
 ```
 
-Nếu thân `try` đã ném lỗi rồi `close()` lại lỗi, **lỗi từ thân `try` vẫn được truyền ra**, còn lỗi đóng tài nguyên được **suppressed** và có thể đọc qua `getSuppressed()`.
+If the `try` body has already thrown an error and `close()` also fails, **the error from the `try` body is still propagated**, while the resource-closing error is **suppressed** and readable via `getSuppressed()`.
 
-| Thuộc tính | Cause | Suppressed |
+| Property | Cause | Suppressed |
 | --- | --- | --- |
-| Ý nghĩa | Lỗi nào gây ra lỗi hiện tại? | Những lỗi khác nào cũng xảy ra nhưng nhường ưu tiên cho lỗi chính? |
-| API truy cập | `getCause()` | `getSuppressed()` |
-| Dạng dữ liệu | Một `Throwable` hoặc `null` | Mảng `Throwable[]`, có thể rỗng |
-| Nguồn thường gặp | `new HigherLevelException(message, cause)` | `try-with-resources` tự lưu lỗi lúc `close()` |
-| Có thể tồn tại đồng thời? | Có | Có |
+| Meaning | Which error caused the current error? | Which other errors also occurred but yielded precedence to the primary error? |
+| Accessor API | `getCause()` | `getSuppressed()` |
+| Data type | Single `Throwable` or `null` | `Throwable[]` array, possibly empty |
+| Common source | `new HigherLevelException(message, cause)` | `try-with-resources` automatically records `close()` errors |
+| Can coexist? | Yes | Yes |
 
-**Đừng nhầm `getCause() == null` với “không còn thông tin lỗi khác”**: exception vẫn có stack trace, message và có thể có suppressed exceptions. Ngược lại, cause cũng có cause và suppressed của chính nó.
+**Do not confuse `getCause() == null` with “no other error information remains”**: an exception still has a stack trace, message, and potentially suppressed exceptions. Conversely, a cause can also have its own cause and suppressed exceptions.
 
-### 5.3. Khi nào dùng `addSuppressed`?
+### 5.3. When to use `addSuppressed`?
 
-Thông thường **không cần gọi tay**: `try-with-resources` tự quản lý suppressed exceptions. Khi có nhiều lỗi độc lập mà ứng dụng phải chọn một lỗi chính để ném, có thể gắn các lỗi phụ vào exception chính qua `primary.addSuppressed(secondary)`.
+Normally **you do not need to call it manually**: `try-with-resources` manages suppressed exceptions automatically. When multiple independent errors occur and the application must select one primary error to throw, secondary errors can be attached to the primary exception via `primary.addSuppressed(secondary)`.
 
 ```java
 IOException primary = new IOException("write failed");
@@ -282,11 +282,11 @@ primary.addSuppressed(cleanup);
 throw primary;
 ```
 
-Đây là minh họa trong một phương thức có `throws IOException` hoặc có handler thích hợp. Chỉ dùng `addSuppressed` khi **đúng quan hệ lỗi chính/lỗi phụ**; không thay cause bằng suppressed cho một lỗi thực sự tạo nên lỗi tầng trên. Không gắn một exception làm suppressed của chính nó.
+This is an illustration inside a method with `throws IOException` or an appropriate handler. Use `addSuppressed` only when there is a **true primary/secondary error relationship**; do not substitute suppressed for cause when an error genuinely caused an upper-layer exception. Never add an exception as suppressed on itself.
 
-## 6. Tránh mất chẩn đoán khi ghi log
+## 6. Avoiding diagnostic loss when logging
 
-Đối tượng exception là nguồn dữ liệu chính để quan sát. Logger phải nhận **`Throwable`**, không chỉ nhận message. Ví dụ dùng **`System.Logger`** (API có từ Java 9, dùng tốt với Java 17+):
+The exception object is the primary source of observability data. Loggers must receive the **`Throwable`**, not just a message string. Example using **`System.Logger`** (an API available since Java 9, well suited for Java 17+):
 
 ```java
 private static final System.Logger LOG =
@@ -298,46 +298,46 @@ static void handleFailure(Exception e, String operation) {
 }
 ```
 
-Đây là đoạn **đặt trong một lớp**, dùng logger của ứng dụng. Tùy hệ thống logging được cấu hình, bản ghi có thể bao gồm cause chain và suppressed exceptions. Bản thân việc in `e.getMessage()` **không có đủ** những thông tin ấy.
+This snippet is **placed inside a class**, using an application logger. Depending on the configured logging backend, the record can include the cause chain and suppressed exceptions. Simply printing `e.getMessage()` **lacks** all of that information.
 
-Với `java.util.logging`, cách truyền exception cũng rõ ràng:
+With `java.util.logging`, passing the exception is equally explicit:
 
 ```java
 logger.log(java.util.logging.Level.SEVERE,
         "Import operation failed", e);
 ```
 
-Các cách thường gây mất dữ liệu:
+Patterns that commonly lose data:
 
 ```java
-// Chỉ còn một chuỗi; không còn stack trace/cause đi kèm log.
+// Leaves only a string; no stack trace/cause accompanies the log.
 logger.warning(e.getMessage());
 
-// Ghi bản ghi "lỗi" nhưng bỏ exception cụ thể.
+// Writes an "error" record while dropping the specific exception.
 logger.log(java.util.logging.Level.SEVERE, "Import failed");
 
-// Chỉ in thông điệp ở stdout/stderr, không đủ dữ liệu chẩn đoán.
+// Prints only the message to stdout/stderr, insufficient for diagnosis.
 System.err.println(e.getMessage());
 ```
 
-`e.printStackTrace()` có thể hữu ích khi thử nghiệm cục bộ vì nó in chuỗi cause/suppressed vào stream, nhưng trong dịch vụ thực tế nên dùng logger có cấu hình mức log, định dạng và hệ thống tập trung phù hợp. **Tránh gọi `printStackTrace()` rồi log cùng exception ở cùng tầng**, vì tạo bản ghi trùng.
+`e.printStackTrace()` can be helpful during local experiments because it prints the cause/suppressed chain to the stream, but in real services you should use a logger configured with proper log levels, formatting, and centralized aggregation. **Avoid calling `printStackTrace()` and then logging the same exception at the same layer**, as that produces duplicate records.
 
-### 6.1. Thêm ngữ cảnh hữu ích, an toàn
+### 6.1. Adding useful, safe context
 
-Nội dung cần cho người vận hành thường là:
+Operators typically need:
 
-- **Thao tác**: `"importOrders"`, `"parseConfig"`, `"loadProfile"`.
-- **Định danh tương quan**: trace ID / request ID / job ID đã có ở hệ thống.
-- **Đối tượng xử lý**: một mã được cho phép ghi log theo chính sách dữ liệu.
-- **Kết quả xử lý**: thử lại, trả lỗi cho caller hay dừng xử lý.
+- **Operation**: `"importOrders"`, `"parseConfig"`, `"loadProfile"`.
+- **Correlation identifier**: trace ID / request ID / job ID already present in the system.
+- **Target entity**: an identifier permitted to be logged under data policy.
+- **Handling outcome**: retried, returned an error to the caller, or halted processing.
 
-Không ghi mật khẩu, access token, secret, dữ liệu cá nhân hoặc toàn bộ request body chỉ để “đầy đủ chẩn đoán”. Message của exception từ thư viện bên dưới cũng có thể chứa thông tin nhạy cảm; cần áp dụng chính sách redaction/ghi log của hệ thống.
+Do not log passwords, access tokens, secrets, personal data, or entire request bodies just for “complete diagnostics”. Exception messages from underlying libraries can also contain sensitive data; apply the system's redaction/logging policies.
 
-**Ghi log ở ranh giới chịu trách nhiệm xử lý lỗi**, thay vì mọi tầng đều log rồi ném lại. Ví dụ tầng repository ném lỗi có cause, tầng service bọc lỗi kèm ngữ cảnh, còn tầng HTTP / job runner log một lần khi thực sự quyết định phản hồi hoặc kết thúc tác vụ.
+**Log at the boundary responsible for handling the error**, instead of logging and rethrowing at every layer. For example, the repository layer throws an error with cause, the service layer wraps it with context, and the HTTP layer / job runner logs it once when deciding the response or terminating the job.
 
-## 7. Những cách xử lý làm mất nguyên nhân
+## 7. Handling patterns that lose the original cause
 
-### 7.1. Chỉ giữ lại message
+### 7.1. Keeping only the message
 
 ```java
 catch (IOException | ParseException e) {
@@ -345,9 +345,9 @@ catch (IOException | ParseException e) {
 }
 ```
 
-Lỗi này có thể mang lại một message, nhưng **`getCause() == null`** và stack trace của lỗi gốc không còn trong exception mới.
+This error may carry a message, yet **`getCause() == null`** and the original error's stack trace is gone from the new exception.
 
-**Sửa:**
+**Fix:**
 
 ```java
 catch (IOException | ParseException e) {
@@ -355,17 +355,17 @@ catch (IOException | ParseException e) {
 }
 ```
 
-### 7.2. Nuốt lỗi rồi trả giá trị có vẻ hợp lệ
+### 7.2. Swallowing the error and returning a plausible-looking value
 
 ```java
 catch (IOException | ParseException e) {
-    return null; // Nếu null không được hợp đồng định nghĩa là kết quả lỗi
+    return null; // If null is not defined by contract as an error result
 }
 ```
 
-Điều này có thể khiến code gọi tiếp theo ném `NullPointerException` ở vị trí xa lỗi ban đầu. Nếu nghiệp vụ thực sự cho phép giá trị dự phòng, hãy thiết kế rõ hợp đồng trả về (ví dụ `Optional` hoặc kết quả có trạng thái) và quan sát lỗi theo chính sách. Nếu xử lý không thể tiếp tục, ném lại hoặc chuyển đổi exception với cause.
+This can cause downstream code to throw `NullPointerException` far away from the original fault. If business logic genuinely permits a fallback value, design the return contract explicitly (such as `Optional` or a status-bearing result) and observe the error per policy. If processing cannot continue, rethrow or translate the exception with cause.
 
-### 7.3. Bắt quá rộng hoặc bắt sai kiểu
+### 7.3. Catching too broadly or catching the wrong type
 
 ```java
 catch (Exception e) {
@@ -373,37 +373,37 @@ catch (Exception e) {
 }
 ```
 
-Đoạn này **không làm mất cause**, nhưng bắt cả các lỗi khác mà người viết có thể chưa muốn xử lý cùng một chính sách, ví dụ lỗi lập trình dạng `NullPointerException`. Multi-catch liệt kê **những tình huống cụ thể thực sự cùng cách xử lý** giúp ý đồ rõ hơn.
+This snippet **does not lose the cause**, yet it catches other errors the author may not intend to handle under the same policy, such as programming bugs like `NullPointerException`. Multi-catch listing **the specific situations that truly share the same handling** makes intent clearer.
 
-Không nên dùng `catch (Throwable e)` chỉ để “giữ mọi thông tin”; cách đó còn bắt cả `Error`, thường không phù hợp với xử lý lỗi nghiệp vụ thông thường.
+Do not use `catch (Throwable e)` just to “preserve everything”; that also catches `Error`, which is normally unsuitable for ordinary business error handling.
 
-### 7.4. Thay thế exception trong `finally`
+### 7.4. Replacing an exception in `finally`
 
-Nếu `finally` ném một exception mới, nó có thể làm mất exception đang chờ được truyền ra khỏi `try`. Khi cần đóng tài nguyên, dùng `try-with-resources` để giữ lỗi chính và lưu lỗi dọn dẹp qua suppressed exceptions.
+If `finally` throws a new exception, it can overwrite an exception waiting to propagate out of `try`. When closing resources, use `try-with-resources` to retain the primary error and record cleanup errors as suppressed exceptions.
 
-Nếu dùng cleanup phức tạp thủ công, phải thiết kế rõ cách xử lý cả hai lỗi, thay vì để lỗi cleanup âm thầm che lấp lỗi chính.
+If using complex manual cleanup, explicitly design how both errors are handled instead of letting a cleanup error silently mask the primary error.
 
-### 7.5. Đổi exception thành chuỗi trước khi chuyển tầng
+### 7.5. Turning an exception into a string before crossing layers
 
 ```java
-// Chỉ còn một String, không phải exception chain.
+// Leaves only a String, not an exception chain.
 String errorText = e.toString();
 queue.send(errorText);
 ```
 
-Đối với thông điệp giữa dịch vụ/process, một `Throwable` không thể tự động được truyền nguyên vẹn qua giao thức ngoài JVM. Hãy thiết kế **error contract** riêng (mã lỗi, mô tả an toàn, trace ID, ngữ cảnh được phép công bố), đồng thời giữ exception thật và cause trong quan sát/log của nơi phát sinh. Đừng đưa stack trace hoặc dữ liệu nhạy cảm vào phản hồi công khai chỉ để thuận tiện debug.
+For cross-service/process messaging, a `Throwable` cannot automatically be transmitted intact across non-JVM protocols. Design a dedicated **error contract** (error code, safe description, trace ID, publishable context), while keeping the real exception and cause in observability/logs at the originating service. Never place stack traces or sensitive data in public responses merely for debugging convenience.
 
-## 8. Tái ném chính xác, thay kiểu exception và giữ trách nhiệm từng tầng
+## 8. Precise rethrow, changing exception types, and layer responsibilities
 
-| Mục tiêu | Mẫu xử lý | Thông tin được giữ |
+| Goal | Handling pattern | Information preserved |
 | --- | --- | --- |
-| Chưa xử lý, chỉ chuyển lỗi lên | `throw e;` | Cùng đối tượng exception, loại cụ thể, message, stack trace, cause, suppressed |
-| Chuyển từ lỗi hạ tầng sang lỗi nghiệp vụ | `throw new ServiceException("context", e);` | Context mới + toàn bộ nguyên nhân nằm trong `getCause()` |
-| Ghi log ở điểm kết thúc tác vụ | `LOG.log(Level.ERROR, "context", e);` | Logger có thể ghi toàn bộ exception chain |
-| Đóng tài nguyên có thể lỗi | `try-with-resources` | Lỗi chính và lỗi `close()` bị suppressed |
-| Xử lý từng loại khác nhau | Các `catch` riêng hoặc phân loại có chủ đích | Không xoá sự khác biệt giữa các tình huống lỗi |
+| Not handling here, passing error upward | `throw e;` | Same exception object, concrete type, message, stack trace, cause, suppressed |
+| Translating infrastructure error to business error | `throw new ServiceException("context", e);` | New context + full original cause in `getCause()` |
+| Logging at task termination point | `LOG.log(Level.ERROR, "context", e);` | Logger can record the entire exception chain |
+| Closing resources that may fail | `try-with-resources` | Primary error and suppressed `close()` errors |
+| Handling each type differently | Separate `catch` clauses or intentional branching | Preserves distinctions among failure scenarios |
 
-Ví dụ **precise rethrow** vẫn áp dụng khi multi-catch có checked exceptions:
+**Precise rethrow** still applies when a multi-catch handles checked exceptions:
 
 ```java
 static void rethrowPrecisely(String mode)
@@ -421,13 +421,13 @@ static void rethrowPrecisely(String mode)
 }
 ```
 
-Đây là khai báo **phương thức đặt trong lớp** có `import java.io.IOException;` và `import java.text.ParseException;`. Nó không cần `throws Exception` vì compiler có thể phân tích các checked exception tương ứng. Trường hợp này nên rethrow nguyên bản nếu caller có trách nhiệm xử lý hai loại đó; nếu một API cần quy ước exception riêng, wrapping có cause có thể phù hợp hơn.
+This is a **method declaration placed inside a class** with `import java.io.IOException;` and `import java.text.ParseException;`. It does not need `throws Exception` because the compiler can analyze the corresponding checked exceptions. Here, rethrowing as-is makes sense if the caller is responsible for handling both types; if an API needs its own exception contract, wrapping with cause may be more appropriate.
 
-**Lưu ý về ngắt luồng:** Nếu đang xử lý `InterruptedException`, việc “bắt rồi tiếp tục như chưa có gì” có thể làm mất yêu cầu ngắt. Thông thường nên truyền lại exception hoặc khôi phục cờ ngắt bằng `Thread.currentThread().interrupt()` khi không thể truyền checked exception lên trên. Không gộp `InterruptedException` vô điều kiện vào chính sách retry/log chung của các lỗi I/O hoặc parse.
+**Note on thread interruption:** When handling `InterruptedException`, “catching and continuing as if nothing happened” can lose the interruption request. Typically you should propagate the exception or restore the interrupt flag via `Thread.currentThread().interrupt()` when the checked exception cannot be propagated upward. Do not unconditionally lump `InterruptedException` into a shared retry/logging policy for I/O or parse errors.
 
-## 9. Kiểm tra một exception có thật sự giữ cause không?
+## 9. How to verify an exception actually preserves its cause
 
-Không cần so sánh toàn bộ stack trace bằng chuỗi, vì số dòng và tên file có thể thay đổi theo trình biên dịch hoặc cách chạy. Với code kiểm thử, có thể kiểm tra **quan hệ đối tượng**, **kiểu** và **message**:
+You do not need to compare entire stack traces as strings, because line numbers and filenames can vary by compiler or execution setup. In test code, you can verify **object identity**, **type**, and **message**:
 
 ```java
 IOException original = new IOException("disk unavailable");
@@ -439,9 +439,9 @@ System.out.println(wrapped.getCause() instanceof IOException); // true
 System.out.println(wrapped.getMessage()); // job failed
 ```
 
-Đoạn này minh họa khi `ServiceException` đã được định nghĩa như phần chương trình đầy đủ ở trên. Với unit test, dùng assertions như `assertSame(original, wrapped.getCause())` (tùy thư viện kiểm thử của dự án).
+This snippet illustrates usage when `ServiceException` is defined as in the complete program above. In unit tests, use assertions such as `assertSame(original, wrapped.getCause())` (depending on the project's test library).
 
-Có thể kiểm tra tương tự cho suppressed exceptions:
+You can verify suppressed exceptions similarly:
 
 ```java
 IOException primary = new IOException("primary");
@@ -452,39 +452,39 @@ System.out.println(primary.getSuppressed().length); // 1
 System.out.println(primary.getSuppressed()[0] == cleanup); // true
 ```
 
-Đừng dùng `getMessage()` làm cách duy nhất xác nhận cause. Một exception có thể có message `null`, hoặc nhiều exception có cùng message nhưng khác nguyên nhân.
+Do not use `getMessage()` as the sole check for cause. An exception can have a `null` message, or multiple exceptions can share the same message with different causes.
 
-## 10. Câu hỏi ôn tập
+## 10. Review questions
 
-**Câu 1.** Trong `catch (IOException | ParseException e)`, biến `e` có mất loại exception thực tế không?  
-**Đáp án:** Không. Đối tượng vẫn là `IOException` hoặc `ParseException` tương ứng; multi-catch chỉ kết hợp các nhánh xử lý chung.
+**Question 1.** In `catch (IOException | ParseException e)`, does the variable `e` lose its actual exception type?  
+**Answer:** No. The object remains `IOException` or `ParseException` respectively; multi-catch only combines shared handling clauses.
 
-**Câu 2.** Vì sao `throw new ServiceException("failed", e);` giữ chẩn đoán tốt hơn `throw new ServiceException("failed", null);`?  
-**Đáp án:** Cách thứ nhất giữ `e` trong `getCause()` cùng class cụ thể, message và stack trace gốc; cách thứ hai cắt chuỗi nguyên nhân.
+**Question 2.** Why does `throw new ServiceException("failed", e);` preserve diagnostics better than `throw new ServiceException("failed", null);`?  
+**Answer:** The first keeps `e` in `getCause()` along with its concrete class, message, and original stack trace; the second severs the causal chain.
 
-**Câu 3.** `e.getMessage()` có luôn là đủ để tái hiện sự cố không?  
-**Đáp án:** Không. Nó có thể `null` hoặc thiếu vị trí phát sinh, loại lỗi cụ thể, cause và suppressed exceptions.
+**Question 3.** Is `e.getMessage()` always sufficient to reproduce an incident?  
+**Answer:** No. It may be `null` or lack the originating location, concrete error type, cause, and suppressed exceptions.
 
-**Câu 4.** Vì sao lỗi `close()` trong `try-with-resources` không nhất thiết che lỗi từ thân `try`?  
-**Đáp án:** Nếu thân `try` đã ném lỗi chính, lỗi khi đóng tài nguyên được lưu vào `getSuppressed()` của lỗi chính.
+**Question 4.** Why does a `close()` error in `try-with-resources` not necessarily hide an error from the `try` body?  
+**Answer:** If the `try` body already threw a primary error, the resource-closing error is stored in `getSuppressed()` on the primary error.
 
-**Câu 5.** Khi một tầng muốn giữ nguyên checked exception đã bắt thì dùng gì?  
-**Đáp án:** Thường dùng `throw e;` và khai báo/xử lý kiểu exception tương ứng ở API bao ngoài. Khi cần đổi loại lỗi theo hợp đồng tầng, bọc bằng constructor nhận cause.
+**Question 5.** When a layer wants to preserve a caught checked exception as-is, what should it use?  
+**Answer:** Usually `throw e;` and declare/handle the corresponding exception types on the enclosing API. When needing to change error types per a layer contract, wrap using a constructor that accepts cause.
 
-**Câu 6.** Có nên ghi log cùng exception ở ba tầng và lại ném tiếp cả ba lần?  
-**Đáp án:** Thường không. Hãy thêm ngữ cảnh thích hợp trong exception chain, và ghi log đầy đủ một lần ở ranh giới có trách nhiệm xử lý.
+**Question 6.** Should the same exception be logged at three layers and rethrown all three times?  
+**Answer:** Usually no. Add appropriate context along the exception chain, and log it in full once at the boundary responsible for handling it.
 
-## 11. Ghi nhớ
+## 11. Remember
 
-- **Multi-catch giữ nguyên đối tượng exception gốc** trong biến `e`. Biến này ngầm `final`; `throw e;` là cách tái ném nguyên bản khi thích hợp.
-- **Wrapping phải có cause:** `new HigherLevelException("context", e)` để kết hợp ngữ cảnh nghiệp vụ với stack trace và loại exception ở tầng dưới.
-- **Message, cause, stack trace và suppressed là các thông tin khác nhau**. Bỏ đối tượng exception rồi chỉ giữ message là làm mất dữ liệu chẩn đoán.
-- **Try-with-resources bảo tồn lỗi chính** khi đóng tài nguyên cũng lỗi; các lỗi đóng tài nguyên có thể đọc bằng `getSuppressed()`.
-- **Logger nên nhận cả đối tượng `Throwable`**, thêm ngữ cảnh an toàn và tránh ghi trùng ở nhiều tầng.
+- **Multi-catch preserves the original exception object** in `e`. This variable is implicitly `final`; `throw e;` is the right way to rethrow it verbatim when appropriate.
+- **Wrapping must include cause:** `new HigherLevelException("context", e)` combines business context with the lower-layer stack trace and exception type.
+- **Message, cause, stack trace, and suppressed are distinct pieces of information**. Discarding the exception object and keeping only the message loses diagnostic data.
+- **Try-with-resources preserves the primary error** when closing a resource also fails; closing errors can be read via `getSuppressed()`.
+- **Loggers should accept the entire `Throwable` object**, add safe context, and avoid duplicate logging across multiple layers.
 
-### Tài liệu chính thức còn hiệu lực
+### Applicable official documentation
 
-- [Java Language Specification — `14.20 `try` Statement, exception handling và multi-catch](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.20).
+- [Java Language Specification — §14.20 `try` Statement, exception handling and multi-catch](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html#jls-14.20).
 - [Java SE 26 API — `java.lang.Throwable`: cause, stack trace, suppressed exceptions](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Throwable.html).
 - [Java SE 26 API — `java.lang.System.Logger`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/System.Logger.html).
 - [Java SE 26 API — `AutoCloseable`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/AutoCloseable.html).

@@ -1,68 +1,68 @@
-# Định danh lớp trong môi trường nhiều loader và mô-đun
+# Class Identity in Multi-Loader and Modular Environments
 
-Trong Java, tên đầy đủ của một class chưa đủ để xác định một kiểu tại runtime. JVM còn xét class loader đã định nghĩa class đó. Vì vậy, hai class có cùng binary name nhưng được định nghĩa bởi hai class loader khác nhau là hai kiểu khác nhau: chúng không thể thay thế cho nhau trong phép gán, ép kiểu hoặc kiểm tra `instanceof`.
+In Java, a class's fully qualified name alone is not enough to identify a type at runtime. The JVM also considers the class loader that defined the class. Therefore, two classes with the same binary name but defined by two different class loaders are two distinct types: they are not interchangeable in assignments, casts, or `instanceof` checks.
 
-JPMS bổ sung một lớp tổ chức khác: module và ModuleLayer. Cùng một module name có thể xuất hiện trong hai ModuleLayer độc lập. Khi module được định nghĩa trong từng layer với class loader riêng, class bên trong cũng có identity riêng. Hiểu rõ mối quan hệ giữa binary name, defining class loader, Module và ModuleLayer giúp tránh lỗi `ClassCastException`, lỗi liên kết và việc nạp nhầm phiên bản API trong ứng dụng plugin.
+JPMS adds another layer of organization: modules and ModuleLayers. The same module name can appear in two independent ModuleLayers. When a module is defined in each layer with its own class loader, the classes inside also have distinct identities. Understanding the relationship between binary name, defining class loader, Module, and ModuleLayer helps prevent `ClassCastException`, linkage errors, and loading the wrong API version in plugin applications.
 
-Bài học này tập trung vào cơ chế class identity và module identity hiện hành, với ví dụ chạy được bằng Java 17 trở lên.
+This lesson focuses on current class identity and module identity mechanisms, with examples runnable on Java 17 or later.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao class identity phụ thuộc vào binary name và defining class loader.
-- Phân biệt class name, class loader, runtime package, Module và ModuleLayer.
-- Mô tả cách parent delegation ảnh hưởng đến việc tìm và định nghĩa class.
-- Hiểu vì sao cùng một class name có thể đại diện cho hai kiểu không tương thích.
-- Nhận diện lỗi ép kiểu, `ClassCastException`, `ClassNotFoundException` và `LinkageError` trong môi trường nhiều loader.
-- Dùng các API như `Class.getClassLoader()`, `Class.getModule()`, `Module.getLayer()` và `ModuleLayer.findLoader()` để chẩn đoán.
-- Tạo hai ModuleLayer độc lập chứa cùng một module name và kiểm chứng class identity.
-- Thiết kế ranh giới API để các plugin chia sẻ đúng kiểu dữ liệu và interface.
+- Explain why class identity depends on both the binary name and the defining class loader.
+- Distinguish class name, class loader, runtime package, Module, and ModuleLayer.
+- Describe how parent delegation affects finding and defining classes.
+- Understand why the same class name can represent two incompatible types.
+- Recognize cast errors, `ClassCastException`, `ClassNotFoundException`, and `LinkageError` in multi-loader environments.
+- Use APIs such as `Class.getClassLoader()`, `Class.getModule()`, `Module.getLayer()`, and `ModuleLayer.findLoader()` for diagnostics.
+- Create two independent ModuleLayers containing the same module name and verify class identity.
+- Design API boundaries so plugins properly share data types and interfaces.
 
-## 1. Class identity trong JVM
+## 1. Class Identity in the JVM
 
-### 1.1. Binary name chưa đủ để xác định một class
+### 1.1. Binary Name Alone Is Not Enough to Identify a Class
 
-Một class Java có binary name, ví dụ:
+A Java class has a binary name, for example:
 
 ~~~text
 com.acme.model.Token
 ~~~
 
-Binary name là tên đầy đủ của kiểu theo quy tắc Java. Tuy nhiên, khi JVM nạp class, identity của kiểu còn gắn với class loader đã định nghĩa nó.
+The binary name is the fully qualified name of the type according to Java rules. However, when the JVM loads a class, the type's identity is also bound to the class loader that defined it.
 
-Có thể ghi nhớ quy tắc:
+You can remember the rule as:
 
 ~~~text
 Class identity = binary name + defining class loader
 ~~~
 
-Hai class chỉ có cùng tên chưa chắc là cùng một kiểu. Nếu loader A định nghĩa `com.acme.model.Token` và loader B cũng định nghĩa class có binary name đó, JVM xem chúng là hai class khác nhau.
+Two classes simply having the same name are not necessarily the same type. If loader A defines `com.acme.model.Token` and loader B also defines a class with that binary name, the JVM considers them two different classes.
 
-Điều này có hệ quả trực tiếp:
+This has direct consequences:
 
-- `ClassA == ClassB` trả về `false`.
-- `ClassA.isAssignableFrom(ClassB)` trả về `false` nếu không có quan hệ kế thừa tương thích.
-- Một object của ClassB không thể ép kiểu sang ClassA.
-- `instanceof ClassA` không nhận object được tạo từ ClassB.
-- Hai class có thể có cùng tên, field và method nhưng vẫn không tương thích.
+- `ClassA == ClassB` returns `false`.
+- `ClassA.isAssignableFrom(ClassB)` returns `false` if there is no compatible inheritance relationship.
+- An object of ClassB cannot be cast to ClassA.
+- `instanceof ClassA` does not match an object created from ClassB.
+- Two classes can have identical names, fields, and methods yet remain incompatible.
 
-### 1.2. Ai là defining class loader?
+### 1.2. Who Is the Defining Class Loader?
 
-Defining class loader là loader thực sự tạo định nghĩa class trong JVM, thường thông qua `defineClass(...)`. Một loader có thể yêu cầu parent hoặc loader khác tìm class. Loader tìm thấy và trả về class không nhất thiết là defining loader của class đó.
+The defining class loader is the loader that actually creates the class definition in the JVM, typically via `defineClass(...)`. A loader may ask its parent or another loader to find a class. The loader that finds and returns the class is not necessarily the defining loader of that class.
 
-Ví dụ, loader con gọi `loadClass("java.lang.String")`. Parent delegation đưa yêu cầu lên bootstrap loader, và bootstrap loader định nghĩa String. Loader con chỉ nhận lại Class object đã có.
+For example, a child loader calls `loadClass("java.lang.String")`. Parent delegation passes the request up to the bootstrap loader, and the bootstrap loader defines String. The child loader merely receives back the existing Class object.
 
-Vì thế, cần phân biệt:
+Therefore, it is necessary to distinguish:
 
-- **Initiating loader:** loader khởi đầu yêu cầu nạp class.
-- **Defining loader:** loader thực sự định nghĩa class.
+- **Initiating loader:** the loader that initiates the request to load the class.
+- **Defining loader:** the loader that actually defines the class.
 
-Khi kiểm tra identity, API `Class.getClassLoader()` trả về defining loader của class. Với class do bootstrap loader định nghĩa, giá trị trả về là `null`.
+When checking identity, `Class.getClassLoader()` returns the class's defining loader. For classes defined by the bootstrap loader, the return value is `null`.
 
-### 1.3. Class object là đại diện runtime của kiểu
+### 1.3. The Class Object Is the Runtime Representation of a Type
 
-Mỗi kiểu đã được nạp có một đối tượng `java.lang.Class` đại diện. Có thể so sánh hai kiểu bằng:
+Each loaded type has a representing `java.lang.Class` object. You can compare two types using:
 
 ~~~java
 Class<?> first = objectA.getClass();
@@ -73,13 +73,13 @@ System.out.println(first.getName());
 System.out.println(first.getClassLoader());
 ~~~
 
-Không nên chỉ so sánh `getName()` để quyết định hai object có cùng kiểu. Hãy so sánh Class object hoặc dùng các API kiểm tra assignability phù hợp.
+Do not rely solely on comparing `getName()` to decide whether two objects have the same type. Compare Class objects or use appropriate assignability checks.
 
-## 2. ClassLoader và không gian tên kiểu
+## 2. ClassLoader and Type Namespaces
 
-### 2.1. Mỗi loader tạo một namespace riêng
+### 2.1. Each Loader Creates Its Own Namespace
 
-Một class loader quản lý việc tìm, nạp và định nghĩa class. Khi hai loader độc lập định nghĩa class cùng binary name, mỗi loader tạo một kiểu riêng trong namespace của nó.
+A class loader manages finding, loading, and defining classes. When two independent loaders define a class with the same binary name, each loader creates a separate type in its own namespace.
 
 ~~~text
 Loader A
@@ -89,36 +89,36 @@ Loader B
 └── com.acme.model.Token  -> Class B
 ~~~
 
-Mặc dù hai class có cùng binary name, Class A và Class B không đồng nhất. JVM không gộp chúng chỉ vì tên package và class giống nhau.
+Although both classes have the same binary name, Class A and Class B are not identical. The JVM does not merge them simply because their package and class names match.
 
-Trong cùng một defining loader, việc cố định nghĩa lại một class đã có cùng binary name thường dẫn đến `LinkageError` do duplicate class definition. Hai loader khác nhau có thể định nghĩa class cùng tên mà không gặp xung đột định nghĩa theo cách đó.
+Within the same defining loader, attempting to redefine a class that already has the same binary name typically results in a `LinkageError` due to duplicate class definition. Two different loaders can define classes with the same name without encountering a definition conflict in that way.
 
-### 2.2. Parent delegation
+### 2.2. Parent Delegation
 
-ClassLoader tiêu chuẩn thường dùng mô hình parent-first:
+Standard ClassLoaders typically use the parent-first model:
 
-1. Kiểm tra class đã được loader nạp chưa.
-2. Yêu cầu parent loader nạp class.
-3. Nếu parent không tìm thấy, loader hiện tại mới tìm và định nghĩa class.
+1. Check whether the class has already been loaded by the loader.
+2. Ask the parent loader to load the class.
+3. If the parent cannot find it, the current loader finds and defines the class.
 
-Mô hình này giúp các kiểu nền tảng và API dùng chung được nạp nhất quán. Ví dụ, nhiều plugin có thể cùng nhìn thấy một interface API từ parent loader.
+This model helps ensure platform types and shared APIs are loaded consistently. For example, multiple plugins can see the same API interface from a parent loader.
 
-Một custom class loader có thể thay đổi thứ tự tìm kiếm, chẳng hạn child-first cho một số thư viện plugin. Điều này có ích khi plugin cần phiên bản thư viện riêng, nhưng cũng dễ tạo ra hai bản sao của cùng một API hoặc kiểu dữ liệu.
+A custom class loader may alter the search order, such as child-first for certain plugin libraries. This is useful when a plugin needs its own library version, but it can also easily create two copies of the same API or data type.
 
-Không nên thay đổi delegation một cách tùy tiện. Hãy xác định package nào phải dùng chung và package nào cần được cô lập trước khi triển khai loader tùy chỉnh.
+Do not change delegation arbitrarily. Determine which packages must be shared and which packages need isolation before implementing a custom loader.
 
-### 2.3. Các loader thường gặp
+### 2.3. Common Loaders
 
-Trong một JVM hiện đại, thường gặp:
+In a modern JVM, the following are commonly encountered:
 
-| Loader | Vai trò |
+| Loader | Role |
 | --- | --- |
-| Bootstrap loader | Nạp các class nền tảng cốt lõi của runtime |
-| Platform class loader | Nạp các module và thư viện nền tảng thuộc Java platform |
-| System/Application class loader | Nạp class từ application class path hoặc module path theo cấu hình chạy |
-| Custom class loader | Nạp class từ nguồn do ứng dụng quản lý, ví dụ plugin, bytecode sinh động hoặc kho class riêng |
+| Bootstrap loader | Loads core runtime platform classes |
+| Platform class loader | Loads Java platform modules and libraries |
+| System/Application class loader | Loads classes from the application class path or module path according to launch configuration |
+| Custom class loader | Loads classes from application-managed sources, such as plugins, dynamically generated bytecode, or custom class repositories |
 
-Có thể xem một số loader chuẩn:
+You can inspect some standard loaders:
 
 ~~~java
 System.out.println(String.class.getClassLoader());
@@ -126,29 +126,29 @@ System.out.println(ClassLoader.getPlatformClassLoader());
 System.out.println(ClassLoader.getSystemClassLoader());
 ~~~
 
-`String.class.getClassLoader()` thường in `null` vì String được bootstrap loader định nghĩa. Platform và system loader là các đối tượng ClassLoader cụ thể.
+`String.class.getClassLoader()` typically prints `null` because String is defined by the bootstrap loader. The platform and system loaders are concrete ClassLoader objects.
 
-### 2.4. Runtime package và package-private
+### 2.4. Runtime Package and Package-Private Access
 
-Package-private không chỉ dựa trên chuỗi tên package trong source. Runtime package được xác định theo tên package và defining class loader. Vì vậy, hai class có cùng tên package nhưng do hai loader khác nhau định nghĩa không thuộc cùng runtime package.
+Package-private access is not based solely on the package name string in source code. A runtime package is determined by both the package name and the defining class loader. Therefore, two classes with the same package name but defined by two different loaders do not belong to the same runtime package.
 
-Ví dụ, hai class cùng khai báo:
+For example, two classes both declaring:
 
 ~~~java
 package com.acme.internal;
 ~~~
 
-nhưng được nạp bởi loader A và loader B thì không thể dùng quyền package-private của nhau. Một class package-private ở loader A không trở nên truy cập được chỉ vì class ở loader B cũng có cùng package name.
+but loaded by loader A and loader B cannot access each other's package-private members. A package-private class in loader A does not become accessible just because a class in loader B also has the same package name.
 
-Đây là một lý do quan trọng khiến plugin có class loader riêng cần dùng API public rõ ràng để trao đổi dữ liệu.
+This is a key reason why plugins with separate class loaders need explicit public APIs to exchange data.
 
-## 3. Module identity và ModuleLayer
+## 3. Module Identity and ModuleLayer
 
-### 3.1. Module là đơn vị đóng gói và kiểm soát truy cập
+### 3.1. Modules Are Units of Encapsulation and Access Control
 
-Trong JPMS, module có tên và descriptor. Descriptor khai báo các dependency, package được export, package được opens và các service mà module sử dụng hoặc cung cấp.
+In JPMS, a module has a name and a descriptor. The descriptor declares dependencies, exported packages, opened packages, and services that the module uses or provides.
 
-Một class đã được định nghĩa trong named module có thể truy xuất module runtime của nó:
+A class defined in a named module can retrieve its runtime module:
 
 ~~~java
 Module module = SomeType.class.getModule();
@@ -158,24 +158,24 @@ System.out.println(module.isNamed());
 System.out.println(module.getLayer());
 ~~~
 
-`Class.getModule()` trả về Module object gắn với class. Module object cung cấp tên module, trạng thái named/unnamed và layer chứa module đó.
+`Class.getModule()` returns the Module object associated with the class. The Module object provides the module name, named/unnamed status, and the layer containing that module.
 
-### 3.2. Module name không phải Module object identity
+### 3.2. Module Name Is Not Module Object Identity
 
-Tên module là tên được khai báo trong `module-info.java`, ví dụ `sample.model`. Tên này định danh module trong một configuration/layer graph, nhưng không phải một định danh toàn cục duy nhất cho mọi ModuleLayer trong JVM.
+The module name is the name declared in `module-info.java`, such as `sample.model`. This name identifies the module within a configuration/layer graph, but it is not a globally unique identifier across all ModuleLayers in the JVM.
 
-Hai ModuleLayer độc lập có thể chứa hai instance của module cùng tên `sample.model`. Khi đó:
+Two independent ModuleLayers can contain two instances of a module with the same name `sample.model`. In that case:
 
-- `firstModule.getName()` và `secondModule.getName()` có thể bằng nhau.
-- `firstModule == secondModule` vẫn là `false`.
-- Hai Module object thuộc hai ModuleLayer khác nhau.
-- Các class được định nghĩa bởi loader riêng trong hai layer cũng có class identity khác nhau.
+- `firstModule.getName()` and `secondModule.getName()` can be equal.
+- `firstModule == secondModule` is still `false`.
+- The two Module objects belong to two different ModuleLayers.
+- Classes defined by separate loaders in the two layers also have distinct class identities.
 
-Vì vậy, log chỉ ghi module name có thể chưa đủ để phân biệt hai bản nạp. Khi chẩn đoán plugin, nên ghi cả module name, layer và class loader.
+Therefore, logs that record only the module name may be insufficient to distinguish two loaded instances. When diagnosing plugins, log the module name, layer, and class loader.
 
-### 3.3. ModuleLayer tổ chức module graph lúc runtime
+### 3.3. ModuleLayer Organizes the Runtime Module Graph
 
-ModuleLayer là tập hợp module đã được định nghĩa trong JVM cùng quan hệ với các layer cha. Một layer có thể được tạo từ Configuration:
+A ModuleLayer is a collection of modules defined in the JVM along with relationships to parent layers. A layer can be created from a Configuration:
 
 ~~~java
 Configuration configuration = ModuleLayer.boot()
@@ -193,35 +193,35 @@ ModuleLayer layer = ModuleLayer.boot()
         );
 ~~~
 
-Trong ví dụ trên, `ModuleFinder` tìm module plugin, `resolve` tạo configuration hợp lệ và `defineModulesWithOneLoader` định nghĩa module trong layer mới bằng một loader do layer tạo ra.
+In the example above, `ModuleFinder` locates the plugin module, `resolve` builds a valid configuration, and `defineModulesWithOneLoader` defines the module in the new layer using a loader created by the layer.
 
-Các API thường dùng:
+Commonly used APIs:
 
-- `ModuleLayer.boot()`: lấy boot layer.
-- `ModuleLayer.findModule(name)`: tìm module trực tiếp trong layer.
-- `ModuleLayer.findLoader(name)`: lấy loader dùng cho module trong layer.
-- `ModuleLayer.modules()`: lấy các module trực tiếp thuộc layer hiện tại.
-- `Module.getLayer()`: tìm layer chứa một named module.
+- `ModuleLayer.boot()`: gets the boot layer.
+- `ModuleLayer.findModule(name)`: finds a module directly in the layer.
+- `ModuleLayer.findLoader(name)`: gets the loader used for the module in the layer.
+- `ModuleLayer.modules()`: gets the modules belonging directly to the current layer.
+- `Module.getLayer()`: finds the layer containing a named module.
 
-`ModuleLayer.modules()` không tự gộp các module ở layer cha. Nếu cần xem module cha, hãy truy cập quan hệ parent layer.
+`ModuleLayer.modules()` does not automatically include modules from parent layers. To inspect parent modules, traverse the parent layer relationships.
 
-### 3.4. One loader và many loaders
+### 3.4. One Loader and Many Loaders
 
-JPMS cung cấp nhiều cách định nghĩa module trong layer:
+JPMS provides multiple ways to define modules in a layer:
 
-- `defineModulesWithOneLoader`: dùng một class loader cho các module mới trong layer.
-- `defineModulesWithManyLoaders`: tạo loader riêng cho từng module mới.
-- `defineModules`: cho phép ứng dụng cung cấp hàm ánh xạ module name sang loader.
+- `defineModulesWithOneLoader`: uses one class loader for the new modules in the layer.
+- `defineModulesWithManyLoaders`: creates a separate loader for each new module.
+- `defineModules`: allows the application to supply a function mapping module names to loaders.
 
-Một loader dùng chung giúp các module trong layer chia sẻ class loading thuận tiện hơn. Nhiều loader tạo namespace riêng theo module, nhưng làm tăng yêu cầu thiết kế API và trao đổi kiểu.
+A shared loader makes it easier for modules in the layer to share class loading. Many loaders create separate namespaces per module, but increase API design and type-exchange requirements.
 
-Dù chọn cách nào, class identity vẫn phải được hiểu theo binary name và defining loader. ModuleLayer không tự hợp nhất hai class đã được định nghĩa bởi hai loader khác nhau.
+Regardless of the chosen approach, class identity must still be understood in terms of binary name and defining loader. ModuleLayer does not merge two classes defined by two different loaders.
 
-## 4. Class identity trong named module
+## 4. Class Identity in Named Modules
 
-### 4.1. Cùng module name ở hai layer vẫn có thể là hai kiểu khác nhau
+### 4.1. Same Module Name in Two Layers Can Still Be Two Different Types
 
-Giả sử một module `sample.model` chứa:
+Suppose a module `sample.model` contains:
 
 ~~~java
 package com.acme.model;
@@ -233,7 +233,7 @@ public final class Token {
 }
 ~~~
 
-Ứng dụng có thể tìm module đó từ cùng một thư mục plugin và tạo hai ModuleLayer độc lập. Mỗi layer định nghĩa `sample.model` với loader riêng.
+An application can locate that module from the same plugin directory and create two independent ModuleLayers. Each layer defines `sample.model` with its own loader.
 
 ~~~text
 Boot layer
@@ -250,21 +250,21 @@ com.acme.model.Token     com.acme.model.Token
 Class A                  Class B
 ~~~
 
-Hai class có cùng binary name và module name, nhưng defining loader khác nhau. Vì vậy, Class object khác nhau và object tạo từ Class B không ép kiểu sang Class A được.
+Both classes have the same binary name and module name, but different defining loaders. Therefore, the Class objects differ, and an object created from Class B cannot be cast to Class A.
 
-### 4.2. Module encapsulation vẫn áp dụng
+### 4.2. Module Encapsulation Still Applies
 
-Class loader có thể tìm và nạp class, nhưng việc nạp thành công không tự cấp quyền truy cập API qua biên module.
+A class loader can find and load a class, but loading successfully does not automatically grant API access across module boundaries.
 
-Để module khác truy cập kiểu public theo cách thông thường, module sở hữu package cần export package đó và module gọi cần đọc module tương ứng. `requires` thiết lập readability; `exports` công bố package cho truy cập thông thường.
+For another module to access a public type in the usual way, the package-owning module must export that package and the calling module must read that module. `requires` establishes readability; `exports` makes the package accessible for normal access.
 
-`opens` dành cho deep reflection vào package. Nó không export package, không làm class trở thành cùng một kiểu và không thay đổi class identity.
+`opens` is for deep reflection into a package. It does not export the package, does not make classes the same type, and does not change class identity.
 
-### 4.3. Classpath và unnamed module
+### 4.3. Classpath and Unnamed Modules
 
-Code chạy trên classpath thường thuộc unnamed module của class loader tương ứng. Mỗi class loader có unnamed module riêng. Vì vậy, cùng một class name được nạp bởi hai custom loader cũng có thể thuộc hai unnamed module khác nhau.
+Code running on the classpath typically belongs to the unnamed module of the corresponding class loader. Each class loader has its own unnamed module. Therefore, the same class name loaded by two custom loaders can also belong to two different unnamed modules.
 
-Có thể kiểm tra:
+You can check with:
 
 ~~~java
 Module module = SomeType.class.getModule();
@@ -273,24 +273,24 @@ System.out.println(module.isNamed());
 System.out.println(module.getName());
 ~~~
 
-Với unnamed module, `isNamed()` là `false` và `getName()` trả về `null`. Không nên dùng module name để phân biệt class trong unnamed module; cần kiểm tra defining loader và Class object.
+For an unnamed module, `isNamed()` is `false` and `getName()` returns `null`. Do not use the module name to distinguish classes in unnamed modules; check the defining loader and the Class object.
 
-## 5. Nạp class và chẩn đoán identity
+## 5. Loading Classes and Diagnosing Identity
 
 ### 5.1. ClassLoader.loadClass
 
-Khi đã có loader phù hợp, có thể yêu cầu nạp class:
+Once you have an appropriate loader, you can request loading a class:
 
 ~~~java
 ClassLoader loader = layer.findLoader("sample.model");
 Class<?> type = loader.loadClass("com.acme.model.Token");
 ~~~
 
-`loadClass` nhận binary name và trả về Class object. Nó có thể ném `ClassNotFoundException` nếu loader không tìm thấy class. Thao tác này không đồng nghĩa với việc module đã export package cho module gọi.
+`loadClass` takes a binary name and returns a Class object. It can throw `ClassNotFoundException` if the loader cannot find the class. This operation does not imply that the module has exported the package to the calling module.
 
 ### 5.2. Class.forName
 
-Các overload của `Class.forName` có hành vi khác nhau:
+Overloads of `Class.forName` behave differently:
 
 ~~~java
 Class<?> typeA = Class.forName("com.acme.model.Token");
@@ -307,32 +307,32 @@ Class<?> typeC = Class.forName(
 );
 ~~~
 
-- `Class.forName(String)` tìm class bằng loader của caller và khởi tạo class.
-- `Class.forName(String, boolean, ClassLoader)` cho phép chỉ định loader và có chọn khởi tạo hay không.
-- `Class.forName(Module, String)` tìm class trong một module cụ thể; trả về `null` nếu module không chứa class đó và không khởi tạo class.
+- `Class.forName(String)` finds the class using the caller's loader and initializes the class.
+- `Class.forName(String, boolean, ClassLoader)` lets you specify the loader and choose whether to initialize.
+- `Class.forName(Module, String)` finds the class in a specific module; returns `null` if the module does not contain that class and does not initialize the class.
 
-Khi làm việc với nhiều layer, chỉ định module hoặc loader rõ ràng giúp tránh vô tình nạp class từ application loader thay vì plugin loader.
+When working with multiple layers, specifying the module or loader explicitly helps avoid accidentally loading a class from the application loader instead of the plugin loader.
 
-### 5.3. Các API kiểm tra
+### 5.3. Inspection APIs
 
-| API | Thông tin |
+| API | Information |
 | --- | --- |
-| `type.getName()` | Binary name của class |
-| `type.getClassLoader()` | Defining class loader; có thể là `null` với bootstrap loader |
-| `type.getModule()` | Module object chứa class |
-| `type.getModule().getName()` | Tên module, hoặc `null` với unnamed module |
-| `type.getModule().getLayer()` | ModuleLayer chứa named module |
-| `type.isAssignableFrom(other)` | Kiểm tra khả năng gán kiểu theo quan hệ type |
-| `type.isInstance(object)` | Kiểm tra object có là instance của type hay không |
-| `layer.findLoader(moduleName)` | Loader được layer dùng cho module |
+| `type.getName()` | Binary name of the class |
+| `type.getClassLoader()` | Defining class loader; may be `null` for the bootstrap loader |
+| `type.getModule()` | Module object containing the class |
+| `type.getModule().getName()` | Module name, or `null` for an unnamed module |
+| `type.getModule().getLayer()` | ModuleLayer containing the named module |
+| `type.isAssignableFrom(other)` | Checks type assignability based on type hierarchy |
+| `type.isInstance(object)` | Checks whether an object is an instance of the type |
+| `layer.findLoader(moduleName)` | Loader used by the layer for the module |
 
-Khi log lỗi plugin, hãy ghi tối thiểu binary name, module name, ModuleLayer và defining loader. Nếu cần so sánh chính xác, so sánh Class object và Module object trực tiếp.
+When logging plugin errors, include at least the binary name, module name, ModuleLayer, and defining loader. When an exact comparison is needed, compare Class objects and Module objects directly.
 
-## 6. Ví dụ chạy được: cùng module name nhưng khác class identity
+## 6. Runnable Example: Same Module Name, Different Class Identity
 
-Ví dụ này biên dịch một module `sample.model` duy nhất vào thư mục plugin. Ứng dụng tạo hai ModuleLayer độc lập từ cùng module đó, rồi nạp cùng binary name qua loader của từng layer.
+This example compiles a single `sample.model` module into a plugin directory. The application creates two independent ModuleLayers from that same module, then loads the same binary name through each layer's loader.
 
-Cấu trúc source:
+Source structure:
 
 ~~~text
 src/
@@ -344,7 +344,7 @@ src/
     └── com/acme/launcher/Main.java
 ~~~
 
-### 6.1. Module sample.model
+### 6.1. The sample.model Module
 
 File `src/sample.model/module-info.java`:
 
@@ -366,9 +366,9 @@ public final class Token {
 }
 ~~~
 
-Package được export để ví dụ có thể dùng kiểu public qua ranh giới module. Việc export không làm hai bản nạp ở hai layer trở thành cùng một Class object.
+The package is exported so the example can use the public type across module boundaries. Exporting does not turn the two loaded copies in the two layers into the same Class object.
 
-### 6.2. Module launcher.app
+### 6.2. The launcher.app Module
 
 File `src/launcher.app/module-info.java`:
 
@@ -445,29 +445,29 @@ public final class Main {
 }
 ~~~
 
-Hàm `createLayer` phân giải cùng module name từ cùng finder mỗi lần được gọi. Mỗi lần `defineModulesWithOneLoader` tạo một layer và loader mới. Vì vậy, hai class được nạp có cùng tên nhưng khác defining loader.
+`createLayer` resolves the same module name from the same finder each time it is called. Each `defineModulesWithOneLoader` call creates a new layer and a new loader. Therefore, the two loaded classes have the same name but different defining loaders.
 
-### 6.3. Biên dịch và chạy bằng Java 17+
+### 6.3. Compiling and Running with Java 17+
 
-Từ thư mục chứa `src`, biên dịch module plugin vào thư mục `plugins`:
+From the directory containing `src`, compile the plugin module into the `plugins` directory:
 
 ~~~bash
 javac --release 17 --module-source-path src -d plugins -m sample.model
 ~~~
 
-Biên dịch ứng dụng launcher vào thư mục `mods`:
+Compile the launcher application into the `mods` directory:
 
 ~~~bash
 javac --release 17 --module-source-path src -d mods -m launcher.app
 ~~~
 
-Chạy ứng dụng từ thư mục dự án để đường dẫn tương đối `plugins` được tìm thấy:
+Run the application from the project directory so the relative `plugins` path is found:
 
 ~~~bash
 java --module-path mods -m launcher.app/com.acme.launcher.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 binary name=com.acme.model.Token
@@ -481,19 +481,19 @@ assignable=false
 cross-layer cast=ClassCastException
 ~~~
 
-Kết quả chứng minh:
+The output demonstrates:
 
-1. Hai class có cùng binary name.
-2. Hai Module object có cùng module name nhưng khác identity.
-3. Hai ModuleLayer và defining class loader khác nhau.
-4. Hai Class object khác nhau và không tương thích phép gán.
-5. Ép kiểu object của layer thứ hai sang Class của layer thứ nhất gây `ClassCastException`.
+1. Both classes have the same binary name.
+2. Both Module objects have the same module name but different identities.
+3. The two ModuleLayers and defining class loaders are different.
+4. The two Class objects are different and are not assignment-compatible.
+5. Casting an object from the second layer to the Class from the first layer causes `ClassCastException`.
 
-## 7. Lỗi phổ biến trong môi trường nhiều loader
+## 7. Common Errors in Multi-Loader Environments
 
-### 7.1. ClassCastException dù tên class giống nhau
+### 7.1. ClassCastException Despite Matching Class Names
 
-Nguyên nhân thường là object được tạo từ bản class do loader khác định nghĩa. Kiểm tra:
+The cause is usually an object created from a class version defined by another loader. Check:
 
 ~~~java
 System.out.println(object.getClass().getName());
@@ -502,49 +502,49 @@ System.out.println(expectedType.getClassLoader());
 System.out.println(expectedType.isInstance(object));
 ~~~
 
-Giải pháp kiến trúc là dùng một API chung được nạp từ parent loader hoặc parent layer. Tránh để cả ứng dụng và plugin tự nạp bản sao của interface hoặc DTO mà chúng cần trao đổi.
+The architectural solution is to use a shared API loaded from a parent loader or parent layer. Avoid having both the application and plugins load separate copies of interfaces or DTOs they need to exchange.
 
-### 7.2. LinkageError do định nghĩa trùng trong cùng loader
+### 7.2. LinkageError from Duplicate Definitions in the Same Loader
 
-Nếu một loader cố định nghĩa cùng binary name nhiều lần, JVM có thể ném `LinkageError`. Hãy kiểm tra cache class, thứ tự tìm kiếm và logic `findClass` của custom loader.
+If a single loader attempts to define the same binary name multiple times, the JVM may throw `LinkageError`. Check the class cache, lookup order, and `findClass` logic of your custom loader.
 
-Nếu cần nạp hai phiên bản độc lập, hãy dùng hai loader hoặc hai layer có ranh giới rõ, đồng thời thiết kế API trao đổi dữ liệu qua một kiểu chung.
+If you need to load two independent versions, use two loaders or two layers with clear boundaries, while designing APIs to exchange data through a common type.
 
-### 7.3. ClassNotFoundException và NoClassDefFoundError
+### 7.3. ClassNotFoundException and NoClassDefFoundError
 
-- `ClassNotFoundException` thường xuất hiện khi ứng dụng gọi API nạp class theo tên nhưng loader không tìm thấy class.
-- `NoClassDefFoundError` xuất hiện khi JVM cần một class dependency nhưng định nghĩa không thể được cung cấp tại runtime.
-- `LinkageError` là nhóm lỗi liên kết, có thể xuất hiện khi class đã được nạp nhưng các định nghĩa hoặc ràng buộc liên kết không tương thích.
+- `ClassNotFoundException` typically occurs when the application calls a class-loading API by name and the loader cannot find the class.
+- `NoClassDefFoundError` occurs when the JVM requires a dependency class whose definition cannot be provided at runtime.
+- `LinkageError` is the category of linkage errors that can appear when a class is loaded but definitions or linkage constraints are incompatible.
 
-Hãy phân biệt lỗi tìm class với lỗi identity và lỗi module resolution. Chúng có thể có nguyên nhân khác nhau dù cùng xuất hiện trong quá trình nạp plugin.
+Distinguish class-lookup errors from identity errors and module-resolution errors. They can have different root causes even though they appear during plugin loading.
 
-### 7.4. Nạp nhầm API từ child layer
+### 7.4. Accidentally Loading an API from a Child Layer
 
-Nếu plugin đóng gói một bản sao của API mà ứng dụng đã có ở parent layer, resolver hoặc custom loader có thể tạo ra hai bản API. Provider có thể triển khai interface ở child layer trong khi consumer đang chờ interface ở parent layer.
+If a plugin packages a copy of an API that the application already has in a parent layer, the resolver or a custom loader may create two copies of the API. The provider may implement the child-layer interface while the consumer expects the parent-layer interface.
 
-Cách thiết kế an toàn hơn:
+A safer design:
 
-- Đặt module API dùng chung ở parent layer.
-- Để plugin khai báo `requires shared.api;`.
-- Không đóng gói lại API chung bên trong từng plugin.
-- Khi phân giải plugin, ưu tiên module API đã có ở parent configuration.
-- Dùng service interface hoặc DTO do parent định nghĩa để truyền dữ liệu qua ranh giới plugin.
+- Place the shared API module in the parent layer.
+- Have plugins declare `requires shared.api;`.
+- Do not repackage the shared API inside each plugin.
+- When resolving plugins, prefer the API module already present in the parent configuration.
+- Use service interfaces or DTOs defined by the parent to pass data across plugin boundaries.
 
-### 7.5. Lỗi truy cập module không phải lỗi class identity
+### 7.5. Module Access Errors Are Not Class Identity Errors
 
-Một class có thể đã được nạp nhưng module gọi vẫn không được phép truy cập package hoặc thành viên của nó. Kiểm tra các directive:
+A class may already be loaded, yet the calling module may still be disallowed from accessing its package or members. Check the directives:
 
-- `requires` tạo readability giữa các module.
-- `exports` công bố package cho truy cập Java thông thường.
-- `opens` cấp quyền deep reflection cho package theo phạm vi được chỉ định.
+- `requires` establishes readability between modules.
+- `exports` exposes packages for normal Java access.
+- `opens` grants deep reflection access to packages for the specified scope.
 
-Thêm `opens` không sửa được ClassCastException do hai loader định nghĩa hai kiểu riêng. Tương tự, export package không hợp nhất hai ModuleLayer.
+Adding `opens` does not fix a ClassCastException caused by two loaders defining two separate types. Similarly, exporting a package does not merge two ModuleLayers.
 
-## 8. Thiết kế API cho ứng dụng plugin
+## 8. API Design for Plugin Applications
 
-### 8.1. Đặt kiểu dùng chung ở parent
+### 8.1. Place Shared Types in the Parent
 
-Nếu ứng dụng và plugin cần trao đổi dữ liệu, hãy đặt interface và DTO trong module API mà cả hai cùng đọc từ parent. Ví dụ:
+If the application and plugins need to exchange data, place interfaces and DTOs in an API module that both read from the parent. For example:
 
 ~~~java
 package com.acme.plugin.api;
@@ -554,34 +554,34 @@ public interface Plugin {
 }
 ~~~
 
-`PluginRequest` và `PluginResult` cũng nên thuộc module API chung nếu chúng đi qua ranh giới loader. Provider trong child layer triển khai interface từ parent và nhận object do parent định nghĩa.
+`PluginRequest` and `PluginResult` should also belong to the shared API module if they cross loader boundaries. Providers in child layers implement the interface from the parent and accept objects defined by the parent.
 
-### 8.2. Giữ implementation ở child
+### 8.2. Keep Implementations in the Child
 
-Các class triển khai, thư viện riêng và chi tiết nội bộ của plugin có thể ở child layer. Không cần export package triển khai chỉ để ServiceLoader tạo provider theo khai báo `provides`.
+Implementation classes, private libraries, and internal details of a plugin can reside in the child layer. You do not need to export an implementation package just for ServiceLoader to instantiate a provider declared with `provides`.
 
-Điều này giúp ứng dụng chỉ phụ thuộc vào hợp đồng API, còn plugin có thể thay implementation mà không làm thay đổi kiểu dữ liệu chung.
+This keeps the application dependent only on the API contract, while plugins can swap implementations without altering shared data types.
 
-### 8.3. Tránh đưa kiểu nội bộ qua ranh giới
+### 8.3. Avoid Passing Internal Types Across Boundaries
 
-Nếu plugin trả về object có class được định nghĩa trong child loader, consumer không nên cố ép kiểu object đó sang một class cùng tên được nạp ở parent. Hãy chuyển dữ liệu sang DTO chung, trả về interface chung hoặc dùng kiểu nền tảng như String, primitive và collection chứa các kiểu API chung.
+If a plugin returns an object whose class was defined in a child loader, the consumer should not try to cast that object to a similarly named class loaded in the parent. Convert data to a shared DTO, return a shared interface, or use platform types such as String, primitives, and collections holding shared API types.
 
-### 8.4. Quản lý nhiều phiên bản plugin
+### 8.4. Managing Multiple Plugin Versions
 
-Hai layer độc lập có thể giữ hai phiên bản plugin cùng module name. Đây là cơ sở để triển khai phiên bản mới song song với phiên bản cũ trong cùng JVM, nhưng ứng dụng phải quản lý rõ instance, thread, callback và tài nguyên của từng layer.
+Two independent layers can hold two plugin versions with the same module name. This provides the basis for deploying a new version alongside an old version in the same JVM, though the application must explicitly manage instances, threads, callbacks, and resources of each layer.
 
-Không có thao tác chung để cưỡng bức unload ModuleLayer. Class loader chỉ có thể được thu hồi khi không còn tham chiếu và JVM có thể garbage-collect nó. Hãy dừng service, đóng tài nguyên và bỏ tham chiếu trước khi mong đợi loader cũ được thu hồi.
+There is no general operation to force unloading a ModuleLayer. A class loader can only be reclaimed when no references remain and the JVM can garbage-collect it. Stop services, close resources, and drop references before expecting an old loader to be collected.
 
-## 9. Checklist chẩn đoán
+## 9. Diagnostic Checklist
 
-- [ ] So sánh binary name của hai class.
-- [ ] So sánh `Class.getClassLoader()` để tìm defining loader.
-- [ ] So sánh Class object bằng `==`.
-- [ ] Dùng `isAssignableFrom` hoặc `isInstance` để xác nhận tương thích.
-- [ ] Kiểm tra `Class.getModule()` và module name.
-- [ ] Kiểm tra Module object và ModuleLayer, không chỉ module name.
-- [ ] Xác định module API có đang được chia sẻ từ parent layer không.
-- [ ] Kiểm tra module path, ModuleFinder và class loader delegation.
-- [ ] Phân biệt lỗi class not found, lỗi liên kết, lỗi ép kiểu và lỗi truy cập module.
-- [ ] Dùng interface/DTO chung do parent định nghĩa để trao đổi giữa các plugin.
-- [ ] Không coi ModuleLayer là sandbox bảo mật hoặc cơ chế unload tức thì.
+- [ ] Compare the binary names of the two classes.
+- [ ] Compare `Class.getClassLoader()` to identify the defining loaders.
+- [ ] Compare Class objects using `==`.
+- [ ] Use `isAssignableFrom` or `isInstance` to verify compatibility.
+- [ ] Check `Class.getModule()` and the module name.
+- [ ] Inspect the Module object and ModuleLayer, not just the module name.
+- [ ] Verify whether the API module is being shared from the parent layer.
+- [ ] Check the module path, ModuleFinder, and class loader delegation.
+- [ ] Distinguish class-not-found errors, linkage errors, cast errors, and module-access errors.
+- [ ] Use shared interfaces/DTOs defined by the parent to communicate across plugins.
+- [ ] Do not treat ModuleLayer as a security sandbox or an immediate unloading mechanism.

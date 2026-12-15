@@ -1,78 +1,78 @@
-# Java Locale: đọc language, script, region và các phần mở rộng
+# Java Locale: Reading Language, Script, Region, and Extensions
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Khi hệ thống nhận một ngôn ngữ ưa thích từ người dùng, header HTTP, cấu hình hoặc database, chỉ một mã như **zh**, **en** hay **vi** đôi khi chưa đủ. Ứng dụng còn cần xác định **hệ chữ viết (script)**, **vùng (region)** và các **phần mở rộng (extensions)** liên quan đến định dạng lịch, số hoặc thông tin riêng.
+When a system receives a language preference from a user, HTTP header, configuration, or database, a single code like **zh**, **en**, or **vi** is sometimes not enough. The application also needs to identify the **script**, **region**, and **extensions** related to calendar formatting, numbering systems, or private information.
 
-Java cung cấp **java.util.Locale** để biểu diễn những thành phần này. Ví dụ:
+Java provides **java.util.Locale** to represent these components. For example:
 
 ~~~text
 zh-Hant-TW-u-ca-chinese-nu-hanidec-x-demo
 │  │    │  │                 │         │
-│  │    │  │                 │         └─ giá trị private-use: demo
-│  │    │  └─────────────────┴─ phần mở rộng Unicode "u":
+│  │    │  │                 │         └─ private-use value: demo
+│  │    │  └─────────────────┴─ Unicode "u" extension:
 │  │    │                      ca=chinese, nu=hanidec
 │  │    └─ region: TW
 │  └─ script: Hant
 └─ language: zh
 ~~~
 
-Dạng tổng quát **BCP 47 language tag** thường được minh họa là **language[-script][-region][-variant...][-extension...][-private-use]**. Không phải tag nào cũng có đủ thành phần. Ví dụ **vi** chỉ có language; **sr-Latn** có language và script; **es-419** có language và region dạng mã số; **en-US-u-nu-latn** có thêm Unicode extension.
+The general form of a **BCP 47 language tag** is commonly illustrated as **language[-script][-region][-variant...][-extension...][-private-use]**. Not every tag includes all components. For example, **vi** has only language; **sr-Latn** has language and script; **es-419** has language and a numeric region code; **en-US-u-nu-latn** adds a Unicode extension.
 
-Các mục tiêu sau khi học:
+Objectives after this lesson:
 
-- Phân biệt **language**, **script**, **region**, **variant** và **extension**.
-- Biết đọc **getLanguage()**, **getScript()**, **getCountry()**, **getVariant()** và **toLanguageTag()**.
-- Biết đọc **getExtensionKeys()**, **getExtension(char)** và nhóm Unicode locale **getUnicodeLocaleKeys/Type/Attributes**.
-- Tạo/parse Locale đúng bằng **Locale.forLanguageTag(...)** hoặc **Locale.Builder**.
-- Xử lý thành phần thiếu, tag không hợp lệ, khác biệt giữa mã chuẩn và tên hiển thị, các hệ thống định dạng thực tế.
-- Không nhầm Locale với **bộ mã ký tự**, chuyển tự, Unicode normalization hay khả năng nhận diện ngôn ngữ từ văn bản.
+- Distinguish **language**, **script**, **region**, **variant**, and **extension**.
+- Know how to read **getLanguage()**, **getScript()**, **getCountry()**, **getVariant()**, and **toLanguageTag()**.
+- Know how to read **getExtensionKeys()**, **getExtension(char)**, and the Unicode locale methods **getUnicodeLocaleKeys/Type/Attributes**.
+- Create/parse a Locale properly using **Locale.forLanguageTag(...)** or **Locale.Builder**.
+- Handle missing components, invalid tags, differences between standard codes and display names, and real formatting systems.
+- Avoid confusing Locale with **character encodings**, transliteration, Unicode normalization, or language detection from text.
 
-**Lưu ý phạm vi:** Các API được trình bày vẫn là cơ chế hiện hành của Java. Ví dụ chương trình hoàn chỉnh dùng **JDK 17+**, không sử dụng constructor hay mô hình i18n cũ như một lựa chọn mới.
+**Scope note:** The APIs presented here remain Java's current mechanisms. The complete program examples use **JDK 17+**, without using legacy constructors or outdated i18n patterns as new choices.
 
-## 2. BCP 47: mỗi phần của tag có nghĩa riêng
+## 2. BCP 47: Each Part of a Tag Has Its Own Meaning
 
-**BCP 47** là chuẩn thông dụng cho language tag trong HTTP, nội dung đa ngôn ngữ và Java Locale. Dấu phân tách là **dấu gạch ngang (-)**, không phải dấu gạch dưới.
+**BCP 47** is the standard specification for language tags in HTTP, multilingual content, and Java Locale. The separator is a **hyphen (-)**, not an underscore.
 
-| Thành phần | Dạng thông thường | Ví dụ | Ý nghĩa |
+| Component | Typical form | Examples | Meaning |
 | --- | --- | --- | --- |
-| **language** | Mã ngôn ngữ, thường theo ISO 639 | **vi**, **en**, **sr**, **zh** | Ngôn ngữ |
-| **script** | Mã ISO 15924 gồm 4 chữ cái | **Latn**, **Cyrl**, **Hant**, **Hans** | Hệ chữ được dùng; không phải charset |
-| **region** | ISO 3166 alpha-2 hoặc UN M.49 3 chữ số | **VN**, **US**, **TW**, **419** | Vùng lãnh thổ/địa lý |
-| **variant** | Subtag biến thể hợp lệ theo BCP 47 | **rozaj**, **1996** | Biến thể được nhận diện, khi có |
-| **extension** | Singleton theo sau bởi subtags | **u-ca-buddhist**, **t-...** | Thông tin mở rộng |
-| **private-use** | Bắt đầu bởi **x** | **x-myapp** | Dữ liệu riêng, không bảo đảm ý nghĩa chung |
+| **language** | Language code, usually ISO 639 | **vi**, **en**, **sr**, **zh** | Language |
+| **script** | 4-letter ISO 15924 code | **Latn**, **Cyrl**, **Hant**, **Hans** | Writing system used; not a charset |
+| **region** | ISO 3166 alpha-2 or 3-digit UN M.49 | **VN**, **US**, **TW**, **419** | Territory/geographical region |
+| **variant** | Valid variant subtag per BCP 47 | **rozaj**, **1996** | Recognized variant, when present |
+| **extension** | Singleton followed by subtags | **u-ca-buddhist**, **t-...** | Extended information |
+| **private-use** | Starts with **x** | **x-myapp** | Private data, no guaranteed universal meaning |
 
-Ví dụ thực tế:
+Real-world examples:
 
-- **vi-VN**: tiếng Việt, vùng Việt Nam, không chỉ rõ script.
-- **sr-Cyrl-RS**: tiếng Serbia, chữ Cyrillic, vùng Serbia.
-- **sr-Latn-RS**: tiếng Serbia, chữ Latin, vùng Serbia. Khác script dù cùng language và region.
-- **zh-Hant-TW**: tiếng Trung, chữ Hán phồn thể, vùng Đài Loan.
-- **zh-Hans-CN**: tiếng Trung, chữ Hán giản thể, vùng Trung Quốc.
-- **es-419**: tiếng Tây Ban Nha, region 419 theo UN M.49 (Mỹ Latinh và Caribe), **không phải** mã quốc gia 2 ký tự.
-- **en-US-u-nu-latn**: tiếng Anh/Mỹ và Unicode extension yêu cầu hệ chữ số **latn**.
+- **vi-VN**: Vietnamese, Vietnam region, no explicit script.
+- **sr-Cyrl-RS**: Serbian, Cyrillic script, Serbia region.
+- **sr-Latn-RS**: Serbian, Latin script, Serbia region. Differs in script despite the same language and region.
+- **zh-Hant-TW**: Chinese, Traditional Han script, Taiwan region.
+- **zh-Hans-CN**: Chinese, Simplified Han script, China region.
+- **es-419**: Spanish, region 419 per UN M.49 (Latin America and the Caribbean), **not** a 2-letter country code.
+- **en-US-u-nu-latn**: US English with a Unicode extension requesting the **latn** numbering system.
 
-Cách viết thông dụng khi xuất tag: **language** chữ thường, **script** chữ cái đầu hoa, **region** chữ hoa, các extension chữ thường. Khi dùng **Locale.forLanguageTag()** và **toLanguageTag()**, Java có thể chuẩn hóa viết hoa/thường, thứ tự hoặc alias theo các quy tắc của Locale. Đừng dùng chuỗi đầu vào nguyên dạng để suy luận danh tính sau parse; hãy đọc lại các thành phần và **toLanguageTag()**.
+Common casing convention when emitting tags: **language** lowercase, **script** title case (first letter uppercase), **region** uppercase, extensions lowercase. When using **Locale.forLanguageTag()** and **toLanguageTag()**, Java may normalize casing, ordering, or aliases per Locale rules. Do not rely on the raw input string for identity after parsing; read back the components and **toLanguageTag()**.
 
-**Chú ý:** **script** trong language tag không tương đương với encoding. **Hant** là kiểu chữ Hán phồn thể, không phải **UTF-8** hay **UTF-16**. Tag **zh-Hant-TW** cũng **không chứng minh** một đoạn văn bản cụ thể chỉ chứa ký tự thuộc một script.
+**Note:** **script** in a language tag is not equivalent to encoding. **Hant** is the Traditional Han script, not **UTF-8** or **UTF-16**. Nor does the tag **zh-Hant-TW** **prove** that a given piece of text contains only characters from one script.
 
-## 3. Đọc bốn thành phần cơ bản của Locale
+## 3. Reading the Four Core Components of Locale
 
-Các getter hiện hành trả về chuỗi mã, không phải tên hiển thị đã dịch:
+Current getters return code strings, not translated display names:
 
-| API | Kết quả | Khi thành phần không được khai báo |
+| API | Result | When the component is undeclared |
 | --- | --- | --- |
-| **getLanguage()** | Mã ngôn ngữ, thường chữ thường: **zh** | **""** |
-| **getScript()** | Mã ISO 15924: **Hant** | **""** |
-| **getCountry()** | Mã **region** (tên API lịch sử): **TW**, **419** | **""** |
-| **getVariant()** | Biến thể, ví dụ **rozaj** | **""** |
-| **toLanguageTag()** | Chuỗi BCP 47, như **zh-Hant-TW** | Với locale gốc không có language, tag có thể dùng **und** |
-| **toString()** | Chuỗi debug Java Locale, thường có dấu **_** và **#** | Không dùng làm định dạng trao đổi BCP 47 |
+| **getLanguage()** | Language code, usually lowercase: **zh** | **""** |
+| **getScript()** | ISO 15924 code: **Hant** | **""** |
+| **getCountry()** | **region** code (historical API name): **TW**, **419** | **""** |
+| **getVariant()** | Variant, e.g. **rozaj** | **""** |
+| **toLanguageTag()** | BCP 47 string, such as **zh-Hant-TW** | For the root locale without language, the tag may use **und** |
+| **toString()** | Java Locale debug string, often with **_** and **#** | Do not use as a BCP 47 exchange format |
 
-Điểm quan trọng nhất khi đọc **region**: Java gọi API là **getCountry()**, nhưng giá trị theo đặc tả là **country/region**, có thể là mã số **UN M.49** chứ không nhất thiết là một quốc gia. Với tag **es-419**, giá trị **getCountry()** là **"419"**.
+The most important point when reading **region**: Java names the API **getCountry()**, yet by specification the value is **country/region**, which can be a **UN M.49** numeric code rather than necessarily a country. For the tag **es-419**, **getCountry()** returns **"419"**.
 
-Ví dụ ngắn (đoạn minh họa bên trong một phương thức):
+Short example (illustrative snippet inside a method):
 
 ~~~java
 Locale locale = Locale.forLanguageTag("sr-Latn-RS");
@@ -84,19 +84,19 @@ String variant = locale.getVariant();   // ""
 String tag = locale.toLanguageTag();    // "sr-Latn-RS"
 ~~~
 
-Cần import **java.util.Locale**. Thành phần trống **không phải null**, do đó dùng **isEmpty()** khi phân nhánh:
+Requires importing **java.util.Locale**. Empty components are **not null**, so use **isEmpty()** when branching:
 
 ~~~java
 if (locale.getScript().isEmpty()) {
-    // Người dùng không khai báo script: không tự kết luận là Latn.
+    // The user did not declare a script: do not assume Latn.
 }
 ~~~
 
-**Không suy ra thiếu region là vùng hiện tại của server**. Ví dụ Locale chỉ có **en** không chứng minh người dùng ở Mỹ hay Anh. Khi ứng dụng cần region mặc định, quy định chính sách từ yêu cầu nghiệp vụ; không tự lấy **Locale.getDefault()** để “lấp chỗ trống” một cách vô thức.
+**Do not infer a missing region as the server's current region**. For instance, a Locale with only **en** does not prove the user is in the US or the UK. When the application needs a default region, define a policy from business requirements; do not blindly grab **Locale.getDefault()** to "fill in the blanks."
 
-### Mã và tên hiển thị
+### Codes vs. Display Names
 
-Các hàm **getLanguage/getScript/getCountry** phục vụ logic phân tích. Các hàm **getDisplayLanguage(Locale)**, **getDisplayScript(Locale)** và **getDisplayCountry(Locale)** phục vụ UI:
+The **getLanguage/getScript/getCountry** methods serve programmatic analysis. The **getDisplayLanguage(Locale)**, **getDisplayScript(Locale)**, and **getDisplayCountry(Locale)** methods serve the UI:
 
 ~~~java
 Locale locale = Locale.forLanguageTag("zh-Hant-TW");
@@ -105,23 +105,23 @@ String visibleName = locale.getDisplayCountry(
         Locale.forLanguageTag("en"));
 ~~~
 
-Dòng **visibleName** trả một tên có thể hiển thị bằng tiếng Anh theo dữ liệu locale của JDK. **Không hard-code một stdout cố định** cho tên hiển thị vì CLDR/JDK và cách dùng locale có thể cập nhật. Đối với truyền dữ liệu giữa hệ thống, dùng **toLanguageTag()** thay vì các giá trị display hoặc **Locale.toString()**.
+**visibleName** returns a displayable name in English according to JDK locale data. **Do not hard-code a fixed stdout** for display names because CLDR/JDK and locale data can be updated. For transferring data between systems, use **toLanguageTag()** instead of display values or **Locale.toString()**.
 
-## 4. Extension là gì? Chữ **u**, **t**, **x** khác nhau thế nào?
+## 4. What Is an Extension? How Do **u**, **t**, and **x** Differ?
 
-**Extension** là thông tin phụ thêm ngoài language, script, region và variant. Java cho phép lấy các extension đã được parse qua **getExtensionKeys()** và **getExtension(char)**.
+An **Extension** is supplemental information beyond language, script, region, and variant. Java lets you retrieve parsed extensions via **getExtensionKeys()** and **getExtension(char)**.
 
-Ví dụ tag:
+Example tag:
 
 ~~~text
 zh-Hant-TW-u-ca-chinese-nu-hanidec-x-demo
 ~~~
 
-gồm hai extension singleton:
+contains two extension singletons:
 
-- **u**: **Unicode locale extension**, chứa tùy chọn như **ca** (calendar) và **nu** (numbering system).
-- **x**: **private-use**. Giá trị **demo** do ứng dụng tự định nghĩa; không thể xem là chuẩn quốc tế.
-- **t**: extension cho **transformed content** theo hệ sinh thái BCP 47. Nếu có, đọc nó qua API extension tổng quát; không nhầm nó với Unicode **u**.
+- **u**: **Unicode locale extension**, containing options such as **ca** (calendar) and **nu** (numbering system).
+- **x**: **private-use**. The value **demo** is application-defined; it cannot be treated as an international standard.
+- **t**: extension for **transformed content** in the BCP 47 ecosystem. If present, read it through the general extension API; do not confuse it with Unicode **u**.
 
 API:
 
@@ -130,7 +130,7 @@ Locale locale = Locale.forLanguageTag(
         "zh-Hant-TW-u-ca-chinese-nu-hanidec-x-demo");
 
 Set<Character> keys = locale.getExtensionKeys();
-// Có hai key 'u' và 'x' (thứ tự Set không được bảo đảm).
+// Contains two keys 'u' and 'x' (Set iteration order is not guaranteed).
 
 String unicodePart = locale.getExtension('u');
 // "ca-chinese-nu-hanidec"
@@ -139,93 +139,93 @@ String privatePart = locale.getExtension('x');
 // "demo"
 
 String missing = locale.getExtension('a');
-// null nếu không có extension 'a'.
+// null if extension 'a' is absent.
 
 boolean withExtensions = locale.hasExtensions(); // true
 Locale base = locale.stripExtensions();
 // base.toLanguageTag(): "zh-Hant-TW"
 ~~~
 
-Đây là đoạn minh họa trong phương thức, cần import **java.util.Locale** và **java.util.Set**. **getExtension(char)** trả **giá trị** sau singleton, không chứa ký tự **u-** hoặc **x-** ở đầu. Hàm trả **null** khi không có key được yêu cầu; tham số singleton phải là một ký tự alphanumeric hợp lệ. **getExtensionKeys()** trả set không cho sửa; không phụ thuộc thứ tự khi in hoặc xử lý.
+This is an illustrative snippet inside a method, requiring imports of **java.util.Locale** and **java.util.Set**. **getExtension(char)** returns the **value** after the singleton, without the leading **u-** or **x-**. It returns **null** when the requested key is absent; the singleton parameter must be a valid alphanumeric character. **getExtensionKeys()** returns an unmodifiable set; do not rely on its order when printing or processing.
 
-**stripExtensions()** trả Locale không còn các extension, giữ các thành phần nền language/script/region/variant. Nó không chỉnh sửa Locale gốc vì Locale là đối tượng bất biến (*immutable*).
+**stripExtensions()** returns a Locale with all extensions removed, keeping the base language/script/region/variant components. It does not modify the original Locale because Locale is an *immutable* object.
 
-**Điều không nên giả định:** Phần mở rộng **x-myapp** không được mọi thư viện tự hiểu. Một extension được giữ trong Locale không bảo đảm tất cả API định dạng có cách xử lý cụ thể cho extension đó.
+**What not to assume:** The **x-myapp** extension is not automatically understood by every library. Retaining an extension in a Locale does not guarantee that every formatting API has specific handling for that extension.
 
-## 5. Unicode locale extension **u**: attributes, keywords và types
+## 5. Unicode Locale Extension **u**: Attributes, Keywords, and Types
 
-Phần mở rộng **u** được xác định trong hệ sinh thái **Unicode Locale Identifier/UTS #35**. Nó có hai nhóm thông tin:
+The **u** extension is defined in the **Unicode Locale Identifier / UTS #35** ecosystem. It has two groups of information:
 
-1. **Attributes**: các nhãn Unicode không có cặp key-type riêng, ví dụ **emoji**.
-2. **Keywords**: cặp **key → type**, ví dụ **ca → chinese**, **nu → hanidec**.
+1. **Attributes**: standalone Unicode labels without a key-type pair, e.g. **emoji**.
+2. **Keywords**: **key → type** pairs, e.g. **ca → chinese**, **nu → hanidec**.
 
-Từ tag **zh-Hant-TW-u-ca-chinese-nu-hanidec-x-demo**:
+From the tag **zh-Hant-TW-u-ca-chinese-nu-hanidec-x-demo**:
 
-| Thành phần u | API đọc | Kết quả |
+| u component | Reading API | Result |
 | --- | --- | --- |
-| Extension u nguyên phần | **getExtension('u')** | **"ca-chinese-nu-hanidec"** |
-| Danh sách keyword keys | **getUnicodeLocaleKeys()** | Set gồm **ca**, **nu** |
+| Full u extension | **getExtension('u')** | **"ca-chinese-nu-hanidec"** |
+| List of keyword keys | **getUnicodeLocaleKeys()** | Set containing **ca**, **nu** |
 | Calendar type | **getUnicodeLocaleType("ca")** | **"chinese"** |
 | Numbering type | **getUnicodeLocaleType("nu")** | **"hanidec"** |
-| Một key không tồn tại | **getUnicodeLocaleType("hc")** | **null** |
-| Attributes | **getUnicodeLocaleAttributes()** | Set rỗng nếu không có attribute |
+| Absent key | **getUnicodeLocaleType("hc")** | **null** |
+| Attributes | **getUnicodeLocaleAttributes()** | Empty set if no attributes |
 
-Ý nghĩa thường gặp:
+Common meanings:
 
-- **ca**: định danh hệ lịch, như **gregory**, **buddhist**, **japanese**, **chinese**.
-- **nu**: định danh hệ chữ số, như **latn**, **thai**, **arab**, **hanidec**.
-- **hc**: quy ước chu kỳ giờ khi được khai báo.
-- **co**: tùy chọn collation/sắp xếp, nếu một bộ so sánh tương ứng hỗ trợ.
+- **ca**: calendar system identifier, such as **gregory**, **buddhist**, **japanese**, **chinese**.
+- **nu**: numbering system identifier, such as **latn**, **thai**, **arab**, **hanidec**.
+- **hc**: hour cycle convention when declared.
+- **co**: collation/sorting option, if supported by a corresponding comparator.
 
-Các key và type này là **chuỗi định danh**, không phải đối tượng Calendar, NumberFormat hoặc Collator. Bản thân việc **getUnicodeLocaleType("ca")** trả về **"chinese"** chỉ chứng minh tag đã mang tùy chọn đó, **không** bảo đảm mọi formatter trong runtime hỗ trợ đầy đủ kiểu lịch này hoặc tự động áp dụng như kỳ vọng. Khi sử dụng formatter, phải kiểm tra hỗ trợ thực tế của service/provider và yêu cầu nghiệp vụ.
+These keys and types are **identifier strings**, not Calendar, NumberFormat, or Collator objects. The mere fact that **getUnicodeLocaleType("ca")** returns **"chinese"** only proves the tag carried that preference; it **does not** guarantee that every formatter in the runtime fully supports that calendar type or automatically applies it as expected. When using a formatter, verify actual service/provider support and business requirements.
 
-### Phân biệt ba trạng thái của keyword type
+### Distinguishing Three States of a Keyword Type
 
-**getUnicodeLocaleType(key)** có thể trả:
+**getUnicodeLocaleType(key)** can return:
 
-- **null**: không có key.
-- **""** (chuỗi rỗng): key có trong extension **u** nhưng không có type cụ thể.
-- Chuỗi không rỗng như **"latn"** hoặc **"buddhist"**: key có type.
+- **null**: the key is absent.
+- **""** (empty string): the key is present in extension **u** without a specific type.
+- A non-empty string such as **"latn"** or **"buddhist"**: the key has a type.
 
-Vì thế, đoạn này **chưa đủ**:
+Therefore, checking only for null is **not enough**:
 
 ~~~java
 String numbers = locale.getUnicodeLocaleType("nu");
 if (numbers == null) {
-    // Không có keyword nu.
+    // Keyword nu is absent.
 } else if (numbers.isEmpty()) {
-    // Có nu nhưng không kèm type cụ thể.
+    // nu is present without a specific type.
 } else {
-    // Có nu và type cụ thể, ví dụ "latn".
+    // nu is present with a specific type, e.g. "latn".
 }
 ~~~
 
-Đây là đoạn minh họa với biến **locale** có sẵn. Key phải là **hai ký tự chữ/số hợp lệ**; chuỗi key không đúng cú pháp có thể gây **IllegalArgumentException**, còn **null** gây **NullPointerException**. Không truyền tên key dài như **"calendar"** cho API này: chuẩn sử dụng **"ca"**.
+This is an illustrative snippet assuming an existing **locale** variable. The key must be **two valid alphanumeric characters**; a malformed key string can cause **IllegalArgumentException**, while **null** causes **NullPointerException**. Do not pass long key names like **"calendar"** to this API: the standard uses **"ca"**.
 
-**getUnicodeLocaleAttributes()** chỉ đọc attributes Unicode **u**; nó không trả **private-use x**. **getUnicodeLocaleKeys()** không liệt kê các singleton của mọi extension, chỉ liệt kê **Unicode keyword keys**. Muốn liệt kê singleton **u/x/t**, dùng **getExtensionKeys()**.
+**getUnicodeLocaleAttributes()** only reads Unicode **u** attributes; it does not return **private-use x**. **getUnicodeLocaleKeys()** does not list singletons of all extensions, only **Unicode keyword keys**. To list **u/x/t** singletons, use **getExtensionKeys()**.
 
-### Thứ tự trong Set
+### Set Ordering
 
-Không dựa vào thứ tự lặp của **getUnicodeLocaleKeys()**, **getUnicodeLocaleAttributes()** hoặc **getExtensionKeys()** khi viết test hay in kết quả. Dùng **TreeSet** trong ví dụ chương trình để xuất kết quả ổn định:
+Do not depend on the iteration order of **getUnicodeLocaleKeys()**, **getUnicodeLocaleAttributes()**, or **getExtensionKeys()** when writing tests or printing results. Use **TreeSet** in the example program to produce stable output:
 
 ~~~java
 System.out.println(new TreeSet<>(locale.getUnicodeLocaleKeys()));
 // [ca, nu]
 ~~~
 
-Đây là đoạn minh họa, cần import **java.util.TreeSet**. Không thay thứ tự tag bằng thứ tự giả định của cấu trúc Set.
+This is an illustrative snippet requiring **java.util.TreeSet**. Do not confuse tag ordering with assumed Set structure ordering.
 
-## 6. Parse tag bằng forLanguageTag hoặc kiểm tra nghiêm bằng Builder
+## 6. Parsing Tags with forLanguageTag or Checking Strictly with Builder
 
-### Locale.forLanguageTag: phù hợp khi đọc tag BCP 47
+### Locale.forLanguageTag: Suitable for Reading BCP 47 Tags
 
 ~~~java
 Locale locale = Locale.forLanguageTag("en-US-u-nu-latn");
 ~~~
 
-**Locale.forLanguageTag(String)** phân tích tag và tạo Locale. Phương thức này **không phải validator nghiêm ngặt**: khi gặp subtag sai cấu trúc, nó có thể loại bỏ phần sai cùng phần theo sau, thay vì ném một exception cho toàn bộ input. Nó cũng có thể chuẩn hóa alias và viết hoa/thường. Nếu ứng dụng cần từ chối input không hợp lệ, đừng kết luận “forLanguageTag trả Locale là input đã hợp lệ hoàn toàn”.
+**Locale.forLanguageTag(String)** parses a tag and creates a Locale. This method **is not a strict validator**: when it encounters an ill-formed subtag, it may discard the invalid portion and everything after it instead of throwing an exception for the whole input. It can also normalize aliases and casing. If an application needs to reject invalid input, do not conclude "because forLanguageTag returned a Locale, the input was completely valid."
 
-### Locale.Builder: phù hợp khi cần kiểm tra cú pháp BCP 47
+### Locale.Builder: Suitable When Strict BCP 47 Syntax Checking Is Needed
 
 ~~~java
 Locale locale = new Locale.Builder()
@@ -236,37 +236,37 @@ Locale locale = new Locale.Builder()
         .build();
 ~~~
 
-**Builder** kiểm tra cú pháp thành phần phù hợp với BCP 47, chuẩn hóa kiểu chữ và có thể ném **IllformedLocaleException** nếu chuỗi không đúng dạng. Với input là tag hoàn chỉnh, dùng:
+**Builder** checks component syntax against BCP 47 rules, normalizes casing, and throws **IllformedLocaleException** if the string is ill-formed. When the input is a complete tag, use:
 
 ~~~java
 try {
     Locale checked = new Locale.Builder()
-            .setLanguageTag("en_US") // Sai BCP 47: dùng "_".
+            .setLanguageTag("en_US") // Invalid BCP 47: uses "_".
             .build();
 } catch (java.util.IllformedLocaleException invalid) {
     System.out.println("Invalid BCP 47 tag");
 }
 ~~~
 
-Đây là các đoạn minh họa, được sử dụng trong thân phương thức. Tag **en_US** không phải BCP 47 chuẩn; dạng thích hợp là **en-US**. **Builder.setLanguageTag** nghiêm ngặt hơn **Locale.forLanguageTag** đối với tag có phần sai.
+These are illustrative snippets used inside a method body. The tag **en_US** is not valid BCP 47; the proper form is **en-US**. **Builder.setLanguageTag** is stricter than **Locale.forLanguageTag** on malformed tags.
 
-Có thể dùng **setExtension(char, String)** để gán một extension tổng quát và **setUnicodeLocaleKeyword(String, String)** hoặc **addUnicodeLocaleAttribute(String)** để đặt nhóm Unicode **u**. Các phương thức này kiểm tra *cú pháp*, không có nghĩa mọi code key/type đều được tất cả formatter chấp nhận về mặt *ngữ nghĩa*.
+You can use **setExtension(char, String)** to assign a general extension, and **setUnicodeLocaleKeyword(String, String)** or **addUnicodeLocaleAttribute(String)** to configure the Unicode **u** group. These methods check *syntax*; they do not mean every key/type code is *semantically* accepted by all formatters.
 
-**Quy tắc thực tế:**
+**Practical rules:**
 
-1. Đầu vào của ứng dụng là language tag BCP 47 → parse với **forLanguageTag**, đọc các thành phần và cân nhắc chính sách kiểm tra.
-2. API công khai cần từ chối tag sai dạng → dùng **new Locale.Builder().setLanguageTag(value).build()** và bắt **IllformedLocaleException**.
-3. Có các trường riêng language/script/region → dùng **Locale.Builder** để kết hợp, không ghép chuỗi tùy tiện rồi hy vọng tag hợp lệ.
-4. Lưu/trao đổi Locale qua JSON, DB, HTTP → ưu tiên **toLanguageTag()**, không sử dụng **Locale.toString()** với dấu gạch dưới.
-5. Nếu các hệ thống khác nhau cùng xử lý alias và dữ liệu locale, kiểm thử các tag quan trọng trên những JDK thực tế; cú pháp hợp lệ không bảo đảm mọi application data đều có bản dịch phù hợp.
+1. Application input is a BCP 47 language tag → parse with **forLanguageTag**, read the components, and consider validation policies.
+2. Public API needs to reject malformed tags → use **new Locale.Builder().setLanguageTag(value).build()** and catch **IllformedLocaleException**.
+3. You have separate language/script/region fields → use **Locale.Builder** to combine them rather than concatenating strings arbitrarily and hoping the tag is valid.
+4. Storing/exchanging Locale via JSON, DB, HTTP → prefer **toLanguageTag()**, not **Locale.toString()** with underscores.
+5. If different systems process aliases and locale data together, test important tags on the actual JDKs; valid syntax does not guarantee all application data has corresponding translations.
 
-**Tương thích phiên bản:** Trong một số phiên bản Java mới có factory **Locale.of(...)**, nhưng code học tập JDK 17+ ở đây dùng **forLanguageTag** và **Builder**, vốn vẫn phù hợp và hỗ trợ script/extensions. **Locale.of(...)** không phải API JDK 17, vì vậy không sử dụng nó trong ví dụ chạy JDK 17.
+**Version compatibility:** Some newer Java versions include the **Locale.of(...)** factory, but the JDK 17+ learning code here uses **forLanguageTag** and **Builder**, which remain current and support scripts and extensions. **Locale.of(...)** is not a JDK 17 API, so it is not used in JDK 17 runnable examples.
 
-## 7. Chương trình Java 17+ chạy được và stdout đã kiểm chứng
+## 7. Runnable Java 17+ Program and Verified Stdout
 
-Chương trình này đọc tag có language, script, region, **Unicode u** và **private x**; đồng thời tạo Locale bằng Builder, đọc Unicode attribute và xác minh Builder từ chối tag sai cú pháp.
+This program reads a tag containing language, script, region, **Unicode u**, and **private x**; it also constructs a Locale with Builder, reads a Unicode attribute, and verifies that Builder rejects an ill-formed tag.
 
-Lưu thành **LocalePartsDemo.java**:
+Save as **LocalePartsDemo.java**:
 
 ~~~java
 import java.util.IllformedLocaleException;
@@ -324,14 +324,14 @@ public class LocalePartsDemo {
 }
 ~~~
 
-Chạy trên **JDK 17+** bằng terminal:
+Run on **JDK 17+** from a terminal:
 
 ~~~bash
 javac LocalePartsDemo.java
 java LocalePartsDemo
 ~~~
 
-**Stdout chính xác của ví dụ:**
+**Exact stdout of the example:**
 
 ~~~text
 tag=zh-Hant-TW-u-ca-chinese-nu-hanidec-x-demo
@@ -352,30 +352,30 @@ attributes=[emoji]
 invalidTag=rejected
 ~~~
 
-**Mã đã được biên dịch bằng javac và chạy bằng java trên JDK 24**; kết quả kiểm tra khớp toàn bộ stdout trên. Chỉ dùng API có sẵn trong JDK 17 trở lên; không cần dependency bên ngoài.
+**The code was compiled with javac and executed with java on JDK 24**; the verification output matches the entire stdout above. It uses only APIs available in JDK 17 and above; no external dependencies are required.
 
-### Đọc từng nhóm kết quả
+### Reading Each Group of Results
 
-- **language=zh, script=Hant, region=TW**: từ một BCP 47 tag, ba getter trả đúng ba mã riêng. **variant=** rỗng vì tag không có biến thể.
-- **extensionKeys=[u, x]**: Java xác định hai singleton. Kết quả in có thứ tự vì chương trình chủ động dùng **TreeSet**.
-- **unicodeKeys=[ca, nu]**: nhóm Unicode **u** có hai keyword keys; **calendar=chinese** và **numbers=hanidec** là các giá trị đã khai báo.
-- **unicodeExtension=ca-chinese-nu-hanidec**: API trả phần giá trị của singleton **u**, không có ký tự **u-** đầu.
-- **privateUse=demo**: phần mở rộng **x** được đọc riêng, không nằm trong Unicode keyword map.
-- **missingKey=null**: không có keyword Unicode **hc**, không phải chuỗi rỗng.
-- **baseTag=zh-Hant-TW**: **stripExtensions()** loại bỏ cả **u** và **x**, không làm mất language/script/region.
-- **built=sr-Latn-RS-u-emoji-nu-latn**: Builder cho phép tạo Locale từ trường riêng, Unicode attribute **emoji** và keyword **nu=latn**.
-- **invalidTag=rejected**: Builder bắt lỗi **en_US**, giúp xác minh input có cú pháp BCP 47 đúng thay vì nhận giá trị được “sửa” một cách im lặng.
+- **language=zh, script=Hant, region=TW**: from a BCP 47 tag, the three getters return the three distinct codes. **variant=** is empty because the tag has no variant.
+- **extensionKeys=[u, x]**: Java identifies two singletons. The output is ordered because the program explicitly uses **TreeSet**.
+- **unicodeKeys=[ca, nu]**: the Unicode **u** group has two keyword keys; **calendar=chinese** and **numbers=hanidec** are the declared values.
+- **unicodeExtension=ca-chinese-nu-hanidec**: the API returns the value part of the **u** singleton, without the leading **u-**.
+- **privateUse=demo**: the **x** extension is read separately and is not in the Unicode keyword map.
+- **missingKey=null**: the Unicode keyword **hc** is absent, rather than an empty string.
+- **baseTag=zh-Hant-TW**: **stripExtensions()** removes both **u** and **x** without losing language/script/region.
+- **built=sr-Latn-RS-u-emoji-nu-latn**: Builder lets you construct a Locale from individual fields, Unicode attribute **emoji**, and keyword **nu=latn**.
+- **invalidTag=rejected**: Builder catches the **en_US** error, helping verify that input has valid BCP 47 syntax instead of silently accepting a "fixed" value.
 
-Nếu đổi input sang **vi-VN**, **getScript()** sẽ rỗng; điều đó không có nghĩa dữ liệu văn bản không sử dụng script, chỉ là **tag chưa khai báo script**. Không gán script mặc định bằng suy đoán.
+If you change the input to **vi-VN**, **getScript()** will be empty; that does not mean the text data uses no script, only that **the tag did not declare a script**. Do not assign a default script by guesswork.
 
-## 8. Cách áp dụng vào hệ thống đa ngôn ngữ
+## 8. Applying This to Multilingual Systems
 
-### Bài toán A: đọc preference thành các trường lưu cấu hình
+### Problem A: Reading Preferences into Configuration Storage Fields
 
-Từ **sr-Latn-RS-u-nu-latn**, có thể đưa các mã vào một DTO:
+From **sr-Latn-RS-u-nu-latn**, you can extract the codes into a DTO:
 
 ~~~java
-// Đoạn minh họa trong phương thức; Locale đã được import.
+// Illustrative snippet inside a method; Locale has been imported.
 Locale locale = Locale.forLanguageTag("sr-Latn-RS-u-nu-latn");
 
 String language = locale.getLanguage();       // "sr"
@@ -384,36 +384,36 @@ String region = locale.getCountry();          // "RS"
 String numbers = locale.getUnicodeLocaleType("nu"); // "latn"
 ~~~
 
-Lưu **toLanguageTag()** cùng bản Locale đã chuẩn hóa thường đơn giản hơn việc lưu bốn chuỗi rời rạc mà bỏ sót variant hoặc extensions. Nếu schema bắt buộc tách cột, hãy đặt tên **region** thay vì mặc định country là quốc gia; kiểm tra chuỗi rỗng và null đúng API.
+Storing **toLanguageTag()** alongside the normalized Locale is usually simpler than storing four separate strings and dropping variants or extensions. If the schema requires separate columns, name the column **region** rather than assuming country is always a nation; check empty strings and nulls properly per the API.
 
-### Bài toán B: chọn ngôn ngữ nội dung khác với định dạng số
+### Problem B: Choosing Content Language Differently from Number Formatting
 
-Một người dùng có thể muốn **nội dung bằng tiếng Anh** nhưng định dạng số theo **nu-thai**. Language tag có thể chứa cả hai, nhưng ứng dụng cần phân biệt:
+A user might want **content in English** while formatting numbers using **nu-thai**. A language tag can carry both, yet the application must distinguish:
 
-- **Language/script/region** giúp chọn bản dịch hoặc locale phù hợp với nội dung.
-- **Unicode extension key** là một *preference* bổ sung, không nhất thiết mọi thư viện định dạng đều hỗ trợ.
-- Một template được dịch sang ngôn ngữ cụ thể không nhất thiết tự thay đổi calendar hoặc numbering system.
+- **Language/script/region** helps choose the translation or locale suited for the content.
+- A **Unicode extension key** is an additional *preference*, not necessarily supported by every formatting library.
+- A template translated into a particular language does not automatically change the calendar or numbering system.
 
-Do đó, code cần hỏi **getUnicodeLocaleType("nu")** và kiểm thử formatter thực tế; không được “dịch” **nu=thai** thành “người dùng viết tiếng Thái”. Đó là **tùy chọn số**, không phải language code.
+Therefore, code should query **getUnicodeLocaleType("nu")** and test the actual formatter; never "translate" **nu=thai** as "the user speaks Thai." It is a **numbering preference**, not a language code.
 
-### Bài toán C: lấy tên hiển thị cho danh sách lựa chọn
+### Problem C: Getting Display Names for Selection Lists
 
-Nếu cần hiện “Vietnamese”, “Serbian (Latin)” hoặc “Chinese (Traditional)” trong một UI tiếng Anh, hãy dùng các API **getDisplayLanguage/getDisplayScript/getDisplayCountry** với một Locale hiển thị explicit. Không render mã **Hant/TW** là tên thân thiện mà không chuyển đổi.
+If you need to display "Vietnamese", "Serbian (Latin)", or "Chinese (Traditional)" in an English UI, use the **getDisplayLanguage/getDisplayScript/getDisplayCountry** APIs with an explicit display Locale. Do not render raw codes like **Hant/TW** as user-friendly names without conversion.
 
-Tuy nhiên, UI text có thể đổi theo dữ liệu địa phương hóa của runtime, nên test ổn định nên so **code/tag**, không nhất thiết assert từng chữ của tên hiển thị qua mọi JDK/CLDR.
+However, UI text can vary with runtime localization data, so stable tests should compare **codes/tags**, without necessarily asserting exact wording of display names across all JDK/CLDR versions.
 
-### Bài toán D: Accept-Language từ HTTP
+### Problem D: HTTP Accept-Language
 
-Header **Accept-Language** thường có **danh sách** và trọng số chất lượng, chẳng hạn:
+The **Accept-Language** header typically contains a **list** with quality weights, such as:
 
 ~~~text
 vi-VN, en-US;q=0.8, en;q=0.6
 ~~~
 
-**Đừng truyền nguyên header này vào Locale.forLanguageTag()**: đây không phải một language tag duy nhất. Java có **Locale.LanguageRange.parse(...)**, **Locale.filter(...)**, **Locale.lookup(...)** để diễn giải danh sách ưu tiên và chọn từ các locale ứng dụng hỗ trợ:
+**Do not pass this entire header to Locale.forLanguageTag()**: it is not a single language tag. Java provides **Locale.LanguageRange.parse(...)**, **Locale.filter(...)**, and **Locale.lookup(...)** to interpret the priority list and select from application-supported locales:
 
 ~~~java
-// Đoạn minh họa; cần java.util.Locale và java.util.List.
+// Illustrative snippet; requires java.util.Locale and java.util.List.
 var ranges = Locale.LanguageRange.parse(
         "vi-VN, en-US;q=0.8, en;q=0.6");
 var supported = java.util.List.of(
@@ -422,111 +422,111 @@ var supported = java.util.List.of(
 Locale chosen = Locale.lookup(ranges, supported);
 ~~~
 
-Với danh sách ví dụ, ứng dụng có thể chọn Locale phù hợp theo RFC 4647. Phải quyết định fallback nếu **chosen** là null; chỉ liệt kê ngôn ngữ thực sự hỗ trợ, không coi **getAvailableLocales()** là danh sách bản dịch đang tồn tại trong sản phẩm.
+With the example list, the application can choose an appropriate Locale per RFC 4647. You must define a fallback if **chosen** is null; list only genuinely supported languages rather than treating **getAvailableLocales()** as the list of translations present in the product.
 
-## 9. Locale không phải Unicode normalization hoặc bộ mã ký tự
+## 9. Locale Is Not Unicode Normalization or Character Encoding
 
-Tên nhóm kiến thức là **Locale và Unicode**, nên cần phân biệt rõ các phạm vi:
+Since the knowledge group is **Locale and Unicode**, clearly distinguish these scopes:
 
-| Khái niệm | Giải quyết câu hỏi gì? | API ví dụ |
+| Concept | What question does it answer? | Example API |
 | --- | --- | --- |
-| **Locale** | Ngôn ngữ/script/region/biến thể/extension được yêu cầu | Locale.getLanguage/getScript/getCountry |
-| **Charset/encoding** | Byte được mã hóa/giải mã ra ký tự thế nào? | StandardCharsets.UTF_8 |
-| **Unicode normalization** | Hai chuỗi ký tự tương đương nên chuẩn hóa về NFC/NFD? | java.text.Normalizer |
-| **Unicode case mapping** | Chuyển chữ hoa/thường theo quy tắc nào? | String.toLowerCase(Locale) |
-| **Collation/sorting** | So chuỗi theo thứ tự thích hợp cho ngôn ngữ nào? | Collator.getInstance(Locale) |
-| **Number/date formatting** | Định dạng theo locale và provider cụ thể? | NumberFormat, DateTimeFormatter |
+| **Locale** | Which language/script/region/variant/extension is requested? | Locale.getLanguage/getScript/getCountry |
+| **Charset/encoding** | How are bytes encoded/decoded to characters? | StandardCharsets.UTF_8 |
+| **Unicode normalization** | Should two equivalent character strings be normalized to NFC/NFD? | java.text.Normalizer |
+| **Unicode case mapping** | Which rules govern upper/lower case conversion? | String.toLowerCase(Locale) |
+| **Collation/sorting** | Which language's alphabetical order compares strings? | Collator.getInstance(Locale) |
+| **Number/date formatting** | How to format per a specific locale and provider? | NumberFormat, DateTimeFormatter |
 
-Ví dụ, hai chuỗi có thể trông như cùng một chữ **é**, nhưng một chuỗi được mã hóa bằng một code point tiền hợp, chuỗi còn lại gồm **e + combining acute accent**. **Locale.forLanguageTag("fr-FR")** không tự normalize hai chuỗi; nếu nghiệp vụ cần chuẩn hóa, dùng **Normalizer.normalize(text, Normalizer.Form.NFC)** với chính sách lưu trữ/so sánh phù hợp.
+For example, two strings can look like the same letter **é**, yet one is encoded as a precomposed code point while the other is **e + combining acute accent**. **Locale.forLanguageTag("fr-FR")** does not normalize the two strings; if business logic requires normalization, use **Normalizer.normalize(text, Normalizer.Form.NFC)** with an appropriate storage/comparison policy.
 
-Ngược lại, một **script code** như **Cyrl** không thể thay thế UTF-8 hay UTF-16 khi đọc byte từ file. Việc đọc Locale không chứng minh encoding đầu vào đúng và không phân tích chính xác mọi hệ chữ có trong văn bản.
+Conversely, a **script code** like **Cyrl** cannot substitute for UTF-8 or UTF-16 when reading bytes from a file. Reading a Locale does not prove the input encoding is valid and does not analyze every script present in the text.
 
-Khi xử lý keyword kỹ thuật không phụ thuộc ngôn ngữ, ví dụ identifier dạng ASCII hoặc mã protocol, cân nhắc **Locale.ROOT** với case conversion để tránh việc kết quả thay đổi theo default locale của máy:
+When processing language-independent technical keywords, such as ASCII identifiers or protocol codes, consider **Locale.ROOT** for case conversion so results do not vary with the machine's default locale:
 
 ~~~java
 String normalizedKey = input.toLowerCase(Locale.ROOT);
 ~~~
 
-Đây là đoạn minh họa, cần biến **input**. Tuy vậy, lowercasing không tương đương một thuật toán Unicode case folding đầy đủ; với định danh có yêu cầu bảo mật, cần tiêu chuẩn chuẩn hóa/so sánh của chính protocol. Với chữ hiển thị cho người dùng, lại cần chính sách locale-sensitive phù hợp.
+This is an illustrative snippet requiring an **input** variable. Even so, lowercasing is not equivalent to a full Unicode case-folding algorithm; security-sensitive identifiers require protocol-specific normalization/comparison standards. For user-facing text, appropriate locale-sensitive policies are needed instead.
 
-## 10. Thành phần hợp lệ không đồng nghĩa dữ liệu bản dịch có sẵn
+## 10. Valid Components Do Not Mean Translation Data Is Available
 
-Có vài cấp độ kiểm chứng tách biệt:
+There are several distinct levels of verification:
 
-1. **Cú pháp tag** hợp lệ hay không — **Locale.Builder** có thể kiểm tra.
-2. **Mã language/script/region** có ý nghĩa và nằm trong chính sách ứng dụng hay không — cần kiểm chứng danh mục cho phép và yêu cầu hệ thống.
-3. **Resource bundle** có bản dịch thích hợp không — phải xem tài nguyên thực sự đã đóng gói, không chỉ việc Locale tạo được.
-4. **Formatter** có hiểu extension như **ca/nu** hay không — tùy API/provider và hệ lịch hoặc hệ chữ số hỗ trợ.
-5. **Người dùng có chủ đích chọn** preference đó không — không suy từ IP, tên vùng hoặc script một cách tự động.
+1. Whether the **tag syntax** is valid — **Locale.Builder** can check this.
+2. Whether **language/script/region codes** are meaningful and allowed by application policy — requires checking an allowlist and system requirements.
+3. Whether a **resource bundle** has the appropriate translations — you must inspect packaged resources, not merely whether a Locale could be constructed.
+4. Whether the **formatter** understands extensions like **ca/nu** — depends on the API/provider and supported calendar or numbering systems.
+5. Whether the **user intentionally chose** that preference — do not automatically infer from IP, region name, or script.
 
-Một Locale chứa **u-ca-chinese** hợp cú pháp nhưng **không phải lời hứa** DateTimeFormatter hoặc NumberFormat trên mọi JDK/locale sẽ xử lý đúng toàn bộ kiểu lịch và số như mong muốn. Phải kiểm thử kết quả của **formatter được ứng dụng sử dụng**. Một type Unicode đúng cấu trúc vẫn có thể không được hỗ trợ bởi một service cụ thể.
+A Locale containing **u-ca-chinese** is syntactically valid, yet **is no promise** that DateTimeFormatter or NumberFormat on every JDK/locale will handle every calendar and numbering style as desired. You must test the output of the **formatter the application uses**. A well-structured Unicode type can still be unsupported by a specific service.
 
-**Locale.getDefault()** và các category **DISPLAY/FORMAT** là cấu hình của JVM, có thể khác giữa máy developer, CI và server. Khi tạo nội dung hoặc dữ liệu có yêu cầu ổn định, **truyền Locale rõ ràng** cho formatter, collator hoặc display APIs thay vì lệ thuộc default.
+**Locale.getDefault()** and the **DISPLAY/FORMAT** categories are JVM-level configurations that can differ between developer machines, CI, and servers. When producing content or data requiring stability, **pass an explicit Locale** to formatters, collators, or display APIs instead of relying on the default.
 
-## 11. Các lỗi thường gặp và cách khắc phục
+## 11. Common Mistakes and How to Fix Them
 
-| Hiểu sai/cách viết sai | Vì sao sai | Cách đúng |
+| Misconception / wrong code | Why it is wrong | Correct approach |
 | --- | --- | --- |
-| Dùng **getCountry()** và nghĩ luôn là một quốc gia ISO alpha-2 | Có thể là region số như **419** | Hiểu là country/region, giữ giá trị đúng chuẩn |
-| Dùng **getScript()** để xác định UTF-8/UTF-16 | Script và encoding là hai khái niệm khác nhau | Đọc charset riêng; dùng StandardCharsets khi giải mã |
-| Gộp **zh-Hant** với **zh-Hans** chỉ vì cùng language | Khác script có thể ảnh hưởng nội dung được chọn | Giữ script trong key lựa chọn khi có |
-| Dùng **Locale.toString()** lưu vào HTTP/JSON | Java debug string có dấu **_** và **#**, không phải BCP 47 | Dùng **toLanguageTag()** |
-| Parse **en_US** như BCP 47 chuẩn | Phân tách sai | Dùng **en-US** và Builder để bắt lỗi |
-| Dùng **forLanguageTag** làm validator tuyệt đối | Có thể bỏ phần malformed/trailing | Dùng Builder nghiêm và kiểm tra policy |
-| Gọi **getUnicodeLocaleType("calendar")** | Key phải có hai chữ/số; calendar dùng **ca** | Gọi **getUnicodeLocaleType("ca")** |
-| Coi **null** và **""** là như nhau | Key vắng mặt khác key có type rỗng | Kiểm tra đúng hai trạng thái |
-| Dùng **getExtension('u')** rồi nghĩ bao gồm cả **x** | Mỗi singleton đọc một extension | Đọc **getExtensionKeys** hoặc **getExtension('x')** |
-| Coi **getUnicodeLocaleKeys()** là danh sách extension singleton | Nó chỉ cho các key bên trong **u** | Dùng **getExtensionKeys()** cho u/x/t |
-| Coi **x-private** có ý nghĩa thống nhất với mọi thư viện | Private-use do từng hệ thống định nghĩa | Cần hợp đồng ứng dụng rõ ràng |
-| Dựa vào thứ tự Set trả về từ Locale | API không cam kết thứ tự mong muốn | Dùng TreeSet/sắp xếp khi cần xuất ổn định |
-| Tag **u-nu-thai** chứng minh người dùng nói tiếng Thái | Đây là keyword hệ chữ số, không phải language | Đọc getLanguage để biết language |
-| Coi tag có extension thì formatter chắc chắn hỗ trợ | Khả năng tùy formatter/provider | Kiểm thử từng loại định dạng |
-| Dùng Locale mặc định của server để gán vùng cho tag thiếu region | Cấu hình server không đại diện người dùng | Quy định fallback rõ ràng |
-| Truyền nguyên HTTP Accept-Language cho forLanguageTag | Header chứa nhiều tag và q-values | Dùng Locale.LanguageRange.parse và lookup/filter |
-| Tự định nghĩa chuỗi language+script+region thiếu validate | Có thể tạo tag sai | Dùng Locale.Builder |
-| Test cố định tên quốc gia đã dịch qua mọi bản JDK | Dữ liệu CLDR có thể thay đổi | Test mã/tag, kiểm soát provider nếu cần |
+| Using **getCountry()** assuming it is always an ISO alpha-2 country | Can be a numeric region like **419** | Treat as country/region and keep the standard value |
+| Using **getScript()** to determine UTF-8/UTF-16 | Script and encoding are two different concepts | Read charset separately; use StandardCharsets when decoding |
+| Merging **zh-Hant** with **zh-Hans** just because of the same language | Different scripts can affect which content is selected | Retain script in the selection key when present |
+| Using **Locale.toString()** in HTTP/JSON storage | Java debug string has **_** and **#**, not BCP 47 | Use **toLanguageTag()** |
+| Parsing **en_US** as standard BCP 47 | Invalid separator | Use **en-US** and Builder to catch errors |
+| Using **forLanguageTag** as an absolute validator | May discard malformed/trailing parts | Use strict Builder and policy checks |
+| Calling **getUnicodeLocaleType("calendar")** | Key must be two alphanumeric characters; calendar is **ca** | Call **getUnicodeLocaleType("ca")** |
+| Treating **null** and **""** as identical | Missing key differs from key with empty type | Check both states explicitly |
+| Using **getExtension('u')** thinking it includes **x** | Each singleton reads one extension | Read **getExtensionKeys** or **getExtension('x')** |
+| Treating **getUnicodeLocaleKeys()** as the list of extension singletons | It only returns keys inside **u** | Use **getExtensionKeys()** for u/x/t |
+| Assuming **x-private** has uniform meaning across libraries | Private-use is defined per system | Require an explicit application contract |
+| Relying on Set order returned by Locale | API does not guarantee desired order | Use TreeSet/sorting when deterministic output is needed |
+| Tag **u-nu-thai** proves the user speaks Thai | It is a numbering system keyword, not language | Read getLanguage to know the language |
+| Assuming a tag with extensions means formatters support them | Support depends on formatter/provider | Test each formatting type |
+| Using server's default Locale to assign region to a regionless tag | Server config does not represent the user | Define an explicit fallback policy |
+| Passing raw HTTP Accept-Language to forLanguageTag | Header has multiple tags and q-values | Use Locale.LanguageRange.parse and lookup/filter |
+| Building language+script+region strings manually without validation | Can produce invalid tags | Use Locale.Builder |
+| Hardcoding translated country names in tests across JDK versions | CLDR data can change | Test codes/tags, control providers if needed |
 
-## 12. Checklist áp dụng cho hệ thống thực tế
+## 12. Checklist for Real-World Systems
 
-**Khi nhận một tag:**
+**When receiving a tag:**
 
-1. Xác nhận đầu vào là **một BCP 47 tag** hay **danh sách Accept-Language**; chọn parser tương ứng.
-2. Nếu input do bên ngoài cung cấp và yêu cầu nghiêm ngặt, dùng **Locale.Builder.setLanguageTag** và xử lý **IllformedLocaleException**.
-3. Đọc **getLanguage/getScript/getCountry/getVariant**; thành phần vắng mặt trả **""**, không tự suy luận từ môi trường server.
-4. Kiểm tra **hasExtensions()**, sau đó dùng **getExtensionKeys()** nếu cần; đọc **u** bằng các getter Unicode, **x** bằng getExtension('x').
-5. Phân biệt **null**, chuỗi rỗng và type thực tế của Unicode keyword.
-6. Lưu tag bằng **toLanguageTag()**, nếu cần tách dữ liệu thì giữ script và extensions để không mất thông tin.
+1. Confirm whether the input is **a single BCP 47 tag** or an **Accept-Language list**; choose the corresponding parser.
+2. If the input is externally supplied and strictness is required, use **Locale.Builder.setLanguageTag** and handle **IllformedLocaleException**.
+3. Read **getLanguage/getScript/getCountry/getVariant**; absent components return **""**, do not infer from the server environment.
+4. Check **hasExtensions()**, then use **getExtensionKeys()** if needed; read **u** via Unicode getters and **x** via getExtension('x').
+5. Distinguish **null**, empty string, and an actual Unicode keyword type.
+6. Store the tag using **toLanguageTag()**; if splitting columns, retain script and extensions so information is not lost.
 
-**Khi áp dụng lựa chọn:**
+**When applying a selection:**
 
-1. Chọn tập các locale có nội dung thực sự hỗ trợ, với fallback đã định nghĩa.
-2. Chuyển đổi mã sang tên hiển thị bằng API display với Locale explicit; không giả định display text cố định trên mọi JDK.
-3. Áp dụng keyword số/lịch/collation **chỉ khi service thực tế hỗ trợ** và có test.
-4. Phân biệt lựa chọn UI, format và dữ liệu ứng dụng; không coi một Locale là giải pháp tự động cho encoding/normalization.
-5. Kiểm tra cùng tag quan trọng trên JDK/CLDR/formatter được dùng ở production.
+1. Select from the set of locales with actually supported content, using a defined fallback.
+2. Convert codes to display names via display APIs with an explicit Locale; do not assume fixed display text across all JDKs.
+3. Apply numbering/calendar/collation keywords **only when the service actually supports them** and has tests.
+4. Distinguish UI selection, formatting, and application data; do not treat a Locale as an automatic solution for encoding or normalization.
+5. Verify critical tags on the JDK/CLDR/formatters used in production.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **zh-Hant-TW** cho kết quả language, script và region nào? → **zh**, **Hant**, **TW**.
-2. **getCountry()** có thể trả **419** không? → Có, vì nó biểu diễn country/region, gồm UN M.49.
-3. **Locale.forLanguageTag("vi")** có getScript() bằng gì? → **""**, không phải mặc định **Latn**.
-4. **getExtension('u')** trả gì trên tag có **u-nu-thai**? → **"nu-thai"**.
-5. **getUnicodeLocaleType("nu")** trả gì khi tag không có key **nu**? → **null**.
-6. **Key u-nu** có mặt nhưng không có type thì trả null hay chuỗi rỗng? → **""**.
-7. **getUnicodeLocaleKeys()** có chứa **x** không? → Không. **x** là singleton extension được đọc qua getExtensionKeys/getExtension.
-8. **stripExtensions()** xóa cả language và region không? → Không; nó bỏ extensions.
-9. **Locale.toString()** hay **toLanguageTag()** phù hợp khi trao đổi BCP 47? → **toLanguageTag()**.
-10. **Locale.Builder** có đảm bảo hệ lịch được formatter hỗ trợ không? → Không; nó kiểm tra cú pháp các phần của Locale, không bảo đảm mọi locale data/provider.
-11. **en_US** là language tag BCP 47 chuẩn không? → Không; dùng **en-US**.
-12. **Header Accept-Language chứa q-values** nên đọc bằng gì? → **Locale.LanguageRange.parse(...)** và cơ chế filter/lookup.
-13. **Locale.getScript()** có thể thay Unicode Normalizer không? → Không, đó là hai chức năng khác nhau.
+1. What language, script, and region does **zh-Hant-TW** produce? → **zh**, **Hant**, **TW**.
+2. Can **getCountry()** return **419**? → Yes, because it represents country/region, including UN M.49.
+3. What is getScript() for **Locale.forLanguageTag("vi")**? → **""**, not a default of **Latn**.
+4. What does **getExtension('u')** return on a tag with **u-nu-thai**? → **"nu-thai"**.
+5. What does **getUnicodeLocaleType("nu")** return when the tag lacks key **nu**? → **null**.
+6. If key **u-nu** is present without a type, does it return null or an empty string? → **""**.
+7. Does **getUnicodeLocaleKeys()** include **x**? → No. **x** is an extension singleton read via getExtensionKeys/getExtension.
+8. Does **stripExtensions()** remove language and region too? → No; it removes extensions.
+9. Is **Locale.toString()** or **toLanguageTag()** appropriate for BCP 47 exchange? → **toLanguageTag()**.
+10. Does **Locale.Builder** guarantee that a calendar system is supported by formatters? → No; it validates component syntax of Locale, without guaranteeing all locale data/providers.
+11. Is **en_US** a standard BCP 47 language tag? → No; use **en-US**.
+12. How should an **Accept-Language header containing q-values** be read? → **Locale.LanguageRange.parse(...)** and filter/lookup mechanisms.
+13. Can **Locale.getScript()** replace Unicode Normalizer? → No, those are two different functions.
 
-**Kết luận:** **Locale** lưu nhiều chiều của lựa chọn ngôn ngữ. Dùng **getLanguage()** cho language, **getScript()** cho script, **getCountry()** cho region; dùng **getExtensionKeys/getExtension** và **getUnicodeLocaleAttributes/Keys/Type** cho phần mở rộng. **Locale.Builder** phù hợp kiểm tra cú pháp nghiêm ngặt, **toLanguageTag()** phù hợp trao đổi BCP 47, và việc một extension tồn tại **không đồng nghĩa** mọi formatter hiểu hoặc áp dụng nó.
+**Conclusion:** **Locale** stores multiple dimensions of a language choice. Use **getLanguage()** for language, **getScript()** for script, **getCountry()** for region; use **getExtensionKeys/getExtension** and **getUnicodeLocaleAttributes/Keys/Type** for extensions. **Locale.Builder** is suited for strict syntax validation, **toLanguageTag()** is suited for BCP 47 exchange, and the presence of an extension **does not mean** every formatter understands or applies it.
 
-**Tài liệu chuẩn đang được duy trì:**
+**Maintained Reference Documentation:**
 
-- [Oracle Java SE 27 — Locale](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.html): BCP 47, language/script/region, extensions, Unicode attributes và keywords.
-- [Oracle Java SE 27 — Locale.Builder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.Builder.html): kiểm tra cú pháp, setLanguageTag, setScript, setRegion, setUnicodeLocaleKeyword.
-- [Oracle Java SE 17 — Locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): đối chiếu API dành cho ví dụ JDK 17+.
-- [IETF BCP 47 — RFC 5646](https://www.rfc-editor.org/rfc/rfc5646): cấu trúc language tags.
-- [Unicode CLDR / UTS #35](https://unicode.org/reports/tr35/): Unicode locale extension và định danh keyword/type.
+- [Oracle Java SE 27 — Locale](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.html): BCP 47, language/script/region, extensions, Unicode attributes and keywords.
+- [Oracle Java SE 27 — Locale.Builder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Locale.Builder.html): syntax checking, setLanguageTag, setScript, setRegion, setUnicodeLocaleKeyword.
+- [Oracle Java SE 17 — Locale](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Locale.html): API reference for JDK 17+ examples.
+- [IETF BCP 47 — RFC 5646](https://www.rfc-editor.org/rfc/rfc5646): structure of language tags.
+- [Unicode CLDR / UTS #35](https://unicode.org/reports/tr35/): Unicode locale extension and keyword/type identifiers.

@@ -1,29 +1,29 @@
-# Đóng gói công cụ báo cáo thành application image có runtime tối giản
+# Packaging a Reporting Tool into an Application Image with a Minimal Runtime
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một công cụ báo cáo Java thường chỉ cần đọc dữ liệu, tổng hợp kết quả và ghi file đầu ra. Khi triển khai cho người dùng, yêu cầu thực tế là họ có thể chạy công cụ mà không phải cài riêng JDK hoặc tự cấu hình `JAVA_HOME`.
+A Java reporting tool often only needs to read data, summarize results, and write an output file. When deploying to users, the practical requirement is that they can run the tool without installing a separate JDK or configuring `JAVA_HOME`.
 
-`jpackage` tạo application image chứa launcher, ứng dụng và runtime. `jlink` cho phép tạo runtime tùy chỉnh chỉ gồm các module cần thiết. Kết hợp hai công cụ giúp phân phối một ứng dụng Java tự chứa và giảm phần runtime không sử dụng.
+`jpackage` creates an application image containing a launcher, the application, and a runtime. `jlink` lets you build a custom runtime containing only the modules you need. Combining both tools distributes a self-contained Java application and trims unused runtime components.
 
-`jpackage` được hoàn thiện để dùng production trong Java 16 qua JEP 392. Cách đóng gói modular app bằng `jlink` và `jpackage` vẫn được duy trì trong JDK hiện đại. Bài này thực hành trên một công cụ báo cáo dạng modular JAR, sau đó tạo runtime tối giản và application image.
+`jpackage` was finalized for production use in Java 16 via JEP 392. Packaging modular apps with `jlink` and `jpackage` remains standard in modern JDKs. This lesson practices on a reporting tool packaged as a modular JAR, then builds a minimal runtime and an application image.
 
-JEP 392 là mốc Java 16 của công cụ đóng gói; các lệnh bên dưới dùng cú pháp được tài liệu JDK hiện hành hỗ trợ. Khi áp dụng với một JDK cụ thể, đối chiếu `jlink --help`, `jdeps --help` và `jpackage --help` của chính bộ JDK đó.
+JEP 392 marks the Java 16 milestone for the packaging tool; the commands below use syntax supported by current JDK documentation. When applying them to a specific JDK, check `jlink --help`, `jdeps --help`, and `jpackage --help` for that exact JDK.
 
-Kết quả cần đạt:
+Target outcomes:
 
-- Xây dựng một ứng dụng modular có thể chạy từ command line.
-- Dùng `jdeps` để phân tích dependency tĩnh.
-- Chọn đúng JDK modules cho runtime.
-- Dùng `jlink` tạo custom runtime image.
-- Dùng `jpackage` tạo application image có launcher và runtime riêng.
-- Kiểm tra runtime, module, launcher và kết quả báo cáo.
-- Kiểm thử trên máy sạch không cài JDK.
-- Hiểu giới hạn của phân tích dependency và trách nhiệm cập nhật runtime.
+- Build a modular application runnable from the command line.
+- Use `jdeps` for static dependency analysis.
+- Select the right JDK modules for the runtime.
+- Use `jlink` to create a custom runtime image.
+- Use `jpackage` to create an application image with its own launcher and runtime.
+- Verify the runtime, modules, launcher, and report output.
+- Test on a clean machine with no JDK installed.
+- Understand the limits of static dependency analysis and the responsibility for updating the runtime.
 
-## 2. Kiến trúc đầu ra
+## 2. Output Architecture
 
-Quy trình gồm bốn phần:
+The workflow has four stages:
 
 ~~~text
 Source code
@@ -31,7 +31,7 @@ Source code
     v
 Modular JAR
     |
-    +---- jdeps ----> Danh sách module phụ thuộc tĩnh
+    +---- jdeps ----> List of statically required modules
     |                         |
     |                         v
     |                       jlink
@@ -51,26 +51,26 @@ Modular JAR
                      - custom runtime
                               |
                               v
-                    Kiểm thử và phân phối
+                    Testing and distribution
 ~~~
 
-Trong bài thực hành, ứng dụng cần hai module JDK:
+In this practice, the application needs two JDK modules:
 
-- `java.base`: chứa API nền tảng như `Path`, `Files`, `List` và các kiểu cơ bản.
-- `java.logging`: cung cấp `Logger` để ghi nhận quá trình tạo báo cáo.
+- `java.base`: contains foundational APIs such as `Path`, `Files`, `List`, and core types.
+- `java.logging`: provides `Logger` to record report generation progress.
 
-Runtime cuối cùng sẽ gồm hai module này cùng các dependency bắc cầu mà `jlink` tự phân giải. Không cần đóng gói các công cụ phát triển như `javac` hoặc `javadoc`.
+The final runtime will contain these two modules along with transitive dependencies resolved automatically by `jlink`. Development tools like `javac` or `javadoc` do not need to be packaged.
 
-Cần phân biệt:
+Key distinctions:
 
-- **JDK:** bộ công cụ phát triển, có compiler và các công cụ như `jar`, `jdeps`, `jlink`, `jpackage`.
-- **Runtime image:** môi trường chạy Java được tạo từ các module đã chọn.
-- **Application image:** thư mục ứng dụng chứa launcher, payload ứng dụng và runtime.
-- **Installer:** gói cài đặt native như MSI, EXE, DEB, RPM, PKG hoặc DMG. Bài này tạo application image để kiểm tra trước.
+- **JDK:** the development kit, containing the compiler and tools such as `jar`, `jdeps`, `jlink`, and `jpackage`.
+- **Runtime image:** a Java execution environment assembled from selected modules.
+- **Application image:** an application directory containing the launcher, application payload, and runtime.
+- **Installer:** a native installation package such as MSI, EXE, DEB, RPM, PKG, or DMG. This lesson builds an application image for verification first.
 
-## 3. Chuẩn bị cấu trúc dự án
+## 3. Preparing the Project Structure
 
-Tạo cấu trúc:
+Create the structure:
 
 ~~~text
 report-tool/
@@ -91,19 +91,19 @@ report-tool/
 └── reports/
 ~~~
 
-Mỗi thư mục có vai trò:
+Role of each directory:
 
-| Thư mục | Nội dung |
+| Directory | Contents |
 | --- | --- |
-| `src` | Mã nguồn module. |
-| `build/classes` | Class đã biên dịch. |
-| `build/mods` | Modular JAR dùng làm đầu vào cho `jdeps` và `jpackage`. |
-| `build/runtime` | Runtime image do `jlink` tạo. |
-| `build/dist` | Application image do `jpackage` tạo. |
-| `data` | File dữ liệu đầu vào. |
-| `reports` | Báo cáo được tạo khi chạy ứng dụng. |
+| `src` | Module source code. |
+| `build/classes` | Compiled classes. |
+| `build/mods` | Modular JAR used as input for `jdeps` and `jpackage`. |
+| `build/runtime` | Runtime image generated by `jlink`. |
+| `build/dist` | Application image generated by `jpackage`. |
+| `data` | Input data files. |
+| `reports` | Reports generated when running the application. |
 
-Ví dụ dữ liệu `data/sales.csv`:
+Sample data `data/sales.csv`:
 
 ~~~csv
 order_id,customer,total
@@ -112,9 +112,9 @@ O-1002,Binh,80.00
 O-1003,Chi,45.25
 ~~~
 
-Ví dụ chỉ đếm số dòng dữ liệu sau header. Đây là minh họa cho quy trình đóng gói; một bộ phân tích CSV production cần parser hiểu dấu phẩy, dấu nháy và newline nằm trong field theo đúng định dạng CSV.
+The example simply counts data rows after the header. This illustrates the packaging workflow; a production CSV parser needs to handle commas, quotes, and newlines embedded within fields according to the CSV specification.
 
-## 4. Khai báo module-info.java
+## 4. Declaring module-info.java
 
 File `src/com.acme.reporter/module-info.java`:
 
@@ -124,13 +124,13 @@ module com.acme.reporter {
 }
 ~~~
 
-`java.base` luôn được đọc ngầm bởi mọi module Java nên không cần khai báo `requires java.base`.
+`java.base` is always implicitly read by every Java module, so `requires java.base` does not need to be declared.
 
-Module chỉ khai báo dependency thực sự dùng. Nếu thêm thư viện bên ngoài, module descriptor cần khai báo module tương ứng theo thiết kế dependency của ứng dụng.
+A module only declares the dependencies it actually uses. If adding external libraries, the module descriptor must declare the corresponding modules according to the application's dependency design.
 
-Không dùng module JDK nội bộ như `jdk.internal.*` hoặc API không được export để giảm số module. Hãy giữ dependency ở API công khai và được hỗ trợ.
+Do not use internal JDK modules such as `jdk.internal.*` or unexported APIs to reduce module counts. Keep dependencies on public, supported APIs.
 
-## 5. Viết chương trình tạo báo cáo
+## 5. Writing the Reporting Program
 
 File `src/com.acme.reporter/com/acme/reporter/Main.java`:
 
@@ -193,170 +193,171 @@ public final class Main {
 }
 ~~~
 
-Chương trình:
+The program:
 
-1. Nhận đường dẫn file CSV và đường dẫn file báo cáo.
-2. Đọc file theo UTF-8.
-3. Bỏ dòng header và đếm các dòng còn lại.
-4. Tạo thư mục đầu ra nếu chưa tồn tại.
-5. Ghi số dòng vào file báo cáo.
-6. Ghi log thành công hoặc lỗi.
+1. Accepts a CSV input file path and a report output file path.
+2. Reads the file as UTF-8.
+3. Skips the header line and counts the remaining rows.
+4. Creates the output directory if it does not exist.
+5. Writes the row count to the report file.
+6. Logs success or failure.
 
-`Files.lines()` trả về stream gắn với tài nguyên file nên phải đóng bằng try-with-resources. Việc đóng stream cũng bảo đảm file được giải phóng sau khi đếm.
-## 6. Biên dịch thành modular JAR
+`Files.lines()` returns a stream backed by a file resource and must be closed using try-with-resources. Closing the stream also ensures the file handle is released after counting.
 
-Đứng tại thư mục gốc `report-tool` và tạo các thư mục build.
+## 6. Compiling into a Modular JAR
 
-Trên PowerShell:
+From the `report-tool` root directory, create the build directories.
+
+On PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path build/classes, build/mods, build/dist, reports
 ~~~
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 mkdir -p build/classes build/mods build/dist reports
 ~~~
 
-Biên dịch module:
+Compile the module:
 
 ~~~bash
 javac --module-source-path src -d build/classes -m com.acme.reporter
 ~~~
 
-Đóng gói modular JAR:
+Package the modular JAR:
 
 ~~~bash
 jar --create --file build/mods/com.acme.reporter.jar --main-class com.acme.reporter.Main -C build/classes/com.acme.reporter .
 ~~~
 
-Kiểm tra descriptor và nội dung JAR:
+Inspect the descriptor and JAR contents:
 
 ~~~bash
 jar --describe-module --file build/mods/com.acme.reporter.jar
 jar --list --file build/mods/com.acme.reporter.jar
 ~~~
 
-Descriptor cần cho thấy module `com.acme.reporter` đọc `java.logging`. JAR cần chứa `module-info.class` và class `com/acme/reporter/Main.class`.
+The descriptor should show that module `com.acme.reporter` requires `java.logging`. The JAR should contain `module-info.class` and `com/acme/reporter/Main.class`.
 
-## 7. Chạy thử ứng dụng trước khi đóng gói
+## 7. Testing the Application Before Packaging
 
-Chạy trực tiếp từ module path:
+Run directly from the module path:
 
 ~~~bash
 java --module-path build/mods --module com.acme.reporter/com.acme.reporter.Main data/sales.csv reports/summary.txt
 ~~~
 
-Kiểm tra file `reports/summary.txt`. Với dữ liệu mẫu, nội dung dự kiến:
+Check `reports/summary.txt`. With the sample data, expected content:
 
 ~~~text
 data_rows=3
 ~~~
 
-Đây là bước kiểm tra ứng dụng độc lập với runtime tối giản. Nếu chương trình chưa chạy đúng bằng JDK đầy đủ, chưa nên tiếp tục tạo runtime và application image.
+This verifies the application independently of the minimal runtime. If the program does not run properly on the full JDK, do not proceed to creating the runtime and application image yet.
 
-## 8. Phân tích dependency bằng jdeps
+## 8. Analyzing Dependencies with jdeps
 
-`jdeps` phân tích dependency ở mức package, class và module từ bytecode. Tùy chọn `--print-module-deps` in danh sách module dạng phân tách bằng dấu phẩy, có thể dùng làm đầu vào cho `jlink`.
+`jdeps` analyzes dependencies at the package, class, and module levels from bytecode. The `--print-module-deps` option prints a comma-separated list of modules that can be fed directly to `jlink`.
 
-Chạy:
+Run:
 
 ~~~bash
 jdeps --print-module-deps --module-path build/mods --module com.acme.reporter
 ~~~
 
-Với chương trình mẫu, kết quả dự kiến:
+With the sample program, expected output:
 
 ~~~text
 java.base,java.logging
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `java.base` chứa API nền tảng mà chương trình sử dụng.
-- `java.logging` chứa API logging được khai báo trong module descriptor.
+- `java.base` provides the core APIs used by the program.
+- `java.logging` provides the logging API declared in the module descriptor.
 
-`jdeps` giúp tránh chọn module theo phỏng đoán. Với ứng dụng lớn, hãy phân tích toàn bộ module và các modular JAR dependency có liên quan, sau đó xem lại kết quả trước khi tạo runtime.
+`jdeps` avoids guessing modules. For larger applications, analyze all relevant modules and modular JAR dependencies, then review the output before building the runtime.
 
-### Kiểm tra dependency bị thiếu
+### Checking Missing Dependencies
 
-Có thể yêu cầu `jdeps` tìm dependency không phân giải được:
+You can ask `jdeps` to report unresolved dependencies:
 
 ~~~bash
 jdeps --missing-deps --module-path build/mods --module com.acme.reporter
 ~~~
 
-Kết quả cần được xem xét trước khi đóng gói. Không dùng `--ignore-missing-deps` để che cảnh báo rồi coi runtime là đầy đủ.
+Results should be reviewed before packaging. Do not use `--ignore-missing-deps` to silence warnings and assume the runtime is complete.
 
-### Kiểm tra JDK internal API
+### Checking JDK Internal APIs
 
 ~~~bash
 jdeps --jdk-internals build/mods/com.acme.reporter.jar
 ~~~
 
-Nếu có dependency vào JDK internal API, hãy tìm API công khai thay thế. Runtime tối giản không phải lý do để phụ thuộc vào package nội bộ.
+If there are dependencies on JDK internal APIs, find supported public replacements. A minimal runtime is not an excuse to depend on internal packages.
 
-## 9. Hiểu giới hạn của phân tích tĩnh
+## 9. Understanding the Limits of Static Analysis
 
-`jdeps` đọc dependency thể hiện trong bytecode và module metadata. Nó không thể bảo đảm phát hiện mọi thành phần được nạp lúc chạy.
+`jdeps` reads dependencies visible in bytecode and module metadata. It cannot guarantee detection of everything loaded at runtime.
 
-Các trường hợp cần kiểm tra riêng:
+Cases requiring separate inspection:
 
-- `Class.forName()` hoặc reflection tạo tên class từ cấu hình.
-- `ServiceLoader` và các service provider module.
-- JDBC driver được nạp thông qua service provider.
-- Plugin được phát hiện từ thư mục hoặc file cấu hình.
-- Native library được nạp bằng `System.loadLibrary()`.
-- Resource, file cấu hình, locale và certificate được đọc lúc chạy.
-- Class name hoặc module name được tạo động từ dữ liệu bên ngoài.
+- `Class.forName()` or reflection constructing class names from configuration.
+- `ServiceLoader` and service provider modules.
+- JDBC drivers loaded via service providers.
+- Plugins discovered from directories or config files.
+- Native libraries loaded with `System.loadLibrary()`.
+- Resources, config files, locales, and certificates read at runtime.
+- Class names or module names generated dynamically from external data.
 
-Ví dụ, code có thể gọi `Class.forName("com.vendor.Driver")`. Dependency này có thể không xuất hiện như một tham chiếu class trực tiếp mà `jdeps` phân tích được. Phải bổ sung module hoặc JAR tương ứng và kiểm tra bằng integration test.
+For example, code may call `Class.forName("com.vendor.Driver")`. This dependency may not show up as a direct class reference detectable by `jdeps`. You must include the corresponding module or JAR and verify with integration tests.
 
-### Service binding
+### Service Binding
 
-`jlink --bind-services` yêu cầu công cụ liên kết các service provider module và dependency của chúng cho service type được dùng trong module graph đang được resolve. Tùy chọn này không thay thế việc đưa provider/JAR được nạp động vào module path hoặc application payload.
+`jlink --bind-services` instructs the tool to link service provider modules and their dependencies for service types used in the resolved module graph. This option does not replace putting dynamically loaded providers/JARs on the module path or in the application payload.
 
-Từ JDK 25, `jpackage` không còn tự đưa service bindings vào runtime image mặc định. Nếu để `jpackage` tự tạo runtime và ứng dụng cần service binding, truyền `--bind-services` qua `--jlink-options` cùng các tùy chọn runtime mong muốn. Trong bài này, ta tạo runtime riêng bằng `jlink` nên kiểm soát việc liên kết provider tại bước đó.
+Starting in JDK 25, `jpackage` no longer includes service bindings in the default runtime image automatically. If letting `jpackage` generate the runtime and the application requires service binding, pass `--bind-services` via `--jlink-options` along with your desired runtime options. In this lesson, we create the runtime separately with `jlink`, so we control provider binding at that step.
 
-Khi dùng `jpackage` để tự tạo runtime, có thể giữ các tùy chọn tối ưu mặc định và bổ sung service binding bằng cấu hình:
+When letting `jpackage` create the runtime automatically, you can retain default optimization flags and add service binding in configuration:
 
 ~~~bash
 jpackage --type app-image --name ReportTool --module-path mods --module com.acme.reporter/com.acme.reporter.Main --jlink-options --strip-native-commands --strip-debug --no-man-pages --no-header-files --bind-services
 ~~~
 
-Không bật service binding theo thói quen. Nó có thể làm runtime lớn hơn do thêm provider và dependency. Hãy kiểm tra service type, provider và hành vi thực tế của ứng dụng.
+Do not enable service binding blindly. It can enlarge the runtime by pulling in extra providers and their dependencies. Inspect service types, providers, and actual application behavior.
 
-## 10. Chọn module cần đưa vào runtime
+## 10. Selecting Modules to Include in the Runtime
 
-Từ kết quả `jdeps` của ứng dụng mẫu, chọn:
+From the `jdeps` output for the sample app, choose:
 
 ~~~text
 java.base,java.logging
 ~~~
 
-Không cần đưa module ứng dụng `com.acme.reporter` vào runtime riêng trong kiến trúc ví dụ này. Modular JAR được `jpackage` đóng gói vào application payload; runtime image chỉ chứa module JDK cần để chạy ứng dụng.
+There is no need to bundle the application module `com.acme.reporter` into the runtime image in this architecture. The modular JAR is packaged by `jpackage` into the application payload; the runtime image contains only the JDK modules required to run the application.
 
-Với ứng dụng có third-party modular JAR hoặc service provider, cần phân loại module:
+For applications with third-party modular JARs or service providers, categorize modules:
 
-- JDK modules cần có trong runtime.
-- Application modules và library modules cần có trong payload/module path.
-- Service provider modules cần được liên kết nếu ứng dụng dùng service binding.
-- Native libraries và resource ngoài module graph cần được phân phối riêng theo nền tảng.
+- JDK modules required in the runtime.
+- Application modules and library modules required in the payload/module path.
+- Service provider modules to link if the application relies on service binding.
+- Native libraries and resources outside the module graph to distribute per platform.
 
-Không xóa dependency chỉ vì runtime tạo thành công. Mục tiêu là runtime nhỏ nhưng vẫn đủ cho mọi chức năng được hỗ trợ.
+Do not delete dependencies merely because runtime creation succeeds. The goal is a runtime that is small yet complete for all supported features.
 
-## 11. Tạo custom runtime bằng jlink
+## 11. Creating a Custom Runtime with jlink
 
-`jlink` liên kết các module đã chọn cùng dependency bắc cầu để tạo runtime image.
+`jlink` links the selected modules along with their transitive dependencies to build a runtime image.
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 jlink --module-path "$env:JAVA_HOME\jmods" --add-modules java.base,java.logging --strip-debug --no-header-files --no-man-pages --compress=zip-6 --output build/runtime
 ~~~
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ~~~bash
 jlink \
@@ -369,79 +370,79 @@ jlink \
     --output build/runtime
 ~~~
 
-Giải thích:
+Explanation:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 | --- | --- |
-| `--module-path` | Chỉ vị trí các JDK modules trong thư mục `jmods`. |
-| `--add-modules` | Chọn các module gốc cần đưa vào runtime. |
-| `--strip-debug` | Loại bỏ debug information. |
-| `--no-header-files` | Không đóng gói header files. |
-| `--no-man-pages` | Không đóng gói manual pages. |
-| `--compress=zip-6` | Nén resource theo mức ZIP 6 được hỗ trợ trong JDK hiện hành. |
-| `--output` | Thư mục runtime image đầu ra. |
+| `--module-path` | Points to the JDK modules inside the `jmods` directory. |
+| `--add-modules` | Selects the root modules to include in the runtime. |
+| `--strip-debug` | Strips debug information. |
+| `--no-header-files` | Excludes header files. |
+| `--no-man-pages` | Excludes manual pages. |
+| `--compress=zip-6` | Compresses resources at ZIP level 6, supported in current JDKs. |
+| `--output` | Output directory for the runtime image. |
 
-`jlink` tự bổ sung dependency bắc cầu của các module được chọn. Vì vậy, không cần liệt kê thủ công mọi module mà `java.logging` hoặc module khác phụ thuộc.
+`jlink` automatically adds transitive dependencies of the selected modules. Therefore, you do not need to manually list every module that `java.logging` or another module depends on.
 
-Cú pháp nén `--compress=zip-6` được dùng cho JDK hiện đại. Tránh dùng các mức số `0`, `1` hoặc `2` trong cấu hình mới vì các giá trị cũ này đã được deprecated trong tài liệu JDK hiện hành.
+The `--compress=zip-6` compression syntax is used for modern JDKs. Avoid legacy numeric levels `0`, `1`, or `2` in new configurations because those old values are deprecated in current JDK documentation.
 
-### Service provider khi cần
+### Service Providers When Needed
 
-Ứng dụng mẫu không dùng `ServiceLoader`, nên lệnh `jlink` ở trên không cần `--bind-services`. Với ứng dụng thực tế, xác định service type, module khai báo `uses`, provider module khai báo `provides` và nơi đặt provider. Đưa các module cần thiết vào module graph/module path của bước link, sau đó kiểm tra runtime bằng `java --list-modules` và chạy integration test cho từng provider. Không thêm `--bind-services` một cách máy móc vì nó có thể làm runtime lớn hơn và không phát hiện mọi plugin nạp bằng reflection.
+The sample application does not use `ServiceLoader`, so the `jlink` command above does not need `--bind-services`. In real applications, identify service types, modules declaring `uses`, provider modules declaring `provides`, and where providers live. Include the required modules in the link step's module graph/module path, then verify the runtime with `java --list-modules` and run integration tests for each provider. Do not add `--bind-services` mechanically because it can bloat the runtime and still fails to detect plugins loaded purely via reflection.
 
-## 12. Kiểm tra runtime image vừa tạo
+## 12. Verifying the Generated Runtime Image
 
-Liệt kê module:
+List modules:
 
 ~~~bash
 build/runtime/bin/java --list-modules
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\build\runtime\bin\java.exe --list-modules
 ~~~
 
-Danh sách cần có ít nhất `java.base` và `java.logging` cùng các dependency bắc cầu do `jlink` thêm vào.
+The list must include at least `java.base` and `java.logging` plus any transitive dependencies added by `jlink`.
 
-Kiểm tra phiên bản runtime:
+Check the runtime version:
 
 ~~~bash
 build/runtime/bin/java --version
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\build\runtime\bin\java.exe --version
 ~~~
 
-Runtime image không phải JDK đầy đủ. Không kỳ vọng có `javac`, `javadoc` hoặc toàn bộ công cụ phát triển trong đó. Runtime cần có launcher Java và các module đủ để chạy ứng dụng.
+A runtime image is not a full JDK. Do not expect `javac`, `javadoc`, or the full set of development tools inside it. The runtime needs the Java launcher and enough modules to run the application.
 
-Có thể chạy thử ứng dụng bằng runtime vừa tạo:
+You can test-run the application using the newly built runtime:
 
 ~~~bash
 build/runtime/bin/java --module-path build/mods --module com.acme.reporter/com.acme.reporter.Main data/sales.csv reports/summary-from-runtime.txt
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\build\runtime\bin\java.exe --module-path build/mods --module com.acme.reporter/com.acme.reporter.Main .\data\sales.csv .\reports\summary-from-runtime.txt
 ~~~
 
-Nếu chạy thành công và tạo đúng báo cáo, ta đã kiểm tra được runtime tối giản trước khi giao cho `jpackage`.
+If it succeeds and produces the expected report, you have validated the minimal runtime before handing it to `jpackage`.
 
-## 13. Tạo application image bằng jpackage
+## 13. Creating an Application Image with jpackage
 
-Dùng modular JAR làm đầu vào và custom runtime đã tạo:
+Pass the modular JAR as input along with the custom runtime created earlier:
 
 ~~~powershell
 jpackage --type app-image --name ReportTool --app-version 1.0.0 --module-path build/mods --module com.acme.reporter/com.acme.reporter.Main --runtime-image build/runtime --dest build/dist
 ~~~
 
-Lệnh tương đương trên Linux hoặc macOS:
+Equivalent command on Linux or macOS:
 
 ~~~bash
 jpackage \
@@ -454,29 +455,29 @@ jpackage \
     --dest build/dist
 ~~~
 
-Các tùy chọn chính:
+Key options:
 
-- `--type app-image` chỉ tạo application image, chưa tạo installer.
-- `--name ReportTool` đặt tên ứng dụng và launcher chính.
-- `--app-version 1.0.0` đặt phiên bản sản phẩm.
-- `--module-path build/mods` cung cấp modular JAR của ứng dụng.
-- `--module` chọn module và main class.
-- `--runtime-image build/runtime` đưa runtime đã kiểm tra vào application image.
-- `--dest build/dist` chỉ thư mục đầu ra.
+- `--type app-image` creates only the application image, without an installer.
+- `--name ReportTool` sets the application name and main launcher.
+- `--app-version 1.0.0` sets the product version.
+- `--module-path build/mods` supplies the application's modular JAR.
+- `--module` selects the module and main class.
+- `--runtime-image build/runtime` embeds the verified runtime into the application image.
+- `--dest build/dist` specifies the output directory.
 
-Khi đã truyền `--runtime-image`, `jpackage` sử dụng runtime image có sẵn. Tùy chọn này phải được dùng khi tạo application image; không truyền đồng thời với `--app-image` khi tạo package từ một application image đã có.
+When `--runtime-image` is passed, `jpackage` uses the prebuilt runtime image. This option must be used when creating an application image; do not pass it simultaneously with `--app-image` when building an installer package from an existing application image.
 
-Application image là thư mục có cấu trúc phụ thuộc nền tảng. Ví dụ trên Linux thường có launcher trong `bin`, payload trong `lib/app` và runtime trong `lib/runtime`. Windows và macOS có cấu trúc tương ứng theo định dạng ứng dụng của từng hệ điều hành.
+An application image is a directory whose layout depends on the platform. For example, Linux typically puts the launcher in `bin`, payload in `lib/app`, and runtime in `lib/runtime`. Windows and macOS follow their respective OS application bundle layouts.
 
-## 14. Kiểm tra cấu trúc application image
+## 14. Inspecting the Application Image Structure
 
-Sau khi đóng gói, xác nhận có ba thành phần:
+After packaging, confirm three components exist:
 
-1. Launcher của `ReportTool`.
-2. Modular JAR và cấu hình launcher.
-3. Runtime image đã tạo bằng `jlink`.
+1. The `ReportTool` launcher.
+2. The modular JAR and launcher configuration.
+3. The runtime image created with `jlink`.
 
-Bố cục tham khảo:
+Reference layout:
 
 ~~~text
 Linux:
@@ -507,33 +508,33 @@ build/dist/ReportTool.app/
     └── runtime/
 ~~~
 
-Tên file và một số thư mục là chi tiết triển khai có thể thay đổi theo JDK. Dùng cấu trúc thực tế do `jpackage` tạo ra để kiểm tra.
+Exact filenames and some subdirectories are implementation details that may vary across JDK releases. Inspect the actual layout generated by `jpackage`.
 
-Không di chuyển riêng launcher ra khỏi application image. Launcher cần file cấu hình, payload và runtime đúng vị trí tương đối để hoạt động.
+Do not move the launcher alone out of the application image. The launcher expects its configuration file, payload, and runtime at their relative locations to function.
 
-## 15. Chạy launcher và xác minh runtime được sử dụng
+## 15. Running the Launcher and Verifying the Embedded Runtime
 
-Các lệnh bên dưới giả định shell đang ở thư mục gốc `report-tool`. Nếu chạy từ thư mục khác, dùng đường dẫn tuyệt đối hoặc điều chỉnh đường dẫn input/output cho đúng working directory.
+The commands below assume your shell is in the `report-tool` root directory. If running from another directory, use absolute paths or adjust input/output paths for your working directory.
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 ./build/dist/ReportTool/bin/ReportTool data/sales.csv reports/summary-packaged.txt
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 .\build\dist\ReportTool\ReportTool.exe .\data\sales.csv .\reports\summary-packaged.txt
 ~~~
 
-Trên macOS:
+On macOS:
 
 ~~~bash
 ./build/dist/ReportTool.app/Contents/MacOS/ReportTool data/sales.csv reports/summary-packaged.txt
 ~~~
 
-Kiểm tra file báo cáo có kết quả đúng. Sau đó chạy executable Java nằm trong application image để xem runtime thực tế:
+Verify the report file contains the expected output. Then run the Java executable inside the application image to inspect the actual runtime:
 
 Linux:
 
@@ -553,17 +554,17 @@ macOS:
 ./build/dist/ReportTool.app/Contents/runtime/Contents/Home/bin/java --version
 ~~~
 
-Đối chiếu phiên bản này với runtime đã tạo trong bước trước. Không dùng `java --version` từ terminal của máy build để kết luận runtime được đóng gói có cùng phiên bản.
+Compare this version against the runtime built in the earlier step. Do not run `java --version` from the build machine's terminal to conclude that the packaged runtime has the same version.
 
-## 16. Đo kích thước và đánh giá runtime
+## 16. Measuring Size and Evaluating the Runtime
 
-Trên Linux/macOS, có thể xem kích thước runtime và application image:
+On Linux/macOS, you can check the size of the runtime and application image:
 
 ~~~bash
 du -sh build/runtime build/dist/ReportTool
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 $runtimeBytes = (Get-ChildItem .\build\runtime -Recurse -File | Measure-Object -Property Length -Sum).Sum
@@ -572,143 +573,143 @@ $appBytes = (Get-ChildItem .\build\dist\ReportTool -Recurse -File | Measure-Obje
 "Application image bytes: $appBytes"
 ~~~
 
-Ghi lại:
+Record:
 
-- Kích thước runtime.
-- Kích thước application image.
-- Danh sách module.
-- JDK vendor/version dùng để tạo runtime.
-- Phiên bản ứng dụng.
-- Kết quả smoke test.
+- Runtime size.
+- Application image size.
+- Module list.
+- JDK vendor/version used to build the runtime.
+- Application version.
+- Smoke test results.
 
-Không kết luận runtime tốt hơn chỉ dựa trên kích thước. Cần xác nhận mọi chức năng vẫn hoạt động và thời gian khởi động phù hợp. Compression có thể giảm dung lượng nhưng nên đo cả kích thước lẫn hiệu năng trên workload thực tế.
+Do not judge a runtime solely by size. Verify all functionality works and startup latency is acceptable. Compression reduces disk footprint, so measure both size and performance on realistic workloads.
 
-## 17. Kiểm thử trên máy sạch
+## 17. Testing on a Clean Machine
 
-Application image có runtime riêng để loại bỏ phụ thuộc vào JDK cài trên máy người dùng. Hãy kiểm tra điều này trong môi trường sạch:
+An application image bundles its own runtime to eliminate dependency on a JDK installed on the user's machine. Verify this in a clean environment:
 
-- Máy hoặc VM không cài JDK/JRE phát triển.
-- Không có biến môi trường `JAVA_HOME` trỏ tới JDK của máy build.
-- Không dựa vào `PATH` chứa Java bên ngoài.
-- Có quyền đọc file đầu vào và ghi file báo cáo.
-- Có đủ native dependency của hệ điều hành nếu ứng dụng hoặc thư viện sử dụng native code.
+- A machine or VM without a development JDK/JRE installed.
+- No `JAVA_HOME` environment variable pointing to the build machine's JDK.
+- No reliance on `PATH` containing an external Java executable.
+- Appropriate read permissions for input files and write permissions for report files.
+- Required OS native dependencies present if the application or libraries use native code.
 
-Thử nghiệm:
+Test steps:
 
-1. Sao chép toàn bộ application image sang máy sạch.
-2. Chạy launcher chính.
-3. Truyền file CSV từ một thư mục khác.
-4. Ghi báo cáo vào thư mục đầu ra chưa tồn tại.
-5. Kiểm tra log và file báo cáo.
-6. Thử đường dẫn có khoảng trắng và ký tự Unicode.
-7. Thử file không tồn tại, file rỗng và dữ liệu không hợp lệ.
-8. Xác nhận chương trình trả exit code phù hợp.
-9. Xác nhận không cần cài JDK ngoài.
+1. Copy the entire application image onto the clean machine.
+2. Run the main launcher.
+3. Pass a CSV file from a different directory.
+4. Write a report to a nonexistent output directory.
+5. Check logs and the generated report file.
+6. Test paths containing spaces and Unicode characters.
+7. Test missing files, empty files, and invalid input.
+8. Verify the program returns appropriate exit codes.
+9. Confirm no external JDK is needed.
 
-Nếu ứng dụng chỉ chạy khi JDK phát triển được cài, kiểm tra launcher có thực sự dùng runtime đi kèm, file runtime có bị thiếu và thư viện native có được phân phối đúng hay không.
+If the application only runs when a development JDK is installed, check whether the launcher actually uses the bundled runtime, whether runtime files are missing, and whether native libraries are packaged properly.
 
-## 18. Dependency động, locale và native library
+## 18. Dynamic Dependencies, Locales, and Native Libraries
 
-Runtime tối giản chỉ đúng khi tập module và tài nguyên đã được xác định đầy đủ.
+A minimal runtime is only valid when all required modules and resources have been identified.
 
-### Reflection và plugin
+### Reflection and Plugins
 
-Nếu ứng dụng nạp class từ tên cấu hình hoặc plugin folder, bổ sung module/classpath cần thiết và kiểm thử từng plugin. `jdeps` không thể suy ra mọi class sẽ được tạo tên động.
+If the application loads classes from configured names or a plugin folder, include the necessary modules/classpath entries and test each plugin. `jdeps` cannot infer every dynamically constructed class name.
 
 ### ServiceLoader
 
-Nếu ứng dụng dùng `ServiceLoader`, kiểm tra module descriptor có khai báo `uses` và provider module có khai báo `provides` phù hợp. Khi tạo runtime bằng `jlink`, cân nhắc `--bind-services` và kiểm tra module provider thực sự có trong image.
+If the application uses `ServiceLoader`, confirm the module descriptor declares `uses` and provider modules declare `provides` properly. When building the runtime with `jlink`, consider `--bind-services` and confirm provider modules are actually present in the image.
 
-### Locale
+### Locales
 
-Nếu ứng dụng cần locale data cụ thể, kiểm tra module `jdk.localedata`. Có thể dùng plugin `--include-locales` của `jlink` để giới hạn locale cần đóng gói:
+If the application needs specific locale data, check the `jdk.localedata` module. You can use `jlink`'s `--include-locales` plugin to restrict which locales are packaged:
 
 ~~~bash
 jlink --add-modules java.base,java.logging,jdk.localedata --include-locales=vi,en --strip-debug --no-header-files --no-man-pages --compress=zip-6 --output build/runtime
 ~~~
 
-Chỉ dùng ví dụ này khi ứng dụng thực sự cần locale data và đã kiểm tra các locale được hỗ trợ. Nếu không, đừng thêm module chỉ để dự phòng.
+Use this example only when the application genuinely requires locale data and supported locales have been verified. Otherwise, do not add modules just in case.
 
-### Native library
+### Native Libraries
 
-`jlink` không tự động thu thập mọi thư viện native bên ngoài JDK. Nếu thư viện bên thứ ba cần DLL, SO hoặc dylib, phải phân phối đúng file cho OS/CPU mục tiêu và kiểm tra đường dẫn nạp thư viện trên máy sạch.
+`jlink` does not automatically collect third-party native libraries outside the JDK. If a third-party library needs a DLL, SO, or dylib, distribute the exact binary for the target OS/CPU and test native library loading on a clean machine.
 
-## 19. Cập nhật và phát hành runtime
+## 19. Updating and Releasing the Runtime
 
-Custom runtime là một phần của sản phẩm. Nó không tự cập nhật khi máy người dùng cài JDK mới hoặc khi nhà cung cấp JDK phát hành bản vá.
+A custom runtime is part of your product. It does not update automatically when a user installs a newer JDK or when a JDK vendor issues a patch.
 
-Mỗi lần phát hành cần:
+Each release must:
 
-1. Chọn JDK vendor và phiên bản cập nhật được tổ chức hỗ trợ.
-2. Build lại modular JAR nếu cần.
-3. Chạy lại `jdeps` và review module dependencies.
-4. Tạo lại runtime bằng `jlink` từ JDK mới.
-5. Tạo lại application image bằng `jpackage`.
-6. Chạy regression test trên máy sạch.
-7. Kiểm tra version runtime nằm trong application image.
-8. Phát hành artifact mới cùng thông tin JDK/runtime tương ứng.
+1. Select the JDK vendor and update version supported by your organization.
+2. Rebuild the modular JAR if necessary.
+3. Re-run `jdeps` and review module dependencies.
+4. Recreate the runtime with `jlink` from the new JDK.
+5. Recreate the application image with `jpackage`.
+6. Run regression tests on a clean machine.
+7. Verify the runtime version embedded inside the application image.
+8. Publish the new artifact along with the corresponding JDK/runtime metadata.
 
-Không lấy runtime cũ và chỉ thay file `java` bằng executable mới. Runtime image gồm nhiều module, native library và metadata phải đồng bộ theo cùng một JDK build.
+Do not take an old runtime and swap only the `java` executable. A runtime image consists of modules, native libraries, and metadata that must all match the exact same JDK build.
 
-### Nền tảng và kiến trúc
+### Platform and Architecture
 
-Runtime image do `jlink` tạo gắn với nền tảng và kiến trúc của JDK dùng để tạo nó. Application image cũng cần được tạo và kiểm thử trên nền tảng đích.
+A runtime image created by `jlink` is tied to the platform and architecture of the JDK used to build it. Application images must also be built and tested on the target platform.
 
-Để phân phối Windows x64, Linux x64 và macOS ARM64, chuẩn bị pipeline build/package tương ứng cho từng nền tảng. Không dùng một runtime image của Windows cho Linux hoặc macOS.
+To distribute for Windows x64, Linux x64, and macOS ARM64, set up build/packaging pipelines for each platform. Do not reuse a Windows runtime image on Linux or macOS.
 
-## 20. Lỗi thường gặp và cách khắc phục
+## 20. Common Pitfalls and Fixes
 
-1. **Chọn module theo cảm tính:** chạy `jdeps --print-module-deps` và review kết quả.
-2. **Cho rằng jdeps tìm được mọi dependency:** kiểm tra reflection, ServiceLoader, plugin, resource và native library.
-3. **Bỏ qua module ứng dụng:** bảo đảm modular JAR vẫn được truyền qua `--module-path` và `--module` của `jpackage`.
-4. **Đưa toàn bộ JDK vào runtime:** dùng `jlink` để chọn module cần thiết thay vì phân phối nguyên JDK.
-5. **Quên dependency bắc cầu:** `jlink` tự phân giải dependency của module gốc; không bỏ qua lỗi module resolution.
-6. **Dùng --ignore-missing-deps để che lỗi:** giải quyết dependency bị thiếu trước khi tạo runtime.
-7. **Bỏ service provider:** kiểm tra `uses`/`provides` và `--bind-services` khi ứng dụng cần service binding.
-8. **Cho rằng jpackage JDK mới vẫn bind service mặc định:** từ JDK 25, kiểm tra và thêm `--bind-services` khi cần.
-9. **Dùng compression syntax cũ:** dùng cú pháp hiện hành như `--compress=zip-6`.
-10. **Dùng runtime không cùng nền tảng:** tạo runtime và application image trên đúng OS/CPU đích.
-11. **Chỉ kiểm tra trên máy có JDK:** cài/chạy trên VM sạch để phát hiện phụ thuộc môi trường.
-12. **Không cập nhật runtime:** custom runtime cần được rebuild và phát hành khi cập nhật JDK.
-13. **Đo kích thước mà không test chức năng:** runtime nhỏ nhưng thiếu module không phải kết quả đạt.
-14. **Đặt resource ngoài application image:** đưa file cấu hình, template và dữ liệu mặc định cần thiết vào payload hoặc xác định rõ vị trí cung cấp lúc chạy.
+1. **Guessing modules by intuition:** run `jdeps --print-module-deps` and review the output.
+2. **Assuming jdeps finds every dependency:** audit reflection, ServiceLoader, plugins, resources, and native libraries.
+3. **Omitting the application module:** ensure the modular JAR is still passed via `--module-path` and `--module` in `jpackage`.
+4. **Shipping the entire JDK as the runtime:** use `jlink` to select only required modules instead of distributing a full JDK.
+5. **Forgetting transitive dependencies:** `jlink` resolves transitive dependencies of root modules automatically; do not ignore module resolution errors.
+6. **Using --ignore-missing-deps to hide errors:** resolve missing dependencies before building the runtime.
+7. **Missing service providers:** check `uses`/`provides` and `--bind-services` when the app relies on service binding.
+8. **Assuming newer jpackage binds services by default:** starting in JDK 25, check and add `--bind-services` when needed.
+9. **Using legacy compression syntax:** use modern syntax such as `--compress=zip-6`.
+10. **Mixing platform runtimes:** build the runtime and application image on the exact target OS/CPU.
+11. **Testing only on machines with a JDK:** install and run on a clean VM to uncover environment assumptions.
+12. **Not updating the runtime:** custom runtimes must be rebuilt and released whenever updating the JDK.
+13. **Measuring size without functional testing:** a tiny runtime missing a module is not a successful result.
+14. **Leaving resources outside the application image:** include required config files, templates, and default data in the payload or specify how they are supplied at runtime.
 
-## 21. Checklist hoàn thành bài thực hành
+## 21. Practice Completion Checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass Criterion |
 | --- | --- |
-| Modular descriptor | Khai báo đúng dependency trực tiếp. |
-| Modular JAR | Có module descriptor và main class. |
-| Static dependency | Đã xem kết quả `jdeps --print-module-deps`. |
-| Missing dependency | Không còn dependency tĩnh chưa giải quyết. |
-| Dynamic dependency | Reflection, service, plugin và native library đã được rà soát. |
-| Runtime modules | Chỉ chứa module cần thiết cùng dependency bắc cầu. |
-| Runtime image | `jlink` tạo thành công. |
-| Runtime version | `java --version` từ runtime image đúng phiên bản mục tiêu. |
-| Application image | Có launcher, payload và runtime. |
-| Launcher test | Chạy đúng trên máy build và máy sạch. |
-| Output test | File báo cáo có dữ liệu mong đợi. |
-| Platform | Runtime và image khớp OS/CPU mục tiêu. |
-| Update plan | Có quy trình rebuild runtime khi JDK được cập nhật. |
+| Modular descriptor | Correctly declares direct dependencies. |
+| Modular JAR | Contains module descriptor and main class. |
+| Static dependencies | Reviewed `jdeps --print-module-deps` output. |
+| Missing dependencies | Zero unresolved static dependencies remain. |
+| Dynamic dependencies | Reflection, services, plugins, and native libraries audited. |
+| Runtime modules | Contains only needed modules and transitive dependencies. |
+| Runtime image | `jlink` completes successfully. |
+| Runtime version | `java --version` from the runtime image matches the target version. |
+| Application image | Contains launcher, payload, and runtime. |
+| Launcher test | Runs properly on both the build machine and a clean machine. |
+| Output test | Report file contains expected data. |
+| Platform | Runtime and image match target OS/CPU. |
+| Update plan | Process exists to rebuild the runtime on JDK updates. |
 
-## 22. Bài tập mở rộng
+## 22. Extension Exercises
 
-1. Thêm module `java.sql` và một JDBC driver modular; phân tích module dependency và service provider.
-2. So sánh runtime khi bật và không bật `--bind-services`.
-3. Thêm locale tiếng Việt và tiếng Anh bằng `jdk.localedata`, sau đó kiểm tra format ngày và số.
-4. Thêm một plugin được nạp bằng reflection và xác định cách đưa plugin vào application image.
-5. Tạo custom runtime cho một ứng dụng modular có hai library module.
-6. So sánh kích thước runtime do `jpackage` tự tạo với runtime do `jlink` tạo thủ công.
-7. Chạy application image trong VM không có JDK và lưu kết quả smoke test.
-8. Tạo pipeline build cho hai nền tảng khác nhau và ghi lại JDK/runtime version của từng artifact.
-9. Kiểm tra `jdeps --jdk-internals` để xác nhận không phụ thuộc JDK internal API.
-10. Viết manifest phát hành gồm application version, JDK vendor/version, module list, OS/architecture và checksum của application archive.
+1. Add the `java.sql` module and a modular JDBC driver; analyze module dependencies and service providers.
+2. Compare runtime images with and without `--bind-services`.
+3. Add Vietnamese and English locales via `jdk.localedata`, then test date and number formatting.
+4. Add a plugin loaded via reflection and determine how to bundle it into the application image.
+5. Build a custom runtime for a modular application with two library modules.
+6. Compare the size of a runtime generated automatically by `jpackage` versus one built manually with `jlink`.
+7. Run the application image inside a VM with no JDK and record smoke test results.
+8. Set up build pipelines for two different platforms and record the JDK/runtime version of each artifact.
+9. Run `jdeps --jdk-internals` to confirm no reliance on JDK internal APIs.
+10. Write a release manifest containing application version, JDK vendor/version, module list, OS/architecture, and archive checksums.
 
-## Ghi nhớ
+## Key Takeaways
 
-`jdeps` phân tích dependency tĩnh và có thể in danh sách module dùng cho `jlink`. `jlink` tạo runtime image từ các module được chọn cùng dependency bắc cầu; `jpackage` ghép modular application với runtime đó thành application image có launcher. Runtime tối giản phải được kiểm tra bằng `java --list-modules`, `java --version` và smoke test trên máy sạch. Phân tích tĩnh không phát hiện mọi dependency được nạp bằng reflection, service loading, plugin hoặc native library, nên phải kiểm thử các đường chạy thực tế. Từ JDK 25, service bindings không còn được `jpackage` đưa vào runtime mặc định; chỉ thêm `--bind-services` khi ứng dụng cần provider. Custom runtime là một phần của sản phẩm và phải được cập nhật, kiểm thử, đóng gói lại theo từng JDK và nền tảng đích.
+`jdeps` analyzes static dependencies and can print the module list used by `jlink`. `jlink` builds a runtime image from the selected modules and their transitive dependencies; `jpackage` combines the modular application with that runtime into an application image with a native launcher. Minimal runtimes must be verified with `java --list-modules`, `java --version`, and smoke tests on a clean machine. Static analysis does not uncover every dependency loaded via reflection, service loading, plugins, or native libraries, so real execution paths must be tested. Starting in JDK 25, service bindings are no longer included by default by `jpackage`; add `--bind-services` only when providers are needed. A custom runtime is part of the shipped product and must be updated, tested, and repackaged for each target JDK and platform.
 
-**Tài liệu tham khảo chính thức:**
+**Official References:**
 
 - [JEP 392 – Packaging Tool](https://openjdk.org/jeps/392)
 - [JDK 26 – jdeps Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html)

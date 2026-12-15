@@ -1,22 +1,22 @@
-# Đóng StAX reader cùng nguồn I/O trong Java 17+: ownership, close và xử lý lỗi
+# Closing StAX Readers and I/O Sources in Java 17+: Ownership, Close, and Error Handling
 
-## 1. Tại sao đọc XML xong mà tài nguyên vẫn có thể còn mở?
+## 1. Why Can Resources Remain Open After Reading XML?
 
-**StAX (Streaming API for XML)** xử lý XML theo mô hình *pull*: application chủ động gọi `XMLStreamReader.next()` hoặc `XMLEventReader.nextEvent()` để nhận sự kiện tiếp theo. Một StAX reader thường được tạo từ một `InputStream` hoặc `Reader` do ứng dụng mở từ file, HTTP request, network, hoặc một tầng dữ liệu khác.
+**StAX (Streaming API for XML)** processes XML using a *pull* model: the application actively calls `XMLStreamReader.next()` or `XMLEventReader.nextEvent()` to receive the next event. A StAX reader is typically created from an `InputStream` or `Reader` opened by the application from a file, HTTP request, network stream, or another data layer.
 
-Ở đây có **ít nhất hai tài nguyên khác nhau**:
+There are **at least two distinct resources** here:
 
-1. **StAX reader**, chẳng hạn `javax.xml.stream.XMLStreamReader` hoặc `XMLEventReader`: giữ trạng thái parse, bộ đệm và tài nguyên riêng của XML processor.
-2. **Nguồn I/O**, chẳng hạn `java.io.InputStream`/`Reader`: giữ file descriptor, socket, ZIP entry hoặc nguồn dữ liệu được application cung cấp.
+1. **The StAX reader**, such as `javax.xml.stream.XMLStreamReader` or `XMLEventReader`: holds parse state, buffers, and internal resources of the XML processor.
+2. **The I/O source**, such as `java.io.InputStream`/`Reader`: holds a file descriptor, socket, ZIP entry, or data stream supplied by the application.
 
-**Javadoc Java SE 25 của cả `XMLStreamReader.close()` lẫn `XMLEventReader.close()` nêu rõ: method giải phóng tài nguyên của StAX reader nhưng *không đóng nguồn input bên dưới*.** Vì vậy một lời gọi `xml.close()` **không thay thế** `input.close()`/`reader.close()`. Ngược lại, chỉ đóng InputStream mà không đóng StAX reader cũng bỏ qua bước cleanup parser.
+**The Java SE 25 Javadoc for both `XMLStreamReader.close()` and `XMLEventReader.close()` explicitly states: the method frees resources associated with the StAX reader, *without closing the underlying input source*.** Thus calling `xml.close()` **does not replace** `input.close()`/`reader.close()`. Conversely, closing only the `InputStream` without closing the StAX reader skips parser cleanup.
 
-Đây là hợp đồng quan trọng nhất của bài:
+This is the most important contract of this lesson:
 
 ~~~text
-Application tạo và sở hữu nguồn I/O
+Application creates and owns the I/O source
          │
-         ├── InputStream / Reader       <-- ứng dụng đóng nguồn
+         ├── InputStream / Reader       <-- application closes source
          │         │
          │         ▼
          └── XMLInputFactory
@@ -25,62 +25,62 @@ Application tạo và sở hữu nguồn I/O
              XMLStreamReader / XMLEventReader
                      │
                      ├── next()/nextEvent()
-                     └── close()         <-- ứng dụng đóng StAX reader
+                     └── close()         <-- application closes StAX reader
 
-Thứ tự kết thúc:
-    (1) Dừng đọc và đóng StAX reader
-    (2) Đóng Reader/InputStream gốc nếu caller sở hữu
+Closing order:
+    (1) Stop reading and close the StAX reader
+    (2) Close the underlying Reader/InputStream if the caller owns it
 ~~~
 
-**Đóng theo thứ tự ngược lúc mở**: resource được tạo sau (StAX reader) đóng trước; resource được tạo trước (nguồn I/O) đóng sau. Phải giữ quy tắc này khi đọc hết, dừng sớm, XML sai, parser bị hủy do exception, hoặc downstream consumer thất bại.
+**Close in reverse order of creation**: the resource created later (StAX reader) closes first; the resource created earlier (I/O source) closes second. Uphold this rule on full reads, early exits, invalid XML, parser aborts due to exceptions, or downstream consumer failures.
 
-Không phải mọi nguồn đều thuộc quyền sở hữu của method parse: `System.in`, một shared network stream hay stream được framework quản lý có thể là **borrowed resource**. Nếu method không sở hữu input, nó không nên tự đóng nguồn ấy; hợp đồng caller/callee phải rõ. Khi có yêu cầu ngăn parser/provider đóng borrowed source, có thể cần một **non-closing wrapper** được thiết kế và kiểm thử riêng.
+Not every source is owned by the parsing method: `System.in`, a shared network stream, or a framework-managed stream may be a **borrowed resource**. If a method does not own the input, it should not close that source itself; caller/callee contracts must be explicit. When required to prevent a parser/provider from closing a borrowed source, a dedicated, tested **non-closing wrapper** may be needed.
 
-Các API này vẫn là Java SE hiện hành, thuộc module `java.xml` và package `javax.xml.stream` trong **Java 17+**. Không dùng `jakarta.xml.stream` hoặc một JAR JSR 173 standalone cũ để thay thế JDK API khi không có yêu cầu đặc biệt.
+These APIs remain current in Java SE, belonging to module `java.xml` and package `javax.xml.stream` in **Java 17+**. Do not switch to `jakarta.xml.stream` or an outdated standalone JSR 173 JAR when there is no specific requirement.
 
-## 2. Đọc đúng Javadoc: `close()` thực sự bảo đảm gì?
+## 2. Reading the Javadoc Accurately: What Does `close()` Actually Guarantee?
 
-| API | Tên close | Đối tượng chịu trách nhiệm dọn | Có bảo đảm đóng I/O bên dưới không? |
+| API | Close Method | Cleanup Responsibility | Guaranteed to Close Underlying I/O? |
 | --- | --- | --- | --- |
-| `XMLStreamReader` | `close()` | Trạng thái và tài nguyên riêng của cursor parser | **Không**; Javadoc nói rõ không đóng underlying input |
-| `XMLEventReader` | `close()` | Trạng thái và tài nguyên riêng của event parser | **Không**; Javadoc nói rõ không đóng underlying input |
-| `InputStream` | `close()` | Dữ liệu nguồn và I/O resource do stream quản lý | Có, theo implementation của stream |
-| `Reader` | `close()` | Nguồn ký tự/bộ giải mã và tài nguyên do reader quản lý | Có, theo implementation của reader |
-| `XMLStreamWriter` | `close()` | Trạng thái và tài nguyên riêng của XML writer | Javadoc nói rõ **không được đóng underlying output stream** |
-| `OutputStream` / `Writer` | `close()` | Đích I/O do writer hoặc stream quản lý | Có, theo implementation của resource |
-| `XMLEventWriter` | `close()` | Tài nguyên StAX event writer | Contract không nói rõ giống `XMLStreamWriter` về underlying output; tự quản lý ownership/kiểm thử provider |
+| `XMLStreamReader` | `close()` | Cursor parser state and internal resources | **No**; Javadoc explicitly says it does not close the underlying input |
+| `XMLEventReader` | `close()` | Event parser state and internal resources | **No**; Javadoc explicitly says it does not close the underlying input |
+| `InputStream` | `close()` | Stream data and stream-managed I/O resources | Yes, per stream implementation |
+| `Reader` | `close()` | Character source/decoder and reader-managed resources | Yes, per reader implementation |
+| `XMLStreamWriter` | `close()` | XML writer state and internal resources | Javadoc explicitly says it **must not close the underlying output stream** |
+| `OutputStream` / `Writer` | `close()` | Destination I/O managed by the writer or stream | Yes, per resource implementation |
+| `XMLEventWriter` | `close()` | StAX event writer resources | Contract is not phrased identically to `XMLStreamWriter` regarding underlying output; manage ownership/test provider explicitly |
 
-StAX `close()` có thể ném **`XMLStreamException`**, vì parser hoặc provider vẫn phải giải phóng tài nguyên. `InputStream.close()` và `Reader.close()` có thể ném **`IOException`** tùy implementation. Nếu parse và close đều lỗi, phải giữ nguyên lỗi parse chính và thông tin về close lỗi — không được âm thầm nuốt một trong hai.
+StAX `close()` can throw **`XMLStreamException`**, because the parser or provider must release resources. `InputStream.close()` and `Reader.close()` can throw **`IOException`** depending on the implementation. If both parsing and closing fail, preserve the primary parse error and record the close error—never silently swallow either one.
 
-### Hai StAX reader interface có phải `AutoCloseable` không?
+### Do the Two StAX Reader Interfaces Implement `AutoCloseable`?
 
-Không. Trong Java SE 17/25, **`XMLStreamReader` và `XMLEventReader` không khai báo kế thừa `AutoCloseable`**, dù cả hai có method tên `close()`. Vì vậy đoạn sau **không biên dịch** nếu kiểu biến là `XMLStreamReader`:
+No. In Java SE 17/25, **`XMLStreamReader` and `XMLEventReader` do not declare `extends AutoCloseable`**, even though both have a `close()` method. Consequently, the following **does not compile** if the variable type is `XMLStreamReader`:
 
 ~~~java
-// Sai: XMLStreamReader không implement AutoCloseable.
+// Wrong: XMLStreamReader does not implement AutoCloseable.
 // try (XMLStreamReader xml = factory.createXMLStreamReader(input)) {
 //     // ...
 // }
 ~~~
 
-Đây là **anti-pattern cố ý được comment**, không phải chương trình chạy. Java `try-with-resources` chỉ nhận các biến có kiểu triển khai `AutoCloseable`. Có hai lựa chọn hiện đại:
+This is an **intentionally commented-out anti-pattern**, not runnable code. Java `try-with-resources` accepts only types implementing `AutoCloseable`. You have two modern options:
 
-- Dùng **`try/finally`** để luôn gọi `xml.close()`, đồng thời bọc nguồn trong `try-with-resources`.
-- Tạo **một adapter nhỏ `AutoCloseable`** bọc StAX reader, để Java try-with-resources đóng cả parser lẫn nguồn và tự giữ *suppressed exceptions*.
+- Use **`try/finally`** to always call `xml.close()`, while wrapping the source in `try-with-resources`.
+- Create **a small `AutoCloseable` adapter** wrapping the StAX reader so Java's `try-with-resources` closes both parser and source while preserving *suppressed exceptions*.
 
-Không phải vì interface StAX không AutoCloseable mà cần thư viện legacy. Một adapter nhỏ Java 17 là đủ.
+You do not need a legacy library just because StAX interfaces are not `AutoCloseable`. A tiny Java 17 adapter suffices.
 
-### Một nuance thực tế: đã parse đến EOF thì nguồn có thể bị provider tác động trước
+### A Practical Nuance: Parsing Through EOF May Affect the Source Earlier
 
-Contract nói `XMLStreamReader.close()` và `XMLEventReader.close()` **không đóng input source**. Nhưng đừng biến câu đó thành giả định “nguồn chắc chắn còn mở cho đến sau `close()` bất kể quá trình parse”. Trong phép thử với **built-in `XMLEventReader` của OpenJDK 24.0.2**, khi application đã tiêu thụ **toàn bộ tài liệu**, đường implementation có thể gọi `close()` lên source ngay lúc đi đến cuối event stream — *trước cả lời gọi reader.close()*. Khi dừng **trước EOF** trong ví dụ chạy ở phần 6, `XMLEventReader.close()` để nguồn vẫn mở như API mô tả.
+The contract states `XMLStreamReader.close()` and `XMLEventReader.close()` **do not close the input source**. However, do not turn that into an assumption that "the source is guaranteed to remain open until after `close()` regardless of parsing progress." In testing with **OpenJDK 24.0.2's built-in `XMLEventReader`**, when the application consumes **the entire document**, the implementation path may call `close()` on the source upon reaching the end of the event stream — *even before `reader.close()` is invoked*. When stopping **before EOF** in the runnable example in section 6, `XMLEventReader.close()` leaves the source open as described by the API.
 
-Điều này minh họa tại sao ứng dụng cần **ownership protocol**, thay vì kiểm tra cứng “source nhất định vẫn mở sau khi đọc đến END_DOCUMENT” hoặc dựa vào parser cleanup để đóng source. Tùy provider và thời điểm đọc, nguồn có thể đã đóng; lời gọi `close()` thứ hai trên nhiều streams JDK là an toàn nhưng **không tự suy ra mọi borrowed stream có cùng semantics**.
+This illustrates why applications need an **ownership protocol** rather than asserting "the source must still be open after reading to `END_DOCUMENT`" or relying on parser cleanup to close the source. Depending on the provider and read progress, the source might already be closed; a second `close()` call on many JDK streams is idempotent, yet **do not assume every borrowed stream shares identical semantics**.
 
-**Bài học thực hành:** nếu method **sở hữu nguồn**, nó phải đóng nguồn trong mọi đường thoát. Nếu method chỉ **mượn nguồn** và caller cần dùng tiếp, thiết kế explicit non-closing boundary hoặc đọc vào một stream độc lập theo policy; không trông chờ generic parser luôn giữ borrowed source còn mở.
+**Practical rule:** if a method **owns the source**, it must close the source on all exit paths. If a method only **borrows the source** and the caller needs to continue using it, design an explicit non-closing boundary or read into a separate bounded stream per policy; never expect a generic parser to always leave a borrowed source open.
 
-## 3. Mẫu cơ bản: `try-with-resources` cho nguồn, `finally` cho StAX reader
+## 3. Basic Pattern: `try-with-resources` for Source, `finally` for StAX Reader
 
-Khi mở file bằng `Files.newInputStream`:
+When opening a file with `Files.newInputStream`:
 
 ~~~java
 import java.io.InputStream;
@@ -97,22 +97,22 @@ static void parseFile(Path file) throws Exception {
         try {
             while (xml.hasNext()) {
                 int event = xml.next();
-                // Xử lý sự kiện trong phạm vi file/reader còn mở.
+                // Handle events while file/reader remain open.
             }
         } finally {
-            xml.close(); // Dọn parser, dù đọc lỗi hoặc dừng sớm.
+            xml.close(); // Clean up parser even on read error or early stop.
         }
-    } // Dọn InputStream do phương thức mở.
+    } // Clean up InputStream opened by this method.
 }
 ~~~
 
-**Đây là đoạn minh họa trong class**, cần có `secureInputFactory()` được implement bằng các StAX settings bảo mật ở phần 9. Không phải file độc lập để chạy; vì `throws Exception`, ví dụ truyền lại `IOException`/`XMLStreamException` cho caller. `XMLStreamReader` không nằm trực tiếp trong resource list vì nó không implement AutoCloseable.
+**This is an illustrative snippet inside a class**, requiring `secureInputFactory()` implemented with the StAX security settings in section 9. It is not a standalone runnable file; declaring `throws Exception`, the example propagates `IOException`/`XMLStreamException` to the caller. `XMLStreamReader` cannot go directly in the resource list because it does not implement `AutoCloseable`.
 
-**Điểm mạnh:** dễ hiểu, đóng đủ hai tầng, việc tạo parser nằm **bên trong** `try` của source. Nếu `factory.createXMLStreamReader(source)` ném exception khi khởi tạo, chưa có parser để đóng nhưng try-with-resources vẫn đóng `source` đã mở.
+**Strengths:** easy to follow, closes both layers, and creates the parser **inside** the source's `try` block. If `factory.createXMLStreamReader(source)` throws during initialization, there is no parser to close yet, and try-with-resources still closes the opened `source`.
 
-**Giới hạn:** nếu `xml.next()` ném một `XMLStreamException` rồi `xml.close()` trong `finally` cũng ném lỗi khác, lỗi close có thể thay thế lỗi parse gốc theo cơ chế `finally` thông thường. Với các đường xử lý có giá trị vận hành, hãy dùng adapter/try-with-resources như phần tiếp theo hoặc tự bảo toàn primary exception bằng `addSuppressed`.
+**Limitation:** if `xml.next()` throws `XMLStreamException` and `xml.close()` inside `finally` throws another error, the close error can mask the original parse error under standard `finally` behavior. For operationally critical paths, use the adapter/try-with-resources pattern in the next section or preserve the primary exception manually with `addSuppressed`.
 
-### Mẫu tương tự cho `XMLEventReader`
+### Analogous Pattern for `XMLEventReader`
 
 ~~~java
 try (InputStream source = Files.newInputStream(file)) {
@@ -120,7 +120,7 @@ try (InputStream source = Files.newInputStream(file)) {
     try {
         while (events.hasNext()) {
             XMLEvent event = events.nextEvent();
-            // Không giữ references đến nguồn sau khi scope kết thúc.
+            // Do not retain references tied to the source after scope ends.
         }
     } finally {
         events.close();
@@ -128,33 +128,33 @@ try (InputStream source = Files.newInputStream(file)) {
 }
 ~~~
 
-Đây cũng là đoạn **trong method** với `file` đã có; cần imports `java.io.InputStream`, `java.nio.file.Files`, `javax.xml.stream.XMLEventReader`, `javax.xml.stream.events.XMLEvent`. Thứ tự cleanup vẫn là **`events.close()` trước `source.close()`**.
+This is also an **in-method snippet** with an existing `file`, requiring imports for `java.io.InputStream`, `java.nio.file.Files`, `javax.xml.stream.XMLEventReader`, and `javax.xml.stream.events.XMLEvent`. Cleanup order remains **`events.close()` before `source.close()`**.
 
-### InputStream hay Reader?
+### `InputStream` or `Reader`?
 
-Cả hai dùng được:
+Both work:
 
 ~~~java
-// Bytes: XML parser tự xử lý BOM/declaration và encoding XML.
+// Bytes: XML parser handles BOM/declaration and XML encoding.
 XMLStreamReader fromBytes = factory.createXMLStreamReader(inputStream);
 
-// Characters: caller đã giải mã bytes trước khi đưa vào parser.
+// Characters: caller already decoded bytes before passing to parser.
 XMLStreamReader fromChars = factory.createXMLStreamReader(reader);
 ~~~
 
-Hai dòng là **API minh họa**, mỗi dòng phải dùng một nguồn còn mở, parser phải đóng sau khi xong. Nếu XML file có declaration `encoding="UTF-8"` mà application tạo Reader với một charset khác, dữ liệu có thể sai trước khi StAX nhận được. Dùng InputStream có thể giúp XML parser tuân thủ encoding declaration/BOM. Dùng Reader phù hợp khi source đã là Unicode characters hoặc charset được chọn rõ ràng ở tầng I/O.
+These two lines are **API illustrations**; each requires an open source, and the parser must be closed afterward. If an XML file has an `encoding="UTF-8"` declaration while the application creates a `Reader` using a different charset, data can be corrupted before StAX receives it. Using `InputStream` lets the XML parser honor the encoding declaration and BOM. `Reader` fits when the source is already Unicode characters or the charset is explicitly chosen at the I/O layer.
 
-**Không** coi `StringReader` tự động là nguồn streaming từ disk: Java `String` đã được materialize trong RAM. Trong ví dụ chạy phần 6, `StringReader` chỉ để kiểm thử lifecycle độc lập với file system; trên hệ thống thật, thay bằng FileInputStream/BufferedReader/HTTP stream theo ownership contract.
+**Never** mistake `StringReader` for streaming directly from disk: a Java `String` is already materialized in RAM. In section 6's runnable example, `StringReader` merely tests lifecycle independently of the filesystem; in real systems, use `FileInputStream`/`BufferedReader`/HTTP streams per ownership contract.
 
-## 4. Mẫu ít lỗi hơn: bọc StAX reader bằng `AutoCloseable` nhỏ
+## 4. Less Error-Prone Pattern: Wrapping the StAX Reader in a Small `AutoCloseable`
 
-Java `try-with-resources` có ba tính năng rất hữu ích:
+Java `try-with-resources` provides three helpful guarantees:
 
-1. **Đóng resources theo thứ tự ngược lúc khai báo**.
-2. Nếu tạo tài nguyên sau gặp lỗi, các tài nguyên đã tạo trước vẫn được đóng.
-3. Nếu body ném lỗi và đóng tài nguyên cũng ném lỗi, body exception là **primary**; close errors trở thành **suppressed exceptions** (truy cập qua `getSuppressed()`).
+1. **Closes resources in reverse order of declaration**.
+2. If creating a later resource throws, earlier resources already initialized still close.
+3. If both the `try` body and resource closing throw, the body exception remains **primary** and close errors become **suppressed exceptions** (accessible via `getSuppressed()`).
 
-Ta có thể dùng adapter:
+We can define an adapter:
 
 ~~~java
 import javax.xml.stream.XMLStreamException;
@@ -168,9 +168,9 @@ record CursorLease(XMLStreamReader reader) implements AutoCloseable {
 }
 ~~~
 
-`record` và `AutoCloseable` đều dùng được trên Java 17. Đây là **type có thể biên dịch** trong một file Java thích hợp; cần import `XMLStreamException`, `XMLStreamReader`. Adapter không sở hữu underlying InputStream, chỉ sở hữu parser; input được scope bên ngoài quản lý.
+Both `record` and `AutoCloseable` work on Java 17. This is a **compilable type** inside an appropriate Java file, requiring imports for `XMLStreamException` and `XMLStreamReader`. The adapter does not own the underlying `InputStream`, only the parser; the input is managed by the enclosing scope.
 
-Đọc file bằng **một resource list**:
+Reading a file with **a single resource list**:
 
 ~~~java
 try (InputStream source = Files.newInputStream(file);
@@ -178,15 +178,15 @@ try (InputStream source = Files.newInputStream(file);
              new CursorLease(factory.createXMLStreamReader(source))) {
     while (cursor.reader().hasNext()) {
         cursor.reader().next();
-        // Xử lý các event cần thiết.
+        // Process needed events.
     }
 }
-// Java đóng CursorLease trước, rồi mới đóng InputStream.
+// Java closes CursorLease first, then closes InputStream.
 ~~~
 
-Đây là **đoạn trong method**, cần `factory` đã cấu hình an toàn, `file` và imports. Nếu `createXMLStreamReader` ném exception, Java tự đóng `source` do phần resource khai báo trước đã thành công. Nếu parse lỗi và cả close parser lỗi, thông tin close được thêm vào `getSuppressed()` của primary error.
+This is an **in-method snippet**, requiring a securely configured `factory`, `file`, and imports. If `createXMLStreamReader` throws, Java automatically closes `source` because the earlier resource declaration succeeded. If both parsing and parser closing fail, the close error is attached to `getSuppressed()` of the primary error.
 
-### Adapter cho EventReader
+### Adapter for `EventReader`
 
 ~~~java
 record EventLease(XMLEventReader reader) implements AutoCloseable {
@@ -197,11 +197,11 @@ record EventLease(XMLEventReader reader) implements AutoCloseable {
 }
 ~~~
 
-Class này chỉ cần imports `XMLEventReader`, `XMLStreamException` và được dùng theo cách tương tự. Không **cast** bừa `XMLEventReader` sang `AutoCloseable`, vì interface không cam kết implement và runtime có thể ném `ClassCastException`.
+This class needs only imports for `XMLEventReader` and `XMLStreamException` and is used identically. Never **blindly cast** `XMLEventReader` to `AutoCloseable`, because the interface does not promise to implement it and runtime may throw `ClassCastException`.
 
-### Một adapter không nhất thiết phải là class lớn
+### An Adapter Doesn't Have to Be a Separate Class
 
-Nếu muốn tránh tạo nhiều class adapter, có thể khai báo **resource `AutoCloseable` với method reference**:
+To avoid extra adapter types, you can declare an **`AutoCloseable` resource with a method reference**:
 
 ~~~java
 try (InputStream source = Files.newInputStream(file)) {
@@ -214,13 +214,13 @@ try (InputStream source = Files.newInputStream(file)) {
 }
 ~~~
 
-Đây là **đoạn trong method**, không phải file độc lập. Vì biến `cleanup` được khai báo kiểu `AutoCloseable` nên `cleanup.close()` theo interface có thể ném `Exception`; method bên ngoài phải có `throws Exception` hoặc xử lý checked exception phù hợp. Method reference chỉ ghi lại cleanup action, không làm `XMLStreamReader` tự implement AutoCloseable. Khi nguồn được mượn, bỏ phần try-with-resources cho nguồn và để caller chịu trách nhiệm, nhưng vẫn close parser.
+This is an **in-method snippet**, not a standalone file. Because `cleanup` is typed as `AutoCloseable`, `cleanup.close()` declares `throws Exception`; the enclosing method must declare `throws Exception` or handle the checked exception appropriately. The method reference merely captures the cleanup action and does not make `XMLStreamReader` implement `AutoCloseable`. When the source is borrowed, omit the outer try-with-resources for the source and leave it to the caller, while still closing the parser.
 
-**Mẫu adapter record** có ưu thế về type clarity, dễ giữ `XMLStreamException` và kiểm thử ownership; method reference là lựa chọn gọn khi codebase chấp nhận `throws Exception` ở boundary.
+**The record adapter pattern** wins on type clarity, keeping `XMLStreamException` exact, and testing ownership; the method reference is a compact alternative when a codebase accepts `throws Exception` at the boundary.
 
-## 5. Thứ tự tạo và đóng khi đọc XML có nhiều tầng I/O
+## 5. Creation and Closing Order Across Multi-Layer I/O Pipelines
 
-Một pipeline có thể gồm nhiều layers:
+A pipeline can stack multiple layers:
 
 ~~~text
 Files.newInputStream(path)     <- FileInputStream (file descriptor)
@@ -229,16 +229,16 @@ Files.newInputStream(path)     <- FileInputStream (file descriptor)
 GZIPInputStream               <- decompression layer
         │
         ▼
-InputStreamReader(UTF_8)       <- bytes -> Java chars (nếu có)
+InputStreamReader(UTF_8)       <- bytes -> Java chars (if any)
         │
         ▼
-BufferedReader                <- buffer (nếu có)
+BufferedReader                <- buffer (if any)
         │
         ▼
 XMLStreamReader               <- parser state
 ~~~
 
-**Chỉ layer cao nhất mà application thực sự sở hữu cần close đúng scope để đóng tuần tự các layer bọc bên dưới**, nếu mỗi layer tuân thủ contract đóng delegate. Nếu dùng tất cả cùng try-with-resources, việc đóng lặp các delegates có thể dư thừa; tránh làm vậy khi source có close semantics đặc biệt. Ví dụ với GZIP:
+**Only the topmost I/O layer that the application actually owns needs to be closed in the proper scope to close wrapped layers down the chain**, provided each layer obeys delegate-closing contracts. Putting all layers in the same try-with-resources can trigger redundant delegate closes; avoid doing so if a source has special close semantics. Example with GZIP:
 
 ~~~java
 try (InputStream gzip = new java.util.zip.GZIPInputStream(
@@ -252,10 +252,10 @@ try (InputStream gzip = new java.util.zip.GZIPInputStream(
         xml.close();
     }
 }
-// gzip.close() đóng stream gốc được bọc theo contract GZIPInputStream.
+// gzip.close() closes the wrapped stream per GZIPInputStream contract.
 ~~~
 
-Đây là **đoạn minh họa trong method**: có `file`, `factory` và checked exceptions đã xử lý/khai báo. Nếu constructor của `GZIPInputStream` ném lỗi sau khi `Files.newInputStream(file)` đã trả stream, việc tạo trực tiếp như trên khiến trách nhiệm cleanup khi khởi tạo thất bại cần được xét kỹ. Khi cần bảo đảm cả **construction failure path**, khai báo raw stream thành resource trước:
+This is an **in-method illustrative snippet** with `file`, `factory`, and checked exceptions handled or declared. If `GZIPInputStream`'s constructor throws after `Files.newInputStream(file)` already opened a stream, constructing it inline leaves cleanup on initialization failure unhandled. To protect the **construction failure path**, declare the raw stream as a resource first:
 
 ~~~java
 try (InputStream raw = Files.newInputStream(file);
@@ -266,38 +266,38 @@ try (InputStream raw = Files.newInputStream(file);
         cursor.reader().next();
     }
 }
-// Đóng: cursor -> gzip -> raw (raw có thể đã được gzip đóng).
+// Closes: cursor -> gzip -> raw (raw may already have been closed by gzip).
 ~~~
 
-**Mẫu thứ hai đảm bảo raw stream được đóng nếu constructor GZIP hoặc StAX parser lỗi.** `GZIPInputStream.close()` có thể đã đóng raw trước; với các Java file streams chuẩn, close lặp lại thường an toàn, nhưng với nguồn custom hãy xác định ownership tránh double-close gây tác dụng phụ không mong muốn.
+**The second pattern guarantees the raw stream closes if the GZIP constructor or StAX parser fails.** `GZIPInputStream.close()` may already have closed `raw`; for standard Java file streams, repeated closing is generally idempotent, though for custom sources verify ownership to prevent unintended side effects from double-close.
 
-### Nếu dùng HTTP body, socket, ZIP hoặc JDBC SQLXML
+### When Using HTTP Bodies, Sockets, ZIPs, or JDBC `SQLXML`
 
-- **Java HttpClient với `BodyHandlers.ofInputStream()`:** caller nhận `InputStream` chứa HTTP response body và phải đóng khi không dùng. Nếu response/client framework có resource owner riêng, dùng đúng lifecycle của API đó.
-- **Socket:** reader có thể bọc socket input. Đóng source có thể kết thúc kết nối hoặc nửa kết nối tùy API. Chỉ method sở hữu socket mới nên quyết định lifetime; không tự đóng shared connection sau khi parse một XML fragment.
-- **ZIP/GZIP:** một stream có thể đại diện cả container; đóng `ZipInputStream` khi đọc xong toàn bộ phần công việc của ZIP. Nếu caller muốn duyệt entry tiếp theo, parser không được tùy tiện đóng nguồn gốc.
-- **JDBC `SQLXML.getCharacterStream()`:** SQLXML thường gắn với connection/transaction và có `free()` riêng. Phải đóng reader/stream, gọi `SQLXML.free()` và quản lý JDBC `ResultSet/Statement/Connection` theo owner; không cache stream sau transaction.
-- **Message queue/object storage SDK:** một payload có stream sẽ đi cùng một response/message handle mà SDK có thể yêu cầu close/ack. StAX parser cleanup **không thay thế** ack/nack/transaction completion của SDK.
+- **Java `HttpClient` with `BodyHandlers.ofInputStream()`:** the caller receives an `InputStream` for the HTTP response body and must close it when done. If a response/client framework defines its own resource owner, follow that API's lifecycle.
+- **Sockets:** a reader may wrap socket input. Closing the source may close the connection or half-close it depending on the API. Only the socket owner should decide its lifetime; never close a shared connection after parsing one XML fragment.
+- **ZIP/GZIP:** a single stream may represent an entire archive; close `ZipInputStream` once all ZIP work finishes. If the caller needs to iterate to the next entry, the parser must never close the underlying stream prematurely.
+- **JDBC `SQLXML.getCharacterStream()`:** `SQLXML` is typically tied to a connection/transaction and has its own `free()`. Close the reader/stream, call `SQLXML.free()`, and manage JDBC `ResultSet`/`Statement`/`Connection` per owner; never cache the stream past the transaction.
+- **Message queue / object storage SDKs:** a payload stream accompanies a response/message handle that the SDK may require closing or acking. StAX parser cleanup **does not replace** the SDK's ack/nack/transaction completion.
 
-**Đóng I/O có thể mang tác dụng ngoài việc giải phóng bộ nhớ**: với network stream nó có thể hủy request hoặc khiến caller không đọc tiếp được, nên ownership là một phần của **business/API contract**, không chỉ “tối ưu hiệu năng”.
+**Closing I/O can have effects beyond freeing memory**: on a network stream it can abort a request or stop the caller from reading further, so ownership is part of the **business/API contract**, not just a "performance optimization."
 
-## 6. Chương trình Java 17+ hoàn chỉnh: theo dõi parser và nguồn I/O đóng lúc nào
+## 6. Complete Java 17+ Program: Tracking When Parser and I/O Sources Close
 
-Ví dụ này dùng JDK thuần, **không cần Maven, file thật, database hoặc mạng**. Chúng ta tạo các nguồn theo dõi `close()`:
+This pure-JDK example requires **no Maven, real files, database, or network**. We create sources that track `close()`:
 
-- `TrackedReader` kế thừa `StringReader` và báo khi bị đóng.
-- `TrackedInputStream` kế thừa `ByteArrayInputStream` để theo dõi đóng stream bytes.
-- `TrackedOutputStream` theo dõi đầu ra XML.
-- `CursorLease`, `EventLease` và `WriterLease` implement `AutoCloseable`, bọc close của ba StAX interfaces.
-- `readCursor()` dừng parse sớm khi gặp item đầu tiên, đóng StAX cursor trước, rồi mới đóng Reader.
-- `readEvents()` cũng dừng **trước EOF** để minh họa `XMLEventReader.close()` không làm thay công việc đóng InputStream.
-- `readMalformed()` cho parser cố ý gặp XML sai, chứng minh lỗi cũng không bỏ sót nguồn.
-- `writeOutput()` cho thấy `XMLStreamWriter.close()` không đóng OutputStream, trong khi `writeCharacters` escape XML text.
-- Factory chỉ sử dụng API hiện đại, cấm DTD/external entities và external DTD access.
+- `TrackedReader` extends `StringReader` and records when it is closed.
+- `TrackedInputStream` extends `ByteArrayInputStream` to track closing of the byte stream.
+- `TrackedOutputStream` tracks XML output closing.
+- `CursorLease`, `EventLease`, and `WriterLease` implement `AutoCloseable`, wrapping `close()` for the three StAX interfaces.
+- `readCursor()` stops parsing early on the first item, closing the StAX cursor first and the `Reader` afterward.
+- `readEvents()` also stops **before EOF** to demonstrate `XMLEventReader.close()` does not take over closing the `InputStream`.
+- `readMalformed()` intentionally feeds invalid XML to the parser, proving errors do not leak the source.
+- `writeOutput()` shows `XMLStreamWriter.close()` leaves `OutputStream` open while `writeCharacters` escapes XML text.
+- The factory uses only modern APIs, forbidding DTDs/external entities and external DTD access.
 
-Đây là phép thử **với default StAX provider của OpenJDK 24.0.2**, tương thích Java 17. Kết quả chi tiết giữa các providers có thể khác, nhất là khi parse đến EOF; nhưng trách nhiệm sở hữu I/O không thay đổi.
+This tests **OpenJDK 24.0.2's default StAX provider**, Java 17 compatible. Exact details across providers may vary, especially when parsing through EOF; however, I/O ownership responsibilities do not change.
 
-Tạo file **`StaxResourceDemo.java`** với mã đầy đủ:
+Create the file **`StaxResourceDemo.java`** with the full code:
 
 ~~~java
 import java.io.ByteArrayInputStream;
@@ -470,14 +470,14 @@ public final class StaxResourceDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK **17 hoặc mới hơn**, trong thư mục chứa file:
+Compile and run with JDK **17 or newer** in the file's directory:
 
 ~~~bash
 javac --release 17 StaxResourceDemo.java
 java StaxResourceDemo
 ~~~
 
-**Stdout chính xác**, kiểm thử bằng **OpenJDK 24.0.2** với `--release 17`:
+**Exact stdout**, tested with **OpenJDK 24.0.2** using `--release 17`:
 
 ~~~text
 cursor first item: A & B
@@ -493,27 +493,27 @@ XML escaping valid: true
 OutputStream closed after scope: true
 ~~~
 
-### Đọc kết quả cho đúng
+### Reading the Results Correctly
 
-- `cursor first item: A & B`: parser giải `&amp;` thành ký tự `&`. Demo dừng sớm trước EOF, vì chủ đề cần chứng minh cleanup khi **không** đọc hết.
-- `cursor close leaves Reader open: true`: ngay sau đóng StAX cursor, nguồn `StringReader` chưa bị đóng trong phép thử. Khi thoát scope nguồn, `Reader closed after scope: true`.
-- `event items consumed: 1`: event reader cũng dừng ở item đầu; không cố đọc hết `END_DOCUMENT`. `XMLEventReader.close()` không làm nguồn InputStream đóng trong kịch bản kiểm thử này; **outer scope** đóng InputStream.
-- Nếu bạn sửa demo để đọc **đến EOF**, trạng thái nguồn ngay trước outer close có thể khác vì provider có quyền quản lý buffer/decoder và có thể chủ động đóng nguồn khi kết thúc. Không dùng boolean trung gian làm contract portability.
-- `malformed XML rejected: true`: parser phát hiện XML sai nesting. `malformed source closed: true` chứng minh cleanup chạy dù parse ném exception.
-- `writer close leaves OutputStream open: true`: Writer StAX được đóng trước, stream đích vẫn mở để có thể xem dữ liệu. `OutputStream closed after scope: true` xác nhận caller sở hữu và đóng output.
-- `XML escaping valid: true`: writer escape ký tự `&` khi ghi XML text. Nguồn I/O không bao giờ được đóng thay cho việc kết thúc cấu trúc XML (thiếu `writeEndElement` có thể để output sai).
-- `TrackedInputStream`, `TrackedReader` và `TrackedOutputStream` là **classes dùng để test**, không phải công cụ production. Chúng chỉ đếm trạng thái close của Java objects; không xác nhận driver XML ngoài hay network socket thật.
-- `finally` trong Java đóng cả parser lẫn nguồn; try-with-resources adapter còn giữ lỗi cleanup trong suppressed exceptions nếu body đã lỗi.
+- `cursor first item: A & B`: the parser decodes `&amp;` to `&`. The demo stops early before EOF because the goal is proving cleanup when **not** reading to completion.
+- `cursor close leaves Reader open: true`: right after closing the StAX cursor, the `StringReader` source remained open in the test. Upon exiting the source's scope, `Reader closed after scope: true`.
+- `event items consumed: 1`: the event reader also stops at the first item rather than reading through `END_DOCUMENT`. `XMLEventReader.close()` does not close the `InputStream` in this test scenario; the **outer scope** closes the `InputStream`.
+- If you modify the demo to read **to EOF**, the source state right before the outer close may differ because providers are allowed to manage buffers/decoders and may close the source upon reaching the end. Do not treat the intermediate boolean as a portable contract.
+- `malformed XML rejected: true`: the parser detects invalid XML nesting. `malformed source closed: true` proves cleanup executes even when parsing throws.
+- `writer close leaves OutputStream open: true`: the StAX writer closes first while the destination stream stays open so its bytes can still be inspected. `OutputStream closed after scope: true` confirms the caller owns and closes the output.
+- `XML escaping valid: true`: the writer escapes `&` when writing XML text. Closing the I/O source must never substitute for finishing XML structure (omitting `writeEndElement` leaves broken output).
+- `TrackedInputStream`, `TrackedReader`, and `TrackedOutputStream` are **testing classes**, not production utilities. They only record `close()` calls on Java objects; they do not verify external XML drivers or real network sockets.
+- `finally` in Java closes both parser and source; try-with-resources adapters additionally preserve cleanup failures as suppressed exceptions if the body already failed.
 
-### Một giới hạn quan trọng của demo
+### An Important Limitation of the Demo
 
-`readCursor()`, `readEvents()` cố ý dừng sau item đầu để làm nổi bật ownership và cleanup. Khi untrusted XML cần **toàn document well-formed**, dừng sớm đồng nghĩa chưa kiểm tra phần còn lại. Trong production, hoặc parse/validate hết trước khi commit dữ liệu, hoặc thiết kế staging/transaction theo chính sách nghiệp vụ. Không gửi thanh toán hay commit thay đổi không thể rollback chỉ sau khi đọc một item đầu của XML chưa được validate đầy đủ.
+`readCursor()` and `readEvents()` intentionally stop after the first item to highlight ownership and cleanup. When untrusted XML requires **the whole document to be well-formed**, stopping early means the rest has not been checked. In production, either parse and validate to the end before committing data, or design staging/transactions per business policy. Never trigger payments or irreversible changes after reading only the first item of unvalidated XML.
 
-## 7. Dừng sớm, lỗi parse và hủy request: cleanup vẫn phải chạy
+## 7. Early Stop, Parse Failures, and Request Cancellation: Cleanup Must Still Run
 
-### Early return hoặc break
+### Early Return or `break`
 
-Một method parse một item rồi trả về:
+A helper method parsing one item and returning:
 
 ~~~java
 static String firstTitle(XMLStreamReader xml) throws XMLStreamException {
@@ -527,11 +527,11 @@ static String firstTitle(XMLStreamReader xml) throws XMLStreamException {
 }
 ~~~
 
-Đây là helper Java trong class. Nếu caller đã tạo `xml` trong try-with-resources **adapter**, cú pháp `return` từ helper không đóng parser tự động; nhưng khi scope caller kết thúc, parser và source vẫn được đóng. Không đưa responsibility đóng nguồn vào `firstTitle` nếu nó chỉ nhận một **borrowed parser** do caller sở hữu.
+This is a Java helper in a class. If the caller created `xml` inside a try-with-resources **adapter**, returning from the helper does not close the parser immediately; once the caller's scope exits, both parser and source close. Never put source-closing responsibility inside `firstTitle` if it receives a **borrowed parser** owned by the caller.
 
-### XML malformed
+### Malformed XML
 
-`xml.next()` có thể ném `XMLStreamException` khi tài liệu không well-formed, DTD bị chặn hoặc parser gặp lỗi I/O. Cả parser và source vẫn phải đóng:
+`xml.next()` can throw `XMLStreamException` when the document is not well-formed, a DTD is blocked, or the parser hits an I/O failure. Both parser and source must still close:
 
 ~~~text
 Input source OPEN
@@ -547,11 +547,11 @@ try-with-resources closes InputStream
 Exception propagates with close failures suppressed
 ~~~
 
-Đừng catch `XMLStreamException` rồi trả một object “thành công một phần” nếu nghiệp vụ đòi tài liệu toàn vẹn. Nếu source là HTTP upload, nên trả lỗi validation và đóng/cancel body stream theo framework; không để connection/request giữ tài nguyên mãi.
+Never catch `XMLStreamException` and return a "partially successful" object when business rules require document integrity. If the source is an HTTP upload, return a validation failure and close/cancel the body stream per framework rules; never leave connections or requests holding resources indefinitely.
 
-### `close()` cũng có thể thất bại
+### `close()` Can Also Fail
 
-Nếu XML parsing exception và `InputStream.close()` đều lỗi, TWR giữ nguyên primary error và thêm lỗi close vào `Throwable.getSuppressed()`. Khi logger hiển thị chain, bạn có thể phân biệt parse invalid và close failure. Nếu dùng `finally` thường, cleanup exception có thể che mất parse exception; đây là lý do adapter đáng giá khi quản lý nhiều resources.
+If both an XML parsing exception and `InputStream.close()` throw, try-with-resources preserves the primary error and attaches the close error to `Throwable.getSuppressed()`. When loggers inspect the chain, you can distinguish an invalid-XML parse error from a close failure. With a plain `finally`, the cleanup exception can mask the parse exception; this is why adapters pay off when managing multiple resources.
 
 ~~~java
 static void logFailure(Exception ex) {
@@ -563,11 +563,11 @@ static void logFailure(Exception ex) {
 }
 ~~~
 
-Đây là method minh họa trong class. Production cần logging có kiểm soát, tránh in XML/URI/token và thông tin nhạy cảm. `getSuppressed()` có thể bao gồm nhiều lỗi (đóng StAX reader, đóng InputStream). Không viết `catch(Exception e) { }` để nuốt lỗi parse hoặc close chỉ vì muốn “đảm bảo đóng”.
+This is an illustrative method inside a class. Production needs controlled logging that avoids printing XML, URIs, tokens, or sensitive data. `getSuppressed()` may contain multiple errors (closing the StAX reader, closing the `InputStream`). Never write `catch (Exception e) { }` swallowing parse or close errors just to "ensure closing."
 
-### Factory lỗi khi tạo reader
+### Factory Fails When Creating Reader
 
-Đúng:
+Right:
 
 ~~~java
 try (InputStream input = Files.newInputStream(file)) {
@@ -580,13 +580,13 @@ try (InputStream input = Files.newInputStream(file)) {
 }
 ~~~
 
-Sai:
+Wrong:
 
 ~~~java
 InputStream input = Files.newInputStream(file);
 XMLStreamReader xml = factory.createXMLStreamReader(input);
-// Nếu factory ném XMLStreamException trước khi vào try/finally,
-// input có thể không bao giờ được đóng.
+// If factory throws XMLStreamException before entering try/finally,
+// input may never be closed.
 try {
     // Parse...
 } finally {
@@ -595,30 +595,30 @@ try {
 }
 ~~~
 
-Hai đoạn đều chỉ minh họa trong method, cần imports và checked exception handling. Khi có code tạo resource **trước** scope cleanup, một construction failure có thể leak tài nguyên. Đặt việc tạo StAX reader vào scope đã bảo vệ source.
+Both snippets are in-method illustrations requiring imports and checked exception handling. Whenever code acquires a resource **outside** a cleanup scope, a construction failure can leak that resource. Always create the StAX reader inside the scope already protecting the source.
 
-### Cancellation / interruption
+### Cancellation / Interruption
 
-Khi request timeout hoặc thread bị interrupt, code có thể ngừng gọi `next()`. Chỉ thiết lập một timeout không làm StAX reader tự close. Giữ resource scopes ở vòng quản lý request/worker task. Với network I/O bị block, còn cần timeout/cancel ở transport; `XMLStreamReader.close()` **không** là một cơ chế cancellation cho mọi HTTP/socket provider.
+When a request times out or a thread is interrupted, code can stop calling `next()`. Setting a timeout alone does not close a StAX reader automatically. Keep resource scopes tied to the request or worker task lifecycle. For blocked network I/O, you also need transport-level timeouts/cancellation; `XMLStreamReader.close()` **is not** a cancellation mechanism across all HTTP/socket providers.
 
-**Đừng dùng `finalize()` hoặc GC làm cơ chế đóng** file/socket: GC không bảo đảm thời điểm giải phóng tài nguyên. Tài nguyên I/O cần close đúng scope, với error handling tường minh.
+**Never rely on `finalize()` or GC to close** files/sockets: GC makes no guarantee on when resources are released. Close I/O resources in explicit scopes with proper error handling.
 
-## 8. Borrowed stream: khi nào KHÔNG được đóng nguồn?
+## 8. Borrowed Streams: When NOT to Close the Source
 
-Có tình huống parse method chỉ được **mượn** `Reader` hoặc `InputStream`:
+Sometimes a parsing method merely **borrows** a `Reader` or `InputStream`:
 
-- Một CLI dùng `System.in` cho nhiều commands.
-- Framework giữ stream để xử lý nhiều subdocuments hoặc nhiều tầng protocol.
-- Một `ZipInputStream` đang ở entry hiện tại nhưng caller cần đọc entry kế tiếp.
-- Một socket connection được multiplex hoặc server framework quản lý.
-- Một Reader được chia sẻ trong một task lớn, với ownership thuộc caller.
+- A CLI reads multiple commands from `System.in`.
+- A framework keeps a stream open across multiple subdocuments or protocol layers.
+- A `ZipInputStream` is positioned at the current entry while the caller needs to read the next entry.
+- A multiplexed socket connection or server-framework-managed stream.
+- A `Reader` shared within a larger task whose ownership belongs to the caller.
 
-Nếu helper nhận một `InputStream` từ caller, nên đặt hợp đồng rõ:
+If a helper accepts an `InputStream` from a caller, establish an explicit contract:
 
 ~~~java
-// Hợp đồng: helper đóng StAX parser mà helper tạo;
-// không trực tiếp đóng InputStream do caller cung cấp.
-// Caller quyết định vòng đời của input.
+// Contract: helper closes the StAX parser it creates;
+// it does not directly close the caller-supplied InputStream.
+// The caller governs input's lifetime.
 static void parseBorrowed(InputStream input) throws XMLStreamException {
     XMLStreamReader xml = secureInputFactory().createXMLStreamReader(input);
     try {
@@ -631,11 +631,11 @@ static void parseBorrowed(InputStream input) throws XMLStreamException {
 }
 ~~~
 
-Đây là snippet minh họa trong class, cần `secureInputFactory()`. **Cảnh báo thực tế:** Javadoc `close()` không đóng input source, nhưng một số provider khi đi đến EOF có thể đóng nguồn I/O trong quá trình parse. Nếu caller bắt buộc giữ stream sau đó, không thể chỉ dựa vào signature helper này mà đảm bảo điều đó với **mọi** provider.
+This is an illustrative snippet inside a class requiring `secureInputFactory()`. **Practical warning:** Javadoc for `close()` says it does not close the input source, yet some providers reaching EOF may close the I/O source during parsing. If the caller strictly needs the stream afterward, this helper signature alone cannot guarantee that across **every** provider.
 
-### Non-closing wrapper khi caller cần giữ stream
+### Non-Closing Wrapper When the Caller Must Keep the Stream
 
-Nếu không được phép đóng `InputStream` của caller, có thể dùng một wrapper **chặn lệnh close tới underlying delegate**:
+When closing the caller's `InputStream` is forbidden, wrap it to **block `close()` calls from reaching the underlying delegate**:
 
 ~~~java
 import java.io.FilterInputStream;
@@ -645,32 +645,32 @@ import java.io.InputStream;
 static InputStream nonClosing(InputStream borrowed) {
     return new FilterInputStream(borrowed) {
         @Override public void close() throws IOException {
-            // Không close nguồn borrowed; caller sở hữu.
+            // Do not close the borrowed source; caller owns it.
         }
     };
 }
 ~~~
 
-Đây là helper Java có thể biên dịch. Khi dùng:
+This is a compilable Java helper. Usage:
 
 ~~~java
 InputStream safeView = nonClosing(borrowedInput);
 XMLStreamReader xml = secureInputFactory().createXMLStreamReader(safeView);
 try {
-    // Xử lý XML theo protocol phù hợp.
+    // Process XML per protocol.
 } finally {
     xml.close();
 }
-// Không close borrowedInput; caller đóng lúc toàn bộ công việc kết thúc.
+// Do not close borrowedInput; caller closes when all work finishes.
 ~~~
 
-Đây là snippet trong method với `borrowedInput` do caller cung cấp. **Điều kiện:** wrapper chỉ ngăn `close` lan truyền, **không** ngăn parser đọc trước (read-ahead) hoặc lấy mất bytes của document tiếp theo. Trước khi parse XML concatenated messages/shared stream, phải có **framing** đúng (length-prefix, bounded stream hoặc một protocol parser) vì StAX có thể đọc quá điểm mà caller dự định. Không dùng non-closing wrapper như công cụ che giấu trách nhiệm cleanup; owner cuối cùng vẫn phải đóng nguồn.
+This is an in-method snippet with `borrowedInput` provided by the caller. **Caveat:** the wrapper prevents `close` propagation only; it **does not** stop the parser from reading ahead or consuming bytes belonging to a subsequent document. Before parsing concatenated XML messages on a shared stream, enforce proper **framing** (length prefix, bounded stream, or protocol parser), because StAX may read past the point the caller intended. Never use a non-closing wrapper to hide cleanup responsibility; the ultimate owner must still close the source.
 
-**Không** dùng `try (InputStream in = System.in)` nếu ứng dụng còn cần đọc stdin sau method, vì try-with-resources sẽ đóng `System.in`. Với tài nguyên borrowed, đóng **parser** theo đúng scope nhưng chỉ owner mới đóng I/O source.
+**Never** use `try (InputStream in = System.in)` if the application needs to read `stdin` after the method, because try-with-resources will close `System.in`. For borrowed resources, close the **parser** within scope, while only the owner closes the I/O source.
 
-## 9. Bảo mật khi mở và đóng reader: không chỉ cleanup
+## 9. Security When Opening and Closing Readers: Not Just Cleanup
 
-Đóng tài nguyên đúng giúp tránh descriptor leaks, nhưng **không tự chống XXE**. Với XML không tin cậy, phải cấu hình parser **trước khi** gọi `createXMLStreamReader` hoặc `createXMLEventReader`.
+Properly closing resources prevents descriptor leaks, yet **does not defend against XXE**. For untrusted XML, configure the parser **before** calling `createXMLStreamReader` or `createXMLEventReader`.
 
 ~~~java
 import javax.xml.XMLConstants;
@@ -689,33 +689,33 @@ static XMLInputFactory secureInputFactory() {
 }
 ~~~
 
-Đây là method Java17+ hợp lệ trong class. `newDefaultFactory` chọn provider mặc định tích hợp của JDK; nếu app dùng `newFactory` và provider discovery, phải test các security properties trên **implementation thực**.
+This is a valid Java 17+ method inside a class. `newDefaultFactory` picks the JDK's built-in default provider; if an app uses `newFactory` and provider discovery, test security properties on the **actual implementation**.
 
-Bốn trách nhiệm khác nhau:
+Four distinct responsibilities:
 
-1. `SUPPORT_DTD=false`: yêu cầu parser không hỗ trợ xử lý DTD.
-2. `IS_SUPPORTING_EXTERNAL_ENTITIES=false`: yêu cầu không resolve external parsed entities.
-3. `ACCESS_EXTERNAL_DTD=""`: cấm external DTD/entity protocols theo JAXP external access policy.
-4. `setXMLResolver(...)`: fail closed nếu parser yêu cầu resolver của application lấy external resource.
+1. `SUPPORT_DTD=false`: requests the parser not to support DTD processing.
+2. `IS_SUPPORTING_EXTERNAL_ENTITIES=false`: requests not resolving external parsed entities.
+3. `ACCESS_EXTERNAL_DTD=""`: forbids external DTD/entity protocols per JAXP external-access policy.
+4. `setXMLResolver(...)`: fails closed if the parser asks the application's resolver to fetch an external resource.
 
-JAXP Security Guide cho Java SE 25 nêu StAX **không dùng `FEATURE_SECURE_PROCESSING` theo cách áp dụng ở DOM/SAX/Transformer**; dùng StAX properties và external access restrictions, đồng thời giới hạn tài nguyên. Nếu một provider không hỗ trợ cấu hình bảo mật cần thiết và ném `IllegalArgumentException`, **không lặng lẽ bỏ qua** rồi parse untrusted XML.
+The JAXP Security Guide for Java SE 25 notes that StAX **does not use `FEATURE_SECURE_PROCESSING` in the same way DOM/SAX/Transformer do**; use StAX properties and external-access restrictions alongside resource limits. If a provider does not support a required security property and throws `IllegalArgumentException`, **never silently ignore it** and parse untrusted XML.
 
-### Resource limits đi cùng ownership
+### Resource Limits Go Hand in Hand with Ownership
 
-Đóng sớm khi quá giới hạn:
+Close early when limits are exceeded:
 
-- Giới hạn **bytes/characters đầu vào**, độ sâu lồng phần tử, số attributes và tổng số elements.
-- Tránh `getElementText()` không giới hạn trên text node rất lớn.
-- Đặt **deadline và I/O timeout** khi nguồn là HTTP/network; close và cancellation thuộc transport.
-- Chặn DTD/entity expansion/XXE, giới hạn parser processing work.
-- Giới hạn số records giữ trong RAM; StAX streaming không giúp khi code vẫn gom mọi item vào `List` vô hạn.
-- Tách parse/validate với side effects; nếu dừng sớm, chưa chứng minh phần còn lại well-formed.
+- Limit **input bytes/characters**, element nesting depth, attribute count, and total element count.
+- Avoid unbounded `getElementText()` on massive text nodes.
+- Enforce **deadlines and I/O timeouts** when the source is HTTP/network; closing and cancellation belong to transport.
+- Block DTD/entity expansion/XXE and cap parser processing work.
+- Cap the number of records retained in RAM; StAX streaming does not help if code collects every item into an unbounded `List`.
+- Separate parsing/validation from side effects; stopping early leaves the remainder unverified for well-formedness.
 
-Một hệ thống có thể **đóng đúng hết resources mà vẫn bị XML bomb tấn công trước khi đến close**. Do đó security và liveness cần được thiết kế đồng thời.
+A system can **close all resources cleanly and still fall victim to an XML bomb before reaching `close()`**. Security and liveness must therefore be designed together.
 
-## 10. Đóng writer và output destination — quy tắc đối xứng có khác biệt
+## 10. Closing Writers and Output Destinations — Symmetric Rules with Subtle Differences
 
-StAX writer không phải reader nhưng nguyên tắc **separate owner** tương tự:
+A StAX writer is not a reader, yet the **separate owner** principle is similar:
 
 ~~~java
 try (OutputStream output = Files.newOutputStream(file)) {
@@ -732,23 +732,23 @@ try (OutputStream output = Files.newOutputStream(file)) {
         xml.close();
     }
 }
-// OutputStream của file được đóng bởi caller.
+// File OutputStream is closed by the caller.
 ~~~
 
-Đây là đoạn minh họa trong method, `file` cần được cung cấp, import `OutputStream`/`Files`/`XMLOutputFactory`/`XMLStreamWriter`. `XMLStreamWriter.close()` theo Javadoc **không được đóng underlying output stream**; cần đóng `OutputStream` riêng. `writeEndDocument()` hoàn thiện markup, `flush()` đẩy buffers của writer xuống output mechanism; **đóng stream không thay thế thao tác hoàn thành document**.
+This is an in-method illustrative snippet; `file` must be provided, with imports for `OutputStream`/`Files`/`XMLOutputFactory`/`XMLStreamWriter`. Per Javadoc, `XMLStreamWriter.close()` **must not close the underlying output stream**; close `OutputStream` separately. `writeEndDocument()` finishes markup and `flush()` pushes writer buffers down to the output mechanism; **closing the stream never replaces completing the XML document**.
 
-Với `XMLEventWriter.close()`, tài liệu chỉ yêu cầu giải phóng các tài nguyên của writer, không diễn đạt cùng câu “must not close underlying” như `XMLStreamWriter`. Vì thế ứng dụng vẫn cần quản lý output ownership và test library/provider được sử dụng; đừng suy diễn tất cả writer implementations hành xử y hệt trong mọi đường EOF/close.
+For `XMLEventWriter.close()`, documentation only specifies freeing writer resources without phrasing the exact "must not close underlying" rule of `XMLStreamWriter`. Therefore applications must still manage output ownership and test their chosen library/provider rather than assuming every writer implementation behaves identically across all EOF/close paths.
 
-**Encoding:** khi dùng `XMLOutputFactory.createXMLStreamWriter(OutputStream, "UTF-8")`, encoding output được thiết lập tại factory method. Tham số `writer.writeStartDocument("UTF-8", "1.0")` là XML declaration; không dùng declaration “UTF-8” để sửa một OutputStreamWriter thực tế đang encode theo charset khác. Với Writer-based output, chính caller chịu trách nhiệm mã hóa chars thành bytes.
+**Encoding:** when calling `XMLOutputFactory.createXMLStreamWriter(OutputStream, "UTF-8")`, output encoding is configured at the factory method. The `writer.writeStartDocument("UTF-8", "1.0")` argument is only the XML declaration; do not expect a `"UTF-8"` declaration to fix an `OutputStreamWriter` actually encoding with a different charset. With `Writer`-based output, the caller owns encoding characters into bytes.
 
-## 11. Resource ownership khi lồng parser, transformer và SQLXML
+## 11. Resource Ownership When Nesting Parsers, Transformers, and `SQLXML`
 
-Một application có thể dùng StAX chung với các tầng xử lý:
+An application may combine StAX with processing layers:
 
 ~~~text
 HTTP response / SQLXML / file / ZIP
         |
-   InputStream / Reader  (owner rõ)
+   InputStream / Reader  (explicit owner)
         |
  XMLInputFactory + StAX Reader
         |
@@ -756,12 +756,12 @@ HTTP response / SQLXML / file / ZIP
         |
     DOMResult / StreamResult
         |
- OutputStream / Writer (owner rõ)
+ OutputStream / Writer (explicit owner)
 ~~~
 
-Mỗi tầng có contract riêng. **`StAXSource`** chỉ là một adapter đưa `XMLStreamReader` hoặc `XMLEventReader` vào JAXP Transformer; nó **không tự biến input thành một resource có ownership mới**. Cần biết Transformer/Validator tiêu thụ reader đến đâu, có đóng source hay không, và giữ parser/source scopes sống đến khi xử lý hoàn tất.
+Each layer has its own contract. **`StAXSource`** is merely an adapter feeding an `XMLStreamReader` or `XMLEventReader` into a JAXP `Transformer`; it **does not give the input new resource ownership**. Know how far the `Transformer`/`Validator` consumes the reader, whether it closes anything, and keep parser/source scopes alive until processing finishes.
 
-### Ví dụ với JDBC SQLXML
+### Example with JDBC `SQLXML`
 
 ~~~java
 SQLXML sqlxml = rs.getSQLXML("payload");
@@ -784,121 +784,121 @@ if (sqlxml != null) {
 }
 ~~~
 
-Đây là **mã minh họa trong method** với `ResultSet rs` đang đứng trên row hợp lệ, cần imports `java.sql.SQLXML`/`java.io.Reader`/`XMLStreamReader`, SQLException/IO/XMLStreamException handling. `SQLXML` có one-shot state: sau `getCharacterStream()` không gọi tiếp `getSource()`/`getString()` trên cùng instance. `SQLXML.free()` dọn tài nguyên riêng, **không đồng nghĩa đóng JDBC connection/transaction**. `SQLXML` không implement `AutoCloseable`; dùng finally.
+This is an **in-method illustrative snippet** with `ResultSet rs` positioned on a valid row, requiring imports for `java.sql.SQLXML`/`java.io.Reader`/`XMLStreamReader` and `SQLException`/I/O/`XMLStreamException` handling. `SQLXML` has one-shot state: after `getCharacterStream()`, do not call `getSource()`/`getString()` on the same instance. `SQLXML.free()` releases `SQLXML`-specific resources and **does not close the JDBC connection/transaction**. `SQLXML` does not implement `AutoCloseable`; use `finally`.
 
-Thứ tự cleanup là: **StAX reader → character stream → SQLXML.free() → JDBC ResultSet/Statement/Connection** theo owner, trong transaction đã tạo nguồn. Nếu `getCharacterStream` trả null/unsupported hay driver dùng logical pointer khác, cần kiểm tra và xử lý theo driver documentation. Không mang reader hoặc SQLXML ra khỏi transaction scope đã đóng rồi tiếp tục parse.
+Cleanup order is: **StAX reader → character stream → `SQLXML.free()` → JDBC `ResultSet`/`Statement`/`Connection`** per owner, within the transaction that produced the source. If `getCharacterStream` returns `null`/unsupported or the driver uses another logical pointer, verify and follow driver documentation. Never carry a reader or `SQLXML` outside a closed transaction scope and keep parsing.
 
-### Trường hợp framework tự sở hữu nguồn
+### When a Framework Owns the Source
 
-Một framework có thể cấp `InputStream` rồi mong callback của bạn trả về mà **không đóng** source. Khi đó helper phải tôn trọng contract, đóng parser đã tạo nhưng không đóng framework stream nếu nó còn được framework tái sử dụng. Nếu framework API yêu cầu callback **phải** đóng resource thì làm theo tài liệu ấy. Không có quy tắc “hễ nhận InputStream là luôn close nó” nếu chưa biết ai sở hữu.
+A framework may pass an `InputStream` and expect your callback to return **without closing** the source. In that case, the helper must honor the contract—closing the parser it created without closing the framework stream if the framework reuses it. If the framework API explicitly requires the callback **to close** the resource, follow that documentation. There is no universal rule that "receiving an `InputStream` always means you close it" without knowing ownership.
 
-## 12. Những lỗi và hiểu lầm phổ biến
+## 12. Common Mistakes and Misconceptions
 
-| Nhầm lẫn | Vấn đề thực tế | Cách sửa |
+| Misconception | Real Problem | Fix |
 | --- | --- | --- |
-| “`XMLStreamReader.close()` cũng đóng file.” | Javadoc không bảo đảm; file descriptor có thể leak | Đóng `InputStream`/`Reader` độc lập |
-| “`XMLEventReader.close()` chắc chắn đóng HTTP body.” | Không có bảo đảm portable | Caller quản lý body/source scope |
-| “Chỉ đóng InputStream là đủ.” | Parser có buffers/tài nguyên riêng | Close cả StAX reader |
-| “Đóng thứ tự nào cũng được.” | Parser có thể cần nguồn khi cleanup | Đóng parser trước, source sau |
-| “Reader là AutoCloseable nên XMLStreamReader cũng thế.” | Hai interface khác nhau | `finally` hoặc adapter AutoCloseable |
-| “`try(XMLStreamReader xml = ...)` biên dịch.” | XMLStreamReader không implements AutoCloseable | Bọc CursorLease/AutoCloseable |
-| “Dừng `break` thì không cần close.” | Vẫn phải dọn parser và I/O | Scope cleanup cả early exit |
-| “XML malformed tự đóng hết streams.” | Không bảo đảm mọi provider/đường lỗi | Cleanup theo try/finally hoặc TWR |
-| “Nếu factory.createXMLStreamReader lỗi thì input sẽ tự đóng.” | Sai khi mở input ngoài scope | Mở input trong try-with-resources trước create |
-| “`finally` luôn giữ exception parse gốc.” | Cleanup exception có thể che primary | Adapter TWR + suppressed errors |
-| “Resource đã ở EOF vẫn chắc chắn mở.” | Provider có thể tự đóng vào lúc EOF | Không dựa vào trạng thái trung gian |
-| “Parser.close() có thể dùng để cancel mọi network read.” | Timeout/cancel thuộc transport và provider | Đặt deadline và I/O timeout riêng |
-| “`System.in` có thể try-with-resources như file.” | Có thể đóng stdin dùng chung | Ownership rõ, borrowed boundary |
-| “Non-closing wrapper bảo đảm không read-ahead.” | Nó chỉ ngăn close lan truyền | Framing/bounded stream theo protocol |
-| “Đóng GZIP wrapper luôn giải quyết constructor failure.” | Raw stream có thể leak nếu constructor ném trước try | Khai báo raw trước trong TWR |
-| “Đóng XML stream nghĩa là dữ liệu XML được validate.” | Early stop chưa đọc suffix | Validate full document trước commit nếu cần |
-| “XMLStreamWriter.close() đóng OutputStream.” | Javadoc yêu cầu không đóng source đích | Đóng output riêng |
-| “Chỉ close writer là XML tự well-formed.” | Có thể còn thiếu end elements | `writeEndElement`/`writeEndDocument`, test roundtrip |
-| “Close luôn fail-proof.” | `XMLStreamException`/`IOException` vẫn xảy ra | Propagate, log suppressed metadata |
-| “Close đúng là đủ an toàn trước XXE.” | XXE xảy ra **trong parse**, trước cleanup | Harden factory, limit resources |
-| “Mọi provider có cùng semantics EOF.” | Implementation differences | Test JDK/provider thật, ownership rõ |
+| "`XMLStreamReader.close()` also closes the file." | Javadoc gives no such guarantee; file descriptors can leak | Close `InputStream`/`Reader` independently |
+| "`XMLEventReader.close()` definitely closes the HTTP body." | No portable guarantee | Caller manages body/source scope |
+| "Closing only `InputStream` is enough." | Parser holds its own buffers/resources | Close the StAX reader too |
+| "Any closing order works." | Parser may need source during cleanup | Close parser first, source second |
+| "`Reader` is `AutoCloseable`, so `XMLStreamReader` is too." | Different interfaces | Use `finally` or an `AutoCloseable` adapter |
+| "`try (XMLStreamReader xml = ...)` compiles." | `XMLStreamReader` does not implement `AutoCloseable` | Wrap in `CursorLease`/`AutoCloseable` |
+| "Stopping via `break` needs no `close`." | Parser and I/O still need cleanup | Scope cleanup across early exits too |
+| "Malformed XML auto-closes all streams." | Not guaranteed across providers/error paths | Clean up with `try/finally` or TWR |
+| "If `factory.createXMLStreamReader` throws, input auto-closes." | False if input was opened outside the scope | Open input in try-with-resources before creating reader |
+| "`finally` always preserves the original parse exception." | Cleanup exception can mask primary error | Use TWR adapter + suppressed exceptions |
+| "A resource at EOF is guaranteed still open." | Provider may close source at EOF | Do not rely on intermediate state |
+| "`Parser.close()` can cancel any network read." | Timeouts/cancellation belong to transport and provider | Set dedicated deadlines and I/O timeouts |
+| "`System.in` can go in try-with-resources like a file." | Closes shared `stdin` | Define ownership and borrowed boundaries |
+| "A non-closing wrapper prevents read-ahead." | It only stops `close` propagation | Enforce framing/bounded streams per protocol |
+| "Closing GZIP wrapper handles constructor failures." | Raw stream leaks if constructor throws before `try` | Declare raw stream first in TWR |
+| "Closing XML stream means the XML is valid." | Early stop never checked the suffix | Validate the full document before committing if needed |
+| "`XMLStreamWriter.close()` closes `OutputStream`." | Javadoc requires not closing destination source | Close output separately |
+| "Just closing the writer guarantees well-formed XML." | Closing tags may still be missing | Call `writeEndElement`/`writeEndDocument` and test round-trip |
+| "Close never fails." | `XMLStreamException`/`IOException` can still happen | Propagate, log suppressed metadata |
+| "Proper closing alone prevents XXE." | XXE happens **during parsing**, before cleanup | Harden factory, limit resources |
+| "All providers share identical EOF semantics." | Implementation differences | Test real JDK/provider and enforce clear ownership |
 
-## 13. Checklist và kiểm thử
+## 13. Checklist and Testing
 
-### Checklist triển khai
+### Implementation Checklist
 
-1. **Nguồn input thuộc ai?** Caller tự mở (owned) hay framework cấp (borrowed)?
-2. **Nguồn là gì?** FileInputStream, Reader, BufferedReader, network body, ZIP, SQLXML stream?
-3. **StAX reader thuộc ai?** Module nào gọi `createXMLStreamReader`/`createXMLEventReader` thì thường chịu trách nhiệm đóng nó.
-4. **Parser được tạo trong scope nguồn?** Đảm bảo construction failure không leak nguồn.
-5. **Thứ tự close?** Reader StAX trước, nguồn I/O sau.
-6. **Dừng sớm/lỗi parse có cleanup?** Kiểm thử `break`, `return`, malformed XML và consumer exception.
-7. **Đã xử lý close failures?** Preserve primary exception và suppressed errors.
-8. **Có borrowed source cần giữ mở không?** Nếu có, quy định rõ và kiểm tra read-ahead/provider behavior; dùng wrapper nếu cần.
-9. **Có chính sách DTD/XXE?** Cấu hình trước parse, chặn external access, resolver có policy.
-10. **Có input size/depth/time limits?** Resource limits không thay thế cleanup.
-11. **Có xử lý output writer?** Flush/hoàn thiện XML, close writer rồi output stream.
-12. **Test JDK/provider thực tế?** Không dựa vào một hành vi tình cờ của parser ở EOF.
-13. **Nếu là SQLXML/HTTP response?** Thêm lifecycle cleanup do API cấp nguồn yêu cầu.
-14. **Không commit partial XML sai?** Xác định early-stop semantics và validation boundary.
+1. **Who owns the input source?** Opened by caller (owned) or supplied by framework (borrowed)?
+2. **What is the source?** `FileInputStream`, `Reader`, `BufferedReader`, network body, ZIP, `SQLXML` stream?
+3. **Who owns the StAX reader?** Whichever module calls `createXMLStreamReader`/`createXMLEventReader` is usually responsible for closing it.
+4. **Is the parser created inside the source's scope?** Ensure construction failures cannot leak the source.
+5. **What is the close order?** StAX reader first, I/O source second.
+6. **Do early stops and parse failures clean up?** Test `break`, `return`, malformed XML, and consumer exceptions.
+7. **Are close failures handled?** Preserve primary exceptions and suppressed errors.
+8. **Must a borrowed source stay open?** If so, define the contract, check read-ahead/provider behavior, and use a wrapper if needed.
+9. **Is there a DTD/XXE policy?** Configure before parsing, block external access, set a policy resolver.
+10. **Are there input size/depth/time limits?** Resource limits do not replace cleanup.
+11. **Is an output writer used?** Flush/finish XML, close writer, then close output stream.
+12. **Tested on the real JDK/provider?** Do not rely on incidental parser behavior at EOF.
+13. **Using `SQLXML`/HTTP responses?** Include source-specific lifecycle cleanup required by that API.
+14. **Avoiding committing invalid partial XML?** Define early-stop semantics and validation boundaries.
 
-### Test matrix
+### Test Matrix
 
-| Kịch bản | Expected invariant |
+| Scenario | Expected Invariant |
 | --- | --- |
-| XML well-formed đọc hết | Parser và source đều được owner cleanup |
-| Dừng ở item đầu | Parser và source vẫn được cleanup |
-| XML malformed giữa chừng | Exception phù hợp; không leak source |
-| DTD bị chặn | Không đọc file/network; cleanup vẫn chạy |
-| Factory tạo parser thất bại | Source mở trước vẫn được đóng |
-| Parser.close ném XMLStreamException | Caller nhận/ghi nhận lỗi; nguồn vẫn được close |
-| InputStream.close ném IOException | Cleanup exception được giữ, không nuốt parse error |
-| XMLStreamReader.close với source owned | Không dựa vào nó để đóng InputStream |
-| XMLEventReader tới EOF | Không assert source vẫn mở ở thời điểm trước outer cleanup |
-| Borrowed System.in | Helper không chủ động đóng System.in |
-| Non-closing borrowed wrapper | Caller vẫn giữ quyền đóng nguồn, không chặn read-ahead |
-| GZIP/ZIP/multipart source | Đúng ownership và close chains |
-| SQLXML character stream | StAX reader, character Reader, SQLXML.free và JDBC resources đều dọn |
-| XMLStreamWriter output | Writer đóng; output stream do caller đóng |
-| Có exception khi đóng cả parser và stream | Lỗi chính + suppressed errors không mất |
-| File input 10.000 lần | Không tăng số file descriptors/sockets còn mở liên tục |
+| Well-formed XML read completely | Both parser and source cleaned up by owner |
+| Stop at first item | Both parser and source still cleaned up |
+| Malformed XML mid-stream | Appropriate exception; no leaked source |
+| DTD blocked | No file/network read; cleanup still runs |
+| Factory fails creating parser | Previously opened source still closes |
+| `Parser.close()` throws `XMLStreamException` | Caller receives/logs error; source still closes |
+| `InputStream.close()` throws `IOException` | Cleanup exception retained without masking parse error |
+| `XMLStreamReader.close()` on owned source | Do not rely on it to close `InputStream` |
+| `XMLEventReader` through EOF | Do not assert source remains open right before outer cleanup |
+| Borrowed `System.in` | Helper does not close `System.in` |
+| Non-closing borrowed wrapper | Caller retains close ownership; does not block read-ahead |
+| GZIP/ZIP/multipart source | Proper ownership and close chains |
+| `SQLXML` character stream | StAX reader, character `Reader`, `SQLXML.free()`, and JDBC resources all cleaned up |
+| `XMLStreamWriter` output | Writer closes; output stream closed by caller |
+| Exceptions closing both parser and stream | Primary error + suppressed errors preserved |
+| 10,000 file-input iterations | No continuous growth in open file descriptors/sockets |
 
-### Đo leak như thế nào?
+### How to Measure Leaks
 
-Không nên chỉ nhìn `System.gc()` hoặc heap chart. Với file/network, theo dõi open file handles/descriptors, số active HTTP sockets, pool pending requests, thời gian I/O và memory buffers. Trong unit test có thể dùng `TrackedReader`/`TrackedInputStream` như demo. Trong integration test, dùng temp files/socket endpoint hoặc HTTP mocks để đo cleanup thực tế. Giữ số vòng lặp lớn ở test môi trường cô lập; đừng spam external services chỉ để thử leak.
+Do not look solely at `System.gc()` or heap charts. For files/networks, track open file handles/descriptors, active HTTP sockets, pool pending requests, I/O timings, and memory buffers. In unit tests, `TrackedReader`/`TrackedInputStream` like the demo work well. In integration tests, use temp files, socket endpoints, or HTTP mocks to measure real cleanup. Keep high-iteration leak tests in isolated environments; never spam external services to test leaks.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **`XMLStreamReader.close()` có đóng `InputStream` gốc theo Javadoc không?** Không.
-2. **`XMLEventReader.close()` có bảo đảm đóng `Reader` gốc không?** Không.
-3. **Vậy ai đóng nguồn I/O?** Owner của nguồn, thường method đã mở nó.
-4. **Ai đóng StAX reader?** Thành phần đã tạo/sở hữu parser, sau khi xử lý xong.
-5. **Thứ tự close an toàn?** StAX parser trước, I/O source sau.
-6. **Có thể đặt `XMLStreamReader` trực tiếp vào try-with-resources không?** Không, interface không implement AutoCloseable.
-7. **Có mẫu gọn nào để giữ suppressed exceptions?** Bọc parser bằng AutoCloseable adapter và dùng TWR.
-8. **Nếu `createXMLStreamReader` ném exception thì sao?** Khi source mở trong TWR, Java vẫn đóng source.
-9. **Nếu `xml.next()` ném XMLStreamException thì sao?** Cleanup parser/source vẫn diễn ra nhờ try/finally hoặc TWR.
-10. **Khi parser close cũng lỗi, chuyện gì xảy ra với exception parse?** TWR giữ parse error làm primary và close failures suppressed.
-11. **Có được đóng `System.in` sau mỗi đoạn XML không?** Không nếu stdin còn được dùng; xác định ownership.
-12. **Non-closing wrapper bảo vệ điều gì?** Ngăn close lan đến borrowed stream, không ngăn parser read-ahead.
-13. **Đọc tới EOF có chứng minh nguồn vẫn mở không?** Không; provider có thể tự đóng source khi kết thúc.
-14. **StAX có tự chặn DTD/XXE không?** Không được giả định; phải cấu hình secure InputFactory.
-15. **Có thể coi parse một item đầu là toàn document hợp lệ không?** Không.
-16. **`XMLStreamWriter.close()` có đóng underlying OutputStream không?** Không, theo Javadoc.
-17. **Nếu source là GZIP wrapper, đóng nó có đóng raw stream không?** Theo contract GZIPInputStream có; nhưng vẫn bảo vệ construction-failure bằng TWR raw resource riêng.
-18. **Nếu source là JDBC SQLXML, cleanup thêm gì?** Reader/stream, `SQLXML.free()` và JDBC transaction/resources theo owner.
-19. **Reader/Stream có thể được parse lại sau StAX close không?** Không được suy diễn; provider có thể đã tiêu thụ hoặc đóng nguồn, input position đã thay đổi.
-20. **Tại sao không dùng GC/finalize thay close?** Không có guarantee thời điểm giải phóng file/socket.
-21. **Đầu vào XML rất lớn vẫn có thể OOM dù đóng đúng không?** Có, nếu parse/memory expansion đã xảy ra trước close hoặc app tích lũy dữ liệu.
-22. **Nên test những exit paths nào?** EOF, break, return, factory failure, malformed XML, close failure, cancellation.
+1. **Does `XMLStreamReader.close()` close the underlying `InputStream` per Javadoc?** No.
+2. **Does `XMLEventReader.close()` guarantee closing the underlying `Reader`?** No.
+3. **Then who closes the I/O source?** The source owner, usually the method that opened it.
+4. **Who closes the StAX reader?** The component that created/owns the parser, once processing finishes.
+5. **What is the safe close order?** StAX parser first, I/O source second.
+6. **Can `XMLStreamReader` be placed directly in try-with-resources?** No, the interface does not implement `AutoCloseable`.
+7. **What is a clean pattern that preserves suppressed exceptions?** Wrap the parser in an `AutoCloseable` adapter and use try-with-resources.
+8. **What happens if `createXMLStreamReader` throws?** When the source is opened in TWR, Java still closes the source.
+9. **What happens if `xml.next()` throws `XMLStreamException`?** Parser and source cleanup still executes via `try/finally` or TWR.
+10. **If parser close also fails, what happens to the parse exception?** TWR keeps the parse error as primary and close failures as suppressed.
+11. **Should `System.in` be closed after each XML snippet?** No if `stdin` is still needed; respect ownership.
+12. **What does a non-closing wrapper protect against?** Prevents `close` from propagating to a borrowed stream; does not prevent parser read-ahead.
+13. **Does reading to EOF prove the source is still open?** No; a provider may close the source upon finishing.
+14. **Does StAX automatically block DTD/XXE?** Never assume so; configure a secure `InputFactory`.
+15. **Can parsing the first item prove the whole document is valid?** No.
+16. **Does `XMLStreamWriter.close()` close the underlying `OutputStream`?** No, per Javadoc.
+17. **If the source is a GZIP wrapper, does closing it close the raw stream?** Per `GZIPInputStream` contract yes, yet still guard construction failures via a separate TWR raw resource.
+18. **If the source is JDBC `SQLXML`, what additional cleanup is needed?** Reader/stream, `SQLXML.free()`, and JDBC transaction/resources per owner.
+19. **Can a `Reader`/`Stream` be re-parsed after StAX close?** Never assume so; the provider may have consumed or closed the source, and stream position has advanced.
+20. **Why not use GC/`finalize` instead of `close`?** There is no guarantee on when file/socket handles are freed.
+21. **Can huge XML inputs still OOM despite proper closing?** Yes, if parsing/memory expansion occurs before close or the app accumulates data.
+22. **Which exit paths should be tested?** EOF, `break`, `return`, factory failure, malformed XML, close failure, and cancellation.
 
-## 15. Tài liệu chính thức còn áp dụng
+## 15. Current Official Documentation
 
-- [Java SE 25 — XMLStreamReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): `close()` không đóng underlying input source, cursor events, next()/hasNext().
-- [Java SE 25 — XMLEventReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLEventReader.html): `close()` không đóng underlying input source, nextEvent()/peek().
-- [Java SE 25 — XMLStreamWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html): `close()` không được đóng underlying output, flush() và XML structure.
-- [Java SE 25 — XMLEventWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLEventWriter.html): close/flush contracts của event writer.
-- [Java SE 25 — XMLInputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): tạo StAX readers từ InputStream/Reader, DTD và external entity policies.
-- [Java SE 25 — XMLOutputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html): tạo StAX writers từ OutputStream/Writer.
-- [Java SE 25 — XMLStreamException](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamException.html): parse và cleanup failures, location information.
-- [Java SE 25 — AutoCloseable](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html): hợp đồng `close()` và cấu trúc try-with-resources.
-- [Java SE 25 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): StAX không dùng FSP như DOM/SAX, security properties, external access và resource limits.
-- [Java SE 25 — java.sql.SQLXML](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLXML.html): SQLXML one-shot behavior và `free()` nếu nguồn XML đến từ JDBC.
-- [Java SE 25 — java.util.zip.GZIPInputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/GZIPInputStream.html): cleanup layered compression stream.
+- [Java SE 25 — XMLStreamReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): `close()` does not close underlying input source, cursor events, `next()`/`hasNext()`.
+- [Java SE 25 — XMLEventReader](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLEventReader.html): `close()` does not close underlying input source, `nextEvent()`/`peek()`.
+- [Java SE 25 — XMLStreamWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html): `close()` must not close underlying output, `flush()`, and XML structure.
+- [Java SE 25 — XMLEventWriter](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLEventWriter.html): close/flush contracts of the event writer.
+- [Java SE 25 — XMLInputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): creating StAX readers from `InputStream`/`Reader`, DTD, and external entity policies.
+- [Java SE 25 — XMLOutputFactory](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html): creating StAX writers from `OutputStream`/`Writer`.
+- [Java SE 25 — XMLStreamException](https://docs.oracle.com/en/java/javase/25/docs/api/java.xml/javax/xml/stream/XMLStreamException.html): parse and cleanup failures, location information.
+- [Java SE 25 — AutoCloseable](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html): `close()` contract and try-with-resources construct.
+- [Java SE 25 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/25/security/java-api-xml-processing-jaxp-security-guide.html): StAX does not use FSP like DOM/SAX, security properties, external access, and resource limits.
+- [Java SE 25 — java.sql.SQLXML](https://docs.oracle.com/en/java/javase/25/docs/api/java.sql/java/sql/SQLXML.html): `SQLXML` one-shot behavior and `free()` when XML comes from JDBC.
+- [Java SE 25 — java.util.zip.GZIPInputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/zip/GZIPInputStream.html): cleanup of layered compression streams.
 
-**Kết luận:** `XMLStreamReader.close()` và `XMLEventReader.close()` giải phóng tài nguyên **StAX parser**, không thay thế việc đóng **InputStream/Reader** do bạn sở hữu. Mở nguồn trong scope được bảo vệ, tạo parser bên trong, đóng parser trước rồi đóng nguồn (ưu tiên AutoCloseable adapter + try-with-resources để giữ suppressed errors). Đừng đóng nhầm borrowed stream; đừng dựa vào hành vi EOF của một provider; và luôn kết hợp cleanup với DTD/XXE restrictions, timeout và resource limits.
+**Conclusion:** `XMLStreamReader.close()` and `XMLEventReader.close()` release **StAX parser** resources and do not replace closing the **`InputStream`/`Reader` you own**. Open the source in a protected scope, create the parser inside it, close the parser first and the source second (preferring an `AutoCloseable` adapter + try-with-resources to retain suppressed errors). Never close a borrowed stream by mistake, never rely on one provider's EOF behavior, and always combine cleanup with DTD/XXE restrictions, timeouts, and resource limits.

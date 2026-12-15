@@ -1,36 +1,36 @@
-# Truyền cancellation qua lời gọi I/O có hỗ trợ interruption
+# Propagating cancellation through interruptible I/O calls
 
-Trong Java, yêu cầu hủy một tác vụ thường được truyền qua cơ chế interrupt. Khi task đang chờ một thao tác I/O có hỗ trợ interruption, interrupt có thể đánh thức thread đang chờ để task kết thúc và giải phóng tài nguyên. Tuy nhiên, không phải mọi API I/O đều phản hồi `Thread.interrupt()` theo cùng một cách.
+In Java, a request to cancel a task is typically propagated through the interruption mechanism. When a task is waiting on an interruptible I/O operation, an interrupt can wake the waiting thread so the task terminates and releases resources. However, not all I/O APIs respond to `Thread.interrupt()` in the same way.
 
-Với các channel triển khai `InterruptibleChannel`, nếu thread bị interrupt khi đang block trong thao tác I/O, channel sẽ bị đóng, trạng thái interrupt được giữ và thao tác ném `ClosedByInterruptException`. Java 21 còn có hành vi riêng cho socket I/O chạy trên virtual thread. Cần phân biệt các trường hợp này với `InputStream`/`Reader` thông thường, thao tác đóng channel từ thread khác và việc hủy `Future`.
+For channels implementing `InterruptibleChannel`, if a thread is interrupted while blocked in an I/O operation, the channel is closed, the interrupt status is preserved, and the operation throws `ClosedByInterruptException`. Java 21 also has specific behavior for socket I/O running on virtual threads. It is important to distinguish these cases from standard `InputStream`/`Reader`, closing a channel from another thread, and canceling a `Future`.
 
-## 1. Cancellation và interruption là hai khái niệm liên quan
+## 1. Cancellation and interruption are two related concepts
 
-Cancellation là quyết định ở tầng ứng dụng rằng một công việc không cần tiếp tục. Interruption là tín hiệu hợp tác của Java để yêu cầu thread dừng chờ hoặc kiểm tra xem nó có nên kết thúc hay không.
+Cancellation is an application-level decision that a unit of work no longer needs to continue. Interruption is Java's cooperative signal asking a thread to stop waiting or check whether it should terminate.
 
-Một luồng hủy điển hình có thể diễn ra như sau:
+A typical cancellation flow proceeds as follows:
 
 ```text
-Người gọi yêu cầu hủy
+Caller requests cancellation
         |
         v
-Future.cancel(true) hoặc shutdownNow()
+Future.cancel(true) or shutdownNow()
         |
         v
-Worker nhận interrupt
+Worker receives interrupt
         |
         v
-Thao tác I/O có hỗ trợ interruption được đánh thức
+Interruptible I/O operation is woken up
         |
         v
-Task dọn dẹp tài nguyên và kết thúc
+Task cleans up resources and terminates
 ```
 
-Interrupt không phải lệnh cưỡng bức kết thúc thread. Task phải chạy qua một điểm có thể nhận interrupt, kiểm tra trạng thái interrupt hoặc xử lý exception do thao tác blocking phát sinh. Nếu task đang gọi API không hỗ trợ interruption, tín hiệu có thể không làm lời gọi đó kết thúc ngay.
+An interrupt is not a forced thread kill command. The task must reach an interruptible point, inspect its interrupt status, or handle the exception raised by a blocking operation. If the task is calling an API that does not support interruption, the signal may not terminate that call immediately.
 
-## 2. Cách hoạt động của interrupt status
+## 2. How interrupt status works
 
-Mỗi thread có trạng thái interrupt. Có thể gửi yêu cầu interrupt cho thread khác bằng `interrupt()` và kiểm tra trạng thái bằng `isInterrupted()`:
+Every thread has an interrupt status. You can send an interrupt request to another thread via `interrupt()` and inspect the status via `isInterrupted()`:
 
 ```java
 Thread worker = Thread.ofPlatform().start(() -> {
@@ -44,17 +44,17 @@ Thread worker = Thread.ofPlatform().start(() -> {
 worker.interrupt();
 ```
 
-`isInterrupted()` chỉ đọc trạng thái và không xóa nó. Ngược lại, `Thread.interrupted()` là phương thức static kiểm tra trạng thái của thread hiện tại rồi xóa trạng thái interrupt:
+`isInterrupted()` only reads the status without clearing it. Conversely, `Thread.interrupted()` is a static method that checks the current thread's status and clears the interrupt flag:
 
 ```java
 if (Thread.interrupted()) {
-    // Đã nhận interrupt; trạng thái hiện tại đã bị xóa.
+    // Interrupt received; current status has been cleared.
 }
 ```
 
-Không gọi `Thread.interrupted()` chỉ để kiểm tra một cách tùy tiện. Việc xóa trạng thái có thể khiến tầng gọi phía trên không còn nhận biết yêu cầu hủy.
+Do not call `Thread.interrupted()` casually just to inspect status. Clearing the flag can prevent upper call layers from recognizing the cancellation request.
 
-Các phương thức blocking như `Thread.sleep`, `Object.wait`, `Thread.join` và nhiều phương thức của `BlockingQueue` phản hồi interrupt bằng cách ném `InterruptedException`. Khi exception này được truyền lên tầng gọi, tầng đó có thể quyết định kết thúc tác vụ. Nếu không thể truyền exception ra ngoài, hãy khôi phục trạng thái interrupt:
+Blocking methods like `Thread.sleep`, `Object.wait`, `Thread.join`, and many `BlockingQueue` methods respond to interrupts by throwing `InterruptedException`. When this exception is propagated to callers, those layers can decide to terminate the task. If you cannot propagate the exception outward, restore the interrupt status:
 
 ```java
 try {
@@ -65,21 +65,21 @@ try {
 }
 ```
 
-Đối với các thao tác I/O của `InterruptibleChannel`, tín hiệu interrupt được biểu diễn bằng một exception I/O khác; không nên chờ `InterruptedException` từ `read()` hoặc `write()` của channel.
+For `InterruptibleChannel` I/O operations, the interrupt signal is represented by a different I/O exception; do not expect `InterruptedException` from a channel's `read()` or `write()`.
 
-## 3. I/O trên InterruptibleChannel
+## 3. I/O on InterruptibleChannel
 
-`java.nio.channels.InterruptibleChannel` là hợp đồng cho các channel có thể bị đóng do interruption. Các channel như `SocketChannel`, `FileChannel` và `DatagramChannel` triển khai hợp đồng này.
+`java.nio.channels.InterruptibleChannel` defines the contract for channels that can be closed due to interruption. Channels such as `SocketChannel`, `FileChannel`, and `DatagramChannel` implement this contract.
 
-Theo hợp đồng của `InterruptibleChannel`, nếu một thread bị interrupt khi đang block trong thao tác I/O trên channel:
+Under the `InterruptibleChannel` contract, if a thread is interrupted while blocked in an I/O operation on the channel:
 
-1. Channel bị đóng.
-2. Trạng thái interrupt của thread được đặt.
-3. Thao tác I/O kết thúc bằng `ClosedByInterruptException`.
+1. The channel is closed.
+2. The thread's interrupt status is set.
+3. The I/O operation terminates with `ClosedByInterruptException`.
 
-`ClosedByInterruptException` là một subclass của `AsynchronousCloseException`. Nó cho biết channel bị đóng do chính thread đang thực hiện I/O nhận interrupt.
+`ClosedByInterruptException` is a subclass of `AsynchronousCloseException`. It indicates that the channel was closed because the very thread performing I/O received an interrupt.
 
-Ví dụ đọc từ `SocketChannel` ở chế độ blocking:
+Example reading from `SocketChannel` in blocking mode:
 
 ```java
 import java.io.IOException;
@@ -99,33 +99,33 @@ static void readFromServer() throws IOException {
             buffer.clear();
         }
     } catch (ClosedByInterruptException e) {
-        // Channel đã bị đóng và interrupt status đã được đặt.
-        // Truyền tiếp để tầng gọi nhận biết thao tác I/O bị hủy.
+        // Channel has been closed and interrupt status is set.
+        // Propagate so the caller recognizes the I/O operation was canceled.
         throw e;
     }
 }
 
 static void consume(ByteBuffer buffer) {
-    // Xử lý dữ liệu đã đọc.
+    // Process data read.
 }
 ```
 
-Khi `channel.read(buffer)` đang block và thread bị interrupt, channel bị đóng. Khối `try-with-resources` vẫn đảm bảo đóng tài nguyên khi thoát khỏi phương thức; việc đóng thêm một lần trên channel đã đóng là an toàn.
+When `channel.read(buffer)` is blocked and the thread is interrupted, the channel is closed. The `try-with-resources` block still ensures resource cleanup when exiting the method; closing an already-closed channel a second time is safe.
 
-### Phân biệt các exception khi channel kết thúc
+### Distinguishing exceptions when a channel closes
 
-| Tình huống | Kết quả thường gặp |
+| Situation | Typical outcome |
 |---|---|
-| Thread đang block trong channel I/O nhận interrupt | `ClosedByInterruptException`; interrupt status được đặt và channel đóng |
-| Một thread khác đóng channel trong khi thread hiện tại đang block I/O | `AsynchronousCloseException` |
-| Gọi thao tác trên channel đã đóng trước đó | Thường là `ClosedChannelException` |
-| Đọc từ channel và đầu vào đã kết thúc bình thường | Phương thức đọc có thể trả `-1`, tùy loại channel |
+| Thread blocked in channel I/O receives an interrupt | `ClosedByInterruptException`; interrupt status is set and channel closes |
+| Another thread closes the channel while the current thread is blocked in I/O | `AsynchronousCloseException` |
+| Invoking an operation on an already closed channel | Typically `ClosedChannelException` |
+| Reading from a channel and input ends normally | The read method may return `-1`, depending on channel type |
 
-Không gộp mọi trường hợp thành `InterruptedException`. Với channel, `ClosedByInterruptException` là tín hiệu quan trọng để nhận diện việc I/O bị ngắt do interrupt.
+Do not lump every case together as `InterruptedException`. For channels, `ClosedByInterruptException` is a key signal for identifying I/O aborted due to interruption.
 
-## 4. Truyền cancellation từ Future tới I/O
+## 4. Propagating cancellation from Future to I/O
 
-Khi task được submit vào executor, `Future.cancel(true)` yêu cầu hủy task. Nếu task đang chạy, tham số `true` cho phép executor gửi interrupt tới thread thực thi task. Nếu task đang block trên `InterruptibleChannel`, interrupt có thể khiến channel đóng và I/O ném `ClosedByInterruptException`.
+When a task is submitted to an executor, `Future.cancel(true)` requests canceling the task. If the task is running, the `true` argument lets the executor send an interrupt to the executing thread. If the task is blocked on an `InterruptibleChannel`, the interrupt can close the channel and make I/O throw `ClosedByInterruptException`.
 
 ```java
 import java.io.IOException;
@@ -150,22 +150,22 @@ try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
         }
     });
 
-    // Khi nghiệp vụ không cần kết quả đọc nữa:
+    // When business logic no longer needs the read result:
     readTask.cancel(true);
 }
 ```
 
-`cancel(true)` là yêu cầu hủy, không phải bảo đảm task đã dừng ngay khi phương thức trả về. `Future` chuyển sang trạng thái cancelled; thread đang chạy nhận interrupt và phải có cơ hội thoát khỏi thao tác blocking cũng như hoàn tất cleanup. Nếu task dùng API I/O không hỗ trợ interruption, nó có thể tiếp tục chạy.
+`cancel(true)` is a cancellation request, not a guarantee that the task has already stopped when the method returns. The `Future` transitions to the cancelled state; the running thread receives an interrupt and must get a chance to exit the blocking operation and complete cleanup. If the task uses an I/O API that does not support interruption, it may keep running.
 
-Nếu cần quan sát lỗi nghiệp vụ của task chưa bị hủy, giữ `Future` và gọi `get()`. Khi `cancel(true)` thành công, lời gọi `get()` ném `CancellationException`; nó không trả về `ClosedByInterruptException` của worker. Exception ở worker là nguyên nhân ở tầng I/O, còn `CancellationException` là trạng thái ở API `Future`.
+If you need to observe business errors of an uncanceled task, hold the `Future` and call `get()`. When `cancel(true)` succeeds, `get()` throws `CancellationException`; it does not return the worker's `ClosedByInterruptException`. The worker exception is the I/O-layer cause, while `CancellationException` is the `Future` API status.
 
-`ExecutorService.shutdownNow()` cũng yêu cầu interrupt các task đang chạy. Ngược lại, `shutdown()` và `ExecutorService.close()` thực hiện shutdown có trật tự, cho task đã submit tiếp tục hoàn tất; không dùng chúng với kỳ vọng interrupt ngay các lời gọi I/O đang block.
+`ExecutorService.shutdownNow()` also attempts to interrupt running tasks. In contrast, `shutdown()` and `ExecutorService.close()` perform an orderly shutdown, allowing submitted tasks to complete; do not call them expecting immediate interruption of blocked I/O calls.
 
-## 5. Đóng channel từ thread sở hữu để hủy I/O
+## 5. Closing a channel from the owning thread to cancel I/O
 
-Không phải lúc nào thread đang chờ I/O cũng là nơi nhận được interrupt. Một cách hủy khác là thread quản lý tài nguyên đóng channel. Nếu một thread đang block trên channel và thread khác gọi `close()`, thao tác đang chờ sẽ được đánh thức và thường kết thúc bằng `AsynchronousCloseException`.
+The thread waiting on I/O is not always the one that receives an interrupt. Another way to cancel is for the resource-managing thread to close the channel. If one thread is blocked on a channel and another calls `close()`, the waiting operation is woken up and typically ends with `AsynchronousCloseException`.
 
-Mẫu này hữu ích khi một thành phần sở hữu channel và cần hủy hoạt động của worker:
+This pattern is useful when a component owns the channel and needs to cancel worker activity:
 
 ```java
 import java.io.IOException;
@@ -189,10 +189,10 @@ final class ChannelReader implements Runnable {
                 buffer.clear();
             }
         } catch (ClosedByInterruptException e) {
-            // Interrupt status đã được đặt; channel bị đóng do interrupt.
+            // Interrupt status is set; channel was closed due to interrupt.
             handleCancellation(e);
         } catch (AsynchronousCloseException e) {
-            // Một thread khác đã đóng channel trong khi worker đang chờ.
+            // Another thread closed the channel while the worker was waiting.
             handleCancellation(e);
         } catch (IOException e) {
             handleReadFailure(e);
@@ -204,35 +204,35 @@ final class ChannelReader implements Runnable {
     }
 
     private void handleReadFailure(IOException error) {
-        // Ghi nhận hoặc chuyển lỗi lên tầng gọi.
+        // Log or propagate error to caller.
     }
 
     private void handleCancellation(IOException reason) {
-        // Dọn dẹp hoặc ghi nhận cancellation theo chính sách ứng dụng.
+        // Clean up or record cancellation per application policy.
     }
 }
 ```
 
-Khi `cancel()` đóng channel, worker đang đọc có thể nhận `AsynchronousCloseException`. Nếu worker bị interrupt, nó có thể nhận `ClosedByInterruptException`. Cả hai trường hợp đều cần được xem xét trong logic cleanup và logging; không nên ghi nhận chúng như lỗi kết nối thông thường nếu đó là kết quả của một yêu cầu hủy có chủ đích.
+When `cancel()` closes the channel, the reading worker may receive `AsynchronousCloseException`. If the worker itself is interrupted, it may receive `ClosedByInterruptException`. Both cases should be accounted for in cleanup and logging logic; do not treat them as ordinary connection failures if they result from an intentional cancellation request.
 
-Đóng channel là hành động ảnh hưởng tới tất cả người dùng channel đó. Nếu nhiều task chia sẻ cùng một channel, hủy một task bằng cách đóng channel có thể làm các task khác thất bại. Cách thiết kế dễ kiểm soát nhất là để task sở hữu channel riêng hoặc có một thành phần quản lý vòng đời channel rõ ràng.
+Closing a channel affects every user of that channel. If multiple tasks share one channel, canceling one task by closing the channel can cause other tasks to fail. The most controllable design is for each task to own its own channel or to have a single component explicitly managing channel lifecycles.
 
-## 6. Socket API và khác biệt giữa platform thread với virtual thread
+## 6. Socket APIs and differences between platform threads and virtual threads
 
-Không phải API socket nào cũng có cùng hành vi interruption trên mọi loại thread. Java 21 có hỗ trợ riêng cho blocking socket I/O chạy trên virtual thread.
+Not every socket API exhibits identical interruption behavior across all thread types. Java 21 includes dedicated support for blocking socket I/O running on virtual threads.
 
-| API và môi trường | Hành vi khi thread bị interrupt lúc đang block |
+| API and environment | Behavior when thread is interrupted while blocked |
 |---|---|
-| `SocketChannel`/`FileChannel` triển khai `InterruptibleChannel` | Channel đóng; thao tác I/O ném `ClosedByInterruptException`; interrupt status được đặt |
-| `Selector.select()` | Trả về ngay và giữ interrupt status; không đồng nghĩa mọi channel đã đăng ký bị đóng |
-| Blocking I/O của `Socket`, `ServerSocket`, `DatagramSocket` trên virtual thread trong Java 21 | Virtual thread được đánh thức; socket tương ứng bị đóng và thao tác kết thúc bằng `SocketException` |
-| Blocking I/O trên các API `InputStream`/`Reader` tổng quát | Không có bảo đảm chung rằng `Thread.interrupt()` sẽ hủy lời gọi I/O |
+| `SocketChannel`/`FileChannel` implementing `InterruptibleChannel` | Channel closes; I/O operation throws `ClosedByInterruptException`; interrupt status is set |
+| `Selector.select()` | Returns immediately and preserves interrupt status; does not automatically close registered channels |
+| Blocking I/O of `Socket`, `ServerSocket`, `DatagramSocket` on virtual threads in Java 21 | Virtual thread is woken up; corresponding socket is closed and operation fails with `SocketException` |
+| Blocking I/O on general `InputStream`/`Reader` APIs | No general guarantee that `Thread.interrupt()` will abort the I/O call |
 
-JEP 444 bổ sung khả năng interrupt các thao tác blocking trên socket khi được gọi từ virtual thread, gồm `Socket.connect`, đọc từ `Socket.getInputStream()`, ghi vào `Socket.getOutputStream()`, `ServerSocket.accept()` và `DatagramSocket.receive()`. Nếu virtual thread bị interrupt trong lúc chờ một trong các thao tác này, thread được đánh thức bằng `SocketException` và socket tương ứng bị đóng. Hành vi này giúp cancellation hoạt động tự nhiên hơn trong mã blocking viết theo kiểu tuần tự.
+JEP 444 added interruptibility for blocking socket operations when invoked from virtual threads, including `Socket.connect`, reading from `Socket.getInputStream()`, writing to `Socket.getOutputStream()`, `ServerSocket.accept()`, and `DatagramSocket.receive()`. If a virtual thread is interrupted while waiting in one of these operations, the thread is woken up with `SocketException` and the corresponding socket is closed. This behavior helps cancellation work more naturally in sequential blocking code.
 
-Không suy rộng hành vi của virtual thread sang platform thread. Với blocking I/O của `java.net.Socket` trên platform thread, hãy dùng `Socket.close()` từ thành phần sở hữu hoặc timeout phù hợp để đánh thức lời gọi đang chờ; không giả định `Thread.interrupt()` đơn thuần sẽ hủy được mọi lời gọi.
+Do not extrapolate virtual thread behavior to platform threads. For `java.net.Socket` blocking I/O on platform threads, use `Socket.close()` from the owning component or an appropriate timeout to wake a waiting call; do not assume `Thread.interrupt()` alone cancels every call.
 
-Ví dụ với virtual thread:
+Example with a virtual thread:
 
 ```java
 import java.io.IOException;
@@ -245,22 +245,22 @@ Thread client = Thread.ofVirtual().start(() -> {
         int value = socket.getInputStream().read();
         System.out.println(value);
     } catch (IOException e) {
-        // Có thể là SocketException do virtual thread bị interrupt.
+        // May be SocketException caused by interrupting the virtual thread.
         handleSocketFailure(e);
     }
 });
 
-// Khi không cần client tiếp tục đọc:
+// When the client no longer needs to continue reading:
 client.interrupt();
 ```
 
-Nếu cần phân biệt cancellation với lỗi mạng, tầng ứng dụng nên theo dõi trạng thái yêu cầu hủy và phân loại exception dựa trên ngữ cảnh đó. Không nên xem mọi `SocketException` là cancellation, vì lỗi kết nối hoặc lỗi socket khác cũng có thể tạo ra exception này.
+If you need to distinguish cancellation from network errors, the application layer should track cancellation request state and classify exceptions based on that context. Do not treat every `SocketException` as cancellation, because connection failures or other socket errors can also raise this exception.
 
-## 7. Selector và thao tác I/O non-blocking
+## 7. Selector and non-blocking I/O operations
 
-Với `SelectableChannel` ở chế độ non-blocking, thao tác đọc/ghi thường trả về ngay thay vì chờ dữ liệu. Một thread có thể đợi sự kiện bằng `Selector.select()`.
+With a `SelectableChannel` in non-blocking mode, read/write operations usually return immediately rather than waiting for data. A thread can wait for readiness events using `Selector.select()`.
 
-Nếu thread đang block trong `select()` nhận interrupt, `select()` trả về ngay và trạng thái interrupt được đặt. Cơ chế này tương tự việc gọi `wakeup()` để đánh thức selector, nhưng không có nghĩa các channel đã đăng ký bị đóng:
+If a thread blocked in `select()` receives an interrupt, `select()` returns immediately and the interrupt status is set. This mechanism is similar to calling `wakeup()` to wake the selector, though it does not mean registered channels are closed:
 
 ```java
 import java.nio.channels.Selector;
@@ -282,23 +282,23 @@ try (Selector selector = Selector.open()) {
 }
 ```
 
-Ứng dụng dùng selector cần kiểm tra interrupt status sau khi `select()` trả về và kết thúc vòng lặp theo chính sách cancellation. Nếu muốn đóng các channel đã đăng ký, cần thực hiện cleanup riêng. Với ứng dụng cần deadline hoặc timeout, có thể dùng `select(timeout)` và kiểm tra lại trạng thái công việc sau mỗi lần thức dậy.
+Applications using a selector must check interrupt status after `select()` returns and exit the loop according to cancellation policy. If registered channels need to be closed, perform cleanup separately. For applications requiring deadlines or timeouts, use `select(timeout)` and re-check work status after each wakeup.
 
-## 8. Khi API I/O không hỗ trợ interruption
+## 8. When I/O APIs do not support interruption
 
-Các API I/O truyền thống như `InputStream.read()` hoặc `Reader.read()` không đưa ra một bảo đảm chung rằng interrupt sẽ đánh thức thread đang chờ. Hành vi thực tế phụ thuộc implementation và loại tài nguyên. Với socket I/O trên platform thread, đóng socket từ thread quản lý là cách hủy được hỗ trợ; với một số nguồn dữ liệu khác, cần dùng timeout hoặc API có cơ chế hủy riêng.
+Traditional I/O APIs such as `InputStream.read()` or `Reader.read()` provide no universal guarantee that an interrupt will wake a waiting thread. Actual behavior depends on the implementation and resource type. For socket I/O on platform threads, closing the socket from a managing thread is the supported cancellation method; for some other data sources, use timeouts or APIs with dedicated cancellation mechanisms.
 
-Các hướng xử lý thường dùng:
+Common approaches include:
 
-- **Đóng tài nguyên từ thread sở hữu:** đóng `Socket`, channel hoặc stream để giải phóng thread đang chờ, theo hợp đồng của API cụ thể.
-- **Đặt timeout:** dùng timeout kết nối/đọc mà API hỗ trợ để lời gọi có thể kết thúc trong thời gian giới hạn.
-- **Dùng NIO interruptible channel:** chọn `SocketChannel`, `FileChannel` hoặc channel phù hợp khi muốn dùng interrupt như một tín hiệu hủy.
-- **Dùng API asynchronous có cancellation riêng:** theo dõi `Future` hoặc handle trả về từ API đó và gọi phương thức hủy/đóng được tài liệu hóa.
-- **Chia nhỏ công việc:** nếu API cho phép đọc theo từng phần, kiểm tra trạng thái interrupt giữa các lần đọc; cách này không giải phóng được một lần đọc đang block nếu bản thân lời gọi không hỗ trợ hủy.
+- **Closing the resource from the owning thread:** close the `Socket`, channel, or stream to release the waiting thread, following the specific API contract.
+- **Setting timeouts:** use connect/read timeouts supported by the API so calls finish within bounded time.
+- **Using NIO interruptible channels:** choose `SocketChannel`, `FileChannel`, or suitable channels when you want interrupts to act as a cancellation signal.
+- **Using asynchronous APIs with dedicated cancellation:** track the `Future` or handle returned by the API and invoke documented cancel/close methods.
+- **Chunking work:** if the API supports chunked reads, check interrupt status between reads; this does not unblock an individual blocked read if the call itself lacks cancellation support.
 
-Không bọc một API không interruptible trong `Future` rồi cho rằng `cancel(true)` sẽ tự giải phóng I/O. `Future.cancel(true)` chỉ gửi tín hiệu interrupt; API đang block vẫn phải hỗ trợ hoặc phải được đóng bằng một cơ chế khác.
+Do not wrap a non-interruptible API in a `Future` and assume `cancel(true)` will automatically abort I/O. `Future.cancel(true)` only sends an interrupt signal; the blocked API must still support it or be closed through another mechanism.
 
-Ví dụ, với `Socket` chạy trên platform thread, có thể đặt timeout cho kết nối và thao tác đọc:
+For instance, with `Socket` running on a platform thread, you can set timeouts for connect and read operations:
 
 ```java
 import java.io.IOException;
@@ -312,20 +312,20 @@ try (Socket socket = new Socket()) {
 }
 ```
 
-`connect(..., timeout)` giới hạn thời gian thiết lập kết nối; `setSoTimeout` giới hạn thời gian chờ cho thao tác đọc từ socket. Khi hết thời gian, thao tác đọc ném `SocketTimeoutException`. Timeout giúp lời gọi tự kết thúc trong thời gian hữu hạn, nhưng không giống interrupt và không tự biểu diễn một yêu cầu cancellation của nghiệp vụ.
+`connect(..., timeout)` bounds connection establishment time; `setSoTimeout` bounds read wait time on the socket. Upon expiration, the read throws `SocketTimeoutException`. Timeouts help calls terminate in finite time, but they are not the same as interrupts and do not by themselves represent a business cancellation request.
 
-## 9. Nguyên tắc xử lý exception và cleanup
+## 9. Exception handling and cleanup principles
 
-Khi truyền cancellation qua nhiều tầng, cần giữ nguyên ý nghĩa của tín hiệu hủy:
+When propagating cancellation across layers, preserve the meaning of the cancellation signal:
 
-1. Không bắt `InterruptedException` rồi bỏ qua. Nếu không thể truyền tiếp, khôi phục trạng thái interrupt bằng `Thread.currentThread().interrupt()`.
-2. Với `ClosedByInterruptException`, hợp đồng channel đã đặt interrupt status. Hãy truyền tiếp hoặc chuyển thành trạng thái cancellation của ứng dụng mà không xóa cờ interrupt.
-3. Phân biệt `AsynchronousCloseException` do một thread khác đóng tài nguyên với `ClosedByInterruptException` do thread đang I/O bị interrupt.
-4. Đặt việc đóng channel/socket trong thành phần sở hữu vòng đời tài nguyên. Không để nhiều task cùng đóng một tài nguyên mà không có quy tắc rõ ràng.
-5. Đảm bảo `finally` hoặc try-with-resources giải phóng buffer, channel, socket và tài nguyên liên quan khi task kết thúc bất thường.
-6. Không tìm cách cưỡng bức kết thúc thread. Cancellation an toàn cần dựa vào interrupt, đóng tài nguyên theo đúng hợp đồng hoặc cơ chế hủy riêng của API.
+1. Do not catch `InterruptedException` and ignore it. If you cannot propagate it, restore interrupt status via `Thread.currentThread().interrupt()`.
+2. With `ClosedByInterruptException`, the channel contract has already set interrupt status. Propagate it or convert it into an application cancellation state without clearing the interrupt flag.
+3. Distinguish `AsynchronousCloseException` (another thread closed the resource) from `ClosedByInterruptException` (the I/O thread itself was interrupted).
+4. Place channel/socket closing in the component owning the resource lifecycle. Avoid letting multiple tasks close the same resource without clear rules.
+5. Ensure `finally` or try-with-resources frees buffers, channels, sockets, and related resources when a task terminates abnormally.
+6. Never attempt to forcibly kill threads. Safe cancellation relies on interruption, closing resources per contract, or API-specific cancellation mechanisms.
 
-Ví dụ giữ đúng interrupt status khi chuyển exception sang tầng ứng dụng:
+Example preserving interrupt status when passing exceptions to the application layer:
 
 ```java
 static void readData(SocketChannel channel) throws IOException {
@@ -335,33 +335,33 @@ static void readData(SocketChannel channel) throws IOException {
             buffer.clear();
         }
     } catch (ClosedByInterruptException e) {
-        // Interrupt status đã được đặt theo hợp đồng InterruptibleChannel.
+        // Interrupt status is already set per the InterruptibleChannel contract.
         throw e;
     }
 }
 ```
 
-Không cần gọi `Thread.currentThread().interrupt()` lần nữa trong catch này vì channel đã đặt trạng thái interrupt. Nếu tầng xử lý khác chủ động xóa trạng thái bằng `Thread.interrupted()`, tầng đó phải có lý do rõ ràng và tự chịu trách nhiệm truyền tiếp thông tin cancellation.
+There is no need to call `Thread.currentThread().interrupt()` again in this catch block because the channel already set the interrupt status. If another layer deliberately clears the flag via `Thread.interrupted()`, that layer must have a clear reason and take responsibility for propagating the cancellation information onward.
 
-## 10. Checklist truyền cancellation qua I/O
+## 10. Checklist for propagating cancellation through I/O
 
-- [ ] Đã xác định API I/O cụ thể có hỗ trợ interruption hay không.
-- [ ] Với `InterruptibleChannel`, đã xử lý `ClosedByInterruptException` và hiểu rằng channel bị đóng.
-- [ ] Đã phân biệt interrupt với việc một thread khác gọi `close()`.
-- [ ] Đã hiểu `Future.cancel(true)` chỉ gửi yêu cầu interrupt, không bảo đảm task dừng ngay.
-- [ ] Không dùng `shutdown()` hoặc `ExecutorService.close()` với kỳ vọng interrupt task đang chạy.
-- [ ] Với socket I/O, đã xét riêng platform thread và virtual thread theo Java 21.
-- [ ] Với selector, kiểm tra interrupt status sau khi `select()` trả về và cleanup channel riêng.
-- [ ] Với API không hỗ trợ interruption, đã có timeout hoặc cơ chế đóng/hủy riêng.
-- [ ] Không nuốt `InterruptedException` hoặc xóa interrupt status ngoài ý muốn.
-- [ ] Tài nguyên có chủ sở hữu rõ ràng và luôn được đóng khi cancellation xảy ra.
+- [ ] Verify whether the specific I/O API supports interruption.
+- [ ] For `InterruptibleChannel`, handle `ClosedByInterruptException` and understand that the channel has been closed.
+- [ ] Distinguish interruption from another thread calling `close()`.
+- [ ] Understand that `Future.cancel(true)` only sends an interrupt request and does not guarantee immediate task termination.
+- [ ] Do not call `shutdown()` or `ExecutorService.close()` expecting running tasks to be interrupted.
+- [ ] For socket I/O, account separately for platform threads vs. virtual threads in Java 21.
+- [ ] With selectors, check interrupt status after `select()` returns and clean up channels separately.
+- [ ] For non-interruptible APIs, configure timeouts or an explicit close/cancel mechanism.
+- [ ] Do not swallow `InterruptedException` or unintentionally clear interrupt status.
+- [ ] Resources have clear ownership and are always closed when cancellation occurs.
 
-## Tài liệu tham khảo
+## References
 
-- [InterruptibleChannel — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/InterruptibleChannel.html): hợp đồng đóng channel và `ClosedByInterruptException` khi thread đang block nhận interrupt.
-- [ClosedByInterruptException — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/ClosedByInterruptException.html): exception báo channel bị đóng do interruption.
-- [AsynchronousCloseException — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousCloseException.html): exception khi channel bị đóng trong lúc thread khác đang block I/O.
-- [Selector — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/Selector.html): hành vi `select()` khi thread bị interrupt hoặc selector được wakeup.
-- [Socket — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/Socket.html): blocking socket I/O, timeout và hành vi đóng socket.
-- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444): hỗ trợ interrupt cho blocking socket I/O trên virtual thread trong Java 21.
-- [Future — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): hợp đồng `cancel(boolean)` và trạng thái cancellation của task.
+- [InterruptibleChannel — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/InterruptibleChannel.html): contract for closing channels and `ClosedByInterruptException` when a blocked thread is interrupted.
+- [ClosedByInterruptException — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/ClosedByInterruptException.html): exception indicating a channel was closed due to interruption.
+- [AsynchronousCloseException — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/AsynchronousCloseException.html): exception thrown when a channel is closed while another thread is blocked in I/O.
+- [Selector — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/channels/Selector.html): `select()` behavior when a thread is interrupted or the selector is woken up.
+- [Socket — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/net/Socket.html): blocking socket I/O, timeouts, and socket close behavior.
+- [JEP 444: Virtual Threads](https://openjdk.org/jeps/444): interrupt support for blocking socket I/O on virtual threads in Java 21.
+- [Future — Java SE 21 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html): `cancel(boolean)` contract and task cancellation state.

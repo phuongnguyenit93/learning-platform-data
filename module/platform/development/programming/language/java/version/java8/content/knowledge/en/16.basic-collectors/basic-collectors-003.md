@@ -1,14 +1,14 @@
-# `Collectors.toCollection()` và chọn cấu trúc lưu trữ (Java 8+)
+# `Collectors.toCollection()` and Choosing Storage Structures (Java 8+)
 
-`Collectors.toCollection(...)` là **collector** dùng với `Stream.collect(...)` để gom các phần tử vào **kiểu `Collection` do bạn chủ động chọn**. Đây là một terminal operation: nó tiêu thụ stream, tạo collection kết quả và cho phép sử dụng các thao tác của cấu trúc đó sau khi thu thập.
+`Collectors.toCollection(...)` is a **collector** used with `Stream.collect(...)` to gather elements into **a `Collection` type that you explicitly choose**. It is a terminal operation: it consumes the stream, creates the resulting collection, and allows you to use that structure's operations after collection.
 
-Bài học tập trung vào câu hỏi thực tế: khi kết quả của một stream cần giữ trùng lặp, loại trùng, giữ thứ tự xuất hiện, sắp xếp, hoặc xử lý như hàng đợi thì nên chọn `ArrayList`, `HashSet`, `LinkedHashSet`, `TreeSet`, `ArrayDeque` hay `EnumSet`? Các lớp và API được trình bày đều còn được hỗ trợ trong Java hiện đại. Mọi ví dụ chính dùng API có từ Java 8; các lựa chọn xuất hiện ở Java mới hơn được ghi rõ phiên bản.
+This lesson focuses on the practical question: when a stream's result needs to preserve duplicates, deduplicate, preserve encounter order, sort, or behave like a queue, should you choose `ArrayList`, `HashSet`, `LinkedHashSet`, `TreeSet`, `ArrayDeque`, or `EnumSet`? All classes and APIs presented are still supported in modern Java. All main examples use APIs available since Java 8; options introduced in newer Java versions are explicitly noted with their version.
 
-## 1. Vì sao cần `toCollection`?
+## 1. Why Do We Need `toCollection`?
 
-Một stream không phải là nơi lưu dữ liệu lâu dài: nó mô tả chuỗi xử lý rồi được **tiêu thụ đúng một lần** khi gọi terminal operation như `collect`. Để dùng kết quả trong chương trình, bạn có thể gom các phần tử đã xử lý vào một collection.
+A stream is not a place for long-term data storage: it describes a processing pipeline and is **consumed exactly once** when a terminal operation like `collect` is called. To use the results in your program, you can gather the processed elements into a collection.
 
-Ví dụ, cùng dữ liệu đầu vào:
+For example, with the same input data:
 
 ```java
 List<String> words = Arrays.asList("beta", "alpha", "beta", "gamma", "alpha");
@@ -23,100 +23,100 @@ TreeSet<String> sortedUnique = words.stream()
     .collect(Collectors.toCollection(TreeSet::new));
 ```
 
-Ba cấu trúc tạo ra ba kết quả khác nhau:
+The three structures produce three different results:
 
-- `ArrayList` → `[beta, alpha, beta, gamma, alpha]`: **giữ mọi phần tử**, bao gồm phần tử trùng nhau, theo thứ tự gặp trong stream có thứ tự.
-- `LinkedHashSet` → `[beta, alpha, gamma]`: **loại phần tử trùng**, giữ thứ tự xuất hiện đầu tiên.
-- `TreeSet` → `[alpha, beta, gamma]`: **loại phần tử trùng và sắp xếp** theo thứ tự tự nhiên của `String`.
+- `ArrayList` → `[beta, alpha, beta, gamma, alpha]`: **keeps every element**, including duplicates, in the encounter order of an ordered stream.
+- `LinkedHashSet` → `[beta, alpha, gamma]`: **removes duplicates**, preserving first-seen order.
+- `TreeSet` → `[alpha, beta, gamma]`: **removes duplicates and sorts** according to the natural ordering of `String`.
 
-**Điểm mấu chốt:** `toCollection` không tự quyết định quy tắc loại trùng, thứ tự khi lặp, hay cách truy cập kết quả; các quy tắc đó đến từ **cấu trúc lưu trữ** được bạn cấp cho collector.
+**Key takeaway:** `toCollection` does not decide deduplication rules, iteration order, or how results are accessed; those rules come from **the storage structure** you supply to the collector.
 
-## 2. Cơ chế: cung cấp factory tạo collection
+## 2. Mechanism: Providing a Collection Factory
 
-Dạng API:
+API form:
 
 ```java
-// Chữ ký rút gọn để giải thích kiểu generic:
+// Abbreviated signature to explain generic types:
 static <T, C extends Collection<T>>
 Collector<T, ?, C> toCollection(Supplier<C> collectionFactory)
 ```
 
-- `T`: kiểu phần tử stream.
-- `C`: kiểu collection kết quả, phải là một subtype của `Collection<T>`.
-- `Supplier<C>`: hàm **tạo một collection mới và rỗng** để chứa các phần tử.
-- `collect(...)` dùng collector để nhận các phần tử, tích lũy vào collection và ghép các kết quả bộ phận nếu cần.
+- `T`: the stream element type.
+- `C`: the result collection type, which must be a subtype of `Collection<T>`.
+- `Supplier<C>`: a function that **creates a new, empty collection** to hold the elements.
+- `collect(...)` uses the collector to accept elements, accumulate them into the collection, and merge partial results if needed.
 
-Cách viết phổ biến nhất là **constructor reference**:
+The most common style is a **constructor reference**:
 
 ```java
 ArrayList<Integer> values = Stream.of(3, 1, 3)
     .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Tương đương cách truyền lambda tạo đối tượng mới:
+Equivalent to passing a lambda that creates a new object:
 
 ```java
 ArrayList<Integer> values = Stream.of(3, 1, 3)
     .collect(Collectors.toCollection(() -> new ArrayList<>()));
 ```
 
-Đây là **hai ví dụ độc lập** (không khai báo cả hai biến `values` trong cùng phạm vi).
+These are **two independent examples** (do not declare both `values` variables in the same scope).
 
-Nếu có lý do để đặt kích thước khởi tạo cho `ArrayList`, factory cũng có thể nhận cấu hình:
+If there is a reason to set an initial capacity for `ArrayList`, the factory can also accept configuration:
 
 ```java
 ArrayList<String> result = words.stream()
     .collect(Collectors.toCollection(() -> new ArrayList<>(64)));
 ```
 
-Số `64` là **capacity ban đầu**, không phải số phần tử hay giới hạn tối đa; `ArrayList` ban đầu vẫn rỗng và có thể mở rộng. Chỉ dùng tối ưu hóa này khi có căn cứ về quy mô dữ liệu; mặc định `ArrayList::new` thường đủ.
+The number `64` is the **initial capacity**, not the element count or a maximum limit; the `ArrayList` starts empty and can still grow. Only use this optimization when justified by data scale; by default, `ArrayList::new` is usually sufficient.
 
-**Không dùng chung một collection đã tạo sẵn làm factory:**
+**Do not share a pre-created collection as the factory:**
 
 ```java
 ArrayList<String> shared = new ArrayList<>();
 
-// Sai về hợp đồng factory: cùng một instance có thể được dùng lại.
+// Violates the factory contract: the same instance could be reused.
  // words.parallelStream().collect(Collectors.toCollection(() -> shared));
 ```
 
-Collector có thể gọi factory **nhiều lần**, đặc biệt trong parallel stream. Mỗi lần gọi phải cho ra **instance mới, rỗng, độc lập**. Cấu trúc chọn làm kết quả cũng **không tự trở thành thread-safe** chỉ vì pipeline được chạy song song.
+The collector may invoke the factory **multiple times**, especially in a parallel stream. Each call must produce a **new, empty, independent instance**. Nor does the chosen result structure **automatically become thread-safe** just because the pipeline runs in parallel.
 
-## 3. Bảng chọn cấu trúc lưu trữ theo nhu cầu
+## 3. Storage Structure Selection Table by Requirement
 
-| Nhu cầu chính | Factory cho `toCollection` | Quy tắc dữ liệu và thứ tự |
+| Primary Requirement | Factory for `toCollection` | Data and Ordering Rules |
 | --- | --- | --- |
-| Danh sách, có thể có trùng, truy cập theo chỉ số | `ArrayList::new` | Giữ trùng và thứ tự gặp, truy cập `get(index)` nhanh |
-| Loại trùng, không cần thứ tự lặp xác định | `HashSet::new` | Loại trùng dựa trên `equals/hashCode`; không bảo đảm thứ tự lặp |
-| Loại trùng nhưng vẫn giữ thứ tự xuất hiện đầu tiên | `LinkedHashSet::new` | Loại trùng theo `equals/hashCode` và giữ thứ tự chèn |
-| Tập hợp duy nhất và được sắp xếp | `TreeSet::new` hoặc lambda truyền `Comparator` | Sắp xếp và xác định trùng theo phép so sánh |
-| Cần queue/deque/stack sau khi gom | `ArrayDeque::new` | Giữ các phần tử theo thứ tự chèn, cho phép trùng, cấm `null` |
-| Tập giá trị thuộc một kiểu `enum` | `() -> EnumSet.noneOf(Status.class)` | Set dành cho enum; lặp theo thứ tự khai báo enum |
+| List, duplicates allowed, indexed access | `ArrayList::new` | Preserves duplicates and encounter order; fast `get(index)` access |
+| Deduplicate, deterministic iteration order not needed | `HashSet::new` | Deduplicates via `equals/hashCode`; no iteration order guarantee |
+| Deduplicate while preserving first-seen order | `LinkedHashSet::new` | Deduplicates via `equals/hashCode` and preserves insertion order |
+| Unique and sorted set | `TreeSet::new` or lambda passing `Comparator` | Sorts and determines duplicates by comparison |
+| Need queue/deque/stack after collecting | `ArrayDeque::new` | Preserves insertion order, allows duplicates, forbids `null` |
+| Set of values belonging to an `enum` type | `() -> EnumSet.noneOf(Status.class)` | Specialized set for enums; iterates in enum declaration order |
 
-Chỉ cần nhớ một nguyên tắc: **chọn cấu trúc theo thao tác sẽ thực hiện sau khi `collect`**, không chọn theo tên collector. Với danh sách có truy cập ngẫu nhiên, `ArrayList` thường hợp lý; với queue/stack, `ArrayDeque` thường phù hợp hơn `LinkedList`. `LinkedList` vẫn là API được hỗ trợ, nhưng `get(index)` phải duyệt các nút và ít khi là lựa chọn mặc định cho hai nhu cầu trên.
+Just remember one rule: **choose the structure based on the operations you will perform after `collect`**, not by the collector's name. For lists with random access, `ArrayList` is usually sensible; for queues/stacks, `ArrayDeque` is usually better suited than `LinkedList`. `LinkedList` is still a supported API, but `get(index)` traverses nodes and is rarely the default choice for those two use cases.
 
-### Đánh đổi hiệu năng thường gặp
+### Common Performance Trade-offs
 
-- `ArrayList`: truy cập theo chỉ số thường `O(1)`; thêm cuối thường `O(1)` trung bình theo phân tích amortized; chèn/xóa ở giữa thường `O(n)` vì dịch phần tử.
-- `HashSet` và `LinkedHashSet`: `add`/`contains` thường `O(1)` trung bình nếu hash phân bố phù hợp. `LinkedHashSet` tốn thêm bộ nhớ để giữ thứ tự chèn.
-- `TreeSet`: `add`/`contains`/`remove` thường `O(log n)` và có chi phí so sánh; đổi lại dữ liệu luôn theo thứ tự của comparator.
-- `ArrayDeque`: phù hợp thao tác thêm/lấy ở hai đầu; không hỗ trợ truy cập theo chỉ số như `List`.
+- `ArrayList`: indexed access is typically `O(1)`; appending at the end is typically `O(1)` amortized; inserting/removing in the middle is typically `O(n)` due to shifting elements.
+- `HashSet` and `LinkedHashSet`: `add`/`contains` are typically `O(1)` on average given good hash distribution. `LinkedHashSet` uses extra memory to maintain insertion order.
+- `TreeSet`: `add`/`contains`/`remove` are typically `O(log n)` plus comparison cost; in return, data always stays ordered by the comparator.
+- `ArrayDeque`: suited for operations at both ends; does not support indexed access like `List`.
 
-Đây là đặc tính thường gặp, không phải lời hứa về thời gian chạy cụ thể cho mọi dữ liệu hoặc phần cứng. `collect` luôn có chi phí lưu các phần tử được giữ lại; nếu chỉ cần số lượng, tổng, min/max thì có thể dùng terminal operation tổng hợp thay vì tạo collection lớn.
+These are typical characteristics, not strict runtime promises for every dataset or hardware setup. `collect` always incurs the cost of storing retained elements; if you only need a count, sum, or min/max, you can use an aggregating terminal operation instead of building a large collection.
 
-## 4. Khi cần `List`: kiểm soát kiểu và khả năng chỉnh sửa
+## 4. When You Need a `List`: Controlling Type and Mutability
 
-`Collectors.toList()` (có từ Java 8) tạo một `List` nhưng **không cam kết** kiểu cài đặt cụ thể, khả năng sửa, khả năng tuần tự hóa hoặc thread-safety của kết quả. Vì vậy đừng ép kiểu:
+`Collectors.toList()` (since Java 8) creates a `List` but **makes no promise** about the concrete implementation class, mutability, serializability, or thread safety of the result. Therefore, do not cast it:
 
 ```java
 List<String> data = words.stream().collect(Collectors.toList());
 
-// Không được giả định:
+// Must not assume:
 // ArrayList<String> unsafe = (ArrayList<String>) words.stream()
 //     .collect(Collectors.toList());
 ```
 
-Nếu API phía sau cần **một `ArrayList` có thể chỉnh sửa**, hãy nói rõ ngay từ đầu:
+If downstream code needs **a mutable `ArrayList`**, state it explicitly from the start:
 
 ```java
 ArrayList<String> editable = words.stream()
@@ -127,40 +127,40 @@ editable.add("delta");
 editable.remove("beta");
 ```
 
-Các ví dụ `ArrayList` cho phép trùng lặp; việc gọi `remove("beta")` chỉ xóa **một lần xuất hiện đầu tiên**.
+These `ArrayList` examples allow duplicates; calling `remove("beta")` removes only **the first occurrence**.
 
-**Nếu cần kết quả không chỉnh sửa được**, hiện nay có lựa chọn khác:
+**If an unmodifiable result is needed**, modern Java offers other choices:
 
-| API | Có từ | Hợp đồng quan trọng |
+| API | Since | Key Contract |
 | --- | --- | --- |
-| `Collectors.toCollection(ArrayList::new)` | Java 8 | Chỉ định `ArrayList`, chỉnh sửa được |
-| `Collectors.toList()` | Java 8 | Kết quả là `List`, không bảo đảm loại cài đặt hay mutability |
-| `Collectors.toUnmodifiableList()` | Java 10 | `List` không chỉnh sửa được; **không nhận phần tử `null`** |
-| `Stream.toList()` | Java 16 | `List` không chỉnh sửa được; không cam kết kiểu cài đặt cụ thể |
+| `Collectors.toCollection(ArrayList::new)` | Java 8 | Specifies `ArrayList`, mutable |
+| `Collectors.toList()` | Java 8 | Result is `List`, no guarantee on implementation or mutability |
+| `Collectors.toUnmodifiableList()` | Java 10 | Unmodifiable `List`; **rejects `null` elements** |
+| `Stream.toList()` | Java 16 | Unmodifiable `List`; no promise on concrete implementation class |
 
-Ví dụ (chỉ dùng khi chạy Java 16+):
+Example (use only when running Java 16+):
 
 ```java
 List<String> view = words.stream().map(String::toUpperCase).toList();
-// view.add("NEW"); // Ném UnsupportedOperationException
+// view.add("NEW"); // Throws UnsupportedOperationException
 ```
 
-Đối với Java 8, muốn một kiểu danh sách cụ thể, có thể sửa, `toCollection(ArrayList::new)` là lựa chọn rõ ràng. Một danh sách **không chỉnh sửa được** cũng không tự biến các **đối tượng bên trong** thành bất biến.
+For Java 8, when you want a specific, mutable list type, `toCollection(ArrayList::new)` is a clear choice. An **unmodifiable** list also does not automatically make the **objects inside it** immutable.
 
-## 5. Khi cần `Set`: trùng lặp và thứ tự lặp
+## 5. When You Need a `Set`: Duplicates and Iteration Order
 
-### `HashSet`: loại trùng khi không cần thứ tự
+### `HashSet`: Deduplicating When Order Is Not Needed
 
 ```java
 HashSet<String> unique = words.stream()
     .collect(Collectors.toCollection(HashSet::new));
 ```
 
-`HashSet` dùng `equals` và `hashCode` để nhận diện phần tử trùng. Thứ tự trả về khi lặp **không được cam kết**. Đừng dựa vào thứ tự đang thấy trong một lần chạy hoặc một phiên bản JDK.
+`HashSet` uses `equals` and `hashCode` to detect duplicate elements. Iteration order **is not promised**. Do not depend on the order observed in a single run or JDK version.
 
-`Collectors.toSet()` cũng tạo `Set`, nhưng không bảo đảm implementation, mutability hay thứ tự lặp. Khi chọn `HashSet` là yêu cầu cụ thể của chương trình, `toCollection(HashSet::new)` diễn đạt đúng hợp đồng mong muốn.
+`Collectors.toSet()` also creates a `Set`, without guaranteeing implementation, mutability, or iteration order. When choosing `HashSet` is a concrete program requirement, `toCollection(HashSet::new)` states the exact intended contract.
 
-### `LinkedHashSet`: loại trùng, giữ thứ tự xuất hiện đầu tiên
+### `LinkedHashSet`: Deduplicating While Preserving First-Seen Order
 
 ```java
 LinkedHashSet<String> firstSeen = words.stream()
@@ -169,11 +169,11 @@ LinkedHashSet<String> firstSeen = words.stream()
 System.out.println(firstSeen); // [beta, alpha, gamma]
 ```
 
-`LinkedHashSet` giữ thứ tự chèn. Khi "beta" xuất hiện lần thứ hai, set **không thêm phần tử mới**, đồng thời vị trí "beta" đã có **không bị chuyển xuống cuối** do phép thêm trùng. Đây là lựa chọn phổ biến khi muốn danh sách duy nhất nhưng vẫn có thứ tự dễ giải thích.
+`LinkedHashSet` preserves insertion order. When `"beta"` appears a second time, the set **does not add a new element**, and the existing position of `"beta"` **is not moved to the end** by the duplicate insertion. This is a common choice when you want a unique collection with an easily explainable order.
 
-Lưu ý: quy tắc trên dựa vào **encounter order** của stream đầu vào. `List.stream()` thông thường có thứ tự; nguồn `HashSet.stream()` không có thứ tự encounter đáng tin để giữ nguyên "thứ tự xuất hiện" từ nguồn.
+Note: this rule relies on the **encounter order** of the input stream. `List.stream()` normally has order; a `HashSet.stream()` source does not have a reliable encounter order to preserve the original "appearance order" from a source.
 
-### `TreeSet`: tập hợp được sắp xếp
+### `TreeSet`: Sorted Set
 
 ```java
 TreeSet<String> alphabetical = words.stream()
@@ -182,7 +182,7 @@ TreeSet<String> alphabetical = words.stream()
 System.out.println(alphabetical); // [alpha, beta, gamma]
 ```
 
-`TreeSet` dùng thứ tự tự nhiên khi tạo bằng `TreeSet::new`. Phần tử phải so sánh được với nhau. Nếu muốn thứ tự riêng, truyền comparator qua factory:
+`TreeSet` uses natural ordering when created with `TreeSet::new`. Elements must be mutually comparable. If you want a custom order, pass a comparator through the factory:
 
 ```java
 TreeSet<String> byLengthThenName = words.stream()
@@ -196,26 +196,26 @@ TreeSet<String> byLengthThenName = words.stream()
 System.out.println(byLengthThenName); // [beta, alpha, gamma]
 ```
 
-Comparator trước tiên so độ dài, sau đó so tên khi độ dài bằng nhau. Việc thêm tiêu chí phá hòa có ý nghĩa quan trọng: trong `TreeSet`, hai phần tử có `compare(a,b) == 0` được coi là **trùng theo thứ tự của cây** và chỉ giữ một phần tử, ngay cả khi `equals` nói chúng khác nhau. Để `TreeSet` tuân thủ đầy đủ ngữ nghĩa `Set`, comparator nên **consistent with equals** với miền dữ liệu. Ví dụ chỉ so `String::length` sẽ coi "cat" và "dog" như một phần tử và loại mất một giá trị dù hai chuỗi khác nhau.
+The comparator compares length first, then name when lengths are equal. Adding a tie-breaker is important: in `TreeSet`, two elements with `compare(a,b) == 0` are considered **duplicates in the tree's ordering** and only one is kept, even if `equals` says they differ. For `TreeSet` to fully obey `Set` semantics, the comparator should be **consistent with equals** for the data domain. For instance, comparing only `String::length` would treat `"cat"` and `"dog"` as one element and drop a value even though the two strings differ.
 
-Đừng dùng `TreeSet` chỉ để giữ thứ tự input: nó **sắp xếp lại** kết quả. Nếu chỉ muốn giữ encounter order sau khi loại trùng, `LinkedHashSet` đúng mục đích hơn.
+Do not use `TreeSet` just to preserve input order: it **re-sorts** the result. If you only want to preserve encounter order after deduplication, `LinkedHashSet` fits the purpose better.
 
-## 6. Khi cần queue/deque hoặc một tập enum
+## 6. When You Need a Queue/Deque or an Enum Set
 
-### `ArrayDeque`: queue, deque và stack
+### `ArrayDeque`: Queue, Deque, and Stack
 
-`ArrayDeque` thực thi `Deque` và có thể là kết quả của `toCollection` vì `Deque` là một `Collection`. Nó phù hợp khi kết quả cần thao tác ở hai đầu:
+`ArrayDeque` implements `Deque` and can serve as the result of `toCollection` because `Deque` is a `Collection`. It is well suited when the result needs operations at both ends:
 
 ```java
 ArrayDeque<String> queue = words.stream()
     .collect(Collectors.toCollection(ArrayDeque::new));
 
-String first = queue.peekFirst(); // "beta", không xóa
-String removed = queue.removeFirst(); // "beta", có xóa
+String first = queue.peekFirst(); // "beta", does not remove
+String removed = queue.removeFirst(); // "beta", removes
 queue.addLast("delta");
 ```
 
-Thứ tự chèn được giữ để thao tác theo queue/deque, phần tử trùng được chấp nhận. **`ArrayDeque` không chấp nhận `null`**; nếu đầu vào có thể chứa `null`, làm sạch rõ ràng trước khi gom:
+Insertion order is preserved for queue/deque operations, and duplicate elements are accepted. **`ArrayDeque` does not accept `null`**; if the input may contain `null`, clean it explicitly before collecting:
 
 ```java
 ArrayDeque<String> nonNull = words.stream()
@@ -223,11 +223,11 @@ ArrayDeque<String> nonNull = words.stream()
     .collect(Collectors.toCollection(ArrayDeque::new));
 ```
 
-Nếu cần một queue mà việc lấy ra theo **độ ưu tiên** khác với thứ tự chèn, `PriorityQueue` có thể sử dụng với `toCollection(PriorityQueue::new)`; tuy nhiên thứ tự **lặp bằng iterator/toString không được bảo đảm là đã sắp xếp**. Chỉ phương thức lấy đầu hàng đợi như `poll()` mới phản ánh thứ tự ưu tiên.
+If you need a queue whose retrieval follows **priority** rather than insertion order, `PriorityQueue` can be used with `toCollection(PriorityQueue::new)`; however, **iterating with an iterator/`toString` is not guaranteed to be sorted**. Only head-removal methods such as `poll()` reflect priority order.
 
-### `EnumSet`: tập lựa chọn thuộc một enum
+### `EnumSet`: Set of Choices Belonging to an Enum
 
-Ví dụ ứng dụng lưu các trạng thái khác nhau mà đã nhìn thấy:
+Example of an application storing distinct stages that have been seen:
 
 ```java
 enum Stage { NEW, ACTIVE, DONE }
@@ -240,11 +240,11 @@ EnumSet<Stage> uniqueStages = stages.stream()
 System.out.println(uniqueStages); // [NEW, DONE]
 ```
 
-`EnumSet.noneOf(Stage.class)` trả về **một set rỗng đúng kiểu enum**; không dùng constructor reference `EnumSet::new` vì `EnumSet` không tạo trực tiếp theo cách đó. `EnumSet` loại trùng và lặp theo **thứ tự khai báo các hằng enum**, không phải encounter order của stream; không chấp nhận `null`. Loại này thường gọn và hiệu quả khi miền giá trị là một kiểu enum xác định.
+`EnumSet.noneOf(Stage.class)` returns **an empty set for the specific enum type**; do not use a constructor reference `EnumSet::new` because `EnumSet` cannot be instantiated directly that way. `EnumSet` deduplicates and iterates in the **declaration order of the enum constants**, not the stream's encounter order; it does not accept `null`. This type is usually compact and efficient when the value domain is a fixed enum type.
 
-## 7. Dùng `toCollection` làm downstream collector
+## 7. Using `toCollection` as a Downstream Collector
 
-`toCollection` không chỉ dùng trực tiếp với `Stream.collect`. Nó còn được truyền làm collector thứ cấp cho `groupingBy` để **chọn cấu trúc lưu trữ của mỗi nhóm**.
+`toCollection` is not only used directly with `Stream.collect`. It can also be passed as a secondary collector to `groupingBy` to **choose the storage structure of each group**.
 
 ```java
 List<String> tags = Arrays.asList(
@@ -261,16 +261,16 @@ System.out.println(byFirstLetter);
 // {b=[blue, black], a=[amber, apple]}
 ```
 
-Ở đây có **hai quyết định độc lập**:
+Here there are **two independent decisions**:
 
-1. `LinkedHashMap::new` quyết định thứ tự lặp các **nhóm**: `b` đến trước `a` vì "blue" gặp đầu tiên.
-2. `LinkedHashSet::new` quyết định cách lưu **phần tử trong từng nhóm**: loại trùng và giữ thứ tự gặp trong nhóm.
+1. `LinkedHashMap::new` determines the iteration order of the **groups**: `b` comes before `a` because `"blue"` is encountered first.
+2. `LinkedHashSet::new` determines how **elements within each group** are stored: deduplicating while preserving encounter order within the group.
 
-Nếu chỉ định downstream `toSet()` và không chọn loại `Map`, chương trình không có cùng bảo đảm về thứ tự khi in kết quả. Ví dụ này có thể biên dịch độc lập nếu đặt trong một phương thức phù hợp với các `import` từ chương trình ở mục 8.
+If you specify downstream `toSet()` and do not choose a `Map` type, the program lacks the same ordering guarantees when printing results. This example can compile standalone if placed in an appropriate method with the `import` statements from the program in section 8.
 
-## 8. Chương trình hoàn chỉnh để chạy và so sánh
+## 8. Complete Program to Run and Compare
 
-Tạo file **`JavaToCollectionDemo.java`**. Chương trình chỉ dùng các API có từ Java 8 nên vẫn chạy được với JDK 17, 21, 26 và các bản mới hỗ trợ tương thích.
+Create file **`JavaToCollectionDemo.java`**. The program uses only APIs available since Java 8, so it still runs on JDK 17, 21, 26, and newer compatible versions.
 
 ```java
 import java.util.*;
@@ -323,14 +323,14 @@ public class JavaToCollectionDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 JavaToCollectionDemo.java
 java JavaToCollectionDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 ArrayList: [beta, alpha, beta, gamma, alpha]
@@ -343,49 +343,49 @@ Length + name: [beta, alpha, gamma]
 Mutable list size: 6
 ```
 
-Giải thích: `ArrayList` giữ đủ năm phần tử và được thêm "delta" nên có kích thước 6; `LinkedHashSet` giữ các giá trị đầu tiên theo thứ tự input; `TreeSet` loại trùng và sắp theo tên; `ArrayDeque` lấy "beta" ở đầu rồi còn bốn phần tử; `EnumSet` lặp theo thứ tự khai báo `NEW, ACTIVE, DONE`; comparator của tập cuối sắp theo độ dài trước, sau đó theo chữ cái.
+Explanation: `ArrayList` keeps all five elements and has `"delta"` added so its size is 6; `LinkedHashSet` keeps first-seen values in input order; `TreeSet` deduplicates and sorts by name; `ArrayDeque` removes `"beta"` from the front and leaves four elements; `EnumSet` iterates in declaration order `NEW, ACTIVE, DONE`; the last set's comparator sorts by length first, then alphabetically.
 
-Mỗi lời gọi `words.stream()` tạo **một stream mới**. Không thể gọi hai terminal operation liên tiếp trên cùng instance stream đã tiêu thụ.
+Each call to `words.stream()` creates **a new stream**. You cannot invoke two terminal operations consecutively on the same already-consumed stream instance.
 
-## 9. Những lỗi thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Hậu quả và cách xử lý |
+| Mistake | Consequence and Fix |
 | --- | --- |
-| Giả định `Collectors.toList()` luôn trả `ArrayList` có thể sửa | API không bảo đảm; cần `ArrayList` thì dùng `toCollection(ArrayList::new)` |
-| Dùng `toSet()`/`HashSet` rồi dựa vào thứ tự hiển thị | Không có hợp đồng thứ tự; muốn giữ thứ tự gặp dùng `LinkedHashSet` |
-| Chọn `TreeSet` chỉ để bỏ giá trị trùng | Có thể đổi thứ tự và loại các phần tử comparator coi bằng nhau; cân nhắc `LinkedHashSet` |
-| Đưa `null` vào `ArrayDeque` hoặc `EnumSet` | Ném `NullPointerException`; xử lý dữ liệu đầu vào trước |
-| Đưa `null` vào `TreeSet` với thứ tự tự nhiên | Thường ném `NullPointerException`; lọc `null` hoặc thiết kế comparator có chủ đích |
-| Dùng supplier trả về cùng một collection dùng chung | Vi phạm hợp đồng factory; phải tạo **mới, rỗng** cho mỗi lần gọi |
-| Muốn lưu theo thứ tự encounter nhưng lấy nguồn vốn unordered | Không thể cam kết "thứ tự ban đầu"; xác định nguồn có thứ tự hoặc sắp xếp trước |
-| Giả định collection kết quả thread-safe vì dùng `parallelStream()` | Pipeline có thể ghép kết quả bộ phận an toàn theo collector, nhưng collection nhận được vẫn theo đặc tính của chính nó |
-| Dùng `toCollection(ArrayList::new)` khi chỉ cần đếm | Tốn bộ nhớ để lưu các phần tử; dùng `count()` khi chỉ cần số lượng |
-| Dùng `PriorityQueue` rồi cho rằng `toString()` đã sắp xếp | Thứ tự duyệt của heap không được bảo đảm; lấy lần lượt bằng `poll()` nếu cần thứ tự ưu tiên |
+| Assuming `Collectors.toList()` always returns a mutable `ArrayList` | Not guaranteed by the API; when `ArrayList` is needed, use `toCollection(ArrayList::new)` |
+| Using `toSet()`/`HashSet` and relying on display order | No ordering contract; use `LinkedHashSet` to preserve encounter order |
+| Choosing `TreeSet` just to remove duplicates | Can change order and drop elements treated as equal by comparator; consider `LinkedHashSet` |
+| Putting `null` into `ArrayDeque` or `EnumSet` | Throws `NullPointerException`; clean input data beforehand |
+| Putting `null` into `TreeSet` with natural ordering | Usually throws `NullPointerException`; filter `null` or design comparator intentionally |
+| Using a supplier that returns the same shared collection | Violates factory contract; must create a **new, empty** instance on every call |
+| Wanting encounter order from an inherently unordered source | Cannot guarantee "original order"; ensure an ordered source or sort first |
+| Assuming the result collection is thread-safe because `parallelStream()` was used | The pipeline safely merges partial results per collector rules, but the returned collection keeps its own thread-safety semantics |
+| Using `toCollection(ArrayList::new)` when only a count is needed | Wastes memory storing elements; use `count()` when only the count is needed |
+| Using `PriorityQueue` and expecting `toString()` to be sorted | Heap traversal order is not guaranteed; poll sequentially with `poll()` when priority order is needed |
 
-Đối với stream song song, các collector tiêu chuẩn như `toCollection` cung cấp cơ chế tạo/tích lũy/ghép kết quả; không cần tự tạo collection chia sẻ giữa các worker thread. Tuy nhiên, xử lý song song có chi phí điều phối và không phải lúc nào cũng nhanh hơn. Sau khi trả về, `ArrayList`, `LinkedHashSet`, `TreeSet` và `ArrayDeque` thông thường **không an toàn cho nhiều luồng cùng sửa** nếu không có cơ chế đồng bộ phù hợp.
+For parallel streams, standard collectors such as `toCollection` provide the mechanisms to create, accumulate, and combine results; you do not need to create a shared collection manually across worker threads. However, parallel execution has coordination overhead and is not always faster. Once returned, ordinary `ArrayList`, `LinkedHashSet`, `TreeSet`, and `ArrayDeque` instances are **not safe for concurrent modification by multiple threads** without appropriate synchronization.
 
-## 10. Tự luyện tập và chọn đúng cấu trúc
+## 10. Self-Practice and Choosing the Right Structure
 
-Cho nguồn:
+Given the source:
 
 ```java
 List<String> events = Arrays.asList(
     "login", "view", "login", "pay", "view");
 ```
 
-- Muốn lưu đầy đủ lịch sử, bao gồm sự kiện lặp: chọn `toCollection(ArrayList::new)` → `[login, view, login, pay, view]`.
-- Muốn danh sách tên sự kiện duy nhất nhưng giữ thứ tự xuất hiện đầu: chọn `toCollection(LinkedHashSet::new)` → `[login, view, pay]`.
-- Muốn tên sự kiện duy nhất theo bảng chữ cái: chọn `toCollection(TreeSet::new)` → `[login, pay, view]`.
-- Muốn xử lý lần lượt theo FIFO: chọn `toCollection(ArrayDeque::new)` rồi sử dụng `pollFirst()`; phần tử lấy đầu tiên là `"login"`.
-- Nếu pipeline chỉ cần **3 loại sự kiện khác nhau**, chọn collector set rồi gọi `size()` khi thực sự cần lưu set; nếu chỉ cần số lượng giá trị khác nhau, `events.stream().distinct().count()` trực tiếp hơn.
+- Want to store full history including repeated events: choose `toCollection(ArrayList::new)` → `[login, view, login, pay, view]`.
+- Want a list of unique event names while keeping first-seen order: choose `toCollection(LinkedHashSet::new)` → `[login, view, pay]`.
+- Want unique event names in alphabetical order: choose `toCollection(TreeSet::new)` → `[login, pay, view]`.
+- Want to process sequentially in FIFO order: choose `toCollection(ArrayDeque::new)` and use `pollFirst()`; the first element retrieved is `"login"`.
+- If the pipeline only needs **the 3 distinct event types**, pick a set collector and call `size()` when you actually need to retain the set; if you only need the count of distinct values, `events.stream().distinct().count()` is more direct.
 
-**Quy tắc lựa chọn:** xác định trước liệu dữ liệu có được phép lặp không, thứ tự cần duy trì là encounter order hay thứ tự sắp xếp, các thao tác sau khi gom là theo chỉ số/tìm kiếm/đầu hàng đợi, và kết quả có cần chỉnh sửa được không. Sau đó chọn đúng factory cho `toCollection`.
+**Selection rule:** first determine whether duplicates are allowed, whether the order to maintain is encounter order or sorted order, whether post-collection operations are indexed/lookup/queue-head, and whether the result must be mutable. Then choose the right factory for `toCollection`.
 
-### Tài liệu API đang được duy trì
+### Actively Maintained API References
 
-- [`Collectors.toCollection` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): factory tạo collection mới, quy tắc encounter order và hợp đồng `toList`.
-- [`Stream.toList` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): kết quả `List` không chỉnh sửa được (Java 16+).
-- [`LinkedHashSet` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/LinkedHashSet.html): thứ tự chèn và quy tắc phần tử trùng.
-- [`TreeSet` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/TreeSet.html): thứ tự so sánh, tính duy nhất theo comparator.
-- [`ArrayDeque` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayDeque.html): cấu trúc deque và quy tắc về `null`.
-- [`EnumSet` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/EnumSet.html): set chuyên biệt cho enum.
+- [`Collectors.toCollection` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html): factory creating a new collection, encounter-order rules, and `toList` contract.
+- [`Stream.toList` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html): unmodifiable `List` result (Java 16+).
+- [`LinkedHashSet` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/LinkedHashSet.html): insertion order and duplicate element rules.
+- [`TreeSet` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/TreeSet.html): comparison ordering, uniqueness per comparator.
+- [`ArrayDeque` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayDeque.html): deque structure and `null` rules.
+- [`EnumSet` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/EnumSet.html): specialized set for enums.

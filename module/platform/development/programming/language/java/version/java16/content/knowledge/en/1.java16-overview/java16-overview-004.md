@@ -1,106 +1,106 @@
-# Chọn JDK còn được hỗ trợ để học các tính năng chính thức của Java 16
+# Choosing a Supported JDK to Learn Finalized Java 16 Features
 
-> **Chương:** Định hướng Java 16  
-> **Phạm vi:** Chọn JDK và bản phân phối còn được cập nhật bảo mật, sau đó dùng môi trường hiện đại để học và thực hành các tính năng đã chính thức ở Java 16. Các mốc hỗ trợ trong bài được đối chiếu ngày **27/11/2026**; lịch hỗ trợ có thể thay đổi theo nhà cung cấp.
+> **Chapter:** Java 16 Overview  
+> **Scope:** Choose a JDK and distribution that still receive security updates, then use a modern environment to learn and practice features finalized in Java 16. Support milestones in this lesson were verified as of **November 27, 2026**; support schedules may change by vendor.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vì sao Java 16 không còn là lựa chọn phù hợp cho môi trường phát triển hoặc triển khai thường xuyên.
-2. Chọn một JDK LTS đang được hỗ trợ và phân biệt chính sách hỗ trợ của từng nhà cung cấp.
-3. Cài đặt, xác minh và cấu hình JDK để IDE cùng công cụ build sử dụng đúng phiên bản.
-4. Biên dịch ví dụ Java 16 bằng JDK mới hơn với tùy chọn `--release 16` mà không cần cài JDK 16.
-5. Phân biệt khả năng kiểm tra tương thích API với việc kiểm chứng runtime thực tế.
+1. Explain why Java 16 is no longer a suitable choice for regular development or deployment environments.
+2. Choose a currently supported LTS JDK and distinguish support policies across vendors.
+3. Install, verify, and configure a JDK so that IDEs and build tools use the intended version.
+4. Compile Java 16 examples using a newer JDK with `--release 16` without installing JDK 16.
+5. Distinguish API compatibility checking from real runtime verification.
 
-## 1. Không cần dùng JDK 16 để học tính năng chính thức của Java 16
+## 1. You Do Not Need JDK 16 to Learn Finalized Java 16 Features
 
-Java 16 được phát hành tháng 3/2021 và là **feature release không thuộc nhóm LTS**. Các bản cập nhật của dòng Java 16 đã kết thúc từ năm 2021 trong lịch phát hành OpenJDK và các lịch hỗ trợ được đối chiếu dưới đây. JDK 16 vì vậy không còn phù hợp làm JDK mặc định cho máy học tập, CI hoặc hệ thống mới cần nhận bản vá bảo mật.
+Java 16 was released in March 2021 and is a **non-LTS feature release**. Updates for the Java 16 line ended in 2021 under OpenJDK's release schedule and the support schedules referenced below. JDK 16 is therefore no longer appropriate as the default JDK for learning machines, CI, or new systems that require security patches.
 
-Điều cần học là **những tính năng đã ổn định ở Java 16**, không phải giữ nguyên JDK 16:
+What you should learn are the **features that stabilized in Java 16**, rather than keeping JDK 16 itself:
 
-- `record` (JEP 395) đã trở thành tính năng ngôn ngữ chính thức ở Java 16.
-- Pattern matching cho `instanceof` (JEP 394) đã chính thức ở Java 16.
-- `Stream.toList()` và `Stream.mapMulti()` có từ Java 16.
-- `jpackage` trở thành công cụ đóng gói chính thức ở Java 16.
-- Một số thay đổi JVM và nền tảng ở Java 16 vẫn là kiến thức hữu ích để hiểu lịch sử, tương thích và vận hành.
+- `record` (JEP 395) became a finalized language feature in Java 16.
+- Pattern matching for `instanceof` (JEP 394) became finalized in Java 16.
+- `Stream.toList()` and `Stream.mapMulti()` have been available since Java 16.
+- `jpackage` became an official packaging tool in Java 16.
+- Several JVM and platform changes from Java 16 remain useful background for history, compatibility, and operations.
 
-Các tính năng chính thức này tiếp tục có mặt trên những JDK mới hơn. Có thể dùng một JDK LTS hiện được hỗ trợ để biên dịch ví dụ theo mức Java 16, nhờ tùy chọn `javac --release 16`. Cách này cho phép thực hành cú pháp và API Java 16 mà không phải cài một runtime đã hết vòng đời cập nhật.
+These finalized features continue to exist in newer JDKs. You can use a currently supported LTS JDK to compile examples at the Java 16 level using `javac --release 16`. This lets you practice Java 16 syntax and APIs without installing an end-of-life runtime.
 
-## 2. Chọn phiên bản JDK nào ở thời điểm hiện tại?
+## 2. Which JDK Version Should You Choose Today?
 
-**Khuyến nghị học tập:** Dùng **JDK 25 LTS làm JDK chính** cho môi trường học và phát triển mới, sau đó đặt `--release 16` khi cần kiểm tra mã nguồn/API thuộc Java 16. Java 25 là bản LTS mới nhất tính đến ngày 27/11/2026. JDK 27 là feature release mới nhất, nhưng không phải LTS và có chu kỳ hỗ trợ ngắn hơn.
+**Learning recommendation:** Use **JDK 25 LTS as your primary JDK** for learning and new development, then pass `--release 16` when you want to verify Java 16 source code and APIs. Java 25 is the latest LTS release as of November 27, 2026. JDK 27 is the latest feature release, but it is non-LTS and has a shorter support window.
 
-| Phiên bản | Trạng thái tại 27/11/2026 | Khi nào chọn? |
+| Version | Status as of 2026-11-27 | When to Choose It |
 | --- | --- | --- |
-| **JDK 25** | **LTS mới nhất** | Lựa chọn mặc định cho học tập, phát triển và dự án mới cần chu kỳ hỗ trợ dài |
-| JDK 21 | LTS trước đó | Chọn khi framework, nền tảng triển khai hoặc tổ chức chưa chuyển lên 25 |
-| JDK 17 | LTS trước đó | Chỉ dùng khi dự án/nhà cung cấp vẫn yêu cầu mức nền tảng 17 |
-| JDK 27 | Feature release mới nhất, không phải LTS | Dùng để thử nghiệm tính năng mới hoặc theo kịp feature release khi có kế hoạch nâng cấp thường xuyên |
-| JDK 16 | Feature release cũ, đã hết vòng đời cập nhật | Không chọn làm JDK mặc định hoặc runtime triển khai mới |
+| **JDK 25** | **Latest LTS** | Default choice for learning, development, and new projects needing a long support cycle |
+| JDK 21 | Previous LTS | Choose when frameworks, deployment platforms, or your organization have not moved to 25 |
+| JDK 17 | Earlier LTS | Use only when a project or vendor still requires a Java 17 platform baseline |
+| JDK 27 | Latest feature release, non-LTS | Use for trying new platform features or tracking feature releases if you plan regular upgrades |
+| JDK 16 | Older feature release, end of updates | Do not choose as a default JDK or for new production runtimes |
 
-**LTS không phải một loại ngôn ngữ Java khác.** Đây là cách nhà cung cấp xác định một số bản phát hành được duy trì lâu hơn. Thời hạn, bản vá, điều kiện thương mại và cam kết hỗ trợ có thể khác nhau giữa Oracle JDK, Eclipse Temurin, Amazon Corretto, Azul Zulu, Microsoft Build of OpenJDK, Red Hat build of OpenJDK và các nhà cung cấp khác.
+**LTS is not a different Java language.** It is how vendors designate releases maintained for a longer period. Support end dates, patches, commercial terms, and guarantees vary across Oracle JDK, Eclipse Temurin, Amazon Corretto, Azul Zulu, Microsoft Build of OpenJDK, Red Hat build of OpenJDK, and others.
 
-### Mốc hỗ trợ tham khảo từ nhà cung cấp
+### Reference Vendor Support Milestones
 
-| Dòng JDK | Lịch hỗ trợ được công bố | Ý nghĩa khi lựa chọn |
+| JDK Line | Published Support Schedule | What It Means When Choosing |
 | --- | --- | --- |
-| Oracle JDK 25 LTS | Premier Support đến 09/2030; Extended Support đến 09/2033 theo roadmap hiện tại | Có thời hạn hỗ trợ dài cho khách hàng thuộc phạm vi hỗ trợ Oracle |
-| Oracle JDK 27 | Non-LTS; mốc hỗ trợ Premier hiện tại đến 03/2027 | Không nên chọn làm baseline dài hạn nếu không có kế hoạch nâng phiên bản thường xuyên |
-| Eclipse Temurin 25 LTS | Adoptium công bố duy trì ít nhất đến 09/2031 | Lựa chọn OpenJDK distribution phổ biến cho học tập và phát triển |
-| Eclipse Temurin 21 LTS | Adoptium công bố duy trì ít nhất đến 12/2029 | Lựa chọn thay thế khi dự án cần mức nền tảng 21 |
-| Eclipse Temurin 16 | Đã EOSL từ 09/2021 | Không còn là lựa chọn nhận cập nhật Temurin |
+| Oracle JDK 25 LTS | Premier Support through 09/2030; Extended Support through 09/2033 on current roadmap | Long support horizon for customers covered by Oracle support |
+| Oracle JDK 27 | Non-LTS; current Premier support date through 03/2027 | Do not choose as a long-term baseline unless you plan frequent version upgrades |
+| Eclipse Temurin 25 LTS | Adoptium plans maintenance at least through 09/2031 | Popular OpenJDK distribution for learning and development |
+| Eclipse Temurin 21 LTS | Adoptium plans maintenance at least through 12/2029 | Alternative when a project needs a Java 21 baseline |
+| Eclipse Temurin 16 | EOSL since 09/2021 | No longer receives Temurin updates |
 
-Đây là các mốc của **những chương trình cụ thể**, không phải cam kết chung cho mọi bản phân phối JDK. Oracle Premier/Extended Support là điều kiện dịch vụ của Oracle; mốc Adoptium là lịch duy trì bản dựng Temurin. Nếu tổ chức có hợp đồng hỗ trợ với nhà cung cấp khác, hãy dùng chính sách và SLA của nhà cung cấp đó.
+These are schedules for **specific programs**, not blanket promises across every JDK distribution. Oracle Premier/Extended Support reflects Oracle service terms; Adoptium dates reflect Temurin's maintenance schedule. If your organization has a support contract with another vendor, follow that vendor's policy and SLA.
 
-**Quy tắc thực tế:** chọn JDK LTS còn nhận cập nhật từ một nhà cung cấp mà nhóm có thể tải, cập nhật và nhận hỗ trợ; luôn dùng bản cập nhật bảo mật mới nhất trong dòng JDK đã chọn. Không cố định một số bản vá cũ trong hướng dẫn cài đặt.
+**Practical rule:** choose an LTS JDK still receiving updates from a vendor your team can download, patch, and get support from; always run the latest security patch within your chosen JDK line. Do not hardcode an outdated patch number in setup guides.
 
-## 3. Chọn bản phân phối JDK phù hợp
+## 3. Choosing a Suitable JDK Distribution
 
-JDK là bộ phát triển; **OpenJDK** là dự án mã nguồn mở làm nền tảng cho nhiều bản phân phối. Một số bản phân phối có thể dùng chung mã nguồn OpenJDK nhưng khác quy trình build, kiểm thử, lịch cập nhật, hỗ trợ, chứng nhận, gói cài và điều khoản sử dụng.
+A JDK is the development kit; **OpenJDK** is the open-source project underlying many distributions. Different distributions may share OpenJDK source code while differing in build pipelines, testing, update cadence, support, certifications, installers, and licensing terms.
 
-| Bản phân phối | Khi nào nên xem xét? | Điều cần kiểm tra |
+| Distribution | When to Consider It | What to Check |
 | --- | --- | --- |
-| **Eclipse Temurin (Adoptium)** | Học tập, phát triển và môi trường cần bản dựng OpenJDK phổ biến | Ma trận hệ điều hành/kiến trúc và lịch duy trì LTS của Adoptium |
-| **Oracle JDK** | Tổ chức đang dùng dịch vụ, hỗ trợ hoặc quy trình quản trị Oracle | Điều khoản cấp phép, bản cập nhật và mốc hỗ trợ áp dụng cho tổ chức |
-| **Amazon Corretto** | Hệ thống chạy trên AWS hoặc nhóm muốn dùng bản phân phối do Amazon duy trì | Chính sách hỗ trợ, nền tảng và lịch cập nhật Corretto |
-| **Azul Zulu** | Nhóm cần lựa chọn nền tảng, hỗ trợ thương mại hoặc bản dựng cụ thể | Phiên bản, chứng nhận, SLA và điều khoản của gói Zulu |
-| **Microsoft Build of OpenJDK** | Nhóm phát triển trên nền tảng Microsoft hoặc cần bản dựng được Microsoft duy trì | Phiên bản LTS đang cung cấp và phạm vi hỗ trợ |
-| **Red Hat build of OpenJDK** | Hệ thống doanh nghiệp sử dụng nền tảng Red Hat | Vòng đời sản phẩm, hỗ trợ hệ điều hành và chính sách cập nhật |
+| **Eclipse Temurin (Adoptium)** | Learning, development, and teams wanting a widely used OpenJDK build | Adoptium OS/architecture matrix and LTS maintenance schedule |
+| **Oracle JDK** | Organizations using Oracle services, support, or governance | Licensing terms, update access, and applicable support milestones |
+| **Amazon Corretto** | Workloads on AWS or teams wanting an Amazon-maintained distribution | Corretto support policy, platforms, and update cadence |
+| **Azul Zulu** | Teams needing specific platform builds, commercial support, or certification | Package versions, certifications, SLA, and terms |
+| **Microsoft Build of OpenJDK** | Teams on Microsoft platforms or wanting Microsoft-maintained builds | Offered LTS versions and support scope |
+| **Red Hat build of OpenJDK** | Enterprise systems running on Red Hat platforms | Product lifecycle, OS support, and update policy |
 
-Đối với người học độc lập, **Eclipse Temurin 25 LTS** là một lựa chọn dễ bắt đầu. Nếu doanh nghiệp đã chuẩn hóa một nhà cung cấp JDK, hãy dùng đúng bản phân phối doanh nghiệp hỗ trợ để tránh khác biệt giữa máy cá nhân, CI và production.
+For independent learners, **Eclipse Temurin 25 LTS** is an easy starting point. If your company has standardized on a specific JDK vendor, use that vendor's distribution to avoid discrepancies across laptops, CI, and production.
 
-### Tiêu chí chọn trước khi tải
+### Pre-Download Checklist
 
-1. **Phiên bản:** ưu tiên JDK 25 LTS; chỉ chọn JDK 21 nếu có yêu cầu tương thích cụ thể.
-2. **Hệ điều hành và kiến trúc:** Windows/macOS/Linux; x64 hoặc ARM64 đúng với máy và môi trường triển khai.
-3. **Cập nhật bảo mật:** xác định nơi thông báo bản vá và cách cập nhật định kỳ.
-4. **Hỗ trợ:** phân biệt hỗ trợ cộng đồng với SLA thương mại, thời gian phản hồi và phạm vi nền tảng.
-5. **Điều khoản:** kiểm tra quyền sử dụng, phân phối lại và điều kiện triển khai theo nhà cung cấp.
-6. **Tính toàn vẹn:** tải từ website chính thức; kiểm tra checksum/chữ ký nếu nhà cung cấp công bố.
+1. **Version:** prefer JDK 25 LTS; pick JDK 21 only if there is a specific compatibility requirement.
+2. **OS and architecture:** Windows/macOS/Linux; x64 or ARM64 matching your machine and deployment target.
+3. **Security updates:** know where patches are announced and how to apply updates periodically.
+4. **Support:** distinguish community support from commercial SLAs, response times, and covered platforms.
+5. **Terms:** verify usage, redistribution, and deployment terms with the vendor.
+6. **Integrity:** download from official sites; verify checksums or signatures if published.
 
-Không cần cài nhiều bản phân phối cùng phiên bản chỉ để học `record` hoặc Stream API. Một JDK LTS phù hợp với hệ điều hành là đủ.
+You do not need multiple distributions of the same version just to learn `record` or the Stream API. One LTS JDK suited to your OS is enough.
 
-## 4. Cài đặt và xác minh JDK 25
+## 4. Installing and Verifying JDK 25
 
-Ví dụ bên dưới dùng Eclipse Temurin 25. Nếu chọn nhà cung cấp khác, thay đường dẫn cài đặt tương ứng và đọc hướng dẫn của nhà cung cấp.
+The examples below use Eclipse Temurin 25. If you choose a different vendor, adjust the installation path accordingly and follow that vendor's instructions.
 
-### Bước 1 — Tải JDK
+### Step 1 — Download the JDK
 
-Mở [Eclipse Temurin Releases](https://adoptium.net/temurin/releases/) hoặc trang tải chính thức của nhà cung cấp. Chọn:
+Open [Eclipse Temurin Releases](https://adoptium.net/temurin/releases/) or your vendor's official download page. Select:
 
 - Version: **25 - LTS**.
-- Package: **JDK**, không chỉ JRE/runtime.
-- Operating System: hệ điều hành đang dùng.
-- Architecture: x64 hoặc aarch64/ARM64 phù hợp.
-- Installer/package: định dạng cài đặt phù hợp hệ điều hành.
+- Package: **JDK**, not JRE/runtime only.
+- Operating System: your OS.
+- Architecture: x64 or aarch64/ARM64 as appropriate.
+- Installer/package: the appropriate format for your OS.
 
-Sau khi cài, ghi lại thư mục JDK. Trên Windows, đường dẫn có thể gần giống `C:\Program Files\Eclipse Adoptium\jdk-25...`; tên thư mục thực tế tùy phiên bản cập nhật. Trên Linux/macOS, đường dẫn phụ thuộc trình quản lý gói hoặc vị trí cài đặt.
+After installing, note the JDK directory. On Windows, the path may look like `C:\Program Files\Eclipse Adoptium\jdk-25...`; the exact folder name depends on the update version. On Linux/macOS, the path depends on your package manager or install location.
 
-### Bước 2 — Đặt `JAVA_HOME` và `PATH`
+### Step 2 — Set `JAVA_HOME` and `PATH`
 
 ```powershell
-# Thay đường dẫn bằng thư mục JDK 25 thực tế trên máy.
+# Replace the path with the actual JDK 25 directory on your machine.
 $env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-25"
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 
@@ -110,9 +110,9 @@ where.exe java
 where.exe javac
 ```
 
-Trong PowerShell, các lệnh trên chỉ thay đổi môi trường của cửa sổ hiện tại. Để cấu hình lâu dài, dùng phần Environment Variables của Windows hoặc hướng dẫn cài đặt của nhà cung cấp; sau đó mở terminal mới để kiểm tra.
+In PowerShell, these commands update only the current terminal window. For persistent configuration, use Windows Environment Variables or your vendor's installer instructions, then open a new terminal to verify.
 
-Trên Linux/macOS, ví dụ khi đã biết chính xác thư mục cài đặt:
+On Linux/macOS, once you know the exact installation directory:
 
 ```bash
 export JAVA_HOME="/path/to/jdk-25"
@@ -123,11 +123,11 @@ javac --version
 which -a java javac
 ```
 
-`JAVA_HOME` nên trỏ tới **thư mục gốc JDK**, còn `PATH` chứa thư mục `bin`. Đừng đặt `JAVA_HOME` trỏ trực tiếp vào `bin`.
+`JAVA_HOME` should point to the **JDK root directory**, while `PATH` includes the `bin` subdirectory. Do not point `JAVA_HOME` directly at `bin`.
 
-### Bước 3 — Xác minh compiler và runtime cùng trỏ đến JDK mong muốn
+### Step 3 — Verify Both Compiler and Runtime Point to the Intended JDK
 
-Chạy:
+Run:
 
 ```bash
 java --version
@@ -135,30 +135,30 @@ javac --version
 jpackage --version
 ```
 
-Nếu dùng Maven hoặc Gradle, kiểm tra cả JDK mà công cụ build sử dụng:
+If using Maven or Gradle, also check which JDK the build tool uses:
 
 ```bash
 mvn -version
 gradle --version
 ```
 
-Các lệnh trên có thể cho thấy một JDK khác với terminal hoặc IDE nếu cấu hình `JAVA_HOME`, `PATH`, Gradle daemon, Maven toolchain hay Project SDK chưa đồng nhất. Sửa cấu hình để compiler và runtime được gọi đúng chủ đích; không chỉ nhìn số phiên bản trong IDE.
+These commands may reveal a different JDK from your terminal or IDE if `JAVA_HOME`, `PATH`, Gradle daemon, Maven toolchain, or Project SDK are out of sync. Fix the configuration so the intended compiler and runtime are invoked; do not rely solely on the version number shown in your IDE.
 
-## 5. Biên dịch mã Java 16 bằng JDK 25 với `--release 16`
+## 5. Compiling Java 16 Code on JDK 25 with `--release 16`
 
-Đây là bước quan trọng nhất để thực hành tính năng Java 16 trên JDK còn được hỗ trợ.
+This is the key step for practicing Java 16 features on a still-supported JDK.
 
-`--release 16` yêu cầu `javac` kiểm tra mã theo:
+`--release 16` instructs `javac` to validate code against:
 
-- Quy tắc ngôn ngữ Java 16.
-- API Java SE được cung cấp trong Java 16.
-- Định dạng class file tương ứng với Java 16.
+- Java 16 language rules.
+- The Java SE APIs provided in Java 16.
+- The class file format corresponding to Java 16.
 
-Do đó, mã dùng `record`, pattern matching cho `instanceof`, `Stream.toList()` và `Stream.mapMulti()` có thể được kiểm tra bằng JDK 25 với tùy chọn này. Các tính năng đó đã chính thức ở Java 16 nên **không cần** `--enable-preview`.
+Thus, code using `record`, pattern matching for `instanceof`, `Stream.toList()`, and `Stream.mapMulti()` can be checked on JDK 25 with this option. Because those features were finalized in Java 16, **you do not need `--enable-preview`**.
 
-### Ví dụ thực hành
+### Hands-On Example
 
-Tạo file `Java16FeaturesDemo.java`:
+Create `Java16FeaturesDemo.java`:
 
 ```java
 import java.util.List;
@@ -197,52 +197,52 @@ public class Java16FeaturesDemo {
 }
 ```
 
-Biên dịch bằng compiler JDK 25:
+Compile with the JDK 25 compiler:
 
 ```bash
 javac --release 16 -d out Java16FeaturesDemo.java
 ```
 
-Chạy trên runtime JDK 25:
+Run on the JDK 25 runtime:
 
 ```bash
 java -cp out Java16FeaturesDemo
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 [2, 3]
 BOOK x 2
 ```
 
-Kiểm tra bytecode:
+Inspect the bytecode:
 
 ```bash
 javap -verbose -classpath out Java16FeaturesDemo
 ```
 
-Tìm dòng `major version: 60`. Đây là phiên bản class file của Java 16. Runtime JDK 25 có thể chạy class file cũ hơn, miễn là các API và phụ thuộc cần thiết tồn tại, cũng như ứng dụng không phụ thuộc hành vi riêng của runtime cũ.
+Look for `major version: 60`, which is the class file version for Java 16. The JDK 25 runtime can execute older class files as long as the required APIs and dependencies exist and the application does not depend on implementation-specific behavior of an older runtime.
 
-### Chứng minh API mới không lọt vào baseline cũ
+### Proving Newer APIs Do Not Leak into an Older Baseline
 
-Thử biên dịch lại:
+Try compiling again:
 
 ```bash
 javac --release 11 -d out11 Java16FeaturesDemo.java
 ```
 
-Lần biên dịch này phải thất bại vì ví dụ dùng cú pháp record/pattern matching và API Stream được thêm sau Java 11. Đây là minh họa rằng `--release` khóa cả ngôn ngữ lẫn API nền tảng. Khi cần tìm nguyên nhân cụ thể, đọc thông báo lỗi đầu tiên và đối chiếu đúng cú pháp/API liên quan.
+This compilation must fail because the example uses record/pattern-matching syntax and Stream APIs added after Java 11. This demonstrates that `--release` locks both the language and the platform APIs. When diagnosing a specific cause, read the first compiler error and check the corresponding syntax or API.
 
-**Giới hạn:** `--release 16` xác minh tương thích ở mức compiler với Java SE 16; nó không mô phỏng toàn bộ JVM Java 16, GC, hệ điều hành, native library, reflection hoặc hành vi của từng nhà cung cấp. Không dùng nó để tuyên bố ứng dụng đã được kiểm thử trên runtime Java 16.
+**Limitation:** `--release 16` verifies compiler-level compatibility with Java SE 16; it does not emulate the entire Java 16 JVM, GC, OS, native libraries, reflection behavior, or vendor-specific quirks. Do not use it to claim an application has been tested on a Java 16 runtime.
 
-## 6. Đặt cấu hình đúng trong IDE và hệ thống build
+## 6. Configuring IDEs and Build Systems Properly
 
-Máy có thể dùng JDK 25 làm compiler, nhưng đặt baseline Java 16 cho bài tập hoặc một dự án cần tương thích. Cấu hình cần thống nhất giữa IDE, Maven/Gradle, CI và terminal.
+A machine can use JDK 25 as the compiler while keeping a Java 16 baseline for exercises or compatibility-constrained projects. Configuration must agree across IDEs, Maven/Gradle, CI, and the terminal.
 
 ### Maven
 
-Với phiên bản `maven-compiler-plugin` hỗ trợ thuộc tính `maven.compiler.release`, cấu hình:
+With a `maven-compiler-plugin` version that supports the `maven.compiler.release` property, configure:
 
 ```xml
 <properties>
@@ -250,11 +250,11 @@ Với phiên bản `maven-compiler-plugin` hỗ trợ thuộc tính `maven.compi
 </properties>
 ```
 
-Chọn JDK 25 cho Maven toolchain hoặc môi trường chạy Maven. Thuộc tính `release` điều khiển mức Java mục tiêu; toolchain quyết định JDK compiler thực tế được dùng. Kiểm tra phiên bản plugin và tài liệu build hiện hành nếu dự án có cấu hình compiler riêng.
+Use JDK 25 for the Maven toolchain or the environment running Maven. The `release` property controls the target Java level; the toolchain controls which JDK compiler actually runs. Check your plugin version and current build docs if the project defines custom compiler configuration.
 
 ### Gradle (Kotlin DSL)
 
-Có thể chọn JDK 25 làm toolchain và Java 16 làm release target:
+You can select JDK 25 as the toolchain and Java 16 as the release target:
 
 ```kotlin
 java {
@@ -268,83 +268,83 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Toolchain chọn JDK dùng để biên dịch; `options.release` đặt mức ngôn ngữ/API và bytecode đích. Dùng phiên bản Gradle hỗ trợ JDK 25 và kiểm tra cú pháp DSL với phiên bản plugin Gradle của dự án.
+The toolchain selects the JDK used to compile; `options.release` sets the target language, APIs, and bytecode. Use a Gradle version that supports JDK 25 and check the DSL syntax against your project's Gradle plugin version.
 
 ### IDE
 
-Trong IntelliJ IDEA, Eclipse hoặc VS Code với Java extensions:
+In IntelliJ IDEA, Eclipse, or VS Code with Java extensions:
 
-1. Chọn **Project SDK/JDK 25**.
-2. Đặt mức ngôn ngữ hoặc compiler release theo mục tiêu dự án (ví dụ Java 16 cho bài tập này).
-3. Kiểm tra cấu hình Maven/Gradle import và toolchain để IDE không tự dùng một JDK khác.
-4. Đồng bộ project rồi chạy ví dụ bằng đúng runtime đã chọn.
+1. Select **Project SDK / JDK 25**.
+2. Set the language level or compiler release to match the project target (e.g., Java 16 for this exercise).
+3. Check Maven/Gradle import and toolchain settings so the IDE does not silently pick another JDK.
+4. Sync the project and run examples using the chosen runtime.
 
-Nếu IDE báo không hỗ trợ cú pháp trong khi terminal biên dịch thành công, kiểm tra Project SDK và language level. Nếu IDE chạy được nhưng CI thất bại, kiểm tra JDK và tùy chọn `--release` trong pipeline.
+If the IDE flags syntax as invalid while the terminal compiles cleanly, inspect the Project SDK and language level. If the IDE succeeds while CI fails, inspect the JDK and `--release` flags in the pipeline.
 
-## 7. Khi nào dùng JDK 25, JDK 21 hoặc JDK 27?
+## 7. When Should You Use JDK 25, JDK 21, or JDK 27?
 
-| Tình huống | Lựa chọn hợp lý | Cách cấu hình |
+| Scenario | Reasonable Choice | How to Configure |
 | --- | --- | --- |
-| Học tính năng chính thức Java 16 trên máy mới | JDK 25 LTS | `javac --release 16` |
-| Dự án doanh nghiệp đã chuẩn hóa Java 21 | JDK 21 LTS | `--release 21` cho ứng dụng mới; `--release 16` nếu cần kiểm tra baseline cũ |
-| Muốn thử tính năng mới nhất của nền tảng | JDK 27 feature release | Dùng branch/lab riêng, theo dõi cập nhật và preview status |
-| Ứng dụng production cần vòng đời hỗ trợ dài | JDK LTS còn được vendor hỗ trợ | Theo policy của vendor, cập nhật patch và kiểm thử định kỳ |
-| Dự án bắt buộc chạy đúng runtime Java 16 | Lập kế hoạch nâng cấp runtime | Không coi `--release 16` là thay thế cho nâng runtime đã hết hỗ trợ |
+| Learning finalized Java 16 features on a modern machine | JDK 25 LTS | `javac --release 16` |
+| Enterprise project standardized on Java 21 | JDK 21 LTS | `--release 21` for new apps; `--release 16` if checking an older baseline |
+| Trying the newest platform features | JDK 27 feature release | Use a separate branch/lab; track updates and preview status |
+| Production app needing a long support lifecycle | Vendor-supported LTS JDK | Follow vendor policy, apply patches, and test regularly |
+| Legacy project forced to run on a Java 16 runtime | Plan a runtime upgrade | Do not treat `--release 16` as a substitute for upgrading an unsupported runtime |
 
-JDK 27 có ích nếu bạn cần thử nghiệm những cải tiến mới nhất của Java, nhưng không có lợi thế cần thiết cho bài học Java 16. Một feature release sẽ được thay thế nhanh; nếu không có kế hoạch nâng cấp sau mỗi chu kỳ, hãy chọn LTS.
+JDK 27 is useful if you need to test the very latest Java improvements, though it offers no special advantage for Java 16 lessons. A feature release is superseded quickly; if you do not plan to upgrade every release cycle, choose an LTS.
 
-Nếu một framework hoặc máy chủ ứng dụng chưa hỗ trợ JDK 25, dùng JDK 21 LTS theo ma trận hỗ trợ chính thức của framework. Không ép nâng phiên bản chỉ để làm theo ví dụ. Sau đó lập kế hoạch nâng JDK khi hệ sinh thái phụ thuộc đã sẵn sàng.
+If a framework or application server does not yet support JDK 25, use JDK 21 LTS according to the framework's official compatibility matrix. Do not force a version bump just to follow an example; plan the JDK upgrade once the dependency ecosystem is ready.
 
-## 8. Tổ chức nhiều JDK mà không nhầm phiên bản
+## 8. Organizing Multiple JDKs Without Confusing Versions
 
-Có thể cài nhiều JDK LTS song song để làm việc với các dự án khác nhau. Mỗi dự án cần khai báo JDK toolchain và mức `--release` riêng; tránh thay đổi `JAVA_HOME` toàn cục liên tục mà không ghi lại cấu hình.
+You can install multiple LTS JDKs side by side to work across different projects. Each project should declare its own JDK toolchain and `--release` level; avoid constantly changing the global `JAVA_HOME` without recording project configuration.
 
-Một quy ước dễ quản lý:
+A manageable convention:
 
-| Thành phần | Cấu hình gợi ý |
+| Component | Suggested Setup |
 | --- | --- |
-| JDK mặc định cho học tập/dự án mới | JDK 25 LTS |
-| JDK tương thích dự án cũ hơn | JDK 21 LTS khi cần |
-| Baseline của bài thực hành Java 16 | `--release 16` |
-| Runtime dùng để chạy ví dụ | JDK 25 |
-| CI | Cài JDK theo toolchain, kiểm tra `java --version` và `javac --version` trước build |
+| Default JDK for learning / new projects | JDK 25 LTS |
+| JDK for older project compatibility | JDK 21 LTS when needed |
+| Baseline for Java 16 exercises | `--release 16` |
+| Runtime for executing examples | JDK 25 |
+| CI | Provision JDK via toolchain; print `java --version` and `javac --version` before building |
 
-Không tải các bản JDK từ kho lưu trữ cũ chỉ để dùng hằng ngày. Nếu cần tái hiện lỗi lịch sử trên runtime Java 16, hãy giới hạn trong môi trường thử nghiệm cô lập, không đưa runtime hết hỗ trợ vào production và không để nó trở thành JDK mặc định của máy.
+Do not download archived old JDK builds for everyday use. If you ever need to reproduce a historical bug on a Java 16 runtime, isolate it to a controlled test environment—never put an unsupported runtime in production or set it as your machine's default JDK.
 
-## 9. Các lựa chọn cần tránh khi học và triển khai
+## 9. Choices to Avoid When Learning and Deploying
 
-- **Không dùng JDK 16 làm môi trường mặc định:** dòng này đã hết vòng đời cập nhật. Chọn JDK LTS đang được hỗ trợ.
-- **Không dùng `--enable-preview` cho tính năng đã chính thức ở Java 16:** records và pattern matching cho `instanceof` không cần cờ này.
-- **Không học Sealed Classes theo trạng thái Java 16 như một tính năng final:** ở Java 16 nó vẫn là preview; phiên bản chính thức là Java 17 (JEP 409).
-- **Không coi Vector API và Foreign-Memory Access API incubator của Java 16 là API ổn định:** nếu có nhu cầu hiện nay, tra trạng thái API trên JDK mục tiêu; Foreign Function & Memory API trở thành chính thức ở Java 22 (JEP 454).
-- **Không nhầm `jlink` là tính năng mới của Java 16:** công cụ này đã có từ Java 9; `jpackage` mới là công cụ trở thành chính thức ở Java 16.
-- **Không chỉ dùng `--source` và `--target` để khóa API:** dùng `--release` khi cần bảo đảm mã không gọi nhầm API mới hơn baseline.
-- **Không cho rằng build thành công đồng nghĩa đã kiểm thử runtime:** vẫn cần test tích hợp, thư viện bên thứ ba, module, reflection, native library và đóng gói trên môi trường triển khai.
+- **Do not use JDK 16 as your default environment:** that line is past its update lifecycle. Choose a currently supported LTS JDK.
+- **Do not pass `--enable-preview` for features finalized in Java 16:** records and pattern matching for `instanceof` do not need this flag.
+- **Do not learn Java 16 Sealed Classes as a finalized feature:** in Java 16 it was still preview; it was finalized in Java 17 (JEP 409).
+- **Do not treat Java 16's incubator Vector API or Foreign-Memory Access API as stable:** if you need them today, check their status in your target JDK; the Foreign Function & Memory API was finalized in Java 22 (JEP 454).
+- **Do not confuse `jlink` as a new Java 16 feature:** `jlink` has existed since Java 9; `jpackage` is the tool finalized in Java 16.
+- **Do not rely solely on `--source` and `--target` to lock APIs:** use `--release` to prevent calling APIs newer than your baseline.
+- **Do not assume a successful build equals runtime verification:** still verify integration tests, third-party libraries, modules, reflection, native libraries, and packaging on the deployment environment.
 
-## 10. Checklist chọn JDK cho dự án
+## 10. Checklist for Choosing a Project JDK
 
-Trước khi bắt đầu hoặc nâng cấp dự án, hãy xác minh:
+Before starting or upgrading a project, verify:
 
-1. JDK được chọn còn nhận bản cập nhật bảo mật từ nhà cung cấp không?
-2. Đây có phải LTS theo chính sách của nhà cung cấp không, và ngày hỗ trợ kết thúc là khi nào?
-3. Phiên bản JDK có được framework, build tool, IDE và môi trường production hỗ trợ không?
-4. Compiler thực tế có phải JDK đã chọn không (`javac --version`)?
-5. Baseline Java/API có được khóa bằng `--release` không?
-6. Runtime CI và production có đáp ứng baseline và các phụ thuộc không?
-7. Quy trình cập nhật patch và kiểm thử bảo mật đã được xác định chưa?
+1. Does the chosen JDK still receive security updates from its vendor?
+2. Is it an LTS release under the vendor's policy, and when does support end?
+3. Is the JDK version supported by your framework, build tools, IDE, and production environment?
+4. Is the actual compiler the chosen JDK (`javac --version`)?
+5. Is the Java/API baseline locked with `--release`?
+6. Do the CI and production runtimes satisfy the baseline and all dependencies?
+7. Are patch update and security testing processes defined?
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — lịch hỗ trợ Oracle JDK, trạng thái LTS/non-LTS và thời điểm hỗ trợ theo từng dòng.
-- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/) — xác nhận bản JDK mới nhất và bản LTS mới nhất.
-- [OpenJDK JDK Releases](https://ops.java/releases/?lang=en) — lịch phát hành và vòng đời các dòng JDK.
-- [Eclipse Temurin Support](https://adoptium.net/support) — lịch duy trì và EOSL của các bản dựng Temurin.
-- [Eclipse Temurin Downloads](https://adoptium.net/temurin/releases/) — chọn JDK theo phiên bản, hệ điều hành và kiến trúc.
-- [JEP 395 — Records](https://openjdk.org/jeps/395) và [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394) — tính năng ngôn ngữ chính thức Java 16.
-- [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392) — `jpackage` trở thành công cụ chính thức.
-- [Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/index.html) — kiểm tra API trên JDK LTS hiện đại.
-- [The javac Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — cú pháp và hành vi tùy chọn `--release`.
-- [JEP 397 — Sealed Classes (Second Preview)](https://openjdk.org/jeps/397) và [JEP 409 — Sealed Classes](https://openjdk.org/jeps/409) — phân biệt preview Java 16 với tính năng chính thức Java 17.
-- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454) — mốc chính thức của API native hiện đại.
+- [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — Oracle JDK support schedule, LTS/non-LTS status, and support dates by line.
+- [Oracle Java Downloads](https://www.oracle.com/java/technologies/downloads/) — confirm the newest JDK and newest LTS release.
+- [OpenJDK JDK Releases](https://ops.java/releases/?lang=en) — release schedules and lifecycles for JDK lines.
+- [Eclipse Temurin Support](https://adoptium.net/support) — maintenance dates and EOSL for Temurin builds.
+- [Eclipse Temurin Downloads](https://adoptium.net/temurin/releases/) — pick a JDK by version, OS, and architecture.
+- [JEP 395 — Records](https://openjdk.org/jeps/395) and [JEP 394 — Pattern Matching for instanceof](https://openjdk.org/jeps/394) — finalized Java 16 language features.
+- [JEP 392 — Packaging Tool](https://openjdk.org/jeps/392) — `jpackage` becomes an official tool.
+- [Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/index.html) — inspect APIs on a modern LTS JDK.
+- [The javac Command, JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — syntax and behavior of `--release`.
+- [JEP 397 — Sealed Classes (Second Preview)](https://openjdk.org/jeps/397) and [JEP 409 — Sealed Classes](https://openjdk.org/jeps/409) — distinguish Java 16 preview from Java 17 finalization.
+- [JEP 454 — Foreign Function & Memory API](https://openjdk.org/jeps/454) — finalization milestone for the modern native access API.
 
-**Nguyên tắc áp dụng:** Chọn JDK LTS đang được nhà cung cấp hỗ trợ làm môi trường học tập và phát triển. Ở thời điểm 27/11/2026, JDK 25 LTS là lựa chọn mặc định phù hợp; dùng `--release 16` để thực hành các tính năng Java 16 đã chính thức. Kiểm tra lịch hỗ trợ, bản cập nhật và yêu cầu của framework trước khi đưa JDK vào dự án thực tế.
+**Rule of thumb:** Pick a vendor-supported LTS JDK as your learning and development environment. As of November 27, 2026, JDK 25 LTS is a sound default; use `--release 16` to practice finalized Java 16 features. Check support timelines, patch cadence, and framework requirements before adopting a JDK in production projects.

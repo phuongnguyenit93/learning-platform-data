@@ -1,84 +1,84 @@
-# Process.waitFor(Duration), timeout và interruption
+# `Process.waitFor(Duration)`, Timeouts, and Interruption
 
-> **Chương:** Bổ sung thư viện chuẩn — module **JAVA_VERSION_JAVA24**. Bài học giới thiệu overload **`Process.waitFor(Duration)`** có từ Java 24, cách chờ tiến trình con trong một khoảng thời gian giới hạn, phân biệt **timeout** với **interruption**, và thiết kế xử lý khi tiến trình con không kết thúc đúng hạn. Kiến thức hữu ích khi xây dựng tool chạy lệnh ngoài, worker, trình biên dịch, tác vụ batch hoặc hệ thống điều phối tiến trình trên JDK mới, bên cạnh Stream Gatherers, Class-File API, virtual threads, AOT và các tính năng bảo mật.
+> **Chapter:** Standard Library Additions — module **JAVA_VERSION_JAVA24**. This lesson introduces the **`Process.waitFor(Duration)`** overload added in Java 24, how to wait for a child process for a bounded duration, distinguishing **timeout** from **interruption**, and designing handling when a child process does not terminate on time. This knowledge is useful when building tools that run external commands, workers, compilers, batch jobs, or process orchestration systems on modern JDKs, alongside Stream Gatherers, the Class-File API, virtual threads, AOT, and security features.
 
-**Trạng thái hiện hành (tháng 11/2026):** `Process.waitFor(java.time.Duration)` là **API chuẩn**, được bổ sung trong **JDK 24** (JDK-8336479), không phải preview/incubator và tiếp tục có trong **JDK 25–27**. Phương thức cũ `waitFor(long, TimeUnit)` **vẫn được hỗ trợ**; overload mới bổ sung cách biểu diễn khoảng thời gian dễ đọc, không tự thay đổi vòng đời hay chính sách hủy tiến trình. **JDK 26** bổ sung `Process.close()`/`Closeable`; tránh dùng `try (Process p = ...)` nếu mã phải biên dịch cho **JDK 24**.
+**Current Status (November 2026):** `Process.waitFor(java.time.Duration)` is a **standard API**, added in **JDK 24** (JDK-8336479), is not preview/incubator, and continues to exist in **JDK 25–27**. The older `waitFor(long, TimeUnit)` method **remains supported**; the new overload adds a readable way to express a duration without automatically changing process lifecycle or termination policy. **JDK 26** adds `Process.close()`/`Closeable`; avoid `try (Process p = ...)` if the code must compile for **JDK 24**.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau khi học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **JVM cha**, **native process con**, **thread đang chờ** và **giá trị thoát của tiến trình**.
-2. Dùng đúng `Process.waitFor(Duration)`, xác định ý nghĩa boolean `true/false` và `InterruptedException`.
-3. Biết `Duration.ZERO`, duration âm, `null` và tình huống child đã kết thúc trước khi gọi.
-4. Chọn một khoảng thời gian có giới hạn bằng `Duration.ofMillis`, `ofSeconds` hoặc cấu hình của ứng dụng.
-5. Xử lý timeout bằng `destroy()` → đợi có giới hạn → `destroyForcibly()` nếu thật sự cần; không nhầm timeout với hủy tự động.
-6. Phân biệt `InterruptedException` của thread cha với việc **tiến trình con vẫn có thể chạy**.
-7. Khôi phục interrupt status khi quyết định không ném lại exception, và dọn dẹp process hợp lý khi hủy request/task.
-8. Tránh bế tắc do không tiêu thụ **stdout/stderr** của child.
-9. So sánh `waitFor()`, `waitFor(long, TimeUnit)`, `waitFor(Duration)` và `onExit()`.
-10. Viết ca kiểm thử timeout, exit code, interruption, cleanup và hoạt động trên Windows/Linux/macOS.
+1. Distinguish the **parent JVM**, **child native process**, **waiting thread**, and **process exit value**.
+2. Use `Process.waitFor(Duration)` properly, determining the meaning of boolean `true/false` and `InterruptedException`.
+3. Understand `Duration.ZERO`, negative durations, `null`, and the case where the child has already terminated before the call.
+4. Choose a bounded wait duration using `Duration.ofMillis`, `ofSeconds`, or application configuration.
+5. Handle timeouts via `destroy()` → bounded wait → `destroyForcibly()` if truly necessary; never confuse a timeout with automatic termination.
+6. Distinguish `InterruptedException` on the parent thread from the fact that **the child process may still be running**.
+7. Restore interrupt status when choosing not to rethrow the exception, and clean up the process appropriately when a request/task is canceled.
+8. Avoid deadlocks caused by failing to consume the child's **stdout/stderr**.
+9. Compare `waitFor()`, `waitFor(long, TimeUnit)`, `waitFor(Duration)`, and `onExit()`.
+10. Write tests for timeout, exit code, interruption, cleanup, and behavior across Windows/Linux/macOS.
 
-**Điều kiện:** JDK **24+** và kiến thức Java cơ bản về `ProcessBuilder`, `Thread`, `Duration`. Các ví dụ dùng Java thuần, không thêm thư viện ngoài, không cần `--enable-preview` hoặc `--add-modules`.
+**Prerequisites:** JDK **24+** and basic Java knowledge of `ProcessBuilder`, `Thread`, and `Duration`. Examples use pure Java with no external libraries, and do not require `--enable-preview` or `--add-modules`.
 
-## 2. Process, Thread và timeout là ba khái niệm khác nhau
+## 2. Process, Thread, and Timeout Are Three Distinct Concepts
 
-Một chương trình Java thường tạo tiến trình con với `ProcessBuilder.start()`. Sau đó, nó có thể gửi input, đọc output, theo dõi tình trạng sống/chết, đợi exit hoặc yêu cầu tiến trình kết thúc.
+A Java program typically launches a child process with `ProcessBuilder.start()`. Afterward, it can send input, read output, monitor liveness, wait for exit, or request the process to terminate.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Java / JVM cha"] --> B["ProcessBuilder.start()"]
-    B --> C["Native process con"]
-    A --> D["Thread gọi waitFor(Duration)"]
-    D --> E{"Child đã thoát trước khi hết hạn?"}
+    A["Java application / parent JVM"] --> B["ProcessBuilder.start()"]
+    B --> C["Child native process"]
+    A --> D["Thread calling waitFor(Duration)"]
+    D --> E{"Did child exit before deadline?"}
     C --> E
-    E -->|"Có"| F["true → được phép đọc exitValue()"]
-    E -->|"Chưa"| G["false → timeout, child có thể vẫn sống"]
-    D -. "Thread bị interrupt" .-> H["InterruptedException<br/>không đồng nghĩa kill child"]
-    G --> I["Quyết định nghiệp vụ:<br/>tiếp tục chờ / cancel / destroy"]
+    E -->|"Yes"| F["true → safe to read exitValue()"]
+    E -->|"No"| G["false → timeout, child may still be alive"]
+    D -. "Thread interrupted" .-> H["InterruptedException<br/>does not imply killing child"]
+    G --> I["Business decision:<br/>keep waiting / cancel / destroy"]
 ~~~
 
-Cần tách bốn hành động:
+Four actions must be kept separate:
 
-| Thao tác | Điều xảy ra | Điều không được tự suy ra |
+| Action | What happens | What must not be assumed |
 |---|---|---|
-| `new ProcessBuilder(...).start()` | OS/JVM tạo một process theo lệnh được hỗ trợ | Không đảm bảo process sẽ hoàn thành nhanh |
-| `p.waitFor(Duration.ofSeconds(2))` | Thread gọi **chờ tối đa** một khoảng thời gian cho process thoát | **Không tự kết thúc child** nếu hết hạn |
-| `Thread.interrupt()` lên thread đang chờ | Có thể khiến `waitFor` ném `InterruptedException` | Không phải lệnh gửi tín hiệu kill cho child |
-| `p.destroy()` hoặc `destroyForcibly()` | Yêu cầu OS chấm dứt process | Không đảm bảo process **đã thoát ngay lập tức** |
+| `new ProcessBuilder(...).start()` | OS/JVM spawns a process for a supported command | Does not guarantee the process will finish quickly |
+| `p.waitFor(Duration.ofSeconds(2))` | Calling thread **waits at most** a duration for the process to exit | **Does not automatically terminate the child** on expiration |
+| `Thread.interrupt()` on the waiting thread | May cause `waitFor` to throw `InterruptedException` | Not a command that sends a kill signal to the child |
+| `p.destroy()` or `destroyForcibly()` | Requests the OS to terminate the process | Does not guarantee the process **has exited immediately** |
 
-**Timeout là hạn chờ của thread cha; nó không phải CPU-time limit, không phải “deadline” cưỡng chế của OS, và không làm thay đổi thuật toán bên trong child.**
+**A timeout is the parent thread's waiting limit; it is not a CPU-time limit, not an OS-enforced "deadline", and does not alter the child's internal algorithm.**
 
-## 3. Hợp đồng chính xác của Process.waitFor(Duration)
+## 3. Exact Contract of `Process.waitFor(Duration)`
 
-Chữ ký phương thức, được Java SE 24 công bố:
+Method signature, published in Java SE 24:
 
 ~~~java
 public boolean waitFor(java.time.Duration duration)
         throws InterruptedException
 ~~~
 
-Phương thức thuộc `java.lang.Process` nên **không cần import Process**, nhưng bạn cần import `java.time.Duration`.
+The method belongs to `java.lang.Process`, so **no import is needed for `Process`**, though you need to import `java.time.Duration`.
 
-### Các giá trị trả về
+### Return Values
 
-| Trạng thái | `Duration` | Kết quả |
+| State | `Duration` | Result |
 |---|---|---|
-| Process **đã kết thúc** trước khi gọi | Dương, bằng 0 hoặc âm | **`true`** ngay |
-| Process **còn chạy** | `Duration.ZERO` | **`false`** ngay |
-| Process **còn chạy** | `Duration.ofSeconds(-1)` | **`false`** ngay |
-| Process **còn chạy** | Dương và kết thúc trong khoảng chờ | **`true`** |
-| Process **còn chạy** | Dương và chưa kết thúc khi hết khoảng chờ | **`false`** |
-| Thread bị ngắt trong khi đang chờ | Tùy duration, có thể bị interrupt trong lúc chờ | **`InterruptedException`** |
-| Duration là `null` | Không hợp lệ | **`NullPointerException`** |
+| Process **already terminated** before call | Positive, zero, or negative | **`true`** immediately |
+| Process **still running** | `Duration.ZERO` | **`false`** immediately |
+| Process **still running** | `Duration.ofSeconds(-1)` | **`false`** immediately |
+| Process **still running** | Positive and exits within wait window | **`true`** |
+| Process **still running** | Positive and has not exited when wait window expires | **`false`** |
+| Thread interrupted while waiting | Any duration, if interrupted during wait | **`InterruptedException`** |
+| Duration is `null` | Invalid | **`NullPointerException`** |
 
-**Thứ tự quan trọng:** Nếu child đã thoát, `waitFor(Duration.ZERO)` có thể trả `true`; không thể viết test khẳng định “mọi timeout bằng 0 luôn trả false”.
+**Ordering matters:** If the child has already exited, `waitFor(Duration.ZERO)` can return `true`; you cannot write a test asserting "every zero timeout always returns false."
 
-**Không nhầm `true` với thành công:** `true` chỉ nói **child đã thoát**. Trạng thái thành công/thất bại phải đọc qua **`p.exitValue()`**, sau khi đã biết child thực sự kết thúc.
+**Do not confuse `true` with success:** `true` only says **the child has exited**. Success/failure status must be read via **`p.exitValue()`**, after knowing the child has actually terminated.
 
-**Chi tiết implementation:** Javadoc quy định **default implementation** của `waitFor(Duration)` kiểm tra việc process kết thúc bằng cách thăm dò (`poll`) `exitValue()`. Các lớp triển khai `Process` cụ thể được khuyến khích override để đợi hiệu quả hơn. Vì vậy, không lấy việc phương thức có tham số `Duration` để kết luận nó là timer chính xác tới nanosecond hoặc mọi implementation đều sử dụng cùng cơ chế đợi của OS.
+**Implementation detail:** The Javadoc specifies that the **default implementation** of `waitFor(Duration)` checks for process termination by polling `exitValue()`. Concrete `Process` implementations are encouraged to override it to wait more efficiently. Therefore, do not infer from the `Duration` parameter that it is a nanosecond-accurate timer or that all implementations use the exact same OS wait mechanism.
 
-Ví dụ:
+Example:
 
 ~~~java
 boolean exited = p.waitFor(Duration.ofSeconds(5));
@@ -87,46 +87,46 @@ if (exited) {
     int code = p.exitValue();
     System.out.println("Process exited, code=" + code);
 } else {
-    System.out.println("Chưa kết thúc trong 5 giây");
+    System.out.println("Did not finish within 5 seconds");
 }
 ~~~
 
-Đoạn trên là **mảnh code đặt trong một phương thức Java đã có `Process p`**, không phải tệp độc lập. Khi nhận `false`, **không được gọi `exitValue()` một cách mù quáng**: nếu process còn chạy, `exitValue()` có thể ném `IllegalThreadStateException`.
+The snippet above is a **code fragment inside a Java method that already has `Process p`**, not a standalone file. When receiving `false`, **do not blindly call `exitValue()`**: if the process is still running, `exitValue()` can throw `IllegalThreadStateException`.
 
-### Có phải luôn chờ đúng từng nanosecond?
+### Does It Always Wait to Exact Nanoseconds?
 
-Không. `Duration` có độ phân giải tới nanosecond, nhưng **thời gian thực tế** phụ thuộc JVM, OS scheduler, cách implementation chờ process và overhead quan sát. Java API chỉ mô tả khoảng chờ; không đảm bảo độ chính xác microsecond/nanosecond theo đồng hồ thực.
+No. `Duration` has nanosecond resolution, but **actual elapsed time** depends on the JVM, OS scheduler, how the implementation waits on the process, and observation overhead. The Java API only describes the wait duration; it does not guarantee wall-clock microsecond/nanosecond precision.
 
-## 4. So sánh các overload chờ process
+## 4. Comparing Process Waiting Overloads
 
-| API | Kết quả | Có timeout? | Từ phiên bản | Phù hợp |
+| API | Result | Has timeout? | Since version | Best suited for |
 |---|---|---|---|---|
-| `int waitFor()` | **Exit code** | Không | Rất lâu đời | Khi được phép chờ đến khi child thoát |
-| `boolean waitFor(long n, TimeUnit unit)` | **Đã thoát?** | Có | Java 8 | Dự án phải tương thích JDK cũ |
-| **`boolean waitFor(Duration duration)`** | **Đã thoát?** | Có | **Java 24** | Code mới target Java 24+ |
-| `CompletableFuture<Process> onExit()` | Future hoàn thành khi process thoát | Không đồng bộ theo future; timeout do orchestration | Java 9 | Theo dõi bất đồng bộ, kết hợp futures |
+| `int waitFor()` | **Exit code** | No | Very early Java | When allowed to wait until child exits |
+| `boolean waitFor(long n, TimeUnit unit)` | **Has exited?** | Yes | Java 8 | Projects needing compatibility with older JDKs |
+| **`boolean waitFor(Duration duration)`** | **Has exited?** | Yes | **Java 24** | New code targeting Java 24+ |
+| `CompletableFuture<Process> onExit()` | Future completing when process exits | Asynchronous via future; timeout by orchestration | Java 9 | Async monitoring, composing futures |
 
-Ví dụ tương đương theo ý định:
+Equivalent intent example:
 
 ~~~java
-// API đã có từ Java 8, vẫn được hỗ trợ:
+// API present since Java 8, still supported:
 boolean a = process.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
 
-// API chuẩn được bổ sung từ Java 24:
+// Standard API added in Java 24:
 boolean b = process.waitFor(java.time.Duration.ofMillis(1500));
 ~~~
 
-Đây là **hai lần chờ trên cùng process** nếu bạn chạy tuần tự; không nên dùng chúng làm benchmark đối đầu trong code trên. Chúng chỉ minh họa hai dạng biểu diễn khoảng thời gian tương đương.
+These are **two separate waits on the same process** if run sequentially; do not use them as a head-to-head benchmark in the code above. They simply illustrate two equivalent ways to express a duration.
 
-**Vì sao Java 24 có overload mới?** Trước đó, người gọi phải truyền **số primitive và đơn vị thời gian** trong hai đối số, dễ nhầm milliseconds/seconds. `Duration` là đối tượng thời gian đã được dùng ở nhiều Java APIs như `Thread.sleep(Duration)` và `Thread.join(Duration)`. Overload mới làm ý định rõ hơn.
+**Why did Java 24 add the new overload?** Previously, callers had to pass a **primitive number and a time unit** as two arguments, making it easy to mix up milliseconds/seconds. `Duration` is a time object already used in many Java APIs such as `Thread.sleep(Duration)` and `Thread.join(Duration)`. The new overload makes intent clearer.
 
-**Không xóa `waitFor(long, TimeUnit)` khỏi tài liệu migration** như một API legacy đã bị loại; nó vẫn có trên JDK 27 và là lựa chọn tương thích chính xác cho ứng dụng phải chạy trên **JDK 21**.
+**Do not remove `waitFor(long, TimeUnit)` from migration docs** as a removed legacy API; it still exists on JDK 27 and is the exact compatibility choice for applications that must run on **JDK 21**.
 
-## 5. Ví dụ hoàn chỉnh: tạo child bằng chính Java đang chạy
+## 5. Complete Example: Spawning a Child Using the Running Java Runtime
 
-Một ví dụ gọi `"sleep"` trên Linux sẽ không chạy trực tiếp trên Windows; `"cmd /c timeout"` lại phụ thuộc Windows. Để tránh phụ thuộc hệ điều hành, ta có thể dùng **cùng JVM đã cài** làm tiến trình con.
+An example invoking `"sleep"` on Linux will not run directly on Windows; `"cmd /c timeout"` is Windows-specific. To avoid OS dependencies, we can use **the same installed JVM** as the child process.
 
-Tạo tệp **`ProcessDurationDemo.java`**:
+Create the file **`ProcessDurationDemo.java`**:
 
 ~~~java
 import java.nio.file.Path;
@@ -135,10 +135,10 @@ import java.time.Duration;
 public class ProcessDurationDemo {
 
     public static void main(String[] args) throws Exception {
-        // Chế độ child: mô phỏng tác vụ mất nhiều thời gian.
+        // Child mode: simulate a long-running task.
         if (args.length == 1 && args[0].equals("child")) {
             Thread.sleep(Duration.ofSeconds(6));
-            System.exit(7); // Exit code khác 0 để minh họa.
+            System.exit(7); // Non-zero exit code for illustration.
         }
 
         String javaExecutable = Path.of(
@@ -156,20 +156,20 @@ public class ProcessDurationDemo {
                 "child"
         );
 
-        // Demo child không cần trả output: tránh nghẽn pipe stdout/stderr.
+        // Demo child does not return output: avoid stdout/stderr pipe blocking.
         pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);
 
         Process child = pb.start();
         try {
-            // Hạn chờ ngắn hơn nhiều thời gian child ngủ.
+            // Wait limit much shorter than child sleep duration.
             boolean exited = child.waitFor(Duration.ofMillis(300));
 
             System.out.println("Finished before timeout: " + exited);
 
             if (!exited) {
-                // Timeout KHÔNG tự kill child.
-                child.destroy(); // Yêu cầu kết thúc bình thường trước.
+                // Timeout does NOT automatically kill child.
+                child.destroy(); // Request normal termination first.
                 if (!child.waitFor(Duration.ofSeconds(2))) {
                     child.destroyForcibly();
                     if (!child.waitFor(Duration.ofSeconds(3))) {
@@ -179,15 +179,15 @@ public class ProcessDurationDemo {
                 }
             }
 
-            // Đến đây ta đã biết child kết thúc.
+            // At this point we know the child has terminated.
             System.out.println("Child exited; exit code=" + child.exitValue());
         } catch (InterruptedException ex) {
-            // Caller bị hủy trong lúc đợi: không để child chạy vô chủ.
+            // Caller canceled while waiting: do not leave child orphaned.
             child.destroyForcibly();
             Thread.currentThread().interrupt();
             throw ex;
         } finally {
-            // Best effort cleanup nếu một nhánh lỗi khác xảy ra.
+            // Best-effort cleanup if another error branch occurred.
             if (child.isAlive()) {
                 child.destroyForcibly();
             }
@@ -196,7 +196,7 @@ public class ProcessDurationDemo {
 }
 ~~~
 
-Biên dịch và chạy với JDK 24+:
+Compile and run with JDK 24+:
 
 ~~~shell
 java --version
@@ -204,30 +204,30 @@ javac ProcessDurationDemo.java
 java ProcessDurationDemo
 ~~~
 
-Ví dụ đầu ra **trên OS/JVM cho phép kết thúc child đúng hạn**:
+Example output **on an OS/JVM where the child terminates in time**:
 
 ~~~text
 Finished before timeout: false
-Child exited; exit code=<mã do OS cấp sau khi bị dừng>
+Child exited; exit code=<OS-assigned code after termination>
 ~~~
 
-Dòng `<mã do OS cấp sau khi bị dừng>` là **ký hiệu mô tả**, không phải số đã xác định. Trên Windows/Linux/macOS, exit code của child bị kill có thể khác nhau. **Đừng hard-code mã `7`** ở nhánh timeout: child đã bị dừng trước khi có cơ hội gọi `System.exit(7)`.
+The line `<OS-assigned code after termination>` is a **descriptive placeholder**, not a fixed number. Across Windows/Linux/macOS, the exit code of a killed child can vary. **Do not hard-code `7`** in the timeout branch: the child was stopped before getting a chance to call `System.exit(7)`.
 
-### Bài học từ chương trình
+### Lessons from the Program
 
-1. `Path.of(java.home, "bin", ...)` tìm Java executable trong **JDK runtime đang chạy**, không phụ thuộc biến `PATH` khi tiến trình con được mở.
-2. `ProcessBuilder` nhận command thành **các đối số tách biệt**, không phải một chuỗi shell ghép tay.
-3. `redirectOutput/redirectError(DISCARD)` giúp ví dụ không bị pipe đầy; **không nên vứt diagnostic logs** trong production.
-4. `waitFor(Duration.ofMillis(300))` chỉ đặt hạn chờ. Nếu nhận `false`, code cha **chủ động** ra quyết định dừng child.
-5. `destroy()` yêu cầu kết thúc, sau đó **phải đợi lại**; nếu không thoát, `destroyForcibly()` là mức can thiệp mạnh hơn.
-6. `exitValue()` chỉ gọi sau khi một lần chờ báo child đã kết thúc.
-7. Nếu caller bị interrupt, chương trình **chủ động yêu cầu kết thúc child**, khôi phục interrupt status và chuyển ngoại lệ cho lớp gọi.
+1. `Path.of(java.home, "bin", ...)` locates the Java executable in **the currently running JDK runtime**, independent of the `PATH` variable when launching the child process.
+2. `ProcessBuilder` takes the command as **separate arguments**, not a manually concatenated shell string.
+3. `redirectOutput/redirectError(DISCARD)` keeps the example from filling pipes; **do not discard diagnostic logs** in production.
+4. `waitFor(Duration.ofMillis(300))` only sets a wait bound. If it returns `false`, parent code **actively** decides to stop the child.
+5. `destroy()` requests termination, after which **you must wait again**; if it does not exit, `destroyForcibly()` is the stronger escalation step.
+6. `exitValue()` is only called after a wait confirms the child has terminated.
+7. If the caller is interrupted, the program **actively requests child termination**, restores the interrupt status, and propagates the exception to the caller.
 
-**Không có API Java nào đảm bảo mọi native process trên mọi OS đều dừng trong một số milliseconds cố định.** Hệ thống production phải ghi nhận lỗi kill/timeout và có quyền/quy trình vận hành để xử lý child ngoan cố. Sau `destroyForcibly()`, việc kết thúc có thể **không tức thì**.
+**No Java API guarantees that every native process on every OS stops within a fixed number of milliseconds.** Production systems must log kill/timeout failures and have operational permissions/procedures to deal with stubborn children. After `destroyForcibly()`, termination may **not be instantaneous**.
 
-## 6. Timeout không phải tự động hủy tiến trình
+## 6. Timeout Does Not Automatically Terminate a Process
 
-Một lỗi hay gặp:
+A common mistake:
 
 ~~~java
 Process p = new ProcessBuilder("external-tool", "--work").start();
@@ -235,25 +235,25 @@ boolean done = p.waitFor(Duration.ofSeconds(10));
 
 if (!done) {
     System.err.println("Timeout");
-    // Sai lầm: return ngay, quên xử lý process vẫn còn sống!
+    // Mistake: returning immediately, forgetting the process is still alive!
 }
 ~~~
 
-Đoạn trên còn **không xử lý các luồng I/O** và không phải chương trình độc lập. Nó minh họa việc **nhận biết hết thời gian nhưng không cleanup**.
+The snippet above also **does not handle I/O streams** and is not a standalone program. It illustrates **detecting expiration without cleanup**.
 
-### Chính sách khuyến nghị
+### Recommended Policy
 
 ~~~text
 waitFor(timeout)
     │
-    ├── true  ──► đọc exitValue() ──► xử lý code 0 / khác 0
+    ├── true  ──► read exitValue() ──► handle code 0 / non-zero
     │
-    └── false ──► ghi nhận timeout
+    └── false ──► record timeout
                       │
-                      ├── Ứng dụng cho phép job tiếp tục?
-                      │       └── giữ ProcessHandle/owner để quản lý
+                      ├── Application allows job to continue?
+                      │       └── retain ProcessHandle/owner to manage
                       │
-                      └── Phải dừng job?
+                      └── Must stop job?
                               │
                          destroy()
                               │
@@ -261,27 +261,27 @@ waitFor(timeout)
                               │
                          ┌────┴─────┐
                          │          │
-                      đã thoát     chưa thoát
+                      exited     not exited
                          │          │
                       cleanup   destroyForcibly()
                                     │
                                waitFor(limited)
                                     │
-                             report nếu vẫn sống
+                             report if still alive
 ~~~
 
-Các điểm cần thiết trong production:
+Essential production points:
 
-- Chỉ **kill child** nếu timeout là một **điều kiện hủy nghiệp vụ**, không phải vì mọi phép đo hết hạn đều cần tiêu diệt process.
-- Dùng **grace period** cho ứng dụng cần shutdown hook, flush dữ liệu hoặc đóng file.
-- Nếu `destroy()` không đủ, `destroyForcibly()` nên được dùng với điều kiện và giới hạn chờ; sau đó ghi lỗi nếu child chưa thoát.
-- **Không** coi `destroyForcibly()` tương đương “process đã chết”: Javadoc nói có thể cần chờ sau lệnh này.
-- Quản lý **process descendants** riêng: một shell/script có thể sinh các process cháu, và dừng process cha không đảm bảo mọi con/cháu đã chấm dứt. `ProcessHandle.descendants()` hỗ trợ quan sát, nhưng có thể có race khi duyệt và phải theo chính sách OS.
-- Đóng các stream cha/child phù hợp để tránh giữ file descriptors hoặc tiến trình chờ EOF.
+- Only **kill the child** if timeout is a **business cancellation condition**, not because every timed measurement must destroy the process.
+- Use a **grace period** for applications needing shutdown hooks, data flushing, or file closing.
+- If `destroy()` is insufficient, `destroyForcibly()` should be used conditionally with a wait bound; then log an error if the child has not exited.
+- **Do not** treat `destroyForcibly()` as equivalent to "process is dead": the Javadoc notes you may need to wait after calling it.
+- Manage **process descendants** separately: a shell/script can spawn grandchild processes, and stopping the parent process does not guarantee all children/grandchildren have terminated. `ProcessHandle.descendants()` helps observe them, though traversal can have races and must follow OS policy.
+- Close parent/child streams properly to avoid leaking file descriptors or leaving processes waiting for EOF.
 
-### Exit code có ý nghĩa riêng
+### Exit Code Has Its Own Meaning
 
-Ngay cả khi `waitFor` trả `true`, process vẫn có thể thất bại:
+Even when `waitFor` returns `true`, the process can still fail:
 
 ~~~java
 if (p.waitFor(Duration.ofSeconds(10))) {
@@ -294,35 +294,35 @@ if (p.waitFor(Duration.ofSeconds(10))) {
 }
 ~~~
 
-Đoạn này giả định có `Process p` đã tạo. **Boolean** là trạng thái **đã thoát hay chưa**, còn **int exit code** là trạng thái hoàn thành do child/OS cung cấp.
+This snippet assumes an already created `Process p`. The **boolean** indicates **whether it has exited**, whereas the **`int` exit code** is the completion status provided by the child/OS.
 
-## 7. Interruption: hủy việc chờ, không mặc định hủy child
+## 7. Interruption: Cancels Waiting, Does Not Kill the Child by Default
 
-`InterruptedException` xảy ra khi **thread gọi waitFor** bị interrupt trong lúc chờ. Đây là tín hiệu điều khiển **thread cha**, không phải signal tự động gửi vào process con.
+`InterruptedException` occurs when the **thread calling `waitFor`** is interrupted while waiting. This is a control signal to the **parent thread**, not a signal automatically sent to the child process.
 
 ~~~mermaid
 sequenceDiagram
-    participant M as Thread điều phối
-    participant W as Thread đang waitFor
-    participant P as Process con
+    participant M as Coordinator Thread
+    participant W as Thread in waitFor
+    participant P as Child Process
     W->>P: waitFor(Duration.ofSeconds(30))
     M->>W: interrupt()
     W-->>M: InterruptedException
-    Note over P: Process con có thể vẫn hoạt động
-    W->>P: destroy / destroyForcibly nếu policy hủy job
+    Note over P: Child process may still be running
+    W->>P: destroy / destroyForcibly if policy cancels job
 ~~~
 
-**Quy tắc xử lý:**
+**Handling rules:**
 
-- Nếu method đã khai báo `throws InterruptedException`, có thể cleanup và **ném tiếp** cho tầng gọi.
-- Nếu method **bắt ngoại lệ nhưng không ném lại**, nên gọi `Thread.currentThread().interrupt()` để **khôi phục trạng thái interrupt** cho caller, trừ khi một contract rõ ràng quy định cách khác.
-- `InterruptedException` thường **xóa interrupt status** khi được ném từ thao tác blocking; khôi phục là cần thiết nếu bạn muốn truyền tín hiệu hủy bằng flag.
-- Nếu policy yêu cầu dừng cả child khi caller bị hủy, hãy gọi `destroy/ destroyForcibly` và theo dõi cleanup. Đừng mặc định một thread interrupt có quyền dừng bất kỳ process nào trong hệ thống.
-- Không bắt và bỏ qua ngoại lệ để tiếp tục vòng `waitFor` mãi mãi: hệ thống có thể không bao giờ hủy được task.
+- If the method declares `throws InterruptedException`, you can clean up and **propagate** to the caller.
+- If the method **catches the exception without rethrowing**, call `Thread.currentThread().interrupt()` to **restore the interrupt status** for the caller, unless an explicit contract specifies otherwise.
+- `InterruptedException` normally **clears the interrupt status** when thrown from a blocking operation; restoring it is necessary if you want to pass the cancellation signal via the flag.
+- If policy requires stopping the child too when the caller is canceled, call `destroy/destroyForcibly` and track cleanup. Do not assume a thread interrupt has permission to terminate arbitrary system processes.
+- Do not catch and ignore the exception to loop `waitFor` forever: the system might never be able to cancel the task.
 
-### Ví dụ mô phỏng interruption trong một JVM test
+### Example Simulating Interruption in a JVM Test
 
-Đây là **đoạn code thêm vào test** sau khi đã tạo một `Process child` sống đủ lâu:
+This is a **code snippet added to a test** after creating a long-lived `Process child`:
 
 ~~~java
 Thread watcher = Thread.ofPlatform().start(() -> {
@@ -330,7 +330,7 @@ Thread watcher = Thread.ofPlatform().start(() -> {
         boolean done = child.waitFor(Duration.ofSeconds(30));
         System.out.println("watcher result=" + done);
     } catch (InterruptedException ex) {
-        // Policy: bỏ đợi, nhưng bảo toàn tín hiệu cho tầng gọi.
+        // Policy: stop waiting, but preserve signal for caller.
         Thread.currentThread().interrupt();
         System.out.println("watcher interrupted");
     }
@@ -340,49 +340,49 @@ Thread.sleep(Duration.ofMillis(200));
 watcher.interrupt();
 watcher.join(Duration.ofSeconds(2));
 
-// Người sở hữu child vẫn có trách nhiệm dừng/thu dọn child.
+// The child's owner remains responsible for stopping/cleaning up the child.
 child.destroyForcibly();
 ~~~
 
-**Không biên dịch độc lập:** `child` phải đến từ `ProcessBuilder.start()` trong một chương trình test. Lịch thread scheduling khác nhau giữa các OS nên chỉ dùng output làm **quan sát**, không hard-code rằng một thread sẽ vào `waitFor` tại chính xác một nanosecond. Trường hợp child đã thoát trước lúc interrupt, watcher có thể trả kết quả bình thường.
+**Does not compile standalone:** `child` must come from `ProcessBuilder.start()` in a test program. Thread scheduling varies across OSes, so only use output as **observation**, never hard-coding that a thread enters `waitFor` at an exact nanosecond. If the child already exited before the interrupt, the watcher may return a normal result.
 
-### Tại sao không để lại interrupt status rồi gọi blocking API tiếp?
+### Why Not Leave the Interrupt Status Set and Keep Calling Blocking APIs?
 
-Nếu khôi phục flag và tiếp tục một thao tác blocking có thể interrupt, thao tác đó có thể **ngay lập tức ném InterruptedException**. Điều này là hệ quả có chủ đích của việc giữ tín hiệu hủy; vì thế sau khi bắt interrupt, hướng dễ hiểu nhất thường là **cleanup và return/propagate**, không tiếp tục chạy workflow như chưa có gì xảy ra.
+If you restore the flag and continue to another interruptible blocking operation, that operation may **immediately throw `InterruptedException`**. This is an intentional consequence of preserving the cancellation signal; therefore, after catching an interrupt, the clearest path is usually to **clean up and return/propagate**, rather than continuing the workflow as if nothing happened.
 
-## 8. Quản lý stdout/stderr để tránh bế tắc
+## 8. Managing stdout/stderr to Avoid Deadlock
 
-`Process.waitFor(Duration)` chỉ có ích nếu child có khả năng **hoàn thành**. Theo Javadoc, pipe của OS có dung lượng giới hạn: nếu child ghi nhiều ra stdout/stderr mà parent **không đọc**, child có thể bị block vì pipe đầy và không bao giờ kết thúc; khi đó `waitFor` sẽ timeout dù phần tính toán đã xong.
+`Process.waitFor(Duration)` is only useful if the child is actually able to **complete**. Per the Javadoc, OS pipes have finite capacity: if the child writes a lot to stdout/stderr while the parent **does not read**, the child can block on a full pipe and never finish; `waitFor` will then time out even though computation finished.
 
 ~~~text
-Process con:
-  ghi stdout/stderr liên tục
+Child process:
+  continuously writes stdout/stderr
           ↓
-OS pipe đầy
+OS pipe fills up
           ↓
-child bị block khi write
+child blocks on write
           ↓
-parent chỉ waitFor(), không đọc
+parent only calls waitFor(), does not read
           ↓
 timeout / deadlock
 ~~~
 
-### Ba chiến lược an toàn
+### Three Safe Strategies
 
-| Chiến lược | Khi nào dùng | Cần lưu ý |
+| Strategy | When to use | Notes |
 |---|---|---|
-| `redirectOutput(Redirect.DISCARD)` + `redirectError(DISCARD)` | Test không cần output, output không có giá trị nghiệp vụ | Mất logs; không dùng để che lỗi production |
-| `redirectErrorStream(true)` + `inheritIO()` hoặc log-file redirect | Chạy command có logs liên tục | Có thể làm lộ dữ liệu nếu đẩy stdout/stderr vào console/log công khai |
-| Đọc stdout/stderr **đồng thời** bằng worker threads/async drains | Cần capture output và vẫn có timeout độc lập | Giới hạn kích thước buffers, encoding, output-order và cleanup của readers |
+| `redirectOutput(Redirect.DISCARD)` + `redirectError(DISCARD)` | Tests not needing output, output has no business value | Loses logs; do not use to hide production errors |
+| `redirectErrorStream(true)` + `inheritIO()` or log-file redirect | Running commands with continuous logs | Can expose data if pushing stdout/stderr to public console/logs |
+| Read stdout/stderr **concurrently** with worker threads/async drains | Need to capture output while preserving independent timeout | Limit buffer sizes, encoding, output-order, and reader cleanup |
 
-### Ví dụ redirect sang file log đã được quản lý
+### Example Redirecting to a Managed Log File
 
 ~~~java
 import java.io.File;
 import java.time.Duration;
 
 ProcessBuilder pb = new ProcessBuilder("my-tool", "--version");
-pb.redirectErrorStream(true); // Gộp stderr vào stdout.
+pb.redirectErrorStream(true); // Merge stderr into stdout.
 pb.redirectOutput(ProcessBuilder.Redirect.appendTo(
         new File("child.log")));
 
@@ -390,106 +390,106 @@ Process p = pb.start();
 boolean ended = p.waitFor(Duration.ofSeconds(5));
 ~~~
 
-Đây là ví dụ cấu trúc cần đặt trong một method xử lý checked exceptions; `my-tool` chỉ là **lệnh placeholder**, không phải file binary đã tồn tại. Trong sản phẩm, chọn đường dẫn log có quyền hợp lệ, rotation và quota; nếu child quá nhiều output, file có thể lớn nhanh. Đừng đặt **untrusted input** trực tiếp thành tên executable/argument hoặc ghép shell command không kiểm soát.
+This is a structural snippet to place inside a method handling checked exceptions; `my-tool` is only a **placeholder command**, not an existing binary. In production, pick a log path with valid permissions, rotation, and quota; if the child produces heavy output, the file can grow quickly. Never pass **untrusted input** directly as the executable/argument name or concatenate uncontrolled shell commands.
 
-### Nếu cần capture output vào bộ nhớ?
+### What If Output Must Be Captured in Memory?
 
-**Không** nên dùng `p.inputReader().readAllLines()` **trước** `waitFor(Duration)` nếu child có thể không bao giờ đóng stdout: phương thức đọc toàn bộ có thể chặn vô hạn và vô hiệu hóa ý nghĩa timeout. Thiết kế reader độc lập, giới hạn bytes/lines, hoặc redirect tới file trước rồi dùng công cụ/tác vụ có deadline riêng.
+**Do not** call `p.inputReader().readAllLines()` **before** `waitFor(Duration)` if the child might never close stdout: reading everything can block indefinitely and defeat the timeout. Design an independent reader, limit bytes/lines, or redirect to a file first and use a tool/task with its own deadline.
 
-**Không bỏ qua stdin:** Nếu child chờ input hoặc EOF từ `getOutputStream()`, nó có thể chưa thoát. Khi không có input, đóng output stream hoặc redirectInput phù hợp, thay vì để child đợi mãi.
+**Do not ignore stdin:** If the child waits for input or EOF from `getOutputStream()`, it may fail to exit. When no input is needed, close the output stream or configure `redirectInput` appropriately instead of leaving the child waiting forever.
 
-## 9. Tình huống biên: Duration.ZERO, âm, null, thời gian rất nhỏ
+## 9. Edge Cases: `Duration.ZERO`, Negative, `null`, Very Small Durations
 
-### Zero hoặc negative
+### Zero or Negative
 
 ~~~java
-// Giả định p là một Process hợp lệ:
+// Assuming p is a valid Process:
 boolean poll1 = p.waitFor(Duration.ZERO);
 boolean poll2 = p.waitFor(Duration.ofMillis(-5));
 ~~~
 
-Hai lời gọi trên có tác dụng **kiểm tra xem process đã thoát chưa mà không chờ thêm**. Kết quả có thể là `true` nếu process đã kết thúc; nếu process vẫn sống thì `false`.
+Both calls effectively **check whether the process has exited without waiting further**. The result can be `true` if the process has already terminated; if it is still alive, `false`.
 
-**Không nhầm với `Thread.sleep(Duration.ZERO)`**, vì `sleep` không chờ child và có hợp đồng riêng.
+**Do not confuse with `Thread.sleep(Duration.ZERO)`**, because `sleep` does not wait on a child and has its own contract.
 
 ### Null
 
 ~~~java
-// Không hợp lệ:
+// Invalid:
 p.waitFor((Duration) null); // NullPointerException
 ~~~
 
-Không dùng `null` để biểu diễn “không timeout”. Muốn đợi tới khi child thoát, dùng `p.waitFor()` (trả exit code); muốn một giới hạn rõ ràng, truyền `Duration` dương.
+Do not use `null` to mean "no timeout." To wait until the child exits, use `p.waitFor()` (which returns the exit code); for an explicit bound, pass a positive `Duration`.
 
-### Duration nhỏ và thời gian thực
+### Small Durations and Wall-Clock Time
 
 ~~~java
 boolean exited = p.waitFor(Duration.ofNanos(1));
 ~~~
 
-Không thể dùng code này để tuyên bố JVM hỗ trợ **precision một nanosecond** cho process termination. Đây là timeout có độ dài danh nghĩa rất nhỏ, nhưng việc kiểm tra process, thread scheduler và chi phí IPC có độ trễ khác nhau theo OS.
+You cannot use this code to claim the JVM supports **one-nanosecond precision** for process termination. This is a timeout with a very small nominal length, but process inspection, thread scheduling, and IPC overhead introduce latency that varies by OS.
 
-### Duration quá lớn
+### Very Large Durations
 
-`Duration` có thể biểu diễn các giá trị lớn hơn khoảng mà một biến `long` biểu diễn số nanosecond. API `waitFor(Duration)` có nhiệm vụ xử lý duration hợp lệ theo hợp đồng JDK; tuy nhiên trong nghiệp vụ nên đặt **giới hạn hợp lý** bằng cấu hình đã validate để tránh child bị giữ vô thời hạn. Không tự chuyển `duration.toNanos()` nếu điều đó có thể **tràn số**; dùng API trực tiếp khi có thể.
+`Duration` can represent values larger than the nanosecond range of a `long`. The `waitFor(Duration)` API is responsible for handling valid durations per the JDK contract; however, in business logic you should enforce **reasonable bounds** via validated configuration to keep children from being held indefinitely. Do not manually convert `duration.toNanos()` if that could **overflow**; pass the `Duration` directly to the API whenever possible.
 
-### Đã thoát nhưng exit code khác 0
+### Exited with Non-Zero Exit Code
 
 ~~~java
 boolean exited = p.waitFor(Duration.ZERO);
 if (exited) {
-    System.out.println("Code=" + p.exitValue()); // Có thể khác 0.
+    System.out.println("Code=" + p.exitValue()); // May be non-zero.
 }
 ~~~
 
-Và nhớ rằng process có thể kết thúc **ngay sau khi `waitFor` trả false**, nên `false` không phải một phép đo trạng thái vĩnh viễn. Sau timeout, có thể kiểm tra lại hoặc áp dụng chính sách dừng theo đúng nghiệp vụ.
+And remember that the process can finish **right after `waitFor` returns `false`**, so `false` is not a permanent state measurement. After a timeout, you can re-check or apply a termination policy per business rules.
 
-## 10. onExit(): theo dõi bất đồng bộ thay vì block thread
+## 10. `onExit()`: Asynchronous Monitoring Instead of Blocking a Thread
 
-`Process.onExit()` có từ Java 9 và trả `CompletableFuture<Process>`. Nó cho phép đăng ký bước tiếp theo sau khi child thoát mà không yêu cầu thread điều phối phải gọi `waitFor` ngay.
+`Process.onExit()` has existed since Java 9 and returns a `CompletableFuture<Process>`. It lets you register follow-up steps after the child exits without requiring the coordinating thread to block in `waitFor` immediately.
 
 ~~~java
-// Giả định đã có Process p:
+// Assuming Process p already exists:
 java.util.concurrent.CompletableFuture<Process> finished = p.onExit();
 
 finished.thenAccept(exited ->
         System.out.println("Child exit code=" + exited.exitValue()));
 ~~~
 
-**Khác biệt thực tế:**
+**Practical differences:**
 
 | `waitFor(Duration)` | `onExit()` |
 |---|---|
-| Thread gọi đợi có giới hạn trong một lời gọi đồng bộ | Trả future ngay để gắn các bước xử lý sau |
-| Trả boolean, có thể ném `InterruptedException` | Trả `CompletableFuture<Process>` |
-| Timeout là tham số trực tiếp của API | Timeout phải được quản lý bởi future/orchestrator |
-| Dễ dùng cho CLI/batch tuần tự | Phù hợp phối hợp nhiều child không chặn thread điều phối |
-| Vẫn phải xử lý child khi timeout | Vẫn phải xử lý child khi future bị timeout |
+| Calling thread waits boundedly in a synchronous call | Returns a future immediately to attach subsequent steps |
+| Returns boolean, can throw `InterruptedException` | Returns `CompletableFuture<Process>` |
+| Timeout is a direct parameter of the API | Timeout must be managed by the future/orchestrator |
+| Easy to use for sequential CLIs/batches | Suitable for coordinating multiple children without blocking the coordinator thread |
+| Still must handle child on timeout | Still must handle child when future times out |
 
-### Bẫy CompletableFuture.orTimeout
+### The `CompletableFuture.orTimeout` Trap
 
 ~~~java
-// Giả định có Process p từ ProcessBuilder.start():
+// Assuming Process p from ProcessBuilder.start():
 var future = p.onExit()
         .orTimeout(2, java.util.concurrent.TimeUnit.SECONDS);
 ~~~
 
-`orTimeout` làm future hoàn thành **exceptionally** khi hết hạn, **không tự kill process**. Tương tự, việc hủy future thường **không thay thế** trách nhiệm quản lý vòng đời native child.
+`orTimeout` completes the future **exceptionally** upon expiration; **it does not kill the process**. Similarly, canceling the future normally **does not replace** the responsibility to manage the native child's lifecycle.
 
-Nếu dùng future cho nhiều tiến trình, cần một owner giữ `Process`/`ProcessHandle` để **destroy/cleanup** khi orchestration quyết định hủy.
+If using futures for multiple processes, an owner must hold the `Process`/`ProcessHandle` to **destroy/clean up** when orchestration decides to cancel.
 
-### Nên chọn cách nào?
+### Which Should You Choose?
 
-- CLI hoặc một tác vụ đơn giản cần kết quả trước khi tiếp tục: `waitFor(Duration)` gọn, dễ hiểu.
-- Cần xử lý nhiều tiến trình song song, pipeline, event-driven orchestration: `onExit()` và callbacks phù hợp hơn.
-- Cần hủy theo deadline, đồng thời thu stdout/stderr: kết hợp **bounded wait/future** với **I/O drains** và **cancellation policy** rõ ràng.
+- A CLI or simple task needing the result before continuing: `waitFor(Duration)` is concise and easy to follow.
+- Handling many concurrent processes, pipelines, or event-driven orchestration: `onExit()` and callbacks fit better.
+- Needing deadline cancellation while capturing stdout/stderr: combine a **bounded wait/future** with **I/O drains** and a clear **cancellation policy**.
 
-## 11. Virtual threads và interruption
+## 11. Virtual Threads and Interruption
 
-Trên JDK 24, virtual threads là tính năng chuẩn đã có từ Java 21. Bạn **có thể** gọi `waitFor(Duration)` từ một virtual thread giống các Java threads khác:
+On JDK 24, virtual threads are a standard feature present since Java 21. You **can** call `waitFor(Duration)` from a virtual thread just like other Java threads:
 
 ~~~java
-// Đoạn minh họa trong phương thức đã có Process p:
+// Illustrative snippet in a method with Process p:
 Thread waiter = Thread.ofVirtual().start(() -> {
     try {
         boolean ended = p.waitFor(Duration.ofSeconds(5));
@@ -500,98 +500,98 @@ Thread waiter = Thread.ofVirtual().start(() -> {
 });
 ~~~
 
-**Điều không thay đổi:**
+**What does not change:**
 
-- `Duration` vẫn là timeout của lời gọi, không phải hạn thực thi cưỡng chế của child.
-- Nếu virtual thread bị interrupt, `waitFor` vẫn có thể ném `InterruptedException`; child không tự bị kill.
-- Logic cleanup và quản lý stdout/stderr vẫn phải có.
-- Virtual thread không tự làm native process ngắn hơn hoặc tự dọn descendants.
+- `Duration` is still the call's timeout, not an enforced execution limit on the child.
+- If the virtual thread is interrupted, `waitFor` can still throw `InterruptedException`; the child is not automatically killed.
+- Cleanup logic and stdout/stderr handling are still required.
+- Virtual threads do not make native processes shorter or automatically clean up descendants.
 
-**Không đánh đồng** JEP 491 (virtual threads và synchronization cải tiến trong JDK 24) với `Process.waitFor(Duration)`. Đây là các thay đổi khác nhau; nếu bạn tối ưu throughput của ứng dụng tạo nhiều subprocess, cần benchmark đồng thời số JVM/OS processes, file descriptors, CPU và giới hạn hệ thống, không chỉ số virtual threads.
+**Do not conflate** JEP 491 (virtual threads and improved synchronization in JDK 24) with `Process.waitFor(Duration)`. These are distinct changes; if optimizing throughput for an application that spawns many subprocesses, benchmark simultaneous JVM/OS processes, file descriptors, CPU, and system limits — not just virtual thread counts.
 
-### Structured cancellation khác subprocess cancellation
+### Structured Cancellation Differs from Subprocess Cancellation
 
-Một task bị cancel có thể interrupt virtual thread chờ child. Tuy nhiên native child nằm **ngoài cấu trúc Java task tree**; nó vẫn cần một process owner đảm bảo lifecycle. Trước khi đưa subprocess vào structured concurrency, xác định rõ: ai giữ `Process`, ai được phép kill, khi task timeout thì gửi tín hiệu gì, ai tiêu thụ logs và ai đảm bảo exit status đã được ghi nhận.
+A canceled task can interrupt the virtual thread waiting on the child. However, the native child lives **outside the Java task tree**; it still needs a process owner to guarantee lifecycle management. Before integrating subprocesses into structured concurrency, clearly define: who holds the `Process`, who is allowed to kill it, what signal is sent on task timeout, who consumes logs, and who ensures the exit status is recorded.
 
-## 12. Mã tương thích JDK 24 so với JDK 21 và JDK 26+
+## 12. JDK 24 Compatibility vs JDK 21 and JDK 26+
 
-### JDK 24 và JDK 25
+### JDK 24 and JDK 25
 
 ~~~shell
 javac --release 24 ProcessDurationDemo.java
 java ProcessDurationDemo
 ~~~
 
-Các ví dụ chính dùng `Process.waitFor(Duration)` và **không** dùng API `Process.close()`, nên tương thích mã nguồn Java 24 trong các điều kiện bình thường. Nếu máy đang dùng JDK 25 nhưng cần kiểm tra source/API target 24, cờ `--release 24` là một cách phù hợp. Tính năng không cần preview flags.
+The main examples use `Process.waitFor(Duration)` and **do not** use the `Process.close()` API, so they remain Java 24 source-compatible under normal conditions. If a machine uses JDK 25 but needs to verify source/API target 24, `--release 24` is appropriate. The feature requires no preview flags.
 
-### JDK 21 — vẫn có API chờ có timeout cũ
+### JDK 21 — Older Timed Wait API Still Exists
 
-Nếu dự án buộc phải hỗ trợ Java 21 LTS, **không có** `Process.waitFor(Duration)` ở mức API JDK 21. Chuyển lời gọi sang:
+If a project must support Java 21 LTS, `Process.waitFor(Duration)` **does not exist** at the JDK 21 API level. Switch the call to:
 
 ~~~java
 boolean completed = process.waitFor(
         5, java.util.concurrent.TimeUnit.SECONDS);
 ~~~
 
-Đây là API được hỗ trợ, không phải legacy bị loại. Khi dự án target Java 21, mã `process.waitFor(Duration.ofSeconds(5))` sẽ không biên dịch với `javac --release 21`.
+This is a supported API, not a removed legacy one. When targeting Java 21, `process.waitFor(Duration.ofSeconds(5))` will fail to compile under `javac --release 21`.
 
-Không cố “sửa” bằng reflection hoặc `--enable-preview` trên Java 21: phương thức thật sự **chưa có** trong Java 21.
+Do not try to "fix" it with reflection or `--enable-preview` on Java 21: the method genuinely **does not exist** in Java 21.
 
-### JDK 26 và 27 — Process implements Closeable
+### JDK 26 and 27 — `Process` Implements `Closeable`
 
-**Từ JDK 26**, `Process` triển khai `Closeable` và có `close()`. Do đó, trên JDK 26+ có thể thấy mẫu:
+**Starting in JDK 26**, `Process` implements `Closeable` and has `close()`. Therefore, on JDK 26+ you may see the pattern:
 
 ~~~java
-// CHỈ dùng khi target JDK 26+:
+// ONLY use when targeting JDK 26+:
 try (Process p = new ProcessBuilder("my-tool", "--version").start()) {
-    // Quản lý streams và đọc kết quả theo yêu cầu.
+    // Manage streams and read results as required.
     p.waitFor(Duration.ofSeconds(5));
 }
 ~~~
 
-**Không sao chép mẫu này sang JDK 24**, vì `Process` chưa triển khai `AutoCloseable` ở đó. Cũng không hiểu `close()` là một “timeout-safe kill” tự động: Javadoc JDK 26/27 nói `close()` đóng các I/O streams rồi **đợi process kết thúc**, nên nó có thể chờ lâu nếu child vẫn chạy. Khi xử lý timeout, **vẫn phải có chiến lược lifecycle riêng** trước khi đóng `Process`.
+**Do not copy this pattern to JDK 24**, because `Process` does not implement `AutoCloseable` there. Also do not treat `close()` as an automatic "timeout-safe kill": the JDK 26/27 Javadoc states `close()` closes I/O streams and then **waits for the process to terminate**, so it can block for a long time if the child is still running. When handling timeouts, **you still need a separate lifecycle strategy** before closing `Process`.
 
-| Thành phần | JDK 21 | JDK 24 | JDK 25 | JDK 26–27 |
+| Feature | JDK 21 | JDK 24 | JDK 25 | JDK 26–27 |
 |---|---|---|---|---|
-| `waitFor()` | Có | Có | Có | Có |
-| `waitFor(long, TimeUnit)` | Có | Có | Có | Có |
-| **`waitFor(Duration)`** | **Chưa có** | **Có, chuẩn** | Có | Có |
-| `onExit()` | Có | Có | Có | Có |
-| `Process.close()/Closeable` | Chưa có | Chưa có | Chưa có | **Có từ 26** |
+| `waitFor()` | Yes | Yes | Yes | Yes |
+| `waitFor(long, TimeUnit)` | Yes | Yes | Yes | Yes |
+| **`waitFor(Duration)`** | **No** | **Yes, standard** | Yes | Yes |
+| `onExit()` | Yes | Yes | Yes | Yes |
+| `Process.close()/Closeable` | No | No | No | **Since 26** |
 
-**Nguyên tắc nâng cấp:** Đánh giá cả **API tối thiểu của binary** và **runtime thật** trong production. Một chương trình compile chống lại API JDK 24 không được phép kỳ vọng chạy trên Java 21 chỉ vì `Duration` đã tồn tại ở Java 21.
+**Upgrade principle:** Evaluate both the **binary's minimum API** and the **actual runtime** in production. A program compiled against the JDK 24 API cannot be expected to run on Java 21 merely because `Duration` already existed in Java 21.
 
-## 13. Timeout policy cho ứng dụng thực tế
+## 13. Timeout Policy for Real-World Applications
 
-Trong hệ thống chạy chương trình ngoài, nên tách các thời hạn:
+In systems running external programs, separate the timeouts:
 
-| Khoảng thời gian | Ý nghĩa | Công cụ |
+| Interval | Meaning | Mechanism |
 |---|---|---|
-| **Start timeout** | Thời gian chờ child đạt trạng thái ready | Readiness protocol hoặc health check, không phải chỉ `waitFor` |
-| **Execution timeout** | Thời gian job được phép chạy | `waitFor(Duration)` hoặc deadline ở orchestrator |
-| **Graceful shutdown timeout** | Khoảng chờ sau `destroy()` | `waitFor(Duration.ofSeconds(...))` lần thứ hai |
-| **Forced shutdown timeout** | Khoảng chờ sau `destroyForcibly()` | `waitFor(Duration...)` + cảnh báo nếu chưa thoát |
-| **Output-drain timeout** | Khoảng cho reader hoàn tất sau khi child exit | Future/thread/stream policy riêng |
+| **Start timeout** | Time waiting for the child to become ready | Readiness protocol or health check, not just `waitFor` |
+| **Execution timeout** | Time the job is allowed to run | `waitFor(Duration)` or orchestrator deadline |
+| **Graceful shutdown timeout** | Wait period after `destroy()` | Second `waitFor(Duration.ofSeconds(...))` |
+| **Forced shutdown timeout** | Wait period after `destroyForcibly()` | `waitFor(Duration...)` + alert if still alive |
+| **Output-drain timeout** | Window for readers to finish after child exit | Dedicated future/thread/stream policy |
 
-Một lỗi thường gặp là **đếm timeout hai lần** và chờ lâu hơn deadline tổng:
+A common mistake is **double-counting timeouts** and waiting longer than the overall deadline:
 
 ~~~text
-Thời gian tối đa quan sát:
+Maximum observed time:
   execution timeout  = 10 s
   graceful timeout   =  2 s
   forced timeout     =  3 s
   -------------------------
-  tổng có thể xấp xỉ 15 s + overhead
+  total may be roughly 15 s + overhead
 ~~~
 
-Nếu SLO quy định **tổng thời gian 10 giây**, phải tính deadline chung bằng `System.nanoTime()` (dùng đo thời lượng, không dùng `System.currentTimeMillis()` để suy ra interval ổn định) rồi tính **remaining duration** trước mỗi lần chờ. Đừng cứ cộng các grace periods mới mà bỏ qua ngân sách tổng.
+If an SLO specifies **10 seconds total**, compute a shared deadline using `System.nanoTime()` (used for measuring elapsed intervals, not `System.currentTimeMillis()`, which is unsuitable for stable interval measurement) and calculate the **remaining duration** before each wait. Do not keep adding new grace periods while ignoring the total budget.
 
-### Mẫu hàm tạo thời hạn từ cấu hình
+### Helper Pattern for Validating Configured Timeouts
 
 ~~~java
 import java.time.Duration;
 
-// Đoạn code đặt trong lớp cấu hình:
+// Snippet placed in a configuration class:
 static Duration validateTimeout(Duration timeout) {
     if (timeout == null || timeout.isNegative() || timeout.isZero()) {
         throw new IllegalArgumentException("timeout must be positive");
@@ -603,51 +603,51 @@ static Duration validateTimeout(Duration timeout) {
 }
 ~~~
 
-Trong API thuần Java, duration âm/zero vẫn có ý nghĩa (`poll`); nhưng khi dùng làm **hạn chạy job**, nên **validate là dương** để tránh lỗi cấu hình khiến job bị coi là timeout ngay. Đây là quyết định nghiệp vụ, **không phải** yêu cầu mọi lời gọi `Process.waitFor(Duration)` đều phải dương.
+In the core Java API, zero/negative durations are meaningful (`poll`); however, when used as a **job execution limit**, you should **validate it as positive** to prevent misconfiguration from causing jobs to appear timed out immediately. This is a business decision, **not** a requirement that every `Process.waitFor(Duration)` call must be positive.
 
-### Command safety và secret management
+### Command Safety and Secret Management
 
-- Sử dụng `ProcessBuilder` với **danh sách arguments** thay vì ghép chuỗi shell từ input của người dùng.
-- Chỉ cho phép executables có đường dẫn rõ ràng hoặc allowlist.
-- Đặt working directory và env vars theo nguyên tắc ít quyền nhất; không in secrets ở logs/process args.
-- Đừng chạy untrusted code trực tiếp trong cùng container/OS account có nhiều quyền; dùng process/container sandbox phù hợp.
-- Nếu child có thể sinh descendants, áp dụng chính sách process tree và cleanup ở cấp OS/orchestrator.
+- Use `ProcessBuilder` with an **argument list** rather than concatenating shell strings from user input.
+- Only allow executables with explicit paths or an allowlist.
+- Set working directory and env vars following least privilege; do not print secrets in logs or process args.
+- Do not run untrusted code directly under the same privileged container/OS account; use an appropriate process/container sandbox.
+- If the child can spawn descendants, enforce process-tree and cleanup policies at the OS/orchestrator level.
 
-## 14. Kiểm thử tự động theo các trường hợp biên
+## 14. Automated Testing of Edge Cases
 
-Một bài kiểm thử tốt phải xác định rõ **đang kiểm tra gì** thay vì dùng số millis cực nhỏ và hy vọng scheduler luôn giống nhau.
+A good test must specify **what it is verifying** instead of using tiny millisecond numbers and hoping the scheduler behaves identically every time.
 
-| Case | Thiết lập | Kết quả cần xác minh |
+| Case | Setup | Expected Verification |
 |---|---|---|
-| Child hoàn thành trước thời hạn | Child thoát nhanh, timeout dài đủ | `waitFor(Duration) == true` |
-| Child lỗi với exit code khác 0 | Child trả `System.exit(7)` | `waitFor` trả true, `exitValue() == 7` |
-| Child còn chạy, duration bằng 0 | Child cố ý chờ input/sleep | `waitFor(Duration.ZERO) == false` tại thời điểm còn sống |
-| Child đã kết thúc, duration bằng 0 | Đợi child bằng `waitFor()` trước | `waitFor(Duration.ZERO) == true` |
-| Duration âm | Child còn sống | `waitFor(Duration.ofMillis(-1)) == false` |
-| Duration null | Truyền null có cast để chọn overload | `NullPointerException` |
-| Timeout dương | Child ngủ nhiều giây, timeout ngắn hơn | `false`, child có thể vẫn sống và được cleanup |
-| Interrupt thread đang chờ | Child còn chạy, interrupt watcher | `InterruptedException`, cleanup theo policy |
-| stderr/stdout lớn | Child xuất output liên tục | Không deadlock vì redirect hoặc drains |
-| Child không chịu graceful kill | Child giả lập bỏ qua tín hiệu khi OS cho phép | Escalate `destroyForcibly` và đợi lại |
-| Parent có nhiều child | Nhiều subprocess đồng thời | Không leak process, streams, threads/handles |
-| Build target Java 21 | `javac --release 21` | Mã `waitFor(Duration)` phải báo không có overload |
-| Build target Java 24 | `javac --release 24` | Mã ví dụ chính biên dịch mà không cần preview |
+| Child finishes before deadline | Child exits quickly, sufficiently long timeout | `waitFor(Duration) == true` |
+| Child fails with non-zero exit code | Child returns `System.exit(7)` | `waitFor` returns true, `exitValue() == 7` |
+| Child still running, zero duration | Child intentionally waits on input/sleep | `waitFor(Duration.ZERO) == false` while alive |
+| Child already exited, zero duration | Wait for child via `waitFor()` first | `waitFor(Duration.ZERO) == true` |
+| Negative duration | Child still alive | `waitFor(Duration.ofMillis(-1)) == false` |
+| Null duration | Pass cast null to select overload | `NullPointerException` |
+| Positive timeout | Child sleeps for several seconds, shorter timeout | `false`, child may still be alive and is cleaned up |
+| Interrupt waiting thread | Child running, interrupt watcher | `InterruptedException`, cleanup per policy |
+| Large stderr/stdout | Child emits continuous output | No deadlock thanks to redirect or drains |
+| Child ignores graceful kill | Child simulates ignoring signal where OS permits | Escalate `destroyForcibly` and wait again |
+| Parent spawns many children | Multiple concurrent subprocesses | No leak of processes, streams, threads/handles |
+| Target Java 21 build | `javac --release 21` | Code with `waitFor(Duration)` must fail with missing overload |
+| Target Java 24 build | `javac --release 24` | Main example compiles without preview |
 
-**Tránh test thời gian quá sát:** Không dùng `Duration.ofMillis(1)` để chứng minh scheduler chính xác; dùng timeout đủ phân tách rõ giữa thời gian child làm việc và thời gian cha đợi, đồng thời kiểm tra kết quả theo điều kiện, không hard-code một số milliseconds.
+**Avoid overly tight timing tests:** Do not use `Duration.ofMillis(1)` to prove scheduler precision; use timeouts that cleanly separate child work duration from parent wait duration, and assert conditions rather than hard-coding exact millisecond timings.
 
-### Một negative test đơn giản
+### A Simple Negative Test
 
 ~~~java
-// Giả định p đã chạy và đã được xác nhận kết thúc:
+// Assuming p ran and was confirmed to have exited:
 p.waitFor();
 if (!p.waitFor(Duration.ZERO)) {
-    throw new AssertionError("Process đã thoát mà waitFor(ZERO) trả false");
+    throw new AssertionError("Process exited yet waitFor(ZERO) returned false");
 }
 ~~~
 
-Đây là **mảnh code**, không phải tệp độc lập. `p.waitFor()` vốn có thể chờ vô thời hạn; chỉ dùng trong test khi child chắc chắn sẽ thoát nhanh, hoặc thay bằng bounded wait rồi xác nhận.
+This is a **code fragment**, not a standalone file. `p.waitFor()` can wait indefinitely; only use it in tests when the child is guaranteed to exit quickly, or replace it with a bounded wait followed by assertion.
 
-### Dùng một lệnh chẩn đoán cho API target
+### Using a Diagnostic Command for API Target
 
 ~~~shell
 java --version
@@ -656,59 +656,59 @@ javac --release 24 ProcessDurationDemo.java
 java ProcessDurationDemo
 ~~~
 
-Nếu đang dùng compiler JDK 24, có thể dùng `javac ProcessDurationDemo.java` mà không cần `--release 24`. Không đưa `--release 24` vào compiler **JDK 21**, vì compiler cũ không biết release đích tương lai.
+If using a JDK 24 compiler, `javac ProcessDurationDemo.java` works without `--release 24`. Do not pass `--release 24` to a **JDK 21** compiler, because the older compiler does not know about future release targets.
 
-## 15. Các lỗi thường gặp và cách xử lý
+## 15. Common Errors and Troubleshooting
 
-| Dấu hiệu | Nguyên nhân | Khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| `no suitable method found for waitFor(Duration)` | Compile target trước JDK 24, hoặc runtime/compiler không đúng | Dùng JDK 24+ hoặc overload `waitFor(long, TimeUnit)` nếu vẫn hỗ trợ Java 21 |
-| `waitFor(Duration)` trả false | Child chưa thoát trong hạn chờ, hoặc duration không dương | Xem thời hạn và workload; kiểm tra/cleanup child theo policy |
-| `waitFor(Duration.ZERO)` trả true | Child đã thoát trước lời gọi | Đúng hợp đồng API, không phải lỗi |
-| `waitFor` trả true nhưng task vẫn thất bại | Child thoát với exit code khác 0 | Đọc `exitValue()` và stderr |
-| `IllegalThreadStateException` khi gọi `exitValue()` | Process vẫn chưa kết thúc | Chỉ gọi sau `waitFor == true` hoặc sau `waitFor()` |
-| `InterruptedException` | Thread chờ bị interrupt | Cleanup child phù hợp; propagate hoặc re-interrupt |
-| Child vẫn chạy sau timeout | Timeout không tự kill | `destroy()`, bounded grace, `destroyForcibly()` khi cần |
-| Child không thoát sau `destroyForcibly()` | OS scheduling/trạng thái process, quyền, đặc tính OS | Đợi lại có giới hạn, cảnh báo/supervisor xử lý |
-| Process chờ vô hạn dù logic child xong | stdout/stderr pipe đầy, stdin chờ EOF | Drain/redirect I/O đúng cách |
-| `readAllLines()` block, timeout không phát huy | Parent đọc toàn bộ output **trước** bounded wait | Reader độc lập hoặc redirect; phối hợp deadline |
-| `try (Process p = ...)` không compile JDK 24 | `Process` chưa implements `Closeable` trước JDK 26 | Quản lý streams + lifecycle thủ công khi target 24 |
-| Future `onExit().orTimeout` báo timeout nhưng child còn | Future timeout không tự kill process | Hủy native process riêng |
-| Kết quả khác giữa Windows/Linux | OS process status, signals, shell, commands khác nhau | Dùng Java child portable, không hard-code exit code khi kill |
-| Có process cháu bị bỏ lại | Chỉ destroy parent, không quản lý tree | Xem `ProcessHandle.descendants()`, dùng OS process-group policy |
-| Dùng `Runtime.exec(String)` với input untrusted | Lệnh/argument quoting và shell semantics phức tạp | Dùng `ProcessBuilder(List<String>)`, validate executable/args |
+| `no suitable method found for waitFor(Duration)` | Compile target before JDK 24, or wrong runtime/compiler | Use JDK 24+ or the `waitFor(long, TimeUnit)` overload if still supporting Java 21 |
+| `waitFor(Duration)` returns false | Child did not exit within wait limit, or duration non-positive | Check timeout and workload; inspect/clean up child per policy |
+| `waitFor(Duration.ZERO)` returns true | Child had already exited before the call | Matches API contract, not a bug |
+| `waitFor` returns true yet task failed | Child exited with non-zero exit code | Read `exitValue()` and stderr |
+| `IllegalThreadStateException` calling `exitValue()` | Process has not terminated yet | Only call after `waitFor == true` or `waitFor()` |
+| `InterruptedException` | Waiting thread was interrupted | Clean up child appropriately; propagate or re-interrupt |
+| Child still running after timeout | Timeout does not auto-kill | `destroy()`, bounded grace, `destroyForcibly()` when needed |
+| Child does not exit after `destroyForcibly()` | OS scheduling/process state, permissions, OS behavior | Bounded re-wait, alert/supervisor handling |
+| Process hangs indefinitely though child logic finished | stdout/stderr pipe full, stdin waiting for EOF | Drain/redirect I/O properly |
+| `readAllLines()` blocks, timeout never takes effect | Parent reads all output **before** bounded wait | Independent reader or redirect; coordinate deadline |
+| `try (Process p = ...)` fails to compile on JDK 24 | `Process` does not implement `Closeable` prior to JDK 26 | Manage streams + lifecycle manually when targeting 24 |
+| `onExit().orTimeout` future times out but child remains | Future timeout does not auto-kill process | Terminate native process separately |
+| Different results between Windows/Linux | Different OS process status, signals, shell, commands | Use portable Java child, do not hard-code exit code when killed |
+| Grandchild processes left behind | Only destroyed parent, did not manage tree | Look at `ProcessHandle.descendants()`, use OS process-group policy |
+| Calling `Runtime.exec(String)` with untrusted input | Complex command/argument quoting and shell semantics | Use `ProcessBuilder(List<String>)`, validate executable/args |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. **Đọc hợp đồng:** Giải thích tại sao `waitFor(Duration.ofSeconds(2)) == true` không có nghĩa command thành công.
-2. **Không chờ:** Dùng `Duration.ZERO` và `Duration.ofMillis(-1)` khi child còn chạy; sau khi child kết thúc, gọi lại và so sánh.
-3. **Lệnh cũ/mới:** Viết một lời gọi `waitFor(1500, MILLISECONDS)` và lời gọi tương đương bằng `Duration`, không thay đổi cách xử lý return value.
-4. **Timeout:** Chạy `ProcessDurationDemo`, giải thích vì sao chương trình chủ động gọi `destroy()` sau khi `waitFor` trả false.
-5. **Exit code:** Thay chế độ child thành thoát ngay với `System.exit(7)`, dùng timeout dài để xác nhận `true` và `exitValue() == 7`.
-6. **Interruption:** Đợi child bằng một platform thread, gửi `interrupt()` từ thread khác; phân biệt trạng thái interrupt và tình trạng sống của child.
-7. **Đọc output:** Thay `DISCARD` bằng `redirectErrorStream(true)` và logging có giới hạn. Giải thích cách tránh stdout pipe đầy.
-8. **Không dùng readAllLines trước bounded wait:** Viết một ví dụ sai rồi thay bằng reader thread/future có chính sách cleanup.
-9. **Graceful rồi forced:** Thiết kế hai khoảng chờ `grace`/`force`, ghi nhận trường hợp child vẫn sống sau cả hai.
-10. **Virtual threads:** Gọi `waitFor(Duration)` từ một virtual thread; chứng minh timeout của parent không làm child tự dừng.
-11. **Tương thích JDK:** Giải thích vì sao `Process.waitFor(Duration)` compile trên JDK 24 nhưng không compile với `--release 21`; tại sao `try (Process p = ...)` chỉ áp dụng từ JDK 26.
-12. **Deadline tổng:** Một workflow có execution=10 giây, grace=2 giây, force=3 giây. Hãy đề xuất cách giới hạn **tổng ngân sách** thay vì mặc định chờ tới 15 giây.
-13. **Process tree:** Một command shell sinh hai worker con rồi shell thoát. Vì sao `Process.waitFor(...)` của shell không chứng minh hai worker đều đã thoát?
-14. **An toàn:** Phân tích vì sao nên truyền command arguments bằng `ProcessBuilder` thay vì ghép shell command từ input do người dùng cung cấp.
+1. **Read the contract:** Explain why `waitFor(Duration.ofSeconds(2)) == true` does not mean the command succeeded.
+2. **No-wait polling:** Call `Duration.ZERO` and `Duration.ofMillis(-1)` while the child is still running; after the child exits, call them again and compare.
+3. **Old vs. new call:** Write a `waitFor(1500, MILLISECONDS)` call and an equivalent `Duration` call without changing how the return value is handled.
+4. **Timeout:** Run `ProcessDurationDemo` and explain why the program explicitly calls `destroy()` after `waitFor` returns false.
+5. **Exit code:** Change child mode to exit immediately with `System.exit(7)` and use a long timeout to verify `true` and `exitValue() == 7`.
+6. **Interruption:** Wait on a child from a platform thread, send `interrupt()` from another thread; distinguish the interrupt status from the child's liveness.
+7. **Reading output:** Replace `DISCARD` with `redirectErrorStream(true)` and bounded logging. Explain how to avoid filling the stdout pipe.
+8. **Avoid `readAllLines` before bounded wait:** Write a buggy example and replace it with a reader thread/future with a cleanup policy.
+9. **Graceful then forced:** Design two wait windows `grace`/`force`, handling the case where the child remains alive after both.
+10. **Virtual threads:** Call `waitFor(Duration)` from a virtual thread; demonstrate that parent timeout does not automatically stop the child.
+11. **JDK compatibility:** Explain why `Process.waitFor(Duration)` compiles on JDK 24 but fails with `--release 21`; why `try (Process p = ...)` only applies starting in JDK 26.
+12. **Total deadline:** A workflow has execution=10s, grace=2s, force=3s. Propose how to cap the **total budget** rather than defaulting to waiting up to 15 seconds.
+13. **Process tree:** A shell command spawns two worker children and then the shell exits. Why does `Process.waitFor(...)` on the shell not prove both workers have exited?
+14. **Security:** Analyze why command arguments should be passed via `ProcessBuilder` instead of concatenating a shell command from user-provided input.
 
-**Tiêu chí hoàn thành:** Bạn sử dụng đúng `waitFor(Duration)` trong Java 24+, hiểu **true = process kết thúc** và **false = timeout/không có thời gian chờ**, dọn child theo chính sách khi timeout hoặc interruption, quản lý I/O tránh deadlock và phân biệt rõ API có từ JDK 24 với cải tiến `Process.close` ở JDK 26.
+**Completion criteria:** You use `waitFor(Duration)` properly in Java 24+, understand **`true` = process terminated** and **`false` = timeout/zero wait**, clean up the child per policy on timeout or interruption, manage I/O to avoid deadlocks, and clearly distinguish APIs added in JDK 24 from the `Process.close` improvement in JDK 26.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-1. Oracle, [JDK 24 Release Notes — New Method Process.waitFor(Duration), JDK-8336479](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — xác nhận overload được thêm trong JDK 24.
-2. Oracle, [`Process` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Process.html) — `waitFor(Duration)`, timeout, interruption, `exitValue`, `destroy` và I/O deadlock.
-3. Oracle, [Java SE 24 New API List](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html) — `Process.waitFor(Duration)` có `Since 24`.
-4. Oracle, [`Process` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Process.html) — overload vẫn có và hướng quản lý process hiện hành.
-5. Oracle, [`ProcessBuilder` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ProcessBuilder.html) — chạy subprocess, command arguments, redirect input/output/error và môi trường.
-6. Oracle, [`ProcessBuilder.Redirect` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ProcessBuilder.Redirect.html) — `DISCARD`, `INHERIT` và file redirect.
-7. Oracle, [`Duration` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/time/Duration.html) — tạo và kiểm tra khoảng thời gian.
+1. Oracle, [JDK 24 Release Notes — New Method Process.waitFor(Duration), JDK-8336479](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html) — confirms the overload added in JDK 24.
+2. Oracle, [`Process` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Process.html) — `waitFor(Duration)`, timeout, interruption, `exitValue`, `destroy`, and I/O deadlock.
+3. Oracle, [Java SE 24 New API List](https://docs.oracle.com/en/java/javase/24/docs/api/new-list.html) — `Process.waitFor(Duration)` has `Since 24`.
+4. Oracle, [`Process` — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Process.html) — overload remains present and reflects current process management guidance.
+5. Oracle, [`ProcessBuilder` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ProcessBuilder.html) — running subprocesses, command arguments, input/output/error redirection, and environment.
+6. Oracle, [`ProcessBuilder.Redirect` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ProcessBuilder.Redirect.html) — `DISCARD`, `INHERIT`, and file redirection.
+7. Oracle, [`Duration` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/time/Duration.html) — creating and checking durations.
 8. Oracle, [`Thread` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/Thread.html) — `sleep(Duration)`, `join(Duration)`, interrupt semantics.
-9. Oracle, [`ProcessHandle` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ProcessHandle.html) — children/descendants/isAlive và quản lý process tree.
-10. Oracle, [`CompletableFuture` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — `orTimeout` và asynchronous orchestration.
-11. Oracle, [`Process` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html) — `Process.close()` được giới thiệu từ JDK 26, không dùng khi target Java 24.
+9. Oracle, [`ProcessHandle` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/lang/ProcessHandle.html) — children/descendants/isAlive and process-tree management.
+10. Oracle, [`CompletableFuture` — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — `orTimeout` and asynchronous orchestration.
+11. Oracle, [`Process` — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html) — `Process.close()` introduced in JDK 26, not used when targeting Java 24.
 
-> **Ghi nhớ:** `Process.waitFor(Duration)` **chỉ chờ**, không tự kill native child. `true` nói **đã thoát**, không nói **exit code bằng 0**; `false` nói chưa thoát trong thời gian chờ hoặc duration không dương. `InterruptedException` là tín hiệu với **thread chờ**, không phải child. Bảo đảm cleanup, xử lý stdout/stderr và giới hạn thời gian tổng ở tầng điều phối. **API chuẩn từ Java 24; Process.close() chỉ từ Java 26.**
+> **Remember:** `Process.waitFor(Duration)` **only waits**, it does not automatically kill the native child. `true` says **exited**, not **exit code is 0**; `false` says not exited within the wait time or non-positive duration. `InterruptedException` is a signal to the **waiting thread**, not the child. Ensure cleanup, stdout/stderr handling, and total time limits at the orchestration layer. **Standard API since Java 24; `Process.close()` only since Java 26.**

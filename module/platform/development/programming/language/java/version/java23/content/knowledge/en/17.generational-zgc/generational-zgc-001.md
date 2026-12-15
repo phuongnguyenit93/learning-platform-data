@@ -1,155 +1,155 @@
-# Java 23 chuyển chế độ mặc định của ZGC sang phân thế hệ
+# Java 23 Switches ZGC's Default Mode to Generational
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của việc ZGC chuyển sang chế độ phân thế hệ mặc định trong JDK 23.
-- Mô tả vai trò của thế hệ trẻ (young generation) và thế hệ già (old generation) trong quá trình thu gom rác.
-- Phân biệt thay đổi ở JDK 23 với trạng thái hiện hành từ JDK 24 trở đi.
-- Bật ZGC, đọc log cơ bản và đánh giá xem bộ thu gom này có phù hợp với ứng dụng hay không.
+- Explain the meaning of ZGC switching to generational mode by default in JDK 23.
+- Describe the roles of the young generation and old generation during garbage collection.
+- Distinguish the change in JDK 23 from the current state starting in JDK 24 and later.
+- Enable ZGC, read basic logs, and evaluate whether this collector is suitable for an application.
 
-## ZGC và ý nghĩa của thay đổi trong Java 23
+## ZGC and the Significance of the Change in Java 23
 
-ZGC (Z Garbage Collector) là bộ thu gom rác của HotSpot được thiết kế cho ứng dụng cần độ trễ thấp. Phần lớn công việc tốn kém của ZGC được thực hiện đồng thời với các luồng ứng dụng. Vì vậy, thời gian tạm dừng ứng dụng do GC có thể được giữ rất ngắn và ít phụ thuộc vào kích thước heap hơn so với cách thu gom phải dừng ứng dụng trong thời gian dài.
+ZGC (Z Garbage Collector) is a HotSpot garbage collector designed for applications that require low latency. Most of ZGC's expensive work is performed concurrently with application threads. As a result, application pause times caused by GC can be kept very short and much less dependent on heap size compared to collectors that must stop the application for long periods.
 
-JEP 474, được đưa vào JDK 23, thay đổi **chế độ mặc định bên trong ZGC** sang generational ZGC (ZGC phân thế hệ). Khi ứng dụng chọn ZGC bằng `-XX:+UseZGC`, JVM sử dụng chế độ phân thế hệ mà không cần thêm tùy chọn để bật chế độ này. JDK 23 cũng đánh dấu chế độ không phân thế hệ là deprecated, với kế hoạch loại bỏ trong một bản phát hành sau đó.
+JEP 474, introduced in JDK 23, changes the **default mode inside ZGC** to generational ZGC. When an application selects ZGC using `-XX:+UseZGC`, the JVM uses generational mode without needing an additional option to enable it. JDK 23 also marked the non-generational mode as deprecated, with plans to remove it in a later release.
 
-Điểm cần phân biệt: JEP 474 không có nghĩa là mọi ứng dụng Java tự động dùng ZGC. Tùy chọn `-XX:+UseZGC` vẫn là cách yêu cầu JVM sử dụng ZGC. Thay đổi của JDK 23 chỉ quyết định ZGC hoạt động theo mô hình phân thế hệ nào khi ZGC được chọn.
+An important distinction: JEP 474 does not mean that all Java applications automatically use ZGC. The `-XX:+UseZGC` option remains the way to instruct the JVM to use ZGC. The JDK 23 change only determines which generational model ZGC uses when ZGC is selected.
 
-### Trạng thái theo phiên bản JDK
+### Status by JDK Version
 
-| Phiên bản | Thay đổi | Ý nghĩa khi cấu hình |
+| Version | Change | Configuration Implication |
 |---|---|---|
-| JDK 21 | Generational ZGC được giới thiệu qua JEP 439. | Đây là mốc xuất hiện của thiết kế phân thế hệ. |
-| JDK 23 | JEP 474 chuyển mặc định của ZGC sang chế độ phân thế hệ và deprecate chế độ không phân thế hệ. | Khi bật `-XX:+UseZGC`, chế độ phân thế hệ được dùng mặc định. |
-| JDK 24 trở đi | JEP 490 loại bỏ chế độ không phân thế hệ và tùy chọn `ZGenerational`. | ZGC chỉ còn chế độ phân thế hệ; dùng `-XX:+UseZGC` để chọn ZGC. |
+| JDK 21 | Generational ZGC was introduced via JEP 439. | This marks the introduction of the generational design. |
+| JDK 23 | JEP 474 switched ZGC's default to generational mode and deprecated non-generational mode. | When `-XX:+UseZGC` is enabled, generational mode is used by default. |
+| JDK 24 and later | JEP 490 removed non-generational mode and the `ZGenerational` option. | ZGC only has generational mode; use `-XX:+UseZGC` to select ZGC. |
 
-Vì vậy, khi đọc tài liệu hoặc cấu hình cũ, cần chú ý phiên bản JDK mà tài liệu đó đề cập. Các ví dụ yêu cầu bật/tắt `ZGenerational` thuộc giai đoạn chuyển tiếp và không còn phù hợp với JDK hiện hành. Từ JDK 24, tùy chọn này đã bị loại bỏ; không thêm `-XX:+ZGenerational` hoặc `-XX:-ZGenerational` vào cấu hình chạy mới.
+Therefore, when reading older documentation or configurations, pay attention to the JDK version that the documentation refers to. Examples requiring enabling or disabling `ZGenerational` belong to the transition period and are no longer appropriate for current JDKs. Starting in JDK 24, this option was removed; do not add `-XX:+ZGenerational` or `-XX:-ZGenerational` to new runtime configurations.
 
-## Vì sao ZGC sử dụng các thế hệ?
+## Why Does ZGC Use Generations?
 
-Thiết kế phân thế hệ dựa trên *weak generational hypothesis* (giả thuyết phân thế hệ yếu): trong nhiều ứng dụng, phần lớn đối tượng chỉ tồn tại trong thời gian ngắn. Ví dụ, một yêu cầu HTTP có thể tạo ra đối tượng request, DTO, iterator, chuỗi tạm và các collection trung gian. Khi xử lý yêu cầu kết thúc, nhiều đối tượng trong số đó không còn được tham chiếu và có thể thu hồi.
+The generational design is based on the *weak generational hypothesis*: in many applications, most objects exist only for a short time. For example, an HTTP request may create request objects, DTOs, iterators, temporary strings, and intermediate collections. Once request processing finishes, many of those objects are no longer referenced and can be reclaimed.
 
-Một số đối tượng khác tồn tại lâu hơn, chẳng hạn cache, cấu hình đã nạp, session hoặc dữ liệu dùng chung. Nếu bộ thu gom phải xử lý toàn bộ tập đối tượng trong heap ở mỗi chu kỳ, nó sẽ tiêu tốn công sức cho cả những đối tượng cũ vẫn còn sống. Phân thế hệ cho phép JVM ưu tiên phần heap có nhiều đối tượng mới và thường nhanh chóng trở thành rác.
+Other objects live longer, such as caches, loaded configurations, sessions, or shared data. If a collector had to process the entire set of objects in the heap on every cycle, it would waste effort on older objects that are still alive. Generations allow the JVM to prioritize the part of the heap that contains many new objects that quickly become garbage.
 
-Generational ZGC chia heap thành hai thế hệ logic:
+Generational ZGC divides the heap into two logical generations:
 
-- **Young generation:** chứa các đối tượng mới được cấp phát. Đây thường là nơi có tỷ lệ đối tượng chết cao, nên ZGC có thể thu gom thế hệ này thường xuyên hơn.
-- **Old generation:** chứa các đối tượng đã sống sót qua đủ thời gian hoặc chu kỳ thu gom để được chuyển sang thế hệ già. ZGC thu gom thế hệ này theo nhu cầu, thay vì phải xử lý nó trong mọi chu kỳ thu gom đối tượng trẻ.
+- **Young generation:** contains newly allocated objects. This is typically where the object mortality rate is high, so ZGC can collect this generation more frequently.
+- **Old generation:** contains objects that have survived long enough or through enough collection cycles to be promoted to the old generation. ZGC collects this generation on demand, rather than processing it in every young object collection cycle.
 
-Đối tượng còn được tham chiếu sau một chu kỳ thu gom ở young generation có thể tiếp tục được giữ lại; khi đạt ngưỡng tuổi do JVM điều chỉnh, đối tượng được chuyển sang old generation. Việc một đối tượng sống lâu hay không được JVM xác định dựa trên trạng thái thực tế của ứng dụng, không phải do lập trình viên tự gán thế hệ cho từng object.
+Objects still referenced after a young generation collection cycle can continue to be retained; when they reach an age threshold tuned by the JVM, the objects are promoted to the old generation. Whether an object is long-lived is determined by the JVM based on the actual state of the application, not by developers manually assigning a generation to each object.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng cấp phát đối tượng] --> B[Young generation]
-    B --> C{Đối tượng còn sống sau GC?}
-    C -->|Không| D[Thu hồi vùng nhớ của đối tượng]
-    C -->|Có| E[Tiếp tục giữ lại và theo dõi tuổi]
-    E --> F[Đạt ngưỡng thăng cấp]
+    A[Application allocates object] --> B[Young generation]
+    B --> C{Object still alive after GC?}
+    C -->|No| D[Reclaim object memory]
+    C -->|Yes| E[Retain and track age]
+    E --> F[Reach promotion threshold]
     F --> G[Old generation]
-    G --> H[Thu gom old generation khi cần]
+    G --> H[Collect old generation when needed]
 ```
 
-Sơ đồ mô tả luồng khái niệm. JVM tự quản lý việc điều chỉnh kích thước các thế hệ, số luồng GC và ngưỡng thăng cấp; ứng dụng không cần tự di chuyển đối tượng hoặc tự xác định thời điểm thu gom.
+The diagram illustrates the conceptual flow. The JVM automatically manages resizing the generations, the number of GC threads, and the promotion thresholds; the application does not need to move objects manually or decide when to collect.
 
-## Lợi ích và giới hạn cần hiểu đúng
+## Benefits and Limitations to Understand Properly
 
-Generational ZGC tận dụng việc nhiều đối tượng chết trẻ để giảm lượng công việc cần thực hiện cho mỗi lần thu gom. Các mục tiêu thiết kế của JEP 439 so với ZGC không phân thế hệ gồm:
+Generational ZGC takes advantage of the fact that many objects die young to reduce the amount of work required per collection. The design goals of JEP 439 compared to non-generational ZGC include:
 
-- Giảm nguy cơ ứng dụng phải chờ GC giải phóng bộ nhớ khi tốc độ cấp phát tăng cao (*allocation stalls*).
-- Giảm lượng bộ nhớ heap dự phòng cần thiết để GC theo kịp tốc độ cấp phát.
-- Giảm lượng CPU dành cho hoạt động thu gom rác.
+- Reducing the risk of the application having to wait for GC to free memory when the allocation rate spikes (*allocation stalls*).
+- Reducing the amount of reserve heap memory headroom needed for GC to keep up with the allocation rate.
+- Reducing the CPU consumed by garbage collection activities.
 
-Thiết kế này giữ lại mục tiêu độ trễ thấp của ZGC. Tuy nhiên, các lợi ích trên là mục tiêu và xu hướng hiệu năng, không phải cam kết rằng mọi ứng dụng đều nhanh hơn với cùng một tỷ lệ. Kết quả phụ thuộc vào phân bố vòng đời đối tượng, tốc độ cấp phát, lượng dữ liệu còn sống, dung lượng heap và tài nguyên CPU được cấp cho tiến trình.
+This design retains ZGC's low-latency goal. However, these benefits are design goals and performance trends, not a guarantee that every application will become faster by the same proportion. Results depend on object lifetime distribution, allocation rate, live data volume, heap capacity, and CPU resources allocated to the process.
 
-ZGC cũng không loại bỏ hoàn toàn các điểm dừng ứng dụng. Một số bước vẫn cần phối hợp với các luồng ứng dụng; mục tiêu là giữ các khoảng dừng đó rất ngắn. Ngoài ra, GC chạy đồng thời vẫn tiêu thụ CPU. Nếu ứng dụng bị giới hạn CPU quá chặt, GC có thể thiếu tài nguyên để thu gom nhanh bằng tốc độ cấp phát.
+ZGC also does not completely eliminate application pauses. Some steps still require coordination with application threads; the goal is to keep those pauses very short. In addition, concurrent GC still consumes CPU. If an application is too tightly CPU-constrained, GC may lack the resources to collect as fast as the allocation rate.
 
-Do đó, không nên chọn ZGC chỉ vì heap lớn hoặc vì muốn giảm mọi loại độ trễ. ZGC phù hợp khi độ trễ phản hồi là ưu tiên cao, nhưng cần đo cả throughput, CPU và bộ nhớ để xác nhận lựa chọn.
+Therefore, you should not choose ZGC solely because of a large heap or because you want to reduce every kind of latency. ZGC is suitable when response latency is a high priority, but you must measure throughput, CPU, and memory to confirm the choice.
 
-## Bật ZGC trên JDK hiện hành
+## Enabling ZGC on Current JDKs
 
-Với JDK 23, generational ZGC là chế độ mặc định khi bật ZGC. Từ JDK 24 trở đi, đây là chế độ duy nhất của ZGC. Cấu hình cơ bản:
+In JDK 23, generational ZGC is the default mode when ZGC is enabled. From JDK 24 onward, it is the only mode of ZGC. Basic configuration:
 
 ```bash
 java -XX:+UseZGC -Xmx6g -Xlog:gc -jar app.jar
 ```
 
-Trong ví dụ:
+In this example:
 
-- `-XX:+UseZGC` yêu cầu JVM sử dụng ZGC.
-- `-Xmx6g` đặt giới hạn heap tối đa là 6 GB. Đây chỉ là giá trị minh họa; cần chọn theo lượng dữ liệu sống, tốc độ cấp phát và giới hạn bộ nhớ của môi trường triển khai.
-- `-Xlog:gc` bật log GC ở mức cơ bản để quan sát các chu kỳ thu gom.
+- `-XX:+UseZGC` instructs the JVM to use ZGC.
+- `-Xmx6g` sets the maximum heap limit to 6 GB. This is only an illustrative value; choose it based on live data volume, allocation rate, and the memory limits of the deployment environment.
+- `-Xlog:gc` enables basic GC logging to observe collection cycles.
 
-Khi cần thông tin chẩn đoán chi tiết hơn, có thể dùng `-Xlog:gc*`. Log chi tiết có thể tạo nhiều dữ liệu, vì vậy nên giới hạn thời gian hoặc cấu hình đầu ra phù hợp trong môi trường sản xuất.
+When more detailed diagnostic information is needed, `-Xlog:gc*` can be used. Detailed logs can generate a large amount of data, so you should limit the duration or configure appropriate output settings in production environments.
 
-Không cần bật thêm cờ phân thế hệ trên JDK hiện hành. Đặc biệt, không giữ các cờ `-XX:+ZGenerational` hoặc `-XX:-ZGenerational` trong cấu hình JDK 24 trở đi vì tùy chọn `ZGenerational` đã bị loại bỏ.
+No extra generational flag is needed on current JDKs. In particular, do not keep `-XX:+ZGenerational` or `-XX:-ZGenerational` flags in JDK 24+ configurations because the `ZGenerational` option has been removed.
 
-## Điều chỉnh và theo dõi hiệu năng
+## Tuning and Monitoring Performance
 
-ZGC được thiết kế để tự thích ứng. Trong lúc ứng dụng chạy, JVM điều chỉnh kích thước các thế hệ, số luồng GC và ngưỡng tuổi của đối tượng. Vì thế, điểm bắt đầu hữu ích nhất thường là cấp đủ heap tối đa và đo tải thực tế, thay vì cố định thủ công mọi tham số nội bộ của bộ thu gom.
+ZGC is designed to be self-adaptive. While the application runs, the JVM tunes the size of generations, the number of GC threads, and object age thresholds. Therefore, the most useful starting point is usually providing enough maximum heap and measuring real load, rather than manually fixing all internal collector parameters.
 
-### Cấp đủ heap headroom
+### Providing Sufficient Heap Headroom
 
-Vì ZGC thực hiện nhiều công việc đồng thời, ứng dụng vẫn tiếp tục cấp phát trong lúc GC đang chạy. Heap cần đủ chỗ cho:
+Because ZGC performs much of its work concurrently, the application continues allocating while GC is running. The heap needs enough room for:
 
-1. Tập đối tượng còn sống mà ứng dụng phải giữ.
-2. Lượng đối tượng mới được cấp phát trong thời gian GC hoàn thành công việc.
-3. Biến động về tốc độ cấp phát khi tải tăng đột ngột.
+1. The live set of objects that the application must keep.
+2. The volume of new objects allocated while GC completes its work.
+3. Fluctuations in the allocation rate during sudden traffic spikes.
 
-Nếu `-Xmx` quá thấp so với tập đối tượng sống và tốc độ cấp phát, GC có thể không thu hồi bộ nhớ đủ nhanh; ứng dụng có nguy cơ phải chờ cấp phát. Tăng heap có thể giúp, nhưng heap quá lớn cũng làm tăng mức sử dụng bộ nhớ và có thể ảnh hưởng đến mật độ triển khai. Cần tìm điểm cân bằng bằng số liệu của ứng dụng.
+If `-Xmx` is too low relative to the live set and allocation rate, GC may not reclaim memory fast enough; the application risks waiting on allocations. Increasing the heap can help, but an overly large heap also increases memory usage and can affect deployment density. A balance must be found using the application's metrics.
 
-Khi chạy trong container, không đặt `-Xmx` bằng toàn bộ giới hạn bộ nhớ container. JVM còn cần bộ nhớ native, metadata, thread stack, code cache và các vùng ngoài Java heap. Hãy để lại khoảng dự phòng phù hợp với tiến trình và giới hạn thực tế của nền tảng.
+When running in a container, do not set `-Xmx` equal to the entire container memory limit. The JVM also needs native memory, metadata, thread stacks, code cache, and other areas outside the Java heap. Leave appropriate headroom for the process and the actual limits of the platform.
 
-### Đọc log GC
+### Reading GC Logs
 
-Bắt đầu với `-Xlog:gc` để quan sát tần suất và thời lượng các sự kiện GC. Khi cần tìm nguyên nhân, bật `-Xlog:gc*` trong một lần chạy có kiểm soát để xem thêm thông tin về các pha và heap.
+Start with `-Xlog:gc` to observe the frequency and duration of GC events. When investigating root causes, enable `-Xlog:gc*` in a controlled run to inspect more information about phases and the heap.
 
-Khi đọc log, hãy xem xét đồng thời:
+When reading logs, examine together:
 
-- Tần suất và thời lượng các lần thu gom young và old.
-- Mức sử dụng heap trước và sau GC, cũng như xu hướng tăng của lượng dữ liệu còn sống.
-- Dấu hiệu ứng dụng bị chậm cấp phát hoặc GC phải hoạt động liên tục.
-- CPU dành cho GC và CPU còn lại cho luồng ứng dụng.
-- Độ trễ phản hồi của ứng dụng, đặc biệt các phân vị p95 và p99.
+- The frequency and duration of young and old collections.
+- Heap usage before and after GC, as well as any upward trend in live data volume.
+- Signs of the application experiencing allocation stalls or GC running continuously.
+- CPU dedicated to GC and remaining CPU for application threads.
+- Application response latency, especially the p95 and p99 percentiles.
 
-Không kết luận ZGC tốt hơn chỉ dựa trên thời gian pause. Một cấu hình có pause ngắn nhưng tiêu thụ CPU quá cao hoặc làm giảm throughput vẫn có thể không phù hợp với yêu cầu dịch vụ.
+Do not conclude that ZGC is better based solely on pause times. A configuration with short pauses that consumes excessive CPU or reduces throughput may still not meet service requirements.
 
-### Quy trình đánh giá thực tế
+### Practical Evaluation Process
 
-1. Chọn một workload đại diện cho lưu lượng bình thường và giờ cao điểm; giữ nguyên dữ liệu và điều kiện chạy giữa các lần thử.
-2. Chạy ứng dụng với ZGC và thu thập log GC, CPU, bộ nhớ, throughput cùng p95/p99 latency.
-3. Chạy đủ lâu để vượt qua giai đoạn khởi động và có dữ liệu ổn định.
-4. So sánh với bộ thu gom hiện tại theo các chỉ số của sản phẩm, không chỉ theo số lần GC hoặc thời gian pause.
-5. Kiểm tra lại khi thay đổi JDK, giới hạn CPU, giới hạn bộ nhớ hoặc đặc điểm tải vì các thay đổi đó có thể làm kết quả khác đi.
+1. Choose a workload representative of normal traffic and peak hours; keep data and run conditions identical across test runs.
+2. Run the application with ZGC and collect GC logs, CPU, memory, throughput, and p95/p99 latency.
+3. Run long enough to pass the warm-up phase and obtain steady-state data.
+4. Compare against the current collector using product metrics, not just GC count or pause duration.
+5. Re-test whenever changing the JDK, CPU limits, memory limits, or load characteristics, as those changes can alter results.
 
-## Khi nào nên cân nhắc ZGC?
+## When Should You Consider ZGC?
 
-ZGC đáng để thử khi ứng dụng có một hoặc nhiều đặc điểm sau:
+ZGC is worth testing when an application has one or more of the following characteristics:
 
-- Yêu cầu thời gian phản hồi thấp và nhạy với các đợt dừng do GC.
-- Heap lớn hoặc lượng đối tượng sống lớn, khiến thời gian dừng dài trở thành rủi ro.
-- Tốc độ cấp phát cao và có nhiều đối tượng ngắn hạn.
-- Có đủ CPU và bộ nhớ để GC chạy đồng thời với ứng dụng.
+- Requires low response times and is sensitive to GC-induced pauses.
+- Has a large heap or a large live set, making long pauses a risk.
+- Has a high allocation rate and many short-lived objects.
+- Has sufficient CPU and memory for GC to run concurrently with the application.
 
-Nếu mục tiêu chính là throughput tối đa, ứng dụng ít nhạy với pause, hoặc môi trường có ngân sách CPU rất hạn chế, hãy đo và so sánh ZGC với các bộ thu gom khác trên đúng workload. Không có một bộ thu gom tối ưu cho mọi loại ứng dụng.
+If the primary goal is maximum throughput, the application is relatively insensitive to pauses, or the environment has a very tight CPU budget, measure and compare ZGC with other collectors on the exact workload. There is no single optimal collector for every kind of application.
 
-Việc chuyển sang ZGC thường không đòi hỏi sửa mã Java của ứng dụng. Tuy vậy, khi nâng cấp JDK, cần kiểm tra lại tham số JVM, log GC, dashboard và ngưỡng cảnh báo. Cùng một cấu hình `-XX:+UseZGC` có thể dẫn tới hành vi thu gom khác nhau giữa các thế hệ JDK do JDK 23 thay đổi chế độ mặc định.
+Switching to ZGC usually does not require modifying Java application code. However, when upgrading the JDK, you need to review JVM arguments, GC logs, dashboards, and alert thresholds. The exact same `-XX:+UseZGC` configuration can lead to different collection behavior across JDK generations because JDK 23 changed the default mode.
 
-## Lưu ý khi nâng cấp JDK
+## Notes When Upgrading JDK
 
-- **Từ JDK 21/22 lên JDK 23:** chế độ phân thế hệ trở thành mặc định khi chọn ZGC. Hãy đánh giá lại hiệu năng và cách diễn giải log GC sau nâng cấp.
-- **Từ JDK 23 lên JDK 24 trở đi:** chế độ không phân thế hệ bị loại bỏ; tùy chọn `ZGenerational` cũng bị loại bỏ. Xóa các cờ liên quan đến tùy chọn này khỏi script khởi chạy và cấu hình triển khai.
-- **Khi triển khai mới:** dùng một bản JDK còn được nhà cung cấp hỗ trợ và kiểm tra tài liệu của đúng bản phân phối JDK đang chạy. Bài này mô tả mốc thay đổi ở JDK 23 và trạng thái generational-only của các JDK hiện hành.
+- **From JDK 21/22 to JDK 23:** generational mode becomes the default when ZGC is selected. Re-evaluate performance and how GC logs are interpreted after upgrading.
+- **From JDK 23 to JDK 24 and later:** non-generational mode is removed; the `ZGenerational` option is also removed. Remove flags related to this option from startup scripts and deployment configurations.
+- **For new deployments:** use a vendor-supported JDK release and check the documentation of the exact JDK distribution being run. This article describes the milestone change in JDK 23 and the generational-only state of current JDKs.
 
-## Kết luận
+## Conclusion
 
-JDK 23 đưa generational ZGC thành chế độ mặc định khi ứng dụng chọn ZGC, dựa trên nhận định rằng phần lớn đối tượng thường có vòng đời ngắn. Việc tách young generation và old generation giúp GC tập trung thu hồi đối tượng trẻ thường xuyên hơn, với mục tiêu giảm chi phí CPU, nhu cầu heap dự phòng và nguy cơ allocation stalls. JDK 24 tiếp tục hoàn tất chuyển đổi bằng cách loại bỏ chế độ không phân thế hệ. Vì vậy, trên JDK hiện hành, cấu hình cần nhớ là `-XX:+UseZGC`; hãy đo workload thực tế để xác nhận độ trễ, throughput, CPU và mức sử dụng bộ nhớ đạt yêu cầu.
+JDK 23 made generational ZGC the default mode when an application selects ZGC, based on the observation that most objects typically have short lifetimes. Separating the young generation and old generation helps GC focus on reclaiming young objects more frequently, aiming to reduce CPU cost, reserve heap requirements, and the risk of allocation stalls. JDK 24 completed the transition by removing non-generational mode. Therefore, on current JDKs, the configuration to remember is `-XX:+UseZGC`; measure your real workload to verify that latency, throughput, CPU, and memory usage meet requirements.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 439: Generational ZGC](https://openjdk.org/jeps/439) — giới thiệu thiết kế ZGC phân thế hệ và các mục tiêu hiệu năng.
-- [JEP 474: ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — thay đổi chế độ mặc định của ZGC trong JDK 23.
-- [JEP 490: ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — loại bỏ chế độ không phân thế hệ trong JDK 24.
-- [Oracle Java 25: The Z Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/z-garbage-collector1.html) — hướng dẫn hiện hành về cách bật, đặc tính và điều chỉnh ZGC.
-- [Oracle JDK 24: Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — ghi nhận việc loại bỏ chế độ không phân thế hệ trong JDK 24.
+- [JEP 439: Generational ZGC](https://openjdk.org/jeps/439) — introduces the generational ZGC design and performance goals.
+- [JEP 474: ZGC: Generational Mode by Default](https://openjdk.org/jeps/474) — changes ZGC's default mode in JDK 23.
+- [JEP 490: ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490) — removes the non-generational mode in JDK 24.
+- [Oracle Java 25: The Z Garbage Collector](https://docs.oracle.com/en/java/javase/25/gctuning/z-garbage-collector1.html) — current guide on enabling, characteristics, and tuning ZGC.
+- [Oracle JDK 24: Significant Changes](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html) — records the removal of the non-generational mode in JDK 24.

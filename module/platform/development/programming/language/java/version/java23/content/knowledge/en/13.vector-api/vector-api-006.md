@@ -1,39 +1,39 @@
-# Nạp dữ liệu từ mảng và ghi kết quả về mảng
+# Loading Data from Arrays and Storing Results Back to Arrays
 
-Vector API cho phép xử lý nhiều giá trị primitive trong một vector thay vì chỉ xử lý từng phần tử trong vòng lặp scalar. Khi làm việc với mảng, hai thao tác cơ bản là `fromArray()` để nạp các lane từ mảng vào vector và `intoArray()` để ghi lane của vector trở lại mảng. Kết hợp chúng với phép toán vector, ta có thể xây dựng các vòng lặp số học theo lô, chẳng hạn cộng hai mảng, nhân từng phần tử với hệ số hoặc chuẩn hóa dữ liệu.
+The Vector API allows processing multiple primitive values in a single vector rather than processing elements one by one in a scalar loop. When working with arrays, the two basic operations are `fromArray()` to load lanes from an array into a vector and `intoArray()` to write a vector's lanes back to an array. Combining them with vector operations lets you build batched arithmetic loops, such as adding two arrays, multiplying each element by a factor, or normalizing data.
 
-Vector API giúp diễn đạt phép tính theo kiểu SIMD (Single Instruction, Multiple Data). JVM có thể biên dịch các phép toán vector thành chỉ thị vector phù hợp với CPU đang chạy. API không bảo đảm mọi chương trình sẽ nhanh hơn; cần đo trên dữ liệu và phần cứng thực tế.
+The Vector API helps express computations in SIMD (Single Instruction, Multiple Data) style. The JVM can compile vector operations into vector instructions suitable for the running CPU. The API does not guarantee every program will be faster; you must measure on real data and hardware.
 
-## Trạng thái API và phiên bản
+## API and version status
 
-Vector API vẫn là incubator module, chưa phải API Java SE ổn định:
+The Vector API remains an incubator module, not yet a stable Java SE API:
 
-| Phiên bản Java | JEP | Trạng thái |
+| Java version | JEP | Status |
 |---|---|---|
-| Java 16 | JEP 338 | Incubator lần đầu |
-| Java 17 | JEP 414 | Incubator lần thứ hai |
-| Java 18 | JEP 417 | Incubator lần thứ ba |
-| Java 19 | JEP 426 | Incubator lần thứ tư |
-| Java 20 | JEP 438 | Incubator lần thứ năm |
-| Java 21 | JEP 448 | Incubator lần thứ sáu |
-| Java 22 | JEP 460 | Incubator lần thứ bảy |
-| Java 23 | JEP 469 | Incubator lần thứ tám |
-| Java 24 | JEP 489 | Incubator lần thứ chín |
-| Java 25 | JEP 508 | Incubator lần thứ mười |
-| Java 26 | JEP 529 | Incubator lần thứ mười một |
-| Java 27 | JEP 537 | Incubator lần thứ mười hai |
+| Java 16 | JEP 338 | First Incubator |
+| Java 17 | JEP 414 | Second Incubator |
+| Java 18 | JEP 417 | Third Incubator |
+| Java 19 | JEP 426 | Fourth Incubator |
+| Java 20 | JEP 438 | Fifth Incubator |
+| Java 21 | JEP 448 | Sixth Incubator |
+| Java 22 | JEP 460 | Seventh Incubator |
+| Java 23 | JEP 469 | Eighth Incubator |
+| Java 24 | JEP 489 | Ninth Incubator |
+| Java 25 | JEP 508 | Tenth Incubator |
+| Java 26 | JEP 529 | Eleventh Incubator |
+| Java 27 | JEP 537 | Twelfth Incubator |
 
-Tại ngày 29-11-2026, JDK 27 là bản GA mới nhất và Vector API vẫn nằm trong module `jdk.incubator.vector`. API incubator có thể thay đổi không tương thích hoặc bị loại bỏ trong phiên bản tương lai; không nên xem đây là API ổn định để phụ thuộc mà không có kế hoạch cập nhật.
+As of November 29, 2026, JDK 27 is the latest GA release and the Vector API still resides in the `jdk.incubator.vector` module. Incubator APIs may change incompatibly or be removed in a future release; do not treat this as a stable API to depend on without an upgrade plan.
 
-JEP 548 đề xuất vòng incubator thứ mười ba cho JDK 28 và bổ sung vector cho kiểu `Float16`. Tại ngày 29-11-2026, JEP này mới ở trạng thái Candidate/Proposed to Target, chưa phải API đã được hoàn tất cho bản JDK 28 GA. Vì vậy, ví dụ trong bài bám theo Javadoc JDK 27.
+JEP 548 proposes the thirteenth incubator round for JDK 28 and adds vectors for the `Float16` type. As of November 29, 2026, this JEP is still in Candidate/Proposed to Target status, not yet a finalized API for a JDK 28 GA release. Therefore, the examples in this article follow the JDK 27 Javadoc.
 
-Vector API là incubator module, không phải preview feature. Khi biên dịch và chạy cần thêm module bằng `--add-modules jdk.incubator.vector`; không cần `--enable-preview` chỉ vì dùng Vector API.
+The Vector API is an incubator module, not a preview feature. When compiling and running, you must add the module using `--add-modules jdk.incubator.vector`; `--enable-preview` is not needed solely for using the Vector API.
 
-## Mô hình vector, lane và species
+## Vector, lane, and species model
 
-Một vector chứa nhiều giá trị cùng kiểu phần tử. Mỗi vị trí trong vector gọi là một *lane*. Ví dụ một `IntVector` có thể chứa nhiều giá trị `int`; phép cộng vector thực hiện phép cộng tương ứng giữa các lane.
+A vector holds multiple values of the same element type. Each position in a vector is called a *lane*. For instance, an `IntVector` can hold multiple `int` values; vector addition performs pairwise addition across corresponding lanes.
 
-`VectorSpecies<E>` mô tả hình dạng của vector: kiểu phần tử, số lane và shape. Thay vì giả định CPU luôn xử lý được 4, 8 hoặc 16 phần tử, hãy dùng species phù hợp với kiểu dữ liệu:
+`VectorSpecies<E>` describes the shape of a vector: element type, lane count, and shape. Rather than assuming the CPU always handles 4, 8, or 16 elements, use the species appropriate for the data type:
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -42,66 +42,66 @@ import jdk.incubator.vector.VectorSpecies;
 static final VectorSpecies<Integer> SPECIES = IntVector.SPECIES_PREFERRED;
 ```
 
-`SPECIES_PREFERRED` chọn shape được runtime ưu tiên trên nền tảng hiện tại. Số lane thực tế lấy bằng `SPECIES.length()`; không hard-code số lane để chương trình có thể thích ứng với các kiến trúc CPU khác nhau.
+`SPECIES_PREFERRED` chooses the shape preferred by the runtime on the current platform. Obtain the actual lane count via `SPECIES.length()`; do not hard-code the lane count so the program can adapt to different CPU architectures.
 
-Ví dụ minh họa:
+Illustrative diagram:
 
 ```text
-Mảng đầu vào A:  [10, 20, 30, 40, 50, 60, ...]
-Mảng đầu vào B:  [ 1,  2,  3,  4,  5,  6, ...]
+Input array A:   [10, 20, 30, 40, 50, 60, ...]
+Input array B:   [ 1,  2,  3,  4,  5,  6, ...]
 
-fromArray(A)  -> lane [10, 20, 30, 40, ...]
-fromArray(B)  -> lane [ 1,  2,  3,  4, ...]
-add()         -> lane [11, 22, 33, 44, ...]
-intoArray(C)  -> ghi [11, 22, 33, 44, ...] vào mảng kết quả
+fromArray(A)  -> lanes [10, 20, 30, 40, ...]
+fromArray(B)  -> lanes [ 1,  2,  3,  4, ...]
+add()         -> lanes [11, 22, 33, 44, ...]
+intoArray(C)  -> writes [11, 22, 33, 44, ...] to the result array
 ```
 
-## Nạp vector từ mảng bằng `fromArray()`
+## Loading a vector from an array with `fromArray()`
 
-Với `IntVector`, overload cơ bản có dạng:
+For `IntVector`, the basic overload has the form:
 
 ```java
 IntVector.fromArray(VectorSpecies<Integer> species, int[] array, int offset)
 ```
 
-`offset` là chỉ số phần tử trong mảng, không phải byte offset. Với mỗi lane `n`, API nạp `array[offset + n]` vào lane `n` của vector.
+`offset` is an element index in the array, not a byte offset. For each lane `n`, the API loads `array[offset + n]` into lane `n` of the vector.
 
 ```java
 int[] values = {10, 20, 30, 40, 50, 60};
 IntVector vector = IntVector.fromArray(SPECIES, values, 0);
 ```
 
-Vector được nạp từ đầu mảng theo thứ tự lane. Nếu species có `L` lane, thao tác không mask cần vùng dữ liệu từ `offset` đến `offset + L - 1` nằm hoàn toàn trong mảng.
+The vector is loaded from the start of the array in lane order. If the species has `L` lanes, the unmasked operation requires the data region from `offset` through `offset + L - 1` to lie completely within the array.
 
-### Quy tắc kiểm tra biên
+### Bounds-checking rules
 
-`fromArray(species, array, offset)` ném `IndexOutOfBoundsException` nếu bất kỳ lane nào yêu cầu một chỉ số ngoài mảng. Vì vậy, không thể gọi overload không mask ở phần cuối mảng khi số phần tử còn lại ít hơn số lane.
+`fromArray(species, array, offset)` throws `IndexOutOfBoundsException` if any lane requires an index outside the array. Consequently, you cannot call the unmasked overload at the end of an array when fewer remaining elements exist than the lane count.
 
-Ví dụ nếu vector có 8 lane nhưng chỉ còn 3 phần tử, lần nạp không mask tại offset đó sẽ vượt biên. Có hai cách xử lý phổ biến:
+For example, if a vector has 8 lanes but only 3 elements remain, an unmasked load at that offset would exceed bounds. There are two common ways to handle this:
 
-- Dùng `species.loopBound(length)` để chỉ chạy vector trên phần đủ lane, sau đó xử lý phần dư bằng vòng lặp scalar.
-- Dùng overload có `VectorMask` để chỉ nạp các lane còn hợp lệ.
+- Use `species.loopBound(length)` to run vectors only over full-lane chunks, then handle the remainder with a scalar loop.
+- Use an overload accepting `VectorMask` to load only the remaining valid lanes.
 
-## Ghi vector về mảng bằng `intoArray()`
+## Writing a vector back to an array with `intoArray()`
 
-Sau khi tính toán, `intoArray()` ghi các lane vào một mảng đã tồn tại:
+After computing, `intoArray()` writes lanes into an existing array:
 
 ```java
 vector.intoArray(int[] array, int offset)
 ```
 
-Lane `n` được ghi vào `array[offset + n]`. Mảng đích phải có đủ chỗ cho tất cả lane; nếu không, API ném `IndexOutOfBoundsException`.
+Lane `n` is written to `array[offset + n]`. The destination array must have enough room for all lanes; otherwise, the API throws `IndexOutOfBoundsException`.
 
 ```java
 int[] output = new int[SPECIES.length()];
 vector.intoArray(output, 0);
 ```
 
-Khác với `toArray()`, `intoArray()` ghi vào mảng mà ứng dụng truyền vào. `toArray()` tạo và trả về một mảng mới chứa lane của vector. Khi xử lý mảng lớn theo từng block, `intoArray()` thường phù hợp hơn vì ta có thể tái sử dụng mảng kết quả thay vì tạo một mảng mới cho mỗi block.
+Unlike `toArray()`, `intoArray()` writes into an array provided by the application. `toArray()` allocates and returns a new array containing the vector's lanes. When processing large arrays block by block, `intoArray()` is usually preferable because you can reuse the destination array instead of allocating a new array per block.
 
-## Ví dụ đầy đủ: cộng hai mảng bằng vector
+## Complete example: adding two arrays with vectors
 
-Giả sử cần tính `result[i] = left[i] + right[i]` cho hai mảng có cùng độ dài. Mỗi vòng lặp vector xử lý `SPECIES.length()` phần tử.
+Suppose you need to compute `result[i] = left[i] + right[i]` for two arrays of equal length. Each vector iteration processes `SPECIES.length()` elements.
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -132,7 +132,7 @@ public class VectorArrayAdd {
             a.add(b).intoArray(result, i);
         }
 
-        // Xử lý phần tử còn lại không đủ một vector.
+        // Process remaining elements that do not fill a whole vector.
         for (; i < length; i++) {
             result[i] = left[i] + right[i];
         }
@@ -150,17 +150,17 @@ public class VectorArrayAdd {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [11, 22, 33, 44, 55, 66, 77, 88, 99]
 ```
 
-`SPECIES.loopBound(length)` trả về giới hạn lớn nhất không vượt quá `length` mà tại đó một vector đầy đủ vẫn nằm trong mảng. Nếu species có 4 lane và mảng có 9 phần tử, vector loop xử lý các offset `0` và `4`; scalar loop xử lý phần tử tại offset `8`.
+`SPECIES.loopBound(length)` returns the largest bound not exceeding `length` at which a full vector still fits inside the array. If the species has 4 lanes and the array has 9 elements, the vector loop processes offsets `0` and `4`; the scalar loop processes the element at offset `8`.
 
-### Tại sao cần `loopBound()`?
+### Why is `loopBound()` needed?
 
-Không nên viết:
+Do not write:
 
 ```java
 for (int i = 0; i < array.length; i += SPECIES.length()) {
@@ -169,11 +169,11 @@ for (int i = 0; i < array.length; i += SPECIES.length()) {
 }
 ```
 
-Vòng lặp trên có thể nạp vượt biên ở block cuối khi số phần tử không chia hết cho số lane. `loopBound()` giúp xác định vùng có thể xử lý bằng vector không mask, còn phần dư được xử lý riêng.
+The loop above can load out of bounds on the final block when the element count is not divisible by the lane count. `loopBound()` identifies the region processable by unmasked vectors, while the remainder is handled separately.
 
-## Xử lý phần dư bằng mask
+## Handling the remainder with a mask
 
-Thay vì quay về scalar loop ở cuối, có thể dùng `VectorMask` để chỉ nạp và ghi những lane có chỉ số hợp lệ.
+Instead of falling back to a scalar loop at the end, you can use `VectorMask` to load and store only lanes with valid indices.
 
 ```java
 import jdk.incubator.vector.IntVector;
@@ -207,17 +207,17 @@ public class VectorArrayAddMasked {
 }
 ```
 
-`SPECIES.indexInRange(i, length)` tạo mask bật những lane có chỉ số `i + laneIndex` nằm trong `[0, length)`. Với overload có mask:
+`SPECIES.indexInRange(i, length)` creates a mask enabling lanes whose index `i + laneIndex` falls within `[0, length)`. For masked overloads:
 
-- `fromArray(..., mask)` chỉ đọc các lane được bật; lane không bật được đặt về giá trị mặc định của kiểu phần tử, ở đây là `0`.
-- `intoArray(..., mask)` chỉ ghi các lane được bật; vị trí tương ứng với lane không bật trong mảng đích được giữ nguyên.
-- Kiểm tra biên chỉ áp dụng cho các lane đang bật trong mask.
+- `fromArray(..., mask)` reads only enabled lanes; unset lanes are set to the element type's default value, here `0`.
+- `intoArray(..., mask)` writes only enabled lanes; positions in the destination array corresponding to unset lanes remain untouched.
+- Bounds checks apply only to lanes enabled in the mask.
 
-Mask giúp tránh nhánh scalar cho phần dư. Tuy nhiên, không có một cách xử lý đuôi luôn nhanh hơn: `loopBound()` cộng scalar tail và masked tail nên được benchmark trên workload thực tế.
+Masks avoid a scalar branch for the remainder. However, neither tail strategy is universally faster: `loopBound()` plus a scalar tail and a masked tail should be benchmarked on real workloads.
 
-## Ví dụ khác: nhân từng phần tử với hệ số
+## Another example: scaling elements by a factor
 
-Khi chỉ có một mảng đầu vào, có thể nạp vector, nhân với scalar rồi ghi vào mảng kết quả:
+When there is only one input array, you can load a vector, multiply by a scalar, and write to the result array:
 
 ```java
 import jdk.incubator.vector.FloatVector;
@@ -245,63 +245,63 @@ static void scale(float[] input, float factor, float[] output) {
 }
 ```
 
-Phép toán `mul(factor)` áp dụng hệ số cho tất cả lane. Cùng cách tổ chức có thể dùng cho chuẩn hóa, cộng offset, clamp theo ngưỡng hoặc các phép tính số học khác có thể biểu diễn bằng Vector API.
+The `mul(factor)` operation applies the factor to all lanes. The same structure can be used for normalization, adding offsets, clamping against thresholds, or other numeric calculations expressible with the Vector API.
 
-## Các overload nạp và ghi thường gặp
+## Common load and store overloads
 
-Ngoài dạng liên tục không mask và có mask, API còn có overload dùng index map để nạp hoặc ghi theo vị trí không liên tiếp:
+In addition to contiguous unmasked and masked forms, the API provides overloads using an index map to load or store at non-contiguous positions:
 
-| API | Công dụng |
+| API | Purpose |
 |---|---|
-| `IntVector.fromArray(species, array, offset)` | Nạp các lane liên tiếp từ mảng `int[]` |
-| `IntVector.fromArray(species, array, offset, mask)` | Nạp các lane được bật trong mask |
-| `IntVector.fromArray(species, array, offset, indexMap, mapOffset)` | Nạp theo các chỉ số tương đối trong index map (gather) |
-| `IntVector.fromArray(species, array, offset, indexMap, mapOffset, mask)` | Gather có mask |
-| `vector.intoArray(array, offset)` | Ghi lane liên tiếp vào mảng |
-| `vector.intoArray(array, offset, mask)` | Ghi các lane được bật trong mask |
-| `vector.intoArray(array, offset, indexMap, mapOffset)` | Ghi theo index map (scatter) |
-| `vector.intoArray(array, offset, indexMap, mapOffset, mask)` | Scatter có mask |
+| `IntVector.fromArray(species, array, offset)` | Loads contiguous lanes from an `int[]` array |
+| `IntVector.fromArray(species, array, offset, mask)` | Loads lanes enabled in the mask |
+| `IntVector.fromArray(species, array, offset, indexMap, mapOffset)` | Loads at relative indices in an index map (gather) |
+| `IntVector.fromArray(species, array, offset, indexMap, mapOffset, mask)` | Masked gather |
+| `vector.intoArray(array, offset)` | Writes lanes contiguously to an array |
+| `vector.intoArray(array, offset, mask)` | Writes lanes enabled in the mask |
+| `vector.intoArray(array, offset, indexMap, mapOffset)` | Writes according to an index map (scatter) |
+| `vector.intoArray(array, offset, indexMap, mapOffset, mask)` | Masked scatter |
 
-Gather/scatter hữu ích khi dữ liệu nằm ở các vị trí không liên tiếp. Cần kiểm tra cả index map lẫn chỉ số đích: `offset + indexMap[mapOffset + lane]` phải hợp lệ với từng lane được truy cập. Với xử lý tuần tự trên mảng liên tục, overload cơ bản thường dễ đọc và dễ tối ưu hơn.
+Gather/scatter is useful when data sits at non-contiguous positions. You must validate both the index map and target indices: `offset + indexMap[mapOffset + lane]` must be valid for every accessed lane. For sequential processing over contiguous arrays, the basic overloads are typically easier to read and easier to optimize.
 
-## Những lỗi thường gặp khi nạp và ghi mảng
+## Common mistakes when loading and storing arrays
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Giả định vector luôn có số lane cố định | Sai trên CPU hoặc runtime khác | Dùng `SPECIES_PREFERRED` và `SPECIES.length()` |
-| Nạp vector đầy đủ ở block cuối không đủ phần tử | `IndexOutOfBoundsException` | Dùng `loopBound()` hoặc masked load |
-| Ghi vector đầy đủ vượt kích thước mảng đích | `IndexOutOfBoundsException` | Kiểm tra độ dài hoặc dùng mask |
-| Nhầm `offset` là byte offset | Đọc/ghi sai vị trí | Offset của array API là chỉ số phần tử |
-| Dùng species khác nhau cho các vector trong cùng phép toán | Không tương thích shape hoặc phát sinh lỗi | Dùng cùng species cho load, operation và store |
-| Quên xử lý phần dư | Bỏ sót phần tử cuối | Scalar tail hoặc masked tail |
-| Nghĩ `intoArray()` tạo mảng mới | Có thể ghi nhầm vào buffer không mong muốn | `intoArray()` ghi vào mảng truyền vào; `toArray()` tạo mảng mới |
-| Cho rằng Vector API luôn nhanh hơn scalar | Có thể làm code phức tạp mà không tăng tốc | Benchmark và so sánh trên workload thật |
-| Dùng Vector API mà quên thêm module | Không tìm thấy module/package khi compile hoặc runtime | Thêm `--add-modules jdk.incubator.vector` |
+| Assuming a vector always has a fixed lane count | Incorrect on other CPUs or runtimes | Use `SPECIES_PREFERRED` and `SPECIES.length()` |
+| Loading a full vector in an incomplete final block | `IndexOutOfBoundsException` | Use `loopBound()` or a masked load |
+| Writing a full vector beyond the destination array size | `IndexOutOfBoundsException` | Check lengths or use a mask |
+| Confusing `offset` with a byte offset | Reading/writing at wrong positions | Array API offsets are element indices |
+| Using different species for vectors in the same operation | Incompatible shapes or errors | Use the same species for load, operation, and store |
+| Forgetting to handle the remainder | Missing trailing elements | Scalar tail or masked tail |
+| Thinking `intoArray()` creates a new array | Risk of overwriting an unintended buffer | `intoArray()` writes into the passed array; `toArray()` allocates a new array |
+| Assuming the Vector API is always faster than scalar | Can complicate code without speeding it up | Benchmark and compare on real workloads |
+| Using the Vector API while forgetting to add the module | Module/package not found at compile or runtime | Add `--add-modules jdk.incubator.vector` |
 
-## Đánh giá hiệu năng đúng cách
+## Evaluating performance properly
 
-Vector API có thể cải thiện throughput cho phép toán lặp trên lượng dữ liệu lớn, nhưng hiệu quả phụ thuộc vào:
+The Vector API can improve throughput for repeated operations over large amounts of data, but effectiveness depends on:
 
-- CPU có hỗ trợ instruction set vector nào và JVM có tận dụng được hay không.
-- Số lượng dữ liệu đủ lớn để bù chi phí thiết lập vòng lặp và xử lý phần dư.
-- Dữ liệu có liên tục, có locality tốt và ít phụ thuộc giữa các phần tử hay không.
-- Phép toán có thể được vector hóa trực tiếp hay phải chuyển đổi kiểu/ghi nhớ bổ sung.
-- Chi phí cấp phát, đọc/ghi bộ nhớ và băng thông memory có trở thành nút thắt hay không.
+- Which vector instruction sets the CPU supports and whether the JVM takes advantage of them.
+- Whether the data volume is large enough to offset loop setup and remainder-handling costs.
+- Whether data is contiguous, has good locality, and has minimal inter-element dependencies.
+- Whether operations can be vectorized directly or require extra type conversions/memory writes.
+- Whether allocation, memory reads/writes, and memory bandwidth become bottlenecks.
 
-Hãy benchmark cả scalar và vector với dữ liệu đại diện, warmup JVM đầy đủ và dùng công cụ như JMH. Không kết luận từ một lần chạy ngắn hoặc chỉ dựa vào việc mã có dùng `IntVector`/`FloatVector`.
+Benchmark both scalar and vector with representative data, warm up the JVM thoroughly, and use tools such as JMH. Do not draw conclusions from a short run or merely from the fact that code uses `IntVector`/`FloatVector`.
 
-## Biên dịch và chạy
+## Compiling and running
 
-Trên JDK 27, Vector API là incubator module. Biên dịch và chạy ví dụ bằng cách thêm module ở cả hai bước:
+On JDK 27, the Vector API is an incubator module. Compile and run the example by adding the module at both steps:
 
 ```bash
 javac --add-modules jdk.incubator.vector VectorArrayAdd.java
 java --add-modules jdk.incubator.vector VectorArrayAdd
 ```
 
-Compiler/runtime có thể hiển thị cảnh báo đang sử dụng incubator module. Đây là trạng thái dự kiến của API. Không cần `--enable-preview` cho Vector API.
+The compiler/runtime may display a warning that an incubator module is in use. This is the expected status of the API. `--enable-preview` is not required for the Vector API.
 
-Nếu dự án dùng module descriptor, khai báo dependency:
+If the project uses a module descriptor, declare the dependency:
 
 ```java
 module com.example.vectorapp {
@@ -309,12 +309,12 @@ module com.example.vectorapp {
 }
 ```
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) — trạng thái Vector API trong JDK 27.
-- [Vector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html) — thao tác vector, `toArray()` và `intoArray()`.
-- [IntVector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) — `fromArray()` cho `int[]` và các overload mask/index map.
-- [FloatVector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html) — nạp và ghi dữ liệu `float[]`.
-- [VectorSpecies — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html) — species, preferred shape, lane count, `loopBound()` và `indexInRange()`.
-- [VectorMask — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html) — mask cho các thao tác vector.
-- [JEP 548: Vector API (Thirteenth Incubator)](https://openjdk.org/jeps/548) — đề xuất vòng incubator tiếp theo cho JDK 28, bao gồm `Float16` vector.
+- [JEP 537: Vector API (Twelfth Incubator)](https://openjdk.org/jeps/537) — status of the Vector API in JDK 27.
+- [Vector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/Vector.html) — vector operations, `toArray()`, and `intoArray()`.
+- [IntVector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/IntVector.html) — `fromArray()` for `int[]` and mask/index map overloads.
+- [FloatVector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/FloatVector.html) — loading and storing `float[]` data.
+- [VectorSpecies — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorSpecies.html) — species, preferred shape, lane count, `loopBound()`, and `indexInRange()`.
+- [VectorMask — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.incubator.vector/jdk/incubator/vector/VectorMask.html) — masks for vector operations.
+- [JEP 548: Vector API (Thirteenth Incubator)](https://openjdk.org/jeps/548) — proposed next incubator round for JDK 28, including `Float16` vectors.

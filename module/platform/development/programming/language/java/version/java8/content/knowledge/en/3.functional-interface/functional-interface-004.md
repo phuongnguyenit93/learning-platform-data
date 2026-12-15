@@ -1,24 +1,24 @@
-# Kế thừa nhiều interface và tính hợp lệ của phương thức hàm
+# Inheriting Multiple Interfaces and Functional Method Validity
 
-Một **functional interface** trong Java có thể `extends` **nhiều interface khác nhau** mà vẫn nhận được lambda hoặc method reference. Điều quyết định không phải số interface cha, cũng không đơn giản là đếm các dòng khai báo có từ khóa `abstract`, mà là **hợp đồng phương thức trừu tượng cuối cùng sau khi tính đến kế thừa và quy tắc ghi đè**.
+A **functional interface** in Java can `extends` **multiple different interfaces** and still accept a lambda or method reference. What decides this is not the number of parent interfaces, nor simply counting declaration lines with the `abstract` keyword, but **the resulting abstract method contract after accounting for inheritance and overriding rules**.
 
-Ví dụ, hai interface cha cùng khai báo `void accept(String)` sẽ không buộc interface con phải có hai hành vi riêng: nếu các phương thức có chữ ký tương đương theo quy tắc Java, chúng cùng biểu diễn **một** hợp đồng. Nhưng nếu hai cha khai báo `void accept(String)` và `void accept(int)`, interface con có **hai** phương thức trừu tượng khác nhau; dù việc kế thừa có thể hợp lệ, interface con **không còn là functional interface**.
+For example, two parent interfaces that both declare `void accept(String)` do not force the subinterface to have two separate behaviors: if the methods have equivalent signatures under Java's rules, they jointly represent **one** contract. However, if the two parents declare `void accept(String)` and `void accept(int)`, the subinterface has **two** distinct abstract methods; although the inheritance itself may be valid, the subinterface **is no longer a functional interface**.
 
-Bài học dựa vào các quy tắc của **Java Language Specification (JLS) `9.8, `9.4.1 và `9.9** vẫn áp dụng trong Java hiện đại. Ví dụ chạy đầy đủ dùng JDK 17+; các chức năng lambda, `@FunctionalInterface`, đa kế thừa interface và default method có từ Java 8. Những tính năng mới hơn được nêu rõ phiên bản khi cần.
+This lesson relies on the rules of the **Java Language Specification (JLS) §9.8, §9.4.1, and §9.9**, which continue to apply in modern Java. The full runnable example uses JDK 17+; lambdas, `@FunctionalInterface`, multiple interface inheritance, and default methods have existed since Java 8. Newer features are explicitly noted by version where needed.
 
-## 1. Functional interface thực chất được xác định thế nào?
+## 1. How is a functional interface actually defined?
 
-Functional interface là interface **không được khai báo `sealed`** và có đúng **một hợp đồng phương thức trừu tượng có ý nghĩa**, xét sau các quy tắc loại trừ và hợp nhất được Java xác định. Một interface có thể tự khai báo phương thức đó hoặc thừa hưởng nó từ một hay nhiều interface cha.
+A functional interface is an interface **not declared `sealed`** that has exactly **one meaningful abstract method contract**, evaluated after the exclusion and merging rules defined by Java. An interface may declare that method itself or inherit it from one or more parent interfaces.
 
-Để đánh giá theo JLS `9.8:
+To evaluate according to JLS §9.8:
 
-1. Xét các phương thức trừu tượng là thành viên của interface, **không tính những phương thức có cùng chữ ký với phương thức instance `public` của `Object`** như `equals(Object)`, `hashCode()` và `toString()`.
-2. Trong nhóm còn lại, cần tồn tại một phương thức có **chữ ký là subsignature** của các phương thức còn lại và có **kiểu trả về có thể thay thế** (*return-type-substitutable*) cho các kiểu trả về còn lại.
-3. Nếu hai phương thức kế thừa đụng nhau theo cách không hợp lệ, như cùng erasure nhưng không thỏa điều kiện ghi đè, hoặc có kiểu trả về xung đột, Java có thể từ chối **chính khai báo interface con**.
-4. Nếu interface con hợp lệ nhưng còn **nhiều hợp đồng trừu tượng khác nhau**, nó là interface thông thường, **không thể lấy lambda làm instance của nó**.
-5. Các phương thức `default`, `static` và `private` không tạo thêm hợp đồng trừu tượng cần lambda cài đặt. Tuy nhiên, kế thừa các phương thức `default` có thể tạo ra **xung đột phải giải quyết**.
+1. Consider the abstract methods that are members of the interface, **excluding those with the same signature as a `public` instance method of `Object`** such as `equals(Object)`, `hashCode()`, and `toString()`.
+2. Among the remaining methods, there must exist one method whose **signature is a subsignature** of all the other remaining methods and whose **return type is return-type-substitutable** for all the remaining return types.
+3. If two inherited methods clash in an invalid way—such as having the same erasure without satisfying overriding requirements, or having conflicting return types—Java may reject **the subinterface declaration itself**.
+4. If the subinterface is valid yet retains **multiple distinct abstract contracts**, it is an ordinary interface and **cannot take a lambda as an instance of it**.
+5. `default`, `static`, and `private` methods do not create additional abstract contracts requiring a lambda implementation. However, inheriting `default` methods can introduce **conflicts that must be resolved**.
 
-### `@FunctionalInterface` kiểm tra ở thời điểm biên dịch
+### `@FunctionalInterface` checks at compile time
 
 ~~~java
 @FunctionalInterface
@@ -35,15 +35,15 @@ interface StringAction {
 }
 ~~~
 
-Đây là đoạn **khai báo kiểu**, đặt tại phạm vi lớp hoặc tệp Java; không phải cả một chương trình độc lập. Java kiểm tra rằng interface có đúng một hợp đồng trừu tượng là `accept(String)`. Default method `acceptTrimmed` và static factory `noop` không làm mất tính functional.
+This is a **type declaration** snippet placed at class or Java file scope; it is not a complete standalone program. Java verifies that the interface has exactly one abstract contract, `accept(String)`. The default method `acceptTrimmed` and static factory `noop` do not take away its functional nature.
 
-- Gắn `@FunctionalInterface` **không biến** interface nhiều phương thức trừu tượng thành functional interface; nếu sai hợp đồng, compiler báo lỗi.
-- Không có annotation, interface vẫn có thể là functional interface theo định nghĩa ngôn ngữ. Nên dùng annotation khi API được thiết kế cố ý cho lambda/method reference, để thay đổi về sau không vô tình phá hợp đồng.
-- Functional interface không đồng nghĩa với “chỉ có một method hiện ra trong IDE”; nó có thể có thêm default/static/private method, các method tương đương của `Object` và các method kế thừa phù hợp.
+- Adding `@FunctionalInterface` **does not turn** an interface with multiple abstract methods into a functional interface; if the contract is invalid, the compiler reports an error.
+- Without the annotation, an interface can still be a functional interface by language definition. Use the annotation when an API is intentionally designed for lambdas/method references so future changes do not accidentally break the contract.
+- Functional interface does not mean "only one method shows up in the IDE"; it may also have default/static/private methods, equivalent `Object` methods, and compatible inherited methods.
 
-## 2. Kế thừa hai phương thức trừu tượng trùng hợp đồng: vẫn hợp lệ
+## 2. Inheriting two abstract methods with the same contract: still valid
 
-Hai interface cha:
+Two parent interfaces:
 
 ~~~java
 interface AuditA {
@@ -55,7 +55,7 @@ interface AuditB {
 }
 ~~~
 
-Interface con:
+Subinterface:
 
 ~~~java
 @FunctionalInterface
@@ -63,16 +63,16 @@ interface Audit extends AuditA, AuditB {
 }
 ~~~
 
-`Audit` là functional interface vì hai phương thức trừu tượng có **cùng chữ ký**; trong hệ thống kiểu chúng cùng quy về một hợp đồng `void accept(String)`. Không cần khai báo lại `accept` trong `Audit`.
+`Audit` is a functional interface because the two abstract methods have the **same signature**; in the type system they reduce to a single contract `void accept(String)`. There is no need to redeclare `accept` in `Audit`.
 
 ~~~java
 Audit audit = message -> System.out.println(message);
 audit.accept("ok");
 ~~~
 
-Đoạn dùng đặt trong phương thức với các interface ở trên. Lambda cài đặt hành vi cho **cả hai đường kế thừa**. Đây là khả năng thiết yếu khi tích hợp các API nhỏ có cùng hợp đồng.
+This usage snippet sits inside a method along with the interfaces above. The lambda supplies the behavior for **both inheritance paths**. This capability is essential when integrating small APIs that share a contract.
 
-### Cùng chữ ký quan trọng hơn cùng tên
+### Having the same signature matters more than having the same name
 
 ~~~java
 interface TextSink {
@@ -83,18 +83,18 @@ interface NumberSink {
     void accept(int value);
 }
 
-// HỢP LỆ ở mức khai báo một interface thông thường:
+// VALID as an ordinary interface declaration:
 interface TwoSinks extends TextSink, NumberSink {
 }
 ~~~
 
-`TwoSinks` có hai phương thức **overload** theo tham số, nên **không phải** functional interface. Nếu thêm `@FunctionalInterface`, compiler báo lỗi. Cũng không thể gán `TwoSinks x = value -> ...;` vì một lambda không được dùng để cài đặt đồng thời hai hợp đồng độc lập. Muốn sử dụng interface này, tạo lớp hoặc lớp vô danh cài đặt đủ hai phương thức, hoặc thiết kế lại API thành hai callback riêng nếu mục đích chính là lambda.
+`TwoSinks` has two methods **overloaded** by parameter type, so it is **not** a functional interface. If you add `@FunctionalInterface`, the compiler reports an error. You also cannot assign `TwoSinks x = value -> ...;` because one lambda cannot be used to implement two independent contracts simultaneously. To use this interface, create a class or anonymous class implementing both methods, or redesign the API into two separate callbacks if lambdas are the primary goal.
 
-**Không nên khắc phục bằng cách bỏ annotation.** Bỏ `@FunctionalInterface` chỉ làm mất cảnh báo có chủ đích; nó không sửa thực tế interface có hai abstract methods.
+**Do not "fix" this by removing the annotation.** Removing `@FunctionalInterface` only silences an intentional check; it does not change the fact that the interface has two abstract methods.
 
-## 3. Kiểu trả về hiệp biến (covariant return): hai cha có thể ghép thành một
+## 3. Covariant return types: two parents can merge into one
 
-Các interface cha có cùng tên phương thức, cùng tham số, nhưng kiểu trả về khác nhau:
+Parent interfaces with the same method name and same parameters, but different return types:
 
 ~~~java
 interface NumericA {
@@ -110,7 +110,7 @@ interface NumericSource extends NumericA, NumericB {
 }
 ~~~
 
-Vì `Integer extends Number`, kiểu trả về `Integer` **có thể thay thế** cho `Number`. `NumericSource` vẫn hợp lệ và có một hợp đồng hàm. Đối tượng trả `Integer` cũng đáp ứng yêu cầu của cha `NumericA`.
+Because `Integer extends Number`, the return type `Integer` is **substitutable** for `Number`. `NumericSource` remains valid and has a single functional contract. An object returning `Integer` also satisfies the requirement of parent `NumericA`.
 
 ~~~java
 NumericSource source = () -> 42;
@@ -118,9 +118,9 @@ Integer exact = source.read();
 Number general = source.read();
 ~~~
 
-Đoạn khai báo là minh họa trong một phương thức với các interface phía trên; Java boxing số `42` thành `Integer` theo kiểu đích. Với trường hợp cùng chữ ký này, kiểu trả về hiệu lực của phương thức ở `NumericSource` là kiểu cụ thể hơn, `Integer`.
+This declaration snippet illustrates usage inside a method with the interfaces above; Java boxes the number `42` into `Integer` according to the target type. In this shared-signature case, the effective return type of the method on `NumericSource` is the more specific type, `Integer`.
 
-### Trả về không tương thích: lỗi ngay tại interface con
+### Incompatible returns: error right at the subinterface
 
 ~~~java
 interface ReadNumber {
@@ -131,28 +131,28 @@ interface ReadText {
     String read();
 }
 
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 interface BrokenSource extends ReadNumber, ReadText {
 }
 ~~~
 
-Cùng chữ ký `read()` nhưng không có kiểu trả về nào trong hai kiểu `Number` và `String` có thể thay thế cho kiểu còn lại. Java không thể tạo một hợp đồng ghi đè hợp lệ, nên **bản thân `BrokenSource` là lỗi biên dịch**. Không thể “sửa” bằng một lambda có biểu thức trả `Object`, vì `Object` còn ít cụ thể hơn.
+Both have the signature `read()`, yet neither `Number` nor `String` is substitutable for the other. Java cannot establish a valid overriding contract, so **`BrokenSource` itself is a compile error**. You cannot "fix" it with a lambda whose expression returns `Object`, because `Object` is even less specific.
 
-Điểm phân biệt khi chẩn đoán:
+Key diagnostic distinctions:
 
-| Trường hợp | Interface con có hợp lệ? | Có phải functional interface? |
+| Case | Is the subinterface valid? | Is it a functional interface? |
 | --- | --- | --- |
-| Hai `void accept(String)` | Có | Có |
-| `Number read()` + `Integer read()` | Có | Có |
-| `Number read()` + `String read()` | Không | Không xét gán lambda vì interface đã lỗi |
-| `void accept(String)` + `void accept(int)` | Có | Không; có hai abstract methods khác nhau |
-| Một abstract method + nhiều default/static methods không xung đột | Có | Có |
+| Two `void accept(String)` | Yes | Yes |
+| `Number read()` + `Integer read()` | Yes | Yes |
+| `Number read()` + `String read()` | No | Lambda assignment is not reached because the interface already fails |
+| `void accept(String)` + `void accept(int)` | Yes | No; has two distinct abstract methods |
+| One abstract method + multiple non-conflicting default/static methods | Yes | Yes |
 
-**Lưu ý:** Kiểu trả về khác nhau **không phải là overload**. Java phân biệt overload chủ yếu bằng danh sách tham số/chữ ký; hai phương thức chỉ khác return type không tự tạo được hai overload hợp lệ.
+**Note:** Different return types **do not constitute overloading**. Java distinguishes overloads primarily by parameter list/signature; two methods differing only in return type do not automatically create two valid overloads.
 
-## 4. Generic và kế thừa: xét sau khi thay thế kiểu
+## 4. Generics and inheritance: evaluate after type substitution
 
-Functional interface có thể mang tham số kiểu. Khi một interface con chuyên biệt hóa interface cha, kiểu của phương thức được nhìn theo đối số kiểu đã chỉ định:
+A functional interface can carry type parameters. When a subinterface specializes a parent interface, the method's types are viewed with the specified type arguments:
 
 ~~~java
 interface Mapper<T> {
@@ -164,18 +164,18 @@ interface TextMapper extends Mapper<String> {
 }
 ~~~
 
-`TextMapper` có hợp đồng `String transform(String input)`, vì `T` đã được thay bằng `String`. Cách dùng:
+`TextMapper` has the contract `String transform(String input)`, because `T` has been substituted with `String`. Usage:
 
 ~~~java
 TextMapper normalize = String::trim;
 String text = normalize.transform(" Java "); // "Java"
 ~~~
 
-Tránh hiểu rằng vì bản gốc `Mapper<T>` có type parameter nên JVM tạo thêm abstract method riêng trong `TextMapper`. Với thiết kế này, vẫn chỉ có một phương thức hàm; cơ chế generic và bridge methods của Java xử lý việc tương thích sau type erasure ở mức biên dịch/runtime.
+Avoid thinking that because the original `Mapper<T>` has a type parameter, the JVM creates an extra distinct abstract method in `TextMapper`. With this design, there is still only one functional method; Java's generics and bridge methods handle compatibility after type erasure at compile time and runtime.
 
-### Cùng erasure nhưng tham số generic xung đột
+### Same erasure with conflicting generic arguments
 
-Ví dụ **cố ý sai, không biên dịch**:
+An **intentionally invalid example that does not compile**:
 
 ~~~java
 interface A {
@@ -190,13 +190,13 @@ interface Broken extends A, B {
 }
 ~~~
 
-Hai tham số `List<String>` và `List<Integer>` không biểu thị một cùng hợp đồng có thể ghi đè nhau ở đây, nhưng cùng xóa kiểu về `List` khi *type erasure*. Đây là xung đột tên theo erasure, không phải hai overload chạy độc lập. Đừng thiết kế API đa kế thừa bằng cách hy vọng Java chọn đúng dựa trên type argument generic đã bị xóa.
+The two parameters `List<String>` and `List<Integer>` do not express a single contract where one overrides the other here, yet both erase to `List` under *type erasure*. This is a name clash caused by erasure, not two independent overloads. Do not design multiple-inheritance APIs hoping Java will pick the right method based on erased generic type arguments.
 
-Khi xử lý generic trong hierarchy phức tạp, **không chỉ đếm tên method**, hãy xác định chữ ký sau khi thay thế type parameter, quan hệ subsignature, kiểu trả về và xung đột erasure. Nếu cần hai ý nghĩa xử lý khác nhau, dùng tên thao tác khác nhau hoặc tách callback thành hai contract rõ ràng.
+When handling generics in complex hierarchies, **do not merely count method names**; determine the signatures after type parameter substitution, subsignature relationships, return types, and erasure clashes. If two distinct operational meanings are needed, use different method names or split the callbacks into two clear contracts.
 
-## 5. Phương thức từ `Object` không làm tăng số phương thức trừu tượng
+## 5. Methods from `Object` do not increase the abstract method count
 
-Mọi đối tượng Java đều có các phương thức cơ bản như `equals`, `hashCode`, `toString`. JLS `9.8` loại các phương thức có cùng chữ ký với **public instance methods** của `Object` khi xác định hợp đồng functional interface.
+Every Java object has fundamental methods such as `equals`, `hashCode`, and `toString`. JLS `9.8` excludes methods with the same signature as **`public` instance methods** of `Object` when determining a functional interface contract.
 
 ~~~java
 interface ObjectSignatures {
@@ -211,22 +211,22 @@ interface Handler extends ObjectSignatures {
 }
 ~~~
 
-`Handler` hợp lệ: phương thức hàm thực sự cần cài đặt là `void handle(String)`. Có thể dùng:
+`Handler` is valid: the functional method that actually needs implementing is `void handle(String)`. You can use:
 
 ~~~java
 Handler h = value -> System.out.println("handle=" + value);
 h.handle("ok");
 ~~~
 
-Đây là ví dụ trong phương thức, dựa trên khai báo interface ở trên. Các phương thức `equals/hashCode/toString` vẫn có hành vi `Object` tương ứng của đối tượng lambda tại runtime; việc loại chúng khỏi phép đếm SAM **không có nghĩa** chúng không tồn tại.
+This is a method-body example based on the interface declarations above. The `equals/hashCode/toString` methods still have the lambda object's corresponding `Object` behavior at runtime; excluding them from the SAM count **does not mean** they do not exist.
 
-**Giới hạn chính xác:** JLS nói *public instance methods* của `Object`, không phải mọi method trong `Object`. Chẳng hạn `clone()` vốn là `protected` trong `Object`; nếu interface công khai khai báo một phương thức `clone()` có chữ ký thích hợp, đừng tùy tiện bỏ nó khỏi phép đếm. Tương tự, interface không được định nghĩa một **default method** tương đương `equals(Object)` hoặc `toString()` để “thay” hành vi chuẩn của `Object`.
+**Exact boundary:** The JLS specifies *public instance methods* of `Object`, not every method in `Object`. For instance, `clone()` is `protected` in `Object`; if a public interface declares a `clone()` method with a matching signature, do not arbitrarily exclude it from the count. Likewise, an interface cannot define a **`default` method** equivalent to `equals(Object)` or `toString()` to "replace" standard `Object` behavior.
 
-## 6. Default method: không tạo SAM mới nhưng có thể gây xung đột kế thừa
+## 6. `default` methods: do not create a new SAM, yet can cause inheritance conflicts
 
-Các `default` method là phương thức có implementation. Khi không xung đột, chúng giúp nhiều interface cha cung cấp hành vi dùng chung mà interface con vẫn giữ một abstract method.
+`default` methods are methods with implementations. When they do not conflict, they allow multiple parent interfaces to supply shared behavior while the subinterface keeps a single abstract method.
 
-Ví dụ có hai cha cùng cung cấp `default String label()`:
+Example where two parents both provide `default String label()`:
 
 ~~~java
 interface Left {
@@ -237,15 +237,15 @@ interface Right {
     default String label() { return "R"; }
 }
 
-// KHÔNG BIÊN DỊCH:
+// DOES NOT COMPILE:
 interface Broken extends Left, Right {
     void run();
 }
 ~~~
 
-`Broken` gặp xung đột **hai default methods cùng chữ ký được kế thừa**. Java không mặc định chọn cha ở bên trái hay bên phải trong `extends`. Vì vậy dù `run()` là abstract method duy nhất cần callback cài đặt, **khai báo interface vẫn lỗi** trước khi xét lambda.
+`Broken` hits a conflict of **two inherited default methods with the same signature**. Java does not default to picking the parent on the left or right in `extends`. Consequently, even though `run()` is the only abstract method needing a callback implementation, **the interface declaration fails** before a lambda is even considered.
 
-Cách giải quyết rõ ràng:
+Clear resolution:
 
 ~~~java
 @FunctionalInterface
@@ -259,7 +259,7 @@ interface Resolved extends Left, Right {
 }
 ~~~
 
-Trong `Resolved`, override `label()` đã giải quyết xung đột, và chỉ còn `run()` là hợp đồng trừu tượng; interface con là functional interface:
+In `Resolved`, overriding `label()` resolves the conflict, leaving only `run()` as the abstract contract; the subinterface is a functional interface:
 
 ~~~java
 Resolved job = () -> System.out.println("resolved-run");
@@ -267,25 +267,25 @@ job.run();
 System.out.println(job.label()); // "LR"
 ~~~
 
-**Một abstract method và một default method cùng chữ ký từ hai cha cũng có thể xung đột.** Chẳng hạn cha A khai báo `void run();`, cha B khai báo `default void run() { ... }`; không nên dựa vào quy tắc “default thắng abstract”. Khi kế thừa tạo đụng độ, interface con phải giải quyết với khai báo override phù hợp. Bản chất vấn đề là hợp đồng kế thừa, không đơn thuần là số method trừu tượng.
+**An abstract method and a default method with the same signature from two parents can also conflict.** For example, parent A declares `void run();` and parent B declares `default void run() { ... }`; do not rely on a "default wins over abstract" rule. When inheritance produces a collision, the subinterface must resolve it with an appropriate override declaration. The core issue is the inheritance contract, not merely the count of abstract methods.
 
-### Default, static, private và quan hệ kế thừa
+### `default`, `static`, `private`, and inheritance relationships
 
-| Loại method | Interface con có kế thừa? | Tính vào hợp đồng SAM? | Điểm cần nhớ |
+| Method kind | Does the subinterface inherit it? | Counts toward the SAM contract? | Key takeaway |
 | --- | --- | --- | --- |
-| Abstract method | Có nếu đáp ứng quy tắc ghi đè | Có, sau khi gộp theo JLS | Có thể nhiều khai báo nhưng một hợp đồng |
-| Default instance method | Có nếu không bị override và không xung đột | Không | Hai default cùng chữ ký có thể buộc override |
-| Static method | Không được kế thừa như instance method | Không | Gọi qua **tên interface khai báo** |
-| Private method trong interface (Java 9+) | Không được kế thừa | Không | Dùng làm helper nội bộ cho default/static methods |
-| Phương thức tương đương public instance method của `Object` | Có quy tắc đặc biệt | Không | `equals`, `hashCode`, `toString` |
+| Abstract method | Yes, if overriding rules are satisfied | Yes, after merging per JLS | May have multiple declarations yet one contract |
+| Default instance method | Yes, unless overridden or conflicting | No | Two defaults with the same signature can force an override |
+| Static method | Not inherited as an instance method | No | Called through the **declaring interface name** |
+| Private method in interface (Java 9+) | Not inherited | No | Used as an internal helper for default/static methods |
+| Method matching a `public` instance method of `Object` | Subject to special rule | No | `equals`, `hashCode`, `toString` |
 
-Các quy tắc static/default của interface vẫn hữu ích trong các thư viện và ứng dụng Java hiện đại; tránh nhầm chúng với một kiểu đa kế thừa implementation theo thứ tự ưu tiên tự động.
+Interface `static`/`default` rules remain useful in modern Java libraries and applications; avoid confusing them with automatic priority-ordered multiple implementation inheritance.
 
-## 7. Chương trình đầy đủ: sáu trường hợp hợp lệ trong cùng một tệp
+## 7. Complete program: six valid cases in one file
 
-Ví dụ sau tự chứa, chạy được với **JDK 17+**. Nó cho thấy hai cha cùng chữ ký, hai kiểu return hiệp biến, generic specialization, Object methods, default-method conflict được giải quyết và static method factory. Trong ví dụ, mọi interface lồng nhau được khai báo trong cùng tệp nên không cần tạo thêm tệp.
+The following example is self-contained and runs on **JDK 17+**. It demonstrates two parents with the same signature, two covariant return types, generic specialization, `Object` methods, a resolved default-method conflict, and a static factory method. In the example, all nested interfaces are declared in the same file, so no extra files are needed.
 
-Lưu dưới tên **FunctionalInheritanceDemo.java**:
+Save as **`FunctionalInheritanceDemo.java`**:
 
 ~~~java
 import java.util.*;
@@ -363,14 +363,14 @@ public class FunctionalInheritanceDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 FunctionalInheritanceDemo.java
 java FunctionalInheritanceDemo
 ~~~
 
-Stdout **đã xác minh bằng biên dịch và thực thi**:
+Stdout **verified by compiling and executing**:
 
 ~~~text
 audit=audit
@@ -381,37 +381,37 @@ resolved-run
 label=LR
 ~~~
 
-Giải thích các quan hệ kế thừa trong chương trình:
+Explanation of the inheritance relationships in the program:
 
-1. `Audit` thừa hưởng hai abstract methods `accept(String)` trùng chữ ký, nên lambda `text -> ...` chỉ cần một hành vi. Default method `kind()` và static factory `silent()` không làm tăng số abstract methods.
-2. `NumericSource` nhận hai hợp đồng `Number read()` và `Integer read()` có return hiệp biến; lambda `() -> 42` trả `Integer` hợp lệ.
-3. `TextMapper` kế thừa `Mapper<T>` sau khi thay `T = String`, method reference `String::trim` đáp ứng `String transform(String)`.
-4. `Handler` loại các chữ ký tương đương public methods của `Object` khỏi phép đếm SAM; `handle` là thao tác duy nhất lambda phải thực hiện.
-5. `Resolved` override `label()` để giải quyết hai default method trùng chữ ký. Nó vẫn có một abstract method `run()` để lambda cài đặt.
-6. `Audit.silent()` là static factory trả về một lambda không có side effect; vì không in gì nên dòng cuối không bổ sung stdout.
+1. `Audit` inherits two `accept(String)` abstract methods with identical signatures, so the lambda `text -> ...` only needs one behavior. Default method `kind()` and static factory `silent()` do not increase the abstract method count.
+2. `NumericSource` receives two contracts `Number read()` and `Integer read()` with covariant returns; the lambda `() -> 42` validly returns `Integer`.
+3. `TextMapper` inherits `Mapper<T>` after substituting `T = String`; the method reference `String::trim` satisfies `String transform(String)`.
+4. `Handler` excludes signatures matching `public` methods of `Object` from the SAM count; `handle` is the only operation the lambda must implement.
+5. `Resolved` overrides `label()` to resolve two default methods with identical signatures. It still has one abstract method `run()` for the lambda to implement.
+6. `Audit.silent()` is a static factory returning a lambda with no side effect; since it prints nothing, the last line adds no stdout.
 
-Các trường hợp **cố ý sai** ở những phần khác chỉ phục vụ phân tích lỗi biên dịch; **không đưa chúng vào cùng tệp demo**.
+The **intentionally invalid** cases in other sections serve only for compile-error analysis; **do not include them in the same demo file**.
 
-## 8. “Interface hợp lệ” và “functional interface hợp lệ” là hai câu hỏi
+## 8. "Valid interface" and "valid functional interface" are two separate questions
 
-Một số người chỉ kiểm tra có đặt được `@FunctionalInterface` không rồi kết luận interface kế thừa sai. Cần tách hai cấp đánh giá.
+Some people only check whether `@FunctionalInterface` can be placed and conclude the inherited interface is broken. You need to separate two evaluation levels.
 
-### Cấp 1: bản thân khai báo interface có hợp lệ không?
+### Level 1: Is the interface declaration itself valid?
 
-Kiểm tra xung đột giữa cha mẹ trước:
+Check for conflicts between parents first:
 
-- Hai phương thức cùng tên và cùng thông số nhưng kiểu trả về không có quan hệ cho phép ghi đè -> lỗi.
-- Hai phương thức có cùng erasure nhưng không thể override nhau -> lỗi name clash.
-- Hai default methods hoặc default với abstract method có chữ ký override-equivalent từ hai đường kế thừa mà chưa được giải quyết -> lỗi.
-- Những ràng buộc chung về static/default, visibility, tên method, sealed hierarchy và generic vẫn áp dụng.
+- Two methods with the same name and same parameters whose return types lack an overriding-compatible relationship -> error.
+- Two methods with the same erasure that cannot override each other -> name clash error.
+- Two default methods, or a default and an abstract method, with override-equivalent signatures from two inheritance paths that remain unresolved -> error.
+- General constraints on `static`/`default`, visibility, method names, `sealed` hierarchies, and generics still apply.
 
-Nếu **Cấp 1 không qua**, không có kiểu đích hợp lệ để tạo lambda.
+If **Level 1 fails**, there is no valid target type for creating a lambda.
 
-### Cấp 2: nếu interface hợp lệ, nó có phải functional interface không?
+### Level 2: If the interface is valid, is it a functional interface?
 
-Lấy nhóm abstract methods còn lại, trừ chữ ký public instance methods của `Object`, rồi xét có thể quy về một functional descriptor hợp lệ hay không. Nếu vẫn có hai phương thức độc lập, interface có thể được triển khai bằng lớp nhưng không thể được dùng trực tiếp làm target type cho một lambda.
+Take the remaining set of abstract methods, subtract signatures matching `public` instance methods of `Object`, and check whether they reduce to a single valid functional descriptor. If two independent methods still remain, the interface can be implemented by a class, but cannot be used directly as the target type of a lambda.
 
-Ví dụ:
+Example:
 
 ~~~java
 interface CanRead {
@@ -422,18 +422,18 @@ interface CanWrite {
     void write(String text);
 }
 
-// Hợp lệ nhưng KHÔNG PHẢI functional interface:
+// Valid, but NOT a functional interface:
 interface Store extends CanRead, CanWrite {
 }
 ~~~
 
-`Store` định nghĩa cả `read()` và `write(String)`; một lambda không thể biểu diễn cả hai. Đây không phải lỗi thiết kế nếu Store thực sự đại diện một đối tượng có hai hành vi. Nhưng nếu mục tiêu là callback, lựa chọn rõ ràng hơn là truyền hai functional interfaces riêng biệt hoặc thiết kế hợp đồng chỉ có một thao tác trừu tượng.
+`Store` defines both `read()` and `write(String)`; a single lambda cannot represent both. This is not a design flaw if `Store` truly represents an object with two behaviors. However, if the goal is a callback, the clearer choice is passing two separate functional interfaces or designing a contract with just one abstract operation.
 
-## 9. `throws` và chữ ký phương thức hàm khi kế thừa nhiều nguồn
+## 9. `throws` and the functional method signature when inheriting from multiple sources
 
-Khi hai abstract methods tương đương nhau về chữ ký và kiểu trả về, **khác biệt `throws` không tự động làm interface con lỗi**. Tuy nhiên, hợp đồng phương thức hàm dùng cho lambda còn có tập checked exceptions được tính từ các phương thức kế thừa; lambda phải phù hợp với hợp đồng có thể dùng an toàn qua mọi đường tham chiếu.
+When two abstract methods are equivalent in signature and return type, **differences in `throws` do not automatically make the subinterface invalid**. However, the functional method contract used for a lambda also has a set of checked exceptions computed from the inherited methods; the lambda must conform to a contract that can be used safely across every reference path.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 interface MayThrow {
@@ -449,15 +449,15 @@ interface CombinedLoad extends MayThrow, NoCheckedThrow {
 }
 ~~~
 
-`CombinedLoad` vẫn là functional interface; lambda `CombinedLoad load = () -> "ok";` là hợp lệ. Nhưng đừng mặc định rằng lambda của `CombinedLoad` được ném `IOException` chỉ vì **một** cha có khai báo đó: đường gọi từ `NoCheckedThrow` không cho phép checked exception ấy. Với tổ hợp này, lambda không thể làm `throw new IOException()` không xử lý trong thân hàm.
+`CombinedLoad` remains a functional interface; the lambda `CombinedLoad load = () -> "ok";` is valid. However, do not assume a lambda for `CombinedLoad` may throw `IOException` just because **one** parent declares it: calls through `NoCheckedThrow` do not permit that checked exception. With this combination, the lambda cannot perform an unhandled `throw new IOException()` in its body.
 
-Trong chương trình thật, hãy xác định chính sách lỗi tại tầng API: bắt và xử lý checked exception, chuyển sang kết quả nghiệp vụ có cấu trúc, hoặc thiết kế functional interface có `throws` phù hợp với nơi tiêu thụ. Không tạo nhiều đường kế thừa chỉ để “né” kiểm tra exception.
+In real programs, define the error policy at the API layer: catch and handle checked exceptions, convert to a structured domain result, or design a functional interface with `throws` suited to consumers. Do not create multiple inheritance paths just to "dodge" exception checking.
 
-## 10. Marker interface, intersection type và `sealed`
+## 10. Marker interfaces, intersection types, and `sealed`
 
-### Kế thừa marker interface
+### Inheriting a marker interface
 
-Một marker interface không khai báo thêm abstract method có thể được ghép với một functional interface:
+A marker interface that declares no additional abstract methods can be combined with a functional interface:
 
 ~~~java
 @FunctionalInterface
@@ -465,67 +465,67 @@ interface TaggedTask extends Runnable, java.io.Serializable {
 }
 ~~~
 
-`TaggedTask` có một hợp đồng `void run()`; `Serializable` không đưa thêm phương thức trừu tượng. Lambda `TaggedTask task = () -> System.out.println("run");` là hợp lệ. Đây là ví dụ thể hiện hợp đồng kế thừa; khi xây dựng ứng dụng, **không nên chọn serialize lambda để làm định dạng lưu trữ hoặc giao tiếp bền vững** vì hình thức/định danh triển khai lambda có thể thay đổi khi cập nhật code.
+`TaggedTask` has a single contract `void run()`; `Serializable` adds no abstract method. The lambda `TaggedTask task = () -> System.out.println("run");` is valid. This example illustrates an inheritance contract; when building applications, **do not choose to serialize lambdas as a durable storage or communication format** because a lambda's implementation form/identity can change when code is updated.
 
-Java còn cho phép *intersection type* ở một số ngữ cảnh, chẳng hạn `(Runnable & Serializable) () -> System.out.println("x")`. Khi phần giao các kiểu tạo ra được một functional interface type, lambda có thể khớp với intersection. Cơ chế này hữu ích để hiểu đặc tả, nhưng trong API phổ thông một interface có tên rõ ràng thường dễ đọc và bảo trì hơn.
+Java also allows *intersection types* in certain contexts, such as `(Runnable & Serializable) () -> System.out.println("x")`. When the intersection of types yields a functional interface type, a lambda can match the intersection. This mechanism is useful for understanding the specification, though in everyday APIs a clearly named interface is usually easier to read and maintain.
 
-### `sealed interface` không phải functional interface
+### A `sealed interface` is not a functional interface
 
-Từ Java 17, `sealed interface` là công cụ hiện hành để giới hạn các kiểu trực tiếp được phép triển khai/mở rộng. Theo JLS hiện đại, **sealed interface không được xem là functional interface**, kể cả khi chỉ khai báo một abstract method. Không dựa vào việc có một phương thức để gán lambda cho một sealed interface; sealed hierarchy nhằm kiểm soát tập kiểu triển khai, trong khi lambda có cơ chế sinh kiểu triển khai riêng.
+Since Java 17, `sealed interface` has been the modern tool for restricting which types may directly implement or extend it. Under the modern JLS, **a `sealed interface` is not considered a functional interface**, even if it declares only one abstract method. Do not rely on having one method to assign a lambda to a sealed interface; sealed hierarchies exist to control the set of implementing types, whereas lambdas have their own implementation-type generation mechanism.
 
-Tóm lại, trước khi gán lambda vào interface con, phải xét cả các modifier và ràng buộc ngôn ngữ của interface, chứ không chỉ số lượng chữ ký.
+In summary, before assigning a lambda to a subinterface, check the interface's modifiers and language constraints as well, not merely the count of signatures.
 
-## 11. Cách đánh giá một thiết kế đa kế thừa thực tế
+## 11. How to evaluate a real-world multiple-inheritance design
 
-Khi gặp interface kế thừa nhiều cha trong một codebase Java hiện đại, có thể kiểm tra theo thứ tự:
+When encountering an interface extending multiple parents in a modern Java codebase, you can check in order:
 
-1. **Ghi lại các abstract methods** (kể cả inherited). Đối chiếu method name, số/kiểu tham số, type parameters và kiểu trả về.
-2. **Bỏ những phương thức khớp public instance methods của `Object`** khỏi phép đếm hợp đồng chức năng.
-3. **Gộp những chữ ký override-equivalent** nếu đáp ứng subsignature và return-type-substitutable; đừng suy luận chỉ dựa vào tên.
-4. **Phát hiện xung đột** return type, cùng erasure, default methods và abstract/default. Đây là các lỗi có thể làm chính interface không biên dịch.
-5. **Kiểm tra số hợp đồng trừu tượng còn lại**. Một hợp đồng -> ứng viên functional interface; nhiều hợp đồng -> interface thông thường.
-6. **Kiểm tra ràng buộc bổ sung**: non-sealed, throws của function descriptor, generic parameterization, visibility và target type của lambda.
-7. **Gắn `@FunctionalInterface`** cho API được chủ đích dùng với lambda và biên dịch để IDE/compiler phát hiện thay đổi phá hợp đồng.
-8. **Kiểm thử bằng ví dụ nhỏ** khi hierarchy phức tạp. Dùng compiler thật với đúng JDK release mục tiêu; không dựa hoàn toàn vào mô tả trực giác “một phương thức”.
+1. **List the abstract methods** (including inherited ones). Compare method names, parameter counts/types, type parameters, and return types.
+2. **Exclude methods matching `public` instance methods of `Object`** from the functional contract count.
+3. **Merge override-equivalent signatures** if they satisfy subsignature and return-type-substitutable rules; do not deduce this by name alone.
+4. **Spot conflicts**: return types, same erasure, default methods, and abstract/default clashes. These are errors that can stop the interface itself from compiling.
+5. **Check the remaining abstract contract count**. One contract -> candidate functional interface; multiple contracts -> ordinary interface.
+6. **Check additional constraints**: non-sealed, `throws` of the function descriptor, generic parameterization, visibility, and the lambda's target type.
+7. **Annotate with `@FunctionalInterface`** for APIs intended for lambdas and compile so the IDE/compiler catches contract-breaking changes.
+8. **Test with a small example** when the hierarchy is complex. Use a real compiler targeting the exact JDK release; do not rely solely on the intuitive "one method" phrasing.
 
-### Lưu ý với thư viện công khai
+### Note for public libraries
 
-Một interface hiện là functional interface nhưng kế thừa thêm phương thức trừu tượng mới trong phiên bản sau có thể không còn dùng được với các lambda của người tiêu dùng. Đây là **thay đổi hợp đồng nguồn** đáng quan tâm. Nếu cần mở rộng API, cân nhắc thêm default method có implementation hợp lý hoặc tạo giao diện chuyên biệt mới thay vì tự ý thêm abstract method vào SAM hiện hữu. Đừng tùy tiện thêm default method trùng chữ ký method đã có ở một interface cha khác: thay đổi tưởng như không bắt người gọi cài thêm method vẫn có thể tạo **default conflict** trong hierarchy của họ.
+An interface that is currently a functional interface but inherits a new abstract method in a later version may break consumers' lambdas. This is an important **source contract change**. When extending an API, consider adding a default method with a sensible implementation or creating a new specialized interface rather than adding an abstract method to an existing SAM. Do not arbitrarily add a default method whose signature matches a method already in another parent interface: a change that appears not to force callers to implement a method can still trigger a **default conflict** in their hierarchies.
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-| Nhận định sai / mã có vấn đề | Nguyên nhân | Cách hiểu hoặc xử lý đúng |
+| Wrong assumption / problematic code | Cause | Correct understanding or fix |
 | --- | --- | --- |
-| “Cứ `extends` hai interface thì không thể là SAM” | Đếm cha thay vì đếm hợp đồng | Hai abstract methods tương đương vẫn có thể tạo một SAM |
-| “Hai method cùng tên luôn là một” | Bỏ qua tham số/kiểu generic | `run(String)` và `run(int)` là hai hợp đồng |
-| “Hai return type khác nhau chắc chắn lỗi” | Bỏ qua covariance | `Integer` có thể thay thế `Number`; hai kiểu không tương thích mới xung đột |
-| “Interface khai báo được nghĩa là functional” | Trộn tính hợp lệ của interface và của SAM | Interface có `read()` và `write()` hợp lệ nhưng không có một SAM |
-| “Cứ xóa `@FunctionalInterface` là dùng lambda được” | Annotation không tạo ra quy tắc lambda | Phải sửa số hợp đồng thực tế hoặc thiết kế target type |
-| “Default method luôn tự thắng abstract method cùng tên” | Java cần giải quyết xung đột giữa đường kế thừa | Override tường minh trong interface con khi xung đột |
-| “`static` method từ cha được kế thừa như instance method” | Interface static methods không được kế thừa | Gọi qua tên interface khai báo |
-| “`equals/hashCode/toString` làm interface mất tính functional” | Các public instance signatures của `Object` bị loại khỏi phép đếm SAM | Chỉ tính abstract method còn lại |
-| “`List<String>` và `List<Integer>` là overload độc lập” | Cùng erasure và không thể override | Thiết kế tên/hợp đồng khác, không dựa vào type erasure |
-| “Cả hai cha có `throws` thì lambda cứ ném mọi checked exception được” | Function type phải an toàn qua các hợp đồng kế thừa | Kiểm tra tập ngoại lệ hợp lệ của descriptor |
-| “Một `sealed interface` với một method là SAM” | JLS loại sealed interface khỏi định nghĩa functional | Dùng non-sealed functional interface cho lambda, sealed hierarchy cho mô hình kiểu đóng |
+| "Any `extends` of two interfaces cannot be a SAM" | Counting parents instead of counting contracts | Two equivalent abstract methods can still form one SAM |
+| "Two methods with the same name are always one" | Ignoring parameters/generic types | `run(String)` and `run(int)` are two contracts |
+| "Two different return types definitely fail" | Ignoring covariance | `Integer` can substitute for `Number`; only incompatible types conflict |
+| "A valid interface declaration means it is functional" | Confusing interface validity with SAM validity | An interface with `read()` and `write()` is valid but does not have one SAM |
+| "Just delete `@FunctionalInterface` and lambdas will work" | The annotation does not create lambda rules | Must fix the actual contract count or target type design |
+| "A default method always beats an abstract method of the same name" | Java requires resolving conflicts across inheritance paths | Explicitly override in the subinterface when conflicting |
+| "Parent `static` methods are inherited like instance methods" | Interface static methods are not inherited | Call via the declaring interface name |
+| "`equals/hashCode/toString` make an interface non-functional" | `Object` public instance signatures are excluded from the SAM count | Count only the remaining abstract methods |
+| "`List<String>` and `List<Integer>` are independent overloads" | Same erasure and cannot override each other | Design different names/contracts; do not rely on type erasure |
+| "If either parent has `throws`, the lambda can throw any checked exception" | The function type must be safe across all inherited contracts | Check the descriptor's valid exception set |
+| "A `sealed interface` with one method is a SAM" | JLS excludes sealed interfaces from the functional definition | Use a non-sealed functional interface for lambdas, sealed hierarchies for closed type models |
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-1. Hai interface cha đều có `void notify(String text)`. Khi con `extends` cả hai, vì sao nó vẫn có thể nhận một lambda?
-2. Nếu cha A có `String value()` còn cha B có `Object value()`, con có thể là functional interface không? Thay `Object` bằng `Integer` thì sao?
-3. Một interface con kế thừa `void save(String)` và `void save(int)` có thể khai báo và biên dịch không? Có được dùng trực tiếp với lambda không?
-4. Vì sao `@FunctionalInterface` hữu ích dù không bắt buộc? Điều gì xảy ra khi bổ sung một abstract method không tương đương?
-5. Tại sao kế thừa hai `default String label()` gây lỗi, và override trong con giải quyết vấn đề như thế nào?
-6. Nếu một interface kế thừa `Runnable` và `Serializable`, vì sao nó vẫn có một hợp đồng trừu tượng? Dùng lambda được có đồng nghĩa nên serialize lambda bền vững không?
-7. Vì sao `boolean equals(Object)` không tính là abstract method của SAM nhưng `Object clone()` khai báo trong interface có thể làm thay đổi phép đếm?
-8. Hãy viết `@FunctionalInterface interface StringMapper extends Mapper<String>` và lambda thực hiện `trim`. Giải thích functional descriptor sau khi thay `T`.
-9. Với `interface A { Number read(); }` và `interface B { Integer read(); }`, kiểu trả về hiệu lực của con là gì? Vì sao?
-10. Một interface có `String load() throws IOException` và một interface có `String load()` được kế thừa cùng lúc. Khi cài lambda, điều gì cần kiểm tra về checked exceptions?
+1. Two parent interfaces both have `void notify(String text)`. When a child `extends` both, why can it still accept a lambda?
+2. If parent A has `String value()` and parent B has `Object value()`, can the child be a functional interface? What if `Object` is replaced with `Integer`?
+3. Can a subinterface inheriting `void save(String)` and `void save(int)` be declared and compiled? Can it be used directly with a lambda?
+4. Why is `@FunctionalInterface` useful even though it is optional? What happens when a non-equivalent abstract method is added?
+5. Why does inheriting two `default String label()` methods cause an error, and how does overriding in the subinterface solve the issue?
+6. If an interface inherits `Runnable` and `Serializable`, why does it still have one abstract contract? Does being usable with a lambda mean you should durably serialize lambdas?
+7. Why is `boolean equals(Object)` not counted as an abstract SAM method while `Object clone()` declared in an interface can affect the count?
+8. Write `@FunctionalInterface interface StringMapper extends Mapper<String>` and a lambda performing `trim`. Explain the functional descriptor after substituting `T`.
+9. Given `interface A { Number read(); }` and `interface B { Integer read(); }`, what is the effective return type of the child? Why?
+10. An interface with `String load() throws IOException` and an interface with `String load()` are inherited together. When writing a lambda, what must be checked regarding checked exceptions?
 
-## Tài liệu chuẩn
+## Reference standards
 
-- [Java Language Specification SE 26, `9.8 Functional Interfaces và `9.9 Function Types](https://docs.oracle.com/javase/specs/jls/se26/jls26.pdf)
-- [Java Language Specification SE 26, `9.4.1 Interface Inheritance and Overriding](https://docs.oracle.com/javase/specs/jls/se26/jls26.pdf)
-- [Java SE 17, annotation `@FunctionalInterface`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/FunctionalInterface.html)
-- [Java SE 17, các functional interfaces chuẩn trong `java.util.function`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/package-summary.html)
+- [Java Language Specification SE 26, §9.8 Functional Interfaces and §9.9 Function Types](https://docs.oracle.com/javase/specs/jls/se26/jls26.pdf)
+- [Java Language Specification SE 26, §9.4.1 Interface Inheritance and Overriding](https://docs.oracle.com/javase/specs/jls/se26/jls26.pdf)
+- [Java SE 17, `@FunctionalInterface` annotation](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/FunctionalInterface.html)
+- [Java SE 17, standard functional interfaces in `java.util.function`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/package-summary.html)
 
-**Điều cần giữ khi đọc một hierarchy:** Xác định phương thức hàm theo **chữ ký ghi đè, kiểu trả về, quy tắc kế thừa và các loại trừ do JLS quy định**. Một interface có nhiều cha vẫn có thể là đích lambda rất tốt; điều quan trọng là cuối cùng nó có đúng **một hợp đồng hành vi hợp lệ** để lambda thực hiện.
+**What to keep in mind when reading a hierarchy:** Determine the functional method by **overriding signatures, return types, inheritance rules, and JLS exclusions**. An interface with multiple parents can still be an excellent lambda target; what matters is that it ultimately has exactly **one valid behavioral contract** for the lambda to implement.

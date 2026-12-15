@@ -1,20 +1,20 @@
-# Khai báo, kế thừa và ghi đè default method trong Java Interface
+# Declaring, Inheriting, and Overriding Default Methods in Java Interfaces
 
-## 1. Mục tiêu và bối cảnh hiện hành
+## 1. Objectives and Current Context
 
-**Default method** là phương thức instance có phần triển khai ngay trong một interface, được khai báo bằng từ khóa `default`. Cơ chế này ra đời từ Java 8, **vẫn được Java hiện đại hỗ trợ và sử dụng rộng rãi** trong các thư viện chuẩn, giúp bổ sung hành vi mặc định cho một interface mà không buộc tất cả implementation cũ phải viết lại code ngay.
+A **default method** is an instance method with an implementation right inside an interface, declared using the `default` keyword. Introduced in Java 8, this mechanism **continues to be supported and widely used in modern Java** across standard libraries, enabling default behavior to be added to an interface without forcing all existing implementations to rewrite code immediately.
 
-Bài học này trả lời ba câu hỏi trọng tâm:
+This lesson answers three central questions:
 
-1. **Khai báo:** Cú pháp và điều kiện để định nghĩa một default method; khác gì với abstract, static và private interface methods.
-2. **Kế thừa:** Khi class triển khai hoặc subinterface mở rộng interface, method mặc định nào được thừa hưởng? Khi nào có xung đột?
-3. **Ghi đè:** Cách class/subinterface override, cách chọn implementation khi có hai default cùng chữ ký, và cách gọi lại implementation của superinterface qua `InterfaceName.super.method()`.
+1. **Declaration:** The syntax and requirements for defining a default method; how it differs from `abstract`, `static`, and `private` interface methods.
+2. **Inheritance:** When a class implements or a subinterface extends an interface, which default method is inherited? When do conflicts occur?
+3. **Overriding:** How classes/subinterfaces override, how an implementation is chosen when two defaults share a signature, and how to call a superinterface's implementation via `InterfaceName.super.method()`.
 
-Mọi kiến thức cốt lõi dưới đây vẫn áp dụng trên JDK được duy trì hiện nay. Ví dụ chính dùng cú pháp Java 8 để có thể biên dịch với `javac --release 8` trên JDK hỗ trợ tùy chọn này, thay vì yêu cầu chạy một JDK 8 cũ không được cập nhật.
+All core concepts below still apply on currently maintained JDKs. The main example uses Java 8 syntax so it can be compiled with `javac --release 8` on JDKs supporting that option, rather than requiring an outdated, unmaintained JDK 8.
 
-## 2. Cú pháp khai báo và ý nghĩa
+## 2. Declaration Syntax and Meaning
 
-Một interface có thể khai báo cả abstract method (không có body) và default method (có body):
+An interface can declare both abstract methods (without a body) and default methods (with a body):
 
 ~~~java
 interface Notifier {
@@ -36,21 +36,21 @@ class ConsoleNotifier implements Notifier {
 }
 ~~~
 
-Ở đây `ConsoleNotifier` **bắt buộc** thực hiện `send` vì đó là abstract method chưa có implementation. Nhưng class **không bắt buộc** viết `canSend`; nó thừa hưởng default method từ `Notifier`. Khi gọi `notifier.canSend("Lan")`, method mặc định chạy trên instance `ConsoleNotifier`.
+Here `ConsoleNotifier` **must** implement `send` because it is an abstract method with no implementation. However, the class **is not required** to write `canSend`; it inherits the default method from `Notifier`. When `notifier.canSend("Lan")` is called, the default method runs on the `ConsoleNotifier` instance.
 
-Đặc điểm cần ghi nhớ:
+Characteristics to remember:
 
-- Default method là **instance method** của interface: cần một object triển khai interface để gọi.
-- Trong interface, viết `default ReturnType method(Parameters) { ... }`; phần body là bắt buộc.
-- Method dạng này là **public** theo quy tắc của interface; có thể viết `public default` nhưng không bắt buộc.
-- Không khai báo default method là `static` hoặc `abstract` cùng lúc; hai loại đó có hợp đồng khác.
-- Không dùng `default` cho field. Từ khóa này chỉ dùng để khai báo method có implementation trong interface.
-- Một default method có thể gọi abstract method của cùng interface, nhờ đó đưa ra **thuật toán chung** và để implementation cung cấp một phần dữ liệu/hành vi cụ thể.
-- `@Override` nên được đặt trên method ghi đè trong class hoặc subinterface để compiler phát hiện lỗi chữ ký.
+- A default method is an **instance method** of the interface: an object implementing the interface is required to invoke it.
+- Inside an interface, write `default ReturnType method(Parameters) { ... }`; a body is mandatory.
+- Methods of this form are **public** by interface rules; writing `public default` is allowed but not required.
+- Do not declare a default method as `static` or `abstract` at the same time; those two kinds have different contracts.
+- Do not use `default` on fields. This keyword is only used to declare methods that have an implementation in an interface.
+- A default method can invoke abstract methods of the same interface, thereby providing a **common algorithm** while letting implementations supply specific data or behavior.
+- `@Override` should be placed on overriding methods in classes or subinterfaces so the compiler catches signature mistakes.
 
-Một default method không biến interface thành class thông thường: **interface không có instance field riêng** để lưu trạng thái của object. Logic mặc định nên dựa vào abstract methods/arguments hoặc trạng thái do implementation cung cấp.
+A default method does not turn an interface into a regular class: **an interface has no instance fields of its own** to store object state. Default logic should rely on abstract methods/arguments or state supplied by the implementation.
 
-### Default method dùng abstract method làm điểm mở rộng
+### Default Methods Using Abstract Methods as Extension Points
 
 ~~~java
 interface Identified {
@@ -75,13 +75,13 @@ class Product implements Identified {
 }
 ~~~
 
-`new Product("42").displayName()` trả `"Item-42"`. Default method không cần biết implementation lưu `id` bằng field, database hay một hàm tính toán; nó chỉ dựa vào abstract contract `id()`.
+`new Product("42").displayName()` returns `"Item-42"`. The default method does not need to know whether the implementation stores `id` in a field, a database, or a computed function; it relies solely on the abstract contract `id()`.
 
-Đây là dạng thiết kế phù hợp cho **hành vi chung nhỏ, ổn định**; nếu quy trình quá phức tạp và chứa nhiều trạng thái, cân nhắc tách service/class thay vì nhồi nhiều logic vào interface.
+This design fits **small, stable shared behaviors**; if a workflow is overly complex and holds substantial state, consider extracting a service/class instead of stuffing excessive logic into an interface.
 
-## 3. Kế thừa default method không cần ghi đè
+## 3. Inheriting Default Methods Without Overriding
 
-Nếu class triển khai interface có default method và không có implementation khác ưu tiên cao hơn, class thừa hưởng default đó:
+If a class implements an interface with a default method and there is no higher-priority implementation, the class inherits that default:
 
 ~~~java
 interface Greeting {
@@ -91,17 +91,17 @@ interface Greeting {
 }
 
 class BasicGreeter implements Greeting {
-    // Không cần khai báo greet().
+    // No need to declare greet().
 }
 
 // new BasicGreeter().greet("Lan") -> "Hi Lan"
 ~~~
 
-Một **subinterface** có thể kế thừa default method mà không cần viết gì:
+A **subinterface** can inherit a default method without writing anything:
 
 ~~~java
 interface FriendlyGreeting extends Greeting {
-    // Kế thừa Greeting.greet(String).
+    // Inherits Greeting.greet(String).
 }
 
 class FriendlyService implements FriendlyGreeting {
@@ -110,13 +110,13 @@ class FriendlyService implements FriendlyGreeting {
 // new FriendlyService().greet("Lan") -> "Hi Lan"
 ~~~
 
-Trong trường hợp này, cả `BasicGreeter` và `FriendlyService` đều có thể gọi `greet`, dù code class không viết method đó. Đây là **lợi ích tương thích khi mở rộng API**: một default mới có thể cung cấp hành vi cho các implementation hiện có mà không bắt buộc bổ sung cùng method.
+In this case, both `BasicGreeter` and `FriendlyService` can invoke `greet`, even though the class code does not define that method. This is the **compatibility benefit when extending an API**: a new default can provide behavior to existing implementations without forcing them to add the same method.
 
-Tuy nhiên, **không cam kết rằng mọi thay đổi thêm default method luôn tương thích tuyệt đối**. Nếu interface khác hoặc superclass đã có method cùng chữ ký, có thể xảy ra ưu tiên/xung đột hoặc thay đổi cách phân giải; cần kiểm thử implementation và mã khách hàng khi phát hành API mới.
+However, there is **no guarantee that every addition of a default method is unconditionally compatible**. If another interface or a superclass already has a method with the same signature, priority rules, conflicts, or resolution changes may occur; you must test implementations and client code when releasing a new API.
 
-## 4. Ghi đè default method trong class
+## 4. Overriding Default Methods in a Class
 
-Một class có thể override default method như override một instance method thông thường, miễn tuân thủ quy tắc signature, visibility, return type và checked exception:
+A class can override a default method just like overriding an ordinary instance method, provided it follows the rules for signatures, visibility, return types, and checked exceptions:
 
 ~~~java
 interface Greeting {
@@ -133,15 +133,15 @@ class FormalGreeter implements Greeting {
 }
 ~~~
 
-Trong `FormalGreeter`, `greet("Lan")` trả `"Xin chào Lan"`. Phương thức ghi đè phải **public** vì method của interface là public; không được hạ visibility thành `protected` hoặc package-private.
+In `FormalGreeter`, `greet("Lan")` returns `"Xin chào Lan"`. The overriding method must be **public** because interface methods are public; you cannot reduce visibility to `protected` or package-private.
 
-### Những thay đổi bị ràng buộc khi override
+### Constraints When Overriding
 
-- **Return type** phải tương thích; với kiểu reference có thể sử dụng *covariant return type* khi hợp lệ.
-- **Checked exception** trong method overriding không được mở rộng tùy ý ngoài hợp đồng của method bị override. Unchecked exceptions không bị compiler ràng buộc theo cùng cách.
-- **Không giảm quyền truy cập** từ public xuống private/protected.
-- **Tên và kiểu tham số** phải đúng với chữ ký override. Đổi tham số có thể trở thành overload, khiến default cũ vẫn tồn tại và code hoạt động không như dự định.
-- **`@Override`** không bắt buộc về ngôn ngữ nhưng là thói quen hữu ích giúp phát hiện việc viết sai tên hoặc chữ ký.
+- **Return type** must be compatible; for reference types, *covariant return types* may be used when valid.
+- **Checked exceptions** in an overriding method cannot be arbitrarily broadened beyond the contract of the overridden method. Unchecked exceptions are not restricted by the compiler in the same way.
+- **Do not reduce access** from public down to private/protected.
+- **Method name and parameter types** must match the overridden signature. Changing parameters can turn it into an overload, leaving the old default active and causing unintended behavior.
+- **`@Override`** is not required by the language, but it is a good practice that catches misspelled names or mismatched signatures.
 
 ~~~java
 interface LabelProvider {
@@ -152,21 +152,21 @@ interface LabelProvider {
 
 class StringLabelProvider implements LabelProvider {
     @Override
-    public String label() { // String là kiểu con của CharSequence.
+    public String label() { // String is a subtype of CharSequence.
         return "custom";
     }
 }
 ~~~
 
-Ví dụ `StringLabelProvider` hợp lệ do covariant return type. Tuy nhiên, không thể override bằng một kiểu trả về hoàn toàn không tương thích.
+The `StringLabelProvider` example is valid due to covariant return types. However, you cannot override with a completely incompatible return type.
 
-## 5. Subinterface có ba lựa chọn với default method
+## 5. Subinterfaces Have Three Options for a Default Method
 
-Với một default method được kế thừa, subinterface có thể:
+For an inherited default method, a subinterface can:
 
-1. **Giữ nguyên** bằng cách không khai báo lại.
-2. **Override bằng một default mới** để thay đổi hành vi.
-3. **Khai báo lại thành abstract** để bắt buộc các concrete implementation cung cấp phiên bản riêng.
+1. **Keep it as-is** by not redeclaring it.
+2. **Override it with a new default** to change behavior.
+3. **Redeclare it as abstract** to force concrete implementations to provide their own version.
 
 ~~~java
 interface Mode {
@@ -175,11 +175,11 @@ interface Mode {
     }
 }
 
-// 1. Giữ nguyên.
+// 1. Keep as-is.
 interface InheritedMode extends Mode {
 }
 
-// 2. Ghi đè bằng default mới.
+// 2. Override with a new default.
 interface AdvancedMode extends Mode {
     @Override
     default String mode() {
@@ -187,7 +187,7 @@ interface AdvancedMode extends Mode {
     }
 }
 
-// 3. Tái khai báo abstract, bỏ implementation mặc định.
+// 3. Redeclare abstract, dropping the default implementation.
 interface RequiredMode extends Mode {
     @Override
     String mode();
@@ -201,22 +201,22 @@ class RequiredService implements RequiredMode {
 }
 ~~~
 
-`InheritedMode` giữ `Mode.mode()`. `AdvancedMode` cung cấp default `"advanced"` cho các class triển khai. `RequiredMode` không còn cung cấp default đó cho concrete class, nên `RequiredService` phải tự định nghĩa `mode()`.
+`InheritedMode` keeps `Mode.mode()`. `AdvancedMode` supplies `"advanced"` as the default for implementing classes. `RequiredMode` no longer supplies that default to concrete classes, so `RequiredService` must define `mode()` itself.
 
-**Dễ nhầm:** khai báo lại thành abstract trong subinterface là một tính năng chủ động để nâng yêu cầu hợp đồng, **không phải "gọi ngầm" implementation của superinterface**. Khi một concrete class triển khai `RequiredMode`, nó phải có implementation phù hợp từ chính class hoặc superclass; không thể bỏ qua vì `Mode` vốn đã từng có default.
+**Common pitfall:** redeclaring as abstract in a subinterface is an intentional feature to tighten the contract, **not an "implicit call" to the superinterface's implementation**. When a concrete class implements `RequiredMode`, it must have an appropriate implementation from the class itself or a superclass; it cannot skip implementing it just because `Mode` previously had a default.
 
-## 6. Thứ tự ưu tiên khi kế thừa nhiều nguồn
+## 6. Precedence Order When Inheriting from Multiple Sources
 
-Quy tắc thực dụng khi phân giải một instance method có cùng chữ ký:
+Practical rules when resolving an instance method with the same signature:
 
-1. **Method phù hợp trong class/superclass được ưu tiên trước default của interface** (*class wins*). Nếu superclass cung cấp method concrete tương thích, nó được dùng.
-2. **Một khai báo override chuyên biệt hơn có thể che khai báo ở superinterface**, ví dụ một subinterface đã override default của interface cha.
-3. **Hai default độc lập cùng chữ ký và không có ứng viên ưu tiên** gây lỗi compile-time cho class/interface cụ thể; phải giải quyết bằng override tường minh.
-4. Nhiều đường kế thừa dẫn đến **cùng một khai báo default duy nhất** không tự tạo xung đột.
+1. **A matching method in the class/superclass takes precedence over an interface default** (*class wins*). If a superclass provides a compatible concrete method, it is used.
+2. **A more specialized override declaration can shadow a superinterface declaration**, such as a subinterface that overrode its parent interface's default.
+3. **Two independent defaults with the same signature and no prioritized candidate** cause a compile-time error for the specific class/interface; it must be resolved with an explicit override.
+4. Multiple inheritance paths leading to **the same single default declaration** do not by themselves cause a conflict.
 
-Các quy tắc này là một phần đặc tả Java, không phụ thuộc vào thứ tự interface trong `implements A, B`. Đổi thành `implements B, A` không tự chọn default khác.
+These rules are part of the Java specification and do not depend on the order of interfaces in `implements A, B`. Swapping to `implements B, A` does not pick a different default.
 
-### 6.1. Class wins
+### 6.1. Class Wins
 
 ~~~java
 class BaseStatus {
@@ -232,17 +232,17 @@ interface Status {
 }
 
 class StatusService extends BaseStatus implements Status {
-    // Không override; BaseStatus.status() được chọn.
+    // No override; BaseStatus.status() is selected.
 }
 
 // new StatusService().status() -> "class"
 ~~~
 
-Đây không phải lựa chọn ngẫu nhiên: Java ưu tiên method instance thừa hưởng từ class hierarchy so với default method tương ứng của interface.
+This is not an arbitrary choice: Java prioritizes instance methods inherited from the class hierarchy over matching interface default methods.
 
-**Giới hạn quan trọng:** Nếu superclass có abstract method cùng chữ ký, concrete subclass vẫn phải có implementation hợp lệ theo quy tắc của class; đừng giả định default interface tự "lấp chỗ trống" của abstract method trong class hierarchy.
+**Important limitation:** If a superclass has an abstract method with the same signature, a concrete subclass must still have a valid implementation under class rules; do not assume an interface default automatically "fills in" an abstract method in the class hierarchy.
 
-### 6.2. Subinterface chuyên biệt hơn thắng interface cha
+### 6.2. More Specialized Subinterface Beats Parent Interface
 
 ~~~java
 interface BaseGreeting {
@@ -264,9 +264,9 @@ class SpecialService implements BaseGreeting, SpecialGreeting {
 // new SpecialService().text() -> "special"
 ~~~
 
-`SpecialGreeting` override chính method `BaseGreeting.text`. Nó không phải hai default độc lập cạnh tranh. Khi tham chiếu qua `BaseGreeting`, virtual invocation vẫn chạy implementation được chọn trên instance thực tế.
+`SpecialGreeting` directly overrides `BaseGreeting.text`. They are not two independent competing defaults. Even when referenced via `BaseGreeting`, virtual invocation still executes the implementation selected on the actual instance.
 
-### 6.3. Hai default độc lập xung đột
+### 6.3. Two Independent Defaults Conflict
 
 ~~~java
 interface Printable {
@@ -281,10 +281,10 @@ interface Exportable {
     }
 }
 
-// LỖI nếu mở comment: không biết chọn render() nào.
+// ERROR if uncommented: ambiguous which render() to pick.
 // class BrokenDocument implements Printable, Exportable { }
 
-// CÁCH SỬA: class tự override.
+// FIX: class overrides it.
 class Document implements Printable, Exportable {
     @Override
     public String render() {
@@ -294,11 +294,11 @@ class Document implements Printable, Exportable {
 }
 ~~~
 
-Lệnh `Printable.super.render()` và `Exportable.super.render()` chỉ rõ default implementation từ **superinterface thích hợp**. Class có thể chọn một bên, kết hợp cả hai hoặc cung cấp logic riêng; miễn nó giải quyết được xung đột theo hợp đồng nghiệp vụ.
+`Printable.super.render()` and `Exportable.super.render()` explicitly designate the default implementation from the **appropriate superinterface**. The class may choose one side, combine both, or supply custom logic, as long as it resolves the conflict per the business contract.
 
-**Lưu ý:** Đoạn ở trên là ví dụ class/interface ở mức top-level; khi đặt nhiều ví dụ cùng file sẽ có thể trùng tên, vì vậy **chỉ chương trình hoàn chỉnh tại mục 8 mới là file độc lập để chạy trực tiếp**.
+**Note:** The snippets above are top-level class/interface examples; placing multiple examples in the same file could cause name collisions, so **only the complete program in Section 8 is a standalone runnable file**.
 
-### 6.4. Diamond có cùng nguồn không tự gây lỗi
+### 6.4. Diamond with the Same Origin Does Not Inherently Cause an Error
 
 ~~~java
 interface Root {
@@ -315,11 +315,11 @@ class Combined implements Left, Right { }
 // new Combined().identity() -> "root"
 ~~~
 
-Cả hai đường kế thừa đều dẫn tới **cùng một declaration của `Root.identity`**, nên không có hai implementation cạnh tranh. Nếu `Left` ghi đè `identity` còn `Right` chỉ kế thừa từ `Root`, implementation của `Left` có ưu tiên vì nó override declaration ở `Root`. Đừng nhầm mọi hình thoi đa kế thừa với conflict.
+Both inheritance paths lead to **the same declaration of `Root.identity`**, so there are not two competing implementations. If `Left` overrides `identity` while `Right` merely inherits from `Root`, `Left`'s implementation takes precedence because it overrides the declaration in `Root`. Do not confuse every multiple-inheritance diamond with a conflict.
 
-### 6.5. Default kết hợp với abstract từ hai nhánh
+### 6.5. A Default Combined with an Abstract Method from Two Branches
 
-Một subinterface hoặc class có thể gặp hai superinterface có method **cùng chữ ký tương ứng**, một default và một abstract không override nhau. Đây cũng có thể tạo **xung đột compile-time**, không phải quy tắc "default luôn thắng abstract":
+A subinterface or class can encounter two superinterfaces with methods of **matching signatures**, one default and one abstract that do not override each other. This can also create a **compile-time conflict**; there is no rule that "default always beats abstract":
 
 ~~~java
 interface Cached {
@@ -332,10 +332,10 @@ interface Required {
     String get();
 }
 
-// KHÔNG HỢP LỆ nếu bỏ comment; phải khai báo rõ:
+// INVALID if uncommented; must declare explicitly:
 // interface Mixed extends Cached, Required { }
 
-// HỢP LỆ: giải quyết bằng khai báo mới.
+// VALID: resolved with a new declaration.
 interface Resolved extends Cached, Required {
     @Override
     default String get() {
@@ -344,11 +344,11 @@ interface Resolved extends Cached, Required {
 }
 ~~~
 
-Cần chú ý luật chọn default có những ràng buộc khác nhau giữa **class hierarchy** và **interface inheritance**. Cách an toàn nhất là override tường minh để làm rõ hành vi, thay vì đoán rằng compiler tự chọn default.
+Note that default selection rules carry different constraints between **class hierarchies** and **interface inheritance**. The safest approach is to override explicitly to clarify behavior rather than guessing that the compiler will pick the default automatically.
 
-## 7. Cách dùng `InterfaceName.super.method()` đúng chỗ
+## 7. Using `InterfaceName.super.method()` Properly
 
-Trong một class đã `implements` trực tiếp một superinterface phù hợp, cú pháp `InterfaceName.super.method(args)` cho phép **gọi phần thân default** của superinterface đó khi override:
+Inside a class that directly `implements` an appropriate superinterface, the syntax `InterfaceName.super.method(args)` lets you **invoke the default body** of that superinterface when overriding:
 
 ~~~java
 interface Traceable {
@@ -365,17 +365,17 @@ class AuditTrace implements Traceable {
 }
 ~~~
 
-`new AuditTrace().trace()` trả `"trace+audit"`. Đây là cách mở rộng hành vi trước/sau một default được chọn mà không sao chép logic.
+`new AuditTrace().trace()` returns `"trace+audit"`. This allows extending behavior before or after a chosen default without duplicating logic.
 
-Những điều **không** nên giả định:
+Things you should **not** assume:
 
-- `InterfaceName.super.method()` không gọi tùy tiện mọi interface trong hệ thống; qualifier phải phù hợp với quan hệ superinterface trực tiếp/được phép tại nơi dùng theo JLS.
-- Không thể gọi `InterfaceName.super.method()` từ một class **không có quan hệ** với interface đó.
-- Nếu interface cha đã bị subinterface trực tiếp override theo cách làm lời gọi bypass không hợp lệ, bạn không thể dùng qualifier để tùy tiện bỏ qua override chuyên biệt.
-- `super.method()` thông thường thuộc class hierarchy; nó không thay cho `InterfaceName.super.method()` để chọn giữa hai default từ interface.
-- Default method có thể dùng `this`: đó là **instance của class thực tế đang triển khai**, không phải một "interface object" riêng biệt.
+- `InterfaceName.super.method()` cannot arbitrarily invoke any interface in the system; the qualifier must satisfy the direct/permitted superinterface relationship at the call site per the JLS.
+- You cannot invoke `InterfaceName.super.method()` from a class that has **no relationship** with that interface.
+- If a parent interface has already been overridden by a direct subinterface in a way that makes bypassing invalid, you cannot use a qualifier to arbitrarily skip the specialized override.
+- Plain `super.method()` belongs to the class hierarchy; it does not substitute for `InterfaceName.super.method()` to pick among interface defaults.
+- A default method can use `this`: that refers to **the instance of the actual implementing class**, not a separate "interface object."
 
-Ví dụ diễn giải `this`:
+Example illustrating `this`:
 
 ~~~java
 interface Named {
@@ -396,11 +396,11 @@ class NamedTask implements Named {
 // new NamedTask().describe() -> "NamedTask:T-1"
 ~~~
 
-Khi gọi default method qua instance `NamedTask`, `this` trỏ đến instance `NamedTask`. Tuy vậy, đừng dùng tên runtime của class làm định danh nghiệp vụ ổn định; ví dụ chỉ giúp hình dung receiver.
+When calling a default method through a `NamedTask` instance, `this` points to the `NamedTask` instance. Still, do not use the runtime class name as a stable business identifier; the example merely helps visualize the receiver.
 
-## 8. Chương trình hoàn chỉnh: minh họa sáu quy tắc
+## 8. Complete Program: Demonstrating Six Rules
 
-Tạo file **`DefaultMethodsDemo.java`** với encoding UTF-8. Tất cả interface/class là các kiểu lồng bên trong một public class, do đó chỉ cần một file.
+Create **`DefaultMethodsDemo.java`** with UTF-8 encoding. All interfaces and classes are nested types inside a single public class, so only one file is needed.
 
 ~~~java
 public class DefaultMethodsDemo {
@@ -509,16 +509,16 @@ public class DefaultMethodsDemo {
 }
 ~~~
 
-Với JDK còn được duy trì và compiler hỗ trợ mục tiêu 8:
+With a maintained JDK and a compiler supporting target 8:
 
 ~~~text
 javac --release 8 -encoding UTF-8 DefaultMethodsDemo.java
 java DefaultMethodsDemo
 ~~~
 
-Nếu ứng dụng không cần output bytecode Java 8, có thể biên dịch bằng phiên bản toolchain được cấu hình cho dự án. `--release 8` giúp compiler kiểm tra mức tương thích API/source/bytecode, nhưng **không thay thế** kiểm thử dependency hoặc quyết định về runtime được hỗ trợ.
+If the application does not require Java 8 bytecode output, you can compile with the toolchain version configured for the project. `--release 8` helps the compiler check API/source/bytecode compatibility, though it **does not replace** dependency testing or decisions about supported runtimes.
 
-**Stdout kỳ vọng, đúng 7 dòng:**
+**Expected stdout, exactly 7 lines:**
 
 ~~~text
 conflict: Printable + Exportable
@@ -530,21 +530,21 @@ functional: JAVA
 default helper: transformer
 ~~~
 
-**Giải thích chính xác từng dòng:**
+**Exact line-by-line explanation:**
 
-1. `Document` nhận hai default độc lập từ `Printable` và `Exportable` nên **tự override** và gọi rõ `Printable.super.render()` cùng `Exportable.super.render()`; kết quả `Printable + Exportable`.
-2. `FriendlyGreeting` override default của `Greeting` nên `Person` kế thừa `"Hello Lan"` thay vì `"Hi Lan"`.
-3. `Child` kế thừa method cụ thể `Base.status()`; method class ưu tiên hơn default `Status.status()`.
-4. `Audit` override `Trace.trace()` và gọi lại default qua `Trace.super.trace()` rồi nối ` + audit`.
-5. `StrictReset` khai báo `reset()` thành abstract, nên `ResetJob` cung cấp implementation riêng `"required"`.
-6. `Transformer` chỉ có **một abstract method** `apply`. Lambda chuyển `"java"` thành `"JAVA"` bằng locale trung lập.
-7. `Transformer.label()` là default method, **không** phá điều kiện functional interface, trả `"transformer"`.
+1. `Document` receives two independent defaults from `Printable` and `Exportable`, so it **overrides** and explicitly calls `Printable.super.render()` and `Exportable.super.render()`; result `Printable + Exportable`.
+2. `FriendlyGreeting` overrides `Greeting`'s default, so `Person` inherits `"Hello Lan"` instead of `"Hi Lan"`.
+3. `Child` inherits the concrete method `Base.status()`; the class method takes priority over default `Status.status()`.
+4. `Audit` overrides `Trace.trace()` and calls the default via `Trace.super.trace()`, then appends ` + audit`.
+5. `StrictReset` redeclares `reset()` as abstract, so `ResetJob` provides its own implementation `"required"`.
+6. `Transformer` has only **one abstract method**, `apply`. The lambda converts `"java"` to `"JAVA"` using a neutral locale.
+7. `Transformer.label()` is a default method, **does not** violate functional interface conditions, and returns `"transformer"`.
 
-Bài này không dựa vào truy cập mạng/file, đồng hồ hoặc thứ tự lặp ngẫu nhiên nên đầu ra được xác định hoàn toàn bởi mã.
+This example does not rely on network/file access, clocks, or non-deterministic iteration order, so the output is completely determined by the code.
 
-## 9. Default method và functional interface
+## 9. Default Methods and Functional Interfaces
 
-Default methods **không được đếm** khi xác định số phương thức trừu tượng của một functional interface. Vì vậy interface có một SAM cộng nhiều default/helper methods vẫn có thể được đánh dấu `@FunctionalInterface`:
+Default methods **are not counted** when determining the number of abstract methods of a functional interface. Therefore, an interface with one SAM plus multiple default/helper methods can still be annotated with `@FunctionalInterface`:
 
 ~~~java
 @FunctionalInterface
@@ -560,26 +560,26 @@ interface StringRule {
     }
 }
 
-// Trong một phương thức:
+// Inside a method:
 StringRule nonBlank = text -> text != null && !text.trim().isEmpty();
 System.out.println(nonBlank.accept("Java")); // true
 System.out.println(nonBlank.reject(" "));    // true
 ~~~
 
-Nếu thêm một **abstract method độc lập** `int priority();` vào interface này, `@FunctionalInterface` sẽ khiến compiler báo lỗi; còn `reject`/`description` vẫn là default nên không vi phạm.
+If an independent **abstract method** `int priority();` is added to this interface, `@FunctionalInterface` will cause the compiler to report an error; meanwhile `reject`/`description` remain defaults and do not violate the rule.
 
-**Điểm nâng cao:** Một số method trong interface có chữ ký tương ứng với public instance methods của `Object` không được tính như SAM riêng; tuy nhiên không được dùng `default` để triển khai lại tùy tiện `equals(Object)`, `hashCode()` hay `toString()` bằng default method trong interface. Java đặt ràng buộc đặc biệt nhằm giữ semantics cơ bản của `Object`.
+**Advanced point:** Certain interface methods whose signatures correspond to public instance methods of `Object` are not counted as separate SAMs; however, you may not use `default` to arbitrarily re-implement `equals(Object)`, `hashCode()`, or `toString()` via default methods in an interface. Java imposes special restrictions to preserve `Object`'s fundamental semantics.
 
-## 10. Default method khác static và private interface method
+## 10. How Default Methods Differ from `static` and `private` Interface Methods
 
-| Kiểu method trong interface | Có body? | Gọi qua instance? | Được class triển khai thừa hưởng? | Mốc khả dụng |
+| Interface method kind | Has body? | Called via instance? | Inherited by implementing class? | Availability |
 | --- | --- | --- | --- | --- |
-| Abstract | Không | Qua implementation cụ thể | Có nghĩa vụ implement nếu chưa có implementation | Cơ bản của Java interface |
-| Default | Có | Có | Có, theo quy tắc phân giải | Java 8 trở đi |
-| Static | Có | Không, gọi qua tên interface | **Không** được thừa hưởng như instance method | Java 8 trở đi |
-| Private helper | Có | Chỉ bên trong chính interface | Không | Java 9 trở đi |
+| Abstract | No | Via concrete implementation | Obligated to implement if no implementation exists | Fundamental to Java interfaces |
+| Default | Yes | Yes | Yes, subject to resolution rules | Java 8 onward |
+| Static | Yes | No, called via interface name | **Not** inherited as an instance method | Java 8 onward |
+| Private helper | Yes | Only inside the interface itself | No | Java 9 onward |
 
-Ví dụ static method:
+Static method example:
 
 ~~~java
 interface TextRules {
@@ -592,19 +592,19 @@ interface TextRules {
     }
 }
 
-// Gọi: TextRules.isBlankAfterTrim("  ")
-// Không gọi: new Implementation().isBlankAfterTrim("  ")
+// Call: TextRules.isBlankAfterTrim("  ")
+// Do not call: new Implementation().isBlankAfterTrim("  ")
 ~~~
 
-Ví dụ trên dùng `String.trim` vì chương trình nhắm tới API Java 8. `String.isBlank()` được thêm ở Java 11 và **không dùng được với `--release 8`**. Nếu dự án nhắm Java 11+, `isBlank()` có thể phù hợp hơn vì xét whitespace theo semantics Unicode; hai cách không hoàn toàn tương đương. Hãy chọn theo yêu cầu và mục tiêu runtime.
+The example above uses `String.trim` because the program targets Java 8 APIs. `String.isBlank()` was added in Java 11 and **cannot be used with `--release 8`**. If a project targets Java 11+, `isBlank()` may be more appropriate because it checks whitespace using Unicode semantics; the two approaches are not strictly equivalent. Choose according to requirements and target runtime.
 
-**Private interface methods** hỗ trợ từ Java 9, hữu ích để chia sẻ helper code bên trong các default/static methods của chính interface. Nếu phải biên dịch `--release 8`, không dùng `private` trong interface. Khi triển khai Java hiện đại, nó là tính năng hợp lệ và không phải legacy; khác biệt chỉ nằm ở mức phiên bản nguồn cần hỗ trợ.
+**Private interface methods** are supported from Java 9 and are useful for sharing helper code inside an interface's own default/static methods. If you must compile with `--release 8`, do not use `private` inside an interface. In modern Java deployments, it is a valid feature and not legacy; the difference lies strictly in the source version you need to support.
 
-## 11. Vấn đề thiết kế và tương thích khi phát triển thư viện
+## 11. Design and Compatibility Issues When Developing Libraries
 
-### Vì sao default method được bổ sung?
+### Why Were Default Methods Added?
 
-Giả sử v1 một thư viện định nghĩa:
+Suppose v1 of a library defines:
 
 ~~~java
 interface Store<T> {
@@ -612,7 +612,7 @@ interface Store<T> {
 }
 ~~~
 
-Nếu v2 cần thêm chức năng kiểm tra dựa trên `save`, có thể khai báo default:
+If v2 needs to add a null-checking operation built on `save`, it can declare a default:
 
 ~~~java
 interface Store<T> {
@@ -626,42 +626,42 @@ interface Store<T> {
 }
 ~~~
 
-Implementation cũ chỉ triển khai `save` vẫn có thể hưởng `saveIfPresent` mà không viết lại code. Đây là động cơ quan trọng khiến default method hữu ích cho API evolution.
+Old implementations that only implement `save` can still benefit from `saveIfPresent` without rewriting code. This is a major motivation making default methods valuable for API evolution.
 
-Tuy nhiên, khả năng tương thích **có điều kiện**:
-- Một implementation có thể đã định nghĩa method cùng chữ ký với behavior khác; việc thêm default không đơn giản là "tính năng mới mà không đụng đến gì".
-- Hai interface độc lập sau khi cập nhật đều có default cùng chữ ký có thể tạo conflict cho class đang `implements` cả hai.
-- Default mới có thể làm rõ hơn hoặc làm lộ vấn đề về contract, null handling, state và exception.
-- Không áp dụng quy tắc "class wins" để kết luận mọi xung đột đều không cần review. Kiểm tra cả **source compatibility** và hành vi runtime của các client.
+However, compatibility is **conditional**:
+- An implementation might already define a method with the same signature and different behavior; adding a default is not simply a "new feature that touches nothing."
+- Two independent interfaces that both gain defaults with the same signature after an update can create a conflict for classes implementing both.
+- A new default may clarify or expose issues around contracts, null handling, state, and exceptions.
+- Do not apply the "class wins" rule to conclude that conflicts need no review. Check both **source compatibility** and runtime behavior of clients.
 
-### Khi nên đặt default method trong interface?
+### When Should a Default Method Be Placed in an Interface?
 
-Nên khi:
-- Hành vi ngắn, có thể diễn đạt bằng các abstract methods đã được interface định nghĩa.
-- Có một mặc định hợp lý cho hầu hết implementation; các implementation đặc biệt vẫn có thể override.
-- Tăng khả năng sử dụng API mà không ép mọi class lặp cùng boilerplate.
-- Default có ngữ nghĩa ổn định, document rõ input/output và trạng thái lỗi.
+Use one when:
+- The behavior is short and can be expressed using abstract methods already defined by the interface.
+- There is a sensible default for most implementations; specialized implementations can still override it.
+- It improves API usability without forcing every class to repeat the same boilerplate.
+- The default has stable semantics with clearly documented inputs/outputs and error states.
 
-Cân nhắc tách helper/service khi:
-- Logic cần nhiều field/state độc lập và vòng đời riêng.
-- Hành vi dựa vào database, network, transaction hoặc chính sách nghiệp vụ phức tạp.
-- Việc thêm default gây nguy cơ collision với ecosystem interface rộng.
-- Class con cần điều phối nhiều bước với trạng thái mutable, khiến contract của interface quá mơ hồ.
+Consider extracting a helper/service when:
+- Logic requires multiple independent fields/state and its own lifecycle.
+- Behavior relies on databases, networks, transactions, or complex business policies.
+- Adding a default risks colliding with a broad interface ecosystem.
+- Subclasses need to coordinate multiple steps with mutable state, making the interface contract overly vague.
 
-**Lưu ý về concurrency:** Default method không tự động thread-safe chỉ vì nằm trong interface. Ví dụ `Map.computeIfAbsent` là API phổ biến, nhưng semantics atomicity/concurrency phụ thuộc **implementation cụ thể**, đặc biệt cần phân biệt `Map` thông thường với `ConcurrentMap` hoặc `ConcurrentHashMap`. Tra hợp đồng của kiểu collection dùng trong ứng dụng trước khi suy luận.
+**Note on concurrency:** Default methods are not automatically thread-safe merely by residing in an interface. For example, `Map.computeIfAbsent` is a popular API, but atomicity/concurrency semantics depend on the **specific implementation**, so you must especially distinguish an ordinary `Map` from `ConcurrentMap` or `ConcurrentHashMap`. Consult the contract of the collection type used in your application before making assumptions.
 
-## 12. Ví dụ default method trong thư viện chuẩn vẫn đang dùng
+## 12. Default Method Examples in the Standard Library Still Used Today
 
-Một số method có từ Java 8 đến nay vẫn phổ biến:
+Several methods introduced in Java 8 remain common today:
 
-- `Iterable.forEach(Consumer<? super T>)`: cho phép xử lý từng phần tử bằng callback; hành vi thứ tự theo đặc tính của nguồn dữ liệu.
-- `Collection.removeIf(Predicate<? super E>)`: loại phần tử thỏa điều kiện khi collection hỗ trợ sửa; có thể ném `UnsupportedOperationException` nếu thao tác remove không được hỗ trợ.
-- `List.replaceAll(UnaryOperator<E>)`: thay từng phần tử bằng kết quả transform, tuân theo đặc tính implementation.
-- `Map.getOrDefault(Object,V)`: trả giá trị được map tới key hoặc mặc định trong trường hợp không có mapping; cần phân biệt giá trị `null` được map với việc không có mapping theo contract.
-- `Map.forEach(BiConsumer)`: xử lý cặp key/value; không mặc nhiên bảo đảm thứ tự cho mọi Map.
-- `Comparator.reversed()`: tạo Comparator theo thứ tự ngược; đây là **default method** trên `Comparator`.
+- `Iterable.forEach(Consumer<? super T>)`: allows processing each element with a callback; ordering behavior follows the data source's characteristics.
+- `Collection.removeIf(Predicate<? super E>)`: removes elements matching a predicate when the collection supports modification; may throw `UnsupportedOperationException` if removal is unsupported.
+- `List.replaceAll(UnaryOperator<E>)`: replaces each element with a transformation result, obeying the implementation's characteristics.
+- `Map.getOrDefault(Object,V)`: returns the value mapped to the key or the default when no mapping exists; you must distinguish a mapped `null` value from no mapping per the contract.
+- `Map.forEach(BiConsumer)`: processes key/value pairs; does not automatically guarantee order for every `Map`.
+- `Comparator.reversed()`: creates a `Comparator` in reverse order; this is a **default method** on `Comparator`.
 
-Một ví dụ ngắn, runnable khi đặt trong method có import:
+A short example, runnable when placed inside a method with imports:
 
 ~~~java
 java.util.List<String> values =
@@ -675,19 +675,19 @@ values.replaceAll(String::toLowerCase);
 System.out.println(values); // [a, b]
 ~~~
 
-Đây là ví dụ minh họa việc dùng default methods của collection; nhớ rằng có collection bất biến hoặc không hỗ trợ thao tác xóa/thay, dù cùng interface `List`/`Collection`. Với Java hiện đại, Java 9+ còn cung cấp factory collections không sửa được; không nên giả định API default luôn có quyền mutate đối tượng.
+This example illustrates using collection default methods; remember that some collections are immutable or do not support removal/replacement despite sharing the `List`/`Collection` interface. In modern Java, Java 9+ also provides unmodifiable factory collections; do not assume a default API always has permission to mutate an object.
 
-## 13. Các lỗi phổ biến và cách khắc phục
+## 13. Common Mistakes and How to Fix Them
 
-### Lỗi 1 — Quên `default` dù có body
+### Mistake 1 — Forgetting `default` Despite Having a Body
 
 ~~~java
-// LỖI:
+// ERROR:
 // interface Logger {
 //     void log(String message) { System.out.println(message); }
 // }
 
-// ĐÚNG:
+// CORRECT:
 interface Logger {
     default void log(String message) {
         System.out.println(message);
@@ -695,9 +695,9 @@ interface Logger {
 }
 ~~~
 
-Một method instance có body trong interface cần dùng `default` (trừ một số hình thức khác với modifier thích hợp như `private` trên Java 9+). `abstract` không có body.
+An instance method with a body inside an interface needs `default` (aside from other forms with appropriate modifiers such as `private` in Java 9+). `abstract` methods do not have a body.
 
-### Lỗi 2 — Override nhưng hạ visibility
+### Mistake 2 — Overriding While Lowering Visibility
 
 ~~~java
 interface Check {
@@ -706,12 +706,12 @@ interface Check {
     }
 }
 
-// LỖI nếu bỏ comment:
+// ERROR if uncommented:
 // class CheckImpl implements Check {
 //     @Override boolean enabled() { return false; }
 // }
 
-// ĐÚNG:
+// CORRECT:
 class CheckImpl implements Check {
     @Override
     public boolean enabled() {
@@ -720,7 +720,7 @@ class CheckImpl implements Check {
 }
 ~~~
 
-### Lỗi 3 — Không giải quyết hai default độc lập
+### Mistake 3 — Failing to Resolve Two Independent Defaults
 
 ~~~java
 interface A {
@@ -730,9 +730,9 @@ interface B {
     default String key() { return "B"; }
 }
 
-// LỖI: class C implements A, B { }
+// ERROR: class C implements A, B { }
 
-// ĐÚNG:
+// CORRECT:
 class C implements A, B {
     @Override
     public String key() {
@@ -741,53 +741,53 @@ class C implements A, B {
 }
 ~~~
 
-Không có nguyên tắc "interface viết trước trong implements sẽ thắng". Muốn kết hợp hai default, override tường minh và gọi cả hai nếu hợp đồng cho phép.
+There is no rule that "the interface listed first in `implements` wins." To combine two defaults, override explicitly and invoke both if the contract permits.
 
-### Lỗi 4 — Dùng `super.method()` thay vì qualified interface super
+### Mistake 4 — Using `super.method()` Instead of Qualified Interface `super`
 
-Khi class muốn gọi **default cụ thể của interface**, dùng cú pháp `A.super.method()` hợp lệ tại vị trí triển khai. `super.method()` thường hướng đến superclass trong class hierarchy; nó không chọn được một default độc lập trong danh sách interface.
+When a class wants to invoke a **specific interface's default**, use the `A.super.method()` syntax where valid at the implementation site. `super.method()` normally targets the superclass in the class hierarchy; it cannot select an independent default from the list of interfaces.
 
-### Lỗi 5 — Cho rằng default method luôn thay được abstract method
+### Mistake 5 — Assuming a Default Method Always Replaces an Abstract Method
 
-Nếu subinterface **re-abstract** một default hoặc class hierarchy có abstract method tương ứng, concrete class có thể vẫn cần override. Compiler báo lỗi là tín hiệu phải đọc lại contract, không phải lý do để bỏ `@Override` hoặc dùng cast.
+If a subinterface **re-abstracts** a default or the class hierarchy has a matching abstract method, a concrete class may still need to override it. A compiler error is a signal to re-read the contract, not a reason to drop `@Override` or use a cast.
 
-### Lỗi 6 — Phụ thuộc vào thứ tự thực thi ngầm
+### Mistake 6 — Relying on Implicit Execution Order
 
-Default method là instance method bình thường: việc nó chạy hay không phụ thuộc lời gọi. Nó không tự động được gọi trước/sau override. Nếu class muốn dùng hành vi gốc, phải gọi `InterfaceName.super.method()` rõ ràng khi quy tắc cho phép.
+A default method is a normal instance method: whether it runs depends on calls. It is not automatically called before or after an override. If a class wants to use the original behavior, it must explicitly call `InterfaceName.super.method()` when rules allow.
 
-### Lỗi 7 — Mặc định mọi API Java mới đều tương thích Java 8
+### Mistake 7 — Assuming Every New Java API Is Java 8–Compatible
 
-Default methods vẫn còn áp dụng; nhưng `private` trong interface là Java 9+, `String.isBlank` là Java 11+, `List.of` là Java 9+, và các API khác có mốc riêng. Dùng `--release 8` khi cần tương thích Java 8, kiểm tra dependency, rồi chạy trên runtime được cập nhật.
+Default methods still apply; however, `private` in interfaces is Java 9+, `String.isBlank` is Java 11+, `List.of` is Java 9+, and other APIs have their own baselines. Use `--release 8` when Java 8 compatibility is needed, check dependencies, and run on an up-to-date runtime.
 
-## 14. Bài tập thực hành có đáp án định hướng
+## 14. Practice Exercises with Guided Answers
 
-**Bài 1 — Khai báo:** Viết `interface Validatable` có abstract `boolean valid()` và default `String status()` trả `"OK"` nếu `valid()` true, ngược lại `"INVALID"`. Tạo class cụ thể cho hai trường hợp và in ra kết quả.
+**Exercise 1 — Declaration:** Write `interface Validatable` with abstract `boolean valid()` and default `String status()` returning `"OK"` if `valid()` is true, otherwise `"INVALID"`. Create concrete classes for both cases and print the results.
 
-**Bài 2 — Kế thừa:** Định nghĩa `interface Parent` có default `name() -> "P"`, `interface Child extends Parent` không override, `class User implements Child`. `new User().name()` trả **P**. Giải thích vì sao không cần implement method trong `User`.
+**Exercise 2 — Inheritance:** Define `interface Parent` with default `name() -> "P"`, `interface Child extends Parent` without overriding, and `class User implements Child`. `new User().name()` returns **P**. Explain why `User` does not need to implement the method.
 
-**Bài 3 — Override ở subinterface:** Trong `Child`, thêm `@Override default String name() { return "C"; }`. Giải thích `User.name()` chuyển thành **C** mà không sửa class.
+**Exercise 3 — Subinterface override:** In `Child`, add `@Override default String name() { return "C"; }`. Explain why `User.name()` changes to **C** without modifying the class.
 
-**Bài 4 — Re-abstract:** Tạo `interface StrictChild extends Parent { @Override String name(); }`. Thử `class StrictUser implements StrictChild { }` và quan sát lỗi. Sửa bằng `public String name() { return "S"; }`; kết quả **S**.
+**Exercise 4 — Re-abstract:** Create `interface StrictChild extends Parent { @Override String name(); }`. Try `class StrictUser implements StrictChild { }` and observe the error. Fix with `public String name() { return "S"; }`; result is **S**.
 
-**Bài 5 — Class wins:** Viết superclass có `public String name()` trả `"class"` và interface có default cùng chữ ký trả `"interface"`. Tạo subclass `extends` superclass và `implements` interface. Dự đoán **class**.
+**Exercise 5 — Class wins:** Write a superclass with `public String name()` returning `"class"` and an interface with a matching default returning `"interface"`. Create a subclass that `extends` the superclass and `implements` the interface. Predict **class**.
 
-**Bài 6 — Conflict:** Viết `interface Left`/`Right` đều có default `id()` riêng. Tạo class implement cả hai; sửa compile error bằng override chọn `Left.super.id()` rồi đổi sang kết hợp cả hai.
+**Exercise 6 — Conflict:** Write `interface Left`/`Right` each with its own default `id()`. Create a class implementing both; fix the compile error by overriding to pick `Left.super.id()`, then change it to combine both.
 
-**Bài 7 — Diamond không xung đột:** Tạo `Root` có default `id()`, `Left extends Root` và `Right extends Root` không override, class implement cả hai. Giải thích tại sao **không** bị lỗi, dù có hai đường kế thừa.
+**Exercise 7 — Non-conflicting diamond:** Create `Root` with default `id()`, `Left extends Root` and `Right extends Root` without overriding, and a class implementing both. Explain why there is **no** error despite two inheritance paths.
 
-**Bài 8 — Functional interface:** Tạo `@FunctionalInterface interface StringMapper` với abstract `String map(String)` và default `String help()`. Gán một lambda cho `map`, gọi `help` và kiểm tra chỉ có một SAM.
+**Exercise 8 — Functional interface:** Create `@FunctionalInterface interface StringMapper` with abstract `String map(String)` and default `String help()`. Assign a lambda to `map`, call `help`, and verify there is only one SAM.
 
-**Bài 9 — Thư viện chuẩn:** Tạo `ArrayList<String>` chứa `"a"`, `""`, `"b"`; gọi `removeIf(String::isEmpty)` rồi `replaceAll(String::toUpperCase)`. Dự kiến `[A, B]`. Giải thích vì sao không nhất thiết thao tác tương tự hợp lệ trên danh sách unmodifiable.
+**Exercise 9 — Standard library:** Create an `ArrayList<String>` containing `"a"`, `""`, `"b"`; call `removeIf(String::isEmpty)` then `replaceAll(String::toUpperCase)`. Expected `[A, B]`. Explain why similar operations are not necessarily valid on an unmodifiable list.
 
-**Bài 10 — Review API:** Bạn chuẩn bị thêm một default method mới vào một interface public có nhiều implementation. Lập checklist: trùng chữ ký với class/superinterface, hợp đồng trả về/throws, null, concurrency, hành vi của implementation cũ, test source/binary compatibility.
+**Exercise 10 — API review:** You are about to add a new default method to a public interface with many implementations. Create a checklist: signature collisions with classes/superinterfaces, return/`throws` contract, nulls, concurrency, behavior of old implementations, source/binary compatibility tests.
 
-**Tiêu chí đạt:** Bạn viết được default method, phân biệt method abstract/default/static/private theo phiên bản, dự đoán đúng thừa kế/override/conflict, gọi `InterfaceName.super` hợp lệ, và chạy `DefaultMethodsDemo.java` khớp 7 dòng stdout.
+**Success criteria:** You can write default methods, distinguish abstract/default/static/private methods by version, accurately predict inheritance/overriding/conflicts, invoke `InterfaceName.super` legitimately, and run `DefaultMethodsDemo.java` matching all 7 lines of stdout.
 
-## 15. Tài liệu tham chiếu chính thức
+## 15. Official References
 
-- Java Language Specification, Chapter 9 — Interfaces, đặc biệt `9.4 Interface Method Declarations và `9.4.1.3 Inheriting Methods with Override-Equivalent Signatures: https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html
-- Java Language Specification, `8.4.8.3 Requirements in Overriding and Hiding: https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3
-- Java SE API `Iterable`, `Collection`, `List`, `Map` và `Comparator`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/package-summary.html
-- Oracle, hướng dẫn thừa kế và ghi đè interface method: https://docs.oracle.com/javase/tutorial/java/IandI/override.html
+- Java Language Specification, Chapter 9 — Interfaces, especially `9.4 Interface Method Declarations` and `9.4.1.3 Inheriting Methods with Override-Equivalent Signatures`: https://docs.oracle.com/javase/specs/jls/se25/html/jls-9.html
+- Java Language Specification, `8.4.8.3 Requirements in Overriding and Hiding`: https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.4.8.3
+- Java SE API `Iterable`, `Collection`, `List`, `Map`, and `Comparator`: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/package-summary.html
+- Oracle, guide on inheriting and overriding interface methods: https://docs.oracle.com/javase/tutorial/java/IandI/override.html
 
-**Ghi nhớ:** Default method là **implementation mặc định có thể thừa kế và ghi đè**, không phải quyền "đa kế thừa code" không giới hạn. Khi nhiều nguồn có cùng chữ ký, hãy dùng quy tắc Java class-first/specificity/conflict và override tường minh để đảm bảo hành vi rõ ràng, hiện đại và dễ kiểm thử.
+**Takeaway:** A default method is an **inheritable and overridable default implementation**, not an unrestricted right to "multiple inheritance of code." When multiple sources share the same signature, apply Java's class-first/specificity/conflict rules and explicit overrides to keep behavior clear, modern, and testable.

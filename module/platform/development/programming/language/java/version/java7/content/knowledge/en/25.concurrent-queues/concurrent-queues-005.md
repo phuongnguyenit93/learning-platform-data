@@ -1,29 +1,29 @@
-# Java 7 — Hàng đợi đồng thời: Ngắt luồng, hủy công việc và quy trình kết thúc
+# Java 7 — Concurrent Queues: Thread Interruption, Task Cancellation, and Shutdown Protocols
 
-## 1. Phạm vi và mục tiêu
+## 1. Scope and Objectives
 
-`BlockingQueue`, `ConcurrentLinkedQueue`, `SynchronousQueue` và những hàng đợi đồng thời khác giúp các thread trao đổi công việc. Nhưng queue không tự biết khi nào ứng dụng nên dừng. Khi producer/consumer đang đợi, việc **interrupt**, **cancel một Future**, **đóng executor**, **đánh dấu hết dữ liệu** và **thu hồi công việc chưa xử lý** là những việc khác nhau.
+`BlockingQueue`, `ConcurrentLinkedQueue`, `SynchronousQueue`, and other concurrent queues let threads exchange work. However, queues do not know when an application should stop. When producers/consumers are waiting, **interrupting a thread**, **canceling a `Future`**, **shutting down an executor**, **signaling end-of-data**, and **reclaiming unprocessed work** are all distinct operations.
 
-Bài học thuộc chủ đề cha **Hàng đợi đồng thời**, đề bài trực tiếp **Ngắt luồng, hủy công việc và quy trình kết thúc**, sử dụng API còn được hỗ trợ trên **Java 17+**. Những API Java concurrent queues có từ trước Java 7 vẫn áp dụng hiện nay; chúng không bị coi là legacy chỉ vì được giới thiệu trước đó.
+This lesson belongs to the parent topic **Concurrent Queues**, directly covering **Thread Interruption, Task Cancellation, and Shutdown Protocols**, using APIs still supported on **Java 17+**. Java concurrent queue APIs predating Java 7 remain applicable today; they are not considered legacy simply because they were introduced earlier.
 
-Học xong, bạn cần:
+After finishing this lesson, you will be able to:
 
-- Phân biệt `BlockingQueue.take/put` bị chặn với `offer/poll` tức thì và overload timed.
-- Biết interrupt là **tín hiệu hợp tác**, không phải thread kill.
-- Bắt `InterruptedException` đúng, biết lúc nào cần `Thread.currentThread().interrupt()`.
-- Biết `Future.cancel(true)` và `ExecutorService.shutdownNow()` chỉ cố dừng công việc; không hoàn tác side effects.
-- Hiểu `BlockingQueue` không cung cấp `close()` hoặc `shutdown()`; cần giao thức riêng.
-- Thiết kế poison-pill đúng số consumers và chỉ sau khi mọi producers ngừng gửi việc.
-- Chọn timed poll với stop flag khi không muốn sentinel, có điều kiện chống producer/stop race.
-- Không xem `queue.isEmpty()` là chứng minh mọi jobs thành công, vì còn in-flight tasks.
-- Theo dõi accepted / queued / in-flight / processed / failed / acknowledged, có recovery policy.
-- Biết sự khác biệt giữa queues bounded, unbounded, zero-capacity và nonblocking.
-- Quản lý đúng executor owner/lifecycle và deadlines.
-- Chạy và hiểu 16 chương trình Java 17 đã kiểm thử.
+- Distinguish blocking `BlockingQueue.take/put` from immediate `offer/poll` and timed overloads.
+- Understand that an interrupt is a **cooperative signal**, not a thread kill.
+- Catch `InterruptedException` properly and know when to call `Thread.currentThread().interrupt()`.
+- Know that `Future.cancel(true)` and `ExecutorService.shutdownNow()` only attempt to stop work; they do not undo side effects.
+- Understand that `BlockingQueue` provides no `close()` or `shutdown()`; a separate protocol is needed.
+- Design poison pills matching the exact consumer count and issued only after all producers stop submitting work.
+- Choose timed `poll` with a stop flag when sentinels are undesirable, enforcing conditions to prevent producer/stop races.
+- Avoid treating `queue.isEmpty()` as proof all jobs succeeded, since tasks may still be in-flight.
+- Track accepted / queued / in-flight / processed / failed / acknowledged states with a recovery policy.
+- Know the differences between bounded, unbounded, zero-capacity, and nonblocking queues.
+- Properly manage executor ownership/lifecycle and deadlines.
+- Run and understand 16 verified Java 17 programs.
 
-**Nguyên tắc chính:** Queue chỉ là cấu trúc dữ liệu trao đổi công việc. Đúng đắn của việc dừng đòi hỏi **protocol giữa producer, consumer, coordinator và executor owner**.
+**Core principle:** A queue is only a data structure for exchanging work. Correct shutdown requires a **protocol across producer, consumer, coordinator, and executor owner**.
 
-## 2. Mô hình vòng đời producer–consumer
+## 2. Producer–Consumer Lifecycle Model
 
 ```text
              [ACCEPTING]
@@ -32,53 +32,53 @@ Học xong, bạn cần:
                                   +-----------------+ --> Consumer C2 --> work/ack
                                              |
                                       [STOPPING]
-       1. Ngừng nhận đầu vào mới
-       2. Ngừng/join mọi producer
-       3. Drain hoặc xử lý phần việc đã nhận
-       4. Gửi đủ tín hiệu dừng / bật stop protocol
-       5. Đợi consumers và lấy outcomes
-       6. Owner shutdown executor, awaitTermination
-       7. Reconcile phần queued/in-flight/failed
+       1. Stop accepting new inputs
+       2. Stop/join all producers
+       3. Drain or handle accepted work
+       4. Send enough stop signals / enable stop protocol
+       5. Await consumers and collect outcomes
+       6. Owner shuts down executor, awaitTermination
+       7. Reconcile queued/in-flight/failed items
 ```
 
-Một số trạng thái cần phân biệt:
+Several states must be distinguished:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| Accepted | Producer đã enqueue thành công; `offer=false` không phải accepted |
-| Queued | Item vẫn nằm trong queue |
-| In-flight | Consumer đã lấy item khỏi queue nhưng chưa xử lý xong |
-| Processed | Handler đã hoàn tất nghiệp vụ |
-| Acknowledged | Outcome được ghi nhận bền vững nếu hệ thống cần |
-| Failed | Handler báo lỗi hoặc bị hủy; có thể cần retry |
-| Stop ingress | Không tiếp nhận request mới |
-| Producers done | Không producer nào có thể enqueue thêm sau cut-off |
-| Consumers done | Các worker loops đã kết thúc và Futures được thu thập |
-| Executor terminated | Pool đã shutdown và threads/tasks đã kết thúc |
+| Accepted | Producer enqueued successfully; `offer=false` is not accepted |
+| Queued | Item still sits in the queue |
+| In-flight | Consumer took the item from the queue but has not finished processing |
+| Processed | Handler finished business processing |
+| Acknowledged | Outcome durably recorded if the system requires it |
+| Failed | Handler reported an error or was canceled; may require retry |
+| Stop ingress | Reject new incoming requests |
+| Producers done | No producer can enqueue anything further past the cutoff |
+| Consumers done | Worker loops exited and Futures were collected |
+| Executor terminated | Pool is shut down and threads/tasks have finished |
 
-**`queue.isEmpty()==true` không có nghĩa `allProcessed==true`.** Một item đã được `take` sẽ biến mất khỏi queue kể cả khi handler sau đó thất bại.
+**`queue.isEmpty() == true` does not mean `allProcessed == true`.** Once an item is retrieved via `take`, it disappears from the queue even if the handler subsequently fails.
 
-## 3. Các thao tác BlockingQueue khi đầy/rỗng
+## 3. `BlockingQueue` Operations When Full or Empty
 
-Java 17 `BlockingQueue<E>` phân các thao tác thành bốn hình thức:
+Java 17 `BlockingQueue<E>` groups operations into four forms:
 
-| | Báo exception | Trả kết quả ngay | Chờ vô thời hạn | Chờ có timeout |
+| | Throws exception | Returns immediately | Blocks indefinitely | Timed wait |
 | --- | --- | --- | --- | --- |
-| Thêm item | `add(e)` | `offer(e)` | `put(e)` | `offer(e,time,unit)` |
-| Lấy item | `remove()` | `poll()` | `take()` | `poll(time,unit)` |
-| Xem đầu queue | `element()` | `peek()` | — | — |
+| Insert item | `add(e)` | `offer(e)` | `put(e)` | `offer(e, time, unit)` |
+| Remove item | `remove()` | `poll()` | `take()` | `poll(time, unit)` |
+| Inspect head | `element()` | `peek()` | — | — |
 
-Khi bounded queue **đầy**, `offer(e)` trả `false`, `add(e)` ném `IllegalStateException`, `put(e)` chờ có chỗ, timed `offer` có thể trả false khi hết hạn.
+When a bounded queue is **full**, `offer(e)` returns `false`, `add(e)` throws `IllegalStateException`, `put(e)` waits for space, and timed `offer` returns `false` on timeout.
 
-Khi queue **rỗng**, `poll()` trả `null`, `remove()` ném `NoSuchElementException`, `take()` chờ có item, timed `poll` có thể trả `null` khi hết hạn.
+When a queue is **empty**, `poll()` returns `null`, `remove()` throws `NoSuchElementException`, `take()` waits for an item, and timed `poll` returns `null` on timeout.
 
-`put`, `take` và hai timed overloads có thể ném `InterruptedException`. Các overload trả ngay `offer(e)`/`poll()` **không tự chờ** sự kiện queue thay đổi.
+`put`, `take`, and both timed overloads can throw `InterruptedException`. The immediate overloads `offer(e)`/`poll()` **do not wait** for queue state changes.
 
-### 3.1. Không dùng null làm STOP
+### 3.1. Do Not Use `null` as `STOP`
 
-`BlockingQueue` **không chấp nhận null elements**. `poll()` dùng null để báo không có item, nên `q.put(null)` không thể là “end-of-stream”; hãy dùng một non-null typed token hoặc signal ngoài queue.
+`BlockingQueue` **rejects `null` elements**. `poll()` uses `null` to indicate no item is available, so `q.put(null)` cannot serve as "end-of-stream"; use a non-null typed token or an external signal.
 
-### 3.2. Không dùng isEmpty rồi take
+### 3.2. Do Not Use `isEmpty` Followed by `take`
 
 ```java
 if (!queue.isEmpty()) {
@@ -86,9 +86,9 @@ if (!queue.isEmpty()) {
 }
 ```
 
-Đây là **mảnh minh họa anti-pattern**: thread khác có thể lấy item sau `isEmpty`, khiến `take` vẫn block. Muốn lấy ngay dùng `poll()`; muốn có deadline dùng `poll(timeout,unit)`.
+This is an **anti-pattern snippet**: another thread can remove the item after `isEmpty`, causing `take` to block anyway. To take immediately, call `poll()`; to wait with a deadline, call `poll(timeout, unit)`.
 
-## 4. Chương trình A — QueueOperationsDemo.java
+## 4. Program A — `QueueOperationsDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -116,14 +116,14 @@ public final class QueueOperationsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 QueueOperationsDemo.java
 java QueueOperationsDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 offerFirst=true
@@ -135,23 +135,23 @@ pollEmpty=true
 timedPollEmpty=true
 ```
 
-Queue capacity 1 chỉ nhận `A`. `offer("B")` báo false, `add("C")` ném lỗi, timed offer cũng hết hạn vì không có consumer. Sau `take`, queue rỗng nên poll trả null.
+With capacity 1, the queue accepts only `A`. `offer("B")` returns `false`, `add("C")` throws, and timed `offer` expires because there is no consumer. After `take`, the queue is empty, so `poll` returns `null`.
 
-**Không bỏ qua giá trị false:** Nếu producer không kiểm kết quả của `offer`, nó có thể báo “đã gửi job” dù thực tế queue từ chối. Bounded queue tạo backpressure nhưng caller phải xử lý outcome.
+**Never ignore a `false` return:** if a producer skips checking `offer`'s result, it may report "job sent" even though the queue rejected it. Bounded queues provide backpressure, but callers must handle the outcome.
 
-## 5. Thread.interrupt không phải kill
+## 5. `Thread.interrupt` Is Not a Kill
 
-`Thread.interrupt()` đặt tín hiệu interruption; nhiều blocking operations như `BlockingQueue.take()` và `BlockingQueue.put()` sẽ ném `InterruptedException` khi đang chờ.
+`Thread.interrupt()` sets the interruption signal; blocking operations like `BlockingQueue.take()` and `BlockingQueue.put()` throw `InterruptedException` while waiting.
 
-Khi consumer bị interrupt:
-- Nó có thể thôi `take` và thoát vòng lặp.
-- Nó **không tự đóng queue** và không tự interrupt mọi consumers khác.
-- Nó phải báo outcome/cancellation cho coordinator nếu business yêu cầu.
-- Nếu bắt `InterruptedException` tại boundary thoát task, thường cần khôi phục cờ bằng `Thread.currentThread().interrupt()`.
+When a consumer is interrupted:
+- It can stop `take` and exit its loop.
+- It **does not automatically close the queue** or interrupt other consumers.
+- It must report its outcome/cancellation to the coordinator if business rules require it.
+- If catching `InterruptedException` at a task exit boundary, usually restore the flag with `Thread.currentThread().interrupt()`.
 
-Khi producer bị interrupt ở `put`, item đang cố enqueue **không được coi là accepted chỉ vì method từng được gọi**. Theo dõi kết quả request và job IDs.
+When a producer is interrupted during `put`, the item being enqueued **must not be assumed accepted simply because the call was invoked**. Track request outcomes and job IDs.
 
-### 5.1. Bắt exception rồi tiếp tục mãi là lỗi
+### 5.1. Catching the Exception and Looping Forever Is a Bug
 
 ```java
 for (;;) {
@@ -164,9 +164,9 @@ for (;;) {
 }
 ```
 
-Đây là anti-pattern minh họa. Với cờ interrupt tiếp tục được set, lần take sau có thể lại bị interrupt ngay, thành vòng lặp bận. Nếu quyết định dừng, hãy **break/return**; nếu quyết định tiếp tục, phải có interruption policy riêng.
+This is an illustrative anti-pattern. With the interrupt flag remaining set, the next `take` may immediately throw again, creating a busy loop. When deciding to stop, **`break`/`return`**; when deciding to continue, apply an explicit interruption policy.
 
-## 6. Chương trình B — InterruptTakeDemo.java
+## 6. Program B — `InterruptTakeDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -205,14 +205,14 @@ public final class InterruptTakeDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 InterruptTakeDemo.java
 java InterruptTakeDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 caughtInterrupt=true
@@ -221,15 +221,15 @@ queueEmpty=true
 workerExited=true
 ```
 
-Worker được interrupt và thoát khỏi `take` bằng exception. Demo khôi phục interrupt flag rồi rời thread. Queue vẫn rỗng; không tồn tại trạng thái queue-closed tự phát.
+The worker is interrupted and exits `take` via exception. The demo restores the interrupt flag and leaves the thread. The queue stays empty; no implicit queue-closed state exists.
 
-**Tính chắc chắn của test:** `ready` chỉ xác nhận worker đã bắt đầu; interrupt có thể đến ngay trước hoặc trong lời gọi take, cả hai đều hợp lệ. Không giả định thread scheduler phải chạy trong một số milliseconds cố định.
+**Test determinism:** `ready` confirms only that the worker started; the interrupt may arrive just before or inside `take`, both of which are valid. Never assume the thread scheduler finishes within a fixed number of milliseconds.
 
-## 7. Producer chờ put khi queue đầy
+## 7. Producer Blocked in `put` When the Queue Is Full
 
-Nếu consumer bị dừng trong khi producer đang `put` vào bounded queue đầy, producer có thể chờ mãi. Vì vậy shutdown phải có kế hoạch cho **cả producer và consumer**, không chỉ gửi STOP cho một phía.
+If consumers stop while a producer is calling `put` on a full bounded queue, the producer can wait forever. Therefore, shutdown must plan for **both producers and consumers**, not merely send `STOP` to one side.
 
-## 8. Chương trình C — InterruptPutDemo.java
+## 8. Program C — `InterruptPutDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -269,14 +269,14 @@ public final class InterruptPutDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 InterruptPutDemo.java
 java InterruptPutDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 putInterrupted=true
@@ -285,23 +285,23 @@ headRemains=A
 secondNotEnqueued=true
 ```
 
-`A` đã đầy chỗ; producer cố put `B` và bị interrupt nên không enqueue `B` trong kịch bản này. **Không khái quát** rằng hủy một producer có thể đảo ngược các enqueue đã hoàn thành trước đó.
+`A` already fills capacity; the producer attempts `put("B")` and is interrupted, so `B` is not enqueued in this scenario. **Do not generalize** that canceling a producer undoes previously completed enqueues.
 
-## 9. Future.cancel: hủy tác vụ không phải hủy toàn queue
+## 9. `Future.cancel`: Canceling a Task Is Not Canceling the Entire Queue
 
-`ExecutorService.submit` trả `Future`. Theo Java 17:
+`ExecutorService.submit` returns a `Future`. In Java 17:
 
-- `cancel(false)` có thể ngăn task **chưa bắt đầu** chạy; không yêu cầu interrupt task đang chạy.
-- `cancel(true)` cố interrupt thread đang chạy task khi implementation biết nó.
-- `isCancelled` cho biết future đã bị hủy theo contract, không xác nhận code cleanup hoặc side effects đã dừng tức thì.
-- `Future.get` trên Future đã hủy ném `CancellationException`.
-- `Future.get(timeout)` timeout **không tự cancel** task.
-- Cancel consumer task không tự loại bỏ các business jobs còn nằm trong queue.
-- Job đã được `take` không tự quay trở lại queue nếu task bị cancel.
+- `cancel(false)` can prevent a task **not yet started** from running; it does not request interrupting a running task.
+- `cancel(true)` attempts to interrupt the thread running the task if known to the implementation.
+- `isCancelled` indicates the future was canceled per contract; it does not confirm cleanup code or side effects stopped immediately.
+- `Future.get` on a canceled `Future` throws `CancellationException`.
+- A `Future.get(timeout)` timeout **does not automatically cancel** the task.
+- Canceling a consumer task does not automatically drain or remove business jobs still sitting in the queue.
+- A job already retrieved via `take` does not automatically return to the queue if the task is canceled.
 
-`Thread.interrupt` và `Future.cancel` nên là một phần của **cooperative cancellation protocol**: handler tôn trọng tín hiệu, tự cleanup và owner theo dõi in-flight work.
+`Thread.interrupt` and `Future.cancel` should form part of a **cooperative cancellation protocol**: handlers honor the signal, clean up, and owners track in-flight work.
 
-## 10. Chương trình D — FutureCancellationDemo.java
+## 10. Program D — `FutureCancellationDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -341,14 +341,14 @@ public final class FutureCancellationDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 FutureCancellationDemo.java
 java FutureCancellationDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 cancelRequested=true
@@ -357,13 +357,13 @@ workerObservedInterrupt=true
 queueEmpty=true
 ```
 
-Test không chỉ kiểm `isCancelled` mà còn đợi `exited` và biết worker thực sự bắt interrupt. Dù task catch rồi return -1, Future đã canceled nên caller không dùng `get` để lấy -1 như một kết quả thành công.
+The test checks not only `isCancelled` but also awaits `exited` to verify the worker actually caught the interrupt. Even though the task caught it and returned `-1`, the `Future` is canceled, so callers cannot call `get` to obtain `-1` as a successful result.
 
-## 11. Cancel một task đang xếp hàng, không interrupt worker đang chạy
+## 11. Canceling a Queued Task Without Interrupting the Running Worker
 
-Khi executor chỉ có một worker đang bận, Future thứ hai có thể đang chờ trong queue nội bộ executor. `cancel(false)` có thể ngăn Future thứ hai thực thi. Cần phân biệt **executor task queue** với business `BlockingQueue`.
+When an executor has only one busy worker, a second `Future` waits in the executor's internal queue. `cancel(false)` can prevent that second `Future` from running. Distinguish the **executor task queue** from the business **`BlockingQueue`**.
 
-## 12. Chương trình E — CancelQueuedTaskDemo.java
+## 12. Program E — `CancelQueuedTaskDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -405,14 +405,14 @@ public final class CancelQueuedTaskDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CancelQueuedTaskDemo.java
 java CancelQueuedTaskDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 cancelQueued=true
@@ -420,32 +420,32 @@ futureCancelled=true
 queuedTaskRan=false
 ```
 
-`first` chiếm worker tới khi main release latch, nên `second` bị cancel trước khi có cơ hội chạy. Không assert độ dài queue executor như một output cố định vì implementation khác nhau.
+`first` occupies the worker until main releases the latch, so `second` is canceled before having a chance to run. Never assert executor queue length as a fixed output, as implementations vary.
 
-## 13. Tín hiệu dừng poison pill
+## 13. Poison Pill Stop Signal
 
-`BlockingQueue` **không có phương thức đóng**. Với queue FIFO, một giao thức graceful thường dùng một **non-null STOP token**:
+`BlockingQueue` **has no close method**. For FIFO queues, a graceful protocol often uses a **non-null `STOP` token**:
 
 ```text
 [legitimate-job-1] [legitimate-job-2] [STOP]
              consumer take -> process 1 -> process 2 -> STOP -> exit
 ```
 
-Điều kiện quan trọng:
+Key conditions:
 
-1. **Không producer nào enqueue thêm sau STOP**.
-2. Consumer lấy STOP rồi **thoát**, không xử lý token như business payload.
-3. Với N consumers độc lập, thường cần **N tokens** (hoặc giao thức truyền tiếp đã chứng minh đúng).
-4. Queue phải đủ chỗ hoặc consumer đang tiến để `put(STOP)` không chặn vĩnh viễn.
-5. Không dùng `null` làm STOP.
-6. Không dùng STOP dưới dạng một giá trị do user cũng có thể gửi nếu không phân biệt bằng type/identity.
-7. STOP trên priority/delay queues có thể không đứng sau tất cả work, không thể suy từ FIFO.
+1. **No producer enqueues anything after `STOP`**.
+2. The consumer takes `STOP` and **exits** without treating the token as a business payload.
+3. With N independent consumers, **N tokens** are typically needed (or a proven forwarding protocol).
+4. The queue must have space or consumers must keep progressing so `put(STOP)` does not block forever.
+5. Never use `null` as `STOP`.
+6. Never use a `STOP` value that a user could also send unless distinguished by type/identity.
+7. `STOP` on priority/delay queues may not sort behind all work; FIFO ordering cannot be assumed there.
 
-### 13.1. Nên dùng typed message
+### 13.1. Prefer Typed Messages
 
-Java 17 hỗ trợ `record` và sealed types, có thể biểu diễn `WorkMessage` khác `StopMessage`. Trong ví dụ đơn giản dưới đây, một object String unique làm sentinel; `item == STOP` so sánh **identity**, không so sánh text của user.
+Java 17 supports `record` and sealed types to model `WorkMessage` distinctly from `StopMessage`. In the simple demo below, a unique `String` object serves as a sentinel; `item == STOP` compares **object identity**, not user text equality.
 
-## 14. Chương trình F — PoisonPillOneDemo.java
+## 14. Program F — `PoisonPillOneDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -480,14 +480,14 @@ public final class PoisonPillOneDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 PoisonPillOneDemo.java
 java PoisonPillOneDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 processed=AB
@@ -495,11 +495,11 @@ queueEmpty=true
 stopWasLast=true
 ```
 
-STOP đi sau A và B trong FIFO queue. Consumer return sau token. Trong một hệ thống nhiều producers, coordinator phải **đợi mọi producer hoàn tất** trước khi gửi token cuối.
+`STOP` follows `A` and `B` in the FIFO queue. The consumer returns after seeing the token. In a multi-producer system, the coordinator must **wait for all producers to finish** before sending the final token.
 
-## 15. Hai consumers cần hai STOP tokens
+## 15. Two Consumers Require Two `STOP` Tokens
 
-Nếu chỉ gửi một STOP cho hai consumers chờ `take`, một worker có thể thoát và worker còn lại vẫn chờ mãi. `executor.shutdown()` không thay queue gửi token thứ hai.
+If you send only one `STOP` to two consumers waiting in `take`, one worker exits and the other keeps waiting forever. `executor.shutdown()` does not supply a second token on the queue's behalf.
 
 ```text
 Queue: [job1][job2][STOP][STOP]
@@ -507,9 +507,9 @@ C1: work ... takes STOP -> exits
 C2: work ... takes STOP -> exits
 ```
 
-Không cần dự đoán C1 xử lý những job nào; lịch chạy là nondeterministic. Kiểm outcome bằng job IDs và Futures, không hardcode thứ tự consumers.
+Do not try to predict which jobs C1 handles; scheduling is nondeterministic. Verify outcomes via job IDs and Futures instead of hardcoding consumer order.
 
-## 16. Chương trình G — MultiConsumerStopDemo.java
+## 16. Program G — `MultiConsumerStopDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -560,14 +560,14 @@ public final class MultiConsumerStopDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 MultiConsumerStopDemo.java
 java MultiConsumerStopDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 processed=6
@@ -577,22 +577,22 @@ queueEmpty=true
 allIdsPresent=true
 ```
 
-Hai STOP được đặt **sau sáu jobs**, queue capacity=8 để setup không chờ. Hai workers đều thoát; số jobs distinct là 6. **Không** dựa consumer nào kết thúc trước hoặc mỗi consumer xử lý bao nhiêu.
+Two `STOP` tokens are placed **after six jobs**, with capacity 8 so setup does not block. Both workers exit; 6 distinct jobs are processed. **Never** rely on which consumer finishes first or how many items each handles.
 
-Lưu ý: `record` là Java 16+ và hợp lệ với `--release 17`. Với dự án compile ở Java 7 nguyên bản, dùng class thường thay record; phần giới thiệu hiện nay lấy Java 17 làm baseline.
+Note: `record` is Java 16+ and valid under `--release 17`. For projects strictly compiling on original Java 7, use a plain class instead of `record`; this guide uses Java 17 as its baseline.
 
-## 17. Nhiều producers: phải join xong rồi mới gửi STOP
+## 17. Multiple Producers: Join All Producers Before Sending `STOP`
 
-Giả sử P1 vẫn đang `put` trong khi coordinator đã gửi STOP do P2 vừa hoàn tất. Consumer có thể thấy STOP trước item muộn của P1, làm item ấy bị bỏ lại. Vì vậy:
+Suppose P1 is still calling `put` when the coordinator sends `STOP` because P2 just finished. Consumers may see `STOP` ahead of P1's late item, leaving that item stranded. Therefore:
 
-- Đóng ingress, ngừng tạo jobs mới.
-- Chờ **tất cả** producer Futures thành công hoặc có policy với producer lỗi.
-- Chỉ sau đó gửi đủ STOP tokens.
-- Đợi tất cả consumer Futures và kiểm outcomes.
+- Close ingress and stop creating new jobs.
+- Wait for **all** producer Futures to succeed, or apply a policy for failed producers.
+- Only then send the required `STOP` tokens.
+- Wait for all consumer Futures and verify outcomes.
 
-**Cờ AtomicBoolean stop một mình không xóa được race.** Producer có thể đọc `accepting=true` rồi bị preempt; coordinator đặt false và gửi STOP; sau đó producer tiếp tục `offer(job)`. Cần lifecycle gate hoặc join producers thật sự.
+**An `AtomicBoolean` stop flag alone does not eliminate races.** A producer might read `accepting == true` and get preempted; the coordinator sets it false and sends `STOP`; then the producer resumes and calls `offer(job)`. You need a lifecycle gate or actual producer joining.
 
-## 18. Chương trình H — ProducerCompletionDemo.java
+## 18. Program H — `ProducerCompletionDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -639,14 +639,14 @@ public final class ProducerCompletionDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ProducerCompletionDemo.java
 java ProducerCompletionDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 received=[P1, P2]
@@ -654,11 +654,11 @@ allProducersDone=true
 queueEmpty=true
 ```
 
-Không đoán thứ tự P1/P2 được enqueue; `TreeSet` cho output ổn định. Coordinator đợi hai producers hoàn tất trước khi gửi STOP. Nếu Future producer thất bại, owner phải xác định phần work đã accepted/chưa accepted, không tự báo hoàn tất.
+Do not guess the enqueue order of P1/P2; `TreeSet` ensures deterministic output. The coordinator waits for both producers to finish before sending `STOP`. If a producer Future fails, the owner must determine which work was accepted vs. unaccepted rather than blindly reporting completion.
 
-## 19. Timed poll và cờ dừng thay poison pill
+## 19. Timed `poll` and Stop Flag Instead of Poison Pills
 
-Có thể dùng consumer loop:
+A consumer loop can look like:
 
 ```java
 while (accepting.get() || !queue.isEmpty()) {
@@ -667,13 +667,13 @@ while (accepting.get() || !queue.isEmpty()) {
 }
 ```
 
-Đây là **pseudocode**: `E`, `queue`, `accepting`, `process` cần định nghĩa. Ý tưởng là consumer thức dậy định kỳ để kiểm stop condition mà không cần STOP token.
+This is **pseudocode**: `E`, `queue`, `accepting`, and `process` need declarations. The idea is that the consumer wakes up periodically to check the stop condition without needing a `STOP` token.
 
-**Điều kiện an toàn:** `accepting=false` chỉ được set khi **không producer nào còn khả năng enqueue**. Nếu set false khi producers còn chạy, consumer có thể thấy queue rỗng và thoát rồi producer lại enqueue item.
+**Safety condition:** `accepting = false` must be set only when **no producer can possibly enqueue anymore**. If set to false while producers are still running, a consumer could see an empty queue and exit right before a producer enqueues an item.
 
-Timed poll tránh busy-spin nhưng **timeout chờ item không giới hạn thời gian process(item)**.
+Timed `poll` avoids busy-spinning, yet **the poll timeout does not bound the execution time of `process(item)`**.
 
-## 20. Chương trình I — TimedPollStopDemo.java
+## 20. Program I — `TimedPollStopDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -713,14 +713,14 @@ public final class TimedPollStopDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 TimedPollStopDemo.java
 java TimedPollStopDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 processed=A
@@ -728,11 +728,11 @@ finishedWithoutPoison=true
 queueEmpty=true
 ```
 
-Main là producer duy nhất; nó chờ worker nhận A rồi mới đặt false. Không còn producer khác có thể thêm item. Trường hợp multi-producer thực tế cần stop/join protocol rõ ràng, không lấy ví dụ này làm bằng chứng AtomicBoolean đủ xử lý mọi race.
+Main is the sole producer; it waits for the worker to receive `A` before setting `false`. No other producer can add items. Real multi-producer systems need an explicit stop/join protocol; do not take this example as proof that an `AtomicBoolean` alone handles every race.
 
-## 21. ExecutorService.shutdown() không tự đánh thức queue.take()
+## 21. `ExecutorService.shutdown()` Does Not Wake `queue.take()`
 
-`ExecutorService.shutdown()` từ chối các **tasks submit mới vào executor**, nhưng cho tasks đã submit được xử lý tiếp. Nó **không** tự chuyển trạng thái BlockingQueue sang closed và không tự gửi STOP.
+`ExecutorService.shutdown()` rejects **new task submissions to the executor**, while allowing already-submitted tasks to continue. It **does not** put a `BlockingQueue` into a closed state and does not send `STOP`.
 
 ```text
 Consumer task: q.take() on empty queue, waiting
@@ -744,9 +744,9 @@ Consumer task: returns
 Owner: awaitTermination(...) -> true
 ```
 
-Shutdown executor và kết thúc business queue là **hai giao thức khác nhau**. Cần dừng producer/consumer trước rồi owner đóng executor, hoặc ít nhất phát tín hiệu đủ để các tasks bên trong có thể hoàn tất.
+Shutting down an executor and terminating a business queue are **two separate protocols**. Stop producers/consumers first and then have the owner close the executor, or at least send signals allowing internal tasks to finish.
 
-## 22. Chương trình J — GracefulExecutorDemo.java
+## 22. Program J — `GracefulExecutorDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -784,14 +784,14 @@ public final class GracefulExecutorDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 GracefulExecutorDemo.java
 java GracefulExecutorDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 terminatedBeforeSignal=false
@@ -799,23 +799,23 @@ consumerResult=stopped
 terminatedAfterSignal=true
 ```
 
-`executor.shutdown()` không tác động tới queue riêng. Main vẫn có quyền `q.put(STOP)` sau khi shutdown executor vì đây **không phải** submit task vào executor. Khi consumer nhận STOP, executor mới hoàn tất.
+`executor.shutdown()` does not affect the separate queue. Main can still call `q.put(STOP)` after shutting down the executor because that is **not** submitting a task to the executor. Only once the consumer receives `STOP` does the executor finish.
 
-## 23. ExecutorService.shutdownNow(): best effort, không rollback
+## 23. `ExecutorService.shutdownNow()`: Best Effort, No Rollback
 
-`shutdownNow()` thường cố dừng các tasks chưa bắt đầu và cố interrupt tasks đang chạy, rồi **trả về ngay**. Nó không tự đợi termination; phải dùng `awaitTermination`.
+`shutdownNow()` typically attempts to stop unstarted tasks and interrupt running tasks, then **returns immediately**. It does not wait for termination automatically; call `awaitTermination`.
 
-Những điều không được hứa:
+What it does NOT promise:
 
-- Không cam kết ngắt tất cả CPU jobs đang chạy và không kiểm interrupt.
-- Không cam kết rollback database/file writes đã xảy ra.
-- Không cam kết một danh sách pending tasks có cùng cấu trúc trên mọi implementation.
-- `ForkJoinPool.shutdownNow()` có hợp đồng riêng, trả danh sách rỗng trên Java 17.
-- Không cam kết queue business tự đóng hoặc tự mất hết items.
+- Does not guarantee stopping CPU-bound jobs that ignore interrupts.
+- Does not guarantee rolling back database or file writes already performed.
+- Does not guarantee a uniform pending-task list across all implementations.
+- `ForkJoinPool.shutdownNow()` has its own contract, returning an empty list on Java 17.
+- Does not close business queues or discard items inside them.
 
-`ThreadPoolExecutor` và `ForkJoinPool` có behavior chi tiết khác nhau. Giữ job IDs/Futures ở application layer nếu cần retry.
+`ThreadPoolExecutor` and `ForkJoinPool` differ in detailed behavior. Retain job IDs/Futures at the application layer if retries are needed.
 
-## 24. Chương trình K — ImmediateShutdownDemo.java
+## 24. Program K — `ImmediateShutdownDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -855,14 +855,14 @@ public final class ImmediateShutdownDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ImmediateShutdownDemo.java
 java ImmediateShutdownDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 consumerSawInterrupt=true
@@ -871,24 +871,24 @@ poolTerminated=true
 queueStillEmpty=true
 ```
 
-Trong demo không có business item chưa xử lý; shutdownNow khiến blocked `take` ném exception. Trên hệ thống thật, nếu consumer đang `process(job)`, interruption có thể không ngừng logic ngay; phải có cancellation checkpoints và recovery policy.
+In the demo, there is no unprocessed business item; `shutdownNow` makes the blocked `take` throw. In production, if a consumer is inside `process(job)`, interruption may not stop logic instantly; build cancellation checkpoints and recovery policies.
 
-## 25. Queue empty không có nghĩa processed: lỗi sau khi take()
+## 25. Empty Queue Does Not Mean Processed: Errors After `take()`
 
 ```java
 Job job = queue.take();
 process(job);
 ```
 
-Đây là pseudocode, cần class `Job` và handler `process`. `take` đã remove item, nên nếu `process` ném lỗi hoặc process crash, queue **không tự enqueue lại**. Vì vậy:
+This is pseudocode requiring a `Job` class and `process` handler. `take` has already removed the item, so if `process` throws or the process crashes, the queue **does not re-enqueue it automatically**. Therefore:
 
-- Tách thống kê accepted/queued/in-flight/processed/failed.
-- Theo dõi job ID, attempts, error category và retry policy.
-- Nếu cần survive process crash, dùng durable broker/job store và acknowledgement.
-- Nếu cần exactly-once business effects, dùng idempotency/transactions/dedup; queue trong heap không tự đảm bảo.
-- Đừng re-offer mù quáng khi đã có side effects một phần.
+- Track accepted/queued/in-flight/processed/failed counts separately.
+- Track job ID, attempts, error category, and retry policy.
+- If survival across process crashes is needed, use a durable broker/job store and acknowledgments.
+- If exactly-once business effects are needed, use idempotency/transactions/dedup; an in-heap queue does not provide them.
+- Never blindly re-offer when partial side effects may have occurred.
 
-## 26. Chương trình L — FailedConsumerDemo.java
+## 26. Program L — `FailedConsumerDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -922,14 +922,14 @@ public final class FailedConsumerDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 FailedConsumerDemo.java
 java FailedConsumerDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 failureObserved=true
@@ -937,21 +937,21 @@ itemAlreadyRemoved=true
 queueNotDurable=true
 ```
 
-Queue rỗng vì consumer đã lấy BAD; Future báo lỗi qua `ExecutionException`. Không được suy business work thành công từ `q.isEmpty()==true`.
+The queue is empty because the consumer already took `BAD`; the `Future` reports the error via `ExecutionException`. Never infer successful business work from `q.isEmpty() == true`.
 
-## 27. drainTo chỉ lấy phần còn trong queue
+## 27. `drainTo` Takes Only What Remains in the Queue
 
-`BlockingQueue.drainTo(collection,maxElements)` chuyển tối đa `maxElements` items **đang sẵn có** sang một collection. Nó **không** thu hồi item đã được consumer lấy ra và đang xử lý.
+`BlockingQueue.drainTo(collection, maxElements)` transfers at most `maxElements` items **currently available** into a collection. It **does not** reclaim items already taken and being processed by consumers.
 
-Các cảnh báo:
+Warnings:
 
-- Nếu producers vẫn đang enqueue, drain không đóng queue; items mới có thể tiếp tục đến.
-- Nếu collection đích ném exception khi thêm, một số items có thể đã được chuyển một phần.
-- Với concurrency, size/remainingCapacity không là snapshot cố định.
-- Poison tokens có thể bị drain nhầm và làm consumer còn chờ.
-- Không coi drainTo là persisted checkpoint hay transaction.
+- If producers are still enqueuing, draining does not close the queue; new items can keep arriving.
+- If the target collection throws an exception during insertion, items may be transferred partially.
+- Under concurrency, `size`/`remainingCapacity` are not fixed snapshots.
+- Poison tokens can be drained accidentally, leaving consumers waiting.
+- Never treat `drainTo` as a persisted checkpoint or transaction.
 
-## 28. Chương trình M — DrainToDemo.java
+## 28. Program M — `DrainToDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -974,14 +974,14 @@ public final class DrainToDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 DrainToDemo.java
 java DrainToDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 removed=2
@@ -990,15 +990,15 @@ queueHead=C
 remaining=2
 ```
 
-Demo không có producers/consumers hoạt động đồng thời lúc drain nên kết quả xác định. Trong hệ thống concurrent, cần coordination trước khi dùng drainTo làm recovery.
+No concurrent producers or consumers run during this drain, so the result is deterministic. In concurrent systems, coordinate before using `drainTo` for recovery.
 
-## 29. Memory publication qua BlockingQueue
+## 29. Memory Publication Through `BlockingQueue`
 
-Java 17 bảo đảm **memory consistency**: hành động trước khi producer đặt một object vào concurrent queue **happen-before** hành động của consumer sau khi access/remove object tương ứng.
+Java 17 guarantees **memory consistency**: actions prior to a producer placing an object into a concurrent queue **happen-before** actions by a consumer subsequent to accessing or removing that object.
 
-Như vậy, producer ghi message fields rồi `put`; consumer `take` và đọc fields thấy những thay đổi đã được publish. **Không** vì vậy mà việc sửa tiếp object sau put tự thread-safe; giữ dữ liệu immutable hoặc phối hợp synchronization đúng.
+Thus, the producer writes message fields and calls `put`; the consumer calls `take` and reads fields seeing the published writes. This does **not** make post-`put` object mutations automatically thread-safe; keep data immutable or coordinate synchronization properly.
 
-## 30. Chương trình N — MemoryVisibilityQueueDemo.java
+## 30. Program N — `MemoryVisibilityQueueDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -1025,34 +1025,34 @@ public final class MemoryVisibilityQueueDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 MemoryVisibilityQueueDemo.java
 java MemoryVisibilityQueueDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 readValue=42
 publishedBeforePut=true
 ```
 
-`Message.data` không khai báo volatile nhưng được ghi trước `put`, đọc sau `take`, nên hợp đồng memory ordering áp dụng. Dữ liệu đã publish không đồng nghĩa business handler đã ack hay commit.
+`Message.data` is not declared `volatile`, yet it is written before `put` and read after `take`, so the memory-ordering contract applies. Published data does not imply the business handler has acked or committed.
 
-## 31. SynchronousQueue: handoff không có bộ nhớ đệm
+## 31. `SynchronousQueue`: Unbuffered Handoff
 
-`SynchronousQueue` có capacity **0**, không lưu phần tử trong nội bộ. Một `put(e)` cần một `take()` tương ứng; nếu không có receiver, `offer(e)` ngay có thể trả false.
+`SynchronousQueue` has capacity **0** and stores no elements internally. Each `put(e)` needs a matching `take()`; without a receiver, `offer(e)` returns false immediately.
 
-Shutdown rủi ro hơn khi dùng poison token:
+Shutdown is riskier with poison tokens:
 
-- Nếu không còn consumer, `put(STOP)` có thể block mãi.
-- `remainingCapacity()` và `size()` bằng 0 không nói nó không thể handoff.
-- Đừng đo queue backlog bằng `size` của SynchronousQueue.
-- Khi dùng timed `offer` để gửi STOP, phải xử lý false và báo tình trạng consumers còn sống.
+- If no consumer remains, `put(STOP)` can block forever.
+- `remainingCapacity() == 0` and `size() == 0` do not mean it cannot hand off.
+- Never measure queue backlog via `SynchronousQueue.size()`.
+- When using timed `offer` to send `STOP`, handle `false` and track live consumer status.
 
-## 32. Chương trình O — SynchronousHandoffDemo.java
+## 32. Program O — `SynchronousHandoffDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -1083,14 +1083,14 @@ public final class SynchronousHandoffDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SynchronousHandoffDemo.java
 java SynchronousHandoffDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 offerWithoutReceiver=false
@@ -1100,19 +1100,19 @@ remainingCapacity=0
 size=0
 ```
 
-Lời gọi offer X thất bại vì chưa có receiver; khi producer put Y và main take, dữ liệu được handoff trực tiếp. Không có item nằm lại trong internal queue.
+`offer("X")` fails because no receiver is ready; when the producer calls `put("Y")` and main calls `take`, data is handed off directly. Nothing stays inside an internal queue.
 
-## 33. ConcurrentLinkedQueue không có take/put
+## 33. `ConcurrentLinkedQueue` Has No `take`/`put`
 
-`ConcurrentLinkedQueue` là FIFO queue nonblocking, unbounded; nó có `offer`, `poll`, `peek`, nhưng **không implement BlockingQueue** nên không có `take`/`put`/timed poll.
+`ConcurrentLinkedQueue` is a nonblocking, unbounded FIFO queue; it provides `offer`, `poll`, and `peek`, but **does not implement `BlockingQueue`**, so it has no `take`/`put`/timed `poll`.
 
-- Vòng `while(q.poll()==null)` có thể busy-spin tốn CPU.
-- `size()` không constant-time và có thể thiếu chính xác khi có concurrent mutations.
-- Nếu muốn consumer ngủ chờ, dùng BlockingQueue hoặc external signaling như Semaphore.
-- Vì unbounded, cần kiểm producer rate/backpressure ở application layer.
-- Nonblocking không có nghĩa có native close hay guaranteed cancellation.
+- `while (q.poll() == null)` can busy-spin and burn CPU.
+- `size()` is not constant-time and may be inaccurate under concurrent mutations.
+- If consumers must sleep while waiting, use a `BlockingQueue` or external signaling such as a `Semaphore`.
+- Because it is unbounded, enforce producer rate/backpressure at the application layer.
+- Nonblocking does not mean native close or guaranteed cancellation.
 
-## 34. Chương trình P — ConcurrentLinkedQueueDemo.java
+## 34. Program P — `ConcurrentLinkedQueueDemo.java`
 
 ```java
 import java.util.concurrent.*;
@@ -1131,14 +1131,14 @@ public final class ConcurrentLinkedQueueDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ConcurrentLinkedQueueDemo.java
 java ConcurrentLinkedQueueDemo
 ```
 
-Stdout đã kiểm thử:
+Verified stdout:
 
 ```text
 peek=A
@@ -1148,105 +1148,105 @@ pollEmpty=true
 supportsBlockingTake=false
 ```
 
-Dòng `supportsBlockingTake=false` do demo in để ghi nhớ API, không phải reflection test. Không được viết `q.take()` trên ConcurrentLinkedQueue rồi kỳ vọng biên dịch.
+`supportsBlockingTake=false` is printed by the demo as an API reminder, not a reflection test. Do not write `q.take()` on `ConcurrentLinkedQueue` expecting it to compile.
 
-## 35. Các loại queue cần shutdown protocol khác nhau
+## 35. Different Queue Types Require Different Shutdown Protocols
 
-| Queue | Backpressure/capacity | Lưu ý |
+| Queue | Backpressure/capacity | Notes |
 | --- | --- | --- |
-| `ArrayBlockingQueue(n)` | Bounded, FIFO | Poison sau jobs khi producers dừng |
-| `LinkedBlockingQueue(n)` | Bounded, FIFO | Có thể dùng cùng protocol |
-| `LinkedBlockingQueue()` | Mặc định Integer.MAX_VALUE | Thực tế gần unbounded, rủi ro memory |
-| `SynchronousQueue` | Capacity 0, handoff | STOP cần consumer đồng thời chờ |
-| `ConcurrentLinkedQueue` | Unbounded, nonblocking | Không có take; cần wake mechanism |
-| `PriorityBlockingQueue` | Unbounded, ưu tiên | STOP có thể được lấy trước jobs |
-| `DelayQueue` | Unbounded, delayed items | STOP có thể bị delay hoặc lấy không đúng thời điểm |
-| `LinkedTransferQueue` | Unbounded, có transfer semantics | Transfer có thể đợi receiver, không tự close |
-| `LinkedBlockingDeque` | Có thể bounded, hai đầu | Chọn đầu enqueue/dequeue phù hợp, tránh đảo STOP |
+| `ArrayBlockingQueue(n)` | Bounded, FIFO | Poison after jobs once producers stop |
+| `LinkedBlockingQueue(n)` | Bounded, FIFO | Can use the same protocol |
+| `LinkedBlockingQueue()` | Default `Integer.MAX_VALUE` | Practically near-unbounded, memory risk |
+| `SynchronousQueue` | Capacity 0, handoff | `STOP` requires a concurrently waiting consumer |
+| `ConcurrentLinkedQueue` | Unbounded, nonblocking | No `take`; needs wakeup mechanism |
+| `PriorityBlockingQueue` | Unbounded, priority | `STOP` may be retrieved ahead of jobs |
+| `DelayQueue` | Unbounded, delayed items | `STOP` may be delayed or taken out of order |
+| `LinkedTransferQueue` | Unbounded, transfer semantics | `transfer` can wait for receiver; does not auto-close |
+| `LinkedBlockingDeque` | Optionally bounded, double-ended | Pick matching enqueue/dequeue ends; avoid inverting `STOP` |
 
-Với queue ưu tiên/thời gian, **không được** dùng FIFO poison-pill logic máy móc. Cần protocol xác định mọi việc cần xử lý đã hoàn tất, hoặc external cancellation/stop conditions.
+For priority/time-ordered queues, **never** mechanically apply FIFO poison-pill logic. Use a protocol confirming all required work finished, or external cancellation/stop conditions.
 
-## 36. Giao thức graceful shutdown có thứ tự
+## 36. Ordered Graceful Shutdown Protocol
 
-Một quy trình gợi ý cho **FIFO BlockingQueue**, nhiều producers và N consumers:
+A recommended workflow for a **FIFO `BlockingQueue`**, multiple producers, and N consumers:
 
 ```text
 [1] STOP_INGRESS
-    -> không nhận business work mới
+    -> reject new business work
 
 [2] STOP + JOIN_PRODUCERS
-    -> không thread nào có thể enqueue sau điểm cắt
-    -> lấy outcomes của producer Futures
+    -> no thread can enqueue past cutoff
+    -> collect outcomes of producer Futures
 
 [3] DRAIN_ACCEPTED_WORK
-    -> consumers tiếp tục xử lý những jobs được nhận
-    -> coordinator chèn N STOP tokens sau jobs, nếu dùng sentinel
-    -> put/offer token phải được kiểm, có deadline nếu cần
+    -> consumers keep processing already-accepted jobs
+    -> coordinator inserts N STOP tokens behind jobs, if using sentinels
+    -> put/offer of tokens must be checked, with deadlines if needed
 
 [4] JOIN_CONSUMERS
-    -> đợi N consumer Futures, xử lý ExecutionException/Cancellation
-    -> xác minh accepted / processed / failed / pending
+    -> await N consumer Futures, handle ExecutionException/Cancellation
+    -> verify accepted / processed / failed / pending
 
 [5] SHUTDOWN_OWNED_EXECUTORS
     -> shutdown(), awaitTermination(deadline)
-    -> nếu kẹt, escalate shutdownNow() theo policy
-    -> vẫn phải xem xét items chưa hoàn tất
+    -> if stuck, escalate to shutdownNow() per policy
+    -> still account for unfinished items
 
 [6] RECONCILE
-    -> retry/dead-letter/ack theo contract nghiệp vụ
+    -> retry/dead-letter/ack per business contract
 ```
 
-### 36.1. Ai có quyền gửi STOP?
+### 36.1. Who Has Authority to Send `STOP`?
 
-Coordinator/owner biết **khi nào producers hoàn tất** và **có bao nhiêu consumers cần dừng**. Một producer riêng lẻ không nên tự gửi STOP khi nó xong nếu producers khác còn có thể enqueue.
+The coordinator/owner knows **when producers finish** and **how many consumers must stop**. An individual producer should not send `STOP` upon finishing while other producers can still enqueue.
 
-### 36.2. Bounded queue đầy khiến STOP bị kẹt
+### 36.2. A Full Bounded Queue Stalls `STOP`
 
-`put(STOP)` có thể block khi queue đầy mà consumers không còn tiến. Khi shutdown cần deadline, dùng `offer(STOP,timeout,unit)` và kiểm `false`; nếu thất bại, báo lỗi/abort theo policy. Không ghi log “stopped” khi token chưa được chấp nhận.
+`put(STOP)` can block when the queue is full and consumers stop progressing. When shutdown needs a deadline, use `offer(STOP, timeout, unit)` and check `false`; if that fails, report failure/abort per policy. Never log "stopped" when the token was not accepted.
 
-### 36.3. Không dùng queue.isEmpty làm join
+### 36.3. Do Not Use `queue.isEmpty` as a Join
 
-Ngay khi consumer `take` item cuối, queue có thể empty dù handler đang xử lý. Đợi consumer Future và job acknowledgements, không dùng riêng size/empty.
+As soon as a consumer takes the last item, the queue can be empty even while the handler is still executing. Await consumer Futures and job acknowledgements, not `size`/`isEmpty` alone.
 
-### 36.4. Race giữa accepting và offer
+### 36.4. Race Between `accepting` and `offer`
 
-`if(accepting.get()) q.offer(job)` không atomic với `accepting.set(false)` của coordinator. Producer có thể vượt qua check rồi enqueue muộn sau STOP. Phải có lifecycle gate/join producers, không chỉ một boolean.
+`if (accepting.get()) q.offer(job)` is not atomic with the coordinator's `accepting.set(false)`. A producer can pass the check and enqueue late after `STOP`. Use a lifecycle gate / producer join, not just a boolean.
 
-## 37. Abort, deadlines và khôi phục
+## 37. Abort, Deadlines, and Recovery
 
-Nếu hết thời hạn hoặc hệ thống gặp lỗi không thể phục hồi:
+If a deadline expires or the system hits an unrecoverable failure:
 
-1. Dừng ingress và ngăn producers tạo việc mới.
-2. Tín hiệu cancellation tới worker tasks/Futures thuộc quyền điều phối.
-3. Chờ worker phản hồi interrupt/cancellation nếu có.
-4. Executor owner gọi `shutdownNow()` khi chính sách yêu cầu.
-5. Gọi `awaitTermination` có timeout và kiểm kết quả.
-6. Thu hồi phần pending trong queue khi phù hợp, nhưng nhớ còn in-flight work.
-7. Ghi nhận failed jobs/ids, retry/dead-letter từ store bền vững nếu cần.
+1. Close ingress and prevent producers from creating new work.
+2. Signal cancellation to coordinator-owned worker tasks/Futures.
+3. Wait for workers to respond to interrupt/cancellation if applicable.
+4. Executor owner calls `shutdownNow()` when policy dictates.
+5. Call `awaitTermination` with a timeout and inspect the return value.
+6. Reclaim pending items in the queue when appropriate, remembering in-flight work remains.
+7. Record failed job IDs, and retry/dead-letter from durable storage if needed.
 
-`shutdownNow()` **không rollback** side effects. Một job có thể đã ghi DB hoặc gửi external request trước khi bị interrupt. Với jobs quan trọng, cần idempotency keys, transactions hoặc compensation.
+`shutdownNow()` **does not roll back** side effects. A job may have written to a DB or sent an external request before being interrupted. Critical jobs need idempotency keys, transactions, or compensation.
 
-### 37.1. drainTo không phải close
+### 37.1. `drainTo` Is Not Close
 
-`drainTo` lấy phần items còn queue, không lấy những gì consumer đã remove; không phải transactional checkpoint. Khi hệ thống vẫn có producers/consumers, kết quả drain có thể thay đổi theo race.
+`drainTo` retrieves only items still in the queue, not those consumers already removed; it is not a transactional checkpoint. If producers/consumers are still active, drain results are subject to races.
 
-### 37.2. Theo dõi Future exceptional
+### 37.2. Tracking Exceptional Futures
 
-`Future.get` có thể ném `ExecutionException` với cause từ handler, hoặc `CancellationException` khi bị hủy. `isDone()==true` có thể là success, failure hoặc cancellation; không đồng nghĩa job thành công.
+`Future.get` can throw `ExecutionException` wrapping the handler's cause, or `CancellationException` when canceled. `isDone() == true` can mean success, failure, or cancellation; it does not mean the job succeeded.
 
-### 37.3. Timeouts không tự cancel
+### 37.3. Timeouts Do Not Auto-Cancel
 
-`Future.get(5,SECONDS)` hết hạn chỉ làm caller thôi chờ; task có thể còn chạy. Khi cần hủy, caller phải quyết định `cancel` và thu thập cleanup outcome.
+`Future.get(5, SECONDS)` timing out only stops the caller from waiting; the task may keep running. To abort it, the caller must explicitly call `cancel` and collect cleanup outcomes.
 
-### 37.4. Chỉ owner shutdown executor
+### 37.4. Only the Owner Shuts Down an Executor
 
-Một library mượn executor từ DI/container không được gọi `shutdown/shutdownNow` làm các modules khác bị từ chối. `ExecutorService` trên **Java 17 chưa có `close()`/`AutoCloseable`** (bổ sung từ Java 19); các ví dụ dùng `try/finally`.
+A library borrowing an executor from DI/a container must not call `shutdown`/`shutdownNow`, which would reject work from other modules. `ExecutorService` on **Java 17 has no `close()`/`AutoCloseable`** (added in Java 19); these examples use `try/finally`.
 
-## 38. Bounded backpressure và tránh starvation
+## 38. Bounded Backpressure and Avoiding Starvation
 
-Bounded application `BlockingQueue` không làm internal queue của `Executors.newFixedThreadPool` cũng tự bounded. Nếu cần giới hạn submissions vào executor, dùng `ThreadPoolExecutor` có queue/capacity và rejection policy phù hợp.
+Bounding the application `BlockingQueue` does not automatically bound the internal queue of `Executors.newFixedThreadPool`. To limit submissions to an executor, configure `ThreadPoolExecutor` with a bounded queue/capacity and an explicit rejection policy.
 
-Một deadlock dễ xảy ra:
+An easy deadlock:
 
 ```text
 Executor has ONE worker.
@@ -1256,185 +1256,185 @@ Consumer cannot run to take() because producer holds only worker.
 Producer cannot unblock because consumer cannot run.
 ```
 
-Cần phân bố worker threads đủ, tách producer/consumer executors hoặc sử dụng nonblocking/async design. `Thread.interrupt`/`shutdownNow` có thể giúp abort nhưng không phải giải pháp correctness.
+Allocate enough worker threads, separate producer/consumer executors, or use a nonblocking/async design. `Thread.interrupt`/`shutdownNow` can help abort, but they are not correctness solutions.
 
-Các rủi ro khác:
+Other risks:
 
-- `LinkedBlockingQueue()` unbounded làm memory tăng khi producer nhanh.
-- Nhiều queue/pools cộng lại vượt CPU/memory budget.
-- Handler có blocking I/O và thiếu timeout.
-- Producer bỏ qua false của timed offer.
-- Consumer busy-spin trên `ConcurrentLinkedQueue.poll`.
-- Dựa vào số lượng q.size làm metrics tuyệt đối khi concurrency cao.
+- Unbounded `LinkedBlockingQueue()` grows memory when producers are fast.
+- Multiple queues/pools combined exceed CPU/memory budgets.
+- Handlers perform blocking I/O without timeouts.
+- Producers ignore `false` from timed `offer`.
+- Consumers busy-spin on `ConcurrentLinkedQueue.poll`.
+- Relying on `q.size` as an exact metric under high concurrency.
 
-## 39. Ma trận QA của 16 chương trình
+## 39. QA Matrix of the 16 Programs
 
-| Chương trình | Mục tiêu đã kiểm | Kết quả quan trọng |
+| Program | Verified goal | Key result |
 | --- | --- | --- |
-| QueueOperationsDemo | Four BlockingQueue forms | offer false, timed false, take A |
-| InterruptTakeDemo | Interrupt blocked take | caught, restored, worker exited |
-| InterruptPutDemo | Interrupt blocked put | A còn, B chưa enqueue |
-| FutureCancellationDemo | cancel(true) đang take | future canceled, worker thấy interrupt |
-| CancelQueuedTaskDemo | cancel(false) pending task | task chưa chạy, canceled |
-| PoisonPillOneDemo | 1 consumer + 1 STOP | processed AB, queue empty |
-| MultiConsumerStopDemo | 2 consumers + 2 STOP | 6 unique, stopped 2 |
-| ProducerCompletionDemo | Chờ 2 producers rồi STOP | P1 và P2 được nhận |
-| TimedPollStopDemo | stop flag + timed poll | processed A, không poison |
-| GracefulExecutorDemo | shutdown không wake take | false trước token, true sau |
-| ImmediateShutdownDemo | shutdownNow interrupt take | worker exited, pool terminated |
-| FailedConsumerDemo | Consumer thất bại sau take | item removed nhưng Future failed |
-| DrainToDemo | Drain pending items | A B drained, C D còn |
-| MemoryVisibilityQueueDemo | Happens-before qua queue | đọc 42 |
-| SynchronousHandoffDemo | Capacity0/receiver handoff | offer false, Y delivered |
-| ConcurrentLinkedQueueDemo | Nonblocking poll | A B null, không take |
+| `QueueOperationsDemo` | Four `BlockingQueue` forms | `offer` false, timed false, `take` A |
+| `InterruptTakeDemo` | Interrupt blocked `take` | caught, restored, worker exited |
+| `InterruptPutDemo` | Interrupt blocked `put` | A remains, B not enqueued |
+| `FutureCancellationDemo` | `cancel(true)` during `take` | future canceled, worker saw interrupt |
+| `CancelQueuedTaskDemo` | `cancel(false)` pending task | task did not run, canceled |
+| `PoisonPillOneDemo` | 1 consumer + 1 `STOP` | processed AB, queue empty |
+| `MultiConsumerStopDemo` | 2 consumers + 2 `STOP` | 6 unique, stopped 2 |
+| `ProducerCompletionDemo` | Await 2 producers then `STOP` | P1 and P2 received |
+| `TimedPollStopDemo` | stop flag + timed `poll` | processed A, no poison |
+| `GracefulExecutorDemo` | `shutdown` does not wake `take` | false before token, true after |
+| `ImmediateShutdownDemo` | `shutdownNow` interrupts `take` | worker exited, pool terminated |
+| `FailedConsumerDemo` | Consumer fails after `take` | item removed but Future failed |
+| `DrainToDemo` | Drain pending items | A B drained, C D remain |
+| `MemoryVisibilityQueueDemo` | Happens-before via queue | read 42 |
+| `SynchronousHandoffDemo` | Capacity 0 / receiver handoff | `offer` false, Y delivered |
+| `ConcurrentLinkedQueueDemo` | Nonblocking `poll` | A B null, no `take` |
 
-Mười sáu class độc lập đã được biên dịch với `javac --release 17 -encoding UTF-8` và chạy thành công, stdout như trình bày. Thời hạn 30ms/40ms/5s trong các demos để không làm test chờ vô hạn, **không phải guarantee về latency**.
+All sixteen standalone classes compiled with `javac --release 17 -encoding UTF-8` and ran cleanly, producing the stdout shown. The 30ms/40ms/5s timeouts in the demos prevent tests from hanging indefinitely—they are **not latency guarantees**.
 
-### 39.1. Tránh golden tests phụ thuộc lịch chạy
+### 39.1. Avoid Schedule-Dependent Golden Tests
 
-Không assert thread A phải nhận job 1, số threads active chính xác hoặc một `get` hoàn tất trong 1ms. Nên assert jobs unique, số consumers đã thoát, kết quả/cancellation/exception và resource cleanup.
+Never assert that thread A must receive job 1, exact active thread counts, or that a `get` finishes within 1ms. Assert unique jobs, count of exited consumers, completion/cancellation/exception outcomes, and resource cleanup.
 
-## 40. Những lỗi thường gặp
+## 40. Common Mistakes
 
-1. Coi `BlockingQueue` có phương thức `close()` trong Java 17.
-2. Gọi `executor.shutdown()` rồi nghĩ queue.take được đánh thức.
-3. Đưa null vào queue làm STOP.
-4. Chỉ gửi một STOP token cho nhiều consumers.
-5. Gửi STOP khi một producer vẫn có thể enqueue.
-6. Không kiểm `offer(STOP)` trả false trên bounded queue.
-7. Gửi STOP vào queue đầy khi consumers đã ngừng.
-8. Dùng FIFO STOP logic trên PriorityBlockingQueue hoặc DelayQueue.
-9. Bắt InterruptedException rồi lặp vô hạn dù interrupt flag vẫn set.
-10. Bắt interrupt rồi bỏ tín hiệu mà không có policy.
-11. Coi cancel(true) luôn dừng computation và side effects ngay.
-12. Nghĩ Future.get(timeout) tự hủy job.
-13. Dùng queue.isEmpty/size==0 như “all work done”.
-14. Consumer lấy item rồi throw, không có retry/idempotency.
-15. Dùng drainTo như một giao dịch thu hồi cả in-flight work.
-16. Không xử lý ExecutionException của consumer Futures.
-17. Chỉ shutdownNow mà không awaitTermination.
-18. Không kiểm awaitTermination trả false.
-19. Dùng unbounded queues với producer rate không giới hạn.
-20. Busy-spin `ConcurrentLinkedQueue.poll()` khi rỗng.
-21. Nghĩ ConcurrentLinkedQueue có take/put.
-22. Coi SynchronousQueue.size==0 đồng nghĩa không có put đang đợi.
-23. Cùng pool một worker cho producer blocked và consumer queued.
-24. Shutdown executor được mượn từ thư viện khác.
-25. Dùng null, user text hoặc mutable shared token làm STOP mơ hồ.
-26. Coi isDone của Future là success.
-27. Dùng sleeps để giả lập synchronization trong tests.
-28. Không có quy trình dừng riêng producer, consumer và pool.
-29. Không có cách recovery khi process crash.
-30. Tự nhận “exactly once” chỉ nhờ BlockingQueue trong heap.
+1. Assuming `BlockingQueue` has a `close()` method in Java 17.
+2. Calling `executor.shutdown()` and expecting `queue.take` to wake up.
+3. Putting `null` into a queue as `STOP`.
+4. Sending only one `STOP` token for multiple consumers.
+5. Sending `STOP` while a producer can still enqueue.
+6. Failing to check `offer(STOP)` returning `false` on a bounded queue.
+7. Sending `STOP` into a full queue after consumers have stopped.
+8. Using FIFO `STOP` logic on `PriorityBlockingQueue` or `DelayQueue`.
+9. Catching `InterruptedException` and looping forever while the interrupt flag stays set.
+10. Catching an interrupt and discarding the signal without a policy.
+11. Assuming `cancel(true)` immediately stops computation and side effects.
+12. Thinking `Future.get(timeout)` cancels the job.
+13. Using `queue.isEmpty`/`size == 0` as "all work done."
+14. Consumer taking an item and throwing without retry/idempotency.
+15. Treating `drainTo` as a transaction reclaiming in-flight work.
+16. Ignoring `ExecutionException` from consumer Futures.
+17. Calling `shutdownNow` without `awaitTermination`.
+18. Not checking `awaitTermination` returning `false`.
+19. Using unbounded queues with uncapped producer rates.
+20. Busy-spinning `ConcurrentLinkedQueue.poll()` when empty.
+21. Assuming `ConcurrentLinkedQueue` has `take`/`put`.
+22. Treating `SynchronousQueue.size == 0` as meaning no `put` is waiting.
+23. Sharing a single-worker pool between a blocked producer `put` and a queued consumer.
+24. Shutting down an executor borrowed from another library.
+25. Using `null`, user text, or a shared mutable token as an ambiguous `STOP`.
+26. Treating `Future.isDone` as success.
+27. Using sleeps to simulate synchronization in tests.
+28. Having no separate shutdown steps for producers, consumers, and pools.
+29. Having no recovery strategy for process crashes.
+30. Claiming "exactly once" solely from an in-heap `BlockingQueue`.
 
-## 41. Câu hỏi và đáp án
+## 41. Questions and Answers
 
-**1.** `BlockingQueue` có `close()`? **Không**; thiết kế giao thức kết thúc.
+**1.** Does `BlockingQueue` have `close()`? **No**; design a shutdown protocol.
 
-**2.** `take()` queue rỗng làm gì? **Chờ item hoặc bị interrupt**.
+**2.** What does `take()` on an empty queue do? **Waits for an item or an interrupt**.
 
-**3.** `poll()` queue rỗng? **Trả null ngay**.
+**3.** What does `poll()` on an empty queue do? **Returns `null` immediately**.
 
-**4.** `poll(1,SECONDS)` queue rỗng? **Chờ tối đa khoảng 1 giây, null nếu timeout; có thể bị interrupt**.
+**4.** What does `poll(1, SECONDS)` on an empty queue do? **Waits up to about 1 second, returning `null` on timeout; can be interrupted**.
 
-**5.** `offer(e)` queue đầy? **False**.
+**5.** What does `offer(e)` on a full queue do? **`false`**.
 
-**6.** `put(e)` queue đầy? **Chờ chỗ hoặc InterruptedException**.
+**6.** What does `put(e)` on a full queue do? **Waits for space or `InterruptedException`**.
 
-**7.** Có thể dùng null STOP không? **Không**.
+**7.** Can `null` be used as `STOP`? **No**.
 
-**8.** Catch InterruptedException khi quyết định thoát? **Propagate hoặc restore cờ ở boundary phù hợp**.
+**8.** When catching `InterruptedException` and deciding to exit? **Propagate or restore the flag at the appropriate boundary**.
 
-**9.** `Thread.interrupt` là kill thread? **Không**, tín hiệu hợp tác.
+**9.** Is `Thread.interrupt` a thread kill? **No**, it is a cooperative signal.
 
-**10.** `Future.cancel(true)` đảm bảo handler đã rollback? **Không**.
+**10.** Does `Future.cancel(true)` guarantee the handler rolled back? **No**.
 
-**11.** Future đã cancel có `get()` trả partial result? **Không; CancellationException**.
+**11.** Does `get()` on a canceled `Future` return partial results? **No; `CancellationException`**.
 
-**12.** `cancel(false)` có thể ngăn job chưa chạy? **Có**.
+**12.** Can `cancel(false)` prevent an unstarted job from running? **Yes**.
 
-**13.** `executor.shutdown()` đánh thức queue.take? **Không**.
+**13.** Does `executor.shutdown()` wake `queue.take`? **No**.
 
-**14.** Hai consumers cần bao nhiêu STOP token đơn giản? **Hai**.
+**14.** How many simple `STOP` tokens do two consumers need? **Two**.
 
-**15.** Gửi STOP trước khi producers xong có thể xảy ra gì? **Consumer thoát, item sau STOP bị bỏ lại**.
+**15.** What can happen if `STOP` is sent before producers finish? **Consumers exit and items enqueued after `STOP` are left stranded**.
 
-**16.** Timed poll + stop flag cần điều kiện gì? **Không còn producer nào enqueue sau khi stop được công bố**.
+**16.** What condition does timed `poll` + stop flag require? **No producer can enqueue after stop is published**.
 
-**17.** `isEmpty()==true` chứng minh all processed? **Không; còn in-flight**.
+**17.** Does `isEmpty() == true` prove all work is processed? **No; in-flight work may remain**.
 
-**18.** Handler throw sau take, item tự quay lại queue? **Không**.
+**18.** If a handler throws after `take`, does the item return to the queue? **No**.
 
-**19.** Cần sống qua JVM crash? **Durable broker/store, ack, retry/idempotency**.
+**19.** What is needed to survive a JVM crash? **Durable broker/store, acks, retries/idempotency**.
 
-**20.** `drainTo` có thu hồi item worker đã lấy? **Không**.
+**20.** Does `drainTo` reclaim items already taken by workers? **No**.
 
-**21.** `SynchronousQueue` capacity bao nhiêu? **0**.
+**21.** What is `SynchronousQueue` capacity? **0**.
 
-**22.** SynchronousQueue.offer không receiver có thể false? **Có**.
+**22.** Can `SynchronousQueue.offer` return false without a receiver? **Yes**.
 
-**23.** `ConcurrentLinkedQueue` có take? **Không**.
+**23.** Does `ConcurrentLinkedQueue` have `take`? **No**.
 
-**24.** Vòng poll không chờ trên queue rỗng có rủi ro gì? **Busy-spin CPU**.
+**24.** What is the risk of a non-waiting poll loop on an empty queue? **CPU busy-spinning**.
 
-**25.** `LinkedBlockingQueue()` default capacity? **Integer.MAX_VALUE**, cần cân nhắc memory.
+**25.** What is the default capacity of `LinkedBlockingQueue()`? **`Integer.MAX_VALUE`**, requiring memory awareness.
 
-**26.** `shutdownNow()` chắc chắn dừng task không check interrupt? **Không**.
+**26.** Does `shutdownNow()` always stop tasks that ignore interrupts? **No**.
 
-**27.** Tại sao không shutdown shared executor từ borrower? **Ảnh hưởng tasks của modules khác**.
+**27.** Why shouldn't a borrower shut down a shared executor? **It disrupts tasks from other modules**.
 
-**28.** `Future.get(timeout)` có hủy task? **Không**.
+**28.** Does `Future.get(timeout)` cancel the task? **No**.
 
-**29.** Queue.publish dữ liệu trước put được consumer thấy nhờ gì? **Happens-before**.
+**29.** What ensures data written before `put` is visible to consumers? **Happens-before**.
 
-**30.** Cờ AtomicBoolean dừng producer có tự đồng bộ tuyệt đối với offer? **Không**, cần coordination/join.
+**30.** Does an `AtomicBoolean` stopping producers synchronize atomically with `offer`? **No**; coordination/joining is needed.
 
-**31.** Executor có worker bị chặn put, consumer queued cùng pool một worker: lỗi gì? **Starvation/deadlock**.
+**31.** Executor has a worker blocked on `put` and a consumer queued in the same single-worker pool: what bug is this? **Starvation/deadlock**.
 
-**32.** Thứ tự graceful shutdown? **Stop ingress → join producers → send stop signals → join consumers → shutdown executors → reconcile jobs**.
+**32.** Order of graceful shutdown? **Stop ingress → join producers → send stop signals → join consumers → shut down executors → reconcile jobs**.
 
-## 42. Checklist trước khi vận hành
+## 42. Pre-Production Checklist
 
-- [ ] Queue type và capacity phù hợp; có backpressure.
-- [ ] Phân biệt business queue với executor internal queue.
-- [ ] Kiểm `offer` false và `poll` null.
-- [ ] Biết `put/take` và timed variants có thể throw InterruptedException.
-- [ ] Không dùng null làm poison.
-- [ ] Có typed STOP/non-null sentinel.
-- [ ] Một STOP cho mỗi consumer theo protocol.
-- [ ] Producers đã dừng hẳn trước khi gửi STOP.
-- [ ] Xử lý queue đầy khi gửi STOP với timeout/recovery.
-- [ ] Không dùng FIFO STOP trên priority/delay queue một cách mù quáng.
-- [ ] Timed poll + stop flag chỉ thoát khi không thể có enqueue mới.
-- [ ] InterruptedException được propagate/restore hợp lý và worker thoát.
-- [ ] Không restore interrupt rồi loop vô hạn.
-- [ ] Cancel(true) và shutdownNow được coi là best effort.
-- [ ] Chờ consumer Futures và inspect exceptions/cancellation.
-- [ ] Owner quản lý shutdown/awaitTermination của executor riêng.
-- [ ] Không đóng executor được mượn hoặc common pool.
-- [ ] Không tin isEmpty nghĩa all processed.
-- [ ] Theo dõi accepted, queued, in-flight, processed, failed và ack.
-- [ ] Khi cần không mất job, có durable store/ack/retry/idempotency.
-- [ ] Không dùng drainTo thay durable checkpoint.
-- [ ] Không busy-spin ConcurrentLinkedQueue.
-- [ ] Có kiểm thử bounded/full/empty/interrupt/cancel/STOP/deadline.
-- [ ] Không phụ thuộc thread scheduling hoặc exact timing.
-- [ ] Sử dụng API còn hoạt động trên Java 17+.
+- [ ] Queue type and capacity fit the workload; backpressure is configured.
+- [ ] Business queue is distinguished from the executor's internal queue.
+- [ ] `offer` returning `false` and `poll` returning `null` are checked.
+- [ ] Callers handle `InterruptedException` on `put/take` and timed variants.
+- [ ] `null` is never used as a poison pill.
+- [ ] A typed `STOP` / non-null sentinel is used.
+- [ ] One `STOP` per consumer per protocol.
+- [ ] Producers are completely stopped before sending `STOP`.
+- [ ] Full queue when sending `STOP` is handled with timeout/recovery.
+- [ ] FIFO `STOP` is not blindly used on priority/delay queues.
+- [ ] Timed `poll` + stop flag exits only when no new enqueues are possible.
+- [ ] `InterruptedException` is propagated/restored properly and the worker exits.
+- [ ] Interrupts are never restored only to loop indefinitely.
+- [ ] `cancel(true)` and `shutdownNow` are treated as best-effort.
+- [ ] Consumer Futures are awaited and exceptions/cancellations inspected.
+- [ ] Owners manage `shutdown`/`awaitTermination` of owned executors.
+- [ ] Borrowed executors and the common pool are never shut down.
+- [ ] `isEmpty` is never taken as meaning all processed.
+- [ ] Accepted, queued, in-flight, processed, failed, and ack states are tracked.
+- [ ] Durable store/ack/retry/idempotency exist when zero-loss is required.
+- [ ] `drainTo` is never substituted for a durable checkpoint.
+- [ ] `ConcurrentLinkedQueue` is never busy-spun.
+- [ ] Bounded/full/empty/interrupt/cancel/`STOP`/deadline cases are tested.
+- [ ] Tests do not depend on thread scheduling or exact timings.
+- [ ] APIs used remain active in Java 17+.
 
-## 43. Tài liệu Java SE 17 chính thức
+## 43. Official Java SE 17 Documentation
 
-- [`BlockingQueue<E>`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/BlockingQueue.html): bốn nhóm operations, interruption, absence of intrinsic close/shutdown, memory consistency.
+- [`BlockingQueue<E>`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/BlockingQueue.html): four operation groups, interruption, absence of intrinsic close/shutdown, memory consistency.
 - [`ArrayBlockingQueue<E>`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ArrayBlockingQueue.html): bounded FIFO queue.
 - [`LinkedBlockingQueue<E>`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/LinkedBlockingQueue.html): bounded/unbounded capacity choices.
-- [`SynchronousQueue<E>`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/SynchronousQueue.html): direct handoff, capacity zero.
+- [`SynchronousQueue<E>`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/SynchronousQueue.html): direct handoff, zero capacity.
 - [`ConcurrentLinkedQueue<E>`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentLinkedQueue.html): nonblocking FIFO, `size()` characteristics.
 - [`PriorityBlockingQueue<E>`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/PriorityBlockingQueue.html): priority ordering.
 - [`DelayQueue<E>`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/DelayQueue.html): timed/expired elements.
-- [`ExecutorService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): submit, shutdown, shutdownNow, awaitTermination.
-- [`ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): work queues, rejection, shutdownNow.
-- [`ForkJoinPool`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): implementation-specific shutdownNow.
+- [`ExecutorService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): `submit`, `shutdown`, `shutdownNow`, `awaitTermination`.
+- [`ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): work queues, rejection, `shutdownNow`.
+- [`ForkJoinPool`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): implementation-specific `shutdownNow`.
 - [`Future<V>`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): cancellation/get status.
 - [`Thread`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Thread.html): interruption.
 - [`TimeUnit`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/TimeUnit.html): deadline parameters.
 
-**Kết luận:** **Ngắt thread**, **hủy một Future**, **cho consumer thoát vòng lặp** và **shutdown executor** không đồng nghĩa. Queue không có close native; muốn dừng đúng, trước hết ngăn producers enqueue, xử lý/ghi nhận phần việc đã nhận, phát đủ stop signals hoặc dùng polling có điều kiện, rồi chờ consumers trước khi owner đóng executor. Nếu cần abort, interrupt/cancel/shutdownNow chỉ là best effort; phải theo dõi in-flight work, failures và recovery thay vì tin rằng queue rỗng nghĩa toàn bộ công việc đã thành công.
+**Conclusion:** **Interrupting a thread**, **canceling a `Future`**, **exiting a consumer loop**, and **shutting down an executor** are not interchangeable. Queues lack native close; to stop cleanly, first stop producers from enqueuing, process/record accepted work, issue enough stop signals or use conditional polling, and wait for consumers before the owner closes the executor. When an abort is needed, interrupt/cancel/`shutdownNow` are best-effort; track in-flight work, failures, and recovery instead of believing an empty queue means all work succeeded.

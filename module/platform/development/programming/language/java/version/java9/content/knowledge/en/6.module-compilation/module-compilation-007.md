@@ -1,51 +1,51 @@
-# Theo dõi quá trình phân giải bằng --show-module-resolution
+# Tracing Module Resolution with --show-module-resolution
 
-## 1. Module resolution diễn ra khi nào?
+## 1. When Does Module Resolution Happen?
 
-Khi khởi chạy một ứng dụng dùng Java Platform Module System (JPMS), Java phải xác định những module nào thuộc đồ thị module của ứng dụng. Quá trình này gọi là *module resolution* (phân giải module).
+When launching an application using the Java Platform Module System (JPMS), Java must determine which modules belong to the application's module graph. This process is called *module resolution*.
 
-Từ các module gốc, runtime tìm những module được yêu cầu trực tiếp và gián tiếp qua các directive **requires**. Runtime cũng xét các module quan sát được trên module path, các tùy chọn bổ sung như **--add-modules** và quan hệ dịch vụ giữa **uses** với **provides** khi service binding được thực hiện.
+Starting from the root modules, the runtime locates modules required directly and transitively via **requires** directives. The runtime also considers observable modules on the module path, additional options such as **--add-modules**, and service relationships between **uses** and **provides** when service binding is performed.
 
-Kết quả là một đồ thị module mà ứng dụng có thể đọc theo các quy tắc JPMS. Đồ thị này quyết định những module nào hiện diện và những quan hệ phụ thuộc nào được thiết lập.
+The result is a module graph that the application can read under JPMS rules. This graph determines which modules are present and which dependency relationships are established.
 
-Tùy chọn **--show-module-resolution** của Java launcher in thông tin phân giải trong lúc ứng dụng khởi động. Đây là công cụ chẩn đoán hữu ích khi cần biết:
+The **--show-module-resolution** option of the Java launcher prints resolution information during application startup. It is a useful diagnostic tool when you need to know:
 
-- Module nào được chọn làm module gốc.
-- Module nào được nạp vì một module khác khai báo **requires**.
-- Module nào được thêm do service binding.
-- Module được tìm thấy ở đâu: trong runtime image hay trên module path.
-- Vì sao một module dự kiến không xuất hiện trong đồ thị.
+- Which module was selected as a root module.
+- Which modules were loaded because another module declared **requires**.
+- Which modules were added due to service binding.
+- Where a module was found: in the runtime image or on the module path.
+- Why an expected module does not appear in the graph.
 
-Tùy chọn này được giới thiệu cùng JPMS từ Java 9 và vẫn dùng được trong các JDK hiện đại.
+This option was introduced with JPMS in Java 9 and remains available in modern JDKs.
 
-## 2. Cách sử dụng
+## 2. How to Use It
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~bash
 java --show-module-resolution --module-path <module-path> --module <module-name>/<main-class>
 ~~~
 
-Các thành phần:
+Components:
 
-- **java** khởi chạy ứng dụng.
-- **--show-module-resolution** yêu cầu in thông tin phân giải module trong giai đoạn khởi động.
-- **--module-path** chỉ định thư mục hoặc JAR chứa các module ứng dụng.
-- **--module** (viết tắt **-m**) chỉ định module và lớp main cần chạy.
+- **java** launches the application.
+- **--show-module-resolution** instructs the launcher to print module resolution details during startup.
+- **--module-path** specifies the directories or JARs containing application modules.
+- **--module** (short form **-m**) specifies the module and main class to run.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java --show-module-resolution --module-path mods --module com.example.app/com.example.app.Main
 ~~~
 
-Trong lệnh trên, **com.example.app** là module được chọn để khởi chạy và **com.example.app.Main** là lớp chứa phương thức main. Runtime bắt đầu phân giải từ module gốc này, sau đó xử lý các dependency của nó.
+In the command above, **com.example.app** is the module selected to launch and **com.example.app.Main** is the class containing the `main` method. The runtime starts resolution from this root module and then processes its dependencies.
 
-Tùy chọn chẩn đoán không thay đổi module descriptor, không tự thêm dependency và không cấp quyền truy cập package. Nó chỉ hiển thị kết quả phân giải mà runtime thực hiện theo cấu hình hiện tại.
+This diagnostic option does not alter module descriptors, does not automatically add dependencies, and does not grant package access. It only displays the resolution result performed by the runtime under the current configuration.
 
-## 3. Đọc các dòng trong kết quả
+## 3. Reading the Output Lines
 
-Một kết quả điển hình có thể chứa các dạng dòng sau:
+A typical output can contain lines of the following forms:
 
 ~~~text
 root com.example.app file:///.../mods/com.example.app/
@@ -54,67 +54,67 @@ com.example.app requires mandated java.base jrt:/java.base
 com.example.math requires mandated java.base jrt:/java.base
 ~~~
 
-Đây là ví dụ minh họa. Đường dẫn, thứ tự dòng và các module xuất hiện thực tế phụ thuộc JDK, module path và đồ thị module của ứng dụng.
+This is an illustrative example. Actual paths, line ordering, and displayed modules depend on the JDK, module path, and the application's module graph.
 
-### 3.1. Dòng root
+### 3.1. The root line
 
 ~~~text
 root com.example.app file:///.../mods/com.example.app/
 ~~~
 
-Dòng **root** cho biết module gốc được đưa vào đồ thị phân giải. Khi chạy bằng **--module com.example.app/...**, module **com.example.app** là một root module.
+The **root** line indicates a root module included in the resolution graph. When running with **--module com.example.app/...**, module **com.example.app** is a root module.
 
-Một ứng dụng có thể có thêm module gốc do các tùy chọn như **--add-modules** chỉ định. Vì vậy, không nên mặc định mọi đồ thị chỉ có một root.
+An application can have additional root modules specified by options such as **--add-modules**. Therefore, do not assume every graph has only a single root.
 
-### 3.2. Dòng requires
+### 3.2. The requires line
 
 ~~~text
 com.example.app requires com.example.math file:///.../mods/com.example.math/
 ~~~
 
-Dòng này cho biết **com.example.app** khai báo dependency tới **com.example.math**. Runtime đã tìm thấy module math tại vị trí được hiển thị và đưa nó vào đồ thị.
+This line indicates that **com.example.app** declares a dependency on **com.example.math**. The runtime found the math module at the displayed location and added it to the graph.
 
-Các dependency có thể tiếp tục kéo theo module khác. Ví dụ, nếu math khai báo **requires com.example.common**, runtime tiếp tục phân giải common và những dependency mà common yêu cầu.
+Dependencies can further pull in other modules. For example, if math declares **requires com.example.common**, the runtime continues resolving common and whatever dependencies common requires.
 
-### 3.3. Dòng requires mandated
+### 3.3. The requires mandated line
 
 ~~~text
 com.example.math requires mandated java.base jrt:/java.base
 ~~~
 
-Mỗi named module đều có quan hệ phụ thuộc bắt buộc tới **java.base**, dù module descriptor không viết directive này một cách tường minh. Vì vậy, kết quả thường hiển thị **requires mandated java.base**.
+Every named module has a mandatory dependency on **java.base**, even if the module descriptor does not write this directive explicitly. Therefore, the output typically displays **requires mandated java.base**.
 
-Tiền tố **mandated** biểu thị dependency được quy định bắt buộc bởi nền tảng. Nó không có nghĩa là người phát triển đã tự khai báo một dòng requires thông thường trong module-info.java.
+The **mandated** prefix indicates a dependency mandated by the platform. It does not mean the developer manually declared a regular `requires` line in `module-info.java`.
 
-### 3.4. Dòng binds
+### 3.4. The binds line
 
-Khi quá trình service binding bổ sung module cung cấp dịch vụ, kết quả có thể xuất hiện dòng dạng:
+When service binding adds a module that provides a service, the output may show a line like:
 
 ~~~text
 some.consumer.module binds some.provider.module file:///.../mods/some.provider.module/
 ~~~
 
-Dòng **binds** cho biết module provider được đưa vào đồ thị do quan hệ dịch vụ. Điều này liên quan đến khai báo **uses** ở module tiêu thụ và **provides ... with ...** ở module cung cấp.
+The **binds** line indicates that a provider module was added to the graph due to a service relationship. This relates to **uses** declarations in the consuming module and **provides ... with ...** in the providing module.
 
-Không phải ứng dụng nào cũng có dòng binds. Nếu ứng dụng không có service binding làm phát sinh provider bổ sung, phần này có thể không xuất hiện.
+Not every application has `binds` lines. If the application has no service bindings that pull in additional providers, this section may not appear.
 
-### 3.5. Đọc vị trí module
+### 3.5. Reading module locations
 
-Một số tiền tố vị trí thường gặp:
+Some common location prefixes:
 
-| Vị trí | Ý nghĩa |
+| Location | Meaning |
 |---|---|
-| **jrt:/java.base** | Module thuộc runtime image của JDK. |
-| **file:///.../mods/com.example.math/** | Module dạng exploded module trong thư mục trên file system. |
-| **file:///.../library.jar** | Module được nạp từ một JAR trên module path. |
+| **jrt:/java.base** | Module belonging to the JDK runtime image. |
+| **file:///.../mods/com.example.math/** | Exploded module in a directory on the file system. |
+| **file:///.../library.jar** | Module loaded from a JAR on the module path. |
 
-Đường dẫn giúp xác nhận runtime đang lấy module từ đúng JDK hoặc thư mục ứng dụng. Nếu cùng một module có nhiều bản ở các vị trí khác nhau, cần kiểm tra module path và cách runtime chọn module.
+The path helps confirm that the runtime is picking up modules from the intended JDK or application directory. If multiple copies of the same module exist in different locations, check the module path and how the runtime selects the module.
 
-## 4. Ví dụ hoàn chỉnh: quan sát đồ thị của hai module
+## 4. Complete Example: Observing the Graph of Two Modules
 
-Ta tạo một thư viện math và một ứng dụng app. App yêu cầu math; cả hai đều là named module.
+We create a `math` library and an `app` application. `app` requires `math`; both are named modules.
 
-Cấu trúc thư mục:
+Directory structure:
 
 ~~~text
 project/
@@ -127,7 +127,7 @@ project/
 │       └── com/example/app/Main.java
 ~~~
 
-### 4.1. Module thư viện
+### 4.1. Library module
 
 File **src/com.example.math/module-info.java**:
 
@@ -149,9 +149,9 @@ public class Calculator {
 }
 ~~~
 
-Module math export package chứa API Calculator để module app có thể sử dụng.
+Module `math` exports the package containing the `Calculator` API so the `app` module can use it.
 
-### 4.2. Module ứng dụng
+### 4.2. Application module
 
 File **src/com.example.app/module-info.java**:
 
@@ -176,20 +176,20 @@ public class Main {
 }
 ~~~
 
-Directive **requires com.example.math** tạo dependency từ app tới math. Khi app là module gốc, math phải được phân giải để app có thể chạy.
+The **requires com.example.math** directive creates a dependency from `app` to `math`. When `app` is the root module, `math` must be resolved for `app` to run.
 
-### 4.3. Biên dịch và chạy với module resolution trace
+### 4.3. Compiling and running with module resolution trace
 
-Chạy tại thư mục **project** bằng JDK 17 trở lên:
+Run in the **project** directory using JDK 17 or later:
 
 ~~~bash
 javac --module-source-path src -d mods -m com.example.math,com.example.app
 java --show-module-resolution --module-path mods --module com.example.app/com.example.app.Main
 ~~~
 
-Lệnh javac biên dịch hai module và đặt đầu ra vào thư mục **mods**. Lệnh java khởi chạy app, đồng thời in trace phân giải module.
+The `javac` command compiles both modules and places the output into the **mods** directory. The `java` command launches `app` while printing the module resolution trace.
 
-Phần trace có thể tương tự:
+The trace output may look similar to:
 
 ~~~text
 root com.example.app file:///.../mods/com.example.app/
@@ -198,102 +198,102 @@ com.example.app requires mandated java.base jrt:/java.base
 com.example.math requires mandated java.base jrt:/java.base
 ~~~
 
-Sau phần chẩn đoán, chương trình in kết quả:
+After the diagnostic lines, the program prints the result:
 
 ~~~text
 42
 ~~~
 
-Các dòng trace ở trên chỉ minh họa những quan hệ chính của ví dụ. URI đầy đủ và thứ tự dòng có thể khác trên Windows, Linux, macOS hoặc giữa các bản JDK.
+The trace lines above only illustrate the core relationships of this example. Full URIs and line ordering may vary across Windows, Linux, macOS, or JDK builds.
 
-## 5. Kết hợp với các tùy chọn module khác
+## 5. Combining with Other Module Options
 
-**--show-module-resolution** hữu ích nhất khi quan sát cùng những tùy chọn quyết định module graph.
+**--show-module-resolution** is most useful when observed alongside options that control the module graph.
 
-### 5.1. Thêm module gốc bằng --add-modules
+### 5.1. Adding root modules with --add-modules
 
 ~~~bash
 java --show-module-resolution --module-path mods --add-modules com.example.tools --module com.example.app/com.example.app.Main
 ~~~
 
-**--add-modules** yêu cầu runtime đưa module được nêu vào tập module gốc hoặc tập module cần phân giải theo ngữ cảnh khởi chạy. Trace giúp xác nhận module đó có được tìm thấy và đưa vào đồ thị hay không.
+**--add-modules** instructs the runtime to include the specified module in the root modules or the set of modules to resolve for the launch context. The trace helps confirm whether that module was found and added to the graph.
 
-Tùy chọn này thường hữu ích khi module được dùng gián tiếp qua service hoặc khi ứng dụng cần một module có mặt dù không có quan hệ requires trực tiếp từ module gốc.
+This option is typically useful when a module is used indirectly via services or when the application needs a module present despite lacking a direct `requires` relationship from the root module.
 
-### 5.2. Giới hạn tập module quan sát được bằng --limit-modules
+### 5.2. Limiting observable modules with --limit-modules
 
-**--limit-modules** giới hạn tập module hệ thống có thể quan sát được trong quá trình phân giải. Nếu dependency bắt buộc không còn nằm trong tập module có thể quan sát, quá trình khởi chạy có thể thất bại.
+**--limit-modules** restricts the set of system modules observable during resolution. If a required dependency is no longer within the observable set, startup can fail.
 
-Khi dùng tùy chọn này, hãy đọc lỗi cùng trace để xác định module nào không còn khả dụng. Không nên thêm giới hạn chỉ để làm đồ thị ngắn hơn nếu ứng dụng vẫn cần những dependency đã bị loại bỏ.
+When using this option, read the error together with the trace to identify which module became unavailable. Do not add limits merely to shorten the graph if the application still relies on the excluded dependencies.
 
-### 5.3. Kết hợp module path và module gốc
+### 5.3. Combining module path and root modules
 
-Ví dụ trên Windows:
+Example on Windows:
 
 ~~~bash
 java --show-module-resolution --module-path "mods;plugins" --add-modules com.example.plugin --module com.example.app/com.example.app.Main
 ~~~
 
-Trên Windows, dấu phân cách nhiều thư mục trong module path thường là dấu chấm phẩy. Trên Linux và macOS, dùng dấu hai chấm:
+On Windows, the separator for multiple directories on the module path is usually a semicolon. On Linux and macOS, use a colon:
 
 ~~~bash
 java --show-module-resolution --module-path "mods:plugins" --add-modules com.example.plugin --module com.example.app/com.example.app.Main
 ~~~
 
-Nếu một module không xuất hiện, hãy xác nhận nó thực sự nằm trong module path được cung cấp, tên module khớp với module descriptor hoặc tên automatic module, và module đó thuộc tập module được phân giải.
+If a module does not appear, confirm that it actually resides on the provided module path, that its module name matches the module descriptor or automatic module name, and that the module belongs to the resolved set.
 
-## 6. Quy trình chẩn đoán khi module không được phân giải
+## 6. Diagnostic Workflow When a Module Is Not Resolved
 
-Khi ứng dụng báo không tìm thấy module hoặc khởi chạy thất bại, có thể kiểm tra theo trình tự sau:
+When an application reports a missing module or fails to start, you can check in the following order:
 
-1. Xác định module gốc trong lệnh chạy. Kiểm tra giá trị sau **--module** hoặc **-m**.
-2. Kiểm tra module path. Đảm bảo thư mục hoặc JAR chứa module cần thiết đã được đưa vào **--module-path**.
-3. Đọc các dòng **requires** để xác định dependency trực tiếp và gián tiếp.
-4. Kiểm tra tên module. Tên trong directive requires phải khớp với tên module thực tế, không phải tên package hay tên class.
-5. Kiểm tra **--add-modules** nếu module cần được đưa vào đồ thị như một root hoặc được yêu cầu bổ sung.
-6. Kiểm tra **--limit-modules** nếu một dependency hệ thống không còn nằm trong tập module có thể quan sát.
-7. Nếu ứng dụng dùng ServiceLoader, kiểm tra khai báo **uses** và **provides** cùng provider module trên module path.
+1. Identify the root module in the launch command. Check the value after **--module** or **-m**.
+2. Check the module path. Ensure the directory or JAR containing the required module is included in **--module-path**.
+3. Read the **requires** lines to identify direct and transitive dependencies.
+4. Check the module name. The name in the `requires` directive must match the actual module name, not a package name or class name.
+5. Check **--add-modules** if a module needs to be added to the graph as a root or requested additionally.
+6. Check **--limit-modules** if a system dependency is no longer in the observable module set.
+7. If the application uses `ServiceLoader`, verify **uses** and **provides** declarations along with the provider module on the module path.
 
-Ví dụ, nếu trace có:
+For example, if the trace contains:
 
 ~~~text
 root com.example.app file:///.../mods/com.example.app/
 ~~~
 
-nhưng không có dòng dependency mà bạn mong đợi, hãy kiểm tra module descriptor của app và xem module đó có thực sự được yêu cầu hay được thêm qua tùy chọn khởi chạy hay không.
+but lacks an expected dependency line, inspect `app`'s module descriptor and check whether that module is actually required or added via a launch option.
 
-Nếu trace đã cho thấy module được phân giải nhưng chương trình vẫn báo package không truy cập được, vấn đề có thể nằm ở ranh giới truy cập. Khi đó, kiểm tra **exports**, qualified exports hoặc **opens** theo nhu cầu reflection. **--show-module-resolution** không thay thế các directive này và không tự cấp quyền truy cập package.
+If the trace shows that the module was resolved yet the program still reports an inaccessible package, the issue may lie in access boundaries. In that case, check **exports**, qualified exports, or **opens** depending on reflection needs. **--show-module-resolution** does not replace these directives and does not grant package access on its own.
 
-## 7. Phân biệt với các công cụ chẩn đoán khác
+## 7. Distinguishing from Other Diagnostic Tools
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 |---|---|
-| **--show-module-resolution** | Hiển thị module gốc, dependency và thông tin service binding trong quá trình khởi động. |
-| **--module-path** | Chỉ định nơi runtime tìm các module ứng dụng. |
-| **--add-modules** | Bổ sung module cần phân giải ngoài tập module gốc mặc định. |
-| **--limit-modules** | Giới hạn tập module hệ thống có thể quan sát. |
-| **--validate-modules** | Kiểm tra tính nhất quán của module path theo chức năng validation của Java launcher. |
-| **jdeps** | Phân tích dependency của class hoặc JAR để hỗ trợ chuyển đổi và thiết kế module. |
+| **--show-module-resolution** | Displays root modules, dependencies, and service binding information during startup. |
+| **--module-path** | Specifies where the runtime looks for application modules. |
+| **--add-modules** | Adds modules to resolve beyond the default root module set. |
+| **--limit-modules** | Restricts the set of observable system modules. |
+| **--validate-modules** | Checks module path consistency using the Java launcher's validation feature. |
+| **jdeps** | Analyzes class or JAR dependencies to assist with migration and module design. |
 
-Các công cụ trên bổ trợ nhau. Trace cho biết runtime đang phân giải điều gì khi khởi động; **jdeps** hữu ích khi cần khảo sát dependency tĩnh trước khi thiết kế module descriptor.
+The tools above complement each other. The trace shows what the runtime is resolving at startup; **jdeps** is useful when you need to survey static dependencies before designing module descriptors.
 
-## 8. Lưu ý khi sử dụng trong môi trường thực tế
+## 8. Notes for Production and Real-World Environments
 
-- Dùng **--show-module-resolution** khi điều tra lỗi khởi động, kiểm tra dependency hoặc xác nhận cấu hình module path.
-- Trace có thể chứa nhiều dòng nếu ứng dụng có đồ thị lớn hoặc nhiều module dịch vụ. Tập trung vào root, requires và binds liên quan đến module đang điều tra.
-- Vị trí module được hiển thị là manh mối quan trọng để phát hiện nhầm JDK, nhầm thư mục mods hoặc nạp nhầm phiên bản JAR.
-- Nội dung và thứ tự trace có thể khác theo JDK và cấu hình. Hãy xem đây là đầu ra chẩn đoán dành cho người vận hành, không phụ thuộc vào chuỗi output cố định để viết logic ứng dụng.
-- Tùy chọn này không làm ứng dụng chạy nhanh hơn, không sửa dependency sai và không thay đổi quyền truy cập.
-- Khi thu thập log, có thể chuyển hướng luồng lỗi để lưu trace riêng, ví dụ:
+- Use **--show-module-resolution** when investigating startup failures, verifying dependencies, or confirming module path configurations.
+- The trace can contain many lines if the application has a large graph or many service modules. Focus on `root`, `requires`, and `binds` relevant to the module under investigation.
+- The displayed module location is an important clue for detecting the wrong JDK, wrong `mods` directory, or wrong JAR version being loaded.
+- Trace content and ordering may vary by JDK and configuration. Treat it as diagnostic output for operators, and do not depend on fixed output strings in application logic.
+- This option does not make the application run faster, fix invalid dependencies, or change access permissions.
+- When collecting logs, you can redirect the error stream to save the trace separately, for example:
 
 ~~~bash
 java --show-module-resolution --module-path mods --module com.example.app/com.example.app.Main 2> resolution.log
 ~~~
 
-Trace được tách khỏi output chuẩn của ứng dụng trong cách chạy thông thường. Nếu chạy qua IDE hoặc hệ thống triển khai, vị trí hiển thị có thể phụ thuộc cách công cụ đó thu thập stdout và stderr.
+The trace is separated from standard application output in typical runs. When running through an IDE or deployment system, where it appears may depend on how that tool captures stdout and stderr.
 
-## 9. Kết luận
+## 9. Conclusion
 
-**--show-module-resolution** giúp quan sát đồ thị module mà Java xây dựng khi khởi chạy ứng dụng modular. Bằng cách đọc các dòng **root**, **requires**, **requires mandated** và **binds**, có thể xác định module gốc, dependency được phân giải, module hệ thống và provider được bổ sung qua service binding.
+**--show-module-resolution** lets you observe the module graph Java builds when launching a modular application. By reading **root**, **requires**, **requires mandated**, and **binds** lines, you can identify root modules, resolved dependencies, system modules, and providers added via service binding.
 
-Khi debug, hãy dùng trace cùng module path và các tùy chọn điều khiển module graph để tìm đúng nguyên nhân. Nếu module đã được phân giải nhưng API vẫn không truy cập được, hãy kiểm tra ranh giới **exports** và **opens** riêng biệt. Công cụ này cung cấp bằng chứng về quá trình phân giải, giúp việc cấu hình và vận hành JPMS rõ ràng hơn.
+When debugging, use the trace alongside the module path and module graph control options to pinpoint the exact cause. If a module has been resolved but an API remains inaccessible, inspect **exports** and **opens** boundaries separately. This tool provides evidence of the resolution process, making JPMS configuration and operation clearer.

@@ -1,34 +1,34 @@
-# Pattern.splitAsStream, BitSet.stream và JarFile.stream — ba nguồn Stream chuyên biệt trong Java
+# Pattern.splitAsStream, BitSet.stream, and JarFile.stream — Three Specialized Stream Sources in Java
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong Java, `Stream` không chỉ được tạo bằng `Collection.stream()` hoặc `Stream.of(...)`. Nhiều API thuộc các lĩnh vực khác nhau có thể tạo một stream trực tiếp từ **dữ liệu có cấu trúc chuyên biệt**. Ba ví dụ quan trọng là:
+In Java, a `Stream` is not created only via `Collection.stream()` or `Stream.of(...)`. Many APIs across different domains can create a stream directly from **specialized structured data**. Three notable examples are:
 
-- **`Pattern.splitAsStream(CharSequence)`** tạo `Stream<String>` từ việc tách văn bản theo **biểu thức chính quy**.
-- **`BitSet.stream()`** tạo `IntStream` chứa **chỉ số những bit đang bật** trong một `BitSet`.
-- **`JarFile.stream()`** tạo `Stream<JarEntry>` để duyệt **các entry của tệp JAR**.
+- **`Pattern.splitAsStream(CharSequence)`** creates a `Stream<String>` by splitting text around **regular expression** matches.
+- **`BitSet.stream()`** creates an `IntStream` containing the **indices of set bits** in a `BitSet`.
+- **`JarFile.stream()`** creates a `Stream<JarEntry>` to traverse **entries of a JAR file**.
 
-Ba API đều có từ **Java 8** và vẫn được hỗ trợ trong Java hiện đại. Chúng minh họa một ý tưởng chung: nguồn Stream không nhất thiết là danh sách có sẵn; nguồn có thể là thao tác tách chuỗi, cấu trúc bit nén hay mục lục của một archive.
+All three APIs have existed since **Java 8** and remain supported in modern Java. They illustrate a shared idea: a Stream source does not have to be an existing list; it can be a string-splitting operation, a compact bit structure, or an archive's table of contents.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Chọn đúng API cho dữ liệu đầu vào thay vì chuyển toàn bộ dữ liệu sang collection trung gian một cách không cần thiết.
-2. Đọc đúng **kiểu phần tử**, **thứ tự**, **điều kiện dừng**, **đặc tính lazy** và **hợp đồng sử dụng** của từng nguồn.
-3. Nắm rõ `Pattern.splitAsStream` loại bỏ các phần tử rỗng **ở cuối**, xử lý khác nhau giữa dấu phân cách có độ rộng dương và zero-width.
-4. Hiểu `BitSet.stream()` trả về **index** chứ không phải một luồng giá trị boolean, đồng thời biết rủi ro sửa `BitSet` khi stream đang chạy.
-5. Duyệt `JarFile` an toàn với `try-with-resources`, phân biệt **metadata entry** và **nội dung entry**, biết khi nào nên dùng `versionedStream()`.
-6. Viết chương trình Java 17+ độc lập, tạo JAR thử nghiệm, chạy và kiểm tra kết quả đầu ra chính xác.
-7. Tránh các lỗi regex, thay đổi nguồn đang được traverse, resource leak và dùng side effects bên trong intermediate operations.
+1. Pick the right API for input data instead of unnecessarily converting everything into intermediate collections.
+2. Accurately read each source's **element type**, **ordering**, **termination condition**, **laziness**, and **usage contract**.
+3. Understand how `Pattern.splitAsStream` drops **trailing** empty elements and treats positive-width versus zero-width delimiters differently.
+4. Know that `BitSet.stream()` returns **indices** rather than a stream of booleans, along with the risk of modifying a `BitSet` while a stream runs.
+5. Safely traverse a `JarFile` with `try-with-resources`, distinguish **entry metadata** from **entry content**, and know when to use `versionedStream()`.
+6. Write a standalone Java 17+ program that builds a temporary JAR, runs, and verifies exact output.
+7. Avoid regex pitfalls, mutating sources during traversal, resource leaks, and putting side effects inside intermediate operations.
 
-## 2. Bức tranh tổng quan: giống ở pipeline, khác ở nguồn
+## 2. The Big Picture: Same Pipeline, Different Sources
 
-| Phương thức | Thuộc class | Kết quả | Mỗi phần tử đại diện cho gì? |
+| Method | Class | Result | What does each element represent? |
 | --- | --- | --- | --- |
-| `splitAsStream(input)` | `java.util.regex.Pattern` | `Stream<String>` | Một đoạn văn bản giữa các lần khớp regex |
-| `stream()` | `java.util.BitSet` | `IntStream` | Chỉ số của bit đang có giá trị `true` |
-| `stream()` | `java.util.jar.JarFile` | `Stream<JarEntry>` | Một entry trong central directory của JAR |
+| `splitAsStream(input)` | `java.util.regex.Pattern` | `Stream<String>` | A substring between regex matches |
+| `stream()` | `java.util.BitSet` | `IntStream` | Index of a bit currently set to `true` |
+| `stream()` | `java.util.jar.JarFile` | `Stream<JarEntry>` | An entry in the JAR's central directory |
 
-Ví dụ ngắn:
+Short examples:
 
 ~~~java
 Pattern comma = Pattern.compile(",");
@@ -41,31 +41,31 @@ IntStream selectedPositions = flags.stream();
 
 try (JarFile jar = new JarFile("application.jar")) {
     Stream<JarEntry> entries = jar.stream();
-    // Dùng một terminal operation khi JarFile còn mở.
+    // Run a terminal operation while JarFile is still open.
 }
 ~~~
 
-Đây là **ba đoạn minh họa**, không phải một chương trình độc lập: cần import các kiểu tương ứng, có file `application.jar` thật, và caller xử lý `IOException`. Chương trình hoàn chỉnh được trình bày ở phần sau.
+These are **three illustrative snippets**, not a standalone program: they require importing corresponding types, an actual `application.jar` file, and handling `IOException`. A complete runnable program appears later.
 
-Cả ba nguồn đều có thể nối với các intermediate/terminal operations quen thuộc như `filter`, `map`, `mapToInt`, `sorted`, `count`, `toList` và `forEach`. Tuy nhiên, **không được suy rằng chúng có cùng chính sách về resource hoặc thay đổi nguồn**. Cụ thể:
+All three sources connect to familiar intermediate/terminal operations like `filter`, `map`, `mapToInt`, `sorted`, `count`, `toList`, and `forEach`. However, **you must not infer they share the same resource or mutation policies**. Specifically:
 
-- Nguồn `String` thường là dữ liệu bất biến; nhưng `splitAsStream` cũng nhận `CharSequence` mutable, và tài liệu đặt ràng buộc tính ổn định của đầu vào.
-- Nguồn `BitSet` mutable và stream có đặc tính **late-binding**; sửa BitSet trong lúc terminal operation chạy làm kết quả không được xác định.
-- `JarFile` nắm tài nguyên file/archive; cần đóng `JarFile` và xử lý stream trước khi chủ sở hữu tài nguyên bị đóng.
+- A `String` source is immutable; however, `splitAsStream` also accepts a mutable `CharSequence`, and its docs enforce stability of the input.
+- A `BitSet` source is mutable and its stream is **late-binding**; mutating the BitSet while a terminal operation runs leaves results undefined.
+- `JarFile` holds a file/archive resource; you must close `JarFile` and consume the stream before the resource owner closes.
 
-**Mục tiêu là dùng chung mô hình Stream nhưng vẫn tôn trọng hợp đồng của từng loại nguồn.**
+**The goal is to reuse the common Stream model while honoring each source's contract.**
 
-## 3. Pattern.splitAsStream: tách chuỗi bằng regex thành Stream
+## 3. Pattern.splitAsStream: Splitting a String by Regex into a Stream
 
-### 3.1 Chữ ký và chức năng
+### 3.1 Signature and Behavior
 
 ~~~java
 public Stream<String> splitAsStream(CharSequence input)
 ~~~
 
-`Pattern` là **regex đã biên dịch**. `splitAsStream` trả về một stream các chuỗi con của `input`, được phân cách bởi các đoạn khớp với regex. Các chuỗi con xuất hiện theo **thứ tự trong văn bản gốc**.
+`Pattern` is a **compiled regex**. `splitAsStream` returns a stream of substrings of `input`, separated by subsequences matching the regex. Substrings appear in **original text order**.
 
-Ví dụ:
+Example:
 
 ~~~java
 Pattern comma = Pattern.compile(",");
@@ -77,24 +77,24 @@ List<String> names = comma
 // [Lan, Mai, Hoa]
 ~~~
 
-Ở đây `,` là delimiter được diễn giải như regex. Dữ liệu nguồn không phải một `List<String>`; các tokens được tạo ra khi Stream được tiêu thụ.
+Here `,` is a delimiter interpreted as a regex. The source data is not a `List<String>`; tokens are produced as the Stream is consumed.
 
-Điểm cần nhớ: **`splitAsStream` tách quanh những chỗ regex khớp**, không trả các đoạn khớp regex đó. Nếu muốn lấy **các match** chứ không phải các vùng giữa match, cân nhắc `Matcher.results()` (Java 9+) hoặc các API `Matcher` tương ứng.
+Key point to remember: **`splitAsStream` splits around regex matches**, not returning the matched text itself. If you want **the matches** rather than regions between matches, consider `Matcher.results()` (Java 9+) or appropriate `Matcher` APIs.
 
-### 3.2 Regex không phải delimiter literal mặc định
+### 3.2 Regex Is Not a Literal Delimiter by Default
 
-`Pattern.compile(regex)` nhận một **regular expression**, không phải chuỗi ký tự delimiter nguyên văn trong mọi trường hợp.
+`Pattern.compile(regex)` accepts a **regular expression**, not a literal delimiter string in every case.
 
 ~~~java
 Pattern dotRegex = Pattern.compile(".");
 Pattern literalDot = Pattern.compile(Pattern.quote("."));
 ~~~
 
-- Regex `"."` khớp gần như mọi ký tự, **không chỉ dấu chấm**.
-- `Pattern.quote(".")` tạo regex khớp đúng **dấu chấm literal**.
-- `Pattern.compile("\\.")` cũng có thể dùng để khớp dấu chấm nếu bạn hiểu cách escape trong cả Java string literal và regex.
+- Regex `"."` matches nearly any character, **not just a period**.
+- `Pattern.quote(".")` creates a regex matching a **literal dot**.
+- `Pattern.compile("\\.")` can also match a dot if you keep both Java string literal escaping and regex escaping straight.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> segments = Pattern.compile(Pattern.quote("."))
@@ -104,11 +104,11 @@ List<String> segments = Pattern.compile(Pattern.quote("."))
 // [user, profile, name]
 ~~~
 
-Khi delimiter đến từ cấu hình/người dùng và phải được xem là **chuỗi literal**, `Pattern.quote(delimiter)` thường rõ ràng hơn tự nối regex.
+When a delimiter comes from configuration/user input and must be treated as a **literal string**, `Pattern.quote(delimiter)` is usually clearer than manually escaping regex strings.
 
-### 3.3 Regex tiền xử lý khoảng trắng
+### 3.3 Regex Preprocessing Whitespace
 
-Muốn tách CSV rất đơn giản có các dấu phẩy và khoảng trắng xung quanh:
+To split a very simple CSV containing commas with surrounding whitespace:
 
 ~~~java
 Pattern delimiter = Pattern.compile("\\s*,\\s*");
@@ -121,15 +121,15 @@ List<String> colors = delimiter
 // [red, green, blue]
 ~~~
 
-`\\s*` là zero-or-more whitespace trong **regex**, còn Java source phải viết `"\\s*,\\s*"` để đưa hai dấu backslash thực vào regex engine.
+`\\s*` means zero-or-more whitespace in **regex**, while Java source code must write `"\\s*,\\s*"` to pass actual backslash characters to the regex engine.
 
-**Giới hạn:** Đây chỉ là ví dụ **chuỗi phân cách bằng dấu phẩy đơn giản**, không phải parser CSV đầy đủ. CSV có quy tắc về quoted fields, dấu phẩy bên trong dấu ngoặc kép, xuống dòng trong field, escape và chuẩn encoding. Nếu nghiệp vụ dùng CSV thật, cần parser hiểu định dạng, không dùng regex đơn giản rồi cho rằng đã xử lý mọi trường hợp.
+**Limitation:** This is only an example of a **simple comma-separated string**, not a full CSV parser. Real CSV involves rules for quoted fields, commas inside quotes, newlines within fields, escaping, and encodings. If business logic uses real CSV, use a format-aware parser instead of assuming a simple regex handles every case.
 
-## 4. Trailing empty strings: chuỗi rỗng ở cuối sẽ bị bỏ
+## 4. Trailing Empty Strings Are Discarded
 
-Đây là quy tắc dễ sai nhất khi dùng `Pattern.splitAsStream`:
+This is the easiest rule to get wrong with `Pattern.splitAsStream`:
 
-**Các chuỗi rỗng ở cuối kết quả được loại bỏ.** Các chuỗi rỗng **ở giữa** vẫn có thể xuất hiện.
+**Trailing empty strings in the result are discarded.** Empty strings **in the middle** can still appear.
 
 ~~~java
 List<String> pieces = Pattern.compile(",")
@@ -140,24 +140,24 @@ List<String> pieces = Pattern.compile(",")
 System.out.println(pieces);
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 [[a], [], [b]]
 ~~~
 
-Giải thích:
+Explanation:
 
-- `a` là token đầu tiên.
-- Hai dấu phẩy liền nhau tạo **một token rỗng ở giữa**.
-- `b` là token tiếp theo.
-- Dấu phẩy cuối dẫn đến token rỗng cuối nhưng token này **bị bỏ**.
+- `a` is the first token.
+- Two consecutive commas create **an empty token in the middle**.
+- `b` is the next token.
+- The trailing comma would yield a trailing empty token, but that token **is dropped**.
 
-Dùng cặp dấu ngoặc `[...]` trong ví dụ giúp phân biệt chuỗi rỗng với khoảng trắng khi in.
+Wrapping tokens in `[...]` in the example helps distinguish an empty string from whitespace when printed.
 
-### Khi nghiệp vụ cần giữ cả phần tử rỗng ở cuối
+### When Business Logic Must Retain Trailing Empty Elements
 
-`splitAsStream` không nhận tham số `limit` như `Pattern.split(input, limit)`. Nếu định dạng dữ liệu cần phân biệt `"a,b,"` với `"a,b"` theo **số lượng cột**, một cách tương thích là:
+`splitAsStream` has no `limit` parameter like `Pattern.split(input, limit)`. If a data format must distinguish `"a,b,"` from `"a,b"` by **column count**, a compatible approach is:
 
 ~~~java
 Pattern comma = Pattern.compile(",");
@@ -168,20 +168,20 @@ System.out.println(Arrays.toString(fields));
 // [a, b, ]
 ~~~
 
-Ở đây `limit = -1` trong `Pattern.split` giữ các trailing empty strings. Đó là một API khác với `splitAsStream`.
+Here `limit = -1` in `Pattern.split` preserves trailing empty strings. That is a different API from `splitAsStream`.
 
-**Không thay thế bằng `splitAsStream(...).limit(n)` rồi coi hai tham số `limit` cùng nghĩa.** `Stream.limit(n)` cắt Stream sau nhiều nhất `n` phần tử được tạo, còn `Pattern.split(input, limit)` kiểm soát số lần regex được áp dụng và cách xử lý phần cuối chuỗi. Hai cơ chế không tương đương.
+**Do not substitute `splitAsStream(...).limit(n)` assuming the two `limit` parameters mean the same thing.** `Stream.limit(n)` truncates the Stream after at most `n` generated elements, whereas `Pattern.split(input, limit)` controls how many times the regex is applied and how the tail of the string is handled. The two mechanisms are not equivalent.
 
-Nếu format yêu cầu lưu mọi trường rỗng (ví dụ CSV có số cột cố định), hãy chọn parser/cơ chế split phù hợp; không mặc định `splitAsStream` đáp ứng nhu cầu này.
+If a format requires keeping every empty field (such as fixed-column CSV), pick an appropriate parser/split mechanism; do not assume `splitAsStream` satisfies that need.
 
-## 5. Leading empty: delimiter ở đầu có thể tạo chuỗi rỗng
+## 5. Leading Empty Token: A Leading Delimiter Can Create an Empty String
 
-Java `Pattern.splitAsStream` phân biệt một match **có độ rộng dương** và một match **zero-width** ở đầu input.
+Java's `Pattern.splitAsStream` distinguishes a **positive-width** match from a **zero-width** match at the beginning of the input.
 
-- Nếu regex có **positive-width match tại đầu**, một token rỗng ở đầu **được đưa vào** kết quả.
-- Nếu regex có **zero-width match tại đầu**, nó **không** tạo token rỗng đầu tiên.
+- If the regex has a **positive-width match at the start**, a leading empty token **is included** in the result.
+- If the regex has a **zero-width match at the start**, it **does not** generate a leading empty token.
 
-Ví dụ positive-width:
+Positive-width example:
 
 ~~~java
 List<String> tokens = Pattern.compile(",")
@@ -192,9 +192,9 @@ List<String> tokens = Pattern.compile(",")
 // [[], [alpha], [beta]]
 ~~~
 
-Dấu phẩy khớp một ký tự tại vị trí đầu. Vì có text rỗng trước dấu phẩy, kết quả có token rỗng đầu.
+The comma matches one character at index 0. Because empty text precedes the comma, the result starts with an empty token.
 
-Ví dụ regex zero-width:
+Zero-width regex example:
 
 ~~~java
 Pattern lookAhead = Pattern.compile("(?=a)");
@@ -206,24 +206,24 @@ List<String> tokens = lookAhead
 // [abc]
 ~~~
 
-`(?=a)` là một **lookahead** có match độ rộng 0 tại đầu chuỗi `abc`. Không có token rỗng đầu được sinh ra chỉ vì zero-width match này.
+`(?=a)` is a **lookahead** matching with width 0 at the start of `"abc"`. No leading empty token is produced for this zero-width match.
 
-### Vì sao regex zero-width cần thận trọng?
+### Why Do Zero-Width Regexes Need Caution?
 
-Các regex như lookahead/lookbehind, ranh giới từ hoặc pattern có thể khớp chuỗi rỗng có semantics khác delimiter thông thường. Nếu bạn cần phân tích field boundaries chính xác, hãy kiểm thử:
+Patterns such as lookaheads/lookbehinds, word boundaries, or patterns able to match the empty string have different semantics from ordinary delimiters. When analyzing exact field boundaries, test:
 
-- Delimiter ở đầu.
-- Delimiter ở cuối.
-- Hai delimiter liên tiếp.
-- Input rỗng.
-- Delimiter không xuất hiện.
-- Match zero-width ở đầu hoặc nhiều vị trí khác.
+- Delimiter at start.
+- Delimiter at end.
+- Two consecutive delimiters.
+- Empty input.
+- Delimiter absent.
+- Zero-width match at start or multiple positions.
 
-**Không tự suy từ ví dụ dấu phẩy** rằng mọi regex đều chia chuỗi theo cùng số lượng token.
+**Do not generalize from a comma example** that every regex splits strings into the same token pattern.
 
-## 6. Không có match và trường hợp chuỗi rỗng
+## 6. No Match and Empty String Cases
 
-Nếu regex **không khớp bất cứ đoạn nào** trong input, stream chứa một phần tử là **toàn bộ input** dưới dạng String.
+If the regex **matches nothing** in the input, the stream contains a single element equal to **the entire input** as a String.
 
 ~~~java
 List<String> tokens = Pattern.compile(",")
@@ -233,9 +233,9 @@ List<String> tokens = Pattern.compile(",")
 // [single]
 ~~~
 
-Điều này khác với logic `filter`: Pattern không tìm thấy delimiter không có nghĩa stream rỗng. Nó có nghĩa **không cần tách**.
+This differs from `filter` logic: Pattern finding no delimiter does not mean an empty stream. It means **no split occurred**.
 
-Nếu muốn loại bỏ tokens trống hoặc chỉ gồm whitespace do nghiệp vụ quy định, hãy đặt filter rõ:
+If you want to discard blank or whitespace-only tokens per business rules, add an explicit filter:
 
 ~~~java
 List<String> nonBlank = Pattern.compile(",")
@@ -247,11 +247,11 @@ List<String> nonBlank = Pattern.compile(",")
 // [A, B]
 ~~~
 
-Nhưng việc loại bỏ tokens rỗng là một **quy tắc nghiệp vụ riêng**. Với dữ liệu bảng, token rỗng ở giữa có thể biểu diễn một cột rỗng quan trọng; lọc bỏ nó có thể làm thay đổi vị trí các cột.
+Dropping empty tokens, however, is a **separate business rule**. With tabular data, an empty middle token may represent an important blank column; filtering it out shifts column positions.
 
-## 7. Input CharSequence mutable: phải giữ ổn định trong terminal operation
+## 7. Mutable CharSequence Input: Must Stay Stable During the Terminal Operation
 
-Chữ ký nhận `CharSequence`, không chỉ `String`. Các đối tượng như `StringBuilder` có thể bị sửa.
+The signature takes `CharSequence`, not only `String`. Objects like `StringBuilder` can be mutated.
 
 ~~~java
 StringBuilder text = new StringBuilder("A,B,C");
@@ -260,9 +260,9 @@ Stream<String> tokens = Pattern.compile(",")
         .splitAsStream(text);
 ~~~
 
-**Theo tài liệu Pattern:** nếu đầu vào có thể thay đổi, nó **phải không bị sửa trong quá trình terminal stream operation thực thi**; nếu không, kết quả terminal operation là **không xác định**.
+**Per the Pattern documentation:** if the input is mutable, it **must not be modified while the terminal stream operation executes**; otherwise, the terminal operation's result is **undefined**.
 
-Không nên làm:
+Avoid doing this:
 
 ~~~java
 StringBuilder text = new StringBuilder("A,B,C");
@@ -273,9 +273,9 @@ Pattern.compile(",")
         .forEach(System.out::println);
 ~~~
 
-Đây là **mã minh họa một cách dùng sai**. Nó thay đổi chính input trong lúc tách, làm semantics không được bảo đảm. Không dựa vào số lần `peek` chạy, việc code có ném exception hay không, hoặc output trông có vẻ hợp lệ để kết luận thiết kế đúng.
+This snippet **illustrates misuse**. It mutates the input itself while splitting, voiding semantic guarantees. Do not use how often `peek` runs, whether it throws an exception, or an output that happens to look okay as proof the design is sound.
 
-Nếu cần snapshot ổn định:
+When a stable snapshot is needed:
 
 ~~~java
 String snapshot = text.toString();
@@ -285,27 +285,27 @@ List<String> tokens = Pattern.compile(",")
         .toList();
 ~~~
 
-`String` là bất biến nên không có rủi ro nội dung đầu vào bị sửa từ chính chuỗi này trong khi tách.
+`String` is immutable, eliminating the risk of this input string mutating during splitting.
 
-### Thực hành tốt
+### Good Practices
 
-- Dùng `Pattern` được biên dịch trước nếu regex được tái sử dụng nhiều lần.
-- Tránh regex không rõ semantics với input lớn/không đáng tin cậy; cân nhắc rủi ro hiệu năng của backtracking.
-- Nếu chỉ cần một delimiter literal đơn giản và quy tắc định dạng khác, cân nhắc API split thích hợp.
-- Đừng giả định `Pattern.splitAsStream` tự diễn giải CSV, TSV có quoting, JSON hay một grammar bất kỳ.
+- Use a precompiled `Pattern` if the regex is reused many times.
+- Avoid ambiguous regexes on huge or untrusted inputs; consider backtracking performance risks.
+- If you only need a simple literal delimiter and different formatting rules, consider an appropriate split API.
+- Never assume `Pattern.splitAsStream` handles CSV, quoted TSV, JSON, or arbitrary grammars.
 
-## 8. BitSet.stream(): Stream của vị trí bit TRUE
+## 8. BitSet.stream(): A Stream of TRUE Bit Positions
 
-### 8.1 BitSet là gì?
+### 8.1 What Is BitSet?
 
-`java.util.BitSet` là cấu trúc lưu các bit được đánh chỉ số từ **0 trở lên**. Có thể dùng nó để biểu diễn:
+`java.util.BitSet` stores bits indexed from **0 upward**. It can represent:
 
-- Các ID dạng số không âm đã được đánh dấu (trong phạm vi index hợp lý).
-- Những feature flags đang bật tại các vị trí bit.
-- Vị trí đã được chọn trong một tập dữ liệu lớn.
-- Tập chỉ số thỏa điều kiện nào đó với mật độ phù hợp.
+- Marked non-negative numeric IDs (within a reasonable index span).
+- Enabled feature flags at bit positions.
+- Selected positions in a large dataset.
+- A set of indices meeting a condition with suitable density.
 
-Đặt bit:
+Setting bits:
 
 ~~~java
 BitSet selected = new BitSet();
@@ -315,15 +315,15 @@ selected.set(4);
 selected.set(9);
 ~~~
 
-Các bit có chỉ số `1`, `4`, `9` đang có giá trị true. Những chỉ số không được set mặc định là false.
+Bits at indices `1`, `4`, and `9` are true. Unset indices default to false.
 
-### 8.2 Chữ ký
+### 8.2 Signature
 
 ~~~java
 public IntStream stream()
 ~~~
 
-**Mỗi phần tử của stream là chỉ số của bit đang set**, không phải giá trị `true/false` tại mọi vị trí.
+**Each stream element is the index of a set bit**, not a `true/false` value at every position.
 
 ~~~java
 int[] indexes = selected.stream().toArray();
@@ -331,17 +331,17 @@ int[] indexes = selected.stream().toArray();
 System.out.println(Arrays.toString(indexes));
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 [1, 4, 9]
 ~~~
 
-Java không tạo stream `[false, true, false, false, true, ...]`. `BitSet.stream()` chỉ liệt kê những vị trí có bit true.
+Java does not emit `[false, true, false, false, true, ...]`. `BitSet.stream()` lists only positions where the bit is true.
 
-### 8.3 Thứ tự kết quả
+### 8.3 Result Order
 
-Javadoc xác định các chỉ số được trả **từ thấp đến cao**.
+The Javadoc specifies indices are returned **from lowest to highest**.
 
 ~~~java
 BitSet bits = new BitSet();
@@ -353,38 +353,38 @@ bits.set(4);
 System.out.println(Arrays.toString(bits.stream().toArray()));
 ~~~
 
-Kết quả vẫn là:
+The result is still:
 
 ~~~text
 [1, 4, 9]
 ~~~
 
-**Thứ tự gọi `set` không phải thứ tự stream.** Dù bạn set chỉ số 9 trước, kết quả vẫn được duyệt theo index tăng dần.
+**The order of `set` calls is not the stream order.** Even though you set index 9 first, results are traversed in ascending index order.
 
-### 8.4 cardinality(), length() và size() khác nhau
+### 8.4 cardinality(), length(), and size() Differ
 
-Với các bit `1`, `4`, `9`:
+With bits `1`, `4`, `9`:
 
-- `cardinality()` trả `3`: số bit true.
-- `length()` trả `10`: vị trí cao nhất đang set cộng một.
-- `size()` nói về **số bit theo dung lượng lưu trữ hiện tại** của cấu trúc, không phải số bit true. Nó thường liên quan số word lưu trữ và không nên dùng như cardinality.
+- `cardinality()` returns `3`: number of true bits.
+- `length()` returns `10`: highest set bit index plus one.
+- `size()` refers to **the current storage capacity in bits** of the structure, not the count of true bits. It relates to internal storage words and should not be used as cardinality.
 
-Đặc biệt:
+Specifically:
 
 ~~~java
 long count = bits.stream().count();
 int setCount = bits.cardinality();
 ~~~
 
-Với `BitSet` không bị thay đổi trong lúc terminal operation, số phần tử của `bits.stream()` bằng `bits.cardinality()` theo Javadoc.
+For a `BitSet` unmodified during the terminal operation, the element count of `bits.stream()` equals `bits.cardinality()` per Javadoc.
 
-**Không so sánh `stream().count()` với `bits.length()` để đo “số bit true”**: hai giá trị mô tả hai đại lượng khác nhau.
+**Do not compare `stream().count()` against `bits.length()` to measure "number of true bits"**: the two values measure different quantities.
 
-## 9. IntStream thay vì Stream<Integer>
+## 9. IntStream Instead of Stream<Integer>
 
-`BitSet.stream()` trả **`IntStream` nguyên thủy**, không phải `Stream<Integer>`.
+`BitSet.stream()` returns a **primitive `IntStream`**, not `Stream<Integer>`.
 
-Điều này đem lại các terminal operations xử lý số nguyên trực tiếp:
+This provides terminal operations operating directly on integers:
 
 ~~~java
 int[] indexes = bits.stream().toArray();
@@ -396,9 +396,9 @@ int sumOfIndexes = bits.stream().sum();
 OptionalInt maxIndex = bits.stream().max();
 ~~~
 
-Mỗi lời gọi `bits.stream()` ở trên tạo **một stream mới** từ BitSet hiện có. Không dùng lại cùng một `IntStream` đã bị terminal operation tiêu thụ.
+Each `bits.stream()` call above creates **a fresh stream** from the existing BitSet. Never reuse an `IntStream` already consumed by a terminal operation.
 
-### Chuyển sang boxed stream khi cần List<Integer>
+### Converting to a Boxed Stream When `List<Integer>` Is Needed
 
 ~~~java
 List<Integer> indexes = bits.stream()
@@ -406,19 +406,19 @@ List<Integer> indexes = bits.stream()
         .toList();
 ~~~
 
-`boxed()` chuyển `IntStream` thành `Stream<Integer>`. Đây là bước boxing có thể tạo chi phí bộ nhớ/đối tượng. Nếu chỉ cần tính `sum`, `count`, `max`, dùng primitive stream thường hợp lý hơn.
+`boxed()` converts `IntStream` into `Stream<Integer>`. This boxing step incurs object/memory overhead. If you only need `sum`, `count`, or `max`, staying in a primitive stream is usually more sensible.
 
-### Lọc hoặc ánh xạ chỉ số
+### Filtering or Mapping Indices
 
 ~~~java
 int[] oddIndexes = bits.stream()
         .filter(index -> index % 2 != 0)
         .toArray();
 
-// Với bit 1, 4, 9: [1, 9]
+// With bits 1, 4, 9: [1, 9]
 ~~~
 
-Bạn cũng có thể dùng index để truy cập dữ liệu có cùng hệ tọa độ:
+You can also use indices to access data in the same coordinate space:
 
 ~~~java
 List<String> names = List.of("zero", "one", "two", "three", "four");
@@ -434,11 +434,11 @@ List<String> result = chosen.stream()
 // [one, four]
 ~~~
 
-**Cảnh báo:** Khi dùng `index -> names.get(index)`, phải bảo đảm mọi set-bit index nằm trong `0 .. names.size()-1` và nguồn `names` không bị thay đổi làm mất tính hợp lệ. `BitSet` không tự biết kích thước của collection mà bạn đang muốn ánh xạ nó vào.
+**Warning:** when using `index -> names.get(index)`, ensure every set bit index falls within `0 .. names.size()-1` and `names` is not mutated to invalidate bounds. `BitSet` does not know the size of the collection you map it onto.
 
-## 10. Late-binding và quy tắc không sửa BitSet đang được traverse
+## 10. Late-Binding and the Rule Against Mutating BitSet During Traversal
 
-Javadoc nói spliterator của `BitSet.stream()` là **late-binding**: nó gắn vào BitSet khi terminal operation bắt đầu.
+The Javadoc states the `BitSet.stream()` spliterator is **late-binding**: it binds to the BitSet when the terminal operation starts.
 
 ~~~java
 BitSet bits = new BitSet();
@@ -446,18 +446,18 @@ bits.set(2);
 
 IntStream stream = bits.stream();
 
-// Stream chưa được tiêu thụ.
+// Stream has not been consumed yet.
 bits.set(5);
 
-// Việc quan sát lúc terminal diễn ra theo late-binding contract.
+// Observed at terminal execution per the late-binding contract.
 int[] indexes = stream.toArray();
 ~~~
 
-Điểm trọng tâm: việc tạo stream **không đồng nghĩa tạo snapshot bất biến**.
+Key point: creating a stream **does not create an immutable snapshot**.
 
-**Ràng buộc quan trọng hơn:** Nếu `BitSet` bị sửa **trong lúc terminal stream operation đang thực thi**, Javadoc quy định kết quả là **undefined**. Không được suy từ thử nghiệm trên một JDK rằng đây là một nguồn weakly-consistent hay tự động thread-safe.
+**Stronger constraint:** If the `BitSet` is modified **while the terminal stream operation is executing**, the Javadoc specifies the result is **undefined**. Do not infer from a test on one JDK that it is weakly consistent or automatically thread-safe.
 
-### Cách dùng sai: sửa BitSet trong callback
+### Wrong Usage: Modifying BitSet Inside a Callback
 
 ~~~java
 BitSet bits = new BitSet();
@@ -465,13 +465,13 @@ bits.set(1);
 bits.set(4);
 
 bits.stream().forEach(index -> {
-    bits.set(index + 1); // Không nên: sửa nguồn lúc traverse.
+    bits.set(index + 1); // Wrong: mutating source during traversal.
 });
 ~~~
 
-Mã trên là **ví dụ tránh làm**. Có thể thấy kết quả không như mong muốn, bỏ qua phần tử hoặc tình cờ trông đúng trong một lần chạy; **không có cam kết API** về kết quả.
+This code is an **example to avoid**. You may observe unexpected results, skipped elements, or apparent correctness by chance on one run; **there is no API guarantee** on the outcome.
 
-### Nếu cần snapshot ổn định
+### When a Stable Snapshot Is Needed
 
 ~~~java
 BitSet snapshot = (BitSet) bits.clone();
@@ -479,40 +479,40 @@ BitSet snapshot = (BitSet) bits.clone();
 int[] selectedIndices = snapshot.stream().toArray();
 ~~~
 
-`clone()` tạo bản sao bằng giá trị tại thời điểm copy theo điều kiện thread-safety của chương trình. Nếu đối tượng `bits` đang bị thread khác sửa không đồng bộ **trong chính lúc clone**, bạn cũng không có một snapshot nhất quán được bảo đảm.
+`clone()` creates a copy of values at copy time subject to the program's thread-safety guarantees. If `bits` is being mutated concurrently without synchronization by another thread **at the exact moment of cloning**, you still lack a guaranteed consistent snapshot.
 
-Với dữ liệu được chia sẻ giữa threads, đồng bộ việc tạo snapshot hoặc dùng một cơ chế publish/copy nhất quán. Sau đó không sửa bản `snapshot` cho tới khi stream tiêu thụ xong.
+With data shared across threads, synchronize snapshot creation or use a consistent publish/copy mechanism. Then do not mutate `snapshot` until the stream finishes consuming.
 
-## 11. BitSet.stream và khả năng biểu diễn tập ID
+## 11. BitSet.stream and Representing ID Sets
 
-`BitSet` có thế mạnh khi ID là **số nguyên không âm** và không gian chỉ số tương đối phù hợp. Tuy nhiên, đừng tự động chọn nó cho mọi bộ ID:
+`BitSet` excels when IDs are **non-negative integers** and the index space is reasonably compact. However, do not automatically pick it for every ID set:
 
-- Nếu các ID cực kỳ thưa và có giá trị rất lớn, dung lượng của BitSet có thể không hợp lý so với `Set<Integer>`.
-- `BitSet` không lưu dữ liệu object gắn với từng ID; nó chỉ lưu trạng thái bit.
-- `BitSet.stream()` không trả về thứ tự thêm vào; nó trả index tăng dần.
-- Nếu nghiệp vụ cần lưu duplicate occurrences, BitSet chỉ biểu diễn trạng thái set/unset, không biểu diễn tần suất.
-- `BitSet.stream()` trả `int` indices theo hợp đồng Java BitSet; không thể dùng type argument `Long` như generic stream.
+- If IDs are extremely sparse with huge values, `BitSet` memory usage can be unreasonable compared to `Set<Integer>`.
+- `BitSet` stores no object data associated with each ID; it only stores bit state.
+- `BitSet.stream()` does not return insertion order; it returns ascending indices.
+- If business logic needs duplicate occurrences, BitSet only models set/unset state, not frequencies.
+- `BitSet.stream()` returns `int` indices per Java's BitSet contract; it cannot take a `Long` type argument like a generic stream.
 
-**Ví dụ lựa chọn:** Đánh dấu “những hàng đã được xử lý” theo index trong một bảng vài trăm nghìn dòng có thể dùng BitSet tốt. Lưu một tập user IDs thưa, âm hoặc không có miền hữu hạn hợp lý thường nên dùng collection/hash-based structure khác.
+**Selection example:** Marking "processed rows" by index in a table of a few hundred thousand rows fits BitSet well. Storing sparse, negative, or unbounded user IDs usually calls for another collection/hash-based structure.
 
-## 12. JarFile.stream(): duyệt mục lục archive JAR
+## 12. JarFile.stream(): Traversing a JAR Archive's Directory
 
-### 12.1 JarFile và JarEntry
+### 12.1 JarFile and JarEntry
 
-`java.util.jar.JarFile` đọc một JAR, dựa trên định dạng ZIP và hỗ trợ các đặc tính JAR như manifest và multi-release entries.
+`java.util.jar.JarFile` reads a JAR based on the ZIP format and supports JAR features such as manifests and multi-release entries.
 
 ~~~java
 public Stream<JarEntry> stream()
 ~~~
 
-**Mỗi phần tử là `JarEntry`**, mô tả một entry của archive, chẳng hạn:
+**Each element is a `JarEntry`** describing an archive entry, such as:
 
 - `docs/readme.txt`
 - `com/example/App.class`
 - `META-INF/MANIFEST.MF`
-- Các entries thư mục như `docs/`
+- Directory entries such as `docs/`
 
-`JarFile.stream()` là **Stream có encounter order**. Javadoc quy định entries xuất hiện theo **thứ tự trong central directory của archive**.
+`JarFile.stream()` is an **ordered Stream**. The Javadoc specifies entries appear in **the order of the archive's central directory**.
 
 ~~~java
 try (JarFile jar = new JarFile(jarPath.toFile())) {
@@ -524,13 +524,13 @@ try (JarFile jar = new JarFile(jarPath.toFile())) {
 }
 ~~~
 
-Đây là **mã minh họa** với `jarPath` là `Path` và nơi gọi xử lý `IOException`. Danh sách tên phụ thuộc nội dung JAR đang mở; không có một stdout chung cho mọi file.
+This is **illustrative code** with `jarPath` as `Path` and the caller handling `IOException`. The list of names depends on the opened JAR's contents; there is no universal stdout across files.
 
-### 12.2 Thứ tự central directory khác thứ tự chữ cái
+### 12.2 Central Directory Order Differs from Alphabetical Order
 
-Dù `JarFile.stream()` có order, Javadoc **không bảo đảm order đó là alphabetic hoặc theo package depth**.
+Although `JarFile.stream()` is ordered, the Javadoc **does not guarantee that order is alphabetical or by package depth**.
 
-Nếu cần hiển thị tên file theo thứ tự từ điển:
+If filenames must be displayed lexicographically:
 
 ~~~java
 List<String> sorted = jar.stream()
@@ -540,13 +540,13 @@ List<String> sorted = jar.stream()
         .toList();
 ~~~
 
-`sorted()` định nghĩa thứ tự mới theo tên String, độc lập với thứ tự entries được ghi vào archive.
+`sorted()` defines a new order by String name, independent of the order entries were written into the archive.
 
-**Không dùng `parallel().forEach(System.out::println)` rồi mong các dòng xuất hiện theo central-directory order.** Terminal `forEach` song song không bảo đảm encounter order của side effects. Nếu cần output theo thứ tự, xử lý sequential hoặc dùng `forEachOrdered` với ý thức về chi phí và terminal ordering.
+**Do not use `parallel().forEach(System.out::println)` expecting lines in central-directory order.** Parallel `forEach` does not guarantee encounter order for side effects. If ordered output is required, process sequentially or use `forEachOrdered` with awareness of cost and terminal ordering.
 
-### 12.3 Entries thư mục và entries file
+### 12.3 Directory Entries vs. File Entries
 
-`JarEntry.isDirectory()` giúp phân biệt entry thư mục với file:
+`JarEntry.isDirectory()` distinguishes directory entries from files:
 
 ~~~java
 long files = jar.stream()
@@ -554,9 +554,9 @@ long files = jar.stream()
         .count();
 ~~~
 
-Nhưng **không bảo đảm** JAR nào cũng chứa entry thư mục cho mọi path prefix; một archive có thể có `docs/readme.txt` mà không có entry `docs/`. Vì vậy `JarFile.stream()` phản ánh **entries được lưu trong archive**, không phải một filesystem directory tree đã được bổ sung ngầm.
+However, **there is no guarantee** every JAR contains directory entries for every path prefix; an archive can contain `docs/readme.txt` without a `docs/` entry. Thus `JarFile.stream()` reflects **entries actually stored in the archive**, not an implicitly synthesized filesystem tree.
 
-Một class-file inventory:
+A class-file inventory:
 
 ~~~java
 List<String> classes = jar.stream()
@@ -567,19 +567,19 @@ List<String> classes = jar.stream()
         .toList();
 ~~~
 
-Cách lọc trên chỉ liệt kê entries có tên kết thúc `.class`. Nó **không tự load classes, kiểm tra bytecode, xác minh signatures hoặc tìm Java source files**.
+This filter merely lists entries ending with `.class`. It **does not load classes, inspect bytecode, verify signatures, or locate Java source files**.
 
-## 13. JarFile.stream không đọc byte[] nội dung của mọi entry
+## 13. JarFile.stream Does Not Read byte[] Contents of Every Entry
 
-Đây là hiểu nhầm quan trọng nhất của nguồn JAR:
+This is the single biggest misconception about JAR sources:
 
 ~~~java
 jar.stream().map(JarEntry::getName)
 ~~~
 
-chỉ lấy **metadata tên entry**. Nó không tự động đọc toàn bộ nội dung nén/giải nén của mỗi file.
+only reads **entry name metadata**. It does not automatically read or decompress the contents of every file.
 
-Để đọc bytes, cần truy cập đúng entry:
+To read bytes, access the specific entry:
 
 ~~~java
 JarEntry entry = jar.getJarEntry("docs/readme.txt");
@@ -587,26 +587,26 @@ JarEntry entry = jar.getJarEntry("docs/readme.txt");
 if (entry != null && !entry.isDirectory()) {
     try (InputStream in = jar.getInputStream(entry)) {
         byte[] bytes = in.readAllBytes();
-        // Giải mã bytes theo charset/hợp đồng của định dạng file.
+        // Decode bytes according to the file format's charset/contract.
     }
 }
 ~~~
 
-Đoạn này cần `JarFile` còn mở, imports và xử lý `IOException`. `InputStream.readAllBytes()` có từ Java 9, nên ví dụ yêu cầu Java 9+.
+This snippet requires `JarFile` to still be open, plus imports and `IOException` handling. `InputStream.readAllBytes()` exists since Java 9, so the example requires Java 9+.
 
-**Lưu ý hiệu năng và an toàn:**
+**Performance and safety notes:**
 
-- Đừng `readAllBytes()` vô điều kiện cho entries lớn hoặc không tin cậy; có thể tốn nhiều bộ nhớ.
-- Nếu chỉ cần index tên/metadata, tránh giải nén nội dung.
-- Nếu cần extract entries ra disk, chuẩn hóa và kiểm tra destination path để chống **path traversal/Zip Slip**.
-- Giới hạn tổng dung lượng giải nén, số entries và kích thước file khi xử lý archive không đáng tin.
-- JAR có thể có entries ký số; đọc `JarEntry` trong stream **không tương đương xác nhận nội dung/chuỗi chứng chỉ là đáng tin cậy**.
+- Never call `readAllBytes()` unconditionally on huge or untrusted entries; it can exhaust memory.
+- If you only need a name/metadata index, avoid decompressing contents.
+- When extracting entries to disk, normalize and validate destination paths to prevent **path traversal / Zip Slip**.
+- Enforce limits on total decompressed size, entry count, and individual file size when handling untrusted archives.
+- A JAR may contain signed entries; reading `JarEntry` in a stream **does not verify content integrity or certificate chains**.
 
-Không dùng `JarFile.stream()` như một scanner bảo mật đầy đủ; nó là API duyệt entries, còn chính sách xác minh/bảo mật phải được thiết kế ở tầng riêng.
+Do not treat `JarFile.stream()` as a complete security scanner; it is an entry traversal API, while verification/security policies must be implemented in a separate layer.
 
-## 14. Quản lý vòng đời JarFile: try-with-resources
+## 14. JarFile Lifecycle Management: try-with-resources
 
-`JarFile` triển khai `Closeable/AutoCloseable`, nên có thể và nên dùng:
+`JarFile` implements `Closeable/AutoCloseable`, so you can and should use:
 
 ~~~java
 try (JarFile jar = new JarFile(file)) {
@@ -618,9 +618,9 @@ try (JarFile jar = new JarFile(file)) {
 }
 ~~~
 
-Khi ra khỏi `try`, `jar.close()` được gọi, kể cả nếu code trong block ném exception theo cơ chế try-with-resources.
+Upon leaving `try`, `jar.close()` is invoked, even if code inside the block throws an exception per try-with-resources rules.
 
-### Không đóng JAR trước khi tiêu thụ stream
+### Do Not Close the JAR Before Consuming the Stream
 
 ~~~java
 Stream<JarEntry> entries;
@@ -629,13 +629,13 @@ try (JarFile jar = new JarFile(file)) {
     entries = jar.stream();
 }
 
-// Sai: JarFile đã bị đóng; không nên tiêu thụ stream lúc này.
+// Wrong: JarFile is already closed; do not consume stream here.
 // entries.forEach(System.out::println);
 ~~~
 
-Tạo stream trong block không tự giữ cho `JarFile` sống mãi. `JarFile.stream()` có thể ném `IllegalStateException` nếu JarFile đã đóng; các thao tác lazy tiêu thụ stream sau khi resource bị đóng cũng không có cơ sở an toàn.
+Creating a stream inside the block does not keep `JarFile` alive. `JarFile.stream()` can throw `IllegalStateException` if JarFile is closed; lazy operations consuming the stream after the resource closes have no safe foundation.
 
-**Nguyên tắc:** tiêu thụ stream **trong thời gian JarFile còn mở**. Nếu cần kết quả sau khi đóng archive, materialize thành List/Map/DTO không phụ thuộc handle mở:
+**Rule:** consume the stream **while JarFile remains open**. If results are needed after closing the archive, materialize them into a List/Map/DTO independent of the open handle:
 
 ~~~java
 List<String> names;
@@ -646,39 +646,39 @@ try (JarFile jar = new JarFile(file)) {
             .toList();
 }
 
-// names hiện chứa String độc lập với JarFile.
+// names now holds Strings independent of JarFile.
 ~~~
 
-Không đưa `JarEntry` hay `InputStream` ra ngoài một API mà caller không biết lifetime của chủ sở hữu; nếu cần, tài liệu hóa ownership rõ ràng.
+Never expose a `JarEntry` or `InputStream` outside an API where callers do not know the owner's lifetime; if unavoidable, document ownership clearly.
 
-### Stream.close khác JarFile.close
+### Stream.close Differs from JarFile.close
 
-`Stream` có phương thức `close()`, nhưng **không nên mặc định** `jar.stream().close()` sẽ đóng `JarFile` đã tạo nó. `JarFile` là resource chủ sở hữu cần được đóng bằng `jar.close()` (thường nhờ try-with-resources).
+`Stream` has a `close()` method, but **you must not assume** `jar.stream().close()` closes the `JarFile` that created it. `JarFile` is the owning resource that must be closed via `jar.close()` (typically via try-with-resources).
 
-Nếu một thư viện trả Stream phụ thuộc vào tài nguyên, thiết kế API phải làm rõ **ai đóng cái gì**. Với `JarFile` trực tiếp, giữ handle trong scope là cách đơn giản và rõ ràng nhất.
+If a library returns a resource-backed Stream, the API design must make clear **who closes what**. With `JarFile` directly, keeping the handle scoped locally is the simplest and clearest pattern.
 
-## 15. Multi-release JAR: khi stream() khác versionedStream()
+## 15. Multi-Release JARs: When stream() Differs from versionedStream()
 
-Java hiện đại hỗ trợ **multi-release JAR**, có thể chứa các bản class/resource dưới `META-INF/versions/{N}/...` để cung cấp phiên bản thích hợp theo runtime.
+Modern Java supports **multi-release JARs**, which can contain class/resource variants under `META-INF/versions/{N}/...` to supply versions suited to the runtime.
 
-Hai API khác nhau:
+Two different APIs exist:
 
-| API | Có từ | Ngữ nghĩa |
+| API | Since | Semantics |
 | --- | --- | --- |
-| `JarFile.stream()` | Java 8 | Duyệt các entries vật lý theo central directory |
-| `JarFile.versionedStream()` | Java 10 | Duyệt entries sau khi xét phiên bản phù hợp với cách JarFile được cấu hình |
+| `JarFile.stream()` | Java 8 | Traverses physical entries in central-directory order |
+| `JarFile.versionedStream()` | Java 10 | Traverses entries resolved for the version configured on the JarFile |
 
-`versionedStream()` có thể chọn entry versioned mới nhất thích hợp theo cấu hình multi-release của `JarFile`. Nếu JAR không là multi-release hoặc không được cấu hình để xử lý multi-release, theo Javadoc nó trả cùng nội dung stream như `stream()`.
+`versionedStream()` can select the latest matching versioned entry according to the multi-release configuration of `JarFile`. If the JAR is not multi-release or not configured for multi-release processing, per Javadoc it returns the same stream contents as `stream()`.
 
-Điểm dễ nhầm:
+Easy points to confuse:
 
-- `JarFile.stream()` **không** tự thay mọi `com/example/A.class` bằng phiên bản dành cho runtime khi liệt kê entries vật lý.
-- `JarFile.versionedStream()` chỉ có ý nghĩa khác khi JarFile và archive được cấu hình cho multi-release processing thích hợp.
-- Đừng chỉ thấy tên thư mục `META-INF/versions/17` rồi tự suy rằng runtime đang dùng bản đó; hãy xác định **phiên bản JAR/JDK và cấu hình JarFile**.
-- Nếu mục đích là kiểm kê tất cả entries vật lý trong archive, `stream()` thường hợp lý.
-- Nếu mục đích là nhìn logical/versioned view trên runtime được cấu hình phù hợp, cân nhắc `versionedStream()`.
+- `JarFile.stream()` **does not** automatically swap `com/example/A.class` for a runtime-specific version when listing physical entries.
+- `JarFile.versionedStream()` behaves differently only when both the JarFile and archive are properly configured for multi-release processing.
+- Never see a `META-INF/versions/17` folder and assume the runtime automatically uses that version; verify the **JAR/JDK version and JarFile configuration**.
+- If your goal is auditing all physical entries in the archive, `stream()` is usually appropriate.
+- If your goal is seeing a logical/versioned view for a properly configured runtime, consider `versionedStream()`.
 
-Ví dụ chữ ký (Java 10+):
+Signature example (Java 10+):
 
 ~~~java
 try (JarFile jar = new JarFile(file)) {
@@ -688,20 +688,20 @@ try (JarFile jar = new JarFile(file)) {
 }
 ~~~
 
-Đây là mã minh họa; không nên khẳng định dữ liệu đã “tự động chọn đúng version cho JVM” nếu không kiểm tra cách `JarFile` được khởi tạo. Hãy đọc Javadoc về constructor nhận `Runtime.Version` khi làm việc nghiêm túc với multi-release archives.
+This is illustrative code; do not claim data "automatically picks the right version for the JVM" without checking how `JarFile` was instantiated. Read the Javadoc for the constructor taking `Runtime.Version` when working seriously with multi-release archives.
 
-## 16. Một chương trình Java 17+ chạy độc lập: cả ba nguồn và JAR tạm
+## 16. Standalone Runnable Java 17+ Program: All Three Sources and a Temporary JAR
 
-Chương trình dưới đây **không cần tải thư viện bên ngoài hay chuẩn bị một JAR trước**. Nó tự:
+The following program **requires no external libraries or pre-built JAR**. It automatically:
 
-1. Tách một chuỗi bằng regex đã biên dịch.
-2. Minh họa token rỗng ở giữa và token rỗng cuối bị bỏ.
-3. Đọc các chỉ số bit đang bật.
-4. Tạo tệp JAR thử nghiệm trong thư mục tạm.
-5. Duyệt entry names và đọc bytes của một entry.
-6. Đóng `JarOutputStream`, `JarFile` và `InputStream`; xóa file tạm trong `finally`.
+1. Splits a string using a precompiled regex.
+2. Demonstrates a middle empty token and a dropped trailing empty token.
+3. Reads enabled bit indices.
+4. Creates a test JAR file in the temporary directory.
+5. Traverses entry names and reads bytes of one entry.
+6. Closes `JarOutputStream`, `JarFile`, and `InputStream`; deletes the temp file in `finally`.
 
-Tạo file **`StreamSourcesDemo.java`**:
+Create file **`StreamSourcesDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -806,14 +806,14 @@ public class StreamSourcesDemo {
 }
 ~~~
 
-Chạy với JDK 17+:
+Run with JDK 17+:
 
 ~~~bash
 javac --release 17 StreamSourcesDemo.java
 java StreamSourcesDemo
 ~~~
 
-**Stdout đã được kiểm chứng bằng biên dịch/chạy thực tế:**
+**Stdout verified by actual compilation/execution:**
 
 ~~~text
 tokens=[red, green, blue]
@@ -826,25 +826,25 @@ jar-file-count=2
 readme=hello
 ~~~
 
-### Giải thích cụ thể
+### Detailed Explanation
 
-1. Regex `"\\s*,\\s*"` nhận dấu phẩy kèm whitespace xung quanh. Sau khi tách, khoảng trắng cuối bị loại theo delimiter hoặc `trim`, trailing empty cũng được bỏ nên chỉ còn ba colors.
-2. Với `"a,,b,"`, dấu phẩy liên tiếp tạo token rỗng **ở giữa**, còn dấu phẩy cuối không làm xuất hiện token rỗng cuối.
-3. `bits.stream()` xuất `1`, `4`, `9` theo thứ tự tăng dần, không phụ thuộc thứ tự gọi `set`.
-4. `cardinality()` là `3` vì có đúng ba bit true.
-5. Bộ lọc số lẻ trên **chỉ số** trả `1` và `9`. Nó không kiểm tra “giá trị boolean của bit lẻ” — mọi phần tử trong stream vốn đại diện một bit true.
-6. Tệp JAR tạm có hai directory entries và hai file entries. `filter(!isDirectory())` giữ hai file, sau đó `sorted()` sắp tên theo thứ tự chữ cái.
-7. `JarFile.stream()` mới chỉ đưa ra entries; `jar.getInputStream(readme)` là bước **riêng** để đọc nội dung `"hello"`.
-8. `main` khai báo `throws IOException` nên xử lý hợp lệ các checked exceptions có thể phát sinh từ file I/O và JarFile.
-9. Các resource handles được đóng trong `try-with-resources`; `finally` xóa tệp thử nghiệm kể cả khi xử lý có exception. Trong ứng dụng thực tế, nếu cleanup cũng có thể thất bại, cần xác định chính sách báo lỗi thích hợp.
+1. Regex `"\\s*,\\s*"` matches commas along with surrounding whitespace. After splitting, trailing whitespace is consumed by the delimiter or `trim`, and the trailing empty string is dropped, leaving three colors.
+2. With `"a,,b,"`, consecutive commas create an empty token **in the middle**, while the trailing comma produces no trailing empty token.
+3. `bits.stream()` emits `1`, `4`, `9` in ascending order, independent of the order `set` was called.
+4. `cardinality()` is `3` because there are exactly three true bits.
+5. Filtering odd **indices** returns `1` and `9`. It does not check "boolean value of odd bits" — every element in the stream already represents a true bit.
+6. The temp JAR has two directory entries and two file entries. `filter(!isDirectory())` keeps the two files, then `sorted()` orders names alphabetically.
+7. `JarFile.stream()` only lists entries; `jar.getInputStream(readme)` is a **separate** step to read `"hello"`.
+8. `main` declares `throws IOException`, cleanly handling checked exceptions from file I/O and JarFile.
+9. Resource handles close via `try-with-resources`; `finally` deletes the test file even if an exception occurs. In real applications, if cleanup can also fail, establish an appropriate error-reporting policy.
 
-Ví dụ dùng `List.toList()` từ `Stream.toList()` (Java 16+) và `InputStream.readAllBytes()` (Java 9+), nên lấy **Java 17+** làm baseline. Ba phương thức nguồn `Pattern.splitAsStream`, `BitSet.stream` và `JarFile.stream` đã có từ Java 8 và vẫn còn hoạt động.
+The example uses `Stream.toList()` (Java 16+) and `InputStream.readAllBytes()` (Java 9+), setting **Java 17+** as the baseline. The three source methods `Pattern.splitAsStream`, `BitSet.stream`, and `JarFile.stream` have existed since Java 8 and remain active.
 
-## 17. Khi nào dùng nguồn nào? Ba tình huống thực tế
+## 17. When to Use Which Source? Three Practical Scenarios
 
-### 17.1 Tách văn bản thành token
+### 17.1 Splitting Text into Tokens
 
-Ví dụ dịch vụ phân tích một chuỗi tùy chọn có nhiều delimiter:
+Example service parsing an options string with multiple delimiters:
 
 ~~~java
 Pattern separators = Pattern.compile("[,;|]");
@@ -856,13 +856,13 @@ List<String> options = separators
         .toList();
 ~~~
 
-Kết quả là `[fast, safe, portable, small]`. `String.strip` có từ Java 11. Đoạn này phù hợp khi delimiter có regex rõ, token rỗng không mang nghĩa riêng và không có quoting phức tạp.
+The result is `[fast, safe, portable, small]`. `String.strip` is available since Java 11. This fits when the delimiter has a clear regex, empty tokens carry no special meaning, and no complex quoting exists.
 
-**Không dùng nó cho mọi ngôn ngữ có grammar**. Một parser chuyên biệt thích hợp hơn nếu dữ liệu có escape, nested structures hoặc quy tắc tokenization phức tạp.
+**Do not use it for every grammar-based language**. A dedicated parser is better when data involves escaping, nested structures, or complex tokenization rules.
 
-### 17.2 Lấy các index đang bật từ bitmap
+### 17.2 Extracting Enabled Indices from a Bitmap
 
-Ví dụ có các vị trí cần xử lý:
+Example with positions needing processing:
 
 ~~~java
 BitSet dirtyIndexes = new BitSet();
@@ -874,11 +874,11 @@ int[] pending = dirtyIndexes.stream().toArray();
 // [3, 8]
 ~~~
 
-Sau đó code có thể ánh xạ index sang bảng dữ liệu **đã được kiểm tra bounds**. Ưu điểm là không duyệt các vị trí bit false theo cách tạo một phần tử stream cho từng vị trí.
+Code can then map indices to a **bounds-checked** data table. The advantage is avoiding iterating over false bit positions by emitting a stream element for every slot.
 
-**Không đồng nhất `dirtyIndexes.length()` với số lượng công việc đang chờ**. Sử dụng `cardinality()` hoặc `stream().count()` khi muốn đếm set bits.
+**Do not equate `dirtyIndexes.length()` with pending work count**. Use `cardinality()` or `stream().count()` when counting set bits.
 
-### 17.3 Kiểm kê classes/resources bên trong JAR
+### 17.3 Auditing Classes/Resources Inside a JAR
 
 ~~~java
 try (JarFile jar = new JarFile(path.toFile())) {
@@ -890,21 +890,21 @@ try (JarFile jar = new JarFile(path.toFile())) {
 }
 ~~~
 
-Kết quả phục vụ inventory, audit build artifacts hoặc kiểm tra có entry tên nhất định. Nhưng nó không chứng minh class đó hợp lệ, class có thể load được trong module hiện tại, hay chữ ký số hợp lệ.
+Results support inventorying, auditing build artifacts, or checking for a specific entry name. However, it does not prove a class is valid, loadable in the current module, or validly signed.
 
-**Đặc biệt với multi-release JAR**, physical entry inventory và logical runtime-selected entries có thể khác nhau. Hãy xác định đúng mục tiêu trước khi chọn `stream()` hay `versionedStream()`.
+**Especially with multi-release JARs**, physical entry inventory and logical runtime-selected entries can differ. Clarify your goal before choosing `stream()` vs. `versionedStream()`.
 
-## 18. Sự khác nhau về lazy evaluation và resource ownership
+## 18. Differences in Lazy Evaluation and Resource Ownership
 
-Cả ba API trả về Stream và cùng tuân theo quy tắc **single-use** của pipeline: một Stream sau terminal operation không thể tùy ý tiêu thụ lần thứ hai. Nhưng tài nguyên gốc của chúng khác nhau:
+All three APIs return Streams and obey the **single-use** pipeline rule: a Stream after a terminal operation cannot be arbitrarily consumed a second time. Yet their underlying resources differ:
 
-| Nguồn | Đặc tính cần bảo vệ | Cách bảo vệ |
+| Source | Property to protect | How to protect |
 | --- | --- | --- |
-| `Pattern.splitAsStream` | `CharSequence` mutable không được đổi trong terminal | Dùng `String` snapshot hoặc giữ input ổn định |
-| `BitSet.stream` | `BitSet` không được sửa trong terminal | Snapshot/synchronization khi cần |
-| `JarFile.stream` | `JarFile` phải còn mở khi duyệt; file handle cần đóng | `try-with-resources` và terminal trong scope |
+| `Pattern.splitAsStream` | Mutable `CharSequence` must not change during terminal | Use a `String` snapshot or keep input stable |
+| `BitSet.stream` | `BitSet` must not be modified during terminal | Snapshot/synchronize when needed |
+| `JarFile.stream` | `JarFile` must stay open during traversal; file handle must close | `try-with-resources` and terminal inside scope |
 
-Ví dụ sai:
+Wrong example:
 
 ~~~java
 Stream<JarEntry> stream;
@@ -913,34 +913,34 @@ try (JarFile jar = new JarFile(file)) {
     stream = jar.stream();
 }
 
-// Jar đã bị đóng: không tiêu thụ stream bên ngoài scope.
+// Jar is already closed: do not consume stream outside scope.
 long count = stream.count();
 ~~~
 
-Đoạn trên là **mã minh họa lỗi**, không phải chương trình nên chạy. Việc pipeline lazy khiến lifecycle đặc biệt quan trọng: chỉ có object `Stream` không chứng minh nguồn dữ liệu vẫn khả dụng.
+This snippet is **error-illustration code**, not a program to run. Pipeline laziness makes lifecycle crucial: merely holding a `Stream` object does not mean the underlying data source remains available.
 
-### Không dùng lại Stream đã tiêu thụ
+### Do Not Reuse a Consumed Stream
 
 ~~~java
 IntStream indices = bits.stream();
 
 long count = indices.count();
 
-// Sai: cùng stream đã bị consume.
+// Wrong: same stream already consumed.
 // int sum = indices.sum();
 ~~~
 
-Nếu cần hai kết quả từ cùng BitSet ổn định, gọi `bits.stream()` **hai lần** hoặc thu thập dữ liệu một lần rồi tính tiếp; nếu nguồn mutable, tính nhất quán giữa hai lần duyệt còn phụ thuộc có ai sửa nguồn ở giữa không.
+If you need two results from the same stable BitSet, call `bits.stream()` **twice** or collect once and compute from the result; if the source is mutable, consistency across two passes also depends on whether anything mutates the source in between.
 
-## 19. Stream operations và ảnh hưởng đến thứ tự
+## 19. Stream Operations and Impact on Ordering
 
-Không được lẫn **thứ tự nguồn** với **thứ tự callback chạy trong parallel pipeline**.
+Do not confuse **source order** with **callback execution order in a parallel pipeline**.
 
-- `Pattern.splitAsStream` sinh các đoạn theo thứ tự văn bản.
-- `BitSet.stream` sinh indices từ nhỏ đến lớn.
-- `JarFile.stream` là ordered stream theo thứ tự central directory.
+- `Pattern.splitAsStream` emits tokens in text order.
+- `BitSet.stream` emits indices from lowest to highest.
+- `JarFile.stream` is ordered by central directory order.
 
-Khi dùng:
+When running:
 
 ~~~java
 List<String> out = pattern
@@ -949,13 +949,13 @@ List<String> out = pattern
         .toList();
 ~~~
 
-ordered stream và transformations phù hợp tạo kết quả theo encounter order. Nhưng nếu chuyển sang `parallel()` rồi dùng `forEach(System.out::println)`, **thứ tự những dòng in không được bảo đảm**.
+an ordered stream and compatible transformations produce results in encounter order. However, if you switch to `parallel()` and call `forEach(System.out::println)`, **print line order is not guaranteed**.
 
-Với JarFile, không nên dùng parallel processing để thực hiện I/O đọc từng entry qua **cùng một resource đang sở hữu file handle** nếu chưa đánh giá kỹ thread-safety, hiệu năng, memory usage và failure semantics. Đặc biệt không dựa vào `parallel()` như một cách “tự động đọc nhanh hơn” archive nén.
+With `JarFile`, do not use parallel processing to perform entry I/O reads through **the same resource owning the file handle** without carefully evaluating thread safety, performance, memory usage, and failure semantics. In particular, never rely on `parallel()` as an automatic way to "read compressed archives faster."
 
-### Short-circuit ảnh hưởng phần dữ liệu được đọc
+### Short-Circuiting Affects How Much Data Is Read
 
-Ví dụ:
+Example:
 
 ~~~java
 Optional<String> firstClass = jar.stream()
@@ -964,117 +964,117 @@ Optional<String> firstClass = jar.stream()
         .findFirst();
 ~~~
 
-Stream có thể dừng khi tìm được class entry đầu tiên theo encounter order. Nếu cần **mọi** class entries, đừng dùng `findFirst()`. Nếu chỉ muốn kiểm tra có ít nhất một entry, dùng `anyMatch(...)` sẽ thể hiện ý định rõ.
+The stream can stop upon finding the first class entry in encounter order. If **all** class entries are needed, do not use `findFirst()`. If you only want to check whether at least one entry exists, `anyMatch(...)` expresses that intent clearly.
 
-Không đặt side effects bắt buộc vào `peek` rồi chờ `count` hoặc `findFirst` luôn thực hiện chúng. Stream API cho phép tối ưu hóa và short-circuiting trong phạm vi hợp đồng.
+Never place mandatory side effects in `peek` expecting `count` or `findFirst` to always execute them. The Stream API allows optimizations and short-circuiting within contractual bounds.
 
-## 20. Lỗi thường gặp và cách tránh
+## 20. Common Mistakes and How to Avoid Them
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `Pattern.compile(".")` để tách dấu chấm literal | Regex `.` khớp ký tự bất kỳ | `Pattern.quote(".")` hoặc escape đúng |
-| Coi `splitAsStream` là parser CSV hoàn chỉnh | Sai với quoted fields, newline/escape | Dùng CSV parser phù hợp |
-| Mong trailing empty strings được giữ | Mất cột trống cuối | Chọn `Pattern.split(input, -1)` hoặc parser chuyên biệt |
-| Xóa mọi empty token bằng `filter` mà không xét nghiệp vụ | Mất vị trí cột trống ở giữa | Giữ token rỗng nếu có nghĩa |
-| Sửa `StringBuilder` trong khi terminal split đang chạy | Kết quả không xác định | Snapshot thành String |
-| Coi `BitSet.stream()` là `Stream<Boolean>` | Nhầm nghĩa phần tử | Nhớ đây là `IntStream` của set-bit indices |
-| Dùng `length()` để đếm bit true | Sai số lượng | `cardinality()` |
-| Dùng `size()` làm số set bits | Nhầm capacity | `cardinality()` |
-| Sửa BitSet trong callback/trong khi terminal đang chạy | Kết quả undefined | Bất biến/snapshot trong lúc duyệt |
-| Dùng index của BitSet truy cập List không kiểm tra bounds | Có thể `IndexOutOfBoundsException` | Đồng bộ miền chỉ số với collection |
-| Quên `isDirectory()` khi đếm file JAR | Đếm cả directory entries | Lọc trước khi count |
-| Coi `JarFile.stream()` là Stream byte arrays | Không đọc nội dung như kỳ vọng | Dùng `getInputStream(entry)` |
-| Đóng JarFile rồi mới dùng stream | Resource đã đóng | Tiêu thụ stream bên trong `try` |
-| Chỉ close Stream, không close JarFile | Có thể rò file handle | Đóng JarFile bằng try-with-resources |
-| Coi JarFile stream order là alphabetical | Listing không theo ý muốn | `sorted()` nếu cần |
-| Coi `stream()` và `versionedStream()` giống nhau trên mọi multi-release JAR | Nhầm physical/logical view | Kiểm tra cấu hình và phiên bản JDK |
-| `readAllBytes()` mọi entry của untrusted JAR | Rủi ro memory/zip bomb | Giới hạn kích thước, stream bytes có kiểm soát |
-| Extract entry trực tiếp theo tên không kiểm tra path | Path traversal | Normalize/validate destination path |
-| Dùng stream đã có terminal operation lần hai | `IllegalStateException` hoặc lạm dụng stream | Tạo stream mới khi nguồn còn hợp lệ |
+| `Pattern.compile(".")` to split literal dots | Regex `.` matches any character | `Pattern.quote(".")` or proper escaping |
+| Treating `splitAsStream` as a full CSV parser | Fails on quoted fields, newlines/escapes | Use a proper CSV parser |
+| Expecting trailing empty strings to be kept | Drops trailing empty columns | Pick `Pattern.split(input, -1)` or dedicated parser |
+| Removing all empty tokens via `filter` without checking domain | Shifts middle blank columns | Keep empty tokens if meaningful |
+| Modifying `StringBuilder` during terminal split | Undefined results | Snapshot to `String` |
+| Treating `BitSet.stream()` as `Stream<Boolean>` | Misinterprets elements | Remember it is an `IntStream` of set-bit indices |
+| Using `length()` to count true bits | Wrong count | `cardinality()` |
+| Using `size()` as set bit count | Confuses capacity | `cardinality()` |
+| Mutating BitSet inside callback / during terminal | Undefined results | Keep immutable/snapshot during traversal |
+| Using BitSet index to access List without bounds checks | Risk of `IndexOutOfBoundsException` | Synchronize index range with collection |
+| Forgetting `isDirectory()` when counting JAR files | Counts directory entries too | Filter before counting |
+| Treating `JarFile.stream()` as a stream of byte arrays | Does not read file contents as expected | Use `getInputStream(entry)` separately |
+| Closing JarFile before consuming stream | Resource already closed | Consume stream inside `try` |
+| Closing only Stream without closing JarFile | Leaks file handle | Close JarFile via try-with-resources |
+| Treating JarFile stream order as alphabetical | Listing is in unexpected order | `sorted()` when needed |
+| Treating `stream()` and `versionedStream()` as identical on all multi-release JARs | Confuses physical/logical views | Check JarFile config and JDK version |
+| `readAllBytes()` on every entry of an untrusted JAR | Memory/zip-bomb risk | Cap sizes, stream bytes safely |
+| Extracting entries directly by name without path checks | Path traversal | Normalize/validate destination paths |
+| Reusing a stream after a terminal operation | `IllegalStateException` or stream misuse | Create a fresh stream while source is valid |
 
-## 21. Hỏi đáp nhanh
+## 21. Quick Q&A
 
-**Hỏi:** `Pattern.splitAsStream("a,b")` trả array hay Stream?
+**Q:** Does `Pattern.splitAsStream("a,b")` return an array or a Stream?
 
-**Đáp:** `Stream<String>`. Muốn array, dùng `toArray(String[]::new)`. Muốn List, dùng `toList()` ở Java 16+.
+**A:** `Stream<String>`. To get an array, use `toArray(String[]::new)`. For a List, use `toList()` on Java 16+.
 
-**Hỏi:** Vì sao `splitAsStream("a,b,")` không có token rỗng cuối?
+**Q:** Why does `splitAsStream("a,b,")` have no trailing empty token?
 
-**Đáp:** Javadoc quy định loại bỏ trailing empty strings; khác với `Pattern.split(input, -1)`.
+**A:** The Javadoc specifies trailing empty strings are discarded, unlike `Pattern.split(input, -1)`.
 
-**Hỏi:** Có thể dùng regex `,` để tách đúng mọi dữ liệu CSV không?
+**Q:** Can regex `,` properly split all CSV data?
 
-**Đáp:** Không nếu dữ liệu có trường đặt trong dấu ngoặc kép và dấu phẩy bên trong field; dùng parser định dạng CSV.
+**A:** No if fields are quoted and contain commas inside fields; use a CSV format parser.
 
-**Hỏi:** `BitSet.stream()` trả `true` và `false`?
+**Q:** Does `BitSet.stream()` return `true` and `false`?
 
-**Đáp:** Không. Nó trả **các chỉ số có bit true** dưới dạng `IntStream`.
+**A:** No. It returns **the indices of true bits** as an `IntStream`.
 
-**Hỏi:** `bits.stream().count()` có bằng `bits.length()`?
+**Q:** Does `bits.stream().count()` equal `bits.length()`?
 
-**Đáp:** Không nói chung. `count` bằng số set bits, tức `cardinality()`, khi nguồn ổn định.
+**A:** Not in general. `count` equals the number of set bits, i.e., `cardinality()`, when the source is stable.
 
-**Hỏi:** BitSet thay đổi giữa lúc tạo Stream và lúc terminal có được không?
+**Q:** Can BitSet change between creating the Stream and running the terminal operation?
 
-**Đáp:** Nó dùng late-binding; không nên coi stream là snapshot. Điều đặc biệt cần tránh là **thay đổi BitSet trong khi terminal operation đang chạy**, vì kết quả undefined.
+**A:** It uses late-binding; do not treat the stream as a snapshot. What must especially be avoided is **modifying BitSet while the terminal operation is running**, as results are undefined.
 
-**Hỏi:** JarFile.stream trả Java classes đã load?
+**Q:** Does JarFile.stream return loaded Java classes?
 
-**Đáp:** Không. Nó trả `JarEntry` trong archive, có thể gồm tệp `.class`, resources và directory entries. Nó không tự load class.
+**A:** No. It returns `JarEntry` objects in the archive, which may include `.class` files, resources, and directory entries. It does not load classes.
 
-**Hỏi:** Stream JarFile có tự đóng JAR?
+**Q:** Does JarFile's Stream close the JAR automatically?
 
-**Đáp:** Không nên giả định như vậy. Đóng resource chủ sở hữu `JarFile` bằng `try-with-resources`.
+**A:** Do not assume so. Close the owning `JarFile` resource using `try-with-resources`.
 
-**Hỏi:** Muốn liệt kê classes cho runtime từ multi-release JAR thì luôn dùng `stream()`?
+**Q:** To list classes for the runtime from a multi-release JAR, should you always use `stream()`?
 
-**Đáp:** Không. `stream()` liệt kê physical entries; `versionedStream()` có thể phù hợp với logical versioned view nếu JarFile được cấu hình multi-release đúng.
+**A:** No. `stream()` lists physical entries; `versionedStream()` can fit a logical versioned view when JarFile is configured properly for multi-release.
 
-## 22. Bài tập thực hành
+## 22. Practice Exercises
 
-**Bài 1 — Tách đúng delimiter.** Tách `"api.example.com"` theo dấu chấm literal bằng `Pattern.quote(".")`. Kết quả mong đợi: `[api, example, com]`.
+**Exercise 1 — Split on the right delimiter.** Split `"api.example.com"` on a literal dot using `Pattern.quote(".")`. Expected result: `[api, example, com]`.
 
-**Bài 2 — Token rỗng.** Với `"x,,y,"`, dùng `Pattern.compile(",").splitAsStream(...)`. Dự đoán các token và giải thích vì sao token cuối không xuất hiện.
+**Exercise 2 — Empty tokens.** Given `"x,,y,"`, use `Pattern.compile(",").splitAsStream(...)`. Predict the tokens and explain why the trailing token does not appear.
 
-**Bài 3 — Giữ cột rỗng.** Hãy dùng `Pattern.split(text, -1)` để giữ cả trailing empty fields của `"x,y,"`. So sánh với `splitAsStream`.
+**Exercise 3 — Keeping empty columns.** Use `Pattern.split(text, -1)` to keep trailing empty fields of `"x,y,"`. Compare with `splitAsStream`.
 
-**Bài 4 — Regex zero-width.** Với `Pattern.compile("(?=a)")` và input `"abc"`, giải thích vì sao không có empty token đứng đầu.
+**Exercise 4 — Zero-width regex.** With `Pattern.compile("(?=a)")` and input `"abc"`, explain why there is no leading empty token.
 
-**Bài 5 — Input mutable.** Viết một ví dụ sử dụng `StringBuilder` làm `CharSequence` cho `splitAsStream`. Vì sao không được sửa nó trong terminal? Viết lại bằng `toString()` snapshot.
+**Exercise 5 — Mutable input.** Write an example passing a `StringBuilder` as `CharSequence` to `splitAsStream`. Why must it not be modified during the terminal operation? Rewrite using a `toString()` snapshot.
 
-**Bài 6 — Bit indices.** Tạo `BitSet` và set chỉ số `0`, `3`, `8`. In `bits.stream().toArray()` và `bits.cardinality()`. Giải thích khác nhau giữa số phần tử và `length()`.
+**Exercise 6 — Bit indices.** Create a `BitSet` and set indices `0`, `3`, `8`. Print `bits.stream().toArray()` and `bits.cardinality()`. Explain the difference between element count and `length()`.
 
-**Bài 7 — Ánh xạ từ index sang object.** Có `List<String> students` và `BitSet selected`. Viết `selected.stream().mapToObj(students::get).toList()`, đồng thời bảo đảm tất cả indices nằm trong phạm vi hợp lệ.
+**Exercise 7 — Mapping indices to objects.** Given `List<String> students` and `BitSet selected`, write `selected.stream().mapToObj(students::get).toList()`, while ensuring all indices stay within valid bounds.
 
-**Bài 8 — Không sửa nguồn.** Viết đoạn cố ý sai thay đổi `BitSet` trong `forEach`, rồi sửa bằng clone/snapshot và tách rõ bước cập nhật sau traversal.
+**Exercise 8 — Non-interference.** Write an intentionally broken snippet modifying `BitSet` inside `forEach`, then fix it with clone/snapshot and separate the update step after traversal.
 
-**Bài 9 — Kiểm kê JAR.** Dùng `JarFile.stream` để lấy List các tên entry kết thúc `.class` theo thứ tự từ điển; không đọc bytes nếu chỉ cần tên.
+**Exercise 9 — JAR inventory.** Use `JarFile.stream` to obtain a List of entry names ending in `.class` in lexicographical order, without reading bytes if only names are needed.
 
-**Bài 10 — Resource scope.** Tạo JAR tạm, dùng `try-with-resources` cho cả `JarOutputStream` lẫn `JarFile`. Vì sao phải tiêu thụ `jar.stream()` trong khi JarFile còn mở?
+**Exercise 10 — Resource scope.** Create a temp JAR using `try-with-resources` for both `JarOutputStream` and `JarFile`. Why must `jar.stream()` be consumed while JarFile is open?
 
-**Bài 11 — Multi-release.** Nêu tình huống `JarFile.stream()` và `JarFile.versionedStream()` có thể khác. Vì sao cấu hình versioned processing quan trọng?
+**Exercise 11 — Multi-release.** Describe a scenario where `JarFile.stream()` and `JarFile.versionedStream()` can differ. Why does configuring versioned processing matter?
 
-**Bài 12 — Thiết kế an toàn.** Một dịch vụ tải JAR do người dùng cung cấp và trích xuất resources. Xác định ít nhất bốn kiểm tra ngoài việc gọi `JarFile.stream()`: giới hạn dung lượng, kiểm tra entry paths, đóng resource và xác thực định dạng/chính sách tin cậy.
+**Exercise 12 — Secure design.** A service accepts user-uploaded JARs and extracts resources. Identify at least four checks beyond calling `JarFile.stream()`: size limits, entry path validation, resource closing, and format/trust policy verification.
 
-## 23. Tổng kết trọng tâm
+## 23. Key Takeaways
 
-- **`Pattern.splitAsStream`** tách `CharSequence` theo regex thành `Stream<String>`. Nó giữ thứ tự token, loại bỏ trailing empty strings, phân biệt positive-width và zero-width match ở đầu, và không tự thực hiện CSV parsing phức tạp.
-- **`BitSet.stream`** trả `IntStream` các **chỉ số set bits theo thứ tự tăng dần**. Số phần tử bằng `cardinality()` khi nguồn ổn định; stream late-binding và không được sửa BitSet trong terminal operation.
-- **`JarFile.stream`** trả ordered `Stream<JarEntry>` theo **central-directory order**, không phải nội dung bytes hay Java classes đã load. Lọc `isDirectory` nếu chỉ cần file entries.
-- **`JarFile` sở hữu tài nguyên**; dùng `try-with-resources` và tiêu thụ Stream khi archive còn mở. Muốn đọc nội dung dùng `getInputStream` riêng và đóng stream ấy.
-- **`JarFile.versionedStream` (Java 10+)** dành cho view versioned khi multi-release JAR được cấu hình phù hợp; không đồng nhất với physical stream trong mọi trường hợp.
-- Cả ba phương thức nguồn đã có từ Java 8 và **vẫn là API hợp lệ trong Java hiện đại**; chương trình chính chọn Java 17+ để tận dụng `Stream.toList()` và `InputStream.readAllBytes()`.
+- **`Pattern.splitAsStream`** splits a `CharSequence` by regex into a `Stream<String>`. It preserves token order, drops trailing empty strings, distinguishes leading positive-width vs. zero-width matches, and does not perform complex CSV parsing.
+- **`BitSet.stream`** returns an `IntStream` of **set-bit indices in ascending order**. Element count equals `cardinality()` when the source is stable; the stream is late-binding and BitSet must not be mutated during a terminal operation.
+- **`JarFile.stream`** returns an ordered `Stream<JarEntry>` in **central-directory order**, not byte contents or loaded Java classes. Filter `isDirectory` if only file entries are wanted.
+- **`JarFile` owns an open resource**; use `try-with-resources` and consume the Stream while the archive is open. To read contents, call `getInputStream` separately and close that stream.
+- **`JarFile.versionedStream` (Java 10+)** targets a versioned view when a multi-release JAR is appropriately configured; it is not identical to the physical stream in all cases.
+- All three source methods have existed since Java 8 and **remain valid APIs in modern Java**; the main program selects Java 17+ to use `Stream.toList()` and `InputStream.readAllBytes()`.
 
-## 24. Tài liệu chính thức
+## 24. Official Documentation
 
 1. Java SE 26 Javadoc — `Pattern.splitAsStream(CharSequence)`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html#splitAsStream(java.lang.CharSequence)
 2. Java SE 26 Javadoc — `BitSet.stream()`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/BitSet.html#stream()
 3. Java SE 26 Javadoc — `JarFile.stream()`, `JarFile.versionedStream()`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/jar/JarFile.html
 4. Java SE 17 Javadoc — `Pattern`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/regex/Pattern.html
 5. Java SE 17 Javadoc — `BitSet`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/BitSet.html
-6. Java SE 17 Javadoc — `JarFile` và `JarEntry`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/jar/JarFile.html
-7. Java SE 17 Javadoc — `IntStream` và `Stream`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/IntStream.html và https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html
-8. Java SE 25 JAR File Specification — phần multi-release JAR: https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html
+6. Java SE 17 Javadoc — `JarFile` and `JarEntry`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/jar/JarFile.html
+7. Java SE 17 Javadoc — `IntStream` and `Stream`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/IntStream.html and https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/stream/Stream.html
+8. Java SE 25 JAR File Specification — multi-release JAR section: https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html
 9. Java SE 17 Javadoc — `JarOutputStream`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/jar/JarOutputStream.html
 
-Khi chọn một Stream source, đừng chỉ xem tên phương thức `stream()`. Hãy luôn hỏi: **mỗi phần tử biểu diễn điều gì, nguồn có thể thay đổi hay không, encounter order là gì, và ai chịu trách nhiệm đóng tài nguyên?** Ba câu hỏi đó quyết định cách dùng `Pattern.splitAsStream`, `BitSet.stream` và `JarFile.stream` đúng, an toàn và dễ bảo trì.
+When picking a Stream source, do not just look at the method name `stream()`. Always ask: **what does each element represent, can the source mutate, what is the encounter order, and who is responsible for closing resources?** Those questions determine how to use `Pattern.splitAsStream`, `BitSet.stream`, and `JarFile.stream` accurately, safely, and maintainably.

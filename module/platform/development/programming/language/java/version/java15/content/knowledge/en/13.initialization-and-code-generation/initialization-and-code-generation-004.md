@@ -1,43 +1,43 @@
-# Static initializer và vòng lặp phụ thuộc khởi tạo trong Java 15+
+# Static Initializers and Circular Initialization Dependencies in Java 15+
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi một chương trình Java tải các lớp mới hoặc **sinh class file tại runtime**, chúng ta cần phân biệt rõ việc **định nghĩa lớp (define)**, **liên kết (link)** và **khởi tạo (initialize)**. Một lớp đã được JVM biết đến **chưa chắc đã chạy `static { ... }`**. Việc gọi các trường/phương thức static có thể kích hoạt class initialization; nếu initializer của A lại dùng B và initializer của B lại dùng A, ta có **vòng lặp phụ thuộc khởi tạo (circular initialization dependency)**.
+When a Java program loads new classes or **generates class files at runtime**, we must clearly distinguish **defining a class**, **linking**, and **initializing**. A class known to the JVM **has not necessarily executed `static { ... }`**. Accessing static fields or methods can trigger class initialization; if A's initializer uses B and B's initializer uses A, we have a **circular initialization dependency**.
 
-Từ Java 15, `MethodHandles.Lookup.defineHiddenClass(byte[], boolean, ClassOption...)` bổ sung một tình huống thực tế: framework có thể tạo nhiều **hidden classes** từ class-file bytes và lựa chọn khởi tạo ngay hay để tới lần dùng đầu tiên. Vì vậy, bài học kết hợp **quy tắc Java Language Specification hiện hành** với API **hidden class** chính thức của Java 15+.
+Since Java 15, `MethodHandles.Lookup.defineHiddenClass(byte[], boolean, ClassOption...)` introduces a practical scenario: frameworks can create multiple **hidden classes** from class-file bytes and choose whether to initialize immediately or defer until first use. Accordingly, this lesson combines **current Java Language Specification rules** with the official **hidden class** API of Java 15+.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **loading / linking / preparation / initialization** và thứ tự chạy static field initializer, static block.
-2. Biết lúc nào `<clinit>` được kích hoạt, lúc nào `SomeClass.class` hoặc đọc `.class` **không** chạy static initializer.
-3. Giải thích một vòng A → B → A trong **cùng thread** vì sao có thể đọc **giá trị mặc định** thay vì gây đệ quy vô hạn.
-4. Nhận biết tình huống **deadlock giữa nhiều thread** khi chúng đang khởi tạo những lớp phụ thuộc chéo.
-5. Dùng `defineHiddenClass(bytes, true/false)`, `Lookup.ensureInitialized(Class<?>)` và `MethodHandle` đúng cách.
-6. Xử lý `ExceptionInInitializerError` / `NoClassDefFoundError` và thiết kế sinh mã tránh initialization cycle.
+1. Distinguish **loading / linking / preparation / initialization** and the execution order of static field initializers and static blocks.
+2. Know when `<clinit>` is triggered and when `SomeClass.class` or reading `.class` bytes **does not** run the static initializer.
+3. Explain why an A → B → A cycle on the **same thread** can read a **default value** instead of causing infinite recursion.
+4. Recognize **deadlock situations across multiple threads** when they initialize mutually dependent classes.
+5. Use `defineHiddenClass(bytes, true/false)`, `Lookup.ensureInitialized(Class<?>)`, and `MethodHandle` properly.
+6. Handle `ExceptionInInitializerError` / `NoClassDefFoundError` and design code generation to avoid initialization cycles.
 
-Bài chỉ dùng cơ chế Java vẫn được hỗ trợ. Không dùng `Unsafe.defineAnonymousClass` hay các API nội bộ, không cần preview và không yêu cầu triển khai ứng dụng mới trên runtime Java 15 đã hết vòng đời hỗ trợ.
+This lesson uses only supported Java mechanisms. It does not use `Unsafe.defineAnonymousClass` or internal APIs, requires no preview features, and does not require deploying new applications on an end-of-life Java 15 runtime.
 
-## 2. Bốn giai đoạn của vòng đời lớp
+## 2. Four Stages of a Class Lifecycle
 
-### 2.1. Loading — JVM tìm hoặc nhận định nghĩa lớp
+### 2.1. Loading — How the JVM Locates or Receives a Class Definition
 
-Một lớp thông thường có thể được class loader nạp từ `.class`/JAR. Với hidden class, `MethodHandles.Lookup.defineHiddenClass` nhận **mảng byte `ClassFile` hợp lệ** và nhờ JVM định nghĩa một lớp không có binary name tra cứu như lớp thường.
+An ordinary class can be loaded by a class loader from `.class`/JAR files. For hidden classes, `MethodHandles.Lookup.defineHiddenClass` takes a **valid `ClassFile` byte array** and asks the JVM to define a class without a discoverable binary name like a normal class.
 
-**Loading hoặc định nghĩa chưa đồng nghĩa với chạy code trong static initializer.** Việc đọc resource bằng `Class.getResourceAsStream(...)` chỉ lấy bytes, bản thân thao tác đọc **không** thực thi `<clinit>` của lớp nằm trong resource.
+**Loading or defining does not mean running code in the static initializer.** Reading a resource via `Class.getResourceAsStream(...)` only reads bytes; the read operation itself **does not** execute `<clinit>` of the class inside the resource.
 
-### 2.2. Linking — verification, preparation và resolution
+### 2.2. Linking — Verification, Preparation, and Resolution
 
-Trước khi một lớp được sử dụng, JVM phải kiểm tra và chuẩn bị cấu trúc của lớp:
+Before a class can be used, the JVM must verify and prepare the class's structures:
 
-- **Verification:** xác minh tính hợp lệ của class file/bytecode theo quy tắc JVM.
-- **Preparation:** cấp trạng thái cho các trường static và gán **giá trị mặc định** ban đầu: `0` cho `int`, `false` cho `boolean`, `null` cho biến tham chiếu. Các constant variables có quy tắc xử lý riêng.
-- **Resolution:** phân giải các symbolic references tới class/field/method khác; một số bước phân giải có thể thực hiện một cách **lười** khi thực sự cần.
+- **Verification:** verifies the validity of the class file/bytecode per JVM rules.
+- **Preparation:** allocates state for static fields and assigns initial **default values**: `0` for `int`, `false` for `boolean`, `null` for reference variables. Constant variables have separate handling rules.
+- **Resolution:** resolves symbolic references to other classes/fields/methods; some resolution steps can be performed **lazily** when actually needed.
 
-Sự thật quan trọng nhất của bài: **giá trị mặc định tồn tại trước khi initializer gán giá trị bạn viết trong source**. Với `static int x = compute();`, `x` ban đầu có thể ở trạng thái `0` trong quá trình preparation; giá trị trả từ `compute()` chỉ được gán khi initialization chạy đến khai báo đó.
+The most important fact in this lesson: **default values exist before the initializer assigns the values you wrote in source code**. For `static int x = compute();`, `x` initially holds `0` during preparation; the value returned by `compute()` is assigned only when initialization reaches that declaration.
 
-### 2.3. Initialization — thực thi `<clinit>`
+### 2.3. Initialization — Executing `<clinit>`
 
-Java compiler tổng hợp phần khởi tạo static thành công việc tương đương một phương thức JVM đặc biệt tên `<clinit>`. Nó gồm những biểu thức khởi tạo trường static và các block `static { ... }` được sắp xếp theo **thứ tự xuất hiện trong source**.
+The Java compiler synthesizes static initialization into work equivalent to a special JVM method named `<clinit>`. It consists of static field initializer expressions and `static { ... }` blocks ordered by their **textual appearance in source**.
 
 ```java
 class Registry {
@@ -54,7 +54,7 @@ class Registry {
 }
 ```
 
-Đây là **lớp minh họa**, chưa có `main`. Khi một thao tác hợp lệ kích hoạt `Registry` initialization, thứ tự in là:
+This is an **illustrative class**, without a `main` method. When a valid operation triggers `Registry` initialization, the print order is:
 
 ```text
 first=1
@@ -62,43 +62,43 @@ block
 second=2
 ```
 
-Không diễn giải việc class loader đọc file `Registry.class` là chắc chắn sẽ in các dòng trên. Phải có **điều kiện kích hoạt khởi tạo**.
+Do not interpret a class loader reading `Registry.class` as guaranteed to print these lines. There must be an **initialization trigger condition**.
 
-### 2.4. Khởi tạo class chỉ một lần cho một identity
+### 2.4. Class Initialization Happens Once per Identity
 
-Trong trạng thái bình thường, mỗi **class identity trên JVM** được khởi tạo thành công **một lần**, không phải một lần trên mỗi biến tham chiếu hay mỗi method call. Class identity phụ thuộc cách định nghĩa lớp/loader; hai hidden classes được định nghĩa **hai lần từ cùng bytes** vẫn là **hai class khác nhau**, mỗi lớp có static state và initialization riêng.
+Under normal conditions, each **class identity in the JVM** is successfully initialized **once**, not once per reference variable or per method call. Class identity depends on how the class/loader is defined; two hidden classes defined **twice from the same bytes** are still **two distinct classes**, each with its own static state and initialization.
 
-Khi initializer hoàn thành, các thread khác có thể tiếp tục sử dụng class đã khởi tạo. Nếu initializer thất bại, class identity ấy chuyển sang trạng thái **erroneous**, không được tự thử lại `<clinit>` ở lần truy cập kế tiếp.
+When the initializer finishes, other threads can proceed to use the initialized class. If the initializer fails, that class identity transitions to the **erroneous** state and `<clinit>` will not be retried automatically on subsequent accesses.
 
-## 3. Khi nào Java thực sự chạy static initializer?
+## 3. When Does Java Actually Run a Static Initializer?
 
-Theo JLS `12.4.1`, những tác vụ thường kích hoạt initialization của lớp liên quan gồm:
+According to JLS `12.4.1`, operations that typically trigger initialization of the relevant class include:
 
-| Thao tác | Có thể kích hoạt khởi tạo? | Ghi chú |
+| Operation | Can trigger initialization? | Notes |
 | --- | --- | --- |
-| `new SomeClass()` | **Có** | Class cần được khởi tạo trước khi tạo instance |
-| Gọi phương thức `static` được khai báo trong class | **Có** | Ví dụ `SomeClass.run()` |
-| Đọc/ghi trường `static` không phải constant variable | **Có** | Ví dụ `SomeClass.counter` |
-| Đọc hằng compile-time `static final int LIMIT = 10;` | **Thông thường không** | Giá trị **constant variable** có thể được inline, không tạo active use khởi tạo lớp khai báo |
-| Đánh giá `SomeClass.class` | **Không tự nó** | Lấy đối tượng `Class<?>` không tương đương khởi tạo |
-| `Class.forName("pkg.SomeClass")` | **Có**, với named class và phương thức một tham số | Cách này khác việc chỉ lấy metadata |
-| `Class.forName(name, false, loader)` | **Không yêu cầu khởi tạo ngay** | Áp dụng cho named class; `false` là cờ initialize |
-| Đọc `SomeClass.class` như **resource bytes** | **Không tự nó** | `getResourceAsStream` chỉ đọc dữ liệu binary |
-| `Lookup.defineHiddenClass(bytes, true)` | **Có** | JVM định nghĩa và khởi tạo hidden class trước khi trả về |
-| `Lookup.defineHiddenClass(bytes, false)` | **Chưa khởi tạo chỉ vì lời gọi** | Class được định nghĩa, liên kết; một active use về sau vẫn khởi tạo |
-| `Lookup.ensureInitialized(targetClass)` | **Có**, nếu chưa khởi tạo | API Java 15+, yêu cầu class có thể truy cập bởi Lookup |
-| Gọi `MethodHandle` trỏ tới phương thức static của lớp chưa khởi tạo | **Có** | Lần invoke handle là active use; chỉ tạo handle chưa nhất thiết khởi tạo |
+| `new SomeClass()` | **Yes** | The class must be initialized before creating an instance |
+| Calling a `static` method declared in the class | **Yes** | For example `SomeClass.run()` |
+| Reading/writing a `static` field that is not a constant variable | **Yes** | For example `SomeClass.counter` |
+| Reading a compile-time constant `static final int LIMIT = 10;` | **Normally no** | A **constant variable** value can be inlined, creating no active use initializing the declaring class |
+| Evaluating `SomeClass.class` | **Not by itself** | Obtaining a `Class<?>` object is not equivalent to initializing |
+| `Class.forName("pkg.SomeClass")` | **Yes**, for a named class and the one-parameter method | This differs from merely reading metadata |
+| `Class.forName(name, false, loader)` | **Does not request immediate initialization** | Applies to named classes; `false` is the initialize flag |
+| Reading `SomeClass.class` as **resource bytes** | **Not by itself** | `getResourceAsStream` only reads binary data |
+| `Lookup.defineHiddenClass(bytes, true)` | **Yes** | The JVM defines and initializes the hidden class before returning |
+| `Lookup.defineHiddenClass(bytes, false)` | **Not initialized merely by this call** | The class is defined and linked; a later active use still initializes it |
+| `Lookup.ensureInitialized(targetClass)` | **Yes**, if not yet initialized | Java 15+ API; requires the class to be accessible to `Lookup` |
+| Invoking a `MethodHandle` targeting a static method of an uninitialized class | **Yes** | Invoking the handle is an active use; merely obtaining the handle does not necessarily initialize |
 
-**Hai ngoại lệ hay gây nhầm:**
+**Two common exceptions causing confusion:**
 
-- **Hằng compile-time**: `static final int X = 7;` thường không kích hoạt initialization khi được truy cập như constant variable. Nhưng `static final int X = readConfig();` **không** là constant variable vì initializer không phải constant expression; đọc `X` sẽ kích hoạt initialization.
-- **Superclass và interface**: trước khi khởi tạo một class, JVM phải khởi tạo superclass cần thiết và những superinterfaces khai báo default methods theo đặc tả, nếu chưa khởi tạo. Không suy ra việc chỉ “nhắc tới một kiểu” trong source đã làm toàn bộ kiểu liên quan chạy static block.
+- **Compile-time constants**: `static final int X = 7;` usually does not trigger initialization when accessed as a constant variable. However, `static final int X = readConfig();` is **not** a constant variable because its initializer is not a constant expression; reading `X` will trigger initialization.
+- **Superclasses and interfaces**: before initializing a class, the JVM must initialize required superclasses and superinterfaces declaring default methods per the specification, if not yet initialized. Do not deduce that merely “mentioning a type” in source makes every related type run its static block.
 
-Không phụ thuộc vào những **side effects trong static block** khi chỉ muốn tra cứu kiểu, đọc resource hoặc kiểm tra metadata.
+Do not rely on **side effects in a static block** when you only intend to look up a type, read a resource, or inspect metadata.
 
-## 4. Vòng phụ thuộc A → B → A cùng một thread
+## 4. Same-Thread Dependency Cycle A → B → A
 
-Giả sử hai lớp phụ thuộc nhau ngay khi gán các trường static:
+Suppose two classes depend on each other while assigning static fields:
 
 ```java
 class A {
@@ -110,49 +110,49 @@ class B {
 }
 ```
 
-Đây là hai **lớp minh họa**; đoạn này chưa có `main`. Nếu **A** được active-use trước, JVM có thể thực hiện quá trình sau:
+These are two **illustrative classes**; this snippet has no `main` method. If **A** sees active use first, the JVM can perform the following sequence:
 
-1. JVM **prepare** A; `A.value` nhận giá trị mặc định `0`.
-2. Bắt đầu initialize A; tới biểu thức `B.value + 1`.
-3. Truy cập `B.value` làm B được initialize. Trong B, tới biểu thức `A.value + 1`.
-4. JVM nhận ra **A đang được chính thread này khởi tạo**. Theo JLS `12.4.2`, yêu cầu initialize lặp lại ở cùng thread được coi hoàn tất ngay; nó **không đệ quy chạy lại toàn bộ initializer A**.
-5. Do `A.value` chưa được gán giá trị từ biểu thức ở bước 2, B quan sát `A.value == 0`, tính `B.value = 1`.
-6. B hoàn tất; A tiếp tục tính `A.value = 2` và hoàn tất.
+1. The JVM **prepares** A; `A.value` receives default value `0`.
+2. Initialization of A begins; it reaches the expression `B.value + 1`.
+3. Accessing `B.value` starts initializing B. Inside B, it reaches `A.value + 1`.
+4. The JVM recognizes that **A is already being initialized by this same thread**. Under JLS `12.4.2`, the repeated initialization request on the same thread completes immediately; it **does not recursively re-run A's entire initializer**.
+5. Because `A.value` has not yet been assigned the result of the expression in step 2, B observes `A.value == 0` and computes `B.value = 1`.
+6. B finishes; A resumes and computes `A.value = 2`, then finishes.
 
-Kết quả sau đó: **`A.value == 2` và `B.value == 1`**. Đây là minh chứng **khởi tạo vòng không nhất thiết gây `StackOverflowError`**. Nhưng việc đọc **giá trị mặc định của class chưa khởi tạo xong** có thể tạo kết quả sai nghiệp vụ.
+Result afterward: **`A.value == 2` and `B.value == 1`**. This demonstrates that **circular initialization does not necessarily cause `StackOverflowError`**. However, reading **the default value of an incompletely initialized class** can produce incorrect business results.
 
-Nếu **B được initialize trước**, đường đi ngược lại có thể dẫn đến **`A.value == 1`, `B.value == 2`**. Vì thế **đừng thiết kế logic dựa trên thứ tự active use ngẫu nhiên**.
+If **B is initialized first**, the reverse path can yield **`A.value == 1`, `B.value == 2`**. Therefore, **do not design logic that depends on accidental active-use ordering**.
 
-**Quan trọng:** đây là trường hợp **cùng thread** và các field khác class; hạn chế **illegal forward reference** khi dùng trực tiếp trường khai báo sau trong chính class vẫn tồn tại ở compile time. Không lấy việc ví dụ biên dịch để kết luận mọi vòng tham chiếu đều an toàn.
+**Important:** this is the **same-thread** case with fields in different classes; the compile-time **illegal forward reference** restriction for directly referencing a field declared later within the same class still applies. Do not take the fact that this example compiles as proof that every circular reference is safe.
 
-## 5. Hai thread và nguy cơ deadlock khi khởi tạo chéo
+## 5. Two Threads and Deadlock Risk During Cross-Initialization
 
-Java đồng bộ hóa quá trình initialization của **từng class identity**. Khi class C đang được thread T1 khởi tạo, một thread T2 cần initialize C có thể phải **đợi T1 hoàn thành**.
+Java synchronizes initialization **per class identity**. When class C is being initialized by thread T1, a thread T2 needing to initialize C may have to **wait for T1 to finish**.
 
-Một kịch bản nguy hiểm của runtime code động:
+A dangerous scenario in dynamic runtime code:
 
-| Thời điểm | Thread T1 | Thread T2 |
+| Step | Thread T1 | Thread T2 |
 | --- | --- | --- |
-| 1 | Bắt đầu initialize A | Bắt đầu initialize B |
-| 2 | `A.<clinit>` cần sử dụng B | `B.<clinit>` cần sử dụng A |
-| 3 | Đợi B hoàn tất (B do T2 khởi tạo) | Đợi A hoàn tất (A do T1 khởi tạo) |
-| 4 | Không tiến được | Không tiến được |
+| 1 | Begins initializing A | Begins initializing B |
+| 2 | `A.<clinit>` needs to use B | `B.<clinit>` needs to use A |
+| 3 | Waits for B to finish (B is being initialized by T2) | Waits for A to finish (A is being initialized by T1) |
+| 4 | Cannot make progress | Cannot make progress |
 
-Đây là **mô hình deadlock có thể xảy ra**, không phải output bảo đảm của một đoạn mã. Thứ tự scheduler có thể khiến một thread khởi tạo cả A và B trước, lúc đó không deadlock nhưng vẫn có thể thấy **trạng thái chưa hoàn chỉnh** như mục 4.
+This is a **possible deadlock model**, not guaranteed output of any particular run. Thread scheduling might let one thread initialize both A and B first, avoiding deadlock while still exposing **incomplete state** as in Section 4.
 
-**Không nên viết ví dụ cố tình tạo deadlock để học bằng cách chạy trong process chính.** Khi thread bị mắc trong class initialization, việc xử lý timeout và chẩn đoán khó hơn một phương thức thông thường. Để kiểm thử sản phẩm, dùng fixture có timeout ở tiến trình tách biệt và thu thread dumps/logs theo công cụ JVM phù hợp.
+**Do not write an example deliberately creating a deadlock to learn by running it inside the main process.** When a thread hangs inside class initialization, timeout handling and diagnosis are harder than in a regular method. For product testing, use fixtures with timeouts in a separate process and collect thread dumps/logs with appropriate JVM tools.
 
-### Cách ngăn từ thiết kế
+### How to Prevent It by Design
 
-- Giữ `static { ... }` **ngắn**, tránh công việc cần I/O, network, lock phức tạp hoặc start thread rồi `join()` để đợi.
-- Tránh initializer của A truy cập `static` của B nếu B lại phụ thuộc A; thiết kế **dependency graph không có cycle ở giai đoạn khởi tạo**.
-- Đưa việc kết nối đối tượng/đọc cấu hình/tạo generated classes sang **bootstrap method** tường minh, sau khi các class metadata đã sẵn sàng.
-- Thay một global static field được khởi tạo chéo bằng **constructor injection** hoặc truyền một cấu hình immutable đã xây dựng ở bước riêng.
-- Với generated bytecode, xác định thứ tự **define → link → initialize → expose** phù hợp, không để các static initializer tự chạy side effect của nhau ngoài ý muốn.
+- Keep `static { ... }` **short**, avoiding work that requires I/O, networking, complex locks, or starting a thread and calling `join()`.
+- Avoid having A's initializer access `static` members of B if B also depends on A; design an **acyclic dependency graph during the initialization phase**.
+- Move object wiring, configuration loading, and generated-class setup to an explicit **bootstrap method**, after class metadata is ready.
+- Replace mutually initialized global static fields with **constructor injection** or pass an immutable configuration built in a separate step.
+- With generated bytecode, establish an explicit **define → link → initialize → expose** order, preventing static initializers from unexpectedly triggering one another's side effects.
 
-## 6. Hidden class Java 15: `initialize = true` và `false`
+## 6. Java 15 Hidden Classes: `initialize = true` and `false`
 
-Chữ ký chính:
+Main signature:
 
 ```java
 MethodHandles.Lookup defined = lookup.defineHiddenClass(
@@ -160,44 +160,44 @@ MethodHandles.Lookup defined = lookup.defineHiddenClass(
 Class<?> hidden = defined.lookupClass();
 ```
 
-Đây là **đoạn minh họa**, không phải chương trình độc lập. Lookup phải có **full privilege access**, bytes phải là class file hợp lệ có internal name **cùng package** lookup class. Hidden class đã được JVM định nghĩa/liên kết khi method trả về.
+This is **an illustrative snippet**, not a standalone program. The lookup must have **full privilege access**, and the bytes must be a valid class file whose internal name is in the **same package** as the lookup class. The hidden class has already been defined and linked by the JVM when the method returns.
 
 ### `defineHiddenClass(bytes, true)`
 
-- Định nghĩa class từ bytes mới.
-- JVM **khởi tạo class** ngay trong lời gọi.
-- Nếu `<clinit>` có side effect hoặc ném lỗi, chúng xảy ra **trước khi phương thức trả về**.
-- Phù hợp khi runtime cần bảo đảm mọi static state của lớp đã hoàn tất trước khi phát hành reference cho bộ phận khác.
+- Defines the class from the new bytes.
+- The JVM **initializes the class** immediately during the call.
+- If `<clinit>` has side effects or throws an error, they occur **before the method returns**.
+- Suitable when the runtime needs to guarantee that all static state of the class is complete before exposing a reference to other components.
 
 ### `defineHiddenClass(bytes, false)`
 
-- Định nghĩa/link class, **chưa yêu cầu initialization**.
-- Nếu sau đó tạo `MethodHandle` tới static method, riêng bước tra cứu handle không có nghĩa method đã được gọi; **invocation** handle mới kích hoạt class initialization khi cần.
-- Nếu framework cần chủ động khởi tạo khi đã sẵn sàng, dùng `defined.ensureInitialized(hidden)` hoặc một active use thích hợp.
-- **Không đồng nghĩa “vĩnh viễn bỏ qua static initializer”**. Một static method call, static field access hoặc thao tác kích hoạt khác vẫn chạy initializer theo quy tắc JVM.
+- Defines and links the class, **without requesting initialization yet**.
+- If you subsequently obtain a `MethodHandle` to a static method, merely looking up the handle does not mean the method has been called; **invoking** the handle triggers class initialization when needed.
+- If the framework needs to proactively initialize once ready, use `defined.ensureInitialized(hidden)` or an appropriate active use.
+- **Does not mean “permanently skip the static initializer”**. A static method call, static field access, or other trigger will still run the initializer per JVM rules.
 
-### Có thể sử dụng `Lookup.ensureInitialized(Class<?>)`
+### Using `Lookup.ensureInitialized(Class<?>)`
 
-Từ Java 15, `MethodHandles.Lookup.ensureInitialized(targetClass)` cho phép yêu cầu khởi tạo một class cụ thể khi `Lookup` có quyền truy cập. Nó trả về `Class<?>` sau khi class đã initialized, hoặc theo đặc tả cũng có thể trả về khi **class đang được chính thread hiện tại khởi tạo**; vì vậy đừng xem lời gọi đệ quy trong cùng `<clinit>` là hàng rào đợi “mọi field đã gán xong”.
+Since Java 15, `MethodHandles.Lookup.ensureInitialized(targetClass)` allows requesting initialization of a specific class when the `Lookup` has access rights. It returns `Class<?>` after the class is initialized, or per specification can also return when **the class is currently being initialized by the current thread**; therefore, do not treat a recursive call inside the same `<clinit>` as a barrier guaranteeing “all fields are assigned”.
 
 ```java
 MethodHandles.Lookup hiddenLookup =
         lookup.defineHiddenClass(classFileBytes, false);
 Class<?> hidden = hiddenLookup.lookupClass();
 
-// Khi framework đã chuẩn bị xong dependency:
+// When the framework has finished preparing dependencies:
 hiddenLookup.ensureInitialized(hidden);
 ```
 
-Đây là đoạn minh họa, yêu cầu `lookup` và `classFileBytes` đã được tạo. Tránh gọi `ensureInitialized` trong chuỗi static initializers đang phụ thuộc chéo: nó chỉ chuyển **thời điểm** bắt đầu initialization, không tự phá được vòng phụ thuộc A ↔ B.
+This is an illustrative snippet requiring `lookup` and `classFileBytes` to already exist. Avoid calling `ensureInitialized` inside a chain of mutually dependent static initializers: it only shifts **when** initialization starts, without breaking an A ↔ B cycle by itself.
 
-**Mỗi lần gọi `defineHiddenClass` tạo một class identity mới**, kể cả khi cùng `byte[]`. Hai hidden classes có static state riêng và mỗi class chạy initializer riêng. Không dùng `Class.forName` để tìm lại hidden class theo `Class.getName()`; nó không có binary name discoverable như class thường. Giữ `Lookup`, `Class<?>` hoặc `MethodHandle` cần thiết.
+**Each call to `defineHiddenClass` creates a new class identity**, even with the same `byte[]`. Two hidden classes have separate static state and each runs its own initializer. Do not use `Class.forName` to look up a hidden class again via `Class.getName()`; it has no discoverable binary name like a normal class. Retain the needed `Lookup`, `Class<?>`, or `MethodHandle`.
 
-## 7. Ví dụ hoàn chỉnh Java 15+: vòng cùng thread, hidden class eager/lazy, lỗi khởi tạo
+## 7. Complete Java 15+ Example: Same-Thread Cycle, Eager/Lazy Hidden Classes, Initialization Failure
 
-Ví dụ này có ba tình huống trong **một file Java**: (1) A/B dependency cycle cùng thread; (2) lấy bytes của class lồng rồi định nghĩa **hai hidden classes** từ cùng bytes, một lazy và một eager; (3) initializer ném exception để quan sát class trở thành erroneous. Không cần thư viện ngoài.
+This example demonstrates three scenarios in **a single Java file**: (1) same-thread A/B dependency cycle; (2) reading a nested class's bytes and defining **two hidden classes** from the same bytes, one lazy and one eager; (3) an initializer throwing an exception so you can observe the class becoming erroneous. No external libraries are needed.
 
-### 7.1. Tạo file `src/demo/InitializationCycleDemo.java`
+### 7.1. Create `src/demo/InitializationCycleDemo.java`
 
 ```java
 package demo;
@@ -293,18 +293,18 @@ public class InitializationCycleDemo {
 }
 ```
 
-### 7.2. Biên dịch và chạy
+### 7.2. Compile and Run
 
-Đứng ở thư mục chứa `src`. Dùng một JDK hiện đại còn được hỗ trợ có `javac` nhận `--release 15` (ví dụ JDK 21):
+Run from the directory containing `src`. Use a supported modern JDK whose `javac` accepts `--release 15` (such as JDK 21):
 
 ```bash
 javac --release 15 -encoding UTF-8 -d out src/demo/InitializationCycleDemo.java
 java -cp out demo.InitializationCycleDemo
 ```
 
-`javac` tự tạo các file class của nested classes trong `out/demo`, gồm `InitializationCycleDemo$HiddenTemplate.class`. `getResourceAsStream(...)` tìm resource cùng package `demo` và đọc class file **ở dạng binary**, không yêu cầu load/initialize class mẫu theo tên.
+`javac` generates the nested class files under `out/demo`, including `InitializationCycleDemo$HiddenTemplate.class`. `getResourceAsStream(...)` locates the resource in package `demo` and reads the class file **in binary form**, without requesting loading/initialization of the template class by name.
 
-**Stdout chính xác cho lần chạy bình thường, không sử dụng concurrency:**
+**Exact stdout for a normal run without concurrency:**
 
 ```text
 cycle-start
@@ -322,65 +322,65 @@ first-error=ExceptionInInitializerError
 second-error=NoClassDefFoundError
 ```
 
-### 7.3. Giải thích từng phần của output
+### 7.3. Explaining Each Part of the Output
 
-**Phần A/B:**
+**A/B part:**
 
-- `main` dùng `A.value` đầu tiên, kích hoạt initialize A.
-- A đang initialize cần `B.value`, nên B bắt đầu initialize.
-- B cần `A.value`, nhưng chính thread đó đã đang initialize A: JVM không khởi tạo A lần nữa, nên B đọc giá trị mặc định `0` của `A.value` và gán `B.value=1`.
-- B in `B.<clinit> value=1`, hoàn tất. A tiếp tục gán `A.value=2` và in `A.<clinit> value=2`.
-- Hai dòng `A.value` và `B.value` bên ngoài là trạng thái **sau khi** chuỗi initialize đã hoàn thành.
+- `main` accesses `A.value` first, triggering A's initialization.
+- While A is initializing, it needs `B.value`, so B begins initializing.
+- B needs `A.value`, but the same thread is already initializing A: the JVM does not initialize A again, so B reads the default value `0` of `A.value` and assigns `B.value=1`.
+- B prints `B.<clinit> value=1` and finishes. A resumes, assigns `A.value=2`, and prints `A.<clinit> value=2`.
+- The outer `A.value` and `B.value` lines reflect the state **after** the initialization chain has completed.
 
-**Phần hidden class:**
+**Hidden class part:**
 
-- `lookup.defineHiddenClass(bytes, false)` chỉ define/link lớp hidden thứ nhất, nên **không in** `HiddenTemplate.<clinit>` trước `after-lazy-define`.
-- `lookup.defineHiddenClass(bytes, true)` định nghĩa lớp thứ hai và **chạy initializer** ngay, nên xuất hiện dòng `HiddenTemplate.<clinit>` trước `after-eager-define`.
-- Hai hidden classes khác identity: `same-hidden-class=false`. Dùng cùng mảng bytes không khiến JVM tái sử dụng class đã định nghĩa.
-- `lazy.findStatic(...)` tạo method handle; khi `answer.invokeExact()` được **gọi**, lớp thứ nhất mới initialize, vì thế in `HiddenTemplate.<clinit>` **lần thứ hai**, rồi method trả `42` và `main` in `lazy-answer=42`.
-- `MethodType.methodType(int.class)` mô tả method không có tham số, trả `int`. Cast `(int)` ở `invokeExact()` bắt buộc để chữ ký call site khớp chính xác với method handle.
+- `lookup.defineHiddenClass(bytes, false)` only defines and links the first hidden class, so it **does not print** `HiddenTemplate.<clinit>` before `after-lazy-define`.
+- `lookup.defineHiddenClass(bytes, true)` defines the second class and **runs its initializer** immediately, so `HiddenTemplate.<clinit>` appears before `after-eager-define`.
+- The two hidden classes have different identities: `same-hidden-class=false`. Using the same byte array does not make the JVM reuse an already defined class.
+- `lazy.findStatic(...)` creates a method handle; when `answer.invokeExact()` is **called**, the first class initializes, thus printing `HiddenTemplate.<clinit>` **a second time**, then the method returns `42` and `main` prints `lazy-answer=42`.
+- `MethodType.methodType(int.class)` describes a method taking no arguments and returning `int`. The `(int)` cast at `invokeExact()` is required so the call-site signature matches the method handle exactly.
 
-**Phần initializer thất bại:**
+**Failed initializer part:**
 
-- `Broken.ANSWER` là `static final int` nhưng **không phải constant variable**, vì được gán bởi lời gọi `compute()` chứ không phải constant expression. Vì vậy lần đọc đầu tiên bắt buộc initialize Broken.
-- `compute()` ném `IllegalStateException`. JVM quấn exception không thuộc loại `Error` vào `ExceptionInInitializerError`, đánh dấu class **erroneous**, rồi lời gọi bên ngoài in `first-error=ExceptionInInitializerError`.
-- Lần truy cập tiếp theo với **cùng class identity/loader** không chạy lại initializer; JVM ném `NoClassDefFoundError`, nên in `second-error=NoClassDefFoundError`. Không kết luận class file biến mất: đây là hậu quả trạng thái initialization thất bại trước đó.
+- `Broken.ANSWER` is `static final int` yet **is not a constant variable**, because it is assigned by calling `compute()` rather than a constant expression. Thus the first read forces `Broken` to initialize.
+- `compute()` throws `IllegalStateException`. The JVM wraps non-`Error` exceptions in `ExceptionInInitializerError`, marks the class **erroneous**, and the caller prints `first-error=ExceptionInInitializerError`.
+- The next access on **the same class identity/loader** does not re-run the initializer; the JVM throws `NoClassDefFoundError`, printing `second-error=NoClassDefFoundError`. Do not conclude the class file disappeared: this is the consequence of the prior failed initialization state.
 
-**Tại sao không in tên class hidden?** `Class.getName()` của hidden class có suffix JVM-generated và không ổn định. Đưa nó vào expected output sẽ khiến kiểm thử phụ thuộc runtime. Ví dụ chỉ so sánh identity và in kết quả ổn định.
+**Why not print the hidden class name?** A hidden class's `Class.getName()` has a JVM-generated suffix that is not stable. Putting it in expected output would make tests runtime-dependent. The example only compares identity and prints stable results.
 
-## 8. Các trường hợp khó: phụ thuộc được sinh ra và initialization không kiểm soát
+## 8. Hard Cases: Generated Dependencies and Uncontrolled Initialization
 
-### 8.1. Sinh nhiều hidden classes rồi khởi tạo chéo
+### 8.1. Generating Multiple Hidden Classes That Cross-Initialize
 
-Giả sử framework định nghĩa hidden class A và B, rồi logic initializer của A muốn gọi method static của B, đồng thời initializer của B muốn gọi lại A. Rủi ro giống class thường, nhưng còn khó hơn vì **hidden class không tra cứu được theo binary name thông thường**. Bạn phải giữ `Class<?>`, `Lookup`, `MethodHandle` của mỗi lớp và cấp các reference đúng lúc.
+Suppose a framework defines hidden classes A and B, and A's initializer logic tries to call a static method of B while B's initializer tries to call back into A. The risk is similar to ordinary classes, yet harder because **hidden classes cannot be looked up by an ordinary binary name**. You must retain each class's `Class<?>`, `Lookup`, and `MethodHandle` and supply the references at the right time.
 
-Phân biệt hai loại quan hệ:
+Distinguish two kinds of relationships:
 
-- **Dependency ở bytecode:** class file chứa constant-pool symbolic references tới các **lớp có tên**. Các references này được resolution theo quy tắc JVM, class loader và module.
-- **Dependency động của framework:** host truyền một method handle, static field, callback hay object tham chiếu tới hidden class mới cho lớp khác. Đó là quan hệ do runtime của bạn quản lý, không có nghĩa JVM sẽ tự tìm hidden class bằng tên.
+- **Bytecode-level dependency:** the class file contains constant-pool symbolic references to **named classes**. These references are resolved according to JVM, class loader, and module rules.
+- **Framework dynamic dependency:** the host passes a method handle, static field, callback, or object reference to a new hidden class to another class. That is a relationship managed by your runtime; the JVM will not automatically locate hidden classes by name.
 
-Trong trường hợp thứ hai, nếu bạn kích hoạt initializer trước khi **mọi dependency cần thiết đã được cấp**, initializer có thể thấy `null`, giá trị mặc định hoặc ném exception. Vì thế cần dựng cấu trúc phụ thuộc trước, rồi mới cho những hoạt động static có side effect chạy.
+In the second case, if you trigger initialization before **all required dependencies have been supplied**, the initializer may observe `null`, default values, or throw an exception. Therefore, build the dependency wiring first before letting static operations with side effects run.
 
-### 8.2. Thứ tự define rồi initialize không tự giải quyết tất cả cycle
+### 8.2. Defining Before Initializing Does Not Automatically Solve Every Cycle
 
 ```text
-Tạo bytes A, B
+Generate bytes A, B
     ↓
 defineHiddenClass(bytesA, false)
 defineHiddenClass(bytesB, false)
     ↓
-Liên kết references/callbacks cần thiết ở host
+Wire required references/callbacks in host
     ↓
-Khởi tạo từng lớp theo thứ tự đã thiết kế
+Initialize each class in designed order
     ↓
-Công bố API/MethodHandles cho caller khác
+Expose API/MethodHandles to other callers
 ```
 
-Đây là **sơ đồ kiến trúc tham khảo**, không phải code Java độc lập. Chỉ vì gọi `defineHiddenClass(..., false)` cho cả hai không có nghĩa cycle được chữa: nếu khi khởi tạo A nó vẫn bắt đầu khởi tạo B và B lại cần giá trị chưa hoàn thiện của A, vấn đề còn nguyên.
+This is a **reference architecture diagram**, not standalone Java code. Merely calling `defineHiddenClass(..., false)` for both does not mean cycles are cured: if initializing A still triggers initializing B and B still needs an unfinished value from A, the problem remains.
 
-Một giải pháp bền vững hơn là **phá vòng ở giai đoạn initializer** bằng cách chuyển kết nối A↔B sang một bước `bootstrap()` rõ ràng. Ví dụ một đối tượng `RuntimeContext` được host xây dựng sau khi định nghĩa các lớp, rồi truyền các dependency bất biến/handles vào callback khi các lớp thực sự sử dụng chúng. `static { ... }` nên hạn chế việc cần các lớp khác ở trạng thái đã initialized.
+A more durable solution is to **break the cycle at the initializer stage** by moving the A↔B wiring into an explicit `bootstrap()` step. For example, a `RuntimeContext` object constructed by the host after defining the classes, passing immutable dependencies/handles into callbacks when the classes actually use them. `static { ... }` should avoid requiring other classes to already be in the initialized state.
 
-### 8.3. Việc tạo MethodHandle khác việc gọi
+### 8.3. Creating a `MethodHandle` Differs from Invoking It
 
 ```java
 MethodHandles.Lookup h =
@@ -390,58 +390,58 @@ MethodHandle mh = h.findStatic(
         "run",
         MethodType.methodType(void.class));
 
-// Chỉ khi invoke, method và class của nó thực sự được dùng.
+// Only upon invoke are the method and its class actually used.
 mh.invokeExact();
 ```
 
-Đây là **đoạn minh họa** yêu cầu bytes và method `run()` thật sự tồn tại. `findStatic` xác minh chữ ký/quyền theo API và tạo handle; class initialization thường được kích hoạt **khi handle thực thi static method**, không phải do dòng lấy `Class<?>` hoặc định nghĩa class. Đừng dùng `findStatic` như lời hứa rằng constructor hay static data đã sẵn sàng.
+This is an **illustrative snippet** requiring the bytes and `run()` method to actually exist. `findStatic` verifies signatures/access per the API and creates the handle; class initialization is normally triggered **when the handle executes the static method**, not by obtaining `Class<?>` or defining the class. Do not treat `findStatic` as a guarantee that constructors or static data are already ready.
 
-### 8.4. Thứ tự khi có superclass và interface
+### 8.4. Ordering When Superclasses and Interfaces Are Involved
 
-Theo JLS, khi một class được initialized, các superclass cần thiết được khởi tạo trước; những superinterfaces khai báo **default methods** cũng thuộc các trường hợp cần chú ý. Thứ tự này có thể làm xuất hiện dependency ẩn mà người viết `static { ... }` không thấy nếu chỉ nhìn class hiện tại.
+According to the JLS, when a class is initialized, required superclasses are initialized first; superinterfaces declaring **default methods** are also cases to watch. This ordering can introduce hidden dependencies that someone writing `static { ... }` might overlook when inspecting only the current class.
 
-Đặc biệt, một generated class có supertype thuộc một framework khác có thể kích hoạt initializer của supertype trước chính nó. Kiểm tra cả **superclass/interface graph** khi chẩn đoán thứ tự output và lỗi initialization.
+In particular, a generated class whose supertype belongs to another framework can trigger the supertype's initializer before its own. Inspect the entire **superclass/interface graph** when diagnosing output order and initialization errors.
 
-## 9. Lỗi, exception và cách chẩn đoán
+## 9. Errors, Exceptions, and Diagnostics
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách chẩn đoán/xử lý |
+| Symptom | Common cause | How to diagnose/handle |
 | --- | --- | --- |
-| Giá trị static là `0`/`false`/`null` trong lúc khởi tạo | Vòng phụ thuộc cùng thread làm đọc giá trị chuẩn bị mặc định | Xác định A → B → A, chuyển dependency sang bootstrap sau initialization |
-| Chương trình treo lúc dùng class lần đầu | Có thể có deadlock giữa các thread initialize chéo | Thu thread dump/JVM diagnostics; kiểm tra luồng `<clinit>` và chỗ chờ class initialization |
-| `ExceptionInInitializerError` | Exception không phải `Error` ném ra khi `<clinit>` đang chạy | Kiểm tra `getCause()`, cấu hình, file/network hoặc dependency ném lỗi |
-| `NoClassDefFoundError` sau một lần lỗi initializer | Class đã ở trạng thái **erroneous** | Tìm lỗi khởi tạo **đầu tiên** trong log; không chỉ xử lý lần ném sau |
-| `ClassFormatError` / `VerifyError` | Class file bytes hỏng hoặc bytecode không hợp lệ | Kiểm tra binary bytes, verifier, bytecode generator, version |
-| `UnsupportedClassVersionError` | JVM không hỗ trợ version class file | Dùng `javap -verbose`, kiểm tra runtime, biên dịch `--release` phù hợp |
-| `IllegalAccessException` tại `defineHiddenClass` | Lookup không có **full privilege access** | Lấy lookup đúng từ trusted class/module; kiểm tra modes |
-| `IllegalArgumentException` tại `defineHiddenClass` | Internal name của bytes không cùng package với lookup class, hoặc điều kiện đầu vào khác vi phạm | Kiểm tra package/internal name và class file |
-| `NoSuchMethodException` với `findStatic` | Tên/method type không tồn tại | Kiểm tra signature trong class file |
-| `WrongMethodTypeException` với `invokeExact` | Kiểu tại call site không khớp chính xác `MethodHandle` | Khai báo/cast kiểu chính xác; hiểu khác biệt `invoke` và `invokeExact` |
-| Runtime phụ thuộc GC cho việc dỡ hidden class | Reference hoặc `ClassOption.STRONG` còn giữ lifecycle | Quản lý cache, handles, instances; không giả định dỡ ngay |
-| Chạy initializer nhiều lần dù tưởng chỉ có “một lớp” | Framework định nghĩa **nhiều hidden class identities** từ cùng bytes | Theo dõi `Class<?>` identity và số lần `defineHiddenClass` |
+| Static value is `0`/`false`/`null` during initialization | Same-thread dependency cycle reading prepared default values | Identify A → B → A; move dependency wiring to post-init bootstrap |
+| Program hangs on first use of a class | Possible deadlock between threads cross-initializing | Capture thread dumps/JVM diagnostics; inspect `<clinit>` threads and class-init waits |
+| `ExceptionInInitializerError` | Non-`Error` exception thrown while `<clinit>` is running | Inspect `getCause()`, configuration, file/network, or failing dependency |
+| `NoClassDefFoundError` after a prior initializer error | Class is already in the **erroneous** state | Find the **first** initialization error in logs; do not treat only the later throw |
+| `ClassFormatError` / `VerifyError` | Corrupted class file bytes or invalid bytecode | Inspect binary bytes, verifier, bytecode generator, and version |
+| `UnsupportedClassVersionError` | JVM does not support the class file version | Use `javap -verbose`, check runtime, compile with appropriate `--release` |
+| `IllegalAccessException` at `defineHiddenClass` | Lookup lacks **full privilege access** | Obtain lookup from a trusted class/module; check lookup modes |
+| `IllegalArgumentException` at `defineHiddenClass` | Internal name of bytes is not in the same package as the lookup class, or other input violation | Check package/internal name and class file |
+| `NoSuchMethodException` with `findStatic` | Name/method type does not exist | Check signature in the class file |
+| `WrongMethodTypeException` with `invokeExact` | Call-site types do not match `MethodHandle` exactly | Declare/cast exact types; understand `invoke` vs. `invokeExact` |
+| Runtime relies on GC to unload hidden classes | References or `ClassOption.STRONG` still retain lifecycle | Manage caches, handles, instances; do not assume immediate unloading |
+| Initializer runs multiple times despite thinking there is “only one class” | Framework defines **multiple hidden class identities** from the same bytes | Track `Class<?>` identity and `defineHiddenClass` call counts |
 
-### 9.1. Không “bắt rồi chạy tiếp” một cách mù quáng
+### 9.1. Do Not Blindly “Catch and Continue”
 
-Sau initialization thất bại, class cụ thể có thể ở trạng thái erroneous, nên lần gọi khác sẽ không khởi tạo lại như lần đầu. Cách xử lý đúng là **khắc phục nguyên nhân ban đầu** và xây lại một runtime/class identity hợp lệ khi thực sự cần, thường trong một quy trình khởi động mới hoặc theo cơ chế lifecycle của framework. Một hidden class khác được định nghĩa mới cũng là **identity khác**, nhưng điều này **không tự khắc phục** nguyên nhân lỗi và không nên dùng như “retry thần kỳ”.
+After initialization fails, that specific class can be in an erroneous state, so later calls will not re-initialize it like the first attempt. The right fix is to **resolve the root cause** and construct a valid runtime/class identity when truly needed, usually in a fresh startup sequence or through the framework's lifecycle mechanism. Defining a new hidden class creates a **different identity**, which **does not itself fix** the underlying bug and should not be used as a “magic retry”.
 
-Tránh dùng `catch (Throwable ignored)` để biến mọi lỗi class initialization thành giá trị mặc định. `Error` và các lỗi verify/link có thể phản ánh trạng thái runtime không phù hợp để tiếp tục xử lý dữ liệu như không có gì xảy ra.
+Avoid using `catch (Throwable ignored)` to turn every class initialization error into a default value. `Error` and verify/link failures indicate a runtime state unsuitable for continuing data processing as if nothing happened.
 
-### 9.2. Chẩn đoán mà không phụ thuộc lịch scheduler
+### 9.2. Diagnosing Without Depending on Scheduler Timing
 
-- Ghi log **thứ tự kích hoạt** và class identity, không chỉ tên đơn giản; với hidden class, tên có suffix động.
-- Kiểm tra các method `static` gọi ở ngay đầu `<clinit>`, các phụ thuộc vào static field và các class được tạo lúc bootstrap.
-- Kiểm tra `initialize=true/false` và chỗ gọi `Lookup.ensureInitialized` hoặc `MethodHandle.invokeExact`.
-- Dùng `javap -c -p` (hoặc công cụ quan sát bytecode) để xem `<clinit>` và thứ tự tham chiếu khi mã nguồn được **sinh tự động**.
-- Với nghi vấn deadlock, dùng thread dump/tracing trong môi trường tách biệt và kiểm tra các thread liên quan; đừng tạo một test có thể treo vô hạn trên tiến trình ứng dụng chính.
-- Xác nhận class file version phù hợp: `--release 15` tạo class file **major version 59**, có thể kiểm tra bằng `javap -verbose`.
+- Log **activation order** and class identity, not just simple names; hidden class names carry dynamic suffixes.
+- Inspect `static` methods called right at the start of `<clinit>`, static field dependencies, and classes created at bootstrap.
+- Check `initialize=true/false` and calls to `Lookup.ensureInitialized` or `MethodHandle.invokeExact`.
+- Use `javap -c -p` (or bytecode inspection tools) to examine `<clinit>` and reference ordering when source/bytecode is **auto-generated**.
+- For suspected deadlocks, use thread dumps/tracing in an isolated environment to inspect the threads involved; do not create a test that can hang the main application process indefinitely.
+- Confirm the class file version matches: `--release 15` produces class files with **major version 59**, verifiable via `javap -verbose`.
 
-## 10. Mẫu thiết kế tránh vòng khởi tạo
+## 10. Design Patterns to Avoid Initialization Cycles
 
-### Phương án A: bỏ side effects khỏi static initializer
+### Approach A: Remove Side Effects from Static Initializers
 
-Thay vì:
+Instead of:
 
 ```java
-// Chỉ minh họa rủi ro, không phải chương trình hoàn chỉnh.
+// Illustrates the risk only, not a complete program.
 class A {
     static final Service service = B.createService();
 }
@@ -450,10 +450,10 @@ class B {
 }
 ```
 
-hãy tạo các class ít phụ thuộc hơn và xây graph ở bước bootstrap:
+create less coupled classes and build the graph during a bootstrap step:
 
 ```java
-// Minh họa cấu trúc, cần định nghĩa Service, Client, A, B trong dự án.
+// Illustrates structure; Service, Client, A, B must be defined in the project.
 final class RuntimeBootstrap {
     static RuntimeContext start(Config config) {
         A a = new A();
@@ -465,11 +465,11 @@ final class RuntimeBootstrap {
 }
 ```
 
-Hai đoạn này chỉ diễn đạt ý tưởng, **không phải chương trình Java độc lập** vì các kiểu ví dụ chưa được định nghĩa. Mục tiêu là chuyển logic kết nối/chia sẻ state sang một phương thức có kiểm soát và tránh cho `A.<clinit>`/`B.<clinit>` phụ thuộc chéo.
+These two snippets illustrate the idea and **are not standalone Java programs** because the example types are undefined. The goal is to move wiring/state-sharing logic into a controlled method and keep `A.<clinit>`/`B.<clinit>` from depending on each other.
 
-### Phương án B: immutable constants khi thực sự là hằng
+### Approach B: Immutable Constants When Truly Constant
 
-Với giá trị tính hoàn toàn độc lập, có thể dùng constant expression:
+For completely independent values, constant expressions can be used:
 
 ```java
 final class Limits {
@@ -478,41 +478,41 @@ final class Limits {
 }
 ```
 
-Các trường này là **constant variables** (nếu đáp ứng đầy đủ điều kiện JLS), có thể được compiler inline vào caller và không yêu cầu chạy initializer của class khai báo khi chỉ đọc chúng.
+These fields are **constant variables** (if all JLS conditions are met), can be inlined by the compiler at call sites, and do not require running the declaring class's initializer when merely read.
 
-**Nhưng:** thay đổi giá trị hằng có thể đòi **biên dịch lại caller** do inlining; đừng dùng constant variables như một cơ chế “đọc cấu hình runtime”. Một giá trị tính từ môi trường hoặc hàm không phải constant expression, và việc truy cập có thể kích hoạt initialization.
+**However:** changing constant values may require **recompiling callers** due to inlining; do not use constant variables as a “runtime configuration reader”. A value computed from the environment or a function is not a constant expression, and accessing it can trigger initialization.
 
-### Phương án C: chủ động điều phối initialization trong runtime sinh mã
+### Approach C: Explicitly Orchestrate Initialization in Code-Generation Runtimes
 
-- Sinh/kiểm tra class bytes theo cùng package của lookup class.
-- Định nghĩa hidden classes với `initialize=false` nếu cần hoàn tất wiring của runtime trước khi initializer chạy.
-- Tránh cho `<clinit>` tự kích hoạt khởi tạo lớp sinh động khác có tham chiếu vòng.
-- Khi dependency graph đã hợp lệ, dùng `ensureInitialized` hoặc active use có chủ đích, sau đó mới expose `MethodHandle` cho các thread xử lý request.
-- Quy định rõ ownership/lifecycle: `STRONG` chỉ khi cần giữ class cùng defining loader; quản lý cache của `Class<?>` và `MethodHandle`.
-- Viết test lặp lại trên JVM mục tiêu, nhưng không coi scheduler khác nhau là cách giải quyết cycle.
+- Generate/validate class bytes in the same package as the lookup class.
+- Define hidden classes with `initialize=false` if runtime wiring must finish before initializers execute.
+- Prevent `<clinit>` from triggering initialization of other dynamically generated classes with circular references.
+- Once the dependency graph is valid, use `ensureInitialized` or an intentional active use, and only then expose `MethodHandle`s to request-handling threads.
+- Define ownership/lifecycle clearly: use `STRONG` only when the class must stay tied to the defining loader; manage caches of `Class<?>` and `MethodHandle`.
+- Write repeatable tests on the target JVM, without treating scheduler variations as a cure for cycles.
 
-## 11. Checklist ôn tập và tự kiểm tra
+## 11. Review and Self-Check Checklist
 
-1. Đã phân biệt **prepare = giá trị mặc định** với **initialize = chạy static field initializers và static blocks** chưa?
-2. Class nào được **active use đầu tiên**, và lần truy cập đó có phải constant variable được inline không?
-3. Có đường A → B → A trong khởi tạo static? Nếu có, một thread sẽ đọc giá trị mặc định nào?
-4. Có nhiều thread có thể initialize các class phụ thuộc chéo cùng lúc? Nếu có, đã loại bỏ nguy cơ **đợi nhau không tiến** chưa?
-5. Với hidden class, class bytes có hợp lệ và cùng package lookup class không?
-6. `Lookup` có full privilege access đúng phạm vi chưa? `initialize=true/false` có được lựa chọn có chủ đích không?
-7. Đã tách **tạo method handle** khỏi **invoke handle**, và dùng `ensureInitialized` đúng thời điểm chưa?
-8. Khi initializer lỗi, có xem **lỗi đầu tiên** thay vì chỉ nhìn `NoClassDefFoundError` ở lần tiếp theo không?
-9. Khi kiểm thử nhiều hidden classes sinh từ cùng bytes, có nhận ra đó là **những class identities khác nhau** không?
-10. Các static initializer có làm I/O, giữ lock, start/join thread hoặc tham chiếu chéo không cần thiết không?
-11. Đã kiểm tra code generated bằng `javap`, test init order và timeout phù hợp cho các tình huống đa luồng chưa?
-12. Runtime JDK dùng trong vận hành có còn được nhà cung cấp hỗ trợ và tương thích class file version không?
+1. Have you distinguished **prepare = default values** from **initialize = running static field initializers and static blocks**?
+2. Which class gets **first active use**, and is that access an inlined constant variable?
+3. Is there an A → B → A path in static initialization? If so, which default value will a thread observe?
+4. Can multiple threads initialize mutually dependent classes concurrently? If so, have you eliminated the risk of **stalled mutual waiting**?
+5. For hidden classes, are class bytes valid and in the same package as the lookup class?
+6. Does `Lookup` have full privilege access in the proper scope? Was `initialize=true/false` chosen deliberately?
+7. Have you separated **creating a method handle** from **invoking the handle**, and called `ensureInitialized` at the right point?
+8. When an initializer fails, do you inspect the **first error** instead of looking only at `NoClassDefFoundError` on later calls?
+9. When testing multiple hidden classes generated from the same bytes, do you recognize they are **distinct class identities**?
+10. Do any static initializers perform I/O, hold locks, start/join threads, or cross-reference unnecessarily?
+11. Have you inspected generated code with `javap`, and tested init order and appropriate timeouts for multithreaded cases?
+12. Is the operational JDK still vendor-supported and compatible with the class file version?
 
-## 12. Tài liệu chính thức còn áp dụng
+## 12. Authoritative References Still Applicable
 
-- **Java Language Specification, `12.4.1 và `12.4.2`:** các trường hợp kích hoạt class initialization, đồng bộ hóa và xử lý đệ quy cùng thread: https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.4
-- **Java Virtual Machine Specification `5.5 Initialization`:** active use của bytecode và MethodHandle, các trạng thái khởi tạo: https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html#jvms-5.5
+- **Java Language Specification, `12.4.1` and `12.4.2`:** class initialization triggers, synchronization, and same-thread recursion handling: https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.4
+- **Java Virtual Machine Specification `5.5 Initialization`:** active uses in bytecode and `MethodHandle`, initialization states: https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html#jvms-5.5
 - **Java SE 15 `MethodHandles.Lookup.defineHiddenClass` / `ensureInitialized`:** https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
-- **Java SE hiện đại `MethodHandles.Lookup`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
+- **Modern Java SE `MethodHandles.Lookup`:** https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html
 - **OpenJDK JEP 371 — Hidden Classes (Java 15):** https://openjdk.org/jeps/371
-- **Java SE 15 `ExceptionInInitializerError` và `NoClassDefFoundError`:** https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/ExceptionInInitializerError.html và https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/NoClassDefFoundError.html
+- **Java SE 15 `ExceptionInInitializerError` and `NoClassDefFoundError`:** https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/ExceptionInInitializerError.html and https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/NoClassDefFoundError.html
 
-Những cơ chế này thuộc Java/JVM chính thức và **vẫn còn áp dụng trong Java hiện đại**. Với hệ thống sinh mã, kết quả đúng và ổn định không chỉ phụ thuộc class file hợp lệ mà còn phụ thuộc **thời điểm initialization, dependency graph và sự tương tác giữa các thread**.
+These mechanisms are official Java/JVM specifications and **remain applicable in modern Java**. For code-generation systems, correct and stable results depend not only on valid class files, but also on **initialization timing, the dependency graph, and interactions across threads**.

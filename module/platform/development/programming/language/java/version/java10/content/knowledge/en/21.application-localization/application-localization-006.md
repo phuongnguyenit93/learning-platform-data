@@ -1,57 +1,57 @@
-# Phân biệt `DateTimeFormatter.localizedBy(Locale)` với `withLocale(Locale)` trong Java 10+
+# Distinguishing `DateTimeFormatter.localizedBy(Locale)` from `withLocale(Locale)` in Java 10+
 
-## 1. Hai phương thức cùng nhận `Locale` nhưng có hợp đồng khác nhau
+## 1. Two methods that both take `Locale` but have different contracts
 
-Khi xử lý ngày giờ cho người dùng ở nhiều quốc gia, ứng dụng thường cần thay đổi ngôn ngữ tên tháng/thứ, mẫu định dạng, hệ lịch, hệ chữ số và múi giờ. Trong `java.time.format.DateTimeFormatter` có hai phương thức rất dễ bị nhầm:
+When formatting dates and times for users across multiple countries, applications often need to change month/weekday language, formatting patterns, calendar system, numbering system, and time zone. `java.time.format.DateTimeFormatter` has two methods that are very easy to confuse:
 
 ```java
 DateTimeFormatter a = formatter.withLocale(locale);
 DateTimeFormatter b = formatter.localizedBy(locale);
 ```
 
-Đây là đoạn mã minh họa **trong một phương thức**, với `formatter` và `locale` đã được khai báo đúng kiểu.
+This snippet illustrates calls **inside a method**, with `formatter` and `locale` already declared with the proper types.
 
-**Khác biệt cốt lõi:**
+**Core difference:**
 
-- **`withLocale(locale)`:** trả về formatter mới có **Locale dùng để tra cứu phần văn bản hoặc mẫu định dạng được bản địa hóa**. Nó lưu locale được truyền vào mà **không tự cấu hình chronology (hệ lịch), time zone và decimal style từ Unicode locale extensions**.
-- **`localizedBy(locale)`:** cũng trả về formatter mới dùng Locale ấy, **đồng thời áp dụng các giá trị bản địa hóa phù hợp cho calendar/chronology, numbering/decimal style, region và time zone**. Các giá trị này có thể **ghi đè cấu hình đã tồn tại** trên formatter.
+- **`withLocale(locale)`:** returns a new formatter with the **Locale used to look up localized text or formatting patterns**. It stores the passed locale **without automatically configuring chronology (calendar system), time zone, and decimal style from Unicode locale extensions**.
+- **`localizedBy(locale)`:** also returns a new formatter using that Locale, **while applying appropriate localized values for calendar/chronology, numbering/decimal style, region, and time zone**. These values can **override configuration already present** on the formatter.
 
-`DateTimeFormatter.localizedBy(Locale)` được giới thiệu ở **Java 10** và **vẫn áp dụng trong Java hiện đại**; `withLocale(Locale)` có từ Java 8 và vẫn được sử dụng.
+`DateTimeFormatter.localizedBy(Locale)` was introduced in **Java 10** and **still applies in modern Java**; `withLocale(Locale)` has existed since Java 8 and remains in use.
 
-Hai phương thức đều **không sửa formatter gốc** vì `DateTimeFormatter` là immutable. Tuy nhiên, chúng không phải hai cách viết tương đương của cùng một phép biến đổi cấu hình.
+Neither method **mutates the original formatter** because `DateTimeFormatter` is immutable. However, they are not two interchangeable ways of writing the same configuration transformation.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick comparison table
 
-| Thuộc tính | `withLocale(Locale)` | `localizedBy(Locale)` |
+| Property | `withLocale(Locale)` | `localizedBy(Locale)` |
 | --- | --- | --- |
-| Đặt `Locale` cho formatter | Có | Có |
-| Ảnh hưởng tên tháng/thứ và mẫu localized text/pattern | Có, khi formatter dùng thông tin đó | Có, khi formatter dùng thông tin đó |
-| Tự áp dụng Unicode calendar `u-ca-...` vào `getChronology()` | **Không** | **Có**, nếu extension được hỗ trợ |
-| Tự áp dụng Unicode numbering `u-nu-...` vào `getDecimalStyle()` | **Không** | **Có**, nếu extension được hỗ trợ |
-| Tự áp dụng Unicode timezone `u-tz-...` vào `getZone()` | **Không** | **Có**, nếu extension được hỗ trợ |
-| Dùng region `u-rg-...` khi suy ra calendar/numbering | Không chủ động thay các override theo extension | Có thể dùng region override theo hợp đồng |
-| Thay `DecimalStyle` theo Locale thông thường | Không; giữ decimal style formatter đang có | Có thể tạo decimal style bản địa hóa |
-| Có thể ghi đè chronology/zone/decimal style đã set trước | Không, chỉ vì đổi Locale | **Có**, tùy extension và locale |
-| Thứ tự gọi với `withChronology`, `withZone`, `withDecimalStyle` | Chỉ đặt locale; ít gây bất ngờ về các override khác | **Quan trọng**: cấu hình ở lời gọi sau có thể thắng |
-| Sửa chính instance gốc | Không | Không |
-| Có từ | Java 8 | **Java 10** |
+| Sets `Locale` on formatter | Yes | Yes |
+| Affects month/weekday names and localized text/patterns | Yes, when the formatter uses that info | Yes, when the formatter uses that info |
+| Automatically applies Unicode calendar `u-ca-...` to `getChronology()` | **No** | **Yes**, if the extension is supported |
+| Automatically applies Unicode numbering `u-nu-...` to `getDecimalStyle()` | **No** | **Yes**, if the extension is supported |
+| Automatically applies Unicode timezone `u-tz-...` to `getZone()` | **No** | **Yes**, if the extension is supported |
+| Uses region `u-rg-...` when inferring calendar/numbering | Does not proactively alter extension overrides | Can apply region override per contract |
+| Updates `DecimalStyle` from an ordinary Locale | No; keeps the formatter's existing decimal style | Can create a localized decimal style |
+| Can overwrite previously set chronology/zone/decimal style | Not solely from changing Locale | **Yes**, depending on extensions and locale |
+| Call order with `withChronology`, `withZone`, `withDecimalStyle` | Only sets locale; less surprising for other overrides | **Important**: later calls can win |
+| Mutates the original instance | No | No |
+| Available since | Java 8 | **Java 10** |
 
-Không nên đơn giản hóa rằng `withLocale` “chỉ thay ngôn ngữ” và `localizedBy` “thay tất cả mọi thứ trong mọi trường hợp”. **Formatter có được thay phần nào còn phụ thuộc vào locale, Unicode extensions, dữ liệu provider và kiểu formatter đang được dùng.** Điểm khác nhau nằm ở **hợp đồng áp dụng các override**, không phải một lời hứa mọi trường luôn đổi.
+Do not oversimplify by saying "`withLocale` only changes language" and "`localizedBy` changes everything in every case." **Which parts of a formatter change depends on the locale, Unicode extensions, provider data, and the formatter type in use.** The difference lies in the **contract for applying overrides**, not a promise that every field always changes.
 
-## 3. Bối cảnh: `Locale` và Unicode locale extensions
+## 3. Context: `Locale` and Unicode locale extensions
 
-`java.util.Locale` mang thông tin ngôn ngữ, script, region, variant và extension. Với ngày giờ, các extension Unicode quan trọng gồm:
+`java.util.Locale` carries language, script, region, variant, and extension information. For date-time handling, important Unicode extensions include:
 
-| Extension trong BCP 47 | Ý nghĩa | Ảnh hưởng có thể có ở `localizedBy` |
+| Extension in BCP 47 | Meaning | Potential effect in `localizedBy` |
 | --- | --- | --- |
-| `u-ca-buddhist` | Hệ lịch Buddhist | Chọn chronology phù hợp, ví dụ `ThaiBuddhistChronology` |
-| `u-ca-japanese` | Hệ lịch Nhật | Chọn chronology Japanese nếu được hỗ trợ |
-| `u-nu-thai` | Hệ chữ số Thai | Cấu hình `DecimalStyle`/numbering system |
-| `u-nu-latn` | Hệ chữ số Latin | Cấu hình biểu diễn chữ số kiểu Latin khi hỗ trợ |
-| `u-tz-usnyc` | Time zone identifier cho New York | Có thể đặt `America/New_York` làm zone override |
-| `u-rg-gbzzzz` | Region override cho Anh | Có thể ảnh hưởng cách suy ra lịch/cách biểu diễn số theo vùng |
+| `u-ca-buddhist` | Buddhist calendar system | Selects the appropriate chronology, e.g., `ThaiBuddhistChronology` |
+| `u-ca-japanese` | Japanese calendar system | Selects Japanese chronology if supported |
+| `u-nu-thai` | Thai numbering system | Configures `DecimalStyle`/numbering system |
+| `u-nu-latn` | Latin numbering system | Configures Latin digit rendering when supported |
+| `u-tz-usnyc` | Time zone identifier for New York | May set `America/New_York` as zone override |
+| `u-rg-gbzzzz` | Region override for Great Britain | May influence calendar/number formatting defaults by region |
 
-Ví dụ tạo locale từ tag:
+Examples creating locales from tags:
 
 ```java
 Locale buddhist = Locale.forLanguageTag(
@@ -62,15 +62,15 @@ Locale newYork = Locale.forLanguageTag(
         "en-US-u-tz-usnyc");
 ```
 
-Đây là các câu lệnh trong một phương thức, cần import `java.util.Locale`.
+These are statements inside a method and require importing `java.util.Locale`.
 
-**Cách đọc:** bản thân `Locale` lưu/diễn đạt một **yêu cầu về quy ước bản địa hóa**. Nó **không tự làm thay đổi** một `DateTimeFormatter` đã có. Cần gọi API của formatter để gắn locale và quyết định có áp dụng extension đến chronology, zone, decimal style hay không.
+**How to think about it:** `Locale` itself stores/expresses a **request for localization conventions**. It **does not automatically alter** an existing `DateTimeFormatter`. You must call a formatter API to attach the locale and decide whether extensions apply to chronology, zone, and decimal style.
 
-`Locale.forLanguageTag` chỉ phân tích một **tag BCP 47**; nó không tự bảo đảm mọi giá trị extension đều được formatter, CLDR provider hoặc phiên bản JDK hỗ trợ. Với nguồn config không tin cậy, cũng cần xác thực tag bằng Builder hoặc cơ chế validation phù hợp trước khi dùng.
+`Locale.forLanguageTag` only parses a **BCP 47 tag**; it does not guarantee every extension value is supported by the formatter, CLDR provider, or JDK version. With untrusted configuration sources, also validate tags with Builder or an appropriate validation mechanism before use.
 
-## 4. `withLocale(Locale)`: đổi locale để chọn văn bản và mẫu
+## 4. `withLocale(Locale)`: changing locale to select text and patterns
 
-Một formatter có thể được tạo bằng **mẫu localized date**:
+A formatter can be created using a **localized date style**:
 
 ```java
 DateTimeFormatter formatter =
@@ -83,27 +83,27 @@ DateTimeFormatter english = formatter.withLocale(
         Locale.US);
 ```
 
-Đây là ví dụ trong một phương thức; cần import `DateTimeFormatter`, `FormatStyle` và `Locale`.
+This example is inside a method; it requires importing `DateTimeFormatter`, `FormatStyle`, and `Locale`.
 
-Khi format `LocalDate`, tên tháng và mẫu được chọn dựa trên locale tương ứng, ví dụ thứ tự ngày–tháng–năm, cách hiển thị tháng bằng chữ. Vì dữ liệu locale có thể khác giữa JDK/provider, **không nên hardcode một output ngôn ngữ cụ thể** trong test chạy trên nhiều môi trường nếu không cố định phiên bản dữ liệu.
+When formatting a `LocalDate`, month names and patterns are selected based on the corresponding locale—such as day–month–year ordering and spelled-out month names. Because locale data can differ across JDKs/providers, **do not hardcode a specific localized output string** in cross-environment tests unless data versions are pinned.
 
-`withLocale` cũng có hiệu lực với formatter được xây bằng `DateTimeFormatter.ofPattern("d MMM uuuu")`: token `MMM` lấy tên tháng theo Locale. Tuy nhiên, một **mẫu cố định** như `"uuuu-MM-dd"` không tự đổi thứ tự trường chỉ vì `withLocale(Locale.FRANCE)`.
+`withLocale` also takes effect on formatters built with `DateTimeFormatter.ofPattern("d MMM uuuu")`: the `MMM` token resolves month names per the Locale. However, a **fixed pattern** such as `"uuuu-MM-dd"` does not automatically reorder its fields just because of `withLocale(Locale.FRANCE)`.
 
-**Điều `withLocale` không làm:** nếu locale mang `u-ca-buddhist` hoặc `u-tz-usnyc`, nó **không tự gán** giá trị ấy cho `getChronology()` hoặc `getZone()`; tương tự `u-nu-thai` không tự thay `DecimalStyle`. Theo Javadoc, extension có thể được sử dụng về sau trong **text processing**, nhưng không bị chuyển thẳng thành các override nói trên.
+**What `withLocale` does not do:** if the locale carries `u-ca-buddhist` or `u-tz-usnyc`, it **does not automatically assign** them to `getChronology()` or `getZone()`; likewise `u-nu-thai` does not automatically replace `DecimalStyle`. Per Javadoc, extensions may be used later during **text processing**, rather than being converted directly into the overrides above.
 
-Điều này hữu ích khi ứng dụng đã cố ý giữ **ISO chronology**, **UTC zone**, hoặc **một decimal style đã chuẩn hóa**, chỉ muốn thay phần text/mẫu được bản địa hóa.
+This is helpful when the application intentionally preserves **ISO chronology**, **UTC zone**, or **a standardized decimal style**, and only wants to localize text/patterns.
 
-## 5. `localizedBy(Locale)`: áp dụng cấu hình bản địa hóa sâu hơn
+## 5. `localizedBy(Locale)`: applying deeper localization configuration
 
-Chữ ký API:
+API signature:
 
 ```java
 public DateTimeFormatter localizedBy(Locale locale)
 ```
 
-Phương thức có từ **Java 10**. Javadoc mô tả đây là bản sao của formatter có các giá trị bản địa hóa từ **locale, calendar, region, decimal style và/hoặc timezone**, có thể **supersede** các giá trị trong formatter hiện tại.
+Introduced in **Java 10**. The Javadoc describes this as returning a copy of the formatter with localized values from **locale, calendar, region, decimal style, and/or timezone**, potentially **superseding** values on the current formatter.
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 var base = DateTimeFormatter.ofPattern("uuuu-MM-dd")
@@ -118,15 +118,15 @@ var localized = base.localizedBy(locale);
 // localized.getChronology().getId() -> "ThaiBuddhist"
 ```
 
-Đoạn minh họa cần import `DateTimeFormatter`, `IsoChronology` và `Locale`.
+This illustrative snippet requires importing `DateTimeFormatter`, `IsoChronology`, and `Locale`.
 
-**Tại sao khác nhau?**
+**Why do they differ?**
 
-- `base` đã đặt chronology rõ ràng là `IsoChronology`.
-- `withLocale` giữ chronology ISO đó, dù locale có `u-ca-buddhist`.
-- `localizedBy` nhận yêu cầu calendar trong Unicode extension, **ghi đè** chronology thành Thai Buddhist.
+- `base` explicitly set chronology to `IsoChronology`.
+- `withLocale` preserves that ISO chronology even though the locale has `u-ca-buddhist`.
+- `localizedBy` picks up the calendar request from the Unicode extension and **overrides** the chronology to Thai Buddhist.
 
-Khi dùng `LocalDate.of(2024, 2, 3)`:
+Using `LocalDate.of(2024, 2, 3)`:
 
 ```java
 LocalDate date = LocalDate.of(2024, 2, 3);
@@ -138,20 +138,20 @@ System.out.println(localized.format(date));
 // 2567-02-03
 ```
 
-Đầu ra trên đã được kiểm chứng trong ví dụ Java chạy ở phần 12. Năm khác nhau do **cách diễn giải hệ lịch**: cùng ngày ISO 2024-02-03 được biểu diễn thành năm 2567 theo hệ lịch Buddhist. **Không phải dữ liệu ngày trong `LocalDate` bị sửa**.
+The output above was verified in the runnable Java example in Section 12. The years differ due to **calendar-system interpretation**: the same ISO date 2024-02-03 is represented as year 2567 in the Buddhist calendar. **The date data inside `LocalDate` is not modified.**
 
-Đây là khác biệt về **ngữ nghĩa ngày giờ**, không đơn thuần là dịch tên tháng.
+This is a difference in **date-time semantics**, not merely translating month names.
 
-## 6. Ví dụ Unicode `ca`: lịch có thể thay đổi
+## 6. Unicode `ca` example: the calendar can change
 
-`DateTimeFormatter` có các phương thức liên quan:
+`DateTimeFormatter` provides related methods:
 
-- `getChronology()`: trả chronology override hiện tại, hoặc `null` khi không có.
-- `withChronology(Chronology)`: tạo formatter mới đặt chronology override.
-- `withLocale(Locale)`: đặt locale, không tự đặt chronology theo `u-ca`.
-- `localizedBy(Locale)`: có thể đặt chronology từ Unicode calendar extension.
+- `getChronology()`: returns the current chronology override, or `null` if none.
+- `withChronology(Chronology)`: returns a new formatter with the chronology override set.
+- `withLocale(Locale)`: sets locale without automatically setting chronology from `u-ca`.
+- `localizedBy(Locale)`: can set chronology from the Unicode calendar extension.
 
-Với calendar Buddhist:
+With the Buddhist calendar:
 
 ```java
 var locale = Locale.forLanguageTag("th-TH-u-ca-buddhist");
@@ -166,20 +166,20 @@ System.out.println(one.getChronology().getId()); // ISO
 System.out.println(two.getChronology().getId()); // ThaiBuddhist
 ```
 
-**Không nhầm chronology với Locale:**
+**Do not confuse chronology with Locale:**
 
-- Locale `th-TH` là lựa chọn ngôn ngữ và vùng.
-- Extension `u-ca-buddhist` yêu cầu hệ lịch Buddhist.
-- Chronology là một đối tượng `java.time.chrono.Chronology` xác định cách diễn giải trường ngày theo lịch.
-- Việc format hoặc parse một ngày khi có chronology override có thể ảnh hưởng trường năm, era, tháng… và kết quả chuyển đổi.
+- Locale `th-TH` is a language and region selection.
+- Extension `u-ca-buddhist` requests the Buddhist calendar system.
+- Chronology is a `java.time.chrono.Chronology` object defining how date fields are interpreted by calendar rules.
+- Formatting or parsing a date with a chronology override can affect year, era, month, etc., and conversion outcomes.
 
-**Lưu ý test:** không nên chỉ assert chuỗi tên tháng, vì localized text phụ thuộc provider. Kiểm tra `getChronology()` và các trường quan trọng giúp phân biệt đúng hành vi hai phương thức. Nếu định dạng nghiệp vụ buộc dùng ISO/Gregorian, hãy đặt `withChronology(IsoChronology.INSTANCE)` ở bước **sau** `localizedBy`, hoặc sử dụng `withLocale` nếu chỉ cần text.
+**Testing note:** avoid asserting only month-name strings, as localized text depends on the provider. Inspecting `getChronology()` and key fields cleanly distinguishes the two methods' behaviors. If business formatting requires ISO/Gregorian, apply `withChronology(IsoChronology.INSTANCE)` **after** `localizedBy`, or use `withLocale` when only localized text is needed.
 
-## 7. Ví dụ Unicode `nu`: hệ chữ số và `DecimalStyle`
+## 7. Unicode `nu` example: numbering system and `DecimalStyle`
 
-`DecimalStyle` chứa những ký hiệu cần thiết để formatter xử lý số, gồm **zero digit**, dấu âm/dương và dấu thập phân. `DateTimeFormatter.getDecimalStyle()` cho biết decimal style hiện tại.
+`DecimalStyle` holds the symbols needed for formatting numbers, including **zero digit**, positive/negative signs, and decimal separator. `DateTimeFormatter.getDecimalStyle()` reports the current decimal style.
 
-Với tag:
+With the tag:
 
 ```java
 var thaiDigits = Locale.forLanguageTag(
@@ -200,23 +200,23 @@ System.out.println(
 // e50 => U+0E50 (Thai digit ๐)
 ```
 
-Đây là đoạn minh họa trong phương thức; import `DateTimeFormatter`, `DecimalStyle`, `Locale`.
+This snippet is inside a method; import `DateTimeFormatter`, `DecimalStyle`, `Locale`.
 
-**Giải thích:**
+**Explanation:**
 
-- `withLocale` không thay `DecimalStyle.STANDARD` đang có; zero digit là `'0'`, mã Unicode `U+0030`.
-- `localizedBy` áp dụng numbering system theo `u-nu-thai`; zero digit trở thành ký tự Thai `U+0E50` trên JDK có dữ liệu hỗ trợ.
-- Các chữ số thể hiện khi format và cách parser nhận chữ số có thể khác theo decimal style.
+- `withLocale` does not alter the existing `DecimalStyle.STANDARD`; the zero digit remains `'0'`, Unicode code point `U+0030`.
+- `localizedBy` applies the numbering system per `u-nu-thai`; the zero digit becomes the Thai character `U+0E50` on JDKs with supporting data.
+- Digits rendered when formatting and digits recognized when parsing can differ according to decimal style.
 
-Đối với formatter đã cần một bộ số cố định, ví dụ format ký hiệu kỹ thuật hoặc dữ liệu trao đổi máy–máy, hãy xác định rõ **có nên cho extension `nu` thay đổi cách biểu diễn hay không**.
+For formatters requiring a fixed digit set—such as formatting technical identifiers or machine-to-machine payloads—decide explicitly **whether the `nu` extension should be allowed to alter representation**.
 
-Cũng lưu ý: `localizedBy` có thể thay `DecimalStyle` theo **locale thông thường** ngay cả khi không có `u-nu`. Ví dụ `Locale.FRANCE` thường có dấu thập phân dạng dấu phẩy. Trong kiểm chứng Java 24, `withLocale(Locale.FRANCE)` giữ `getDecimalStyle().getDecimalSeparator()` là `U+002E` (dấu chấm của style ban đầu), còn `localizedBy(Locale.FRANCE)` đặt `U+002C` (dấu phẩy).
+Also note: `localizedBy` can change `DecimalStyle` for an **ordinary locale** even without `u-nu`. For example, `Locale.FRANCE` typically uses a comma as its decimal separator. In Java 24 verification, `withLocale(Locale.FRANCE)` kept `getDecimalStyle().getDecimalSeparator()` as `U+002E` (the dot from the initial style), whereas `localizedBy(Locale.FRANCE)` set `U+002C` (comma).
 
-**Không khẳng định mọi locale đều thay zero digit:** nhiều locale dùng cùng chữ số ASCII. Hãy kiểm tra đúng thuộc tính cần thiết, không chỉ nhìn output một ngày cụ thể.
+**Do not assume every locale changes the zero digit:** many locales share ASCII digits. Check the exact property needed rather than judging solely by one formatted date's appearance.
 
-## 8. Ví dụ Unicode `tz`: thay time zone
+## 8. Unicode `tz` example: changing time zone
 
-Một formatter có thể được đặt time zone tường minh qua `withZone(ZoneId)`. Nếu chỉ đổi Locale bằng `withLocale`, time zone override đó **không đổi**. Nhưng `localizedBy` có thể đọc `u-tz-...` và thay zone.
+A formatter can be assigned an explicit time zone via `withZone(ZoneId)`. Changing only the Locale with `withLocale` **does not alter** that time zone override. However, `localizedBy` can read `u-tz-...` and update the zone.
 
 ```java
 var locale = Locale.forLanguageTag(
@@ -236,7 +236,7 @@ System.out.println(localized.getZone().getId());
 // America/New_York
 ```
 
-Với instant cố định:
+With a fixed instant:
 
 ```java
 Instant instant = Instant.parse("2024-01-01T00:00:00Z");
@@ -248,24 +248,24 @@ System.out.println(localized.format(instant));
 // 2023-12-31 19:00
 ```
 
-Đoạn cần import `Instant`, `ZoneId`, `DateTimeFormatter` và `Locale`. Ví dụ đã được kiểm chứng trên JDK 24 với tag `tz-usnyc` được hỗ trợ, trỏ tới `America/New_York`. Do tháng 1 là mùa đông ở New York, UTC-05:00 nên instant `00:00Z` tương ứng `19:00` ngày hôm trước.
+This snippet needs imports for `Instant`, `ZoneId`, `DateTimeFormatter`, and `Locale`. The example was verified on JDK 24 with the supported `tz-usnyc` tag pointing to `America/New_York`. Because January is winter in New York (UTC-05:00), the instant `00:00Z` corresponds to `19:00` on the previous day.
 
-**Không nhầm zone với offset cố định:** `ZoneId.of("America/New_York")` mang quy tắc zone và daylight saving theo dữ liệu tzdb, trong khi một `ZoneOffset` cụ thể chỉ là offset. Việc format phải dựa vào một temporal có **thông tin instant hoặc đủ thông tin vùng/giờ**, và có thể cần zone override. Ví dụ dùng `Instant` vì nó biểu diễn một điểm trên trục thời gian rõ ràng.
+**Do not confuse a zone with a fixed offset:** `ZoneId.of("America/New_York")` carries zone rules and daylight saving transitions from tzdb, whereas a specific `ZoneOffset` is just a fixed offset. Formatting must operate on a temporal carrying **instant information or sufficient zone/time fields**, and may require a zone override. The example uses `Instant` because it unambiguously represents a point on the timeline.
 
-Khi ứng dụng yêu cầu **luôn UTC** cho log hoặc định dạng máy–máy, không nên để Unicode `tz` vô tình ghi đè zone đã cố định. Với trường hợp này, dùng `withLocale`, hoặc đặt lại `withZone(UTC)` **sau** `localizedBy`.
+When an application requires **always UTC** for logs or machine-to-machine formats, do not let Unicode `tz` accidentally overwrite a pinned zone. In such cases, use `withLocale`, or call `withZone(UTC)` **after** `localizedBy`.
 
-## 9. Unicode `rg` và thứ tự ưu tiên `ca`/`nu`
+## 9. Unicode `rg` and precedence of `ca`/`nu`
 
-Extension `rg` là **region override** trong Unicode locale keywords, chẳng hạn `u-rg-gbzzzz` có nghĩa chọn region GB cho những mục đích hỗ trợ override theo vùng.
+The `rg` extension is a **region override** in Unicode locale keywords; for instance, `u-rg-gbzzzz` selects the GB region for services supporting regional overrides.
 
-Javadoc `localizedBy` nói rõ rằng khi locale mang các extension `ca`, `nu`, `rg` và/hoặc `tz`, chronology, numbering system hoặc time zone có thể được đặt dựa trên những extension ấy. Nếu cả `ca` và `rg` đều được cung cấp:
+The `localizedBy` Javadoc specifies that when a locale carries `ca`, `nu`, `rg`, and/or `tz` extensions, chronology, numbering system, or time zone may be set from those extensions. If both `ca` and `rg` are supplied:
 
-- **`ca` ưu tiên** so với giá trị chronology có thể được suy ra ngầm từ `rg`.
-- Tương tự **`nu` ưu tiên** so với numbering system có thể suy ra ngầm từ `rg`.
+- **`ca` takes precedence** over any chronology value that might be implicitly inferred from `rg`.
+- Similarly, **`nu` takes precedence** over any numbering system that might be implicitly inferred from `rg`.
 
-Không nên tự viết logic “region luôn thắng calendar” hoặc “thấy `rg` thì bắt buộc thay ZoneId” mà không đọc hợp đồng API. `rg` biểu diễn một override theo vùng; các trường cụ thể phụ thuộc cách bản địa hóa được áp dụng.
+Do not write ad-hoc rules like "region always beats calendar" or "seeing `rg` forces `ZoneId` to change" without consulting the API contract. `rg` represents a regional override; exact affected fields depend on how localization is applied.
 
-Ví dụ dùng để **kiểm tra ngữ nghĩa** chứ không hardcode output từng provider:
+Example used to **test semantics** rather than hardcode provider-specific output:
 
 ```java
 Locale locale = Locale.forLanguageTag(
@@ -275,17 +275,17 @@ DateTimeFormatter f =
         DateTimeFormatter.ofPattern("uuuu-MM-dd")
                 .localizedBy(locale);
 
-// Kiểm tra chronology/decimal style theo phần hỗ trợ thực tế:
+// Check chronology/decimal style against actual supported values:
 // f.getChronology(), f.getDecimalStyle()
 ```
 
-Với những yêu cầu nghiệp vụ phải có một lịch hay hệ chữ số cụ thể, hãy **test trực tiếp các thuộc tính của formatter** và đặt override tường minh ở bước cuối thay vì ngầm phụ thuộc vào cấu hình vùng.
+For business requirements demanding a specific calendar or numbering system, **test the formatter's properties directly** and place explicit overrides at the final step rather than relying implicitly on regional configuration.
 
-## 10. Thứ tự gọi phương thức là một phần thiết kế
+## 10. Method call order is a design element
 
-Đây là điểm khác biệt Javadoc nêu trực tiếp: với `localizedBy`, **thứ tự chaining với những phương thức `withXXXX()` khác có thể tạo ra formatter khác nhau**.
+This is a point the Javadoc calls out directly: with `localizedBy`, **chaining order with other `withXXXX()` methods can produce different formatters**.
 
-Ví dụ time zone:
+Time zone example:
 
 ```java
 var tz = Locale.forLanguageTag("en-US-u-tz-usnyc");
@@ -304,13 +304,13 @@ var zoneLast = base
 // zoneLast.getZone()   -> UTC
 ```
 
-Thứ tự này phản ánh **quy tắc override**:
+This ordering reflects the **override rule**:
 
-- Gọi `withZone(UTC)` rồi `localizedBy(tz)`: extension `tz` có thể thay zone thành New York.
-- Gọi `localizedBy(tz)` rồi `withZone(UTC)`: yêu cầu zone tường minh ở **lời gọi sau** thắng.
-- Gọi `withLocale(tz)` lên formatter đã có UTC: vẫn giữ UTC vì `withLocale` không áp dụng extension thành zone override.
+- Calling `withZone(UTC)` then `localizedBy(tz)`: the `tz` extension can change the zone to New York.
+- Calling `localizedBy(tz)` then `withZone(UTC)`: the explicit zone request in the **later call** wins.
+- Calling `withLocale(tz)` on a formatter already set to UTC: keeps UTC because `withLocale` does not apply extensions as zone overrides.
 
-Tương tự với chronology:
+Similarly for chronology:
 
 ```java
 var ca = Locale.forLanguageTag("th-TH-u-ca-buddhist");
@@ -323,7 +323,7 @@ var chronologyLast =
 // chronologyLast.getChronology().getId() -> ISO
 ```
 
-Và DecimalStyle:
+And DecimalStyle:
 
 ```java
 var nu = Locale.forLanguageTag("en-US-u-nu-thai");
@@ -335,26 +335,26 @@ var decimalLast = DateTimeFormatter.ofPattern("uuuu")
 // decimalLast.getDecimalStyle().getZeroDigit() == '0'
 ```
 
-**Gợi ý thiết kế:** bắt đầu từ một formatter template ổn định, chọn locale, rồi **áp dụng các override bắt buộc của nghiệp vụ ở bước cuối**. Cách này tránh sự khác biệt khó giải thích khi refactor thứ tự các lệnh chaining.
+**Design tip:** start from a stable template formatter, apply the locale, and **apply mandatory business overrides last**. This avoids subtle discrepancies when chaining calls are refactored.
 
-## 11. Khi nào chọn `withLocale` và khi nào chọn `localizedBy`?
+## 11. When to choose `withLocale` and when to choose `localizedBy`?
 
-| Nhu cầu thực tế | Lựa chọn | Lý do |
+| Practical need | Choice | Reason |
 | --- | --- | --- |
-| Chỉ đổi tên tháng/thứ hoặc mẫu ngày theo ngôn ngữ | `withLocale(locale)` | Giữ chronology, zone, decimal style đã cố định |
-| Formatter log phải luôn ISO + UTC nhưng nhãn tháng có thể bản địa hóa | `withLocale(locale)` cùng override ISO/UTC tường minh | Extension của Locale không tự thay các override quan trọng |
-| Ứng dụng cần tôn trọng `u-ca-buddhist` của người dùng | `localizedBy(locale)` | Có thể áp dụng chronology tương ứng |
-| Ứng dụng cần tôn trọng `u-nu-thai` | `localizedBy(locale)` | Có thể áp dụng numbering/decimal style |
-| Ứng dụng cần tôn trọng timezone trong `u-tz-...` | `localizedBy(locale)` | Có thể áp dụng zone theo extension |
-| Muốn localized decimal separator theo Locale | `localizedBy(locale)` | Có thể thay DecimalStyle theo locale |
-| Format dữ liệu trao đổi cố định, không phụ thuộc tùy chọn locale | Định dạng ISO/chuẩn thích hợp, override rõ ràng; thường không cần `localizedBy` | Tránh biến đổi chronology/zone/numbering ngoài ý định |
-| Có yêu cầu vừa tôn trọng locale vừa ép UTC hoặc ISO | `localizedBy(locale)` rồi `withZone(UTC)` / `withChronology(ISO)` | Override nghiệp vụ ở cuối |
+| Only change month/weekday names or date pattern by language | `withLocale(locale)` | Preserves pinned chronology, zone, and decimal style |
+| Log formatter must stay ISO + UTC while month labels can be localized | `withLocale(locale)` plus explicit ISO/UTC overrides | Locale extensions do not silently alter key overrides |
+| App needs to honor user's `u-ca-buddhist` | `localizedBy(locale)` | Applies the corresponding chronology |
+| App needs to honor `u-nu-thai` | `localizedBy(locale)` | Applies numbering/decimal style |
+| App needs to honor timezone in `u-tz-...` | `localizedBy(locale)` | Applies zone from extension |
+| Want localized decimal separator per Locale | `localizedBy(locale)` | Can change DecimalStyle per locale |
+| Format fixed interchange data independent of locale preferences | Appropriate ISO/standard format with explicit overrides; usually no `localizedBy` | Avoids unintended chronology/zone/numbering shifts |
+| Need to honor locale while enforcing UTC or ISO | `localizedBy(locale)` followed by `withZone(UTC)` / `withChronology(ISO)` | Business override placed last |
 
-**Không lấy `getLocale()` làm bằng chứng duy nhất rằng `localizedBy` đã khác `withLocale`:** cả hai đều có thể trả cùng Locale, trong khi `getChronology()`, `getZone()` và `getDecimalStyle()` khác nhau. Khi debug một formatter, cần kiểm tra tất cả những trường có liên quan tới định dạng đang gặp lỗi.
+**Do not treat `getLocale()` as sole proof that `localizedBy` behaved differently from `withLocale`:** both can return the exact same Locale while `getChronology()`, `getZone()`, and `getDecimalStyle()` differ. When debugging a formatter, inspect all attributes relevant to the failing format.
 
-## 12. Chương trình Java 17+ hoàn chỉnh: kiểm tra trực tiếp từng thuộc tính
+## 12. Complete Java 17+ program: inspecting each property directly
 
-Tạo tệp `DateTimeFormatterLocaleDemo.java`:
+Create file `DateTimeFormatterLocaleDemo.java`:
 
 ```java
 import java.time.Instant;
@@ -502,14 +502,14 @@ public class DateTimeFormatterLocaleDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac DateTimeFormatterLocaleDemo.java
 java DateTimeFormatterLocaleDemo
 ```
 
-Output đã kiểm chứng với Java 24 và bộ dữ liệu locale/time zone hỗ trợ các tag trong ví dụ:
+Verified output with Java 24 and a locale/time zone dataset supporting the tags in the example:
 
 ```text
 calendar.with=ISO
@@ -531,25 +531,25 @@ base.zone=UTC
 tests=PASS
 ```
 
-**Diễn giải:**
+**Interpretation:**
 
-1. `calendar.with=ISO` so với `calendar.localized=ThaiBuddhist` xác nhận sự khác nhau về chronology khi locale có `u-ca-buddhist`.
-2. `date.with` và `date.localized` khác nhau về năm, dù cùng `LocalDate` đầu vào; đây là kết quả do hệ lịch, không phải vì đổi timezone.
-3. `digits.with.zero=U+0030` (chữ số `0` ASCII) so với `digits.localized.zero=U+0E50` (chữ số Thai `๐`) xác nhận khác biệt `DecimalStyle`.
-4. `digits.explicitLast.zero=U+0030` chứng minh một `withDecimalStyle(STANDARD)` ở bước sau có thể áp đặt lại ký hiệu số.
-5. `fr.with.separator` và `fr.localized.separator` minh họa việc localizedBy cũng bản địa hóa `DecimalStyle` theo locale không có `u-nu`.
-6. `zone.with=UTC` so với `zone.localized=America/New_York` chứng minh `u-tz-usnyc` được áp dụng bởi localizedBy.
-7. `zone.explicitLast=UTC` cho thấy `withZone(UTC)` gọi sau cùng thắng yêu cầu timezone từ locale.
-8. `base.zone=UTC` và `calendar.base=ISO` chứng minh các phương thức trả về formatter mới, **không sửa instance gốc**.
-9. `tests=PASS` chỉ được in khi các assertion quan trọng qua được.
+1. `calendar.with=ISO` vs. `calendar.localized=ThaiBuddhist` confirms the chronology difference when the locale includes `u-ca-buddhist`.
+2. `date.with` and `date.localized` differ in year despite the same `LocalDate` input; this comes from the calendar system, not a timezone change.
+3. `digits.with.zero=U+0030` (ASCII digit `0`) vs. `digits.localized.zero=U+0E50` (Thai digit `๐`) confirms the `DecimalStyle` difference.
+4. `digits.explicitLast.zero=U+0030` demonstrates that a subsequent `withDecimalStyle(STANDARD)` call re-imposes ASCII numeric symbols.
+5. `fr.with.separator` and `fr.localized.separator` illustrate that `localizedBy` also localizes `DecimalStyle` for locales without `u-nu`.
+6. `zone.with=UTC` vs. `zone.localized=America/New_York` demonstrates that `u-tz-usnyc` is applied by `localizedBy`.
+7. `zone.explicitLast=UTC` shows that `withZone(UTC)` called last wins over the timezone request from the locale.
+8. `base.zone=UTC` and `calendar.base=ISO` prove these methods return new formatters **without mutating the original instance**.
+9. `tests=PASS` is printed only if all critical assertions succeed.
 
-Chương trình sử dụng `point(...)` để in mã Unicode theo ASCII, tránh việc kết quả test phụ thuộc khả năng hiển thị chữ số Thai trên terminal. Sự sẵn có và cách ánh xạ một số extension `u-tz`, `u-nu` có thể phụ thuộc dữ liệu JDK/provider; với sản phẩm cần portable trên nhiều bản JDK, hãy kiểm tra các locale/extension thực sự được hỗ trợ và có fallback phù hợp.
+The program uses `point(...)` to print Unicode code points in ASCII so test results do not depend on terminal font support for Thai digits. Availability and mapping of extensions such as `u-tz` and `u-nu` can depend on JDK/provider data; for products requiring portability across JDKs, verify which locales/extensions are actually supported and provide suitable fallbacks.
 
-## 13. Viết unit test: so sánh state trước, output localized sau
+## 13. Writing unit tests: compare state first, localized output second
 
-Một test tốt cần chỉ ra **hợp đồng riêng của từng phương thức**, không chỉ so sánh chuỗi format có thể phụ thuộc dữ liệu locale.
+A good test should verify **each method's specific contract**, not just compare formatted strings that may depend on locale data.
 
-Ví dụ theo JUnit Jupiter, khi dự án đã có dependency phù hợp:
+JUnit Jupiter example, when the project has the appropriate dependencies:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -606,41 +606,41 @@ class DateTimeFormatterLocaleTest {
 }
 ```
 
-Đây là tệp minh họa cho **JUnit Jupiter**, cần thư viện và test runner; không chạy trực tiếp bằng `java DateTimeFormatterLocaleTest`. Ví dụ minh họa dùng `assertEquals` trên state và tránh ràng buộc với chính tả tên tháng do provider cung cấp.
+This is an illustrative **JUnit Jupiter** file requiring the test library and runner; do not run it directly with `java DateTimeFormatterLocaleTest`. The example uses `assertEquals` on state and avoids coupling to provider-supplied month spellings.
 
-Ngoài test state, nếu ứng dụng có yêu cầu chuỗi hiển thị cụ thể, nên chạy integration/formatting test trên môi trường **cố định phiên bản JDK và dữ liệu locale**, hoặc chỉ kiểm tra những thuộc tính định dạng thật sự được quy định bởi ứng dụng. Khi nâng cấp JDK, đừng coi thay đổi bản dịch tên tháng của CLDR là lỗi business logic nếu sản phẩm không cam kết chuỗi đó.
+Beyond state tests, if the application requires exact display strings, run integration/formatting tests in an environment with **a pinned JDK version and locale data**, or assert only the formatting properties genuinely mandated by the application. When upgrading the JDK, do not treat CLDR month-name translation changes as business-logic bugs if the product does not commit to exact localized wording.
 
-## 14. Phân biệt Locale, Chronology, ZoneId và DecimalStyle
+## 14. Distinguishing Locale, Chronology, ZoneId, and DecimalStyle
 
-Các khái niệm này bổ sung cho nhau nhưng **không đồng nhất**:
+These concepts complement one another yet are **not identical**:
 
-| Đối tượng | Quy định gì? | Ví dụ |
+| Object | What does it govern? | Example |
 | --- | --- | --- |
-| `Locale` | Ngôn ngữ, region, script, extensions, tùy chọn bản địa hóa | `vi-VN`, `th-TH-u-ca-buddhist` |
-| `Chronology` | Cách biểu diễn các trường ngày theo hệ lịch | ISO, ThaiBuddhist, Japanese |
-| `ZoneId` | Múi giờ/luật chuyển đổi thời gian trên trục instant | `UTC`, `America/New_York` |
-| `DecimalStyle` | Chữ số 0, dấu thập phân, dấu âm/dương dùng khi định dạng/phân tích | ASCII `0`, Thai `๐`, `.`, `,` |
-| `DateTimeFormatter` | Quy tắc parse/format và các override được chọn | Pattern `uuuu-MM-dd HH:mm` |
+| `Locale` | Language, region, script, extensions, localization preferences | `vi-VN`, `th-TH-u-ca-buddhist` |
+| `Chronology` | How date fields are represented in a calendar system | ISO, ThaiBuddhist, Japanese |
+| `ZoneId` | Time zone / conversion rules along the instant timeline | `UTC`, `America/New_York` |
+| `DecimalStyle` | Zero digit, decimal point, positive/negative signs for formatting/parsing | ASCII `0`, Thai `๐`, `.`, `,` |
+| `DateTimeFormatter` | Parse/format rules and selected overrides | Pattern `uuuu-MM-dd HH:mm` |
 
-Một `Locale` có thể đề xuất chronology hoặc zone qua extension, nhưng phải gọi API formatter phù hợp và xác minh support. Một DateTimeFormatter có thể sử dụng một locale cho **text** và vẫn giữ chronology ISO, zone UTC cho **ngữ nghĩa**.
+A `Locale` can propose a chronology or zone via extensions, but you must invoke the right formatter API and verify support. A `DateTimeFormatter` can use a locale for **text** while preserving ISO chronology and UTC zone for **semantics**.
 
-Nếu dữ liệu đã là `Instant`, đổi zone có thể thay ngày/giờ địa phương hiển thị nhưng **không đổi instant**. Nếu dữ liệu là `LocalDate`, đổi chronology có thể đổi hệ năm/era được format mà không sửa ngày ISO được lưu trong biến.
+If the data is an `Instant`, changing zone changes the displayed local date/time but **does not alter the instant**. If the data is a `LocalDate`, changing chronology can change the formatted year/era system without modifying the ISO date stored in the variable.
 
-Vì vậy, **đổi locale không đồng nghĩa đổi time zone**, và **đổi chronology không đồng nghĩa thay dữ liệu gốc**.
+Therefore, **changing locale does not mean changing time zone**, and **changing chronology does not mean modifying the underlying data**.
 
-## 15. Lưu ý khi parse: không chỉ ảnh hưởng lúc in ngày
+## 15. Parsing notes: it does not affect only printing dates
 
-`DateTimeFormatter` dùng cùng cấu hình khi **format và parse**. Do đó:
+`DateTimeFormatter` uses the same configuration for both **formatting and parsing**. Consequently:
 
-- `withLocale` có thể tác động việc nhận tên tháng/thứ hoặc mẫu localized.
-- `localizedBy` có thể tác động thêm cách hiểu lịch, chữ số, zone và ký hiệu số qua các override.
-- `withChronology` có thể ảnh hưởng cách một bộ trường được giải quyết thành ngày theo chronology.
-- `withZone` có thể cung cấp zone override cho kết quả parse hoặc việc diễn giải temporal theo hợp đồng cụ thể.
-- `withDecimalStyle` ảnh hưởng các ký hiệu số được parser nhận.
+- `withLocale` can affect matching month/weekday names or localized patterns.
+- `localizedBy` can additionally affect how calendar, digits, zone, and numeric symbols are interpreted via overrides.
+- `withChronology` can affect how a set of fields resolves to a date under the chronology.
+- `withZone` can supply a zone override for the parse result or temporal resolution per the specific contract.
+- `withDecimalStyle` affects which numeric characters the parser accepts.
 
-Không nên parse một chuỗi ngày nghiệp vụ định dạng theo ISO bằng formatter vừa `localizedBy` với calendar/numbering không do bạn kiểm soát, rồi mặc định kết quả sẽ giống parser ISO bất kể locale.
+Do not parse an ISO-formatted business date string using a formatter that just ran `localizedBy` with an uncontrolled calendar/numbering system, assuming it behaves identically to an ISO parser regardless of locale.
 
-Ví dụ khi nhận giao thức máy–máy cố định `2024-02-03`:
+Example when receiving a fixed machine-to-machine value `2024-02-03`:
 
 ```java
 LocalDate date = LocalDate.parse(
@@ -648,15 +648,15 @@ LocalDate date = LocalDate.parse(
         DateTimeFormatter.ISO_LOCAL_DATE);
 ```
 
-Sử dụng ISO formatter có hợp đồng rõ ràng phù hợp hơn là suy ra định dạng giao thức từ Locale mặc định của server. Dùng `localizedBy` khi **người dùng/định dạng dữ liệu thật sự yêu cầu** hỗ trợ lịch hoặc hệ chữ số khác.
+Using an ISO formatter with an explicit contract is better than inferring protocol format from the server's default Locale. Use `localizedBy` when **the user or data format genuinely requires** supporting another calendar or numbering system.
 
-Với tài nguyên người dùng, hãy xác nhận vùng định dạng và cách parse là đối xứng; không tự động lấy locale của browser rồi áp vào giá trị được lưu ở dạng chuẩn machine-readable.
+For user-provided resources, ensure formatting and parsing regions are symmetric; do not automatically take a browser's locale and apply it to values stored in canonical machine-readable formats.
 
-## 16. An toàn luồng và tác động với ứng dụng nhiều người dùng
+## 16. Thread safety and impact on multi-user applications
 
-`DateTimeFormatter` là immutable, có thể dùng lại giữa nhiều luồng nếu cấu hình của formatter đã hoàn chỉnh. Gọi `withLocale` hoặc `localizedBy` sẽ tạo một formatter **dựa trên formatter gốc**, không thay đổi nó.
+`DateTimeFormatter` is immutable and can be reused across multiple threads once fully configured. Calling `withLocale` or `localizedBy` creates a formatter **based on the original** without mutating it.
 
-Ví dụ:
+Example:
 
 ```java
 private static final DateTimeFormatter BASE =
@@ -668,42 +668,42 @@ static String display(LocalDate date, Locale locale) {
 }
 ```
 
-Đây là đoạn khai báo trường và phương thức **trong một lớp**; cần import `LocalDate`, `Locale` và `DateTimeFormatter`.
+This is a field and method declaration **inside a class**; it requires importing `LocalDate`, `Locale`, and `DateTimeFormatter`.
 
-Với ứng dụng web có nhiều request:
+For multi-request web applications:
 
-1. Lấy locale thuộc **request/user cụ thể**.
-2. Xác thực locale và extension được phép theo nhu cầu sản phẩm.
-3. Tạo formatter phù hợp với request bằng `withLocale` hoặc `localizedBy`.
-4. Áp dụng chronology/zone/decimal style bắt buộc của nghiệp vụ theo thứ tự rõ ràng.
-5. Dùng formatter hoàn chỉnh để format/parse; không thay `Locale.setDefault(...)` toàn JVM cho từng request.
+1. Obtain the locale belonging to the **specific request/user**.
+2. Validate allowed locales and extensions per product requirements.
+3. Build the per-request formatter with `withLocale` or `localizedBy`.
+4. Apply mandatory business chronology/zone/decimal style overrides in an explicit order.
+5. Use the finalized formatter to format/parse; never mutate JVM-wide `Locale.setDefault(...)` per request.
 
-**Không sử dụng `Locale.getDefault()` như một proxy chắc chắn cho locale của mọi người dùng.** Default locale phụ thuộc môi trường chạy và không nhất thiết phản ánh sở thích của user. Việc thay default locale trên JVM có thể ảnh hưởng đến các thành phần khác.
+**Never use `Locale.getDefault()` as a reliable proxy for every user's locale.** The default locale depends on the runtime environment and does not necessarily reflect the user's preferences. Changing the default locale in the JVM can affect unrelated components.
 
-Cũng cần lưu ý timezone được dùng từ locale extension không luôn là **múi giờ thực tế của thiết bị/người dùng**. Thông tin tz cần được thu thập và xác nhận riêng nếu bài toán quản lý giờ làm việc, giao dịch hoặc lịch hẹn dựa vào múi giờ người dùng.
+Also note that a timezone obtained from a locale extension is not always the **actual device/user time zone**. Timezone data must be collected and verified separately if work schedules, transactions, or appointments depend on the user's time zone.
 
-## 17. Những hiểu nhầm thường gặp
+## 17. Common misconceptions
 
-| Hiểu nhầm | Vì sao sai? | Cách tiếp cận phù hợp |
+| Misconception | Why is it wrong? | Appropriate approach |
 | --- | --- | --- |
-| “`localizedBy` chỉ là tên khác của `withLocale`.” | `localizedBy` có thể thay chronology, zone và decimal style | Xem extension và các override có sẵn |
-| “`withLocale` sẽ tự áp dụng `u-ca-buddhist` thành `ThaiBuddhistChronology`.” | Javadoc nói nó chỉ lưu locale; không set chronology từ extension | Dùng `localizedBy` khi muốn áp dụng calendar |
-| “`withLocale` luôn giữ đúng chuỗi format cũ.” | Text/pattern localized có thể thay theo locale | Phân biệt text với state chronology/zone |
-| “`localizedBy` luôn đổi mọi trường.” | Phụ thuộc locale/extension/provider, một số giá trị có thể không đổi | Kiểm tra `getChronology/getZone/getDecimalStyle` |
-| “Đặt `withZone(UTC)` trước `localizedBy` thì UTC luôn thắng.” | `u-tz` có thể ghi đè zone | Đặt `withZone(UTC)` **sau** nếu UTC là bắt buộc |
-| “`Locale.FRANCE` trong `withLocale` tự thay dấu thập phân của DecimalStyle.” | `withLocale` không tự áp dụng decimal style mới | Dùng `localizedBy` hoặc `withDecimalStyle` đúng mục đích |
-| “`u-nu-thai` làm mọi thư viện in chữ số Thai.” | Support extension thuộc formatter/provider cụ thể | Test tính năng và hỗ trợ fallback |
-| “Chronology ThaiBuddhist nghĩa `LocalDate` đầu vào đã bị thay.” | Formatter chỉ chọn cách diễn giải/hiển thị ngày | Giữ dữ liệu ISO, kiểm tra formatter override |
-| “`withLocale` sửa formatter gốc cho mọi request.” | `DateTimeFormatter` immutable | Dùng formatter per request, base dùng lại an toàn |
-| “Locale quyết định chính xác múi giờ người dùng.” | Region/language không xác định timezone; `u-tz` chỉ là tag tùy chọn | Dùng ZoneId do nghiệp vụ/user xác nhận |
-| “Unit test nên assert nguyên chuỗi tên tháng trên mọi JDK.” | CLDR/provider có thể thay đổi | Assert state/hợp đồng hoặc pin dữ liệu môi trường |
-| “`localizedBy` sẽ xử lý thay cho validator BCP 47.” | Locale được parse trước; support extension không đồng nghĩa valid business policy | Validate tag và allowed options riêng |
-| “Dùng `withLocale` trên `ISO_LOCAL_DATE` sẽ tự đổi thành định dạng địa phương.” | Pattern của ISO formatter được cố định | Dùng `ofLocalizedDate` khi cần mẫu theo vùng |
-| “`getLocale()` giống nhau thì hai formatter tương đương.” | Chronology, zone, decimal style có thể khác | Kiểm tra các thuộc tính override |
+| "`localizedBy` is just another name for `withLocale`." | `localizedBy` can change chronology, zone, and decimal style | Check extensions and active overrides |
+| "`withLocale` automatically applies `u-ca-buddhist` as `ThaiBuddhistChronology`." | Javadoc says it only stores locale; it does not set chronology from extensions | Use `localizedBy` when applying calendars |
+| "`withLocale` always keeps the exact old formatted string." | Localized text/patterns can change per locale | Distinguish text from chronology/zone state |
+| "`localizedBy` always changes every field." | Depends on locale/extension/provider; some values may stay unchanged | Inspect `getChronology/getZone/getDecimalStyle` |
+| "Putting `withZone(UTC)` before `localizedBy` guarantees UTC wins." | `u-tz` can overwrite the zone | Put `withZone(UTC)` **after** if UTC is mandatory |
+| "`Locale.FRANCE` in `withLocale` changes DecimalStyle's decimal separator." | `withLocale` does not automatically apply a new decimal style | Use `localizedBy` or `withDecimalStyle` purposefully |
+| "`u-nu-thai` makes every library print Thai digits." | Extension support belongs to specific formatters/providers | Test behavior and provide fallback |
+| "ThaiBuddhist chronology means the input `LocalDate` was modified." | The formatter only picks how the date is interpreted/displayed | Keep ISO data, inspect formatter overrides |
+| "`withLocale` mutates the base formatter for all requests." | `DateTimeFormatter` is immutable | Use per-request formatter; base is safe to reuse |
+| "Locale accurately determines the user's time zone." | Region/language do not determine timezone; `u-tz` is just an optional tag | Use a business/user-confirmed `ZoneId` |
+| "Unit tests should assert exact month-name strings across all JDKs." | CLDR/providers can change | Assert state/contracts or pin environment data |
+| "`localizedBy` acts as a BCP 47 validator." | Locale is parsed beforehand; extension support does not imply valid business policy | Validate tags and allowed options separately |
+| "Using `withLocale` on `ISO_LOCAL_DATE` turns it into a regional format." | The ISO formatter's pattern is fixed | Use `ofLocalizedDate` when regional styles are needed |
+| "Identical `getLocale()` means two formatters are equivalent." | Chronology, zone, and decimal style can differ | Inspect all override properties |
 
-## 18. Bài tập tự kiểm tra
+## 18. Self-check exercises
 
-### Câu 1: lịch nào được áp dụng?
+### Question 1: which calendar is applied?
 
 ```java
 var ca = Locale.forLanguageTag("th-TH-u-ca-buddhist");
@@ -714,11 +714,11 @@ var a = base.withLocale(ca);
 var b = base.localizedBy(ca);
 ```
 
-**Hỏi:** `a.getChronology()` và `b.getChronology()` có cùng lịch không?
+**Question:** Do `a.getChronology()` and `b.getChronology()` have the same calendar?
 
-**Đáp án:** Không. `a` giữ `ISO`, còn `b` có thể nhận `ThaiBuddhist` từ `u-ca-buddhist`. Hai formatter có cùng Locale nhưng chronology override khác nhau.
+**Answer:** No. `a` retains `ISO`, whereas `b` can receive `ThaiBuddhist` from `u-ca-buddhist`. Both formatters have the same Locale yet different chronology overrides.
 
-### Câu 2: đổi múi giờ theo thứ tự chaining
+### Question 2: changing time zone via chaining order
 
 ```java
 var tz = Locale.forLanguageTag("en-US-u-tz-usnyc");
@@ -731,11 +731,11 @@ var b = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
         .withZone(ZoneId.of("UTC"));
 ```
 
-**Hỏi:** Vì sao `a` và `b` có thể có zone khác nhau?
+**Question:** Why can `a` and `b` have different zones?
 
-**Đáp án:** `localizedBy(tz)` có thể áp dụng zone New York từ `u-tz-usnyc`, ghi đè UTC đã set trước; `withZone(UTC)` gọi sau cùng trên `b` ép lại UTC. Khi một ràng buộc nghiệp vụ là bắt buộc, cần đặt nó ở bước cấu hình cuối.
+**Answer:** `localizedBy(tz)` can apply the New York zone from `u-tz-usnyc`, overriding the previously set UTC; `withZone(UTC)` called last on `b` forces UTC again. When a business constraint is mandatory, place it at the final configuration step.
 
-### Câu 3: số Thai và decimal style
+### Question 3: Thai digits and decimal style
 
 ```java
 var digits = Locale.forLanguageTag("en-US-u-nu-thai");
@@ -746,11 +746,11 @@ var a = base.withLocale(digits);
 var b = base.localizedBy(digits);
 ```
 
-**Hỏi:** Zero digit của `a` và `b` có thể khác không?
+**Question:** Can the zero digits of `a` and `b` differ?
 
-**Đáp án:** Có. `a` giữ `U+0030` từ STANDARD, còn `b` có thể dùng `U+0E50` (Thai digit zero) theo extension khi JDK hỗ trợ.
+**Answer:** Yes. `a` retains `U+0030` from `STANDARD`, while `b` can use `U+0E50` (Thai digit zero) per the extension when supported by the JDK.
 
-### Câu 4: cùng locale, output text có giống nhau?
+### Question 4: same locale, is text output identical?
 
 ```java
 var base = DateTimeFormatter.ofPattern("d MMM uuuu");
@@ -758,52 +758,52 @@ var a = base.withLocale(Locale.FRANCE);
 var b = base.localizedBy(Locale.FRANCE);
 ```
 
-**Hỏi:** Có nên kết luận hai formatter chắc chắn hoàn toàn giống nhau ở mọi thuộc tính chỉ vì cùng Locale?
+**Question:** Should you conclude the two formatters are completely identical in all attributes just because they share the same Locale?
 
-**Đáp án:** Không. Cả hai có thể cùng lookup tên tháng tiếng Pháp, nhưng `localizedBy` còn có thể thay `DecimalStyle` theo locale, trong khi `withLocale` giữ style đang có. Cần kiểm tra state và yêu cầu format/parse.
+**Answer:** No. Both may look up French month names, but `localizedBy` can also alter `DecimalStyle` per locale, whereas `withLocale` keeps the existing style. Inspect state as well as format/parse requirements.
 
-### Câu 5: ứng dụng cần format log ISO/UTC
+### Question 5: application needing ISO/UTC log formatting
 
-**Hỏi:** Một bộ formatter log luôn cần UTC, ISO chronology và chữ số ASCII. Nếu phải cho phép thay locale cho phần text, nên làm gì?
+**Question:** A log formatter must always use UTC, ISO chronology, and ASCII digits. If locale changes must be allowed for text portions, what should you do?
 
-**Đáp án:** Có thể dùng `withLocale` cho phần text và giữ override ISO/UTC/`DecimalStyle.STANDARD`. Nếu nhất thiết sử dụng `localizedBy`, đặt `withChronology(ISO)`, `withZone(UTC)` và `withDecimalStyle(STANDARD)` sau cùng, đồng thời test hợp đồng log.
+**Answer:** You can use `withLocale` for text portions while keeping explicit ISO/UTC/`DecimalStyle.STANDARD` overrides. If `localizedBy` must be used, place `withChronology(ISO)`, `withZone(UTC)`, and `withDecimalStyle(STANDARD)` last, and test the log contract.
 
-### Câu 6: DateTimeFormatter immutable
+### Question 6: `DateTimeFormatter` immutability
 
-**Hỏi:** Gọi `base.localizedBy(locale)` có đổi `base` không?
+**Question:** Does calling `base.localizedBy(locale)` modify `base`?
 
-**Đáp án:** Không. Cả `localizedBy` và `withLocale` trả về formatter dựa trên instance cũ; instance gốc bất biến. Có thể dùng `base` làm template chung, rồi tạo formatter per request.
+**Answer:** No. Both `localizedBy` and `withLocale` return a formatter derived from the original instance; the original instance is immutable. You can keep `base` as a shared template and derive per-request formatters.
 
-## 19. Checklist thiết kế formatter cho ứng dụng
+## 19. Application formatter design checklist
 
-1. **Cần đổi text/pattern hay cả calendar/numbering/zone?** Đây là câu hỏi quyết định hai phương thức.
-2. **Đầu vào Locale có extension `ca`, `nu`, `rg`, `tz` không?** Nếu có, xác định có được phép ảnh hưởng lịch/chữ số/múi giờ hay không.
-3. **Có yêu cầu ISO/Gregorian hoặc UTC bắt buộc?** Đặt `withChronology`/`withZone` sau cùng nếu dùng `localizedBy`.
-4. **Cần dấu chữ số/decimal style cố định?** Dùng `withDecimalStyle` rõ ràng.
-5. **Formatter dùng mẫu localized hay pattern cố định?** `withLocale` không tự đổi pattern cố định thành style locale.
-6. **Có parse dữ liệu máy–máy theo định dạng ISO?** Dùng formatter chuẩn hóa thích hợp, tránh extension tác động ngoài dự định.
-7. **Có test tên tháng/chữ số cho nhiều JDK/provider?** Ưu tiên assertion về state/hợp đồng; pin môi trường khi cần exact string.
-8. **Có đọc locale từ user/header?** Validate tag, hỗ trợ region/extension và fallback; không dùng default JVM như sở thích mọi người.
-9. **Có formatter base dùng chung?** Giữ base immutable, tạo formatter mới cho request; không đụng default locale toàn tiến trình.
-10. **Thứ tự chaining đã được xem xét?** `localizedBy` có thể ghi đè override đã cấu hình trước nó.
-11. **Có phân biệt ZoneId với offset và Instant với LocalDate không?** Đổi zone ảnh hưởng cách hiển thị instant, không phải đổi thời điểm thật.
-12. **Đã kiểm tra `getLocale` cùng `getChronology`, `getZone` và `getDecimalStyle` khi debug?** Cùng locale không đảm bảo cùng định dạng/ngữ nghĩa.
+1. **Do you need to change only text/patterns, or also calendar/numbering/zone?** This decides between the two methods.
+2. **Can incoming Locale inputs include `ca`, `nu`, `rg`, `tz` extensions?** If so, decide whether they are allowed to affect calendar, digits, or time zone.
+3. **Are ISO/Gregorian or UTC mandatory?** Place `withChronology`/`withZone` last if using `localizedBy`.
+4. **Are fixed digit symbols/decimal style required?** Use `withDecimalStyle` explicitly.
+5. **Does the formatter use a localized style or a fixed pattern?** `withLocale` does not convert a fixed pattern into a regional style.
+6. **Are you parsing machine-to-machine ISO data?** Use an appropriate standardized formatter, avoiding unintended extension interference.
+7. **Are you testing month names/digits across multiple JDKs/providers?** Prefer state/contract assertions; pin the environment when exact strings are required.
+8. **Are you reading locales from users or headers?** Validate tags, region/extension support, and fallbacks; never treat JVM default as everyone's preference.
+9. **Is a base formatter shared?** Keep the base immutable and create new formatters per request; never touch the process-wide default locale.
+10. **Has chaining order been reviewed?** `localizedBy` can overwrite overrides configured prior to it.
+11. **Are `ZoneId` vs. offset and `Instant` vs. `LocalDate` distinguished?** Changing zone affects how an instant displays, not the true point in time.
+12. **When debugging, did you inspect `getLocale` along with `getChronology`, `getZone`, and `getDecimalStyle`?** Same locale does not guarantee same formatting or semantics.
 
-## Kết luận
+## Conclusion
 
-`withLocale(Locale)` và `localizedBy(Locale)` **đều đổi locale của một `DateTimeFormatter` bất biến**, nhưng **không có cùng độ sâu bản địa hóa**.
+`withLocale(Locale)` and `localizedBy(Locale)` **both change the locale of an immutable `DateTimeFormatter`**, yet **they do not have the same localization depth**.
 
-- **`withLocale`:** dùng locale cho **localized text/pattern**, không tự áp dụng Unicode locale extensions để ghi đè chronology, zone và decimal style.
-- **`localizedBy` (Java 10+):** có thể dùng `ca`, `nu`, `rg`, `tz` và các dữ liệu locale để đặt thêm **calendar, numbering/decimal style và timezone**, bao gồm việc ghi đè các giá trị có sẵn.
+- **`withLocale`:** uses the locale for **localized text/patterns** without automatically applying Unicode locale extensions to override chronology, zone, and decimal style.
+- **`localizedBy` (Java 10+):** can use `ca`, `nu`, `rg`, `tz`, and locale data to additionally configure **calendar, numbering/decimal style, and timezone**, including overwriting existing values.
 
-Khi yêu cầu là **ngữ nghĩa ngày giờ cố định**, đặc biệt ISO chronology và UTC zone, cần giữ các override rõ ràng. Khi yêu cầu là **tôn trọng tùy chọn lịch/chữ số/múi giờ của người dùng**, `localizedBy` có vai trò phù hợp hơn. Kiểm tra thứ tự chaining và test trực tiếp state của formatter để tránh những lỗi bản địa hóa khó phát hiện.
+When the requirement is **fixed date-time semantics**—especially ISO chronology and UTC zone—keep explicit overrides in place. When the requirement is **honoring user calendar/digit/timezone preferences**, `localizedBy` is the better fit. Verify chaining order and test formatter state directly to prevent subtle localization bugs.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-- [Java SE 26 — `DateTimeFormatter.localizedBy(Locale)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html#localizedBy(java.util.Locale)): bổ sung từ Java 10, nêu rõ xử lý `ca`/`nu`/`rg`/`tz` và cảnh báo thứ tự chaining.
-- [Java SE 26 — `DateTimeFormatter.withLocale(Locale)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html#withLocale(java.util.Locale)): đặt locale phục vụ text/pattern, không tự set chronology/zone/decimal style từ extension.
-- [Java SE 26 — `DecimalStyle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DecimalStyle.html): zero digit và các ký hiệu số bản địa hóa.
-- [Java SE 26 — `Locale`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): BCP 47 locale tags và Unicode extensions.
-- [Java SE 26 — `Chronology`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/chrono/Chronology.html): lịch và cơ chế xử lý các ngày ngoài ISO.
-- [Java SE 26 — `ZoneId`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html): múi giờ và quy tắc vùng.
-- [Unicode LDML — Unicode Locale Extensions](https://unicode.org/reports/tr35/): định nghĩa các key như `ca`, `nu`, `rg`, `tz` và dữ liệu bản địa hóa.
+- [Java SE 26 — `DateTimeFormatter.localizedBy(Locale)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html#localizedBy(java.util.Locale)): added in Java 10, documents `ca`/`nu`/`rg`/`tz` handling and chaining-order warning.
+- [Java SE 26 — `DateTimeFormatter.withLocale(Locale)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html#withLocale(java.util.Locale)): sets locale for text/patterns without automatically setting chronology/zone/decimal style from extensions.
+- [Java SE 26 — `DecimalStyle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DecimalStyle.html): zero digit and localized numeric symbols.
+- [Java SE 26 — `Locale`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): BCP 47 locale tags and Unicode extensions.
+- [Java SE 26 — `Chronology`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/chrono/Chronology.html): calendars and handling dates outside ISO.
+- [Java SE 26 — `ZoneId`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html): time zones and regional rules.
+- [Unicode LDML — Unicode Locale Extensions](https://unicode.org/reports/tr35/): definitions of keys such as `ca`, `nu`, `rg`, `tz` and localization data.

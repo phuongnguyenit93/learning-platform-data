@@ -1,25 +1,25 @@
-# Phân biệt ghim vùng nhớ của GC với ghim carrier thread của virtual thread
+# Distinguishing GC region pinning from virtual-thread carrier pinning
 
-Trong Java có hai cơ chế thường cùng được gọi là *pinning*, nhưng chúng giữ những thứ hoàn toàn khác nhau:
+In Java, two mechanisms are often both called *pinning*, yet they hold completely different things:
 
-- **G1 region pinning** giữ một vùng của Java heap tại vị trí hiện tại để mã native có thể tiếp tục dùng tham chiếu tới đối tượng trong vùng đó. Đây là cơ chế của garbage collector.
-- **Virtual-thread carrier pinning** giữ một virtual thread gắn với platform thread đang chạy nó, khiến carrier không thể được giải phóng để chạy virtual thread khác khi tác vụ bị block. Đây là cơ chế của bộ lập lịch thread.
+- **G1 region pinning** keeps a region of the Java heap at its current location so native code can continue using references to objects in that region. This is a garbage collector mechanism.
+- **Virtual-thread carrier pinning** keeps a virtual thread bound to the platform thread running it, preventing the carrier from being released to run other virtual threads when an operation blocks. This is a thread scheduler mechanism.
 
-Hai cơ chế có thể xuất hiện cùng lúc trong một lời gọi JNI, nhưng không thay thế hoặc tự động kéo theo nhau. G1 region pinning được đưa vào G1 từ Java 22 theo JEP 423. Với virtual thread, cần dùng trạng thái hiện hành: JEP 491 đã loại bỏ pinning chỉ do `synchronized` từ JDK 24, nhưng JDK 27 vẫn ghi nhận native method và foreign function là những trường hợp có thể pin carrier.
+Both mechanisms can occur at the same time in a JNI call, but they do not replace or automatically imply one another. G1 region pinning was introduced into G1 in Java 22 under JEP 423. For virtual threads, use the current status: JEP 491 eliminated pinning caused solely by `synchronized` as of JDK 24, though JDK 27 still notes native methods and foreign functions as cases that can pin the carrier.
 
-## 1. G1 region pinning giữ đối tượng trong Java heap
+## 1. G1 region pinning keeps objects in the Java heap
 
-G1 chia Java heap thành các vùng có kích thước cố định gọi là *region*. Khi thu gom rác, G1 thường di chuyển các đối tượng còn sống ra khỏi region được chọn để thu hồi vùng cũ. Việc di chuyển này được gọi là *evacuation*.
+G1 divides the Java heap into fixed-size areas called *regions*. During garbage collection, G1 typically moves live objects out of selected regions to reclaim the old areas. This movement is called *evacuation*.
 
-Một số đoạn mã native cần giữ con trỏ trực tiếp tới dữ liệu của một Java array trong một khoảng thời gian ngắn. Với JNI, cơ chế thường gặp là cặp hàm `GetPrimitiveArrayCritical` và `ReleasePrimitiveArrayCritical`. Trong khoảng giữa hai lời gọi, native code có thể đang sử dụng địa chỉ phần tử của array; JVM phải bảo đảm địa chỉ đó không bị thay đổi ngoài dự kiến.
+Some native code needs to hold a direct pointer to the data of a Java array for a short period. With JNI, the common mechanism is the `GetPrimitiveArrayCritical` and `ReleasePrimitiveArrayCritical` function pair. Between the two calls, native code may be using the addresses of array elements; the JVM must ensure those addresses do not change unexpectedly.
 
-JEP 423 bổ sung region pinning cho G1 để garbage collection không phải bị vô hiệu hóa trong toàn bộ JNI critical region. G1 có thể tiếp tục thu gom các vùng heap khác, đồng thời giữ vùng chứa đối tượng đang được native code sử dụng ở vị trí hiện tại. Sau khi native code nhả tham chiếu, vùng đó có thể được di chuyển trong một chu kỳ thu gom sau.
+JEP 423 adds region pinning to G1 so that garbage collection does not have to be disabled during an entire JNI critical region. G1 can continue collecting other heap regions while keeping the region containing the object used by native code in its current position. After native code releases the reference, that region can be moved in a later collection cycle.
 
-Điều này không có nghĩa toàn bộ heap bị pin, cũng không có nghĩa G1 ngừng chạy. Đơn vị di chuyển và thu hồi của G1 là region; nếu một đối tượng trong region cần được giữ nguyên vị trí, region đó có thể tạm thời không được evacuation.
+This does not mean the entire heap is pinned, nor does it mean G1 stops running. G1's unit of movement and reclamation is the region; if an object inside a region needs to stay in place, that region may temporarily not be evacuated.
 
-## 2. JNI critical region là tình huống điển hình
+## 2. JNI critical regions are the typical case
 
-Đoạn mã C dưới đây chỉ minh họa cơ chế mà G1 cần hỗ trợ. Đây là ví dụ để hiểu mã JNI hiện có, không phải lời khuyên dùng JNI cho mọi tích hợp native mới:
+The C code below merely illustrates the mechanism G1 needs to support. It is an example for understanding existing JNI code, not a recommendation to use JNI for every new native integration:
 
 ```c
 JNIEXPORT void JNICALL
@@ -30,10 +30,10 @@ Java_com_example_NativeOps_process(JNIEnv *env, jclass type, jintArray values) {
             env, values, &is_copy);
 
     if (elements == NULL) {
-        return; // JVM đã báo lỗi, chẳng hạn thiếu bộ nhớ
+        return; // JVM already reported an error, such as out of memory
     }
 
-    // Chỉ thực hiện công việc ngắn trên vùng dữ liệu đã lấy.
+    // Perform only short work on the acquired data region.
     for (jsize i = 0; i < length; i++) {
         elements[i] *= 2;
     }
@@ -43,144 +43,144 @@ Java_com_example_NativeOps_process(JNIEnv *env, jclass type, jintArray values) {
 }
 ```
 
-Trong mã thực tế, cần bảo đảm mọi đường đi sau khi lấy được con trỏ đều gọi hàm `ReleasePrimitiveArrayCritical` tương ứng. Critical region phải ngắn; không gọi các hàm JNI khác hoặc thực hiện system call có thể block và chờ thread Java khác trong vùng này. JVM có thể trả về bản sao thay vì địa chỉ trực tiếp của array, vì vậy native code cũng phải tuân thủ hợp đồng của API.
+In real code, ensure every path after acquiring the pointer calls the corresponding `ReleasePrimitiveArrayCritical` function. The critical region must be short; do not call other JNI functions or make system calls that may block waiting for another Java thread in this region. The JVM may return a copy instead of the direct address of the array, so native code must also obey the API contract.
 
-G1 region pinning giúp collector tiếp tục làm việc trên các region khác trong khi vùng dữ liệu cần được giữ nguyên vị trí. Nó không nới lỏng các quy tắc sử dụng critical region của JNI.
+G1 region pinning helps the collector continue working on other regions while the data region needs to stay in place. It does not relax the rules for using JNI critical regions.
 
-## 3. Virtual-thread pinning giữ carrier thread
+## 3. Virtual-thread pinning holds the carrier thread
 
-Virtual thread được JVM lập lịch lên một platform thread, còn gọi là *carrier*. Trong những thao tác block có thể unmount, JVM tạm dừng virtual thread và giải phóng carrier để carrier chạy virtual thread khác.
+A virtual thread is scheduled by the JVM onto a platform thread, also known as a *carrier*. During blocking operations that can unmount, the JVM suspends the virtual thread and frees the carrier so the carrier can run another virtual thread.
 
-Nếu virtual thread đang ở trạng thái pinned, JVM không thể unmount nó trong lúc block. Carrier vẫn bị giữ bởi virtual thread đó. Nếu nhiều virtual thread thường xuyên block trong trạng thái pinned, số carrier sẵn sàng có thể giảm và khả năng mở rộng của ứng dụng bị ảnh hưởng.
+If a virtual thread is pinned, the JVM cannot unmount it while blocking. The carrier remains held by that virtual thread. If many virtual threads frequently block while pinned, the number of available carriers can drop and application scalability can suffer.
 
-Theo tài liệu virtual thread của JDK 27, virtual thread bị pin khi thực thi native method hoặc foreign function. Điều này bao gồm lời gọi hàm native thông qua JNI và lời gọi foreign function qua Foreign Function & Memory API (FFM).
+According to the JDK 27 virtual threads documentation, a virtual thread is pinned when executing a native method or a foreign function. This includes native function calls via JNI and foreign function calls via the Foreign Function & Memory API (FFM).
 
-### Thay đổi quan trọng từ JDK 24
+### Important change since JDK 24
 
-Trước JDK 24, virtual thread có thể bị pin khi block bên trong `synchronized` method hoặc block. JEP 491, được phát hành trong JDK 24, thay đổi cách JVM quản lý monitor để virtual thread có thể unmount trong các trường hợp đồng bộ hóa này.
+Before JDK 24, a virtual thread could be pinned when blocking inside a `synchronized` method or block. JEP 491, released in JDK 24, changed how the JVM manages monitors so virtual threads can unmount in these synchronization cases.
 
-Vì vậy, trên JDK hiện đại, không nên áp dụng máy móc hướng dẫn cũ là thay mọi `synchronized` bằng `ReentrantLock` chỉ để tránh pinning. `synchronized` vẫn là cơ chế đồng bộ hóa hợp lệ. Hãy tìm nguyên nhân pinning thực tế qua dữ liệu quan sát; native method và foreign function vẫn là các trường hợp cần chú ý. JFR cũng có thể ghi nhận một thao tác block khi native hoặc VM frame còn trên stack, ví dụ lúc chờ monitor trong một call stack đã bị pin bởi native frame.
+Therefore, on modern JDKs, you should not mechanically follow old advice to replace every `synchronized` with `ReentrantLock` just to avoid pinning. `synchronized` remains a valid synchronization mechanism. Find the actual cause of pinning through observational data; native methods and foreign functions remain cases that require attention. JFR can also record a blocking operation while a native or VM frame is still on the stack, such as waiting on a monitor in a call stack already pinned by a native frame.
 
-## 4. Hai loại pinning khác nhau ở điểm nào?
+## 4. How do the two types of pinning differ?
 
-| Tiêu chí | G1 region pinning | Virtual-thread carrier pinning |
+| Criterion | G1 region pinning | Virtual-thread carrier pinning |
 | --- | --- | --- |
-| Thành phần bị giữ | Region chứa đối tượng trong Java heap | Virtual thread gắn với carrier platform thread |
-| Thành phần quản lý | G1 garbage collector | JVM virtual-thread scheduler/runtime |
-| Mục đích | Giữ địa chỉ đối tượng ổn định khi native code đang sử dụng | Giữ call stack thực thi native/foreign code trên carrier |
-| Tình huống điển hình | JNI critical array access như `GetPrimitiveArrayCritical` | Virtual thread gọi native method hoặc foreign function |
-| Tác động chính | Region bị pin không thể evacuation trong lúc cần giữ; có thể giảm khả năng thu hồi vùng đó ở chu kỳ hiện tại | Carrier không được giải phóng khi virtual thread bị block trong trạng thái pinned; có thể giảm khả năng phục vụ tác vụ khác |
-| Cách quan sát | GC log, ví dụ `Evacuation Failure: Pinned` | JFR event `jdk.VirtualThreadPinned` |
-| Phạm vi | Cơ chế của collector G1 | Cơ chế lập lịch virtual thread, không phụ thuộc riêng G1 |
+| What is held | Region containing an object in the Java heap | Virtual thread bound to a carrier platform thread |
+| Managing component | G1 garbage collector | JVM virtual-thread scheduler/runtime |
+| Purpose | Keep object address stable while native code is using it | Keep the native/foreign execution call stack on the carrier |
+| Typical situation | JNI critical array access such as `GetPrimitiveArrayCritical` | Virtual thread calls a native method or foreign function |
+| Main impact | A pinned region cannot be evacuated while held; may reduce reclamation of that region in the current cycle | Carrier is not released when the virtual thread blocks while pinned; may reduce capacity to serve other tasks |
+| How to observe | GC log, e.g., `Evacuation Failure: Pinned` | JFR event `jdk.VirtualThreadPinned` |
+| Scope | G1 collector mechanism | Virtual-thread scheduling mechanism, not specific to G1 |
 
-G1 region pinning không làm virtual thread tự động unmount khỏi carrier. Ngược lại, virtual-thread pinning cũng không có nghĩa một region Java heap đang bị G1 pin.
+G1 region pinning does not cause a virtual thread to automatically unmount from its carrier. Conversely, virtual-thread pinning does not mean a Java heap region is pinned by G1.
 
-## 5. Khi nào hai cơ chế có thể xuất hiện cùng lúc?
+## 5. When can both mechanisms appear at the same time?
 
-Giả sử một virtual thread gọi native method JNI, và native method đó lấy con trỏ tới một primitive array bằng `GetPrimitiveArrayCritical`:
+Suppose a virtual thread calls a JNI native method, and that native method acquires a pointer to a primitive array via `GetPrimitiveArrayCritical`:
 
-1. Virtual thread đi vào native method. Trong thời gian thực thi native method, virtual thread vẫn gắn với carrier platform thread.
-2. Native method lấy địa chỉ dữ liệu của Java array bằng `GetPrimitiveArrayCritical`.
-3. G1 phải giữ ổn định đối tượng chứa dữ liệu native code đang tham chiếu. G1 region pinning cho phép collector tiếp tục làm việc trên các vùng khác trong khi region cần giữ được bảo toàn.
-4. Native method gọi `ReleasePrimitiveArrayCritical` rồi kết thúc lời gọi. Điều kiện giữ địa chỉ của array được giải phóng; virtual thread cũng rời native frame khi quay lại Java code.
+1. The virtual thread enters the native method. While executing the native method, the virtual thread remains bound to its carrier platform thread.
+2. The native method acquires the data address of the Java array via `GetPrimitiveArrayCritical`.
+3. G1 must keep the object containing the data referenced by native code stable. G1 region pinning allows the collector to continue working on other areas while the region needing to stay fixed is preserved.
+4. The native method calls `ReleasePrimitiveArrayCritical` and exits the call. The condition keeping the array address fixed is released; the virtual thread also leaves the native frame when returning to Java code.
 
-Trong tình huống này, có thể đồng thời có một region của heap bị pin và một virtual thread bị pin vào carrier. Hai trạng thái có vòng đời và cách chẩn đoán riêng.
+In this situation, a heap region may be pinned and a virtual thread may be pinned to its carrier at the same time. The two states have separate lifecycles and diagnostics.
 
-FFM downcall cũng có thể pin carrier của virtual thread vì virtual thread đang chạy foreign function. Tuy nhiên, bản thân việc gọi foreign function không đồng nghĩa G1 đang pin một region của Java heap. G1 region pinning trong JEP 423 tập trung vào việc bảo vệ đối tượng heap được native code truy cập qua JNI critical access.
+An FFM downcall can also pin a virtual thread's carrier because the virtual thread is executing a foreign function. However, calling a foreign function does not by itself mean G1 is pinning a Java heap region. G1 region pinning in JEP 423 focuses on protecting heap objects accessed by native code via JNI critical access.
 
-## 6. Phân biệt qua log và công cụ chẩn đoán
+## 6. Distinguishing them via logs and diagnostic tools
 
-### Nhận biết G1 region pinning
+### Identifying G1 region pinning
 
-Bật GC logging để xem các lần evacuation failure:
+Enable GC logging to view evacuation failures:
 
 ```bash
 java -Xlog:gc -jar app.jar
 ```
 
-Một dòng log có thể chứa:
+A log line may contain:
 
 ```text
 Evacuation Failure: Allocation/Pinned
 ```
 
-Trong đó:
+Where:
 
-- `Allocation` cho biết G1 không tìm được đủ vùng đích để di chuyển đối tượng.
-- `Pinned` cho biết G1 không thể di chuyển một đối tượng đang bị giữ cố định để native code sử dụng, chẳng hạn qua `GetPrimitiveArrayCritical` hoặc cơ chế JNI tương tự.
+- `Allocation` indicates G1 could not find enough destination regions to move objects.
+- `Pinned` indicates G1 could not move an object kept at a fixed address for native code use, such as via `GetPrimitiveArrayCritical` or a similar JNI mechanism.
 
-Nếu G1 không thể di chuyển các đối tượng ra khỏi một region, region đó tạm thời không có sẵn để cấp phát. G1 đưa các region gặp evacuation failure vào danh sách ứng viên để thử evacuation trong các lần GC tiếp theo. Một log có `Pinned` là dấu hiệu cần điều tra, không tự nó chứng minh ứng dụng có lỗi hoặc phải đổi collector.
+If G1 cannot move objects out of a region, that region is temporarily unavailable for allocation. G1 adds regions that hit evacuation failures to the candidate list to retry evacuation in later GCs. A log containing `Pinned` is a signal to investigate; by itself it does not prove the application has a bug or needs a collector change.
 
-### Nhận biết virtual-thread carrier pinning
+### Identifying virtual-thread carrier pinning
 
-JDK Flight Recorder cung cấp event `jdk.VirtualThreadPinned`. Event này được bật mặc định với ngưỡng 20 ms; nó ghi nhận virtual thread bị pin đủ lâu và cung cấp thông tin về thao tác block cùng lý do pinning.
+JDK Flight Recorder provides the `jdk.VirtualThreadPinned` event. This event is enabled by default with a 20 ms threshold; it records when a virtual thread is pinned long enough and provides information about the blocking operation and pinning reason.
 
-Khởi chạy ứng dụng với JFR recording:
+Launch the application with a JFR recording:
 
 ```bash
 java -XX:StartFlightRecording:dumponexit=true,filename=recording.jfr -jar app.jar
 ```
 
-Sau khi ứng dụng kết thúc, xem các event pinning:
+After the application exits, inspect the pinning events:
 
 ```bash
 jfr print --events jdk.VirtualThreadPinned recording.jfr
 ```
 
-Event có thể cho biết lý do như `Native or VM frame on stack`, virtual thread bị block ở thao tác nào và carrier nào đang bị giữ. Nếu cần chẩn đoán pinning ngắn hơn ngưỡng mặc định, hãy cấu hình JFR recording phù hợp với môi trường đo.
+The event may indicate a reason such as `Native or VM frame on stack`, which operation the virtual thread blocked on, and which carrier was held. If you need to diagnose pinning shorter than the default threshold, configure the JFR recording appropriately for the measurement environment.
 
-### Bảng đối chiếu nhanh
+### Quick comparison table
 
-| Quan sát | Hướng điều tra |
+| Observation | Investigation direction |
 | --- | --- |
-| GC log có `Evacuation Failure: Pinned` | Kiểm tra JNI critical access, thời gian giữ array/string pointer và thời điểm release. |
-| JFR có `jdk.VirtualThreadPinned` | Kiểm tra stack trace, native method, FFM downcall và thời gian block trong native/foreign call. |
-| Có cả hai dấu hiệu | Kiểm tra một JNI critical call có đang vừa giữ heap object vừa chạy trên virtual thread hay không. |
-| Không có hai dấu hiệu trên | Không kết luận có pinning chỉ từ việc thấy ứng dụng sử dụng JNI, FFM hoặc virtual thread. |
+| GC log has `Evacuation Failure: Pinned` | Check JNI critical access, array/string pointer hold duration, and release timing. |
+| JFR has `jdk.VirtualThreadPinned` | Check stack trace, native methods, FFM downcalls, and blocking time inside native/foreign calls. |
+| Both signs are present | Check whether a JNI critical call is both holding a heap object and running on a virtual thread. |
+| Neither sign is present | Do not conclude pinning exists merely from seeing the application use JNI, FFM, or virtual threads. |
 
-## 7. Hướng xử lý theo đúng loại pinning
+## 7. Remediation tailored to each type of pinning
 
-### Khi G1 region bị pin
+### When a G1 region is pinned
 
-- Giữ JNI critical region ngắn và chỉ thực hiện công việc cần thiết trên vùng dữ liệu đã lấy.
-- Gọi `ReleasePrimitiveArrayCritical` hoặc hàm release tương ứng đúng cách trên mọi đường đi.
-- Không thực hiện I/O, chờ lock hoặc gọi JNI tùy ý trong critical region.
-- Dùng GC log để xác định tần suất `Pinned` và xem liệu region có được evacuation thành công ở chu kỳ sau hay không.
-- Không đổi G1 hoặc tăng heap chỉ dựa trên một dòng log đơn lẻ; cần đối chiếu với allocation rate, heap occupancy và pause time.
+- Keep JNI critical regions short and perform only necessary work on the acquired data region.
+- Call `ReleasePrimitiveArrayCritical` or the corresponding release function properly on all paths.
+- Do not perform I/O, wait on locks, or make arbitrary JNI calls inside a critical region.
+- Use GC logs to determine the frequency of `Pinned` and see whether the region is successfully evacuated in a later cycle.
+- Do not switch away from G1 or increase heap size based solely on a single log line; correlate with allocation rate, heap occupancy, and pause times.
 
-### Khi virtual thread bị pin vào carrier
+### When a virtual thread is pinned to its carrier
 
-- Xác định native method hoặc foreign function nào nằm trên stack khi virtual thread bị block.
-- Tránh để native call kéo dài và block trong khi đang chạy trên virtual thread nếu có thể thay đổi thiết kế.
-- Nếu một native operation bắt buộc block lâu, cân nhắc thực thi nó trên platform thread hoặc executor chuyên dụng để không giữ carrier của virtual-thread scheduler.
-- Giữ `synchronized` cho mục đích đồng bộ hóa thông thường trên JDK 24+; chỉ thay đổi cơ chế lock khi có lý do cạnh tranh lock hoặc hiệu năng được đo lường, không dựa trên hướng dẫn pinning cũ.
-- Dùng JFR để xác định call site và mức độ thường xuyên, thay vì suy đoán từ số lượng virtual thread.
+- Identify which native method or foreign function is on the stack when the virtual thread blocks.
+- Avoid letting long-running, blocking native calls execute on virtual threads if the design can be changed.
+- If a native operation must block for a long time, consider executing it on a platform thread or dedicated executor so it does not hold a virtual-thread scheduler carrier.
+- Keep `synchronized` for normal synchronization on JDK 24+; change locking mechanisms only for measured lock contention or performance reasons, not based on outdated pinning advice.
+- Use JFR to identify call sites and frequency rather than guessing from the number of virtual threads.
 
-## 8. Tính năng này có còn áp dụng trên JDK hiện đại?
+## 8. Do these features still apply on modern JDKs?
 
-| Tính năng | Trạng thái | Ghi chú hiện hành |
+| Feature | Status | Current notes |
 | --- | --- | --- |
-| G1 region pinning — JEP 423 | Được triển khai trong Java 22 | Là cải tiến runtime của G1, không phải API Java cần gọi hoặc bật bằng preview. |
-| Virtual-thread pinning | Cơ chế runtime vẫn tồn tại | JDK 27 vẫn ghi nhận native method và foreign function là trường hợp pin carrier. |
-| Monitor-related pinning trong `synchronized` | Đã được xử lý từ JDK 24 qua JEP 491 | Không áp dụng máy móc workaround cũ cho JDK 24+. |
-| `jdk.VirtualThreadPinned` JFR event | Có trong JDK hiện đại | Dùng để chẩn đoán carrier pinning, không phải GC region pinning. |
+| G1 region pinning — JEP 423 | Implemented in Java 22 | A runtime improvement of G1, not a Java API to call or enable via preview. |
+| Virtual-thread pinning | Runtime mechanism still exists | JDK 27 still notes native methods and foreign functions as carrier-pinning cases. |
+| Monitor-related pinning in `synchronized` | Addressed since JDK 24 via JEP 491 | Do not mechanically apply old workarounds on JDK 24+. |
+| `jdk.VirtualThreadPinned` JFR event | Present in modern JDKs | Used to diagnose carrier pinning, not GC region pinning. |
 
-JEP 423 là tối ưu hóa của G1 và không phải tính năng preview hoặc incubator. JEP 491 là thay đổi runtime chính thức từ JDK 24. Theo tài liệu JDK 27, virtual thread vẫn có thể bị pin khi chạy native method hoặc foreign function; do đó không nên hiểu JEP 491 là loại bỏ mọi loại carrier pinning.
+JEP 423 is a G1 optimization and is not a preview or incubator feature. JEP 491 is an official runtime change since JDK 24. According to JDK 27 documentation, virtual threads can still be pinned when running native methods or foreign functions; therefore, JEP 491 should not be understood as eliminating all kinds of carrier pinning.
 
-## 9. Kết luận thực hành
+## 9. Practical takeaway
 
-Khi thấy từ *pinning*, trước hết hãy hỏi thành phần nào đang bị giữ:
+When you see the word *pinning*, first ask what component is being held:
 
-- Nếu GC không thể di chuyển một đối tượng trong heap khi native code giữ địa chỉ của nó, đó là vấn đề G1 region pinning. Xem GC log và vòng đời JNI critical region.
-- Nếu virtual thread không thể nhả carrier trong lúc block vì đang chạy native hoặc foreign code, đó là virtual-thread carrier pinning. Xem JFR event `jdk.VirtualThreadPinned`.
+- If GC cannot move an object in the heap while native code holds its address, that is a G1 region pinning issue. Check GC logs and JNI critical region lifecycles.
+- If a virtual thread cannot release its carrier while blocking because it is running native or foreign code, that is virtual-thread carrier pinning. Check the `jdk.VirtualThreadPinned` JFR event.
 
-Chẩn đoán đúng loại pinning sẽ dẫn đến biện pháp xử lý đúng: một bên liên quan tới khả năng evacuation của G1, bên còn lại liên quan tới khả năng giải phóng carrier cho virtual thread khác.
+Diagnosing the right kind of pinning leads to the right remediation: one relates to G1's evacuation ability, while the other relates to freeing carriers for other virtual threads.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [JEP 423: Region Pinning for G1](https://openjdk.org/jeps/423) — cải tiến G1 cho JNI critical regions trong Java 22.
-- [JDK 22 Release Notes — Region Pinning for G1](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) — mô tả GC vẫn hoạt động và giữ đối tượng native code đang truy cập ở vị trí hiện tại.
-- [JDK 27 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html) — evacuation failure và log reason `Pinned`.
-- [JDK 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) — carrier, native/foreign function pinning và JFR event `jdk.VirtualThreadPinned`.
-- [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — thay đổi từ JDK 24 cho pinning liên quan đến monitor.
-- [JNI Functions — GetPrimitiveArrayCritical / ReleasePrimitiveArrayCritical](https://docs.oracle.com/en/java/javase/17/docs/specs/jni/functions.html#getprimitivearraycritical-releaseprimitivearraycritical) — hợp đồng và giới hạn của critical region.
+- [JEP 423: Region Pinning for G1](https://openjdk.org/jeps/423) — G1 improvement for JNI critical regions in Java 22.
+- [JDK 22 Release Notes — Region Pinning for G1](https://www.oracle.com/java/technologies/javase/22-relnote-issues.html) — describes GC continuing to operate while keeping objects accessed by native code in their current location.
+- [JDK 27 — Garbage-First (G1) Garbage Collector](https://docs.oracle.com/en/java/javase/27/gctuning/garbage-first-g1-garbage-collector.html) — evacuation failure and the `Pinned` log reason.
+- [JDK 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html) — carriers, native/foreign function pinning, and the `jdk.VirtualThreadPinned` JFR event.
+- [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491) — JDK 24 change for monitor-related pinning.
+- [JNI Functions — GetPrimitiveArrayCritical / ReleasePrimitiveArrayCritical](https://docs.oracle.com/en/java/javase/17/docs/specs/jni/functions.html#getprimitivearraycritical-releaseprimitivearraycritical) — critical region contract and constraints.

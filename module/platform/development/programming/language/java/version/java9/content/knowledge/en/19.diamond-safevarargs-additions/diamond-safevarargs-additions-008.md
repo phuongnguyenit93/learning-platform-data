@@ -1,61 +1,61 @@
-# Kiểm tra mức ngôn ngữ để tránh nhầm với cú pháp mới hơn
+# Checking the Language Level to Avoid Confusion with Newer Syntax
 
-## Mục tiêu
+## Objective
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt phiên bản JDK đang chạy, phiên bản trình biên dịch và mức ngôn ngữ Java mà source code được phép sử dụng.
-- Chọn đúng mức Java khi biên dịch một ví dụ về Generics và type inference.
-- Nhận ra cú pháp hoặc API được bổ sung sau Java 9, dù máy đang cài JDK mới hơn.
-- Dùng \`javac --release\` để kiểm tra cả cú pháp, bytecode và Java SE API của một phiên bản mục tiêu.
-- Đọc lỗi biên dịch để xác định code đang dùng cú pháp mới hay API chưa có ở phiên bản mục tiêu.
+- Distinguish the running JDK version, the compiler version, and the Java language level that source code is allowed to use.
+- Choose the appropriate Java level when compiling an example involving Generics and type inference.
+- Recognize syntax or APIs added after Java 9, even when a newer JDK is installed on the machine.
+- Use `javac --release` to check syntax, bytecode, and the Java SE API of a target version.
+- Read compile errors to determine whether code uses newer syntax or an API unavailable in the target version.
 
-## 1. Vì sao cần kiểm tra mức ngôn ngữ?
+## 1. Why check the language level?
 
-Một máy có thể cài JDK 17, 21 hoặc mới hơn, nhưng project vẫn phải tương thích với Java 9. Nếu chỉ chạy \`javac\` bằng JDK mới nhất, compiler có thể chấp nhận cú pháp được bổ sung sau Java 9. Code đó có thể không biên dịch được khi build bằng JDK 9 hoặc khi đặt mức tương thích thấp hơn.
+A machine may have JDK 17, 21, or newer installed, yet a project must remain compatible with Java 9. If you simply run `javac` with the latest JDK, the compiler may accept syntax added after Java 9. That code may fail to compile when built with JDK 9 or when a lower compatibility level is configured.
 
-Có ba phiên bản cần phân biệt:
+There are three versions to distinguish:
 
-| Khái niệm | Ý nghĩa | Cách kiểm tra |
+| Concept | Meaning | How to check |
 |---|---|---|
-| JDK/compiler version | Phiên bản bộ công cụ dùng để biên dịch | \`javac -version\` |
-| Runtime version | Phiên bản JVM chạy chương trình | \`java -version\` |
-| Target/release level | Phiên bản Java mà source và output phải tương thích | Tham số \`--release\` trong lệnh biên dịch hoặc cấu hình build |
+| JDK/compiler version | Version of the toolchain used for compilation | `javac -version` |
+| Runtime version | Version of the JVM running the program | `java -version` |
+| Target/release level | Java version with which source and output must be compatible | The `--release` flag in the compile command or build configuration |
 
-Ví dụ, \`javac 24\` có thể biên dịch source theo Java 9 bằng \`--release 9\`. Khi đó compiler mới đang áp dụng giới hạn của Java 9. Điều này không có nghĩa chương trình đã được chạy thử trên JVM Java 9; muốn kiểm tra runtime thực tế, cần chạy trên JVM mục tiêu.
+For example, `javac 24` can compile source targeting Java 9 using `--release 9`. In that case, the newer compiler enforces Java 9 restrictions. This does not mean the program has been tested on a Java 9 JVM; to test actual runtime behavior, you must run on the target JVM.
 
-**Quy tắc:** phiên bản JDK cài trên máy không tự động xác định phiên bản Java mà project hỗ trợ. Mức tương thích phải được khai báo và kiểm tra rõ ràng.
+**Rule:** the JDK version installed on the machine does not automatically determine the Java version a project supports. The compatibility level must be declared and verified explicitly.
 
-## 2. Cú pháp Generics thay đổi theo phiên bản
+## 2. Generics syntax changes across versions
 
-Generics được đưa vào Java từ Java 5. Các cú pháp type inference được bổ sung dần, vì vậy cần biết chính xác cú pháp nào có mặt ở mức Java đang dùng.
+Generics were introduced in Java 5. Type inference syntax was added incrementally, so you need to know exactly which syntax is present in the Java level being used.
 
-| Phiên bản | Điểm liên quan đến Generics | Ví dụ |
+| Version | Generics-related addition | Example |
 |---|---|---|
-| Java 5 | Khai báo kiểu generic và type parameter | \`List<String>\` |
-| Java 7 | Diamond operator trong khởi tạo đối tượng | \`new ArrayList<>()\` |
-| Java 9 | Diamond operator được phép dùng với anonymous class | \`new Formatter<>() { ... }\` |
-| Java 10 | Local variable type inference với \`var\` | \`var names = new ArrayList<String>();\` |
+| Java 5 | Generic type declarations and type parameters | `List<String>` |
+| Java 7 | Diamond operator in object creation | `new ArrayList<>()` |
+| Java 9 | Diamond operator permitted with anonymous classes | `new Formatter<>() { ... }` |
+| Java 10 | Local variable type inference with `var` | `var names = new ArrayList<String>();` |
 
-### 2.1. Generic type và diamond operator
+### 2.1. Generic types and the diamond operator
 
-Khai báo kiểu generic tường minh:
+Explicit generic type declaration:
 
 ~~~java
 List<String> names = new ArrayList<String>();
 ~~~
 
-Từ Java 7, diamond operator \`<>\` cho phép compiler suy luận type argument từ ngữ cảnh:
+Starting in Java 7, the diamond operator `<>` lets the compiler infer type arguments from context:
 
 ~~~java
 List<String> names = new ArrayList<>();
 ~~~
 
-Trong ví dụ này, kiểu đích \`List<String>\` giúp compiler suy luận đối tượng được tạo là \`ArrayList<String>\`. Diamond operator chỉ rút gọn phần type argument ở vế phải; biến vẫn có kiểu generic rõ ràng.
+In this example, the target type `List<String>` lets the compiler infer the created object as `ArrayList<String>`. The diamond operator only shortens the type arguments on the right-hand side; the variable still has an explicit generic type.
 
-### 2.2. Diamond operator với anonymous class: Java 9
+### 2.2. Diamond operator with anonymous classes: Java 9
 
-Java 9 cho phép dùng diamond operator khi tạo anonymous class. Ví dụ:
+Java 9 permits using the diamond operator when creating an anonymous class. Example:
 
 ~~~java
 abstract class Formatter<T> {
@@ -70,7 +70,7 @@ Formatter<String> formatter = new Formatter<>() {
 };
 ~~~
 
-Compiler suy luận type argument là \`String\` từ kiểu đích \`Formatter<String>\`. Cú pháp này không được hỗ trợ ở source level Java 8; khi cần tương thích Java 8, hãy ghi type argument tường minh:
+The compiler infers the type argument as `String` from the target type `Formatter<String>`. This syntax is not supported at source level Java 8; when Java 8 compatibility is needed, write the type argument explicitly:
 
 ~~~java
 Formatter<String> formatter = new Formatter<String>() {
@@ -81,104 +81,104 @@ Formatter<String> formatter = new Formatter<String>() {
 };
 ~~~
 
-Hai cách đều dùng anonymous class, nhưng chỉ cách dùng diamond trong anonymous class cần mức ngôn ngữ Java 9 trở lên.
+Both forms use an anonymous class, but only the form using diamond inside the anonymous class requires language level Java 9 or later.
 
-### 2.3. \`var\` là Java 10, không phải Java 9
+### 2.3. `var` is Java 10, not Java 9
 
-Java 10 bổ sung local variable type inference:
+Java 10 added local variable type inference:
 
 ~~~java
 var names = new ArrayList<String>();
 names.add("Java");
 ~~~
 
-Compiler suy luận kiểu biến cục bộ là \`ArrayList<String>\`. \`var\` không xóa bỏ Generics: type argument \`String\` vẫn xác định kiểu phần tử của danh sách.
+The compiler infers the local variable type as `ArrayList<String>`. `var` does not remove Generics: the type argument `String` still defines the list's element type.
 
-\`var\` chỉ dùng cho biến cục bộ có initializer. Không dùng nó để khai báo field, tham số method hoặc kiểu trả về method. Không thể suy luận kiểu từ initializer là \`null\`.
+`var` is only for local variables with an initializer. Do not use it to declare fields, method parameters, or method return types. A type cannot be inferred from a `null` initializer.
 
-Đoạn sau không hợp lệ ở mức Java 9:
+The following snippet is invalid at the Java 9 level:
 
 ~~~java
 var names = new ArrayList<String>();
 ~~~
 
-Nếu project yêu cầu Java 9, hãy dùng kiểu biến tường minh:
+If the project requires Java 9, use an explicit variable type:
 
 ~~~java
 List<String> names = new ArrayList<>();
 ~~~
 
-## 3. Phân biệt cú pháp ngôn ngữ với Java API
+## 3. Distinguishing language syntax from Java APIs
 
-Không phải mọi lỗi liên quan đến phiên bản đều là lỗi cú pháp. Một chương trình có thể dùng cú pháp Java 9 hợp lệ nhưng gọi API chỉ xuất hiện ở Java 10 hoặc Java 11.
+Not every version-related error is a syntax error. A program can use valid Java 9 syntax while calling an API that appeared only in Java 10 or Java 11.
 
-Ví dụ:
+Example:
 
 ~~~java
 List<String> names = List.of("An", "Binh");
 ~~~
 
-\`List.of(...)\` là static factory method được thêm vào \`java.util.List\` trong Java 9. Đây là API của thư viện chuẩn, không phải một toán tử hay cú pháp Generics mới. Method dùng generic type inference để tạo danh sách \`List<String>\` từ các phần tử đầu vào. Danh sách trả về là unmodifiable: các thao tác thay đổi như \`add\` hoặc \`remove\` không được hỗ trợ.
+`List.of(...)` is a static factory method added to `java.util.List` in Java 9. This is a standard library API, not a new operator or Generics syntax. The method uses generic type inference to create a `List<String>` from the input elements. The returned list is unmodifiable: mutating operations such as `add` or `remove` are unsupported.
 
-Một ví dụ khác:
+Another example:
 
 ~~~java
 String clean = input.strip();
 ~~~
 
-\`String.strip()\` có từ Java 11. Nếu target là Java 9, API này không tồn tại. Với ví dụ cần tương thích Java 9, có thể dùng \`trim()\` khi ngữ nghĩa xử lý khoảng trắng của \`trim\` là phù hợp. Hai method không hoàn toàn tương đương: \`strip\` dùng định nghĩa whitespace của Unicode, trong khi \`trim\` loại bỏ các ký tự có mã không lớn hơn U+0020.
+`String.strip()` was introduced in Java 11. If the target is Java 9, this API does not exist. For an example needing Java 9 compatibility, `trim()` can be used when `trim`'s whitespace-handling semantics are appropriate. The two methods are not completely equivalent: `strip` uses Unicode's whitespace definition, whereas `trim` removes characters with code points no greater than U+0020.
 
-Hãy phân loại lỗi trước khi sửa:
+Classify the error before fixing it:
 
-- **Lỗi cú pháp/ngôn ngữ:** compiler không nhận ra cấu trúc source ở mức release đã chọn, ví dụ \`var\` với \`--release 9\`.
-- **Lỗi API:** cú pháp hợp lệ nhưng method hoặc class không có trong Java SE API của release, ví dụ \`List.of\` với \`--release 8\` hoặc \`String.strip\` với \`--release 9\`.
-- **Lỗi dependency:** thư viện bên thứ ba được project sử dụng yêu cầu Java mới hơn. \`--release\` không thể tự hạ phiên bản bytecode hay API của dependency đó.
+- **Syntax/language error:** the compiler does not recognize the source construct at the selected release level, e.g. `var` with `--release 9`.
+- **API error:** the syntax is valid, but the method or class does not exist in the Java SE API of that release, e.g. `List.of` with `--release 8` or `String.strip` with `--release 9`.
+- **Dependency error:** a third-party library used by the project requires a newer Java version. `--release` cannot automatically downgrade the bytecode or APIs of that dependency.
 
-## 4. Dùng \`javac --release\` để kiểm tra
+## 4. Using `javac --release` to verify
 
-Từ JDK 9, \`javac\` cung cấp tùy chọn \`--release N\`. Đây là lựa chọn nên dùng khi cần biên dịch cho một phiên bản Java xác định.
+Since JDK 9, `javac` provides the `--release N` option. This is the recommended option when compiling for a specific Java version.
 
 ~~~bash
 javac --release 9 -Xlint:all -d out src/Java9GenericLevelDemo.java
 java -cp out Java9GenericLevelDemo
 ~~~
 
-Với \`--release 9\`, compiler kiểm tra:
+With `--release 9`, the compiler checks:
 
-1. **Cú pháp/ngôn ngữ:** chỉ chấp nhận các tính năng của Java 9 trở xuống.
-2. **Bytecode:** tạo class file tương thích với Java 9.
-3. **Java SE API:** chỉ cho phép dùng API công khai có trong Java SE 9.
+1. **Syntax/language:** only accepts features from Java 9 or earlier.
+2. **Bytecode:** produces class files compatible with Java 9.
+3. **Java SE API:** only allows public APIs present in Java SE 9.
 
-Để kiểm tra tương thích Java 8, dùng \`--release 8\`; để kiểm tra cú pháp \`var\`, dùng \`--release 10\` hoặc mức mới hơn.
+To check Java 8 compatibility, use `--release 8`; to test `var` syntax, use `--release 10` or a newer level.
 
-### 4.1. Vì sao \`-source\` và \`-target\` chưa đủ?
+### 4.1. Why are `-source` and `-target` insufficient?
 
-Các tùy chọn riêng:
+Separate options:
 
 ~~~bash
 javac -source 9 -target 9 Example.java
 ~~~
 
-\`-source\` giới hạn cú pháp source, còn \`-target\` chọn định dạng bytecode. Khi dùng chúng với JDK mới, compiler vẫn có thể nhìn thấy Java SE API của JDK đang cài. Vì vậy, source có thể gọi một API mới hơn Java 9 rồi biên dịch thành công, nhưng lỗi khi chạy trên Java 9.
+`-source` restricts source syntax, while `-target` selects the bytecode format. When using them with a newer JDK, the compiler can still see the Java SE API of the installed JDK. Consequently, source code might call an API newer than Java 9 and compile successfully, only to fail when run on Java 9.
 
-\`--release 9\` kết hợp việc giới hạn ngôn ngữ, bytecode và Java SE API của release mục tiêu, nên phù hợp hơn cho kiểm tra tương thích. Không cần ghép \`--release\` với \`-source\` hoặc \`-target\`; compiler không cho dùng các tùy chọn này cùng nhau.
+`--release 9` combines restricting the language, bytecode, and Java SE API of the target release, making it better suited for compatibility checks. You do not need to combine `--release` with `-source` or `-target`; the compiler does not allow using these options together.
 
-Lưu ý: \`--release\` chỉ kiểm soát Java SE API được compiler cung cấp. Nó không xác nhận phiên bản thư viện bên thứ ba, môi trường hệ điều hành, reflective access hoặc hành vi runtime của toàn bộ ứng dụng. Dependency và runtime vẫn cần được kiểm tra riêng.
+Note: `--release` only controls the Java SE API provided by the compiler. It does not validate third-party library versions, OS environment, reflective access, or runtime behavior of the whole application. Dependencies and runtime still need to be tested separately.
 
-### 4.2. Kiểm tra compiler và runtime
+### 4.2. Checking compiler and runtime
 
 ~~~bash
 javac -version
 java -version
 ~~~
 
-Hai lệnh có thể cho kết quả khác nhau nếu máy có nhiều JDK hoặc PATH trỏ đến hai bản cài khác nhau. Với Gradle hoặc IDE, cần kiểm tra JDK mà chính Gradle daemon hoặc build tool đang sử dụng; kết quả \`java -version\` trong terminal chưa chắc đại diện cho JVM của IDE.
+The two commands can give different outputs if the machine has multiple JDKs or PATH points to two different installations. With Gradle or an IDE, check the JDK actually used by the Gradle daemon or build tool; the output of `java -version` in a terminal does not necessarily represent the IDE's JVM.
 
-\`--release\` cần compiler từ JDK 9 trở lên. JDK 8 không nhận tùy chọn này. Nếu dùng JDK 9+ để tạo output Java 8, có thể chỉ định \`--release 8\`.
+`--release` requires a compiler from JDK 9 or later. JDK 8 does not recognize this option. If using JDK 9+ to generate Java 8 output, you can specify `--release 8`.
 
-## 5. Ví dụ hoàn chỉnh: kiểm tra Java 9 và Java 10
+## 5. Complete example: checking Java 9 and Java 10
 
-Tạo file **Java9GenericLevelDemo.java**:
+Create the file **Java9GenericLevelDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -191,17 +191,17 @@ public class Java9GenericLevelDemo {
     }
 
     public static void main(String[] args) {
-        // Diamond operator đã có từ Java 7.
+        // Diamond operator has existed since Java 7.
         List<String> names = new ArrayList<>();
         names.add("An");
         names.add("Binh");
         System.out.println(names);
 
-        // List.of là API Java 9, trả về danh sách không sửa được.
+        // List.of is a Java 9 API returning an unmodifiable list.
         List<String> immutableNames = List.of("An", "Binh");
         System.out.println(immutableNames);
 
-        // Diamond với anonymous class được hỗ trợ từ Java 9.
+        // Diamond with anonymous classes is supported since Java 9.
         Formatter<String> formatter = new Formatter<>() {
             @Override
             String format(String value) {
@@ -213,14 +213,14 @@ public class Java9GenericLevelDemo {
 }
 ~~~
 
-Biên dịch theo Java 9:
+Compile targeting Java 9:
 
 ~~~bash
 javac --release 9 -d out Java9GenericLevelDemo.java
 java -cp out Java9GenericLevelDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 [An, Binh]
@@ -228,9 +228,9 @@ Output chính xác:
 JAVA 9
 ~~~
 
-Nếu biên dịch chính file trên bằng \`--release 8\`, compiler báo lỗi vì \`List.of\` chưa có trong API Java 8 và diamond với anonymous class chưa được hỗ trợ ở source level 8.
+If you compile this same file with `--release 8`, the compiler reports errors because `List.of` does not yet exist in the Java 8 API and diamond with anonymous classes is not supported at source level 8.
 
-Tạo file **VarLevelDemo.java** để kiểm tra Java 10:
+Create the file **VarLevelDemo.java** to check Java 10:
 
 ~~~java
 import java.util.ArrayList;
@@ -244,52 +244,51 @@ public class VarLevelDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 10 -d out VarLevelDemo.java
 java -cp out VarLevelDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 [Java]
 ~~~
 
-Nếu chạy lệnh compile với \`--release 9\`, source dùng \`var\` sẽ không biên dịch. Khi cần Java 9, hãy viết kiểu biến tường minh.
+If you run the compile command with `--release 9`, source code using `var` will not compile. When Java 9 is required, write the variable type explicitly.
 
-## 6. Quy trình kiểm tra khi đọc hoặc viết ví dụ
+## 6. Verification workflow when reading or writing examples
 
-1. **Xác định phiên bản mục tiêu.** Đọc cấu hình project, yêu cầu triển khai hoặc môi trường runtime cần hỗ trợ.
-2. **Kiểm tra JDK thực sự dùng để build.** Xem compiler, Gradle/IDE JVM và toolchain nếu có.
-3. **Đọc cú pháp đáng ngờ.** Xác định feature được bổ sung ở phiên bản nào; đừng dựa vào việc compiler mới có chấp nhận hay không.
-4. **Kiểm tra API.** Tra cứu phiên bản xuất hiện của method/class được gọi. Một cú pháp cũ vẫn có thể gọi API mới.
-5. **Biên dịch bằng \`--release\` mục tiêu.** Ví dụ Java 9 thì dùng \`--release 9\`.
-6. **Chạy thử trên runtime mục tiêu khi có thể.** Biên dịch đúng release là bằng chứng quan trọng, nhưng chưa thay thế kiểm thử môi trường thực tế.
-7. **Ghi rõ phiên bản trong bài học.** Nếu ví dụ cần Java 10 hoặc mới hơn, nói rõ điều đó thay vì gắn nhãn Java 9.
+1. **Identify the target version.** Read the project configuration, deployment requirements, or runtime environment that must be supported.
+2. **Check the JDK actually used to build.** Inspect the compiler, Gradle/IDE JVM, and toolchain if configured.
+3. **Inspect suspect syntax.** Determine which version introduced the feature; do not rely on whether a newer compiler accepts it.
+4. **Check APIs.** Look up the version where each invoked method or class appeared. Older syntax can still call a newer API.
+5. **Compile with the target `--release`.** For example, use `--release 9` for Java 9.
+6. **Test on the target runtime when possible.** Compiling with the right release is important evidence, though it does not replace real-environment testing.
+7. **State versions clearly in documentation.** If an example requires Java 10 or later, state that explicitly rather than labeling it Java 9.
 
-## 7. Lỗi thường gặp và cách xử lý
+## 7. Common errors and how to fix them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 |---|---|---|
-| \`var\` không được nhận diện | Mức source thấp hơn Java 10 | Dùng kiểu tường minh hoặc nâng release lên 10+ |
-| Diamond trong anonymous class không được hỗ trợ | Source level Java 8 trở xuống | Dùng type argument tường minh hoặc đặt release từ 9 |
-| Không tìm thấy \`List.of\` | API mục tiêu thấp hơn Java 9 | Dùng cách tạo collection phù hợp API mục tiêu hoặc nâng release |
-| Không tìm thấy \`String.strip\` | API mục tiêu thấp hơn Java 11 | Chọn API có sẵn và phù hợp ngữ nghĩa |
-| Build thành công nhưng runtime cũ lỗi \`NoSuchMethodError\` | Code hoặc dependency gọi API không có trên runtime | Kiểm tra release/API và dependency bằng đúng target |
-| Terminal compile đúng nhưng IDE build lỗi | Terminal và IDE dùng JDK/cấu hình khác nhau | Đồng bộ Gradle JVM, toolchain và compiler release |
+| `var` is not recognized | Source level lower than Java 10 | Use an explicit type or raise release to 10+ |
+| Diamond in anonymous class is not supported | Source level Java 8 or earlier | Use explicit type arguments or set release to 9+ |
+| `List.of` not found | Target API lower than Java 9 | Use a collection creation method matching the target API or raise release |
+| `String.strip` not found | Target API lower than Java 11 | Choose an available API with appropriate semantics |
+| Build succeeds but older runtime fails with `NoSuchMethodError` | Code or dependency calls an API absent on the runtime | Check release/API and dependencies against the exact target |
+| Terminal compiles fine but IDE build fails | Terminal and IDE use different JDKs or settings | Synchronize the Gradle JVM, toolchain, and compiler release |
 
-Đừng giải quyết lỗi bằng cách chỉ nâng JDK cài đặt nếu yêu cầu của project vẫn là Java 9. Trước hết xác định code đang dùng feature/API nào và mức tương thích thực sự cần đạt.
+Do not solve errors merely by upgrading the installed JDK if the project requirement remains Java 9. First identify which feature or API the code uses and the actual compatibility level needed.
 
 ## 8. Checklist
 
-- [ ] Đã xác định Java release mà project cần hỗ trợ.
-- [ ] Đã phân biệt JDK compiler version với runtime version.
-- [ ] Không dùng \`var\` trong source yêu cầu Java 9.
-- [ ] Hiểu diamond operator thông thường có từ Java 7 và diamond với anonymous class có từ Java 9.
-- [ ] Đã kiểm tra phiên bản của API như \`List.of\` và \`String.strip\`.
-- [ ] Đã biên dịch bằng \`javac --release N\` với đúng N.
-- [ ] Đã kiểm tra dependency và runtime mục tiêu khi cần.
-- [ ] Ví dụ trong tài liệu ghi đúng phiên bản Java yêu cầu.
-
+- [ ] Identified the Java release the project needs to support.
+- [ ] Distinguished JDK compiler version from runtime version.
+- [ ] Did not use `var` in source requiring Java 9.
+- [ ] Understood that the regular diamond operator dates from Java 7 and diamond with anonymous classes dates from Java 9.
+- [ ] Checked the version of APIs such as `List.of` and `String.strip`.
+- [ ] Compiled using `javac --release N` with the right N.
+- [ ] Checked dependencies and target runtime when needed.
+- [ ] Documented examples state the exact required Java version.

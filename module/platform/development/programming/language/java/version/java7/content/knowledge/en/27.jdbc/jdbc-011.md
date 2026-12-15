@@ -1,148 +1,148 @@
-# JDBC: Kiểm thử lỗi truy vấn, lỗi giao dịch và lỗi đóng trong Java
+# JDBC: Testing Query Failures, Transaction Failures, and Close Failures in Java
 
-## 1. Vì sao chỉ kiểm thử đường thành công là chưa đủ?
+## 1. Why Testing Only the Happy Path Is Not Enough
 
-Một repository Java có thể chạy tốt khi database khỏe, truy vấn trả dữ liệu đúng và mọi lệnh `close()` hoàn tất. Nhưng hệ thống thật thường gặp lỗi ở **nhiều thời điểm khác nhau**:
+A Java repository may run fine when the database is healthy, queries return expected data, and every `close()` call succeeds. Real systems, however, fail at **many different points**:
 
-- Pool không cấp được `Connection`.
-- Driver không chuẩn bị được câu lệnh qua `prepareStatement()`.
-- Gọi `executeQuery()` hoặc `executeUpdate()` ném `SQLException`.
-- Kết quả đã tạo nhưng `ResultSet.next()` hay `getString()` lỗi trong lúc đọc.
-- Một thao tác cập nhật thành công một phần rồi câu lệnh tiếp theo thất bại.
-- `commit()` thất bại, nên kết quả giao dịch có thể **không rõ** đối với ứng dụng.
-- Ứng dụng cố `rollback()` nhưng thao tác rollback tiếp tục thất bại.
-- `ResultSet.close()`, `PreparedStatement.close()` hoặc `Connection.close()` ném lỗi ngay khi xử lý chính đã hoàn thành hoặc đã thất bại.
+- The pool fails to supply a `Connection`.
+- The driver cannot prepare the statement via `prepareStatement()`.
+- Calling `executeQuery()` or `executeUpdate()` throws `SQLException`.
+- A result is created, yet `ResultSet.next()` or `getString()` fails mid-read.
+- One update operation partially succeeds and the subsequent statement fails.
+- `commit()` fails, leaving the transaction outcome **unknown** to the application.
+- The application tries `rollback()`, and rollback itself fails too.
+- `ResultSet.close()`, `PreparedStatement.close()`, or `Connection.close()` throws right after primary processing succeeded or failed.
 
-Nếu chỉ viết test kiểu “mock `executeQuery()` trả một `ResultSet`, assert dữ liệu đúng”, bạn chưa kiểm chứng đường dọn tài nguyên, thứ tự thao tác transaction, cách giữ ngoại lệ gốc hay điều gì xảy ra nếu lỗi xuất hiện sau khi database đã nhận một lệnh.
+If you only write tests like "mock `executeQuery()` returning a `ResultSet` and assert data is correct", you have not verified resource cleanup paths, transaction operation ordering, root-exception preservation, or what happens if a failure occurs after the database already received a command.
 
-Bài này tập trung vào chủ đề **“Kiểm thử lỗi truy vấn, lỗi giao dịch và lỗi đóng”** thuộc mục **JDBC**. Trọng tâm là **thiết kế failure injection, assertion theo từng nhánh và phân biệt unit test với integration test**. Các API sử dụng là API vẫn áp dụng trong Java hiện đại: JDBC `Connection`, `PreparedStatement`, `ResultSet`, `SQLException`, `DataSource`, `try-with-resources` (Java 7+) và `Throwable.getSuppressed()`. Chương trình minh họa **đã biên dịch và chạy bằng Java 17**.
+This article focuses on **"Testing Query Failures, Transaction Failures, and Close Failures"** under **JDBC**. The emphasis is on **fault-injection design, per-branch assertions, and distinguishing unit tests from integration tests**. The APIs used remain current in modern Java: JDBC `Connection`, `PreparedStatement`, `ResultSet`, `SQLException`, `DataSource`, `try-with-resources` (Java 7+), and `Throwable.getSuppressed()`. The demonstration program **compiles and runs on Java 17**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Vẽ toàn bộ các **điểm phát sinh lỗi** trong một lời gọi JDBC.
-2. Lập **ma trận fault injection** thay vì chỉ một test chung chung ném `SQLException`.
-3. Xác minh exception chính (**primary**) và những exception phụ từ `close` hay `rollback` (**suppressed**).
-4. Phân biệt lỗi đọc query với lỗi transaction và lỗi cleanup.
-5. Kiểm tra `commit` chỉ được gọi khi các bước trước đó hoàn thành; `rollback` được thử khi transaction thất bại theo policy.
-6. Hiểu vì sao **commit exception không đồng nghĩa chắc chắn chưa commit**, nên không tự động retry mọi giao dịch.
-7. Giữ đúng ownership/lifetime của `Connection`, `Statement`, `ResultSet` khi cả khởi tạo lẫn đóng đều có thể lỗi.
-8. Viết test double JDBC thuần Java để kiểm tra control flow và thử nghiệm thêm với **database/driver thực**.
-9. Đặt các assertion bền vững: close order, primary error, suppressed error, state DB, idempotency và trạng thái pool.
-10. Tránh phụ thuộc behavior driver chưa được cam kết hoặc API cũ không còn phù hợp.
+1. Map out all **failure points** across a JDBC call.
+2. Build a **fault-injection matrix** instead of a single generic test throwing `SQLException`.
+3. Verify the **primary** exception alongside secondary exceptions from `close` or `rollback` (**suppressed**).
+4. Distinguish query read errors from transaction errors and cleanup errors.
+5. Verify `commit` is called only when preceding steps finish; `rollback` is attempted on transaction failure per policy.
+6. Understand why **a commit exception does not prove uncommitted**, so arbitrary transactions must not be retried automatically.
+7. Maintain proper ownership/lifetimes of `Connection`, `Statement`, and `ResultSet` when both initialization and closing can fail.
+8. Write pure-Java JDBC test doubles to test control flow, complemented by **real database/driver** tests.
+9. Write durable assertions: close order, primary error, suppressed errors, DB state, idempotency, and pool health.
+10. Avoid relying on unguaranteed driver internals or obsolete APIs.
 
-## 2. Mô hình lỗi và ranh giới trách nhiệm
+## 2. Failure Model and Responsibility Boundaries
 
-Hãy xem một truy vấn đọc:
+Consider a read query:
 
 ```text
 DataSource / pool
       |
-      | getConnection()              <-- có thể lỗi
+      | getConnection()              <-- can fail
       v
 Connection
       |
-      | prepareStatement(sql)        <-- có thể lỗi
+      | prepareStatement(sql)        <-- can fail
       v
 PreparedStatement
       |
-      | setParameter(...)            <-- có thể lỗi
-      | executeQuery()               <-- có thể lỗi
+      | setParameter(...)            <-- can fail
+      | executeQuery()               <-- can fail
       v
 ResultSet
       |
-      | next(), getXXX(...)          <-- có thể lỗi giữa chừng
+      | next(), getXXX(...)          <-- can fail mid-way
       v
-DTO / dữ liệu ứng dụng
+DTO / application data
 
-Dọn dẹp (thứ tự ngược):
+Cleanup (reverse order):
 ResultSet.close() --> PreparedStatement.close() --> Connection.close()
        ^                      ^                       ^
        |                      |                       |
-       lỗi close có thể xảy ra ở bất kỳ bước nào
+       close errors can occur at any step
 ```
 
-Với giao dịch ghi, thêm:
+For a write transaction, add:
 
 ```text
 Connection.setAutoCommit(false)
        |
        v
-executeUpdate()/executeBatch()/các câu lệnh SQL
+executeUpdate()/executeBatch()/SQL statements
        |
-       +--> thành công --> commit()
+       +--> success --> commit()
        |
-       +--> lỗi --------> rollback() best effort
+       +--> error ----> best-effort rollback()
        |
        v
-Close statements và logical connection
+Close statements and logical connection
 ```
 
-**Ba lớp cần kiểm chứng riêng:**
+**Three layers requiring separate verification:**
 
-- **Hợp đồng ngôn ngữ Java:** try-with-resources đóng resource theo thứ tự ngược, giữ primary exception, gắn close failure vào `getSuppressed()`.
-- **Hợp đồng JDBC:** các phương thức có thể ném `SQLException`; connection có transaction state, commit/rollback, close, SQLState/vendor error codes.
-- **Hợp đồng nghiệp vụ:** khi nào retry, khi nào hủy, có cần idempotency, nếu commit outcome không rõ thì xử lý ra sao, ai chịu trách nhiệm dọn tài nguyên.
+- **Java language contract:** try-with-resources closes resources in reverse order, keeps the primary exception, and attaches close failures to `getSuppressed()`.
+- **JDBC contract:** methods can throw `SQLException`; connections have transaction state, commit/rollback, close, and SQLState/vendor error codes.
+- **Business contract:** when to retry, when to abort, whether idempotency is needed, how to handle ambiguous commit outcomes, and who owns resource cleanup.
 
-Test double có thể chứng minh lớp thứ nhất và một phần cách code gọi lớp thứ hai. **Chỉ database/driver thực mới kiểm chứng được hiệu ứng SQL/transaction thực**.
+Test doubles can prove the first layer and part of how code calls the second. **Only a real database/driver can verify real SQL/transaction effects**.
 
-## 3. Ma trận lỗi cần bao phủ
+## 3. Failure Matrix to Cover
 
-Một ma trận test hiệu quả đặt tên điểm lỗi và outcome kỳ vọng ngay từ đầu:
+An effective test matrix names each failure point and expected outcome upfront:
 
-| Điểm chèn lỗi | Tác động trực tiếp | Điều cần assert | Không nên suy |
+| Injection Point | Direct Effect | What to Assert | What Not to Infer |
 | --- | --- | --- | --- |
-| `getConnection` | Chưa có Connection được cấp | Error propagate; không cố close object chưa nhận | “Pool đã bị leak” nếu chưa nhận connection |
-| `prepareStatement` | Có connection, chưa có statement hợp lệ | Connection được đóng; lỗi prepare primary | Statement chưa tạo vẫn có `close` |
-| `setXxx` | Bind parameter thất bại | Statement/connection đóng; không execute query | SQL đã chạy |
-| `executeQuery` | Không nhận được result set | Statement/connection đóng; lỗi query primary | ResultSet tồn tại để close |
-| `ResultSet.next/getXxx` | Lỗi khi duyệt/map kết quả | Đóng RS → Statement → Connection; lỗi đọc primary | Đã đọc một số row nghĩa query thành công toàn phần |
-| `executeUpdate` | Lỗi trong transaction | Thử rollback; không commit trong nhánh thất bại | Statement lỗi nghĩa DB chắc chắn không đổi |
-| `commit` | Xác nhận giao dịch lỗi | Ghi outcome không rõ, policy retry thận trọng; thử rollback khi hợp lệ | Chắc chắn DB đã rollback/chưa commit |
-| `rollback` | Không hoàn tác được theo kỳ vọng | Giữ lỗi gốc, bổ sung rollback failure | Transaction chắc chắn đã được phục hồi |
-| `ResultSet.close` | Lỗi cleanup sau hoặc cùng body | Primary nếu không có lỗi trước; suppressed nếu body đã lỗi | Query phải được chạy lại |
-| `Statement.close` | Lỗi cleanup | Những resource còn lại vẫn được thử đóng | Statement close luôn đồng nghĩa Connection close |
-| `Connection.close` | Lỗi trả/giải phóng resource | Exception được quan sát; báo telemetry/kiểm tra pool | Physical connection chắc chắn bị đóng hay trả lại thành công |
+| `getConnection` | No Connection obtained | Error propagates; do not try to close an unacquired object | "Pool leaked" if connection was never obtained |
+| `prepareStatement` | Connection exists, no valid statement yet | Connection is closed; prepare error is primary | Uncreated statement still gets `close` |
+| `setXxx` | Parameter binding fails | Statement/connection close; query not executed | SQL already ran |
+| `executeQuery` | No result set obtained | Statement/connection close; query error is primary | ResultSet exists to close |
+| `ResultSet.next/getXxx` | Failure while iterating/mapping results | Close RS → Statement → Connection; read error is primary | Reading some rows means full query success |
+| `executeUpdate` | Failure inside transaction | Attempt rollback; never commit on failure branch | Statement failure means DB definitely unchanged |
+| `commit` | Transaction confirmation fails | Record unknown outcome, cautious retry policy; attempt rollback if valid | DB definitely rolled back/did not commit |
+| `rollback` | Could not undo as hoped | Preserve original error, append rollback failure | Transaction definitely recovered |
+| `ResultSet.close` | Cleanup error after or alongside body | Primary if no prior error; suppressed if body failed | Query must be rerun |
+| `Statement.close` | Cleanup error | Remaining resources are still attempted to close | Statement close always means Connection close |
+| `Connection.close` | Resource release/return error | Exception observed; report telemetry/check pool | Physical connection definitely closed or returned cleanly |
 
-**Một lỗi có thể kích hoạt các lỗi khác.** Ví dụ `executeQuery` ném `SQLException`, rồi cả `PreparedStatement.close` và `Connection.close` cũng ném. Test phải xác nhận điều gì là **primary** và điều gì được giữ lại như **suppressed**.
+**One failure can trigger others.** For instance, `executeQuery` throws `SQLException`, and then both `PreparedStatement.close` and `Connection.close` throw too. Tests must verify what is **primary** and what is preserved as **suppressed**.
 
-### 3.1. Không gom mọi trường hợp vào assert “throws SQLException”
+### 3.1. Do Not Lump All Cases into `assertThrows(SQLException.class, ...)`
 
-Bài test như sau chưa đủ:
+A test like this is insufficient:
 
 ```java
 assertThrows(SQLException.class, repository::load);
 ```
 
-Đây là cú pháp minh họa của một framework unit test có `assertThrows`, không thuộc JDK tiêu chuẩn. Nếu không kiểm tra message/type/phase/event sequence, test có thể PASS do **một lỗi hoàn toàn khác** (chẳng hạn lỗi close connection) và che mất lỗi executeQuery mà bạn định kiểm chứng.
+This is illustrative syntax of a unit testing framework providing `assertThrows`, not part of the standard JDK. Without checking message/type/phase/event sequence, the test can PASS due to a **completely different error** (such as a connection close failure) and hide the executeQuery error you meant to test.
 
-Một assertion tốt hơn sẽ nêu:
+Better assertions check:
 
-- Lỗi được inject ở **executeQuery** hay **ResultSet.next**?
-- **Primary exception** là object/message/SQLState dự kiến?
-- `ResultSet` đã được tạo hay chưa?
-- Những resource nào đã tạo thành công đã được đóng hoặc **được thử đóng**?
-- `getSuppressed()` chứa những lỗi cleanup nào theo **thứ tự**?
-- Trường hợp transaction có `commit/rollback` được gọi đúng không?
-- Trạng thái nghiệp vụ/DB cuối cùng đã được xác minh ở đâu?
+- Was the error injected at **executeQuery** or **ResultSet.next**?
+- Is the **primary exception** the expected object/message/SQLState?
+- Was `ResultSet` created or not?
+- Were all successfully created resources closed or **attempted to close**?
+- Does `getSuppressed()` contain cleanup errors in the expected **order**?
+- For transactions, were `commit/rollback` invoked properly?
+- Where was the final business/DB state verified?
 
-## 4. SQLException và cấu trúc lỗi
+## 4. SQLException and Error Structure
 
-`SQLException` chứa thông tin chẩn đoán quan trọng:
+`SQLException` carries important diagnostic fields:
 
-- `getMessage()`: mô tả lỗi, có thể phụ thuộc driver.
-- `getSQLState()`: mã SQLState nếu driver cung cấp.
-- `getErrorCode()`: mã lỗi vendor nếu có.
-- `getCause()`: nguyên nhân Java thường.
-- `getNextException()`: chuỗi exception bổ sung theo JDBC.
-- `getSuppressed()`: lỗi phụ do try-with-resources hoặc code tự gắn.
+- `getMessage()`: error description, potentially driver-dependent.
+- `getSQLState()`: SQLState code if provided by the driver.
+- `getErrorCode()`: vendor error code if present.
+- `getCause()`: standard Java cause.
+- `getNextException()`: additional JDBC chained exceptions.
+- `getSuppressed()`: secondary errors added by try-with-resources or application code.
 
-**`getNextException()` và `getSuppressed()` là hai cơ chế khác nhau.**
+**`getNextException()` and `getSuppressed()` are two distinct mechanisms.**
 
-### 4.1. Primary và suppressed của try-with-resources
+### 4.1. Primary and Suppressed in try-with-resources
 
-Ví dụ:
+Example:
 
 ```java
 try (Connection c = dataSource.getConnection();
@@ -152,7 +152,7 @@ try (Connection c = dataSource.getConnection();
 }
 ```
 
-Đây là mã minh họa trong phương thức có `throws SQLException`, với các biến đã khai báo; phần thân cố tình ném lỗi. Nếu cả ba lời gọi `close` còn ném lỗi, thứ tự gần với:
+This is illustrative code inside a method with `throws SQLException` and variables already declared; the body intentionally throws. If all three `close` calls also throw, the hierarchy resembles:
 
 ```text
 Primary: SQLException("read failure")
@@ -162,24 +162,24 @@ Suppressed:
   SQLException("close Connection")
 ```
 
-Đây là **minh họa với từng close đều ném đúng lỗi giả lập**, không phải message mà JDBC driver nào cũng tạo. Java khởi tạo resource **trái sang phải**, đóng **phải sang trái** và **tiếp tục thử đóng** các resource còn lại dù một bước close ném lỗi.
+This **illustrates simulated errors thrown by each close**, not messages produced by every JDBC driver. Java initializes resources **left to right**, closes **right to left**, and **keeps attempting to close** remaining resources even if one close step throws.
 
-### 4.2. Nếu body thành công nhưng close thất bại
+### 4.2. If the Body Succeeds Yet Closing Fails
 
-Nếu SQL và mapping thành công nhưng `ResultSet.close()` ném lỗi, thì **close exception trở thành primary**. Nếu close statement và connection tiếp tục lỗi, chúng thường trở thành suppressed của lỗi close đầu tiên.
+If SQL and mapping succeed but `ResultSet.close()` throws, **the close exception becomes primary**. If closing the statement and connection also fail, they become suppressed exceptions on that first close error.
 
-Do đó một test đúng phải tách:
+Thus, proper tests separate:
 
-1. **Body failure**: primary đến từ SQL/mapping; close failures suppressed.
-2. **Close-only failure**: primary đến từ resource close đầu tiên thất bại; các close lỗi sau suppressed.
-3. **Không có lỗi**: không có exception; mọi resource đóng thành công.
-4. **Resource initializer failure**: primary đến từ lời gọi tạo resource; những resource **đã tạo thành công trước đó** vẫn được đóng.
+1. **Body failure**: primary comes from SQL/mapping; close failures are suppressed.
+2. **Close-only failure**: primary comes from the first failing resource close; later close failures are suppressed.
+3. **No error**: no exception; all resources close cleanly.
+4. **Resource initializer failure**: primary comes from resource acquisition/creation; resources **already successfully initialized earlier** still close.
 
-### 4.3. Lỗi rollback do code thêm vào
+### 4.3. Rollback Errors Attached by Application Code
 
-Try-with-resources tự gắn lỗi của `close`, nhưng **không tự gắn lỗi `rollback` vào lỗi SQL đang xử lý**, vì rollback là phương thức do ứng dụng gọi, không phải resource close tự động.
+Try-with-resources attaches `close` errors automatically, yet **does not attach `rollback` errors to the active SQL exception**, because rollback is an application-invoked method rather than automatic resource closing.
 
-Mẫu thường dùng:
+Common pattern:
 
 ```java
 catch (SQLException | RuntimeException original) {
@@ -192,21 +192,21 @@ catch (SQLException | RuntimeException original) {
 }
 ```
 
-Đây là đoạn minh họa trong scope có `connection` và transaction đang active, phải được đặt ở nơi caller thực sự sở hữu giao dịch. Nó giữ nguyên original exception để chẩn đoán lý do đầu tiên, đồng thời không che mất thông tin rollback cũng lỗi.
+This is an illustrative snippet in a scope with an active `connection` and transaction, placed where the caller genuinely owns the transaction. It preserves the original exception to diagnose the initial failure while keeping rollback failure details.
 
-**Đừng tự gắn cùng một Throwable làm suppressed của chính nó**, vì Java sẽ từ chối self-suppression; mỗi lỗi khác nhau cần object riêng và policy rõ.
+**Never attach a Throwable as suppressed on itself**, as Java rejects self-suppression; each distinct error needs its own instance and clear policy.
 
-### 4.4. Bắt lỗi gì?
+### 4.4. What Should Be Caught?
 
-Trong repository thông thường, `SQLException` là trọng tâm. Nhưng mapping logic có thể ném `RuntimeException`; nếu transaction đã bắt đầu và code tự sở hữu nó, thường cũng cần rollback đối với failure runtime.
+In typical repositories, `SQLException` is the focus. However, mapping logic may throw `RuntimeException`; if a transaction has started and the code owns it, runtime failures usually require rollback as well.
 
-Không nên nuốt mọi `Throwable` rồi tiếp tục như bình thường. `Error` thường biểu thị vấn đề nghiêm trọng của JVM; policy handling phải được quyết định ở tầng ứng dụng. Try-with-resources vẫn cố dọn tài nguyên trong quá trình stack unwinding, nhưng **không tự gọi rollback** chỉ vì có `Error`.
+Do not swallow all `Throwable`s and proceed normally. `Error` usually indicates severe JVM failures; handling policy belongs at the application layer. Try-with-resources still attempts resource cleanup during stack unwinding, yet **does not automatically invoke rollback** merely because an `Error` occurred.
 
-## 5. Thiết kế mã dễ kiểm thử: tách nguồn Connection
+## 5. Designing Testable Code: Decoupling the Connection Source
 
-Thay vì khởi tạo kết nối sâu trong method bằng hard-coded URL, nên inject `DataSource` hoặc một abstraction nhẹ.
+Instead of opening connections deep inside methods using hardcoded URLs, inject a `DataSource` or a lightweight abstraction.
 
-Ví dụ:
+Example:
 
 ```java
 @FunctionalInterface
@@ -215,37 +215,37 @@ interface ConnectionSource {
 }
 ```
 
-Đây là interface minh họa cần import `java.sql.Connection` và `java.sql.SQLException`.
+This is an illustrative interface requiring imports `java.sql.Connection` and `java.sql.SQLException`.
 
-Trong ứng dụng có database thật:
+In an application with a real database:
 
 ```java
 ConnectionSource source = dataSource::getConnection;
 ```
 
-Với unit test:
+In unit tests:
 
 ```java
 ConnectionSource source = fakeSession::open;
 ```
 
-Hai đoạn là minh họa với `dataSource` và `fakeSession` đã định nghĩa. Điểm quan trọng là code repository **không cần biết** connection tới thật hay một test double: nó luôn gọi cùng API, còn test double có thể **chủ động ném lỗi ở đúng điểm** mà test muốn kiểm tra.
+Both snippets assume `dataSource` and `fakeSession` are defined. The key point is that repository code **does not need to know** whether the connection is real or a test double: it calls the exact same API, while the test double can **inject errors at exact points** the test wants to verify.
 
-### 5.1. Ưu tiên DataSource thực trong production
+### 5.1. Prefer Real DataSource in Production
 
-`javax.sql.DataSource` vẫn là abstraction JDBC hiện hành và thường tương tác với connection pool. Interface `ConnectionSource` chỉ là lớp mỏng phục vụ demo/test. Trong dự án thật, constructor repository nhận `DataSource` là cách rất phổ biến.
+`javax.sql.DataSource` remains the current JDBC abstraction and normally integrates with connection pools. The `ConnectionSource` interface is only a thin wrapper for demos/tests. In real projects, having repository constructors accept `DataSource` is very common.
 
-Không cần thêm một hierarchy phức tạp chỉ để mock một lời gọi `getConnection`; mục tiêu là **tạo ranh giới dễ thay thế** mà không phụ thuộc credential hay network trong unit test.
+No complex hierarchy is needed just to mock `getConnection`; the goal is **creating a replaceable boundary** free of credentials or network in unit tests.
 
-### 5.2. Ownership phải được ghi rõ
+### 5.2. Ownership Must Be Explicitly Documented
 
-Nếu repository tự gọi `dataSource.getConnection()`, repository thường **sở hữu** logical connection và phải đóng qua try-with-resources. Nếu framework/transaction manager đưa vào một connection **đã nằm trong một giao dịch của caller**, repository **không được tự ý close** connection đó nếu hợp đồng không trao ownership.
+If a repository calls `dataSource.getConnection()` itself, the repository typically **owns** the logical connection and must close it via try-with-resources. If a framework/transaction manager passes in a connection **already participating in a caller-owned transaction**, the repository **must not close** that connection unless the contract grants ownership.
 
-Test phải phản ánh ownership thật. Một assertion “close Connection một lần” có thể **sai** với code chạy trong một transaction scope do framework quản lý, dù nó đúng với ví dụ repository tự mượn connection.
+Tests must reflect actual ownership. An assertion "Connection closed once" would be **wrong** for code running inside a framework-managed transaction scope, even though it is right for a repository borrowing its own connection.
 
-## 6. Kiểm thử lỗi truy vấn đọc
+## 6. Testing Read Query Failures
 
-Một method query có scope đúng:
+A properly scoped query method:
 
 ```java
 static String findName(ConnectionSource source) throws SQLException {
@@ -260,19 +260,19 @@ static String findName(ConnectionSource source) throws SQLException {
 }
 ```
 
-Đây là method Java đầy đủ nhưng cần interface `ConnectionSource`/imports trong cùng file. Code này được dùng nguyên trong chương trình kiểm thử cuối bài.
+This is a complete Java method needing `ConnectionSource`/imports in the same file. This exact code is used in the test program at the end of the lesson.
 
-### 6.1. Trường hợp thành công
+### 6.1. Happy Path
 
-Test double trả:
+Test double returns:
 
 - `prepareStatement(...)` → PreparedStatement.
-- `setLong(1,7)` → không lỗi.
+- `setLong(1, 7)` → no error.
 - `executeQuery()` → ResultSet.
-- `next()` → true ở row đầu.
+- `next()` → true on first row.
 - `getString("name")` → "Ada".
 
-Kỳ vọng kết quả `"Ada"` và thứ tự đóng:
+Expected result `"Ada"` and closing order:
 
 ```text
 close:ResultSet
@@ -280,63 +280,63 @@ close:PreparedStatement
 close:Connection
 ```
 
-**Không cần** tạo một database thật chỉ để xác minh Java gọi close theo thứ tự nào. Nhưng test double không chứng minh SQL trong DB thực sẽ trả "Ada" — đó là mục tiêu của integration test.
+**No real database is needed** just to verify the order Java calls `close`. However, the test double does not prove real DB SQL returns "Ada" — that is the purpose of integration tests.
 
-### 6.2. Lỗi ngay tại executeQuery
+### 6.2. Failure Right at executeQuery
 
-Nếu `ps.executeQuery()` ném `SQLException("query failure")`:
+If `ps.executeQuery()` throws `SQLException("query failure")`:
 
-- **Không có ResultSet được tạo thành công**, nên không kỳ vọng `ResultSet.close()`.
-- `PreparedStatement` đã tạo thành công nên được thử đóng.
-- `Connection` đã tạo thành công nên được thử đóng.
-- `query failure` là primary.
-- Nếu close statement/connection cũng lỗi, chúng thành suppressed.
+- **No ResultSet was successfully created**, so do not expect `ResultSet.close()`.
+- `PreparedStatement` was created, so closing it is attempted.
+- `Connection` was created, so closing it is attempted.
+- `query failure` is primary.
+- If closing statement/connection also throws, they become suppressed.
 
-**Test đúng phải kiểm tra chính xác rằng không có close ResultSet trước khi ResultSet được khởi tạo.**
+**Proper tests verify that ResultSet close is never called if ResultSet was never initialized.**
 
-### 6.3. Lỗi khi đọc ResultSet
+### 6.3. Failure While Reading ResultSet
 
-`executeQuery()` đã trả `ResultSet` nhưng `rs.next()` ném `SQLException("read failure")`:
+`executeQuery()` returned `ResultSet`, then `rs.next()` throws `SQLException("read failure")`:
 
-- `ResultSet` là resource đã tạo thành công, cần thử đóng.
-- Statement và Connection cũng cần được thử đóng.
-- `read failure` là primary nếu close errors xuất hiện sau đó.
-- Khi một số row đã đọc rồi mới lỗi, **không tự trả một kết quả business “thành công một phần”** trừ khi hợp đồng cho phép và có thông báo trạng thái phù hợp.
+- `ResultSet` was successfully created, so closing it is attempted.
+- Statement and Connection close must also be attempted.
+- `read failure` is primary if close errors happen afterward.
+- When some rows have been read before failing, **do not silently return a "partial success" business result** unless the contract allows it with explicit status signaling.
 
-Với báo cáo/aggregation, chỉ công bố kết quả sau khi toàn bộ dữ liệu cần thiết đã đọc và xử lý thành công; nếu không, một lỗi giữa chừng có thể bị xem nhầm là “không có dữ liệu”.
+For reports/aggregations, publish results only after all needed data is read and processed; otherwise, a mid-stream failure could be mistaken for "no data".
 
-### 6.4. Không nhầm “0 row” với lỗi
+### 6.4. Do Not Confuse "0 Rows" with Failure
 
-`rs.next()==false` là **một kết quả hợp lệ**, không phải exception. Test nên có case riêng cho empty result set, nhất là với repository trả `Optional.empty()` hoặc empty list.
+`rs.next()==false` is **a valid outcome**, not an exception. Tests should include a dedicated case for empty result sets, especially for repositories returning `Optional.empty()` or empty lists.
 
-Đừng tự throw SQLException chỉ vì query không trả row nếu domain cho phép không tìm thấy; lỗi business “not found” và lỗi database connection là hai tầng khác nhau.
+Do not throw SQLException merely because a query returned no rows if the domain permits "not found"; business "not found" and database connection failure belong to two different layers.
 
-### 6.5. Lỗi đọc column và mapping
+### 6.5. Column Reading and Mapping Failures
 
-Các phương thức `rs.getString`, `getLong`, `getObject` có thể ném `SQLException` khi dữ liệu/column/driver có vấn đề. Mapping cũng có thể ném runtime exception khi chuyển kiểu.
+`rs.getString`, `getLong`, and `getObject` can throw `SQLException` when data/columns/drivers have issues. Mapping can also throw runtime exceptions during type conversion.
 
-Test ít nhất:
+Test at least:
 
-- `next()` thành công, `getXxx()` thất bại.
-- Column SQL `NULL` được xử lý theo hợp đồng (primitive getter và `wasNull()` khi cần).
-- Mapping exception không làm rò resource.
-- Nếu repository map ResultSet thành DTO, **không trả lazy stream** đang phụ thuộc một cursor đã đóng.
+- `next()` succeeds, `getXxx()` fails.
+- SQL `NULL` columns handled per contract (primitive getters and `wasNull()` when needed).
+- Mapping exceptions do not leak resources.
+- If a repository maps ResultSet to DTOs, **never return a lazy stream** backed by a closed cursor.
 
-## 7. Kiểm thử giao dịch: commit, rollback và lỗi commit
+## 7. Testing Transactions: Commit, Rollback, and Commit Failures
 
-### 7.1. Transaction boundary nên tường minh
+### 7.1. Transaction Boundaries Should Be Explicit
 
-Với `autoCommit=false`, ứng dụng phải quyết định:
+With `autoCommit=false`, the application must decide:
 
-- Khi nào transaction **bắt đầu**.
-- Những câu lệnh nào thuộc transaction.
-- Điều kiện nghiệp vụ để **commit**.
-- Những exception nào khiến **rollback**.
-- Cách giữ lại rollback failure để không che mất lỗi gốc.
-- Ai đóng Connection và khi nào.
-- Nếu commit thất bại mà kết quả DB không rõ thì hệ thống sẽ **đối soát hoặc xử lý idempotency** thế nào.
+- When a transaction **starts**.
+- Which statements belong to the transaction.
+- Business conditions to **commit**.
+- Which exceptions trigger **rollback**.
+- How to preserve rollback failures without masking the original error.
+- Who closes the Connection and when.
+- If commit fails leaving DB outcome uncertain, how the system will **reconcile or handle idempotency**.
 
-Mẫu dùng trong demo:
+Pattern used in the demo:
 
 ```java
 static void updateStatus(ConnectionSource source) throws SQLException {
@@ -364,11 +364,11 @@ static void updateStatus(ConnectionSource source) throws SQLException {
 }
 ```
 
-Đây là method Java đầy đủ với interface `ConnectionSource` và imports. Nó dùng một connection được method sở hữu; không áp dụng nguyên xi khi framework quản lý transaction hộ. Ví dụ cố ý đơn giản để test thứ tự, **không phải** mã production xử lý mọi failure mode, retry, commit ambiguity hoặc distributed transaction.
+This is a complete Java method given `ConnectionSource` and imports. It uses a method-owned connection; do not apply it verbatim when a framework manages transactions. The example is intentionally simple to test ordering, **not** production code handling every failure mode, retry, commit ambiguity, or distributed transaction.
 
-### 7.2. Thành công: update rồi commit rồi close
+### 7.2. Success: Update, Commit, Then Close
 
-Nếu `executeUpdate()==1` và statement close thành công:
+If `executeUpdate()==1` and statement close succeeds:
 
 ```text
 open
@@ -380,63 +380,63 @@ commit
 close:Connection
 ```
 
-Thứ tự là quan trọng: statement đã được đóng sau khi thực thi, rồi method gọi `commit`, cuối cùng connection đóng.
+Order matters: the statement closes after execution, then the method calls `commit`, and finally the connection closes.
 
-Test assert:
+Test assertions:
 
-- Có `setAutoCommit(false)`.
-- Có `executeUpdate`.
-- Có `commit`.
-- **Không gọi rollback** ở nhánh thành công.
-- Connection đóng đúng một lần theo ownership của method.
-- Không dùng biến “query returned 1” làm bằng chứng database thực đã commit: unit test chỉ xác minh **lời gọi**.
+- `setAutoCommit(false)` occurred.
+- `executeUpdate` occurred.
+- `commit` occurred.
+- **No rollback call** on the success branch.
+- Connection closes exactly once per method ownership.
+- Do not treat "query returned 1" as proof the real database committed: unit tests only verify **calls**.
 
-### 7.3. Lỗi executeUpdate: rollback được thử
+### 7.3. executeUpdate Failure: Rollback Is Attempted
 
-Nếu `executeUpdate()` ném `SQLException("update failure")`, code:
+If `executeUpdate()` throws `SQLException("update failure")`, the code:
 
-1. Thoát try-with-resources của PreparedStatement, thử đóng statement.
-2. Đi vào catch của transaction.
-3. Thử `rollback()`.
-4. Ném lại **chính lỗi update**.
-5. Thoát try-with-resources ngoài, thử đóng connection.
+1. Exits PreparedStatement's try-with-resources, attempting to close the statement.
+2. Enters the transaction catch block.
+3. Attempts `rollback()`.
+4. Rethrows **the update error itself**.
+5. Exits outer try-with-resources, attempting to close the connection.
 
-Test phải xác minh **không commit** khi update thất bại. Nếu rollback thành công thì cũng chỉ biết lời gọi rollback của test double hoàn tất, không biết database thật đã rollback những thay đổi nào; integration test cần kiểm tra persisted state.
+Tests must verify **no commit** on update failure. Even if rollback succeeds, that only tells you the test double's rollback call finished, not what changes a real database rolled back; integration tests must inspect persisted state.
 
-### 7.4. Nếu Statement.close thất bại trước commit
+### 7.4. If Statement.close Fails Before Commit
 
-Một chi tiết dễ bị bỏ sót: statement close xảy ra ở cuối khối `try (PreparedStatement ps...)`, **trước `c.commit()`**. Nếu close statement ném `SQLException`, execution rời khối theo exception và đi vào catch của transaction: **commit có thể không được gọi**, rollback được thử.
+An easily overlooked detail: statement close occurs at the end of `try (PreparedStatement ps...)`, **before `c.commit()`**. If statement close throws `SQLException`, execution exits the block via the exception and enters the transaction catch block: **commit is never called**, and rollback is attempted.
 
-Đây là lựa chọn của **cấu trúc mã**: nếu ứng dụng muốn tách trạng thái “SQL đã thực thi thành công” khỏi “cleanup statement thành công”, cần policy rõ và test từng trường hợp. Không mặc định close statement failure lúc nào cũng nên được bỏ qua để commit; cũng không mặc định nó có nghĩa SQL đã thất bại.
+This reflects **code structure**: if an application wants to decouple "SQL executed successfully" from "statement cleanup succeeded", it needs an explicit policy and tests for each case. Never assume statement close failures should always be ignored so commit proceeds; nor assume they mean the SQL failed.
 
-### 7.5. Commit ném exception không chứng minh rollback thực sự xảy ra
+### 7.5. Commit Throwing an Exception Does Not Prove Rollback Actually Occurred
 
-Đây là vấn đề quan trọng nhất khi kiểm thử giao dịch với database thật.
+This is the single most critical issue when testing transactions on a real database.
 
-Nếu `c.commit()` ném `SQLException` do mất kết nối/timeout:
+If `c.commit()` throws `SQLException` due to lost connection/timeout:
 
-- **Ứng dụng có thể không biết** database đã nhận/commit lệnh trước khi kết nối đứt hay chưa.
-- Việc thử `rollback()` sau lỗi commit là một hành động phục hồi best effort, **không khẳng định rollback chắc chắn có hiệu lực** nếu transaction đã được commit hoặc connection không còn dùng được.
-- Không tự động retry một lệnh ghi **không idempotent** vì điều đó có thể thực hiện tác dụng phụ hai lần.
-- Cần transaction ID/business request ID, idempotency key, unique constraints, operation status lookup hoặc reconciliation tùy hệ thống.
+- **The application may not know** whether the database received/committed the command before the link dropped.
+- Attempting `rollback()` after a commit failure is best-effort recovery, **not proof that rollback took effect** if the transaction already committed or the connection is dead.
+- Never automatically retry a **non-idempotent** write, as that can apply side effects twice.
+- Use transaction IDs/business request IDs, idempotency keys, unique constraints, operation status lookups, or reconciliation depending on the system.
 
-Một unit test dùng mock luôn ném `SQLException("commit failure")` chỉ chứng minh code xử lý exception, **không xác lập commit outcome trên server**.
+A unit test with a mock that always throws `SQLException("commit failure")` only proves the code handles the exception, **not the commit outcome on the server**.
 
-### 7.6. Nếu rollback cũng ném lỗi
+### 7.6. If Rollback Also Throws
 
-Giả sử primary là `commit failure`, rollback ném `rollback failure` và Connection.close ném `close Connection`:
+Suppose primary is `commit failure`, rollback throws `rollback failure`, and `Connection.close` throws `close Connection`:
 
 ```text
 Primary: commit failure
-Suppressed #1: rollback failure   (do code gọi addSuppressed)
-Suppressed #2: close Connection   (do try-with-resources)
+Suppressed #1: rollback failure   (attached via code calling addSuppressed)
+Suppressed #2: close Connection   (attached by try-with-resources)
 ```
 
-Trong ví dụ đã kiểm thử, thứ tự này được assert chính xác. Nó phản ánh đường control flow và thời điểm lỗi, không nên diễn giải `rollback failure` là một cause thay thế lỗi commit.
+In the tested example, this exact order is asserted. It reflects control flow and error timing; never interpret `rollback failure` as a cause replacing the commit error.
 
-### 7.7. Nếu update, statement.close, rollback và connection.close đều lỗi
+### 7.7. If Update, statement.close, Rollback, and connection.close All Fail
 
-Kịch bản kép:
+Compound scenario:
 
 ```text
 executeUpdate() -> "update failure"      PRIMARY
@@ -445,150 +445,150 @@ rollback() -> "rollback failure"
 Connection.close() -> "close Connection"
 ```
 
-Kết quả trên **cấu trúc try/catch của ví dụ**:
+Result with **the example's try/catch structure**:
 
 ```text
 Primary: update failure
-Suppressed (đúng thứ tự):
+Suppressed (in exact order):
   close PreparedStatement
   rollback failure
   close Connection
 ```
 
-Điều này xảy ra vì close statement được Java tự gắn suppressed ngay khi rời try-with-resources bên trong; rollback failure được code tự `addSuppressed` trong catch; cuối cùng close connection được TWR ngoài gắn vào khi exception tiếp tục propagate.
+This happens because statement close is attached as suppressed by Java upon exiting the inner try-with-resources; rollback failure is attached via `addSuppressed` in catch; finally connection close is attached by the outer TWR as the exception continues unwinding.
 
-**Không bắt buộc mọi repository có cùng thứ tự nếu bố trí nested try/catch khác nhau**. Điều đúng cần assert là expected control flow của **mã đang kiểm thử**, không một công thức cứng cho tất cả chương trình JDBC.
+**Not every repository must have this exact order if nested try/catch blocks are arranged differently**. What should be asserted is the expected control flow of the **code under test**, not one rigid formula for all JDBC programs.
 
-### 7.8. Lỗi setAutoCommit(false) cần một case riêng
+### 7.8. setAutoCommit(false) Failure Needs Its Own Case
 
-Trong method ví dụ, `c.setAutoCommit(false)` nằm **trước** khối try/catch quản lý transaction. Nếu nó ném `SQLException`, connection đã được TWR outer quản lý nên **vẫn được thử đóng**, nhưng mã **không gọi rollback** trong catch phía dưới vì chưa vào khối đó.
+In the example method, `c.setAutoCommit(false)` sits **before** the transaction-managing try/catch block. If it throws `SQLException`, the connection is already managed by the outer TWR so **closing is still attempted**, yet the code **does not call rollback** in the catch block below because execution never entered it.
 
-Không nói “mọi lỗi JDBC chắc chắn gọi rollback”; chỉ những lỗi thuộc **phạm vi catch đã thiết kế** mới làm vậy. Production có thể cần xác định trạng thái transaction khi thay đổi auto-commit thất bại và quyết định cách xử lý theo driver/provider.
+Do not say "every JDBC error definitely calls rollback"; only errors inside the **designed catch scope** do so. Production may need to determine transaction state if changing auto-commit fails and handle per driver/provider.
 
-### 7.9. Nếu rollback lỗi, có nên thử commit?
+### 7.9. If Rollback Fails, Should Commit Be Tried?
 
-**Không.** Rollback failure không phải tín hiệu “thử commit để kết thúc transaction”. Khi trạng thái transaction không còn chắc chắn, ứng dụng phải xử lý lỗi, không tự xác nhận một tập thay đổi chưa hoàn chỉnh. Phương án cụ thể phụ thuộc loại DB, connection health và transaction manager.
+**No.** Rollback failure is not a signal to "try commit to finish the transaction". When transaction state is uncertain, the application must report/handle failure rather than committing an incomplete set of changes. Exact handling depends on DB type, connection health, and transaction manager.
 
-## 8. Khi lỗi đóng Connection: hành vi nào cần kiểm thử?
+## 8. When Connection.close Fails: What Behavior Should Be Tested?
 
-`Connection.close()` được gọi bởi TWR khi scope connection kết thúc. Theo JDBC, nếu transaction còn active mà `close()` được gọi, kết quả **implementation-defined**: ứng dụng nên **commit hoặc rollback tường minh trước close**.
+`Connection.close()` is called by TWR when the connection scope ends. Per JDBC, if a transaction is still active when `close()` is called, the outcome is **implementation-defined**: applications should **explicitly commit or roll back before closing**.
 
-Vì thế có hai nhóm test:
+Hence there are two test groups:
 
-**Unit test** — verify code cố close connection theo ownership, các lỗi close không che primary, pool-return behavior được gọi đúng qua abstraction.
+**Unit tests** — verify code attempts to close the connection per ownership, close errors do not mask primary errors, and pool-return behavior is invoked properly through abstractions.
 
-**Integration test** — verify trạng thái database và pool khi connection đóng giữa transaction; behavior driver cụ thể không được suy từ một dynamic proxy.
+**Integration tests** — verify database and pool state when a connection closes mid-transaction; specific driver behavior must never be inferred from a dynamic proxy.
 
-### 8.1. Pooled Connection là logical wrapper
+### 8.1. Pooled Connections Are Logical Wrappers
 
-Trong dịch vụ có connection pool, `close()` thường **trả logical connection về pool**, không đóng physical socket ngay. Test nên theo dõi:
+In services with a connection pool, `close()` normally **returns the logical connection to the pool** rather than immediately closing the physical socket. Tests should watch:
 
-- Slot được trả sau success/exception.
-- Không giữ connection borrowed sau method return.
-- Transaction state được reset/rollback theo provider policy đã cấu hình.
-- Pool không bị cạn sau nhiều failures.
-- Lỗi close được báo để pool loại bỏ connection hỏng nếu provider có cơ chế đó.
+- Slots are returned after success/exception.
+- No borrowed connections retained after method return.
+- Transaction state is reset/rolled back per configured provider policy.
+- Pool does not exhaust after repeated failures.
+- Close errors are reported so the pool evicts broken connections if supported.
 
-**Không assert mọi close tạo đúng một sự kiện TCP disconnect**, trừ khi bạn cố tình kiểm thử một provider và mode cụ thể.
+**Do not assert that every close produces a TCP disconnect event**, unless intentionally testing a specific provider and mode.
 
-### 8.2. Không double-close chỉ để sửa lỗi
+### 8.2. Do Not Double-Close Just to Fix Errors
 
-Với try-with-resources, Java đã thử close. Nếu `close` ném exception, **không nên gọi lại close ngay một cách mù quáng**: bạn có thể làm sai semantics của một pooled wrapper hoặc che mất lỗi. Hãy để owner/provider quản lý resource bị hỏng, ghi telemetry và test đúng contract.
+With try-with-resources, Java has already attempted close. If `close` throws an exception, **do not blindly call close a second time**: you may break pooled wrapper semantics or mask errors. Let the owner/provider handle the broken resource, emit telemetry, and test per contract.
 
-### 8.3. Close không đồng nghĩa commit
+### 8.3. Close Does Not Equal Commit
 
-Nếu SQL update thành công nhưng ứng dụng chưa commit, TWR không tự quyết định business transaction. Dựa vào close để rollback/commit là không portable. Test phải quan sát explicit `commit`/`rollback` và kiểm tra state DB thật khi cần.
+If an SQL update succeeded yet the application has not committed, TWR does not decide the business transaction. Relying on close to roll back/commit is non-portable. Tests must observe explicit `commit`/`rollback` and inspect real DB state when needed.
 
-## 9. Các tầng kiểm thử nên phối hợp
+## 9. Combining Testing Layers Effectively
 
-### 9.1. Unit test: fault injection bằng test doubles
+### 9.1. Unit Tests: Fault Injection with Test Doubles
 
-Mục tiêu là control flow:
+Focus is control flow:
 
-- Mock `ConnectionSource.open` có thể ném đúng lúc.
-- `prepareStatement` có thể ném.
-- `executeQuery` có thể ném trước khi ResultSet được tạo.
-- `ResultSet.next` hoặc `getXxx` có thể ném sau khi ResultSet đã tạo.
-- `executeUpdate` có thể ném hoặc trả row count bất thường.
-- `commit` và `rollback` có thể ném riêng hoặc cùng lúc.
-- `close` của từng resource có thể ném và lưu thứ tự gọi.
+- Mock `ConnectionSource.open` can throw on demand.
+- `prepareStatement` can throw.
+- `executeQuery` can throw before ResultSet exists.
+- `ResultSet.next` or `getXxx` can throw after ResultSet exists.
+- `executeUpdate` can throw or return unexpected row counts.
+- `commit` and `rollback` can throw individually or together.
+- Each resource's `close` can throw and record call order.
 
-**Điểm mạnh:** chạy nhanh, deterministic, không cần network, tạo được các lỗi hiếm gặp mà DB thật khó ép đúng thời điểm.
+**Strengths:** fast, deterministic, no network needed, reproduces rare failure timings hard to force deterministically on a real DB.
 
-**Giới hạn:** không chứng minh SQL syntax, isolation, khóa, triggers, network failure, durability hoặc chính sách rollback/commit thực của DB.
+**Limitations:** proves nothing about SQL syntax, isolation, locks, triggers, network failures, durability, or real DB rollback/commit policies.
 
-### 9.2. Integration test: database thật và rollback state
+### 9.2. Integration Tests: Real Database and Rollback State
 
-Một integration test tốt có thể:
+A solid integration test can:
 
-1. Mở transaction trong **database cô lập cho test**.
-2. Insert hoặc update dữ liệu test có unique ID.
-3. Gây lỗi SQL có chủ đích ở một statement sau khi statement trước đó đã thành công.
-4. Yêu cầu repository rollback.
-5. Mở **connection khác** và assert dữ liệu **không được commit**.
-6. Đo connection pool checkout/checkin trước và sau test.
-7. Dọn dữ liệu test và tránh chia sẻ trạng thái giữa test cases.
+1. Open a transaction in an **isolated test database**.
+2. Insert or update test data with a unique ID.
+3. Deliberately cause an SQL error in a subsequent statement after an earlier one succeeded.
+4. Have the repository roll back.
+5. Open a **separate connection** and assert the data **was not committed**.
+6. Measure pool checkout/checkin counts before and after the test.
+7. Clean up test data and avoid shared state between test cases.
 
-Đừng dùng test DB production. Dùng test schema riêng hoặc containerized DB phù hợp. Nếu dùng H2/SQLite nhưng production là PostgreSQL/MySQL/Oracle, hiểu rằng transaction isolation, kiểu dữ liệu, DDL auto-commit, SQL dialect và lỗi mạng có thể khác; cần test bổ sung với DB/driver thật khi yêu cầu quan trọng.
+Never use a production DB for tests. Use a dedicated test schema or containerized DB. If testing on H2/SQLite while production uses PostgreSQL/MySQL/Oracle, understand that isolation, types, DDL auto-commit, SQL dialects, and network errors can differ; run supplementary tests against the real DB/driver for critical requirements.
 
-### 9.3. Test transaction commit failure bằng fault injection có kiểm soát
+### 9.3. Testing Transaction Commit Failures with Controlled Fault Injection
 
-Đây là một bài integration khó: cần có network proxy/fault injection hoặc server-side fault phù hợp để mô phỏng mất kết nối đúng lúc commit.
+This is a hard integration test: it requires a network proxy/fault injector or appropriate server-side fault to simulate dropping connectivity right at commit.
 
-Có thể không xác định được phía server đã commit hay chưa. Điều cần kiểm chứng là ứng dụng **không tự báo chắc chắn thất bại chưa ghi**, không retry bừa, và có cơ chế **reconciliation/idempotency**.
+It may be impossible to tell from the client whether the server committed. What must be verified is that the application **does not falsely report "definitely not written"**, does not blindly retry, and has **reconciliation/idempotency**.
 
-Không làm ngắt mạng trên môi trường sản xuất để kiểm thử.
+Never drop production networks to test this.
 
-### 9.4. Contract test qua driver, DataSource và pool
+### 9.4. Contract Tests Across Driver, DataSource, and Pool
 
-Nếu dùng connection pool hoặc transaction manager:
+When using a connection pool or transaction manager:
 
-- Kiểm tra wrapper Connection có bị trả lại pool sau exception không.
-- Kiểm tra stale connections được loại khỏi pool theo cấu hình khi lỗi fatal.
-- Kiểm tra auto-commit, read-only, isolation và schema có được reset theo contract provider khi trả connection.
-- Nếu code sở hữu transaction, kiểm tra commit/rollback.
-- Nếu **framework sở hữu transaction**, dùng transaction testing facilities của framework thay vì tự close connection do framework cấp.
+- Verify Connection wrappers return to the pool after exceptions.
+- Verify stale connections are evicted from the pool per config on fatal errors.
+- Verify auto-commit, read-only, isolation, and schema reset per provider contract on return.
+- If code owns transactions, verify commit/rollback.
+- If a **framework owns transactions**, use the framework's transaction testing facilities rather than manually closing framework-provided connections.
 
-Mục tiêu không phải assert mọi driver giống nhau ở chi tiết nội bộ, mà là **ứng dụng giữ đúng các invariant do sản phẩm cần**.
+The goal is not asserting every driver shares identical internals, but that **the application maintains all product invariants**.
 
-### 9.5. Load test và so sánh metrics
+### 9.5. Load Testing and Comparing Metrics
 
-Một hệ thống có thể PASS unit test nhưng leak connection ở callback/lazy streaming hoặc một branch hiếm. Đo:
+A system can PASS unit tests yet leak connections on callbacks/lazy streams or rare branches. Measure:
 
 - Active/idle/pending pool connections.
-- Checkout duration, connect timeout và connection acquisition errors.
-- SQL errors theo operation, SQLState và vendor code.
-- Commit success/failure, rollback attempts/failure.
+- Checkout duration, connect timeouts, and connection acquisition errors.
+- SQL errors by operation, SQLState, and vendor code.
+- Commit success/failure, rollback attempts/failures.
 - Resource close exceptions.
-- Request success/error/timeout/retry rate.
-- Chênh lệch số connection acquired/released sau một test run đã quiescent.
+- Request success/error/timeout/retry rates.
+- Difference between acquired and released connections after a test run becomes quiescent.
 
-Không xem một lần pool active count dao động là bằng chứng leak, bởi worker khác có thể đang sử dụng connection. Cần test environment và ranh giới đo ổn định.
+Do not treat a single fluctuating active pool count as proof of a leak, as other workers may be using connections. Use a controlled test environment and stable measurement boundaries.
 
-## 10. Chương trình Java 17+ đã biên dịch và chạy thành công
+## 10. Compiled and Passing Java 17+ Program
 
-File **`JdbcFailureTestingDemo.java`** dưới đây là **chương trình độc lập**, không cần database, JDBC driver ngoài hoặc thư viện test bên thứ ba.
+File **`JdbcFailureTestingDemo.java`** below is a **standalone program**, needing no database, external JDBC driver, or third-party test library.
 
-Nó dùng `java.lang.reflect.Proxy` để triển khai **những method JDBC mà chính chương trình gọi**. Một `Session` giữ tập `Fault` để chủ động ném `SQLException` ở các điểm:
+It uses `java.lang.reflect.Proxy` to implement **only the JDBC methods the program invokes**. A `Session` holds a set of `Fault`s to intentionally throw `SQLException` at:
 
 `OPEN`, `PREPARE`, `EXECUTE_QUERY`, `READ_ROW`, `EXECUTE_UPDATE`, `COMMIT`, `ROLLBACK`, `CLOSE_RESULT`, `CLOSE_STATEMENT`, `CLOSE_CONNECTION`.
 
-Bộ test kiểm tra **mười tình huống**:
+The test suite verifies **ten scenarios**:
 
-1. Query thành công, close order đúng.
-2. `executeQuery` thất bại, sau đó statement/connection close đều lỗi.
-3. `ResultSet.next` thất bại, cả ba close đều lỗi.
-4. Body thành công nhưng ba lần close đều lỗi.
-5. `prepareStatement` thất bại sau khi connection đã được tạo.
-6. Transaction update thành công, commit xảy ra trước close connection.
-7. `executeUpdate` lỗi → rollback, không commit.
-8. `commit` lỗi + `rollback` lỗi + `Connection.close` lỗi.
-9. `executeUpdate` lỗi + statement close lỗi + rollback lỗi + connection close lỗi.
-10. `ConnectionSource.open` lỗi → không có resource nào để đóng.
+1. Successful query, proper close order.
+2. `executeQuery` failure, followed by statement/connection close failures.
+3. `ResultSet.next` failure, all three closes fail.
+4. Body succeeds yet all three closes fail.
+5. `prepareStatement` fails after connection creation.
+6. Successful transaction update, commit occurs before connection close.
+7. `executeUpdate` failure → rollback, no commit.
+8. `commit` failure + `rollback` failure + `Connection.close` failure.
+9. `executeUpdate` failure + statement close failure + rollback failure + connection close failure.
+10. `ConnectionSource.open` failure → zero resources to close.
 
-**Không tuyên bố đã kết nối thật tới database.** Test double chỉ kiểm tra logic phía Java, lời gọi interface và ngữ nghĩa try-with-resources. Phần cần SQL thật phải dùng integration test ở môi trường phù hợp.
+**We make no claim of connecting to a real database.** The test double solely checks Java-side logic, interface calls, and try-with-resources semantics. Anything requiring real SQL must use integration tests in an appropriate environment.
 
-### 10.1. Toàn bộ file JdbcFailureTestingDemo.java
+### 10.1. Complete JdbcFailureTestingDemo.java
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -886,14 +886,14 @@ public final class JdbcFailureTestingDemo {
 }
 ```
 
-### 10.2. Lệnh Java 17 và stdout đúng
+### 10.2. Java 17 Commands and Exact Stdout
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 JdbcFailureTestingDemo.java
 java JdbcFailureTestingDemo
 ```
 
-Kết quả **đã biên dịch và chạy trên JDK 17**, không có warning; stdout chính xác:
+Result **compiled and ran on JDK 17** with zero warnings; exact stdout:
 
 ```text
 query success and close order = PASS
@@ -909,45 +909,45 @@ open failure creates no close attempt = PASS
 checks = PASS
 ```
 
-Chương trình không in các chuỗi ngẫu nhiên, timestamp hoặc phụ thuộc thứ tự scheduler; output có thể đối chiếu chính xác.
+The program prints no random strings, timestamps, or scheduler-dependent ordering; output can be matched deterministically.
 
-### 10.3. Vì sao dùng Proxy?
+### 10.3. Why Use a Proxy?
 
-`Connection`, `PreparedStatement` và `ResultSet` là các interface JDBC lớn, nhiều methods. Một dynamic proxy có thể mô phỏng **chỉ những phương thức test cần**, lưu event log và chủ động ném `SQLException` ở điểm đã định.
+`Connection`, `PreparedStatement`, and `ResultSet` are large JDBC interfaces with many methods. A dynamic proxy can simulate **only the methods needed by the test**, record an event log, and throw `SQLException` at configured points.
 
-Ưu điểm:
+Advantages:
 
-- Không cần driver/database ngoài để test control flow.
-- Có thể tạo nhiều close exceptions cùng lúc.
-- Ghi thứ tự đóng resource.
-- Có thể kiểm tra phương thức nào **không được gọi**, ví dụ không commit sau update failure.
-- Không cần can thiệp vào mã source Java/JDBC hay server.
+- No external driver/database required to test control flow.
+- Can trigger multiple close exceptions simultaneously.
+- Records resource close order.
+- Can verify which methods **were not called**, e.g., no commit after an update failure.
+- No modification to Java/JDBC source code or server needed.
 
-**Giới hạn:** một proxy đơn giản không phải JDBC driver hoàn chỉnh. Nó không biết SQL thực, kết nối thật, transaction state server, network timeouts hay pool implementation. Nó ném `UnsupportedOperationException` nếu chương trình gọi một method chưa mô phỏng; điều đó hữu ích để báo test double chưa đủ thay vì trả giá trị giả im lặng.
+**Limitation:** a simple proxy is not a full JDBC driver. It knows nothing about real SQL, real connections, server transaction state, network timeouts, or pool implementations. It throws `UnsupportedOperationException` if code calls an unsimulated method; that helps flag an incomplete test double rather than silently returning fake values.
 
-### 10.4. Vì sao test case không nên gộp lại?
+### 10.4. Why Should Test Cases Not Be Merged Together?
 
-Nếu cùng một Session giả lập cả lỗi executeQuery và lỗi đọc ResultSet, **lỗi executeQuery xảy ra trước**, ResultSet chưa tồn tại nên bạn **không bao giờ kiểm thử được lỗi đọc**. Mỗi case đặt fault đúng điểm là cách tăng coverage có ý nghĩa.
+If the same Session simulates both an `executeQuery` failure and a `ResultSet` read failure, **the `executeQuery` failure triggers first**, no ResultSet ever exists, and you **never test the read failure**. Placing faults precisely per case provides meaningful coverage.
 
-Tương tự, nếu test “close-only” nhưng body đã ném lỗi, bạn không thể chứng minh lỗi close đầu tiên được chọn làm primary; body exception sẽ là primary. Vì vậy cần **một case riêng** cho body thành công nhưng close thất bại.
+Similarly, if testing "close-only" while the body also throws, you cannot prove the first close error becomes primary; the body exception will be primary. That is why a **separate case** is required where the body succeeds and closes fail.
 
-### 10.5. Vì sao phải kiểm tra các event **không xảy ra**?
+### 10.5. Why Assert Events That **Did Not** Happen?
 
-Một test transaction phải assert cả:
+A transaction test should assert both:
 
-- Trong success: `commit` đã gọi, `rollback` không gọi.
-- Trong update failure: `rollback` đã gọi, **commit không gọi**.
-- Trong open failure: **không cố close một resource chưa được cấp**.
+- On success: `commit` was called, `rollback` was not called.
+- On update failure: `rollback` was called, **commit was not called**.
+- On open failure: **no attempt to close an unacquired resource**.
 
-Chỉ assert “rollback được gọi” không phát hiện được một implementation lỗi gọi **commit trước** rồi mới rollback. Assertions âm tính giúp tìm bug về thứ tự/nhánh.
+Asserting only "rollback was called" fails to catch a buggy implementation that calls **commit first** and then rolls back. Negative assertions catch ordering/branching bugs.
 
-### 10.6. Vì sao không yêu cầu test mock chứng minh DB rollback thật?
+### 10.6. Why Not Demand Mock Tests Prove Real DB Rollback?
 
-Dynamic proxy chỉ tạo event "rollback"; nó không có database state để hoàn tác. Để xác minh durability, isolation, trigger, lock và persisted rows, phải chạy integration test với DB thật. Phân biệt điều này trong test report là yêu cầu chất lượng, không phải hạn chế nhỏ có thể bỏ qua.
+Dynamic proxies merely emit a `"rollback"` event; they have no database state to undo. To verify durability, isolation, triggers, locks, and persisted rows, run integration tests against a real DB. Clearly distinguishing this in test reports is a quality requirement, not a minor caveat to ignore.
 
-## 11. Đọc và báo cáo exception một cách an toàn
+## 11. Reading and Reporting Exceptions Safely
 
-Một lỗi JDBC trong production có thể có:
+A JDBC failure in production might look like:
 
 ```java
 catch (SQLException error) {
@@ -960,356 +960,356 @@ catch (SQLException error) {
 }
 ```
 
-Đây là **đoạn minh họa không độc lập**, với logging methods do dự án định nghĩa.
+This is a **non-standalone illustrative snippet** using project-defined logging methods.
 
-Nên ghi:
+Record:
 
-- Operation name hoặc SQL fingerprint (không log nguyên parameter chứa dữ liệu nhạy cảm).
+- Operation name or SQL fingerprint (do not log raw parameters containing sensitive data).
 - Request/transaction correlation ID.
-- SQLState, vendor error code và throwable class.
-- Primary exception, suppressed exceptions.
-- Bước lỗi: ACQUIRE, PREPARE, EXECUTE, READ, COMMIT, ROLLBACK, CLOSE.
-- Pool metrics/connection lifecycle phù hợp.
+- SQLState, vendor error code, and throwable class.
+- Primary exception and suppressed exceptions.
+- Failure phase: ACQUIRE, PREPARE, EXECUTE, READ, COMMIT, ROLLBACK, CLOSE.
+- Pool metrics/connection lifecycle info as appropriate.
 
-**Không log username/password, access tokens hay toàn bộ query parameters có PII** chỉ để debug JDBC.
+**Never log usernames/passwords, access tokens, or full query parameters containing PII** just to debug JDBC.
 
-### 11.1. Không tự retry theo mọi SQLException
+### 11.1. Do Not Retry Automatically on Every SQLException
 
-`SQLException` là họ exception rộng. Một số lỗi liên quan tới data validation/constraint, một số tới tranh chấp/timeout/connection; không có quy tắc “mọi SQLException retry ba lần”.
+`SQLException` is a broad family. Some errors reflect data validation/constraints, others contention/timeouts/connections; there is no rule "retry every SQLException three times".
 
-Lựa chọn retry cần:
+Retry decisions require:
 
-1. Phân loại lỗi theo SQLState/vendor-specific contract và driver.
-2. Xác định operation là **read-only** hay có side effect.
-3. Xác định trạng thái transaction và commit đã/đang/không chắc đã xảy ra.
-4. Có idempotency key nếu retry write.
-5. Có deadline tổng, backoff, giới hạn số lần thử và cơ chế circuit-breaker nếu cần.
-6. Xác minh không tạo duplicate logical operation.
+1. Error classification per SQLState/vendor contract and driver.
+2. Knowing whether the operation is **read-only** or has side effects.
+3. Determining transaction state and whether commit happened/is happening/is uncertain.
+4. An idempotency key when retrying writes.
+5. Overall deadlines, backoff, retry caps, and circuit-breaker safeguards if needed.
+6. Ensuring no duplicate logical operations are created.
 
-### 11.2. Commit ambiguity phải được thể hiện ra API nghiệp vụ
+### 11.2. Commit Ambiguity Must Surface in Business APIs
 
-Một service không nên trả “chắc chắn chưa ghi” chỉ vì `commit` ném exception. Trong phân tán, connection có thể đứt **sau khi server đã commit nhưng trước khi client nhận phản hồi**.
+A service must not return "definitely not written" merely because `commit` threw an exception. In distributed systems, a connection can drop **after the server committed yet before the client received the response**.
 
-Nếu nghiệp vụ quan trọng, ghi operation ID trong transaction và cung cấp cách kiểm tra trạng thái theo ID. Nếu kết quả không rõ, báo **UNKNOWN/REQUIRES_RECONCILIATION**, không giả vờ failed-and-safe-to-retry.
+For critical business flows, record an operation ID within the transaction and provide a status-lookup mechanism by ID. When the outcome is unclear, report **UNKNOWN/REQUIRES_RECONCILIATION**, rather than pretending it failed cleanly and is safe to retry.
 
-### 11.3. Rollback failure không đồng nghĩa transaction tự commit
+### 11.3. Rollback Failure Does Not Mean Auto-Commit
 
-Rollback thất bại nói lên **thao tác rollback không hoàn tất/không xác nhận được**, không chứng minh database đã commit hoặc đã rollback. Cần theo dõi trạng thái thực từ server/transaction manager, tùy loại lỗi và khả năng kết nối.
+A rollback failure indicates **the rollback operation failed/could not be confirmed**, not proof the database committed or rolled back. Inspect actual server/transaction-manager state depending on error type and connectivity.
 
-## 12. Kiểm thử với connection pool, framework và async
+## 12. Testing with Connection Pools, Frameworks, and Async
 
-### 12.1. Ai sở hữu transaction?
+### 12.1. Who Owns the Transaction?
 
-Nếu repository tự gọi `DataSource.getConnection()` và `setAutoCommit(false)`, nó có thể là owner transaction như ví dụ.
+If a repository calls `DataSource.getConnection()` and `setAutoCommit(false)` itself, it may own the transaction as in the example.
 
-Nếu framework (Spring/Jakarta Transactions) cấp connection đã tham gia transaction:
+If a framework (Spring/Jakarta Transactions) supplies a connection already enlisted in a transaction:
 
-- Framework có thể kiểm soát commit/rollback và connection lifecycle.
-- Test cần assert tương tác với **framework transaction boundary**, không ép repository tự gọi `commit/close`.
-- Không sử dụng TWR tự đóng connection do framework sở hữu nếu contract framework không cho phép.
+- The framework controls commit/rollback and connection lifecycle.
+- Tests should assert interactions with the **framework transaction boundary**, rather than forcing the repository to call `commit/close` itself.
+- Do not wrap a framework-owned connection in TWR if the framework contract forbids it.
 
-**Không có một quy tắc “luôn gọi rollback ở repository” đúng cho mọi kiến trúc.** Rule là mỗi transaction có **một owner rõ ràng**.
+**No single rule "always call rollback in repository" fits every architecture.** The rule is that every transaction has **one clear owner**.
 
-### 12.2. Một lỗi close của pooled connection cần test riêng
+### 12.2. Pooled Connection Close Failures Need Dedicated Tests
 
-Với pool, lỗi `Connection.close` có thể xảy ra khi wrapper trả connection về pool hoặc pool phát hiện connection hỏng. Test integration nên đo pool health và request latency, chứ không khẳng định physical connection chắc chắn đã đóng tại đúng thời điểm close wrapper.
+With a pool, `Connection.close` errors can happen when the wrapper returns the connection or the pool detects a broken connection. Integration tests should measure pool health and request latency, rather than asserting the physical socket closed at the exact moment the wrapper closed.
 
-### 12.3. Không đưa ResultSet sống qua thread async tùy tiện
+### 12.3. Never Pass a Live ResultSet Arbitrarily Across Async Threads
 
-Một method trả `CompletableFuture` rồi đóng `Connection/Statement/ResultSet` trong thread gốc có thể tạo lỗi đọc cursor khi async task bắt đầu. Nếu kết quả cần xử lý async, map sang DTO/immutable payload **trong scope JDBC** hoặc chuyển ownership resource theo một abstraction có lifecycle rõ, và kiểm thử cancellation/close.
+A method returning `CompletableFuture` and closing `Connection/Statement/ResultSet` on the original thread can cause cursor read failures when the async task runs. If results need async processing, map to DTOs/immutable payloads **within the JDBC scope** or transfer resource ownership via an abstraction with explicit lifecycle, and test cancellation/closing.
 
-### 12.4. Timeout không luôn dừng SQL trên server
+### 12.4. Timeouts Do Not Always Stop Server-Side SQL
 
-Một request timeout hoặc `Future.get(timeout)` hết hạn có thể chỉ làm thread đợi hết hạn, **không chứng minh statement trên server đã bị hủy**. Nếu yêu cầu timeout SQL, dùng API được driver hỗ trợ như `Statement.setQueryTimeout()` hoặc cơ chế cancellation theo contract/provider, và có integration test để quan sát.
+A request timeout or `Future.get(timeout)` expiration may only time out the waiting thread, **without proving the server canceled the statement**. If SQL timeouts are required, use driver-supported APIs like `Statement.setQueryTimeout()` or provider-supported cancellation, and verify with integration tests.
 
-Không tự coi exception “timeout” của HTTP layer là bằng chứng database chưa áp dụng thay đổi.
+Do not treat an HTTP-layer "timeout" exception as proof the database applied no changes.
 
-## 13. Anti-pattern: những test tưởng đúng nhưng không bắt được bug
+## 13. Anti-Patterns: Tests That Look Right Yet Miss Bugs
 
-### 13.1. Chỉ assert kiểu exception
+### 13.1. Asserting Only the Exception Type
 
 ```java
 assertThrows(SQLException.class, () -> repo.findName());
 ```
 
-Có thể PASS do close error thay vì executeQuery error. Nên xác minh **đúng fault point, primary message/state và cleanup sequence**.
+Can PASS due to a close error instead of an executeQuery error. Verify the **exact fault point, primary message/state, and cleanup sequence**.
 
-### 13.2. Dùng mock “trả null” khi executeQuery lỗi
+### 13.2. Mocking "Return Null" When executeQuery Fails
 
-Nếu muốn test `SQLException`, hãy **ném SQLException**. Mock trả `null` có thể gây `NullPointerException` ở code dùng ResultSet, không kiểm tra được đường lỗi JDBC thực tế và tạo false confidence.
+To test `SQLException`, **throw SQLException**. Returning `null` from a mock can trigger `NullPointerException` in ResultSet-consuming code, failing to exercise real JDBC error paths and giving false confidence.
 
-### 13.3. Mock được cả ResultSet dù query chưa trả về
+### 13.3. Mocking a ResultSet Even When the Query Never Returned One
 
-Nếu `executeQuery` đã ném, không có ResultSet được khởi tạo. Test assert `rs.close` trong tình huống đó là sai về resource lifecycle.
+If `executeQuery` threw, no ResultSet was initialized. A test asserting `rs.close` in that case is wrong about resource lifecycles.
 
-### 13.4. Để lỗi close che lỗi query
+### 13.4. Letting Close Errors Mask Query Errors
 
-Một `finally { statement.close(); }` viết cẩu thả có thể thay thế primary exception nếu `close()` ném. Try-with-resources giúp giữ lỗi body và attached close errors. Nếu code phải close thủ công, hãy áp dụng policy suppressed riêng.
+A careless `finally { statement.close(); }` can replace the primary exception if `close()` throws. Try-with-resources preserves the body error and attaches close errors. If manual closing is unavoidable, implement explicit suppression handling.
 
-### 13.5. Không thử rollback khi update thất bại
+### 13.5. Not Attempting Rollback When Update Fails
 
-Nếu transaction do method sở hữu, catch chỉ log rồi return mà không rollback có thể khiến state transaction treo cho tới close; do `Connection.close` với active transaction là implementation-defined, đừng dựa vào close như rollback tự động.
+If the method owns the transaction, catching only to log and return without rollback leaves transaction state dangling until close; because `Connection.close` with an active transaction is implementation-defined, never rely on close as automatic rollback.
 
-### 13.6. Đặt commit trong finally
+### 13.6. Putting Commit in finally
 
-`finally { connection.commit(); }` có thể commit những thay đổi một phần khi code đã gặp exception. Commit phải thuộc **nhánh thành công**, rollback thuộc **nhánh thất bại** theo transaction policy.
+`finally { connection.commit(); }` can commit partial changes when an exception occurred. Commit belongs on the **success branch**, and rollback on the **failure branch** per transaction policy.
 
-### 13.7. Retry ngay sau commit exception
+### 13.7. Retrying Immediately After a Commit Exception
 
-Nếu DB đã commit nhưng phản hồi bị mất, retry giao dịch không idempotent có thể nhân đôi side effect. Dùng operation ID, unique constraint, status reconciliation và retry policy.
+If the DB committed yet the reply was lost, retrying a non-idempotent transaction can duplicate side effects. Use operation IDs, unique constraints, status reconciliation, and retry policies.
 
-### 13.8. Đếm số close của physical socket trong unit test
+### 13.8. Counting Physical Socket Closes in Unit Tests
 
-Unit test mock có thể chứng minh code **gọi close**. Không chứng minh pool/provider đóng socket vật lý hay nhả server cursor đúng cách. Những điều đó cần integration test/provider telemetry.
+Mocked unit tests prove the code **calls close**. They do not prove the pool/provider closes physical sockets or releases server cursors properly. Those require integration tests/provider telemetry.
 
-### 13.9. Quên kiểm thử partial initialization
+### 13.9. Forgetting to Test Partial Initialization
 
-`getConnection` thành công, `prepareStatement` lỗi: Connection vẫn phải được đóng. Đây là nhánh thường bị bỏ sót khi developer chỉ thử body exception sau khi mọi resource đã khởi tạo thành công.
+`getConnection` succeeds, `prepareStatement` fails: Connection must still close. Developers often miss this branch when testing body exceptions only after all resources succeeded initializing.
 
-### 13.10. Quên suppressed trên rollback
+### 13.10. Forgetting Suppressed Errors on Rollback
 
-Nếu rollback cũng lỗi, thay thế exception gốc bằng rollback error có thể khiến log đánh mất **nguyên nhân business/SQL ban đầu**. Giữ primary và `addSuppressed` hợp lý; trong unit test assert thứ tự/loại lỗi.
+If rollback also fails, overwriting the original exception with the rollback error drops the **initial business/SQL cause** from logs. Keep primary and call `addSuppressed` properly; in unit tests assert error order and types.
 
-### 13.11. Test chỉ xác minh method calls, không state DB
+### 13.11. Asserting Method Calls Only, Ignoring DB State
 
-Mock `commit` được gọi không chứng minh DB đã commit. Integration test phải đọc persisted rows qua connection khác sau commit/rollback để xác minh hiệu quả thật.
+A mocked `commit` call does not prove the DB committed. Integration tests must read persisted rows on another connection after commit/rollback to confirm real effects.
 
-### 13.12. Không test exception giữa chừng khi đọc ResultSet
+### 13.12. Failing to Test Exceptions Mid-Read in ResultSet
 
-Nếu ResultSet đã trả một số rows rồi `next()` lỗi, code có thể vô tình trả partial list như success. Test phải quyết định partial-result contract và kiểm tra resource cleanup.
+If ResultSet returns a few rows and then `next()` fails, code might accidentally return a partial list as success. Tests must define partial-result contracts and verify resource cleanup.
 
-## 14. Ma trận test thực hành nên đặt tên cụ thể
+## 14. Practical Test Matrix with Descriptive Test Names
 
-| Test name gợi ý | Failure injection | Assertion trọng tâm |
+| Suggested Test Name | Fault Injection | Core Assertion |
 | --- | --- | --- |
-| `querySuccessClosesInReverseOrder` | Không lỗi | Kết quả và RS → PS → C |
-| `connectionAcquireFailureDoesNotCloseUncreatedResource` | OPEN | Exception propagate, 0 closes |
-| `prepareFailureClosesConnection` | PREPARE | Chỉ C được close, primary prepare |
+| `querySuccessClosesInReverseOrder` | None | Result and RS → PS → C |
+| `connectionAcquireFailureDoesNotCloseUncreatedResource` | OPEN | Exception propagates, 0 closes |
+| `prepareFailureClosesConnection` | PREPARE | Only C closed, primary prepare |
 | `executeFailurePreservesCloseErrors` | EXECUTE_QUERY + PS/C close | Primary execute; 2 suppressed |
-| `readFailureClosesAllResources` | READ_ROW + 3 close | Primary read; 3 suppressed |
-| `closeOnlyFailureBecomesPrimary` | 3 close, body OK | RS close primary; PS/C suppressed |
-| `successfulUpdateCommitsBeforeClose` | Không lỗi | Commit 1, rollback 0, C close |
+| `readFailureClosesAllResources` | READ_ROW + 3 closes | Primary read; 3 suppressed |
+| `closeOnlyFailureBecomesPrimary` | 3 closes, body OK | RS close primary; PS/C suppressed |
+| `successfulUpdateCommitsBeforeClose` | None | Commit 1, rollback 0, C close |
 | `updateFailureRollsBack` | EXECUTE_UPDATE | Commit 0, rollback 1 |
-| `statementCloseFailureTriggersRollback` | CLOSE_STATEMENT | Theo cấu trúc method, không commit và có rollback |
-| `commitFailureAttemptsRollback` | COMMIT | Rollback được thử theo policy |
-| `commitRollbackCloseFailuresAllVisible` | COMMIT+ROLLBACK+C close | Primary commit; 2 suppressed |
-| `updateCloseRollbackFailuresKeepPrimary` | UPDATE+PS close+ROLLBACK+C close | Primary update; 3 suppressed |
+| `statementCloseFailureTriggersRollback` | CLOSE_STATEMENT | Per method structure, no commit and rollback called |
+| `commitFailureAttemptsRollback` | COMMIT | Rollback attempted per policy |
+| `commitRollbackCloseFailuresAllVisible` | COMMIT + ROLLBACK + C close | Primary commit; 2 suppressed |
+| `updateCloseRollbackFailuresKeepPrimary` | UPDATE + PS close + ROLLBACK + C close | Primary update; 3 suppressed |
 | `emptyResultIsNotSqlFailure` | ResultSet.next false | Empty outcome, closes |
-| `runtimeMappingFailureStillCloses` | Mapping RuntimeException | Cả RS/PS/C được đóng |
-| `poolReturnsSlotAfterError` | Driver/pool integration | Active checkout trở về baseline |
-| `dbRollbackActuallyUndoesWrites` | Real DB SQL fail | Persisted state không chứa partial write |
+| `runtimeMappingFailureStillCloses` | Mapping RuntimeException | All RS/PS/C closed |
+| `poolReturnsSlotAfterError` | Driver/pool integration | Active checkout returns to baseline |
+| `dbRollbackActuallyUndoesWrites` | Real DB SQL fail | Persisted state contains no partial write |
 
-Bộ demo hoàn chỉnh thực hiện **10 test chính**; những test bổ sung trong ma trận là gợi ý để mở rộng phù hợp code dự án, **không được báo là đã chạy khi chưa thực hiện**.
+The full demo executes **10 main tests**; the additional matrix tests are suggestions to expand coverage for your project, and **must never be reported as run before actually running them**.
 
-## 15. Bài tập có đáp án
+## 15. Exercises with Answers
 
-### Bài 1 — Lỗi không có Connection
+### Exercise 1 — No Connection Obtained
 
-`DataSource.getConnection()` ném `SQLException`. Có nên assert `Connection.close()` được gọi không?
+`DataSource.getConnection()` throws `SQLException`. Should a test assert `Connection.close()` was called?
 
-**Đáp án:** Không. Nếu chưa nhận được Connection hợp lệ, resource đó chưa được tạo cho caller và không có object để đóng. Test nên assert exception propagate đúng.
+**Answer:** No. If no valid Connection was obtained, no resource was created for the caller and there is no object to close. The test should assert the exception propagates properly.
 
-### Bài 2 — Partial initialization
+### Exercise 2 — Partial Initialization
 
-Connection được cấp thành công, nhưng `prepareStatement()` lỗi. Resource nào vẫn phải được đóng?
+Connection succeeds, yet `prepareStatement()` fails. Which resource must still be closed?
 
-**Đáp án:** Connection; PreparedStatement chưa được khởi tạo thành công nên không có PS để đóng.
+**Answer:** Connection; PreparedStatement was never successfully initialized so there is no PS to close.
 
-### Bài 3 — Query execute lỗi
+### Exercise 3 — Query Execute Failure
 
-`executeQuery()` ném lỗi trước khi trả ResultSet. Test có nên thấy `ResultSet.close()`?
+`executeQuery()` throws before returning a ResultSet. Should the test see `ResultSet.close()`?
 
-**Đáp án:** Không. Chỉ những resource đã khởi tạo thành công mới được TWR tự đóng.
+**Answer:** No. Only resources successfully initialized are automatically closed by TWR.
 
-### Bài 4 — Lỗi đọc row
+### Exercise 4 — Row Read Failure
 
-`ResultSet.next()` ném `SQLException` sau khi ResultSet đã tạo. Thứ tự close kỳ vọng?
+`ResultSet.next()` throws `SQLException` after ResultSet creation. What is the expected close order?
 
-**Đáp án:** ResultSet → PreparedStatement/Statement → Connection.
+**Answer:** ResultSet → PreparedStatement/Statement → Connection.
 
-### Bài 5 — Close-only error
+### Exercise 5 — Close-Only Error
 
-Body query không lỗi, nhưng ResultSet.close ném lỗi, PS/C close đều lỗi. Exception chính là gì?
+The query body succeeds, yet `ResultSet.close` throws, and PS/C closes throw too. What is the primary exception?
 
-**Đáp án:** Lỗi close ResultSet đầu tiên theo thứ tự đóng; các lỗi close sau bị suppressed.
+**Answer:** The first `ResultSet` close error in closing order; subsequent close errors are suppressed.
 
-### Bài 6 — Query + close errors
+### Exercise 6 — Query + Close Errors
 
-`executeQuery` ném primary, Statement.close cũng lỗi. Có nên thay primary bằng close error không?
+`executeQuery` throws primary, and `Statement.close` fails too. Should the close error replace primary?
 
-**Đáp án:** Không. TWR giữ lỗi query là primary, gắn close error vào `getSuppressed()`.
+**Answer:** No. TWR keeps the query error as primary and attaches the close error via `getSuppressed()`.
 
-### Bài 7 — Suppressed vs cause
+### Exercise 7 — Suppressed vs Cause
 
-`getSuppressed` có phải luôn giống `SQLException.getNextException` hoặc `getCause` không?
+Is `getSuppressed` always identical to `SQLException.getNextException` or `getCause`?
 
-**Đáp án:** Không. Đây là các cấu trúc exception khác nhau, phục vụ mục tiêu khác nhau.
+**Answer:** No. They are separate exception structures serving different purposes.
 
-### Bài 8 — Update failure
+### Exercise 8 — Update Failure
 
-Transaction đang autoCommit=false, `executeUpdate` ném SQLException. Nhánh transaction nên thử gì?
+In a transaction with `autoCommit=false`, `executeUpdate` throws `SQLException`. What should the transaction branch attempt?
 
-**Đáp án:** Rollback (nếu method sở hữu transaction và Connection cho phép), không commit; giữ lỗi gốc.
+**Answer:** Rollback (if the method owns the transaction and Connection allows), never commit; preserve the original error.
 
-### Bài 9 — Rollback cũng lỗi
+### Exercise 9 — Rollback Also Fails
 
-Rollback ném SQLException sau update failure. Làm sao không mất lỗi update?
+Rollback throws `SQLException` after an update failure. How do you avoid losing the update error?
 
-**Đáp án:** `original.addSuppressed(rollbackFailure)` rồi ném lại original, đồng thời để TWR xử lý close.
+**Answer:** `original.addSuppressed(rollbackFailure)` then rethrow original, while letting TWR handle closing.
 
-### Bài 10 — Commit lỗi
+### Exercise 10 — Commit Failure
 
-`commit()` ném SQLException do socket mất kết nối. Có chắc database chưa commit không?
+`commit()` throws `SQLException` due to a lost socket. Is the database guaranteed not to have committed?
 
-**Đáp án:** Không. Outcome có thể không rõ; cần idempotency/reconciliation, không retry side effect một cách mù quáng.
+**Answer:** No. The outcome may be unknown; idempotency/reconciliation is required instead of blind retries of side effects.
 
-### Bài 11 — Close Connection trong active transaction
+### Exercise 11 — Closing Connection in an Active Transaction
 
-Có được giả định `Connection.close()` chắc chắn rollback khi autoCommit=false không?
+Can you assume `Connection.close()` definitely rolls back when `autoCommit=false`?
 
-**Đáp án:** Không. JDBC mô tả outcome implementation-defined khi close có active transaction; commit/rollback tường minh trước close.
+**Answer:** No. JDBC specifies an implementation-defined outcome when closing with an active transaction; commit/roll back explicitly before closing.
 
-### Bài 12 — PreparedStatement.close lỗi
+### Exercise 12 — PreparedStatement.close Failure
 
-Trong mẫu transaction, statement close lỗi ngay trước `c.commit()`. Vì sao commit có thể không được gọi?
+In the transaction sample, statement close fails right before `c.commit()`. Why might commit never be called?
 
-**Đáp án:** Close xảy ra ở cuối try-with-resources trong khối transaction; exception chuyển control flow sang catch để rollback.
+**Answer:** Close occurs at the end of try-with-resources inside the transaction block; the exception transfers control flow to catch to roll back.
 
-### Bài 13 — Exception order
+### Exercise 13 — Exception Order
 
-Trong demo: update lỗi → statement close lỗi → rollback lỗi → connection close lỗi. Primary và ba suppressed lần lượt là gì?
+In the demo: update fails → statement close fails → rollback fails → connection close fails. What are the primary and three suppressed exceptions in order?
 
-**Đáp án:** Primary update failure; suppressed close PreparedStatement, rollback failure, close Connection.
+**Answer:** Primary `update failure`; suppressed `close PreparedStatement`, `rollback failure`, `close Connection`.
 
-### Bài 14 — Mock vs database
+### Exercise 14 — Mock vs Database
 
-Proxy JDBC ghi event "commit". Đã xác minh có dữ liệu được commit trên server chưa?
+A JDBC proxy records a `"commit"` event. Does that verify data was committed on the server?
 
-**Đáp án:** Chưa. Nó chỉ xác minh lời gọi. Phải dùng database thật và đọc persisted state để kiểm tra.
+**Answer:** No. It only verifies the call. You must use a real database and read persisted state to check.
 
-### Bài 15 — SQLState
+### Exercise 15 — SQLState
 
-Có nên assert message SQLException của mọi driver luôn là `"syntax error near ..."` giống nhau?
+Should tests assert that every driver's `SQLException` message is always `"syntax error near ..."`?
 
-**Đáp án:** Không. Messages và vendor codes phụ thuộc provider/version. Dùng contract/codes phù hợp môi trường, không hardcode message cross-driver khi integration test.
+**Answer:** No. Messages and vendor codes vary by provider/version. Use codes/contracts suited to the environment instead of hardcoding cross-driver messages in integration tests.
 
-### Bài 16 — Runtime mapping
+### Exercise 16 — Runtime Mapping
 
-`ResultSet.getString` thành công nhưng mapper ném IllegalArgumentException. Resource có được TWR đóng không?
+`ResultSet.getString` succeeds yet the mapper throws `IllegalArgumentException`. Are resources closed by TWR?
 
-**Đáp án:** Có. TWR cleanup khi rời scope do runtime exception; nếu transaction trong phạm vi catch, rollback policy cũng cần xét.
+**Answer:** Yes. TWR cleans up on scope exit due to runtime exceptions; if a transaction is inside the catch scope, check rollback policy as well.
 
-### Bài 17 — ResultSet rỗng
+### Exercise 17 — Empty ResultSet
 
-`rs.next()` trả false. Có được xem là SQL execution error không?
+`rs.next()` returns false. Should that be treated as an SQL execution error?
 
-**Đáp án:** Không mặc định. Empty result là một kết quả hợp lệ, cần test riêng theo domain contract.
+**Answer:** Not by default. An empty result is a valid outcome requiring its own test per domain contract.
 
-### Bài 18 — Pool
+### Exercise 18 — Pool
 
-Sau 100 request thất bại, pool active count tăng mãi. Điều gì cần điều tra?
+After 100 failed requests, the pool active count keeps climbing. What should be investigated?
 
-**Đáp án:** Connection not returned, lazy stream/callback giữ resource, close failures, concurrency và pool configuration. Quan sát ở quiescent state; không kết luận từ một snapshot động.
+**Answer:** Unreturned connections, lazy streams/callbacks holding resources, close failures, concurrency, and pool configuration. Observe at a quiescent state rather than concluding from a live snapshot.
 
-### Bài 19 — Transaction owner
+### Exercise 19 — Transaction Owner
 
-Framework quản lý transaction/Connection. Repository có nên tự `commit/rollback/close` Connection do framework đưa vào không?
+A framework manages the transaction/Connection. Should the repository manually `commit/rollback/close` the framework-supplied Connection?
 
-**Đáp án:** Không tự ý. Tuân hợp đồng ownership và transaction manager; test phù hợp tầng framework.
+**Answer:** Not arbitrarily. Respect the ownership and transaction manager contract; write tests appropriate for the framework layer.
 
-### Bài 20 — Retry
+### Exercise 20 — Retries
 
-Lệnh ghi không idempotent lỗi khi commit. Có nên retry ngay ba lần để chắc chắn thành công?
+A non-idempotent write fails on commit. Should it immediately retry three times to ensure success?
 
-**Đáp án:** Không. Nếu server đã commit nhưng client mất phản hồi, retry có thể gây duplicate. Cần operation identity/idempotency và status check.
+**Answer:** No. If the server committed while the client lost the reply, retrying can cause duplicates. Require operation identity/idempotency and status checks.
 
-### Bài 21 — Timeout HTTP
+### Exercise 21 — HTTP Timeout
 
-HTTP request timeout trong lúc DB query đang chạy. Có chứng minh query phía server đã ngừng không?
+An HTTP request times out while a DB query is running. Does that prove the server-side query stopped?
 
-**Đáp án:** Không. Cần timeout/cancellation JDBC được provider hỗ trợ và integration test quan sát server state.
+**Answer:** No. You need provider-supported JDBC timeouts/cancellation and integration tests observing server state.
 
-### Bài 22 — Connection.close error
+### Exercise 22 — Connection.close Error
 
-TWR gọi `Connection.close()` nhưng ném SQLException. Unit test có chứng minh physical socket đã đóng không?
+TWR calls `Connection.close()` and it throws `SQLException`. Does a unit test prove the physical socket closed?
 
-**Đáp án:** Không. Với pooled wrapper, close thường là trả logical connection; lifecycle vật lý tùy pool/provider.
+**Answer:** No. With pooled wrappers, close typically returns the logical connection; physical lifecycle depends on the pool/provider.
 
-### Bài 23 — Chọn injection point
+### Exercise 23 — Choosing the Injection Point
 
-Muốn kiểm tra ResultSet.close lỗi khi body đã trả dữ liệu, nên inject lỗi ở `executeQuery` hay `ResultSet.close`?
+To test `ResultSet.close` failing after the body returned data, should you inject the fault at `executeQuery` or `ResultSet.close`?
 
-**Đáp án:** Chỉ ở ResultSet.close cho close-only case; nếu inject executeQuery trước, ResultSet sẽ không tạo nên không kiểm tra được close của nó.
+**Answer:** Only at `ResultSet.close` for the close-only case; injecting `executeQuery` first prevents ResultSet creation so its close is never tested.
 
-### Bài 24 — Tại sao assert not-called?
+### Exercise 24 — Why Assert Not-Called?
 
-Test update failure đã thấy rollback được gọi. Vì sao vẫn nên assert commit không gọi?
+An update-failure test already verified `rollback` was called. Why still assert `commit` was not called?
 
-**Đáp án:** Vì một implementation lỗi có thể gọi cả commit và rollback; assertion âm tính bắt bug thứ tự/nhánh đó.
+**Answer:** Because a buggy implementation could call both commit and rollback; negative assertions catch such ordering/branching bugs.
 
-### Bài 25 — Log an toàn
+### Exercise 25 — Safe Logging
 
-Khi JDBC lỗi, có nên log mọi query parameter, credentials và connection URL chứa mật khẩu không?
+On a JDBC failure, should you log all query parameters, credentials, and connection URLs with passwords?
 
-**Đáp án:** Không. Ghi operation ID, SQL fingerprint, SQLState/vendor code và primary/suppressed errors; tránh lộ secrets/PII.
+**Answer:** No. Log operation ID, SQL fingerprint, SQLState/vendor code, and primary/suppressed errors; avoid leaking secrets/PII.
 
-### Bài 26 — Database dialect
+### Exercise 26 — Database Dialect
 
-Test chạy với một DB in-memory khác vendor đã PASS. Có đủ chứng minh behavior của production DB không?
+Tests passed against a different-vendor in-memory DB. Is that enough to prove production DB behavior?
 
-**Đáp án:** Không. SQL dialect, transaction behavior và driver/pool có thể khác. Cần contract/integration tests trên provider sản xuất đối với yêu cầu quan trọng.
+**Answer:** No. SQL dialects, transaction behavior, and drivers/pools can differ. Run contract/integration tests on the production provider for critical requirements.
 
-## 16. Checklist QA cho một repository JDBC
+## 16. QA Checklist for a JDBC Repository
 
-- [ ] Biết rõ điểm nào có thể ném lỗi: acquire, prepare, bind, execute, read, commit, rollback, close.
-- [ ] Tách lỗi query, transaction và close thành test cases độc lập.
-- [ ] Không chỉ assert `SQLException.class` mà còn test đúng fault point.
-- [ ] Resource tạo thành công được thử đóng khi scope kết thúc.
-- [ ] Resource chưa tạo thành công **không** bị test yêu cầu đóng giả.
-- [ ] Thứ tự đóng JDBC resource phù hợp: ResultSet → Statement → Connection.
-- [ ] Lỗi body là primary, lỗi close sau đó suppressed.
-- [ ] Close-only failure có thể trở thành primary.
-- [ ] Nhiều close failures không ngăn cleanup những resources còn lại.
-- [ ] Phân biệt `getSuppressed()`, `getNextException()` và `getCause()`.
-- [ ] Nếu repository sở hữu transaction, có commit ở đường thành công.
-- [ ] Khi update lỗi, không commit; rollback được thử theo policy.
-- [ ] Rollback failure được ghi lại mà không che lỗi gốc.
-- [ ] Commit exception được xem xét như **outcome có thể không rõ**.
-- [ ] Không retry lệnh ghi có side effect nếu chưa có idempotency/reconciliation.
-- [ ] Không dùng Connection.close thay cho explicit commit/rollback.
-- [ ] Không đóng Connection do framework/transaction manager sở hữu ngoài hợp đồng.
-- [ ] Tách unit double và integration test database thật.
-- [ ] Verify persisted DB state qua connection độc lập trong integration test.
-- [ ] Verify pool checkout/checkin ở nhánh success/error và quan sát quiescent baseline.
-- [ ] Không trả ResultSet/lazy stream khi resource đã bị đóng.
-- [ ] Query timeout/cancel được kiểm tra riêng theo provider, không dựa vào HTTP timeout.
-- [ ] Không log secrets, access tokens, hoặc PII trong SQL parameters.
-- [ ] Test empty result không bị xem nhầm SQLException.
-- [ ] Test mapping RuntimeException vẫn dọn tài nguyên.
-- [ ] Test cả lỗi initialization và lỗi close.
-- [ ] Đảm bảo test double fail-fast với method JDBC chưa mô phỏng.
-- [ ] Tránh assertions phụ thuộc SQL exception message của mọi vendor.
-- [ ] Tất cả ví dụ dùng JDBC/TWR còn hiệu lực trong Java hiện đại.
-- [ ] Mã Java mẫu đã compile/run được dưới JDK 17.
+- [ ] Know every point that can throw: acquire, prepare, bind, execute, read, commit, rollback, close.
+- [ ] Separate query, transaction, and close failures into independent test cases.
+- [ ] Do not assert only `SQLException.class`; verify the exact fault point.
+- [ ] Successfully created resources are attempted to close on scope exit.
+- [ ] Resources not yet created **are not** expected by tests to be mock-closed.
+- [ ] JDBC resource close order is proper: ResultSet → Statement → Connection.
+- [ ] Body errors remain primary; subsequent close errors are suppressed.
+- [ ] Close-only failures can become primary.
+- [ ] Multiple close failures do not block cleanup of remaining resources.
+- [ ] Distinguish `getSuppressed()`, `getNextException()`, and `getCause()`.
+- [ ] When the repository owns the transaction, commit occurs on the success path.
+- [ ] When update fails, do not commit; rollback is attempted per policy.
+- [ ] Rollback failures are recorded without masking the original error.
+- [ ] Commit exceptions are treated as **potentially unknown outcomes**.
+- [ ] Never retry side-effecting writes without idempotency/reconciliation.
+- [ ] Never use `Connection.close` instead of explicit commit/rollback.
+- [ ] Never close a Connection owned by a framework/transaction manager outside contract.
+- [ ] Separate unit doubles from real-database integration tests.
+- [ ] Verify persisted DB state via an independent connection in integration tests.
+- [ ] Verify pool checkout/checkin on success/error paths and inspect quiescent baselines.
+- [ ] Never return a ResultSet/lazy stream after resources closed.
+- [ ] Test query timeouts/cancellations per provider, not relying on HTTP timeouts.
+- [ ] Never log secrets, access tokens, or PII inside SQL parameters.
+- [ ] Test empty results so they are not mistaken for SQLException.
+- [ ] Test mapping RuntimeExceptions still clean up resources.
+- [ ] Test both initialization failures and close failures.
+- [ ] Ensure test doubles fail fast on unsimulated JDBC methods.
+- [ ] Avoid assertions coupled to cross-vendor SQL exception messages.
+- [ ] All examples use JDBC/TWR still valid in modern Java.
+- [ ] Sample Java code compiles and runs under JDK 17.
 
-## 17. Tài liệu Java/JDBC chính thức
+## 17. Official Java/JDBC Documentation
 
-- [Java SE 17 — Connection](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html): `commit()`, `rollback()`, `setAutoCommit()`, `close()` và lưu ý active transaction khi close.
-- [Java SE 17 — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): binding tham số, `executeQuery` và `executeUpdate`.
-- [Java SE 17 — ResultSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/ResultSet.html): `next()`, getter, `close()` và vòng đời cursor.
-- [Java SE 17 — Statement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html): `close()` và sự phụ thuộc của ResultSet.
+- [Java SE 17 — Connection](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Connection.html): `commit()`, `rollback()`, `setAutoCommit()`, `close()`, and active transaction notes on close.
+- [Java SE 17 — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): parameter binding, `executeQuery`, and `executeUpdate`.
+- [Java SE 17 — ResultSet](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/ResultSet.html): `next()`, getters, `close()`, and cursor lifecycle.
+- [Java SE 17 — Statement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html): `close()` and ResultSet dependency.
 - [Java SE 17 — SQLException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor code, `getNextException`.
 - [Java SE 17 — Throwable](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Throwable.html): `addSuppressed`, `getSuppressed`.
-- [JLS Java SE 17 `14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): khởi tạo trái sang phải, đóng ngược, exception suppression.
-- [Java SE 17 — DataSource](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/javax/sql/DataSource.html): abstraction lấy Connection.
-- [Java SE 17 — Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): dynamic proxy dùng làm test double.
+- [JLS Java SE 17 `14.20.3 — try-with-resources](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.20.3): left-to-right initialization, reverse closing, exception suppression.
+- [Java SE 17 — DataSource](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/javax/sql/DataSource.html): Connection acquisition abstraction.
+- [Java SE 17 — Proxy](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Proxy.html): dynamic proxy used as a test double.
 
-## 18. Tổng kết
+## 18. Summary
 
-Một bộ test JDBC tốt không chỉ chứng minh SQL **chạy được khi mọi thứ thuận lợi**. Nó phải cố tình gây lỗi ở từng bước của pipeline, xác minh resource cleanup, transaction ownership và thứ tự xử lý ngoại lệ.
+A strong JDBC test suite does not merely prove SQL **works when everything goes well**. It intentionally injects faults at every stage of the pipeline, verifying resource cleanup, transaction ownership, and exception handling order.
 
-Khi `executeQuery` lỗi, ResultSet có thể chưa tồn tại, nhưng Statement/Connection đã mở vẫn cần được dọn. Khi `ResultSet.next` lỗi, cả ba resource cần được thử đóng. Khi close cũng lỗi, **lỗi SQL ban đầu không được bị mất**; Java try-with-resources giữ nó làm primary và gắn close failures qua `getSuppressed()`. Nếu **chỉ** close lỗi, close exception đầu tiên trở thành primary.
+When `executeQuery` fails, ResultSet may not exist yet, yet already-opened Statement/Connection must still be cleaned up. When `ResultSet.next` fails, all three resources must be attempted to close. When closing also fails, **the original SQL error must not be lost**; Java try-with-resources keeps it primary and attaches close failures via `getSuppressed()`. If **only** closing fails, the first close exception becomes primary.
 
-Trong transaction, success mới commit; failure được xử lý theo rollback policy của owner; rollback failure phải được ghi mà không che original exception. Đặc biệt, **`commit()` ném exception không chứng minh server chưa commit** — cần chống retry trùng, idempotency và trạng thái reconciliation nếu nghiệp vụ có side effect.
+In transactions, only success commits; failures are handled per the owner's rollback policy; rollback failures must be recorded without masking the original exception. In particular, **`commit()` throwing an exception does not prove the server did not commit** — prevent duplicate retries via idempotency and state reconciliation whenever business operations have side effects.
 
-Cuối cùng, test double JDBC thuần Java rất hữu ích để kiểm tra logic/exception/close order một cách deterministic; còn **database, driver, transaction và connection pool thật** cần được kiểm chứng bằng integration tests riêng. Đây là cách tiếp cận vừa thực tế vừa phù hợp hoàn toàn với **Java 17+ và các API JDBC hiện hành**.
+Finally, pure-Java JDBC test doubles are valuable for testing logic, exceptions, and close ordering deterministically; **real databases, drivers, transactions, and connection pools** must be verified through separate integration tests. This approach is both practical and fully aligned with **Java 17+ and current JDBC APIs**.

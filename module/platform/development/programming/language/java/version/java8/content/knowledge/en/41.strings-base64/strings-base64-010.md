@@ -1,98 +1,98 @@
-# Phân biệt Base64 với mã hóa bảo mật trong Java
+# Distinguishing Base64 from Security Encryption in Java
 
-**Base64 không phải mã hóa bảo mật (encryption).** Base64 chỉ là một cách **mã hóa biểu diễn dữ liệu nhị phân thành ký tự văn bản** (*binary-to-text encoding*). Ai đọc được chuỗi Base64 đều có thể đảo ngược phép biến đổi để lấy các byte gốc: **không cần mật khẩu, khóa bí mật hay quyền đặc biệt**.
+**Base64 is not security encryption.** Base64 is merely a **binary-to-text encoding** for representing binary data as text characters. Anyone who can read a Base64 string can reverse the transformation to recover the original bytes: **no password, secret key, or special privilege is required**.
 
-Ví dụ:
+Example:
 
 ~~~text
-Văn bản UTF-8:  Man
+UTF-8 text:     Man
 Base64:         TWFu
-Giải mã Base64: Man
+Base64 decoded: Man
 ~~~
 
-Nếu gửi một mật khẩu, số thẻ, access token hoặc thông tin cá nhân ở dạng Base64 mà không có biện pháp bảo vệ khác, dữ liệu **không được giữ bí mật**. Một kẻ đọc được chuỗi Base64 có thể dùng công cụ rất phổ biến để giải mã.
+If you send a password, card number, access token, or personal information in Base64 without other protections, the data **is not kept confidential**. Anyone who sees the Base64 string can decode it with commonplace tools.
 
-Trong Java, `java.util.Base64` được cung cấp từ **Java 8** và vẫn là API hiện hành để chuyển đổi dữ liệu giữa `byte[]` và dạng Base64. Để **bảo mật**, phải dùng đúng cơ chế theo mục tiêu: **TLS** cho truyền tải, **mã hóa có xác thực** như AES-GCM cho dữ liệu cần giữ bí mật, **HMAC/chữ ký số** để xác minh thông điệp, và **thuật toán băm mật khẩu thích hợp** để lưu mật khẩu. Base64 có thể được dùng **bên ngoài** các cơ chế ấy để đóng gói byte thành text, nhưng không thay thế bất cứ cơ chế bảo vệ nào.
+In Java, `java.util.Base64` has been provided since **Java 8** and remains the current API for converting between `byte[]` and Base64 representations. For **security**, use the right mechanism for each goal: **TLS** for transport, **authenticated encryption** such as AES-GCM for confidentiality, **HMAC / digital signatures** to verify messages, and an **appropriate password hashing algorithm** to store passwords. Base64 may wrap the **outside** of those mechanisms to serialize bytes as text, yet it never replaces any security control.
 
-Bài thuộc nhóm **Chuỗi và Base64** với đề tài **Phân biệt Base64 với mã hóa bảo mật**, chỉ sử dụng kiến thức **vẫn áp dụng trong Java hiện đại**. Bài giải thích khái niệm, các dạng Base64, encoding/decoding Java, khác biệt với hashing/encryption/signature, xử lý dữ liệu nhạy cảm, ví dụ Java chạy được, lỗi phổ biến và checklist an toàn.
+This lesson belongs to **Strings and Base64** on the topic **Distinguishing Base64 from security encryption**, using only knowledge **still applicable in modern Java**. It explains concepts, Base64 variants, Java encoding/decoding, differences from hashing/encryption/signatures, sensitive data handling, runnable Java examples, common pitfalls, and a security checklist.
 
-## 1. Bốn khái niệm rất dễ nhầm
+## 1. Four Concepts That Are Easily Confused
 
-| Cơ chế | Mục tiêu chính | Có thể đảo ngược? | Có khóa bí mật? | Chống người lạ đọc nội dung? |
+| Mechanism | Primary Goal | Reversible? | Secret Key? | Prevents Unauthorized Reading? |
 | --- | --- | --- | --- | --- |
-| **Base64 encoding** | Biểu diễn byte bằng ký tự phù hợp khi vận chuyển/lưu trữ text | **Có**, decoder công khai | **Không** | **Không** |
-| **Encryption** | Bảo mật nội dung (confidentiality) | **Có**, nếu có khóa/điều kiện giải mã hợp lệ | **Có**, theo thuật toán | **Có**, nếu thiết kế đúng |
-| **Cryptographic hash** | Tạo digest một chiều cho dữ liệu | Không có phép giải mã ngược chuẩn | Không, với hash thông thường | **Không** (digest không che plaintext nếu plaintext vẫn được gửi) |
-| **HMAC / chữ ký số** | Kiểm tra tính toàn vẹn và xác thực theo mô hình khóa | Không phải phép khôi phục plaintext | HMAC dùng khóa chia sẻ; chữ ký dùng private/public key | **Không**, trừ khi kết hợp encryption |
+| **Base64 encoding** | Represent bytes with text-safe characters for transport/storage | **Yes**, public decoder | **No** | **No** |
+| **Encryption** | Protect content confidentiality | **Yes**, with valid decryption key/condition | **Yes**, per algorithm | **Yes**, when designed properly |
+| **Cryptographic hash** | Produce a one-way digest of data | No standard inverse decryption | No, for plain hashes | **No** (a digest does not hide plaintext if plaintext is also sent) |
+| **HMAC / digital signature** | Verify integrity and authenticity under a key model | Not a plaintext recovery operation | HMAC uses a shared key; signatures use private/public keys | **No**, unless combined with encryption |
 
-**Chữ “mã hóa” trong tiếng Việt có thể chỉ hai việc khác nhau:**
+**The word "mã hóa" in Vietnamese can refer to two different things:**
 
-- *Encoding*: đổi cách **biểu diễn** nhưng vẫn giữ nguyên thông tin để hệ thống khác đọc được.
-- *Encryption*: biến đổi bằng **mật mã và khóa** để ngăn bên không có quyền đọc nội dung.
+- *Encoding*: changing **representation** while preserving information so other systems can read it.
+- *Encryption*: transforming with **cryptography and keys** to prevent unauthorized parties from reading the content.
 
-Vì vậy, khi viết thiết kế bảo mật, nên dùng cụm **“mã hóa biểu diễn Base64”** và **“mã hóa bảo mật AES-GCM”**, hoặc giữ nguyên từ tiếng Anh để tránh nhầm.
+Therefore, when writing security designs, use **"Base64 representation encoding"** and **"AES-GCM cryptographic encryption"**, or keep the English terms to avoid ambiguity.
 
-### 1.1. Ba mục tiêu bảo mật cần tách biệt
+### 1.1. Three Security Goals to Keep Separate
 
-- **Confidentiality — tính bí mật:** người không có khóa/quyền phù hợp không đọc được dữ liệu.
-- **Integrity — tính toàn vẹn:** phát hiện dữ liệu đã bị thay đổi trái phép.
-- **Authenticity — xác thực nguồn gốc/thông điệp:** có cơ sở mật mã để tin thông điệp đến từ thực thể nắm khóa phù hợp.
+- **Confidentiality:** parties lacking the proper key or permission cannot read the data.
+- **Integrity:** detects unauthorized modification of data.
+- **Authenticity:** cryptographic evidence that a message originated from an entity holding the right key.
 
-Base64 **không cung cấp cả ba mục tiêu**. Encryption thuần cũng không nhất thiết cung cấp integrity; do đó thiết kế mới nên ưu tiên **AEAD** như AES-GCM, vốn cung cấp mã hóa **kèm kiểm tra tính toàn vẹn/xác thực thông điệp theo khóa bí mật**. HMAC hoặc chữ ký số hỗ trợ integrity/authenticity nhưng **không giấu nội dung**.
+Base64 **provides none of these three goals**. Plain encryption does not necessarily provide integrity either; therefore, modern designs should prefer **AEAD** such as AES-GCM, which provides encryption **paired with secret-keyed message integrity/authentication**. HMAC or digital signatures provide integrity/authenticity, yet **do not hide content**.
 
-### 1.2. Encoding không tạo entropy hay quyền truy cập
+### 1.2. Encoding Creates Neither Entropy Nor Access Control
 
 ~~~text
-"role=user"  --Base64--> chuỗi A
-"role=admin" --Base64--> chuỗi B
+"role=user"  --Base64--> String A
+"role=admin" --Base64--> String B
 
-Người biết thuật toán công khai có thể tự tạo chuỗi B.
-Không có khóa nào cần biết để đổi role.
+Anyone knowing the public algorithm can craft String B.
+No key is needed to change the role.
 ~~~
 
-Một server không được tin rằng một field đã được Base64-encode thì field đó không thể bị sửa. Quyền admin, giá tiền, userId, tenantId, ngày hết hạn hoặc phạm vi token **phải được kiểm tra bằng cơ chế xác thực/ủy quyền hợp lệ**, không phải nhờ “giấu chữ” trong Base64.
+A server must never trust that a Base64-encoded field cannot be altered. Admin privileges, prices, `userId`, `tenantId`, expiration dates, or token scopes **must be enforced by valid authentication and authorization**, never by "hiding text" in Base64.
 
-## 2. Base64 hoạt động như thế nào?
+## 2. How Does Base64 Work?
 
-Base64 nhóm **3 byte (24 bit)** rồi chia thành **4 nhóm 6 bit**. Mỗi nhóm 6 bit có 64 giá trị (0–63), được ánh xạ sang 64 ký tự thuộc bảng chữ cái Base64.
+Base64 groups **3 bytes (24 bits)** and splits them into **four 6-bit groups**. Each 6-bit group has 64 possible values (0–63), mapped to 64 characters in the Base64 alphabet.
 
 ~~~text
 3 bytes = 24 bits
-24 bits / 6 bits = 4 ký tự Base64
+24 bits / 6 bits = 4 Base64 characters
 
-Ví dụ "Man":
+Example "Man":
 ASCII/UTF-8 bytes:  4D 61 6E
-Các bit:            01001101 01100001 01101110
-Nhóm 6 bit:         010011 010110 000101 101110
-Chỉ số:             19     22     5      46
-Ký tự:              T      W      F      u
-Kết quả:            TWFu
+Bits:               01001101 01100001 01101110
+6-bit groups:       010011 010110 000101 101110
+Indices:            19     22     5      46
+Characters:         T      W      F      u
+Result:             TWFu
 ~~~
 
-Trong biến thể Basic, bảng ký tự gồm `A–Z`, `a–z`, `0–9`, `+`, `/`. Khi số byte không chia hết cho 3, ký tự `=` được sử dụng làm **padding** ở cuối để hoàn thiện nhóm bốn ký tự, theo dạng padded phổ biến.
+In the Basic variant, the alphabet consists of `A–Z`, `a–z`, `0–9`, `+`, `/`. When the byte count is not divisible by 3, `=` is used as trailing **padding** to complete the four-character group in the standard padded form.
 
-| Đầu vào | Base64 Basic | Giải thích |
+| Input | Basic Base64 | Explanation |
 | --- | --- | --- |
-| `M` | `TQ==` | Một byte, cần hai ký tự `=` |
-| `Ma` | `TWE=` | Hai byte, cần một `=` |
-| `Man` | `TWFu` | Đúng ba byte, không padding |
-| Chuỗi rỗng | Chuỗi rỗng | Không có byte để biểu diễn |
+| `M` | `TQ==` | One byte, needs two `=` characters |
+| `Ma` | `TWE=` | Two bytes, needs one `=` character |
+| `Man` | `TWFu` | Exactly three bytes, no padding |
+| Empty string | Empty string | Zero bytes to represent |
 
-**Padding không phải mật khẩu.** Bỏ `=` ở cuối theo quy tắc Base64url không thêm bảo mật. Một decoder phù hợp vẫn khôi phục byte ban đầu.
+**Padding is not a password.** Stripping trailing `=` per Base64url rules adds zero security. A matching decoder still recovers the original bytes.
 
-### 2.1. Kích thước tăng khoảng 33%
+### 2.1. Size Grows by Roughly 33%
 
-Với `n` byte đầu vào, chiều dài Base64 **có padding** thường là:
+For `n` input bytes, padded Base64 length is typically:
 
 \[
 L = 4 \left\lceil \frac{n}{3} \right\rceil
 \]
 
-Đối với dữ liệu lớn, mỗi 3 byte thành 4 ký tự, tức kích thước dạng văn bản Base64 tăng khoảng **một phần ba**, chưa tính xuống dòng MIME, JSON envelope hoặc metadata.
+For large payloads, every 3 bytes become 4 characters, so Base64 text expands by roughly **one third**, before counting MIME line breaks, JSON envelopes, or metadata.
 
-Base64 **không nén dữ liệu**. Encode rồi decode không khiến dữ liệu nhỏ hơn hay khó đoán hơn. Đầu ra có thể dễ đưa vào JSON, URL, email hoặc hệ thống chỉ truyền văn bản, nhưng phải tính phí băng thông/bộ nhớ.
+Base64 **does not compress data**. Encoding then decoding neither shrinks data nor makes it unpredictable. Output fits cleanly into JSON, URLs, emails, or text-only channels, at the expense of bandwidth and memory.
 
-### 2.2. Base64 bảo toàn byte, không tự bảo toàn “ký tự” nếu dùng sai charset
+### 2.2. Base64 Preserves Bytes, Not "Characters" If You Pick the Wrong Charset
 
 ~~~java
 String input = "Tiếng Việt";
@@ -107,15 +107,15 @@ byte[] decoded =
 String restored = new String(decoded, StandardCharsets.UTF_8);
 ~~~
 
-Đây là **đoạn minh họa**, cần import `Base64` và `StandardCharsets`. `restored.equals(input)` là true.
+This is an **illustrative snippet** requiring `Base64` and `StandardCharsets`. `restored.equals(input)` is `true`.
 
-Bước `String → byte[]` và `byte[] → String` cần **cùng charset**. Dùng `getBytes()` không có tham số và `new String(bytes)` không chỉ định charset có thể phụ thuộc default charset của môi trường. Với giao thức, nên chỉ định `StandardCharsets.UTF_8`.
+Both `String → byte[]` and `byte[] → String` must use the **same charset**. Calling parameterless `getBytes()` and `new String(bytes)` relies on the environment's default charset. For protocols, specify `StandardCharsets.UTF_8` explicitly.
 
-**Không chuyển binary tùy ý qua `new String(binaryBytes, UTF_8)` rồi lấy lại byte**. Một số chuỗi byte không hợp lệ theo UTF-8 có thể bị thay bằng ký tự replacement, khiến dữ liệu bị biến đổi. Base64 làm cầu nối *byte[] → ASCII text → byte[]*, không phải cầu nối chuyển mọi byte thành “chuỗi Unicode có nghĩa”.
+**Do not pass arbitrary binary through `new String(binaryBytes, UTF_8)` and convert back to bytes.** Invalid UTF-8 byte sequences can be replaced by replacement characters, corrupting the data. Base64 bridges *`byte[]` → ASCII text → `byte[]`*, not arbitrary bytes into a "meaningful Unicode string."
 
-## 3. API Base64 trong Java 8
+## 3. Base64 API in Java 8
 
-Java cung cấp class tiện ích:
+Java provides the utility class:
 
 ~~~java
 import java.util.Base64;
@@ -124,7 +124,7 @@ Base64.Encoder encoder = Base64.getEncoder();
 Base64.Decoder decoder = Base64.getDecoder();
 ~~~
 
-`Base64.Encoder` và `Base64.Decoder` có các phương thức cho `byte[]`, `String` và một số dạng buffer/stream. Chúng phù hợp tái sử dụng theo hợp đồng Java hiện hành; không cần tự viết một bảng chuyển đổi byte thành 6-bit.
+`Base64.Encoder` and `Base64.Decoder` provide methods for `byte[]`, `String`, and buffers/streams. They are suitable for reuse under current Java contracts; never write a custom 6-bit byte lookup table yourself.
 
 ### 3.1. Basic Base64
 
@@ -138,11 +138,11 @@ byte[] bytes = Base64.getDecoder().decode(text);
 // Arrays.equals(original, bytes) == true
 ~~~
 
-Basic dùng `+` và `/`, không tự chèn xuống dòng. `getDecoder()` **từ chối ký tự không thuộc alphabet** của Basic (và padding không hợp lệ). Với input hỏng, nó có thể ném `IllegalArgumentException`.
+Basic uses `+` and `/`, inserting no automatic line breaks. `getDecoder()` **rejects characters outside** the Basic alphabet (and invalid padding). On corrupted input, it throws `IllegalArgumentException`.
 
-**Không nhất thiết mọi chuỗi thiếu dấu `=` đều bị từ chối.** Java Base64 decoder chấp nhận một số dạng **không padding** có cấu trúc hợp lệ. Nếu một giao thức yêu cầu dạng canonical đặc biệt, phải **kiểm tra quy tắc dạng văn bản** ở cấp giao thức; đừng đánh đồng việc decoder chấp nhận với mọi yêu cầu normalization/canonicalization.
+**Not every unpadded string is rejected.** Java's Base64 decoder accepts certain structurally valid **unpadded** forms. If a protocol requires a specific canonical format, **enforce text-format rules** at the protocol layer; do not equate decoder acceptance with canonicalization/normalization compliance.
 
-### 3.2. URL-safe Base64
+### 3.2. URL-Safe Base64
 
 ~~~java
 byte[] binary = {
@@ -156,7 +156,7 @@ String url = Base64.getUrlEncoder().encodeToString(binary);
 // url   = "-___"
 ~~~
 
-Trong Base64url (RFC 4648), ký tự `+` được thay bằng `-` và `/` được thay bằng `_`. Đó là **biến thể bảng chữ cái**, không phải “Base64 dùng khóa URL”.
+In Base64url (RFC 4648), `+` is replaced with `-` and `/` with `_`. This is an **alphabet variant**, not "Base64 with a URL key."
 
 ~~~java
 String compact = Base64.getUrlEncoder()
@@ -171,9 +171,9 @@ String restored = new String(
 // restored = "M"
 ~~~
 
-`withoutPadding()` bỏ `=` ở cuối **khi encode**. `Base64.getUrlDecoder()` là decoder tương ứng. Tránh trộn Basic decoder với Base64url khi chuỗi có `-` hoặc `_`.
+`withoutPadding()` omits trailing `=` **during encoding**. `Base64.getUrlDecoder()` is its matching decoder. Avoid mixing the Basic decoder with Base64url when `-` or `_` may appear.
 
-**Base64url không thay cho URL encoding toàn bộ URL.** Nó chỉ làm cho **phần dữ liệu đã encode** có alphabet URL-safe hơn; đường dẫn/query/cấu trúc URL còn có quy tắc percent-encoding, phân tách và validation riêng.
+**Base64url does not replace full URL encoding.** It only gives the **encoded data segment** a URL-friendlier alphabet; paths, query parameters, and URL structure still have their own percent-encoding, delimiter, and validation rules.
 
 ### 3.3. MIME Base64
 
@@ -182,23 +182,23 @@ Base64.Encoder mimeEncoder = Base64.getMimeEncoder();
 Base64.Decoder mimeDecoder = Base64.getMimeDecoder();
 ~~~
 
-Biến thể MIME phù hợp nội dung email MIME. Encoder mặc định chia dòng dài tối đa 76 ký tự, thường với `CRLF`. Decoder MIME **bỏ qua ký tự không thuộc bảng Base64** theo hợp đồng MIME. Đây là khác biệt rất quan trọng khi xử lý dữ liệu không tin cậy.
+The MIME variant fits MIME email bodies. The default encoder wraps lines at max 76 characters, typically with `CRLF`. The MIME decoder **ignores non-Base64 characters** per MIME rules. This is a vital difference when handling untrusted data.
 
-Nếu ứng dụng API/security cần kiểm tra định dạng nghiêm ngặt, **đừng tự chọn MIME decoder chỉ vì nó “dễ giải mã mọi đầu vào”**. Việc bỏ qua nhiều ký tự ngoài alphabet có thể làm hai chuỗi văn bản khác nhau được hiểu thành cùng dữ liệu; điều đó nguy hiểm nếu code có bước xác minh/so sánh/log ở dạng text trước khi decode.
+If an API/security endpoint needs strict format checks, **never pick the MIME decoder just because it "decodes almost any input."** Ignoring non-alphabet characters allows two distinct text strings to decode to identical bytes, which is dangerous if code verifies, compares, or logs the text form before decoding.
 
-### 3.4. Bảng quyết định dạng Base64
+### 3.4. Base64 Variant Decision Table
 
-| Dạng | Java encoder/decoder | Alphabet/format | Khi dùng |
+| Variant | Java encoder/decoder | Alphabet / format | When to Use |
 | --- | --- | --- | --- |
-| Basic | `getEncoder/getDecoder` | `A-Za-z0-9+/`, padding thông thường, không thêm line breaks | JSON property chứa binary, file nội dung Base64, giao thức chấp nhận Basic |
-| URL-safe | `getUrlEncoder/getUrlDecoder` | `A-Za-z0-9-_`, có thể bỏ padding theo schema | URL-safe token representation, phần text phù hợp URL/filename |
-| MIME | `getMimeEncoder/getMimeDecoder` | Basic alphabet, có line breaks MIME, decoder bỏ qua ký tự ngoài alphabet | Email MIME và cấu trúc MIME theo chuẩn |
+| Basic | `getEncoder/getDecoder` | `A-Za-z0-9+/`, standard padding, no line breaks | Binary JSON properties, Base64 file payloads, protocols accepting Basic |
+| URL-safe | `getUrlEncoder/getUrlDecoder` | `A-Za-z0-9-_`, optional padding removal per schema | URL-safe token representations, URL/filename-friendly text segments |
+| MIME | `getMimeEncoder/getMimeDecoder` | Basic alphabet, MIME line breaks, decoder ignores non-alphabet chars | MIME emails and standard MIME structures |
 
-Luôn chọn dạng theo **định dạng của bên gửi/bên nhận**, không đoán theo “trông giống Base64”.
+Always pick the variant per the **sender/receiver specification**, never by guessing what "looks like Base64."
 
-## 4. Base64 không che được dữ liệu
+## 4. Base64 Does Not Conceal Data
 
-Ai có chuỗi `TWFu` chỉ cần:
+Anyone holding `TWFu` simply runs:
 
 ~~~java
 String text = new String(
@@ -208,85 +208,85 @@ String text = new String(
 System.out.println(text); // Man
 ~~~
 
-Không có khóa, không có bước “xác thực người giải mã”. Đây là nguyên nhân Base64 **không đủ** cho:
+There is no key and no "decoder authentication." That is why Base64 is **insufficient** for:
 
-- Mật khẩu, mã OTP, câu trả lời khôi phục tài khoản.
-- Số thẻ, thông tin định danh, tài liệu cá nhân.
-- Private key, secret API key, refresh token.
-- Giá trị quyền như `isAdmin`, `role`, `tenantId` hoặc số tiền cần chống sửa.
-- Cookie hoặc tham số URL mà server định tin từ người dùng.
+- Passwords, OTP codes, account recovery answers.
+- Card numbers, identity documents, personal records.
+- Private keys, secret API keys, refresh tokens.
+- Privilege fields like `isAdmin`, `role`, `tenantId`, or amounts requiring tamper resistance.
+- Cookies or URL parameters that the server intends to trust from clients.
 
-### 4.1. Không bảo vệ quyền hạn bằng cách Base64-encode JSON
+### 4.1. Do Not Protect Privileges by Base64-Encoding JSON
 
-Ví dụ **thiết kế sai**:
+Example of a **broken design**:
 
 ~~~text
-Server gửi Base64 của JSON:
+Server sends Base64 of JSON:
 {"user":"u1","role":"user"}
 
-Client giải mã, sửa role thành "admin", Base64-encode lại.
-Server chỉ decode rồi tin role => lỗi xác thực/ủy quyền.
+Client decodes, edits role to "admin", re-encodes Base64.
+Server merely decodes and trusts role => authentication/authorization flaw.
 ~~~
 
-Một biến thể của dữ liệu “trông vô nghĩa” không phải **tamper protection**. Server cần lấy quyền từ hệ tin cậy hoặc xác minh một chữ ký/MAC hợp lệ trên thông tin được phép do client giữ, rồi vẫn áp chính sách phân quyền.
+Encoding data into something "unreadable at a glance" is not **tamper protection**. The server must source privileges from a trusted backend or verify a valid signature/MAC over client-held claims, and still enforce authorization policies.
 
-### 4.2. Base64 có làm dữ liệu “an toàn để log” không?
+### 4.2. Does Base64 Make Data "Safe to Log"?
 
-Không. Log Base64 của access token hoặc thông tin khách hàng vẫn là **log bí mật**, chỉ khác cách biểu diễn. Người đọc log có thể decode ngay. Tương tự, chuỗi Basic Authorization trong header có thể giải mã ra cặp thông tin đăng nhập. Cần redaction, phân quyền log, thời hạn lưu và quản lý secret theo chính sách.
+No. Logging Base64 of an access token or customer record is still **logging a secret**, just in another encoding. Anyone reading logs can decode it immediately. Similarly, HTTP Basic Authorization headers decode trivially to credentials. Apply redaction, log access controls, retention limits, and secret management per policy.
 
-### 4.3. Base64 cũng không chống replay
+### 4.3. Base64 Does Not Prevent Replay Attacks Either
 
-Nếu một attacker lấy được một token hợp lệ, việc token được chuyển thành Base64url không ngăn họ gửi lại. Để chống replay, cần thiết kế riêng: expiration, nonce/challenge, binding với kênh/thiết bị, idempotency, token revocation hoặc cơ chế hợp lệ theo giao thức. Không dùng độ dài/độ phức tạp nhìn thấy của chuỗi Base64 làm bằng chứng token chống replay.
+If an attacker captures a valid token, having it in Base64url does not stop them from replaying it. Replay defense requires dedicated controls: expiration, nonces/challenges, channel/device binding, idempotency, token revocation, or protocol-level validation. Never treat the length or visual complexity of a Base64 string as proof of replay resistance.
 
-## 5. Encryption: có khóa, có mục tiêu giữ bí mật
+## 5. Encryption: Keyed, Aimed at Confidentiality
 
-Mã hóa bảo mật biến plaintext thành ciphertext bằng thuật toán mật mã và khóa. Bên không có khóa hợp lệ **không thể dễ dàng khôi phục plaintext** khi thuật toán và cách dùng đủ mạnh.
+Security encryption transforms plaintext into ciphertext using a cryptographic algorithm and key. Parties without the valid key **cannot feasibly recover plaintext** when the algorithm and usage are sound.
 
 ~~~text
 plaintext --[encrypt + secret key + nonce]--> ciphertext + tag
-ciphertext + tag --[decrypt + đúng key + nonce]--> plaintext
+ciphertext + tag --[decrypt + right key + nonce]--> plaintext
 
-ciphertext/nonce/tag --Base64url--> text để đưa vào JSON/URL
+ciphertext/nonce/tag --Base64url--> text for JSON/URL
 text --Base64url decode--> ciphertext/nonce/tag
 ~~~
 
-Trong sơ đồ này, **Base64 chỉ là lớp đóng gói bên ngoài**. Nếu chỉ dùng phép Base64 ở bước đầu mà không có encrypt, thông tin vẫn công khai.
+In this diagram, **Base64 is solely the outer serialization wrapper**. Using Base64 without the encryption step leaves the information public.
 
-### 5.1. Vì sao nên ưu tiên AES-GCM cho ví dụ Java?
+### 5.1. Why Prefer AES-GCM for Java Examples?
 
-`AES/GCM/NoPadding` là một cơ chế **AEAD** (*Authenticated Encryption with Associated Data*) được Java hỗ trợ: nó mã hóa và tạo **authentication tag**. Khi decrypt, JCE kiểm tra tag; nếu ciphertext, AAD hoặc thông tin khóa/nonce không đúng, phép giải mã sẽ thất bại.
+`AES/GCM/NoPadding` is an **AEAD** (*Authenticated Encryption with Associated Data*) mechanism supported by Java: it encrypts and produces an **authentication tag**. During decryption, JCE verifies the tag; if ciphertext, AAD, key, or nonce is wrong, decryption fails.
 
-- **Key:** bí mật, phải quản lý cẩn thận.
-- **IV/nonce:** không nhất thiết bí mật, nhưng phải **độc nhất đối với cùng key** theo quy tắc GCM. Một nonce bị dùng lại với cùng key có thể gây hậu quả nghiêm trọng.
-- **AAD:** dữ liệu không được mã hóa nhưng được xác thực bởi tag, chẳng hạn record ID, tenant, loại thông điệp hoặc version.
-- **Authentication tag:** giúp phát hiện sửa đổi, thường dùng độ dài 128 bit trong ví dụ.
-- **Ciphertext:** byte mã hóa; có thể Base64-encode để vận chuyển.
+- **Key:** secret, must be managed carefully.
+- **IV/nonce:** need not be secret, yet must be **unique per key** under GCM rules. Reusing a nonce with the same key can cause catastrophic failure.
+- **AAD:** unencrypted context data authenticated by the tag, such as record ID, tenant, message type, or version.
+- **Authentication tag:** detects tampering, commonly 128 bits in examples.
+- **Ciphertext:** encrypted bytes; can be Base64-encoded for transport.
 
-`AES/GCM/NoPadding` là tên transformation; `NoPadding` ở đây **không liên quan** đến ký tự `=` của Base64. Hai từ “padding” nói về **hai tầng hoàn toàn khác nhau**.
+`AES/GCM/NoPadding` is the transformation name; `NoPadding` here **has nothing to do** with Base64's `=` padding. The two occurrences of "padding" belong to **two completely different layers**.
 
-### 5.2. Nonce không được dùng lại với cùng key
+### 5.2. Never Reuse a Nonce with the Same Key
 
-Ví dụ Java sử dụng nonce 12 byte được tạo bằng `SecureRandom` cho mỗi lần mã hóa và một AES key 128-bit ngẫu nhiên. Với lượng dữ liệu lớn, hệ thống thực phải theo dõi **giới hạn số lần sử dụng key, xác suất nonce collision, chiến lược cấp nonce độc nhất và key rotation**. Không được hard-code một IV 12 byte rồi dùng lại cho mọi record.
+The Java example uses a fresh 12-byte nonce generated via `SecureRandom` per encryption and a random 128-bit AES key. At scale, production systems must track **per-key invocation limits, nonce collision probabilities, unique nonce allocation strategies, and key rotation**. Never hard-code a 12-byte IV and reuse it across records.
 
-**Không làm như sau:**
+**Never do this:**
 
 ~~~java
-// PHẢN VÍ DỤ bảo mật, không dùng trong sản phẩm:
+// Security COUNTER-EXAMPLE; never use in production:
 byte[] fixedIv = new byte[12];
-// Dùng lại fixedIv với cùng AES-GCM key cho nhiều messages!
+// Reusing fixedIv with the same AES-GCM key across multiple messages!
 ~~~
 
-Việc ngẫu nhiên hóa mỗi nonce chỉ là một cách quản lý; tại quy mô rất lớn, cần chính sách đảm bảo uniqueness thích hợp, không chỉ hy vọng không đụng.
+Randomizing each nonce is only one management approach; at huge scale, enforce explicit uniqueness guarantees rather than merely hoping against collisions.
 
-### 5.3. Không tự viết thuật toán mã hóa riêng
+### 5.3. Never Roll Your Own Encryption Algorithm
 
-Không tạo một “encryption” bằng cách XOR với một chuỗi mật khẩu, đảo thứ tự byte, rotate bits rồi Base64, hoặc “encode nhiều lần”. Những phép này không cung cấp mức bảo mật tương đương thuật toán đã được kiểm định.
+Do not invent "encryption" by XORing with a password string, reversing bytes, rotating bits and Base64-encoding, or "encoding multiple times." None of these provide security comparable to vetted algorithms.
 
-Ứng dụng production nên dùng thư viện/primitive được duy trì, API cấp cao thích hợp và hệ quản lý khóa (KMS/HSM/secret manager) theo threat model. Đoạn JCE bên dưới để **minh họa khác biệt Base64 và encryption**, không thay thế quy trình thiết kế cryptographic envelope versioning, key management và audit.
+Production applications should use maintained cryptographic libraries/primitives, high-level APIs, and proper key management (KMS/HSM/secret manager) matched to the threat model. The JCE code below **illustrates the difference between Base64 and encryption**, not a replacement for cryptographic envelope versioning, key management, and auditing.
 
-## 6. Hashing: một chiều, không bảo vệ tính bí mật của plaintext
+## 6. Hashing: One-Way, Does Not Hide Plaintext Confidentiality
 
-Hash mật mã như SHA-256 biến input thành digest có độ dài cố định:
+A cryptographic hash like SHA-256 maps input to a fixed-length digest:
 
 ~~~java
 byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -296,39 +296,39 @@ String printableHash = Base64.getEncoder()
     .encodeToString(digest);
 ~~~
 
-Đây là đoạn **minh họa**, cần `MessageDigest`, `Base64` và `messageBytes` do ứng dụng cung cấp. Mã **Base64-encode digest** chỉ để có một chuỗi tiện vận chuyển; digest vẫn là giá trị hash, không phải ciphertext.
+This is an **illustrative snippet** needing `MessageDigest`, `Base64`, and application-provided `messageBytes`. **Base64-encoding the digest** merely yields a transport-friendly string; the digest remains a hash value, not ciphertext.
 
-- Hash không có phép **decrypt** để lấy lại input theo cách dùng chuẩn.
-- SHA-256 là hash nhanh, phù hợp nhiều mục tiêu checksum/digest; **không** phải cách lưu mật khẩu hiện đại.
-- Một hash công khai **không chứng minh người gửi đáng tin**: nếu attacker sửa dữ liệu, họ có thể tính lại hash và gửi hash mới.
-- Nếu input có entropy thấp (mật khẩu ngắn, mã PIN, role), attacker có thể thử nhiều giá trị rồi so digest.
+- Hashing has no standard **decrypt** operation to recover input.
+- SHA-256 is a fast hash suited for checksums/digests; it is **not** a modern password storage mechanism.
+- A public hash **does not authenticate the sender**: an attacker modifying data can recompute the hash and send the new hash.
+- When input has low entropy (short passwords, PINs, roles), an attacker can brute-force candidates and compare digests.
 
-Đừng nghĩ “không thể giải mã SHA-256” đồng nghĩa “ai đó không thể đoán được mật khẩu”. An toàn mật khẩu phụ thuộc thuật toán chuyên dụng và thông số cost.
+Never assume "you cannot decrypt SHA-256" means "nobody can guess the password." Password security relies on specialized algorithms and work-factor cost parameters.
 
-### 6.1. Lưu mật khẩu: Argon2id hoặc lựa chọn được khuyến nghị
+### 6.1. Password Storage: Argon2id or Recommended Alternatives
 
-Mật khẩu **không nên lưu ở dạng plaintext, Base64 hoặc SHA-256 thuần**. Theo hướng dẫn OWASP hiện hành, ưu tiên **Argon2id** với cấu hình memory/time/parallelism phù hợp; có thể dùng **scrypt** khi phù hợp, **PBKDF2** trong môi trường cần tương thích/FIPS theo hướng dẫn và tham số đủ mạnh. Mỗi mật khẩu có **salt riêng** và cấu hình cost được theo dõi/điều chỉnh.
+Passwords **must never be stored as plaintext, Base64, or bare SHA-256**. Per current OWASP guidance, prefer **Argon2id** with appropriate memory/time/parallelism settings; **scrypt** where appropriate, or **PBKDF2** in environments requiring compliance/FIPS with sufficiently strong parameters. Each password gets a **unique salt**, and cost parameters are monitored and tuned.
 
-Lưu trữ mật khẩu đúng thường gồm:
+Proper password storage looks like:
 
 ~~~text
 password + per-password random salt
-  --[password hashing/KDF với cost]--> password verifier
+  --[password hashing/KDF with cost]--> password verifier
 
-Khi đăng nhập:
-password được nhập + salt đã lưu
-  --[cùng thuật toán/tham số]--> so khớp verifier
+At login:
+entered password + stored salt
+  --[same algorithm/parameters]--> compare verifier
 ~~~
 
-Không “giải mã” password verifier. Không dùng AES-GCM để lưu mật khẩu đăng nhập chỉ nhằm sau này lấy lại plaintext nếu không có yêu cầu đặc biệt; thiết kế an toàn ưu tiên xác minh một chiều.
+Do not "decrypt" password verifiers. Do not use AES-GCM to store login passwords merely to retrieve plaintext later unless an extraordinary requirement exists; secure designs favor one-way verification.
 
-**Lưu ý Java:** JDK có `SecretKeyFactory` và một số thuật toán PBKDF2; Argon2id/scrypt thường cần thư viện phù hợp. Không giả định `java.util.Base64` hay `MessageDigest.getInstance("SHA-256")` đã cung cấp cơ chế password hashing an toàn.
+**Java note:** JDK provides `SecretKeyFactory` and PBKDF2 algorithms; Argon2id/scrypt typically require a suitable library. Never assume `java.util.Base64` or `MessageDigest.getInstance("SHA-256")` provides secure password hashing.
 
-## 7. HMAC và chữ ký số: xác minh nhưng không giấu nội dung
+## 7. HMAC and Digital Signatures: Verify Without Hiding Content
 
 ### 7.1. HMAC
 
-HMAC kết hợp dữ liệu với **khóa bí mật dùng chung**, ví dụ `HmacSHA256`. Người có khóa có thể tạo/kiểm tra tag hợp lệ. Nếu dữ liệu bị sửa mà attacker không biết khóa, tag mới hợp lệ sẽ khó tạo.
+HMAC combines data with a **shared secret key**, such as `HmacSHA256`. Key holders can generate and verify valid tags. If data is altered without the key, forging a valid tag is infeasible.
 
 ~~~java
 Mac mac = Mac.getInstance("HmacSHA256");
@@ -338,53 +338,53 @@ byte[] tag = mac.doFinal(messageBytes);
 String tagText = Base64.getEncoder().encodeToString(tag);
 ~~~
 
-Đây là **mã minh họa**: cần imports `javax.crypto.Mac`, `SecretKeySpec`, `Base64` và byte arrays do ứng dụng cung cấp. Tag có thể Base64-encode để đưa vào HTTP header/JSON; **đó là HMAC tag dưới dạng text**, không phải Base64 tự tạo tính toàn vẹn.
+This is **illustrative code**: requires `javax.crypto.Mac`, `SecretKeySpec`, `Base64`, and application byte arrays. The tag can be Base64-encoded for HTTP headers/JSON; **it is a text-encoded HMAC tag**, not Base64 creating integrity.
 
-Trong production, cần quy tắc canonicalization rõ cho dữ liệu ký/MAC (HTTP method, path, body bytes, timestamp, nonce...), quản lý key, chính sách hết hạn/chống replay và so sánh tag đúng cách. Với giá trị MAC dự kiến do server tự tính, có thể dùng `MessageDigest.isEqual(expectedTag, receivedTag)` thay vì so sánh chuỗi qua `String.equals` không được thiết kế làm primitive so sánh mật mã.
+In production, define clear canonicalization rules for MAC/signed inputs (HTTP method, path, body bytes, timestamp, nonce, etc.), key management, expiration/replay rules, and constant-time tag comparison. When comparing against a server-computed MAC, use `MessageDigest.isEqual(expectedTag, receivedTag)` instead of `String.equals`, which is not designed as a cryptographic comparison primitive.
 
-**HMAC không giấu plaintext.** Nếu body vẫn công khai, mọi người có thể đọc; chỉ bên có khóa hợp lệ mới tạo tag xác minh được theo giả định mật mã.
+**HMAC does not hide plaintext.** If the body is unencrypted, anyone can read it; only key holders can produce verifiable tags under cryptographic assumptions.
 
-### 7.2. Chữ ký số
+### 7.2. Digital Signatures
 
-Chữ ký số dùng **private key để ký** và **public key để xác minh**; bên xác minh không cần nắm private key. Chữ ký giúp integrity/authenticity theo mô hình trust/certificate phù hợp, nhưng **không tự mã hóa nội dung**.
+Digital signatures use a **private key to sign** and a **public key to verify**; verifiers do not need the private key. Signatures provide integrity and authenticity under an appropriate trust/certificate model, yet **do not encrypt content**.
 
-Nếu một JWT dùng dạng JWS (ký), các phần header và payload được **Base64url-encode** nên vẫn có thể đọc bởi bên sở hữu token. Cần **xác minh chữ ký**, thuật toán được phép, issuer, audience, expiration và claims trước khi tin dữ liệu. Nếu muốn JWT có phần nội dung được giữ bí mật, cần mô hình **JWE** hoặc một thiết kế token khác; Base64url của JWS payload không phải encryption.
+In a signed JWT (JWS), header and payload are **Base64url-encoded**, so anyone holding the token can read them. You must **verify the signature**, allowed algorithm, issuer, audience, expiration, and claims before trusting the data. If JWT contents must remain confidential, use **JWE** or an opaque token storing sensitive data server-side; Base64url of a JWS payload is not encryption.
 
-Không tự viết phép xác minh chữ ký bằng cách “decode payload rồi kiểm tra role”, cũng không mặc định mọi token có ba phần văn bản đều là token hợp lệ.
+Never implement signature checks by "decoding the payload and checking role," nor assume any three-part dot-separated string is a valid token.
 
-## 8. Các tình huống thực tế: chọn công cụ đúng
+## 8. Real-World Scenarios: Picking the Right Tool
 
-| Nhu cầu | Cơ chế đề xuất | Base64 đóng vai trò gì? |
+| Need | Recommended Mechanism | What Role Does Base64 Play? |
 | --- | --- | --- |
-| Gửi hình ảnh/byte trong trường JSON text | Base64 Basic hoặc Base64url theo schema | Chuyển binary sang text |
-| Gửi dữ liệu trong URL-safe token representation | Base64url theo giao thức | Chuyển byte sang alphabet URL-safe |
-| Giữ bí mật thông tin người dùng khi lưu | Mã hóa có xác thực như AES-GCM + quản lý key | Có thể encode ciphertext/nonce/tag để lưu dưới dạng String |
-| Bảo vệ HTTP traffic khỏi nghe lén | **HTTPS/TLS** đúng cấu hình | Không phải lớp bảo mật vận chuyển |
-| Chống sửa message giữa các service có shared key | HMAC hoặc AEAD tùy có cần bí mật không | Encode tag/envelope nếu giao thức dùng text |
-| Xác minh nguồn gửi bằng cặp private/public key | Chữ ký số | Encode chữ ký nếu cần text |
-| Lưu verifier mật khẩu | Password hashing/KDF có salt/cost | Có thể encode blob salt/hash để lưu, không thay hashing |
-| Kiểm tra file bị thay đổi trong môi trường tin cậy | Hash/digest như SHA-256 | Có thể encode digest thành String |
-| Phát hiện file bị sửa bởi attacker biết cả file và hash công khai | MAC/chữ ký số trên digest/nội dung | Chỉ biểu diễn tag/signature |
-| Lưu phân quyền trong cookie client-side | Server-side session hoặc token được MAC/ký và kiểm tra | Có thể là lớp serialization, không phải trust boundary |
-| Giới hạn truy cập dữ liệu trên backend | Authorization và access control | Không có tác dụng cấp quyền |
+| Send an image/bytes inside a JSON text field | Basic Base64 or Base64url per schema | Converts binary to text |
+| Send data in a URL-safe token representation | Base64url per protocol | Maps bytes to URL-safe alphabet |
+| Keep stored user info confidential | Authenticated encryption like AES-GCM + key management | May encode ciphertext/nonce/tag for String storage |
+| Protect HTTP traffic from eavesdropping | Properly configured **HTTPS/TLS** | Not a transport security layer |
+| Prevent tampering between services sharing a key | HMAC or AEAD depending on confidentiality need | Encodes tag/envelope if protocol uses text |
+| Verify sender origin with private/public key pair | Digital signature | Encodes signature if text is needed |
+| Store password verifiers | Salted, cost-tuned password hashing/KDF | May encode salt/hash blob for storage; does not replace hashing |
+| Detect file corruption in a trusted environment | Hash/digest like SHA-256 | May encode digest as String |
+| Detect tampering by an attacker who sees both file and public hash | MAC / digital signature over digest/content | Only represents the tag/signature |
+| Store authorization state in a client-side cookie | Server-side session or MACed/signed & verified token | Can be a serialization layer, never a trust boundary |
+| Restrict backend data access | Authorization and access control | Grants zero access control |
 
-**Nguyên tắc tổng quát:** Base64 là **transport/serialization format**, còn các yêu cầu bí mật, tính toàn vẹn, xác thực và phân quyền phải được giải quyết ở **tầng an ninh tương ứng**.
+**General principle:** Base64 is a **transport/serialization format**, whereas confidentiality, integrity, authenticity, and authorization must be solved at their **respective security layers**.
 
-## 9. Chương trình Java hoàn chỉnh: Base64 so với AES-GCM và HMAC
+## 9. Complete Java Program: Base64 vs. AES-GCM and HMAC
 
-Chương trình **`Base64VsEncryptionDemo.java`** sau đây minh họa:
+The following **`Base64VsEncryptionDemo.java`** program demonstrates:
 
-1. Basic Base64, URL-safe Base64, padding và round-trip UTF-8.
-2. Decoder Basic từ chối ký tự không hợp lệ.
-3. Một người không có khóa vẫn tự Base64-encode/giải mã một claim `role`.
-4. SHA-256 tạo digest 32 byte nhưng không giấu dữ liệu.
-5. HMAC-SHA256 tạo tag bằng secret, xác minh tag đúng và phát hiện sửa input.
-6. AES-GCM mã hóa plaintext với **AES-128 key ngẫu nhiên**, **IV 12 byte ngẫu nhiên**, **authentication tag 128 bit**, AAD gắn ngữ cảnh.
-7. Chỉ **sau khi encrypt**, lấy envelope `IV || ciphertext || tag` rồi Base64url-encode để vận chuyển. Decode và decrypt lại đúng.
-8. Sửa một byte tag hoặc thay AAD khiến phép decrypt báo `AEADBadTagException`.
-9. Output chỉ in các kết quả cố định/boolean, không in secret key, nonce, ciphertext ngẫu nhiên hoặc dữ liệu nhạy cảm.
+1. Basic Base64, URL-safe Base64, padding, and UTF-8 round-trips.
+2. Basic Decoder rejecting invalid characters.
+3. Anyone without a key Base64-encoding/decoding a `role` claim.
+4. SHA-256 generating a 32-byte digest without hiding data.
+5. HMAC-SHA256 creating a keyed tag, verifying valid tags, and catching modified input.
+6. AES-GCM encrypting plaintext with a **random AES-128 key**, **random 12-byte IV**, **128-bit authentication tag**, and contextual AAD.
+7. Only **after encryption**, encoding the `IV || ciphertext || tag` envelope with Base64url for transport, then decoding and decrypting cleanly.
+8. Flipping one bit in the tag or altering AAD causes decryption to fail with `AEADBadTagException`.
+9. Output prints only deterministic/boolean checks, never secret keys, nonces, random ciphertexts, or sensitive payloads.
 
-Toàn bộ API mã dùng có từ **Java 8**, biên dịch/chạy được bằng JDK 17+ với nhà cung cấp mật mã chuẩn hỗ trợ AES-GCM. **Đây là ví dụ giáo dục**: trong sản phẩm thật cần envelope có version, key ID, key rotation, hạn mức nonce và quản lý secret thích hợp.
+All APIs used have existed since **Java 8**, compiling/running on JDK 17+ with standard AES-GCM providers. **This is an educational example**: production systems require envelope versioning, key IDs, key rotation, nonce limits, and proper secret management.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -412,14 +412,14 @@ public final class Base64VsEncryptionDemo {
     private Base64VsEncryptionDemo() {
     }
 
-    // Trả IV(12) || ciphertext || GCM tag(16).
+    // Returns IV(12) || ciphertext || GCM tag(16).
     private static byte[] encrypt(
             byte[] clear,
             SecretKey key,
             byte[] aad) throws GeneralSecurityException {
 
         byte[] iv = new byte[IV_BYTES];
-        RANDOM.nextBytes(iv); // IV mới cho mỗi lần encrypt.
+        RANDOM.nextBytes(iv); // Fresh IV for each encryption.
 
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(
@@ -427,7 +427,7 @@ public final class Base64VsEncryptionDemo {
                 key,
                 new GCMParameterSpec(TAG_BITS, iv));
 
-        // AAD phải được cung cấp trước doFinal.
+        // AAD must be supplied before doFinal.
         cipher.updateAAD(aad);
         byte[] ciphertextAndTag = cipher.doFinal(clear);
 
@@ -526,7 +526,7 @@ public final class Base64VsEncryptionDemo {
         System.out.println("malformedRejected="
                 + malformedRejected);
 
-        // Ai cũng có thể encode claim do họ tự tạo.
+        // Anyone can encode a claim they fabricated themselves.
         String forged = Base64.getUrlEncoder()
                 .withoutPadding()
                 .encodeToString(
@@ -546,7 +546,7 @@ public final class Base64VsEncryptionDemo {
                 .digest(message);
         System.out.println("sha256Bytes=" + digest.length);
 
-        // HMAC có secret, Base64 chỉ là cách hiển thị tag.
+        // HMAC has a secret; Base64 only formats the tag for display.
         byte[] macSecret = new byte[32];
         RANDOM.nextBytes(macSecret);
 
@@ -586,7 +586,7 @@ public final class Base64VsEncryptionDemo {
         System.out.println("envelopeTextUrlSafe="
                 + tokenText.matches("[A-Za-z0-9_-]+"));
 
-        // Đổi 1 bit của tag để mô phỏng sửa ciphertext.
+        // Flip 1 bit of the tag to simulate ciphertext tampering.
         byte[] tampered = envelope.clone();
         tampered[tampered.length - 1] ^= 1;
 
@@ -611,14 +611,14 @@ public final class Base64VsEncryptionDemo {
 }
 ~~~
 
-### Lệnh biên dịch và chạy
+### Compile and Run Commands
 
 ~~~bash
 javac -encoding UTF-8 Base64VsEncryptionDemo.java
 java Base64VsEncryptionDemo
 ~~~
 
-### Kết quả đầu ra kỳ vọng
+### Expected Output
 
 ~~~text
 basicMan=TWFu
@@ -642,22 +642,22 @@ tamperRejected=true
 wrongAadRejected=true
 ~~~
 
-### Vì sao không in ciphertext và secret key?
+### Why Not Print the Ciphertext and Secret Key?
 
-AES key và IV của ví dụ được tạo ngẫu nhiên. Vì vậy, **ciphertext và Base64url token thật thay đổi giữa các lần chạy**. Nếu in chúng rồi tuyên bố một chuỗi cố định là expected stdout sẽ sai. Thay vào đó, chương trình kiểm tra:
+The example's AES key and IV are randomly generated. Consequently, **the real ciphertext and Base64url token change across runs**. Printing them and claiming a fixed string as expected stdout would be wrong. Instead, the program verifies:
 
-- Round-trip Base64 và UTF-8 cho kết quả cố định.
-- Basic và Base64url có hai alphabet khác nhau với cùng `byte[]`.
-- Hash SHA-256 luôn dài 32 byte; HMAC-SHA256 tag trong ví dụ cũng 32 byte.
-- HMAC xác minh đúng thông điệp ban đầu; thay một byte của message khiến tag mới khác tag cũ.
-- AES-GCM decrypt với đúng key, IV, AAD và tag khôi phục plaintext.
-- Envelope gồm **12 byte IV + đúng số byte plaintext + 16 byte GCM tag**, nên chiều dài đáp ứng quan hệ đã kiểm tra.
-- Base64url của envelope chỉ chứa ký tự thuộc alphabet dùng trong ví dụ.
-- Sửa tag và thay AAD bị phát hiện khi xác thực, biểu hiện qua `AEADBadTagException`.
+- Base64 and UTF-8 round-trips produce fixed results.
+- Basic and Base64url produce different alphabets for the same `byte[]`.
+- SHA-256 hashes are always 32 bytes; HMAC-SHA256 tags here are also 32 bytes.
+- HMAC verifies the original message; modifying one byte changes the tag.
+- AES-GCM decryption with matching key, IV, AAD, and tag recovers plaintext.
+- The envelope is **12-byte IV + exact plaintext bytes + 16-byte GCM tag**, matching the checked length invariant.
+- Base64url of the envelope contains only characters in that alphabet.
+- Modifying the tag or AAD is caught during authentication via `AEADBadTagException`.
 
-Về mật mã, việc một thông điệp giả mạo ngẫu nhiên vượt được kiểm tra tag có xác suất cực nhỏ theo kích thước tag, nhưng ví dụ cố ý **đổi một bit trên tag của cùng ciphertext**, nên tag xác thực không còn trùng tag được tính cho thông điệp ban đầu. Java JCE từ chối phép decrypt trước khi trả plaintext cho caller.
+Cryptographically, a randomly forged message passing tag verification has negligible probability given the tag size, and the example deliberately **flips one bit on the tag of the same ciphertext**, so the computed tag no longer matches. Java JCE rejects decryption before returning plaintext to the caller.
 
-### 9.1. Thứ tự bước quan trọng
+### 9.1. Crucial Step Order
 
 ~~~text
 Sender:
@@ -670,171 +670,172 @@ plaintext bytes
 Receiver:
 text transport
  -> Base64url-decode
- -> tách nonce và ciphertext+tag
+ -> split nonce and ciphertext+tag
  -> AES-GCM decrypt(key, same AAD)
  -> verified plaintext bytes
- -> UTF-8 decode nếu plaintext được định nghĩa là text
+ -> UTF-8 decode if plaintext is defined as text
 ~~~
 
-**Không đảo vị trí để nghĩ rằng “Base64 trước rồi AES” tạo thêm bảo mật.** Base64 trước encryption chỉ tăng kích thước dữ liệu đầu vào (nếu không có lý do giao thức); lớp Base64 hữu ích nhất ở đây là để chuyển **envelope nhị phân sau mã hóa** thành text.
+**Never reverse the order thinking "Base64 first then AES" adds security.** Base64 before encryption only bloats input size (unless required by a protocol); Base64's useful role here is converting the **post-encryption binary envelope** to text.
 
-### 9.2. Định dạng envelope trong production
+### 9.2. Envelope Format in Production
 
-Ví dụ đơn giản chỉ lưu `IV || ciphertext || tag`. Hệ thống thật nên định nghĩa rõ:
+The simple example only packs `IV || ciphertext || tag`. Real systems should explicitly define:
 
-- **Version** của envelope và thuật toán/parameters được hỗ trợ.
-- **Key identifier** để tìm đúng khóa trong KMS khi key rotation.
-- Kích thước IV/tag và cách parse; giới hạn chiều dài trước khi cấp phát.
-- **AAD** ràng buộc bản ghi, tenant, mục đích sử dụng, schema version.
-- Cơ chế bảo đảm **nonce uniqueness** với cùng key, số lượng bản mã mỗi key.
-- Quy tắc xử lý thất bại: không tiết lộ nội dung/secret hoặc phân biệt quá chi tiết cho attacker qua thông báo lỗi.
-- Quyền truy cập tới KMS, logging/monitoring, backup và chính sách xóa khóa.
+- Envelope **version** and supported algorithms/parameters.
+- **Key identifier** to locate the right key in KMS across key rotations.
+- IV/tag sizes and parsing rules; length bounds prior to allocation.
+- **AAD** binding the record, tenant, usage purpose, and schema version.
+- Guarantees for **nonce uniqueness** per key and ciphertext count limits per key.
+- Failure handling rules: never leak contents/secrets or detailed crypto oracle distinctions to attackers via error messages.
+- KMS access control, logging/monitoring, backups, and key deletion policies.
 
-Ví dụ tự viết chỉ để học nguyên tắc, **không nên coi là thư viện mã hóa hoàn chỉnh**.
+Hand-written examples teach principles only and **should not be treated as a complete cryptographic library**.
 
-## 10. Base64 trong HTTP Basic Authorization
+## 10. Base64 in HTTP Basic Authorization
 
-Header Basic Authorization có thể biểu diễn cặp `username:password` dưới dạng Base64, ví dụ:
+HTTP Basic Authorization headers encode a `username:password` pair in Base64, e.g.:
 
 ~~~text
-Authorization: Basic <chuỗi Base64 của "user:password">
+Authorization: Basic <Base64 string of "user:password">
 ~~~
 
-Đây là **cú pháp minh họa**, không phải header chứa credential thật. Một attacker có thể decode value từ header nếu bắt được nó. Vì vậy HTTP Basic phải được sử dụng trên **HTTPS/TLS** và cần cơ chế kiểm soát credential phù hợp.
+This is **illustrative syntax**, not a header holding real credentials. Anyone intercepting it can decode the header value. Therefore HTTP Basic must run over **HTTPS/TLS** alongside appropriate credential controls.
 
-**HTTPS/TLS mới bảo vệ việc truyền tải**, không phải Base64. Kể cả khi có TLS, đừng ghi nguyên header Authorization vào logs, error traces, analytics, hoặc gửi cho domain không tin cậy. Với hệ thống cần xác thực hiện đại, cân nhắc session/OAuth/OIDC phù hợp thay vì gửi user password ở mọi request nếu có lựa chọn tốt hơn.
+**HTTPS/TLS protects transport**, not Base64. Even with TLS, never write raw `Authorization` headers into logs, error traces, analytics, or send them to untrusted domains. For modern authentication systems, consider session/OAuth/OIDC rather than transmitting user passwords on every request when better options fit.
 
-### 10.1. Đừng nhầm URL-safe encoding với HTTPS
+### 10.1. Do Not Confuse URL-Safe Encoding with HTTPS
 
-`Base64.getUrlEncoder()` chỉ thay alphabet để tránh `+` và `/` ở dữ liệu đã encode. Nó **không tạo TLS tunnel**, không chứng thực server, không che query string khỏi log hoặc lịch sử trình duyệt. URL-safe chỉ nói về **tính tương thích khi biểu diễn**, không phải tính bảo mật.
+`Base64.getUrlEncoder()` only swaps the alphabet to avoid `+` and `/` in encoded data. It **does not create a TLS tunnel**, does not authenticate the server, and does not hide query strings from logs or browser history. URL-safe concerns **representation compatibility**, not security.
 
-## 11. JWT, cookies và các chuỗi “trông bí mật”
+## 11. JWTs, Cookies, and "Secret-Looking" Strings
 
-Một chuỗi có nhiều dấu chấm và các đoạn Base64url thường khiến người mới học nghĩ rằng nội dung đã được giấu. Với JWT dùng **JWS**, header/payload có thể decode để đọc claims mà không cần secret. Mục tiêu của chữ ký nằm ở việc **xác minh claims chưa bị sửa và được ký bởi khóa tin cậy**.
+A dot-separated string of Base64url segments often tricks beginners into thinking its contents are hidden. In a **JWS**-based JWT, header and payload can be decoded to read claims without any secret. The signature's purpose is **verifying that claims have not been tampered with and were signed by a trusted key**.
 
-Các quy tắc:
+Rules:
 
-1. **Không lưu secret trong JWT payload mà mong Base64url giấu nó.**
-2. **Không tin `role`/`scope` chỉ vì parse JSON thành công.** Phải xác minh chữ ký hoặc MAC theo implementation tin cậy, whitelist thuật toán, issuer, audience, expiration và những điều kiện liên quan.
-3. **Không tự implement JWT validation bằng vài dòng Base64 decoding.** Dùng thư viện được duy trì và cấu hình an toàn.
-4. **Không đồng nhất chữ ký với encryption.** JWS payload thường đọc được; nếu cần bí mật, dùng JWE hoặc token opaque và lưu thông tin nhạy cảm ở server.
-5. **Không đặt token trong URL nếu có thể tránh**, vì URL dễ lọt vào history, referrer, analytics và logs; tuân thủ best practices giao thức.
+1. **Never store secrets in a JWT payload expecting Base64url to hide them.**
+2. **Never trust `role`/`scope` merely because JSON parses cleanly.** Verify the signature or MAC using a trusted library, allowlist algorithms, and check issuer, audience, expiration, and relevant claims.
+3. **Never roll your own JWT validation with a few lines of Base64 decoding.** Use a maintained, safely configured library.
+4. **Never equate signatures with encryption.** JWS payloads are readable; if confidentiality is required, use JWE or an opaque token storing sensitive state server-side.
+5. **Avoid putting tokens in URLs whenever possible**, as URLs leak into history, referrers, analytics, and logs; follow protocol best practices.
 
-**Cookie** có thể được Base64-encode hoặc serialize theo nhiều cách. Chỉ có dạng Base64 không làm cookie chống sửa. Các thuộc tính `Secure`, `HttpOnly`, `SameSite`, session binding, signature/encryption và CSRF policy giải quyết các rủi ro khác nhau; không thay thế lẫn nhau.
+**Cookies** can be Base64-encoded or serialized in many ways. Base64 format alone does not make a cookie tamper-proof. `Secure`, `HttpOnly`, `SameSite`, session binding, signature/encryption, and CSRF policies address distinct risks and cannot substitute for one another.
 
-## 12. Những lỗi nghiêm trọng khi nhầm Base64 với bảo mật
+## 12. Severe Mistakes When Confusing Base64 with Security
 
-### Lỗi 1 — Lưu mật khẩu dưới dạng Base64
+### Mistake 1 — Storing Passwords in Base64
 
 ~~~java
 String stored = Base64.getEncoder().encodeToString(
     password.getBytes(StandardCharsets.UTF_8));
 ~~~
 
-Đây là **phản ví dụ**, không dùng trong sản phẩm. Ai lấy được `stored` có thể decode ra password nguyên văn. Cần password hashing hiện đại với salt và cost theo hướng dẫn OWASP.
+This is a **counter-example**; never use it in production. Anyone obtaining `stored` decodes the original password directly. Use modern password hashing with salts and cost per OWASP guidelines.
 
-### Lỗi 2 — “Mã hóa hai/ba lần” bằng Base64
+### Mistake 2 — "Double/Triple Encryption" with Base64
 
 ~~~text
 plaintext -> Base64 -> Base64 -> Base64
 ~~~
 
-Tất cả các bước đều đảo ngược được công khai. Lặp lại không thêm khóa hay thuộc tính mật mã; chỉ làm output dài hơn và khó đọc bằng mắt.
+Every step is publicly reversible. Repeating adds neither keys nor cryptographic strength; it merely bloats output and obscures readability to the eye.
 
-### Lỗi 3 — Xem việc decode thành công là xác minh dữ liệu
+### Mistake 3 — Treating Decode Success as Data Verification
 
-Decoder chỉ kiểm tra **cú pháp encoding**, không xác minh nguồn dữ liệu. Một chuỗi Base64 hợp lệ vẫn có thể chứa dữ liệu giả mạo hoặc payload độc hại. Sau decode vẫn phải validate schema, độ dài, kiểu, quyền và provenance.
+Decoders check **encoding syntax**, not data trustworthiness. A valid Base64 string can still carry forged claims or malicious payloads. After decoding, validate schema, length, type, permissions, and provenance.
 
-### Lỗi 4 — Dùng hash công khai như HMAC
+### Mistake 4 — Using a Public Hash Like an HMAC
 
 ~~~text
-body + SHA-256(body)   không đủ bảo đảm body do bên tin cậy gửi.
+body + SHA-256(body)   is not enough to prove a trusted sender sent the body.
 ~~~
 
-Attacker có thể sửa body rồi tính lại SHA-256. Với integrity/authenticity chống giả mạo, cần **keyed MAC** hoặc chữ ký số, hoặc AEAD nếu cần cả bảo mật nội dung.
+An attacker can alter the body and recompute SHA-256. For tamper-resistant integrity/authenticity, use a **keyed MAC** or digital signature, or AEAD if confidentiality is also required.
 
-### Lỗi 5 — Dùng SHA-256 thuần để lưu mật khẩu
+### Mistake 5 — Using Bare SHA-256 to Store Passwords
 
-SHA-256 nhanh khiến attacker thử nhiều giả thuyết mật khẩu với chi phí thấp. Chọn Argon2id/scrypt/PBKDF2 phù hợp, salt mỗi mật khẩu, cost đủ mạnh và chính sách chống brute force ở tầng đăng nhập.
+SHA-256 is fast, letting attackers test huge numbers of guesses cheaply. Choose Argon2id/scrypt/PBKDF2 appropriately, salt each password, set strong cost factors, and enforce login brute-force protections.
 
-### Lỗi 6 — Dùng AES ở chế độ không có xác thực mà tưởng có integrity
+### Mistake 6 — Using Unauthenticated AES Modes Thinking Integrity Is Included
 
-Không phải mode nào của AES cũng cho authentication. **AES-GCM** khi dùng đúng giúp kiểm tra tag; tự dùng AES-ECB là thiết kế không phù hợp cho dữ liệu thông thường. Với mode không có authentication, phải có phương án xác thực tách biệt được thiết kế chính xác. Tránh phát minh giao thức mật mã riêng.
+Not every AES mode provides authentication. **AES-GCM** verifies a tag when used properly; bare AES-ECB is unsuitable for general data. With unauthenticated modes, an explicit separate authentication scheme designed properly is mandatory. Avoid inventing custom crypto protocols.
 
-### Lỗi 7 — Dùng lại IV/nonce trong AES-GCM
+### Mistake 7 — Reusing IVs/Nonces in AES-GCM
 
-Dùng lại IV với cùng key có thể phá nghiêm trọng tính bảo mật/xác thực. Dùng `SecureRandom` hoặc chính sách nonce uniqueness được kiểm chứng; lưu/đưa nonce cùng ciphertext (nonce thường không cần bí mật) và quản lý lifecycle key.
+Reusing an IV with the same key can catastrophically break confidentiality and authenticity. Use `SecureRandom` or a verified nonce-uniqueness scheme; transmit/store the nonce alongside ciphertext (nonces need not be secret) and manage key lifecycles.
 
-### Lỗi 8 — Hard-code AES/HMAC secret vào source code
+### Mistake 8 — Hard-Coding AES/HMAC Secrets in Source Code
 
-Secret trong repository, cấu hình công khai hoặc log dễ rò rỉ. Quản lý bằng KMS/secret manager hoặc cơ chế an toàn phù hợp; có rotation, access control và audit.
+Secrets in repositories, public configs, or logs leak easily. Manage them via KMS/secret managers with rotation, access controls, and auditing.
 
-### Lỗi 9 — Mã hóa dữ liệu nhưng đưa key cùng ciphertext ở một nơi không bảo vệ
+### Mistake 9 — Encrypting Data Yet Storing the Key Next to Ciphertext Unprotected
 
-Nếu attacker có cả ciphertext và key giải mã, encryption mất ý nghĩa. Key phải được quản lý qua một trust boundary thích hợp; thiết kế tách key khỏi data ở mức phù hợp theo threat model.
+If an attacker obtains both ciphertext and decryption key, encryption is pointless. Keys must be isolated behind proper trust boundaries according to the threat model.
 
-### Lỗi 10 — Đánh đồng Base64url với URL percent-encoding
+### Mistake 10 — Equating Base64url with URL Percent-Encoding
 
-Base64url cho **dữ liệu biểu diễn** dễ dùng trong URL, không tự encode cấu trúc URL. Query parameter, Unicode path, reserved characters và delimiter vẫn cần xử lý đúng theo URI/HTTP API.
+Base64url formats **encoded data** safely for URLs without encoding URL structure itself. Query parameters, Unicode paths, reserved characters, and delimiters still need proper URI/HTTP API handling.
 
-### Lỗi 11 — Dùng MIME decoder như validator nghiêm ngặt
+### Mistake 11 — Using the MIME Decoder as a Strict Validator
 
-MIME decoder có thể bỏ qua các ký tự không thuộc Base64 alphabet. Với input bảo mật, nếu giao thức yêu cầu strict/canonical encoding, phải chọn decoder và bước validation phù hợp.
+MIME decoder skips characters outside the Base64 alphabet. For security inputs requiring strict/canonical encoding, select the strict decoder and validation steps.
 
-### Lỗi 12 — Không giới hạn kích thước input Base64
+### Mistake 12 — Leaving Base64 Input Size Unbounded
 
-Một string Base64 khổng lồ có thể buộc server cấp phát nhiều byte khi decode, làm tăng tải CPU và bộ nhớ. Đặt **giới hạn chiều dài đầu vào**, kích thước output, timeout và quota trước khi decode/lưu/parse. Đừng dựa chỉ vào việc decoder ném IllegalArgumentException.
+A massive Base64 string can force the server to allocate huge decoded byte arrays, spiking CPU and memory. Enforce **input length limits**, output size caps, timeouts, and quotas before decoding/storing/parsing. Never rely solely on the decoder throwing `IllegalArgumentException`.
 
-### Lỗi 13 — Đưa binary bất kỳ qua String UTF-8 trước khi Base64
+### Mistake 13 — Passing Arbitrary Binary Through a UTF-8 String Before Base64
 
 ~~~java
-// PHẢN VÍ DỤ cho byte tùy ý:
+// COUNTER-EXAMPLE for arbitrary bytes:
 String damaged = new String(binary, StandardCharsets.UTF_8);
 byte[] roundTrip = damaged.getBytes(StandardCharsets.UTF_8);
 ~~~
 
-Nếu `binary` có các chuỗi byte UTF-8 không hợp lệ, quá trình chuyển sang String có thể thay byte, dẫn tới dữ liệu không còn nguyên vẹn. Encode **byte[] trực tiếp** bằng Base64.
+If `binary` contains invalid UTF-8 sequences, converting to `String` replaces bytes and corrupts data. Encode **`byte[]` directly** with Base64.
 
-### Lỗi 14 — Không chỉ định charset
+### Mistake 14 — Failing to Specify a Charset
 
-`getBytes()`/`new String(bytes)` không chỉ định charset có thể phụ thuộc default charset của runtime, đặc biệt khi ứng dụng chạy trên nhiều phiên bản Java hoặc OS. Chọn `StandardCharsets.UTF_8` rõ ràng.
+`getBytes()`/`new String(bytes)` without a charset can depend on the runtime's default charset, especially across Java versions or OSes. Specify `StandardCharsets.UTF_8` explicitly.
 
-### Lỗi 15 — Coi dấu `=` là tín hiệu mã hóa bảo mật
+### Mistake 15 — Treating `=` as a Security Encryption Signal
 
-Dấu `=` chỉ là padding theo cấu trúc encoding. Bỏ padding với `withoutPadding` không làm dữ liệu khó giải mã, và không phải chữ ký.
+`=` is purely structural padding. Stripping padding with `withoutPadding` does not make data harder to decode and is not a signature.
 
-### Lỗi 16 — Thay Basic bằng URL encoder rồi vẫn dùng Basic decoder
+### Mistake 16 — Switching Basic to URL Encoder While Keeping the Basic Decoder
 
-Các byte có index 62/63 dùng ký tự `+`/`/` trong Basic nhưng `-`/`_` trong URL-safe. Phải dùng cặp encoder/decoder tương ứng theo schema.
+Indices 62/63 use `+`/`/` in Basic vs. `-`/`_` in URL-safe. Always pair matching encoder/decoder variants per schema.
 
-### Lỗi 17 — So Base64 text để chứng minh hai plaintext khác nhau
+### Mistake 17 — Comparing Base64 Text to Prove Two Plaintexts Differ
 
-Dạng Basic/MIME/Base64url, padding/không padding và cách xử lý whitespace có thể tạo **những biểu diễn khác nhau cho cùng byte**. Nếu cần so dữ liệu gốc, decode theo giao thức rồi so byte và xác minh chữ ký/MAC trước khi tin. Nếu cần canonical token serialization, định nghĩa và enforce một dạng duy nhất.
+Basic/MIME/Base64url, padded/unpadded forms, and whitespace handling create **different text representations for identical bytes**. To compare underlying data, decode per protocol, compare bytes, and verify signatures/MACs before trusting. If canonical token serialization is needed, define and enforce one canonical format.
 
-### Lỗi 18 — In ciphertext hoặc token ra log vì nghĩ không đọc được
+### Mistake 18 — Printing Ciphertext or Tokens in Logs Thinking They Are Unreadable
 
-Ciphertext có thể cần policy bảo vệ riêng; token access còn có thể dùng để xác thực như bearer token ngay cả khi bên đọc không biết plaintext. Đừng log secret, raw Authorization header, private key hoặc token. Base64 không phải redaction.
+Ciphertexts may have confidentiality policies of their own; access tokens act as bearer credentials even when logs do not reveal plaintext. Never log secrets, raw `Authorization` headers, private keys, or tokens. Base64 is not redaction.
 
-### Lỗi 19 — Bỏ qua lỗi xác thực GCM
+### Mistake 19 — Ignoring GCM Authentication Failures
 
-`AEADBadTagException` báo ciphertext/tag/AAD/key không xác minh được. Đừng catch rồi trả plaintext chưa xác thực hoặc “tiếp tục dùng một phần dữ liệu”. Decrypt AEAD **phải thành công hoàn chỉnh** trước khi tin nội dung.
+`AEADBadTagException` means ciphertext, tag, AAD, or key failed verification. Never catch it and return unauthenticated plaintext or "keep using partial data." AEAD decryption **must succeed completely** before trusting content.
 
-### Lỗi 20 — Mất metadata của AES-GCM envelope
+### Mistake 20 — Losing AES-GCM Envelope Metadata
 
-Base64 chỉ lưu byte; nếu không lưu hoặc truyền đúng IV, tag length, key ID/version và AAD context, receiver không thể decrypt/verify chính xác. Không phải decoder Base64 tự biết khóa hoặc kiểu cipher.
+Base64 only stores bytes; without persisting or transmitting IV, tag length, key ID/version, and AAD context accurately, the receiver cannot decrypt/verify. Base64 decoders do not magically know keys or cipher modes.
 
-### Lỗi 21 — Tưởng mã hóa dữ liệu giải quyết luôn authorization
+### Mistake 21 — Assuming Data Encryption Solves Authorization
 
-AES-GCM bảo vệ confidentiality/integrity khi dùng đúng, nhưng người đã được cấp key hoặc quyền truy cập vẫn cần được kiểm soát **ai được đọc record nào**. Access control, key authorization, audit và TLS không bị thay thế bởi việc tất cả giá trị đều là ciphertext.
+AES-GCM protects confidentiality/integrity when used correctly, yet parties granted keys or access still need enforcement of **who may read which record**. Access control, key authorization, auditing, and TLS are not replaced merely because stored fields are ciphertext.
 
-### Lỗi 22 — Dùng thông báo lỗi giải mã làm oracle
+### Mistake 22 — Turning Decryption Errors Into an Oracle
 
-Không trả thông tin chi tiết không cần thiết để attacker phân biệt nguyên nhân thất bại; thống nhất error handling, giới hạn retry, log nội bộ có kiểm soát và không leak secret/crypto parameters nhạy cảm qua response.
+Never return unnecessary details letting attackers distinguish failure causes; standardize error handling, rate-limit retries, log internally under access control, and never leak secrets or crypto parameters in responses.
 
-## 13. Hướng dẫn chọn encoding trên API và trong database
+## 13. Guidance on Choosing Encoding in APIs and Databases
 
-### JSON REST nhận byte[]
-Nếu API dùng JSON text và không hỗ trợ nhị phân trực tiếp, có thể quy định:
+### JSON REST Accepting `byte[]`
+
+If an API uses text JSON and cannot send raw binary directly, it may specify:
 
 ~~~json
 {
@@ -844,84 +845,87 @@ Nếu API dùng JSON text và không hỗ trợ nhị phân trực tiếp, có t
 }
 ~~~
 
-Đây là **JSON minh họa**, chuỗi content được viết rút gọn để giải thích schema, không phải file PDF hoàn chỉnh. Bên nhận phải giới hạn kích thước, validate định dạng, decode, xác minh file type bằng nội dung/tập luật và lưu xử lý an toàn. Trường `content` Base64 **không bảo mật file**; HTTPS/TLS bảo vệ transport, còn data-at-rest encryption/authorization tùy threat model.
+This is **illustrative JSON**, with `content` truncated to show the schema, not a full PDF file. Receivers must cap sizes, validate format, decode, verify file type by content/rules, and store/process safely. The Base64 `content` field **does not secure the file**; HTTPS/TLS protects transport, while at-rest encryption and authorization depend on the threat model.
 
-### Database lưu binary
-Nếu DB có cột `BLOB`/`VARBINARY` hoặc cơ chế binary tương ứng, thường có thể lưu **byte gốc** để tránh overhead Base64. Nếu phải lưu text, Base64 là lựa chọn serialization; **đừng coi cột Base64 là cột đã mã hóa bảo mật**. Với dữ liệu nhạy cảm, phải thiết kế encryption at rest/column-level encryption và key management riêng.
+### Storing Binary in Databases
 
-### Trường hợp file cấu hình
-Một tệp YAML/JSON có string Base64 của API key vẫn **chứa secret thật**, không an toàn để commit vào git. Chỉ chuyển secret thành ký tự ASCII không làm mất khả năng giải mã. Dùng secret manager hoặc hệ quản lý cấu hình bí mật, và loại secret khỏi log/error reporting.
+If a DB provides `BLOB`/`VARBINARY` or binary columns, you can usually store **raw bytes** directly to avoid Base64 bloat. If text storage is forced, Base64 is a serialization option; **never treat a Base64 column as encrypted**. Sensitive data requires separate at-rest/column encryption and key management.
 
-### Hệ thống gửi message
-Nếu message broker truyền byte, gửi byte khi schema cho phép. Nếu schema dùng text, Base64 có thể tiện lợi nhưng tốn kích thước. Với message cần chống giả mạo giữa các service, dùng HMAC/signature hoặc AEAD theo trust boundaries; broker TLS và access control vẫn cần được cấu hình.
+### Configuration Files
 
-## 14. Phân biệt hashing, HMAC và password hashing bằng câu hỏi thiết kế
+A YAML/JSON file containing a Base64-encoded API key **still holds the real secret** and is unsafe to commit to git. Converting a secret into ASCII characters does not stop anyone from decoding it. Use a secret manager or secure configuration store, and scrub secrets from logs and error reports.
 
-Hãy hỏi **mục tiêu của dữ liệu** trước khi chọn API:
+### Messaging Systems
 
-1. **Cần đổi byte sang text để vận chuyển?** `Base64`.
-2. **Cần phục hồi plaintext nhưng không cho người không có khóa đọc?** Mã hóa bảo mật, thường **AEAD** như AES-GCM.
-3. **Cần kiểm tra nội dung thay đổi trong môi trường tin cậy, không cần secret?** SHA-256 digest có thể phù hợp.
-4. **Cần chống attacker sửa dữ liệu khi hai bên có shared secret?** HMAC.
-5. **Cần bên xác minh không nắm khóa ký?** Chữ ký số và quản lý public key/certificate.
-6. **Cần lưu password để kiểm tra đăng nhập?** Password hashing/KDF có salt, cost, và defense-in-depth chống brute force.
-7. **Cần bảo vệ truyền dữ liệu giữa browser và server?** HTTPS/TLS đúng cấu hình.
-8. **Cần kiểm tra người dùng được phép làm gì?** Authorization ở backend, không phải Base64.
+If a message broker supports binary payloads, send bytes when the schema permits. If text schemas are required, Base64 works at the cost of extra size. For tamper-resistant inter-service messages, use HMAC/signatures or AEAD per trust boundaries; broker TLS and access controls must still be configured.
 
-Không có API đơn lẻ đáp ứng mọi mục tiêu. Ví dụ một API lưu thông tin khách hàng có thể cần **TLS khi truyền**, **AEAD khi lưu**, **IAM/authorization khi truy cập**, và **Base64url chỉ khi đóng gói dữ liệu nhị phân trong một trường text**.
+## 14. Distinguishing Hashing, HMAC, and Password Hashing via Design Questions
 
-## 15. Checklist code review
+Ask **what the data's goal is** before picking an API:
 
-- [ ] Mọi chỗ ghi “encrypt bằng Base64” đã được sửa thành “Base64 encoding” chưa?
-- [ ] Có bất kỳ mật khẩu/token/secret nào chỉ được Base64-encode trước khi lưu hoặc log không?
-- [ ] Mục tiêu chính là transport, confidentiality, integrity, authenticity, password verifier hay authorization?
-- [ ] Đã chọn đúng Basic, URL-safe hay MIME và decoder tương ứng chưa?
-- [ ] Có quy tắc padding/canonicalization rõ khi giao thức yêu cầu không?
-- [ ] Có dùng `StandardCharsets.UTF_8` tường minh khi chuyển String/byte không?
-- [ ] Dữ liệu binary có được encode trực tiếp từ `byte[]`, tránh round-trip qua String không phù hợp không?
-- [ ] Input Base64 không tin cậy có giới hạn kích thước và xử lý `IllegalArgumentException` không?
-- [ ] Có tránh MIME decoder permissive khi cần strict validation không?
-- [ ] Nếu dữ liệu chứa quyền hạn/giá trị nhạy cảm do client cung cấp, server đã xác thực và phân quyền độc lập chưa?
-- [ ] Nếu cần encryption, đang dùng primitive AEAD được hỗ trợ và quản lý key không?
-- [ ] AES-GCM nonce có độc nhất theo key, IV mới đúng cách, tag được xác minh đầy đủ chưa?
-- [ ] AAD có ràng buộc đúng record/tenant/type/version theo policy chưa?
-- [ ] Envelope có version/key ID/nonce/tag format rõ và khả năng key rotation không?
-- [ ] Không in raw key, access token, password, Authorization header hoặc ciphertext nhạy cảm ra log chứ?
-- [ ] Nếu dùng hash để bảo đảm integrity chống attacker, có cần HMAC/chữ ký số thay vì SHA-256 public không?
-- [ ] Nếu lưu password, có salt riêng, thuật toán memory-hard/work factor phù hợp theo OWASP không?
-- [ ] JWT/JWS có được verify signature, issuer, audience, expiry, algorithm allowlist bằng thư viện phù hợp không?
-- [ ] Có phân biệt Base64url với TLS và với URL percent-encoding không?
-- [ ] Có test input rỗng, Unicode, byte tùy ý, padding, malformed alphabet và token bị sửa không?
-- [ ] Có kiểm tra rằng decrypt AEAD thất bại khi tag/AAD sai, không bao giờ dùng plaintext chưa xác thực không?
-- [ ] Có xem xét replay, timeout, rate limits và threat model ngoài phạm vi Base64 không?
+1. **Need bytes encoded as text for transport?** `Base64`.
+2. **Need recoverable plaintext unreadable without a key?** Cryptographic encryption, typically **AEAD** like AES-GCM.
+3. **Need corruption detection in a trusted environment without a secret?** SHA-256 digest may fit.
+4. **Need tamper protection when two parties share a secret?** HMAC.
+5. **Need verifiers who do not hold the signing key?** Digital signatures with public key/certificate management.
+6. **Need to store passwords for login checks?** Salted, cost-tuned password hashing/KDF plus defense-in-depth against brute force.
+7. **Need transport security between browser and server?** Properly configured HTTPS/TLS.
+8. **Need to check what actions a user is allowed to perform?** Backend authorization, not Base64.
 
-## 16. Tổng kết và nguyên tắc ghi nhớ
+No single API satisfies every goal. For instance, an API storing customer records may need **TLS in transit**, **AEAD at rest**, **IAM/authorization on access**, and **Base64url only when packing binary bytes into a text field**.
 
-**Base64 là encoding — không phải encryption.** Nó có thể biến một mảng byte thành chuỗi dễ gửi trong JSON/email/URL, nhưng **không giữ bí mật**, **không ngăn sửa dữ liệu**, **không xác minh người gửi** và **không cấp quyền truy cập**.
+## 15. Code Review Checklist
 
-**Encryption** như AES-GCM dùng khóa và nonce phù hợp để bảo vệ bí mật nội dung, đồng thời dùng authentication tag để phát hiện sửa đổi. **Hashing** là một chiều nhưng SHA-256 công khai không tự xác thực nguồn gửi và không phù hợp để lưu mật khẩu. **HMAC/chữ ký số** giúp xác minh thông điệp theo mô hình khóa; **password hashing** cần salt và cost riêng; **TLS** bảo vệ kênh truyền.
+- [ ] Have all references to "encrypt with Base64" been corrected to "Base64 encoding"?
+- [ ] Are any passwords, tokens, or secrets merely Base64-encoded before storage or logging?
+- [ ] Is the primary goal clearly identified as transport, confidentiality, integrity, authenticity, password verification, or authorization?
+- [ ] Are Basic, URL-safe, or MIME variants and their matching decoders selected properly?
+- [ ] Are explicit padding/canonicalization rules enforced where required by the protocol?
+- [ ] Is `StandardCharsets.UTF_8` used explicitly when converting between `String` and bytes?
+- [ ] Are binary payloads encoded directly from `byte[]`, avoiding improper `String` round-trips?
+- [ ] Do untrusted Base64 inputs enforce size limits and handle `IllegalArgumentException`?
+- [ ] Is the permissive MIME decoder avoided when strict validation is required?
+- [ ] If client-supplied data carries roles or sensitive values, does the server authenticate and authorize independently?
+- [ ] When encryption is needed, are supported AEAD primitives and proper key management used?
+- [ ] Are AES-GCM nonces unique per key, IVs freshly generated, and authentication tags fully verified?
+- [ ] Does AAD bind record/tenant/type/version per policy?
+- [ ] Does the envelope specify version/key ID/nonce/tag layout and support key rotation?
+- [ ] Are raw keys, access tokens, passwords, `Authorization` headers, and sensitive ciphertexts kept out of logs?
+- [ ] When integrity must resist attackers, are HMAC/digital signatures used instead of bare public SHA-256?
+- [ ] When storing passwords, are unique salts and memory-hard/work-factor algorithms used per OWASP?
+- [ ] Are JWT/JWS signatures, issuer, audience, expiration, and algorithm allowlists verified using a trusted library?
+- [ ] Are Base64url, TLS, and URL percent-encoding kept clearly distinct?
+- [ ] Are empty inputs, Unicode, arbitrary bytes, padding, malformed alphabets, and tampered tokens tested?
+- [ ] Is it verified that AEAD decryption fails on bad tags/AAD and never returns unauthenticated plaintext?
+- [ ] Are replay, timeouts, rate limits, and threat models beyond Base64 considered?
 
-Một workflow đúng thường là:
+## 16. Summary and Key Principles
+
+**Base64 is encoding—not encryption.** It turns a byte array into a string easy to transmit in JSON/email/URLs, yet **does not keep data secret**, **does not prevent tampering**, **does not authenticate senders**, and **does not grant authorization**.
+
+**Encryption** such as AES-GCM uses keys and proper nonces to protect confidentiality while verifying integrity via authentication tags. **Hashing** is one-way, yet public SHA-256 does not authenticate senders and is unsuitable for passwords. **HMAC/digital signatures** verify messages under key models; **password hashing** requires dedicated salts and cost factors; **TLS** protects transport channels.
+
+A sound workflow is typically:
 
 ~~~text
-1. Xác định mục tiêu bảo mật hoặc tương thích transport.
-2. Dùng primitive bảo mật phù hợp nếu cần.
-3. Chỉ Base64-encode BYTE OUTPUT của primitive khi giao thức cần TEXT.
-4. Khi nhận: Base64 decode -> verify/decrypt -> validate -> authorize.
-5. Không tin dữ liệu chỉ vì nó giải mã Base64 thành công.
+1. Identify the security or transport-compatibility goal.
+2. Apply appropriate cryptographic primitives if needed.
+3. Base64-encode ONLY the BYTE OUTPUT of primitives when the protocol needs TEXT.
+4. On receipt: Base64 decode -> verify/decrypt -> validate -> authorize.
+5. Never trust data merely because Base64 decoding succeeded.
 ~~~
 
-Trong Java hiện đại, `java.util.Base64` vẫn là công cụ đúng cho bước **biểu diễn dữ liệu**, còn mật mã bảo vệ dữ liệu dùng `javax.crypto`, TLS và những thư viện/hệ quản lý khóa được duy trì. **Học cách phân biệt mục đích của từng bước là quan trọng hơn việc ghi nhớ một phương thức encode.**
+In modern Java, `java.util.Base64` remains the right tool for **data representation**, while cryptographic data protection uses `javax.crypto`, TLS, and maintained libraries/key management systems. **Learning to distinguish the purpose of each step matters far more than memorizing an encode method.**
 
-## Tài liệu chính thức và hướng dẫn bảo mật
+## Official Documentation and Security Guides
 
 - [Oracle Java SE 26 — Base64: Basic, URL-safe, MIME, Encoder/Decoder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Base64.html)
 - [Oracle Java SE 26 — Base64.Encoder, withoutPadding](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Base64.Encoder.html)
-- [Oracle Java SE 26 — Base64.Decoder, xử lý dữ liệu không hợp lệ](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Base64.Decoder.html)
+- [Oracle Java SE 26 — Base64.Decoder, handling invalid data](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Base64.Decoder.html)
 - [Oracle Java SE 26 — Cipher: AES/GCM/NoPadding, AEAD, updateAAD](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/Cipher.html)
-- [Oracle Java SE 26 — GCMParameterSpec: IV và authentication tag length](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/spec/GCMParameterSpec.html)
-- [Oracle Java SE 26 — MessageDigest: SHA-256 và isEqual](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/MessageDigest.html)
+- [Oracle Java SE 26 — GCMParameterSpec: IV and authentication tag length](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/spec/GCMParameterSpec.html)
+- [Oracle Java SE 26 — MessageDigest: SHA-256 and isEqual](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/MessageDigest.html)
 - [Oracle Java SE 26 — Mac: HmacSHA256](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/javax/crypto/Mac.html)
-- [OWASP Cryptographic Storage Cheat Sheet — AEAD, key management, tránh tự viết mật mã](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html)
-- [OWASP Password Storage Cheat Sheet — Argon2id, scrypt, PBKDF2, salts và cost](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+- [OWASP Cryptographic Storage Cheat Sheet — AEAD, key management, avoiding custom crypto](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html)
+- [OWASP Password Storage Cheat Sheet — Argon2id, scrypt, PBKDF2, salts, and cost](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 - [RFC 4648 — The Base16, Base32, and Base64 Data Encodings](https://www.rfc-editor.org/rfc/rfc4648)

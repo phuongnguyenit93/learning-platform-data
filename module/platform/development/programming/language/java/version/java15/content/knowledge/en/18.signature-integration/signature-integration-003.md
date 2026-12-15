@@ -1,22 +1,22 @@
-# Định danh khóa, phiên bản định dạng và đổi khóa trong tích hợp chữ ký số (Java 15+)
+# Key Identifiers, Format Versioning, and Key Rotation in Digital Signature Integration (Java 15+)
 
-## 1. Bài toán khi chữ ký số đi vào hệ thống thật
+## 1. The Real-World Problem When Signatures Enter Production
 
-Khi một ứng dụng ký một chuỗi byte, việc dùng `Signature.getInstance("Ed25519")`, `initSign(...)`, `update(...)` và `sign()` mới giải quyết **một nửa** bài toán. Hệ thống nhận còn cần biết:
+When an application signs a byte sequence, calling `Signature.getInstance("Ed25519")`, `initSign(...)`, `update(...)`, and `sign()` solves only **half** the problem. The receiving system also needs to know:
 
-1. **Khóa công khai nào** được phép xác minh chữ ký? Làm sao tìm đúng khóa khi ứng dụng có hàng chục hoặc hàng trăm khóa?
-2. **Phiên bản định dạng dữ liệu được ký** là phiên bản nào? Bên nhận diễn giải byte của message và header ra sao?
-3. **Thuật toán và biến thể chữ ký** là gì? Bên nhận có được phép tin giá trị `alg` do bên gửi tự khai báo không?
-4. Khi **xoay vòng khóa (key rotation / rollover)**, các chữ ký đã phát hành bằng khóa cũ được kiểm tra thế nào, và đến lúc nào mới ngừng chấp nhận chúng?
-5. Khi khóa bị **lộ hoặc thu hồi**, phải xử lý chữ ký cũ và chữ ký mới theo chính sách nào?
+1. **Which public key** is authorized to verify the signature? How do you locate the right key when the application manages dozens or hundreds of keys?
+2. **Which signed data format version** is being used? How does the receiver interpret message bytes and headers?
+3. **Which signature algorithm and variant** apply? Is the receiver allowed to trust an `alg` value self-declared by the sender?
+4. During **key rotation / rollover**, how are signatures issued under the old key verified, and when should acceptance stop?
+5. When a key is **compromised or revoked**, what policy governs old versus new signatures?
 
-Đây là bài về **tích hợp chữ ký**, chứ không chỉ về nguyên lý của EdDSA. Java 15 bổ sung Ed25519/Ed448 và các kiểu EdEC thông qua JEP 339; các API JCA này vẫn còn hiệu lực trong Java hiện hành. Khái niệm định danh khóa, định dạng đã ký và vòng đời khóa cũng áp dụng cho các hệ thống ký số khác.
+This lesson focuses on **signature integration**, not solely EdDSA theory. Java 15 added Ed25519/Ed448 and EdEC types via JEP 339; these JCA APIs remain current in modern Java. The concepts of key identification, signed format versioning, and key lifecycle apply to other digital signature systems as well.
 
-**Nguyên tắc cốt lõi:** bên nhận chỉ nên dùng **public key đã có trong một tập khóa đáng tin**, được đối chiếu theo `kid` và chính sách thuật toán; tuyệt đối không lấy một public key tùy ý mà kẻ gửi kèm rồi kết luận chữ ký xác minh đúng tức là đã xác thực người gửi.
+**Core principle:** the receiver must use only **a public key already present in a trusted key set**, matched by `kid` and algorithm policy; never accept an arbitrary public key bundled by the sender and conclude that a passing signature check authenticates the sender.
 
-## 2. Ba chiều cần tách rõ: `kid`, `version` và `alg`
+## 2. Three Axes to Keep Separate: `kid`, `version`, and `alg`
 
-Một message đã ký có thể có cấu trúc khái niệm:
+A signed message can conceptually look like:
 
 ~~~text
 {
@@ -28,49 +28,49 @@ Một message đã ký có thể có cấu trúc khái niệm:
 }
 ~~~
 
-Đây là **mô hình minh họa**; nó không phải JSON Web Signature (JWS) hoàn chỉnh và chưa phải wire format sẵn dùng. Nếu triển khai JSON/JWS/COSE chính thức, phải tuân thủ toàn bộ chuẩn đó.
+This is an **illustrative model**; it is not a complete JSON Web Signature (JWS) and not a production-ready wire format. If implementing formal JSON/JWS/COSE, adhere to the full standard.
 
-| Trường | Mục đích | Có đổi khi đổi khóa? | Quy tắc |
+| Field | Purpose | Changes on key rotation? | Rule |
 | --- | --- | --- | --- |
-| `kid` — Key ID | Chọn bản ghi khóa công khai trong kho khóa tin cậy | **Thường có** | Không phải private key, không tự cấp quyền tin cậy |
-| `format` / `version` | Nêu cách parse và xây dựng dãy byte **được ký** | **Không nhất thiết** | Đổi khi format/canonicalization/protocol thật sự thay đổi |
-| `alg` | Nêu thuật toán hoặc profile ký, như Ed25519/Ed448 | Có thể có | Phải khớp với chính sách và public key tin cậy |
-| `payload` | Nội dung cần xác thực | Theo mỗi thông điệp | Phải giữ byte chính xác; không ký “nội dung nhìn giống nhau” |
-| `signature` | Chữ ký trên dãy byte được quy định | Theo mỗi lần ký/message | Xác minh bằng khóa được phép và đúng thuật toán |
+| `kid` — Key ID | Selects the public key record from a trusted key store | **Usually yes** | Not a private key; does not grant trust by itself |
+| `format` / `version` | Specifies how to parse and construct the **signed** byte sequence | **Not necessarily** | Changes only when format/canonicalization/protocol actually changes |
+| `alg` | Identifies the signing algorithm or profile, e.g., Ed25519/Ed448 | Possibly | Must match policy and the trusted public key |
+| `payload` | Content to authenticate | Per message | Must preserve exact bytes; do not sign "visually similar content" |
+| `signature` | Signature over the specified byte sequence | Per signing operation/message | Verified with an authorized key and correct algorithm |
 
-**Không trộn lẫn ba trục:**
+**Do not conflate the three axes:**
 
-- **Rotation khóa**: khóa A (Ed25519) → khóa B (Ed25519 hoặc Ed448). `kid` đổi; `format=SIG1` có thể vẫn giữ nguyên.
-- **Nâng format**: `SIG1` → `SIG2` do thay byte encoding, canonicalization hoặc trường dữ liệu. Có thể vẫn dùng cùng khóa, nhưng phải quản lý được phiên bản và tính tương thích.
-- **Đổi thuật toán**: Ed25519 → Ed448. Đây là thay đổi profile mật mã, có thể đi cùng rotation nhưng **không tự buộc phải thay wire format** nếu format được thiết kế cho nhiều thuật toán.
+- **Key rotation**: key A (Ed25519) → key B (Ed25519 or Ed448). `kid` changes; `format=SIG1` can remain unchanged.
+- **Format upgrade**: `SIG1` → `SIG2` due to changes in byte encoding, canonicalization, or fields. The same key may still be used, but versioning and compatibility must be managed.
+- **Algorithm migration**: Ed25519 → Ed448. This is a cryptographic profile change; it may accompany rotation, yet **does not automatically require changing the wire format** if the format supports multiple algorithms.
 
-Điều này rất quan trọng khi có nhiều phiên bản ứng dụng chạy song song trong giai đoạn deploy.
+Keeping these separate is vital when multiple application versions run concurrently during deployments.
 
-## 3. `kid`: định danh khóa chứ không phải bằng chứng khóa đáng tin
+## 3. `kid`: A Key Identifier, Not Proof of Key Trustworthiness
 
-`kid` là chuỗi định danh giúp verifier **tìm khóa phù hợp**. RFC 7517 (JSON Web Key, mục 4.5) cho phép dùng `kid` để chọn khóa trong JWK Set khi rollover; **cấu trúc của giá trị `kid` không bị quy định cố định**, nhưng các khóa khác nhau nên có định danh khác nhau trong cùng phạm vi sử dụng.
+`kid` is an identifier string that helps the verifier **locate the right key**. RFC 7517 (JSON Web Key, Section 4.5) allows using `kid` to select keys in a JWK Set during rollover; **the structure of `kid` is not mandated**, though distinct keys should have distinct identifiers within the same usage scope.
 
-Có hai cách hay gặp:
+Two common approaches exist:
 
-### 3.1. ID do hệ thống quản lý cấp
+### 3.1. Management-system-assigned IDs
 
 ~~~text
 tenant-west:signing:2026-11
 tenant-west:signing:2027-02
 ~~~
 
-Giá trị là nhãn nghiệp vụ được cấp phát **duy nhất trong phạm vi trust domain**, ví dụ một issuer/tenant/ứng dụng. Phải lưu ánh xạ bền vững:
+Values are business labels allocated **uniquely within a trust domain**, such as an issuer/tenant/application. Maintain a durable mapping:
 
 ~~~text
 (issuer, kid) → publicKey, allowedAlgorithm, lifecycleStatus,
                 validFrom, validUntil, policyVersion
 ~~~
 
-Một `kid` **không đủ duy nhất toàn cầu** nếu mỗi tenant đều có `"key-1"`. Verifier cần biết **issuer/trust domain đã được xác thực hoặc được chọn theo đường truyền tin cậy** trước khi truy cập kho khóa.
+A `kid` is **not globally unique** if every tenant has `"key-1"`. The verifier must establish **an authenticated issuer/trust domain or one selected via a trusted channel** before querying the key store.
 
-### 3.2. ID dẫn xuất từ fingerprint public key
+### 3.2. IDs derived from a public key fingerprint
 
-Ví dụ trong bài dùng:
+The example in this lesson uses:
 
 ~~~java
 String kid = Base64.getUrlEncoder().withoutPadding()
@@ -79,53 +79,53 @@ String kid = Base64.getUrlEncoder().withoutPadding()
             .digest(publicKey.getEncoded()));
 ~~~
 
-Với public key Ed25519/Ed448 của provider phần mềm cho phép xuất khóa, `getEncoded()` thường là `SubjectPublicKeyInfo` (SPKI) DER, **không phải** raw public key 32/57 byte theo RFC 8032. SHA-256 trả 32 byte nên base64url **không padding** dài **43 ký tự**.
+For Ed25519/Ed448 public keys from software providers that allow export, `getEncoded()` typically returns `SubjectPublicKeyInfo` (SPKI) DER, **not** the raw 32/57-byte public key defined in RFC 8032. SHA-256 outputs 32 bytes, so unpadded base64url is **43 characters** long.
 
-**Các điều kiện cần hiểu:**
+**Conditions to understand:**
 
-- Fingerprint phải được tính trên **biểu diễn byte đã chuẩn hóa hoặc được quy định trước**, không lẫn giữa raw Ed25519 và SPKI DER.
-- Hai đối tượng khóa toán học tương đương có thể có **biểu diễn khác nhau**; fingerprint trên định dạng khác nhau có thể khác nhau. Giao thức phải thống nhất định dạng.
-- Dùng **đầy đủ SHA-256** giúp giảm nguy cơ trùng ID; nếu rút ngắn fingerprint, phải đánh giá xác suất trùng và có cơ chế phát hiện xung đột.
-- Nếu provider/HSM không cho xuất public key theo định dạng này, dùng ID được cấp bởi hệ thống quản lý khóa, certificate ID hoặc phương án phù hợp **được xác thực**, không đoán ID từ một giá trị chưa có.
-- **`kid` dù là hash của public key vẫn không tự chứng minh đáng tin**. Một kẻ tấn công cũng có thể tự tạo cặp khóa, tự tính `kid` và tự ký. Chỉ chấp nhận khóa khi public key đã được đưa vào **trusted registry** theo quy trình được ủy quyền.
+- The fingerprint must be computed over a **standardized or predefined byte representation**, without mixing raw Ed25519 and SPKI DER.
+- Two mathematically equivalent key objects can have **different byte encodings**; fingerprints over different encodings will differ. The protocol must standardize the encoding.
+- Using the **full SHA-256** minimizes ID collision risk; if truncating fingerprints, evaluate collision probability and enforce collision detection.
+- If the provider/HSM does not permit exporting the public key in this form, use an ID assigned by the key management system, a certificate ID, or an **authenticated** alternative rather than guessing from missing values.
+- **`kid`—even when hashed from a public key—never proves trustworthiness on its own**. An attacker can also generate a key pair, compute its `kid`, and sign with it. Accept a key only after it has been enrolled into a **trusted registry** through an authorized process.
 
-**Không tái dùng `kid` cho một public key khác** trong cùng trust domain, kể cả khi khóa cũ đã bị thu hồi. Việc nhập khóa vào registry nên phát hiện ID trùng nhưng bytes không khớp và từ chối, để tránh thay thế khóa âm thầm.
+**Never reuse a `kid` for a different public key** within the same trust domain, even after the old key is revoked. Registry ingestion should detect duplicate IDs with mismatched bytes and reject them to prevent silent key substitution.
 
-## 4. Trust registry: dữ liệu nào cần nằm phía verifier?
+## 4. Trust Registry: What Data Must Reside on the Verifier?
 
-Verifier cần có **danh sách công khai các khóa được ủy quyền**, được nạp từ nguồn tin cậy (cấu hình ký, KMS, JWKS đã xác thực/cố định issuer hoặc chứng chỉ đã xác thực).
+The verifier needs an **explicit list of authorized keys**, loaded from a trusted source (signed configuration, KMS, authenticated/issuer-pinned JWKS, or validated certificates).
 
-Một bản ghi thường bao gồm:
+A record typically includes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `issuer` hoặc `tenant` | Phân vùng quyền tin cậy và namespace của `kid` |
-| `kid` | Định danh khóa trong namespace đó |
-| `publicKey` | Khóa công khai tin cậy để verify; có thể là SPKI DER hoặc handle/certificate đã xác minh |
-| `allowedAlgorithm` | Ví dụ **Ed25519** hoặc **Ed448**, không được lấy tùy ý từ header |
-| `status` | `ACTIVE`, `VERIFY_ONLY`, `REVOKED`, `EXPIRED` ... theo chính sách |
-| `notBefore` / `notAfter` | Ràng buộc hiệu lực và giai đoạn chấp nhận theo quy tắc ứng dụng |
-| `source` / `policyVersion` | Nguồn ủy quyền, audit trail và chính sách đã áp dụng |
+| `issuer` or `tenant` | Trust partition and namespace for `kid` |
+| `kid` | Key identifier within that namespace |
+| `publicKey` | Trusted public key for verification; may be SPKI DER or a verified handle/certificate |
+| `allowedAlgorithm` | e.g., **Ed25519** or **Ed448**; never taken blindly from a header |
+| `status` | `ACTIVE`, `VERIFY_ONLY`, `REVOKED`, `EXPIRED`, etc., per policy |
+| `notBefore` / `notAfter` | Validity bounds and acceptance windows per application rules |
+| `source` / `policyVersion` | Authorization source, audit trail, and applied policy |
 
-Ví dụ quy trình xác minh:
+Example verification flow:
 
 ~~~text
-Nhận envelope
+Receive envelope
      │
      ▼
-Kiểm tra schema/size/format phiên bản
+Check schema / size / format version
      │
      ▼
-Chọn trust domain đã xác thực → tra kid
+Select authenticated trust domain → look up kid
      │
      ▼
-Lấy publicKey, algorithm và status từ registry tin cậy
+Fetch publicKey, algorithm, and status from trusted registry
      │
      ▼
-Đối chiếu alg trong header với thuật toán được phép
+Compare header alg against allowed algorithm
      │
      ▼
-Xây chính xác byte đã ký theo format version
+Reconstruct exact signed bytes per format version
      │
      ▼
 Signature.initVerify(trustedPublicKey)
@@ -133,27 +133,27 @@ Signature.update(signedBytes)
 Signature.verify(signature)
      │
      ▼
-Áp dụng time/policy/replay checks → chấp nhận hoặc từ chối
+Apply time/policy/replay checks → accept or reject
 ~~~
 
-**Phải từ chối `kid` không biết**, không tự gửi HTTP tới URL do message chỉ định để tải khóa mới về một cách không kiểm soát. Việc nhập khóa mới phải là hành động **quản trị có xác thực** hoặc cập nhật tự động qua **nguồn được pin và bảo vệ**, không phải quyết định của chính kẻ gửi message.
+**Reject unknown `kid` values**; never issue uncontrolled HTTP requests to a URL specified in the message to fetch new keys. Adding new keys must be an **authenticated administrative action** or an automated update from a **pinned, protected source**, never dictated by the message sender.
 
-Trong mô hình nhiều tenant, phải chọn khóa trong **đúng namespace**, không cho một chữ ký hợp lệ ở tenant B được chấp nhận cho tenant A chỉ vì cùng chuỗi `kid`.
+In multi-tenant environments, select keys within the **correct namespace** so a valid signature from tenant B is never accepted for tenant A simply because both share a `kid` string.
 
-## 5. Versioning: ký chính xác byte nào và vì sao header quan trọng?
+## 5. Versioning: Which Exact Bytes Are Signed and Why Do Headers Matter?
 
-### 5.1. Không chỉ ký payload rồi bỏ ngoài `format/kid/alg`
+### 5.1. Do not sign only the payload and leave `format/kid/alg` unsigned
 
-Một lỗi thiết kế:
+A common design flaw:
 
 ~~~text
 signature = Sign(privateKey, payload)
 envelope  = {format, kid, alg, payload, signature}
 ~~~
 
-Khi `format`, `kid` hoặc `alg` **không** nằm trong vùng ký, attacker có thể sửa metadata; có thể dẫn đến thuật toán/khóa/chính sách bị diễn giải sai. Dù một số thay đổi vẫn bị từ chối do kiểm tra khác, tốt hơn nên thiết kế **metadata quan trọng được xác thực** rõ ràng.
+When `format`, `kid`, or `alg` is **outside** the signed region, an attacker can modify metadata, potentially causing misinterpretation of the algorithm, key, or policy. Even if other checks catch some tampering, it is far better to ensure **critical metadata is explicitly authenticated**.
 
-Thiết kế minh họa:
+Illustrative design:
 
 ~~~text
 signedBytes = CanonicalEncode(
@@ -162,186 +162,186 @@ signedBytes = CanonicalEncode(
 signature = Sign(privateKey, signedBytes)
 ~~~
 
-`DOMAIN` là hằng nhận diện ngữ cảnh ứng dụng/protocol (ví dụ `demo.example/signature-envelope`). Nó giúp giảm nguy cơ một chữ ký được chấp nhận nhầm trong **một ngữ cảnh ứng dụng khác** dùng cùng khóa/byte.
+`DOMAIN` is a constant identifying the application/protocol context (e.g., `demo.example/signature-envelope`). It mitigates the risk of a signature being mistakenly accepted in **another application context** sharing the same key or bytes.
 
-**Không có một hàm `CanonicalEncode` phổ quát trong Java cho mọi format.** Hai phía phải dùng đúng quy tắc mã hóa đã công bố: field order, kiểu dữ liệu, byte order, length prefix, encoding UTF-8, dạng base64url, cách phân biệt trường vắng mặt và trường rỗng.
+**Java has no universal `CanonicalEncode` function for every format.** Both sides must follow the published encoding rules: field order, data types, byte order, length prefixes, UTF-8 encoding, base64url formatting, and how missing versus empty fields are distinguished.
 
-### 5.2. Bẫy khi nối chuỗi tùy tiện
+### 5.2. Pitfalls of naive string concatenation
 
 ~~~text
 ("ab", "c") → "abc"
 ("a", "bc") → "abc"
 ~~~
 
-Nếu ký theo cách `kid + payload` mà không có độ dài/dấu phân cách an toàn, hai bộ trường khác nhau có thể dẫn tới **cùng dãy byte**. Ví dụ trong mục 9 dùng `DataOutputStream.writeInt(length)` theo sau bởi bytes UTF-8 từng trường, loại bỏ mơ hồ kiểu này.
+Signing `kid + payload` without length prefixes or safe delimiters allows two distinct field pairs to yield the **same byte sequence**. Section 9 uses `DataOutputStream.writeInt(length)` followed by each field's UTF-8 bytes, eliminating this ambiguity.
 
-Với JSON, không được tự giả định hai cách serialize bằng nhau. `{"a":1,"b":2}` và `{"b":2,"a":1}` có thể mang cùng ý nghĩa trong ứng dụng nhưng byte khác. Chọn một trong hai chiến lược:
+With JSON, never assume two serializations produce identical bytes. `{"a":1,"b":2}` and `{"b":2,"a":1}` carry the same application meaning yet differ in bytes. Choose one of two strategies:
 
-1. **Ký chính xác byte của payload trên wire**; verifier phải có nguyên byte ban đầu, không parse rồi serialize khác trước verify.
-2. **Định nghĩa/tuân thủ canonicalization chuẩn** áp dụng cho loại dữ liệu, và cả hai phía đều tạo cùng kết quả.
+1. **Sign the exact wire bytes of the payload**; the verifier must receive the unmodified original bytes without parsing and re-serializing before verification.
+2. **Define/follow a standard canonicalization** for that data type so both sides produce identical output.
 
-Không tự dùng `toString()` của Map/object làm canonicalization. Với JSON signature/JWS, tốt nhất dùng **thư viện triển khai đúng chuẩn JWS/JOSE/COSE**, thay vì tự nghĩ ra một protocol mang tên giống chuẩn.
+Never use `Map`/`object.toString()` as canonicalization. For JSON signatures/JWS, use a **compliant JWS/JOSE/COSE library** instead of inventing a custom protocol with a standard-sounding name.
 
-### 5.3. Tách version format khỏi version của khóa
+### 5.3. Separating format version from key version
 
-| Sự kiện | `kid` | `format` | Thao tác |
+| Event | `kid` | `format` | Action |
 | --- | --- | --- | --- |
-| Tạo khóa mới cùng thuật toán | Đổi | Có thể giữ | Đưa public key mới vào trusted registry |
-| Đổi Ed25519 sang Ed448 | Đổi | Có thể giữ nếu format hỗ trợ | Nâng chính sách allowlist và bảo đảm provider phía nhận hỗ trợ |
-| Thay canonicalization | Có thể giữ | **Nên đổi** | Mô tả rõ quy tắc build signed bytes mới |
-| Thay payload schema có ảnh hưởng ký | Có thể giữ | Theo thiết kế protocol | Kiểm tra tương thích và phạm vi dữ liệu được ký |
-| Thu hồi private key bị lộ | Không tái dùng ID | Không bắt buộc đổi | Ngừng ký bằng khóa cũ, áp dụng chính sách verify/revocation |
+| Generate new key with same algorithm | Changes | Can remain | Register new public key in trusted registry |
+| Switch Ed25519 to Ed448 | Changes | Can remain if format supports it | Update allowlist policy and verify receiver provider support |
+| Change canonicalization | Can remain | **Should change** | Document new rules for building signed bytes |
+| Change payload schema affecting signing | Can remain | Per protocol design | Verify compatibility and signed data scope |
+| Revoke compromised private key | Do not reuse ID | No forced change | Stop signing with old key, enforce verify/revocation policy |
 
-**Đừng dùng số version thay thế cho `kid`**: "v2" không chỉ ra khóa nào nếu cùng lúc có nhiều issuer/tenant hoặc nhiều khóa trong đợt rollover. **Đừng đổi `format` chỉ vì thay khóa**, vì nó có thể buộc tất cả consumer phải cập nhật parser không cần thiết.
+**Do not use a format version number in place of `kid`**: `"v2"` cannot distinguish keys when multiple issuers/tenants or overlapping rollover keys coexist. **Do not bump `format` just because a key rotated**, as that unnecessarily forces all consumers to update their parsers.
 
-### 5.4. Fail closed khi gặp version không biết
+### 5.4. Fail closed on unknown versions
 
-Nếu verifier chỉ hỗ trợ `SIG1`, envelope ghi `SIG2` phải bị từ chối với lỗi giao thức có kiểm soát. Không thử parse `SIG2` như `SIG1` một cách “cố gắng cho qua” rồi ký/xác minh theo phỏng đoán.
+If the verifier only supports `SIG1`, an envelope declaring `SIG2` must be rejected with a controlled protocol error. Do not attempt to parse `SIG2` as `SIG1` on a "best-effort" basis and guess how to verify it.
 
-Với nhiều version đang được hỗ trợ, **giữ quy tắc decode và xây dựng byte độc lập theo version** trong một khoảng chuyển tiếp đã có kế hoạch. Không dùng một phép chuẩn hóa ngầm có thể thay đổi theo phiên bản thư viện/JVM mà không kiểm thử.
+When multiple versions are simultaneously supported, **keep decoding and signed-byte construction isolated per version** during a planned transition period. Never rely on implicit normalization that could silently shift across library or JVM upgrades without testing.
 
-## 6. Quy trình đổi khóa không gây gián đoạn
+## 6. Zero-Downtime Key Rotation Workflow
 
-Hãy xét khóa A đang dùng để ký, và chuẩn bị đổi sang khóa B.
+Consider key A currently signing, preparing to rotate to key B.
 
-### 6.1. Các trạng thái vòng đời
+### 6.1. Lifecycle states
 
-| Trạng thái | Có được ký **mới**? | Có thể verify chữ ký cũ? | Cách hiểu |
+| State | Allowed to create **new** signatures? | Can verify old signatures? | Interpretation |
 | --- | --- | --- | --- |
-| `STAGED` | Không | Theo chính sách chuẩn bị | Public key đã được phân phối, chưa bật ký |
-| `ACTIVE` | Có | Có | Khóa hiện được ủy quyền ký |
-| `VERIFY_ONLY` | **Không** | **Có** trong thời hạn chính sách | Duy trì tương thích với message cũ |
-| `REVOKED` | Không | **Không** theo chính sách chặn nghiêm ngặt | Khóa không còn đáng tin để chấp nhận |
-| `RETIRED/DELETED` | Không | Phụ thuộc việc còn giữ public record/đã hết retention | Dọn private material, metadata theo chính sách |
+| `STAGED` | No | Per staging policy | Public key distributed, signing not yet enabled |
+| `ACTIVE` | Yes | Yes | Key currently authorized for signing |
+| `VERIFY_ONLY` | **No** | **Yes** within policy window | Preserves compatibility for in-flight/older messages |
+| `REVOKED` | No | **No** under strict blocking policy | Key is no longer trusted for acceptance |
+| `RETIRED/DELETED` | No | Depends on retained public record/retention | Private material and metadata cleaned up per policy |
 
-**Đây là mô hình trạng thái của ứng dụng**, không phải các enum bắt buộc có trong Java JCA. Một tổ chức có thể có thêm `COMPROMISED`, `SUSPENDED`, hiệu lực theo thời gian hoặc phân loại theo tenant/mục đích.
+**This is an application state model**, not mandatory enums built into Java JCA. An organization may also define `COMPROMISED`, `SUSPENDED`, time-bounded validity, or partitioning by tenant/purpose.
 
-**`REVOKED` không chỉ là khóa “cũ”**: khóa cũ có thể hoàn toàn an toàn nhưng không còn được dùng để ký mới (`VERIFY_ONLY`). Khóa bị thu hồi vì lộ/bị vô hiệu phải được xử lý theo chính sách nghiêm ngặt hơn.
+**`REVOKED` is distinct from merely "old"**: a retired key can be completely uncompromised and simply no longer used for new signatures (`VERIFY_ONLY`). A key revoked due to compromise or invalidation requires stricter handling.
 
-### 6.2. Thứ tự rollout an toàn
+### 6.2. Safe rollout order
 
-1. **Tạo khóa B** bằng CSPRNG/provider/KMS phù hợp; không tái sử dụng private seed A.
-2. **Cấp `kidB` duy nhất**, đăng ký public key B, thuật toán, chính sách và nguồn ủy quyền. Thông báo/truyền public key bằng kênh **đáng tin**, có audit và rollback plan.
-3. **Phân phối public key B đến tất cả verifier trước**, nhưng vẫn để A ký. Kiểm tra mọi cụm triển khai đã nạp B và hỗ trợ thuật toán B.
-4. **Chuyển signer sang B** bằng cấu hình được kiểm soát; ghi `kidB` trên message mới. Hạn chế A sang `VERIFY_ONLY`.
-5. **Giữ A cho verify** trong khoảng giao thoa phù hợp với thời hạn tối đa của message cũ, cache, queue, retry và độ trễ xử lý.
-6. Khi hết thời hạn hoặc theo sự kiện bảo mật, **ngừng chấp nhận A** theo chính sách; sau đó dọn private material, public registry/tombstone theo retention/audit và bảo vệ không tái cấp `kidA`.
+1. **Generate key B** using an appropriate CSPRNG/provider/KMS; never reuse private seed A.
+2. **Assign a unique `kidB`**, registering public key B, its algorithm, policy, and authorization source. Announce/distribute the public key over a **trusted channel** with auditing and a rollback plan.
+3. **Distribute public key B to all verifiers first**, while A continues signing. Verify every deployment cluster has loaded B and supports B's algorithm.
+4. **Switch the signer to B** via controlled configuration; emit `kidB` on new messages. Transition A to `VERIFY_ONLY`.
+5. **Keep A for verification** during an overlap window covering maximum message lifetime, caches, queues, retries, and processing lag.
+6. After the window closes or upon a security event, **stop accepting A** per policy; clean up private material and retain public registry/tombstone records per retention/audit rules while preventing `kidA` reuse.
 
 ~~~text
-Thời gian ──────────────────────────────────────────────────────►
+Time ───────────────────────────────────────────────────────────►
 
-Signer:      [ ký bằng A ]─────┐
-                              └─[ ký bằng B ]──────────────────►
+Signer:      [ sign with A ]────┐
+                                └─[ sign with B ]───────────────►
 
-Verifier:    [ chấp nhận A ]─────────────────┐
-                         [ chấp nhận B ]─────┴──────────────────►
+Verifier:    [ accept A ]───────────────────────┐
+                          [ accept B ]──────────┴───────────────►
 
-                         ↑
-               Khóa B phải tới verifier
-               TRƯỚC khi signer chuyển sang B.
+                          ↑
+                Key B must reach verifiers
+                BEFORE the signer switches to B.
 ~~~
 
-Nếu signer đổi khóa trước khi những verifier còn cũ nhận được B, các chữ ký mới sẽ bị từ chối vì **unknown kid** dù thuật toán ký hoạt động đúng.
+If the signer switches before older verifiers receive B, new signatures will be rejected due to **unknown kid** even though the cryptographic algorithm works properly.
 
-### 6.3. Hệ thống phân tán và race khi xoay vòng
+### 6.3. Distributed systems and rotation races
 
-- Phải có **một chỉ thị chọn khóa ký hiện hành** được quản trị rõ ràng; tránh mỗi instance tự quyết định bằng đồng hồ cục bộ không đồng bộ.
-- Khi phân phối registry theo cache, có thể phát sinh giai đoạn consumer thiếu B. Thiết kế TTL, refresh, xác thực nguồn, canary, quan sát tỷ lệ `unknown kid`.
-- Tách quyền **signer** (private key) và **verifier** (public key). Verifier không cần bản sao private seed.
-- Duy trì log audit về ai kích hoạt/thu hồi khóa, version của registry và thời điểm thay đổi; không ghi private material.
-- Không tự động thử “mọi khóa trong registry” khi `kid` không tồn tại: vừa đắt, vừa làm mờ lỗi cấu hình và tăng rủi ro nhầm phạm vi tin cậy.
+- Maintain **a clearly governed active-signing-key directive**; avoid having each instance pick keys based on unsynchronized local clocks.
+- When distributing the registry via caches, consumers may briefly lack B. Design TTLs, refresh mechanisms, source authentication, canary checks, and `unknown kid` rate monitoring.
+- Separate **signer** privileges (private key) from **verifier** privileges (public key). Verifiers never need copies of the private seed.
+- Maintain audit logs recording who activated/revoked keys, registry versions, and change timestamps; never log private material.
+- Do not automatically try "every key in the registry" when a `kid` is missing: it is expensive, masks configuration errors, and increases cross-trust confusion risk.
 
-### 6.4. Thu hồi vì lộ khóa là trường hợp khác rotation định kỳ
+### 6.4. Compromise revocation differs from routine rotation
 
-Nếu private key A bị lộ, không chỉ đưa nó sang `VERIFY_ONLY` như trường hợp xoay vòng bình thường. Một kẻ có private key bị lộ có thể tạo chữ ký mới mà về mặt mật mã giống chữ ký hợp lệ. **Chữ ký tự nó không chứng minh đã được tạo trước thời điểm lộ khóa**.
+If private key A is compromised, do not merely move it to `VERIFY_ONLY` as in routine rotation. Anyone holding the leaked private key can forge new signatures cryptographically indistinguishable from valid ones. **A signature alone does not prove it was created before the compromise.**
 
-Tùy policy có thể phải:
-- Ngay lập tức ngừng ký bằng A và cập nhật **revocation** đến mọi verifier.
-- Từ chối chữ ký A kể cả trên dữ liệu được cho là cũ, hoặc áp dụng quy tắc lưu trữ lịch sử có **timestamp/chứng cứ thời điểm đáng tin**.
-- Đánh giá lại những giao dịch đã chấp nhận, phát hành khóa B mới, thông báo sự cố và audit.
-- Giữ record `kidA` ở trạng thái revoked/tombstone để tránh ID được tái sử dụng.
+Depending on policy, you may need to:
+- Immediately stop signing with A and push **revocation** to all verifiers.
+- Reject A even on purportedly old data, or apply archival rules backed by **trusted timestamps/time evidence**.
+- Re-evaluate previously accepted transactions, issue new key B, notify incident response, and audit.
+- Keep `kidA` in a revoked/tombstone state so the ID is never reassigned.
 
-**Đừng mặc định chữ ký “được gửi kèm timestamp” là bằng chứng ngày ký đáng tin**: timestamp tự khai báo cũng có thể được kẻ nắm private key đặt ngược thời gian. Đối với chữ ký tài liệu lưu trữ lâu năm, cần hồ sơ chứng cứ thời gian và chính sách xác minh phù hợp.
+**Do not treat a signature "bundled with a timestamp" as trusted proof of signing date**: a self-declared timestamp can be backdated by anyone possessing the compromised private key. Long-term archival signatures require proper time-evidence records and corresponding verification policies.
 
-## 7. Chống tấn công metadata và algorithm confusion
+## 7. Defending Against Metadata and Algorithm Confusion Attacks
 
-### 7.1. Không tin `alg` chỉ vì nó nằm trong envelope
+### 7.1. Never trust `alg` solely because it appears in the envelope
 
-Nếu message tự khai báo `alg=Ed25519` hoặc `alg=Ed448`, verifier phải:
+If a message claims `alg=Ed25519` or `alg=Ed448`, the verifier must:
 
-1. Lấy `kid` trong **trust domain đã xác định**.
-2. Tra **public key đã cấp quyền** và `allowedAlgorithm` của record đó.
-3. **Từ chối** nếu `alg` không khớp với thuật toán được phép, hoặc thuật toán không nằm trong allowlist hệ thống.
-4. Tạo `Signature` bằng **thuật toán đáng tin ở record**, không chạy bất kỳ tên thuật toán người gửi đưa vào nếu chưa so khớp.
-5. Xác minh **metadata đã được ký** cùng payload, không chấp nhận việc sửa header làm thay đổi cách diễn giải.
+1. Extract `kid` within the **established trust domain**.
+2. Look up the **authorized public key** and `allowedAlgorithm` from that record.
+3. **Reject** if `alg` does not match the allowed algorithm, or if the algorithm is not in the system allowlist.
+4. Instantiate `Signature` using the **trusted algorithm from the registry record**, never executing an unvalidated sender-supplied algorithm name.
+5. Verify **signed metadata** alongside the payload, rejecting header edits that alter interpretation.
 
-Không bao giờ có nhánh “không biết thuật toán thì bỏ qua kiểm tra chữ ký”. Không đồng nhất `"none"`, tên alias hoặc thuật toán khác với sự hợp lệ của chữ ký. Cụ thể, trong demo `"Ed25519"` và `"Ed448"` là tên chuẩn JCA; không giả định mã định danh này cũng là giá trị `alg` đúng của JOSE trong mọi phiên bản/protocol.
+Never include a branch like "unknown algorithm skips signature check". Never equate `"none"`, aliases, or other algorithms with a valid signature. Specifically, `"Ed25519"` and `"Ed448"` in the demo are standard JCA names; do not assume these identifiers match JOSE `alg` values across all specifications/protocols.
 
-### 7.2. Không chấp nhận public key trong message như nguồn tin cậy mặc định
+### 7.2. Never accept an in-message public key as an implicit trust root
 
 ~~~text
 { kid, alg, publicKeyFromSender, payload, signature }
 ~~~
 
-Nếu verifier chỉ lấy `publicKeyFromSender` rồi gọi `verify`, attacker có thể tạo cặp khóa của riêng mình, ký payload giả và chuyển cả public key cho verifier. `verify=true` khi đó **không** cung cấp authentication theo danh tính mong muốn.
+If the verifier takes `publicKeyFromSender` and calls `verify`, an attacker can generate their own key pair, sign a forged payload, and supply their public key. `verify=true` then provides **no** authentication of the intended identity.
 
-Nếu protocol thật sự chấp nhận khóa kèm message, phải có **bước chứng thực riêng** (certificate chain/issuer đã pin, trust anchor, kênh ủy quyền và chính sách liên quan). `kid` là selector, **không phải root of trust**.
+If a protocol legitimately embeds keys in messages, it must enforce a **separate attestation step** (pinned certificate chain/issuer, trust anchor, authorization channel, and matching policy). `kid` is a selector, **not a root of trust**.
 
-### 7.3. Không dùng `kid` làm URL/path trực tiếp
+### 7.3. Never pass `kid` directly into URLs or file paths
 
-Một chuỗi `kid` đến từ đối tác hoặc người dùng có thể chứa ký tự đặc biệt; **không ghép nó thành đường dẫn tệp, câu SQL, URL fetch hoặc key trong log không escape**. Hãy dùng bản ghi đã đăng ký và truy vấn có validation/parameterization. Nếu làm JWK/JWKS, chỉ lấy khóa từ **nguồn tin cậy cấu hình trước**, không chạy theo một URL bất kỳ do token tự cung cấp.
+A `kid` string coming from a partner or user may contain special characters; **never concatenate it into file paths, SQL queries, fetched URLs, or unescaped log keys**. Use registered records and validated/parameterized lookups. When using JWK/JWKS, fetch keys solely from **preconfigured trusted sources**, never following arbitrary URLs supplied inside tokens.
 
-### 7.4. Giới hạn kích thước và chuẩn hóa biểu diễn
+### 7.4. Size limits and canonical representation checks
 
-Thông điệp đầu vào có thể rất lớn hoặc sai định dạng. Nên có:
-- Giới hạn byte của envelope, payload, signature và từng trường.
-- Schema/version allowlist và giới hạn `kid`, `alg`.
-- Kiểm tra base64url **canonical** nếu format yêu cầu, không chấp nhận nhiều biểu diễn byte tương đương mà chưa quy định.
-- Parser chống trùng key JSON, trùng header, biểu diễn số khác nhau hoặc Unicode normalization ngoài hợp đồng.
-- Rate limit và kiểm soát tài nguyên nếu số chữ ký xác minh lớn.
+Incoming messages can be oversized or malformed. Enforce:
+- Byte limits on the envelope, payload, signature, and individual fields.
+- Schema/version allowlists and bounds on `kid` and `alg`.
+- **Canonical** base64url validation if required by the format, rejecting multiple equivalent encodings when disallowed.
+- Parsers that reject duplicate JSON keys, duplicate headers, varied numeric encodings, or out-of-contract Unicode normalization.
+- Rate limiting and resource controls under high signature verification load.
 
-Kiểm tra dữ liệu đầu vào và chữ ký mật mã là **hai bước khác nhau**. Tránh để input thiếu/nhầm định dạng khiến verifier ném exception không xử lý, hoặc phá vỡ giới hạn tài nguyên.
+Input validation and cryptographic verification are **two separate stages**. Prevent missing/malformed inputs from causing unhandled verifier exceptions or resource exhaustion.
 
-## 8. Java 15+ kết nối với Ed25519/Ed448 như thế nào?
+## 8. How Java 15+ Connects to Ed25519/Ed448
 
-Java 15 có hỗ trợ EdDSA trong JCA nhờ JEP 339. Các API hiện hành:
+Java 15 added EdDSA support in JCA via JEP 339. Current APIs:
 
-| API | Vai trò | Ví dụ |
+| API | Role | Example |
 | --- | --- | --- |
-| `KeyPairGenerator` | Tạo khóa bất đối xứng EdDSA | `getInstance("Ed25519")` hoặc `getInstance("Ed448")` |
-| `Signature` | Ký hoặc verify byte | `getInstance("Ed25519")` / `getInstance("Ed448")` |
-| `KeyFactory` | Import public key đã encode/`KeySpec` | `getInstance("Ed25519")` |
-| `MessageDigest` | Tạo fingerprint nếu hệ thống chọn ID dạng hash | `getInstance("SHA-256")` |
-| `PublicKey.getEncoded()` | Thường trả SPKI DER với provider xuất khóa | Dùng theo hợp đồng định danh/định dạng |
-| `Base64.getUrlEncoder()` | Encode bytes thành URL-safe text | `withoutPadding()` theo format đã chọn |
+| `KeyPairGenerator` | Generates EdDSA asymmetric keys | `getInstance("Ed25519")` or `getInstance("Ed448")` |
+| `Signature` | Signs or verifies bytes | `getInstance("Ed25519")` / `getInstance("Ed448")` |
+| `KeyFactory` | Imports encoded public keys / `KeySpec` | `getInstance("Ed25519")` |
+| `MessageDigest` | Computes fingerprints if using hash-based IDs | `getInstance("SHA-256")` |
+| `PublicKey.getEncoded()` | Usually returns SPKI DER on exportable providers | Used per identification/format contract |
+| `Base64.getUrlEncoder()` | Encodes bytes as URL-safe text | `withoutPadding()` per chosen format |
 
-Với các ứng dụng dùng `EdDSAParameterSpec` (Ed25519ctx, Ed25519ph, Ed448ph), **mode, prehash và context** cũng phải thống nhất giữa signer/verifier; đây là một phần của **profile chữ ký** cần mô tả trong protocol và chính sách khóa. Code dưới đây dùng **pure mode** Ed25519 và Ed448 để tập trung vào định danh và rotation.
+For applications using `EdDSAParameterSpec` (Ed25519ctx, Ed25519ph, Ed448ph), **mode, prehash, and context** must also match between signer and verifier; these form part of the **signature profile** documented in the protocol and key policy. The code below uses **pure mode** Ed25519 and Ed448 to focus on identification and rotation.
 
-**Một lưu ý hiệu năng/đúng đắn:** `Signature` là đối tượng mutable có state `initSign/verify → update → sign/verify`. Tạo instance **riêng cho mỗi thao tác** thay vì chia sẻ một `Signature` đang thay đổi giữa nhiều request. Kho public key tin cậy có thể được quản lý tập trung; phiên ký/xác minh phải cô lập theo request.
+**A performance/correctness note:** `Signature` is a mutable, stateful object (`initSign/verify → update → sign/verify`). Create a **separate instance per operation** rather than sharing a mutable `Signature` across concurrent requests. The trusted public key store can be centrally managed; each signing/verification session must be isolated per request.
 
-### Ký đúng bytes theo format
+### Signing the exact bytes defined by the format
 
-Bên ký phải đưa **chính dãy byte đã được chuẩn hóa** cho `Signature.update(...)`. Bên nhận xây lại đúng bytes đó. Không ký `String.getBytes()` mà thiếu charset; dùng UTF-8 hoặc encoding quy định, và không sửa newline hoặc whitespace giữa ký và verify.
+The signer must pass the **exact normalized byte sequence** to `Signature.update(...)`. The receiver reconstructs those exact bytes. Never call `String.getBytes()` without an explicit charset; use UTF-8 or the specified encoding, and do not modify newlines or whitespace between signing and verification.
 
-Nếu message chỉ chứa bản `payloadB64`, hãy quy định rõ cả hai bên ký trên **base64url string canonical** hay trên **raw decoded payload**, và kiểm tra tính canonical. Demo chọn ký trên chuỗi `payloadB64` cùng metadata, vì envelope lưu chuỗi đó; một format khác hoàn toàn có thể chọn raw bytes miễn là cả hai bên nhất quán.
+If a message carries only `payloadB64`, specify explicitly whether both sides sign over the **canonical base64url string** or the **raw decoded payload**, and enforce canonical encoding. The demo signs over the `payloadB64` string alongside metadata because the envelope stores that string; another format may equally choose raw bytes as long as both sides agree.
 
-## 9. Chương trình Java đầy đủ: `kid`, format version và key rollover
+## 9. Complete Java Program: `kid`, Format Version, and Key Rollover
 
-Đây là demo **offline**, không dùng framework hoặc thư viện thứ ba. Nó triển khai một envelope **minh họa cho bài học**, **không tuyên bố tương thích JWS/JWT/COSE** và không thay thế thư viện protocol/validation đã được đánh giá bảo mật. Các khóa tạo bằng provider JDK khi chạy để tránh hardcode private key.
+This is an **offline** demo using no third-party frameworks or libraries. It implements an **educational envelope** and **does not claim JWS/JWT/COSE compatibility**, nor does it replace security-audited protocol/validation libraries. Keys are generated at runtime by the JDK provider to avoid hardcoded private keys.
 
-Chương trình minh họa:
+The program demonstrates:
 
-1. Tạo Ed25519 key A; tạo ID bằng SHA-256 của public key SPKI DER; đăng ký trong trusted registry.
-2. Ký và verify payload A với format `SIG1`, `kidA`, `alg=Ed25519`.
-3. Chứng minh sửa payload, thuật toán, version hoặc `kid` không qua verify.
-4. Tạo Ed448 key B, đăng ký; chuyển A sang `VERIFY_ONLY` và B sang `ACTIVE`.
-5. Trong giai đoạn overlap, chữ ký A cũ **vẫn verify**, nhưng A **không còn được phép ký mới** theo policy.
-6. Chữ ký mới từ B dùng Ed448, có `kidB` khác, nhưng **giữ nguyên `SIG1`**.
-7. Thu hồi A; từ đó chương trình từ chối chữ ký cũ A theo **chính sách demo**, trong khi B còn hợp lệ.
+1. Generating Ed25519 key A; deriving its ID from the SHA-256 of SPKI DER; registering it in the trusted registry.
+2. Signing and verifying payload A under format `SIG1`, `kidA`, `alg=Ed25519`.
+3. Proving that altering payload, algorithm, version, or `kid` fails verification.
+4. Generating Ed448 key B, registering it; transitioning A to `VERIFY_ONLY` and B to `ACTIVE`.
+5. During overlap, old signature A **still verifies**, while A **is no longer allowed to create new signatures** per policy.
+6. New signatures from B use Ed448 with a different `kidB`, while **keeping `SIG1` unchanged**.
+7. Revoking A; thereafter the program rejects old signature A per the **demo policy**, while B remains valid.
 
-### 9.1. Cách canonicalize của ví dụ
+### 9.1. Canonicalization in this example
 
-Hàm `bytesToSign` xây byte theo thứ tự cố định:
+`bytesToSign` constructs bytes in a fixed order:
 
 ~~~text
 length(DOMAIN) || UTF8(DOMAIN)
@@ -351,13 +351,13 @@ length(alg)    || UTF8(alg)
 length(payloadB64) || UTF8(payloadB64)
 ~~~
 
-Trong đó `length` là số byte được ghi bằng `DataOutputStream.writeInt` (4 byte, big-endian) và `||` là nối byte. Do có prefix độ dài, việc đổi vị trí ranh giới của hai trường sẽ **không** tạo cùng chuỗi đầu vào. `DOMAIN` phân tách cách sử dụng chữ ký của ví dụ này khỏi những ứng dụng khác.
+Here `length` is the byte count written via `DataOutputStream.writeInt` (4 bytes, big-endian) and `||` denotes byte concatenation. Because of length prefixes, shifting boundaries between two fields **cannot** yield the same input sequence. `DOMAIN` separates this example's signature usage from other applications.
 
-**Cảnh báo:** demo này không triển khai parser mạng hay schema validation toàn diện; các trường là object Java có sẵn. Trong production cần bổ sung parser nghiêm ngặt, giới hạn cấu trúc/độ dài, xử lý null, chống dữ liệu trùng, metadata của issuer/tenant và các bước xác thực nguồn khóa. Khi có format chuẩn được quy định, ưu tiên **thư viện tuân thủ chuẩn** thay vì đưa format này vào sản phẩm.
+**Warning:** this demo does not implement a network parser or comprehensive schema validation; fields are already Java objects. Production requires strict parsers, structural/length bounds, null handling, duplicate rejection, issuer/tenant metadata, and key provenance checks. Where a standard format exists, prefer **standards-compliant libraries** instead of deploying this format in production.
 
-### 9.2. Mã hoàn chỉnh
+### 9.2. Complete code
 
-Lưu thành **`SignatureKeyRotationDemo.java`**, tệp UTF-8:
+Save as **`SignatureKeyRotationDemo.java`** (UTF-8):
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -564,14 +564,14 @@ public class SignatureKeyRotationDemo {
 }
 ~~~
 
-### 9.3. Biên dịch và chạy
+### 9.3. Compile and run
 
 ~~~bash
 javac --release 17 -encoding UTF-8 SignatureKeyRotationDemo.java
 java SignatureKeyRotationDemo
 ~~~
 
-Code cũng biên dịch thành công khi thay `--release 17` bằng `--release 15`, vì Ed25519/Ed448 đã có trong Java 15 và các lớp Java SE còn lại đều khả dụng. Chạy kiểm chứng trên **JDK 24** cho stdout chính xác:
+The code also compiles cleanly when replacing `--release 17` with `--release 15`, because Ed25519/Ed448 have been included since Java 15 and all other Java SE classes used are available. Verification on **JDK 24** produces the exact stdout:
 
 ~~~text
 format=SIG1
@@ -595,148 +595,148 @@ newValidAfterRevoke=true
 checks=true
 ~~~
 
-### 9.4. Đọc kết quả đúng cách
+### 9.4. Interpreting the results correctly
 
-- `format=SIG1`: cả trước và sau rotation đều dùng **cùng một quy tắc envelope**.
-- `kidLength43=true`: fingerprint là SHA-256 của SPKI DER, base64url không padding; số ký tự ổn định 43, **giá trị cụ thể khác theo khóa mới mỗi lần chạy**.
-- `initialValid=true`: verifier tra `kidA` đúng trong registry và xác minh thông điệp đã ký.
-- `payloadEditedValid=false`: ký đúng bytes; chỉ sửa message đã khiến verify thất bại.
-- `algorithmEditedValid=false`: header khai báo Ed448 nhưng registry cho khóa A là Ed25519, nên bị từ chối.
-- `versionEditedValid=false`: verifier demo chỉ hỗ trợ `SIG1`, không tự hạ cấp/đoán `SIG2`.
-- `unknownKidValid=false`: verifier **không tự chấp nhận khóa chưa đăng ký**.
-- `differentKid=true`: khi sinh key B mới, định danh khóa cũng mới.
-- `oldValidDuringOverlap=true`: bản ghi A ở `VERIFY_ONLY` vẫn cho phép verify message cũ trong khoảng chuyển tiếp.
-- `oldStillActiveForSigning=false`: A đã ngừng là khóa ký hiện hành; trong demo `sign(...)` kiểm tra `status==ACTIVE`.
-- `newAlgorithm=Ed448` và `newSignatureBytes=114`: key B dùng Ed448 với signature raw 114 byte; Ed25519 thường 64 byte.
-- `newFormatUnchanged=true`: đổi thuật toán/khóa **không bắt buộc** đổi phiên bản format.
-- `kidEditedValid=false`: sửa khóa mục tiêu trên envelope không tạo được chữ ký hợp lệ dưới khóa khác.
-- `oldValidAfterRevoke=false`: sau khi đặt A thành `REVOKED`, verifier demo **chủ động từ chối** A dù chữ ký A có thể vẫn đúng về mặt toán học. Đây là **chính sách minh họa**, không phải quy luật chung bắt buộc cho mọi hệ thống lưu trữ chữ ký.
-- `newValidAfterRevoke=true`: thu hồi A không ảnh hưởng đến khóa B đang được cho phép.
-- `checks=true`: những điều kiện kiểm chứng chính trong chương trình đều đạt.
+- `format=SIG1`: both before and after rotation use **the same envelope specification**.
+- `kidLength43=true`: the fingerprint is the SHA-256 of SPKI DER, unpadded base64url; character count is consistently 43, while **the exact value changes with each newly generated key**.
+- `initialValid=true`: the verifier finds `kidA` properly in the registry and verifies the signed message.
+- `payloadEditedValid=false`: exact bytes are signed; changing the message alone causes verification to fail.
+- `algorithmEditedValid=false`: the header declares Ed448 while the registry records key A as Ed25519, so it is rejected.
+- `versionEditedValid=false`: the demo verifier supports only `SIG1` and does not downgrade or guess `SIG2`.
+- `unknownKidValid=false`: the verifier **never accepts an unregistered key**.
+- `differentKid=true`: generating new key B yields a new key identifier.
+- `oldValidDuringOverlap=true`: record A in `VERIFY_ONLY` still permits verifying older messages during the transition window.
+- `oldStillActiveForSigning=false`: A has ceased to be the active signing key; in the demo `sign(...)` checks `status==ACTIVE`.
+- `newAlgorithm=Ed448` and `newSignatureBytes=114`: key B uses Ed448 with a 114-byte raw signature; Ed25519 is typically 64 bytes.
+- `newFormatUnchanged=true`: changing algorithm/key **does not require** bumping the format version.
+- `kidEditedValid=false`: changing the target key ID on the envelope does not produce a valid signature under another key.
+- `oldValidAfterRevoke=false`: after setting A to `REVOKED`, the demo verifier **actively rejects** A even though A's signature remains mathematically valid. This is an **illustrative policy**, not a universal rule mandated for all archival signature systems.
+- `newValidAfterRevoke=true`: revoking A does not affect the authorized key B.
+- `checks=true`: all main verification assertions in the program passed.
 
-**Phạm vi bảo mật của demo:** registry chỉ là `HashMap` trong bộ nhớ, không có phân vùng issuer/tenant, xác thực quản trị, kiểm soát đồng thời, lưu bền vững, chứng cứ thời gian, schema parser, expiration hay chống replay. Nó cố ý giữ trọng tâm ở **kid + version + key rotation**. Để dùng sản xuất, các lớp quản lý khóa, parser và policy này cần được triển khai/thẩm định riêng.
+**Security scope of the demo:** the registry is just an in-memory `HashMap` without issuer/tenant partitioning, administrative authentication, concurrency control, durable persistence, time evidence, schema parser, expiration, or replay protection. It intentionally focuses on **kid + version + key rotation**. For production, those key management, parsing, and policy layers must be implemented and reviewed separately.
 
-## 10. Phân biệt xác minh mật mã với xác minh nghiệp vụ
+## 10. Distinguishing Cryptographic Verification from Business Verification
 
-`Signature.verify(...) == true` chỉ cho biết chữ ký hợp lệ trên các byte đã cho với public key đang dùng; hệ thống **chưa nên chấp nhận hành động** nếu chưa kiểm tra:
+`Signature.verify(...) == true` only indicates that the signature is valid over the given bytes for the public key used; the system **must not allow the action** until it also verifies:
 
-- Public key thuộc **đúng issuer/tenant** được ủy quyền cho loại giao dịch này.
-- `kid`, thuật toán và trạng thái khóa đang được policy cho phép.
-- Message đúng **phiên bản schema/format** và không vi phạm giới hạn dữ liệu.
-- Thời điểm hiệu lực, mục đích ký, tài khoản/người dùng, audience và quyền thực hiện hành động.
-- Timestamp, nonce, transaction ID hoặc một cơ chế chống replay được **ký và được kiểm tra server-side**.
-- Định dạng nội dung ký phù hợp với những byte thực sự được xử lý (tránh trường hợp verify một byte string nhưng xử lý một object parse khác).
+- The public key belongs to the **correct issuer/tenant** authorized for this transaction type.
+- The `kid`, algorithm, and key status are permitted by policy.
+- The message conforms to the **schema/format version** and does not violate data bounds.
+- Validity time, signing purpose, account/user, audience, and authorization to execute the action.
+- Timestamp, nonce, transaction ID, or replay protection that is **signed and checked server-side**.
+- Alignment between the signed content format and the bytes actually processed (preventing verifying one byte string while executing a differently parsed object).
 
-Chữ ký hợp lệ **không tự chống replay**, không mã hóa dữ liệu và không tạo ra danh tính đáng tin cho public key đến từ nguồn chưa được xác thực.
+A valid signature **does not automatically prevent replay**, does not encrypt data, and does not establish trusted identity for a public key from an unauthenticated source.
 
-Đối với dữ liệu lưu trữ dài hạn, cần phân biệt:
-- **Tính hợp lệ mật mã tại thời điểm kiểm tra**.
-- **Trạng thái khóa tại thời điểm phát hành**.
-- **Trạng thái khóa hiện tại**.
-- **Chính sách chấp nhận lịch sử** cùng chứng cứ thời gian tin cậy, quy định của nghiệp vụ/pháp lý.
+For long-term archived data, distinguish:
+- **Cryptographic validity at verification time**.
+- **Key state at issuance time**.
+- **Current key state**.
+- **Historical acceptance policy** backed by trusted time evidence and business/legal requirements.
 
-Không dùng mỗi trường `createdAt` do bên gửi tự khai báo làm bằng chứng chữ ký đã tồn tại trước khi khóa bị lộ.
+Never rely solely on a sender-declared `createdAt` field as proof that a signature existed before key compromise.
 
-## 11. Các bẫy khi tích hợp với JWS/JWT, JWKS và định dạng khác
+## 11. Pitfalls When Integrating with JWS/JWT, JWKS, and Other Formats
 
-RFC 7517 quy định `kid` trong JSON Web Key để định danh và chọn khóa trong một tập khóa, đặc biệt hữu ích khi rollover. RFC 7515 quy định JSON Web Signature (JWS) và cách xây dựng **JWS Signing Input**.
+RFC 7517 defines `kid` in JSON Web Keys to identify and select keys within a key set, which is especially useful during rollover. RFC 7515 defines JSON Web Signature (JWS) and how to build the **JWS Signing Input**.
 
-Tuy nhiên:
+However:
 
-- **`kid` không mặc định là SHA-256 của SPKI** trong JWK/JWS. Ví dụ bài chọn phương án này **cho custom envelope**; hệ thống JWK có thể dùng ID opaque do issuer cấp.
-- `"Ed25519"` / `"Ed448"` là các **tên thuật toán JCA** trong Java; tên thuật toán/profile trong **JOSE/COSE** phải tuân theo registry và phiên bản đặc tả của hệ sinh thái tương ứng. Đừng copy nguyên chuỗi tên JCA vào JWS `alg` mà chưa kiểm tra chuẩn được giao thức yêu cầu.
-- **Không dùng hàm `bytesToSign(...)` của demo để tạo JWS**. JWS đã có quy tắc mã hóa protected header và payload để xây đúng signing input.
-- Nếu nhận JWKS qua mạng, phải biết **issuer và endpoint tin cậy** từ cấu hình/chứng thực. Không lấy URL do message tự cung cấp rồi tin bất kỳ public key nào từ đó.
-- Đừng chọn public key chỉ dựa trên `kid` nếu một registry có nhiều tenant. Phải xác định namespace và chính sách tin cậy từ đúng đối tác.
-- Key rotation của JWKS cần cân nhắc cache, thời gian phân phối và đồng bộ giữa signer/verifier; không xóa khóa A ngay sau khi B xuất hiện nếu message A còn hợp lệ theo policy.
-- Nếu format bao gồm certificate chain, yêu cầu xác minh certificate path/hostname/usage tương ứng **không biến mất** chỉ vì chữ ký EdDSA verify thành công.
+- **`kid` is not by default a SHA-256 of SPKI** in JWK/JWS. This lesson's example chose that scheme **for its custom envelope**; JWK systems may use opaque issuer-assigned IDs.
+- `"Ed25519"` / `"Ed448"` are **Java JCA algorithm names**; algorithm/profile names in **JOSE/COSE** must follow the corresponding ecosystem registry and specification version. Do not copy JCA names verbatim into JWS `alg` without checking the protocol standard.
+- **Do not use the demo's `bytesToSign(...)` to create JWS.** JWS defines its own rules for encoding the protected header and payload to construct the signing input.
+- If fetching JWKS over the network, obtain the **trusted issuer and endpoint** from configuration/authentication. Never follow a message-supplied URL and trust arbitrary public keys from it.
+- Never select a public key solely by `kid` if a registry spans multiple tenants. Establish the namespace and trust policy from the right party first.
+- JWKS key rotation must account for caching, propagation delay, and signer/verifier synchronization; do not delete key A immediately when B appears if A's messages remain valid under policy.
+- If a format carries a certificate chain, certificate path/hostname/usage validation requirements **do not disappear** simply because EdDSA verification succeeds.
 
-**Chọn đúng cấp độ trừu tượng:** sử dụng thư viện JWS/JOSE/COSE được bảo trì nếu ứng dụng thật sự dùng những giao thức này; code tự xây envelope trong bài dùng để hiểu các quyết định kiến trúc, không phải lựa chọn mặc định cho sản phẩm.
+**Choose the right abstraction level:** use a maintained JWS/JOSE/COSE library if the application genuinely uses those protocols; the hand-built envelope in this lesson serves to teach architectural decisions, not as a default production choice.
 
-## 12. Lỗi phổ biến và cách phòng tránh
+## 12. Common Mistakes and How to Prevent Them
 
-| Cách làm sai | Cách đúng |
+| Wrong approach | Right approach |
 | --- | --- |
-| Dùng `kid` từ message để tin luôn khóa do sender đưa kèm | Tra từ trusted registry/issuer đã xác thực |
-| Dùng `kid` làm secret | `kid` là **metadata công khai**, không chứa private key |
-| Tái cấp `kid` cũ cho khóa mới | Gán ID duy nhất; giữ tombstone khi cần |
-| Coi `kid` là hash mặc định bắt buộc theo RFC 7517 | `kid` có thể do ứng dụng cấp; format không cố định |
-| Trộn version format với key version | Quản lý `format`, `kid` và `alg` riêng |
-| Ký mỗi payload, để `alg/format/kid` nằm ngoài vùng được xác thực | Xác thực metadata quan trọng và byte payload bằng quy tắc rõ ràng |
-| Ghép nhiều trường mà không có framing | Dùng length prefix/canonical encoding chuẩn |
-| Tin `alg` trong header để chọn bất kỳ thuật toán nào | Đối chiếu allowlist và thuật toán của trusted key |
-| Tự cho phép `SIG2` vì parser gần giống `SIG1` | Fail closed đối với version không hỗ trợ |
-| Chuyển signer sang B trước khi verifier biết B | Phân phối B trước, chuyển signer sau |
-| Xóa public key A ngay khi B bắt đầu ký | Giữ A verify-only trong thời hạn giao thoa nếu policy cho phép |
-| Giữ khóa lộ ở `VERIFY_ONLY` như rotation thông thường | Đánh giá/từ chối theo revocation policy và xử lý sự cố |
-| Dựa vào timestamp tự khai báo để tin chữ ký trước khi lộ khóa | Dùng chứng cứ thời gian đáng tin khi cần |
-| Tự tải khóa từ URL trong token/message không xác thực | Chỉ dùng source đã pin/kiểm soát theo issuer |
-| Cho rằng `Signature.verify=true` là đủ cho mọi hành động | Kiểm tra issuer, quyền, schema, thời gian và chống replay |
-| Dùng `String.getBytes()` không nhất quán | Ký đúng bytes với encoding/canonicalization được quy định |
+| Using `kid` from the message to blindly trust a sender-attached key | Look up in a trusted registry/authenticated issuer |
+| Treating `kid` as a secret | `kid` is **public metadata**, never containing private key material |
+| Reassigning an old `kid` to a new key | Assign unique IDs; retain tombstones as needed |
+| Treating `kid` as a mandatory hash per RFC 7517 | `kid` can be application-assigned; format is not fixed |
+| Mixing format version with key version | Manage `format`, `kid`, and `alg` separately |
+| Signing only payload, leaving `alg/format/kid` unauthenticated | Authenticate critical metadata and payload bytes under explicit rules |
+| Concatenating multiple fields without framing | Use standard length-prefixing / canonical encoding |
+| Trusting `alg` in the header to pick any algorithm | Enforce allowlist and the trusted key's algorithm |
+| Allowing `SIG2` because the parser resembles `SIG1` | Fail closed on unsupported versions |
+| Switching signer to B before verifiers know B | Distribute B first, switch signer afterward |
+| Deleting public key A as soon as B starts signing | Keep A verify-only for the overlap window if policy allows |
+| Leaving a compromised key in `VERIFY_ONLY` like routine rotation | Assess/reject per revocation policy and incident response |
+| Relying on self-declared timestamps to trust pre-compromise signatures | Use trusted time evidence when required |
+| Fetching keys from URLs inside unauthenticated tokens/messages | Use only pinned/controlled sources per issuer |
+| Assuming `Signature.verify=true` suffices for every action | Check issuer, permissions, schema, time, and replay protection |
+| Using `String.getBytes()` inconsistently | Sign exact bytes with specified encoding/canonicalization |
 
-## 13. Checklist triển khai và kiểm thử key rotation
+## 13. Key Rotation Deployment and Testing Checklist
 
-**Trước khi bật khóa mới:**
+**Before enabling a new key:**
 
-- Định nghĩa trust domain/issuer và quy tắc tạo `kid`.
-- Xác định định dạng public key, thuật toán, profile EdDSA và phiên bản envelope.
-- Provision B qua kênh tin cậy tới các verifier; kiểm tra signer vẫn dùng A trong giai đoạn provision.
-- Kiểm tra latency/cache/JWKS refresh và khả năng verify B từ từng cụm.
-- Ghi audit event khi tạo, đăng ký, kích hoạt, chuyển trạng thái và hủy khóa; không để lộ private seed.
+- Define trust domains/issuers and `kid` generation rules.
+- Specify public key format, algorithm, EdDSA profile, and envelope version.
+- Provision B via a trusted channel to verifiers; ensure signer still uses A during provisioning.
+- Verify latency/cache/JWKS refresh behavior and every cluster's ability to verify B.
+- Emit audit events on key creation, registration, activation, state changes, and destruction; never expose private seeds.
 
-**Khi chuyển đổi:**
+**During rollover:**
 
-- Bật B làm khóa ký hiện hành, A thành verify-only.
-- Ký test message bằng B và xác minh ở tất cả verifier.
-- Tiếp tục verify message cũ bằng A trong khoảng chuyển tiếp đã được phê duyệt.
-- Theo dõi số lượng `unknown kid`, lỗi thuật toán không khớp, version không hỗ trợ, verify failure, key registry lag và lỗi HSM/provider.
+- Activate B as the current signing key, transitioning A to verify-only.
+- Sign a test message with B and verify across all verifiers.
+- Continue verifying old messages with A during the approved overlap window.
+- Monitor `unknown kid` counts, algorithm mismatches, unsupported versions, verification failures, key registry lag, and HSM/provider errors.
 
-**Trước khi thu hồi/xóa A:**
+**Before revoking/retiring A:**
 
-- Xác nhận policy retention, thời gian hết hạn của message, queue/retry và nhu cầu kiểm toán/lưu trữ.
-- Nếu khóa bị compromise, thực hiện quy trình sự cố thay vì áp dụng máy móc lịch đổi định kỳ.
-- Cập nhật chính sách chấp nhận A đến tất cả verifier; bảo đảm không vô tình cấp lại `kidA`.
+- Confirm retention policy, message expiry, queues/retries, and audit/archival requirements.
+- If a key is compromised, execute incident response rather than mechanically following routine rotation schedules.
+- Push A's updated acceptance policy to all verifiers; ensure `kidA` cannot be accidentally reissued.
 
-**Các bài kiểm thử nên chạy:**
+**Tests to run:**
 
-1. Chữ ký đúng với khóa A/B → thành công trong giai đoạn được phép.
-2. Sửa payload byte → thất bại.
-3. Sửa `alg`, `kid`, `format` → thất bại.
-4. `kid` không có trong registry → từ chối.
-5. B chưa được provision → verifier từ chối; sau provision → verifier chấp nhận.
-6. A chuyển `VERIFY_ONLY` → không ký mới nhưng có thể verify message cũ theo policy.
-7. A chuyển `REVOKED` → từ chối theo policy nghiêm ngặt đã chọn.
-8. Hai tenant cùng ID nhưng khác key → không có lỗi nhầm namespace.
-9. Chữ ký đúng nhưng message hết hạn/replay/không đúng audience → từ chối ở lớp nghiệp vụ.
-10. Dữ liệu base64url sai, payload vượt size, version lạ, duplicate field → parser từ chối an toàn.
+1. Valid signature with key A/B → succeeds during allowed period.
+2. Modified payload byte → fails.
+3. Modified `alg`, `kid`, `format` → fails.
+4. `kid` absent from registry → rejected.
+5. B not yet provisioned → verifier rejects; after provisioning → verifier accepts.
+6. A moved to `VERIFY_ONLY` → cannot create new signatures, yet verifies older messages per policy.
+7. A moved to `REVOKED` → rejected under the chosen strict policy.
+8. Two tenants with the same ID but different keys → no namespace mix-up.
+9. Valid signature on expired/replayed/wrong-audience message → rejected at business layer.
+10. Invalid base64url, oversized payload, unknown version, duplicate fields → safely rejected by parser.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-**Câu 1.** Tại sao `kid` không đủ để xác định người ký?  
-**Đáp án:** `kid` chỉ là nhãn chọn khóa. Phải có **trusted public key** đã được liên kết với issuer/tenant và quyền hạn hợp lệ.
+**Question 1.** Why is `kid` insufficient to identify the signer?  
+**Answer:** `kid` is only a key lookup label. You must have a **trusted public key** bound to an issuer/tenant and valid permissions.
 
-**Câu 2.** Đổi từ Ed25519 A sang Ed448 B có bắt buộc nâng `SIG1` lên `SIG2` không?  
-**Đáp án:** **Không**, nếu `SIG1` được quy định cho phép cả hai thuật toán và verifier có support/policy phù hợp. `kid` và `alg` đổi; format chỉ đổi nếu cách biểu diễn hoặc giao thức đổi.
+**Question 2.** Does migrating from Ed25519 A to Ed448 B force upgrading `SIG1` to `SIG2`?  
+**Answer:** **No**, if `SIG1` is specified to allow both algorithms and verifiers have the necessary support/policy. `kid` and `alg` change; `format` changes only if the representation or protocol changes.
 
-**Câu 3.** Khi A không còn ký mới, có phải ngừng verify tất cả chữ ký A ngay không?  
-**Đáp án:** **Không bắt buộc**. Rotation bình thường có thể giữ A ở `VERIFY_ONLY` đến hết khoảng chấp nhận. Nhưng nếu A bị lộ thì cần chính sách thu hồi nghiêm ngặt hơn.
+**Question 3.** Once A stops creating new signatures, must verification of all A signatures stop immediately?  
+**Answer:** **Not necessarily**. Routine rotation can keep A in `VERIFY_ONLY` until the end of the acceptance window. However, if A was compromised, stricter revocation policy is needed.
 
-**Câu 4.** Tại sao ký cả `format/kid/alg`?  
-**Đáp án:** Vì những trường đó ảnh hưởng **cách diễn giải và xác minh thông điệp**. Chúng cần được xác thực cùng payload, hoặc được bảo vệ bằng một cơ chế tương đương do protocol quy định.
+**Question 4.** Why sign `format/kid/alg` as well?  
+**Answer:** Because those fields affect **how the message is interpreted and verified**. They must be authenticated alongside the payload, or protected by an equivalent protocol-specified mechanism.
 
-**Câu 5.** Vì sao hash SPKI DER thành `kid` vẫn chưa cho phép tin ngay public key mới?  
-**Đáp án:** Hash chỉ định danh **một byte string của khóa**; ai cũng có thể tự sinh khóa và tự tính hash. Quyền tin cậy chỉ đến từ **quy trình provision/ủy quyền**.
+**Question 5.** Why does hashing SPKI DER into `kid` still not allow trusting a new public key immediately?  
+**Answer:** A hash only identifies **a key's byte string**; anyone can generate a key and hash it. Trust comes exclusively from the **provisioning/authorization process**.
 
-**Câu 6.** Có thể xác nhận message “ký trước khi khóa lộ” nhờ timestamp do chính người gửi đặt trong payload không?  
-**Đáp án:** **Không đủ**. Khi private key đã bị lộ, kẻ nắm nó cũng có thể tự tạo chữ ký với timestamp tự khai báo. Cần chứng cứ thời gian đáng tin phù hợp với chính sách.
+**Question 6.** Can a sender-placed timestamp inside a payload prove a message was "signed before key compromise"?  
+**Answer:** **Not sufficient**. Once a private key is leaked, anyone holding it can forge signatures with backdated self-declared timestamps. Trusted time evidence appropriate to the policy is required.
 
-## 15. Tài liệu chuẩn và API hiện hành
+## 15. Current Standards and APIs
 
-- **Oracle Java SE 26 — `java.security.Signature`**: ký/xác minh byte và trạng thái đối tượng. https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html
-- **Oracle Java SE 26 — `java.security.KeyPairGenerator`**: sinh cặp khóa theo thuật toán. https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyPairGenerator.html
-- **Oracle Java SE 26 — `MessageDigest`**: SHA-256 và cách tính digest cho fingerprint. https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/MessageDigest.html
-- **OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)**, Ed25519/Ed448 có trong Java 15: https://openjdk.org/jeps/339
-- **RFC 8032 — EdDSA**: Ed25519 và Ed448. https://www.rfc-editor.org/rfc/rfc8032
-- **RFC 7517 — JSON Web Key**, mục `4.5` về `kid` và key rollover: https://www.rfc-editor.org/rfc/rfc7517#section-4.5
-- **RFC 7515 — JSON Web Signature**, quy tắc protected header và signing input: https://www.rfc-editor.org/rfc/rfc7515
-- **RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, X448**, định dạng public key SPKI và private key ASN.1: https://www.rfc-editor.org/rfc/rfc8410
+- **Oracle Java SE 26 — `java.security.Signature`**: byte signing/verification and stateful lifecycle. https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/Signature.html
+- **Oracle Java SE 26 — `java.security.KeyPairGenerator`**: algorithm-specific key pair generation. https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/KeyPairGenerator.html
+- **Oracle Java SE 26 — `MessageDigest`**: SHA-256 and digest calculation for fingerprints. https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/security/MessageDigest.html
+- **OpenJDK JEP 339 — Edwards-Curve Digital Signature Algorithm (EdDSA)**, Ed25519/Ed448 in Java 15: https://openjdk.org/jeps/339
+- **RFC 8032 — EdDSA**: Ed25519 and Ed448. https://www.rfc-editor.org/rfc/rfc8032
+- **RFC 7517 — JSON Web Key**, Section `4.5` on `kid` and key rollover: https://www.rfc-editor.org/rfc/rfc7517#section-4.5
+- **RFC 7515 — JSON Web Signature**, protected header and signing input rules: https://www.rfc-editor.org/rfc/rfc7515
+- **RFC 8410 — Algorithm Identifiers for Ed25519, Ed448, X25519, X448**, SPKI public key and ASN.1 private key formats: https://www.rfc-editor.org/rfc/rfc8410

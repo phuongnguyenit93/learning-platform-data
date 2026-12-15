@@ -1,22 +1,22 @@
-# Giá trị trả về của phép kiểm tra và IndexOutOfBoundsException
+# Return Values of Index Checks and IndexOutOfBoundsException
 
-## 1. Phép kiểm tra trả về điều gì?
+## 1. What Do the Checking Methods Return?
 
-Các phương thức kiểm tra chỉ số trong `java.util.Objects` vừa xác thực phạm vi, vừa trả lại một giá trị đã được kiểm tra để caller có thể dùng tiếp. Điểm này giúp code ngắn gọn và tránh lặp lại cùng một biểu thức kiểm tra.
+The index-checking methods in `java.util.Objects` both validate a range and return a checked value that the caller can continue using. This keeps code concise and avoids repeating the same check expression.
 
-Ba phương thức thường dùng có ý nghĩa trả về như sau:
+The three commonly used methods have the following return semantics:
 
-| Phương thức | Giá trị trả về khi hợp lệ | Exception khi không hợp lệ |
+| Method | Return value when valid | Exception when invalid |
 | --- | --- | --- |
-| `Objects.checkIndex(index, length)` | Chính `index` | `IndexOutOfBoundsException` |
-| `Objects.checkFromToIndex(from, to, length)` | Chính `from` | `IndexOutOfBoundsException` |
-| `Objects.checkFromIndexSize(from, size, length)` | Chính `from` | `IndexOutOfBoundsException` |
+| `Objects.checkIndex(index, length)` | `index` itself | `IndexOutOfBoundsException` |
+| `Objects.checkFromToIndex(from, to, length)` | `from` itself | `IndexOutOfBoundsException` |
+| `Objects.checkFromIndexSize(from, size, length)` | `from` itself | `IndexOutOfBoundsException` |
 
-Các overload nhận `long` được bổ sung trong Java 16; các overload nhận `int` cũng có cùng ý nghĩa trả về và cùng loại exception.
+The `long` overloads were added in Java 16; the `int` overloads have the same return semantics and throw the same exception type.
 
-Điều quan trọng là phương thức không trả về `length`, `toIndex`, `size` hoặc cận trên của range. Nó trả lại chỉ số đơn hoặc cận dưới đã xác thực. Caller vẫn giữ các giá trị khác nếu cần dùng tiếp.
+Importantly, these methods do not return `length`, `toIndex`, `size`, or the upper bound of the range. They return the validated single index or lower bound. The caller retains the other values if needed further.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Objects;
@@ -26,68 +26,68 @@ long checkedFrom = Objects.checkFromToIndex(from, to, dataLength);
 long checkedStart = Objects.checkFromIndexSize(from, size, dataLength);
 ~~~
 
-Nếu một lời gọi hoàn tất bình thường, giá trị trả về đã thỏa mãn điều kiện biên tương ứng. Nếu không, phương thức ném exception và không trả về giá trị để tiếp tục.
+If a call completes normally, the return value already satisfies the corresponding boundary condition. Otherwise, the method throws an exception and returns no value to continue with.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Hiểu chính xác giá trị trả về của ba phương thức kiểm tra.
-- Phân biệt index, điểm bắt đầu, kích thước và cận trên.
-- Dùng giá trị trả về trực tiếp khi truy cập hoặc xử lý dữ liệu.
-- Hiểu `IndexOutOfBoundsException` và thời điểm nó được ném.
-- Phân biệt lỗi phạm vi với lỗi null hoặc dữ liệu nghiệp vụ không hợp lệ.
-- Xử lý exception ở ranh giới API phù hợp và tránh phụ thuộc exception message.
+- Understand the exact return values of the three checking methods.
+- Distinguish index, start point, size, and upper bound.
+- Use return values directly when accessing or processing data.
+- Understand `IndexOutOfBoundsException` and when it is thrown.
+- Distinguish range errors from null errors or invalid business data.
+- Handle exceptions at the appropriate API boundary and avoid depending on exception messages.
 
-## 2. Giá trị trả về của checkIndex
+## 2. Return Value of checkIndex
 
-`Objects.checkIndex(index, length)` kiểm tra một phần tử. Điều kiện hợp lệ là:
+`Objects.checkIndex(index, length)` checks a single element. The validity condition is:
 
 \[
 0 \le index < length
 \]
 
-Khi hợp lệ, phương thức trả lại đúng giá trị `index` đã truyền vào:
+When valid, the method returns the exact `index` value passed in:
 
 ~~~java
 int index = Objects.checkIndex(requestedIndex, values.length);
 String value = values[index];
 ~~~
 
-Ví dụ với kiểu `long`:
+Example with `long`:
 
 ~~~java
 long index = Objects.checkIndex(requestedIndex, logicalLength);
 ~~~
 
-Không có phép chuyển đổi hoặc chuẩn hóa index. Nếu đầu vào là 4 và hợp lệ, kết quả cũng là 4.
+There is no conversion or index normalization. If the input is 4 and valid, the result is also 4.
 
-### Dùng trực tiếp trong biểu thức
+### Using Directly in Expressions
 
-Vì phương thức trả về index, có thể đặt nó ngay tại nơi cần chỉ số:
+Because the method returns the index, you can place it directly where an index is required:
 
 ~~~java
 String value = values[Objects.checkIndex(index, values.length)];
 ~~~
 
-Cách viết này phù hợp khi biểu thức ngắn và dễ đọc. Nếu cần dùng chỉ số ở nhiều nơi, nên lưu kết quả vào biến `checkedIndex` để thể hiện rõ rằng bước xác thực đã hoàn tất.
+This style works well when the expression is short and readable. If the index is used in multiple places, store the result in a `checkedIndex` variable to make it clear that validation is complete.
 
-Với mảng, overload `int` trả về `int`, phù hợp trực tiếp với cú pháp truy cập mảng. Overload `long` trả về `long`; nếu sau đó truy cập mảng, phải bảo đảm giá trị nằm trong miền index của mảng rồi mới thu hẹp về `int`.
+With arrays, the `int` overload returns `int`, fitting array access syntax directly. The `long` overload returns `long`; if accessing an array afterward, you must ensure the value fits within the array's index range and then narrow to `int`.
 
 ~~~java
 long checked = Objects.checkIndex(requestedIndex, (long) values.length);
 String value = values[Math.toIntExact(checked)];
 ~~~
 
-Trong ví dụ, việc kiểm tra theo độ dài thật của mảng chứng minh index không âm và nhỏ hơn `values.length`; `Math.toIntExact` thực hiện phép thu hẹp có kiểm tra.
+In the example, checking against the actual length of the array proves the index is non-negative and less than `values.length`; `Math.toIntExact` performs a checked narrowing conversion.
 
-## 3. Giá trị trả về của checkFromToIndex
+## 3. Return Value of checkFromToIndex
 
-`Objects.checkFromToIndex(fromIndex, toIndex, length)` xác thực một khoảng nửa mở:
+`Objects.checkFromToIndex(fromIndex, toIndex, length)` validates a half-open range:
 
 \[
 0 \le fromIndex \le toIndex \le length
 \]
 
-Khi hợp lệ, phương thức trả lại `fromIndex`, tức cận dưới đã kiểm tra.
+When valid, the method returns `fromIndex`, the checked lower bound.
 
 ~~~java
 long checkedFrom =
@@ -96,9 +96,9 @@ long checkedFrom =
 long count = to - checkedFrom;
 ~~~
 
-Giá trị trả về không phải `to` và cũng không phải `to - from`. Nếu cần cận trên, giữ biến `to`; nếu cần số phần tử, tính `to - checkedFrom` sau khi range đã được xác thực.
+The return value is neither `to` nor `to - from`. If you need the upper bound, keep the `to` variable; if you need the element count, compute `to - checkedFrom` after the range has been validated.
 
-Ví dụ xử lý một đoạn:
+Example processing a slice:
 
 ~~~java
 import java.util.Objects;
@@ -114,32 +114,32 @@ class RangeReader {
 }
 ~~~
 
-Vòng lặp bắt đầu tại giá trị đã kiểm tra và dừng trước `to`, giữ đúng semantics `[from, to)`.
+The loop begins at the checked value and stops before `to`, preserving the `[from, to)` semantics.
 
-### Khoảng rỗng vẫn trả về fromIndex
+### Empty Ranges Still Return fromIndex
 
-Nếu `fromIndex == toIndex` và hai mốc nằm trong giới hạn, range rỗng hợp lệ:
+If `fromIndex == toIndex` and both bounds are within limits, the empty range is valid:
 
 ~~~java
 long start = Objects.checkFromToIndex(8L, 8L, 10L);
 System.out.println(start); // 8
 ~~~
 
-Phương thức vẫn trả về cận dưới `8`. Nó không trả về `0` để biểu diễn số phần tử, vì số phần tử của range rỗng là `0`.
+The method still returns the lower bound `8`. It does not return `0` to represent the element count, even though the count of an empty range is `0`.
 
-Một trường hợp quan trọng là range rỗng ở cuối:
+An important case is an empty range at the end:
 
 ~~~java
 long end = Objects.checkFromToIndex(length, length, length);
 ~~~
 
-Kết quả là `length`. Giá trị này hợp lệ với vai trò cận dưới của một range rỗng, nhưng không phải index hợp lệ để truy cập phần tử.
+The result is `length`. This value is valid as the lower bound of an empty range, though not a valid index for accessing an element.
 
-## 4. Giá trị trả về của checkFromIndexSize
+## 4. Return Value of checkFromIndexSize
 
-`Objects.checkFromIndexSize(fromIndex, size, length)` kiểm tra một vùng được mô tả bằng vị trí bắt đầu và số lượng phần tử.
+`Objects.checkFromIndexSize(fromIndex, size, length)` checks a region described by a start position and an element count.
 
-Điều kiện hợp lệ:
+Validity conditions:
 
 \[
 0 \le fromIndex \le length
@@ -149,7 +149,7 @@ Kết quả là `length`. Giá trị này hợp lệ với vai trò cận dướ
 0 \le size \le length - fromIndex
 \]
 
-Khi hợp lệ, phương thức trả lại `fromIndex`, không trả về `size` hoặc `fromIndex + size`.
+When valid, the method returns `fromIndex`, not `size` or `fromIndex + size`.
 
 ~~~java
 long checkedStart =
@@ -158,13 +158,13 @@ long checkedStart =
 long endExclusive = checkedStart + size;
 ~~~
 
-Sau khi kiểm tra thành công, `checkedStart + size` nằm trong giới hạn `length`. Nếu cần biểu đạt phép cộng có kiểm tra overflow một cách tường minh, có thể dùng `Math.addExact` sau khi range đã hợp lệ:
+After a successful check, `checkedStart + size` lies within `length`. If you want to express overflow-checked addition explicitly, you can use `Math.addExact` after the range is validated:
 
 ~~~java
 long endExclusive = Math.addExact(checkedStart, size);
 ~~~
 
-### Ví dụ dùng giá trị trả về để cắt một đoạn mảng
+### Example Using the Return Value to Copy an Array Slice
 
 ~~~java
 import java.util.Arrays;
@@ -181,55 +181,55 @@ class ByteSlices {
 }
 ~~~
 
-`checkedFrom` là vị trí bắt đầu đã xác thực. `size` vẫn là số phần tử caller yêu cầu. Cận trên được tính sau khi kiểm tra thành công.
+`checkedFrom` is the validated starting position. `size` remains the element count requested by the caller. The upper bound is computed after validation succeeds.
 
-Không nhầm kết quả trả về với số phần tử đã kiểm tra. Nếu cần số phần tử, dùng `size`; nếu cần cận trên, tính từ vị trí bắt đầu và size sau khi xác thực.
+Do not confuse the return value with the checked element count. If you need the element count, use `size`; if you need the upper bound, compute it from the starting position and size after validation.
 
-## 5. Vì sao các phương thức ném IndexOutOfBoundsException?
+## 5. Why Do These Methods Throw IndexOutOfBoundsException?
 
-Nếu index hoặc range không thỏa điều kiện của phương thức, `Objects` ném `IndexOutOfBoundsException`.
+If an index or range fails to meet the method's conditions, `Objects` throws `IndexOutOfBoundsException`.
 
-Ví dụ:
+Examples:
 
 ~~~java
-Objects.checkIndex(-1, 5);              // Index âm.
-Objects.checkIndex(5, 5);               // Index bằng length.
-Objects.checkFromToIndex(4, 3, 5);      // to nhỏ hơn from.
-Objects.checkFromIndexSize(2, -1, 5);  // size âm.
-Objects.checkFromIndexSize(4, 2, 5);   // Range vượt length.
+Objects.checkIndex(-1, 5);              // Negative index.
+Objects.checkIndex(5, 5);               // Index equals length.
+Objects.checkFromToIndex(4, 3, 5);      // to less than from.
+Objects.checkFromIndexSize(2, -1, 5);  // Negative size.
+Objects.checkFromIndexSize(4, 2, 5);   // Range exceeds length.
 ~~~
 
-Khi một lời gọi ném exception:
+When a call throws an exception:
 
-- Phương thức không trả về giá trị.
-- Các câu lệnh sau lời gọi trong cùng luồng thực thi không tiếp tục, trừ khi exception được bắt ở nơi phù hợp.
-- Caller có thể để exception truyền lên, bắt exception để chuyển thành kết quả lỗi, hoặc chuyển đổi sang exception thuộc hợp đồng API của mình.
-- Không nên tiếp tục truy cập dữ liệu bằng giá trị đầu vào chưa được xác thực.
+- The method returns no value.
+- Subsequent statements in the same execution flow do not run, unless the exception is caught at an appropriate place.
+- The caller can let the exception propagate, catch it to convert to an error result, or translate it into an exception belonging to its own API contract.
+- Data should not be accessed using unvalidated input values.
 
-`IndexOutOfBoundsException` là unchecked exception, thuộc nhóm `RuntimeException`. Caller không bắt buộc phải khai báo `throws` hoặc bắt exception khi gọi các phương thức này.
+`IndexOutOfBoundsException` is an unchecked exception, a subclass of `RuntimeException`. Callers are not required to declare `throws` or catch the exception when calling these methods.
 
-### Exception được ném ngay tại bước kiểm tra
+### Exceptions Are Thrown Immediately at the Check Step
 
 ~~~java
 int checked = Objects.checkIndex(index, values.length);
 use(values[checked]);
 ~~~
 
-Nếu index không hợp lệ, dòng đầu tiên ném exception và dòng `use(...)` không được thực thi. Đây là lợi ích của việc đặt kiểm tra ngay trước thao tác cần chỉ số.
+If the index is invalid, the first line throws an exception and the `use(...)` line never executes. This is the advantage of placing the check directly before the indexed operation.
 
-## 6. Phân biệt lỗi phạm vi với lỗi đầu vào khác
+## 6. Distinguishing Range Errors from Other Input Errors
 
-Không phải mọi dữ liệu không hợp lệ đều là lỗi index. Mỗi loại vấn đề có thể cần loại exception khác nhau.
+Not every invalid input is an index error. Different kinds of problems may warrant different exception types.
 
-| Tình huống | Cách kiểm tra thường dùng | Loại exception thường gặp |
+| Situation | Common check | Common exception type |
 | --- | --- | --- |
-| Index âm hoặc vượt giới hạn | `Objects.checkIndex` | `IndexOutOfBoundsException` |
-| Range nằm ngoài vùng | `Objects.checkFromToIndex` hoặc `checkFromIndexSize` | `IndexOutOfBoundsException` |
-| Tham chiếu object bắt buộc nhưng là null | `Objects.requireNonNull` | `NullPointerException` |
-| Đối số vi phạm quy tắc nghiệp vụ | Kiểm tra theo hợp đồng method | Thường là `IllegalArgumentException` |
-| Không tìm thấy tài nguyên | API tìm kiếm hoặc lớp nghiệp vụ | Có thể là `NoSuchElementException` hoặc exception riêng |
+| Negative or out-of-bounds index | `Objects.checkIndex` | `IndexOutOfBoundsException` |
+| Range outside region | `Objects.checkFromToIndex` or `checkFromIndexSize` | `IndexOutOfBoundsException` |
+| Required object reference is null | `Objects.requireNonNull` | `NullPointerException` |
+| Argument violates business rules | Check per method contract | Typically `IllegalArgumentException` |
+| Resource not found | Lookup API or domain layer | Possibly `NoSuchElementException` or a custom exception |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Objects;
@@ -242,15 +242,15 @@ static byte read(byte[] data, long index) {
 }
 ~~~
 
-Nếu `data` là null, `requireNonNull` ném `NullPointerException` trước khi kiểm tra index. Nếu `data` tồn tại nhưng index không hợp lệ, `checkIndex` ném `IndexOutOfBoundsException`.
+If `data` is null, `requireNonNull` throws `NullPointerException` before checking the index. If `data` exists but the index is invalid, `checkIndex` throws `IndexOutOfBoundsException`.
 
-Không dùng `IndexOutOfBoundsException` để báo mọi lỗi đầu vào. Hãy chọn exception thể hiện đúng loại vi phạm để caller có thể hiểu và xử lý phù hợp.
+Do not use `IndexOutOfBoundsException` to report every invalid input. Choose the exception that accurately indicates the violation so callers can understand and handle it appropriately.
 
-## 7. Xử lý exception ở đúng ranh giới
+## 7. Handling Exceptions at the Right Boundary
 
-Các phương thức kiểm tra được thiết kế để báo lỗi phạm vi ngay tại nơi xác thực. Có thể để exception truyền lên nếu method hiện tại không có trách nhiệm chuyển đổi lỗi.
+Checking methods are designed to report range errors right at the point of validation. You can let the exception propagate if the current method is not responsible for error translation.
 
-Ví dụ method nội bộ:
+Example internal method:
 
 ~~~java
 static byte getByte(byte[] data, int index) {
@@ -259,7 +259,7 @@ static byte getByte(byte[] data, int index) {
 }
 ~~~
 
-Method không cần bắt rồi ném lại cùng exception:
+The method does not need to catch and rethrow the same exception:
 
 ~~~java
 static byte getByte(byte[] data, int index) {
@@ -272,9 +272,9 @@ static byte getByte(byte[] data, int index) {
 }
 ~~~
 
-Đoạn thứ hai không bổ sung hành vi có ích. Chỉ bắt exception khi có việc thực sự cần làm, chẳng hạn bổ sung ngữ cảnh ở biên API hoặc chuyển thành kiểu lỗi được hợp đồng công khai quy định.
+The second snippet adds no useful behavior. Only catch an exception when there is real work to do, such as adding context at an API boundary or translating it into an error type specified by a public contract.
 
-### Chuyển exception ở biên API khi cần
+### Translating Exceptions at an API Boundary When Needed
 
 ~~~java
 class RequestRangeException extends RuntimeException {
@@ -298,29 +298,29 @@ class PublicRangeApi {
 }
 ~~~
 
-Ví dụ này chỉ phù hợp nếu API muốn công bố một exception riêng. Nếu `IndexOutOfBoundsException` đã đúng với hợp đồng của method, để exception gốc truyền lên thường đơn giản hơn.
+This example is only appropriate if the API intends to expose a custom exception. If `IndexOutOfBoundsException` already aligns with the method's contract, letting the original exception propagate is usually simpler.
 
-Không nên bắt `RuntimeException` quá rộng chỉ để biến mọi lỗi thành một thông báo chung; điều đó có thể che giấu bug hoặc lỗi không liên quan đến phạm vi.
+Avoid catching `RuntimeException` too broadly just to turn all errors into a generic message; doing so can mask bugs or failures unrelated to range bounds.
 
-## 8. Không phụ thuộc vào exception message
+## 8. Do Not Rely on Exception Messages
 
-Không dùng nội dung message để xác định chính xác tham số nào sai:
+Do not inspect message text to determine exactly which parameter was wrong:
 
 ~~~java
 try {
     Objects.checkIndex(index, length);
 } catch (IndexOutOfBoundsException ex) {
-    // Không nên phân tích ex.getMessage() để quyết định nghiệp vụ.
+    // Do not parse ex.getMessage() to drive business logic.
 }
 ~~~
 
-Thông điệp có thể khác giữa các phiên bản JDK hoặc cách triển khai. Hợp đồng ổn định cần dựa vào:
+Message wording can vary across JDK versions or implementations. A stable contract should rely on:
 
-- Loại exception.
-- Điều kiện hợp lệ được mô tả trong API.
-- Giá trị đầu vào mà ứng dụng đang quản lý.
+- The exception type.
+- The validity conditions documented in the API.
+- The input values managed by the application itself.
 
-Nếu giao diện cần hiển thị lỗi thân thiện, hãy tự tạo message từ dữ liệu đã có ở lớp ứng dụng:
+If a UI needs to display a friendly error, construct the message from data already available in the application layer:
 
 ~~~java
 static int checkedUserIndex(int index, int length) {
@@ -335,17 +335,17 @@ static int checkedUserIndex(int index, int length) {
 }
 ~~~
 
-Chỉ chuyển sang `IllegalArgumentException` nếu hợp đồng method muốn coi đây là đối số caller truyền vào không hợp lệ. Nếu method được thiết kế như một phép truy cập collection, `IndexOutOfBoundsException` có thể là lựa chọn tự nhiên hơn.
+Only convert to `IllegalArgumentException` if the method's contract treats this as an invalid argument passed by the caller. If the method is designed as a collection access operation, `IndexOutOfBoundsException` may be the more natural choice.
 
-## 9. Dùng kết quả kiểm tra để viết code ít lặp hơn
+## 9. Using Check Results to Write Less Repetitive Code
 
-Giá trị trả về cho phép xác thực và sử dụng chỉ số trong một biểu thức:
+The return value allows validating and using an index in a single expression:
 
 ~~~java
 byte value = data[Objects.checkIndex(index, data.length)];
 ~~~
 
-Hoặc lưu vào biến để dùng nhiều lần:
+Or storing it in a variable for reuse:
 
 ~~~java
 int checkedIndex = Objects.checkIndex(index, data.length);
@@ -354,7 +354,7 @@ byte value = data[checkedIndex];
 logAccess(checkedIndex);
 ~~~
 
-Với range:
+For ranges:
 
 ~~~java
 int checkedFrom = Objects.checkFromToIndex(from, to, data.length);
@@ -364,7 +364,7 @@ for (int i = checkedFrom; i < to; i++) {
 }
 ~~~
 
-Với vị trí và kích thước:
+For position and size:
 
 ~~~java
 int checkedFrom = Objects.checkFromIndexSize(from, size, data.length);
@@ -373,13 +373,13 @@ int checkedTo = checkedFrom + size;
 consumeRange(data, checkedFrom, checkedTo);
 ~~~
 
-Cách viết này giúp thể hiện rõ điểm bắt đầu đã qua kiểm tra. Không cần viết lại cùng điều kiện ở nhiều nơi.
+This style makes it clear that the start point has been checked. There is no need to rewrite the same condition in multiple places.
 
-Tuy nhiên, không gọi check nhiều lần trong vòng lặp nếu độ dài và chỉ số không thay đổi. Kiểm tra một lần trước khi bắt đầu thao tác thường rõ ràng và hiệu quả hơn.
+However, do not call the check repeatedly inside a loop if length and indices do not change. Checking once before starting the operation is usually clearer and more efficient.
 
-## 10. Lưu ý khi dùng overload int và long
+## 10. Notes on Using int and long Overloads
 
-Các overload nhận `int` trả về `int`; overload nhận `long` trả về `long`. Loại giá trị trả về phù hợp với overload được chọn.
+The `int` overloads return `int`; the `long` overloads return `long`. The return type matches the chosen overload.
 
 ~~~java
 int checkedInt = Objects.checkIndex(indexInt, lengthInt);
@@ -387,9 +387,9 @@ int checkedInt = Objects.checkIndex(indexInt, lengthInt);
 long checkedLong = Objects.checkIndex(indexLong, lengthLong);
 ~~~
 
-Java chọn overload dựa trên kiểu đối số. Không nên dựa vào việc một hằng số số nguyên có thể được chuyển đổi trong một số ngữ cảnh để đoán overload; hãy dùng kiểu biến rõ ràng khi cần kiểm soát miền chỉ số.
+Java selects the overload based on argument types. Do not rely on integer literals converting implicitly in certain contexts to guess which overload is chosen; use explicit variable types when controlling the index domain.
 
-Khi API đích chỉ nhận `int`, kiểm tra bằng độ dài thật của cấu trúc đích rồi mới chuyển kiểu:
+When the target API only accepts `int`, validate against the target structure's actual length before casting:
 
 ~~~java
 long checked = Objects.checkIndex(requestedIndex, (long) array.length);
@@ -397,42 +397,42 @@ int arrayIndex = Math.toIntExact(checked);
 byte value = array[arrayIndex];
 ~~~
 
-Overload `long` hữu ích để xác thực đầu vào có miền lớn. Nó không mở rộng giới hạn index của array hoặc `ByteBuffer`.
+The `long` overload is useful for validating inputs with a large domain. It does not extend the index limits of arrays or `ByteBuffer`.
 
-## 11. Bảng tổng hợp cách dùng và kết quả
+## 11. Summary Table of Usage and Results
 
-| Phương thức | Điều kiện | Giá trị trả về | Lỗi phạm vi |
+| Method | Condition | Return value | Range error |
 | --- | --- | --- | --- |
 | `checkIndex(index, length)` | `0 <= index < length` | `index` | `IndexOutOfBoundsException` |
 | `checkFromToIndex(from, to, length)` | `0 <= from <= to <= length` | `from` | `IndexOutOfBoundsException` |
-| `checkFromIndexSize(from, size, length)` | `0 <= from <= length` và `0 <= size <= length - from` | `from` | `IndexOutOfBoundsException` |
+| `checkFromIndexSize(from, size, length)` | `0 <= from <= length` and `0 <= size <= length - from` | `from` | `IndexOutOfBoundsException` |
 
-Các điểm cần nhớ:
+Points to remember:
 
-- Giá trị trả về là giá trị đầu vào đã xác thực, không phải độ dài.
-- `checkFromToIndex` và `checkFromIndexSize` trả về điểm bắt đầu, không phải cận trên.
-- Range rỗng có thể hợp lệ và vẫn trả về `from`.
-- Nếu không hợp lệ, exception được ném thay vì trả về một giá trị sentinel.
-- Các phương thức không kiểm tra null cho object dữ liệu và không xác thực quy tắc nghiệp vụ ngoài phạm vi.
+- The return value is the validated input value, not the length.
+- `checkFromToIndex` and `checkFromIndexSize` return the starting point, not the upper bound.
+- Empty ranges can be valid and still return `from`.
+- When invalid, an exception is thrown rather than returning a sentinel value.
+- These methods do not perform null checks on data objects and do not validate domain rules beyond range bounds.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-1. Viết method dùng `Objects.checkIndex` rồi trả lại index đã xác thực. Giải thích giá trị trả về có khác index đầu vào hay không.
-2. Gọi `checkFromToIndex(3, 7, 10)` và xác định giá trị trả về, số phần tử và cận trên.
-3. Gọi `checkFromIndexSize(3, 4, 10)` và giải thích vì sao phương thức trả về 3 chứ không phải 4 hoặc 7.
-4. Viết đoạn code dùng trực tiếp giá trị trả về của `checkIndex` để truy cập một mảng.
-5. Thử một index âm và quan sát `IndexOutOfBoundsException`. Giải thích vì sao câu lệnh truy cập sau bước kiểm tra không chạy.
-6. So sánh lỗi `data == null` với lỗi index vượt giới hạn. Dùng `requireNonNull` và `checkIndex` cho đúng mục đích.
-7. Viết một API công khai chuyển `IndexOutOfBoundsException` thành exception nghiệp vụ riêng, giữ exception gốc làm cause.
-8. Giải thích vì sao không nên phân tích `getMessage()` của exception.
-9. Viết ví dụ dùng overload long, sau đó chuyển sang int an toàn cho một array.
-10. Với mỗi phương thức, ghi lại kiểu dữ liệu trả về khi gọi overload int và overload long.
+1. Write a method using `Objects.checkIndex` that returns the validated index. Explain whether the return value differs from the input index.
+2. Call `checkFromToIndex(3, 7, 10)` and determine the return value, element count, and upper bound.
+3. Call `checkFromIndexSize(3, 4, 10)` and explain why the method returns 3 rather than 4 or 7.
+4. Write a snippet that directly uses the return value of `checkIndex` to access an array.
+5. Try a negative index and observe `IndexOutOfBoundsException`. Explain why the access statement after the check does not run.
+6. Compare a `data == null` error with an out-of-bounds index error. Use `requireNonNull` and `checkIndex` for their intended purposes.
+7. Write a public API that translates `IndexOutOfBoundsException` into a custom domain exception while preserving the original exception as the cause.
+8. Explain why you should not parse `getMessage()` of an exception.
+9. Write an example using a `long` overload, then safely converting to `int` for an array.
+10. For each method, record the return data type when calling the `int` overload versus the `long` overload.
 
-## Ghi nhớ
+## Key Takeaways
 
-`Objects.checkIndex` trả về chính index đã kiểm tra; `checkFromToIndex` và `checkFromIndexSize` trả về chính `fromIndex`. Chúng không trả về length, size hoặc cận trên của range. Khi đầu vào không hợp lệ, các phương thức ném `IndexOutOfBoundsException` và không trả về giá trị để caller tiếp tục. Dùng giá trị trả về trực tiếp hoặc lưu vào biến `checkedIndex`/`checkedFrom` để thể hiện rằng kiểm tra đã thành công. Phân biệt lỗi phạm vi với tham chiếu null và lỗi nghiệp vụ; dùng `requireNonNull` hoặc exception miền phù hợp cho các trường hợp đó. Chỉ bắt exception khi cần chuyển đổi lỗi tại ranh giới API hoặc bổ sung ngữ cảnh; không bắt rồi ném lại cùng exception và không phụ thuộc vào message cụ thể. Đây là semantics ổn định của API `Objects` trong Java hiện đại, bao gồm các overload long được bổ sung từ Java 16.
+`Objects.checkIndex` returns the checked index itself; `checkFromToIndex` and `checkFromIndexSize` return `fromIndex` itself. They do not return the length, size, or upper bound of the range. When inputs are invalid, the methods throw `IndexOutOfBoundsException` and return no value for the caller to proceed with. Use the return value directly or store it in a `checkedIndex`/`checkedFrom` variable to indicate that validation succeeded. Distinguish range errors from null references and business-rule errors; use `requireNonNull` or an appropriate domain exception for those cases. Only catch exceptions when translating errors at an API boundary or adding context; do not catch and rethrow the exact same exception and do not depend on specific message wording. These are stable semantics of the `Objects` API in modern Java, including the `long` overloads introduced in Java 16.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [Java API – Objects.checkIndex](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/Objects.html#checkIndex(long,long))
 - [Java API – Objects.checkFromToIndex](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/Objects.html#checkFromToIndex(long,long,long))

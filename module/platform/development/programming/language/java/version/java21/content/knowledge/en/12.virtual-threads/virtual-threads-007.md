@@ -1,25 +1,25 @@
-# Trạng thái daemon và ảnh hưởng đến thời điểm JVM kết thúc
+# Daemon status and its impact on JVM termination
 
-Trong Java 21, mọi virtual thread đều là daemon thread. Điều này có nghĩa là virtual thread không giữ cho Java Virtual Machine (JVM) tiếp tục chạy khi tất cả thread không phải daemon đã kết thúc. Nếu ứng dụng chỉ còn các virtual thread đang thực hiện công việc, JVM có thể bắt đầu quá trình shutdown mà không chờ các công việc đó hoàn tất.
+In Java 21, every virtual thread is a daemon thread. This means virtual threads do not keep the Java Virtual Machine (JVM) running once all non-daemon threads have terminated. If an application has only virtual threads left doing work, the JVM can begin shutting down without waiting for those tasks to complete.
 
-Đặc điểm này ảnh hưởng trực tiếp đến cách tổ chức vòng đời ứng dụng. Virtual thread phù hợp để thực hiện nhiều tác vụ đồng thời, nhưng ứng dụng vẫn phải quản lý việc chờ kết quả, đóng executor và giữ thread điều phối sống đủ lâu để công việc quan trọng hoàn tất.
+This characteristic directly affects how application lifecycles are structured. Virtual threads are suited for executing many concurrent tasks, but the application must still manage awaiting results, closing executors, and keeping coordinating threads alive long enough for critical work to finish.
 
-## 1. Daemon thread ảnh hưởng thế nào đến vòng đời JVM?
+## 1. How do daemon threads affect the JVM lifecycle?
 
-Java phân loại thread thành hai nhóm:
+Java classifies threads into two groups:
 
-- **User thread (non-daemon):** thread không có trạng thái daemon. Khi còn user thread đang chạy, JVM chưa kết thúc chỉ vì thread main đã trả về.
-- **Daemon thread:** thread nền không giữ JVM sống. Khi không còn user thread nào, JVM có thể bắt đầu shutdown dù daemon thread vẫn đang chạy.
+- **User threads (non-daemon):** threads without daemon status. While a user thread is still running, the JVM does not terminate simply because the `main` thread has returned.
+- **Daemon threads:** background threads that do not keep the JVM alive. When no user threads remain, the JVM can initiate shutdown even if daemon threads are still running.
 
-Quy tắc này áp dụng cho cả platform thread và virtual thread. Điểm riêng của virtual thread trong Java 21 là chúng luôn có daemon status.
+This rule applies to both platform threads and virtual threads. What is specific to virtual threads in Java 21 is that they always have daemon status.
 
-Ví dụ một platform thread được tạo theo cách thông thường mặc định là non-daemon nếu được tạo từ một non-daemon thread. Có thể thay đổi daemon status trước khi start bằng setDaemon(...). Virtual thread thì luôn daemon và không thể chuyển thành non-daemon.
+For example, a platform thread created in the conventional way defaults to non-daemon if created from a non-daemon thread. Its daemon status can be changed before starting via `setDaemon(...)`. Virtual threads, however, are always daemon and cannot be changed to non-daemon.
 
-Khi tất cả non-daemon thread đã kết thúc, JVM bắt đầu quá trình shutdown. Các shutdown hook đã đăng ký có thể được chạy trong quá trình này; tuy nhiên, ứng dụng không được xem việc shutdown hook chạy như một cơ chế bảo đảm cho mọi virtual thread đang thực hiện sẽ hoàn thành.
+When all non-daemon threads have finished, the JVM begins the shutdown process. Registered shutdown hooks may run during this process; however, applications must not treat shutdown hook execution as a guarantee that all in-flight virtual threads will complete.
 
-## 2. Virtual thread luôn là daemon thread
+## 2. Virtual threads are always daemon threads
 
-Virtual thread được tạo bằng API chính thức của Java 21, chẳng hạn Thread.ofVirtual() hoặc Thread.startVirtualThread(), luôn có isDaemon() trả về true.
+Virtual threads created using official Java 21 APIs, such as `Thread.ofVirtual()` or `Thread.startVirtualThread()`, always have `isDaemon()` return `true`.
 
 ~~~java
 Thread worker = Thread.ofVirtual().unstarted(() -> {
@@ -30,15 +30,15 @@ System.out.println(worker.isVirtual()); // true
 System.out.println(worker.isDaemon());  // true
 ~~~
 
-Có thể kiểm tra trạng thái daemon trước khi start. Không cần gọi setDaemon(true) vì virtual thread đã có trạng thái này ngay từ khi được tạo.
+Daemon status can be checked before starting. There is no need to call `setDaemon(true)` because a virtual thread already has this status upon creation.
 
-Không thể đổi virtual thread thành non-daemon bằng setDaemon(false). Java từ chối yêu cầu thay đổi daemon status của virtual thread bằng IllegalArgumentException. Vì vậy, không nên thiết kế vòng đời ứng dụng dựa trên giả định có thể giữ JVM sống bằng cách chuyển một virtual thread thành user thread.
+You cannot change a virtual thread to non-daemon with `setDaemon(false)`. Java rejects requests to alter a virtual thread's daemon status with an `IllegalArgumentException`. Therefore, do not design an application's lifecycle around the assumption that you can keep the JVM alive by turning a virtual thread into a user thread.
 
-Daemon status không có nghĩa là virtual thread có độ ưu tiên thấp hơn, không được scheduler thực thi hoặc tự động bị dừng khi không có việc. Nó chỉ xác định vai trò của thread trong quy tắc kết thúc JVM.
+Daemon status does not mean virtual threads have lower priority, are not executed by the scheduler, or are automatically stopped when idle. It solely determines the thread's role in JVM termination rules.
 
-## 3. Điều gì xảy ra nếu main kết thúc trước virtual thread?
+## 3. What happens if main finishes before a virtual thread?
 
-Một lỗi thường gặp là start virtual thread rồi để phương thức main kết thúc ngay mà không chờ công việc. Nếu không còn non-daemon thread nào khác, JVM có thể bắt đầu shutdown trong khi virtual thread chưa hoàn tất.
+A common mistake is starting a virtual thread and letting the `main` method finish immediately without awaiting the work. If no other non-daemon threads remain, the JVM can initiate shutdown before the virtual thread completes.
 
 ~~~java
 public class Main {
@@ -57,15 +57,15 @@ public class Main {
 }
 ~~~
 
-Trong ví dụ này, main không chờ worker. Dòng Main is ending có thể được in ra, sau đó JVM có thể kết thúc khi chỉ còn virtual thread đang ngủ. Không có bảo đảm rằng Task completed sẽ được in.
+In this example, `main` does not wait for `worker`. The line `Main is ending` may be printed, and then the JVM can terminate while only the sleeping virtual thread remains. There is no guarantee that `Task completed` will be printed.
 
-Không nên dựa vào thời gian chạy tình cờ để kết luận rằng virtual thread sẽ luôn kịp thực hiện. Trên một lần chạy, tác vụ có thể hoàn thành trước khi main kết thúc; trên lần chạy khác, JVM có thể bắt đầu shutdown trước khi tác vụ hoàn thành.
+Do not rely on accidental timing to conclude that a virtual thread will always execute in time. On one run, the task might finish before `main` exits; on another run, the JVM might initiate shutdown before the task finishes.
 
-Nếu kết quả của tác vụ là cần thiết, hãy chờ thread hoặc quản lý tác vụ thông qua executor và Future.
+If a task's result is needed, await the thread or manage tasks via an executor and `Future`.
 
-## 4. Dùng join() để chờ virtual thread hoàn tất
+## 4. Using join() to wait for a virtual thread to complete
 
-Thread.join() khiến thread gọi phương thức chờ cho đến khi thread đích kết thúc. Đây là cách trực tiếp khi ứng dụng tự tạo và quản lý một virtual thread riêng lẻ.
+`Thread.join()` causes the calling thread to wait until the target thread terminates. This is the direct approach when the application creates and manages an individual virtual thread manually.
 
 ~~~java
 public class Main {
@@ -85,19 +85,19 @@ public class Main {
 }
 ~~~
 
-Thứ tự kết quả bảo đảm là:
+The guaranteed output order is:
 
-1. Virtual thread thực hiện tác vụ và in Task completed.
-2. worker.join() kết thúc sau khi worker đã kết thúc.
-3. Thread main tiếp tục và in Main continues after worker.
+1. The virtual thread executes the task and prints `Task completed`.
+2. `worker.join()` returns after `worker` has finished.
+3. The `main` thread continues and prints `Main continues after worker`.
 
-Trong ví dụ, main là non-daemon thread nên JVM vẫn sống trong lúc main đang chờ. join() không thay đổi daemon status của virtual thread; nó chỉ phối hợp vòng đời bằng cách chờ tác vụ kết thúc.
+In the example, `main` is a non-daemon thread so the JVM stays alive while `main` is waiting. `join()` does not change the virtual thread's daemon status; it simply coordinates lifecycles by waiting for the task to finish.
 
-Nếu thread gọi join() bị interrupt, phương thức ném InterruptedException. Ứng dụng cần quyết định xử lý việc hủy chờ hoặc khôi phục interrupt status theo hợp đồng của phương thức đang thực hiện.
+If the thread calling `join()` is interrupted, the method throws `InterruptedException`. The application must decide whether to handle wait cancellation or restore interrupt status per the current method's contract.
 
-## 5. Dùng ExecutorService để quản lý nhiều virtual thread
+## 5. Using ExecutorService to manage multiple virtual threads
 
-Với nhiều tác vụ, Executors.newVirtualThreadPerTaskExecutor() cung cấp một ExecutorService tạo một virtual thread cho mỗi tác vụ được submit. Nên quản lý executor bằng try-with-resources để việc đóng executor gắn với phạm vi công việc.
+For multiple tasks, `Executors.newVirtualThreadPerTaskExecutor()` provides an `ExecutorService` that creates one virtual thread per submitted task. Manage the executor with try-with-resources so closing the executor is tied to the scope of work.
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -121,15 +121,15 @@ public class Main {
 }
 ~~~
 
-Khi rời khỏi khối try, close() của ExecutorService khởi tạo orderly shutdown và chờ các tác vụ đã submit hoàn tất trước khi trả về. Vì vậy, main không kết thúc phạm vi quản lý executor trong khi các tác vụ đã submit vẫn chưa hoàn thành.
+When exiting the `try` block, `ExecutorService.close()` initiates an orderly shutdown and waits for submitted tasks to complete before returning. Thus, `main` does not leave the executor management scope while submitted tasks are still incomplete.
 
-ExecutorService.close() là API đã có từ trước Java 21 và được sử dụng bình thường với virtual-thread-per-task executor. Không cần dùng API preview để quản lý vòng đời của executor.
+`ExecutorService.close()` is an API present since Java 19/prior to Java 21's finalization and works normally with the virtual-thread-per-task executor. No preview APIs are needed to manage the executor's lifecycle.
 
-Cách này đặc biệt hữu ích khi có nhiều tác vụ độc lập. Nó giúp gom việc submit, chờ và đóng executor vào một phạm vi rõ ràng, thay vì tạo thread rồi tự theo dõi từng thread.
+This pattern is especially helpful when there are many independent tasks. It consolidates submission, awaiting, and closing the executor into a clear scope, rather than creating threads and tracking each thread manually.
 
-## 6. Dùng Future.get() khi cần kết quả cụ thể
+## 6. Using Future.get() when a specific result is needed
 
-submit() trả về một Future. Gọi get() khiến thread hiện tại chờ cho đến khi tác vụ hoàn thành và nhận kết quả hoặc lỗi của tác vụ.
+`submit()` returns a `Future`. Calling `get()` makes the current thread wait until the task completes and retrieves the task's result or failure.
 
 ~~~java
 import java.util.concurrent.ExecutorService;
@@ -153,32 +153,32 @@ public class Main {
 }
 ~~~
 
-future.get() có hai ý nghĩa quan trọng:
+`future.get()` has two key purposes:
 
-- Chờ cho tác vụ tương ứng hoàn thành trước khi tiếp tục.
-- Trả kết quả hoặc báo lỗi thực thi thông qua ExecutionException.
+- Waiting for the corresponding task to finish before continuing.
+- Returning the result or reporting an execution failure via `ExecutionException`.
 
-Nếu thread đang gọi get() bị interrupt, phương thức ném InterruptedException. Có thể dùng get(timeout, unit) khi cần giới hạn thời gian chờ; khi hết thời gian, TimeoutException được ném nhưng tác vụ không tự động bị hủy chỉ vì lần chờ bị timeout.
+If the thread calling `get()` is interrupted, the method throws `InterruptedException`. You can use `get(timeout, unit)` when a wait timeout is needed; upon timeout, `TimeoutException` is thrown, but the task is not automatically canceled merely because the wait timed out.
 
-Future.get() phù hợp khi chương trình cần kết quả của một tác vụ cụ thể. Nếu chỉ cần bảo đảm toàn bộ tác vụ trong một phạm vi executor được hoàn thành, try-with-resources với ExecutorService.close() có thể là cách quản lý đơn giản hơn.
+`Future.get()` is appropriate when the program needs the result of a specific task. If you only need to ensure all tasks within an executor scope finish, try-with-resources with `ExecutorService.close()` can be a simpler management approach.
 
-## 7. Phân biệt kết thúc main, đóng executor và kết thúc tác vụ
+## 7. Distinguishing main finishing, closing an executor, and task completion
 
-Ba sự kiện này có ý nghĩa khác nhau:
+These three events have different meanings:
 
-| Sự kiện | Ý nghĩa |
+| Event | Meaning |
 |---|---|
-| Phương thức main kết thúc | Thread main đã hoàn thành; các non-daemon thread khác vẫn có thể giữ JVM sống |
-| Virtual thread kết thúc | Một tác vụ cụ thể đã hoàn tất; việc này không tự kết thúc JVM nếu còn non-daemon thread |
-| ExecutorService.close() trả về | Executor đã shutdown và các tác vụ đã submit hoàn tất theo quy tắc đóng executor |
+| `main` method ends | The `main` thread has completed; other non-daemon threads can still keep the JVM alive |
+| Virtual thread ends | A specific task has completed; this does not by itself terminate the JVM if non-daemon threads remain |
+| `ExecutorService.close()` returns | The executor has shut down and submitted tasks have completed according to the executor's close contract |
 
-Không nên suy luận rằng main kết thúc đồng nghĩa tất cả virtual thread kết thúc. Cũng không nên suy luận rằng một virtual thread còn chạy thì JVM chắc chắn tiếp tục chạy.
+Do not infer that `main` ending means all virtual threads have finished. Conversely, do not infer that a running virtual thread guarantees the JVM will keep running.
 
-Hãy xác định rõ thành phần nào chịu trách nhiệm chờ công việc. Trong ứng dụng đơn giản, main có thể gọi join() hoặc Future.get(). Trong ứng dụng dùng executor, phạm vi try-with-resources có thể chịu trách nhiệm chờ và đóng executor.
+Clearly identify which component is responsible for awaiting work. In simple applications, `main` can call `join()` or `Future.get()`. In applications using an executor, a try-with-resources scope can take responsibility for awaiting and closing the executor.
 
-## 8. Shutdown hook không thay thế việc quản lý vòng đời tác vụ
+## 8. Shutdown hooks do not replace task lifecycle management
 
-JVM hỗ trợ đăng ký shutdown hook bằng Runtime.addShutdownHook(...). Hook được chạy khi JVM bắt đầu shutdown theo các điều kiện của runtime. Hook thường được dùng để giải phóng tài nguyên hoặc hoàn tất một số thao tác dọn dẹp có giới hạn.
+The JVM supports registering shutdown hooks via `Runtime.addShutdownHook(...)`. Hooks are run when the JVM begins shutdown under runtime conditions. Hooks are commonly used to release resources or complete bounded cleanup operations.
 
 ~~~java
 Runtime.getRuntime().addShutdownHook(
@@ -186,39 +186,39 @@ Runtime.getRuntime().addShutdownHook(
 );
 ~~~
 
-Shutdown hook không biến virtual thread thành non-daemon và cũng không bảo đảm một tác vụ nền sẽ hoàn tất trước khi JVM shutdown. Không nên dùng shutdown hook như một cách thay thế cho join(), Future.get() hoặc việc đóng executor đúng cách.
+A shutdown hook does not turn virtual threads into non-daemon threads and does not guarantee that a background task will finish before JVM shutdown. Do not use shutdown hooks as a substitute for `join()`, `Future.get()`, or properly closing executors.
 
-Nếu ứng dụng cần hoàn tất ghi dữ liệu, gửi kết quả hoặc đóng tài nguyên trước khi kết thúc, hãy phối hợp các tác vụ đó trong luồng điều khiển chính và chỉ kết thúc ứng dụng sau khi hoàn tất hoặc xử lý timeout/hủy tác vụ theo yêu cầu.
+If an application needs to finish writing data, sending results, or closing resources before exiting, coordinate those tasks in the main control flow and exit only after completion or after handling timeouts/task cancellation as required.
 
-## 9. Những hiểu nhầm thường gặp
+## 9. Common misconceptions
 
-| Hiểu nhầm | Hành vi đúng trong Java 21 |
+| Misconception | Actual behavior in Java 21 |
 |---|---|
-| Virtual thread là non-daemon nếu được tạo từ main | Virtual thread luôn daemon, bất kể thread tạo ra nó là loại nào |
-| Có thể gọi setDaemon(false) để giữ JVM sống | Không thể đổi daemon status của virtual thread; yêu cầu này bị từ chối |
-| Executor tự giữ JVM sống vì có tác vụ | Virtual-thread-per-task executor chạy tác vụ trên virtual thread; cần quản lý và chờ executor đúng cách |
-| Main kết thúc thì mọi virtual thread đã xong | Main có thể kết thúc khi virtual thread vẫn đang chạy |
-| Chỉ cần start virtual thread là JVM sẽ chờ | JVM không chờ daemon thread khi không còn non-daemon thread |
-| Future.get(timeout, unit) hết timeout sẽ hủy tác vụ | Timeout chỉ kết thúc lần chờ; muốn hủy phải yêu cầu hủy riêng và xử lý interruption |
-| Shutdown hook bảo đảm mọi virtual thread hoàn tất | Shutdown hook là cơ chế dọn dẹp khi shutdown, không thay thế phối hợp tác vụ |
+| A virtual thread is non-daemon if created from `main` | Virtual threads are always daemon, regardless of what thread created them |
+| You can call `setDaemon(false)` to keep the JVM alive | Cannot change a virtual thread's daemon status; the request is rejected |
+| An executor automatically keeps the JVM alive because it has tasks | The virtual-thread-per-task executor runs tasks on virtual threads; the executor must be properly managed and awaited |
+| Once `main` finishes, all virtual threads are done | `main` can finish while virtual threads are still running |
+| Simply starting a virtual thread makes the JVM wait | The JVM does not wait for daemon threads when no non-daemon threads remain |
+| `Future.get(timeout, unit)` timing out cancels the task | Timeout only ends the wait; to cancel, request cancellation explicitly and handle interruption |
+| Shutdown hooks guarantee every virtual thread completes | Shutdown hooks are a shutdown cleanup mechanism, not a substitute for task coordination |
 
-## 10. Checklist quản lý vòng đời virtual thread
+## 10. Virtual thread lifecycle management checklist
 
-Khi thiết kế ứng dụng Java 21 sử dụng virtual thread, hãy kiểm tra:
+When designing a Java 21 application using virtual threads, verify:
 
-1. Tác vụ có cần hoàn tất trước khi ứng dụng kết thúc không?
-2. Nếu cần, thread nào sẽ chờ kết quả: main, một thread điều phối hay Future.get()?
-3. Nếu dùng executor, executor có được đóng đúng phạm vi bằng try-with-resources hoặc shutdown phù hợp không?
-4. Có tác vụ nào có thể chờ vô hạn khiến join(), get() hoặc close() kéo dài không?
-5. Timeout có được xử lý riêng với việc hủy tác vụ không?
-6. Khi nhận InterruptedException, mã có xử lý interrupt status và dừng công việc phù hợp không?
-7. Shutdown hook có đang bị dùng thay cho việc chờ tác vụ một cách không phù hợp không?
+1. Must tasks complete before the application exits?
+2. If yes, which thread awaits the result: `main`, a coordinator thread, or `Future.get()`?
+3. If using an executor, is the executor closed in the proper scope via try-with-resources or an appropriate shutdown?
+4. Can any task wait indefinitely and cause `join()`, `get()`, or `close()` to hang?
+5. Are timeouts handled separately from task cancellation?
+6. When catching `InterruptedException`, does the code handle interrupt status and stop work appropriately?
+7. Are shutdown hooks being misused in place of properly awaiting tasks?
 
-## Kết luận
+## Conclusion
 
-Trong Java 21, virtual thread luôn là daemon thread và không giữ JVM sống khi tất cả non-daemon thread đã kết thúc. Vì vậy, việc start virtual thread không đồng nghĩa JVM sẽ chờ tác vụ hoàn thành. Hãy dùng join() cho thread riêng lẻ, Future.get() khi cần kết quả và quản lý ExecutorService bằng try-with-resources khi chạy nhiều tác vụ. Vòng đời của ứng dụng phải chủ động chờ hoặc hủy công việc theo hợp đồng, thay vì dựa vào daemon status.
+In Java 21, virtual threads are always daemon threads and do not keep the JVM alive once all non-daemon threads have terminated. Therefore, starting a virtual thread does not mean the JVM will wait for the task to complete. Use `join()` for individual threads, `Future.get()` when results are needed, and manage `ExecutorService` with try-with-resources when running multiple tasks. The application's lifecycle must actively await or cancel work by contract rather than relying on daemon status.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21 API — Thread](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html)
 - [Java SE 21 API — ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html)

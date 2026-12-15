@@ -1,61 +1,61 @@
-# `@highlight`: làm nổi bật cả dòng hoặc phần văn bản được chọn
+# `@highlight`: Highlighting an Entire Line or Selected Text
 
-## Phạm vi và kết quả học tập
+## Scope and Learning Outcomes
 
-Trong Java 18, **JEP 413** bổ sung thẻ `{@snippet}` cho Javadoc. Tính năng này vẫn được chuẩn hóa trong công cụ `javadoc` của các JDK hiện đại. Khi viết tài liệu API, ta thường muốn người đọc chú ý vào câu lệnh quan trọng, một biến, chuỗi ký tự, hoặc các lần xuất hiện của một biểu thức. **Markup tag `@highlight`** được thiết kế cho công việc đó.
+In Java 18, **JEP 413** added the `{@snippet}` tag to Javadoc. This feature remains standardized in the `javadoc` tool of modern JDKs. When writing API documentation, you often want readers to focus on an important statement, a variable, a string literal, or occurrences of an expression. The **`@highlight` markup tag** is designed for that job.
 
-Bài học thuộc chủ đề **Markup và region** của module `JAVA_VERSION_JAVA18`. Sau khi học, bạn có thể:
+This lesson belongs to the **Markup and Regions** topic of module `JAVA_VERSION_JAVA18`. After studying it, you will be able to:
 
-- Dùng `@highlight` để nhấn mạnh **toàn bộ dòng** mà không chỉnh sửa mã nguồn ví dụ.
-- Dùng `substring` khi biết chính xác đoạn chữ cần làm nổi bật và `regex` khi cần nhận diện theo mẫu.
-- Chọn cách thể hiện bằng `type=bold`, `type=italic` hoặc `type=highlighted`.
-- Mở rộng phạm vi tô nổi bật qua nhiều dòng bằng `region`, đóng vùng đúng chỗ bằng `@end`.
-- Đọc dấu `:` cuối markup comment để xác định chính xác **dòng nào bị tác động**.
-- Tạo và kiểm tra Javadoc đầu ra thay vì suy đoán hiệu ứng từ file nguồn.
+- Use `@highlight` to emphasize an **entire line** without modifying the example source code.
+- Use `substring` when you know the exact text to highlight and `regex` when matching by a pattern.
+- Choose presentation styles using `type=bold`, `type=italic`, or `type=highlighted`.
+- Extend highlight scope across multiple lines using `region`, closing the region properly with `@end`.
+- Read a trailing `:` on a markup comment to determine exactly **which line is affected**.
+- Generate and inspect Javadoc output rather than guessing the effect from the source file.
 
-Bài này chỉ dùng những khả năng của `@snippet`/`@highlight` còn hữu ích và được tài liệu JDK hiện hành mô tả. `@highlight` **chỉ thay đổi cách trình bày đoạn mã trong HTML của Javadoc**; nó không đổi mã Java, kết quả chương trình, hoặc thời gian chạy.
+This lesson covers only those `@snippet`/`@highlight` capabilities that remain useful and are documented by current JDK specifications. `@highlight` **only changes how a code fragment is presented in Javadoc HTML**; it does not alter Java code, program output, or runtime behavior.
 
-## 1. Cú pháp và quy tắc áp dụng
+## 1. Syntax and Application Rules
 
-Một markup comment Java thường nằm sau câu lệnh:
+A Java markup comment typically follows a statement:
 
 ~~~java
 int maxAttempts = 3; // @highlight substring="maxAttempts"
 ~~~
 
-Phần `// @highlight substring="maxAttempts"` là chỉ dẫn cho bộ tạo tài liệu. Khi xuất ra trang HTML, `javadoc` lược bỏ **markup comment**, vẫn hiển thị câu lệnh `int maxAttempts = 3;` và làm nổi bật chữ `maxAttempts`. Comment Java thông thường không phải markup, ví dụ `// Đơn vị: lần thử`, vẫn có thể được giữ lại.
+The `// @highlight substring="maxAttempts"` part is a directive to the documentation generator. When generating the HTML page, `javadoc` strips the **markup comment**, keeps the statement `int maxAttempts = 3;` visible, and highlights the text `maxAttempts`. Ordinary non-markup Java comments, such as `// Unit: attempts`, can still be preserved.
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
-// @highlight [substring="chuỗi" | regex="biểu_thức"] [type="kiểu"] [region="tên_vùng"]
+// @highlight [substring="string" | regex="expression"] [type="style"] [region="region_name"]
 ~~~
 
-Các thuộc tính được dùng theo ý nghĩa sau:
+The attributes have the following meanings:
 
-| Thành phần | Ý nghĩa | Nếu bỏ qua |
+| Component | Meaning | If Omitted |
 | --- | --- | --- |
-| `@highlight` | Yêu cầu đánh dấu phần mã tương ứng trong đầu ra Javadoc. | Không có thao tác tô nổi bật. |
-| `substring="..."` | Chọn **tất cả lần xuất hiện** của một chuỗi ký tự đúng như đã viết trong phạm vi tác động. | Nếu đồng thời không có `regex`, toàn bộ phạm vi được tô. |
-| `regex="..."` | Chọn các đoạn khớp với biểu thức chính quy (theo cú pháp `java.util.regex.Pattern`). | Nếu đồng thời không có `substring`, toàn bộ phạm vi được tô. |
-| `type="bold"` | Trình bày phần khớp dưới kiểu **in đậm**. | Công cụ dùng kiểu làm nổi bật mặc định. |
-| `type="italic"` | Trình bày phần khớp dưới kiểu *in nghiêng*. | Công cụ dùng kiểu làm nổi bật mặc định. |
-| `type="highlighted"` | Đánh dấu phần khớp bằng kiểu `highlighted` của stylesheet Javadoc. | Công cụ dùng kiểu làm nổi bật mặc định. |
-| `region` hoặc `region="tên"` | Bắt đầu phạm vi tác động **nhiều dòng**, kéo dài đến `@end` tương ứng. | Chỉ tác động lên dòng chứa markup comment, hoặc dòng kế nếu có dấu `:`. |
+| `@highlight` | Requests marking the matching code portion in Javadoc output. | No highlighting is performed. |
+| `substring="..."` | Selects **all occurrences** of a literal character string within the scope. | If `regex` is also omitted, the entire scope is highlighted. |
+| `regex="..."` | Selects segments matching the regular expression (using `java.util.regex.Pattern` syntax). | If `substring` is also omitted, the entire scope is highlighted. |
+| `type="bold"` | Renders matches in **bold** style. | The tool uses the default emphasis style. |
+| `type="italic"` | Renders matches in *italic* style. | The tool uses the default emphasis style. |
+| `type="highlighted"` | Marks matches using the `highlighted` style from the Javadoc stylesheet. | The tool uses the default emphasis style. |
+| `region` or `region="name"` | Starts a **multi-line** scope extending to the matching `@end`. | Applies only to the line containing the markup comment, or the next line if `:` is present. |
 
-`substring` và `regex` là hai cách **thay thế nhau** để chỉ định văn bản; trong ví dụ thông thường, chỉ dùng một trong hai. Khi không dùng cả hai, `@highlight` áp dụng cho **toàn bộ dòng** hoặc **toàn bộ region**.
+`substring` and `regex` are **mutually alternative** ways to specify text; in typical examples, only one is used. When neither is given, `@highlight` applies to the **entire line** or the **entire region**.
 
-**Điểm cần nhớ:** Đơn vị mặc định là **một dòng**. Muốn một chỉ dẫn có hiệu lực qua nhiều dòng, hãy dùng `region` và ghép đúng marker kết thúc `@end`.
+**Key takeaway:** The default unit is **one line**. To make a directive span multiple lines, use `region` and pair it with the proper `@end` closing marker.
 
-## 2. Cách 1 — Làm nổi bật toàn bộ dòng
+## 2. Approach 1 — Highlighting an Entire Line
 
-Khi không có `substring` hoặc `regex`, công cụ đánh dấu cả dòng mã.
+When neither `substring` nor `regex` is present, the tool highlights the entire line of code.
 
-Xét file `HighlightLineDoc.java`:
+Consider `HighlightLineDoc.java`:
 
 ~~~java
 /**
- * Minh họa một dòng cần chú ý:
+ * Highlights a line that requires attention:
  *
  * {@snippet :
  *     boolean allowed = count > 0; // @highlight
@@ -66,37 +66,37 @@ public class HighlightLineDoc {
 }
 ~~~
 
-Người đọc tài liệu sẽ thấy **nội dung văn bản** của khối mã:
+Readers of the documentation will see the **text content** of the code block:
 
 ~~~java
 boolean allowed = count > 0;
 System.out.println(allowed);
 ~~~
 
-Điểm khác biệt khi xem bằng trình duyệt: **toàn bộ dòng `boolean allowed = count > 0;` được làm nổi bật**, trong khi dòng `println` giữ kiểu thông thường. Dòng `boolean ...` vẫn được giữ; phần `// @highlight` biến mất khỏi đầu ra.
+The difference when viewed in a browser: **the entire line `boolean allowed = count > 0;` is highlighted**, whereas the `println` line keeps normal styling. The `boolean ...` line is retained; the `// @highlight` part disappears from the output.
 
-Hãy dùng cách này để nhấn mạnh một dòng kiểm tra điều kiện, câu lệnh khởi tạo hoặc lời gọi API quan trọng trong một ví dụ ngắn.
+Use this approach to emphasize a condition check, an initialization statement, or a key API call in a short example.
 
-### Dòng chứa chỉ dẫn và dấu `:`
+### Directive Line and the `:` Modifier
 
-Mặc định `@highlight` áp dụng cho **dòng có comment**:
+By default, `@highlight` applies to the **line containing the comment**:
 
 ~~~java
 int timeout = 500; // @highlight
 ~~~
 
-Nếu muốn chỉ dẫn đứng trên một dòng riêng và tác động vào **dòng ngay sau**, đặt dấu hai chấm ở cuối markup comment:
+If you want the directive on its own line to affect the **immediately following line**, place a colon at the end of the markup comment:
 
 ~~~java
 // @highlight :
 int timeout = 500;
 ~~~
 
-Hai ví dụ cùng làm nổi bật toàn dòng `int timeout = 500;`. Comment điều khiển không xuất hiện trong khối mã đã sinh. Nếu bỏ dấu `:` khỏi ví dụ thứ hai, đừng cho rằng `@highlight` sẽ tự chuyển sang dòng dưới: theo mặc định nó chỉ áp dụng cho chính dòng có comment.
+Both examples highlight the entire line `int timeout = 500;`. The control comment does not appear in the generated code block. If you omit `:` from the second example, do not expect `@highlight` to automatically move down to the next line: by default, it applies only to the line holding the comment itself.
 
-## 3. Cách 2 — Chọn chính xác một chuỗi bằng `substring`
+## 3. Approach 2 — Selecting an Exact String with `substring`
 
-`substring` nhận **chuỗi nguyên văn**, không phải biểu thức chính quy. Nếu văn bản được chọn xuất hiện nhiều lần trong dòng, **mọi lần xuất hiện** trong phạm vi đều được đánh dấu.
+`substring` takes a **literal string**, not a regular expression. If the selected text appears multiple times on the line, **every occurrence** within the scope is marked.
 
 ~~~java
 /**
@@ -109,35 +109,35 @@ public class HighlightSubstringDoc {
 }
 ~~~
 
-Văn bản hiển thị trong Javadoc:
+Rendered text in Javadoc:
 
 ~~~java
 int size = 2;
 String sizeText = "size=" + size;
 ~~~
 
-Trong dòng đầu, `size` là biến được tô nổi bật. Ở dòng thứ hai, `size` có mặt **ba lần**: trong tên `sizeText`, trong chuỗi `"size="` và trong biểu thức `+ size`. Cả ba đều phù hợp với `substring="size"`. Công cụ so khớp **văn bản nguồn**, không phân tích ngữ nghĩa rằng đâu là tên biến và đâu là chuỗi ký tự.
+On the first line, `size` is highlighted as the variable. On the second line, `size` appears **three times**: inside the name `sizeText`, inside the string `"size="`, and in the expression `+ size`. All three match `substring="size"`. The tool matches **source text**; it does not perform semantic analysis to tell a variable name apart from a string literal.
 
-Một số quy tắc thực hành:
+Some practical rules:
 
-- `substring="count"` khớp chính xác đoạn chữ `count`, kể cả khi nó nằm trong `counter` hoặc `getCount` nếu chữ hoa/thường phù hợp.
-- So khớp phân biệt chữ hoa/thường theo cách thông thường: `substring="ID"` không đồng nghĩa `substring="id"`.
-- Dùng dấu nháy đơn hoặc kép để chứa chuỗi có dấu cách, ví dụ `substring='new value'`.
-- Nếu cần ranh giới từ, hoặc chọn tên thuộc một nhóm mẫu, dùng `regex` ở phần tiếp theo.
+- `substring="count"` matches the exact character sequence `count`, including inside `counter` or `getCount` if the casing matches.
+- Matching is case-sensitive in the standard way: `substring="ID"` does not match `substring="id"`.
+- Use single or double quotes to wrap strings containing spaces, such as `substring='new value'`.
+- If you need word boundaries or want to select names matching a pattern family, use `regex` as shown in the next section.
 
-### Lồng thêm kiểu hiển thị `type`
+### Adding the `type` Display Style
 
 ~~~java
 int size = 2; // @highlight substring="size" type="bold"
 ~~~
 
-Phần `size` được đánh dấu bằng loại `bold`. Các lựa chọn hợp lệ là `bold`, `italic` và `highlighted`. Loại hiển thị được chuyển thành CSS class để stylesheet của Javadoc quyết định cách vẽ cụ thể; màu nền hoặc sắc độ có thể thay đổi theo stylesheet và chủ đề của tài liệu.
+The `size` occurrences are marked with style `bold`. Valid choices are `bold`, `italic`, and `highlighted`. The display type is translated into a CSS class so the Javadoc stylesheet determines the exact rendering; background color or shading can vary by stylesheet and documentation theme.
 
-Khi đã có nhiều kiểu trong một trang API, nên dùng nhất quán: ví dụ `bold` cho tên phương thức được giải thích, `highlighted` cho dòng hoặc từ khóa cần chú ý mạnh.
+When using multiple styles on one API page, use them consistently: for instance, `bold` for the method name being explained, and `highlighted` for a line or keyword needing strong visual attention.
 
-## 4. Cách 3 — Chọn theo mẫu bằng `regex`
+## 4. Approach 3 — Selecting by Pattern with `regex`
 
-Khi ví dụ có nhiều biến giống nhau nhưng khác hậu tố, `regex` giúp chọn đúng những đoạn phù hợp mẫu.
+When an example contains several similar variables with different suffixes, `regex` helps select only the portions matching the pattern.
 
 ~~~java
 /**
@@ -150,43 +150,43 @@ public class HighlightRegexDoc {
 }
 ~~~
 
-Văn bản của khối mã hiển thị:
+Text of the rendered code block:
 
 ~~~java
 int item1 = 10, item2 = 20;
 int total = item1 + item2;
 ~~~
 
-Ở dòng đầu, cả `item1` và `item2` được làm nổi bật. Dòng thứ hai **không** bị tác động vì markup comment chỉ nằm trên dòng đầu và không khai báo `region`.
+On the first line, both `item1` and `item2` are highlighted. The second line is **not** affected because the markup comment is only on the first line and does not declare a `region`.
 
-| Bạn muốn chọn | Chỉ dẫn phù hợp | Vì sao |
+| What You Want to Select | Appropriate Directive | Why |
 | --- | --- | --- |
-| Mọi lần xuất hiện của chữ `item`, kể cả trong `item1` | `@highlight substring="item"` | Khớp chuỗi nguyên văn. |
-| Tên có tiền tố `item` và số theo sau | `@highlight regex='item[0-9]+'` | `[0-9]+` yêu cầu một hay nhiều chữ số. |
-| Chuỗi `error` hoặc `warning` | `@highlight regex='error|warning'` | `|` biểu thị hai nhánh lựa chọn. |
-| Toàn bộ dòng | `@highlight` | Không cần tạo mẫu nhận diện. |
+| Every occurrence of the text `item`, including inside `item1` | `@highlight substring="item"` | Literal string match. |
+| Names with prefix `item` followed by digits | `@highlight regex='item[0-9]+'` | `[0-9]+` requires one or more digits. |
+| Either `error` or `warning` | `@highlight regex='error|warning'` | `|` represents two alternative branches. |
+| The entire line | `@highlight` | No matching pattern needed. |
 
-**Cẩn thận với độ rộng của regex:** `regex='.*'` có thể chọn cả dòng và chuỗi rỗng, trong khi `regex='item[0-9]+'` mô tả mục tiêu cụ thể hơn. Các ký tự đặc biệt của regex như dấu chấm, dấu ngoặc và dấu cộng có thể đổi ý nghĩa nếu không escape thích hợp. Khi viết regex cho Javadoc, nên thử với ví dụ có trường hợp khớp và không khớp, rồi kiểm tra tài liệu HTML thực tế.
+**Watch the breadth of your regex:** `regex='.*'` can match an entire line as well as empty strings, whereas `regex='item[0-9]+'` describes the target more precisely. Special regex characters such as dots, parentheses, and plus signs can change meaning if not properly escaped. When writing regexes for Javadoc, test with examples that have both matching and non-matching cases, then check the actual HTML documentation.
 
-Ví dụ, muốn tô nổi bật chỉ biểu thức `count + 1` trong dòng:
+For example, to highlight only the expression `count + 1` on a line:
 
 ~~~java
 int next = count + 1; // @highlight regex='count \+ 1'
 ~~~
 
-Ở đây dấu `\+` trong regex có nghĩa là **dấu cộng theo nghĩa đen**. Nếu viết `+` mà không escape, dấu cộng sẽ trở thành toán tử lặp của regex. Mẫu này được đặt trong markup comment của snippet nên không phải là chuỗi literal Java được truyền vào phương thức; không tự ý nhân đôi backslash như khi viết Java string.
+Here `\+` in the regex means a **literal plus sign**. If you write `+` without escaping, the plus sign becomes a regex quantifier. Because this pattern sits inside a snippet markup comment rather than a Java string literal passed to a method, do not double backslashes as you would in Java strings.
 
-## 5. Dùng `region` để tô nổi bật nhiều dòng
+## 5. Using `region` to Highlight Multiple Lines
 
-Nếu `@highlight` chỉ xuất hiện trên một dòng, các dòng sau sẽ không tự được đánh dấu. `region` mở rộng phạm vi tác động đến marker `@end` tương ứng.
+If `@highlight` appears on a single line without `region`, subsequent lines are not automatically marked. `region` extends the scope to the matching `@end` marker.
 
-### 5.1. Region có tên
+### 5.1. Named Region
 
-Đây là ví dụ inline snippet trong `HighlightRegionDoc.java`:
+Here is an inline snippet example in `HighlightRegionDoc.java`:
 
 ~~~java
 /**
- * Các dòng sử dụng biến sum được làm nổi bật:
+ * Lines using the variable sum are highlighted:
  *
  * {@snippet :
  *     // @highlight region="sumCalc" substring="sum" :
@@ -201,7 +201,7 @@ public class HighlightRegionDoc {
 }
 ~~~
 
-Phần văn bản của khối mã sinh ra:
+Text content of the generated code block:
 
 ~~~java
 int sum = 0;
@@ -210,19 +210,19 @@ System.out.println(sum);
 System.out.println("done");
 ~~~
 
-Ở ba dòng đầu, mọi chữ `sum` khớp `substring="sum"` đều được đánh dấu. Dòng `System.out.println("done");` đứng **sau** `@end region="sumCalc"`, nên không thuộc phạm vi tô nổi bật. Dòng marker mở và đóng không xuất hiện trong đoạn mã đã hiển thị.
+Across the first three lines, every `sum` matching `substring="sum"` is marked. The line `System.out.println("done");` comes **after** `@end region="sumCalc"`, so it is outside the highlight scope. The opening and closing marker lines do not appear in the rendered code.
 
-Cần phân biệt ba thành phần:
+Distinguish the three components:
 
-1. `@highlight region="sumCalc" ...` vừa bắt đầu một vùng tác động của chính `@highlight`, vừa xác định hành vi tô nổi bật.
-2. Dấu `:` ở cuối comment khiến phạm vi bắt đầu tại dòng `int sum = 0;` ngay sau chỉ dẫn.
-3. `@end region="sumCalc"` kết thúc vùng có tên; các dòng tiếp theo không chịu tác động của chỉ dẫn đó.
+1. `@highlight region="sumCalc" ...` both starts a scope for `@highlight` itself and specifies the highlight behavior.
+2. The trailing `:` on the comment starts the scope at the `int sum = 0;` line immediately following the directive.
+3. `@end region="sumCalc"` ends the named region; subsequent lines are unaffected by that directive.
 
-**Không cần** thêm một `@start region="sumCalc"` khác cho ví dụ này. Bản thân `@highlight` có thuộc tính `region` đã mở vùng cần đánh dấu; thêm marker mở khác cùng tên dễ làm các cặp vùng khó theo dõi.
+You **do not need** to add another `@start region="sumCalc"` for this example. `@highlight` with a `region` attribute already opens the region to highlight; adding another opening marker with the same name makes region pairs harder to track.
 
-### 5.2. Region không đặt tên
+### 5.2. Unnamed Region
 
-Nếu không cần tham chiếu vùng bằng tên, có thể viết gọn:
+If you do not need to reference the region by name, you can write it concisely:
 
 ~~~java
 /**
@@ -238,26 +238,26 @@ public class AnonymousRegionDoc {
 }
 ~~~
 
-Vì không có `substring`/`regex`, **toàn bộ nội dung trong region** được tô nổi bật kiểu `bold`: dòng khai báo `result`, dòng cộng thêm và dòng in giá trị. Dòng `System.out.println("completed");` nằm ngoài vùng nên không được tô.
+Because there is no `substring`/`regex`, the **entire content inside the region** is highlighted with `bold`: the `result` declaration line, the addition line, and the print line. The line `System.out.println("completed");` lies outside the region and is not highlighted.
 
-`@end` không kèm tên đóng vùng mở gần nhất chưa được đóng. Với tài liệu nhiều vùng, dùng tên rõ nghĩa sẽ dễ kiểm tra hơn.
+An unnamed `@end` closes the most recently opened unclosed region. In documents with multiple regions, using descriptive names makes verification easier.
 
-### 5.3. Phân biệt hai loại `region`
+### 5.3. Distinguishing Two Kinds of `region`
 
-Có hai mục đích thường gặp và chúng không đồng nhất:
+There are two common uses and they are not identical:
 
-| Cú pháp | Vai trò |
+| Syntax | Role |
 | --- | --- |
-| `{@snippet file="Example.java" region="part"}` | **Chọn những dòng nào** trong file ngoài được đưa vào khối mã hiển thị. |
-| `// @highlight region="focus" substring="value"` … `// @end region="focus"` | **Chọn phạm vi áp dụng tô nổi bật** trong nội dung snippet. |
+| `{@snippet file="Example.java" region="part"}` | **Selects which lines** from an external file are included in the rendered code block. |
+| `// @highlight region="focus" substring="value"` … `// @end region="focus"` | **Selects the scope where highlighting applies** within the snippet content. |
 
-Chọn region trên `{@snippet}` quyết định **nội dung được trích ra**. Mở region bằng `@highlight` quyết định **định dạng** của phần nội dung tương ứng. Nếu cần vừa chọn phần file, vừa làm nổi bật một số từ, hai cơ chế có thể kết hợp; cần quản lý các marker có tên để tránh nhầm phạm vi.
+Selecting a region on `{@snippet}` determines **which content is extracted**. Opening a region with `@highlight` determines **the formatting** of the corresponding portion of content. If you need both to extract part of a file and to highlight certain words, the two mechanisms can be combined; manage named markers carefully to avoid confusing scopes.
 
-## 6. Ví dụ external snippet có thể kiểm tra riêng
+## 6. An External Snippet Example That Can Be Verified Separately
 
-Với ví dụ thực tế trong thư viện, file snippet ngoài hữu ích vì có thể biên dịch riêng và giữ cho mô tả API gọn hơn.
+For real-world library examples, external snippet files are useful because they can be compiled separately while keeping API descriptions concise.
 
-Giả sử cấu trúc thư mục:
+Suppose the directory structure is:
 
 ~~~text
 HighlightDoc.java
@@ -269,7 +269,7 @@ File `HighlightDoc.java`:
 
 ~~~java
 /**
- * Minh họa cách tăng bộ đếm:
+ * Demonstrates how to increment a counter:
  *
  * {@snippet file="CounterExample.java" region="increment"}
  */
@@ -290,26 +290,26 @@ public class CounterExample {
 }
 ~~~
 
-Khi tạo tài liệu cho `HighlightDoc`, phần **văn bản mã** được trích ra là:
+When generating documentation for `HighlightDoc`, the extracted **code text** is:
 
 ~~~java
 int current = input + 1;
 return current;
 ~~~
 
-Cả hai chữ `current` được tô nổi bật kiểu `bold` ở từng dòng. Các dòng khai báo lớp/phương thức, cặp marker `@start`/`@end` và comment `@highlight` không xuất hiện trong khối mã của tài liệu.
+Both occurrences of `current` are highlighted with `bold` on their respective lines. The class/method declaration lines, the `@start`/`@end` marker pair, and the `@highlight` comments do not appear in the documentation code block.
 
-Ở ví dụ này:
+In this example:
 
-- `region="increment"` trong `{@snippet}` chọn phần mã có tên `increment`.
-- Hai `@highlight` độc lập, mỗi tag đánh dấu đúng **một dòng**.
-- File `CounterExample.java` còn giữ cấu trúc lớp và phương thức đầy đủ, thích hợp để biên dịch riêng bằng `javac`. Nội dung được trích trong Javadoc có thể chỉ là một **mảnh mã**.
+- `region="increment"` on `{@snippet}` selects the code section named `increment`.
+- The two `@highlight` directives are independent, each marking **one line**.
+- `CounterExample.java` preserves the complete class and method structure, making it suitable for standalone compilation with `javac`. The content extracted into Javadoc can be just a **code fragment**.
 
-Không nên đánh giá tính đúng của nội dung chỉ từ bản hiển thị: với external snippet, có thể kiểm tra cả file ví dụ độc lập, sau đó xác nhận đoạn trích và cách tô nổi bật trong HTML.
+Do not judge correctness solely from the rendered view: with external snippets, you can validate the complete example file independently and then verify the extracted fragment and highlighting in HTML.
 
-## 7. Khi dấu `:` đặc biệt hữu ích
+## 7. When the Trailing `:` Is Especially Useful
 
-Một số định dạng không cho phép đặt comment sau cùng một dòng dữ liệu. Ví dụ file `.properties` chỉ dùng comment bắt đầu từ đầu dòng bằng `#`. Với snippet có `lang="properties"`, dùng dấu `:` ở cuối dòng comment điều khiển:
+Some formats do not allow comments after data on the same line. For example, `.properties` files only support comments starting at the beginning of a line with `#`. For snippets with `lang="properties"`, place `:` at the end of the control comment line:
 
 ~~~java
 /**
@@ -323,40 +323,40 @@ public class PropertiesHighlightDoc {
 }
 ~~~
 
-Kết quả văn bản trong Javadoc:
+Text result in Javadoc:
 
 ~~~properties
 service.host=localhost
 service.port=8080
 ~~~
 
-Chỉ `localhost` trên dòng `service.host` được làm nổi bật. Dấu `:` chuyển tác động của markup comment sang **dòng tiếp theo**, phù hợp với cú pháp `.properties`. Khi chèn markup vào snippet của định dạng khác, hãy dùng ký hiệu comment đúng với định dạng đó; Java thường dùng `//`.
+Only `localhost` on the `service.host` line is highlighted. The `:` shifts the markup comment's effect to the **next line**, matching `.properties` syntax. When inserting markup into snippets of other formats, use the comment syntax appropriate for that format; Java normally uses `//`.
 
-Dấu `:` có thể dùng cho comment của markup tag khác trong snippet; riêng trong bài này, nó giúp xác định đúng **dòng được tô nổi bật** mà không sửa nội dung của dòng dữ liệu.
+`:` can be used on comments for other snippet markup tags as well; in this lesson specifically, it determines **which line gets highlighted** without altering the data line itself.
 
-## 8. Những lỗi thường gặp và cách sửa
+## 8. Common Mistakes and How to Fix Them
 
-| Vấn đề | Hiện tượng hoặc nguyên nhân | Cách xử lý |
+| Issue | Symptom or Cause | Resolution |
 | --- | --- | --- |
-| Ghi `// @highlight` trên dòng riêng nhưng quên `:`. | Dòng dưới không tự nhận chỉ dẫn vì mặc định comment tác động lên chính dòng chứa nó. | Đặt comment ở cuối dòng cần tô, hoặc thêm `:`. |
-| Muốn nhấn tên biến `count` nhưng dùng `substring="c"`. | Nhiều phần không liên quan có thể được chọn. | Chọn chuỗi đủ cụ thể hoặc dùng `regex`. |
-| Muốn khớp riêng `id` nhưng dùng `substring="id"`. | Có thể khớp cả chữ `id` nằm trong tên dài hơn. | Dùng regex với ranh giới phù hợp, rồi kiểm tra kết quả. |
-| Viết `regex='error+'` để tìm cả `error` lẫn `errors`. | Dấu `+` chỉ lặp ký tự `r` trước nó; không biểu thị hậu tố tùy chọn `s`. | Dùng mẫu phù hợp như `errors?`. |
-| Dùng `region` nhưng quên `@end`. | Vùng không có cặp kết thúc hợp lệ; Javadoc có thể báo lỗi. | Đóng region ngay sau dòng cuối cần tác động. |
-| Dùng `@start region="x"` và nghĩ toàn bộ vùng mặc nhiên được tô nổi bật. | `@start` chỉ đánh dấu vùng, tự nó không yêu cầu tô nổi bật. | Đặt `@highlight` với phạm vi và thuộc tính cần thiết. |
-| Dùng `@highlight` để làm biến `count` có giá trị khác. | `@highlight` chỉ thay đổi cách hiển thị trong tài liệu. | Muốn đổi hành vi thực thi phải sửa mã Java; muốn đổi chữ hiển thị trong snippet thì xem `@replace`. |
-| Chọn `type` không hợp lệ. | `javadoc` có thể báo lỗi về markup. | Chỉ dùng `bold`, `italic`, `highlighted`. |
-| Đọc source và mặc định hiệu ứng hiển thị đã đúng. | Regex, vùng hoặc stylesheet có thể khác mong đợi. | Sinh Javadoc và xem trang thực tế. |
+| Writing `// @highlight` on its own line while forgetting `:`. | The line below does not receive the directive because by default a comment applies to its own line. | Place the comment at the end of the line to highlight, or append `:`. |
+| Wanting to emphasize variable `count` but using `substring="c"`. | Many unrelated parts may be selected. | Pick a sufficiently specific string or use `regex`. |
+| Wanting to match standalone `id` but using `substring="id"`. | Can also match `id` inside longer names. | Use a regex with appropriate boundaries, then inspect the output. |
+| Writing `regex='error+'` to match both `error` and `errors`. | `+` only repeats the preceding `r`; it does not express an optional `s` suffix. | Use an appropriate pattern such as `errors?`. |
+| Using `region` without closing `@end`. | The region lacks a valid closing pair; Javadoc may report an error. | Close the region immediately after the last target line. |
+| Using `@start region="x"` thinking the whole region is highlighted by default. | `@start` only marks a region; by itself it does not request highlighting. | Add `@highlight` with the desired scope and attributes. |
+| Using `@highlight` expecting variable `count` to take a different value. | `@highlight` only changes presentation in documentation. | To change runtime behavior, edit the Java code; to change displayed text in a snippet, see `@replace`. |
+| Choosing an invalid `type`. | `javadoc` may report a markup error. | Use only `bold`, `italic`, or `highlighted`. |
+| Reading source code and assuming visual highlighting is already right. | Regexes, regions, or stylesheets may behave differently than expected. | Generate Javadoc and inspect the actual page. |
 
-Về chất lượng tài liệu: chỉ làm nổi bật đúng điểm cần truyền đạt. Nếu tất cả các dòng đều được nhấn mạnh, người đọc khó biết đâu là thao tác quan trọng; với đoạn dài, cân nhắc giới hạn vùng và dùng `substring`/`regex` cụ thể.
+Regarding documentation quality: highlight only the points needed to convey your message. If every line is emphasized, readers struggle to tell which operations matter; for long snippets, consider narrowing the region and using specific `substring`/`regex` selectors.
 
-## 9. Thực hành kiểm tra bằng `javadoc`
+## 9. Hands-On Verification with `javadoc`
 
-Tạo file `HighlightDoc.java` chứa mã sau:
+Create `HighlightDoc.java` with the following code:
 
 ~~~java
 /**
- * Ví dụ minh họa cách chọn đoạn cần nhấn mạnh.
+ * Example demonstrating how to select text to emphasize.
  *
  * {@snippet :
  *     int retryCount = 3; // @highlight substring="retryCount" type="bold"
@@ -368,54 +368,54 @@ public class HighlightDoc {
 }
 ~~~
 
-Trong terminal ở thư mục chứa file, chạy:
+In a terminal in the directory containing the file, run:
 
 ~~~bash
 javadoc -d docs HighlightDoc.java
 ~~~
 
-Sau đó mở `docs/HighlightDoc.html`. Hãy đối chiếu ba điều:
+Then open `docs/HighlightDoc.html`. Verify three things:
 
-1. Dòng `int retryCount = 3;` còn nguyên văn, chữ `retryCount` được làm nổi bật kiểu `bold`.
-2. Dòng `int delayMs = 100;` được làm nổi bật toàn dòng.
-3. Dòng `System.out.println(retryCount);` không được tô nổi bật vì hai markup tag ở trên chỉ tác động vào dòng chứa chính chúng.
+1. The `int retryCount = 3;` line remains verbatim, and `retryCount` is emphasized with `bold`.
+2. The `int delayMs = 100;` line is highlighted across the whole line.
+3. The `System.out.println(retryCount);` line is not highlighted because the two markup tags above affect only their own lines.
 
-Đồng thời kiểm tra đoạn mã trên trang HTML không còn các comment `// @highlight ...`. Đây là **bằng chứng trực tiếp** rằng markup comment chỉ hướng dẫn cách trình bày.
+Also verify that the code block on the HTML page no longer contains `// @highlight ...` comments. This is **direct proof** that markup comments only direct presentation.
 
-Muốn kiểm tra external snippet ở mục 6, đặt hai file đúng cấu trúc đã chỉ ra rồi sinh:
+To test the external snippet from Section 6, arrange the two files in the structure shown and generate:
 
 ~~~bash
 javadoc -d docs HighlightDoc.java
 ~~~
 
-Trong file này, thay nội dung `HighlightDoc.java` bằng phiên bản **external** ở mục 6 trước khi chạy, để tránh khai báo trùng lớp. Để kiểm tra tính biên dịch của file ví dụ riêng, có thể dùng:
+In that directory, replace `HighlightDoc.java` with the **external** version from Section 6 before running, to avoid duplicate class declarations. To verify that the example file compiles on its own, you can run:
 
 ~~~bash
 javac snippet-files/CounterExample.java
 ~~~
 
-Việc sinh Javadoc và việc biên dịch Java phục vụ **hai kiểm tra độc lập**: tài liệu phải hiển thị đúng phần cần nhấn mạnh, còn mã nguồn ví dụ nên hợp lệ nếu được thiết kế thành file Java hoàn chỉnh.
+Generating Javadoc and compiling Java serve **two independent checks**: the documentation must display the right emphasized parts, while the example source should be valid if designed as a complete Java file.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-### Câu 1 — Dòng nào được nhấn?
+### Question 1 — Which Line Is Emphasized?
 
 ~~~java
 int retries = 2; // @highlight
 int delay = 100;
 ~~~
 
-**Đáp án:** Chỉ dòng `int retries = 2;` được làm nổi bật toàn bộ; dòng `delay` không có chỉ dẫn nên không được tô.
+**Answer:** Only the line `int retries = 2;` is highlighted in full; the `delay` line has no directive so it is not highlighted.
 
-### Câu 2 — Mấy vị trí được nhấn?
+### Question 2 — How Many Locations Are Emphasized?
 
 ~~~java
 String codeText = "code=" + code; // @highlight substring="code"
 ~~~
 
-**Đáp án:** Có ba lần xuất hiện chuỗi `code` trong dòng này: ở `codeText`, trong `"code="` và ở biến `code`. Cả ba đều được đánh dấu; `substring` không phân biệt ngữ nghĩa của tên biến với chuỗi ký tự.
+**Answer:** There are three occurrences of the string `code` on this line: in `codeText`, inside `"code="`, and in the variable `code`. All three are marked; `substring` does not distinguish variable names from string literals semantically.
 
-### Câu 3 — Region có tên hoạt động thế nào?
+### Question 3 — How Does a Named Region Work?
 
 ~~~java
 // @highlight region="calc" regex='value[0-9]+' :
@@ -425,22 +425,22 @@ int value2 = 2;
 int value3 = 3;
 ~~~
 
-**Đáp án:** `value1` và `value2` được tô nổi bật. Dòng cuối chứa `value3` nằm ngoài region `calc` nên không bị tác động. Marker mở/đóng không được đưa vào khối mã hiển thị.
+**Answer:** `value1` and `value2` are highlighted. The final line containing `value3` lies outside region `calc` so it is unaffected. The opening and closing markers are excluded from the rendered code block.
 
-### Câu 4 — Khác nhau giữa `@highlight` và `@replace`?
+### Question 4 — What Is the Difference Between `@highlight` and `@replace`?
 
-**Đáp án:** `@highlight` nhấn mạnh phần văn bản nhưng giữ nguyên nội dung chữ hiển thị. `@replace` thay thế một phần chữ trong **đầu ra hiển thị** của snippet. Cả hai đều không tự sửa file nguồn Java.
+**Answer:** `@highlight` emphasizes text while preserving the displayed character content. `@replace` substitutes part of the text in the **rendered output** of the snippet. Neither modifies the Java source file itself.
 
-## Tổng kết
+## Summary
 
-- `@highlight` là **markup tag của Javadoc snippet**, được giới thiệu từ Java 18 và còn được hỗ trợ trong JDK hiện đại.
-- Không có `substring`/`regex` thì nhấn **toàn dòng**; có `substring` thì nhấn các chuỗi nguyên văn; có `regex` thì nhấn các phần khớp mẫu.
-- `type` chọn loại nhấn mạnh: `bold`, `italic`, `highlighted`.
-- Phạm vi mặc định là **một dòng**. `region` kết hợp `@end` cho phép làm nổi bật **nhiều dòng**; dấu `:` chuyển chỉ dẫn sang dòng kế tiếp.
-- Hãy kiểm tra tài liệu HTML do `javadoc` sinh ra, vì mã nguồn chỉ chứa chỉ dẫn, chưa thể hiện trực quan kiểu nhấn mạnh.
+- `@highlight` is a **Javadoc snippet markup tag**, introduced in Java 18 and still supported in modern JDKs.
+- Without `substring`/`regex`, it emphasizes the **entire line**; with `substring`, it emphasizes literal strings; with `regex`, it emphasizes pattern matches.
+- `type` selects the emphasis style: `bold`, `italic`, `highlighted`.
+- The default scope is **one line**. `region` combined with `@end` allows highlighting **multiple lines**; `:` shifts the directive to the next line.
+- Inspect the HTML documentation generated by `javadoc`, because source code only holds directives and does not visually render the emphasis style.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-- [Oracle — JavaDoc Documentation Comment Specification, JDK 26, mục Snippet/Highlighting](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html#snippet): cú pháp và phạm vi của `@highlight`, `substring`, `regex`, `region`, `type`.
-- [Oracle — JavaDoc Guide: Snippets, JDK 26](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): ví dụ inline/external, xử lý comment, dấu `:` và vùng.
-- [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): nguồn gốc của `{@snippet}` từ Java 18.
+- [Oracle — JavaDoc Documentation Comment Specification, JDK 26, section Snippet/Highlighting](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html#snippet): syntax and scope of `@highlight`, `substring`, `regex`, `region`, and `type`.
+- [Oracle — JavaDoc Guide: Snippets, JDK 26](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html): inline/external examples, comment handling, `:`, and regions.
+- [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): origin of `{@snippet}` in Java 18.

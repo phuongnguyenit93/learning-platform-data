@@ -1,12 +1,12 @@
-# Tách luồng xử lý phức tạp bằng guard clause
+# Separating Complex Processing Flows with Guard Clauses
 
-Khi một phương thức phải kiểm tra nhiều điều kiện trước khi thực hiện công việc chính, các câu lệnh `if` lồng nhau có thể khiến phần xử lý quan trọng bị đẩy sâu vào bên trong. **Guard clause** là cách viết các điều kiện chặn ngay ở đầu phương thức hoặc tại đầu một vòng lặp. Khi một điều kiện không thỏa mãn, chương trình kết thúc sớm nhánh hiện tại bằng `return`, `throw` hoặc `continue`; phần còn lại chỉ xử lý trường hợp hợp lệ.
+When a method must check multiple conditions before doing its main work, nested `if` statements can push the important processing deep inside. A **guard clause** is a way of writing blocking conditions right at the start of a method or at the top of a loop. When a condition is not satisfied, the program exits the current branch early using `return`, `throw`, or `continue`; the remaining code handles only the valid case.
 
-Guard clause là một cách tổ chức luồng điều khiển bằng những câu lệnh Java tiêu chuẩn. Java 27 không giới thiệu một từ khóa `guard` riêng cho idiom này. Bài viết sử dụng các tính năng ngôn ngữ và API hiện hành của Java 27, chẳng hạn `return`, `throw`, `continue`, `Objects.requireNonNull` và pattern matching trong `switch`.
+Guard clauses are a way of organizing control flow using standard Java statements. Java 27 does not introduce a dedicated `guard` keyword for this idiom. This article uses current Java 27 language features and APIs, such as `return`, `throw`, `continue`, `Objects.requireNonNull`, and pattern matching in `switch`.
 
-## 1. Vì sao cần guard clause?
+## 1. Why use guard clauses?
 
-Hãy xem một phương thức gửi thông báo cho khách hàng:
+Consider a method that sends a reminder to a customer:
 
 ```java
 public void sendReminder(Customer customer) {
@@ -14,7 +14,7 @@ public void sendReminder(Customer customer) {
         if (customer.isActive()) {
             if (customer.emailNotificationsEnabled()) {
                 if (customer.email() != null && !customer.email().isBlank()) {
-                    mailer.send(customer.email(), "Bạn có một thông báo mới");
+                    mailer.send(customer.email(), "You have a new notification");
                 }
             }
         }
@@ -22,9 +22,9 @@ public void sendReminder(Customer customer) {
 }
 ```
 
-Phương thức có nhiều cấp lồng nhau. Người đọc phải đi qua từng khối `if` mới nhìn thấy hành động chính. Khi thêm điều kiện, độ sâu tiếp tục tăng và rất dễ bỏ sót nhánh xử lý.
+The method has many levels of nesting. A reader must trace through each `if` block before seeing the main action. As more conditions are added, nesting depth keeps growing and it becomes easy to miss a branch.
 
-Nếu các điều kiện trên biểu thị những trường hợp không cần gửi thông báo, có thể viết lại:
+If the conditions above represent cases where no notification needs to be sent, it can be rewritten as:
 
 ```java
 public void sendReminder(Customer customer) {
@@ -44,41 +44,41 @@ public void sendReminder(Customer customer) {
         return;
     }
 
-    mailer.send(customer.email(), "Bạn có một thông báo mới");
+    mailer.send(customer.email(), "You have a new notification");
 }
 ```
 
-Luồng xử lý giờ được đọc từ trên xuống: loại bỏ từng trường hợp không đủ điều kiện, sau đó thực hiện hành động gửi thông báo. Các kiểm tra cũng trở thành những điểm dừng rõ ràng để đặt breakpoint hoặc viết kiểm thử.
+The flow now reads from top to bottom: eliminate each ineligible case, then perform the action of sending the notification. The checks also become clear stopping points for setting breakpoints or writing tests.
 
-Trong ví dụ này, `customer == null` được xem là một trường hợp có thể bỏ qua theo hợp đồng của phương thức. Nếu `customer` bắt buộc phải có, cách xử lý đúng sẽ là từ chối tham số bằng exception thay vì âm thầm `return`. Việc chọn kiểu guard phụ thuộc vào ý nghĩa nghiệp vụ, không chỉ phụ thuộc vào cú pháp.
+In this example, `customer == null` is treated as an ignorable case under the method's contract. If `customer` is mandatory, the right handling would be rejecting the parameter with an exception rather than silently returning. Choosing the guard style depends on business semantics, not syntax alone.
 
-## 2. Guard clause hoạt động như thế nào?
+## 2. How do guard clauses work?
 
-Một guard clause thường có hai phần:
+A guard clause typically has two parts:
 
-1. Một điều kiện mô tả trường hợp không nên đi tiếp.
-2. Một câu lệnh chuyển luồng ra khỏi phần xử lý hiện tại khi điều kiện đó đúng.
+1. A condition describing a case that should not proceed.
+2. A statement transferring control out of the current processing block when that condition is true.
 
-Các dạng thường gặp:
+Common forms:
 
-| Câu lệnh | Tác động | Trường hợp sử dụng |
+| Statement | Effect | Use case |
 |---|---|---|
-| `return;` hoặc `return value;` | Kết thúc lời gọi phương thức hiện tại | Không có việc cần làm hoặc đã xác định được kết quả sớm |
-| `throw exception;` | Phát sinh exception và chuyển quyền xử lý cho tầng gọi gần nhất có thể bắt exception | Đầu vào vi phạm hợp đồng hoặc trạng thái không cho phép thao tác |
-| `continue;` | Bỏ phần còn lại của vòng lặp hiện tại và bắt đầu lượt kế tiếp | Bỏ qua phần tử không cần xử lý |
-| `break;` | Thoát khỏi vòng lặp hoặc cấu trúc `switch` gần nhất phù hợp | Đã tìm được kết quả hoặc điều kiện yêu cầu dừng vòng lặp |
+| `return;` or `return value;` | Terminates the current method invocation | Nothing to do or result is determined early |
+| `throw exception;` | Raises an exception and transfers handling to the nearest caller able to catch it | Input violates contract or state disallows the operation |
+| `continue;` | Skips the remainder of the current loop iteration and starts the next iteration | Skipping an element that does not need processing |
+| `break;` | Exits the nearest matching loop or `switch` construct | Result has been found or condition requires stopping the loop |
 
-Trong một phương thức, `return` và `throw` là hai cách kết thúc sớm thường thấy nhất. Trong vòng lặp, `continue` giúp đưa điều kiện loại bỏ phần tử lên đầu thân vòng lặp. `break` có thể dùng để dừng vòng lặp sớm, nhưng ý nghĩa của nó là kết thúc vòng lặp chứ không phải bỏ qua riêng lượt hiện tại.
+Inside a method, `return` and `throw` are the two most common ways to exit early. Inside a loop, `continue` moves element-filtering conditions to the top of the loop body. `break` can be used to stop a loop early, though its meaning is to terminate the loop rather than skip just the current iteration.
 
-Theo Java Language Specification, `return`, `throw`, `continue` và `break` làm câu lệnh hoàn tất theo cách chuyển luồng (*abrupt completion*). Các câu lệnh phía sau trong nhánh đã bị kết thúc sẽ không được thực thi. Đây là cơ sở ngôn ngữ cho cách tổ chức guard clause.
+According to the Java Language Specification, `return`, `throw`, `continue`, and `break` cause a statement to complete via *abrupt completion*. Statements following them inside the terminated branch will not be executed. This is the language foundation for organizing guard clauses.
 
-## 3. Chọn `return`, `throw` hay `continue`
+## 3. Choosing `return`, `throw`, or `continue`
 
-Điểm quan trọng nhất khi thiết kế guard clause là phân biệt một điều kiện biểu thị kết quả bình thường với một điều kiện biểu thị lỗi.
+The most important aspect when designing a guard clause is distinguishing a condition representing a normal outcome from a condition representing an error.
 
-### Dùng `return` khi kết thúc sớm là kết quả hợp lệ
+### Use `return` when early exit is a valid outcome
 
-Ví dụ, hàm tính phí giao hàng không cần tính phí cho đơn hàng kỹ thuật số:
+For example, a shipping-fee calculation method does not need to compute a fee for digital-only orders:
 
 ```java
 import java.math.BigDecimal;
@@ -99,9 +99,9 @@ public BigDecimal calculateShippingFee(Order order) {
 }
 ```
 
-Đơn hàng kỹ thuật số và đơn hàng không có khối lượng tính cước là những trường hợp hợp lệ theo ví dụ nghiệp vụ. Trả về `BigDecimal.ZERO` thể hiện kết quả bình thường, không phải một lỗi cần exception.
+Digital-only orders and orders with non-positive billable weight are valid cases under these example business rules. Returning `BigDecimal.ZERO` represents a normal result, not an error requiring an exception.
 
-Với phương thức `void`, dùng `return;` để kết thúc khi không còn việc cần làm:
+For `void` methods, use `return;` to exit when there is no work left to do:
 
 ```java
 public void refreshCache(CacheEntry entry) {
@@ -113,9 +113,9 @@ public void refreshCache(CacheEntry entry) {
 }
 ```
 
-### Dùng `throw` khi điều kiện vi phạm hợp đồng hoặc trạng thái
+### Use `throw` when a condition violates a contract or state
 
-Nếu một phương thức yêu cầu tham số bắt buộc, hãy thể hiện rõ điều đó:
+If a method requires mandatory parameters, express that explicitly:
 
 ```java
 import java.util.Objects;
@@ -126,13 +126,13 @@ public Receipt createReceipt(Order order) {
 
     if (order.lines().isEmpty()) {
         throw new IllegalArgumentException(
-                "Đơn hàng phải có ít nhất một dòng sản phẩm"
+                "Order must contain at least one line item"
         );
     }
 
     if (!order.isPaid()) {
         throw new IllegalStateException(
-                "Chỉ tạo biên nhận cho đơn hàng đã thanh toán"
+                "Receipts can only be created for paid orders"
         );
     }
 
@@ -140,16 +140,16 @@ public Receipt createReceipt(Order order) {
 }
 ```
 
-Hai loại exception trong ví dụ diễn đạt hai tình huống khác nhau:
+The two exception types in the example express two distinct situations:
 
-- `IllegalArgumentException`: đối số được truyền vào không đáp ứng yêu cầu của phương thức, như danh sách dòng hàng rỗng.
-- `IllegalStateException`: đối tượng có tồn tại nhưng trạng thái hiện tại không cho phép thực hiện thao tác, như đơn hàng chưa thanh toán.
+- `IllegalArgumentException`: the passed argument does not meet the method's requirements, such as an empty list of line items.
+- `IllegalStateException`: the object exists, but its current state does not allow performing the operation, such as an unpaid order.
 
-`Objects.requireNonNull` phù hợp khi null vi phạm hợp đồng tham số. API này trả lại chính tham chiếu nếu khác null và ném `NullPointerException` nếu tham chiếu null; overload nhận thông điệp giúp chỉ ra tên tham số. Không nên dùng `NullPointerException` như một cách báo mọi loại lỗi nghiệp vụ.
+`Objects.requireNonNull` is appropriate when null violates a parameter contract. This API returns the reference itself if non-null and throws `NullPointerException` if null; the overload taking a message helps identify the parameter name. Do not use `NullPointerException` as a way to report every kind of business error.
 
-### Dùng `continue` để bỏ qua phần tử trong vòng lặp
+### Use `continue` to skip elements in a loop
 
-Giả sử cần tính tổng tiền của các hóa đơn đã được xác nhận:
+Suppose you need to sum the amounts of confirmed invoices:
 
 ```java
 BigDecimal total = BigDecimal.ZERO;
@@ -167,13 +167,13 @@ for (Invoice invoice : invoices) {
 }
 ```
 
-Khi hóa đơn không hợp lệ hoặc chưa xác nhận, `continue` bỏ qua phần cộng tiền và chuyển sang hóa đơn tiếp theo. Phần xử lý chính không phải nằm trong một khối `if` lớn.
+When an invoice is invalid or unconfirmed, `continue` skips adding the amount and moves to the next invoice. The main processing does not have to live inside a large `if` block.
 
-Chỉ dùng cách bỏ qua phần tử nếu đó là quy tắc nghiệp vụ. Nếu hóa đơn null cho thấy dữ liệu đầu vào bị hỏng và cần được báo lỗi, hãy ghi nhận hoặc ném exception theo hợp đồng của luồng xử lý thay vì âm thầm bỏ qua.
+Only skip elements like this if it is a business rule. If a null invoice indicates corrupted input data that must be reported, record it or throw an exception according to the flow's contract instead of silently skipping it.
 
-## 4. Viết lại cấu trúc `if` lồng nhau bằng guard clause
+## 4. Rewriting nested `if` structures with guard clauses
 
-Xét phương thức xử lý yêu cầu rút tiền. Mã ban đầu:
+Consider a method processing a withdrawal request. Initial code:
 
 ```java
 public Withdrawal withdraw(Account account, BigDecimal amount) {
@@ -185,45 +185,45 @@ public Withdrawal withdraw(Account account, BigDecimal amount) {
                         account.debit(amount);
                         return new Withdrawal(amount, account.balance());
                     } else {
-                        throw new IllegalStateException("Số dư không đủ");
+                        throw new IllegalStateException("Insufficient balance");
                     }
                 } else {
-                    throw new IllegalStateException("Tài khoản không hoạt động");
+                    throw new IllegalStateException("Account is inactive");
                 }
             } else {
-                throw new IllegalArgumentException("Số tiền phải lớn hơn 0");
+                throw new IllegalArgumentException("Amount must be greater than 0");
             }
         } else {
-            throw new IllegalArgumentException("Số tiền không được null");
+            throw new IllegalArgumentException("Amount must not be null");
         }
     } else {
-        throw new IllegalArgumentException("Tài khoản không được null");
+        throw new IllegalArgumentException("Account must not be null");
     }
 }
 ```
 
-Mã có thể chạy đúng, nhưng các điều kiện hợp lệ và không hợp lệ đan xen trong nhiều tầng. Bản viết lại:
+The code may run properly, but valid and invalid conditions are interleaved across many layers. Rewritten version:
 
 ```java
 public Withdrawal withdraw(Account account, BigDecimal amount) {
     if (account == null) {
-        throw new IllegalArgumentException("Tài khoản không được null");
+        throw new IllegalArgumentException("Account must not be null");
     }
 
     if (amount == null) {
-        throw new IllegalArgumentException("Số tiền không được null");
+        throw new IllegalArgumentException("Amount must not be null");
     }
 
     if (amount.signum() <= 0) {
-        throw new IllegalArgumentException("Số tiền phải lớn hơn 0");
+        throw new IllegalArgumentException("Amount must be greater than 0");
     }
 
     if (!account.isActive()) {
-        throw new IllegalStateException("Tài khoản không hoạt động");
+        throw new IllegalStateException("Account is inactive");
     }
 
     if (account.balance().compareTo(amount) < 0) {
-        throw new IllegalStateException("Số dư không đủ");
+        throw new IllegalStateException("Insufficient balance");
     }
 
     account.debit(amount);
@@ -231,33 +231,33 @@ public Withdrawal withdraw(Account account, BigDecimal amount) {
 }
 ```
 
-Phần thực hiện rút tiền giờ nằm ở cuối phương thức và không bị lồng sâu. Trước khi sửa mã thực tế, cần bảo đảm các điều kiện và thứ tự kiểm tra giữ nguyên ý nghĩa nghiệp vụ. Ví dụ này cũng làm rõ rằng kiểm tra số tiền null và số tiền không dương là hai điều kiện khác nhau.
+The actual withdrawal execution now sits at the bottom of the method without deep nesting. Before refactoring real code, ensure the conditions and checking order preserve the original business semantics. This example also clarifies that checking for null amount and non-positive amount are two distinct conditions.
 
-## 5. Thứ tự kiểm tra guard clause
+## 5. Ordering guard clauses
 
-Thứ tự các guard ảnh hưởng đến cả tính đúng đắn lẫn thông điệp lỗi mà caller nhận được. Có thể cân nhắc các nguyên tắc sau:
+Guard order affects both correctness and the error message received by the caller. Consider the following principles:
 
-### Kiểm tra null trước khi truy cập đối tượng
+### Check null before accessing an object
 
-Không gọi phương thức trên tham chiếu trước khi xác định hợp đồng null của nó:
+Do not call methods on a reference before establishing its null contract:
 
 ```java
 public String displayName(Customer customer) {
     Objects.requireNonNull(customer, "customer");
 
     if (customer.name() == null || customer.name().isBlank()) {
-        return "Khách hàng chưa có tên";
+        return "Unnamed customer";
     }
 
     return customer.name().trim();
 }
 ```
 
-`Objects.requireNonNull` làm rõ rằng bản thân `customer` là bắt buộc; tên rỗng được xử lý như một trường hợp dữ liệu hợp lệ nhưng chưa có nội dung hiển thị.
+`Objects.requireNonNull` makes clear that `customer` itself is mandatory; a blank name is handled as a valid data case lacking display text.
 
-### Kiểm tra cấu trúc trước khi kiểm tra nội dung
+### Check structure before checking contents
 
-Với một request có nhiều trường, nên kiểm tra sự tồn tại của request và các collection trước khi truy cập phần tử hoặc tính toán dựa trên chúng:
+For a request with multiple fields, verify the existence of the request and its collections before accessing elements or computing with them:
 
 ```java
 public void importLines(ImportRequest request) {
@@ -265,7 +265,7 @@ public void importLines(ImportRequest request) {
     Objects.requireNonNull(request.lines(), "request.lines");
 
     if (request.lines().isEmpty()) {
-        throw new IllegalArgumentException("Không có dòng dữ liệu để nhập");
+        throw new IllegalArgumentException("No data lines to import");
     }
 
     validateLines(request.lines());
@@ -273,15 +273,15 @@ public void importLines(ImportRequest request) {
 }
 ```
 
-### Ưu tiên điều kiện rẻ và không gây tác dụng phụ
+### Prefer cheap conditions without side effects
 
-Nếu nhiều điều kiện độc lập cùng cần kiểm tra, thường nên thực hiện những phép kiểm tra đơn giản trước các thao tác tốn tài nguyên. Ví dụ, xác thực định dạng cơ bản trước khi gọi dịch vụ bên ngoài. Tuy nhiên, thứ tự nghiệp vụ hoặc bảo mật có thể yêu cầu một kiểm tra khác phải diễn ra trước; hãy tuân thủ hợp đồng của hệ thống.
+When multiple independent conditions must be checked, usually perform simple checks before resource-intensive operations. For example, validate basic formatting before calling an external service. However, business or security ordering may require a different check to happen first; follow the system's contract.
 
-Tránh gọi method có side effect trong biểu thức guard. Một điều kiện kiểm tra nên dễ hiểu, có kết quả ổn định và không vô tình ghi dữ liệu, gửi request hoặc thay đổi trạng thái.
+Avoid calling methods with side effects inside guard expressions. A check should be easy to understand, produce a stable result, and not inadvertently write data, send requests, or mutate state.
 
-### Dùng short-circuit để bảo vệ biểu thức
+### Use short-circuiting to protect expressions
 
-Toán tử `&&` chỉ đánh giá vế phải khi vế trái là `true`; toán tử `||` chỉ đánh giá vế phải khi vế trái là `false`. Có thể tận dụng điều này để kiểm tra null trước khi gọi method:
+The `&&` operator evaluates its right side only when the left side is `true`; the `||` operator evaluates its right side only when the left side is `false`. You can leverage this to check null before calling a method:
 
 ```java
 if (customer == null || customer.email() == null || customer.email().isBlank()) {
@@ -289,7 +289,7 @@ if (customer == null || customer.email() == null || customer.email().isBlank()) 
 }
 ```
 
-Nếu `customer` null, biểu thức dừng ở vế trái và không gọi `email()`. Nếu điều kiện đầu là `customer != null`, có thể dùng:
+If `customer` is null, the expression stops on the left side and does not call `email()`. If the initial condition is `customer != null`, you can use:
 
 ```java
 if (customer != null && customer.email() != null
@@ -298,21 +298,21 @@ if (customer != null && customer.email() != null
 }
 ```
 
-Với nhiều điều kiện, hãy xuống dòng và đặt tên helper method nếu biểu thức trở nên khó đọc. Không gom mọi quy tắc nghiệp vụ thành một biểu thức boolean quá dài.
+With many conditions, wrap lines and extract a well-named helper method if the expression becomes hard to read. Do not cram every business rule into one overly long boolean expression.
 
-## 6. Kết hợp guard clause với API Java hiện hành
+## 6. Combining guard clauses with current Java APIs
 
-Java SE có sẵn các API giúp viết điều kiện rõ ràng. Dùng API phù hợp sẽ tránh tự tạo những phép kiểm tra lặp lại.
+Java SE includes built-in APIs that help write clear conditions. Using the right API avoids writing repetitive checks manually.
 
-| Nhu cầu | API hoặc cách viết | Ví dụ |
+| Need | API or idiom | Example |
 |---|---|---|
-| Từ chối tham chiếu null | `Objects.requireNonNull` | `Objects.requireNonNull(order, "order")` |
-| Kiểm tra chuỗi rỗng hoặc chỉ chứa khoảng trắng | `String.isBlank` | `if (name.isBlank()) return;` |
-| Kiểm tra collection không có phần tử | `Collection.isEmpty` | `if (items.isEmpty()) return;` |
-| Kiểm tra kết quả Optional không có giá trị | `Optional.isEmpty` hoặc `orElseThrow` | `if (result.isEmpty()) return;` |
-| Kiểm tra số nằm ngoài miền hợp lệ | So sánh theo kiểu dữ liệu | `if (amount.signum() <= 0) throw ...;` |
+| Reject null reference | `Objects.requireNonNull` | `Objects.requireNonNull(order, "order")` |
+| Check empty or whitespace-only string | `String.isBlank` | `if (name.isBlank()) return;` |
+| Check collection has no elements | `Collection.isEmpty` | `if (items.isEmpty()) return;` |
+| Check Optional result has no value | `Optional.isEmpty` or `orElseThrow` | `if (result.isEmpty()) return;` |
+| Check number outside valid range | Type-appropriate comparison | `if (amount.signum() <= 0) throw ...;` |
 
-Ví dụ với `Optional`:
+Example with `Optional`:
 
 ```java
 public Receipt receiptFor(String orderId) {
@@ -327,15 +327,15 @@ public Receipt receiptFor(String orderId) {
 }
 ```
 
-Trong ví dụ, không tìm thấy đơn hàng là lỗi theo hợp đồng của phương thức nên guard ném exception. Nếu không tìm thấy là kết quả bình thường, chữ ký phương thức có thể trả `Optional<Receipt>` và dùng `Optional.empty()` thay vì ném exception.
+In this example, not finding the order is an error under the method's contract, so the guard throws an exception. If not finding a record is a normal outcome, the method signature can return `Optional<Receipt>` and use `Optional.empty()` instead of throwing an exception.
 
-Không cần thay mọi phép kiểm tra `if (value == null)` bằng một API tiện ích. Một phép kiểm tra trực tiếp vẫn phù hợp khi nó diễn đạt rõ quy tắc của đoạn mã. Hãy chọn cách viết dễ hiểu nhất và thống nhất với quy ước của dự án.
+You do not need to replace every `if (value == null)` check with a utility API. A direct check remains appropriate when it clearly expresses the code's rule. Choose the most readable style consistent with project conventions.
 
-## 7. Guard clause trong vòng lặp và luồng xử lý collection
+## 7. Guard clauses in loops and collection pipelines
 
-Guard clause trong vòng lặp thường dùng `continue` để tách phần tử cần bỏ qua khỏi phần xử lý chính.
+Guard clauses in loops typically use `continue` to separate elements to skip from the main processing.
 
-Ví dụ, lọc các bản ghi có thể lập hóa đơn:
+Example: filtering billable records:
 
 ```java
 List<Invoice> billableInvoices = new ArrayList<>();
@@ -357,7 +357,7 @@ for (Invoice invoice : invoices) {
 }
 ```
 
-Các điều kiện loại bỏ đứng trước, phần thêm vào kết quả nằm ở cuối. Nếu logic chỉ là biến đổi và lọc dữ liệu đơn giản, Stream API cũng có thể làm rõ ý định:
+The exclusion conditions come first, and adding to the result sits at the end. When the logic is simple data transformation and filtering, the Stream API can also clarify intent:
 
 ```java
 List<Invoice> billableInvoices = invoices.stream()
@@ -367,43 +367,43 @@ List<Invoice> billableInvoices = invoices.stream()
         .toList();
 ```
 
-`Stream.toList()` trả về danh sách không thể sửa đổi; các thao tác sửa đổi trên danh sách đó sẽ ném `UnsupportedOperationException`. Nếu caller cần danh sách có thể thay đổi, hãy tạo collection mutable một cách rõ ràng, chẳng hạn `new ArrayList<>(stream.toList())`.
+`Stream.toList()` returns an unmodifiable list; mutating operations on that list throw `UnsupportedOperationException`. If the caller needs a mutable list, explicitly create a mutable collection, such as `new ArrayList<>(stream.toList())`.
 
-Không nên chuyển một vòng lặp có side effect phức tạp sang Stream chỉ để tránh `if`. Với xử lý cần `break`, cập nhật trạng thái nhiều bước, xử lý exception theo từng phần tử hoặc kiểm soát thứ tự rõ ràng, vòng lặp truyền thống với `continue` có thể dễ đọc hơn.
+Do not convert a loop with complex side effects into a Stream solely to avoid `if`. For processing that requires `break`, multi-step state updates, per-element exception handling, or explicit ordering control, a traditional loop with `continue` can be more readable.
 
-## 8. Guard clause và guarded pattern trong switch
+## 8. Guard clauses and guarded patterns in switch
 
-Java hiện đại còn có *guard* trong nhãn `case` của pattern matching `switch`, viết bằng từ khóa `when`. Đây là tính năng ngôn ngữ khác với idiom guard clause ở đầu phương thức.
+Modern Java also provides *guards* on `case` labels in pattern matching `switch`, written with the `when` keyword. This is a different language feature from the guard clause idiom at the start of a method.
 
-Ví dụ sau dùng pattern matching for switch và guard `when`:
+The following example uses pattern matching for switch and `when` guards:
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case null -> "Không có dữ liệu";
-        case String text when !text.isBlank() -> "Chuỗi: " + text;
-        case String text -> "Chuỗi rỗng";
-        case Integer number when number > 0 -> "Số dương";
-        case Integer number -> "Số không dương";
-        default -> "Kiểu dữ liệu khác";
+        case null -> "No data";
+        case String text when !text.isBlank() -> "Text: " + text;
+        case String text -> "Empty string";
+        case Integer number when number > 0 -> "Positive number";
+        case Integer number -> "Non-positive number";
+        default -> "Other data type";
     };
 }
 ```
 
-Trong đoạn mã:
+In the code:
 
-- `case String text` và `case Integer number` là type pattern, cho phép kiểm tra kiểu và gắn tên biến cho giá trị phù hợp.
-- `when !text.isBlank()` và `when number > 0` là điều kiện bổ sung để một pattern được chấp nhận.
-- `case null` xử lý riêng giá trị null của selector; không nên giả định `default` tự động nhận null.
-- Các nhánh được sắp xếp để trường hợp có điều kiện cụ thể được kiểm tra trước trường hợp tổng quát cùng kiểu.
+- `case String text` and `case Integer number` are type patterns, allowing type checks and binding a variable name to the matched value.
+- `when !text.isBlank()` and `when number > 0` are additional conditions for a pattern to be accepted.
+- `case null` handles a null selector value explicitly; do not assume `default` automatically receives null.
+- Branches are ordered so specifically guarded cases are checked before general cases of the same type.
 
-Guard clause là cách thoát sớm khỏi method hoặc bỏ qua vòng lặp. Guard trong `case ... when` là điều kiện bổ sung cho một nhánh pattern của switch. Cả hai cùng dùng điều kiện để giới hạn luồng thực thi, nhưng có phạm vi và mục đích khác nhau. Pattern matching for switch và guarded patterns đã là tính năng chuẩn trong Java hiện đại; không cần bật preview để dùng ví dụ trên với Java 27.
+A guard clause is a way of exiting a method early or skipping a loop iteration. A guard in `case ... when` is an extra condition on a switch pattern branch. Both use conditions to constrain execution flow, but they have different scopes and purposes. Pattern matching for switch and guarded patterns are already standard features in modern Java; no preview flags are needed to run the example above in Java 27.
 
-## 9. Chia nhỏ phương thức khi guard clause vẫn chưa đủ
+## 9. Splitting methods when guard clauses are not enough
 
-Guard clause giúp giảm độ sâu lồng nhau, nhưng không tự động làm một phương thức dài trở nên dễ hiểu. Nếu phần xử lý chính còn nhiều bước độc lập, hãy tách chúng thành các phương thức có tên diễn đạt mục đích.
+Guard clauses reduce nesting depth, but they do not automatically make a long method easy to understand. If the main processing still has multiple independent steps, extract them into methods whose names express their purpose.
 
-Ví dụ:
+Example:
 
 ```java
 public Receipt checkout(Customer customer, Order order) {
@@ -419,62 +419,62 @@ public Receipt checkout(Customer customer, Order order) {
 private void validateCustomer(Customer customer) {
     Objects.requireNonNull(customer, "customer");
     if (!customer.isActive()) {
-        throw new IllegalStateException("Khách hàng không hoạt động");
+        throw new IllegalStateException("Customer is inactive");
     }
 }
 
 private void validateOrder(Order order) {
     Objects.requireNonNull(order, "order");
     if (order.lines().isEmpty()) {
-        throw new IllegalArgumentException("Đơn hàng không có sản phẩm");
+        throw new IllegalArgumentException("Order has no items");
     }
 }
 ```
 
-Các helper method gom những kiểm tra thuộc cùng một khái niệm. Phương thức `checkout` thể hiện trình tự nghiệp vụ ở mức cao: xác thực, kiểm tra điều kiện, thu tiền và tạo biên nhận. Tên phương thức cần phản ánh hành động thật; tránh tạo các helper quá nhỏ chỉ để chuyển một câu lệnh sang nơi khác.
+Helper methods group checks belonging to the same concept. The `checkout` method expresses the high-level business sequence: validate, verify preconditions, collect payment, and create a receipt. Method names should reflect real actions; avoid creating tiny helpers just to move a single statement elsewhere.
 
-Một cách phân chia hữu ích là:
+A useful breakdown is:
 
-- Kiểm tra hợp đồng tham số ở ranh giới method.
-- Kiểm tra trạng thái miền nghiệp vụ ở nơi có đủ ngữ cảnh.
-- Tách phép tính hoặc thao tác có thể tái sử dụng thành helper có tên rõ ràng.
-- Giữ phần thực hiện công việc chính thành một đoạn tuyến tính có thể đọc được.
+- Check parameter contracts at method boundaries.
+- Check domain-model state where sufficient context exists.
+- Extract reusable calculations or operations into clearly named helpers.
+- Keep the main execution block as a readable linear sequence.
 
-## 10. Khi nào không nên dùng guard clause?
+## 10. When should you not use guard clauses?
 
-Guard clause không phải quy tắc bắt buộc cho mọi `if`. Có những trường hợp `if/else` hoặc `switch` thể hiện ý nghĩa rõ hơn.
+Guard clauses are not a mandatory rule for every `if`. There are cases where `if/else` or `switch` expresses meaning more clearly.
 
-### Khi hai nhánh là hai kết quả nghiệp vụ ngang hàng
+### When two branches are peer business outcomes
 
 ```java
 public String deliveryLabel(Delivery delivery) {
     if (delivery.isExpress()) {
-        return "Giao nhanh";
+        return "Express delivery";
     } else {
-        return "Giao tiêu chuẩn";
+        return "Standard delivery";
     }
 }
 ```
 
-Hai nhánh là hai lựa chọn hợp lệ cùng cấp. Giữ `if/else` làm rõ sự phân đôi của kết quả.
+The two branches are equally valid sibling options. Keeping `if/else` clarifies the dichotomy of the outcome.
 
-### Khi nhiều nhánh cùng đóng góp vào một kết quả
+### When multiple branches contribute to one result
 
-Nếu mỗi nhánh cần cập nhật chung một cấu trúc hoặc tính một phần của kết quả, một cấu trúc điều kiện đầy đủ có thể dễ đọc hơn nhiều lệnh `return` rời rạc. Hãy chọn cách biểu diễn cho thấy rõ mối quan hệ giữa các trường hợp.
+If each branch needs to update a shared structure or compute part of a result, a complete conditional structure may be more readable than scattered `return` statements. Choose the representation that clearly shows the relationship among cases.
 
-### Khi điều kiện thực sự là một lỗi cần được xử lý ở nơi khác
+### When a condition is genuinely an error to handle elsewhere
 
-Không dùng `return` để âm thầm bỏ qua dữ liệu hỏng nếu caller cần biết thao tác thất bại. Ngược lại, không ném exception chỉ vì một trường hợp bình thường như không có kết quả tìm kiếm. Chữ ký phương thức và cách biểu diễn kết quả nên khớp với hợp đồng của API.
+Do not use `return` to silently ignore corrupted data if the caller needs to know the operation failed. Conversely, do not throw an exception just for a normal case like an empty search result. Method signatures and result representations should match the API's contract.
 
-### Khi có nhiều guard trùng lặp
+### When many guards are duplicated
 
-Nếu nhiều phương thức lặp lại cùng một nhóm kiểm tra, hãy xem xét tạo validator hoặc phương thức miền nghiệp vụ dùng chung. Không sao chép một danh sách guard dài vào mọi nơi vì các bản sao có thể dần khác nhau.
+If multiple methods repeat the same group of checks, consider creating a shared validator or domain method. Do not copy a long list of guards everywhere, as copies tend to diverge over time.
 
-## 11. Các lưu ý về thứ tự thực thi và tài nguyên
+## 11. Notes on execution order and resources
 
-`return`, `throw` và `continue` làm chuyển luồng ngay tại vị trí được thực thi. Tuy vậy, Java vẫn thực hiện các hành động dọn dẹp được quy định cho `finally` và `try`-with-resources khi luồng rời khỏi phạm vi tương ứng.
+`return`, `throw`, and `continue` transfer control immediately where executed. Nevertheless, Java still runs cleanup actions specified for `finally` and `try`-with-resources when control leaves the corresponding scope.
 
-Ví dụ:
+Example:
 
 ```java
 public String readFirstLine(Path path) throws IOException {
@@ -491,51 +491,51 @@ public String readFirstLine(Path path) throws IOException {
 }
 ```
 
-Khi một guard `return` được thực thi, tài nguyên `reader` vẫn được đóng tự động trước khi phương thức trả về. Vì vậy, `try`-with-resources là cách quản lý tài nguyên phù hợp cho các thao tác file và stream hiện hành.
+When a `return` guard executes, the `reader` resource is still closed automatically before the method returns. Thus, `try`-with-resources is the right resource-management construct for modern file and stream operations.
 
-Tránh dùng `return` hoặc `throw` bên trong `finally` để ghi đè luồng điều khiển đã bắt đầu. Một `return` trong `finally` có thể che exception hoặc giá trị trả về từ khối `try`, làm mất thông tin quan trọng. `finally` nên dành cho việc dọn dẹp cần thiết; với tài nguyên triển khai `AutoCloseable`, ưu tiên `try`-with-resources.
+Avoid using `return` or `throw` inside `finally` to override an already-started control transfer. A `return` in `finally` can suppress exceptions or return values from the `try` block, losing critical information. `finally` should be reserved for necessary cleanup; for resources implementing `AutoCloseable`, prefer `try`-with-resources.
 
-Ngoài ra, hãy nhớ:
+In addition, remember:
 
-- `return` trong lambda kết thúc lần thực thi lambda đó, không tự động trả về từ phương thức bao ngoài.
-- `continue` chỉ hợp lệ trong vòng lặp tương ứng; nó bỏ phần còn lại của lượt hiện tại và chuyển sang lượt tiếp theo.
-- `break` thoát cấu trúc lặp hoặc switch mục tiêu, không tương đương với `continue`.
-- Guard không thay thế đồng bộ hóa. Trong mã đa luồng, kiểm tra một trạng thái rồi thay đổi trạng thái có thể vẫn có race condition nếu thao tác không được bảo vệ phù hợp.
+- `return` inside a lambda terminates that lambda invocation, not automatically the enclosing method.
+- `continue` is valid only inside the corresponding loop; it skips the rest of the current iteration and moves to the next.
+- `break` exits the target loop or switch construct and is not equivalent to `continue`.
+- Guards do not replace synchronization. In multithreaded code, checking a state and then mutating it can still suffer from race conditions if the operation is not properly protected.
 
-## 12. Kiểm thử các guard clause
+## 12. Testing guard clauses
 
-Một phương thức có nhiều guard nên được kiểm thử cả từng trường hợp bị chặn lẫn đường xử lý thành công.
+A method with multiple guards should be tested for each blocked case as well as the successful processing path.
 
-Với phương thức rút tiền, có thể xây dựng ma trận kiểm thử:
+For the withdrawal method, you can build a test matrix:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 |---|---|
-| `account` là null | Ném `IllegalArgumentException` với thông điệp tham số |
-| `amount` là null | Ném `IllegalArgumentException` với thông điệp tham số |
-| Số tiền bằng 0 | Ném `IllegalArgumentException` |
-| Số tiền âm | Ném `IllegalArgumentException` |
-| Tài khoản không hoạt động | Ném `IllegalStateException` |
-| Số dư nhỏ hơn số tiền rút | Ném `IllegalStateException` và không trừ tiền |
-| Dữ liệu hợp lệ | Trừ đúng số tiền và trả về biên nhận đúng |
+| `account` is null | Throws `IllegalArgumentException` with parameter message |
+| `amount` is null | Throws `IllegalArgumentException` with parameter message |
+| Amount is 0 | Throws `IllegalArgumentException` |
+| Amount is negative | Throws `IllegalArgumentException` |
+| Account is inactive | Throws `IllegalStateException` |
+| Balance is less than withdrawal amount | Throws `IllegalStateException` and does not debit |
+| Valid data | Debits the exact amount and returns the correct receipt |
 
-Ngoài kết quả hoặc exception, hãy kiểm tra cả side effect. Ví dụ, nếu guard từ chối đơn hàng chưa thanh toán, dịch vụ thanh toán không được gọi và số dư không được thay đổi. Nếu vòng lặp bỏ qua một phần tử, phần tử đó không được đưa vào kết quả nhưng các phần tử hợp lệ phía sau vẫn phải được xử lý.
+Beyond return values or exceptions, verify side effects too. For example, if a guard rejects an unpaid order, the payment service must not be called and the balance must remain unchanged. If a loop skips an element, that element must not be included in the result while valid elements after it must still be processed.
 
-Một số câu hỏi hữu ích khi review:
+Helpful questions during review:
 
-1. Mỗi guard có diễn đạt một điều kiện có tên gọi hoặc ý nghĩa rõ ràng không?
-2. Trường hợp bị chặn là lỗi, trạng thái không hợp lệ hay một kết quả bình thường?
-3. Thứ tự guard có thể khiến một lỗi quan trọng bị che bởi lỗi khác không?
-4. Có phép truy cập nào xảy ra trước khi tham chiếu được kiểm tra không?
-5. Có side effect nào chạy trước khi mọi điều kiện bắt buộc được xác nhận không?
-6. Phần xử lý chính có còn dễ đọc sau khi đưa guard lên đầu không?
-7. Các guard có được kiểm thử riêng và có kiểm tra trạng thái sau khi bị từ chối không?
+1. Does each guard express a condition with a clear name or meaning?
+2. Is the blocked case an error, an invalid state, or a normal outcome?
+3. Could the guard order cause a major error to be masked by another error?
+4. Does any access occur before its reference is checked?
+5. Do any side effects run before all required conditions are confirmed?
+6. Is the main processing still easy to read after moving guards to the top?
+7. Are guards tested individually, including checking state after rejection?
 
-Không nên dùng câu lệnh `assert` để thay thế validation đầu vào trong ứng dụng. Assertion chủ yếu hỗ trợ kiểm tra giả định nội bộ khi phát triển và có thể bị tắt khi chạy nếu không bật assertion. Các điều kiện từ người dùng, request hoặc dữ liệu bên ngoài cần được kiểm tra bằng logic thực thi bình thường.
+Do not use `assert` statements as a substitute for input validation in applications. Assertions mainly assist in verifying internal assumptions during development and can be disabled at runtime if assertions are not turned on. Conditions from users, requests, or external data must be checked with normal runtime logic.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official references
 
-- [Oracle — Java Language Specification, Java SE 27, Chapter 14: Blocks, Statements, and Patterns](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html): ngữ nghĩa của `if`, `return`, `throw`, `continue`, `break`, `try`-with-resources và guarded patterns trong `switch`.
-- [Oracle — `Objects` API, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html): `requireNonNull`, `nonNull`, `checkIndex` và các tiện ích kiểm tra đối tượng.
-- [Oracle — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/): tài liệu API chuẩn dùng để kiểm tra các lớp và phương thức trong JDK 27.
+- [Oracle — Java Language Specification, Java SE 27, Chapter 14: Blocks, Statements, and Patterns](https://docs.oracle.com/javase/specs/jls/se27/html/jls-14.html): semantics of `if`, `return`, `throw`, `continue`, `break`, `try`-with-resources, and guarded patterns in `switch`.
+- [Oracle — `Objects` API, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Objects.html): `requireNonNull`, `nonNull`, `checkIndex`, and object validation utilities.
+- [Oracle — Java SE 27 API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/): standard API documentation for verifying classes and methods in JDK 27.
 
-Guard clause giúp phương thức thể hiện rõ các điều kiện dừng và giữ phần xử lý chính ở mức dễ theo dõi. Hãy chọn `return` cho kết quả kết thúc sớm hợp lệ, `throw` cho vi phạm hợp đồng hoặc trạng thái, và `continue` để bỏ qua lượt lặp. Khi các guard được sắp xếp đúng, không gây tác dụng phụ ngoài ý muốn và được kiểm thử theo từng nhánh, chương trình Java 27 sẽ có luồng xử lý rõ ràng hơn và dễ bảo trì hơn.
+Guard clauses help methods express stopping conditions clearly and keep the main processing easy to follow. Choose `return` for valid early-exit outcomes, `throw` for contract or state violations, and `continue` to skip loop iterations. When guards are properly ordered, free of unintended side effects, and tested branch by branch, Java 27 programs achieve clearer flow and better maintainability.

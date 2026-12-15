@@ -1,47 +1,47 @@
-# Sao chép phòng vệ đối với mảng và collection có thể sửa trong record
+# Defensive Copying for Mutable Arrays and Collections in Records
 
-## 1. Vấn đề: field `final` không làm đối tượng bên trong bất biến
+## 1. The problem: `final` fields do not make internal objects immutable
 
-Một `record` là **bộ mang dữ liệu bất biến nông** (*shallowly immutable data carrier*). Record khai báo trạng thái bằng các component trong header và Java tự tạo các trường tương ứng là `private final`. Tuy nhiên, nếu component là **tham chiếu tới đối tượng có thể thay đổi**, ví dụ `int[]`, `ArrayList<String>` hay `List<MutableMember>`, từ khóa `final` chỉ ngăn gán lại *tham chiếu field*, chứ không chặn thay đổi đối tượng được tham chiếu.
+A `record` is a **shallowly immutable data carrier**. A record declares its state using components in its header, and Java automatically generates the corresponding `private final` fields. However, if a component is a **reference to a mutable object**, such as `int[]`, `ArrayList<String>`, or `List<MutableMember>`, the `final` keyword only prevents reassigning the *field reference*, not mutating the referenced object itself.
 
 ~~~java
 record UnsafeScores(int[] values) {}
 
 int[] source = {2, 4};
 UnsafeScores scores = new UnsafeScores(source);
-source[0] = 99;           // Sửa qua tham chiếu bên ngoài.
-scores.values()[1] = 88;  // Sửa qua accessor mặc định của record.
+source[0] = 99;           // Mutated via external reference.
+scores.values()[1] = 88;  // Mutated via the record's default accessor.
 ~~~
 
-Đây là **đoạn mã minh họa** cần đặt trong phạm vi phương thức cùng các khai báo phù hợp. Sau hai thao tác, mảng mà record giữ có nội dung `[99, 88]`. Cả `source` và `scores.values()` cùng trỏ đến **một mảng**, vì constructor và accessor mặc định không tự sao chép component.
+This is an **illustrative code snippet** that must be placed inside a method scope with appropriate declarations. After both operations, the array held by the record has contents `[99, 88]`. Both `source` and `scores.values()` point to **the same array**, because the default constructor and accessor do not automatically copy components.
 
-**Sao chép phòng vệ** (*defensive copying*) là tạo bản sao độc lập đúng mức cần thiết khi **nhận dữ liệu vào** và, nếu cần, khi **trả dữ liệu ra**. Mục tiêu là không để người gọi thay đổi trạng thái logic của record qua một tham chiếu nằm ngoài quyền kiểm soát của nó.
+**Defensive copying** is creating an independent copy to the necessary extent when **receiving data on input** and, if needed, when **returning data on output**. The goal is to prevent callers from altering the logical state of the record through a reference outside its control.
 
-Trong Java 14, record còn là tính năng preview. Record đã là tính năng **chính thức từ Java 16** và còn được dùng trong Java hiện hành. Các ví dụ ở đây viết cho **Java 17+**, không dùng cú pháp preview hay cờ biên dịch lỗi thời.
+In Java 14, records were still a preview feature. Records became a **standard feature in Java 16** and remain in current Java. The examples here are written for **Java 17+**, without preview syntax or obsolete compiler flags.
 
-Sau bài này bạn cần nắm:
-- Vì sao record với array/collection mutable vẫn có nguy cơ bị sửa từ ngoài.
-- Cách dùng `clone()`, `Arrays.copyOf(...)` và accessor riêng để bảo vệ mảng.
-- Khi nào `List.copyOf`, `Set.copyOf`, `Map.copyOf` thực sự giải quyết vấn đề.
-- Sự khác biệt giữa **bản sao độc lập**, **view không thể sửa**, và **sao chép nông/sâu**.
-- Vấn đề riêng của `equals`, `hashCode` với **array component** trong record.
-- Cách chọn thiết kế đơn giản, đúng hợp đồng giá trị và tránh sao chép thừa.
+After this lesson you should understand:
+- Why records with mutable arrays/collections still risk external mutation.
+- How to use `clone()`, `Arrays.copyOf(...)`, and custom accessors to protect arrays.
+- When `List.copyOf`, `Set.copyOf`, and `Map.copyOf` actually solve the problem.
+- The difference between an **independent copy**, an **unmodifiable view**, and **shallow vs. deep copying**.
+- The specific issue of `equals` and `hashCode` with **array components** in records.
+- How to choose a simple design that fits the value contract and avoids unnecessary copies.
 
-## 2. Hai hướng rò rỉ tham chiếu
+## 2. Two directions of reference leakage
 
-Với một component mutable, cần kiểm tra **hai đường đi**:
+For a mutable component, check **two paths**:
 
 ~~~text
-ĐẦU VÀO                            ĐẦU RA
+INPUT                              OUTPUT
 
-Mã gọi -> mảng/collection -> record -> accessor() -> mã gọi
-          ^                 |          |
-          |                 v          v
-     Có thể sửa         Field final    Có thể sửa phần tử
-     sau khởi tạo       chỉ giữ ref    nếu trả ref gốc
+Caller -> array/collection -> record -> accessor() -> caller
+          ^                 |           |
+          |                 v           v
+   Can mutate           final field    Can mutate elements
+   after construction   only holds ref if original ref returned
 ~~~
 
-### Rò rỉ từ đầu vào (*inbound aliasing*)
+### Inbound aliasing
 
 ~~~java
 record BadInventory(List<String> names) {}
@@ -52,9 +52,9 @@ input.add("C");
 System.out.println(inventory.names()); // [A, B, C]
 ~~~
 
-Đây là đoạn minh họa cần import `java.util.List` và `java.util.ArrayList`. Constructor mặc định giữ nguyên tham chiếu `input`, nên thao tác của bên gọi sau khi xây dựng record làm thay đổi dữ liệu được quan sát từ record.
+This is an illustrative snippet requiring imports for `java.util.List` and `java.util.ArrayList`. The default constructor retains the `input` reference directly, so caller operations after record construction change the data observed from the record.
 
-### Rò rỉ từ đầu ra (*outbound aliasing*)
+### Outbound aliasing
 
 ~~~java
 BadInventory inventory = new BadInventory(new ArrayList<>(List.of("A", "B")));
@@ -62,13 +62,13 @@ inventory.names().clear();
 System.out.println(inventory.names()); // []
 ~~~
 
-Accessor mặc định trả nguyên tham chiếu tới collection đang lưu. Vì thế người gọi có thể sửa danh sách qua kết quả `names()`.
+The default accessor returns the direct reference to the stored collection. Therefore, callers can mutate the list through the result of `names()`.
 
-**Quy tắc:** Không chỉ hỏi “field có phải `final` hay không?”. Hãy hỏi **đối tượng mà field tham chiếu có thể sửa không**, và liệu bên ngoài còn giữ tham chiếu tới nó hoặc nhận được nó thông qua accessor không.
+**Rule:** Do not just ask "is the field `final`?". Ask **whether the object referenced by the field is mutable**, and whether outsiders still hold a reference to it or receive it from the accessor.
 
-## 3. Mảng: sao chép khi nhận vào VÀ khi trả ra
+## 3. Arrays: copy on input AND on output
 
-Mảng Java luôn có thể thay đổi phần tử, kể cả khi biến tham chiếu tới mảng là `final`. Với một component `int[]`, cách thông dụng là:
+Java arrays always have mutable elements, even when the variable referencing the array is `final`. For an `int[]` component, a common approach is:
 
 ~~~java
 import java.util.Objects;
@@ -85,26 +85,26 @@ record SafeScores(int[] values) {
 }
 ~~~
 
-Đây là **kiểu record độc lập** nếu đặt trong tệp phù hợp với import. Có hai bước khác nhau:
+This is a **standalone record type** when placed in a file with appropriate imports. There are two distinct steps:
 
-1. **Trong compact canonical constructor:** `values = ...clone();` tạo mảng mới trước khi record lưu dữ liệu. Vì đây là compact constructor, Java tự gán tham số đã được chuẩn hóa vào component field sau khi thân constructor kết thúc bình thường. Không được viết `this.values = ...` trong compact constructor.
-2. **Trong accessor tường minh:** `return values.clone();` tạo mảng mới mỗi khi bên ngoài đọc. Mã gọi có thể sửa mảng kết quả mà không làm biến đổi mảng đang nằm trong record.
+1. **In the compact canonical constructor:** `values = ...clone();` creates a new array before the record stores the data. Because this is a compact constructor, Java automatically assigns the normalized parameter to the component field after the constructor body completes normally. You must not write `this.values = ...` in a compact constructor.
+2. **In the explicit accessor:** `return values.clone();` creates a new array every time an outsider reads it. Callers can mutate the returned array without modifying the array stored inside the record.
 
-Nếu chỉ copy **đầu vào** mà accessor trả mảng gốc, người dùng vẫn có thể sửa mảng qua accessor. Nếu chỉ copy **đầu ra** mà constructor giữ tham chiếu đầu vào, người gọi vẫn có thể sửa record bằng mảng gốc. Với mục tiêu ngăn chỉnh sửa ngoài ý muốn, **cả hai hướng đều quan trọng**.
+If you only copy on **input** while the accessor returns the original array, users can still mutate the array via the accessor. If you only copy on **output** while the constructor keeps the input reference, callers can still mutate the record via the original array. To prevent unintended modification, **both directions matter**.
 
-Có thể dùng `Arrays.copyOf(values, values.length)` thay cho `values.clone()` trong trường hợp mảng một chiều. Hai cách đều tạo một mảng mới với phần tử được sao chép. Với `int[]`, phần tử là giá trị nguyên thủy nên sao chép một chiều đã đủ để tách các giá trị.
+You can use `Arrays.copyOf(values, values.length)` instead of `values.clone()` for one-dimensional arrays. Both create a new array with the elements copied. For `int[]`, elements are primitive values, so a one-dimensional copy suffices to isolate the values.
 
-### 3.1. Tham số null và accessor
+### 3.1. Null parameters and accessors
 
-`Objects.requireNonNull(values, "values")` chủ động từ chối `null` bằng `NullPointerException` có thông tin rõ. Nếu hợp đồng cho phép không có dữ liệu, hãy đưa ra chính sách riêng (ví dụ biểu diễn bằng mảng rỗng) thay vì để `clone()` tình cờ ném lỗi.
+`Objects.requireNonNull(values, "values")` proactively rejects `null` with an informative `NullPointerException`. If the contract permits missing data, define a dedicated policy (such as representing it with an empty array) rather than letting `clone()` fail accidentally.
 
-Khi một accessor khai báo tường minh cho component, phương thức đó phải phù hợp với quy tắc accessor record: tên đúng component, không có tham số, kiểu trả về đúng component và `public`. `@Override` trong ví dụ dùng được và giúp biểu thị ý định thay thế accessor ngầm định.
+When an accessor is explicitly declared for a component, it must conform to record accessor rules: exact component name, no parameters, exact component return type, and `public`. `@Override` in the example is valid and expresses the intent to replace the implicit accessor.
 
-### 3.2. Mảng nhiều chiều và mảng phần tử mutable
+### 3.2. Multidimensional arrays and arrays of mutable elements
 
-`clone()` **chỉ sao chép lớp mảng ngoài**. Ví dụ, với `int[][] matrix`, `matrix.clone()` tạo mảng ngoài mới nhưng các `int[]` ở từng hàng vẫn là tham chiếu chung. Với `MutablePerson[]`, clone mảng cũng **không clone từng đối tượng `MutablePerson`**.
+`clone()` **copies only the outer array layer**. For example, with `int[][] matrix`, `matrix.clone()` creates a new outer array, but the `int[]` rows remain shared references. With `MutablePerson[]`, cloning the array also **does not clone each `MutablePerson` object**.
 
-Với `int[][]` không có hàng `null`, một hàm sao chép sâu hơn có thể viết:
+For an `int[][]` with no `null` rows, a deeper copy helper can be written:
 
 ~~~java
 static int[][] copyGrid(int[][] original) {
@@ -117,19 +117,19 @@ static int[][] copyGrid(int[][] original) {
 }
 ~~~
 
-Đây là **phương thức minh họa** cần đặt trong lớp và import `java.util.Objects`. Gọi nó ở **constructor** và **accessor** khi component là mảng hai chiều. Nếu phần tử là **đối tượng mutable**, cần quyết định sao chép đối tượng đó hoặc chuyển sang mô hình immutable; chỉ clone container không đủ.
+This is an **illustrative method** that must be placed in a class with `import java.util.Objects`. Call it in both the **constructor** and **accessor** when the component is a two-dimensional array. If elements are **mutable objects**, decide whether to copy those objects or switch to an immutable model; cloning only the container is insufficient.
 
-## 4. Collection: snapshot không sửa được bằng `copyOf`
+## 4. Collections: unmodifiable snapshots with `copyOf`
 
-Với collection mang các phần tử bất biến như `String` hoặc `Integer`, Java hiện đại thường ưu tiên các factory có sẵn:
+For collections holding immutable elements like `String` or `Integer`, modern Java usually prefers the built-in factory methods:
 
-| Component | Mẫu trong compact constructor | Tính chất |
+| Component | Pattern in compact constructor | Properties |
 | --- | --- | --- |
-| `List<T>` | `items = List.copyOf(items);` | Danh sách không sửa được, duy trì thứ tự duyệt nguồn lúc sao chép |
-| `Set<T>` | `roles = Set.copyOf(roles);` | Tập hợp không sửa được, không đảm bảo thứ tự duyệt cụ thể |
-| `Map<K, V>` | `values = Map.copyOf(values);` | Map không sửa được, không đảm bảo thứ tự duyệt cụ thể |
+| `List<T>` | `items = List.copyOf(items);` | Unmodifiable list, preserves source iteration order at copy time |
+| `Set<T>` | `roles = Set.copyOf(roles);` | Unmodifiable set, no guaranteed specific iteration order |
+| `Map<K, V>` | `values = Map.copyOf(values);` | Unmodifiable map, no guaranteed specific iteration order |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.List;
@@ -147,19 +147,19 @@ record Settings(List<String> endpoints,
 }
 ~~~
 
-Khi đầu vào là collection có thể sửa, các phương thức `copyOf` lưu một **snapshot không sửa được** của các phần tử tại lúc tạo record. Thêm/xóa phần tử trong nguồn sau đó không làm thay đổi danh sách/tập/map lưu trong record. Accessor mặc định trả chính collection không sửa được, vì vậy thường **không phải sao chép thêm ở đầu ra**.
+When the input is a mutable collection, the `copyOf` methods store an **unmodifiable snapshot** of the elements at the moment of record creation. Adding or removing elements in the source later does not alter the list/set/map stored in the record. The default accessor returns the unmodifiable collection directly, so **no extra copy is usually needed on output**.
 
-Một số điểm quan trọng:
+Important points:
 
-- `List.copyOf`, `Set.copyOf` và `Map.copyOf` không cho phép `null` ở đầu vào hoặc ở các phần tử (với map là key/value). Nếu mô hình dữ liệu cho phép `null`, hãy có chiến lược thay thế phù hợp.
-- `List.copyOf` giữ thứ tự phần tử theo thứ tự duyệt collection nguồn; `Set.copyOf` và `Map.copyOf` **không có cam kết về iteration order**. Không dựa vào thứ tự của chúng khi cần kết quả đầu ra cố định.
-- `Set.copyOf` tạo tập hợp; nếu collection nguồn chứa phần tử trùng bằng nhau, kết quả chỉ giữ một phần tử tương ứng. Đây là **ngữ nghĩa của Set**, không phải thao tác copy của List.
-- Với collection vốn đã là một triển khai unmodifiable phù hợp, `copyOf` **có thể sử dụng lại** instance; không nên dựa vào việc luôn nhận đối tượng có danh tính mới. Hợp đồng cần quan tâm là **không sửa được cấu trúc và không phụ thuộc vào việc thêm/xóa từ nguồn mutable**.
-- Các factory này đã tồn tại từ Java 10, nên phù hợp với Java 17+ và những phiên bản mới.
+- `List.copyOf`, `Set.copyOf`, and `Map.copyOf` do not allow `null` as the input or as elements (for maps, neither keys nor values). If the data model allows `null`, adopt a suitable alternative strategy.
+- `List.copyOf` preserves element order per the source collection's iteration order; `Set.copyOf` and `Map.copyOf` **make no guarantees about iteration order**. Do not rely on their order when deterministic output order is needed.
+- `Set.copyOf` creates a set; if the source collection contains equal duplicate elements, the result keeps only one representative element. That is **Set semantics**, not List copy behavior.
+- If the collection is already a suitable unmodifiable implementation, `copyOf` **may reuse** the instance; do not rely on always getting an object with a new identity. The contract to care about is **structural unmodifiability and independence from additions/removals on a mutable source**.
+- These factory methods have existed since Java 10, so they work well on Java 17+ and newer versions.
 
-### 4.1. `List.copyOf` khác `Collections.unmodifiableList`
+### 4.1. `List.copyOf` vs. `Collections.unmodifiableList`
 
-Đây là lỗi rất phổ biến:
+This is a very common mistake:
 
 ~~~java
 List<String> source = new ArrayList<>(List.of("A"));
@@ -168,9 +168,9 @@ source.add("B");
 System.out.println(view); // [A, B]
 ~~~
 
-Đây là đoạn minh họa cần import `List`, `ArrayList` và `Collections`. `view` chặn thao tác `view.add(...)` nhưng vẫn là **view bọc cùng danh sách nguồn**; khi `source` đổi, `view` cũng cho thấy thay đổi.
+This is an illustrative snippet needing imports for `List`, `ArrayList`, and `Collections`. `view` blocks `view.add(...)` calls, yet remains a **view wrapping the same source list**; when `source` changes, `view` reflects the change too.
 
-Ngược lại:
+In contrast:
 
 ~~~java
 List<String> source = new ArrayList<>(List.of("A"));
@@ -179,11 +179,11 @@ source.add("B");
 System.out.println(snapshot); // [A]
 ~~~
 
-`snapshot` không phụ thuộc vào thao tác thêm/xóa trên danh sách nguồn.
+`snapshot` is independent of additions/removals on the source list.
 
-Nếu bắt buộc lưu các phần tử `null`, một lựa chọn là `Collections.unmodifiableList(new ArrayList<>(source))`: **copy danh sách trước**, rồi mới bọc unmodifiable view. Việc này bảo vệ cấu trúc danh sách bên trong, nhưng **vẫn không copy sâu các phần tử mutable**. Hãy dùng `List.copyOf` khi hợp đồng từ chối `null`, vì nó đơn giản và biểu đạt ý định tốt hơn.
+If storing `null` elements is mandatory, one option is `Collections.unmodifiableList(new ArrayList<>(source))`: **copy the list first**, then wrap it in an unmodifiable view. This protects the internal list structure, but **still does not deep-copy mutable elements**. Use `List.copyOf` when the contract rejects `null`, as it is simpler and communicates intent more clearly.
 
-### 4.2. Tại sao `new ArrayList<>(input)` chưa đủ?
+### 4.2. Why is `new ArrayList<>(input)` not enough?
 
 ~~~java
 record NotEnough(List<String> items) {
@@ -193,13 +193,13 @@ record NotEnough(List<String> items) {
 }
 ~~~
 
-Constructor đã tạo một danh sách độc lập, nên sửa `input` không ảnh hưởng record. Nhưng accessor `items()` mặc định vẫn trả danh sách `ArrayList` bên trong; bên gọi có thể chạy `record.items().clear()` và làm mất dữ liệu. Nếu muốn giữ mutable list, còn cần trả bản sao ở accessor hoặc view bảo vệ. Với dữ liệu chỉ đọc, `List.copyOf` thường là lựa chọn ngắn gọn hơn.
+The constructor creates an independent list, so mutating `input` does not affect the record. However, the default `items()` accessor still returns the internal `ArrayList`; callers can run `record.items().clear()` and wipe out the data. To keep a mutable list, you would also need to return a copy or protective view from the accessor. For read-only data, `List.copyOf` is usually the more concise choice.
 
-## 5. “Unmodifiable” không đồng nghĩa “deeply immutable”
+## 5. "Unmodifiable" does not mean "deeply immutable"
 
-`List.copyOf` làm cho **cấu trúc danh sách** không thể thêm, xóa, thay thế phần tử qua API của list; nó **không biến từng phần tử thành immutable**.
+`List.copyOf` makes the **list structure** disallow adding, removing, or replacing elements through the list API; it **does not turn individual elements into immutable objects**.
 
-Giả sử có lớp mutable:
+Suppose there is a mutable class:
 
 ~~~java
 final class Member {
@@ -217,20 +217,20 @@ record Group(List<Member> members) {
 }
 ~~~
 
-Với `Member m = new Member("An")` và `Group group = new Group(List.of(m))`, lệnh `m.rename("Binh")` **vẫn khiến** `group.members().get(0).name()` trả `"Binh"`. `List.copyOf` chỉ giữ lại **cùng đối tượng `Member`**, không đóng băng hoặc clone nó.
+With `Member m = new Member("An")` and `Group group = new Group(List.of(m))`, calling `m.rename("Binh")` **still causes** `group.members().get(0).name()` to return `"Binh"`. `List.copyOf` only retains the **same `Member` objects**, without freezing or cloning them.
 
-Giải pháp đúng tùy hợp đồng:
+The right solution depends on the contract:
 
-1. **Dùng phần tử vốn bất biến**, như `String`, `Integer` hoặc một record chỉ gồm các thành phần bất biến.
-2. **Tạo immutable snapshot cho từng phần tử mutable** tại ranh giới nhận dữ liệu, ví dụ `new MemberSnapshot(m.name())` rồi `List.copyOf(...)`. Khi nguồn `Member` thay đổi, snapshot không đổi.
-3. Nếu vẫn phải giữ phần tử mutable, cần **copy từng phần tử ở cả đầu vào và đầu ra** bằng cơ chế sao chép được định nghĩa rõ cho kiểu đó. Không có cách copy sâu tự động, tổng quát và an toàn cho mọi object graph.
-4. Với cấu trúc lồng nhau như `Map<String, List<String>>`, `Map.copyOf(map)` chỉ bảo vệ map bên ngoài; các danh sách bên trong vẫn cần `List.copyOf` riêng (và các phần tử sâu hơn cần được xét tiếp).
+1. **Use inherently immutable elements**, such as `String`, `Integer`, or a record composed solely of immutable components.
+2. **Create an immutable snapshot for each mutable element** at the input boundary, e.g., `new MemberSnapshot(m.name())` followed by `List.copyOf(...)`. When the source `Member` changes, the snapshot does not.
+3. If mutable elements must still be stored, **copy each element on both input and output** using a well-defined copy mechanism for that type. There is no automatic, general, safe deep copy for arbitrary object graphs.
+4. For nested structures like `Map<String, List<String>>`, `Map.copyOf(map)` protects only the outer map; inner lists still need their own `List.copyOf` (and deeper elements must be evaluated as well).
 
-Nếu không có nhu cầu lưu các đối tượng mutable sâu, **ưu tiên thiết kế component bằng các kiểu giá trị bất biến** ngay từ đầu. Điều này giúp `equals`, `hashCode`, logging, caching và xử lý đa luồng dễ dự đoán hơn.
+If there is no need to store deeply mutable objects, **prefer designing components with immutable value types** from the start. This makes `equals`, `hashCode`, logging, caching, and multithreading more predictable.
 
-## 6. Chương trình đầy đủ: array copy, collection snapshot và mutable element
+## 6. Complete program: array copy, collection snapshot, and mutable elements
 
-Lưu chương trình sau vào tệp **`RecordDefensiveCopyDemo.java`**. Mã sử dụng API và cú pháp chuẩn Java 17, có thể biên dịch/chạy trên JDK mới hơn mà không bật preview.
+Save the following program to **`RecordDefensiveCopyDemo.java`**. The code uses standard Java 17 APIs and syntax, and can be compiled/run on newer JDKs without enabling preview.
 
 ~~~java
 import java.util.ArrayList;
@@ -339,14 +339,14 @@ public final class RecordDefensiveCopyDemo {
 }
 ~~~
 
-Biên dịch/chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 RecordDefensiveCopyDemo.java
 java RecordDefensiveCopyDemo
 ~~~
 
-**Stdout chính xác (đã kiểm chứng):**
+**Exact stdout (verified):**
 
 ~~~text
 Array contents: [2, 4]
@@ -358,133 +358,133 @@ Snapshot element: An
 Unmodifiable view: [x, y]
 ~~~
 
-### 6.1. Phân tích từng kết quả
+### 6.1. Analysis of each output
 
-**`Array contents: [2, 4]`**: cả việc sửa mảng `input[0]` lẫn việc sửa mảng nhận từ `scores.points()` đều không tác động đến mảng đang giữ trong `Scores`. Constructor và accessor tạo bản sao khác nhau.
+**`Array contents: [2, 4]`**: both mutating `input[0]` and mutating the array returned by `scores.points()` do not affect the array held inside `Scores`. The constructor and accessor create separate copies.
 
-**`Array equals by contents: true`**: `Scores` định nghĩa lại `equals` để so sánh nội dung mảng bằng `Arrays.equals`. Hai bản ghi chứa các mảng khác tham chiếu nhưng cùng các số `2, 4` được coi là bằng nhau.
+**`Array equals by contents: true`**: `Scores` overrides `equals` to compare array contents using `Arrays.equals`. Two records holding arrays with different references but the same integers `2, 4` are treated as equal.
 
-**`List snapshot: [api, java]`**: sau khi xây dựng `Labels`, mã gọi thêm `"later"` vào danh sách `names` gốc, nhưng `labels.values()` không đổi.
+**`List snapshot: [api, java]`**: after constructing `Labels`, the caller appends `"later"` to the original `names` list, yet `labels.values()` does not change.
 
-**`List mutation blocked: true`**: `List.copyOf` trả danh sách unmodifiable, nên `labels.values().add(...)` ném `UnsupportedOperationException`. Ngoại lệ được bắt trong ví dụ để tiếp tục các phép kiểm tra khác.
+**`List mutation blocked: true`**: `List.copyOf` returns an unmodifiable list, so `labels.values().add(...)` throws `UnsupportedOperationException`. The exception is caught in the example to continue the other checks.
 
-**`Mutable element: Binh`**: danh sách bên trong `ShallowGroup` không thể thêm/xóa, nhưng nó tham chiếu đến `MutableMember` cũ. Khi gọi `rename` bên ngoài, giá trị quan sát được đổi.
+**`Mutable element: Binh`**: the list inside `ShallowGroup` cannot have elements added/removed, but it references the old `MutableMember`. When `rename` is called externally, the observed value changes.
 
-**`Snapshot element: An`**: `SafeGroup` lưu một `MemberSnapshot` độc lập được tạo khi tên vẫn là `"An"`. Bản ghi `MemberSnapshot(String name)` chỉ mang `String` bất biến, nên đổi tên đối tượng nguồn sau đó không tác động snapshot.
+**`Snapshot element: An`**: `SafeGroup` stores an independent `MemberSnapshot` created while the name was still `"An"`. The `MemberSnapshot(String name)` record carries only an immutable `String`, so renaming the source object afterward does not affect the snapshot.
 
-**`Unmodifiable view: [x, y]`**: `Collections.unmodifiableList(original)` là view; thao tác thêm `"y"` qua `original` vẫn xuất hiện trong view. Chặn phương thức sửa trên view **không đồng nghĩa** sao chép dữ liệu của nguồn.
+**`Unmodifiable view: [x, y]`**: `Collections.unmodifiableList(original)` is a view; appending `"y"` via `original` still shows up in the view. Blocking mutation methods on a view **is not the same as** copying the source's data.
 
-## 7. Lưu ý đặc biệt: array component và `equals` / `hashCode` của record
+## 7. Special note: array components and record `equals` / `hashCode`
 
-Record thường được chọn để biểu diễn **giá trị**. Tuy nhiên, với:
+Records are commonly chosen to represent **values**. However, with:
 
 ~~~java
 record RawBytes(byte[] data) {}
 ~~~
 
-Java tự tạo `equals`/`hashCode` dựa trên component `byte[]`. Mảng Java **không định nghĩa so sánh bằng nhau theo từng phần tử** thông qua `Object.equals`; vì vậy mặc định hai `byte[]` khác đối tượng dù chứa cùng các byte sẽ **không được coi là bằng nhau**.
+Java automatically generates `equals`/`hashCode` based on the `byte[]` component. Java arrays **do not define element-wise equality** through `Object.equals`; therefore, by default, two distinct `byte[]` objects even containing identical bytes are **not considered equal**.
 
-Ngay cả nếu bạn sao chép mảng trong constructor và accessor nhưng **không** thay đổi `equals`, hai record được tạo từ các bản sao mảng khác nhau vẫn có thể `equals` là `false`. Điều này dễ làm bất ngờ khi dùng record làm key trong map, phần tử trong set hay khi kiểm tra giá trị.
+Even if you copy the array in the constructor and accessor but **do not** override `equals`, two records constructed from different array copies can still return `false` from `equals`. This easily causes surprises when using a record as a map key, set element, or in value assertions.
 
-Trong chương trình `Scores` ở trên:
-- `Arrays.equals(points, other.points)` so sánh **nội dung** hai mảng `int[]`.
-- `Arrays.hashCode(points)` tạo mã băm dựa trên cùng nội dung, giữ hợp đồng `equals/hashCode`.
-- `Arrays.toString(points)` cung cấp chuỗi hiển thị các phần tử thay vì dạng định danh mặc định của mảng.
+In the `Scores` program above:
+- `Arrays.equals(points, other.points)` compares the **contents** of the two `int[]` arrays.
+- `Arrays.hashCode(points)` generates a hash code based on the same contents, preserving the `equals/hashCode` contract.
+- `Arrays.toString(points)` provides a string displaying the elements instead of the array's default identity representation.
 
-Với mảng lồng nhau có ý nghĩa giá trị, cần cân nhắc `Arrays.deepEquals` và `Arrays.deepHashCode`, đồng thời bảo vệ các mảng con ở constructor/accessor. Nếu các phần tử là đối tượng mutable, phải xác định ngữ nghĩa snapshot và equality cho **các phần tử** nữa.
+For nested arrays with value semantics, consider `Arrays.deepEquals` and `Arrays.deepHashCode`, while also protecting inner arrays in the constructor/accessor. If elements are mutable objects, snapshot and equality semantics must be defined for the **elements** as well.
 
-### 7.1. Bảo toàn “copy invariant” của record
+### 7.1. Preserving the record's "copy invariant"
 
-Đặc tả record kỳ vọng rằng tạo lại một record từ các accessor của nó sẽ tạo ra một giá trị tương đương:
+The record specification expects that reconstructing a record from its accessors produces an equivalent value:
 
 ~~~java
 Scores original = new Scores(new int[]{2, 4});
 Scores copy = new Scores(original.points());
-System.out.println(original.equals(copy)); // true với Scores đã override equals.
+System.out.println(original.equals(copy)); // true with Scores overriding equals.
 ~~~
 
-Vì accessor `points()` trả mảng **clone**, `copy` sẽ có mảng tham chiếu khác `original`. Nếu record chỉ dùng `equals` ngầm định cho component `int[]`, phép so sánh trên có thể trả `false`. Viết `equals/hashCode` dựa trên nội dung như `Scores` giúp thiết kế phù hợp hơn với hợp đồng giá trị.
+Because the `points()` accessor returns a **cloned** array, `copy` will have a different array reference than `original`. If the record used only the implicit `equals` for an `int[]` component, that comparison could return `false`. Writing content-based `equals/hashCode` as in `Scores` keeps the design aligned with the value contract.
 
-Với `List<String>` có các phần tử immutable, `List.copyOf` đi cùng `equals/hashCode` mặc định của record thường là lựa chọn đơn giản hơn: bản thân `List.equals` đã so sánh các phần tử theo vị trí.
+For a `List<String>` with immutable elements, `List.copyOf` combined with the record's default `equals/hashCode` is usually simpler: `List.equals` itself already compares elements by position.
 
-## 8. Chọn mức sao chép theo cấu trúc dữ liệu
+## 8. Choosing the right copy level by data structure
 
-| Kiểu dữ liệu component | Khi nhận vào | Khi trả ra | Lưu ý còn lại |
+| Component data type | On input | On output | Remaining caveats |
 | --- | --- | --- | --- |
-| `int[]`, `byte[]` | `clone()` hoặc `Arrays.copyOf` | Clone lần nữa | Nếu cần value equality, override `equals/hashCode` theo nội dung |
-| `String[]` | Clone mảng ngoài | Clone mảng ngoài | `String` bất biến nên không cần clone phần tử |
-| `MutableItem[]` | Clone mảng và tạo snapshot/copy từng item | Không lộ item mutable gốc | Clone mỗi container không đủ |
-| `List<String>` | `List.copyOf` | Dùng accessor mặc định | Nguồn thay đổi không ảnh hưởng; loại bỏ/null cần chính sách |
-| `Set<String>` | `Set.copyOf` | Dùng accessor mặc định | Không phụ thuộc thứ tự duyệt |
-| `Map<String, Integer>` | `Map.copyOf` | Dùng accessor mặc định | Key và value đã là immutable |
-| `List<MutableItem>` | Copy danh sách **và** snapshot/copy từng item | Chỉ trả các item bất biến hoặc copy lại | `List.copyOf` đơn lẻ vẫn còn alias của item |
-| `Map<String, List<String>>` | Copy từng list value, sau đó `Map.copyOf` | Thường dùng accessor mặc định khi mọi list value đã unmodifiable | Copy map ngoài không copy các list trong |
+| `int[]`, `byte[]` | `clone()` or `Arrays.copyOf` | Clone again | If value equality is needed, override `equals/hashCode` by content |
+| `String[]` | Clone outer array | Clone outer array | `String` is immutable, so no need to clone elements |
+| `MutableItem[]` | Clone array and snapshot/copy each item | Do not expose original mutable items | Cloning only the container is insufficient |
+| `List<String>` | `List.copyOf` | Use default accessor | Source edits do not affect it; duplicates/nulls need policy |
+| `Set<String>` | `Set.copyOf` | Use default accessor | Do not depend on iteration order |
+| `Map<String, Integer>` | `Map.copyOf` | Use default accessor | Keys and values are already immutable |
+| `List<MutableItem>` | Copy the list **and** snapshot/copy each item | Return only immutable items or re-copy | `List.copyOf` alone still retains item aliases |
+| `Map<String, List<String>>` | Copy each list value, then `Map.copyOf` | Usually default accessor when all list values are unmodifiable | Copying the outer map does not copy inner lists |
 
-**Cân nhắc hiệu năng:** Mỗi lần gọi accessor mảng có clone tạo một mảng mới và sao chép phần tử, chi phí khoảng `O(n)` theo độ dài mảng. Với dữ liệu lớn hoặc đường gọi rất nóng, cân nhắc dùng collection immutable được xây dựng một lần, API thao tác chỉ đọc hoặc kiểu thiết kế khác; vẫn phải giữ đúng hợp đồng an toàn dữ liệu. Không tối ưu bằng cách trả thẳng mảng mutable bên trong record khi rò rỉ tham chiếu là nguy cơ thực tế.
+**Performance consideration:** Each call to a cloning array accessor allocates a new array and copies its elements, costing roughly `O(n)` in array length. For large data or very hot call paths, consider an immutable collection built once, a read-only view API, or another design; still uphold the data safety contract. Do not optimize by returning the raw internal mutable array directly when reference leakage is a real risk.
 
-## 9. Những lỗi thường gặp và cách sửa
+## 9. Common mistakes and how to fix them
 
-### Lỗi A — Tin rằng record tự động sao chép component
+### Mistake A — Believing records automatically copy components
 
 ~~~java
-record R(int[] numbers) {} // Không tự clone.
+record R(int[] numbers) {} // Does not auto-clone.
 ~~~
 
-**Sửa:** Khai báo compact canonical constructor để clone **đầu vào**, và accessor riêng để clone **đầu ra**. Nếu cần so sánh theo giá trị, triển khai `equals/hashCode` đồng bộ.
+**Fix:** Declare a compact canonical constructor to clone **on input**, and a custom accessor to clone **on output**. If value-based comparison is needed, implement `equals/hashCode` consistently.
 
-### Lỗi B — Chỉ copy một phía
+### Mistake B — Copying on only one side
 
 ~~~java
 record HalfSafe(byte[] payload) {
     HalfSafe {
-        payload = payload.clone(); // Chỉ bảo vệ đầu vào.
+        payload = payload.clone(); // Protects input only.
     }
 }
 ~~~
 
-`new HalfSafe(data).payload()[0] = 42;` vẫn sửa mảng nội bộ thông qua accessor mặc định. **Sửa:** thêm `public byte[] payload() { return payload.clone(); }`. Đồng thời xét vấn đề equality nếu dùng record như giá trị.
+`new HalfSafe(data).payload()[0] = 42;` still mutates the internal array through the default accessor. **Fix:** add `public byte[] payload() { return payload.clone(); }`. Also evaluate equality if the record is used as a value.
 
-### Lỗi C — Dùng `Collections.unmodifiableList(source)` trực tiếp
+### Mistake C — Using `Collections.unmodifiableList(source)` directly
 
-Đây là **view**, không phải snapshot độc lập. Nguồn vẫn có thể thay đổi qua tham chiếu đang giữ ở bên ngoài.
+This is a **view**, not an independent snapshot. The source can still be modified via the reference held outside.
 
-**Sửa:** ưu tiên `List.copyOf(source)`, hoặc `Collections.unmodifiableList(new ArrayList<>(source))` nếu cần giữ các phần tử `null` theo hợp đồng.
+**Fix:** prefer `List.copyOf(source)`, or `Collections.unmodifiableList(new ArrayList<>(source))` if `null` elements must be preserved per contract.
 
-### Lỗi D — Sao chép list nhưng phần tử vẫn mutable
+### Mistake D — Copying the list while elements remain mutable
 
-`List.copyOf(mutableItems)` giữ cùng các tham chiếu phần tử. Người gọi có thể đổi từng item dù không thêm/xóa item.
+`List.copyOf(mutableItems)` keeps the same element references. Callers can still mutate individual items even though they cannot add/remove items.
 
-**Sửa:** chuyển item thành một kiểu immutable hoặc tạo bản sao/snapshot từng item, và bảo đảm đường accessor không lộ item mutable gốc.
+**Fix:** turn items into an immutable type or create a copy/snapshot of each item, and ensure accessors do not expose original mutable items.
 
-### Lỗi E — Dùng `clone()` trên mảng nhiều chiều rồi tưởng đã deep copy
+### Mistake E — Calling `clone()` on multidimensional arrays and assuming a deep copy
 
-`matrix.clone()` chỉ copy outer array. Các `matrix[i]` vẫn là mảng con dùng chung.
+`matrix.clone()` copies only the outer array. The `matrix[i]` entries remain shared subarrays.
 
-**Sửa:** copy các hàng (và sâu hơn nếu cần) ở cả đường vào/ra; kiểm tra null và mô hình dữ liệu.
+**Fix:** copy the rows (and deeper if necessary) on both input and output; check for nulls and validate the data model.
 
-### Lỗi F — Không nêu chính sách null
+### Mistake F — Leaving the null policy unspecified
 
-`List.copyOf` / `Map.copyOf` / `Set.copyOf` từ chối null theo API; `array.clone()` trên null sẽ gây `NullPointerException`.
+`List.copyOf` / `Map.copyOf` / `Set.copyOf` reject nulls per API; `array.clone()` on null throws `NullPointerException`.
 
-**Sửa:** Định nghĩa rõ null có được chấp nhận không, báo lỗi sớm hoặc chuẩn hóa sang giá trị rỗng khi phù hợp. Không âm thầm đổi nghiệp vụ chỉ để tránh exception.
+**Fix:** Explicitly define whether null is accepted, fail early, or normalize to an empty value when appropriate. Do not silently alter business rules just to avoid an exception.
 
-### Lỗi G — Lạm dụng defensive copy ở mọi nơi
+### Mistake G — Overusing defensive copies everywhere
 
-Nếu component là `String`, `Integer`, record bất biến hoặc snapshot unmodifiable với các phần tử immutable, copy lại một cách tùy tiện có thể tốn chi phí mà không tăng độ an toàn.
+If a component is `String`, `Integer`, an immutable record, or an unmodifiable snapshot with immutable elements, copying unnecessarily can add overhead without increasing safety.
 
-**Sửa:** Xác định các ranh giới **ownership**, độ mutable của container và từng phần tử, rồi chọn copy đúng nơi cần.
+**Fix:** Identify **ownership** boundaries, container mutability, and element mutability, then copy only where needed.
 
-## 10. Bài tập ứng dụng
+## 10. Practice exercise
 
-Viết record `TaskTags(String taskId, List<String> tags)` với yêu cầu:
+Write `record TaskTags(String taskId, List<String> tags)` with the requirements:
 
-1. Không chấp nhận `taskId == null`, `taskId` rỗng sau `strip()` hoặc `tags == null`.
-2. Chuẩn hóa `taskId` bằng `strip()`.
-3. Tránh rò rỉ danh sách qua cả constructor và accessor; từ chối phần tử `null`.
-4. Không khai báo thêm instance field; dùng compact canonical constructor.
-5. Kiểm tra: thêm một tag vào danh sách đầu vào **sau khi** tạo record không làm thay đổi `record.tags()`; không được sửa danh sách trả về.
+1. Reject `taskId == null`, empty `taskId` after `strip()`, or `tags == null`.
+2. Normalize `taskId` with `strip()`.
+3. Prevent list leakage through both constructor and accessor; reject `null` elements.
+4. Declare no additional instance fields; use a compact canonical constructor.
+5. Verify: adding a tag to the input list **after** creating the record does not alter `record.tags()`; modifying the returned list must fail.
 
-**Đáp án tham khảo** (tệp `TaskTags.java`):
+**Reference solution** (file `TaskTags.java`):
 
 ~~~java
 import java.util.List;
@@ -501,12 +501,12 @@ public record TaskTags(String taskId, List<String> tags) {
 }
 ~~~
 
-Giải thích:
-- `Objects.requireNonNull(...)` + `strip()` + điều kiện rỗng bảo đảm mã tác vụ hợp lệ.
-- `List.copyOf(tags)` đồng thời tạo snapshot unmodifiable và từ chối danh sách hoặc phần tử `null`. Accessor mặc định `tags()` đã đủ vì không thể sửa cấu trúc danh sách.
-- `String` bất biến nên không cần copy riêng `taskId`; các tag cũng là `String`, nên không có rò rỉ sâu từ phần tử.
+Explanation:
+- `Objects.requireNonNull(...)` + `strip()` + emptiness check ensures a valid task ID.
+- `List.copyOf(tags)` both creates an unmodifiable snapshot and rejects a `null` list or `null` elements. The default `tags()` accessor suffices because the list structure cannot be mutated.
+- `String` is immutable so `taskId` needs no separate copy; tags are also `String`, so there is no deep element leakage.
 
-Thử trong một phương thức sau khi import `ArrayList`, `List`:
+Try inside a method after importing `ArrayList` and `List`:
 
 ~~~java
 List<String> source = new ArrayList<>(List.of("backend"));
@@ -516,21 +516,21 @@ System.out.println(record.taskId()); // T-1
 System.out.println(record.tags());   // [backend]
 ~~~
 
-Nếu cần một bài mở rộng, thay `List<String>` bằng `List<MutableTask>` rồi xác định cách tạo **immutable snapshot** cho từng task; chỉ thay `List.copyOf` là chưa đủ.
+For an extension exercise, replace `List<String>` with `List<MutableTask>` and determine how to create an **immutable snapshot** for each task; merely using `List.copyOf` is no longer enough.
 
-## 11. Ghi nhớ để thiết kế record an toàn
+## 11. Takeaways for safe record design
 
-- **Record chỉ bất biến nông:** component field `final` không làm mảng hay collection mutable tự động bất biến.
-- **Mảng:** copy khi vào và khi ra; với array component mang ngữ nghĩa giá trị, cần cân nhắc `Arrays.equals` và `Arrays.hashCode` để bảo toàn equality/invariant.
-- **Collection:** dùng `List.copyOf`, `Set.copyOf`, `Map.copyOf` cho snapshot unmodifiable, nhưng hiểu chính sách `null`, thứ tự và việc có thể tái sử dụng instance.
-- **Không nhầm view với copy:** `Collections.unmodifiableList(source)` vẫn phản ánh sửa đổi của `source`.
-- **Không nhầm unmodifiable với deep immutable:** phần tử mutable và container lồng nhau vẫn có thể thay đổi.
-- **Chọn đúng mức copy:** snapshot dữ liệu tại constructor, không trả tham chiếu mutable nội bộ, ưu tiên component có kiểu immutable khi cần hợp đồng giá trị ổn định.
+- **Records are only shallowly immutable:** `final` component fields do not make mutable arrays or collections automatically immutable.
+- **Arrays:** copy on input and on output; for array components with value semantics, consider `Arrays.equals` and `Arrays.hashCode` to preserve equality/invariants.
+- **Collections:** use `List.copyOf`, `Set.copyOf`, `Map.copyOf` for unmodifiable snapshots, while understanding `null` rules, ordering, and potential instance reuse.
+- **Do not confuse a view with a copy:** `Collections.unmodifiableList(source)` still reflects edits to `source`.
+- **Do not confuse unmodifiable with deeply immutable:** mutable elements and nested containers can still change.
+- **Choose the right copy level:** snapshot data in the constructor, avoid returning internal mutable references, and prefer immutable component types when a stable value contract is needed.
 
-**Tài liệu chính thức:**
-- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395) — ngữ nghĩa record và trạng thái tính năng chính thức.
-- [Java SE 17 — `java.lang.Record`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html) — record bất biến nông, canonical constructor/accessor, defensive copy và invariant.
-- [Java SE 21 — `List.copyOf`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)) — snapshot, unmodifiable list, phần tử mutable và null.
-- [Java SE 21 — `Set.copyOf`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)) và [`Map.copyOf`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)) — ngữ nghĩa sao chép set/map.
-- [Java SE 21 — `Arrays`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html) — `equals`, `hashCode`, `deepEquals` và `copyOf`.
-- [Java SE 21 — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)) — đặc điểm unmodifiable view.
+**Official documentation:**
+- [OpenJDK JEP 395 — Records](https://openjdk.org/jeps/395) — record semantics and standard feature status.
+- [Java SE 17 — `java.lang.Record`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Record.html) — shallowly immutable records, canonical constructor/accessor, defensive copying, and invariants.
+- [Java SE 21 — `List.copyOf`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html#copyOf(java.util.Collection)) — snapshot, unmodifiable list, mutable elements, and null handling.
+- [Java SE 21 — `Set.copyOf`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Set.html#copyOf(java.util.Collection)) and [`Map.copyOf`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map)) — set/map copy semantics.
+- [Java SE 21 — `Arrays`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Arrays.html) — `equals`, `hashCode`, `deepEquals`, and `copyOf`.
+- [Java SE 21 — `Collections.unmodifiableList`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html#unmodifiableList(java.util.List)) — unmodifiable view characteristics.

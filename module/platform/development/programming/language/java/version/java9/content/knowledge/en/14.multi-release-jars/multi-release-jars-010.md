@@ -1,30 +1,30 @@
-# Kiểm thử từng JDK đích và phát hiện sai khác hành vi
+# Testing Each Target JDK and Detecting Behavioral Differences
 
-## 1. Vì sao phải kiểm thử trên từng JDK đích?
+## 1. Why Test on Each Target JDK?
 
-Một ứng dụng có thể biên dịch thành công nhưng vẫn chạy khác nhau giữa các phiên bản JDK. Khác biệt có thể đến từ bytecode/API được biên dịch, cách runtime chọn lớp trong multi-release JAR, thay đổi của thư viện nền tảng hoặc môi trường chạy như hệ điều hành, locale, charset và TLS provider.
+An application can compile cleanly and still behave differently across JDK versions. Differences can come from compiled bytecode/APIs, how the runtime selects classes in a multi-release JAR, changes in platform libraries, or the execution environment such as operating system, locale, charset, and TLS providers.
 
-Với multi-release JAR (MR-JAR), việc kiểm thử từng JDK càng quan trọng: cùng một file JAR có thể chứa nhiều implementation của cùng một lớp. JVM sẽ chọn implementation phù hợp với phiên bản runtime đang chạy. Nếu chỉ chạy thử trên JDK dùng để build, ta có thể bỏ sót nhánh code được chọn trên các JDK còn lại.
+With a multi-release JAR (MR-JAR), testing each JDK is even more critical: a single JAR file can contain multiple implementations of the same class. The JVM will pick the implementation matching the running runtime version. If you test only on the JDK used for building, you can miss code branches selected on the remaining JDKs.
 
-Cần phân biệt ba phiên bản:
+Distinguish three versions:
 
-| Phiên bản | Ý nghĩa | Cách kiểm tra |
+| Version | Meaning | How to verify |
 | --- | --- | --- |
-| JDK dùng để build | JDK chạy compiler và công cụ đóng gói. | `javac -version`, `jar --version`. |
-| Mức tương thích khi biên dịch | Phiên bản ngôn ngữ, bytecode và API nền tảng mà source được phép sử dụng. | `javac --release N`. |
-| JDK dùng khi chạy | JVM thực sự nạp JAR và thực thi ứng dụng. | Chạy bằng `java` của từng JDK đích và ghi nhận `java -version`. |
+| JDK used to build | The JDK running the compiler and packaging tools. | `javac -version`, `jar --version`. |
+| Compile-time compatibility level | The Java language version, bytecode format, and platform APIs the source is allowed to use. | `javac --release N`. |
+| JDK used at runtime | The JVM that actually loads the JAR and executes the application. | Run with each target JDK's `java` and record `java -version`. |
 
-`--release` giúp kiểm soát đầu ra biên dịch. Nó không thay thế việc chạy thử trên runtime JDK thật.
+`--release` controls compilation output. It does not replace running tests on real runtime JDKs.
 
-## 2. Runtime chọn implementation nào trong multi-release JAR?
+## 2. Which Implementation Does the Runtime Select in a Multi-Release JAR?
 
-MR-JAR được nhận diện bằng thuộc tính sau trong manifest của JAR:
+An MR-JAR is identified by the following attribute in the JAR manifest:
 
 ```text
 Multi-Release: true
 ```
 
-Cấu trúc của một JAR có implementation nền và implementation riêng cho Java 17 có dạng:
+A JAR with a base implementation and a Java 17 implementation has a structure like:
 
 ```text
 app.jar
@@ -39,21 +39,21 @@ app.jar
         └── RuntimeInfo.class
 ```
 
-- Lớp ở thư mục gốc là implementation nền, dùng khi runtime không có phiên bản thay thế phù hợp.
-- Lớp trong `META-INF/versions/17/` là implementation dành cho Java 17 trở lên.
-- Trên runtime Java 17, JVM chọn lớp ở `versions/17`.
-- Trên runtime Java 21 hoặc 25, nếu JAR không có thư mục phiên bản cao hơn, JVM vẫn chọn lớp ở `versions/17`.
-- Nếu runtime thấp hơn 17, JVM dùng lớp ở thư mục gốc.
+- The class in the root directory is the base implementation, used when the runtime has no matching alternative version.
+- The class in `META-INF/versions/17/` is the implementation for Java 17 and later.
+- On a Java 17 runtime, the JVM selects the class in `versions/17`.
+- On a Java 21 or 25 runtime, if the JAR has no higher version directory, the JVM still selects the class in `versions/17`.
+- If the runtime is below 17, the JVM uses the class in the root directory.
 
-Khi có nhiều thư mục phiên bản, runtime chọn thư mục có số phiên bản cao nhất nhưng không vượt quá feature version của chính runtime. Ví dụ, nếu JAR có các thư mục `9`, `17` và `21`, JDK 17 chọn `17`, JDK 21 chọn `21`, còn JDK 25 cũng chọn `21` nếu không có `25`.
+When multiple version directories exist, the runtime selects the directory with the highest version number not exceeding the runtime's own feature version. For example, if a JAR has directories `9`, `17`, and `21`, JDK 17 chooses `17`, JDK 21 chooses `21`, and JDK 25 also chooses `21` if `25` does not exist.
 
-Thuộc tính `Multi-Release: true` là bắt buộc để runtime diễn giải các entry trong `META-INF/versions/` như các phiên bản thay thế. Nếu thiếu thuộc tính này, các entry đó không được dùng theo cơ chế MR-JAR.
+The `Multi-Release: true` attribute is mandatory for the runtime to interpret entries in `META-INF/versions/` as alternative versions. If this attribute is missing, those entries are not used under MR-JAR rules.
 
-Implementation ở các phiên bản khác nhau cần giữ hợp đồng API mà ứng dụng và thư viện phụ thuộc vào. Có thể thay đổi thuật toán bên trong, nhưng không nên để cùng một lời gọi công khai có ý nghĩa hoặc điều kiện lỗi khác nhau ngoài chủ đích đã được đặc tả.
+Implementations across versions must preserve the API contract that the application and dependent libraries rely on. Internal algorithms may vary, yet the same public call should not carry unintended differences in meaning or error conditions unless explicitly specified.
 
-## 3. Tạo một MR-JAR nhỏ để thấy sự khác biệt
+## 3. Building a Small MR-JAR to Observe Differences
 
-Ví dụ này đặt baseline là Java 11 và có một implementation thay thế từ Java 17. Thư mục `src/base` chứa code nền; `src/v17` chứa lớp thay thế có cùng tên đầy đủ.
+This example sets Java 11 as the baseline and adds an alternative implementation starting at Java 17. The `src/base` directory holds the base code; `src/v17` holds the replacement class with the same fully qualified name.
 
 ```text
 src/
@@ -64,7 +64,7 @@ src/
     └── RuntimeInfo.java
 ```
 
-**Implementation nền — `src/base/com/acme/RuntimeInfo.java`:**
+**Base implementation — `src/base/com/acme/RuntimeInfo.java`:**
 
 ```java
 package com.acme;
@@ -78,7 +78,7 @@ public final class RuntimeInfo {
 }
 ```
 
-**Implementation Java 17 — `src/v17/com/acme/RuntimeInfo.java`:**
+**Java 17 implementation — `src/v17/com/acme/RuntimeInfo.java`:**
 
 ```java
 package com.acme;
@@ -92,7 +92,7 @@ public final class RuntimeInfo {
 }
 ```
 
-**Điểm gọi chung — `src/base/com/acme/Main.java`:**
+**Shared caller — `src/base/com/acme/Main.java`:**
 
 ```java
 package com.acme;
@@ -104,7 +104,7 @@ public final class Main {
 }
 ```
 
-Biên dịch hai implementation bằng compiler của JDK 17 trở lên:
+Compile both implementations using a JDK 17 or later compiler:
 
 ```powershell
 New-Item -ItemType Directory -Force out/base | Out-Null
@@ -114,9 +114,9 @@ javac --release 11 -d out/base src/base/com/acme/RuntimeInfo.java src/base/com/a
 javac --release 17 -d out/v17/META-INF/versions/17 -cp out/base src/v17/com/acme/RuntimeInfo.java
 ```
 
-`--release 11` giới hạn code nền ở API và định dạng class file của Java 11. `--release 17` cho phép implementation thay thế dùng API Java 17. Đường dẫn output của lớp thay thế phải nằm dưới `META-INF/versions/17` trong JAR cuối cùng.
+`--release 11` restricts the base code to Java 11 APIs and class file format. `--release 17` allows the alternative implementation to use Java 17 APIs. The output path of the alternative class must sit under `META-INF/versions/17` in the final JAR.
 
-Tạo manifest và đóng gói:
+Create the manifest and package:
 
 ```powershell
 $manifest = "Manifest-Version: 1.0`r`nMulti-Release: true`r`n`r`n"
@@ -126,27 +126,27 @@ jar --create --file app.jar --manifest MANIFEST.MF -C out/base . -C out/v17 .
 jar --list --file app.jar
 ```
 
-Trong danh sách entry cần thấy cả `com/acme/RuntimeInfo.class` và `META-INF/versions/17/com/acme/RuntimeInfo.class`. Nếu thiếu entry phiên bản hoặc manifest không có `Multi-Release: true`, JAR không hoạt động theo cấu trúc mong muốn.
+The entry listing should contain both `com/acme/RuntimeInfo.class` and `META-INF/versions/17/com/acme/RuntimeInfo.class`. If the versioned entry is missing or the manifest lacks `Multi-Release: true`, the JAR will not behave as intended.
 
-Chạy trên JDK 11 sẽ in:
+Running on JDK 11 prints:
 
 ```text
 base implementation
 ```
 
-Chạy cùng file `app.jar` trên JDK 17 trở lên sẽ in:
+Running the exact same `app.jar` on JDK 17 or later prints:
 
 ```text
 Java 17+ implementation
 ```
 
-Ví dụ cố ý giữ nguyên API `RuntimeInfo.implementation()` ở cả hai phiên bản. Lớp `Main` không cần biết implementation nào đang được chọn.
+The example intentionally keeps the `RuntimeInfo.implementation()` API identical in both versions. The `Main` class does not need to know which implementation is being selected.
 
-## 4. Kiểm thử cùng một artifact trên từng runtime JDK
+## 4. Testing the Same Artifact on Each Runtime JDK
 
-Đừng chỉ đổi `JAVA_HOME` rồi build lại ở mỗi job. Hãy build và đóng gói artifact một lần bằng JDK đủ mới cho mọi source set, sau đó phân phối đúng file JAR đó tới các job chạy trên từng JDK đích. Cách này giúp kiểm tra cùng một binary và tránh việc mỗi job vô tình tạo ra một artifact khác nhau.
+Do not simply switch `JAVA_HOME` and rebuild in every job. Build and package the artifact once using a JDK new enough for all source sets, then distribute that exact JAR file to jobs running on each target JDK. This verifies the same binary and avoids having each job accidentally produce a different artifact.
 
-Ví dụ PowerShell dưới đây chạy cùng `app.jar` trên các JDK được khai báo. Đường dẫn chỉ là ví dụ; thay bằng các thư mục JDK thực tế được cài trên máy hoặc runner:
+The PowerShell example below runs the same `app.jar` across the declared JDKs. Paths are illustrative; replace them with the actual JDK directories installed on your machine or runner:
 
 ```powershell
 $jdkHomes = @{
@@ -184,16 +184,16 @@ foreach ($target in ($jdkHomes.Keys | Sort-Object)) {
 }
 ```
 
-Chỉ đưa vào ma trận những JDK mà sản phẩm cam kết hỗ trợ. Nếu sản phẩm hỗ trợ nhiều vendor hoặc hệ điều hành, mở rộng ma trận theo các môi trường triển khai thực tế. Một lần chạy trên JDK 25 không chứng minh ứng dụng chạy đúng trên JDK 21; mỗi runtime đích phải được chạy riêng.
+Include in the matrix only the JDKs your product commits to supporting. If the product supports multiple vendors or operating systems, expand the matrix to reflect actual deployment environments. A single run on JDK 25 does not prove the application works on JDK 21; every target runtime must be executed individually.
 
-## 5. Đưa kiểm thử vào CI
+## 5. Integrating Testing into CI
 
-Với dự án có baseline Java 11 và implementation thay thế Java 17, có thể tách pipeline thành hai phần:
+For a project with a Java 11 baseline and a Java 17 alternative implementation, you can split the pipeline into two stages:
 
-1. **Build job:** dùng JDK 17 hoặc mới hơn để biên dịch các source set, tạo MR-JAR và upload artifact.
-2. **Runtime test jobs:** mỗi job cài một JDK được hỗ trợ, tải đúng artifact từ build job và chạy smoke test cùng contract/integration tests trên runtime đó.
+1. **Build job:** uses JDK 17 or newer to compile the source sets, build the MR-JAR, and upload the artifact.
+2. **Runtime test jobs:** each job installs one supported JDK, downloads the exact artifact from the build job, and runs smoke tests along with contract/integration tests on that runtime.
 
-Ví dụ khung GitHub Actions; `target/app.jar` là đường dẫn artifact do cấu hình build của dự án tạo ra:
+Example GitHub Actions skeleton; `target/app.jar` is the artifact path produced by the project's build configuration:
 
 ```yaml
 jobs:
@@ -233,7 +233,7 @@ jobs:
         run: ./scripts/test-runtime.sh artifact/app.jar
 ```
 
-Ví dụ script `scripts/test-runtime.sh` cho MR-JAR ở trên:
+Example `scripts/test-runtime.sh` script for the MR-JAR above:
 
 ```bash
 #!/usr/bin/env bash
@@ -256,47 +256,47 @@ fi
 printf 'PASS JDK %s: %s\n' "$TARGET_JDK" "$actual"
 ```
 
-Trong dự án thật, script này nên gọi thêm bộ contract/integration tests dùng cùng artifact. Nếu dự án không dùng Maven, thay lệnh build bằng task đóng gói tương ứng; nguyên tắc giữ nguyên artifact giữa các job vẫn áp dụng.
+In real projects, this script should also invoke contract/integration test suites against the same artifact. If the project does not use Maven, replace the build command with the corresponding packaging task; the principle of keeping the artifact identical across jobs still applies.
 
-Nếu implementation dành cho Java 25 được biên dịch bằng `--release 25`, build job phải dùng JDK 25 trở lên. Runtime test jobs vẫn chạy trên từng JDK hỗ trợ, kể cả JDK cũ hơn phiên bản dùng để build.
+If an implementation for Java 25 is compiled with `--release 25`, the build job must use JDK 25 or newer. Runtime test jobs still run on every supported JDK, including JDKs older than the one used for building.
 
-## 6. Phát hiện sai khác hành vi giữa các JDK
+## 6. Detecting Behavioral Differences Across JDKs
 
-Kiểm thử không nên chỉ xác nhận ứng dụng khởi động. Hãy xác định các hợp đồng quan trọng và chạy cùng bộ kiểm tra trên từng runtime:
+Testing should not merely confirm that the application starts. Define key contracts and run the same test suite on each runtime:
 
-- **Lựa chọn implementation:** xác nhận đúng lớp nền hoặc lớp trong `META-INF/versions/N` được sử dụng trên từng JDK.
-- **Hợp đồng API:** kết quả, exception được cam kết, quy tắc null, thứ tự dữ liệu và hành vi biên phải nhất quán theo đặc tả của ứng dụng.
-- **Serialization và dữ liệu:** kiểm tra đọc dữ liệu cũ, ghi dữ liệu mới, định dạng ngày giờ và tương thích schema nếu sản phẩm có các chức năng này.
-- **Đồng thời và hiệu năng:** kiểm tra race condition, timeout, deadlock và ngưỡng hiệu năng quan trọng trên các runtime triển khai.
-- **Tích hợp nền tảng:** nếu ứng dụng dùng TLS, chứng thư, DNS, file system hoặc native library, kiểm thử các luồng này trên JDK và hệ điều hành thực tế.
+- **Implementation selection:** confirm the right base class or class in `META-INF/versions/N` is used on each JDK.
+- **API contract:** return values, promised exceptions, null handling, data ordering, and boundary behavior must remain consistent with the application specification.
+- **Serialization and data:** verify reading old data, writing new data, date/time formatting, and schema compatibility if the product includes these features.
+- **Concurrency and performance:** test for race conditions, timeouts, deadlocks, and critical performance thresholds on deployment runtimes.
+- **Platform integration:** if the application uses TLS, certificates, DNS, file systems, or native libraries, test these flows on actual JDKs and operating systems.
 
-Không bắt buộc mọi implementation phải trả về cùng một chuỗi nội bộ. MR-JAR có thể tối ưu thuật toán theo JDK. Hãy so sánh kết quả theo hợp đồng công khai, đồng thời ghi rõ khác biệt nào là chủ đích và khác biệt nào là regression.
+Every implementation does not have to produce identical internal strings. An MR-JAR can optimize algorithms per JDK. Compare results against the public contract while documenting which differences are intentional and which are regressions.
 
-Môi trường cũng có thể làm kết quả lệch nhau. Hãy chủ động đặt charset, locale và timezone khi chúng là một phần của hợp đồng kiểm thử. Ví dụ, dùng `StandardCharsets.UTF_8` thay cho charset mặc định của máy khi đọc/ghi giao thức hoặc file có encoding xác định. Nếu dựa vào timezone mặc định, cùng một instant có thể được hiển thị thành ngày giờ khác nhau giữa runner.
+The environment can also cause results to diverge. Explicitly set charset, locale, and timezone when they are part of the test contract. For example, use `StandardCharsets.UTF_8` instead of the machine's default charset when reading/writing protocols or files with a defined encoding. Relying on the default timezone can cause the same instant to be formatted into different dates/times across runners.
 
-Với mỗi kết quả kiểm thử, lưu tối thiểu phiên bản runtime (`java -version`), vendor, hệ điều hành, tên artifact và checksum artifact. Khi một JDK thất bại, thông tin này giúp tái hiện đúng môi trường và xác định lỗi thuộc runtime, artifact hay cấu hình triển khai.
+For each test result, record at least the runtime version (`java -version`), vendor, operating system, artifact name, and artifact checksum. When one JDK fails, this information helps reproduce the exact environment and determine whether the issue lies in the runtime, the artifact, or the deployment configuration.
 
-## 7. Kiểm tra MR-JAR khi có lỗi
+## 7. Inspecting an MR-JAR When Errors Occur
 
-Khi JDK chọn nhầm implementation hoặc hành vi khác mong đợi, kiểm tra theo thứ tự:
+When a JDK picks the wrong implementation or behaves unexpectedly, inspect in this order:
 
-1. **Manifest:** mở `META-INF/MANIFEST.MF` trong JAR và xác nhận có `Multi-Release: true`.
-2. **Entry:** chạy `jar --list --file app.jar`; xác nhận lớp nền và các entry `META-INF/versions/N/` đã được đóng gói đúng vị trí.
-3. **Runtime thật:** ghi nhận `java -version` và `java.specification.version` của executable dùng để chạy test; tránh nhầm JDK của build với JDK của runtime.
-4. **Phiên bản được chọn:** xác định thư mục phiên bản cao nhất không vượt quá feature version của runtime. Nếu không có thư mục phù hợp, runtime dùng lớp nền.
-5. **Mức biên dịch:** kiểm tra lệnh `javac --release` của từng source set và đảm bảo versioned class không gọi API cao hơn mức JDK dự định hỗ trợ.
-6. **Artifact:** xác nhận mọi job đang chạy cùng một JAR đã build; không vô tình dùng thư mục `classes` hoặc file JAR cũ từ cache.
+1. **Manifest:** open `META-INF/MANIFEST.MF` in the JAR and confirm it contains `Multi-Release: true`.
+2. **Entries:** run `jar --list --file app.jar`; confirm base classes and `META-INF/versions/N/` entries are packaged in the proper locations.
+3. **Actual runtime:** record `java -version` and `java.specification.version` of the executable running the test; avoid confusing the build JDK with the runtime JDK.
+4. **Selected version:** identify the highest version directory not exceeding the runtime's feature version. If no matching directory exists, the runtime uses the base class.
+5. **Compilation level:** inspect `javac --release` commands for each source set and ensure versioned classes do not call APIs newer than their intended JDK level.
+6. **Artifact:** confirm every job is running the exact same built JAR rather than accidentally picking up a `classes` directory or stale cached JAR.
 
-Nếu chỉ lỗi trên một JDK, hãy giữ lại artifact và log của job thất bại, rồi chạy lại đúng artifact trong môi trường tương ứng. Không vội sửa code chung trước khi xác định runtime đang nạp implementation nào.
+If a failure occurs on only one JDK, preserve the artifact and logs of the failing job, then rerun that exact artifact in the matching environment. Do not rush to edit shared code before identifying which implementation the runtime loaded.
 
-## 8. Checklist phát hành
+## 8. Release Checklist
 
-- Đã xác định rõ baseline và danh sách JDK runtime được hỗ trợ.
-- Code nền và từng versioned source set được biên dịch với `--release` phù hợp.
-- Manifest có `Multi-Release: true` và JAR chứa đúng entry ở thư mục gốc cùng `META-INF/versions/N/`.
-- Cùng một artifact được chạy trên từng JDK đích trong CI.
-- Có kiểm tra việc chọn implementation và bộ contract/integration tests trên mỗi runtime.
-- Khác biệt hành vi có chủ đích được ghi thành kỳ vọng kiểm thử; regression làm pipeline thất bại.
-- Log lưu phiên bản JDK, vendor, hệ điều hành và checksum artifact để có thể tái hiện.
+- The baseline and list of supported runtime JDKs are clearly defined.
+- Base code and each versioned source set are compiled with the appropriate `--release`.
+- Manifest contains `Multi-Release: true`, and the JAR holds the right entries at the root and in `META-INF/versions/N/`.
+- The exact same artifact is executed on each target JDK in CI.
+- Implementation selection and contract/integration tests are verified on every runtime.
+- Intentional behavioral differences are recorded as test expectations; regressions fail the pipeline.
+- Logs record JDK version, vendor, operating system, and artifact checksum for reproducibility.
 
-Kiểm thử từng JDK đích giúp xác nhận cả hai mặt của MR-JAR: compiler đã tạo đúng các phiên bản lớp và runtime thực tế đã chọn đúng implementation. `--release` kiểm soát khả năng tương thích khi biên dịch; chỉ việc chạy artifact trên từng JDK được hỗ trợ mới xác nhận được hành vi lúc triển khai.
+Testing each target JDK validates both sides of an MR-JAR: the compiler produced the proper class versions and the actual runtime selected the proper implementation. `--release` controls compile-time compatibility; only running the artifact on each supported JDK confirms runtime behavior at deployment.

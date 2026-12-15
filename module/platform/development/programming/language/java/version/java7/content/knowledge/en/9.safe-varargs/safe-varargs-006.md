@@ -1,35 +1,35 @@
-# Kiểm tra điều kiện sử dụng annotation theo mức ngôn ngữ — `@SafeVarargs`
+# Checking Annotation Applicability Rules by Language Level — `@SafeVarargs`
 
-## 1. Bối cảnh: cùng một annotation nhưng không phải phiên bản Java nào cũng cho dùng ở cùng vị trí
+## 1. Context: the same annotation is not allowed in the same places across all Java versions
 
-`@SafeVarargs` được giới thiệu từ **Java 7** nhằm hỗ trợ các phương thức hoặc constructor có **varargs với kiểu phần tử không reifiable**, thường là generic, ví dụ `List<String>...` hay `T...`. Annotation này là một **cam kết của người viết thư viện** rằng phần thân phương thức/constructor không thực hiện các thao tác khiến tham số varargs bị sử dụng không an toàn.
+`@SafeVarargs` was introduced in **Java 7** to support methods or constructors with **varargs of non-reifiable element types**, typically generics such as `List<String>...` or `T...`. This annotation is a **promise by the library author** that the method/constructor body performs no operations that cause the varargs parameter to be used unsafely.
 
-Tuy nhiên, **điều kiện được phép đặt `@SafeVarargs` phụ thuộc mức ngôn ngữ Java**:
+However, **the eligibility rules for placing `@SafeVarargs` depend on the Java language level**:
 
-- **Java 7 và Java 8:** được áp dụng cho **constructor có varargs**, **phương thức `static` có varargs**, và **phương thức `final` có varargs**.
-- **Java 9 trở đi:** ngoài ba trường hợp trên, được phép đặt trên **phương thức instance `private` có varargs**, kể cả không khai báo `final`.
-- **Mọi mức ngôn ngữ đang xét:** không được đặt trên phương thức/constructor **không có varargs**; không được đặt trên phương thức instance có thể bị override như phương thức `public`/`protected` thông thường không `final`.
+- **Java 7 and Java 8:** allowed on **constructors with varargs**, **`static` methods with varargs**, and **`final` methods with varargs**.
+- **Java 9 onward:** in addition to the three cases above, allowed on **`private` instance methods with varargs**, even if not declared `final`.
+- **All language levels considered:** forbidden on methods/constructors **without varargs**; forbidden on overridable instance methods such as ordinary non-`final` `public`/`protected` methods.
 
-Đây là **quy tắc kiểm tra tại thời điểm biên dịch**, không phải tính năng runtime được bật/tắt khi chương trình chạy. Một đoạn code có thể hợp lệ khi biên dịch với `javac --release 17` nhưng bị từ chối với `javac --release 8`, dù đang sử dụng cùng một JDK để chạy compiler.
+This is a **compile-time checking rule**, not a runtime feature toggled when the program executes. A piece of code may be valid when compiled with `javac --release 17` yet rejected with `javac --release 8`, even when using the exact same JDK to run the compiler.
 
-Điểm quan trọng nhất của bài: **kiểm tra cả (1) varargs thật, (2) vị trí được phép annotate theo mức ngôn ngữ, và (3) tính an toàn thực tế**. Đủ điều kiện cú pháp **không** tự động chứng minh rằng cách xử lý varargs là an toàn.
+The most important point of this lesson: **verify all three: (1) genuine varargs, (2) permitted annotation placement for the language level, and (3) actual safety**. Syntactic eligibility **does not** automatically prove that the varargs handling is safe.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Phân biệt `T... items` (varargs) với `T[] items` hoặc `List<T> items` (khai báo fixed-arity).
-2. Biết chính xác khi nào `@SafeVarargs` hợp lệ với constructor, `static`, `final` và `private`.
-3. Giải thích thay đổi từ **Java 9** và kiểm chứng bằng `javac --release 8` so với `javac --release 9`.
-4. Phân biệt **compile error** do vi phạm điều kiện áp dụng, **unchecked warning** do generic varargs, **redundant annotation warning**, và **lỗi runtime** do heap pollution.
-5. Hiểu phạm vi suppress warning của `@SafeVarargs` khác `@SuppressWarnings("unchecked")`.
-6. Review mã nguồn Java 17+ theo quy tắc hiện hành, không trộn điều kiện cũ của Java 7/8 vào mọi dự án.
+1. Distinguish `T... items` (varargs) from `T[] items` or `List<T> items` (fixed-arity declarations).
+2. Know exactly when `@SafeVarargs` is valid with constructors, `static`, `final`, and `private`.
+3. Explain the change in **Java 9** and verify it with `javac --release 8` versus `javac --release 9`.
+4. Distinguish **compile errors** from violating applicability rules, **unchecked warnings** from generic varargs, **redundant annotation warnings**, and **runtime errors** from heap pollution.
+5. Understand how the warning-suppression scope of `@SafeVarargs` differs from `@SuppressWarnings("unchecked")`.
+6. Review Java 17+ source code under current rules, without mixing old Java 7/8 restrictions into every project.
 
-**Lưu ý về Special Note của module:** Các ví dụ chính dùng Java 17+ và JLS/API hiện hành. Quy tắc Java 7/8 chỉ được nhắc đến để kiểm tra **tính tương thích source level** khi đọc mã hoặc cấu hình toolchain, không được dùng như hướng dẫn cố định cho code mới.
+**Note on the module's Special Note:** Main examples use Java 17+ and current JLS/APIs. Java 7/8 rules are mentioned only to check **source-level compatibility** when reading code or configuring toolchains, not as fixed guidelines for new code.
 
-## 2. `@SafeVarargs` là gì và nó tác động đến đâu?
+## 2. What is `@SafeVarargs` and what does it affect?
 
-Kiểu annotation được khai báo trong `java.lang`:
+The annotation type is declared in `java.lang`:
 
 ~~~java
 @Documented
@@ -38,11 +38,11 @@ Kiểu annotation được khai báo trong `java.lang`:
 public @interface SafeVarargs {}
 ~~~
 
-Đây là **mô tả ý nghĩa khai báo**, không phải một file Java độc lập và không cần sao chép định nghĩa này vào dự án. `SafeVarargs` đã có sẵn trong Java; `@Target` cho biết annotation dành cho **constructor** hoặc **method**, không dành cho field, class, biến cục bộ hay parameter riêng lẻ.
+This is a **declaration description**, not a standalone Java file, and you do not need to copy this definition into a project. `SafeVarargs` is already built into Java; `@Target` indicates the annotation is for **constructors** or **methods**, not fields, classes, local variables, or individual parameters.
 
-Theo [Java SE 26 API — SafeVarargs](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/SafeVarargs.html), annotation đưa ra lời khẳng định của lập trình viên về việc phương thức/constructor không sử dụng tham số varargs theo cách có thể không an toàn. Nó giúp compiler không báo một số **unchecked warning** liên quan tới khai báo và lời gọi varargs với loại phần tử **không reifiable**.
+According to [Java SE 26 API — SafeVarargs](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/SafeVarargs.html), the annotation makes a programmer assertion that the method/constructor does not use its varargs parameter in a potentially unsafe manner. It prevents the compiler from reporting certain **unchecked warnings** regarding declarations and calls of varargs with **non-reifiable** element types.
 
-Ví dụ phương thức generic:
+Generic method example:
 
 ~~~java
 @SafeVarargs
@@ -53,57 +53,57 @@ public static <T> List<T> copy(T... values) {
 }
 ~~~
 
-Đây là **đoạn phương thức**, không phải chương trình chạy độc lập; cần các import `java.util.*` phù hợp. Phương thức:
+This is a **method fragment**, not a standalone runnable program; appropriate `java.util.*` imports are needed. The method:
 
-- Có `T... values` nên là **variable-arity method**.
-- Có modifier `static` nên được phép mang `@SafeVarargs` từ Java 7.
-- Chỉ **đọc** các phần tử và sao chép sang collection có kiểu `T`; không dùng alias `Object[]` để nhét kiểu khác vào mảng varargs, không trả trực tiếp hoặc lưu tham chiếu mảng varargs cho mã không đáng tin chỉnh sửa.
-- Có thể được gọi như `copy("A", "B")`, với compiler suy luận `T = String`.
+- Has `T... values`, making it a **variable-arity method**.
+- Has modifier `static`, making it eligible for `@SafeVarargs` since Java 7.
+- Only **reads** elements and copies them into a typed `T` collection; it does not use an `Object[]` alias to insert other types into the varargs array, nor does it directly return or store the varargs array reference for untrusted code to modify.
+- Can be called as `copy("A", "B")`, with the compiler inferring `T = String`.
 
-**Phân biệt “được phép annotate” và “thực sự an toàn”:** Compiler kiểm tra các **điều kiện cú pháp/vị trí** nêu ở các mục sau; nó không chứng minh toàn bộ logic nội bộ là type-safe. `@SafeVarargs` không thay thế review, test và kiểm tra bất biến của API.
+**Distinguishing "eligible to annotate" from "actually safe":** The compiler checks the **syntactic/placement conditions** described in the following sections; it does not prove that all internal logic is type-safe. `@SafeVarargs` does not replace review, tests, or invariant checks of the API.
 
-## 3. Ma trận điều kiện theo phiên bản Java
+## 3. Eligibility matrix by Java version
 
-Bảng dưới đây là trọng tâm của bài. Trong mỗi trường hợp, giả sử tham số cuối là một varargs hợp lệ, chẳng hạn `List<T>... groups`.
+The table below is the core of this lesson. In each row, assume the last parameter is a valid varargs, such as `List<T>... groups`.
 
-| Loại khai báo | Java 7 | Java 8 | Java 9+ | Vì sao |
+| Declaration kind | Java 7 | Java 8 | Java 9+ | Why |
 | --- | --- | --- | --- | --- |
-| Constructor có varargs | **Hợp lệ** | **Hợp lệ** | **Hợp lệ** | Constructor không bị override |
-| Phương thức `static` có varargs | **Hợp lệ** | **Hợp lệ** | **Hợp lệ** | Static method không bị override theo đa hình |
-| Phương thức instance `final` có varargs | **Hợp lệ** | **Hợp lệ** | **Hợp lệ** | Không thể override |
-| Phương thức instance `private` **không `final`** có varargs | **Không hợp lệ** | **Không hợp lệ** | **Hợp lệ** | Java 9 mở rộng quy tắc sang private instance method |
-| Phương thức instance `public`/`protected` không `final` có varargs | **Không hợp lệ** | **Không hợp lệ** | **Không hợp lệ** | Có khả năng bị override |
-| Phương thức `abstract` có varargs | **Không hợp lệ** | **Không hợp lệ** | **Không hợp lệ** | Không thuộc loại static/final/private hợp lệ |
-| Phương thức `default` trong interface có varargs | Chưa có cú pháp default method | **Không hợp lệ** nếu chỉ là default, không private/static | **Không hợp lệ** nếu chỉ là default | Default interface method có thể bị override |
-| Phương thức `static` trong interface có varargs | Chưa có cú pháp static interface method | **Hợp lệ** | **Hợp lệ** | Java 8+ cho phép static method trong interface |
-| Khai báo **không có `...`** | **Không hợp lệ** | **Không hợp lệ** | **Không hợp lệ** | Không phải varargs |
-| Dùng annotation trên class, field hoặc local variable | **Không hợp lệ** | **Không hợp lệ** | **Không hợp lệ** | Không thuộc `@Target({CONSTRUCTOR, METHOD})` |
+| Constructor with varargs | **Valid** | **Valid** | **Valid** | Constructors cannot be overridden |
+| `static` method with varargs | **Valid** | **Valid** | **Valid** | Static methods are not polymorphically overridden |
+| `final` instance method with varargs | **Valid** | **Valid** | **Valid** | Cannot be overridden |
+| **Non-`final`** `private` instance method with varargs | **Invalid** | **Invalid** | **Valid** | Java 9 expanded the rule to private instance methods |
+| Non-`final` `public`/`protected` instance method with varargs | **Invalid** | **Invalid** | **Invalid** | Can potentially be overridden |
+| `abstract` method with varargs | **Invalid** | **Invalid** | **Invalid** | Does not belong to valid static/final/private categories |
+| Interface `default` method with varargs | Default method syntax did not exist yet | **Invalid** if merely default, not private/static | **Invalid** if merely default | Default interface methods can be overridden |
+| Interface `static` method with varargs | Static interface method syntax did not exist yet | **Valid** | **Valid** | Java 8+ permits static methods in interfaces |
+| Declaration **without `...`** | **Invalid** | **Invalid** | **Invalid** | Not varargs |
+| Using the annotation on a class, field, or local variable | **Invalid** | **Invalid** | **Invalid** | Not in `@Target({CONSTRUCTOR, METHOD})` |
 
-Các trường hợp “chưa có cú pháp” phản ánh sự khác biệt **của chính mức ngôn ngữ**. Không diễn giải bảng như thể cú pháp interface Java 8 đã tồn tại ở Java 7.
+Cases marked "syntax did not exist yet" reflect differences **in the language level itself**. Do not interpret the table as implying Java 8 interface syntax existed in Java 7.
 
-### 3.1. Quy tắc chính xác ở Java hiện hành
+### 3.1. Exact rule in current Java
 
-Theo [JLS Java SE 26 §9.6.4.7](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.6.4.7), compiler phải từ chối khi:
+According to [JLS Java SE 26 §9.6.4.7](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.6.4.7), the compiler must reject when:
 
-1. Một **fixed-arity method hoặc constructor** có `@SafeVarargs`.
-2. Một **variable-arity instance method** có `@SafeVarargs` nhưng **không phải `static`, không `final` và không `private`**.
+1. A **fixed-arity method or constructor** has `@SafeVarargs`.
+2. A **variable-arity instance method** has `@SafeVarargs` yet **is neither `static`, `final`, nor `private`**.
 
-Constructor là trường hợp riêng: không yêu cầu hay có thể khai báo `static`/`final` cho constructor. Kiểm tra “static/final/private” ở điều kiện thứ hai áp dụng cho **method**.
+Constructors are a separate case: you do not need and cannot declare `static`/`final` on a constructor. The "static/final/private" check in the second condition applies to **methods**.
 
-### 3.2. Vì sao có giới hạn “không bị override”?
+### 3.2. Why is there a "cannot be overridden" restriction?
 
-`@SafeVarargs` có tác động vượt ra ngoài method body, vì nó ảnh hưởng tới cảnh báo ở **điểm gọi phương thức**. Nếu một instance method còn có thể được override, một subclass có thể triển khai logic khác, thậm chí không an toàn. Annotation trên method ở lớp cha không thể bảo đảm an toàn của mọi implementation có thể xuất hiện qua dynamic dispatch.
+`@SafeVarargs` has an effect beyond the method body, because it affects warnings at **method call sites**. If an instance method could still be overridden, a subclass could implement different, even unsafe logic. An annotation on a superclass method cannot guarantee the safety of every implementation reachable via dynamic dispatch.
 
-- Method `static` bị *hiding*, không bị override theo ngữ nghĩa instance dispatch.
-- Method `final` không thể bị override.
-- Method `private` không tham gia overriding theo cách ấy.
-- Constructor không bị override.
+- `static` methods undergo *hiding*, not instance-dispatch overriding.
+- `final` methods cannot be overridden.
+- `private` methods do not participate in overriding in that way.
+- Constructors cannot be overridden.
 
-Java 9 đã thừa nhận thêm trường hợp `private` vào điều kiện hợp lệ. Điều này **không có nghĩa** Java 7/8 vốn đã cho phép `@SafeVarargs` trên mọi private instance method.
+Java 9 added `private` to the eligible conditions. This **does not mean** Java 7/8 already permitted `@SafeVarargs` on all private instance methods.
 
-### 3.3. Một bẫy: class `final` không thay thế modifier `final` của method
+### 3.3. A trap: a `final` class does not substitute for a method's `final` modifier
 
-Xét:
+Consider:
 
 ~~~java
 public final class Example {
@@ -112,30 +112,30 @@ public final class Example {
 }
 ~~~
 
-Đây là **đoạn cố ý không biên dịch** (giả sử đã import `List`). Dù class là `final` nên không có subclass nào override được, JLS yêu cầu chính **method** có modifier `static`, `final` hoặc `private`; việc *class* là `final` không đáp ứng điều kiện cú pháp ấy.
+This is an **intentionally non-compiling snippet** (assuming `List` is imported). Even though the class is `final` so no subclass can override it, the JLS requires the **method itself** to have the `static`, `final`, or `private` modifier; the *class* being `final` does not satisfy that syntactic condition.
 
-Nếu an toàn về logic và cần dùng annotation, có thể sửa method thành `public final <T> void take(...)`, hoặc chuyển thành `static`/`private` nếu thiết kế API cho phép. Không thêm modifier chỉ để che warning khi method thực tế còn thao tác không an toàn.
+If the logic is safe and the annotation is needed, you can change the method to `public final <T> void take(...)`, or switch to `static`/`private` if the API design allows. Do not add modifiers solely to hide warnings while the method still contains unsafe operations.
 
-## 4. Phân biệt varargs thực với tham số mảng và collection
+## 4. Distinguishing true varargs from array and collection parameters
 
-Điều kiện đầu tiên là khai báo phải thực sự là **variable arity**, nhận biết qua dấu ba chấm `...` ở **tham số cuối cùng**.
+The first condition is that the declaration must genuinely be **variable arity**, recognized by the ellipsis `...` on the **last parameter**.
 
-| Khai báo | Có varargs? | Có thể dùng `@SafeVarargs` nếu loại method hợp lệ? |
+| Declaration | Is varargs? | Can use `@SafeVarargs` if method kind is valid? |
 | --- | --- | --- |
-| `static <T> void f(T... xs)` | **Có** | **Có**, nếu phần thân an toàn |
-| `static void f(List<String>... xs)` | **Có** | **Có**, nếu phần thân an toàn |
-| `static void f(String... xs)` | **Có** | **Có về cú pháp**, nhưng có thể bị cảnh báo annotation thừa |
-| `static void f(String[] xs)` | **Không** | **Không**, dù tham số runtime là array |
-| `static void f(List<String>[] xs)` | **Không** | **Không**, đây là fixed-arity array parameter |
-| `static void f(List<String> xs)` | **Không** | **Không**, là một collection |
-| `static void f(int count, T... xs)` | **Có** | **Có**, vì `T... xs` ở cuối |
-| `static void f(T... xs, int count)` | **Không hợp lệ** | Bản thân khai báo varargs sai vì varargs không ở cuối |
+| `static <T> void f(T... xs)` | **Yes** | **Yes**, if the body is safe |
+| `static void f(List<String>... xs)` | **Yes** | **Yes**, if the body is safe |
+| `static void f(String... xs)` | **Yes** | **Syntactically yes**, though it may emit a redundant-annotation warning |
+| `static void f(String[] xs)` | **No** | **No**, even though the runtime parameter is an array |
+| `static void f(List<String>[] xs)` | **No** | **No**, this is a fixed-arity array parameter |
+| `static void f(List<String> xs)` | **No** | **No**, it is a collection |
+| `static void f(int count, T... xs)` | **Yes** | **Yes**, because `T... xs` is last |
+| `static void f(T... xs, int count)` | **Invalid** | Invalid varargs declaration itself because varargs is not last |
 
-**Phân biệt type và syntax:** Một varargs parameter được biểu diễn bằng array ở runtime, nhưng khai báo `T[]` **không tự biến thành varargs**. `@SafeVarargs` yêu cầu cú pháp variable-arity ở declaration, không chỉ yêu cầu một biến kiểu array.
+**Distinguishing type and syntax:** A varargs parameter is represented as an array at runtime, yet declaring `T[]` **does not turn it into varargs**. `@SafeVarargs` requires variable-arity syntax at the declaration, not merely an array-typed variable.
 
-### 4.1. Ví dụ lỗi compiler nếu không có dấu ba chấm
+### 4.1. Compiler error example when omitting the ellipsis
 
-File `InvalidFixedArity.java` — **cố ý không biên dịch**:
+File `InvalidFixedArity.java` — **intentionally does not compile**:
 
 ~~~java
 import java.util.List;
@@ -150,19 +150,19 @@ public class InvalidFixedArity {
 javac --release 17 InvalidFixedArity.java
 ~~~
 
-**Kết quả:** Compile error, vì `take(List<String>)` là fixed-arity method. Nó đã là `static` nhưng **static không thể bù cho việc thiếu varargs**. Kết quả này được kiểm chứng bằng `javac` trên JDK 24 ở chế độ `--release 17`; nội dung thông báo lỗi có thể khác trên các compiler khác.
+**Result:** Compile error, because `take(List<String>)` is a fixed-arity method. It is already `static`, yet **being static cannot compensate for missing varargs**. This result was verified using `javac` on JDK 24 in `--release 17` mode; exact error message wording may vary across other compilers.
 
-### 4.2. Tại sao không gắn `@SafeVarargs` mọi nơi cho nhất quán?
+### 4.2. Why not put `@SafeVarargs` everywhere for consistency?
 
-`@SafeVarargs` không phải annotation trang trí. Nó thông báo với compiler rằng lập trình viên đã kiểm tra an toàn kiểu trong xử lý một **non-reifiable varargs array**. Gắn vào method không varargs gây lỗi; gắn vào method có tham số `String...` có thể hợp lệ nhưng không giúp giảm cảnh báo generic varargs nào cả.
+`@SafeVarargs` is not a decorative annotation. It informs the compiler that the developer has checked type safety in handling a **non-reifiable varargs array**. Putting it on a non-varargs method causes an error; putting it on a method with `String...` may be valid yet suppresses no generic varargs warnings whatsoever.
 
-Nếu API đã nhận `Collection<T>` hoặc `List<T>` và không có nhu cầu varargs, **đừng chuyển nó thành `T...` chỉ để được dùng annotation**. Chọn chữ ký API theo cách caller sử dụng và theo an toàn kiểu, không theo nhu cầu che diagnostic.
+If an API already accepts `Collection<T>` or `List<T>` and has no need for varargs, **do not convert it to `T...` just to be able to use the annotation**. Choose the API signature based on how callers use it and on type safety, not on suppressing diagnostics.
 
-## 5. Vì sao generic varargs thường có `unchecked warning`?
+## 5. Why do generic varargs commonly emit `unchecked warning`?
 
-Java dùng **type erasure** cho phần lớn generic type arguments. Một kiểu như `List<String>` không reifiable đầy đủ ở runtime; trong khi varargs được triển khai bằng array. Tương tác giữa array, erasure và generic type khiến compiler phải cảnh báo rủi ro về **heap pollution**.
+Java uses **type erasure** for most generic type arguments. A type like `List<String>` is not fully reifiable at runtime, while varargs is implemented via an array. The interaction among arrays, erasure, and generic types requires the compiler to warn about **heap pollution** risks.
 
-Ví dụ khai báo:
+Declaration example:
 
 ~~~java
 static void inspect(List<String>... groups) {
@@ -170,21 +170,21 @@ static void inspect(List<String>... groups) {
 }
 ~~~
 
-Đây là **đoạn phương thức minh họa** cần import `List`. Khi biên dịch với `-Xlint:unchecked`, compiler thường cảnh báo việc khai báo varargs có phần tử kiểu `List<String>` có thể gây heap pollution. Lời gọi như:
+This is an **illustrative method fragment** requiring `List` to be imported. When compiled with `-Xlint:unchecked`, the compiler typically warns that declaring varargs with element type `List<String>` may cause heap pollution. A call such as:
 
 ~~~java
 inspect(List.of("a"));
 ~~~
 
-cũng có thể gây cảnh báo về việc tạo generic array cho varargs argument. `List.of` là API Java 9+; đoạn minh họa nhắm Java 17+, không phải tính năng Java 7.
+may also cause a warning about creating a generic array for the varargs argument. `List.of` is a Java 9+ API; the illustrative snippet targets Java 17+, not Java 7 features.
 
-**Một phương thức có thể hoạt động an toàn về mặt logic mà vẫn phát sinh cảnh báo:** compiler không phải lúc nào cũng chứng minh được toàn bộ method body không sửa mảng theo cách không an toàn hoặc không làm alias của mảng thoát ra. `@SafeVarargs` là cơ chế để tác giả API **cam kết** sau khi đã review.
+**A method can behave logically safely and still generate warnings:** the compiler cannot always prove that the entire method body never mutates the array unsafely or lets an array alias escape. `@SafeVarargs` is the mechanism for the API author to make a **promise** after reviewing it.
 
-### 5.1. Thế nào là reifiable?
+### 5.1. What is reifiable?
 
-Một số kiểu có đủ thông tin ở runtime để tương tác với array mà không có cảnh báo generic varargs tương ứng, ví dụ `String`, `Object` và kiểu nguyên thủy. Trái lại, `List<String>` hoặc một type variable `T` thông thường **không reifiable**.
+Some types retain enough information at runtime to interact with arrays without corresponding generic varargs warnings, such as `String`, `Object`, and primitive types. Conversely, `List<String>` or an ordinary type variable `T` is **non-reifiable**.
 
-Do đó:
+Consequently:
 
 ~~~java
 @SafeVarargs
@@ -193,13 +193,13 @@ static void log(String... values) {
 }
 ~~~
 
-là **hợp lệ về điều kiện cú pháp**, nhưng compiler được khuyến khích cảnh báo **redundant SafeVarargs annotation**, vì phần tử `String` đã reifiable. Đây là **warning**, không phải lý do bắt buộc từ chối khai báo. Thực tế với `javac --release 17 -Xlint:varargs`, chương trình trên xuất hiện cảnh báo redundant.
+is **syntactically valid**, yet the compiler is encouraged to warn about a **redundant SafeVarargs annotation**, because the `String` element is already reifiable. This is a **warning**, not a mandatory reason to reject the declaration. Indeed, with `javac --release 17 -Xlint:varargs`, the program above emits a redundant-annotation warning.
 
-**Chỉ dùng annotation khi có vấn đề generic varargs thật sự để giải quyết.** Trường hợp kiểu phần tử an toàn sẵn không cần annotate.
+**Only use the annotation when there is a real generic varargs issue to address.** Cases where the element type is already safe need no annotation.
 
-## 6. Ví dụ hoàn chỉnh Java 17+: constructor, static, final và private
+## 6. Complete Java 17+ example: constructor, static, final, and private
 
-Tạo file `SafeVarargsCasesDemo.java`:
+Create the file `SafeVarargsCasesDemo.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -260,14 +260,14 @@ public class SafeVarargsCasesDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -Xlint:unchecked SafeVarargsCasesDemo.java
 java SafeVarargsCasesDemo
 ~~~
 
-Stdout đã kiểm chứng:
+Verified stdout:
 
 ~~~text
 copy=[A, B]
@@ -276,18 +276,18 @@ final=[x, y, z]
 private=3
 ~~~
 
-Phân tích từng vị trí:
+Position-by-position analysis:
 
-1. **Constructor `SafeVarargsCasesDemo(List<? extends T>... groups)`:** constructor có varargs nên được phép annotate. Nó chỉ duyệt các group và đếm phần tử.
-2. **Method `static copy(T... items)`:** được phép từ Java 7. Nó tạo `ArrayList<T>` và sao chép phần tử, không ghi vào array varargs hay làm array thoát ra cho caller chỉnh sửa.
-3. **Method instance `final snapshot(...)`:** được phép từ Java 7. Nó sao chép dữ liệu vào collection mới; method không bị override.
-4. **Method instance `private count(...)`:** được phép annotate ở Java 9+ ngay cả không ghi `final`. Nó chỉ đọc độ dài các danh sách.
-5. `List.of(...)` là API Java **9+** và chương trình được kiểm tra ở `--release 17`. Không thể dùng nguyên văn chương trình này để kiểm thử source level Java 7/8.
-6. Không có chuyện annotation tự làm các list bất biến; sự an toàn của ví dụ đến từ **phần thân không làm hỏng mảng hoặc ép kiểu sai**. Code này dùng các collection mới và thao tác đọc hợp lệ.
+1. **Constructor `SafeVarargsCasesDemo(List<? extends T>... groups)`:** constructors with varargs are eligible to annotate. It only iterates over the groups and counts elements.
+2. **`static` method `copy(T... items)`:** eligible since Java 7. It creates an `ArrayList<T>` and copies elements, neither writing into the varargs array nor letting the array escape to callers for mutation.
+3. **`final` instance method `snapshot(...)`:** eligible since Java 7. It copies data into a new collection; the method cannot be overridden.
+4. **`private` instance method `count(...)`:** eligible to annotate in Java 9+ even without writing `final`. It only reads list lengths.
+5. `List.of(...)` is a Java **9+** API and the program is tested at `--release 17`. You cannot use this program verbatim to test Java 7/8 source compatibility.
+6. The annotation does not make lists immutable; the safety of this example comes from **a body that neither corrupts the array nor casts erroneously**. This code uses new collections and valid read operations.
 
-### 6.1. Cách viết tương thích source level Java 7/8
+### 6.1. Writing code compatible with Java 7/8 source level
 
-Nếu bắt buộc phát hành thư viện cho Java 7/8, dùng constructor, static method hoặc final instance method và chỉ dùng API được mức ngôn ngữ/thư viện mục tiêu hỗ trợ. Ví dụ trong Java 7:
+If you must publish a library for Java 7/8, use constructors, `static` methods, or `final` instance methods, and use only APIs supported by the target language/library level. For example, in Java 7:
 
 ~~~java
 @SafeVarargs
@@ -298,13 +298,13 @@ public static <T> java.util.List<T> copy(T... values) {
 }
 ~~~
 
-Đây là **phương thức minh họa**, không phải chương trình độc lập. Nó cho thấy vị trí annotation hợp lệ từ Java 7. Với code Java hiện hành, có thể dùng diamond, `List.of` và những API mới hơn nếu dự án hỗ trợ; không buộc code mới phải dùng cú pháp cũ. Điểm cần kiểm chứng là **source compatibility**, không phải sao chép toàn bộ phong cách Java 7.
+This is an **illustrative method**, not a standalone program. It demonstrates valid annotation placement since Java 7. In current Java code, you can use the diamond operator, `List.of`, and newer APIs if the project supports them; new code is not forced to use old syntax. What must be verified is **source compatibility**, not copying Java 7 style everywhere.
 
-## 7. So sánh trực tiếp `--release 8` và `--release 9` cho method `private`
+## 7. Direct comparison of `--release 8` and `--release 9` for a `private` method
 
-Đây là phép thử quan trọng nhất để phân biệt hai mức ngôn ngữ. Cùng một file có thể được biên dịch với hai mức release khác nhau.
+This is the most important test to distinguish the two language levels. The same file can be compiled against two different release levels.
 
-Tạo file `PrivateEligibilityDemo.java`:
+Create the file `PrivateEligibilityDemo.java`:
 
 ~~~java
 import java.util.Arrays;
@@ -327,17 +327,17 @@ public class PrivateEligibilityDemo {
 }
 ~~~
 
-### 7.1. Biên dịch ở source level Java 8
+### 7.1. Compiling at Java 8 source level
 
 ~~~bash
 javac --release 8 PrivateEligibilityDemo.java
 ~~~
 
-**Kết quả:** **Lỗi biên dịch**. Với Java 8, một `private` instance method chưa `final` không thuộc các trường hợp được phép gắn `@SafeVarargs`. Trong lần kiểm thử với JDK 24, compiler báo ý nghĩa tương đương “invalid SafeVarargs annotation; instance method is not final”.
+**Result:** **Compile error**. In Java 8, a non-`final` `private` instance method does not belong to the cases permitted to bear `@SafeVarargs`. In testing with JDK 24, the compiler reported a message equivalent to "invalid SafeVarargs annotation; instance method is not final".
 
-Các warning riêng về tùy chọn release cũ (nếu toolchain phát sinh) **không làm thay đổi lý do chính của compile error**. Văn bản diagnostic và số dòng không phải stdout chuẩn để so sánh từng ký tự.
+Separate warnings about obsolete release options (if emitted by the toolchain) **do not alter the primary reason for the compile error**. Diagnostic text and line numbers are not canonical stdout to compare character-by-character.
 
-### 7.2. Biên dịch ở source level Java 9
+### 7.2. Compiling at Java 9 source level
 
 ~~~bash
 javac --release 9 PrivateEligibilityDemo.java
@@ -350,26 +350,26 @@ Stdout:
 3
 ~~~
 
-Cùng một phương thức `private` bây giờ **hợp lệ**, vì Java 9 đã mở rộng điều kiện của `@SafeVarargs`. `Arrays.asList` là API phù hợp cho phép thử này trên cả Java 8 và Java 9, nên **khác biệt nằm ở quy tắc annotation**, không phải ở việc vô tình gọi một API mới.
+The exact same `private` method is now **valid**, because Java 9 expanded `@SafeVarargs` eligibility. `Arrays.asList` is an API suitable for this test on both Java 8 and Java 9, so **the difference lies in the annotation rules**, not in accidentally calling a new API.
 
-**Quan trọng về môi trường:** `--release N` chỉ có tác dụng với các release mà **JDK đang dùng để biên dịch thực sự hỗ trợ**. Hãy chạy `javac --help` để xem những release có thể chọn. Nếu JDK hiện hành đã bỏ hỗ trợ biên dịch tới một release quá cũ, dùng toolchain/JDK riêng thích hợp để kiểm chứng, không bỏ `--release` rồi kết luận code tương thích.
+**Important environment note:** `--release N` only works for releases **actually supported by the JDK performing the compilation**. Run `javac --help` to see which releases can be selected. If the current JDK has dropped support for compiling to an older release, use a separate appropriate JDK/toolchain to verify rather than omitting `--release` and assuming compatibility.
 
-### 7.3. Mục đích của `--release`
+### 7.3. Purpose of `--release`
 
-Khi chọn `--release 8`, `javac` áp dụng ngôn ngữ và API công khai tương ứng với release 8 (trong giới hạn compiler hỗ trợ), thay vì chỉ đặt target classfile version. Nó giúp phát hiện các cú pháp/method API chỉ xuất hiện ở bản mới.
+When choosing `--release 8`, `javac` applies the language and public API corresponding to release 8 (within the compiler's supported bounds), rather than merely setting the target classfile version. It helps detect syntax/API methods that only appeared in newer versions.
 
-- `javac --release 8 ...`: kiểm tra điều kiện annotation trước Java 9.
-- `javac --release 9 ...`: kiểm tra việc private instance method đã được phép.
-- `javac --release 17 ...`: phù hợp ví dụ học tập và nhiều dự án Java 17+.
-- Khi phát hành thư viện, hãy dùng **minimum Java version mà người tiêu dùng thực sự cần hỗ trợ**, không chỉ version đang chạy trên máy lập trình viên.
+- `javac --release 8 ...`: tests pre-Java 9 annotation rules.
+- `javac --release 9 ...`: verifies that private instance methods became permitted.
+- `javac --release 17 ...`: suitable for learning examples and many Java 17+ projects.
+- When publishing a library, target the **minimum Java version consumers actually need to support**, not just the version running on the developer's machine.
 
-Không nhầm `--release` với một chế độ kiểm tra runtime. Compiler quyết định annotation hợp lệ **ngay khi biên dịch source**.
+Do not confuse `--release` with a runtime checking mode. The compiler decides annotation validity **right when compiling source**.
 
-## 8. Ba tình huống compiler phải từ chối
+## 8. Three scenarios the compiler must reject
 
-### 8.1. Method instance có thể bị override
+### 8.1. Overridable instance method
 
-Tạo `InvalidOverrideable.java` — **cố ý không biên dịch**:
+Create `InvalidOverrideable.java` — **intentionally does not compile**:
 
 ~~~java
 import java.util.List;
@@ -384,15 +384,15 @@ public class InvalidOverrideable {
 javac --release 17 InvalidOverrideable.java
 ~~~
 
-Dù có varargs, method `take` không `static`, không `final`, không `private`, nên compile error. Không được giả định mọi public method có varargs đều được annotate. Nếu là API cần override, **không dùng `@SafeVarargs`** ở method đó. Cân nhắc thay chữ ký API bằng `Collection`/`List` nếu muốn tránh các vấn đề generic varargs, hoặc chỉ gắn annotation ở helper hợp lệ mà thực sự an toàn.
+Despite having varargs, `take` is neither `static`, `final`, nor `private`, so it is a compile error. Never assume every public varargs method can be annotated. If the API must allow overriding, **do not use `@SafeVarargs`** on that method. Consider changing the API signature to `Collection`/`List` to avoid generic varargs issues, or annotate only a valid, genuinely safe helper.
 
-### 8.2. Method fixed-arity
+### 8.2. Fixed-arity method
 
-File `InvalidFixedArity.java` ở mục 4 đã minh họa trường hợp `@SafeVarargs` trên method không có dấu `...`. Nó bị compiler từ chối ở mọi mức release đang xét. Hãy xem chính chữ ký method, không chỉ kiểu array của nó sau erasure.
+The file `InvalidFixedArity.java` in Section 4 already illustrated `@SafeVarargs` on a method without `...`. It is rejected by the compiler at all release levels considered. Inspect the method signature itself, not merely its array type after erasure.
 
-### 8.3. Class `final` nhưng method không có modifier hợp lệ
+### 8.3. `final` class whose method lacks an eligible modifier
 
-Tạo `InvalidFinalClassMethod.java` — **cố ý không biên dịch**:
+Create `InvalidFinalClassMethod.java` — **intentionally does not compile**:
 
 ~~~java
 import java.util.List;
@@ -407,9 +407,9 @@ public final class InvalidFinalClassMethod {
 javac --release 17 InvalidFinalClassMethod.java
 ~~~
 
-**Kết quả:** Compiler từ chối. Modifier `final` của **class** không thay điều kiện compiler yêu cầu ở **method declaration**.
+**Result:** Rejected by the compiler. The `final` modifier on the **class** does not replace the modifier required on the **method declaration**.
 
-Một cách sửa nếu API phù hợp và phần thân an toàn:
+One fix if the API permits and the body is safe:
 
 ~~~java
 @SafeVarargs
@@ -420,25 +420,25 @@ public final <T> void take(List<T>... groups) {
 }
 ~~~
 
-Đây là **đoạn method trong một class**, không phải chương trình độc lập. Việc thêm `final` ngăn override; chỉ làm nếu điều đó không phá hợp đồng mở rộng lớp. Còn nếu class đã `final` thì method cũng không bị subclass override trong thực tế, nhưng **quy tắc annotation vẫn yêu cầu modifier trên chính method**.
+This is a **method fragment inside a class**, not a standalone program. Adding `final` prevents overriding; only do so if it does not break the class's extension contract. Granted, if the class is already `final`, no subclass can override the method in practice, yet **the annotation rule still requires the modifier on the method itself**.
 
-**Không dùng `@SafeVarargs` trên `abstract` hoặc `default` method có thể bị override.** Nếu có lời gọi generic varargs tại một interface method, cân nhắc API nhận collection hoặc cung cấp static helper an toàn cho những nơi thực sự cần.
+**Do not use `@SafeVarargs` on overridable `abstract` or `default` methods.** If generic varargs calls occur on an interface method, consider an API taking a collection or providing a safe static helper where truly needed.
 
-## 9. Phân biệt lỗi cú pháp với warning và lỗi runtime
+## 9. Distinguishing syntax errors from warnings and runtime errors
 
-Có ba lớp vấn đề hoàn toàn khác nhau:
+There are three completely distinct classes of issues:
 
-| Loại | Ví dụ | Điều gì xảy ra? | Cách xử lý |
+| Category | Example | What happens? | How to handle |
 | --- | --- | --- | --- |
-| **Compile error về vị trí annotation** | `@SafeVarargs public <T> void f(T... xs)` trên method không final | Không tạo classfile hợp lệ | Chọn loại method/constructor được phép; không ép compiler bỏ qua |
-| **Compile error vì không phải varargs** | `@SafeVarargs static void f(String[] xs)` | Không tạo classfile hợp lệ | Bỏ annotation hoặc thiết kế varargs đúng nhu cầu |
-| **Unchecked warning từ generic varargs** | `static void f(List<String>... xs)` không annotate | Có thể biên dịch, nhưng có cảnh báo | Chứng minh body an toàn rồi dùng `@SafeVarargs` ở chỗ hợp lệ, hoặc đổi API |
-| **Redundant annotation warning** | `@SafeVarargs static void f(String... xs)` | Biên dịch được, compiler có thể cảnh báo thừa | Bỏ annotation không có tác dụng hữu ích |
-| **Runtime `ClassCastException`** | `@SafeVarargs` nhưng code dùng alias mảng để nhét `List<Integer>` vào vị trí `List<String>` | Có thể biên dịch mà vẫn lỗi lúc chạy | Sửa thiết kế/logic, không coi annotation là chứng minh an toàn |
+| **Compile error on annotation placement** | `@SafeVarargs public <T> void f(T... xs)` on a non-final method | No valid classfile is produced | Choose an eligible method/constructor kind; do not force the compiler to ignore it |
+| **Compile error for non-varargs** | `@SafeVarargs static void f(String[] xs)` | No valid classfile is produced | Remove the annotation or design proper varargs if needed |
+| **Unchecked warning from generic varargs** | Unannotated `static void f(List<String>... xs)` | Compiles, but emits warnings | Prove the body is safe then use `@SafeVarargs` on an eligible target, or change the API |
+| **Redundant annotation warning** | `@SafeVarargs static void f(String... xs)` | Compiles; compiler may warn it is redundant | Remove the unnecessary annotation |
+| **Runtime `ClassCastException`** | `@SafeVarargs` yet code uses an array alias to put `List<Integer>` into a `List<String>` slot | Compiles yet fails at runtime | Fix the design/logic; do not treat the annotation as proof of safety |
 
-### 9.1. Chương trình quan sát unchecked warning
+### 9.1. Program to observe unchecked warnings
 
-Tạo `WarningsDemo.java`:
+Create `WarningsDemo.java`:
 
 ~~~java
 import java.util.List;
@@ -460,27 +460,27 @@ public class WarningsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 -Xlint:unchecked WarningsDemo.java
 java WarningsDemo
 ~~~
 
-Stdout của **lệnh `java`**:
+Stdout of the **`java` command**:
 
 ~~~text
 1
 1
 ~~~
 
-Trong lần kiểm thử, `javac -Xlint:unchecked` tạo **hai warning** liên quan tới `unsafeDeclaration`: một tại khai báo non-reifiable varargs, một tại lời gọi. Còn `verified` không tạo hai warning tương ứng nhờ annotation. Thông báo compiler nằm trên **luồng diagnostic của `javac`**, không phải stdout của chương trình.
+In testing, `javac -Xlint:unchecked` generated **two warnings** related to `unsafeDeclaration`: one at the non-reifiable varargs declaration, one at the call site. `verified` generated neither corresponding warning thanks to the annotation. Compiler messages appear on **`javac`'s diagnostic stream**, not the program's stdout.
 
-Tên `unsafeDeclaration` ở đây nói rằng **chưa xác nhận/anotate là an toàn**, chứ body ví dụ thực tế chỉ đọc độ dài và không có thao tác gây lỗi. Đây chính là lý do `@SafeVarargs` có ích với method đã được review.
+The name `unsafeDeclaration` here means **not yet certified/annotated as safe**, whereas the sample body itself only reads the length and performs no error-causing operations. This is precisely why `@SafeVarargs` is useful on reviewed methods.
 
-### 9.2. Annotation trên kiểu reifiable: có thể chỉ là warning thừa
+### 9.2. Annotation on a reifiable type: may just be a redundant warning
 
-Tạo file `RedundantMarkerDemo.java`:
+Create the file `RedundantMarkerDemo.java`:
 
 ~~~java
 public class RedundantMarkerDemo {
@@ -506,13 +506,13 @@ Stdout:
 2
 ~~~
 
-Compiler có thể đưa ra cảnh báo annotation thừa, vì `String` là **reifiable element type**. JDK kiểm thử đã phát sinh warning đó. **Đây không phải compile error** do thiếu điều kiện static/final/private hay varargs — cả hai điều kiện đều được thỏa mãn.
+The compiler may emit a redundant-annotation warning because `String` is a **reifiable element type**. The test JDK emitted that warning. **This is not a compile error** for missing static/final/private or varargs — both conditions were satisfied.
 
-## 10. `@SafeVarargs` không làm mã không an toàn trở nên an toàn
+## 10. `@SafeVarargs` does not make unsafe code safe
 
-JLS và JavaDoc cảnh báo rằng một method **có thể đáp ứng điều kiện được phép annotate nhưng vẫn làm hỏng tính an toàn kiểu**. Vì generic varargs được biểu diễn bằng array, một alias kiểu `Object[]` có thể cho phép ghi một danh sách sai đối số kiểu vào vị trí đang được xem là `List<String>`.
+The JLS and JavaDoc warn that a method **can satisfy annotation eligibility rules and still break type safety**. Because generic varargs is represented as an array, an `Object[]` alias can allow writing a list with the wrong type argument into a slot treated as `List<String>`.
 
-Tạo file `UnsafePromiseDemo.java` — **chương trình chạy được nhưng cố ý chứa lỗi thiết kế**:
+Create `UnsafePromiseDemo.java` — **a runnable program that intentionally contains a design bug**:
 
 ~~~java
 import java.util.List;
@@ -547,44 +547,44 @@ Stdout:
 caught=ClassCastException
 ~~~
 
-**Tại sao mã này vẫn biên dịch?**
+**Why did this code still compile?**
 
-1. Method `corrupt` có `List<String>...` và là `static`, nên **hợp lệ về vị trí của `@SafeVarargs`**.
-2. Varargs được biểu diễn bằng mảng. Gán nó cho `Object[] alias` tạo tham chiếu tới cùng mảng.
-3. `alias[0] = List.of(42)` đặt một `List<Integer>` vào mảng mà code đang tin là chứa `List<String>`. Do erasure, Java không thể kiểm tra thành phần generic ở runtime tại chỗ ghi này.
-4. Khi lấy `groups[0].get(0)` dưới dạng `String`, một phép kiểm tra kiểu runtime thất bại, gây `ClassCastException`.
-5. Annotation **không tạo kiểm tra runtime mới** và không biến logic thành an toàn. Nó còn làm giảm cảnh báo tại call site, nên lời khẳng định sai càng nguy hiểm.
+1. The `corrupt` method has `List<String>...` and is `static`, so it is **valid in `@SafeVarargs` placement**.
+2. Varargs is represented by an array. Assigning it to `Object[] alias` creates a reference to the same array.
+3. `alias[0] = List.of(42)` puts a `List<Integer>` into an array that code trusts to hold `List<String>`. Due to erasure, Java cannot check the generic element at runtime during this write.
+4. When retrieving `groups[0].get(0)` as a `String`, a runtime type check fails, causing `ClassCastException`.
+5. The annotation **creates no new runtime checks** and does not make the logic safe. Worse, it suppresses warnings at call sites, making a false assertion even more dangerous.
 
-Đây là ví dụ **cố ý không nên áp dụng trong sản phẩm**; chỉ dùng để hiểu tại sao cần review method body trước khi annotate. Đừng sử dụng `@SuppressWarnings("unchecked")` hay ép kiểu để “sửa” lỗi này; sửa thao tác làm biến dạng mảng varargs.
+This example is **intentionally unsuitable for production**; it is solely for understanding why you must review the method body before annotating. Do not use `@SuppressWarnings("unchecked")` or casts to "fix" this error; fix the operation that mutates the varargs array.
 
-Nguồn: [Java SE 26 API — SafeVarargs](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/SafeVarargs.html), trong đó có ví dụ về aliasing và heap pollution tương tự.
+Source: [Java SE 26 API — SafeVarargs](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/SafeVarargs.html), which includes a similar example of aliasing and heap pollution.
 
-### 10.1. Checklist trước khi cam kết an toàn
+### 10.1. Checklist before promising safety
 
-Trước khi đặt `@SafeVarargs` lên một method:
+Before putting `@SafeVarargs` on a method:
 
-- **Đọc toàn bộ method body:** có gán giá trị mới vào phần tử mảng varargs không? Có alias `Object[]`/raw type để ghi phần tử sai generic type không?
-- **Xem array có thoát ra ngoài không:** có trả trực tiếp, lưu vào field dùng lâu dài hoặc truyền cho method không đáng tin có thể sửa mảng không?
-- **Xem từng method được gọi:** nếu truyền mảng cho helper khác, helper có giữ reference hoặc ghi dữ liệu không hợp lệ không?
-- **Không tin riêng static/final/private:** các modifier chỉ bảo đảm **không override được**, không chứng minh body là type-safe.
-- **Không tin việc code chạy được với một input:** heap pollution có thể chỉ nổ khi một kiểu phần tử khác được thêm vào hoặc khi một nhánh hiếm gặp thực thi.
-- **Viết test có dữ liệu generic khác nhau:** kiểm tra các edge case, aliasing và phần tử không thuộc kiểu mong muốn.
-- **Nếu chưa đủ tự tin:** ưu tiên API nhận `Collection<T>`/`List<T>` hoặc một giải pháp không cần non-reifiable varargs array.
+- **Read the entire method body:** are new values assigned into varargs array elements? Is there an `Object[]`/raw type alias writing elements of the wrong generic type?
+- **Check whether the array escapes:** is it returned directly, stored in a long-lived field, or passed to untrusted methods that could mutate the array?
+- **Check every called method:** if passing the array to another helper, could the helper retain the reference or write invalid data?
+- **Do not rely solely on `static`/`final`/`private`:** those modifiers only guarantee **non-overridability**, not that the body is type-safe.
+- **Do not trust a single passing run:** heap pollution may only explode when a different element type is supplied or a rare branch executes.
+- **Write tests with varied generic data:** test edge cases, aliasing, and unexpected element types.
+- **If not confident:** prefer an API accepting `Collection<T>`/`List<T>` or a solution needing no non-reifiable varargs array.
 
-## 11. `@SafeVarargs` so với `@SuppressWarnings("unchecked")`
+## 11. `@SafeVarargs` versus `@SuppressWarnings("unchecked")`
 
-Hai annotation này **không tương đương**.
+These two annotations are **not equivalent**.
 
-| Tiêu chí | `@SafeVarargs` | `@SuppressWarnings("unchecked")` |
+| Criterion | `@SafeVarargs` | `@SuppressWarnings("unchecked")` |
 | --- | --- | --- |
-| Mục đích | Lời cam kết an toàn cho **non-reifiable varargs** | Tắt những unchecked warning trong một phạm vi mã |
-| Vị trí hợp lệ | Chỉ constructor/method varargs và modifier hợp lệ theo version | Nhiều loại declaration khác nhau theo `@Target` |
-| Hiệu ứng tại call site | **Có thể tắt warning** về generic varargs array creation ở caller | **Không tự tắt** warning tại các call site nằm ngoài phạm vi được annotate |
-| Chứng minh method body an toàn? | **Không**, tác giả phải bảo đảm | **Không** |
-| Chặn `ClassCastException` runtime? | **Không** | **Không** |
-| Cách dùng nên ưu tiên | Method generic varargs được review kỹ, thuộc loại không override | Unchecked operation cục bộ có lý do/bằng chứng rõ ràng, scope hẹp |
+| Purpose | Safety promise for **non-reifiable varargs** | Silences unchecked warnings within a code scope |
+| Eligible targets | Only varargs constructors/methods with version-appropriate modifiers | Various declaration kinds per `@Target` |
+| Call-site effect | **Can suppress warnings** for generic varargs array creation at callers | **Does not automatically suppress** warnings at call sites outside the annotated scope |
+| Proves method body is safe? | **No**, the author must guarantee it | **No** |
+| Prevents runtime `ClassCastException`? | **No** | **No** |
+| Preferred usage | Carefully reviewed, non-overridable generic varargs methods | Local unchecked operation with clear rationale/proof, narrow scope |
 
-Ví dụ:
+Example:
 
 ~~~java
 @SuppressWarnings("unchecked")
@@ -593,17 +593,17 @@ static void inspect(List<String>... groups) {
 }
 ~~~
 
-Đây là **đoạn method minh họa**. Annotation có thể che warning tại khai báo trong phạm vi method, nhưng **không được coi nó là hợp đồng an toàn cho mọi call site**. Lời gọi ở nơi khác vẫn có thể bị cảnh báo tạo generic array.
+This is an **illustrative method fragment**. The annotation can hide the declaration warning within the method's scope, but **must not be treated as a safety contract for all call sites**. Calls elsewhere can still warn about generic array creation.
 
-Ngược lại, một method varargs đã được kiểm tra an toàn và có modifier hợp lệ nên sử dụng `@SafeVarargs` đúng mục đích thay vì che warning rộng rãi. Nếu compiler còn cảnh báo thao tác không an toàn **bên trong method** dù đã annotate, cần xem lại logic chứ không vội chồng thêm `@SuppressWarnings`.
+Conversely, a varargs method verified safe with an eligible modifier should use `@SafeVarargs` as intended rather than broad warning suppression. If the compiler still warns about unsafe operations **inside the method** despite the annotation, inspect the logic instead of hastily stacking `@SuppressWarnings`.
 
-**Không dùng annotation thay cho type-safe API.** Với API mới, nếu gọi varargs không đem lại lợi thế rõ ràng, có thể nhận `Collection<T>`; việc này tránh nhu cầu tạo mảng chứa kiểu không reifiable ở điểm gọi.
+**Do not use annotations as a substitute for a type-safe API.** For new APIs, if varargs calls bring no clear advantage, you can accept `Collection<T>`; this avoids creating an array of a non-reifiable type at call sites.
 
-## 12. Kiểm tra theo source level trong dự án
+## 12. Checking by source level in projects
 
-Khi sửa hoặc review code có `@SafeVarargs`, cần biết **phiên bản Java tối thiểu dùng để biên dịch source**, không chỉ xem lệnh `java -version` của máy đang chạy.
+When modifying or reviewing code with `@SafeVarargs`, you need to know the **minimum Java version used to compile the source**, not just check `java -version` on your machine.
 
-### 12.1. Bước xác minh tối thiểu
+### 12.1. Minimal verification steps
 
 ~~~bash
 javac -version
@@ -611,29 +611,29 @@ javac --help
 javac --release 17 -Xlint:unchecked Example.java
 ~~~
 
-Đây là các **lệnh mẫu**, chỉ chạy được sau khi có file `Example.java` tương ứng. Không có một stdout cố định cho `javac --help` hoặc compiler diagnostics; chúng phụ thuộc phiên bản JDK.
+These are **sample commands**, runnable only after creating the corresponding `Example.java` file. There is no fixed stdout for `javac --help` or compiler diagnostics; they depend on the JDK version.
 
-Quy trình thực tế:
+Practical workflow:
 
-1. **Đọc cấu hình build:** kiểm tra `--release`, Maven `maven.compiler.release`, hoặc Gradle Java toolchain và các compiler arguments tương ứng.
-2. **Xác định minimum source/API release** yêu cầu bởi sản phẩm/thư viện.
-3. **Kiểm tra chữ ký:** tham số cuối có `...` không? Có phải generic/non-reifiable varargs không?
-4. **Kiểm tra vị trí:** constructor, `static`, `final`, hoặc `private` (private chỉ được annotate từ Java 9).
-5. **Chạy compiler với mức đúng:** không mặc định build thành công trên Java 17 nghĩa là tương thích Java 8.
-6. **Bật lint:** `-Xlint:unchecked` và khi hữu ích `-Xlint:varargs`, rồi phân biệt warning declaration, invocation, redundant annotation và thao tác không an toàn.
-7. **Đọc method body và test:** compiler cho đặt annotation chưa chứng minh method không có heap pollution.
-8. **Trước khi đổi modifier:** xem có phá API/khả năng override hợp lệ của thư viện hay không.
-9. **Không che lỗi compile-time:** nếu compiler từ chối việc đặt `@SafeVarargs`, cần sửa chữ ký hoặc vị trí annotation; `@SuppressWarnings` không biến cú pháp sai thành hợp lệ.
+1. **Read the build configuration:** check `--release`, Maven `maven.compiler.release`, or the Gradle Java toolchain and corresponding compiler arguments.
+2. **Identify the minimum source/API release** required by the product/library.
+3. **Check the signature:** does the last parameter have `...`? Is it generic/non-reifiable varargs?
+4. **Check placement:** constructor, `static`, `final`, or `private` (`private` is only annotatable from Java 9).
+5. **Run the compiler at the exact level:** do not assume a successful build on Java 17 implies Java 8 compatibility.
+6. **Enable lint:** `-Xlint:unchecked` and, when useful, `-Xlint:varargs`, then distinguish declaration, invocation, redundant annotation, and unsafe-operation warnings.
+7. **Read the method body and write tests:** compiler acceptance of the annotation does not prove the method has no heap pollution.
+8. **Before changing modifiers:** check whether doing so breaks the library's valid API/overridability contract.
+9. **Never hide compile-time errors:** if the compiler rejects `@SafeVarargs`, fix the signature or annotation placement; `@SuppressWarnings` does not make invalid syntax valid.
 
-### 12.2. Java release khác với Java runtime
+### 12.2. Java release differs from Java runtime
 
-Nếu đã biên dịch class bằng `--release 17`, việc người dùng chạy application trên JVM có version cao hơn không biến source code thành Java 8-compatible. Ngược lại, ở dự án có minimum release 8, một helper `private @SafeVarargs` không được phép **ngay từ bước biên dịch**, dù CI chạy trên JDK 17 hoặc 24.
+If you compiled classes with `--release 17`, running the application on a higher JVM version does not make the source code Java 8-compatible. Conversely, in a project with minimum release 8, a `private @SafeVarargs` helper is rejected **right at compile time**, even if CI runs on JDK 17 or 24.
 
-Không dùng việc “annotation vẫn có sẵn ở runtime” để suy đoán source compatibility. `@SafeVarargs` có `RetentionPolicy.RUNTIME` nhưng **hạn chế áp dụng của nó được compiler kiểm tra khi biên dịch**.
+Do not use "the annotation is retained at runtime" to infer source compatibility. `@SafeVarargs` has `RetentionPolicy.RUNTIME`, yet **its applicability restrictions are checked by the compiler at compile time**.
 
-### 12.3. Maven và Gradle: điểm cần quan sát
+### 12.3. Maven and Gradle: points to watch
 
-Nếu dự án dùng Maven, xem:
+If the project uses Maven, check:
 
 ~~~xml
 <properties>
@@ -641,17 +641,17 @@ Nếu dự án dùng Maven, xem:
 </properties>
 ~~~
 
-Đây là **đoạn cấu hình XML minh họa** trong `pom.xml`, không phải tệp hoàn chỉnh. Hãy chọn số release theo dự án. Với mức 8, method `private @SafeVarargs` sẽ không hợp lệ về ngôn ngữ.
+This is an **illustrative XML snippet** in `pom.xml`, not a complete file. Choose the release number per project. At level 8, a `private @SafeVarargs` method will be invalid at the language level.
 
-Với Gradle, có thể cấu hình Java toolchain và/hoặc `options.release` tương ứng với target. **Toolchain chọn JDK biên dịch**; `--release` hoặc cấu hình release xác định ngôn ngữ/API được kiểm tra. Cần kiểm tra cấu hình build thực tế, tránh nhầm việc Gradle/Maven dùng một JDK mới với quyền được dùng mọi tính năng ngôn ngữ của JDK đó.
+With Gradle, you can configure the Java toolchain and/or `options.release` to match the target. **The toolchain selects the compiling JDK**; `--release` or the release setting determines which language/API is checked. Inspect the actual build configuration rather than confusing Gradle/Maven using a new JDK with permission to use every language feature of that JDK.
 
-**Nếu compiler không hỗ trợ `--release 8`:** hãy dùng JDK/toolchain có khả năng xác thực release đó, thay vì bỏ qua kiểm tra rồi tuyên bố API hỗ trợ Java 8.
+**If the compiler does not support `--release 8`:** use a JDK/toolchain capable of validating that release instead of skipping the check and claiming Java 8 support.
 
-## 13. Những trường hợp đặc biệt và giới hạn
+## 13. Special cases and edge limits
 
-### 13.1. Phương thức `final` trong một class có thể được kế thừa
+### 13.1. A `final` method in an inheritable class
 
-Một instance method `final` vẫn được kế thừa theo quy tắc ngôn ngữ (trừ các ràng buộc khác), nhưng **không được override**. Vì thế `@SafeVarargs` trên method `final` có varargs là hợp lệ; method không cần nằm trong một class `final`.
+A `final` instance method is still inherited under language rules (subject to other constraints), yet **cannot be overridden**. Thus `@SafeVarargs` on a `final` varargs method is valid; the method does not need to reside in a `final` class.
 
 File `FinalMethodDemo.java`:
 
@@ -687,59 +687,59 @@ Stdout:
 3
 ~~~
 
-Ví dụ cho thấy **class không cần `final`**; chỉ cần method được khai báo `final` và phần thân xử lý varargs an toàn.
+The example shows **the class does not need to be `final`**; the method just needs to be declared `final` with a body that handles varargs safely.
 
-### 13.2. Constructor không thể là `static` hoặc `final`
+### 13.2. Constructors cannot be `static` or `final`
 
-Không đặt modifier method lên constructor chỉ để hợp thức hóa `@SafeVarargs`. Một constructor **có varargs** được phép mang annotation từ Java 7. Việc constructor dùng generic type parameters hay class generic không phải điều kiện bắt buộc; điều kiện chính vẫn là nó thực sự variable-arity và phần thân không gây lỗi an toàn kiểu nếu đã cam kết.
+Do not place method modifiers on constructors just to legitimize `@SafeVarargs`. A constructor **with varargs** has been allowed to bear the annotation since Java 7. Whether the constructor uses generic type parameters or belongs to a generic class is not a requirement; the main condition remains that it is truly variable-arity and its body introduces no type-safety bugs if promised.
 
-### 13.3. Method `private` trong Java 9+ không bắt buộc ghi `final`
+### 13.3. `private` methods in Java 9+ do not need `final`
 
-Vì private method không bị override theo ngữ nghĩa Java, Java 9 thêm nó vào danh sách hợp lệ. Cố ý thêm `final` vào mọi private helper chỉ để giữ tính tương thích giả định thường là không cần thiết **nếu minimum language level là Java 9+**.
+Because private methods are not overridden under Java semantics, Java 9 added them to the eligible list. Deliberately adding `final` to every private helper just for assumed compatibility is usually unnecessary **if the minimum language level is Java 9+**.
 
-Tuy nhiên, nếu xuất bản thư viện hỗ trợ Java 8, một private method chưa `final` **không thể** dùng annotation ở source level Java 8. Thay đổi modifier có thể làm compiler chấp nhận nhưng vẫn cần bảo đảm logic thật sự an toàn.
+However, if publishing a library supporting Java 8, a non-`final` private method **cannot** use the annotation at Java 8 source level. Changing the modifier may satisfy the compiler, yet you must still ensure the logic is genuinely safe.
 
-### 13.4. Interface method và khả năng override
+### 13.4. Interface methods and overridability
 
-Từ Java 8, interface có static method; từ Java 9, interface có private methods. Các method này có thể đủ điều kiện `@SafeVarargs` nếu là varargs và phù hợp các điều kiện khác. Trái lại, **default method** bình thường của interface có thể bị override, nên không thể gắn `@SafeVarargs` chỉ vì nó có body.
+Since Java 8, interfaces can have `static` methods; since Java 9, interfaces can have `private` methods. Such methods can qualify for `@SafeVarargs` if they are varargs and meet the other rules. By contrast, an ordinary interface **`default` method** can be overridden, so it cannot bear `@SafeVarargs` merely because it has a body.
 
-Không khuyến khích dùng trick về modifier để tránh compiler ở API công khai: nếu method cần dynamic dispatch, hãy giữ hợp đồng mở rộng và thiết kế cách truyền dữ liệu an toàn, ví dụ collection.
+Using modifier tricks to appease the compiler on public APIs is discouraged: if a method needs dynamic dispatch, preserve its extension contract and design a safe data-passing mechanism, such as a collection.
 
-### 13.5. Chuyện gì xảy ra khi thêm `@SafeVarargs` vào method overrideable của class `final`?
+### 13.5. What happens when adding `@SafeVarargs` to an overridable method of a `final` class?
 
-Như `InvalidFinalClassMethod` đã kiểm chứng, việc class `final` không làm biến mất điều kiện về modifier **của method**. Đây là bẫy không nên bỏ qua khi tự xây linter hoặc review code dựa trên “thực tế class không thể kế thừa”.
+As `InvalidFinalClassMethod` verified, making the class `final` does not waive the modifier rule **on the method**. This is a pitfall to avoid when writing custom linters or reviewing code based on "the class cannot actually be subclassed."
 
-### 13.6. Chuyện gì xảy ra nếu method vẫn có warning dù đã annotate?
+### 13.6. What happens if a method still emits warnings despite being annotated?
 
-Compiler được khuyến khích cảnh báo khi phần thân có thao tác varargs không an toàn, và có thể cảnh báo annotation thừa với reifiable element types. Vì vậy:
+The compiler is encouraged to warn when the body performs unsafe varargs operations, and may warn about redundant annotations on reifiable element types. Therefore:
 
-- **Không khẳng định** `@SafeVarargs` khiến build luôn sạch mọi warning.
-- **Không khẳng định** có warning tức mọi cách đặt annotation đều sai cú pháp.
-- **Không khẳng định** không có warning chứng minh runtime an toàn.
-- Hãy đọc **loại diagnostic** cụ thể và đối chiếu JLS/Javadoc.
+- **Do not assert** that `@SafeVarargs` always makes a build completely warning-free.
+- **Do not assert** that any warning means all annotation placements were syntactically invalid.
+- **Do not assert** that no warnings proves runtime safety.
+- Read the **specific diagnostic category** and cross-check against the JLS/Javadoc.
 
-Đặc biệt, compiler có thể chưa phát hiện được một số biến thể aliasing làm heap pollution. Test và code review vẫn là yêu cầu thiết yếu.
+In particular, the compiler may fail to detect certain aliasing variants that cause heap pollution. Tests and code review remain essential requirements.
 
-## 14. Tình huống vận dụng
+## 14. Applied scenarios
 
-### 14.1. Đang sửa thư viện Java 8 nhưng CI chạy trên JDK mới
+### 14.1. Maintaining a Java 8 library while CI runs on a newer JDK
 
-Bạn gặp:
+You encounter:
 
 ~~~java
 @SafeVarargs
 private <T> void collect(List<T>... groups) {
-    // Chỉ đọc các nhóm.
+    // Only reads the groups.
 }
 ~~~
 
-**Vấn đề:** CI chạy JDK 17 không đồng nghĩa `--release 8` cho phép. Nếu project phải phát hành cho Java 8, declaration này không hợp lệ.
+**Issue:** CI running JDK 17 does not mean `--release 8` allows it. If the project must release for Java 8, this declaration is invalid.
 
-**Cách giải quyết:** Xem lại minimum Java release; nếu bắt buộc là 8, dùng một helper `static` hoặc method `final` thích hợp (khi không làm sai contract API) và kiểm tra an toàn logic. Nếu project thực sự đã chuyển minimum lên 17 thì có thể giữ `private @SafeVarargs`.
+**Resolution:** Check the minimum Java release; if 8 is mandatory, use a `static` helper or appropriate `final` method (when it does not violate the API contract) and verify logical safety. If the project has genuinely moved its minimum to 17, `private @SafeVarargs` can be kept.
 
-### 14.2. Public API đang để override nhưng bị warning generic varargs
+### 14.2. Public API meant to be overridable gets a generic varargs warning
 
-Bạn gặp:
+You encounter:
 
 ~~~java
 public <T> void accept(List<T>... groups) {
@@ -747,87 +747,87 @@ public <T> void accept(List<T>... groups) {
 }
 ~~~
 
-Không được gắn `@SafeVarargs` trực tiếp vào method overrideable này. Có thể:
+You cannot attach `@SafeVarargs` directly to this overridable method. You can:
 
-- Chuyển sang `public <T> void accept(List<T> groups)` nếu thực tế chỉ cần một danh sách.
-- Nếu cần nhiều danh sách, xem việc nhận `List<? extends List<? extends T>>` hoặc một cấu trúc phù hợp hơn.
-- Nếu API cần varargs để thuận tiện cho caller, triển khai việc xử lý trong một **helper static/final/private hợp lệ** đã được kiểm tra an toàn, nhưng không giả định helper sẽ tự loại mọi warning phát sinh ở public method còn overrideable.
+- Change to `public <T> void accept(List<T> groups)` if only a single list is actually needed.
+- If multiple lists are needed, consider accepting `List<? extends List<? extends T>>` or a more suitable structure.
+- If the API needs varargs for caller convenience, implement the processing inside a **valid `static`/`final`/`private` helper** audited as safe, though do not assume the helper automatically removes every warning on the still-overridable public method.
 
-Không thay signature một cách cơ học gây phá source/binary compatibility mà chưa đánh giá tác động đến người dùng thư viện.
+Do not mechanically alter signatures in a way that breaks source/binary compatibility without assessing impact on library consumers.
 
-### 14.3. Method `static` có `String...` nhưng đã được annotate
+### 14.3. A `static` method has `String...` and is already annotated
 
-Trường hợp này hợp lệ về cú pháp. Vì `String` là kiểu phần tử reifiable, annotation thường là **dư thừa**. Bỏ `@SafeVarargs` giúp ý nghĩa code rõ ràng và tránh warning thừa. Không cần đổi `String...` thành `List<String>...` để “biện minh” annotation.
+This case is syntactically valid. Because `String` is a reifiable element type, the annotation is usually **redundant**. Removing `@SafeVarargs` clarifies the code's intent and avoids redundant warnings. Never change `String...` to `List<String>...` just to "justify" the annotation.
 
-### 14.4. Có `@SafeVarargs` nhưng test vẫn bị `ClassCastException`
+### 14.4. `@SafeVarargs` is present yet tests still fail with `ClassCastException`
 
-Không xử lý bằng thêm `@SuppressWarnings`. Hãy xem method có ghi vào `Object[]` alias của generic varargs array, trả/giữ mảng để mã bên ngoài mutate, hoặc đưa vào API raw không an toàn không. Sau khi sửa, test nhiều kiểu dữ liệu và đường lỗi.
+Do not try to fix it by adding `@SuppressWarnings`. Check whether the method writes into an `Object[]` alias of the generic varargs array, returns/retains the array for external code to mutate, or passes it into an unsafe raw API. After fixing, test multiple data types and error paths.
 
-## 15. Checklist review ngắn gọn
+## 15. Concise review checklist
 
-Khi review một declaration có `@SafeVarargs`, đi theo thứ tự:
+When reviewing a declaration with `@SafeVarargs`, follow this order:
 
-1. **Bài toán có đúng là varargs?** Tham số cuối có dấu `...`; method/constructor không chỉ nhận array/collection thông thường.
-2. **Source level nào?** Đọc cấu hình build, `--release` và minimum Java version.
-3. **Constructor hay method?** Constructor varargs được phép từ Java 7; method phải `static`/`final`, hoặc `private` khi Java 9+.
-4. **Method có thể bị override không?** Nếu có, annotation không hợp lệ.
-5. **Có nhầm class `final` với method `final` không?** Compiler xét modifier của method declaration.
-6. **Generic element có non-reifiable không?** Nếu chỉ `String...`/`int...`, annotation thường không hữu ích.
-7. **Method body thực sự an toàn không?** Không làm heap pollution, không để alias mảng bị mutate sai kiểu.
-8. **Diagnostic thuộc loại nào?** Compile error, unchecked warning, redundant warning hay lỗi runtime?
-9. **Warning tại caller có còn không?** `@SafeVarargs` và `@SuppressWarnings` có phạm vi tác dụng khác nhau.
-10. **Đã kiểm tra build theo release mục tiêu và test chưa?** Không dùng kết quả biên dịch mặc định của máy phát triển thay cho kiểm tra compatibility.
-11. **Có lựa chọn API rõ hơn không?** Nếu varargs không cần thiết, cân nhắc collection an toàn kiểu.
-12. **Có cập nhật tài liệu thiết kế không?** Khi dùng `@SafeVarargs` trên API công khai, cam kết của người viết thư viện cần được bảo vệ trong các lần refactor sau.
+1. **Is the problem truly varargs?** The last parameter has `...`; the method/constructor is not just taking a normal array/collection.
+2. **Which source level?** Read the build configuration, `--release`, and minimum Java version.
+3. **Constructor or method?** Varargs constructors are permitted since Java 7; methods must be `static`/`final`, or `private` on Java 9+.
+4. **Can the method be overridden?** If yes, the annotation is invalid.
+5. **Is a `final` class being confused with a `final` method?** The compiler inspects the modifier on the method declaration.
+6. **Is the generic element non-reifiable?** If it is only `String...`/`int...`, the annotation is usually unhelpful.
+7. **Is the method body genuinely safe?** No heap pollution, no aliased array mutated with incompatible types.
+8. **What kind of diagnostic is it?** Compile error, unchecked warning, redundant warning, or runtime error?
+9. **Do warnings remain at callers?** `@SafeVarargs` and `@SuppressWarnings` have different scopes of effect.
+10. **Tested building at the target release and running tests?** Do not substitute a developer machine's default build result for compatibility checks.
+11. **Is there a clearer API option?** If varargs is unnecessary, consider a type-safe collection.
+12. **Updated design documentation?** When using `@SafeVarargs` on a public API, the library author's commitment must be protected across future refactors.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Câu 1.** `@SafeVarargs static <T> void f(T... xs)` có hợp lệ từ Java 7 không?  
-**Đáp án:** Có về điều kiện áp dụng vì phương thức `static` có varargs. Cần kiểm tra body thật sự an toàn trước khi dùng annotation.
+**Question 1.** Is `@SafeVarargs static <T> void f(T... xs)` valid since Java 7?  
+**Answer:** Yes in terms of applicability rules, because it is a `static` varargs method. You must still verify the body is genuinely safe before using the annotation.
 
-**Câu 2.** `@SafeVarargs private <T> void f(List<T>... xs)` biên dịch với `--release 8` không?  
-**Đáp án:** Không nếu method `private` không `final`. Từ Java 9 mới bổ sung trường hợp private instance method.
+**Question 2.** Does `@SafeVarargs private <T> void f(List<T>... xs)` compile with `--release 8`?  
+**Answer:** No, if the `private` method is not `final`. Java 9 added support for private instance methods.
 
-**Câu 3.** Cũng phương thức trên nhưng `--release 9` có hợp lệ không?  
-**Đáp án:** Có về vị trí annotation; an toàn logic phải kiểm tra riêng.
+**Question 3.** Is the same method valid with `--release 9`?  
+**Answer:** Yes in annotation placement; logical safety must be verified separately.
 
-**Câu 4.** `@SafeVarargs public void f(List<String>... xs)` trong một class `final` có hợp lệ không?  
-**Đáp án:** Không, nếu chính method không `final`, `static` hoặc `private`. Compiler kiểm tra modifier method.
+**Question 4.** Is `@SafeVarargs public void f(List<String>... xs)` inside a `final` class valid?  
+**Answer:** No, unless the method itself is `final`, `static`, or `private`. The compiler checks the method's modifiers.
 
-**Câu 5.** Constructor generic có varargs có cần modifier `final` để dùng annotation?  
-**Đáp án:** Không. Constructor có varargs tự thuộc nhóm được phép; constructor không khai báo `final`.
+**Question 5.** Does a generic constructor with varargs need a `final` modifier to use the annotation?  
+**Answer:** No. Varargs constructors automatically qualify; constructors cannot be declared `final`.
 
-**Câu 6.** `@SafeVarargs static void f(List<String>[] values)` có hợp lệ không?  
-**Đáp án:** Không. Khai báo dùng `[]`, không phải `...`; đây là fixed-arity method.
+**Question 6.** Is `@SafeVarargs static void f(List<String>[] values)` valid?  
+**Answer:** No. The declaration uses `[]`, not `...`; this is a fixed-arity method.
 
-**Câu 7.** `@SafeVarargs static void f(String... xs)` có phải compile error?  
-**Đáp án:** Không. Thường chỉ redundant warning vì `String` reifiable và annotation không cần thiết.
+**Question 7.** Is `@SafeVarargs static void f(String... xs)` a compile error?  
+**Answer:** No. Usually just a redundant warning because `String` is reifiable and the annotation is unnecessary.
 
-**Câu 8.** `@SafeVarargs` có bảo đảm không bao giờ có `ClassCastException` không?  
-**Đáp án:** Không. Ví dụ `UnsafePromiseDemo` vẫn bị runtime exception vì code làm heap pollution.
+**Question 8.** Does `@SafeVarargs` guarantee `ClassCastException` can never happen?  
+**Answer:** No. The `UnsafePromiseDemo` example still hits a runtime exception because the code causes heap pollution.
 
-**Câu 9.** Vì sao `@SuppressWarnings("unchecked")` không hoàn toàn thay thế `@SafeVarargs`?  
-**Đáp án:** Nó có phạm vi cục bộ; không tự đảm bảo suppression cho những unchecked warning do varargs array creation ở call site khác. Hai annotation có ý nghĩa khác nhau.
+**Question 9.** Why does `@SuppressWarnings("unchecked")` not completely replace `@SafeVarargs`?  
+**Answer:** It has local scope; it does not automatically suppress unchecked warnings from varargs array creation at other call sites. The two annotations have different meanings.
 
-**Câu 10.** Có thể nhận `List<List<String>>` thay cho generic varargs khi không cần cú pháp nhiều đối số không?  
-**Đáp án:** Có thể, nếu API và hợp đồng dùng phù hợp. Collection tránh nhu cầu tạo non-reifiable generic varargs array, nhưng thay đổi API cần đánh giá tương thích.
+**Question 10.** Can you accept `List<List<String>>` instead of generic varargs when multi-argument syntax is unnecessary?  
+**Answer:** Yes, if it fits the API and usage contract. A collection avoids creating a non-reifiable generic varargs array, though changing an existing API requires evaluating compatibility.
 
-**Câu 11.** Dùng JDK 24 để build code hỗ trợ Java 8 có được dùng private `@SafeVarargs` chỉ vì JDK mới không?  
-**Đáp án:** Không, nếu build với `--release 8`. Source-level rule vẫn là của Java 8.
+**Question 11.** When using JDK 24 to build code supporting Java 8, can you use private `@SafeVarargs` just because the JDK is new?  
+**Answer:** No, if building with `--release 8`. Source-level rules remain those of Java 8.
 
-**Câu 12.** Annotation đã có `RetentionPolicy.RUNTIME` thì compiler còn kiểm tra vị trí không?  
-**Đáp án:** Có. Retention và điều kiện hợp lệ khi biên dịch là hai chuyện độc lập.
+**Question 12.** Since the annotation has `RetentionPolicy.RUNTIME`, does the compiler still check placement?  
+**Answer:** Yes. Retention and compile-time eligibility rules are two independent matters.
 
-## 17. Nguồn chính thức
+## 17. Official sources
 
-- [Java SE 26 JLS §9.6.4.7 — `@SafeVarargs`](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.6.4.7): quy tắc hiện hành về vị trí annotation, varargs bắt buộc, hiệu ứng cảnh báo tại call site và tính không thể override.
-- [Java SE 26 API — `SafeVarargs`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/SafeVarargs.html): `@Target`, điều kiện compile error, redundant warnings, ví dụ aliasing gây `ClassCastException` dù đã annotate.
-- [Java SE 26 JLS §8.4.1 — Formal Parameters](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.4.1): varargs parameter, array type, unchecked warnings khi kiểu phần tử non-reifiable.
-- [Java SE 26 JLS §4.7 — Reifiable Types](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.7): phân biệt kiểu reifiable và non-reifiable.
-- [Java SE 26 JLS §4.12.2 — Heap Pollution](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.12.2): lý do mảng varargs với generic có thể dẫn đến dữ liệu sai kiểu.
-- [JEP 213 — Milling Project Coin](https://openjdk.org/jeps/213): cải tiến Java 9 cho phép `@SafeVarargs` trên private instance methods.
-- [Oracle — Small Language Changes in Java SE 9](https://docs.oracle.com/en/java/javase/13/language/small-language-changes.html): xác nhận mốc Java 9 và loại method được phép. Tài liệu phát hành trước đây được dùng để xác nhận **mốc thay đổi**, không thay JLS hiện hành.
-- [Java SE 7 JLS §9.6.3.7 — `@SafeVarargs`](https://docs.oracle.com/javase/specs/jls/se7/html/jls-9.html#jls-9.6.3.7): bằng chứng lịch sử về tập điều kiện ban đầu của Java 7; không dùng bản cũ thay cho quy tắc Java hiện hành.
-- [Dev.java — Type Erasure and Generic Varargs](https://dev.java/learn/language/fp/generics/type-erasure/): minh họa heap pollution và lý do API cần cam kết an toàn khi dùng generic varargs.
+- [Java SE 26 JLS §9.6.4.7 — `@SafeVarargs`](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-9.html#jls-9.6.4.7): current rules on annotation placement, required varargs, call-site warning effects, and non-overridability.
+- [Java SE 26 API — `SafeVarargs`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/SafeVarargs.html): `@Target`, compile-error conditions, redundant warnings, and aliasing example causing `ClassCastException` despite annotation.
+- [Java SE 26 JLS §8.4.1 — Formal Parameters](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.4.1): varargs parameters, array types, and unchecked warnings when element types are non-reifiable.
+- [Java SE 26 JLS §4.7 — Reifiable Types](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.7): distinguishing reifiable and non-reifiable types.
+- [Java SE 26 JLS §4.12.2 — Heap Pollution](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.12.2): why varargs arrays with generics can lead to wrongly typed data.
+- [JEP 213 — Milling Project Coin](https://openjdk.org/jeps/213): Java 9 enhancement allowing `@SafeVarargs` on private instance methods.
+- [Oracle — Small Language Changes in Java SE 9](https://docs.oracle.com/en/java/javase/13/language/small-language-changes.html): confirms the Java 9 milestone and allowed method kinds. Historical release documentation is cited to confirm **when the change occurred**, not to replace the current JLS.
+- [Java SE 7 JLS §9.6.3.7 — `@SafeVarargs`](https://docs.oracle.com/javase/specs/jls/se7/html/jls-9.html#jls-9.6.3.7): historical evidence of the initial Java 7 rule set; do not use the old edition in place of current Java rules.
+- [Dev.java — Type Erasure and Generic Varargs](https://dev.java/learn/language/fp/generics/type-erasure/): illustrates heap pollution and why APIs must commit to safety when using generic varargs.
 
-**Ghi nhớ:** `@SafeVarargs` là **cam kết an toàn của tác giả API**, không phải “phép màu” làm generic varargs an toàn ở runtime. Kiểm tra điều kiện theo **mức ngôn ngữ được biên dịch**: có `...`, annotation ở constructor hoặc method `static`/`final`; từ Java 9 thêm `private`. Phân biệt lỗi sử dụng annotation với unchecked warning và lỗi heap pollution thật, rồi chỉ giữ annotation ở nơi đã được chứng minh an toàn.
+**Key takeaway:** `@SafeVarargs` is an **API author's safety promise**, not "magic" that makes generic varargs safe at runtime. Verify eligibility according to the **compiled language level**: has `...`, annotated on a constructor or `static`/`final` method; plus `private` starting in Java 9. Distinguish annotation-placement errors from unchecked warnings and real heap pollution errors, and keep the annotation only where safety has been proven.

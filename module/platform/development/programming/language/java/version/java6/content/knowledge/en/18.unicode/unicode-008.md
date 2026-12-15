@@ -1,59 +1,59 @@
-# Kiểm thử nhiều cách biểu diễn cùng nội dung trong Unicode với Java
+# Testing Multiple Representations of the Same Content in Unicode with Java
 
-## 1. Vấn đề: nhìn giống nhau không nhất thiết là cùng chuỗi
+## 1. The Problem: Looking Alike Does Not Necessarily Mean the Same String
 
-Trong ứng dụng Java, dữ liệu Unicode đến từ trình duyệt, bàn phím, API, cơ sở dữ liệu hoặc file có thể **hiển thị giống nhau** nhưng chứa **những chuỗi code point khác nhau**. Ví dụ chữ **é** trong từ “café” có thể được biểu diễn bằng:
+In Java applications, Unicode data coming from browsers, keyboards, APIs, databases, or files can **display identically** while containing **different sequences of code points**. For example, the letter **é** in “café” can be represented by:
 
-- `U+00E9` — LATIN SMALL LETTER E WITH ACUTE (một code point đã kết hợp sẵn).
-- `U+0065 U+0301` — chữ `e` thường theo sau bởi COMBINING ACUTE ACCENT (hai code points).
+- `U+00E9` — LATIN SMALL LETTER E WITH ACUTE (a single precomposed code point).
+- `U+0065 U+0301` — lowercase `e` followed by COMBINING ACUTE ACCENT (two code points).
 
-Hai chuỗi được Unicode xác định là **tương đương chuẩn tắc (canonical equivalence)**, nhưng Java `String.equals` so sánh chuỗi `char`, nên trả `false` nếu một bên giữ bản tổ hợp và bên kia giữ bản phân rã.
+The two strings are defined by Unicode as having **canonical equivalence**, yet Java's `String.equals` compares `char` sequences and therefore returns `false` if one side holds the precomposed form and the other holds the decomposed form.
 
-Điều tương tự có thể xảy ra với tiếng Việt như **“Việt”**, các dấu kết hợp có thứ tự lưu trữ khác nhau, âm tiết Hangul, chữ có dấu được nhập từ nhiều bộ gõ hoặc dữ liệu nhập xuất qua nhiều hệ thống. Một kiểm thử chỉ so văn bản *nhìn trên màn hình* sẽ bỏ sót lỗi.
+The same occurs with Vietnamese words like **“Việt”**, combining marks stored in different orders, Hangul syllables, accented letters typed with different input methods, or data imported/exported across multiple systems. Tests that only compare text *as seen on screen* will miss these bugs.
 
-Mục tiêu của bài **“Kiểm thử nhiều cách biểu diễn cùng nội dung”** trong nhóm **Unicode** là thiết lập một **hợp đồng tương đương rõ ràng** rồi kiểm tra nó bằng các phép đo **bytes – UTF-16 code units – Unicode code points – grapheme clusters – normalization – so sánh theo ngôn ngữ**.
+The goal of **“Testing Multiple Representations of the Same Content”** in the **Unicode** section is to establish an **explicit equivalence contract** and test it across **bytes – UTF-16 code units – Unicode code points – grapheme clusters – normalization – linguistic comparison**.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tạo test fixtures mà hai `String` nhìn gần như hệt nhau nhưng raw `equals` và UTF-8 bytes khác nhau.
-2. Dùng `java.text.Normalizer` cho NFC/NFD/NFKC/NFKD, phân biệt **canonical** với **compatibility**.
-3. Kiểm tra sự nhất quán của normalization ở input, persistence, HashMap, tìm kiếm và serialization.
-4. Phân biệt `String.length()`, `codePointCount(...)` và các **grapheme clusters** bằng regex `\\X`.
-5. Chứng minh những thứ **không nên tự động coi là bằng nhau**: chữ hoa/thường, ký tự tương tự hình dạng ở các script khác, invisible characters hoặc khác biệt có ý nghĩa nghiệp vụ.
-6. Viết chương trình Java 17+ có **21 assertions thực chạy**, cùng danh sách kiểm thử tích cực/tiêu cực để dùng trong CI.
+1. Build test fixtures where two `String`s look nearly identical yet differ in raw `equals` and UTF-8 bytes.
+2. Use `java.text.Normalizer` for NFC/NFD/NFKC/NFKD, distinguishing **canonical** from **compatibility**.
+3. Verify normalization consistency across input, persistence, HashMap, search, and serialization.
+4. Distinguish `String.length()`, `codePointCount(...)`, and **grapheme clusters** using regex `\\X`.
+5. Prove what **should not automatically be considered equal**: uppercase/lowercase, visually similar characters in other scripts, invisible characters, or business-significant distinctions.
+6. Write a Java 17+ program with **21 executable assertions**, along with a checklist of positive/negative tests for CI.
 
-**Special Note:** Các API được nêu ở đây đều còn áp dụng trong Java hiện đại. Ví dụ sử dụng Java 17 trở lên, được biên dịch với `javac --release 17` và thực thi thành công trên OpenJDK 24; phần lý thuyết đã đối chiếu Javadoc Java SE 26 và Unicode Standard Annex #15 phiên bản hiện hành.
+**Special Note:** All APIs presented here remain applicable in modern Java. Examples target Java 17 and newer, compiled with `javac --release 17` and executed successfully on OpenJDK 24; theoretical concepts align with Java SE 26 Javadoc and current Unicode Standard Annex #15.
 
-## 2. Đầu tiên phải định nghĩa “cùng nội dung” nghĩa là gì
+## 2. First Define What “Same Content” Means
 
-“Giống nhau” có nhiều cấp độ. Không thể dùng một phép `equalsIgnoreCase` hoặc một quy tắc normalize cho tất cả.
+“Same” has multiple levels. You cannot use a single `equalsIgnoreCase` call or one normalization rule for everything.
 
-| Quan hệ | Ví dụ | Có nên xem là cùng một chuỗi? | Cơ chế kiểm tra |
+| Relation | Example | Should they be treated as the same string? | Verification Mechanism |
 | --- | --- | --- | --- |
-| **Chính xác theo code units** | Hai chuỗi cùng dãy UTF-16 `char` | Có theo `String.equals` | `a.equals(b)` |
-| **Tương đương chuẩn tắc** | `é` (`U+00E9`) và `e + ◌́` | Thường **có** khi nghiệp vụ coi là cùng văn bản | Normalize **cả hai** về NFC hoặc NFD rồi so raw |
-| **Tương đương tương thích** | `ﬃ` và `ffi`; `Ａ` và `A` | **Tùy miền dữ liệu**, có thể mất ý nghĩa phân biệt | NFKC/NFKD theo policy |
-| **Không phân biệt hoa/thường** | `A` và `a`; `İ` và `i` | Tùy locale, chính sách identifier/tìm kiếm | Case handling được chỉ định tường minh |
-| **So sánh ngôn ngữ** | `cafe` và `café` | Tùy locale, cấp độ collation | `Collator` hoặc cơ chế tìm kiếm phù hợp |
-| **Nhìn tương tự** | Latin `a` và Cyrillic `а` | **Không mặc định**: khác code point/script | Unicode confusable analysis chuyên dụng |
-| **Các chuỗi thành một cụm hiển thị** | `e + ◌́`, emoji ZWJ family | Có thể là **một grapheme**, không nhất thiết một code point | Quy tắc phân đoạn Unicode/`Pattern "\\X"` |
-| **Cùng ý nghĩa nghiệp vụ** | `"1"` và `"①"`, một số whitespace khác nhau | Do **schema sản phẩm** quy định | Chuỗi transform được thiết kế và test |
+| **Exact by code units** | Two strings with identical UTF-16 `char` sequences | Yes per `String.equals` | `a.equals(b)` |
+| **Canonical equivalence** | `é` (`U+00E9`) and `e + ◌́` | Usually **yes** when business treats them as the same text | Normalize **both** to NFC or NFD then raw-compare |
+| **Compatibility equivalence** | `ﬃ` and `ffi`; `Ａ` and `A` | **Domain-dependent**; may lose meaningful distinctions | NFKC/NFKD per policy |
+| **Case-insensitive** | `A` and `a`; `İ` and `i` | Depends on locale, identifier/search policy | Explicitly specified case handling |
+| **Linguistic comparison** | `cafe` and `café` | Depends on locale, collation strength | `Collator` or suitable search mechanism |
+| **Visually similar** | Latin `a` and Cyrillic `а` | **Not by default**: different code point/script | Dedicated Unicode confusable analysis |
+| **Sequences forming one display cluster** | `e + ◌́`, emoji ZWJ family | Can be **one grapheme**, not necessarily one code point | Unicode segmentation rules / `Pattern "\\X"` |
+| **Same business meaning** | `"1"` and `"①"`, certain different whitespaces | Defined by **product schema** | Designed and tested transformation chain |
 
-Có ít nhất ba câu hỏi khác nhau:
+There are at least three distinct questions:
 
-- **Storage equality:** Có đúng cùng chuỗi code units/bytes không? Dùng cho chữ ký số, hash, kiểm tra thay đổi nguyên văn và một số khóa chính xác.
-- **Text equivalence:** Có thuộc cùng lớp tương đương Unicode theo chuẩn tắc không? NFC/NFD giúp chọn biểu diễn thống nhất.
-- **User-facing match:** Người dùng có xem chúng là cùng từ, tên hoặc kết quả tìm kiếm không? Cần thêm locale, mục đích, luật nghiệp vụ và có thể một search engine.
+- **Storage equality:** Is it the exact same sequence of code units/bytes? Used for digital signatures, hashes, verbatim change checks, and certain exact keys.
+- **Text equivalence:** Do they belong to the same Unicode canonical equivalence class? NFC/NFD help select a unified representation.
+- **User-facing match:** Do users consider them the same word, name, or search result? Requires locale, intent, business rules, and possibly a search engine.
 
-**Không được rút ra kết luận** “nội dung giống nhau về hình ảnh nên an toàn gộp làm một định danh”. Các ký tự khác script có thể gây giả mạo, và NFKC có thể xóa phân biệt định dạng vốn cần được giữ.
+**Never conclude** “visually identical content is safe to merge into one identifier”. Cross-script characters enable spoofing, and NFKC can erase formatting distinctions that must be retained.
 
-## 3. Ba tầng đếm độ dài: UTF-16, code point và grapheme
+## 3. Three Length Layers: UTF-16, Code Point, and Grapheme
 
-Java `String` được mô hình hóa như một dãy **UTF-16 code units** (mỗi `char` 16 bit). Biểu diễn bộ nhớ nội bộ có thể được JVM tối ưu hóa, nhưng hợp đồng `String.length()` vẫn đếm các đơn vị `char`.
+Java `String` is modeled as a sequence of **UTF-16 code units** (each `char` is 16 bits). Internal memory representation may be optimized by the JVM, yet the `String.length()` contract still counts `char` units.
 
-### 3.1. UTF-16 code units và Unicode code points
+### 3.1. UTF-16 Code Units and Unicode Code Points
 
-Ví dụ:
+Example:
 
 ```java
 String smile = "\uD83D\uDE42";  // 🙂 U+1F642, surrogate pair
@@ -61,9 +61,9 @@ System.out.println(smile.length());                            // 2
 System.out.println(smile.codePointCount(0, smile.length()));  // 1
 ```
 
-Đây là **đoạn minh họa tự chạy được khi đặt trong `main`**, không phải một file Java đầy đủ. `length() == 2` vì ký tự supplementary dùng **hai UTF-16 code units**; `codePointCount(...) == 1` vì đó là **một Unicode code point**.
+This is an **illustrative snippet runnable inside `main`**, not a complete Java file. `length() == 2` because the supplementary character uses **two UTF-16 code units**; `codePointCount(...) == 1` because it is **one Unicode code point**.
 
-Ngược lại, với chữ `e` theo sau dấu kết hợp:
+Conversely, for `e` followed by a combining mark:
 
 ```java
 String decomposedE = "e\u0301";
@@ -73,13 +73,13 @@ System.out.println(decomposedE.codePointCount(
         0, decomposedE.length()));                     // 2
 ```
 
-Chuỗi này có **hai code points**, dù nhiều bộ render hiển thị chúng như **một ký tự thấy trên màn hình**.
+This string has **two code points**, even though many renderers display them as **one character on screen**.
 
-### 3.2. Grapheme cluster là một tầng khác
+### 3.2. Grapheme Cluster Is Another Layer
 
-**Extended grapheme cluster** là một cách mô hình hóa đơn vị ký tự hiển thị/người dùng cảm nhận, theo các quy tắc phân đoạn Unicode (UAX #29). Nó không đồng nhất với một code point.
+An **extended grapheme cluster** models a display/user-perceived character unit according to Unicode segmentation rules (UAX #29). It is not identical to a code point.
 
-Java regex hỗ trợ `\\X` để match **một Unicode extended grapheme cluster**:
+Java regex supports `\\X` to match **one Unicode extended grapheme cluster**:
 
 ```java
 import java.util.regex.Pattern;
@@ -93,27 +93,27 @@ long graphemes = Pattern.compile("\\X")
 System.out.println(graphemes); // 1
 ```
 
-Đây là **các dòng minh họa**, imports cần đặt đầu file khi lắp vào một class. Regex source `"\\X"` dùng **hai dấu gạch chéo ngược** trong Java string literal để tạo pattern `\X` thực tế.
+These are **illustrative lines**; imports belong at the top of a file when placed in a class. The regex source `"\\X"` uses **two backslashes** in a Java string literal to produce the actual `\X` pattern.
 
-Một emoji gia đình nối bằng `U+200D ZERO WIDTH JOINER` có thể chứa **nhiều code points** nhưng là **một grapheme cluster** theo quy tắc hiện hành. Chương trình phần 8 kiểm tra ví dụ có bảy code points nhưng một grapheme cluster.
+A family emoji joined by `U+200D ZERO WIDTH JOINER` can contain **many code points** yet form **one grapheme cluster** under current rules. The program in section 8 checks an example with seven code points and one grapheme cluster.
 
-### 3.3. Vì sao cần test cả ba?
+### 3.3. Why Test All Three?
 
-Nếu ứng dụng giới hạn **“tối đa 20 ký tự”**, phải xác định chính xác là:
+If an application enforces **“maximum 20 characters”**, it must define explicitly whether that means:
 
-- 20 UTF-16 code units (đơn giản theo `String.length` nhưng có thể cắt surrogate pair).
-- 20 Unicode code points (không cắt cặp surrogate khi thao tác đúng, nhưng có thể tách dấu kết hợp khỏi chữ gốc).
-- 20 grapheme clusters theo Unicode (gần với điều người dùng thấy hơn, nhưng quy tắc segment có thể cập nhật theo phiên bản Unicode).
+- 20 UTF-16 code units (simple via `String.length`, yet can split surrogate pairs).
+- 20 Unicode code points (avoids splitting surrogate pairs when handled properly, yet can separate combining marks from base letters).
+- 20 Unicode grapheme clusters (closer to what users see, though segmentation rules can evolve across Unicode versions).
 
-Một ứng dụng chat nhập tên hoặc editor có thể quan tâm grapheme clusters; một protocol quy định byte length của UTF-8 phải đo **bytes**, không dùng bất kỳ cấp đếm nào ở trên. **Không dùng `substring(0, n)` trực tiếp theo `char` để cắt text Unicode mà không kiểm tra ranh giới**.
+A chat app entering names or an editor may care about grapheme clusters; a protocol specifying UTF-8 byte length must measure **bytes**, using none of the counts above. **Never slice Unicode text using `substring(0, n)` directly by `char` without checking boundaries.**
 
-## 4. Canonical equivalence: NFC và NFD
+## 4. Canonical Equivalence: NFC and NFD
 
-Unicode cho phép một nội dung văn bản có nhiều cách biểu diễn code point nhưng thuộc cùng lớp tương đương **chuẩn tắc**.
+Unicode allows a text content to have multiple code point representations belonging to the same **canonical** equivalence class.
 
-### 4.1. NFC: Canonical Decomposition followed by Composition
+### 4.1. NFC: Canonical Decomposition Followed by Composition
 
-`Normalizer.Form.NFC` quy chuẩn text về dạng tổng hợp khi thích hợp.
+`Normalizer.Form.NFC` normalizes text to composed form when appropriate.
 
 ```java
 import java.text.Normalizer;
@@ -129,11 +129,11 @@ String right = Normalizer.normalize(decomposed, Normalizer.Form.NFC);
 System.out.println(left.equals(right));            // true
 ```
 
-NFC **không được định nghĩa là** “luôn ít code points nhất”. Có những chuỗi không có precomposed code point tương ứng hoặc chịu composition exclusion; chuẩn normalization có quy tắc chính xác cho decomposition, canonical ordering và composition. Hãy dùng `Normalizer`, **không tự viết bảng thay dấu**.
+NFC **is not defined as** “always the fewest code points”. Some sequences have no corresponding precomposed code point or are subject to composition exclusions; the normalization standard defines exact rules for decomposition, canonical ordering, and composition. Use `Normalizer`; **never write your own accent-replacement table**.
 
 ### 4.2. NFD: Canonical Decomposition
 
-`Normalizer.Form.NFD` chuyển những thành phần có canonical decomposition thành chuỗi phân rã và sắp xếp combining marks theo canonical combining class.
+`Normalizer.Form.NFD` converts components with canonical decompositions into decomposed sequences and orders combining marks by canonical combining class.
 
 ```java
 String a = Normalizer.normalize("caf\u00E9",
@@ -144,11 +144,11 @@ String b = Normalizer.normalize("cafe\u0301",
 System.out.println(a.equals(b)); // true
 ```
 
-Nếu nghiệp vụ yêu cầu lưu dạng phân rã, chọn NFD nhất quán. Nhưng trong nhiều ứng dụng văn bản thông thường, **NFC là lựa chọn thực tế phổ biến** vì chuẩn Unicode khuyến nghị nó để trao đổi và xử lý text thông thường; lựa chọn cuối cùng phải tuân theo protocol/schema.
+If business logic requires storing decomposed forms, choose NFD consistently. However, in many general text applications, **NFC is the common practical choice** because the Unicode Standard recommends it for general text interchange and processing; the final choice must follow the protocol/schema.
 
-### 4.3. Normalize cả hai vế, dùng cùng một Form
+### 4.3. Normalize Both Sides, Using the Same Form
 
-Định nghĩa hàm kiểm tra tương đương chuẩn tắc:
+Define a method checking canonical equivalence:
 
 ```java
 static boolean canonicallyEquivalent(String a, String b) {
@@ -157,20 +157,20 @@ static boolean canonicallyEquivalent(String a, String b) {
 }
 ```
 
-Đây là method minh họa trong class có import `Normalizer`. **Không normalize chỉ bên trái** rồi so với raw bên phải, trừ khi hệ thống bảo đảm bên phải đã ở cùng form.
+This is an illustrative method inside a class importing `Normalizer`. **Do not normalize only the left side** and compare against raw right, unless the system guarantees the right side is already in the same form.
 
-`Normalizer.isNormalized(text, Form.NFC)` giúp kiểm tra dữ liệu **đã** ở NFC hay chưa:
+`Normalizer.isNormalized(text, Form.NFC)` checks whether data is **already** in NFC:
 
 ```java
 boolean validNfc =
         Normalizer.isNormalized(text, Normalizer.Form.NFC);
 ```
 
-Đừng nhầm `isNormalized` với so sánh hai chuỗi. Nó kiểm tra **một** chuỗi có tuân theo form đang chọn không.
+Do not confuse `isNormalized` with comparing two strings. It checks whether **one** string conforms to the selected form.
 
-### 4.4. Tính idempotent quan trọng cho test
+### 4.4. Idempotence Is Important for Testing
 
-Một normalization đúng có tính:
+Proper normalization satisfies:
 
 ```text
 NFC(NFC(s)) = NFC(s)
@@ -179,17 +179,17 @@ NFKC(NFKC(s)) = NFKC(s)
 NFKD(NFKD(s)) = NFKD(s)
 ```
 
-Đây là các **bất biến có thể test tự động**. Nếu một pipeline chuẩn hóa lặp hai lần nhưng dữ liệu thay đổi lần thứ hai, có thể bạn đã trộn thêm các transform không idempotent hoặc thao tác sai ở ranh giới.
+These are **automatically testable invariants**. If a normalization pipeline runs twice and data changes the second time, you may have mixed in non-idempotent transforms or mishandled boundaries.
 
-Với hai chuỗi *thực sự* canonically equivalent, `NFC(a).equals(NFC(b))` và `NFD(a).equals(NFD(b))` đều phải đúng.
+For two *truly* canonically equivalent strings, both `NFC(a).equals(NFC(b))` and `NFD(a).equals(NFD(b))` must hold.
 
-## 5. Ví dụ tiếng Việt và thứ tự dấu kết hợp
+## 5. Vietnamese Examples and Combining Mark Ordering
 
-Tiếng Việt có nhiều ký tự vừa mang dấu phụ/biến thể nguyên âm vừa mang thanh điệu. Một chữ cái có thể có dạng dựng sẵn hoặc tổ hợp từ base letter và các combining marks.
+Vietnamese has many letters carrying both vowel-shaping diacritics and tone marks. A letter can take a precomposed form or a combination of a base letter and combining marks.
 
-### 5.1. “Việt” với hai biểu diễn
+### 5.1. “Việt” with Two Representations
 
-Trong Java:
+In Java:
 
 ```java
 String precomposed = "Vi\u1EC7t";
@@ -202,17 +202,17 @@ System.out.println(Normalizer.normalize(
                 decomposed, Normalizer.Form.NFC)));  // true
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `U+1EC7` là **LATIN SMALL LETTER E WITH CIRCUMFLEX AND DOT BELOW** (ệ).
-- `U+0065 U+0323 U+0302` là `e + COMBINING DOT BELOW + COMBINING CIRCUMFLEX ACCENT`.
-- Cả hai là một cách thể hiện từ “Việt” thuộc cùng lớp tương đương chuẩn tắc.
+- `U+1EC7` is **LATIN SMALL LETTER E WITH CIRCUMFLEX AND DOT BELOW** (ệ).
+- `U+0065 U+0323 U+0302` is `e + COMBINING DOT BELOW + COMBINING CIRCUMFLEX ACCENT`.
+- Both are representations of the word “Việt” in the same canonical equivalence class.
 
-**Tại sao đưa tiếng Việt vào kiểm thử?** Vì bộ gõ, bàn phím trên nhiều OS, font/text editors, copy-paste và dữ liệu import có thể tạo các chuỗi combining marks khác nhau. Chỉ kiểm thử chữ Latin không dấu sẽ bỏ sót lỗi thực tế của người dùng tiếng Việt.
+**Why include Vietnamese in testing?** Because input methods, keyboards across OSes, font/text editors, copy-paste, and imported data can produce different combining mark sequences. Testing only unaccented Latin characters will miss real bugs experienced by Vietnamese users.
 
-### 5.2. Thứ tự combining marks cũng có quy tắc
+### 5.2. Combining Mark Ordering Also Has Rules
 
-Hai chuỗi:
+Two strings:
 
 ```java
 String marks1 = "a\u0301\u0323";
@@ -224,42 +224,42 @@ boolean nfcEqual = Normalizer.normalize(
         Normalizer.normalize(marks2, Normalizer.Form.NFC));
 ```
 
-Ở đây raw equality là **false**, còn NFC equality là **true** theo canonical ordering. Dấu sắc `U+0301` và dấu chấm dưới `U+0323` có **canonical combining classes khác nhau**, nên chuẩn có quy tắc sắp xếp.
+Here raw equality is **false**, whereas NFC equality is **true** due to canonical ordering. Acute accent `U+0301` and dot below `U+0323` have **different canonical combining classes**, so the standard defines their ordering rule.
 
-Đừng tự “sort combining marks theo code point” vì canonical ordering dựa trên thuộc tính Unicode, không phải thứ tự numeric tùy ý. Một số dấu có cùng combining class không thể hoán vị tùy tiện mà vẫn coi là tương đương chuẩn tắc.
+Do not manually “sort combining marks by code point”, because canonical ordering relies on Unicode properties, not arbitrary numeric order. Marks sharing the same combining class cannot be arbitrarily reordered and still remain canonically equivalent.
 
-### 5.3. Các test tiếng Việt cần có
+### 5.3. Essential Vietnamese Tests
 
-| Fixture | Dữ liệu | Điều cần khẳng định |
+| Fixture | Data | Assertion to Verify |
 | --- | --- | --- |
-| Ký tự precomposed vs decomposed | `Vi\u1EC7t` / `Vie\u0323\u0302t` | Raw khác, NFC bằng |
-| Thứ tự dấu hợp lệ | `a\u0301\u0323` / `a\u0323\u0301` | NFC bằng |
-| Thiếu dấu | `Viet` / `Việt` | NFC **không** làm chúng bằng nhau |
-| Thay thanh điệu | `má` / `mà` | NFC **không** biến chúng thành một từ |
-| Chữ hoa/thường | `Á` / `á` | NFC **không** tự case-fold |
-| Dấu kết hợp đứng đơn lẻ | `\u0301` | Không coi là chữ cái nguyên vẹn chỉ vì render có dấu |
-| Code unit split | Cắt giữa `e` và `\u0301` | Có thể làm text hiển thị sai |
+| Precomposed vs. decomposed character | `Vi\u1EC7t` / `Vie\u0323\u0302t` | Raw differs, NFC matches |
+| Valid mark orders | `a\u0301\u0323` / `a\u0323\u0301` | NFC matches |
+| Missing accents | `Viet` / `Việt` | NFC **does not** make them equal |
+| Different tone marks | `má` / `mà` | NFC **does not** merge them into one word |
+| Uppercase/lowercase | `Á` / `á` | NFC **does not** case-fold automatically |
+| Standalone combining mark | `\u0301` | Do not treat as an intact letter just because it renders with a mark |
+| Code unit split | Split between `e` and `\u0301` | Can break display rendering |
 
-Unicode normalization **không phải bộ bỏ dấu tiếng Việt**. Việc tìm kiếm không phân biệt dấu, transliteration hoặc chuyển đổi kiểu gõ là các yêu cầu khác, phải thiết kế riêng.
+Unicode normalization **is not a Vietnamese accent-stripping tool**. Accent-insensitive search, transliteration, or typing-method conversion are separate requirements that must be designed independently.
 
-## 6. Compatibility equivalence: NFKC và NFKD có thể làm mất khác biệt
+## 6. Compatibility Equivalence: NFKC and NFKD Can Lose Distinctions
 
-Hai Form có chữ `K`:
+The two forms with `K`:
 
-- `Normalizer.Form.NFKC`: compatibility decomposition rồi canonical composition.
+- `Normalizer.Form.NFKC`: compatibility decomposition followed by canonical composition.
 - `Normalizer.Form.NFKD`: compatibility decomposition.
 
-Chúng áp dụng **nhiều ánh xạ hơn NFC/NFD**, không chỉ gộp các dạng dấu tổ hợp chuẩn tắc.
+They apply **more mappings than NFC/NFD**, not just folding canonical combining accent forms.
 
-| Cặp ví dụ | Raw/NFC | Sau NFKC | Hệ quả |
+| Example Pair | Raw/NFC | After NFKC | Consequence |
 | --- | --- | --- | --- |
-| Ligature `ﬃ` (`U+FB03`) và `ffi` | Khác | Bằng | Phân biệt hình thức ligature bị mất |
-| Fullwidth `Ａ` (`U+FF21`) và ASCII `A` | Khác | Bằng | Mất khác biệt kiểu trình bày |
-| Circled digit `①` (`U+2460`) và `1` | Khác | Bằng | Mất cách đánh số được khoanh |
-| `é` và `e + ◌́` | Khác raw, bằng NFC | Bằng | Vẫn giữ canonical equivalence |
-| Latin `a` và Cyrillic `а` | Khác | **Vẫn khác** | Không phải mọi ký tự nhìn giống nhau đều NFKC-equivalent |
+| Ligature `ﬃ` (`U+FB03`) and `ffi` | Different | Equal | Ligature typographic distinction is lost |
+| Fullwidth `Ａ` (`U+FF21`) and ASCII `A` | Different | Equal | Presentation width distinction lost |
+| Circled digit `①` (`U+2460`) and `1` | Different | Equal | Circled numbering style lost |
+| `é` and `e + ◌́` | Raw differs, NFC matches | Equal | Preserves canonical equivalence |
+| Latin `a` and Cyrillic `а` | Different | **Still different** | Not all lookalike characters are NFKC-equivalent |
 
-Ví dụ code:
+Code example:
 
 ```java
 String ligature = "\uFB03"; // ﬃ
@@ -277,22 +277,22 @@ boolean nfkcEqual = Normalizer.normalize(
 // nfkcEqual == true
 ```
 
-**Không thay NFC bằng NFKC một cách vô điều kiện.** Compatibility normalization cố ý loại bỏ một số khác biệt có thể mang ý nghĩa trong văn bản, ký hiệu khoa học, pháp lý, nghệ thuật, mã số hay sản phẩm. Tương đương tương thích là **quan hệ rộng hơn**, không phải phép “làm sạch an toàn cho mọi string”.
+**Never unconditionally replace NFC with NFKC.** Compatibility normalization intentionally removes distinctions that may carry meaning in text, scientific notation, legal documents, art, product codes, or serials. Compatibility equivalence is a **broader relation**, not a “safe cleanup for every string”.
 
-### Chọn Form theo mục tiêu
+### Choosing a Form by Goal
 
-- **Lưu trữ/giao tiếp text thông thường:** NFC là lựa chọn tốt khi muốn thống nhất canonical equivalents nhưng vẫn giữ những khác biệt compatibility.
-- **Xử lý nội bộ cần phân rã:** NFD có thể phù hợp nếu thuật toán xử lý combining marks và form được quy định rõ.
-- **Chuẩn hóa định danh/tìm kiếm đặc thù:** NFKC có thể hữu ích nếu **domain policy** chủ ý xem fullwidth, ligature hoặc circled digits là cùng giá trị. Phải kiểm tra collision và ảnh hưởng người dùng.
-- **Không thay thế kiểm soát định danh Unicode:** NFKC một mình không phát hiện homoglyphs, mixed scripts hoặc các chiến thuật spoofing.
+- **General text storage/interchange:** NFC is a good choice when unifying canonical equivalents while preserving compatibility distinctions.
+- **Internal processing requiring decomposition:** NFD can fit when the algorithm processes combining marks and the form is explicitly specified.
+- **Specialized identifier/search normalization:** NFKC can be useful if **domain policy** intentionally treats fullwidth, ligatures, or circled digits as identical. Must test collisions and user impact.
+- **Not a replacement for Unicode identifier controls:** NFKC alone does not detect homoglyphs, mixed scripts, or spoofing tactics.
 
-**Một phép test đúng phải có cả cặp được gộp và cặp không được gộp**. Nếu chỉ có positive tests, một phép transform làm mất quá nhiều thông tin cũng có thể “pass” mà gây lỗi nghiệp vụ.
+**A proper test suite must include both pairs that should fold and pairs that must not fold**. With positive tests only, an overly lossy transform could “pass” while causing business bugs.
 
-## 7. Bytes UTF-8 khác nhau dù màn hình gần như giống nhau
+## 7. UTF-8 Bytes Differ Even When Screens Look Nearly Identical
 
-UTF-8 là cách mã hóa **Unicode code points thành bytes**, còn Java `String` biểu diễn logic UTF-16 code units. Chuỗi canonically equivalent không bắt buộc có cùng UTF-8 bytes trước normalization.
+UTF-8 is an encoding of **Unicode code points into bytes**, whereas Java `String` logically represents UTF-16 code units. Canonically equivalent strings do not necessarily share the same UTF-8 bytes before normalization.
 
-Với “café”:
+For “café”:
 
 ```text
 Composed:    c  a  f  é
@@ -304,7 +304,7 @@ Code points: U+0063 U+0061 U+0066 U+0065 U+0301
 UTF-8 hex:   63 61 66 65 CC 81
 ```
 
-Đo bằng Java 17+:
+Measured with Java 17+:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -315,29 +315,29 @@ System.out.println(HexFormat.of().formatHex(raw));
 // 636166c3a9
 ```
 
-**Ý nghĩa đối với test:**
+**Implications for testing:**
 
-- `String.equals` và `Arrays.equals(bytesA, bytesB)` là hai phép kiểm tra chính xác ở các tầng khác nhau.
-- `Normalizer.normalize(..., NFC)` thay đổi code points khi cần; **chỉ sau đó** encode bằng cùng charset mới có cùng UTF-8 bytes đối với các chuỗi canonically equivalent.
-- UTF-8 round-trip `new String(s.getBytes(UTF_8), UTF_8)` thường trả lại cùng `String` khi văn bản gồm những Unicode scalar values hợp lệ. Với malformed input bytes hoặc unpaired UTF-16 surrogates, cần policy xử lý lỗi, không xem round-trip là phép “sửa unicode” kỳ diệu.
-- Đừng dùng platform default charset khi test byte-level; truyền `StandardCharsets.UTF_8` rõ ràng.
+- `String.equals` and `Arrays.equals(bytesA, bytesB)` check exactness at different layers.
+- `Normalizer.normalize(..., NFC)` changes code points when needed; **only afterward** does encoding with the same charset yield identical UTF-8 bytes for canonically equivalent strings.
+- A UTF-8 round-trip `new String(s.getBytes(UTF_8), UTF_8)` usually returns the same `String` when text consists of valid Unicode scalar values. For malformed input bytes or unpaired UTF-16 surrogates, define an error policy rather than viewing round-tripping as magical “unicode repair”.
+- Never use the platform default charset in byte-level tests; pass `StandardCharsets.UTF_8` explicitly.
 
-### Khi byte-level equality là yêu cầu bắt buộc
+### When Byte-Level Equality Is Mandatory
 
-Có những workflow cần bytes chính xác:
+Some workflows require exact bytes:
 
-- Chữ ký số/HMAC/hashing hoặc caching có key là bytes.
-- Giao thức truyền tin quy định canonical serialized payload.
-- Kiểm tra checksum tệp, diff nhị phân.
-- Đồng bộ giữa các nền tảng yêu cầu so bytes đúng từng byte.
+- Digital signatures / HMAC / hashing or caches keyed by bytes.
+- Wire protocols specifying a canonical serialized payload.
+- File checksum verification, binary diffs.
+- Cross-platform synchronization requiring byte-for-byte equality.
 
-Nếu hệ thống **muốn** coi hai biểu diễn canonically equivalent như nhau, hãy quy định **thời điểm normalization trước encoding và hashing**. Nếu giao thức bắt buộc giữ nguyên dữ liệu gốc, tuyệt đối không tự thay bytes sau khi ký. Mục tiêu nghiệp vụ quyết định “bằng nhau” ở tầng nào.
+If the system **wants** two canonically equivalent representations treated identically, define **when normalization occurs before encoding and hashing**. If the protocol mandates preserving raw input data, never alter bytes after signing. Business goals dictate which layer defines “equal”.
 
-## 8. Ví dụ Java 17+ đầy đủ: 21 phép kiểm tra Unicode
+## 8. Complete Java 17+ Example: 21 Unicode Checks
 
-Chương trình dưới đây dùng **Java SE API**, không thêm thư viện ngoài. Các trường hợp bao gồm canonical normalization, Unicode tiếng Việt, dấu kết hợp, compatibility mappings, homoglyphs, UTF-16/codepoint/grapheme, hash key, locale và strict UTF-8 decoding.
+The program below uses strictly **Java SE APIs** with no external dependencies. Cases cover canonical normalization, Vietnamese Unicode, combining marks, compatibility mappings, homoglyphs, UTF-16/code points/graphemes, hash keys, locale, and strict UTF-8 decoding.
 
-### 8.1. Lưu thành `UnicodeEquivalenceDemo.java`
+### 8.1. Save as `UnicodeEquivalenceDemo.java`
 
 ```java
 import java.nio.ByteBuffer;
@@ -481,28 +481,28 @@ public final class UnicodeEquivalenceDemo {
 }
 ```
 
-**Các quyết định trong ví dụ:**
+**Design choices in the example:**
 
-- `"\u00E9"` và `"e\u0301"` được ghi dưới dạng Unicode escapes để **người đọc source nhìn thấy từng cách biểu diễn**. Không dựa vào text editor âm thầm đổi normalization của ký tự literal.
-- `HexFormat` là API được hỗ trợ từ Java 17, nên phù hợp với `--release 17`.
-- `Normalizer` hỗ trợ đủ bốn forms; helper `nfc`/`nfkc` được dùng nhất quán.
-- `Pattern.compile("\\X")` kiểm tra một **extended grapheme cluster**, không nhầm với `String.length`.
-- `HashMap` minh họa phải normalize **cả lúc put lẫn lúc get**, vì chính `String.equals/hashCode` không tự hiểu canonical equivalence.
-- `Locale.ROOT` và `Locale.forLanguageTag("tr")` minh họa case mapping là một quy trình độc lập với normalization.
-- `CharsetDecoder` cấu hình `REPORT` kiểm tra malformed UTF-8. Không âm thầm thay bytes sai bằng replacement characters khi protocol yêu cầu dữ liệu hợp lệ.
+- `"\u00E9"` and `"e\u0301"` are written using Unicode escapes so **readers of the source can see each representation**. Do not rely on text editors not silently normalizing literal characters.
+- `HexFormat` is supported from Java 17, matching `--release 17`.
+- `Normalizer` supports all four forms; the `nfc`/`nfkc` helpers are used consistently.
+- `Pattern.compile("\\X")` checks an **extended grapheme cluster**, avoiding confusion with `String.length`.
+- `HashMap` demonstrates normalizing **on both put and get**, because `String.equals/hashCode` themselves do not understand canonical equivalence.
+- `Locale.ROOT` and `Locale.forLanguageTag("tr")` show that case mapping is independent of normalization.
+- `CharsetDecoder` configured with `REPORT` checks malformed UTF-8. Do not silently replace invalid bytes with replacement characters when the protocol demands valid data.
 
-### 8.2. Lệnh biên dịch và chạy
+### 8.2. Compile and Run Commands
 
-Đặt terminal tại thư mục chứa `UnicodeEquivalenceDemo.java`:
+Open a terminal in the directory containing `UnicodeEquivalenceDemo.java`:
 
 ```bash
 javac --release 17 UnicodeEquivalenceDemo.java
 java UnicodeEquivalenceDemo
 ```
 
-Lệnh tương tự dùng được trong PowerShell khi `javac` và `java` thuộc JDK 17+ trên `PATH`. File và class cần có tên đúng `UnicodeEquivalenceDemo`.
+Identical commands work in PowerShell when `javac` and `java` from JDK 17+ are on `PATH`. Both filename and class must be named `UnicodeEquivalenceDemo`.
 
-### 8.3. Stdout chính xác đã kiểm thử
+### 8.3. Verified Exact Stdout
 
 ```text
 PASS raw-different
@@ -531,32 +531,32 @@ PASS invalid-utf8-rejected
 passed=21
 ```
 
-Bộ test này được **biên dịch thành công bằng `javac --release 17`** và chạy trên OpenJDK 24; tất cả **21 assertions PASS**. Nếu bất kỳ assertion nào sai, chương trình ném `AssertionError("FAIL: ...")`, không in dòng `passed=21` và tiến trình kết thúc không thành công.
+This test suite was **compiled successfully with `javac --release 17`** and run on OpenJDK 24; all **21 assertions PASS**. If any assertion fails, the program throws `AssertionError("FAIL: ...")`, skips printing `passed=21`, and exits with failure.
 
-### 8.4. Phân tích các nhóm assertion
+### 8.4. Assertion Group Breakdown
 
-| Nhóm | Tên assertion | Điều được xác minh |
+| Group | Assertion Name | What Is Verified |
 | --- | --- | --- |
-| Canonical | `raw-different` / `nfc-equal` / `nfd-equal` | Hai biểu diễn có raw bytes/code units khác nhưng cùng canonical class |
-| Tính ổn định | `nfc-idempotent` / `is-nfc` | Normalize lần hai không thay kết quả; form có thể kiểm tra |
-| Encoding | `utf8-different` / `utf8-after-nfc` | UTF-8 bytes khác trước NFC và giống nhau sau NFC |
-| Tiếng Việt | `vietnamese` | Dạng dựng sẵn và tổ hợp của `ệ` được hợp nhất bằng NFC |
-| Dấu kết hợp | `combining-order` | Canonical ordering cho ra cùng kết quả |
-| Compatibility | `compat-ligature` / `compat-fullwidth` / `compat-circled` | NFKC cố ý gộp một số cặp NFC vẫn phân biệt |
-| Negative | `lookalike-distinct` / `not-case-folding` | NFKC không gộp homoglyph khác script; NFC không tự lower-case |
-| Đơn vị ký tự | `utf16-vs-codepoints` / `grapheme-vs-codepoints` / `grapheme-family` | Độ dài code units, code points và graphemes khác nhau |
-| Storage keys | `canonical-map-lookup` | HashMap vẫn tra được dữ liệu sau khi cả key vào/ra đều NFC |
-| Round-trip | `utf8-roundtrip` | Chuỗi hợp lệ qua encode/decode UTF-8 được giữ nguyên |
-| Locale | `locale-is-not-normalization` | Chuyển chữ hoa/thường phụ thuộc locale |
-| Input validation | `invalid-utf8-rejected` | Strict decoder phát hiện bytes UTF-8 sai |
+| Canonical | `raw-different` / `nfc-equal` / `nfd-equal` | Two representations have different raw bytes/code units yet share a canonical class |
+| Stability | `nfc-idempotent` / `is-nfc` | Second normalization does not alter result; form can be verified |
+| Encoding | `utf8-different` / `utf8-after-nfc` | UTF-8 bytes differ before NFC and match after NFC |
+| Vietnamese | `vietnamese` | Precomposed and decomposed forms of `ệ` unify under NFC |
+| Combining marks | `combining-order` | Canonical ordering yields the same result |
+| Compatibility | `compat-ligature` / `compat-fullwidth` / `compat-circled` | NFKC intentionally folds certain pairs NFC keeps distinct |
+| Negative | `lookalike-distinct` / `not-case-folding` | NFKC does not fold cross-script homoglyphs; NFC does not lowercase |
+| Character units | `utf16-vs-codepoints` / `grapheme-vs-codepoints` / `grapheme-family` | Code unit, code point, and grapheme counts differ |
+| Storage keys | `canonical-map-lookup` | HashMap finds data after both put and get keys are NFC |
+| Round-trip | `utf8-roundtrip` | Valid string survives UTF-8 encode/decode unchanged |
+| Locale | `locale-is-not-normalization` | Case conversion depends on locale |
+| Input validation | `invalid-utf8-rejected` | Strict decoder detects invalid UTF-8 bytes |
 
-Lưu ý `"passed=21"` là **số phép kiểm tra**, không phải số ký tự hoặc số trường hợp dữ liệu đầu vào. Các ví dụ trực quan trong bảng có thể phát sinh nhiều thuộc tính trong một assertion.
+Note that `"passed=21"` is the **number of checks**, not the number of characters or input test cases. Visual examples in tables can generate multiple assertions per group.
 
-## 9. Testing canonical text với HashMap, Set và dữ liệu lưu trữ
+## 9. Testing Canonical Text with HashMap, Set, and Stored Data
 
-### 9.1. HashMap không tự chuẩn hóa chuỗi
+### 9.1. HashMap Does Not Normalize Strings Automatically
 
-`String.equals` dùng so sánh theo chuỗi `char`, và `String.hashCode` phù hợp với định nghĩa equality đó; cả hai **không** tự chuyển NFC/NFD. Vì vậy:
+`String.equals` compares by `char` sequence, and `String.hashCode` matches that equality definition; neither automatically converts NFC/NFD. Thus:
 
 ```java
 Map<String, String> names = new HashMap<>();
@@ -565,7 +565,7 @@ names.put("caf\u00E9", "record");
 System.out.println(names.get("cafe\u0301"));  // null
 ```
 
-Đây là đoạn minh họa cần import `Map` và `HashMap`. Nếu domain xác định canonical equivalents là cùng key, phải canonicalize **trước khi ghi và trước khi tra**:
+This is an illustrative snippet requiring `Map` and `HashMap` imports. If the domain defines canonical equivalents as the same key, canonicalize **before writing and before querying**:
 
 ```java
 static String canonicalKey(String s) {
@@ -578,34 +578,34 @@ System.out.println(names.get(canonicalKey("cafe\u0301")));
 // record
 ```
 
-Đoạn này minh họa cần đặt trong class/method phù hợp, không phải file tự chạy. **Bất biến chính:** `key(x) == key(y)` theo `String.equals` đối với những giá trị mà domain coi là tương đương.
+This snippet needs placement inside an appropriate class/method, not as a standalone file. **Key invariant:** `key(x) == key(y)` by `String.equals` for values the domain considers equivalent.
 
-### 9.2. Một chuỗi là “cùng tên” tùy chính sách dữ liệu
+### 9.2. Whether Strings Mean “Same Name” Depends on Data Policy
 
-Đối với người dùng lưu tên tiếng Việt, có thể lưu **hai trường**:
+For users storing Vietnamese names, you can store **two fields**:
 
-- `displayName`: text người dùng đã nhập hoặc đã xử lý theo yêu cầu hiển thị, bảo toàn chi tiết cần thiết.
-- `normalizedSearchKey`: text được chuẩn hóa theo chính sách tìm kiếm/so khớp đã tài liệu hóa.
+- `displayName`: text the user entered or processed for display, preserving necessary details.
+- `normalizedSearchKey`: text normalized according to a documented search/matching policy.
 
-Nhưng **không** tự gộp các đăng nhập, usernames hoặc account identifiers chỉ vì NFKC map chúng về cùng value. Phải thiết kế **collision policy**: nếu hai bản ghi trước đây khác nhau nhưng canonical key trùng sau migration, cần quyết định hợp nhất, báo lỗi hoặc duy trì alias; không được lặng lẽ ghi đè.
+However, **do not** automatically merge logins, usernames, or account identifiers just because NFKC maps them to the same value. Design a **collision policy**: if two previously distinct records collide on canonical key during migration, decide whether to merge, report error, or maintain aliases; never silently overwrite.
 
-### 9.3. Unicode normalization không phải database collation
+### 9.3. Unicode Normalization Is Not Database Collation
 
-Database có thể có collation riêng cho so sánh và unique index. Java `Normalizer.Form.NFC` chỉ tạo dạng code point chuẩn tắc, không quyết định quy tắc không phân biệt hoa/thường hoặc dấu của DB.
+A database may have its own collation for comparisons and unique indexes. Java `Normalizer.Form.NFC` only produces canonical code point forms; it does not determine the DB's case-insensitive or accent-insensitive rules.
 
-Test integration nên đưa **hai canonical-equivalent inputs** qua đúng đường ghi/truy vấn thật, sau đó kiểm tra:
+Integration tests should feed **two canonically equivalent inputs** through real write/query paths, then verify:
 
-1. DB có lưu cùng key normalized không?
-2. Unique constraint có phát hiện xung đột nếu domain yêu cầu không?
-3. Query bằng dạng NFD có tìm thấy bản ghi đã lưu dạng NFC không?
-4. Search index có áp dụng **đúng** cùng transform không?
-5. Khi trả về API, hệ thống có giữ nguyên display text hoặc policy đã công bố không?
+1. Does the DB store the same normalized key?
+2. Does the unique constraint catch conflicts if the domain requires it?
+3. Does querying with an NFD form find a record stored in NFC?
+4. Does the search index apply **the exact** same transform?
+5. When returning from APIs, does the system preserve display text or follow published policy?
 
-Đừng chỉ kiểm thử helper `Normalizer` rồi kết luận toàn bộ hệ thống đã nhất quán. Bug thường xuất hiện ở **một boundary không được normalize**: import CSV, background job, webhook, message queue, cache lookup hoặc migration.
+Do not test only the `Normalizer` helper and assume the entire system is consistent. Bugs commonly emerge at **unnormalized boundaries**: CSV imports, background jobs, webhooks, message queues, cache lookups, or migrations.
 
-## 10. Tìm kiếm và Collator: gần bằng không đồng nghĩa giống hệt
+## 10. Search and Collator: Near-Equal Does Not Mean Identical
 
-`java.text.Collator` dùng so sánh văn bản **theo ngôn ngữ và mức độ khác biệt cần quan tâm**. Nó phù hợp cho sắp xếp và nhiều kiểu search locale-sensitive.
+`java.text.Collator` compares text **by language and the level of distinction of interest**. It suits sorting and many locale-sensitive search needs.
 
 ```java
 import java.text.Collator;
@@ -618,23 +618,23 @@ collator.setStrength(Collator.TERTIARY);
 int cmp = collator.compare("caf\u00E9", "cafe\u0301");
 ```
 
-Đây là đoạn minh họa không standalone; `cmp == 0` dự kiến cho hai dạng canonical equivalent trong môi trường locale có collation data thích hợp. `CANONICAL_DECOMPOSITION` yêu cầu decomposition chuẩn tắc khi so, `TERTIARY` xét nhiều khác biệt ngôn ngữ hơn `PRIMARY`.
+This is a non-standalone snippet; `cmp == 0` is expected for two canonically equivalent forms in a locale environment with suitable collation data. `CANONICAL_DECOMPOSITION` requests canonical decomposition during comparison, and `TERTIARY` considers more linguistic distinctions than `PRIMARY`.
 
-Đừng dùng `Collator.PRIMARY` làm phép định nghĩa **cùng một raw String** hoặc một global identifier key: với một số locale, primary-strength collation có thể bỏ qua khác biệt chữ hoa/thường và dấu. Điều đó hữu ích cho tìm kiếm nhưng **khác** với Unicode canonical equivalence.
+Do not use `Collator.PRIMARY` to define **the same raw String** or a global identifier key: in some locales, primary-strength collation ignores case and accent differences. That is helpful for search yet **differs** from Unicode canonical equivalence.
 
-### Tại sao test Collator theo locale và phiên bản?
+### Why Test Collator Across Locales and Versions?
 
-- Collation rules có thể phụ thuộc `Locale` và provider data của JDK.
-- `Collator.getInstance()` không chỉ định locale sẽ dùng default locale của hệ thống; CI trên hai máy có thể so khác.
-- Các mức `PRIMARY`, `SECONDARY`, `TERTIARY`, `IDENTICAL` có semantics theo ngôn ngữ, không phải bốn Unicode normalization forms.
-- `CANONICAL_DECOMPOSITION` tương ứng tính phân rã canonical khi so; `FULL_DECOMPOSITION` bao gồm compatibility decomposition. Không mặc định biến một Collator thành global normalization pipeline của sản phẩm.
-- Nếu test thứ tự sắp xếp có golden output, hãy pin locale và cấu hình provider; với yêu cầu deterministic đa JDK, hạn chế assert những thứ có thể đổi khi dữ liệu collation được cập nhật.
+- Collation rules can depend on `Locale` and JDK provider data.
+- `Collator.getInstance()` without a locale uses the system's default locale; CI on two machines could compare differently.
+- `PRIMARY`, `SECONDARY`, `TERTIARY`, and `IDENTICAL` levels carry linguistic semantics, not the four Unicode normalization forms.
+- `CANONICAL_DECOMPOSITION` corresponds to canonical decomposition during comparison; `FULL_DECOMPOSITION` includes compatibility decomposition. Do not turn a Collator into your product's global normalization pipeline by default.
+- If testing sort order with golden output, pin locale and provider settings; when cross-JDK determinism is required, avoid asserting details that may shift when collation data updates.
 
-**Ranh giới rõ ràng:** `Normalizer` tạo ra **một String mới trong form được chọn**; `Collator` thực hiện **phép so sánh theo quy tắc ngôn ngữ**, không tạo canonical key chung để mọi hệ thống tự hiểu.
+**Clear boundary:** `Normalizer` produces **a new String in the chosen form**; `Collator` performs **linguistic comparison**, without creating a universal canonical key understood across all systems.
 
-## 11. Case mapping, case-insensitive và tiếng Việt
+## 11. Case Mapping, Case-Insensitive Comparison, and Vietnamese
 
-Unicode normalization **không tự chuyển hoa/thường**:
+Unicode normalization **does not automatically convert case**:
 
 ```java
 String upper = Normalizer.normalize(
@@ -645,11 +645,11 @@ String lower = Normalizer.normalize(
 System.out.println(upper.equals(lower)); // false
 ```
 
-Nếu ứng dụng cần tìm kiếm không phân biệt hoa/thường, phải xác định thêm quy tắc case mapping/folding.
+If an application needs case-insensitive search, it must specify an explicit case-mapping or case-folding rule.
 
-### 11.1. Locale là một phần của hành vi
+### 11.1. Locale Is Part of Behavior
 
-Ví dụ chữ **LATIN CAPITAL LETTER I WITH DOT ABOVE**, `U+0130`:
+Example: **LATIN CAPITAL LETTER I WITH DOT ABOVE**, `U+0130`:
 
 ```java
 String source = "\u0130";
@@ -661,37 +661,37 @@ String turkish = source.toLowerCase(
 System.out.println(root.equals(turkish)); // false
 ```
 
-Trường hợp này được xác minh trong chương trình phần 8. Locale ROOT có thể dùng chữ `i` kèm combining dot above, còn locale Turkish có mapping phù hợp ngôn ngữ. Không thay `toLowerCase(Locale.ROOT)` bằng `toLowerCase()` nếu kết quả cần ổn định giữa các máy có default locale khác nhau.
+This case is verified in the section 8 program. The ROOT locale can produce `i` with a combining dot above, whereas the Turkish locale applies its linguistic mapping. Do not replace `toLowerCase(Locale.ROOT)` with `toLowerCase()` when results must remain stable across machines with differing default locales.
 
-### 11.2. Lowercase không có nghĩa “full case folding”
+### 11.2. Lowercase Does Not Mean “Full Case Folding”
 
-`String.toLowerCase(Locale.ROOT)` là **chuyển chữ thường theo quy tắc locale**, không phải một mô tả đầy đủ mọi Unicode case-folding policy mà mọi hệ thống ID/search đều phải dùng. `equalsIgnoreCase` cũng không thay thế việc thiết kế canonicalization hoặc collation theo domain.
+`String.toLowerCase(Locale.ROOT)` is **locale-based lowercasing**, not a complete specification of every Unicode case-folding policy every ID/search system should use. `equalsIgnoreCase` also does not replace domain-specific canonicalization or collation design.
 
-Nếu ứng dụng cần **NFKC_Casefold** theo Unicode cho định danh, phải sử dụng một implementation và quy trình có contract rõ ràng, ví dụ Unicode/ICU APIs phù hợp với policy sản phẩm và phiên bản Unicode đang áp dụng. Đừng tự ghép `toLowerCase` + `NFKC` rồi khẳng định bằng mọi trường hợp của chuẩn NFKC_Casefold.
+If an application needs Unicode **NFKC_Casefold** for identifiers, use an implementation and process with an explicit contract, such as Unicode/ICU APIs aligned with product policy and the deployed Unicode version. Do not stitch `toLowerCase` + `NFKC` together and claim it matches `NFKC_Casefold` in all cases.
 
-### 11.3. Thứ tự các phép biến đổi quan trọng
+### 11.3. Transformation Order Matters
 
-Một pipeline có thể làm:
+A pipeline might do:
 
 ```text
 Input
-  → validate encoding / parse theo schema
-  → normalize canonical (NFC)
-  → case transform nếu domain yêu cầu
-  → normalize lại nếu transform tạo combining sequences
+  → validate encoding / parse per schema
+  → canonical normalize (NFC)
+  → case transform if domain requires
+  → re-normalize if transform creates combining sequences
   → validate allowed characters/script policy
   → compare/store/search
 ```
 
-Đây là **sơ đồ thiết kế minh họa**, không phải quy tắc toàn cầu. Với security-sensitive identifiers, cần dùng chuẩn identifier profile đã được quy định, không tự chọn từng bước trên.
+This is an **illustrative design diagram**, not a universal rule. For security-sensitive identifiers, use a defined standard identifier profile rather than assembling these steps ad hoc.
 
-Một test đúng cần kiểm tra **đầu ra cuối cùng** sau tất cả transform, không chỉ mỗi bước riêng lẻ. Nếu thay đổi thứ tự dẫn đến key khác, phải có regression test chứng minh lý do.
+A proper test must check **the final output** after all transforms, not only individual steps. If changing step order alters keys, write regression tests documenting why.
 
-## 12. Visual confusables, khoảng trắng và ký tự vô hình
+## 12. Visual Confusables, Whitespace, and Invisible Characters
 
-### 12.1. Latin a và Cyrillic а
+### 12.1. Latin a and Cyrillic а
 
-Hai chuỗi sau có hình dáng gần nhau nhưng **không phải cùng code point**:
+These two strings look nearly identical yet **do not share the same code point**:
 
 ```java
 String latin = "a";         // U+0061 LATIN SMALL LETTER A
@@ -705,56 +705,56 @@ boolean same = Normalizer.normalize(
 // same == false
 ```
 
-Đây là negative test quan trọng. Kết quả **false** là điều mong đợi: Unicode normalization không cố xóa mọi khác biệt hình dạng giữa các script.
+This is an important negative test. A **false** result is expected: Unicode normalization does not try to erase all visual similarities across scripts.
 
-### 12.2. Zero-width và format controls
+### 12.2. Zero-Width and Format Controls
 
-Một chuỗi có thể chứa:
+A string can contain:
 
 - `U+200B ZERO WIDTH SPACE`.
 - `U+200C ZERO WIDTH NON-JOINER`.
 - `U+200D ZERO WIDTH JOINER`.
 - `U+FE0F VARIATION SELECTOR-16`.
-- Một số Unicode bidi controls.
+- Certain Unicode bidi controls.
 
-Chúng có thể làm text hiển thị khác hoặc gần như giống nhau, nhưng không nhất thiết nên xóa. Ví dụ `U+200D` cần thiết cho nhiều emoji sequences; xóa nó có thể làm vỡ một grapheme thành nhiều emoji hiển thị. Ký tự bidi controls có thể ảnh hưởng cách render dù thứ tự lưu trữ không đổi.
+They can make text render differently or nearly identically, yet should not necessarily be deleted. For example, `U+200D` is essential for many emoji sequences; deleting it can break one grapheme into multiple separate emojis. Bidi controls can alter rendering order even when storage order stays unchanged.
 
-**Đừng xây sanitizer kiểu “xóa mọi code point không nhìn thấy”.** Hãy xác định allowed code points và quy tắc riêng theo schema/loại dữ liệu, đồng thời test emoji và ngôn ngữ cần supported.
+**Do not build a sanitizer that “strips all invisible code points”.** Define allowed code points and rules per schema/data type, and test supported emojis and languages.
 
-### 12.3. Whitespace và line endings
+### 12.3. Whitespace and Line Endings
 
-`"a b"` với U+0020 SPACE khác `"a\u00A0b"` với U+00A0 NO-BREAK SPACE. NFKC có thể map một số compatibility spaces, nhưng không có nghĩa mọi whitespace đều tương đương trong mọi miền dữ liệu.
+`"a b"` with U+0020 SPACE differs from `"a\u00A0b"` with U+00A0 NO-BREAK SPACE. NFKC can map some compatibility spaces, yet not all whitespace is equivalent in every domain.
 
-Tương tự:
+Similarly:
 
-- `"\n"` là LF.
-- `"\r\n"` là CRLF.
-- `"\r"` là CR.
+- `"\n"` is LF.
+- `"\r\n"` is CRLF.
+- `"\r"` is CR.
 
-Unicode normalization không phải line-ending normalization. Với file/protocol cần LF, tạo **một transform line ending riêng** có test. Đừng vô tình thay đổi bytes của payload đã ký hoặc log chính xác.
+Unicode normalization is not line-ending normalization. For files/protocols requiring LF, create **a separate line-ending transform** with tests. Never accidentally modify bytes of signed payloads or verbatim logs.
 
-### 12.4. Confusable detection là một bài toán chuyên biệt
+### 12.4. Confusable Detection Is a Specialized Problem
 
-Nếu định danh công khai, domain name hoặc username có nguy cơ spoofing, cần tham chiếu **Unicode Security Mechanisms (UTS #39)**, chính sách mixed-script và kiểm soát bảng chữ cái cho phép. Tương đương chuẩn tắc NFC không tự phát hiện confusables. Ngược lại, **trông giống nhau trên một font** không tự định nghĩa danh tính bằng nhau trên mọi font và locale.
+If public identifiers, domain names, or usernames face spoofing risks, consult **Unicode Security Mechanisms (UTS #39)**, mixed-script policies, and allowed-alphabet controls. Canonical equivalence NFC does not detect confusables. Conversely, **looking similar in one font** does not define equal identity across all fonts and locales.
 
-## 13. Mã hóa/giải mã UTF-8 và lỗi dữ liệu không hợp lệ
+## 13. UTF-8 Encoding/Decoding and Invalid Data Errors
 
-### 13.1. Round-trip cho text hợp lệ
+### 13.1. Round-Trip for Valid Text
 
-`StandardCharsets.UTF_8` được Java SE hỗ trợ bắt buộc:
+`StandardCharsets.UTF_8` is mandatorily supported by Java SE:
 
 ```java
 byte[] encoded = text.getBytes(StandardCharsets.UTF_8);
 String decoded = new String(encoded, StandardCharsets.UTF_8);
 ```
 
-Với text chứa các Unicode scalar values hợp lệ, phép round-trip này giữ chuỗi. Nhưng **không tự normalize**: nếu `text` là NFD trước encode, `decoded` cũng có thể là NFD sau decode.
+For text containing valid Unicode scalar values, this round-trip preserves the string. However, it **does not normalize automatically**: if `text` is NFD before encoding, `decoded` can remain NFD after decoding.
 
-### 13.2. Decoder mặc định có thể thay bytes lỗi
+### 13.2. Default Decoders May Replace Malformed Bytes
 
-Nếu input có bytes UTF-8 malformed, các convenience decoding APIs có thể **thay chuỗi lỗi bằng replacement character** theo chính sách mặc định, khiến test so văn bản không phát hiện dữ liệu nguồn đã bị hỏng.
+If input contains malformed UTF-8 bytes, convenience decoding APIs may **substitute replacement characters for invalid sequences** by default, causing text comparison tests to miss corrupted source data.
 
-Khi giao thức yêu cầu UTF-8 chuẩn, dùng decoder strict:
+When a protocol requires valid UTF-8, use a strict decoder:
 
 ```java
 import java.nio.ByteBuffer;
@@ -768,32 +768,32 @@ String data = StandardCharsets.UTF_8.newDecoder()
         .toString();
 ```
 
-Đây là đoạn minh họa có biến `byte[] bytes` và cần xử lý `CharacterCodingException`. Với bytes `C3 28`, fixture phần 8 kiểm tra decoder strict **ném exception** và test `invalid-utf8-rejected` PASS.
+This is an illustrative snippet assuming `byte[] bytes` and handling `CharacterCodingException`. With bytes `C3 28`, the section 8 fixture verifies the strict decoder **throws an exception** and `invalid-utf8-rejected` PASSes.
 
-### 13.3. Đừng nhầm UTF-8 BOM với normalization
+### 13.3. Do Not Confuse UTF-8 BOM with Normalization
 
-File có hoặc không có UTF-8 BOM là **khác biệt ở cấp bytes/file protocol**, không phải hai Unicode normalization forms. Java `String` có thể chứa `U+FEFF` ở đầu tùy decoder/file reader; đừng giả định Normalizer NFC sẽ “tẩy BOM” đúng cho mọi input.
+A file with or without a UTF-8 BOM is a **byte/file-protocol difference**, not two Unicode normalization forms. A Java `String` may begin with `U+FEFF` depending on the decoder/reader; do not assume Normalizer NFC will “strip BOM” properly for every input.
 
-Nếu cần hỗ trợ BOM, định nghĩa policy trong lớp đọc file: cho phép/chặn/xử lý duy nhất vị trí đầu file, rồi test byte-level riêng. Không gom việc xử lý BOM vào helper `normalizeText`.
+If BOM support is needed, define the policy in the file-reading layer: permit, reject, or handle strictly at position zero of the file, and test at the byte level. Do not lump BOM handling into a `normalizeText` helper.
 
-### 13.4. Java String có thể chứa unpaired surrogates
+### 13.4. Java Strings Can Contain Unpaired Surrogates
 
-Mặc dù `String` tuân theo UTF-16 semantics, một chuỗi Java có thể chứa **unpaired high/low surrogate** do dữ liệu sai hoặc thao tác substring/cắt code units. Code point APIs có quy tắc xử lý chúng, nhưng chúng **không phải Unicode scalar values hợp lệ** để encode UTF-8 như ký tự thông thường.
+Although `String` follows UTF-16 semantics, a Java string can hold **unpaired high/low surrogates** due to bad data or slicing code units with substring. Code point APIs have rules for handling them, yet they are **not valid Unicode scalar values** for normal UTF-8 encoding as characters.
 
-Khi làm protocol nghiêm ngặt, test lỗi surrogate và định nghĩa reject/replace policy. Không xem `String.length()` hoặc `Normalizer.isNormalized(...)` đơn lẻ như một phép xác thực toàn bộ dữ liệu Unicode.
+When implementing strict protocols, test surrogate errors and define a reject/replace policy. Never treat `String.length()` or `Normalizer.isNormalized(...)` alone as full Unicode data validation.
 
-## 14. Thiết kế test fixtures dễ hiểu và kiểm tra được
+## 14. Designing Clear, Inspectable Test Fixtures
 
-### 14.1. Dùng escapes thay vì chỉ nhìn glyph
+### 14.1. Use Escapes Instead of Relying on Glyphs
 
-Với một cặp visually identical, việc ghi trực tiếp cả hai glyph vào source test khiến reviewer khó nhận ra difference. Nên định nghĩa explicit:
+For a visually identical pair, writing both glyphs literally in test source makes it hard for reviewers to see the difference. Define explicitly:
 
 ```java
 String composed = "\u00E9";
 String decomposed = "e\u0301";
 ```
 
-Sau đó debug bằng **code points**:
+Then debug with **code points**:
 
 ```java
 import java.util.stream.Collectors;
@@ -808,36 +808,36 @@ static String codePoints(String s) {
 // codePoints(decomposed) -> U+0065 U+0301
 ```
 
-Đây là helper minh họa cần đặt trong class Java và import `Collectors`. `String.format` ở đây chỉ format **hex digits của số nguyên**, không phụ thuộc biến đổi chữ.
+This is an illustrative helper to place in a Java class with `Collectors` imported. `String.format` here formats **hex digits of an integer**, independent of case transformations.
 
-**Cảnh báo Java source escapes:** Java xử lý `\uXXXX` escapes sớm trong quá trình lexing source. Đừng chèn một sequence như Unicode escape của newline vào comment/string theo cách làm vỡ cú pháp ngoài ý muốn. Dùng `"\n"` cho line break trong Java string thông thường và kiểm thử source được compiler đọc đúng.
+**Warning on Java source escapes:** Java processes `\uXXXX` escapes early during source lexing. Do not insert something like a Unicode escape for a newline into comments or strings in a way that breaks syntax unintentionally. Use `"\n"` for line breaks in ordinary Java strings and verify the source compiles cleanly.
 
-### 14.2. Debug từng tầng
+### 14.2. Debug Layer by Layer
 
-Khi hai chuỗi nhìn giống nhau nhưng compare sai, ghi report tối thiểu:
+When two visually identical strings fail to compare equal, log a minimal diagnostic report:
 
-| Trường | Để biết |
+| Field | Reveals |
 | --- | --- |
-| Code points dạng `U+...` | Thực sự là ký tự nào |
-| `String.length()` | Bao nhiêu UTF-16 code units |
-| `codePointCount` | Bao nhiêu code points |
-| Grapheme count | Người dùng có thể thấy bao nhiêu cụm |
-| `Normalizer.isNormalized(s, NFC)` | Chuỗi đã ở form được yêu cầu chưa |
-| UTF-8 hex hoặc checksum | Bytes khác nhau ở tầng transport/storage không |
-| Locale/collation settings | Quy tắc search/sort có phụ thuộc nơi chạy không |
-| Phiên bản Java/Unicode algorithm | Giúp tái lập một lỗi hiếm gặp sau upgrade |
+| Code points as `U+...` | What characters are actually present |
+| `String.length()` | How many UTF-16 code units |
+| `codePointCount` | How many code points |
+| Grapheme count | How many clusters users may see |
+| `Normalizer.isNormalized(s, NFC)` | Whether the string is already in the required form |
+| UTF-8 hex or checksum | Whether bytes differ at transport/storage layers |
+| Locale/collation settings | Whether search/sort rules depend on environment |
+| Java/Unicode algorithm version | Helps reproduce rare upgrade-related bugs |
 
-**Không log nguyên dữ liệu bí mật** nếu text là password, token, PII hoặc payload nhạy cảm. Với các trường hợp này dùng test fixture tổng hợp hoặc chỉ ghi thông tin được phép, có giới hạn và đã giảm dữ liệu nhận dạng.
+**Do not log raw secrets** if the text is a password, token, PII, or sensitive payload. In those cases use synthetic test fixtures or log only permitted, bounded, redacted diagnostics.
 
-### 14.3. Test dương phải có test âm đối xứng
+### 14.3. Positive Tests Must Have Symmetric Negative Tests
 
-Nếu chỉ kiểm tra:
+If you only test:
 
 ```java
 check("canon", nfc("\u00E9").equals(nfc("e\u0301")));
 ```
 
-thì một hàm xóa mọi dấu hoặc mọi ký tự lạ cũng có thể qua test nhưng gây mất thông tin. Thêm:
+then a function deleting all accents or non-ASCII characters would also pass while causing data loss. Add:
 
 ```java
 check("accent-distinct",
@@ -848,47 +848,47 @@ check("script-distinct",
         !nfc("a").equals(nfc("\u0430")));
 ```
 
-Đây là các dòng minh họa trong test có `check` và `nfc` đã được định nghĩa. Các negative assertions ngăn việc “normalizer” thực tế vô tình trở thành phép bỏ dấu, bỏ case hoặc gộp scripts.
+These are illustrative test lines using the already-defined `check` and `nfc`. Negative assertions prevent a “normalizer” from accidentally turning into accent stripping, case folding, or script merging.
 
-## 15. Ma trận test nên có cho một dự án Java
+## 15. Recommended Test Matrix for a Java Project
 
-| Nhóm | Input A / B | Kỳ vọng |
+| Group | Input A / B | Expectation |
 | --- | --- | --- |
-| Canonical Latin | `café` precomposed / decomposed | Raw khác; NFC và NFD bằng |
-| Canonical tiếng Việt | `Vi\u1EC7t` / `Vie\u0323\u0302t` | NFC bằng |
-| Dấu kết hợp đảo thứ tự | `a\u0301\u0323` / `a\u0323\u0301` | NFC bằng theo canonical ordering |
-| Hangul syllable | `가` / `가` | NFC/NFD đưa về cùng biểu diễn theo form |
-| NFKC ligature | `ﬃ` / `ffi` | NFC khác; NFKC bằng |
-| NFKC fullwidth | `Ａ` / `A` | NFC khác; NFKC bằng |
-| NFKC circled digit | `①` / `1` | NFKC bằng |
-| Homoglyph scripts | Latin `a` / Cyrillic `а` | NFKC **vẫn khác** |
-| Dấu có ý nghĩa | `ma` / `má` | NFC khác |
-| Case | `A` / `a` | NFC khác; case matching riêng |
-| Locale | Turkish dotted I và `Locale.ROOT` / `tr` | Case transform có thể khác |
-| Grapheme tiếng Việt | Precomposed / combining marks | Code point counts có thể khác, grapheme count thể hiện cụm |
-| Emoji supplementary | `🙂` | `length=2`, code points=1 |
-| Emoji ZWJ family | Nhiều code points nối ZWJ | Một grapheme trong fixture |
-| Storage key | Put NFC, get NFC | Bằng; lookup bằng raw NFD không tự bằng |
-| UTF-8 encoding | Hai canonical variants chưa normalize | Raw UTF-8 bytes khác |
-| UTF-8 normalized | NFC cả hai rồi UTF-8 | Bytes bằng |
-| UTF-8 malformed | Bytes `C3 28` | Strict decoder reject |
-| Unpaired surrogate | Invalid UTF-16 sequence | Xử lý theo policy; không coi là scalar value hợp lệ |
-| Whitespace | U+0020 vs NBSP U+00A0 | Chỉ gộp nếu policy chủ ý |
-| Line endings | LF vs CRLF | Xử lý độc lập, không gọi NFC là đủ |
-| Invisible controls | ZWJ/ZWNJ/bidi controls | Không xóa hàng loạt; test allowed-set |
-| Database/API integration | Nhập NFD, đọc NFC | Dữ liệu và key nhất quán qua boundary |
-| Migration collision | Hai record khác raw nhưng cùng canonical key | Collision được phát hiện/giải quyết công khai |
-| Search/collation | Locale cụ thể, accent/case policy | Kết quả phù hợp policy, không suy từ NFC alone |
+| Canonical Latin | `café` precomposed / decomposed | Raw differs; NFC and NFD match |
+| Canonical Vietnamese | `Vi\u1EC7t` / `Vie\u0323\u0302t` | NFC matches |
+| Reordered combining marks | `a\u0301\u0323` / `a\u0323\u0301` | NFC matches via canonical ordering |
+| Hangul syllable | `가` / `가` | NFC/NFD unify into the same representation per form |
+| NFKC ligature | `ﬃ` / `ffi` | NFC differs; NFKC matches |
+| NFKC fullwidth | `Ａ` / `A` | NFC differs; NFKC matches |
+| NFKC circled digit | `①` / `1` | NFKC matches |
+| Script homoglyphs | Latin `a` / Cyrillic `а` | NFKC **still differs** |
+| Meaningful accents | `ma` / `má` | NFC differs |
+| Case | `A` / `a` | NFC differs; separate case matching |
+| Locale | Turkish dotted I with `Locale.ROOT` / `tr` | Case transforms can differ |
+| Vietnamese grapheme | Precomposed / combining marks | Code point counts can differ; grapheme count reflects cluster |
+| Supplementary emoji | `🙂` | `length=2`, code points=1 |
+| Emoji ZWJ family | Multiple code points joined by ZWJ | One grapheme in fixture |
+| Storage key | Put NFC, get NFC | Matches; lookup with raw NFD does not match automatically |
+| UTF-8 encoding | Two unnormalized canonical variants | Raw UTF-8 bytes differ |
+| UTF-8 normalized | NFC both then UTF-8 | Bytes match |
+| UTF-8 malformed | Bytes `C3 28` | Strict decoder rejects |
+| Unpaired surrogate | Invalid UTF-16 sequence | Handled per policy; not a valid scalar value |
+| Whitespace | U+0020 vs. NBSP U+00A0 | Fold only if policy intends |
+| Line endings | LF vs. CRLF | Handle independently; NFC alone does not suffice |
+| Invisible controls | ZWJ/ZWNJ/bidi controls | Do not bulk-delete; test allowed-set |
+| Database/API integration | Input NFD, read NFC | Data and keys consistent across boundaries |
+| Migration collision | Two records with different raw forms yet same canonical key | Collisions detected/resolved explicitly |
+| Search/collation | Specific locale, accent/case policy | Results match policy; do not infer from NFC alone |
 
-Mỗi test nên nêu rõ **quan hệ tương đương đang kiểm tra**. Đừng để expectation chung là “chữ nhìn giống” vì đó không phải một định nghĩa có thể áp dụng chắc chắn trong máy tính.
+Every test should state **which equivalence relation it verifies**. Avoid vague expectations like “visually identical letters”, because that is not a reliably computable definition.
 
-## 16. Property-based và metamorphic testing cho Unicode
+## 16. Property-Based and Metamorphic Testing for Unicode
 
-Ngoài ví dụ cố định, có thể sinh nhiều chuỗi hợp lệ rồi kiểm tra **bất biến**. Không cần biết từng output normalized cụ thể mới kiểm được các tính chất quan trọng.
+Beyond fixed examples, you can generate many valid strings and verify **invariants**. You do not need to know every exact normalized output beforehand to test key properties.
 
-### 16.1. Các bất biến cơ bản
+### 16.1. Fundamental Invariants
 
-Với mọi chuỗi Unicode hợp lệ `s`:
+For every valid Unicode string `s`:
 
 ```text
 NFC(NFC(s)) == NFC(s)
@@ -897,16 +897,16 @@ NFKC(NFKC(s)) == NFKC(s)
 NFKD(NFKD(s)) == NFKD(s)
 ```
 
-Với mọi cặp `a` và `b` đã biết là canonical equivalents:
+For every pair `a` and `b` known to be canonically equivalent:
 
 ```text
 NFC(a) == NFC(b)
 NFD(a) == NFD(b)
 ```
 
-Với các chuỗi random, **không** mặc định hai biến thể sinh bằng cách thêm/xóa marks là canonical-equivalent. Phải dùng phép biến đổi hợp lệ để tạo cặp, ví dụ `s` và `NFD(s)`; hoặc dùng dữ liệu chuẩn `NormalizationTest.txt` của Unicode.
+With random strings, **do not** assume two variants generated by adding/removing marks are canonically equivalent. Use valid transformations to form pairs, such as `s` and `NFD(s)`, or use Unicode's official `NormalizationTest.txt` dataset.
 
-### 16.2. Ví dụ property test
+### 16.2. Property Test Example
 
 ```java
 import java.text.Normalizer;
@@ -937,56 +937,56 @@ for (String s : samples) {
 }
 ```
 
-Đây là **đoạn minh họa bên trong một method**; không phải chương trình Java standalone. Nó kiểm tra hai bất biến với sample strings, không tự kết luận mọi cặp sample là tương đương.
+This is an **illustrative snippet inside a method**; not a standalone Java program. It checks two invariants over sample strings without asserting all sample pairs are equivalent.
 
-### 16.3. Dữ liệu kiểm thử chuẩn Unicode
+### 16.3. Official Unicode Conformance Data
 
-Unicode Consortium xuất bản conformance data cho normalization (ví dụ **`NormalizationTest.txt`**), mô tả các cột input và expected forms. Một test suite nghiêm túc có thể nạp chính xác file từ một **phiên bản Unicode được xác định**, so đầu ra của implementation theo các quy tắc kiểm thử trong UAX #15.
+The Unicode Consortium publishes normalization conformance data (such as **`NormalizationTest.txt`**) listing input columns and expected forms. A rigorous test suite can load the exact file for a **defined Unicode version** and verify implementation outputs against UAX #15 test rules.
 
-Lưu ý:
+Notes:
 
-- JDK và Unicode Standard có thể hỗ trợ phiên bản Unicode **khác nhau ở một thời điểm**. Không gắn một dataset có characters mới hơn vào JDK cũ rồi giả định mọi điểm đều có mapping mới.
-- Unicode đảm bảo sự ổn định normalization trên những code points đã được gán trong các phiên bản liên quan, nhưng **điểm chưa gán ở JDK cũ** có thể tạo hành vi khác khi chúng được gán ở bản mới.
-- Khi nâng JDK, chạy lại normalization conformance test với dataset phù hợp; pin Unicode data version của bất kỳ thư viện ngoài nào nếu nghiệp vụ dựa trên nó.
-- Không thay toàn bộ conformance suite bằng vài ví dụ tự chế về dấu tiếng Việt; các combining sequences, composition exclusions, Hangul và edge cases đều quan trọng.
+- The JDK and Unicode Standard may support **different Unicode versions at a given time**. Do not pair a dataset containing newer characters with an older JDK and assume all code points have the newer mappings.
+- Unicode guarantees normalization stability for code points already assigned in the relevant versions, yet **code points unassigned in an older JDK** can behave differently once assigned in a newer release.
+- When upgrading the JDK, re-run normalization conformance tests with the matching dataset; pin the Unicode data version of any external library if business logic depends on it.
+- Do not replace the entire conformance suite with a few hand-crafted Vietnamese accent examples; combining sequences, composition exclusions, Hangul, and edge cases all matter.
 
-## 17. Tối ưu hóa và phạm vi xử lý
+## 17. Optimization and Processing Scope
 
-### 17.1. Chuẩn hóa ở ranh giới hệ thống
+### 17.1. Normalize at System Boundaries
 
-Nếu mọi phép so sánh đều gọi `Normalizer.normalize` nhiều lần, ứng dụng có thể tốn CPU và cấp phát. Một thiết kế thường dùng:
+If every comparison calls `Normalizer.normalize` repeatedly, the application can waste CPU and allocations. A common design:
 
 ```text
-Nhận input → decode strict → validate → NFC → store/index
-                                             │
-Request query → decode/validate → NFC ────────┘
-                            │
-                            ▼
-                     String.equals/index lookup
+Receive input → strict decode → validate → NFC → store/index
+                                                   │
+Query request → decode/validate → NFC ─────────────┘
+                                  │
+                                  ▼
+                           String.equals / index lookup
 ```
 
-Trong cache/DB, có thể lưu **normalized key** theo schema; giữ display text riêng nếu cần. Nhưng **đừng** chuẩn hóa lại data đã ký, payload binary hay identifier có quy tắc định dạng khác mà không tuân thủ giao thức.
+In caches/DBs, store the **normalized key** per schema; keep display text separately if required. However, **never** re-normalize signed data, binary payloads, or identifiers governed by different format rules without adhering to the protocol.
 
-### 17.2. Độ dài và giới hạn input
+### 17.2. Length and Input Limits
 
-Unicode normalization có thể thay đổi độ dài code points và UTF-16 units. `NFKC` đặc biệt có thể mở rộng một code point thành nhiều ký tự, ví dụ ligature `ﬃ` thành `ffi`.
+Unicode normalization can alter code point and UTF-16 unit lengths. `NFKC` in particular can expand one code point into multiple characters, such as ligature `ﬃ` into `ffi`.
 
-Vì vậy khi nhận input không tin cậy:
+Therefore, when accepting untrusted input:
 
-1. Đặt giới hạn **byte size** trước decoding để tránh dữ liệu quá lớn.
-2. Dùng strict decoder nếu protocol yêu cầu UTF-8 hợp lệ.
-3. Chuẩn hóa theo form được định nghĩa.
-4. Kiểm tra **độ dài sau chuẩn hóa** theo giới hạn của normalized keys/DB schema.
-5. Kiểm tra script/allowed characters/collision theo policy.
-6. Hạn chế công việc regex/collation đắt đỏ đối với input dài; không tạo normalized copies vô hạn trong vòng lặp.
+1. Cap **byte size** before decoding to reject oversized payloads.
+2. Use a strict decoder if the protocol requires valid UTF-8.
+3. Normalize to the defined form.
+4. Check **post-normalization length** against normalized key / DB schema limits.
+5. Verify script, allowed characters, and collisions per policy.
+6. Bound expensive regex/collation work on long inputs; avoid unbounded normalized copies in loops.
 
-Không xem `Normalizer` như cơ chế chống DoS độc lập; nó thực hiện transform cần thiết, không thay thế resource limits.
+Do not treat `Normalizer` as a standalone DoS defense; it performs the necessary transformation, not resource limiting.
 
-### 17.3. Regex `CANON_EQ` có thể tốn tài nguyên
+### 17.3. Regex `CANON_EQ` Can Be Resource-Intensive
 
-Java `Pattern.CANON_EQ` cho phép regex matching xét canonical equivalence, nhưng tài liệu JDK hiện hành cảnh báo **hiệu năng và nguy cơ dùng nhiều bộ nhớ**, kể cả trường hợp quá nhiều combining marks.
+Java `Pattern.CANON_EQ` enables canonical-equivalence regex matching, yet current JDK documentation warns of **performance and memory overhead risks**, including inputs with excessive combining marks.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 import java.util.regex.Pattern;
@@ -998,148 +998,148 @@ boolean match = Pattern.compile(
 // true
 ```
 
-Nếu mục tiêu của bạn chỉ là so sánh/tìm trên text đã xác định dạng, thường **normalize dữ liệu và pattern theo cùng policy trước** dễ kiểm soát và test hơn việc bật `CANON_EQ` cho mọi regex từ người dùng. Không coi `CANON_EQ` là cách thay thế validation input hoặc limit độ dài.
+If your goal is simply comparing or searching over text with a defined form, **normalizing both data and pattern under the same policy beforehand** is usually easier to control and test than enabling `CANON_EQ` on arbitrary user regexes. Do not treat `CANON_EQ` as a substitute for input validation or length limits.
 
-## 18. Cách giải quyết bug thực tế theo từng triệu chứng
+## 18. Troubleshooting Real Bugs by Symptom
 
-### 18.1. “Trên màn hình giống mà HashMap.get trả null”
+### 18.1. “Looks Identical on Screen, Yet HashMap.get Returns null”
 
-Đo code point hex của key từ phía `put` và `get`. Nếu một bên có `U+00E9`, bên kia có `U+0065 U+0301`, định nghĩa canonical key bằng NFC ở **cả hai đường**. Viết regression test từ input API thật và data được lưu; không chỉ sửa một phía.
+Inspect hex code points of keys on both `put` and `get` sides. If one side has `U+00E9` and the other has `U+0065 U+0301`, define a canonical NFC key on **both paths**. Write a regression test using real API input and stored data; never fix only one side.
 
-### 18.2. “Tên tiếng Việt nhập từ điện thoại không tìm được”
+### 18.2. “Vietnamese Name Typed on Mobile Cannot Be Found”
 
-Đừng vội dùng `replaceAll("\\p{M}", "")` để xóa mọi dấu: có thể làm mất ý nghĩa tiếng Việt. Trước hết thử **NFC input và search key**, kiểm tra DB collation, UTF-8 decode, tiền xử lý whitespace. Nếu sản phẩm thật sự cần search không dấu, thiết kế **một index thứ cấp** có contract rõ và test false positives.
+Do not rush to `replaceAll("\\p{M}", "")` to wipe all accents: that can destroy Vietnamese word meaning. First try **NFC on input and search key**, check DB collation, UTF-8 decoding, and whitespace preprocessing. If the product truly needs accent-free search, design **a secondary index** with an explicit contract and false-positive tests.
 
-### 18.3. “Đếm ký tự emoji sai”
+### 18.3. “Emoji Character Count Is Wrong”
 
-`String.length()` là UTF-16 unit count, không phải số glyph. Dùng `codePointCount` khi business rule là code points, hoặc grapheme segmentation khi business rule là các cụm người dùng nhận biết. Test emoji supplementary và ZWJ sequences, không chỉ ASCII.
+`String.length()` is UTF-16 unit count, not glyph count. Use `codePointCount` when the business rule counts code points, or grapheme segmentation when the rule counts user-perceived clusters. Test supplementary emojis and ZWJ sequences, not just ASCII.
 
-### 18.4. “NFKC gộp hai account names vốn khác nhau”
+### 18.4. “NFKC Merged Two Distinct Account Names”
 
-Đây là **collision do policy** chứ không phải lỗi của Normalizer. Kiểm tra xem domain có thật sự nên dùng compatibility folding không. Với migration, đừng overwrite dữ liệu: phát hiện collisions, quyết định owner/alias/rename theo quy trình sản phẩm, và giữ audit trail phù hợp.
+This is a **policy-induced collision**, not a Normalizer bug. Re-evaluate whether the domain truly needs compatibility folding. For migrations, never overwrite data: detect collisions, decide owner/alias/rename per product workflow, and keep proper audit trails.
 
-### 18.5. “Đổi JVM locale làm test không còn pass”
+### 18.5. “Changing JVM Locale Broke Tests”
 
-Kiểm tra code đang gọi `String.toLowerCase()` hoặc `Collator.getInstance()` không tham số. Pin `Locale` theo yêu cầu sản phẩm. Tách normalization tests (thường deterministic trên code points đã biết) khỏi locale-specific collation tests.
+Check for parameterless `String.toLowerCase()` or `Collator.getInstance()` calls. Pin `Locale` per product requirements. Separate normalization tests (typically deterministic on known code points) from locale-specific collation tests.
 
-### 18.6. “UTF-8 trông đúng nhưng hash khác”
+### 18.6. “UTF-8 Looks Right, Yet Hash Differs”
 
-Hex-dump bytes. Có thể input đã khác canonical form, có BOM, có line ending khác hoặc serialization khác. Khác `hash` của bytes **không tự chứng minh** lỗi mật mã; trước hết xác định đúng canonical payload bytes theo giao thức.
+Hex-dump the bytes. Inputs may differ in canonical form, BOM, line endings, or serialization. Different byte `hash`es **do not prove a cryptography bug**; first establish exact canonical payload bytes per protocol.
 
-### 18.7. “Một vài Unicode test fail sau nâng JDK”
+### 18.7. “A Few Unicode Tests Failed After Upgrading JDK”
 
-Ghi rõ `java.version`, Unicode data version (nếu truy xuất qua dữ liệu build/implementation), normalized form, input code points và expected dataset version. Kiểm tra ký tự mới được Unicode gán sau version JDK cũ, grapheme segmentation rules hoặc locale data thay đổi. Không đổi expected chỉ để làm test xanh nếu hợp đồng nghiệp vụ vẫn như cũ.
+Record `java.version`, Unicode data version (if exposed via build/implementation metadata), normal form, input code points, and expected dataset version. Check for characters newly assigned since the older JDK, grapheme segmentation rule updates, or locale data changes. Never change expected values merely to make tests green if the business contract stayed the same.
 
-## 19. Lỗi phổ biến cần tránh
+## 19. Common Mistakes to Avoid
 
-**1. So Unicode bằng cách nhìn glyph trên màn hình.**  
-Rendering phụ thuộc font, platform và cách nhập; test phải xem code points và bytes.
+**1. Comparing Unicode by looking at glyphs on screen.**  
+Rendering depends on fonts, platforms, and input methods; tests must inspect code points and bytes.
 
-**2. Coi `String.equals` tự hiểu canonical equivalence.**  
-Nó so chuỗi code units. Normalize về **cùng form** nếu domain yêu cầu canonical equivalence.
+**2. Assuming `String.equals` understands canonical equivalence.**  
+It compares code unit sequences. Normalize to **the same form** if the domain requires canonical equivalence.
 
-**3. Dùng NFC như bộ bỏ dấu hoặc bộ chuyển chữ hoa/thường.**  
-NFC không phải accent-stripping hay case-folding; các phép này làm thay đổi quan hệ so sánh.
+**3. Using NFC as an accent stripper or case converter.**  
+NFC is neither accent-stripping nor case-folding; those operations change comparison semantics.
 
-**4. Dùng NFKC cho mọi text chỉ vì “mạnh hơn”.**  
-NFKC làm mất compatibility distinctions như ligature/fullwidth/circled digit; chỉ dùng khi có policy phù hợp.
+**4. Using NFKC for all text just because it feels “stronger”.**  
+NFKC loses compatibility distinctions like ligatures, fullwidth, and circled digits; use only when policy warrants it.
 
-**5. Coi mọi homoglyph là cùng ký tự.**  
-Latin `a` và Cyrillic `а` vẫn khác sau NFKC. Dùng confusable-aware policy nếu có nguy cơ spoofing.
+**5. Treating all homoglyphs as the same character.**  
+Latin `a` and Cyrillic `а` remain distinct after NFKC. Use a confusable-aware policy when spoofing risks exist.
 
-**6. Tự sort combining marks bằng code point.**  
-Canonical reordering dựa vào combining class và các quy tắc Unicode, không phải sort numeric tùy ý.
+**6. Manually sorting combining marks by code point.**  
+Canonical reordering relies on combining classes and Unicode rules, not arbitrary numeric sort.
 
-**7. Coi `String.length` là số ký tự hiển thị.**  
-Một emoji có thể chiếm hai UTF-16 code units; một grapheme có thể có nhiều code points.
+**7. Treating `String.length` as visible character count.**  
+One emoji can take two UTF-16 code units; one grapheme can contain multiple code points.
 
-**8. Cắt string giữa surrogate pair hoặc combining sequence.**  
-Có thể tạo text lỗi hoặc phá hiển thị. Chọn ranh giới code point/grapheme theo yêu cầu.
+**8. Slicing strings inside a surrogate pair or combining sequence.**  
+Can produce invalid text or corrupt display. Choose code-point or grapheme boundaries as required.
 
-**9. Dùng `getBytes()` không chỉ định charset trong test byte-level.**  
-Có thể phụ thuộc charset mặc định của môi trường. Dùng `StandardCharsets.UTF_8` và kiểm thử bytes cụ thể.
+**9. Calling `getBytes()` without specifying a charset in byte-level tests.**  
+Can depend on the environment's default charset. Use `StandardCharsets.UTF_8` and assert exact bytes.
 
-**10. Cho rằng UTF-8 round-trip tự normalize.**  
-Encode/decode hợp lệ giữ nội dung, không chuyển NFD thành NFC trừ khi có bước normalization riêng.
+**10. Assuming UTF-8 round-tripping normalizes automatically.**  
+Valid encode/decode preserves content; it does not turn NFD into NFC unless you normalize explicitly.
 
-**11. Không validate malformed UTF-8 khi protocol bắt buộc dữ liệu chuẩn.**  
-Đặt `CodingErrorAction.REPORT` để phát hiện thay vì âm thầm thay ký tự lỗi.
+**11. Not validating malformed UTF-8 when protocols require valid data.**  
+Set `CodingErrorAction.REPORT` to catch errors rather than silently inserting replacement characters.
 
-**12. Chỉ normalize lúc insert, quên normalize lúc lookup.**  
-HashMap/DB/cache/search index có thể trả kết quả không đồng nhất.
+**12. Normalizing on insert while forgetting to normalize on lookup.**  
+HashMap, DB, caches, and search indexes will yield inconsistent results.
 
-**13. Đặt locale mặc định ngầm định trong test.**  
-Case mapping/collation có thể khác giữa hệ thống. Chỉ định `Locale` khi cần.
+**13. Relying implicitly on default locale in tests.**  
+Case mapping and collation can vary across systems. Specify `Locale` explicitly when needed.
 
-**14. Dùng `Collator.PRIMARY` như định nghĩa key equality cho mọi người.**  
-Collator là so sánh theo ngôn ngữ, có thể bỏ qua nhiều khác biệt hơn canonical equivalence.
+**14. Using `Collator.PRIMARY` as a universal key equality definition.**  
+Collator is linguistic comparison and can ignore more distinctions than canonical equivalence.
 
-**15. Biến pass positive test thành phép khẳng định sanitizer đúng.**  
-Thêm negative tests: accents khác, case khác, khác script, ký tự vô hình và collision.
+**15. Treating passing positive tests as proof a sanitizer is correct.**  
+Add negative tests: different accents, different case, different scripts, invisible characters, and collisions.
 
-**16. Xóa ZWJ/ZWNJ hàng loạt.**  
-Có thể phá emoji, tiếng viết cần joiner hoặc chính sách ngôn ngữ. Chỉ lọc theo allowed-set có test.
+**16. Bulk-deleting ZWJ/ZWNJ.**  
+Can break emojis, scripts needing joiners, or language rules. Filter only via a tested allowed-set.
 
-**17. Dùng regex `CANON_EQ` trên input dài không giới hạn.**  
-Javadoc nêu rủi ro memory và hiệu năng. Áp resource limits và ưu tiên normalize trước khi so.
+**17. Running regex `CANON_EQ` on unbounded input.**  
+Javadoc warns of memory and performance risks. Enforce resource limits and prefer normalizing before matching.
 
-**18. Gộp normalization với byte-order mark hoặc line-ending conversion.**  
-BOM và newline là những quy tắc khác, cần bước xử lý và test riêng.
+**18. Conflating normalization with byte-order marks or line-ending conversion.**  
+BOM and newlines follow separate rules requiring dedicated processing and tests.
 
-**19. Đổi normalization khi dữ liệu đã được ký/hash mà không cập nhật contract.**  
-Signature/checksum trên bytes có thể thay đổi. Phải định nghĩa canonicalization **trước bước ký** khi giao thức cho phép.
+**19. Changing normalization on signed/hashed data without updating the contract.**  
+Byte-based signatures/checksums will change. Define canonicalization **before signing** when the protocol allows.
 
-**20. Không kiểm tra phiên bản Unicode của dữ liệu conformance.**  
-Unicode và JDK tiến hóa; khi test code points mới, phải kiểm tra version support và tính ổn định chuẩn.
+**20. Ignoring the Unicode version of conformance data.**  
+Unicode and JDK evolve; when testing new code points, check version support and stability rules.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Hai chuỗi `"\u00E9"` và `"e\u0301"` có `String.equals` bằng nhau không?  
-**Không.** Nhưng NFC hoặc NFD của hai chuỗi bằng nhau vì chúng canonically equivalent.
+**Question 1.** Are `"\u00E9"` and `"e\u0301"` equal under `String.equals`?  
+**No.** Yet their NFC or NFD forms are equal because they are canonically equivalent.
 
-**Câu 2.** Nếu hai chuỗi NFC bằng nhau thì UTF-8 bytes của chúng sau khi encode NFC có bằng nhau không?  
-**Có**, khi cùng encoder UTF-8 và input hợp lệ, bởi chuỗi normalized code points giống hệt nhau.
+**Question 2.** If two NFC strings are equal, are their UTF-8 bytes after NFC encoding equal?  
+**Yes**, given the same UTF-8 encoder and valid input, because their normalized code point sequences are identical.
 
-**Câu 3.** NFKC có gộp `ﬃ` với `ffi` không?  
-**Có.** Nhưng NFC không làm điều đó; đây là compatibility equivalence, cần policy nghiệp vụ.
+**Question 3.** Does NFKC fold `ﬃ` with `ffi`?  
+**Yes.** NFC does not; this is compatibility equivalence requiring a business policy.
 
-**Câu 4.** NFKC có gộp Latin `a` với Cyrillic `а` không?  
-**Không.** Visually confusable không đồng nghĩa Unicode compatibility equivalence.
+**Question 4.** Does NFKC fold Latin `a` with Cyrillic `а`?  
+**No.** Visual confusability does not imply Unicode compatibility equivalence.
 
-**Câu 5.** `String.length` của `🙂` là bao nhiêu?  
-**2** UTF-16 code units; `codePointCount` là **1**.
+**Question 5.** What is `String.length` of `🙂`?  
+**2** UTF-16 code units; `codePointCount` is **1**.
 
-**Câu 6.** `"e\u0301"` là một hay hai code points?  
-**2 code points**, nhưng thường là **1 extended grapheme cluster**.
+**Question 6.** Is `"e\u0301"` one or two code points?  
+**2 code points**, though typically **1 extended grapheme cluster**.
 
-**Câu 7.** Vì sao `HashMap.get(decomposed)` có thể trả `null` khi `put(composed)` đã lưu cùng chữ hiển thị?  
-Vì raw key equality khác. Normalize key theo cùng form ở cả hai thao tác.
+**Question 7.** Why can `HashMap.get(decomposed)` return `null` when `put(composed)` stored the same visible letter?  
+Because raw key equality differs. Normalize keys to the same form in both operations.
 
-**Câu 8.** Có nên chuẩn hóa toàn bộ user-generated text bằng NFKC để “an toàn” không?  
-**Không mặc định.** NFKC có thể xóa khác biệt có ý nghĩa; security còn cần confusable/script policies khác.
+**Question 8.** Should all user-generated text be normalized with NFKC to be “safe”?  
+**Not by default.** NFKC can erase meaningful distinctions; security also needs confusable and script policies.
 
-**Câu 9.** `Normalizer.isNormalized(s, NFC)` và `Normalizer.normalize(s, NFC)` khác gì?  
-Phương thức đầu **kiểm tra boolean**; phương thức sau **trả String** đã normalization.
+**Question 9.** How do `Normalizer.isNormalized(s, NFC)` and `Normalizer.normalize(s, NFC)` differ?  
+The first **returns a boolean check**; the second **returns the normalized String**.
 
-**Câu 10.** `Collator` có thay thế `Normalizer` khi tạo canonical storage key không?  
-**Không.** Collator phục vụ so sánh theo locale; normalized key cần quy tắc nhất quán riêng.
+**Question 10.** Does `Collator` replace `Normalizer` when building canonical storage keys?  
+**No.** Collator serves locale-based comparison; normalized keys require their own consistent rule.
 
-**Câu 11.** Khi input UTF-8 malformed, muốn nhận lỗi thay vì replacement char thì làm gì?  
-Dùng `CharsetDecoder` với `onMalformedInput(CodingErrorAction.REPORT)`.
+**Question 11.** When UTF-8 input is malformed, how do you raise an error instead of getting a replacement char?  
+Use `CharsetDecoder` with `onMalformedInput(CodingErrorAction.REPORT)`.
 
-**Câu 12.** Một test Unicode tốt nên có các nhóm nào?  
-Canonical positive pairs, compatibility pairs **theo policy**, negative pairs không được gộp, length/grapheme, byte round-trip/invalid bytes, locale, storage/search integration và collision regression.
+**Question 12.** What groups should a solid Unicode test suite cover?  
+Canonical positive pairs, **policy-scoped** compatibility pairs, negative pairs that must not collapse, length/graphemes, byte round-trip/invalid bytes, locale, storage/search integration, and collision regression.
 
-## Nguồn tham khảo chính thức và đang được duy trì
+## Official and Actively Maintained References
 
-- [Oracle Java SE 26 — `java.text.Normalizer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): bốn forms NFC/NFD/NFKC/NFKD, `normalize`, `isNormalized`.
-- [Oracle Java SE 26 — `java.lang.String`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html): UTF-16 semantics, `length`, `codePointCount`, `codePoints`, equality và case mapping.
-- [Oracle Java SE 26 — `java.util.regex.Pattern`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html): `\\X` extended grapheme cluster, `CANON_EQ`, các cảnh báo về performance và memory.
-- [Oracle Java SE 26 — `java.text.Collator`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Collator.html): so sánh locale-sensitive, decomposition modes và comparison strengths.
-- [Oracle Java SE 26 — `java.nio.charset.CharsetDecoder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html), [`CodingErrorAction`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CodingErrorAction.html) và [`StandardCharsets`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): strict UTF-8 decoding và charset xác định.
-- [Unicode 18.0 — UAX #15 Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): đặc tả canonical/compatibility equivalence và tính ổn định normalization.
-- [Unicode — Normalization FAQ](https://www.unicode.org/faq/normalization.html): giải thích mục tiêu, use cases và khác biệt giữa NFC/NFD với NFKC/NFKD.
-- [Unicode — UAX #29 Text Segmentation](https://www.unicode.org/reports/tr29/): quy tắc xác định grapheme cluster boundaries.
-- [Unicode — UTS #39 Unicode Security Mechanisms](https://www.unicode.org/reports/tr39/): confusables và các biện pháp kiểm soát định danh Unicode khi có yêu cầu bảo mật.
+- [Oracle Java SE 26 — `java.text.Normalizer`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Normalizer.html): the four forms NFC/NFD/NFKC/NFKD, `normalize`, `isNormalized`.
+- [Oracle Java SE 26 — `java.lang.String`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html): UTF-16 semantics, `length`, `codePointCount`, `codePoints`, equality, and case mapping.
+- [Oracle Java SE 26 — `java.util.regex.Pattern`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html): `\\X` extended grapheme cluster, `CANON_EQ`, and performance/memory warnings.
+- [Oracle Java SE 26 — `java.text.Collator`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Collator.html): locale-sensitive comparison, decomposition modes, and comparison strengths.
+- [Oracle Java SE 26 — `java.nio.charset.CharsetDecoder`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CharsetDecoder.html), [`CodingErrorAction`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/CodingErrorAction.html), and [`StandardCharsets`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/charset/StandardCharsets.html): strict UTF-8 decoding and explicit charsets.
+- [Unicode 18.0 — UAX #15 Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): specification of canonical/compatibility equivalence and normalization stability.
+- [Unicode — Normalization FAQ](https://www.unicode.org/faq/normalization.html): explains goals, use cases, and differences between NFC/NFD and NFKC/NFKD.
+- [Unicode — UAX #29 Text Segmentation](https://www.unicode.org/reports/tr29/): rules for determining grapheme cluster boundaries.
+- [Unicode — UTS #39 Unicode Security Mechanisms](https://www.unicode.org/reports/tr39/): confusables and Unicode identifier controls when security is required.
 
-**Ghi nhớ:** “Cùng nội dung” cần được định nghĩa thành **một quan hệ có thể kiểm thử**. Với canonical-equivalent text, dùng NFC/NFD của Java để đưa nhiều biểu diễn về cùng dạng. Với compatibility, case/locale, visual confusables, grapheme hoặc bytes, mỗi tầng có quy tắc riêng. Một bộ kiểm thử tốt không chỉ chứng minh thứ **phải bằng nhau**, mà còn bảo vệ những khác biệt **phải giữ nguyên**.
+**Key takeaway:** “Same content” must be defined as **a testable relation**. For canonically equivalent text, use Java's NFC/NFD to bring multiple representations to the same form. For compatibility, case/locale, visual confusables, graphemes, or bytes, each layer has its own rules. A good test suite not only proves what **must be equal**, but also protects the distinctions that **must remain preserved**.

@@ -1,14 +1,14 @@
-# mapMultiToInt và IntConsumer cho kết quả số nguyên
+# mapMultiToInt and IntConsumer for Integer Results
 
-`Stream.mapMultiToInt` là biến thể chuyên biệt của `mapMulti` khi dữ liệu đầu ra là các giá trị `int`. Mapper nhận phần tử nguồn cùng một `IntConsumer`; mỗi lần gọi `accept(int)` sẽ phát một giá trị nguyên vào `IntStream` kết quả. Mapper có thể phát không, một hoặc nhiều số nguyên cho mỗi phần tử nguồn.
+`Stream.mapMultiToInt` is a specialized variant of `mapMulti` when the output data consists of `int` values. The mapper receives the source element along with an `IntConsumer`; each call to `accept(int)` emits an integer value into the resulting `IntStream`. The mapper can emit zero, one, or many integers per source element.
 
-Phương thức này hữu ích khi cần duyệt một phần tử để trích xuất nhiều số nguyên, chẳng hạn lấy các chữ số từ mã, phát số lượng hợp lệ từ một bản ghi hoặc chuyển một đối tượng thành một vài chỉ số. Vì đầu ra là `IntStream`, pipeline có thể dùng trực tiếp các phép toán số học mà không cần chuyển từng kết quả thành `Integer`.
+This method is useful when you need to traverse an element to extract multiple integers, such as extracting digits from a code, emitting valid quantities from a record, or turning an object into several numeric metrics. Because the output is an `IntStream`, the pipeline can directly use arithmetic operations without converting each result into an `Integer`.
 
-## 1. mapMultiToInt là gì?
+## 1. What Is mapMultiToInt?
 
-`mapMultiToInt` là phương thức trên `Stream<T>`, được bổ sung trong Java 16. Nó nhận mapper có kiểu `BiConsumer` và trả về `IntStream`.
+`mapMultiToInt` is a method on `Stream<T>`, added in Java 16. It takes a mapper of type `BiConsumer` and returns an `IntStream`.
 
-Chữ ký phương thức:
+Method signature:
 
 ```java
 IntStream mapMultiToInt(
@@ -16,15 +16,15 @@ IntStream mapMultiToInt(
 )
 ```
 
-Có thể hiểu các thành phần như sau:
+Its components can be understood as follows:
 
-- `T` là kiểu phần tử của Stream nguồn.
-- Mapper nhận một phần tử nguồn kiểu `T`.
-- Đối số thứ hai là `IntConsumer`, dùng để phát các giá trị `int`.
-- Mỗi lần gọi `accept(int)` tạo một phần tử trong `IntStream` kết quả.
-- Mapper không trả về số nguyên trực tiếp; nó phát số qua Consumer.
+- `T` is the element type of the source Stream.
+- The mapper receives a source element of type `T`.
+- The second argument is an `IntConsumer`, used to emit `int` values.
+- Each call to `accept(int)` produces one element in the resulting `IntStream`.
+- The mapper does not return integers directly; it emits numbers through the Consumer.
 
-Ví dụ dạng tổng quát:
+General form example:
 
 ```java
 import java.util.stream.IntStream;
@@ -38,11 +38,11 @@ IntStream result = source.mapMultiToInt((element, emit) -> {
 });
 ```
 
-Mỗi phần tử nguồn sẽ phát hai số nguyên là `10` và `20`. Nếu mapper không gọi `emit.accept`, phần tử nguồn đó không đóng góp số nào vào kết quả.
+Each source element will emit two integers, `10` and `20`. If the mapper does not call `emit.accept`, that source element contributes no numbers to the result.
 
-## 2. IntConsumer và phương thức accept(int)
+## 2. IntConsumer and the accept(int) Method
 
-`IntConsumer` là functional interface trong `java.util.function`, dành riêng cho hành động nhận một giá trị kiểu nguyên thủy `int`.
+`IntConsumer` is a functional interface in `java.util.function`, dedicated to an action accepting a primitive `int` value.
 
 ```java
 @FunctionalInterface
@@ -51,7 +51,7 @@ public interface IntConsumer {
 }
 ```
 
-Trong mapper của `mapMultiToInt`, tham số thứ hai có kiểu `IntConsumer`. Ta thường đặt tên là `emit`, `output` hoặc `consumer`:
+In the mapper of `mapMultiToInt`, the second parameter has type `IntConsumer`. We usually name it `emit`, `output`, or `consumer`:
 
 ```java
 import java.util.List;
@@ -65,7 +65,7 @@ int[] originalValues = numbers.stream()
     .toArray();
 ```
 
-Trong ví dụ này, `number` có kiểu `Integer`; Java tự unbox nó thành `int` khi truyền vào `IntConsumer.accept`. Có thể gọi `accept` nhiều lần trong cùng một lần mapper chạy:
+In this example, `number` has type `Integer`; Java automatically unboxes it to `int` when passed to `IntConsumer.accept`. You can call `accept` multiple times in the same mapper execution:
 
 ```java
 import java.util.List;
@@ -80,19 +80,19 @@ int[] expandedValues = numbers.stream()
     .toArray();
 ```
 
-Nếu nguồn chứa `[1, 2]`, Stream kết quả là `[1, 2, 2, 4]`. Mỗi số nguồn phát chính nó và giá trị gấp đôi.
+If the source contains `[1, 2]`, the resulting Stream is `[1, 2, 2, 4]`. Each source number emits itself and its doubled value.
 
-## 3. Phát không, một hoặc nhiều số nguyên
+## 3. Emitting Zero, One, or Many Integers
 
-Số lần gọi `accept` quyết định số lượng đầu ra từ mỗi phần tử nguồn:
+The number of `accept` calls determines the number of outputs from each source element:
 
-| Cách mapper xử lý | Số phần tử đầu ra |
+| How the mapper handles it | Number of output elements |
 |---|---:|
-| Không gọi `emit.accept` | 0 |
-| Gọi `emit.accept` một lần | 1 |
-| Gọi `emit.accept` nhiều lần | Nhiều |
+| Do not call `emit.accept` | 0 |
+| Call `emit.accept` once | 1 |
+| Call `emit.accept` multiple times | Multiple |
 
-Ví dụ, một dòng hàng chỉ phát số lượng nếu số lượng dương:
+For example, a line item emits its quantity only if the quantity is positive:
 
 ```java
 import java.util.List;
@@ -115,19 +115,19 @@ int[] quantities = items.stream()
     .toArray();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [2, 4]
 ```
 
-Hai dòng hàng có số lượng không dương không phát kết quả. Hai dòng còn lại phát lần lượt số nguyên `2` và `4`.
+The two line items with non-positive quantities emit no results. The remaining two emit the integers `2` and `4` in order.
 
-Nếu chỉ cần giữ hoặc loại một giá trị số nguyên đã có sẵn, `filter` trên `IntStream` (hoặc `filter` trước `mapToInt`) có thể phù hợp hơn. `mapMultiToInt` hữu ích khi một phần tử nguồn có thể tạo ra nhiều số hoặc cần duyệt dữ liệu con để phát số.
+If you only need to keep or discard an already existing integer value, `filter` on `IntStream` (or `filter` before `mapToInt`) may be more appropriate. `mapMultiToInt` is useful when one source element can produce multiple numbers or needs to inspect child data to emit numbers.
 
-## 4. Ví dụ: trích xuất chữ số từ chuỗi
+## 4. Example: Extracting Digits from Strings
 
-Một chuỗi mã có thể chứa nhiều chữ số. Ta có thể duyệt từng ký tự và phát các chữ số tìm được thành một `IntStream`:
+A code string can contain multiple digits. We can iterate over each character and emit the discovered digits into an `IntStream`:
 
 ```java
 import java.util.List;
@@ -147,15 +147,15 @@ int[] digits = codes.stream()
     .toArray();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [1, 2, 3, 0, 5, 9]
 ```
 
-Mỗi mã nguồn có thể phát không hoặc nhiều chữ số. Vòng lặp giữ thứ tự ký tự trong chuỗi, do đó các chữ số được phát theo thứ tự xuất hiện.
+Each source code can emit zero or more digits. The loop preserves character order in the string, so digits are emitted in order of appearance.
 
-Có thể tính tổng trực tiếp trên `IntStream` mà không cần tạo mảng:
+You can compute the sum directly on `IntStream` without creating an array:
 
 ```java
 int digitSum = codes.stream()
@@ -171,11 +171,11 @@ int digitSum = codes.stream()
     .sum();
 ```
 
-Với dữ liệu trên, `digitSum` bằng `20`.
+With the data above, `digitSum` equals `20`.
 
-## 5. Ví dụ: phát nhiều chỉ số từ một bản ghi
+## 5. Example: Emitting Multiple Metrics from One Record
 
-Một phép đo có thể có nhiều chỉ số nguyên cần đưa vào thống kê. Ta có thể phát các chỉ số thỏa điều kiện trong cùng mapper:
+A measurement may have multiple integer metrics to include in statistics. You can emit the metrics that meet conditions inside the same mapper:
 
 ```java
 import java.util.List;
@@ -210,31 +210,31 @@ int[] highValues = readings.stream()
     .toArray();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [82, 20, 88]
 ```
 
-Phép đo `S-02` phát nhiệt độ và mức pin; phép đo `S-03` phát độ ẩm. Phép đo `S-01` không thỏa điều kiện nào nên không tạo đầu ra.
+Measurement `S-02` emits temperature and battery level; measurement `S-03` emits humidity. Measurement `S-01` satisfies none of the conditions and produces no output.
 
-Ví dụ cho thấy mapper có thể có nhiều nhánh độc lập. Một phần tử nguồn có thể phát nhiều số nguyên theo đúng thứ tự các nhánh được thực thi.
+The example shows that a mapper can have multiple independent branches. One source element can emit multiple integers in the exact order the branches execute.
 
-## 6. Tiếp tục xử lý bằng các phép toán của IntStream
+## 6. Continuing Processing with IntStream Operations
 
-`mapMultiToInt` trả về `IntStream`, vì vậy có thể sử dụng trực tiếp các thao tác chuyên biệt cho số nguyên:
+`mapMultiToInt` returns an `IntStream`, so specialized operations for integers can be used directly:
 
-| Thao tác | Công dụng |
+| Operation | Purpose |
 |---|---|
-| `sum()` | Tính tổng |
-| `average()` | Tính trung bình, trả về `OptionalDouble` |
-| `min()` / `max()` | Tìm giá trị nhỏ nhất hoặc lớn nhất, trả về `OptionalInt` |
-| `count()` | Đếm số phần tử |
-| `summaryStatistics()` | Lấy count, sum, min, max và average |
-| `toArray()` | Thu kết quả vào `int[]` |
-| `boxed()` | Chuyển thành `Stream<Integer>` khi API phía sau cần object |
+| `sum()` | Computes the sum |
+| `average()` | Computes the average, returning `OptionalDouble` |
+| `min()` / `max()` | Finds minimum or maximum value, returning `OptionalInt` |
+| `count()` | Counts the number of elements |
+| `summaryStatistics()` | Collects count, sum, min, max, and average |
+| `toArray()` | Collects results into `int[]` |
+| `boxed()` | Converts to `Stream<Integer>` when downstream APIs require objects |
 
-Ví dụ thống kê các chữ số trong danh sách mã:
+Example computing statistics of digits in a list of codes:
 
 ```java
 import java.util.IntSummaryStatistics;
@@ -255,31 +255,31 @@ IntSummaryStatistics statistics = codes.stream()
     .summaryStatistics();
 ```
 
-Với dữ liệu trên, thống kê có:
+With the data above, the statistics contain:
 
-- `count`: 6 chữ số.
+- `count`: 6 digits.
 - `sum`: 20.
 - `min`: 0.
 - `max`: 9.
-- `average`: khoảng 3.33.
+- `average`: approximately 3.33.
 
-Nếu Stream không phát phần tử nào, `sum()` trả về `0`, còn `average()`, `min()` và `max()` trả về các Optional rỗng tương ứng. Hãy xử lý trường hợp rỗng khi nghiệp vụ cần phân biệt "không có dữ liệu" với kết quả số không.
+If the Stream emits no elements, `sum()` returns `0`, while `average()`, `min()`, and `max()` return their corresponding empty Optionals. Handle the empty case when business logic needs to distinguish "no data" from a zero result.
 
-`sum()` và các phép cộng trên `int` có thể tràn số nếu tổng vượt phạm vi của kiểu `int`. Nếu tổng hoặc từng giá trị có thể vượt giới hạn này, hãy dùng dữ liệu `long` và cân nhắc `mapMultiToLong`.
+`sum()` and additions on `int` can overflow if the total exceeds the range of `int`. If the total or individual values might exceed this limit, use `long` data and consider `mapMultiToLong`.
 
-## 7. So sánh mapMultiToInt, mapMulti và mapToInt
+## 7. Comparing mapMultiToInt, mapMulti, and mapToInt
 
-Các phương thức có hình dạng đầu ra khác nhau:
+These methods have different output shapes:
 
-| Phương thức | Mapper phát/trả về | Kiểu Stream kết quả |
+| Method | Mapper emits/returns | Resulting Stream type |
 |---|---|---|
-| `mapMulti` | `Consumer<R>` nhận object kiểu `R` | `Stream<R>` |
-| `mapMultiToInt` | `IntConsumer` nhận `int` | `IntStream` |
-| `mapToInt` | Mapper trả về đúng một `int` | `IntStream` |
+| `mapMulti` | `Consumer<R>` accepting object of type `R` | `Stream<R>` |
+| `mapMultiToInt` | `IntConsumer` accepting `int` | `IntStream` |
+| `mapToInt` | Mapper returns exactly one `int` | `IntStream` |
 
-Dùng `mapToInt` khi mỗi phần tử nguồn tạo đúng một số nguyên:
+Use `mapToInt` when each source element produces exactly one integer:
 
-Tiếp tục dùng `LineItem` và danh sách `items` đã khai báo ở mục 3:
+Continuing with `LineItem` and the `items` list declared in section 3:
 
 ```java
 int[] quantities = items.stream()
@@ -287,7 +287,7 @@ int[] quantities = items.stream()
     .toArray();
 ```
 
-Dùng `mapMultiToInt` khi một phần tử nguồn có thể phát không hoặc nhiều số nguyên:
+Use `mapMultiToInt` when a source element can emit zero or many integers:
 
 ```java
 int[] positiveQuantities = items.stream()
@@ -299,7 +299,7 @@ int[] positiveQuantities = items.stream()
     .toArray();
 ```
 
-Nếu dùng `mapMulti` để phát các đối tượng `Integer`, kiểu đầu ra sẽ là `Stream<Integer>`:
+If you use `mapMulti` to emit `Integer` objects, the output type is `Stream<Integer>`:
 
 ```java
 List<Integer> quantities = items.stream()
@@ -311,11 +311,11 @@ List<Integer> quantities = items.stream()
     .toList();
 ```
 
-Với dữ liệu số nguyên cần tiếp tục tính toán, `mapMultiToInt` thường diễn đạt đúng mục đích hơn vì giữ kết quả trong primitive stream.
+For integer data that needs further calculation, `mapMultiToInt` usually expresses the intent better because it keeps results in a primitive stream.
 
-## 8. So sánh với flatMapToInt
+## 8. Comparing with flatMapToInt
 
-`flatMapToInt` phù hợp khi mapper tự nhiên trả về một `IntStream` cho mỗi phần tử nguồn. Ví dụ, mỗi mã chuỗi được chuyển thành một Stream các chữ số:
+`flatMapToInt` fits when the mapper naturally returns an `IntStream` for each source element. For example, turning each code string into a Stream of digits:
 
 ```java
 import java.util.List;
@@ -331,9 +331,9 @@ int[] digits = codes.stream()
     .toArray();
 ```
 
-Cùng quy tắc có thể được viết bằng `mapMultiToInt`:
+The same rule can be written using `mapMultiToInt`:
 
-Tiếp tục dùng danh sách `codes` đã khai báo trong ví dụ trên:
+Continuing with the `codes` list declared in the example above:
 
 ```java
 int[] digits = codes.stream()
@@ -349,24 +349,24 @@ int[] digits = codes.stream()
     .toArray();
 ```
 
-Chọn `flatMapToInt` khi phép biến đổi tự nhiên tạo ra một `IntStream` và muốn kết hợp các thao tác trên Stream con. Chọn `mapMultiToInt` khi logic phát số được diễn đạt rõ bằng vòng lặp hoặc nhiều nhánh điều kiện.
+Choose `flatMapToInt` when the transformation naturally creates an `IntStream` and you want to compose operations on the nested Stream. Choose `mapMultiToInt` when number-emitting logic is clearly expressed with loops or multiple conditional branches.
 
-`mapMultiToInt` phù hợp nhất khi mỗi phần tử nguồn phát ra số lượng kết quả nhỏ. Nếu một phần tử có thể tạo ra rất nhiều giá trị, hãy cân nhắc `flatMapToInt` với một `IntStream` con để mô tả nguồn dữ liệu đó.
+`mapMultiToInt` works best when each source element emits a small number of results. If an element can produce very many values, consider `flatMapToInt` with a nested `IntStream` to model that data source.
 
-Không nên giả định `mapMultiToInt` luôn nhanh hơn `flatMapToInt`. Hiệu năng phụ thuộc dữ liệu, số lượng giá trị phát ra, logic mapper, JDK và các thao tác sau đó. Hãy đo bằng workload thực tế nếu hiệu năng là yêu cầu cần tối ưu.
+Do not assume `mapMultiToInt` is always faster than `flatMapToInt`. Performance depends on data, the number of emitted values, mapper logic, the JDK, and subsequent operations. Measure with a realistic workload if performance requires optimization.
 
-## 9. Vì sao dùng IntConsumer thay vì Consumer<Integer>?
+## 9. Why Use IntConsumer Instead of Consumer<Integer>?
 
-`Consumer<Integer>` nhận object `Integer`, còn `IntConsumer` nhận trực tiếp giá trị nguyên thủy `int`.
+`Consumer<Integer>` accepts an `Integer` object, whereas `IntConsumer` accepts a primitive `int` value directly.
 
-| Đặc điểm | `Consumer<Integer>` | `IntConsumer` |
+| Aspect | `Consumer<Integer>` | `IntConsumer` |
 |---|---|---|
-| Kiểu nhận | `Integer` | `int` |
-| Giá trị phát | Object wrapper | Primitive |
-| Có thể phát sinh boxing | Có, khi chuyển từ `int` sang `Integer` | Không cần boxing ở tham số nhận |
-| Stream tương ứng | `Stream<Integer>` | `IntStream` |
+| Accepted type | `Integer` | `int` |
+| Emitted value | Wrapper object | Primitive |
+| Potential boxing | Yes, when converting `int` to `Integer` | No boxing needed at the receiving parameter |
+| Corresponding Stream | `Stream<Integer>` | `IntStream` |
 
-Ví dụ dùng `Consumer<Integer>`:
+Example using `Consumer<Integer>`:
 
 ```java
 import java.util.List;
@@ -380,7 +380,7 @@ Stream<Integer> boxed = codes.stream()
     });
 ```
 
-Ví dụ dùng `IntConsumer`:
+Example using `IntConsumer`:
 
 ```java
 import java.util.List;
@@ -394,13 +394,13 @@ IntStream primitive = codes.stream()
     });
 ```
 
-Ở phiên bản thứ hai, `code.length()` trả về `int` và được truyền trực tiếp đến `IntConsumer`. Không cần tạo `Integer` cho mỗi kết quả để chuyển qua Stream.
+In the second version, `code.length()` returns `int` and is passed directly to `IntConsumer`. There is no need to create an `Integer` for each result to pass through the Stream.
 
-Primitive specialization có thể giảm boxing và unboxing trong pipeline số. Tuy nhiên, nếu dữ liệu đầu vào hoặc API cuối cùng cần object, việc chuyển đổi vẫn có thể xảy ra ở những ranh giới đó. Hãy chọn kiểu Stream phù hợp với phần xử lý tiếp theo.
+Primitive specialization can reduce boxing and unboxing in numeric pipelines. However, if the input data or final API requires objects, conversions may still occur at those boundaries. Choose the Stream type that fits the subsequent processing.
 
-## 10. Chuyển từ IntStream sang object khi cần
+## 10. Converting from IntStream to Objects When Needed
 
-Đôi khi cần tính toán bằng primitive trước rồi chuyển kết quả thành object để dùng API khác. Có thể dùng `boxed()` hoặc `mapToObj`:
+Sometimes you need to compute with primitives first and then convert results into objects for another API. You can use `boxed()` or `mapToObj`:
 
 ```java
 import java.util.List;
@@ -421,59 +421,58 @@ List<String> labels = codes.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [digit=1, digit=2, digit=3, digit=0, digit=5]
 ```
 
-`mapToObj` chuyển mỗi số nguyên thành một đối tượng String. Nếu chỉ cần thu thập các số thành `List<Integer>`, có thể dùng `boxed()` rồi `toList()`. Chỉ chuyển sang object khi bước tiếp theo thực sự cần kiểu tham chiếu.
+`mapToObj` turns each integer into a String object. If you only need to collect the numbers into a `List<Integer>`, you can use `boxed()` followed by `toList()`. Convert to objects only when the next step actually requires a reference type.
 
-## 11. Các biến thể primitive liên quan
+## 11. Related Primitive Variants
 
-Stream API còn có hai phương thức chuyên biệt cùng mô hình:
+The Stream API also has two specialized methods following the same model:
 
-- `mapMultiToLong` phát các giá trị `long` qua `LongConsumer` và trả về `LongStream`.
-- `mapMultiToDouble` phát các giá trị `double` qua `DoubleConsumer` và trả về `DoubleStream`.
+- `mapMultiToLong` emits `long` values via `LongConsumer` and returns `LongStream`.
+- `mapMultiToDouble` emits `double` values via `DoubleConsumer` and returns `DoubleStream`.
 
-Chọn phương thức theo kiểu nguyên thủy của kết quả. Ví dụ, mã định danh hoặc số đếm có thể cần `long` khi phạm vi giá trị vượt giới hạn của `int`; dữ liệu đo lường có thể cần `double`.
+Choose the method according to the primitive type of the results. For example, identifiers or counts may need `long` when the value range exceeds `int` limits; measurement data may need `double`.
 
-Không chuyển dữ liệu sang `int` chỉ để dùng `mapMultiToInt` nếu việc chuyển đổi có thể làm mất phần dữ liệu quan trọng hoặc gây tràn số.
+Do not convert data to `int` just to use `mapMultiToInt` if the conversion could lose important data or cause overflow.
 
-## 12. Đặc tính lazy và lưu ý khi sử dụng
+## 12. Lazy Evaluation and Usage Notes
 
-`mapMultiToInt` là thao tác trung gian. Mapper chỉ chạy khi terminal operation tiêu thụ pipeline, chẳng hạn `sum()`, `toArray()`, `count()` hoặc `summaryStatistics()`.
+`mapMultiToInt` is an intermediate operation. The mapper only runs when a terminal operation consumes the pipeline, such as `sum()`, `toArray()`, `count()`, or `summaryStatistics()`.
 
-Nếu terminal operation có thể dừng sớm, pipeline có thể không xử lý mọi phần tử nguồn. Không nên dùng mapper để thực hiện tác dụng phụ bắt buộc phải xảy ra đúng một lần cho mỗi phần tử.
+If the terminal operation can short-circuit, the pipeline may not process every source element. Do not use the mapper to perform side effects that must occur exactly once for each element.
 
-Với parallel Stream, mapper của các phần tử nguồn khác nhau có thể chạy đồng thời. Hãy giữ việc phát số độc lập theo từng phần tử, không cập nhật một mảng hoặc collection mutable dùng chung từ mapper. Gọi `emit.accept` ngay trong callback; không lưu `IntConsumer` để gọi sau khi mapper kết thúc hoặc từ một tác vụ bất đồng bộ.
+With parallel Streams, mappers for different source elements may run concurrently. Keep number emission independent per element, and do not update a shared array or mutable collection from the mapper. Call `emit.accept` immediately inside the callback; do not store the `IntConsumer` to call after the mapper finishes or from an asynchronous task.
 
-## 13. Lỗi thường gặp
+## 13. Common Mistakes
 
-**Dùng Consumer<Integer> khi cần IntConsumer.** `mapMultiToInt` yêu cầu `IntConsumer`. Hãy gọi `emit.accept(intValue)` với giá trị nguyên thủy.
+**Using Consumer<Integer> when IntConsumer is expected.** `mapMultiToInt` requires `IntConsumer`. Call `emit.accept(intValue)` with a primitive value.
 
-**Nghĩ rằng mapper phải trả về int.** Mapper là `BiConsumer`, không trả về kết quả. Mỗi số phải được gửi qua `emit.accept`.
+**Thinking the mapper must return an int.** The mapper is a `BiConsumer` and returns no result. Every number must be sent via `emit.accept`.
 
-**Chỉ gọi accept một lần dù cần phát nhiều số.** Một phần tử nguồn có thể gọi `accept` nhiều lần. Hãy đặt lời gọi trong vòng lặp hoặc các nhánh tương ứng.
+**Calling accept only once even when multiple numbers must be emitted.** One source element can call `accept` multiple times. Place the calls inside loops or corresponding branches.
 
-**Dùng mapMultiToInt cho phép biến đổi một-một đơn giản.** Nếu mỗi phần tử luôn tạo đúng một số nguyên, `mapToInt` thường ngắn và dễ hiểu hơn.
+**Using mapMultiToInt for a simple one-to-one transformation.** If each element always produces exactly one integer, `mapToInt` is usually shorter and easier to understand.
 
-**Dùng mapMultiToInt khi mapper tự nhiên tạo IntStream.** Nếu đã có một Stream con phù hợp, `flatMapToInt` có thể thể hiện ý định rõ hơn.
+**Using mapMultiToInt when the mapper naturally creates an IntStream.** If you already have a suitable nested Stream, `flatMapToInt` may express the intent more clearly.
 
-**Boxing sớm rồi unbox lại.** Tránh chuyển sang `Stream<Integer>` nếu pipeline tiếp theo chỉ cần phép toán số học trên `IntStream`.
+**Boxing early and then unboxing again.** Avoid converting to `Stream<Integer>` if the downstream pipeline only needs arithmetic operations on `IntStream`.
 
-**Giả định mapMultiToInt luôn nhanh hơn flatMapToInt.** Hãy đo trên dữ liệu và môi trường thực tế khi cần tối ưu.
+**Assuming mapMultiToInt is always faster than flatMapToInt.** Measure on realistic data and environment when optimization is needed.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- `mapMultiToInt` nhận mapper có kiểu `BiConsumer<? super T, ? super IntConsumer>`.
-- `IntConsumer.accept(int)` phát một số nguyên vào `IntStream`.
-- Không gọi `accept` để phần tử nguồn không tạo kết quả; gọi nhiều lần để phát nhiều số.
-- Dùng `mapMultiToInt` khi logic phát số bằng vòng lặp hoặc nhiều nhánh là tự nhiên.
-- Dùng `mapToInt` cho phép biến đổi một-một; dùng `flatMapToInt` khi mapper tự nhiên tạo một `IntStream`.
-- `IntStream` hỗ trợ các phép toán như `sum`, `average`, `min`, `max` và `summaryStatistics`.
-- `IntConsumer` giúp phát `int` mà không cần đóng gói mỗi giá trị thành `Integer` ở đầu ra.
-- `mapMultiToLong` và `mapMultiToDouble` là các biến thể tương ứng cho kiểu nguyên thủy khác.
+- `mapMultiToInt` takes a mapper of type `BiConsumer<? super T, ? super IntConsumer>`.
+- `IntConsumer.accept(int)` emits an integer into the `IntStream`.
+- Do not call `accept` so a source element produces no results; call it multiple times to emit multiple numbers.
+- Use `mapMultiToInt` when emitting numbers with loops or multiple branches is natural.
+- Use `mapToInt` for one-to-one transformations; use `flatMapToInt` when the mapper naturally produces an `IntStream`.
+- `IntStream` supports operations like `sum`, `average`, `min`, `max`, and `summaryStatistics`.
+- `IntConsumer` lets you emit `int` without boxing each value into `Integer` at the output.
+- `mapMultiToLong` and `mapMultiToDouble` are the corresponding variants for other primitive types.
 
-Khi kết quả cần là các số nguyên và mỗi phần tử nguồn có thể phát không, một hoặc nhiều giá trị, `mapMultiToInt` kết hợp với `IntConsumer` tạo nên một pipeline rõ ràng, tận dụng được các phép toán của `IntStream` và hạn chế boxing không cần thiết.
-
+When results need to be integers and each source element can emit zero, one, or many values, `mapMultiToInt` combined with `IntConsumer` creates a clear pipeline that leverages `IntStream` operations and reduces unnecessary boxing.

@@ -1,51 +1,51 @@
-# Tạo VarHandle bằng Lookup và arrayElementVarHandle trong Java
+# Creating VarHandle with Lookup and arrayElementVarHandle in Java
 
-## 1. VarHandle là gì?
+## 1. What is VarHandle?
 
-VarHandle là API chuẩn trong java.lang.invoke được giới thiệu từ Java 9. Nó cung cấp một tham chiếu có kiểu tới một biến hoặc một vị trí phần tử, cho phép đọc, ghi và thực hiện các thao tác nguyên tử với những ngữ nghĩa bộ nhớ được xác định rõ.
+VarHandle is a standard API in `java.lang.invoke` introduced in Java 9. It provides a typed reference to a variable or an element location, enabling reads, writes, and atomic operations with well-defined memory semantics.
 
-VarHandle có thể đại diện cho:
+A VarHandle can represent:
 
-- Trường instance của một object.
-- Trường static của một class.
-- Phần tử trong mảng primitive hoặc mảng reference.
-- Một vị trí trong cấu trúc dữ liệu được hỗ trợ bởi API VarHandle khác.
+- An instance field of an object.
+- A static field of a class.
+- An element in a primitive array or reference array.
+- A location in a data structure supported by another VarHandle API.
 
-Khác với việc truy cập trường bằng reflection thông thường, VarHandle cung cấp các access mode như get, set, getVolatile, setRelease và compareAndSet. Các thao tác này cho phép chọn mức đồng bộ phù hợp mà không cần dựa vào API nội bộ như sun.misc.Unsafe.
+Unlike ordinary reflection field access, VarHandle provides access modes such as `get`, `set`, `getVolatile`, `setRelease`, and `compareAndSet`. These operations let you choose the appropriate synchronization level without relying on internal APIs such as `sun.misc.Unsafe`.
 
-Hai cách tạo handle quan trọng trong bài này:
+Two key ways to create handles covered in this guide:
 
-- Dùng MethodHandles.Lookup.findVarHandle hoặc findStaticVarHandle để tìm trường của class.
-- Dùng MethodHandles.arrayElementVarHandle để tạo handle truy cập phần tử mảng.
+- Using `MethodHandles.Lookup.findVarHandle` or `findStaticVarHandle` to look up a class field.
+- Using `MethodHandles.arrayElementVarHandle` to create a handle for accessing array elements.
 
-VarHandle không tự động làm mọi thao tác trên biến trở thành nguyên tử. Tính nguyên tử và thứ tự bộ nhớ phụ thuộc access mode được gọi.
+VarHandle does not automatically make all operations on a variable atomic. Atomicity and memory ordering depend on the access mode invoked.
 
-## 2. Lookup là gì?
+## 2. What is Lookup?
 
-MethodHandles.Lookup là đối tượng mang thông tin về class đang thực hiện việc tra cứu và các quyền truy cập mà class đó có. Lookup được dùng để tìm field, method, constructor hoặc tạo VarHandle tương ứng.
+`MethodHandles.Lookup` is an object carrying information about the class performing the lookup and the access privileges that class holds. Lookup is used to find fields, methods, constructors, or create a corresponding VarHandle.
 
-Tạo Lookup của class hiện tại:
+Create a Lookup for the current class:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
 ~~~
 
-lookup() trả về Lookup gắn với class gọi phương thức. Lookup này có quyền truy cập theo ngữ cảnh của class đó, bao gồm khả năng truy cập thành viên private của chính class theo quy tắc ngôn ngữ và module.
+`lookup()` returns a Lookup bound to the calling class. This Lookup has access permissions in the context of that class, including the ability to access private members of the class itself according to language and module rules.
 
-Một số cách tạo Lookup:
+Several ways to obtain a Lookup:
 
-| API | Phạm vi |
+| API | Scope |
 |---|---|
-| MethodHandles.lookup() | Quyền truy cập theo class đang gọi |
-| MethodHandles.publicLookup() | Chỉ quyền truy cập public |
-| MethodHandles.privateLookupIn(target, lookup) | Tạo Lookup có quyền private đối với target khi điều kiện module/access được đáp ứng |
-| lookup.in(target) | Chuyển lookup class và điều chỉnh quyền theo quy tắc Lookup; không tự cấp thêm quyền |
+| `MethodHandles.lookup()` | Access privileges of the calling class |
+| `MethodHandles.publicLookup()` | Public access only |
+| `MethodHandles.privateLookupIn(target, lookup)` | Creates a Lookup with private access to `target` when module/access conditions are met |
+| `lookup.in(target)` | Switches the lookup class and adjusts permissions per Lookup rules; does not grant additional privileges |
 
-Lookup không phải cách bỏ qua kiểm soát truy cập. Việc tìm một trường vẫn chịu ảnh hưởng của visibility, module readability và package openness.
+Lookup is not a way to bypass access control. Finding a field remains subject to visibility, module readability, and package openness.
 
-## 3. Tạo VarHandle cho trường instance bằng findVarHandle
+## 3. Creating a VarHandle for an instance field with findVarHandle
 
-Lookup.findVarHandle tìm trường instance theo class, tên trường và kiểu dữ liệu chính xác:
+`Lookup.findVarHandle` finds an instance field by class, field name, and exact data type:
 
 ~~~java
 VarHandle findVarHandle(
@@ -55,7 +55,7 @@ VarHandle findVarHandle(
 )
 ~~~
 
-Ví dụ class có trường private:
+Example class with a private field:
 
 ~~~java
 public class Counter {
@@ -63,7 +63,7 @@ public class Counter {
 }
 ~~~
 
-Nếu thao tác tạo Lookup được thực hiện trong chính class Counter, có thể tìm trường private value:
+If the Lookup creation is performed inside the `Counter` class itself, it can look up the private `value` field:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -75,7 +75,7 @@ VarHandle valueHandle = lookup.findVarHandle(
 );
 ~~~
 
-Handle này có một coordinate là object Counter. Khi đọc hoặc ghi, truyền object đó vào trước:
+This handle has one coordinate: the `Counter` object. When reading or writing, pass that object first:
 
 ~~~java
 Counter counter = new Counter();
@@ -84,13 +84,13 @@ valueHandle.set(counter, 10);
 int value = (int) valueHandle.get(counter);
 ~~~
 
-Kiểu trả về của varType() là kiểu trường, trong ví dụ này là int. coordinateTypes() mô tả kiểu đối số định vị biến; với trường instance, danh sách coordinate có kiểu Counter.
+The return value of `varType()` is the field type—in this example, `int`. `coordinateTypes()` describes the argument types that locate the variable; for an instance field, the coordinate list contains `Counter`.
 
-Tên trường và kiểu phải khớp với khai báo thực tế. Nếu không tìm thấy trường tương ứng, phương thức ném NoSuchFieldException. Nếu Lookup không có quyền truy cập, phương thức ném IllegalAccessException.
+The field name and type must match the actual declaration. If no matching field is found, the method throws `NoSuchFieldException`. If the Lookup lacks access permissions, the method throws `IllegalAccessException`.
 
-## 4. Tạo VarHandle cho trường static bằng findStaticVarHandle
+## 4. Creating a VarHandle for a static field with findStaticVarHandle
 
-Trường static không gắn với một object cụ thể. Dùng Lookup.findStaticVarHandle:
+A static field is not tied to a specific object instance. Use `Lookup.findStaticVarHandle`:
 
 ~~~java
 VarHandle findStaticVarHandle(
@@ -100,7 +100,7 @@ VarHandle findStaticVarHandle(
 )
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 public class Settings {
@@ -108,7 +108,7 @@ public class Settings {
 }
 ~~~
 
-Tạo handle:
+Create the handle:
 
 ~~~java
 VarHandle totalHandle = MethodHandles.lookup().findStaticVarHandle(
@@ -118,26 +118,26 @@ VarHandle totalHandle = MethodHandles.lookup().findStaticVarHandle(
 );
 ~~~
 
-Đọc và ghi không cần truyền receiver:
+Reading and writing do not require passing a receiver:
 
 ~~~java
 totalHandle.set(100L);
 long total = (long) totalHandle.get();
 ~~~
 
-Sự khác nhau về coordinate:
+Differences in coordinates:
 
-| Loại biến | Cách tìm | Coordinate khi gọi |
+| Variable kind | Lookup method | Coordinates when calling |
 |---|---|---|
-| Instance field | findVarHandle | Object chứa trường |
-| Static field | findStaticVarHandle | Không có receiver |
-| Array element | arrayElementVarHandle | Mảng và chỉ số |
+| Instance field | `findVarHandle` | Object containing the field |
+| Static field | `findStaticVarHandle` | No receiver |
+| Array element | `arrayElementVarHandle` | Array and index |
 
-Không truyền object vào static VarHandle. Ngược lại, bỏ receiver khi gọi instance VarHandle sẽ gây sai kiểu lời gọi.
+Do not pass an object to a static VarHandle. Conversely, omitting the receiver when calling an instance VarHandle causes an invocation type mismatch.
 
-## 5. Quyền truy cập private và privateLookupIn
+## 5. Private access permissions and privateLookupIn
 
-Nếu class gọi không phải class khai báo trường private, Lookup thông thường có thể không truy cập được trường đó. Java 9 cung cấp MethodHandles.privateLookupIn để tạo Lookup có quyền truy cập riêng cho class đích khi điều kiện truy cập module được đáp ứng.
+If the calling class is not the class declaring the private field, a regular Lookup may not be able to access that field. Java 9 provides `MethodHandles.privateLookupIn` to create a Lookup with private access to the target class when module access conditions are met.
 
 ~~~java
 MethodHandles.Lookup privateLookup =
@@ -150,9 +150,9 @@ VarHandle handle = privateLookup.findVarHandle(
 );
 ~~~
 
-Với class ở module khác, module gọi cần đọc module đích và package chứa class đích phải được mở (opens) cho module gọi. Quyền truy cập còn phụ thuộc Lookup ban đầu có các access mode cần thiết.
+For a class in another module, the calling module must read the target module and the package containing the target class must be open (`opens`) to the calling module. Access permissions also depend on the original Lookup having the required access modes.
 
-Ví dụ khai báo module có thể mở package cho một module cụ thể:
+An example module declaration can open a package to a specific module:
 
 ~~~java
 module target.module {
@@ -160,29 +160,29 @@ module target.module {
 }
 ~~~
 
-Nếu ứng dụng chạy trên classpath hoặc các module không đặt giới hạn bổ sung, điều kiện có thể đơn giản hơn. Tuy vậy, không nên giả định privateLookupIn luôn thành công trong mọi môi trường.
+If the application runs on the classpath or modules do not impose additional restrictions, the requirements may be simpler. Even so, do not assume `privateLookupIn` will always succeed in every environment.
 
-Khi chỉ cần truy cập public member, ưu tiên Lookup phù hợp với quyền public. Chỉ mở package hoặc cấp quyền private khi kiến trúc thực sự cần truy cập thành viên đó.
+When only public member access is needed, prefer a Lookup suited for public permissions. Only open packages or grant private access when the architecture genuinely requires accessing those members.
 
-## 6. Tạo VarHandle cho phần tử mảng bằng arrayElementVarHandle
+## 6. Creating a VarHandle for array elements with arrayElementVarHandle
 
-MethodHandles.arrayElementVarHandle tạo VarHandle cho phần tử của một kiểu mảng:
+`MethodHandles.arrayElementVarHandle` creates a VarHandle for elements of an array type:
 
 ~~~java
 VarHandle arrayHandle =
     MethodHandles.arrayElementVarHandle(int[].class);
 ~~~
 
-Tham số là class của cả mảng, ví dụ int[].class hoặc String[].class, không phải class của phần tử riêng lẻ.
+The parameter is the `Class` of the entire array—such as `int[].class` or `String[].class`—not the class of an individual element.
 
-Với int[]:
+For `int[]`:
 
-- varType() là int.class.
-- coordinateTypes() gồm int[] và int.
-- Coordinate thứ nhất là mảng.
-- Coordinate thứ hai là chỉ số phần tử.
+- `varType()` is `int.class`.
+- `coordinateTypes()` consists of `int[]` and `int`.
+- The first coordinate is the array.
+- The second coordinate is the element index.
 
-Đọc và ghi:
+Reading and writing:
 
 ~~~java
 int[] numbers = {10, 20, 30};
@@ -191,9 +191,9 @@ int second = (int) arrayHandle.get(numbers, 1);
 arrayHandle.set(numbers, 1, 99);
 ~~~
 
-Sau khi ghi, numbers[1] có giá trị 99.
+After writing, `numbers[1]` holds the value `99`.
 
-Với mảng reference, kiểu phần tử được lấy từ component type:
+For a reference array, the element type is derived from the component type:
 
 ~~~java
 VarHandle namesHandle =
@@ -204,47 +204,47 @@ namesHandle.set(names, 0, "Chi");
 String firstName = (String) namesHandle.get(names, 0);
 ~~~
 
-Mảng vẫn tuân theo kiểm tra kiểu và giới hạn chỉ số thông thường. Truyền null, chỉ số ngoài phạm vi hoặc giá trị không tương thích với kiểu phần tử có thể gây NullPointerException, IndexOutOfBoundsException hoặc ClassCastException/ArrayStoreException tùy thao tác.
+Arrays still obey standard type checking and bounds checking. Passing `null`, an out-of-bounds index, or a value incompatible with the element type can throw `NullPointerException`, `IndexOutOfBoundsException`, or `ClassCastException`/`ArrayStoreException` depending on the operation.
 
-arrayElementVarHandle là factory độc lập; không cần Lookup để tạo handle cho phần tử mảng.
+`arrayElementVarHandle` is a standalone factory; no Lookup is needed to create a handle for array elements.
 
-## 7. Kiểm tra kiểu và coordinate của VarHandle
+## 7. Checking the type and coordinates of a VarHandle
 
-VarHandle chứa thông tin về kiểu biến và các coordinate cần thiết để xác định vị trí biến.
+A VarHandle holds information about the variable type and the coordinates needed to locate the variable.
 
-Hai phương thức hữu ích:
+Two useful methods:
 
 ~~~java
 Class<?> variableType = handle.varType();
 List<Class<?>> coordinates = handle.coordinateTypes();
 ~~~
 
-Ví dụ:
+Examples:
 
-- Instance field Counter.value: varType là int, coordinate là Counter.
-- Static field Settings.total: varType là long, không có coordinate.
-- Phần tử int[]: varType là int, coordinate lần lượt là int[] và int.
+- Instance field `Counter.value`: `varType` is `int`, coordinate is `Counter`.
+- Static field `Settings.total`: `varType` is `long`, no coordinates.
+- Element of `int[]`: `varType` is `int`, coordinates are `int[]` and `int` respectively.
 
-Các phương thức này giúp kiểm tra handle khi xây dựng thư viện truy cập dữ liệu tổng quát. Tuy nhiên, không nên thay thế kiểm tra kiểu ở compile time bằng cách chỉ dựa vào metadata lúc chạy.
+These methods help validate handles when building generic data access libraries. However, do not replace compile-time type checking by relying solely on runtime metadata.
 
-Các lời gọi get/set là signature-polymorphic. Kiểu tại vị trí gọi cần tương thích với kiểu handle. Dùng sai kiểu có thể gây WrongMethodTypeException hoặc ClassCastException.
+`get`/`set` calls are signature-polymorphic. Types at the call site must be compatible with the handle's types. Using incompatible types can throw `WrongMethodTypeException` or `ClassCastException`.
 
-## 8. Access mode: đọc, ghi và thao tác nguyên tử
+## 8. Access modes: reading, writing, and atomic operations
 
-VarHandle cung cấp nhiều access mode. Mỗi mode quy định ngữ nghĩa truy cập và thứ tự bộ nhớ.
+VarHandle provides multiple access modes. Each mode defines access and memory ordering semantics.
 
-| Access mode | Ý nghĩa |
+| Access mode | Meaning |
 |---|---|
-| get / set | Đọc hoặc ghi plain |
-| getOpaque / setOpaque | Ngữ nghĩa opaque, bảo đảm nhất quán ở mức opaque |
-| getAcquire / setRelease | Acquire khi đọc và release khi ghi |
-| getVolatile / setVolatile | Ngữ nghĩa volatile |
-| compareAndSet | So sánh và cập nhật nguyên tử |
-| compareAndExchange | So sánh và trao đổi nguyên tử, trả về giá trị quan sát |
-| getAndSet | Đọc giá trị cũ và thay bằng giá trị mới một cách nguyên tử |
-| getAndAdd | Cộng một giá trị và trả về giá trị cũ một cách nguyên tử |
+| `get` / `set` | Plain read or write |
+| `getOpaque` / `setOpaque` | Opaque semantics, guaranteeing consistency at the opaque level |
+| `getAcquire` / `setRelease` | Acquire on read and release on write |
+| `getVolatile` / `setVolatile` | Volatile semantics |
+| `compareAndSet` | Atomic compare and update |
+| `compareAndExchange` | Atomic compare and exchange, returning the observed value |
+| `getAndSet` | Atomically reads the old value and replaces it with a new value |
+| `getAndAdd` | Atomically adds a value and returns the old value |
 
-Chọn mode theo yêu cầu đồng bộ:
+Choose a mode based on synchronization requirements:
 
 ~~~java
 handle.getVolatile(target);
@@ -253,9 +253,9 @@ handle.setVolatile(target, 20);
 boolean updated = handle.compareAndSet(target, 20, 30);
 ~~~
 
-get/set plain không tự tạo bảo đảm volatile. Nếu nhiều thread cùng truy cập và cần công bố dữ liệu hoặc phối hợp bộ nhớ, phải chọn mode thích hợp hoặc dùng cơ chế đồng bộ khác.
+Plain `get`/`set` does not automatically provide volatile guarantees. If multiple threads access the variable concurrently and data publication or memory coordination is required, choose an appropriate mode or use another synchronization mechanism.
 
-Không phải mọi access mode đều được hỗ trợ bởi mọi loại VarHandle. Có thể kiểm tra trước:
+Not every access mode is supported by every kind of VarHandle. You can check beforehand:
 
 ~~~java
 boolean supported = handle.isAccessModeSupported(
@@ -263,19 +263,19 @@ boolean supported = handle.isAccessModeSupported(
 );
 ~~~
 
-Nếu gọi mode không được hỗ trợ, VarHandle ném UnsupportedOperationException. Hãy kiểm tra hợp đồng và kiểu biến thay vì giả định mọi handle đều hỗ trợ mọi thao tác nguyên tử.
+If an unsupported mode is called, VarHandle throws `UnsupportedOperationException`. Check the contract and variable type rather than assuming every handle supports all atomic operations.
 
-## 9. compareAndSet và cập nhật nguyên tử
+## 9. compareAndSet and atomic updates
 
-compareAndSet(expected, newValue) chỉ cập nhật nếu giá trị hiện tại bằng expected. Việc so sánh và ghi được thực hiện nguyên tử:
+`compareAndSet(expected, newValue)` updates only if the current value equals `expected`. The comparison and write are performed atomically:
 
 ~~~java
 boolean success = handle.compareAndSet(target, 10, 11);
 ~~~
 
-Nếu giá trị hiện tại là 10, thao tác ghi 11 và trả về true. Nếu giá trị đã thay đổi, thao tác không ghi và trả về false.
+If the current value is `10`, the operation writes `11` and returns `true`. If the value has changed, the operation does not write and returns `false`.
 
-Với mảng:
+With an array:
 
 ~~~java
 int[] values = {1, 2, 3};
@@ -285,15 +285,15 @@ VarHandle elements =
 boolean success = elements.compareAndSet(values, 1, 2, 20);
 ~~~
 
-Nếu values[1] đang là 2, nó được cập nhật thành 20.
+If `values[1]` is currently `2`, it is updated to `20`.
 
-compareAndSet thường là nền tảng cho vòng lặp cập nhật không khóa (lock-free), nhưng một lời gọi CAS không tự bảo đảm toàn bộ thuật toán lock-free. Cần xem xét contention, retry, ABA problem và tính đúng đắn của trạng thái.
+`compareAndSet` is often the building block for lock-free update loops, but a single CAS call does not by itself guarantee an entire lock-free algorithm. You must consider contention, retries, the ABA problem, and state correctness.
 
-Nếu chỉ cập nhật một biến số nguyên, AtomicInteger có thể đơn giản hơn. VarHandle phù hợp khi cần nhiều memory mode, thao tác trực tiếp trên field/array hoặc tích hợp vào cấu trúc dữ liệu riêng.
+If you only need to update a single integer variable, `AtomicInteger` may be simpler. VarHandle fits when multiple memory modes, direct operations on fields/arrays, or integration into custom data structures are needed.
 
-## 10. Tạo handle cho các kiểu mảng khác
+## 10. Creating handles for other array types
 
-arrayElementVarHandle hỗ trợ cả mảng primitive và mảng reference:
+`arrayElementVarHandle` supports both primitive arrays and reference arrays:
 
 ~~~java
 VarHandle ints = MethodHandles.arrayElementVarHandle(int[].class);
@@ -303,17 +303,17 @@ VarHandle strings = MethodHandles.arrayElementVarHandle(String[].class);
 VarHandle objects = MethodHandles.arrayElementVarHandle(Object[].class);
 ~~~
 
-Kiểu mảng quyết định kiểu biến mà handle thao tác. Ví dụ long[] có varType là long, còn String[] có varType là String.
+The array type determines the variable type on which the handle operates. For example, `long[]` has a `varType` of `long`, whereas `String[]` has a `varType` of `String`.
 
-Với mảng nhiều chiều, một handle phần tử của String[][] thao tác một phần tử thuộc kiểu String[] tại một chỉ số của mảng ngoài. Muốn truy cập phần tử String bên trong, cần lấy mảng con rồi dùng handle tương ứng cho String[].
+For multidimensional arrays, an element handle for `String[][]` operates on an element of type `String[]` at an index of the outer array. To access an inner `String` element, first retrieve the subarray and then use a corresponding handle for `String[]`.
 
-Không truyền int.class thay cho int[].class. Factory cần kiểu array class để xác định chính xác kiểu phần tử và coordinate.
+Do not pass `int.class` instead of `int[].class`. The factory requires the array class type to accurately determine the element type and coordinates.
 
-## 11. Ví dụ hoàn chỉnh: Lookup, static field và arrayElementVarHandle
+## 11. Complete example: Lookup, static field, and arrayElementVarHandle
 
-Ví dụ dùng Lookup tạo handle cho trường private instance và trường private static của class hiện tại; đồng thời tạo handle cho phần tử int[].
+This example uses `Lookup` to create handles for a private instance field and a private static field of the current class, as well as a handle for `int[]` elements.
 
-**Tệp VarHandleCreationDemo.java:**
+**File `VarHandleCreationDemo.java`:**
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -358,7 +358,7 @@ public class VarHandleCreationDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all VarHandleCreationDemo.java
@@ -379,43 +379,43 @@ array coordinates: 2
 array var type: int
 ~~~
 
-Ví dụ cho thấy ba loại handle có cách truyền coordinate khác nhau. Instance field nhận object, static field không nhận object, còn array element nhận cả mảng và chỉ số.
+The example shows that the three handle types accept coordinates differently. The instance field takes an object, the static field takes no object, and the array element takes both the array and the index.
 
-Lệnh compareAndSet cập nhật giá trị chỉ khi giá trị hiện tại khớp expected. coordinateTypes() và varType() cho biết cấu trúc kiểu của handle.
+The `compareAndSet` call updates the value only when the current value matches the expected value. `coordinateTypes()` and `varType()` expose the handle's type structure.
 
-## 12. Lỗi thường gặp
+## 12. Common mistakes
 
-- **Truyền sai kiểu vào findVarHandle:** tên trường và kiểu class phải khớp chính xác; kiểu sai có thể dẫn đến NoSuchFieldException.
-- **Dùng Lookup không đủ quyền:** truy cập private có thể ném IllegalAccessException. Tạo Lookup đúng ngữ cảnh và kiểm tra quy tắc module.
-- **Nhầm lookup.in với cấp quyền private:** in() không tự cấp thêm quyền truy cập.
-- **Dùng publicLookup cho private field:** publicLookup chỉ có quyền truy cập public.
-- **Dùng arrayElementVarHandle(int.class):** phải truyền array class như int[].class.
-- **Bỏ coordinate:** instance field cần receiver; array element cần mảng và index; static field không cần receiver.
-- **Dùng sai kiểu primitive:** lời gọi signature-polymorphic cần kiểu tương thích, nếu không có thể ném WrongMethodTypeException.
-- **Giả định mọi access mode đều được hỗ trợ:** kiểm tra isAccessModeSupported khi cần.
-- **Dùng get/set plain cho dữ liệu chia sẻ mà cần đồng bộ:** chọn volatile, acquire/release hoặc atomic mode theo mô hình bộ nhớ.
-- **Coi get rồi set là một thao tác nguyên tử:** nếu cần cập nhật có điều kiện, dùng compareAndSet hoặc access mode nguyên tử phù hợp.
-- **Quên giới hạn mảng:** array handle vẫn kiểm tra null và index như truy cập mảng thông thường.
-- **Coi VarHandle là cơ chế tự khóa:** VarHandle cung cấp access mode; nó không tự khóa toàn bộ đoạn code hoặc thuật toán.
+- **Passing the wrong type to `findVarHandle`:** the field name and `Class` type must match exactly; a wrong type can result in `NoSuchFieldException`.
+- **Using a Lookup with insufficient privileges:** private access can throw `IllegalAccessException`. Create the Lookup in the proper context and verify module rules.
+- **Confusing `lookup.in` with granting private access:** `in()` does not automatically grant additional access privileges.
+- **Using `publicLookup` for a private field:** `publicLookup` only has public access permissions.
+- **Using `arrayElementVarHandle(int.class)`:** an array class such as `int[].class` must be passed.
+- **Omitting coordinates:** instance fields require a receiver; array elements require an array and an index; static fields require no receiver.
+- **Using the wrong primitive type:** signature-polymorphic calls require compatible types, otherwise `WrongMethodTypeException` may be thrown.
+- **Assuming all access modes are supported:** check `isAccessModeSupported` when needed.
+- **Using plain `get`/`set` for shared data requiring synchronization:** choose `volatile`, acquire/release, or atomic modes according to the memory model.
+- **Treating `get` followed by `set` as atomic:** when conditional updates are needed, use `compareAndSet` or an appropriate atomic access mode.
+- **Forgetting array bounds:** array handles still perform null and index checks like regular array access.
+- **Treating VarHandle as an automatic locking mechanism:** VarHandle provides access modes; it does not automatically lock an entire block of code or algorithm.
 
-## 13. Chọn API theo nhu cầu
+## 13. Choosing the right API for your needs
 
-| Nhu cầu | API |
+| Need | API |
 |---|---|
-| Tạo handle cho instance field | Lookup.findVarHandle |
-| Tạo handle cho static field | Lookup.findStaticVarHandle |
-| Tạo handle cho phần tử mảng | MethodHandles.arrayElementVarHandle |
-| Tạo Lookup theo class hiện tại | MethodHandles.lookup |
-| Chỉ tra cứu thành viên public | MethodHandles.publicLookup |
-| Xin quyền private cho class đích | MethodHandles.privateLookupIn |
-| Xem kiểu biến | VarHandle.varType |
-| Xem coordinate | VarHandle.coordinateTypes |
-| Kiểm tra access mode | VarHandle.isAccessModeSupported |
-| Đọc/ghi plain | get / set |
-| Đọc/ghi volatile | getVolatile / setVolatile |
-| Cập nhật có điều kiện nguyên tử | compareAndSet |
-| Cập nhật số nguyên tử | getAndAdd |
+| Create a handle for an instance field | `Lookup.findVarHandle` |
+| Create a handle for a static field | `Lookup.findStaticVarHandle` |
+| Create a handle for an array element | `MethodHandles.arrayElementVarHandle` |
+| Create a Lookup for the current class | `MethodHandles.lookup` |
+| Look up public members only | `MethodHandles.publicLookup` |
+| Request private access for a target class | `MethodHandles.privateLookupIn` |
+| Inspect the variable type | `VarHandle.varType` |
+| Inspect coordinates | `VarHandle.coordinateTypes` |
+| Check access mode support | `VarHandle.isAccessModeSupported` |
+| Plain read/write | `get` / `set` |
+| Volatile read/write | `getVolatile` / `setVolatile` |
+| Atomic conditional update | `compareAndSet` |
+| Atomic numeric update | `getAndAdd` |
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-VarHandle là API chuẩn từ Java 9 để truy cập field và phần tử mảng với các access mode có ngữ nghĩa bộ nhớ rõ ràng. Dùng MethodHandles.lookup() để lấy Lookup theo quyền của class gọi, findVarHandle cho instance field và findStaticVarHandle cho static field. Dùng MethodHandles.arrayElementVarHandle(int[].class) để tạo handle cho phần tử mảng; coordinate của nó là mảng và chỉ số. Kiểm tra quyền truy cập, kiểu và access mode được hỗ trợ. get/set plain không thay thế volatile hoặc thao tác nguyên tử; dùng compareAndSet hay mode phù hợp khi cần cập nhật an toàn giữa nhiều thread.
+VarHandle is the standard API since Java 9 for accessing fields and array elements using access modes with well-defined memory semantics. Use `MethodHandles.lookup()` to obtain a Lookup with the calling class's privileges, `findVarHandle` for instance fields, and `findStaticVarHandle` for static fields. Use `MethodHandles.arrayElementVarHandle(int[].class)` to create a handle for array elements; its coordinates are the array and the index. Always verify access permissions, types, and supported access modes. Plain `get`/`set` does not replace `volatile` or atomic operations; use `compareAndSet` or an appropriate mode when safe updates across multiple threads are required.

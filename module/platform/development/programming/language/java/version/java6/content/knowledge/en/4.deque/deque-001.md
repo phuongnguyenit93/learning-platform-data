@@ -1,34 +1,34 @@
-# Hàng đợi hai đầu và quan hệ Queue, Deque
+# Double-Ended Queues and the Queue, Deque Relationship
 
-## 1. Hàng đợi hai đầu là gì?
+## 1. What Is a Double-Ended Queue?
 
-Hàng đợi hai đầu, hay **deque** (double-ended queue), là một dãy phần tử cho phép thêm, lấy và xem phần tử ở cả hai đầu. Trong tên phương thức Java, hai đầu được gọi là `First` và `Last`.
+A double-ended queue, or **deque**, is a sequence of elements that supports inserting, removing, and inspecting elements at both ends. In Java method names, the two ends are called `First` and `Last`.
 
-Hãy vẽ một deque đang chứa ba yêu cầu:
+Suppose we draw a deque currently holding three requests:
 
 ```text
-đầu trước (First / head)                 đầu sau (Last / tail)
+front end (First / head)                 back end (Last / tail)
             |                                     |
             v                                     v
           [ A ] -------- [ B ] -------- [ C ]
 ```
 
-Ta có thể thêm một phần tử trước A, thêm sau C, lấy A hoặc lấy C. Không cần biết vị trí bên trong của B để thao tác với hai đầu.
+We can add an element before A, add one after C, remove A, or remove C. We do not need to know the internal position of B in order to operate on the two ends.
 
-Điểm cốt lõi là **khả năng truy cập hai đầu**, không phải một thứ tự xử lý duy nhất. Khi thêm cuối và lấy đầu, deque vận hành như hàng đợi FIFO. Khi thêm đầu và lấy đầu, nó vận hành như ngăn xếp LIFO.
+The core point is **two-ended access**, not a single processing order. When adding at the back and removing from the front, a deque operates as a FIFO queue. When adding at the front and removing from the front, it operates as a LIFO stack.
 
-- FIFO (First In, First Out): vào trước, ra trước.
-- LIFO (Last In, First Out): vào sau, ra trước.
+- FIFO (First In, First Out): first in, first out.
+- LIFO (Last In, First Out): last in, first out.
 
-Ví dụ, xử lý hồ sơ theo thứ tự tiếp nhận thường cần FIFO. Lưu các bước để quay lui thường cần LIFO. Cả hai đều có thể dùng `Deque`, nhưng phải chọn đúng cặp thao tác.
+For example, processing records in the order they were received usually requires FIFO. Saving steps for backtracking usually requires LIFO. Both can use `Deque`, but the right pair of operations must be chosen.
 
-Bài dùng các API vẫn được áp dụng trên Java hiện đại; ví dụ hoàn chỉnh chạy với JDK 17 trở lên. `Deque` có từ Java 6, còn cách sử dụng trong bài không yêu cầu môi trường Java 6.
+This article uses APIs that still apply in modern Java; the complete example runs on JDK 17 or later. `Deque` has existed since Java 6, and using the material in this article does not require a Java 6 environment.
 
-## 2. Queue và Deque liên hệ như thế nào?
+## 2. How Are Queue and Deque Related?
 
-Trong Java, `Queue<E>` mô tả một tập hợp phần tử chờ được xử lý, với các thao tác thêm, lấy và xem phần tử kế tiếp. `Deque<E>` kế thừa `Queue<E>` và bổ sung cách thao tác rõ ràng ở cả hai đầu.
+In Java, `Queue<E>` describes a collection of elements waiting to be processed, with operations to insert, remove, and inspect the next element. `Deque<E>` extends `Queue<E>` and adds explicit ways to operate at both ends.
 
-Quan hệ liên quan đến bài có thể hình dung như sau; sơ đồ này không liệt kê toàn bộ hệ thống kiểu:
+The relationships relevant to this article can be pictured as follows; this diagram does not list the entire type hierarchy:
 
 ```text
 Collection<E>
@@ -40,108 +40,108 @@ Collection<E>
   Deque<E>
      ^
      |
-ArrayDeque<E> là một lớp triển khai
+ArrayDeque<E> is an implementation class
 ```
 
-Vì vậy:
+Therefore:
 
-- Một đối tượng triển khai `Deque` cũng có thể được sử dụng qua biến kiểu `Queue`.
-- Một đối tượng triển khai `Queue` chưa chắc có khả năng của `Deque`.
-- `Queue` và `Deque` là giao diện; `ArrayDeque` là một lựa chọn triển khai cụ thể.
+- An object that implements `Deque` can also be used through a variable of type `Queue`.
+- An object that implements `Queue` does not necessarily have the capabilities of `Deque`.
+- `Queue` and `Deque` are interfaces; `ArrayDeque` is a concrete implementation choice.
 
-Đoạn sau là minh họa về kiểu tham chiếu, có thể đặt trong một phương thức sau khi import các kiểu tương ứng:
+The following snippet illustrates reference types and can be placed inside a method after importing the corresponding types:
 
 ```java
 Deque<String> deque = new ArrayDeque<>();
 Queue<String> queue = deque;
 ```
 
-Hai biến cùng trỏ tới **một đối tượng**. Dòng gán không sao chép dữ liệu, không tạo hàng đợi thứ hai và không đổi lớp triển khai.
+Both variables point to **one object**. The assignment line does not copy data, does not create a second queue, and does not change the implementation class.
 
-Qua biến `queue`, mã nguồn có thể gọi `offer`, `poll`, `peek`. Qua biến `deque`, mã nguồn còn có thể chọn `offerFirst`, `offerLast`, `pollFirst`, `pollLast`.
+Through the `queue` variable, code can call `offer`, `poll`, `peek`. Through the `deque` variable, code can also choose `offerFirst`, `offerLast`, `pollFirst`, `pollLast`.
 
-Chiều ngược lại không tự động hợp lệ:
+The reverse direction is not automatically valid:
 
 ```java
 Queue<String> queue = new PriorityQueue<>();
-// Deque<String> deque = queue; // Không biên dịch: Queue không phải kiểu con của Deque.
+// Deque<String> deque = queue; // Does not compile: Queue is not a subtype of Deque.
 ```
 
-Không nên ép kiểu để “thêm” khả năng hai đầu cho một đối tượng. Nếu đối tượng thực tế không triển khai `Deque`, phép ép kiểu không tạo khả năng đó và có thể gây `ClassCastException`.
+Do not cast to "add" double-ended capability to an object. If the actual object does not implement `Deque`, casting does not create that capability and can cause a `ClassCastException`.
 
-Khi thiết kế một phương thức, dùng kiểu `Queue` nếu nó chỉ cần hợp đồng thêm và xử lý phần tử kế tiếp; dùng `Deque` nếu nó thực sự cần chọn một trong hai đầu. Nếu ca sử dụng yêu cầu FIFO, hãy ghi rõ yêu cầu thứ tự và chọn triển khai phù hợp, vì riêng tên giao diện `Queue` chưa đủ bảo đảm FIFO. [Hợp đồng Queue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Queue.html)
+When designing a method, use the `Queue` type if it only needs the contract for inserting and processing the next element; use `Deque` if it genuinely needs to choose between the two ends. If the use case requires FIFO, explicitly document the ordering requirement and pick a suitable implementation, because the `Queue` interface name alone is not enough to guarantee FIFO. [Queue Contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Queue.html)
 
-## 3. Queue không luôn có nghĩa là FIFO
+## 3. Queue Does Not Always Mean FIFO
 
-“Hàng đợi” trong cách nói thông thường thường gợi ý người đến trước được phục vụ trước. Giao diện `Queue` rộng hơn ý tưởng ấy: phần tử được lấy ra phụ thuộc chính sách sắp thứ tự của triển khai.
+"Queue" in everyday speech often suggests first come, first served. The `Queue` interface is broader than that idea: which element is removed depends on the implementation's ordering policy.
 
-Ví dụ:
+For example:
 
-| Cách sử dụng | Phần tử được lấy tiếp theo |
+| Usage | Next element removed |
 | --- | --- |
-| `ArrayDeque`, chỉ thêm cuối và lấy đầu | Phần tử được thêm sớm nhất còn lại |
-| `PriorityQueue` theo thứ tự tự nhiên của chuỗi | Chuỗi nhỏ nhất theo thứ tự so sánh |
-| `Deque` dùng `push` và `pop` | Phần tử được đẩy vào gần nhất |
+| `ArrayDeque`, adding only at the back and removing from the front | Earliest remaining element added |
+| `PriorityQueue` with natural ordering of strings | Smallest string according to comparison order |
+| `Deque` using `push` and `pop` | Most recently pushed element |
 
-Với `PriorityQueue<String>` chứa B rồi A, hai lần `poll()` trả A rồi B. Nó vẫn là một `Queue`, nhưng không xử lý theo thứ tự thêm. Thứ tự ưu tiên do thứ tự tự nhiên hoặc `Comparator` quyết định; khi các phần tử có cùng mức ưu tiên, không nên suy ra thứ tự đến trước. Cũng không dùng thứ tự duyệt của iterator để kết luận thứ tự lấy ra. [Tài liệu PriorityQueue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/PriorityQueue.html)
+With a `PriorityQueue<String>` containing B then A, two `poll()` calls return A then B. It is still a `Queue`, yet it does not process in insertion order. Priority order is determined by natural ordering or a `Comparator`; when elements have equal priority, you should not infer arrival order. Nor should you use iterator traversal order to conclude removal order. [PriorityQueue Documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/PriorityQueue.html)
 
-Cần phân biệt hai câu hỏi:
+Two questions need to be kept separate:
 
-1. Giao diện cho phép gọi thao tác gì?
-2. Triển khai và cách sử dụng quyết định phần tử nào được lấy ra?
+1. Which operations does the interface allow calling?
+2. Which element does the implementation and usage pattern choose to remove?
 
-Đối với deque, cách gọi phương thức cũng rất quan trọng. Nếu một thành phần liên tục thêm cuối nhưng thành phần khác thỉnh thoảng chèn đầu, thứ tự xử lý chung sẽ khác FIFO theo thời điểm tiếp nhận ban đầu.
+For a deque, how methods are called matters a great deal. If one component continually adds at the back while another occasionally inserts at the front, the overall processing order will differ from FIFO based on initial arrival time.
 
-## 4. Ba thao tác, hai đầu, hai cách báo thất bại
+## 4. Three Operations, Two Ends, Two Ways to Report Failure
 
-Để đọc API `Deque`, hãy phân loại theo ba hành động:
+To read the `Deque` API, categorize by three actions:
 
-- **Thêm:** đưa phần tử vào.
-- **Lấy:** trả về phần tử và xóa nó khỏi deque.
-- **Xem:** trả về phần tử nhưng giữ nguyên deque.
+- **Insert:** put an element in.
+- **Remove:** return the element and delete it from the deque.
+- **Examine:** return the element while leaving the deque unchanged.
 
-Mỗi hành động có phiên bản cho đầu trước và đầu sau. Ngoài ra, API có hai cách báo một số tình huống không thực hiện được.
+Each action has a version for the front end and the back end. In addition, the API has two ways to report certain situations where an operation cannot be performed.
 
-| Hành động | Đầu trước: báo bằng ngoại lệ | Đầu trước: giá trị đặc biệt | Đầu sau: báo bằng ngoại lệ | Đầu sau: giá trị đặc biệt |
+| Action | Front: throws exception | Front: special value | Back: throws exception | Back: special value |
 | --- | --- | --- | --- | --- |
-| Thêm | `addFirst(e)` | `offerFirst(e)` | `addLast(e)` | `offerLast(e)` |
-| Lấy | `removeFirst()` | `pollFirst()` | `removeLast()` | `pollLast()` |
-| Xem | `getFirst()` | `peekFirst()` | `getLast()` | `peekLast()` |
+| Insert | `addFirst(e)` | `offerFirst(e)` | `addLast(e)` | `offerLast(e)` |
+| Remove | `removeFirst()` | `pollFirst()` | `removeLast()` | `pollLast()` |
+| Examine | `getFirst()` | `peekFirst()` | `getLast()` | `peekLast()` |
 
-Với thao tác lấy hoặc xem khi deque rỗng:
+For remove or examine operations when the deque is empty:
 
-- `removeFirst`, `removeLast`, `getFirst`, `getLast` ném `NoSuchElementException`.
-- `pollFirst`, `pollLast`, `peekFirst`, `peekLast` trả `null`.
+- `removeFirst`, `removeLast`, `getFirst`, `getLast` throw `NoSuchElementException`.
+- `pollFirst`, `pollLast`, `peekFirst`, `peekLast` return `null`.
 
-Với deque có giới hạn sức chứa, dạng `offer...` có thể trả `false` nếu không còn chỗ, còn dạng `add...` báo thất bại do đầy bằng ngoại lệ. Điều này không có nghĩa `offer...` biến mọi lỗi thành `false`: đầu vào không hợp lệ, chẳng hạn `null` trong một triển khai cấm `null`, vẫn có thể gây ngoại lệ. [Các nhóm phương thức Deque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html)
+For capacity-bounded deques, the `offer...` forms can return `false` if there is no room left, whereas the `add...` forms report failure due to being full by throwing an exception. This does not mean `offer...` turns every error into `false`: invalid input, such as `null` in an implementation that forbids `null`, can still throw an exception. [Deque Method Groups](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html)
 
-### Chọn giữa poll và remove theo ý nghĩa của tình huống rỗng
+### Choosing Between poll and remove Based on What Empty Means
 
-Nếu “chưa có việc” là trạng thái bình thường, `pollFirst()` giúp mã xử lý trực tiếp:
+If "no work yet" is a normal state, `pollFirst()` lets the code handle it directly:
 
 ```java
-// Minh họa trong phương thức; pending là Deque<String> không chứa null.
+// Illustration inside a method; pending is a Deque<String> that does not contain null.
 String next = pending.pollFirst();
 if (next != null) {
     System.out.println(next);
 }
 ```
 
-Nếu thuật toán có một điều kiện đã bảo đảm phải tồn tại phần tử, `removeFirst()` có thể thể hiện yêu cầu đó; ngoại lệ giúp phát hiện khi điều kiện bị vi phạm.
+If an algorithm has a condition that already guarantees an element must exist, `removeFirst()` can express that requirement; the exception helps detect when the condition is violated.
 
-Không nên bắt `NoSuchElementException` rồi bỏ qua một cách máy móc. Trước hết cần xác định rỗng là trạng thái hợp lệ hay lỗi trong giả định của chương trình.
+Do not catch `NoSuchElementException` and ignore it mechanically. First determine whether being empty is a valid state or a bug in the program's assumptions.
 
-### Xem không phải là lấy
+### Examining Is Not Removing
 
-Sau `peekFirst()`, phần tử vẫn còn ở đầu. Nếu dùng `peekFirst()` trong vòng lặp nhưng không có thao tác xóa hoặc thay đổi điều kiện, chương trình có thể xử lý lặp mãi cùng một phần tử.
+After `peekFirst()`, the element remains at the front. If `peekFirst()` is used in a loop without removing anything or changing the condition, the program can process the exact same element forever.
 
-Ngược lại, `pollFirst()` vừa trả phần tử vừa xóa nó. Khi ca sử dụng muốn tiếp tục giữ phần tử cho một bước khác, không nên dùng thao tác lấy rồi giả định dữ liệu vẫn còn nguyên.
+Conversely, `pollFirst()` both returns the element and removes it. When a use case wants to keep the element around for another step, do not use a remove operation and assume the data is still intact.
 
-## 5. Các phương thức Queue được ánh xạ vào Deque ra sao?
+## 5. How Are Queue Methods Mapped onto Deque?
 
-Khi một đối tượng được dùng như `Deque`, các thao tác thừa hưởng từ `Queue` có ý nghĩa cụ thể:
+When an object is used as a `Deque`, the operations inherited from `Queue` have specific meanings:
 
-| Phương thức Queue | Tương ứng trong Deque |
+| Queue method | Equivalent in Deque |
 | --- | --- |
 | `add(e)` | `addLast(e)` |
 | `offer(e)` | `offerLast(e)` |
@@ -150,74 +150,74 @@ Khi một đối tượng được dùng như `Deque`, các thao tác thừa hư
 | `element()` | `getFirst()` |
 | `peek()` | `peekFirst()` |
 
-Vì vậy, với cùng một đối tượng deque, `offer(e)` đưa phần tử vào cuối, còn `poll()` lấy phần tử ở đầu. Đây là cách sử dụng FIFO thông thường.
+Therefore, on the same deque object, `offer(e)` puts the element at the back, while `poll()` takes the element from the front. This is standard FIFO usage.
 
-Cần đọc đúng chữ ký phương thức. `remove()` không có đối số là thao tác lấy đầu. `remove(Object)` có đối số tìm và xóa một phần tử bằng giá trị, trả về `boolean`; nó không phải thao tác lấy đầu và cũng không phải xóa theo chỉ số.
+Read method signatures carefully. `remove()` with no arguments is the front-removal operation. `remove(Object)` with an argument searches for and deletes an element by value, returning `boolean`; it is neither a front-removal operation nor removal by index.
 
-Ví dụ minh họa trong một phương thức:
+Illustrative example inside a method:
 
 ```java
 Queue<Integer> numbers = new ArrayDeque<>();
 numbers.offer(10);
 numbers.offer(20);
 
-boolean removed = numbers.remove(20); // Xóa giá trị Integer 20.
-Integer head = numbers.remove();      // Lấy giá trị đầu là 10.
+boolean removed = numbers.remove(20); // Removes Integer value 20.
+Integer head = numbers.remove();      // Removes head value 10.
 ```
 
-Sự khác nhau này dễ bị bỏ qua khi đã quen với `List`. Deque không cung cấp `get(index)` để truy cập theo vị trí; nó phù hợp khi thuật toán tập trung vào hai đầu.
+This difference is easy to overlook when used to `List`. `Deque` does not provide `get(index)` for positional access; it fits algorithms centered on the two ends.
 
-## 6. Tạo FIFO và LIFO bằng cách chọn đúng đầu
+## 6. Creating FIFO and LIFO by Choosing the Right Ends
 
-### FIFO: thêm cuối, lấy đầu
+### FIFO: Insert at the Back, Remove from the Front
 
-Giả sử lần lượt tiếp nhận A, B và C:
+Suppose A, B, and C arrive in turn:
 
 ```text
 offerLast(A): [ A ]
 offerLast(B): [ A, B ]
 offerLast(C): [ A, B, C ]
 
-pollFirst():  A, còn [ B, C ]
-pollFirst():  B, còn [ C ]
-pollFirst():  C, còn [ ]
+pollFirst():  A, remaining [ B, C ]
+pollFirst():  B, remaining [ C ]
+pollFirst():  C, remaining [ ]
 ```
 
-Tên phương thức chỉ rõ ý định. Nếu mã nguồn chỉ cần hàng đợi, cặp `offer` và `poll` trên một `ArrayDeque` cũng có cùng tác dụng.
+The method names make the intent explicit. If code only needs a queue, the pair `offer` and `poll` on an `ArrayDeque` has the same effect.
 
-Ứng dụng điển hình là một danh sách việc đang chờ trong một tiến trình, nơi chính sách yêu cầu xử lý theo thứ tự thêm và không có thành phần khác thay đổi đầu trước.
+A typical application is a pending-work list within a single process, where policy requires processing in arrival order and no other component modifies the front end.
 
-### LIFO: thêm đầu, lấy đầu
+### LIFO: Insert at the Front, Remove from the Front
 
-Đối với ngăn xếp, phần tử mới nhất phải được lấy trước:
+For a stack, the newest element must be taken first:
 
 ```text
 push(A): [ A ]
 push(B): [ B, A ]
 push(C): [ C, B, A ]
 
-pop():   C, còn [ B, A ]
-pop():   B, còn [ A ]
-pop():   A, còn [ ]
+pop():   C, remaining [ B, A ]
+pop():   B, remaining [ A ]
+pop():   A, remaining [ ]
 ```
 
-Trong `Deque`, `push(e)` tương ứng với thêm đầu và `pop()` tương ứng với lấy đầu theo dạng ném ngoại lệ nếu rỗng. `peek()` xem phần tử ở đầu mà không xóa.
+In `Deque`, `push(e)` corresponds to inserting at the front and `pop()` corresponds to removing from the front using the form that throws an exception if empty. `peek()` inspects the front element without removing it.
 
-LIFO hữu ích với trạng thái cần quay lui theo thứ tự ngược. Chẳng hạn, nếu đã thực hiện bước A rồi bước B, thao tác quay lui thường phải hoàn tác B trước A. Tuy nhiên, chính nghiệp vụ phải định nghĩa cách hoàn tác; deque chỉ giữ thứ tự các bước.
+LIFO is useful for state that needs to backtrack in reverse order. For example, if step A was performed and then step B, backtracking usually must undo B before A. However, the business logic itself must define how to undo; the deque only holds the order of steps.
 
-Một deque cũng có thể tạo LIFO bằng thêm cuối và lấy cuối. Nên chọn một quy ước rõ ràng và dùng nhất quán trong cùng thuật toán, thay vì trộn các cặp phương thức làm người đọc phải suy luận lại đầu nào là “đỉnh”.
+A deque can also implement LIFO by inserting at the back and removing from the back. Pick one clear convention and use it consistently within the same algorithm, rather than mixing method pairs and forcing readers to re-deduce which end is the "top".
 
-### Thêm đầu không tạo ra một hàng đợi ưu tiên tổng quát
+### Inserting at the Front Does Not Create a General Priority Queue
 
-Chèn một yêu cầu khẩn cấp bằng `offerFirst` có thể đáp ứng một quy tắc đơn giản. Nhưng nếu cần sắp nhiều mức ưu tiên, quy tắc xử lý khi bằng mức, hoặc chống bỏ đói việc thường, phải thiết kế chính sách riêng.
+Inserting an urgent request with `offerFirst` can satisfy a simple rule. But if you need multiple priority levels, tie-breaking rules, or starvation prevention for normal work, you must design a dedicated policy.
 
-Deque không tự so sánh độ ưu tiên. Hơn nữa, nếu liên tục chèn các việc khẩn cấp mới vào đầu, việc khẩn cấp được chèn gần nhất sẽ đứng trước việc khẩn cấp đã có. Đó có thể không phải thứ tự nghiệp vụ mong muốn.
+`Deque` does not compare priorities on its own. Moreover, if new urgent tasks are repeatedly inserted at the front, the most recently inserted urgent task will sit ahead of earlier urgent tasks. That may not be the desired business order.
 
-## 7. Chương trình hoàn chỉnh: FIFO, LIFO và hai tham chiếu
+## 7. Complete Program: FIFO, LIFO, and Two References
 
-Ví dụ sau dùng `ArrayDeque` để minh họa hai đầu. Một phần nhỏ dùng `PriorityQueue` nhằm kiểm chứng rằng `Queue` không đồng nghĩa FIFO.
+The following example uses `ArrayDeque` to demonstrate both ends. A small part uses `PriorityQueue` to verify that `Queue` is not synonymous with FIFO.
 
-Lưu tệp `QueueDequeDemo.java`:
+Save the file as `QueueDequeDemo.java`:
 
 ```java
 import java.util.ArrayDeque;
@@ -263,7 +263,7 @@ public class QueueDequeDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac --release 17 QueueDequeDemo.java
@@ -284,95 +284,95 @@ priority=A,B
 emptyRemove=NoSuchElementException
 ```
 
-### Giải thích từng nhóm kết quả
+### Explaining Each Group of Output
 
-**`fifoPeek=A` và `fifoSize=2`:** xem đầu không xóa A nên kích thước vẫn là 2.
+**`fifoPeek=A` and `fifoSize=2`:** examining the front does not remove A, so the size remains 2.
 
-**`fifo=A,B`:** thêm A rồi B ở cuối và lấy ở đầu giữ thứ tự vào trước, ra trước. Sau hai lần lấy, deque rỗng.
+**`fifo=A,B`:** inserting A then B at the back and removing from the front preserves first-in, first-out order. After two removals, the deque is empty.
 
-**`fifoEmpty=null`:** `pollFirst()` trên deque rỗng không ném ngoại lệ.
+**`fifoEmpty=null`:** `pollFirst()` on an empty deque does not throw an exception.
 
-**`lifo=B,A`:** `push` đưa cả hai phần tử vào đầu; B vào sau nên được `pop` trước.
+**`lifo=B,A`:** `push` puts both elements at the front; B arrived later so it is removed by `pop` first.
 
-**`sameObject=true`:** `bothEnds` và `queueView` tham chiếu cùng đối tượng, dù có kiểu khai báo khác nhau.
+**`sameObject=true`:** `bothEnds` and `queueView` refer to the same object, even though they have different declared types.
 
-**`mixed=URGENT,A,B`:** sau khi A và B được thêm qua `queueView`, việc chèn URGENT vào đầu qua `bothEnds` ảnh hưởng ngay tới lần `queueView.poll()` kế tiếp. Kiểu tham chiếu `Queue` không tạo ra một bản sao độc lập và không ngăn thành phần khác thao tác trên cùng deque.
+**`mixed=URGENT,A,B`:** after A and B are inserted through `queueView`, inserting URGENT at the front through `bothEnds` immediately affects the next `queueView.poll()`. The `Queue` reference type does not create an independent copy and does not prevent another component from operating on the same deque.
 
-**`priority=A,B`:** hàng đợi ưu tiên chọn A trước B theo thứ tự tự nhiên, dù B được thêm trước.
+**`priority=A,B`:** the priority queue selects A before B according to natural order, even though B was inserted first.
 
-**`emptyRemove=NoSuchElementException`:** khác với `pollFirst`, `removeFirst` báo deque rỗng bằng ngoại lệ. Ví dụ bắt ngoại lệ chỉ để quan sát hợp đồng.
+**`emptyRemove=NoSuchElementException`:** unlike `pollFirst`, `removeFirst` reports an empty deque with an exception. The example catches the exception solely to observe the contract.
 
-Chương trình chạy trong một luồng và dùng chuỗi khác `null`. Các kết quả trên không phải bằng chứng về an toàn truy cập đồng thời hay khả năng phục hồi sau khi tiến trình dừng.
+The program runs on a single thread and uses non-`null` strings. These results are not evidence of concurrency safety or recovery across process restarts.
 
-## 8. Chọn kiểu khai báo và quản lý quyền thay đổi
+## 8. Choosing Declaration Types and Managing Mutation Access
 
-Quan hệ kế thừa giúp biểu đạt mức khả năng mà một đoạn mã cần, nhưng không thay thế việc quản lý ai có thể thay đổi đối tượng.
+Inheritance relationships help express the level of capability a piece of code needs, but they do not replace managing who is allowed to mutate an object.
 
-Nếu một bộ xử lý chỉ được phép thêm cuối và lấy đầu, cung cấp một tham chiếu `Queue` có thể làm hợp đồng dễ đọc hơn. Tuy nhiên, nếu nơi khác vẫn giữ `Deque` và tự ý chèn đầu hoặc xóa cuối, chính sách FIFO của toàn bộ hệ thống có thể bị phá vỡ.
+If a processor is only allowed to insert at the back and remove from the front, providing a `Queue` reference can make the contract easier to read. However, if somewhere else still holds the `Deque` and arbitrarily inserts at the front or removes from the back, the FIFO policy of the entire system can be broken.
 
-Có thể cân nhắc:
+Consider:
 
-- Giữ deque bên trong một lớp quản lý việc đang chờ.
-- Chỉ cung cấp các thao tác nghiệp vụ được phép, như “tiếp nhận” và “lấy việc kế tiếp”.
-- Không phát tán tham chiếu có thể sửa khi bên ngoài chỉ cần xem trạng thái.
-- Ghi rõ chính sách thứ tự, trạng thái rỗng và cách xử lý thất bại.
+- Keeping the deque inside a class that manages pending tasks.
+- Exposing only permitted business operations, such as "submit" and "take next".
+- Not handing out a mutable reference when external callers only need to inspect state.
+- Explicitly documenting ordering policy, empty-state behavior, and failure handling.
 
-Đây là cách bảo vệ điều kiện của thuật toán. Chỉ đổi kiểu biến từ `Deque` thành `Queue` không tạo ra một hàng rào bất biến cho đối tượng.
+This is how to protect an algorithm's invariants. Merely changing a variable type from `Deque` to `Queue` does not build an immutability barrier around the object.
 
-Tương tự, nếu một thuật toán thực sự cần xử lý cả hai đầu, khai báo `Deque` giúp tránh ép kiểu và truyền đạt rõ nhu cầu. Chọn giao diện nên xuất phát từ hành vi cần dùng, còn việc chọn lớp triển khai cần xét thêm điều kiện chạy.
+Similarly, if an algorithm truly needs to handle both ends, declaring `Deque` avoids casts and communicates the need clearly. Choosing an interface should follow the required behavior, while choosing an implementation class also needs to consider runtime conditions.
 
-## 9. Các giới hạn quan trọng của ArrayDeque
+## 9. Important Limitations of ArrayDeque
 
-`ArrayDeque` là lựa chọn trực tiếp để thực hành vì có thể dùng cho cả FIFO và LIFO trong một luồng. Khi áp dụng, cần phân biệt hợp đồng của giao diện với đặc điểm của lớp này:
+`ArrayDeque` is a straightforward choice for practice because it can serve both FIFO and LIFO in a single thread. When applying it, separate the interface contract from the characteristics of this class:
 
-- Nó không cho phép phần tử `null`.
-- Nó mở rộng khi cần; dung lượng khởi tạo không phải sức chứa tối đa cố định.
-- Nó không tự bảo đảm an toàn khi nhiều luồng cùng truy cập.
-- Phần lớn thao tác hai đầu có chi phí hằng số khấu hao; tìm kiếm hoặc xóa theo giá trị có thể cần duyệt nhiều phần tử.
+- It does not allow `null` elements.
+- It grows as needed; initial capacity is not a fixed maximum capacity.
+- It does not guarantee safety under concurrent access by multiple threads.
+- Most operations at both ends have amortized constant cost; searching or removing by value may require scanning many elements.
 
-“Hằng số khấu hao” không có nghĩa mọi lần thêm đều mất thời gian như nhau; một số lần có thể cần mở rộng bộ chứa. [Tài liệu ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html)
+"Amortized constant" does not mean every insertion takes the same amount of time; some calls may need to resize the backing storage. [ArrayDeque Documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html)
 
-Các điểm trên dẫn đến những quyết định thực tế:
+These points lead to practical decisions:
 
-**Dùng `null` như một công việc đặc biệt:** không phù hợp với `ArrayDeque`. Hãy có một biểu diễn rõ ràng khác nếu nghiệp vụ cần tín hiệu kết thúc, đồng thời phân biệt tín hiệu ấy với “chưa có phần tử”.
+**Using `null` as a special task:** unsuitable for `ArrayDeque`. Use a distinct explicit representation if the domain requires a termination signal, and distinguish that signal from "no element available yet".
 
-**Giới hạn số việc đang chờ:** không thể chỉ truyền một số nhỏ vào hàm tạo rồi coi hàng đợi đã được giới hạn. Phải chọn cơ chế có giới hạn sức chứa hoặc thiết kế kiểm soát tiếp nhận phù hợp.
+**Limiting the number of pending tasks:** you cannot simply pass a small number to the constructor and treat the queue as bounded. You must choose a capacity-bounded mechanism or design appropriate admission control.
 
-**Nhiều luồng cùng làm việc:** cần chọn triển khai và giao thức đồng thời phù hợp. `Queue` và `Deque` không tự mang ý nghĩa “chặn chờ” hoặc “an toàn đa luồng”. Ngay cả khi từng thao tác trên một triển khai là an toàn, một chuỗi kiểm tra rồi thay đổi vẫn cần xem xét tính nguyên tử.
+**Multiple threads working together:** choose an appropriate concurrent implementation and concurrency protocol. `Queue` and `Deque` do not inherently imply "blocking" or "thread-safe". Even when individual operations on an implementation are safe, a check-then-act sequence still requires atomicity consideration.
 
-**Độ bền dữ liệu:** một deque trong bộ nhớ không tự ghi lại công việc để phục hồi sau khi chương trình dừng. Yêu cầu bền vững thuộc một thiết kế lưu trữ hoặc trao đổi khác.
+**Data durability:** an in-memory deque does not automatically persist tasks for recovery after a program stops. Durability requirements belong to a separate storage or messaging design.
 
-## 10. Các lỗi dễ mắc khi học quan hệ Queue, Deque
+## 10. Common Mistakes When Learning Queue and Deque Relationships
 
-### Nghĩ mọi Queue đều là Deque
+### Thinking Every Queue Is a Deque
 
-`Deque` là một khả năng cụ thể hơn của `Queue`. Một hàng đợi ưu tiên không trở thành deque chỉ vì cùng có `offer` và `poll`.
+`Deque` is a more specific capability of `Queue`. A priority queue does not become a deque just because both have `offer` and `poll`.
 
-### Nghĩ phương thức không ghi First/Last là mơ hồ trong Deque
+### Thinking Methods Without First/Last Are Ambiguous in Deque
 
-Các phương thức thừa hưởng đã có ánh xạ rõ: thêm ở cuối và lấy hoặc xem ở đầu. Hãy nhớ ánh xạ đó thay vì suy đoán theo vị trí mà phần tử vừa được thêm.
+Inherited methods already have clear mappings: insert at the back and remove or examine at the front. Remember that mapping rather than guessing based on where an element was just inserted.
 
-### Dùng peek để tiêu thụ phần tử
+### Using peek to Consume Elements
 
-`peek` chỉ xem. Nếu chương trình muốn xử lý mỗi phần tử một lần rồi loại khỏi hàng đợi, phải có thao tác lấy phù hợp.
+`peek` only inspects. If a program wants to process each element once and remove it from the queue, it must use a proper removal operation.
 
-### Cho rằng offer không bao giờ ném ngoại lệ
+### Assuming offer Never Throws Exceptions
 
-Dạng trả `boolean` giúp biểu diễn thất bại do không thể tiếp nhận trong các điều kiện được hợp đồng quy định. Nó không miễn kiểm tra điều kiện hợp lệ của phần tử.
+The `boolean`-returning form expresses failure to accept under conditions specified by the contract. It does not exempt elements from validity checks.
 
-### Trộn FIFO và LIFO trên cùng dữ liệu mà không có chính sách
+### Mixing FIFO and LIFO on the Same Data Without a Policy
 
-Bản thân deque cho phép phối hợp nhiều thao tác. Nhưng nếu người viết định dùng FIFO rồi vô tình gọi `push`, phần tử mới sẽ vào đầu. Lỗi nằm ở việc chọn thao tác không phù hợp chính sách.
+A deque itself allows combining many operations. But if an author intends FIFO and accidentally calls `push`, the new element goes to the front. The bug lies in choosing an operation that does not match the policy.
 
-### Cho rằng gán sang Queue đã khóa hành vi hai đầu
+### Assuming Assigning to Queue Locks Down Two-Ended Behavior
 
-Kiểu của biến giới hạn những phương thức gọi được qua biến đó. Nó không xóa các tham chiếu khác và không đổi khả năng thực tế của đối tượng.
+A variable's type restricts which methods can be called through that variable. It does not erase other references and does not change the actual capabilities of the object.
 
-## 11. Tự thực hành và kiểm tra cách hiểu
+## 11. Practice and Check Your Understanding
 
-### Bài 1: Dự đoán hai đầu
+### Exercise 1: Predict Both Ends
 
-Thực hiện trên một deque rỗng:
+Execute on an empty deque:
 
 ```text
 offerLast("A")
@@ -383,13 +383,13 @@ pollFirst()
 pollFirst()
 ```
 
-Ba giá trị được lấy ra là C, B, A. Trước lần lấy đầu tiên, thứ tự từ First tới Last là B, A, C.
+The three removed values are C, B, A. Before the first removal, the order from First to Last is B, A, C.
 
-### Bài 2: Thay một phương thức
+### Exercise 2: Swap One Method
 
-Trong phần FIFO của chương trình, thay `fifo.offerLast("B")` bằng `fifo.offerFirst("B")`.
+In the FIFO section of the program, replace `fifo.offerLast("B")` with `fifo.offerFirst("B")`.
 
-Trước khi chạy, dự đoán lại ba dòng đầu. Kết quả trở thành:
+Before running, predict the first three output lines again. The output becomes:
 
 ```text
 fifoPeek=B
@@ -397,24 +397,24 @@ fifoSize=2
 fifo=B,A
 ```
 
-Sự thay đổi này cho thấy kiểu `Deque` không tự áp đặt FIFO; thứ tự phụ thuộc cách thêm và lấy.
+This change shows that the `Deque` type does not enforce FIFO on its own; ordering depends on how elements are inserted and removed.
 
-### Bài 3: Kiểm tra quan hệ kiểu
+### Exercise 3: Test Type Relationships
 
-Viết một phương thức nhận `Queue<String>` chỉ gọi `offer` và `poll`. Truyền vào một `ArrayDeque<String>` là hợp lệ.
+Write a method that accepts `Queue<String>` and only calls `offer` and `poll`. Passing an `ArrayDeque<String>` is valid.
 
-Sau đó thử gọi `offerFirst` ngay trên tham số kiểu `Queue<String>`. Mã không biên dịch vì hợp đồng của kiểu khai báo không có phương thức đó. Không sửa bằng ép kiểu nếu phương thức vốn không cần thao tác hai đầu.
+Then try calling `offerFirst` directly on the `Queue<String>` parameter. The code fails to compile because the declared type's contract does not include that method. Do not fix it by casting if the method does not actually need two-ended operations.
 
-### Bài 4: Chọn cấu trúc theo chính sách
+### Exercise 4: Choose a Structure by Policy
 
-Đối với mỗi nhu cầu, hãy nói rõ thao tác và giới hạn:
+For each requirement, state the operations and limits clearly:
 
-| Nhu cầu | Một cách biểu đạt |
+| Requirement | One way to express it |
 | --- | --- |
-| Xử lý việc cục bộ theo thứ tự tiếp nhận | FIFO: thêm cuối, lấy đầu |
-| Quay lui các bước gần nhất | LIFO: `push`, `pop` |
-| Luôn lấy công việc có khóa ưu tiên nhỏ nhất | Cần chính sách ưu tiên; không suy ra từ FIFO |
-| Chờ công việc giữa nhiều luồng, có giới hạn tồn đọng | Cần xem thêm hợp đồng chặn chờ, đồng thời và sức chứa |
-| Giữ việc qua lần khởi động lại | Cần thêm cơ chế bền vững ngoài deque trong bộ nhớ |
+| Process local tasks in arrival order | FIFO: insert at back, remove from front |
+| Backtrack most recent steps | LIFO: `push`, `pop` |
+| Always take the task with the smallest priority key | Requires a priority policy; do not infer from FIFO |
+| Wait for work across threads with a backlog limit | Also check blocking, concurrency, and capacity contracts |
+| Preserve work across restarts | Requires durability mechanisms outside an in-memory deque |
 
-Khi giải thích lựa chọn, hãy nói được **phần tử nào sẽ được lấy tiếp theo**, **thao tác nào thay đổi deque**, và **điều gì xảy ra khi rỗng**. Ba câu trả lời đó quan trọng hơn việc chỉ nhớ tên một lớp collection.
+When explaining a choice, be able to state **which element will be removed next**, **which operations mutate the deque**, and **what happens when empty**. Those three answers matter more than merely memorizing the name of a collection class.

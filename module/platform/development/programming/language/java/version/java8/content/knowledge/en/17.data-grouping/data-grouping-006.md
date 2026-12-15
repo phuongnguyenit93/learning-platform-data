@@ -1,26 +1,26 @@
-# Reducing trong một nhóm với `Collectors.groupingBy` (Java 8)
+# Reducing within a group with `Collectors.groupingBy` (Java 8)
 
-> **Bối cảnh:** Chủ đề **Phân nhóm dữ liệu** trong Java 8. `Collectors.reducing` là API chính thức của Java Stream, vẫn sử dụng được trên JDK hiện đại. Bài chỉ trình bày cách dùng và các nguyên tắc còn hiệu lực; ví dụ viết bằng cú pháp Java 8 và chạy trên JDK 17+.
+> **Context:** **Data Grouping** topic in Java 8. `Collectors.reducing` is an official Java Stream API and remains usable on modern JDKs. This lesson covers only currently valid usage and principles; examples use Java 8 syntax and run on JDK 17+.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao phải đặt `reducing(...)` **ở vị trí downstream collector** trong `groupingBy(...)` để tính **một kết quả cho mỗi nhóm**.
-2. Đọc và chọn đúng ba overload của `Collectors.reducing`: không có identity, có identity và có identity + mapper.
-3. Viết chương trình tính **doanh thu, số lượng, phần tử lớn nhất trong từng nhóm** mà không cần thu thập toàn bộ phần tử thành `List` rồi mới xử lý.
-4. Phân biệt `Collectors.reducing(...)` với `Stream.reduce(...)` và với collector chuyên dụng như `summingLong`, `maxBy`.
-5. Xử lý đúng `Optional`, nhóm thiếu dữ liệu, tính kết hợp của phép gộp và các lưu ý khi chạy parallel stream.
+1. Explain why `reducing(...)` must be placed **in the downstream collector position** of `groupingBy(...)` to compute **one result per group**.
+2. Read and choose correctly among the three overloads of `Collectors.reducing`: without identity, with identity, and with identity + mapper.
+3. Write programs that compute **revenue, quantity, and maximum element per group** without first collecting all elements into a `List` and processing afterward.
+4. Distinguish `Collectors.reducing(...)` from `Stream.reduce(...)` and from specialized collectors such as `summingLong` and `maxBy`.
+5. Properly handle `Optional`, groups missing data, associativity of combining functions, and considerations when running parallel streams.
 
-## 2. “Reducing trong một nhóm” nghĩa là gì?
+## 2. What does "reducing within a group" mean?
 
-Giả sử dữ liệu bán hàng gồm các dòng với `category`, `quantity`, `unitPriceCents`. Ta muốn biết:
+Suppose sales data consists of lines with `category`, `quantity`, and `unitPriceCents`. We want to know:
 
-- Nhóm **Book** có tổng giá trị bao nhiêu?
-- Nhóm **Toy** có tổng giá trị bao nhiêu?
-- Dòng có thành tiền lớn nhất trong **mỗi nhóm** là dòng nào?
+- What is the total value of the **Book** group?
+- What is the total value of the **Toy** group?
+- Which line has the highest line total in **each group**?
 
-`groupingBy` xác định **khóa nhóm** từ từng phần tử. `reducing` tạo **một giá trị tổng hợp riêng cho từng khóa**. Mô hình là:
+`groupingBy` determines the **group key** from each element. `reducing` produces **a separate aggregated value for each key**. The model is:
 
 ```text
 Stream<OrderLine>
@@ -28,8 +28,8 @@ Stream<OrderLine>
        | classifier: OrderLine::category
        v
 +---------------------+---------------------+
-| Khóa "Book"         | Khóa "Toy"          |
-| Các OrderLine Book  | Các OrderLine Toy   |
+| Key "Book"          | Key "Toy"           |
+| Book OrderLines     | Toy OrderLines      |
 +----------+----------+----------+----------+
            |                     |
            v                     v
@@ -42,20 +42,20 @@ Stream<OrderLine>
            Map<String, Long>
 ```
 
-Về mặt API, đây là một phép **multi-level reduction**: tầng ngoài phân nhóm, tầng trong rút gọn các giá trị thuộc từng nhóm.
+At the API level, this is a **multi-level reduction**: the outer layer groups elements, and the inner layer reduces the values belonging to each group.
 
-Dạng tổng quát:
+General form:
 
 ```java
 Map<K, D> result = source.stream().collect(
         Collectors.groupingBy(
                 element -> key,             // classifier: T -> K
-                downstreamCollector         // mỗi nhóm T -> D
+                downstreamCollector         // per group T -> D
         )
 );
 ```
 
-Khi muốn lựa chọn loại Map, dùng overload ba tham số của `groupingBy`:
+When you want to choose the `Map` type, use the three-parameter overload of `groupingBy`:
 
 ```java
 Map<K, D> result = source.stream().collect(
@@ -67,16 +67,16 @@ Map<K, D> result = source.stream().collect(
 );
 ```
 
-`TreeMap` sắp xếp các khóa theo thứ tự tự nhiên. Nếu chỉ dùng overload hai tham số của `groupingBy`, đừng giả định kiểu Map cụ thể hoặc thứ tự duyệt khóa do implementation tạo ra.
+`TreeMap` sorts keys in natural order. If you use only the two-parameter overload of `groupingBy`, do not assume a specific `Map` type or key iteration order created by the implementation.
 
-### Khác gì với `groupingBy` thông thường?
+### How does this differ from standard `groupingBy`?
 
 ```java
-// Đoạn minh họa: giả định có List<OrderLine> lines.
+// Illustrative snippet: assuming List<OrderLine> lines exists.
 Map<String, List<OrderLine>> groups = lines.stream().collect(
         Collectors.groupingBy(OrderLine::category));
 
-// Mỗi nhóm được rút gọn ngay trong collect.
+// Each group is reduced directly during collect.
 Map<String, Long> totals = lines.stream().collect(
         Collectors.groupingBy(
                 OrderLine::category,
@@ -86,23 +86,23 @@ Map<String, Long> totals = lines.stream().collect(
                         Long::sum)));
 ```
 
-Trường hợp đầu, `Map` chứa **`List<OrderLine>`** của từng nhóm. Trường hợp sau, `Map` chứa **`Long` tổng thành tiền** của từng nhóm. Giải pháp sau tránh phải tạo các danh sách nhóm chỉ để tính tổng; điều này đặc biệt hữu ích khi cần nhiều nhóm, dữ liệu lớn hoặc kết quả là một giá trị gọn.
+In the first case, the `Map` holds a **`List<OrderLine>`** per group. In the second case, the `Map` holds a **`Long` total line amount** per group. The latter avoids building group lists just to compute sums; this is especially useful when there are many groups, large datasets, or the result is a compact value.
 
-## 3. Ba overload của `Collectors.reducing`
+## 3. Three overloads of `Collectors.reducing`
 
-Các overload đều trả về một `Collector` để dùng với `Stream.collect(...)` hoặc làm downstream của `groupingBy`.
+Each overload returns a `Collector` for use with `Stream.collect(...)` or as a downstream of `groupingBy`.
 
-| Overload | Loại kết quả mỗi nhóm | Tình huống phù hợp |
+| Overload | Result type per group | When it fits |
 | --- | --- | --- |
-| `reducing(BinaryOperator<T> op)` | `Optional<T>` | Chọn phần tử lớn nhất/nhỏ nhất, không có identity tự nhiên |
-| `reducing(T identity, BinaryOperator<T> op)` | `T` | Gộp các phần tử **đã cùng kiểu** với kết quả |
-| `reducing(U identity, Function<T,U> mapper, BinaryOperator<U> op)` | `U` | Ánh xạ từng phần tử kiểu `T` sang kiểu `U` rồi gộp |
+| `reducing(BinaryOperator<T> op)` | `Optional<T>` | Choosing min/max element with no natural identity |
+| `reducing(T identity, BinaryOperator<T> op)` | `T` | Combining elements **already of the same type** as the result |
+| `reducing(U identity, Function<T,U> mapper, BinaryOperator<U> op)` | `U` | Mapping each element of type `T` to type `U` and then combining |
 
-Ở dòng thứ ba, bảng viết `Function<T,U>` để dễ đọc; chữ ký Java thật dùng wildcard `Function<? super T, ? extends U>`. Từng overload được phân tích dưới đây.
+In the third row, the table writes `Function<T,U>` for readability; the actual Java signature uses wildcards `Function<? super T, ? extends U>`. Each overload is analyzed below.
 
-### 3.1. `reducing(op)` — không có identity, kết quả `Optional<T>`
+### 3.1. `reducing(op)` — no identity, `Optional<T>` result
 
-Ví dụ tìm dòng có **thành tiền lớn nhất** trong từng nhóm:
+Example finding the line with the **largest line total** in each group:
 
 ```java
 Comparator<OrderLine> byTotal =
@@ -114,16 +114,16 @@ Map<String, Optional<OrderLine>> largest = lines.stream().collect(
                 Collectors.reducing(BinaryOperator.maxBy(byTotal))));
 ```
 
-- `BinaryOperator<OrderLine>` nhận **hai `OrderLine`** và chọn một `OrderLine` theo comparator.
-- Kết quả mỗi nhóm là `Optional<OrderLine>` vì overload này không có giá trị trung hòa thích hợp cho mọi trường hợp.
-- Nhóm không xuất hiện trong dữ liệu sẽ **không có khóa** trong Map; `Optional.empty()` cũng là kết quả hợp lệ khi dùng `reducing(op)` trực tiếp trên stream rỗng.
-- Nếu có nhiều giá trị bằng nhau, comparator phải thêm quy tắc xử lý hòa khi nghiệp vụ cần chọn nhất quán. Ví dụ có thể dùng `thenComparing(OrderLine::name)` hoặc mã định danh duy nhất ổn định.
+- `BinaryOperator<OrderLine>` takes **two `OrderLine`s** and picks one `OrderLine` according to the comparator.
+- Each group's result is `Optional<OrderLine>` because this overload has no neutral identity value valid for every case.
+- A group absent from the data will **not have a key** in the `Map`; `Optional.empty()` is also a valid result when `reducing(op)` is used directly on an empty stream.
+- If multiple values tie, the comparator must add a tie-breaker rule when business logic requires a deterministic choice. For example, you can use `thenComparing(OrderLine::name)` or a stable unique identifier.
 
-Nếu mục tiêu chỉ là lấy phần tử lớn nhất của từng nhóm, collector `Collectors.maxBy(comparator)` thể hiện ý định rõ hơn và trả cùng loại `Optional`.
+If the goal is simply getting the largest element of each group, `Collectors.maxBy(comparator)` expresses intent more clearly and returns the same `Optional` type.
 
-### 3.2. `reducing(identity, op)` — gộp các giá trị đã cùng kiểu
+### 3.2. `reducing(identity, op)` — combining values already of the same type
 
-Giả sử muốn tính tổng số lượng từng nhóm nhưng mỗi phần tử gốc là `OrderLine`. Trước hết, `mapping` chuyển các `OrderLine` thành `Integer`, sau đó `reducing` cộng chúng:
+Suppose you want to compute the total quantity per group, while each original element is `OrderLine`. First, `mapping` converts `OrderLine`s to `Integer`, and then `reducing` sums them:
 
 ```java
 Map<String, Integer> quantities = lines.stream().collect(
@@ -134,13 +134,13 @@ Map<String, Integer> quantities = lines.stream().collect(
                         Collectors.reducing(0, Integer::sum))));
 ```
 
-Với downstream của `mapping`, các phần tử đến `reducing` đã là `Integer`. `identity = 0` là phần tử trung hòa của phép cộng, `Integer::sum` là phép gộp có tính kết hợp.
+With the `mapping` downstream, elements reaching `reducing` are already `Integer`. `identity = 0` is the neutral element for addition, and `Integer::sum` is an associative combining operation.
 
-Đừng viết `reducing(0, (sum, line) -> sum + line.quantity())` trực tiếp cho `Stream<OrderLine>`: overload hai tham số đòi cả **identity, phần tử được giảm và kết quả** thuộc kiểu `T` như nhau; ở đây `Integer` và `OrderLine` là hai kiểu khác nhau.
+Do not write `reducing(0, (sum, line) -> sum + line.quantity())` directly on `Stream<OrderLine>`: the two-parameter overload requires **identity, reduced elements, and result** to all have the same type `T`; here `Integer` and `OrderLine` are two different types.
 
-### 3.3. `reducing(identity, mapper, op)` — gộp sau khi biến đổi kiểu
+### 3.3. `reducing(identity, mapper, op)` — combining after type transformation
 
-Đây thường là dạng trực tiếp nhất khi dùng với `groupingBy`:
+This is usually the most direct form when used with `groupingBy`:
 
 ```java
 Map<String, Long> revenue = lines.stream().collect(
@@ -153,29 +153,29 @@ Map<String, Long> revenue = lines.stream().collect(
                 )));
 ```
 
-Trong đó:
+Where:
 
 - `T = OrderLine`, `K = String`, `U = Long`.
-- `identity` là `0L`, trung hòa với `Long::sum`.
-- `mapper` là `OrderLine::lineTotalCents`; thành tiền của một dòng bằng số lượng nhân đơn giá.
-- `op` là `Long::sum`; nó kết hợp **hai `Long`**, bao gồm cả các kết quả một phần khi dữ liệu được xử lý song song.
+- `identity` is `0L`, neutral for `Long::sum`.
+- `mapper` is `OrderLine::lineTotalCents`; the line total equals quantity times unit price.
+- `op` is `Long::sum`; it combines **two `Long`s**, including partial results when data is processed in parallel.
 
-**Điểm cần phân biệt:** overload ba tham số của **`Collectors.reducing(identity, mapper, op)`** khác overload ba tham số của **`Stream.reduce(identity, accumulator, combiner)`**:
+**Key distinction:** the three-parameter overload of **`Collectors.reducing(identity, mapper, op)`** differs from the three-parameter overload of **`Stream.reduce(identity, accumulator, combiner)`**:
 
-| Thuộc tính | `Collectors.reducing(identity, mapper, op)` | `Stream.reduce(identity, accumulator, combiner)` |
+| Property | `Collectors.reducing(identity, mapper, op)` | `Stream.reduce(identity, accumulator, combiner)` |
 | --- | --- | --- |
-| Dùng ở đâu? | Trong `collect` hoặc downstream của `groupingBy` | Gọi trực tiếp trên một `Stream` |
-| Tham số thứ hai | `Function<T,U>`: biến phần tử thành `U` | `BiFunction<U,T,U>`: kết hợp kết quả một phần với phần tử |
-| Tham số thứ ba | `BinaryOperator<U>`: gộp hai giá trị sau mapping | `BinaryOperator<U>`: kết hợp hai kết quả một phần |
-| Kết quả lệnh | Một `Collector<T,?,U>` | Một giá trị `U` |
+| Where used? | Inside `collect` or as downstream of `groupingBy` | Called directly on a `Stream` |
+| Second parameter | `Function<T,U>`: maps element to `U` | `BiFunction<U,T,U>`: combines partial result with element |
+| Third parameter | `BinaryOperator<U>`: merges two mapped values | `BinaryOperator<U>`: merges two partial results |
+| Return value | A `Collector<T,?,U>` | A value `U` |
 
-Dùng cú pháp phù hợp với kiểu API; không truyền nhầm lambda hai đối số vào tham số `mapper` của `Collectors.reducing`.
+Use syntax matching the API type; do not mistakenly pass a two-argument lambda to the `mapper` parameter of `Collectors.reducing`.
 
-## 4. Ví dụ Java hoàn chỉnh: ba cách reducing trong mỗi nhóm
+## 4. Complete Java example: three ways of reducing per group
 
-Bộ dữ liệu cố định gồm năm dòng:
+Fixed dataset of five rows:
 
-| Category | Tên hàng | Quantity | Unit price (cents) | Line total (cents) |
+| Category | Item name | Quantity | Unit price (cents) | Line total (cents) |
 | --- | --- | ---: | ---: | ---: |
 | Book | Java Core | 2 | 1500 | 3000 |
 | Toy | Puzzle | 3 | 1000 | 3000 |
@@ -183,14 +183,14 @@ Bộ dữ liệu cố định gồm năm dòng:
 | Toy | Blocks | 2 | 1700 | 3400 |
 | Book | Java Core | 1 | 1500 | 1500 |
 
-Trong bài này, đơn vị là **cent** (số nguyên) để tránh sai số biểu diễn nhị phân của `double`. Chương trình tính:
+In this lesson, units are **cents** (integers) to avoid binary floating-point representation errors from `double`. The program computes:
 
-1. Doanh thu theo `category` với `reducing(identity, mapper, op)`.
-2. Tổng số lượng theo `category` với `mapping(..., reducing(identity, op))`.
-3. Dòng có thành tiền lớn nhất theo `category` với `reducing(op)`.
-4. Đối chiếu kết quả tuần tự và song song, kiểm tra nguồn rỗng.
+1. Revenue by `category` with `reducing(identity, mapper, op)`.
+2. Total quantity by `category` with `mapping(..., reducing(identity, op))`.
+3. Line with the largest total by `category` with `reducing(op)`.
+4. Comparison of sequential vs. parallel results, plus empty-source verification.
 
-**Lưu toàn bộ mã sau thành tệp `GroupReducingDemo.java`:**
+**Save all the code below as `GroupReducingDemo.java`:**
 
 ```java
 import java.util.Arrays;
@@ -240,7 +240,7 @@ public class GroupReducingDemo {
                 new OrderLine("Toy", "Blocks", 2, 1700),
                 new OrderLine("Book", "Java Core", 1, 1500));
 
-        // (1) OrderLine -> Long -> sum(Long) cho từng category.
+        // (1) OrderLine -> Long -> sum(Long) per category.
         Map<String, Long> revenueByCategory = lines.stream().collect(
                 Collectors.groupingBy(
                         OrderLine::category,
@@ -248,7 +248,7 @@ public class GroupReducingDemo {
                         Collectors.reducing(
                                 0L, OrderLine::lineTotalCents, Long::sum)));
 
-        // (2) OrderLine -> Integer qua mapping, rồi reducing.
+        // (2) OrderLine -> Integer via mapping, then reducing.
         Map<String, Integer> quantityByCategory = lines.stream().collect(
                 Collectors.groupingBy(
                         OrderLine::category,
@@ -257,7 +257,7 @@ public class GroupReducingDemo {
                                 OrderLine::quantity,
                                 Collectors.reducing(0, Integer::sum))));
 
-        // (3) Không có identity: tối đa một OrderLine/nhóm, bọc Optional.
+        // (3) No identity: at most one OrderLine/group, wrapped in Optional.
         Comparator<OrderLine> byLineTotal = Comparator
                 .comparingLong(OrderLine::lineTotalCents)
                 .thenComparing(OrderLine::name);
@@ -273,7 +273,7 @@ public class GroupReducingDemo {
                 largestLabels.put(
                         category, item.map(OrderLine::toString).orElse("none")));
 
-        // Mỗi lần collect sử dụng một stream MỚI.
+        // Each collect uses a NEW stream.
         Map<String, Long> parallelRevenue = lines.parallelStream().collect(
                 Collectors.groupingBy(
                         OrderLine::category,
@@ -312,14 +312,14 @@ public class GroupReducingDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+; `--release 8` xác nhận ví dụ sử dụng API/cú pháp tương thích Java 8:
+Compile and run with JDK 17+; `--release 8` verifies the example uses Java 8–compatible APIs/syntax:
 
 ```bash
 javac --release 8 GroupReducingDemo.java
 java GroupReducingDemo
 ```
 
-**Stdout mong đợi (đã kiểm tra các phép tính và luồng chạy trên OpenJDK 24):**
+**Expected stdout (calculations and execution verified on OpenJDK 24):**
 
 ```text
 Revenue (cents): {Book=6900, Toy=6400}
@@ -330,61 +330,61 @@ Empty groups: {}
 Checks passed.
 ```
 
-Do dùng `TreeMap::new`, thứ tự **khóa** `Book` rồi `Toy` trong chuỗi in ra là cố định theo thứ tự từ điển. Kết quả tổng hợp không phụ thuộc thứ tự chạy thực tế của từng nhiệm vụ `parallelStream()`.
+Because `TreeMap::new` is used, the **key** order (`Book` then `Toy`) in the printed output is fixed in lexicographical order. Aggregated results do not depend on the actual execution order of individual `parallelStream()` tasks.
 
-## 5. Tự tính bằng tay từng nhóm để hiểu bản chất
+## 5. Computing each group by hand to grasp the essence
 
-### 5.1. Doanh thu của Book
+### 5.1. Book revenue
 
-Ba dòng `Book` có thành tiền:
+The three `Book` lines have totals:
 
 ```text
 Java Core  = 2 × 1500 = 3000
 Streams    = 1 × 2400 = 2400
 Java Core  = 1 × 1500 = 1500
-Tổng Book  = 0 + 3000 + 2400 + 1500 = 6900
+Book total = 0 + 3000 + 2400 + 1500 = 6900
 ```
 
-Dữ liệu `Toy`:
+`Toy` data:
 
 ```text
 Puzzle     = 3 × 1000 = 3000
 Blocks     = 2 × 1700 = 3400
-Tổng Toy   = 0 + 3000 + 3400 = 6400
+Toy total  = 0 + 3000 + 3400 = 6400
 ```
 
-Mỗi nhóm được bắt đầu bằng identity `0L` của riêng phép giảm nhóm đó. Không có chuyện dồn doanh thu nhóm Book vào nhóm Toy.
+Each group starts with its own `0L` identity for that group's reduction. Revenue from the Book group never bleeds into the Toy group.
 
-### 5.2. Tổng số lượng
+### 5.2. Total quantity
 
-`Book` có `2 + 1 + 1 = 4` đơn vị; `Toy` có `3 + 2 = 5`. Vì `mapping(OrderLine::quantity, ...)` chuyển các dòng về `Integer`, phép `reducing(0, Integer::sum)` có đủ thông tin để cộng số lượng mà không cần biết cấu trúc `OrderLine`.
+`Book` has `2 + 1 + 1 = 4` units; `Toy` has `3 + 2 = 5`. Because `mapping(OrderLine::quantity, ...)` converts lines to `Integer`, `reducing(0, Integer::sum)` has everything it needs to sum quantities without knowing the structure of `OrderLine`.
 
-### 5.3. Dòng lớn nhất theo thành tiền
+### 5.3. Largest line by line total
 
-- `Book`: dòng `Java Core` số lượng 2, thành tiền 3000, lớn hơn 2400 và 1500.
-- `Toy`: dòng `Blocks` thành tiền 3400, lớn hơn `Puzzle` thành tiền 3000.
+- `Book`: `Java Core` quantity 2, total 3000, greater than 2400 and 1500.
+- `Toy`: `Blocks` total 3400, greater than `Puzzle` total 3000.
 
-`reducing(BinaryOperator.maxBy(byLineTotal))` giữ một `OrderLine` đáp ứng comparator cho mỗi nhóm, không tạo danh sách các ứng viên lớn nhất. `thenComparing(OrderLine::name)` xử lý trường hợp hai dòng có cùng thành tiền nhưng khác tên: tên đứng sau theo thứ tự từ điển được chọn. Nếu nghiệp vụ bắt buộc tính ổn định đến từng bản ghi, nên thêm mã định danh duy nhất vào comparator.
+`reducing(BinaryOperator.maxBy(byLineTotal))` retains a single `OrderLine` satisfying the comparator per group, without creating a list of top candidates. `thenComparing(OrderLine::name)` handles ties in line total with different names: the name later in lexicographical order is chosen. If business rules require determinism down to individual records, include a unique identifier in the comparator.
 
-## 6. Nhóm rỗng, identity và `Optional`
+## 6. Empty groups, identity, and `Optional`
 
-Đây là ba ý khác nhau, dễ bị lẫn:
+These are three distinct points that are easy to confuse:
 
-**A. Không có phần tử mang khóa `"Book"`**
+**A. No element has key `"Book"`**
 
-`groupingBy` không tự tạo nhóm `Book`. Vì thế kết quả có thể **không có khóa** `Book`, chứ không mặc định có `Book=0` hoặc `Book=Optional.empty()`.
+`groupingBy` does not create a `Book` group on its own. Thus the result may **lack the key** `Book`, rather than defaulting to `Book=0` or `Book=Optional.empty()`.
 
 ```java
 long bookRevenue = revenueByCategory.getOrDefault("Book", 0L);
 ```
 
-Chỉ nên dùng `0L` như giá trị mặc định khi nghiệp vụ coi “không có giao dịch” tương đương “doanh thu bằng 0”; nếu cần phân biệt thiếu dữ liệu, hãy kiểm tra `containsKey`.
+Only use `0L` as a default when business logic treats "no transactions" as equivalent to "zero revenue"; if missing data must be distinguished, check `containsKey`.
 
-**B. Toàn bộ đầu vào rỗng**
+**B. Entire input is empty**
 
-`Collections.<OrderLine>emptyList().stream()` sau `groupingBy` trả **Map rỗng** `{}`. Identity của `reducing` không tự sinh thêm bất cứ khóa nhóm nào.
+`Collections.<OrderLine>emptyList().stream()` with `groupingBy` returns an **empty Map** `{}`. The `reducing` identity does not generate any group keys on its own.
 
-**C. Một collector `reducing(op)` được chạy trực tiếp trên stream rỗng**
+**C. A `reducing(op)` collector run directly on an empty stream**
 
 ```java
 Optional<Integer> maximum = Stream.<Integer>empty()
@@ -392,52 +392,52 @@ Optional<Integer> maximum = Stream.<Integer>empty()
 // maximum.isPresent() == false
 ```
 
-Chính overload không identity trả `Optional.empty()` khi không có phần tử. Khi dùng trong một nhóm do `groupingBy` thực sự tạo ra, nhóm đó có ít nhất một phần tử đầu vào, nên `Optional` thường có giá trị nếu dữ liệu/combiner không chứa `null`. Giữ kiểu `Optional` đúng như hợp đồng thay vì gọi `get()` khi chưa kiểm tra.
+The no-identity overload returns `Optional.empty()` when there are no elements. When used inside a group actually created by `groupingBy`, that group has at least one input element, so the `Optional` normally has a value provided data/combiner do not contain `null`. Keep the `Optional` type per its contract instead of calling `get()` unchecked.
 
-## 7. Quy luật giúp reducing đúng khi xử lý song song
+## 7. Rules that keep reducing correct in parallel execution
 
-Khi `parallelStream()` xử lý dữ liệu, Stream có thể chia nguồn thành các phân đoạn, tạo các kết quả một phần rồi gộp. Với một nhóm `Book`, một cách chia giả định là:
+When `parallelStream()` processes data, the Stream may split the source into segments, compute partial results, and combine them. For the `Book` group, a hypothetical split is:
 
 ```text
-Nhánh A: 3000 + 2400 = 5400
-Nhánh B: 1500
-Gộp:     5400 + 1500 = 6900
+Branch A: 3000 + 2400 = 5400
+Branch B: 1500
+Combine:  5400 + 1500 = 6900
 ```
 
-Nhánh khác có thể tạo `3000 + (2400 + 1500)`, vẫn ra `6900` do phép cộng có tính kết hợp. Số nhánh và thứ tự xử lý không được bảo đảm.
+Another execution might evaluate `3000 + (2400 + 1500)`, still yielding `6900` because addition is associative. The number of splits and execution order are not guaranteed.
 
-Một phép reducing hợp lệ phải có:
+A valid reducing operation must satisfy:
 
-1. **Identity trung hòa:** với `op`, `op(identity, x) = op(x, identity) = x`. Ví dụ `0L` cho cộng, `1L` cho nhân (khi ý nghĩa dữ liệu phù hợp).
-2. **Associativity (tính kết hợp):** `op(op(a,b),c) = op(a,op(b,c))`. Phép cộng số nguyên phù hợp; phép trừ không phù hợp.
-3. **Hàm thuần/stateless, không can thiệp nguồn:** `mapper` và `op` không nên sửa collection đầu vào hay dùng trạng thái mutable bên ngoài để quyết định kết quả.
-4. **Kiểu giá trị và identity tương thích:** kết quả của mapper phải thuộc `U` và `op` thực sự kết hợp hai `U` thành `U`. Không chọn identity như “phụ phí 100” rồi mong được cộng đúng một lần bất kể số nhánh.
+1. **Neutral identity:** for `op`, `op(identity, x) = op(x, identity) = x`. For instance, `0L` for addition, `1L` for multiplication (when semantically appropriate).
+2. **Associativity:** `op(op(a,b),c) = op(a,op(b,c))`. Integer addition satisfies this; subtraction does not.
+3. **Pure/stateless functions, non-interfering:** `mapper` and `op` must not modify input collections or rely on external mutable state to determine results.
+4. **Compatible value types and identity:** mapper output must belong to `U`, and `op` must genuinely combine two `U`s into a `U`. Do not pick an identity like a "100 surcharge" expecting it to be added only once regardless of branch splits.
 
-**Phản ví dụ về identity:**
+**Identity counterexample:**
 
 ```java
-// SAI: 100L không phải phần tử trung hòa của phép cộng.
+// WRONG: 100L is not an identity element for addition.
 Collectors.reducing(100L, OrderLine::lineTotalCents, Long::sum)
 ```
 
-Ở ví dụ tuần tự, mỗi nhóm sẽ bị tăng thêm 100; khi tách/gộp trong xử lý song song, identity có thể tham gia nhiều kết quả một phần và làm sai khác lớn hơn. Nếu cần thu thêm phí cho **mỗi nhóm**, hãy giảm với `0L` rồi áp dụng mức phí một lần **sau** khi có tổng nhóm.
+In a sequential run, every group gets +100 added; when split/merged in parallel execution, the identity may participate in multiple partial results and introduce larger discrepancies. If a flat fee must be added **per group**, reduce with `0L` first and apply the fee once **after** obtaining each group's sum.
 
-**Phản ví dụ về phép gộp:**
+**Combining function counterexample:**
 
 ```java
-// SAI nếu mục tiêu là tổng: phép trừ không associative.
+// WRONG if the goal is summation: subtraction is not associative.
 Collectors.reducing(0L, OrderLine::lineTotalCents, (a, b) -> a - b)
 ```
 
-Không cố dùng `synchronized` hoặc `AtomicLong` để “chữa” một phép reduction vi phạm quy luật đại số. Các cơ chế đồng bộ không sửa được phép gộp sai.
+Do not try to use `synchronized` or `AtomicLong` to "fix" a reduction that violates algebraic laws. Synchronization mechanisms cannot repair an invalid combining operation.
 
-**Với số tiền thực tế:** `long` biểu diễn cent chính xác trong phạm vi số nguyên 64-bit, nhưng `Long::sum` vẫn có thể **tràn số** nếu tổng quá lớn. Khi cần số tiền ở đơn vị thập phân/đa tiền tệ, hãy chuẩn hóa đơn vị tiền, quy tắc làm tròn và sử dụng `BigDecimal` hoặc số nguyên với kiểm tra tràn (`Math.addExact`), tùy yêu cầu nghiệp vụ. Không dùng `double` để làm đơn vị tiền tệ chính xác.
+**For real monetary values:** `long` represents cents accurately within 64-bit integer range, yet `Long::sum` can still **overflow** if sums become huge. When decimal/multi-currency amounts are required, standardize currency units, rounding rules, and use `BigDecimal` or integers with overflow checking (`Math.addExact`), depending on business requirements. Do not use `double` for exact monetary units.
 
-## 8. Kết hợp reducing với các downstream collector khác
+## 8. Combining reducing with other downstream collectors
 
-### 8.1. Reducing bên trong hai cấp grouping
+### 8.1. Reducing inside two levels of grouping
 
-Khi muốn **doanh thu theo category rồi theo tên hàng**:
+When you want **revenue by category and then by item name**:
 
 ```java
 Map<String, Map<String, Long>> nested = lines.stream().collect(
@@ -449,7 +449,7 @@ Map<String, Map<String, Long>> nested = lines.stream().collect(
                                 0L, OrderLine::lineTotalCents, Long::sum))));
 ```
 
-Kết quả theo giá trị:
+Result by values:
 
 ```text
 Book:
@@ -460,11 +460,11 @@ Toy:
   Blocks    -> 3400
 ```
 
-Đây là **đoạn mã minh họa** sử dụng lớp `OrderLine` và biến `lines` ở ví dụ chính. Hai tầng `groupingBy` có thể tạo ra các Map với thứ tự khóa không xác định nếu không chỉ định `mapFactory`, nhưng giá trị tổng vẫn đúng. Không cần đi qua `Map<String, List<OrderLine>>` trung gian.
+This is an **illustrative snippet** using the `OrderLine` class and `lines` variable from the main example. Two levels of `groupingBy` may produce `Map`s with unspecified key order if no `mapFactory` is provided, yet the sum values are still accurate. No intermediate `Map<String, List<OrderLine>>` is needed.
 
-### 8.2. Đổi kết quả `Optional` thành kiểu ứng dụng
+### 8.2. Transforming `Optional` results into application types
 
-`Collectors.collectingAndThen` cho phép chuyển kết quả của downstream sau khi reduction hoàn tất:
+`Collectors.collectingAndThen` lets you convert a downstream's result after reduction completes:
 
 ```java
 Map<String, String> mostExpensiveName = lines.stream().collect(
@@ -476,23 +476,23 @@ Map<String, String> mostExpensiveName = lines.stream().collect(
                                             .orElse("none"))));
 ```
 
-Vì nhóm chỉ tồn tại khi có phần tử, trường hợp `"none"` hiếm xảy ra trong ví dụ dữ liệu hợp lệ này; vẫn nên xử lý `Optional` theo API. Không mặc nhiên cho rằng khóa không có trong Map sẽ được thêm với giá trị `"none"`.
+Because a group exists only when elements are present, the `"none"` case rarely occurs in this valid dataset; still, handling `Optional` per the API contract is good practice. Do not assume missing keys in the `Map` will be added with value `"none"`.
 
-### 8.3. Khi `reducing` không phải lựa chọn tốt nhất
+### 8.3. When `reducing` is not the best choice
 
-Java có những collector chuyên dụng, ngắn gọn hơn cho phép gộp thông dụng:
+Java provides specialized, more concise collectors for common reductions:
 
-| Cần tính theo nhóm | Downstream thường nên ưu tiên |
+| Needed per group | Preferred downstream |
 | --- | --- |
-| Tổng số nguyên | `summingInt` / `summingLong` |
-| Số phần tử | `counting` |
-| Nhỏ nhất/lớn nhất theo comparator | `minBy` / `maxBy` |
-| Thống kê count, sum, min, max, average | `summarizingInt` / `summarizingLong` |
-| Trung bình | `averagingInt` / `averagingLong` |
-| Ghép chuỗi có delimiter | `mapping(..., joining(...))` |
-| Danh sách/set | `toList` / `toSet` (collector của Java 8) |
+| Integer sum | `summingInt` / `summingLong` |
+| Element count | `counting` |
+| Min/max by comparator | `minBy` / `maxBy` |
+| Count, sum, min, max, average stats | `summarizingInt` / `summarizingLong` |
+| Average | `averagingInt` / `averagingLong` |
+| Joining strings with delimiter | `mapping(..., joining(...))` |
+| List/set | `toList` / `toSet` (Java 8 collectors) |
 
-Ví dụ viết gọn doanh thu theo nhóm:
+Concise example of revenue per group:
 
 ```java
 Map<String, Long> revenue = lines.stream().collect(
@@ -501,68 +501,68 @@ Map<String, Long> revenue = lines.stream().collect(
                 Collectors.summingLong(OrderLine::lineTotalCents)));
 ```
 
-Collector chuyên dụng có thể giảm boxing và làm ý định nghiệp vụ rõ hơn. Dùng `reducing` khi muốn học cơ chế tổng quát, kết hợp một phép gộp tùy chỉnh hoặc cần biểu diễn phép map-reduce mà không có collector chuyên biệt phù hợp.
+Specialized collectors can reduce boxing and express business intent more clearly. Use `reducing` when learning the general mechanism, combining with a custom associative operation, or expressing a map-reduce step lacking a dedicated collector.
 
-**Phân biệt tên dễ gây nhầm:** `Collectors.toList()` là collector có từ Java 8. `Stream.toList()` là API được bổ sung ở phiên bản Java mới hơn; ví dụ trong bài tránh dùng nó để giữ tương thích Java 8.
+**Easily confused names:** `Collectors.toList()` is a collector available since Java 8. `Stream.toList()` is an API added in a newer Java version; the examples here avoid it to preserve Java 8 compatibility.
 
-## 9. Các lỗi phổ biến trong nghiệp vụ
+## 9. Common production mistakes
 
-| Lỗi | Điều xảy ra | Cách xử lý |
+| Mistake | What happens | How to handle |
 | --- | --- | --- |
-| Dùng `groupingBy(classifier)` rồi lặp hết các `List` chỉ để lấy tổng | Tạo các danh sách trung gian không cần thiết | Truyền downstream `summingLong` hoặc `reducing` |
-| Viết `Collectors.reducing(0, (sum, line) -> ...)` cho `OrderLine` | Sai kiểu của overload hai đối số | Dùng overload `reducing(0, mapper, op)` hoặc `mapping` trước |
-| Dùng `null` làm khóa nhóm | Có thể gây `NullPointerException` ở `groupingBy` | Chuẩn hóa khóa hoặc dùng giá trị “unknown” có chủ đích trước khi nhóm |
-| Gọi `map.get("Book")` và tự hiểu `null` là `0` | Không phân biệt nhóm thiếu và nhóm tổng 0 | Dùng `containsKey` hoặc `getOrDefault` theo nghiệp vụ |
-| Bỏ `Optional` rồi gọi `get()` không kiểm tra | Có thể `NoSuchElementException` | Dùng `map`, `orElse`, `orElseThrow` theo yêu cầu |
-| Identity sai (ví dụ 100 cho phép cộng) | Sai khi có nhiều nhóm/nhánh | Dùng identity trung hòa, áp dụng phí/điều chỉnh sau |
-| Combiner không associative | Kết quả phụ thuộc cách chia dữ liệu | Sửa phép gộp, không dựa vào thứ tự gọi |
-| Gộp bằng cách mutate `ArrayList` dùng chung | Có thể race và sai kết quả | Dùng collector `toList` hoặc `collect` đúng hợp đồng |
-| Gọi `parallelStream` mặc định để tăng tốc | Overhead chia/merge Map có thể tốn hơn | Đo benchmark trên khối lượng và phần cứng thực tế |
-| Dựa vào thứ tự in của `HashMap` | Test/log khó lặp lại | Dùng `TreeMap::new` nếu cần thứ tự khóa |
+| Using `groupingBy(classifier)` and looping all `List`s just to get sums | Allocates unnecessary intermediate lists | Pass `summingLong` or `reducing` downstream |
+| Writing `Collectors.reducing(0, (sum, line) -> ...)` for `OrderLine` | Type mismatch on two-argument overload | Use `reducing(0, mapper, op)` overload or `mapping` first |
+| Using `null` as a group key | Can throw `NullPointerException` in `groupingBy` | Normalize keys or map missing values to an explicit `"unknown"` value beforehand |
+| Calling `map.get("Book")` and treating `null` as `0` | Confuses absent group with zero-sum group | Use `containsKey` or `getOrDefault` per business rules |
+| Ignoring `Optional` and calling `get()` unchecked | Can throw `NoSuchElementException` | Use `map`, `orElse`, `orElseThrow` as required |
+| Wrong identity (e.g., 100 for addition) | Incorrect across multiple groups/branches | Use neutral identity; apply fees/adjustments afterward |
+| Non-associative combiner | Result depends on how data is split | Fix the combining function; never rely on call order |
+| Merging by mutating a shared `ArrayList` | Risks races and corrupt results | Use `toList` collector or `collect` per contract |
+| Calling `parallelStream` blindly for speed | Map splitting/merging overhead can cost more | Benchmark on real workloads and hardware |
+| Relying on `HashMap` print order | Flaky tests and logs | Use `TreeMap::new` when key ordering is needed |
 
-### Có cần `groupingByConcurrent`?
+### Do you need `groupingByConcurrent`?
 
-`Collectors.groupingByConcurrent` phục vụ một số tình huống thu thập song song và không cần bảo toàn encounter order; nó là API hợp lệ hiện nay. Tuy nhiên nó **không phải thay thế mặc định** cho `groupingBy`:
+`Collectors.groupingByConcurrent` serves certain parallel collection scenarios where encounter order is unneeded; it is a valid current API. However, it is **not a default drop-in replacement** for `groupingBy`:
 
-- Nhóm đầu ra không có cùng cam kết thứ tự với `TreeMap`.
-- Bài toán cần thứ tự ổn định hoặc trạng thái downstream nhạy với thứ tự phải cân nhắc riêng.
-- Hiệu quả phụ thuộc phân phối khóa, tranh chấp giữa worker, chi phí mapper/combiner và kích thước dữ liệu.
+- Output groups do not share the ordering guarantees of `TreeMap`.
+- Problems requiring deterministic order or order-sensitive downstream state need separate consideration.
+- Efficiency depends on key distribution, worker contention, mapper/combiner cost, and dataset size.
 
-Trong phần lớn bài toán báo cáo nhỏ hoặc trung bình, bắt đầu với `stream()` và collector đơn giản, rồi chỉ chuyển song song sau khi đã chứng minh tính đúng đắn và đo hiệu quả.
+For most small or medium reporting tasks, start with `stream()` and a simple collector, and switch to parallel only after proving correctness and measuring performance.
 
-## 10. Bài tập thực hành và kiểm chứng
+## 10. Practice exercises and verification
 
-**Bài 1.** Với bảng dữ liệu ở phần 4, tự tính:
+**Exercise 1.** Using the table in Section 4, compute by hand:
 
-- Tổng thành tiền mỗi category.
-- Tổng quantity mỗi category.
-- Dòng có thành tiền lớn nhất của từng category.
+- Total amount per category.
+- Total quantity per category.
+- Line with the largest total per category.
 
-So sánh với stdout đã trình bày. Giải thích vì sao `Book=6900` nhưng `Book` chỉ có 4 sản phẩm.
+Compare with the stdout shown. Explain why `Book=6900` even though `Book` only has 4 units.
 
-**Bài 2.** Thêm `new OrderLine("Book", "Testing", 2, 500)` vào dữ liệu. Tổng doanh thu Book thay đổi thành bao nhiêu? Dòng có thành tiền lớn nhất Book thay đổi hay không? (Đáp án: `7900`; vẫn là `Java Core` với thành tiền `3000`.)
+**Exercise 2.** Add `new OrderLine("Book", "Testing", 2, 500)` to the data. What does Book's total revenue become? Does Book's highest-total line change? (Answer: `7900`; it remains `Java Core` with total `3000`.)
 
-**Bài 3.** Đổi downstream tính tổng doanh thu sang `Collectors.summingLong(OrderLine::lineTotalCents)`. Kết quả theo nhóm có thay đổi không? (Không, nếu dữ liệu và giới hạn số học giống nhau.)
+**Exercise 3.** Change the revenue-summing downstream to `Collectors.summingLong(OrderLine::lineTotalCents)`. Do the per-group results change? (No, given identical data and numeric bounds.)
 
-**Bài 4.** Viết một `Map<String, Long>` tính **doanh thu theo tên hàng** thay vì category bằng cách đổi classifier thành `OrderLine::name`. `Java Core` có tổng `4500` vì hai dòng cùng tên được gộp.
+**Exercise 4.** Write a `Map<String, Long>` computing **revenue by item name** instead of category by changing the classifier to `OrderLine::name`. `Java Core` totals `4500` because the two lines with the same name are merged.
 
-**Bài 5.** Đặt `reducing(100L, mapper, Long::sum)` rồi thử kết quả tuần tự và song song. Hãy giải thích bằng quy luật identity vì sao không thể dùng cách này để cộng phụ phí đúng một lần.
+**Exercise 5.** Put `reducing(100L, mapper, Long::sum)` and compare sequential vs. parallel results. Explain using the identity rule why this cannot be used to add a surcharge exactly once.
 
-**Tự kiểm tra cuối bài:**
+**End-of-lesson self-check:**
 
-1. Vì sao `Collectors.reducing(identity, mapper, op)` có thể nhận `Stream<OrderLine>` nhưng trả `Long`?
-2. `groupingBy(..., reducing(op))` tạo `Map<K, Optional<T>>` vì lý do gì?
-3. Khi nguồn rỗng, tại sao `groupingBy(..., reducing(0L, ...))` trả `{}` thay vì tự sinh `{"Book": 0}`?
-4. Trong phép cộng tổng thành tiền, ba yếu tố nào giúp kết quả không phụ thuộc cách chia nhánh?
-5. Khi nào `summingLong` hoặc `maxBy` thể hiện rõ ý định hơn `reducing`?
+1. Why can `Collectors.reducing(identity, mapper, op)` accept `Stream<OrderLine>` yet return `Long`?
+2. Why does `groupingBy(..., reducing(op))` produce `Map<K, Optional<T>>`?
+3. When the source is empty, why does `groupingBy(..., reducing(0L, ...))` return `{}` instead of generating `{"Book": 0}`?
+4. When summing line totals, which three properties keep the result independent of branch splitting?
+5. When do `summingLong` or `maxBy` express intent more clearly than `reducing`?
 
-**Gợi ý trả lời:** (1) mapper đổi kiểu `T` thành `U` trước khi gộp; (2) overload không identity phải biểu diễn trường hợp không có phần tử; (3) `groupingBy` chỉ tạo khóa xuất hiện trong dữ liệu; (4) identity trung hòa, phép gộp associative và hàm stateless/không can thiệp; (5) khi chỉ cần phép tổng hoặc cực trị thông dụng.
+**Answer hints:** (1) `mapper` converts type `T` to `U` before combining; (2) the no-identity overload must represent the case of zero elements; (3) `groupingBy` creates keys only for keys observed in data; (4) neutral identity, associative combiner, and stateless/non-interfering functions; (5) when only standard summing or extrema are needed.
 
-## Tài liệu chuẩn còn hiệu lực
+## Valid standard references
 
-- [Oracle Java SE 25 — `Collectors`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): ba overload `reducing`, `groupingBy`, `mapping`, `summingLong`, `maxBy`, `collectingAndThen`.
-- [Oracle Java SE 25 — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `collect` và `reduce`, sự khác nhau giữa accumulator/combiner và phép gộp terminal.
-- [Oracle Java SE 25 — `java.util.stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): reduction, thứ tự, tính kết hợp, parallel/concurrent collectors.
-- [Java 8 — `Collectors`](https://docs.oracle.com/javase/8/docs/api/java/util/stream/Collectors.html): đối chiếu API nguồn gốc trong Java 8.
+- [Oracle Java SE 25 — `Collectors`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html): three overloads of `reducing`, `groupingBy`, `mapping`, `summingLong`, `maxBy`, `collectingAndThen`.
+- [Oracle Java SE 25 — `Stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html): `collect` and `reduce`, differences between accumulator/combiner and terminal reduction.
+- [Oracle Java SE 25 — `java.util.stream`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html): reduction, ordering, associativity, parallel/concurrent collectors.
+- [Java 8 — `Collectors`](https://docs.oracle.com/javase/8/docs/api/java.base/java/util/stream/Collectors.html): reference for the original Java 8 API.
 
-**Điểm cốt lõi:** `groupingBy` chia phần tử theo khóa; **downstream `reducing` tính một giá trị cho từng khóa**. Chọn đúng overload, identity, mapper và phép gộp sẽ giúp kết quả rõ ràng, đúng cả tuần tự lẫn song song, và tránh tạo các danh sách nhóm không cần thiết.
+**Core takeaway:** `groupingBy` partitions elements by key; **downstream `reducing` computes one value per key**. Choosing the right overload, identity, mapper, and combining function makes results clear, accurate in both sequential and parallel runs, and free of unnecessary group lists.

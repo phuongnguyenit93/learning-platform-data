@@ -1,39 +1,39 @@
-# Load barrier, store barrier và chi phí lên ứng dụng
+# Load Barriers, Store Barriers, and Application Overhead
 
-Generational ZGC thực hiện phần lớn công việc đánh dấu và di chuyển object đồng thời với các thread ứng dụng. Để việc thu gom đồng thời vẫn an toàn, JVM phải xử lý các tham chiếu object khi ứng dụng đọc hoặc ghi chúng. Hai cơ chế liên quan trực tiếp là **load barrier** trên đường đọc tham chiếu và **store barrier** trên đường ghi tham chiếu.
+Generational ZGC performs most object marking and relocation work concurrently with application threads. For concurrent collection to remain safe, the JVM must handle object references when the application reads or writes them. The two directly involved mechanisms are the **load barrier** on the reference read path and the **store barrier** on the reference write path.
 
-Ở góc nhìn người viết ứng dụng, barrier là mã hỗ trợ do JVM/JIT chèn vào các điểm truy cập tham chiếu cần thiết. Không gọi barrier trực tiếp trong Java source, không xem chúng là API Java SE và không giả định một chuỗi instruction cụ thể là hợp đồng ổn định. Chi phí thực tế phụ thuộc JDK build, kiến trúc CPU, trạng thái GC, cách ứng dụng sử dụng object và workload.
+From the application developer's perspective, a barrier is support code inserted by the JVM/JIT at necessary reference access points. Barriers are not called directly in Java source code, are not considered Java SE APIs, and should not be assumed to follow a specific instruction sequence as a stable contract. Actual cost depends on the JDK build, CPU architecture, GC state, how the application uses objects, and the workload.
 
-## 1. Trạng thái Generational ZGC trong JDK 27
+## 1. Status of Generational ZGC in JDK 27
 
-ZGC là garbage collector đã được đưa vào trạng thái product từ Java 15. Generational ZGC được giới thiệu trong Java 21 qua JEP 439 dưới dạng chế độ có thể bật riêng. Java 23 chuyển chế độ phân thế hệ thành mặc định theo JEP 474. Từ Java 24, JEP 490 loại bỏ chế độ ZGC không phân thế hệ. Do đó, **JDK 27 chỉ còn Generational ZGC**; đây không phải preview hoặc incubator feature. Khi cần chọn ZGC, dùng `-XX:+UseZGC`.
+ZGC has been a production garbage collector since Java 15. Generational ZGC was introduced in Java 21 via JEP 439 as an opt-in mode. Java 23 made generational mode the default per JEP 474. Starting in Java 24, JEP 490 removed the non-generational ZGC mode. Therefore, **JDK 27 only has Generational ZGC**; it is not a preview or incubator feature. When selecting ZGC, use `-XX:+UseZGC`.
 
 ```bash
 java -XX:+UseZGC -Xmx8g -jar application.jar
 ```
 
-Không dùng các cờ lịch sử `-XX:+ZGenerational` hoặc `-XX:-ZGenerational` để lựa chọn chế độ trên JDK 27. Chế độ không phân thế hệ đã bị loại bỏ từ JDK 24; các ví dụ so sánh hai chế độ trên JDK 21–23 không còn là cấu hình có thể tái hiện trên JDK hiện hành.
+Do not use the historical flags `-XX:+ZGenerational` or `-XX:-ZGenerational` to select modes on JDK 27. Non-generational mode was removed in JDK 24; examples comparing the two modes on JDK 21–23 are no longer reproducible configurations on current JDKs.
 
-Generational ZGC chia heap thành thế hệ trẻ (young) và thế hệ cũ (old). Young được thu gom thường xuyên hơn vì phần lớn object trong nhiều ứng dụng có vòng đời ngắn. Old được xử lý ít thường xuyên hơn. Cách chia này giảm lượng object sống lâu phải xem xét trong mỗi đợt thu gom young, nhưng collector cần theo dõi các tham chiếu đi từ old sang young. Store barrier là một phần của cơ chế bảo đảm điều đó.
+Generational ZGC divides the heap into the young generation and the old generation. The young generation is collected more frequently because most objects in many applications have short lifetimes. The old generation is processed less frequently. This split reduces the number of long-lived objects that must be examined on each young collection, but the collector needs to track references pointing from old to young. The store barrier is part of the mechanism that ensures this.
 
-ZGC hướng tới workload nhạy với độ trễ và có thể phải đánh đổi một phần throughput để giữ các khoảng dừng GC ngắn. Đây là đặc tính tổng thể của collector, không phải kết luận rằng riêng load barrier hoặc store barrier luôn làm ứng dụng chậm đi một tỷ lệ cố định.
+ZGC targets latency-sensitive workloads and may trade off some throughput to keep GC pauses short. This is an overall characteristic of the collector, not a conclusion that load barriers or store barriers alone always slow down an application by a fixed percentage.
 
-## 2. Barrier là gì trong ngữ cảnh GC?
+## 2. What Is a Barrier in the Context of GC?
 
-Trong bài này, từ *barrier* chỉ đoạn mã hỗ trợ garbage collector tại điểm ứng dụng đọc hoặc ghi tham chiếu object. Đây là khái niệm của implementation GC. Không nhầm với memory fence hoặc memory barrier dùng để quy định thứ tự truy cập bộ nhớ trong lập trình đồng thời; hai khái niệm có thể cùng xuất hiện trong implementation nhưng giải quyết vấn đề khác nhau.
+In this article, the term *barrier* refers to a piece of code supporting the garbage collector at points where the application reads or writes object references. This is a GC implementation concept. Do not confuse it with memory fences or memory barriers used to enforce memory access ordering in concurrent programming; the two concepts may appear together in an implementation, but they solve different problems.
 
-| Cơ chế | Vị trí khái niệm | Mục tiêu chính |
+| Mechanism | Conceptual Location | Primary Purpose |
 | --- | --- | --- |
-| Load barrier | Khi đọc một tham chiếu object từ heap | Bảo đảm tham chiếu mà ứng dụng nhận được phù hợp với trạng thái đánh dấu/di chuyển hiện tại của ZGC |
-| Store barrier | Khi ghi một tham chiếu object vào heap | Ghi nhận thông tin cần thiết về cạnh tham chiếu giữa các thế hệ để thu gom young an toàn |
+| Load barrier | When reading an object reference from the heap | Ensures the reference the application receives is consistent with ZGC's current marking/relocation state |
+| Store barrier | When writing an object reference into the heap | Records necessary information about cross-generational reference edges so young collection is safe |
 
-Barrier được thiết kế để đường chạy phổ biến có chi phí thấp. Khi trạng thái tham chiếu cần xử lý thêm, JVM có thể đi qua một đường xử lý chậm hơn. Tên gọi fast path/slow path mô tả cách tư duy về chi phí; số bước, điều kiện kiểm tra và cách lưu metadata là chi tiết implementation có thể thay đổi.
+Barriers are designed so the common execution path has low cost. When a reference's state requires extra handling, the JVM can take a slower processing path. The names fast path/slow path describe a way of thinking about cost; the number of steps, check conditions, and metadata storage are implementation details that can change.
 
-## 3. Load barrier: chi phí trên đường đọc tham chiếu
+## 3. Load Barrier: Overhead on the Reference Read Path
 
-ZGC có thể di chuyển object trong khi thread ứng dụng vẫn chạy. Nếu một field hoặc phần tử mảng đang giữ tham chiếu cũ tới object đã được di chuyển, ứng dụng vẫn phải nhận được tham chiếu hợp lệ tới object đó. Load barrier giúp xử lý tình huống này khi tham chiếu được đọc từ heap.
+ZGC can move objects while application threads are still running. If a field or array element still holds an old reference to an object that has already been relocated, the application must still receive a valid reference to that object. Load barriers help handle this situation when a reference is read from the heap.
 
-Ví dụ Java:
+Java example:
 
 ```java
 final class Node {
@@ -50,22 +50,22 @@ long traverse(Node start) {
 }
 ```
 
-Trong vòng lặp, biểu thức `current.next` đọc một tham chiếu object từ heap. Với ZGC, đường đọc tham chiếu đó là một vị trí mà load barrier có thể tham gia. Đọc field nguyên thủy `current.value` không tạo ra một tham chiếu object mới, nên không cần load barrier cho chính giá trị `long` đó.
+Inside the loop, the expression `current.next` reads an object reference from the heap. With ZGC, that reference read path is a location where a load barrier can participate. Reading the primitive field `current.value` does not produce a new object reference, so no load barrier is needed for the `long` value itself.
 
-Ở đường chạy thường gặp, trạng thái tham chiếu đã phù hợp và barrier có thể đi qua nhanh. Nếu tham chiếu cần được kiểm tra hoặc sửa lại sau một thay đổi trạng thái của GC, JVM có thể thực hiện thêm công việc trước khi trả tham chiếu cho ứng dụng. Việc xử lý tham chiếu giúp những lần đọc sau có cơ hội đi theo đường nhanh.
+On the common path, the reference state is already valid and the barrier can pass through quickly. If the reference needs to be checked or healed after a GC state change, the JVM can perform extra work before returning the reference to the application. Healing the reference gives subsequent reads an opportunity to take the fast path.
 
-### Ảnh hưởng có thể quan sát
+### Observable Effects
 
-- Mã đọc nhiều object reference, duyệt đồ thị object sâu hoặc truy cập cấu trúc pointer-heavy có thể chịu thêm công việc trên đường đọc.
-- Mã chủ yếu xử lý mảng primitive như `int[]`, `long[]` hoặc `double[]` có ít thao tác đọc reference bên trong vòng lặp hơn; tuy vậy vẫn có các lần đọc reference để lấy chính mảng hoặc object chứa mảng.
-- Chi phí đường đọc có thể thay đổi theo giai đoạn GC. Một benchmark chỉ chạy khi heap ổn định có thể không đại diện thời điểm collector đang đánh dấu hoặc di chuyển object.
-- Không thể suy ra thời gian của một lần đọc field chỉ bằng cách đếm số lần xuất hiện của cú pháp dấu chấm trong source. JIT có thể inline, loại bỏ hoặc biến đổi thao tác; chỉ một phần truy cập trở thành heap reference load thực sự.
+- Code that reads many object references, traverses deep object graphs, or accesses pointer-heavy structures may incur extra work on the read path.
+- Code that primarily processes primitive arrays such as `int[]`, `long[]`, or `double[]` has fewer reference reads inside loops; however, reference reads still occur to obtain the array itself or the object containing the array.
+- Read-path cost can vary by GC phase. A benchmark running only when the heap is idle may not represent moments when the collector is marking or relocating objects.
+- You cannot infer the time of a field read merely by counting dot syntax occurrences in source code. The JIT can inline, eliminate, or transform operations; only a subset of accesses become actual heap reference loads.
 
-## 4. Store barrier: theo dõi tham chiếu từ old sang young
+## 4. Store Barrier: Tracking References from Old to Young
 
-Young collection cần tìm các object trẻ còn sống. Một object trẻ có thể vẫn được giữ sống bởi object thuộc thế hệ cũ. Nếu collector chỉ quét young mà không biết những vị trí trong old đang trỏ vào young, nó có thể bỏ sót một object vẫn còn reachable.
+Young collections need to find live young objects. A young object can still be kept alive by an object in the old generation. If the collector only scans the young generation without knowing which locations in old point into young, it could miss an object that is still reachable.
 
-Ví dụ:
+Example:
 
 ```java
 final class CacheEntry {
@@ -76,80 +76,80 @@ final class Payload {
     byte[] data = new byte[1024];
 }
 
-// Giả sử cacheEntry đã tồn tại đủ lâu và được đặt ở old generation.
+// Suppose cacheEntry has lived long enough and has been placed in the old generation.
 cacheEntry.current = new Payload();
 ```
 
-Nếu `cacheEntry` ở old và `new Payload()` còn ở young, phép gán tạo ra một cạnh old-to-young. Store barrier giúp ZGC ghi nhận tham chiếu liên thế hệ này để young collection có thể tìm được object trẻ còn sống mà không phải quét toàn bộ old generation ở mỗi đợt thu gom young.
+If `cacheEntry` is in old and `new Payload()` is still in young, the assignment creates an old-to-young edge. The store barrier helps ZGC record this cross-generational reference so young collections can find live young objects without scanning the entire old generation on every young collection.
 
-Store barrier áp dụng cho việc ghi tham chiếu object; phép ghi primitive như `counter = 42` không tạo cạnh tham chiếu giữa hai object. Các phép ghi tham chiếu khác nhau cũng không nhất thiết có cùng chi phí: collector có thể xác định trường hợp không cần ghi nhận thêm và đi theo đường nhanh. Việc chính xác khi nào barrier phải thực hiện bookkeeping là chi tiết của implementation.
+Store barriers apply to writing object references; primitive writes such as `counter = 42` do not create a reference edge between two objects. Different reference writes also do not necessarily carry the same cost: the collector can identify cases that require no further recording and take the fast path. Exactly when the barrier must perform bookkeeping is an implementation detail.
 
-### Vì sao chi phí store barrier đáng quan tâm?
+### Why Is Store Barrier Overhead Worth Noting?
 
-Ứng dụng có nhiều cấu trúc mutable như cache, graph, object pool, danh sách liên kết hoặc bảng chỉ mục có thể cập nhật reference thường xuyên. Các lần ghi tham chiếu này nằm trên đường thực thi ứng dụng, nên việc duy trì thông tin liên thế hệ có thể làm tăng số instruction, thao tác metadata hoặc công việc ghi nhận cần xử lý sau đó.
+Applications with many mutable structures such as caches, graphs, object pools, linked lists, or index tables can update references frequently. These reference writes lie on the application execution path, so maintaining cross-generational information can increase instructions executed, metadata operations, or recording work that must be processed later.
 
-Đổi lại, collector có thể dùng thông tin đã ghi nhận để tìm các cạnh old-to-young khi thu gom young. Đây là tradeoff giữa chi phí nhỏ hơn trên một số thao tác ghi của ứng dụng và giảm công việc phải làm trong các đợt thu gom young. Lợi ích ròng phụ thuộc tần suất cập nhật reference, phân bố tuổi object, tốc độ cấp phát và thời gian CPU dành cho GC.
+In return, the collector can use the recorded information to locate old-to-young edges during young collection. This is a trade-off between a small cost on some application writes and reducing the work needed during young collections. The net benefit depends on reference update frequency, object age distribution, allocation rate, and CPU time spent on GC.
 
-## 5. Load barrier và store barrier phối hợp ra sao?
+## 5. How Load Barriers and Store Barriers Work Together
 
-Hai barrier xử lý hai hướng truy cập khác nhau trong cùng một object graph:
+The two barriers handle two different access directions within the same object graph:
 
 ```mermaid
 flowchart TD
-    A[Java code đọc hoặc ghi object reference] --> B{Loại thao tác?}
-    B -->|Đọc reference từ heap| C[Load barrier]
-    C --> D[Kiểm tra trạng thái tham chiếu]
-    D --> E[Trả reference hợp lệ cho ứng dụng]
-    B -->|Ghi reference vào heap| F[Store barrier]
-    F --> G[Theo dõi thông tin cần thiết về cạnh liên thế hệ]
-    G --> H[Young collection có thể tìm reference từ old sang young]
+    A[Java code reads or writes an object reference] --> B{Operation type?}
+    B -->|Read reference from heap| C[Load barrier]
+    C --> D[Check reference state]
+    D --> E[Return valid reference to application]
+    B -->|Write reference to heap| F[Store barrier]
+    F --> G[Track needed info about cross-generational edge]
+    G --> H[Young collection can find references from old to young]
 ```
 
-Load barrier hỗ trợ tính đúng đắn khi tham chiếu được đọc trong lúc collector đánh dấu và di chuyển object đồng thời. Store barrier hỗ trợ việc thu gom riêng thế hệ trẻ bằng cách theo dõi các tham chiếu từ thế hệ cũ sang thế hệ trẻ. Chúng bổ sung cho nhau; không thể bỏ store barrier chỉ vì đã có load barrier, hoặc ngược lại.
+Load barriers support correctness when references are read while the collector concurrently marks and relocates objects. Store barriers support collecting the young generation independently by tracking references from the old generation to the young generation. They complement each other; you cannot drop the store barrier just because you have a load barrier, or vice versa.
 
-Các khái niệm như colored pointers, forwarding information, remembered set và các đường fast/slow path giúp giải thích cách một collector concurrent đạt mục tiêu này. Tuy nhiên, không nên coi số bit màu, bố trí bit, cách mã hóa pointer, cấu trúc bitmap, buffer hay chuỗi assembly của một bản HotSpot là cam kết API. Những chi tiết đó có thể được thay đổi trong các bản JDK sau mà không làm thay đổi hợp đồng Java của ứng dụng.
+Concepts such as colored pointers, forwarding information, remembered sets, and fast/slow paths help explain how a concurrent collector achieves these goals. However, do not treat the number of color bits, bit layout, pointer encoding, bitmap structures, buffers, or assembly sequences of a HotSpot build as an API contract. Those details may change in future JDK releases without altering the Java contract of applications.
 
-## 6. Tradeoff lên ứng dụng: throughput, latency và CPU
+## 6. Trade-offs on the Application: Throughput, Latency, and CPU
 
-Barrier được thực thi xen vào đường đọc/ghi của ứng dụng, vì vậy tác động thường thể hiện ở throughput hoặc CPU time hơn là một khoảng dừng GC riêng biệt. Cần tách ba khái niệm khi đọc số liệu:
+Barriers execute inline along the application's read/write paths, so their impact usually shows up in throughput or CPU time rather than a distinct GC pause. Separate three concepts when reading metrics:
 
-| Chỉ số | Có thể phản ánh điều gì? | Không chứng minh được điều gì? |
+| Metric | What It Can Reflect | What It Cannot Prove |
 | --- | --- | --- |
-| Throughput ứng dụng | Tổng chi phí thực thi, bao gồm công việc ứng dụng, barrier và GC | Không tách riêng được bao nhiêu phần trăm là load barrier hay store barrier |
-| CPU time của process/GC | Mức CPU mà ứng dụng và collector tiêu thụ | Không phải phép đo trực tiếp số instruction của barrier |
-| Pause time và tail latency | Thời gian các điểm đồng bộ GC và ảnh hưởng lên request | Pause ngắn không đồng nghĩa mọi thao tác đọc/ghi không có overhead |
-| Allocation rate và heap occupancy | Áp lực cấp phát, live set và khả năng đáp ứng của heap | Không xác định trực tiếp chi phí từng lần load/store barrier |
+| Application throughput | Total execution cost, including application work, barriers, and GC | Cannot isolate what percentage comes from load barriers versus store barriers |
+| Process/GC CPU time | Amount of CPU consumed by the application and collector | Not a direct measurement of barrier instruction counts |
+| Pause time and tail latency | Duration of GC synchronization points and impact on requests | Short pauses do not mean read/write operations have zero overhead |
+| Allocation rate and heap occupancy | Allocation pressure, live set, and heap responsiveness | Does not directly measure the cost of each load/store barrier |
 
-Một số kiểu workload có thể nhạy với từng đường:
+Certain workload patterns can be sensitive to each path:
 
-- **Read-heavy, pointer-heavy:** duyệt object graph, đọc nhiều field tham chiếu, tra cứu cấu trúc liên kết. Load barrier có nhiều cơ hội xuất hiện trên đường nóng.
-- **Write-heavy reference mutation:** cập nhật liên tục field tham chiếu hoặc phần tử mảng object, đặc biệt khi object chứa tham chiếu đã sống lâu và trỏ tới object mới. Store barrier có thể đóng góp nhiều hơn.
-- **Primitive-heavy:** tính toán trên mảng số hoặc dữ liệu primitive. Số lần truy cập object reference bên trong kernel thường thấp hơn, nên đây là nhóm đối chứng hữu ích.
-- **Allocation-heavy:** tạo nhiều object ngắn hạn. Lợi ích của phân thế hệ có thể đáng kể do young collection tập trung vào vùng chứa nhiều object mới; chi phí barrier vẫn cần được xem cùng chi phí cấp phát và GC.
+- **Read-heavy, pointer-heavy:** traversing object graphs, reading many reference fields, looking up linked structures. Load barriers have more opportunities to appear on the hot path.
+- **Write-heavy reference mutation:** continuously updating reference fields or object array elements, especially when the object holding the reference is long-lived and points to a new object. Store barriers may contribute more.
+- **Primitive-heavy:** computing over numeric arrays or primitive data. There are usually fewer object reference accesses inside kernels, making this a useful control group.
+- **Allocation-heavy:** creating many short-lived objects. Generational benefits can be substantial because young collections focus on areas with many new objects; barrier costs still need to be viewed alongside allocation and GC costs.
 
-Không có quy tắc rằng workload ghi nhiều luôn chậm với ZGC hoặc workload đọc nhiều luôn bị phạt đáng kể. Đường nhanh được tối ưu và tổng chi phí còn phụ thuộc JIT, CPU, locality, cache, heap headroom, allocation rate và GC cycle.
+There is no rule that write-heavy workloads are always slow with ZGC or that read-heavy workloads always suffer a heavy penalty. Fast paths are optimized, and total cost also depends on JIT, CPU, locality, caches, heap headroom, allocation rate, and GC cycles.
 
-## 7. Cách đo overhead một cách có ý nghĩa
+## 7. How to Measure Overhead Meaningfully
 
-Không có cờ Java công khai để tắt riêng load barrier hoặc store barrier trong Generational ZGC. Vì vậy, không thể đo trực tiếp bằng cách bật/tắt một barrier trên cùng collector. Có thể đánh giá tác động bằng các phép đo có kiểm soát và workload đại diện.
+There is no public Java flag to turn off load barriers or store barriers individually in Generational ZGC. Therefore, you cannot measure impact directly by toggling one barrier on the same collector. Impact can be evaluated through controlled measurements and representative workloads.
 
-### Bước 1: Xác định hành vi ứng dụng cần đo
+### Step 1: Identify Application Behaviors to Measure
 
-Trước khi chạy benchmark, dùng profiler hoặc tracing của ứng dụng để tìm các đoạn nóng:
+Before running benchmarks, use a profiler or application tracing to locate hot paths:
 
-- Đường đọc nhiều reference như duyệt cây, graph, cache entry hoặc object relationship.
-- Đường ghi nhiều reference như thay thế node, cập nhật cache hoặc liên kết object.
-- Đường tính toán primitive có ít truy cập object reference để làm nhóm đối chứng.
-- Phân bố tuổi object: object nào sống lâu, object nào được tạo và bỏ đi nhanh, cấu trúc nào thường giữ object trẻ qua nhiều chu kỳ.
+- Reference-read-heavy paths such as traversing trees, graphs, cache entries, or object relationships.
+- Reference-write-heavy paths such as replacing nodes, updating caches, or linking objects.
+- Primitive computation paths with minimal object reference accesses to serve as a control group.
+- Object age distribution: which objects live long, which are created and discarded quickly, and which structures tend to retain young objects across multiple cycles.
 
-Không tạo microbenchmark chỉ có một phép đọc/ghi vài nanosecond rồi diễn giải toàn bộ thời gian đo là chi phí barrier. Chi phí gọi benchmark, timer, JIT, cache miss và allocation có thể lớn hơn phần cần quan sát.
+Do not build a microbenchmark with only a few nanoseconds of reads/writes and interpret all measured time as barrier overhead. Benchmark harness overhead, timers, JIT, cache misses, and allocations can exceed the effect being observed.
 
-### Bước 2: So sánh collector trên cùng JDK và phần cứng
+### Step 2: Compare Collectors on the Same JDK and Hardware
 
-JDK 27 chỉ còn Generational ZGC. Có thể so sánh tổng thể ZGC với G1 trên cùng bản JDK, cùng phần cứng và cùng workload:
+JDK 27 only has Generational ZGC. You can compare the overall cost of ZGC against G1 on the same JDK build, same hardware, and same workload:
 
 ```bash
-# Generational ZGC trên JDK 27
+# Generational ZGC on JDK 27
 java -XX:+UseZGC -Xms8g -Xmx8g \
      -Xlog:gc*,safepoint:file=zgc.log:time,uptime,level,tags \
      -XX:StartFlightRecording=filename=zgc.jfr,settings=default,dumponexit=true \
@@ -157,22 +157,22 @@ java -XX:+UseZGC -Xms8g -Xmx8g \
 ```
 
 ```bash
-# G1 trên cùng JDK và cùng cấu hình heap
+# G1 on the same JDK and same heap configuration
 java -XX:+UseG1GC -Xms8g -Xmx8g \
      -Xlog:gc*,safepoint:file=g1.log:time,uptime,level,tags \
      -XX:StartFlightRecording=filename=g1.jfr,settings=default,dumponexit=true \
      -jar application.jar
 ```
 
-Đây là phép so sánh **tổng chi phí của hai collector**, không phải phép đo riêng barrier. G1 có cơ chế barrier và remembered set riêng; khác biệt kết quả còn đến từ thuật toán thu gom, cách cấp phát, relocation, số worker và chính sách điều phối GC.
+This compares the **total cost of the two collectors**, not a standalone measurement of barriers. G1 has its own barrier and remembered-set mechanisms; differences in results also stem from collection algorithms, allocation strategies, relocation, worker counts, and GC scheduling policies.
 
-Giữ nguyên JDK vendor/build, CPU, số core, CPU quota, hệ điều hành, heap, cấu hình ứng dụng, dữ liệu đầu vào, lưu lượng và thời gian chạy. Chạy warmup trước khi lấy số liệu, lặp lại nhiều lần và đổi thứ tự thử nghiệm để giảm ảnh hưởng tải nền hoặc thay đổi nhiệt độ CPU. Đừng so sánh Generational ZGC với non-generational ZGC trên JDK 27: chế độ cũ đã bị loại bỏ từ JDK 24.
+Keep JDK vendor/build, CPU, core count, CPU quota, OS, heap, application config, input data, traffic, and run duration identical. Run warmup before collecting metrics, repeat multiple times, and alternate test order to reduce background load or CPU thermal effects. Do not compare Generational ZGC with non-generational ZGC on JDK 27: the old mode was removed in JDK 24.
 
-Vì ZGC thu gom đồng thời với ứng dụng, heap cần đủ chỗ cho live set và allocation phát sinh trong lúc GC đang chạy. Hướng dẫn JDK 27 xem `-Xmx` là tùy chọn heap quan trọng nhất; nếu heap quá sát live set, allocation stall có thể làm sai lệch phép so sánh. Chọn kích thước theo dữ liệu đo của ứng dụng, không sao chép máy móc `8g` từ lệnh minh họa.
+Because ZGC collects concurrently with the application, the heap needs enough room for the live set and allocations occurring while GC is running. The JDK 27 guide considers `-Xmx` the most important heap option; if the heap is too close to the live set, allocation stalls can skew the comparison. Choose sizes based on measured application data rather than mechanically copying `8g` from the illustrative commands.
 
-### Bước 3: Tạo workload đọc/ghi tham chiếu có kiểm soát
+### Step 3: Build Controlled Reference Read/Write Workloads
 
-Có thể dùng JMH để xây các benchmark riêng cho các mẫu truy cập. Ví dụ source code tối thiểu mô tả hai thao tác cần khảo sát:
+JMH can be used to create separate benchmarks for access patterns. Minimal source code illustrating the two operations to examine:
 
 ```java
 final class Node {
@@ -185,21 +185,21 @@ static long readPath(Node root, int steps) {
     Node current = root;
     for (int i = 0; i < steps && current != null; i++) {
         sum += current.value;
-        current = current.next; // Đọc một object reference từ heap
+        current = current.next; // Read an object reference from the heap
     }
     return sum;
 }
 
 static void replaceReference(Node longLivedOwner, Node newTarget) {
-    longLivedOwner.next = newTarget; // Ghi một object reference vào heap
+    longLivedOwner.next = newTarget; // Write an object reference to the heap
 }
 ```
 
-Đặt các thao tác này trong JMH state, chuẩn bị graph trong setup, dùng warmup/measurement/fork, trả về kết quả hoặc dùng `Blackhole` để tránh dead-code elimination. Tách riêng benchmark đọc, benchmark ghi và benchmark primitive. Dùng nhiều kích thước graph và nhiều tỷ lệ cập nhật để gần với ứng dụng thật.
+Place these operations in JMH state, prepare the graph in setup, use warmup/measurement/fork, return results or use `Blackhole` to prevent dead-code elimination. Separate read benchmarks, write benchmarks, and primitive benchmarks. Use multiple graph sizes and update rates to approximate the real application.
 
-Khi khảo sát store barrier old-to-young, cần hiểu rằng việc một object đã được đặt vào old generation do GC quyết định; source code không thể bảo đảm tuổi object chỉ bằng cách tạo nó trước một khoảng thời gian cố định. Dùng graph sống lâu và chạy warmup đủ dài để tạo điều kiện cho object được promote, nhưng không tuyên bố mọi lần ghi trong benchmark đều chắc chắn là old-to-young. Kiểm tra kết quả qua log/profiling và thiết kế benchmark như một phép đo workload, không phải phép cô lập barrier tuyệt đối.
+When studying old-to-young store barriers, understand that whether an object is placed in the old generation is decided by GC; source code cannot guarantee object age merely by allocating it some fixed time earlier. Use a long-lived graph and run sufficiently long warmup to give objects a chance to be promoted, without claiming every write in the benchmark is strictly old-to-young. Inspect results with logs/profiling and design the benchmark as a workload measurement, not an absolute isolation of barriers.
 
-Một skeleton JMH giúp tách ba mẫu truy cập để chạy dưới cùng collector:
+A JMH skeleton separates three access patterns to run under the same collector:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -291,13 +291,13 @@ public class ReferenceBarrierWorkload {
 }
 ```
 
-`readReferenceGraph` tạo nhiều lần đọc object reference; `replaceReference` đo một thao tác cấp phát rồi ghi reference vào một object được giữ bởi mảng roots; `readPrimitiveArray` là mẫu đối chứng đọc dữ liệu primitive. Ba benchmark không có cùng lượng công việc, vì vậy không lấy tỷ lệ score của chúng làm con số overhead barrier. Dùng chúng để quan sát profile, độ nhạy theo collector và xu hướng khi thay đổi kích thước graph/tỷ lệ cập nhật. `replaceReference` còn bao gồm chi phí cấp phát object mới; nếu cần nghiên cứu sâu hơn, hãy thiết kế thêm biến thể tái sử dụng target và ghi rõ tuổi object không được Java API điều khiển trực tiếp.
+`readReferenceGraph` generates many object reference reads; `replaceReference` measures an allocation followed by writing a reference into an object held by the `roots` array; `readPrimitiveArray` is a control pattern reading primitive data. The three benchmarks do not perform the same amount of work, so do not take ratios of their scores as a barrier overhead figure. Use them to observe profiles, collector sensitivity, and trends as graph size or update rate changes. `replaceReference` also includes the cost of allocating a new object; for deeper study, design an additional variant that reuses the target and clearly note that object age is not directly controlled by Java APIs.
 
-Benchmark micro chỉ cho biết một mẫu truy cập trong điều kiện thử nghiệm. Sau đó phải chạy load test hoặc benchmark cấp ứng dụng để xác nhận ảnh hưởng lên request latency, throughput và CPU dưới tải thực tế.
+Microbenchmarks only reflect one access pattern under test conditions. You must then run load tests or application-level benchmarks to confirm impact on request latency, throughput, and CPU under real load.
 
-### Bước 4: Thu thập log GC và JFR
+### Step 4: Collect GC Logs and JFR
 
-Unified Logging của JDK 27 có thể ghi các sự kiện GC và safepoint:
+JDK 27 Unified Logging can record GC and safepoint events:
 
 ```bash
 java -XX:+UseZGC \
@@ -305,9 +305,9 @@ java -XX:+UseZGC \
      -jar application.jar
 ```
 
-Đọc log để theo dõi loại chu kỳ young/old, tần suất và thời lượng các pha, heap trước/sau GC, CPU time GC và dấu hiệu allocation stall. Không dựa vào một dòng log đơn lẻ để kết luận chi phí barrier; log GC mô tả hoạt động collector, không cung cấp bộ đếm thời gian load barrier/store barrier của từng dòng Java.
+Read logs to track young/old cycle types, phase frequencies and durations, heap before/after GC, GC CPU time, and signs of allocation stalls. Do not rely on a single log line to conclude barrier cost; GC logs describe collector activity and do not provide per-Java-line timers for load/store barriers.
 
-JFR có thể giúp quan sát CPU usage, allocation, GC và hành vi ứng dụng trong cùng khoảng thời gian:
+JFR can help observe CPU usage, allocations, GC, and application behavior over the same time window:
 
 ```bash
 java -XX:+UseZGC \
@@ -315,65 +315,65 @@ java -XX:+UseZGC \
      -jar application.jar
 ```
 
-`settings=default` phù hợp ghi liên tục với mức dữ liệu thấp hơn; `settings=profile` thu thập nhiều dữ liệu hơn để điều tra có mục tiêu và có thể tạo overhead cao hơn. Phân tích bằng JDK Mission Control hoặc công cụ JFR phù hợp. CPU sampling có thể chỉ ra method/đường nóng, nhưng không phải lúc nào cũng tách được số instruction barrier khỏi mã ứng dụng xung quanh.
+`settings=default` is suitable for continuous recording with lower data volume; `settings=profile` collects more data for targeted investigation and can incur higher overhead. Analyze with JDK Mission Control or an appropriate JFR tool. CPU sampling can pinpoint hot methods/paths, though it cannot always separate barrier instructions from surrounding application code.
 
-### Bước 5: Đọc đúng các chỉ số
+### Step 5: Read Metrics Correctly
 
-Ghi lại ít nhất:
+Record at least:
 
-- Throughput (request/s hoặc operation/s) và latency p50, p95, p99, max.
-- CPU process, CPU time dành cho GC nếu có thể suy ra từ log/profiling, và mức sử dụng CPU theo từng core.
-- Allocation rate, live set, heap occupancy, heap headroom và số lần/loại chu kỳ young, old.
-- Thời lượng pause, thời lượng các pha concurrent và dấu hiệu ứng dụng phải chờ cấp phát.
-- Số thread, số request đồng thời, kích thước dữ liệu và tỷ lệ thao tác đọc/ghi reference.
+- Throughput (requests/s or operations/s) and p50, p95, p99, max latency.
+- Process CPU, CPU time spent on GC if derivable from logs/profiling, and per-core CPU utilization.
+- Allocation rate, live set, heap occupancy, heap headroom, and count/type of young and old cycles.
+- Pause durations, concurrent phase durations, and signs of the application waiting on allocations.
+- Thread count, concurrent requests, data size, and ratio of reference reads/writes.
 
-Nếu ZGC có pause rất ngắn nhưng throughput giảm, hãy kiểm tra CPU time và profile các đường truy cập reference. Nếu throughput tốt nhưng p99 xấu, kiểm tra allocation stall, CPU quota, tải nền, heap headroom và thời điểm GC. Không gán mọi biến động cho barrier khi chưa loại trừ các nguyên nhân khác.
+If ZGC has very short pauses yet throughput drops, inspect CPU time and profile reference access paths. If throughput is good yet p99 is poor, check allocation stalls, CPU quota, background load, heap headroom, and GC timing. Do not attribute every fluctuation to barriers without ruling out other causes.
 
-## 8. Các yếu tố làm sai lệch phép đo
+## 8. Factors That Skew Measurements
 
-| Sai lệch | Vì sao nguy hiểm | Cách xử lý |
+| Skew Factor | Why It Is Dangerous | How to Handle |
 | --- | --- | --- |
-| So JDK 21/23 với JDK 27 | Khác phiên bản JIT, GC và chế độ ZGC; JDK 27 không còn non-generational mode | So sánh collector trên cùng JDK 27 trước |
-| So heap hoặc live set khác nhau | Thay đổi tần suất GC và headroom | Cố định `-Xms`, `-Xmx`, dữ liệu và live set |
-| Chỉ đo một vòng lặp nhỏ | Timer/JIT/cache có thể lấn át công việc cần đo | Dùng JMH và workload đủ dài, rồi xác nhận bằng load test |
-| Không warmup | Đo mã chưa được JIT tối ưu | Có warmup và nhiều fork/iteration |
-| Object chưa được promote | Benchmark ghi reference có thể không tạo cạnh old-to-young | Tạo workload object sống lâu, quan sát nhiều chu kỳ và ghi rõ giới hạn |
-| Đếm mọi field access là barrier | Primitive field và local variable không tương đương heap reference load/store | Phân loại đúng thao tác reference |
-| Chỉ xem pause time | Bỏ qua CPU overhead trên mutator và concurrent GC | Xem cả throughput, CPU, latency và GC logs |
-| Bật profile nặng trong lần báo cáo chính | Profiler có thể làm thay đổi overhead | Dùng profile để điều tra, sau đó chạy lại với cấu hình đo chuẩn |
+| Comparing JDK 21/23 with JDK 27 | Different JIT, GC, and ZGC modes; JDK 27 no longer has non-generational mode | Compare collectors on the same JDK 27 first |
+| Comparing different heaps or live sets | Changes GC frequency and headroom | Fix `-Xms`, `-Xmx`, data, and live set |
+| Measuring only a tiny loop | Timer/JIT/cache can dominate the work being measured | Use JMH and sufficiently long workloads, then confirm with load tests |
+| No warmup | Measures code not yet optimized by JIT | Use warmup and multiple forks/iterations |
+| Objects not yet promoted | Reference write benchmark may not create old-to-young edges | Build long-lived workloads, observe multiple cycles, and document limitations |
+| Counting every field access as a barrier | Primitive fields and local variables are not equivalent to heap reference loads/stores | Classify reference operations properly |
+| Looking only at pause time | Ignores CPU overhead on mutators and concurrent GC | Examine throughput, CPU, latency, and GC logs together |
+| Enabling heavy profiling during main reporting runs | Profiler can alter overhead | Use profile settings for investigation, then rerun with standard measurement config |
 
-Không tắt hoặc chỉnh các cờ diagnostic/internal để cố loại bỏ barrier trong benchmark. Chúng không phải giao diện tuning được bảo đảm, có thể thay đổi giữa các bản build và có thể làm collector không còn đúng hoặc không còn đại diện cho production.
+Do not disable or alter diagnostic/internal flags to try to strip barriers in benchmarks. They are not guaranteed tuning interfaces, may change across builds, and can render the collector incorrect or unrepresentative of production.
 
-## 9. Hướng giảm tác động ở cấp ứng dụng
+## 9. Approaches to Reduce Impact at the Application Level
 
-Ứng dụng không thể và không nên tự quản lý load/store barrier. Có thể cải thiện workload để giảm áp lực truy cập heap và giúp collector hoạt động hiệu quả hơn:
+Applications cannot and should not manage load/store barriers manually. You can improve the workload to reduce heap access pressure and help the collector run more efficiently:
 
-- Tránh tạo object tạm không cần thiết trong vòng lặp nóng; giảm allocation rate nếu không làm giảm tính rõ ràng hoặc correctness.
-- Dùng cấu trúc dữ liệu phù hợp với mẫu truy cập. Nếu phép tính chỉ cần dữ liệu primitive, cân nhắc layout ít pointer hơn khi điều đó cải thiện locality và vẫn đáp ứng yêu cầu thiết kế.
-- Hạn chế cập nhật object graph mutable quá mức; gom các thay đổi nhỏ thành thao tác hợp lý khi phù hợp với ngữ nghĩa ứng dụng.
-- Tránh giữ object sống lâu không cần thiết trong cache, listener, map hoặc collection; live set lớn làm tăng công việc GC độc lập với barrier.
-- Đo trước và sau mỗi thay đổi trên workload đại diện; không tối ưu dựa trên giả định rằng mọi reference store đều đắt như nhau.
+- Avoid allocating unnecessary temporary objects in hot loops; reduce allocation rate if doing so does not hurt clarity or correctness.
+- Choose data structures suited to the access pattern. When computation only needs primitive data, consider layouts with fewer pointers when that improves locality and still meets design requirements.
+- Limit excessive mutation of mutable object graphs; batch small updates into sensible operations when appropriate for application semantics.
+- Avoid retaining long-lived objects unnecessarily in caches, listeners, maps, or collections; a large live set increases GC work regardless of barriers.
+- Measure before and after each change on a representative workload; do not optimize on the assumption that every reference store is equally expensive.
 
-Không chuyển toàn bộ object graph sang mảng primitive chỉ để né barrier nếu điều đó làm code phức tạp, tăng lỗi hoặc không cải thiện kết quả đo. Mục tiêu là tối ưu hành vi ứng dụng tổng thể, không phải giảm số lần gọi một cơ chế nội bộ bằng mọi giá.
+Do not convert your entire object graph into primitive arrays solely to dodge barriers if that makes code complex, error-prone, or fails to improve measured results. The goal is optimizing overall application behavior, not minimizing invocations of an internal mechanism at all costs.
 
-## 10. Những điều không nên kết luận
+## 10. Conclusions Not to Draw
 
-- Không kết luận load barrier là một lần truy cập bộ nhớ phụ cho mọi field access. Nó liên quan đến việc đọc object reference từ heap; đường chạy nhanh và tối ưu của JIT rất quan trọng.
-- Không kết luận store barrier thực hiện cùng một lượng công việc cho mọi phép gán. Cạnh tham chiếu liên thế hệ và trạng thái GC quyết định công việc cần thiết.
-- Không coi barrier là một lời gọi Java method hoặc một API có thể gọi thủ công.
-- Không đồng nhất GC barrier với `volatile`, `synchronized`, CPU memory fence hoặc cơ chế đồng bộ Java Memory Model.
-- Không coi pause time ngắn là bằng chứng overhead ứng dụng bằng không.
-- Không coi số liệu G1-vs-ZGC là phép đo trực tiếp load barrier/store barrier; đó là so sánh hai collector với nhiều khác biệt implementation.
-- Không dùng non-generational ZGC làm cấu hình production hoặc baseline trên JDK 27; chế độ đó đã bị loại bỏ từ JDK 24.
+- Do not conclude that a load barrier is an extra memory access on every field access. It pertains to reading object references from the heap; fast paths and JIT optimizations matter greatly.
+- Do not conclude that a store barrier performs the exact same amount of work for every assignment. Cross-generational reference edges and GC state determine the work required.
+- Do not treat a barrier as a Java method call or an API that can be invoked manually.
+- Do not equate GC barriers with `volatile`, `synchronized`, CPU memory fences, or Java Memory Model synchronization mechanisms.
+- Do not treat short pause times as proof of zero application overhead.
+- Do not treat G1-vs-ZGC figures as a direct measurement of load barriers/store barriers; that compares two collectors with many implementation differences.
+- Do not use non-generational ZGC as a production configuration or baseline on JDK 27; that mode was removed in JDK 24.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 439: Generational ZGC](https://openjdk.org/jeps/439): thiết kế phân thế hệ, mục tiêu giảm công việc GC và các thay đổi cần thiết cho tham chiếu liên thế hệ.
-- [JEP 377: ZGC: A Scalable Low-Latency Garbage Collector](https://openjdk.org/jeps/377): đưa ZGC thành product feature trong Java 15.
-- [JEP 474: ZGC: Generational Mode by Default](https://openjdk.org/jeps/474): Generational ZGC trở thành chế độ mặc định từ JDK 23.
-- [JEP 490: ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490): loại bỏ chế độ không phân thế hệ từ JDK 24.
-- [The Z Garbage Collector — Java SE 27 GC Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html): hành vi và các tùy chọn vận hành ZGC hiện hành, gồm heap sizing và uncommit.
-- [The java Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): tùy chọn `-XX:+UseZGC`, unified logging và cấu hình JVM.
-- [Diagnostic Tools — Java SE 27 Troubleshooting Guide](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): cách tạo và phân tích JFR recording.
-- [Flight Recorder Configurations — Java SE 27](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html): cấu hình `default.jfc` và `profile.jfc`, mức dữ liệu và overhead.
-- [Deep-dive into ZGC's Architecture — dev.java](https://dev.java/learn/jvm/tool/garbage-collection/zgc-deepdive/): giải thích khái niệm colored pointers, load barrier và concurrent relocation trong kiến trúc ZGC; các chi tiết minh họa ở đây thuộc phiên bản cũ và không phải đặc tả layout của JDK 27.
+- [JEP 439: Generational ZGC](https://openjdk.org/jeps/439): generational design, goals to reduce GC work, and changes needed for cross-generational references.
+- [JEP 377: ZGC: A Scalable Low-Latency Garbage Collector](https://openjdk.org/jeps/377): made ZGC a production feature in Java 15.
+- [JEP 474: ZGC: Generational Mode by Default](https://openjdk.org/jeps/474): Generational ZGC became the default mode starting in JDK 23.
+- [JEP 490: ZGC: Remove the Non-Generational Mode](https://openjdk.org/jeps/490): removed non-generational mode starting in JDK 24.
+- [The Z Garbage Collector — Java SE 27 GC Tuning Guide](https://docs.oracle.com/en/java/javase/27/gctuning/z-garbage-collector.html): current ZGC behavior and operational options, including heap sizing and uncommit.
+- [The java Command — Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `-XX:+UseZGC`, unified logging, and JVM configuration.
+- [Diagnostic Tools — Java SE 27 Troubleshooting Guide](https://docs.oracle.com/en/java/javase/27/troubleshoot/diagnostic-tools.html): how to create and analyze JFR recordings.
+- [Flight Recorder Configurations — Java SE 27](https://docs.oracle.com/en/java/javase/27/jfapi/flight-recorder-configurations.html): `default.jfc` and `profile.jfc` configurations, data levels, and overhead.
+- [Deep-dive into ZGC's Architecture — dev.java](https://dev.java/learn/jvm/tool/garbage-collection/zgc-deepdive/): explains concepts of colored pointers, load barriers, and concurrent relocation in ZGC architecture; illustrative details there belong to older versions and are not a layout specification for JDK 27.

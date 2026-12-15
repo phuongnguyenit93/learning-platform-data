@@ -1,25 +1,25 @@
-# Kiểm thử danh sách rỗng, null, thứ tự, kiểu generic và quyền sửa
+# Testing Empty Lists, Nulls, Ordering, Generic Types, and Mutability
 
-Khi dùng `Stream.toList()`, test nên xác minh hợp đồng mà Java API công bố: kết quả là `List<T>` không sửa đổi được, giữ encounter order nếu stream có thứ tự, và chứa các phần tử mà pipeline phát ra. Bộ kiểm thử cần bao phủ cả trường hợp biên như stream rỗng, phần tử `null`, phần tử trùng lặp, stream song song và kiểu generic.
+When using `Stream.toList()`, tests should verify the contract published by the Java API: the result is an unmodifiable `List<T>`, preserves encounter order if the stream is ordered, and contains the elements emitted by the pipeline. The test suite should also cover edge cases such as empty streams, `null` elements, duplicate elements, parallel streams, and generic types.
 
-Một điểm quan trọng là tách **kiểm tra lúc biên dịch** khỏi **kiểm tra lúc chạy**. Kiểu generic như `List<Animal>` được compiler kiểm tra khi biên dịch; mutability, nội dung và thứ tự có thể được kiểm tra bằng JUnit. Không dùng tên lớp triển khai hoặc `getClass()` để suy luận generic type hay hành vi của kết quả.
+An important point is separating **compile-time checks** from **runtime checks**. Generic types like `List<Animal>` are checked by the compiler during compilation; mutability, contents, and ordering can be tested with JUnit. Do not use implementation class names or `getClass()` to infer generic types or result behavior.
 
-## 1. Xác định hợp đồng cần kiểm thử
+## 1. Define the contract to test
 
-`Stream.toList()` có từ Java 16 và trả về `List<T>` unmodifiable. Trước khi viết test, hãy xác định các bảo đảm cần giữ:
+`Stream.toList()` has been available since Java 16 and returns an unmodifiable `List<T>`. Before writing tests, identify the guarantees to uphold:
 
-| Thuộc tính | Hợp đồng cần kiểm tra |
+| Property | Contract to test |
 | --- | --- |
-| Kiểu kết quả | `List<T>` theo kiểu phần tử của stream. |
-| Stream rỗng | Trả danh sách rỗng, không phải `null`. |
-| Phần tử null | Được giữ lại nếu stream phát ra `null`. |
-| Encounter order | Được giữ nếu stream có encounter order. |
-| Phần tử trùng lặp | Được giữ; `toList()` không tự loại trùng. |
-| Quyền sửa cấu trúc | Mutator ném `UnsupportedOperationException`. |
-| Kiểu triển khai | Không được API bảo đảm; không kiểm tra bằng tên lớp. |
-| Kiểu generic | Compiler kiểm tra; generic type bị type erasure khi chạy. |
+| Result type | `List<T>` matching the stream's element type. |
+| Empty stream | Returns an empty list, not `null`. |
+| Null elements | Preserved if the stream emits `null`. |
+| Encounter order | Preserved if the stream has an encounter order. |
+| Duplicate elements | Preserved; `toList()` does not deduplicate automatically. |
+| Structural mutability | Mutators throw `UnsupportedOperationException`. |
+| Implementation type | Not guaranteed by the API; do not test by class name. |
+| Generic type | Checked by the compiler; generic types undergo type erasure at runtime. |
 
-Ví dụ cơ bản:
+Basic example:
 
 ```java
 import java.util.List;
@@ -27,11 +27,11 @@ import java.util.List;
 List<String> names = List.of("An", "Bình", "Chi").stream().toList();
 ```
 
-Biến `names` có kiểu tĩnh `List<String>`. Caller có thể đọc và duyệt danh sách, nhưng không được sửa cấu trúc của nó.
+The `names` variable has static type `List<String>`. Callers can read and iterate over the list, but cannot modify its structure.
 
-## 2. Kiểm thử stream rỗng
+## 2. Testing an empty stream
 
-Khi không có phần tử nào được phát ra, `toList()` trả một danh sách rỗng. Kết quả không phải `null` và vẫn unmodifiable:
+When no elements are emitted, `toList()` returns an empty list. The result is not `null` and remains unmodifiable:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -57,11 +57,11 @@ class EmptyStreamTest {
 }
 ```
 
-Test này chỉ kiểm tra hợp đồng rỗng. Không nên assert lớp thực tế là `List.of()` hoặc một implementation cụ thể, vì Java API không cam kết lớp đó.
+This test only checks the empty contract. Do not assert that the actual class is `List.of()` or a concrete implementation, because the Java API does not commit to that class.
 
-## 3. Kiểm thử phần tử null
+## 3. Testing null elements
 
-Stream có thể phát ra `null`, và `Stream.toList()` giữ lại phần tử đó. Khi viết expected value, không dùng `List.of(...)` vì factory này từ chối `null`; dùng `Arrays.asList(...)` hoặc một cách tạo expected phù hợp:
+A stream can emit `null`, and `Stream.toList()` retains that element. When writing the expected value, do not use `List.of(...)` because that factory rejects `null`; use `Arrays.asList(...)` or another suitable way to build the expected list:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -83,17 +83,17 @@ class NullElementTest {
 }
 ```
 
-Phân biệt rõ ba trường hợp:
+Clearly distinguish three cases:
 
-- Stream có một phần tử `null`: `toList()` giữ phần tử đó.
-- Stream rỗng: `toList()` trả danh sách rỗng.
-- Tham chiếu stream là `null`: không thể gọi `.toList()`; chương trình sẽ ném `NullPointerException` khi dereference tham chiếu.
+- Stream with a `null` element: `toList()` retains that element.
+- Empty stream: `toList()` returns an empty list.
+- `null` stream reference: `.toList()` cannot be called; the program throws `NullPointerException` when dereferencing the reference.
 
-Đừng nhầm `Stream.toList()` với `Collectors.toUnmodifiableList()` hoặc `List.of()`: các API unmodifiable đó từ chối phần tử `null`. Khi refactor từ một collector khác, cần xác định rõ null policy của dữ liệu và của API đích.
+Do not confuse `Stream.toList()` with `Collectors.toUnmodifiableList()` or `List.of()`: those unmodifiable APIs reject `null` elements. When refactoring from another collector, clearly establish the null policy of both the data and the target API.
 
-## 4. Kiểm thử encounter order trên stream tuần tự và song song
+## 4. Testing encounter order on sequential and parallel streams
 
-Với nguồn có encounter order như `List`, `toList()` giữ thứ tự đó. Bảo đảm này vẫn áp dụng khi pipeline chạy song song, miễn là pipeline không loại bỏ encounter order:
+For an ordered source like `List`, `toList()` preserves that order. This guarantee also applies when the pipeline runs in parallel, provided the pipeline does not remove encounter order:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -128,11 +128,11 @@ class EncounterOrderTest {
 }
 ```
 
-Không dùng `Thread.sleep()` hoặc giả lập thời gian xử lý để ép thứ tự. Test nên kiểm tra kết quả được API bảo đảm, không kiểm tra thread nào chạy mapper trước. Mapper trong ví dụ là stateless và không có side effect nên kết quả có thể dự đoán.
+Do not use `Thread.sleep()` or simulated processing delays to force an order. Tests should verify the result guaranteed by the API, not which thread runs the mapper first. The mapper in the example is stateless and side-effect-free, so the result is predictable.
 
-## 5. Kiểm thử phần tử trùng lặp
+## 5. Testing duplicate elements
 
-`toList()` thu thập mọi phần tử mà pipeline phát ra. Nó không có chức năng loại bỏ phần tử trùng lặp:
+`toList()` collects all elements emitted by the pipeline. It has no built-in deduplication:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -151,7 +151,7 @@ class DuplicateElementTest {
 }
 ```
 
-Nếu nghiệp vụ yêu cầu loại trùng, hãy thêm `distinct()` vào pipeline và test riêng hành vi đó:
+If business logic requires deduplication, add `distinct()` to the pipeline and test that behavior separately:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -172,11 +172,11 @@ class DistinctElementTest {
 }
 ```
 
-Không chuyển expected hoặc actual sang `Set` trong test cần xác minh số lần xuất hiện, vì `Set` làm mất thông tin duplicate.
+Do not convert expected or actual values to a `Set` in tests that need to verify occurrence counts, because `Set` discards duplicate information.
 
-## 6. Không giả định thứ tự với nguồn unordered
+## 6. Do not assume order with unordered sources
 
-`HashSet` không cam kết encounter order. Khi lấy stream từ nguồn như vậy, không nên kiểm tra kết quả bằng một list có thứ tự cố định. Hãy kiểm tra tập giá trị và số lượng phần tử:
+`HashSet` does not promise encounter order. When streaming from such a source, do not test the result against a list with a fixed order. Check the set of values and element count instead:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -198,11 +198,11 @@ class UnorderedSourceTest {
 }
 ```
 
-Nếu thứ tự là yêu cầu nghiệp vụ, hãy tạo thứ tự tường minh bằng `sorted(comparator)` hoặc dùng một nguồn có encounter order. Không để test phụ thuộc vào thứ tự tình cờ của `HashSet` trên một máy hay một phiên bản JDK.
+If order is a business requirement, create an explicit order using `sorted(comparator)` or use an ordered source. Do not let tests depend on the incidental order of `HashSet` on one machine or JDK version.
 
-## 7. Kiểm thử quyền sửa: mutator phải ném exception
+## 7. Testing mutability: mutators must throw an exception
 
-`Stream.toList()` trả danh sách unmodifiable. Các phương thức thay đổi cấu trúc hoặc phần tử đều phải ném `UnsupportedOperationException`:
+`Stream.toList()` returns an unmodifiable list. Methods that modify structure or elements must throw `UnsupportedOperationException`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -236,9 +236,9 @@ class UnmodifiableListTest {
 }
 ```
 
-Không chỉ kiểm tra `add()`. Code thực tế có thể sửa list bằng `set()`, `sort()`, `replaceAll()`, `removeIf()`, iterator hoặc view như `subList()`. Hãy kiểm tra những thao tác mà consumer của ứng dụng thực sự gọi.
+Do not test only `add()`. Real code might mutate a list using `set()`, `sort()`, `replaceAll()`, `removeIf()`, an iterator, or views like `subList()`. Test the mutating operations that application consumers actually call.
 
-Unmodifiable áp dụng cho cấu trúc list, không có nghĩa object phần tử trở thành immutable. Ví dụ, nếu phần tử là `StringBuilder`, caller vẫn có thể thay đổi trạng thái của object qua `get()`:
+Unmodifiable applies to the list structure; it does not mean element objects become immutable. For example, if elements are `StringBuilder`, callers can still mutate object state through `get()`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -260,13 +260,13 @@ class ElementMutabilityTest {
 }
 ```
 
-Đây là khác biệt giữa unmodifiable collection và deep immutability. Nếu cần dữ liệu không thay đổi sâu, hãy dùng phần tử immutable hoặc tạo snapshot độc lập cho từng phần tử.
+This is the difference between an unmodifiable collection and deep immutability. If deeply immutable data is needed, use immutable elements or create independent snapshots for each element.
 
-## 8. Kiểm tra kiểu generic ở thời điểm biên dịch
+## 8. Checking generic types at compile time
 
-`toList()` trả về `List<T>` theo kiểu phần tử của stream. Compiler kiểm tra việc gán generic; không thể dùng một assertion runtime để chứng minh đầy đủ kiểu tham số vì Java thực hiện type erasure.
+`toList()` returns `List<T>` matching the stream's element type. The compiler checks generic assignments; a runtime assertion cannot fully prove the type parameter because Java performs type erasure.
 
-Ví dụ widening từ subtype sang supertype bằng type witness:
+Example widening from subtype to supertype using a type witness:
 
 ```java
 import java.util.List;
@@ -291,9 +291,9 @@ class GenericTypeTest {
 }
 ```
 
-Kiểu trả về `List<Animal>` được compiler kiểm tra ngay trong method. Nếu bỏ `.<Animal>map(...)` và viết `return dogs.stream().toList();`, biểu thức có kiểu `List<Dog>` và không thể gán cho `List<Animal>` do generic invariance.
+The return type `List<Animal>` is verified by the compiler right inside the method. If you omit `.<Animal>map(...)` and write `return dogs.stream().toList();`, the expression has type `List<Dog>` and cannot be assigned to `List<Animal>` due to generic invariance.
 
-Đoạn sau là ví dụ cố ý không biên dịch:
+The following snippet is an example that intentionally fails to compile:
 
 ```java
 import java.util.List;
@@ -309,9 +309,9 @@ class InvalidGenericAssignment {
 }
 ```
 
-Không đưa một dòng không biên dịch vào test JUnit đang chạy. Hãy kiểm tra nó bằng một compile-fail fixture riêng nếu dự án có hạ tầng kiểm thử compiler; với test ứng dụng thông thường, một method trả `List<Animal>` như ví dụ trên đã xác nhận đường gán hợp lệ.
+Do not put a non-compiling line into a running JUnit test. Test it with a separate compile-fail fixture if the project has compiler-testing infrastructure; for ordinary application tests, a method returning `List<Animal>` like the earlier example already verifies the valid assignment path.
 
-Nếu API chỉ cần đọc các subtype, có thể dùng wildcard:
+If the API only needs to read subtypes, a wildcard can be used:
 
 ```java
 import java.util.List;
@@ -326,11 +326,11 @@ class WildcardGenericAssignment {
 }
 ```
 
-Không dùng `getClass()` hoặc tên lớp thực tế để kiểm tra generic parameter. Runtime class không cho biết đầy đủ `List<Dog>` hay `List<Animal>` sau type erasure.
+Do not use `getClass()` or the runtime class name to check generic parameters. The runtime class cannot distinguish `List<Dog>` from `List<Animal>` after type erasure.
 
-## 9. Kiểm tra bằng một bộ JUnit tổng hợp
+## 9. Testing with a consolidated JUnit suite
 
-Với dự án đã dùng JUnit 5, có thể gom các trường hợp chính vào một test class. Ví dụ dưới đây tập trung vào hợp đồng của API; các test chuyên biệt ở các phần trước giúp cô lập nguyên nhân khi có lỗi:
+In projects already using JUnit 5, you can group the core cases into one test class. The example below focuses on the API contract; the specialized tests in earlier sections help isolate causes when failures occur:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -377,48 +377,48 @@ class StreamToListContractTest {
 }
 ```
 
-Test tổng hợp này không thay thế test parallel order, unordered source, generic compile-time hoặc các consumer cụ thể. Nó cung cấp một kiểm tra nhanh cho các đặc tính cơ bản của `Stream.toList()`.
+This consolidated test does not replace tests for parallel order, unordered sources, compile-time generics, or specific consumers. It provides a quick check for the core properties of `Stream.toList()`.
 
-## 10. Những lỗi kiểm thử thường gặp
+## 10. Common testing mistakes
 
-| Cách kiểm thử sai | Vì sao sai | Cách sửa |
+| Incorrect testing practice | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Assert kết quả luôn là `ArrayList` | API không cam kết lớp triển khai. | Assert kiểu interface và hành vi được bảo đảm. |
-| Dùng `List.of("A", null)` làm expected | `List.of()` từ chối null. | Dùng `Arrays.asList()` hoặc expected collection cho phép null. |
-| Assert thứ tự của `HashSet` | Nguồn không có encounter order. | So sánh tập giá trị và số lượng, hoặc sắp xếp rõ ràng. |
-| Chỉ test `add()` | Consumer có thể dùng mutator khác. | Test các thao tác sửa thực tế như `set`, `sort`, `removeIf`. |
-| Dùng `==` để so sánh nội dung | `==` so sánh reference identity. | Dùng `equals()` hoặc assertion nội dung. |
-| Dùng reflection để kiểm tra `List<Dog>` | Generic type bị erasure. | Kiểm tra assignment/return type tại compile time. |
-| Chỉ test compile mà không chạy test mutability | Lỗi UOE xảy ra lúc runtime. | Kiểm tra cả kiểu biên dịch và hành vi mutator. |
-| Giả định unmodifiable đồng nghĩa phần tử immutable | Danh sách chỉ khóa cấu trúc, không khóa trạng thái object bên trong. | Test hoặc thiết kế snapshot sâu khi cần. |
+| Asserting the result is always `ArrayList` | The API does not promise an implementation class. | Assert the interface type and guaranteed behaviors. |
+| Using `List.of("A", null)` as expected | `List.of()` rejects null. | Use `Arrays.asList()` or an expected collection allowing null. |
+| Asserting `HashSet` order | The source has no encounter order. | Compare value sets and counts, or sort explicitly. |
+| Testing only `add()` | Consumers may call other mutators. | Test actual mutating operations like `set`, `sort`, `removeIf`. |
+| Using `==` to compare contents | `==` compares reference identity. | Use `equals()` or content assertions. |
+| Using reflection to check `List<Dog>` | Generic types are erased. | Verify assignment/return types at compile time. |
+| Testing only compilation without running mutability tests | UOE errors occur at runtime. | Test both compile-time types and mutator behavior. |
+| Assuming unmodifiable means elements are immutable | The list only locks structure, not internal object state. | Test or design deep snapshots when needed. |
 
-## 11. Kiểm tra phiên bản Java và phạm vi test
+## 11. Checking Java version and test scope
 
-`Stream.toList()` có từ Java 16. Nếu dự án hỗ trợ Java 16 trở lên, hãy biên dịch test với đúng toolchain hoặc `--release` mà dự án công bố. Nếu baseline thấp hơn Java 16, test dùng API này sẽ không biên dịch.
+`Stream.toList()` has been available since Java 16. If the project supports Java 16 or later, compile tests with the exact toolchain or `--release` the project declares. If the baseline is lower than Java 16, tests using this API will not compile.
 
-Khi rà soát test suite, phân chia rõ:
+When reviewing the test suite, clearly separate:
 
-- **Compile-time:** kiểu trả về, generic assignment, type witness và Java baseline.
-- **Runtime:** nội dung, rỗng, null, duplicate, encounter order và mutability.
-- **Contract integration:** helper hoặc API bên ngoài có sửa list hay không.
-- **Concurrency:** chỉ kiểm tra parallel stream khi nghiệp vụ dùng parallel; không khẳng định thứ tự thực thi mapper.
+- **Compile-time:** return types, generic assignments, type witnesses, and Java baseline.
+- **Runtime:** contents, emptiness, nulls, duplicates, encounter order, and mutability.
+- **Contract integration:** whether helpers or external APIs mutate the list.
+- **Concurrency:** test parallel streams only when business logic uses parallel; do not assert mapper execution order.
 
-Không cần kiểm tra mọi method của `List` trong mọi test. Hãy kiểm tra đầy đủ các hành vi mà ứng dụng dựa vào, đồng thời giữ một số test contract đại diện cho các bảo đảm cốt lõi của `toList()`.
+You do not need to test every `List` method in every test. Thoroughly test the behaviors the application relies on, while keeping representative contract tests for the core guarantees of `toList()`.
 
-## 12. Những điểm cần nhớ
+## 12. Key takeaways
 
-- Stream rỗng tạo danh sách rỗng, không phải `null`.
-- `Stream.toList()` giữ phần tử `null` và duplicate mà pipeline phát ra.
-- Encounter order được giữ cho stream có thứ tự, kể cả khi pipeline chạy song song.
-- Nguồn unordered như `HashSet` không cho phép test một thứ tự cố định.
-- Mutator của danh sách kết quả ném `UnsupportedOperationException`.
-- Unmodifiable list không làm các object phần tử trở thành immutable.
-- Generic type phải được kiểm tra ở compile time; đừng dùng reflection hoặc tên lớp để suy luận tham số kiểu.
-- Kiểm thử theo API contract và Java baseline mà dự án thực sự hỗ trợ.
+- An empty stream produces an empty list, not `null`.
+- `Stream.toList()` retains `null` elements and duplicates emitted by the pipeline.
+- Encounter order is preserved for ordered streams, even when the pipeline runs in parallel.
+- Unordered sources like `HashSet` do not allow testing a fixed order.
+- Mutators on the resulting list throw `UnsupportedOperationException`.
+- An unmodifiable list does not make element objects immutable.
+- Generic types must be checked at compile time; do not use reflection or class names to infer type parameters.
+- Test against the API contract and the Java baseline the project actually supports.
 
-Một bộ test tốt xác minh cả dữ liệu đầu ra lẫn cách caller được phép sử dụng kết quả. Khi test `Stream.toList()`, hãy kiểm tra trường hợp biên, thứ tự có bảo đảm, kiểu generic lúc biên dịch và quyền sửa lúc chạy. Nhờ vậy, refactor hoặc nâng JDK ít có nguy cơ phá vỡ hợp đồng mà ứng dụng đang dựa vào.
+A good test suite verifies both the output data and how callers are allowed to use the result. When testing `Stream.toList()`, verify edge cases, guaranteed ordering, compile-time generic types, and runtime mutability. That way, refactoring or upgrading the JDK carries little risk of breaking contracts the application depends on.
 
-## Tài liệu tham khảo
+## References
 
 - [Stream.toList() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html#toList())
 - [Stream.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#toList())

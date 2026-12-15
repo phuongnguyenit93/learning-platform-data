@@ -1,27 +1,27 @@
-# Thực hành ma trận lời gọi static, virtual, constructor và field với kiểm tra kiểu lẫn kết quả
+# Practicing the Static, Virtual, Constructor, and Field Invocation Matrix with Type and Result Verification
 
-> **Chương:** MethodHandle  
-> **Module:** JAVA_VERSION_JAVA18 — luyện kiểm chứng hợp đồng API và hành vi của `MethodHandle` trên JDK đang dùng. Java 18 đưa vào JEP 416 để tái triển khai Core Reflection dựa trên Method Handles; các API `java.lang.invoke` trong bài vẫn được hỗ trợ trên JDK hiện đại.  
-> **Mục tiêu:** Tạo bảy loại handle bằng `MethodHandles.Lookup`, đọc `MethodType` thực tế, gọi bằng `invokeExact`, kiểm tra trạng thái/kết quả và nhận diện lỗi kiểu, thiếu member hoặc thiếu quyền truy cập.
+> **Chapter:** MethodHandle  
+> **Module:** JAVA_VERSION_JAVA18 — practicing verification of `MethodHandle` API contracts and behavior on the target JDK. Java 18 introduced JEP 416 to reimplement Core Reflection on top of Method Handles; the `java.lang.invoke` APIs in this lesson remain supported on modern JDKs.  
+> **Goal:** Create all seven handle kinds using `MethodHandles.Lookup`, inspect actual `MethodType`s, invoke with `invokeExact`, verify state/results, and diagnose type mismatches, missing members, or insufficient access privileges.
 
-## 1. MethodHandle là gì và vì sao cần kiểm tra kiểu?
+## 1. What Is a MethodHandle and Why Verify Its Type?
 
-`MethodHandle` là đối tượng có kiểu, đại diện cho một thao tác có thể gọi được: phương thức static, phương thức instance (virtual), constructor, đọc field hoặc ghi field. Mỗi handle có một `MethodType` gồm **các kiểu tham số theo đúng thứ tự** và **kiểu trả về**.
+A `MethodHandle` is a typed object representing an invocable operation: a static method, an instance (virtual) method, a constructor, a field read, or a field write. Every handle has a `MethodType` consisting of **parameter types in exact order** and a **return type**.
 
-Khác với `java.lang.reflect.Method.invoke(Object, Object...)` vốn nhận danh sách đối số dưới dạng `Object[]` và có cơ chế boxing/dispatch riêng, `MethodHandle.invokeExact(...)` yêu cầu **kiểu của lời gọi tại call site** khớp chính xác với `handle.type()` — bao gồm cả kiểu trả về mà mã nguồn đang yêu cầu.
+Unlike `java.lang.reflect.Method.invoke(Object, Object...)`, which takes arguments as an `Object[]` and has its own boxing/dispatch mechanism, `MethodHandle.invokeExact(...)` requires the **invocation type at the call site** to match `handle.type()` identically—including the return type expected by the source expression.
 
-Vì vậy khi thử một handle, phải kiểm tra **hai mặt**:
+Therefore, when testing a handle, verify **two aspects**:
 
-1. **Kiểu:** `handle.type()` đúng với chữ ký mong đợi.
-2. **Hành vi:** kết quả trả về, trạng thái đối tượng hoặc field đã thay đổi đúng.
+1. **Type:** `handle.type()` matches the expected signature.
+2. **Behavior:** the return value, object state, or field changed as expected.
 
-Chỉ thấy handle tạo thành công chưa đủ để chứng minh lời gọi ở call site đúng kiểu. Ngược lại, chỉ nhìn output mà không kiểm tra kiểu dễ che mất sự khác biệt giữa receiver, constructor và setter.
+Seeing a handle constructed successfully is not enough to prove the call site is typed properly. Conversely, checking only printed output without verifying types easily masks distinctions among receivers, constructors, and setters.
 
-## 2. Hai loại chữ ký: kiểu dùng để tìm và kiểu handle trả về
+## 2. Two Kinds of Signatures: Lookup Type vs. Returned Handle Type
 
-Trong `MethodHandles.Lookup`, tham số `MethodType` đưa vào các hàm `findStatic`, `findVirtual` và `findConstructor` mô tả **thành viên cần tìm**. Kiểu `MethodHandle.type()` nhận được có thể khác vì API thêm receiver hoặc chuyển constructor thành factory.
+In `MethodHandles.Lookup`, the `MethodType` parameter passed to `findStatic`, `findVirtual`, and `findConstructor` describes the **member to locate**. The returned `MethodHandle.type()` may differ because the API prepends a receiver or turns a constructor into a factory.
 
-Giả sử lớp `Account` khai báo:
+Suppose class `Account` declares:
 
 ~~~java
 public static int triple(int value) { return value * 3; }
@@ -31,41 +31,41 @@ public int points;
 public static int threshold;
 ~~~
 
-Ma trận:
+Matrix:
 
-| Thao tác | Lookup | Kiểu dùng khi lookup | Kiểu của handle trả về |
+| Operation | Lookup | Type Used at Lookup | Returned Handle Type |
 | --- | --- | --- | --- |
 | Static method | `findStatic(Account.class, "triple", …)` | `(int)int` | `(int)int` |
 | Virtual method | `findVirtual(Account.class, "add", …)` | `(int)int` | `(Account,int)int` |
 | Constructor | `findConstructor(Account.class, …)` | `(String,int)void` | `(String,int)Account` |
-| Đọc instance field | `findGetter(Account.class, "points", int.class)` | Kiểu field: `int.class` | `(Account)int` |
-| Ghi instance field | `findSetter(Account.class, "points", int.class)` | Kiểu field: `int.class` | `(Account,int)void` |
-| Đọc static field | `findStaticGetter(Account.class, "threshold", int.class)` | Kiểu field: `int.class` | `()int` |
-| Ghi static field | `findStaticSetter(Account.class, "threshold", int.class)` | Kiểu field: `int.class` | `(int)void` |
+| Read instance field | `findGetter(Account.class, "points", int.class)` | Field type: `int.class` | `(Account)int` |
+| Write instance field | `findSetter(Account.class, "points", int.class)` | Field type: `int.class` | `(Account,int)void` |
+| Read static field | `findStaticGetter(Account.class, "threshold", int.class)` | Field type: `int.class` | `()int` |
+| Write static field | `findStaticSetter(Account.class, "threshold", int.class)` | Field type: `int.class` | `(int)void` |
 
-Ký hiệu `(A,B)R` có nghĩa handle nhận đối số kiểu `A` và `B`, trả về `R`. `()int` không có tham số. `void` là kiểu trả về, không phải một giá trị có thể ép kiểu sang `Object`.
+The notation `(A,B)R` means a handle accepting arguments of types `A` and `B` and returning `R`. `()int` takes no parameters. `void` is a return type, not a value castable to `Object`.
 
-**Ba quy tắc đáng nhớ:**
+**Three rules worth remembering:**
 
-- `findVirtual`: khi tìm **không** đưa receiver vào `MethodType`; khi gọi handle **phải** truyền receiver ở vị trí đầu.
-- `findConstructor`: khi tìm dùng return type `void.class`; khi gọi handle, kết quả là một instance của lớp cần khởi tạo.
-- `findGetter`/`findSetter` và biến thể static: tham số thứ ba là **kiểu field** (`Class<?>`), không phải một `MethodType`.
+- `findVirtual`: do **not** include the receiver in the lookup `MethodType`; when invoking the handle, you **must** pass the receiver first.
+- `findConstructor`: use return type `void.class` during lookup; when invoking the handle, the result is an instance of the instantiated class.
+- `findGetter`/`findSetter` and static variants: the third argument is the **field type** (`Class<?>`), not a `MethodType`.
 
-## 3. Chuẩn bị lookup và các lớp ví dụ
+## 3. Preparing the Lookup and Example Classes
 
-Trước khi vào bài thực hành đầy đủ, cần hiểu `Lookup` quyết định quyền truy cập:
+Before jumping into the full lab, recall that `Lookup` governs access privileges:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
 ~~~
 
-`lookup()` tạo một lookup object gắn với ngữ cảnh lớp gọi. Quyền truy cập được kiểm tra **lúc tạo MethodHandle**, không thực hiện lại mỗi lần gọi handle. Trong ví dụ, các member dùng để thực hành đều `public` và được khai báo trong lớp lồng nhau dễ truy cập; không cần `setAccessible(true)` hoặc mở module bằng cờ JVM.
+`lookup()` creates a lookup object bound to the caller class's context. Access permissions are checked **when creating the `MethodHandle`**, not re-checked on every handle invocation. In this example, the practice members are `public` and declared in easily accessible nested classes; no `setAccessible(true)` or JVM module-opening flags are needed.
 
-Khi xử lý một thư viện/module khác, lookup có thể thất bại vì visibility hoặc ranh giới module. `publicLookup()` chỉ dùng các quyền public phù hợp; `privateLookupIn(...)` yêu cầu điều kiện truy cập/module tương ứng. Không dùng các thủ thuật truy cập nội bộ JDK để né access check.
+When working with another library or module, lookup can fail due to visibility or module boundaries. `publicLookup()` uses only appropriate public privileges; `privateLookupIn(...)` requires corresponding access/module conditions. Never use internal JDK tricks to bypass access checks.
 
-## 4. Static method: không có receiver
+## 4. Static Method: No Receiver
 
-Đích:
+Target:
 
 ~~~java
 public static int triple(int value) {
@@ -73,7 +73,7 @@ public static int triple(int value) {
 }
 ~~~
 
-Tìm handle:
+Look up handle:
 
 ~~~java
 MethodHandle triple = lookup.findStatic(
@@ -82,25 +82,25 @@ MethodHandle triple = lookup.findStatic(
         MethodType.methodType(int.class, int.class));
 ~~~
 
-Kiểu:
+Types:
 
 ~~~text
 lookup MethodType: (int)int
 handle.type():     (int)int
 ~~~
 
-Lời gọi chính xác:
+Exact invocation:
 
 ~~~java
 int result = (int) triple.invokeExact(7);
 // result == 21
 ~~~
 
-Không truyền instance `Account` vào trước tham số `7`. Đối với static method, receiver không tồn tại trong danh sách tham số của handle.
+Do not pass an `Account` instance before `7`. For static methods, no receiver exists in the handle's parameter list.
 
-## 5. Virtual method: receiver được thêm vào handle
+## 5. Virtual Method: Receiver Added to the Handle
 
-Đích:
+Target:
 
 ~~~java
 public int add(int delta) {
@@ -109,7 +109,7 @@ public int add(int delta) {
 }
 ~~~
 
-Tìm handle:
+Look up handle:
 
 ~~~java
 MethodHandle add = lookup.findVirtual(
@@ -118,14 +118,14 @@ MethodHandle add = lookup.findVirtual(
         MethodType.methodType(int.class, int.class));
 ~~~
 
-Kiểu thực tế:
+Actual types:
 
 ~~~text
 lookup MethodType: (int)int
 handle.type():     (Account,int)int
 ~~~
 
-Lời gọi chính xác:
+Exact invocation:
 
 ~~~java
 Account account = new Account("A", 10);
@@ -133,21 +133,21 @@ int result = (int) add.invokeExact(account, 5);
 // result == 15; account.points == 15
 ~~~
 
-Receiver `account` ở vị trí đầu là bắt buộc. Nếu handle trỏ đến một virtual method có thể bị override, việc gọi handle trên receiver của subclass sẽ phân phối đến implementation phù hợp với **kiểu runtime của receiver**, giống cơ chế virtual dispatch trong Java.
+The `account` receiver in the first position is mandatory. If the handle points to an overridable virtual method, invoking it on a subclass receiver dispatches to the implementation matching the **runtime type of the receiver**, just like standard Java virtual dispatch.
 
-Ví dụ nếu `BonusAccount` override `add(int)` để nhân đôi `delta` trước khi gọi `super.add(delta * 2)`, thì:
+For example, if `BonusAccount` overrides `add(int)` to double `delta` before calling `super.add(delta * 2)`, then:
 
 ~~~java
 Account account = new BonusAccount("B", 10);
 int result = (int) add.invokeExact(account, 3);
-// result == 16: implementation của BonusAccount được gọi.
+// result == 16: BonusAccount's implementation executes.
 ~~~
 
-Kiểu tĩnh tại call site vẫn là `Account` vì handle yêu cầu `(Account,int)int`. Không viết `add.invokeExact((BonusAccount) account, 3)` nếu chưa chuyển kiểu handle: `invokeExact` thấy kiểu receiver `BonusAccount` tại call site, không khớp `Account` trong `handle.type()`.
+The static type at the call site remains `Account` because the handle expects `(Account,int)int`. Do not write `add.invokeExact((BonusAccount) account, 3)` without adapting the handle: `invokeExact` sees receiver type `BonusAccount` at the call site, mismatching `Account` in `handle.type()`.
 
-## 6. Constructor: tìm với void, gọi trả về object
+## 6. Constructor: Lookup with void, Invocation Returns Object
 
-Đích:
+Target:
 
 ~~~java
 public Account(String id, int points) {
@@ -156,7 +156,7 @@ public Account(String id, int points) {
 }
 ~~~
 
-Tìm handle:
+Look up handle:
 
 ~~~java
 MethodHandle create = lookup.findConstructor(
@@ -164,23 +164,23 @@ MethodHandle create = lookup.findConstructor(
         MethodType.methodType(void.class, String.class, int.class));
 ~~~
 
-So sánh hai kiểu:
+Compare the two types:
 
 ~~~text
 lookup MethodType: (String,int)void
 handle.type():     (String,int)Account
 ~~~
 
-`void` trong tham số tìm kiếm mô tả constructor descriptor trên JVM; handle được trả về hoạt động như factory nên trả về đối tượng mới.
+`void` in the lookup argument describes the JVM constructor descriptor; the returned handle acts as a factory returning the new object.
 
 ~~~java
 Account account = (Account) create.invokeExact("A", 10);
 // account.id() == "A"; account.points == 10
 ~~~
 
-Không gọi `findConstructor` với `MethodType.methodType(Account.class, String.class, int.class)`: return type truyền cho factory lookup phải là `void.class`.
+Do not call `findConstructor` with `MethodType.methodType(Account.class, String.class, int.class)`: the return type passed to the lookup factory must be `void.class`.
 
-## 7. Field: đọc và ghi instance/static với kiểu đúng
+## 7. Fields: Reading and Writing Instance/Static with Exact Types
 
 ### 7.1. Instance getter
 
@@ -192,7 +192,7 @@ MethodHandle getPoints =
 int points = (int) getPoints.invokeExact(account);
 ~~~
 
-Receiver là tham số duy nhất, và giá trị trả về có kiểu của field.
+The receiver is the sole parameter, and the return value has the field's type.
 
 ### 7.2. Instance setter
 
@@ -204,9 +204,9 @@ MethodHandle setPoints =
 setPoints.invokeExact(account, 25);
 ~~~
 
-Setter cần receiver và giá trị mới. `invokeExact` trong câu lệnh trên có **return type void**. Không viết `Object ignored = setPoints.invokeExact(account, 25)`: khi đó call site yêu cầu return type `Object`, khác với `void` của handle.
+A setter requires the receiver and the new value. `invokeExact` in the statement above has **return type `void`**. Do not write `Object ignored = setPoints.invokeExact(account, 25)`: then the call site requests return type `Object`, mismatching the handle's `void`.
 
-### 7.3. Static getter và static setter
+### 7.3. Static getter and static setter
 
 ~~~java
 MethodHandle getThreshold =
@@ -214,22 +214,22 @@ MethodHandle getThreshold =
 MethodHandle setThreshold =
         lookup.findStaticSetter(Account.class, "threshold", int.class);
 
-// Getter: ()int — không có receiver.
+// Getter: ()int — no receiver.
 int before = (int) getThreshold.invokeExact();
 
-// Setter: (int)void — không có receiver.
+// Setter: (int)void — no receiver.
 setThreshold.invokeExact(90);
 int current = (int) getThreshold.invokeExact(); // 90
 
-// Khôi phục trạng thái dùng chung sau bài thử.
+// Restore shared state after test.
 setThreshold.invokeExact(before);
 ~~~
 
-Với static field, không truyền receiver. Nếu field là `final`, `findSetter` hoặc `findStaticSetter` thông thường bị từ chối bằng `IllegalAccessException`: Java không cho ghi một final field bằng các factory này. Khi cần thao tác atomic/concurrent trên field mutable, nên xem thêm `VarHandle` thay vì mặc định dùng getter/setter handle.
+For static fields, pass no receiver. If a field is `final`, `findSetter` or `findStaticSetter` is normally rejected with `IllegalAccessException`: Java forbids writing final fields through these factories. When atomic or concurrent operations on mutable fields are needed, look at `VarHandle` instead of relying on getter/setter handles.
 
-## 8. Ví dụ hoàn chỉnh: ma trận kiểu và assertion
+## 8. Complete Example: Type Matrix and Assertions
 
-Lưu mã sau vào `HandleMatrixDemo.java`. Mọi member và tình huống đều dùng API có trên Java 18 và JDK hiện đại; không cần thư viện ngoài.
+Save the code below into `HandleMatrixDemo.java`. Every member and scenario uses APIs available on Java 18 and modern JDKs; no external libraries are needed.
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -262,7 +262,7 @@ public class HandleMatrixDemo {
         }
 
         public void fail() {
-            throw new IllegalStateException("Lỗi từ method đích");
+            throw new IllegalStateException("Error from target method");
         }
     }
 
@@ -306,8 +306,8 @@ public class HandleMatrixDemo {
                 MethodType.methodType(int.class, int.class));
         check("static result", 21, (int) triple.invokeExact(7));
 
-        // 2. Constructor: tìm (String,int)void;
-        //    handle thực tế có type (String,int)Account.
+        // 2. Constructor: lookup (String,int)void;
+        //    actual handle has type (String,int)Account.
         MethodHandle create = lookup.findConstructor(
                 Account.class,
                 MethodType.methodType(
@@ -317,12 +317,12 @@ public class HandleMatrixDemo {
                         Account.class, String.class, int.class));
         Account account = (Account) create.invokeExact("A", 10);
         if (!account.id().equals("A")) {
-            throw new AssertionError("Constructor không gán id đúng");
+            throw new AssertionError("Constructor did not set id properly");
         }
         check("constructor state", 10, account.points);
 
-        // 3. Virtual: tìm (int)int;
-        //    handle thực tế có type (Account,int)int.
+        // 3. Virtual: lookup (int)int;
+        //    actual handle has type (Account,int)int.
         MethodHandle add = lookup.findVirtual(
                 Account.class, "add",
                 MethodType.methodType(int.class, int.class));
@@ -349,7 +349,7 @@ public class HandleMatrixDemo {
         check("instance setter state", 25,
                 (int) getPoints.invokeExact(account));
 
-        // 6-7. Static field getter ()int và setter (int)void.
+        // 6-7. Static field getter ()int and setter (int)void.
         MethodHandle getThreshold = lookup.findStaticGetter(
                 Account.class, "threshold", int.class);
         MethodHandle setThreshold = lookup.findStaticSetter(
@@ -368,13 +368,13 @@ public class HandleMatrixDemo {
             setThreshold.invokeExact(oldThreshold);
         }
 
-        // Virtual dispatch: receiver có runtime type BonusAccount,
-        // nhưng kiểu tĩnh ở invokeExact vẫn là Account.
+        // Virtual dispatch: receiver has runtime type BonusAccount,
+        // yet static type at invokeExact remains Account.
         Account bonus = new BonusAccount("B", 10);
         check("virtual override", 16,
                 (int) add.invokeExact(bonus, 3));
 
-        // invokeExact phải khớp cả return type.
+        // invokeExact must match return type too.
         try {
             long wrongReturnType = (long) triple.invokeExact(7);
             throw new AssertionError(
@@ -384,15 +384,15 @@ public class HandleMatrixDemo {
             System.out.println("wrong return type: WrongMethodTypeException");
         }
 
-        // invoke có thể điều chỉnh kiểu cho phép theo asType:
-        // int trả về được widening thành long.
+        // invoke can apply permitted asType conversions:
+        // returned int widens to long.
         long adapted = (long) triple.invoke(7);
         if (adapted != 21L) {
-            throw new AssertionError("invoke adaptation không đúng");
+            throw new AssertionError("invoke adaptation incorrect");
         }
         System.out.println("invoke adapted result = " + adapted);
 
-        // Tên/descriptor sai được phát hiện lúc lookup.
+        // Wrong name/descriptor is caught at lookup time.
         try {
             lookup.findStatic(
                     Account.class, "triple",
@@ -409,8 +409,8 @@ public class HandleMatrixDemo {
             System.out.println("missing field: NoSuchFieldException");
         }
 
-        // final field có thể đọc nếu đủ quyền, nhưng không thể tạo
-        // setter theo findSetter.
+        // final field can be read with permission, yet cannot obtain
+        // a setter via findSetter.
         try {
             lookup.findSetter(Account.class, "id", String.class);
             throw new AssertionError("Expected IllegalAccessException");
@@ -418,8 +418,8 @@ public class HandleMatrixDemo {
             System.out.println("final field setter: IllegalAccessException");
         }
 
-        // Exception từ method đích được truyền thẳng; không bọc
-        // bằng InvocationTargetException như Method.invoke().
+        // Exception from target method propagates directly; not wrapped
+        // in InvocationTargetException like Method.invoke().
         MethodHandle fail = lookup.findVirtual(
                 Account.class, "fail",
                 MethodType.methodType(void.class));
@@ -437,14 +437,14 @@ public class HandleMatrixDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac HandleMatrixDemo.java
 java HandleMatrixDemo
 ~~~
 
-Một số dòng đầu/kết quả quan trọng:
+Key output lines:
 
 ~~~text
 static type = (int)int
@@ -471,36 +471,36 @@ target failure: IllegalStateException
 ALL CHECKS PASSED
 ~~~
 
-Thông tin type hiển thị bằng `MethodType.toString()` có thể rút gọn tên class, tùy cách trình bày; phép kiểm tra chuẩn trong code là `handle.type().equals(expected)`. Nếu bất kỳ phép đối chiếu nào sai, chương trình ném `AssertionError` thay vì chỉ in một kết quả trông có vẻ hợp lệ.
+The type formatting shown by `MethodType.toString()` may shorten class names depending on display conventions; the standard check in code is `handle.type().equals(expected)`. If any comparison fails, the program throws `AssertionError` instead of printing plausible-looking output.
 
-## 9. invokeExact, invoke và asType: khi nào dùng?
+## 9. invokeExact, invoke, and asType: When to Use Each?
 
-| API | Yêu cầu kiểu ở call site | Dùng khi |
+| API | Call-Site Type Requirement | When to Use |
 | --- | --- | --- |
-| `invokeExact(...)` | **Khớp chính xác** kiểu tham số và kiểu trả về với `handle.type()`. | Code biết trước chữ ký và muốn kiểm chứng/khai thác một call site rõ kiểu. |
-| `invoke(...)` | Cho phép các conversion tương thích với `MethodHandle.asType`. | Call site cần chuyển đổi boxing, unboxing, primitive widening hoặc reference casts được hỗ trợ. |
-| `asType(MethodType)` | Tạo handle đã điều chỉnh sang kiểu mới nếu conversion được phép. | Muốn chuẩn hóa type của một handle **một lần** trước khi gọi trong hot path. |
+| `invokeExact(...)` | **Exact match** of parameter types and return type against `handle.type()`. | Code knows the signature upfront and wants strict/predictable typed call sites. |
+| `invoke(...)` | Permits conversions compatible with `MethodHandle.asType`. | Call site needs supported boxing, unboxing, primitive widening, or reference casts. |
+| `asType(MethodType)` | Creates a handle adapted to the new type if conversions are permitted. | Want to normalize a handle's type **once** before invoking on a hot path. |
 
-Ví dụ `invokeExact` sai **chỉ vì return type**:
+Example where `invokeExact` fails **solely due to return type**:
 
 ~~~java
 MethodHandle mh = lookup.findStatic(
         Account.class, "triple", MethodType.methodType(int.class, int.class));
 
-// Chính xác:
+// Exact:
 int ok = (int) mh.invokeExact(7);
 
-// Sai: call site yêu cầu trả về long, trong khi handle trả về int.
+// Wrong: call site expects long return, while handle returns int.
 long wrong = (long) mh.invokeExact(7); // WrongMethodTypeException
 ~~~
 
-Cùng trường hợp đó, `invoke` có thể thực hiện widening `int -> long`:
+In the same scenario, `invoke` can widen `int -> long`:
 
 ~~~java
 long value = (long) mh.invoke(7); // 21L
 ~~~
 
-Hoặc chuyển handle trước:
+Or convert the handle beforehand:
 
 ~~~java
 MethodHandle toLong = mh.asType(
@@ -508,27 +508,27 @@ MethodHandle toLong = mh.asType(
 long value = (long) toLong.invokeExact(7); // 21L
 ~~~
 
-Không phải mọi chuyển đổi đều được phép. `invoke` không tự sửa lỗi sai số lượng tham số hoặc biến một method instance thành static; lỗi kiểu có thể vẫn dẫn đến `WrongMethodTypeException` hoặc lỗi cast của conversion.
+Not every conversion is permitted. `invoke` does not fix wrong argument counts or turn an instance method into static; type errors still trigger `WrongMethodTypeException` or conversion cast failures.
 
-## 10. Ma trận lỗi và cách phân loại
+## 10. Error Matrix and Classification
 
-| Trường hợp | Giai đoạn | Lỗi thường gặp | Hướng xử lý |
+| Case | Stage | Typical Error | How to Handle |
 | --- | --- | --- | --- |
-| Tìm static method không tồn tại hoặc sai descriptor | Lookup | `NoSuchMethodException` | Kiểm tra tên, kiểu trả về và từng parameter trong `MethodType`. |
-| Tìm constructor với tham số sai | Lookup | `NoSuchMethodException` | Dùng `MethodType` có return type `void` và đúng các tham số của constructor. |
-| Tìm field sai tên hoặc sai kiểu | Lookup | `NoSuchFieldException` | `findGetter`/`findSetter` dùng chính xác tên và `Class<?>` của field. |
-| Thành viên không truy cập được | Lookup | `IllegalAccessException` | Kiểm tra quyền Lookup, visibility, module exports/opens theo API thích hợp. |
-| Tạo setter cho final field | Lookup | `IllegalAccessException` | Chỉ dùng setter với field mutable; không phá tính bất biến. |
-| Sai số tham số của invokeExact | Call site | `WrongMethodTypeException` | So `handle.type()` với kiểu symbolic của lời gọi. |
-| Sai return type, kể cả setter `void` | Call site | `WrongMethodTypeException` | Để setter là câu lệnh void; ép kiểu return của getter/method đúng kiểu. |
-| Receiver null cho instance member | Invocation | `NullPointerException` | Truyền receiver hợp lệ. |
-| Method đích tự ném exception | Target | Chính exception của method đích | Xem exception gốc; `MethodHandle` không bọc kiểu `InvocationTargetException`. |
+| Look up nonexistent static method or wrong descriptor | Lookup | `NoSuchMethodException` | Check name, return type, and every parameter in `MethodType`. |
+| Look up constructor with wrong parameters | Lookup | `NoSuchMethodException` | Use `MethodType` with `void` return type and exact constructor parameters. |
+| Look up field with wrong name or wrong type | Lookup | `NoSuchFieldException` | `findGetter`/`findSetter` use exact field name and `Class<?>`. |
+| Member inaccessible | Lookup | `IllegalAccessException` | Check Lookup privileges, visibility, module exports/opens per API. |
+| Create setter for final field | Lookup | `IllegalAccessException` | Use setters only for mutable fields; preserve immutability. |
+| Wrong argument count in invokeExact | Call site | `WrongMethodTypeException` | Compare `handle.type()` with symbolic call-site type. |
+| Wrong return type, including `void` setter | Call site | `WrongMethodTypeException` | Keep setter as void statement; cast getter/method return to exact type. |
+| Null receiver for instance member | Invocation | `NullPointerException` | Pass a valid receiver. |
+| Target method throws an exception | Target | The target method's own exception | Inspect original exception; `MethodHandle` does not wrap in `InvocationTargetException`. |
 
-Đối với `Method.invoke`, các lỗi của method đích thường được bọc trong `InvocationTargetException`. Đối với `MethodHandle`, throwable từ method đích được truyền trực tiếp, nên hai API có cách quan sát exception khác nhau.
+With `Method.invoke`, errors from the target method are typically wrapped in `InvocationTargetException`. With `MethodHandle`, throwables from the target propagate directly, so the two APIs observe exceptions differently.
 
-## 11. Sử dụng bindTo cho receiver cố định
+## 11. Using bindTo for Fixed Receivers
 
-Khi ứng dụng luôn gọi cùng một instance, có thể ràng buộc receiver vào virtual handle:
+When an application repeatedly invokes the same instance, you can bind the receiver to a virtual handle:
 
 ~~~java
 MethodHandle unbound = lookup.findVirtual(
@@ -543,54 +543,54 @@ MethodHandle bound = unbound.bindTo(account);
 int result = (int) bound.invokeExact(3); // 8
 ~~~
 
-`bindTo` loại receiver khỏi danh sách tham số của handle, không đổi implementation đích hoặc tự nhân bản object. Đây là lựa chọn khi receiver cố định có ý nghĩa trong workload; không nên áp dụng cho registry thay receiver từng request nếu chi phí tạo handle mới sẽ lớn hơn lợi ích.
+`bindTo` removes the receiver from the handle's parameter list without changing the target implementation or cloning the object. This fits workloads where a fixed receiver is meaningful; avoid it for registries swapping receivers on every request if creating new handles outweighs the benefit.
 
-## 12. Kinh nghiệm kiểm chứng trên JDK hiện đại
+## 12. Verification Practices on Modern JDKs
 
-1. **Đọc kiểu ngay sau lookup:** dùng `System.out.println(handle.type())` hoặc so `MethodType.equals()`.
-2. **Phân biệt chữ ký lookup với chữ ký handle:** đặc biệt với virtual và constructor.
-3. **Không quên receiver:** static method và static field không cần; virtual/instance field bắt buộc có.
-4. **Kiểm tra kết quả lẫn side effect:** setter trả `void` nên phải đọc field sau khi ghi để xác minh.
-5. **Dùng kiểu tĩnh chính xác tại call site:** `invokeExact` không tự mở rộng kiểu tham số/return.
-6. **Khôi phục trạng thái static dùng chung:** tránh tác động lên những ca kiểm thử khác.
-7. **Chọn Lookup có quyền vừa đủ:** access check thực hiện khi tạo handle; tránh mở private API không cần thiết.
-8. **Không dùng kết luận “nhanh hơn reflection” vô điều kiện:** cần benchmark theo các kiểu call site và số lượng target thực tế nếu quan tâm hiệu năng.
-9. **Nếu thao tác field cần tính atomic:** xem `VarHandle`; getter/setter handle không tự biến thao tác `read-modify-write` thành atomic.
-10. **Phân biệt JEP 416 với tính năng API:** JEP 416 đổi implementation Core Reflection trong Java 18, không làm thay đổi ý nghĩa các ví dụ lookup/invoke ở đây.
+1. **Read the type right after lookup:** print `System.out.println(handle.type())` or assert `MethodType.equals()`.
+2. **Distinguish lookup signature from handle signature:** especially for virtual methods and constructors.
+3. **Remember the receiver:** static methods and static fields need none; virtual methods and instance fields require one.
+4. **Verify both return values and side effects:** setters return `void`, so read the field afterward to confirm writes.
+5. **Use exact static types at call sites:** `invokeExact` does not widen parameter or return types automatically.
+6. **Restore shared static state:** avoid polluting subsequent test cases.
+7. **Pick a Lookup with least-necessary privileges:** access checks run at handle creation; avoid opening private APIs needlessly.
+8. **Never claim "faster than reflection" unconditionally:** benchmark with realistic call-site shapes and target counts when performance matters.
+9. **If field operations require atomicity:** look at `VarHandle`; getter/setter handles do not make `read-modify-write` atomic.
+10. **Separate JEP 416 from API features:** JEP 416 changed Core Reflection's implementation in Java 18 without changing the meaning of these lookup/invoke examples.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Ma trận kiểu.** Tự ghi kết quả `handle.type()` cho đủ bảy handle trước khi chạy `HandleMatrixDemo`. Đối chiếu cột lookup type và handle type, giải thích vì sao constructor và virtual có type khác nhau.
+**Exercise 1 — Type matrix.** Write down `handle.type()` for all seven handles before running `HandleMatrixDemo`. Compare the lookup-type and handle-type columns, explaining why constructor and virtual types differ.
 
-**Bài 2 — Ép kiểu trả về.** Thay một dòng `(int) triple.invokeExact(7)` thành `(long) triple.invokeExact(7)` để quan sát `WrongMethodTypeException`. Sau đó thử `invoke` và `asType` với return `long`.
+**Exercise 2 — Return type casting.** Change `(int) triple.invokeExact(7)` to `(long) triple.invokeExact(7)` to observe `WrongMethodTypeException`. Then try `invoke` and `asType` with a `long` return.
 
-**Bài 3 — Virtual override.** Thêm một subclass override `add(int)` theo quy tắc khác. Gọi qua cùng handle tìm trên `Account.class` nhưng receiver là subclass và xác minh method thực tế được dispatch theo runtime type.
+**Exercise 3 — Virtual override.** Add a subclass overriding `add(int)` with different behavior. Invoke through the same handle looked up on `Account.class` with a subclass receiver and verify dispatch follows runtime type.
 
-**Bài 4 — Field.** Thêm instance field `String note` và static field `long requests` (không final). Dự đoán rồi kiểm tra các kiểu handle: `(Account)String`, `(Account,String)void`, `()long`, `(long)void`. Dùng giá trị literal `long` như `5L` ở call site setter.
+**Exercise 4 — Fields.** Add an instance field `String note` and a static field `long requests` (non-final). Predict and verify handle types: `(Account)String`, `(Account,String)void`, `()long`, `(long)void`. Use a `long` literal like `5L` at the setter call site.
 
-**Bài 5 — Truy cập và lỗi.** Thử tìm một tên method không tồn tại, field sai kiểu và setter của final field. Phân loại `NoSuchMethodException`, `NoSuchFieldException`, `IllegalAccessException`. Đưa exception từ code method đích ra ngoài qua handle và so với `Method.invoke`.
+**Exercise 5 — Access and errors.** Try looking up a nonexistent method name, a field with the wrong type, and a setter on a final field. Classify `NoSuchMethodException`, `NoSuchFieldException`, and `IllegalAccessException`. Propagate an exception out of a target method through a handle and compare with `Method.invoke`.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. `MethodHandle.type()` cho biết những thành phần nào?
-2. Vì sao `findVirtual` không khai báo receiver trong `MethodType` tham số, nhưng handle lại thêm receiver?
-3. `findStatic` có thêm receiver vào kiểu handle không?
-4. Vì sao `findConstructor` nhận return type `void` nhưng handle trả về object?
-5. `findGetter` khác `findStaticGetter` thế nào về số tham số?
-6. `findSetter` và `findStaticSetter` trả về kiểu gì?
-7. Có nên ép kiểu trả về `Object` cho setter khi dùng `invokeExact` không?
-8. `WrongMethodTypeException` liên quan đến giai đoạn lookup hay giai đoạn invocation?
-9. Tại sao receiver tĩnh `BonusAccount` có thể làm `invokeExact` lỗi nếu handle yêu cầu `Account`?
-10. Vì sao method được override có thể được gọi qua handle tìm trên superclass?
-11. Tại sao không thể tạo setter thông thường cho `final` field?
-12. `MethodHandle.invoke` khác `invokeExact` ở khả năng chuyển đổi kiểu thế nào?
-13. Exception từ method đích được truyền ra khỏi `MethodHandle` thế nào?
-14. `bindTo` làm thay đổi `MethodType` ra sao?
+1. What components does `MethodHandle.type()` report?
+2. Why does `findVirtual` omit the receiver from its input `MethodType`, yet the returned handle adds the receiver?
+3. Does `findStatic` add a receiver to the handle's type?
+4. Why does `findConstructor` take return type `void` while the handle returns an object?
+5. How does `findGetter` differ from `findStaticGetter` in parameter count?
+6. What return type do `findSetter` and `findStaticSetter` handles have?
+7. Should you cast the return to `Object` for a setter when calling `invokeExact`?
+8. Does `WrongMethodTypeException` belong to the lookup stage or the invocation stage?
+9. Why can a static receiver type `BonusAccount` cause `invokeExact` to fail when the handle expects `Account`?
+10. Why can an overridden method be invoked through a handle looked up on the superclass?
+11. Why can't you create a normal setter handle for a `final` field?
+12. How does `MethodHandle.invoke` differ from `invokeExact` in type conversion capability?
+13. How does an exception from a target method propagate out of a `MethodHandle`?
+14. How does `bindTo` change a `MethodType`?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Oracle JDK 18 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `findStatic`, `findVirtual`, `findConstructor` và các factory getter/setter; quyền truy cập, kiểu handle.
-- [Oracle JDK 18 — `MethodHandle`](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandle.html): `type()`, `invokeExact`, `invoke`, `asType`, `bindTo` và các lỗi kiểu.
-- [Oracle JDK 26 — `MethodHandle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): xác nhận hợp đồng signature-polymorphic invocation vẫn được hỗ trợ trên JDK hiện đại.
-- [Oracle JDK 26 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): kiểm tra quy tắc truy cập và các API lookup hiện hành.
-- [OpenJDK JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): bối cảnh Java 18, phân biệt thay đổi triển khai Core Reflection với hợp đồng API MethodHandle.
+- [Oracle JDK 18 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `findStatic`, `findVirtual`, `findConstructor`, and getter/setter factories; access rights and handle types.
+- [Oracle JDK 18 — `MethodHandle`](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/lang/invoke/MethodHandle.html): `type()`, `invokeExact`, `invoke`, `asType`, `bindTo`, and type errors.
+- [Oracle JDK 26 — `MethodHandle`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): confirms signature-polymorphic invocation contracts remain supported on modern JDKs.
+- [Oracle JDK 26 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): checking access rules and current lookup APIs.
+- [OpenJDK JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): Java 18 context, distinguishing Core Reflection implementation changes from MethodHandle API contracts.

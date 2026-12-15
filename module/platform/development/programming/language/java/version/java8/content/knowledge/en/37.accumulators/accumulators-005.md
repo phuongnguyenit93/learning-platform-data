@@ -1,57 +1,57 @@
-# sum(), get() và giới hạn ảnh chụp khi vẫn có ghi
+# sum(), get(), and Snapshot Limitations Under Concurrent Writes
 
-**Chủ đề:** Java 8 → Biến tích lũy → sum, get và giới hạn ảnh chụp khi vẫn có ghi.
+**Topic:** Java 8 → Accumulators → `sum`, `get`, and snapshot limitations under concurrent writes.
 
-**LongAdder**, **DoubleAdder**, **LongAccumulator** và **DoubleAccumulator** thuộc gói **java.util.concurrent.atomic**, xuất hiện từ Java 8 và vẫn được hỗ trợ trong Java hiện đại. Chúng cho phép nhiều thread cập nhật một số liệu chung với khả năng giảm tranh chấp khi contention cao. Tuy vậy, phép đọc **sum()** hoặc **get()** không được bảo đảm là một **ảnh chụp nguyên tử (atomic snapshot)** khi nhiều threads vẫn tiếp tục ghi.
+**LongAdder**, **DoubleAdder**, **LongAccumulator**, and **DoubleAccumulator** belong to the **java.util.concurrent.atomic** package, introduced in Java 8 and still supported in modern Java. They allow multiple threads to update a shared metric while potentially reducing contention when contention is high. However, reading **sum()** or **get()** is not guaranteed to be an **atomic snapshot** while multiple threads continue writing.
 
-**Điểm quan trọng:** *Cập nhật thread-safe* không đồng nghĩa với *đọc tổng ở một thời điểm tuyến tính hóa duy nhất*. Khi sum/get tính giá trị từ nhiều thành phần, các cập nhật khác có thể diễn ra giữa các lần đọc. Một số cập nhật xảy ra trong lúc tính tổng có thể chưa xuất hiện trong kết quả lần đọc ấy.
+**Key point:** *Thread-safe updates* do not equate to *reading a sum at a single linearizable point in time*. When `sum`/`get` computes a value from multiple components, other updates can occur between reads. Some updates happening during summation may not appear in that read's result.
 
-Ngược lại, **khi không có concurrent updates và các writers trước đó đã hoàn tất/đồng bộ đúng**, sum/get trả giá trị chính xác theo phép toán và kiểu dữ liệu. Bài tập trung vào ranh giới giữa hai trường hợp này.
+Conversely, **when there are no concurrent updates and prior writers have completed and synchronized properly**, `sum`/`get` returns an accurate result according to the operation and data type. This lesson focuses on the boundary between those two cases.
 
-Các chương trình độc lập chạy được trên **Java 17+**. Các lớp tích lũy thuộc API Java 8; ví dụ có **record** sử dụng cú pháp Java 17+, được nêu rõ để tránh nhầm với Java 8 gốc.
+The standalone programs run on **Java 17+**. The accumulator classes belong to the Java 8 API; the example using **record** uses Java 17+ syntax, which is noted explicitly to avoid confusion with original Java 8.
 
-## 1. Mục tiêu bài học
+## 1. Learning objectives
 
-Bạn sẽ có thể:
+You will be able to:
 
-1. Chọn đúng **LongAdder.sum()**, **DoubleAdder.sum()**, **LongAccumulator.get()**, **DoubleAccumulator.get()**.
-2. Hiểu cơ chế giảm contention nhờ nhiều thành phần lưu trữ.
-3. Giải thích chính xác ý nghĩa **NOT an atomic snapshot** trong tài liệu Java.
-4. Phân biệt tổng quan sát trong lúc writer chạy với tổng cuối sau **quiescence**.
-5. Dùng **Future.get**, **CountDownLatch**, **Thread.join** để kiểm soát khi nào đọc kết quả.
-6. Tránh sử dụng sum/get làm phép check-and-update nguyên tử cho quota, sequence hoặc số dư.
-7. Hiểu giới hạn **sumThenReset**, **getThenReset**, **reset** khi ghi đồng thời.
-8. Áp dụng **ConcurrentHashMap<String, LongAdder>** cho frequency map mà không nhầm với snapshot toàn map.
-9. Chọn **AtomicLong** hoặc **AtomicReference** khi cần nhất quán mạnh hơn.
-10. Nhận ra sai số floating-point và yêu cầu đối với hàm tích lũy tùy biến.
+1. Choose properly between **LongAdder.sum()**, **DoubleAdder.sum()**, **LongAccumulator.get()**, and **DoubleAccumulator.get()**.
+2. Understand the contention-reduction mechanism based on multiple storage components.
+3. Accurately explain the meaning of **NOT an atomic snapshot** in Java documentation.
+4. Distinguish an observed sum while writers are running from a final sum after **quiescence**.
+5. Use **Future.get**, **CountDownLatch**, and **Thread.join** to control when results are read.
+6. Avoid using `sum`/`get` as an atomic check-and-update for quotas, sequences, or balances.
+7. Understand the limitations of **sumThenReset**, **getThenReset**, and **reset** under concurrent writes.
+8. Apply **ConcurrentHashMap<String, LongAdder>** for frequency maps without mistaking it for a map-wide snapshot.
+9. Choose **AtomicLong** or **AtomicReference** when stronger consistency is required.
+10. Recognize floating-point rounding error and the requirements for custom accumulation functions.
 
-## 2. Bốn kiểu tích lũy và phương thức đọc
+## 2. Four accumulator types and read methods
 
-| Kiểu | Cập nhật | Đọc | Dữ liệu |
+| Type | Update | Read | Data |
 |---|---|---|---|
-| **LongAdder** | add(long), increment(), decrement() | **sum()** | Tổng long |
-| **DoubleAdder** | add(double) | **sum()** | Tổng double |
-| **LongAccumulator** | accumulate(long) | **get()** | Kết quả của LongBinaryOperator |
-| **DoubleAccumulator** | accumulate(double) | **get()** | Kết quả của DoubleBinaryOperator |
+| **LongAdder** | `add(long)`, `increment()`, `decrement()` | **sum()** | `long` sum |
+| **DoubleAdder** | `add(double)` | **sum()** | `double` sum |
+| **LongAccumulator** | `accumulate(long)` | **get()** | Result of `LongBinaryOperator` |
+| **DoubleAccumulator** | `accumulate(double)` | **get()** | Result of `DoubleBinaryOperator` |
 
-**Adder** là loại tích lũy chuyên cho phép cộng. **Accumulator** cho phép một hàm kết hợp, chẳng hạn max/min.
+**Adder** is an accumulator specialized for addition. **Accumulator** allows a combining function, such as `max`/`min`.
 
-Các phương thức đọc khác:
+Other read methods:
 
-- **LongAdder.longValue()** tương đương **sum()**.
-- **DoubleAdder.doubleValue()** tương đương **sum()**.
-- **LongAccumulator.longValue()** tương đương **get()**.
-- **DoubleAccumulator.doubleValue()** tương đương **get()**.
+- **LongAdder.longValue()** is equivalent to **sum()**.
+- **DoubleAdder.doubleValue()** is equivalent to **sum()**.
+- **LongAccumulator.longValue()** is equivalent to **get()**.
+- **DoubleAccumulator.doubleValue()** is equivalent to **get()**.
 
-Đổi sang các phương thức Number nói trên **không làm kết quả mạnh hơn về tính nguyên tử**.
+Switching to these `Number` methods **does not make the result any stronger in atomicity**.
 
-**Đừng nhầm API:** LongAdder không có get() tương tự AtomicLong.get(); LongAccumulator không có sum() như LongAdder.
+**Do not confuse APIs:** `LongAdder` does not have a `get()` like `AtomicLong.get()`; `LongAccumulator` does not have a `sum()` like `LongAdder`.
 
-## 3. Vì sao có giới hạn atomic snapshot?
+## 3. Why is there an atomic snapshot limitation?
 
-Khi nhiều thread tranh chấp cùng một bộ đếm, một AtomicLong thường thực hiện cập nhật nguyên tử trên **một biến logic**. Những lớp Adder/Accumulator có thể mở rộng thành **base và các cells** nhằm chia bớt tranh chấp.
+When many threads contend on a single counter, an `AtomicLong` typically performs atomic updates on **one logical variable**. `Adder`/`Accumulator` classes can expand into **base and cells** to spread out contention.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
 Thread A ── update ─► cell A
@@ -61,54 +61,54 @@ Thread D ── update ─► cell C
                             │
                          sum/get
                             │
-            đọc base và lần lượt các cells
+            reads base and cells sequentially
                             │
-                      kết quả tổng hợp
+                    aggregated result
 ~~~
 
-Không nên dựa vào số lượng cells, thứ tự quét hay cấu trúc nội bộ trong một bản JDK; đó không phải hợp đồng dành cho ứng dụng.
+Do not rely on the number of cells, scan order, or internal layout of a particular JDK release; those are not contracts for applications.
 
-Khi **sum()** đang đọc cell A thì thread khác có thể cập nhật cell A ngay sau đó. Lần đọc này có thể không tính update mới ở A. Ngược lại, nếu cell B được update trước khi reader tới nó, lần đọc có thể ghi nhận giá trị B mới. Vì thế, kết quả có thể kết hợp dữ liệu ở **những thời điểm khác nhau**.
+While **sum()** is reading `cell A`, another thread can update `cell A` immediately afterward. This read may omit the new update to A. Conversely, if `cell B` is updated before the reader reaches it, the read can capture the newer value of B. Thus, the result can combine data from **different points in time**.
 
-### 3.1. Lịch xen kẽ minh họa
+### 3.1. Illustrative interleaving schedule
 
-Giả sử trước lúc reader bắt đầu:
+Suppose before the reader begins:
 
 ~~~text
 base = 10
 cell = 20
-tổng = 30
+total = 30
 ~~~
 
-Một lịch có thể là:
+One possible schedule is:
 
 ~~~text
-Reader: đọc base = 10
-Writer: cộng 5 vào base  -> base = 15
-Writer: cộng 7 vào cell  -> cell = 27
-Reader: đọc cell = 27
-Reader: trả 10 + 27 = 37
+Reader: reads base = 10
+Writer: adds 5 to base  -> base = 15
+Writer: adds 7 to cell  -> cell = 27
+Reader: reads cell = 27
+Reader: returns 10 + 27 = 37
 
-Trạng thái cuối: 15 + 27 = 42
+Final state: 15 + 27 = 42
 ~~~
 
-Đây là **mô hình giải thích tính không nguyên tử**, không phải stdout chắc chắn của một JDK cụ thể. Nội dung cần nhớ: không có cam kết kết quả sum/get tương ứng một thời điểm cắt duy nhất khi updates đồng thời.
+This is an **explanatory model for non-atomicity**, not guaranteed stdout of a specific JDK. The key takeaway: there is no guarantee that the result of `sum`/`get` corresponds to a single cut-off instant under concurrent updates.
 
-**Không hiểu sai:** Phương thức vẫn hữu ích để quan sát metrics. Nó không đồng nghĩa có data race không an toàn hoặc tất cả kết quả đều vô nghĩa. Nó chỉ không đủ mạnh để làm một atomic snapshot.
+**Do not misunderstand:** The methods remain useful for observing metrics. It does not mean there is an unsafe data race or that all results are meaningless. It simply means they are not strong enough to act as an atomic snapshot.
 
-### 3.2. Ba mức nhất quán
+### 3.2. Three levels of consistency
 
-| Mức | Ví dụ | Bảo đảm |
+| Level | Example | Guarantee |
 |---|---|---|
-| **Cập nhật an toàn** | Nhiều threads gọi LongAdder.increment() | Không mất update do race kiểu biến long thường |
-| **Đọc khi còn ghi** | Reader gọi sum() trong lúc writer chạy | Giá trị quan sát, **không là atomic snapshot** |
-| **Đọc khi writers đã dừng** | Đợi hết Future.get() rồi sum() | Kết quả chính xác theo semantics của class |
+| **Safe updates** | Multiple threads call `LongAdder.increment()` | No lost updates from plain `long` races |
+| **Reading while writes continue** | Reader calls `sum()` while writers run | Observed value, **not an atomic snapshot** |
+| **Reading after writers stop** | Wait for all `Future.get()` then call `sum()` | Exact result per the class's semantics |
 
-Đó là lý do một metric quan sát cho dashboard có thể dùng LongAdder, nhưng **cấp ID**, **giới hạn quota cứng** hoặc **chốt giao dịch** thường cần thiết kế khác.
+That is why an observational metric for a dashboard can use `LongAdder`, whereas **ID generation**, **hard quota enforcement**, or **transaction settlement** usually require a different design.
 
-## 4. Ví dụ cơ bản với bốn lớp
+## 4. Basic example with the four classes
 
-Lưu thành **AccumulatorBasicsDemo.java**:
+Save as **AccumulatorBasicsDemo.java**:
 
 ~~~java
 import java.util.concurrent.atomic.DoubleAccumulator;
@@ -171,11 +171,11 @@ maximum=11
 peak=3.25
 ~~~
 
-**Giải thích:** 1+4−1=4; 1.25+2.5−0.5=3.25 trong các số đơn giản này. LongAccumulator giữ cực đại 11, DoubleAccumulator giữ cực đại 3.25. Không có concurrent writer khi đọc, vì vậy kết quả xác định.
+**Explanation:** 1+4−1=4; 1.25+2.5−0.5=3.25 in these simple numbers. `LongAccumulator` keeps the maximum 11, and `DoubleAccumulator` keeps the maximum 3.25. There are no concurrent writers during reads, so the output is deterministic.
 
-## 5. LongAdder.sum() cho thống kê được ghi thường xuyên
+## 5. LongAdder.sum() for frequently written statistics
 
-Mẫu phổ biến:
+Common pattern:
 
 ~~~java
 import java.util.concurrent.atomic.LongAdder;
@@ -193,35 +193,35 @@ class RequestCounter {
 }
 ~~~
 
-Đây là class minh họa, không có main(). Các request threads có thể gọi onRequest đồng thời; thread thu thập metrics đọc observedTotal định kỳ.
+This is an illustrative class without `main()`. Request threads can call `onRequest` concurrently; a metrics-collection thread reads `observedTotal` periodically.
 
-**Phù hợp cho:** tổng lượt gọi, tổng bytes, số cache hits, số sự kiện xử lý, tần suất theo key.
+**Suitable for:** total call counts, total bytes, cache hits, processed event counts, per-key frequencies.
 
-**Không phù hợp khi dùng một mình cho:** số thứ tự duy nhất, phán quyết "chỉ cho thêm một request nếu đang dưới N", số dư có điều kiện, hoặc một cặp số phải được đọc/cập nhật nguyên tử cùng lúc.
+**Unsuitable on its own for:** unique sequence numbers, "allow one more request only if currently below N" gates, conditional balances, or a pair of numbers that must be read/updated atomically together.
 
-### 5.1. Vì sao LongAdder có thể nhanh hơn AtomicLong?
+### 5.1. Why can LongAdder be faster than AtomicLong?
 
-Khi contention cao, cập nhật trên nhiều cells có thể giảm tranh chấp một vị trí nóng. Đây là mục tiêu thiết kế của lớp.
+Under high contention, updating across multiple cells can reduce contention on a single hotspot. That is the class's design goal.
 
-**Không bảo đảm LongAdder luôn nhanh hơn.** Khi ít threads hoặc đọc rất thường xuyên, việc dùng nhiều cells và tổng hợp khi đọc có thể không tạo lợi thế; phải benchmark trên workload cụ thể.
+**It is not guaranteed that LongAdder is always faster.** With few threads or very frequent reads, maintaining multiple cells and aggregating on read may yield no advantage; you must benchmark on your specific workload.
 
-### 5.2. Đọc khi đang ghi có được phép không?
+### 5.2. Is reading while writes happen allowed?
 
-**Có.** sum() có thể được gọi trong khi threads khác cập nhật. Chỉ cần **không quảng bá nó thành atomic snapshot**. Nếu hệ thống vẽ biểu đồ theo sample mỗi vài giây, semantics quan sát thường phù hợp.
+**Yes.** `sum()` may be called while other threads are updating. Just **do not advertise it as an atomic snapshot**. If a system plots charts by sampling every few seconds, observational semantics are usually appropriate.
 
-### 5.3. longValue() có giúp nhận snapshot mạnh hơn không?
+### 5.3. Does longValue() provide a stronger snapshot?
 
-**Không.** Nó tương đương sum(). Với DoubleAdder, doubleValue cũng tương đương sum. Với Accumulator, longValue/doubleValue tương đương get.
+**No.** It is equivalent to `sum()`. For `DoubleAdder`, `doubleValue` is also equivalent to `sum`. For `Accumulator`, `longValue`/`doubleValue` are equivalent to `get`.
 
-## 6. DoubleAdder.sum() và floating-point
+## 6. DoubleAdder.sum() and floating-point arithmetic
 
-Với DoubleAdder, còn một vấn đề độc lập với snapshot: **phép cộng double không hoàn toàn associative** do rounding.
+With `DoubleAdder`, there is another issue independent of snapshots: **`double` addition is not strictly associative** due to rounding.
 
 ~~~text
-(a + b) + c có thể khác a + (b + c).
+(a + b) + c can differ from a + (b + c).
 ~~~
 
-Lưu thành **FloatingPointOrderDemo.java**:
+Save as **FloatingPointOrderDemo.java**:
 
 ~~~java
 public class FloatingPointOrderDemo {
@@ -250,15 +250,15 @@ first=0.0
 second=1.0
 ~~~
 
-Khi giá trị quá lớn, phép cộng một đơn vị nhỏ có thể bị làm tròn. DoubleAdder không bảo đảm thứ tự gộp các updates từ mọi threads, nên kết quả có thể khác việc cộng tuần tự theo một thứ tự tùy chọn.
+When values are very large, adding a small unit can be rounded away. `DoubleAdder` does not guarantee the order in which updates across threads are combined, so the result can differ from sequential addition in a chosen order.
 
-**Không dùng DoubleAdder để quyết toán tiền.** Nếu cần số tiền tuyệt đối đúng, dùng loại dữ liệu và transaction phù hợp, chẳng hạn long theo đơn vị tiền nhỏ nhất có kiểm soát overflow, hoặc BigDecimal với chính sách làm tròn rõ ràng.
+**Do not use `DoubleAdder` for monetary settlement.** When exact monetary amounts are needed, use an appropriate data type and transaction mechanism, such as `long` in the smallest currency unit with overflow checks, or `BigDecimal` with an explicit rounding policy.
 
-**NaN, Infinity và signed zero** cũng cần chính sách validation khi ứng dụng cho phép những đầu vào này.
+**NaN, Infinity, and signed zero** also require a validation policy if the application allows such inputs.
 
-## 7. LongAccumulator.get() và DoubleAccumulator.get()
+## 7. LongAccumulator.get() and DoubleAccumulator.get()
 
-Accumulator có một **hàm kết hợp** và một **identity**.
+An accumulator has a **combining function** and an **identity**.
 
 ~~~java
 LongAccumulator maximum =
@@ -284,37 +284,37 @@ peak.accumulate(3.25);
 double result = peak.get(); // 3.25
 ~~~
 
-Đây là hai đoạn minh họa độc lập; cần import lớp tương ứng.
+These are two independent illustrative snippets; import the corresponding classes.
 
-### 7.1. Identity phải phù hợp với phép toán
+### 7.1. Identity must match the operation
 
-**Long::max** trên toàn miền long nên dùng **Long.MIN_VALUE**. Nếu identity là 0 và chỉ cập nhật các số âm, giá trị max có thể thành 0 dù không có input bằng 0.
+**Long::max** over the full `long` range should use **Long.MIN_VALUE**. If the identity is `0` and only negative numbers are supplied, the max can stay `0` even though no input equaled `0`.
 
-**Long::min** thường dùng **Long.MAX_VALUE**. Double::max thường dùng **Double.NEGATIVE_INFINITY** nếu domain cho phép. Với double, cần đặc biệt quy định hành vi mong muốn cho NaN/signed zero.
+**Long::min** typically uses **Long.MAX_VALUE**. `Double::max` typically uses **Double.NEGATIVE_INFINITY** if the domain allows. For `double`, explicitly define expected behavior for `NaN` and signed zero.
 
-### 7.2. Hàm nên associative, commutative và không có side effects
+### 7.2. Functions should be associative, commutative, and side-effect-free
 
-Oracle nêu rõ thứ tự tích lũy giữa các threads không được bảo đảm. Để có kết quả dự đoán được, function nên associative và commutative theo semantics dữ liệu.
+Oracle explicitly notes that accumulation order across threads is not guaranteed. For predictable results, the function should be associative and commutative under data semantics.
 
-**Hàm phải không có side effects**, vì implementation có thể gọi lại khi một lần cập nhật thất bại vì contention.
+**The function must be side-effect-free**, because the implementation may re-invoke it when an update fails due to contention.
 
 ~~~java
-// Anti-pattern minh họa:
+// Illustrative anti-pattern:
 new LongAccumulator((a, b) -> {
-    sendEmail(b);  // Không làm side effect trong accumulator.
+    sendEmail(b);  // Do not perform side effects in an accumulator.
     return Math.max(a, b);
 }, Long.MIN_VALUE);
 ~~~
 
-Đây là ví dụ ý tưởng, sendEmail là phương thức giả định. Retry có thể khiến email được gửi hơn một lần.
+This is a conceptual example; `sendEmail` is a hypothetical method. Retries can cause the email to be sent more than once.
 
-**Không dùng Accumulator để lưu “giá trị update cuối cùng theo thời gian”** nếu hàm phụ thuộc thứ tự; thứ tự liên thread không được bảo đảm. Cần sequence, timestamp và một kiểu state có quy tắc so sánh/cập nhật khác.
+**Do not use an Accumulator to store the "chronologically last updated value"** if the function depends on order; cross-thread order is not guaranteed. You need a sequence, timestamp, and a different state type with explicit comparison/update rules.
 
-## 8. Sau khi writers kết thúc: tính tổng chính xác
+## 8. After writers finish: computing an exact total
 
-Dùng **Future.get** để chờ toàn bộ cập nhật hoàn tất trước lần đọc.
+Use **Future.get** to await completion of all updates before reading.
 
-Lưu thành **ConcurrentFinalTotalDemo.java**:
+Save as **ConcurrentFinalTotalDemo.java**:
 
 ~~~java
 import java.util.ArrayList;
@@ -374,32 +374,32 @@ visits=100000
 max=24999
 ~~~
 
-**Vì sao có thể xác nhận số cuối?**
+**Why can the final numbers be verified?**
 
-- 4×25.000 = 100.000 increments.
-- Mỗi thread đưa vào max các giá trị từ 0 tới 24.999.
-- **Future.get() của tất cả tasks đã hoàn tất** trước sum/get.
-- Không còn worker nào trong danh sách tiếp tục ghi.
-- Hợp đồng Future.get cung cấp quan hệ memory consistency, giúp reader thấy kết quả đã hoàn tất.
+- 4 × 25,000 = 100,000 increments.
+- Each thread feeds values from 0 through 24,999 into `max`.
+- **Future.get() on all tasks completed** before `sum`/`get`.
+- No remaining workers in the list continue writing.
+- The `Future.get` contract provides memory-consistency guarantees, ensuring the reader sees the completed updates.
 
-**Nếu có producer khác đang dùng cùng adder/accumulator mà chưa được dừng hoặc chờ**, giả định quiescence không đúng. Phải kiểm soát tất cả đường ghi liên quan.
+**If another producer shares the same adder/accumulator without being stopped or awaited**, the quiescence assumption fails. You must control all relevant write paths.
 
-## 9. Quiescence: điểm dừng trước khi đọc
+## 9. Quiescence: a stopping point before reading
 
-**Quiescent point** nghĩa là không có update đồng thời vào đối tượng trong lúc đọc. Có thể đạt được bằng:
+A **quiescent point** means no concurrent updates occur on the object while reading. It can be achieved by:
 
-- Chờ tất cả Future.get hoặc Thread.join.
-- Dùng CountDownLatch/Phaser/CyclicBarrier với quy ước writer đã dừng rõ ràng.
-- Khóa bảo vệ cả reader và writers.
-- Dừng nhận writers mới, chờ writers đang xử lý kết thúc.
+- Waiting on all `Future.get` calls or `Thread.join`.
+- Using `CountDownLatch`/`Phaser`/`CyclicBarrier` with a clear protocol that writers have paused.
+- A lock protecting both readers and writers.
+- Stopping admission of new writers and waiting for in-flight writers to finish.
 
-**Không dùng Thread.sleep(10)** rồi khẳng định producer đã dừng. Thời gian nghỉ không tạo quan hệ đồng bộ và scheduler không cam kết task sẽ hoàn thành trong khoảng đó.
+**Do not use `Thread.sleep(10)`** to claim producers have stopped. Sleep duration creates no synchronization relationship, and the scheduler makes no promise a task finishes in that interval.
 
-**ExecutorService.shutdown()** cũng không có nghĩa tất cả task đã kết thúc ngay. Nó chỉ ngừng nhận task mới. Muốn xác nhận xong phải chờ Future.get/awaitTermination.
+**`ExecutorService.shutdown()`** also does not mean all tasks have immediately finished. It only stops accepting new tasks. To confirm completion, wait on `Future.get`/`awaitTermination`.
 
-### 9.1. Demo điều khiển writer bằng latch
+### 9.1. Controlling a writer with latches
 
-Lưu thành **PausedWriterDemo.java**:
+Save as **PausedWriterDemo.java**:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -435,7 +435,7 @@ public class PausedWriterDemo {
 
             firstDone.await();
 
-            // Writer đang chờ latch và không cập nhật thêm.
+            // Writer is waiting on the latch and not updating further.
             System.out.println("paused=" + counter.sum());
 
             proceed.countDown();
@@ -462,13 +462,13 @@ paused=3
 finished=10
 ~~~
 
-**Điều ví dụ chứng minh:** sum() chính xác khi writer đã được đưa đến điểm dừng và sau khi writer hoàn tất.
+**What the example proves:** `sum()` is exact when the writer has been brought to a pause point and after the writer finishes.
 
-**Điều ví dụ không chứng minh:** sum() có atomic snapshot trong lúc writer thật sự update chồng lên một lần đọc.
+**What the example does not prove:** that `sum()` provides an atomic snapshot when a writer actually updates concurrently during a read.
 
-## 10. reset(), sumThenReset() và getThenReset()
+## 10. reset(), sumThenReset(), and getThenReset()
 
-Các phương thức reset được thiết kế cho những giai đoạn **không có cập nhật đồng thời**:
+The reset methods are designed for periods **without concurrent updates**:
 
 ~~~text
 LongAdder.reset()
@@ -481,11 +481,11 @@ DoubleAccumulator.reset()
 DoubleAccumulator.getThenReset()
 ~~~
 
-**sumThenReset()/getThenReset() không phải atomic drain khi writers đang ghi.** Chúng tương đương về hiệu ứng với lấy tổng/giá trị rồi reset các biến duy trì trạng thái. Cập nhật concurrent có thể xen kẽ với quá trình đó, nên tổng trả về không được bảo đảm là tổng cuối chính xác trước một ranh giới reset.
+**`sumThenReset()`/`getThenReset()` are not atomic drains while writers are writing.** They are equivalent in effect to reading the sum/value and then resetting the state-holding variables. Concurrent updates can interleave with that process, so the returned total is not guaranteed to be the exact final total before a reset boundary.
 
-### 10.1. Demo reset khi không có writers
+### 10.1. Reset demo without writers
 
-Lưu thành **QuiescentResetDemo.java**:
+Save as **QuiescentResetDemo.java**:
 
 ~~~java
 import java.util.concurrent.atomic.DoubleAdder;
@@ -547,30 +547,30 @@ doubleWindow=2.75
 doubleAfter=0.0
 ~~~
 
-**LongAccumulator** reset về identity Long.MIN_VALUE, không phải về 0, vì đã được khởi tạo theo phép Long::max.
+**LongAccumulator** resets to identity `Long.MIN_VALUE`, not to `0`, because it was initialized with `Long::max`.
 
-### 10.2. Nguy cơ khi reset đồng thời với ghi
+### 10.2. Risk when resetting concurrently with writes
 
 ~~~text
 Exporter                      Writer
 --------                      ------
-Đọc một cell
-                              Cập nhật cell vừa đọc
-Reset cell đó
-                              Cập nhật cell khác
-Reset cell tiếp theo
-Xuất kết quả
+Reads one cell
+                              Updates the cell just read
+Resets that cell
+                              Updates another cell
+Resets the next cell
+Outputs result
 ~~~
 
-Không có cam kết rằng mọi event được phân loại chính xác vào kỳ trước hoặc kỳ sau.
+There is no guarantee that every event is classified cleanly into the previous or next period.
 
-**Đừng chốt số liệu tài chính hay event windows exact bằng sumThenReset khi producers vẫn ghi.** Phải phối hợp writer ở điểm quiescence hoặc dùng một cơ chế chốt epoch có quản lý in-flight updates.
+**Do not finalize financial figures or exact event windows with `sumThenReset` while producers are still writing.** You must coordinate writers at a quiescent point or use an epoch-closing mechanism that tracks in-flight updates.
 
-Chỉ **AtomicReference.getAndSet(new LongAdder())** cũng chưa đủ để chốt kỳ: một writer đã giữ tham chiếu adder cũ có thể tiếp tục ghi sau khi bạn swap sang đối tượng mới.
+Even **`AtomicReference.getAndSet(new LongAdder())`** alone is not enough to close a period: a writer already holding the old adder reference can keep writing after you swap to the new object.
 
-## 11. Histogram với ConcurrentHashMap và LongAdder
+## 11. Histograms with ConcurrentHashMap and LongAdder
 
-Một ứng dụng có thể đếm số event theo key bằng:
+An application can count events per key using:
 
 ~~~java
 ConcurrentHashMap<String, LongAdder> counts =
@@ -581,11 +581,11 @@ counts.computeIfAbsent(
         ignored -> new LongAdder()).increment();
 ~~~
 
-Đây là đoạn minh họa với key đã có giá trị. ConcurrentHashMap quản lý việc truy cập map đồng thời, LongAdder đảm nhiệm số đếm của mỗi key.
+This is an illustrative snippet assuming `key` already has a value. `ConcurrentHashMap` manages concurrent map access, while `LongAdder` handles each key's count.
 
-### 11.1. Chương trình đầy đủ
+### 11.1. Complete program
 
-Lưu thành **FrequencyMapDemo.java**:
+Save as **FrequencyMapDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -630,28 +630,28 @@ java FrequencyMapDemo
 freq={go=2, java=3, rust=1}
 ~~~
 
-Dữ liệu được cập nhật trước bước xuất, nên kết quả chính xác. TreeMap giúp thứ tự key trong output xác định.
+The data is updated before the output step, so the result is exact. `TreeMap` ensures deterministic key order in the output.
 
-**Khi writers còn thêm key hoặc tăng counts:** Duyệt ConcurrentHashMap và gọi sum() nhiều lần **không tạo snapshot nguyên tử của toàn histogram**. Các key khác nhau có thể được quan sát tại các thời điểm khác nhau.
+**While writers continue adding keys or incrementing counts:** Iterating `ConcurrentHashMap` and calling `sum()` repeatedly **does not produce an atomic snapshot of the entire histogram**. Different keys may be observed at different times.
 
-Không thay ConcurrentHashMap bằng HashMap thường cho nhiều concurrent writers mà thiếu đồng bộ.
+Do not replace `ConcurrentHashMap` with a plain `HashMap` across concurrent writers without synchronization.
 
-## 12. Vì sao hai LongAdder không tạo snapshot của một trạng thái hai field?
+## 12. Why don't two LongAdders form a snapshot of a two-field state?
 
-Giả sử:
+Suppose:
 
 ~~~java
 LongAdder accepted = new LongAdder();
 LongAdder completed = new LongAdder();
 ~~~
 
-Muốn tính **inFlight = accepted − completed**. Nếu một thread đọc accepted.sum() rồi completed.sum(), các updates có thể xảy ra ở giữa. Hai giá trị quan sát không cùng một instant.
+And you want to compute **`inFlight = accepted − completed`**. If a thread reads `accepted.sum()` and then `completed.sum()`, updates can occur in between. The two observed values do not come from the same instant.
 
-**Ngay cả hai AtomicLong riêng biệt cũng không tự cho atomic snapshot của cả cặp.** AtomicLong có atomic operations **trên mỗi object**, không cung cấp transaction cho hai objects rời.
+**Even two separate `AtomicLong`s do not automatically provide an atomic snapshot of the pair.** `AtomicLong` provides atomic operations **per object**, not a transaction across two separate objects.
 
-### 12.1. Dùng AtomicReference tới immutable state
+### 12.1. Using AtomicReference to an immutable state
 
-Lưu thành **ConsistentCountsDemo.java**:
+Save as **ConsistentCountsDemo.java**:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicReference;
@@ -699,19 +699,19 @@ completed=2
 inFlight=1
 ~~~
 
-**Giải thích:** AtomicReference trỏ tới một Counts immutable. Reader chỉ đọc một tham chiếu nên thấy hai field từ cùng một phiên bản state.
+**Explanation:** `AtomicReference` points to an immutable `Counts` object. A reader reads a single reference and thus observes both fields from the same state version.
 
-Đây là snapshot nhất quán của **state do AtomicReference quản lý**, không phải transaction toàn database hoặc giữa các dịch vụ. Hàm updateAndGet phải side-effect-free vì có thể bị gọi lại trong CAS retry.
+This is a consistent snapshot of **the state managed by `AtomicReference`**, not a database-wide or cross-service transaction. The `updateAndGet` function must be side-effect-free because it can be re-invoked during CAS retries.
 
-**record là tính năng Java 17+**. Với Java 8 gốc, dùng một immutable final class có các trường final và getters.
+**`record` is a Java 17+ feature** (available since Java 16). For pure Java 8, use an immutable `final` class with `final` fields and getters.
 
-### 12.2. Lock cũng phù hợp
+### 12.2. Locks are also suitable
 
-Nếu mọi readers và writers đều dùng chung synchronized/ReentrantLock, có thể bảo vệ một nhóm fields. **Chỉ reader khóa còn writers tự cập nhật LongAdder bên ngoài khóa thì không đủ**.
+If all readers and writers share the same `synchronized`/`ReentrantLock`, a group of fields can be protected together. **Locking only in the reader while writers update `LongAdder` outside the lock is insufficient.**
 
-## 13. AtomicLong khi cần thao tác nguyên tử
+## 13. AtomicLong when atomic operations are needed
 
-AtomicLong có các method:
+`AtomicLong` has the methods:
 
 - **get()**.
 - **getAndIncrement()**, **incrementAndGet()**.
@@ -720,26 +720,26 @@ AtomicLong có các method:
 - **getAndSet()**.
 - **updateAndGet()**, **getAndUpdate()**.
 
-Ví dụ:
+Example:
 
 ~~~java
 AtomicLong seq = new AtomicLong();
 long id = seq.getAndIncrement();
 ~~~
 
-Đây là một atomic read-modify-write trên seq. Nó khác với:
+This is an atomic read-modify-write on `seq`. Contrast with:
 
 ~~~java
-// Không an toàn để cấp ID:
+// Unsafe for allocating IDs:
 long id = adder.sum();
 adder.increment();
 ~~~
 
-Hai threads có thể cùng lấy cùng một id.
+Two threads can obtain the exact same `id`.
 
-### 13.1. Chương trình cấp sequence
+### 13.1. Sequence allocation program
 
-Lưu thành **AtomicSequenceDemo.java**:
+Save as **AtomicSequenceDemo.java**:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicLong;
@@ -771,11 +771,11 @@ id1=1
 id2=2
 ~~~
 
-**Lưu ý:** Đây là sequence trên một AtomicLong trong một JVM và trong phạm vi chưa overflow. Không tự bảo đảm ID duy nhất giữa nhiều tiến trình hoặc sau restart.
+**Note:** This is a sequence on one `AtomicLong` within one JVM before overflow. It does not guarantee uniqueness across multiple processes or across restarts.
 
-### 13.2. Quota cứng cần nguyên tử check-and-act
+### 13.2. Hard quotas require atomic check-and-act
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
 if (active.sum() < LIMIT) {
@@ -784,44 +784,44 @@ if (active.sum() < LIMIT) {
 }
 ~~~
 
-Đoạn minh họa với active là LongAdder. Phép so sánh và increment không cùng một hành động nguyên tử. Khi nhiều thread chạy, quota có thể bị vượt.
+Illustrative snippet with `active` as a `LongAdder`. The comparison and increment are not a single atomic action. Under multiple threads, the quota can be exceeded.
 
-Dùng **Semaphore** cho số request active có acquire/release đúng lifecycle, hoặc AtomicInteger/AtomicLong CAS và policy phù hợp. Đối với quota toàn hệ thống phân tán, cần cơ chế phối hợp ở phạm vi tương ứng.
+Use **Semaphore** for active request limits with proper lifecycle `acquire`/`release`, or `AtomicInteger`/`AtomicLong` CAS with an appropriate policy. For system-wide distributed quotas, use coordination at the corresponding scope.
 
-## 14. Tổng hợp theo cửa sổ thời gian
+## 14. Aggregation over time windows
 
-Muốn xuất thống kê từng phút, có các phương án với tính chất khác nhau:
+To emit per-minute statistics, several approaches exist with different properties:
 
-- **Counter tích lũy không reset:** lấy sum() định kỳ và tính hiệu giữa hai samples. Trong lúc ghi, đây là số liệu quan sát và có giới hạn snapshot.
-- **Buckets theo epoch/timestamp:** đưa event vào bucket phù hợp, có chính sách cho event tới muộn, quản lý điểm đóng bucket.
-- **Quiescent barrier:** dừng hoặc phối hợp writers, đợi các updates in-flight rồi sumThenReset.
-- **Event store/transaction authoritative:** tổng hợp dữ liệu đã ghi bền vững khi cần kiểm toán.
+- **Non-resetting cumulative counter:** sample `sum()` periodically and compute the difference between two samples. During active writes, this is observational data with snapshot limits.
+- **Buckets by epoch/timestamp:** route events to the appropriate bucket, define a policy for late events, and manage bucket close points.
+- **Quiescent barrier:** pause or coordinate writers, wait for in-flight updates, then call `sumThenReset`.
+- **Authoritative event store/transactions:** aggregate persisted data when auditability is required.
 
-**Không có lựa chọn hoàn toàn miễn phí:** tăng độ nhất quán thường yêu cầu đồng bộ, chi phí lưu trữ hoặc latency cao hơn.
+**No option is completely free:** stronger consistency typically demands synchronization, storage cost, or higher latency.
 
-Chỉ đổi tham chiếu AtomicReference<LongAdder> sang một LongAdder mới không đủ nếu writer đã lấy tham chiếu cũ mà chưa hoàn tất. Cần protocol để biết có thể chốt adder cũ an toàn.
+Merely swapping an `AtomicReference<LongAdder>` to a new `LongAdder` is insufficient if a writer already grabbed the old reference and has not finished. You need a protocol to know when the old adder can be safely finalized.
 
-## 15. Hiệu năng và đánh đổi
+## 15. Performance and trade-offs
 
-LongAdder/DoubleAdder thường được thiết kế cho mô hình **nhiều cập nhật, ít đọc tổng**.
+`LongAdder`/`DoubleAdder` are generally designed for a **write-heavy, read-light** model.
 
-| Nhu cầu | Công cụ thường thích hợp |
+| Need | Typically suitable tool |
 |---|---|
-| Request count cho monitoring | LongAdder |
-| Tổng measurements double | DoubleAdder |
-| Maximum/minimum có contention | LongAccumulator/DoubleAccumulator |
-| Atomic sequence/quota một biến | AtomicLong/CAS |
-| Đọc hai field cùng phiên bản | AtomicReference<immutable state> hoặc lock |
-| Tổng cuối sau khi workers dừng | sum()/get() sau quiescence |
+| Request counts for monitoring | `LongAdder` |
+| Sum of `double` measurements | `DoubleAdder` |
+| Contended maximum/minimum | `LongAccumulator`/`DoubleAccumulator` |
+| Single-variable atomic sequence/quota | `AtomicLong`/CAS |
+| Reading two fields from the same version | `AtomicReference<immutable state>` or lock |
+| Final total after workers stop | `sum()`/`get()` after quiescence |
 | Exact financial/audit records | Transaction/authoritative store |
 
-Khi contention thấp, AtomicLong có thể đủ đơn giản. Khi contention cao, Adder thường có throughput cập nhật tốt hơn, nhưng tốn thêm không gian và phép đọc có thể phải tổng hợp nhiều cells.
+Under low contention, `AtomicLong` can be simple enough. Under high contention, `Adder` typically offers better update throughput, at the cost of extra memory and reads potentially summing multiple cells.
 
-**Không khẳng định luôn nhanh hơn**. Benchmark với workload thực bằng JMH, đo số writers/readers, latency, CPU, memory và GC thay vì một vòng lặp rất ngắn tự viết.
+**Never claim it is always faster.** Benchmark realistic workloads with JMH, measuring writer/reader counts, latency, CPU, memory, and GC rather than a tiny handwritten loop.
 
-## 16. Giới hạn số học và kiểu dữ liệu
+## 16. Arithmetic and data-type limits
 
-**LongAdder** giữ giá trị kiểu long; cộng vượt Long.MAX_VALUE có thể wraparound theo arithmetic long. Nó không tự chuyển sang BigInteger hay ném lỗi overflow.
+**LongAdder** holds a `long` value; summing past `Long.MAX_VALUE` can wrap around per `long` arithmetic. It does not automatically switch to `BigInteger` or throw an overflow error.
 
 ~~~java
 LongAdder adder = new LongAdder();
@@ -829,148 +829,148 @@ adder.add(Long.MAX_VALUE);
 adder.add(1L);
 
 long total = adder.sum();
-// total bằng Long.MIN_VALUE trong ví dụ đơn luồng.
+// total equals Long.MIN_VALUE in this single-threaded example.
 ~~~
 
-**DoubleAdder** và **DoubleAccumulator** chịu giới hạn IEEE floating-point: rounding, NaN, infinities và signed zero. Nếu nghiệp vụ cần tính toán tiền hoặc những đại lượng bắt buộc exact, hãy dùng kiểu số/thuật toán phù hợp.
+**DoubleAdder** and **DoubleAccumulator** are subject to IEEE floating-point limits: rounding, `NaN`, infinities, and signed zero. If business logic needs monetary calculations or quantities that must be exact, use an appropriate numeric type/algorithm.
 
-Các phương thức chuyển Number như intValue() và floatValue() có thể mất precision do narrowing và **không cải thiện snapshot semantics**.
+`Number` conversions such as `intValue()` and `floatValue()` can lose precision due to narrowing and **do not improve snapshot semantics**.
 
-## 17. Các lỗi thường gặp
+## 17. Common mistakes
 
-1. **Coi sum() hoặc get() là atomic snapshot khi writer vẫn đang ghi.** Tài liệu Oracle xác định rõ không có bảo đảm đó.
-2. **Nhầm cập nhật thread-safe với đọc tổng tuyến tính hóa.** Đó là hai khái niệm khác nhau.
-3. **Đổi sum() thành longValue() để “đọc nguyên tử”.** Chúng tương đương.
-4. **Dùng sum()+increment để cấp sequence.** Đây không phải một atomic fetch-and-increment.
-5. **Dùng sum() kiểm tra quota cứng rồi increment.** Check-and-act không atomic.
-6. **Assert tổng cuối trước khi writers hoàn tất.** Cần Future.get/Thread.join hoặc đồng bộ đúng.
-7. **Dùng Thread.sleep làm bằng chứng writers đã dừng.** Scheduling không được cam kết.
-8. **Chỉ đợi một số workers nhưng còn writers khác.** Quiescence chưa tồn tại.
-9. **Gọi sumThenReset trong lúc producers chạy và cần exact windows.** Có thể bị race.
-10. **Swap LongAdder mới mà không phối hợp những writers giữ đối tượng cũ.** Chốt epoch không chính xác.
-11. **Dùng DoubleAdder cho sổ cái tiền tệ.** Floating-point rounding không phù hợp.
-12. **Để side effect trong Accumulator function.** Có thể bị gọi lại do contention.
-13. **Chọn hàm không associative hoặc commutative** khi cần kết quả độc lập thứ tự.
-14. **Chọn identity sai**, ví dụ Long::max với 0 khi chỉ có số âm.
-15. **Dùng HashMap thường thay ConcurrentHashMap** cho histogram nhiều writers.
-16. **Coi nhiều lần sum() của nhiều counters là snapshot cùng phiên bản.** Không có bảo đảm đó.
-17. **Dùng hai AtomicLong rồi nghĩ cặp fields atomic.** Chỉ mỗi object có atomic access riêng.
-18. **Không xem xét overflow của long** hoặc NaN/Infinity của double.
-19. **Đo performance trên một trường hợp nhẹ** rồi kết luận LongAdder luôn tốt hơn AtomicLong.
-20. **Dựa vào một test race ngẫu nhiên để chứng minh “mỗi lần sum đều bỏ sót”.** Hành vi không dự đoán theo từng lịch chạy.
-21. **Sử dụng giá trị metrics tạm để chốt quyết toán authoritative.** Cần nguồn dữ liệu có consistency phù hợp.
-22. **Không ghi rõ semantics của API trả metric**, khiến caller hiểu nhầm observed sample thành số exact tại một điểm thời gian.
+1. **Treating `sum()` or `get()` as an atomic snapshot while writers are still writing.** Oracle's documentation explicitly states there is no such guarantee.
+2. **Confusing thread-safe updates with linearizable sum reads.** Those are two different concepts.
+3. **Switching `sum()` to `longValue()` to "read atomically".** They are equivalent.
+4. **Using `sum()+increment` to allocate sequences.** This is not an atomic fetch-and-increment.
+5. **Using `sum()` to check a hard quota and then incrementing.** Check-and-act is not atomic.
+6. **Asserting the final total before writers finish.** Requires `Future.get`/`Thread.join` or proper synchronization.
+7. **Using `Thread.sleep` as proof writers have stopped.** Scheduling is not guaranteed.
+8. **Waiting on only some workers while other writers remain.** Quiescence does not yet exist.
+9. **Calling `sumThenReset` while producers run when exact windows are required.** Races can occur.
+10. **Swapping to a new `LongAdder` without coordinating writers holding the old object.** Epoch closing becomes inaccurate.
+11. **Using `DoubleAdder` for monetary ledgers.** Floating-point rounding is unsuitable.
+12. **Putting side effects in an `Accumulator` function.** It may be re-invoked due to contention.
+13. **Choosing a non-associative or non-commutative function** when order-independent results are required.
+14. **Choosing the wrong identity**, such as `Long::max` with `0` when all inputs are negative.
+15. **Using plain `HashMap` instead of `ConcurrentHashMap`** for multi-writer histograms.
+16. **Treating multiple `sum()` calls across multiple counters as a same-version snapshot.** There is no such guarantee.
+17. **Using two `AtomicLong`s and thinking the pair of fields is atomic.** Each object only has its own individual atomic access.
+18. **Ignoring `long` overflow** or `double` `NaN`/`Infinity`.
+19. **Measuring performance on a light test** and concluding `LongAdder` is always better than `AtomicLong`.
+20. **Relying on a random race test to prove "`sum` always misses updates".** Behavior is unpredictable per schedule.
+21. **Using transient metric values for authoritative settlement.** Requires a data source with appropriate consistency.
+22. **Failing to document the semantics of metric-returning APIs**, leading callers to mistake observed samples for exact point-in-time counts.
 
-## 18. Checklist kiểm thử và production
+## 18. Testing and production checklist
 
-- [ ] Xác định số liệu này là **thống kê quan sát** hay **giá trị chính xác bắt buộc**.
-- [ ] Dùng **sum() cho Adder**, **get() cho Accumulator**.
-- [ ] Nếu test tổng cuối, đã đợi **toàn bộ writers**.
-- [ ] Không assert một giá trị in-progress cụ thể dựa trên Thread.sleep.
-- [ ] Mọi phương thức reset được gọi tại quiescent point hoặc chấp nhận rõ rủi ro race.
-- [ ] Nếu chốt bucket, đã xử lý writers có tham chiếu epoch cũ.
-- [ ] Accumulator function thuần, associative/commutative trong domain, identity phù hợp.
-- [ ] Với double, đã quy định rounding, NaN, Infinity và signed zero.
-- [ ] Với long, đã xem xét overflow và narrowing conversion.
-- [ ] Nếu dùng ConcurrentHashMap, hiểu giới hạn đọc đồng thời toàn map.
-- [ ] Nếu cấp ID/quota, có atomic check-and-act hoặc transactional admission.
-- [ ] Nếu cần snapshot nhiều field, dùng một state nguyên tử/lock thích hợp.
-- [ ] Benchmark theo contention thực, không tự giả định performance.
-- [ ] Có cơ chế chờ writers dừng trước khi xuất số chốt kỳ.
-- [ ] Dashboard/export có mô tả kết quả là observed sample nếu còn concurrent writes.
+- [ ] Determined whether this figure is an **observational statistic** or a **mandatory exact value**.
+- [ ] Used **`sum()` for Adder**, **`get()` for Accumulator**.
+- [ ] When testing final totals, awaited **all writers**.
+- [ ] Avoided asserting a specific in-progress value based on `Thread.sleep`.
+- [ ] Called any reset methods only at quiescent points, or explicitly accepted race risk.
+- [ ] When closing buckets, handled writers holding old-epoch references.
+- [ ] Verified Accumulator functions are pure, associative/commutative in domain, with proper identity.
+- [ ] For `double`, defined policies for rounding, `NaN`, `Infinity`, and signed zero.
+- [ ] For `long`, accounted for overflow and narrowing conversions.
+- [ ] When using `ConcurrentHashMap`, understood map-wide concurrent read limitations.
+- [ ] For IDs/quotas, used atomic check-and-act or transactional admission.
+- [ ] When a multi-field snapshot is needed, used a single atomic state/lock appropriately.
+- [ ] Benchmarked under realistic contention rather than assuming performance.
+- [ ] Ensured a mechanism to wait for writers to stop before emitting finalized period totals.
+- [ ] Documented on dashboards/exports that results are observed samples while concurrent writes continue.
 
-## 19. Bài tập tự luyện
+## 19. Self-practice exercises
 
-**Bài 1.** Dùng 4 workers, mỗi worker tăng LongAdder 10.000 lần, chờ Future.get rồi assert tổng 40.000. Vì sao không assert 40.000 khi tasks đang chạy?
+**Exercise 1.** Use 4 workers, each incrementing a `LongAdder` 10,000 times, await `Future.get`, and assert total 40,000. Why should you not assert 40,000 while tasks are still running?
 
-**Bài 2.** Dùng LongAccumulator(Long::max, Long.MIN_VALUE) với -3, -5, -2. Dự đoán get() sau quiescence. Nếu identity là 0 thì chuyện gì xảy ra?
+**Exercise 2.** Use `LongAccumulator(Long::max, Long.MIN_VALUE)` with -3, -5, -2. Predict `get()` after quiescence. What happens if identity is `0`?
 
-**Bài 3.** Chạy FloatingPointOrderDemo và giải thích vì sao DoubleAdder không hứa tổng tương ứng một thứ tự cộng nhất định.
+**Exercise 3.** Run `FloatingPointOrderDemo` and explain why `DoubleAdder` does not promise a sum matching a specific addition order.
 
-**Bài 4.** Sau khi dừng writers, gọi sumThenReset và kiểm tra số trước/sau. Hãy mô tả một lịch xen kẽ khiến reset khi đang ghi không thể chốt kỳ chính xác.
+**Exercise 4.** After stopping writers, call `sumThenReset` and check the numbers before/after. Describe an interleaving schedule showing why resetting during active writes cannot close an exact period.
 
-**Bài 5.** Đếm frequency bằng ConcurrentHashMap<String,LongAdder>. Tại sao xuất map khi writers vẫn thêm key không là snapshot nguyên tử?
+**Exercise 5.** Count frequencies with `ConcurrentHashMap<String,LongAdder>`. Why is exporting the map while writers are still adding keys not an atomic snapshot?
 
-**Bài 6.** Thiết kế quota 100 concurrent requests bằng Semaphore. Cần release lúc nào và tại sao không dùng sum()<100 rồi increment?
+**Exercise 6.** Design a quota of 100 concurrent requests using `Semaphore`. When must you release, and why not use `sum()<100` followed by `increment`?
 
-**Bài 7.** Tạo hai counters accepted/completed và chuyển sang AtomicReference<Counts> để đọc cùng phiên bản. Giải thích ưu/nhược điểm.
+**Exercise 7.** Create two counters `accepted`/`completed` and convert them to `AtomicReference<Counts>` to read the same version. Explain the pros and cons.
 
-**Bài 8.** Thiết kế bucket theo phút có xử lý writer giữ tham chiếu bucket cũ. Nêu cơ chế barrier hoặc event store.
+**Exercise 8.** Design per-minute buckets that handle writers holding references to old buckets. Describe a barrier or event-store mechanism.
 
-**Bài 9.** Giải thích vì sao đưa side effect vào LongAccumulator function có thể làm hành động thực thi hơn một lần.
+**Exercise 9.** Explain why placing a side effect inside a `LongAccumulator` function can execute the action more than once.
 
-**Bài 10.** Tại sao một benchmark LongAdder vs AtomicLong cần kiểm soát số threads, read/write ratio, JIT và GC?
+**Exercise 10.** Why must a `LongAdder` vs `AtomicLong` benchmark control thread count, read/write ratio, JIT, and GC?
 
-## 20. Câu hỏi ôn tập
+## 20. Review questions
 
-**1. LongAdder đọc bằng gì?** — sum().
+**1. How do you read a `LongAdder`?** — `sum()`.
 
-**2. LongAccumulator đọc bằng gì?** — get().
+**2. How do you read a `LongAccumulator`?** — `get()`.
 
-**3. sum/get có là atomic snapshot khi concurrent writers active không?** — Không.
+**3. Are `sum`/`get` atomic snapshots while concurrent writers are active?** — No.
 
-**4. Thread-safe increments có làm sum tuyến tính hóa không?** — Không, hai mức bảo đảm khác nhau.
+**4. Do thread-safe increments make `sum` linearizable?** — No, those are two different guarantee levels.
 
-**5. Khi nào sum/get chính xác?** — Khi không có concurrent updates trong lúc tổng hợp, và cập nhật trước đã hoàn tất/đồng bộ đúng.
+**5. When are `sum`/`get` exact?** — When there are no concurrent updates during aggregation, and prior updates have completed/synchronized properly.
 
-**6. LongAdder giảm contention bằng cơ chế gì?** — Có thể chia updates ra base và các cells.
+**6. By what mechanism does `LongAdder` reduce contention?** — It can split updates across a base and cells.
 
-**7. longValue của LongAdder có mạnh hơn sum không?** — Không, chúng tương đương.
+**7. Is `LongAdder.longValue` stronger than `sum`?** — No, they are equivalent.
 
-**8. Vì sao DoubleAdder có sai số phụ thuộc thứ tự gộp?** — Floating-point addition không associative tuyệt đối.
+**8. Why does `DoubleAdder` have rounding dependent on combination order?** — Floating-point addition is not strictly associative.
 
-**9. Accumulator function cần tính chất nào?** — Không side effects, và để dự đoán được nên associative/commutative, có identity đúng.
+**9. What properties does an `Accumulator` function need?** — Side-effect-free, and for predictability associative/commutative with a valid identity.
 
-**10. Identity cho Long::max trên long toàn miền?** — Long.MIN_VALUE.
+**10. Identity for `Long::max` over the full `long` range?** — `Long.MIN_VALUE`.
 
-**11. sumThenReset có bảo đảm chốt kỳ exact khi writers vẫn active không?** — Không.
+**11. Does `sumThenReset` guarantee exact period cutoffs while writers remain active?** — No.
 
-**12. Vì sao cần Future.get của mọi writer trước khi assert sum cuối?** — Để xác nhận hoàn tất và thiết lập visibility/happens-before.
+**12. Why is `Future.get` needed for every writer before asserting the final `sum`?** — To confirm completion and establish visibility/happens-before.
 
-**13. Có thể dùng Thread.sleep để bảo đảm writer đã xong không?** — Không.
+**13. Can `Thread.sleep` be used to guarantee writers have finished?** — No.
 
-**14. Có thể dùng LongAdder.sum()+increment để cấp ID duy nhất không?** — Không.
+**14. Can `LongAdder.sum()+increment` be used to issue unique IDs?** — No.
 
-**15. AtomicLong.getAndIncrement khác gì?** — Atomic read-modify-write trên một biến.
+**15. How is `AtomicLong.getAndIncrement` different?** — Atomic read-modify-write on a single variable.
 
-**16. Đọc hai LongAdder liên tiếp có cùng phiên bản không?** — Không được bảo đảm.
+**16. Do two consecutive `LongAdder` reads belong to the same version?** — Not guaranteed.
 
-**17. AtomicReference<immutable state> giúp gì?** — Reader nhận một object mang cặp fields cùng phiên bản.
+**17. How does `AtomicReference<immutable state>` help?** — A reader receives one object carrying a pair of fields from the same version.
 
-**18. Duyệt ConcurrentHashMap và sum các values khi đang ghi có là global snapshot không?** — Không.
+**18. Is iterating a `ConcurrentHashMap` and summing its values during writes a global snapshot?** — No.
 
-**19. LongAdder có tự chống overflow không?** — Không.
+**19. Does `LongAdder` automatically prevent overflow?** — No.
 
-**20. DoubleAccumulator với NaN cần gì?** — Domain validation hoặc policy rõ.
+**20. What does `DoubleAccumulator` require regarding `NaN`?** — Domain validation or an explicit policy.
 
-**21. Accumulator function có thể được gọi lại khi tranh chấp không?** — Có.
+**21. Can an `Accumulator` function be invoked again under contention?** — Yes.
 
-**22. Có thể dùng Accumulator làm “latest value theo thứ tự thread” không?** — Không phù hợp.
+**22. Can an `Accumulator` be used as a "latest value by thread order"?** — Unsuitable.
 
-**23. LongAdder có hữu ích cho metrics đang chạy không?** — Có, khi chấp nhận semantics observed sample.
+**23. Is `LongAdder` useful for live metrics?** — Yes, when observed-sample semantics are acceptable.
 
-**24. Chỉ đợi một trong nhiều writers thì có quiescent chưa?** — Chưa.
+**24. If you only wait for one of several writers, is it quiescent?** — Not yet.
 
-**25. Một test race không tái hiện missing update có chứng minh sum atomic không?** — Không; hợp đồng API vẫn giới hạn non-atomic.
+**25. Does a race test that fails to reproduce a missing update prove `sum` is atomic?** — No; the API contract remains non-atomic.
 
-## 21. Tổng kết
+## 21. Summary
 
-**LongAdder.sum(), DoubleAdder.sum(), LongAccumulator.get() và DoubleAccumulator.get() là các API an toàn cho việc tích lũy đồng thời, nhưng không phải các thao tác chụp snapshot nguyên tử khi writers tiếp tục cập nhật.**
+**`LongAdder.sum()`, `DoubleAdder.sum()`, `LongAccumulator.get()`, and `DoubleAccumulator.get()` are safe APIs for concurrent accumulation, but they are not atomic snapshot operations while writers continue updating.**
 
-Ghi nhớ:
+Remember:
 
-- Adder dùng **sum()**, Accumulator dùng **get()**.
-- Cập nhật đồng thời được thiết kế an toàn, nhưng phép đọc tổng hợp có thể chưa bao gồm updates diễn ra trong lúc quét.
-- **Không còn concurrent writers** sau khi đồng bộ đúng là điều kiện để đọc tổng chính xác.
-- **sumThenReset/getThenReset/reset không atomic drain** khi writers chạy; dùng tại quiescent points hoặc có giao thức chốt kỳ riêng.
-- Double có rounding phụ thuộc thứ tự và special values; Accumulator cần hàm thuần và identity đúng.
-- ConcurrentHashMap + LongAdder phù hợp cho histogram, nhưng đọc toàn map khi có ghi không tạo global snapshot.
-- Với ID, quota hoặc một biến cần check-and-update nguyên tử, cân nhắc **AtomicLong/CAS/Semaphore**.
-- Với snapshot nhiều field cùng phiên bản, dùng **AtomicReference tới state bất biến** hoặc lock/transaction.
-- **Metrics quan sát khác dữ liệu audit và quyết toán chính xác.** Chọn đúng consistency trước khi tối ưu throughput.
-- Test bằng Future.get/latch/barrier với protocol rõ ràng, không dựa vào Thread.sleep.
+- Adders use **`sum()`**; Accumulators use **`get()`**.
+- Concurrent updates are designed to be thread-safe, yet aggregate reads may omit updates occurring during the scan.
+- **No concurrent writers** after proper synchronization is the condition for reading an exact total.
+- **`sumThenReset`/`getThenReset`/`reset` are not atomic drains** while writers run; use them at quiescent points or with a dedicated period-closing protocol.
+- `Double` has order-dependent rounding and special values; `Accumulator` requires pure functions and a proper identity.
+- `ConcurrentHashMap` + `LongAdder` works well for histograms, though reading the entire map during writes does not produce a global snapshot.
+- For IDs, quotas, or a single variable needing atomic check-and-update, consider **`AtomicLong`/CAS/`Semaphore`**.
+- For same-version multi-field snapshots, use **`AtomicReference` to immutable state** or locks/transactions.
+- **Observational metrics differ from audit data and exact settlement.** Choose the right consistency before optimizing throughput.
+- Test using `Future.get`/latches/barriers with explicit protocols, not `Thread.sleep`.
 
-### Tài liệu Oracle chính thức
+### Official Oracle documentation
 
 - [LongAdder — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/LongAdder.html)
 - [DoubleAdder — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/atomic/DoubleAdder.html)

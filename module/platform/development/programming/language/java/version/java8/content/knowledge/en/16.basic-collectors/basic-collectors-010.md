@@ -1,15 +1,15 @@
-# Collectors.minBy, maxBy và Optional kết quả trong Java Stream
+# Collectors.minBy, maxBy, and Optional Results in Java Stream
 
-`Collectors.minBy(...)` và `Collectors.maxBy(...)` là hai **Collector** có từ Java 8 và vẫn thuộc API Java hiện hành. Chúng chọn **một phần tử nhỏ nhất hoặc lớn nhất theo quy tắc so sánh do lập trình viên cung cấp**, rồi đóng gói kết quả trong `Optional<T>`. Đây là bài học thuộc nhóm **Collector cơ bản**: mục tiêu là hiểu cách dùng hai Collector, ý nghĩa `Comparator`, cách xử lý Stream rỗng và lý do kết quả phải là `Optional`.
+`Collectors.minBy(...)` and `Collectors.maxBy(...)` are two **Collectors** available since Java 8 and still part of the current Java API. They select **one minimum or maximum element according to a comparison rule supplied by the developer**, then wrap the result in an `Optional<T>`. This lesson belongs to the **Basic Collectors** group: the goal is to understand how to use both Collectors, the role of `Comparator`, how empty Streams are handled, and why the result must be `Optional`.
 
-Ví dụ điển hình: lấy sản phẩm rẻ nhất trong danh sách, sản phẩm đắt nhất của từng nhóm, hoặc điểm lớn nhất trong mỗi nhánh phân loại. `minBy` và `maxBy` dùng **một tiêu chí so sánh rõ ràng**; chúng không tự biết “nhỏ/lớn” theo ý nghĩa nghiệp vụ khi chưa có `Comparator`.
+Typical examples: finding the cheapest product in a list, the most expensive product in each group, or the highest score in each partition branch. `minBy` and `maxBy` use **an explicit comparison criterion**; they do not automatically know what "smaller/larger" means in business terms without a `Comparator`.
 
-## 1. API và luồng thực thi
+## 1. API and Execution Flow
 
-Chữ ký quan trọng:
+Important signatures:
 
 ~~~java
-// Trong java.util.stream.Collectors:
+// In java.util.stream.Collectors:
 public static <T> Collector<T, ?, Optional<T>> minBy(
         Comparator<? super T> comparator);
 
@@ -17,48 +17,48 @@ public static <T> Collector<T, ?, Optional<T>> maxBy(
         Comparator<? super T> comparator);
 ~~~
 
-Đây là **chữ ký minh họa lấy từ API**, không phải một chương trình Java độc lập. Cách dùng:
+These are **illustrative signatures taken from the API**, not a standalone Java program. Usage:
 
 ~~~java
 Optional<T> smallest = stream.collect(Collectors.minBy(comparator));
 Optional<T> largest  = stream.collect(Collectors.maxBy(comparator));
 ~~~
 
-Đoạn trên là **mẫu tổng quát**: cần thay `T`, `stream` và `comparator` bằng giá trị thật trong chương trình.
+The snippet above is a **general template**: replace `T`, `stream`, and `comparator` with concrete values in your program.
 
-Diễn giải các thành phần:
+Explaining the parts:
 
-1. `Comparator<? super T>` quyết định thứ tự so sánh. Khi `compare(a, b) < 0`, `a` đứng **trước** `b` theo comparator.
-2. `minBy(comparator)` chọn phần tử **nhỏ nhất theo thứ tự ấy**. `maxBy(comparator)` chọn phần tử **lớn nhất**.
-3. `collect(...)` là **terminal operation**: nó tiêu thụ Stream để tổng hợp kết quả. Stream đã tiêu thụ không thể dùng lại cho lần collect khác.
-4. Kiểu trả về của cả hai là `Optional<T>`. `Optional` có thể chứa phần tử đã chọn, hoặc rỗng nếu không có phần tử đầu vào.
-5. Việc chọn cực trị là một dạng **reduction**; theo hợp đồng API, `Collectors.minBy(cmp)` tương đương về phép giảm với `Collectors.reducing(BinaryOperator.minBy(cmp))`, và tương tự cho `maxBy`.
+1. `Comparator<? super T>` defines comparison ordering. When `compare(a, b) < 0`, `a` comes **before** `b` under the comparator.
+2. `minBy(comparator)` picks the **smallest element under that ordering**. `maxBy(comparator)` picks the **largest element**.
+3. `collect(...)` is a **terminal operation**: it consumes the Stream to aggregate the result. A consumed Stream cannot be reused for another collect.
+4. Both return `Optional<T>`. The `Optional` either holds the selected element or is empty if there were no input elements.
+5. Selecting an extreme is a form of **reduction**; per the API contract, `Collectors.minBy(cmp)` is equivalent in reduction semantics to `Collectors.reducing(BinaryOperator.minBy(cmp))`, and likewise for `maxBy`.
 
-Ví dụ dữ liệu là các giá `[10, 30, 250, 600]`, so sánh theo giá tăng dần: `minBy` cho `10`, `maxBy` cho `600`. Với Stream rỗng, **không có phần tử cực trị**, vì vậy kết quả là `Optional.empty()`, không phải `null`, `0` hoặc một giá trị mặc định tự chọn.
+For example, with prices `[10, 30, 250, 600]` compared in ascending order: `minBy` yields `10`, `maxBy` yields `600`. On an empty Stream, **there is no extreme element**, so the result is `Optional.empty()`, never `null`, `0`, or an arbitrary default.
 
-## 2. Phân biệt Collector với Stream.min/max
+## 2. Distinguishing Collectors from Stream.min/max
 
-Java Stream cũng có hai terminal operation trực tiếp:
+Java Stream also has two direct terminal operations:
 
 ~~~java
 Optional<T> smallest = stream.min(comparator);
 Optional<T> largest  = stream.max(comparator);
 ~~~
 
-| Cách gọi | Kiểu trả về | Dùng khi |
+| Call | Return Type | When to Use |
 |---|---|---|
-| `stream.min(cmp)` | `Optional<T>` | Chỉ cần tìm min của một Stream |
-| `stream.max(cmp)` | `Optional<T>` | Chỉ cần tìm max của một Stream |
-| `stream.collect(Collectors.minBy(cmp))` | `Optional<T>` | Cần min dưới dạng Collector, đặc biệt khi ghép với Collector khác |
-| `stream.collect(Collectors.maxBy(cmp))` | `Optional<T>` | Cần max làm downstream Collector trong nhóm/phân hoạch |
+| `stream.min(cmp)` | `Optional<T>` | Only need the minimum of a single Stream |
+| `stream.max(cmp)` | `Optional<T>` | Only need the maximum of a single Stream |
+| `stream.collect(Collectors.minBy(cmp))` | `Optional<T>` | Need min as a Collector, especially when composing with other Collectors |
+| `stream.collect(Collectors.maxBy(cmp))` | `Optional<T>` | Need max as a downstream Collector in grouping/partitioning |
 
-Khi chỉ cần cực trị của **toàn bộ Stream**, `stream.min(cmp)` hoặc `stream.max(cmp)` thường ngắn gọn hơn. Sức mạnh của `Collectors.minBy/maxBy` thể hiện khi làm **downstream collector** của `groupingBy(...)`, `partitioningBy(...)`, hoặc tổ hợp Collector khác.
+When you only need the extreme of **the entire Stream**, `stream.min(cmp)` or `stream.max(cmp)` is usually more concise. The strength of `Collectors.minBy/maxBy` shines when used as a **downstream collector** of `groupingBy(...)`, `partitioningBy(...)`, or other Collector compositions.
 
-Cả hai cách đều dựa vào `Comparator`, trả `Optional` khi có thể rỗng và không cần sắp xếp toàn bộ danh sách trước khi tìm cực trị. Tuy nhiên, nếu hai phần tử **bằng nhau theo Comparator**, không nên phụ thuộc vào việc API sẽ chọn chính xác đối tượng nào, đặc biệt khi xử lý song song. Hãy thêm tiêu chí phụ khi cần kết quả có thể tái lập.
+Both approaches rely on a `Comparator`, return `Optional` when the stream may be empty, and avoid sorting the entire list before picking an extreme. However, if two elements are **equal under the Comparator**, do not rely on which exact object the API chooses, especially under parallel execution. Add a secondary criterion when reproducible selection is needed.
 
-## 3. Comparator quyết định “nhỏ nhất” và “lớn nhất”
+## 3. Comparator Defines "Smallest" and "Largest"
 
-Các Comparator thường gặp:
+Common Comparators:
 
 ~~~java
 Comparator<Integer> ascendingNumbers = Integer::compare;
@@ -66,19 +66,19 @@ Comparator<String> alphabetical = Comparator.naturalOrder();
 Comparator<String> byLength = Comparator.comparingInt(String::length);
 ~~~
 
-Đây là các khai báo độc lập khi đặt trong phương thức có import `java.util.Comparator`. Ý nghĩa:
+These are valid declarations when placed in a method importing `java.util.Comparator`. Meaning:
 
-- `ascendingNumbers`: số nhỏ hơn theo giá trị số học được `minBy` chọn.
-- `alphabetical`: chuỗi được so sánh theo thứ tự tự nhiên của `String`, không phải theo độ dài.
-- `byLength`: chuỗi ngắn nhất là min, chuỗi dài nhất là max. Hai chuỗi có cùng độ dài được coi là bằng nhau theo comparator này.
+- `ascendingNumbers`: the numerically smaller number is selected by `minBy`.
+- `alphabetical`: strings are compared by the natural ordering of `String`, not by length.
+- `byLength`: the shortest string is min, the longest string is max. Two strings of equal length are considered equal under this comparator.
 
-Với đối tượng nghiệp vụ, nên biểu đạt rõ trường so sánh:
+For business objects, express the comparison field clearly:
 
 ~~~java
 Comparator<Product> byPrice = Comparator.comparingInt(p -> p.price);
 ~~~
 
-Đây là **mảnh mã minh họa** giả sử đã khai báo kiểu `Product` và trường `price`. Với chương trình hoàn chỉnh bên dưới, ta dùng lớp `Item` và thêm tie-break bằng tên:
+This is an **illustrative code snippet** assuming a `Product` type and `price` field are declared. In the complete program below, we use an `Item` class and add a name tie-breaker:
 
 ~~~java
 Comparator<Item> byPriceThenName = Comparator
@@ -86,13 +86,13 @@ Comparator<Item> byPriceThenName = Comparator
         .thenComparing(item -> item.name);
 ~~~
 
-Khi hai sản phẩm cùng giá, `thenComparing` so sánh tiếp theo tên. Nếu muốn thứ tự giá **giảm dần**, có thể dùng `byPriceThenName.reversed()`; nhưng lúc đó `minBy` sẽ chọn **giá cao** nhất theo tiêu chí đã đảo. Để tránh gây hiểu nhầm cho người đọc code, thường nên giữ Comparator tăng dần và chọn đúng `minBy` hoặc `maxBy` theo yêu cầu.
+When two products have the same price, `thenComparing` compares by name next. If you want **descending** price order, you could use `byPriceThenName.reversed()`; however, `minBy` would then pick the **highest** price under the reversed criterion. To avoid confusing readers, it is usually better to keep Comparators ascending and pick `minBy` or `maxBy` as required.
 
-**Cảnh báo về null:** `Optional` không chứa giá trị `null`. Dù `Comparator.nullsFirst/nullsLast` có thể so sánh null, nếu phần tử được chọn là null, phép reduction có thể ném `NullPointerException`. Với bài toán chọn cực trị, cách rõ ràng là loại hoặc xử lý giá trị null **trước** khi collect, ví dụ `filter(Objects::nonNull)`, rồi dùng Comparator phù hợp.
+**Warning about null:** `Optional` cannot hold a `null` value. Even though `Comparator.nullsFirst/nullsLast` can compare nulls, if the chosen element is null, the reduction may throw `NullPointerException`. For extreme-value selection, the clean approach is to remove or handle nulls **before** collecting, such as `filter(Objects::nonNull)`, then apply a suitable Comparator.
 
-## 4. Ví dụ hoàn chỉnh chạy được: min, max, rỗng và downstream
+## 4. Complete Runnable Example: min, max, Empty, and Downstream
 
-Tạo file `MinMaxCollectorDemo.java`. Ví dụ dùng API có từ Java 8, biên dịch và chạy được trên JDK 17+; sử dụng `TreeMap` chỉ để thứ tự in các nhóm ổn định:
+Create file `MinMaxCollectorDemo.java`. The example uses Java 8 APIs and compiles and runs on JDK 17+; `TreeMap` is used solely for stable group print order:
 
 ~~~java
 import java.util.Arrays;
@@ -172,7 +172,7 @@ public class MinMaxCollectorDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 MinMaxCollectorDemo.java
@@ -191,28 +191,28 @@ Even: Optional.empty
 Odd: Optional[9]
 ~~~
 
-**Giải thích theo từng phần:**
+**Part-by-part explanation:**
 
-- `min` chọn `Pen` với giá `10`, còn `max` chọn `Keyboard` với giá `600`; `Optional.map(Item::label)` biến phần tử bên trong thành chuỗi hiển thị, rồi `orElse("none")` đặt fallback nếu rỗng.
-- Stream rỗng trả `Optional.empty`. Không tự tạo một sản phẩm giả có giá 0 để đại diện cho kết quả thiếu.
-- `groupingBy` phân loại theo `category`, sau đó `Collectors.maxBy` chọn sản phẩm đắt nhất **trong từng nhóm**. Kiểu giá trị map là `Optional<Item>`, không phải `Item`; `TreeMap` giúp in `device` trước `office` theo thứ tự khóa tăng dần.
-- `partitioningBy` chia theo số chẵn/lẻ. Dữ liệu `3, 5, 9` không chứa số chẵn, nhưng map phân hoạch **vẫn có hai khóa** `true` và `false`. Nhánh `true` được downstream `maxBy` trả `Optional.empty`; nhánh `false` trả `Optional[9]`.
+- `min` selects `Pen` at price `10`, while `max` selects `Keyboard` at price `600`; `Optional.map(Item::label)` transforms the inner element into a display string, and `orElse("none")` provides a fallback if empty.
+- An empty Stream returns `Optional.empty`. Do not fabricate a dummy product with price 0 to represent a missing result.
+- `groupingBy` categorizes by `category`, then `Collectors.maxBy` selects the most expensive item **within each group**. The map value type is `Optional<Item>`, not `Item`; `TreeMap` prints `device` before `office` in ascending key order.
+- `partitioningBy` splits into even/odd. The input `3, 5, 9` contains no even numbers, yet the partition map **still has both keys** `true` and `false`. The `true` branch receives `Optional.empty` from downstream `maxBy`; the `false` branch receives `Optional[9]`.
 
-Nếu đổi mã nguồn thành Stream song song, các biểu thức reduction vẫn cần Comparator hợp lệ, không biến đổi state bên ngoài. Thứ tự in trong ví dụ đến từ việc lặp `TreeMap` ở cuối; **không** suy ra thứ tự thực thi các bước bên trong parallel pipeline.
+If switched to a parallel Stream, reduction expressions still require a valid Comparator that does not mutate external state. The print order in this example comes from iterating `TreeMap` at the end; **do not** infer execution step order inside a parallel pipeline.
 
-## 5. Vì sao kết quả là Optional?
+## 5. Why Is the Result an Optional?
 
-`Optional<T>` mô tả việc có thể **có** hoặc **không có** một phần tử cực trị. Nó giúp mã gọi phải xem xét tình huống dữ liệu rỗng thay vì âm thầm nhận `null` hoặc một giá trị giả.
+`Optional<T>` expresses that an extreme element may **either exist or be absent**. It forces caller code to address empty-data cases instead of silently receiving `null` or a fake sentinel value.
 
-| Dữ liệu đầu vào | Kết quả `minBy(Integer::compareTo)` | Kết quả `maxBy(Integer::compareTo)` |
+| Input Data | Result of `minBy(Integer::compareTo)` | Result of `maxBy(Integer::compareTo)` |
 |---|---|---|
 | `[]` | `Optional.empty` | `Optional.empty` |
 | `[7]` | `Optional[7]` | `Optional[7]` |
 | `[4, 7, 2]` | `Optional[2]` | `Optional[7]` |
 
-Sự rỗng có thể xảy ra vì danh sách nguồn rỗng, hoặc vì các phép `filter` ở trước đã loại hết dữ liệu. `Optional.empty()` không có nghĩa giá trị nhỏ nhất là 0, cũng không nên được hiểu là dữ liệu bị lỗi: nó chỉ nói rằng **không có phần tử để chọn**.
+Emptiness can happen because the source list is empty, or because earlier `filter` steps dropped all elements. `Optional.empty()` does not mean the minimum value is 0, nor should it automatically mean corrupt data: it simply says **there were no elements to choose from**.
 
-Các cách xử lý an toàn:
+Safe handling approaches:
 
 ~~~java
 Optional<Integer> minimum = java.util.stream.Stream.of(4, 7, 2)
@@ -226,23 +226,23 @@ int valueOrThrow = minimum.orElseThrow(
         () -> new IllegalStateException("No elements"));
 ~~~
 
-Đây là đoạn mã chạy được **khi đặt trong `main`** với import `java.util.Optional`. `ifPresent` chỉ chạy khi có giá trị; `orElse(-1)` trả fallback nếu rỗng; `orElseThrow(...)` báo lỗi có chủ đích nếu dữ liệu bắt buộc phải tồn tại. Giá trị `-1` chỉ là quy ước ứng dụng, không liên quan đến Comparator hay identity của Collector.
+This snippet runs **when placed inside `main`** with `import java.util.Optional`. `ifPresent` executes only when a value exists; `orElse(-1)` returns a fallback if empty; `orElseThrow(...)` intentionally throws if data is required to exist. The value `-1` is purely an application convention, unrelated to the Comparator or Collector identity.
 
-Một số lựa chọn khác:
+Other options:
 
-- `optional.map(f)` biến đổi giá trị **bên trong** nếu nó hiện diện, rồi vẫn trả `Optional`.
-- `optional.orElse(defaultValue)` dùng giá trị mặc định. Biểu thức `defaultValue` được đánh giá trước lúc gọi hàm, kể cả khi `Optional` đang có giá trị.
-- `optional.orElseGet(supplier)` chỉ gọi supplier để tạo giá trị mặc định khi Optional rỗng; phù hợp khi việc tạo fallback tốn chi phí.
-- `optional.isPresent()` hoặc `optional.ifPresent(consumer)` cho xử lý có điều kiện; `Optional.isEmpty()` có từ Java 11 và vẫn được hỗ trợ ở JDK hiện đại.
-- Tránh `optional.get()` nếu không chứng minh trước được có giá trị: một Optional rỗng sẽ ném `NoSuchElementException`. Không so sánh `optional == Optional.empty()` để kiểm tra giá trị; dùng API Optional.
+- `optional.map(f)` transforms the value **inside** if present, still returning an `Optional`.
+- `optional.orElse(defaultValue)` uses a default value. The `defaultValue` expression is evaluated before the method call, even when the `Optional` already holds a value.
+- `optional.orElseGet(supplier)` invokes the supplier to build the default only when the Optional is empty; suitable when creating the fallback is expensive.
+- `optional.isPresent()` or `optional.ifPresent(consumer)` for conditional handling; `Optional.isEmpty()` has existed since Java 11 and remains supported in modern JDKs.
+- Avoid `optional.get()` unless presence has already been proven: an empty Optional throws `NoSuchElementException`. Do not compare `optional == Optional.empty()` to test presence; use the Optional API.
 
-Đừng lưu `Optional` vào collection như một cách giả lập dữ liệu thật khi mục tiêu cần một phần tử chắc chắn; hãy quyết định rõ chính sách ứng dụng: bỏ qua nhóm rỗng, hiển thị “không có dữ liệu”, dùng fallback hợp lệ, hay báo lỗi.
+Do not store `Optional` in collections as a substitute for real data when you actually need a guaranteed element; decide the application policy clearly: skip empty groups, display "no data", use a valid fallback, or report an error.
 
-## 6. Downstream Collector: nhóm và phân hoạch
+## 6. Downstream Collector: Grouping and Partitioning
 
 ### 6.1. `groupingBy(..., minBy/maxBy)`
 
-Mẫu phổ biến:
+Common pattern:
 
 ~~~java
 Map<String, Optional<Item>> cheapestByCategory = items.stream()
@@ -252,15 +252,15 @@ Map<String, Optional<Item>> cheapestByCategory = items.stream()
         ));
 ~~~
 
-Đây là **mảnh mã dùng lại** các khai báo `Item`, `items`, `byPriceThenName` và imports của chương trình ở phần 4; không phải chương trình độc lập. Mỗi khóa là một nhóm; value là `Optional<Item>` chứa phần tử rẻ nhất theo Comparator ở nhóm đó.
+This is a **reused snippet** referencing `Item`, `items`, `byPriceThenName`, and imports from section 4; not a standalone program. Each key is a group; the value is `Optional<Item>` holding the cheapest item per the Comparator in that group.
 
-Một chi tiết quan trọng: khi dùng `groupingBy` trực tiếp trên Stream rỗng, kết quả thường là **map rỗng**, không có một khóa bất kỳ để chứa `Optional.empty`. `groupingBy` tạo khóa từ những phần tử được phân nhóm; không tự tạo những danh mục không xuất hiện trong nguồn. Với nhóm có phần tử, downstream `minBy` nhận dữ liệu không rỗng; tuy vậy kiểu trả về vẫn là `Optional<Item>` theo API Collector.
+An important detail: when using `groupingBy` directly on an empty Stream, the result is normally an **empty map**, with no key holding `Optional.empty`. `groupingBy` creates keys from grouped elements; it does not invent categories absent from the input. For groups that do have elements, downstream `minBy` receives non-empty data; nevertheless, the return type remains `Optional<Item>` per the Collector API.
 
-Nếu ứng dụng cần hiển thị **mọi danh mục đã định nghĩa**, kể cả không có sản phẩm, phải kết hợp các danh mục chuẩn với map kết quả theo một quy tắc riêng. Không giả định `groupingBy` tự cung cấp bản ghi cho danh mục rỗng.
+If the application needs to display **every predefined category**, even those with no products, you must merge the canonical categories with the result map using a separate rule. Do not assume `groupingBy` supplies entries for empty categories.
 
 ### 6.2. `partitioningBy(..., minBy/maxBy)`
 
-`partitioningBy(predicate, downstream)` chia phần tử vào hai phân hoạch boolean. Khác với `groupingBy`, kết quả chứa cả `true` và `false` ngay cả khi một nhánh không có phần tử; nhánh rỗng được downstream `minBy` hoặc `maxBy` biểu diễn bằng `Optional.empty`.
+`partitioningBy(predicate, downstream)` splits elements into two boolean partitions. Unlike `groupingBy`, the result contains both `true` and `false` even when one branch has zero elements; the empty branch is represented by downstream `minBy` or `maxBy` as `Optional.empty`.
 
 ~~~java
 Map<Boolean, Optional<Integer>> smallestByParity =
@@ -271,69 +271,69 @@ Map<Boolean, Optional<Integer>> smallestByParity =
                 ));
 ~~~
 
-Đoạn mã được đặt trong `main` và cần import `java.util.Map`, `java.util.stream.Collectors`. `smallestByParity.get(true)` trả `Optional.empty` do không có số chẵn; `smallestByParity.get(false)` là `Optional[3]`. Đây là trường hợp thực tế cho thấy **Optional rỗng có thể xuất hiện ở một nhánh downstream dù nguồn tổng thể không rỗng**.
+This snippet sits inside `main` and requires importing `java.util.Map` and `java.util.stream.Collectors`. `smallestByParity.get(true)` returns `Optional.empty` because there are no even numbers; `smallestByParity.get(false)` is `Optional[3]`. This is a practical case showing **an empty Optional can appear in a downstream branch even when the overall source is non-empty**.
 
-### 6.3. Trường hợp chỉ cần một extreme
+### 6.3. When You Only Need One Extreme
 
-Khi không cần nhóm/phân hoạch, viết:
+When grouping/partitioning is not needed, write:
 
 ~~~java
 Optional<Item> cheapest = items.stream().min(byPriceThenName);
 Optional<Item> priciest = items.stream().max(byPriceThenName);
 ~~~
 
-Hai dòng dùng lại biến từ phần 4. Kết quả có cùng ý nghĩa cực trị như dùng `Collectors.minBy/maxBy` tương ứng, và biểu đạt ngắn hơn. Nếu có nhiều tiêu chí so sánh khác nhau, tạo Comparator có tên rõ ý nghĩa thay vì lồng các phép đảo chiều khó đọc.
+Both lines reuse variables from section 4. The results have the same extreme semantics as `Collectors.minBy/maxBy`, expressed more concisely. When there are multiple comparison criteria, create well-named Comparators rather than nesting hard-to-read reversals.
 
-## 7. Nguyên tắc đúng đắn và hiệu năng
+## 7. Correctness and Performance Principles
 
-**Comparator đúng:** phải có hành vi nhất quán, tuân theo hợp đồng so sánh, không gây side effect và không phụ thuộc vào trạng thái thay đổi trong lúc collect. `Comparator.comparingInt(...)`, `thenComparing(...)`, `naturalOrder()` và `reversed()` là các API hiện hành để biểu đạt quy tắc này.
+**Valid Comparator:** must behave consistently, obey the comparison contract, produce no side effects, and not depend on state changing during collection. `Comparator.comparingInt(...)`, `thenComparing(...)`, `naturalOrder()`, and `reversed()` are current APIs for expressing these rules.
 
-**Tie (cực trị bằng nhau):** nếu `cmp.compare(a, b) == 0`, cả hai đều hợp lệ theo tiêu chí ấy. Không nên dựa vào “phần tử đầu tiên chắc chắn thắng” như một hợp đồng của Collector. Khi cần kết quả nhất quán, hãy thêm tie-breaker ổn định như tên hoặc ID bất biến qua `thenComparing(...)`.
+**Ties (equal extremes):** if `cmp.compare(a, b) == 0`, both are valid under that criterion. Do not rely on "the first element definitely wins" as a Collector contract. When consistent selection is required, add a stable tie-breaker such as name or immutable ID via `thenComparing(...)`.
 
-**Không sort toàn bộ:** để lấy một min/max, phép duyệt và so sánh trực tiếp thường đủ, với chi phí thời gian tuyến tính theo số phần tử (khoảng `O(n)` phép so sánh); gọi `sorted(...).findFirst()` buộc triển khai sắp xếp không cần thiết với chi phí thường cao hơn. Chọn `min/max` hoặc `minBy/maxBy` khi chỉ muốn một cực trị.
+**Avoid sorting everything:** to find one min/max, a single pass of direct comparisons suffices, taking linear time in element count (roughly `O(n)` comparisons); calling `sorted(...).findFirst()` forces unnecessary sorting at typically higher cost. Choose `min/max` or `minBy/maxBy` when you only want one extreme.
 
-**Song song:** phép tìm cực trị có thể gộp kết quả từng nhánh. Comparator nên stateless và không can thiệp nguồn để kết quả đáng tin cậy; parallel Stream không tự động nhanh hơn với dữ liệu nhỏ. Không log, ghi dữ liệu ngoài hay thay đổi object đang được so sánh trong Comparator.
+**Parallelism:** finding extremes can merge branch results. Keep the Comparator stateless and non-interfering with the source for reliable results; parallel Streams are not automatically faster on small data. Never log, write external data, or mutate objects being compared inside a Comparator.
 
-**Null:** tránh để phần tử được chọn là null. `Optional` không chứa null; với Stream chứa null và Comparator chấp nhận null, reduction vẫn có thể gặp `NullPointerException` nếu phần tử được chọn là null. Làm sạch dữ liệu trước khi so sánh thay vì hy vọng Optional tự chuyển null thành empty.
+**Null:** avoid letting the selected element be null. `Optional` cannot contain null; with a Stream containing nulls and a null-tolerant Comparator, reduction can still hit `NullPointerException` if the chosen element is null. Sanitize data before comparing instead of hoping Optional turns null into empty.
 
-**Dữ liệu không cần boxing:** nếu đầu vào là `IntStream`, có thể gọi trực tiếp `min()`/`max()` để nhận `OptionalInt`, thay vì boxing sang `Stream<Integer>` chỉ để dùng Collector. Chọn theo kiểu dữ liệu và yêu cầu downstream.
+**Avoid unnecessary boxing:** if the input is an `IntStream`, call `min()`/`max()` directly to get `OptionalInt`, rather than boxing into `Stream<Integer>` just to use a Collector. Choose according to data type and downstream needs.
 
-## 8. Những lỗi thường gặp
+## 8. Common Mistakes
 
-1. **Nhầm `minBy`/`maxBy` với phép sort.** Chúng chọn **một** giá trị cực trị theo Comparator; không tạo danh sách đã sắp xếp.
-2. **Gán kết quả vào `T` thay vì `Optional<T>`.** `Collectors.maxBy(...)` trả Collector; chỉ sau khi `collect(...)` mới có `Optional<T>`, và vẫn cần xử lý khả năng rỗng.
-3. **Dùng `Optional.get()` vô điều kiện.** Nếu sau `filter` không còn phần tử hoặc nhánh phân hoạch rỗng, code ném `NoSuchElementException`. Dùng `map`, `ifPresent`, `orElse`/`orElseGet` hoặc `orElseThrow` có chủ đích.
-4. **Đảo Comparator rồi quên ý nghĩa min/max.** `minBy(comparator.reversed())` chọn giá trị lớn nhất theo comparator gốc. Đặt tên Comparator theo nghiệp vụ.
-5. **Không xử lý tie.** Với hai sản phẩm cùng giá, Comparator chỉ theo giá coi chúng tương đương; thêm `thenComparing` theo tên/ID khi cần chọn kết quả ổn định.
-6. **Quên `Optional.empty` trong downstream.** Với `partitioningBy` một nhánh có thể rỗng; map vẫn có khóa nhưng giá trị của nhánh là Optional rỗng.
-7. **Dùng `groupingBy` và chờ khóa cho nhóm không có phần tử.** `groupingBy` không tự tạo tất cả nhóm dự kiến; cần bổ sung khóa thiếu theo danh mục ứng dụng nếu cần.
-8. **Comparator thay đổi trạng thái hoặc phụ thuộc object mutable.** Việc thay đổi thuộc tính tham gia so sánh trong quá trình reduction làm kết quả khó dự đoán. So sánh bằng thông tin ổn định.
-9. **Ép dùng Collector cho bài toán đơn giản.** Tìm min/max trực tiếp của toàn Stream thường dùng `stream.min/max` dễ đọc hơn; `Collectors.minBy/maxBy` phát huy giá trị khi lồng trong Collector khác.
+1. **Confusing `minBy`/`maxBy` with sorting.** They select **one** extreme value according to the Comparator; they do not produce a sorted list.
+2. **Assigning the result to `T` instead of `Optional<T>`.** `Collectors.maxBy(...)` returns a Collector; only after `collect(...)` do you get `Optional<T>`, and emptiness must still be handled.
+3. **Calling `Optional.get()` unconditionally.** If `filter` leaves no elements or a partition branch is empty, code throws `NoSuchElementException`. Use `map`, `ifPresent`, `orElse`/`orElseGet`, or `orElseThrow` intentionally.
+4. **Reversing a Comparator and forgetting what min/max mean.** `minBy(comparator.reversed())` picks the largest value under the original comparator. Name Comparators by business meaning.
+5. **Not handling ties.** For two products with the same price, a price-only Comparator treats them as equal; add `thenComparing` on name/ID when stable selection is required.
+6. **Forgetting `Optional.empty` in downstream collectors.** With `partitioningBy`, one branch may be empty; the map still has the key, with an empty Optional value.
+7. **Using `groupingBy` and expecting keys for empty groups.** `groupingBy` does not invent all expected groups; add missing keys from application categories when needed.
+8. **Comparator mutating state or depending on mutable fields.** Changing fields used in comparison during reduction makes results unpredictable. Compare on stable information.
+9. **Forcing a Collector for a simple case.** Finding direct min/max over an entire Stream is usually cleaner with `stream.min/max`; `Collectors.minBy/maxBy` shines when nested inside other Collectors.
 
-## 9. Bài tập ngắn và đáp án
+## 9. Short Exercises and Answers
 
-**Bài 1.** Với `Stream.of(5, 8, 2)` và `Integer::compareTo`, `minBy` và `maxBy` cho kết quả gì? Nếu thay bằng Stream rỗng thì sao?
+**Exercise 1.** With `Stream.of(5, 8, 2)` and `Integer::compareTo`, what do `minBy` and `maxBy` return? What if replaced by an empty Stream?
 
-**Bài 2.** Một Stream có ba sản phẩm cùng giá 100 nhưng tên khác nhau. Vì sao `Collectors.minBy(Comparator.comparingInt(p -> p.price))` chưa đủ để xác định cụ thể sản phẩm nào được chọn? Cần làm gì để kết quả ổn định?
+**Exercise 2.** A Stream has three products all priced at 100 with different names. Why is `Collectors.minBy(Comparator.comparingInt(p -> p.price))` insufficient to determine which specific product is picked? What must be done for deterministic results?
 
-**Bài 3.** Vì sao `Collectors.groupingBy(category, Collectors.maxBy(cmp))` trả `Map<K, Optional<V>>`, còn `Collectors.partitioningBy(predicate, Collectors.maxBy(cmp))` có thể chứa `Optional.empty` dù danh sách ban đầu không rỗng?
+**Exercise 3.** Why does `Collectors.groupingBy(category, Collectors.maxBy(cmp))` return `Map<K, Optional<V>>`, and why can `Collectors.partitioningBy(predicate, Collectors.maxBy(cmp))` contain `Optional.empty` even if the initial list is non-empty?
 
-**Bài 4.** Khi chỉ cần phần tử nhỏ nhất của Stream số nguyên, nên ưu tiên `stream.min(cmp)` hay `stream.collect(Collectors.minBy(cmp))`? Khi nào lựa chọn Collector tốt hơn?
+**Exercise 4.** When you only need the smallest element of an integer Stream, should you prefer `stream.min(cmp)` or `stream.collect(Collectors.minBy(cmp))`? When is the Collector option better?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. `Optional[2]` và `Optional[8]`; nếu Stream rỗng, cả hai trả `Optional.empty`.
-2. Vì Comparator chỉ theo giá cho kết quả so sánh bằng nhau, không nêu tiêu chí chọn giữa các đối tượng đồng hạng; thêm `thenComparing` dựa trên trường ổn định như tên hoặc ID.
-3. `groupingBy` sinh khóa từ những phần tử đã thấy; `partitioningBy` luôn có hai khóa boolean và một nhánh có thể không nhận phần tử nào. Downstream `maxBy` trả `Optional.empty` cho nhánh ấy.
-4. `stream.min(cmp)` ngắn và rõ mục tiêu cho một Stream; `Collectors.minBy(cmp)` phù hợp để truyền dưới dạng downstream Collector cho nhóm/phân hoạch.
+1. `Optional[2]` and `Optional[8]`; on an empty Stream, both return `Optional.empty`.
+2. Because the price-only Comparator evaluates them as equal and gives no tie-breaking criterion; add `thenComparing` on a stable field such as name or ID.
+3. `groupingBy` generates keys from seen elements; `partitioningBy` always has both boolean keys and one branch may receive zero elements. Downstream `maxBy` returns `Optional.empty` for that branch.
+4. `stream.min(cmp)` is shorter and clearer for a single Stream; `Collectors.minBy(cmp)` is suited to passing as a downstream Collector for grouping/partitioning.
 
-## Ghi nhớ
+## Key Takeaway
 
-`Collectors.minBy` và `Collectors.maxBy` vẫn là API hiện hành để chọn phần tử cực trị **theo một Comparator**, với kết quả `Optional<T>`. **Empty Stream trả Optional.empty**, không có giá trị “0” hay null mặc định. Xử lý Optional theo quy tắc nghiệp vụ; thêm tie-breaker khi cần kết quả ổn định; dùng `stream.min/max` nếu chỉ tìm cực trị trực tiếp, và dùng Collector khi cần kết hợp với `groupingBy` hoặc `partitioningBy`.
+`Collectors.minBy` and `Collectors.maxBy` remain current APIs for selecting an extreme element **according to a Comparator**, yielding `Optional<T>`. **An empty Stream returns Optional.empty**, with no default "0" or null value. Handle the Optional per business rules; add a tie-breaker when stable selection is needed; use `stream.min/max` for direct extremes, and use the Collectors when composing with `groupingBy` or `partitioningBy`.
 
-### Tài liệu chính thức đang áp dụng
+### Currently Applicable Official References
 
-- [Oracle Java SE 26 — Collectors.minBy, maxBy, groupingBy và partitioningBy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
-- [Oracle Java SE 26 — Stream.min và Stream.max](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
+- [Oracle Java SE 26 — Collectors.minBy, maxBy, groupingBy, and partitioningBy](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
+- [Oracle Java SE 26 — Stream.min and Stream.max](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
 - [Oracle Java SE 26 — Optional](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Optional.html)
 - [Oracle Java SE 26 — Comparator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html)

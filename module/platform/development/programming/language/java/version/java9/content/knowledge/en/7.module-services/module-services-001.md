@@ -1,27 +1,27 @@
-# Tách giao diện dịch vụ khỏi phần triển khai trong Java Module System
+# Separating the Service Interface from Its Implementation in the Java Module System
 
-Trong một ứng dụng có nhiều module, module sử dụng một khả năng thường không nên phụ thuộc trực tiếp vào class triển khai cụ thể. Ví dụ, ứng dụng cần gửi thông báo nhưng có thể chọn nhà cung cấp gửi qua email, SMS hoặc một hệ thống khác. Nếu ứng dụng import trực tiếp lớp EmailNotifier, việc thay đổi sang nhà cung cấp khác sẽ kéo theo thay đổi mã nguồn và dependency của ứng dụng.
+In a multi-module application, a module that uses a capability generally should not depend directly on a concrete implementation class. For example, an application needs to send notifications, but may choose a provider that sends via email, SMS, or another system. If the application directly imports the EmailNotifier class, switching to another provider will force changes to the application's source code and dependencies.
 
-JPMS hỗ trợ mô hình này bằng cơ chế dịch vụ (services):
+JPMS supports this model through the services mechanism:
 
-- **Service interface / Service Provider Interface (SPI):** hợp đồng mà bên sử dụng và bên triển khai cùng biết.
-- **Service consumer:** module cần sử dụng dịch vụ; khai báo directive **uses**.
-- **Service provider:** module cung cấp một hoặc nhiều implementation; khai báo directive **provides ... with ...**.
-- **ServiceLoader:** API của JDK tìm và nạp implementation phù hợp tại runtime.
+- **Service interface / Service Provider Interface (SPI):** the contract known by both the consumer and the implementation side.
+- **Service consumer:** the module that needs to use the service; declares the **uses** directive.
+- **Service provider:** the module that provides one or more implementations; declares the **provides ... with ...** directive.
+- **ServiceLoader:** the JDK API that discovers and loads a suitable implementation at runtime.
 
-Khi tách các vai trò này, consumer chỉ phụ thuộc vào hợp đồng dịch vụ. Provider có thể được thêm, thay thế hoặc loại bỏ mà không cần sửa mã nguồn consumer, miễn là implementation vẫn tuân thủ SPI.
+When these roles are separated, the consumer depends only on the service contract. Providers can be added, replaced, or removed without modifying the consumer's source code, as long as the implementation still conforms to the SPI.
 
-## 1. Kiến trúc dịch vụ gồm những module nào?
+## 1. Which Modules Make Up a Service Architecture?
 
-Một thiết kế điển hình có ba module:
+A typical design consists of three modules:
 
-| Module | Trách nhiệm | Phụ thuộc chính |
+| Module | Responsibility | Primary Dependency |
 |---|---|---|
-| com.example.greeting.api | Định nghĩa service interface và công bố package chứa hợp đồng | java.base |
-| com.example.greeting.english | Cung cấp implementation cho service interface | Module API |
-| com.example.app | Sử dụng dịch vụ thông qua ServiceLoader | Module API |
+| com.example.greeting.api | Defines the service interface and exports the package containing the contract | java.base |
+| com.example.greeting.english | Provides an implementation for the service interface | API module |
+| com.example.app | Uses the service through ServiceLoader | API module |
 
-Quan hệ phụ thuộc:
+Dependency relationships:
 
 ~~~text
                   +----------------------------+
@@ -39,15 +39,15 @@ Quan hệ phụ thuộc:
         +-----------------------+   +------------------------+
 ~~~
 
-Consumer và provider cùng phụ thuộc vào module API. Consumer không cần khai báo requires com.example.greeting.english và không cần import lớp EnglishGreeting. Module system tìm provider thông qua khai báo provides khi phân giải các module cần thiết cho dịch vụ.
+Both the consumer and the provider depend on the API module. The consumer does not need to declare requires com.example.greeting.english and does not need to import the EnglishGreeting class. The module system finds the provider through the provides declaration when resolving the modules needed for the service.
 
-Đây là điểm cốt lõi của thiết kế: **phụ thuộc vào abstraction (hợp đồng), không phụ thuộc vào implementation cụ thể**.
+This is the core point of the design: **depend on the abstraction (contract), not on a concrete implementation**.
 
-## 2. Service interface (SPI) là hợp đồng chung
+## 2. Service Interface (SPI) as the Shared Contract
 
-Service interface nên nằm trong một package công khai của module API. Interface mô tả những thao tác mà consumer cần, không chứa chi tiết nội bộ của một provider cụ thể.
+The service interface should reside in an exported package of the API module. The interface describes the operations that the consumer needs, without containing internal details of a specific provider.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.greeting.spi;
@@ -57,9 +57,9 @@ public interface GreetingService {
 }
 ~~~
 
-Consumer chỉ cần biết phương thức greet. Provider có thể dùng thư viện, giao thức, cấu hình hoặc thuật toán riêng để tạo lời chào.
+The consumer only needs to know the greet method. A provider may use its own libraries, protocols, configurations, or algorithms to produce the greeting.
 
-Module API khai báo:
+The API module declares:
 
 ~~~java
 module com.example.greeting.api {
@@ -67,21 +67,21 @@ module com.example.greeting.api {
 }
 ~~~
 
-Directive exports cho phép các module đọc com.example.greeting.api import và sử dụng kiểu GreetingService.
+The exports directive allows modules that read com.example.greeting.api to import and use the GreetingService type.
 
-Một SPI tốt thường có các đặc điểm:
+A good SPI typically has the following characteristics:
 
-- Tên và chữ ký phương thức phản ánh khả năng mà consumer cần.
-- Kiểu tham số và kiểu trả về thuộc API công khai hoặc các kiểu nền tảng ổn định.
-- Không để lộ lớp implementation, cấu hình nội bộ hay dependency riêng của provider.
-- Quy định rõ ý nghĩa kết quả, lỗi có thể phát sinh và cách quản lý tài nguyên nếu dịch vụ cần đóng/mở kết nối.
-- Giữ hợp đồng ổn định để provider độc lập có thể triển khai và nâng cấp.
+- Method names and signatures reflect the capability that the consumer needs.
+- Parameter types and return types belong to the public API or stable platform types.
+- It does not expose implementation classes, internal configuration, or provider-specific dependencies.
+- It clearly specifies the meaning of results, possible errors, and how resources are managed if the service needs to open/close connections.
+- It keeps the contract stable so independent providers can implement and upgrade.
 
-Nếu service cần nhiều thao tác hoặc dữ liệu đầu vào phức tạp, hãy thiết kế các kiểu request/response trong package API. Tránh đưa kiểu chỉ tồn tại trong module provider vào chữ ký của SPI, vì điều đó buộc consumer phải phụ thuộc vào implementation.
+If a service requires multiple operations or complex input data, design request/response types in the API package. Avoid putting types that exist only in a provider module into the SPI signature, because that forces the consumer to depend on the implementation.
 
-## 3. Consumer khai báo uses
+## 3. Consumer Declares `uses`
 
-Module consumer cần khai báo service mà nó muốn sử dụng:
+The consumer module needs to declare the service it intends to use:
 
 ~~~java
 module com.example.app {
@@ -90,18 +90,18 @@ module com.example.app {
 }
 ~~~
 
-Hai directive có mục đích khác nhau:
+The two directives serve different purposes:
 
-- requires com.example.greeting.api tạo quan hệ đọc tới module chứa service interface. Consumer có thể import GreetingService.
-- uses com.example.greeting.spi.GreetingService khai báo rằng module này tìm và sử dụng các provider của service đó.
+- requires com.example.greeting.api establishes a readability relationship to the module containing the service interface. The consumer can import GreetingService.
+- uses com.example.greeting.spi.GreetingService declares that this module looks up and uses providers of that service.
 
-uses không chỉ là một ghi chú tài liệu. Nó là một phần của module descriptor để module system hỗ trợ cơ chế service binding và để ServiceLoader hoạt động đúng trong named module.
+uses is not merely a documentation note. It is part of the module descriptor so that the module system can support the service binding mechanism and so ServiceLoader works properly in a named module.
 
-Consumer không khai báo tên provider cụ thể trong requires. Nếu phải import EnglishGreeting hoặc khai báo requires tới module provider, consumer sẽ phụ thuộc trực tiếp vào implementation và mất lợi ích thay thế provider.
+The consumer does not declare a specific provider name in requires. If it had to import EnglishGreeting or declare requires on the provider module, the consumer would depend directly on the implementation and lose the benefit of swappable providers.
 
-## 4. Provider khai báo provides ... with ...
+## 4. Provider Declares `provides ... with ...`
 
-Module cung cấp implementation khai báo service và lớp triển khai:
+The module supplying the implementation declares the service and the implementation class:
 
 ~~~java
 module com.example.greeting.english {
@@ -112,20 +112,20 @@ module com.example.greeting.english {
 }
 ~~~
 
-Directive provides có cấu trúc:
+The provides directive has the structure:
 
 ~~~java
 provides service.Interface with provider.Implementation;
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Phần sau provides là kiểu service mà provider triển khai.
-- Phần sau with là một hoặc nhiều lớp provider được khai báo, phân tách bằng dấu phẩy.
-- Module provider phải đọc được module chứa service interface, thường bằng requires.
-- Package chứa lớp provider không cần được export chỉ để ServiceLoader phát hiện provider qua khai báo module.
+- The part after provides is the service type that the provider implements.
+- The part after with is one or more declared provider classes, separated by commas.
+- The provider module must read the module containing the service interface, typically via requires.
+- The package containing the provider class does not need to be exported solely so ServiceLoader can discover the provider via the module declaration.
 
-Đối với provider class trong named module, lớp provider phải đáp ứng quy tắc của JPMS: có thể cung cấp public no-argument constructor để tạo instance và triển khai service; hoặc khai báo public static no-argument method tên provider trả về kiểu service. Cách dùng constructor là cách đơn giản và phổ biến trong ví dụ bên dưới.
+For a provider class in a named module, the provider class must satisfy JPMS rules: it can provide a public no-argument constructor to instantiate and implement the service; or declare a public static no-argument method named provider returning the service type. Using a constructor is the simpler and more common approach shown in the example below.
 
 Implementation:
 
@@ -145,13 +145,13 @@ public final class EnglishGreeting implements GreetingService {
 }
 ~~~
 
-Package com.example.greeting.english không cần xuất hiện trong directive exports. Consumer không import EnglishGreeting; module system và ServiceLoader chịu trách nhiệm tìm và tạo provider theo khai báo provides.
+The package com.example.greeting.english does not need to appear in an exports directive. The consumer does not import EnglishGreeting; the module system and ServiceLoader are responsible for locating and instantiating the provider according to the provides declaration.
 
-Giữ package implementation không export giúp provider tự do thay đổi class nội bộ mà không biến các class đó thành API công khai.
+Keeping the implementation package unexported allows the provider to freely change internal classes without turning them into public API.
 
-## 5. Consumer tìm provider bằng ServiceLoader
+## 5. Consumer Discovers Providers with ServiceLoader
 
-ServiceLoader là API chuẩn trong module java.base. Consumer có thể tìm provider mà không biết tên lớp triển khai:
+ServiceLoader is a standard API in the java.base module. The consumer can locate a provider without knowing the implementation class name:
 
 ~~~java
 package com.example.app;
@@ -180,19 +180,19 @@ public class Main {
 }
 ~~~
 
-Các bước chính:
+Main steps:
 
-1. ServiceLoader.load(GreetingService.class) tạo loader để tìm provider cho service interface.
-2. iterator() cung cấp cách duyệt các provider.
-3. hasNext() kiểm tra xem có provider nào được tìm thấy hay không.
-4. next() lấy instance provider.
-5. Consumer gọi phương thức trên interface GreetingService; mã consumer không cần biết lớp cụ thể là EnglishGreeting.
+1. ServiceLoader.load(GreetingService.class) creates a loader to find providers for the service interface.
+2. iterator() provides a way to iterate through the providers.
+3. hasNext() checks whether any provider was found.
+4. next() obtains the provider instance.
+5. The consumer invokes methods on the GreetingService interface; consumer code does not need to know the concrete class is EnglishGreeting.
 
-Việc phát hiện và khởi tạo provider có tính lazy: provider thường chỉ được nạp khi consumer duyệt tới nó. Nếu không có provider, consumer nên quyết định hành vi phù hợp, chẳng hạn báo lỗi cấu hình, dùng chức năng dự phòng hoặc bỏ qua tính năng tùy chọn.
+Provider discovery and instantiation are lazy: a provider is typically loaded only when the consumer iterates to it. If no provider is present, the consumer should decide on appropriate behavior, such as reporting a configuration error, using a fallback, or skipping an optional feature.
 
-### 5.1. Module descriptor của consumer
+### 5.1. Consumer Module Descriptor
 
-File module-info.java của ứng dụng:
+The application's module-info.java file:
 
 ~~~java
 module com.example.app {
@@ -201,11 +201,11 @@ module com.example.app {
 }
 ~~~
 
-Consumer chỉ biết API module. Nếu provider được thay bằng FrenchGreeting, consumer không phải sửa import hoặc module descriptor.
+The consumer only knows the API module. If the provider is replaced with FrenchGreeting, the consumer does not need to modify its imports or module descriptor.
 
-### 5.2. Lấy nhiều provider
+### 5.2. Obtaining Multiple Providers
 
-Một service có thể có nhiều implementation. Consumer có thể duyệt tất cả:
+A service can have multiple implementations. The consumer can iterate over all of them:
 
 ~~~java
 ServiceLoader<GreetingService> loader =
@@ -216,11 +216,11 @@ for (GreetingService provider : loader) {
 }
 ~~~
 
-Không nên dựa vào thứ tự provider để biểu thị mức ưu tiên. Nếu ứng dụng cần chọn một provider cụ thể, hãy định nghĩa quy tắc lựa chọn trong API hoặc metadata riêng, ví dụ theo cấu hình, thuộc tính provider hoặc khả năng được công bố.
+Do not rely on provider order to represent priority. If the application needs to select a specific provider, define a selection rule in the API or separate metadata, such as via configuration, provider properties, or advertised capabilities.
 
-Từ Java 9, ServiceLoader còn có stream() và ServiceLoader.Provider để kiểm tra kiểu provider trước khi tạo instance. Cách này hữu ích khi ứng dụng cần lọc provider theo class hoặc metadata trước khi gọi get().
+Since Java 9, ServiceLoader also provides stream() and ServiceLoader.Provider to inspect the provider type before creating an instance. This is useful when the application needs to filter providers by class or metadata before calling get().
 
-Ví dụ:
+Example:
 
 ~~~java
 ServiceLoader<GreetingService> loader =
@@ -234,13 +234,13 @@ loader.stream()
                 System.out.println(service.greet("Ada")));
 ~~~
 
-Chỉ nên dùng lọc theo tên lớp khi đó là quy ước được kiểm soát trong ứng dụng. Nếu lựa chọn provider là yêu cầu nghiệp vụ, một thuộc tính hoặc phương thức rõ ràng trong SPI thường bền vững hơn tên implementation.
+Filtering by class name should only be used when it is a controlled convention within the application. If provider selection is a business requirement, an explicit property or method in the SPI is usually more durable than implementation names.
 
-## 6. Ví dụ hoàn chỉnh với ba module
+## 6. Complete Example with Three Modules
 
-Ví dụ sau có một service interface, một provider và một consumer. Provider implementation không được export; consumer chỉ gọi interface qua ServiceLoader.
+The following example has one service interface, one provider, and one consumer. The provider implementation is not exported; the consumer calls only the interface through ServiceLoader.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ~~~text
 src/
@@ -258,7 +258,7 @@ src/
         └── Main.java
 ~~~
 
-### 6.2. Module API
+### 6.2. API Module
 
 File src/com.example.greeting.api/module-info.java:
 
@@ -278,7 +278,7 @@ public interface GreetingService {
 }
 ~~~
 
-### 6.3. Module provider
+### 6.3. Provider Module
 
 File src/com.example.greeting.english/module-info.java:
 
@@ -309,9 +309,9 @@ public final class EnglishGreeting implements GreetingService {
 }
 ~~~
 
-Chú ý rằng module descriptor không có dòng exports com.example.greeting.english. Package implementation được giữ kín đối với truy cập Java thông thường từ module khác.
+Notice that the module descriptor does not have an exports com.example.greeting.english line. The implementation package is kept hidden from normal Java access by other modules.
 
-### 6.4. Module consumer
+### 6.4. Consumer Module
 
 File src/com.example.app/module-info.java:
 
@@ -351,39 +351,39 @@ public class Main {
 }
 ~~~
 
-### 6.5. Biên dịch và chạy trên Java 17+
+### 6.5. Compiling and Running on Java 17+
 
-Từ thư mục chứa src, tạo thư mục đầu ra rồi biên dịch cả ba module:
+From the directory containing src, create the output directory and compile all three modules:
 
 ~~~bash
 mkdir -p out
 javac -d out --module-source-path src -m com.example.greeting.api,com.example.greeting.english,com.example.app
 ~~~
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out | Out-Null
 javac -d out --module-source-path src -m com.example.greeting.api,com.example.greeting.english,com.example.app
 ~~~
 
-Chạy consumer trên module path:
+Run the consumer on the module path:
 
 ~~~bash
 java --module-path out -m com.example.app/com.example.app.Main
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 Hello, Ada!
 ~~~
 
-Module provider được đặt trên module path cùng với module API và consumer. Khi module system phân giải ứng dụng có khai báo uses, provider module có khai báo provides phù hợp có thể được đưa vào cấu hình dịch vụ. Consumer không phải khai báo requires trực tiếp tới provider.
+The provider module is placed on the module path together with the API and consumer modules. When the module system resolves the application that declares uses, a provider module with a matching provides declaration can be included in the service configuration. The consumer does not have to declare requires directly on the provider.
 
-### 6.6. Thay provider mà không sửa consumer
+### 6.6. Replacing the Provider Without Modifying the Consumer
 
-Giả sử bổ sung module com.example.greeting.french với implementation:
+Suppose we add a module com.example.greeting.french with the implementation:
 
 ~~~java
 package com.example.greeting.french;
@@ -412,96 +412,96 @@ module com.example.greeting.french {
 }
 ~~~
 
-Chỉ cần thêm module provider vào module path và cấu hình triển khai. Consumer vẫn dùng GreetingService và ServiceLoader; không cần import hoặc biết tên FrenchGreeting.
+Simply add the provider module to the module path and deployment configuration. The consumer still uses GreetingService and ServiceLoader; it does not need to import or know the name FrenchGreeting.
 
-Nếu đồng thời đặt cả hai provider trên module path, ServiceLoader có thể trả về cả hai implementation. Consumer cần quy tắc chọn provider phù hợp thay vì giả định provider đầu tiên luôn là provider mong muốn.
+If both providers are placed on the module path simultaneously, ServiceLoader can return both implementations. The consumer needs a rule to select the appropriate provider rather than assuming the first provider is always the desired one.
 
-## 7. Dùng ServiceLoader với classpath
+## 7. Using ServiceLoader with the Classpath
 
-JPMS không loại bỏ cách đăng ký service truyền thống trên classpath. Với ứng dụng hoặc thư viện chưa chuyển sang named module, provider có thể được đăng ký trong file cấu hình:
+JPMS does not eliminate the traditional way of registering services on the classpath. For applications or libraries that have not migrated to named modules, a provider can be registered in the configuration file:
 
 ~~~text
 META-INF/services/com.example.greeting.spi.GreetingService
 ~~~
 
-Nội dung file là tên đầy đủ của từng lớp provider, mỗi lớp trên một dòng:
+The file content consists of the fully qualified name of each provider class, one class per line:
 
 ~~~text
 com.example.greeting.english.EnglishGreeting
 ~~~
 
-Sau đó consumer có thể dùng ServiceLoader.load(GreetingService.class) như bình thường, với service interface và provider nằm trên classpath phù hợp.
+The consumer can then use ServiceLoader.load(GreetingService.class) as usual, with the service interface and provider on the appropriate classpath.
 
-Cần phân biệt hai cơ chế:
+Distinguish between the two mechanisms:
 
-| Môi trường | Cách khai báo provider |
+| Environment | How Providers Are Declared |
 |---|---|
-| Named module | Directive provides Service with Provider trong module-info.java |
-| Classpath | File META-INF/services/<tên-đầy-đủ-của-service> |
+| Named module | Directive provides Service with Provider in module-info.java |
+| Classpath | File META-INF/services/<fully-qualified-service-name> |
 
-Khi chuyển thư viện sang JPMS, nên dùng descriptor module cho provider được đóng gói thành named module. File META-INF/services vẫn có vai trò tương thích với classpath và hệ sinh thái thư viện chưa modular hóa.
+When migrating a library to JPMS, use the module descriptor for providers packaged as named modules. The META-INF/services file remains relevant for compatibility with the classpath and the non-modularized library ecosystem.
 
-## 8. Vòng đời, lỗi và lưu ý khi dùng ServiceLoader
+## 8. Lifecycle, Errors, and Caveats When Using ServiceLoader
 
-### 8.1. Không có provider
+### 8.1. No Provider Found
 
-Nếu không tìm thấy provider, iterator không có phần tử. Consumer cần xử lý trường hợp này rõ ràng. Ví dụ có thể ném IllegalStateException, dùng implementation dự phòng hoặc thông báo rằng tính năng không được cấu hình.
+If no provider is found, the iterator has no elements. The consumer must handle this case explicitly. For example, it can throw IllegalStateException, use a fallback implementation, or report that the feature is not configured.
 
-### 8.2. Provider không hợp lệ hoặc không thể khởi tạo
+### 8.2. Invalid or Uninstantiable Provider
 
-ServiceLoader có thể ném ServiceConfigurationError khi cấu hình provider không hợp lệ, provider không thỏa điều kiện tạo instance hoặc quá trình nạp provider gặp lỗi. Hãy kiểm tra:
+ServiceLoader can throw ServiceConfigurationError when the provider configuration is invalid, the provider does not satisfy instantiation requirements, or an error occurs during provider loading. Check:
 
-- Service type được khai báo trong uses có đúng không.
-- Provider module có provides đúng service interface không.
-- Provider module có đọc được module API không.
-- Provider class có đáp ứng quy tắc constructor hoặc provider method không.
-- Provider module có được đặt trên module path và được module system phân giải không.
+- Whether the service type declared in uses is correct.
+- Whether the provider module provides the right service interface.
+- Whether the provider module can read the API module.
+- Whether the provider class satisfies the constructor or provider method rules.
+- Whether the provider module is placed on the module path and resolved by the module system.
 
-### 8.3. ServiceLoader có trạng thái và cache
+### 8.3. ServiceLoader Is Stateful and Cached
 
-Một ServiceLoader lưu cache những provider đã được nạp trong vòng đời của loader. reload() xóa cache để loader có thể tìm lại provider theo cấu hình hiện tại.
+A ServiceLoader caches providers that have been loaded during the loader's lifetime. reload() clears the cache so the loader can rediscover providers according to the current configuration.
 
-ServiceLoader không được thiết kế để nhiều thread dùng chung mà không đồng bộ. Nếu cần truy cập đồng thời, hãy tạo loader riêng theo luồng hoặc đồng bộ hóa cách sử dụng phù hợp.
+ServiceLoader is not designed to be shared across multiple threads without synchronization. If concurrent access is needed, create a separate loader per thread or synchronize usage appropriately.
 
-### 8.4. Không dùng tên implementation làm hợp đồng
+### 8.4. Do Not Use Implementation Names as a Contract
 
-Nếu consumer kiểm tra tên lớp EnglishGreeting, import class đó hoặc khai báo requires tới module provider, consumer lại bị gắn với implementation cụ thể.
+If the consumer checks the class name EnglishGreeting, imports that class, or declares requires on the provider module, the consumer becomes coupled to the concrete implementation again.
 
-Hãy đặt thông tin cần lựa chọn vào hợp đồng service hoặc cấu hình bên ngoài. Tên implementation nên là chi tiết có thể thay đổi.
+Place the information needed for selection into the service contract or external configuration. Implementation names should remain an interchangeable detail.
 
-### 8.5. Không export package provider chỉ để ServiceLoader tìm thấy
+### 8.5. Do Not Export the Provider Package Just for ServiceLoader Discovery
 
-Trong named module, khai báo provides là cơ chế đăng ký provider. Package chứa provider class không cần được export cho consumer. Export package implementation sẽ mở rộng bề mặt API và khiến các module khác dễ phụ thuộc vào chi tiết nội bộ.
+In a named module, the provides declaration is the provider registration mechanism. The package containing the provider class does not need to be exported to the consumer. Exporting the implementation package widens the API surface and makes it easy for other modules to depend on internal details.
 
-## 9. Khi nào nên tách service interface?
+## 9. When Should You Separate a Service Interface?
 
-Mô hình dịch vụ phù hợp khi:
+The service model is appropriate when:
 
-- Có nhiều implementation cho cùng một chức năng.
-- Ứng dụng cần chọn provider theo môi trường hoặc cấu hình triển khai.
-- Provider có thể được phát triển độc lập với consumer.
-- Muốn thay thế thư viện hoặc tích hợp plugin mà không sửa mã consumer.
-- Muốn module API nhỏ, ổn định và không kéo dependency của implementation vào ứng dụng.
+- There are multiple implementations for the same functionality.
+- The application needs to select a provider based on the environment or deployment configuration.
+- Providers can be developed independently of the consumer.
+- You want to replace libraries or integrate plugins without modifying consumer code.
+- You want a small, stable API module that does not pull implementation dependencies into the application.
 
-Không cần dùng ServiceLoader cho mọi lời gọi nội bộ. Nếu ứng dụng luôn chỉ có một implementation cố định và không cần khả năng thay thế hoặc phát hiện provider, dependency trực tiếp có thể đơn giản hơn. Dùng service abstraction khi nó giải quyết nhu cầu mở rộng hoặc giảm phụ thuộc thực sự.
+You do not need to use ServiceLoader for every internal call. If an application always has a single fixed implementation and does not need provider replacement or discovery, a direct dependency may be simpler. Use a service abstraction when it solves a real extensibility or decoupling need.
 
-## 10. Checklist thiết kế dịch vụ JPMS
+## 10. JPMS Service Design Checklist
 
-- [ ] Service interface nằm trong module API riêng hoặc package API được export.
-- [ ] API không để lộ kiểu nội bộ của provider.
-- [ ] Consumer khai báo requires tới module API.
-- [ ] Consumer khai báo uses cho service interface.
-- [ ] Provider khai báo requires tới module API.
-- [ ] Provider khai báo provides ... with ... đúng service và implementation.
-- [ ] Provider class đáp ứng quy tắc constructor hoặc provider method của JPMS.
-- [ ] Package implementation không export nếu consumer không cần truy cập trực tiếp.
-- [ ] Provider module có mặt trong module path/cấu hình triển khai.
-- [ ] Consumer xử lý trường hợp không có provider và lỗi khởi tạo.
-- [ ] Không giả định thứ tự provider nếu có nhiều implementation.
-- [ ] Có kiểm thử chạy ứng dụng với provider mong đợi và khi provider vắng mặt.
+- [ ] The service interface resides in a separate API module or an exported API package.
+- [ ] The API does not expose internal provider types.
+- [ ] The consumer declares requires on the API module.
+- [ ] The consumer declares uses for the service interface.
+- [ ] The provider declares requires on the API module.
+- [ ] The provider declares provides ... with ... with the exact service and implementation.
+- [ ] The provider class satisfies JPMS constructor or provider method rules.
+- [ ] The implementation package is not exported if consumers do not need direct access.
+- [ ] The provider module is present on the module path / deployment configuration.
+- [ ] The consumer handles missing providers and instantiation failures.
+- [ ] Provider ordering is not assumed when multiple implementations exist.
+- [ ] Tests exist that run the application with the expected provider and with the provider absent.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Java SE 26 API — ServiceLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): API phát hiện, duyệt và khởi tạo service provider.
-- [Java Language Specification, Java SE 26 — Service Provider Modules](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html#jls-7.7.4): quy tắc uses, provides và khai báo provider trong module descriptor.
-- [Java Platform Module System — Module Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html): cú pháp và ngữ nghĩa của module declaration.
+- [Java SE 26 API — ServiceLoader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): API for discovering, iterating, and instantiating service providers.
+- [Java Language Specification, Java SE 26 — Service Provider Modules](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html#jls-7.7.4): rules for uses, provides, and provider declarations in module descriptors.
+- [Java Platform Module System — Module Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-7.html): syntax and semantics of module declarations.

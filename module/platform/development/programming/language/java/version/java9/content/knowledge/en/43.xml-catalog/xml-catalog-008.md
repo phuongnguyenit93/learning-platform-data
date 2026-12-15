@@ -1,18 +1,18 @@
-# Kiểm thử ánh xạ, tài nguyên thiếu và đầu vào ngoài hợp đồng với XML Catalog (Java 9+)
+# Testing Mappings, Missing Resources, and Out-of-Contract Inputs with XML Catalog (Java 9+)
 
-XML Catalog giúp bộ xử lý XML tìm tài nguyên bên ngoài (DTD, XSD, XSLT…) thông qua một bảng ánh xạ có kiểm soát, chẳng hạn biến định danh `https://example.invalid/xml/invoice.dtd` thành tệp `invoice.dtd` được đóng gói cùng ứng dụng. Khi kiểm thử, cần phân biệt **có ánh xạ**, **có thể đọc tài nguyên đích**, và **bộ xử lý XML thật sự dùng đúng tài nguyên**. Ba việc này không tương đương.
+XML Catalog helps an XML processor locate external resources (DTD, XSD, XSLT, etc.) through a controlled mapping table, such as turning the identifier `https://example.invalid/xml/invoice.dtd` into the `invoice.dtd` file bundled with the application. When testing, distinguish **having a mapping**, **being able to read the target resource**, and **the XML processor actually using the right resource**. These three are not equivalent.
 
-Bài tập trung vào API `javax.xml.catalog` thuộc module `java.xml`, có từ Java 9 và vẫn dùng trong Java hiện đại (Java 17/21+). Ví dụ sử dụng DTD để quan sát hành vi rõ ràng; cùng nguyên tắc áp dụng cho XSD import/include, XSLT import/include và các bộ xử lý JAXP tương ứng.
+This lesson focuses on the `javax.xml.catalog` API in the `java.xml` module, introduced in Java 9 and still used in modern Java (Java 17/21+). Examples use a DTD to make behavior clearly observable; the same principles apply to XSD import/include, XSLT import/include, and their corresponding JAXP processors.
 
-## 1. Xác định hợp đồng trước khi viết test
+## 1. Define the Contract Before Writing Tests
 
-Giả sử ứng dụng chỉ chấp nhận tài liệu có DTD định danh:
+Suppose the application only accepts documents with a DTD identifier:
 
 ```text
 https://example.invalid/xml/invoice.dtd
 ```
 
-Catalog có mục:
+The catalog has the entry:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -22,72 +22,72 @@ Catalog có mục:
 </catalog>
 ```
 
-Đường dẫn `invoice.dtd` ở đây được tính tương đối từ vị trí **tệp catalog**, không phải thư mục làm việc ngẫu nhiên của tiến trình. Nội dung DTD ví dụ:
+The path `invoice.dtd` here is resolved relative to the **catalog file's** location, not an arbitrary process working directory. Example DTD content:
 
 ```dtd
 <!ELEMENT invoice (#PCDATA)>
 <!ENTITY origin "FROM_LOCAL_DTD">
 ```
 
-Và tài liệu XML sử dụng nó:
+And the XML document using it:
 
 ```xml
 <!DOCTYPE invoice SYSTEM "https://example.invalid/xml/invoice.dtd">
 <invoice>&origin;</invoice>
 ```
 
-Kết quả mong đợi khi parse là nội dung nút `invoice` bằng `FROM_LOCAL_DTD`. Giá trị này là dấu hiệu cho thấy parser đã đọc đúng DTD nội bộ; chỉ kiểm tra rằng resolver trả về một URI chưa đủ.
+The expected parse result is the `invoice` node content equal to `FROM_LOCAL_DTD`. This value proves the parser read the local DTD; merely checking that the resolver returns a URI is not enough.
 
-Luồng xử lý cần kiểm thử:
+Processing flow to test:
 
 ```text
-XML có external ID
-    -> CatalogResolver tìm mục khớp
-    -> trả về URI hoặc nguồn tài nguyên đích
-    -> parser mở/đọc tài nguyên
-    -> DTD/XSD/XSLT được sử dụng theo ngữ nghĩa của bộ xử lý
+XML with external ID
+    -> CatalogResolver finds matching entry
+    -> returns target URI or resource source
+    -> parser opens/reads resource
+    -> DTD/XSD/XSLT is applied according to processor semantics
 ```
 
-**Hợp đồng đầu vào** nên ghi rõ: loại tài nguyên được hỗ trợ; tập định danh bên ngoài được phép; quy tắc `publicId`/`systemId`/`URI`; cách xử lý khi không tìm thấy; có cho phép fallback ra mạng hay không; và kết quả cần khẳng định ở tầng parser. XML Catalog là cơ chế phân giải tài nguyên, **không tự động là tường lửa chặn mọi truy cập mạng hay mọi kiểu tấn công XML**.
+The **input contract** should specify: supported resource types; set of allowed external identifiers; rules for `publicId`/`systemId`/`URI`; handling when not found; whether network fallback is permitted; and what result must be asserted at the parser layer. XML Catalog is a resource resolution mechanism, **not automatically a firewall blocking all network access or all XML attacks**.
 
-## 2. Các API và chế độ liên quan tới kiểm thử
+## 2. APIs and Modes Relevant to Testing
 
-- `CatalogFeatures.builder()` cấu hình catalog; `Feature.FILES` nhận URI tuyệt đối của tệp catalog (hoặc danh sách URI phân cách bằng dấu chấm phẩy). Dùng `path.toUri().toString()` để tránh nhầm đường dẫn hệ điều hành với URI.
-- `CatalogManager.catalogResolver(features)` tạo `CatalogResolver`. Resolver này hỗ trợ `EntityResolver` (SAX/DOM), `XMLResolver` (StAX), `LSResourceResolver` (schema) và `URIResolver` (transform).
-- Với định danh `system`, resolver tìm các mục hệ thống (`system`, `rewriteSystem`, `systemSuffix`) trước; nếu phù hợp, mới xét `public` theo thuộc tính `prefer`; tiếp theo có thể tìm các mục `uri`. Vì vậy không được mặc định rằng `prefer="public"` sẽ thắng một `system` khớp.
-- Tài liệu chỉ định URI tương đối có thể được parser chuyển thành tuyệt đối dựa trên base URI trước khi tra cứu. Test phải dùng đúng chuỗi ID parser truyền cho resolver; không tự giả định phần đuôi tên tệp luôn khớp. `systemSuffix`/`uriSuffix` chỉ thích hợp nếu quy tắc hậu tố thực sự thuộc hợp đồng và không gây trùng đích.
-- `Feature.RESOLVE` quyết định phản ứng **khi không có mục khớp**, không bảo đảm tệp đích tồn tại. Giá trị mặc định là `strict`.
+- `CatalogFeatures.builder()` configures the catalog; `Feature.FILES` accepts an absolute URI of a catalog file (or a semicolon-separated list of URIs). Use `path.toUri().toString()` to avoid confusing OS file paths with URIs.
+- `CatalogManager.catalogResolver(features)` creates a `CatalogResolver`. This resolver supports `EntityResolver` (SAX/DOM), `XMLResolver` (StAX), `LSResourceResolver` (schema), and `URIResolver` (transform).
+- For a `system` identifier, the resolver checks system entries (`system`, `rewriteSystem`, `systemSuffix`) first; if appropriate, it then checks `public` according to the `prefer` attribute; next it may check `uri` entries. Therefore, never assume `prefer="public"` overrides a matching `system` entry.
+- A document specifying a relative URI may have it converted to an absolute URI by the parser using a base URI before lookup. Tests must use the exact ID string the parser passes to the resolver; do not assume a filename tail always matches. `systemSuffix`/`uriSuffix` are appropriate only when suffix matching is genuinely part of the contract and cannot cause target collisions.
+- `Feature.RESOLVE` governs the reaction **when no matching entry exists**; it does not guarantee the target file exists. The default value is `strict`.
 
-| `RESOLVE` | Kết quả khi không khớp đối với `EntityResolver.resolveEntity(publicId, systemId)` | Hệ quả cần kiểm thử |
+| `RESOLVE` | Result on Miss for `EntityResolver.resolveEntity(publicId, systemId)` | Consequence to Test |
 | --- | --- | --- |
-| `strict` | Ném `CatalogException` | Fail fast; thích hợp cho test yêu cầu mọi external ID phải được khai báo. |
-| `continue` | Trả `null` | Parser có thể dùng cách phân giải tiếp theo; **không đồng nghĩa với từ chối truy cập mạng**. |
-| `ignore` | Trả `InputSource` rỗng | Tham chiếu bị bỏ qua theo hợp đồng SAX; nếu tài liệu cần DTD/entity đó, parse có thể tiếp tục lỗi. |
+| `strict` | Throws `CatalogException` | Fail fast; suited for tests requiring all external IDs to be declared. |
+| `continue` | Returns `null` | Parser may proceed with subsequent resolution; **does not mean denying network access**. |
+| `ignore` | Returns an empty `InputSource` | Reference is skipped per the SAX contract; if the document requires that DTD/entity, parsing may still fail later. |
 
-Lưu ý: bảng trên mô tả **SAX `EntityResolver`**. Với `XMLResolver` của StAX hoặc `LSResourceResolver`, hành vi `ignore` không giống hoàn toàn: ở đường đi tương ứng, nó có thể trả `null` giống `continue`. Không viết một assertion chung cho mọi API chỉ dựa vào tên chế độ.
+Note: the table above describes **SAX `EntityResolver`**. For StAX's `XMLResolver` or `LSResourceResolver`, `ignore` behavior is not identical: on the corresponding path, it may return `null` just like `continue`. Do not write a single shared assertion across all APIs based solely on the mode name.
 
-## 3. Ma trận kiểm thử bắt buộc theo hợp đồng
+## 3. Required Test Matrix According to the Contract
 
-| Nhóm | Đầu vào hoặc fixture | Điều cần khẳng định |
+| Category | Input or Fixture | What Must Be Asserted |
 | --- | --- | --- |
-| Ánh xạ chính xác | `systemId` đã khai báo và tệp local tồn tại | Resolver trả nguồn đúng URI local; parse tạo kết quả mong đợi, ví dụ `FROM_LOCAL_DTD`. |
-| Phân giải `public`/`system` | Có cả hai ID và các mục ánh xạ riêng | Thứ tự ưu tiên đúng theo quy tắc API, không suy đoán từ tên thuộc tính `prefer`. |
-| URI dùng cho XSD/XSLT | `uri`/`rewriteURI` với href/import cụ thể | Bộ xử lý thực tế dùng tài nguyên mong đợi; kiểm tra cả base URI khi có include/import. |
-| Không có mục ánh xạ | ID không xuất hiện trong catalog | `strict` ném `CatalogException` ở tầng resolver; `continue`/`ignore` đúng kiểu kết quả của API đang kiểm thử. |
-| Có mục nhưng thiếu tệp đích | Catalog trỏ tới `absent.dtd` không tồn tại | Lookup có thể thành công, nhưng parse/load phải thất bại; phân loại đây là **thiếu tài nguyên đích**, khác với **thiếu ánh xạ**. |
-| ID ngoài hợp đồng | `null`, `file:///...`, host/đường dẫn khác, ID thừa fragment | Tầng kiểm tra hợp đồng từ chối trước khi parser fallback; không tự mở URI lạ. |
-| Khác biệt biểu diễn ID | ID tương đối/tuyệt đối, chữ hoa-thường, percent-encoding, URI có base khác | Chỉ cách biểu diễn đã được định nghĩa mới được chấp nhận; không dùng so khớp hậu tố quá rộng. |
-| Catalog hỏng hoặc đặt sai chỗ | FILES sai, file không tồn tại, XML catalog sai cú pháp | Không coi test là PASS chỉ vì parser cuối cùng vẫn hoàn thành nhờ một cơ chế khác; bắt buộc có test khẳng định mapping dương tính. |
-| Tài nguyên đích sai nội dung | Mapping trỏ tới DTD/schema khác nhưng hợp lệ | Assertion phải kiểm tra tác động ngữ nghĩa hoặc dấu hiệu đặc trưng của đúng fixture, thay vì chỉ kiểm tra không ném lỗi. |
-| Tài liệu XML ngoài hợp đồng | Sai root, XML không well-formed, DOCTYPE không được phép, entity độc hại | Kiểm tra quy tắc nhập liệu/bảo mật riêng; catalog không thay thế kiểm tra cú pháp, schema hay chính sách DTD. |
+| Exact mapping | Declared `systemId` and existing local file | Resolver returns a source with the right local URI; parsing produces the expected output, e.g. `FROM_LOCAL_DTD`. |
+| `public`/`system` resolution | Both IDs present with separate mapping entries | Priority order matches API rules, without guessing from the `prefer` attribute name. |
+| URI for XSD/XSLT | `uri`/`rewriteURI` with specific href/import | The actual processor uses the expected resource; also check base URI when includes/imports exist. |
+| Missing mapping entry | ID not present in catalog | `strict` throws `CatalogException` at the resolver layer; `continue`/`ignore` return the right result type for the API under test. |
+| Entry exists, target file missing | Catalog points to non-existent `absent.dtd` | Lookup may succeed, yet parse/load must fail; classify this as **missing target resource**, distinct from **missing mapping**. |
+| Out-of-contract ID | `null`, `file:///...`, different host/path, ID with extra fragment | Contract-check layer rejects before parser fallback; never opens unfamiliar URIs. |
+| ID representation differences | Relative/absolute ID, letter casing, percent-encoding, URI with different base | Only defined representations are accepted; avoid overly broad suffix matching. |
+| Corrupted or misplaced catalog | Wrong `FILES`, missing file, malformed catalog XML | Never mark a test as PASS merely because the parser still finished via another mechanism; always include a positive mapping assertion. |
+| Wrong content in target resource | Mapping points to a different yet valid DTD/schema | Assertions must check semantic impact or a distinct marker of the exact fixture, rather than only checking no exception was thrown. |
+| Out-of-contract XML document | Wrong root, not well-formed XML, disallowed `DOCTYPE`, malicious entities | Test input/security rules separately; catalog does not replace syntax, schema, or DTD policy checks. |
 
-Đối với test ngoại lệ, kiểm tra **đúng tầng** và **đúng nguyên nhân**. Ví dụ, một `CatalogException` báo không tìm thấy mapping khác với lỗi `FileNotFoundException`/`SAXException` trong quá trình đọc hoặc phân tích tệp được ánh xạ. Loại ngoại lệ bao ngoài có thể tùy parser; test tích hợp nên kiểm tra nguyên nhân gốc, thông điệp chứa ID/tệp đích hoặc sự kiện I/O quan sát được.
+For exception tests, assert the **exact layer** and **exact cause**. For instance, a `CatalogException` reporting a missing mapping differs from a `FileNotFoundException`/`SAXException` while reading or parsing the mapped file. The outer wrapper exception type can vary by parser; integration tests should check the root cause, an error message naming the ID/target file, or observable I/O events.
 
-## 4. Ví dụ tự chạy: kiểm thử mapping, fallback và đầu vào sai
+## 4. Self-Contained Example: Testing Mapping, Fallback, and Invalid Inputs
 
-Ví dụ sau hoàn toàn độc lập, không tải thư viện ngoài. Nó tạo các fixture trong thư mục tạm, xây dựng hai catalog, rồi chạy các assertion có thông báo rõ. Định danh `example.invalid` là địa chỉ giả; tài nguyên dùng để parse thành công đến từ DTD local.
+The following example is completely standalone and loads no external libraries. It creates fixtures in a temporary directory, builds two catalogs, and runs assertions with clear messages. The `example.invalid` identifier is a dummy address; resources used for successful parsing come from the local DTD.
 
-Lưu mã dưới tên **`CatalogContractTest.java`**:
+Save the code as **`CatalogContractTest.java`**:
 
 ```java
 import java.io.StringReader;
@@ -226,14 +226,14 @@ public final class CatalogContractTest {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 --release 17 CatalogContractTest.java
 java CatalogContractTest
 ```
 
-Stdout của ví dụ khi chạy thành công:
+Stdout on a successful run:
 
 ```text
 PASS exact mapping
@@ -246,21 +246,21 @@ PASS outside-contract IDs rejected
 ALL TESTS PASSED
 ```
 
-**Giải thích assertions:**
+**Explanation of assertions:**
 
-1. `strict.resolveEntity(null, KNOWN)` kiểm tra lookup; so sánh `Path` sau khi chuyển URI xác nhận catalog trỏ đúng file, không chỉ trả non-null.
-2. `parse(document(KNOWN), strict)` là test tích hợp parser: entity `&origin;` phải thực sự được mở rộng thành `FROM_LOCAL_DTD`.
-3. Unknown ID được kiểm tra với cả ba chế độ. Với `continue` chỉ khẳng định kết quả ở tầng resolver, **không gọi parser để vô tình thử tải URL bên ngoài**.
-4. Catalog thứ hai có mục ánh xạ hợp lệ tới `absent.dtd`. Resolver vẫn tìm được mapping, còn parser không đọc được file; đó là hai trạng thái lỗi khác nhau. Đoạn `catch (Exception)` giữ ví dụ di động; trong bộ test sản phẩm nên xác nhận cụ thể nguyên nhân có liên quan `absent.dtd` để tránh false positive.
-5. `resolveAllowed` minh họa một **chính sách của ứng dụng**, không phải chức năng allowlist có sẵn trong CatalogResolver. Khi yêu cầu chỉ cho phép một ID, mọi đầu vào khác phải bị loại sớm. Catalog `strict` vẫn hữu ích khi ứng dụng đã qua lớp kiểm tra hợp đồng.
+1. `strict.resolveEntity(null, KNOWN)` tests lookup; comparing the `Path` after converting the URI confirms the catalog points to the exact file, not merely non-null.
+2. `parse(document(KNOWN), strict)` is a parser integration test: the `&origin;` entity must actually expand to `FROM_LOCAL_DTD`.
+3. The unknown ID is tested under all three modes. For `continue`, only the resolver-layer result is asserted, **without invoking the parser to avoid accidentally trying to fetch the external URL**.
+4. The second catalog has a valid mapping entry pointing to `absent.dtd`. The resolver still finds the mapping, whereas the parser cannot read the file; those are two distinct failure states. The broad `catch (Exception)` keeps the example portable; in a production test suite, verify specifically that the cause relates to `absent.dtd` to avoid false positives.
+5. `resolveAllowed` illustrates an **application policy**, not a built-in allowlist feature of `CatalogResolver`. When only one ID is permitted, every other input must be rejected early. A `strict` catalog remains useful once the application passes the contract-check layer.
 
-Fixture tạo bằng `Files.createTempDirectory`. Với JUnit, đặt tạo/xóa fixture trong vòng đời test (ví dụ `@TempDir`), tránh để lại thư mục tạm và bảo đảm mỗi test không chia sẻ trạng thái.
+Fixtures are created with `Files.createTempDirectory`. With JUnit, tie fixture creation/cleanup to the test lifecycle (e.g., `@TempDir`) so temporary directories are not left behind and tests share no state.
 
-## 5. Kiểm thử tích hợp JAXP khi không tự gắn CatalogResolver
+## 5. Testing JAXP Integration Without Manually Attaching `CatalogResolver`
 
-Ví dụ ở trên **gắn resolver tường minh** qua `builder.setEntityResolver(strict)`. Khi ứng dụng dùng cơ chế tích hợp tự động của JAXP, cần có test riêng cấu hình catalog trên factory/processor, vì resolver tùy chỉnh có thể được ưu tiên trước catalog mặc định.
+The example above **attaches the resolver explicitly** via `builder.setEntityResolver(strict)`. When an application uses JAXP's automatic integration mechanism, write separate tests configuring the catalog on the factory/processor, because a custom resolver can take precedence over the default catalog.
 
-Ví dụ đoạn cấu hình DOM (đặt trong phương thức đã có biến `catalog` kiểu `Path`):
+DOM configuration snippet (placed inside a method that already has a `Path` variable named `catalog`):
 
 ```java
 DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
@@ -272,62 +272,62 @@ factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 
 var builder = factory.newDocumentBuilder();
-// Không gọi builder.setEntityResolver(...) ở phép thử tích hợp tự động.
+// Do not call builder.setEntityResolver(...) in an automatic integration test.
 ```
 
-Đoạn này là **trích đoạn cấu hình**, sử dụng các import và biến đã nêu, không phải chương trình Java độc lập. Sau khi cấu hình, parse cùng XML fixture và kiểm tra nội dung nút. Test nên gồm hai tình huống: `USE_CATALOG=true` cùng FILES hợp lệ thì mapping có tác dụng; nếu không có FILES đúng, không được cho rằng parser sẽ tự tìm catalog.
+This is a **configuration excerpt** using the imports and variables already stated, not a standalone Java program. After configuring, parse the same XML fixture and assert the node text. Tests should cover two cases: with `USE_CATALOG=true` and valid `FILES`, mapping takes effect; without valid `FILES`, do not assume the parser will find a catalog on its own.
 
-Với SAX, StAX, schema validation hay XSLT, dùng factory và điểm cấu hình thích hợp của từng API; nhất quán kiểm tra **bộ xử lý thực tế sử dụng tài nguyên nào**. Khi ứng dụng đã đăng ký custom resolver, kiểm tra rõ thứ tự resolver tùy chỉnh, catalog và fallback. Custom resolver trả `null` có thể cho phép parser tiếp tục thử catalog; custom resolver trả dữ liệu thì catalog có thể không được gọi.
+For SAX, StAX, schema validation, or XSLT, use the appropriate factory and configuration point of each API; consistently verify **which resource the actual processor uses**. When the application registers a custom resolver, explicitly test the order among custom resolver, catalog, and fallback. A custom resolver returning `null` may allow the parser to proceed to try the catalog; a custom resolver returning data may prevent the catalog from being consulted.
 
-## 6. Trường hợp thiếu tài nguyên: chẩn đoán đúng lớp lỗi
+## 6. Missing Resource Cases: Diagnosing the Right Error Class
 
-Có ít nhất ba nhóm lỗi cần tách ra:
+At least three error categories must be separated:
 
-1. **Không có mục khớp:** ID đầu vào không khớp `system`/`public`/`uri` nào. Với `strict`, kiểm tra `CatalogException` ngay tại resolver.
-2. **Có mapping nhưng tệp đích không tồn tại/không đọc được:** lookup có thể thành công; lỗi xuất hiện khi parser mở `file:` URI hoặc xử lý DTD/schema. Kiểm tra đường dẫn được chọn, quyền truy cập, dữ liệu fixture và cause của ngoại lệ.
-3. **Có file nhưng nội dung sai/hỏng:** ví dụ DTD khai báo thiếu entity, XSD import sang sai namespace, XSLT include sai stylesheet. Có thể parse thất bại hoặc thành công với nội dung không mong muốn; test phải khẳng định cấu trúc/giá trị kết quả, không chỉ `assertDoesNotThrow`.
+1. **No matching entry:** the input ID matches no `system`/`public`/`uri` entry. With `strict`, check for `CatalogException` directly at the resolver.
+2. **Mapping exists, but target file is missing/unreadable:** lookup may succeed; failure occurs when the parser opens the `file:` URI or processes the DTD/schema. Inspect the chosen path, access permissions, fixture data, and exception cause.
+3. **File exists, but content is wrong/corrupted:** e.g., DTD is missing an entity declaration, XSD imports the wrong namespace, or XSLT includes the wrong stylesheet. Parsing may fail or succeed with unintended content; tests must assert output structure/values, not just `assertDoesNotThrow`.
 
-Khi catalog hỏng hoặc một phần tài nguyên cấu hình không thể đọc, việc bộ xử lý tiếp tục dùng đường phân giải khác có thể che lỗi cấu hình. Để phát hiện, dùng catalog đơn lẻ cho fixture, kiểm tra file catalog và các đích tồn tại trước test dương tính, bật `strict` và luôn có ít nhất một assertion mapping cụ thể. Không dựa duy nhất vào việc API khởi tạo resolver mà không ném lỗi.
+When a catalog is corrupted or some configured resources are unreadable, having the processor continue via another resolution path can mask configuration errors. To detect this, use an isolated catalog for the fixture, verify the catalog file and targets exist before positive tests, enable `strict`, and always include at least one concrete mapping assertion. Do not rely solely on the resolver-creation API not throwing an error.
 
-## 7. Đầu vào ngoài hợp đồng và ranh giới bảo mật
+## 7. Out-of-Contract Inputs and Security Boundaries
 
-Ngoài ID không có trong catalog, hãy lập test cho những chuỗi **không bao giờ được cấp quyền phân giải**: `file:///...`, `jar:file:...`, host bên ngoài, XML có DOCTYPE khi module chỉ chấp nhận tài liệu không DTD, đường dẫn tương đối vượt thư mục được cho phép, ID bị biến dạng hoặc một public/system ID không nằm trong danh sách đã duyệt.
+Besides IDs absent from the catalog, write tests for strings that **must never be granted resolution**: `file:///...`, `jar:file:...`, external hosts, XML containing `DOCTYPE` when the module only accepts DTD-less documents, relative paths escaping allowed directories, malformed IDs, or public/system IDs not on the approved list.
 
-Có hai lớp kiểm soát độc lập:
+There are two independent control layers:
 
-- **Hợp đồng ứng dụng**: kiểm tra allowlist của ID/scheme/host hay loại bỏ DOCTYPE nếu không cần; quyết định từ chối đầu vào lạ trước khi gọi parser.
-- **Cấu hình parser/JAXP**: đặt giới hạn truy cập tài nguyên ngoài, chẳng hạn `XMLConstants.ACCESS_EXTERNAL_DTD` và `XMLConstants.ACCESS_EXTERNAL_SCHEMA`; dùng `FEATURE_SECURE_PROCESSING` và những giới hạn parser tương ứng. Nếu nghiệp vụ không cần DTD, có thể cấu hình cấm DOCTYPE bằng tính năng được parser hỗ trợ. Nếu cần DTD, chỉ cho phép các bản local đã kiểm soát.
+- **Application contract**: validate ID/scheme/host allowlists or reject `DOCTYPE` if unneeded; decide to refuse unfamiliar inputs before invoking the parser.
+- **Parser/JAXP configuration**: set external resource access restrictions such as `XMLConstants.ACCESS_EXTERNAL_DTD` and `XMLConstants.ACCESS_EXTERNAL_SCHEMA`; use `FEATURE_SECURE_PROCESSING` and corresponding parser limits. If business logic does not need DTDs, configure the parser to forbid `DOCTYPE` using a parser-supported feature. If DTDs are needed, allow only controlled local copies.
 
-Cần hiểu giới hạn: các thuộc tính `ACCESS_EXTERNAL_*` quản lý những truy cập mà bộ xử lý thực hiện; tài nguyên do resolver tùy chỉnh cung cấp có quy tắc riêng. Không coi `RESOLVE=continue` là giải pháp an toàn vì nó cho phép fallback. `RESOLVE=ignore` cũng không bảo đảm tài liệu vẫn hợp lệ sau khi thiếu DTD/entity. Kiểm thử an toàn mạng thật sự nên chạy trong môi trường cô lập hoặc có giám sát/khóa outbound, thay vì chỉ cho rằng domain `.invalid` là đủ chứng minh không có kết nối.
+Understand the limits: `ACCESS_EXTERNAL_*` properties govern accesses performed by the processor; resources supplied by a custom resolver follow separate rules. Never treat `RESOLVE=continue` as a secure solution because it permits fallback. Nor does `RESOLVE=ignore` guarantee a document remains valid after a missing DTD/entity. True network-safety tests should run in an isolated environment or with outbound traffic monitored/blocked, rather than assuming an `.invalid` domain proves no connection was attempted.
 
-Test schema/XSLT cần xem thêm các thuộc tính cùng họ như `ACCESS_EXTERNAL_STYLESHEET` ở bộ xử lý transform. Điều kiện kiểm thử thay đổi theo API; không nên áp đặt nguyên xi đường đi DTD lên XSD và XSLT.
+Schema/XSLT tests should also check sibling properties such as `ACCESS_EXTERNAL_STYLESHEET` on the transform processor. Test conditions vary by API; do not blindly apply the DTD path identically to XSD and XSLT.
 
-## 8. Quy trình review kết quả và lỗi thường gặp
+## 8. Test Review Checklist and Common Mistakes
 
-Trước khi chấp nhận bộ kiểm thử, rà theo thứ tự:
+Before accepting a test suite, review in order:
 
-1. **Fixture có thể tái lập:** catalog là XML hợp lệ với namespace OASIS đúng; URI tệp catalog tuyệt đối; tất cả file local được tạo rõ ràng và có thể dọn dẹp.
-2. **Kiểm chứng mapping:** đối chiếu ID vào với URI local ra, sau đó khẳng định dấu hiệu chỉ tồn tại trong tệp local bằng test parser.
-3. **Negative tests có ý nghĩa:** phân biệt thiếu mục, thiếu file, file sai, ID ngoài hợp đồng và XML sai cú pháp; tránh bắt mọi exception rồi coi là PASS trong code sản phẩm.
-4. **Không có fallback không mong muốn:** quy định rõ `strict`/`continue`/`ignore`; kiểm tra bộ xử lý dùng đúng resolver và không truy cập mạng khi chính sách cấm.
-5. **Không lệ thuộc môi trường:** không hard-code ổ đĩa, thư mục hiện tại, proxy hay tài nguyên mạng; dùng `Path.toUri()`, fixture tạm và điều kiện lỗi dựa trên ngữ nghĩa.
-6. **Áp dụng cho phiên bản Java được dùng:** chạy trên phiên bản JDK thực tế và thiết lập `--release` phù hợp. Tránh các class triển khai nội bộ `com.sun.*` và cơ chế catalog không còn được dựa vào trong mã ứng dụng.
+1. **Reproducible fixtures:** the catalog is valid XML with the correct OASIS namespace; catalog file URI is absolute; all local files are explicitly created and cleanable.
+2. **Mapping verification:** compare input ID against output local URI, then assert a marker present only in the local file via a parser test.
+3. **Meaningful negative tests:** distinguish missing entry, missing file, wrong file, out-of-contract ID, and malformed XML; avoid catching every exception and counting it as PASS in production code.
+4. **No unintended fallback:** specify `strict`/`continue`/`ignore` explicitly; verify the processor uses the right resolver and makes no network access when policy forbids it.
+5. **No environment dependence:** do not hard-code drive letters, current working directories, proxies, or network resources; use `Path.toUri()`, temporary fixtures, and semantic error conditions.
+6. **Valid for the Java version in use:** run on the actual JDK version and set `--release` appropriately. Avoid internal `com.sun.*` implementation classes and catalog mechanisms no longer relied on in application code.
 
-Những lỗi phổ biến nhất: nhầm `strict` với việc xác minh file đã tồn tại; assert chỉ “không exception”; kỳ vọng `prefer="public"` vượt một `system` khớp; dùng URI tương đối nhưng không kiểm soát base URI; cho `continue` chạy ra mạng trong CI; nghĩ rằng catalog thay cho cấu hình chống XXE; và gom mọi lỗi thành “không tìm thấy mapping”.
+Most common mistakes: confusing `strict` with verifying the target file exists; asserting only "no exception"; expecting `prefer="public"` to beat a matching `system` entry; using relative URIs without controlling the base URI; letting `continue` hit the network in CI; thinking catalog replaces anti-XXE settings; and lumping every failure into "mapping not found."
 
-## 9. Câu hỏi tự kiểm tra
+## 9. Self-Check Questions
 
-- Catalog có mục `<system ... uri="absent.dtd"/>`, `resolveEntity` trả non-null nhưng parse lỗi. Đây là thiếu ánh xạ hay thiếu tài nguyên đích? Giải thích tầng nào phát hiện.
-- Nếu đổi `RESOLVE` từ `strict` sang `continue`, assertion nào còn đúng tại SAX `EntityResolver`, và vì sao không được suy ra parser sẽ offline?
-- Vì sao test chỉ kiểm tra `matched != null` yếu hơn test kiểm tra `getSystemId()` và giá trị entity sau parse?
-- Khi XML gửi `SYSTEM "invoice.dtd"` nhưng catalog chỉ có URI tuyệt đối, yếu tố nào ảnh hưởng việc khớp và khi nào cần chỉnh hợp đồng thay vì dùng `systemSuffix`?
-- Một ứng dụng vốn không cho phép DOCTYPE có nên bật XML Catalog để chấp nhận mọi DOCTYPE lạ hay phải từ chối ở ranh giới đầu vào?
+- A catalog has `<system ... uri="absent.dtd"/>`; `resolveEntity` returns non-null, yet parsing fails. Is this a missing mapping or a missing target resource? Explain which layer detects it.
+- If `RESOLVE` is changed from `strict` to `continue`, which assertion still holds on SAX `EntityResolver`, and why must we not infer that the parser will stay offline?
+- Why is a test asserting only `matched != null` weaker than one checking `getSystemId()` and the post-parse entity value?
+- When XML sends `SYSTEM "invoice.dtd"` while the catalog only has an absolute URI, what factors affect matching and when should the contract be fixed instead of using `systemSuffix`?
+- Should an application that normally forbids `DOCTYPE` enable XML Catalog to accept arbitrary `DOCTYPE`s, or reject them at the input boundary?
 
-**Kết luận kiến thức:** kiểm thử XML Catalog tốt cần chứng minh **ID đúng được ánh xạ tới đúng fixture và parser thật sự sử dụng nó**, đồng thời chứng minh **ID không hợp lệ, mapping thiếu và tệp đích thiếu được xử lý đúng chính sách**. Đặt những kết quả này trong cấu hình bảo mật JAXP hiện hành để test vừa chính xác vừa không phụ thuộc tài nguyên bên ngoài.
+**Knowledge summary:** good XML Catalog testing must prove that **valid IDs map to the right fixture and the parser actually uses it**, while proving **invalid IDs, missing mappings, and missing target files are handled according to policy**. Place these checks inside current JAXP security configurations so tests are both accurate and independent of external resources.
 
-### Tài liệu tham khảo hiện hành
+### Current References
 
 - [Java SE 21 — Package javax.xml.catalog](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/catalog/package-summary.html)
-- [Java SE 21 — CatalogFeatures, thứ tự ưu tiên và RESOLVE](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/catalog/CatalogFeatures.html)
+- [Java SE 21 — CatalogFeatures, precedence order, and RESOLVE](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/catalog/CatalogFeatures.html)
 - [Java SE 21 — CatalogResolver (SAX, StAX, schema, transform)](https://docs.oracle.com/en/java/javase/21/docs/api/java.xml/javax/xml/catalog/CatalogResolver.html)
 - [Java SE 21 — JAXP Security Guide](https://docs.oracle.com/en/java/javase/21/security/java-api-xml-processing-jaxp-security-guide.html)

@@ -1,12 +1,12 @@
-# Thay `collect()` bằng `toList()` sau khi kiểm tra mọi vị trí sửa kết quả
+# Replacing `collect()` with `toList()` After Checking Every Place the Result Is Modified
 
-Từ Java 16, có thể dùng `Stream.toList()` để thu các phần tử thành một `List` không sửa đổi được. Cú pháp ngắn hơn `collect(Collectors.toList())`, nhưng hai cách gọi có hợp đồng khác nhau. `Collectors.toList()` không bảo đảm danh sách kết quả mutable hay unmodifiable; `Stream.toList()` bảo đảm danh sách không sửa đổi được.
+Since Java 16, `Stream.toList()` can be used to collect elements into an unmodifiable `List`. Its syntax is shorter than `collect(Collectors.toList())`, but the two calls have different contracts. `Collectors.toList()` does not guarantee whether the resulting list is mutable or unmodifiable; `Stream.toList()` guarantees an unmodifiable list.
 
-Vì vậy, không nên thay hàng loạt `collect(Collectors.toList())` bằng `toList()` chỉ dựa trên việc kiểu trả về đều là `List<T>`. Trước khi thay, hãy rà soát toàn bộ nơi nhận và sử dụng kết quả: lời gọi sửa trực tiếp, phương thức trợ giúp có thể sửa list, API bên ngoài nhận quyền chỉnh sửa, và các thao tác sắp xếp hoặc xóa phần tử. Nếu bất kỳ consumer nào cần mutable list, hãy tạo `ArrayList` một cách tường minh.
+Therefore, do not bulk-replace `collect(Collectors.toList())` with `toList()` solely because both return `List<T>`. Before replacing, audit every place that receives and uses the result: direct mutating calls, helper methods that may mutate the list, external APIs expecting editability, and sorting or removal operations. If any consumer requires a mutable list, explicitly create an `ArrayList`.
 
-## 1. Khác biệt hợp đồng trước khi thay thế
+## 1. Contract differences before replacing
 
-Ví dụ dùng collector:
+Example using a collector:
 
 ```java
 import java.util.List;
@@ -17,7 +17,7 @@ List<String> names = List.of("An", "Bình", "Chi").stream()
     .collect(Collectors.toList());
 ```
 
-Ví dụ dùng `Stream.toList()`:
+Example using `Stream.toList()`:
 
 ```java
 import java.util.List;
@@ -27,22 +27,22 @@ List<String> names = List.of("An", "Bình", "Chi").stream()
     .toList();
 ```
 
-Cả hai biểu thức đều có kiểu khai báo `List<String>`, nhưng hợp đồng khác nhau:
+Both expressions have the declared type `List<String>`, yet their contracts differ:
 
-| Tiêu chí | `collect(Collectors.toList())` | `toList()` |
+| Criterion | `collect(Collectors.toList())` | `toList()` |
 | --- | --- | --- |
-| Có từ phiên bản | Java 8 | Java 16 |
-| Kiểu trả về | `List<T>` | `List<T>` |
-| Mutability | Không được API bảo đảm | Unmodifiable theo hợp đồng |
-| Lớp triển khai | Không được API bảo đảm | Không được API bảo đảm |
-| Gọi mutator | Không được giả định sẽ thành công | Ném `UnsupportedOperationException` |
-| Mục đích phù hợp | Thu thập khi chỉ cần hợp đồng `List` chung | Thu thập kết quả để đọc, không cần sửa cấu trúc |
+| Available since | Java 8 | Java 16 |
+| Return type | `List<T>` | `List<T>` |
+| Mutability | Not guaranteed by the API | Unmodifiable by contract |
+| Implementation class | Not guaranteed by the API | Not guaranteed by the API |
+| Calling mutators | Must not assume success | Throws `UnsupportedOperationException` |
+| Appropriate purpose | Collecting when only the general `List` contract is needed | Collecting results for reading without structural edits |
 
-Một số JDK thường triển khai `Collectors.toList()` bằng `ArrayList`, nhưng đó là chi tiết implementation. Nếu chương trình đang dựa vào hành vi đó để sửa danh sách, cần chuyển sang API có hợp đồng mutable rõ ràng trước khi refactor.
+Some JDKs commonly implement `Collectors.toList()` using `ArrayList`, but that is an implementation detail. If the program relies on that behavior to mutate the list, switch to an API with an explicit mutable contract before refactoring.
 
-## 2. Vì sao thay trực tiếp có thể gây lỗi lúc chạy?
+## 2. Why can a direct replacement cause runtime errors?
 
-Đoạn mã cũ có thể đang sửa danh sách sau khi thu thập:
+Old code may be mutating the list after collection:
 
 ```java
 import java.util.List;
@@ -55,7 +55,7 @@ names.add("Dung");
 names.sort(String::compareTo);
 ```
 
-Nếu chỉ đổi terminal operation:
+If you only change the terminal operation:
 
 ```java
 import java.util.List;
@@ -65,23 +65,23 @@ List<String> names = List.of("An", "Bình", "Chi").stream().toList();
 names.add("Dung"); // UnsupportedOperationException
 ```
 
-Mã vẫn có thể biên dịch vì kiểu tĩnh vẫn là `List<String>`. Lỗi chỉ xuất hiện khi chạy tới mutator. Điều này khiến thay đổi có thể vượt qua compile nhưng làm hỏng một luồng nghiệp vụ ít được kiểm thử.
+The code can still compile because the static type remains `List<String>`. The failure only surfaces at runtime when execution reaches the mutator. This allows a change to pass compilation yet break an under-tested business flow.
 
-Các mutator cần tìm gồm:
+Mutators to search for include:
 
-- `add()`, `addAll()` để thêm phần tử.
-- `remove()`, `removeAll()`, `retainAll()`, `removeIf()` để xóa phần tử.
-- `set()` để thay thế phần tử tại vị trí.
-- `clear()` để xóa toàn bộ danh sách.
-- `sort()` và `replaceAll()` để thay đổi nội dung hoặc thứ tự.
-- `Iterator.remove()`, `ListIterator.add()`, `ListIterator.set()` để sửa qua iterator.
-- Mutator trên `subList()` hoặc view được tạo từ danh sách.
+- `add()`, `addAll()` to add elements.
+- `remove()`, `removeAll()`, `retainAll()`, `removeIf()` to remove elements.
+- `set()` to replace an element at a position.
+- `clear()` to empty the entire list.
+- `sort()` and `replaceAll()` to change contents or order.
+- `Iterator.remove()`, `ListIterator.add()`, `ListIterator.set()` to mutate via an iterator.
+- Mutators on `subList()` or views created from the list.
 
-Hãy tìm cả lời gọi gián tiếp. Một phương thức nhận `List<T>` có thể gọi `sort()`, `removeIf()` hoặc `add()` bên trong dù chữ ký của nó không thể hiện mutability.
+Search for indirect calls as well. A method accepting `List<T>` might invoke `sort()`, `removeIf()`, or `add()` internally even though its signature does not express mutability.
 
-## 3. Rà soát mọi consumer, không chỉ dòng tạo stream
+## 3. Audit all consumers, not just the line creating the stream
 
-Việc kiểm tra cần theo luồng dữ liệu từ nơi tạo list tới tất cả nơi sử dụng. Ví dụ:
+The audit must trace the data flow from list creation to every usage site. Example:
 
 ```java
 import java.util.List;
@@ -99,27 +99,27 @@ class NameWorkflow {
     }
 
     private static void printNames(List<String> names) {
-        names.forEach(System.out::println); // Chỉ đọc
+        names.forEach(System.out::println); // Read-only
     }
 
     private static void normalizeInPlace(List<String> names) {
-        names.replaceAll(String::toUpperCase); // Sửa list
+        names.replaceAll(String::toUpperCase); // Mutates the list
     }
 
     private static void saveNames(List<String> names) {
-        System.out.println("Số tên: " + names.size()); // Chỉ đọc
+        System.out.println("Name count: " + names.size()); // Read-only
     }
 }
 ```
 
-Trong ví dụ này, `printNames()` và `saveNames()` chỉ đọc. `normalizeInPlace()` sửa từng phần tử qua `replaceAll()`, nên kết quả phải mutable nếu vẫn giữ thiết kế hiện tại.
+In this example, `printNames()` and `saveNames()` are read-only. `normalizeInPlace()` modifies each element via `replaceAll()`, so the result must be mutable if the current design is kept.
 
-Sau khi rà soát, có hai hướng:
+After auditing, there are two directions:
 
-1. Giữ `normalizeInPlace()` và thu thập vào `ArrayList`.
-2. Chuyển `normalizeInPlace()` thành một bước biến đổi trong pipeline trước `toList()`, nếu nghiệp vụ cho phép.
+1. Keep `normalizeInPlace()` and collect into an `ArrayList`.
+2. Move `normalizeInPlace()` into a transformation step in the pipeline before `toList()`, if business logic permits.
 
-Ví dụ hướng thứ hai:
+Example of the second direction:
 
 ```java
 import java.util.List;
@@ -134,11 +134,11 @@ class NameWorkflowWithPipeline {
 }
 ```
 
-Khi mọi bước biến đổi được thực hiện trước terminal operation và các consumer sau đó chỉ đọc, `toList()` là lựa chọn phù hợp.
+When all transformations happen before the terminal operation and downstream consumers only read, `toList()` is the right choice.
 
-## 4. Kiểm tra phương thức trợ giúp và API bên ngoài
+## 4. Check helper methods and external APIs
 
-Không phải mọi nơi sửa list đều nằm cạnh dòng `toList()`. Danh sách có thể được truyền qua nhiều lớp:
+Not every place that mutates a list sits next to the `toList()` line. A list can pass through several layers:
 
 ```java
 import java.util.List;
@@ -146,7 +146,7 @@ import java.util.List;
 class DisplayExample {
     static void prepareForDisplay(List<String> names) {
         names.sort(String.CASE_INSENSITIVE_ORDER);
-        names.add("(kết thúc)");
+        names.add("(end)");
     }
 
     static void run() {
@@ -157,19 +157,19 @@ class DisplayExample {
 }
 ```
 
-Chữ ký `prepareForDisplay(List<String>)` không nói rằng phương thức chỉ đọc. Hãy đọc implementation hoặc tài liệu hợp đồng của phương thức. Quy tắc tương tự áp dụng cho:
+The signature `prepareForDisplay(List<String>)` does not state that the method is read-only. Read its implementation or API contract documentation. The same rule applies to:
 
-- Thư viện bên thứ ba nhận list và sắp xếp hoặc chuẩn hóa trực tiếp.
-- Framework binding hoặc serializer có thể bổ sung phần tử vào collection được truyền.
-- Constructor lưu list và sau đó sửa list đó.
-- Callback hoặc listener nhận list và được phép chỉnh sửa.
-- Code lưu list vào field mutable rồi cập nhật tại thời điểm khác.
+- Third-party libraries that receive a list and sort or normalize it in place.
+- Binding frameworks or serializers that may append elements to a passed collection.
+- Constructors that store a list and later mutate it.
+- Callbacks or listeners that receive a list and are allowed to edit it.
+- Code that stores a list in a mutable field and updates it at another time.
 
-Nếu không kiểm soát được implementation bên ngoài, hãy kiểm tra tài liệu API. Nếu hợp đồng yêu cầu collection mutable, truyền một bản sao mutable thay vì truyền kết quả unmodifiable.
+If you do not control an external implementation, check its API documentation. If the contract requires a mutable collection, pass a mutable copy rather than passing an unmodifiable result.
 
-## 5. Chọn `toList()` khi kết quả chỉ cần đọc
+## 5. Choose `toList()` when the result only needs to be read
 
-Nếu toàn bộ consumer chỉ duyệt, truy vấn hoặc hiển thị kết quả, có thể thay bằng `toList()`:
+If every consumer only iterates, queries, or displays the result, you can replace with `toList()`:
 
 ```java
 import java.util.List;
@@ -185,9 +185,9 @@ class ReadOnlyNameService {
 }
 ```
 
-Các thao tác đọc như `get()`, `size()`, `contains()`, duyệt bằng `forEach()` hoặc tạo stream tiếp theo vẫn dùng bình thường. Danh sách không sửa đổi được giúp thể hiện rõ rằng consumer không được thay đổi cấu trúc kết quả.
+Read operations like `get()`, `size()`, `contains()`, iterating with `forEach()`, or creating subsequent streams still work normally. An unmodifiable list clearly signals that consumers must not alter the result structure.
 
-Ví dụ caller chỉ đọc:
+Example of a read-only caller:
 
 ```java
 import java.util.List;
@@ -197,16 +197,16 @@ class ReadOnlyNameClient {
         List<String> names = ReadOnlyNameService.findNormalizedNames(source);
         names.forEach(System.out::println);
         boolean hasAn = names.contains("AN");
-        System.out.println("Có AN: " + hasAn);
+        System.out.println("Has AN: " + hasAn);
     }
 }
 ```
 
-Khi thiết kế phương thức trả về list chỉ đọc, hãy ghi rõ trong Javadoc rằng danh sách không sửa đổi được. Kiểu `List<T>` riêng nó không biểu đạt mutability.
+When designing a method returning a read-only list, document in Javadoc that the list is unmodifiable. The `List<T>` type alone does not express mutability.
 
-## 6. Giữ mutable bằng `Collectors.toCollection(ArrayList::new)`
+## 6. Preserve mutability with `Collectors.toCollection(ArrayList::new)`
 
-Nếu consumer thực sự cần thêm, xóa, thay thế hoặc sắp xếp sau khi thu thập, hãy chỉ định `ArrayList`:
+If a consumer genuinely needs to add, remove, replace, or sort after collecting, specify `ArrayList`:
 
 ```java
 import java.util.ArrayList;
@@ -228,9 +228,9 @@ class EditableNameService {
 }
 ```
 
-`Collectors.toCollection(ArrayList::new)` cam kết collection đích là `ArrayList`, có các hành vi mutable được `ArrayList` công bố. Đây là lựa chọn đúng khi mutability là một phần yêu cầu của chương trình.
+`Collectors.toCollection(ArrayList::new)` guarantees the target collection is an `ArrayList`, with the mutable behaviors published by `ArrayList`. This is the right choice when mutability is part of the program's requirements.
 
-Nếu đã có kết quả từ `toList()` và chỉ tại một bước sau mới cần chỉnh sửa, tạo bản sao:
+If you already have a result from `toList()` and only at a later step need to edit it, create a copy:
 
 ```java
 import java.util.ArrayList;
@@ -247,13 +247,13 @@ class EditableCopyExample {
 }
 ```
 
-Chọn cách thu thập trực tiếp vào `ArrayList` nếu biết trước kết quả cần mutable. Chọn copy constructor nếu đã có một list và cần tạo một bản làm việc riêng. Đây là bản sao nông; các object mutable bên trong vẫn có thể được chia sẻ.
+Choose direct collection into `ArrayList` if you know upfront the result needs to be mutable. Choose the copy constructor if you already have a list and need a separate working copy. This is a shallow copy; mutable objects inside can still be shared.
 
-## 7. Chuyển thao tác sửa list vào pipeline khi phù hợp
+## 7. Move list mutations into the pipeline when appropriate
 
-Một số đoạn mã sửa list sau khi thu thập chỉ nhằm biến đổi dữ liệu. Nếu có thể diễn đạt cùng logic bằng intermediate operation, pipeline thường rõ ràng hơn và không cần list mutable ở giữa.
+Some post-collection list mutations only serve to transform data. If the same logic can be expressed with intermediate operations, the pipeline is often clearer and avoids an intermediate mutable list.
 
-Trước:
+Before:
 
 ```java
 import java.util.ArrayList;
@@ -273,7 +273,7 @@ class NormalizeNames {
 }
 ```
 
-Sau:
+After:
 
 ```java
 import java.util.List;
@@ -289,11 +289,11 @@ class NormalizeNamesWithStream {
 }
 ```
 
-Pipeline sau thể hiện rõ thứ tự biến đổi: chuẩn hóa, lọc, sắp xếp, rồi thu kết quả không sửa đổi được. Chỉ chuyển đổi theo cách này khi các bước có cùng semantics với logic cũ; nếu thao tác sửa list phụ thuộc trạng thái hoặc cần phối hợp với dữ liệu khác, hãy giữ collection mutable và kiểm tra tính tương đương trước khi refactor.
+The second pipeline clearly shows the transformation sequence: normalize, filter, sort, then collect an unmodifiable result. Only refactor this way when the steps have identical semantics to the old logic; if list edits depend on state or require coordination with other data, keep a mutable collection and verify equivalence before refactoring.
 
-## 8. Kiểm tra khác biệt suy luận generic khi thay terminal operation
+## 8. Check generic inference differences when replacing the terminal operation
 
-Ngoài mutability, `toList()` và `collect(Collectors.toList())` có khác biệt về suy luận kiểu trong một số ngữ cảnh. `Stream.toList()` trả `List<T>` theo đúng kiểu phần tử của stream receiver. Generic method `collect()` có thể suy luận kiểu kết quả theo target type.
+Beyond mutability, `toList()` and `collect(Collectors.toList())` differ in type inference in certain contexts. `Stream.toList()` returns `List<T>` matching the exact element type of the receiver stream. The generic method `collect()` can infer its result type from the target type.
 
 ```java
 import java.util.List;
@@ -305,12 +305,12 @@ class Dog extends Animal {}
 class GenericMigrationExample {
     static List<Animal> collectAnimals(List<Dog> dogs) {
         return dogs.stream()
-            .collect(Collectors.toList()); // Có thể biên dịch nhờ target type inference
+            .collect(Collectors.toList()); // Compiles thanks to target type inference
     }
 }
 ```
 
-Thay bằng:
+Replaced with:
 
 ```java
 import java.util.List;
@@ -321,12 +321,12 @@ class Dog extends Animal {}
 class GenericMigrationExample {
     static List<Animal> collectAnimals(List<Dog> dogs) {
         return dogs.stream().toList();
-        // Lỗi biên dịch: List<Dog> không phải List<Animal>
+        // Compile error: List<Dog> is not List<Animal>
     }
 }
 ```
 
-Generic `List<T>` có tính bất biến về tham số kiểu. Nếu cần `List<Animal>`, hãy chuyển kiểu phần tử của stream trước khi thu thập:
+Generic `List<T>` is invariant in its type parameter. If `List<Animal>` is needed, convert the stream's element type before collecting:
 
 ```java
 import java.util.List;
@@ -343,18 +343,18 @@ class GenericMigrationExample {
 }
 ```
 
-Hoặc dùng `List<? extends Animal>` nếu caller chỉ cần đọc các subtype. Khi thay collector bằng `toList()`, hãy biên dịch lại để phát hiện các trường hợp target type inference thay đổi.
+Or use `List<? extends Animal>` if callers only need to read subtypes. When replacing a collector with `toList()`, recompile to catch cases where target type inference changes.
 
-## 9. Kiểm tra chính sách null và thứ tự dữ liệu
+## 9. Check null policy and data ordering
 
-Đừng giả định hai API hoàn toàn giống nhau ngoài mutability. Khi refactor, cần xác định rõ dữ liệu đầu vào có thể chứa null không và pipeline có encounter order hay không.
+Do not assume the two APIs are identical apart from mutability. When refactoring, clearly verify whether input data may contain null and whether the pipeline has an encounter order.
 
-- `Stream.toList()` giữ các phần tử null mà stream phát ra; danh sách vẫn unmodifiable.
-- `Collectors.toUnmodifiableList()` từ chối null bằng `NullPointerException`.
-- `Collectors.toList()` không cam kết mutability hoặc lớp triển khai cụ thể; nếu code dựa vào hành vi null của implementation hiện tại, hãy xác định chính sách null rõ ràng.
-- Với stream có encounter order, `toList()` giữ encounter order. Nếu pipeline gọi `unordered()` hoặc nguồn không có thứ tự, không nên kiểm thử một thứ tự cố định.
+- `Stream.toList()` retains null elements emitted by the stream; the list remains unmodifiable.
+- `Collectors.toUnmodifiableList()` rejects null with `NullPointerException`.
+- `Collectors.toList()` does not promise mutability or a specific implementation class; if code depends on the null behavior of the current implementation, define the null policy explicitly.
+- For ordered streams, `toList()` preserves encounter order. If the pipeline calls `unordered()` or the source is unordered, do not test for a fixed order.
 
-Ví dụ nếu muốn loại null trước khi thu thập:
+Example if you want to drop nulls before collecting:
 
 ```java
 import java.util.List;
@@ -370,31 +370,31 @@ class NullSafeNames {
 }
 ```
 
-Nếu muốn từ chối null, hãy xác thực rõ bằng `Objects.requireNonNull()` hoặc dùng collector có hợp đồng từ chối null. Không lọc null nếu null mang ý nghĩa nghiệp vụ cần giữ lại.
+If you want to reject null, validate explicitly with `Objects.requireNonNull()` or use a collector whose contract rejects null. Do not filter out null if null carries business meaning that must be kept.
 
-## 10. Kiểm tra phiên bản Java mục tiêu
+## 10. Check the target Java version
 
-`Stream.toList()` được bổ sung trong Java 16. Dự án phải biên dịch và chạy trên runtime có API này. Nếu sản phẩm vẫn hỗ trợ Java 8 đến Java 15, thay bằng `toList()` sẽ không tương thích với baseline đó.
+`Stream.toList()` was added in Java 16. The project must compile and run on a runtime that includes this API. If the product still supports Java 8 through Java 15, replacing with `toList()` will be incompatible with that baseline.
 
-Hãy kiểm tra:
+Check:
 
-- Phiên bản JDK dùng để biên dịch.
-- `--release` hoặc toolchain được cấu hình trong build.
-- Phiên bản Java tối thiểu mà ứng dụng cam kết hỗ trợ khi chạy.
-- Các module hoặc thư viện dùng chung có phải tương thích với baseline thấp hơn không.
+- The JDK version used to compile.
+- `--release` or toolchain configured in the build.
+- The minimum Java version the application commits to supporting at runtime.
+- Whether shared modules or libraries must remain compatible with a lower baseline.
 
-Ví dụ, mã dùng `Stream.toList()` không thể biên dịch với `javac --release 15`, vì API này chưa tồn tại trong Java 15. Nếu baseline là Java 16 trở lên, có thể dùng API này sau khi hoàn tất kiểm tra consumer.
+For instance, code using `Stream.toList()` cannot compile with `javac --release 15`, because this API did not exist in Java 15. If the baseline is Java 16 or later, you can adopt this API after finishing the consumer audit.
 
-## 11. Cập nhật test theo hợp đồng mới
+## 11. Update tests to match the new contract
 
-Khi thay `collect(Collectors.toList())` bằng `toList()`, các test cũ có thể đang ngầm giả định kết quả mutable. Hãy xem lại mục đích của từng test:
+When replacing `collect(Collectors.toList())` with `toList()`, old tests may implicitly assume a mutable result. Review the intent of each test:
 
-- Nếu phương thức cam kết trả danh sách chỉ đọc, kiểm tra nội dung và xác nhận mutator ném `UnsupportedOperationException`.
-- Nếu phương thức cam kết trả danh sách mutable, kiểm tra rằng caller có thể thực hiện thao tác được tài liệu hóa và giữ cách tạo collection mutable.
-- Không kiểm tra tên lớp triển khai nội bộ như `ArrayList` nếu hợp đồng không yêu cầu lớp đó.
-- Kiểm tra cả đường chạy truyền list cho helper hoặc thư viện có sửa dữ liệu.
+- If the method promises a read-only list, verify contents and confirm mutators throw `UnsupportedOperationException`.
+- If the method promises a mutable list, verify callers can perform the documented operations and keep mutable collection creation.
+- Do not assert internal implementation class names like `ArrayList` unless the contract requires that class.
+- Test paths that pass the list to helpers or libraries that mutate data as well.
 
-Ví dụ JUnit 5 cho kết quả chỉ đọc:
+JUnit 5 example for a read-only result:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -415,43 +415,43 @@ class ReadOnlyNamesTest {
 }
 ```
 
-Nếu test nghiệp vụ cần sửa list, hãy test implementation mutable đã chọn thay vì mong `toList()` cho phép sửa.
+If business tests require mutating the list, test the chosen mutable implementation rather than expecting `toList()` to permit edits.
 
-## 12. Quy trình migration thực tế
+## 12. Practical migration process
 
-1. **Xác nhận baseline Java:** bảo đảm mọi môi trường build và runtime hỗ trợ Java 16 trở lên.
-2. **Tìm tất cả nơi tạo kết quả:** xác định các pipeline đang dùng `collect(Collectors.toList())`.
-3. **Theo dấu consumer:** kiểm tra mutator trực tiếp, helper, API bên ngoài, field được lưu và callback.
-4. **Phân loại hợp đồng:** chỉ đọc, mutable, hoặc cần một loại collection cụ thể.
-5. **Chọn cách thay:** dùng `toList()` cho kết quả chỉ đọc; dùng `toCollection(ArrayList::new)` hoặc copy constructor cho mutable.
-6. **Kiểm tra kiểu generic và null:** biên dịch lại, rà soát target type inference, chính sách null và encounter order.
-7. **Cập nhật test:** xác minh nội dung, mutability và các consumer quan trọng.
-8. **Rà soát import:** bỏ `Collectors` nếu không còn dùng; giữ import nếu vẫn cần collector khác.
+1. **Confirm Java baseline:** ensure all build and runtime environments support Java 16 or later.
+2. **Locate all result-creation sites:** identify pipelines using `collect(Collectors.toList())`.
+3. **Trace consumers:** check direct mutators, helpers, external APIs, stored fields, and callbacks.
+4. **Classify contracts:** read-only, mutable, or requiring a specific collection type.
+5. **Choose the replacement:** use `toList()` for read-only results; use `toCollection(ArrayList::new)` or the copy constructor for mutable ones.
+6. **Check generics and null handling:** recompile, review target type inference, null policy, and encounter order.
+7. **Update tests:** verify contents, mutability, and critical consumers.
+8. **Review imports:** remove `Collectors` if unused; keep the import if other collectors are still needed.
 
-| Nhu cầu sau khi thu thập | Lựa chọn |
+| Post-collection need | Choice |
 | --- | --- |
-| Chỉ đọc, duyệt hoặc trả snapshot | `stream.toList()` |
-| Thêm, xóa, thay thế hoặc sắp xếp sau khi thu thập | `collect(Collectors.toCollection(ArrayList::new))` |
-| Đã có kết quả và cần bản làm việc mutable | `new ArrayList<>(result)` |
-| Cần collection implementation khác | `collect(Collectors.toCollection(factory))` |
-| Cần chạy trên Java trước 16 | Giữ API tương thích với baseline, chẳng hạn collector phù hợp |
+| Read-only, iterate, or return a snapshot | `stream.toList()` |
+| Add, remove, replace, or sort after collecting | `collect(Collectors.toCollection(ArrayList::new))` |
+| Already have a result and need a mutable working copy | `new ArrayList<>(result)` |
+| Need another collection implementation | `collect(Collectors.toCollection(factory))` |
+| Need to run on Java prior to 16 | Keep a baseline-compatible API, such as an appropriate collector |
 
-## 13. Những điểm cần nhớ
+## 13. Key takeaways
 
-- `toList()` không phải thay thế tương đương về mutability cho `collect(Collectors.toList())`.
-- Mã có thể biên dịch nhưng ném `UnsupportedOperationException` tại vị trí sửa list lúc chạy.
-- Theo dấu tất cả consumer, kể cả helper và thư viện bên ngoài, trước khi thay terminal operation.
-- Nếu chỉ đọc, `toList()` thể hiện hợp đồng unmodifiable rõ ràng.
-- Nếu cần mutable, chỉ định `ArrayList` bằng `Collectors.toCollection(ArrayList::new)` hoặc tạo bản sao.
-- Kiểm tra generic target type inference, null policy, encounter order và Java baseline.
-- Cập nhật test theo hợp đồng mà phương thức thực sự công bố.
+- `toList()` is not a mutability-equivalent replacement for `collect(Collectors.toList())`.
+- Code may compile yet throw `UnsupportedOperationException` at the list-mutation site at runtime.
+- Trace every consumer, including helpers and external libraries, before replacing the terminal operation.
+- If read-only, `toList()` expresses a clear unmodifiable contract.
+- If mutability is needed, specify `ArrayList` via `Collectors.toCollection(ArrayList::new)` or create a copy.
+- Verify generic target type inference, null policy, encounter order, and Java baseline.
+- Update tests to match the contract the method actually advertises.
 
-Hãy quyết định theo cách kết quả được sử dụng sau khi thu thập. Chỉ thay bằng `toList()` khi mọi consumer đều phù hợp với danh sách unmodifiable. Nếu có bất kỳ nơi nào cần sửa, hãy giữ một collection mutable có hợp đồng rõ ràng hoặc chuyển thao tác biến đổi vào pipeline trước khi thu thập.
+Decide based on how the result is used after collection. Only replace with `toList()` when all consumers are compatible with an unmodifiable list. If any site needs mutation, preserve a mutable collection with a clear contract or move transformations into the pipeline before collecting.
 
-## Tài liệu tham khảo
+## References
 
 - [Stream.toList() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html#toList())
 - [Stream.toList() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html#toList())
-- [Collectors.toList() và toCollection() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
+- [Collectors.toList() and toCollection() – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
 - [ArrayList – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayList.html)
 - [Java Language Specification, §4.10 – Subtyping](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-4.html#jls-4.10)

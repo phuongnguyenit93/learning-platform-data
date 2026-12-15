@@ -1,22 +1,22 @@
-# Biểu thức chính quy và cụm ký tự grapheme
+# Regular Expressions and Grapheme Clusters
 
-Khi xử lý văn bản Unicode, một vị trí mà Java nhìn thấy trong `String` không nhất thiết tương ứng với một ký tự mà người dùng nhìn thấy trên màn hình. Một emoji có thể gồm hai code point; một chữ có dấu có thể gồm chữ cái và dấu kết hợp; một emoji gia đình có thể gồm nhiều emoji nối bằng ký tự Zero Width Joiner. Vì vậy, regex kiểm tra nội dung và thuật toán cắt chuỗi phải phân biệt **UTF-16 code unit**, **Unicode code point** và **extended grapheme cluster**.
+When processing Unicode text, a position that Java sees in a `String` does not necessarily correspond to a character that a user sees on the screen. An emoji can consist of two code points; an accented letter can consist of a base letter and a combining mark; a family emoji can consist of multiple emoji joined by a Zero Width Joiner character. Therefore, regexes that validate content and string-slicing algorithms must distinguish between **UTF-16 code units**, **Unicode code points**, and **extended grapheme clusters**.
 
-Java cung cấp hai công cụ trực tiếp để làm việc ở mức grapheme: `\X` trong `java.util.regex.Pattern` khớp một extended grapheme cluster, còn `\b{g}` khớp ranh giới giữa các cluster. `BreakIterator.getCharacterInstance()` cũng cung cấp ranh giới ký tự theo quy tắc Extended Grapheme Cluster của Unicode. Đây là API chuẩn, ổn định; không phải preview hoặc incubator trong JDK 26.
+Java provides two direct tools for working at the grapheme level: `\X` in `java.util.regex.Pattern` matches an extended grapheme cluster, and `\b{g}` matches a boundary between clusters. `BreakIterator.getCharacterInstance()` also provides character boundaries according to Unicode's Extended Grapheme Cluster rules. These are standard, stable APIs; they are not preview or incubator features in JDK 26.
 
-## 1. Ba mức đơn vị của văn bản Unicode
+## 1. Three Unit Levels of Unicode Text
 
-Java biểu diễn `String` bằng UTF-16. Cần phân biệt ba khái niệm:
+Java represents `String` in UTF-16. Three concepts must be distinguished:
 
-| Đơn vị | Ý nghĩa | API Java thường dùng |
+| Unit | Meaning | Common Java API |
 |---|---|---|
-| UTF-16 code unit | Một giá trị `char` 16 bit trong chuỗi | `String.length()`, `charAt()`, `substring()` |
-| Unicode code point | Một giá trị Unicode từ U+0000 đến U+10FFFF | `codePointAt()`, `codePoints()`, `codePointCount()` |
-| Extended grapheme cluster | Một đơn vị văn bản gần với thứ người dùng cảm nhận là một ký tự | Regex `\X`, `BreakIterator.getCharacterInstance()` |
+| UTF-16 code unit | A 16-bit `char` value in the string | `String.length()`, `charAt()`, `substring()` |
+| Unicode code point | A Unicode value from U+0000 to U+10FFFF | `codePointAt()`, `codePoints()`, `codePointCount()` |
+| Extended grapheme cluster | A text unit close to what a user perceives as a single character | Regex `\X`, `BreakIterator.getCharacterInstance()` |
 
-Với ký tự thuộc Basic Multilingual Plane (BMP), một code point thường chiếm một code unit. Ký tự bổ sung (*supplementary character*) nằm ngoài BMP cần một cặp surrogate gồm hai code unit. Một grapheme cluster có thể chứa một hoặc nhiều code point; mỗi code point lại có thể chiếm một hoặc hai code unit.
+For characters in the Basic Multilingual Plane (BMP), one code point usually takes one code unit. Supplementary characters outside the BMP require a surrogate pair consisting of two code units. An extended grapheme cluster can contain one or more code points; each code point can in turn take one or two code units.
 
-Ví dụ:
+For example:
 
 ```java
 String text = "A😀e\u0301";
@@ -25,26 +25,26 @@ System.out.println(text.length());
 System.out.println(text.codePointCount(0, text.length()));
 ```
 
-Chuỗi trên có 5 UTF-16 code unit: `A` chiếm 1, emoji `😀` chiếm 2, `e` chiếm 1 và dấu sắc kết hợp U+0301 chiếm 1. Nó có 4 code point, nhưng người dùng thường nhìn thấy 3 grapheme cluster: `A`, `😀` và `é`.
+The string above has 5 UTF-16 code units: `A` takes 1, the emoji `😀` takes 2, `e` takes 1, and the combining acute accent U+0301 takes 1. It has 4 code points, yet users usually see 3 grapheme clusters: `A`, `😀`, and `é`.
 
-`charAt(index)` trả về một code unit, không bảo đảm là một Unicode code point hoàn chỉnh. Khi cần duyệt code point, dùng `codePoints()` hoặc `codePointAt()`; khi cần đếm hoặc cắt theo ký tự người dùng nhìn thấy, dùng grapheme segmentation.
+`charAt(index)` returns a code unit, with no guarantee of being a complete Unicode code point. When you need to iterate code points, use `codePoints()` or `codePointAt()`; when you need to count or slice by user-perceived characters, use grapheme segmentation.
 
-## 2. Grapheme cluster là gì?
+## 2. What Is a Grapheme Cluster?
 
-Unicode Standard Annex #29 định nghĩa các quy tắc ranh giới grapheme. Một extended grapheme cluster (EGC) là một chuỗi code point được xử lý như một đơn vị trong nhiều thao tác văn bản, chẳng hạn di chuyển con trỏ hoặc xóa một ký tự. Những ví dụ thường gặp:
+Unicode Standard Annex #29 defines grapheme boundary rules. An extended grapheme cluster (EGC) is a sequence of code points treated as a single unit in many text operations, such as moving a cursor or deleting a character. Common examples include:
 
-- **Chữ và dấu kết hợp:** `e` + U+0301 COMBINING ACUTE ACCENT tạo thành một grapheme `é`.
-- **Ký tự ngoài BMP:** emoji `😀` là một code point nhưng chiếm hai UTF-16 code unit.
-- **Emoji có màu da:** `👍🏽` gồm emoji cơ sở và emoji modifier.
-- **Emoji nối bằng ZWJ:** `👩‍💻` gồm nhiều code point được nối bằng U+200D ZERO WIDTH JOINER.
-- **Cờ quốc gia:** `🇻🇳` gồm hai Regional Indicator code point nhưng được nhóm thành một grapheme.
-- **Chữ Hangul:** một âm tiết có thể được biểu diễn bằng một code point hoặc chuỗi Jamo kết hợp.
+- **Letter and combining mark:** `e` + U+0301 COMBINING ACUTE ACCENT forms one grapheme `é`.
+- **Characters outside the BMP:** emoji `😀` is one code point yet occupies two UTF-16 code units.
+- **Emoji with skin tone:** `👍🏽` consists of a base emoji and an emoji modifier.
+- **Emoji joined with ZWJ:** `👩‍💻` consists of multiple code points joined by U+200D ZERO WIDTH JOINER.
+- **Country flag:** `🇻🇳` consists of two Regional Indicator code points grouped into one grapheme.
+- **Hangul characters:** a syllable can be represented by a single code point or a sequence of combining Jamo.
 
-Grapheme cluster là đơn vị gần với ký tự mà người dùng cảm nhận, không phải cam kết một glyph duy nhất trong mọi font. Quy tắc EGC cũng không phải thuật toán phân đoạn từ, câu, ngữ pháp hay đo độ rộng hiển thị. Một cụm có thể chiếm một, hai hoặc nhiều cột hiển thị tùy nội dung và môi trường.
+A grapheme cluster is a unit close to a user-perceived character, not a guarantee of a single glyph in every font. EGC rules are also not word, sentence, grammatical segmentation, or display width measurement algorithms. A cluster can occupy one, two, or more display columns depending on content and environment.
 
-## 3. Regex `\X`: khớp một grapheme cluster
+## 3. Regex `\X`: Matching One Grapheme Cluster
 
-Trong Java regex, `\X` khớp một Unicode extended grapheme cluster. Vì regex được viết bên trong Java string literal, phải nhân đôi dấu gạch chéo ngược:
+In Java regex, `\X` matches a Unicode extended grapheme cluster. Because regexes are written inside Java string literals, the backslash must be doubled:
 
 ```java
 import java.util.regex.Matcher;
@@ -60,9 +60,9 @@ while (matcher.find()) {
 }
 ```
 
-Matcher tìm lần lượt các cluster trong chuỗi. Với ví dụ trên, các kết quả là `é`, `👩‍💻`, `🇻🇳` và `👍🏽`. Mỗi kết quả có thể chứa nhiều code point và nhiều UTF-16 code unit.
+The matcher finds each cluster in the string sequentially. For the example above, the results are `é`, `👩‍💻`, `🇻🇳`, and `👍🏽`. Each result can contain multiple code points and multiple UTF-16 code units.
 
-Có thể gom các cluster thành list:
+You can collect the clusters into a list:
 
 ```java
 import java.util.ArrayList;
@@ -84,11 +84,11 @@ static List<String> graphemes(String text) {
 }
 ```
 
-`Pattern` là immutable và có thể chia sẻ giữa nhiều thread. `Matcher` giữ trạng thái của một lần duyệt nên không chia sẻ cùng một matcher giữa các thread đồng thời; tạo matcher mới cho từng chuỗi hoặc từng thao tác.
+`Pattern` is immutable and can be shared across threads. `Matcher` holds the state of a single scan, so do not share the same matcher concurrently across threads; create a new matcher for each string or operation.
 
-### 3.1. Đếm grapheme cluster
+### 3.1. Counting grapheme clusters
 
-Nếu cần đếm số ký tự mà người dùng nhìn thấy gần đúng theo EGC, đếm số lần `\X` khớp:
+If you need an approximate count of user-perceived characters using EGC, count the number of `\X` matches:
 
 ```java
 static int graphemeCount(String text) {
@@ -103,11 +103,11 @@ static int graphemeCount(String text) {
 }
 ```
 
-Không thay bằng `text.length()` hoặc `text.codePointCount(0, text.length())`. Hai cách đó đếm các đơn vị thấp hơn grapheme. Ví dụ `e\u0301` có hai code point nhưng là một grapheme; `👩‍💻` có ba code point nhưng là một grapheme.
+Do not replace this with `text.length()` or `text.codePointCount(0, text.length())`. Those two approaches count lower-level units than graphemes. For example, `e\u0301` has two code points but is one grapheme; `👩‍💻` has three code points but is one grapheme.
 
-### 3.2. Cắt chuỗi theo grapheme
+### 3.2. Slicing a string by graphemes
 
-Có thể dùng `Matcher.start()` và `Matcher.end()` để lấy offset rồi cắt bằng `substring()`:
+You can use `Matcher.start()` and `Matcher.end()` to obtain offsets and then slice with `substring()`:
 
 ```java
 static List<String> splitByGrapheme(String text) {
@@ -122,11 +122,11 @@ static List<String> splitByGrapheme(String text) {
 }
 ```
 
-`Matcher.start()` và `end()` trả offset theo chỉ số của `CharSequence`, với `String` tức là UTF-16 code unit index. Vì vậy, các offset này dùng trực tiếp được với `substring()`. Không đổi chúng thành code point index trước khi cắt.
+`Matcher.start()` and `end()` return offsets in `CharSequence` index units, which for `String` means UTF-16 code unit indices. Therefore, these offsets can be used directly with `substring()`. Do not convert them into code point indices before slicing.
 
-## 4. `\b{g}`: tìm ranh giới grapheme cluster
+## 4. `\b{g}`: Finding Grapheme Cluster Boundaries
 
-`\b{g}` là một boundary matcher có độ rộng bằng zero: nó khớp tại vị trí nằm giữa hai grapheme cluster hoặc ở đầu/cuối chuỗi. Nó không lấy nội dung của cluster; muốn lấy nội dung thì dùng `\X`.
+`\b{g}` is a zero-width boundary matcher: it matches at a position between two grapheme clusters or at the start/end of the string. It does not consume the content of a cluster; to capture cluster content, use `\X`.
 
 ```java
 Pattern GRAPHEME_BOUNDARY = Pattern.compile("\\b{g}");
@@ -137,23 +137,23 @@ while (boundaries.find()) {
 }
 ```
 
-Các boundary hữu ích khi cần đánh dấu vị trí con trỏ, kiểm tra một offset có nằm giữa hai cluster hay không, hoặc xây dựng thao tác cắt văn bản. Vì matcher không tiêu thụ ký tự, `find()` tiếp tục tìm ranh giới kế tiếp theo cơ chế xử lý zero-length match của `Matcher`.
+Boundaries are useful when marking cursor positions, checking whether an offset lies between two clusters, or building text truncation operations. Because the matcher consumes no characters, `find()` advances to subsequent boundaries according to `Matcher`'s zero-length match handling.
 
-### 4.1. Phân biệt `\b` và `\b{g}`
+### 4.1. Distinguishing `\b` and `\b{g}`
 
-Hai biểu thức có mục đích khác nhau:
+The two expressions serve different purposes:
 
-| Regex | Ý nghĩa | Dùng cho |
+| Regex | Meaning | Use for |
 |---|---|---|
-| `\b` | Ranh giới từ, nơi word character tiếp giáp non-word character | Tìm token/từ theo định nghĩa word-character của regex |
-| `\b{g}` | Ranh giới extended grapheme cluster | Di chuyển/cắt theo ký tự người dùng cảm nhận |
-| `\X` | Khớp một extended grapheme cluster | Lấy từng cluster |
+| `\b` | Word boundary, where a word character is adjacent to a non-word character | Finding tokens/words per regex word-character definitions |
+| `\b{g}` | Extended grapheme cluster boundary | Moving/slicing by user-perceived characters |
+| `\X` | Matches one extended grapheme cluster | Extracting individual clusters |
 
-Không dùng `\b` để đếm ký tự hiển thị; không dùng `\b{g}` để phân đoạn từ. Nếu cần phân đoạn từ trong văn bản tự nhiên, hãy xem `BreakIterator.getWordInstance(locale)` hoặc một bộ phân đoạn ngôn ngữ phù hợp. `BreakIterator` mặc định được thiết kế cho văn bản tự nhiên, không phải tokenizer của ngôn ngữ lập trình.
+Do not use `\b` to count visible characters; do not use `\b{g}` for word segmentation. If you need word segmentation in natural text, look at `BreakIterator.getWordInstance(locale)` or an appropriate language segmenter. The default `BreakIterator` is designed for natural language text, not as a programming language tokenizer.
 
-## 5. Dùng BreakIterator để duyệt ký tự người dùng nhìn thấy
+## 5. Using BreakIterator to Iterate User-Perceived Characters
 
-`java.text.BreakIterator.getCharacterInstance()` trả về iterator tìm ranh giới ký tự. Yêu cầu triển khai mặc định của Java SE 26 quy định phân tích character boundary tuân theo Unicode Extended Grapheme Cluster breaks trong UAX #29.
+`java.text.BreakIterator.getCharacterInstance()` returns an iterator that finds character boundaries. The Java SE 26 default implementation specification requires character boundary analysis to follow Unicode Extended Grapheme Cluster breaks in UAX #29.
 
 ```java
 import java.text.BreakIterator;
@@ -178,35 +178,35 @@ static List<String> splitWithBreakIterator(String text) {
 }
 ```
 
-`BreakIterator` trả boundary dưới dạng chỉ số ký tự của `CharacterIterator`. Với `String`, các offset đó tương ứng UTF-16 index và có thể dùng trực tiếp với `substring()`. Một iterator có trạng thái vị trí hiện tại; không dùng chung một instance cho nhiều thao tác đồng thời. Tạo iterator cho từng lần xử lý hoặc từng thread.
+`BreakIterator` returns boundaries as character indices of `CharacterIterator`. For `String`, those offsets correspond to UTF-16 indices and can be passed directly to `substring()`. An iterator holds current position state; do not share one instance across concurrent operations. Create an iterator per operation or per thread.
 
-### 5.1. Chọn Pattern hay BreakIterator?
+### 5.1. Choosing Pattern or BreakIterator?
 
-| Nhu cầu | Công cụ phù hợp |
+| Requirement | Suitable tool |
 |---|---|
-| Đã dùng regex và cần lấy từng cluster | `Pattern.compile("\\X")` |
-| Cần kiểm tra ranh giới EGC bằng regex | `Pattern.compile("\\b{g}")` |
-| Duyệt ranh giới ký tự bằng API văn bản | `BreakIterator.getCharacterInstance(locale)` |
-| Duyệt từ trong văn bản tự nhiên | `BreakIterator.getWordInstance(locale)` |
-| Duyệt code point, không cần nhóm grapheme | `String.codePoints()` |
-| Tokenize cú pháp Java hoặc ngôn ngữ lập trình | Lexer/parser phù hợp, không dùng word BreakIterator |
+| Already using regex and need to extract each cluster | `Pattern.compile("\\X")` |
+| Need to test EGC boundaries in regex | `Pattern.compile("\\b{g}")` |
+| Iterating character boundaries via text API | `BreakIterator.getCharacterInstance(locale)` |
+| Iterating words in natural text | `BreakIterator.getWordInstance(locale)` |
+| Iterating code points without grapheme grouping | `String.codePoints()` |
+| Tokenizing Java or programming language syntax | An appropriate lexer/parser, not word BreakIterator |
 
-`BreakIterator.getCharacterInstance()` và `\X` đều dựa trên EGC nhưng đi qua API khác nhau. Nếu cần cùng một quy tắc cho nhiều runtime hoặc dịch vụ, hãy kiểm thử các chuỗi Unicode quan trọng trên từng JDK và nhà cung cấp locale service đang triển khai.
+`BreakIterator.getCharacterInstance()` and `\X` are both based on EGC, but go through different APIs. If you need identical rules across multiple runtimes or services, test key Unicode strings on each deployed JDK and locale service provider.
 
-## 6. Regex Unicode: chọn property thay vì giả định ASCII
+## 6. Unicode Regex: Choosing Properties Instead of ASCII Assumptions
 
-Các shorthand regex `\d`, `\s`, `\w` có chế độ mặc định tương thích ASCII. Nếu xử lý văn bản đa ngôn ngữ, cần hiểu rõ phạm vi của chúng hoặc dùng Unicode property trực tiếp.
+The regex shorthands `\d`, `\s`, and `\w` have an ASCII-compatible default mode. When processing multilingual text, understand their scope or use Unicode properties directly.
 
-| Regex | Ý nghĩa |
+| Regex | Meaning |
 |---|---|
-| `\p{L}` | Mọi ký tự thuộc category Letter |
-| `\p{M}` | Các combining mark: non-spacing, spacing-combining và enclosing mark |
-| `\p{Nd}` | Decimal digit |
-| `\p{IsAlphabetic}` | Ký tự có Unicode binary property Alphabetic |
-| `\p{IsLatin}` | Ký tự thuộc Latin script |
-| `\p{IsWhite_Space}` | Ký tự có Unicode property White_Space |
+| `\p{L}` | Any character in the Letter category |
+| `\p{M}` | Combining marks: non-spacing, spacing-combining, and enclosing marks |
+| `\p{Nd}` | Decimal digits |
+| `\p{IsAlphabetic}` | Characters with the Unicode Alphabetic binary property |
+| `\p{IsLatin}` | Characters belonging to the Latin script |
+| `\p{IsWhite_Space}` | Characters with the Unicode White_Space property |
 
-Ví dụ tìm các chuỗi chữ cái có thể chứa dấu kết hợp:
+Example of finding letter sequences that may contain combining marks:
 
 ```java
 Pattern lettersAndMarks = Pattern.compile("[\\p{L}\\p{M}]+");
@@ -217,20 +217,20 @@ while (matcher.find()) {
 }
 ```
 
-`\p{L}` nhận chữ cái; `\p{M}` nhận dấu kết hợp. Chỉ dùng `\p{L}` có thể bỏ sót dấu khi văn bản đang ở dạng decomposed. Pattern trên chỉ tìm các chuỗi chữ liên tiếp; nó không phải bộ kiểm tra tên người, từ tiếng Việt hay username hoàn chỉnh. Quy tắc cho dấu cách, dấu gạch nối, dấu nháy và các ký tự khác phải do nghiệp vụ xác định.
+`\p{L}` matches letters; `\p{M}` matches combining marks. Using only `\p{L}` can miss marks when text is in decomposed form. The pattern above only finds contiguous letter runs; it is not a complete validator for personal names, Vietnamese words, or usernames. Rules for spaces, hyphens, apostrophes, and other characters must be defined by business requirements.
 
-### 6.1. Bật Unicode cho shorthand classes
+### 6.1. Enabling Unicode for shorthand classes
 
-Có thể bật Unicode character classes bằng flag `Pattern.UNICODE_CHARACTER_CLASS` hoặc inline flag `(?U)`:
+You can enable Unicode character classes using the `Pattern.UNICODE_CHARACTER_CLASS` flag or the inline flag `(?U)`:
 
 ```java
 Pattern unicodeWords = Pattern.compile("(?U)\\w+");
 Pattern unicodeDigits = Pattern.compile("\\d+", Pattern.UNICODE_CHARACTER_CLASS);
 ```
 
-Trong chế độ Unicode, `\d`, `\s`, `\w` và các POSIX predefined classes sử dụng định nghĩa Unicode thay cho tập ASCII hẹp. Theo API Java SE 26, Unicode `\w` gồm alphabetic, combining marks, digits, connector punctuation và join controls. Flag này cũng ngầm bật `UNICODE_CASE`.
+In Unicode mode, `\d`, `\s`, `\w`, and the POSIX predefined classes use Unicode definitions instead of the narrow ASCII set. Per the Java SE 26 API, Unicode `\w` includes alphabetic characters, combining marks, digits, connector punctuation, and join controls. This flag also implicitly enables `UNICODE_CASE`.
 
-Nếu cần so khớp không phân biệt hoa thường theo Unicode, kết hợp `CASE_INSENSITIVE` với `UNICODE_CASE`, hoặc dùng inline flags `(?iu)`:
+If you need Unicode case-insensitive matching, combine `CASE_INSENSITIVE` with `UNICODE_CASE`, or use inline flags `(?iu)`:
 
 ```java
 Pattern unicodeIgnoreCase = Pattern.compile(
@@ -238,22 +238,22 @@ Pattern unicodeIgnoreCase = Pattern.compile(
         Pattern.UNICODE_CASE | Pattern.CASE_INSENSITIVE);
 ```
 
-Nếu muốn đặt flag ngay trong regex, có thể dùng `Pattern.compile("(?iu)java")`; không cần bật cả hai cách cùng lúc.
+If you prefer placing flags inside the regex, you can use `Pattern.compile("(?iu)java")`; you do not need to enable both at once.
 
-Không giả định `\w` tương đương quy tắc identifier của Java hoặc quy tắc username của sản phẩm. Ví dụ, identifier Java có các điều kiện riêng; nếu kiểm tra identifier Java, dùng `Character.isJavaIdentifierStart(int)` và `Character.isJavaIdentifierPart(int)` hoặc parser/compiler thay vì tự suy ra từ `\w`.
+Do not assume `\w` equals Java identifier rules or product username rules. For example, Java identifiers have their own conditions; when checking Java identifiers, use `Character.isJavaIdentifierStart(int)` and `Character.isJavaIdentifierPart(int)` or a parser/compiler rather than inferring from `\w`.
 
-## 7. Unicode normalization và so khớp chữ có dấu
+## 7. Unicode Normalization and Matching Accented Letters
 
-Một ký tự hiển thị có thể có nhiều cách mã hóa Unicode tương đương về mặt canonical. Ví dụ chữ `é` có thể được biểu diễn bằng:
+A displayed character can have multiple canonically equivalent Unicode encodings. For instance, the letter `é` can be represented by:
 
 - NFC: U+00E9 LATIN SMALL LETTER E WITH ACUTE.
-- NFD: U+0065 LATIN SMALL LETTER E theo sau U+0301 COMBINING ACUTE ACCENT.
+- NFD: U+0065 LATIN SMALL LETTER E followed by U+0301 COMBINING ACUTE ACCENT.
 
-Hai chuỗi này nhìn giống nhau nhưng `String.equals()` trả `false` vì dãy code unit khác nhau. `\X` vẫn nhận chúng là một grapheme cluster riêng lẻ, nhưng **không tự biến chúng thành cùng một chuỗi** để so sánh.
+These two strings look identical, yet `String.equals()` returns `false` because their code unit sequences differ. `\X` still treats each as a single grapheme cluster, but **does not automatically convert them into the same string** for comparison.
 
-### 7.1. Chuẩn hóa trước khi tìm kiếm
+### 7.1. Normalizing before searching
 
-`java.text.Normalizer` hỗ trợ NFC, NFD, NFKC và NFKD. Với dữ liệu văn bản thông thường, NFC thường là lựa chọn phù hợp để chuẩn hóa về dạng compose:
+`java.text.Normalizer` supports NFC, NFD, NFKC, and NFKD. For general text data, NFC is usually the right choice to normalize to composed form:
 
 ```java
 import java.text.Normalizer;
@@ -270,26 +270,26 @@ System.out.println(canonicalSearchKey(composed)
         .equals(canonicalSearchKey(decomposed))); // true
 ```
 
-Nếu dữ liệu được lưu, tìm kiếm hoặc so sánh ở nhiều tầng, nên thống nhất chuẩn hóa tại ranh giới nhập dữ liệu và cùng quy tắc ở phía truy vấn. Không chỉ chuẩn hóa một phía rồi mong kết quả luôn tương đương.
+If data is stored, searched, or compared across multiple layers, standardize normalization at the ingestion boundary and apply the same rule on the query side. Do not normalize only one side and expect results to always match.
 
-NFKC/NFKD thực hiện compatibility decomposition, có thể làm nhiều ký tự tương thích trở thành cùng dạng. Chỉ dùng khi nghiệp vụ muốn coi các dạng tương thích là tương đương; không thay NFC bằng NFKC một cách mặc định vì có thể thay đổi ý nghĩa hoặc định dạng văn bản.
+NFKC/NFKD perform compatibility decomposition, which can make many compatibility characters become the same form. Use them only when business rules intend compatibility forms to be treated as equivalent; do not replace NFC with NFKC by default because it can alter text meaning or formatting.
 
-### 7.2. CANON_EQ của Pattern
+### 7.2. Pattern.CANON_EQ
 
-`Pattern.CANON_EQ` cho phép regex so khớp các chuỗi có canonical decomposition tương đương:
+`Pattern.CANON_EQ` allows a regex to match strings that have canonically equivalent decompositions:
 
 ```java
 Pattern canonical = Pattern.compile("\u00E9", Pattern.CANON_EQ);
 boolean matches = canonical.matcher("e\u0301").matches();
 ```
 
-Flag này không có inline flag. Tài liệu JDK cảnh báo `CANON_EQ` có thể gây chi phí hiệu năng và rủi ro memory exhaustion ở mức vừa phải nếu input chứa quá nhiều combining mark. Với ứng dụng tìm kiếm hoặc so sánh dữ liệu nhập từ người dùng, chuẩn hóa hai phía bằng `Normalizer` thường giúp kiểm soát chính sách rõ ràng hơn. Chỉ bật `CANON_EQ` khi thực sự cần regex tự xử lý canonical equivalence và đã kiểm tra giới hạn dữ liệu.
+This flag has no inline flag. JDK documentation warns that `CANON_EQ` can incur a performance cost and moderate memory exhaustion risk if the input contains excessive combining marks. For applications searching or comparing user-supplied data, normalizing both sides with `Normalizer` usually gives clearer policy control. Enable `CANON_EQ` only when you truly need the regex itself to handle canonical equivalence and have validated input limits.
 
-## 8. Regex trong Java source: hai tầng escape
+## 8. Regex in Java Source: Two Levels of Escaping
 
-Regex được viết dưới dạng `String` nên phải xử lý cả cú pháp Java và cú pháp regex:
+Because regexes are written as `String`s, you must handle both Java syntax and regex syntax:
 
-| Regex mong muốn | Java string literal |
+| Desired regex | Java string literal |
 |---|---|
 | `\X` | `"\\X"` |
 | `\b{g}` | `"\\b{g}"` |
@@ -297,9 +297,9 @@ Regex được viết dưới dạng `String` nên phải xử lý cả cú phá
 | `\d+` | `"\\d+"` |
 | `\s+` | `"\\s+"` |
 
-Khi đọc regex từ file cấu hình hoặc database, chuỗi đầu vào đã là regex text, không cần nhân đôi dấu `\` như trong Java source. Luôn kiểm tra nơi pattern được định nghĩa để tránh escape hai lần hoặc thiếu một lần.
+When reading a regex from a config file or database, the input string is already regex text and does not need doubled `\` as in Java source. Always check where the pattern is defined to avoid double-escaping or missing an escape.
 
-Nếu chuỗi tìm kiếm đến từ người dùng và phải được coi là văn bản literal, dùng `Pattern.quote()` thay vì nối thẳng vào regex:
+If a search string comes from a user and must be treated as literal text, use `Pattern.quote()` instead of concatenating it directly into a regex:
 
 ```java
 String userText = "price (special) + tax";
@@ -307,18 +307,18 @@ Pattern literal = Pattern.compile(Pattern.quote(userText));
 boolean found = literal.matcher(document).find();
 ```
 
-Nếu dữ liệu thay thế chứa `$` hoặc `\`, dùng `Matcher.quoteReplacement()` khi truyền vào `replaceAll()` hoặc `appendReplacement()`:
+If replacement data contains `$` or `\`, use `Matcher.quoteReplacement()` when passing it to `replaceAll()` or `appendReplacement()`:
 
 ```java
 String safeReplacement = Matcher.quoteReplacement(userReplacement);
 String result = literal.matcher(document).replaceAll(safeReplacement);
 ```
 
-Điều này tránh để dữ liệu literal bị diễn giải như metacharacter hoặc back-reference của regex.
+This prevents literal data from being interpreted as regex metacharacters or back-references.
 
-## 9. Regex Unicode cho tìm kiếm và kiểm tra văn bản
+## 9. Unicode Regex for Text Searching and Validation
 
-Một ví dụ tổng hợp: tìm các từ có chữ và dấu kết hợp, sau đó đếm số grapheme trong từng từ. Quy tắc này chỉ là minh họa cho một tập chữ liên tiếp; không thay thế bộ phân đoạn từ theo ngôn ngữ:
+A combined example: find words consisting of letters and combining marks, then count the number of graphemes in each word. This rule is only an illustration of a contiguous letter run; it does not replace a language-specific word segmenter:
 
 ```java
 import java.util.regex.Matcher;
@@ -345,11 +345,11 @@ static void inspectWords(String text) {
 }
 ```
 
-Ở đây regex thứ nhất chọn chuỗi chữ và mark; regex thứ hai đếm EGC bên trong mỗi chuỗi. Hai bước giải quyết hai bài toán khác nhau: phân loại code point theo property và phân đoạn thành cluster.
+Here the first regex selects runs of letters and marks; the second regex counts EGCs inside each run. The two steps solve two distinct problems: classifying code points by property and segmenting into clusters.
 
-## 10. Kiểm thử grapheme với combining mark và emoji
+## 10. Testing Graphemes with Combining Marks and Emoji
 
-Không nên chỉ kiểm tra văn bản ASCII. Bộ test cần có các dạng Unicode có thể gồm nhiều code point hoặc nhiều code unit:
+Do not test ASCII text alone. Your test suite needs Unicode forms that may consist of multiple code points or multiple code units:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -388,57 +388,57 @@ class GraphemeTest {
 }
 ```
 
-`graphemes()` là hàm được định nghĩa ở phần dùng `Pattern.compile("\\X")`. Các test trên kiểm tra combining mark, ZWJ sequence, cặp Regional Indicator và số cluster tổng thể. Bổ sung test cho emoji modifier, Hangul Jamo, chuỗi có nhiều combining mark, chuỗi rỗng và ký tự bổ sung theo tập dữ liệu thực tế của sản phẩm.
+`graphemes()` is the helper defined in the section using `Pattern.compile("\\X")`. The tests above check combining marks, ZWJ sequences, Regional Indicator pairs, and overall cluster counts. Add tests for emoji modifiers, Hangul Jamo, strings with multiple combining marks, empty strings, and supplementary characters according to your product's actual dataset.
 
-Nếu cần kiểm tra tương thích giữa `Pattern` và `BreakIterator`, chạy cùng một tập test qua cả hai implementation. Nếu có custom `BreakIteratorProvider`, hãy kiểm tra provider thực tế đang được chọn.
+If you need to verify compatibility between `Pattern` and `BreakIterator`, run the same test suite against both implementations. If a custom `BreakIteratorProvider` is installed, verify which provider is actually selected.
 
-## 11. Giới hạn và lưu ý bảo mật của regex
+## 11. Regex Limitations and Security Considerations
 
-`java.util.regex.Pattern` dùng engine NFA có backtracking. Một pattern có nhiều cách phân chia input giống nhau, đặc biệt với nested quantifier, alternation mơ hồ hoặc back-reference, có thể tốn thời gian rất lớn khi input gần khớp nhưng cuối cùng thất bại. Đây là nhóm lỗi Regular Expression Denial of Service (ReDoS). Một số JDK có tối ưu để giảm chi phí của một số pattern cổ điển, nhưng đó không phải cam kết thời gian chạy có giới hạn cho mọi regex.
+`java.util.regex.Pattern` uses a backtracking NFA engine. A pattern that has many ways to partition the same input—especially with nested quantifiers, ambiguous alternations, or back-references—can take excessive time when input nearly matches yet ultimately fails. This is the Regular Expression Denial of Service (ReDoS) class of bugs. Some JDKs include optimizations to reduce the cost of certain classic patterns, but this is not a bounded runtime guarantee for every regex.
 
-Ví dụ pattern nguy hiểm:
+Example of a dangerous pattern:
 
 ```java
 Pattern risky = Pattern.compile("^(a+)+$");
 ```
 
-Pattern này minh họa cấu trúc lặp lồng nhau có nhiều cách phân chia input trong các engine backtracking; mức độ ảnh hưởng thực tế phụ thuộc pattern, JDK và các tối ưu của runtime. Không dùng nested repetition hoặc back-reference phức tạp cho dữ liệu không tin cậy nếu chưa phân tích độ phức tạp và kiểm thử input thất bại có chủ đích.
+This pattern illustrates nested repetition with many ways to partition input in backtracking engines; the actual impact depends on the pattern, JDK, and runtime optimizations. Do not use nested repetition or complex back-references on untrusted data without analyzing complexity and testing adversarial near-miss inputs.
 
-Các nguyên tắc thực tế:
+Practical guidelines:
 
-- Giới hạn độ dài input trước khi đưa vào regex.
-- Tránh nested quantifier và các nhánh có thể tiêu thụ cùng một đoạn input theo nhiều cách.
-- Dùng character class hoặc cấu trúc pattern đơn giản, xác định rõ phần nào được lặp.
-- Không nối regex do người dùng nhập trực tiếp vào pattern nội bộ; dùng `Pattern.quote()` nếu mục tiêu là literal.
-- Compile pattern một lần và tái sử dụng; tạo `Matcher` mới cho từng input.
-- Kiểm thử cả input hợp lệ lẫn input dài gần khớp nhưng thất bại.
-- Nếu cho phép người dùng cung cấp regex tùy ý, cân nhắc engine có giới hạn độ phức tạp hoặc sandbox riêng; `java.util.regex` không cung cấp tham số timeout trực tiếp cho một lần match. Không dựa vào `Thread.interrupt()` như một timeout bảo đảm cho phép match đang chạy.
+- Limit input length before passing it to a regex.
+- Avoid nested quantifiers and branches that can consume the same input slice in multiple ways.
+- Use character classes or simple pattern structures where it is clear what is being repeated.
+- Never concatenate user-entered regex directly into internal patterns; use `Pattern.quote()` if literal matching is intended.
+- Compile patterns once and reuse them; create a new `Matcher` per input.
+- Test both valid inputs and long near-miss failing inputs.
+- If allowing users to supply arbitrary regexes, consider a complexity-bounded engine or separate sandbox; `java.util.regex` provides no direct timeout parameter for a single match. Do not rely on `Thread.interrupt()` as a guaranteed timeout for a running match.
 
-`CANON_EQ` có cảnh báo memory exhaustion riêng khi input chứa quá nhiều combining marks. Nếu dữ liệu không tin cậy, giới hạn độ dài và số lượng combining mark, hoặc chuẩn hóa đầu vào trước khi match theo chính sách ứng dụng.
+`CANON_EQ` carries a specific memory exhaustion warning when input contains excessive combining marks. For untrusted data, bound input length and combining mark counts, or normalize input before matching according to application policy.
 
-## 12. Unicode version và tương thích trên JDK 26
+## 12. Unicode Version and Compatibility on JDK 26
 
-Java SE 26 dựa trên Unicode Standard 17.0 cho thông tin ký tự trong `Character`. Các Unicode categories, scripts và binary properties mà `Pattern` hỗ trợ dựa trên phiên bản Unicode của `Character`. Vì thế, ký tự mới được thêm vào Unicode có thể được phân loại khác giữa JDK 24, JDK 26 và các release sau.
+Java SE 26 is based on Unicode Standard 17.0 for character information in `Character`. The Unicode categories, scripts, and binary properties supported by `Pattern` are based on `Character`'s Unicode version. Thus, newly added Unicode characters may be classified differently across JDK 24, JDK 26, and later releases.
 
-`\X`, `\b{g}` và `BreakIterator.getCharacterInstance()` là các API hiện hành; không phải tính năng preview của Java 26. Grapheme cluster matching trong `Pattern` đã có từ JDK 9, vì vậy không nên mô tả nó như một tính năng mới chỉ xuất hiện ở JDK 26. Điểm cần kiểm tra trên JDK 26 là dữ liệu Unicode 17.0 và hành vi segmentation theo phiên bản Unicode được runtime hỗ trợ.
+`\X`, `\b{g}`, and `BreakIterator.getCharacterInstance()` are current APIs; they are not Java 26 preview features. Grapheme cluster matching in `Pattern` has been available since JDK 9, so it should not be described as a brand-new feature appearing only in JDK 26. What to check on JDK 26 is the Unicode 17.0 data and segmentation behavior under the runtime's supported Unicode version.
 
-Khi nâng JDK, cập nhật test với các code point mới, emoji sequence mới và các chuỗi combining mark trong dữ liệu thực tế. Không giả định ranh giới grapheme sẽ bất biến giữa mọi phiên bản Unicode: UAX #29 có thể bổ sung quy tắc khi Unicode phát triển.
+When upgrading the JDK, update tests with new code points, new emoji sequences, and combining mark sequences found in production data. Do not assume grapheme boundaries remain invariant across every Unicode version: UAX #29 may add rules as Unicode evolves.
 
-## 13. Checklist chọn đúng API
+## 13. Checklist for Choosing the Right API
 
-- [ ] Cần đếm đơn vị UTF-16? Dùng `String.length()`.
-- [ ] Cần duyệt code point? Dùng `String.codePoints()` hoặc `codePointAt()`.
-- [ ] Cần đếm/cắt ký tự người dùng nhìn thấy? Dùng `\X` hoặc `BreakIterator.getCharacterInstance()`.
-- [ ] Cần kiểm tra ranh giới grapheme? Dùng `\b{g}`, không dùng `\b`.
-- [ ] Cần phân đoạn từ tự nhiên? Dùng `BreakIterator.getWordInstance(locale)` hoặc tokenizer theo ngôn ngữ.
-- [ ] Cần nhận chữ và dấu kết hợp? Xem `\p{L}` và `\p{M}`.
-- [ ] Cần Unicode semantics cho `\d`, `\s`, `\w`? Bật `UNICODE_CHARACTER_CLASS` hoặc `(?U)`.
-- [ ] Cần so sánh chuỗi canonical-equivalent? Chuẩn hóa bằng `Normalizer` trước khi so sánh; chỉ dùng `CANON_EQ` khi đã đánh giá chi phí.
-- [ ] Cần tìm chuỗi người dùng nhập theo nghĩa literal? Dùng `Pattern.quote()`.
-- [ ] Regex xử lý input không tin cậy? Giới hạn input và tránh cấu trúc có nguy cơ ReDoS.
-- [ ] Đang nâng JDK? Kiểm tra lại Unicode version và test grapheme trên runtime mục tiêu.
+- [ ] Need to count UTF-16 units? Use `String.length()`.
+- [ ] Need to iterate code points? Use `String.codePoints()` or `codePointAt()`.
+- [ ] Need to count/slice user-perceived characters? Use `\X` or `BreakIterator.getCharacterInstance()`.
+- [ ] Need to check a grapheme boundary? Use `\b{g}`, not `\b`.
+- [ ] Need natural-language word segmentation? Use `BreakIterator.getWordInstance(locale)` or a language-specific tokenizer.
+- [ ] Need to match letters and combining marks? Look at `\p{L}` and `\p{M}`.
+- [ ] Need Unicode semantics for `\d`, `\s`, `\w`? Enable `UNICODE_CHARACTER_CLASS` or `(?U)`.
+- [ ] Need to compare canonically equivalent strings? Normalize with `Normalizer` before comparing; use `CANON_EQ` only after evaluating cost.
+- [ ] Need to search user-supplied strings literally? Use `Pattern.quote()`.
+- [ ] Regex processing untrusted input? Bound input and avoid ReDoS-prone constructs.
+- [ ] Upgrading the JDK? Re-check the Unicode version and test graphemes on the target runtime.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26 API: Pattern](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html)
 - [Java SE 26 API: Matcher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Matcher.html)

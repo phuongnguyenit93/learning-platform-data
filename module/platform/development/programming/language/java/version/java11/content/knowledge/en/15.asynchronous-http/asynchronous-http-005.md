@@ -1,89 +1,89 @@
-# Java 11+ — HTTP bất đồng bộ: Tách công việc CPU dài khỏi luồng xử lý I/O
+# Java 11+ — Asynchronous HTTP: Offloading Long CPU Work from I/O Threads
 
-## 1. Vì sao phải tách CPU-bound work khỏi quá trình nhận HTTP?
+## 1. Why Offload CPU-Bound Work from HTTP Reception?
 
-Với `java.net.http.HttpClient`, phương thức `sendAsync` gửi HTTP request và trả về `CompletableFuture<HttpResponse<T>>` mà không bắt luồng gọi chờ đến khi response hoàn thành. Điều này cho phép xử lý nhiều request đồng thời mà không cần đặt một thao tác blocking `send` trong mỗi luồng ứng dụng.
+With `java.net.http.HttpClient`, `sendAsync` sends an HTTP request and returns a `CompletableFuture<HttpResponse<T>>` without forcing the calling thread to wait until the response completes. This enables handling many concurrent requests without dedicating a blocking `send` call on each application thread.
 
-Tuy nhiên, **nhận response không đồng nghĩa xử lý nghiệp vụ đã xong**. Khi body được nhận, ứng dụng thường còn phải giải mã cấu trúc, validate dữ liệu, tính toán, chuyển đổi hình ảnh, tổng hợp thống kê hoặc thực hiện thuật toán nặng. Những tác vụ này có thể dùng CPU lâu hơn nhiều so với bước nhận I/O.
+However, **receiving a response does not mean business processing is done**. Once the body arrives, the application often still has to deserialize structures, validate data, perform calculations, transform images, aggregate statistics, or run heavy algorithms. Those tasks can consume far more CPU time than receiving I/O.
 
-Nếu đặt phép tính dài trong callback tiếp nối không có chính sách executor rõ ràng, có nguy cơ giữ bận luồng đang hoàn tất tác vụ HTTP, tăng độ trễ các response khác và làm giảm khả năng phục vụ tải đồng thời. Với Java 11, cách thường dùng là:
+Placing long computations inside continuation callbacks without a clear executor policy risks keeping the thread completing HTTP tasks busy, increasing latency for other responses and reducing concurrent throughput. In Java 11, the common approach is:
 
-1. Khởi tạo và gửi request bằng `HttpClient.sendAsync(...)`.
-2. Chuyển các bước **CPU-bound tốn thời gian** sang một `Executor` riêng thông qua `thenApplyAsync(function, cpuExecutor)` hoặc biến thể async thích hợp.
-3. Xử lý thành công/thất bại trong chuỗi `CompletableFuture`, tránh gọi `join()` hoặc `get()` trên luồng điều phối I/O.
-4. Giới hạn số tác vụ CPU đồng thời, hàng đợi, thời gian xử lý và kích thước input để tránh tạo một nút nghẽn mới.
+1. Initiate and send requests using `HttpClient.sendAsync(...)`.
+2. Offload **time-consuming CPU-bound steps** to a separate `Executor` via `thenApplyAsync(function, cpuExecutor)` or an appropriate async variant.
+3. Handle success/failure within the `CompletableFuture` chain, avoiding `join()` or `get()` on I/O coordination threads.
+4. Bound the number of concurrent CPU tasks, queue size, processing time, and input size to avoid creating a new bottleneck.
 
-Những API này có từ Java 11 hoặc sớm hơn và **vẫn phù hợp trong Java hiện đại**. Không cần xây dựng một “event loop” thủ công chỉ để tách CPU work khỏi kết quả HTTP bất đồng bộ.
+These APIs have existed since Java 11 or earlier and **remain appropriate in modern Java**. You do not need to build a manual "event loop" just to isolate CPU work from asynchronous HTTP results.
 
-## 2. Hiểu đúng luồng xử lý
+## 2. Understanding the Processing Flow Properly
 
-Xem chuỗi logic:
+Consider the logical chain:
 
 ```text
-Luồng gọi API / application thread
+API calling thread / application thread
          |
          | client.sendAsync(request, handler)
          v
 CompletableFuture<HttpResponse<String>>
          |
-         | Hoạt động HTTP / nhận response / BodyHandler
-         | được điều phối bởi HttpClient
+         | HTTP operations / response reception / BodyHandler
+         | coordinated by HttpClient
          v
-Khi response future hoàn thành
+When the response future completes
          |
          | thenApplyAsync(response -> compute(response), cpuExecutor)
-         | chỉ xếp lịch CPU work lên cpuExecutor
+         | only schedules CPU work onto cpuExecutor
          v
-Nhóm luồng CPU riêng (giới hạn số worker)
+Dedicated CPU thread group (bounded worker count)
          |
-         | parse / validate / biến đổi / tính toán
+         | parse / validate / transform / compute
          v
 CompletableFuture<Result>
          |
          v
-Kết quả nghiệp vụ hoặc exceptional completion
+Business result or exceptional completion
 ```
 
-Phần `HttpClient` chịu trách nhiệm về I/O và hoàn tất future; phần `cpuExecutor` chịu trách nhiệm về phép tính dài. **Không dựa vào tên luồng nội bộ của HttpClient**: thread thực thi có thể tùy implementation và cấu hình. Điều cần kiểm soát là phép tính nặng **được lập lịch trên executor mà ứng dụng tự chỉ định**.
+`HttpClient` is responsible for I/O and completing the future; `cpuExecutor` is responsible for the long computation. **Do not rely on internal `HttpClient` thread names**: execution threads vary by implementation and configuration. What you control is that heavy computation **is scheduled on the executor explicitly supplied by the application**.
 
-Các bước nhỏ như lấy `statusCode()`, đọc một cờ hoặc ánh xạ tham chiếu có thể thực hiện nhanh. Nhưng một callback xử lý hàng triệu phần tử, parse dữ liệu lớn, nén hoặc tính hash dung lượng lớn không nên nằm trên đường hoàn tất I/O mà không có giới hạn.
+Small steps such as reading `statusCode()`, checking a flag, or mapping a reference can execute quickly. However, a callback processing millions of elements, parsing huge payloads, compressing, or hashing large data should not run unbounded on the I/O completion path.
 
-## 3. `thenApply` khác `thenApplyAsync` thế nào?
+## 3. How `thenApply` Differs from `thenApplyAsync`
 
-`CompletableFuture` và `CompletionStage` có các biến thể để xử lý một kết quả sau khi stage trước đó hoàn tất:
+`CompletableFuture` and `CompletionStage` provide variants to handle a result once the previous stage completes:
 
-| Phương thức | Nơi callback có thể chạy | Nên dùng khi nào? |
+| Method | Where the callback may run | When to use |
 | --- | --- | --- |
-| `thenApply(fn)` | Có thể chạy trên **luồng hoàn tất stage trước** hoặc một luồng gọi phương thức liên quan đến completion; nếu stage đã hoàn tất, có thể chạy ngay trên luồng đăng ký callback. | Phép biến đổi **rất ngắn**, không chờ và không dùng nhiều CPU. |
-| `thenApplyAsync(fn)` | Theo **default async executor** của `CompletableFuture` (thông thường `ForkJoinPool.commonPool()` với quy tắc dự phòng theo JDK). | Công việc cần async nhưng **có chủ ý** dùng tài nguyên chung. |
-| **`thenApplyAsync(fn, cpuExecutor)`** | Executor **được chỉ định rõ** trong đối số. | Phép tính tốn CPU cần tách nhóm luồng, giới hạn song song và giám sát tải. |
-| `thenAcceptAsync(action, executor)` | Executor chỉ định; không có giá trị kết quả trả ra từ action. | Tác vụ cuối có side effect cần chạy riêng. |
-| `thenComposeAsync(fn, executor)` | Chạy hàm tạo stage con trên executor; kết quả **làm phẳng** nested stage. | Hàm xử lý tạo ra một `CompletionStage<U>` mới thay vì giá trị `U` trực tiếp. |
+| `thenApply(fn)` | May run on the **thread completing the prior stage** or a thread invoking a completion-related method; if already complete, may run immediately on the thread registering the callback. | **Very short** transformations with no waiting and low CPU usage. |
+| `thenApplyAsync(fn)` | Uses `CompletableFuture`'s **default async executor** (typically `ForkJoinPool.commonPool()` with JDK fallback rules). | Work needing async execution while **intentionally** sharing common resources. |
+| **`thenApplyAsync(fn, cpuExecutor)`** | The executor **explicitly specified** in the argument. | CPU-intensive computations needing a separate thread pool, bounded parallelism, and load monitoring. |
+| `thenAcceptAsync(action, executor)` | Specified executor; no return value produced by the action. | Terminal side-effect tasks that should run separately. |
+| `thenComposeAsync(fn, executor)` | Runs the child-stage factory on the executor; result **flattens** nested stages. | When the handler creates a new `CompletionStage<U>` instead of returning `U` directly. |
 
-### Ví dụ dễ nhầm
+### Easily Confused Example
 
 ```java
-// Giả sử client, request và cpuExecutor đã được khởi tạo.
-// Phản ví dụ: phép tính rất dài có thể chạy ngay trên luồng hoàn tất HTTP.
+// Assume client, request, and cpuExecutor are already initialized.
+// Anti-pattern: very long computation may run directly on the HTTP-completing thread.
 CompletableFuture<Result> risky = client
         .sendAsync(request, HttpResponse.BodyHandlers.ofString())
         .thenApply(response -> expensiveCpuComputation(response));
 
-// Phù hợp khi cần tách CPU work:
+// Appropriate when CPU work must be isolated:
 CompletableFuture<Result> isolated = client
         .sendAsync(request, HttpResponse.BodyHandlers.ofString())
         .thenApplyAsync(response -> expensiveCpuComputation(response), cpuExecutor);
 ```
 
-Đoạn trên **minh họa cấu trúc**, không phải chương trình độc lập vì `Result`, `expensiveCpuComputation` và các biến chưa được định nghĩa. Mục 6 có chương trình hoàn chỉnh chạy được.
+The snippet above **illustrates structure**, not a standalone program because `Result`, `expensiveCpuComputation`, and the variables are undefined. Section 6 contains a complete runnable program.
 
-**Điểm cốt lõi:** `sendAsync` không biến toàn bộ các phép `thenApply` nối sau thành thao tác CPU chạy trên nhóm luồng riêng. Một `thenApply` không có hậu tố `Async` **không mang bảo đảm** callback được tách khỏi luồng hoàn tất HTTP.
+**Core point:** `sendAsync` does not turn all chained `thenApply` calls into CPU operations running on a separate thread pool. A `thenApply` without the `Async` suffix **carries no guarantee** that the callback is isolated from the HTTP completion thread.
 
-Ngược lại, `thenApplyAsync(fn)` không truyền executor cũng **không có nghĩa** sẽ chạy trên một “CPU pool chuyên biệt” mà ứng dụng quản lý. Nếu nhiều bộ phận cùng dùng default/common pool, có thể xảy ra tranh chấp tài nguyên và khó dự báo độ trễ. Với tải CPU đáng kể, dùng executor explicit để kiểm soát.
+Conversely, `thenApplyAsync(fn)` without an executor argument also **does not mean** it runs on an application-managed "dedicated CPU pool". If multiple subsystems share the default/common pool, resource contention and unpredictable latency can occur. For significant CPU workloads, pass an explicit executor for control.
 
-## 4. `HttpClient.Builder.executor` không thay thế CPU executor của ứng dụng
+## 4. `HttpClient.Builder.executor` Does Not Replace the Application's CPU Executor
 
-Java 11 cho phép tạo client:
+Java 11 allows creating a client as:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
@@ -91,29 +91,29 @@ HttpClient client = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là **executor của HttpClient**, phục vụ các tác vụ bất đồng bộ và phụ thuộc theo hợp đồng của client. Nó không phải lời khuyên rằng nên gửi các tác vụ nghiệp vụ CPU dài vào cùng pool đó.
+This is **`HttpClient`'s executor**, serving asynchronous and dependent tasks per the client contract. It is not a recommendation to submit long CPU-bound business tasks to the same pool.
 
-Phương án dễ kiểm soát hơn:
+A more controllable option:
 
 ```java
 HttpClient client = HttpClient.newBuilder()
-        // Có thể để client dùng executor mặc định của chính nó.
+        // Can let the client use its own default executor.
         .build();
 
 CompletableFuture<Result> future = client.sendAsync(request, handler)
         .thenApplyAsync(response -> compute(response), cpuExecutor);
 ```
 
-Ở hai đoạn này, `httpExecutor`, `request`, `handler`, `cpuExecutor`, `Result` và `compute` là các phần phải được định nghĩa khi ghép vào ứng dụng. Nếu ứng dụng đã tùy chỉnh `HttpClient.Builder.executor`, cần biết đó là chính sách dành cho hoạt động của HTTP client, **không trộn vào pool chuyên tính toán** nếu mong muốn cô lập.
+In these two snippets, `httpExecutor`, `request`, `handler`, `cpuExecutor`, `Result`, and `compute` are pieces that must be defined when integrated into an application. If an application customizes `HttpClient.Builder.executor`, recognize that policy is for HTTP client operations; **do not share it with a computation pool** when isolation is desired.
 
-Trong JDK, client có thể sử dụng những luồng khác nhau ở các giai đoạn hoạt động; không nên dựa vào kết quả của `Thread.currentThread().getName()` ở một callback không-async để suy luận vĩnh viễn kiến trúc runtime. Điều chắc chắn trong ví dụ chính là callback `thenApplyAsync(..., cpuPool)` được thực thi bởi executor riêng đã cung cấp.
+Inside the JDK, the client may use different threads across operational phases; do not inspect `Thread.currentThread().getName()` in a non-async callback to infer permanent runtime architecture. What is guaranteed in the example is that the `thenApplyAsync(..., cpuPool)` callback is executed by the separate executor provided.
 
-## 5. Thiết kế CPU pool có giới hạn
+## 5. Designing a Bounded CPU Pool
 
-Đừng đặt mặc định mỗi response một `new Thread(...)` hoặc một `newFixedThreadPool` không có chính sách hàng đợi. Với tải liên tục, hàng đợi không giới hạn có thể tăng bộ nhớ và thời gian chờ vô hạn. Một cách kiểm soát cơ bản bằng Java 11:
+Do not default to `new Thread(...)` per response or a `newFixedThreadPool` with an unbounded queue policy. Under sustained load, an unbounded queue can grow memory and wait times without limit. A basic Java 11 control setup:
 
 ```java
-// Cần import java.util.concurrent.* và java.util.concurrent.atomic.AtomicInteger.
+// Requires importing java.util.concurrent.* and java.util.concurrent.atomic.AtomicInteger.
 AtomicInteger nextId = new AtomicInteger();
 ThreadFactory factory = task ->
         new Thread(task, "cpu-worker-" + nextId.incrementAndGet());
@@ -125,32 +125,32 @@ ThreadPoolExecutor cpuPool = new ThreadPoolExecutor(
         new ThreadPoolExecutor.AbortPolicy());
 ```
 
-Điểm cần hiểu:
+Key details:
 
-- `corePoolSize = maximumPoolSize = 2` giới hạn cùng lúc hai tác vụ CPU chạy trong pool demo.
-- `ArrayBlockingQueue<>(8)` giới hạn tối đa tám tác vụ **đang chờ** trong queue, không bao gồm hai tác vụ đang chạy.
-- `AbortPolicy` từ chối tác vụ mới khi không còn sức chứa, thay vì lặng lẽ chiếm CPU trên luồng đang hoàn tất I/O.
-- Số worker và độ dài queue **là ví dụ**, không phải công thức cho mọi dịch vụ. Cần đo năng lực CPU thực tế, số core, giới hạn container, chi phí mỗi request và SLA.
-- Nếu workload thực sự là **blocking I/O** (ví dụ DB call đồng bộ), không nên dùng chung CPU pool chuyên tính toán. Blocking chờ khác hẳn CPU-bound work; cần thiết kế pool, client hoặc API async phù hợp.
+- `corePoolSize = maximumPoolSize = 2` caps simultaneous CPU tasks running in the demo pool at two.
+- `ArrayBlockingQueue<>(8)` caps **queued** waiting tasks at eight, excluding the two running tasks.
+- `AbortPolicy` rejects new tasks when capacity is exhausted, instead of silently occupying CPU on the I/O completion thread.
+- Worker count and queue length **are illustrative**, not a universal formula for every service. Measure actual CPU capacity, core count, container limits, per-request cost, and SLAs.
+- If the workload is actually **blocking I/O** (e.g., synchronous DB calls), do not share a compute-focused CPU pool. Blocking waits differ fundamentally from CPU-bound work; design dedicated pools, clients, or async APIs accordingly.
 
-### Chọn rejection policy cẩn thận
+### Choosing a Rejection Policy Carefully
 
-- `AbortPolicy`: báo quá tải bằng `RejectedExecutionException`/exceptional completion theo nơi lập lịch; giúp ứng dụng nhìn thấy tình trạng thiếu công suất và có thể giảm tải.
-- `CallerRunsPolicy`: **có thể làm công việc CPU chạy ngay trên luồng gọi `execute`**, chẳng hạn luồng đang hoàn tất HTTP. Điều này phá vỡ mục tiêu “CPU không chạy trên đường I/O” khi pool quá tải; chỉ dùng nếu thật sự muốn cơ chế backpressure đó và hiểu hậu quả.
-- Queue không giới hạn: tránh từ chối sớm nhưng dễ dẫn đến latency tăng và rủi ro thiếu RAM khi tốc độ nhận response cao hơn tốc độ xử lý CPU.
+- `AbortPolicy`: signals overload via `RejectedExecutionException`/exceptional completion at scheduling time, making capacity shortage visible so the application can shed load.
+- `CallerRunsPolicy`: **can execute CPU work directly on the thread calling `execute`**, such as the HTTP completion thread. This breaks the goal of "keeping CPU off the I/O path" under overload; use it only if you intentionally want that backpressure behavior and understand the consequences.
+- Unbounded queue: avoids early rejection, but easily leads to growing latency and OOM risk when response arrival rates outpace CPU processing rates.
 
-Không nên chỉ tăng số thread gấp hàng chục lần số core để “chạy CPU nhanh hơn”. Với công việc CPU-bound thuần túy, nhiều thread hơn thường tăng tranh chấp và context switching; hãy benchmark, giới hạn lượng công việc nhận vào và đo queue latency.
+Do not simply multiply threads by dozens of times the core count to "compute CPU faster". For pure CPU-bound work, more threads usually increase contention and context switching; benchmark, bound admitted work, and measure queue latency.
 
-## 6. Chương trình Java 11 hoàn chỉnh, chạy độc lập
+## 6. Complete, Standalone Java 11 Program
 
-Ví dụ sử dụng `com.sun.net.httpserver.HttpServer` trên **loopback** (module JDK `jdk.httpserver`) để cung cấp hai endpoint:
+The example uses `com.sun.net.httpserver.HttpServer` on **loopback** (JDK module `jdk.httpserver`) to provide two endpoints:
 
-- `/ok` trả HTTP 200 với body `n=1000`.
-- `/error` trả HTTP 503 với body `unavailable`.
+- `/ok` returns HTTP 200 with body `n=1000`.
+- `/error` returns HTTP 503 with body `unavailable`.
 
-Client gọi `sendAsync`, sau đó chuyển thao tác parse body và tính tổng bình phương từ 1 đến `n` sang **`ThreadPoolExecutor` có tên luồng `cpu-worker-*`**. Ví dụ cố ý tính `n = 1000` để chạy nhanh và có stdout xác định; với phép tính CPU dài hơn, cấu trúc offload vẫn tương tự.
+The client calls `sendAsync`, then offloads parsing the body and computing the sum of squares from 1 to `n` to a **`ThreadPoolExecutor` whose threads are named `cpu-worker-*`**. The example intentionally uses `n = 1000` to run quickly and yield deterministic stdout; for longer CPU computations, the offloading structure remains the same.
 
-Lưu tệp **`CpuOffloadHttpDemo.java`**:
+Save as **`CpuOffloadHttpDemo.java`**:
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -268,14 +268,14 @@ public final class CpuOffloadHttpDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 11 trở lên**. Cờ `--release 11` kiểm tra API và cú pháp Java 11; `jdk.httpserver` chỉ dùng cho fixture server cục bộ:
+Compile and run with **JDK 11 or later**. The `--release 11` flag verifies Java 11 APIs and syntax; `jdk.httpserver` is used only for the local server fixture:
 
 ```bash
 javac -encoding UTF-8 --release 11 --add-modules jdk.httpserver CpuOffloadHttpDemo.java
 java --add-modules jdk.httpserver CpuOffloadHttpDemo
 ```
 
-Kết quả stdout chính xác trong môi trường kiểm chứng:
+Exact stdout in the verification environment:
 
 ```text
 request-submitted=true
@@ -284,136 +284,136 @@ ran-on-cpu-executor=true
 http-error=HTTP 503
 ```
 
-Giải thích:
+Explanation:
 
-1. `request-submitted=true` chỉ xác nhận luồng chính đã tạo chain bất đồng bộ và tiếp tục đến lệnh in. Nó **không** khẳng định request HTTP đã hoàn thành tại thời điểm đó.
-2. `sum-squares=333833500` là tổng `1² + 2² + ... + 1000²`, tính bằng `long` trong phương thức `compute`.
-3. `ran-on-cpu-executor=true` dựa trên tên luồng mà **chính chương trình đặt** cho `cpuPool`. Đây là kiểm chứng có chủ đích rằng stage CPU chạy trên pool riêng; không suy đoán tên luồng của HttpClient.
-4. `http-error=HTTP 503` minh họa status HTTP lỗi **không tự động biến `sendAsync` thành future thất bại**. `compute` kiểm tra `statusCode()` rồi ném `IllegalStateException`; `join()` trên main thread nhìn thấy `CompletionException` và nguyên nhân.
-5. `processed.join()` và `failing.join()` chỉ xuất hiện trong **main demo** để chương trình in stdout theo thứ tự. Không sao chép lệnh chờ này vào callback của HTTP, UI thread hoặc event loop.
-6. `reply` gửi response UTF-8 với byte count đã biết; server chạy trên `127.0.0.1` và dùng port 0 để hệ điều hành tự chọn cổng. Không cần kết nối Internet.
-7. `server.stop(0)` và `cpuPool.shutdown()` giải phóng tài nguyên sau test; `awaitTermination` có giới hạn và dùng `shutdownNow` nếu pool chưa ngừng. Trong service thực tế, executor thường sống cùng vòng đời dịch vụ, không được tạo/tắt trên từng HTTP request.
+1. `request-submitted=true` only confirms the main thread constructed the async chain and reached the print statement. It does **not** claim the HTTP request had finished by that moment.
+2. `sum-squares=333833500` is the sum `1² + 2² + ... + 1000²`, computed using `long` in `compute`.
+3. `ran-on-cpu-executor=true` relies on the thread name **explicitly assigned by this program** to `cpuPool`. This purposefully verifies that the CPU stage ran on the dedicated pool; it makes no assumptions about `HttpClient`'s internal thread names.
+4. `http-error=HTTP 503` illustrates that an error HTTP status **does not automatically turn `sendAsync` into a failed future**. `compute` checks `statusCode()` and throws `IllegalStateException`; `join()` on the main thread catches `CompletionException` and inspects its cause.
+5. `processed.join()` and `failing.join()` appear only in the **demo `main`** so the program prints stdout in order. Do not copy this blocking wait into HTTP callbacks, UI threads, or event loops.
+6. `reply` sends a UTF-8 response with a known byte count; the server runs on `127.0.0.1` using port 0 so the OS assigns an available port. No Internet access is needed.
+7. `server.stop(0)` and `cpuPool.shutdown()` release resources after the test; `awaitTermination` sets a limit and falls back to `shutdownNow` if the pool has not stopped. In real services, executors usually live for the service's lifetime rather than being created and shut down per HTTP request.
 
-**Giới hạn của fixture:** sử dụng `HttpServer` từ JDK cần môi trường cho phép mở socket loopback. Một sandbox hạn chế socket có thể từ chối server dù mã vẫn biên dịch đúng. Test không dùng host bên ngoài hoặc gửi dữ liệu thật.
+**Fixture limitation:** using `HttpServer` from the JDK requires an environment that allows opening loopback sockets. A socket-restricted sandbox may reject the server even though the code compiles properly. The test uses no external hosts and sends no real data.
 
-## 7. Tại sao không gọi `join()` hoặc `get()` trong completion callback?
+## 7. Why Not Call `join()` or `get()` Inside a Completion Callback?
 
-`CompletableFuture.join()` và `get()` là thao tác **chờ kết quả** khi future chưa hoàn tất. Việc dùng chúng trên đường xử lý I/O có thể chặn luồng đang cần hoàn tất các tác vụ khác.
+`CompletableFuture.join()` and `get()` are **result-waiting** operations when a future is incomplete. Using them on the I/O completion path can block threads needed to finish other tasks.
 
 ```java
-// Phản ví dụ: đoạn minh họa, không nên dùng trong đường completion I/O.
+// Anti-pattern: illustrative snippet, should not be used on I/O completion paths.
 client.sendAsync(request, handler).thenApply(response -> {
-    return startAnotherAsyncTask(response).join(); // Chờ blocking!
+    return startAnotherAsyncTask(response).join(); // Blocking wait!
 });
 ```
 
-Ngoài chậm, nếu tác vụ mới phải dùng lại một executor/luồng đang bị chiếm bởi callback chờ, mã có thể bị **starvation hoặc deadlock**.
+Besides slowing down throughput, if the newly started task needs to run on an executor/thread currently occupied by the waiting callback, the code can suffer **starvation or deadlock**.
 
-Hướng tiếp cận:
+Better approach:
 
 ```java
-// Cần startAnotherAsyncTask(response) trả CompletableFuture<Result>.
+// Requires startAnotherAsyncTask(response) to return CompletableFuture<Result>.
 CompletableFuture<Result> result = client
         .sendAsync(request, handler)
         .thenCompose(response -> startAnotherAsyncTask(response));
 ```
 
-`thenCompose` kết hợp chuỗi futures mà **không gọi `join` để lấy dữ liệu**. Nếu chính việc tạo task tiếp theo là thao tác nặng, cân nhắc `thenComposeAsync(..., appropriateExecutor)`. Nếu callback chỉ gọi một API async và trả ngay stage, `thenCompose` có thể đủ; không cần tự động biến mọi khâu thành một thread hop.
+`thenCompose` chains futures **without calling `join` to fetch data**. If creating the next task itself is heavy work, consider `thenComposeAsync(..., appropriateExecutor)`. If the callback merely invokes an async API and immediately returns its stage, `thenCompose` may suffice; there is no need to force every step into an extra thread hop automatically.
 
-Các snippet trong mục này chỉ minh họa sự khác nhau; tên biến và phương thức giả định phải được định nghĩa ở ứng dụng. Với code chạy độc lập, xem mục 6.
+The snippets in this section only illustrate differences; placeholder variable and method names must be defined in an application. For runnable standalone code, see section 6.
 
-## 8. Dữ liệu HTTP lớn: đừng quên `BodyHandler`
+## 8. Large HTTP Payloads: Do Not Forget `BodyHandler`
 
-Trong ví dụ, `HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)` chỉ phù hợp vì body là vài byte. Factory này thu toàn bộ body và giải mã thành một `String` **trước khi response future chứa `String` hoàn tất**. Tách phép xử lý CPU sang `thenApplyAsync` **không làm biến mất chi phí nhận và giữ cả response body trong RAM**.
+In the example, `HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)` is suitable only because the body is a few bytes. This factory collects the entire body and decodes it into a `String` **before the response future containing `String` completes**. Offloading CPU work via `thenApplyAsync` **does not eliminate the cost of receiving and retaining the full response body in RAM**.
 
-Khi response có thể là hàng trăm MB hoặc do nguồn không tin cậy cung cấp:
+When responses can be hundreds of MB or come from untrusted sources:
 
-- `BodyHandlers.ofByteArray()` cũng giữ body trong mảng byte; không phải lựa chọn streaming an toàn cho nội dung vô hạn.
-- `BodyHandlers.ofFile(path)` có thể ghi body ra tệp, phù hợp khi cần xử lý tệp có giới hạn thay vì lưu toàn bộ trong RAM; phải quản lý đường dẫn và vòng đời file.
-- `BodyHandlers.ofInputStream()` trả một `InputStream` để đọc dần; thao tác đọc stream có thể **blocking**, cần xử lý/đóng đúng và không đưa việc đọc chờ I/O lâu vào **CPU pool chuyên tính toán**.
-- `BodyHandlers.ofPublisher()` cung cấp một publisher dữ liệu theo `Flow`, phù hợp thiết kế có **backpressure**, nhưng tăng độ phức tạp về subscription, lifecycle và failure/cancellation.
+- `BodyHandlers.ofByteArray()` also buffers the body in a byte array; not a safe streaming choice for unbounded content.
+- `BodyHandlers.ofFile(path)` writes the body to a file, suitable for bounded file processing instead of holding everything in RAM; requires managing paths and file lifecycles.
+- `BodyHandlers.ofInputStream()` returns an `InputStream` for incremental reading; reading the stream can be **blocking**, must be handled/closed properly, and long blocking I/O reads must not be placed into a **compute-only CPU pool**.
+- `BodyHandlers.ofPublisher()` provides a `Flow` data publisher suited for **backpressure** designs, though it increases complexity around subscriptions, lifecycles, and failure/cancellation.
 
-Với tệp/stream lớn, pipeline có thể gồm ba miền tài nguyên: **network I/O**, **streaming/blocking I/O hoặc decode**, và **CPU work**. Không buộc mọi thứ chạy chung trong một CPU pool chỉ vì đã dùng `thenApplyAsync`.
+For large files/streams, a pipeline can span three resource domains: **network I/O**, **streaming/blocking I/O or decoding**, and **CPU work**. Do not force everything onto one CPU pool just because `thenApplyAsync` is used.
 
-Giới hạn input và request timeouts cũng cần thiết khi dùng `ofString`: body đã được tích lũy trước khi CPU stage khởi chạy, nên giới hạn bằng cách kiểm tra `response.body().length()` **sau khi nhận** không ngăn được một response quá lớn tiêu tốn bộ nhớ. Với input không tin cậy, cân nhắc BodySubscriber/streaming có quota để chặn quá trình nhận ngay khi vượt mức.
+Input limits and request timeouts are also necessary when using `ofString`: the body is already buffered before the CPU stage starts, so checking `response.body().length()` **after reception** cannot stop an oversized response from consuming memory. For untrusted inputs, consider a `BodySubscriber`/streaming approach with a byte quota to abort reception as soon as the limit is exceeded.
 
-## 9. Tải đồng thời, backpressure và bài toán quá tải
+## 9. Concurrent Load, Backpressure, and Overload
 
-Giả sử ứng dụng nhận 1.000 HTTP responses/s nhưng CPU pool chỉ xử lý được 100 bodies/s. Nếu cứ thêm vô hạn vào queue, hệ thống sẽ có:
+Suppose the application receives 1,000 HTTP responses/s while the CPU pool can only process 100 bodies/s. Pushing indefinitely onto an unbounded queue causes:
 
-- Latency xử lý tăng dần do mỗi response phải chờ trong queue;
-- Bộ nhớ tăng nếu mỗi tác vụ còn giữ tham chiếu `HttpResponse`/`String`/`byte[]` lớn;
-- Giảm hiệu quả do GC và tranh chấp, có thể hết RAM;
-- Khó phát hiện lỗi vì HTTP request có thể đã thành công nhưng việc xử lý chưa xong.
+- Growing processing latency as each response waits in the queue;
+- Increasing memory usage if each queued task holds references to large `HttpResponse`/`String`/`byte[]` objects;
+- Degraded efficiency from GC pressure and contention, risking OOM;
+- Delayed failure detection because HTTP requests appear successful while processing lags behind.
 
-**Một CPU pool có giới hạn chưa phải backpressure hoàn chỉnh đối với mạng.** Khi pool từ chối tác vụ, ứng dụng cần chính sách có chủ đích:
+**A bounded CPU pool alone is not complete backpressure against the network.** When the pool rejects tasks, the application needs an intentional policy:
 
-1. Hạn chế số HTTP requests đang in-flight bằng semaphore hoặc hàng đợi đầu vào **có giới hạn**; chỉ khởi động request mới khi có công suất cho pipeline.
-2. Quy định kích thước hàng đợi CPU và số worker; chọn cách xử lý `RejectedExecutionException` (từ chối, trả lỗi hệ thống, retry có backoff phù hợp hoặc đánh dấu quá tải) ở tầng điều phối.
-3. Không chọn `CallerRunsPolicy` chỉ vì muốn “không mất tác vụ”: nếu stage được lập lịch từ completion thread, chính thread đó có thể bị bắt xử lý CPU dài.
-4. Đo `pool.getActiveCount()`, `pool.getQueue().size()`, số lần từ chối, p95/p99 latency, thời gian chờ queue, CPU saturation và bộ nhớ giữ bởi response body.
-5. Nếu nguồn trả dữ liệu có thể rất lớn, kết hợp hạn mức byte/stream và chính sách huỷ. Tính toán CPU không thể tự bảo vệ ứng dụng khỏi một response vô hạn được buffer trước đó.
+1. Limit in-flight HTTP requests via a semaphore or **bounded** input queue; initiate new requests only when downstream pipeline capacity is available.
+2. Size the CPU queue and worker count; decide how to handle `RejectedExecutionException` (reject, return system overload, retry with appropriate backoff, or shed load) at the orchestration layer.
+3. Do not choose `CallerRunsPolicy` merely to "not drop tasks": if the stage is scheduled from a completion thread, that thread itself may be forced to perform long CPU work.
+4. Monitor `pool.getActiveCount()`, `pool.getQueue().size()`, rejection counts, p95/p99 latency, queue wait time, CPU saturation, and memory retained by response bodies.
+5. If sources can return huge payloads, combine byte/stream caps with cancellation policies. CPU computation cannot protect an application from an unbounded response already buffered upstream.
 
-**Không retry mù quáng** khi CPU pool bão hòa: phát lại HTTP request không làm CPU có thêm công suất, thậm chí tăng tải và có thể gây side effect (đặc biệt với request không idempotent).
+**Do not retry blindly** when the CPU pool is saturated: re-issuing HTTP requests gives the CPU no extra capacity, worsens load, and can cause side effects (especially for non-idempotent requests).
 
-## 10. Timeout, cancellation và lỗi trong chuỗi future
+## 10. Timeouts, Cancellation, and Errors in the Future Chain
 
-### 10.1. Timeout request không phải timeout tính toán CPU
+### 10.1. Request Timeout Is Not CPU Computation Timeout
 
-`HttpRequest.Builder.timeout(Duration)` dùng để hạn thời gian hoàn thành HTTP request theo hợp đồng request. Một phép CPU chạy sau khi response hoàn tất **không trở thành một phần của timeout HTTP đó**.
+`HttpRequest.Builder.timeout(Duration)` limits the time to complete the HTTP request per the request contract. CPU computation running after the response completes **does not become part of that HTTP timeout**.
 
 ```java
-// Snippet minh họa trong code đã có request, client và cpuExecutor:
+// Illustrative snippet assuming request, client, and cpuExecutor already exist:
 CompletableFuture<Result> pipeline = client
         .sendAsync(request, HttpResponse.BodyHandlers.ofString())
         .thenApplyAsync(response -> compute(response), cpuExecutor)
         .orTimeout(10, TimeUnit.SECONDS);
 ```
 
-`orTimeout` (có trong Java 11) khiến `pipeline` hoàn tất ngoại lệ nếu vẫn chưa hoàn tất đến deadline. Nhưng điều này **không bảo đảm** tác vụ CPU đang chạy sẽ bị interrupt hoặc dừng ngay; chỉ hoàn tất future bằng lỗi timeout theo hợp đồng. Với tính toán dài, cần cơ chế dừng hợp tác: kiểm tra cờ hủy, chia công việc thành khối, dùng interruption khi thích hợp hoặc quản lý tác vụ qua `Future`/executor theo chính sách ứng dụng.
+`orTimeout` (available in Java 11) causes `pipeline` to complete exceptionally if still unfinished at the deadline. However, this **does not guarantee** the running CPU task is interrupted or halted immediately; it only completes the future with a timeout error per contract. For long computations, cooperative cancellation is needed: check cancellation flags, chunk work, use interruption where appropriate, or manage tasks via `Future`/executor according to application policy.
 
-Đừng nhầm **timeout báo lỗi cho caller** với **thu hồi ngay CPU và bộ nhớ**.
+Do not confuse **reporting a timeout to the caller** with **immediately reclaiming CPU and memory**.
 
-### 10.2. Transport error, HTTP status và lỗi CPU khác nhau
+### 10.2. Transport Errors, HTTP Statuses, and CPU Errors Differ
 
-| Nguồn lỗi | Biểu hiện thường gặp | Cách xử lý |
+| Error source | Typical symptom | How to handle |
 | --- | --- | --- |
-| DNS, socket, timeout trong `sendAsync` | Future HTTP hoàn tất ngoại lệ, downstream CPU stage thường không chạy. | Phân loại nguyên nhân I/O và chính sách retry phù hợp. |
-| HTTP 4xx/5xx | Thường vẫn có `HttpResponse<T>` bình thường với `statusCode()`. | Tự kiểm tra mã; có thể đọc error payload theo schema riêng. |
-| Payload giải mã được nhưng sai định dạng | Parser/validator ném ngoại lệ như `IllegalArgumentException`. | Báo dữ liệu không hợp lệ; không cho rằng network failed. |
-| Tác vụ CPU thất bại | Future downstream hoàn tất ngoại lệ. | Ghi nhận nguyên nhân, truy vết request và giới hạn log dữ liệu. |
-| CPU pool quá tải | Executor có thể từ chối scheduling. | Giảm lượng công việc nhận vào hoặc báo quá tải; không xử lý CPU dài ngay trong callback I/O. |
+| DNS, socket, timeout in `sendAsync` | HTTP future completes exceptionally; downstream CPU stage normally does not run. | Classify I/O cause and apply appropriate retry policy. |
+| HTTP 4xx/5xx | Typically still yields a normal `HttpResponse<T>` with `statusCode()`. | Check code explicitly; optionally parse error payload using its own schema. |
+| Decodable payload with invalid format | Parser/validator throws exceptions such as `IllegalArgumentException`. | Report invalid data; do not treat as network failure. |
+| CPU task failure | Downstream future completes exceptionally. | Record cause, trace request, and bound logged data. |
+| CPU pool overload | Executor may reject scheduling. | Reduce admitted work or signal overload; do not run heavy CPU directly in I/O callbacks. |
 
-Khi dùng `join()` ở ranh giới đồng bộ, lỗi downstream có thể được bọc trong `CompletionException`. Với `get()` thì thường gặp `ExecutionException`; không nên chỉ đọc `ex.getMessage()` rồi làm mất nguyên nhân.
+When calling `join()` at synchronous boundaries, downstream errors may be wrapped in `CompletionException`. With `get()`, you typically encounter `ExecutionException`; do not read only `ex.getMessage()` and lose the cause.
 
-Đối với `whenComplete(...)`, `handle(...)` và `exceptionally(...)` **không có hậu tố Async**, chính callback xử lý lỗi cũng có thể chạy trên luồng hoàn tất. Chỉ dùng chúng cho thao tác nhẹ. Nếu phải tạo báo cáo lỗi nặng hoặc ghi log/DB chậm, chuyển sang executor phù hợp hoặc cơ chế event/queue không chặn.
+For `whenComplete(...)`, `handle(...)`, and `exceptionally(...)` **without the `Async` suffix**, the error-handling callback itself may also run on the completing thread. Use them only for lightweight actions. If generating heavy error reports or doing slow logging/DB writes, offload to an appropriate executor or non-blocking queue/event mechanism.
 
-### 10.3. Cancellation lan truyền tới đâu?
+### 10.3. How Far Does Cancellation Propagate?
 
-Hủy một `CompletableFuture` ở giữa pipeline **không phải hợp đồng rằng mọi HTTP request upstream và mọi phép tính downstream đều dừng ngay**. Việc hủy stage và hủy exchange HTTP có các quy tắc riêng tùy future mà HttpClient trả và cách triển khai. Đừng mặc định gọi `processed.cancel(true)` trên result đã map sẽ luôn đóng kết nối và interrupt CPU worker.
+Cancelling a `CompletableFuture` in the middle of a pipeline **is not a contract that all upstream HTTP requests and downstream computations immediately stop**. Stage cancellation and HTTP exchange cancellation follow distinct rules depending on the future returned by `HttpClient` and its implementation. Do not assume calling `processed.cancel(true)` on a mapped result will always close connections and interrupt CPU workers.
 
-Đặt ra cơ chế hủy có chủ đích: giữ tham chiếu future gốc của `sendAsync` nếu cần hủy request, đặt cờ để phép tính kiểm tra và dừng hợp tác, xử lý đóng stream/file, ghi nhận tác vụ đã vượt deadline. Với dữ liệu quan trọng, hiểu rõ tác dụng của retry sau khi đã hủy.
+Design intentional cancellation: retain a reference to the original `sendAsync` future if request cancellation is needed, provide flags so computations check and stop cooperatively, close streams/files, and record tasks exceeding deadlines. For critical data, understand the consequences of retrying after cancellation.
 
-## 11. Kiểm thử thiết kế offload mà không phụ thuộc tên luồng của JDK
+## 11. Testing the Offload Design Without Depending on JDK Thread Names
 
-Một bài unit/integration test tốt nên kiểm tra:
+A good unit/integration test suite should verify:
 
-| Trường hợp | Assertion cần có |
+| Case | Required assertion |
 | --- | --- |
-| HTTP 200 trả body đúng | Kết quả CPU đúng với dữ liệu mẫu, không chỉ có status 200. |
-| Tính toán nằm trên CPU executor riêng | Trong stage CPU, lưu/kiểm tra tên luồng do **chính app đặt**, hoặc dùng test executor quan sát được lịch chạy. |
-| HTTP 503 | Tầng nghiệp vụ phân loại status lỗi; không parse body như thành công. |
-| Body sai cấu trúc | Parser báo lỗi rõ; không dùng CPU trên dữ liệu không hợp lệ và không nhầm thành lỗi network. |
-| Network failure | Future báo lỗi transport; CPU stage không được thực thi khi upstream failed. |
-| CPU pool bị bão hòa | Có backpressure hoặc exceptional completion/từ chối **được xử lý**, không đẩy tác vụ nặng chạy vô hạn trên luồng I/O. |
-| Nhiều request cùng lúc | Theo dõi công suất CPU, queue và độ trễ; không chỉ kiểm tra “có dùng Async” là đủ. |
-| Shutdown/timeout | Tài nguyên được đóng, không còn worker/task tồn đọng ngoài chính sách. |
+| HTTP 200 returns valid body | CPU result matches sample data, not just status 200. |
+| Computation runs on separate CPU executor | Inside CPU stage, record/verify thread name **assigned by the app**, or use a test executor that tracks scheduling. |
+| HTTP 503 | Business layer classifies error status; does not parse body as success. |
+| Malformed body | Parser reports clear error; does not waste CPU on invalid data and does not mistake it for network error. |
+| Network failure | Future reports transport error; CPU stage does not execute when upstream fails. |
+| CPU pool saturation | Backpressure or exceptional completion/rejection **is handled**, without pushing unbounded heavy tasks onto I/O threads. |
+| Concurrent requests | Track CPU capacity, queue depth, and latency; do not test only "Async was called". |
+| Shutdown/timeout | Resources are closed, with no leaked workers/tasks outside policy. |
 
-Không assert tên thread nội bộ như `HttpClient-1-Worker-0` vì JDK, môi trường và cấu hình có thể thay đổi. Trong ví dụ mục 6, `cpu-worker-*` là tên **do fixture tự đặt**, do đó assert này có ý nghĩa. Tránh test `Thread.sleep(100)` rồi khẳng định chính xác thứ tự thread khi chưa đồng bộ; dùng `CountDownLatch` hoặc futures để phối hợp khi cần.
+Do not assert internal JDK thread names such as `HttpClient-1-Worker-0` because JDKs, environments, and configurations can change. In section 6's example, `cpu-worker-*` is a name **assigned by the fixture itself**, making that assertion meaningful. Avoid `Thread.sleep(100)` followed by asserting exact thread ordering without synchronization; use `CountDownLatch` or futures to coordinate when needed.
 
-### Unit test đơn giản cho phép tính (không cần HTTP server)
+### Simple Unit Test for the Computation (Without an HTTP Server)
 
-Tách `compute(HttpResponse<String>)` và phần parse/thuật toán thành hàm có thể test trực tiếp, hoặc đưa phép tính thành hàm thuần `sumSquares(int n)`:
+Separate `compute(HttpResponse<String>)` and parsing/algorithms into directly testable functions, or extract pure logic like `sumSquares(int n)`:
 
 ```java
 static long sumSquares(int n) {
@@ -428,49 +428,49 @@ static long sumSquares(int n) {
 }
 ```
 
-Đây là đoạn minh họa trong một lớp Java; kết quả `sumSquares(1_000)` là `333_833_500L`. Tách hàm thuần giúp test riêng công thức và input validation; integration test HTTP chỉ cần kiểm chứng orchestration/cross-thread/offload và xử lý status.
+This is an illustrative snippet inside a Java class; `sumSquares(1_000)` returns `333_833_500L`. Separating pure functions allows testing the formula and input validation in isolation; HTTP integration tests only need to verify orchestration, cross-thread offloading, and status handling.
 
-**Không tạo CPU benchmark bằng vòng lặp vô hạn trong CI.** Nếu cần kiểm tra tác động concurrency, dùng workload có giới hạn và threshold phù hợp môi trường; kết quả latency tuyệt đối phụ thuộc CPU, JVM warmup và tải hệ thống.
+**Do not create CPU benchmarks with unbounded loops in CI.** When testing concurrency behavior, use bounded workloads and environment-appropriate thresholds; absolute latency depends on CPU, JVM warmup, and system load.
 
-## 12. Những hiểu lầm thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “`sendAsync` tự chuyển mọi việc CPU vào một thread riêng.” | Chỉ request chạy bất đồng bộ; các dependent stage cần chính sách executor rõ ràng. |
-| “`thenApply` luôn chạy trên luồng người dùng.” | Có thể chạy trên luồng hoàn tất upstream; không bảo đảm tách khỏi I/O. |
-| “Thêm `Async` nhưng không truyền executor là có CPU pool độc lập.” | Thường dùng default async executor; muốn cô lập, chỉ định executor. |
-| “`HttpClient.Builder.executor` là nơi nên chạy mọi thuật toán CPU.” | Đây là executor phục vụ client; không dùng chung nếu muốn tránh CPU work ảnh hưởng I/O. |
-| “Chỉ cần `Thread.sleep` trong callback để nhường CPU.” | `sleep` chặn luồng callback, không giúp offload. |
-| “`join()` trong callback là async vì future vốn async.” | `join()` **chờ blocking** khi chưa có kết quả, có thể gây starvation/deadlock. |
-| “Một số thread thật lớn sẽ làm CPU-bound nhanh hơn.” | Bị giới hạn bởi CPU cores, contention và scheduling. |
-| “Queue vô hạn không có rủi ro.” | Latency và bộ nhớ có thể tăng không giới hạn. |
-| “`CallerRunsPolicy` giữ CPU luôn tách khỏi I/O.” | Không: có thể chạy CPU ngay trên thread gọi `execute`. |
-| “Timeout HTTP cũng giới hạn luôn phép CPU sau response.” | Không; request timeout và computation timeout là hai miền khác nhau. |
-| “`orTimeout` chắc chắn dừng task đang chạy.” | Không bảo đảm interrupt/thu hồi ngay công việc. |
-| “Future trả lỗi thì chắc chắn HTTP status là 500.” | Network failure, parser error và CPU error khác với HTTP status. |
-| “`ofString` dùng an toàn cho body nhiều GB miễn có CPU pool.” | Response có thể bị buffer trước khi CPU stage chạy; cần giới hạn/streaming. |
-| “Hủy downstream future sẽ chắc chắn hủy upstream HTTP.” | Không có bảo đảm tổng quát như vậy; thiết kế cancellation ở đúng tầng. |
+| "`sendAsync` automatically moves all CPU work onto a separate thread." | Only the request runs asynchronously; dependent stages need an explicit executor policy. |
+| "`thenApply` always runs on a user thread." | It may run on the upstream completing thread; no guarantee of isolation from I/O. |
+| "Adding `Async` without passing an executor gives a dedicated CPU pool." | It usually uses the default async executor; specify an executor for isolation. |
+| "`HttpClient.Builder.executor` is where all CPU algorithms should run." | That executor serves the client; keep them separate if you want CPU work not to impact I/O. |
+| "Just calling `Thread.sleep` inside a callback yields the CPU." | `sleep` blocks the callback thread and does not offload work. |
+| "`join()` inside a callback is async because the future is async." | `join()` **waits blocking** when incomplete, risking starvation/deadlock. |
+| "A huge thread count makes CPU-bound work faster." | Throughput is constrained by CPU cores, contention, and scheduling. |
+| "Unbounded queues carry no risk." | Latency and memory can grow without bound. |
+| "`CallerRunsPolicy` always keeps CPU isolated from I/O." | No: it can run CPU work directly on the thread calling `execute`. |
+| "HTTP timeout also caps CPU computation after the response." | No; request timeout and computation timeout are distinct domains. |
+| "`orTimeout` definitely stops the running task." | Does not guarantee immediate interruption or reclamation of work. |
+| "If the future fails, the HTTP status must be 500." | Network failures, parser errors, and CPU errors differ from HTTP statuses. |
+| "`ofString` is safe for multi-GB bodies as long as there is a CPU pool." | The response is buffered before the CPU stage runs; use caps/streaming. |
+| "Cancelling a downstream future guarantees cancelling the upstream HTTP call." | There is no general guarantee; design cancellation at the proper layer. |
 
-## 13. Checklist áp dụng cho dự án Java 11+
+## 13. Application Checklist for Java 11+ Projects
 
-1. **Xác định việc CPU-heavy thật sự:** parse/validate body lớn, nén, xử lý ảnh, tính toán/transform; đo bằng profiler và latency metrics.
-2. **Giữ I/O async:** dùng `HttpClient.sendAsync` và xử lý bằng `CompletionStage` thay vì gọi `send`/`get` trên event loop.
-3. **Giữ callback nhanh:** `thenApply`, `whenComplete`, `exceptionally` không async chỉ nên làm thao tác nhẹ.
-4. **Offload rõ ràng:** dùng `thenApplyAsync(fn, cpuExecutor)` khi phép tính cần tài nguyên CPU và không nên ảnh hưởng completion thread.
-5. **Chọn pool có giới hạn:** số worker theo công suất, hàng đợi có giới hạn và chính sách quá tải rõ; không dùng `CallerRunsPolicy` nếu mục tiêu là tách hoàn toàn CPU khỏi luồng I/O.
-6. **Giảm dữ liệu giữ trong queue:** chuyển thông tin cần thiết sang cấu trúc nhỏ sau khi xác thực; không giữ nguyên response body lớn nếu không cần.
-7. **Phân biệt nguồn lỗi:** network vs HTTP status vs parse/validation vs CPU rejection; bảo toàn nguyên nhân và thông tin chẩn đoán an toàn.
-8. **Xử lý timeout/hủy có chủ ý:** request timeout không bao trùm CPU stage, `orTimeout` không tự dừng phép tính; dùng cơ chế dừng hợp tác.
-9. **Đọc body hợp lý:** `ofString` cho nội dung nhỏ, streaming/quota cho input lớn hoặc không tin cậy, tránh blocking reads trong CPU pool.
-10. **Đo tải thực tế:** CPU usage, active workers, queue depth, queue wait, response latency, error/rejection rate và memory.
-11. **Test bằng server local và executor do app định danh:** tránh dựa vào tên luồng JDK, Internet hoặc thời gian tuyệt đối.
-12. **Đóng tài nguyên đúng vòng đời:** executor theo vòng đời service, không tạo pool mới theo từng request; dừng server/test pool và các stream khi kết thúc.
+1. **Identify genuinely CPU-heavy work:** parsing/validating large bodies, compression, image processing, calculations/transformations; verify with profiler and latency metrics.
+2. **Keep I/O async:** use `HttpClient.sendAsync` and compose via `CompletionStage` instead of calling `send`/`get` on event loops.
+3. **Keep callbacks fast:** non-async `thenApply`, `whenComplete`, and `exceptionally` should perform lightweight work only.
+4. **Offload explicitly:** use `thenApplyAsync(fn, cpuExecutor)` when computations require CPU resources and must not impact completion threads.
+5. **Choose a bounded pool:** size workers to capacity, bound queues, and define clear overload policies; avoid `CallerRunsPolicy` if strict separation from I/O threads is required.
+6. **Minimize data retained in queues:** extract needed fields into compact structures after validation; avoid holding full large response bodies unnecessarily.
+7. **Distinguish error sources:** network vs HTTP status vs parse/validation vs CPU rejection; preserve causes and safe diagnostics.
+8. **Handle timeouts/cancellation intentionally:** request timeouts do not cover CPU stages, and `orTimeout` does not stop computations; use cooperative cancellation.
+9. **Read bodies appropriately:** `ofString` for small content, streaming/quotas for large or untrusted inputs; avoid blocking reads on the CPU pool.
+10. **Measure real load:** CPU usage, active workers, queue depth, queue wait, response latency, error/rejection rates, and memory.
+11. **Test with a local server and app-named executor:** avoid relying on JDK thread names, the Internet, or absolute wall-clock timings.
+12. **Manage resource lifecycles:** scope executors to service lifetime rather than creating pools per request; shut down test servers/pools and close streams on completion.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Oracle Java SE 11 — `HttpClient.sendAsync` và `HttpClient.Builder.executor`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
+- [Oracle Java SE 11 — `HttpClient.sendAsync` and `HttpClient.Builder.executor`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.html)
 - [Oracle Java SE 11 — `HttpClient.Builder.executor`](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpClient.Builder.html)
 - [Oracle Java SE 11 — `CompletableFuture`, `thenApplyAsync`, `thenCompose`, `orTimeout`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/CompletableFuture.html)
-- [Oracle Java SE 11 — `HttpResponse.BodyHandlers` và cách nhận body](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)
-- [Oracle Java SE 11 — `ThreadPoolExecutor` và `RejectedExecutionHandler`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
-- [Oracle Java SE 25 — `HttpClient` và `CompletableFuture` còn được hỗ trợ](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html)
+- [Oracle Java SE 11 — `HttpResponse.BodyHandlers` and body handling](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpResponse.BodyHandlers.html)
+- [Oracle Java SE 11 — `ThreadPoolExecutor` and `RejectedExecutionHandler`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
+- [Oracle Java SE 25 — `HttpClient` and `CompletableFuture` still supported](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpClient.html)

@@ -1,27 +1,27 @@
-# Phân tích phụ thuộc rồi tạo runtime image bằng `jlink` (Java 9+)
+# Analyzing Dependencies and Creating a Runtime Image with `jlink` (Java 9+)
 
-`jdeps` và `jlink` là hai công cụ quan trọng của hệ sinh thái **Java Platform Module System (JPMS)**, xuất hiện từ Java 9 và vẫn hữu ích trong các JDK hiện nay. `jdeps` giúp phân tích module/class mà ứng dụng phụ thuộc; `jlink` kết hợp module ứng dụng và phụ thuộc thành **runtime image riêng**, chứa Java runtime đủ để thực thi những module được chọn. Bài này làm trọn một luồng thực hành từ source tới runtime image, với hai module Java, chạy được bằng JDK 17+.
+`jdeps` and `jlink` are two core tools in the **Java Platform Module System (JPMS)** ecosystem, introduced in Java 9 and still essential in modern JDKs. `jdeps` analyzes which modules and classes an application depends on; `jlink` combines application modules and their dependencies into a **custom runtime image** containing just enough of the Java runtime to execute the selected modules. This lab walks through a complete workflow from source to runtime image with two Java modules, runnable on JDK 17+.
 
-Mục đích không chỉ là chạy lệnh. Bạn sẽ hiểu tại sao `jdeps` là **phân tích tĩnh** và không phát hiện hết reflection/service providers, tại sao `jlink` cần module ứng dụng làm root, cách kiểm tra thành phẩm bằng Java **nằm bên trong image**, và cách đưa image vào quy trình phát hành an toàn.
+The goal is not merely running commands. You will learn why `jdeps` is a **static analyzer** that misses reflection and service providers, why `jlink` needs your application module as a root, how to verify the output using the Java binary **inside the image**, and how to integrate images safely into your release pipeline.
 
-## 1. Kết quả mong đợi
+## 1. Expected Outcome
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xây dựng hai module `com.example.greeter` và `com.example.app`, khai báo `exports`/`requires` chính xác.
-- Biên dịch bằng `javac --module-source-path` và chạy app bằng `java --module-path --module`.
-- Sử dụng `jdeps --print-module-deps` để phân tích graph và hiểu những module xuất hiện.
-- Tạo runtime image bằng `jlink --module-path --add-modules --launcher --output`.
-- Xác nhận runtime image chứa đúng những module cần thiết, chạy được độc lập với Java nằm trên `PATH` của máy phát triển.
-- Xác định giới hạn của static analysis, automatic modules, services, reflection và thư viện native.
-- Biết lúc nào build lại image, cần kiểm tra điều gì trên CI/OS đích, và phân biệt `jlink` với `jpackage`.
+- Build two modules, `com.example.greeter` and `com.example.app`, with accurate `exports`/`requires` directives.
+- Compile with `javac --module-source-path` and run the app with `java --module-path --module`.
+- Use `jdeps --print-module-deps` to inspect the dependency graph and interpret the listed modules.
+- Build a runtime image using `jlink --module-path --add-modules --launcher --output`.
+- Verify that the runtime image contains only the required modules and runs independently of any Java installation on the development machine's `PATH`.
+- Identify the limits of static analysis with automatic modules, services, reflection, and native libraries.
+- Know when to rebuild images, what to verify in CI/target OS environments, and how `jlink` relates to `jpackage`.
 
-Đầu ra của thực hành là thư mục `build/runtime/`, có `bin/java` và launcher `app` (`app.bat` trên Windows trong ví dụ). Khi chạy launcher, ứng dụng in một câu chào tiếng Việt.
+The practice output is a `build/runtime/` directory containing `bin/java` and an `app` launcher (`app.bat` on Windows in this example). Running the launcher prints a Vietnamese greeting.
 
-## 2. Tư duy tổng thể: nguồn → phụ thuộc → image
+## 2. End-to-End Mental Model: Source → Dependencies → Image
 
 ```text
-src/ (module-info.java, mã Java)
+src/ (module-info.java, Java code)
             │
             ▼
 javac --module-source-path
@@ -34,26 +34,26 @@ build/mods/ (exploded named modules)
    jdeps                 jlink ◄── JDK/jmods
      │                    │
      ▼                    ▼
-Danh sách module      build/runtime/
-cần rà soát           bin/java, bin/app, lib, ...
+Module list           build/runtime/
+to review             bin/java, bin/app, lib, ...
                            │
                            ▼
-                    Chạy app từ image
+                    Run app from image
 ```
 
-| Công cụ | Việc chính | Điều không tự làm |
+| Tool | Primary Responsibility | What It Does Not Do Automatically |
 | --- | --- | --- |
-| `javac` | Biên dịch source module thành `.class` và `module-info.class` | Không tạo runtime image |
-| `jdeps` | Phân tích class/module dependencies và xuất graph/danh sách module | Không chứng minh mọi dependency động đều được phát hiện |
-| `jlink` | Liên kết root modules và phụ thuộc, tạo runtime image | Không sửa source, không tạo installer đa nền tảng |
-| `java` bên trong image | Chạy module từ runtime đã liên kết | Không tự cập nhật khi JDK mới được vá |
-| `jpackage` | Đóng gói ứng dụng thành các hình thức phù hợp nền tảng | Có mục đích khác `jdeps`, và không thay thế kiểm thử image |
+| `javac` | Compiles module sources into `.class` and `module-info.class` | Does not create a runtime image |
+| `jdeps` | Analyzes class/module dependencies and outputs graphs or module lists | Does not guarantee every dynamic dependency is detected |
+| `jlink` | Links root modules and dependencies into a runtime image | Does not modify source code or create cross-platform installers |
+| `java` inside image | Executes modules using the linked runtime | Does not auto-update when a newer JDK patch is released |
+| `jpackage` | Packages applications into platform-native installers/bundles | Serves a different purpose than `jdeps`, and does not replace testing the image |
 
-`jlink` nhận **root modules** trong `--add-modules` và tự resolve dependencies. Với ứng dụng có entrypoint trong `com.example.app`, chỉ định module này làm root thường là lựa chọn rõ ràng nhất. Tập module in bởi `jdeps` giúp bạn hiểu và rà soát, nhưng có thể không chứa **chính root module** nếu lệnh phân tích đang in danh sách *phụ thuộc*.
+`jlink` accepts **root modules** via `--add-modules` and resolves their dependencies automatically. For an application whose entry point lives in `com.example.app`, passing that module as the root is usually the clearest choice. The module set printed by `jdeps` helps you inspect and audit dependencies, though it may exclude **the root module itself** when printing a list of *dependencies*.
 
-## 3. Chuẩn bị JDK và hiểu version runtime
+## 3. Preparing the JDK and Understanding Runtime Versions
 
-Cần **JDK đầy đủ**, không chỉ Java runtime tối giản. Dùng JDK 17 hoặc mới hơn:
+You need a **full JDK**, not just a minimal Java runtime. Use JDK 17 or newer:
 
 ```bash
 java -version
@@ -62,7 +62,7 @@ jdeps --version
 jlink --version
 ```
 
-Kiểm tra đường dẫn `JAVA_HOME` và thư mục JMOD:
+Verify `JAVA_HOME` and the `jmods` directory:
 
 ```bash
 # Bash / zsh
@@ -76,22 +76,22 @@ $env:JAVA_HOME
 Test-Path "$env:JAVA_HOME\jmods"
 ```
 
-`jmods` chứa những module chuẩn và module JDK để `jlink` đọc. Nếu `JAVA_HOME` không được thiết lập, cần xác định đúng JDK chứa `jlink` và `jmods`. Tránh phối hợp vô ý các công cụ từ nhiều JDK vendor/version khác nhau.
+`jmods` contains the standard platform and JDK modules read by `jlink`. If `JAVA_HOME` is unset, locate the exact JDK installation containing `jlink` and `jmods`. Avoid inadvertently mixing tools across different JDK vendors or versions.
 
-**Một khác biệt rất quan trọng:** `javac --release 17` tạo bytecode có khả năng chạy trên Java 17, nhưng nếu bạn dùng `jlink` của JDK 24 với `jmods` JDK 24, runtime image chứa **runtime Java 24**. `--release 17` không hạ phiên bản runtime đã link về 17. Khi sản phẩm bắt buộc runtime Java 17, cần build/link bằng **JDK 17** phù hợp.
+**Crucial distinction:** `javac --release 17` emits bytecode compatible with Java 17, yet if you invoke `jlink` from JDK 24 against JDK 24 `jmods`, the resulting runtime image contains a **Java 24 runtime**. `--release 17` does not downgrade the linked runtime to 17. When your product requires a Java 17 runtime, build and link with an appropriate **JDK 17**.
 
-Runtime image có thành phần native, phụ thuộc **hệ điều hành, kiến trúc CPU và JDK build**. Image tạo trên Windows không thể mặc nhiên chạy trên Linux hoặc macOS; với nhiều target, cần quy trình build/test theo nền tảng.
+Runtime images contain native binaries tied to the **OS, CPU architecture, and JDK build**. An image built on Windows cannot be expected to run on Linux or macOS; multi-target products require per-platform build and test pipelines.
 
-## 4. Xây dựng dự án hai module
+## 4. Building the Two-Module Project
 
-Để thấy module application và library cùng xuất hiện trong image, ta tạo:
+To see both an application module and a library module packaged into the image, create:
 
-| Module | Chức năng | Dependency |
+| Module | Purpose | Dependencies |
 | --- | --- | --- |
-| `com.example.greeter` | Xuất API `Greeter.greet` | `java.base` ngầm định |
-| `com.example.app` | Chạy entrypoint, dùng `Greeter` và `Logger` | `com.example.greeter`, `java.logging`, `java.base` |
+| `com.example.greeter` | Exports `Greeter.greet` API | Implicit `java.base` |
+| `com.example.app` | Entry point using `Greeter` and `Logger` | `com.example.greeter`, `java.logging`, `java.base` |
 
-Cấu trúc tệp, bắt đầu từ thư mục `project/`:
+Directory layout starting from `project/`:
 
 ```text
 project/
@@ -106,9 +106,9 @@ project/
             └── Main.java
 ```
 
-### 4.1. Thư viện `com.example.greeter`
+### 4.1. Library `com.example.greeter`
 
-Tệp **`src/com.example.greeter/module-info.java`**:
+File **`src/com.example.greeter/module-info.java`**:
 
 ```java
 module com.example.greeter {
@@ -116,9 +116,9 @@ module com.example.greeter {
 }
 ```
 
-`exports` làm cho những public type trong package `com.example.greeter.api` có thể được module đọc nó truy cập. `java.base` được đọc ngầm nên không cần khai báo.
+`exports` makes public types in package `com.example.greeter.api` accessible to modules that read this module. `java.base` is read implicitly and does not need to be declared.
 
-Tệp **`src/com.example.greeter/com/example/greeter/api/Greeter.java`**:
+File **`src/com.example.greeter/com/example/greeter/api/Greeter.java`**:
 
 ```java
 package com.example.greeter.api;
@@ -133,9 +133,9 @@ public final class Greeter {
 }
 ```
 
-### 4.2. Ứng dụng `com.example.app`
+### 4.2. Application `com.example.app`
 
-Tệp **`src/com.example.app/module-info.java`**:
+File **`src/com.example.app/module-info.java`**:
 
 ```java
 module com.example.app {
@@ -144,9 +144,9 @@ module com.example.app {
 }
 ```
 
-Ứng dụng cần đọc module thư viện và module `java.logging` của JDK. Nếu bỏ `requires com.example.greeter`, `javac` sẽ báo app không được phép truy cập package không nằm trong module mà nó đọc.
+The application needs to read both the library module and the JDK's `java.logging` module. If `requires com.example.greeter` is omitted, `javac` rejects access to packages outside the modules read by the app.
 
-Tệp **`src/com.example.app/com/example/app/Main.java`**:
+File **`src/com.example.app/com/example/app/Main.java`**:
 
 ```java
 package com.example.app;
@@ -172,13 +172,13 @@ public final class Main {
 }
 ```
 
-`Logger` giúp chúng ta có phụ thuộc thực vào `java.logging`, nhưng ví dụ không in log, giữ stdout dễ kiểm chứng. `Greeter` là class public được export bởi module thư viện. Tên module khác tên package và phải được viết đúng trong `module-info.java`.
+`Logger` introduces a real dependency on `java.logging` while intentionally omitting log output so stdout stays clean to verify. `Greeter` is a public class exported by the library module. Module names differ from package names and must be spelled accurately in `module-info.java`.
 
-## 5. Biên dịch và chạy trên JDK đầy đủ
+## 5. Compiling and Running on the Full JDK
 
-Mọi lệnh bên dưới chạy tại thư mục `project/`, nơi có `src/`.
+Run all commands below from `project/`, where `src/` resides.
 
-### 5.1. Biên dịch cả hai module
+### 5.1. Compiling both modules
 
 Bash/zsh:
 
@@ -189,13 +189,13 @@ javac --release 17 -encoding UTF-8 \
   --module com.example.greeter,com.example.app
 ```
 
-PowerShell/CMD viết một dòng:
+PowerShell/CMD on a single line:
 
 ```text
 javac --release 17 -encoding UTF-8 --module-source-path src -d build/mods --module com.example.greeter,com.example.app
 ```
 
-Kết quả chính:
+Primary output:
 
 ```text
 build/mods/
@@ -207,11 +207,11 @@ build/mods/
     └── com/example/app/Main.class
 ```
 
-Đây là **exploded modules**: module đã biên dịch nằm trong thư mục, chưa cần đóng vào JAR. `jlink` nhận cả exploded modules, modular JAR và JMOD nếu có metadata module phù hợp. Khi phát hành thư viện, modular JAR cũng là lựa chọn phổ biến; dạng file không thay đổi bản chất `requires`/`exports`.
+These are **exploded modules**: compiled modules in directories, without yet packaging into JARs. `jlink` accepts exploded modules, modular JARs, and JMODs provided valid module metadata is present. When distributing libraries, modular JARs are also common; the packaging format does not alter `requires`/`exports` semantics.
 
-Nếu `javac` báo `Module ... not found`, hãy kiểm tra tên thư mục ngay dưới `src`, `module-info.java`, `requires`, đường dẫn source và chính tả tên module. Khi file Java chứa tiếng Việt, `-encoding UTF-8` tránh lỗi phụ thuộc charset của môi trường.
+If `javac` reports `Module ... not found`, check directory names directly under `src`, `module-info.java`, `requires`, source paths, and module name spelling. When Java files contain Vietnamese characters, `-encoding UTF-8` prevents platform-charset mismatches.
 
-### 5.2. Chạy app trước khi đóng gói
+### 5.2. Running the app before linking
 
 Bash:
 
@@ -232,7 +232,7 @@ Stdout:
 Xin chào, Java 9+!
 ```
 
-Thử với đối số:
+Test with an argument:
 
 ```bash
 java --module-path build/mods --module com.example.app/com.example.app.Main Lan
@@ -244,9 +244,9 @@ Stdout:
 Xin chào, Lan!
 ```
 
-Chỉ sang bước `jdeps`/`jlink` khi app đã chạy được trên module path. Khi image lỗi, việc đã có một lượt chạy cơ sở thành công giúp tách lỗi code/module descriptor khỏi lỗi đóng gói.
+Proceed to `jdeps`/`jlink` only after confirming the app runs cleanly on the module path. When an image fails later, having a passing baseline run separates code/descriptor bugs from packaging issues.
 
-## 6. Phân tích dependency với `jdeps`
+## 6. Analyzing Dependencies with `jdeps`
 
 ### 6.1. Module dependencies
 
@@ -262,23 +262,23 @@ PowerShell/CMD:
 jdeps --module-path build/mods --module com.example.app --print-module-deps
 ```
 
-Với project mẫu, tập module được liệt kê là:
+For this sample project, the listed module set is:
 
 ```text
 com.example.greeter,java.base,java.logging
 ```
 
-Thứ tự hiển thị có thể khác, nhưng ý nghĩa không đổi:
+Display order may vary, while the meaning stays the same:
 
-- `com.example.greeter`: module riêng của ứng dụng.
-- `java.logging`: module chuẩn JDK chứa `Logger`.
-- `java.base`: module nền Java.
-  
-`--print-module-deps` in danh sách cách nhau bằng dấu phẩy, thuận lợi để rà soát hoặc dùng trong build script. Nó không nhất thiết in **module gốc** `com.example.app` vì lệnh đang tập trung vào những **phụ thuộc** của root.
+- `com.example.greeter`: our custom library module.
+- `java.logging`: standard JDK module providing `Logger`.
+- `java.base`: foundational Java module.
 
-Đừng đọc kết quả theo nghĩa “thấy `java.base` thì chỉ cần include `java.base`”: nếu muốn link ứng dụng có `Main`, root `--add-modules` vẫn phải chứa module ứng dụng.
+`--print-module-deps` prints a comma-separated list suited for auditing or build scripts. It does not necessarily include the **root module** `com.example.app` because the command focuses on the root's *dependencies*.
 
-### 6.2. Các chế độ phân tích khác
+Do not read this output as "since `java.base` is listed, include only `java.base`": to link an application containing `Main`, `--add-modules` must still include the application module as a root.
+
+### 6.2. Other analysis modes
 
 ```bash
 jdeps --module-path build/mods \
@@ -286,33 +286,33 @@ jdeps --module-path build/mods \
   --list-deps
 ```
 
-`--list-deps` liệt kê dependencies và có thể cho thêm ngữ cảnh. `--list-reduced-deps` lược bỏ những cạnh đọc đã được hàm ý từ module graph; `--print-module-deps` phù hợp nếu muốn dạng dấu phẩy. Khi dùng script để xây manifest, kiểm tra mã thoát `jdeps`, cảnh báo phụ thuộc không tìm thấy và phạm vi phân tích.
+`--list-deps` enumerates dependencies with additional context. `--list-reduced-deps` omits edges already implied by the module graph; `--print-module-deps` is convenient when you want comma-separated output. When scripting manifest generation, inspect `jdeps` exit codes, missing-dependency warnings, and analysis scope.
 
-Để rà soát một JAR sử dụng API nội bộ JDK:
+To scan a JAR for usage of internal JDK APIs:
 
 ```bash
 jdeps --jdk-internals path/to/library.jar
 ```
 
-`path/to/library.jar` là **đường dẫn ví dụ**, phải đổi thành artifact thực. Đừng quyết định dùng API `jdk.internal.*` chỉ vì công cụ có thể nhìn thấy; API nội bộ không có cam kết ổn định như API public.
+`path/to/library.jar` is an **example placeholder**—replace it with a real artifact path. Do not rely on `jdk.internal.*` APIs just because tooling can resolve them; internal APIs carry no stability guarantees like public APIs.
 
-**Thư viện multi-release JAR:** nếu cùng JAR chứa implementation khác nhau cho nhiều phiên bản Java, dùng `jdeps --multi-release <version>` với version đích để tránh phân tích nhầm variant. Bài học về module phải gắn với bộ Java được hỗ trợ, không chỉ JDK cài trên laptop.
+**Multi-release JARs:** if a JAR ships different class implementations per Java version, pass `jdeps --multi-release <version>` for the target version so the wrong variant is not analyzed. Dependency analysis must match your supported Java versions, not merely whatever JDK happens to be on a laptop.
 
-### 6.3. Giới hạn của phân tích tĩnh
+### 6.3. Limits of static analysis
 
-`jdeps` dựa trên class files, static references và metadata module. Nó không tự phát hiện trọn vẹn những thứ được nạp động qua:
+`jdeps` inspects class files, static references, and module metadata. It cannot reliably discover items loaded dynamically via:
 
-- `Class.forName("com.vendor.Driver")` hoặc reflection theo tên chuỗi;
-- `ServiceLoader` và module **provider** chỉ được phát hiện ở runtime;
-- Native libraries/JNI, file resource, provider bảo mật hoặc cấu hình;
-- Framework plugin loader, generated class, package được nạp có điều kiện;
-- Những nhánh hiếm chỉ chạy trên hệ điều hành hoặc môi trường nhất định.
+- `Class.forName("com.vendor.Driver")` or string-based reflection;
+- `ServiceLoader` and **provider modules** discovered only at runtime;
+- Native libraries/JNI, resource files, security providers, or configuration-driven loading;
+- Framework plugin loaders, generated classes, or conditionally loaded packages;
+- Rare code paths triggered only on specific operating systems or environments.
 
-Vì vậy **phải kiểm tra image bằng integration tests**. Kết quả jdeps là cơ sở tốt để hiểu graph, nhưng không được coi là chứng chỉ mọi đường đi runtime đều hoạt động.
+Therefore **always verify the image with integration tests**. `jdeps` gives a solid map of the static graph, yet is never a guarantee that every runtime execution path works.
 
-## 7. Dùng `jlink` tạo runtime image
+## 7. Building a Runtime Image with `jlink`
 
-Với hai module đã nằm trong `build/mods`, gọi `jlink` với **root module là `com.example.app`**. Công cụ sẽ tự lấy cả dependency tĩnh của nó.
+With both modules compiled into `build/mods`, invoke `jlink` with **`com.example.app` as the root module**. The linker pulls in its static dependencies automatically.
 
 Bash/zsh:
 
@@ -338,42 +338,42 @@ jlink --module-path $mp `
   --output build/runtime
 ```
 
-PowerShell dùng dấu `;` giữa các thư mục module path, còn Bash trên Unix dùng `:`. Dấu backtick ở cuối dòng là ký hiệu nối dòng PowerShell; có thể viết lệnh thành một dòng.
+PowerShell separates module path entries with `;`, whereas Bash on Unix uses `:`. The trailing backtick in PowerShell is a line-continuation character; you may write the command on one line.
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `--module-path` | Nơi tìm JDK modules và modules của dự án |
-| `--add-modules com.example.app` | Chọn module ứng dụng làm root; `jlink` giải thêm dependencies |
-| `--launcher app=com.example.app/com.example.app.Main` | Tạo launcher `app` chạy đúng entrypoint |
-| `--strip-debug` | Bỏ debug information khỏi image khi phù hợp |
-| `--no-header-files` | Không kèm header files dùng trong development |
-| `--no-man-pages` | Không kèm manpages |
-| `--output build/runtime` | Thư mục output mới chứa Java runtime riêng |
+| `--module-path` | Where to find JDK modules and project modules |
+| `--add-modules com.example.app` | Selects the application module as root; `jlink` resolves dependencies |
+| `--launcher app=com.example.app/com.example.app.Main` | Generates an `app` launcher running the specified entry point |
+| `--strip-debug` | Strips debug attributes from the image when appropriate |
+| `--no-header-files` | Excludes development C/C++ header files |
+| `--no-man-pages` | Excludes manual pages |
+| `--output build/runtime` | New output directory for the custom Java runtime |
 
-**Tại sao `--module-path` có hai phần?** `build/mods` chứa hai module của dự án, còn `$JAVA_HOME/jmods` chứa `java.base`, `java.logging` và các module nền tảng. Nếu thiếu một bên, jlink không thể resolve đủ module graph.
+**Why does `--module-path` have two entries?** `build/mods` contains the two project modules, while `$JAVA_HOME/jmods` supplies `java.base`, `java.logging`, and platform modules. Missing either prevents `jlink` from resolving the full graph.
 
-**Tại sao chỉ `--add-modules com.example.app`?** App đã khai báo `requires com.example.greeter; requires java.logging;` nên linker tự lấy module phụ thuộc và transitively resolved dependencies. Bạn vẫn có thể thêm root khác khi có nhu cầu độc lập, nhưng không cần liệt kê lại toàn bộ graph chỉ để làm ví dụ tối thiểu.
+**Why only `--add-modules com.example.app`?** Because the app declares `requires com.example.greeter; requires java.logging;`, the linker pulls in both required modules and all transitively resolved dependencies. You may pass additional independent roots when needed without enumerating the entire graph for a minimal app.
 
-`jlink` không ghi đè image ở `--output` nếu thư mục đó đã tồn tại. Trong CI nên build vào một thư mục artifact mới hoặc dọn đúng output **do job sở hữu** trước lần build; không xóa tùy tiện thư mục runtime khác của người dùng.
+`jlink` refuses to overwrite an existing `--output` directory. In CI, build into a fresh artifact directory or clean only the output **owned by the job** beforehand; never delete unrelated user runtime directories arbitrarily.
 
-## 8. Kiểm tra thành phẩm bằng chính runtime trong image
+## 8. Verifying the Output Using the Runtime Inside the Image
 
-Image chứa một thư mục runtime, không phải một file executable đơn:
+The image is a self-contained runtime directory, not a single executable file:
 
 ```text
 build/runtime/
 ├── bin/
-│   ├── java        (java.exe trên Windows)
-│   └── app         (app.bat trên Windows)
+│   ├── java        (java.exe on Windows)
+│   └── app         (app.bat on Windows)
 ├── conf/
 ├── legal/
 ├── lib/
 └── release
 ```
 
-Các file cụ thể có thể khác theo JDK và OS. Không được chỉ sao chép `bin/java` hoặc `bin/app` rồi bỏ `lib` và kết luận ứng dụng đã tự chạy được.
+Exact files vary by JDK and OS. Never copy only `bin/java` or `bin/app` without `lib` and expect the application to run standalone.
 
-### 8.1. Kiểm tra module bên trong image
+### 8.1. Inspecting modules inside the image
 
 Unix:
 
@@ -387,7 +387,7 @@ PowerShell:
 & .\build\runtime\bin\java.exe --list-modules
 ```
 
-Với ví dụ hai module và không thêm service binding, bạn sẽ thấy các module:
+For this two-module example without service binding, you will see:
 
 ```text
 com.example.app
@@ -396,9 +396,9 @@ java.base@<JDK-version>
 java.logging@<JDK-version>
 ```
 
-`<JDK-version>` là placeholder cho version thực tế của JDK dùng **để link**. Đừng hard-code `17` nếu image được link bằng JDK 24. Danh sách có thể tăng khi bạn bổ sung module, plugin hoặc cấu hình service binding.
+`<JDK-version>` stands for the version of the JDK used **to link the image**. Do not hardcode `17` if the image was linked with JDK 24. The list grows when you add modules, plugins, or service binding.
 
-### 8.2. Chạy launcher từ image
+### 8.2. Running the launcher from the image
 
 Bash/zsh:
 
@@ -418,7 +418,7 @@ Stdout:
 Xin chào, Java 9+!
 ```
 
-Bạn cũng có thể chạy bằng Java trong image:
+You can also invoke the embedded `java` launcher directly:
 
 ```bash
 ./build/runtime/bin/java --module com.example.app/com.example.app.Main
@@ -430,39 +430,39 @@ PowerShell:
 & .\build\runtime\bin\java.exe --module com.example.app/com.example.app.Main
 ```
 
-Stdout giống như trên. Hai cách này xác nhận runtime có module ứng dụng và giải được module graph mà không dùng Java trên `PATH`. Nếu chỉ chạy `java` trong terminal, bạn có thể vô tình chạy JDK hệ thống, khiến phép smoke test mất ý nghĩa.
+Stdout is identical. Both invocations prove the runtime image includes the application modules and resolves the module graph without relying on any `java` on `PATH`. Running plain `java` in a terminal might invoke the system JDK by accident, invalidating the smoke test.
 
-### 8.3. Thử thay đổi dependency
+### 8.3. Testing a dependency change
 
-Thêm sử dụng API thuộc `java.net.http` vào app (ví dụ `HttpClient.newBuilder()`) và khai báo `requires java.net.http;`. Sau đó:
+Add usage of an API from `java.net.http` (such as `HttpClient.newBuilder()`) to the app and declare `requires java.net.http;`. Then:
 
-1. Chạy lại `javac` trên source đã sửa;
-2. Chạy `jdeps --print-module-deps` trên bytecode mới;
-3. Tạo **image mới** bằng `jlink`, không dùng lại directory output đã có;
-4. Liệt kê module trong image và chạy lại entrypoint/tính năng liên quan.
+1. Re-run `javac` on the modified sources;
+2. Run `jdeps --print-module-deps` against the updated bytecode;
+3. Create a **new image** with `jlink` rather than reusing an existing output directory;
+4. List modules in the new image and re-run the entry point and relevant features.
 
-Lúc này bạn sẽ thấy `java.net.http` trong graph/image nếu API được sử dụng và khai báo đúng. Bài tập chứng minh jdeps đọc artifact đã biên dịch, không tự phân tích những thay đổi source mà bạn chưa compile.
+You will now see `java.net.http` in the dependency graph and image once the API is used and declared properly. This exercise demonstrates that `jdeps` inspects compiled artifacts, not uncompiled source edits.
 
-## 9. ServiceLoader, reflection và module động
+## 9. ServiceLoader, Reflection, and Dynamic Modules
 
-Một ứng dụng có thể có code như sau:
+An application may contain code such as:
 
 ```java
-// Trích đoạn minh họa, MyService là interface do ứng dụng tự định nghĩa.
+// Illustrative snippet; MyService is an application-defined interface.
 for (MyService service : java.util.ServiceLoader.load(MyService.class)) {
     service.perform();
 }
 ```
 
-Đây **không phải** chương trình chạy độc lập vì thiếu định nghĩa `MyService`. Trong JPMS, consumer thường khai báo `uses com.example.spi.MyService`, provider khai báo `provides ... with ...`. Hai module có thể không được liên kết bằng `requires` tĩnh theo cách mà `jdeps` cho thấy.
+This is **not** a standalone runnable program because `MyService` is omitted. In JPMS, the consumer typically declares `uses com.example.spi.MyService`, and the provider declares `provides ... with ...`. These modules may lack static `requires` edges visible to `jdeps`.
 
-Nếu image không có provider cần thiết, application vẫn có thể khởi động nhưng một tính năng lại báo thiếu driver, provider hoặc plugin lúc thực thi. Khi đó:
+If the image omits required provider modules, the application may start cleanly yet fail later at runtime reporting missing drivers, providers, or plugins. In that case:
 
-- Xác định provider thật từ API/framework và module descriptor;
-- Thêm provider module cần thiết vào `--add-modules`; hoặc
-- Dùng `jlink --bind-services` để linker giải service providers và dependencies liên quan, **sau đó kiểm tra kích thước và danh sách module**.
+- Identify the actual provider modules from the API/framework and module descriptors;
+- Add required provider modules explicitly via `--add-modules`; or
+- Use `jlink --bind-services` so the linker resolves service providers and their transitive dependencies, **then audit the resulting image size and module list**.
 
-Ví dụ thử trên image riêng:
+Example building a separate image:
 
 ```bash
 jlink --module-path "$JAVA_HOME/jmods:build/mods" \
@@ -471,113 +471,113 @@ jlink --module-path "$JAVA_HOME/jmods:build/mods" \
   --output build/runtime-with-services
 ```
 
-Không cần `--bind-services` cho bài chào hỏi đơn giản. Bật tùy chọn có thể kéo thêm modules/provider không trực tiếp nằm trong `requires` và làm image lớn hơn. Chọn theo nhu cầu thực tế của ứng dụng, không bật/cắt theo cảm tính.
+`--bind-services` is unnecessary for the simple greeter demo. Enabling it can pull in extra JDK or provider modules outside static `requires` edges, enlarging the image. Choose based on verified application needs rather than enabling or stripping blindly.
 
-**Reflection theo tên class** (`Class.forName`), native libraries, JDBC driver, TLS/crypto providers, locale data, font/charset mở rộng và framework plugin loading cần có smoke/integration test phù hợp. `jdeps` giúp rà soát nhưng không thể đảm bảo những đường đi này chỉ bằng static inspection.
+**String-based reflection** (`Class.forName`), native libraries, JDBC drivers, TLS/crypto providers, locale data, extended charsets/fonts, and framework plugin loaders all require matching smoke/integration tests. `jdeps` helps audit static dependencies but cannot validate these dynamic paths via static inspection alone.
 
-## 10. Trường hợp JAR chưa được modular hóa
+## 10. Handling Non-Modularized JARs
 
-Không phải JAR bên thứ ba nào cũng có `module-info.class`. Trên module path, một JAR không có descriptor có thể trở thành **automatic module** để giúp tương thích, nhưng **không được coi mọi automatic module là đầu vào có thể link thành image** bằng `jlink`.
+Not every third-party JAR includes `module-info.class`. On the module path, a JAR lacking a descriptor becomes an **automatic module** for migration compatibility, yet **automatic modules generally cannot be linked into a `jlink` runtime image**.
 
-Hướng xử lý phù hợp:
+Recommended approaches:
 
-1. Ưu tiên phiên bản thư viện có explicit module descriptor và artifact được nhà phát hành hỗ trợ.
-2. Nếu đội phát triển sở hữu source, thêm `module-info.java` đúng `exports`, `requires`, `uses` và `provides`, rồi kiểm thử trước khi phát hành.
-3. Với thành phần bắt buộc nằm trên classpath hoặc tải động, giữ một cơ chế packaging đúng đặc tính thư viện và kiểm tra trên runtime image; có thể phải đóng gói application bên cạnh runtime image tùy kiến trúc.
+1. Prefer library releases that include an explicit module descriptor from the maintainer.
+2. If your team owns the source, add `module-info.java` with accurate `exports`, `requires`, `uses`, and `provides`, and test before release.
+3. For components that must remain on the classpath or be loaded dynamically, package them alongside the runtime image appropriately for your architecture and test them against that runtime image.
 
-`jdeps` có thể hỗ trợ gợi ý descriptor cho JAR, nhưng output sinh tự động cần được **review**. Reflection, service providers, JNI, runtime plugins và dependencies theo cấu hình có thể không được diễn tả đầy đủ.
+`jdeps` can generate draft module descriptors for JARs, yet generated descriptors must always be **reviewed**. Reflection, service providers, JNI, runtime plugins, and config-driven dependencies may not be captured completely.
 
-Không dùng cờ bỏ qua missing dependencies để “qua build” rồi coi image là hợp lệ. Nếu thiếu module, phải xác định lý do và loại bỏ/đóng gói/khai báo dependency theo hành vi sản phẩm.
+Never suppress missing-dependency errors just to "get a green build" and treat the image as valid. When a module is missing, find out why and resolve, package, or declare it according to product behavior.
 
-## 11. Kích thước runtime và các quyết định tối ưu
+## 11. Runtime Size and Optimization Choices
 
-Image thường nhỏ hơn JDK đầy đủ vì nó chỉ chứa module graph được chọn, nhưng **không có số MB cố định**. Kích thước phụ thuộc vendor/build JDK, OS, số module, provider binding, locale data và plugins.
+Custom images are generally smaller than a full JDK because they include only the selected module graph, though **there is no fixed megabyte figure**. Size depends on JDK vendor/build, OS, module count, service bindings, locale data, and plugins.
 
-Các cờ `--strip-debug`, `--no-header-files`, `--no-man-pages` có thể giúp giảm size. Đừng cắt bỏ module chỉ vì nó ít xuất hiện trong unit test: một driver hoặc provider có thể cần thiết trong luồng lỗi hiếm gặp hoặc ở môi trường production.
+Flags like `--strip-debug`, `--no-header-files`, and `--no-man-pages` help trim size. Never strip a module merely because it wasn't hit in unit tests: a driver or provider might be needed only in rare error paths or production environments.
 
-Các JDK mới có cú pháp nén `--compress=zip-N` (chẳng hạn `zip-6`) tùy plugin/version. Kiểm tra `jlink --help` của JDK đang dùng; tránh dùng tùy chọn nén dạng số cũ chỉ vì thấy trong bài hướng dẫn lâu năm. Bài thực hành không bắt buộc nén, nhằm hoạt động được trên nhiều JDK 17+.
+Recent JDKs support compression flags such as `--compress=zip-N` (for example `zip-6`) depending on plugin and version. Check `jlink --help` on your exact JDK; avoid outdated numeric compression syntax from legacy tutorials. This practice omits compression so the commands run consistently across JDK 17+ installations.
 
-Nếu cần installer, shortcuts, icon và tích hợp cụ thể với OS, hãy tìm hiểu **`jpackage`**. `jlink` tạo runtime image; `jpackage` giải quyết bài toán đóng gói ứng dụng cho người dùng cuối. Chúng bổ sung nhau, không có quan hệ một công cụ “thay thế hoàn toàn” công cụ kia.
+When you need platform installers, shortcuts, icons, and OS integration, look at **`jpackage`**. `jlink` creates runtime images; `jpackage` packages end-user distributions. They complement each other rather than one fully replacing the other.
 
-## 12. Kiểm thử và phát hành trên CI
+## 12. CI Testing and Release Workflow
 
-Quy trình gợi ý:
+Recommended pipeline:
 
 ```text
-1. Chọn JDK cho target OS/CPU, ghi vendor và version.
-2. Build modular code bằng javac/build tool.
-3. Chạy unit tests và integration tests trên JDK đầy đủ.
-4. Chạy jdeps, review graph và các dependency bất ngờ.
-5. Chạy jlink với root application module và module path rõ ràng.
-6. Chạy `build/runtime/bin/java --list-modules`.
-7. Chạy launcher thực từ image, kiểm tra output/chức năng.
-8. Test các nhánh sử dụng reflection, service providers, native code, TLS, JDBC.
-9. Đóng gói cả thư mục image, lưu checksum và phát hành theo platform.
-10. Khi có bản vá JDK, build/test và phát hành lại image.
+1. Select the JDK for target OS/CPU; record vendor and version.
+2. Build modular code via javac or your build tool.
+3. Run unit and integration tests on the full JDK.
+4. Run jdeps; review the module graph and unexpected dependencies.
+5. Run jlink with explicit root application modules and module path.
+6. Execute `build/runtime/bin/java --list-modules`.
+7. Run the image's actual launcher and verify output/functionality.
+8. Test paths exercising reflection, service providers, native code, TLS, and JDBC.
+9. Archive the entire image directory, record checksums, and publish per platform.
+10. Whenever a JDK security patch is released, rebuild, re-test, and redistribute the image.
 ```
 
-| Thông tin cần lưu | Giá trị thực tế |
+| Record to Retain | Practical Value |
 | --- | --- |
-| JDK version/vendor | Biết runtime code nào đã nằm trong image |
-| Target OS/CPU | Runtime native gắn với nền tảng |
-| Root module và module path | Tái tạo kết quả jlink |
-| Danh sách module trong image | Quan sát dependency tăng/giảm |
-| Kết quả chạy **bằng runtime trong image** | Chứng minh artifact thực thi được ở luồng đã test |
-| Version artifact và checksum | Phát hiện gói sai hoặc thiếu file |
-| Lịch cập nhật JDK và rebuild | Image **không tự nhận** bản vá từ JDK hệ thống |
+| JDK version and vendor | Identifies the exact runtime code embedded in the image |
+| Target OS/CPU | Native runtime artifacts are platform-specific |
+| Root modules and module path | Reproduces the `jlink` build |
+| Module list inside the image | Tracks dependency growth or shrinkage |
+| Execution results **from inside the image** | Proves the packaged artifact runs the tested paths |
+| Artifact version and checksum | Detects corrupted or incomplete packages |
+| JDK update and rebuild schedule | Images **do not inherit** patches applied to a system JDK |
 
-Nếu bạn nâng JDK để xử lý CVE, bản image được tạo trước đó **không tự được vá**. Hãy tái tạo và phân phối image mới. Nếu target nhiều OS, chạy build và smoke test trên từng môi trường mục tiêu hoặc pipeline được thiết kế tương ứng; không gửi image Windows sang Linux rồi mong nó hoạt động.
+When you upgrade the JDK to mitigate a CVE, previously built images **are not patched automatically**. Rebuild and redistribute updated images. For multi-OS targets, run builds and smoke tests on each target environment or dedicated pipeline; never ship a Windows image to Linux expecting it to work.
 
-## 13. Lỗi phổ biến và cách sửa
+## 13. Common Errors and Fixes
 
-| Lỗi | Nguyên nhân thường gặp | Xử lý |
+| Error | Common Cause | Resolution |
 | --- | --- | --- |
-| `Module ... not found` ở compile | Sai `module-info.java` hoặc module-source-path | Sửa tên/path, `requires`, `exports` |
-| App chạy classpath nhưng không chạy module path | Module graph chưa đúng, package không export | Làm rõ descriptor/module path |
-| `jdeps` không thấy thư viện được tải bằng chuỗi | Reflection/dynamic loading | Kiểm tra cấu hình/runtime |
-| `jlink` không tìm ra `java.base` | Thiếu module JDK hoặc dùng sai JAVA_HOME | Kiểm tra `JAVA_HOME/jmods` |
-| `jlink` không tìm thấy app module | Chỉ đưa JDK JMODs, quên `build/mods` | Thêm module ứng dụng vào module path |
-| Automatic module không link được | JAR không có explicit descriptor phù hợp | Sử dụng bản modularized hoặc packaging khác |
-| `--output` đã tồn tại | Jlink yêu cầu output mới | Build vào thư mục mới do job quản lý |
-| Launcher không chạy | Sai `module/mainClass`, thiếu module/provider | Kiểm tra `--launcher` và module list |
-| Chạy JDK đầy đủ được, image thất bại | Dependency/provider/resource không được đóng gói | Test từ bin/java của image, sửa graph |
-| Dùng `--bind-services` tăng image bất ngờ | Kéo thêm provider modules | Đối chiếu module list và nhu cầu thực |
-| Chỉ có image Windows nhưng muốn chạy Linux | Runtime native khác platform | Build theo OS/architecture |
-| `--release 17` nhưng image là Java 24 | Linker lấy JMODs JDK 24 | Build/link bằng JDK đúng mục tiêu |
-| Image vẫn chứa lỗi JDK đã vá | Image cũ chưa được build lại | Rebuild, test, redistribute |
+| `Module ... not found` during compile | Wrong `module-info.java` or `--module-source-path` | Fix directory/module names, `requires`, `exports` |
+| Runs on classpath, fails on module path | Incomplete module graph or unexported package | Fix module descriptors and module path |
+| `jdeps` misses dynamically loaded libraries | Reflection or dynamic class loading | Audit configuration and runtime behavior |
+| `jlink` cannot find `java.base` | Missing JDK modules or wrong `JAVA_HOME` | Check `JAVA_HOME/jmods` |
+| `jlink` cannot find the app module | Passed only JDK JMODs, forgot `build/mods` | Include application modules on `--module-path` |
+| Automatic module fails to link | JAR lacks an explicit module descriptor | Use a modularized release or alternative packaging |
+| `--output` directory already exists | `jlink` requires a non-existent output path | Build into a fresh job-managed output directory |
+| Launcher fails to run | Wrong `module/mainClass`, missing module or provider | Check `--launcher` argument and module list |
+| Works on full JDK, fails inside image | Unpackaged dependency, provider, or resource | Test via the image's `bin/java` and fix the graph |
+| `--bind-services` inflates image unexpectedly | Pulled in extra service provider modules | Review `--list-modules` against actual runtime requirements |
+| Built Windows image, deploying to Linux | Native runtime binaries are platform-specific | Build per target OS and architecture |
+| `--release 17` produced a Java 24 image | Linker read JMODs from JDK 24 | Build and link with the exact target JDK version |
+| Image still contains a patched JDK bug | Stale image was never rebuilt | Rebuild, re-test, and redistribute |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài tập A — thay đổi graph:** thêm `java.net.http` vào app (kèm code gọi một API của module). Hãy ghi lại `jdeps --print-module-deps` trước/sau, tạo image mới và đối chiếu module list. Cần biên dịch lại; jdeps không đọc thay đổi source chưa được compile.
+**Exercise A — modifying the graph:** add `java.net.http` to the app along with code calling an API from that module. Record `jdeps --print-module-deps` before and after, link a new image, and compare module lists. Recompilation is required because `jdeps` does not inspect uncompiled source edits.
 
-**Bài tập B — thiếu requires:** xóa tạm `requires com.example.greeter;` rồi biên dịch. Quan sát lỗi module không được đọc; thêm lại `requires`, build lại, chạy thành công. Mục đích là hiểu tính tường minh của JPMS thay vì chỉ học lệnh jlink.
+**Exercise B — missing `requires`:** temporarily remove `requires com.example.greeter;` and compile. Observe the unreadable-module error; restore `requires`, rebuild, and confirm execution succeeds. The aim is understanding JPMS explicitness rather than memorizing `jlink` flags.
 
-**Bài tập C — kiểm tra image:** so `java --list-modules` của JDK đầy đủ và `build/runtime/bin/java --list-modules` của image. Đừng chỉ đếm số module: đánh giá module có cần thiết cho chức năng và provider hay không.
+**Exercise C — inspecting the image:** compare `java --list-modules` on the full JDK against `build/runtime/bin/java --list-modules` inside the image. Do not merely count modules: evaluate whether each module is genuinely needed for functionality and service providers.
 
-**Bài tập D — kiểm thử deployment:** chuyển **toàn bộ thư mục image** sang máy cùng OS/architecture, chạy launcher mà không phụ thuộc Java trên `PATH`. Nếu dự án có plugin, TLS, native libs hoặc JDBC thì phải test chúng trong môi trường phân phối.
+**Exercise D — deployment verification:** copy **the entire image directory** to another machine matching the OS and architecture, and run the launcher with no Java on `PATH`. If your project uses plugins, TLS, native libraries, or JDBC, test those specifically in the target environment.
 
-## 15. Checklist trước khi hoàn thành
+## 15. Pre-Completion Checklist
 
-- [ ] Dùng JDK có `javac`, `jdeps`, `jlink`, `jmods`; ghi vendor/version.
-- [ ] `module-info.java` phản ánh đúng API public và dependencies.
-- [ ] Module compile với `--release` đúng version hỗ trợ.
-- [ ] Chạy app thành công trên module path trước khi link.
-- [ ] Đã phân tích dependency bằng `jdeps` và nhận biết giới hạn phân tích tĩnh.
-- [ ] `--module-path` của jlink trỏ tới JDK JMODs và modular application/library.
-- [ ] `--add-modules` chứa module **ứng dụng làm root**.
-- [ ] Link thành công vào output mới, có launcher đúng entrypoint.
-- [ ] Đã kiểm tra `--list-modules` và chạy app từ runtime bên trong image.
-- [ ] Có test đối với reflection/service/native/driver/charset/TLS nếu ứng dụng dùng chúng.
-- [ ] Đã kiểm tra target OS/architecture và cách đóng gói đầy đủ thư mục image.
-- [ ] Có quy trình rebuild image khi nâng JDK hoặc vá CVE.
+- [ ] Using a full JDK providing `javac`, `jdeps`, `jlink`, and `jmods`; vendor and version recorded.
+- [ ] `module-info.java` accurately reflects public APIs and dependencies.
+- [ ] Modules compile with `--release` matching the supported version.
+- [ ] Application runs successfully on the module path prior to linking.
+- [ ] Dependencies analyzed via `jdeps` with static-analysis limitations understood.
+- [ ] `jlink --module-path` includes both JDK `jmods` and modular application/library outputs.
+- [ ] `--add-modules` includes the **application module as a root**.
+- [ ] Linked cleanly into a fresh output directory with a working entry-point launcher.
+- [ ] Verified `--list-modules` and executed the app using the runtime inside the image.
+- [ ] Integration tests cover reflection, services, native libs, drivers, charsets, and TLS if used.
+- [ ] Target OS/architecture verified and the entire image directory packaged together.
+- [ ] Rebuild process established whenever upgrading the JDK or patching CVEs.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [The jdeps Command — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jdeps.html) — phân tích dependencies, `--print-module-deps`.
-- [The jlink Command — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jlink.html) — tạo runtime image, module path, launcher.
-- [The javac Command — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html) — biên dịch modular source.
-- [JEP 261: Module System](https://openjdk.org/jeps/261) — cơ chế module từ Java 9.
-- [Dev.java — Jlink](https://dev.java/learn/jvm/core-tools/jlink/) — công cụ tạo runtime tùy chỉnh.
-- [Dev.java — Creating Runtime and Application Images](https://dev.java/learn/jlink/) — ví dụ nâng cao, service binding.
+- [The jdeps Command — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jdeps.html) — dependency analysis and `--print-module-deps`.
+- [The jlink Command — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jlink.html) — creating runtime images, module path, launchers.
+- [The javac Command — Java SE 17](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javac.html) — compiling modular sources.
+- [JEP 261: Module System](https://openjdk.org/jeps/261) — module system mechanics since Java 9.
+- [Dev.java — Jlink](https://dev.java/learn/jvm/core-tools/jlink/) — custom runtime creation tool.
+- [Dev.java — Creating Runtime and Application Images](https://dev.java/learn/jlink/) — advanced examples and service binding.
 
-**Ghi nhớ:** `jdeps` trả lời “ứng dụng phụ thuộc những module nào có thể nhìn thấy bằng phân tích tĩnh?”, `jlink` trả lời “với root module và graph đã resolve, tạo runtime image như thế nào?”. Bước cuối luôn là **chạy và kiểm thử bằng chính image phát hành**, đồng thời tái tạo image khi JDK được cập nhật.
+**Key takeaway:** `jdeps` answers "which modules can static analysis see that the application depends on?", while `jlink` answers "given root modules and a resolved graph, how do we build the custom runtime image?". The final step is always **running and testing the actual release image**, and rebuilding it whenever the JDK is updated.

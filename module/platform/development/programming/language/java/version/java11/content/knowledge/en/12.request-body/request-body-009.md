@@ -1,24 +1,24 @@
-# Phân biệt phần request body với header mô tả nội dung (Java 11+)
+# Distinguishing the Request Body from Content-Describing Headers (Java 11+)
 
-## 1. Mục tiêu: dữ liệu được gửi khác với thông tin mô tả dữ liệu
+## 1. Objective: Sent Data Differs from Metadata Describing the Data
 
-Trong một **HTTP request**, **body** và **headers** có hai chức năng khác nhau:
+In an **HTTP request**, the **body** and **headers** serve two different functions:
 
-- **Request body (phần thân):** chứa **dữ liệu thực tế** mà client gửi, chẳng hạn chuỗi JSON, văn bản, các byte của ảnh hoặc nội dung tệp. Trong Java 11+, `HttpRequest.BodyPublisher` chịu trách nhiệm phát các **byte** của phần thân khi `HttpClient` gửi yêu cầu.
-- **Request headers (phần đầu):** chứa **metadata** giúp phía nhận biết cách hiểu yêu cầu. Header `Content-Type` mô tả **media type** của body (ví dụ `application/json` hay `image/png`); `Accept` mô tả **kiểu phản hồi client mong muốn**; các header khác có mục đích riêng.
+- **Request body:** contains the **actual data** the client sends, such as a JSON string, plain text, image bytes, or file contents. In Java 11+, `HttpRequest.BodyPublisher` is responsible for emitting the body's **bytes** when `HttpClient` sends the request.
+- **Request headers:** contain **metadata** helping the receiver understand how to interpret the request. The `Content-Type` header describes the **media type** of the body (e.g., `application/json` or `image/png`); `Accept` describes the **response format the client wants**; other headers serve their own purposes.
 
-Hai khái niệm **không thay thế lẫn nhau**:
+The two concepts **are not interchangeable**:
 
-- Chỉ ghi `Content-Type: application/json` **không tự tạo body JSON**.
-- Chỉ đặt `BodyPublishers.ofString(json)` **không tự thêm `Content-Type: application/json`**.
-- `Content-Type` **không ép chuỗi tùy ý thành JSON hợp lệ**, không chọn thư viện serialize và không tự mã hóa lại dữ liệu.
-- Header có thể hiện diện **khi không có body**; body có thể hiện diện **khi thiếu header mô tả**. Java có thể xây dựng các request như vậy, dù server có thể từ chối hoặc diễn giải khác mong muốn.
+- Writing only `Content-Type: application/json` **does not automatically create a JSON body**.
+- Setting only `BodyPublishers.ofString(json)` **does not automatically add `Content-Type: application/json`**.
+- `Content-Type` **does not force an arbitrary string to become valid JSON**, does not choose a serialization library, and does not re-encode data.
+- Headers can be present **when there is no body**; a body can be present **when descriptive headers are missing**. Java can construct such requests, even if the server rejects or interprets them differently than expected.
 
-Đây là các nguyên tắc vẫn áp dụng trên các JDK hiện đại. Module HTTP Client `java.net.http` được chuẩn hóa trong **Java 11** (JEP 321); bài này dùng API Java 11 đang được hỗ trợ hiện nay, không dựa vào kỹ thuật legacy.
+These principles still apply in modern JDKs. The HTTP Client module `java.net.http` was standardized in **Java 11** (JEP 321); this lesson uses currently supported Java 11 APIs without relying on legacy techniques.
 
-## 2. Hình dung cấu trúc HTTP request
+## 2. Visualizing HTTP Request Structure
 
-Ví dụ minh họa một yêu cầu **HTTP/1.1 ở mức khái niệm**:
+Illustrative **conceptual HTTP/1.1** request example:
 
 ```http
 POST /api/messages HTTP/1.1
@@ -29,31 +29,31 @@ Accept: application/json
 {"message":"Xin chào"}
 ```
 
-Phân tách:
+Breakdown:
 
-1. `POST /api/messages HTTP/1.1` là **request line**: phương thức, đích và phiên bản giao thức.
-2. `Host`, `Content-Type`, `Accept` là **headers**; đây là cặp tên–giá trị, không phải phần JSON.
-3. Dòng trống phân tách headers và body trong cách biểu diễn HTTP/1.1.
-4. `{"message":"Xin chào"}` là **body** (được mã hóa thành byte khi gửi); server dựa vào `Content-Type` và contract API để biết nên dùng bộ giải mã/parse nào.
+1. `POST /api/messages HTTP/1.1` is the **request line**: method, target, and protocol version.
+2. `Host`, `Content-Type`, `Accept` are **headers**; these are name–value pairs, not part of the JSON.
+3. A blank line separates headers and body in the HTTP/1.1 text representation.
+4. `{"message":"Xin chào"}` is the **body** (encoded into bytes when sent); the server relies on `Content-Type` and the API contract to know which decoder/parser to apply.
 
-Ví dụ này **không phải dump chính xác bytes do Java phát ra trên mạng**. `HttpClient` có thể sử dụng HTTP/2, vốn dùng cách đóng khung nhị phân khác HTTP/1.1; client còn tự điều khiển một số trường transport. Điều quan trọng là **ngữ nghĩa**: headers mô tả, body chứa nội dung.
+This example is **not an exact dump of the bytes Java emits on the network**. `HttpClient` may use HTTP/2, which uses binary framing different from HTTP/1.1; the client also controls certain transport fields itself. What matters is the **semantics**: headers describe, while the body holds the content.
 
-Không nhầm **URI query** như `/search?q=java` với body. Query nằm trong URI của yêu cầu; body là phần dữ liệu được phát riêng bằng `BodyPublisher`.
+Do not confuse a **URI query** such as `/search?q=java` with the body. Queries live in the request URI; the body is the data emitted separately by `BodyPublisher`.
 
-## 3. Hai thành phần tương ứng trong Java 11
+## 3. The Two Corresponding Components in Java 11
 
-### 3.1. Tạo body bằng `HttpRequest.BodyPublishers`
+### 3.1. Creating the Body with `HttpRequest.BodyPublishers`
 
-`HttpRequest.BodyPublishers` cung cấp các cách tạo `BodyPublisher`:
+`HttpRequest.BodyPublishers` provides ways to construct a `BodyPublisher`:
 
 ```java
-// Đã có biến String json:
+// Given an existing String json variable:
 HttpRequest.BodyPublisher body =
         HttpRequest.BodyPublishers.ofString(
                 json, java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Publisher chuyển dữ liệu thành các buffer byte để `HttpClient` gửi. Khi tạo builder, gắn publisher bằng các phương thức như:
+The publisher converts data into byte buffers for `HttpClient` to send. When configuring the builder, attach the publisher using methods such as:
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -61,11 +61,11 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Các đoạn trên là **mã minh họa**, cần khai báo `json`, `uri`, các import và class/phương thức chứa mã. Chương trình hoàn chỉnh ở mục 6 chạy độc lập.
+The snippets above are **illustrative code**, requiring declarations of `json` and `uri`, imports, and an enclosing class/method. The complete program in Section 6 runs standalone.
 
-**Lưu ý:** `build()` mới chỉ đóng gói request; publisher thông thường phát byte **khi request thực sự được gửi**, chứ không phải cứ tạo `HttpRequest` là đã gọi network.
+**Note:** `build()` only packages the request; the publisher normally emits bytes **when the request is actually sent**, not merely when `HttpRequest` is built.
 
-### 3.2. Đặt header bằng `HttpRequest.Builder`
+### 3.2. Setting Headers with `HttpRequest.Builder`
 
 ```java
 HttpRequest request = HttpRequest.newBuilder(uri)
@@ -76,69 +76,69 @@ HttpRequest request = HttpRequest.newBuilder(uri)
         .build();
 ```
 
-Hai lệnh `setHeader` làm việc với **metadata**, còn `POST(...)` cung cấp **body publisher**. Chúng độc lập:
+The two `setHeader` calls work with **metadata**, while `POST(...)` supplies the **body publisher**. They are independent:
 
-| Chỗ cấu hình | Ví dụ | Tác dụng |
+| Configuration point | Example | Effect |
 | --- | --- | --- |
-| Header mô tả body | `setHeader("Content-Type", "application/json")` | Báo cho server body có định dạng JSON |
-| Header yêu cầu response | `setHeader("Accept", "application/json")` | Báo client muốn nhận response JSON |
-| Body thực tế | `POST(BodyPublishers.ofString(json, UTF_8))` | Cung cấp byte JSON để gửi |
-| HTTP method | `POST(...)` | Chọn hành vi HTTP POST của request |
-| Gửi request | `HttpClient.send(request, handler)` | Bắt đầu thao tác mạng |
+| Header describing body | `setHeader("Content-Type", "application/json")` | Tells the server the body is JSON formatted |
+| Header requesting response format | `setHeader("Accept", "application/json")` | Tells the server the client prefers a JSON response |
+| Actual body | `POST(BodyPublishers.ofString(json, UTF_8))` | Supplies JSON bytes to send |
+| HTTP method | `POST(...)` | Selects HTTP POST behavior for the request |
+| Sending request | `HttpClient.send(request, handler)` | Starts the network operation |
 
-`Content-Type` và `Accept` có thể có giá trị giống nhau nhưng **không cùng ý nghĩa**. Một endpoint có thể nhận body JSON mà trả lại văn bản, hoặc nhận dữ liệu nhị phân mà trả JSON. Đừng đặt chúng theo thói quen mà không đọc hợp đồng API.
+`Content-Type` and `Accept` may have the same value yet **do not mean the same thing**. An endpoint can accept a JSON body and return plain text, or accept binary data and return JSON. Do not set them out of habit without reading the API contract.
 
-## 4. Bốn trạng thái dễ gây nhầm lẫn
+## 4. Four States Commonly Confused
 
-Các trường hợp sau đều có thể biểu diễn bằng Java 11, nhưng ý nghĩa sử dụng khác nhau:
+All of the following cases can be expressed in Java 11, yet their usage semantics differ:
 
-| Trường hợp | Header `Content-Type` | Body publisher | Điều thực sự xảy ra |
+| Case | `Content-Type` header | Body publisher | What actually happens |
 | --- | --- | --- | --- |
-| POST JSON được khai báo rõ | `application/json` | `ofString(json, UTF_8)` | Có dữ liệu byte; header mô tả chúng là JSON |
-| POST có body nhưng **thiếu `Content-Type`** | Không có | `ofString(json, UTF_8)` | Vẫn có body; server phải dựa vào contract hoặc có thể từ chối |
-| GET có `Content-Type` nhưng **không có body** | `application/json` | Không có | Header tồn tại; **không có body** chỉ vì đã ghi header |
-| POST với `BodyPublishers.noBody()` | Có thể có hoặc không | Publisher **không phát byte** | Có thể có `BodyPublisher` trong request nhưng **độ dài body = 0** |
+| Explicitly declared JSON POST | `application/json` | `ofString(json, UTF_8)` | Byte data exists; header describes it as JSON |
+| POST with body but **missing `Content-Type`** | Absent | `ofString(json, UTF_8)` | Body still exists; server must rely on contract or may reject |
+| GET with `Content-Type` but **no body** | `application/json` | Absent | Header exists; **there is no body** just from setting the header |
+| POST with `BodyPublishers.noBody()` | May be present or absent | Publisher **emits no bytes** | A `BodyPublisher` exists on the request, yet **body length = 0** |
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-- **Không có body publisher:** `request.bodyPublisher().isPresent() == false`. GET được tạo bằng `GET()` thường thuộc trường hợp này.
-- **Có publisher nhưng body dài 0 byte:** ví dụ `POST(BodyPublishers.noBody())` hoặc publisher tạo từ chuỗi rỗng `""`. `bodyPublisher().isPresent()` có thể là `true` nhưng `contentLength() == 0`.
-- **Có body không rỗng:** publisher phát một hay nhiều byte; `contentLength()` có thể là số dương nếu biết trước, hoặc **âm** khi độ dài chưa xác định. Không dùng phép kiểm tra chỉ dựa trên `isPresent()` để khẳng định có dữ liệu.
+- **No body publisher:** `request.bodyPublisher().isPresent() == false`. A GET created with `GET()` typically falls here.
+- **Has publisher, 0-byte body:** e.g., `POST(BodyPublishers.noBody())` or a publisher created from an empty string `""`. `bodyPublisher().isPresent()` can be `true` while `contentLength() == 0`.
+- **Has non-empty body:** the publisher emits one or more bytes; `contentLength()` can be positive if known upfront, or **negative** when length is unknown. Do not rely solely on `isPresent()` to assert that data exists.
 
-Đừng suy đoán rằng Java sẽ tự phát sinh nội dung JSON từ `Content-Type` hoặc tự xóa header nếu request không có body. Builder chỉ làm những gì phương thức cấu hình của nó quy định.
+Do not assume Java will automatically generate JSON content from `Content-Type` or strip headers if the request has no body. The builder only does what its configuration methods specify.
 
-## 5. Kiểu dữ liệu, charset và số byte thực sự gửi
+## 5. Data Types, Charsets, and Actual Bytes Sent
 
-### 5.1. Body là byte, không phải số ký tự Java
+### 5.1. Body Is Bytes, Not Java Character Count
 
-`String` trong Java sử dụng UTF-16; `String.length()` đếm **code unit**, không phải số byte sẽ được gửi. Ví dụ:
+`String` in Java uses UTF-16; `String.length()` counts **code units**, not the number of bytes that will be sent. Example:
 
 ```java
 String json = "{\"message\":\"Xin chào\"}";
 byte[] payload = json.getBytes(StandardCharsets.UTF_8);
 
 int javaLength = json.length(); // 22 UTF-16 code units
-int byteLength = payload.length; // 23 byte UTF-8
+int byteLength = payload.length; // 23 UTF-8 bytes
 ```
 
-Vì ký tự có dấu được UTF-8 mã hóa bằng nhiều byte, **độ dài byte có thể khác `String.length()`**. Muốn biết độ dài thực của body dạng chuỗi khi dùng UTF-8, quan tâm tới `getBytes(UTF_8).length` hoặc `BodyPublisher.contentLength()` khi publisher biết trước độ dài.
+Because accented characters encode as multiple bytes in UTF-8, **byte length can differ from `String.length()`**. To know the actual byte length of a string body using UTF-8, check `getBytes(UTF_8).length` or `BodyPublisher.contentLength()` when the publisher knows the length beforehand.
 
-### 5.2. `ofString` và encoding
+### 5.2. `ofString` and Encoding
 
 ```java
 HttpRequest.BodyPublishers.ofString(json);
 HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8);
 ```
 
-Trong Java 11, hai lời gọi trên đều tạo publisher mã hóa `String` bằng **UTF-8**. Lời gọi có `Charset` tường minh giúp người đọc thấy rõ ý định.
+In Java 11, both calls create a publisher that encodes the `String` as **UTF-8**. The call with an explicit `Charset` makes the intent clear to readers.
 
-**Encoding không phải media type:** UTF-8 cho biết cách chuyển ký tự thành byte; `application/json` cho biết cấu trúc nội dung (JSON). Bạn phải bảo đảm dữ liệu và header phù hợp nhau. `BodyPublishers.ofString` không kiểm tra chuỗi có là JSON hợp lệ hay không.
+**Encoding is not media type:** UTF-8 specifies how to turn characters into bytes; `application/json` specifies content structure (JSON). You must ensure data and header agree. `BodyPublishers.ofString` does not check whether the string is valid JSON.
 
-Với JSON trao đổi giữa các hệ thống, hãy dùng UTF-8 theo chuẩn JSON hiện hành. `Content-Type: application/json` thường đủ; media type `application/json` không định nghĩa tham số `charset` trong đăng ký chuẩn, dù một số API chấp nhận `application/json; charset=utf-8`. **Theo hợp đồng của server** khi quyết định có gửi tham số này hay không.
+For JSON exchanged between systems, use UTF-8 per current JSON standards. `Content-Type: application/json` is normally sufficient; the `application/json` media type defines no `charset` parameter in its standard registration, though some APIs accept `application/json; charset=utf-8`. **Follow the server's contract** when deciding whether to include that parameter.
 
-### 5.3. `Content-Length` mô tả **byte**, không phải chuỗi
+### 5.3. `Content-Length` Describes **Bytes**, Not Strings
 
-Trong HTTP, độ dài nội dung liên quan số **byte** của message body được truyền, không phải số ký tự Java hay số dấu cách trong JSON. Với `BodyPublisher`, gọi:
+In HTTP, content length relates to the number of **bytes** of the transmitted message body, not Java character count or whitespace in JSON. With a `BodyPublisher`, call:
 
 ```java
 long length = request.bodyPublisher()
@@ -146,19 +146,19 @@ long length = request.bodyPublisher()
         .contentLength();
 ```
 
-Giá trị `contentLength()` theo API:
+`contentLength()` values per API:
 
-- **`> 0`:** publisher biết số byte cố định sẽ phát.
-- **`== 0`:** publisher không có byte body để gửi.
-- **`< 0`:** publisher không biết trước tổng độ dài.
+- **`> 0`:** publisher knows the fixed number of bytes it will emit.
+- **`== 0`:** publisher has no body bytes to send.
+- **`< 0`:** publisher does not know total length upfront.
 
-Không nhầm `BodyPublisher.contentLength()` với header do người dùng tự thêm vào builder. `Content-Length` là header thường được HTTP client/transport **tự quản lý**, có thể không xuất hiện trong `request.headers()` của đối tượng vừa `build()` và có thể bị builder từ chối nếu tự đặt. Cách truyền tải thực tế còn phụ thuộc HTTP/1.1 hoặc HTTP/2, và không nhất thiết lúc nào cũng có một dòng header Content-Length trên dây.
+Do not confuse `BodyPublisher.contentLength()` with a header manually added to the builder. `Content-Length` is a header normally **managed automatically** by the HTTP client/transport—it may not appear in `request.headers()` on a freshly built request and may be rejected by the builder if set manually. Actual transmission also depends on HTTP/1.1 vs. HTTP/2 and will not always appear as an HTTP/1.1 `Content-Length` header line on the wire.
 
-**Không tự đặt `Content-Length` bằng `setHeader`** để “khớp” `String.length()`. Làm vậy vừa dễ sai số byte vừa xung đột với việc client quản lý framing.
+**Do not manually set `Content-Length` with `setHeader`** to "match" `String.length()`. Doing so risks both wrong byte counts and conflicts with client framing management.
 
-## 6. Chương trình Java 11 hoàn chỉnh: chứng minh body và header độc lập
+## 6. Complete Java 11 Program: Proving Body and Headers Are Independent
 
-Tạo tệp **`RequestBodyAndHeadersDemo.java`**:
+Create the file **`RequestBodyAndHeadersDemo.java`**:
 
 ```java
 import java.net.URI;
@@ -234,14 +234,14 @@ public class RequestBodyAndHeadersDemo {
 }
 ```
 
-Dùng JDK 11 trở lên. Với JDK mới, `--release 11` kiểm tra mã chỉ dùng ngôn ngữ/API có trong Java 11:
+Use JDK 11 or later. With a newer JDK, `--release 11` verifies the code uses only language features and APIs available in Java 11:
 
 ```bash
 javac --release 11 -encoding UTF-8 RequestBodyAndHeadersDemo.java
 java RequestBodyAndHeadersDemo
 ```
 
-**Đầu ra chính xác đã kiểm thử:**
+**Verified exact output:**
 
 ```text
 POST method: POST
@@ -263,71 +263,71 @@ mislabeled length: 23
 request headers contain content-length: false
 ```
 
-### 6.1. Cách đọc các kết quả
+### 6.1. How to Read the Results
 
-1. `POST` được build với **header `Content-Type` và `Accept`** cùng một body publisher. `headers().firstValue(...)` đọc giá trị header; `bodyPublisher()` truy cập phần thân. Hai nơi độc lập.
-2. Chuỗi JSON trong ví dụ có **22 UTF-16 code units**, nhưng khi encode thành UTF-8 có **23 byte**. `contentLength()` của publisher bằng `23`, khớp `payload.length`.
-3. `withoutContentType` **có body publisher** nhưng `Content-Type` vắng mặt. Builder **không tự suy đoán** media type từ `ofString`.
-4. `headerOnly` là GET có `Content-Type` nhưng **không có body publisher**. Điều này chứng minh header mô tả không tự sinh dữ liệu body. Không phải khuyến nghị đặt `Content-Type` cho GET không có body.
-5. `POST(BodyPublishers.noBody())` có publisher được gắn vào request nhưng **số byte bằng 0**. Vì vậy “có publisher” không đồng nghĩa “có nội dung”.
-6. `ofByteArray(new byte[] {1,2,3})` tạo body dài 3 byte. `application/octet-stream` mô tả nội dung nhị phân nhưng bản thân header không làm biến đổi ba byte đó.
-7. `mislabeled` có body JSON được tạo từ chuỗi, nhưng header tự khai báo `text/plain`. Java **không tự phát hiện hoặc sửa sự sai lệch này**. Phía server có thể xử lý như văn bản, trả lỗi hoặc thực hiện logic riêng.
-8. `post.headers()` không chứa `Content-Length` do ứng dụng đặt; điều đó **không có nghĩa** request không thể gửi body hay client sẽ không quản lý độ dài/framing lúc thực thi.
+1. `POST` is built with **`Content-Type` and `Accept` headers** along with a body publisher. `headers().firstValue(...)` reads header values; `bodyPublisher()` accesses the body. The two are independent.
+2. The JSON string in the example has **22 UTF-16 code units**, yet encodes to **23 UTF-8 bytes**. The publisher's `contentLength()` is `23`, matching `payload.length`.
+3. `withoutContentType` **has a body publisher** yet `Content-Type` is absent. The builder **does not infer** a media type from `ofString`.
+4. `headerOnly` is a GET with `Content-Type` yet **no body publisher**. This proves a descriptive header does not generate body bytes. It is not a recommendation to set `Content-Type` on bodyless GETs.
+5. `POST(BodyPublishers.noBody())` has a publisher attached to the request yet **0 bytes**. Hence "having a publisher" does not equate to "having content".
+6. `ofByteArray(new byte[] {1,2,3})` creates a 3-byte body. `application/octet-stream` describes binary content, while the header itself does not transform those three bytes.
+7. `mislabeled` has a JSON body created from a string, yet its header declares `text/plain`. Java **does not detect or correct this mismatch**. The server may treat it as plain text, return an error, or apply custom logic.
+8. `post.headers()` contains no application-supplied `Content-Length`; that **does not mean** the request cannot send a body or that the client will fail to manage length/framing at execution time.
 
-Chương trình chỉ tạo và kiểm tra `HttpRequest` **trong bộ nhớ**, không truy cập Internet và không phụ thuộc phản hồi của `example.com`. Đây là cách phù hợp để kiểm thử đơn vị rằng phần mô tả và phần dữ liệu được cấu hình đúng.
+The program only builds and inspects `HttpRequest` **in memory**, making no Internet access and not depending on responses from `example.com`. This is a proper way to unit-test that descriptions and data are configured correctly.
 
-## 7. Phân biệt các header liên quan tới nội dung
+## 7. Distinguishing Content-Related Headers
 
-| Header | Nó mô tả gì? | Không nên hiểu thành gì? |
+| Header | What does it describe? | What should it NOT be mistaken for? |
 | --- | --- | --- |
-| `Content-Type` | Media type của **body đang gửi**, có thể kèm tham số theo loại media | Không tự tạo JSON, multipart hoặc thay đổi byte |
-| `Accept` | Media type của **response mong muốn** | Không phải định dạng body gửi đi |
-| `Content-Encoding` | Content coding đã được áp dụng cho representation/body, ví dụ `gzip` | Không phải charset; chỉ đặt header không tự nén dữ liệu |
-| `Content-Length` | Độ dài theo **byte** của body theo quy tắc HTTP | Không phải `String.length()`; để HTTP client xử lý framing |
-| `Authorization` | Thông tin xác thực cho yêu cầu | Không phải mô tả kiểu dữ liệu; cần bảo mật, tránh log |
-| `Content-Disposition` (khi dùng) | Gợi ý cách trình bày/đặt tên dữ liệu, hoặc metadata trong từng phần multipart | Không tự sinh nội dung file hoặc các phần multipart |
+| `Content-Type` | Media type of the **body being sent**, optionally with media-type parameters | Does not auto-generate JSON, multipart, or alter bytes |
+| `Accept` | Media type of the **desired response** | Not the format of the outbound body |
+| `Content-Encoding` | Content coding already applied to the representation/body, e.g. `gzip` | Not a charset; setting the header alone does not compress data |
+| `Content-Length` | Length in **bytes** of the body per HTTP rules | Not `String.length()`; let the HTTP client handle framing |
+| `Authorization` | Authentication credentials for the request | Not a data type description; keep secure, avoid logging |
+| `Content-Disposition` (when used) | Presentation/filename hint, or metadata inside each multipart part | Does not auto-generate file contents or multipart sections |
 
-**`Content-Type` với `Content-Encoding` là hai khía cạnh khác nhau.** Ví dụ JSON được nén gzip trước khi gửi có thể mang:
+**`Content-Type` and `Content-Encoding` are two different dimensions.** For instance, JSON compressed with gzip before sending can carry:
 
 ```http
 Content-Type: application/json
 Content-Encoding: gzip
 ```
 
-Nhưng trong trường hợp này, **byte body phải thực sự là dữ liệu gzip** chứ không phải chuỗi JSON chưa nén. Chỉ thêm `Content-Encoding: gzip` bằng builder mà vẫn dùng `ofString(json)` sẽ gửi byte JSON thường trong khi header nói sai. Với dữ liệu chưa nén, không thêm header gzip.
+In this case, however, **the body bytes must actually be gzip-compressed data**, not an uncompressed JSON string. Merely adding `Content-Encoding: gzip` in the builder while still using `ofString(json)` sends plain JSON bytes while the header lies. For uncompressed data, do not add a gzip header.
 
-**`Accept-Encoding`**, nếu được dùng, thể hiện cách mã hóa nội dung phản hồi client có thể chấp nhận; không nên lẫn với `Content-Encoding` của body đang gửi. Việc tự giải nén phản hồi và hỗ trợ thuật toán nào cần đối chiếu với hành vi cụ thể của `HttpClient` và contract ứng dụng.
+**`Accept-Encoding`**, if used, indicates which response content codings the client can accept; do not confuse it with `Content-Encoding` on the outbound body. Whether responses are automatically decompressed and which algorithms are supported must be checked against `HttpClient` behavior and the application contract.
 
-## 8. Chọn `Content-Type` phù hợp với body
+## 8. Choosing `Content-Type` Matching the Body
 
-Dưới đây là các tình huống thường gặp, tất cả vẫn áp dụng hiện nay:
+Below are common scenarios, all still applicable today:
 
-| Body được phát | `Content-Type` điển hình | Cách tạo trong Java 11 |
+| Emitted body | Typical `Content-Type` | How to create in Java 11 |
 | --- | --- | --- |
-| JSON encode UTF-8 | `application/json` | `BodyPublishers.ofString(json, UTF_8)` |
-| Văn bản thường UTF-8 | `text/plain; charset=utf-8` | `BodyPublishers.ofString(text, UTF_8)` |
-| Byte nhị phân không có media type cụ thể | `application/octet-stream` | `BodyPublishers.ofByteArray(bytes)` |
-| Nội dung ảnh PNG | `image/png` | `BodyPublishers.ofByteArray(pngBytes)` hoặc `ofFile(path)` |
-| Form URL-encoded | `application/x-www-form-urlencoded` | Publisher phát chuỗi **đã form-encode từng trường** |
-| Multipart | `multipart/form-data; boundary=...` | Publisher phát đúng cấu trúc **multipart với boundary khớp header** |
+| UTF-8 encoded JSON | `application/json` | `BodyPublishers.ofString(json, UTF_8)` |
+| UTF-8 plain text | `text/plain; charset=utf-8` | `BodyPublishers.ofString(text, UTF_8)` |
+| Binary bytes with no specific media type | `application/octet-stream` | `BodyPublishers.ofByteArray(bytes)` |
+| PNG image contents | `image/png` | `BodyPublishers.ofByteArray(pngBytes)` or `ofFile(path)` |
+| URL-encoded form | `application/x-www-form-urlencoded` | Publisher emitting string with **each field form-encoded** |
+| Multipart | `multipart/form-data; boundary=...` | Publisher emitting valid **multipart structure with boundary matching header** |
 
-`ofFile(path)` đọc byte từ tệp; nó không tự suy rằng tệp `.png` là `image/png` hay `.json` là `application/json`. Khi dùng publisher tùy chỉnh hoặc stream từ file, phải tự biết **dữ liệu thực tế** và xác lập header thích hợp.
+`ofFile(path)` reads bytes from a file; it does not infer that a `.png` file is `image/png` or `.json` is `application/json`. When using a custom publisher or file stream, you must know the **actual data** and set the proper header.
 
-**Với form URL-encoded:** body không phải JSON. Nó thường có dạng `name=Lan&city=Ha+Noi` sau khi form-encode giá trị; khoảng trắng có thể trở thành `+` theo quy tắc form encoding. Không chỉ đặt `Content-Type: application/x-www-form-urlencoded` rồi gửi một chuỗi JSON và cho rằng đúng.
+**For URL-encoded forms:** the body is not JSON. It typically looks like `name=Lan&city=Ha+Noi` after form-encoding values; spaces can become `+` under form encoding rules. Do not set `Content-Type: application/x-www-form-urlencoded`, send a JSON string, and assume it is valid.
 
-**Với multipart:** `boundary` là chuỗi phân tách các phần trong **byte body**, phải khớp chính xác tham số `boundary` của `Content-Type`. `BodyPublishers.ofString` không tự tạo multipart, và `BodyPublishers.ofFile` không tự thêm boundary. Nên dùng thư viện hoặc builder multipart đáng tin cậy khi phải gửi nhiều phần.
+**For multipart:** `boundary` is the delimiter string separating parts in the **body bytes**, and must match the `boundary` parameter of `Content-Type` exactly. `BodyPublishers.ofString` does not create multipart, and `BodyPublishers.ofFile` does not add boundaries. Use a reliable library or multipart builder when sending multiple parts.
 
-## 9. Phân biệt `BodyPublisher` và `BodyHandler`
+## 9. Distinguishing `BodyPublisher` and `BodyHandler`
 
-Hai giao diện này nằm ở **hai chiều dữ liệu** khác nhau:
+These two interfaces operate on **opposite data directions**:
 
-- **`HttpRequest.BodyPublisher`:** chuẩn bị các byte **request gửi đi**. Nó được truyền vào `POST(...)`, `PUT(...)` hoặc `method(...)`.
-- **`HttpResponse.BodyHandler<T>`:** quyết định cách xử lý các byte **response nhận về** thành `String`, `byte[]`, stream, tệp hoặc kiểu khác. Nó được truyền cho `HttpClient.send(...)` hoặc `sendAsync(...)`.
+- **`HttpRequest.BodyPublisher`:** prepares the bytes of the **outbound request**. Passed into `POST(...)`, `PUT(...)`, or `method(...)`.
+- **`HttpResponse.BodyHandler<T>`:** decides how to process the bytes of the **inbound response** into a `String`, `byte[]`, stream, file, or other type. Passed to `HttpClient.send(...)` or `sendAsync(...)`.
 
-Ví dụ ngắn:
+Short example:
 
 ```java
-// Mã minh họa: đã có HttpClient client và URI uri.
+// Illustrative code: existing HttpClient client and URI uri.
 HttpRequest req = HttpRequest.newBuilder(uri)
         .setHeader("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString(
@@ -338,102 +338,102 @@ HttpResponse<String> response = client.send(
         req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
 ```
 
-Đoạn này **không độc lập**: cần import `HttpRequest`, `HttpResponse`, `StandardCharsets`; cung cấp `client` và `uri`; xử lý `IOException` và `InterruptedException`; cần endpoint mạng thật. Không có mã trạng thái/response cố định nào được giả định.
+This snippet is **not standalone**: it requires imports for `HttpRequest`, `HttpResponse`, `StandardCharsets`; providing `client` and `uri`; handling `IOException` and `InterruptedException`; and a real network endpoint. No fixed status code or response is assumed.
 
-**Sai lầm thường gặp:** đặt `Accept: application/json` không thay thế được bước parse response JSON. `BodyHandlers.ofString(UTF_8)` chỉ giải mã byte thành String; nếu muốn cấu trúc object từ JSON, phải dùng parser/serializer JSON thích hợp.
+**Common mistake:** setting `Accept: application/json` does not replace parsing the JSON response. `BodyHandlers.ofString(UTF_8)` only decodes bytes into a `String`; to obtain structured objects from JSON, use an appropriate JSON parser/serializer.
 
-## 10. Cách gửi body từ stream hoặc file và các lưu ý hiện hành
+## 10. Sending Bodies from Streams or Files and Current Considerations
 
-### 10.1. Các lựa chọn của `BodyPublishers`
+### 10.1. `BodyPublishers` Options
 
-| Publisher | Nguồn dữ liệu | Độ dài thường có biết trước không? |
+| Publisher | Data source | Is length usually known upfront? |
 | --- | --- | --- |
-| `noBody()` | Không phát byte | Có: 0 |
-| `ofString(s, charset)` | Byte đã encode từ String | Có: số byte |
-| `ofByteArray(bytes)` | Mảng byte | Có: số byte |
-| `ofFile(path)` | Nội dung file | Tùy khả năng truy cập và thông tin file của publisher |
-| `ofInputStream(supplier)` | InputStream do supplier tạo khi cần gửi | Thường không biết trước; xem `contentLength()` |
-| `fromPublisher(publisher)` | Publisher các `ByteBuffer` | Không mặc định biết trước nếu không được cung cấp |
+| `noBody()` | Emits no bytes | Yes: 0 |
+| `ofString(s, charset)` | Bytes encoded from String | Yes: byte count |
+| `ofByteArray(bytes)` | Byte array | Yes: byte count |
+| `ofFile(path)` | File contents | Depends on publisher's file access and info |
+| `ofInputStream(supplier)` | InputStream created by supplier at send time | Usually unknown beforehand; check `contentLength()` |
+| `fromPublisher(publisher)` | Publisher of `ByteBuffer`s | Not known by default unless supplied |
 
-Các API trên có từ Java 11. Nếu body là tệp dung lượng lớn hoặc nguồn stream, không nhất thiết nên tải toàn bộ vào `byte[]` hay `String` trước; chọn publisher hỗ trợ phát từng phần để kiểm soát bộ nhớ. Đồng thời, vẫn cần chính sách giới hạn độ lớn, timeout và xử lý lỗi I/O phù hợp.
+All APIs above have existed since Java 11. If the body is a large file or streaming source, you should not necessarily load it all into a `byte[]` or `String` upfront; pick a publisher supporting incremental emission to control memory. Still, you need size-limit policies, timeouts, and appropriate I/O error handling.
 
-### 10.2. Lưu ý khi request cần gửi lại
+### 10.2. Considerations When a Request Must Be Re-Sent
 
-Đối với body tạo từ `ofInputStream(supplier)`, supplier có thể được gọi cho **mỗi lần client subscribe**. Retry, redirect hoặc xác thực lại có thể đòi phát lại body; vì vậy supplier cần có khả năng tạo luồng mới hợp lệ khi contract yêu cầu, không dùng một `InputStream` đã đọc cạn rồi trả lại mù quáng.
+For a body created via `ofInputStream(supplier)`, the supplier may be called **each time the client subscribes**. Retries, redirects, or re-authentication may require replaying the body; therefore the supplier must be able to create a valid fresh stream when required by contract, rather than blindly returning an already-exhausted `InputStream`.
 
-`HttpRequest` sau `build()` có cấu hình bất biến, nhưng điều này không đảm bảo **nội dung nguồn ngoài** như file hoặc stream bất biến. Cân nhắc tính nhất quán và an toàn khi retry dữ liệu quan trọng.
+An `HttpRequest` after `build()` has an immutable configuration, yet this does not guarantee **external source contents** such as files or streams remain immutable. Consider consistency and safety when retrying critical data.
 
-Không đặt header `Content-Length` theo cảm tính để “sửa” độ dài unknown của stream. Để HTTP client chọn framing hợp lệ và chỉ định kích thước chính xác khi API publisher hỗ trợ/hợp đồng bắt buộc.
+Do not set a `Content-Length` header by guesswork to "fix" an unknown stream length. Let the HTTP client pick valid framing and specify exact size only when supported by the publisher API and required by contract.
 
-## 11. Những lỗi phổ biến và cách khắc phục
+## 11. Common Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Server báo body rỗng dù có `Content-Type: application/json` | Chỉ đặt header, chưa gắn body publisher | Gắn `POST(BodyPublishers.ofString(json, UTF_8))` hoặc publisher phù hợp |
-| Server không parse JSON | Body không phải JSON hợp lệ hoặc `Content-Type` sai/thiếu | Serialize JSON thật, encode UTF-8, khai báo media type đúng |
-| Server trả HTTP `415 Unsupported Media Type` | Media type không được endpoint chấp nhận | Kiểm tra contract và `Content-Type` |
-| Server trả HTTP `400 Bad Request` | Dữ liệu sai cấu trúc, JSON hỏng hoặc validation không đạt | Xem lỗi server, validate/serialize body đúng schema |
-| Server trả HTTP `406 Not Acceptable` | Server không thể trả media type đáp ứng `Accept` | Kiểm tra định dạng phản hồi mà endpoint hỗ trợ |
-| Tiếng Việt bị lỗi ký tự | Charset dùng để encode body không khớp cách decode của server | Đặt quy tắc UTF-8 nhất quán; kiểm tra byte thật |
-| `Content-Length` không bằng `String.length()` | Ký tự Unicode có thể dùng nhiều byte UTF-8 | Đếm byte encoded; để client quản lý `Content-Length` |
-| Có `Content-Type` nhưng `bodyPublisher().isPresent() == false` | Header và body độc lập | Kiểm tra request method và publisher |
-| `bodyPublisher().isPresent() == true` nhưng không có nội dung | Publisher như `noBody()` phát 0 byte | Xem `contentLength()` và nguồn dữ liệu thực tế |
-| Tưởng `Accept` quyết định format gửi đi | `Accept` chỉ mô tả response mong muốn | Đặt `Content-Type` cho body và `Accept` cho response khi phù hợp |
-| Đặt `Content-Encoding: gzip` nhưng gửi JSON text chưa nén | Header mô tả sai content coding | Nén byte bằng gzip thật hoặc bỏ header |
-| Multipart bị lỗi phân tách | `boundary` không khớp với byte body | Tạo multipart đúng cấu trúc và boundary |
-| Ứng dụng cố thêm `Content-Length` thủ công | HTTP client có thể hạn chế header tự quản lý | Không tự thêm; xem độ dài publisher và dùng API được hỗ trợ |
-| HTTP request build thành công nhưng không có phản hồi | `build()` không gửi mạng | Dùng `HttpClient.send`/`sendAsync` và xử lý response |
-| Ghi log lộ token hoặc dữ liệu nhạy cảm | Log nguyên headers/body | Redact `Authorization`, cookie, thông tin cá nhân trước khi log |
+| Server reports empty body despite `Content-Type: application/json` | Only set header, forgot to attach body publisher | Attach `POST(BodyPublishers.ofString(json, UTF_8))` or suitable publisher |
+| Server fails to parse JSON | Body is not valid JSON or `Content-Type` is wrong/missing | Serialize real JSON, encode UTF-8, declare right media type |
+| Server returns HTTP `415 Unsupported Media Type` | Media type is not accepted by endpoint | Check contract and `Content-Type` |
+| Server returns HTTP `400 Bad Request` | Malformed data, broken JSON, or validation failure | Inspect server error, validate/serialize body per schema |
+| Server returns HTTP `406 Not Acceptable` | Server cannot return a media type satisfying `Accept` | Check response formats supported by the endpoint |
+| Vietnamese characters are garbled | Charset used to encode body mismatches server's decode charset | Enforce consistent UTF-8 rules; inspect actual bytes |
+| `Content-Length` does not match `String.length()` | Unicode characters can use multiple UTF-8 bytes | Count encoded bytes; let client manage `Content-Length` |
+| `Content-Type` present yet `bodyPublisher().isPresent() == false` | Header and body are independent | Check request method and publisher |
+| `bodyPublisher().isPresent() == true` yet no content | Publisher like `noBody()` emits 0 bytes | Check `contentLength()` and actual data source |
+| Thinking `Accept` controls outbound format | `Accept` only describes desired response | Set `Content-Type` for body and `Accept` for response as appropriate |
+| Setting `Content-Encoding: gzip` yet sending uncompressed JSON text | Header misstates content coding | Actually gzip-compress bytes or remove header |
+| Multipart fails to split parts | `boundary` does not match body bytes | Construct valid multipart structure and boundary |
+| Application tries to set `Content-Length` manually | HTTP client may restrict self-managed headers | Do not add manually; inspect publisher length and use supported APIs |
+| HTTP request builds successfully yet gets no response | `build()` performs no network I/O | Call `HttpClient.send`/`sendAsync` and handle response |
+| Logs expose tokens or sensitive data | Logging raw headers/body | Redact `Authorization`, cookies, personal info before logging |
 
-Mã HTTP 400, 406, 415 chỉ là **ví dụ các tình huống server có thể lựa chọn**, không phải kết quả được Java `HttpClient` bảo đảm. Phản hồi thực tế phải dựa vào server và contract cụ thể.
+HTTP codes 400, 406, and 415 are merely **examples of responses a server may choose**, not outcomes guaranteed by Java's `HttpClient`. Actual responses depend on the specific server and contract.
 
-## 12. An toàn và best practices
+## 12. Security and Best Practices
 
-1. **Thiết kế dữ liệu trước, metadata sau:** biết chính xác bạn gửi JSON, form, file hay byte stream nào; serialize và encode rồi chọn `Content-Type` tương ứng. Không dùng header để chữa body sai.
-2. **Đặt đúng chiều thông tin:** `Content-Type` cho nội dung request, `Accept` cho response mong muốn; `Content-Encoding` chỉ khi body đã trải qua content coding tương ứng.
-3. **Đừng tự xây JSON bằng nối chuỗi người dùng** nếu có dữ liệu nhập phức tạp; dùng JSON serializer phù hợp để escape và validate, tránh tạo JSON sai cú pháp.
-4. **Chọn UTF-8 nhất quán** cho JSON và văn bản khi endpoint hỗ trợ; không dựa vào platform default charset.
-5. **Không hardcode hoặc log bí mật.** Giới hạn thông tin in ra từ headers, query và body; tránh ghi credential, token, cookie, dữ liệu cá nhân vào log.
-6. **Giới hạn kích thước body và kiểm soát nguồn file/stream** để tránh tăng bộ nhớ, I/O không kiểm soát và truyền dữ liệu ngoài mong muốn.
-7. **Kiểm tra `request.headers()` và `request.bodyPublisher()` trong unit test** để xác nhận cấu hình; nhớ rằng đây chưa phải kiểm chứng toàn bộ HTTP giao tiếp trên dây.
-8. **Xử lý response thực tế** bằng status code, headers, body handler và timeout. Việc có header đúng không bảo đảm server chấp nhận nội dung.
-9. **Dùng HTTPS** cho dữ liệu quan trọng; đồng thời xác thực URI đích và các redirect theo chính sách để tránh gửi body hoặc token đến host không đáng tin.
-10. **Dùng API hiện hành của Java 11+:** `HttpRequest.Builder`, `BodyPublisher` và `HttpClient` vẫn được duy trì trong các JDK hiện đại.
+1. **Design data first, metadata second:** know precisely whether you are sending JSON, a form, a file, or a byte stream; serialize and encode first, then choose the corresponding `Content-Type`. Never use headers to patch malformed bodies.
+2. **Keep directions straight:** `Content-Type` for outbound request content, `Accept` for desired response; `Content-Encoding` only when the body actually underwent that content coding.
+3. **Do not build JSON by concatenating user input** when inputs can be complex; use a proper JSON serializer to escape and validate, avoiding syntax corruption.
+4. **Choose UTF-8 consistently** for JSON and text when supported by the endpoint; do not rely on the platform default charset.
+5. **Do not hard-code or log secrets.** Limit what is printed from headers, queries, and bodies; avoid logging credentials, tokens, cookies, or personal data.
+6. **Bound body sizes and validate file/stream sources** to prevent unbounded memory growth, unchecked I/O, and unintended data exfiltration.
+7. **Inspect `request.headers()` and `request.bodyPublisher()` in unit tests** to verify configuration; remember this does not verify wire-level HTTP communication end-to-end.
+8. **Handle actual responses** via status codes, headers, body handlers, and timeouts. Having the right headers does not guarantee the server accepts the content.
+9. **Use HTTPS** for sensitive data; also validate target URIs and redirect policies to avoid leaking bodies or tokens to untrusted hosts.
+10. **Use current Java 11+ APIs:** `HttpRequest.Builder`, `BodyPublisher`, and `HttpClient` continue to be maintained in modern JDKs.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Câu 1:** Nếu builder chỉ gọi `setHeader("Content-Type","application/json")` rồi `GET().build()`, body có tự xuất hiện không?  
-**Đáp án:** Không. Header không tạo byte body; request GET này không có body publisher.
+**Question 1:** If the builder only calls `setHeader("Content-Type","application/json")` and then `GET().build()`, does a body appear automatically?  
+**Answer:** No. Headers do not create body bytes; this GET request has no body publisher.
 
-**Câu 2:** Nếu gọi `POST(BodyPublishers.ofString(json))` nhưng không đặt `Content-Type`, có gửi body không?  
-**Đáp án:** Có publisher cho body; nhưng không tự gán media type JSON. Server có thể xử lý khác dự kiến.
+**Question 2:** If you call `POST(BodyPublishers.ofString(json))` without setting `Content-Type`, is a body sent?  
+**Answer:** There is a publisher for the body; however, no JSON media type is attached automatically. The server may process it differently than expected.
 
-**Câu 3:** `Content-Type` và `Accept` khác nhau thế nào?  
-**Đáp án:** `Content-Type` mô tả body yêu cầu đang gửi; `Accept` mô tả kiểu phản hồi mong muốn từ server.
+**Question 3:** How do `Content-Type` and `Accept` differ?  
+**Answer:** `Content-Type` describes the outbound request body; `Accept` describes the desired response type from the server.
 
-**Câu 4:** JSON String dài 22 code unit Java nhưng sau UTF-8 dài 23 byte. `Content-Length` nên dựa trên số nào?  
-**Đáp án:** Byte body theo quy tắc HTTP, không dựa vào `String.length()`; để client quản lý header/framing.
+**Question 4:** A JSON String is 22 Java code units long yet 23 bytes in UTF-8. Which number should `Content-Length` be based on?  
+**Answer:** Body bytes per HTTP rules, not `String.length()`; let the client manage headers/framing.
 
-**Câu 5:** `POST(BodyPublishers.noBody())` có `bodyPublisher().isPresent()` là `true` không?  
-**Đáp án:** Có, vì đã gắn một publisher; nhưng `contentLength()` bằng `0`, không có byte body.
+**Question 5:** Does `POST(BodyPublishers.noBody())` have `bodyPublisher().isPresent()` equal to `true`?  
+**Answer:** Yes, because a publisher was attached; however, `contentLength()` equals `0`, with no body bytes.
 
-**Câu 6:** Có thể gửi dữ liệu JSON chưa nén nhưng đặt `Content-Encoding: gzip` để server tự nén không?  
-**Đáp án:** Không. Header nói rằng body **đã được mã hóa/nén bằng gzip**, nên phải nén thật trước khi gửi.
+**Question 6:** Can you send uncompressed JSON data while setting `Content-Encoding: gzip` so the server compresses it?  
+**Answer:** No. The header states that the body **has already been encoded/compressed with gzip**, so you must actually compress it before sending.
 
-**Câu 7:** `HttpResponse.BodyHandlers.ofString(...)` dùng cho request body hay response body?  
-**Đáp án:** Dùng cho **response body nhận về**; request body được phát qua `HttpRequest.BodyPublisher`.
+**Question 7:** Is `HttpResponse.BodyHandlers.ofString(...)` used for the request body or the response body?  
+**Answer:** For the **inbound response body**; the request body is emitted via `HttpRequest.BodyPublisher`.
 
-**Câu 8:** Nếu body là ảnh PNG, đặt `Content-Type: image/png` đã đủ chưa?  
-**Đáp án:** Chưa. Phải cung cấp **byte ảnh PNG thực tế** qua publisher; header chỉ mô tả loại nội dung.
+**Question 8:** If the body is a PNG image, is setting `Content-Type: image/png` enough?  
+**Answer:** No. You must supply the **actual PNG image bytes** via a publisher; the header only describes the content type.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- **Body = byte dữ liệu thực**, được phát qua `HttpRequest.BodyPublisher`.
-- **Headers = metadata** mô tả request; `Content-Type` mô tả body gửi đi, `Accept` mô tả response mong muốn.
-- **Header có thể có mà body không có**, hoặc **body có nhưng thiếu Content-Type**. `build()` không tự sửa sự không nhất quán.
-- `BodyPublishers.ofString` mã hóa UTF-8 theo mặc định; nó không tự tạo JSON hợp lệ hoặc đặt media type JSON.
-- **Độ dài body theo byte**, không theo `String.length()`; `BodyPublisher.contentLength()` có thể dương, 0 hoặc âm khi chưa biết.
-- Với JSON, file, binary, form hoặc multipart, **byte thực tế** và `Content-Type` phải cùng tuân thủ contract API. `Content-Encoding` chỉ khai báo content coding đã thực hiện.
-- `HttpClient.send` / `sendAsync` mới thực sự gửi dữ liệu; phân biệt `BodyPublisher` cho request với `BodyHandler` cho response.
+- **Body = actual data bytes**, emitted via `HttpRequest.BodyPublisher`.
+- **Headers = metadata** describing the request; `Content-Type` describes the outbound body, `Accept` describes the desired response.
+- **Headers can exist without a body**, or **a body can exist without `Content-Type`**. `build()` does not reconcile mismatches.
+- `BodyPublishers.ofString` encodes as UTF-8 by default; it does not produce valid JSON or set a JSON media type automatically.
+- **Body length is in bytes**, not `String.length()`; `BodyPublisher.contentLength()` can be positive, 0, or negative when unknown.
+- For JSON, files, binary data, forms, or multipart, **actual bytes** and `Content-Type` must both satisfy the API contract. `Content-Encoding` only declares a content coding already applied.
+- `HttpClient.send` / `sendAsync` are what actually transmit data; distinguish `BodyPublisher` for requests from `BodyHandler` for responses.
 
-**Tài liệu chính thức:** [JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321); [Java 11 — HttpRequest](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html); [Java 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html); [Java 11 — BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html); [Java 11 — BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html); [Java 25 — BodyPublisher](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html); [RFC 8259 — JSON](https://www.rfc-editor.org/rfc/rfc8259).
+**Official documentation:** [JEP 321 — HTTP Client (Standard)](https://openjdk.org/jeps/321); [Java 11 — HttpRequest](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.html); [Java 11 — HttpRequest.Builder](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html); [Java 11 — BodyPublishers](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublishers.html); [Java 11 — BodyPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html); [Java 25 — BodyPublisher](https://docs.oracle.com/en/java/javase/25/docs/api/java.net.http/java/net/http/HttpRequest.BodyPublisher.html); [RFC 8259 — JSON](https://www.rfc-editor.org/rfc/rfc8259).

@@ -1,43 +1,43 @@
-# Đóng gói Multi-Release JAR bằng tùy chọn `jar --release`
+# Packaging a Multi-Release JAR with the `jar --release` Option
 
-## 1. Mục đích và nguyên lý
+## 1. Purpose and Principle
 
-Multi-Release JAR (MRJAR) cho phép một tệp JAR chứa lớp dùng chung và các phiên bản lớp thay thế dành cho những phiên bản Java khác nhau. Nhờ đó, thư viện có thể giữ một implementation nền để chạy trên phiên bản Java tối thiểu đã chọn, đồng thời cung cấp implementation tận dụng API hoặc khả năng mới hơn cho runtime mới.
+A Multi-Release JAR (MRJAR) allows a single JAR file to contain shared classes along with alternative class versions targeting different Java versions. This enables a library to keep a base implementation for its chosen minimum Java version while providing implementations that leverage newer APIs or capabilities on newer runtimes.
 
-Tùy chọn `--release VERSION` của công cụ `jar` đặt tất cả tệp được đưa vào sau tùy chọn đó trong thư mục:
+The `--release VERSION` option of the `jar` tool places all files specified after that option inside the directory:
 
 ```text
 META-INF/versions/VERSION/
 ```
 
-Ví dụ, `--release 21` đưa các tệp tiếp theo vào `META-INF/versions/21/`. Khi chạy ứng dụng trên Java 9 trở lên, JVM nhìn JAR theo phiên bản runtime: nó chọn bản trong thư mục phiên bản cao nhất không vượt quá phiên bản Java đang chạy; nếu không có bản phù hợp thì dùng tệp ở gốc JAR.
+For example, `--release 21` places subsequent files under `META-INF/versions/21/`. When running an application on Java 9 or later, the JVM views the JAR according to the runtime version: it chooses the version in the highest version directory not exceeding the running Java version; if no matching version exists, it uses the file at the JAR root.
 
-Ví dụ với JAR có bản nền và bản Java 21:
+For example, with a JAR containing a base version and a Java 21 version:
 
-- Runtime Java 17 dùng lớp ở gốc JAR.
-- Runtime Java 21 dùng lớp trong `META-INF/versions/21/`.
-- Runtime Java 25 cũng dùng bản Java 21 nếu JAR không có bản Java 25.
+- A Java 17 runtime uses the class at the JAR root.
+- A Java 21 runtime uses the class in `META-INF/versions/21/`.
+- A Java 25 runtime also uses the Java 21 version if the JAR has no Java 25 version.
 
-Cơ chế này hữu ích khi cần tối ưu thư viện cho runtime mới mà vẫn duy trì một baseline tương thích. Nó không tự động biến mọi JAR thành MRJAR: manifest phải có thuộc tính `Multi-Release: true`. Khi dùng `jar --release` để tạo JAR, công cụ tự thêm thuộc tính này vào manifest.
+This mechanism is useful when optimizing a library for newer runtimes while maintaining a compatible baseline. It does not automatically turn every JAR into an MRJAR: the manifest must contain the `Multi-Release: true` attribute. When creating a JAR with `jar --release`, the tool adds this attribute to the manifest automatically.
 
-## 2. Phân biệt `jar --release` và `javac --release`
+## 2. Distinguishing `jar --release` from `javac --release`
 
-Hai tùy chọn cùng tên nhưng thực hiện hai việc khác nhau:
+Both options share the same name, yet perform two different tasks:
 
-| Tùy chọn | Công cụ | Tác dụng |
+| Option | Tool | Effect |
 |---|---|---|
-| `javac --release 17` | Trình biên dịch | Biên dịch mã nguồn theo ngôn ngữ, API Java và định dạng bytecode của Java 17. |
-| `jar --release 21` | Công cụ đóng gói | Đặt các tệp tiếp theo vào `META-INF/versions/21/` trong JAR. |
+| `javac --release 17` | Compiler | Compiles source code against the Java language, Java APIs, and bytecode format of Java 17. |
+| `jar --release 21` | Packaging tool | Places subsequent files under `META-INF/versions/21/` in the JAR. |
 
-`jar --release` không biên dịch mã nguồn, không thay đổi bytecode và không bảo đảm lớp được biên dịch tương thích với phiên bản thư mục. Hãy biên dịch từng implementation bằng `javac --release` phù hợp trước khi đóng gói.
+`jar --release` does not compile source code, does not alter bytecode, and does not guarantee that compiled classes are compatible with the directory's version. Compile each implementation with the appropriate `javac --release` before packaging.
 
-Các thư mục phiên bản của MRJAR bắt đầu từ Java 9. Vì vậy, giá trị dùng với `jar --release` phải là một phiên bản từ 9 trở lên. Phiên bản Java tối thiểu mà ứng dụng hỗ trợ vẫn phụ thuộc vào bytecode và API của các lớp ở gốc JAR.
+MRJAR version directories start at Java 9. Therefore, the value passed to `jar --release` must be 9 or higher. The minimum Java version supported by an application still depends on the bytecode and APIs used by classes at the JAR root.
 
-## 3. Chuẩn bị các implementation
+## 3. Preparing the Implementations
 
-Ví dụ dưới đây dùng Java 17 làm baseline và cung cấp implementation riêng cho Java 21. Hai lớp có cùng tên đầy đủ `demo.RuntimeMessage` và cùng API công khai; phần thân phương thức trả về thông điệp khác nhau để dễ quan sát runtime đã chọn bản nào.
+The example below uses Java 17 as the baseline and provides a separate implementation for Java 21. Both classes share the same fully qualified name `demo.RuntimeMessage` and public API; method bodies return different messages so it is easy to observe which version the runtime selected.
 
-Cấu trúc thư mục:
+Directory layout:
 
 ```text
 project/
@@ -51,7 +51,7 @@ project/
 └── build/
 ```
 
-**Implementation nền — `src/base/demo/RuntimeMessage.java`:**
+**Base implementation — `src/base/demo/RuntimeMessage.java`:**
 
 ```java
 package demo;
@@ -70,7 +70,7 @@ public final class RuntimeMessage {
 }
 ```
 
-**Implementation dành cho Java 21 — `src/java21/demo/RuntimeMessage.java`:**
+**Java 21 implementation — `src/java21/demo/RuntimeMessage.java`:**
 
 ```java
 package demo;
@@ -89,11 +89,11 @@ public final class RuntimeMessage {
 }
 ```
 
-Hai phiên bản phải giữ cùng đường dẫn lớp trong JAR: `demo/RuntimeMessage.class`. Khi đặt vào MRJAR, bản Java 21 sẽ nằm tại `META-INF/versions/21/demo/RuntimeMessage.class`.
+Both versions must maintain the same class path inside the JAR: `demo/RuntimeMessage.class`. When placed into the MRJAR, the Java 21 version resides at `META-INF/versions/21/demo/RuntimeMessage.class`.
 
-## 4. Biên dịch và tạo Multi-Release JAR
+## 4. Compiling and Creating the Multi-Release JAR
 
-Chạy các lệnh sau trong PowerShell từ thư mục `project`. Tạo thư mục đầu ra, biên dịch từng implementation, sau đó đóng gói theo đúng thứ tự:
+Run the following commands in PowerShell from the `project` directory. Create the output directories, compile each implementation, and package them in the proper order:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path build/base, build/java21 | Out-Null
@@ -104,25 +104,25 @@ javac --release 21 -d build/java21 src/java21/demo/RuntimeMessage.java
 jar --create --file build/runtime-message.jar -C build/base . --release 21 -C build/java21 .
 ```
 
-Giải thích lệnh tạo JAR:
+Explanation of the JAR creation command:
 
-1. `--create` yêu cầu tạo archive mới.
-2. `--file build/runtime-message.jar` đặt tên và đường dẫn JAR đầu ra.
-3. `-C build/base .` chuyển vào thư mục `build/base` và thêm nội dung của thư mục đó vào gốc JAR.
-4. `--release 21` chuyển vị trí đóng gói của các tệp tiếp theo sang `META-INF/versions/21/`.
-5. `-C build/java21 .` thêm implementation Java 21 vào thư mục phiên bản tương ứng.
+1. `--create` requests creating a new archive.
+2. `--file build/runtime-message.jar` specifies the output JAR name and path.
+3. `-C build/base .` changes into `build/base` and adds its contents to the JAR root.
+4. `--release 21` switches the packaging target of subsequent files to `META-INF/versions/21/`.
+5. `-C build/java21 .` adds the Java 21 implementation into the corresponding version directory.
 
-**Thứ tự tùy chọn có ý nghĩa.** Hãy thêm các lớp nền trước `--release 21`. Nếu đặt `--release 21` trước phần lớp nền, các tệp đó cũng sẽ bị đưa vào thư mục phiên bản và JAR có thể thiếu implementation ở gốc để runtime thấp hơn sử dụng.
+**Option order matters.** Add base classes before `--release 21`. If you place `--release 21` before the base classes, those files will also be placed inside the version directory and the JAR may lack a root implementation for older runtimes to use.
 
-## 5. Kiểm tra nội dung và chạy thử
+## 5. Inspecting Contents and Running
 
-Liệt kê các mục trong JAR:
+List the entries in the JAR:
 
 ```powershell
 jar --list --file build/runtime-message.jar
 ```
 
-Các đường dẫn quan trọng trong kết quả:
+Key paths in the output:
 
 ```text
 demo/RuntimeMessage.class
@@ -130,54 +130,54 @@ META-INF/versions/21/demo/RuntimeMessage.class
 META-INF/MANIFEST.MF
 ```
 
-Manifest được công cụ tạo có thuộc tính chính:
+The manifest generated by the tool contains the main attribute:
 
 ```text
 Multi-Release: true
 ```
 
-Thuộc tính này cho runtime biết cần áp dụng cách nhìn MRJAR. Nếu tự tạo cấu trúc `META-INF/versions` bằng công cụ ZIP hoặc quy trình đóng gói khác, phải tự bảo đảm manifest có `Multi-Release: true`; chỉ tạo đúng thư mục là chưa đủ.
+This attribute tells the runtime to apply the MRJAR view. If you build the `META-INF/versions` structure manually using a ZIP tool or another packaging workflow, you must ensure the manifest contains `Multi-Release: true`; creating the directories alone is not enough.
 
-Chạy chương trình:
+Run the program:
 
 ```powershell
 java -cp build/runtime-message.jar demo.RuntimeMessage
 ```
 
-Trên runtime Java 21 trở lên, kết quả của ví dụ là:
+On Java 21 and later runtimes, the example output is:
 
 ```text
 Java 21 implementation
 ```
 
-Trên runtime Java 17, lớp trong thư mục phiên bản 21 chưa được chọn nên kết quả là:
+On a Java 17 runtime, the class in version directory 21 is not selected, so the output is:
 
 ```text
 Base implementation (Java 17+)
 ```
 
-Có thể kiểm tra tính nhất quán API giữa các phiên bản bằng:
+You can verify API consistency across versions with:
 
 ```powershell
 jar --validate --file build/runtime-message.jar
 ```
 
-Tùy chọn `--validate` kiểm tra API được xuất ra bởi MRJAR có nhất quán giữa các phiên bản hay không. Lệnh thành công với exit code 0; vẫn cần chạy test trên những runtime mà thư viện cam kết hỗ trợ, vì kiểm tra API không chứng minh hành vi của các implementation giống nhau.
+The `--validate` option checks whether the APIs exported by the MRJAR are consistent across versions. The command succeeds with exit code 0; you must still run tests on the runtimes your library commits to supporting, because API validation does not prove that the implementations behave identically.
 
-## 6. Quy tắc thiết kế và lỗi thường gặp
+## 6. Design Rules and Common Errors
 
-- **Giữ implementation nền ở gốc JAR.** Đây là bản fallback khi runtime không có thư mục phiên bản phù hợp. Baseline thực tế phải được xác định từ phiên bản bytecode và API mà lớp nền sử dụng.
-- **Giữ nguyên tên lớp và đường dẫn tương ứng.** Lớp thay thế phải nằm dưới cùng đường dẫn tương đối trong `META-INF/versions/VERSION/`; ví dụ `demo/RuntimeMessage.class` trở thành `META-INF/versions/21/demo/RuntimeMessage.class`.
-- **Biên dịch theo đúng phiên bản mục tiêu.** Dùng `javac --release 17` cho lớp nền và `javac --release 21` cho implementation Java 21. Việc chỉ đổi tên thư mục thành `21` không làm bytecode trở thành bytecode Java 21.
-- **Duy trì API tương thích.** Lớp thay thế thường nên giữ các constructor, phương thức và kiểu công khai mà mã gọi đã biên dịch dựa vào. API khác nhau có thể khiến ứng dụng chạy được trên runtime này nhưng lỗi liên kết trên runtime khác.
-- **Kiểm tra manifest.** Nếu `Multi-Release: true` bị thiếu khi tự đóng gói, runtime sẽ không xử lý các entry phiên bản theo cơ chế MRJAR.
-- **Không đưa tệp nền vào sai vị trí.** Mọi tệp theo sau `--release VERSION` được đặt trong thư mục phiên bản đó. Đặt sai thứ tự có thể làm mất fallback ở gốc.
-- **Kiểm tra cả cấu trúc lẫn hành vi.** Dùng `jar --list` để xem đường dẫn, `jar --validate` để kiểm tra tính nhất quán API, rồi chạy test trên từng phiên bản Java mục tiêu.
+- **Keep the base implementation at the JAR root.** This serves as the fallback when the runtime has no matching version directory. The actual baseline must be determined by the bytecode version and APIs used by the base classes.
+- **Preserve the class name and corresponding path.** Alternative classes must reside under the same relative path inside `META-INF/versions/VERSION/`; for example, `demo/RuntimeMessage.class` becomes `META-INF/versions/21/demo/RuntimeMessage.class`.
+- **Compile against the proper target version.** Use `javac --release 17` for base classes and `javac --release 21` for the Java 21 implementation. Simply naming a directory `21` does not turn bytecode into Java 21 bytecode.
+- **Maintain compatible APIs.** Alternative classes should generally keep the constructors, methods, and public types that callers compiled against. Divergent APIs can cause an application to work on one runtime yet fail linkage on another.
+- **Inspect the manifest.** If `Multi-Release: true` is missing during manual packaging, the runtime will not treat versioned entries under MRJAR rules.
+- **Do not misplace base files.** Every file specified after `--release VERSION` is placed in that version directory. Incorrect ordering can eliminate the root fallback.
+- **Verify both structure and behavior.** Use `jar --list` to check paths, `jar --validate` to check API consistency, and run tests on every target Java version.
 
-Không cần tạo bản thay thế cho mọi phiên bản Java. Chỉ thêm thư mục phiên bản khi implementation thật sự cần API hoặc hành vi riêng; các phiên bản không có bản thay thế sẽ dùng bản phù hợp gần nhất hoặc bản nền ở gốc JAR.
+You do not need to create alternatives for every Java version. Add version directories only when an implementation genuinely requires separate APIs or behavior; versions without an alternative use the closest matching version or the base version at the JAR root.
 
-## 7. Khi nào nên dùng
+## 7. When to Use
 
-Dùng MRJAR khi một thư viện cần hỗ trợ nhiều phiên bản Java nhưng có thể tận dụng API hoặc implementation mới hơn trên runtime mới. Ví dụ, một lớp có thể dùng implementation nền cho Java 17 và implementation tối ưu cho Java 21 trở lên trong cùng một artifact.
+Use an MRJAR when a library must support multiple Java versions yet can benefit from newer APIs or implementations on newer runtimes. For instance, a class can use a base implementation on Java 17 and an optimized implementation on Java 21 and later in the same artifact.
 
-Nếu sản phẩm chỉ hỗ trợ một phiên bản Java hoặc không có khác biệt implementation theo runtime, một JAR thông thường sẽ đơn giản hơn. MRJAR làm tăng số biến thể cần biên dịch, kiểm thử và duy trì; chỉ nên thêm các thư mục phiên bản đem lại lợi ích rõ ràng.
+If a product supports only one Java version or has no runtime-specific implementation differences, a plain JAR is simpler. MRJARs increase the number of variants to compile, test, and maintain; add version directories only where they deliver clear value.

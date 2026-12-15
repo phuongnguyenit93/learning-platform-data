@@ -1,22 +1,22 @@
-# Nhận diện lỗi biên dịch do suy luận kiểu hoặc pattern không tương thích
+# Identifying compile-time errors from type inference or incompatible patterns
 
-Trong Java 21, compiler kiểm tra generic type và pattern dựa trên kiểu tĩnh của biểu thức tại thời điểm biên dịch. Vì vậy, một đối tượng có thể chứa dữ liệu đúng ở runtime nhưng mã nguồn vẫn không biên dịch nếu kiểu tham số không thể suy luận nhất quán, kiểu pattern không thể kiểm tra an toàn hoặc pattern không thể khớp với kiểu tĩnh của biểu thức.
+In Java 21, the compiler validates generic types and patterns based on the expression's static type at compile time. Therefore, an object may hold valid data at runtime, yet the source code still fails to compile if type arguments cannot be inferred consistently, the pattern type cannot be safely checked, or the pattern cannot match the expression's static type.
 
-Khi gặp lỗi ở khu vực Generics và Pattern Matching, hãy xác định lần lượt: kiểu tĩnh của biểu thức, kiểu mà compiler suy luận cho các tham số generic, kiểu pattern đang yêu cầu và liệu phép kiểm tra có cần unchecked conversion hay không. Các bước này giúp phân biệt lỗi suy luận kiểu với lỗi tương thích pattern.
+When encountering errors in Generics and Pattern Matching, determine in sequence: the static type of the expression, the types the compiler infers for generic parameters, the requested pattern type, and whether the check requires an unchecked conversion. These steps help separate type inference errors from pattern compatibility errors.
 
-## 1. Phân biệt lỗi biên dịch và kết quả matching lúc chạy
+## 1. Distinguishing compile-time errors from runtime matching outcomes
 
-Compiler kiểm tra khả năng tương thích trước khi chương trình chạy. Ví dụ, nếu biến có kiểu `Integer`, compiler biết `Integer` là lớp final và không thể đồng thời là `String`; pattern sau không thể khớp với bất kỳ giá trị hợp lệ nào của biến:
+The compiler checks compatibility before the program runs. For example, if a variable has type `Integer`, the compiler knows `Integer` is a final class and cannot simultaneously be a `String`; the following pattern cannot match any valid value of the variable:
 
 ```java
 Integer number = 21;
 
-if (number instanceof String text) { // Lỗi biên dịch
+if (number instanceof String text) { // Compile-time error
     System.out.println(text);
 }
 ```
 
-Nếu giá trị được giữ trong biến có kiểu tổng quát hơn như `Object`, phép kiểm tra có thể hợp lệ:
+If the value is held in a variable with a more general type such as `Object`, the check can be valid:
 
 ```java
 Object value = number;
@@ -26,49 +26,49 @@ if (value instanceof String text) {
 }
 ```
 
-Ví dụ thứ hai biên dịch được vì một giá trị có kiểu tĩnh `Object` có thể tham chiếu tới `String`. Với giá trị hiện tại là `Integer`, nhánh `if` không chạy. Compiler chỉ xác nhận phép kiểm tra có thể xảy ra theo kiểu tĩnh; kết quả matching phụ thuộc đối tượng thực tế.
+The second example compiles because a value with static type `Object` can reference a `String`. With the current value being an `Integer`, the `if` branch does not execute. The compiler only confirms that the check is possible according to the static type; the match outcome depends on the actual object.
 
-Đối với generic, cần nhớ rằng Java dùng type erasure. Runtime biết một đối tượng là `List`, nhưng không giữ đủ thông tin để xác nhận nó là `List<String>` hay `List<Integer>`. Vì vậy, không phải mọi kiểu generic viết được ở khai báo biến đều có thể dùng làm kiểu pattern.
+For generics, keep in mind that Java uses type erasure. At runtime, the JVM knows an object is a `List`, but does not keep enough information to verify whether it is a `List<String>` or a `List<Integer>`. Therefore, not every generic type that can be written in a variable declaration can be used as a pattern type.
 
-## 2. Lỗi suy luận kiểu generic
+## 2. Generic type inference errors
 
-### Diamond operator thiếu ngữ cảnh kiểu đích
+### Diamond operator lacking target-type context
 
-Diamond operator (`<>`) cho phép compiler suy luận tham số kiểu khi tạo đối tượng. Nếu biểu thức có kiểu đích, compiler có thể sử dụng kiểu đó để suy luận:
+The diamond operator (`<>`) lets the compiler infer type arguments during object instantiation. If the expression has a target type, the compiler can use that type for inference:
 
 ```java
 List<String> names = new ArrayList<>();
 ```
 
-Trong ví dụ này, kiểu đích `List<String>` giúp compiler suy luận `ArrayList<String>`. Nhưng khi dùng `var`, biến được suy luận từ chính biểu thức khởi tạo; không có kiểu đích từ phía bên trái để truyền vào diamond:
+In this example, the target type `List<String>` enables the compiler to infer `ArrayList<String>`. However, when using `var`, the variable type is inferred from the initializer expression itself; there is no target type from the left-hand side to pass into the diamond:
 
 ```java
 var names = new ArrayList<>(); // ArrayList<Object>
 
-// Không thể gán ArrayList<Object> cho List<String>:
+// Cannot assign ArrayList<Object> to List<String>:
 // List<String> textNames = names;
 ```
 
-Hãy khai báo tham số kiểu tường minh khi không có kiểu đích:
+Declare explicit type arguments when no target type exists:
 
 ```java
 var names = new ArrayList<String>();
-// Hoặc:
+// Or:
 List<String> names2 = new ArrayList<>();
 ```
 
-### Factory method generic không nhận được kiểu đích
+### Generic factory methods not receiving a target type
 
-Các factory method như `List.of` và `Collections.emptyList` cũng suy luận tham số kiểu theo đối số và ngữ cảnh sử dụng.
+Factory methods such as `List.of` and `Collections.emptyList` also infer type arguments from arguments and usage context.
 
 ```java
 var empty = List.of(); // List<Object>
 
-// Không thể gán List<Object> cho List<String>:
+// Cannot assign List<Object> to List<String>:
 // List<String> names = empty;
 ```
 
-Nếu muốn nhận `List<String>`, hãy cung cấp kiểu đích hoặc type witness (kiểu tham số tường minh trong lời gọi method):
+If you want `List<String>`, supply a target type or a type witness (explicit type argument in the method call):
 
 ```java
 List<String> names = List.of();
@@ -77,11 +77,11 @@ var anotherEmpty = List.<String>of();
 var alsoEmpty = Collections.<String>emptyList();
 ```
 
-Không nên kỳ vọng compiler suy luận từ một phép gán ở dòng sau. Kiểu của biến `var` được xác định ngay tại biểu thức khởi tạo và không thay đổi theo các lần sử dụng tiếp theo.
+Do not expect the compiler to infer from an assignment on a subsequent line. The type of a `var` variable is fixed at the initializer expression and does not change based on later usages.
 
-### Các đối số tạo ra ràng buộc kiểu mâu thuẫn
+### Arguments producing conflicting type constraints
 
-Một generic method có thể yêu cầu các đối số cùng chia sẻ một tham số kiểu. Nếu các đối số cung cấp ràng buộc không tương thích, compiler không tìm được kiểu thỏa mãn:
+A generic method may require arguments to share a common type parameter. If the arguments supply incompatible constraints, the compiler cannot find a satisfying type:
 
 ```java
 static <T> void addTo(T value, List<T> destination) {
@@ -89,15 +89,15 @@ static <T> void addTo(T value, List<T> destination) {
 }
 
 static void example() {
-    // Lỗi: đối số đầu yêu cầu T phù hợp với String,
-    // nhưng List<Integer> yêu cầu T là Integer.
+    // Error: the first argument requires T compatible with String,
+    // while List<Integer> requires T to be Integer.
     addTo("Java", List.of(21));
 }
 ```
 
-`List<T>` là kiểu invariant (bất biến theo tham số kiểu). `List<Integer>` không phải `List<Number>` hoặc `List<Object>`, dù `Integer` là một kiểu con của `Number` và `Object`.
+`List<T>` is invariant (invariant in its type parameter). `List<Integer>` is not a `List<Number>` or `List<Object>`, even though `Integer` is a subtype of `Number` and `Object`.
 
-Nếu đích nhận dữ liệu cần cho phép một kiểu cha của `T`, có thể thiết kế tham số bằng wildcard có giới hạn dưới:
+If the destination needs to allow a supertype of `T`, you can design the parameter with a lower-bounded wildcard:
 
 ```java
 static <T> void addTo(T value, List<? super T> destination) {
@@ -106,29 +106,29 @@ static <T> void addTo(T value, List<? super T> destination) {
 
 static void example() {
     List<Object> values = new ArrayList<>();
-    addTo("Java", values); // T được suy luận là String
+    addTo("Java", values); // T is inferred as String
 }
 ```
 
-Nếu API yêu cầu chính xác `List<T>`, hãy truyền collection có đúng tham số kiểu thay vì cố ép compiler chọn một kiểu chung không tồn tại.
+If the API requires an exact `List<T>`, pass a collection with the exact matching type argument instead of trying to force the compiler to pick a nonexistent common type.
 
-### Lambda hoặc method reference không có kiểu đích
+### Lambdas or method references lacking a target type
 
-Lambda và method reference cần một kiểu functional interface làm ngữ cảnh để compiler xác định kiểu tham số và kiểu trả về. `var` không cung cấp kiểu đích đó:
+Lambdas and method references require a functional interface as context so the compiler can determine parameter types and return types. `var` does not provide that target type:
 
 ```java
-// Không hợp lệ: compiler không có functional interface để suy luận.
+// Invalid: the compiler has no functional interface to infer from.
 // var length = (String text) -> text.length();
 
 Function<String, Integer> length = text -> text.length();
 var anotherLength = (Function<String, Integer>) String::length;
 ```
 
-Khi lỗi xuất hiện ở lambda, hãy khai báo kiểu functional interface ở biến, tham số method hoặc ép kiểu lambda sang functional interface phù hợp. Chỉ thêm kiểu tham số bên trong lambda không thay thế được kiểu đích của chính biểu thức lambda.
+When an error appears on a lambda, declare a functional interface type on the variable or method parameter, or cast the lambda to an appropriate functional interface. Adding parameter types inside the lambda alone does not replace the target type of the lambda expression itself.
 
-## 3. Wildcard và capture conversion
+## 3. Wildcards and capture conversion
 
-Wildcard biểu diễn một tập kiểu chưa biết cụ thể. `List<? extends Number>` cho phép đọc phần tử dưới dạng `Number`, nhưng không cho phép thêm một `Integer` tùy ý vì kiểu thực tế của list có thể là `List<Double>`:
+Wildcards represent an unspecified set of types. `List<? extends Number>` allows reading elements as `Number`, but does not allow adding an arbitrary `Integer` because the actual list type could be `List<Double>`:
 
 ```java
 static double sum(List<? extends Number> values) {
@@ -137,14 +137,14 @@ static double sum(List<? extends Number> values) {
         total += value.doubleValue();
     }
 
-    // Không hợp lệ:
+    // Invalid:
     // values.add(21);
 
     return total;
 }
 ```
 
-Tương tự, sau khi matching `List<?>`, compiler chỉ biết kiểu phần tử là một kiểu chưa xác định. Có thể đọc phần tử dưới dạng `Object`, nhưng không thể thêm một giá trị tùy ý:
+Similarly, after matching `List<?>`, the compiler only knows the element type is an unknown type. You can read elements as `Object`, but you cannot add an arbitrary value:
 
 ```java
 static void inspect(Object candidate) {
@@ -153,13 +153,13 @@ static void inspect(Object candidate) {
             System.out.println(value);
         }
 
-        // Không hợp lệ: kiểu phần tử của values chưa được biết.
+        // Invalid: the element type of values is unknown.
         // values.add("Java");
     }
 }
 ```
 
-Đây không phải lỗi pattern matching. Pattern đã khớp với một `List` hợp lệ; lỗi phát sinh khi thao tác với generic collection bằng một kiểu phần tử chưa được xác định. Nếu cần tạo danh sách chuỗi từ dữ liệu không tin cậy, hãy kiểm tra từng phần tử rồi đưa những giá trị đã xác nhận vào một danh sách mới:
+This is not a pattern matching error. The pattern successfully matched a valid `List`; the error occurs when manipulating a generic collection whose element type is undetermined. If you need to build a list of strings from untrusted data, check each element and add the verified values to a new list:
 
 ```java
 static List<String> onlyStrings(Object candidate) {
@@ -177,20 +177,20 @@ static List<String> onlyStrings(Object candidate) {
 }
 ```
 
-## 4. Pattern generic không thể kiểm tra an toàn
+## 4. Generic patterns that cannot be safely checked
 
-### Kiểm tra tham số generic phải dựa trên kiểu tĩnh an toàn
+### Checking generic arguments must rely on a safe static type
 
-`List<String>` không phải reifiable type (kiểu có thể kiểm tra đầy đủ ở runtime). Nếu selector chỉ có kiểu `Object`, compiler không thể xác nhận tham số `String` sau type erasure; phép chuyển đổi từ `Object` sang `List<String>` cần unchecked conversion nên pattern không hợp lệ:
+`List<String>` is not a reifiable type (a type that can be fully verified at runtime). If the selector only has type `Object`, the compiler cannot confirm the `String` argument after type erasure; converting from `Object` to `List<String>` requires an unchecked conversion, so the pattern is invalid:
 
 ```java
 Object candidate = List.of("Java", "21");
 
-// Lỗi biên dịch: Object không thể chuyển an toàn sang List<String>.
+// Compile-time error: Object cannot be safely cast to List<String>.
 // if (candidate instanceof List<String> names) { ... }
 ```
 
-Tuy nhiên, Java 21 không cấm mọi type pattern có tham số generic cụ thể. Pattern được chấp nhận nếu kiểu tĩnh của selector cho phép checked cast conversion đến kiểu pattern mà không cần unchecked conversion. Ví dụ sau hợp lệ vì `List<Integer>` có thể được kiểm tra xem có phải `ArrayList<Integer>` hay không:
+However, Java 21 does not forbid all type patterns with concrete generic arguments. A pattern is accepted if the selector's static type permits a checked cast conversion to the pattern type without an unchecked conversion. The following example is valid because `List<Integer>` can be checked to see if it is an `ArrayList<Integer>`:
 
 ```java
 List<Integer> candidate = new ArrayList<>(List.of(21));
@@ -200,9 +200,9 @@ if (candidate instanceof ArrayList<Integer> numbers) {
 }
 ```
 
-Ở đây compiler không cần xác minh lại tham số `Integer` từ một `Object` tùy ý; kiểu tĩnh `List<Integer>` đã cung cấp thông tin generic và phép kiểm tra chỉ tinh chỉnh kiểu collection sang `ArrayList<Integer>`.
+Here the compiler does not need to re-verify the `Integer` argument from an arbitrary `Object`; the static type `List<Integer>` already supplies the generic information, and the check only refines the collection type to `ArrayList<Integer>`.
 
-Khi selector chỉ là `Object` hoặc kiểu tĩnh không đủ để chứng minh tham số cụ thể, hãy dùng `List<?>` để kiểm tra kiểu collection, sau đó kiểm tra kiểu từng phần tử:
+When the selector is only `Object` or the static type is insufficient to prove a concrete argument, use `List<?>` to check the collection type, then check each element's type:
 
 ```java
 if (candidate instanceof List<?> values) {
@@ -214,13 +214,13 @@ if (candidate instanceof List<?> values) {
 }
 ```
 
-`List<?>` là reifiable type vì mọi tham số kiểu đều là unbounded wildcard. Pattern xác nhận đối tượng là một `List`, không khẳng định tất cả phần tử đều là `String`.
+`List<?>` is a reifiable type because all type arguments are unbounded wildcards. The pattern confirms that the object is a `List`, without claiming that all elements are `String`.
 
-Quy tắc checked cast conversion cũng áp dụng cho type pattern trong `switch`. Với selector có kiểu `Object`, `case List<String> values` cần unchecked conversion và không hợp lệ; `case List<?> values` là lựa chọn an toàn. Nếu selector đã có kiểu generic cụ thể, hãy xét khả năng chuyển đổi từ chính kiểu tĩnh đó thay vì áp dụng máy móc quy tắc chỉ cho `Object`.
+The checked cast conversion rule also applies to type patterns in `switch`. With a selector of type `Object`, `case List<String> values` requires an unchecked conversion and is invalid; `case List<?> values` is the safe choice. If the selector already has a concrete generic type, evaluate convertibility from that static type rather than mechanically applying rules meant only for `Object`.
 
-### Phân biệt type pattern với record pattern generic
+### Distinguishing type patterns from generic record patterns
 
-Record pattern cũng tuân theo quy tắc checked cast conversion: có thể dùng kiểu tham số cụ thể nếu biểu thức được matching có thể chuyển sang kiểu record đó mà không cần unchecked conversion. Điểm hữu ích riêng của record pattern là compiler còn có thể suy luận tham số kiểu và kiểu component pattern từ kiểu tĩnh của selector.
+Record patterns also follow the checked cast conversion rule: concrete type arguments can be used if the matched expression can be converted to that record type without an unchecked conversion. A distinct convenience of record patterns is that the compiler can also infer type arguments and component pattern types from the selector's static type.
 
 ```java
 record Box<T>(T value) { }
@@ -232,13 +232,13 @@ static void printTypedBox(Box<String> box) {
 }
 ```
 
-Ví dụ hợp lệ vì kiểu tĩnh của `box` đã là `Box<String>`. Compiler có đủ thông tin kiểu để kiểm tra phép chuyển đổi mà không phải giả định tham số generic tại runtime.
+This example is valid because the static type of `box` is already `Box<String>`. The compiler has enough type information to verify the conversion without assuming generic arguments at runtime.
 
-Ngược lại, nếu biểu thức chỉ có kiểu `Object`, compiler không thể xác nhận đối tượng đó là `Box<String>`:
+Conversely, if the expression only has type `Object`, the compiler cannot confirm that the object is a `Box<String>`:
 
 ```java
 static void printUnknownBox(Object candidate) {
-    // Không hợp lệ: Object không thể được chuyển an toàn sang Box<String>.
+    // Invalid: Object cannot be safely converted to Box<String>.
     // if (candidate instanceof Box<String>(var value)) { ... }
 
     if (candidate instanceof Box<?> (String text)) {
@@ -247,56 +247,56 @@ static void printUnknownBox(Object candidate) {
 }
 ```
 
-`Box<?>` kiểm tra kiểu record mà không khẳng định tham số generic cụ thể. Pattern component `String text` tiếp tục kiểm tra giá trị được trả về bởi accessor `value()`. Vì thế, nhánh chỉ chạy nếu đối tượng là `Box` và component thực tế khớp với `String`.
+`Box<?>` checks the record type without asserting a concrete generic argument. The component pattern `String text` further checks the value returned by the `value()` accessor. Therefore, the branch runs only if the object is a `Box` and the actual component matches `String`.
 
-### Sử dụng type inference trong record pattern
+### Using type inference in record patterns
 
-Khi kiểu tĩnh của biểu thức đã mang thông tin generic, compiler có thể suy luận tham số kiểu của record pattern và kiểu các pattern variable:
+When the expression's static type already carries generic information, the compiler can infer the record pattern's type arguments and the types of pattern variables:
 
 ```java
 record Box<T>(T value) { }
 
 static void printBox(Box<String> box) {
     if (box instanceof Box(var text)) {
-        // text được suy luận là String
+        // text is inferred as String
         System.out.println(text.toUpperCase());
     }
 }
 ```
 
-Với record lồng nhau, quá trình suy luận được áp dụng ở từng cấp:
+With nested records, inference is applied at each level:
 
 ```java
 record Box<T>(T value) { }
 
 static void printNestedBox(Box<Box<String>> box) {
     if (box instanceof Box(Box(var text))) {
-        // text được suy luận là String
+        // text is inferred as String
         System.out.println(text.toUpperCase());
     }
 }
 ```
 
-Nếu kiểu tĩnh không cung cấp đủ thông tin để suy luận tham số cụ thể, hãy dùng wildcard phù hợp rồi kiểm tra component bằng pattern riêng. Không ép compiler suy ra `String` chỉ vì dữ liệu mẫu hiện tại tình cờ chứa chuỗi.
+If the static type does not provide enough information to infer concrete arguments, use an appropriate wildcard and check components with separate patterns. Do not force the compiler to deduce `String` merely because current sample data happens to contain strings.
 
-## 5. Pattern không tương thích với kiểu tĩnh
+## 5. Patterns incompatible with the static type
 
-### Hai kiểu không thể cùng mô tả một đối tượng
+### Two types cannot describe the same object
 
-Compiler từ chối pattern nếu kiểu tĩnh và kiểu pattern không có khả năng giao nhau theo quy tắc chuyển đổi của Java. Ví dụ `Integer` và `String` là hai lớp final không liên quan:
+The compiler rejects a pattern if the static type and pattern type cannot intersect under Java's conversion rules. For example, `Integer` and `String` are two unrelated final classes:
 
 ```java
 Integer id = 21;
 
-// Lỗi biên dịch: Integer không thể là String.
+// Compile-time error: Integer cannot be String.
 // if (id instanceof String text) { ... }
 ```
 
-Khi cần kiểm tra kiểu của một giá trị có nguồn gốc chưa biết, hãy giữ nó trong biến có kiểu tổng quát phù hợp như `Object` hoặc một interface chung mà các kiểu cần xét có thể triển khai.
+When you need to test the type of a value of unknown origin, hold it in a variable with an appropriate general type such as `Object` or a common interface that the candidate types can implement.
 
-### Pattern luôn khớp với mọi giá trị khác null
+### Patterns that always match any non-null value
 
-Java 21 cho phép type pattern có kiểu là supertype của kiểu tĩnh của biểu thức, dù phép kiểm tra thường luôn thành công với mọi giá trị khác null. Đây không còn là lỗi biên dịch như quy tắc trước Java 21:
+Java 21 allows a type pattern whose type is a supertype of the expression's static type, even though the check usually succeeds for all non-null values. This is no longer a compile-time error as it was before Java 21:
 
 ```java
 String name = "Java";
@@ -306,9 +306,9 @@ if (name instanceof Object value) {
 }
 ```
 
-Pattern trên luôn khớp khi `name` khác null và không khớp nếu `name` là null. Nếu mục đích chỉ là kiểm tra null, `name != null` diễn đạt ý định rõ hơn; nếu chỉ cần dùng giá trị dưới kiểu `Object`, có thể gán trực tiếp cho biến `Object`.
+The pattern above always matches when `name` is non-null and does not match if `name` is null. If the goal is simply a null check, `name != null` expresses intent more clearly; if you only need to use the value as `Object`, you can assign it directly to an `Object` variable.
 
-Điều tương tự áp dụng với generic:
+The same applies to generics:
 
 ```java
 List<String> names = List.of("Java");
@@ -318,11 +318,11 @@ if (names instanceof List<?> values) {
 }
 ```
 
-Pattern này hợp lệ trong Java 21 vì mọi `List<String>` khác null đều là `List<?>`. Lưu ý rằng biến `values` có kiểu `List<?>`, vì vậy thông tin component `String` của biến `names` không còn được thể hiện qua biến pattern. Nếu không cần kiểm tra null hoặc chuyển sang kiểu khác, hãy sử dụng `names` trực tiếp.
+This pattern is valid in Java 21 because every non-null `List<String>` is a `List<?>`. Note that `values` has type `List<?>`, so the `String` component information of `names` is no longer reflected through the pattern variable. If you do not need a null check or type conversion, use `names` directly.
 
-### Pattern variable chỉ tồn tại trong vùng đã xác nhận matching
+### Pattern variables exist only in regions where matching is confirmed
 
-Pattern variable chỉ được dùng ở nơi compiler xác định pattern đã khớp. Toán tử `&&` cho phép sử dụng biến ở vế phải vì vế phải chỉ được đánh giá khi vế trái là `true`:
+A pattern variable can only be used where the compiler confirms the pattern has matched. The `&&` operator allows using the variable on the right-hand side because the right-hand side is evaluated only when the left-hand side is `true`:
 
 ```java
 static void printStrings(Object candidate) {
@@ -332,7 +332,7 @@ static void printStrings(Object candidate) {
 }
 ```
 
-Với kiểm tra phủ định và thoát sớm, biến pattern cũng có thể được sử dụng sau câu lệnh:
+With a negated check and early return, the pattern variable can also be used after the statement:
 
 ```java
 static void printList(Object candidate) {
@@ -344,90 +344,90 @@ static void printList(Object candidate) {
 }
 ```
 
-Không dùng pattern variable ở nhánh mà pattern có thể chưa khớp, chẳng hạn ở vế phải của `||` khi vế trái là phép matching:
+Do not use a pattern variable in a branch where the pattern may not have matched, such as on the right-hand side of `||` when the left-hand side is a match check:
 
 ```java
-// Không hợp lệ vì vế phải có thể chạy khi pattern không khớp.
+// Invalid because the right-hand side may run when the pattern does not match.
 // if (candidate instanceof String text || text.isEmpty()) { ... }
 ```
 
-## 6. Nhận diện lỗi trong pattern matching cho `switch`
+## 6. Identifying errors in pattern matching for `switch`
 
-Pattern matching cho `switch` trong Java 21 là tính năng chính thức. Các quy tắc tương thích kiểu generic vẫn áp dụng cho type pattern và record pattern. Ngoài ra, compiler kiểm tra thứ tự nhánh để phát hiện pattern bị một nhánh trước đó bao phủ.
+Pattern matching for `switch` in Java 21 is a finalized feature. Generic type compatibility rules still apply to type patterns and record patterns. In addition, the compiler checks branch order to detect patterns dominated by an earlier branch.
 
-Ví dụ sau dùng `List<?>`, là kiểu có thể kiểm tra an toàn:
+The following example uses `List<?>`, which is safely checkable:
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case List<?> values -> "List có " + values.size() + " phần tử";
+        case List<?> values -> "List with " + values.size() + " elements";
         case null -> "null";
-        default -> "Giá trị khác";
+        default -> "Other value";
     };
 }
 ```
 
-Với selector có kiểu `Object`, đổi `List<?>` thành `List<String>` sẽ yêu cầu unchecked conversion nên compiler từ chối. Nếu đặt một pattern tổng quát trước pattern cụ thể hơn, nhánh cụ thể có thể bị dominated (bị bao phủ) và compiler báo không thể đạt tới:
+With a selector of type `Object`, changing `List<?>` to `List<String>` requires an unchecked conversion and is rejected by the compiler. If a general pattern is placed before a more specific pattern, the specific branch may become dominated and the compiler reports it as unreachable:
 
 ```java
 static String describeList(Object value) {
     return switch (value) {
         case List<?> values -> "List";
-        // Không hợp lệ: ArrayList<?> đã được bao phủ bởi List<?> ở trên.
+        // Invalid: ArrayList<?> is dominated by List<?> above.
         // case ArrayList<?> values -> "ArrayList";
         default -> "Other";
     };
 }
 ```
 
-Hãy đặt pattern cụ thể trước pattern tổng quát. Khi dùng `switch` với selector có thể là null, thêm `case null` nếu cần xử lý null; `default` không tự động thay thế nhánh này.
+Place specific patterns before general patterns. When using `switch` with a nullable selector, add `case null` if null needs to be handled; `default` does not automatically cover this branch.
 
-## 7. Bảng chẩn đoán nhanh
+## 7. Quick diagnostic table
 
-Thông báo cụ thể có thể khác nhau giữa các phiên bản compiler, nhưng các nhóm lỗi thường chỉ ra những nguyên nhân sau:
+Exact messages may vary across compiler versions, but error categories usually point to these causes:
 
-| Dấu hiệu từ compiler | Nguyên nhân | Hướng xử lý |
+| Compiler symptom | Cause | Resolution |
 |---|---|---|
-| `cannot infer type arguments` hoặc `incompatible bounds` | Các đối số hoặc kiểu đích đưa ra ràng buộc generic mâu thuẫn | Kiểm tra từng đối số; khai báo kiểu tường minh hoặc điều chỉnh wildcard của API |
-| `incompatible types` khi gán collection | Generic invariant; ví dụ `List<Integer>` không phải `List<Number>` | Dùng đúng tham số kiểu hoặc wildcard `? extends` / `? super` theo hướng đọc và ghi |
-| Lambda cần target type | Biểu thức lambda hoặc method reference không có functional interface làm kiểu đích | Khai báo `Function`, `Predicate`, interface phù hợp hoặc ép kiểu biểu thức |
-| `cannot be safely cast` hoặc pattern không applicable | Kiểu pattern yêu cầu unchecked conversion hoặc không tương thích với kiểu tĩnh của selector | Kiểm tra checked cast conversion; dùng `List<?>`, `Box<?>` rồi kiểm tra component riêng khi kiểu tham số chưa biết |
-| Pattern luôn khớp với mọi giá trị khác null | Kiểu pattern là supertype của kiểu tĩnh; hành vi này được Java 21 cho phép | Xác định có cần kiểm tra null hay chỉ cần dùng biến hiện có; không coi đây là lỗi biên dịch trong Java 21 |
-| Hai kiểu không thể chuyển đổi hoặc không tương thích | Kiểu pattern và kiểu tĩnh không thể cùng mô tả một đối tượng | Kiểm tra khai báo kiểu và quan hệ kế thừa/interface; không ép kiểu để che lỗi mô hình |
-| Pattern bị dominated hoặc unreachable | Nhánh trước đã bao phủ mọi giá trị mà pattern sau có thể nhận | Sắp xếp pattern cụ thể trước pattern tổng quát |
-| Pattern variable không tìm thấy hoặc không nằm trong scope | Dùng biến ngoài nhánh/biểu thức đã xác nhận matching | Đưa thao tác vào nhánh đúng hoặc dùng cấu trúc `&&` / kiểm tra phủ định rồi thoát sớm |
+| `cannot infer type arguments` or `incompatible bounds` | Arguments or target type introduce conflicting generic constraints | Inspect each argument; declare explicit types or adjust API wildcards |
+| `incompatible types` when assigning collections | Generic invariance; e.g., `List<Integer>` is not `List<Number>` | Use the matching type argument or `? extends` / `? super` wildcards based on read/write direction |
+| Lambda requires a target type | Lambda expression or method reference lacks a functional interface target type | Declare `Function`, `Predicate`, an appropriate interface, or cast the expression |
+| `cannot be safely cast` or pattern not applicable | Pattern type requires an unchecked conversion or is incompatible with the selector's static type | Check checked cast conversion; use `List<?>`, `Box<?>` and check components separately when type arguments are unknown |
+| Pattern always matches any non-null value | Pattern type is a supertype of the static type; permitted in Java 21 | Decide whether a null check is needed or use the existing variable; do not treat this as a Java 21 compile error |
+| Two types cannot be converted or are incompatible | Pattern type and static type cannot both describe the same object | Check type declarations and inheritance/interface relationships; do not cast to mask model errors |
+| Pattern is dominated or unreachable | An earlier branch already covers every value the later pattern can receive | Order specific patterns before general patterns |
+| Pattern variable cannot be found or is out of scope | Variable used outside the branch/expression where matching is confirmed | Move the operation into the matched branch or use `&&` / negated check with early return |
 
-## 8. Quy trình xử lý lỗi
+## 8. Troubleshooting workflow
 
-Khi compiler báo lỗi tại một biểu thức generic hoặc pattern, có thể làm theo trình tự sau:
+When the compiler reports an error on a generic or pattern expression, you can follow this sequence:
 
-1. **Đọc kiểu tĩnh của biểu thức.** Xem khai báo biến, kiểu trả về của method và kiểu tham số tại điểm gọi. Đừng suy luận kiểu chỉ từ giá trị runtime.
-2. **Viết rõ kiểu generic đang được suy luận.** Tạm thay `var` bằng kiểu tường minh hoặc thêm type witness như `List.<String>of()` để biết compiler cần kiểu nào.
-3. **Kiểm tra invariant và wildcard.** Xác định API cần đọc dữ liệu (`? extends T`), ghi dữ liệu (`? super T`) hay yêu cầu chính xác `T`.
-4. **Kiểm tra khả năng reifiable và kiểu selector.** Nếu selector chỉ có kiểu `Object`, type pattern `List<String>` cần unchecked conversion; dùng `List<?>` rồi xác nhận từng phần tử. Nếu selector đã có kiểu generic cụ thể, kiểm tra xem phép chuyển đổi đến kiểu pattern có an toàn hay không.
-5. **Kiểm tra riêng record pattern.** Kiểu tham số cụ thể chỉ hợp lệ khi phép chuyển đổi từ kiểu tĩnh của selector sang kiểu record pattern không cần unchecked conversion. Khi không đủ thông tin, dùng wildcard.
-6. **Kiểm tra quan hệ giữa các kiểu và flow scope.** Pattern có thể không tương thích, luôn đúng hoặc biến pattern nằm ngoài vùng matching.
-7. **Biên dịch lại với chẩn đoán chi tiết.** Dùng compiler JDK 21 và đọc lỗi đầu tiên trong chuỗi lỗi; các lỗi phía sau có thể chỉ là hệ quả.
+1. **Read the static type of the expression.** Inspect variable declarations, method return types, and parameter types at the call site. Do not infer types solely from runtime values.
+2. **Write out the inferred generic types explicitly.** Temporarily replace `var` with explicit types or add type witnesses like `List.<String>of()` to see what types the compiler expects.
+3. **Check invariance and wildcards.** Determine whether the API needs to read data (`? extends T`), write data (`? super T`), or require an exact `T`.
+4. **Check reifiability and selector type.** If the selector only has type `Object`, a `List<String>` type pattern needs an unchecked conversion; use `List<?>` and validate each element. If the selector already has a concrete generic type, check whether the conversion to the pattern type is safe.
+5. **Check record patterns specifically.** Concrete type arguments are valid only when converting from the selector's static type to the record pattern type does not require an unchecked conversion. When information is insufficient, use wildcards.
+6. **Check type relationships and flow scoping.** The pattern may be incompatible, unconditionally true, or the pattern variable may be outside the matched scope.
+7. **Recompile with verbose diagnostics.** Use the JDK 21 compiler and read the first error in the chain; later errors may just be cascading consequences.
 
-Ví dụ chạy compiler với release mục tiêu Java 21:
+Example of running the compiler targeting Java 21:
 
 ```bash
 javac --release 21 -Xdiags:verbose Example.java
 ```
 
-Khi lỗi đến từ Maven hoặc Gradle, hãy xác nhận build đang dùng JDK/compiler tương thích Java 21 và cùng cấu hình release với môi trường dự định triển khai. Thông báo lỗi của build tool có thể bao gồm thêm lớp gọi plugin, nhưng quy tắc kiểu vẫn do compiler Java áp dụng.
+When errors come from Maven or Gradle, verify that the build uses a Java 21-compatible JDK/compiler and matches the release configuration of the intended deployment environment. Build-tool error output may include extra plugin invocation layers, but type rules are still enforced by the Java compiler.
 
-## 9. Những nguyên tắc nên áp dụng
+## 9. Recommended practices
 
-- Dùng `var` khi kiểu khởi tạo đã rõ ràng; thêm kiểu tường minh khi diamond hoặc factory method không có đủ ngữ cảnh.
-- Không kỳ vọng `var` lấy kiểu từ phép gán ở dòng sau.
-- Dùng generic type cụ thể ở khai báo và API; dùng wildcard tại ranh giới cần xử lý dữ liệu chưa biết kiểu.
-- Không dùng raw type hoặc unchecked cast để vượt qua lỗi generic. Chúng bỏ qua một phần kiểm tra kiểu và có thể đẩy lỗi sang runtime.
-- Dùng `List<?>` hoặc `Box<?>` để kiểm tra an toàn kiểu runtime, sau đó kiểm tra từng component bằng pattern phù hợp.
-- Tận dụng suy luận kiểu của record pattern khi selector đã có kiểu generic cụ thể; nếu selector chỉ là `Object`, hãy dùng wildcard và pattern lồng nhau để xác nhận dữ liệu.
-- Đặt nhánh pattern cụ thể trước nhánh tổng quát trong `switch` và xử lý `null` rõ ràng.
+- Use `var` when the initialization type is clear; add explicit types when diamond or factory methods lack sufficient context.
+- Do not expect `var` to adopt types from an assignment on a later line.
+- Use concrete generic types in declarations and APIs; use wildcards at boundaries handling data of unknown types.
+- Do not use raw types or unchecked casts to bypass generic errors. They bypass part of type checking and can push errors to runtime.
+- Use `List<?>` or `Box<?>` for runtime type safety checks, then inspect individual components with appropriate patterns.
+- Take advantage of record pattern type inference when the selector already has a concrete generic type; if the selector is only `Object`, use wildcards and nested patterns to validate data.
+- Place specific pattern branches before general branches in `switch` and handle `null` explicitly.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Oracle Java SE 21 — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html)
 - [Oracle Java SE 21 — Pattern Matching for the `instanceof` Operator](https://docs.oracle.com/en/java/javase/21/language/pattern-matching-instanceof.html)

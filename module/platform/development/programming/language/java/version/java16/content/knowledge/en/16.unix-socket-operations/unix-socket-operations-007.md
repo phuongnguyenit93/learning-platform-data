@@ -1,34 +1,34 @@
-# Ứng phó UnsupportedOperationException trên runtime hoặc nền tảng thiếu hỗ trợ
+# Handling UnsupportedOperationException on Unsupported Runtimes or Platforms
 
 **Module:** `JAVA_VERSION_JAVA16`  
-**Chương:** Vận hành socket  
-**Áp dụng:** Java 16 trở lên; ví dụ dùng Unix-domain socket API chuẩn và phương án TCP loopback khi cần tương thích nền tảng.
+**Chapter:** Socket Operations  
+**Applies to:** Java 16 and later; examples use the standard Unix-domain socket API and TCP loopback as a fallback when platform compatibility is required.
 
-Java 16 chuẩn hóa Unix-domain socket channels trong Java NIO qua `StandardProtocolFamily.UNIX`, `UnixDomainSocketAddress`, `SocketChannel` và `ServerSocketChannel`. API chuẩn giúp ứng dụng dùng cùng mô hình channel trên các hệ điều hành có hỗ trợ, nhưng không bảo đảm mọi runtime, provider hoặc nền tảng đều triển khai family này.
+Java 16 standardizes Unix-domain socket channels in Java NIO via `StandardProtocolFamily.UNIX`, `UnixDomainSocketAddress`, `SocketChannel`, and `ServerSocketChannel`. The standard API lets applications use the same channel model on supported operating systems, but it does not guarantee that every runtime, provider, or platform implements this family.
 
-Khi provider không hỗ trợ protocol family được yêu cầu, thao tác mở channel có thể ném `UnsupportedOperationException`. Đây là tín hiệu về khả năng của provider/runtime. Nó khác với lỗi pathname, quyền filesystem hoặc endpoint đang được sử dụng.
+When a provider does not support the requested protocol family, opening a channel can throw `UnsupportedOperationException`. This signals a provider/runtime capability limitation. It is distinct from pathname errors, filesystem permission errors, or an endpoint already being in use.
 
-Ứng dụng cần phân biệt ba câu hỏi:
+An application needs to distinguish three questions:
 
-1. **Runtime có API Java 16 không?** Các lớp và hằng số Unix-domain socket được đưa vào Java SE từ Java 16.
-2. **Channel provider có hỗ trợ `StandardProtocolFamily.UNIX` không?** Có thể kiểm tra bằng cách mở channel với family này.
-3. **Pathname và môi trường triển khai có cho phép bind/connect không?** Việc này còn phụ thuộc filesystem, quyền, namespace và trạng thái endpoint.
+1. **Does the runtime have the Java 16 API?** The Unix-domain socket classes and constants were introduced into Java SE in Java 16.
+2. **Does the channel provider support `StandardProtocolFamily.UNIX`?** This can be checked by attempting to open a channel with this family.
+3. **Do the pathname and deployment environment allow bind/connect?** This also depends on the filesystem, permissions, namespaces, and endpoint state.
 
-Không dùng `os.name` để đoán khả năng. Hãy kiểm tra capability thực tế và chỉ fallback khi đúng là transport không được hỗ trợ.
+Do not use `os.name` to guess capability. Probe actual capability and only fall back when the transport is genuinely unsupported.
 
-## 1. API Unix-domain socket có từ Java 16
+## 1. Unix-domain socket APIs introduced in Java 16
 
-Các API chuẩn liên quan:
+Related standard APIs:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `StandardProtocolFamily.UNIX` | Chọn protocol family Unix-domain |
-| `UnixDomainSocketAddress` | Biểu diễn địa chỉ socket theo pathname |
-| `ServerSocketChannel.open(UNIX)` | Mở server channel cho Unix-domain socket |
-| `SocketChannel.open(UNIX)` | Mở client channel cho Unix-domain socket |
-| `Selector` và `SelectionKey` | Theo dõi readiness của channel non-blocking |
+| `StandardProtocolFamily.UNIX` | Selects the Unix-domain protocol family |
+| `UnixDomainSocketAddress` | Represents a socket address by pathname |
+| `ServerSocketChannel.open(UNIX)` | Opens a server channel for Unix-domain sockets |
+| `SocketChannel.open(UNIX)` | Opens a client channel for Unix-domain sockets |
+| `Selector` and `SelectionKey` | Monitors readiness of non-blocking channels |
 
-Ví dụ mở server channel:
+Example opening a server channel:
 
 ```java
 import java.io.IOException;
@@ -40,42 +40,42 @@ static ServerSocketChannel openUnixServer() throws IOException {
 }
 ```
 
-Nếu ứng dụng được biên dịch và chạy trên Java 16 trở lên, các kiểu API này có sẵn trong Java SE. Tuy nhiên, channel provider vẫn có thể không hỗ trợ Unix-domain socket trên runtime hoặc nền tảng cụ thể.
+If the application is compiled and run on Java 16 or later, these API types are present in Java SE. However, the channel provider may still lack support for Unix-domain sockets on a specific runtime or platform.
 
-## 2. Hiểu đúng UnsupportedOperationException
+## 2. Understanding UnsupportedOperationException accurately
 
-`ServerSocketChannel.open(StandardProtocolFamily.UNIX)` và `SocketChannel.open(StandardProtocolFamily.UNIX)` có thể ném `UnsupportedOperationException` nếu provider không hỗ trợ protocol family được yêu cầu.
+`ServerSocketChannel.open(StandardProtocolFamily.UNIX)` and `SocketChannel.open(StandardProtocolFamily.UNIX)` can throw `UnsupportedOperationException` if the provider does not support the requested protocol family.
 
-Ví dụ:
+Example:
 
 ```java
 try (ServerSocketChannel server =
          ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
-    // Provider đã mở được Unix-domain server channel.
+    // Provider successfully opened a Unix-domain server channel.
 } catch (UnsupportedOperationException unsupported) {
-    // Provider không hỗ trợ protocol family này.
+    // Provider does not support this protocol family.
 }
 ```
 
-Không nên suy luận mọi `UnsupportedOperationException` đều có cùng nguyên nhân. Ví dụ, `Files.setPosixFilePermissions()` có thể ném exception này khi filesystem không hỗ trợ POSIX permissions. Đây là hạn chế của thao tác permission, không chứng minh Unix-domain socket channel không được hỗ trợ.
+Do not infer that every `UnsupportedOperationException` has the same cause. For instance, `Files.setPosixFilePermissions()` can throw this exception when the filesystem does not support POSIX permissions. That is a limitation of the permission operation, not proof that Unix-domain socket channels are unsupported.
 
-Phân biệt các nhóm lỗi:
+Distinguish the error categories:
 
-| Lỗi | Ý nghĩa thường gặp | Hướng xử lý |
+| Error | Common meaning | How to handle |
 | --- | --- | --- |
-| `UnsupportedOperationException` khi mở channel với `UNIX` | Provider không hỗ trợ protocol family | Chọn transport fallback hoặc từ chối khởi động theo yêu cầu sản phẩm |
-| `UnsupportedOperationException` khi bind | Provider không hỗ trợ thao tác/family trên môi trường đó | Đóng channel rồi chọn fallback nếu đúng thao tác bind UDS bị unsupported |
-| `BindException` | Pathname đang được dùng hoặc bind bị từ chối do xung đột địa chỉ | Kiểm tra listener và ownership; không tự động fallback |
-| `ConnectException` | Không kết nối được tới listener | Kiểm tra readiness, pathname và trạng thái server |
-| `AccessDeniedException` hoặc `SocketException` | Quyền filesystem/socket bị từ chối tùy thao tác và OS | Sửa owner/group/ACL/policy |
-| `NoSuchFileException` | Pathname hoặc thư mục cha không tồn tại khi thao tác filesystem | Tạo runtime directory hoặc sửa cấu hình path |
-| `UnsupportedClassVersionError` | Runtime cũ không chạy được bytecode đã biên dịch cho Java mới hơn | Nâng runtime hoặc cung cấp artifact tương thích |
+| `UnsupportedOperationException` when opening a channel with `UNIX` | Provider does not support the protocol family | Choose a fallback transport or refuse startup per product requirements |
+| `UnsupportedOperationException` on bind | Provider does not support the operation/family in that environment | Close the channel, then choose fallback if the UDS bind operation itself is unsupported |
+| `BindException` | Pathname is in use or bind denied due to address conflict | Check listener and ownership; do not automatically fall back |
+| `ConnectException` | Unable to connect to listener | Check readiness, pathname, and server state |
+| `AccessDeniedException` or `SocketException` | Filesystem/socket permission denied depending on operation and OS | Fix owner/group/ACL/policy |
+| `NoSuchFileException` | Pathname or parent directory does not exist during filesystem operation | Create runtime directory or fix path configuration |
+| `UnsupportedClassVersionError` | Older runtime cannot execute bytecode compiled for newer Java | Upgrade runtime or provide compatible artifact |
 
-Chỉ dùng `UnsupportedOperationException` để quyết định fallback khi exception phát sinh trực tiếp từ thao tác chọn/mở/bind Unix-domain channel. Không bắt `RuntimeException` chung quanh toàn bộ server lifecycle.
+Only use `UnsupportedOperationException` to decide on fallback when the exception originates directly from selecting/opening/binding the Unix-domain channel. Do not catch `RuntimeException` broadly around the entire server lifecycle.
 
-## 3. Kiểm tra capability thay vì đoán hệ điều hành
+## 3. Probe capability instead of guessing the OS
 
-Có thể kiểm tra provider có mở được server channel Unix-domain hay không mà chưa cần tạo socket file:
+You can check whether the provider can open a Unix-domain server channel without creating a socket file:
 
 ```java
 import java.io.IOException;
@@ -92,34 +92,34 @@ static boolean supportsUnixDomainServerChannel() throws IOException {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- Probe này kiểm tra khả năng mở channel của provider hiện tại.
-- Nó không chứng minh thư mục runtime tồn tại hoặc có quyền bind.
-- Nó không kiểm tra quyền client kết nối vào socket file.
-- Một lỗi `IOException` khi mở channel không nên tự động bị coi là “không hỗ trợ”; hãy giữ nguyên lỗi để chẩn đoán.
-- Nếu provider mở được channel nhưng bind không hỗ trợ, cần xử lý `UnsupportedOperationException` riêng quanh thao tác bind.
+- This probe tests whether the current provider can open the channel.
+- It does not prove the runtime directory exists or that you have permission to bind.
+- It does not test client permissions to connect to the socket file.
+- An `IOException` when opening the channel should not automatically be treated as "unsupported"; preserve the error for diagnostics.
+- If the provider can open the channel but bind is unsupported, handle `UnsupportedOperationException` specifically around the bind operation.
 
-Đừng dùng `System.getProperty("os.name")` làm phép kiểm tra duy nhất. Cùng tên hệ điều hành có thể có phiên bản, cấu hình runtime, container và provider khác nhau. Capability probe phản ánh môi trường thực tế của tiến trình hơn.
+Do not use `System.getProperty("os.name")` as the sole check. The same OS name can have different versions, runtime configurations, containers, and providers. A capability probe better reflects the process's actual environment.
 
-## 4. Chỉ fallback khi Unix-domain socket thật sự không được hỗ trợ
+## 4. Fall back only when Unix-domain sockets are genuinely unsupported
 
-Một quy tắc quyết định thực tế:
+A practical decision rule:
 
-| Kết quả | Fallback sang TCP loopback? | Lý do |
+| Result | Fall back to TCP loopback? | Reason |
 | --- | --- | --- |
-| Mở Unix-domain channel ném `UnsupportedOperationException` | Có, nếu sản phẩm cho phép fallback | Provider không hỗ trợ family |
-| Bind Unix-domain channel ném `UnsupportedOperationException` | Có, sau khi channel được đóng | Thao tác UDS bị provider báo unsupported |
-| Bind ném `BindException` | Không tự động | Có thể server khác đang sở hữu pathname |
-| Bind/connect ném lỗi quyền | Không tự động | Fallback sẽ che giấu lỗi cấu hình bảo mật |
-| Pathname không tồn tại hoặc sai | Không tự động | Sửa runtime directory/path |
-| UDS hoạt động bình thường | Không | Tiếp tục dùng transport đã cấu hình |
+| Opening Unix-domain channel throws `UnsupportedOperationException` | Yes, if the product permits fallback | Provider does not support the family |
+| Binding Unix-domain channel throws `UnsupportedOperationException` | Yes, after closing the channel | UDS operation is reported as unsupported by the provider |
+| Bind throws `BindException` | Not automatically | Another server may own the pathname |
+| Bind/connect throws a permission error | Not automatically | Falling back would hide security configuration errors |
+| Pathname missing or incorrect | Not automatically | Fix runtime directory/path |
+| UDS works normally | No | Continue using the configured transport |
 
-Fallback không được biến lỗi cấu hình thành trạng thái “thành công” âm thầm. Ghi log transport được chọn và lý do chuyển đổi, không ghi secret hoặc dữ liệu request.
+Fallback must not turn configuration errors into silent "success." Log the selected transport and the reason for switching, without logging secrets or request data.
 
-## 5. Mở Unix-domain server và fallback có kiểm soát
+## 5. Open a Unix-domain server with controlled fallback
 
-Ví dụ sau chỉ fallback khi provider báo unsupported lúc mở hoặc bind. Các lỗi `IOException` như permission, pathname đã tồn tại hoặc lỗi filesystem sẽ được truyền lên để xử lý đúng nguyên nhân:
+The following example only falls back when the provider reports unsupported during open or bind. `IOException` errors such as permissions, existing pathnames, or filesystem errors propagate to be handled according to their true cause:
 
 ```java
 import java.io.IOException;
@@ -143,7 +143,7 @@ static void startService(Path socketPath) throws IOException {
             server.bind(UnixDomainSocketAddress.of(socketPath));
             bound = true;
         } catch (UnsupportedOperationException unsupported) {
-            // Ra khỏi try-with-resources để đóng channel trước khi fallback.
+            // Exit try-with-resources to close the channel before falling back.
         }
 
         if (bound) {
@@ -157,21 +157,21 @@ static void startService(Path socketPath) throws IOException {
 
 static void serveUnixClients(ServerSocketChannel server)
         throws IOException {
-    // Vòng lặp accept và xử lý client.
+    // Accept loop and client handling.
 }
 
 static void startLoopbackTcpService() throws IOException {
-    // Ví dụ TCP loopback ở phần tiếp theo.
+    // TCP loopback example in the next section.
 }
 ```
 
-`try-with-resources` bảo đảm channel được đóng trước khi fallback được gọi sau khối resource. `BindException`, `AccessDeniedException` hoặc lỗi I/O khác không bị bắt ở đây nên không bị che giấu.
+`try-with-resources` ensures the channel is closed before fallback is invoked after the resource block. `BindException`, `AccessDeniedException`, or other I/O errors are not caught here and therefore are not hidden.
 
-Trong ứng dụng thực tế, `serveUnixClients()` thường chạy đến khi service shutdown. Nếu server UDS đã bind và phục vụ, không khởi động thêm TCP listener song song trừ khi kiến trúc chủ động yêu cầu hai endpoint.
+In a real application, `serveUnixClients()` typically runs until service shutdown. If the UDS server is bound and serving, do not start a parallel TCP listener unless the architecture intentionally requires two endpoints.
 
-## 6. TCP loopback là phương án tương thích phổ biến
+## 6. TCP loopback is a common compatibility option
 
-Nếu UDS không có sẵn, TCP loopback là transport chuẩn Java có thể dùng trên nhiều nền tảng:
+If UDS is unavailable, TCP loopback is a standard Java transport usable across many platforms:
 
 ```java
 import java.io.IOException;
@@ -193,115 +193,115 @@ static void startLoopbackTcpService() throws IOException {
 }
 
 static void publishEndpointSecurely(InetSocketAddress endpoint) {
-    // Công bố địa chỉ/port qua service discovery hoặc kênh cấu hình tin cậy.
+    // Publish address/port via service discovery or a trusted config channel.
 }
 
 static void serveTcpClients(ServerSocketChannel server)
         throws IOException {
-    // Vòng lặp accept và xử lý client.
+    // Accept loop and client handling.
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- Bind vào `InetAddress.getLoopbackAddress()`, không bind wildcard `0.0.0.0` hoặc `::`.
-- Dùng port `0` để hệ điều hành cấp một cổng trống; lấy cổng thực tế qua `getLocalAddress()`.
-- Công bố endpoint cho client qua service manager, file cấu hình được bảo vệ hoặc cơ chế discovery tin cậy.
-- Client cần biết port và phải xác thực server/client theo protocol.
-- Đóng listener khi service shutdown và thu hồi endpoint discovery theo vòng đời tương ứng.
+- Bind to `InetAddress.getLoopbackAddress()`, not wildcard `0.0.0.0` or `::`.
+- Use port `0` so the operating system allocates a free port; obtain the actual port via `getLocalAddress()`.
+- Publish the endpoint to clients via a service manager, protected configuration file, or trusted discovery mechanism.
+- Clients must know the port and must authenticate server/client according to the protocol.
+- Close the listener on service shutdown and withdraw the discovery endpoint per the corresponding lifecycle.
 
-TCP loopback không có cơ chế quyền pathname như Unix socket. Tiến trình cục bộ khác có thể thử kết nối tới cổng loopback; nếu threat model cần phân biệt user, hãy dùng token ngẫu nhiên, xác thực hai chiều hoặc cơ chế authorization ở tầng ứng dụng. Không coi việc bind loopback là xác thực client.
+TCP loopback does not have pathname permission controls like Unix sockets. Other local processes can attempt to connect to the loopback port; if your threat model requires distinguishing users, use a random token, mutual authentication, or application-layer authorization. Do not treat binding to loopback as client authentication.
 
-## 7. Không fallback khi lỗi thực chất là permission hoặc cấu hình
+## 7. Do not fall back when the error is actually permissions or configuration
 
-Giả sử server bind `/run/myapp/service.sock` nhưng service account không có quyền ghi thư mục. Nếu ứng dụng bắt mọi `IOException` rồi chuyển sang TCP, lỗi triển khai sẽ bị che đi:
+Suppose a server binds `/run/myapp/service.sock` but the service account lacks directory write permission. If the application catches every `IOException` and switches to TCP, the deployment error is masked:
 
-- Service có thể chạy trên TCP ngoài ý muốn.
-- Client vẫn tìm endpoint cũ và liên tục nhận lỗi kết nối.
-- Chính sách bảo mật dự kiến dựa trên owner/group của socket không còn được áp dụng.
-- Vận hành khó xác định vì log chỉ cho thấy service “đã start”.
+- The service may unexpectedly run on TCP.
+- Clients still look for the old endpoint and repeatedly get connection errors.
+- Expected security policies based on socket owner/group no longer apply.
+- Operations struggles to diagnose because logs merely indicate the service "started."
 
-Tương tự, nếu pathname đã thuộc một instance khác, chuyển sang TCP có thể tạo hai instance cùng xử lý một service mà không có điều phối singleton.
+Similarly, if the pathname already belongs to another instance, switching to TCP can spawn two instances serving the same service without singleton coordination.
 
-Hãy phân biệt rõ:
+Distinguish clearly:
 
-- **Unsupported capability:** có thể fallback theo chính sách.
-- **Permission/configuration error:** sửa cấu hình hoặc dừng startup.
-- **Address already in use:** xác minh ownership và trạng thái instance.
-- **Transient startup race ở client:** retry connect có giới hạn và deadline.
+- **Unsupported capability:** may fall back according to policy.
+- **Permission/configuration error:** fix configuration or halt startup.
+- **Address already in use:** verify ownership and instance state.
+- **Transient client startup race:** retry connect with bounds and a deadline.
 
-## 8. Runtime cũ hơn Java 16 là vấn đề tương thích API
+## 8. Runtimes older than Java 16 are an API compatibility issue
 
-Unix-domain socket API chuẩn có từ Java 16. Nếu ứng dụng trực tiếp tham chiếu `UnixDomainSocketAddress` hoặc `StandardProtocolFamily.UNIX`, runtime cũ hơn Java 16 không đáp ứng baseline API.
+The standard Unix-domain socket API exists starting in Java 16. If an application directly references `UnixDomainSocketAddress` or `StandardProtocolFamily.UNIX`, runtimes older than Java 16 do not satisfy the API baseline.
 
-Phân biệt hai tình huống:
+Distinguish two situations:
 
-1. **Ứng dụng biên dịch cho Java 16 chạy trên JDK cũ:** runtime có thể từ chối class file trước khi code fallback chạy, thường bằng `UnsupportedClassVersionError`.
-2. **Một phần code được biên dịch với bytecode cũ nhưng tham chiếu API Java 16:** khi class đó được nạp hoặc liên kết trên runtime thiếu API, có thể gặp lỗi linkage như `NoClassDefFoundError` hoặc `NoSuchMethodError`.
+1. **Application compiled for Java 16 running on an older JDK:** the runtime may reject the class file before fallback code runs, typically with `UnsupportedClassVersionError`.
+2. **Code compiled to older bytecode referencing Java 16 APIs:** when that class is loaded or linked on a runtime missing the API, linkage errors such as `NoClassDefFoundError` or `NoSuchMethodError` can occur.
 
-Đây không phải trường hợp `UnsupportedOperationException` từ provider. `catch (UnsupportedOperationException)` không thể xử lý API không tồn tại trong runtime.
+This is not a case of `UnsupportedOperationException` from a provider. `catch (UnsupportedOperationException)` cannot handle an API that does not exist in the runtime.
 
-Nếu sản phẩm chỉ hỗ trợ Java 16 trở lên, đặt rõ minimum runtime và build với `--release 16` hoặc baseline mới hơn phù hợp. Nếu cần chạy trên runtime cũ hơn, tách implementation Unix-domain socket khỏi phần code chung và cung cấp implementation TCP tương thích; có thể dùng multi-release JAR nếu quy trình build/release đã quản lý đúng các phiên bản class. Đừng để class chung buộc runtime cũ liên kết trực tiếp tới API Java 16.
+If the product only supports Java 16 and later, state the minimum runtime explicitly and build with `--release 16` or an appropriate newer baseline. If it must run on older runtimes, isolate the Unix-domain socket implementation from shared code and provide a compatible TCP implementation; a multi-release JAR can be used if the build/release pipeline properly manages class versions. Do not let shared classes force an older runtime to link directly against Java 16 APIs.
 
-## 9. Phân biệt thiếu UDS với thiếu POSIX permissions
+## 9. Distinguish missing UDS from missing POSIX permissions
 
-Hai capability độc lập:
+These are two independent capabilities:
 
-| Capability | API kiểm tra/thao tác | Nếu không hỗ trợ |
+| Capability | API to check/use | If unsupported |
 | --- | --- | --- |
-| Unix-domain socket channel | `ServerSocketChannel.open(UNIX)` hoặc `SocketChannel.open(UNIX)` | Chọn transport fallback hoặc dừng theo chính sách |
-| POSIX file permissions | `Files.setPosixFilePermissions()` / `PosixFileAttributeView` | Dùng cơ chế ACL/permission của OS hoặc service manager; không suy ra UDS cũng thiếu |
+| Unix-domain socket channel | `ServerSocketChannel.open(UNIX)` or `SocketChannel.open(UNIX)` | Choose fallback transport or stop per policy |
+| POSIX file permissions | `Files.setPosixFilePermissions()` / `PosixFileAttributeView` | Use OS/service manager ACL/permission mechanisms; do not infer UDS is also missing |
 
-Ví dụ filesystem không hỗ trợ POSIX permission API có thể ném `UnsupportedOperationException` khi đặt mode. Nếu UDS channel vẫn hoạt động, ứng dụng có thể tiếp tục dùng socket nhưng phải cấu hình quyền thư mục/socket qua cơ chế triển khai phù hợp.
+For example, a filesystem that does not support POSIX permission APIs may throw `UnsupportedOperationException` when setting modes. If UDS channels still work, the application can continue using sockets but must configure directory/socket permissions via an appropriate deployment mechanism.
 
-Không bỏ qua lỗi đặt permission nếu quyền socket là yêu cầu bảo mật bắt buộc. Khi không thể áp dụng chính sách truy cập, dừng startup hoặc dùng một runtime directory được service manager cấu hình sẵn.
+Do not ignore permission-setting errors if socket permissions are a mandatory security requirement. When access policy cannot be applied, halt startup or use a runtime directory pre-configured by the service manager.
 
-## 10. Kiểm tra trong môi trường triển khai thật
+## 10. Verify in the real deployment environment
 
-Capability probe trong unit test không thay thế việc kiểm tra deployment. Xác minh các điểm sau trong đúng runtime, user và namespace:
+A capability probe in a unit test does not replace deployment verification. Verify the following under the exact runtime, user, and namespace:
 
-1. Phiên bản Java thực tế của process có đáp ứng baseline Java 16 trở lên không?
-2. `ServerSocketChannel.open(UNIX)` và `SocketChannel.open(UNIX)` có được provider hỗ trợ không?
-3. Bind được vào runtime directory thật không?
-4. Client service account có thể connect với owner/group/mode/ACL dự kiến không?
-5. Container có nhìn thấy cùng pathname và mount namespace không?
-6. Service manager có tạo runtime directory trước khi app bind không?
-7. Nếu UDS unsupported, TCP fallback có bind đúng loopback và công bố endpoint an toàn không?
-8. Nếu bind thất bại do permission hoặc pathname đang được dùng, ứng dụng có báo lỗi thay vì âm thầm fallback không?
+1. Does the process's actual Java version meet the Java 16+ baseline?
+2. Are `ServerSocketChannel.open(UNIX)` and `SocketChannel.open(UNIX)` supported by the provider?
+3. Can you bind inside the real runtime directory?
+4. Can the client service account connect with the expected owner/group/mode/ACL?
+5. Does the container see the same pathname and mount namespace?
+6. Does the service manager create the runtime directory before the app binds?
+7. If UDS is unsupported, does TCP fallback bind properly to loopback and publish the endpoint securely?
+8. If bind fails due to permissions or an in-use pathname, does the application report an error instead of silently falling back?
 
-Không chỉ kiểm tra `os.name` hoặc phiên bản JDK. Runtime image, provider, container và filesystem thực tế mới quyết định ứng dụng có thể hoàn tất thao tác hay không.
+Do not inspect only `os.name` or the JDK version. The actual runtime image, provider, container, and filesystem determine whether the application can complete the operation.
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Common misconceptions to avoid
 
-| Nhận định | Đúng hay sai? | Giải thích |
+| Statement | True or false? | Explanation |
 | --- | --- | --- |
-| Java 16 chuẩn hóa UDS nghĩa là mọi hệ điều hành/provider đều hỗ trợ. | **Sai** | API chuẩn không bảo đảm mọi provider/platform triển khai protocol family. |
-| `UnsupportedOperationException` khi mở `UNIX` là dấu hiệu có thể chọn fallback. | **Đúng** | Đây là tín hiệu provider không hỗ trợ family được yêu cầu. |
-| `BindException` cũng có thể coi là UDS không được hỗ trợ. | **Sai** | Thường cần kiểm tra pathname hoặc listener đang sử dụng. |
-| Có thể bắt mọi `IOException` rồi fallback sang TCP. | **Sai** | Permission, path và address conflict cần được xử lý đúng nguyên nhân. |
-| `os.name` đủ để quyết định có dùng UDS hay không. | **Sai** | Không phản ánh chính xác provider, runtime image, container và filesystem. |
-| `UnsupportedOperationException` từ POSIX permission đồng nghĩa UDS không hoạt động. | **Sai** | Hai capability độc lập. |
-| Runtime trước Java 16 có thể chạy code API Java 16 chỉ bằng catch UOE. | **Sai** | Có thể lỗi class version hoặc linkage trước khi fallback được gọi. |
-| TCP loopback tương đương hoàn toàn quyền filesystem của UDS. | **Sai** | TCP cần endpoint discovery và xác thực/authorization ở tầng ứng dụng. |
+| Java 16 standardizing UDS means every OS/provider supports it. | **False** | A standard API does not guarantee every provider/platform implements the protocol family. |
+| `UnsupportedOperationException` when opening `UNIX` indicates fallback can be chosen. | **True** | This signals the provider does not support the requested family. |
+| `BindException` can also be treated as UDS being unsupported. | **False** | Usually requires inspecting the pathname or an active listener. |
+| You can catch every `IOException` and fall back to TCP. | **False** | Permission, path, and address conflicts must be handled according to their root causes. |
+| `os.name` is sufficient to decide whether to use UDS. | **False** | It does not accurately reflect provider, runtime image, container, and filesystem. |
+| `UnsupportedOperationException` from POSIX permissions means UDS does not work. | **False** | The two capabilities are independent. |
+| Pre-Java 16 runtimes can run Java 16 API code just by catching UOE. | **False** | Class version or linkage errors can occur before fallback is invoked. |
+| TCP loopback is completely equivalent to UDS filesystem permissions. | **False** | TCP requires endpoint discovery and application-layer authentication/authorization. |
 
-## 12. Checklist triển khai fallback
+## 12. Fallback implementation checklist
 
-1. Minimum runtime Java 16 trở lên đã được công bố rõ chưa?
-2. Có kiểm tra provider bằng cách mở channel với `StandardProtocolFamily.UNIX` không?
-3. Có phân biệt lỗi unsupported với `BindException`, permission và pathname error không?
-4. `UnsupportedOperationException` chỉ được bắt quanh thao tác UDS có thể unsupported không?
-5. Channel đã được đóng trước khi khởi động transport fallback chưa?
-6. TCP fallback có bind loopback thay vì wildcard không?
-7. Port được công bố qua kênh discovery tin cậy không?
-8. TCP fallback có xác thực client và server theo threat model không?
-9. Nếu thiếu POSIX permissions, có xử lý riêng capability này không?
-10. Runtime cũ hơn Java 16 có implementation tương thích tách biệt không?
-11. Log có nêu transport được chọn và lý do fallback không?
-12. Deployment test đã chạy trong đúng container/user/filesystem chưa?
+1. Is the minimum runtime of Java 16 or later clearly declared?
+2. Do you check the provider by opening a channel with `StandardProtocolFamily.UNIX`?
+3. Are unsupported errors distinguished from `BindException`, permission, and pathname errors?
+4. Is `UnsupportedOperationException` caught only around UDS operations that can be unsupported?
+5. Is the channel closed before starting the fallback transport?
+6. Does TCP fallback bind loopback rather than wildcard?
+7. Is the port published over a trusted discovery channel?
+8. Does TCP fallback authenticate clients and servers according to the threat model?
+9. If POSIX permissions are missing, is that capability handled separately?
+10. Do runtimes older than Java 16 have a separate compatible implementation?
+11. Do logs state the chosen transport and fallback reason?
+12. Have deployment tests run inside the exact container/user/filesystem?
 
-**Ghi nhớ:** `UnsupportedOperationException` khi mở Unix-domain channel cho biết provider không hỗ trợ protocol family; hãy kiểm tra capability thay vì đoán theo tên OS. Chỉ fallback khi thao tác UDS thực sự unsupported. Giữ nguyên các lỗi permission, pathname và address conflict để sửa đúng nguyên nhân. Nếu cần transport phổ biến hơn, TCP loopback là phương án chuẩn Java nhưng phải có endpoint discovery và xác thực ở tầng ứng dụng. API UDS có từ Java 16, vì vậy runtime cũ hơn cần một implementation tương thích riêng, không thể giải quyết bằng catch UOE.
+**Key takeaway:** `UnsupportedOperationException` when opening a Unix-domain channel indicates the provider does not support the protocol family; probe capability instead of guessing by OS name. Fall back only when UDS operations are genuinely unsupported. Preserve permission, pathname, and address conflict errors so their root causes are fixed. If a broader transport is needed, TCP loopback is a standard Java option, but it requires endpoint discovery and application-layer authentication. The UDS API starts in Java 16, so older runtimes require a separate compatible implementation rather than catching UOE.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [JEP 380 — Unix-Domain Socket Channels, Java 16](https://openjdk.org/jeps/380).
 - [Java SE 26 API — `StandardProtocolFamily.UNIX`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/net/StandardProtocolFamily.html).

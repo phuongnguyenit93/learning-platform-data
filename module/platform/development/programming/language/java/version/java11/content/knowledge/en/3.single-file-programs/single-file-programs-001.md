@@ -1,41 +1,41 @@
-# Chạy mã nguồn trực tiếp bằng `java` launcher (Java 11+)
+# Launching Source Code Directly with the `java` Launcher (Java 11+)
 
-## 1. Mục tiêu và ý nghĩa
+## 1. Purpose and Significance
 
-Từ **Java 11**, lệnh `java` hỗ trợ **source-file mode** (chế độ chạy trực tiếp mã nguồn): đưa đường dẫn một tệp `.java` cho `java`, chương trình sẽ được **biên dịch trong bộ nhớ rồi chạy ngay** mà không cần tự thực hiện bước `javac` trước đó.
+Starting in **Java 11**, the `java` command supports **source-file mode** (launching source code directly): pass the path to a `.java` file to `java`, and the program is **compiled in memory and executed immediately** without needing to run a separate `javac` step beforehand.
 
 ```bash
 java QuickReport.java
 ```
 
-Đây là khả năng của **Java launcher**, được giới thiệu bằng **JEP 330** và **vẫn được hỗ trợ trong các JDK hiện đại**. Nó phù hợp để thử API, minh họa bài học, làm công cụ dòng lệnh nhỏ và chạy thử một chương trình đơn giản. Chương trình vẫn là Java được biên dịch và thực thi trên JVM; đây **không phải** Java interpreter chạy từng dòng mã nguồn.
+This is a capability of the **Java launcher**, introduced by **JEP 330** and **still supported in modern JDKs**. It is well suited for trying out APIs, demonstrating lessons, building small command-line utilities, and quickly running a simple program. The program is still compiled Java executed on the JVM; this is **not** a Java interpreter executing source code line by line.
 
-Cần phân biệt:
+Be sure to distinguish:
 
-- `java QuickReport.java`: truyền **tệp nguồn**; launcher tự biên dịch và chạy theo source-file mode.
-- `javac QuickReport.java` rồi `java QuickReport`: biên dịch thành các tệp `.class` trên đĩa trước, sau đó chạy lớp đã biên dịch.
-- `java QuickReport`: truyền **tên lớp**, không truyền tên tệp nguồn; yêu cầu lớp đã được biên dịch và có thể tìm thấy trong classpath/module path.
+- `java QuickReport.java`: passes a **source file**; the launcher automatically compiles and runs it in source-file mode.
+- `javac QuickReport.java` then `java QuickReport`: compiles into `.class` files on disk first, then runs the compiled class.
+- `java QuickReport`: passes a **class name**, not a source file name; requires the class to already be compiled and locatable on the classpath/module path.
 
-Tính năng được giới thiệu cho **một tệp nguồn ở Java 11**; từ **JDK 22**, **JEP 458** mở rộng cơ chế này để có thể biên dịch những tệp nguồn phụ thuộc khác theo cấu trúc source tree. Khi học Java 11, hãy bắt đầu với một tệp độc lập như ví dụ bên dưới.
+The feature was introduced for **a single source file in Java 11**; starting in **JDK 22**, **JEP 458** extends this mechanism so it can compile other dependent source files according to the source tree structure. When learning Java 11, start with a standalone single file like the example below.
 
-## 2. Điều kiện và cú pháp
+## 2. Prerequisites and Syntax
 
-Cần sử dụng **JDK 11 trở lên** có công cụ launcher và trình biên dịch đi kèm. Kiểm tra trong terminal:
+You need **JDK 11 or later** with the bundled launcher and compiler tools. Check in the terminal:
 
 ```bash
 java -version
 javac -version
 ```
 
-Hai lệnh giúp xác nhận JDK đang được sử dụng. Nếu hệ thống có nhiều JDK, kiểm tra đường dẫn `java`/`javac` trong `PATH` để tránh chạy nhầm phiên bản.
+These two commands help confirm which JDK is being used. If the system has multiple JDKs, check the path of `java`/`javac` in `PATH` to avoid running the wrong version.
 
-Cú pháp thông dụng:
+Common syntax:
 
 ```text
-java [tùy_chọn_của_JVM/launcher] DuongDan/TenTep.java [tham_số_của_chương_trình]
+java [JVM/launcher_options] Path/To/FileName.java [program_arguments]
 ```
 
-Ví dụ:
+Examples:
 
 ```bash
 java QuickReport.java Lan
@@ -43,14 +43,14 @@ java --source 11 QuickReport.java Lan
 java -Xmx128m QuickReport.java Lan
 ```
 
-- Tệp `.java` có sẵn, là đối số đầu tiên không thuộc tùy chọn của launcher thì `java` tự nhận ra **source-file mode**; không cần thêm `--source` trong trường hợp thông thường.
-- `--source 11` yêu cầu biên dịch nguồn theo **ngôn ngữ và API Java 11** (khi JDK đang chạy còn hỗ trợ mức nguồn đó). Nó **không chuyển JVM hiện hành thành JVM 11** và không thay cho việc thử chương trình trên một JDK 11 thực tế.
-- Tùy chọn của `java` như `-Xmx128m` hoặc `--source 11` đặt **trước** tên tệp; những giá trị **sau** tên tệp thuộc về `String[] args` của chương trình.
-- Nếu tên tệp không kết thúc bằng `.java`, phải dùng `--source` để yêu cầu source-file mode; đây là trường hợp bổ sung, không cần cho bài học cơ bản.
+- When an existing `.java` file is the first non-option argument to the launcher, `java` automatically recognizes **source-file mode**; `--source` is not required in ordinary cases.
+- `--source 11` requests compiling the source against the **Java 11 language and API level** (when the running JDK still supports that source level). It **does not turn the current JVM into JVM 11** and does not replace testing the program on an actual JDK 11.
+- Options for `java` such as `-Xmx128m` or `--source 11` are placed **before** the file name; values **after** the file name belong to the program's `String[] args`.
+- If the file name does not end with `.java`, you must use `--source` to request source-file mode; this is an additional case and is not needed for basic lessons.
 
-## 3. Ví dụ hoàn chỉnh: chạy một tệp chứa nhiều lớp
+## 3. Complete Example: Running a Single File Containing Multiple Classes
 
-Tạo tệp **`QuickReport.java`** với đúng nội dung sau (Java 11+):
+Create the file **`QuickReport.java`** with the exact content below (Java 11+):
 
 ```java
 public class QuickReport {
@@ -68,163 +68,163 @@ class MathHelper {
 }
 ```
 
-Mở terminal tại thư mục chứa tệp và chạy:
+Open a terminal in the directory containing the file and run:
 
 ```bash
 java QuickReport.java Lan
 ```
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ```text
 Hello, Lan!
 Sum: 13
 ```
 
-Giải thích:
+Explanation:
 
-1. `java` nhận đường dẫn `QuickReport.java` nên biên dịch nguồn bằng cơ chế source-file mode.
-2. `QuickReport` là **lớp top-level đầu tiên** trong tệp và có phương thức `public static void main(String[] args)`, nên đây là điểm vào của chương trình.
-3. `Lan` đứng sau tên tệp, do đó `args[0]` bằng `"Lan"`. Khi không truyền tên, chương trình dùng giá trị mặc định `"friend"` và vẫn chạy bình thường.
-4. `MathHelper` được khai báo **trong cùng tệp nguồn**, nên có thể được biên dịch và dùng trực tiếp, dù nó không phải lớp khởi chạy.
-5. Launcher nạp và thực thi các lớp đã biên dịch. Trong lần chạy bằng source-file mode này, **không có `QuickReport.class` hoặc `MathHelper.class` mới được ghi vào thư mục làm việc**.
+1. `java` receives the path `QuickReport.java`, so it compiles the source using the source-file mode mechanism.
+2. `QuickReport` is the **first top-level class** in the file and has the `public static void main(String[] args)` method, so it is the entry point of the program.
+3. `Lan` appears after the file name, so `args[0]` equals `"Lan"`. When no name is passed, the program uses the default value `"friend"` and still runs normally.
+4. `MathHelper` is declared **in the same source file**, so it can be compiled and used directly, even though it is not the launch class.
+5. The launcher loads and executes the compiled classes. During this run in source-file mode, **no new `QuickReport.class` or `MathHelper.class` files are written to the working directory**.
 
-Cũng có thể yêu cầu mức nguồn Java 11 một cách tường minh:
+You can also explicitly request the Java 11 source level:
 
 ```bash
 java --source 11 QuickReport.java Lan
 ```
 
-Lệnh trên cho **cùng đầu ra** vì ví dụ chỉ dùng cú pháp và API có trong Java 11.
+The command above produces the **same output** because the example only uses syntax and APIs available in Java 11.
 
-> **Quy tắc quan trọng:** Nếu một tệp nguồn có nhiều lớp top-level, launcher chọn **lớp top-level đầu tiên trong tệp** để khởi chạy. Không được đặt lớp tiện ích không có `main` ở đầu tệp rồi mặc định nghĩ launcher sẽ tự tìm lớp có `main` ở dưới. Để rõ ràng, đặt lớp có `main` lên đầu.
+> **Important rule:** If a source file has multiple top-level classes, the launcher selects the **first top-level class in the file** to launch. Do not place a utility class without `main` at the top of the file and assume the launcher will automatically find a class with `main` below. For clarity, place the class with `main` first.
 
-## 4. Phân biệt với cách biên dịch và chạy truyền thống
+## 4. Comparison with Traditional Compilation and Execution
 
-Sau khi chạy thử trực tiếp, nếu cần sinh `.class` để lưu lại hoặc dùng trong quy trình build, biên dịch bằng `javac`:
+After testing directly, if you need to generate `.class` files to keep or use in a build process, compile with `javac`:
 
 ```bash
 javac --release 11 QuickReport.java
 java QuickReport Lan
 ```
 
-Đầu ra vẫn là:
+The output is still:
 
 ```text
 Hello, Lan!
 Sum: 13
 ```
 
-Với ví dụ này, `javac` tạo các tệp `QuickReport.class` và `MathHelper.class` (một tệp cho mỗi lớp top-level), và lệnh `java QuickReport Lan` chạy lại bytecode đã được tạo.
+For this example, `javac` creates `QuickReport.class` and `MathHelper.class` (one file per top-level class), and `java QuickReport Lan` runs the generated bytecode.
 
-| Tiêu chí | `java QuickReport.java Lan` | `javac QuickReport.java` rồi `java QuickReport Lan` |
+| Criterion | `java QuickReport.java Lan` | `javac QuickReport.java` then `java QuickReport Lan` |
 | --- | --- | --- |
-| Đầu vào để chạy | Đường dẫn **tệp nguồn** | **Tên lớp** đã biên dịch |
-| Biên dịch | Launcher thực hiện tự động trước khi chạy | Thực hiện tường minh bằng `javac` |
-| Sinh tệp `.class` trong thư mục làm việc | Không, đối với mã nguồn biên dịch trong source-file mode | Có, theo đầu ra cấu hình của `javac` |
-| Khi thích hợp | Chạy nhanh, thử mã, công cụ nhỏ | Dự án cần artifact, nhiều bước kiểm thử/build, quy trình phát hành |
+| Input to run | Path to the **source file** | Compiled **class name** |
+| Compilation | Performed automatically by the launcher before running | Performed explicitly with `javac` |
+| Generates `.class` files in working directory | No, for source code compiled in source-file mode | Yes, according to `javac` output configuration |
+| When appropriate | Quick runs, testing snippets, small utilities | Projects needing artifacts, multi-step testing/builds, release pipelines |
 
-Vì source-file mode vẫn cần biên dịch trước mỗi lần gọi, nó có thể tăng thời gian khởi động so với chạy bytecode đã biên dịch. Với ứng dụng lớn, phụ thuộc phức tạp hoặc quy trình release, nên dùng build tool như Gradle/Maven theo cấu trúc dự án thực tế.
+Because source-file mode still needs to compile before every invocation, it can increase startup time compared to running precompiled bytecode. For large applications, complex dependencies, or release workflows, use a build tool such as Gradle/Maven following a real project structure.
 
-## 5. Hiểu đúng cơ chế source-file mode
+## 5. Understanding the Source-File Mode Mechanism Correctly
 
-### 5.1. Chọn chế độ chạy
+### 5.1. Selecting the Execution Mode
 
-Khi lệnh nhận tệp nguồn `.java` tồn tại ở vị trí ứng dụng cần chạy, launcher chọn source-file mode. Nếu bỏ phần mở rộng:
+When the command receives an existing `.java` source file at the position of the application to run, the launcher selects source-file mode. If you omit the extension:
 
 ```bash
 java QuickReport Lan
 ```
 
-thì launcher hiểu `QuickReport` là **tên lớp**, không phải tên `QuickReport.java`. Lệnh này sẽ không chạy thành công trong thư mục chỉ có mã nguồn và chưa có `.class` tương ứng.
+the launcher treats `QuickReport` as a **class name**, not as `QuickReport.java`. This command will not succeed in a directory that only contains source code and does not yet have the corresponding `.class` file.
 
-### 5.2. Biên dịch trong bộ nhớ và xử lý lỗi
+### 5.2. In-Memory Compilation and Error Handling
 
-Launcher biên dịch mã nguồn trước, sau đó nạp lớp và chạy `main`. Nếu mã nguồn có lỗi cú pháp/kiểu, quá trình dừng với thông báo lỗi biên dịch và mã thoát khác 0; phương thức `main` chưa được gọi. Việc chạy bằng `java File.java` **không bỏ qua bước kiểm tra kiểu tĩnh** của Java.
+The launcher compiles the source code first, then loads the class and executes `main`. If the source code has syntax/type errors, the process stops with a compiler error message and a non-zero exit code; the `main` method is not invoked. Running with `java File.java` **does not skip Java's static type checking**.
 
-Một tệp nguồn có thể chứa nhiều lớp top-level phụ trợ. Với Java 11–21, source-file mode **không tự tìm và biên dịch tệp nguồn `.java` khác chỉ vì tệp đó nằm cạnh tệp đang chạy**; để tương thích Java 11, hãy đặt các lớp phụ trợ nhỏ trong cùng tệp, hoặc dùng các lớp/thư viện đã biên dịch sẵn trên classpath.
+A single source file can contain multiple auxiliary top-level classes. For Java 11–21, source-file mode **does not automatically locate and compile another `.java` source file just because that file sits next to the running file**; for Java 11 compatibility, place small helper classes in the same file, or use precompiled classes/libraries on the classpath.
 
-**Cập nhật còn áp dụng hiện nay:** Từ **JDK 22**, khả năng **multi-file source programs** cho phép launcher tìm và biên dịch các tệp nguồn phụ thuộc trong một source tree với đường dẫn phù hợp package (JEP 458). Đây là **phần mở rộng**, không phải khả năng sẵn có của Java 11. Vì vậy, không nên áp dụng kết luận “launcher không hỗ trợ nhiều tệp nguồn” cho mọi phiên bản JDK hiện đại.
+**Update still applicable today:** Starting in **JDK 22**, **multi-file source programs** allow the launcher to locate and compile dependent source files in a source tree with paths matching their packages (JEP 458). This is an **extension**, not a built-in capability of Java 11. Therefore, you should not apply the conclusion "the launcher does not support multiple source files" to all modern JDK versions.
 
-### 5.3. Điểm vào và tên lớp
+### 5.3. Entry Point and Class Naming
 
-Với mã tương thích Java 11, dùng điểm vào truyền thống:
+For Java 11-compatible code, use the traditional entry point:
 
 ```java
 public static void main(String[] args)
 ```
 
-Trong source-file mode, lớp top-level đầu tiên được xem là lớp khởi chạy. Việc chọn lớp **không dựa vào tên tệp**. Tuy quy tắc tên `public class` và tệp nguồn có thể được nới trong riêng trường hợp khởi chạy trực tiếp, vẫn nên đặt **tên tệp trùng tên lớp `public`** để mã rõ ràng và dùng được trong cách biên dịch truyền thống.
+In source-file mode, the first top-level class is treated as the launch class. Class selection **is not based on the file name**. Although the rule between a `public class` name and the source file name may be relaxed specifically for direct launching, you should still **name the file to match the `public` class** so the code stays clear and works with traditional compilation.
 
-### 5.4. Tùy chọn JVM, tham số chương trình và classpath
+### 5.4. JVM Options, Program Arguments, and Classpath
 
-Thứ tự đối số rất quan trọng:
+Argument order is critical:
 
 ```bash
-# JVM nhận giới hạn bộ nhớ; chương trình nhận args[0] = "Lan".
+# The JVM receives the memory limit; the program receives args[0] = "Lan".
 java -Xmx128m QuickReport.java Lan
 
-# Chuỗi "-Xmx128m" lúc này là đối số của chương trình, không phải tùy chọn JVM.
+# The string "-Xmx128m" is now a program argument, not a JVM option.
 java QuickReport.java -Xmx128m
 ```
 
-Nếu mã dùng các thư viện bên ngoài đã được biên dịch, có thể cấu hình classpath **trước** tên tệp nguồn, ví dụ:
+If the code uses precompiled external libraries, you can configure the classpath **before** the source file name, for example:
 
 ```bash
 java --class-path "lib/*" QuickReport.java Lan
 ```
 
-`lib/*` là ví dụ quy ước chỉ các JAR trong thư mục `lib`, không cần thiết cho `QuickReport.java` vì ví dụ chỉ sử dụng Java chuẩn. Chỉ thêm classpath khi có phụ thuộc thực. Source-file mode không tự tải dependency từ Maven Central hay tự thực hiện thay việc quản lý phụ thuộc của Gradle/Maven.
+`lib/*` is a conventional example referring to JARs in the `lib` directory and is unnecessary for `QuickReport.java` because the example uses only standard Java. Only add a classpath when there are actual dependencies. Source-file mode does not automatically download dependencies from Maven Central or replace Gradle/Maven dependency management.
 
-## 6. Lỗi thường gặp và cách xử lý
+## 6. Common Errors and How to Fix Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `java QuickReport.java` không được nhận diện như tệp nguồn | Đang dùng JDK trước Java 11 hoặc chạy nhầm `java` trên `PATH` | Kiểm tra `java -version`, chọn JDK 11+ |
-| `Could not find or load main class QuickReport` | Dùng `java QuickReport` khi chưa biên dịch hoặc classpath không chứa `.class` | Đổi sang `java QuickReport.java` hoặc biên dịch bằng `javac` rồi chạy tên lớp |
-| Lỗi “main method not found” | Lớp top-level đầu tiên không có điểm vào hợp lệ | Đặt lớp cần chạy lên đầu và khai báo `public static void main(String[] args)` để tương thích Java 11 |
-| Không tìm thấy lớp định nghĩa trong tệp `Helper.java` bên cạnh | JDK 11–21 không tự biên dịch tệp nguồn phụ thuộc ở chế độ này | Ghép helper nhỏ vào cùng tệp hoặc biên dịch dependency trước; với JDK 22+ có thể dùng multi-file source mode khi đúng bố cục |
-| Tìm thấy tệp `.java` nhưng lỗi cú pháp hoặc lỗi kiểu | Launcher vẫn phải biên dịch trước khi chạy | Sửa lỗi compiler nêu ở dòng tương ứng; thử `javac` nếu cần xem lỗi rõ hơn |
-| Truyền `--source` hoặc `-Xmx` sau tên tệp | Đối số sau tên tệp được đưa vào `main(String[] args)` | Chuyển tùy chọn launcher lên trước tên tệp |
-| Dùng `--source 11` nhưng không chạy được cú pháp/API mới hơn | Đang giới hạn mức biên dịch về Java 11 | Dùng cú pháp/API của Java 11 hoặc thay đổi mức nguồn theo yêu cầu và khả năng hỗ trợ của JDK |
-| Không thấy `.class` xuất hiện sau `java File.java` | Đây là hành vi bình thường của source-file mode | Dùng `javac` nếu muốn sinh bytecode ra đĩa |
+| `java QuickReport.java` is not recognized as a source file | Using a JDK older than Java 11 or invoking the wrong `java` on `PATH` | Check `java -version`, select JDK 11+ |
+| `Could not find or load main class QuickReport` | Running `java QuickReport` before compiling or classpath has no `.class` | Switch to `java QuickReport.java` or compile with `javac` then run the class name |
+| "main method not found" error | The first top-level class does not have a valid entry point | Put the class to run first and declare `public static void main(String[] args)` for Java 11 compatibility |
+| Cannot find class defined in adjacent `Helper.java` file | JDK 11–21 does not automatically compile dependent source files in this mode | Merge small helpers into the same file or precompile dependencies; with JDK 22+, multi-file source mode can be used with proper layout |
+| `.java` file found, but syntax or type error occurs | The launcher still has to compile before running | Fix the compiler error at the reported line; try `javac` if you want clearer error output |
+| `--source` or `-Xmx` passed after the file name | Arguments after the file name are passed into `main(String[] args)` | Move launcher options before the file name |
+| Using `--source 11` fails on newer syntax/API | Compilation level is constrained to Java 11 | Use Java 11 syntax/API or adjust the source level according to requirements and JDK support |
+| No `.class` files appear after `java File.java` | This is normal behavior of source-file mode | Use `javac` if you want bytecode emitted to disk |
 
-**Chú ý về môi trường:** Đối với JDK 11 trên các hệ điều hành có cấu hình mã hóa ký tự khác nhau, nguồn chứa ký tự ngoài ASCII có thể cần điều chỉnh encoding. Ví dụ ở trên dùng chuỗi ASCII để chạy nhất quán trên terminal Windows, macOS và Linux.
+**Environment note:** For JDK 11 on operating systems with different character encoding configurations, source files containing non-ASCII characters may require encoding adjustments. The example above uses ASCII strings so it runs consistently on Windows, macOS, and Linux terminals.
 
-## 7. Áp dụng vào công việc học và phát triển
+## 7. Applying This to Learning and Development
 
-- **Học Java/kiểm tra API:** tạo một tệp với `main`, chạy `java File.java` và quan sát kết quả. Sửa nguồn rồi chạy lại ngay; không cần xóa `.class` vì source-file mode không tạo các tệp đó.
-- **Công cụ dòng lệnh nhỏ:** nhận đối số qua `String[] args`, kiểm tra số tham số trước khi truy cập rồi xuất kết quả. Với mã cần phụ thuộc phức tạp, tổ chức nhiều gói, kiểm thử tự động và đóng gói, chuyển sang cấu trúc dự án có build tool.
-- **Khi cần kiểm soát tương thích Java 11:** thử `java --source 11 File.java` với JDK hỗ trợ mức nguồn này và chạy xác nhận trên JDK 11 thật nếu mục tiêu vận hành là JDK 11. Tùy chọn `--source` kiểm soát biên dịch, không mô phỏng đầy đủ khác biệt runtime/JVM của JDK 11.
-- **Khi đọc hướng dẫn mới:** nhận biết rằng Java 22+ đã có mở rộng multi-file source mode; ví dụ Java 11 trong bài này cố tình giữ mọi lớp cần thiết trong **một tệp** để nhất quán với chủ đề.
+- **Learning Java/testing APIs:** create a file with `main`, run `java File.java`, and observe the output. Edit the source and run it again immediately; there is no need to delete `.class` files because source-file mode does not create them.
+- **Small command-line tools:** accept arguments via `String[] args`, validate the argument count before accessing them, and print the result. For code needing complex dependencies, multi-package organization, automated tests, and packaging, transition to a project structure with a build tool.
+- **When Java 11 compatibility checks are needed:** try `java --source 11 File.java` on a JDK supporting this source level and run verification on a real JDK 11 if JDK 11 is the target runtime. The `--source` option controls compilation and does not fully simulate JDK 11 runtime/JVM differences.
+- **When reading newer guides:** recognize that Java 22+ includes the multi-file source mode extension; the Java 11 example in this lesson intentionally keeps all required classes in **one file** to stay consistent with the topic.
 
-## 8. Tự kiểm tra
+## 8. Self-Check
 
-Từ tệp `QuickReport.java` ở mục 3, thử:
+Using the `QuickReport.java` file from Section 3, try:
 
 ```bash
 java QuickReport.java
 java QuickReport.java Minh
 ```
 
-Đầu ra tương ứng của lệnh thứ nhất:
+Corresponding output of the first command:
 
 ```text
 Hello, friend!
 Sum: 13
 ```
 
-Đầu ra của lệnh thứ hai:
+Output of the second command:
 
 ```text
 Hello, Minh!
 Sum: 13
 ```
 
-Câu hỏi: nếu đổi `java QuickReport.java Minh` thành `java QuickReport Minh` trong thư mục chỉ có tệp nguồn thì sao? **Trả lời:** khi không có `.class` khả dụng, launcher không tìm được lớp `QuickReport`; thêm `.java` để yêu cầu chạy tệp nguồn, hoặc dùng `javac` trước.
+Question: what happens if you change `java QuickReport.java Minh` to `java QuickReport Minh` in a directory containing only the source file? **Answer:** when no `.class` is available, the launcher cannot find the `QuickReport` class; add `.java` to launch the source file, or run `javac` first.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-**`java File.java [args]`** là lệnh khởi chạy mã nguồn trực tiếp được hỗ trợ từ Java 11 đến hiện nay: launcher biên dịch trong bộ nhớ, chọn lớp top-level đầu tiên làm điểm vào và truyền các đối số phía sau tên tệp vào `main`. Khi cần bytecode lưu ra đĩa, dùng `javac`. Khi dùng JDK 22+, lưu ý cơ chế đã được mở rộng để chạy chương trình từ nhiều tệp nguồn phụ thuộc.
+**`java File.java [args]`** is the direct source-code launch command supported from Java 11 onward: the launcher compiles in memory, selects the first top-level class as the entry point, and passes arguments after the file name to `main`. When bytecode saved to disk is needed, use `javac`. When using JDK 22+, keep in mind that the mechanism has been extended to run programs spanning multiple dependent source files.
 
-**Tài liệu chính thức:** [JEP 330 — Launch Single-File Source-Code Programs](https://openjdk.org/jeps/330); [Oracle Java launcher — Using Source-File Mode](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs); [JEP 458 — Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458).
+**Official documentation:** [JEP 330 — Launch Single-File Source-Code Programs](https://openjdk.org/jeps/330); [Oracle Java launcher — Using Source-File Mode](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#using-source-file-mode-to-launch-source-code-programs); [JEP 458 — Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458).

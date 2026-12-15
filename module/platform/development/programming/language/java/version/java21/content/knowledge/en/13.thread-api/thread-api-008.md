@@ -1,19 +1,19 @@
-# Join, interrupt và phối hợp hoàn thành giữa các thread
+# Join, Interrupt, and Coordinating Completion Between Threads
 
-Trong Java 21, `Thread.join()` cho phép một thread chờ thread khác kết thúc; `Thread.interrupt()` gửi tín hiệu yêu cầu thread dừng hoặc thay đổi luồng xử lý. Hai API thường được dùng cùng nhau để phối hợp vòng đời công việc: một thread yêu cầu worker kết thúc, worker tự xử lý tín hiệu interrupt và giải phóng tài nguyên, sau đó thread điều phối dùng `join()` để chờ worker hoàn tất.
+In Java 21, `Thread.join()` lets one thread wait for another thread to terminate; `Thread.interrupt()` sends a signal requesting that a thread stop or alter its execution flow. These two APIs are commonly used together to coordinate work lifecycles: one thread asks a worker to stop, the worker handles the interrupt signal and releases resources, and the coordinating thread uses `join()` to wait for the worker to finish.
 
-`join()` không dừng thread đích và `interrupt()` cũng không cưỡng bức thread kết thúc. Java sử dụng cơ chế hủy hợp tác (cooperative cancellation): thread nhận tín hiệu phải phản hồi bằng cách kiểm tra interrupt status hoặc thoát khỏi thao tác đang chờ có thể bị interrupt. Cách phối hợp này áp dụng cho cả platform thread và virtual thread trong Java 21.
+`join()` does not stop the target thread, and `interrupt()` does not forcibly terminate it either. Java uses cooperative cancellation: the thread receiving the signal must respond by checking its interrupt status or exiting an interruptible waiting operation. This coordination pattern applies to both platform threads and virtual threads in Java 21.
 
-## 1. `Thread.join()` chờ thread kết thúc
+## 1. `Thread.join()` Waits for a Thread to Terminate
 
-`join()` được gọi trên đối tượng `Thread` mà ta muốn chờ:
+`join()` is called on the `Thread` object you want to wait for:
 
 ```java
 public class JoinExample {
     public static void main(String[] args) throws InterruptedException {
         Thread worker = new Thread(() -> {
             System.out.println("Worker started");
-            // Thực hiện công việc...
+            // Perform work...
             System.out.println("Worker finished");
         });
 
@@ -24,17 +24,17 @@ public class JoinExample {
 }
 ```
 
-Luồng thực thi của thread gọi `join()` bị chặn cho đến khi `worker` kết thúc. Khi `join()` trả về bình thường, worker đã kết thúc; nếu worker chưa được start, `join()` trả về ngay vì thread chưa ở trạng thái alive. Vì vậy, phải gọi `start()` trước khi chờ nếu mục tiêu là chờ công việc được thực thi.
+The execution of the thread calling `join()` blocks until `worker` terminates. When `join()` returns normally, the worker has finished; if the worker has not yet been started, `join()` returns immediately because the thread is not alive. Therefore, you must call `start()` before waiting if the goal is to wait for the work to be executed.
 
-Các overload quan trọng trong Java 21:
+Important overloads in Java 21:
 
-| Phương thức | Hành vi |
+| Method | Behavior |
 | --- | --- |
-| `join()` | Chờ đến khi thread kết thúc. |
-| `join(long millis)` | Chờ tối đa số mili giây chỉ định; `0` nghĩa là chờ vô hạn. |
-| `join(long millis, int nanos)` | Chờ tối đa khoảng thời gian kết hợp mili giây và nano giây; `0, 0` nghĩa là chờ vô hạn. |
+| `join()` | Waits until the thread terminates. |
+| `join(long millis)` | Waits at most the specified number of milliseconds; `0` means wait indefinitely. |
+| `join(long millis, int nanos)` | Waits at most the combined milliseconds and nanoseconds duration; `0, 0` means wait indefinitely. |
 
-Các overload có timeout trả về `void`. Khi hết thời gian chờ, chúng không trả về một giá trị boolean cho biết thread đã kết thúc hay chưa. Hãy kiểm tra `isAlive()` sau khi gọi:
+The timeout overloads return `void`. When the timeout expires, they do not return a boolean indicating whether the thread has terminated. Check `isAlive()` after the call:
 
 ```java
 worker.join(1_000);
@@ -46,15 +46,15 @@ if (worker.isAlive()) {
 }
 ```
 
-Giá trị `1_000` là thời gian chờ tối đa tính bằng mili giây. Timeout không tự dừng worker; nó chỉ giới hạn thời gian thread gọi `join()` chờ trước khi tiếp tục. Nếu cần yêu cầu worker dừng khi quá hạn, phải gửi `interrupt()` riêng.
+The value `1_000` is the maximum wait time in milliseconds. A timeout does not stop the worker on its own; it only bounds how long the thread calling `join()` waits before continuing. If you need to ask the worker to stop upon timeout, send `interrupt()` separately.
 
-Tham số mili giây âm, nano giây âm hoặc nano giây lớn hơn `999_999` sẽ gây `IllegalArgumentException`. `isAlive()` trả về `false` cả khi thread chưa được start và khi thread đã kết thúc; nếu cần phân biệt hai trường hợp, hãy quản lý trạng thái công việc trong ứng dụng thay vì chỉ dựa vào `isAlive()`.
+Negative milliseconds, negative nanoseconds, or nanoseconds greater than `999_999` throw `IllegalArgumentException`. `isAlive()` returns `false` both when a thread has not been started and when it has terminated; if you need to distinguish the two cases, track work state in the application rather than relying solely on `isAlive()`.
 
-## 2. Quan hệ happens-before sau `join()`
+## 2. Happens-Before Relationship After `join()`
 
-`join()` còn có ý nghĩa về khả năng nhìn thấy dữ liệu giữa các thread. Theo Java Memory Model, mọi hành động của một thread xảy ra trước khi thread đó kết thúc đều *happens-before* một thread khác phát hiện thread đó đã kết thúc, chẳng hạn bằng cách `join()` trả về bình thường.
+`join()` also has significance for cross-thread data visibility. Under the Java Memory Model, every action performed by a thread before it terminates *happens-before* another thread detects that the thread has terminated, such as by `join()` returning normally.
 
-Ví dụ, thread worker ghi kết quả vào field trước khi kết thúc; thread main đọc kết quả sau khi `join()` trả về:
+For example, the worker thread writes a result to a field before terminating; the main thread reads the result after `join()` returns:
 
 ```java
 public class JoinVisibility {
@@ -77,40 +77,40 @@ public class JoinVisibility {
 }
 ```
 
-Hành động ghi `holder.result` trong worker được bảo đảm hiển thị với thread main sau khi `join()` xác nhận worker đã kết thúc. Trong ví dụ này không cần khai báo `result` là `volatile` chỉ để truyền giá trị qua ranh giới `start()`/`join()`.
+The write to `holder.result` in the worker is guaranteed to be visible to the main thread after `join()` confirms the worker has terminated. In this example, there is no need to declare `result` as `volatile` solely to pass the value across the `start()`/`join()` boundary.
 
-Bảo đảm trên không thay thế đồng bộ nếu hai thread vẫn cùng truy cập dữ liệu trong lúc worker đang chạy. `join()` chỉ tạo điểm phối hợp khi thread đích kết thúc; nó không làm cho các thao tác đọc/ghi đồng thời trước thời điểm đó trở nên an toàn.
+This guarantee does not replace synchronization if both threads still access the data concurrently while the worker is running. `join()` only establishes a coordination point when the target thread terminates; it does not make concurrent reads/writes prior to that point thread-safe.
 
-## 3. `interrupt()` gửi yêu cầu, không cưỡng bức dừng thread
+## 3. `interrupt()` Sends a Request, Not a Forced Termination
 
-Gọi `worker.interrupt()` tác động lên worker:
+Calling `worker.interrupt()` acts on the worker:
 
 ```java
 worker.interrupt();
 ```
 
-Hành vi phụ thuộc trạng thái của worker:
+The behavior depends on the worker's state:
 
-- Nếu worker đang không ở một thao tác chờ có thể bị interrupt, interrupt status của worker được đặt thành `true`.
-- Nếu worker đang chờ trong `wait()`, `join()` hoặc `sleep()`, thao tác chờ kết thúc bằng `InterruptedException` và interrupt status bị xóa.
-- Nếu worker đang chờ trên một `InterruptibleChannel`, channel bị đóng và interrupt status được đặt. Với `Selector`, thao tác chọn được đánh thức và interrupt status được đặt.
-- Nếu thread đích chưa được start hoặc đã kết thúc, lời gọi `interrupt()` không có tác dụng.
+- If the worker is not in an interruptible waiting operation, the worker's interrupt status is set to `true`.
+- If the worker is waiting in `wait()`, `join()`, or `sleep()`, the waiting operation terminates with `InterruptedException` and the interrupt status is cleared.
+- If the worker is waiting on an `InterruptibleChannel`, the channel is closed and the interrupt status is set. With a `Selector`, the select operation wakes up and the interrupt status is set.
+- If the target thread has not been started or has already terminated, calling `interrupt()` has no effect.
 
-`interrupt()` không buộc một vòng lặp tính toán kết thúc. Worker đang chạy CPU cần chủ động kiểm tra trạng thái interrupt hoặc kiểm tra một cờ hủy khác theo thiết kế ứng dụng.
+`interrupt()` does not force a computation loop to stop. A CPU-active worker must proactively check its interrupt status or another cancellation flag per the application design.
 
-### Kiểm tra interrupt status
+### Checking Interrupt Status
 
-Java cung cấp hai cách kiểm tra thường dùng:
+Java provides two common ways to check:
 
 ```java
 Thread.currentThread().isInterrupted();
 Thread.interrupted();
 ```
 
-- `isInterrupted()` kiểm tra interrupt status của đối tượng thread được gọi và không xóa trạng thái.
-- `Thread.interrupted()` là phương thức static, kiểm tra interrupt status của thread hiện tại và **xóa trạng thái** sau khi đọc.
+- `isInterrupted()` checks the interrupt status of the target thread object without clearing the status.
+- `Thread.interrupted()` is a static method that checks the interrupt status of the current thread and **clears the status** after reading it.
 
-Khi chỉ cần kiểm tra để quyết định dừng vòng lặp, ưu tiên `isInterrupted()` để không vô tình xóa tín hiệu:
+When you only need to check whether to exit a loop, prefer `isInterrupted()` so you do not accidentally clear the signal:
 
 ```java
 while (!Thread.currentThread().isInterrupted()) {
@@ -118,13 +118,13 @@ while (!Thread.currentThread().isInterrupted()) {
 }
 ```
 
-Chỉ dùng `Thread.interrupted()` khi chủ đích tiêu thụ và xóa interrupt status đã nhận. Không gọi nó như một phép kiểm tra thông thường nếu phần còn lại của chương trình cần biết thread đã bị interrupt.
+Only use `Thread.interrupted()` when you intentionally want to consume and clear a received interrupt status. Do not call it as an ordinary check if the rest of the program needs to know the thread was interrupted.
 
-## 4. `InterruptedException` khi thread đang chờ
+## 4. `InterruptedException` While a Thread Is Waiting
 
-Các phương thức như `Thread.sleep()`, `Object.wait()` và `Thread.join()` có thể ném `InterruptedException`. Khi exception được ném do interrupt, interrupt status của thread đang thực hiện thao tác chờ bị xóa. Vì thế, sau khi bắt exception, `Thread.currentThread().isInterrupted()` thường trả về `false`, trừ khi có một interrupt mới được gửi.
+Methods such as `Thread.sleep()`, `Object.wait()`, and `Thread.join()` can throw `InterruptedException`. When the exception is thrown due to an interrupt, the interrupt status of the thread performing the wait is cleared. Consequently, after catching the exception, `Thread.currentThread().isInterrupted()` normally returns `false`, unless a new interrupt was sent.
 
-Ví dụ, worker đang ngủ có thể phản hồi yêu cầu dừng:
+For example, a sleeping worker can respond to a stop request:
 
 ```java
 Thread worker = new Thread(() -> {
@@ -134,7 +134,7 @@ Thread worker = new Thread(() -> {
             Thread.sleep(500);
         }
     } catch (InterruptedException e) {
-        // sleep đã xóa interrupt status khi ném exception.
+        // sleep cleared the interrupt status when throwing the exception.
         Thread.currentThread().interrupt();
     } finally {
         System.out.println("Release worker resources");
@@ -144,42 +144,42 @@ Thread worker = new Thread(() -> {
 worker.start();
 ```
 
-Khi `sleep()` bị interrupt, worker nhảy đến `catch`, khôi phục interrupt status rồi đi đến `finally` để dọn dẹp. Sau khối `finally`, `Runnable` kết thúc và worker chấm dứt.
+When `sleep()` is interrupted, the worker jumps to `catch`, restores the interrupt status, and enters `finally` to clean up. After the `finally` block, `Runnable` finishes and the worker terminates.
 
-## 5. Hai tình huống interrupt khác nhau khi phối hợp với `join()`
+## 5. Two Distinct Interrupt Scenarios When Coordinating with `join()`
 
-Cần phân biệt thread đích bị interrupt với thread đang gọi `join()` bị interrupt.
+You must distinguish interrupting the target thread from interrupting the thread calling `join()`.
 
-### Gửi interrupt cho worker đang chạy
+### Sending an Interrupt to a Running Worker
 
 ```java
 worker.interrupt();
 worker.join();
 ```
 
-Lệnh đầu yêu cầu worker dừng. Lệnh thứ hai khiến thread hiện tại chờ worker kết thúc. Nếu worker phản hồi interrupt và thoát, `join()` trả về sau khi worker hoàn tất. Nếu worker bỏ qua tín hiệu hoặc đang chạy đoạn mã không kiểm tra interrupt, `join()` có thể chờ rất lâu hoặc vô hạn.
+The first statement asks the worker to stop. The second makes the current thread wait for the worker to terminate. If the worker responds to the interrupt and exits, `join()` returns once the worker completes. If the worker ignores the signal or is running code that never checks for interrupts, `join()` may wait for a very long time or indefinitely.
 
-### Gửi interrupt cho thread đang chờ `join()`
+### Sending an Interrupt to the Thread Waiting in `join()`
 
-Nếu một thread khác gọi `interrupt()` trên thread đang bị chặn trong `worker.join()`, chính lời gọi `join()` sẽ ném `InterruptedException`:
+If another thread calls `interrupt()` on the thread blocked inside `worker.join()`, the `join()` call itself throws `InterruptedException`:
 
 ```java
 try {
     worker.join();
 } catch (InterruptedException e) {
-    // Thread hiện tại bị interrupt trong lúc chờ worker.
-    worker.interrupt(); // Tùy chính sách: chuyển yêu cầu dừng sang worker.
-    Thread.currentThread().interrupt(); // Khôi phục tín hiệu cho tầng gọi.
+    // Current thread was interrupted while waiting for worker.
+    worker.interrupt(); // Policy-dependent: forward stop request to worker.
+    Thread.currentThread().interrupt(); // Restore signal for caller.
 }
 ```
 
-`worker.interrupt()` không phải điều kiện để `join()` ném exception; nó gửi tín hiệu đến thread đích. Muốn đánh thức thread đang chờ `join()`, phải interrupt chính thread đang chờ đó. Trong ví dụ, sau khi bắt exception, code gửi yêu cầu dừng cho worker rồi khôi phục interrupt status của thread điều phối.
+`worker.interrupt()` does not cause `join()` to throw an exception; it signals the target thread. To wake up the thread waiting in `join()`, that waiting thread itself must be interrupted. In the example, after catching the exception, the code sends a stop request to the worker and then restores the coordinating thread's interrupt status.
 
-Nếu phương thức hiện tại có thể khai báo `throws InterruptedException`, cách đơn giản thường là để exception truyền lên tầng gọi. Chỉ bắt exception khi cần thực hiện cleanup hoặc chuyển đổi chính sách hủy; nếu không tiếp tục ném exception, thường phải khôi phục interrupt status bằng `Thread.currentThread().interrupt()`.
+If the current method can declare `throws InterruptedException`, the simplest approach is usually to let the exception propagate to the caller. Only catch the exception when you need to perform cleanup or translate cancellation policy; if you do not rethrow the exception, you must generally restore the interrupt status with `Thread.currentThread().interrupt()`.
 
-## 6. Mẫu phối hợp: worker phản hồi interrupt, main chờ kết thúc
+## 6. Coordination Pattern: Worker Responds to Interrupt, Main Waits for Completion
 
-Ví dụ sau thể hiện worker làm công việc có thể bị interrupt và main đợi bằng `join()`. Nếu chính main bị interrupt trong lúc chờ, main chuyển yêu cầu dừng sang worker và khôi phục interrupt status của mình.
+The following example shows a worker performing interruptible work while main waits with `join()`. If main itself is interrupted while waiting, main forwards the stop request to the worker and restores its own interrupt status.
 
 ```java
 public class WorkerCoordination {
@@ -195,7 +195,7 @@ public class WorkerCoordination {
                     Thread.sleep(300);
                 }
             } catch (InterruptedException e) {
-                // Không tiếp tục công việc sau khi nhận yêu cầu dừng.
+                // Do not continue work after receiving stop request.
                 Thread.currentThread().interrupt();
             } finally {
                 System.out.println("Worker cleanup completed");
@@ -216,11 +216,11 @@ public class WorkerCoordination {
 }
 ```
 
-Trong ví dụ này, nhánh `catch` yêu cầu worker dừng nhưng main không tiếp tục chờ sau khi chính nó bị interrupt. Vì vậy, nhánh này không khẳng định worker đã hoàn tất cleanup. Nếu tầng gọi cần xác nhận worker kết thúc, hãy propagate `InterruptedException` để tầng đó quyết định cách chờ tiếp, hoặc áp dụng một chính sách chờ có giới hạn như ví dụ kế tiếp. Trong ứng dụng thực tế, tín hiệu hủy cũng có thể đến từ timeout, thao tác shutdown hoặc một điều kiện nghiệp vụ khác.
+In this example, the `catch` branch requests the worker to stop, but main does not continue waiting after being interrupted itself. Therefore, this branch does not guarantee that the worker has finished cleanup. If the caller needs confirmation that the worker has terminated, propagate `InterruptedException` so the caller can decide how to continue waiting, or apply a bounded wait policy as shown in the next example. In real applications, cancellation signals may also come from timeouts, shutdown operations, or another business condition.
 
-## 7. Chờ có giới hạn, yêu cầu dừng và kiểm tra kết quả
+## 7. Bounded Waiting, Requesting Stop, and Checking the Result
 
-Khi không thể chờ vô hạn, dùng timed join. Sau timeout, kiểm tra `isAlive()` rồi mới quyết định bước tiếp theo:
+When waiting indefinitely is not acceptable, use timed join. After the timeout, check `isAlive()` before deciding on the next step:
 
 ```java
 static void stopWithinDeadline(Thread worker) throws InterruptedException {
@@ -239,13 +239,13 @@ static void stopWithinDeadline(Thread worker) throws InterruptedException {
 }
 ```
 
-Quy trình gồm ba bước: chờ trong thời gian đầu, gửi interrupt nếu worker vẫn chạy, rồi chờ thêm một khoảng thời gian ngắn. Nếu worker vẫn alive sau lần chờ thứ hai, chương trình phải quyết định cách xử lý tiếp theo (ghi log, báo lỗi, hoặc để một cơ chế quản lý khác theo dõi). Không có API interrupt an toàn nào bảo đảm ép một thread bất kỳ kết thúc ngay lập tức.
+The procedure consists of three steps: wait for an initial duration, send an interrupt if the worker is still running, then wait for a brief additional period. If the worker is still alive after the second wait, the program must decide how to proceed (log, report an error, or let another management mechanism monitor it). There is no safe interrupt API that guarantees forcibly stopping an arbitrary thread immediately.
 
-Nếu thread điều phối bị interrupt trong bất kỳ lần `join()` nào, `InterruptedException` được ném và interrupt status bị xóa. Vì phương thức trên khai báo `throws InterruptedException`, tầng gọi nhận trách nhiệm quyết định propagate hoặc khôi phục trạng thái.
+If the coordinating thread is interrupted during either `join()`, `InterruptedException` is thrown and its interrupt status is cleared. Because the method above declares `throws InterruptedException`, the caller takes responsibility for propagating or restoring the status.
 
-## 8. Virtual thread trong Java 21
+## 8. Virtual Threads in Java 21
 
-Java 21 chuẩn hóa virtual threads. Chúng vẫn là đối tượng `Thread`, nên có thể dùng `start()`, `interrupt()`, `isAlive()` và `join()` theo cùng mô hình phối hợp vòng đời:
+Java 21 standardized virtual threads. They are still `Thread` objects, so `start()`, `interrupt()`, `isAlive()`, and `join()` can be used under the same lifecycle coordination model:
 
 ```java
 public class VirtualJoinExample {
@@ -264,46 +264,46 @@ public class VirtualJoinExample {
 }
 ```
 
-`join()` vẫn chờ virtual thread kết thúc và có thể ném `InterruptedException` nếu thread gọi `join()` bị interrupt. Virtual thread không làm thay đổi ý nghĩa của interrupt: đó vẫn là tín hiệu hợp tác, không phải lệnh cưỡng bức kết thúc. Không cần dùng thread pool hoặc API preview chỉ để minh họa `join()` và `interrupt()`.
+`join()` still waits for the virtual thread to terminate and can throw `InterruptedException` if the thread calling `join()` is interrupted. Virtual threads do not change the meaning of interrupts: it remains a cooperative signal, not a forced termination command. Neither a thread pool nor preview APIs are needed to demonstrate `join()` and `interrupt()`.
 
-## 9. Deadlock và những lỗi phối hợp thường gặp
+## 9. Deadlocks and Common Coordination Mistakes
 
-`join()` có thể gây deadlock nếu các thread chờ lẫn nhau hoặc nếu thread điều phối giữ khóa mà worker cần để hoàn thành.
+`join()` can cause deadlocks if threads wait on each other or if the coordinating thread holds a lock that the worker needs to finish.
 
-Ví dụ về self-join:
+Example of self-join:
 
 ```java
-Thread.currentThread().join(); // Chờ chính mình kết thúc: không thể tiếp tục.
+Thread.currentThread().join(); // Waiting for itself to terminate: cannot make progress.
 ```
 
-Thread không thể kết thúc trong khi chính nó đang chờ `join()` của mình. Tránh self-join và tránh thiết kế chu trình A chờ B, B chờ A.
+A thread cannot terminate while it is waiting on its own `join()`. Avoid self-join and avoid cycles where A waits for B and B waits for A.
 
-Không giữ monitor hoặc lock cần thiết bởi worker trong khi gọi `join()`. Nếu main giữ khóa và worker cần cùng khóa đó để kết thúc, main chờ worker còn worker chờ khóa, khiến cả hai không thể tiến triển.
+Do not hold a monitor or lock needed by the worker while calling `join()`. If main holds a lock and the worker needs that same lock to finish, main waits for the worker while the worker waits for the lock, preventing either from making progress.
 
-| Lỗi thường gặp | Nguyên nhân | Cách xử lý |
+| Common Mistake | Cause | Remedy |
 | --- | --- | --- |
-| Gọi `join()` trước `start()` rồi nghĩ worker đã chạy xong | Thread chưa alive nên `join()` trả về ngay. | Gọi `start()` trước khi chờ. |
-| Nghĩ timeout của `join()` tự dừng worker | Timeout chỉ giới hạn thời gian chờ của thread gọi. | Kiểm tra `isAlive()` và gửi `interrupt()` nếu cần yêu cầu dừng. |
-| Worker không dừng sau `interrupt()` | Worker bỏ qua interrupt status hoặc không dùng thao tác chờ interruptible. | Kiểm tra `isInterrupted()` trong vòng lặp và xử lý `InterruptedException`. |
-| Bắt `InterruptedException` rồi bỏ qua | Interrupt status đã bị xóa khi exception được ném. | Propagate exception hoặc khôi phục status bằng `Thread.currentThread().interrupt()`. |
-| Interrupt worker nhưng nghĩ thread đang join sẽ thức dậy | `interrupt()` tác động đến thread đích được gọi, không phải thread đang chờ nó. | Muốn hủy thao tác chờ, interrupt chính thread đang gọi `join()`. |
-| Tiếp tục xử lý như worker đã xong sau `InterruptedException` | `join()` bị ngắt trước khi xác nhận worker kết thúc. | Không giả định worker đã hoàn tất; gửi tín hiệu hủy và xử lý chờ/cleanup theo chính sách. |
-| Deadlock khi gọi `join()` trong synchronized block | Worker cần monitor đang bị thread gọi join giữ. | Không giữ khóa mà worker cần trong lúc chờ thread đó kết thúc. |
+| Calling `join()` before `start()` and assuming the worker finished | The thread is not yet alive, so `join()` returns immediately. | Call `start()` before waiting. |
+| Thinking `join()` timeout stops the worker automatically | Timeout only bounds how long the calling thread waits. | Check `isAlive()` and send `interrupt()` if a stop request is needed. |
+| Worker does not stop after `interrupt()` | Worker ignores interrupt status or does not use interruptible waits. | Check `isInterrupted()` in loops and handle `InterruptedException`. |
+| Catching `InterruptedException` and ignoring it | Interrupt status was cleared when the exception was thrown. | Propagate the exception or restore status with `Thread.currentThread().interrupt()`. |
+| Interrupting the worker and expecting the joining thread to wake up | `interrupt()` affects the target thread it is called on, not threads waiting on it. | To cancel the wait, interrupt the thread calling `join()`. |
+| Continuing as if the worker finished after `InterruptedException` | `join()` was interrupted before confirming worker termination. | Do not assume the worker completed; send a cancellation signal and handle waiting/cleanup per policy. |
+| Deadlock when calling `join()` inside a synchronized block | Worker needs a monitor held by the thread calling join. | Do not hold locks needed by the worker while waiting for that thread to terminate. |
 
-## 10. Quy trình thực hành
+## 10. Practical Workflow
 
-1. Tạo thread và xác định công việc có thể bị interrupt ở đâu.
-2. Gọi `start()` để bắt đầu worker.
-3. Dùng `join()` nếu cần chắc chắn worker đã kết thúc trước khi đọc kết quả hoặc giải phóng tài nguyên phụ thuộc.
-4. Dùng timed `join()` khi cần giới hạn thời gian chờ; sau timeout, kiểm tra `isAlive()`.
-5. Khi cần hủy, gửi `interrupt()` đến worker và bảo đảm worker kiểm tra status hoặc thoát khỏi thao tác chờ.
-6. Xử lý `InterruptedException` bằng cách propagate hoặc khôi phục interrupt status; không âm thầm nuốt tín hiệu.
-7. Tránh self-join, chu trình chờ và giữ khóa mà worker cần trong lúc gọi `join()`.
+1. Create the thread and identify where work can be interrupted.
+2. Call `start()` to launch the worker.
+3. Use `join()` if you must ensure the worker has terminated before reading results or releasing dependent resources.
+4. Use timed `join()` when wait time must be bounded; after timeout, check `isAlive()`.
+5. When cancellation is needed, send `interrupt()` to the worker and ensure the worker checks status or exits waiting operations.
+6. Handle `InterruptedException` by propagating it or restoring interrupt status; do not silently swallow the signal.
+7. Avoid self-joins, wait cycles, and holding locks needed by the worker while calling `join()`.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): `start`, `join`, `interrupt`, interrupt status, platform thread và virtual thread.
-- [Java SE 21 API — `InterruptedException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/InterruptedException.html): exception phát sinh khi thread bị interrupt trong thao tác chờ.
-- [Java Language Specification, Java SE 21 — §17.4.5 Happens-before Order](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.5): quan hệ happens-before giữa kết thúc thread và việc thread khác phát hiện kết thúc bằng `join()`.
-- [Java SE 21 API — `Object.wait()`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#wait()): hành vi interrupt đối với thread đang chờ.
-- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual threads được chuẩn hóa trong Java 21.
+- [Java SE 21 API — `Thread`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.html): `start`, `join`, `interrupt`, interrupt status, platform threads, and virtual threads.
+- [Java SE 21 API — `InterruptedException`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/InterruptedException.html): exception thrown when a thread is interrupted during a waiting operation.
+- [Java Language Specification, Java SE 21 — §17.4.5 Happens-before Order](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html#jls-17.4.5): happens-before relationship between thread termination and another thread detecting termination via `join()`.
+- [Java SE 21 API — `Object.wait()`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Object.html#wait()): interrupt behavior for waiting threads.
+- [JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual threads standardized in Java 21.

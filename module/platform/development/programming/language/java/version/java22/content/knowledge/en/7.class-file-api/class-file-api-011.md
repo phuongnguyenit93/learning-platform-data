@@ -1,12 +1,12 @@
-# Phiên bản class file, thuộc tính mới và giới hạn tương thích giữa các JDK
+# Class-File Versions, New Attributes, and Compatibility Limits Across JDKs
 
-Mỗi file `.class` mang theo phiên bản định dạng mà JVM phải hiểu. Phiên bản này được biểu diễn bằng hai số **major.minor**. Khi một JDK mới bổ sung cấu trúc constant pool, bytecode hoặc thuộc tính class file, khả năng đọc file của các JDK cũ có thể bị giới hạn.
+Every `.class` file carries a format version that the JVM must understand. This version is represented by two numbers: **major.minor**. When a newer JDK adds constant pool structures, bytecode, or class-file attributes, older JDKs may be limited in reading those files.
 
-Vì vậy, khi phát hành thư viện hoặc ứng dụng Java, cần xác định JDK thấp nhất mà chương trình phải chạy, chọn đúng mức bytecode, kiểm tra các thuộc tính và cấu trúc mới được sử dụng, đồng thời bảo đảm mọi dependency có cùng mức tương thích. Bài học dùng Java 27 làm mốc hiện hành tại ngày 25-11-2026: JDK 27 đã GA từ tháng 9-2026, major version là 71; JDK 25 là bản LTS mới nhất. [Nguồn phát hành Java 27](https://www.oracle.com/news/announcement/oracle-releases-java-27-and-strengthens-post-quantum-cryptography-support-2026-09-15/).
+Therefore, when releasing a Java library or application, determine the lowest JDK on which the program must run, choose the right bytecode level, check any new attributes and structures used, and ensure all dependencies share the same compatibility level. This lesson uses Java 27 as the current baseline as of 25-11-2026: JDK 27 reached GA in September 2026 with major version 71; JDK 25 is the latest LTS release. [Java 27 release source](https://www.oracle.com/news/announcement/oracle-releases-java-27-and-strengthens-post-quantum-cryptography-support-2026-09-15/).
 
-## 1. Cấu trúc và ý nghĩa của phiên bản class file
+## 1. Structure and meaning of class-file versions
 
-Class file là định dạng nhị phân mà JVM nạp, liên kết và xác minh. Phần đầu file có magic number `0xCAFEBABE`, sau đó là hai trường phiên bản:
+A class file is a binary format that the JVM loads, links, and verifies. The start of the file has the magic number `0xCAFEBABE`, followed by two version fields:
 
 ```text
 ClassFile {
@@ -25,15 +25,15 @@ ClassFile {
 }
 ```
 
-`major_version` xác định thế hệ định dạng class file. `minor_version` bổ sung thông tin trong cùng major version; từ Java 12, nó còn được dùng để đánh dấu class file phụ thuộc vào preview feature của một release cụ thể.
+`major_version` identifies the generation of the class-file format. `minor_version` supplements information within the same major version; since Java 12, it has also been used to mark class files that depend on preview features of a specific release.
 
-Phiên bản class file không phải phiên bản mã nguồn. Ví dụ, mã Java có thể được viết bằng cú pháp Java 17, biên dịch bởi JDK 27 và tạo ra class file major 61 nếu dùng `--release 17`.
+The class-file version is not the source code version. For example, Java code can be written with Java 17 syntax, compiled by JDK 27, and produce a major 61 class file if `--release 17` is used.
 
-## 2. Bảng major version từ Java 8 đến Java 27
+## 2. Major version table from Java 8 to Java 27
 
-Các major version thường gặp:
+Commonly encountered major versions:
 
-| Java SE | Major version | Ví dụ định dạng stable |
+| Java SE | Major version | Stable format example |
 |---:|---:|---:|
 | 8 | 52 | `52.0` |
 | 9 | 53 | `53.0` |
@@ -56,128 +56,128 @@ Các major version thường gặp:
 | 26 | 70 | `70.0` |
 | 27 | 71 | `71.0` |
 
-Theo Java Virtual Machine Specification phiên bản 27, JVM tương thích Java SE 27 hỗ trợ major version từ 45 đến 71. Các major version cũ hơn trong dải này vẫn được hỗ trợ. Một JVM cũ không thể nạp class file có major version cao hơn mức nó hỗ trợ; lỗi thường gặp là `UnsupportedClassVersionError`.
+According to the Java Virtual Machine Specification version 27, a Java SE 27-compatible JVM supports major versions from 45 to 71. Older major versions in this range remain supported. An older JVM cannot load a class file with a major version higher than it supports; a common error is `UnsupportedClassVersionError`.
 
-Ví dụ:
+For example:
 
-- JDK 17 hỗ trợ class file tới major 61.
-- JDK 22 hỗ trợ tới major 66.
-- JDK 25 hỗ trợ tới major 69.
-- JDK 27 hỗ trợ tới major 71.
+- JDK 17 supports class files up to major 61.
+- JDK 22 supports up to major 66.
+- JDK 25 supports up to major 69.
+- JDK 27 supports up to major 71.
 
-Vì thế, class file `71.0` chạy được trên JDK 27 nhưng không chạy trực tiếp trên JDK 25. Ngược lại, class file `61.0` có thể được JVM mới hơn nạp nếu nó không phụ thuộc vào API hoặc hành vi chỉ có ở JDK mới.
+Thus, a `71.0` class file runs on JDK 27 but does not run directly on JDK 25. Conversely, a `61.0` class file can be loaded by a newer JVM if it does not depend on APIs or behaviors present only in newer JDKs.
 
-## 3. Minor version và dấu hiệu preview
+## 3. Minor version and preview indicators
 
-Với class file từ Java 12 trở đi (major 56 trở lên), `minor_version` hợp lệ chỉ có hai giá trị:
+For class files from Java 12 onward (major 56 and above), valid `minor_version` values are only two values:
 
-| Minor version | Ý nghĩa |
+| Minor version | Meaning |
 |---:|---|
-| `0` | Class file dùng định dạng stable của major version đó. |
-| `65535` | Class file phụ thuộc vào preview feature của đúng release Java tương ứng với major version. |
+| `0` | The class file uses the stable format of that major version. |
+| `65535` | The class file depends on preview features of the exact Java release corresponding to the major version. |
 
-Trước Java 12, minor version có lịch sử khác; đối với major version từ 45 đến 55, đặc tả cho phép các giá trị minor khác nhau. Khi phát triển và kiểm tra class file hiện đại, cần tập trung vào hai giá trị `0` và `65535`.
+Before Java 12, minor versions had a different history; for major versions from 45 to 55, the specification allowed different minor values. When developing and inspecting modern class files, focus on the two values `0` and `65535`.
 
-### Ví dụ preview trong Java 27
+### Preview example in Java 27
 
-Java 27 hiện có preview language feature (Primitive Types in Patterns); JVMS 27 không định nghĩa preview VM feature. Khi biên dịch mã sử dụng cú pháp preview, compiler vẫn tạo class file `71.65535`. Phải bật preview ở cả lúc biên dịch và chạy:
+Java 27 currently has a preview language feature (Primitive Types in Patterns); JVMS 27 defines no preview VM features. When compiling code using preview syntax, the compiler still produces a `71.65535` class file. Preview must be enabled at both compile time and runtime:
 
 ```bash
 javac --enable-preview --release 27 -d out src/demo/Main.java
 java --enable-preview -cp out demo.Main
 ```
 
-Class file preview bị ràng buộc vào release đã tạo ra nó. Ví dụ:
+Preview class files are bound to the release that produced them. For example:
 
-- `66.65535` là class file phụ thuộc preview của Java 22.
-- `71.65535` là class file phụ thuộc preview của Java 27.
+- `66.65535` is a class file depending on Java 22 preview features.
+- `71.65535` is a class file depending on Java 27 preview features.
 
-Class file `66.65535` chỉ có thể được nạp bởi JVM Java 22 khi preview được bật. JDK 27 không thể nạp nó, kể cả khi chạy với `--enable-preview`. Tương tự, class file `71.65535` chỉ chạy trên JDK 27 có bật preview. Đây là giới hạn có chủ đích vì preview feature có thể thay đổi hoặc biến mất giữa các release.
+A `66.65535` class file can only be loaded by a Java 22 JVM with preview enabled. JDK 27 cannot load it, even when running with `--enable-preview`. Similarly, a `71.65535` class file only runs on JDK 27 with preview enabled. This is an intentional restriction because preview features can change or disappear between releases.
 
-Lưu ý: dấu minor `65535` không có nghĩa toàn bộ Class-File API đang ở trạng thái preview. Class-File API được chuẩn hóa trong Java 24 qua JEP 484 và vẫn là API stable trong JDK 27. Minor version `65535` đánh dấu **class file cụ thể** có sử dụng preview feature của release tương ứng.
+Note: the minor flag `65535` does not mean the entire Class-File API is in preview. The Class-File API was standardized in Java 24 via JEP 484 and remains a stable API in JDK 27. Minor version `65535` marks a **specific class file** as using preview features of the corresponding release.
 
-## 4. Những thuộc tính class file quan trọng được bổ sung theo thời gian
+## 4. Important class-file attributes added over time
 
-Attribute là metadata được gắn vào class, field, method, phần `Code` hoặc record component. Mỗi attribute có tên, độ dài và vùng dữ liệu riêng. Không phải mọi attribute đều có cùng vai trò: một số cần cho JVM diễn giải bytecode đúng, một số phục vụ thư viện Java, reflection hoặc công cụ phát triển.
+Attributes are metadata attached to a class, field, method, `Code` section, or record component. Each attribute has its own name, length, and data region. Not all attributes serve the same role: some are needed by the JVM to interpret bytecode correctly, while others serve the Java libraries, reflection, or development tools.
 
-Các attribute hiện hành đáng chú ý:
+Notable current attributes:
 
-| Java SE đầu tiên | Class file | Attribute | Vai trò |
+| First Java SE | Class file | Attribute | Role |
 |---:|---:|---|---|
-| 6 | `50.0` | `StackMapTable` | Cung cấp stack map frame phục vụ xác minh bytecode. |
-| 7 | `51.0` | `BootstrapMethods` | Mô tả bootstrap method dùng cho `invokedynamic` và các constant động. |
-| 8 | `52.0` | `MethodParameters` | Lưu metadata về tên và cờ của tham số phương thức. |
-| 8 | `52.0` | `RuntimeVisibleTypeAnnotations`, `RuntimeInvisibleTypeAnnotations` | Lưu type annotation tại các vị trí kiểu được hỗ trợ. |
-| 9 | `53.0` | `Module`, `ModulePackages`, `ModuleMainClass` | Mô tả module, package được module chứa và lớp main của module. |
-| 11 | `55.0` | `NestHost`, `NestMembers` | Mô tả quan hệ nest để các lớp lồng nhau truy cập private member theo quy tắc nestmate. |
-| 16 | `60.0` | `Record` | Đánh dấu record class và mô tả record component. |
-| 17 | `61.0` | `PermittedSubclasses` | Lưu danh sách lớp con được phép của sealed class/interface. |
+| 6 | `50.0` | `StackMapTable` | Supplies stack map frames for bytecode verification. |
+| 7 | `51.0` | `BootstrapMethods` | Describes bootstrap methods used for `invokedynamic` and dynamic constants. |
+| 8 | `52.0` | `MethodParameters` | Stores metadata about names and flags of method parameters. |
+| 8 | `52.0` | `RuntimeVisibleTypeAnnotations`, `RuntimeInvisibleTypeAnnotations` | Stores type annotations at supported type locations. |
+| 9 | `53.0` | `Module`, `ModulePackages`, `ModuleMainClass` | Describes the module, packages contained in the module, and the module's main class. |
+| 11 | `55.0` | `NestHost`, `NestMembers` | Describes nest relationships so nested classes can access private members under nestmate rules. |
+| 16 | `60.0` | `Record` | Marks a record class and describes record components. |
+| 17 | `61.0` | `PermittedSubclasses` | Stores the list of permitted subclasses of a sealed class/interface. |
 
-JVM Specification Java 27 hiện vẫn liệt kê 30 predefined attributes; các attribute mới nhất trong danh sách này là `Record` từ Java 16 và `PermittedSubclasses` từ Java 17. Không có predefined attribute mới được thêm vào đặc tả class file trong các release Java 18 đến Java 27.
+The Java 27 JVM Specification still lists 30 predefined attributes; the newest attributes in this list are `Record` from Java 16 and `PermittedSubclasses` from Java 17. No new predefined attributes were added to the class-file specification in releases Java 18 through Java 27.
 
-### Phân biệt attribute quan trọng với metadata
+### Distinguishing critical attributes from metadata
 
-JVMS chia predefined attributes thành các nhóm theo vai trò:
+The JVMS divides predefined attributes into groups by role:
 
-- **Cần cho JVM diễn giải đúng class file**: ví dụ `Code`, `StackMapTable`, `BootstrapMethods`, `NestHost`, `NestMembers`, `PermittedSubclasses` và `ConstantValue`.
-- **Quan trọng với class library hoặc công cụ**: ví dụ `Record`, `Signature`, `InnerClasses`, `Exceptions`, `SourceFile` và các bảng debug.
-- **Metadata có thể được thư viện hoặc công cụ sử dụng**: ví dụ annotation, `MethodParameters` và module metadata.
+- **Critical to correct JVM interpretation of the class file**: e.g., `Code`, `StackMapTable`, `BootstrapMethods`, `NestHost`, `NestMembers`, `PermittedSubclasses`, and `ConstantValue`.
+- **Important to the class library or tools**: e.g., `Record`, `Signature`, `InnerClasses`, `Exceptions`, `SourceFile`, and debug tables.
+- **Metadata usable by libraries or tools**: e.g., annotations, `MethodParameters`, and module metadata.
 
-Ví dụ, `PermittedSubclasses` là attribute JVM phải hiểu để thực thi quy tắc sealed hierarchy. `Record` lại quan trọng đối với class library Java để nhận diện record và cung cấp reflection về record component. Các annotation runtime-visible được reflection đọc; annotation runtime-invisible thường phục vụ công cụ xử lý ở thời điểm biên dịch hoặc build.
+For example, `PermittedSubclasses` is an attribute the JVM must understand to enforce sealed hierarchy rules. `Record` is important for the Java class library to identify records and provide reflection on record components. Runtime-visible annotations are read by reflection; runtime-invisible annotations typically serve compile-time or build-time tools.
 
-Không nên coi mọi attribute là thông tin tùy chọn có thể xóa mà không ảnh hưởng. Xóa hoặc làm sai attribute có thể phá vỡ xác minh bytecode, ngữ nghĩa sealed type, reflection, module resolution hoặc công cụ build.
+Do not treat all attributes as optional information that can be removed without impact. Deleting or corrupting attributes can break bytecode verification, sealed type semantics, reflection, module resolution, or build tools.
 
-## 5. Attribute tùy biến và cách JVM xử lý attribute chưa biết
+## 5. Custom attributes and how the JVM handles unknown attributes
 
-JVMS cho phép compiler hoặc công cụ phát sinh attribute riêng. Ví dụ, một công cụ phân tích bytecode có thể ghi metadata phục vụ debug hoặc tối ưu hóa riêng. Tuy nhiên, attribute không thuộc đặc tả JVM **không được thay đổi ngữ nghĩa thực thi của class file**.
+The JVMS allows compilers or tools to emit proprietary attributes. For example, a bytecode analysis tool might write metadata for debugging or custom optimization. However, attributes outside the JVM specification **must not alter the execution semantics of the class file**.
 
-JVM phải âm thầm bỏ qua attribute mà nó không nhận diện. Điều này cho phép một class file chứa metadata riêng vẫn có thể được JVM khác nạp nếu phần cấu trúc chuẩn của nó tương thích. Công cụ cần metadata riêng vẫn phải hiểu attribute đó; nếu thiếu, chức năng của công cụ có thể không hoạt động đúng.
+The JVM must silently ignore attributes it does not recognize. This allows a class file containing proprietary metadata to still be loaded by another JVM if its standard structural parts are compatible. Tools needing the proprietary metadata must still understand that attribute; if missing, the tool's functionality may not work properly.
 
-Quy tắc bỏ qua attribute không có nghĩa class file dùng một định dạng major mới sẽ chạy trên JVM cũ. JVM vẫn kiểm tra major/minor version, constant pool, opcode, các attribute chuẩn quan trọng và những ràng buộc cấu trúc khác. Một class file major 71 vẫn bị JDK 25 từ chối trước khi khả năng bỏ qua custom attribute có ý nghĩa.
+The rule of ignoring attributes does not mean a class file using a new major format will run on an older JVM. The JVM still checks major/minor version, the constant pool, opcodes, critical standard attributes, and other structural constraints. A major 71 class file is still rejected by JDK 25 before ignoring custom attributes becomes relevant.
 
-Khi tạo custom attribute:
+When creating custom attributes:
 
-- Chọn tên có namespace theo quy tắc đặt tên Java để tránh trùng tên với attribute của JVM hoặc công cụ khác.
-- Không dùng custom attribute để thay đổi ngữ nghĩa bytecode mà JVM phải hiểu.
-- Ghi rõ công cụ nào cần đọc attribute và điều gì xảy ra nếu attribute bị bỏ qua.
-- Bảo đảm các công cụ transform class file giữ lại, cập nhật hoặc loại bỏ metadata theo cách có chủ đích.
+- Choose a namespaced name following Java naming conventions to avoid collisions with JVM or other tool attributes.
+- Do not use custom attributes to alter bytecode semantics that the JVM must understand.
+- Document which tools need to read the attribute and what happens if the attribute is ignored.
+- Ensure class-file transformation tools preserve, update, or drop metadata intentionally.
 
-## 6. Một số thay đổi trong constant pool cũng ảnh hưởng tương thích
+## 6. Changes in the constant pool also affect compatibility
 
-Không phải mọi thay đổi của định dạng class file đều là attribute. Constant pool cũng được mở rộng theo từng thế hệ:
+Not every change in the class-file format is an attribute. The constant pool has also been expanded across generations:
 
-| Java SE đầu tiên | Major version | Constant pool entry mới | Mục đích |
+| First Java SE | Major version | New constant pool entries | Purpose |
 |---:|---:|---|---|
-| 7 | `51.0` | `CONSTANT_MethodHandle`, `CONSTANT_MethodType`, `CONSTANT_InvokeDynamic` | Hỗ trợ method handle, method type và `invokedynamic`. |
-| 9 | `53.0` | `CONSTANT_Module`, `CONSTANT_Package` | Biểu diễn module và package trong module descriptor. |
-| 11 | `55.0` | `CONSTANT_Dynamic` | Biểu diễn hằng số được tính toán động qua bootstrap method. |
+| 7 | `51.0` | `CONSTANT_MethodHandle`, `CONSTANT_MethodType`, `CONSTANT_InvokeDynamic` | Supports method handles, method types, and `invokedynamic`. |
+| 9 | `53.0` | `CONSTANT_Module`, `CONSTANT_Package` | Represents modules and packages in module descriptors. |
+| 11 | `55.0` | `CONSTANT_Dynamic` | Represents constants computed dynamically via a bootstrap method. |
 
-Một class file phải dùng constant pool tag được định nghĩa ở phiên bản định dạng đó hoặc cũ hơn. Do vậy, chỉ sửa hai byte major version trong header không thể làm class file hiện đại trở thành class file cũ hợp lệ. Nếu bên trong vẫn còn constant pool tag, opcode, attribute hoặc cấu trúc chỉ có ở phiên bản mới, JVM cũ vẫn không thể diễn giải đúng.
+A class file must only use constant pool tags defined in that format version or earlier. Therefore, simply editing the two major version bytes in the header cannot make a modern class file a valid older class file. If constant pool tags, opcodes, attributes, or structures unique to a newer version remain inside, an older JVM still cannot interpret it properly.
 
-## 7. Cách đọc phiên bản bằng công cụ hiện hành
+## 7. How to read versions with current tools
 
-### Dùng `javap`
+### Using `javap`
 
-Lệnh sau in thông tin chi tiết của class file:
+The following command prints detailed information about a class file:
 
 ```bash
 javap -verbose -classpath out demo.Main
 ```
 
-Trong kết quả, tìm các dòng:
+In the output, look for the lines:
 
 ```text
 minor version: 0
 major version: 71
 ```
 
-Nếu thấy `minor version: 65535`, file phụ thuộc preview feature của release tương ứng với major version. `javap` cũng hiển thị constant pool, flags, descriptors và attributes, rất hữu ích khi điều tra lỗi tương thích.
+If you see `minor version: 65535`, the file depends on preview features of the release corresponding to the major version. `javap` also displays the constant pool, flags, descriptors, and attributes, which is very useful when investigating compatibility errors.
 
-### Dùng Class-File API stable
+### Using the stable Class-File API
 
-Class-File API nằm trong package `java.lang.classfile`, thuộc module `java.base`. API này từng preview trong Java 22 (JEP 457), preview lần hai trong Java 23 (JEP 466), rồi final từ Java 24 (JEP 484). JDK 27 dùng API stable, không cần `--enable-preview`.
+The Class-File API resides in the `java.lang.classfile` package of the `java.base` module. This API was in preview in Java 22 (JEP 457), second preview in Java 23 (JEP 466), and final from Java 24 (JEP 484). JDK 27 uses the stable API, without requiring `--enable-preview`.
 
-Ví dụ đọc major/minor version từ một file:
+Example reading major/minor version from a file:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -203,18 +203,18 @@ public class InspectClassVersion {
 }
 ```
 
-Chạy bằng JDK 27:
+Run with JDK 27:
 
 ```bash
 javac InspectClassVersion.java
 java InspectClassVersion out/demo/Main.class
 ```
 
-`ClassModel.majorVersion()` và `minorVersion()` trả về hai giá trị trong header; `ClassFile.latestMajorVersion()` cho biết major version mới nhất mà runtime hiện tại hỗ trợ. Class-File API cũng cung cấp `ClassFileVersion` để mô hình hóa cặp major/minor và `ClassFileFormatVersion` trong `java.lang.reflect` để làm việc với major version.
+`ClassModel.majorVersion()` and `minorVersion()` return the two values from the header; `ClassFile.latestMajorVersion()` reports the latest major version supported by the current runtime. The Class-File API also provides `ClassFileVersion` to model the major/minor pair and `ClassFileFormatVersion` in `java.lang.reflect` for working with major versions.
 
-## 8. Đặt phiên bản mục tiêu khi sinh class file
+## 8. Setting a target version when generating class files
 
-Nếu dùng Class-File API để sinh class file, có thể đặt phiên bản rõ ràng bằng `ClassBuilder.withVersion(major, minor)`. Ví dụ dưới đây tạo một class tối thiểu có định dạng Java 17:
+When using the Class-File API to generate class files, you can set the version explicitly with `ClassBuilder.withVersion(major, minor)`. The example below creates a minimal class in the Java 17 format:
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -236,67 +236,67 @@ public class GenerateJava17Class {
 }
 ```
 
-`ClassFile.JAVA_17_VERSION` là major version 61. Tham số minor `0` chọn định dạng stable. Khi chọn phiên bản thấp hơn, người sinh bytecode phải bảo đảm toàn bộ nội dung class file cũng tương thích với phiên bản đó: không thêm attribute chuẩn mới hơn, constant pool tag mới hơn, opcode hoặc cấu trúc mà JVM đích chưa hỗ trợ. Chỉ đặt header về major cũ không đủ để bảo đảm tương thích.
+`ClassFile.JAVA_17_VERSION` is major version 61. The minor argument `0` selects the stable format. When choosing a lower version, the bytecode generator must ensure the entire class-file content is also compatible with that version: do not add newer standard attributes, newer constant pool tags, opcodes, or structures not yet supported by the target JVM. Setting the header alone to an older major version is not enough to guarantee compatibility.
 
-## 9. Chọn target và kiểm soát tương thích giữa các JDK
+## 9. Choosing targets and controlling compatibility across JDKs
 
-Với source code thông thường, nên dùng `javac --release` thay vì chỉ kết hợp `-source` và `-target`:
+For regular source code, prefer `javac --release` rather than just combining `-source` and `-target`:
 
 ```bash
-# Biên dịch bằng JDK 27 nhưng tạo class file tương thích Java 17.
+# Compile with JDK 27 while producing Java 17-compatible class files.
 javac --release 17 -d out src/demo/Main.java
 ```
 
-`--release 17` kết hợp ba ràng buộc:
+`--release 17` combines three constraints:
 
-1. Dùng quy tắc ngôn ngữ Java 17 khi biên dịch.
-2. Chỉ cho phép dùng API Java/JDK có trong release 17.
-3. Tạo class file có major version 61.
+1. Uses Java 17 language rules during compilation.
+2. Only allows Java/JDK APIs present in release 17.
+3. Produces class files with major version 61.
 
-Nếu chỉ dùng `-target 17`, compiler có thể vẫn cho phép tham chiếu API chỉ có ở JDK 27, khiến chương trình biên dịch thành công nhưng lỗi khi chạy trên JDK 17. `--release` giúp tránh lỗi này ở phần code được biên dịch.
+If only `-target 17` is used, the compiler may still allow references to APIs only present in JDK 27, causing the program to compile cleanly but fail at runtime on JDK 17. `--release` prevents this error in compiled code.
 
-`--release` không tự hạ phiên bản bytecode của các thư viện bên thứ ba. Nếu dependency được biên dịch cho major 71, ứng dụng target 17 vẫn không chạy trên JDK 17. Cần kiểm tra tất cả JAR, plugin, annotation processor, agent và code được sinh trong build.
+`--release` does not downgrade the bytecode version of third-party libraries. If a dependency was compiled for major 71, an application targeting 17 still will not run on JDK 17. Check all JARs, plugins, annotation processors, agents, and generated code in the build.
 
-Các nguyên tắc thực tế:
+Practical principles:
 
-- Xác định JDK thấp nhất mà môi trường triển khai yêu cầu, rồi đặt `--release` theo phiên bản đó.
-- Dùng cùng target trong CI, local build và pipeline phát hành.
-- Kiểm tra dependency bytecode, đặc biệt khi thư viện được cập nhật lên bản build bằng JDK mới.
-- Tránh sửa trực tiếp major/minor trong header bằng hex editor hoặc script đơn giản.
-- Nếu dùng preview feature, giữ toàn bộ quá trình biên dịch và chạy trên đúng JDK release; không dùng preview cho artifact cần phân phối rộng hoặc chạy qua nhiều JDK.
-- Với class file sinh bởi bytecode generator, dùng Class-File API stable và xác minh file sau khi build.
+- Identify the lowest JDK required by the deployment environment, and set `--release` to that version.
+- Use the same target across CI, local builds, and release pipelines.
+- Check dependency bytecode, especially when libraries are updated to versions built with a newer JDK.
+- Avoid directly editing major/minor in the header using a hex editor or simple script.
+- If using preview features, keep both compilation and execution on the exact JDK release; do not use preview features for artifacts meant for broad distribution or running across multiple JDKs.
+- For class files generated by a bytecode generator, use the stable Class-File API and verify the file after building.
 
-## 10. Các kiểu tương thích cần phân biệt
+## 10. Types of compatibility to distinguish
 
-Một class file có thể vượt qua kiểm tra major version nhưng chương trình vẫn không chạy được. Nên phân biệt:
+A class file may pass the major version check and the program still fail to run. Distinguish:
 
-| Loại tương thích | Câu hỏi cần trả lời | Ví dụ lỗi |
+| Compatibility type | Question to answer | Example errors |
 |---|---|---|
-| Định dạng bytecode | JVM có hiểu major/minor, constant pool, opcode và attributes không? | `UnsupportedClassVersionError`, `ClassFormatError`, `VerifyError`. |
-| API/runtime | Các class, method, field mà chương trình gọi có tồn tại trên JDK đích không? | `NoClassDefFoundError`, `NoSuchMethodError`, `NoSuchFieldError`. |
-| Module và dependency | Module, package, service và thư viện phụ thuộc có sẵn và được cấu hình đúng không? | `FindException`, `LayerInstantiationException`, lỗi class loading. |
-| Hành vi | API có cùng hành vi hoặc chính sách runtime giữa các JDK không? | Thay đổi hành vi, cảnh báo mới, lỗi bảo mật hoặc cấu hình. |
+| Bytecode format | Does the JVM understand the major/minor, constant pool, opcodes, and attributes? | `UnsupportedClassVersionError`, `ClassFormatError`, `VerifyError`. |
+| API/runtime | Do the classes, methods, and fields called by the program exist on the target JDK? | `NoClassDefFoundError`, `NoSuchMethodError`, `NoSuchFieldError`. |
+| Modules and dependencies | Are required modules, packages, services, and libraries available and properly configured? | `FindException`, `LayerInstantiationException`, class-loading errors. |
+| Behavior | Do APIs have the same runtime behavior or policy across JDKs? | Behavioral changes, new warnings, security or configuration errors. |
 
-Tương thích định dạng class file chỉ là một lớp trong bài toán tương thích tổng thể. JDK mới thường hỗ trợ class file cũ, nhưng không thể tự bổ sung API hoặc dependency mà chương trình đang cần.
+Class-file format compatibility is only one layer in the overall compatibility problem. Newer JDKs usually support older class files, but they cannot automatically supply missing APIs or dependencies that the program needs.
 
-## 11. Checklist trước khi phát hành thư viện hoặc ứng dụng
+## 11. Checklist before releasing a library or application
 
-- Xác định major/minor của class file được sinh ra.
-- Đặt `--release` theo JDK thấp nhất được hỗ trợ.
-- Kiểm tra mọi dependency có major version không vượt quá runtime mục tiêu.
-- Kiểm tra constant pool tags và predefined attributes mới được sử dụng.
-- Không phát hành class file preview như artifact stable.
-- Nếu dùng custom attributes, xác định rõ công cụ nào cần đọc chúng.
-- Dùng `javap -verbose` hoặc Class-File API để kiểm tra artifact.
-- Chạy integration test trên JDK thấp nhất được hỗ trợ và trên JDK hiện hành.
+- Determine the major/minor version of the generated class files.
+- Set `--release` according to the lowest supported JDK.
+- Check that all dependencies have a major version not exceeding the target runtime.
+- Check any new constant pool tags and predefined attributes used.
+- Do not release preview class files as stable artifacts.
+- If using custom attributes, clearly identify which tools need to read them.
+- Use `javap -verbose` or the Class-File API to inspect artifacts.
+- Run integration tests on both the lowest supported JDK and the current JDK.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Phiên bản class file là cặp `major.minor`, trong đó major xác định thế hệ định dạng và minor từ Java 12 có thể đánh dấu preview bằng giá trị `65535`. JDK 27 hiện hỗ trợ major 45 đến 71; class file mới hơn runtime sẽ bị từ chối, còn class file preview chỉ được nạp bởi đúng release đã tạo nó khi preview được bật.
+A class-file version is a `major.minor` pair, where major identifies the format generation and minor since Java 12 can mark preview with the value `65535`. JDK 27 currently supports majors 45 through 71; class files newer than the runtime are rejected, while preview class files can only be loaded by the exact release that created them with preview enabled.
 
-Attributes và constant pool được mở rộng theo từng release. Các attribute như `Module`, `NestHost`, `Record` và `PermittedSubclasses` phản ánh các khả năng mới của nền tảng, trong khi custom attributes phải tuân theo quy tắc không làm thay đổi ngữ nghĩa JVM. Để giữ tương thích, hãy chọn target bằng `--release`, kiểm tra cả dependency và dùng Class-File API stable từ Java 24 khi cần phân tích hoặc sinh class file.
+Attributes and the constant pool have expanded across releases. Attributes such as `Module`, `NestHost`, `Record`, and `PermittedSubclasses` reflect new platform capabilities, whereas custom attributes must follow the rule of not altering JVM semantics. To maintain compatibility, choose targets with `--release`, check dependencies as well, and use the stable Class-File API from Java 24 when analyzing or generating class files.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Virtual Machine Specification – Java SE 27, Chapter 1: Introduction](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-1.html)
 - [Java Virtual Machine Specification – Java SE 27, Chapter 4: The Class File Format](https://docs.oracle.com/en/java/javase/27/docs/specs/jvms/jvms-4.html)

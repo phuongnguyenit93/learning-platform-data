@@ -1,77 +1,77 @@
-# Backpressure và lựa chọn dung lượng hữu hạn
+# Backpressure and Choosing a Finite Capacity
 
-## 1. Vấn đề: tốc độ đưa việc vào lớn hơn tốc độ xử lý
+## 1. Problem: submission rate exceeds processing rate
 
-Một hàng đợi hai đầu giúp tách bên tạo công việc khỏi bên xử lý. Tuy nhiên, tách rời không có nghĩa bên xử lý sẽ nhanh hơn. Nếu mỗi giây có 200 công việc đến nhưng chỉ xử lý xong 100 công việc, phần tồn đọng tăng khoảng 100 công việc mỗi giây trong khoảng đó.
+A double-ended queue helps decouple work creation from work processing. Decoupling, however, does not mean the processor becomes faster. If 200 jobs arrive per second while only 100 finish per second, the backlog grows by roughly 100 jobs per second over that interval.
 
-Đệm thêm công việc vào bộ nhớ chỉ trì hoãn thời điểm hệ thống phải quyết định: tiếp tục chờ, từ chối, giảm tốc độ đầu vào hay chuyển công việc sang nơi khác. Nếu bỏ qua quyết định này, độ trễ có thể tăng rất cao trước cả khi bộ nhớ cạn.
+Buffering more jobs in memory only delays the moment the system must decide: keep waiting, reject, slow down input, or offload work elsewhere. Ignoring this decision can drive latency very high long before memory runs out.
 
-**Điều tiết ngược (backpressure)** là cách áp lực từ bên xử lý chậm truyền ngược về bên đưa việc vào, khiến đầu vào giảm tốc hoặc phải xử lý tình trạng chưa được tiếp nhận. Trong một đường xử lý dùng `BlockingDeque`, dung lượng hữu hạn tạo ra ranh giới; cách ứng dụng phản ứng khi chạm ranh giới mới quyết định chính sách điều tiết.
+**Backpressure** is how pressure from a slow processor propagates back to the submitter, forcing the input side to slow down or handle non-admission. In a pipeline using `BlockingDeque`, finite capacity defines the boundary; how the application reacts upon hitting that boundary determines the throttling policy.
 
 ```text
-bên tạo -> [deque có giới hạn] -> bên xử lý
+producer -> [bounded deque] -> processor
    ^              |
-   |          khi đã đầy
-   +--- chờ / chưa được nhận / giảm tốc
+   |          when full
+   +--- wait / unaccepted / slow down
 ```
 
-Giới hạn hàng đợi là một công cụ quản lý tài nguyên. Nó không tự tạo thêm năng lực xử lý, không bảo đảm mọi công việc được nhận, cũng không tự biến toàn bộ hệ thống thành một giao thức điều tiết theo nhu cầu như Reactive Streams.
+Bounding the queue is a resource-management tool. It does not magically create extra processing capacity, guarantee every job is accepted, or turn the entire system into a demand-driven protocol like Reactive Streams.
 
-## 2. Dung lượng của LinkedBlockingDeque giới hạn điều gì?
+## 2. What does LinkedBlockingDeque capacity bound?
 
-`LinkedBlockingDeque` cho phép chỉ định một dung lượng dương cố định. Nếu không truyền dung lượng, giới hạn mặc định là `Integer.MAX_VALUE`; đây không phải một ngân sách bộ nhớ thực tế dành riêng cho ứng dụng. Các nút được tạo khi thêm phần tử. [Tài liệu LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html)
+`LinkedBlockingDeque` lets you specify a fixed positive capacity. If no capacity is passed, the default limit is `Integer.MAX_VALUE`; that is not a practical memory budget dedicated to your application. Nodes are allocated as elements are added. [LinkedBlockingDeque documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html)
 
 ```java
-// Minh họa khai báo, cần import các kiểu từ java.util.concurrent.
+// Illustrative declaration; import types from java.util.concurrent.
 BlockingDeque<Job> queue = new LinkedBlockingDeque<>(128);
 ```
 
-`Job` là kiểu công việc do ứng dụng định nghĩa. Con số 128 có nghĩa tối đa 128 phần tử đang nằm trong deque, tính chung cả hai đầu. Không có 128 chỗ riêng cho đầu và 128 chỗ riêng cho cuối.
+`Job` is an application-defined work type. The number 128 means at most 128 elements inside the deque, counted across both ends combined. There are not 128 separate slots for the head and 128 for the tail.
 
-Cần phân biệt ba phạm vi:
+Three scopes must be distinguished:
 
-| Phạm vi | Ví dụ | Dung lượng deque có giới hạn trực tiếp không? |
+| Scope | Example | Directly bounded by deque capacity? |
 | --- | --- | --- |
-| Công việc đang nằm trong deque | 128 phần tử đang đợi lấy | Có, theo số phần tử |
-| Công việc đã được lấy ra và đang xử lý | 8 luồng đang gọi dịch vụ khác | Không |
-| Công việc còn giữ ở bên ngoài | Nhiều luồng tạo bị chặn, bộ đệm mạng, hàng đợi executor khác | Không |
+| Work sitting in the deque | 128 elements waiting to be taken | Yes, by element count |
+| Work already taken and being processed | 8 threads calling another service | No |
+| Work held outside | Many blocked producer threads, network buffers, another executor's queue | No |
 
-Ngay khi bên xử lý lấy một phần tử, deque có thể nhận phần tử khác, mặc dù công việc vừa lấy còn đang chạy. Nếu muốn giới hạn tổng số công việc đã nhận nhưng chưa hoàn tất, cần một cơ chế theo dõi/giới hạn riêng, chẳng hạn giấy phép được giữ từ lúc nhận đến lúc hoàn thành. Không dùng `queue.size()` làm đại diện cho toàn bộ công việc đang tồn tại.
+As soon as the processor takes an element, the deque can accept another element, even though the job just taken is still running. If you want to limit the total number of accepted-but-unfinished jobs, you need a separate tracking/limiting mechanism, such as permits held from admission through completion. Do not use `queue.size()` as a proxy for all existing work.
 
-Dung lượng cũng là **số phần tử**, không phải byte. Một công việc chứa mảng 10 MiB và một công việc chỉ chứa mã định danh đều chiếm một chỗ, nhưng tác động lên bộ nhớ rất khác.
+Capacity is also an **element count**, not bytes. A job holding a 10 MiB array and a job holding only an identifier each take one slot, yet their memory impact differs dramatically.
 
-## 3. Chọn phản ứng khi đầy trước khi chọn con số
+## 3. Choose how to react when full before picking a number
 
-Các phương thức thêm có những hợp đồng khác nhau:
+Insertion methods have different contracts:
 
-| Cách thêm ở cuối | Nếu đang đầy | Khi nào phù hợp? |
+| Tail insertion method | If full | When appropriate? |
 | --- | --- | --- |
-| `putLast(job)` | Chờ chỗ trống; có thể bị ngắt | Bên tạo được phép chờ và có cơ chế dừng/hủy |
-| `offerLast(job)` | Trả `false` | Cần quyết định ngay công việc có được nhận không |
-| `offerLast(job, timeout, unit)` | Chờ có giới hạn, trả `false` nếu chưa thêm được | Chỉ được dành một phần thời gian cho bước tiếp nhận |
-| `addLast(job)` | Ném `IllegalStateException` | Đầy được coi là tình huống vi phạm điều kiện mà bên gọi phải xử lý |
+| `putLast(job)` | Waits for free space; interruptible | Producer is allowed to wait and has a stop/cancel mechanism |
+| `offerLast(job)` | Returns `false` | Need an immediate decision on whether work is admitted |
+| `offerLast(job, timeout, unit)` | Bounded wait; returns `false` if not added | Only a slice of time may be spent on the admission step |
+| `addLast(job)` | Throws `IllegalStateException` | Fullness is treated as a contract violation the caller must handle |
 
-Các phương thức ở đầu có tên tương ứng `putFirst`, `offerFirst`, `addFirst` và dùng chung giới hạn. Phiên bản `put` và `offer` có thời hạn khai báo `InterruptedException`. [Các dạng thao tác BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html)
+Head methods have corresponding names `putFirst`, `offerFirst`, `addFirst` and share the same capacity. The `put` and timed `offer` variants declare `InterruptedException`. [BlockingDeque operation forms](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html)
 
-Một deque hữu hạn kết hợp với `putLast` có thể làm bên tạo chậm lại một cách trực tiếp. Với `offerLast`, bên gọi phải phản ứng với `false`; nếu bỏ qua kết quả thì chỉ tạo ra mất công việc âm thầm. Nếu bên gọi chuyển mọi công việc bị từ chối sang một danh sách không giới hạn, áp lực chỉ bị đẩy sang chỗ khác.
+A bounded deque paired with `putLast` directly slows down the producer. With `offerLast`, the caller must react to `false`; ignoring the return value silently drops work. If the caller dumps every rejected job into an unbounded list, the pressure is merely moved somewhere else.
 
-Đoạn minh họa tại biên tiếp nhận công việc:
+Illustrative snippet at a job-admission boundary:
 
 ```java
-// queue, job và reject là các thành phần do ứng dụng cung cấp.
+// queue, job, and reject are application-provided components.
 boolean accepted = queue.offerLast(job, 50, TimeUnit.MILLISECONDS);
 if (!accepted) {
-    reject(job); // Báo rõ chưa được tiếp nhận; không báo thành công.
+    reject(job); // Explicitly report non-admission; do not report success.
 }
 ```
 
-Thời hạn 50 ms ở đây dành cho bước thêm vào deque. Nó không phải thời hạn hoàn thành công việc. Nếu yêu cầu còn có đọc dữ liệu, gọi dịch vụ và chờ kết quả, những bước đó phải cùng nằm trong ngân sách thời gian tổng thể do ứng dụng quản lý.
+The 50 ms timeout here covers the step of inserting into the deque. It is not a completion deadline for the job. If the request also involves reading data, calling services, and awaiting results, all those steps must fit inside the overall time budget managed by the application.
 
-## 4. Minh chứng chạy được: bên tạo chờ khi đủ chỗ
+## 4. Runnable demonstration: producer waits until space opens
 
-Chương trình sau có deque dung lượng 2. Luồng chính điền đủ hai chỗ rồi khởi động một bên tạo đang cố thêm công việc thứ ba. Trước khi luồng chính lấy một phần tử, bên tạo không thể xác nhận đã thêm xong.
+The program below uses a capacity-2 deque. The main thread fills both slots and starts a producer trying to add a third job. Before the main thread takes an element, the producer cannot confirm completion of the add.
 
-Lưu thành `BoundedDequeDemo.java`, dùng Java 17+ và không cần thư viện ngoài:
+Save as `BoundedDequeDemo.java`, using Java 17+ with no external libraries:
 
 ```java
 import java.util.concurrent.BlockingDeque;
@@ -125,14 +125,14 @@ public class BoundedDequeDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac -encoding UTF-8 BoundedDequeDemo.java
 java BoundedDequeDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 slots=0
@@ -144,135 +144,135 @@ queue=[job-2, job-3]
 size=2
 ```
 
-`offer=false` chứng minh phương án thử thêm không chờ đã không tiếp nhận phần tử `rejected`; phần tử đó không xuất hiện trong deque. Bên tạo tiếp theo dùng `putLast` nên giữ nguyên ý định thêm `job-3` và chờ.
+`offer=false` proves the non-waiting insertion attempt did not admit `rejected`; that element never appears in the deque. The producer next uses `putLast`, retaining its intent to insert `job-3` and waiting.
 
-`entering` chỉ báo rằng luồng tạo đã bắt đầu đi đến thao tác thêm, không chứng minh một trạng thái luồng tại đúng thời điểm lấy mẫu. Điều chương trình kiểm tra là chưa có xác nhận thêm xong trong khi hai chỗ vẫn bị chiếm. `CompletableFuture.get` hết thời hạn không hủy thao tác `putLast`; sau khi lấy `job-1`, chính thao tác đó có thể hoàn thành.
+`entering` only signals that the producer thread has started moving toward the add operation, not that it is in a specific thread state at a sampled instant. What the program checks is that no completion confirmation occurred while both slots remained occupied. `CompletableFuture.get` timing out does not cancel `putLast`; after `job-1` is taken, that same operation completes.
 
-Mọi dòng đầu ra đều do luồng chính in. Lần `added.get` thành công diễn ra trước khi xem nội dung deque, và không có luồng nào còn thay đổi deque sau đó, nên danh sách cuối có thứ tự xác định. Khoảng 100 ms chỉ là cửa sổ quan sát, không phải một phép đo chính xác thời gian chờ hay hiệu năng.
+Every output line is printed by the main thread. The successful `added.get` happens before inspecting the deque contents, and no thread mutates the deque afterward, so the final list order is deterministic. The 100 ms interval is solely an observation window, not an accurate measure of wait duration or performance.
 
-## 5. Ước lượng dung lượng từ bộ nhớ, độ trễ và đợt tăng tải
+## 5. Estimating capacity from memory, latency, and load bursts
 
-Không có con số 128, 1.000 hay 10.000 đúng cho mọi hệ thống. Hãy bắt đầu từ các ràng buộc có thể đo được và ghi rõ giả định. Các phép tính dưới đây là mô hình lập kế hoạch đơn giản, không phải bảo đảm độ trễ trong môi trường thật.
+No single number like 128, 1,000, or 10,000 fits every system. Start from measurable constraints and state your assumptions clearly. The calculations below are simple planning models, not latency guarantees in production.
 
-### 5.1. Ràng buộc bộ nhớ
+### 5.1. Memory constraint
 
-Gọi `M` là ngân sách bộ nhớ được dành cho phần công việc đang xếp hàng, `S` là chi phí giữ lại ước lượng trên một phần tử:
+Let `M` be the memory budget allocated for queued work, and `S` be the estimated retained cost per element:
 
 ```text
 C_memory <= floor(M / S)
 ```
 
-`S` cần tính phần dữ liệu mà tham chiếu trong deque làm còn sống, không chỉ kích thước của một tham chiếu. Ngoài dữ liệu công việc còn có nút liên kết và chi phí đối tượng. Khi công việc có kích thước biến động lớn, cần giới hạn kích thước từng công việc hoặc theo dõi tổng byte; giới hạn số phần tử đơn thuần chưa đủ.
+`S` must include the data kept alive by references inside the deque, not merely the size of a single reference. Beyond job data, there is also the linked node and object overhead. When job sizes vary widely, bound individual job sizes or track total bytes; a raw element count limit alone is insufficient.
 
-Ví dụ, nếu dành 4 MiB và ước lượng mỗi công việc giữ 16 KiB dữ liệu, phép chia cho kết quả 256 công việc **trước khi** tính chi phí cấu trúc và phần dự phòng. Không lấy 256 làm một cấu hình chắc chắn an toàn mà chưa đo thực tế; bộ nhớ của luồng xử lý, dữ liệu đang chạy và phần còn lại của JVM cũng cần ngân sách riêng.
+For instance, if you allocate 4 MiB and estimate each job retains 16 KiB of data, division yields 256 jobs **before** accounting for structural overhead and headroom. Do not treat 256 as a guaranteed-safe configuration without measuring; worker thread memory, in-flight data, and the rest of the JVM need their own budgets too.
 
-### 5.2. Ràng buộc thời gian chờ
+### 5.2. Wait-time constraint
 
-Giả sử toàn bộ bên xử lý duy trì được 100 công việc/giây, các công việc có thời gian xử lý tương đối đều và được lấy theo FIFO. Nếu chấp nhận khoảng 0,2 giây nằm trong hàng đợi, một ước lượng thô là:
-
-```text
-số việc đợi ≈ tốc độ xử lý tổng × thời gian chờ cho phép
-            ≈ 100 × 0,2
-            ≈ 20 công việc
-```
-
-Đây chỉ là ước lượng khi dòng xử lý hoạt động ổn định. Nó không bảo đảm p95/p99, không bao gồm thời gian xử lý của chính công việc, và không xử lý đầy đủ tác động của công việc rất chậm, dịch vụ bị treo hay phân bố thời gian phục vụ không đều. Nếu dịch vụ phía sau ngừng phản hồi, ngay cả một hàng đợi rất ngắn cũng có thể chờ lâu.
-
-Dung lượng quá lớn có thể giữ rất nhiều công việc đã không còn cơ hội hoàn thành trong thời hạn của bên gọi. Tăng dung lượng không nhất thiết cải thiện trải nghiệm; đôi khi chỉ biến từ chối sớm thành hết thời gian muộn.
-
-### 5.3. Ràng buộc do đợt tăng tải
-
-Với một khoảng tăng tải tương đối đều, phần tồn đọng tăng thêm được ước lượng:
+Suppose the overall processor sustains 100 jobs/second, jobs have relatively uniform processing times, and they are taken FIFO. If roughly 0.2 seconds spent waiting in the queue is acceptable, a rough estimate is:
 
 ```text
-tồn đọng tăng ≈ max(0, tốc độ đến - tốc độ xử lý) × thời gian tăng tải
+waiting items ≈ total processing rate × allowed wait time
+              ≈ 100 × 0.2
+              ≈ 20 jobs
 ```
 
-Nếu có 200 công việc/giây đến trong 5 giây, bên xử lý chỉ đạt 100 công việc/giây, thì tồn đọng tăng khoảng 500 công việc. Kết quả giả định ban đầu chưa có công việc đang đợi và khả năng xử lý vẫn giữ được mức đó.
+This is only a steady-state estimate. It does not guarantee p95/p99, excludes the job's own processing time, and does not fully capture the impact of very slow jobs, stalled downstream services, or uneven service-time distributions. If a downstream service stops responding, even a very short queue can wait a long time.
 
-Ở ví dụ này, nhận hết đợt tăng tải đòi hỏi bộ đệm khoảng 500 phần tử, trong khi mô hình độ trễ vừa rồi chỉ cho khoảng 20; mô hình bộ nhớ cũng chỉ cho tối đa 256 trước dự phòng. Ba yêu cầu đang không đồng thời thỏa mãn. Không thể giải mâu thuẫn chỉ bằng một giá trị dung lượng.
+Excessive capacity can retain many jobs that no longer have any chance of finishing before the caller's deadline. Increasing capacity does not necessarily improve user experience; sometimes it merely turns early rejections into late timeouts.
 
-Cần chọn thay đổi có ý nghĩa đối với nghiệp vụ: giảm lượng được tiếp nhận, tăng năng lực xử lý nếu nút thắt cho phép, chấp nhận thời gian chờ dài hơn, gộp các cập nhật tương đương, hoặc chuyển sang nơi lưu bền vững nếu công việc thực sự phải được giữ lại. Nơi lưu bền vững vẫn có giới hạn và chính sách quá tải riêng.
+### 5.3. Burst constraint
 
-### 5.4. Kiểm tra cả tải kéo dài
+For a relatively steady burst interval, added backlog is estimated as:
 
-Một bộ đệm hữu hạn giúp hấp thụ chênh lệch ngắn hạn. Nếu lượng được nhận trung bình cứ cao hơn khả năng hoàn thành trong thời gian dài, mọi dung lượng hữu hạn cuối cùng đều đầy. Nếu hai mức trung bình sát nhau, các biến động cũng có thể tạo thời gian chờ lớn; cần khoảng dự phòng năng lực thay vì chỉ so sánh hai con số trung bình.
+```text
+added backlog ≈ max(0, arrival rate - processing rate) × burst duration
+```
 
-Ước lượng hợp lý để khởi đầu là chọn dung lượng nằm trong cả ngân sách bộ nhớ và ngân sách chờ, rồi thử tải để xem các giả định có đúng không. Nhu cầu hấp thụ tăng tải lớn hơn giới hạn đó phải được xử lý bằng chính sách tiếp nhận, không bị giấu đi bằng tăng hàng đợi.
+If 200 jobs/second arrive for 5 seconds while processing reaches only 100 jobs/second, added backlog is about 500 jobs. This assumes no pre-existing backlog and sustained processing throughput throughout.
 
-## 6. Hệ thống phải làm gì khi không tiếp nhận được?
+In this example, absorbing the entire burst requires a buffer of about 500 elements, whereas the latency model gave around 20, and the memory model allowed at most 256 before headroom. All three requirements cannot be satisfied simultaneously. You cannot resolve the conflict with a single capacity value alone.
 
-Chính sách phụ thuộc vào giá trị của công việc và hợp đồng với bên gọi:
+You must make a business-meaningful change: shed/limit admitted load, scale processing capacity if the bottleneck permits, accept longer wait times, coalesce equivalent updates, or move to durable storage if jobs truly must be retained. Durable storage still has its own limits and overload policies.
 
-- **Chờ có giới hạn:** bên tạo được phép chậm lại, nhưng sau một khoảng phải báo chưa tiếp nhận. Phù hợp khi vẫn còn ngân sách thời gian.
-- **Từ chối rõ ràng:** trả trạng thái mà bên gọi hiểu được là công việc chưa được nhận. Không xác nhận thành công trước rồi âm thầm bỏ.
-- **Gộp hoặc thay thế:** chỉ dùng khi nhiều công việc biểu diễn cùng một trạng thái và nghiệp vụ cho phép bỏ trạng thái trung gian. Không áp dụng tùy tiện cho giao dịch hoặc sự kiện phải xử lý từng lần.
-- **Lưu bền vững:** tách yêu cầu giữ việc khỏi bộ nhớ tiến trình, đi kèm quy tắc xác nhận, thử lại và giới hạn dung lượng.
+### 5.4. Check sustained load as well
 
-Việc thử lại cần giới hạn số lần, tổng thời gian và tốc độ. Nếu mọi bên gọi thử lại ngay khi deque đầy, tải mới còn được cộng thêm tải thử lại. Một vòng `while (!queue.offerLast(job)) {}` không phải cách giảm tải: nó tiếp tục tiêu tốn tài nguyên trong khi không có chỗ trống.
+A finite buffer absorbs short-term mismatches. If average accepted arrival rate stays above completion capacity over the long run, any finite capacity eventually fills up. Even when the two averages are close, variance can still produce large wait times; you need capacity headroom rather than comparing only two averages.
 
-Phải phân biệt “được đưa vào deque” và “đã xử lý thành công”. Kết quả `true` từ `offerLast` chỉ xác nhận bước đầu. Nếu tiến trình dừng sau khi nhận vào bộ nhớ, `BlockingDeque` tự nó không bảo đảm phục hồi công việc.
+A sensible starting estimate picks a capacity within both the memory budget and wait budget, then load-tests to verify the assumptions. Any need to absorb bursts larger than that limit should be handled via admission policy, not hidden by growing the queue.
 
-## 7. Các bẫy riêng của hàng đợi hai đầu
+## 6. What should the system do when unable to admit?
 
-### Chỗ trống không được đặt trước bằng một lần kiểm tra
+Policy depends on the value of the work and the contract with the caller:
 
-Không viết quy tắc tiếp nhận như sau rồi coi đó là nguyên tử:
+- **Bounded wait:** the producer is allowed to slow down, but after a budget must report non-admission. Suitable when time budget remains.
+- **Explicit rejection:** return a status the caller understands as "job was not accepted." Never acknowledge success first and drop silently later.
+- **Coalesce or replace:** use only when multiple jobs represent the same state and business logic allows skipping intermediate states. Never apply indiscriminately to transactions or events that must each be processed once.
+- **Durable persistence:** decouple job retention from process memory, accompanied by acknowledgment, retry, and storage capacity rules.
+
+Retries must bound attempts, total duration, and rate. If every caller retries immediately when the deque is full, retry traffic compounds new incoming load. A `while (!queue.offerLast(job)) {}` loop is not load shedding: it keeps consuming resources while no space exists.
+
+Distinguish "inserted into the deque" from "processed successfully." A `true` return from `offerLast` only confirms the first step. If the process stops after admitting an item to memory, `BlockingDeque` by itself does not guarantee job recovery.
+
+## 7. Pitfalls specific to double-ended queues
+
+### Free space is not reserved by a prior check
+
+Do not write an admission rule like the following and treat it as atomic:
 
 ```java
-// Minh họa cách kiểm tra sai khi có nhiều bên tạo.
+// Illustrative incorrect check when multiple producers exist.
 if (queue.remainingCapacity() > 0) {
     queue.addLast(job);
 }
 ```
 
-Một bên tạo khác có thể dùng hết chỗ sau lần kiểm tra. Cách ra quyết định trực tiếp là gọi `offerLast` và dựa trên kết quả của chính thao tác thêm. `size()` và `remainingCapacity()` có ích để quan sát, không phải giấy giữ chỗ cho lần gọi kế tiếp.
+Another producer can consume the free slot after the check. The direct way to decide is to call `offerLast` and act on the result of the insertion itself. `size()` and `remainingCapacity()` are useful for observation, not reservations for the next call.
 
-### Đưa lại vào đầu có thể chiếm đường của công việc khác
+### Re-inserting at the front can starve other work
 
-`putFirst` không có sức chứa riêng cho công việc ưu tiên hoặc thử lại. Nếu deque đã đầy, việc đưa lại vào đầu cũng phải đối mặt với giới hạn đó. Đưa liên tục công việc thử lại lên đầu còn có thể làm công việc cũ ở cuối chờ rất lâu.
+`putFirst` does not have a separate capacity pool for priority or retry jobs. When the deque is full, front insertion faces the same bound. Continuously pushing retried items to the front can also make older items at the back wait indefinitely.
 
-Đặc biệt, nếu mọi luồng xử lý đều đang cố `putFirst` công việc thất bại vào một deque đầy, có thể không còn luồng nào thực hiện thao tác lấy để tạo chỗ trống. Chính sách thử lại phải tránh tình huống tất cả bên xử lý tự trở thành bên tạo đang bị chặn.
+In particular, if every worker thread tries to `putFirst` failed jobs back into a full deque, no thread may remain to take items and free space. Retry policies must avoid turning all consumers into blocked producers.
 
-### Không giả định giới hạn deque là giới hạn executor
+### Do not assume deque capacity is the executor bound
 
-Nếu đưa `LinkedBlockingDeque` vào `ThreadPoolExecutor`, việc có một cấu trúc hỗ trợ `put` không khiến `execute` tự chờ bằng `put`. Executor có quy tắc tạo luồng, xếp hàng và từ chối riêng; khi đã đạt giới hạn số luồng và hàng đợi, tác vụ có thể bị từ chối. Cần đọc cả cấu hình executor và chính sách từ chối. [Quy tắc hàng đợi của ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
+If you pass a `LinkedBlockingDeque` to a `ThreadPoolExecutor`, having a structure that supports `put` does not make `execute` wait via `put`. The executor has its own thread-creation, queueing, and rejection rules; once thread count and queue limits are reached, tasks can be rejected. Read both executor configuration and rejection policy. [ThreadPoolExecutor queueing rules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)
 
-### Không chặn đường duy nhất có thể làm hệ thống tiến triển
+### Do not block the only path that can make progress
 
-Không để bên tạo giữ khóa mà bên xử lý cần rồi chờ `putLast`. Tương tự, nếu bên tạo và bên xử lý chỉ có chung một luồng thực thi, bên tạo bị chặn có thể khiến bên xử lý không bao giờ được chạy để giải phóng chỗ.
+Never let a producer hold a lock needed by the processor and then wait in `putLast`. Similarly, if producer and processor share a single execution thread, a blocked producer can prevent the processor from ever running to free space.
 
-Với luồng sự kiện hoặc luồng tiếp nhận có yêu cầu phản hồi nhanh, chờ vô hạn còn có thể làm nghẽn nhiều yêu cầu khác. Hãy chọn `offer`/thời hạn hoặc một điểm tiếp nhận khác phù hợp với mô hình chạy của ứng dụng.
+For event loops or fast-response ingress threads, waiting indefinitely can also stall many unrelated requests. Choose `offer`/timeouts or a different ingestion boundary suited to the application's execution model.
 
-### Hữu hạn không có nghĩa số luồng bị chặn cũng hữu hạn
+### Bounded queue does not mean bounded blocked threads
 
-Mỗi luồng tạo bị chặn có thể còn giữ công việc và dữ liệu liên quan ở ngoài deque. Cho phép vô số bên tạo cùng chờ có thể làm bộ nhớ tăng dù `size()` không vượt dung lượng. Phải xem xét cả giới hạn đồng thời của đầu vào và các bộ đệm trước deque.
+Each blocked producer thread can still retain jobs and associated payloads outside the deque. Allowing an unbounded number of producers to wait concurrently can grow memory usage even when `size()` stays within capacity. You must also bound input concurrency and upstream buffers before the deque.
 
-## 8. Đo gì để điều chỉnh cấu hình?
+## 8. What to measure to tune configuration?
 
-Đừng tăng dung lượng chỉ vì thấy deque đầy một lần. Hãy quan sát theo thời gian:
+Do not increase capacity just because you saw the deque full once. Observe over time:
 
-| Dữ liệu cần đo | Câu hỏi nó giúp trả lời |
+| Metric to measure | Question it helps answer |
 | --- | --- |
-| Mức chiếm dụng và thời gian liên tục ở gần đầy | Đây là đợt tăng tải ngắn hay quá tải kéo dài? |
-| Tốc độ đến, được tiếp nhận, hoàn thành và thử lại | Công việc tích tụ ở đâu, thử lại có khuếch đại tải không? |
-| Số lần `offer` trả `false`, số lần hết thời gian | Chính sách từ chối đang tác động đến bao nhiêu công việc? |
-| Thời gian chờ của bên tạo và thời gian nằm trong deque | Áp lực đang truyền về đâu, độ trễ có vượt ngân sách không? |
-| Công việc đang xử lý và tài nguyên phía sau | Nút thắt có thực sự nằm ở số luồng xử lý không? |
-| Bộ nhớ giữ lại, kích thước công việc, thời gian GC | Giới hạn số phần tử có thực sự giữ được ngân sách bộ nhớ? |
+| Occupancy and continuous time near full | Is this a short burst or sustained overload? |
+| Arrival, admission, completion, and retry rates | Where is work piling up, and are retries amplifying load? |
+| Count of `offer` returning `false`, count of timeouts | How much work is the rejection policy affecting? |
+| Producer wait time and time spent in deque | Where is pressure propagating, and is latency exceeding budget? |
+| In-flight work and downstream resources | Is the bottleneck actually the worker thread count? |
+| Retained memory, job size, GC time | Is the element limit actually keeping memory within budget? |
 
-Đo thời gian nằm trong deque bằng thời điểm tiếp nhận và thời điểm bắt đầu xử lý. Chọn rõ điểm bắt đầu đo: nếu ghi thời điểm trước một lần `put` có thể bị chặn, phép đo sau đó sẽ bao gồm cả thời gian chờ được thêm, chứ không chỉ thời gian nằm trong deque.
+Measure time spent in the deque using admission timestamp and processing-start timestamp. Choose the start point carefully: if you record the timestamp before a potentially blocking `put`, the measurement will include insertion wait time rather than only residence time inside the deque.
 
-Thử tải nên có ít nhất ba tình huống: tải bình thường, đợt tăng tải ngắn và bên xử lý chậm/ngừng tiến triển. Kiểm tra cả khi dừng hệ thống: bên tạo đang chờ có thoát được không, công việc đã nhận được quản lý ra sao, kết quả báo cho bên gọi có chính xác không.
+Load tests should cover at least three scenarios: normal load, short burst, and slow/stalled processor. Also test system shutdown: can waiting producers exit, how is admitted work managed, and are statuses reported accurately to callers?
 
-## 9. Bài tập quyết định
+## 9. Decision exercise
 
-Một hệ thống xử lý đều 50 công việc/giây. Mỗi công việc giữ khoảng 8 KiB dữ liệu. Ngân sách dữ liệu đang xếp hàng là 1 MiB, ngân sách chờ ước lượng là 0,1 giây. Một đợt đầu vào 100 công việc/giây kéo dài 2 giây.
+A system steadily processes 50 jobs/second. Each job retains roughly 8 KiB of data. The queued-data memory budget is 1 MiB, and the estimated wait budget is 0.1 seconds. An input burst of 100 jobs/second lasts 2 seconds.
 
-1. Giới hạn theo dữ liệu là bao nhiêu trước khi tính chi phí cấu trúc? `1.024 KiB / 8 KiB = 128` phần tử.
-2. Ước lượng theo ngân sách chờ là bao nhiêu? `50 × 0,1 = 5` phần tử, với các giả định ổn định đã nêu.
-3. Tồn đọng tăng trong đợt tải là bao nhiêu? `(100 - 50) × 2 = 100` phần tử.
-4. Chọn dung lượng 100 có tự đáp ứng cả ba yêu cầu không? Không: nó không phù hợp ngân sách chờ thô 5 phần tử, dù vẫn dưới giới hạn dữ liệu chưa tính dự phòng.
-5. Nếu giữ mục tiêu chờ ngắn, ứng dụng phải làm gì? Quyết định tiếp nhận có giới hạn và phản hồi khi không nhận được, hoặc thay đổi năng lực/chính sách nghiệp vụ; không chỉ mở rộng deque.
+1. What is the data-based limit before structural overhead? `1,024 KiB / 8 KiB = 128` elements.
+2. What is the wait-budget estimate? `50 × 0.1 = 5` elements, under the stated steady-state assumptions.
+3. How much backlog accumulates during the burst? `(100 - 50) × 2 = 100` elements.
+4. Does choosing a capacity of 100 satisfy all three constraints by itself? No: it violates the rough 5-element wait budget, even though it stays below the data limit before headroom.
+5. If keeping the short wait target, what must the application do? Make bounded admission decisions and report non-admission, or change capacity/business policy; do not merely enlarge the deque.
 
-Điểm cần nhớ khi thiết kế là ghép **một dung lượng có căn cứ** với **một chính sách quá tải rõ ràng**, rồi kiểm chứng cả hai bằng dữ liệu thực tế.
+The key design takeaway is pairing **a justified capacity** with **an explicit overload policy**, then verifying both with real measurements.

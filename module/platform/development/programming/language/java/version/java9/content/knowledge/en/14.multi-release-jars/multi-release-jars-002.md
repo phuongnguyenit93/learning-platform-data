@@ -1,22 +1,22 @@
-# Manifest Multi-Release và `META-INF/versions`
+# The Multi-Release Manifest Attribute and `META-INF/versions`
 
-## Mục tiêu
+## Objective
 
-Multi-Release JAR (MR-JAR) cho phép một thư viện phát hành **một file JAR duy nhất** nhưng chứa các phiên bản class hoặc resource khác nhau cho các phiên bản Java khác nhau. JVM chọn nội dung phù hợp với phiên bản runtime đang chạy; các runtime cũ vẫn dùng nội dung nền ở gốc JAR.
+A Multi-Release JAR (MR-JAR) allows a library to distribute **a single JAR file** that contains different versions of classes or resources for different Java versions. The JVM selects content matching the running runtime version; older runtimes continue using the base content at the JAR root.
 
-Cơ chế này hữu ích khi thư viện cần tận dụng API mới ở JDK mới, tối ưu một phần triển khai hoặc cung cấp resource phù hợp theo phiên bản, đồng thời vẫn duy trì một artifact dùng được trên nhiều thế hệ Java.
+This mechanism is useful when a library needs to take advantage of new APIs in newer JDKs, optimize an implementation, or provide version-specific resources while maintaining a single artifact usable across multiple Java generations.
 
-Để JVM coi JAR là multi-release, manifest phải có thuộc tính ở main section:
+For the JVM to treat a JAR as multi-release, the manifest must contain the following attribute in the main section:
 
 ```text
 Multi-Release: true
 ```
 
-Các nội dung thay thế được đặt dưới `META-INF/versions/<N>/`, trong đó `N` là số phiên bản Java dạng số nguyên từ 9 trở lên. Ví dụ `META-INF/versions/17/` chứa nội dung dành cho Java 17 trở lên.
+Alternative content is placed under `META-INF/versions/<N>/`, where `N` is an integer Java version number of 9 or higher. For example, `META-INF/versions/17/` holds content for Java 17 and later.
 
-## 1. Cấu trúc của một Multi-Release JAR
+## 1. Structure of a Multi-Release JAR
 
-Giả sử thư viện có lớp `com.example.mr.FeatureMessage` và resource `com/example/mr/build-info.txt`. JAR có thể được tổ chức như sau:
+Suppose a library has a class `com.example.mr.FeatureMessage` and a resource `com/example/mr/build-info.txt`. The JAR can be organized as follows:
 
 ```text
 feature-mr.jar
@@ -40,20 +40,20 @@ feature-mr.jar
     └── build-info.txt
 ```
 
-Thư mục gốc chứa **bản nền**. Các thư mục con của `META-INF/versions` chứa những mục thay thế có cùng đường dẫn logic với mục nền. Ví dụ:
+The root directory holds the **base version**. Subdirectories of `META-INF/versions` hold alternative entries with the same logical path as the base entries. For example:
 
-| Nội dung logic | Bản nền | Bản thay thế Java 17 |
+| Logical content | Base version | Java 17 alternative |
 |---|---|---|
 | Class | `com/example/mr/FeatureMessage.class` | `META-INF/versions/17/com/example/mr/FeatureMessage.class` |
 | Resource | `com/example/mr/build-info.txt` | `META-INF/versions/17/com/example/mr/build-info.txt` |
 
-Phần sau `<N>/` là đường dẫn tương đối bên trong JAR. Không lặp lại `META-INF/versions` trong đường dẫn logic.
+The portion after `<N>/` is the relative path inside the JAR. Do not repeat `META-INF/versions` in the logical path.
 
-## 2. Vai trò của thuộc tính Multi-Release
+## 2. Role of the Multi-Release Attribute
 
-JVM chỉ áp dụng quy tắc chọn phiên bản cho JAR có thuộc tính `Multi-Release: true` trong main section của manifest. Nếu thuộc tính không có hoặc không được đặt thành `true`, các thư mục `META-INF/versions` không được dùng làm nội dung thay thế; ứng dụng nhận bản nền ở gốc JAR.
+The JVM applies version-selection rules only to JARs that have `Multi-Release: true` in the main section of the manifest. If the attribute is absent or not set to `true`, `META-INF/versions` directories are not used as alternative content; the application receives the base version at the JAR root.
 
-Manifest tối thiểu:
+Minimal manifest:
 
 ```text
 Manifest-Version: 1.0
@@ -61,37 +61,37 @@ Multi-Release: true
 
 ```
 
-Đây là thuộc tính của manifest, không phải một file cấu hình riêng. Nó phải nằm trong main section, trước dòng trống phân cách các named section. Khi dùng `jar --release N`, JDK jar tool cũng có thể thiết lập thuộc tính multi-release cho artifact; vẫn nên kiểm tra manifest cuối cùng.
+This is a manifest attribute, not a separate configuration file. It must be in the main section, before any blank line separating named sections. When using `jar --release N`, the JDK `jar` tool can also set the multi-release attribute on the artifact; you should still inspect the final manifest.
 
-## 3. JVM chọn phiên bản nào?
+## 3. Which Version Does the JVM Select?
 
-Khi tìm class hoặc resource trong MR-JAR, runtime chọn mục có phiên bản cao nhất **không vượt quá phiên bản Java đang chạy**. Nếu không có mục thay thế phù hợp, runtime dùng bản nền.
+When looking up a class or resource in an MR-JAR, the runtime selects the entry with the highest version **not exceeding the running Java version**. If no matching alternative entry exists, the runtime uses the base version.
 
-Ví dụ JAR có các bản nền, 9, 17 và 21:
+Example for a JAR containing base, 9, 17, and 21 versions:
 
-| Runtime | Nội dung được chọn | Lý do |
+| Runtime | Selected content | Reason |
 |---|---|---|
-| Java 8 | Bản nền ở gốc JAR | Java 8 không áp dụng cơ chế multi-release |
-| Java 11 | `META-INF/versions/9/` | 9 là phiên bản cao nhất không vượt quá 11 |
-| Java 17 | `META-INF/versions/17/` | Có bản khớp runtime |
-| Java 20 | `META-INF/versions/17/` | 21 lớn hơn runtime nên không được chọn |
-| Java 21 hoặc 24 | `META-INF/versions/21/` | 21 là bản cao nhất không vượt runtime |
+| Java 8 | Base version at the JAR root | Java 8 does not apply the multi-release mechanism |
+| Java 11 | `META-INF/versions/9/` | 9 is the highest version not exceeding 11 |
+| Java 17 | `META-INF/versions/17/` | Exact runtime match exists |
+| Java 20 | `META-INF/versions/17/` | 21 exceeds the runtime and is not selected |
+| Java 21 or 24 | `META-INF/versions/21/` | 21 is the highest version not exceeding the runtime |
 
-Nếu một resource không có trong thư mục phiên bản được chọn, việc tìm kiếm tiếp tục theo các phiên bản thấp hơn phù hợp rồi đến bản nền. Vì vậy không cần lặp lại mọi resource trong tất cả thư mục version; chỉ thêm mục thực sự cần thay đổi.
+If a resource is not present in the selected version directory, lookup continues through lower applicable versions and then to the base version. Therefore, you do not need to duplicate every resource in all version directories; only add entries that actually need to change.
 
-Quy tắc này áp dụng cho cả class và resource. Khi mã gọi `FeatureMessage.class.getResourceAsStream("build-info.txt")`, resource tương ứng trong MR-JAR cũng được chọn theo runtime version.
+This rule applies to both classes and resources. When code calls `FeatureMessage.class.getResourceAsStream("build-info.txt")`, the corresponding resource in the MR-JAR is also selected according to the runtime version.
 
-## 4. Giữ bản nền tương thích và thay thế có kiểm soát
+## 4. Keeping the Base Compatible and Overriding Safely
 
-Thiết kế thường gặp là:
+A common design is:
 
-- Bản nền được biên dịch với mức Java thấp nhất mà thư viện cần hỗ trợ.
-- Bản thay thế trong `META-INF/versions/9`, `/17`, `/21` được biên dịch bằng `javac --release` tương ứng.
-- Các lớp thay thế giữ cùng tên nhị phân và tương thích với mã gọi đã biên dịch dựa trên bản nền.
+- The base version is compiled at the lowest Java level the library needs to support.
+- Alternatives in `META-INF/versions/9`, `/17`, `/21` are compiled with the corresponding `javac --release`.
+- Alternative classes keep the same binary name and remain compatible with callers compiled against the base version.
 
-`--release N` kiểm soát cả mức bytecode và tập API nền tảng được phép dùng khi biên dịch. Chỉ dùng `-source` hoặc `-target` không đủ để ngăn mã vô tình tham chiếu API chỉ có ở JDK mới.
+`--release N` controls both the bytecode level and the platform API set allowed during compilation. Using only `-source` or `-target` is not enough to prevent code from accidentally referencing APIs available only in newer JDKs.
 
-Ví dụ bản nền dùng Java 8:
+Example base version for Java 8:
 
 ```java
 package com.example.mr;
@@ -105,7 +105,7 @@ public final class FeatureMessage {
 }
 ```
 
-Bản thay thế Java 17 có cùng package, tên class và chữ ký public:
+Java 17 alternative with the same package, class name, and public signature:
 
 ```java
 package com.example.mr;
@@ -119,13 +119,13 @@ public final class FeatureMessage {
 }
 ```
 
-Mã gọi được biên dịch dựa trên bản nền. Khi chạy trên Java 17+, JVM chọn class thay thế. Giữ API tương thích là quan trọng: nếu bản thay thế xóa method hoặc đổi chữ ký mà mã gọi cần, có thể phát sinh lỗi liên kết như `NoSuchMethodError` hoặc `NoSuchFieldError`.
+Calling code is compiled against the base version. When running on Java 17+, the JVM selects the alternative class. Keeping the API compatible is critical: if the alternative removes a method or changes a signature that callers depend on, linkage errors such as `NoSuchMethodError` or `NoSuchFieldError` can occur.
 
-## 5. Tạo MR-JAR bằng JDK jar tool
+## 5. Creating an MR-JAR with the JDK `jar` Tool
 
-Ví dụ đầy đủ dưới đây tạo một JAR có bản nền Java 8 và các bản thay thế Java 9, 17, 21. Mỗi bản cung cấp cùng API nhưng trả về thông báo khác nhau; resource `build-info.txt` cũng được thay thế theo phiên bản.
+The complete example below creates a JAR with a Java 8 base version and alternatives for Java 9, 17, and 21. Each version provides the same API while returning a different message; the `build-info.txt` resource is also overridden per version.
 
-Cấu trúc source:
+Source structure:
 
 ```text
 project/
@@ -143,7 +143,7 @@ project/
 └── manifest.mf
 ```
 
-**Bản nền — `src/base/com/example/mr/FeatureMessage.java`**
+**Base version — `src/base/com/example/mr/FeatureMessage.java`**
 
 ```java
 package com.example.mr;
@@ -157,7 +157,7 @@ public final class FeatureMessage {
 }
 ```
 
-**Bản thay thế — ví dụ `src/v17/com/example/mr/FeatureMessage.java`**
+**Alternative version — e.g. `src/v17/com/example/mr/FeatureMessage.java`**
 
 ```java
 package com.example.mr;
@@ -171,9 +171,9 @@ public final class FeatureMessage {
 }
 ```
 
-Ở các source root `v9` và `v21`, giữ nguyên tên package, class và chữ ký method, thay nội dung trả về lần lượt thành `version 9 implementation` và `version 21 implementation`.
+In the `v9` and `v21` source roots, keep the same package name, class name, and method signature, changing the return value to `version 9 implementation` and `version 21 implementation`, respectively.
 
-Resource ở mỗi source root cũng có nội dung tương ứng:
+The resource in each source root has corresponding content:
 
 ```text
 base:  base resource
@@ -182,7 +182,7 @@ v17:   version 17 resource
 v21:   version 21 resource
 ```
 
-**Ứng dụng kiểm tra — `src/app/com/example/mr/Main.java`**
+**Test application — `src/app/com/example/mr/Main.java`**
 
 ```java
 package com.example.mr;
@@ -215,15 +215,15 @@ public class Main {
 }
 ```
 
-### Biên dịch trên Windows PowerShell
+### Compiling on Windows PowerShell
 
-Chạy từ thư mục `project`. Tạo các thư mục output:
+Run from the `project` directory. Create the output directories:
 
 ```powershell
 New-Item -ItemType Directory -Force build/base, build/v9, build/v17, build/v21, build/app
 ```
 
-Biên dịch bản nền và từng bản thay thế:
+Compile the base version and each alternative:
 
 ```powershell
 javac --release 8 -Xlint:-options -d build/base src/base/com/example/mr/FeatureMessage.java
@@ -232,9 +232,9 @@ javac --release 17 -d build/v17 src/v17/com/example/mr/FeatureMessage.java
 javac --release 21 -d build/v21 src/v21/com/example/mr/FeatureMessage.java
 ```
 
-`-Xlint:-options` chỉ tắt cảnh báo tùy chọn `--release 8` đã cũ trên compiler mới; nó không thay đổi mức tương thích Java 8 của bytecode nền.
+`-Xlint:-options` merely suppresses the warning that `--release 8` is obsolete on newer compilers; it does not change the Java 8 compatibility level of the base bytecode.
 
-Sao chép resource vào đúng package path trong từng output:
+Copy the resources into the matching package path of each output directory:
 
 ```powershell
 Copy-Item src/base/com/example/mr/build-info.txt build/base/com/example/mr/
@@ -243,13 +243,13 @@ Copy-Item src/v17/com/example/mr/build-info.txt build/v17/com/example/mr/
 Copy-Item src/v21/com/example/mr/build-info.txt build/v21/com/example/mr/
 ```
 
-Biên dịch ứng dụng kiểm tra dựa trên bản nền:
+Compile the test application against the base version:
 
 ```powershell
 javac --release 17 -cp build/base -d build/app src/app/com/example/mr/Main.java
 ```
 
-Tạo file `manifest.mf` với nội dung:
+Create `manifest.mf` with the content:
 
 ```text
 Manifest-Version: 1.0
@@ -257,17 +257,17 @@ Multi-Release: true
 
 ```
 
-Đóng gói các bản vào một JAR:
+Package all versions into one JAR:
 
 ```powershell
 jar --create --file build/feature-mr.jar --manifest manifest.mf -C build/base . --release 9 -C build/v9 . --release 17 -C build/v17 . --release 21 -C build/v21 .
 ```
 
-`-C build/base .` đưa bản nền vào gốc JAR. Mỗi cặp `--release N -C build/vN .` đưa nội dung tương ứng vào `META-INF/versions/N/`. Không tự tạo thư mục `META-INF/versions` rồi đặt thêm một tầng `META-INF/versions` bên trong; `jar --release` đã tạo đúng cấu trúc.
+`-C build/base .` places the base version at the JAR root. Each `--release N -C build/vN .` pair places the corresponding content under `META-INF/versions/N/`. Do not manually create a `META-INF/versions` directory and nest another `META-INF/versions` layer inside it; `jar --release` already creates the proper layout.
 
-### Lệnh tương đương trên Linux hoặc macOS
+### Equivalent commands on Linux or macOS
 
-Dùng `mkdir -p build/base build/v9 build/v17 build/v21 build/app` để tạo thư mục. Các lệnh `javac` và `jar` giống PowerShell. Lệnh sao chép resource:
+Use `mkdir -p build/base build/v9 build/v17 build/v21 build/app` to create the directories. The `javac` and `jar` commands are identical to PowerShell. Resource copy commands:
 
 ```bash
 cp src/base/com/example/mr/build-info.txt build/base/com/example/mr/
@@ -276,15 +276,15 @@ cp src/v17/com/example/mr/build-info.txt build/v17/com/example/mr/
 cp src/v21/com/example/mr/build-info.txt build/v21/com/example/mr/
 ```
 
-## 6. Kiểm tra cấu trúc và manifest
+## 6. Inspecting Structure and Manifest
 
-Liệt kê nội dung JAR:
+List the JAR contents:
 
 ```powershell
 jar --list --file build/feature-mr.jar
 ```
 
-Kiểm tra các mục quan trọng:
+Verify the key entries:
 
 ```text
 META-INF/MANIFEST.MF
@@ -296,19 +296,19 @@ META-INF/versions/21/com/example/mr/FeatureMessage.class
 META-INF/versions/21/com/example/mr/build-info.txt
 ```
 
-Xem lại manifest bằng `jar` hoặc `JarFile` và xác nhận `Multi-Release: true`. Có thể yêu cầu jar tool kiểm tra tính nhất quán của MR-JAR:
+Inspect the manifest using `jar` or `JarFile` and confirm `Multi-Release: true`. You can ask the `jar` tool to validate the consistency of the MR-JAR:
 
 ```powershell
 jar --validate --file build/feature-mr.jar
 ```
 
-Trên JDK 24.0.2, lệnh validation của JAR ví dụ kết thúc với exit code `0` và không in lỗi.
+On JDK 24.0.2, validation of the example JAR completes with exit code `0` and prints no errors.
 
-Với JAR có module descriptor, kiểm tra thêm thông tin module bằng `jar --describe-module --file <jar-file>`. Multi-release chỉ điều khiển việc chọn nội dung theo phiên bản; nó không thay thế việc thiết kế module descriptor, `requires`, `exports` hoặc `opens` đúng.
+For a JAR with a module descriptor, also inspect module information with `jar --describe-module --file <jar-file>`. Multi-release only governs version-based content selection; it does not replace properly designing the module descriptor, `requires`, `exports`, or `opens`.
 
-## 7. Chạy và quan sát lựa chọn phiên bản
+## 7. Running and Observing Version Selection
 
-Chạy ứng dụng trên JDK 24.0.2. Windows dùng dấu `;` để phân tách class path:
+Run the application on JDK 24.0.2. Windows uses `;` as the classpath separator:
 
 ```powershell
 java -cp "build/app;build/feature-mr.jar" com.example.mr.Main build/feature-mr.jar
@@ -322,24 +322,24 @@ resource=version 21 resource
 multiRelease=true
 ```
 
-JDK 24 chọn bản 21 vì đây là thư mục version cao nhất không vượt quá runtime.
+JDK 24 selects version 21 because it is the highest version directory not exceeding the runtime.
 
-Trên Linux hoặc macOS, class path dùng dấu `:`:
+On Linux or macOS, the classpath uses `:`:
 
 ```bash
 java -cp "build/app:build/feature-mr.jar" com.example.mr.Main build/feature-mr.jar
 ```
 
-### Kiểm tra các mức phiên bản khác nhau
+### Testing different version levels
 
-Để kiểm tra lựa chọn mà không cần cài nhiều JDK, có thể dùng thuộc tính hệ thống `jdk.util.jar.version` làm override trong môi trường thử nghiệm:
+To test selection without installing multiple JDKs, you can use the system property `jdk.util.jar.version` as an override in a test environment:
 
 ```powershell
 java '-Djdk.util.jar.version=17' -cp "build/app;build/feature-mr.jar" com.example.mr.Main
 java '-Djdk.util.jar.version=8' -cp "build/app;build/feature-mr.jar" com.example.mr.Main
 ```
 
-Kết quả quan sát trên JDK 24.0.2:
+Observed output on JDK 24.0.2:
 
 ```text
 jdk.util.jar.version=17:
@@ -351,13 +351,13 @@ base implementation
 resource=base resource
 ```
 
-Override này hữu ích cho kiểm thử chọn nội dung của JAR. Khi triển khai thông thường, để runtime tự dùng phiên bản Java thực tế; không đặt thuộc tính này như một cách thay thế việc kiểm thử trên JDK mục tiêu.
+This override is useful for testing JAR content selection. In normal deployment, let the runtime use its actual Java version; do not set this property as a substitute for testing on target JDKs.
 
-## 8. Vì sao manifest bắt buộc?
+## 8. Why Is the Manifest Required?
 
-Một JAR có thể chứa các đường dẫn `META-INF/versions/17/...` nhưng nếu manifest không có `Multi-Release: true`, JVM không coi chúng là bản thay thế. Runtime tiếp tục dùng class/resource ở gốc JAR.
+A JAR can contain `META-INF/versions/17/...` paths, yet if the manifest lacks `Multi-Release: true`, the JVM will not treat them as alternatives. The runtime continues using the classes and resources at the JAR root.
 
-Đã kiểm tra trường hợp này bằng cách tạo một JAR có đủ thư mục `META-INF/versions/9`, `/17`, `/21` nhưng không có thuộc tính manifest. Kết quả trên JDK 24.0.2:
+This was verified by creating a JAR with `META-INF/versions/9`, `/17`, and `/21` directories present but without the manifest attribute. Result on JDK 24.0.2:
 
 ```text
 base implementation
@@ -365,62 +365,62 @@ resource=base resource
 multiRelease=null
 ```
 
-Vì vậy, khi ứng dụng chỉ chạy bản nền dù JAR có các thư mục version, hãy kiểm tra manifest trước khi kiểm tra code.
+Therefore, when an application only runs the base version despite the JAR containing version directories, check the manifest before debugging code.
 
-## 9. Resource cũng được version hóa
+## 9. Resources Are Also Versioned
 
-Multi-release không chỉ dành cho `.class`. Các resource có thể được thay thế theo cùng quy tắc:
+Multi-release is not only for `.class` files. Resources can be overridden under the same rules:
 
 ```text
 com/example/mr/build-info.txt
 META-INF/versions/17/com/example/mr/build-info.txt
 ```
 
-Khi truy cập resource qua API chuẩn như `Class.getResourceAsStream()` hoặc `ClassLoader.getResourceAsStream()`, runtime áp dụng quy tắc multi-release cho JAR. Ví dụ trong bài dùng `FeatureMessage.class.getResourceAsStream("build-info.txt")` nên resource được chọn cùng phiên bản với lớp.
+When accessing a resource via standard APIs such as `Class.getResourceAsStream()` or `ClassLoader.getResourceAsStream()`, the runtime applies multi-release rules to the JAR. In this example, `FeatureMessage.class.getResourceAsStream("build-info.txt")` is used, so the resource is selected at the same version as the class.
 
-Nếu dùng API ZIP/JAR mức thấp để đọc entry vật lý, cần chú ý chế độ phiên bản của `JarFile`. Đừng giả định mọi API đọc ZIP đều tự áp dụng cùng quy tắc như class loader.
+If using low-level ZIP/JAR APIs to read physical entries, pay attention to the version mode of `JarFile`. Do not assume every ZIP-reading API automatically applies the same rules as the class loader.
 
-## 10. Quy tắc tương thích khi thiết kế
+## 10. Compatibility Rules When Designing
 
-- **Giữ bản nền đầy đủ:** mọi class/resource cần cho runtime cũ phải có ở gốc JAR.
-- **Giữ tên và chữ ký API ổn định:** class thay thế phải tương thích với mã đã biên dịch dựa trên bản nền.
-- **Biên dịch đúng release:** dùng `javac --release N` cho từng source root để không tham chiếu nhầm API của JDK mới hơn.
-- **Chỉ thêm bản thay thế khi có lợi:** không cần lặp lại mọi class/resource ở mọi version directory.
-- **Dùng số version hợp lệ:** thư mục version phải dùng số nguyên từ 9 trở lên, như `9`, `17`, `21`; không dùng `1.9`, `17-ea` hoặc `8`.
-- **Kiểm tra manifest cuối cùng:** thuộc tính `Multi-Release: true` phải có trong main section.
-- **Kiểm tra nội dung đóng gói:** dùng `jar --list` để chắc rằng đường dẫn trong `META-INF/versions/N` đúng và không bị lồng thêm thư mục.
-- **Kiểm thử cả fallback và override:** chạy bản nền, ít nhất một runtime versioned và runtime mới nhất dự kiến hỗ trợ.
-- **Ký sau khi đóng gói:** nếu phát hành JAR có chữ ký, hoàn tất mọi thay đổi rồi mới ký; sửa JAR sau khi ký sẽ làm chữ ký không còn hợp lệ.
+- **Keep the base version complete:** every class and resource needed by older runtimes must exist at the JAR root.
+- **Keep API names and signatures stable:** alternative classes must be compatible with code compiled against the base version.
+- **Compile with the right release:** use `javac --release N` for each source root so it does not accidentally reference APIs from a newer JDK.
+- **Add alternatives only where beneficial:** there is no need to duplicate every class and resource in every version directory.
+- **Use valid version numbers:** version directories must use integer numbers of 9 or higher, such as `9`, `17`, `21`; do not use `1.9`, `17-ea`, or `8`.
+- **Inspect the final manifest:** `Multi-Release: true` must appear in the main section.
+- **Inspect packaged contents:** use `jar --list` to verify paths inside `META-INF/versions/N` are correct and not nested with extra directories.
+- **Test both fallback and overrides:** run the base version, at least one versioned runtime, and the newest expected runtime.
+- **Sign after packaging:** if releasing a signed JAR, finish all modifications before signing; modifying the JAR after signing invalidates the signature.
 
-## 11. Lỗi thường gặp
+## 11. Common Errors
 
-- **Runtime luôn dùng bản nền:** kiểm tra `Multi-Release: true`, vị trí `META-INF/versions/N` và tên đường dẫn sau `<N>/`.
-- **Runtime chọn sai version:** nhớ rằng JVM chọn version cao nhất không vượt runtime; thư mục version cao hơn runtime sẽ bị bỏ qua.
-- **Class mới gây lỗi trên runtime cũ:** kiểm tra bản nền có bytecode/API tương thích và không vô tình đặt class chỉ hỗ trợ JDK mới ở gốc.
-- **`NoSuchMethodError` hoặc `NoSuchFieldError`:** bản thay thế đã thay đổi chữ ký mà mã gọi phụ thuộc; giữ binary API tương thích.
-- **Resource không thay đổi:** đặt resource vào cùng đường dẫn logic trong `META-INF/versions/N` và đọc qua API resource chuẩn.
-- **`jar --validate` báo lỗi:** kiểm tra tên version directory, cấu trúc entry, các bản class trùng hoặc không hợp lệ và manifest.
-- **JAR có version directory nhưng không có MR flag:** các entry đó không được xem là nội dung thay thế; kiểm tra main section của manifest.
-- **Dùng `--release` nhầm mức:** mỗi source root phải được biên dịch theo đúng feature release mà thư mục version đại diện.
-- **Sửa artifact sau khi ký:** tạo lại chữ ký trên JAR cuối cùng sau khi mọi entry đã được đóng gói.
+- **Runtime always uses the base version:** check `Multi-Release: true`, the `META-INF/versions/N` location, and the path after `<N>/`.
+- **Runtime picks the wrong version:** remember the JVM picks the highest version not exceeding the runtime; version directories higher than the runtime are ignored.
+- **New class fails on older runtimes:** check that the base version has compatible bytecode/APIs and that a JDK-new-only class was not accidentally placed at the root.
+- **`NoSuchMethodError` or `NoSuchFieldError`:** an alternative changed a signature that callers depend on; keep the binary API compatible.
+- **Resource does not change:** place the resource at the same logical path under `META-INF/versions/N` and read it via standard resource APIs.
+- **`jar --validate` reports errors:** check version directory names, entry layout, duplicate or invalid class versions, and the manifest.
+- **JAR has version directories without the MR flag:** those entries are not treated as alternatives; inspect the manifest main section.
+- **Wrong `--release` level used:** each source root must be compiled against the exact feature release that its version directory represents.
+- **Modifying the artifact after signing:** regenerate the signature on the final JAR after all entries have been packaged.
 
-## 12. Checklist phát hành Multi-Release JAR
+## 12. Multi-Release JAR Release Checklist
 
-- [ ] Có bản nền ở gốc JAR cho mọi class/resource cần hỗ trợ runtime cũ.
-- [ ] Manifest main section có `Multi-Release: true`.
-- [ ] Mỗi bản thay thế nằm dưới `META-INF/versions/N/` với `N` là số nguyên từ 9 trở lên.
-- [ ] Đường dẫn sau `<N>/` khớp đường dẫn logic của bản nền.
-- [ ] Mỗi source root được biên dịch bằng `javac --release N` tương ứng.
-- [ ] Class thay thế giữ binary API tương thích với bản nền.
-- [ ] Resource thay thế nằm đúng package/resource path.
-- [ ] `jar --list` cho thấy cấu trúc mong đợi.
-- [ ] `jar --validate` kết thúc thành công.
-- [ ] Đã kiểm tra runtime chọn bản mới nhất phù hợp và fallback về bản nền.
-- [ ] Nếu JAR được ký, chữ ký được tạo sau khi hoàn tất mọi entry.
+- [ ] A base version exists at the JAR root for every class and resource needed to support older runtimes.
+- [ ] The manifest main section contains `Multi-Release: true`.
+- [ ] Each alternative resides under `META-INF/versions/N/` where `N` is an integer of 9 or higher.
+- [ ] The path after `<N>/` matches the logical path of the base version.
+- [ ] Each source root is compiled with the corresponding `javac --release N`.
+- [ ] Alternative classes maintain binary API compatibility with the base version.
+- [ ] Alternative resources reside at the exact package/resource path.
+- [ ] `jar --list` shows the expected structure.
+- [ ] `jar --validate` completes successfully.
+- [ ] Runtime selection of the newest applicable version and fallback to the base version have been verified.
+- [ ] If the JAR is signed, the signature was generated after finalizing all entries.
 
-## Tài liệu tham khảo
+## References
 
-1. [JEP 238: Multi-Release JAR Files](https://openjdk.org/jeps/238), mục tiêu, cấu trúc và quy tắc chọn entry theo runtime version.
-2. [The jar Command — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jar.html), tùy chọn `--release`, tạo và kiểm tra JAR.
-3. [The javac Command — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html), tùy chọn `--release` khi biên dịch theo từng phiên bản Java.
-4. [Java API — JarFile](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/jar/JarFile.html), đọc manifest và hành vi versioning của multi-release JAR.
+1. [JEP 238: Multi-Release JAR Files](https://openjdk.org/jeps/238), goals, layout, and runtime-version entry selection rules.
+2. [The jar Command — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jar.html), the `--release` option, creating, and validating JARs.
+3. [The javac Command — Java SE 24](https://docs.oracle.com/en/java/javase/24/docs/specs/man/javac.html), the `--release` option when compiling per Java version.
+4. [Java API — JarFile](https://docs.oracle.com/en/java/javase/24/docs/api/java.base/java/util/jar/JarFile.html), reading manifests and multi-release JAR versioning behavior.

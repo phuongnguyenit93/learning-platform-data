@@ -1,57 +1,57 @@
-# Tạo bảng tra cứu bằng `Collectors.toUnmodifiableMap` với chính sách khóa trùng
+# Building Lookup Tables with `Collectors.toUnmodifiableMap` and Duplicate-Key Policies
 
-*Chủ đề cha: Thực hành tổng hợp — Java 10. Bài Knowledge này hướng dẫn biến một luồng bản ghi thành **bảng tra cứu `Map<K,V>` không cho sửa** bằng `Collectors.toUnmodifiableMap`, đồng thời **xác định trước chính sách xử lý các bản ghi có cùng khóa**. Đây là API được giới thiệu trong Java 10 và vẫn áp dụng trong Java 17/21+; các ví dụ độc lập biên dịch với `javac --release 17`. Nội dung không dựa vào hành vi legacy hoặc các chi tiết implementation chưa được API bảo đảm.*
+*Parent topic: Hands-on Project — Java 10. This Knowledge article guides turning a stream of records into an **unmodifiable `Map<K,V>` lookup table** via `Collectors.toUnmodifiableMap`, while **defining a duplicate-key resolution policy upfront**. This API was introduced in Java 10 and still applies in Java 17/21+; standalone examples compile with `javac --release 17`. The content does not rely on legacy behavior or unguaranteed internal implementation details.*
 
-## 1. Bài toán thực tế
+## 1. Practical Problem
 
-Giả sử một ứng dụng nhận danh sách sản phẩm từ file cấu hình, API hoặc database:
+Suppose an application receives a product list from a configuration file, API, or database:
 
-| SKU đầu vào | Tên hiển thị | Phiên bản | Giá (đơn vị nhỏ nhất) |
+| Input SKU | Display name | Version | Price (minor units) |
 | --- | --- | ---: | ---: |
 | `" a-1 "` | `"Ban cu"` | 1 | 9900 |
 | `"A-1"` | `"Ban moi"` | 2 | 12500 |
 | `"b-2"` | `"San pham B"` | 1 | 5000 |
 
-Bạn muốn tra cứu sản phẩm theo mã SKU:
+You want to look up a product by SKU:
 
 ```java
 Offer offer = lookup.get("A-1");
 ```
 
-Nhưng có một vấn đề: `" a-1 "` và `"A-1"` **trùng nhau sau khi chuẩn hóa khóa**. Không thể đồng thời gán hai giá trị khác nhau cho một khóa trong `Map<String,Offer>` mà không đưa ra quyết định. Ứng dụng cần chính sách rõ ràng:
+There is a catch: `" a-1 "` and `"A-1"` **collide after key canonicalization**. You cannot assign two distinct values to the same key in a `Map<String,Offer>` simultaneously without making a decision. The application needs an explicit policy:
 
-- **Từ chối dữ liệu trùng** và báo lỗi thay vì âm thầm mất bản ghi.
-- **Giữ bản ghi đầu tiên** nếu thứ tự nguồn đáng tin.
-- **Giữ bản ghi cuối cùng** khi nguồn được định nghĩa là log cập nhật tuần tự.
-- **Chọn phiên bản mới nhất** bằng tiêu chí nghiệp vụ độc lập với thứ tự đọc.
-- **Gộp giá trị** bằng phép tính phù hợp, ví dụ cộng số lượng.
-- **Giữ toàn bộ bản ghi theo khóa** bằng `Map<K,List<V>>` nếu duplicate không phải lỗi.
+- **Reject duplicates** and report an error instead of silently losing records.
+- **Keep the first record** if source ordering is trustworthy.
+- **Keep the last record** when the source is defined as a sequential update log.
+- **Pick the latest version** using business criteria independent of read order.
+- **Aggregate values** via an appropriate operation, such as summing quantities.
+- **Keep all records per key** using `Map<K,List<V>>` when duplicates are not errors.
 
-`Collectors.toUnmodifiableMap` là một công cụ để hiện thực lựa chọn cuối của quá trình giảm `Stream` thành `Map`. Nó **không tự biết** phải chọn bản ghi nào tốt nhất hoặc vì sao khóa trùng được phép. **Chính sách khóa trùng là hợp đồng nghiệp vụ do bạn thiết kế**, không phải một “tham số tối ưu” JVM tự suy.
+`Collectors.toUnmodifiableMap` is a tool for implementing the final reduction of a `Stream` into a `Map`. It **does not know on its own** which record is best or why duplicate keys are allowed. **A duplicate-key policy is a business contract you design**, not an "optimal parameter" inferred by the JVM.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài này, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Hiểu nguồn gốc và hai overload Java 10 của `Collectors.toUnmodifiableMap`.
-2. Viết `keyMapper` và `valueMapper` đúng kiểu generic.
-3. Nhận diện khóa trùng theo `Object.equals` sau khi mapping, không theo identity hoặc số dòng.
-4. Dùng overload hai tham số để **fail-fast** bằng `IllegalStateException` khi có duplicate.
-5. Dùng overload ba tham số và `BinaryOperator<U> mergeFunction` để chọn first/last/newest/aggregate.
-6. Thiết kế chuẩn hóa SKU nhất quán bằng `strip()` và `Locale.ROOT`, đồng thời hiểu khi nào không nên fold case.
-7. Biết `null` keys/values không được phép và phân biệt `null` do mapper với `null` mà merge function trả về.
-8. Hiểu `Map.merge` có thể **xóa mapping khi hàm merge trả `null`** — một bẫy khó thấy.
-9. Tạo một chương trình Java 17+ có đầy đủ bản ghi, duplicate, policy và bảng tra cứu cuối.
-10. Xác minh Map không thể `put/remove/clear`, nhưng đối tượng value mutable vẫn có thể thay đổi từ ngoài.
-11. Biết `toUnmodifiableMap` **không bảo đảm thứ tự duyệt** keys/entries.
-12. Tránh merge policies thiếu tính associative/commutative trên parallel/unordered streams.
-13. Biết khi nào phải dùng `groupingBy` hoặc `LinkedHashMap` thay vì ép `toUnmodifiableMap` giải mọi bài toán.
-14. Kiểm tra lỗi dữ liệu nguồn, version conflicts, thứ tự, null, equality và khả năng dùng trong ứng dụng đa luồng.
-15. Viết unit tests theo contract thay vì snapshot `Map.toString()` hoặc tên implementation class.
+1. Understand the origin and two Java 10 overloads of `Collectors.toUnmodifiableMap`.
+2. Write `keyMapper` and `valueMapper` with proper generic types.
+3. Recognize duplicate keys by `Object.equals` after mapping, rather than reference identity or line number.
+4. Use the two-argument overload to **fail fast** with `IllegalStateException` on duplicates.
+5. Use the three-argument overload and `BinaryOperator<U> mergeFunction` to select first/last/newest/aggregated values.
+6. Design consistent SKU canonicalization with `strip()` and `Locale.ROOT`, while knowing when not to fold case.
+7. Know that `null` keys/values are forbidden and distinguish `null` from a mapper vs. `null` returned by a merge function.
+8. Understand that `Map.merge` can **remove a mapping when the merge function returns `null`** — a subtle trap.
+9. Build a complete Java 17+ program covering records, duplicates, policies, and the final lookup table.
+10. Verify the `Map` forbids `put`/`remove`/`clear`, while mutable value objects can still be mutated externally.
+11. Know that `toUnmodifiableMap` **does not guarantee key/entry iteration order**.
+12. Avoid non-associative or non-commutative merge policies on parallel/unordered streams.
+13. Know when to use `groupingBy` or `LinkedHashMap` instead of forcing `toUnmodifiableMap` to solve every problem.
+14. Test source data errors, version conflicts, ordering, nulls, equality, and suitability for multithreaded use.
+15. Write unit tests by contract rather than `Map.toString()` snapshots or implementation class names.
 
-## 3. API Java 10 và hai cách gọi quan trọng
+## 3. Java 10 API and the Two Key Overloads
 
-Trong `java.util.stream.Collectors` có hai overload đã được giới thiệu từ **Java 10**:
+In `java.util.stream.Collectors`, two overloads were introduced in **Java 10**:
 
 ```java
 public static <T, K, U>
@@ -66,24 +66,24 @@ Collector<T, ?, Map<K, U>> toUnmodifiableMap(
         BinaryOperator<U> mergeFunction);
 ```
 
-*Hai khai báo trên chỉ để đọc chữ ký generic; chúng không phải methods bạn định nghĩa lại trong class ứng dụng.*
+*The two declarations above are solely for reading generic signatures; they are not methods you redefine inside an application class.*
 
-Ý nghĩa của các tham số:
+Parameter roles:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `T` | Kiểu phần tử đầu vào của stream | `Offer` |
-| `K` | Kiểu khóa cuối | `String` SKU chuẩn hóa |
-| `U` | Kiểu giá trị cuối | `Offer` hoặc `Integer` |
-| `keyMapper` | Đổi phần tử `T` thành khóa `K` | `Offer::sku` hay `LookupPolicyDemo::canonicalSku` |
-| `valueMapper` | Đổi phần tử `T` thành giá trị `U` | `Function.identity()` |
-| `mergeFunction` | Gộp **hai giá trị U** khi khóa trùng | `(oldValue,newValue)->newValue` |
-| Kết quả | Một `Map<K,U>` không cho sửa cấu trúc | `Map<String,Offer>` |
+| `T` | Stream input element type | `Offer` |
+| `K` | Resulting key type | Canonical SKU `String` |
+| `U` | Resulting value type | `Offer` or `Integer` |
+| `keyMapper` | Maps element `T` to key `K` | `Offer::sku` or `LookupPolicyDemo::canonicalSku` |
+| `valueMapper` | Maps element `T` to value `U` | `Function.identity()` |
+| `mergeFunction` | Combines **two `U` values** on key collision | `(oldValue,newValue)->newValue` |
+| Result | Structurally unmodifiable `Map<K,U>` | `Map<String,Offer>` |
 
-Đọc đúng luồng xử lý:
+Reading the processing flow accurately:
 
 ```text
-  List<Offer> nguồn
+  Source List<Offer>
          |
          v
   stream()
@@ -93,40 +93,40 @@ Collector<T, ?, Map<K, U>> toUnmodifiableMap(
          +--> valueMapper: Offer -> value
          |
          v
-  Collector tích lũy từng mapping
+  Collector accumulates each mapping
          |
-         +--> key mới: thêm mapping
+         +--> new key: insert mapping
          |
-         +--> key trùng: FAIL hoặc gọi mergeFunction
+         +--> duplicate key: FAIL or invoke mergeFunction
          |
          v
-  Finisher / Map kết quả
+  Finisher / Resulting Map
          |
          v
   unmodifiable lookup Map<K,V>
 ```
 
-**Không có overload `toUnmodifiableMap` nhận `mapSupplier` như một đối số thứ tư**. Nếu cần điều khiển loại Map hay thứ tự, xem phương án `Collectors.toMap(..., mapFactory)` kết hợp bước làm bất biến ở mục 14.
+**There is no `toUnmodifiableMap` overload accepting a `mapSupplier` as a fourth argument.** When you need to control the `Map` implementation or ordering, see the `Collectors.toMap(..., mapFactory)` approach combined with freezing in Section 14.
 
-### 3.1. Kết quả không sửa được là hợp đồng API
+### 3.1. Unmodifiable Result Is an API Contract
 
-Collector trả về `unmodifiable Map`: các thao tác mutator như `put`, `remove`, `clear` và `Map.Entry.setValue` không phải cách hợp lệ để cập nhật nó; chúng sẽ ném `UnsupportedOperationException` theo hợp đồng unmodifiable Map.
+The collector returns an `unmodifiable Map`: mutator operations such as `put`, `remove`, `clear`, and `Map.Entry.setValue` are invalid for updating it; they throw `UnsupportedOperationException` per the unmodifiable `Map` contract.
 
-Nhưng **unmodifiable không tự bằng deeply immutable**: nếu value là một đối tượng mutable và một nơi khác vẫn giữ tham chiếu, nó có thể thay nội dung của value mà Map đang trỏ tới. Bài thực hành sử dụng Java `record` với String và các giá trị primitive để giảm rủi ro.
+However, **unmodifiable does not automatically equal deeply immutable**: if a value is a mutable object and another reference exists elsewhere, external code can mutate the contents of the value the `Map` points to. This hands-on project uses a Java `record` with `String` and primitive fields to reduce that risk.
 
-### 3.2. Đừng suy thứ tự Map từ nguồn stream
+### 3.2. Do Not Infer Map Order from the Source Stream
 
-`Map` cuối của `toUnmodifiableMap` **không bảo đảm iteration order**. Nếu input theo `A-1` rồi `B-2`, đừng viết test:
+The final `Map` produced by `toUnmodifiableMap` **does not guarantee iteration order**. If inputs arrive as `A-1` then `B-2`, never write tests like:
 
 ```java
 assertEquals("{A-1=..., B-2=...}", lookup.toString());
 ```
 
-Đây là kiểu test mong manh vì thứ tự Map không được cam kết. Nên tra trực tiếp theo key, so với Map expected bằng `equals`, hoặc **sort keys trước khi in**.
+That test is fragile because `Map` order is not guaranteed. Look up keys directly, compare against an expected `Map` with `equals`, or **sort keys before printing**.
 
-## 4. Khóa trùng được định nghĩa bằng `equals`
+## 4. Duplicate Keys Are Defined by `equals`
 
-Hai khóa được coi trùng khi chúng bằng nhau theo `Object.equals` trong hợp đồng `Map`. Ví dụ:
+Two keys are considered duplicates when they are equal under `Object.equals` per the `Map` contract. For example:
 
 ```java
 String a = new String("A-1");
@@ -136,38 +136,38 @@ System.out.println(a.equals(b)); // true
 System.out.println(a == b);      // false
 ```
 
-Đoạn trên là snippet trong method; output thứ hai là false vì hai String được tạo bởi hai `new` riêng biệt. Một collector phải xử lý trùng theo **equality contract**, không theo `==`.
+This is a snippet inside a method; the second line outputs `false` because the two `String`s were allocated by separate `new` expressions. A collector resolves duplicates by the **equality contract**, not `==`.
 
-Nếu khóa là class tự viết, hãy tuân thủ cặp `equals/hashCode`. Với khóa mutable, sửa các field tham gia `equals/hashCode` sau khi đưa vào Map có thể làm tra cứu không còn nhất quán. Một unmodifiable Map **không “đóng băng” object key mutable**.
+If keys are custom classes, maintain the `equals/hashCode` contract. With mutable keys, modifying fields involved in `equals/hashCode` after inserting into a `Map` can break lookup consistency. An unmodifiable `Map` **does not "freeze" mutable key objects**.
 
-### 4.1. Duplicate sau khi chuẩn hóa
+### 4.1. Duplicates After Canonicalization
 
-Trong bảng mẫu, raw keys khác nhau:
+In the sample table, the raw keys differ:
 
 ```text
 " a-1 " != "A-1"
 ```
 
-nhưng sau `strip()` và `toUpperCase(Locale.ROOT)`:
+yet after `strip()` and `toUpperCase(Locale.ROOT)`:
 
 ```text
 " a-1 " -> "A-1"
 "A-1"   -> "A-1"
 ```
 
-và đã trùng thật sự ở **khóa được gửi vào collector**.
+producing a real collision in the **keys supplied to the collector**.
 
-Điều quan trọng: khi chuẩn hóa khóa, bạn đang **định nghĩa lại miền identity nghiệp vụ**. Với SKU ASCII không phân biệt chữ hoa/chữ thường, cách này có thể phù hợp. Với access tokens, identifiers phân biệt case, chuỗi Unicode có quy tắc locale đặc thù hoặc user handles được đặc tả khác, **không tùy tiện upper-case**, bởi có thể gây collision ngoài ý muốn.
+Importantly, when normalizing keys, you are **redefining the business identity domain**. For case-insensitive ASCII SKUs, this may fit. For access tokens, case-sensitive identifiers, Unicode strings with locale-specific rules, or handles with different specifications, **do not blindly uppercase**, as doing so can cause unintended collisions.
 
-### 4.2. Dùng `Locale.ROOT` khi rules không theo ngôn ngữ người dùng
+### 4.2. Use `Locale.ROOT` When Rules Are Culture-Neutral
 
-`String.toUpperCase()` không truyền locale có thể chịu ảnh hưởng default locale của JVM. Với SKU/machine identifier đã quy định case-folding một cách culture-neutral, `Locale.ROOT` giúp tránh phụ thuộc locale cài đặt.
+`String.toUpperCase()` without a locale depends on the JVM's default locale. For SKUs or machine identifiers specifying culture-neutral case folding, `Locale.ROOT` avoids dependence on machine locale settings.
 
-**Nhưng `Locale.ROOT` không tự giải quyết mọi Unicode normalization**. Nếu domain có NFC/NFKC hoặc quy tắc identifier riêng, thiết kế/kiểm thử thêm để mọi hệ thống tạo key thống nhất. Không biến “uppercase và trim” thành giải pháp toàn năng cho tên người, mã quốc tế hay chuỗi bảo mật.
+**Yet `Locale.ROOT` does not handle all Unicode normalization on its own.** If the domain involves NFC/NFKC or custom identifier rules, design and test so all systems generate consistent keys. Never treat "uppercase and trim" as a universal solution for human names, international codes, or security strings.
 
-## 5. Chính sách mặc định: khóa trùng là lỗi dữ liệu
+## 5. Default Policy: Duplicate Keys Are Data Errors
 
-Overload hai tham số:
+The two-argument overload:
 
 ```java
 Map<String, Offer> lookup = offers.stream()
@@ -175,40 +175,40 @@ Map<String, Offer> lookup = offers.stream()
                 Offer::sku, Function.identity()));
 ```
 
-Đây là **snippet** cần biến `offers` và record `Offer` đã khai báo. Nếu hai phần tử tạo cùng key, collector sẽ ném **`IllegalStateException`** khi thực hiện `collect`.
+This is a **snippet** requiring declared `offers` and record `Offer`. If two elements yield the same key, the collector throws **`IllegalStateException`** during `collect`.
 
-Thực tế nghiệp vụ có nhiều tình huống nên **không tự ghi đè**:
+Many business scenarios should **never silently overwrite**:
 
-- Mã product ID được tuyên bố unique.
-- Country code, currency code, permission ID được quản trị duy nhất.
-- Mã cấu hình routing, tên event type hoặc tên feature flag.
-- Một khóa bị trùng có thể cho thấy dữ liệu nguồn bị hỏng hoặc tích hợp sai.
+- Product IDs declared unique.
+- Country codes, currency codes, or permission IDs governed as unique.
+- Routing configuration keys, event type names, or feature flag names.
+- A duplicate key may indicate corrupted source data or a broken integration.
 
-**Fail-fast** giúp phát hiện vấn đề trước khi công bố bảng tra cứu. Nó tránh “last write wins” âm thầm làm thất thoát dữ liệu.
+**Fail-fast** catches problems before publishing the lookup table. It prevents silent "last write wins" data loss.
 
-### 5.1. Ngoại lệ khác với `Map.of`
+### 5.1. Exception Differences from `Map.of`
 
-Lưu ý:
+Note:
 
-| API | Khi trùng khóa |
+| API | On duplicate key |
 | --- | --- |
 | `Collectors.toUnmodifiableMap(k,v)` | `IllegalStateException` |
-| `Collectors.toUnmodifiableMap(k,v,merge)` | Gọi `mergeFunction`; có thể trả kết quả hoặc ném lỗi riêng |
+| `Collectors.toUnmodifiableMap(k,v,merge)` | Invokes `mergeFunction`; may return a result or throw its own error |
 | `Collectors.toMap(k,v)` | `IllegalStateException` |
-| `Map.of(...)` / `Map.ofEntries(...)` | `IllegalArgumentException` do duplicate khi tạo factory Map |
-| `Map.copyOf(existingMap)` | Bản thân input Map đã có key duy nhất theo cấu trúc Map, nên không tồn tại “hai entries cùng một key” trong một Map hợp lệ |
+| `Map.of(...)` / `Map.ofEntries(...)` | `IllegalArgumentException` due to duplicates when building factory `Map` |
+| `Map.copyOf(existingMap)` | Input `Map` already has unique keys per `Map` structure, so "two entries with the same key" cannot occur in a valid `Map` |
 
-Không gộp mọi trường hợp thành một exception type và không assert exact exception message, vì thông điệp lỗi có thể thay đổi giữa các bản JDK.
+Do not lump all cases into a single exception type, and do not assert exact exception message text, since error wording can change across JDK releases.
 
-### 5.2. Không đồng nghĩa Stream sẽ “sửa bản ghi trùng”
+### 5.2. Does Not Mean the Stream "Fixes Duplicate Records"
 
-Khi collector ném lỗi, **không có Map kết quả thành công để caller sử dụng**. Nó không tự de-duplicate, không giữ tất cả values và không báo lại một danh sách đầy đủ những duplicate keys.
+When the collector throws, **there is no successful result `Map` for the caller to use**. It neither deduplicates automatically, keeps all values, nor reports a complete list of all duplicate keys.
 
-Nếu muốn một **báo cáo tất cả khóa trùng**, nên có bước validate/`groupingBy` riêng trước khi build lookup, thay vì chỉ dựa vào việc catch một exception đầu tiên.
+If you want a **report of all duplicate keys**, add a separate validation or `groupingBy` pass before building the lookup, rather than relying solely on catching the first exception.
 
-## 6. Chính sách có chủ đích: `mergeFunction`
+## 6. Intentional Policy: `mergeFunction`
 
-Overload ba tham số:
+The three-argument overload:
 
 ```java
 Map<K, V> result = source.stream().collect(
@@ -218,26 +218,26 @@ Map<K, V> result = source.stream().collect(
                 (oldValue, nextValue) -> choose(oldValue, nextValue)));
 ```
 
-Đây là schematic snippet: `source`/`choose`/types phải được khai báo theo ứng dụng; không copy thành file Java chạy độc lập.
+This is a schematic snippet: `source`, `choose`, and types must be declared by the application; do not copy as a standalone Java file.
 
-Mỗi khi collector gặp một key đã có mapping, các values tương ứng được xử lý bằng `BinaryOperator<V>`. **Hàm chỉ nhận hai values**, không trực tiếp nhận key. Nếu cần log chính xác key, bạn có thể giữ key trong value object hoặc chạy bước validate trước.
+Whenever the collector encounters a key that already has a mapping, the corresponding values are combined using `BinaryOperator<V>`. **The function receives only the two values**, not the key directly. If you need to log the exact key, retain the key inside the value object or run a validation pass beforehand.
 
-### 6.1. Bảng chính sách thường dùng
+### 6.1. Table of Common Policies
 
-| Chính sách | Hàm merge | Khi phù hợp | Cảnh báo |
+| Policy | Merge function | When appropriate | Caveat |
 | --- | --- | --- | --- |
-| **Fail on duplicate** | Không có merge, overload 2 tham số | Unique key là bất biến | Dừng collect bằng IllegalStateException |
-| **First wins** | `(oldV,newV) -> oldV` | Dòng đầu có quyền ưu tiên theo nguồn có encounter order | Không mặc định có “first” trên unordered stream |
-| **Last wins** | `(oldV,newV) -> newV` | Dữ liệu là chuỗi updates đã được sắp thứ tự rõ | Không dựa vào last khi thứ tự input không đáng tin |
-| **Highest version** | `BinaryOperator.maxBy(comparator)` | Có version/timestamp/priority được định nghĩa | Phải xử lý ties và data conflicts |
-| **Sum** | `Math::addExact` khi `V=Integer` | Đếm/sum số lượng | Có thể ném ArithmeticException khi overflow |
-| **Combine list** | Ưu tiên `groupingBy` + freeze list | Muốn giữ mọi bản ghi | Không làm mất thông tin rồi gọi là “dedup” |
-| **Strict equality** | Nếu values giống hệt giữ một; nếu khác ném lỗi | Duplicate giống nhau được phép, conflict bị chặn | Phải xác định tiêu chí “giống hệt” |
-| **Domain-specific priority** | Comparator từ quy tắc nghiệp vụ | Giá trị có trạng thái/nguồn ưu tiên | Không được dùng “newer” nếu timestamp không đáng tin |
+| **Fail on duplicate** | No merge, 2-arg overload | Unique key is an invariant | Aborts `collect` with `IllegalStateException` |
+| **First wins** | `(oldV,newV) -> oldV` | First row takes priority in an encounter-ordered source | No guaranteed "first" on unordered streams |
+| **Last wins** | `(oldV,newV) -> newV` | Data is a clearly ordered update feed | Do not rely on "last" when input order is untrusted |
+| **Highest version** | `BinaryOperator.maxBy(comparator)` | Defined version/timestamp/priority exists | Must handle ties and data conflicts |
+| **Sum** | `Math::addExact` when `V=Integer` | Counting/summing quantities | Can throw `ArithmeticException` on overflow |
+| **Combine list** | Prefer `groupingBy` + freeze lists | Need to retain all records | Do not drop records and call it "dedup" |
+| **Strict equality** | Keep one if values match; throw if different | Identical duplicates allowed, conflicts blocked | Must define "identical" criteria |
+| **Domain-specific priority** | Comparator from business rules | Values carry priority status/source | Do not treat as "newer" if timestamps are unreliable |
 
-Một hàm merge nên **pure**, tức không thay đổi state bên ngoài, không phụ thuộc thứ tự scheduling và có hành vi thống nhất với các permutations/partitions có thể xảy ra nếu bạn muốn dùng parallel reduction.
+A merge function should be **pure**: mutating no external state, independent of scheduling order, and behaving consistently across any permutations/partitions if parallel reduction is used.
 
-### 6.2. First wins
+### 6.2. First Wins
 
 ```java
 var first = ordered.stream().collect(
@@ -246,11 +246,11 @@ var first = ordered.stream().collect(
                 (left, right) -> left));
 ```
 
-Đây là snippet minh họa. Nó giữ value được truyền là **left** tại phép merge. Với một **sequential, ordered stream** và collector làm việc theo thứ tự nguồn, đây là policy thường được gọi first-wins.
+This is an illustrative snippet. It keeps the value passed as **left** in the merge call. With a **sequential, ordered stream** where the collector processes in source order, this is commonly called first-wins.
 
-**Không đồng nhất “first-wins” với ưu tiên version thấp, dữ liệu mới hay bản ghi có priority cao.** Nếu thứ tự nguồn không có tính nghiệp vụ, first-wins chỉ là cách làm mất một giá trị tùy thuộc vào thứ tự đầu vào. Với một unordered stream, kết quả giữ “đầu tiên” có thể không xác định như bạn kỳ vọng.
+**Do not equate "first-wins" with preferring lower versions, newer data, or higher-priority records.** If source ordering carries no business meaning, first-wins merely drops a value based on input order. On an unordered stream, which item is kept "first" may not be deterministic as expected.
 
-### 6.3. Last wins
+### 6.3. Last Wins
 
 ```java
 var last = ordered.stream().collect(
@@ -259,11 +259,11 @@ var last = ordered.stream().collect(
                 (left, right) -> right));
 ```
 
-Nó chọn value được truyền là **right** tại phép merge. Để diễn giải là “bản ghi mới nhất trong feed”, feed phải có **encounter order** nhất quán và thực sự đại diện thứ tự cập nhật.
+It selects the value passed as **right** in the merge call. To interpret this as "the latest record in the feed," the feed must have a consistent **encounter order** that genuinely reflects update order.
 
-Nếu dữ liệu đến từ database query không có `ORDER BY`, hoặc từ một `HashSet`, không thể gọi phần tử cuối là “latest” chỉ vì nó được xử lý sau trong một lần chạy.
+If data comes from a database query without `ORDER BY`, or from a `HashSet`, you cannot call the last processed element "latest" just because it ran later in one execution.
 
-### 6.4. Chọn phiên bản cao nhất
+### 6.4. Selecting the Highest Version
 
 ```java
 Comparator<Offer> ranking =
@@ -276,11 +276,11 @@ BinaryOperator<Offer> newest =
         BinaryOperator.maxBy(ranking);
 ```
 
-Đây là snippet sử dụng record `Offer` định nghĩa ở mục 8. Nó chọn maximum theo `version`, nếu bằng version thì tiếp tục so `label`, `priceCents` và raw `sku` để tạo **tie-breaker** có thứ tự cho các trường trong record.
+This snippet uses the `Offer` record defined in Section 8. It takes the maximum by `version`, and on equal versions compares `label`, `priceCents`, and raw `sku` to establish an ordered **tie-breaker** across the record's fields.
 
-Trong hệ thống thực, việc dùng **label theo thứ tự từ điển làm tie-breaker** chỉ là quy tắc minh họa có tính xác định, **không tự trở thành quy tắc nghiệp vụ tốt nhất**. Có thể cần thay bằng source priority hoặc ID ổn định. Nếu hai bản cùng version nhưng giá khác nhau được xem là conflict, hãy ném lỗi thay vì âm thầm chọn tên “lớn hơn” theo từ điển.
+In real systems, using **lexicographical label order as a tie-breaker** is purely a deterministic illustrative rule, **not automatically the best business rule**. You may need source priority or a stable ID instead. If two records have the same version but different prices and that represents a conflict, throw an error instead of silently picking the lexicographically "larger" name.
 
-### 6.5. Gộp số lượng bằng phép cộng
+### 6.5. Aggregating Quantities by Addition
 
 ```java
 Map<String, Integer> counts = Stream.of("a", "a", "b")
@@ -290,37 +290,37 @@ Map<String, Integer> counts = Stream.of("a", "a", "b")
                 Math::addExact));
 ```
 
-Đây là snippet trong method, cần imports `java.util.Map`, `java.util.function.Function`, `java.util.stream.Stream` và `Collectors`.
+This is a snippet inside a method requiring imports for `java.util.Map`, `java.util.function.Function`, `java.util.stream.Stream`, and `Collectors`.
 
-Kết quả theo lookup:
+Lookup results:
 
 ```text
 counts.get("a") == 2
 counts.get("b") == 1
 ```
 
-`Math.addExact` không lặng lẽ wrap khi tổng vượt `int`. Nếu lượng count có thể rất lớn, cân nhắc `Long`/`Math.addExact` cho long, big integers hoặc streaming aggregation phù hợp.
+`Math.addExact` does not silently wrap around if the sum overflows `int`. If counts can be very large, consider `Long` / `Math::addExact` for `long`, `BigInteger`, or an appropriate streaming aggregation.
 
-## 7. Chính sách phải được xác định **trước khi** collect
+## 7. Policies Must Be Decided **Before** Collecting
 
-Một cách thiết kế thực tế:
+A practical design process:
 
-1. **Khóa có được phép trùng không?** Nếu không: dùng overload 2 tham số, dừng bằng lỗi.
-2. **Bản ghi trùng giống hệt nhau có được bỏ bớt không?** Nếu có: định nghĩa equality giá trị.
-3. **Có tiêu chí “mới nhất” thật sự?** So version, timestamp hoặc business priority có quy tắc tie.
-4. **Có cần giữ toàn bộ lịch sử?** Chuyển sang `Map<K,List<V>>`, không chọn một `V`.
-5. **Có cần thứ tự hiển thị cố định?** Dùng sorted keys khi render hoặc cấu trúc Map có hợp đồng order riêng.
-6. **Có cần cập nhật liên tục?** Unmodifiable snapshot là cấu trúc đọc; cập nhật bằng build snapshot mới, không `put` trực tiếp.
-7. **Có duplicate conflicts đáng báo lỗi?** Ghi số liệu/validation, không chỉ silent last-wins.
-8. **Có khả năng chạy parallel/unordered?** Dùng merge associative và tốt nhất commutative, hoặc tạo một order rõ trước khi chọn.
+1. **Are duplicate keys allowed?** If not: use the 2-argument overload to fail with an error.
+2. **May identical duplicates be collapsed?** If so: define value equality.
+3. **Is there a genuine "latest" criterion?** Compare version, timestamp, or business priority with tie rules.
+4. **Must full history be kept?** Switch to `Map<K,List<V>>` rather than picking a single `V`.
+5. **Is a fixed display order required?** Sort keys when rendering or use a `Map` structure with an explicit ordering contract.
+6. **Are continuous updates required?** An unmodifiable snapshot is a read structure; update by building a new snapshot, not calling `put` directly.
+7. **Should duplicate conflicts raise errors?** Record metrics/validation instead of silent last-wins.
+8. **Might it run parallel/unordered?** Use an associative—and ideally commutative—merge, or establish explicit ordering before selecting.
 
-**Đây là phần thiết kế nghiệp vụ, không phải việc JVM sẽ “tự tối ưu” thành một chính sách đúng.**
+**This is business design, not something the JVM will "auto-optimize" into the right policy.**
 
-## 8. Chương trình Java 17+ chạy độc lập: `LookupPolicyDemo.java`
+## 8. Standalone Java 17+ Program: `LookupPolicyDemo.java`
 
-Ví dụ chính sử dụng record `Offer`: nó chỉ giữ các field đơn giản `String`, `int`, `long`, giúp value gần với immutable snapshot. Input gồm cùng SKU xuất hiện hai lần với version khác nhau.
+The main example uses an `Offer` record holding simple `String`, `int`, and `long` fields, keeping values close to immutable snapshots. Input includes the same SKU appearing twice with different versions.
 
-Tạo file **`LookupPolicyDemo.java`**:
+Create **`LookupPolicyDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -352,7 +352,7 @@ public final class LookupPolicyDemo {
                 new Offer("A-1", "Ban moi", 2, 12500),
                 new Offer("b-2", "San pham B", 1, 5000)));
 
-        // 1. Strict mode: có collision sau chuẩn hóa.
+        // 1. Strict mode: collision after normalization.
         try {
             input.stream().collect(
                     Collectors.toUnmodifiableMap(
@@ -363,7 +363,7 @@ public final class LookupPolicyDemo {
                     + ex.getClass().getSimpleName());
         }
 
-        // 2. Chính sách chọn version/giá trị theo ranking.
+        // 2. Policy selecting version/value by ranking.
         Comparator<Offer> ranking =
                 Comparator.comparingInt(Offer::version)
                         .thenComparing(Offer::label)
@@ -377,7 +377,7 @@ public final class LookupPolicyDemo {
                         LookupPolicyDemo::canonicalSku,
                         Function.identity(), newest));
 
-        // Luôn sort keys trước khi in: Map không hứa order.
+        // Always sort keys before printing: Map promises no order.
         System.out.println("keys="
                 + index.keySet().stream().sorted().toList());
         System.out.println("A-1=" + index.get("A-1").label());
@@ -391,12 +391,12 @@ public final class LookupPolicyDemo {
                     + ex.getClass().getSimpleName());
         }
 
-        // Thêm bản ghi vào source không tự thay snapshot.
+        // Adding a record to the source does not mutate the snapshot.
         input.add(new Offer("C-3", "Them sau", 1, 100));
         System.out.println("snapshotHasC3="
                 + index.containsKey("C-3"));
 
-        // 3. First/last chỉ có ý nghĩa khi source ordered.
+        // 3. First/last are meaningful only when source is ordered.
         var ordered = List.of("a:1", "a:2", "b:3");
         Map<String, String> first = ordered.stream()
                 .collect(Collectors.toUnmodifiableMap(
@@ -412,14 +412,14 @@ public final class LookupPolicyDemo {
         System.out.println("firstA=" + first.get("a"));
         System.out.println("lastA=" + last.get("a"));
 
-        // 4. Gộp các giá trị nguyên.
+        // 4. Aggregating integer values.
         var sum = Stream.of("a", "a", "b")
                 .collect(Collectors.toUnmodifiableMap(
                         Function.identity(), s -> 1,
                         Math::addExact));
         System.out.println("countA=" + sum.get("a"));
 
-        // 5. Mapper null bị từ chối.
+        // 5. Null mapper outputs are rejected.
         try {
             Stream.of("a").collect(
                     Collectors.toUnmodifiableMap(
@@ -439,7 +439,7 @@ public final class LookupPolicyDemo {
                     + ex.getClass().getSimpleName());
         }
 
-        // 6. Trả null từ merge: xóa mapping đang có.
+        // 6. Returning null from merge: deletes existing mapping.
         var removed = Stream.of("a", "a", "a")
                 .collect(Collectors.toUnmodifiableMap(
                         Function.identity(), s -> 1,
@@ -457,16 +457,16 @@ public final class LookupPolicyDemo {
 }
 ```
 
-**Điều kiện:** Java 17+ (records và `Stream.toList()` đã là APIs ổn định). Không cần Maven/Gradle hoặc thư viện ngoài JDK.
+**Requirements:** Java 17+ (`record` and `Stream.toList()` are stable APIs). No Maven/Gradle or external libraries needed.
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 17 LookupPolicyDemo.java
 java LookupPolicyDemo
 ```
 
-Stdout đã kiểm thử trên OpenJDK 24, khi source như trên:
+Verified stdout on OpenJDK 24 with the source above:
 
 ```text
 strictDuplicate=IllegalStateException
@@ -484,62 +484,62 @@ nullMergeThird=1
 parallelStable=Ban moi
 ```
 
-**Tại sao output tin cậy?** Các dòng truy vấn dùng khóa cụ thể hoặc danh sách keys được `sorted()`; không phụ thuộc `Map.toString()` hay iteration order. Dữ liệu `A-1` có version 1 và 2 nên hàm maxBy chọn version 2. `parallelStable` đúng trên dữ liệu này nhờ ranking có thứ tự xác định và không dựa vào arrival order để chọn phiên bản.
+**Why is the output reliable?** Queries use specific keys or a `sorted()` key list, without depending on `Map.toString()` or iteration order. Data for `A-1` has versions 1 and 2, so `maxBy` selects version 2. `parallelStable` is consistent on this dataset because `ranking` has a deterministic total order and does not depend on arrival order to select a version.
 
-### 8.1. Phân tích chi tiết strict collision
+### 8.1. Detailed Analysis of Strict Collision
 
-`canonicalSku` chuyển `" a-1 "` và `"A-1"` thành cùng key `"A-1"`. Overload hai tham số không có merge function nên phát hiện duplicate và ném `IllegalStateException` khi terminal operation `collect` chạy.
+`canonicalSku` transforms `" a-1 "` and `"A-1"` into the same key `"A-1"`. The two-argument overload has no merge function, so it detects the duplicate and throws `IllegalStateException` when the terminal `collect` operation executes.
 
-Không có nghĩa bản ghi đầu tiên được giữ hoặc loại khỏi kết quả. **Không có kết quả Map thành công** trong nhánh strict này. Ngoại lệ được catch và trình diễn; code production có thể đẩy lỗi lên bước import/validation thay vì chỉ in tên exception.
+This does not mean the first record was kept or excluded from a result. **There is no successful `Map` result** in this strict branch. The exception is caught for demonstration; production code may escalate the error to an import/validation step instead of only printing the exception name.
 
-### 8.2. Vì sao version 2 thắng?
+### 8.2. Why Does Version 2 Win?
 
-`BinaryOperator.maxBy(ranking)` giữ một value có ranking cao nhất. Version 2 lớn hơn version 1 nên `index.get("A-1")` là bản ghi `"Ban moi"`. Key cuối vẫn là canonical `"A-1"`, không phải raw SKU có dấu cách.
+`BinaryOperator.maxBy(ranking)` retains the value with the highest ranking. Version 2 is greater than version 1, so `index.get("A-1")` is the `"Ban moi"` record. The final key is canonical `"A-1"`, not the raw SKU with spaces.
 
-Với records cùng version, ranking tiếp tục qua label/price/sku. Việc này làm chọn lựa reproducible theo một thứ tự, nhưng sản phẩm thật cần quyết định **nếu cùng version có metadata khác nhau thì có chấp nhận hay báo conflict**. Không dùng so tên từ điển làm tie-breaker nếu domain yêu cầu reject.
+For records with equal versions, `ranking` falls through to label/price/sku. That makes selection reproducible in a defined order, though real products must decide **whether differing metadata at the same version is accepted or reported as a conflict**. Never use lexicographical name comparison as a tie-breaker if the domain requires rejection.
 
-### 8.3. Kết quả sau khi mutate nguồn
+### 8.3. Result After Mutating the Source
 
-Sau khi `index` được tạo, code thêm `"C-3"` vào `input`. `index.containsKey("C-3")` vẫn false. Đây là hành vi snapshot của quá trình stream reduction; Map không là một live view của danh sách nguồn.
+After `index` is built, the code adds `"C-3"` to `input`. `index.containsKey("C-3")` remains `false`. This is the snapshot behavior of stream reduction; the `Map` is not a live view of the source list.
 
-Tuy nhiên, collector dùng `Function.identity()` nên value objects ban đầu vẫn có cùng tham chiếu với objects của source. Trong demo, `Offer` là record có fields String/primitive nên không có mutable nested state; với một value chứa `List` mutable, nội dung bên trong vẫn có thể thay dù Map không cho `put`.
+However, the collector uses `Function.identity()`, so the original value objects retain the same references as the source objects. In the demo, `Offer` is a record with `String`/primitive fields and thus no mutable nested state; with a value holding a mutable `List`, inner contents could still change even though the `Map` forbids `put`.
 
-### 8.4. Why `firstA` là 1 và `lastA` là 2?
+### 8.4. Why Is `firstA` 1 and `lastA` 2?
 
-Nguồn `List.of("a:1","a:2","b:3")` có encounter order rõ. Với **sequential stream**, hai bản `a` theo thứ tự 1 rồi 2. Merge first trả left (1); merge last trả right (2).
+The source `List.of("a:1","a:2","b:3")` has a clear encounter order. With a **sequential stream**, the two `a` items arrive in order 1 then 2. Merge-first returns left (`1`); merge-last returns right (`2`).
 
-Nếu chuyển sang unordered source hoặc dùng a database query không có order contract, những tên policy first/last có thể không phản ánh “sớm nhất”/“mới nhất” về nghiệp vụ. Nên lưu timestamp/version và chọn theo comparator khi điều đó mới là ý nghĩa thật.
+If switched to an unordered source or a database query lacking an ordering contract, policy names like first/last may no longer match "earliest"/"latest" in business terms. Store a timestamp or version and select via a comparator when that is the true meaning.
 
-### 8.5. Vì sao `countA=2`?
+### 8.5. Why Is `countA=2`?
 
-Mỗi phần tử tạo value 1. Với key `a` xuất hiện hai lần, `Math.addExact(1,1)` trả 2. Đây là phép giảm kết quả thành `Map<String,Integer>`; map không có key trùng, chỉ có key `a` gắn với tổng 2.
+Each element produces value `1`. With key `a` appearing twice, `Math.addExact(1,1)` returns `2`. This reduces to `Map<String,Integer>`; the map has no duplicate keys, only key `a` mapped to total `2`.
 
-### 8.6. Vì sao `nullMergeThird=1`?
+### 8.6. Why Is `nullMergeThird=1`?
 
-Đây là bẫy cố ý:
+This is an intentional trap:
 
-- Phần tử `a` thứ nhất tạo mapping `a->1`.
-- Phần tử `a` thứ hai gọi merge function, trả `null`, **xóa mapping a** theo semantics `Map.merge`.
-- Phần tử `a` thứ ba lại gặp key hiện **không tồn tại**, nên chèn value 1 như một mapping mới.
-- Kết quả `removed.get("a")==1`.
+- The first `"a"` creates mapping `a -> 1`.
+- The second `"a"` invokes the merge function, which returns `null`, **removing key `a`'s mapping** per `Map.merge` semantics.
+- The third `"a"` sees the key currently **absent**, so it inserts value `1` as a fresh mapping.
+- Result: `removed.get("a") == 1`.
 
-**Không** diễn giải hàm merge trả `null` là “bỏ qua phần tử mới và giữ giá trị cũ”. Đó là behavior khác, cần `(old,next)->old`.
+**Do not** interpret returning `null` from a merge function as "ignore the new element and keep the old value." That is different behavior requiring `(old,next) -> old`.
 
-## 9. Null policy: `null` key/value không được phép
+## 9. Null Policy: `null` Keys and Values Are Forbidden
 
-Cả hai overload `Collectors.toUnmodifiableMap` **không chấp nhận khóa hoặc giá trị `null`** từ các mapping functions. Nếu `keyMapper` hoặc `valueMapper` trả `null`, `collect` ném `NullPointerException`.
+Both `Collectors.toUnmodifiableMap` overloads **reject `null` keys and `null` values** from mapping functions. If `keyMapper` or `valueMapper` returns `null`, `collect` throws `NullPointerException`.
 
-Cần phân biệt ba loại `null`:
+Distinguish three kinds of `null`:
 
-1. **Mapper function object `null`**: truyền `null` thay cho `Function` hoặc `mergeFunction` ở overload 3 gây `NullPointerException` theo contract tạo collector.
-2. **Mapped key/value là `null`**: bị từ chối khi collect theo `Collectors.toUnmodifiableMap`.
-3. **`mergeFunction` trả `null`**: theo semantics của `Map.merge` có thể **loại bỏ mapping đang có**, như ví dụ ba lần `a`; đây không phải một stored null value trong result.
+1. **`null` mapper function object**: passing `null` instead of a `Function` or `mergeFunction` in the 3-arg overload throws `NullPointerException` per the collector creation contract.
+2. **Mapped key/value is `null`**: rejected during collection by `Collectors.toUnmodifiableMap`.
+3. **`mergeFunction` returns `null`**: per `Map.merge` semantics, this can **remove an existing mapping**, as seen in the three-`"a"` example; it does not store a `null` value in the result.
 
-Điểm (3) đặc biệt dễ nhầm. Kết quả unmodifiable Map vẫn không lưu `null` values. Nhưng một merge callback trả null có thể khiến một khóa biến mất khỏi bảng.
+Point (3) is especially easy to misread. The resulting unmodifiable `Map` still stores no `null` values. Yet a merge callback returning `null` can make a key vanish from the table.
 
-### 9.1. Kiểm tra dữ liệu trước khi collect
+### 9.1. Validating Data Before Collecting
 
-Với bản ghi nguồn:
+For source records:
 
 ```java
 static String requireSku(Offer offer) {
@@ -554,67 +554,67 @@ static String requireSku(Offer offer) {
 }
 ```
 
-Đây là snippet cần `import java.util.Objects;` và record `Offer`. Nó cho lỗi cụ thể hơn với row thiếu SKU hoặc SKU trống.
+This snippet needs `import java.util.Objects;` and record `Offer`. It produces clearer errors for rows missing an SKU or having a blank SKU.
 
-**Không** làm `Objects.toString(value)` để tự biến null thành chuỗi `"null"` làm key: như vậy có thể tạo một key chung và che lỗi dữ liệu. Nếu source có optional field thật, hãy thiết kế chính sách **bỏ qua bản ghi không đủ điều kiện** bằng `filter`/validation có báo cáo, chứ không mặc định gộp chúng vào key `null`.
+**Do not** call `Objects.toString(value)` to turn `null` into the string `"null"` as a key: doing so can create a shared bucket key and hide data errors. If the source has genuinely optional fields, design a policy to **skip ineligible records** using `filter`/validation with reporting, rather than silently grouping them under key `"null"`.
 
-### 9.2. Stream có phần tử `null`
+### 9.2. Stream Containing `null` Elements
 
-Nếu `Stream<Offer>` chứa chính phần tử null, `Offer::sku`/`canonicalSku` có thể ném `NullPointerException` trước khi collector hoàn thành. `toUnmodifiableMap` không phải một “null sanitizer” toàn năng. Hãy xác định contract input: chấp nhận null elements không, bỏ hay reject ở đâu, và có cần biết số dòng lỗi không.
+If `Stream<Offer>` contains a `null` element itself, `Offer::sku` or `canonicalSku` can throw `NullPointerException` before the collector finishes. `toUnmodifiableMap` is not a universal "null sanitizer." Define the input contract: are null elements allowed, where are they skipped or rejected, and do you need a count of invalid rows?
 
-### 9.3. `Map.get` và missing key
+### 9.3. `Map.get` and Missing Keys
 
-Do `toUnmodifiableMap` không có stored null values, `lookup.get("MISSING")==null` thường được diễn giải là **không có mapping**. Nếu muốn API rõ ý nghĩa:
+Because `toUnmodifiableMap` stores no `null` values, `lookup.get("MISSING") == null` unambiguously means **no mapping exists**. If you want a clearer API expression:
 
 ```java
 Optional<Offer> found =
         Optional.ofNullable(lookup.get("MISSING"));
 ```
 
-Đây là snippet cần `java.util.Optional`. Nó không sửa Map, chỉ biểu diễn kết quả tra cứu có thể vắng mặt. Không nói `getOrDefault` hoặc `Optional` sẽ xử lý duplicate trong bước build; đó là hai giai đoạn khác.
+This snippet requires `java.util.Optional`. It does not alter the `Map`; it simply represents a potentially absent lookup result. Never claim `getOrDefault` or `Optional` resolves duplicates during build—those are two separate stages.
 
-## 10. `Map.merge` là nền tảng ngữ nghĩa của overload ba tham số
+## 10. `Map.merge` Is the Semantic Foundation of the Three-Argument Overload
 
-Tài liệu `Collectors.toUnmodifiableMap(k,v,mergeFunction)` chỉ rõ merge function dùng để xử lý các values cùng key theo hợp đồng `Map.merge`.
+The documentation for `Collectors.toUnmodifiableMap(k,v,mergeFunction)` specifies that the merge function resolves values for the same key according to the `Map.merge` contract.
 
-Khái niệm:
+Conceptually:
 
 ```text
-Nếu key chưa có mapping:
+If key has no mapping yet:
   map[key] = newValue
 
-Nếu key đã có oldValue:
+If key already has oldValue:
   merged = mergeFunction(oldValue, newValue)
-  nếu merged != null:
+  if merged != null:
       map[key] = merged
-  nếu merged == null:
-      loại bỏ mapping key
+  if merged == null:
+      remove key mapping
 ```
 
-Đây là pseudocode giải thích, **không** là mã nguồn triển khai bên trong `Collectors` hay cách nó phải chia partitions.
+This is explanatory pseudocode, **not** the internal source code of `Collectors` or how it must split partitions.
 
-### 10.1. Hệ quả với ba/bao nhiêu phần tử trùng
+### 10.1. Consequence for Three or More Duplicates
 
-Nếu dùng `(old,next)->null`, số lần xuất hiện chẵn có thể làm mapping biến mất, số lần lẻ có thể còn một value. Khi thay đổi thứ tự/grouping của parallel reduction, behavior phức tạp hơn. Đó hiếm khi là chính sách business mong muốn.
+With `(old,next) -> null`, an even number of occurrences can make the mapping disappear, while an odd number leaves one value. When parallel reduction changes grouping/partitioning, behavior gets even trickier. That is rarely an intended business policy.
 
-**Không dùng null return như policy “không ghi đè”**. Nếu muốn giữ old value, trả `old`. Nếu muốn xóa vì business yêu cầu, phải thiết kế chính xác cancellation/tombstone semantics, phân biệt rõ “không có mapping” với “một value có trạng thái deleted”, và kiểm thử parallel/ordering.
+**Never return `null` as a "do not overwrite" policy.** To keep the old value, return `old`. If deletion is genuinely a business requirement, design explicit cancellation/tombstone semantics, distinguish "absent mapping" from "value in deleted state," and test parallel/ordering behavior.
 
-### 10.2. Merge function không thể tự nhận key
+### 10.2. Merge Functions Do Not Receive the Key Directly
 
-`BinaryOperator<U>` chỉ nhận `U` và `U`. Nếu cần conflict message kiểu “SKU A-1 trùng ở dòng 4 và 9”, không thể trông đợi một tham số key có sẵn trong merge lambda.
+`BinaryOperator<U>` only accepts `U` and `U`. If you need a conflict message like "SKU A-1 duplicated on lines 4 and 9," do not expect a key parameter inside the merge lambda.
 
-Các cách phù hợp:
+Appropriate approaches:
 
-- Giữ canonical key/row/source metadata trong `U` (value record).
-- Chạy pre-validation bằng grouping/counting theo key trước rồi tạo Map.
-- Dùng một quá trình imperative index-building có thông tin key nếu cần chi tiết lỗi theo dòng.
-- Chuyển sang `Map<K,List<U>>` để audit nguồn trước khi chọn.
+- Carry the canonical key, line number, or source metadata inside `U` (the value record).
+- Run a pre-validation pass with grouping/counting by key before building the `Map`.
+- Use an imperative index-building loop that has access to the key when line-level error details are required.
+- Collect into `Map<K,List<U>>` to audit sources before selecting.
 
-Đừng dùng side-effect global counter/log trong merge function rồi giả định số lần gọi và thứ tự callback là một hợp đồng cố định, nhất là với parallel streams.
+Do not use side-effecting global counters or logs inside a merge function while assuming invocation count or callback order is a fixed contract, especially with parallel streams.
 
-## 11. Xây policy latest đúng cách: version, ties và consistency
+## 11. Designing the Latest Policy Properly: Versions, Ties, and Consistency
 
-Một comparator tốt cần phản ánh **quy tắc nghiệp vụ**:
+A good comparator reflects **business rules**:
 
 ```java
 Comparator<Offer> priority =
@@ -627,18 +627,18 @@ BinaryOperator<Offer> choose =
         BinaryOperator.maxBy(priority);
 ```
 
-Đây là snippet sử dụng record `Offer` đã định nghĩa. Version là tiêu chí chính; các trường còn lại ở ví dụ chỉ tạo tie-break order. Trên production, nếu giá cao hơn **không** có nghĩa bản ghi tốt hơn, đừng đặt giá làm tiêu chí nghiệp vụ.
+This snippet uses the `Offer` record defined earlier. Version is the primary criterion; the remaining fields in the example merely provide a deterministic tie-break order. In production, if a higher price does **not** mean a better record, do not use price as a business priority rule.
 
-### 11.1. Khi phải fail nếu cùng version có conflict
+### 11.1. Failing When the Same Version Has Conflicting Payloads
 
-Giả sử hai bản ghi có cùng canonical SKU và cùng version nhưng values khác:
+Suppose two records share the same canonical SKU and version, yet have different values:
 
 ```text
 (A-1, "Ban moi", version=2, price=12500)
 (A-1, "Ban moi", version=2, price=13000)
 ```
 
-Nếu domain quy định một version có **một payload duy nhất**, nên reject conflict thay vì chọn giá lớn hơn. Ví dụ merge logic schematic:
+If the domain specifies that each version has a **unique payload**, reject the conflict instead of picking the higher price. Schematic merge logic example:
 
 ```java
 (oldValue, nextValue) -> {
@@ -654,60 +654,60 @@ Nếu domain quy định một version có **một payload duy nhất**, nên re
 }
 ```
 
-Đây là lambda snippet có kiểu value `Offer`. Nó chỉ an toàn khi bạn đã quy định rõ thế nào là “giống hệt”, và khi các values cho cùng canonical key thật sự có comparable version fields. Nếu chọn version cao hơn rồi bỏ bản conflict của version thấp, lỗi lịch sử có thể không bị phát hiện; chính sách audit có thể cần kiểm tra **tất cả** duplicates trước khi giảm.
+This lambda snippet assumes value type `Offer`. It is safe only when you have defined what "identical" means and when values for the same canonical key have comparable version fields. If a higher version is selected and a conflict at an earlier version is dropped, historical errors can go unnoticed; audit policies may require checking **all** duplicates before reduction.
 
-### 11.2. Nếu timestamp bằng nhau?
+### 11.2. What If Timestamps Are Equal?
 
-Không suy `Instant.now()` tại lúc collect là “thời điểm bản ghi được tạo”, cũng không dựa vào network arrival order khi đồng hồ nguồn có thể lệch. Với event streams, thường cần event ID, logical sequence number, source priority hoặc timestamp có contract rõ. Quy tắc tie phải nằm trong thiết kế API và test.
+Do not treat `Instant.now()` at collection time as "when the record was created," and do not rely on network arrival order when source clocks can skew. Event streams generally need an event ID, logical sequence number, source priority, or timestamp with a clear contract. Tie-breaking rules belong in the API design and tests.
 
-### 11.3. “Mới nhất” không có nghĩa “cuối cùng trong stream”
+### 11.3. "Newest" Does Not Mean "Last in the Stream"
 
-- **Latest version**: chọn bản ghi có field version lớn nhất theo comparator.
-- **Last encountered**: chọn phần tử đến sau trong encounter order.
-- **Most recent timestamp**: chọn theo timestamp trong dữ liệu.
-- **Highest source priority**: chọn theo ranking nguồn (ví dụ admin overrides automation).
+- **Latest version**: picks the record with the greatest version field per comparator.
+- **Last encountered**: picks the element arriving later in encounter order.
+- **Most recent timestamp**: picks by a timestamp inside the data.
+- **Highest source priority**: picks by source ranking (e.g., admin overrides automation).
 
-Bốn chính sách có thể cho **bốn kết quả khác nhau**. Không đặt tên lambda `lastWins` rồi mô tả nó là “luôn lấy version mới nhất”.
+These four policies can produce **four different results**. Never name a lambda `lastWins` and document it as "always takes the latest version."
 
-## 12. Algebra của merge và kết quả parallel streams
+## 12. Merge Algebra and Parallel Stream Results
 
-Trong stream reduction, `mergeFunction` có thể được áp khi tích lũy hoặc khi ghép các partial results. Nếu phép kết hợp thiếu tính **associative**, kết quả có thể lệch khi chia data theo partitions.
+During stream reduction, `mergeFunction` may be called during accumulation or when combining partial results. If the combining operation lacks **associativity**, results can drift depending on how data is partitioned.
 
-### 12.1. Tính kết hợp (associative)
+### 12.1. Associativity
 
-Một hàm merge `f` associative khi:
+A merge function `f` is associative when:
 
 ```text
 f(f(a, b), c) == f(a, f(b, c))
 ```
 
-theo ngữ nghĩa values. Những ví dụ thường phù hợp:
+in value semantics. Commonly suitable examples:
 
-- Chọn maximum theo một **total ordering ổn định**.
-- Cộng số nguyên trong miền không overflow, hoặc dùng phép cộng có xử lý overflow rõ.
-- Ghép danh sách theo một thứ tự có contract (khi lưu ý vấn đề concurrency/order).
-- First-wins hay last-wins là các phép chọn associative theo thứ tự toán hạng, **nhưng không commutative**.
+- Picking the maximum under a **consistent total ordering**.
+- Integer addition within a non-overflowing range, or addition with explicit overflow handling.
+- Concatenating lists under a defined ordering contract (with concurrency/order care).
+- First-wins and last-wins are associative selection operators with respect to operand order, **but not commutative**.
 
-Ví dụ **không associative**: `(a,b)->a-b`. Với a=10,b=3,c=1:
+**Non-associative** example: `(a,b) -> a - b`. With `a=10, b=3, c=1`:
 
 ```text
 (10 - 3) - 1 = 6
 10 - (3 - 1) = 8
 ```
 
-Không dùng phép trừ làm merge aggregator rồi kỳ vọng kết quả parallel giống sequential trong mọi phân hoạch.
+Never use subtraction as a merge aggregator and expect parallel results to match sequential results across arbitrary partitions.
 
-### 12.2. Tính giao hoán (commutative)
+### 12.2. Commutativity
 
-`f(a,b)==f(b,a)` là tính giao hoán. Nếu muốn giảm phụ thuộc thứ tự trên unordered streams, chọn hàm kết hợp **cả associative và commutative** khi có thể.
+`f(a,b) == f(b,a)` is commutativity. To eliminate order dependence on unordered streams, choose a merge function that is **both associative and commutative** whenever possible.
 
-Ví dụ `maxBy` với comparator có thứ tự toàn phần rõ cho các giá trị khác nhau thường có hai tính chất trên đối với **giá trị được chọn**. Nếu comparator trả 0 cho hai **records khác nhau**, `maxBy` có thể chọn một trong hai theo thứ tự; vậy hãy thiết kế tie policy sao cho tie chỉ xảy ra khi values thực sự tương đương hoặc đặt điều kiện fail conflict.
+For example, `maxBy` with a comparator imposing a clear total order on distinct values typically satisfies both properties for the **selected value**. If the comparator returns `0` for two **different records**, `maxBy` may pick either depending on order; design your tie policy so ties occur only for truly equivalent values, or raise a conflict error.
 
-**First/last wins không commutative**. Nếu nguồn không có encounter order, đừng xem kết quả là xác định theo ý “bản đầu” hoặc “bản cuối”.
+**First/last wins are not commutative.** If the source lacks encounter order, never treat the output as deterministically "first" or "last."
 
-### 12.3. Side effects trong merge nguy hiểm
+### 12.3. Side Effects Inside Merge Are Dangerous
 
-Không dùng:
+Avoid using:
 
 ```java
 (oldValue, nextValue) -> {
@@ -717,23 +717,23 @@ Không dùng:
 }
 ```
 
-làm bộ đếm duy nhất trong parallel collector rồi kỳ vọng một số lượt gọi/thứ tự in giống nhau trên mọi JDK; đoạn này chỉ minh họa anti-pattern, không phải code production. Đặc biệt, `globalCounter++` không an toàn nếu nhiều threads cùng cập nhật.
+as a unique counter inside a parallel collector while expecting identical call counts or print order across JDKs; this illustrates an anti-pattern, not production code. In particular, `globalCounter++` is unsafe under concurrent updates from multiple threads.
 
-Hãy dùng một pass pre-validation/grouping hoặc metrics pipeline riêng có semantic độc lập; giữ merge function **pure và stateless**.
+Use a pre-validation/grouping pass or a separate metrics pipeline with independent semantics; keep merge functions **pure and stateless**.
 
-### 12.4. Parallel không mặc định nhanh hơn
+### 12.4. Parallel Is Not Automatically Faster
 
-`toUnmodifiableMap` là non-concurrent reduction. Khi chạy parallel, worker có thể tạo partial maps và **combiner** phải gộp keys — có thể tốn chi phí lớn với nhiều khóa. Không mặc định `parallelStream()` nhanh hơn `stream()`.
+`toUnmodifiableMap` is a non-concurrent reduction. Under parallel execution, workers build partial maps and the **combiner** must merge keys—which can be costly with many keys. Never assume `parallelStream()` is faster than `stream()`.
 
-Nếu throughput thật sự cần parallel, benchmark đúng workload và so với `toConcurrentMap`, nhưng nhớ `toConcurrentMap` có **hợp đồng map mutability khác** và không tự trả unmodifiable result. Sau khi collect có thể dùng `Map.copyOf` nếu cần snapshot không sửa được và không có null keys/values. Luôn kiểm tra merge semantics và thread-safety của các functions.
+If throughput genuinely demands parallelism, benchmark on your actual workload and compare with `toConcurrentMap`, keeping in mind `toConcurrentMap` has a **different map mutability contract** and does not automatically return an unmodifiable result. Afterward you can call `Map.copyOf` if an unmodifiable, null-free snapshot is needed. Always check merge semantics and function thread safety.
 
-### 12.5. Với unordered input, sắp thứ tự nếu cần
+### 12.5. Sort Unordered Input When Needed
 
-Nếu domain thật sự yêu cầu “bản ghi có timestamp lớn nhất”, comparator theo timestamp sẽ ổn hơn dựa vào encounter order. Nếu yêu cầu “bản ghi đầu tiên theo sequence number tăng”, hãy sort theo sequence number **được dữ liệu cung cấp** hoặc validate uniqueness/sequence, rồi xử lý tuần tự theo policy. Không dùng `HashMap`/`Set` iteration làm thứ tự nghiệp vụ.
+If the domain truly requires "the record with the greatest timestamp," a timestamp comparator is far more reliable than encounter order. If it requires "the first record by ascending sequence number," sort by the **data-provided** sequence number or validate uniqueness/sequence before processing sequentially per policy. Never use `HashMap`/`Set` iteration as business order.
 
-## 13. Unmodifiable Map không phải deep immutable object graph
+## 13. An Unmodifiable `Map` Is Not a Deeply Immutable Object Graph
 
-`toUnmodifiableMap` bảo đảm không sửa được **cấu trúc Map**. Nhưng value có thể là mutable:
+`toUnmodifiableMap` guarantees the **Map structure** cannot be mutated. Yet values can be mutable:
 
 ```java
 record Folder(String id, List<String> files) {}
@@ -743,32 +743,32 @@ mutableFiles.add("a.txt");
 Folder value = new Folder("folder-1", mutableFiles);
 ```
 
-Đây là snippet, cần imports List/ArrayList. Record không cho gán lại field `files`, nhưng **List bên trong vẫn mutable** nếu bạn lưu nó trực tiếp.
+This is a snippet requiring `List`/`ArrayList` imports. The record prevents reassigning the `files` field, yet the **inner `List` remains mutable** if stored directly.
 
-Để tạo value snapshot chắc chắn hơn:
+To build a safer value snapshot:
 
 ```java
 Folder safe = new Folder(
         value.id(), List.copyOf(value.files()));
 ```
 
-`List.copyOf` tạo danh sách unmodifiable và từ chối null elements; nếu elements là mutable objects, chỉ có sự bất biến nông. Tùy domain có thể cần các immutable records và nested snapshots.
+`List.copyOf` returns an unmodifiable list and rejects null elements; if elements themselves are mutable objects, only shallow immutability is achieved. Depending on the domain, immutable records and nested snapshots may be needed.
 
-### 13.1. Map snapshot và source alias
+### 13.1. Map Snapshot and Source Aliasing
 
-Collector tạo result mới, nhưng `Function.identity()` **không clone value objects**. Nếu source array/list thêm phần tử sau collect, result không cập nhật. Nếu source vẫn giữ tham chiếu tới một mutable value object đã đưa vào Map, các method của object đó vẫn có thể sửa state.
+The collector creates a new result `Map`, yet `Function.identity()` **does not clone value objects**. Adding an element to the source array/list after collecting does not update the result. If the source retains a reference to a mutable value object put into the `Map`, calling mutator methods on that object can still alter state.
 
-**Đừng gọi `Map.copyOf` hoặc `toUnmodifiableMap` là deep copy của toàn bộ object graph.** Chỉ những lớp có immutable value semantics thật sự mới giúp bảng tra cứu gần với immutable snapshot.
+**Do not call `Map.copyOf` or `toUnmodifiableMap` a deep copy of an entire object graph.** Only classes with genuine immutable value semantics make the lookup table close to an immutable snapshot.
 
-### 13.2. Thread safety
+### 13.2. Thread Safety
 
-Unmodifiable Map có key/values immutable và được **safe publication** thì thường rất tiện để chia sẻ làm lookup read-only giữa nhiều threads. Nhưng collector **không tự cung cấp giao thức hot update thread-safe**. Nếu cần reload bảng tra cứu, xây **snapshot mới** và publish qua một `volatile` reference, `AtomicReference<Map<K,V>>` hoặc synchronization theo contract, thay vì cố sửa Map cũ.
+An unmodifiable `Map` with immutable keys/values that is **safely published** is generally very convenient to share as a read-only lookup across threads. Yet the collector **does not provide a thread-safe hot-reload protocol on its own**. To reload the lookup table, build a **new snapshot** and publish it via a `volatile` reference, `AtomicReference<Map<K,V>>`, or synchronization per contract, rather than trying to mutate the old `Map`.
 
-Không dùng chính đối tượng returned Map làm lock/identity dựa trên class implementation; unmodifiable Map có thể là value-based, không nên giả định object identity ổn định giữa các constructions.
+Never use the returned `Map` instance itself as a lock or rely on implementation-class identity; unmodifiable `Map`s can be value-based, so do not assume stable object identity across constructions.
 
-## 14. Khi phải giữ thứ tự: `LinkedHashMap` và unmodifiable view
+## 14. When Order Must Be Preserved: `LinkedHashMap` and an Unmodifiable View
 
-`Collectors.toUnmodifiableMap` không nhận map supplier và không hứa encounter-order iteration. Nếu business muốn hiển thị **khóa theo thứ tự xuất hiện**, một cách rõ ràng:
+`Collectors.toUnmodifiableMap` takes no map supplier and does not promise encounter-order iteration. If business rules want to display **keys in order of appearance**, one clear approach is:
 
 ```java
 Map<String, Item> ordered = input.stream()
@@ -783,25 +783,25 @@ Map<String, Item> index =
                 new LinkedHashMap<>(ordered));
 ```
 
-Đây là snippet sử dụng class/record của mục 16. Với **sequential, ordered input**, `LinkedHashMap` giữ insertion order trong cách dùng này; result unmodifiable view của một **copy riêng** nên caller không còn alias đến mutable backing map.
+This snippet uses the class/record from Section 16. With **sequential, ordered input**, `LinkedHashMap` preserves insertion order here; the result is an unmodifiable view of a **private copy**, so callers retain no alias to the mutable backing map.
 
-**Không lầm `Collections.unmodifiableMap(original)` với snapshot nếu caller còn giữ `original`**: unmodifiable view sẽ phản ánh thay đổi do người khác thực hiện trên backing map. Sao chép bằng `new LinkedHashMap<>(original)` trong một scope không để lộ backing reference giúp tránh rủi ro đó.
+**Do not confuse `Collections.unmodifiableMap(original)` with a snapshot if the caller still holds `original`**: an unmodifiable view reflects edits made by others on the backing map. Copying with `new LinkedHashMap<>(original)` in a scope that never leaks the backing reference avoids that risk.
 
-Nếu thứ tự mong muốn là **theo key tự nhiên**, không cần LinkedHashMap; có thể lấy `index.keySet().stream().sorted()` khi render, hoặc dùng cấu trúc sorted Map có hợp đồng riêng. Việc `Map.copyOf`/`toUnmodifiableMap` không hứa thứ tự vẫn giữ nguyên.
+If the desired order is **natural key order**, `LinkedHashMap` is unnecessary; you can use `index.keySet().stream().sorted()` when rendering, or a sorted `Map` structure with its own contract. The fact that `Map.copyOf`/`toUnmodifiableMap` make no ordering guarantees still holds.
 
-### 14.1. Vì sao không dùng `Map.copyOf` để bảo toàn order?
+### 14.1. Why Not Use `Map.copyOf` to Preserve Order?
 
-`Map.copyOf` cho unmodifiable Map, nhưng iteration order **không được đặc tả bảo đảm** như LinkedHashMap. Do đó pipeline:
+`Map.copyOf` produces an unmodifiable `Map`, but iteration order **is not specified to be preserved** like `LinkedHashMap`. Thus the pipeline:
 
 ```java
 Map.copyOf(ordered)
 ```
 
-không phải cách đáng tin để giữ thứ tự duyệt của `ordered`. Nếu order có ý nghĩa nghiệp vụ, phải chọn API có contract order rõ ở lớp tiêu thụ hoặc wrapper phù hợp.
+is not a reliable way to keep `ordered`'s iteration order. When order carries business meaning, pick an API with an explicit ordering contract at the consuming layer or an appropriate wrapper.
 
-## 15. Khi duplicate phải được giữ lại: `groupingBy`
+## 15. When Duplicates Must Be Retained: `groupingBy`
 
-Một bài toán khác: nhiều bản ghi có cùng SKU đều hợp lệ và phải xem được toàn bộ lịch sử. `Map<String,Offer>` với first/last/newest sẽ **mất các bản ghi khác** ở kết quả. Nếu muốn giữ mọi thứ, thiết kế:
+Another scenario: multiple records sharing the same SKU are all valid and the full history must remain visible. A `Map<String,Offer>` with first/last/newest will **drop the other records** from the result. To retain everything, design:
 
 ```java
 Map<String, List<Offer>> bySku = source.stream()
@@ -809,11 +809,11 @@ Map<String, List<Offer>> bySku = source.stream()
                 thisOrStaticKeyMapper));
 ```
 
-Đây là pseudocode snippet; `thisOrStaticKeyMapper` cần thay bằng Function thật. `Collectors.groupingBy` mặc định cho map và lists mà **không hứa unmodifiable**, nên hãy freeze các lists và map khi dùng làm read-only lookup.
+This is a pseudocode snippet; `thisOrStaticKeyMapper` must be replaced with a real `Function`. By default, `Collectors.groupingBy` returns a map and lists that **are not guaranteed unmodifiable**, so freeze both the lists and the map when exposing them as a read-only lookup.
 
-## 16. Chương trình Java 17+ thứ hai: audit trùng và giữ dữ liệu
+## 16. Second Java 17+ Program: Auditing Duplicates and Retaining Data
 
-Tạo file **`GroupAndAuditDemo.java`**:
+Create **`GroupAndAuditDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -838,12 +838,12 @@ public class GroupAndAuditDemo {
                 new Item("B-2", "Second", 1),
                 new Item("A-1", "New", 2));
 
-        // Giữ tất cả rows theo canonical key.
+        // Retain all rows per canonical key.
         Map<String, List<Item>> groups = input.stream()
                 .collect(Collectors.groupingBy(
                         GroupAndAuditDemo::key));
 
-        // Freeze nested lists lẫn outer Map.
+        // Freeze both nested lists and the outer Map.
         Map<String, List<Item>> frozen =
                 groups.entrySet().stream().collect(
                         Collectors.toUnmodifiableMap(
@@ -866,7 +866,7 @@ public class GroupAndAuditDemo {
                     + ex.getClass().getSimpleName());
         }
 
-        // Nếu thực sự cần encounter-order iteration:
+        // When encounter-order iteration is genuinely required:
         Map<String, Item> ordered = input.stream()
                 .collect(Collectors.toMap(
                         GroupAndAuditDemo::key,
@@ -884,14 +884,14 @@ public class GroupAndAuditDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac --release 17 GroupAndAuditDemo.java
 java GroupAndAuditDemo
 ```
 
-Output đã kiểm thử trên OpenJDK 24:
+Verified output on OpenJDK 24:
 
 ```text
 duplicateKeys=[A-1]
@@ -900,35 +900,35 @@ nestedWriteBlocked=UnsupportedOperationException
 orderedKeys=[A-1, B-2]
 ```
 
-### 16.1. Vì sao ví dụ thứ hai hữu ích?
+### 16.1. Why Is the Second Example Useful?
 
-- `groupingBy` giữ cả hai bản `A-1` trong list thay vì chọn một.
-- `duplicateKeys` liệt kê đúng khóa có group size lớn hơn 1; sort để output ổn định.
-- `List.copyOf` làm nested list không cho thêm/xóa.
-- `toUnmodifiableMap` freeze outer map (các group keys đã unique từ bước `groupingBy`).
-- `LinkedHashMap` là lựa chọn tường minh khi cần duyệt theo thứ tự khóa xuất hiện trong ordered source.
-- `Collections.unmodifiableMap(new LinkedHashMap<>(ordered))` tránh để caller giữ alias trực tiếp đến backing map của wrapper.
+- `groupingBy` preserves both `A-1` records in a list rather than picking just one.
+- `duplicateKeys` lists the exact keys whose group size exceeds 1, sorted for stable output.
+- `List.copyOf` prevents adding or removing from nested lists.
+- `toUnmodifiableMap` freezes the outer map (group keys are already unique from `groupingBy`).
+- `LinkedHashMap` is the explicit choice when key iteration order must match first appearance in an ordered source.
+- `Collections.unmodifiableMap(new LinkedHashMap<>(ordered))` prevents callers from retaining a direct alias to the wrapper's backing map.
 
-**Không gọi `groupingBy` tự động là một immutable collector.** Nó chỉ được “đóng băng” sau các bước copy của ví dụ. Nếu `Item` có nested mutable state, vẫn cần deep-copy theo contract nghiệp vụ.
+**Do not call `groupingBy` an immutable collector automatically.** It becomes frozen only after the copy steps in the example. If `Item` held nested mutable state, deeper copying would still be needed per business contract.
 
-## 17. So sánh `toUnmodifiableMap` với các công cụ gần giống
+## 17. Comparing `toUnmodifiableMap` with Related Tools
 
-| Công cụ | Duplicate policy | Mutable result? | Thứ tự | Khi dùng |
+| Tool | Duplicate policy | Mutable result? | Order | When to use |
 | --- | --- | --- | --- | --- |
-| `toUnmodifiableMap(k,v)` | Fail `IllegalStateException` | Unmodifiable | Không bảo đảm | Build strict lookup |
-| `toUnmodifiableMap(k,v,merge)` | Do merge function | Unmodifiable | Không bảo đảm | Chọn/gộp duplicate |
-| `toMap(k,v)` | Fail `IllegalStateException` | Không có hợp đồng mutability cụ thể | Không bảo đảm | Reduction chung, sau đó xử lý tiếp |
-| `toMap(k,v,merge,supplier)` | Do merge function | Phụ thuộc mapFactory và contract | Có thể dùng `LinkedHashMap` | Cần map type/order |
-| `groupingBy(key)` | Gom thành `List` | Mặc định không hứa unmodifiable | Không bảo đảm Map iteration | Giữ toàn bộ duplicates |
-| `Map.ofEntries(...)` | Fail `IllegalArgumentException` | Unmodifiable | Không bảo đảm | Tạo Map thủ công từ entries |
-| `Map.copyOf(map)` | Input Map đã unique keys | Unmodifiable copy/snapshot về mappings | Không bảo đảm | Freeze một Map đã build |
-| `Collections.unmodifiableMap(map)` | Input Map đã unique keys | Unmodifiable **view** | Theo backing Map | Bọc view; cẩn thận alias tới map gốc |
+| `toUnmodifiableMap(k,v)` | Fails with `IllegalStateException` | Unmodifiable | Not guaranteed | Building strict lookups |
+| `toUnmodifiableMap(k,v,merge)` | Determined by merge function | Unmodifiable | Not guaranteed | Selecting/merging duplicates |
+| `toMap(k,v)` | Fails with `IllegalStateException` | No specific mutability guarantee | Not guaranteed | General reduction, processed further |
+| `toMap(k,v,merge,supplier)` | Determined by merge function | Depends on `mapFactory` and contract | Can use `LinkedHashMap` | Need custom map type/order |
+| `groupingBy(key)` | Groups into `List` | Not guaranteed unmodifiable by default | Map iteration unguaranteed | Retaining all duplicates |
+| `Map.ofEntries(...)` | Fails with `IllegalArgumentException` | Unmodifiable | Not guaranteed | Manually constructing `Map` from entries |
+| `Map.copyOf(map)` | Input `Map` already has unique keys | Unmodifiable copy/snapshot of mappings | Not guaranteed | Freezing an already-built `Map` |
+| `Collections.unmodifiableMap(map)` | Input `Map` already has unique keys | Unmodifiable **view** | Per backing `Map` | Wrapping a view; beware aliases to original map |
 
-Lưu ý `Collectors.toMap` nói “no guarantees on type, mutability, serializability or thread safety” trong API docs; nhiều bản HotSpot hiện thực bằng `HashMap`, nhưng **không dùng chi tiết đó làm hợp đồng** khi code yêu cầu một loại Map cụ thể.
+Note that `Collectors.toMap` states "no guarantees on type, mutability, serializability, or thread safety" in the API docs; many HotSpot builds use `HashMap`, yet **never rely on that detail as a contract** when code requires a specific `Map` type.
 
-### 17.1. Có thể dùng `Map.copyOf` sau `toMap`?
+### 17.1. Can `Map.copyOf` Be Used After `toMap`?
 
-Có:
+Yes:
 
 ```java
 Map<String, Offer> tmp = source.stream()
@@ -939,27 +939,27 @@ Map<String, Offer> tmp = source.stream()
 Map<String, Offer> readOnly = Map.copyOf(tmp);
 ```
 
-Đây là schematic snippet, cần các biến tương ứng. `Map.copyOf` từ Java 10? **Không** — `Map.copyOf` cũng được đưa vào Java 10, và ở đây là lựa chọn hữu ích khi bạn cần một bước build/tranform mutable Map rồi freeze. Nếu không có yêu cầu intermediate Map riêng, `toUnmodifiableMap` gọn hơn.
+This is a schematic snippet needing corresponding variables. Is `Map.copyOf` from Java 10? **Yes** — `Map.copyOf` was also introduced in Java 10, and here it is useful when you need an intermediate mutable `Map` build/transform step before freezing. If no separate intermediate `Map` is needed, `toUnmodifiableMap` is more concise.
 
-**Quan trọng:** `Map.copyOf` không deep copy values; cũng không bảo đảm iteration order. Và nếu tmp có null key/value (khi được phép bởi implementation), copyOf sẽ từ chối.
+**Important:** `Map.copyOf` does not deep-copy values, nor does it guarantee iteration order. And if `tmp` contains a null key or value (when allowed by its implementation), `copyOf` will reject it.
 
-### 17.2. Có thể sửa Map sau khi collect không?
+### 17.2. Can the Map Be Modified After Collecting?
 
-Không với `toUnmodifiableMap`. Nếu ứng dụng cần incremental updates, chọn một cấu trúc mutable có đồng bộ thích hợp, hoặc build một snapshot mới rồi publish. Đừng cố cast Map kết quả về `HashMap` để gọi mutators: type implementation không có hợp đồng và vẫn unmodifiable.
+Not with `toUnmodifiableMap`. If the application needs incremental updates, pick a mutable structure with proper synchronization, or build a fresh snapshot and publish it. Do not attempt to cast the resulting `Map` to `HashMap` to call mutators: the implementation type is unguaranteed and remains unmodifiable.
 
-## 18. Lookup hiệu quả và an toàn trong ứng dụng
+## 18. Efficient and Safe Lookups in Applications
 
-Sau khi xây index:
+After building the index:
 
 ```java
 Offer selected = index.get("A-1");
 ```
 
-Lệnh này là snippet bên trong scope có `index` và `Offer`.
+This statement is a snippet within a scope having `index` and `Offer`.
 
-### 18.1. Tra cứu phải dùng cùng canonicalization
+### 18.1. Lookups Must Use the Same Canonicalization
 
-Nếu index được xây bằng upper-case/strip, query cũng phải dùng cùng logic:
+If the index was built with uppercasing and stripping, queries must apply the exact same logic:
 
 ```java
 String queryKey = rawSku.strip()
@@ -967,37 +967,37 @@ String queryKey = rawSku.strip()
 Offer selected = index.get(queryKey);
 ```
 
-Nếu build sử dụng canonical "A-1" nhưng truy vấn " a-1 ", `Map.get` không tự chuẩn hóa nên trả null. Tốt hơn là tạo **một utility/service method duy nhất** để canonicalize cả insert và lookup, không copy-paste hai hàm có thể lệch về sau.
+If the build stored canonical `"A-1"` while queries pass `" a-1 "`, `Map.get` does not normalize automatically and returns `null`. Prefer **a single shared utility/service method** to canonicalize both inserts and lookups, rather than copy-pasting two functions that can drift apart later.
 
-### 18.2. Missing key không phải duplicate
+### 18.2. Missing Keys Are Not Duplicates
 
-Khóa không tồn tại lúc `get` khác với khóa trùng lúc `collect`. Có thể dùng:
+A key absent during `get` is different from a duplicate key during `collect`. You can use:
 
 ```java
 Offer selected = index.getOrDefault(
         key, defaultOffer);
 ```
 
-hoặc:
+or:
 
 ```java
 Optional<Offer> selected =
         Optional.ofNullable(index.get(key));
 ```
 
-Đây là snippets; xác định rõ default/Optional semantics. Không dùng `getOrDefault` để “giải quyết duplicate” vì duplicate đã được xử lý **khi build Map**.
+These are snippets; define default/`Optional` semantics explicitly. Do not use `getOrDefault` to "resolve duplicates," because duplicates were already handled **when building the `Map`**.
 
-### 18.3. Keys không nên chứa state mutable
+### 18.3. Keys Should Not Contain Mutable State
 
-Nếu key là `record CompositeKey(String tenant, String sku)` với fields immutable, việc tra cứu theo `equals/hashCode` có cơ sở ổn định. Nếu dùng một POJO có mutable ID field làm key rồi thay ID, một Map có thể không tìm thấy entry nữa, dù Map bản thân là unmodifiable.
+If a key is `record CompositeKey(String tenant, String sku)` with immutable fields, `equals/hashCode` lookups remain stable. If a POJO with a mutable ID field is used as a key and that ID is later mutated, the `Map` may fail to locate the entry even though the `Map` itself is unmodifiable.
 
-### 18.4. Index có thật sự “constant time” không?
+### 18.4. Is the Index Truly "Constant Time"?
 
-`Map.get` thường rất nhanh với implementation hash-based, nhưng **API không bảo đảm** mọi lookup có thời gian O(1) tuyệt đối trong mọi điều kiện/cấu trúc; performance phụ thuộc implementation, kích thước key, hashing/collisions, CPU/cache và mục tiêu workload. Chạy benchmark trên dữ liệu thật khi tra cứu là hot path.
+`Map.get` is typically very fast with hash-based implementations, yet **the API does not guarantee** strict O(1) lookup time under every condition or structure; performance depends on implementation, key size, hashing/collisions, CPU/cache, and target workload. Benchmark on realistic data when lookups sit on a hot path.
 
-## 19. Xử lý lỗi đầu vào và trách nhiệm báo cáo duplicate
+## 19. Input Error Handling and Duplicate-Reporting Responsibility
 
-Một import pipeline đáng tin có thể gồm:
+A reliable import pipeline might look like:
 
 ```text
   Source records (CSV/API/DB)
@@ -1009,7 +1009,7 @@ Một import pipeline đáng tin có thể gồm:
   Canonicalize key consistently
           |
           v
-  Group/audit duplicates (nếu cần chi tiết)
+  Group/audit duplicates (if details are needed)
           |
           v
   Apply explicit business duplicate policy
@@ -1021,57 +1021,57 @@ Một import pipeline đáng tin có thể gồm:
   Validate size/expected keys and publish snapshot
 ```
 
-**Các câu hỏi trước production:**
+**Pre-production questions:**
 
-- Nếu có 5 duplicates cùng key, bạn muốn 1 lỗi, 5 cảnh báo, hay giữ cả 5?
-- Nếu duplicate có cùng version nhưng giá khác, chọn/deny theo quy tắc nào?
-- Nếu key là string phân biệt case, có chắc upper-case an toàn?
-- Nếu source có blank SKU, bạn drop, reject hay dùng fallback key được phê duyệt?
-- Nếu policy là last-wins, encounter order có được hệ thống nguồn bảo đảm?
-- Nếu stream parallel, merge function có deterministic và thread-safe không?
-- Nếu một value mutable, ai có quyền thay sau khi index được publish?
-- Nếu cần cập nhật lookup, có snapshot versioning và atomic publication không?
+- If there are 5 duplicates of a key, do you want 1 error, 5 warnings, or all 5 kept?
+- If duplicates share the same version but have different prices, by what rule do you choose or reject?
+- If keys are case-sensitive strings, are you sure uppercasing is safe?
+- If the source has a blank SKU, do you drop, reject, or use an approved fallback key?
+- If the policy is last-wins, does the source system guarantee encounter order?
+- If the stream runs in parallel, is the merge function deterministic and thread-safe?
+- If a value is mutable, who is permitted to mutate it after the index is published?
+- If the lookup must reload, do you have snapshot versioning and atomic publication?
 
-### 19.1. Không nuốt lỗi để “chương trình không bị crash”
+### 19.1. Do Not Swallow Errors Just "So the Program Doesn't Crash"
 
-Với dữ liệu bắt buộc unique, catch `IllegalStateException` rồi dùng Map rỗng cho production có thể làm hệ thống trả kết quả sai âm thầm. Hãy chuyển lỗi thành **validation failure** có thông tin nguồn, metric và hành động kiểm soát. Nếu có fallback, đó phải là một chính sách đã được phê duyệt (ví dụ giữ snapshot cũ đang hợp lệ).
+For data required to be unique, catching `IllegalStateException` and returning an empty `Map` in production can cause the system to return silently wrong results. Convert the failure into a **validation failure** with source context, metrics, and controlled handling. Any fallback must be an explicitly approved policy (such as retaining the previous valid snapshot).
 
-### 19.2. Đếm duplicates đúng mà không phụ thuộc merge side effects
+### 19.2. Counting Duplicates Properly Without Merge Side Effects
 
-Có thể dùng `groupingBy` rồi lọc `group.size()>1`, như `GroupAndAuditDemo`. Chú ý khi data volume rất lớn, grouping giữ tất cả values có thể tốn RAM; nếu chỉ cần đếm, dùng một `counting` collector hoặc pass có kiểm soát. Không chọn cấu trúc giữ mọi value nếu service chỉ cần biết số lượng duplicate.
+You can use `groupingBy` and filter `group.size() > 1`, as in `GroupAndAuditDemo`. Note that on very large data volumes, grouping and retaining all values can consume significant RAM; if you only need counts, use a `counting` collector or a controlled pass. Do not choose a structure that retains every value when the service only needs duplicate counts.
 
-### 19.3. Validate trước khi publish snapshot
+### 19.3. Validate Before Publishing a Snapshot
 
-`Map` kết quả được build trong local variable, kiểm các điều kiện đầu ra như `size` và keys bắt buộc rồi mới publish sang các threads khác. Nếu collect/validate fail, giữ snapshot cũ; đừng publish một Map nửa thành công rồi đổi dần các entries, bởi API unmodifiable không được thiết kế cho việc đó.
+Build the resulting `Map` in a local variable, verify output conditions such as `size` and required keys, and only then publish it to other threads. If collection or validation fails, keep the old snapshot; never publish a partially constructed `Map` and mutate entries incrementally, because the unmodifiable API is not designed for that.
 
-## 20. Kiểm thử: happy path, duplicate, null, mutability, order và parallel
+## 20. Testing: Happy Path, Duplicates, Nulls, Mutability, Order, and Parallelism
 
-Với `LookupPolicyDemo` có thể kiểm các ca sau:
+For `LookupPolicyDemo`, the following test cases can be checked:
 
 | Test case | Input | Expectation |
 | --- | --- | --- |
-| Unique keys | `A-1`, `B-2` | Map size 2, lookup từng key đúng |
-| Duplicate strict | `A-1`, `A-1` | `IllegalStateException` ở collect |
-| Normalize collision | `" a-1 "`, `"A-1"` | Cùng canonical key và bị xử lý theo policy |
-| First wins | `a:1` rồi `a:2` | `a -> 1` trên ordered sequential source |
-| Last wins | `a:1` rồi `a:2` | `a -> 2` trên ordered sequential source |
-| Higher version | Version 1 rồi 2 | Version 2 được chọn |
-| Same version conflicting payload | Hai values không tương đương | Lỗi hoặc tie policy được phê duyệt |
-| Sum | Hai giá trị 1 | `a -> 2` |
+| Unique keys | `A-1`, `B-2` | Map size 2, each key lookup correct |
+| Strict duplicate | `A-1`, `A-1` | `IllegalStateException` at `collect` |
+| Normalization collision | `" a-1 "`, `"A-1"` | Same canonical key, handled per policy |
+| First wins | `a:1` then `a:2` | `a -> 1` on ordered sequential source |
+| Last wins | `a:1` then `a:2` | `a -> 2` on ordered sequential source |
+| Higher version | Version 1 then 2 | Version 2 selected |
+| Same version conflicting payload | Two non-equivalent values | Error or approved tie policy |
+| Sum | Two values of 1 | `a -> 2` |
 | Mapper returns null key | `kMapper -> null` | `NullPointerException` |
 | Mapper returns null value | `vMapper -> null` | `NullPointerException` |
-| Merge function returns null | Hai lần cùng key | Mapping bị remove theo Map.merge |
+| Merge function returns null | Same key twice | Mapping removed per `Map.merge` |
 | Unmodifiable | `put/remove/clear` | `UnsupportedOperationException` |
-| Source list changed | Add phần tử sau collect | Snapshot không tự có entry mới |
-| Mutable value | Đổi nội dung nested List từ alias | Outer map không cản deep mutation |
-| Iteration order | Nhiều keys | Không assert thứ tự nếu dùng toUnmodifiableMap |
-| Parallel | Có duplicates | Chọn policy associative/deterministic, so result |
-| Empty input | `Stream.empty()` | Unmodifiable Map rỗng |
-| Source has null element | `null Offer` | Domain validation hoặc mapper exception rõ |
-| Invalid SKU | Blank/key thiếu | Reject hoặc policy input riêng |
-| Huge data / collisions | Nhiều key dài/dup | Đo memory/throughput, bảo vệ nguồn dữ liệu |
+| Source list mutated | Add element after `collect` | Snapshot does not gain new entry |
+| Mutable value | Mutate nested `List` via alias | Outer map does not block deep mutation |
+| Iteration order | Multiple keys | Do not assert order when using `toUnmodifiableMap` |
+| Parallel | With duplicates | Choose associative/deterministic policy, compare result |
+| Empty input | `Stream.empty()` | Empty unmodifiable `Map` |
+| Source has null element | `null Offer` | Domain validation or clear mapper exception |
+| Invalid SKU | Blank/missing key | Reject or apply explicit input policy |
+| Huge data / collisions | Many long/dup keys | Measure memory/throughput, protect data sources |
 
-### 20.1. Ví dụ unit tests với JUnit 5 (minh họa, không phải file standalone)
+### 20.1. JUnit 5 Unit Test Example (Illustrative, Not Standalone)
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1105,287 +1105,287 @@ class LookupTest {
 }
 ```
 
-**Đây là class test cho dự án đã có JUnit Jupiter dependency**, không thể tự compile chỉ bằng JDK nếu chưa có JUnit 5 trên classpath/module path. Các chương trình `LookupPolicyDemo` và `GroupAndAuditDemo` ở trên mới là những file Java 17+ độc lập không cần dependencies.
+**This is a test class for a project with a JUnit Jupiter dependency**, and cannot compile with the JDK alone unless JUnit 5 is on the classpath/module path. The `LookupPolicyDemo` and `GroupAndAuditDemo` programs above are the standalone dependency-free Java 17+ files.
 
-### 20.2. Không assert exact exception message
+### 20.2. Do Not Assert Exact Exception Messages
 
-Thay vì so text đầy đủ của `IllegalStateException`, nên test **loại exception**, key input gây lỗi hoặc diagnostic do bạn tự tạo. Thông điệp của JDK có thể thay đổi giữa releases mà semantic duplicate failure vẫn giống.
+Rather than matching the full text of `IllegalStateException`, test the **exception type**, the offending input key, or your own diagnostic payload. JDK message wording can change across releases while the duplicate-failure semantics stay the same.
 
-### 20.3. Không assert `Map.toString()` order
+### 20.3. Do Not Assert `Map.toString()` Order
 
-Dùng:
+Use:
 
 ```java
 assertEquals(Map.of("A-1", 1, "B-2", 2), result);
 ```
 
-nếu result có kiểu `Map<String,Integer>` và mục tiêu là equality. `Map.equals` so mappings độc lập iteration order. Không viết snapshot test string `"{A-1=1, B-2=2}"` trừ khi đã cố ý sort trước khi format.
+when `result` has type `Map<String,Integer>` and the goal is equality. `Map.equals` compares mappings independently of iteration order. Do not write string snapshot tests like `"{A-1=1, B-2=2}"` unless you intentionally sorted before formatting.
 
-### 20.4. Test bản ghi có same-version tie
+### 20.4. Test Records with Same-Version Ties
 
-Nếu policy dùng `maxBy` chỉ theo version, hai values cùng version có thể được comparator xem là bằng nhau dù payload khác. Hãy tạo test với hai records cùng version khác label/price và xác nhận hệ thống **reject** hoặc tie-break có chủ đích. Không gọi một kết quả tùy thứ tự là “chắc chắn mới nhất”.
+If a policy uses `maxBy` solely by version, two values with the same version can compare as equal under the comparator even when their payloads differ. Write a test with two records having the same version and different labels/prices, and verify the system **rejects** or tie-breaks intentionally. Never label an order-dependent outcome as "guaranteed latest."
 
-## 21. Hiệu năng và vận hành
+## 21. Performance and Operations
 
-### 21.1. Chi phí dữ liệu
+### 21.1. Data Footprint
 
-Một Map tra cứu có footprint cho keys, values, cấu trúc map và metadata; pipeline có intermediate accumulator. Không giả định `toUnmodifiableMap` chỉ tạo đúng một object rồi không cấp phát gì khác. Implementation có thể thay đổi giữa JDKs.
+A lookup `Map` has memory footprint for keys, values, map structure, and metadata; the pipeline also uses an intermediate accumulator. Do not assume `toUnmodifiableMap` allocates exactly one object and nothing else. Implementations can vary across JDKs.
 
-Với hàng triệu bản ghi, cân nhắc:
+For millions of records, consider:
 
-- Dung lượng RAM và tần suất build.
-- Dữ liệu đầu vào streaming hay luôn nạp toàn bộ vào List.
-- Độ dài key và chi phí canonicalization.
-- Phần trăm duplicate, kích thước value objects.
-- Có cần giữ toàn bộ histories hay chỉ latest?
-- Có concurrency ở cập nhật/publish không?
-- Có giới hạn bộ nhớ container/heap khi snapshot cũ và mới cùng tồn tại?
-- Có cần database/index ngoài process cho dữ liệu thay đổi nhanh?
+- Available RAM and rebuild frequency.
+- Whether input is streamed or loaded entirely into a `List`.
+- Key length and canonicalization cost.
+- Duplicate ratio and value object size.
+- Whether full histories or only the latest entries are needed.
+- Concurrency during updates and publication.
+- Container/heap limits when old and new snapshots coexist.
+- Whether fast-changing data belongs in an external database/index rather than in-process memory.
 
-### 21.2. Map snapshot không cập nhật đồng thời
+### 21.2. Snapshot Maps Are Not for Concurrent In-Place Updates
 
-Unmodifiable Map là lựa chọn tốt cho **read-mostly configuration/reference data**. Nếu nguồn thay mỗi giây, việc rebuild toàn bộ Map có thể tốn chi phí; tùy trường hợp dùng mutable/concurrent state có contract rõ hoặc publish snapshots theo batches.
+An unmodifiable `Map` is well suited for **read-mostly configuration/reference data**. If sources change every second, rebuilding the whole `Map` can be expensive; depending on the case, use mutable/concurrent state with an explicit contract or publish batched snapshots.
 
-Không tự lấy `ConcurrentHashMap` đổi tên thành “immutable” chỉ vì application hiện không gọi `put`. Một concurrent map là một kiểu cấu trúc khác có semantics khác.
+Never take a `ConcurrentHashMap` and call it "immutable" just because the application does not currently call `put`. A concurrent map is a different structure with different semantics.
 
-### 21.3. Khi dùng parallel stream
+### 21.3. When Using Parallel Streams
 
-Đừng thêm `parallel()` chỉ vì input lớn. Gộp maps và gọi merge có thể gây overhead; thứ tự source có thể ảnh hưởng first/last và side effects. Dùng benchmark với workload và JDK thực tế, cùng cấu hình CPU/memory, và verify output equality trên nhiều lần chạy.
+Do not add `parallel()` simply because input is large. Combining partial maps and invoking merges can add overhead; source ordering can affect first/last policies and side effects. Benchmark with your real workload, JDK, and CPU/memory configuration, and verify output equality across multiple runs.
 
-### 21.4. Khi khóa đến từ nguồn ngoài không đáng tin
+### 21.4. When Keys Come from Untrusted External Sources
 
-Xác định giới hạn độ dài và charset cho SKU; validate canonical form; không tin bất kỳ string có thể trở thành authorization key. Collision sau normalization có thể làm một tenant/user ghi đè record của tenant khác nếu key không bao gồm tenant identity. Khi cần isolation, sử dụng khóa ghép immutable `record Key(String tenantId, String sku)` đã chuẩn hóa từng thành phần theo policy.
+Enforce length limits and allowed charsets for SKUs; validate canonical forms; never assume any arbitrary string can serve as an authorization key. Post-normalization collisions can let one tenant or user overwrite another tenant's record if the key omits tenant identity. When isolation is needed, use an immutable composite key `record Key(String tenantId, String sku)` with each component normalized per policy.
 
-Chính sách merge phải **không vô tình cấp quyền cho dữ liệu nguồn ưu tiên thấp hơn**. Nếu data từ hai systems có độ tin cậy khác nhau, thứ tự list/arrival không phải cơ chế kiểm soát quyền.
+A merge policy must **never accidentally grant precedence to lower-trust source data**. When data comes from two systems with different trust levels, list/arrival order is not an access-control mechanism.
 
-## 22. Những hiểu nhầm phổ biến
+## 22. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “`toUnmodifiableMap` tự bỏ duplicate.” | Overload hai tham số ném `IllegalStateException` |
-| “Overload ba tham số tự chọn version mới nhất.” | Nó chỉ gọi merge function **bạn cung cấp** |
-| “Trùng là `keyA == keyB`.” | Trùng theo `equals`/`hashCode` của Map key |
-| “Raw SKU khác nhau thì chắc keys không trùng.” | Normalization có thể tạo collision |
-| “Mọi SKU nên upper-case.” | Phụ thuộc domain; case-sensitive IDs không được fold tùy ý |
-| “`Locale.ROOT` xử lý mọi Unicode identity.” | Còn normalization/domain rules khác |
-| “`oldValue` là phần tử có timestamp sớm nhất.” | Không có guarantee nếu input unordered |
-| “`(left,right)->left` luôn là first theo nghiệp vụ.” | Chỉ theo phép merge và encounter semantics thích hợp |
-| “`(left,right)->right` luôn chọn newest version.” | Không; chọn right value, không đọc version |
-| “`maxBy` theo version tự giải quyết ties.” | Version bằng nhau cần tie/reject policy rõ |
-| “`null` key/value sẽ được lưu trong Map.” | Bị `NullPointerException` |
-| “Merge lambda trả `null` nghĩa là bỏ qua value mới.” | `Map.merge` có thể **xóa mapping** |
-| “`Map` cuối là HashMap có iteration order cố định.” | Implementation/order không được cam kết |
-| “Không sửa Map được nghĩa values immutable.” | Map unmodifiable không deep freeze objects |
-| “`Function.identity()` deep copy each value.” | Giữ chính references |
-| “`Map.copyOf` giữ LinkedHashMap insertion order.” | Không bảo đảm |
-| “`Collections.unmodifiableMap` luôn snapshot.” | Nó là view; backing Map vẫn có thể đổi |
-| “`toUnmodifiableMap` có overload mapSupplier.” | Không; dùng `toMap` 4 tham số rồi wrap/copy |
-| “`groupingBy` tự trả nested immutable lists.” | Không; phải freeze nếu cần |
-| “`Collectors.toMap` luôn trả mutable HashMap theo API.” | API không bảo đảm type/mutability cụ thể |
-| “`Map.of` duplicate ném IllegalStateException.” | Factory `Map.of` duplicate ném IllegalArgumentException |
-| “Stream parallel khiến merge có thứ tự xác định mọi nơi.” | Merge policy phải đáp ứng tính chất reduction và ordering |
-| “Phép trừ là merge hợp lệ vì code chạy.” | Non-associative, có thể lệch khi kết hợp khác |
-| “Thêm phần tử vào source list tự thêm vào lookup.” | Collector tạo Map result, không phải live view của List |
-| “Unmodifiable Map là live thread-safe dynamic database.” | Là read-only snapshot; dynamic changes cần lifecycle khác |
-| “Catch duplicate exception rồi Map rỗng là an toàn.” | Có thể che lỗi dữ liệu và làm lookup sai |
-| “Mọi duplicate cần bỏ bớt để tiết kiệm RAM.” | Có thể phải giữ lịch sử bằng `groupingBy` |
-| “Một microbenchmark đủ chứng minh parallel luôn nhanh.” | Cần data, overhead analysis và nhiều runs |
+| "`toUnmodifiableMap` drops duplicates automatically." | The 2-argument overload throws `IllegalStateException` |
+| "The 3-argument overload automatically picks the latest version." | It simply runs the `mergeFunction` **you provide** |
+| "Duplicate means `keyA == keyB`." | Duplicates are determined by `equals`/`hashCode` of the `Map` key |
+| "Different raw SKUs guarantee distinct keys." | Canonicalization can create collisions |
+| "All SKUs should be uppercased." | Depends on domain; case-sensitive IDs must not be folded arbitrarily |
+| "`Locale.ROOT` handles all Unicode identity." | Other normalization and domain rules may still apply |
+| "`oldValue` is always the element with the earliest timestamp." | Not guaranteed when input is unordered |
+| "`(left,right)->left` is always business-first." | Depends on merge order and appropriate encounter semantics |
+| "`(left,right)->right` always picks the newest version." | No; it picks the right value without inspecting versions |
+| "`maxBy` on version handles ties automatically." | Equal versions need explicit tie-breaking or rejection |
+| "`null` keys/values will be stored in the `Map`." | Throws `NullPointerException` |
+| "Merge lambda returning `null` means skip the new value." | `Map.merge` can **remove the mapping** |
+| "The final `Map` is a `HashMap` with fixed iteration order." | Implementation and order are not guaranteed |
+| "Unmodifiable `Map` means immutable values." | An unmodifiable `Map` does not deep-freeze value objects |
+| "`Function.identity()` deep-copies each value." | Retains the exact references |
+| "`Map.copyOf` preserves `LinkedHashMap` insertion order." | Not guaranteed |
+| "`Collections.unmodifiableMap` is always a snapshot." | It is a view; the backing `Map` can still change |
+| "`toUnmodifiableMap` has an overload accepting a `mapSupplier`." | No; use 4-arg `toMap` then wrap/copy |
+| "`groupingBy` automatically returns immutable nested lists." | No; freeze them if needed |
+| "`Collectors.toMap` always returns a mutable `HashMap` per API." | The API makes no guarantee on concrete type or mutability |
+| "`Map.of` duplicates throw `IllegalStateException`." | Factory `Map.of` duplicates throw `IllegalArgumentException` |
+| "Parallel streams always give deterministic merge order." | Merge policy must satisfy reduction and ordering requirements |
+| "Subtraction is a valid merge because the code runs." | Non-associative; different groupings can yield different results |
+| "Adding an element to the source list adds it to the lookup." | Collector produces a result `Map`, not a live view of the `List` |
+| "An unmodifiable `Map` is a live thread-safe dynamic database." | It is a read-only snapshot; dynamic updates need a different lifecycle |
+| "Catching the duplicate exception and returning an empty `Map` is safe." | Can mask data corruption and produce wrong lookups |
+| "All duplicates should be dropped to save RAM." | History may need to be preserved via `groupingBy` |
+| "One microbenchmark proves parallel is always faster." | Requires real data, overhead analysis, and multiple runs |
 
-## 23. Bài tập có lời giải
+## 23. Exercises with Solutions
 
-### Bài 1 — Overload nghiêm ngặt
+### Exercise 1 — Strict Overload
 
-Stream có hai bản ghi tạo cùng key `"X"`; dùng `Collectors.toUnmodifiableMap(k,v)`. Kết quả?
+A stream has two records yielding the same key `"X"`; using `Collectors.toUnmodifiableMap(k,v)`. What is the outcome?
 
-**Đáp án:** terminal `collect` ném `IllegalStateException`; không có Map kết quả thành công.
+**Answer:** terminal `collect` throws `IllegalStateException`; no result `Map` is produced.
 
-### Bài 2 — Null key
+### Exercise 2 — Null Key
 
-`keyMapper` trả `null` cho một record. Collector có lưu `null -> value` không?
+`keyMapper` returns `null` for one record. Does the collector store `null -> value`?
 
-**Đáp án:** không; `toUnmodifiableMap` từ chối null key và ném `NullPointerException`.
+**Answer:** no; `toUnmodifiableMap` rejects null keys and throws `NullPointerException`.
 
-### Bài 3 — Null value
+### Exercise 3 — Null Value
 
-`valueMapper` trả null. Có thể dùng làm “bản ghi bị xóa” không?
+`valueMapper` returns `null`. Can this represent a "deleted record"?
 
-**Đáp án:** không trực tiếp; mapped null value bị từ chối. Nếu domain có tombstone, mô hình một value có trạng thái deleted hoặc pipeline riêng.
+**Answer:** not directly; mapped null values are rejected. If the domain has tombstones, model a value with a deleted status or use a separate pipeline.
 
-### Bài 4 — Merge function trả null
+### Exercise 4 — Merge Function Returning `null`
 
-Stream `["a","a","a"]`, valueMapper trả 1, merge lambda luôn trả null. `get("a")` là gì trong sequential demo?
+Stream `["a","a","a"]`, `valueMapper` returns `1`, merge lambda always returns `null`. What is `get("a")` in the sequential demo?
 
-**Đáp án:** 1; lần hai xóa mapping, lần ba thêm lại. **Không** là chính sách “giữ giá trị cũ”.
+**Answer:** `1`; the second item deletes the mapping, and the third inserts it again. **Not** a "keep old value" policy.
 
-### Bài 5 — First wins
+### Exercise 5 — First Wins
 
-Stream ordered `["a:1","a:2"]`, merge `(old,next)->old`, giá trị key a?
+Ordered stream `["a:1","a:2"]`, merge `(old,next) -> old`, value for key `"a"`?
 
-**Đáp án:** `"1"` trong sequential ordered reduction.
+**Answer:** `"1"` under sequential ordered reduction.
 
-### Bài 6 — Last wins
+### Exercise 6 — Last Wins
 
-Cũng stream đó, merge `(old,next)->next`, giá trị?
+Same stream, merge `(old,next) -> next`, value?
 
-**Đáp án:** `"2"`. Nó không tự kiểm tra version/timestamp.
+**Answer:** `"2"`. It does not inspect version or timestamp.
 
-### Bài 7 — Latest version
+### Exercise 7 — Latest Version
 
-Records `X,v=3` và `X,v=5`, merge chọn max version. Kết quả?
+Records `X,v=3` and `X,v=5`, merge picks max version. Result?
 
-**Đáp án:** value version 5, nếu keyMapper cho cùng canonical key và không có tie/conflict khác.
+**Answer:** the version-5 value, assuming `keyMapper` yields the same canonical key and no other ties/conflicts exist.
 
-### Bài 8 — Same version, payload khác
+### Exercise 8 — Same Version, Different Payload
 
-Hai values đều version 5 nhưng price khác; policy business yêu cầu mỗi version phải nhất quán. Nên làm gì?
+Two values both have version 5 yet different prices; business policy requires each version to be consistent. What should you do?
 
-**Đáp án:** báo conflict/validation failure thay vì im lặng chọn giá cao hay phần tử đến sau.
+**Answer:** report a conflict/validation failure instead of silently choosing the higher price or later item.
 
-### Bài 9 — Canonicalization
+### Exercise 9 — Canonicalization
 
-`" a-1 "` và `"A-1"` thành một key sau `strip().toUpperCase(Locale.ROOT)`?
+Do `" a-1 "` and `"A-1"` become the same key after `strip().toUpperCase(Locale.ROOT)`?
 
-**Đáp án:** có, cả hai thành `"A-1"`. Cần xử lý duplicate sau mapper.
+**Answer:** yes, both become `"A-1"`. Duplicates must be handled after the mapper.
 
-### Bài 10 — So sánh key
+### Exercise 10 — Key Comparison
 
-Hai `new String("X")` có cùng nội dung, `==` là false nhưng `equals` là true. Collector xem trùng không?
+Two `new String("X")` instances have identical content; `==` is `false` while `equals` is `true`. Does the collector treat them as duplicates?
 
-**Đáp án:** có, vì Map key equality theo `equals`.
+**Answer:** yes, because `Map` key equality uses `equals`.
 
-### Bài 11 — Unmodifiable
+### Exercise 11 — Unmodifiable
 
-`Map` result đã build, gọi `put("C-3",offer)`. Kết quả?
+Once the result `Map` is built, call `put("C-3", offer)`. Result?
 
-**Đáp án:** `UnsupportedOperationException`. Build snapshot mới nếu cần thay mappings.
+**Answer:** `UnsupportedOperationException`. Build a new snapshot when mappings need updating.
 
-### Bài 12 — Mutable value
+### Exercise 12 — Mutable Value
 
-Value object chứa `List<String>` mutable; `toUnmodifiableMap` có tự biến list thành immutable?
+A value object holds a mutable `List<String>`; does `toUnmodifiableMap` automatically make that list immutable?
 
-**Đáp án:** không. Tạo nested immutable snapshots như `List.copyOf` và dùng immutable value semantics.
+**Answer:** no. Create nested immutable snapshots such as `List.copyOf` and use immutable value semantics.
 
-### Bài 13 — Order
+### Exercise 13 — Ordering
 
-Stream có encounter order `A`, `B`, `C`. Có được assert `map.keySet().toString()` trả `[A,B,C]` khi dùng toUnmodifiableMap?
+A stream has encounter order `A`, `B`, `C`. Can you assert `map.keySet().toString()` returns `[A,B,C]` with `toUnmodifiableMap`?
 
-**Đáp án:** không. API không bảo đảm iteration order; sort khi hiển thị hoặc dùng `LinkedHashMap` theo hợp đồng riêng.
+**Answer:** no. The API does not guarantee iteration order; sort for display or use `LinkedHashMap` under an explicit contract.
 
-### Bài 14 — Ordered map
+### Exercise 14 — Ordered Map
 
-Muốn giữ thứ tự chèn và khóa trùng first-wins. Cách nào hợp lý?
+You want to preserve insertion order with first-wins on duplicate keys. What is a reasonable approach?
 
-**Đáp án:** `Collectors.toMap(k,v,merge,LinkedHashMap::new)` trên ordered stream rồi bọc private copy bằng `Collections.unmodifiableMap` nếu cần read-only.
+**Answer:** `Collectors.toMap(k,v,merge,LinkedHashMap::new)` on an ordered stream, then wrap a private copy with `Collections.unmodifiableMap` if read-only is required.
 
-### Bài 15 — Parallel
+### Exercise 15 — Parallelism
 
-Merge `(a,b)->a-b` có phù hợp parallel reduction không?
+Is merge `(a,b) -> a - b` suitable for parallel reduction?
 
-**Đáp án:** không, phép trừ không associative nên các cách nhóm phần tử có thể cho kết quả khác nhau.
+**Answer:** no; subtraction is non-associative, so different groupings can yield different results.
 
-### Bài 16 — Aggregate
+### Exercise 16 — Aggregation
 
-Hai dòng cùng SKU có số lượng 2 và 3; merge sum. Value cuối?
+Two rows share the same SKU with quantities 2 and 3; merge sums them. Final value?
 
-**Đáp án:** 5, miễn data trong miền số và không bị overflow nếu dùng `Math.addExact`.
+**Answer:** 5, provided values stay within numeric bounds and do not overflow when using `Math.addExact`.
 
-### Bài 17 — Audit tất cả duplicate
+### Exercise 17 — Auditing All Duplicates
 
-Muốn biết toàn bộ duplicate keys và từng bản ghi. Nên dùng first-wins rồi bỏ các bản còn lại?
+You need to know all duplicate keys and every colliding record. Should you use first-wins and discard the rest?
 
-**Đáp án:** không. Dùng `groupingBy` để giữ List values theo key, hoặc bước audit/validation riêng trước khi tạo lookup.
+**Answer:** no. Use `groupingBy` to retain `List` values per key, or run a separate audit/validation pass before building the lookup.
 
-### Bài 18 — Mutable view
+### Exercise 18 — Mutable View
 
-`Collections.unmodifiableMap(backing)` đã tạo; code khác còn giữ backing mutable và `put` vào đó. View có thể đổi?
+`Collections.unmodifiableMap(backing)` was created; other code still holds mutable `backing` and calls `put` on it. Can the view change?
 
-**Đáp án:** có, view đọc xuyên qua backing Map. Sao chép private backing trước khi bọc nếu cần snapshot.
+**Answer:** yes, the view reads through to the backing `Map`. Copy to a private backing map before wrapping if a snapshot is needed.
 
-### Bài 19 — Map factory
+### Exercise 19 — Map Factory
 
-Bạn muốn điều khiển map type trong collector `toUnmodifiableMap`. Có overload bốn tham số nhận supplier?
+You want to control the map type in `toUnmodifiableMap`. Is there a four-argument overload taking a supplier?
 
-**Đáp án:** không. Dùng `toMap` overload có `mapFactory` rồi freeze/cover theo contract mong muốn.
+**Answer:** no. Use the `toMap` overload with a `mapFactory`, then freeze or wrap according to the desired contract.
 
-### Bài 20 — Thread safety
+### Exercise 20 — Thread Safety
 
-Unmodifiable Map được publish cho nhiều threads nhưng value có mutable nested list. Có chắc mọi read đều thấy một snapshot bất biến?
+An unmodifiable `Map` is published to multiple threads, but values contain a mutable nested list. Are all readers guaranteed to see an immutable snapshot?
 
-**Đáp án:** không. Phải freeze nested state và safe publish snapshot; outer Map không bảo vệ mutations bên trong values.
+**Answer:** no. Freeze nested state and safely publish the snapshot; the outer `Map` does not block mutations inside values.
 
-### Bài 21 — Empty stream
+### Exercise 21 — Empty Stream
 
-`Stream.<String>empty().collect(Collectors.toUnmodifiableMap(Function.identity(),Function.identity()))` trả gì?
+What does `Stream.<String>empty().collect(Collectors.toUnmodifiableMap(Function.identity(),Function.identity()))` return?
 
-**Đáp án:** một Map rỗng không cho sửa. Không có duplicate, không có null mapping.
+**Answer:** an empty unmodifiable `Map`. No duplicates, no null mappings.
 
-### Bài 22 — Exceptions khác nhau
+### Exercise 22 — Different Exceptions
 
-`Map.of("x",1,"x",2)` và `Stream.of("x","x").collect(toUnmodifiableMap(...))` đều duplicate. Chúng ném cùng exception class không?
+`Map.of("x",1,"x",2)` and `Stream.of("x","x").collect(toUnmodifiableMap(...))` both have duplicates. Do they throw the same exception class?
 
-**Đáp án:** không. Factory `Map.of` ném `IllegalArgumentException`; collector overload hai tham số ném `IllegalStateException`.
+**Answer:** no. Factory `Map.of` throws `IllegalArgumentException`; the two-argument collector overload throws `IllegalStateException`.
 
-### Bài 23 — Query normalization
+### Exercise 23 — Query Normalization
 
-Index tạo key `"A-1"` nhưng user tra bằng `" a-1 "`. Vì sao `get` có thể trả null?
+The index stores key `"A-1"`, yet a user looks up `" a-1 "`. Why can `get` return `null`?
 
-**Đáp án:** `Map.get` không tự gọi mapper; phải dùng cùng canonicalization logic ở cả build và lookup.
+**Answer:** `Map.get` does not invoke the key mapper; the same canonicalization logic must be applied at both build and lookup time.
 
-### Bài 24 — Chính sách an toàn
+### Exercise 24 — Safe Policy
 
-Một dataset gồm cùng SKU ở hai tenant khác nhau. Dùng SKU làm key và last-wins có thể gây lỗi gì?
+A dataset contains the same SKU across two different tenants. Using SKU alone as the key with last-wins can cause what bug?
 
-**Đáp án:** làm tenant này ghi đè dữ liệu tenant kia. Phải đưa tenant identity vào composite key và validate ownership/policy.
+**Answer:** one tenant overwriting another tenant's data. Include tenant identity in a composite key and validate ownership/policy.
 
-## 24. Checklist trước khi đưa bảng tra cứu vào production
+## 24. Pre-Production Checklist for Lookup Tables
 
-1. **Đã xác định key là gì và unique ở phạm vi nào?**
-2. Có canonicalization cùng logic giữa import và lookup?
-3. Có quy định case-sensitive hay case-insensitive rõ ràng?
-4. Có xử lý whitespace, blank và null source fields?
-5. Có biết normalization có thể tạo duplicate mới?
-6. Có kiểm equals/hashCode của custom key types?
-7. Có tránh keys mutable hoặc các field tham gia hashCode bị thay?
-8. Có dùng `toUnmodifiableMap(k,v)` khi duplicate thật sự là lỗi?
-9. Có định nghĩa mergeFunction rõ ràng khi duplicate được phép?
-10. Có phân biệt first/last với newest version/timestamp?
-11. Có tie-break hoặc conflict detection khi version bằng nhau?
-12. Có tránh merge callback có side effects và shared mutable state?
-13. Có tránh trả null từ mergeFn khi chỉ muốn skip một value?
-14. Có hiểu keyMapper/valueMapper null sẽ bị NPE?
-15. Có validate source null elements trước khi collect?
-16. Có ghi nhận duplicate key counts/issues nếu cần audit?
-17. Có phân biệt failed collect với một Map rỗng hợp lệ?
-18. Có tránh assert Map iteration order của toUnmodifiableMap?
-19. Có sort keys hoặc dùng LinkedHashMap khi order quan trọng?
-20. Có biết `Collections.unmodifiableMap` là view, không mặc định copy?
-21. Có freeze nested values/list nếu cần immutable graph?
-22. Có dùng records/immutable key/value objects phù hợp?
-23. Có safe publish snapshot cho các threads đọc?
-24. Có chính sách atomically replace khi reload lookup?
-25. Có bảo đảm business identity không bị collision giữa tenants?
-26. Có kiểm memory footprint và build latency trên data thật?
-27. Có benchmark sequential vs parallel thay vì suy parallel nhanh hơn?
-28. Có merge operator associative, deterministic theo domain?
-29. Có tránh reliance on HashMap implementation/class identity?
-30. Có kiểm happy path, strict dup, valid merge, conflict, null, order, immutability, parallel?
-31. Có test với JDK 17+ và API đã được giới thiệu từ Java 10?
-32. Có tài liệu hóa policy duplicate để người đọc không hiểu ngầm “last wins”?
-33. Có tách lookup missing-key policy khỏi build duplicate policy?
-34. Có lưu nguồn, revision và checksum nếu index là config/reference data quan trọng?
+1. **Have you defined what the key is and the scope in which it is unique?**
+2. Do import and lookup share the exact same canonicalization logic?
+3. Are case-sensitive vs. case-insensitive rules explicitly defined?
+4. Are whitespace, blank strings, and null source fields handled?
+5. Are you aware canonicalization can introduce new duplicates?
+6. Are `equals`/`hashCode` verified on custom key types?
+7. Are mutable keys or mutating fields used in `hashCode` avoided?
+8. Is `toUnmodifiableMap(k,v)` used whenever duplicates are truly errors?
+9. Is a clear `mergeFunction` defined whenever duplicates are permitted?
+10. Is first/last distinguished from newest version/timestamp?
+11. Is tie-breaking or conflict detection in place when versions are equal?
+12. Are merge callbacks free of side effects and shared mutable state?
+13. Do you avoid returning `null` from `mergeFunction` when intending only to skip a value?
+14. Is it understood that null returns from `keyMapper`/`valueMapper` trigger NPE?
+15. Are null source elements validated before collecting?
+16. Are duplicate counts/issues recorded when auditing is required?
+17. Is a failed `collect` distinguished from a valid empty `Map`?
+18. Do tests avoid asserting `Map` iteration order on `toUnmodifiableMap`?
+19. Are keys sorted or is `LinkedHashMap` used when order matters?
+20. Is it clear `Collections.unmodifiableMap` is a view rather than an automatic copy?
+21. Are nested values/lists frozen when an immutable graph is needed?
+22. Are records or immutable key/value objects used appropriately?
+23. Is the snapshot safely published to reader threads?
+24. Is atomic replacement in place when reloading the lookup?
+25. Is business identity protected against cross-tenant collisions?
+26. Are memory footprint and build latency checked on real data?
+27. Were sequential vs. parallel benchmarked rather than assuming parallel is faster?
+28. Is the merge operator associative and deterministic per domain rules?
+29. Do tests/code avoid relying on `HashMap` implementation or class identity?
+30. Are happy path, strict dup, valid merge, conflict, null, order, immutability, and parallel tested?
+31. Is it tested with JDK 17+ using APIs introduced in Java 10?
+32. Is the duplicate policy documented so readers do not assume "last wins"?
+33. Is lookup missing-key policy separated from build duplicate policy?
+34. Are source, revision, and checksum recorded if the index is critical config/reference data?
 
-## 25. Tổng kết
+## 25. Summary
 
-**`Collectors.toUnmodifiableMap` (Java 10+)** là cách trực tiếp biến một `Stream<T>` thành bảng tra cứu `Map<K,V>` không cho sửa. Với overload **hai tham số**, key trùng theo `equals` gây **`IllegalStateException`** — phù hợp khi unique key là một bất biến cần bảo vệ. Với overload **ba tham số**, `mergeFunction` xác định cách xử lý trùng: first/last, max version, sum hoặc một quyết định có kiểm soát.
+**`Collectors.toUnmodifiableMap` (Java 10+)** is a direct way to convert a `Stream<T>` into an unmodifiable `Map<K,V>` lookup table. With the **two-argument** overload, duplicate keys per `equals` throw **`IllegalStateException`** — appropriate when unique keys are an invariant to enforce. With the **three-argument** overload, `mergeFunction` defines duplicate resolution: first/last, max version, sum, or another controlled decision.
 
-Ba cảnh báo quan trọng: **(1)** chuẩn hóa key có thể tạo collisions; **(2)** mapped null keys/values bị từ chối, còn merge callback trả null có thể xóa mapping theo `Map.merge`; **(3)** unmodifiable Map không tự giữ iteration order, không deep-freeze mutable values và không là một live mutable index.
+Three critical caveats: **(1)** key canonicalization can create collisions; **(2)** mapped null keys/values are rejected, while a merge callback returning `null` can delete a mapping per `Map.merge`; **(3)** an unmodifiable `Map` does not guarantee iteration order, does not deep-freeze mutable values, and is not a live mutable index.
 
-Để xây bảng tra cứu đáng tin trong ứng dụng thật: định nghĩa key canonical, xác định duplicate policy theo nghiệp vụ, dùng comparator có tie/conflict handling, giữ merge functions pure/associative, audit khi cần giữ toàn bộ bản ghi, kiểm tra kết quả theo keys độc lập Map order và publish một snapshot immutable phù hợp. Khi yêu cầu là giữ **mọi** duplicates, dùng `groupingBy` + đóng băng lists/map; khi yêu cầu là **thứ tự chèn**, dùng `LinkedHashMap` theo contract riêng.
+To build reliable lookup tables in real applications: define canonical keys, establish a business duplicate policy, use comparators with tie/conflict handling, keep merge functions pure and associative, audit with `groupingBy` when all records must be retained, verify results by key independently of `Map` order, and safely publish an appropriate immutable snapshot. When **all** duplicates must be preserved, use `groupingBy` plus freezing lists/maps; when **insertion order** is required, use `LinkedHashMap` under an explicit contract.
 
-### Tài liệu tham khảo chính thức, còn áp dụng
+### Official Current References
 
-- [Java SE 21 — Collectors.toUnmodifiableMap, cả hai overload](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Collectors.html)
-- [Java SE 21 — Map và Map.merge](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html)
+- [Java SE 21 — Collectors.toUnmodifiableMap, both overloads](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/stream/Collectors.html)
+- [Java SE 21 — Map and Map.merge](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html)
 - [Java SE 21 — Oracle guide: Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/21/core/creating-immutable-lists-sets-and-maps.html)
 - [Java SE 21 — Collections.unmodifiableMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Collections.html)
 - [Java SE 21 — Map.copyOf](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Map.html#copyOf(java.util.Map))

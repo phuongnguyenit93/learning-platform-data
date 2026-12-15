@@ -1,37 +1,37 @@
-# Kết hợp vòng lặp qua loop, whileLoop và doWhileLoop
+# Composing Loops with loop, whileLoop, and doWhileLoop
 
-## 1. Vì sao MethodHandles có combinator cho vòng lặp?
+## 1. Why does MethodHandles have combinators for loops?
 
-`MethodHandle` biểu diễn một lời gọi có kiểu cụ thể. Ngoài việc tra cứu và gọi một method, Java 9 bổ sung các combinator trong `MethodHandles` để ghép nhiều handle nhỏ thành một luồng điều khiển hoàn chỉnh.
+A `MethodHandle` represents a specifically typed invocation. In addition to looking up and invoking a method, Java 9 added combinators in `MethodHandles` to compose multiple small handles into a complete control flow.
 
-Ba combinator liên quan đến vòng lặp:
+The three loop-related combinators:
 
-- `whileLoop(init, pred, body)`: kiểm tra điều kiện trước mỗi lần chạy thân vòng lặp.
-- `doWhileLoop(init, body, pred)`: chạy thân trước, sau đó mới kiểm tra điều kiện.
-- `loop(clauses...)`: combinator tổng quát hơn, hỗ trợ nhiều biến vòng lặp và nhiều clause phối hợp với nhau.
+- `whileLoop(init, pred, body)`: checks the condition before each execution of the loop body.
+- `doWhileLoop(init, body, pred)`: runs the body first, then checks the condition.
+- `loop(clauses...)`: a more general combinator supporting multiple loop variables and multiple coordinating clauses.
 
-Các combinator trả về một `MethodHandle` mới. Khi gọi handle kết quả, JVM thực hiện luồng lặp đã được mô tả bởi những handle thành phần. Chúng không phải cú pháp vòng lặp mới của Java và cũng không nhận lambda tùy ý; mỗi phần phải là một MethodHandle có chữ ký phù hợp.
+The combinators return a new `MethodHandle`. When the resulting handle is invoked, the JVM executes the looping flow described by the component handles. They are not new Java loop syntax and do not accept arbitrary lambdas; each component must be a MethodHandle with a matching signature.
 
-## 2. Kiểu dữ liệu và vai trò của các handle thành phần
+## 2. Data types and roles of component handles
 
-Với hai convenience combinator `whileLoop` và `doWhileLoop`, có thể hình dung một biến trạng thái vòng lặp kiểu `V` và các tham số đầu vào cố định kiểu `A...`:
+For the two convenience combinators `whileLoop` and `doWhileLoop`, you can think of a loop state variable of type `V` and fixed input parameters of types `A...`:
 
-| Thành phần | Chữ ký khái quát | Vai trò |
+| Component | General signature | Role |
 |---|---|---|
-| `init` | `(A...) -> V` | Tạo trạng thái ban đầu |
-| `pred` | `(V, A...) -> boolean` | Quyết định tiếp tục hay dừng |
-| `body` | `(V, A...) -> V` | Tạo trạng thái kế tiếp |
-| Loop handle | `(A...) -> V` | Thực thi vòng lặp và trả trạng thái cuối |
+| `init` | `(A...) -> V` | Produces the initial state |
+| `pred` | `(V, A...) -> boolean` | Decides whether to continue or stop |
+| `body` | `(V, A...) -> V` | Produces the next state |
+| Loop handle | `(A...) -> V` | Executes the loop and returns the final state |
 
-`A...` là các tham số đầu vào của toàn bộ vòng lặp. Chúng được giữ nguyên qua các lần lặp; `V` là biến trạng thái được cập nhật sau mỗi lần gọi body.
+`A...` are the input parameters of the entire loop. They remain unchanged across iterations; `V` is the state variable updated after each call to body.
 
-Nếu body trả về `void`, vòng lặp không có biến trạng thái kiểu `V` và kết quả của loop handle cũng là `void`. Initializer là tùy chọn; khi `init == null`, biến vòng lặp được khởi tạo bằng giá trị mặc định của kiểu tương ứng.
+If body returns `void`, the loop has no state variable of type `V` and the result of the loop handle is also `void`. The initializer is optional; when `init == null`, the loop variable is initialized to the default value of its corresponding type.
 
-Điều quan trọng là các chữ ký phải khớp nhau. Predicate phải trả về primitive `boolean`; body phải nhận trạng thái hiện tại và trả về trạng thái kế tiếp cùng kiểu. Các tham số ngoài phải tương thích giữa các handle.
+Crucially, the signatures must match. The predicate must return a primitive `boolean`; the body must accept the current state and return the next state of the same type. External parameters must be compatible across the handles.
 
-## 3. whileLoop: kiểm tra điều kiện trước thân
+## 3. whileLoop: checking the condition before the body
 
-Chữ ký:
+Signature:
 
 ~~~java
 MethodHandle whileLoop(
@@ -40,7 +40,7 @@ MethodHandle whileLoop(
         MethodHandle body)
 ~~~
 
-Thứ tự thực thi tương đương:
+Equivalent execution order:
 
 ~~~java
 V state = init(arguments);
@@ -50,9 +50,9 @@ while (pred(state, arguments)) {
 return state;
 ~~~
 
-Predicate được gọi trước mỗi lần chạy body. Nếu predicate trả false ngay lần đầu, body không chạy lần nào.
+The predicate is called before each execution of body. If the predicate returns false on the first check, body does not run at all.
 
-Ví dụ đếm từ 0 đến giới hạn:
+Example counting from 0 up to a limit:
 
 ~~~java
 static int zero(int limit) {
@@ -68,11 +68,11 @@ static int increment(int counter, int limit) {
 }
 ~~~
 
-Khi ghép các handle này, loop handle có kiểu `(int)int`. Gọi với giới hạn 3 trả về 3; gọi với giới hạn 0 trả về 0 vì predicate sai ngay từ đầu.
+When these handles are combined, the loop handle has type `(int)int`. Calling it with limit 3 returns 3; calling it with limit 0 returns 0 because the predicate is false from the start.
 
-## 4. doWhileLoop: chạy thân ít nhất một lần
+## 4. doWhileLoop: running the body at least once
 
-Chữ ký:
+Signature:
 
 ~~~java
 MethodHandle doWhileLoop(
@@ -81,7 +81,7 @@ MethodHandle doWhileLoop(
         MethodHandle pred)
 ~~~
 
-Thứ tự thực thi tương đương:
+Equivalent execution order:
 
 ~~~java
 V state = init(arguments);
@@ -91,57 +91,57 @@ do {
 return state;
 ~~~
 
-Khác biệt chính là body được gọi trước predicate. Vì vậy, nếu initializer tạo trạng thái 0 và body tăng 1, lời gọi `doWhileLoop(...).invokeExact(0)` trả về 1. Body luôn chạy ít nhất một lần, miễn là việc khởi tạo và body hoàn tất bình thường.
+The main difference is that body is called before the predicate. Therefore, if the initializer produces state 0 and body increments by 1, calling `doWhileLoop(...).invokeExact(0)` returns 1. Body always runs at least once, provided initialization and body complete normally.
 
-Thứ tự tham số của factory cũng phản ánh cách dùng: `init, body, pred`. Đừng truyền nhầm thứ tự `init, pred, body` như ở `whileLoop`.
+The parameter order of the factory also reflects usage: `init, body, pred`. Do not mistakenly pass `init, pred, body` as in `whileLoop`.
 
-## 5. loop: combinator tổng quát với nhiều clause
+## 5. loop: the general combinator with multiple clauses
 
-`MethodHandles.loop` cho phép mô tả một vòng lặp bằng một hoặc nhiều clause. Mỗi clause là một mảng gồm tối đa bốn MethodHandle theo đúng thứ tự:
+`MethodHandles.loop` allows describing a loop using one or more clauses. Each clause is an array of up to four MethodHandles in exact order:
 
 ~~~java
 MethodHandle[] clause = {
     init,  // initializer
-    step,  // cập nhật biến vòng lặp
-    pred,  // điều kiện thoát
-    fini   // tính kết quả khi clause này thoát
+    step,  // updates the loop variable
+    pred,  // exit condition
+    fini   // computes the result when this clause exits
 };
 
 MethodHandle loop = MethodHandles.loop(clause);
 ~~~
 
-Có thể bỏ một thành phần bằng `null`. Các vị trí không được bỏ sẽ được giữ đúng thứ tự; mảng ngắn hơn bốn phần tử được hiểu như đã thêm các giá trị null ở cuối.
+A component may be omitted with `null`. Present positions are kept in order; an array shorter than four elements is treated as padded with trailing null values.
 
-Ý nghĩa từng vị trí:
+Meaning of each position:
 
-- **init**: chạy một lần trước vòng lặp để khởi tạo biến trạng thái của clause. Init nhận các tham số ngoài của loop, không nhận biến vòng lặp vì chúng chưa được tạo.
-- **step**: cập nhật biến trạng thái ở mỗi lượt. Giá trị trả về của step trở thành giá trị hiện tại mới.
-- **pred**: trả boolean để quyết định có thoát hay không. Khi pred trả false, loop gọi finalizer tương ứng.
-- **fini**: tạo kết quả trả về khi predicate của clause đó yêu cầu thoát. Nếu một clause không có finalizer phù hợp, kết quả của loop có thể là void theo cấu trúc các clause.
+- **init**: runs once before the loop to initialize the clause's state variable. Init receives the external loop parameters, not loop variables because they have not been created yet.
+- **step**: updates the state variable on each iteration. The return value of step becomes the new current value.
+- **pred**: returns a boolean to decide whether to exit. When pred returns false, the loop calls the corresponding finalizer.
+- **fini**: produces the return value when that clause's predicate requests exit. If a clause does not have an appropriate finalizer, the loop's result may be void depending on the structure of the clauses.
 
-Các biến vòng lặp được sắp theo thứ tự clause. Các hàm không phải init có thể nhận các biến vòng lặp đã tạo cùng tham số ngoài của loop. Những hàm không cần toàn bộ tham số có thể bỏ qua phần tham số ở cuối theo các quy tắc kết nối của combinator.
+Loop variables are ordered according to clause order. Functions other than init can accept the created loop variables along with the loop's external parameters. Functions that do not need all parameters can omit trailing parameters according to the combinator's connection rules.
 
-### Thứ tự thực thi của generic loop
+### Execution order of generic loop
 
-Khi gọi loop handle:
+When invoking the loop handle:
 
-1. Các init được chạy theo thứ tự clause để tạo các biến vòng lặp.
-2. Ở mỗi lượt, từng clause được xử lý theo thứ tự.
-3. Với mỗi clause, step chạy trước pred.
-4. Nếu step trả về giá trị, biến trạng thái tương ứng được cập nhật ngay và giá trị mới có thể được các hàm tiếp theo quan sát.
-5. Nếu pred trả false, fini của clause đó được gọi và kết quả được trả về từ toàn bộ loop.
-6. Nếu tất cả predicate luôn trả true, loop không có đường thoát thông thường; nó chỉ dừng nếu một handle ném exception hoặc có cơ chế thoát khác trong logic.
+1. Inits are executed in clause order to create the loop variables.
+2. In each iteration, each clause is processed in order.
+3. For each clause, step runs before pred.
+4. If step returns a value, the corresponding state variable is updated immediately and the new value can be observed by subsequent functions.
+5. If pred returns false, fini of that clause is called and its result is returned from the entire loop.
+6. If all predicates always return true, the loop has no normal exit path; it stops only if a handle throws an exception or there is another exit mechanism in the logic.
 
-Điểm dễ nhầm: generic `loop` không giống một vòng `while` duy nhất có predicate đứng đầu. Trong mỗi clause, step chạy trước pred. Nếu cần semantics predicate trước body, dùng `whileLoop` để biểu đạt trực tiếp và dễ đọc hơn.
+Common pitfall: generic `loop` is not like a single `while` loop with the predicate at the top. Within each clause, step runs before pred. If you need predicate-before-body semantics, use `whileLoop` for a more direct and readable expression.
 
-## 6. Ví dụ generic loop: tính giai thừa bằng hai biến trạng thái
+## 6. Generic loop example: computing factorial with two state variables
 
-Ta có thể biểu diễn `factorial(n)` với hai biến vòng lặp:
+We can express `factorial(n)` with two loop variables:
 
-- `counter`: bộ đếm, ban đầu là 0, mỗi lượt tăng 1.
-- `accumulator`: tích lũy, ban đầu là 1, mỗi lượt nhân với counter mới.
+- `counter`: loop counter, initially 0, incremented by 1 each iteration.
+- `accumulator`: accumulator, initially 1, multiplied by the new counter each iteration.
 
-Clause thứ nhất chỉ cập nhật counter. Clause thứ hai khởi tạo accumulator, nhân accumulator với counter, kiểm tra điều kiện và trả accumulator khi kết thúc.
+The first clause only updates counter. The second clause initializes accumulator, multiplies accumulator by counter, checks the condition, and returns accumulator upon completion.
 
 ~~~java
 static int one(int limit) {
@@ -165,7 +165,7 @@ static int result(int counter, int accumulator, int limit) {
 }
 ~~~
 
-Các clause được ghép như sau:
+The clauses are assembled as follows:
 
 ~~~java
 MethodHandle[] counterClause = {
@@ -184,11 +184,11 @@ MethodHandle factorial = MethodHandles.loop(
         counterClause, accumulatorClause);
 ~~~
 
-Counter không có initializer nên dùng giá trị mặc định 0. Accumulator được khởi tạo bằng 1. Mỗi lượt generic loop tăng counter trước, sau đó nhân accumulator với counter mới, rồi kiểm tra `counter < limit`. Khi điều kiện sai, finalizer trả accumulator.
+Counter has no initializer so it uses the default value 0. Accumulator is initialized to 1. Each iteration of the generic loop increments counter first, then multiplies accumulator by the new counter, and then checks `counter < limit`. When the condition is false, the finalizer returns accumulator.
 
-Với `limit = 5`, các giá trị lần lượt là:
+With `limit = 5`, the values step by step are:
 
-| Lượt | Counter sau step | Accumulator sau step | Predicate |
+| Iteration | Counter after step | Accumulator after step | Predicate |
 |---:|---:|---:|---|
 | 1 | 1 | 1 | true |
 | 2 | 2 | 2 | true |
@@ -196,11 +196,11 @@ Với `limit = 5`, các giá trị lần lượt là:
 | 4 | 4 | 24 | true |
 | 5 | 5 | 120 | false |
 
-Kết quả cuối cùng là 120. Với giới hạn 0, loop vẫn thực hiện một step trước predicate; counter thành 1, accumulator vẫn là 1, predicate sai và finalizer trả 1. Ví dụ này minh họa rõ thứ tự step-before-predicate của generic `loop`.
+The final result is 120. With limit 0, the loop still executes one step before the predicate; counter becomes 1, accumulator remains 1, the predicate is false, and the finalizer returns 1. This example clearly illustrates the step-before-predicate order of generic `loop`.
 
-## 7. Chương trình Java hoàn chỉnh: cả ba combinator
+## 7. Complete Java program: all three combinators
 
-Ví dụ dưới đây tạo MethodHandle bằng `MethodHandles.lookup().findStatic`, sau đó ghép `whileLoop`, `doWhileLoop` và `loop`. Mã nguồn có thể biên dịch và chạy độc lập.
+The example below creates MethodHandles using `MethodHandles.lookup().findStatic`, then composes `whileLoop`, `doWhileLoop`, and `loop`. The source code can be compiled and run standalone.
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -315,14 +315,14 @@ public class MethodHandleLoopDemo {
 }
 ~~~
 
-Lưu mã nguồn trong `MethodHandleLoopDemo.java`, biên dịch và chạy với Java 17 trở lên:
+Save the source code in `MethodHandleLoopDemo.java`, compile, and run with Java 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all MethodHandleLoopDemo.java
 java MethodHandleLoopDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 whileLoop(3) = 3
@@ -335,11 +335,11 @@ loop factorial(0) = 1
 generic loop type = (int)int
 ~~~
 
-Ví dụ cũng có thể biên dịch với `javac --release 9 -Xlint:all`. Các combinator `loop`, `whileLoop` và `doWhileLoop` đều có từ Java 9; cú pháp gọi `invokeExact` yêu cầu kiểu tại call site khớp chính xác với kiểu MethodHandle.
+The example can also be compiled with `javac --release 9 -Xlint:all`. The `loop`, `whileLoop`, and `doWhileLoop` combinators are all available since Java 9; the `invokeExact` call syntax requires the type at the call site to match the MethodHandle type exactly.
 
-## 8. MethodType và kiểm tra tương thích
+## 8. MethodType and compatibility checking
 
-Trước khi tạo loop handle, các MethodHandle thành phần phải có chữ ký tương thích. Có thể kiểm tra bằng:
+Before creating a loop handle, the component MethodHandles must have compatible signatures. You can inspect them with:
 
 ~~~java
 System.out.println(init.type());
@@ -348,7 +348,7 @@ System.out.println(body.type());
 System.out.println(loop.type());
 ~~~
 
-Với ví dụ `whileLoop`:
+For the `whileLoop` example:
 
 ~~~text
 init: (int)int
@@ -357,48 +357,48 @@ body: (int, int)int
 loop: (int)int
 ~~~
 
-Tham số đầu của predicate/body là biến trạng thái; tham số thứ hai là loop parameter `limit`. Loop handle kết quả chỉ nhận loop parameter `limit`, còn trạng thái được giữ nội bộ.
+The first parameter of predicate/body is the state variable; the second parameter is the loop parameter `limit`. The resulting loop handle only accepts the loop parameter `limit`, while the state is maintained internally.
 
-Nếu các kiểu không tương thích hoặc các clause generic không thể được kết nối theo quy tắc, combinator ném `IllegalArgumentException` khi tạo loop handle. Nếu lời gọi `invokeExact` có kiểu call-site khác với kiểu handle, có thể gặp `WrongMethodTypeException`. Vì vậy nên kiểm tra `MethodType` sớm, trước khi thực thi trong đường đi chính.
+If the types are incompatible or the generic clauses cannot be connected according to the rules, the combinator throws `IllegalArgumentException` when creating the loop handle. If an `invokeExact` call has a call-site type differing from the handle type, `WrongMethodTypeException` can occur. Therefore, check `MethodType` early, before executing on the main path.
 
-## 9. Chọn combinator nào?
+## 9. Which combinator to choose?
 
-| Nhu cầu | Nên dùng | Lý do |
+| Requirement | Recommended | Reason |
 |---|---|---|
-| Điều kiện được kiểm tra trước mỗi lượt | `whileLoop` | Semantics rõ ràng như while |
-| Body phải chạy ít nhất một lần | `doWhileLoop` | Semantics rõ ràng như do-while |
-| Nhiều biến trạng thái hoặc nhiều điều kiện thoát | `loop` | Mỗi clause có init/step/pred/fini riêng |
-| Lặp một số lần đã biết | `countedLoop` | Combinator chuyên cho số lần lặp |
-| Duyệt Iterator | `iteratedLoop` | Combinator chuyên cho Iterator |
+| Condition checked before each iteration | `whileLoop` | Clear semantics like while |
+| Body must run at least once | `doWhileLoop` | Clear semantics like do-while |
+| Multiple state variables or multiple exit conditions | `loop` | Each clause has its own init/step/pred/fini |
+| Iterating a known number of times | `countedLoop` | Combinator specialized for iteration counts |
+| Traversing an Iterator | `iteratedLoop` | Combinator specialized for Iterator |
 
-Dù `loop` có thể mô tả nhiều kiểu vòng lặp, không nên dùng nó cho mọi trường hợp. Convenience combinator thường dễ đọc và ít yêu cầu ghép chữ ký hơn. Dùng generic `loop` khi cần phối hợp nhiều biến vòng lặp hoặc nhiều predicate/finalizer.
+Although `loop` can describe many loop shapes, do not use it for every case. Convenience combinators are usually more readable and require less signature matching. Use generic `loop` when you need to coordinate multiple loop variables or multiple predicates/finalizers.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-- **Đảo thứ tự tham số của doWhileLoop:** chữ ký là `init, body, pred`, khác `whileLoop`.
-- **Cho rằng whileLoop luôn chạy body:** nếu predicate sai ban đầu, body không được gọi.
-- **Cho rằng doWhileLoop có thể chạy 0 lần:** body luôn chạy ít nhất một lần nếu khởi tạo và body hoàn tất bình thường.
-- **Nhầm thứ tự generic loop:** trong từng clause, step chạy trước predicate; đừng giả định predicate chạy đầu lượt.
-- **Sai kiểu return của predicate:** predicate phải trả primitive `boolean`.
-- **Sai kiểu trạng thái:** initializer và step của cùng biến phải có kiểu trả về tương thích/đồng nhất theo quy tắc combinator.
-- **Nhầm loop parameters với loop variables:** tham số ngoài được giữ nguyên qua các lượt; biến vòng lặp được khởi tạo và cập nhật nội bộ.
-- **Bỏ qua finalizer:** với generic loop, finalizer của clause thoát quyết định giá trị trả về.
-- **Tạo loop không có đường thoát:** nếu mọi predicate luôn true, vòng lặp không kết thúc bình thường.
-- **Gọi invokeExact với kiểu không khớp:** kiểm tra `MethodHandle.type()` và kiểu tĩnh tại call site.
-- **Dùng generic loop quá phức tạp:** ưu tiên whileLoop/doWhileLoop khi chỉ có một biến trạng thái và một điều kiện.
+- **Swapping the parameter order of doWhileLoop:** the signature is `init, body, pred`, unlike `whileLoop`.
+- **Assuming whileLoop always runs the body:** if the predicate is initially false, body is not called.
+- **Assuming doWhileLoop can run 0 times:** body always runs at least once if initialization and body complete normally.
+- **Confusing the order of generic loop:** within each clause, step runs before predicate; do not assume the predicate runs at the start of the iteration.
+- **Wrong predicate return type:** the predicate must return primitive `boolean`.
+- **Mismatched state type:** the initializer and step of the same variable must have compatible/identical return types per combinator rules.
+- **Confusing loop parameters with loop variables:** external parameters remain constant across iterations; loop variables are initialized and updated internally.
+- **Overlooking the finalizer:** in generic loop, the finalizer of the exiting clause determines the return value.
+- **Creating a loop with no exit path:** if all predicates always return true, the loop will not terminate normally.
+- **Calling invokeExact with a mismatched type:** verify `MethodHandle.type()` and the static type at the call site.
+- **Using overly complex generic loops:** prefer whileLoop/doWhileLoop when there is only one state variable and one condition.
 
-## 11. Checklist khi ghép MethodHandle loop
+## 11. Checklist when composing MethodHandle loops
 
-1. Vòng lặp cần kiểm tra predicate trước hay sau body?
-2. Biến trạng thái có kiểu gì và initializer trả đúng kiểu đó chưa?
-3. Predicate có trả boolean và nhận đúng biến trạng thái cùng tham số ngoài không?
-4. Body có nhận trạng thái hiện tại và trả trạng thái kế tiếp đúng kiểu không?
-5. Với generic loop, mỗi clause đã đặt đúng vị trí init/step/pred/fini chưa?
-6. Các clause có cùng thứ tự biến vòng lặp và loop parameters tương thích không?
-7. Có ít nhất một đường thoát bình thường và finalizer trả đúng kết quả không?
-8. Kiểu MethodHandle kết quả có đúng với lời gọi `invokeExact` không?
+1. Does the loop need to check the predicate before or after the body?
+2. What type is the state variable, and does the initializer return that exact type?
+3. Does the predicate return boolean and accept the correct state variable and external parameters?
+4. Does the body accept the current state and return the next state of the correct type?
+5. For generic loop, is each clause arranged in the right init/step/pred/fini positions?
+6. Do the clauses share the same loop variable ordering and compatible loop parameters?
+7. Is there at least one normal exit path, and does the finalizer return the expected result?
+8. Does the resulting MethodHandle type match the `invokeExact` call?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [MethodHandles — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/lang/invoke/MethodHandles.html)
 - [MethodHandles — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html)

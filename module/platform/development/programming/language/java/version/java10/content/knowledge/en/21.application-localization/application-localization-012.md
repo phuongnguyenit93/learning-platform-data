@@ -1,8 +1,8 @@
-# Giữ kiểm thử độc lập với `Locale` mặc định của máy chạy — Java 10+ và Java hiện đại
+# Keeping tests independent of the host machine's default `Locale` — Java 10+ and modern Java
 
-## 1. Vì sao cùng một bài test lại chạy đúng ở máy này nhưng thất bại ở máy khác?
+## 1. Why does the same test pass on one machine and fail on another?
 
-Hãy xét một hàm định dạng số:
+Consider a number-formatting helper:
 
 ```java
 static String price(double value) {
@@ -10,52 +10,52 @@ static String price(double value) {
 }
 ```
 
-Người viết kiểm thử kỳ vọng:
+The test author expects:
 
 ```java
 assertEquals("1,234.50", price(1234.5));
 ```
 
-Kết quả có thể đúng khi môi trường mặc định dùng cách trình bày số của Hoa Kỳ, nhưng không đúng nếu môi trường dùng quy ước dấu thập phân của Đức. Khi đó chuỗi tương ứng có thể là `1.234,50`.
+This may pass when the default environment uses US number formatting, yet fail if the environment uses German decimal conventions, where the corresponding string can be `1.234,50`.
 
-**Lỗi nằm ở giả định ngầm trong test:** `String.format(String, Object...)` không nhận `Locale` tường minh và có thể phụ thuộc **Locale mặc định khi định dạng**. Test đang ngầm kiểm tra cấu hình máy của người chạy, thay vì chỉ kiểm tra logic ứng dụng.
+**The bug lies in an implicit test assumption:** `String.format(String, Object...)` takes no explicit `Locale` and depends on the **default formatting Locale**. The test is implicitly testing the runner machine's configuration rather than solely testing application logic.
 
-Một vấn đề tương tự xuất hiện với chữ hoa/chữ thường:
+A similar problem arises with letter casing:
 
 ```java
 String key = "TITLE".toLowerCase();
 ```
 
-Ở nhiều locale, kết quả là `title`. Nhưng trong locale tiếng Thổ Nhĩ Kỳ, chữ `I` có quy tắc viết thường đặc biệt nên `"TITLE".toLowerCase()` có thể tạo `tıtle` — ký tự thứ hai là **dotless i** (`ı`, U+0131) thay vì `i`.
+In many locales, the result is `title`. Yet in the Turkish locale, the letter `I` has special lowercasing rules, so `"TITLE".toLowerCase()` can produce `tıtle` — whose second character is a **dotless i** (`ı`, U+0131) rather than `i`.
 
-Đối với khóa giao thức, mã cấu hình và tên trường kỹ thuật, đây là lỗi thật, không chỉ là khác biệt về giao diện.
+For protocol keys, configuration codes, and technical field names, this is a real bug, not merely a UI difference.
 
-**Mục tiêu bài học:** viết ứng dụng và test mà kết quả **được quyết định bởi input và quy tắc được khai báo**, chứ không phụ thuộc ngôn ngữ/vùng mặc định của máy laptop, server, CI hoặc container.
+**Lesson goal:** write applications and tests whose outcomes **are governed by inputs and declared rules**, rather than depending on the default language/region of a laptop, server, CI runner, or container.
 
-Bài thuộc chủ đề **Locale trong ứng dụng** ở module Java 10. `Locale` và các API dùng ở đây đã có từ trước Java 10 nhưng **vẫn áp dụng đầy đủ trong Java hiện đại**; không giới thiệu chúng như tính năng chỉ mới xuất hiện trong Java 10.
+This lesson belongs to **Locale in applications** in the Java 10 module. `Locale` and the APIs used here existed prior to Java 10 yet **apply fully in modern Java**; they are not presented as features newly introduced only in Java 10.
 
-## 2. Mục tiêu học tập
+## 2. Learning objectives
 
-Bạn sẽ biết cách:
+You will learn how to:
 
-1. Giải thích `Locale.getDefault()`, `Locale.getDefault(Locale.Category.FORMAT)` và `DISPLAY`.
-2. Phân biệt test **logic thuần** với test vô tình kiểm tra cấu hình OS/JVM.
-3. Truyền `Locale` tường minh vào `String.format`, `NumberFormat`, `DecimalFormatSymbols`, `DateTimeFormatter` và những API nhạy cảm với vùng.
-4. Sử dụng `Locale.ROOT` cho thao tác kỹ thuật độc lập ngôn ngữ, đặc biệt chuẩn hóa khóa bằng `toLowerCase`/`toUpperCase`.
-5. Sử dụng `Locale.US`, `Locale.GERMANY` hoặc locale nghiệp vụ phù hợp khi cần kiểm thử giao diện số.
-6. Tách **Locale** khỏi **Charset**, **ZoneId/Clock** và **Currency**, tránh đưa những phụ thuộc khác vào test.
-7. Parse số từ văn bản theo Locale, kiểm tra toàn bộ nội dung được tiêu thụ và dùng `BigDecimal` khi cần.
-8. Test hành vi locale-aware bằng nhiều locale **không đổi trạng thái toàn JVM**.
-9. Nhận diện khi nào nên test bằng literal string, khi nào nên test thuộc tính ngữ nghĩa vì CLDR/provider có thể thay đổi.
-10. Cô lập và khôi phục trạng thái khi thật sự buộc phải test code cũ dùng default locale.
-11. Tránh race condition khi test chạy song song; biết hướng sử dụng cơ chế khóa tài nguyên của JUnit Jupiter.
-12. Chạy cùng test trên các JVM có default locale khác nhau mà không sửa source.
+1. Explain `Locale.getDefault()`, `Locale.getDefault(Locale.Category.FORMAT)`, and `DISPLAY`.
+2. Distinguish tests of **pure logic** from tests that accidentally assert OS/JVM configuration.
+3. Pass explicit `Locale` arguments to `String.format`, `NumberFormat`, `DecimalFormatSymbols`, `DateTimeFormatter`, and other region-sensitive APIs.
+4. Use `Locale.ROOT` for language-independent technical operations, especially normalizing keys with `toLowerCase`/`toUpperCase`.
+5. Use `Locale.US`, `Locale.GERMANY`, or appropriate business locales when testing numeric UIs.
+6. Separate **Locale** from **Charset**, **`ZoneId`/`Clock`**, and **Currency**, avoiding sneaking other dependencies into tests.
+7. Parse numbers from locale-formatted text, verify the entire input is consumed, and use `BigDecimal` when needed.
+8. Test locale-aware behavior across multiple locales **without mutating JVM-wide state**.
+9. Recognize when to assert literal strings versus semantic properties because CLDR/providers can change.
+10. Isolate and restore state when genuinely forced to test legacy code that relies on the default locale.
+11. Avoid race conditions during parallel test execution; understand how to use JUnit Jupiter's resource locking mechanism.
+12. Run the same tests on JVMs with different default locales without modifying source code.
 
-## 3. `Locale` là gì và khi nào có “mặc định”?
+## 3. What is `Locale`, and when is there a "default"?
 
-`java.util.Locale` mô tả ngôn ngữ, vùng, script và tùy chọn mở rộng có thể ảnh hưởng tới định dạng văn bản, ngày giờ, số, tên hiển thị và một số thao tác xử lý ký tự.
+`java.util.Locale` describes language, region, script, and extension options that can affect text, date-time, number, display-name formatting, and certain character-case operations.
 
-Ví dụ:
+Examples:
 
 ```java
 Locale us = Locale.US;
@@ -64,26 +64,26 @@ Locale turkish = Locale.forLanguageTag("tr-TR");
 Locale neutral = Locale.ROOT;
 ```
 
-Đây là đoạn minh họa trong phương thức có `import java.util.Locale`.
+This is an illustrative snippet inside a method with `import java.util.Locale`.
 
-- `Locale.US`: tiếng Anh ở Hoa Kỳ.
-- `Locale.GERMANY`: tiếng Đức ở Đức.
-- `Locale.forLanguageTag("tr-TR")`: tiếng Thổ Nhĩ Kỳ tại Thổ Nhĩ Kỳ.
-- `Locale.ROOT`: locale **trung lập, không gắn với ngôn ngữ hoặc vùng cụ thể**.
+- `Locale.US`: English in the United States.
+- `Locale.GERMANY`: German in Germany.
+- `Locale.forLanguageTag("tr-TR")`: Turkish in Turkey.
+- `Locale.ROOT`: **neutral locale, tied to no specific language or region**.
 
-### Default Locale của JVM
+### JVM Default Locale
 
-Nếu một API không được truyền Locale, nó thường dùng một default locale thích hợp:
+When an API is not passed a `Locale`, it typically falls back to an appropriate default locale:
 
 ```java
 Locale current = Locale.getDefault();
 ```
 
-Default locale ban đầu được xác định khi JVM khởi động dựa trên môi trường và cấu hình hệ thống. Một ứng dụng cũng có thể thay đổi giá trị mặc định ở runtime bằng `Locale.setDefault(...)`.
+The initial default locale is determined when the JVM starts based on system environment and configuration. An application can also change the default at runtime via `Locale.setDefault(...)`.
 
-**Không có bảo đảm** máy dev, CI, máy người dùng và image container sẽ có cùng Locale mặc định. Vì vậy không nên thiết kế test phụ thuộc một chuỗi tiếng Anh hoặc dấu thập phân dấu chấm chỉ vì máy của mình đang cho kết quả như vậy.
+**There is no guarantee** that developer machines, CI, user machines, and container images share the same default Locale. Therefore do not design tests relying on English strings or period decimals simply because your local machine produces them.
 
-### Đọc thuộc tính một Locale
+### Reading properties of a Locale
 
 ```java
 Locale locale = Locale.forLanguageTag("de-DE");
@@ -91,16 +91,16 @@ System.out.println(locale.getLanguage()); // de
 System.out.println(locale.getCountry());  // DE
 ```
 
-Một Locale là **dữ liệu cấu hình quy ước**, không phải một biến toàn cục bắt buộc. Hầu hết logic có thể nhận Locale như một tham số, thay vì tự lấy mặc định.
+A Locale is **convention configuration data**, not a mandatory global variable. Most logic can receive `Locale` as a parameter instead of reading the default implicitly.
 
-## 4. Không có một default locale duy nhất cho mọi hoạt động
+## 4. There is no single default locale for all operations
 
-Từ Java 7, Java phân biệt hai category:
+Since Java 7, Java distinguishes two categories:
 
-- `Locale.Category.FORMAT`: mặc định dùng cho những công việc như định dạng số, ngày giờ và tiền tệ.
-- `Locale.Category.DISPLAY`: mặc định dùng cho tên hiển thị của locale/ngôn ngữ/vùng trong giao diện.
+- `Locale.Category.FORMAT`: default used for tasks such as formatting numbers, date-times, and currencies.
+- `Locale.Category.DISPLAY`: default used for display names of locales/languages/regions in UIs.
 
-Đọc chúng riêng biệt:
+Reading them separately:
 
 ```java
 Locale base = Locale.getDefault();
@@ -108,34 +108,34 @@ Locale formatting = Locale.getDefault(Locale.Category.FORMAT);
 Locale display = Locale.getDefault(Locale.Category.DISPLAY);
 ```
 
-Trên một số máy, chúng có thể giống nhau; trên máy khác, **các category có thể khác nhau** theo cấu hình.
+On some machines they match; on others, **the categories may differ** depending on configuration.
 
-Ví dụ:
+Example:
 
 ```java
 Locale.setDefault(Locale.Category.FORMAT, Locale.GERMANY);
 Locale.setDefault(Locale.Category.DISPLAY, Locale.US);
 ```
 
-Đây là **mã minh họa thao tác global state**, **không khuyến khích chạy tùy tiện trong bộ test song song**. Nó khiến API định dạng không nhận Locale sử dụng quy tắc FORMAT kiểu Đức, còn API hiển thị tên không nhận Locale sử dụng DISPLAY kiểu Mỹ.
+This **illustrates manipulating global state**, **discouraged in parallel test suites**. It makes locale-less formatting APIs use German FORMAT rules while locale-less name-display APIs use US DISPLAY rules.
 
-### API thường dùng category nào?
+### Which category do APIs commonly use?
 
-| API | Khi không chỉ định Locale | Cách tránh phụ thuộc |
+| API | When Locale is omitted | How to avoid dependency |
 | --- | --- | --- |
 | `NumberFormat.getNumberInstance()` | Default `FORMAT` | `getNumberInstance(locale)` |
 | `NumberFormat.getCurrencyInstance()` | Default `FORMAT` | `getCurrencyInstance(locale)` |
-| `String.format("%,.2f", n)` | Default locale cho formatting | `String.format(locale, "%,.2f", n)` |
+| `String.format("%,.2f", n)` | Default locale for formatting | `String.format(locale, "%,.2f", n)` |
 | `Locale.GERMANY.getDisplayCountry()` | Default `DISPLAY` | `getDisplayCountry(locale)` |
-| `"TITLE".toLowerCase()` | `Locale.getDefault()` không có category | `toLowerCase(Locale.ROOT)` cho khóa kỹ thuật |
-| `"title".toUpperCase()` | `Locale.getDefault()` không có category | `toUpperCase(Locale.ROOT)` cho khóa kỹ thuật |
-| `DateTimeFormatter.ofPattern("MMMM")` | Locale FORMAT mặc định khi tạo formatter | `ofPattern("MMMM", locale)` |
+| `"TITLE".toLowerCase()` | `Locale.getDefault()` without category | `toLowerCase(Locale.ROOT)` for technical keys |
+| `"title".toUpperCase()` | `Locale.getDefault()` without category | `toUpperCase(Locale.ROOT)` for technical keys |
+| `DateTimeFormatter.ofPattern("MMMM")` | Default FORMAT locale when creating formatter | `ofPattern("MMMM", locale)` |
 
-**Tính chất quan trọng:** `Locale.setDefault(locale)` (overload không category) đặt lại **default cơ sở và cả hai default category**. Ngược lại, `Locale.setDefault(Category.FORMAT, locale)` chỉ đặt mặc định cho category tương ứng. Vì vậy test chỉ nhớ một giá trị `Locale.getDefault()` có thể **không đủ để khôi phục đầy đủ trạng thái category** nếu đã chỉnh riêng FORMAT/DISPLAY.
+**Important property:** `Locale.setDefault(locale)` (the category-less overload) resets **both the base default and both category defaults**. In contrast, `Locale.setDefault(Category.FORMAT, locale)` sets only that category's default. Thus a test that saves only `Locale.getDefault()` may **fail to fully restore state** if FORMAT/DISPLAY were configured separately beforehand.
 
-## 5. Quy tắc thiết kế ưu tiên: truyền Locale như một input tường minh
+## 5. Preferred design rule: pass Locale as an explicit input
 
-Hàm có phụ thuộc văn hóa vùng nên nhận Locale như một đối số hoặc dependency được cấu hình:
+Region-sensitive functions should take `Locale` as an argument or configured dependency:
 
 ```java
 static String formatPrice(BigDecimal price, Locale locale) {
@@ -143,7 +143,7 @@ static String formatPrice(BigDecimal price, Locale locale) {
 }
 ```
 
-Mã minh họa trên cần import `BigDecimal` và `Locale`. Test:
+This snippet requires importing `BigDecimal` and `Locale`. Test:
 
 ```java
 BigDecimal amount = new BigDecimal("1234.50");
@@ -152,45 +152,45 @@ System.out.println(formatPrice(amount, Locale.US));      // 1,234.50
 System.out.println(formatPrice(amount, Locale.GERMANY)); // 1.234,50
 ```
 
-Hai kết quả được quyết định **bởi tham số**, không bởi hệ điều hành. Ưu điểm:
+Both outcomes are governed **by the parameter**, not by the OS. Advantages:
 
-- Unit test dễ viết và chạy ổn định trên máy có ngôn ngữ khác.
-- Code review nhìn thấy rõ format được kỳ vọng.
-- Dùng cùng một hàm để hỗ trợ nhiều locale.
-- Không phải thay đổi `Locale.setDefault` trong test.
-- Các test có thể chạy song song mà không tranh chấp global default Locale (miễn không có dependency khác làm vậy).
-- Khi người dùng chọn locale mới, gọi hàm với locale mới thay vì đổi trạng thái chung.
+- Unit tests are easy to write and run reliably on machines with different languages.
+- Code reviewers immediately see which format is expected.
+- The same function serves multiple locales.
+- No need to call `Locale.setDefault` in tests.
+- Tests can run in parallel without contending over global default Locale (assuming no other dependency mutates it).
+- When a user selects a new locale, call the function with the new locale instead of mutating shared state.
 
-Trong ứng dụng thực tế, thông số Locale có thể đến từ thông tin người dùng, headers request, configuration hoặc một `FormattingContext` đã được validation.
+In real applications, the Locale parameter can come from user profile settings, request headers, configuration, or a validated `FormattingContext`.
 
-### Đừng truyền `Locale.getDefault()` ở mọi nơi rồi nghĩ đã độc lập
-
-```java
-formatPrice(amount, Locale.getDefault()); // Vẫn phụ thuộc máy chạy
-```
-
-Hàm nhận Locale tường minh là tốt, nhưng **test phải truyền một Locale xác định**. Nếu product cần “dùng mặc định của người dùng”, hãy kiểm thử phần logic format với tham số cụ thể và có một integration test riêng cho quy trình xác định Locale của người dùng.
-
-## 6. `Locale.ROOT` dành cho xử lý kỹ thuật độc lập ngôn ngữ
-
-Khi một chuỗi là mã máy, protocol token, enum key, tên cột, tên định danh hoặc mã cấu hình, bạn thường cần một quy tắc xử lý chữ hoa/chữ thường ổn định.
-
-Không nên:
+### Do not pass `Locale.getDefault()` everywhere thinking you achieved independence
 
 ```java
-String key = "TITLE".toLowerCase(); // Có thể đổi dưới locale Thổ Nhĩ Kỳ
+formatPrice(amount, Locale.getDefault()); // Still depends on the host machine
 ```
 
-Nên dùng:
+Accepting an explicit Locale parameter is good, **and tests must pass a concrete Locale**. If a product requirement says "use the user's default," test the formatting logic with concrete parameters and add a dedicated integration test for resolving the user's Locale.
+
+## 6. `Locale.ROOT` for language-independent technical processing
+
+When a string is a machine code, protocol token, enum key, column name, identifier, or configuration key, you usually want stable casing rules.
+
+Avoid:
+
+```java
+String key = "TITLE".toLowerCase(); // Can change under Turkish locale
+```
+
+Prefer:
 
 ```java
 String key = "TITLE".toLowerCase(Locale.ROOT);
 System.out.println(key); // title
 ```
 
-`Locale.ROOT` không đại diện “Locale của tất cả người dùng” mà là **ngữ cảnh trung lập để tránh phụ thuộc quy tắc ngôn ngữ cụ thể**.
+`Locale.ROOT` does not represent "everyone's Locale"; it is a **neutral context to avoid language-specific rules**.
 
-### Trường hợp Turkish I
+### The Turkish I case
 
 ```java
 Locale turkish = Locale.forLanguageTag("tr-TR");
@@ -199,36 +199,36 @@ System.out.println("TITLE".toLowerCase(Locale.ROOT));
 // title
 
 System.out.println("TITLE".toLowerCase(turkish));
-// tıtle (chữ ı không chấm)
+// tıtle (dotless ı)
 ```
 
-Chữ `I` viết thường khác nhau giữa cách chuyển chữ không theo tiếng Thổ Nhĩ Kỳ và quy tắc của tiếng Thổ Nhĩ Kỳ. Nếu test chỉ so sánh `"title"` rồi chạy trên máy ở Thổ Nhĩ Kỳ với `toLowerCase()` không đối số, test có thể thất bại.
+Lowercasing `I` differs between non-Turkish rules and Turkish rules. If a test asserts `"title"` while running on a Turkish-configured machine with no-arg `toLowerCase()`, the test fails.
 
-**Phân biệt mục tiêu:**
+**Distinguish goals:**
 
-- **Mã kỹ thuật:** dùng `Locale.ROOT` khi phép biến đổi ký tự độc lập ngôn ngữ là đúng với protocol.
-- **Văn bản của con người:** dùng Locale thật của ngôn ngữ/người dùng khi yêu cầu thay đổi chữ hoa–thường đúng theo ngôn ngữ.
-- **Unicode case folding/caseless matching đầy đủ:** `String.toLowerCase(Locale.ROOT)` không phải một thuật toán canonicalization bảo đảm cho mọi ngôn ngữ, chuẩn hóa Unicode hoặc chống spoofing. Khi cần những đặc tính ấy, thiết kế riêng theo chuẩn của domain.
+- **Technical identifiers:** use `Locale.ROOT` when language-independent casing matches the protocol.
+- **Human-facing text:** use the language/user's real Locale when linguistically correct casing is required.
+- **Full Unicode case folding / caseless matching:** `String.toLowerCase(Locale.ROOT)` is not a canonicalization algorithm guaranteed across all scripts, Unicode normalization, or anti-spoofing. When those guarantees are needed, design explicitly per domain standards.
 
-### Viết hoa mã máy
+### Uppercasing machine codes
 
 ```java
 String code = "usd".toUpperCase(Locale.ROOT);
 System.out.println(code); // USD
 ```
 
-Cách này phù hợp để chuẩn hóa mã ký tự alphabetic theo hợp đồng. Nếu đầu vào có ký tự không thuộc tập chữ mà protocol cho phép, cần validate thêm chứ không coi `toUpperCase` là kiểm tra hợp lệ.
+This works well for normalizing alphabetic codes per contract. If input can contain characters outside the protocol's allowed alphabet, validate separately rather than treating `toUpperCase` as validation.
 
-## 7. Kiểm thử format số: luôn chọn Locale
+## 7. Testing number formatting: always choose a Locale
 
-Các cách viết dễ gây test phụ thuộc máy:
+Patterns that easily make tests machine-dependent:
 
 ```java
 String a = String.format("%,.2f", 1234.5);
 NumberFormat b = NumberFormat.getNumberInstance();
 ```
 
-Nếu yêu cầu output theo Mỹ hoặc Đức, chọn rõ:
+If output is expected in US or German style, select explicitly:
 
 ```java
 String us = String.format(Locale.US, "%,.2f", 1234.5);
@@ -238,9 +238,9 @@ System.out.println(us); // 1,234.50
 System.out.println(de); // 1.234,50
 ```
 
-Đoạn minh họa cần import `Locale`.
+This snippet requires `import java.util.Locale`.
 
-### NumberFormat cũng cần Locale
+### `NumberFormat` also requires a Locale
 
 ```java
 var amount = new BigDecimal("1234.50");
@@ -251,22 +251,22 @@ format.setMinimumFractionDigits(2);
 format.setMaximumFractionDigits(2);
 
 String formatted = format.format(amount);
-// "1.234,50" trên dữ liệu locale chuẩn tương ứng
+// "1.234,50" with standard matching locale data
 ```
 
-Đây là mã minh họa có import `NumberFormat`, `BigDecimal`, `Locale`.
+This illustrative snippet requires `NumberFormat`, `BigDecimal`, and `Locale`.
 
-**Lưu ý mutable:** `NumberFormat`/`DecimalFormat` nói chung có trạng thái có thể chỉnh sửa như grouping, min/max fraction digits, rounding. Đừng chia sẻ một formatter mutable cho nhiều test hoặc thread mà không có thiết kế phối hợp.
+**Mutability note:** `NumberFormat`/`DecimalFormat` hold mutable state such as grouping, min/max fraction digits, and rounding. Never share a mutable formatter across tests or threads without coordination.
 
-### Có nên dùng `Locale.ROOT` cho mọi định dạng số?
+### Should `Locale.ROOT` be used for all number formatting?
 
-Không. `Locale.ROOT` phù hợp khi bạn muốn tránh phụ thuộc một ngôn ngữ/vùng và có hợp đồng dữ liệu tương ứng; nhưng **giao diện người dùng** nên dùng Locale do sản phẩm chọn. Đối với giao thức máy–máy có cú pháp số riêng (ví dụ một kiểu JSON number), nên dùng serializer/parser theo đặc tả giao thức, không mặc định mọi chuỗi do `NumberFormat(Locale.ROOT)` tạo ra đều tương thích giao thức.
+No. `Locale.ROOT` fits when you want to avoid language/region bias under an appropriate data contract; **user interfaces** should use the product-chosen Locale. For machine-to-machine protocols with their own numeric syntax (such as JSON numbers), use a protocol-compliant serializer/parser rather than assuming `NumberFormat(Locale.ROOT)` output matches every protocol.
 
-## 8. Parse số trong test: chọn Locale cả ở chiều đọc
+## 8. Parsing numbers in tests: choose a Locale on the input side too
 
-Test không chỉ bị ảnh hưởng ở bước định dạng. Khi parse văn bản do người dùng nhập, các dấu phân nhóm nghìn/dấu thập phân cũng phải được hiểu theo vùng.
+Tests are not affected solely during formatting. When parsing user-entered text, thousands/decimal separators must also be interpreted per region.
 
-Ví dụ:
+Example:
 
 ```java
 String german = "1.234,50";
@@ -278,9 +278,9 @@ Number result = parser.parse(german);
 System.out.println(result.doubleValue()); // 1234.5
 ```
 
-Đây là đoạn minh họa có import `NumberFormat`, `Locale` và xử lý `ParseException`. Nếu bạn dùng `NumberFormat.getNumberInstance()` thay vì overload nhận `Locale.GERMANY`, kết quả có thể khác khi chạy trên máy mặc định Mỹ.
+This snippet requires `NumberFormat`, `Locale`, and handling `ParseException`. If you use `NumberFormat.getNumberInstance()` instead of passing `Locale.GERMANY`, results can differ on a US-default machine.
 
-### Parse thành BigDecimal nếu cần decimal chính xác
+### Parsing to `BigDecimal` when exact decimals are needed
 
 ```java
 DecimalFormat formatter = new DecimalFormat(
@@ -292,9 +292,9 @@ Number parsed = formatter.parse("1.234,50");
 BigDecimal value = (BigDecimal) parsed;
 ```
 
-Đoạn này cần import `DecimalFormat`, `DecimalFormatSymbols`, `BigDecimal`, `Locale` và xử lý `ParseException`.
+This snippet requires `DecimalFormat`, `DecimalFormatSymbols`, `BigDecimal`, `Locale`, and handling `ParseException`.
 
-Để test nghiêm túc một trường chỉ chứa số, kiểm tra **toàn bộ văn bản đã được tiêu thụ** bằng `ParsePosition`; parser có thể nhận một tiền tố hợp lệ rồi bỏ qua phần sau.
+To rigorously test a number-only field, verify **the entire text was consumed** using `ParsePosition`; parsers may otherwise accept a valid prefix and ignore trailing garbage.
 
 ```java
 ParsePosition pos = new ParsePosition(0);
@@ -305,30 +305,30 @@ if (parsed == null || pos.getIndex() != input.length()) {
 }
 ```
 
-Đây là mã minh họa giả định `formatter` và `input` đã có. Kiểm tra parse hết giúp phát hiện suffix dư, nhưng chưa bảo đảm mọi quy tắc nghiệp vụ nghiêm ngặt như grouping chính xác hoặc scale tối đa. Nếu nghiệp vụ có schema số chặt, thêm validation phù hợp.
+This snippet assumes `formatter` and `input` are already defined. Checking full consumption catches trailing suffixes, though it does not enforce stricter domain schemas such as exact grouping or maximum scale. If business rules impose a tight numeric schema, add corresponding validation.
 
-### `Double.parseDouble` và `BigDecimal(String)`
+### `Double.parseDouble` and `BigDecimal(String)`
 
-Các API này đọc chuỗi theo cú pháp đã định nghĩa, **không tự lấy dấu thập phân theo default Locale**:
+These APIs parse strings according to a fixed canonical syntax and **do not take decimal marks from the default Locale**:
 
 ```java
 System.out.println(new BigDecimal("1234.50")); // 1234.50
 // new BigDecimal("1.234,50"); // NumberFormatException
 ```
 
-Với dữ liệu máy–máy đã canonical hóa, đó là lợi thế. Với input giao diện theo quốc gia, dùng parser locale-aware trước khi tính toán.
+For canonicalized machine-to-machine data, that is an advantage. For country-formatted UI inputs, parse with a locale-aware parser before performing calculations.
 
-## 9. Ngày giờ: chỉ định Locale, nhưng đừng quên múi giờ là một biến khác
+## 9. Date and time: specify Locale, and do not forget time zone is another variable
 
-Một test về ngày có thể phụ thuộc ít nhất ba đầu vào:
+A date test can depend on at least three inputs:
 
-1. **Locale:** ngôn ngữ của tên tháng/ngày và định dạng văn hóa.
-2. **ZoneId:** múi giờ khi diễn giải instant thành local date/time.
-3. **Clock:** thời điểm hiện tại khi gọi `now()`.
+1. **Locale:** language of month/weekday names and cultural patterns.
+2. **ZoneId:** time zone when interpreting an instant as local date/time.
+3. **Clock:** current time when calling `now()`.
 
-Đây là **ba khái niệm độc lập**. Đổi Locale không đồng nghĩa đổi timezone; dùng `Locale.US` không ngăn `LocalDate.now()` đổi ngày lúc nửa đêm.
+These are **three independent concepts**. Changing Locale does not change time zone; using `Locale.US` does not prevent `LocalDate.now()` from rolling over at midnight.
 
-### Chỉ định Locale cho DateTimeFormatter
+### Specifying Locale for `DateTimeFormatter`
 
 ```java
 LocalDate date = LocalDate.of(2024, 1, 2);
@@ -343,11 +343,11 @@ String enText = english.format(date);
 String deText = german.format(date);
 ```
 
-Đây là mã minh họa có import `LocalDate`, `DateTimeFormatter` và `Locale`. Ngôn ngữ tên tháng được chọn rõ trong formatter.
+This snippet requires importing `LocalDate`, `DateTimeFormatter`, and `Locale`. Month-name language is chosen explicitly on the formatter.
 
-**Không hardcode mọi tên tháng/ký tự khoảng trắng của date format trên tất cả JDK/provider** nếu yêu cầu chỉ kiểm “không phụ thuộc default locale”. Dữ liệu CLDR và provider có thể thay đổi. Test thuộc tính bất biến dưới thay đổi default Locale sẽ bền hơn, hoặc pin môi trường và output nếu nghiệp vụ thật sự bắt buộc đúng text đó.
+**Do not hardcode every month name or whitespace character in date formats across all JDKs/providers** if the requirement is simply "independent of default locale." CLDR data and providers can change. Asserting invariance across default-locale changes is more resilient, or pin both environment and output when business rules strictly require exact text.
 
-### Formatter ISO cho dữ liệu máy–máy
+### ISO formatters for machine-to-machine data
 
 ```java
 LocalDate date = LocalDate.of(2024, 1, 2);
@@ -356,9 +356,9 @@ String stable = DateTimeFormatter.ISO_LOCAL_DATE.format(date);
 System.out.println(stable); // 2024-01-02
 ```
 
-Nếu giao thức yêu cầu ISO date, dùng ISO formatter thay vì formatter localized.
+If a protocol expects ISO dates, use an ISO formatter instead of a localized one.
 
-### Clock cố định nếu test có thời gian hiện tại
+### Fixed `Clock` when tests involve current time
 
 ```java
 Clock fixed = Clock.fixed(
@@ -369,15 +369,15 @@ LocalDate date = LocalDate.now(fixed);
 System.out.println(date); // 2024-01-02
 ```
 
-Đoạn minh họa cần import `Clock`, `Instant`, `ZoneOffset`, `LocalDate`.
+This snippet requires importing `Clock`, `Instant`, `ZoneOffset`, and `LocalDate`.
 
-**Locale mặc định độc lập** không đủ nếu test còn dùng `LocalDate.now()` hoặc timezone mặc định của máy. Một test ổn định cần kiểm soát tất cả nguồn biến thiên có liên quan.
+**Default-Locale independence** is insufficient if tests still invoke `LocalDate.now()` or rely on the host's default time zone. A deterministic test controls all relevant sources of variation.
 
-## 10. Charset không phải Locale: đọc test fixture nhất quán
+## 10. Charset is not Locale: reading test fixtures consistently
 
-Một test có thể vẫn thất bại khi truyền Locale đúng vì **đọc fixture file bằng charset sai**.
+A test can still fail even with the right Locale if it **reads fixture files with the wrong charset**.
 
-Ví dụ, dữ liệu tiếng Việt hoặc tiếng Đức phải được giải mã đúng:
+For example, Vietnamese or German data must be decoded properly:
 
 ```java
 String text = Files.readString(
@@ -385,25 +385,25 @@ String text = Files.readString(
         StandardCharsets.UTF_8);
 ```
 
-Đây là mã minh họa cần fixture thực sự tồn tại, import `Files`, `Path`, `StandardCharsets` và xử lý `IOException`.
+This snippet requires the fixture to exist, imports for `Files`, `Path`, `StandardCharsets`, and handling `IOException`.
 
-**Charset** quyết định cách byte được giải mã thành `String`. **Locale** quyết định cách parse/format số, chữ hoa–thường theo ngôn ngữ hoặc tên hiển thị sau khi đã có chuỗi.
+**Charset** determines how bytes decode into a `String`. **Locale** determines how numbers, language-sensitive casing, or display names are parsed/formatted once you have a string.
 
-Nên tách:
+Separate them cleanly:
 
 ```text
-Byte file UTF-8 ── Charset.UTF_8 ──► "1.234,50"
-                                  │
-                                  └─ Locale.GERMANY ──► BigDecimal 1234.50
+UTF-8 file bytes ── Charset.UTF_8 ──► "1.234,50"
+                                    │
+                                    └─ Locale.GERMANY ──► BigDecimal 1234.50
 ```
 
-Dù nhiều API của JDK hiện đại có UTF-8 là default charset theo JEP 400 (Java 18+), vẫn nên khai báo charset của fixture/protocol khi test cần byte-to-text ổn định. **Đừng coi Locale.GERMANY là encoding ISO-8859-1**: hai khái niệm không liên quan trực tiếp.
+Even though many modern JDK APIs default to UTF-8 per JEP 400 (Java 18+), explicitly declare the fixture/protocol charset when tests need deterministic byte-to-text decoding. **Never equate `Locale.GERMANY` with `ISO-8859-1` encoding**: the two concepts are not directly tied.
 
-## 11. Tại sao không nên thay `Locale.setDefault(...)` trong unit test thông thường?
+## 11. Why should you avoid mutating `Locale.setDefault(...)` in regular unit tests?
 
-`Locale.setDefault(locale)` thay đổi **trạng thái cấp JVM**, ảnh hưởng tới các API đang dùng default Locale trong nhiều phần của cùng tiến trình.
+`Locale.setDefault(locale)` mutates **JVM-wide state**, affecting every API relying on the default Locale across the entire process.
 
-Ví dụ dễ gây nhiễu:
+Example that easily introduces flakiness:
 
 ```java
 @Test
@@ -413,17 +413,17 @@ void testGermanNumber() {
 }
 ```
 
-Đây là **mã minh họa JUnit**, không phải tệp Java độc lập; import `@Test`/`assertEquals` theo phiên bản JUnit thích hợp.
+This is an **illustrative JUnit snippet**, not a standalone Java file; import `@Test`/`assertEquals` per your JUnit version.
 
-Vấn đề:
+Problems:
 
-- Nếu không khôi phục, test sau có thể thừa hưởng Locale Đức.
-- Test chạy trước có thể đã thay default sang locale khác.
-- Test chạy **song song** có thể thay default trong lúc test này đang chạy.
-- Các formatter/cache/đối tượng đã tạo trước khi thay default có thể giữ cấu hình từ lúc tạo, làm kết quả khó đoán.
-- `Locale.setDefault(locale)` ảnh hưởng **cả category defaults**, không chỉ phép format trong test.
+- If not restored, subsequent tests inherit the German Locale.
+- An earlier test may have switched the default to another locale.
+- Tests running **in parallel** can overwrite the default while this test executes.
+- Formatters/caches/objects created before the change may retain their creation-time configuration, making results unpredictable.
+- `Locale.setDefault(locale)` alters **both category defaults**, not just formatting inside the test.
 
-Thay vì sửa global default để kiểm một hàm đơn giản, tốt nhất **truyền Locale vào chính hàm đang test**:
+Instead of mutating the global default to test a simple helper, **pass the Locale directly to the function under test**:
 
 ```java
 @Test
@@ -433,19 +433,19 @@ void testGermanNumber() {
 }
 ```
 
-Khi test không thay trạng thái chung, chạy song song sẽ ít rủi ro hơn, và lỗi phản ánh logic của hàm thay vì thứ tự test.
+When tests do not mutate shared state, parallel execution has far less risk, and failures reflect function logic rather than test execution order.
 
-### Không dùng `System.setProperty("user.language", "de")` như cách đổi Locale tức thời
+### Do not use `System.setProperty("user.language", "de")` as an instant Locale switcher
 
-Javadoc hiện hành nêu rằng các thuộc tính locale như `user.language`/`user.country` được dùng **khi runtime khởi tạo default Locale**. Việc gọi `System.setProperty(...)` sau JVM startup **không cập nhật tự động `Locale.getDefault()`**. Nếu thật sự muốn thay default ở runtime, API tương ứng là `Locale.setDefault` — nhưng phải hiểu đó là global state.
+Current Javadoc notes that locale properties like `user.language`/`user.country` are read **when the runtime initializes the default Locale**. Calling `System.setProperty(...)` after JVM startup **does not automatically update `Locale.getDefault()`**. If you genuinely must alter the default at runtime, the API is `Locale.setDefault`—keeping in mind it is global state.
 
-Muốn test cấu hình **khởi động JVM**, dùng JVM process riêng với tùy chọn `-Duser.language` và `-Duser.country` như mục 13.
+To test **JVM startup** configuration, launch a separate JVM process with `-Duser.language` and `-Duser.country` as shown in Section 13.
 
-## 12. Nếu bắt buộc test đường code sử dụng default Locale
+## 12. When you are forced to test code paths using the default Locale
 
-Đôi khi bạn đang bảo trì một API cũ có chữ ký không nhận Locale, hoặc cần bảo đảm behavior của chức năng “dùng default của JVM”. Khi đó có thể tạo **integration test biệt lập**, thay default có kiểm soát, rồi **khôi phục**.
+Sometimes you maintain a legacy API whose signature accepts no Locale, or must verify a feature that intentionally "uses the JVM default." In that case, write an **isolated integration test**, change the default in a controlled manner, and **restore it**.
 
-### Bắt buộc lưu cả ba default values
+### You must save all three default values
 
 ```java
 Locale beforeBase = Locale.getDefault();
@@ -455,8 +455,8 @@ Locale beforeDisplay = Locale.getDefault(Locale.Category.DISPLAY);
 try {
     Locale.setDefault(Locale.GERMANY);
 
-    // Chỉ chạy các assertion nhạy với default Locale ở đây.
-    // KHÔNG chạy song song với test khác đụng global Locale.
+    // Run only assertions sensitive to default Locale here.
+    // DO NOT run in parallel with other tests touching global Locale.
 
 } finally {
     Locale.setDefault(beforeBase);
@@ -465,24 +465,24 @@ try {
 }
 ```
 
-Đây là đoạn Java minh họa. Thứ tự khôi phục quan trọng: `setDefault(beforeBase)` **ghi đè cả category defaults**; do đó phải phục hồi `FORMAT` và `DISPLAY` sau đó nếu trước test hai category khác base.
+This is an illustrative Java snippet. Restoration order matters: `setDefault(beforeBase)` **overwrites both category defaults**; hence `FORMAT` and `DISPLAY` must be restored afterward in case they differed from base before the test.
 
-### Vì sao `try/finally` vẫn chưa đủ nếu chạy song song?
+### Why is `try/finally` still insufficient under parallel execution?
 
-`finally` bảo đảm test này cố gắng khôi phục khi kết thúc, nhưng không ngăn test khác **đọc hoặc thay đổi default** trong thời gian ở giữa. Đây là race condition trên state cấp JVM.
+`finally` ensures this test attempts cleanup when finished, yet does not stop another test from **reading or mutating the default** in between. That is a race condition on JVM-wide state.
 
-Đối với test thực sự cần đổi default:
+For tests that genuinely need to change the default:
 
-- Ưu tiên **một JVM con riêng** để không ảnh hưởng bộ test chính.
-- Hoặc đánh dấu test **không chạy song song** với các test đụng Locale.
-- Với JUnit Jupiter, có thể dùng `@ResourceLock(Resources.LOCALE)` (xem mục 14) nếu mọi test có khả năng đụng tài nguyên chung đều hợp tác với cùng lock.
-- Không nên dùng cơ chế đồng bộ trên một object tùy ý rồi cho rằng code thư viện/test khác sẽ tự tuân thủ lock ấy.
+- Prefer a **separate child JVM process** so the main suite is untouched.
+- Or mark the test **non-parallel** relative to any tests touching Locale.
+- With JUnit Jupiter, `@ResourceLock(Resources.LOCALE)` (see Section 14) can coordinate if every test touching the shared resource uses the same lock.
+- Do not synchronize on an arbitrary private object assuming third-party libraries or other tests honor that lock.
 
-Trong code mới, lựa chọn tốt nhất vẫn là **dependency injection của Locale** thay vì tác động đến global state.
+In new code, the best option remains **dependency injection of `Locale`** rather than mutating global state.
 
-## 13. Test trên hai JVM có default locale khác nhau
+## 13. Testing across multiple JVMs with different default Locales
 
-Để phát hiện các phụ thuộc môi trường ẩn, chạy cùng chương trình trong những **process** khác nhau:
+To uncover hidden environment dependencies, run the exact same program in separate **processes**:
 
 ```bash
 javac --release 17 -encoding UTF-8 LocaleIndependentTestsDemo.java
@@ -492,20 +492,20 @@ java -Duser.language=de -Duser.country=DE LocaleIndependentTestsDemo
 java -Duser.language=tr -Duser.country=TR LocaleIndependentTestsDemo
 ```
 
-Trong các lệnh trên:
+In the commands above:
 
-- Từng lệnh `java` khởi chạy **một JVM mới**.
-- `user.language` và `user.country` được chỉ định **trước khi JVM tạo default Locale**.
-- Kiểm thử được thiết kế đúng nên cùng các assertion dựa trên Locale tường minh sẽ PASS ở cả ba tiến trình.
-- Không cần đoán Locale mặc định ở máy người dùng; test matrix chủ động đưa ra nhiều cấu hình.
+- Each `java` invocation launches **a fresh JVM**.
+- `user.language` and `user.country` are supplied **before the JVM initializes its default Locale**.
+- Properly written tests relying on explicit Locale assertions should PASS in all three processes.
+- You do not need to guess the end user's default Locale; the test matrix proactively exercises multiple configurations.
 
-**Lưu ý:** nếu môi trường triển khai có cấu hình riêng `user.language.format`, `user.country.format`, `user.language.display`, `user.country.display`, hoặc locale providers khác, cần hiểu các giá trị ấy khi dựng test matrix. `-Duser.language=...` chỉ là một cách tạo môi trường kiểm thử, không đảm bảo override mọi cấu hình format/display đã được cung cấp riêng.
+**Note:** if the deployment environment specifies `user.language.format`, `user.country.format`, `user.language.display`, `user.country.display`, or custom locale providers, account for those properties in your test matrix. `-Duser.language=...` is one way to set up a test environment, not a guarantee of overriding category-specific properties supplied separately.
 
-Một matrix CI có thể chạy Java test ở các môi trường khác nhau mà **không đổi mã nguồn và không sửa Locale toàn cục trong tiến trình đang chạy**.
+A CI matrix can run Java tests across environments **without changing source code or mutating global Locale inside the running process**.
 
-## 14. JUnit Jupiter: bảo vệ các test buộc phải đổi Locale
+## 14. JUnit Jupiter: protecting tests forced to change Locale
 
-Đây là **đoạn mã JUnit minh họa**, **không** thuộc chương trình Java độc lập mục 16 và chỉ dùng khi dự án có dependency JUnit Jupiter tương ứng:
+This is an **illustrative JUnit snippet**, **not** part of the standalone Java program in Section 16, and applies only when your project includes JUnit Jupiter dependencies:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -536,17 +536,17 @@ class LegacyLocaleTest {
 }
 ```
 
-Đoạn code còn cần import `java.util.Locale`. `@ResourceLock(Resources.LOCALE)` khai báo có sử dụng tài nguyên Locale chung; JUnit Jupiter có cơ chế phối hợp tài nguyên khi chạy parallel.
+The snippet also needs `import java.util.Locale`. `@ResourceLock(Resources.LOCALE)` declares usage of the shared Locale resource; JUnit Jupiter coordinates access during parallel runs.
 
-**Giới hạn cần hiểu đúng:** ResourceLock chỉ phối hợp **những test đang chạy trong cùng JUnit scheduler** và sử dụng lock phù hợp. Nó không ngăn code ngoài JUnit, một thread nền tùy ý hoặc thư viện khác thay global default. Nếu môi trường có nhiều nguồn thay Locale không kiểm soát được, dùng process isolation sẽ rõ ràng hơn.
+**Limit to understand properly:** `ResourceLock` coordinates **only tests running within the same JUnit scheduler** that declare the matching lock. It does not prevent code outside JUnit, arbitrary background threads, or other libraries from changing global defaults. When an environment has uncontrolled Locale mutators, process isolation is cleaner.
 
-Các test bình thường truyền `Locale.US`/`Locale.GERMANY` thẳng vào đối tượng cần kiểm **không cần** khóa loại này.
+Normal tests passing `Locale.US`/`Locale.GERMANY` directly into the subject under test **do not need** locks of this kind.
 
-## 15. Kiểm thử kết quả theo ngữ nghĩa, tránh assert chuỗi giòn với CLDR
+## 15. Testing semantic results; avoiding brittle CLDR string assertions
 
-Không phải mọi chuỗi địa phương đều ổn định tuyệt đối qua phiên bản JDK.
+Not every localized string remains strictly identical across JDK releases.
 
-Ví dụ một bài test về formatter ngày:
+Example of a date-formatter test:
 
 ```java
 DateTimeFormatter formatter =
@@ -555,32 +555,32 @@ DateTimeFormatter formatter =
 String actual = formatter.format(LocalDate.of(2024, 1, 2));
 ```
 
-Đoạn minh họa cần import `DateTimeFormatter`, `LocalDate`, `Locale`. Tên tháng, ký hiệu tiền tệ, cách nhóm chữ số và một số dấu cách có thể khác khi **dữ liệu CLDR/provider** thay đổi.
+This snippet requires importing `DateTimeFormatter`, `LocalDate`, and `Locale`. Month names, currency symbols, digit grouping, and certain spacing characters can shift when **CLDR/provider data** updates.
 
-### Chọn mức assertion phù hợp
+### Choosing the right assertion level
 
-**Nếu hợp đồng thật sự quy định literal output**, ví dụ API nội bộ phải xuất `"1,234.50"` theo mẫu của bạn:
+**If the contract genuinely mandates exact literal output** (e.g., an internal API must output `"1,234.50"` under your pattern):
 
-- Dùng Formatter/pattern và Locale tường minh.
-- Chọn dữ liệu test ít phụ thuộc provider nếu có thể.
-- Nếu cần chính xác cả spacing/names, pin hoặc ghi nhận phiên bản provider/runtime và định nghĩa rõ format.
+- Use an explicit Formatter/pattern and explicit Locale.
+- Pick test data with minimal provider variance where possible.
+- If exact spacing/names are required, pin or document the provider/runtime version and specify the format explicitly.
 
-**Nếu mục tiêu chỉ là “không bị thay đổi khi default locale khác đi”**:
+**If the goal is solely "invariant when the default locale changes"**:
 
-- Gọi cùng formatter/hàm với Locale tường minh trong hai môi trường.
-- So sánh output của **cùng Locale** giữa hai lần đổi default, thay vì hardcode mọi tên tháng hoặc ký hiệu tiền tệ.
-- Kiểm kết quả **parse ngược** hoặc thuộc tính quan trọng (currency code, giá trị số, ngày) khi API hỗ trợ.
-- Không dùng `Locale.getDefault()` để tạo expected value; đó là lặp lại phụ thuộc mà bạn muốn loại bỏ.
+- Invoke the same formatter/function with an explicit Locale in two different environments.
+- Compare outputs of **the same Locale** across two default-locale changes, rather than hardcoding all month names or currency symbols.
+- Verify **round-trip parsing** or key semantic attributes (currency code, numeric value, date) when supported.
+- Never call `Locale.getDefault()` to compute the expected value; that duplicates the very dependency you want to eliminate.
 
-### Cảnh báo về provider/dữ liệu locale
+### Warning on locale providers and data
 
-JDK có nhiều nguồn locale data như CLDR, service provider hoặc HOST provider trên một số platform. Một test chạy ổn trên JDK này có thể đổi text localized khi nâng cấp JDK hoặc thay provider mà vẫn đúng hợp đồng.
+The JDK supports multiple locale data sources such as CLDR, service providers, or the `HOST` provider on certain platforms. A test passing on one JDK can see localized text shift on a JDK upgrade or provider change while still honoring the API contract.
 
-Độc lập **default Locale** là một mục tiêu; độc lập **phiên bản dữ liệu localization** là một mục tiêu khác. Đừng tuyên bố chỉ cần truyền Locale tường minh thì mọi string localized sẽ mãi mãi giống nhau trên mọi JDK/provider.
+Independence from the **default Locale** is one goal; independence from **localization data versions** is another. Never claim that passing an explicit Locale guarantees every localized string stays identical forever across all JDKs/providers.
 
-## 16. Chương trình Java 17+ độc lập chứng minh tính bất biến theo default
+## 16. Standalone Java 17+ program demonstrating invariance under default changes
 
-Tạo file **`LocaleIndependentTestsDemo.java`**:
+Create file **`LocaleIndependentTestsDemo.java`**:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -634,7 +634,7 @@ public class LocaleIndependentTestsDemo {
         var date = LocalDate.of(2024, 1, 2);
         Locale tr = Locale.forLanguageTag("tr-TR");
 
-        // Assertions thuần: không phụ thuộc default Locale của JVM.
+        // Pure assertions: independent of the JVM's default Locale.
         String us = formatPrice(amount, Locale.US);
         String de = formatPrice(amount, Locale.GERMANY);
         require("1,234.50".equals(us), "us-number");
@@ -664,13 +664,13 @@ public class LocaleIndependentTestsDemo {
         System.out.println("utf8RoundTrip="
                 + "Tiếng Việt".equals(restored));
 
-        // Test độc lập literal tên tháng, nhưng có Locale rõ.
+        // Test independent of literal month name, yet with explicit Locale.
         String monthUS = localizedMonth(date, Locale.US);
         String monthDE = localizedMonth(date, Locale.GERMANY);
         require(!monthUS.isBlank() && !monthDE.isBlank(), "month-nonblank");
 
-        // Chỉ minh họa thay default bên trong một process test đơn độc.
-        // Không chạy phần này đồng thời với test khác trong cùng JVM.
+        // Illustrates changing default solely inside an isolated test process.
+        // Do not run this part concurrently with other tests in the same JVM.
         Locale oldBase = Locale.getDefault();
         Locale oldFormat = Locale.getDefault(Locale.Category.FORMAT);
         Locale oldDisplay = Locale.getDefault(Locale.Category.DISPLAY);
@@ -714,7 +714,7 @@ public class LocaleIndependentTestsDemo {
             System.out.println("categoryNumber="
                     + String.format("%,.2f", amount));
         } finally {
-            // Khôi phục đầy đủ, kể cả category trước đó khác base.
+            // Full restoration, including when categories previously differed from base.
             Locale.setDefault(oldBase);
             Locale.setDefault(Locale.Category.FORMAT, oldFormat);
             Locale.setDefault(Locale.Category.DISPLAY, oldDisplay);
@@ -732,14 +732,14 @@ public class LocaleIndependentTestsDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 -encoding UTF-8 LocaleIndependentTestsDemo.java
 java LocaleIndependentTestsDemo
 ```
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ```text
 us=1,234.50
@@ -763,27 +763,27 @@ defaultsRestored=true
 testResult=PASS
 ```
 
-### Giải thích từng nhóm kết quả
+### Explaining each result group
 
-1. **`us` và `de`**: cùng giá trị `1234.50` nhưng mẫu định dạng địa phương khác nhau. Assertion vẫn giống khi máy chạy có default Locale khác.
-2. **`rootKey`**: mã kỹ thuật `TITLE` luôn thành `title` nhờ `Locale.ROOT`.
-3. **`turkishExplicitDifferent`**: việc xử lý chữ hoa–thường theo tiếng Thổ Nhĩ Kỳ có thể khác, chứng minh lý do không dùng default Locale cho protocol keys.
-4. **`germanParsed`**: `DecimalFormatSymbols(Locale.GERMANY)` và `ParsePosition` giúp đọc số Đức và không bỏ qua suffix.
-5. **`isoDate` và `fixedDate`**: ISO formatter và Clock cố định tránh thêm hai phụ thuộc môi trường thường gặp của test ngày giờ.
-6. **`utf8RoundTrip`**: charset được chọn tường minh, không liên quan default Locale.
-7. **`implicitChanged`**: gọi `String.format` **không truyền Locale** tạo kết quả khác khi default chuyển US → Germany.
-8. **`explicitStable`, `monthStableAcrossDefaults`, `rootKeyStableAcrossDefaults`**: các hàm có Locale tường minh hoặc ROOT không đổi theo default.
-9. **`implicitTurkishCaseDifferent`** so với **`explicitRootStillTitle`**: minh họa rõ lỗi Turkish-I của lời gọi `toLowerCase()` không đối số.
-10. **`formatCategory` và `displayCategory`**: hai category được đặt riêng và giữ các giá trị khác nhau.
-11. **`categoryNumber`** cho thấy `String.format` không Locale dùng quy tắc FORMAT đang được cấu hình.
-12. **`defaultsRestored`**: `finally` phục hồi base, FORMAT và DISPLAY ngay cả khi ban đầu khác nhau.
-13. **`testResult=PASS`** chỉ được in nếu các assertion logic của chương trình không ném `AssertionError`.
+1. **`us` and `de`**: same value `1234.50`, different regional formatting patterns. Assertions remain identical even if the runner machine has another default Locale.
+2. **`rootKey`**: technical identifier `TITLE` always becomes `title` thanks to `Locale.ROOT`.
+3. **`turkishExplicitDifferent`**: Turkish letter casing differs, proving why default Locale must not be used for protocol keys.
+4. **`germanParsed`**: `DecimalFormatSymbols(Locale.GERMANY)` and `ParsePosition` parse German numbers without ignoring trailing suffixes.
+5. **`isoDate` and `fixedDate`**: ISO formatter and fixed `Clock` remove two more common environment dependencies in date-time tests.
+6. **`utf8RoundTrip`**: charset is specified explicitly, independent of default Locale.
+7. **`implicitChanged`**: calling `String.format` **without a Locale** produces different output when the default switches US → Germany.
+8. **`explicitStable`, `monthStableAcrossDefaults`, `rootKeyStableAcrossDefaults`**: functions with explicit Locale or `ROOT` stay invariant across default changes.
+9. **`implicitTurkishCaseDifferent`** vs. **`explicitRootStillTitle`**: clearly demonstrates the Turkish-I bug of no-arg `toLowerCase()`.
+10. **`formatCategory` and `displayCategory`**: both categories are set independently and hold distinct values.
+11. **`categoryNumber`** demonstrates that locale-less `String.format` uses the configured `FORMAT` rules.
+12. **`defaultsRestored`**: `finally` restores base, `FORMAT`, and `DISPLAY` even if they initially differed.
+13. **`testResult=PASS`** prints only if none of the program's logical assertions throw `AssertionError`.
 
-**Điểm quản lý test rất quan trọng:** chương trình này chủ động đổi default Locale để minh họa, nhưng chạy như **một chương trình độc lập**. Đừng sao chép riêng đoạn thay global default vào các unit test chạy song song; cách tốt nhất vẫn là test các hàm có Locale tường minh ở đầu chương trình.
+**Very important test-management point:** this program intentionally mutates the default Locale to demonstrate the contrast, yet runs as **a standalone program**. Never copy the global-default mutation section into parallel unit tests; the best practice remains testing functions that take explicit Locales as shown at the top of the program.
 
-## 17. Chạy lại chương trình dưới nhiều default Locale
+## 17. Re-running the program under multiple default Locales
 
-Sau khi biên dịch, chạy các lệnh riêng:
+After compiling, run separate invocations:
 
 ```bash
 java -Duser.language=en -Duser.country=US LocaleIndependentTestsDemo
@@ -791,191 +791,191 @@ java -Duser.language=de -Duser.country=DE LocaleIndependentTestsDemo
 java -Duser.language=tr -Duser.country=TR LocaleIndependentTestsDemo
 ```
 
-Khi tạo JVM mới, mỗi lệnh có một default locale ban đầu khác nhau. Vì chương trình:
+By spawning a new JVM, each command starts with a different initial default locale. Because the program:
 
-- Dùng Locale tường minh cho logic cần ổn định.
-- Chỉ đổi default ở đoạn kiểm thử có `finally` khôi phục.
-- Không assert text localized dễ biến động ngoài các mẫu số phổ biến, rõ ràng.
-- Không dùng `LocalDate.now()` không có Clock hoặc charset mặc định.
+- Uses explicit Locales for logic requiring stability;
+- Mutates the default only in an illustrative section guarded by `finally` restoration;
+- Avoids asserting volatile localized text beyond well-defined, common number patterns;
+- Avoids `LocalDate.now()` without a `Clock` and avoids the default charset;
 
-nên phần hành vi cần kiểm vẫn có thể PASS trong cả ba môi trường trên.
+the behaviors under test can PASS across all three environments.
 
-**Tuy nhiên, test nội dung chuẩn xác còn có phạm vi riêng:** các locale provider không tiêu chuẩn hoặc JDK bị cấu hình custom có thể tạo string locale-specific khác nhau. Nếu nhóm sản phẩm muốn bảo đảm chính xác một output cụ thể trên mọi môi trường, phải quy định cả nguồn dữ liệu localization hoặc sử dụng thuật toán định dạng cố định theo đặc tả của chính sản phẩm.
+**However, exact-content tests still have their own scope:** non-standard locale providers or custom-configured JDKs can produce different locale-specific strings. If a product team wants to guarantee exact output across every environment, it must either standardize the localization data source or implement a fixed formatting algorithm per product specification.
 
-### Nên chạy thêm kiểm thử ở Locale bất ngờ
+### Also test under surprising Locales
 
-Ngoài Mỹ và Đức, thử tiếng Thổ Nhĩ Kỳ để tìm lỗi `toLowerCase()`/`toUpperCase()`, hoặc một locale dùng ký hiệu phân nhóm/khoảng trắng khác để tìm test so sánh literal thiếu kiểm soát. Không nhất thiết chọn tất cả các Locale có sẵn: hãy chọn **những trường hợp phân biệt mạnh nhất với giả định của code**.
+Beyond US and Germany, try Turkish to catch `toLowerCase()`/`toUpperCase()` bugs, or a locale with different grouping/space symbols to catch unchecked literal comparisons. You do not need to test every existing Locale: pick **the cases that contrast most strongly with your code's assumptions**.
 
-## 18. Những lỗi kiểm thử thường gặp
+## 18. Common testing mistakes
 
-### Lỗi A: Assert chuỗi số kiểu Mỹ nhưng không truyền Locale
+### Mistake A: Asserting US-formatted numbers without passing Locale
 
 ```java
 String actual = String.format("%,.2f", 1234.5);
-assertEquals("1,234.50", actual); // Phụ thuộc FORMAT default!
+assertEquals("1,234.50", actual); // Depends on default FORMAT!
 ```
 
-**Sửa:** `String.format(Locale.US, "%,.2f", 1234.5)`.
+**Fix:** `String.format(Locale.US, "%,.2f", 1234.5)`.
 
-### Lỗi B: Dùng `String.toLowerCase()` cho mã kỹ thuật
+### Mistake B: Using `String.toLowerCase()` on technical identifiers
 
 ```java
 String actual = "TITLE".toLowerCase();
 ```
 
-**Sửa:** `toLowerCase(Locale.ROOT)` nếu đó là protocol key; dùng Locale của người dùng cho chữ ngôn ngữ tự nhiên.
+**Fix:** `toLowerCase(Locale.ROOT)` for protocol keys; use the user's Locale for natural-language text.
 
-### Lỗi C: Chỉ chuyển test sang máy CI dùng tiếng Anh để “sửa”
+### Mistake C: Switching the CI runner to an English machine as a "fix"
 
-Đặt CI mặc định Mỹ có thể tạm che lỗi. **Sửa đúng:** truyền Locale tường minh trong production code/test và chạy thêm test matrix dưới Locale khác.
+Setting the CI default to US merely masks the bug temporarily. **Proper fix:** pass Locale explicitly in production code and tests, and run a test matrix under additional Locales.
 
-### Lỗi D: Gọi `Locale.setDefault(Locale.US)` một lần ở `@BeforeAll`
+### Mistake D: Calling `Locale.setDefault(Locale.US)` once in `@BeforeAll`
 
-Việc này thay JVM-global state, có thể ảnh hưởng test khác và vi phạm giả định của những module khác. **Sửa:** test hàm nhận Locale; chỉ thay global state trong test cô lập có rollback.
+This mutates JVM-global state, potentially affecting other tests and violating assumptions of other modules. **Fix:** test functions accepting Locale; mutate global state only in isolated tests with full rollback.
 
-### Lỗi E: Khôi phục chỉ `Locale.getDefault()`
+### Mistake E: Restoring only `Locale.getDefault()`
 
-Nếu test thay `FORMAT` và `DISPLAY` riêng, chỉ lưu/khôi phục base locale không bảo đảm giữ cấu hình gốc của từng category.
+If a test mutates `FORMAT` and `DISPLAY` separately, saving/restoring only the base locale does not preserve each category's original setting.
 
-**Sửa:** lưu cả base + FORMAT + DISPLAY rồi khôi phục theo đúng thứ tự.
+**Fix:** save base + `FORMAT` + `DISPLAY` and restore them in the right order.
 
-### Lỗi F: Nghĩ `try/finally` giải quyết cả test song song
+### Mistake F: Thinking `try/finally` solves parallel test execution
 
-`finally` giải quyết cleanup của **test hiện tại**, nhưng không ngăn thread/test khác đọc global Locale trong lúc đang bị đổi.
+`finally` handles cleanup for **the current test**, yet does not stop other threads/tests from reading the global Locale while it is mutated.
 
-**Sửa:** process isolation hoặc cơ chế phối hợp scheduler như JUnit Jupiter resource lock khi phù hợp.
+**Fix:** process isolation or scheduler coordination such as JUnit Jupiter resource locks when appropriate.
 
-### Lỗi G: Dùng Locale đúng nhưng ngày vẫn khác vì timezone
+### Mistake G: Passing the right Locale while dates still differ due to time zone
 
-`LocalDate.now()` hoặc thời điểm hệ thống có thể đổi theo múi giờ và lúc chạy. **Sửa:** truyền `Clock.fixed`/`ZoneId` khi test cần thời gian cố định.
+`LocalDate.now()` or system timestamps can shift by time zone and execution time. **Fix:** pass `Clock.fixed`/`ZoneId` whenever tests involve points in time.
 
-### Lỗi H: Dùng Locale đúng nhưng fixture sai vì charset
+### Mistake H: Passing the right Locale while fixtures fail due to charset
 
-`Locale.GERMANY` không tự biến bytes ISO-8859-1 thành UTF-8. **Sửa:** giải mã bằng `StandardCharsets.UTF_8` hoặc charset được hợp đồng quy định.
+`Locale.GERMANY` does not turn ISO-8859-1 bytes into UTF-8. **Fix:** decode with `StandardCharsets.UTF_8` or the contract-specified charset.
 
-### Lỗi I: Test cứng ký hiệu tiền tệ trên mọi JDK
+### Mistake I: Hardcoding currency symbols across all JDKs
 
-Ký hiệu, dấu cách, tên tháng và một số dạng format có thể thay khi CLDR/provider thay đổi. **Sửa:** chọn assertion theo hợp đồng, kiểm code/các thuộc tính ngữ nghĩa, pin runtime/provider khi exact output là yêu cầu.
+Symbols, spacing, month names, and some format patterns can change when CLDR/providers update. **Fix:** assert by contract—checking codes and semantic properties—and pin runtime/provider only when exact output is mandated.
 
-### Lỗi J: Dùng `new BigDecimal(0.1)` rồi đổ lỗi cho Locale
+### Mistake J: Using `new BigDecimal(0.1)` and blaming Locale
 
-Sai số của `double` là vấn đề số học, không phải Locale. **Sửa:** dùng chuỗi decimal canonical hoặc parser `BigDecimal` theo Locale.
+`double` representation inaccuracy is an arithmetic issue, not a Locale issue. **Fix:** use canonical decimal strings or a locale-aware `BigDecimal` parser.
 
-### Lỗi K: Dùng `NumberFormat.parse(String)` rồi tin chắc mọi ký tự đều hợp lệ
+### Mistake K: Calling `NumberFormat.parse(String)` and assuming every character is valid
 
-Một parser có thể chỉ tiêu thụ phần đầu. **Sửa:** kiểm `ParsePosition` và validation domain.
+A parser can consume only a leading prefix. **Fix:** inspect `ParsePosition` and perform domain validation.
 
-### Lỗi L: Chia sẻ `NumberFormat`/`DecimalFormat` mutable giữa các test
+### Mistake L: Sharing mutable `NumberFormat`/`DecimalFormat` across tests
 
-Ngay cả khi Locale đã explicit, object formatter dùng chung có thể bị thay state như grouping, min/max fraction digits hoặc rounding. **Sửa:** mỗi test tạo formatter riêng hoặc quản lý đồng bộ đúng hợp đồng.
+Even with an explicit Locale, a shared formatter object can have state like grouping, min/max fraction digits, or rounding modified across tests. **Fix:** create a separate formatter per test or synchronize properly.
 
-### Lỗi M: Thay `System.setProperty("user.language", ...)` rồi tin default Locale đã đổi
+### Mistake M: Calling `System.setProperty("user.language", ...)` and assuming the default Locale changed
 
-JVM khởi tạo default locale lúc startup; thay system property về sau không tự đổi Locale mặc định.
+The JVM initializes the default locale at startup; changing system properties later does not automatically update the default `Locale`.
 
-**Sửa:** dùng process riêng với `-D...` nếu đang test startup behavior, hoặc `Locale.setDefault` trong test đã cô lập nếu thật sự cần.
+**Fix:** use a separate process with `-D...` when testing startup behavior, or `Locale.setDefault` in an isolated test if truly necessary.
 
-## 19. Checklist review trước khi viết test quốc tế hóa
+## 19. Pre-test review checklist for internationalization
 
-1. **Mục tiêu test là gì?** Logic độc lập môi trường hay giao diện theo Locale thật?
-2. **Có lời gọi `String.format`/`printf` không truyền Locale không?**
-3. **Có `NumberFormat.getInstance()` hoặc `DateFormat.getDateInstance()` không Locale không?**
-4. **Có `DateTimeFormatter.ofPattern(...)` mà thiếu Locale khi pattern có tên tháng/ngày không?**
-5. **Có `toLowerCase()`/`toUpperCase()` không đối số cho protocol keys không?**
-6. **Đã phân biệt `Locale.Category.FORMAT` và `DISPLAY` chưa?**
-7. **Locale được truyền từ input đã validation hay lấy ngầm từ môi trường?**
-8. **Test kiểm literal output hay hành vi/ý nghĩa?** Literal phụ thuộc CLDR cần hợp đồng rõ.
-9. **Có parse số và kiểm toàn bộ input được tiêu thụ không?**
-10. **Có dùng `BigDecimal` khi cần chính xác thập phân không?**
-11. **Có dùng default timezone hoặc `now()` không kiểm soát không?**
-12. **Có dùng default charset khi đọc fixture không?**
-13. **Có dùng symbol tiền tệ làm ID hoặc hardcode localized name không?**
-14. **Có dùng `Locale.setDefault(...)` trong test không?** Nếu có, xem có thể bỏ không.
-15. **Nếu không bỏ được global state, đã lưu và khôi phục ba giá trị base/FORMAT/DISPLAY chưa?**
-16. **Test có chạy song song không?** Có cần resource lock hoặc process riêng?
-17. **Có formatter mutable dùng chung không?**
-18. **Có test matrix `en-US`, `de-DE`, `tr-TR` cho các giả định quan trọng không?**
-19. **Có phụ thuộc startup system properties và provider không?** Kiểm cấu hình CI.
-20. **Nếu thấy fail trên máy khác, đã xác định nguồn phụ thuộc là Locale/ZoneId/Clock/Charset/CLDR chưa?**
+1. **What is the test's goal?** Environment-independent logic or real Locale-based presentation?
+2. **Are there `String.format`/`printf` calls without a Locale argument?**
+3. **Are there `NumberFormat.getInstance()` or `DateFormat.getDateInstance()` calls without a Locale?**
+4. **Are there `DateTimeFormatter.ofPattern(...)` calls missing a Locale when patterns contain month/day names?**
+5. **Are there no-arg `toLowerCase()`/`toUpperCase()` calls on protocol keys?**
+6. **Are `Locale.Category.FORMAT` and `DISPLAY` distinguished?**
+7. **Is the Locale passed from validated input rather than silently read from the environment?**
+8. **Does the test assert literal output or semantic behavior?** Literals depending on CLDR need an explicit contract.
+9. **When parsing numbers, is full input consumption verified?**
+10. **Is `BigDecimal` used when decimal exactness is required?**
+11. **Are default time zones or uncontrolled `now()` calls used?**
+12. **Is the default charset relied upon when reading fixtures?**
+13. **Are currency symbols used as IDs or localized names hardcoded?**
+14. **Is `Locale.setDefault(...)` used in the test?** If so, check whether it can be eliminated.
+15. **If global state cannot be eliminated, are all three defaults (base/FORMAT/DISPLAY) saved and restored?**
+16. **Do tests run in parallel?** Is a resource lock or separate process needed?
+17. **Are mutable formatters shared?**
+18. **Does the test matrix include `en-US`, `de-DE`, and `tr-TR` for critical assumptions?**
+19. **Are startup system properties and providers involved?** Check CI configuration.
+20. **When a failure occurs on another machine, have you identified whether the dependency is `Locale`, `ZoneId`, `Clock`, `Charset`, or `CLDR`?**
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-check questions
 
-**Câu 1.** Vì sao `String.format("%,.2f", 1234.5)` có thể trả text khác trên hai máy?
+**Question 1.** Why can `String.format("%,.2f", 1234.5)` return different text on two machines?
 
-**Câu 2.** Cách viết nào khiến kết quả số theo quy tắc Mỹ không phụ thuộc default Locale?
+**Question 2.** Which way of writing it makes US-style number formatting independent of the default Locale?
 
-**Câu 3.** Với một khóa kỹ thuật `"TITLE"`, tại sao không dùng `toLowerCase()` không đối số?
+**Question 3.** For a technical key `"TITLE"`, why avoid no-arg `toLowerCase()`?
 
-**Câu 4.** Khi nào `Locale.ROOT` phù hợp, và khi nào không?
+**Question 4.** When is `Locale.ROOT` appropriate, and when is it not?
 
-**Câu 5.** `Locale.Category.FORMAT` khác `DISPLAY` như thế nào?
+**Question 5.** How does `Locale.Category.FORMAT` differ from `DISPLAY`?
 
-**Câu 6.** `Locale.setDefault(Locale.GERMANY)` có thay đổi chỉ FORMAT không?
+**Question 6.** Does `Locale.setDefault(Locale.GERMANY)` change only `FORMAT`?
 
-**Câu 7.** Test muốn phục hồi trạng thái Locale sau khi thay đổi category, cần lưu những gì?
+**Question 7.** If a test must restore Locale state after changing categories, what must it save?
 
-**Câu 8.** Vì sao `try/finally` không đủ để chống race giữa các test chạy song song?
+**Question 8.** Why is `try/finally` insufficient to prevent races among parallel tests?
 
-**Câu 9.** Có thể dùng `@ResourceLock(Resources.LOCALE)` để phối hợp test nào?
+**Question 9.** Which tests can coordinate via `@ResourceLock(Resources.LOCALE)`?
 
-**Câu 10.** Vì sao thay `System.setProperty("user.language","de")` sau JVM startup không phải cách đáng tin để đổi default locale?
+**Question 10.** Why is calling `System.setProperty("user.language","de")` after JVM startup not a reliable way to change the default locale?
 
-**Câu 11.** Nếu test format ngày với `Locale.US` vẫn flake lúc giao ngày, còn nguồn biến thiên nào?
+**Question 11.** If a date-formatting test using `Locale.US` still flakes around midnight, what sources of variation remain?
 
-**Câu 12.** Nếu test đọc file tiếng Việt khác nhau trên máy, nên kiểm tra gì ngoài Locale?
+**Question 12.** If a test reads a Vietnamese file differently across machines, what should you check besides Locale?
 
-**Câu 13.** Vì sao không nên hardcode mọi dấu cách/ký hiệu tiền tệ khi nâng JDK hoặc đổi provider?
+**Question 13.** Why should you avoid hardcoding every space/currency symbol across JDK upgrades or provider changes?
 
-**Câu 14.** `NumberFormat.parse(...)` trả Number có nghĩa toàn bộ chuỗi số đã hợp lệ không?
+**Question 14.** If `NumberFormat.parse(...)` returns a `Number`, does that mean the entire input string was valid?
 
-**Câu 15.** Nên kiểm thử cùng hàm theo Đức và Mỹ bằng cách đổi global Locale hay truyền đối số Locale?
+**Question 15.** Should you test the same function in German and US conventions by mutating the global Locale or by passing Locale arguments?
 
-**Câu 16.** Tại sao JDK `Locale` và Java `Charset` là hai phụ thuộc khác nhau?
+**Question 16.** Why are Java `Locale` and Java `Charset` two distinct dependencies?
 
-**Câu 17.** Cách nào tốt hơn để test default Locale lúc **khởi động JVM**?
+**Question 17.** What is a better way to test default Locale behavior at **JVM startup**?
 
-**Câu 18.** Vì sao chỉ chuyển production code sang `Locale.ROOT` ở tất cả nơi không phải giải pháp quốc tế hóa tốt?
+**Question 18.** Why is switching production code to `Locale.ROOT` everywhere not a good internationalization strategy?
 
-**Đáp án:**
+**Answers:**
 
-1. Vì overload không Locale dùng default `FORMAT`, có thể khác giữa máy.
+1. Because the locale-less overload uses the default `FORMAT` locale, which can differ across machines.
 2. `String.format(Locale.US, "%,.2f", 1234.5)`.
-3. Locale Thổ Nhĩ Kỳ có quy tắc I/i khác, làm hỏng key kỹ thuật.
-4. Phù hợp cho xử lý độc lập ngôn ngữ như protocol keys; không thay Locale thật khi cần hiển thị cho người dùng.
-5. FORMAT dùng cho số/ngày/tiền tệ; DISPLAY dùng cho tên giao diện/locale.
-6. Không, overload không category đặt cả base và defaults của các category.
-7. `Locale.getDefault()`, `getDefault(FORMAT)` và `getDefault(DISPLAY)`; khôi phục base trước rồi hai category.
-8. Vì các thread/test khác vẫn có thể nhìn thấy hoặc thay đổi state chung trong khoảng thời gian test đang chạy.
-9. Những test JUnit Jupiter cần truy cập/đổi default Locale chia sẻ và hợp tác với resource lock.
-10. Default Locale đã được khởi tạo từ startup properties; thay property sau đó không tự cập nhật Locale object.
-11. Clock/thời điểm hiện tại và ZoneId/múi giờ, cần kiểm soát riêng.
-12. Charset giải mã byte của fixture, ví dụ UTF-8.
-13. Dữ liệu CLDR/provider có thể đổi một số chi tiết localized; assert theo hợp đồng.
-14. Không; có thể chỉ parse tiền tố. Kiểm `ParsePosition` và validation.
-15. Truyền Locale tường minh; không cần tranh chấp global state.
-16. Locale điều khiển quy tắc văn hóa, Charset điều khiển byte↔ký tự.
-17. Chạy test trong JVM process riêng với `-Duser.language`/`-Duser.country` và cấu hình category nếu cần.
-18. `Locale.ROOT` không diễn đạt nhu cầu ngôn ngữ/vùng của người dùng; dùng Locale thực cho UI.
+3. Turkish locale has different `I`/`i` rules, corrupting technical keys.
+4. Appropriate for language-independent processing such as protocol keys; does not replace real user Locales for UI display.
+5. `FORMAT` is for numbers/dates/currencies; `DISPLAY` is for UI/locale display names.
+6. No, the category-less overload sets both base and category defaults.
+7. `Locale.getDefault()`, `getDefault(FORMAT)`, and `getDefault(DISPLAY)`; restore base first, then both categories.
+8. Because other threads/tests can still observe or mutate shared state while the test is running.
+9. JUnit Jupiter tests that read/mutate the shared default Locale and cooperate via the resource lock.
+10. The default Locale was already initialized from startup properties; mutating properties afterward does not update the `Locale` object.
+11. Current `Clock`/time and `ZoneId`/time zone, which must be controlled separately.
+12. The charset used to decode fixture bytes, e.g., UTF-8.
+13. CLDR/provider data can alter minor localized details; assert per contract.
+14. No; it may have parsed only a prefix. Check `ParsePosition` and validate.
+15. Pass Locale explicitly; there is no need to contend over global state.
+16. Locale governs cultural formatting rules; Charset governs byte↔character encoding.
+17. Run the test in a separate JVM process with `-Duser.language`/`-Duser.country` and category flags if needed.
+18. `Locale.ROOT` does not reflect a user's language/regional needs; use real Locales for UIs.
 
-## 21. Tổng kết và tài liệu chính thức còn áp dụng
+## 21. Summary and valid official documentation
 
-- **Mục tiêu cốt lõi:** kiểm thử phải quyết định kết quả từ input và Locale **tường minh**, không phụ thuộc cấu hình mặc định của OS/JVM.
-- `Locale.getDefault()` có giá trị cơ sở và hai category `FORMAT`, `DISPLAY`. Các API không nhận Locale có thể dùng một trong những mặc định này.
-- Với **mã kỹ thuật**, `toLowerCase(Locale.ROOT)` và `toUpperCase(Locale.ROOT)` giúp tránh lỗi chữ I kiểu Thổ Nhĩ Kỳ.
-- Với **giao diện người dùng**, truyền Locale có ý nghĩa như `Locale.US` hoặc `Locale.GERMANY` vào formatter.
-- Với **date/time**, truyền Locale và kiểm soát độc lập `Clock`, `ZoneId` khi test có thời điểm.
-- Với **fixture I/O**, truyền charset xác định, thường `StandardCharsets.UTF_8`.
-- Hạn chế thay `Locale.setDefault` trong unit tests; nếu bắt buộc, cô lập, dùng `try/finally`, khôi phục base + category và tránh chạy song song.
-- Với **CLDR/provider**, Locale tường minh giúp độc lập default nhưng không tự bảo đảm mọi text localized bất biến qua mọi phiên bản runtime.
-- Các API và nguyên tắc này vẫn còn hiệu lực trên Java 17/21/26; không dùng giải pháp đã lỗi thời.
+- **Core goal:** tests must determine outcomes from inputs and **explicit Locales**, never depending on OS/JVM default configurations.
+- `Locale.getDefault()` has a base value plus two categories, `FORMAT` and `DISPLAY`. APIs that take no Locale may consult one of those defaults.
+- For **technical identifiers**, `toLowerCase(Locale.ROOT)` and `toUpperCase(Locale.ROOT)` prevent Turkish-I bugs.
+- For **user interfaces**, pass meaningful Locales such as `Locale.US` or `Locale.GERMANY` into formatters.
+- For **date/time**, pass Locale and independently control `Clock` and `ZoneId` when tests involve instants.
+- For **fixture I/O**, specify a deterministic charset, typically `StandardCharsets.UTF_8`.
+- Minimize mutating `Locale.setDefault` in unit tests; if unavoidable, isolate, use `try/finally`, restore base + categories, and avoid parallel execution.
+- With **CLDR/providers**, an explicit Locale achieves independence from the default Locale, yet does not guarantee all localized text stays frozen across runtime versions.
+- These APIs and principles remain valid on Java 17/21/26; avoid deprecated workarounds.
 
-Nguồn chính thức:
+Official sources:
 
-1. [Java SE 26 — `java.util.Locale`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): default Locale, category-specific defaults, cách thay đổi/khôi phục và cách JVM khởi tạo.
-2. [Java SE 26 — `Locale.Category`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.Category.html): ý nghĩa `FORMAT` và `DISPLAY`.
-3. [Java SE 26 — `String.toLowerCase(Locale)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#toLowerCase(java.util.Locale)): quy tắc chuyển chữ, Turkish I và khuyến nghị `Locale.ROOT` cho identifier.
-4. [Java SE 26 — `NumberFormat`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html): định dạng/phân tích số theo locale, mutable formatters và xử lý đồng thời.
-5. [Java SE 26 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html): `ofPattern(..., Locale)`, `withLocale` và các formatter ISO.
-6. [Java SE 26 — `DecimalFormat`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormat.html): format/parse decimal theo ký hiệu locale.
-7. [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): giải thích charset mặc định của Java hiện đại (phân biệt với Locale).
-8. [JUnit Jupiter — Parallel Execution, ResourceLock](https://docs.junit.org/current/user-guide/#writing-tests-parallel-execution-synchronization): cơ chế khóa tài nguyên `LOCALE` khi test dùng chung JVM global state.
+1. [Java SE 26 — `java.util.Locale`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html): default Locale, category-specific defaults, how to change/restore them, and how the JVM initializes them.
+2. [Java SE 26 — `Locale.Category`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.Category.html): meaning of `FORMAT` and `DISPLAY`.
+3. [Java SE 26 — `String.toLowerCase(Locale)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#toLowerCase(java.util.Locale)): case conversion rules, Turkish I, and `Locale.ROOT` guidance for identifiers.
+4. [Java SE 26 — `NumberFormat`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html): locale-based number formatting/parsing, mutable formatters, and concurrency.
+5. [Java SE 26 — `DateTimeFormatter`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html): `ofPattern(..., Locale)`, `withLocale`, and ISO formatters.
+6. [Java SE 26 — `DecimalFormat`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/DecimalFormat.html): formatting/parsing decimals with locale symbols.
+7. [OpenJDK JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): explains modern Java's default charset (distinct from Locale).
+8. [JUnit Jupiter — Parallel Execution, ResourceLock](https://docs.junit.org/current/user-guide/#writing-tests-parallel-execution-synchronization): locking mechanism for `LOCALE` when tests share JVM global state.

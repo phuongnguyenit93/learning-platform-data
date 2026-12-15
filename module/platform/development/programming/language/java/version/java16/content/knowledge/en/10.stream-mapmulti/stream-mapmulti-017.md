@@ -1,12 +1,12 @@
-# Giới hạn vòng đời consumer và cấm giữ lại để phát bất đồng bộ
+# Consumer Lifecycle Limits and Prohibition Against Retaining for Asynchronous Emission
 
-Trong `Stream.mapMulti`, mapper nhận một phần tử nguồn và một `Consumer` để phát không, một hoặc nhiều phần tử đầu ra. Consumer này chỉ hợp lệ trong thời gian mapper hiện tại đang được thực thi. Mapper phải gọi `accept` đồng bộ trước khi kết thúc; không được giữ Consumer để gọi sau, chuyển nó sang thread khác hoặc đăng ký làm callback bất đồng bộ.
+In `Stream.mapMulti`, the mapper receives a source element and a `Consumer` to emit zero, one, or many output elements. This Consumer is valid only for the duration of the current mapper execution. The mapper must call `accept` synchronously before returning; it must not retain the Consumer to call later, pass it to another thread, or register it as an asynchronous callback.
 
-Quy tắc này cũng áp dụng cho các biến thể primitive: `mapMultiToInt` dùng `IntConsumer`, `mapMultiToLong` dùng `LongConsumer`, `mapMultiToDouble` dùng `DoubleConsumer`; các primitive Stream có mapper chuyên biệt như `IntMapMultiConsumer`, `LongMapMultiConsumer` và `DoubleMapMultiConsumer`. Consumer là kênh phát dữ liệu thuộc lần gọi mapper hiện tại, không phải một publisher hay callback có thể tái sử dụng.
+This rule also applies to the primitive variants: `mapMultiToInt` uses `IntConsumer`, `mapMultiToLong` uses `LongConsumer`, and `mapMultiToDouble` uses `DoubleConsumer`; primitive Streams have specialized mappers such as `IntMapMultiConsumer`, `LongMapMultiConsumer`, and `DoubleMapMultiConsumer`. The Consumer is a data-emitting channel belonging to the current mapper invocation, not a reusable publisher or callback.
 
-## 1. Consumer downstream thuộc về một lần gọi mapper
+## 1. The Downstream Consumer Belongs to a Single Mapper Invocation
 
-Chữ ký tổng quát của `Stream<T>.mapMulti`:
+The general signature of `Stream<T>.mapMulti`:
 
 ```java
 <R> Stream<R> mapMulti(
@@ -14,12 +14,12 @@ Chữ ký tổng quát của `Stream<T>.mapMulti`:
 )
 ```
 
-Với mỗi phần tử nguồn, Stream gọi mapper và truyền vào:
+For each source element, the Stream calls the mapper and passes:
 
-1. Phần tử nguồn hiện tại kiểu `T`.
-2. Consumer downstream nhận phần tử đầu ra kiểu `R`.
+1. The current source element of type `T`.
+2. The downstream Consumer accepting output elements of type `R`.
 
-Mapper có thể gọi `accept` không lần nào, một lần hoặc nhiều lần. Các lần gọi này phải diễn ra trong chính lần thực thi mapper đó:
+The mapper can call `accept` zero times, once, or multiple times. Those calls must happen within that very mapper execution:
 
 ```java
 List<String> labels = products.stream()
@@ -30,30 +30,30 @@ List<String> labels = products.stream()
     .toList();
 ```
 
-Khi mapper xử lý một sản phẩm, nó phát tên và SKU label ngay trong callback. Sau khi lambda trả về, Stream có thể tiếp tục xử lý pipeline, kết thúc một phần công việc hoặc chuyển sang phần tử nguồn khác. Consumer đã nhận không còn được phép sử dụng.
+When the mapper processes a product, it emits the name and SKU label immediately inside the callback. After the lambda returns, the Stream can continue processing the pipeline, finish part of the work, or move on to another source element. The received Consumer is no longer permitted to be used.
 
-Hãy xem Consumer như một tham số callback tạm thời. Nó được Stream cung cấp để mapper chuyển kết quả vào phần tiếp theo của pipeline trong lúc mapper đang chạy.
+Think of the Consumer as a temporary callback parameter. It is provided by the Stream so the mapper can send results into the next part of the pipeline while the mapper is running.
 
-## 2. Vì sao không được giữ Consumer sau khi mapper kết thúc?
+## 2. Why Must You Not Retain the Consumer After the Mapper Finishes?
 
-Stream API quy định Consumer chỉ có hiệu lực trong thời gian thực thi mapper. Nếu mapper giữ lại Consumer và gọi nó sau khi mapper đã trả về, hành vi là không xác định.
+The Stream API specifies that the Consumer is valid only during the execution of the mapper. If the mapper retains the Consumer and calls it after the mapper has returned, the behavior is undefined.
 
-Điều này có nghĩa chương trình không thể dựa vào bất kỳ kết quả cụ thể nào. Có thể một thử nghiệm nhỏ tình cờ chạy được, nhưng chương trình không còn tuân theo hợp đồng API và có thể hỏng khi đổi JDK, đổi cách triển khai pipeline hoặc chuyển sang parallel Stream.
+This means the program cannot rely on any particular outcome. A small test might happen to run by chance, but the program no longer obeys the API contract and may break when changing JDKs, changing pipeline implementations, or switching to a parallel Stream.
 
-Không giữ Consumer trong:
+Do not store the Consumer in:
 
-- Field của object hoặc biến static.
-- Collection, queue hoặc cache để phát sau.
-- Một đối tượng được trả về từ mapper.
-- `CompletableFuture`, callback, listener hoặc continuation chạy sau.
-- Tác vụ gửi qua `Executor`, thread hoặc scheduler.
-- Một tác vụ được lưu lại để chạy sau khi terminal operation kết thúc.
+- An object field or static variable.
+- A collection, queue, or cache for later emission.
+- An object returned from the mapper.
+- A `CompletableFuture`, callback, listener, or continuation running later.
+- A task submitted via an `Executor`, thread, or scheduler.
+- A task saved to run after the terminal operation finishes.
 
-Không gọi Consumer sau khi callback kết thúc, kể cả khi biến tham chiếu vẫn còn tồn tại và chương trình vẫn biên dịch.
+Do not call the Consumer after the callback finishes, even if the reference variable still exists and the program compiles.
 
-## 3. Cách đúng: phát kết quả đồng bộ ngay trong mapper
+## 3. Correct Approach: Emit Results Synchronously Inside the Mapper
 
-Ví dụ, một tài liệu có nhiều từ. Mapper duyệt danh sách từ và phát từng từ hợp lệ trước khi trả về:
+For example, a document has multiple words. The mapper iterates over the word list and emits each valid word before returning:
 
 ```java
 import java.util.List;
@@ -76,13 +76,13 @@ List<String> allWords = documents.stream()
     .toList();
 ```
 
-Vòng lặp chạy đồng bộ trong mapper. Mỗi từ được phát ngay khi được duyệt. Khi lambda kết thúc, không còn lời gọi nào giữ lại để phát về sau.
+The loop runs synchronously inside the mapper. Each word is emitted as soon as it is visited. Once the lambda finishes, no calls are deferred to emit later.
 
-Đây là cách sử dụng phù hợp: mapper tạo kết quả và gửi chúng vào Consumer trong cùng một lần gọi.
+This is the proper usage: the mapper generates results and sends them into the Consumer within the same invocation.
 
-## 4. Tách helper method vẫn hợp lệ nếu helper dùng Consumer đồng bộ
+## 4. Extracting a Helper Method Is Still Valid If the Helper Uses the Consumer Synchronously
 
-Có thể tách logic phát dữ liệu thành phương thức riêng để mapper ngắn gọn hơn. Điều kiện là helper phải sử dụng Consumer ngay trong lời gọi và không lưu nó để sử dụng sau.
+You can extract data-emitting logic into a separate method to keep the mapper concise. The condition is that the helper must use the Consumer immediately during the call and must not store it for later use.
 
 ```java
 import java.util.List;
@@ -110,13 +110,13 @@ class DocumentMapper {
 }
 ```
 
-`DocumentMapper.emitWords` chỉ sử dụng Consumer trong lúc phương thức đang chạy. Khi helper trả về, mapper cũng kết thúc và Consumer không được giữ lại.
+`DocumentMapper.emitWords` uses the Consumer only while the method is executing. When the helper returns, the mapper also finishes and the Consumer is not retained.
 
-Việc truyền Consumer qua một hoặc nhiều helper method đồng bộ không tự nó là vấn đề. Điều cần tránh là để Consumer thoát khỏi phạm vi thực thi của mapper, chẳng hạn gán vào field, đưa vào queue hoặc chuyển sang callback sẽ chạy sau.
+Passing the Consumer through one or more synchronous helper methods is not a problem in itself. What must be avoided is letting the Consumer escape the mapper's execution scope, such as assigning it to a field, putting it in a queue, or passing it to a callback that runs later.
 
-## 5. Cách sai: lưu Consumer vào collection để phát sau
+## 5. Wrong Approach: Saving the Consumer in a Collection to Emit Later
 
-Đoạn mã dưới đây có thể biên dịch nhưng vi phạm hợp đồng của `mapMulti`:
+The code below may compile, yet it violates `mapMulti`'s contract:
 
 ```java
 import java.util.ArrayList;
@@ -138,19 +138,19 @@ documents.stream()
     })
     .toList();
 
-// Không hợp lệ: các Consumer đã được giữ lại sau khi mapper kết thúc.
+// Invalid: the Consumers were retained after the mapper finished.
 savedConsumers.forEach(emit -> emit.accept("late value"));
 ```
 
-`savedConsumers` giữ các Consumer sau khi mapper trả về. Lệnh gọi `accept` ở cuối xảy ra ngoài thời gian hiệu lực của các Consumer đó, vì vậy hành vi không xác định.
+`savedConsumers` retains the Consumers after the mapper returns. The `accept` calls at the end happen outside the validity window of those Consumers, so the behavior is undefined.
 
-Không sửa vấn đề bằng cách giữ collection sống lâu hơn, đồng bộ hóa nó hoặc bảo đảm terminal operation đã kết thúc. Consumer vẫn không còn hiệu lực sau mapper invocation.
+This issue cannot be fixed by keeping the collection alive longer, synchronizing it, or ensuring the terminal operation has finished. The Consumer is still no longer valid after the mapper invocation.
 
-## 6. Cách sai: gửi Consumer vào Executor
+## 6. Wrong Approach: Sending the Consumer to an Executor
 
-Không đưa Consumer vào tác vụ chạy nền:
+Do not pass the Consumer into a background task:
 
-Tiếp tục dùng `Document` và danh sách `documents` đã khai báo ở mục 5. Executor trong ví dụ được lấy từ common pool:
+Continuing with `Document` and the `documents` list declared in section 5. The Executor in the example is taken from the common pool:
 
 ```java
 import java.util.concurrent.Executor;
@@ -167,17 +167,17 @@ documents.stream()
     .toList();
 ```
 
-Tác vụ được Executor lên lịch có thể chạy sau khi lambda đã trả về. Khi đó nó gọi Consumer ngoài thời gian hợp lệ.
+The task scheduled by the Executor can run after the lambda has already returned. At that point, it calls the Consumer outside its valid lifetime.
 
-Ngay cả khi tác vụ thường chạy rất nhanh và có vẻ hoàn tất trước khi mapper trả về, cách viết này vẫn dựa vào lịch chạy của thread khác và không bảo đảm Consumer được gọi đúng trong phạm vi mapper. Cũng không gọi cùng một Consumer đồng thời từ nhiều thread.
+Even if the task usually runs very fast and appears to finish before the mapper returns, this approach still relies on another thread's scheduling and does not guarantee the Consumer is called properly within the mapper's scope. Also, do not call the same Consumer concurrently from multiple threads.
 
-`mapMulti` không biến một callback đồng bộ thành cơ chế phát dữ liệu bất đồng bộ. Việc gọi `accept` phải nằm trong lần gọi mapper; Executor không thể kéo dài vòng đời Consumer.
+`mapMulti` does not turn a synchronous callback into an asynchronous data-emission mechanism. Calls to `accept` must stay within the mapper invocation; an Executor cannot extend the Consumer's lifecycle.
 
-## 7. Cách sai: capture Consumer trong CompletableFuture hoặc callback
+## 7. Wrong Approach: Capturing the Consumer in a CompletableFuture or Callback
 
-Các continuation của `CompletableFuture` có thể chạy sau khi mapper kết thúc. Vì vậy không capture Consumer trong chúng:
+Continuations of `CompletableFuture` can execute after the mapper finishes. Therefore, do not capture the Consumer inside them:
 
-Ví dụ cũng dùng `documents` từ mục 5:
+The example also uses `documents` from section 5:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -191,23 +191,23 @@ documents.stream()
     .toList();
 ```
 
-`thenAccept(emit)` lưu Consumer làm hành động hoàn tất. Khi future hoàn thành, callback có thể được gọi sau khi mapper đã trả về. Đây là việc sử dụng Consumer ngoài thời gian hiệu lực.
+`thenAccept(emit)` stores the Consumer as a completion action. When the future completes, the callback may be invoked after the mapper has already returned. This uses the Consumer outside its valid lifetime.
 
-Quy tắc tương tự áp dụng cho:
+The same rule applies to:
 
-- `thenApply` hoặc `thenAccept`.
-- `whenComplete` và `handle`.
-- Listener đăng ký vào event source.
-- Callback của timer hoặc scheduler.
-- Reactive subscription và callback của thư viện I/O.
+- `thenApply` or `thenAccept`.
+- `whenComplete` and `handle`.
+- Listeners registered on an event source.
+- Timer or scheduler callbacks.
+- Reactive subscriptions and I/O library callbacks.
 
-Không truyền Consumer downstream của `mapMulti` cho bất kỳ cơ chế nào có thể gọi nó sau callback hiện tại.
+Do not pass `mapMulti`'s downstream Consumer to any mechanism that may invoke it after the current callback.
 
-## 8. Nếu cần xử lý bất đồng bộ, hãy hoàn thành tác vụ trước rồi phát kết quả
+## 8. If Asynchronous Processing Is Needed, Complete Tasks First and Emit Results Afterward
 
-Khi công việc cần thực hiện bất đồng bộ, hãy để mỗi tác vụ trả về dữ liệu của chính nó. Sau đó kết hợp kết quả bằng `CompletableFuture`. Consumer của `mapMulti` không tham gia vào các tác vụ nền.
+When work must be performed asynchronously, let each task return its own data. Then combine the results using `CompletableFuture`. The `mapMulti` Consumer does not participate in background tasks.
 
-Ví dụ, mỗi tài liệu được phân tích bất đồng bộ thành danh sách từ. Sau khi các future hoàn tất, kết quả được làm phẳng thành một danh sách:
+For example, each document is asynchronously tokenized into a list of words. Once the futures complete, the results are flattened into a list:
 
 ```java
 import java.util.List;
@@ -248,11 +248,11 @@ class AsyncTokenizer {
 }
 ```
 
-Mỗi future sở hữu kết quả riêng là `List<String>`. `allOf` đợi các tác vụ hoàn tất; sau đó pipeline lấy kết quả đã hoàn thành và làm phẳng chúng.
+Each future owns its own `List<String>` result. `allOf` waits for the tasks to finish; then the pipeline gathers the completed results and flattens them.
 
-Không có Consumer downstream nào bị giữ lại. Nếu cần sử dụng `mapMulti` ở bước sau, hãy gọi nó trên danh sách kết quả đã sẵn sàng và phát đồng bộ trong mapper:
+No downstream Consumer is retained. If `mapMulti` is needed in a later step, call it on the list of ready results and emit synchronously inside the mapper:
 
-Tiếp tục dùng record `Document` và lớp `AsyncTokenizer` đã khai báo ở trên. Khởi tạo nguồn và Executor, chờ kết quả bất đồng bộ rồi mới dùng Stream:
+Continuing with the `Document` record and `AsyncTokenizer` class declared above. Initialize the source and Executor, wait for the asynchronous results, and only then use the Stream:
 
 ```java
 import java.util.List;
@@ -277,11 +277,11 @@ List<String> uniqueWords = completedWords.stream()
     .toList();
 ```
 
-Trong ví dụ này, `completedWords` là dữ liệu đã có sẵn sau khi các tác vụ bất đồng bộ hoàn tất. `mapMulti` chỉ thực hiện biến đổi đồng bộ trên dữ liệu đó.
+In this example, `completedWords` is data already available after the asynchronous tasks finish. `mapMulti` only performs synchronous transformation on that data.
 
-## 9. Nếu chỉ cần chạy xử lý bất đồng bộ trên từng phần tử, trả về future thay vì giữ Consumer
+## 9. If You Only Need to Launch Asynchronous Work Per Element, Return Futures Instead of Retaining the Consumer
 
-Một thiết kế khác là để Stream tạo ra các future. Mỗi phần tử nguồn tạo một future; pipeline sau đó có thể kết hợp chúng:
+Another design is having the Stream produce futures. Each source element produces a future; the pipeline can later combine them:
 
 ```java
 import java.util.List;
@@ -305,9 +305,9 @@ List<CompletableFuture<String>> titleTasks = documents.stream()
     .toList();
 ```
 
-Ở đây, `map` trả về một `CompletableFuture<String>` cho mỗi tài liệu. Future là kết quả thực sự của phép biến đổi và có vòng đời riêng; không có Consumer của `mapMulti` được giữ lại.
+Here, `map` returns a `CompletableFuture<String>` for each document. The future is the actual result of the transformation and has its own lifecycle; no `mapMulti` Consumer is retained.
 
-Khi một phần tử cần tạo nhiều tác vụ, có thể tạo danh sách future cho phần tử đó rồi làm phẳng danh sách bằng `flatMap`:
+When one element needs to spawn multiple tasks, you can create a list of futures for that element and flatten them with `flatMap`:
 
 ```java
 import java.util.List;
@@ -332,13 +332,13 @@ List<CompletableFuture<String>> tasks = documents.stream()
     .toList();
 ```
 
-Cách này biểu diễn rõ rằng dữ liệu được tạo ra là các tác vụ bất đồng bộ. Hãy kết hợp hoặc chờ future ở một bước riêng theo yêu cầu của ứng dụng.
+This clearly expresses that the produced data consists of asynchronous tasks. Combine or await the futures in a separate step according to the application's requirements.
 
-## 10. mapMulti và parallel Stream không đồng nghĩa với phát bất đồng bộ
+## 10. mapMulti and Parallel Streams Do Not Mean Asynchronous Emission
 
-`parallelStream()` cho phép Stream framework xử lý các phần tử nguồn song song. Đây là cơ chế thực thi do Stream quản lý, không phải quyền giữ Consumer và gọi nó sau mapper.
+`parallelStream()` allows the Stream framework to process source elements in parallel. This is an execution mechanism managed by the Stream, not permission to retain the Consumer and call it after the mapper.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```java
 import java.util.List;
@@ -352,17 +352,17 @@ List<Integer> expanded = List.of(1, 2, 3)
     .toList();
 ```
 
-Mỗi mapper gọi Consumer đồng bộ trong chính lần thực thi của nó. Framework có thể chạy các mapper của những phần tử nguồn khác nhau trên các thread khác nhau, nhưng mapper không tự chuyển Consumer của nó sang một tác vụ chạy sau.
+Each mapper calls the Consumer synchronously within its own execution. The framework may run mappers for different source elements on different threads, but a mapper does not hand off its Consumer to a task that runs later.
 
-Với nguồn có encounter order, các thao tác kết quả có thứ tự như `toList()` bảo toàn encounter order. Không dựa vào thứ tự thread bắt đầu hoặc kết thúc để thực hiện tác dụng phụ.
+With an encounter-ordered source, ordered result operations such as `toList()` preserve encounter order. Do not rely on the order in which threads start or finish to perform side effects.
 
-Không chia sẻ một Consumer nhận từ mapper cho nhiều thread và không tạo các tác vụ nền cùng gọi Consumer đó. Nếu cần song song hóa công việc, hãy để mỗi tác vụ trả về kết quả độc lập rồi kết hợp chúng qua Stream hoặc CompletableFuture.
+Do not share a Consumer received from a mapper across multiple threads, and do not spawn background tasks that invoke that Consumer. If work needs to be parallelized, let each task return an independent result and combine them via Stream or CompletableFuture.
 
-## 11. Short-circuit có thể làm pipeline ngừng tiêu thụ sớm
+## 11. Short-Circuiting Can Cause the Pipeline to Stop Consuming Early
 
-Các terminal operation như `findFirst()`, `findAny()`, `anyMatch()`, `allMatch()` hoặc `noneMatch()` có thể kết thúc mà không cần tiêu thụ toàn bộ nguồn.
+Terminal operations such as `findFirst()`, `findAny()`, `anyMatch()`, `allMatch()`, or `noneMatch()` can finish without consuming the entire source.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -384,17 +384,17 @@ Optional<String> found = groups.stream()
     .findFirst();
 ```
 
-Khi tìm được `target`, pipeline có thể ngừng yêu cầu các phần tử nguồn tiếp theo. Tuy nhiên, không dựa vào `findFirst()` để ngắt vòng lặp bên trong mapper giữa chừng: mapper có thể hoàn tất việc phát các giá trị của phần tử nguồn hiện tại trước khi downstream áp dụng short-circuit. Stream không truyền tín hiệu hủy vào vòng lặp của mapper.
+Once `target` is found, the pipeline can stop requesting further source elements. However, do not rely on `findFirst()` to break out of a loop inside the mapper mid-way: the mapper may finish emitting values for the current source element before downstream applies short-circuiting. The Stream does not pass a cancellation signal into the mapper's loop.
 
-Điều này càng cho thấy Consumer không phải một kênh sự kiện để lưu lại và phát đủ kết quả vào thời điểm khác. Consumer chỉ phục vụ lần mapper hiện tại; pipeline quyết định khi nào tiêu thụ và khi nào dừng.
+This further demonstrates that the Consumer is not an event channel to save and emit full results at another time. The Consumer only serves the current mapper invocation; the pipeline decides when to consume and when to stop.
 
-Không dùng tác dụng phụ trong mapper để bảo đảm mọi phần tử đều được xử lý. Nếu yêu cầu nghiệp vụ là xử lý tất cả phần tử, hãy chọn terminal operation tiêu thụ toàn bộ nguồn và giữ logic xử lý có tác dụng phụ ở một bước phù hợp.
+Do not use side effects inside the mapper to guarantee every element is processed. If business requirements demand processing all elements, choose a terminal operation that consumes the entire source and keep side-effecting logic in an appropriate step.
 
-## 12. Consumer primitive cũng có cùng giới hạn vòng đời
+## 12. Primitive Consumers Have the Same Lifecycle Limits
 
-Các biến thể primitive thay đổi kiểu dữ liệu nhận và phát, nhưng không thay đổi quy tắc vòng đời.
+Primitive variants change the accepted and emitted data types, but they do not change lifecycle rules.
 
-| Phương thức | Mapper | Consumer phát kết quả |
+| Method | Mapper | Emitting Consumer |
 |---|---|---|
 | `Stream<T>.mapMulti` | `BiConsumer<? super T, ? super Consumer<R>>` | `Consumer<R>` |
 | `Stream<T>.mapMultiToInt` | `BiConsumer<? super T, ? super IntConsumer>` | `IntConsumer` |
@@ -404,7 +404,7 @@ Các biến thể primitive thay đổi kiểu dữ liệu nhận và phát, nh�
 | `LongStream.mapMulti` | `LongMapMultiConsumer` | `LongConsumer` |
 | `DoubleStream.mapMulti` | `DoubleMapMultiConsumer` | `DoubleConsumer` |
 
-Ví dụ đúng với primitive Consumer:
+Valid example with a primitive Consumer:
 
 ```java
 import java.util.stream.IntStream;
@@ -418,17 +418,17 @@ int[] digits = IntStream.of(12, 305)
     .toArray();
 ```
 
-`emit` có kiểu `IntConsumer`. Các lời gọi `accept(int)` diễn ra trong vòng lặp của mapper và hoàn tất trước khi mapper trả về.
+`emit` has type `IntConsumer`. Calls to `accept(int)` occur within the mapper's loop and complete before the mapper returns.
 
-Không lưu `IntConsumer`, `LongConsumer` hoặc `DoubleConsumer` để phát từ tác vụ bất đồng bộ. Việc dùng primitive type không kéo dài vòng đời của Consumer.
+Do not store `IntConsumer`, `LongConsumer`, or `DoubleConsumer` to emit from asynchronous tasks. Using a primitive type does not extend the Consumer's lifecycle.
 
-## 13. Đừng nhầm Consumer với kết quả có thể lưu trữ
+## 13. Do Not Confuse the Consumer with Storable Results
 
-Nếu cần lưu dữ liệu để sử dụng sau, hãy lưu chính dữ liệu đã tạo ra, không lưu Consumer do Stream cung cấp.
+If you need to keep data for later use, store the produced data itself, not the Consumer provided by the Stream.
 
-Ví dụ, có thể thu các kết quả vào collection bằng terminal operation:
+For example, results can be collected into a collection using a terminal operation:
 
-Dùng `Document` và `documents` đã khai báo ở mục 3:
+Using `Document` and `documents` declared in section 3:
 
 ```java
 List<String> tokens = documents.stream()
@@ -440,60 +440,59 @@ List<String> tokens = documents.stream()
     .toList();
 ```
 
-Sau khi terminal operation hoàn tất, `tokens` là danh sách kết quả độc lập có thể được lưu, truyền sang thread khác hoặc xử lý sau theo quy tắc đồng bộ của ứng dụng.
+After the terminal operation completes, `tokens` is an independent result list that can be stored, passed to another thread, or processed later according to the application's synchronization rules.
 
-Sự khác biệt:
+The difference:
 
-- **Dữ liệu kết quả** như `String`, `Integer` hoặc record là giá trị do ứng dụng sở hữu.
-- **Consumer downstream** là callback tạm thời do Stream cung cấp để đưa dữ liệu vào pipeline.
-- Có thể lưu dữ liệu kết quả sau khi phát; không giữ Consumer để phát dữ liệu sau.
+- **Result data** such as `String`, `Integer`, or records are values owned by the application.
+- **The downstream Consumer** is a temporary callback provided by the Stream to feed data into the pipeline.
+- You can store result data after emission; do not keep the Consumer to emit data later.
 
-Nếu cần gửi dữ liệu ra queue hoặc event bus, hãy gửi giá trị kết quả trong hoặc sau terminal operation bằng API phù hợp, không gửi Consumer của mapper.
+If data needs to be sent to a queue or event bus, send the resulting values inside or after the terminal operation using the appropriate API, not the mapper's Consumer.
 
-## 14. Những lưu ý khi thiết kế mapper
+## 14. Design Guidelines for Mappers
 
-Một mapper dễ kiểm soát vòng đời Consumer thường có các đặc điểm:
+A mapper with a well-controlled Consumer lifecycle typically has these characteristics:
 
-- Phát kết quả ngay trong thân mapper.
-- Không gán Consumer vào field hoặc collection.
-- Không trả Consumer từ helper method.
-- Helper nhận Consumer chỉ thực hiện phát đồng bộ rồi trả về.
-- Không tạo thread, future hoặc callback để gọi Consumer sau.
-- Không chia sẻ Consumer cho nhiều thread.
-- Không dựa vào mapper được gọi đúng một lần để thực hiện tác dụng phụ.
-- Không dựa vào việc pipeline sẽ tiêu thụ toàn bộ phần tử khi terminal operation có thể short-circuit.
+- Emits results directly inside the mapper body.
+- Does not assign the Consumer to a field or collection.
+- Does not return the Consumer from a helper method.
+- Helpers taking the Consumer only perform synchronous emission and return.
+- Does not create threads, futures, or callbacks to call the Consumer later.
+- Does not share the Consumer across multiple threads.
+- Does not rely on the mapper being called exactly once to perform side effects.
+- Does not rely on the pipeline consuming all elements when the terminal operation can short-circuit.
 
-Nếu logic phát dữ liệu cần một trạng thái hoặc một luồng sự kiện tồn tại lâu dài, hãy mô hình hóa trạng thái hoặc event stream bằng API có vòng đời phù hợp. `mapMulti` chỉ là một thao tác trung gian trong một Stream pipeline hữu hạn.
+If data-emission logic needs long-lived state or an ongoing event stream, model that state or event stream with an API that has an appropriate lifecycle. `mapMulti` is only an intermediate operation within a finite Stream pipeline.
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-**Lưu Consumer vào field hoặc collection.** Consumer không còn hợp lệ sau khi mapper trả về. Hãy lưu dữ liệu đầu ra nếu cần dùng về sau.
+**Storing the Consumer in a field or collection.** The Consumer is no longer valid after the mapper returns. Store output data if you need to use it later.
 
-**Gọi accept trong Executor.** Tác vụ có thể chạy sau mapper invocation hoặc từ thread khác. Hãy để tác vụ trả về dữ liệu riêng và kết hợp kết quả sau.
+**Calling accept inside an Executor.** The task may run after the mapper invocation or from another thread. Have the task return its own data and combine results afterward.
 
-**Capture Consumer trong CompletableFuture.** Continuation có thể được thực thi sau khi mapper kết thúc. Không truyền Consumer vào future, listener hoặc callback.
+**Capturing the Consumer in a CompletableFuture.** The continuation may execute after the mapper ends. Do not pass the Consumer to futures, listeners, or callbacks.
 
-**Nghĩ rằng parallelStream cho phép phát bất đồng bộ.** Parallel Stream do framework quản lý; mapper vẫn phải gọi Consumer trong lần gọi hiện tại.
+**Thinking parallelStream allows asynchronous emission.** Parallel Streams are managed by the framework; the mapper must still call the Consumer within the current invocation.
 
-**Truyền Consumer cho helper rồi helper giữ lại.** Helper đồng bộ có thể dùng Consumer; helper không được lưu hoặc chuyển nó sang callback chạy sau.
+**Passing the Consumer to a helper that retains it.** Synchronous helpers can use the Consumer; a helper must not store it or hand it off to a callback running later.
 
-**Dựa vào findFirst hoặc anyMatch để chạy mọi mapper.** Short-circuit có thể dừng pipeline sớm. Không dùng mapper để bảo đảm tác dụng phụ cho toàn bộ nguồn.
+**Relying on findFirst or anyMatch to run every mapper.** Short-circuiting can stop the pipeline early. Do not use the mapper to guarantee side effects for the entire source.
 
-**Nhầm dữ liệu kết quả với Consumer.** Có thể lưu danh sách giá trị đã thu thập; không lưu callback downstream do Stream cấp.
+**Confusing result data with the Consumer.** You can store collected lists of values; do not store the downstream callback supplied by the Stream.
 
-**Cho rằng mã chạy được nghĩa là hợp lệ.** Việc Consumer vẫn có thể được gọi qua một tham chiếu không chứng minh rằng nó còn hiệu lực theo hợp đồng API.
+**Assuming code that appears to work is valid.** Being able to invoke a Consumer through a saved reference does not prove it is still valid under the API contract.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Consumer được truyền vào mapper chỉ hợp lệ trong thời gian mapper invocation hiện tại.
-- Gọi `accept` đồng bộ không, một hoặc nhiều lần trước khi mapper trả về.
-- Không lưu Consumer vào field, collection, queue hoặc đối tượng trả về.
-- Không chuyển Consumer sang Executor, thread, CompletableFuture, listener hoặc callback bất đồng bộ.
-- Có thể truyền Consumer cho helper method nếu helper dùng nó đồng bộ và không giữ lại.
-- Parallel Stream không làm thay đổi quy tắc vòng đời Consumer.
-- Short-circuit operation có thể ngừng tiêu thụ pipeline sớm; không giả định mọi mapper đều chạy.
-- Nếu cần bất đồng bộ, hãy để tác vụ trả về dữ liệu hoặc future riêng rồi kết hợp kết quả; không phát qua Consumer của mapper sau callback.
-- Quy tắc tương tự áp dụng cho `Consumer` generic và các primitive Consumer như `IntConsumer`, `LongConsumer`, `DoubleConsumer`.
+- The Consumer passed to the mapper is valid only during the current mapper invocation.
+- Call `accept` synchronously zero, one, or many times before the mapper returns.
+- Do not store the Consumer in fields, collections, queues, or returned objects.
+- Do not pass the Consumer to an Executor, thread, CompletableFuture, listener, or asynchronous callback.
+- You can pass the Consumer to a helper method if the helper uses it synchronously and does not retain it.
+- Parallel Streams do not change Consumer lifecycle rules.
+- Short-circuiting operations can stop consuming the pipeline early; do not assume every mapper runs.
+- If asynchronous work is needed, have tasks return data or separate futures and combine results; do not emit through a mapper's Consumer after the callback.
+- The same rules apply to the generic `Consumer` and primitive Consumers such as `IntConsumer`, `LongConsumer`, and `DoubleConsumer`.
 
-`mapMulti` là cách phát không, một hoặc nhiều kết quả trong một mapper đồng bộ. Giữ Consumer trong đúng phạm vi callback giúp pipeline tuân thủ hợp đồng Stream, tránh phụ thuộc vào lịch chạy thread và tránh hành vi không xác định khi phát dữ liệu muộn.
-
+`mapMulti` is a way to emit zero, one, or many results inside a synchronous mapper. Keeping the Consumer within its proper callback scope ensures the pipeline obeys the Stream contract, avoids thread-scheduling dependencies, and avoids undefined behavior from late data emission.

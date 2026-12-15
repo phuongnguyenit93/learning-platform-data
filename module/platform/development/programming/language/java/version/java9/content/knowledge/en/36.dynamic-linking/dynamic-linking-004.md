@@ -1,37 +1,37 @@
-# GuardedInvocation cùng điều kiện bảo vệ trong Java Dynalink
+# GuardedInvocation and Guard Conditions in Java Dynalink
 
-## 1. GuardedInvocation là gì?
+## 1. What Is GuardedInvocation?
 
-GuardedInvocation là lớp thuộc package jdk.dynalink.linker trong module jdk.dynalink. Nó biểu diễn một MethodHandle chỉ hợp lệ khi các điều kiện liên kết còn đúng.
+`GuardedInvocation` is a class in the `jdk.dynalink.linker` package of the `jdk.dynalink` module. It represents a `MethodHandle` that is valid only while its linkage conditions remain true.
 
-Một GuardedInvocation gom bốn thành phần:
+A `GuardedInvocation` bundles four components:
 
-1. **Invocation**: MethodHandle thực hiện thao tác đã liên kết.
-2. **Guard**: MethodHandle trả về boolean để kiểm tra invocation có phù hợp với các đối số hiện tại hay không.
-3. **SwitchPoint**: một hoặc nhiều điểm vô hiệu hóa liên kết từ bên ngoài.
-4. **Exception type**: loại exception mà nếu invocation ném ra thì liên kết được xem là không còn hợp lệ.
+1. **Invocation**: the `MethodHandle` that performs the linked operation.
+2. **Guard**: a `MethodHandle` returning `boolean` to check whether the invocation is suitable for the current arguments.
+3. **SwitchPoint**: one or more external linkage invalidation points.
+4. **Exception type**: an exception class such that if the invocation throws it, the linkage is considered no longer valid.
 
-Guard, SwitchPoint và exception type đều có thể không được cung cấp. Nếu không có cả ba, invocation là unconditional: nó không có điều kiện guard hoặc cơ chế invalidation đi kèm.
+The guard, `SwitchPoint`, and exception type can all be omitted. If none of the three are present, the invocation is unconditional: it has no accompanying guard condition or invalidation mechanism.
 
-GuardedInvocation là một đối tượng bất biến. Khi cần thay đổi invocation, guard hoặc switch point, API tạo ra một GuardedInvocation mới.
+`GuardedInvocation` is an immutable object. When the invocation, guard, or switch point needs to change, the API creates a new `GuardedInvocation`.
 
-## 2. Dynalink giải quyết bài toán gì?
+## 2. What Problem Does Dynalink Solve?
 
-Dynalink là thư viện JDK dùng để liên kết động các thao tác cấp cao trên object, chẳng hạn:
+Dynalink is a JDK library for dynamically linking high-level operations on objects, such as:
 
-- Đọc hoặc ghi property.
-- Truy cập phần tử collection.
-- Gọi function hoặc method.
-- Chọn method theo kiểu đối số tại runtime.
-- Thực hiện type conversion theo object model của ngôn ngữ.
+- Reading or writing properties.
+- Accessing collection elements.
+- Calling functions or methods.
+- Selecting methods based on argument types at runtime.
+- Performing type conversions according to a language's object model.
 
-Các thao tác này thường được biểu diễn bằng invokedynamic call site. Kiểu object thực tế có thể thay đổi giữa những lần gọi, vì vậy call site cần được liên kết lại khi target cũ không còn phù hợp.
+These operations are typically represented by `invokedynamic` call sites. Actual object types can change between calls, so call sites must be relinked when the old target is no longer valid.
 
-Dynalink sử dụng java.lang.invoke, MethodHandle và CallSite để quản lý việc liên kết. GuardedInvocation là kết quả mà một linker có thể trả về để mô tả target hiện tại cùng điều kiện mà target đó còn hợp lệ.
+Dynalink uses `java.lang.invoke`, `MethodHandle`, and `CallSite` to manage linking. `GuardedInvocation` is the result a linker can return to describe the current target along with the condition under which that target remains valid.
 
-Module jdk.dynalink được đưa vào JDK từ Java 9 và vẫn có trong các JDK hiện hành. GuardedInvocation là API công khai của module này; không cần Nashorn để sử dụng nó.
+The `jdk.dynalink` module was introduced into the JDK in Java 9 and remains present in current JDKs. `GuardedInvocation` is a public API of this module; Nashorn is not required to use it.
 
-Trong ứng dụng dùng named module, khai báo dependency:
+In an application using named modules, declare the dependency:
 
 ~~~java
 module example.app {
@@ -39,13 +39,13 @@ module example.app {
 }
 ~~~
 
-## 3. Bốn thành phần của một GuardedInvocation
+## 3. The Four Components of a GuardedInvocation
 
 ### Invocation MethodHandle
 
-Invocation là MethodHandle thực hiện thao tác thực tế. Nó không được null.
+The invocation is the `MethodHandle` that performs the actual operation. It must not be `null`.
 
-Ví dụ một handle gọi phương thức đọc property:
+Example of a handle calling a property-reading method:
 
 ~~~java
 MethodHandle invocation = lookup.findStatic(
@@ -55,16 +55,16 @@ MethodHandle invocation = lookup.findStatic(
 );
 ~~~
 
-MethodHandle có kiểu rõ ràng. Kiểu tham số phải phù hợp với kiểu của call site sau khi được linker chuyển đổi.
+A `MethodHandle` is strongly typed. Its parameter types must match the call site's type after adaptation by the linker.
 
 ### Guard MethodHandle
 
-Guard là MethodHandle trả về boolean:
+A guard is a `MethodHandle` returning `boolean`:
 
-- true: invocation phù hợp với các đối số hiện tại.
-- false: invocation không phù hợp; call site cần chạy fallback để xử lý hoặc liên kết lại.
+- `true`: the invocation is suitable for the current arguments.
+- `false`: the invocation is unsuitable; the call site needs to run its fallback to handle or relink.
 
-Ví dụ guard kiểm tra receiver là String:
+Example of a guard checking whether the receiver is a `String`:
 
 ~~~java
 private static boolean isString(Object value) {
@@ -72,13 +72,13 @@ private static boolean isString(Object value) {
 }
 ~~~
 
-Guard phải tương thích với invocation theo quy tắc của MethodHandles.guardWithTest. Guard thường nhận các đối số tương ứng với invocation và trả về boolean.
+The guard must be compatible with the invocation according to the rules of `MethodHandles.guardWithTest`. A guard typically accepts arguments corresponding to the invocation and returns `boolean`.
 
-Guard nên rẻ, ổn định và không có side effect. Nếu guard kiểm tra sai điều kiện, call site có thể gọi nhầm implementation hoặc gặp lỗi kiểu dữ liệu.
+Guards should be cheap, stable, and side-effect free. If a guard checks the wrong condition, the call site may invoke the wrong implementation or encounter type errors.
 
 ### SwitchPoint
 
-SwitchPoint cho phép một thành phần khác vô hiệu hóa liên kết đã tạo trước đó. Nó hữu ích khi metadata, cấu hình hoặc cấu trúc object thay đổi.
+A `SwitchPoint` allows another component to invalidate a previously created linkage. It is useful when metadata, configuration, or object structure changes.
 
 ~~~java
 SwitchPoint switchPoint = new SwitchPoint();
@@ -87,19 +87,19 @@ GuardedInvocation guarded =
     new GuardedInvocation(invocation, guard, switchPoint);
 ~~~
 
-Khi cần vô hiệu hóa:
+When invalidation is needed:
 
 ~~~java
 SwitchPoint.invalidateAll(new SwitchPoint[] { switchPoint });
 ~~~
 
-SwitchPoint chỉ chuyển từ trạng thái còn hiệu lực sang invalidated; không có thao tác kích hoạt lại cùng một SwitchPoint. Khi trạng thái thay đổi lần nữa, tạo SwitchPoint mới cho generation mới.
+A `SwitchPoint` only transitions from valid to invalidated; there is no operation to re-enable the same `SwitchPoint`. When state changes again, create a new `SwitchPoint` for the new generation.
 
-Nếu GuardedInvocation có nhiều SwitchPoint, chỉ cần một SwitchPoint bị invalidated là liên kết không còn hợp lệ.
+If a `GuardedInvocation` has multiple `SwitchPoint`s, invalidating just one `SwitchPoint` renders the linkage invalid.
 
-### Exception type
+### Exception Type
 
-Constructor có thể nhận một loại Throwable. Nếu invocation ném ra exception thuộc loại đã khai báo, liên kết được xem là không còn hợp lệ và fallback được gọi khi handle đã được compose.
+A constructor can accept a `Throwable` class. If the invocation throws an exception of the declared type, the linkage is considered no longer valid and the fallback is invoked when the handle has been composed.
 
 ~~~java
 GuardedInvocation guarded = new GuardedInvocation(
@@ -110,31 +110,31 @@ GuardedInvocation guarded = new GuardedInvocation(
 );
 ~~~
 
-Cách này hữu ích khi một exception hiếm nhưng có ý nghĩa báo rằng giả định liên kết không còn đúng. Không khai báo những exception nghiệp vụ thông thường nếu chúng không có nghĩa là cần relink.
+This is useful when a rare exception meaningfully indicates that a linkage assumption no longer holds. Do not declare ordinary business exceptions if they do not mean relinking is required.
 
-## 4. Tạo GuardedInvocation bằng constructor nào?
+## 4. Which Constructor Creates GuardedInvocation?
 
-Các constructor chính:
+Main constructors:
 
-| Constructor | Mục đích |
+| Constructor | Purpose |
 |---|---|
-| GuardedInvocation(invocation) | Invocation không có guard hoặc invalidation |
-| GuardedInvocation(invocation, guard) | Invocation có điều kiện guard |
-| GuardedInvocation(invocation, switchPoint) | Invocation có thể bị SwitchPoint vô hiệu hóa |
-| GuardedInvocation(invocation, guard, switchPoint) | Kết hợp guard và một SwitchPoint |
-| GuardedInvocation(invocation, guard, switchPoint, exception) | Guard, SwitchPoint và exception invalidation |
-| GuardedInvocation(invocation, guard, switchPoints, exception) | Guard, nhiều SwitchPoint và exception invalidation |
+| `GuardedInvocation(invocation)` | Invocation without guard or invalidation |
+| `GuardedInvocation(invocation, guard)` | Invocation with a guard condition |
+| `GuardedInvocation(invocation, switchPoint)` | Invocation that can be invalidated by a `SwitchPoint` |
+| `GuardedInvocation(invocation, guard, switchPoint)` | Combines a guard and one `SwitchPoint` |
+| `GuardedInvocation(invocation, guard, switchPoint, exception)` | Guard, `SwitchPoint`, and exception invalidation |
+| `GuardedInvocation(invocation, guard, switchPoints, exception)` | Guard, multiple `SwitchPoint`s, and exception invalidation |
 
-Invocation bắt buộc khác null. Guard và SwitchPoint có thể null; exception type cũng là tùy chọn trong các constructor tương ứng.
+`invocation` must be non-null. `guard` and `switchPoint` can be `null`; the exception type is also optional in the corresponding constructors.
 
-Nếu guard, switch point và exception đều không có, invocation là unconditional.
+If guard, switch point, and exception are all absent, the invocation is unconditional.
 
-## 5. Điều kiện bảo vệ hoạt động như thế nào?
+## 5. How Do Guard Conditions Work?
 
-Giả sử call site nhận một đối số Object. Linker tìm được implementation tối ưu cho String:
+Suppose a call site takes an `Object` argument. A linker finds an optimized implementation for `String`:
 
 ~~~text
-đối số runtime
+runtime argument
       |
       v
    guard?
@@ -145,35 +145,35 @@ Giả sử call site nhận một đối số Object. Linker tìm được imple
 invocation fallback
 ~~~
 
-Khi guard trả về true, invocation được thực hiện. Khi guard trả về false, invocation không được gọi và fallback được thực hiện.
+When the guard returns `true`, the invocation is executed. When the guard returns `false`, the invocation is skipped and the fallback is executed.
 
-Ví dụ:
+Examples:
 
-- Đối số là String: guard trả về true, dùng fast path.
-- Đối số là Integer: guard trả về false, dùng fallback.
-- SwitchPoint bị invalidated: liên kết cũ không còn được dùng, fallback chạy.
-- Invocation ném exception đã khai báo: fallback xử lý tình huống invalidation.
+- Argument is `String`: guard returns `true`, fast path is used.
+- Argument is `Integer`: guard returns `false`, fallback is used.
+- `SwitchPoint` is invalidated: the old linkage is no longer used, fallback runs.
+- Invocation throws the declared exception: fallback handles the invalidation scenario.
 
-Guard chỉ xác định invocation có phù hợp với đối số hiện tại hay không. Nó không thay thế việc kiểm tra kiểu, quyền truy cập hoặc logic nghiệp vụ bên trong implementation.
+The guard only determines whether the invocation is appropriate for the current arguments. It does not replace type checks, access checks, or business logic inside the implementation.
 
-## 6. compose tạo MethodHandle có fallback
+## 6. compose Creates a MethodHandle with a Fallback
 
-GuardedInvocation.compose(fallback) kết hợp invocation, guard, SwitchPoint và exception thành một MethodHandle tổng hợp:
+`GuardedInvocation.compose(fallback)` combines the invocation, guard, `SwitchPoint`, and exception into a single composite `MethodHandle`:
 
 ~~~java
 MethodHandle linked = guarded.compose(fallback);
 ~~~
 
-Fallback phải có kiểu tương thích với invocation. Handle tổng hợp sẽ gọi:
+The fallback must have a type compatible with the invocation. The composite handle invokes:
 
-- Invocation khi guard đạt, mọi SwitchPoint còn hiệu lực và không có exception invalidation.
-- Fallback khi guard trả về false.
-- Fallback khi SwitchPoint bị invalidated.
-- Fallback khi invocation ném exception type đã khai báo.
+- The invocation when the guard passes, all `SwitchPoint`s remain valid, and no invalidating exception is thrown.
+- The fallback when the guard returns `false`.
+- The fallback when a `SwitchPoint` is invalidated.
+- The fallback when the invocation throws the declared exception type.
 
-compose không tự sửa CallSite hoặc tự tạo một linker mới. Nó chỉ tạo MethodHandle tổng hợp. Trong Dynalink thực tế, fallback thường là relink-and-invoke handle do call site cung cấp để tìm GuardedInvocation mới rồi chạy lại thao tác.
+`compose` does not itself modify a `CallSite` or create a new linker. It only produces a composite `MethodHandle`. In real Dynalink usage, the fallback is typically the relink-and-invoke handle provided by the call site to locate a new `GuardedInvocation` and re-execute the operation.
 
-Nếu cần các fallback riêng cho từng nguyên nhân, dùng overload ba tham số:
+If separate fallbacks are needed for each cause, use the three-argument overload:
 
 ~~~java
 MethodHandle linked = guarded.compose(
@@ -183,17 +183,17 @@ MethodHandle linked = guarded.compose(
 );
 ~~~
 
-Ba handle phải tương thích với kiểu invocation:
+All three handles must be compatible with the invocation type:
 
-- guardFallback chạy khi guard trả về false.
-- switchpointFallback chạy khi SwitchPoint bị invalidated.
-- catchFallback chạy khi exception invalidation xảy ra.
+- `guardFallback` runs when the guard returns `false`.
+- `switchpointFallback` runs when a `SwitchPoint` is invalidated.
+- `catchFallback` runs when exception invalidation occurs.
 
-## 7. Ví dụ hoàn chỉnh: guard, fast path, fallback và SwitchPoint
+## 7. Complete Example: Guard, Fast Path, Fallback, and SwitchPoint
 
-Ví dụ sau tạo một GuardedInvocation cho String. Khi đối số là String, fast path được gọi. Khi đối số không phải String, guard thất bại và fallback được gọi. Sau khi SwitchPoint bị invalidated, mọi lời gọi tiếp theo đi qua fallback.
+The following example creates a `GuardedInvocation` for `String`. When the argument is a `String`, the fast path is called. When the argument is not a `String`, the guard fails and the fallback is called. After the `SwitchPoint` is invalidated, all subsequent calls go through the fallback.
 
-**Tệp GuardedInvocationDemo.java:**
+**File GuardedInvocationDemo.java:**
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -249,7 +249,7 @@ public class GuardedInvocationDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 trở lên:
+Compile and run on JDK 17 or later:
 
 ~~~bash
 javac --release 17 --add-modules jdk.dynalink -Xlint:all GuardedInvocationDemo.java
@@ -266,11 +266,11 @@ invalidated after: true
 fallback: after invalidation
 ~~~
 
-Lời gọi đầu tiên thỏa guard nên dùng fastPath. Lời gọi thứ hai truyền Integer nên guard trả về false và fallback được gọi. Sau khi invalidate SwitchPoint, hasBeenInvalidated() trả về true và lời gọi String tiếp theo cũng đi qua fallback.
+The first call satisfies the guard and therefore uses `fastPath`. The second call passes an `Integer`, so the guard returns `false` and `fallback` is invoked. After invalidating the `SwitchPoint`, `hasBeenInvalidated()` returns `true` and the subsequent `String` call also goes through `fallback`.
 
-## 8. GuardingDynamicLinker tạo GuardedInvocation ở đâu?
+## 8. Where Does GuardingDynamicLinker Create a GuardedInvocation?
 
-Trong Dynalink, một linker triển khai GuardingDynamicLinker và cung cấp phương thức:
+In Dynalink, a linker implements `GuardingDynamicLinker` and provides the method:
 
 ~~~java
 GuardedInvocation getGuardedInvocation(
@@ -279,20 +279,20 @@ GuardedInvocation getGuardedInvocation(
 )
 ~~~
 
-LinkRequest mô tả yêu cầu liên kết cho một thao tác tại call site. LinkerServices cung cấp các dịch vụ dùng chung như chuyển đổi kiểu và gọi lại dynamic linker.
+`LinkRequest` describes the linking request for an operation at a call site. `LinkerServices` provides shared services such as type conversion and calling back into the dynamic linker.
 
-Một linker thường thực hiện các bước:
+A linker typically performs these steps:
 
-1. Đọc operation và kiểu đối số từ LinkRequest.
-2. Kiểm tra object hoặc receiver hiện tại.
-3. Chọn MethodHandle phù hợp.
-4. Tạo guard mô tả khi nào MethodHandle đó còn hợp lệ.
-5. Có thể thêm SwitchPoint hoặc exception invalidation.
-6. Trả về GuardedInvocation.
+1. Read the operation and argument types from `LinkRequest`.
+2. Inspect the current object or receiver.
+3. Select a suitable `MethodHandle`.
+4. Create a guard describing when that `MethodHandle` remains valid.
+5. Optionally add a `SwitchPoint` or exception invalidation.
+6. Return the `GuardedInvocation`.
 
-Nếu linker không thể xử lý yêu cầu, nó trả về null để linker khác có cơ hội xử lý.
+If the linker cannot handle the request, it returns `null` so another linker gets a chance to handle it.
 
-Mẫu mã minh họa:
+Illustrative code pattern:
 
 ~~~java
 @Override
@@ -313,112 +313,112 @@ public GuardedInvocation getGuardedInvocation(
 }
 ~~~
 
-Đây là cấu trúc minh họa; tên createInvocation và createReceiverGuard là các hàm do linker của ứng dụng định nghĩa. Một implementation thật phải tạo MethodHandle có kiểu phù hợp với CallSiteDescriptor của request.
+This is an illustrative structure; `createInvocation` and `createReceiverGuard` are application-defined helper methods in the linker. A real implementation must produce a `MethodHandle` whose type matches the request's `CallSiteDescriptor`.
 
-## 9. Guard helper có sẵn trong Dynalink
+## 9. Built-in Guard Helpers in Dynalink
 
-Package jdk.dynalink.linker.support cung cấp lớp Guards để tạo các guard thông dụng:
+The `jdk.dynalink.linker.support` package provides the `Guards` class for creating common guards:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| Guards.getClassGuard(clazz) | Kiểm tra đối số đầu tiên có đúng class, không chấp nhận subclass |
-| Guards.getInstanceOfGuard(clazz) | Kiểm tra đối số đầu tiên là instance của class hoặc subclass |
-| Guards.getIdentityGuard(object) | Kiểm tra tham chiếu có cùng identity |
-| Guards.isNull() | Kiểm tra đối số đầu tiên là null |
-| Guards.isNotNull() | Kiểm tra đối số đầu tiên khác null |
-| Guards.isArray(pos, type) | Kiểm tra đối số tại vị trí chỉ định là array |
-| Guards.isInstance(clazz, pos, type) | Tạo guard kiểm tra kiểu tại vị trí chỉ định |
-| Guards.asType(test, type) | Điều chỉnh kiểu guard và giữ kiểu trả về boolean |
+| `Guards.getClassGuard(clazz)` | Checks that the first argument has the exact class, not accepting subclasses |
+| `Guards.getInstanceOfGuard(clazz)` | Checks that the first argument is an instance of the class or a subclass |
+| `Guards.getIdentityGuard(object)` | Checks that the reference has the same identity |
+| `Guards.isNull()` | Checks that the first argument is `null` |
+| `Guards.isNotNull()` | Checks that the first argument is non-null |
+| `Guards.isArray(pos, type)` | Checks that the argument at the specified position is an array |
+| `Guards.isInstance(clazz, pos, type)` | Creates a guard checking the type at the specified position |
+| `Guards.asType(test, type)` | Adapts the guard type while preserving the `boolean` return type |
 
-Ví dụ tạo guard kiểm tra receiver là một instance:
+Example creating a guard checking that the receiver is an instance:
 
 ~~~java
 MethodHandle guard =
     Guards.getInstanceOfGuard(MyObject.class);
 ~~~
 
-Nếu cần đúng class, không chấp nhận subclass:
+If an exact class is required, without accepting subclasses:
 
 ~~~java
 MethodHandle guard =
     Guards.getClassGuard(MyObject.class);
 ~~~
 
-Chọn đúng loại kiểm tra. Exact-class guard có thể phù hợp với implementation tối ưu dựa trên cấu trúc chính xác của class; instance guard phù hợp khi subclass cũng tuân theo cùng hợp đồng.
+Choose the right kind of check. An exact-class guard can fit an optimized implementation based on the exact class structure; an instance guard fits when subclasses also obey the same contract.
 
-## 10. Điều chỉnh kiểu và biến đổi GuardedInvocation
+## 10. Type Adaptation and Transforming GuardedInvocation
 
-MethodHandle có kiểu tĩnh. Khi invocation cần phù hợp với call site descriptor, GuardedInvocation cung cấp các phương thức biến đổi:
+`MethodHandle` is statically typed. When an invocation needs to conform to a call site descriptor, `GuardedInvocation` provides transformation methods:
 
-| API | Tác dụng |
+| API | Effect |
 |---|---|
-| asType(MethodType) | Điều chỉnh kiểu invocation và guard |
-| asType(CallSiteDescriptor) | Điều chỉnh theo kiểu của call site descriptor |
-| asType(LinkerServices, MethodType) | Điều chỉnh kiểu bằng dịch vụ chuyển đổi của linker |
-| asTypeSafeReturn(LinkerServices, MethodType) | Điều chỉnh return type theo quy tắc chuyển đổi không mất dữ liệu |
-| filterArguments(pos, filters) | Lọc đối số của invocation và guard |
-| dropArguments(pos, types) | Thêm các đối số bị bỏ qua vào invocation và guard |
-| addSwitchPoint(point) | Tạo GuardedInvocation mới có thêm SwitchPoint |
-| replaceMethods(invocation, guard) | Thay invocation và guard trong đối tượng mới |
+| `asType(MethodType)` | Adapts the types of the invocation and guard |
+| `asType(CallSiteDescriptor)` | Adapts to the type of the call site descriptor |
+| `asType(LinkerServices, MethodType)` | Adapts types using the linker's conversion services |
+| `asTypeSafeReturn(LinkerServices, MethodType)` | Adapts the return type using lossless conversion rules |
+| `filterArguments(pos, filters)` | Filters arguments of both the invocation and guard |
+| `dropArguments(pos, types)` | Adds ignored arguments to both the invocation and guard |
+| `addSwitchPoint(point)` | Creates a new `GuardedInvocation` with an added `SwitchPoint` |
+| `replaceMethods(invocation, guard)` | Replaces the invocation and guard in a new instance |
 
-Khi dùng asType, invocation được điều chỉnh theo MethodHandle.asType. Guard cũng được điều chỉnh để trả về boolean và có số tham số phù hợp.
+When using `asType`, the invocation is adapted per `MethodHandle.asType`. The guard is also adapted to return `boolean` and have the matching number of parameters.
 
-Nếu ngôn ngữ có type conversion riêng, ưu tiên overload nhận LinkerServices để sử dụng các conversion factory mà Dynalink quản lý.
+If a language has custom type conversions, prefer the overload accepting `LinkerServices` to leverage the conversion factories managed by Dynalink.
 
-Không ép kiểu bằng cast tùy tiện chỉ để làm MethodHandle khớp chữ ký. Hãy bảo đảm conversion đúng ngữ nghĩa của ngôn ngữ và không làm mất dữ liệu ngoài ý muốn.
+Do not force arbitrary casts just to make a `MethodHandle` match a signature. Ensure conversions respect language semantics and do not cause unintended data loss.
 
-## 11. Invalidation và relinking
+## 11. Invalidation and Relinking
 
-GuardedInvocation giúp call site tránh phải tra cứu lại target ở mọi lần gọi. Khi target còn hợp lệ, invocation đã liên kết được dùng trực tiếp.
+`GuardedInvocation` helps call sites avoid looking up the target on every invocation. While the target remains valid, the linked invocation is used directly.
 
-Liên kết cần được làm mới khi:
+The linkage needs to be refreshed when:
 
-- Guard trả về false do receiver hoặc shape đã thay đổi.
-- SwitchPoint bị invalidated do metadata hoặc cấu hình thay đổi.
-- Invocation ném exception type được khai báo là invalidating exception.
+- The guard returns `false` because the receiver or shape changed.
+- A `SwitchPoint` is invalidated because metadata or configuration changed.
+- The invocation throws an exception type declared as an invalidating exception.
 
-Fallback trong hệ thống Dynalink thường gọi lại cơ chế relink của call site. Linker tìm target phù hợp mới, tạo GuardedInvocation mới và thay target của call site.
+Fallbacks in a Dynalink system typically invoke the call site's relink mechanism again. The linker finds a new suitable target, creates a new `GuardedInvocation`, and replaces the call site's target.
 
-Với SimpleRelinkableCallSite, call site thường nhớ liên kết gần nhất. ChainedCallSite có thể giữ nhiều liên kết hợp lệ để hỗ trợ polymorphic inline cache. Những call site này là thành phần của Dynalink; GuardedInvocation chỉ mô tả một liên kết có điều kiện.
+With `SimpleRelinkableCallSite`, the call site typically remembers the most recent linkage. `ChainedCallSite` can retain multiple valid linkages to support a polymorphic inline cache. These call sites are components of Dynalink; `GuardedInvocation` simply describes one conditional linkage.
 
-hasBeenInvalidated() chỉ báo có SwitchPoint bị invalidated. Nó không cho biết guard từng trả về false và cũng không phải cờ tổng hợp cho exception invalidation.
+`hasBeenInvalidated()` only reports whether a `SwitchPoint` has been invalidated. It does not indicate whether a guard has ever returned `false`, nor is it an aggregate flag for exception invalidation.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-- **Dùng invocation sai chữ ký:** MethodHandle phải phù hợp với kiểu call site sau khi điều chỉnh.
-- **Guard không trả về boolean:** guard cần có kiểu trả về boolean theo hợp đồng guardWithTest.
-- **Guard không tương thích với invocation:** kiểm tra arity và kiểu tham số trước khi tạo GuardedInvocation.
-- **Guard có side effect:** guard có thể được gọi nhiều lần; nên giữ phép kiểm tra thuần và rẻ.
-- **Guard kiểm tra thiếu điều kiện:** invocation tối ưu có thể chạy với receiver không phù hợp.
-- **Không có fallback hợp lệ:** compose cần fallback có kiểu tương thích với invocation.
-- **Nhầm guard false với exception invalidation:** guard false là điều kiện không phù hợp; exception invalidation xảy ra khi invocation ném đúng loại exception đã khai báo.
-- **Nhầm hasBeenInvalidated():** phương thức này chỉ kiểm tra SwitchPoint.
-- **Cho rằng SwitchPoint tự liên kết lại call site:** SwitchPoint chỉ làm liên kết cũ không còn hợp lệ; fallback phải thực hiện relink nếu ứng dụng cần.
-- **Không tạo SwitchPoint mới sau invalidation:** SwitchPoint đã invalidated không thể được kích hoạt lại.
-- **Dùng exception quá rộng:** chỉ chọn loại exception thực sự có nghĩa rằng giả định liên kết đã sai.
-- **Không trả null khi linker không xử lý được request:** linker khác cần có cơ hội xử lý.
-- **Cho rằng compose cập nhật CallSite:** compose chỉ tạo MethodHandle tổng hợp; call site phải cài đặt hoặc sử dụng handle đó.
+- **Using an invocation with the wrong signature:** the `MethodHandle` must conform to the call site type after adaptation.
+- **Guard not returning boolean:** the guard must have a `boolean` return type per the `guardWithTest` contract.
+- **Guard incompatible with the invocation:** verify arity and parameter types before creating a `GuardedInvocation`.
+- **Guard with side effects:** guards may be called multiple times; keep checks pure and cheap.
+- **Guard checking insufficient conditions:** an optimized invocation could run with an incompatible receiver.
+- **Not having a valid fallback:** `compose` requires a fallback whose type is compatible with the invocation.
+- **Confusing a false guard with exception invalidation:** a false guard means the condition does not match; exception invalidation happens when the invocation throws the exact declared exception type.
+- **Misunderstanding `hasBeenInvalidated()`:** this method checks `SwitchPoint`s only.
+- **Assuming SwitchPoint automatically relinks a call site:** a `SwitchPoint` only invalidates the old linkage; the fallback must perform relinking if the application needs it.
+- **Not creating a new SwitchPoint after invalidation:** an invalidated `SwitchPoint` cannot be reactivated.
+- **Using an overly broad exception type:** choose only an exception type that truly means the linkage assumption has broken.
+- **Not returning `null` when a linker cannot handle a request:** other linkers need a chance to handle it.
+- **Assuming `compose` updates a CallSite:** `compose` only produces a composite `MethodHandle`; the call site must install or use that handle.
 
-## 13. Chọn cơ chế theo tình huống
+## 13. Choosing a Mechanism by Scenario
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 |---|---|
-| Chọn implementation theo kiểu receiver | Guard MethodHandle |
-| Kiểm tra chính xác class | Guards.getClassGuard |
-| Chấp nhận subclass | Guards.getInstanceOfGuard |
-| Kiểm tra receiver identity | Guards.getIdentityGuard |
-| Metadata có thể thay đổi độc lập với đối số | SwitchPoint |
-| Một exception hiếm báo liên kết cũ không còn đúng | Exception type |
-| Tạo handle chạy được với fallback | GuardedInvocation.compose |
-| Chuyển đổi kiểu theo ngôn ngữ động | asType(LinkerServices, MethodType) |
-| Biến đổi đồng thời invocation và guard | filterArguments hoặc dropArguments |
-| Hệ thống cần tìm implementation mới khi điều kiện đổi | Fallback relink-and-invoke |
+| Select implementation by receiver type | Guard `MethodHandle` |
+| Check exact class | `Guards.getClassGuard` |
+| Accept subclasses | `Guards.getInstanceOfGuard` |
+| Check receiver identity | `Guards.getIdentityGuard` |
+| Metadata can change independently of arguments | `SwitchPoint` |
+| A rare exception indicates the old linkage is no longer valid | Exception type |
+| Create an executable handle with fallback | `GuardedInvocation.compose` |
+| Convert types according to a dynamic language | `asType(LinkerServices, MethodType)` |
+| Transform both invocation and guard simultaneously | `filterArguments` or `dropArguments` |
+| System needs to find a new implementation when conditions change | Relink-and-invoke fallback |
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-GuardedInvocation của jdk.dynalink đóng gói một invocation MethodHandle cùng guard, SwitchPoint và exception type tùy chọn. Guard trả về true khi invocation phù hợp; guard false chuyển sang fallback. SwitchPoint cho phép vô hiệu hóa liên kết từ bên ngoài, còn exception type cho phép một lỗi cụ thể kích hoạt fallback. compose tạo MethodHandle tổng hợp xử lý các đường fallback; trong Dynalink thực tế, fallback thường thực hiện relink call site. Hãy bảo đảm invocation, guard và fallback có chữ ký tương thích, giữ guard rẻ và chính xác, đồng thời tạo SwitchPoint mới khi trạng thái liên kết thay đổi.
+`GuardedInvocation` in `jdk.dynalink` encapsulates an invocation `MethodHandle` along with an optional guard, `SwitchPoint`, and exception type. A `true` guard indicates the invocation applies; a `false` guard transfers control to the fallback. `SwitchPoint` allows invalidating the linkage externally, while an exception type lets a specific error trigger the fallback. `compose` creates a composite `MethodHandle` handling fallback paths; in real Dynalink usage, the fallback typically performs call site relinking. Ensure that the invocation, guard, and fallback have compatible signatures, keep guards cheap and accurate, and create a new `SwitchPoint` whenever linkage state changes.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
 - [GuardedInvocation – Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.dynalink/jdk/dynalink/linker/GuardedInvocation.html)
 - [Guards – Java SE 25 API](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.dynalink/jdk/dynalink/linker/support/Guards.html)

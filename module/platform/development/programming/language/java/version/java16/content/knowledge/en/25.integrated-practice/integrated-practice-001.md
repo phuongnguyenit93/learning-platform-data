@@ -1,59 +1,59 @@
-# Xây mô hình đơn hàng bằng record với validation và defensive copy
+# Building an Order Model with Records, Validation, and Defensive Copies
 
-> **Chương:** Thực hành tổng hợp  
-> **Học phần:** `JAVA_VERSION_JAVA16` — áp dụng record trong mô hình dữ liệu Java hiện đại. Bài thực hành xây dựng đơn hàng gồm tiền tệ, dòng hàng và trạng thái; dùng compact constructor để bảo vệ invariant, defensive copy để ngăn thay đổi collection từ bên ngoài và các phương thức tạo giá trị mới theo value semantics.
+> **Chapter:** Integrated Practice  
+> **Module:** `JAVA_VERSION_JAVA16` — applying records in modern Java data modeling. This practice builds an order consisting of currency, order lines, and status; it uses compact constructors to protect invariants, defensive copies to prevent external collection mutation, and methods that create new values following value semantics.
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chọn record cho các kiểu dữ liệu mô tả giá trị và dữ liệu bất biến.
-- Thiết kế các record nhỏ có trách nhiệm rõ ràng: `Money`, `OrderLine` và `Order`.
-- Dùng compact canonical constructor để kiểm tra và chuẩn hóa dữ liệu đầu vào.
-- Bảo vệ invariant của đơn hàng như số lượng dương, danh sách dòng hàng không rỗng và tiền tệ nhất quán.
-- Dùng `List.copyOf` và `Map.copyOf` để tạo snapshot không thể sửa đổi từ bên ngoài.
-- Hiểu giới hạn của defensive copy nông và vai trò của immutable element.
-- Tính subtotal, total và tạo trạng thái đơn hàng mới mà không sửa object hiện tại.
-- Viết unit test cho validation, defensive copy và phép tính.
-- Nhận diện các trường hợp record không tự tạo ra deep immutability.
+- Choose records for data types that represent values and immutable data.
+- Design small records with clear responsibilities: `Money`, `OrderLine`, and `Order`.
+- Use compact canonical constructors to validate and normalize input data.
+- Protect order invariants such as positive quantities, non-empty order line lists, and consistent currency.
+- Use `List.copyOf` and `Map.copyOf` to create snapshots that cannot be modified externally.
+- Understand the limits of shallow defensive copies and the role of immutable elements.
+- Compute subtotals, totals, and create new order states without mutating the current object.
+- Write unit tests for validation, defensive copies, and calculations.
+- Identify cases where records do not automatically provide deep immutability.
 
-## 1. Bài toán: mô hình hóa một đơn hàng
+## 1. Problem Statement: Modeling an Order
 
-Một hệ thống bán hàng cần biểu diễn đơn hàng gồm mã đơn, khách hàng, thời điểm tạo, danh sách dòng hàng, ghi chú và trạng thái. Mỗi dòng hàng có mã sản phẩm, mô tả, số lượng và đơn giá.
+A sales system needs to represent an order consisting of an order ID, customer, creation timestamp, list of order lines, notes, and status. Each order line has a product code, description, quantity, and unit price.
 
-Ta muốn mô hình có các quy tắc:
+We want the model to enforce the following rules:
 
-1. Đơn hàng phải có mã và khách hàng hợp lệ.
-2. Đơn hàng phải có ít nhất một dòng hàng.
-3. Số lượng của mỗi dòng hàng phải lớn hơn 0.
-4. Đơn giá không được âm và phải có loại tiền tệ.
-5. Tất cả dòng hàng trong cùng đơn phải dùng cùng tiền tệ.
-6. Danh sách dòng hàng và bản đồ ghi chú không được thay đổi thông qua tham chiếu đầu vào hoặc accessor.
-7. Tổng tiền phải được tính từ các dòng hàng hiện tại.
-8. Khi đổi trạng thái, tạo một đơn hàng mới với cùng dữ liệu còn lại.
+1. An order must have a valid ID and customer.
+2. An order must have at least one order line.
+3. The quantity of each order line must be greater than 0.
+4. The unit price must not be negative and must have a currency.
+5. All order lines in the same order must use the same currency.
+6. The list of order lines and the map of notes must not be modified through input references or accessors.
+7. The total amount must be calculated from the current order lines.
+8. When changing status, create a new order with the rest of the data unchanged.
 
-Đây là bài toán phù hợp với record vì các kiểu dữ liệu chủ yếu mô tả giá trị. Record cung cấp constructor, accessor, `equals`, `hashCode` và `toString` dựa trên component, giúp giảm mã lặp. Từ Java 16, record là tính năng ngôn ngữ đã được hoàn thiện và tiếp tục dùng được trong Java hiện đại.
+This problem fits records well because the data types primarily describe values. Records provide constructors, accessors, `equals`, `hashCode`, and `toString` based on their components, reducing boilerplate code. Since Java 16, records are a finalized language feature and continue to be used in modern Java.
 
-## 2. Chọn record cho value model
+## 2. Choosing Records for the Value Model
 
-Record phù hợp khi một object được xác định chủ yếu bởi dữ liệu component và không cần identity hay trạng thái thay đổi sau khi tạo.
+A record is appropriate when an object is defined primarily by its component data and does not require separate identity or mutable state after creation.
 
-Trong bài này:
+In this lesson:
 
-| Kiểu | Dữ liệu | Trách nhiệm |
+| Type | Data | Responsibility |
 | --- | --- | --- |
-| `Money` | Số tiền và tiền tệ | Bảo vệ giá trị tiền hợp lệ, cộng và nhân số tiền |
-| `OrderLine` | Sản phẩm, số lượng, đơn giá | Kiểm tra dòng hàng và tính subtotal |
-| `Order` | Mã đơn, khách hàng, thời điểm, dòng hàng, ghi chú, trạng thái | Bảo vệ invariant của toàn đơn và tính total |
-| `OrderStatus` | Trạng thái đơn | Tập giá trị trạng thái hữu hạn |
+| `Money` | Amount and currency | Protect valid monetary values, add and multiply amounts |
+| `OrderLine` | Product, quantity, unit price | Validate order line and compute subtotal |
+| `Order` | Order ID, customer, timestamp, order lines, notes, status | Protect order-wide invariants and compute total |
+| `OrderStatus` | Order status | Finite set of status values |
 
-Record không thay thế mọi class. Nếu một đối tượng cần thay đổi trạng thái nội bộ, quản lý tài nguyên, identity riêng hoặc kế thừa từ class khác, class thông thường có thể phù hợp hơn.
+Records do not replace every class. If an object needs mutable internal state, resource management, its own identity, or inheritance from another class, a regular class may be more suitable.
 
-Record là `final`, không thể kế thừa từ class khác và các component tương ứng với field `private final`. Tuy nhiên, `final` chỉ cố định tham chiếu component; nó không tự làm object được tham chiếu trở nên bất biến.
+A record is `final`, cannot extend another class, and its components correspond to `private final` fields. However, `final` only fixes the component reference; it does not automatically make the referenced object immutable.
 
-## 3. Compact canonical constructor dùng để bảo vệ invariant
+## 3. Compact Canonical Constructors for Protecting Invariants
 
-Record có canonical constructor nhận các component theo đúng thứ tự khai báo. Với compact constructor, ta không cần viết lại danh sách tham số và không cần gán từng field:
+A record has a canonical constructor that accepts its components in the exact order they are declared. With a compact constructor, you do not need to rewrite the parameter list or assign each field manually:
 
 ```java
 record ProductCode(String value) {
@@ -69,21 +69,21 @@ record ProductCode(String value) {
 }
 ```
 
-Trong compact constructor:
+Inside a compact constructor:
 
-- Các tên component được dùng như tham số constructor.
-- Có thể kiểm tra, từ chối hoặc chuẩn hóa tham số.
-- Có thể gán lại tham số, như `value = value.trim()`.
-- Sau khi phần thân constructor kết thúc bình thường, Java tự gán các tham số cuối cùng vào field tương ứng.
-- Không viết `this.value = value` trong compact constructor.
+- Component names are used as constructor parameters.
+- You can validate, reject, or normalize parameters.
+- You can reassign parameters, such as `value = value.trim()`.
+- After the constructor body finishes normally, Java automatically assigns the final parameter values to the corresponding fields.
+- Do not write `this.value = value` in a compact constructor.
 
-Nếu validation thất bại, constructor ném exception và object không được tạo. Vì vậy, các phương thức khác có thể dựa vào invariant đã được thiết lập khi object tồn tại.
+If validation fails, the constructor throws an exception and the object is not created. Therefore, other methods can rely on the invariants established when the object exists.
 
-Không nên đặt validation chỉ trong setter hoặc ở tầng UI. Dữ liệu có thể được tạo từ API, message queue, database mapper hoặc test. Constructor là ranh giới phù hợp để bảo vệ invariant của value object.
+Do not place validation only in setters or at the UI layer. Data may be created from an API, message queue, database mapper, or test. The constructor is the right boundary to protect a value object's invariants.
 
-## 4. Xây dựng record Money
+## 4. Building the Money Record
 
-`Money` giữ một `BigDecimal` và `Currency`. Cả hai đều là kiểu bất biến, phù hợp làm component của record.
+`Money` holds a `BigDecimal` and a `Currency`. Both are immutable types, making them suitable as record components.
 
 ```java
 import java.math.BigDecimal;
@@ -130,19 +130,19 @@ record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Các quyết định thiết kế:
+Design decisions:
 
-- `amount` không được null hoặc âm.
-- `currency` không được null.
-- Không cộng hai giá trị có tiền tệ khác nhau.
-- Phép cộng và phép nhân trả về một `Money` mới; không sửa object hiện tại.
-- Không tự động làm tròn hoặc đổi scale trong constructor.
+- `amount` must not be null or negative.
+- `currency` must not be null.
+- Do not add two values with different currencies.
+- Addition and multiplication return a new `Money`; they do not mutate the current object.
+- Do not automatically round or change scale in the constructor.
 
-`BigDecimal` có quy tắc `equals` xét cả giá trị và scale. Ví dụ `new BigDecimal("10.0")` không bằng `new BigDecimal("10.00")` theo `equals`, dù `compareTo` trả về 0. Hệ thống tiền tệ cần quyết định rõ quy tắc scale và làm tròn theo nghiệp vụ; không nên tự ý chuẩn hóa nếu chưa xác định chính sách.
+`BigDecimal` has an `equals` rule that considers both value and scale. For example, `new BigDecimal("10.0")` is not equal to `new BigDecimal("10.00")` according to `equals`, even though `compareTo` returns 0. A monetary system needs to explicitly decide scale and rounding rules according to business logic; do not normalize arbitrarily without a defined policy.
 
-## 5. Xây dựng record OrderLine
+## 5. Building the OrderLine Record
 
-Một dòng hàng cần mã sản phẩm, mô tả, số lượng và đơn giá.
+An order line needs a product code, description, quantity, and unit price.
 
 ```java
 import java.util.Objects;
@@ -189,22 +189,22 @@ record OrderLine(
 }
 ```
 
-`OrderLine` kiểm tra dữ liệu ngay khi được tạo. `subtotal()` chỉ thực hiện phép nhân và trả về một `Money` mới.
+`OrderLine` validates data immediately upon creation. `subtotal()` simply performs multiplication and returns a new `Money`.
 
-Vì `String` và `Money` là immutable, record này không cần defensive copy cho các component. Nếu component là một object mutable, cần có chiến lược bảo vệ riêng.
+Because `String` and `Money` are immutable, this record does not need defensive copies for its components. If a component is a mutable object, a separate protection strategy is needed.
 
-## 6. Xây dựng record Order với defensive copy
+## 6. Building the Order Record with Defensive Copies
 
-`Order` chứa hai collection: `List<OrderLine>` và `Map<String, String>`. Nếu chỉ gán tham chiếu đầu vào, code gọi constructor vẫn có thể sửa dữ liệu đơn hàng sau khi tạo object:
+`Order` contains two collections: `List<OrderLine>` and `Map<String, String>`. If only the input references are assigned, code calling the constructor could still modify the order data after creating the object:
 
 ```java
 List<OrderLine> lines = new ArrayList<>();
 Order order = new Order(/* ... */, lines, /* ... */);
 
-lines.clear(); // Có thể làm thay đổi dữ liệu bên trong order
+lines.clear(); // Could mutate the data inside order
 ```
 
-Để ngăn điều này, tạo snapshot không thể sửa đổi trong compact constructor bằng `List.copyOf` và `Map.copyOf`.
+To prevent this, create unmodifiable snapshots in the compact constructor using `List.copyOf` and `Map.copyOf`.
 
 ```java
 import java.math.BigDecimal;
@@ -300,27 +300,27 @@ record Order(
 }
 ```
 
-Trách nhiệm của constructor:
+Constructor responsibilities:
 
-1. Kiểm tra ID, khách hàng, thời điểm và trạng thái.
-2. Tạo bản sao độc lập, không thể sửa đổi của danh sách dòng hàng.
-3. Từ chối đơn hàng rỗng.
-4. Tạo bản sao độc lập, không thể sửa đổi của map ghi chú.
-5. Kiểm tra mọi dòng hàng dùng cùng tiền tệ.
+1. Validate ID, customer, timestamp, and status.
+2. Create an independent, unmodifiable copy of the order line list.
+3. Reject empty orders.
+4. Create an independent, unmodifiable copy of the notes map.
+5. Verify that all order lines use the same currency.
 
-`new ArrayList<>(lines)` và `new HashMap<>(notes)` tạo bản sao từ collection nguồn; `List.copyOf` và `Map.copyOf` tạo collection không thể sửa đổi để lưu trong record. Cách kết hợp này cũng tránh phụ thuộc vào một collection nguồn vốn chỉ là unmodifiable view của cấu trúc mutable khác.
+`new ArrayList<>(lines)` and `new HashMap<>(notes)` create copies from the source collections; `List.copyOf` and `Map.copyOf` create unmodifiable collections to store in the record. This combination also avoids depending on a source collection that is merely an unmodifiable view of another mutable structure.
 
-Các factory method `List.copyOf` và `Map.copyOf` có từ trước Java 16 và vẫn là API phù hợp trong Java hiện đại. Chúng từ chối phần tử null hoặc key/value null bằng `NullPointerException`.
+The `List.copyOf` and `Map.copyOf` factory methods have existed since before Java 16 and remain the right APIs in modern Java. They reject null elements or null keys/values with a `NullPointerException`.
 
-`Map.copyOf` không cam kết giữ thứ tự iteration của map nguồn. Trong mô hình này, ghi chú không cần thứ tự. Nếu nghiệp vụ cần giữ insertion order, hãy copy vào `LinkedHashMap` rồi bọc bản copy bằng `Collections.unmodifiableMap`.
+`Map.copyOf` does not guarantee preserving the iteration order of the source map. In this model, notes do not require ordering. If business logic needs insertion order preserved, copy into a `LinkedHashMap` and wrap the copy with `Collections.unmodifiableMap`.
 
-Các component `OrderLine`, `String`, `UUID`, `Instant` và `Money` đều bất biến trong mô hình này. Vì vậy, defensive copy nông của collection là đủ cho cấu trúc đã chọn.
+The components `OrderLine`, `String`, `UUID`, `Instant`, and `Money` are all immutable in this model. Therefore, shallow defensive copies of the collections are sufficient for the chosen structure.
 
-## 7. Tại sao cần defensive copy ở constructor?
+## 7. Why Are Defensive Copies Needed in the Constructor?
 
-Nếu chỉ khai báo component kiểu `List<OrderLine>`, record giữ tham chiếu đến list được truyền vào. `final` không ngăn code bên ngoài sửa nội dung list.
+If you only declare a component of type `List<OrderLine>`, the record keeps a reference to the passed-in list. `final` does not prevent external code from modifying the list's contents.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 record UnsafeOrder(List<OrderLine> lines) {
@@ -330,16 +330,16 @@ record UnsafeOrder(List<OrderLine> lines) {
 }
 ```
 
-Code gọi có thể sửa list sau khi tạo:
+Calling code can modify the list after creation:
 
 ```java
 List<OrderLine> source = new ArrayList<>();
 UnsafeOrder order = new UnsafeOrder(source);
 
-source.add(newLine); // Nội dung order.lines() thay đổi theo
+source.add(newLine); // Contents of order.lines() change as well
 ```
 
-Bản an toàn tạo snapshot:
+Safe version creates a snapshot:
 
 ```java
 record SafeOrder(List<OrderLine> lines) {
@@ -349,20 +349,20 @@ record SafeOrder(List<OrderLine> lines) {
 }
 ```
 
-Sau khi tạo `SafeOrder`, việc thêm hoặc xóa trên `source` không làm thay đổi collection được lưu trong record. Accessor `lines()` cũng trả về collection không thể sửa đổi.
+After creating `SafeOrder`, adding or removing elements on `source` does not change the collection stored in the record. The `lines()` accessor also returns an unmodifiable collection.
 
-Defensive copy ở constructor và collection không thể sửa đổi giải quyết hai đường thay đổi khác nhau:
+Defensive copying in the constructor and returning an unmodifiable collection address two different mutation paths:
 
-- Copy ở constructor ngăn caller thay đổi object thông qua collection nguồn.
-- Collection không thể sửa đổi ngăn caller thay đổi object qua accessor.
+- Copying in the constructor prevents the caller from mutating the object through the source collection.
+- An unmodifiable collection prevents the caller from mutating the object through the accessor.
 
-Nếu chỉ copy bằng `new ArrayList<>(lines)`, caller không còn ảnh hưởng qua list nguồn nhưng vẫn có thể gọi `order.lines().clear()`. Nếu chỉ bọc list nguồn bằng `Collections.unmodifiableList(lines)`, caller vẫn có thể sửa list gốc. Kết hợp copy độc lập với immutable collection giải quyết cả hai cho collection được lưu.
+If you only copy with `new ArrayList<>(lines)`, the caller can no longer affect it via the source list, but can still call `order.lines().clear()`. If you only wrap the source list with `Collections.unmodifiableList(lines)`, the caller can still mutate the original list. Combining an independent copy with an immutable collection solves both for the stored collection.
 
-## 8. Defensive copy là nông, không tự tạo deep immutability
+## 8. Defensive Copies Are Shallow, Not Automatically Deeply Immutable
 
-`List.copyOf` chỉ bảo vệ cấu trúc collection. Nó không clone từng phần tử.
+`List.copyOf` only protects the collection structure. It does not clone each element.
 
-Ví dụ:
+Example:
 
 ```java
 record Basket(List<StringBuilder> items) {
@@ -372,23 +372,23 @@ record Basket(List<StringBuilder> items) {
 }
 ```
 
-Caller không thể thêm hoặc xóa phần tử trong `items()`, nhưng vẫn có thể sửa một `StringBuilder` đã nằm trong list:
+The caller cannot add or remove elements in `items()`, but can still mutate a `StringBuilder` already inside the list:
 
 ```java
 StringBuilder label = new StringBuilder("Book");
 Basket basket = new Basket(List.of(label));
 
 label.append(" revised");
-// basket.items().get(0) cũng quan sát thấy thay đổi
+// basket.items().get(0) also observes the change
 ```
 
-Có ba cách xử lý:
+There are three ways to handle this:
 
-- Ưu tiên component là kiểu immutable như `String`, `BigDecimal`, `Instant`, enum hoặc record chỉ chứa immutable component.
-- Nếu cần nhận kiểu mutable, copy từng phần tử sang representation immutable trong constructor.
-- Nếu phải lưu kiểu mutable, copy khi nhận và khi trả qua accessor; cân nhắc cả `equals`/`hashCode` theo value semantics.
+- Prefer components of immutable types such as `String`, `BigDecimal`, `Instant`, enums, or records containing only immutable components.
+- If accepting a mutable type is necessary, copy each element into an immutable representation in the constructor.
+- If a mutable type must be stored, copy on input and on return from the accessor; also consider `equals`/`hashCode` under value semantics.
 
-Ví dụ record chứa mảng byte:
+Example of a record containing a byte array:
 
 ```java
 record Payload(byte[] content) {
@@ -404,19 +404,19 @@ record Payload(byte[] content) {
 }
 ```
 
-Constructor clone mảng đầu vào; accessor trả về bản clone để caller không sửa được trạng thái nội bộ. Tuy nhiên, `equals` và `hashCode` mặc định của record không so sánh nội dung mảng theo giá trị mà dựa trên semantics của array object. Nếu cần value equality cho mảng, phải triển khai `equals` và `hashCode` phù hợp hoặc dùng kiểu biểu diễn khác.
+The constructor clones the input array; the accessor returns a clone so the caller cannot mutate internal state. However, the default `equals` and `hashCode` of a record do not compare array contents by value, instead relying on array object semantics. If value equality is needed for arrays, appropriate `equals` and `hashCode` implementations must be provided or a different representation used.
 
-Với order model, chọn `List<OrderLine>` và `Map<String, String>` cùng các phần tử immutable giúp tránh phải viết deep-copy logic phức tạp.
+For the order model, choosing `List<OrderLine>` and `Map<String, String>` with immutable elements avoids writing complex deep-copy logic.
 
-## 9. Tạo trạng thái mới thay vì sửa record
+## 9. Creating a New State Instead of Mutating the Record
 
-Record không cung cấp setter và component là final. Khi cần chuyển đơn hàng từ `DRAFT` sang `CONFIRMED`, phương thức `withStatus` tạo một record mới:
+Records do not provide setters and their components are final. When transitioning an order from `DRAFT` to `CONFIRMED`, the `withStatus` method creates a new record:
 
 ```java
 Order confirmed = draftOrder.withStatus(OrderStatus.CONFIRMED);
 ```
 
-Hai object có cùng ID, khách hàng, thời điểm, dòng hàng và ghi chú nhưng trạng thái khác nhau. `draftOrder` vẫn giữ trạng thái ban đầu.
+Both objects share the same ID, customer, timestamp, order lines, and notes, but have different statuses. `draftOrder` retains its original state.
 
 Enum:
 
@@ -428,7 +428,7 @@ enum OrderStatus {
 }
 ```
 
-Đây là cách biểu diễn thay đổi theo value semantics. Nếu hệ thống cần kiểm soát chuyển trạng thái, có thể đưa quy tắc vào phương thức domain:
+This is how changes are represented under value semantics. If the system needs to control state transitions, those rules can be placed in domain methods:
 
 ```java
 Order confirm() {
@@ -442,11 +442,11 @@ Order confirm() {
 }
 ```
 
-Trong hệ thống lớn, có thể mở rộng thành các phương thức `cancel()`, `ship()` hoặc `complete()` với điều kiện chuyển trạng thái rõ ràng. Không để code bên ngoài tự tạo trạng thái không hợp lệ.
+In a larger system, this can be extended to methods like `cancel()`, `ship()`, or `complete()` with explicit state transition conditions. Do not let external code construct invalid states directly.
 
-## 10. Chương trình hoàn chỉnh
+## 10. Complete Program
 
-Đặt các khai báo sau trong file `OrderDemo.java`. Chỉ `OrderDemo` là public; các record và enum còn lại là top-level package-private để ví dụ có thể biên dịch trong một file.
+Place the following declarations in `OrderDemo.java`. Only `OrderDemo` is public; the remaining records and enum are top-level package-private so the example can compile in a single file.
 
 ```java
 import java.math.BigDecimal;
@@ -491,7 +491,7 @@ public class OrderDemo {
                 OrderStatus.DRAFT
         );
 
-        // Thay đổi collection nguồn sau khi tạo order.
+        // Mutate source collections after creating the order.
         draftLines.clear();
         draftNotes.put("channel", "modified");
 
@@ -506,7 +506,7 @@ public class OrderDemo {
                         + " " + draftOrder.total().currency()
         );
 
-        // Accessor trả về collection không thể sửa đổi.
+        // Accessor returns an unmodifiable collection.
         try {
             draftOrder.lines().clear();
         } catch (UnsupportedOperationException expected) {
@@ -701,9 +701,9 @@ enum OrderStatus {
 }
 ```
 
-## 11. Biên dịch và chạy
+## 11. Compiling and Running
 
-Record đã là tính năng chính thức từ Java 16. Có thể biên dịch ví dụ với JDK 16 trở lên:
+Records have been an official feature since Java 16. You can compile the example with JDK 16 or later:
 
 ```bash
 mkdir -p out
@@ -711,9 +711,9 @@ javac --release 16 -d out OrderDemo.java
 java -cp out OrderDemo
 ```
 
-`--release 16` yêu cầu compiler kiểm tra source/API theo Java 16. Nếu dùng JDK 16 trực tiếp, có thể bỏ `--release 16`.
+`--release 16` instructs the compiler to check source/API compatibility against Java 16. If using JDK 16 directly, you can omit `--release 16`.
 
-Kết quả minh họa:
+Sample output:
 
 ```text
 Line count: 2
@@ -724,13 +724,13 @@ Draft status: DRAFT
 Confirmed status: CONFIRMED
 ```
 
-Hai dòng hàng có subtotal lần lượt là 300000 VND và 250000 VND. Tổng đơn là 550000 VND. Sau khi xóa `draftLines` và sửa `draftNotes`, snapshot trong `draftOrder` vẫn giữ dữ liệu ban đầu.
+The two order lines have subtotals of 300000 VND and 250000 VND respectively. The order total is 550000 VND. After clearing `draftLines` and modifying `draftNotes`, the snapshots inside `draftOrder` still retain the original data.
 
-## 12. Viết unit test cho validation và defensive copy
+## 12. Writing Unit Tests for Validation and Defensive Copies
 
-Ví dụ dưới đây dùng JUnit Jupiter. Test tập trung vào hợp đồng của domain model thay vì kiểm tra implementation detail.
+The example below uses JUnit Jupiter. The tests focus on the domain model's contract rather than checking implementation details.
 
-Đặt `OrderTest.java` trong cùng package với các record của mô hình. Ví dụ chính ở trên dùng package mặc định; dự án thực tế nên khai báo package rõ ràng cho cả source và test.
+Place `OrderTest.java` in the same package as the model records. The main example above uses the default package; real projects should explicitly declare a package for both source and test files.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -887,97 +887,97 @@ class OrderTest {
 }
 ```
 
-Các test xác nhận:
+The tests verify:
 
-- Thay đổi collection nguồn không ảnh hưởng order đã tạo.
-- Accessor không cho phép sửa collection.
-- Constructor từ chối quantity không hợp lệ và order rỗng.
-- Constructor từ chối các dòng hàng dùng khác tiền tệ.
-- Tổng tiền được tính đúng.
-- Chuyển trạng thái tạo object mới và giữ nguyên object cũ.
+- Mutating the source collections does not affect the created order.
+- Accessors do not allow mutating the collections.
+- The constructor rejects invalid quantities and empty orders.
+- The constructor rejects order lines using different currencies.
+- The total amount is calculated correctly.
+- Transitioning status creates a new object and keeps the old object unchanged.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Resolution |
 | --- | --- | --- |
-| Chỉ dùng `final List` mà không copy | Caller vẫn sửa được nội dung list | Tạo bản copy rồi dùng `List.copyOf` |
-| Chỉ dùng `Collections.unmodifiableList(source)` | Caller vẫn sửa list nguồn | Copy trước rồi mới công bố collection |
-| Nghĩ record tự làm mọi component immutable | Component mutable vẫn thay đổi được | Chọn immutable type hoặc defensive copy sâu |
-| Chỉ copy ở constructor | Accessor có thể để lộ mutable collection | Dùng immutable collection hoặc copy khi trả về |
-| Chỉ validate ở UI | API hoặc code nội bộ có thể tạo dữ liệu sai | Đặt invariant trong constructor |
-| Cho phép số lượng bằng 0 | Dòng hàng không có ý nghĩa nghiệp vụ | Kiểm tra `quantity > 0` |
-| Cộng tiền khác currency | Tổng tiền sai đơn vị | Kiểm tra currency trước phép cộng |
-| Dùng `double` cho tiền | Sai số biểu diễn số thực | Dùng `BigDecimal` với chính sách scale rõ ràng |
-| Dùng `BigDecimal.equals` để so số học | Scale khác nhau làm equality khác nhau | Dùng `compareTo` khi cần so sánh giá trị số |
-| Cố thay đổi record sau khi tạo | Đi ngược value semantics | Tạo record mới qua phương thức domain |
+| Using `final List` without copying | Callers can still modify list contents | Create a copy and use `List.copyOf` |
+| Using only `Collections.unmodifiableList(source)` | Callers can still mutate the source list | Copy first before exposing the collection |
+| Assuming records make every component immutable | Mutable components can still be mutated | Choose immutable types or deep defensive copies |
+| Copying only in the constructor | Accessors may expose a mutable collection | Use immutable collections or copy on return |
+| Validating only in the UI | APIs or internal code can create invalid data | Enforce invariants in the constructor |
+| Allowing quantity equal to 0 | Order line has no business meaning | Check `quantity > 0` |
+| Adding money with different currencies | Total amount has wrong unit | Validate currency before addition |
+| Using `double` for money | Floating-point representation inaccuracy | Use `BigDecimal` with an explicit scale policy |
+| Using `BigDecimal.equals` for numeric equality | Different scales cause equality to differ | Use `compareTo` when numeric value comparison is needed |
+| Trying to mutate a record after creation | Goes against value semantics | Create a new record via domain methods |
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-### Bài 1: Tạo kiểu định danh riêng
+### Exercise 1: Create a Dedicated Identifier Type
 
-Tạo record `OrderId(UUID value)` và kiểm tra `value` không null. Cập nhật `Order` để dùng `OrderId` thay cho `UUID` trực tiếp.
+Create a record `OrderId(UUID value)` and validate that `value` is non-null. Update `Order` to use `OrderId` instead of `UUID` directly.
 
-**Kết quả mong đợi:** Không thể vô tình truyền `CustomerId` hoặc một UUID không đúng ngữ cảnh vào constructor của `Order` nếu hệ thống định nghĩa các kiểu ID riêng.
+**Expected result:** A `CustomerId` or an out-of-context UUID cannot be accidentally passed to `Order`'s constructor if the system defines dedicated ID types.
 
-### Bài 2: Thêm ghi chú mà không sửa order cũ
+### Exercise 2: Add a Note Without Mutating the Old Order
 
-Viết phương thức `withNote(String key, String value)` trả về một `Order` mới. Phương thức phải từ chối key rỗng, copy map ghi chú hiện tại, thêm cặp key/value vào bản copy và gọi constructor để tạo order mới.
+Write a `withNote(String key, String value)` method that returns a new `Order`. The method must reject blank keys, copy the current notes map, add the key/value pair to the copy, and call the constructor to create the new order.
 
-**Kết quả mong đợi:** Order mới có ghi chú bổ sung; `notes()` của order ban đầu không đổi. Bản copy vẫn phải đi qua constructor để invariant được kiểm tra tập trung.
+**Expected result:** The new order has the additional note; `notes()` on the original order remains unchanged. The copy must still go through the constructor so invariants are validated centrally.
 
-### Bài 3: Kiểm tra quy tắc giảm giá
+### Exercise 3: Validate Discount Rules
 
-Thêm component `discount` kiểu `Money` vào order. Bảo đảm discount cùng currency với total và không lớn hơn tổng tiền hàng.
+Add a `discount` component of type `Money` to the order. Ensure the discount has the same currency as the total and does not exceed the total line amount.
 
-**Kết quả mong đợi:** Constructor từ chối discount âm, khác currency hoặc lớn hơn subtotal. Bổ sung test cho cả trường hợp hợp lệ và không hợp lệ.
+**Expected result:** The constructor rejects negative discounts, mismatched currencies, or discounts larger than the subtotal. Add tests for both valid and invalid cases.
 
-### Bài 4: Chứng minh defensive copy nông
+### Exercise 4: Demonstrate Shallow Defensive Copy
 
-Tạo một record thử nghiệm chứa `List<StringBuilder>`, copy list trong constructor rồi thay đổi một `StringBuilder` từ bên ngoài.
+Create a test record containing `List<StringBuilder>`, copy the list in the constructor, and then mutate one `StringBuilder` externally.
 
-**Kết quả mong đợi:** Không thể thêm/xóa phần tử qua list accessor, nhưng nội dung `StringBuilder` vẫn đổi. Sau đó thay component bằng `List<String>` hoặc copy từng phần tử sang kiểu immutable để loại bỏ đường thay đổi gián tiếp.
+**Expected result:** Elements cannot be added or removed via the list accessor, yet the `StringBuilder` contents still change. Then replace the component with `List<String>` or copy each element to an immutable type to eliminate the indirect mutation path.
 
-### Bài 5: Kiểm thử chuyển trạng thái
+### Exercise 5: Test State Transitions
 
-Viết phương thức `cancel()` chỉ cho phép hủy order ở trạng thái `DRAFT` hoặc `CONFIRMED`. Các trạng thái còn lại phải ném `IllegalStateException`.
+Write a `cancel()` method that only allows cancelling orders in `DRAFT` or `CONFIRMED` status. Other statuses must throw `IllegalStateException`.
 
-**Kết quả mong đợi:** Phương thức trả về order mới ở trạng thái `CANCELLED`; order ban đầu không thay đổi. Có test cho từng trạng thái đầu vào.
+**Expected result:** The method returns a new order in `CANCELLED` status; the original order remains unchanged. Include tests for each input status.
 
-## 15. Mở rộng bài thực hành
+## 15. Extending the Practice
 
-Sau khi hoàn thành mô hình cơ bản, có thể mở rộng theo các yêu cầu nghiệp vụ:
+After completing the basic model, you can extend it according to business requirements:
 
-- Thêm `discount` dưới dạng `Money`, đồng thời xác thực discount không vượt quá subtotal.
-- Thêm `shippingFee` và quy tắc miễn phí vận chuyển.
-- Thêm `OrderStatus` transition như `confirm`, `cancel`, `ship` và `complete`.
-- Thêm `OrderId` hoặc `CustomerId` thành record riêng để tránh truyền nhầm String.
-- Thêm phương thức `withNotes` trả về order mới khi cập nhật ghi chú.
-- Thêm kiểm tra trùng `productCode` nếu nghiệp vụ yêu cầu gộp cùng sản phẩm thành một dòng.
-- Xác định chính sách scale và rounding theo currency, thay vì áp dụng một quy tắc làm tròn chung.
+- Add `discount` as `Money`, and validate that the discount does not exceed the subtotal.
+- Add `shippingFee` and free-shipping rules.
+- Add `OrderStatus` transitions such as `confirm`, `cancel`, `ship`, and `complete`.
+- Add `OrderId` or `CustomerId` as dedicated records to avoid passing the wrong `String`.
+- Add a `withNotes` method that returns a new order when updating notes.
+- Add duplicate `productCode` checks if business rules require merging the same product into one line.
+- Define scale and rounding policies per currency, instead of applying one global rounding rule.
 
-Nếu hệ thống cần lưu lịch sử thay đổi, hãy xem mỗi lần cập nhật là một giá trị order mới hoặc một domain event. Record không tự tạo event sourcing, nhưng cấu trúc bất biến giúp lưu snapshot và so sánh trạng thái rõ ràng.
+If the system needs to store change history, treat each update as a new order value or a domain event. Records do not implement event sourcing by themselves, but their immutable structure makes storing snapshots and comparing states clear.
 
-## 16. Checklist review mô hình
+## 16. Model Review Checklist
 
-Trước khi dùng record làm domain model, kiểm tra:
+Before using records as a domain model, verify:
 
-- [ ] Component có thể biểu diễn bằng dữ liệu giá trị và không cần identity mutable không?
-- [ ] Mọi component bắt buộc đã được kiểm tra null?
-- [ ] Chuỗi đã được kiểm tra blank và chuẩn hóa nếu nghiệp vụ yêu cầu?
-- [ ] Số lượng, số tiền và trạng thái có invariant rõ ràng?
-- [ ] Collection đầu vào đã được copy?
-- [ ] Accessor có để lộ mutable collection không?
-- [ ] Phần tử trong collection có immutable không?
-- [ ] Các kiểu mutable như array, `Date` hoặc custom object có defensive copy hai chiều không?
-- [ ] Quy tắc currency, scale và rounding có rõ ràng không?
-- [ ] Phương thức cập nhật trả về object mới và không làm thay đổi object cũ?
-- [ ] Unit test đã kiểm tra cả input mutation và accessor mutation chưa?
+- [ ] Can the components be represented as value data without needing mutable identity?
+- [ ] Have all required components been checked for null?
+- [ ] Have strings been checked for blank values and normalized if business rules require?
+- [ ] Do quantities, monetary amounts, and statuses have clear invariants?
+- [ ] Are input collections copied?
+- [ ] Do accessors avoid exposing mutable collections?
+- [ ] Are elements inside collections immutable?
+- [ ] Do mutable types such as arrays, `Date`, or custom objects have two-way defensive copies?
+- [ ] Are currency, scale, and rounding rules explicit?
+- [ ] Do update methods return a new object without mutating the old object?
+- [ ] Do unit tests check both input mutation and accessor mutation?
 
-## Ghi nhớ
+## Key Takeaways
 
-Record phù hợp để biểu diễn value model như `Money`, `OrderLine` và `Order`. Compact canonical constructor là nơi bảo vệ invariant ngay khi tạo object. `List.copyOf` và `Map.copyOf` tạo snapshot collection không thể sửa đổi, còn immutable element giúp mô hình không bị thay đổi gián tiếp. Defensive copy của collection là copy nông; component mutable cần được copy sâu hoặc thay bằng kiểu immutable. Khi thay đổi trạng thái, tạo record mới qua phương thức domain như `confirm()` để giữ object cũ nguyên vẹn. Kiểm thử cả validation, thay đổi collection nguồn, accessor và phép tính để xác nhận hợp đồng của mô hình.
+Records are well-suited for representing value models such as `Money`, `OrderLine`, and `Order`. Compact canonical constructors are the place to enforce invariants immediately upon object creation. `List.copyOf` and `Map.copyOf` create unmodifiable collection snapshots, while immutable elements prevent indirect mutation of the model. Defensive copies of collections are shallow copies; mutable components must be deep-copied or replaced with immutable types. When changing state, create a new record via domain methods such as `confirm()` to leave the old object intact. Test validation, source collection mutation, accessors, and calculations to verify the model's contract.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 395 — Records](https://openjdk.org/jeps/395).
 - [Java Language Specification — Java SE 16, Records](https://docs.oracle.com/javase/specs/jls/se16/html/jls-8.html#jls-8.10).

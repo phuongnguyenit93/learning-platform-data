@@ -1,138 +1,138 @@
-# Các overload stream không bắt buộc truyền độ dài trong JDBC
+# Stream Overloads Without Mandatory Length in JDBC
 
-## 1. Tại sao JDBC cần overload stream không có length?
+## 1. Why does JDBC need lengthless stream overloads?
 
-Trong một ứng dụng Java, một giá trị SQL đôi khi là chuỗi ngắn hoặc một `byte[]` đã nằm sẵn trong bộ nhớ. Nhưng với ảnh, tệp PDF, bản ghi log, văn bản dài, dữ liệu từ pipeline hay nội dung được sinh dần, việc **đọc toàn bộ để đếm byte hoặc ký tự trước khi lưu** có thể tốn RAM, chậm hoặc không khả thi.
+In a Java application, a SQL value is sometimes a short string or a `byte[]` already sitting in memory. However, with images, PDF files, log records, long text, data from a pipeline, or incrementally generated content, **reading everything to count bytes or characters before saving** can consume excessive RAM, be slow, or be infeasible.
 
-JDBC có thể nhận dữ liệu qua:
+JDBC can accept data via:
 
-- `java.io.InputStream` — nguồn **bytes**: ảnh, PDF, file nhị phân; cũng có dạng bytes ASCII chuyên biệt.
-- `java.io.Reader` — nguồn **ký tự Unicode đã giải mã**: dữ liệu text, CLOB/NCLOB.
-- `java.sql.PreparedStatement` — bind dữ liệu vào dấu hỏi `?` của SQL.
-- `java.sql.CallableStatement` — bind tham số của stored procedures/functions nếu driver và DB hỗ trợ.
-- `java.sql.ResultSet` — cập nhật giá trị của các cột trong **updatable result set**.
+- `java.io.InputStream` — **byte** source: images, PDFs, binary files; also specialized ASCII byte streams.
+- `java.io.Reader` — **decoded Unicode character** source: text data, CLOB/NCLOB.
+- `java.sql.PreparedStatement` — bind data to `?` placeholders in SQL.
+- `java.sql.CallableStatement` — bind parameters of stored procedures/functions if supported by the driver and DB.
+- `java.sql.ResultSet` — update column values in an **updatable result set**.
 
-**JDBC 4.0 (Java SE 6)** bổ sung những overload cho phép truyền stream/reader **mà không khai báo sẵn số bytes/characters**. Các API này **vẫn được hỗ trợ ở Java SE 26** và dùng được từ Java 17+.
+**JDBC 4.0 (Java SE 6)** added overloads allowing streams/readers to be passed **without pre-declaring the number of bytes/characters**. These APIs **remain supported in Java SE 26** and work from Java 17+.
 
 ~~~java
-// Khi biết độ dài nguồn:
+// When the source length is known:
 ps.setBinaryStream(2, input, knownByteCount);
 
-// Khi không biết hoặc không muốn tính trước độ dài:
+// When length is unknown or you do not want to pre-calculate it:
 ps.setBinaryStream(2, input);
 ~~~
 
-Đây là **đoạn trích**, các biến `ps` (PreparedStatement), `input` (InputStream) và `knownByteCount` (long) phải được cung cấp ở code gọi.
+This is an **excerpt**; variables `ps` (`PreparedStatement`), `input` (`InputStream`), and `knownByteCount` (`long`) must be provided by the calling code.
 
-Bản thứ hai là **overload hai tham số**, không phải một tùy chọn đặc biệt cho `length=-1`. Driver có thể tiêu thụ dữ liệu cho tới **EOF**. Tuy nhiên **không có length không có nghĩa không có giới hạn, không dùng bộ đệm hoặc luôn nhanh hơn**. Driver có thể buffer toàn bộ stream tùy giao thức và implementation.
+The second form is a **two-parameter overload**, not a special option for `length=-1`. The driver can consume data until **EOF**. However, **omitting length does not mean there are no limits, no buffering, or that it is always faster**. The driver may buffer the entire stream depending on protocol and implementation.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-1. Nhận ra đúng các overload không có length trong `PreparedStatement`, `CallableStatement` và `ResultSet`.
-2. Chọn `InputStream` hoặc `Reader` theo data type, SQL column type và encoding.
-3. Dùng `setBinaryStream`/`setBlob` hoặc `setCharacterStream`/`setClob`/`setNClob` đúng hoàn cảnh.
-4. Giữ stream mở cho tới khi driver đã thực thi xong, đóng đúng tài nguyên và xử lý lỗi.
-5. Hiểu các rủi ro về EOF, timeout, nguồn vô hạn, batch, driver hỗ trợ không đầy đủ và transaction.
-6. Chạy một mock JDBC test **Java 17+** và biên dịch ví dụ dùng `DataSource` thực.
+1. Correctly recognize the lengthless overloads in `PreparedStatement`, `CallableStatement`, and `ResultSet`.
+2. Choose `InputStream` or `Reader` based on data type, SQL column type, and encoding.
+3. Use `setBinaryStream`/`setBlob` or `setCharacterStream`/`setClob`/`setNClob` in the right situations.
+4. Keep streams open until the driver finishes executing, close resources properly, and handle errors.
+5. Understand risks regarding EOF, timeouts, unbounded sources, batching, incomplete driver support, and transactions.
+6. Run a **Java 17+** mock JDBC test and compile an example using a real `DataSource`.
 
-## 2. Lịch sử API còn áp dụng
+## 2. Still-applicable API history
 
-Các overload no-length trong `PreparedStatement` như `setAsciiStream(int, InputStream)`, `setBinaryStream(int, InputStream)`, `setCharacterStream(int, Reader)`, `setNCharacterStream(int, Reader)`, `setBlob(int, InputStream)`, `setClob(int, Reader)` và `setNClob(int, Reader)` được Oracle Javadoc ghi **Since: 1.6**, tức **Java 6/JDBC 4.0**.
+The lengthless overloads in `PreparedStatement` such as `setAsciiStream(int, InputStream)`, `setBinaryStream(int, InputStream)`, `setCharacterStream(int, Reader)`, `setNCharacterStream(int, Reader)`, `setBlob(int, InputStream)`, `setClob(int, Reader)`, and `setNClob(int, Reader)` are marked **Since: 1.6** in Oracle Javadoc, i.e., **Java 6 / JDBC 4.0**.
 
-| Hợp đồng | Thời điểm | Dùng hiện nay |
+| Contract | Era | Modern usage |
 | --- | --- | --- |
-| Các stream setters có `int length` | Đã có ở những đời JDBC trước 4.0 | Vẫn tồn tại |
-| Nhiều stream setters có `long length` và **không có length** | **JDBC 4.0/Java 6** | Tiếp tục dùng trong Java hiện đại |
-| JDBC `Connection/Statement/ResultSet` là `AutoCloseable` để try-with-resources | **JDBC 4.1/Java 7** | Nên dùng ở Java 17+ |
-| `InputStream.readAllBytes`, `transferTo` | **Java 9+** | Hữu ích cho kiểm thử/download, không phải điều kiện của JDBC |
-| `Reader.transferTo` | **Java 10+** | Hữu ích cho mock test |
-| JDBC hiện hành trong Java SE 26 | JDBC 4.5 | Bao gồm những API hợp lệ từ JDBC 4.0 |
+| Stream setters taking `int length` | Present in JDBC versions prior to 4.0 | Still exist |
+| Many stream setters taking `long length` and **no length** | **JDBC 4.0 / Java 6** | Continue to be used in modern Java |
+| JDBC `Connection/Statement/ResultSet` as `AutoCloseable` for try-with-resources | **JDBC 4.1 / Java 7** | Recommended in Java 17+ |
+| `InputStream.readAllBytes`, `transferTo` | **Java 9+** | Useful for testing/downloads, not a JDBC requirement |
+| `Reader.transferTo` | **Java 10+** | Useful for mock tests |
+| Current JDBC in Java SE 26 | JDBC 4.5 | Includes valid APIs from JDBC 4.0 |
 
-**Không dùng `PreparedStatement.setUnicodeStream` trong code mới.** Nó đã deprecated; để đưa Unicode text vào SQL, nên dùng `Reader` được giải mã đúng charset và `setCharacterStream`/`setClob` phù hợp với schema.
+**Do not use `PreparedStatement.setUnicodeStream` in new code.** It is deprecated; to pass Unicode text into SQL, use a `Reader` decoded with the proper charset and `setCharacterStream`/`setClob` matching the schema.
 
-**Phân biệt timeline:** ví dụ Java 17+ trong bài dùng try-with-resources, nhưng không tuyên bố đây là tính năng của Java 6. Việc dùng API mới cho quản lý tài nguyên không làm thay đổi nguồn gốc JDBC 4.0 của các overload no-length.
+**Distinguish the timeline:** the Java 17+ example in this lesson uses try-with-resources, without claiming that is a Java 6 feature. Using newer APIs for resource management does not change the JDBC 4.0 origin of the lengthless overloads.
 
-## 3. Những overload quan trọng của PreparedStatement
+## 3. Key PreparedStatement overloads
 
-| Chữ ký không có length | Nguồn | Ý nghĩa SQL |
+| Lengthless signature | Source | SQL meaning |
 | --- | --- | --- |
-| `setAsciiStream(int, InputStream)` | Bytes ASCII | Gửi ký tự ASCII, thường cho kiểu text dài |
-| `setBinaryStream(int, InputStream)` | Bytes nhị phân | Stream nhị phân tổng quát; driver ánh xạ theo kiểu SQL |
-| `setCharacterStream(int, Reader)` | Ký tự Java | Stream text Unicode |
-| `setNCharacterStream(int, Reader)` | Ký tự Java | Dữ liệu SQL national-character |
-| `setBlob(int, InputStream)` | Bytes nhị phân | Chỉ rõ SQL `BLOB` |
-| `setClob(int, Reader)` | Ký tự Java | Chỉ rõ SQL `CLOB` |
-| `setNClob(int, Reader)` | Ký tự Java | Chỉ rõ SQL `NCLOB` |
+| `setAsciiStream(int, InputStream)` | ASCII bytes | Send ASCII characters, typically for long text types |
+| `setBinaryStream(int, InputStream)` | Binary bytes | Generic binary stream; driver maps by SQL type |
+| `setCharacterStream(int, Reader)` | Java characters | Unicode text stream |
+| `setNCharacterStream(int, Reader)` | Java characters | SQL national-character data |
+| `setBlob(int, InputStream)` | Binary bytes | Explicitly specifies SQL `BLOB` |
+| `setClob(int, Reader)` | Java characters | Explicitly specifies SQL `CLOB` |
+| `setNClob(int, Reader)` | Java characters | Explicitly specifies SQL `NCLOB` |
 
-Đối số `int` đầu tiên là **parameter index bắt đầu từ 1**, tương ứng thứ tự dấu `?` trong `PreparedStatement`. Không phải index 0 của mảng Java.
+The first `int` argument is the **1-based parameter index**, corresponding to the order of `?` placeholders in `PreparedStatement`. It is not a 0-based Java array index.
 
-Ví dụ minh họa ba dạng:
+Illustrative example of three forms:
 
 ~~~java
-ps.setBlob(2, blobInput);                   // Không cần length.
-ps.setBlob(2, blobInput, exactByteCount);   // Biết length (long).
-ps.setCharacterStream(3, textReader);       // Không cần character length.
+ps.setBlob(2, blobInput);                   // No length needed.
+ps.setBlob(2, blobInput, exactByteCount);   // Known length (long).
+ps.setCharacterStream(3, textReader);       // No character length needed.
 ~~~
 
-**Đây là đoạn trích**, các biến đã khai báo bên ngoài. Đừng gọi hai lời gọi `setBlob` trên cùng tham số 2 như hai phần của một insert; chúng là **các cách chọn overload khác nhau**.
+**This is an excerpt** with variables declared outside. Do not call two `setBlob` calls on the same parameter 2 as two parts of one insert; they are **different overload choices**.
 
-### 3.1. setBinaryStream hay setBlob?
+### 3.1. setBinaryStream or setBlob?
 
-Cả hai nhận `InputStream`, nhưng mục tiêu khác nhau:
+Both accept `InputStream`, but their intent differs:
 
-- `setBinaryStream` gửi stream nhị phân tổng quát cho các kiểu binary/long binary.
-- `setBlob` nói rõ với driver rằng tham số thuộc loại SQL **BLOB**. Driver có thể tránh suy đoán kiểu và chọn cách gửi phù hợp với BLOB.
-- Với cột BLOB, thường chọn `setBlob` nếu driver hỗ trợ. Với cột binary/VARBINARY có thể chọn `setBinaryStream`.
-- Không có đảm bảo hiệu năng/compatibility giống nhau trên mọi database. Một driver có thể hỗ trợ phương thức này nhưng không hỗ trợ phương thức kia.
+- `setBinaryStream` sends a generic binary stream for binary/long binary types.
+- `setBlob` explicitly informs the driver that the parameter belongs to SQL type **BLOB**. The driver can avoid guessing the type and pick a BLOB-appropriate transfer strategy.
+- For BLOB columns, usually choose `setBlob` if supported by the driver. For binary/VARBINARY columns, `setBinaryStream` may be chosen.
+- There is no guarantee of identical performance/compatibility across every database. One driver might support one method while not supporting the other.
 
-Để biết đúng mapping cần xem **SQL column type và tài liệu driver**, không suy chỉ từ Java `InputStream`.
+To find the right mapping, consult the **SQL column type and driver documentation**, rather than inferring solely from Java `InputStream`.
 
-### 3.2. setCharacterStream, setClob và setNClob
+### 3.2. setCharacterStream, setClob, and setNClob
 
-Ba overload nhận `Reader` nhưng khác SQL semantics:
+Three overloads accept `Reader` yet differ in SQL semantics:
 
-- `setCharacterStream` là cách truyền text qua Reader, driver chọn mapping dựa trên schema.
-- `setClob` chỉ rõ SQL CLOB.
-- `setNClob` chỉ rõ SQL NCLOB; `setNCharacterStream` dành cho national-character data tương ứng.
+- `setCharacterStream` is the general way to pass text via `Reader`; the driver chooses the mapping based on schema.
+- `setClob` explicitly indicates SQL `CLOB`.
+- `setNClob` explicitly indicates SQL `NCLOB`; `setNCharacterStream` is for corresponding national-character data.
 
-**Tiếng Việt/emoji không bắt buộc phải dùng NClob.** Nhiều DBMS có cột text/CLOB với Unicode encoding. Chọn theo schema, driver và kiểm thử dữ liệu thật, không theo việc ký tự thuộc ngôn ngữ nào.
+**Vietnamese/emoji does not force using NClob.** Many DBMSs provide text/CLOB columns with Unicode encoding. Choose based on schema, driver, and real data testing, not by which language the characters belong to.
 
-### 3.3. setAsciiStream chỉ dành cho ASCII
+### 3.3. setAsciiStream is only for ASCII
 
-Không gửi UTF-8 có dấu/emoji qua ASCII setter chỉ vì nó cũng nhận bytes. Giả sử chuỗi `Tiếng Việt` được mã hóa UTF-8: dữ liệu có nhiều byte lớn hơn 0x7F, không còn là ASCII thuần.
+Do not pass accented UTF-8 or emoji through an ASCII setter just because it also takes bytes. Suppose the string `Tiếng Việt` is UTF-8 encoded: the data contains multiple bytes above 0x7F, so it is no longer pure ASCII.
 
-Cách xử lý văn bản Unicode phù hợp:
+Appropriate handling of Unicode text:
 
 ~~~java
 try (Reader reader = new java.io.StringReader("Tiếng Việt 🎯")) {
     ps.setCharacterStream(1, reader);
-    ps.executeUpdate();  // Driver xử lý Reader trước khi nguồn đóng.
+    ps.executeUpdate();  // Driver processes Reader before the source closes.
 }
 ~~~
 
-Đây là **đoạn trích**. `ps` phải còn mở và được đóng ở phạm vi ngoài. Với file UTF-8, dùng `Files.newBufferedReader(file, StandardCharsets.UTF_8)` thay vì tự chuyển sang ASCII.
+This is an **excerpt**. `ps` must remain open and be closed in an outer scope. For UTF-8 files, use `Files.newBufferedReader(file, StandardCharsets.UTF_8)` instead of manually converting to ASCII.
 
-### 3.4. setNull khác stream rỗng
+### 3.4. setNull differs from an empty stream
 
-- SQL NULL: `ps.setNull(2, java.sql.Types.BLOB)` (hoặc SQL type tương ứng).
-- Stream rỗng: `ps.setBlob(2, new ByteArrayInputStream(new byte[0]))`.
+- SQL NULL: `ps.setNull(2, java.sql.Types.BLOB)` (or corresponding SQL type).
+- Empty stream: `ps.setBlob(2, new ByteArrayInputStream(new byte[0]))`.
 
-Đó **không phải cùng một giá trị**. Hành vi chấp nhận zero-length BLOB/CLOB cũng phải được kiểm tra theo DBMS. Với `null` Java literal, các overload `setBlob(index, Blob)` và `setBlob(index, InputStream)` có thể gây vấn đề overload resolution; hãy dùng `setNull` cho SQL NULL.
+These **are not the same value**. Behavior regarding zero-length BLOB/CLOB acceptance must also be tested per DBMS. With a Java `null` literal, the overloads `setBlob(index, Blob)` and `setBlob(index, InputStream)` can cause overload resolution ambiguity; use `setNull` for SQL NULL.
 
-## 4. No-length nghĩa là đọc dữ liệu từ vị trí hiện tại đến EOF
+## 4. No-length means reading data from the current position to EOF
 
-Dữ liệu stream **có trạng thái vị trí**. Sau khi bạn đọc một số bytes/chars, chúng không tự xuất hiện trở lại khi bind với JDBC.
+Stream data **has positional state**. Once you read some bytes/chars, they do not magically reappear when bound to JDBC.
 
 ~~~text
-InputStream / Reader (vị trí hiện tại)
+InputStream / Reader (current position)
               |
        ps.setBlob(2, source)
               |
        ps.executeUpdate()
               |
-       Driver có thể đọc/chunk/buffer
+       Driver may read/chunk/buffer
               |
               v
            Stream EOF
@@ -141,45 +141,45 @@ InputStream / Reader (vị trí hiện tại)
         SQL parameter value
 ~~~
 
-JDBC **không cam kết driver bắt đầu đọc ở cùng một thời điểm** trong mọi implementation: một số đọc ngay lúc setter, một số đọc khi `execute/executeUpdate/executeBatch`. Vì thế code portable nên **giữ nguồn mở cho tới khi việc thực thi đã xong**.
+JDBC **does not guarantee the driver starts reading at the exact same moment** across all implementations: some read immediately in the setter, while others read during `execute/executeUpdate/executeBatch`. Therefore, portable code must **keep the source open until execution finishes**.
 
-### Quy tắc lifetime
+### Lifetime rules
 
-1. Mở nguồn trước khi bind, giữ nguồn tới lúc thực thi thành công/thất bại và driver không còn cần nó.
-2. Không gọi `close` ngay sau `setBlob` rồi mới `executeUpdate`.
-3. Không đếm bytes bằng cách đọc một lượt rồi truyền nguồn đang ở EOF.
-4. Không dùng lại cùng một stream cho hai tham số hoặc nhiều batch entries nếu không tạo nguồn mới/reset hợp lệ.
-5. Application chịu trách nhiệm đóng `InputStream`/`Reader` bằng try-with-resources; không giả định driver tự đóng chúng.
-6. Khi đọc dữ liệu từ `ResultSet.getBinaryStream/getCharacterStream`, xử lý khi ResultSet/Connection còn mở.
-7. Stream lỗi giữa chừng phải dẫn đến xử lý error/transaction rõ, không ngầm ghi thiếu dữ liệu mà vẫn báo thành công.
+1. Open the source before binding, and keep it open until execution succeeds/fails and the driver no longer needs it.
+2. Do not call `close` immediately after `setBlob` before calling `executeUpdate`.
+3. Do not count bytes by reading through once and then passing a source sitting at EOF.
+4. Do not reuse the same stream for two parameters or multiple batch entries without creating a new source or valid reset.
+5. The application is responsible for closing `InputStream`/`Reader` with try-with-resources; do not assume the driver closes them automatically.
+6. When reading data from `ResultSet.getBinaryStream/getCharacterStream`, process while `ResultSet`/`Connection` are still open.
+7. A mid-stream error must lead to explicit error/transaction handling, never silently writing partial data while reporting success.
 
-**Phản ví dụ:**
+**Counterexample:**
 
 ~~~java
 InputStream in = java.nio.file.Files.newInputStream(path);
 ps.setBlob(2, in);
-in.close();             // Sai: có thể đóng trước khi driver đọc.
+in.close();             // Wrong: may close before driver reads.
 ps.executeUpdate();
 ~~~
 
-Đây là đoạn trích **cố ý sai**. `path`/`ps` do caller cung cấp. Việc có thể chạy được với driver eager-buffer không làm nó thành hợp đồng portable.
+This is an **intentionally wrong** snippet. `path`/`ps` are supplied by the caller. The fact that it might work with an eager-buffering driver does not make it a portable contract.
 
-**Cách đúng:**
+**Correct approach:**
 
 ~~~java
 try (InputStream in = java.nio.file.Files.newInputStream(path)) {
     ps.setBlob(2, in);
-    ps.executeUpdate();       // Nguồn còn mở lúc thực thi.
+    ps.executeUpdate();       // Source remains open during execution.
 }
 ~~~
 
-Đây là đoạn trích với `ps` đang mở và được đóng ở bên ngoài. Trong code repository hoàn chỉnh ở mục 7, connection, statement và stream đều được đóng chính xác.
+This is an excerpt with `ps` already open and closed outside. In the complete repository code in section 7, connection, statement, and stream are all properly closed.
 
-## 5. Java 17+ runnable: kiểm tra cả bảy overload không length
+## 5. Runnable Java 17+: testing all seven lengthless overloads
 
-Để tập trung vào chữ ký API, ta dùng **dynamic proxy mô phỏng `PreparedStatement`**. Mock lưu đúng các nguồn được bind và chỉ đọc chúng tại `executeUpdate()`. Nó **không kết nối database**, không có SQL thật và **không chứng minh** vendor driver hỗ trợ BLOB/CLOB/NCLOB.
+To focus on API signatures, we use a **dynamic proxy simulating `PreparedStatement`**. The mock records bound sources and reads them only at `executeUpdate()`. It **does not connect to a database**, has no real SQL, and **does not prove** any vendor driver supports BLOB/CLOB/NCLOB.
 
-Lưu file `LengthlessStreamsDemo.java`:
+Save as `LengthlessStreamsDemo.java`:
 
 ~~~java
 import java.io.*;
@@ -305,14 +305,14 @@ public final class LengthlessStreamsDemo {
 }
 ~~~
 
-### 5.1. Chạy ví dụ
+### 5.1. Running the example
 
 ~~~bash
 javac -encoding UTF-8 --release 17 LengthlessStreamsDemo.java
 java LengthlessStreamsDemo
 ~~~
 
-**Stdout chính xác** đã chạy trên OpenJDK 24 với `--release 17`:
+**Exact stdout** run on OpenJDK 24 with `--release 17`:
 
 ~~~text
 no-length-setters=7
@@ -327,20 +327,20 @@ statement-closed=true
 tests=PASS
 ~~~
 
-### 5.2. Vì sao mock vẫn có giá trị?
+### 5.2. Why is a mock still valuable?
 
-- Dòng `no-length-setters=7` cộng assertions kiểm tra **bảy setters nhận đúng hai đối số** (`parameterIndex` + nguồn).
-- `binary` lưu đúng 4 bytes, kể cả 0 và 255; không có text conversion.
-- Giá trị Unicode `Tiếng Việt 🎯` được kiểm tra bằng `String.equals`. `unicode.length()==13` là **UTF-16 code units**, không phải UTF-8 bytes hoặc số graphemes.
-- ASCII được đọc theo `StandardCharsets.US_ASCII`.
-- Mock chỉ đọc nguồn tại lúc `executeUpdate`, minh họa rõ lý do không nên đóng sớm.
-- `statement-closed=true` chứng minh try-with-resources gọi `close()`.
+- The line `no-length-setters=7` plus assertions verify **seven setters accept exactly two arguments** (`parameterIndex` + source).
+- `binary` preserves exact 4 bytes, including 0 and 255; no text conversion occurs.
+- The Unicode value `Tiếng Việt 🎯` is checked with `String.equals`. `unicode.length()==13` is **UTF-16 code units**, not UTF-8 bytes or grapheme count.
+- ASCII is read using `StandardCharsets.US_ASCII`.
+- The mock reads sources only at `executeUpdate`, clearly illustrating why streams must not be closed early.
+- `statement-closed=true` confirms try-with-resources invokes `close()`.
 
-**Giới hạn bắt buộc ghi nhớ:** mock cố tình dùng `InputStream.readAllBytes` và `Reader.transferTo` để dễ assert, **không phải gợi ý đọc hết BLOB production vào RAM**. Driver thật có thể gửi chunks hoặc buffer theo chiến lược khác. Không có database, transaction, SQL schema, mạng hay vendor-specific error trong test này.
+**Mandatory limitation to remember:** the mock intentionally uses `InputStream.readAllBytes` and `Reader.transferTo` for easy assertions, **not as a suggestion to read entire production BLOBs into RAM**. Real drivers may send chunks or buffer with different strategies. There is no database, transaction, SQL schema, network, or vendor-specific error in this test.
 
-## 6. InputStream, Reader và số byte so với số ký tự
+## 6. InputStream, Reader, and byte count vs. character count
 
-Với file UTF-8:
+For a UTF-8 file:
 
 ~~~text
 File bytes (UTF-8)  -- Files.newBufferedReader(file, UTF_8) --> Reader
@@ -352,33 +352,33 @@ File bytes (UTF-8)  -- Files.newBufferedReader(file, UTF_8) --> Reader
                            SQL text column (driver mapping)
 ~~~
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Cách đo | Đếm cái gì? | Có dùng làm length cho InputStream? |
+| Measurement | What does it count? | Valid as length for InputStream? |
 | --- | --- | --- |
-| `Files.size(path)` | **Bytes** của file | Có thể, nếu file ổn định và length contract tính bằng byte |
-| `String.length()` | **UTF-16 code units** | Không |
-| `String.codePointCount(...)` | Unicode code points | Không |
-| `Reader` đọc ký tự Java | Characters/chars từ Reader | Không tương đương byte count |
-| `InputStream.available()` | Ước lượng bytes có thể đọc ngay không block | **Không phải tổng số byte** |
-| Grapheme clusters | Ký tự người dùng nhìn thấy | Không phải length JDBC |
+| `Files.size(path)` | File **bytes** | Possibly, if the file is stable and the length contract is in bytes |
+| `String.length()` | **UTF-16 code units** | No |
+| `String.codePointCount(...)` | Unicode code points | No |
+| `Reader` reading Java characters | Characters/chars from Reader | Not equivalent to byte count |
+| `InputStream.available()` | Estimate of bytes readable immediately without blocking | **Not the total byte count** |
+| Grapheme clusters | User-perceived characters | Not a JDBC length |
 
-Ví dụ `Tiếng Việt 🎯` có emoji ngoài BMP nên `String.length()` có thể khác số code points; số bytes UTF-8 còn khác nữa. **Không dùng `Files.size(path)` làm `length` cho `setCharacterStream(..., Reader, long)`** trên văn bản UTF-8.
+For example, `Tiếng Việt 🎯` has an emoji outside the BMP, so `String.length()` can differ from the code point count; UTF-8 byte count differs even further. **Do not use `Files.size(path)` as `length` for `setCharacterStream(..., Reader, long)`** on UTF-8 text.
 
-Overload không length giúp tránh phép đếm sai hoặc phải đọc trước nguồn chỉ để tính length. Tuy nhiên nếu driver tối ưu nhờ length và biết length chính xác, vẫn có thể chọn overload có length theo `InputStream` byte count hoặc `Reader` character count đúng contract.
+The lengthless overload avoids miscounting or pre-reading the source just to compute length. However, if a driver optimizes using length and the exact length is known, you may still choose the length-based overload with `InputStream` byte count or `Reader` character count per contract.
 
-### 6.1. Không tự dùng available() để truyền length
+### 6.1. Do not use available() to pass length
 
 ~~~java
-int wrongLength = input.available(); // Không phải tổng số byte trong stream.
+int wrongLength = input.available(); // Not the total number of bytes in the stream.
 ps.setBinaryStream(1, input, wrongLength);
 ~~~
 
-Đây là **đoạn phản ví dụ**. `available()` không trả total length và có thể là 0 với stream vẫn còn data. Với nguồn không biết length, dùng no-length overload khi driver hỗ trợ.
+This is a **counterexample snippet**. `available()` does not return total length and can be 0 even for a stream with remaining data. For sources of unknown length, use the lengthless overload when supported by the driver.
 
-### 6.2. ASCII không thay thế UTF-8
+### 6.2. ASCII does not replace UTF-8
 
-Một `InputStream` có bytes UTF-8 chứa tiếng Việt **không phải** stream ASCII. Nếu muốn lưu văn bản:
+An `InputStream` containing UTF-8 bytes of Vietnamese text is **not** an ASCII stream. If you want to store text:
 
 ~~~java
 try (Reader reader = java.nio.file.Files.newBufferedReader(
@@ -388,21 +388,21 @@ try (Reader reader = java.nio.file.Files.newBufferedReader(
 }
 ~~~
 
-Đây là **đoạn trích**; `ps` phải được khai báo/đóng bên ngoài. Nếu muốn lưu **đúng những bytes UTF-8 gốc** mà không chuyển đổi text, dùng binary column và `setBinaryStream/setBlob`, với khác biệt rằng cột sẽ không mang semantics của SQL text.
+This is an **excerpt**; `ps` must be declared/closed outside. If you want to store **exact original UTF-8 bytes** without text conversion, use a binary column and `setBinaryStream/setBlob`, with the difference that the column will not carry SQL text semantics.
 
-### 6.3. National character type không mặc định cần thiết
+### 6.3. National character types are not required by default
 
-`setNCharacterStream` và `setNClob` phù hợp với cột national types khi DB/driver hỗ trợ. Nhiều DB hiện đại dùng UTF-8 hoặc Unicode native cho text/CLOB thường. Hãy xem schema, tài liệu driver và kiểm thử. **Không biến lời khuyên “hỗ trợ tiếng Việt” thành “bắt buộc setNClob”**.
+`setNCharacterStream` and `setNClob` fit national-type columns when supported by the DB/driver. Many modern DBs use UTF-8 or native Unicode for regular text/CLOBs. Inspect the schema, driver documentation, and test. **Do not turn "supports Vietnamese" into "must use setNClob".**
 
-## 7. Ví dụ repository sử dụng DataSource và file thật
+## 7. Repository example using DataSource and real files
 
-`RealStreamRepository` là code production-oriented sử dụng những API JDBC còn hỗ trợ. Nó:
+`RealStreamRepository` is production-oriented code using currently supported JDBC APIs. It:
 
-- Upload tệp binary bằng `setBlob(index, InputStream)` không length.
-- Upload tệp UTF-8 đã giải mã bằng `setClob(index, Reader)` không length.
-- Download BLOB bằng `ResultSet.getBinaryStream` khi cursor đang mở.
+- Uploads a binary file via lengthless `setBlob(index, InputStream)`.
+- Uploads a decoded UTF-8 file via lengthless `setClob(index, Reader)`.
+- Downloads a BLOB via `ResultSet.getBinaryStream` while the cursor is open.
 
-**Chú ý:** ví dụ chỉ **biên dịch**, không thể thực thi SQL nếu chưa có `DataSource` của vendor và schema phù hợp. `documents(id, payload)` phải có một cột kiểu BLOB tương thích; `notes(id, body)` phải có cột CLOB/text tương thích. DDL cụ thể tùy DBMS.
+**Note:** the example only **compiles**; it cannot execute SQL without a vendor `DataSource` and matching schema. `documents(id, payload)` must have a compatible BLOB column; `notes(id, body)` must have a compatible CLOB/text column. Exact DDL depends on the DBMS.
 
 File `RealStreamRepository.java`:
 
@@ -463,17 +463,17 @@ public final class RealStreamRepository {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 RealStreamRepository.java
 ~~~
 
-**Đã biên dịch thành công bằng OpenJDK 24 với `--release 17`.** Tệp không có `main`; **không có stdout cố định** và không tuyên bố đã kiểm thử với database thật.
+**Compiled successfully on OpenJDK 24 with `--release 17`.** The file has no `main`; **there is no fixed stdout** and no claim of testing against a real database.
 
-### 7.1. Thứ tự đóng tài nguyên
+### 7.1. Resource closing order
 
-Với:
+With:
 
 ~~~java
 try (Connection c = source.getConnection();
@@ -484,29 +484,29 @@ try (Connection c = source.getConnection();
 }
 ~~~
 
-Java đóng theo thứ tự ngược **in → ps → c**, sau khi method body đã kết thúc. Vì vậy nguồn còn mở lúc execute. Nếu `source` là DataSource có pool, `c.close()` có thể trả logical connection về pool thay vì đóng physical socket; không giữ nó sau scope.
+Java closes in reverse order **in → ps → c** after the block finishes. Thus the source remains open during execution. If `source` is a pooled `DataSource`, `c.close()` may return the logical connection to the pool rather than closing the physical socket; do not retain it beyond the scope.
 
-Đây là đoạn trích, `source`/`sql`/`path` đến từ caller. Ở production, hạn chế quyền đọc file và kích thước payload, kiểm soát exceptions/transaction và timeout.
+This is an excerpt with `source`/`sql`/`path` supplied by the caller. In production, restrict file read permissions and payload sizes, and manage exceptions/transactions and timeouts.
 
-### 7.2. Download cần xử lý khi ResultSet còn mở
+### 7.2. Downloads must be processed while ResultSet is open
 
-`ResultSet.getBinaryStream("payload")` trả `InputStream` phụ thuộc ResultSet/Connection. Không được trả stream đó từ repository sau khi đóng cursor. Phải đọc hết khi `ResultSet` còn mở; đó là lý do code `downloadBlob` dùng nested try-with-resources.
+`ResultSet.getBinaryStream("payload")` returns an `InputStream` tied to the `ResultSet`/`Connection`. Never return that stream from the repository after closing the cursor. Finish reading while the `ResultSet` is open; that is why `downloadBlob` uses nested try-with-resources.
 
-Khi `getBinaryStream` trả `null`, cột có thể là SQL NULL. Khi `rs.next()==false`, không có hàng. Hai trạng thái này khác nhau.
+When `getBinaryStream` returns `null`, the column may be SQL NULL. When `rs.next()==false`, there is no row. Those two states are distinct.
 
-**An toàn file đích:** `Files.newOutputStream(destination)` mặc định có thể tạo hoặc truncate file. Code sản phẩm cần xác thực đường dẫn, quyền ghi, chính sách không ghi đè và sử dụng temp file/atomic publish khi download lớn có thể bị ngắt giữa chừng.
+**Target file safety:** `Files.newOutputStream(destination)` by default may create or truncate the file. Production code must validate paths, write permissions, non-overwrite policies, and use a temp file/atomic publish when large downloads might abort mid-way.
 
-### 7.3. Cần cùng một transaction nếu có nhiều insert
+### 7.3. Use the same transaction if performing multiple inserts
 
-Hai methods upload trong ví dụ mỗi method tự lấy một Connection và dùng transaction behavior mặc định; **không phải một giao dịch chung cho cả hai**. Nếu nghiệp vụ cần ghi đồng thời tài liệu, metadata và log thành một transaction, truyền một Connection/transaction context chung theo thiết kế hoặc dùng transaction manager. Xử lý commit/rollback trước khi close và bảo đảm idempotency khi retry.
+The two upload methods in the example each obtain their own `Connection` and use default transaction behavior; **they are not a shared transaction**. If business logic needs to write a document, metadata, and log together in one transaction, pass a shared `Connection`/transaction context per design or use a transaction manager. Handle commit/rollback before closing and ensure idempotency on retry.
 
-## 8. CallableStatement và ResultSet cũng có overload no-length
+## 8. CallableStatement and ResultSet also have lengthless overloads
 
-### 8.1. CallableStatement theo tên tham số
+### 8.1. CallableStatement by parameter name
 
-`CallableStatement` kế thừa `PreparedStatement`. Ngoài các setter theo index, nó có các overload nhận **String parameterName**, ví dụ:
+`CallableStatement` extends `PreparedStatement`. Besides index-based setters, it provides overloads taking **`String parameterName`**, for example:
 
-| CallableStatement | Ý nghĩa |
+| CallableStatement | Meaning |
 | --- | --- |
 | `setAsciiStream(String, InputStream)` | ASCII |
 | `setBinaryStream(String, InputStream)` | Binary |
@@ -516,19 +516,19 @@ Hai methods upload trong ví dụ mỗi method tự lấy một Connection và d
 | `setClob(String, Reader)` | CLOB |
 | `setNClob(String, Reader)` | NCLOB |
 
-Named parameters có được hỗ trợ hay không còn tùy driver/stored procedure. Không tự suy rằng mọi DB hỗ trợ tên tham số và mọi overload có semantics như nhau.
+Whether named parameters are supported depends on the driver/stored procedure. Do not assume every DB supports parameter names or that all overloads share identical semantics.
 
-### 8.2. ResultSet.update... với index hoặc column label
+### 8.2. ResultSet.update... with index or column label
 
-Với **updatable ResultSet** có thể dùng `updateAsciiStream`, `updateBinaryStream`, `updateCharacterStream`, `updateNCharacterStream`, `updateBlob`, `updateClob` và `updateNClob` **không truyền length**. Đối số đầu tiên là column index (`int`) hoặc column label (`String`).
+With an **updatable ResultSet**, you can use `updateAsciiStream`, `updateBinaryStream`, `updateCharacterStream`, `updateNCharacterStream`, `updateBlob`, `updateClob`, and `updateNClob` **without passing length**. The first argument is a column index (`int`) or column label (`String`).
 
-Khác với binding `PreparedStatement`, cập nhật qua cursor cần ResultSet được tạo **CONCUR_UPDATABLE**, cursor ở hàng hợp lệ và gọi `updateRow()` (hoặc `insertRow()` khi thêm hàng) để ghi thay đổi. `DatabaseMetaData.supportsResultSetConcurrency(type, mode)` có thể hướng dẫn feature gate, nhưng SQL query cụ thể/driver vẫn có thể không cho update.
+Unlike `PreparedStatement` binding, cursor updates require a `ResultSet` created with **`CONCUR_UPDATABLE`**, positioned on a valid row, and calling `updateRow()` (or `insertRow()` when adding a row) to write changes. `DatabaseMetaData.supportsResultSetConcurrency(type, mode)` can guide feature gating, yet a specific SQL query/driver may still disallow updates.
 
-Đừng gọi `rs.updateBlob("payload",stream)` rồi đóng ResultSet mà bỏ `updateRow()` và cho rằng dữ liệu đã lưu. Nếu updatable cursors khó portable, dùng SQL `UPDATE ... WHERE id = ?` qua `PreparedStatement` với parameterized SQL thường dễ quản lý hơn.
+Do not call `rs.updateBlob("payload", stream)`, close the `ResultSet` without `updateRow()`, and assume the data was saved. When updatable cursors are hard to make portable, SQL `UPDATE ... WHERE id = ?` via `PreparedStatement` with parameterized SQL is usually easier to manage.
 
-### 8.3. File compile-only kiểm tra hai họ API
+### 8.3. Compile-only file checking both API families
 
-Tệp `MoreStreamOverloads.java`:
+File `MoreStreamOverloads.java`:
 
 ~~~java
 import java.io.InputStream;
@@ -560,35 +560,35 @@ public final class MoreStreamOverloads {
 }
 ~~~
 
-Biên dịch:
+Compile:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 MoreStreamOverloads.java
 ~~~
 
-**PASS** khi biên dịch bằng OpenJDK 24 với `--release 17`. **Không có `main()`, không gọi stored procedure và không dùng database thật.**
+**PASS** when compiled with OpenJDK 24 using `--release 17`. **There is no `main()`, no stored procedure call, and no real database.**
 
-**Đặc biệt quan trọng:** file này **cố tình dùng lại cùng stream/reader cho nhiều setters chỉ để compiler xác nhận chữ ký**, không phải một workflow thực thi hợp lệ. Trong production, hãy truyền **nguồn độc lập, còn mở và đúng vị trí** cho từng tham số/cột. Không áp dụng `executeBatch()/updateRow()` cho fixture trên vì cùng stream dễ bị tiêu thụ nhiều lần.
+**Especially important:** this file **intentionally reuses the same stream/reader across multiple setters purely so the compiler verifies signatures**; it is not a valid execution workflow. In production, pass **independent, still-open, properly positioned sources** for each parameter/column. Do not invoke `executeBatch()/updateRow()` on the fixture above since the same stream would be consumed multiple times.
 
-### 8.4. Đọc từ ResultSet khác cập nhật bằng ResultSet
+### 8.4. Reading from ResultSet differs from updating via ResultSet
 
 ~~~text
-Ghi bằng PreparedStatement:
+Writing with PreparedStatement:
 InputStream/Reader -> set... -> executeUpdate() -> Database
 
-Ghi bằng updatable ResultSet:
+Writing with updatable ResultSet:
 InputStream/Reader -> update... -> updateRow() -> Database
 
-Đọc dữ liệu:
+Reading data:
 Database -> ResultSet.getBinaryStream()/getCharacterStream()
-         -> InputStream/Reader -> ứng dụng / file
+         -> InputStream/Reader -> application / file
 ~~~
 
-`ResultSet.getBinaryStream` và `getCharacterStream` đã là **getter không yêu cầu length**; đừng nhầm chúng với no-length setter overloads được bổ sung trong JDBC 4.0.
+`ResultSet.getBinaryStream` and `getCharacterStream` are already **getters that require no length**; do not confuse them with the lengthless setter overloads added in JDBC 4.0.
 
-## 9. Có length hay không: chọn theo khả năng driver và workload
+## 9. Length or no length: choose by driver capability and workload
 
-Oracle Javadoc lưu ý rằng **driver đôi khi hoạt động hiệu quả hơn khi biết length**. Ví dụ với file nhị phân ổn định:
+Oracle Javadoc notes that **drivers sometimes operate more efficiently when the length is known**. For example, with a stable binary file:
 
 ~~~java
 long byteCount = java.nio.file.Files.size(path);
@@ -598,190 +598,190 @@ try (InputStream in = java.nio.file.Files.newInputStream(path)) {
 }
 ~~~
 
-Đây là đoạn trích, `ps` là PreparedStatement còn mở. Truyền length đáng tin có thể giúp driver pre-allocate hoặc chọn giao thức thuận lợi, nhưng **file có thể thay đổi** giữa `Files.size` và lúc đọc, nên cần điều kiện nguồn bất biến hoặc kiểm tra integrity.
+This is an excerpt with an open `PreparedStatement ps`. Passing a reliable length can help the driver pre-allocate or choose a favorable protocol, though **the file might change** between `Files.size` and reading, so an immutable source or integrity check is needed.
 
-### 9.1. Khi không biết length
+### 9.1. When length is unknown
 
-Dùng no-length overload nếu driver hỗ trợ:
+Use the lengthless overload if supported by the driver:
 
 ~~~java
 ps.setBlob(2, input);
 ps.executeUpdate();
 ~~~
 
-Nguồn có thể đến từ producer/pipe hoặc Reader sau decode UTF-8; đừng chỉ vì muốn có length mà đọc hết vào `byte[]`, `String` hoặc temp file không cần thiết.
+The source may come from a producer/pipe or a `Reader` after UTF-8 decoding; do not read everything into a `byte[]`, `String`, or unnecessary temp file just to obtain a length.
 
-### 9.2. Nhưng no-length không bảo đảm tiết kiệm bộ nhớ
+### 9.2. Yet lengthless does not guarantee memory savings
 
-Driver có thể:
+The driver might:
 
-- Buffer toàn bộ nguồn để tính length.
-- Gửi chunks nếu database protocol cho phép.
-- Dùng file tạm trong JVM/driver/server.
-- Chuyển đổi encoding giữa Reader/SQL text column.
-- Không hỗ trợ overload và ném `SQLFeatureNotSupportedException`.
-- Có performance khác nhau giữa `setBlob` và `setBinaryStream`.
+- Buffer the entire source to calculate length.
+- Send chunks if the database protocol allows.
+- Use temporary files in the JVM/driver/server.
+- Convert encodings between `Reader` and the SQL text column.
+- Not support the overload and throw `SQLFeatureNotSupportedException`.
+- Exhibit different performance between `setBlob` and `setBinaryStream`.
 
-**Không khẳng định “no-length = zero-copy” hay “luôn nhanh hơn”.** Benchmark driver thật với payload lớn, đo heap, native memory, disk temp, network throughput, latency và giới hạn LOB DB.
+**Do not claim "no-length = zero-copy" or "always faster".** Benchmark the real driver with large payloads, measuring heap, native memory, temp disk, network throughput, latency, and DB LOB limits.
 
-### 9.3. Dữ liệu nhỏ có thể dùng setString/setBytes
+### 9.3. Small data can use setString/setBytes
 
-Với dữ liệu nhỏ đã có trong RAM, `setString` hoặc `setBytes` thường đơn giản hơn. Không bắt buộc tạo `StringReader`/`ByteArrayInputStream` cho vài ký tự chỉ để dùng stream overload. Chọn theo schema/driver và ràng buộc memory.
+For small data already in RAM, `setString` or `setBytes` is usually simpler. You do not have to wrap a few characters in `StringReader`/`ByteArrayInputStream` just to use stream overloads. Choose based on schema/driver and memory constraints.
 
-## 10. Bảo mật, giới hạn kích thước và lỗi stream
+## 10. Security, size limits, and stream errors
 
-### 10.1. Unknown length không được biến thành unlimited upload
+### 10.1. Unknown length must not become unlimited upload
 
-Đối với nguồn không tin cậy, cần:
+For untrusted sources, you need:
 
-1. Giới hạn kích thước theo nghiệp vụ, ngay ở HTTP/file ingestion và có cơ chế cắt/abort nếu stream vượt mức.
-2. Quota số uploads/tenant và giới hạn concurrency.
-3. Timeout theo từng tầng (source I/O, DB statement, connection, network), không giả định JDBC query timeout tự ngắt mọi InputStream.
-4. Kiểm tra loại dữ liệu, content, schema và quyền đọc file; đừng chỉ tin filename/Content-Type.
-5. Lưu checksum/hash hoặc đếm bytes đã thực sự gửi khi cần bảo đảm toàn vẹn.
-6. Atomic publish/transaction/rollback và xử lý idempotency nếu upload bị gián đoạn.
-7. Tránh log BLOB contents, PII, secrets hoặc JDBC credentials.
-8. Giới hạn file temp nếu driver hoặc application phải spool dữ liệu.
+1. Business-enforced size limits right at HTTP/file ingestion, with abort/cutoff mechanisms if the stream exceeds the cap.
+2. Per-tenant upload quotas and concurrency limits.
+3. Layered timeouts (source I/O, DB statement, connection, network); do not assume JDBC query timeout interrupts every `InputStream`.
+4. Validation of data types, content, schema, and file read permissions; do not trust filenames/Content-Types alone.
+5. Storing checksums/hashes or counting actual bytes sent when integrity must be guaranteed.
+6. Atomic publish/transactions/rollbacks and idempotency handling if an upload is interrupted.
+7. Avoiding logging BLOB contents, PII, secrets, or JDBC credentials.
+8. Limits on temp files if the driver or application must spool data.
 
-### 10.2. IOException và SQLException
+### 10.2. IOException and SQLException
 
-- `Files.newInputStream/newBufferedReader` có thể ném `IOException` ngay khi mở.
-- Stream có thể ném `IOException` giữa chừng. Driver có thể bọc lỗi nguồn thành `SQLException` với cause.
-- Driver/DB có thể ném `SQLException` do data type, length, quota, connection, SQL hoặc transaction.
-- Overload không hỗ trợ có thể ném `SQLFeatureNotSupportedException`.
+- `Files.newInputStream/newBufferedReader` can throw `IOException` upon opening.
+- A stream can throw `IOException` mid-transfer. The driver may wrap source errors into a `SQLException` with cause.
+- The driver/DB may throw `SQLException` due to data type, length, quota, connection, SQL, or transaction issues.
+- Unsupported overloads can throw `SQLFeatureNotSupportedException`.
 
-**Không nuốt lỗi:**
+**Do not swallow errors:**
 
 ~~~java
 try {
     ps.setNClob(1, reader);
 } catch (java.sql.SQLFeatureNotSupportedException ignored) {
-    // SAI: bỏ qua lỗi rồi vẫn execute có thể ghi dữ liệu sai/thiếu.
+    // WRONG: ignoring the error and still executing can write wrong/missing data.
 }
 ps.executeUpdate();
 ~~~
 
-Đây là phản ví dụ, không phải source file độc lập. Nếu cần tính năng national CLOB mà driver không hỗ trợ, hãy chọn một fallback **được đặc tả và kiểm thử với đúng schema**, hoặc trả lỗi rõ ràng.
+This is a counterexample, not a standalone source file. If national CLOB support is needed and the driver lacks it, choose a **specified fallback tested against the exact schema**, or return a clear error.
 
-### 10.3. EOF sớm hoặc stream đã tiêu thụ
+### 10.3. Premature EOF or already consumed stream
 
-No-length setter đọc đến EOF. Nếu file bị rút ngắn hoặc stream đã đọc mất phần đầu, JDBC không thể biết “đáng lẽ còn 20 MB” nếu application không cung cấp contract khác. Với uploads quan trọng, so sánh expected size/checksum, xác nhận dữ liệu **đọc lại** từ database.
+A lengthless setter reads until EOF. If a file is truncated or the stream already lost its prefix, JDBC cannot tell "there should have been 20 MB more" unless the application enforces another contract. For critical uploads, compare expected size/checksum and verify data **read back** from the database.
 
-Nếu chương trình upload thành công nhưng downstream phát hiện hash khác, đừng chỉ tin `executeUpdate()==1`; kiểm tra dữ liệu thật và cleanup/rollback theo transaction.
+If the upload succeeds yet downstream detects a hash mismatch, do not just trust `executeUpdate()==1`; inspect the real data and clean up/roll back per transaction.
 
-### 10.4. Không tái sử dụng stream cho executeBatch
+### 10.4. Do not reuse streams for executeBatch
 
-`PreparedStatement` có thể giữ nhiều batch entries đến `executeBatch`. Một stream duy nhất có thể đã ở EOF khi driver đọc entry thứ hai. Hãy tạo **nguồn mới** cho từng record, đảm bảo lifetime đến lúc driver tiêu thụ, hoặc tổ chức batch theo dữ liệu nhỏ. Không giả định `mark/reset` luôn hỗ trợ.
+`PreparedStatement` may hold multiple batch entries until `executeBatch`. A single stream may already be at EOF when the driver reads the second entry. Create **a fresh source** for each record, keep its lifetime valid until consumed by the driver, or organize batches around small data. Do not assume `mark/reset` is always supported.
 
-### 10.5. File đầu ra khi download
+### 10.5. Output files on download
 
-`Files.newOutputStream(destination)` mặc định có thể **tạo hoặc truncate** file, và nếu download thất bại file có thể chỉ chứa một phần. Với nội dung quan trọng, tải vào **file tạm**, kiểm tra checksum, sau đó publish/rename khi hoàn chỉnh. Kiểm soát path traversal và quyền file.
+`Files.newOutputStream(destination)` by default can **create or truncate** a file, and if the download fails the file may be incomplete. For important content, download into a **temporary file**, verify the checksum, and then publish/rename once complete. Prevent path traversal and enforce file permissions.
 
-## 11. Kế hoạch kiểm thử với vendor database
+## 11. Test plan with a vendor database
 
-Mock ở mục 5 kiểm tra Java signatures; để xác nhận behavior thật, cần database và JDBC driver chính thức/còn được hỗ trợ.
+The mock in section 5 checks Java signatures; verifying real behavior requires an official/supported database and JDBC driver.
 
-| Test | Mục đích |
+| Test | Purpose |
 | --- | --- |
-| **Binary round-trip** | Upload bytes 0, 255, random, download rồi so SHA-256 |
-| **Unicode round-trip** | Tiếng Việt, emoji, combining marks qua Reader/CLOB |
-| **Empty vs SQL NULL** | Stream độ dài 0 khác `setNull` |
-| **Driver support** | `setBlob/setClob/setNClob` và `SQLFeatureNotSupportedException` |
-| **Length known vs unknown** | Cùng payload, đo latency/memory và kiểm tra dữ liệu |
-| **Source I/O failure** | Stream ném IOException giữa chừng: lỗi, rollback, cleanup |
-| **Very large payload** | Đo heap, file temp, disk quota, statement/network timeouts |
-| **Updatable ResultSet** | `update...` + `updateRow()` + SELECT đọc lại |
-| **Batch** | Nguồn độc lập theo entry, exception/partial update handling |
-| **Transactions** | Commit/rollback nhiều uploads liên quan, retry idempotent |
-| **Download** | `getBinaryStream`/`getCharacterStream` trong ResultSet lifetime |
-| **Security** | Max size, quyền đọc/ghi path, concurrent upload quotas |
+| **Binary round-trip** | Upload bytes 0, 255, random; download and compare SHA-256 |
+| **Unicode round-trip** | Vietnamese, emoji, combining marks via Reader/CLOB |
+| **Empty vs SQL NULL** | 0-length stream differs from `setNull` |
+| **Driver support** | `setBlob/setClob/setNClob` and `SQLFeatureNotSupportedException` |
+| **Known vs unknown length** | Same payload; measure latency/memory and verify data |
+| **Source I/O failure** | Stream throws IOException mid-way: error, rollback, cleanup |
+| **Very large payload** | Measure heap, temp files, disk quota, statement/network timeouts |
+| **Updatable ResultSet** | `update...` + `updateRow()` + SELECT readback |
+| **Batch** | Independent source per entry, exception/partial update handling |
+| **Transactions** | Commit/rollback multiple related uploads, idempotent retry |
+| **Download** | `getBinaryStream`/`getCharacterStream` within ResultSet lifetime |
+| **Security** | Max size, path read/write permissions, concurrent upload quotas |
 
-### 11.1. Phân biệt test mock và integration
+### 11.1. Distinguishing mock tests from integration
 
-- `LengthlessStreamsDemo`: **đã thực thi**, assert bảy overload và dữ liệu mock.
-- `RealStreamRepository`: **đã biên dịch**, code cần vendor database và schema mới chạy SQL.
-- `MoreStreamOverloads`: **đã biên dịch**, chỉ kiểm chứng chữ ký `CallableStatement` và `ResultSet`.
-- **Không có kết quả database round-trip được tạo trong bài này**; không dùng mock để khẳng định driver hỗ trợ stream zero-copy hay SQL NCLOB.
+- `LengthlessStreamsDemo`: **executed**, asserting seven overloads and mock data.
+- `RealStreamRepository`: **compiled**, code requiring a vendor database and schema to run SQL.
+- `MoreStreamOverloads`: **compiled**, only verifying `CallableStatement` and `ResultSet` signatures.
+- **No database round-trip results were produced in this lesson**; do not use the mock to claim a driver supports zero-copy streaming or SQL NCLOB.
 
-### 11.2. Không chỉ assert số hàng cập nhật
+### 11.2. Do not assert only affected row counts
 
-`executeUpdate()==1` không chứng minh payload không bị sai charset, truncation hoặc conversion. Hãy `SELECT` lại, dùng `ResultSet.getBinaryStream()/getCharacterStream()`, kiểm tra content/hash và SQL NULL vs stream rỗng.
+`executeUpdate()==1` does not prove the payload suffered no charset corruption, truncation, or conversion bug. `SELECT` back, use `ResultSet.getBinaryStream()/getCharacterStream()`, check content/hash, and verify SQL NULL vs. empty stream.
 
-## 12. Lỗi phổ biến
+## 12. Common errors
 
-| Dấu hiệu | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `SQLFeatureNotSupportedException` | Driver chưa hỗ trợ no-length/national type | Driver docs, đúng schema, fallback được test |
-| Text tiếng Việt bị lỗi | Dùng ASCII setter hoặc Reader decode sai | `Reader` với UTF-8 và column Unicode tương thích |
-| Upload rỗng | Stream đã đọc đến EOF trước khi bind | Mở nguồn mới/giữ position đúng |
-| Lỗi "stream closed" lúc execute | Nguồn đóng sau setter | Đóng sau execute bằng try-with-resources |
-| Upload lớn tăng RAM | Driver buffer unknown-length value | Đo thực tế, đặt giới hạn, cân nhắc length-known overload |
-| Length sai | Dùng `available()` hoặc byte size cho Reader | Dùng đúng metric hoặc no-length |
-| BLOB bị hỏng | Chuyển bytes qua String | Giữ binary InputStream/SQL type |
-| CLOB tiếng Việt không đúng | Charset/DB conversion không phù hợp | `Files.newBufferedReader(..., UTF_8)` và test DB |
-| Update ResultSet không thay đổi DB | Chưa gọi `updateRow`, cursor read-only | Dùng updatable cursor hoặc SQL UPDATE |
-| Batch ghi dữ liệu lặp/rỗng | Reuse một stream | Nguồn riêng cho mỗi batch entry |
-| ResultSet stream bị đóng sớm | Đóng ResultSet/connection trước khi đọc xong | Tiêu thụ trong scope đang mở |
-| SQL NULL nhầm với empty | Dùng stream rỗng cho giá trị null | `setNull` theo column type |
-| Upload thiếu mà vẫn được báo thành công | EOF sớm, không kiểm tra hash | Kích thước, hash, readback |
-| Gọi `setNClob` vì text tiếng Việt | Nhầm Unicode với national SQL type | Chọn theo schema/driver, thường CLOB/text đủ |
-| Mock PASS bị coi là chứng minh DB | Mock không gửi SQL | Vendor integration test |
-| Nói try-with-resources là Java 6 | JDBC 4.1/Java 7 mới hỗ trợ | Giải thích đúng timeline |
-| Code dùng `setUnicodeStream` | API deprecated | Thay bằng Reader-based methods |
+| `SQLFeatureNotSupportedException` | Driver lacks lengthless/national type support | Check driver docs, match schema, use tested fallback |
+| Corrupted Vietnamese text | Using ASCII setter or wrong Reader decoding | `Reader` with UTF-8 and Unicode-compatible column |
+| Empty upload | Stream already read to EOF before binding | Open fresh source / preserve position |
+| "Stream closed" error on execute | Source closed after setter | Close after execute using try-with-resources |
+| Large upload spikes RAM | Driver buffers unknown-length value | Measure in practice, set limits, consider length-known overload |
+| Wrong length | Using `available()` or byte size for Reader | Use the right metric or lengthless overload |
+| Corrupted BLOB | Converting bytes through String | Keep binary InputStream / SQL type |
+| Wrong Vietnamese CLOB | Unsuitable charset / DB conversion | `Files.newBufferedReader(..., UTF_8)` and test DB |
+| ResultSet update does not alter DB | Forgot `updateRow`, read-only cursor | Use updatable cursor or SQL UPDATE |
+| Batch writes duplicate/empty data | Reusing one stream | Separate source per batch entry |
+| ResultSet stream closed early | Closing ResultSet/connection before finishing reads | Consume within open scope |
+| SQL NULL confused with empty | Using empty stream for null value | `setNull` per column type |
+| Incomplete upload reported as success | Premature EOF, no hash check | Check size, hash, readback |
+| Calling `setNClob` for Vietnamese text | Confusing Unicode with national SQL type | Choose by schema/driver; CLOB/text often suffices |
+| Mock PASS treated as DB proof | Mock sends no SQL | Vendor integration tests |
+| Claiming try-with-resources is Java 6 | Added in JDBC 4.1 / Java 7 | Explain timeline accurately |
+| Code uses `setUnicodeStream` | Deprecated API | Replace with Reader-based methods |
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-assessment questions
 
-**1.** `setBlob(index, InputStream)` khác `setBlob(index, InputStream, long)`? — Một bản không cần caller cung cấp độ dài, bản còn lại có byte count. Driver có thể tối ưu tốt hơn khi biết length.
+**1.** How does `setBlob(index, InputStream)` differ from `setBlob(index, InputStream, long)`? — One does not require the caller to supply length, while the other takes a byte count. Drivers may optimize better when length is known.
 
-**2.** Có thể lấy `Files.size(file)` làm length của `Reader` UTF-8? — Không: đó là bytes, không phải characters. Dùng no-length Reader overload hoặc tính đúng characters.
+**2.** Can `Files.size(file)` be used as the length of a UTF-8 `Reader`? — No: that is bytes, not characters. Use the lengthless Reader overload or count characters accurately.
 
-**3.** `setAsciiStream` có thể thay mọi `setCharacterStream` không? — Không: ASCII không phải Unicode/UTF-8 tổng quát. Text có dấu/emoji nên dùng Reader và SQL text column phù hợp.
+**3.** Can `setAsciiStream` replace every `setCharacterStream`? — No: ASCII is not general Unicode/UTF-8. Text with accents/emoji should use a `Reader` and appropriate SQL text column.
 
-**4.** Vì sao phải giữ stream mở đến `executeUpdate`? — Driver có thể tiêu thụ nguồn vào lúc execute; đóng sau setter có thể làm đọc lỗi hoặc thiếu dữ liệu.
+**4.** Why must the stream stay open until `executeUpdate`? — The driver may consume the source at execution time; closing after the setter can cause read failures or missing data.
 
-**5.** `setBlob` và `setBinaryStream` giống nhau hoàn toàn không? — Không. `setBlob` báo SQL BLOB, `setBinaryStream` là binary generic; mapping/hiệu năng có thể khác theo driver.
+**5.** Are `setBlob` and `setBinaryStream` completely identical? — No. `setBlob` specifies SQL BLOB, while `setBinaryStream` is generic binary; mapping/performance can differ by driver.
 
-**6.** `setNClob` luôn cần thiết cho tiếng Việt? — Không. Tùy SQL column type/driver, nhiều DB lưu Unicode đúng với CLOB/text thông thường.
+**6.** Is `setNClob` always required for Vietnamese? — No. Depending on SQL column type/driver, many DBs store Unicode properly in regular CLOB/text columns.
 
-**7.** `ResultSet.updateBinaryStream` tự lưu row ngay không? — Không; cần updatable ResultSet, cursor hợp lệ và `updateRow`/`insertRow` theo mode, cùng transaction xử lý đúng.
+**7.** Does `ResultSet.updateBinaryStream` save the row immediately? — No; it requires an updatable ResultSet, valid cursor, and `updateRow`/`insertRow` per mode, with proper transaction handling.
 
-**8.** Unknown length có nghĩa được upload vô hạn? — Không. Application phải giới hạn bytes, timeout/quota và kiểm tra integrity.
+**8.** Does unknown length mean unlimited uploads are allowed? — No. The application must enforce byte limits, timeouts/quotas, and integrity checks.
 
-**9.** Stream rỗng có giống SQL NULL? — Không. SQL NULL cần `setNull` hoặc API null tương ứng.
+**9.** Is an empty stream the same as SQL NULL? — No. SQL NULL requires `setNull` or the corresponding null API.
 
-**10.** Một InputStream có thể dùng lại cho hai executions? — Không portable. Sau tiêu thụ nó có thể ở EOF; mở lại/tạo nguồn độc lập.
+**10.** Can one `InputStream` be reused across two executions? — Not portably. After consumption it may be at EOF; reopen or create independent sources.
 
-**11.** Vì sao `LengthlessStreamsDemo` PASS không chứng minh PostgreSQL/MySQL hỗ trợ `NCLOB`? — Vì đó chỉ là dynamic proxy mock tự đọc nguồn, không có driver/database.
+**11.** Why doesn't `LengthlessStreamsDemo` passing prove PostgreSQL/MySQL supports `NCLOB`? — Because it is just a dynamic proxy mock reading the source itself, with no driver or database.
 
-**12.** Tại sao Javadoc vẫn đề cập overload có length? — Vì driver đôi khi hiệu quả hơn khi biết length; nên so sánh theo driver/schema/workload thực.
+**12.** Why does Javadoc still mention length-based overloads? — Because drivers can sometimes operate more efficiently when length is known; compare per real driver/schema/workload.
 
-### Bài tập
+### Exercises
 
-1. Thêm dữ liệu nhị phân 1 MiB vào mock, assert đủ bytes và không qua character encoding.
-2. Dùng `"Cộng hòa Việt Nam 🌏"`, so sánh UTF-8 bytes, UTF-16 units và code points; thử Reader no-length.
-3. Cho stream đọc mất n bytes trước khi bind, quan sát dữ liệu mock chỉ còn phần còn lại.
-4. Thiết kế `InputStream` có giới hạn bytes/timeout để bảo vệ upload nguồn không tin cậy.
-5. Với database sandbox, upload BLOB rồi download và đối chiếu SHA-256.
-6. Upload CLOB tiếng Việt + emoji và kiểm tra text round-trip.
-7. Benchmark no-length vs length-known overload khi file không đổi.
-8. Thử DB không hỗ trợ `NCLOB` và xử lý feature unsupported đúng.
-9. Dùng ResultSet updatable nếu vendor hỗ trợ, update stream + updateRow rồi SELECT lại.
-10. Thử SQL NULL khác empty BLOB, kiểm tra với `ResultSet.wasNull()`.
+1. Feed 1 MiB of binary data into the mock, asserting all bytes intact with no character encoding applied.
+2. With `"Cộng hòa Việt Nam 🌏"`, compare UTF-8 bytes, UTF-16 units, and code points; test a lengthless Reader.
+3. Pre-read n bytes from a stream before binding, observing the mock receives only the remaining portion.
+4. Design an `InputStream` wrapper enforcing byte limits/timeouts to protect uploads from untrusted sources.
+5. Against a sandbox database, upload a BLOB, download it, and compare SHA-256 digests.
+6. Upload a CLOB with Vietnamese + emoji and verify text round-trip.
+7. Benchmark lengthless vs. length-known overloads on an unchanged file.
+8. Test a DB that does not support `NCLOB` and handle the unsupported feature cleanly.
+9. Use an updatable ResultSet if supported by your vendor, update stream + `updateRow`, and `SELECT` back.
+10. Test SQL NULL distinct from an empty BLOB, checking with `ResultSet.wasNull()`.
 
-## 14. Tài liệu chính thức còn áp dụng
+## 14. Authoritative current references
 
-- [Java SE 26 — PreparedStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): mọi overload no-length, length-known, BLOB/CLOB và lưu ý hiệu suất theo driver.
-- [Java SE 26 — CallableStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/CallableStatement.html): các overload theo tên tham số.
-- [Java SE 26 — ResultSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `update...` no-length và `getBinaryStream/getCharacterStream`.
-- [Java SE 26 — Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): lifecycle, transaction và statement creation.
-- [Java SE 26 — DatabaseMetaData](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DatabaseMetaData.html): capability của updatable ResultSet.
-- [Java SE 26 — SQLFeatureNotSupportedException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): hợp đồng unsupported.
+- [Java SE 26 — PreparedStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): all lengthless, length-known, BLOB/CLOB overloads and driver performance notes.
+- [Java SE 26 — CallableStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/CallableStatement.html): overloads by parameter name.
+- [Java SE 26 — ResultSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): lengthless `update...` and `getBinaryStream/getCharacterStream`.
+- [Java SE 26 — Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): lifecycle, transactions, and statement creation.
+- [Java SE 26 — DatabaseMetaData](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DatabaseMetaData.html): updatable ResultSet capabilities.
+- [Java SE 26 — SQLFeatureNotSupportedException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): unsupported contract.
 - [Java SE 26 — SQLException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): SQLState, exception chaining.
-- [Java SE 26 — javax.sql.DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): connection factory phổ biến.
-- [Java SE 26 — java.sql package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): lịch sử các đời JDBC.
-- [Java SE 17 — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): tham chiếu nguồn cho `javac --release 17`.
+- [Java SE 26 — javax.sql.DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): common connection factory.
+- [Java SE 26 — java.sql package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): history across JDBC versions.
+- [Java SE 17 — PreparedStatement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/PreparedStatement.html): source reference for `javac --release 17`.
 - [Java SE 26 — Files](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): `newInputStream`, `newBufferedReader`, `size`.
-- [Java SE 26 — InputStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStream.html): `available`, `transferTo` và stream lifecycle.
-- [Java SE 26 — Reader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/Reader.html): ký tự Java, `transferTo`.
+- [Java SE 26 — InputStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStream.html): `available`, `transferTo`, and stream lifecycle.
+- [Java SE 26 — Reader](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/Reader.html): Java characters, `transferTo`.
 
-**Ghi nhớ:** Overload JDBC **không bắt buộc truyền độ dài** là một công cụ cho việc bind `InputStream`/`Reader` vào SQL khi byte/character count chưa biết. Chọn method theo **loại dữ liệu/SQL column**, giữ nguồn mở qua execution, đóng tài nguyên đúng, giới hạn upload và xử lý lỗi. Không coi “không truyền length” là lời hứa không buffer hoặc hỗ trợ mọi database; hãy thực hiện **round-trip integration test** trên driver/DBMS cụ thể.
+**Key takeaway:** JDBC **lengthless** stream overloads are a tool for binding `InputStream`/`Reader` into SQL when byte/character counts are unknown. Choose methods based on **data type/SQL column**, keep sources open through execution, close resources properly, limit uploads, and handle errors. Do not treat "no length passed" as a promise of zero buffering or universal database support; perform **round-trip integration tests** on your specific driver and DBMS.

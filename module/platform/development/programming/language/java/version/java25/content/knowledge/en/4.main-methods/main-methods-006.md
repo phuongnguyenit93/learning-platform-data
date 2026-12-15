@@ -1,14 +1,14 @@
-# Điều kiện khởi tạo đối tượng khi trình chạy gọi instance main
+# Object Instantiation Conditions When the Launcher Invokes an Instance main
 
-> **Chương:** Hàm main  
-> **Học phần:** `JAVA_VERSION_JAVA25` — tìm hiểu các tính năng Java 25 còn áp dụng trong Java hiện đại, bao gồm compact source files, module import, flexible constructor bodies và ScopedValue; học phần cũng đề cập KDF API, AOT cache, JFR và đánh giá nâng cấp JDK.  
-> **Trọng tâm bài:** Trình chạy Java 25 tạo đối tượng như thế nào khi chọn một `main` **không `static`**, điều kiện của lớp và constructor, thứ tự khởi tạo, lỗi trước khi vào `main` và cách kiểm chứng chính xác.
+> **Chapter:** Main Methods  
+> **Module:** `JAVA_VERSION_JAVA25` — explore Java 25 features still applicable in modern Java, including compact source files, module imports, flexible constructor bodies, and `ScopedValue`; the module also covers the KDF API, AOT cache, JFR, and JDK upgrade evaluation.  
+> **Lesson focus:** How the Java 25 launcher creates an object when selecting a **non-`static` `main`**, class and constructor conditions, initialization order, failures before entering `main`, and how to verify accurately.
 
-## 1. Từ static main sang instance main trong Java 25
+## 1. From Static main to Instance main in Java 25
 
-Trước đây, mẫu đầu vào quen thuộc của ứng dụng Java là `public static void main(String[] args)`. Từ **Java 25**, JEP 512 (*Compact Source Files and Instance Main Methods*) trở thành tính năng chính thức; bạn có thể viết `void main()` hoặc `void main(String[] args)` mà **không cần `static`**. Điều này áp dụng cho cả một lớp khai báo tường minh lẫn compact source file. Những cú pháp này **không còn là preview** và không cần `--enable-preview` với JDK 25.
+Previously, the familiar entry point pattern for Java applications was `public static void main(String[] args)`. Starting in **Java 25**, JEP 512 (*Compact Source Files and Instance Main Methods*) became an official feature; you can write `void main()` or `void main(String[] args)` **without `static`**. This applies to both explicitly declared classes and compact source files. These syntaxes **are no longer preview** and do not require `--enable-preview` with JDK 25.
 
-Ví dụ lớp thường (`Welcome.java`):
+Ordinary class example (`Welcome.java`):
 
 ```java
 class Welcome {
@@ -20,67 +20,67 @@ class Welcome {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java --version
 java Welcome.java
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Xin chào từ Java 25
 ```
 
-Bạn không thấy `new Welcome()` trong code, nhưng trình chạy phải có đối tượng `Welcome` để gọi phương thức `main()` **không `static`** và truy cập `greeting`. Nếu dùng `static main`, bước tạo đối tượng này không cần thực hiện.
+You do not see `new Welcome()` in the code, yet the launcher must have a `Welcome` object to invoke the **non-`static` `main()`** method and access `greeting`. If `static main` is used, this object-creation step is unnecessary.
 
-**Câu hỏi trọng tâm:** chương trình sẽ ra sao nếu lớp chỉ có constructor nhận tham số, constructor ném ngoại lệ, lớp `abstract`, hoặc cả `static main(String[])` lẫn instance `main()`? Trả lời các câu hỏi đó đòi hỏi hiểu **quy tắc chọn phương thức trước, khởi tạo đối tượng sau**.
+**Core question:** what happens if the class has only parameterized constructors, the constructor throws an exception, the class is `abstract`, or both `static main(String[])` and instance `main()` exist? Answering those questions requires understanding **method selection first, object instantiation second**.
 
-### Phân biệt ba khái niệm dễ nhầm
+### Distinguishing Three Easily Confused Concepts
 
-| Khái niệm | Khi xảy ra | Có phải `new` một đối tượng? |
+| Concept | When it occurs | Does it `new` an object? |
 |---|---|---|
-| **Nạp/liên kết lớp** (*loading/linking*) | Đưa class vào JVM, xác minh và chuẩn bị metadata/bytecode | Không nhất thiết |
-| **Khởi tạo lớp** (*class initialization*) | Chạy static field initializers, `static { ... }`, khởi tạo lớp cha theo quy tắc JVM | Không phải tạo instance của lớp đích |
-| **Khởi tạo đối tượng** (*instance creation/initialization*) | Cấp phát instance, gọi constructor cùng phần khởi tạo instance tương ứng | Có |
+| **Class loading/linking** | Brings the class into the JVM, verifies and prepares metadata/bytecode | Not necessarily |
+| **Class initialization** | Runs static field initializers, `static { ... }`, initializes superclasses per JVM rules | Not creating an instance of the target class |
+| **Instance creation/initialization** | Allocates an instance, invokes the constructor and corresponding instance initializers | Yes |
 
-Với instance `main`, cả **khởi tạo lớp** và **tạo instance** đều có thể diễn ra trước khi thân `main` chạy. Với `static main`, JVM vẫn khởi tạo lớp trước khi gọi phương thức `static`, nhưng không phải tạo một instance của lớp khởi chạy.
+With an instance `main`, both **class initialization** and **instance creation** can occur before the `main` body executes. With `static main`, the JVM still initializes the class before calling the `static` method, but does not have to create an instance of the launched class.
 
-## 2. Java 25 nhận diện phương thức main nào?
+## 2. Which main Methods Does Java 25 Recognize?
 
-Theo **Java Language Specification (JLS) Java SE 25, §12.1.4**, một phương thức `main` của lớp khởi chạy là ứng viên nếu:
+According to **Java Language Specification (JLS) Java SE 25, §12.1.4**, a `main` method of the launched class is a candidate if:
 
-- Tên là `main`, kiểu trả về là **`void`**.
-- Có **không tham số** hoặc đúng **một tham số kiểu `String[]`** (`String...` tương đương với `String[]`).
-- Có mức truy cập `public`, `protected` hoặc package-private (không ghi modifier truy cập).
-- Có thể là **`static`** hoặc **instance**; được khai báo trong lớp khởi chạy hoặc được kế thừa theo quy tắc thành viên Java.
+- Its name is `main`, and its return type is **`void`**.
+- It has **no parameters** or exactly **one parameter of type `String[]`** (`String...` is equivalent to `String[]`).
+- Its access level is `public`, `protected`, or package-private (no access modifier written).
+- It can be **`static`** or **instance**; declared in the launched class or inherited under Java member rules.
 
-`private void main()` **không** phải ứng viên khởi chạy. `int main()`, `void main(int)` hoặc `void main(Object[])` không phải ứng viên hợp lệ. `main` có thể khai báo `throws` như phương thức Java thông thường.
+`private void main()` is **not** a launch candidate. `int main()`, `void main(int)`, or `void main(Object[])` are not valid candidates. `main` can declare `throws` like a normal Java method.
 
-| Khai báo phương thức trong Java 25 | Là main ứng viên? | Cần tạo instance nếu được chọn? |
+| Method declaration in Java 25 | Candidate main? | Needs instance creation if selected? |
 |---|---|---|
-| `public static void main(String[] args)` | Có | Không |
-| `static void main()` | Có | Không |
-| `void main()` | Có | **Có** |
-| `protected void main(String... args)` | Có | **Có** |
-| `public void main(String[] args)` | Có | **Có** |
-| `private static void main(String[] args)` | **Không** | Không áp dụng |
-| `private void main()` | **Không** | Không áp dụng |
-| `static int main()` | **Không** | Không áp dụng |
-| `void main(Object[] args)` | **Không** | Không áp dụng |
+| `public static void main(String[] args)` | Yes | No |
+| `static void main()` | Yes | No |
+| `void main()` | Yes | **Yes** |
+| `protected void main(String... args)` | Yes | **Yes** |
+| `public void main(String[] args)` | Yes | **Yes** |
+| `private static void main(String[] args)` | **No** | Not applicable |
+| `private void main()` | **No** | Not applicable |
+| `static int main()` | **No** | Not applicable |
+| `void main(Object[] args)` | **No** | Not applicable |
 
-Việc một lớp có **nhiều ứng viên** không tự gây lỗi biên dịch. Java 25 có quy tắc chọn cụ thể, không chọn ngẫu nhiên và cũng không tự ưu tiên `static` hơn instance.
+Having **multiple candidates** in a class does not by itself cause a compile error. Java 25 has specific selection rules—it does not pick randomly and does not automatically prioritize `static` over instance.
 
-### Quy tắc ưu tiên của launcher
+### Launcher Priority Rules
 
-**Ưu tiên một:** chọn `main(String[] args)` hoặc `main(String... args)` nếu có ứng viên.
+**First priority:** select `main(String[] args)` or `main(String... args)` if a candidate exists.
 
-**Ưu tiên hai:** nếu không có ứng viên nhận `String[]`, chọn `main()` không tham số.
+**Second priority:** if no `String[]` candidate exists, select parameterless `main()`.
 
-Trong mỗi nhóm, ứng viên có thể là `static` hoặc instance; kiểu này quyết định có tạo đối tượng hay không.
+Within each group, the candidate may be `static` or instance; that kind determines whether an object is created.
 
-Ví dụ (`PickMain.java`):
+Example (`PickMain.java`):
 
 ```java
 class PickMain {
@@ -88,27 +88,27 @@ class PickMain {
         System.out.println("Đã gọi constructor");
     }
 
-    // Instance, nhưng không được chọn vì có ứng viên String[].
+    // Instance, but not selected because a String[] candidate exists.
     void main() {
         System.out.println("Instance main()");
     }
 
-    // Static có String[]: được chọn trước.
+    // Static with String[]: selected first.
     static void main(String[] args) {
         System.out.println("Static main(String[])");
     }
 }
 ```
 
-Chạy `java PickMain.java` sẽ in:
+Running `java PickMain.java` prints:
 
 ```text
 Static main(String[])
 ```
 
-**Constructor không chạy** vì phương thức được chọn là `static`. Đây là ví dụ quan trọng: chỉ nhìn thấy một instance `main()` trong source **không đủ** để kết luận launcher sẽ tạo đối tượng.
+**The constructor does not run** because the selected method is `static`. This is an important example: merely seeing an instance `main()` in the source **is not enough** to conclude the launcher will create an object.
 
-Ngược lại:
+Conversely:
 
 ```java
 class SelectInstance {
@@ -122,46 +122,46 @@ class SelectInstance {
 }
 ```
 
-Chạy `java SelectInstance.java a b` chọn **instance** `main(String[])`, vì **chữ ký có `String[]` ưu tiên hơn `main()`**, dù cái sau là `static`.
+Running `java SelectInstance.java a b` selects **instance** `main(String[])`, because **the `String[]` signature takes precedence over `main()`**, even though the latter is `static`.
 
-## 3. Điều kiện cốt lõi: tạo được instance của lớp khởi chạy
+## 3. Core Condition: Being Able to Instantiate the Launched Class
 
-Sau khi chọn **instance main**, JLS mô tả việc tạo instance **như khi đánh giá biểu thức tạo đối tượng không đủ định danh với không tham số**, về mặt logic tương đương:
+After selecting an **instance `main`**, the JLS describes instantiation **as evaluating an unqualified class instance creation expression with no arguments**, logically equivalent to:
 
 ```java
 new TenLopKhoiChay();
 ```
 
-Sau đó gọi phương thức `main` trên instance vừa tạo. Đây là cách diễn đạt về **ngữ nghĩa**, không khẳng định launcher sinh đúng dòng mã Java như ví dụ hoặc sử dụng một API reflection cụ thể.
+Then `main` is invoked on the newly created instance. This expresses the **semantics**; it does not claim the launcher generates that exact line of Java source or uses a specific reflection API.
 
-Từ đó rút ra các điều kiện thực tế:
+From this follow the practical conditions:
 
-1. **Lớp khởi chạy phải tạo được instance.** Lớp `abstract` không thể trực tiếp được khởi tạo; interface không phải một lớp có thể gọi `new` theo cách này.
-2. **Phải có đường xây dựng không tham số có thể dùng.** Có thể là **default constructor** do trình biên dịch sinh (khi lớp không khai báo constructor), hoặc constructor không tham số được khai báo tường minh. Constructor chỉ nhận tham số không phù hợp vì launcher không có cách tự truyền dependency/giá trị tùy ý.
-3. **Các bước khởi tạo phải hoàn tất bình thường.** Nếu static initializer, instance field initializer, superclass constructor hoặc constructor của lớp đích ném lỗi, `main` không được thực thi.
-4. **Việc tạo đối tượng phải hợp lệ với quy tắc Java.** Trường hợp inner class không `static` cần enclosing instance, lớp không thể xây dựng, hoặc cấu hình truy cập/binary không hợp lệ có thể khiến việc khởi chạy thất bại.
-5. **Phương thức được chọn thật sự là instance.** Nếu có ứng viên static `main(String[])` được ưu tiên, có thể không cần constructor của lớp khởi chạy.
+1. **The launched class must be instantiable.** An `abstract` class cannot be instantiated directly; an interface is not a class that can be `new`-ed in this way.
+2. **There must be a usable no-argument construction path.** This can be a compiler-generated **default constructor** (when the class declares no constructors), or an explicitly declared no-argument constructor. Parameter-only constructors do not work because the launcher has no way to supply arbitrary dependencies/values.
+3. **Initialization steps must complete normally.** If a static initializer, instance field initializer, superclass constructor, or target class constructor throws an error, `main` does not execute.
+4. **Object creation must obey Java rules.** A non-`static` inner class requiring an enclosing instance, an unconstructible class, or invalid access/binary configuration can cause launch to fail.
+5. **The selected method must actually be an instance method.** If a static `main(String[])` candidate takes priority, the launched class's constructor may not be needed.
 
-**Khuyến nghị về khả năng chuyển phiên bản:** với **lớp khai báo tường minh**, hãy có constructor không tham số **không `private`** và một lớp top-level hoặc nested `static` có thể khởi tạo khi thiết kế instance main. Tránh dựa vào chi tiết xử lý `private` constructor riêng của một JDK hoặc launcher vì các bản JDK sau có thể hành xử khác. Mục tiêu là chương trình ổn định, dễ đọc, dễ kiểm thử.
+**Portability recommendation:** for **explicitly declared classes**, provide a **non-`private`** no-argument constructor and a top-level or `static` nested instantiable class when designing an instance `main`. Avoid relying on `private` constructor handling specific to one JDK or launcher, as later JDK versions may behave differently. The goal is stable, readable, testable programs.
 
-### Bảng quyết định
+### Decision Table
 
-| Đặc điểm của lớp khởi chạy | Khởi chạy instance `main` | Giải thích |
+| Characteristic of launched class | Launching instance `main` | Explanation |
 |---|---|---|
-| Lớp thường, không khai báo constructor | Thông thường **thành công** | Java sinh default constructor không tham số nếu hợp lệ |
-| Lớp thường có `public App()` | **Thành công** nếu constructor hoàn tất | Launcher có đường tạo instance không tham số |
-| Lớp thường có `App(String name)` nhưng không có `App()` | **Thất bại khi khởi chạy instance main** | Không có constructor phù hợp để gọi với 0 đối số |
-| Lớp thường có `App()` nhưng constructor `throw` | **Thất bại trước khi vào main** | Constructor không hoàn thành |
-| Lớp `abstract` chỉ có instance `main` | **Thất bại nếu chọn lớp đó làm initial class** | Không tạo trực tiếp được abstract class |
-| `static main(String[])` được chọn | Không cần tạo instance | Có thể chạy dù không có constructor không tham số |
-| Compact source file với instance `void main()` | **Có constructor mặc định** | Compiler tạo implicitly declared class có default no-arg constructor |
-| `private void main()` là phương thức duy nhất | **Không có main ứng viên** | Không vượt qua bước lựa chọn phương thức |
+| Normal class, no constructor declared | Usually **succeeds** | Java generates a no-arg default constructor if valid |
+| Normal class with `public App()` | **Succeeds** if constructor completes | Launcher has a no-arg instantiation path |
+| Normal class with `App(String name)` but no `App()` | **Fails when launching instance main** | No suitable constructor to invoke with 0 arguments |
+| Normal class with `App()` that `throw`s | **Fails before entering main** | Constructor does not complete |
+| `abstract` class with only instance `main` | **Fails if chosen as initial class** | Cannot directly instantiate an abstract class |
+| `static main(String[])` selected | No instance creation needed | Can run even without a no-arg constructor |
+| Compact source file with instance `void main()` | **Has a default constructor** | Compiler generates an implicitly declared class with a default no-arg constructor |
+| `private void main()` is the only method | **No candidate main** | Does not pass the method selection step |
 
-Một số ví dụ lỗi trình chạy có thể báo các thông điệp khác nhau theo vendor/patch version hoặc cách chạy source/class. **Đặc tả Java 25 quy định kết quả khởi chạy thất bại khi không tạo được instance, nhưng không chuẩn hóa từng chuỗi thông báo lỗi của launcher.**
+Some launcher errors may print different messages depending on vendor/patch version or source/class launch mode. **The Java 25 specification mandates launch failure when an instance cannot be created, but does not standardize exact launcher error message strings.**
 
-## 4. Lớp thường không khai báo constructor: điều gì xảy ra?
+## 4. Ordinary Class Without Declared Constructors: What Happens?
 
-Tạo file `SimpleEntry.java`:
+Create `SimpleEntry.java`:
 
 ```java
 class SimpleEntry {
@@ -173,21 +173,21 @@ class SimpleEntry {
 }
 ```
 
-Không có constructor do lập trình viên viết. Compiler sinh một **default constructor** không tham số theo quy tắc Java, nên launcher có thể tạo instance của `SimpleEntry` rồi gọi `main`.
+No programmer-written constructor is present. The compiler generates a no-argument **default constructor** according to Java rules, so the launcher can create a `SimpleEntry` instance and then invoke `main`.
 
-Thử:
+Try:
 
 ```bash
 java SimpleEntry.java
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 Khởi tạo xong
 ```
 
-Nếu biên dịch riêng:
+If compiling separately:
 
 ```bash
 javac --release 25 SimpleEntry.java
@@ -195,11 +195,11 @@ java SimpleEntry
 javap -p SimpleEntry
 ```
 
-Trong kết quả `javap` thường có một constructor dạng `SimpleEntry();`, do Java sinh để tạo instance. `javap` giúp kiểm chứng bytecode; nó không thay thế phân tích quy tắc mặc định của JLS. Không cần `public` cho constructor của ví dụ trong unnamed package khi chạy bằng launcher phù hợp.
+The `javap` output typically includes a constructor like `SimpleEntry();`, generated by Java to create instances. `javap` helps inspect bytecode; it does not replace analyzing the JLS default rules. The constructor in an unnamed-package example does not need to be `public` when run with a compatible launcher.
 
-### Khi superclass không có constructor không tham số
+### When the Superclass Lacks a No-Argument Constructor
 
-**Default constructor của lớp con không bảo đảm luôn biên dịch được.** Nếu superclass chỉ có constructor bắt buộc tham số, một lớp con không khai báo constructor hợp lệ có thể bị lỗi ngay lúc biên dịch:
+**A subclass's default constructor is not guaranteed to compile.** If the superclass only has constructors requiring parameters, a subclass declaring no valid constructor can fail at compile time:
 
 ```java
 class BaseService {
@@ -207,14 +207,14 @@ class BaseService {
 }
 
 class NeedsBase extends BaseService {
-    // Không khai báo constructor; default constructor cố gọi super()
+    // Declares no constructor; default constructor tries to call super()
     void main() {
         System.out.println("Không thể biên dịch như hiện tại");
     }
 }
 ```
 
-Ở đây lỗi xảy ra tại **compile time**, vì không có `BaseService()` để default constructor gọi. Muốn dùng instance main, bạn cần một constructor của lớp đích tự gọi `super(...)` với dữ liệu hợp lệ, đồng thời bảo đảm **constructor lớp đích không tham số** có thể được launcher sử dụng:
+Here the error occurs at **compile time**, because there is no `BaseService()` for the default constructor to call. To use an instance `main`, you need a target-class constructor that calls `super(...)` with valid data while ensuring the **target class's no-argument constructor** is usable by the launcher:
 
 ```java
 class BaseService {
@@ -234,25 +234,25 @@ class ValidEntry extends BaseService {
 }
 ```
 
-Biên dịch rồi chạy **lớp đích** (vì file ví dụ chứa cả `BaseService` và `ValidEntry`):
+Compile and run the **target class** (since the example file contains both `BaseService` and `ValidEntry`):
 
 ```bash
 javac --release 25 ValidEntry.java
 java ValidEntry
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 BaseService: inventory
 Đã vào main
 ```
 
-Ví dụ dùng hai file riêng hoặc đoạn mã trình bày độc lập; **không** đặt hai lần định nghĩa `BaseService` trong cùng một source file của bài thực hành.
+Use two separate files or independent code snippets; **do not** place two definitions of `BaseService` in the same practice source file.
 
-## 5. Vì sao constructor chỉ nhận tham số không dùng được?
+## 5. Why Can't a Parameter-Only Constructor Be Used?
 
-Ví dụ `RequiresConfiguration.java`:
+Example `RequiresConfiguration.java`:
 
 ```java
 class RequiresConfiguration {
@@ -268,23 +268,23 @@ class RequiresConfiguration {
 }
 ```
 
-Class này **biên dịch được** theo ngôn ngữ Java 25:
+This class **compiles** under Java 25 language rules:
 
 ```bash
 javac --release 25 RequiresConfiguration.java
 ```
 
-Nhưng chạy:
+However, running:
 
 ```bash
 java RequiresConfiguration
 ```
 
-sẽ thất bại khi launcher tìm cách tạo instance để gọi `void main()`: constructor của lớp đòi `String`, trong khi quy tắc khởi chạy không truyền tham số nào vào constructor. **Đối số command line** (nếu có) dành cho `main(String[])`, không được tự động sử dụng để gọi constructor của lớp khởi chạy.
+will fail when the launcher attempts to instantiate the class to call `void main()`: the class constructor requires a `String`, while the launch protocol passes no arguments to constructors. **Command-line arguments** (if any) are for `main(String[])`, not automatically used to invoke the launched class's constructor.
 
-### Cách sửa đúng mục đích
+### Purpose-Built Fixes
 
-Nếu cấu hình có mặc định hợp lệ, thêm constructor không tham số và chuyển tiếp:
+If the configuration has a valid default, add a no-argument constructor and delegate:
 
 ```java
 class RequiresConfiguration {
@@ -304,9 +304,9 @@ class RequiresConfiguration {
 }
 ```
 
-Chạy `java RequiresConfiguration` sẽ in `default-profile`.
+Running `java RequiresConfiguration` will print `default-profile`.
 
-Nếu cấu hình **bắt buộc phải nhận từ command line**, hãy nhận nó trong `main(String[])`, sau đó tạo **đối tượng nghiệp vụ khác** qua constructor có tham số:
+If the configuration **must come from the command line**, receive it in `main(String[])`, then instantiate **another business object** via a parameterized constructor:
 
 ```java
 class CliEntry {
@@ -334,20 +334,20 @@ class ServiceRunner {
 }
 ```
 
-Đoạn này dùng `CliEntry` có **default constructor** để launcher tạo entry-point; `ServiceRunner` dùng constructor một tham số do `main` chủ động gọi. Compile và chạy dạng class để không phụ thuộc quy tắc chọn lớp đầu tiên của source-file launcher:
+This snippet uses `CliEntry` with a **default constructor** so the launcher can create the entry point; `ServiceRunner` uses a one-argument constructor explicitly called by `main`. Compile and run as a class so you do not rely on the source-file launcher's first-class selection rule:
 
 ```bash
 javac --release 25 CliEntry.java
 java CliEntry production
 ```
 
-Kỳ vọng: `Khởi chạy profile: production`.
+Expected: `Khởi chạy profile: production`.
 
-**Không tự xây framework dependency injection bên trong constructor của class entry-point** chỉ để thỏa điều kiện launcher. Với ứng dụng lớn, entry-point có thể nhỏ gọn, còn cấu hình/kiểm tra/khởi tạo service được đặt ở lớp nghiệp vụ thích hợp.
+**Do not build a dependency injection framework inside the entry-point class's constructor** just to satisfy launcher requirements. For large applications, the entry point can stay slim while configuration, validation, and service construction live in appropriate business classes.
 
-## 6. Thứ tự khởi tạo: static initializer → instance initializer → constructor → main
+## 6. Initialization Order: static initializer → instance initializer → constructor → main
 
-Lớp khởi chạy phải được **khởi tạo** trước khi invocation `main` xảy ra. Khi cần một instance, Java còn thực hiện initialization của object theo quy tắc thừa kế/constructor. Bằng ví dụ sau, có thể quan sát thứ tự mà không cần công cụ đặc biệt.
+The launched class must be **initialized** before `main` invocation happens. When an instance is needed, Java also performs object initialization according to inheritance/constructor rules. With the following example, you can observe the order without special tools.
 
 File `InitializationOrder.java`:
 
@@ -378,13 +378,13 @@ class InitializationOrder {
 }
 ```
 
-Lệnh:
+Command:
 
 ```bash
 java InitializationOrder.java
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 1. static initializer
@@ -394,9 +394,9 @@ Kết quả dự kiến:
 5. instance main: ready
 ```
 
-Đây là thứ tự trong ví dụ có **superclass trực tiếp là `Object`** và các bước khởi tạo được viết theo thứ tự như trên. Với lớp có superclass tùy chỉnh, `super(...)` và các bước khởi tạo superclass diễn ra trước khi phần khởi tạo instance của lớp con hoàn tất; thứ tự cụ thể giữa các field/initializer blocks tuân theo source code và quy tắc JLS.
+This is the order in an example whose **direct superclass is `Object`** and whose initializers are written in the sequence above. For a class with a custom superclass, `super(...)` and superclass initialization steps execute before subclass instance initialization completes; the exact order among fields/initializer blocks follows source order and JLS rules.
 
-### So sánh trường hợp static main
+### Comparing the Static main Case
 
 File `StaticEntry.java`:
 
@@ -420,16 +420,16 @@ class StaticEntry {
 }
 ```
 
-Kết quả `java StaticEntry.java`:
+Output of `java StaticEntry.java`:
 
 ```text
 1. static initializer
 2. static main
 ```
 
-Dấu hiệu dễ kiểm tra: `static main()` đã được Java 25 chấp nhận **không cần tham số**. Đừng lẫn “`main()` không có đối số” với “`main()` là instance”: chỉ khi **không có từ khóa `static`** thì phương thức mới cần receiver.
+An easy check: `static main()` is accepted in Java 25 **without parameters**. Do not confuse "parameterless `main()`" with "instance `main()`": only when **the `static` keyword is absent** does the method require a receiver.
 
-### Ngoại lệ ở constructor và initializer
+### Exceptions in Constructors and Initializers
 
 ```java
 class BrokenConstructor {
@@ -443,23 +443,23 @@ class BrokenConstructor {
 }
 ```
 
-`javac --release 25 BrokenConstructor.java` có thể thành công; khởi chạy `java BrokenConstructor` thất bại vì **constructor ném exception**, nên Java chưa bao giờ gọi thân instance `main`. Ngược lại, nếu static initializer ném lỗi thì lỗi có thể xuất hiện **trước cả bước tạo instance**.
+`javac --release 25 BrokenConstructor.java` can succeed; launching `java BrokenConstructor` fails because **the constructor throws an exception**, so Java never invokes the instance `main` body. Conversely, if a static initializer throws an error, the failure can occur **even before the instantiation step**.
 
-Phân biệt khi chẩn đoán:
+Distinguishing when diagnosing:
 
-| Giai đoạn lỗi | Triệu chứng thường thấy | Cần kiểm tra |
+| Failure stage | Typical symptom | What to check |
 |---|---|---|
-| Class loading/linking | Class không tìm thấy hoặc lỗi liên kết bytecode | Classpath/module-path, dependency, classfile target |
-| Class initialization | `ExceptionInInitializerError` hoặc lỗi khởi tạo kiểu liên quan | Static field initializer, `static {}`, superclass |
-| Instance creation | Không có no-arg constructor, không thể instantiate | Khai báo class, constructors và superclass |
-| Instance initialization / constructor | Exception từ initializer, `super(...)`, constructor | Stack trace từ đường tạo instance |
-| Method execution | Exception trong chính `main` | Logic bên trong main và các hàm được gọi |
+| Class loading/linking | Class not found or bytecode linkage error | Classpath/module-path, dependencies, classfile target |
+| Class initialization | `ExceptionInInitializerError` or related type initialization error | Static field initializers, `static {}`, superclass |
+| Instance creation | No no-arg constructor, cannot instantiate | Class declaration, constructors, and superclass |
+| Instance initialization / constructor | Exception from initializer, `super(...)`, constructor | Stack trace from instantiation path |
+| Method execution | Exception inside `main` itself | Logic inside `main` and called methods |
 
-Tên và định dạng lỗi launcher in ra có thể khác nhau giữa các bản JDK; phân biệt **giai đoạn thất bại** dựa trên stack trace/vị trí throw sẽ chính xác hơn việc phụ thuộc một chuỗi thông báo cụ thể.
+Error names and formatting printed by the launcher can vary across JDK builds; identifying the **failure stage** from the stack trace/throw site is more accurate than relying on an exact message string.
 
-## 7. Compact source file: tại sao không cần tự viết constructor?
+## 7. Compact Source File: Why Don't You Have to Write a Constructor?
 
-Một **compact source file** chứa các thành viên ở cấp file mà không khai báo `class`. Java 25 ngầm tạo một lớp top-level, `final`, thuộc **unnamed package**, kế thừa `Object`, có **default constructor không tham số** và có các thành viên được viết trong file.
+A **compact source file** contains file-level members without a `class` declaration. Java 25 implicitly generates a top-level, `final` class in the **unnamed package**, extending `Object`, with a **default no-argument constructor** and containing the members written in the file.
 
 File `Greeting.java`:
 
@@ -471,21 +471,21 @@ void main() {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java Greeting.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Xin chào
 ```
 
-Mặc dù không viết `class Greeting`, trường `greeting` và `void main()` vẫn là **thành viên của lớp được khai báo ngầm**. Launcher tạo đối tượng thuộc lớp đó bằng default constructor rồi gọi instance main.
+Even without writing `class Greeting`, the field `greeting` and `void main()` are still **members of the implicitly declared class**. The launcher creates an object of that class using its default constructor and then invokes the instance `main`.
 
-Có thể biên dịch trước:
+It can be compiled beforehand:
 
 ```bash
 javac --release 25 Greeting.java
@@ -493,16 +493,16 @@ javap -p Greeting
 java Greeting
 ```
 
-Trong bản JDK 25 thông thường, `javap` hiển thị một class tương ứng với file `Greeting.java`, constructor không tham số và `void main();`. **Tên lớp trong bytecode do host/compiler xác định**; không dùng nó như một public API mà code ở package có tên cố gắng import hay tham chiếu trực tiếp.
+In a typical JDK 25 build, `javap` shows a class corresponding to `Greeting.java`, a no-argument constructor, and `void main();`. **The class name in bytecode is determined by the host/compiler**; do not treat it as a public API that code in named packages tries to import or reference directly.
 
-### Giới hạn đặc biệt của lớp khai báo ngầm
+### Special Limitations of Implicitly Declared Classes
 
-- **Không được tự khai báo constructor.** Lớp từ compact source file có đúng default constructor, không có constructor tùy biến.
-- **Không được viết `extends`/`implements` cho lớp ngầm.** Lớp ngầm `final`, extends `Object` và không có direct superinterfaces.
-- **Không được tham chiếu lớp ngầm theo tên từ code nguồn thông thường.** Dùng `this`, các instance fields/methods và các nested classes khi cần; không giả định tên file là tên kiểu có thể dùng trong source.
-- **Phải có main ứng viên hợp lệ.** Nếu chỉ khai báo helper methods và không có launchable `main`, compact compilation unit bị lỗi theo quy tắc Java 25.
-- **Không được khai báo instance initializer, static initializer hoặc constructor trực tiếp ở cấp file** như thể đó là thân lớp thường; hãy chuyển sang lớp tường minh nếu cần các cấu trúc này.
-- **Được dùng tham số String[]** nếu muốn nhận đối số CLI:
+- **Cannot declare constructors.** A class from a compact source file has strictly the default constructor, with no custom constructors.
+- **Cannot write `extends`/`implements` for the implicit class.** The implicit class is `final`, extends `Object`, and has no direct superinterfaces.
+- **Cannot reference the implicit class by name from normal source code.** Use `this`, instance fields/methods, and nested classes when needed; do not assume the filename is a type name usable in source.
+- **Must have a valid candidate `main`.** If it declares only helper methods and no launchable `main`, the compact compilation unit fails under Java 25 rules.
+- **Cannot declare instance initializers, static initializers, or constructors directly at file level** as if it were an ordinary class body; move to an explicit class if these constructs are needed.
+- **Can take a `String[]` parameter** if CLI arguments are needed:
 
 ```java
 // File ArgsDemo.java
@@ -511,25 +511,25 @@ void main(String[] args) {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java ArgsDemo.java alpha beta
 ```
 
-Kỳ vọng: `Số đối số: 2`.
+Expected: `Số đối số: 2`.
 
-`java.lang.IO` cung cấp `IO.println(...)`; với Java 25 bạn **phải viết `IO.println`** hoặc tự nhập tĩnh hàm thích hợp. Một số ví dụ preview Java 21–24 dùng `println(...)` không định danh nhờ cơ chế import cũ **không còn là cách viết đúng để dạy Java 25 final**. Đây là ví dụ về việc loại bỏ hướng dẫn lỗi thời.
+`java.lang.IO` provides `IO.println(...)`; in Java 25 you **must write `IO.println`** or static-import the appropriate method yourself. Some Java 21–24 preview examples used unqualified `println(...)` via an older import mechanism that **is no longer the right way to teach final Java 25**. This is an example of removing outdated guidance.
 
-### Lựa chọn compact hay lớp thường?
+### Choosing Compact vs. Ordinary Class?
 
-Compact source file hữu ích cho học tập, script nhỏ, ví dụ CLI độc lập và thử API. Nếu cần constructor tùy biến, package đặt tên, dependency injection, API có thể tái sử dụng, class hierarchy hoặc cấu trúc module của sản phẩm, hãy dùng **lớp tường minh**. Việc giữ cấu trúc application rõ ràng quan trọng hơn số dòng ít đi.
+Compact source files are useful for learning, small scripts, standalone CLI examples, and trying out APIs. If you need custom constructors, named packages, dependency injection, reusable APIs, class hierarchies, or production module structure, use **explicit classes**. Keeping application structure clear matters more than having fewer lines.
 
-## 8. Kế thừa main: đối tượng được tạo thuộc lớp nào?
+## 8. Inheriting main: Which Class Is the Created Object an Instance Of?
 
-JLS Java 25 cho phép một lớp khởi chạy có **candidate main được kế thừa**. Điều đó **không** có nghĩa launcher tạo đối tượng của lớp khai báo method; nếu main được chọn là instance, launcher tạo đối tượng của **lớp khởi chạy**.
+JLS Java 25 allows a launched class to have an **inherited candidate `main`**. That does **not** mean the launcher creates an instance of the class declaring the method; if the selected `main` is an instance method, the launcher creates an instance of **the launched class**.
 
-Ví dụ `InheritedEntry.java`:
+Example `InheritedEntry.java`:
 
 ```java
 class BaseEntry {
@@ -544,18 +544,18 @@ class BaseEntry {
 }
 
 class InheritedEntry extends BaseEntry {
-    // Không khai báo main: kế thừa BaseEntry.main().
+    // Does not declare main: inherits BaseEntry.main().
 }
 ```
 
-Biên dịch và chạy rõ tên lớp:
+Compile and run the explicit class name:
 
 ```bash
 javac --release 25 InheritedEntry.java
 java InheritedEntry
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 BaseEntry constructor
@@ -563,11 +563,11 @@ main được kế thừa
 Runtime class: InheritedEntry
 ```
 
-Launcher tạo **`InheritedEntry`** (theo `new InheritedEntry()` về ngữ nghĩa); việc thực thi constructor lớp cha là một phần của quá trình tạo đối tượng lớp con. Vì vậy nếu lớp con chỉ có constructor nhận tham số, hoặc abstract, việc khởi chạy instance main vẫn có thể thất bại **dù method nằm ở superclass và superclass có constructor rỗng**.
+The launcher creates **`InheritedEntry`** (with `new InheritedEntry()` semantics); executing the superclass constructor is part of constructing the subclass object. Therefore, if the subclass has only parameterized constructors, or is `abstract`, launching an instance `main` can still fail **even though the method resides in the superclass and the superclass has a no-arg constructor**.
 
-### Instance main kế thừa từ interface default method
+### Instance main Inherited from an Interface Default Method
 
-Một interface có thể khai báo `default void main()` làm ứng viên main mà class triển khai được kế thừa:
+An interface can declare `default void main()` as a candidate `main` that an implementing class inherits:
 
 ```java
 interface GreeterEntry {
@@ -580,43 +580,43 @@ class DefaultMainApp implements GreeterEntry {
 }
 ```
 
-Dùng class launch:
+Launch using the class:
 
 ```bash
 javac --release 25 DefaultMainApp.java
 java DefaultMainApp
 ```
 
-Kỳ vọng: `Hello from default main`.
+Expected: `Hello from default main`.
 
-Đây là một khả năng của Java 25, nhưng **không bắt buộc** chọn thiết kế này trong mọi sản phẩm. Nó có thể gây khó đọc nếu điểm bắt đầu ứng dụng “ẩn” trong nhiều tầng kế thừa; đối với dự án lớn, entry-point tường minh thường dễ bảo trì hơn.
+This is a capability of Java 25, though you are **not required** to choose this design in every product. It can hurt readability if the application's starting point is "hidden" across multiple inheritance layers; for large projects, an explicit entry point is generally easier to maintain.
 
-## 9. Các trường hợp không nên dựa vào launcher để khởi tạo
+## 9. Cases Where You Should Not Rely on the Launcher for Instantiation
 
-Một số lớp có đặc điểm khiến `new InitialClass()` không phù hợp:
+Some classes have characteristics that make `new InitialClass()` unsuitable:
 
-| Trường hợp | Vì sao không dùng làm instance entry-point mặc định? | Cách phù hợp |
+| Case | Why not use as default instance entry point? | Suitable approach |
 |---|---|---|
-| `abstract class` có `void main()` | Không thể tạo trực tiếp instance của abstract class | Dùng lớp concrete có constructor không tham số hợp lệ |
-| Non-static inner class | Cần enclosing instance (`outer.new Inner()`), không khớp lời gọi tạo không tham số, không đủ định danh | Đặt entry-point ở top-level hoặc `static` nested class |
-| Constructor bắt buộc tham số | Launcher không tự resolve dependency | Dùng no-arg entry-point rồi khởi tạo service đúng dữ liệu trong main |
-| Constructor có side effect thất bại | Main chưa chạy mà khởi tạo đã hỏng | Giảm tác dụng phụ trong constructor, tách I/O/khởi động trong service phù hợp |
-| Chỉ có private `main()` | Không phải candidate main | Dùng package-private/protected/public theo quy tắc Java 25 |
-| Class có static `main(String[])` ưu tiên | Không vào instance main còn lại | Kiểm tra ứng viên được chọn, dùng tên khác cho helper |
-| Record/enum với mô hình khởi tạo đặc biệt | Không thiết kế để launcher tự cung cấp giá trị constructor tùy ý | Dùng lớp entry-point riêng để tạo giá trị record/enum và chạy nghiệp vụ |
-| Ứng dụng Spring/DI lớn | Lifecycle và dependency graph do framework kiểm soát | Giữ entry-point nhỏ, để framework tạo bean và quản lý lifecycle |
+| `abstract class` with `void main()` | Cannot directly instantiate an abstract class | Use a concrete class with a valid no-arg constructor |
+| Non-static inner class | Needs an enclosing instance (`outer.new Inner()`), incompatible with unqualified no-arg creation | Put the entry point in a top-level or `static` nested class |
+| Constructor requiring parameters | Launcher does not auto-resolve dependencies | Use a no-arg entry point and construct services with proper data inside `main` |
+| Constructor with failing side effects | Initialization breaks before `main` even runs | Minimize constructor side effects; move I/O/startup into an appropriate service |
+| Only `private main()` | Not a candidate `main` | Use package-private/protected/public per Java 25 rules |
+| Class with higher-priority static `main(String[])` | Does not enter the remaining instance `main` | Check which candidate is selected; use another name for helpers |
+| Record/enum with special construction model | Not designed for the launcher to supply arbitrary constructor values | Use a separate entry-point class to construct record/enum values and run business logic |
+| Large Spring/DI application | Lifecycle and dependency graph are controlled by the framework | Keep the entry point small; let the framework create beans and manage lifecycle |
 
-**Không mặc định sửa class bằng cách thêm constructor rỗng rồi để object ở trạng thái thiếu dữ liệu hợp lệ.** Nếu lớp cần `repository`, `credentials` hoặc config bắt buộc, một no-arg constructor “trống” có thể chỉ đẩy lỗi từ startup sang runtime. Hãy tách lớp khởi chạy khỏi đối tượng nghiệp vụ cần dependency injection.
+**Do not blindly fix a class by adding an empty constructor and leaving objects in an invalid/incomplete state.** If a class needs a `repository`, `credentials`, or mandatory config, an "empty" no-arg constructor may just push failures from startup into runtime. Separate the launcher class from business objects requiring dependency injection.
 
-### Cẩn trọng với private constructor
+### Caution with Private Constructors
 
-Java 25/JEP 512 đặc tả việc tạo một instance qua ngữ nghĩa biểu thức tạo lớp không tham số. Với **lớp có constructor riêng tư**, hành vi chi tiết giữa các launcher/JDK patch và các bản Java sau có thể khác; đã có ví dụ thực nghiệm về sự khác nhau giữa JDK 25 và JDK 27. Để giữ tài liệu và source code có tính áp dụng lâu dài, **không dựa vào khả năng gọi constructor `private` của launcher**. Dùng lớp thường với constructor không tham số có quyền phù hợp hoặc `static main` khi không cần instance.
+Java 25/JEP 512 specifies creating an instance with the semantics of a no-argument class instance creation expression. For **classes with a private constructor**, exact behavior across launchers/JDK patches and later Java versions can differ; empirical differences have been observed between JDK 25 and JDK 27. To keep documentation and source code durable long-term, **do not rely on the launcher's ability to invoke a `private` constructor**. Use an ordinary class with an appropriately accessible no-argument constructor, or `static main` when no instance is needed.
 
-Việc thay `private` constructor thành `public` chỉ để “khởi chạy được” có thể phá ràng buộc thiết kế của singleton/factory; hãy cân nhắc dùng một entry-point riêng.
+Changing a `private` constructor to `public` just to "make it launchable" can break singleton/factory design invariants; consider using a separate entry point instead.
 
-## 10. Kiểm chứng bằng `java`, `javac` và `javap` trên JDK 25
+## 10. Verifying with `java`, `javac`, and `javap` on JDK 25
 
-Bài thực hành tập trung vào Java 25 **final**, nên bạn chỉ cần JDK 25 đầy đủ. Đầu tiên xác nhận công cụ thực sự dùng cùng version:
+This exercise focuses on **final** Java 25, so you only need a full JDK 25 installation. First confirm the tools actually use the same version:
 
 ```bash
 java --version
@@ -624,25 +624,25 @@ javac --version
 javap --version
 ```
 
-Đầu ra phải cho thấy Java 25 và `javac` 25. Khi có nhiều JDK, IDE và CLI có thể dùng bản khác nhau; kết quả dưới đây chỉ đáng tin nếu source launcher, compiler và JVM chạy class đều là JDK 25.
+The output must show Java 25 and `javac` 25. When multiple JDKs are present, the IDE and CLI may use different builds; the results below are reliable only if the source launcher, compiler, and JVM running the class are all JDK 25.
 
-### 10.1. Thử hai cách chạy độc lập
+### 10.1. Trying Both Independent Ways to Run
 
-Với `SimpleEntry.java` là lớp thường có instance main:
+With `SimpleEntry.java` as an ordinary class having an instance `main`:
 
 ```bash
-# Cách A: source-file launch (biên dịch trong quá trình chạy)
+# Way A: source-file launch (compiled during launch)
 java SimpleEntry.java
 
-# Cách B: compile trước, launch class
+# Way B: compile first, launch class
 javac --release 25 SimpleEntry.java
 java SimpleEntry
 
-# Kiểm tra constructor mà compiler tạo
+# Inspect the compiler-generated constructor
 javap -p SimpleEntry
 ```
 
-Với file compact source `Greeting.java`, cũng chạy được theo hai cách:
+With the compact source file `Greeting.java`, both ways also work:
 
 ```bash
 java Greeting.java
@@ -651,9 +651,9 @@ java Greeting
 javap -p Greeting
 ```
 
-Trong project có nhiều class/package, ưu tiên `javac`/Maven/Gradle rồi chạy **tên fully qualified class** được chọn làm entry-point. Source-file launcher có quy tắc lựa chọn lớp khởi chạy riêng; đừng nhầm tên file nguồn với khả năng tự động gọi một class khác bất kỳ bên trong file.
+In projects with multiple classes/packages, prefer `javac`/Maven/Gradle and then run the **fully qualified class name** chosen as the entry point. The source-file launcher has its own initial-class selection rules; do not confuse the source filename with the ability to automatically invoke an arbitrary different class inside the file.
 
-### 10.2. Bài test xác nhận constructor chỉ khi chọn instance main
+### 10.2. Test Confirming Constructor Runs Only When Instance main Is Selected
 
 File `ConstructorProbe.java`:
 
@@ -676,16 +676,16 @@ class ConstructorProbe {
 }
 ```
 
-Lệnh `java ConstructorProbe.java first second` mong đợi:
+The command `java ConstructorProbe.java first second` expects:
 
 ```text
 constructing instance 1
 instance main, args=2
 ```
 
-Dù có `static main()` không tham số, Java 25 vẫn chọn instance `main(String[])` và do đó khởi tạo đối tượng. Có thể sửa chữ ký `void main(String[] args)` thành `void main(int number)` (không còn ứng viên) để quan sát chương trình chuyển sang chọn **`static main()`** và không gọi constructor.
+Even with a parameterless `static main()`, Java 25 selects instance `main(String[])` and therefore instantiates the object. You can change `void main(String[] args)` to `void main(int number)` (no longer a candidate) to observe the program switch to **`static main()`** and skip calling the constructor.
 
-Ví dụ khác (`StaticPreferred.java`):
+Another example (`StaticPreferred.java`):
 
 ```java
 class StaticPreferred {
@@ -703,9 +703,9 @@ class StaticPreferred {
 }
 ```
 
-Chạy `java StaticPreferred.java` vẫn thành công, dù **không có constructor không tham số**: launcher chọn static `main(String[])`, nên không tạo instance. Đó là lý do cần kiểm tra **phương thức được chọn trước** khi kết luận thiếu constructor sẽ khiến chương trình lỗi.
+Running `java StaticPreferred.java` still succeeds, even **without a no-argument constructor**: the launcher selects static `main(String[])`, so it does not create an instance. That is why you must check **which method is selected first** before concluding that a missing constructor will break the program.
 
-### 10.3. Lệnh nào không cần `--enable-preview`?
+### 10.3. Which Commands Do Not Need `--enable-preview`?
 
 ```bash
 javac --release 25 SimpleEntry.java
@@ -715,39 +715,39 @@ javac --release 25 Greeting.java
 java Greeting
 ```
 
-Cả compact source file và instance main được **final** trong Java 25. Không cần thêm `--enable-preview` để kích hoạt JEP 512. Nếu IDE yêu cầu preview mới hiểu `void main()` trong Java 25, hãy kiểm tra parser/compiler settings và phiên bản IDE; không thiết lập preview một cách mặc định chỉ để khắc phục editor cũ.
+Both compact source files and instance `main` are **final** in Java 25. You do not need to add `--enable-preview` to enable JEP 512. If an IDE demands preview to understand `void main()` in Java 25, check the parser/compiler settings and IDE version; do not enable preview by default merely to work around an older editor.
 
-## 11. Chẩn đoán lỗi: nguồn sai nằm ở đâu?
+## 11. Diagnosing Failures: Where Does the Error Originate?
 
-Một lớp có thể không chạy vì **main không hợp lệ**, **main hợp lệ nhưng không thể tạo instance**, hoặc **khởi tạo thành công nhưng logic main lỗi**. Đừng gộp chúng thành “Java không tìm thấy main”.
+A class can fail to run because **`main` is invalid**, **`main` is valid but instantiation fails**, or **instantiation succeeds but `main`'s logic fails**. Do not lump them all together as "Java couldn't find `main`."
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | How to handle |
 |---|---|---|
-| Launcher báo không tìm được `main` hợp lệ | Chỉ có `private main`, sai kiểu trả về, tham số không đúng | Dùng `void main()` hoặc `void main(String[])`, access hợp lệ |
-| Compile thành công nhưng launcher báo không có constructor không tham số | Có instance main và class chỉ có constructor nhận đối số | Bổ sung no-arg entry-point hợp lệ hoặc dùng static main |
-| `ExceptionInInitializerError` | Static initializer hoặc một phần class initialization thất bại | Xem nguyên nhân gốc của static initialization |
-| Exception trước dòng đầu tiên trong `main` | Instance initializer, superclass constructor hoặc constructor throw | Đặt log/breakpoint tại constructor; xem stack trace |
-| Class `abstract` được chọn làm entry-point instance main | Không thể tạo instance của initial class | Chọn lớp concrete có constructor phù hợp |
-| Class inner không `static` được đưa làm entry-point | Không có enclosing instance phù hợp với cách launcher tạo object | Dùng top-level hoặc nested `static` class |
-| Có `void main()` nhưng không thấy constructor chạy | Launcher chọn một static `main(String[])` khác | Đối chiếu các candidate theo thứ tự chọn của JLS |
-| Có `static main()` và `void main(String[])` | Launcher chọn instance method có tham số | Kiểm tra constructor, không dựa vào ưu tiên static |
-| `UnsupportedClassVersionError` | JVM thực chạy thấp hơn target bytecode | Kiểm tra `java --version`, bytecode, runtime image |
-| IDE chạy được nhưng Gradle/Maven không | JVM/toolchain, plugin hoặc IDE launcher khác nhau | Chọn JDK, toolchain và release rõ ràng |
-| Cần truyền config vào constructor của entry-point | Launcher không tự truyền CLI args vào constructor | Nhận args trong main và khởi tạo service riêng |
+| Launcher reports no valid `main` found | Only `private main`, wrong return type, wrong parameters | Use `void main()` or `void main(String[])` with valid access |
+| Compiles cleanly, yet launcher reports no no-arg constructor | Has instance `main` and class only has arg-taking constructors | Add a valid no-arg entry point or use static `main` |
+| `ExceptionInInitializerError` | Static initializer or part of class initialization failed | Inspect the root cause of static initialization |
+| Exception before the first line in `main` | Instance initializer, superclass constructor, or constructor threw | Set a log/breakpoint in the constructor; inspect stack trace |
+| `abstract` class chosen as instance `main` entry point | Cannot instantiate the initial class | Choose a concrete class with a suitable constructor |
+| Non-`static` inner class used as entry point | No enclosing instance matching how the launcher creates objects | Use a top-level or nested `static` class |
+| `void main()` exists, yet constructor never runs | Launcher chose another static `main(String[])` | Compare candidates against JLS selection order |
+| Both `static main()` and `void main(String[])` exist | Launcher chooses the parameterized instance method | Check the constructor; do not rely on static priority |
+| `UnsupportedClassVersionError` | Running JVM is older than target bytecode | Check `java --version`, bytecode, runtime image |
+| Works in IDE, fails in Gradle/Maven | Different JVM/toolchain, plugins, or IDE launcher | Specify JDK, toolchain, and release explicitly |
+| Need to pass config into entry-point constructor | Launcher does not pass CLI args into constructor | Read args in `main` and construct a separate service |
 
-### Thao tác phân biệt ba giai đoạn
+### Steps to Distinguish the Three Stages
 
-1. **Compile:** chạy `javac --release 25 File.java`. Nếu lỗi constructor/default superclass xảy ra ở đây, sửa lỗi khai báo/chuỗi constructor trước.
-2. **Launch:** chạy `java TenLop` sau khi compile. Nếu lỗi **không tạo được instance**, kiểm tra signature main thực được chọn và no-arg constructor.
-3. **Execute:** khi đã in được dòng đầu main, lỗi còn lại thuộc logic main hoặc code nó gọi. Dùng debugger, stack trace và test cụ thể.
+1. **Compile:** run `javac --release 25 File.java`. If constructor/default-superclass errors occur here, fix declarations/constructor chains first.
+2. **Launch:** run `java TenLop` after compiling. If an **instantiation failure** occurs, check the actually selected `main` signature and no-arg constructor.
+3. **Execute:** once the first line of `main` prints, remaining errors belong to `main` logic or code it calls. Use a debugger, stack trace, and targeted tests.
 
-Không cần bật reflection access với `--add-opens` hoặc dùng `Unsafe.allocateInstance()` để “vượt qua” điều kiện entry-point. Những cách đó không phải giao thức khởi chạy thông thường của Java 25, có thể phá invariant constructor và làm khó bảo trì.
+There is no need to open reflection access with `--add-opens` or use `Unsafe.allocateInstance()` to "bypass" entry-point conditions. Those are not part of Java 25's normal launch protocol, can break constructor invariants, and hurt maintainability.
 
-### Mối liên hệ với flexible constructor bodies
+### Relation to Flexible Constructor Bodies
 
-Java 25 cũng hoàn tất **Flexible Constructor Bodies** (JEP 513). Tính năng này cho phép một số câu lệnh kiểm tra trước khi gọi `super(...)` hoặc `this(...)` theo các ràng buộc ngôn ngữ, nhưng **không** thay đổi quy tắc launcher của instance main: vẫn cần tạo được lớp khởi chạy bằng con đường constructor không tham số.
+Java 25 also finalized **Flexible Constructor Bodies** (JEP 513). This feature allows certain validation statements before calling `super(...)` or `this(...)` under language constraints, but it **does not** change the launcher rules for instance `main`: the launched class must still be instantiable via a no-argument constructor path.
 
-Ví dụ:
+Example:
 
 ```java
 class CheckedEntry {
@@ -766,23 +766,23 @@ class CheckedEntry {
 }
 ```
 
-Ở Java 25, khối kiểm tra trước `super()` có thể hợp lệ theo JEP 513 vì chưa truy cập `this`/instance ở pha chưa được khởi tạo. Nếu điều kiện ném lỗi, `main` không được gọi. **Flexible constructor bodies** chỉ làm code constructor linh hoạt hơn; nó không cho launcher truyền dependency vào constructor một tham số.
+In Java 25, the validation block before `super()` can be valid under JEP 513 because it does not access `this`/instance in the early construction phase. If the condition throws, `main` is not invoked. **Flexible constructor bodies** only make constructor code more flexible; they do not let the launcher pass dependencies into a one-argument constructor.
 
-## 12. Thiết kế điểm vào chương trình cho ứng dụng thực
+## 12. Designing Program Entry Points for Real Applications
 
-Instance `main` giúp chương trình nhỏ dễ đọc, nhưng không nhất thiết thay thế mọi entry-point công nghiệp. Quyết định nên dựa vào lifecycle và cơ chế cấu hình:
+Instance `main` makes small programs easier to read, but it does not necessarily replace every production entry point. The decision should be based on lifecycle and configuration mechanisms:
 
-| Trường hợp | Thiết kế nên cân nhắc | Lý do |
+| Case | Design to consider | Reason |
 |---|---|---|
-| Bài học Java đầu tiên, ví dụ CLI một file | Compact `void main()` | Constructor mặc định, code ngắn, final trong Java 25 |
-| Công cụ CLI nhỏ có trạng thái instance | Lớp tường minh + no-arg instance main | Có field/helper instance và rõ quá trình khởi tạo |
-| Ứng dụng cần nhận CLI args | `void main(String[])` hoặc `static void main(String[])` | Lấy dữ liệu ở main, validate rồi chuyển vào service |
-| Ứng dụng framework lớn (Spring Boot, Jakarta, Quarkus...) | Entry-point theo cơ chế framework/tài liệu version | Framework quản lý bean, DI, lifecycle và startup failure |
-| Thư viện cần API công khai | Lớp khai báo tường minh, không phụ thuộc compact class | API/package/module rõ ràng |
-| Class bất biến cần constructor tham số | Không ép no-arg constructor chỉ vì muốn instance main | Giữ invariant, dùng entry-point riêng |
-| Luồng khởi động có resource I/O và cấu hình phức tạp | Entry-point nhẹ và service được quản lý riêng | Dễ test, trả lỗi rõ, không làm constructor chứa side effect lớn |
+| First Java lessons, single-file CLI examples | Compact `void main()` | Default constructor, concise code, final in Java 25 |
+| Small CLI tool with instance state | Explicit class + no-arg instance `main` | Has instance fields/helpers and clear construction |
+| Application needing CLI args | `void main(String[])` or `static void main(String[])` | Read data in `main`, validate, then pass to a service |
+| Large framework apps (Spring Boot, Jakarta, Quarkus...) | Entry point per framework/version docs | Framework manages beans, DI, lifecycle, and startup failures |
+| Library needing a public API | Explicitly declared classes, not relying on compact classes | Clear API/package/module boundaries |
+| Immutable class needing parameterized constructor | Do not force a no-arg constructor just for instance `main` | Preserve invariants; use a separate entry point |
+| Startup flow with I/O resources and complex config | Lightweight entry point and separately managed service | Easy to test, clear error reporting, avoids heavy side effects in constructors |
 
-Ví dụ entry-point kết hợp instance main với service có dependency:
+Example entry point combining instance `main` with a service that has dependencies:
 
 ```java
 class ApplicationEntry {
@@ -809,19 +809,19 @@ final class ApplicationService {
 }
 ```
 
-`ApplicationEntry` có default no-arg constructor; `ApplicationService` vẫn được bảo đảm cấu hình trước khi sử dụng. Đây là cách tiếp cận tốt hơn so với thêm constructor rỗng vào `ApplicationService` rồi phải chấp nhận trường `mode == null`.
+`ApplicationEntry` has a default no-arg constructor; `ApplicationService` is still guaranteed to be configured before use. This is a better approach than adding an empty constructor to `ApplicationService` and having to accept `mode == null`.
 
-### Tác động đến nâng cấp JDK và công cụ xây dựng
+### Impact on JDK Upgrades and Build Tools
 
-- Khi **biên dịch bằng Java 25** cho các nguồn sử dụng instance main/compact source, đặt language level/release phù hợp (`--release 25`) và chọn compiler JDK 25.
-- Khi **sản phẩm vẫn phải chạy Java 21**, phải giữ source/API phù hợp mục tiêu đó; không đưa cú pháp Java 25 vào artifact nhắm target cũ.
-- Maven/Gradle/IDE đã hỗ trợ Java 25 phải được cấu hình nhất quán. Một source file chạy qua `java File.java` chưa chứng minh rằng mọi task packaging/analysis/test của project đã chạy đúng.
-- Test cả class launch, source-file launch nếu dự án dùng, và một số chương trình dùng kế thừa hoặc constructor tùy biến để phát hiện lỗi do build/launcher.
-- Không giả định build tool sẽ tự chọn entry-point khi đóng gói nhiều class có `main`; hãy khai báo **main class** hoặc launcher/task rõ ràng theo plugin/framework đang dùng.
+- When **compiling with Java 25** for sources using instance `main`/compact source, set the matching language level/release (`--release 25`) and select a JDK 25 compiler.
+- When **the product must still run on Java 21**, keep source/APIs compatible with that target; do not introduce Java 25 syntax into artifacts targeting older releases.
+- Maven/Gradle/IDEs supporting Java 25 must be configured consistently. A source file running via `java File.java` does not prove that all packaging/analysis/test tasks of the project run properly.
+- Test class launch, source-file launch if used by the project, and some programs using inheritance or custom constructors to catch build/launcher errors.
+- Do not assume a build tool will automatically pick the entry point when packaging multiple classes with `main`; declare the **main class** or launcher/task explicitly according to the plugin/framework used.
 
-## 13. Bài tập thực hành: đoán đúng khi nào tạo instance
+## 13. Practice Exercises: Predicting Correctly When an Instance Is Created
 
-### Bài tập 1 — Có hai ứng viên main
+### Exercise 1 — Two main Candidates
 
 ```java
 class QuizOne {
@@ -839,11 +839,11 @@ class QuizOne {
 }
 ```
 
-Hỏi: chạy `java QuizOne.java` in gì, constructor có chạy không, tại sao?
+Question: what does `java QuizOne.java` print, does the constructor run, and why?
 
-**Gợi ý:** xét ưu tiên **chữ ký `String[]`** trước khi xét static/instance.
+**Hint:** consider the **`String[]` signature** priority before static/instance.
 
-### Bài tập 2 — Chỉ có constructor nhận tham số
+### Exercise 2 — Parameterized Constructor Only
 
 ```java
 class QuizTwo {
@@ -855,9 +855,9 @@ class QuizTwo {
 }
 ```
 
-Hỏi: `javac --release 25 QuizTwo.java` có thể thành công không? `java QuizTwo` thì sao? Có thể dùng `java QuizTwo 8080` để làm launcher tự gọi `QuizTwo(8080)` không?
+Question: can `javac --release 25 QuizTwo.java` succeed? What about `java QuizTwo`? Can `java QuizTwo 8080` make the launcher automatically invoke `QuizTwo(8080)`?
 
-### Bài tập 3 — Khởi tạo thất bại
+### Exercise 3 — Initialization Failure
 
 ```java
 class QuizThree {
@@ -875,9 +875,9 @@ class QuizThree {
 }
 ```
 
-Hỏi: dòng nào có thể in trước khi chương trình lỗi? Trường hợp thất bại xuất hiện trước hay sau lúc chọn `main`?
+Question: which line can print before the program errors out? Does the failure happen before or after `main` selection?
 
-### Bài tập 4 — Compact source file
+### Exercise 4 — Compact Source File
 
 ```java
 // File: QuizFour.java
@@ -888,9 +888,9 @@ void main() {
 }
 ```
 
-Hỏi: ai tạo constructor? Có thể thêm `QuizFour(String name)` trực tiếp ở cấp file không? Vì sao `this` dùng được dù không khai báo class?
+Question: who creates the constructor? Can `QuizFour(String name)` be added directly at file level? Why is `this` usable even though no class was declared?
 
-### Bài tập 5 — Kế thừa
+### Exercise 5 — Inheritance
 
 ```java
 class ParentEntry {
@@ -904,56 +904,56 @@ class ChildEntry extends ParentEntry {
 }
 ```
 
-Hỏi: sau khi biên dịch thành công, chạy `java ChildEntry` có vào `ParentEntry.main()` không? Nếu thêm `ChildEntry()` hợp lệ thì kết quả dự đoán là gì?
+Question: after successful compilation, does running `java ChildEntry` enter `ParentEntry.main()`? If a valid `ChildEntry()` is added, what is the expected output?
 
-### Đáp án tóm tắt
+### Summary Answers
 
-1. **QuizOne:** in `static main`, không in `constructor`; `main(String[])` được ưu tiên và là static.
-2. **QuizTwo:** biên dịch được, nhưng launch instance main không tạo được object do không có no-arg constructor. Đối số CLI không tự gán cho constructor.
-3. **QuizThree:** có thể in `static ready`, rồi lỗi khi gọi constructor; không in `main ready`.
-4. **QuizFour:** trình biên dịch cấp default constructor của implicitly declared class. Compact source file không được khai báo constructor tùy biến; instance main và field nằm trong lớp ngầm, nên `this` có nghĩa.
-5. **ChildEntry:** main được kế thừa nhưng launcher không thể khởi tạo `ChildEntry` chỉ với constructor tham số; thêm constructor rỗng hợp lệ thì chương trình in `ChildEntry`.
+1. **QuizOne:** prints `static main`, does not print `constructor`; `main(String[])` takes priority and is static.
+2. **QuizTwo:** compiles cleanly, but launching the instance `main` cannot create an object because there is no no-arg constructor. CLI arguments are not automatically mapped to constructors.
+3. **QuizThree:** may print `static ready`, then fails when calling the constructor; does not print `main ready`.
+4. **QuizFour:** the compiler provides the default constructor of the implicitly declared class. A compact source file cannot declare custom constructors; instance `main` and fields reside in the implicit class, so `this` is meaningful.
+5. **ChildEntry:** `main` is inherited, but the launcher cannot instantiate `ChildEntry` with only a parameterized constructor; adding a valid no-arg constructor makes the program print `ChildEntry`.
 
-## 14. Kiểm chứng tự động và tiêu chí hoàn thành
+## 14. Automated Verification and Completion Criteria
 
-Trong một thư mục thực hành dùng **JDK 25**, tạo các file nhỏ từ bài này và ghi lại kết quả compile/launch. Mục tiêu của kiểm thử không phải kiểm tra chuỗi lỗi launcher từng ký tự, mà là kiểm tra **thành công hay thất bại ở đúng giai đoạn**.
+In a practice directory using **JDK 25**, create the small files from this lesson and record compile/launch results. The goal of testing is not to assert launcher error strings character-by-character, but to verify **success or failure at the right stage**.
 
-| Ca kiểm thử | Compile | Launch | Bằng chứng |
+| Test case | Compile | Launch | Evidence |
 |---|---|---|---|
-| Class không khai báo constructor, `void main()` | Pass | Pass | In thông báo trong main |
-| Class có no-arg constructor, instance `main(String[])` | Pass | Pass | Constructor trước main, args được truyền đúng |
-| Class chỉ có constructor nhận tham số, instance main | Pass | **Fail** | Không tìm được đường tạo instance không tham số |
-| Class có constructor throw, instance main | Pass | **Fail** | Constructor throw trước khi in dòng đầu main |
-| Class có static `main(String[])` và instance `main()` | Pass | Pass | Không tạo instance, chọn static main |
-| Class có static `main()` và instance `main(String[])` | Pass | Pass | Có tạo instance, chọn instance main có tham số |
-| Compact source `void main()` | Pass | Pass | Default no-arg constructor của lớp ngầm |
-| Class kế thừa instance main, có no-arg constructor hợp lệ | Pass | Pass | `getClass()` cho tên lớp khởi chạy |
-| Abstract class làm initial class với instance main | Có thể pass | **Fail** | Không instantiate abstract initial class |
-| Lớp con default constructor nhưng superclass thiếu no-arg | **Fail** | Không chạy | Lỗi constructor chain lúc biên dịch |
-| Chỉ có `private void main()` | Source có thể pass | **Fail** | Không có main ứng viên hợp lệ |
+| Class with no constructor declared, `void main()` | Pass | Pass | Prints message in `main` |
+| Class with no-arg constructor, instance `main(String[])` | Pass | Pass | Constructor before `main`, args passed properly |
+| Class with only parameterized constructor, instance `main` | Pass | **Fail** | No no-arg instantiation path found |
+| Class with throwing constructor, instance `main` | Pass | **Fail** | Constructor throws before printing first line of `main` |
+| Class with static `main(String[])` and instance `main()` | Pass | Pass | No instance created, selects static `main` |
+| Class with static `main()` and instance `main(String[])` | Pass | Pass | Creates instance, selects parameterized instance `main` |
+| Compact source `void main()` | Pass | Pass | Default no-arg constructor of implicit class |
+| Class inheriting instance `main`, valid no-arg constructor | Pass | Pass | `getClass()` gives the launched class's name |
+| Abstract class as initial class with instance `main` | May pass | **Fail** | Cannot instantiate abstract initial class |
+| Subclass default constructor when superclass lacks no-arg | **Fail** | Does not run | Constructor chain error at compile time |
+| Only `private void main()` | Source may pass | **Fail** | No valid candidate `main` |
 
-Có thể xây kiểm thử smoke qua một script CI chạy `javac --release 25` và `java -cp ...` trong môi trường có JDK 25. Với **case mong đợi thất bại**, kiểm tra exit code khác 0 và có thông tin về giai đoạn tương ứng thay vì coi mọi lỗi là pass. Không dùng JDK 21 với `--enable-preview` để giả lập Java 25; ngữ nghĩa JEP 512 của bản preview trước đó không hoàn toàn giống Java 25 final.
+You can build a smoke test via a CI script running `javac --release 25` and `java -cp ...` in a JDK 25 environment. For **expected-failure cases**, assert a non-zero exit code and stage-relevant information rather than treating any error as a pass. Do not use JDK 21 with `--enable-preview` to simulate Java 25; JEP 512 semantics in earlier preview builds are not identical to final Java 25.
 
-### Checklist kết thúc bài học
+### End-of-Lesson Checklist
 
-- Giải thích chính xác Java 25 xác định **candidate main** và chọn ưu tiên `main(String[])` hơn `main()`.
-- Chỉ ra được khi nào launcher cần tạo instance và khi nào static main không cần.
-- Phân biệt implicit default constructor của lớp thường với **default constructor bắt buộc có** ở compact source file.
-- Giải thích được vì sao constructor chỉ có tham số khiến instance main không launch được dù source có thể compile.
-- Biết thứ tự class initialization, instance initialization, constructor và thân main; hiểu lỗi tại bước nào.
-- Dự đoán được hành vi main kế thừa, abstract class, inner class và class có nhiều main ứng viên.
-- Dùng `java`, `javac --release 25`, `javap` để xác minh; không dựa vào preview/legacy examples.
+- Accurately explain how Java 25 identifies a **candidate `main`** and prioritizes `main(String[])` over `main()`.
+- Identify when the launcher must create an instance and when static `main` does not need one.
+- Distinguish the implicit default constructor of an ordinary class from the **mandatory default constructor** in a compact source file.
+- Explain why a parameter-only constructor prevents instance `main` from launching even though source code compiles.
+- Know the order of class initialization, instance initialization, constructor, and `main` body; understand at which step failures occur.
+- Predict behavior for inherited `main`, abstract classes, inner classes, and classes with multiple `main` candidates.
+- Use `java`, `javac --release 25`, and `javap` to verify; do not rely on preview/legacy examples.
 
-## 15. Tài liệu tham khảo và quy tắc dùng kiến thức hiện hành
+## 15. References and Rules for Using Current Knowledge
 
-1. [JLS Java SE 25 — §12.1.4 Invoke a `main` Method](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4): danh sách candidate, thứ tự chọn `String[]`/no-arg và ngữ nghĩa tạo instance của initial class.
-2. [JLS Java SE 25 — §12.5 Creation of New Class Instances](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.5): cách tạo và khởi tạo đối tượng.
-3. [JLS Java SE 25 — §8.8.9 Default Constructor](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.9): constructor mặc định và quy tắc kế thừa.
-4. [JLS Java SE 25 — §8.1.8 Implicitly Declared Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8): lớp của compact compilation unit, tính `final` và constructor mặc định.
-5. [Oracle Java 25 — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): cú pháp, lớp ngầm, giao thức khởi chạy và `java.lang.IO`.
-6. [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): tính năng được final trong Java 25.
-7. [Oracle Java 25 — Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): phân biệt Java 25 final với preview của các bản cũ.
-8. [JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): thay đổi khả năng đặt statement trước `super()`/`this()`; không làm đổi hợp đồng chọn instance main.
-9. [Oracle JDK 25 — `java` launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) và [`javac`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): cách chạy source/class và compile.
+1. [JLS Java SE 25 — §12.1.4 Invoke a `main` Method](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.1.4): candidate list, `String[]`/no-arg selection order, and instantiation semantics for the initial class.
+2. [JLS Java SE 25 — §12.5 Creation of New Class Instances](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.5): how objects are created and initialized.
+3. [JLS Java SE 25 — §8.8.9 Default Constructor](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.8.9): default constructors and inheritance rules.
+4. [JLS Java SE 25 — §8.1.8 Implicitly Declared Classes](https://docs.oracle.com/javase/specs/jls/se25/html/jls-8.html#jls-8.1.8): classes of compact compilation units, `final` nature, and default constructor.
+5. [Oracle Java 25 — Compact Source Files and Instance main Methods](https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html): syntax, implicit classes, launch protocol, and `java.lang.IO`.
+6. [JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): feature finalized in Java 25.
+7. [Oracle Java 25 — Language Changes by Release](https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html): distinguishing final Java 25 from older previews.
+8. [JEP 513 — Flexible Constructor Bodies](https://openjdk.org/jeps/513): changes allowing statements before `super()`/`this()`; does not change the instance `main` selection contract.
+9. [Oracle JDK 25 — `java` launcher](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html) and [`javac`](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): running source/class files and compiling.
 
-**Nguyên tắc cập nhật:** Bài này mô tả **Java 25 đã phát hành chính thức**; các ví dụ preview của Java 21–24 về unnamed classes, implicit static import hoặc launcher có thể khác. Khi chuyển sang JDK mới hơn, hãy đối chiếu JLS của version đó trước khi dựa vào chi tiết constructor hoặc error message; với phần cơ bản, hãy ưu tiên no-arg constructor rõ ràng và entry-point dễ kiểm thử.
+**Currency principle:** This lesson describes **officially released Java 25**; Java 21–24 preview examples regarding unnamed classes, implicit static imports, or the launcher may differ. When moving to a newer JDK, consult that version's JLS before relying on constructor details or error messages; for fundamentals, prefer clear no-arg constructors and easily testable entry points.

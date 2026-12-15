@@ -1,35 +1,35 @@
-# Tra cứu tùy chọn jpackage theo đúng JDK đang dùng
+# Looking Up jpackage Options for the Exact JDK in Use
 
-## 1. Vì sao phải tra cứu đúng JDK?
+## 1. Why Look Up Options for the Exact JDK?
 
-`jpackage` là công cụ của JDK giúp đóng gói ứng dụng Java thành **application image** có launcher và Java runtime đi kèm, hoặc thành **gói cài đặt native** như MSI/EXE, DEB/RPM hay DMG/PKG. Tùy chọn của công cụ cần được hiểu theo ba chiều:
+`jpackage` is the JDK tool that packages Java applications into an **application image** with a launcher and bundled Java runtime, or into a **native installation package** such as MSI/EXE, DEB/RPM, or DMG/PKG. Its options must be understood along three dimensions:
 
-- **Phiên bản JDK / jpackage**: JDK 17, 21, 24, 25, 26… có thể khác nhau ở options, defaults hoặc hành vi tạo runtime.
-- **Hệ điều hành build**: Windows, Linux và macOS có các option riêng. Không thể đóng gói native cho OS khác chỉ bằng cách đổi `--type`.
-- **Loại output**: `--type app-image` dùng để tạo và thử launcher; installer native có yêu cầu công cụ hệ thống và các tùy chọn khác.
+- **JDK / `jpackage` version**: JDK 17, 21, 24, 25, 26... can differ in options, defaults, or runtime generation behavior.
+- **Build operating system**: Windows, Linux, and macOS each have platform-specific options. You cannot package natively for another OS simply by changing `--type`.
+- **Output kind**: `--type app-image` creates and tests a runnable launcher; native installers require OS tools and additional options.
 
-**Quy tắc thực hành:** trước khi sao chép một lệnh từ blog, video, tài liệu dự án hoặc câu trả lời trên mạng, hãy chạy **`jpackage --help` của chính JDK đang build**, xem **`jpackage --version`** và đối chiếu **tài liệu man page đúng major version**. Không có một danh sách option duy nhất áp dụng cho mọi JDK, vendor và OS.
+**Practical rule:** before copying a command from a blog post, video, project doc, or online answer, run **`jpackage --help` from the exact JDK doing the build**, check **`jpackage --version`**, and consult the **man page for that exact major version**. There is no single option list valid across every JDK, vendor, and OS.
 
-Trong bối cảnh lộ trình Java 14, cần phân biệt lịch sử với thực tế hiện nay. `jpackage` xuất hiện ở dạng incubating trong Java 14–15, nhưng trở thành công cụ JDK **chính thức từ Java 16 (JEP 392)**. Các ví dụ dưới đây áp dụng cách dùng **Java 17+ hiện hành**, không yêu cầu module incubator hoặc lệnh preview cũ.
+In the context of the Java 14 learning path, distinguish history from current practice. `jpackage` appeared in incubating form in Java 14–15, but became an **official JDK tool in Java 16 (JEP 392)**. The examples below apply **modern Java 17+ usage**, requiring neither the old incubator module nor preview flags.
 
-## 2. Đừng đồng nhất các phiên bản khác nhau
+## 2. Do Not Equate Different Versions
 
-Một máy build có thể chứa nhiều JDK. Bốn thông tin cần tách riêng:
+A build machine can hold multiple JDKs. Keep four pieces of version info separate:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| Java launcher version | `java -version` | Phiên bản của lệnh `java` hiện được gọi |
-| jpackage tool version | `jpackage --version` | Phiên bản công cụ đóng gói hiện được gọi |
-| Target bytecode/API | `javac --release 17` | Ứng dụng nhắm tương thích Java 17 ở mức biên dịch |
-| Runtime được đưa vào app image | Tự tạo qua `jlink` hoặc `--runtime-image` | Java runtime thật chạy cùng launcher sau đóng gói |
+| Java launcher version | `java -version` | Version of the `java` binary currently invoked |
+| `jpackage` tool version | `jpackage --version` | Version of the packaging tool currently invoked |
+| Bytecode / API target | `javac --release 17` | Application targets Java 17 compatibility at compile time |
+| Bundled runtime in app image | Built via `jlink` or `--runtime-image` | Actual Java runtime executing alongside the launcher |
 
-Ví dụ: code được biên dịch bằng `javac --release 17` nhưng đóng gói bằng `jpackage` JDK 24. `jpackage --version` in `24.0.2` trong khi class file vẫn nhắm Java 17. Đây **không phải mâu thuẫn**: công cụ build và bytecode target là hai thuộc tính khác nhau.
+Example: code compiled with `javac --release 17` yet packaged with JDK 24 `jpackage`. `jpackage --version` prints `24.0.2` while class files target Java 17. This is **not a contradiction**: the build tool and bytecode target are two distinct properties.
 
-Nếu `java -version` là 17 nhưng `jpackage --version` là 24, có thể hệ thống đang lấy **hai executable từ hai thư mục JDK khác nhau**. Không đoán lỗi từ số phiên bản: xác định **đường dẫn thực tế** và JDK được cấu hình cho CI/IDE.
+If `java -version` prints 17 while `jpackage --version` prints 24, the system may be picking **two executables from two different JDK directories**. Never guess errors from version numbers: locate the **actual paths** and the JDK configured for CI/IDE.
 
-Nếu truyền một **`--runtime-image` có sẵn**, runtime bên trong app image lại là quyết định độc lập cần kiểm tra bằng metadata/runtime tests.
+If passing an existing **`--runtime-image`**, the runtime inside the app image is an independent choice to be verified with metadata and runtime tests.
 
-## 3. Xác định đúng executable trên máy build
+## 3. Identifying the Exact Executable on the Build Machine
 
 ### 3.1. Windows PowerShell
 
@@ -46,11 +46,11 @@ where.exe java
 where.exe jpackage
 ~~~
 
-`Get-Command` cho biết lệnh được PowerShell phân giải từ đâu. `where.exe` giúp tìm các đường dẫn khớp trong PATH. Viết rõ `where.exe` vì trong PowerShell, `where` có thể là alias `Where-Object`.
+`Get-Command` shows where PowerShell resolves each command from. `where.exe` finds matching paths in `PATH`. Write `where.exe` explicitly because in PowerShell, `where` can alias `Where-Object`.
 
-Môi trường Windows dùng để kiểm thử các ví dụ trong bài có `java.exe`, `jpackage.exe` và `jlink.exe` cùng nằm dưới JDK **Azul OpenJDK 24.0.2**. Đây là thông tin một **môi trường kiểm thử**, không phải giá trị mặc định của người học.
+The Windows environment used to test the examples in this lesson had `java.exe`, `jpackage.exe`, and `jlink.exe` together under **Azul OpenJDK 24.0.2**. That is a **test environment detail**, not a learner default.
 
-Khi cần dùng một JDK đã chọn, nên gọi executable của JDK đó bằng đường dẫn rõ ràng:
+When targeting a specific JDK, invoke that JDK's executable via an explicit path:
 
 ~~~powershell
 $jdkBin = Join-Path $env:JAVA_HOME "bin"
@@ -60,7 +60,7 @@ $jdkBin = Join-Path $env:JAVA_HOME "bin"
 & (Join-Path $jdkBin "jpackage.exe") --help
 ~~~
 
-Đoạn trên giả định `JAVA_HOME` đã trỏ tới **thư mục gốc của JDK phù hợp**. Nếu nó chưa được đặt, cần kiểm tra cấu hình IDE, Gradle/Maven hoặc CI; không nên tự kết luận PATH luôn đồng bộ với JAVA_HOME.
+This assumes `JAVA_HOME` points to the **root directory of the intended JDK**. If unset, inspect IDE, Gradle/Maven, or CI configs; never assume `PATH` always matches `JAVA_HOME`.
 
 ### 3.2. Linux / macOS
 
@@ -76,32 +76,32 @@ jlink --version
 jpackage --version
 ~~~
 
-`command -v` là cách kiểm tra vị trí công cụ đang được shell gọi. Nếu có nhiều JDK, dùng đường dẫn tuyệt đối như `$JAVA_HOME/bin/jpackage` sau khi xác minh JAVA_HOME. Không phụ thuộc tùy tiện `readlink -f` trên macOS vì công cụ này không mặc nhiên có ở mọi bản macOS.
+`command -v` checks which binary the shell invokes. When multiple JDKs are installed, use an explicit path like `$JAVA_HOME/bin/jpackage` after verifying `JAVA_HOME`. Avoid relying casually on `readlink -f` on macOS, as it may not behave uniformly across all macOS versions.
 
-**Hãy chạy phép kiểm tra trong đúng CI job/runner tạo package.** JDK trên máy cá nhân có thể khác JDK của máy build, container hoặc service account.
+**Run these checks inside the exact CI job/runner building the package.** A personal workstation JDK can differ from a build agent, container, or service account JDK.
 
-## 4. Hai lệnh tra cứu quan trọng nhất
+## 4. The Two Most Important Lookup Commands
 
 ~~~bash
 jpackage --version
 jpackage --help
 ~~~
 
-Theo tài liệu Java hiện hành:
+According to current Java documentation:
 
-- `--version`: in phiên bản sản phẩm của jpackage và kết thúc.
-- `--help` hoặc `-h`: in **hướng dẫn, mô tả và danh sách tùy chọn hợp lệ cho nền tảng hiện tại**, rồi kết thúc.
-- `--help` **không tạo app image**, không cần có JAR đầu vào và không đòi quyền cài đặt ứng dụng.
+- `--version`: prints the product version of `jpackage` and exits.
+- `--help` or `-h`: prints **usage, descriptions, and valid options for the current platform**, then exits.
+- `--help` **does not create an app image**, needs no input JAR, and requires no app install privileges.
 
-Ví dụ môi trường thử nghiệm trên Azul OpenJDK 24.0.2:
+Test environment output on Azul OpenJDK 24.0.2:
 
 ~~~text
 24.0.2
 ~~~
 
-Đây là kết quả **`jpackage --version`**, không phải một output cố định cho mọi JDK. JDK 17, 21, 25 và 26 sẽ in phiên bản tương ứng của chúng.
+This is the output of **`jpackage --version`**, not a fixed output across all JDKs. JDK 17, 21, 25, and 26 print their corresponding versions.
 
-### Lọc nhanh tùy chọn trong PowerShell
+### Quick Option Filtering in PowerShell
 
 ~~~powershell
 jpackage --help | Select-String -Pattern "--type|--main-jar|--module"
@@ -109,9 +109,9 @@ jpackage --help | Select-String -Pattern "--runtime-image|--jlink-options"
 jpackage --help | Select-String -Pattern "--win-console|--win-dir-chooser"
 ~~~
 
-`Select-String` chỉ lọc dòng hiển thị. Nó không tạo bản mô tả đầy đủ cho option và **không xác nhận option phù hợp với mọi loại package**. Sau khi thấy tên, đọc cả nhóm heading và đoạn mô tả của option trong help.
+`Select-String` only filters displayed lines. It does not produce the full option description and **does not prove an option works for every package type**. After spotting a name, read its section heading and full description in `--help`.
 
-### Lọc nhanh trong bash
+### Quick Filtering in Bash
 
 ~~~bash
 jpackage --help | grep -E -- '--type|--main-jar|--module'
@@ -119,9 +119,9 @@ jpackage --help | grep -E -- '--runtime-image|--jlink-options'
 jpackage --help | grep -E -- '--linux|--mac|--win'
 ~~~
 
-`grep` là lệnh shell giúp tìm văn bản; nó không phải option của jpackage. Trên Linux, một số option `--win-*` không xuất hiện, và đó là bình thường.
+`grep` is a shell utility for text search, not a `jpackage` option. On Linux, `--win-*` options will not appear, which is normal.
 
-### Không nhầm help của các công cụ khác
+### Do Not Confuse Help Output from Other Tools
 
 ~~~bash
 java --help
@@ -129,13 +129,13 @@ jlink --help
 jdeps --help
 ~~~
 
-Ba lệnh trên mô tả **ba công cụ khác**. `java --help` không có nhiệm vụ giải thích `--main-jar` của jpackage; `jlink --help` giải thích các tùy chọn **tạo runtime**, không thay `jpackage --help`. Khi muốn truyền `--jlink-options`, hãy đọc **cả hai** help tương ứng.
+Those three commands describe **three different tools**. `java --help` does not explain `jpackage`'s `--main-jar`; `jlink --help` explains **runtime creation** options and does not replace `jpackage --help`. When passing `--jlink-options`, read **both** help outputs.
 
-## 5. Tài liệu online phải khớp major version
+## 5. Online Documentation Must Match the Major Version
 
-Đường dẫn chính thức cho một số bản JDK thường được sử dụng:
+Official documentation URLs for commonly used JDK versions:
 
-| jpackage đang chạy | Tài liệu Oracle phù hợp |
+| Running `jpackage` | Matching Oracle documentation |
 | --- | --- |
 | JDK 17 | https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html |
 | JDK 21 | https://docs.oracle.com/en/java/javase/21/docs/specs/man/jpackage.html |
@@ -143,95 +143,95 @@ Ba lệnh trên mô tả **ba công cụ khác**. `java --help` không có nhi�
 | JDK 25 | https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html |
 | JDK 26 | https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html |
 
-Nếu đang build bằng `jpackage 24.0.2`, nên **tra Java 24**. Không lấy option chỉ được mô tả trong tài liệu Java 26 làm bằng chứng rằng công cụ Java 24 chắc chắn hỗ trợ.
+If building with `jpackage 24.0.2`, **consult Java 24 documentation**. Never cite an option documented only in Java 26 as proof that Java 24 supports it.
 
-Tài liệu versioned giúp hiểu:
+Versioned documentation clarifies:
 
-1. Option nào có sẵn và option nào đã thay đổi giữa releases.
-2. **Giá trị** bắt buộc của option, ví dụ `--name NAME`, `--type TYPE`, `--dest PATH`.
-3. Những giá trị có thể dùng nhiều lần, hoặc có cú pháp danh sách.
-4. Cách xử lý **đường dẫn**, module-path và runtime image.
-5. Option chỉ dùng cho **Windows, Linux hoặc macOS**.
-6. Option dành cho **launcher, runtime image, application image hay installer**.
-7. Giá trị **mặc định**, điều kiện tương thích và các option loại trừ lẫn nhau.
-8. Native prerequisites: công cụ bổ sung nào cần có khi tạo MSI, DEB, RPM, DMG, PKG.
+1. Which options exist and which changed between releases.
+2. Required **values** for options, e.g., `--name NAME`, `--type TYPE`, `--dest PATH`.
+3. Which options can be repeated or accept list syntax.
+4. Handling of **paths**, module-paths, and runtime images.
+5. Options exclusive to **Windows, Linux, or macOS**.
+6. Options for **launchers, runtime images, application images, or installers**.
+7. **Default** values, compatibility rules, and mutually exclusive options.
+8. Native prerequisites: which external tools are needed for MSI, DEB, RPM, DMG, PKG.
 
-**Nguồn ưu tiên:** help của executable đang dùng → man page cùng major version → hướng dẫn Packaging Tool User's Guide của phiên bản tương ứng → release notes nếu nghi có thay đổi. Với JDK của vendor khác Oracle, kiểm tra cả ghi chú của vendor nếu có sự khác biệt.
+**Priority order:** `--help` of the actual binary -> man page of the same major version -> Packaging Tool User's Guide for that version -> release notes if changes are suspected. For non-Oracle JDK vendors, also check vendor notes for differences.
 
-Các bài hướng dẫn còn nói về `jdk.incubator.jpackage`/mô-đun ươm tạo của Java 14 thuộc bối cảnh **lịch sử**, không phải cách cấu hình mới trên Java 17+.
+Guides still referencing `jdk.incubator.jpackage` / Java 14's incubating module belong to **historical context**, not modern Java 17+ configuration.
 
-## 6. Phân nhóm jpackage options theo mục tiêu
+## 6. Grouping `jpackage` Options by Goal
 
-Đọc help có cấu trúc hiệu quả hơn việc học thuộc toàn bộ tên cờ:
+Reading `--help` by structure is far more effective than memorizing every flag name:
 
-| Nhóm | Tùy chọn thường gặp | Mục đích |
+| Group | Common options | Purpose |
 | --- | --- | --- |
-| Thông tin và chẩn đoán | `--help`, `--version`, `--verbose` | Khám phá/diagnostics |
-| Đầu ra và metadata | `--type`, `--name`, `--dest`, `--app-version`, `--vendor`, `--icon` | Định dạng, tên, vị trí, metadata |
-| App non-modular | `--input`, `--main-jar`, `--main-class` | Đóng gói JAR chạy bằng classpath |
-| App modular | `--module-path`, `--module` | Đóng gói module và main class |
-| Runtime tự tạo | `--add-modules`, `--jlink-options` | Điều khiển modules và jlink |
-| Runtime có sẵn | `--runtime-image` | Chèn Java runtime image đã xây |
-| Launcher | `--java-options`, `--arguments`, `--add-launcher` | JVM options, program args và launcher bổ sung |
-| Image có sẵn/installer | `--app-image` và các cờ platform-specific | Tạo installer từ app image |
-| Tài nguyên/điều tra | `--resource-dir`, `--temp` | Tùy biến resources hoặc giữ file tạm |
-| Riêng từng hệ điều hành | `--win-*`, `--linux-*`, `--mac-*` | Hành vi launcher, gói cài đặt native |
+| Info and diagnostics | `--help`, `--version`, `--verbose` | Discovery / diagnostics |
+| Output and metadata | `--type`, `--name`, `--dest`, `--app-version`, `--vendor`, `--icon` | Format, naming, location, metadata |
+| Non-modular apps | `--input`, `--main-jar`, `--main-class` | Packaging classpath-based JARs |
+| Modular apps | `--module-path`, `--module` | Packaging modules and main class |
+| Auto-generated runtime | `--add-modules`, `--jlink-options` | Controlling modules and `jlink` |
+| Existing runtime | `--runtime-image` | Embedding a pre-built Java runtime image |
+| Launcher | `--java-options`, `--arguments`, `--add-launcher` | JVM options, program args, extra launchers |
+| Existing image / installer | `--app-image` and platform-specific flags | Building an installer from an app image |
+| Resources / debugging | `--resource-dir`, `--temp` | Customizing resources or keeping temp files |
+| OS-specific | `--win-*`, `--linux-*`, `--mac-*` | Launcher behavior, native installer packages |
 
-Tên trong bảng là những nhóm **thường được hỗ trợ trên JDK hiện đại**; tập khả dụng cuối cùng là tập được **`jpackage --help` của JDK đó** xác nhận.
+Names in the table reflect groups **typically supported on modern JDKs**; the definitive set is confirmed by **`jpackage --help` of that specific JDK**.
 
-### Giá trị không phải tên option
+### Values Are Not Option Names
 
-Ví dụ:
+Example:
 
 ~~~bash
 jpackage --type app-image --name MyApp --dest dist
 ~~~
 
-- `--type` là option; `app-image` là **giá trị** (application image).
-- `--name` là option; `MyApp` là **giá trị** (tên app).
-- `--dest` là option; `dist` là **giá trị** (thư mục đích).
+- `--type` is the option; `app-image` is the **value** (application image).
+- `--name` is the option; `MyApp` is the **value** (app name).
+- `--dest` is the option; `dist` is the **value** (destination folder).
 
-Không viết `--app-image` thay `--type app-image`. Hai biểu thức này có **ngữ nghĩa khác nhau**: `--type app-image` yêu cầu tạo image, còn `--app-image` nhận **đường dẫn tới application image đã được tạo từ trước**.
+Never write `--app-image` in place of `--type app-image`. Those two expressions have **different meanings**: `--type app-image` requests creating an image, whereas `--app-image` takes a **path to a previously created application image**.
 
-## 7. Tập option và package types phụ thuộc OS
+## 7. Option Sets and Package Types Depend on the OS
 
-| Build trên OS | Loại đầu ra phù hợp | Ví dụ option nền tảng |
+| Building on OS | Valid output types | Example platform options |
 | --- | --- | --- |
-| Windows | `app-image`, `exe`, `msi` | `--win-console`, `--win-dir-chooser`, các option `--win-*` khác |
-| Linux | `app-image`, `deb`, `rpm` | Các option `--linux-*` liên quan installer/menu/shortcut |
-| macOS | `app-image`, `dmg`, `pkg` | Các option `--mac-*` liên quan metadata/signing |
+| Windows | `app-image`, `exe`, `msi` | `--win-console`, `--win-dir-chooser`, other `--win-*` options |
+| Linux | `app-image`, `deb`, `rpm` | `--linux-*` options for installer/menu/shortcut |
+| macOS | `app-image`, `dmg`, `pkg` | `--mac-*` options for metadata/signing |
 
-`--type app-image` tạo thư mục/bundle có thể chạy, **chưa phải installer**. Gói `.exe/.msi`, `.deb/.rpm` hay `.dmg/.pkg` cần định dạng phù hợp **đúng hệ điều hành**.
+`--type app-image` builds a runnable folder/bundle, **not yet an installer**. `.exe/.msi`, `.deb/.rpm`, or `.dmg/.pkg` packages require formats matching the **host OS**.
 
-Tài liệu `jpackage` liệt kê nhiều giá trị `--type` trên cùng một trang, nhưng **không thể dựng gói Linux từ máy Windows chỉ bằng `--type deb`**. jpackage không hỗ trợ native cross-platform packaging; nên dùng runner của từng OS.
+`jpackage` docs list all `--type` values on one page, yet **you cannot build a Linux package from Windows just by passing `--type deb`**. `jpackage` does not support native cross-platform packaging; use a runner for each OS.
 
-### Launcher-only và installer-only
+### Launcher-Only vs. Installer-Only
 
-Windows là ví dụ dễ hiểu:
+Windows provides a clear example:
 
-- `--win-console`: tạo launcher có console để hiển thị stdout/stderr, phù hợp ứng dụng CLI và **app-image smoke test**.
-- `--win-dir-chooser`: option về trải nghiệm **chọn thư mục cài đặt** khi tạo package Windows; không phải điều cần thêm vào mỗi lệnh `--type app-image`.
+- `--win-console`: builds a launcher with a console to display stdout/stderr, suited for CLI tools and **app-image smoke tests**.
+- `--win-dir-chooser`: installer option adding an **install directory chooser** when creating a Windows package; not something to add to every `--type app-image` command.
 
-Tra nhóm **“Platform dependent option for creating the application launcher”** và **“Platform dependent options for creating the application package”** trong help để biết cờ thuộc lớp nào.
+Look under **"Platform dependent option for creating the application launcher"** and **"Platform dependent options for creating the application package"** in `--help` to tell which category a flag belongs to.
 
-### Native prerequisites
+### Native Prerequisites
 
-Một option hợp lệ có thể vẫn **build thất bại** nếu thiếu công cụ OS: tool tạo Windows installers, công cụ DEB/RPM trên Linux, hoặc tool ký/signing trên macOS. Yêu cầu và phiên bản tool bổ sung có thể thay đổi theo JDK và hệ điều hành. Vì vậy:
+A valid option can still **fail the build** if OS tools are missing: Windows installer builders, Linux DEB/RPM tools, or macOS signing tools. Required tools and versions vary across JDKs and OSes. Therefore:
 
-1. Tra trang **Packaging Prerequisites** của đúng JDK.
-2. Kiểm tra tool native trên build runner.
-3. Tạo **`--type app-image`** trước để xác minh bản thân launcher hoạt động.
-4. Sau đó mới tạo installer và kiểm tra cài/nhổ gói trên máy thử.
+1. Check **Packaging Prerequisites** for the exact JDK.
+2. Verify native tools on the build runner.
+3. Build **`--type app-image`** first to confirm the launcher itself works.
+4. Only then build the installer and test install/uninstall on a test machine.
 
-Không cố định một version WiX, RPM tool hoặc Xcode cho **mọi** JDK nếu chưa đọc tài liệu bản đang dùng.
+Do not hardcode one WiX, RPM tool, or Xcode version for **every** JDK without reading the documentation for the version in use.
 
-## 8. Demo Java 17+ thực sự chạy được trên Windows
+## 8. Runnable Java 17+ Demo on Windows
 
-Ví dụ này đã được kiểm tra bằng **Azul OpenJDK 24.0.2 trên Windows**. Ta sẽ tạo một JAR, dùng `jpackage --help` để xác nhận tùy chọn `--win-console`, build app image rồi chạy launcher.
+This example was verified with **Azul OpenJDK 24.0.2 on Windows**. We will create a JAR, use `jpackage --help` to confirm `--win-console`, build an app image, and run the launcher.
 
-### 8.1. Mã Java hoàn chỉnh
+### 8.1. Complete Java Code
 
-Tạo file **`PackageCheck.java`**:
+Create **`PackageCheck.java`**:
 
 ~~~java
 public class PackageCheck {
@@ -242,11 +242,11 @@ public class PackageCheck {
 }
 ~~~
 
-Chương trình chỉ có hai dòng stdout; không in ngày giờ, Java vendor hay đường dẫn nên kết quả dễ đối chiếu.
+The program prints only two deterministic lines—no timestamps, Java vendor, or paths—making output easy to compare.
 
-### 8.2. Kiểm tra các option có thật
+### 8.2. Verify Options Really Exist
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 (Get-Command jpackage).Source
@@ -254,11 +254,11 @@ jpackage --version
 jpackage --help | Select-String -Pattern "--type|--main-jar|--main-class|--win-console"
 ~~~
 
-**Không** chạy tiếp nếu lệnh `jpackage` không tồn tại hoặc thực tế trỏ tới JDK không đúng mục tiêu. Cần giải quyết đường dẫn/toolchain trước.
+**Do not** proceed if `jpackage` is missing or resolves to the wrong JDK. Fix path/toolchain resolution first.
 
-### 8.3. Biên dịch và tạo JAR
+### 8.3. Compile and Build the JAR
 
-Trong một thư mục thực hành mới có `PackageCheck.java`:
+In a fresh practice folder containing `PackageCheck.java`:
 
 ~~~powershell
 mkdir input
@@ -270,61 +270,61 @@ javac --release 17 -encoding UTF-8 -d classes PackageCheck.java
 jar --create --file input/demo.jar -C classes .
 ~~~
 
-- `javac --release 17` kiểm tra code và sinh class nhắm Java 17.
-- `jar --create ...` tạo file `input/demo.jar` từ `classes`.
-- Không cần thêm `Main-Class` vào manifest vì ví dụ sẽ chỉ rõ `--main-class PackageCheck`.
-- Nếu chạy lại lab, hãy chọn output folder sạch hoặc tên app khác; không tự ghi đè gói cũ mà chưa xác nhận.
+- `javac --release 17` validates code and emits Java 17 class files.
+- `jar --create ...` creates `input/demo.jar` from `classes`.
+- Adding `Main-Class` to the manifest is unnecessary here because the example passes `--main-class PackageCheck`.
+- When re-running the lab, pick a clean output folder or different app name; never silently overwrite old packages without checking.
 
-### 8.4. Tạo application image
+### 8.4. Create the Application Image
 
 ~~~powershell
 jpackage --type app-image --name PackageCheck --input input --main-jar demo.jar --main-class PackageCheck --dest dist --win-console
 ~~~
 
-Các thành phần:
+Components:
 
-| Option | Giá trị | Ý nghĩa |
+| Option | Value | Meaning |
 | --- | --- | --- |
-| `--type` | `app-image` | Tạo image, không tạo installer |
-| `--name` | `PackageCheck` | Tên app và launcher |
-| `--input` | `input` | Folder chứa JAR |
-| `--main-jar` | `demo.jar` | Tên JAR trong input |
+| `--type` | `app-image` | Create an image, not an installer |
+| `--name` | `PackageCheck` | App and launcher name |
+| `--input` | `input` | Folder containing JARs |
+| `--main-jar` | `demo.jar` | JAR name inside input |
 | `--main-class` | `PackageCheck` | Main class |
-| `--dest` | `dist` | Thư mục output |
-| `--win-console` | Không nhận giá trị | Launcher console của Windows |
+| `--dest` | `dist` | Output directory |
+| `--win-console` | No value | Windows console launcher |
 
-Ở đây không có `--runtime-image`, nên `jpackage` tự dùng `jlink` tạo runtime phù hợp với quy tắc của JDK đang dùng.
+Without `--runtime-image`, `jpackage` automatically runs `jlink` to create a runtime per the packaging JDK's rules.
 
-### 8.5. Chạy app image và xem stdout
+### 8.5. Run the App Image and Inspect Stdout
 
 ~~~powershell
 .\dist\PackageCheck\PackageCheck.exe
 ~~~
 
-**Đầu ra đã kiểm thử:**
+**Verified output:**
 
 ~~~text
 PACKAGE_OK
 arg-count=0
 ~~~
 
-Kiểm tra có metadata runtime:
+Verify runtime metadata exists:
 
 ~~~powershell
 Test-Path .\dist\PackageCheck\runtime\release
 ~~~
 
-Trên môi trường đã chạy thử:
+In the test environment:
 
 ~~~text
 True
 ~~~
 
-`True` cho thấy file `runtime/release` tồn tại. **Nó không thay thế** smoke test launcher, test modules, tài nguyên, native dependencies hoặc kiểm thử trên máy sạch.
+`True` shows `runtime/release` exists. **It does not replace** launcher smoke tests, module/resource/native-dependency tests, or testing on a clean machine.
 
-### 8.6. Cùng ví dụ trên Linux/macOS
+### 8.6. Same Example on Linux / macOS
 
-Bỏ cờ Windows:
+Drop the Windows flag:
 
 ~~~bash
 jpackage --type app-image --name PackageCheck \
@@ -332,7 +332,7 @@ jpackage --type app-image --name PackageCheck \
   --main-class PackageCheck --dest dist
 ~~~
 
-Các đường dẫn launcher điển hình:
+Typical launcher paths:
 
 ~~~bash
 # Linux
@@ -342,23 +342,23 @@ Các đường dẫn launcher điển hình:
 ./dist/PackageCheck.app/Contents/MacOS/PackageCheck
 ~~~
 
-Đây là **mẫu bố cục nền tảng**, không phải kết quả đã chạy thử trên Linux/macOS trong bài. Layout chính xác có thể khác theo JDK/vendor; hãy xem thư mục xuất ra. `--win-console` không áp dụng cho hai hệ điều hành này.
+These are **platform layout templates**, not tested outputs on Linux/macOS in this lesson. Exact layout can vary by JDK/vendor; inspect the output folder. `--win-console` does not apply on these two OSes.
 
-## 9. Không nhầm --type app-image, --app-image và --runtime-image
+## 9. Do Not Confuse `--type app-image`, `--app-image`, and `--runtime-image`
 
-Ba cách viết gần giống:
+Three similar-looking options:
 
-| Tùy chọn | Nhận dữ liệu nào? | Sử dụng khi nào? |
+| Option | Input accepted | When to use |
 | --- | --- | --- |
-| `--type app-image` | Giá trị `app-image` của option `--type` | Muốn tạo mới application image |
-| `--app-image existing-image` | Thư mục app image đã có | Muốn làm gói cài đặt từ app image đó |
-| `--runtime-image custom-runtime` | Thư mục Java runtime đã link | Muốn app image mới dùng runtime riêng |
+| `--type app-image` | `app-image` value for `--type` | Building a new application image |
+| `--app-image existing-image` | Existing app image directory | Building an installer from that app image |
+| `--runtime-image custom-runtime` | Pre-linked Java runtime directory | Building a new app image with a custom runtime |
 
-`--runtime-image` **không nhận file `.jar`** hoặc `java.exe`; đó phải là thư mục runtime image hợp lệ. Khi đã cung cấp runtime, jpackage **không tự liên kết lại các modules bị thiếu**. Bạn phải chuẩn bị modules bằng `jlink` hoặc nguồn runtime phù hợp.
+`--runtime-image` **does not accept a `.jar` file** or `java.exe`; it must be a valid runtime image folder. When a custom runtime is supplied, `jpackage` **does not link missing modules into it**. You must prepare modules with `jlink` or a suitable runtime source.
 
-`--app-image` và `--runtime-image` là hai lựa chọn loại trừ nhau theo tài liệu jpackage. Nếu muốn một runtime riêng, hãy chọn nó **khi tạo app image**, rồi mới dùng image đó trong bước đóng installer nếu cần.
+`--app-image` and `--runtime-image` are mutually exclusive per `jpackage` documentation. To use a custom runtime, supply it **when building the app image**, then pass that image to the installer step if needed.
 
-### Runtime do jpackage tự tạo
+### Runtime Auto-Generated by `jpackage`
 
 ~~~bash
 jpackage --type app-image --name MyApp \
@@ -366,9 +366,9 @@ jpackage --type app-image --name MyApp \
   --main-class com.example.Main
 ~~~
 
-Không truyền `--runtime-image` nên jpackage tự tạo runtime qua jlink.
+Omitting `--runtime-image` lets `jpackage` generate a runtime via `jlink`.
 
-### Runtime cung cấp sẵn
+### Pre-Built Custom Runtime
 
 ~~~bash
 jlink --add-modules java.base,java.logging --output custom-runtime
@@ -379,19 +379,19 @@ jpackage --type app-image --name MyApp \
   --runtime-image custom-runtime
 ~~~
 
-Đây là **mảnh lệnh minh họa**, không phải build hoàn chỉnh cho mọi app. Đừng chỉ thêm `java.logging` theo thói quen; phải xác định modules ứng dụng thực sự cần. Có thể dùng `jdeps --print-module-deps` như một điểm xuất phát, nhưng vẫn phải kiểm thử reflection, JNI, ServiceLoader, provider modules và resources khi chạy thật.
+This is an **illustrative command fragment**, not a complete build for every app. Never include only `java.logging` out of habit; determine the modules your application actually requires. `jdeps --print-module-deps` is a useful starting point, though reflection, JNI, `ServiceLoader`, provider modules, and resources must still be tested at runtime.
 
-## 10. Một khác biệt giữa các phiên bản: service bindings từ JDK 25
+## 10. A Cross-Version Difference: Service Bindings Since JDK 25
 
-Đây là ví dụ thực tế cho thấy **cùng một lệnh không nhất thiết tạo cùng runtime khi nâng JDK**.
+Here is a concrete example showing why **the exact same command may not produce the exact same runtime across JDK upgrades**.
 
-Theo Oracle Packaging Overview:
+Per Oracle Packaging Overview:
 
-- **Trước JDK 25**, runtime do jpackage tự tạo có thể đưa **service bindings** vào theo mặc định.
-- **Từ JDK 25 trở lên**, jpackage-generated runtime **không tự bổ sung service bindings** theo mặc định.
-- Nếu ứng dụng dựa vào service provider modules được phát hiện động, cần kiểm tra tập modules và có thể truyền **`--bind-services`** cho `jlink` thông qua `--jlink-options`.
+- **Before JDK 25**, runtimes auto-generated by `jpackage` could include **service bindings** by default.
+- **From JDK 25 onward**, `jpackage`-generated runtimes **do not automatically add service bindings** by default.
+- If an app depends on dynamically discovered service provider modules, inspect the module list and consider passing **`--bind-services`** to `jlink` via `--jlink-options`.
 
-Ví dụ minh họa (trên JDK hỗ trợ option):
+Illustrative example (on JDKs supporting the option):
 
 ~~~bash
 jpackage --type app-image --name MyApp \
@@ -400,15 +400,15 @@ jpackage --type app-image --name MyApp \
   --jlink-options "--strip-native-commands --strip-debug --no-man-pages --no-header-files --bind-services"
 ~~~
 
-Nếu đã tự cung cấp `--jlink-options`, cần chỉ định đầy đủ những jlink options muốn sử dụng; **đừng giả định mọi option mặc định vẫn được tự động cộng thêm**. Một số defaults thường thấy khi không truyền `--jlink-options` là `--strip-native-commands`, `--strip-debug`, `--no-man-pages` và `--no-header-files`.
+When specifying `--jlink-options` yourself, list all `jlink` options you want applied; **do not assume default options are still appended automatically**. Common defaults when `--jlink-options` is omitted include `--strip-native-commands`, `--strip-debug`, `--no-man-pages`, and `--no-header-files`.
 
-**Không bật `--bind-services` một cách mù quáng:** nó có thể kéo thêm provider modules, làm runtime lớn hơn. Nên bật có mục đích và test những chức năng cần nhà cung cấp dịch vụ. Với app dùng custom runtime qua `--runtime-image`, dịch vụ/modules phải có sẵn trong image đó vì jpackage không bổ sung chúng khi copy.
+**Do not enable `--bind-services` blindly:** it can pull in extra provider modules and bloat the runtime. Enable intentionally and test features that rely on service providers. For apps using `--runtime-image`, required services/modules must already be inside that image because `jpackage` copies it as-is.
 
-Như vậy, ngoài việc kiểm tra **tên option**, người học còn phải kiểm tra **mặc định của chính phiên bản JDK**.
+Thus, beyond checking **option names**, you must also verify the **defaults of the exact JDK version**.
 
-## 11. Modular và non-modular: đọc đúng nhánh tùy chọn
+## 11. Modular vs. Non-Modular: Choosing the Right Branch of Options
 
-### 11.1. Ứng dụng chạy bằng classpath JAR
+### 11.1. Classpath JAR Application
 
 ~~~bash
 jpackage --type app-image --name Demo \
@@ -416,11 +416,11 @@ jpackage --type app-image --name Demo \
   --main-class com.example.Main
 ~~~
 
-- `--input` chứa JAR/resources cần đóng gói.
-- `--main-jar` chỉ tới JAR theo đường dẫn tương đối từ input.
-- `--main-class` chỉ rõ Java main class.
+- `--input` holds JARs/resources to package.
+- `--main-jar` points to the JAR relative to input.
+- `--main-class` specifies the Java main class.
 
-### 11.2. Ứng dụng modular
+### 11.2. Modular Application
 
 ~~~bash
 jpackage --type app-image --name Demo \
@@ -428,63 +428,63 @@ jpackage --type app-image --name Demo \
   --module com.example.demo/com.example.demo.Main
 ~~~
 
-Lệnh thứ hai chỉ hợp lệ khi đã build **modular JAR/module** có descriptor và main class tương ứng. Không lấy một JAR non-modular rồi chỉ đổi `--main-jar` thành `--module`.
+The second command is valid only when you have built a **modular JAR/module** with a module descriptor and matching main class. Never take a non-modular JAR and simply swap `--main-jar` for `--module`.
 
-### 11.3. Các lựa chọn launcher
+### 11.3. Launcher Options
 
-- `--java-options`: cấu hình JVM khi app được mở từ launcher.
-- `--arguments`: cấu hình các tham số chương trình mặc định theo quy tắc launcher.
-- `--add-launcher`: tạo một launcher bổ sung với cấu hình properties riêng.
+- `--java-options`: configures JVM flags when launched via the native launcher.
+- `--arguments`: configures default program arguments per launcher rules.
+- `--add-launcher`: creates an extra launcher configured via its own properties file.
 
-Không nhúng token, mật khẩu hoặc tham số chứa dữ liệu cá nhân vào file launcher hoặc command line chỉ để debug. Dữ liệu này có thể bị ghi vào artifact, log hoặc công cụ kiểm tra process. Dùng cơ chế cung cấp secrets thích hợp tại thời điểm chạy.
+Never embed tokens, passwords, or arguments containing personal data in launcher configs or command lines just for debugging. They can end up in artifacts, logs, or process inspection tools. Supply secrets securely at runtime instead.
 
-## 12. Phân loại lỗi theo công cụ trước khi sửa
+## 12. Classifying Errors by Tool Before Fixing
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động phù hợp |
+| Symptom | Likely cause | Appropriate action |
 | --- | --- | --- |
-| Lệnh `jpackage` không tìm thấy | PATH/JDK thiếu executable đúng | Xác nhận full JDK và đường dẫn, không thêm flag ngẫu nhiên |
-| `jpackage --version` không khớp mong đợi | Đang lấy tool của JDK khác | So `Get-Command`/`command -v` với JDK được cấu hình |
-| “Unrecognized option” | Flag không có ở JDK/OS này, gõ sai hoặc copy từ JDK mới | Đọc help và man page cùng version |
-| “Invalid package type” | `--type` không phù hợp OS | Dùng `app-image` hoặc installer đúng nền tảng |
-| `--win-console` bị từ chối | Lệnh chạy trên Linux/macOS hoặc version khác | Bỏ cờ Windows, đọc platform-dependent help |
-| `--win-dir-chooser` không có tác dụng | Đang build app image chứ không phải installer | Chọn đúng package type và xem nhóm installer options |
-| “Main class not found” | Sai `--main-jar`, `--main-class` hoặc file input | Kiểm tra `jar --list --file input/demo.jar` |
-| Build app image được nhưng launcher lỗi | Thiếu module/runtime/API/native libraries | Kiểm tra runtime modules và chạy smoke test |
-| Installer thất bại nhưng app image chạy | Thiếu native packaging prerequisites | Kiểm tra toolchain Windows/Linux/macOS theo version |
-| `UnsupportedClassVersionError` | Bytecode mới hơn runtime đóng gói | Chọn runtime đủ mới hoặc compile bằng `--release` thích hợp |
-| Sau nâng JDK thiếu service provider | Thay đổi service bindings hoặc module graph | Kiểm tra `--bind-services` và providers cần thiết |
-| Lệnh nhiều dòng lỗi trên PowerShell | Copy dấu `\` nối dòng của bash | Viết một dòng hoặc dùng cú pháp nối dòng PowerShell đúng |
-| `--verbose` in đường dẫn/cấu hình | Log có metadata môi trường | Bảo vệ quyền đọc và retention của build logs |
-| App image đầu ra trùng tên cũ | Thư mục output không sạch | Tạo dest mới hoặc quản lý artifact cũ an toàn |
+| `jpackage` command not found | PATH/JDK lacks full binary | Verify full JDK and path; don't add random flags |
+| `jpackage --version` differs from expected | Picking tool from another JDK | Compare `Get-Command`/`command -v` with configured JDK |
+| "Unrecognized option" | Flag absent on this JDK/OS, typo, or copied from newer JDK | Read `--help` and man page for the same version |
+| "Invalid package type" | `--type` invalid for host OS | Use `app-image` or an OS-appropriate installer |
+| `--win-console` rejected | Running on Linux/macOS or incompatible version | Remove Windows flag; read platform-dependent help |
+| `--win-dir-chooser` has no effect | Building app image rather than installer | Pick right package type and review installer options |
+| "Main class not found" | Wrong `--main-jar`, `--main-class`, or input file | Check `jar --list --file input/demo.jar` |
+| App image builds but launcher fails | Missing module/runtime/API/native libraries | Inspect runtime modules and run smoke tests |
+| Installer fails while app image runs | Missing native packaging prerequisites | Check Windows/Linux/macOS toolchain per version |
+| `UnsupportedClassVersionError` | Bytecode newer than bundled runtime | Pick newer runtime or compile with appropriate `--release` |
+| Missing service provider after JDK upgrade | Service bindings or module graph changed | Check `--bind-services` and required providers |
+| Multiline command fails in PowerShell | Copied Bash `\` line continuations | Write on one line or use proper PowerShell line continuations |
+| `--verbose` prints paths/configs | Log holds environment metadata | Protect read access and retention of build logs |
+| App image output collides with old name | Output folder not clean | Use fresh dest or safely clean old artifacts |
 
-Nếu một option không được nhận diện, **đừng thay thế bằng một tên gần giống** chỉ vì giúp lệnh đi tiếp. Hãy xác minh nguồn tài liệu và cú pháp.
+If an option is unrecognized, **never substitute a similar-sounding flag** just to make the command run. Verify exact documentation and syntax first.
 
-### Kiểm tra JAR và modules
+### Inspecting JARs and Modules
 
 ~~~bash
 jar --list --file input/demo.jar
 jdeps --print-module-deps input/demo.jar
 ~~~
 
-Lệnh thứ nhất liệt kê file trong JAR, giúp đối chiếu tên class. Lệnh thứ hai phân tích dependencies tĩnh, **không đảm bảo phát hiện đầy đủ reflection, dynamic loading, native libraries, service providers**. JDK package là công cụ đóng gói; nó không thay kiểm thử tích hợp.
+The first lists files inside the JAR to check class names. The second performs static dependency analysis, **not guaranteeing detection of reflection, dynamic loading, native libraries, or service providers**. JDK tools package the app; they do not replace integration testing.
 
-## 13. Ghi nhận phiên bản và tùy chọn trong CI/CD
+## 13. Recording Versions and Options in CI/CD
 
-Một job CI/CD nên ghi nhận:
+A CI/CD job should log:
 
-| Thông tin | Tại sao cần? |
+| Information | Why is it needed? |
 | --- | --- |
-| JDK vendor, version, patch/build | Tái lập công cụ |
-| Đường dẫn đến `java`, `jpackage` và `jlink` | Tránh PATH trộn JDK |
-| OS và kiến trúc | Native packaging phụ thuộc nền tảng |
-| `jpackage --version` | Định danh tool thật được gọi |
-| Full command và options | Tái hiện lỗi |
-| Package type và launcher artifacts | Phân biệt image/installer |
-| Runtime modules/version trong image | Phát hiện thiếu module/providers |
-| Phiên bản native packaging prerequisites | Giải thích lỗi toolchain |
-| Kết quả launcher smoke/integration tests | Chứng minh bản build thực chạy |
+| JDK vendor, version, patch/build | Tooling reproducibility |
+| Paths to `java`, `jpackage`, and `jlink` | Avoid mixing JDKs via `PATH` |
+| OS and architecture | Native packaging is platform-dependent |
+| `jpackage --version` | Exact identity of invoked tool |
+| Full command and options | Reproducing failures |
+| Package type and launcher artifacts | Distinguishing image vs. installer |
+| Runtime modules/version in image | Catching missing modules/providers |
+| Native packaging prerequisite versions | Explaining toolchain failures |
+| Launcher smoke/integration test results | Proving the build actually runs |
 
-### PowerShell: log các thông tin tối thiểu
+### PowerShell: Logging Minimum Diagnostics
 
 ~~~powershell
 Write-Output "JDK tool paths:"
@@ -499,9 +499,9 @@ jpackage --version
 jpackage --help | Select-String -Pattern "--type|--runtime-image|--win-console"
 ~~~
 
-Đây là lệnh **chẩn đoán không tạo package**. `java -version` có thể ghi thông tin vào stderr; cách CI hiển thị dòng stderr tùy shell.
+These are **diagnostic commands that create no package**. `java -version` can write to stderr; how CI renders stderr depends on the shell.
 
-### Bash: cùng ý tưởng
+### Bash: Same Idea
 
 ~~~bash
 command -v java
@@ -513,32 +513,32 @@ jpackage --version
 jpackage --help | grep -E -- '--type|--runtime-image|--module'
 ~~~
 
-Khi build bị lỗi, cần lưu phiên bản tool **trong chính job thất bại**, không sử dụng kết quả chạy thủ công ở một máy khác làm bằng chứng.
+When a build fails, capture tool versions **inside the failing job itself**, rather than pointing to manual runs on a different machine as evidence.
 
-**Chú ý bảo mật:** `--verbose` và log đầy đủ có thể chứa đường dẫn, thông tin môi trường hoặc các giá trị bạn truyền trong command line. Không nhúng secrets trong options; giới hạn quyền xem log, artifact và thư mục tạm. Tùy chọn `--temp` của jpackage nếu được cung cấp có thể giữ các file tạm sau khi build, cần xử lý theo chính sách retention.
+**Security note:** `--verbose` and full logs can expose paths, environment details, or command-line arguments. Never pass secrets in options; restrict access to logs, artifacts, and temp directories. `--temp` retains temporary files after build and needs retention cleanup.
 
-## 14. Quy trình chọn tùy chọn trước khi phát hành
+## 14. Option-Selection Workflow Before Release
 
-1. **Định nghĩa output:** cần app image để test hay native installer để cài đặt?
-2. **Xác định máy build:** OS, kiến trúc, native prerequisites và JDK vendor/version.
-3. **Tra cứu tại nguồn:** chạy `jpackage --version`, `--help`.
-4. **Đối chiếu online:** mở man page **đúng JDK major version**.
-5. **Kiểm tra đầu vào:** JAR/module, main class, dependency, icon/resources.
-6. **Quyết định runtime:** để jpackage tự link hay dùng `--runtime-image`?
-7. **Kiểm soát các option jlink:** đọc `jlink --help`, xác định module graph và service bindings nếu có.
-8. **Build app image trước:** `--type app-image` giúp kiểm tra launcher không phụ thuộc installer native.
-9. **Chạy launcher trên môi trường sạch** cùng OS/architecture, xác nhận tính năng thực tế.
-10. **Tạo installer sau:** chọn loại native và các option nền tảng đúng version.
-11. **Kiểm tra cài đặt/gỡ cài đặt**, quyền, shortcut/menu và yêu cầu signing.
-12. **Lưu build metadata**, runtime version và một kết quả test có thể tái hiện.
+1. **Define output:** do you need an app image for testing or a native installer for distribution?
+2. **Identify build host:** OS, architecture, native prerequisites, and JDK vendor/version.
+3. **Inspect locally:** run `jpackage --version` and `--help`.
+4. **Match online docs:** open the man page for the **exact JDK major version**.
+5. **Validate inputs:** JAR/module, main class, dependencies, icons/resources.
+6. **Decide runtime strategy:** let `jpackage` link automatically or pass `--runtime-image`?
+7. **Control `jlink` options:** read `jlink --help`, confirm module graph and service bindings if any.
+8. **Build app image first:** `--type app-image` tests the launcher independently of native installers.
+9. **Run the launcher on a clean environment** matching OS/architecture to confirm real features.
+10. **Build the installer afterward:** choose the native type and version-appropriate platform options.
+11. **Test install/uninstall**, permissions, shortcuts/menus, and signing requirements.
+12. **Record build metadata**, runtime version, and reproducible test results.
 
-Đặt mục tiêu xây gói có thể chạy, bảo mật, update được và dùng đúng module; không chạy theo việc đưa nhiều flags nhất có thể.
+Aim to build a package that runs cleanly, is secure, updates properly, and includes exact modules—not to cram in as many flags as possible.
 
-## 15. Bài tập có đáp án gợi ý
+## 15. Exercises with Suggested Answers
 
-### Bài 1 — Nên tra lệnh nào?
+### Exercise 1 — Which Command to Check?
 
-Bốn lệnh:
+Four commands:
 
 ~~~bash
 java -version
@@ -547,63 +547,63 @@ jpackage --help
 jlink --help
 ~~~
 
-**Đáp án:** `java -version` cho biết Java launcher; `jpackage --version` cho biết jpackage tool; `jpackage --help` nêu các tùy chọn của chính phiên bản/nền tảng; `jlink --help` tra options xây runtime khi cần dùng `--jlink-options`.
+**Answer:** `java -version` shows the Java launcher; `jpackage --version` shows the `jpackage` tool; `jpackage --help` lists options for that exact version/platform; `jlink --help` shows runtime-building options when using `--jlink-options`.
 
-### Bài 2 — Hai JDK trong PATH
+### Exercise 2 — Two JDKs in `PATH`
 
-`java -version` in 17 nhưng `jpackage --version` in 24.0.2. Có thể tiếp tục đóng gói không?
+`java -version` prints 17 while `jpackage --version` prints 24.0.2. Can packaging continue?
 
-**Đáp án:** phải xác nhận rõ toolchain. Kiểm tra đường dẫn thực của từng executable và target Java/runtime mong muốn. Build có thể hợp lệ nếu chủ động dùng JDK 24 để đóng gói code Java 17, nhưng không nên để sự khác biệt này xảy ra vô tình.
+**Answer:** confirm the toolchain explicitly first. Check exact paths for each executable and intended Java/runtime targets. Building may be valid if intentionally using JDK 24 to package Java 17 bytecode, but never allow this mismatch by accident.
 
-### Bài 3 — Copy option Windows sang Linux
+### Exercise 3 — Copying a Windows Option to Linux
 
-Lệnh chứa `--win-console` chạy được trên Windows, nhưng lỗi trên Ubuntu.
+A command with `--win-console` works on Windows, yet fails on Ubuntu.
 
-**Đáp án:** option dành cho Windows launcher; bỏ khỏi lệnh Linux, kiểm tra `jpackage --help` trên runner Linux và đường dẫn launcher phù hợp.
+**Answer:** that option is for Windows launchers; remove it on Linux, check `jpackage --help` on the Linux runner, and verify the Linux launcher path.
 
-### Bài 4 — Vì sao không có MSI?
+### Exercise 4 — Why Is There No MSI?
 
-Build `jpackage --type app-image ...` tạo ra folder `dist/MyApp`. Người dùng mong file `.msi`.
+`jpackage --type app-image ...` outputs a `dist/MyApp` folder. Users expected a `.msi` file.
 
-**Đáp án:** `app-image` không phải installer. Muốn MSI trên Windows, phải chọn `--type msi`, đáp ứng prerequisites và test installer.
+**Answer:** `app-image` is not an installer. To build an MSI on Windows, select `--type msi`, satisfy prerequisites, and test the installer.
 
-### Bài 5 — Truyền JAR vào runtime-image
+### Exercise 5 — Passing a JAR to `--runtime-image`
 
-Lệnh dùng `--runtime-image input/demo.jar`.
+A command uses `--runtime-image input/demo.jar`.
 
-**Đáp án:** sai vì đây là đường dẫn JAR, trong khi `--runtime-image` yêu cầu **thư mục runtime image** đã xây. JAR thuộc `--input`/`--main-jar`.
+**Answer:** invalid because that is a JAR path, whereas `--runtime-image` expects a **built runtime image directory**. JARs belong with `--input`/`--main-jar`.
 
-### Bài 6 — Nâng từ JDK 21 lên JDK 26
+### Exercise 6 — Upgrading from JDK 21 to JDK 26
 
-Runtime đóng gói mới thiếu một service provider mà app tìm bằng `ServiceLoader`.
+The newly packaged runtime lacks a service provider discovered via `ServiceLoader`.
 
-**Đáp án:** tra sự khác biệt service bindings từ JDK 25, kiểm tra danh sách modules, cân nhắc `--bind-services` hoặc provider modules cụ thể theo tài liệu jlink cùng version, sau đó kiểm thử image.
+**Answer:** check service binding differences introduced in JDK 25, inspect the module list, consider `--bind-services` or explicit provider modules per the matching `jlink` documentation, then re-test the image.
 
-### Bài 7 — Xác nhận kết quả chạy thật
+### Exercise 7 — Confirming Real Execution Output
 
-Chạy bản `PackageCheck` ở mục 8. Vì sao stdout là:
+Run `PackageCheck` from Section 8. Why is stdout:
 
 ~~~text
 PACKAGE_OK
 arg-count=0
 ~~~
 
-**Đáp án:** mã Java cố định hai dòng, launcher không truyền program argument, nên args length bằng 0. `jpackage --version` là thông tin riêng của công cụ build, không phải output ứng dụng.
+**Answer:** the Java code prints two fixed lines and the launcher passes no program arguments, so args length is `0`. `jpackage --version` is build-tool metadata, not application output.
 
-### Bài 8 — Đọc sai tài liệu
+### Exercise 8 — Reading the Wrong Docs Version
 
-Máy đang dùng `jpackage 17.0.x` nhưng ví dụ từ man page `Java 26` có thêm một option.
+The build host runs `jpackage 17.0.x`, yet a `Java 26` man page example shows an extra option.
 
-**Đáp án:** không giả định option khả dụng ở 17. Chạy help của jpackage 17, đọc trang JDK 17 và chỉ dùng option hỗ trợ. Nếu tính năng yêu cầu JDK mới, hãy nâng công cụ theo quy trình kiểm thử và phân phối.
+**Answer:** do not assume the option exists in 17. Run `jpackage --help` on 17, read the JDK 17 docs, and use only supported options. If the feature requires a newer JDK, upgrade the toolchain through proper testing and release steps.
 
-## 16. Tài liệu chính thức còn áp dụng
+## 16. Current Official Documentation
 
-- [Oracle JDK 26 — The jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html): danh sách option, help/version, runtime, app image, launcher và platform-dependent options.
-- [Oracle JDK 25 — The jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): tham chiếu cho phiên bản 25.
-- [Oracle JDK 24 — The jpackage Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jpackage.html): đối chiếu với JDK 24 được dùng trong bài kiểm thử.
-- [Oracle JDK 21 — The jpackage Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jpackage.html): đối chiếu JDK 21.
-- [Oracle JDK 17 — The jpackage Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html): phiên bản phù hợp Java 17+.
-- [Oracle JDK 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): native prerequisites, cách tạo app image và service bindings từ JDK 25.
-- [Oracle JDK 26 — The jlink Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): những lựa chọn có thể dùng khi tạo runtime.
-- [Oracle JDK 26 — The jdeps Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html): phân tích phụ thuộc module.
-- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): jpackage thành công cụ JDK chính thức từ Java 16.
+- [Oracle JDK 26 — The jpackage Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jpackage.html): option list, help/version, runtimes, app images, launchers, and platform-dependent options.
+- [Oracle JDK 25 — The jpackage Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): reference for version 25.
+- [Oracle JDK 24 — The jpackage Command](https://docs.oracle.com/en/java/javase/24/docs/specs/man/jpackage.html): reference matching JDK 24 used in the test runs.
+- [Oracle JDK 21 — The jpackage Command](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jpackage.html): reference for JDK 21.
+- [Oracle JDK 17 — The jpackage Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html): version suited for Java 17+.
+- [Oracle JDK 25 — Packaging Overview](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): native prerequisites, building app images, and service bindings since JDK 25.
+- [Oracle JDK 26 — The jlink Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jlink.html): options available when creating runtimes.
+- [Oracle JDK 26 — The jdeps Command](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html): module dependency analysis.
+- [OpenJDK JEP 392 — Packaging Tool](https://openjdk.org/jeps/392): `jpackage` official JDK tool since Java 16.

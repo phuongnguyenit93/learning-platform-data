@@ -1,60 +1,60 @@
-# Kiểu biến, kiểu tọa độ và chữ ký của chế độ truy cập trong VarHandle
+# Variable Type, Coordinate Types, and Access Mode Signatures in VarHandle
 
-## 1. Mô hình kiểu của VarHandle
+## 1. The VarHandle type model
 
-`VarHandle` là một tham chiếu có kiểu mạnh đến một biến, hoặc một họ biến được xác định bằng tọa độ. API này được bổ sung trong Java 9 và thuộc gói `java.lang.invoke`.
+`VarHandle` is a strongly typed reference to a variable, or a family of variables identified by coordinates. This API was added in Java 9 and belongs to the `java.lang.invoke` package.
 
-Một VarHandle mô tả hai phần kiểu:
+A VarHandle describes two type components:
 
-- **Variable type (kiểu biến) `T`**: kiểu của giá trị được đọc hoặc ghi, ví dụ `int`, `long`, `String`.
-- **Coordinate types (kiểu tọa độ) `CT1, CT2, ...`**: các kiểu đối số dùng để xác định chính xác biến nào được truy cập, ví dụ receiver của một instance field hoặc mảng và chỉ số phần tử.
+- **Variable type `T`**: the type of the value being read or written, such as `int`, `long`, or `String`.
+- **Coordinate types `CT1, CT2, ...`**: the argument types used to identify exactly which variable is being accessed, such as the receiver of an instance field or an array and element index.
 
-Một VarHandle không phải là biến và cũng không phải wrapper chứa giá trị. Nó là một capability để truy cập biến theo các chế độ được hỗ trợ. Đối tượng VarHandle là immutable; thông tin kiểu có thể truy vấn bằng `varType()` và `coordinateTypes()`.
+A VarHandle is neither a variable nor a wrapper holding a value. It is a capability for accessing a variable under supported modes. VarHandle instances are immutable; type information can be queried via `varType()` and `coordinateTypes()`.
 
-Ví dụ: một VarHandle truy cập trường `int value` của một đối tượng `Counter` có kiểu biến là `int`, kiểu tọa độ là `Counter`.
+For example, a VarHandle accessing the `int value` field of a `Counter` object has variable type `int` and coordinate type `Counter`.
 
-## 2. Variable type: kiểu của giá trị được truy cập
+## 2. Variable type: the type of the accessed value
 
-Phương thức:
+The method:
 
 ~~~java
 Class<?> type = handle.varType();
 ~~~
 
-trả về lớp biểu diễn kiểu của biến mà handle tham chiếu.
+returns the class representing the type of the variable referenced by the handle.
 
-Một số ví dụ:
+Some examples:
 
-| Biến được truy cập | Variable type |
+| Accessed variable | Variable type |
 |---|---|
 | `int Counter.value` | `int.class` |
 | `String Counter.name` | `String.class` |
 | `long[]` element | `long.class` |
-| `int` view trên ByteBuffer | `int.class` |
+| `int` view over a ByteBuffer | `int.class` |
 
-`VarHandle` không khai báo generic type như `VarHandle<T>`. Kiểu biến được giữ dưới dạng `Class<?>` và được kết hợp với kiểu tọa độ để tạo chữ ký cho từng access mode.
+`VarHandle` does not declare a generic type parameter like `VarHandle<T>`. The variable type is held as a `Class<?>` and combined with coordinate types to form the signature for each access mode.
 
-## 3. Coordinate types: xác định biến nào được truy cập
+## 3. Coordinate types: identifying which variable is accessed
 
-Danh sách tọa độ được lấy bằng:
+The coordinate list is retrieved via:
 
 ~~~java
 List<Class<?>> coordinates = handle.coordinateTypes();
 ~~~
 
-Danh sách trả về không thể sửa đổi. Số lượng tọa độ phụ thuộc vào loại biến và factory đã tạo VarHandle.
+The returned list is unmodifiable. The number of coordinates depends on the variable kind and the factory that created the VarHandle.
 
-| Loại biến | Coordinate types | Ví dụ truy cập |
+| Variable kind | Coordinate types | Access example |
 |---|---|---|
-| Instance field của `Counter` | `[Counter]` | `handle.get(counter)` |
+| Instance field of `Counter` | `[Counter]` | `handle.get(counter)` |
 | Static field | `[]` | `handle.get()` |
-| Phần tử của `int[]` | `[int[], int]` | `handle.get(values, index)` |
-| View `int` trên ByteBuffer | `[ByteBuffer, int]` | `handle.get(buffer, byteOffset)` |
-| View trên byte array | `[byte[], int]` | `handle.get(bytes, byteOffset)` |
+| Element of `int[]` | `[int[], int]` | `handle.get(values, index)` |
+| `int` view over a ByteBuffer | `[ByteBuffer, int]` | `handle.get(buffer, byteOffset)` |
+| View over a byte array | `[byte[], int]` | `handle.get(bytes, byteOffset)` |
 
 ### Instance field
 
-Một trường không static cần receiver để xác định object:
+A non-static field requires a receiver to identify the object:
 
 ~~~java
 VarHandle valueHandle = MethodHandles.lookup()
@@ -64,11 +64,11 @@ int value = (int) valueHandle.get(counter);
 valueHandle.set(counter, 10);
 ~~~
 
-Kiểu tọa độ là `Counter`; kiểu biến là `int`.
+The coordinate type is `Counter`; the variable type is `int`.
 
 ### Static field
 
-Trường static không cần receiver. Vì vậy danh sách tọa độ rỗng:
+A static field does not require a receiver. Therefore, its coordinate list is empty:
 
 ~~~java
 VarHandle totalHandle = MethodHandles.lookup()
@@ -80,7 +80,7 @@ totalHandle.set(42);
 
 ### Array element
 
-Một phần tử mảng cần cả tham chiếu mảng và chỉ số nguyên:
+An array element requires both the array reference and an integer index:
 
 ~~~java
 VarHandle elementHandle =
@@ -90,11 +90,11 @@ int value = (int) elementHandle.get(values, 2);
 elementHandle.set(values, 2, 99);
 ~~~
 
-Kiểu tọa độ lần lượt là `int[]` và `int`; kiểu biến là `int`.
+The coordinate types are `int[]` and `int`, respectively; the variable type is `int`.
 
 ### ByteBuffer view
 
-Các factory `byteBufferViewVarHandle` tạo handle để truy cập dữ liệu primitive thông qua một vùng byte của ByteBuffer. Kiểu tọa độ là ByteBuffer và offset dạng int; offset được tính theo byte. Byte order truyền vào factory quyết định thứ tự byte khi diễn giải dữ liệu.
+`byteBufferViewVarHandle` factories create handles for accessing primitive data through a byte region of a `ByteBuffer`. The coordinate types are `ByteBuffer` and an `int` offset; the offset is measured in bytes. The byte order passed to the factory determines the byte ordering when interpreting the data.
 
 ~~~java
 VarHandle ints = MethodHandles.byteBufferViewVarHandle(
@@ -103,38 +103,38 @@ VarHandle ints = MethodHandles.byteBufferViewVarHandle(
 int value = (int) ints.get(buffer, byteOffset);
 ~~~
 
-Không nhầm offset byte của view với chỉ số phần tử của `int[]`. Factory cụ thể quy định cách diễn giải tọa độ và các điều kiện truy cập như giới hạn, alignment.
+Do not confuse the byte offset of a view with the element index of an `int[]`. The specific factory defines how coordinates are interpreted as well as access conditions such as bounds and alignment.
 
-## 4. Access mode type: chữ ký của từng thao tác
+## 4. Access mode type: signature of each operation
 
-Một VarHandle có nhiều access mode. Mỗi access mode tương ứng với một phương thức signature-polymorphic, chẳng hạn:
+A VarHandle supports multiple access modes. Each access mode corresponds to a signature-polymorphic method, such as:
 
-- Đọc: `get`, `getVolatile`, `getAcquire`, `getOpaque`.
-- Ghi: `set`, `setVolatile`, `setRelease`, `setOpaque`.
-- Cập nhật nguyên tử: `compareAndSet`, `compareAndExchange`, `getAndSet`.
-- Cập nhật số học: `getAndAdd`.
-- Cập nhật bit: `getAndBitwiseOr`, `getAndBitwiseAnd`, `getAndBitwiseXor`.
+- Reads: `get`, `getVolatile`, `getAcquire`, `getOpaque`.
+- Writes: `set`, `setVolatile`, `setRelease`, `setOpaque`.
+- Atomic updates: `compareAndSet`, `compareAndExchange`, `getAndSet`.
+- Arithmetic updates: `getAndAdd`.
+- Bitwise updates: `getAndBitwiseOr`, `getAndBitwiseAnd`, `getAndBitwiseXor`.
 
-Chữ ký của access mode bắt đầu bằng toàn bộ coordinate types, sau đó là các tham số riêng của thao tác.
+An access mode signature begins with all coordinate types, followed by the operation-specific parameters.
 
-Ký hiệu:
+Notation:
 
-- `CT1, ..., CTn`: các tọa độ.
+- `CT1, ..., CTn`: the coordinates.
 - `T`: variable type.
-- `expected`: giá trị mong đợi.
-- `newValue`: giá trị mới.
+- `expected`: expected value.
+- `newValue`: new value.
 
-| Access mode | Dạng chữ ký khái quát | Giá trị trả về |
+| Access mode | General signature form | Return value |
 |---|---|---|
-| `get` | `(CT1, ..., CTn) -> T` | Giá trị biến |
-| `set` | `(CT1, ..., CTn, T) -> void` | Không có |
-| `compareAndSet` | `(CT1, ..., CTn, T expected, T newValue) -> boolean` | Có cập nhật thành công hay không |
-| `compareAndExchange` | `(CT1, ..., CTn, T expected, T newValue) -> T` | Giá trị witness quan sát được |
-| `getAndSet` | `(CT1, ..., CTn, T newValue) -> T` | Giá trị trước khi cập nhật |
-| `getAndAdd` | `(CT1, ..., CTn, T delta) -> T` | Giá trị trước khi cộng |
-| `getAndBitwiseOr` | `(CT1, ..., CTn, T mask) -> T` | Giá trị trước khi OR |
+| `get` | `(CT1, ..., CTn) -> T` | Variable value |
+| `set` | `(CT1, ..., CTn, T) -> void` | None |
+| `compareAndSet` | `(CT1, ..., CTn, T expected, T newValue) -> boolean` | Whether the update succeeded |
+| `compareAndExchange` | `(CT1, ..., CTn, T expected, T newValue) -> T` | Observed witness value |
+| `getAndSet` | `(CT1, ..., CTn, T newValue) -> T` | Value before update |
+| `getAndAdd` | `(CT1, ..., CTn, T delta) -> T` | Value before addition |
+| `getAndBitwiseOr` | `(CT1, ..., CTn, T mask) -> T` | Value before OR |
 
-Ví dụ với instance field `int Counter.value`:
+Example with instance field `int Counter.value`:
 
 ~~~text
 GET:             (Counter) -> int
@@ -143,7 +143,7 @@ COMPARE_AND_SET: (Counter, int, int) -> boolean
 GET_AND_ADD:     (Counter, int) -> int
 ~~~
 
-Với static field `int Counter.total`, không có coordinate:
+With static field `int Counter.total`, there are no coordinates:
 
 ~~~text
 GET:             () -> int
@@ -151,7 +151,7 @@ SET:             (int) -> void
 COMPARE_AND_SET: (int, int) -> boolean
 ~~~
 
-Với phần tử `int[]`:
+With an `int[]` element:
 
 ~~~text
 GET:             (int[], int) -> int
@@ -159,33 +159,33 @@ SET:             (int[], int, int) -> void
 COMPARE_AND_SET: (int[], int, int, int) -> boolean
 ~~~
 
-## 5. Signature-polymorphic có ý nghĩa gì?
+## 5. What does signature-polymorphic mean?
 
-Các access mode như `get`, `set`, `compareAndSet` được gọi trực tiếp trên VarHandle, nhưng chúng không hoạt động như một overload Java thông thường.
+Access modes such as `get`, `set`, and `compareAndSet` are invoked directly on a VarHandle, yet they do not behave like ordinary Java method overloads.
 
-Ở mức mã nguồn, lời gọi có thể trông như sau:
+At the source code level, a call might look like this:
 
 ~~~java
 int value = (int) handle.get(receiver);
 boolean updated = handle.compareAndSet(receiver, 10, 11);
 ~~~
 
-Compiler ghi nhận kiểu đối số và kiểu kết quả tại call site. JVM đối chiếu kiểu đó với access mode type của VarHandle cụ thể đang được gọi.
+The compiler records the argument types and return type at the call site. The JVM matches those types against the access mode type of the specific VarHandle being invoked.
 
-Ví dụ, nếu handle có:
+For example, if a handle has:
 
 ~~~text
 coordinateTypes = [Counter]
 varType = int
 ~~~
 
-thì `get` có chữ ký `(Counter) -> int`, còn `compareAndSet` có chữ ký `(Counter, int, int) -> boolean`.
+then `get` has the signature `(Counter) -> int`, and `compareAndSet` has the signature `(Counter, int, int) -> boolean`.
 
-Điều này giải thích vì sao cùng một tên `get` có thể nhận receiver cho instance field, không nhận tọa độ cho static field, hoặc nhận mảng và index cho array element.
+This explains why the same method name `get` can accept a receiver for an instance field, take no coordinates for a static field, or accept an array and an index for an array element.
 
-### Tra cứu chữ ký lúc chạy
+### Looking up signatures at runtime
 
-Có thể lấy `MethodType` của một access mode:
+You can retrieve the `MethodType` of an access mode:
 
 ~~~java
 MethodType getType =
@@ -195,9 +195,9 @@ MethodType casType =
         handle.accessModeType(VarHandle.AccessMode.COMPARE_AND_SET);
 ~~~
 
-`MethodType` chứa danh sách kiểu tham số và kiểu trả về. Các coordinate types tạo thành phần đầu của danh sách tham số; phần sau phụ thuộc access mode.
+`MethodType` contains the parameter type list and return type. The coordinate types form the prefix of the parameter list; the remaining parameters depend on the access mode.
 
-Ví dụ:
+Example:
 
 ~~~java
 System.out.println(handle.varType());
@@ -205,45 +205,45 @@ System.out.println(handle.coordinateTypes());
 System.out.println(handle.accessModeType(VarHandle.AccessMode.GET));
 ~~~
 
-Cách này hữu ích khi viết thư viện tổng quát, kiểm tra factory hoặc chẩn đoán lỗi kiểu.
+This is useful when writing generic libraries, testing factories, or diagnosing type errors.
 
-## 6. Kiểm tra kiểu và lỗi khi gọi access mode
+## 6. Type checking and errors when calling access modes
 
-Khi call-site type không tương thích với access mode type, JVM có thể ném `WrongMethodTypeException`. Khi kiểu tham chiếu được truyền vào không thể ép kiểu phù hợp, có thể gặp `ClassCastException`.
+When the call-site type is incompatible with the access mode type, the JVM may throw `WrongMethodTypeException`. When a passed reference type cannot be cast appropriately, `ClassCastException` may occur.
 
-Một số access mode cũng không được hỗ trợ cho mọi variable type. Gọi một mode không được hỗ trợ sẽ ném `UnsupportedOperationException`.
+Certain access modes are also not supported for all variable types. Invoking an unsupported mode throws `UnsupportedOperationException`.
 
-Dùng:
+Use:
 
 ~~~java
 boolean supported = handle.isAccessModeSupported(
         VarHandle.AccessMode.GET_AND_ADD);
 ~~~
 
-để kiểm tra trước khi gọi thao tác tùy chọn.
+to check support before invoking an optional operation.
 
-Ví dụ, một VarHandle tham chiếu trường `String` có thể hỗ trợ `get` và `set`, nhưng không hỗ trợ `getAndAdd`. Ngược lại, handle cho trường `int` có thể hỗ trợ phép cộng nguyên tử.
+For example, a VarHandle referencing a `String` field may support `get` and `set`, but not `getAndAdd`. Conversely, a handle for an `int` field can support atomic addition.
 
-Với biến chỉ đọc, chẳng hạn final field, các mode ghi và cập nhật nguyên tử không được hỗ trợ. `get` luôn là access mode cơ bản được hỗ trợ.
+For read-only variables such as `final` fields, write and atomic update modes are not supported. `get` is always the baseline supported access mode.
 
-Việc tạo VarHandle cũng có thể thất bại nếu field không tồn tại hoặc code không có quyền truy cập. `MethodHandles.Lookup` kiểm tra quyền truy cập lúc tạo handle; handle sau đó hoạt động như một capability để truy cập biến tương ứng.
+VarHandle creation can also fail if the field does not exist or the code lacks access permission. `MethodHandles.Lookup` checks access permissions at handle creation time; the handle then acts as a capability for accessing the corresponding variable.
 
-## 7. Các nhóm memory ordering
+## 7. Memory ordering groups
 
-Access mode không chỉ xác định thao tác mà còn xác định memory ordering:
+An access mode defines not only the operation, but also the memory ordering:
 
-| Nhóm | Read | Write | Ý nghĩa |
+| Group | Read | Write | Meaning |
 |---|---|---|---|
-| Plain | `get` | `set` | Truy cập thông thường, không tạo ordering liên luồng bổ sung |
-| Opaque | `getOpaque` | `setOpaque` | Đảm bảo tính nhất quán theo cùng biến, nhưng không thiết lập ordering rộng như acquire/release |
-| Acquire / Release | `getAcquire` | `setRelease` | Acquire ngăn các truy cập sau bị đưa lên trước lần đọc; Release ngăn truy cập trước bị đưa xuống sau lần ghi |
-| Volatile | `getVolatile` | `setVolatile` | Có thứ tự tổng thể giữa các volatile access theo Java Memory Model |
+| Plain | `get` | `set` | Normal access, adds no cross-thread ordering |
+| Opaque | `getOpaque` | `setOpaque` | Guarantees coherence for the same variable, without establishing broad ordering like acquire/release |
+| Acquire / Release | `getAcquire` | `setRelease` | Acquire prevents subsequent accesses from moving before the read; Release prevents prior accesses from moving after the write |
+| Volatile | `getVolatile` | `setVolatile` | Total order across volatile accesses under the Java Memory Model |
 
-Các access mode cập nhật nguyên tử như compare-and-set và compare-and-exchange cũng có memory semantics riêng. Hãy chọn mode theo yêu cầu đồng bộ, không chỉ theo tên thao tác.
+Atomic update access modes such as compare-and-set and compare-and-exchange also carry their own memory semantics. Choose the mode based on synchronization requirements, not solely by operation name.
 
-### Acquire và release
+### Acquire and release
 
-Một producer có thể ghi dữ liệu rồi công bố trạng thái bằng release; consumer đọc trạng thái bằng acquire trước khi đọc dữ liệu liên quan:
+A producer can write data and then publish state with a release write; a consumer reads the state with an acquire read before reading the associated data:
 
 ~~~java
 data = newData;
@@ -255,17 +255,17 @@ if ((int) stateHandle.getAcquire(this) == READY) {
 }
 ~~~
 
-Acquire/release tạo quan hệ ordering phù hợp khi được dùng đúng trên cùng giao thức đồng bộ. Chúng không thay thế việc thiết kế ownership và trạng thái chia sẻ một cách rõ ràng.
+Acquire/release establishes the proper ordering relationship when used correctly within the same synchronization protocol. It does not replace designing clear ownership and shared state boundaries.
 
-### Access mode ghi đè semantics tại khai báo
+### Access mode overrides declaration semantics
 
-Memory semantics được chọn bởi access mode. Nếu một field được khai báo `volatile` nhưng VarHandle truy cập nó bằng `get` hoặc `set`, thao tác đó dùng semantics plain của access mode được gọi.
+Memory semantics are chosen by the access mode. If a field is declared `volatile`, yet a VarHandle accesses it using `get` or `set`, that operation uses the plain semantics of the invoked access mode.
 
-Vì vậy, tránh trộn tùy tiện plain, opaque, acquire/release và volatile trên cùng biến. Nếu cần phối hợp nhiều mode, phải xác định rõ quan hệ happens-before và chứng minh giao thức an toàn theo Java Memory Model.
+Therefore, avoid arbitrarily mixing plain, opaque, acquire/release, and volatile on the same variable. If multiple modes must be coordinated, explicitly establish the happens-before relationships and verify that the protocol is safe under the Java Memory Model.
 
-## 8. Ví dụ Java chạy được: kiểu biến, tọa độ và chữ ký
+## 8. Runnable Java example: variable type, coordinates, and signatures
 
-Chương trình dưới đây tạo VarHandle cho instance field, static field, array element và ByteBuffer view. Nó in variable type, coordinate types, MethodType của GET/SET/CAS, sau đó thực hiện một số access mode.
+The program below creates VarHandles for an instance field, a static field, an array element, and a ByteBuffer view. It prints the variable type, coordinate types, and `MethodType` of GET/SET/CAS, then executes several access modes.
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -365,14 +365,14 @@ public class VarHandleCoordinatesDemo {
 }
 ~~~
 
-Lưu mã nguồn trong `VarHandleCoordinatesDemo.java`, biên dịch và chạy bằng Java 9 trở lên:
+Save the source code in `VarHandleCoordinatesDemo.java`, compile, and run with Java 9 or later:
 
 ~~~bash
 javac --release 9 -Xlint:all VarHandleCoordinatesDemo.java
 java VarHandleCoordinatesDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 instance field variable type = int
@@ -410,36 +410,36 @@ unsupported GET_AND_ADD = UnsupportedOperationException
 wrong call-site type = WrongMethodTypeException
 ~~~
 
-Chương trình được kiểm tra với cả `javac --release 9 -Xlint:all` và `javac --release 17 -Xlint:all`; stdout khớp với kết quả trên. `compareAndExchange` trả về witness value 15, còn `getAndAdd` trả giá trị trước khi cộng.
+The program was tested with both `javac --release 9 -Xlint:all` and `javac --release 17 -Xlint:all`; stdout matches the output above. `compareAndExchange` returns the witness value `15`, while `getAndAdd` returns the value before addition.
 
-## 9. Lỗi thường gặp
+## 9. Common mistakes
 
-- **Nhầm variable type với coordinate type:** `int` là kiểu giá trị được truy cập; `Counter` là kiểu receiver dùng để tìm instance field.
-- **Truyền receiver cho static field:** static field không có coordinate; chữ ký GET là `() -> T`.
-- **Quên index của array:** array element cần cả mảng và index; chữ ký GET là `(arrayType, int) -> T`.
-- **Nhầm byte offset với array index:** ByteBuffer view dùng offset theo byte, không phải chỉ số phần tử của mảng primitive.
-- **Coi access mode là overload thông thường:** các lời gọi signature-polymorphic được kiểm tra dựa trên call-site descriptor và accessModeType.
-- **Không kiểm tra access mode support:** kiểu biến hoặc tính chất read-only có thể khiến một thao tác không được hỗ trợ; kiểm tra bằng `isAccessModeSupported`.
-- **Nhầm compareAndSet và compareAndExchange:** CAS trả boolean; compare-and-exchange trả witness value.
-- **Dùng getAndAdd với kiểu không hỗ trợ:** cập nhật số học chỉ dùng được với các kiểu/factory hỗ trợ mode tương ứng.
-- **Nhầm equals với so sánh CAS cho reference:** các phép so sánh nguyên tử trên reference dùng identity semantics, không gọi `equals`.
-- **Trộn memory ordering tùy tiện:** access mode quyết định semantics của thao tác; không giả định field khai báo volatile sẽ biến mọi mode thành volatile.
+- **Confusing variable type with coordinate type:** `int` is the type of the accessed value; `Counter` is the receiver type used to locate the instance field.
+- **Passing a receiver for a static field:** static fields have no coordinates; the GET signature is `() -> T`.
+- **Forgetting the array index:** array elements require both the array and the index; the GET signature is `(arrayType, int) -> T`.
+- **Confusing byte offset with array index:** ByteBuffer views use offsets in bytes, not element indices of a primitive array.
+- **Treating access modes as normal overloads:** signature-polymorphic calls are checked against the call-site descriptor and `accessModeType`.
+- **Failing to check access mode support:** the variable type or read-only nature may prevent an operation from being supported; check with `isAccessModeSupported`.
+- **Confusing `compareAndSet` and `compareAndExchange`:** CAS returns a `boolean`; compare-and-exchange returns the witness value.
+- **Using `getAndAdd` with unsupported types:** arithmetic updates work only with types/factories that support the corresponding mode.
+- **Confusing `equals` with CAS comparison for references:** atomic comparisons on references use identity semantics, not `equals`.
+- **Mixing memory orderings arbitrarily:** the access mode dictates the operation's semantics; do not assume a `volatile` field declaration makes every mode volatile.
 
-## 10. Checklist khi tạo và sử dụng VarHandle
+## 10. Checklist when creating and using a VarHandle
 
-1. Variable type của biến là gì?
-2. Biến là instance field, static field, array element hay view trên buffer?
-3. Danh sách coordinate types cần những đối số nào và theo thứ tự nào?
-4. Access mode cần gọi có chữ ký `MethodType` nào?
-5. Kiểu đối số và kiểu trả về tại call site có tương thích với `accessModeType` không?
-6. Mode đó có được hỗ trợ cho kiểu biến và tính chất read-only không?
-7. Thao tác cần plain, opaque, acquire/release, volatile hay atomic update semantics?
-8. Quyền truy cập của `MethodHandles.Lookup` đã hợp lệ khi tạo handle chưa?
-9. Nếu dùng CAS loop hoặc weak CAS, mã đã xử lý thất bại và thử lại đúng cách chưa?
+1. What is the variable's variable type?
+2. Is the variable an instance field, static field, array element, or buffer view?
+3. Which arguments does the `coordinateTypes` list require, and in what order?
+4. What is the `MethodType` signature of the access mode being called?
+5. Are the argument types and return type at the call site compatible with `accessModeType`?
+6. Is that mode supported for the variable type and read-only characteristics?
+7. Does the operation require plain, opaque, acquire/release, volatile, or atomic update semantics?
+8. Are the `MethodHandles.Lookup` access permissions valid when creating the handle?
+9. If using a CAS loop or weak CAS, does the code handle failures and retries properly?
 
-## 11. Tài liệu tham khảo
+## 11. References
 
 - [VarHandle — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/lang/invoke/VarHandle.html)
 - [MethodHandles — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/lang/invoke/MethodHandles.html)
 - [MethodHandles.Lookup — Java SE 9 API](https://docs.oracle.com/javase/9/docs/api/java/lang/invoke/MethodHandles.Lookup.html)
-- [VarHandle — Java SE API hiện hành](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VarHandle.html)
+- [VarHandle — Current Java SE API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VarHandle.html)

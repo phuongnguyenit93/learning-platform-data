@@ -1,42 +1,42 @@
-# Thiết kế bộ kiểm thử hồi quy cho equality, null và collection unmodifiable
+# Designing a Regression Test Suite for Equality, Null Handling, and Unmodifiable Collections
 
-Một bộ kiểm thử hồi quy tốt phải xác nhận các hợp đồng quan sát được của ứng dụng: hai value object có dữ liệu tương đương phải được xem là bằng nhau, giá trị `null` được xử lý theo quy tắc đã chọn, và collection không sửa đổi được phải từ chối thao tác thay đổi. Với Java hiện đại, record tự sinh `equals()`/`hashCode()`, pattern matching cho `instanceof` giúp kiểm tra kiểu an toàn với `null`, còn các API như `List.of()`, `List.copyOf()` và `Stream.toList()` có những hợp đồng bất biến khác nhau.
+A good regression test suite must verify the observable contracts of an application: two value objects with equivalent data must compare equal, `null` values must be handled according to the chosen policy, and unmodifiable collections must reject mutation operations. In modern Java, records automatically generate `equals()`/`hashCode()`, pattern matching for `instanceof` enables null-safe type checks, and APIs such as `List.of()`, `List.copyOf()`, and `Stream.toList()` have distinct immutability contracts.
 
-Không nên gom tất cả các collection này thành một khái niệm “immutable” rồi viết một assertion chung. `List.copyOf()` tạo một snapshot không sửa đổi được; `Collections.unmodifiableList()` là view không sửa đổi được của một list khác; `Stream.toList()` trả về list không sửa đổi được nhưng cho phép phần tử `null`; `Collectors.toUnmodifiableList()` thì từ chối phần tử `null`. Bộ test phải ghi rõ những khác biệt này để phát hiện regression mà không phụ thuộc vào implementation class.
+You should not lump all these collections under a single "immutable" concept and write one generic assertion. `List.copyOf()` creates an unmodifiable snapshot; `Collections.unmodifiableList()` is an unmodifiable view of another list; `Stream.toList()` returns an unmodifiable list that permits `null` elements; whereas `Collectors.toUnmodifiableList()` rejects `null` elements. The test suite must explicitly capture these differences to detect regressions without depending on internal implementation classes.
 
-Bài học thuộc chương **Thực hành tổng hợp** của module **JAVA_VERSION_JAVA16**. Nội dung kết hợp record, pattern matching cho `instanceof` và Stream API được chuẩn hóa trong Java 16 với các collection factory/copy API vẫn dùng trong JDK hiện đại. Ví dụ kiểm thử dùng JUnit Jupiter 5; các assertion dựa trên hợp đồng API công khai, không dựa vào chi tiết triển khai nội bộ.
+This lesson belongs to the **Integrated Practice** chapter of the **JAVA_VERSION_JAVA16** module. It combines records, pattern matching for `instanceof`, and the Stream API standardized in Java 16 with collection factory/copy APIs still used in modern JDKs. Test examples use JUnit Jupiter 5; assertions rely on public API contracts rather than internal implementation details.
 
-## 1. Xác định hợp đồng cần bảo vệ
+## 1. Identifying the Contracts to Protect
 
-Trước khi viết test, ghi rõ hành vi mà ứng dụng cam kết:
+Before writing tests, explicitly document the behaviors the application guarantees:
 
-| Nhóm | Hợp đồng cần kiểm tra | Regression có thể phát hiện |
+| Area | Contract to Test | Regressions Caught |
 | --- | --- | --- |
-| Equality | Reflexive, symmetric, transitive, consistent; `null` không bằng object | Record/class thay đổi component hoặc implementation `equals()` sai |
-| Hash code | Hai object bằng nhau phải có cùng `hashCode()` | Key bị mất trong `HashMap`/`HashSet` sau khi sửa value semantics |
-| Null | Constructor/API từ chối hoặc chấp nhận `null` đúng theo thiết kế | `NullPointerException` xuất hiện sai thời điểm hoặc dữ liệu null lọt vào domain |
-| Pattern matching | `instanceof` với `null` cho kết quả `false`; pattern variable chỉ dùng khi match thành công | Nhánh xử lý null hoặc kiểu không mong đợi bị thay đổi |
-| Unmodifiable collection | Mutator ném `UnsupportedOperationException` | API vô tình trả collection có thể sửa đổi |
-| Snapshot/view | Thay đổi nguồn có hoặc không ảnh hưởng kết quả đúng theo API được chọn | Dùng nhầm wrapper view thay cho snapshot hoặc ngược lại |
-| Null trong collection | Factory/collector có chính sách null riêng | Chuyển đổi API làm thay đổi việc chấp nhận phần tử null |
+| Equality | Reflexive, symmetric, transitive, consistent; `null` is not equal to any object | Record/class component changes or broken `equals()` implementation |
+| Hash code | Two equal objects must have the same `hashCode()` | Keys lost in `HashMap`/`HashSet` after modifying value semantics |
+| Null | Constructors/APIs reject or accept `null` as designed | `NullPointerException` occurring at the wrong boundary or nulls leaking into domain |
+| Pattern matching | `instanceof` with `null` evaluates to `false`; pattern variable only used on match | Null-handling or unexpected-type branches altered |
+| Unmodifiable collection | Mutators throw `UnsupportedOperationException` | API accidentally returns a mutable collection |
+| Snapshot/view | Source changes do or do not affect the result per chosen API | Mistakenly using a wrapper view instead of a snapshot or vice versa |
+| Nulls in collections | Factories/collectors have distinct null policies | API switch silently changes null-element acceptance |
 
-Nên tách test theo hợp đồng nhỏ. Khi test thất bại, tên test cần chỉ ra hành vi bị vi phạm thay vì chỉ nói chung chung “collection test failed”.
+Split tests into focused contracts. When a test fails, its name should pinpoint the violated behavior rather than merely stating "collection test failed."
 
-## 2. Kiểm thử hợp đồng equals() và hashCode()
+## 2. Testing the equals() and hashCode() Contract
 
-Theo hợp đồng của `Object.equals()`:
+According to the `Object.equals()` contract:
 
-- **Reflexive:** `x.equals(x)` luôn là `true`.
-- **Symmetric:** nếu `x.equals(y)` là `true` thì `y.equals(x)` cũng phải là `true`.
-- **Transitive:** nếu `x.equals(y)` và `y.equals(z)` là `true` thì `x.equals(z)` phải là `true`.
-- **Consistent:** kết quả không thay đổi giữa các lần gọi nếu dữ liệu dùng để so sánh không đổi.
-- Với object khác `null`, `x.equals(null)` phải là `false`.
+- **Reflexive:** `x.equals(x)` is always `true`.
+- **Symmetric:** if `x.equals(y)` is `true`, then `y.equals(x)` must also be `true`.
+- **Transitive:** if `x.equals(y)` and `y.equals(z)` are `true`, then `x.equals(z)` must be `true`.
+- **Consistent:** results do not change across repeated calls if the compared data does not change.
+- For any non-null object, `x.equals(null)` must be `false`.
 
-Quy tắc `hashCode()` đi kèm: nếu hai object bằng nhau theo `equals()`, chúng phải có cùng hash code. Hai object không bằng nhau vẫn có thể trùng hash code; do đó không viết test yêu cầu hash code luôn khác nhau.
+The accompanying `hashCode()` rule: if two objects are equal according to `equals()`, they must produce the same hash code. Unequal objects are still allowed to collide on hash code; therefore, do not write tests requiring hash codes to always be distinct.
 
-### Record và equality theo component
+### Records and Component-Based Equality
 
-Record tự sinh `equals()` và `hashCode()` dựa trên các record component. Ví dụ:
+Records automatically generate `equals()` and `hashCode()` from their record components. Example:
 
 ~~~java
 record Customer(String id, String name) {
@@ -47,7 +47,7 @@ record Customer(String id, String name) {
 }
 ~~~
 
-Hai instance `Customer` độc lập nhưng có cùng `id` và `name` sẽ bằng nhau. Test nên xác nhận cả equality trực tiếp lẫn hành vi khi dùng record làm key trong collection:
+Two independent `Customer` instances with the same `id` and `name` are equal. Tests should verify both direct equality and behavior when the record is used as a key in collections:
 
 ~~~java
 @Test
@@ -72,9 +72,9 @@ void recordEqualityAndHashCodeFollowComponents() {
 }
 ~~~
 
-### Kiểm tra các thuộc tính của equality
+### Verifying Equality Properties
 
-Với record được sinh `equals()` tự động, một test mẫu:
+For a record with generated `equals()`, a sample test:
 
 ~~~java
 @Test
@@ -98,13 +98,13 @@ void recordEqualityContractIsReflexiveSymmetricAndTransitive() {
 }
 ~~~
 
-Assertion consistency ở ví dụ chỉ minh họa việc gọi lặp lại với object không thay đổi. Với class có state mutable, nên kiểm tra riêng việc state dùng trong equality có bị thay đổi sau khi object được dùng làm key hay không. Tốt nhất, key trong `HashMap`/`HashSet` nên có equality state bất biến.
+The consistency assertion in the example simply demonstrates repeated calls on an unchanging object. For classes with mutable state, separately check whether state used in equality can be mutated after the object is used as a key. Ideally, keys in `HashMap`/`HashSet` should have immutable equality state.
 
-## 3. Các trường hợp equality dễ bị bỏ sót
+## 3. Commonly Missed Equality Cases
 
-### Khác kiểu hoặc khác record type
+### Different Types or Different Record Types
 
-Với `equals()` được sinh mặc định, record chỉ bằng một instance của cùng record type có các component tương ứng bằng nhau. Hai record khác kiểu không trở thành bằng nhau chỉ vì có cùng tên component và giá trị:
+With default generated `equals()`, a record only equals an instance of the exact same record type with matching components. Two different record types do not become equal merely because they share component names and values:
 
 ~~~java
 record UserCode(String value) {}
@@ -116,9 +116,9 @@ void differentRecordTypesAreNotEqual() {
 }
 ~~~
 
-### Component là array
+### Array Components
 
-Không mặc định rằng record so sánh nội dung array theo kiểu deep equality. Array dùng equality theo identity, nên hai array riêng biệt có cùng byte vẫn không bằng nhau khi đặt trong component record:
+Do not assume records compare array contents with deep equality. Arrays use identity equality, so two separate arrays containing the same bytes are still unequal when stored as a record component:
 
 ~~~java
 record Payload(byte[] bytes) {}
@@ -132,13 +132,13 @@ void recordArrayComponentUsesArrayEqualitySemantics() {
 }
 ~~~
 
-Nếu domain yêu cầu so sánh nội dung, hãy đóng gói array trong value type có `equals()`/`hashCode()` phù hợp hoặc triển khai semantics riêng một cách có chủ đích. Đồng thời cân nhắc defensive copy ở constructor và accessor để array không bị sửa sau khi object đã được dùng làm key.
+If the domain requires content comparison, wrap the array in a value type with appropriate `equals()`/`hashCode()` or implement custom semantics intentionally. Also consider defensive copies in constructors and accessors so the array cannot be mutated after the object is used as a key.
 
-### Component mutable
+### Mutable Components
 
-Record không tự làm các object component trở nên immutable. Ví dụ `record Tags(List<String> values)` vẫn có thể chứa một list mutable nếu truyền trực tiếp vào. Khi component tham gia equality/hash code, thay đổi list sau khi record được đưa vào `HashSet` có thể làm hành vi lookup không còn như mong đợi.
+Records do not automatically make component objects immutable. For example, `record Tags(List<String> values)` can still hold a mutable list if passed directly. When a component participates in equality/hash code, mutating the list after inserting the record into a `HashSet` can break lookup behavior.
 
-Nếu domain yêu cầu snapshot không sửa đổi được, có thể sao chép trong compact constructor:
+If the domain requires an unmodifiable snapshot, copy it in the compact constructor:
 
 ~~~java
 record Tags(List<String> values) {
@@ -148,11 +148,11 @@ record Tags(List<String> values) {
 }
 ~~~
 
-Đoạn code cũng từ chối list hoặc phần tử `null`, đúng với hợp đồng của `List.copyOf()`. Nếu domain cần cho phép null, phải chọn cách biểu diễn và copy phù hợp thay vì dùng `List.copyOf()` một cách máy móc.
+This snippet also rejects a null list or null elements, matching the contract of `List.copyOf()`. If the domain must allow nulls, choose an appropriate representation and copy strategy rather than applying `List.copyOf()` mechanically.
 
-## 4. Kiểm thử null và pattern matching cho instanceof
+## 4. Testing Nulls and Pattern Matching for instanceof
 
-Pattern matching cho `instanceof` trong Java 16 cho phép khai báo pattern variable ngay tại phép kiểm tra:
+Pattern matching for `instanceof` in Java 16 allows declaring a pattern variable directly at the type test:
 
 ~~~java
 static boolean isNonBlankText(Object value) {
@@ -160,7 +160,7 @@ static boolean isNonBlankText(Object value) {
 }
 ~~~
 
-Nếu `value` là `null`, `instanceof` trả về `false`; vế phải của `&&` không được đánh giá và `text` không được sử dụng. Đây là hành vi hữu ích để tránh ép kiểu thủ công và lỗi null khi kiểm tra kiểu.
+If `value` is `null`, `instanceof` returns `false`; the right-hand side of `&&` is not evaluated and `text` is not accessed. This behavior is helpful for avoiding manual casts and null errors during type checks.
 
 Test:
 
@@ -174,11 +174,11 @@ void instanceofPatternHandlesNullAndUnexpectedTypes() {
 }
 ~~~
 
-Không nhầm kết quả `instanceof` với chính sách null của domain. `instanceof` an toàn với null không có nghĩa constructor hoặc API nghiệp vụ phải chấp nhận null.
+Do not confuse `instanceof` behavior with domain null policies. Just because `instanceof` is null-safe does not mean constructors or business APIs should accept null.
 
-### Objects.equals() và requireNonNull()
+### Objects.equals() and requireNonNull()
 
-`Objects.equals(a, b)` xử lý hai giá trị null an toàn:
+`Objects.equals(a, b)` handles two null values safely:
 
 ~~~java
 @Test
@@ -190,7 +190,7 @@ void objectsEqualsHandlesNullSymmetrically() {
 }
 ~~~
 
-Khi null không hợp lệ trong domain, fail fast ở constructor hoặc ranh giới API:
+When null is invalid in the domain, fail fast in the constructor or API boundary:
 
 ~~~java
 @Test
@@ -202,25 +202,25 @@ void customerRejectsNullRequiredComponents() {
 }
 ~~~
 
-Kiểm thử loại exception và điểm phát sinh theo hợp đồng đã chọn. Không bắt mọi exception rồi bỏ qua, vì như vậy test có thể che một regression khác.
+Test the specific exception type and throw site according to the chosen contract. Do not catch all exceptions and ignore them, as that can mask another regression.
 
-## 5. Phân biệt các loại collection không sửa đổi được
+## 5. Distinguishing Types of Unmodifiable Collections
 
-Các API có thể cùng từ chối mutator nhưng khác nhau về nguồn dữ liệu, snapshot và null:
+Different APIs may all reject mutators while differing in data source, snapshot behavior, and null handling:
 
-| API | Có sửa qua reference trả về? | Có phản ánh thay đổi từ nguồn? | Null element |
+| API | Modifiable via returned reference? | Reflects changes from source? | Null elements |
 | --- | --- | --- | --- |
-| `List.of(...)` | Không | Không có nguồn ngoài | Từ chối |
-| `List.copyOf(source)` | Không | Không phản ánh thay đổi sau đó của mutable source | Từ chối |
-| `Stream.toList()` | Không | Là kết quả materialize của stream | Cho phép |
-| `Collectors.toUnmodifiableList()` | Không | Là kết quả collector | Từ chối |
-| `Collections.unmodifiableList(source)` | Không qua wrapper | Có, vì wrapper là view của source | Theo khả năng của source |
+| `List.of(...)` | No | No external source | Rejected |
+| `List.copyOf(source)` | No | Does not reflect subsequent changes to mutable source | Rejected |
+| `Stream.toList()` | No | Materialized stream result | Allowed |
+| `Collectors.toUnmodifiableList()` | No | Collector result | Rejected |
+| `Collections.unmodifiableList(source)` | Not via wrapper | Yes, wrapper is a view of source | Depends on source |
 
-“Unmodifiable” nghĩa là không thể thay đổi collection qua reference đó. Nó không tự bảo đảm object bên trong là immutable, cũng không bảo đảm mọi collection có cùng chính sách null hoặc snapshot.
+"Unmodifiable" means the collection cannot be mutated through that reference. It does not guarantee the inner objects are immutable, nor does it guarantee every collection shares the same null or snapshot policy.
 
-## 6. Test List.of() và List.copyOf()
+## 6. Testing List.of() and List.copyOf()
 
-`List.of()` tạo list không sửa đổi được và từ chối phần tử null:
+`List.of()` creates an unmodifiable list and rejects null elements:
 
 ~~~java
 @Test
@@ -235,7 +235,7 @@ void listOfRejectsMutationAndNull() {
 }
 ~~~
 
-`List.copyOf()` tạo collection không sửa đổi được từ nguồn. Khi nguồn ban đầu là mutable, thay đổi nguồn sau khi copy không làm thay đổi snapshot:
+`List.copyOf()` creates an unmodifiable collection from a source. When the original source is mutable, modifying the source after copying does not change the snapshot:
 
 ~~~java
 @Test
@@ -252,11 +252,11 @@ void listCopyOfIsAnUnmodifiableSnapshot() {
 }
 ~~~
 
-Không test rằng `List.copyOf(source)` phải trả về object khác reference với source trong mọi trường hợp. API có thể tái sử dụng một collection đã không sửa đổi được; identity của kết quả không phải hợp đồng cần dựa vào.
+Do not assert that `List.copyOf(source)` must return a different object reference from source in every case. The API may reuse an already unmodifiable collection; reference identity of the result is not a contract to depend on.
 
-## 7. Test Stream.toList() và Collectors.toUnmodifiableList()
+## 7. Testing Stream.toList() and Collectors.toUnmodifiableList()
 
-`Stream.toList()` được bổ sung trong Java 16. Kết quả là list không sửa đổi được; phần tử null trong stream vẫn có thể xuất hiện trong kết quả:
+`Stream.toList()` was added in Java 16. The result is an unmodifiable list; null elements in the stream can still appear in the result:
 
 ~~~java
 @Test
@@ -271,7 +271,7 @@ void streamToListIsUnmodifiableAndCanContainNull() {
 }
 ~~~
 
-Trong khi đó, `Collectors.toUnmodifiableList()` từ chối null:
+Meanwhile, `Collectors.toUnmodifiableList()` rejects nulls:
 
 ~~~java
 @Test
@@ -282,13 +282,13 @@ void toUnmodifiableListRejectsNullElement() {
 }
 ~~~
 
-Đây là khác biệt quan trọng khi refactor từ collector sang `Stream.toList()`. Nếu hợp đồng nghiệp vụ không cho phép null, hãy kiểm tra hoặc lọc null rõ ràng trước khi tạo kết quả, thay vì vô tình dựa vào exception của một API.
+This is an important distinction when refactoring from a collector to `Stream.toList()`. If the business contract disallows nulls, validate or filter nulls explicitly before collecting rather than accidentally relying on one API's exception.
 
-Không giả định `Collectors.toList()` luôn trả list mutable hoặc một implementation class cụ thể; hợp đồng của collector này không cam kết các chi tiết đó. Nếu cần kết quả không sửa đổi được, dùng API có hợp đồng unmodifiable rõ ràng.
+Do not assume `Collectors.toList()` always returns a mutable list or a specific implementation class; that collector's contract makes no such guarantees. When an unmodifiable result is required, use an API with an explicit unmodifiable contract.
 
-## 8. Test Collections.unmodifiableList() là view
+## 8. Testing Collections.unmodifiableList() as a View
 
-`Collections.unmodifiableList(source)` tạo wrapper không cho phép sửa collection thông qua wrapper. Nó không tạo snapshot độc lập: thay đổi trực tiếp trên `source` vẫn được nhìn thấy qua wrapper.
+`Collections.unmodifiableList(source)` creates a wrapper that disallows modifying the collection through the wrapper. It does not create an independent snapshot: direct mutations on `source` remain visible through the wrapper.
 
 ~~~java
 @Test
@@ -304,11 +304,11 @@ void unmodifiableListIsAViewOfItsBackingList() {
 }
 ~~~
 
-Nếu cần snapshot, cân nhắc `List.copyOf()`. Nếu cần view phản ánh thay đổi từ nguồn, wrapper unmodifiable có thể phù hợp. Chọn theo semantics mà API công bố.
+If a snapshot is needed, consider `List.copyOf()`. If a view reflecting source changes is needed, an unmodifiable wrapper may fit. Choose according to the published API semantics.
 
-## 9. Kiểm thử Set.of() và Map.of()
+## 9. Testing Set.of() and Map.of()
 
-Collection factory của `Set` và `Map` có thêm ràng buộc về phần tử trùng lặp và key:
+Collection factories on `Set` and `Map` impose additional constraints on duplicate elements and keys:
 
 ~~~java
 @Test
@@ -324,11 +324,11 @@ void setAndMapFactoriesRejectDuplicatesAndNulls() {
 }
 ~~~
 
-Không phụ thuộc vào thứ tự iteration của `Set.of()` hoặc `Map.of()`. Nếu thứ tự là một phần của yêu cầu nghiệp vụ, chọn loại collection có hợp đồng thứ tự phù hợp và test thứ tự đó một cách tường minh.
+Do not rely on the iteration order of `Set.of()` or `Map.of()`. If ordering is part of business requirements, pick a collection type with an appropriate ordering contract and test that order explicitly.
 
-## 10. Bộ test hồi quy tích hợp với JUnit Jupiter 5
+## 10. Integrated Regression Test Suite with JUnit Jupiter 5
 
-Ví dụ sau gom các hợp đồng quan trọng thành một test class. Trong dự án thực tế, đặt record production ở source chính và test trực tiếp type đó; record lồng trong test class ở đây chỉ giúp ví dụ tự chứa.
+The following example combines the key contracts into a single test class. In a real project, place production records in main sources and test those types directly; nesting records inside the test class here simply keeps the example self-contained.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -471,71 +471,71 @@ class ValueAndCollectionRegressionTest {
 }
 ~~~
 
-Test class sử dụng `Stream.toList()` nên cần compile với JDK 16 trở lên. JUnit Jupiter 5 là framework kiểm thử; hãy dùng phiên bản JUnit đang được dự án hỗ trợ và cấu hình test runner tương ứng.
+The test class uses `Stream.toList()` and therefore must be compiled with JDK 16 or later. JUnit Jupiter 5 is the testing framework; use the JUnit version supported by the project and configure the test runner accordingly.
 
-## 11. Ma trận hồi quy trước khi merge
+## 11. Pre-Merge Regression Matrix
 
-| Khu vực | Test tối thiểu | Kết quả mong đợi |
+| Area | Minimum Tests | Expected Outcome |
 | --- | --- | --- |
-| Record equality | Hai instance cùng component | `equals()` true và hash code bằng nhau |
-| Equality contract | Reflexive, symmetric, transitive, null | Các thuộc tính luôn đúng |
-| Hash collection | Key/value object tương đương | `HashSet` loại trùng; `HashMap` lookup bằng key tương đương thành công |
-| Record array | Hai array khác identity nhưng cùng nội dung | Không mặc định deep equality |
-| Null constructor | Component bắt buộc bị null | Ném `NullPointerException` tại ranh giới đã định |
-| Pattern matching | null, sai kiểu, chuỗi rỗng và hợp lệ | Nhánh xử lý đúng, không phát sinh NPE |
-| `List.of()` | Mutator và phần tử null | `UnsupportedOperationException` và `NullPointerException` |
-| `List.copyOf()` | Sửa source sau khi copy | Snapshot không đổi; mutator trên copy bị từ chối |
-| `Stream.toList()` | Mutator và phần tử null | List unmodifiable, phần tử null được giữ |
-| `toUnmodifiableList()` | Stream có null | Ném `NullPointerException` |
-| Unmodifiable view | Sửa backing list và sửa qua view | View thấy thay đổi backing; mutator qua view bị từ chối |
-| Set/Map factory | Duplicate và null | Duplicate bị từ chối; null bị từ chối |
+| Record equality | Two instances with identical components | `equals()` is true and hash codes match |
+| Equality contract | Reflexive, symmetric, transitive, null | Properties always hold |
+| Hash collections | Equivalent key/value objects | `HashSet` deduplicates; `HashMap` lookup by equivalent key succeeds |
+| Record arrays | Two arrays with different identity but same contents | Not deep-equal by default |
+| Null constructor | Required component is null | Throws `NullPointerException` at defined boundary |
+| Pattern matching | null, wrong type, blank string, and valid string | Correct branch runs without NPE |
+| `List.of()` | Mutator and null element | `UnsupportedOperationException` and `NullPointerException` |
+| `List.copyOf()` | Mutate source after copying | Snapshot unchanged; mutator on copy rejected |
+| `Stream.toList()` | Mutator and null element | Unmodifiable list; null element retained |
+| `toUnmodifiableList()` | Stream containing null | Throws `NullPointerException` |
+| Unmodifiable view | Mutate backing list and mutate via view | View reflects backing changes; mutator via view rejected |
+| Set/Map factories | Duplicates and nulls | Duplicates rejected; nulls rejected |
 
-## 12. Những assertion không nên viết
+## 12. Assertions to Avoid Writing
 
-- Không assert tên implementation class như `ImmutableCollections$ListN`; đó là chi tiết nội bộ.
-- Không assert hai lần gọi `List.copyOf()` phải trả cùng hoặc khác reference.
-- Không giả định `Collectors.toList()` luôn mutable.
-- Không giả định `Set.of()` hoặc `Map.of()` có thứ tự iteration cố định.
-- Không giả định mọi collection unmodifiable đều từ chối null theo cùng cách.
-- Không giả định record tự deep-compare array hoặc tự làm component mutable trở nên immutable.
-- Không assert hash code của object khác nhau luôn khác; hash collision là hợp lệ.
-- Không chỉ test exception chung; hãy kiểm tra đúng loại exception theo hợp đồng API.
+- Do not assert implementation class names like `ImmutableCollections$ListN`; that is an internal detail.
+- Do not assert that two calls to `List.copyOf()` must return the same or different references.
+- Do not assume `Collectors.toList()` is always mutable.
+- Do not assume `Set.of()` or `Map.of()` have a fixed iteration order.
+- Do not assume all unmodifiable collections reject null in the same way.
+- Do not assume records automatically deep-compare arrays or make mutable components immutable.
+- Do not assert that hash codes of unequal objects must differ; hash collisions are valid.
+- Do not test only for a generic exception; verify the exact exception type specified by the API contract.
 
-## 13. Quy trình thêm regression test khi sửa code
+## 13. Workflow for Adding Regression Tests When Fixing Code
 
-1. Viết test tái hiện hành vi sai trước khi sửa implementation.
-2. Chốt contract: equality theo component nào, null bị từ chối ở đâu, collection là snapshot hay view.
-3. Thêm test dương và âm: dữ liệu hợp lệ, null, kiểu không mong đợi, mutator, duplicate.
-4. Chạy test class liên quan và toàn bộ suite phù hợp với thay đổi.
-5. Nếu thay API collection, kiểm tra mọi caller có dựa vào mutability, null hoặc thứ tự hay không.
-6. Giữ assertion dựa trên API contract; loại bỏ assertion phụ thuộc implementation.
-7. Khi regression test pass, giữ test trong suite để bảo vệ lần thay đổi sau.
+1. Write a test reproducing the buggy behavior before fixing the implementation.
+2. Lock down the contract: which components determine equality, where nulls are rejected, and whether collections are snapshots or views.
+3. Add positive and negative tests: valid data, nulls, unexpected types, mutators, and duplicates.
+4. Run the relevant test class and the full test suite appropriate for the change.
+5. If replacing a collection API, inspect all callers to see whether they depend on mutability, nulls, or ordering.
+6. Keep assertions tied to the API contract; remove assertions coupled to implementation details.
+7. Once the regression test passes, keep it in the suite to guard future changes.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercise
 
-Một API hiện trả về `Collections.unmodifiableList(backing)`. Nhóm phát triển đổi sang `List.copyOf(backing)` để “tối ưu collection”. Một caller trước đây dựa vào việc view phản ánh thay đổi mới nhất của `backing`. Cùng lúc, một pipeline đổi từ `Collectors.toUnmodifiableList()` sang `Stream.toList()`.
+An API currently returns `Collections.unmodifiableList(backing)`. The development team changes it to `List.copyOf(backing)` to "optimize the collection." A caller previously relied on the view reflecting the latest updates to `backing`. At the same time, a pipeline switches from `Collectors.toUnmodifiableList()` to `Stream.toList()`.
 
-Hãy trả lời:
+Answer the following:
 
-1. Vì sao caller có thể thấy hành vi khác sau khi đổi sang `List.copyOf()`?
-2. Assertion nào chứng minh view cũ phản ánh thay đổi của backing list?
-3. `Stream.toList()` và `Collectors.toUnmodifiableList()` khác nhau thế nào với phần tử null?
-4. Test nào bảo vệ equality/hashCode của record dùng làm key trong `HashMap`?
-5. Vì sao không nên assert implementation class của list trả về?
+1. Why might the caller observe different behavior after switching to `List.copyOf()`?
+2. Which assertion proves that the old view reflects changes to the backing list?
+3. How do `Stream.toList()` and `Collectors.toUnmodifiableList()` differ regarding null elements?
+4. Which test protects equality/hashCode for a record used as a key in a `HashMap`?
+5. Why should you avoid asserting the returned list's implementation class?
 
-**Đáp án:**
+**Answers:**
 
-1. `Collections.unmodifiableList()` là view; `List.copyOf()` tạo snapshot không phản ánh các thay đổi sau đó của mutable source.
-2. Thêm phần tử vào backing list rồi assert phần tử xuất hiện trong view; đồng thời xác nhận mutator qua view ném `UnsupportedOperationException`.
-3. `Stream.toList()` có thể giữ phần tử null; `Collectors.toUnmodifiableList()` từ chối null bằng `NullPointerException`.
-4. Tạo hai record instance khác identity nhưng bằng nhau theo component, put một instance làm key và get bằng instance còn lại; đồng thời assert hash code bằng nhau.
-5. Implementation class là chi tiết triển khai có thể thay đổi; contract cần test là mutability, equality, null và thứ tự được API bảo đảm.
+1. `Collections.unmodifiableList()` is a view; `List.copyOf()` creates a snapshot that does not reflect subsequent changes to the mutable source.
+2. Add an element to the backing list and assert that the element appears in the view; simultaneously verify that mutators via the view throw `UnsupportedOperationException`.
+3. `Stream.toList()` can retain null elements; `Collectors.toUnmodifiableList()` rejects nulls with `NullPointerException`.
+4. Construct two record instances with distinct identities but equal components, put one as a key and get using the other, and assert that their hash codes match.
+5. The implementation class is an internal detail that may change; the contract to test is the mutability, equality, null handling, and ordering guaranteed by the API.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bộ kiểm thử hồi quy phải bảo vệ hợp đồng equality, null và từng loại collection theo đúng semantics của API.** Record tự sinh equality theo component nhưng không deep-compare array; object component mutable vẫn có thể làm thay đổi hash code. Pattern matching `instanceof` an toàn với null, trong khi constructor/API vẫn cần chính sách null rõ ràng. `List.of()`, `List.copyOf()`, `Stream.toList()`, `Collectors.toUnmodifiableList()` và `Collections.unmodifiableList()` đều có hành vi không sửa đổi qua reference trả về nhưng khác nhau về null, snapshot và backing view. Test theo contract, không theo implementation class.
+**A regression test suite must protect equality, null handling, and collection contracts according to exact API semantics.** Records automatically generate component-based equality but do not deep-compare arrays; mutable component objects can still alter hash codes. Pattern matching `instanceof` is null-safe, whereas constructors and APIs still need explicit null policies. `List.of()`, `List.copyOf()`, `Stream.toList()`, `Collectors.toUnmodifiableList()`, and `Collections.unmodifiableList()` are all unmodifiable through the returned reference but differ in null handling, snapshot behavior, and backing views. Test against contracts, not implementation classes.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 26 — Object.equals and hashCode](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Object.html)
 - [Oracle Java SE 26 — Record Classes](https://docs.oracle.com/en/java/javase/26/language/records.html)

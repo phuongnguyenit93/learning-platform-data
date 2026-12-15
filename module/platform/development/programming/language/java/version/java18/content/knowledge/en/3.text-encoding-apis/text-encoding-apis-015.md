@@ -1,22 +1,22 @@
-# `CharsetDecoder` và `CodingErrorAction.REPORT`: phát hiện byte không hợp lệ thay vì thay thế âm thầm
+# `CharsetDecoder` and `CodingErrorAction.REPORT`: Detecting Invalid Bytes Instead of Silently Replacing Them
 
-## 1. Vì sao cần giải mã nghiêm ngặt?
+## 1. Why Is Strict Decoding Needed?
 
-Khi đọc dữ liệu văn bản, chương trình nhận một dãy byte rồi dùng charset để chuyển thành ký tự Java. Nếu byte không hợp lệ theo charset đã chọn, ứng dụng cần quyết định rõ phải làm gì: báo lỗi, thay bằng ký tự thay thế hay bỏ qua phần dữ liệu lỗi.
+When reading text data, a program receives a sequence of bytes and uses a charset to convert them into Java characters. If bytes are invalid for the selected charset, the application must explicitly decide what to do: report an error, substitute a replacement character, or ignore the corrupted portion.
 
-Các API tiện lợi có thể ưu tiên tiếp tục xử lý. Ví dụ, constructor `String(byte[], Charset)` thay thế chuỗi byte không hợp lệ bằng replacement string của charset. Điều này giúp chương trình tiếp tục chạy nhưng làm mất thông tin gốc. Với dữ liệu định danh, cấu hình, giao dịch, nội dung ký số hoặc bản ghi cần toàn vẹn, thay thế âm thầm có thể gây hậu quả nghiêm trọng.
+Convenience APIs may prioritize continuing execution. For example, the `String(byte[], Charset)` constructor replaces invalid byte sequences with the charset's replacement string. This lets the program keep running, but loses original information. For identifiers, configuration, transactions, digitally signed content, or records requiring integrity, silent replacement can have severe consequences.
 
-`CharsetDecoder` cho phép kiểm soát hành vi giải mã. Với `CodingErrorAction.REPORT`, decoder báo lỗi khi gặp malformed input hoặc unmappable input. Đối với UTF-8, byte sai cấu trúc thường được phân loại là malformed input.
+`CharsetDecoder` allows controlling decoding behavior. With `CodingErrorAction.REPORT`, the decoder reports an error upon encountering malformed input or unmappable input. For UTF-8, structurally invalid bytes are generally classified as malformed input.
 
-Bài này tập trung vào cách dùng decoder nghiêm ngặt, phân biệt lỗi dữ liệu với lỗi charset, và quyết định đúng cách xử lý trong ứng dụng Java hiện đại.
+This lesson focuses on using a strict decoder, distinguishing data errors from charset errors, and deciding how to handle them properly in modern Java applications.
 
-## 2. Decoder và các loại lỗi
+## 2. The Decoder and Types of Errors
 
-### 2.1. `CharsetDecoder` làm gì?
+### 2.1. What Does `CharsetDecoder` Do?
 
-`CharsetDecoder` chuyển một `ByteBuffer` thành một `CharBuffer` theo quy tắc của một `Charset`.
+`CharsetDecoder` converts a `ByteBuffer` into a `CharBuffer` according to the rules of a `Charset`.
 
-```java
+````java
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
@@ -27,38 +27,38 @@ ByteBuffer input = ByteBuffer.wrap(
 
 String text = decoder.decode(input).toString();
 System.out.println(text); // Cà
-```
+````
 
-Trong ví dụ, byte `43 C3 A0` là UTF-8 của chuỗi `Cà`. Decoder đọc byte và tạo ra ký tự UTF-16 bên trong `String`.
+In this example, the bytes `43 C3 A0` are the UTF-8 encoding of `"Cà"`. The decoder reads the bytes and produces UTF-16 characters inside `String`.
 
-Một decoder mới được tạo từ `Charset.newDecoder()` có hành động mặc định là `REPORT` đối với malformed input và unmappable character. Khi yêu cầu toàn vẹn dữ liệu, vẫn nên cấu hình hành động tường minh để thể hiện rõ ý định của chương trình.
+A newly created decoder from `Charset.newDecoder()` defaults to `REPORT` for both malformed input and unmappable characters. When data integrity is required, configuring these actions explicitly is still recommended to make the program's intent clear.
 
-### 2.2. Malformed input
+### 2.2. Malformed Input
 
-Malformed input là dữ liệu đầu vào không tạo thành chuỗi byte hợp lệ theo charset. Với UTF-8, ví dụ gồm:
+Malformed input is input data that does not form a valid byte sequence under the charset. For UTF-8, examples include:
 
-- Byte mở đầu nhiều byte nhưng thiếu byte tiếp nối.
-- Byte tiếp nối xuất hiện khi không có byte mở đầu hợp lệ.
-- Encoding overlong, dùng nhiều byte hơn quy định để biểu diễn cùng code point.
-- Byte sequence cố mã hóa surrogate code point.
-- Byte sequence biểu diễn code point vượt quá giới hạn Unicode.
+- A multi-byte leading byte missing continuation bytes.
+- A continuation byte appearing without a valid leading byte.
+- Overlong encodings, using more bytes than specified to represent the same code point.
+- Byte sequences attempting to encode surrogate code points.
+- Byte sequences representing code points beyond the Unicode limit.
 
-Ví dụ byte `C3 28` không phải chuỗi UTF-8 hợp lệ: `C3` cần một byte tiếp nối hợp lệ, nhưng `28` là ký tự ASCII `(`.
+For example, the bytes `C3 28` are not a valid UTF-8 sequence: `C3` requires a valid continuation byte, whereas `28` is the ASCII character `(`.
 
-```text
-Hợp lệ:       43 C3 A0 20 63 61
-Không hợp lệ: 43 C3 28 20 63 61
-```
+````text
+Valid:   43 C3 A0 20 63 61
+Invalid: 43 C3 28 20 63 61
+````
 
-Với `REPORT`, decoder không tự chèn `U+FFFD` để che lỗi. Nó báo lỗi qua `CoderResult` hoặc ném `MalformedInputException` khi dùng API giải mã tiện lợi.
+With `REPORT`, the decoder does not insert `U+FFFD` to hide the error. It reports the error via `CoderResult` or throws `MalformedInputException` when using the convenience decoding API.
 
-### 2.3. Unmappable character
+### 2.3. Unmappable Character
 
-Unmappable character là dữ liệu ký tự không thể biểu diễn bằng charset đích. Khái niệm này thường thấy rõ hơn ở chiều mã hóa với `CharsetEncoder`.
+An unmappable character is character data that cannot be represented by the target charset. This concept is more commonly encountered in the encoding direction with `CharsetEncoder`.
 
-Ví dụ, ASCII không thể biểu diễn ký tự tiếng Việt:
+For example, ASCII cannot represent Vietnamese characters:
 
-```java
+````java
 import java.nio.CharBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -70,56 +70,56 @@ var encoder = StandardCharsets.US_ASCII.newEncoder()
 try {
     encoder.encode(CharBuffer.wrap("Tiếng Việt"));
 } catch (UnmappableCharacterException ex) {
-    System.out.println("Charset đích không biểu diễn được ký tự.");
+    System.out.println("Target charset cannot represent the characters.");
 }
-```
+````
 
-Ở chiều giải mã, `CharsetDecoder` cũng có cấu hình cho malformed input và unmappable input. Với UTF-8, lỗi byte sai cấu trúc thường là malformed input; không nên gán nhầm mọi lỗi decode thành unmappable.
+On the decoding side, `CharsetDecoder` also has configurations for both malformed input and unmappable input. For UTF-8, structurally invalid bytes are usually malformed input; do not mistakenly classify every decode error as unmappable.
 
-## 3. Ba chính sách `CodingErrorAction`
+## 3. The Three `CodingErrorAction` Policies
 
-Java cung cấp ba hành động để xử lý lỗi trong decoder và encoder:
+Java provides three error-handling actions in decoders and encoders:
 
-| Hành động | Ý nghĩa | Khi nào dùng |
+| Action | Meaning | When to Use |
 | --- | --- | --- |
-| `REPORT` | Báo lỗi khi gặp dữ liệu malformed hoặc unmappable | Dữ liệu cần toàn vẹn, cần xác định chính xác lỗi |
-| `REPLACE` | Thay dữ liệu lỗi bằng replacement value | Chấp nhận mất một phần thông tin và có chính sách thay thế rõ ràng |
-| `IGNORE` | Bỏ qua dữ liệu lỗi | Chỉ dùng khi định dạng cho phép bỏ qua |
+| `REPORT` | Reports an error on malformed or unmappable data | Data integrity is required; exact errors must be identified |
+| `REPLACE` | Replaces invalid data with the replacement value | Partial information loss is acceptable and a clear replacement policy exists |
+| `IGNORE` | Drops invalid data | Use only when the format explicitly allows ignoring it |
 
-Ví dụ đặt cả hai hành động:
+Example setting both actions:
 
-```java
+````java
 var decoder = StandardCharsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT);
-```
+````
 
-`onMalformedInput` quy định hành vi khi byte đầu vào không hợp lệ. `onUnmappableCharacter` quy định hành vi khi dữ liệu không thể ánh xạ trong charset. Cả hai phương thức trả về chính decoder để có thể cấu hình nối tiếp.
+`onMalformedInput` specifies behavior when input bytes are invalid. `onUnmappableCharacter` specifies behavior when data cannot be mapped in the charset. Both methods return the decoder itself so configurations can be chained.
 
-### 3.1. Vì sao `REPORT` phù hợp với dữ liệu quan trọng?
+### 3.1. Why Is `REPORT` Suited to Critical Data?
 
-Giả sử một file chứa mã khách hàng hoặc dữ liệu giao dịch. Nếu byte sai bị thay bằng `U+FFFD`, chương trình vẫn có thể tạo ra chuỗi và tiếp tục lưu dữ liệu. Kết quả có thể tạo ra mã định danh khác với dữ liệu gốc hoặc làm thay đổi nội dung đã ký.
+Suppose a file contains customer codes or transaction records. If bad bytes are replaced with `U+FFFD`, the program can still construct strings and proceed to store data. The outcome might produce an identifier different from the original data or alter signed content.
 
-Với `REPORT`, ứng dụng dừng tại điểm lỗi và có thể ghi nhận file nguồn cùng vị trí byte, từ chối bản ghi, yêu cầu gửi lại dữ liệu, đưa file vào khu vực quarantine hoặc giữ nguyên file gốc để điều tra.
+With `REPORT`, the application stops at the point of failure and can log the source file along with the byte offset, reject the record, request retransmission, quarantine the file, or preserve the original file for investigation.
 
-Không phải ứng dụng nào cũng cần dừng toàn bộ xử lý. Có thể cô lập lỗi theo từng bản ghi nếu định dạng cho phép phân tách và khôi phục an toàn.
+Not every application needs to halt all processing. Errors can be isolated per record if the format allows safe framing and recovery.
 
-### 3.2. Khi nào cân nhắc `REPLACE` hoặc `IGNORE`?
+### 3.2. When to Consider `REPLACE` or `IGNORE`?
 
-`REPLACE` có thể phù hợp với công cụ xem log hỏng, nơi cần hiển thị phần còn đọc được. Tuy nhiên, phải ghi rõ rằng nội dung lỗi sẽ bị thay thế.
+`REPLACE` can suit corrupted-log viewers, where displaying the readable portion is desired. However, it should be clearly documented that corrupted content has been replaced.
 
-`IGNORE` loại bỏ dữ liệu lỗi khỏi kết quả. Việc này có thể làm hai chuỗi khác nhau trở thành giống nhau, thay đổi cấu trúc CSV/JSON hoặc làm mất nội dung. Chỉ dùng khi định dạng hoặc chính sách xử lý cho phép bỏ qua chính xác loại dữ liệu đó. Không dùng `IGNORE` chỉ để tránh exception.
+`IGNORE` strips invalid data from the output. This can cause two distinct strings to become identical, break CSV/JSON structure, or lose content. Use it only when the format or processing policy explicitly permits dropping that exact kind of data. Never use `IGNORE` just to avoid exceptions.
 
-## 4. Khác biệt giữa `String` tiện lợi và `CharsetDecoder` nghiêm ngặt
+## 4. Difference Between Convenience `String` and Strict `CharsetDecoder`
 
-Không phải mọi API giải mã byte đều mặc định báo lỗi. Constructor `String(byte[], Charset)` được thiết kế tiện lợi và thay thế chuỗi byte không hợp lệ bằng replacement string của charset.
+Not every byte-decoding API reports errors by default. The `String(byte[], Charset)` constructor is designed for convenience and replaces invalid byte sequences with the charset's replacement string.
 
-```java
+````java
 import java.nio.charset.StandardCharsets;
 
 byte[] malformed = {
-        (byte) 0xC3, // Byte mở đầu UTF-8 nhưng byte tiếp theo sai
-        (byte) 0x28  // '(' không phải byte tiếp nối hợp lệ
+        (byte) 0xC3, // UTF-8 leading byte, but next byte is invalid
+        (byte) 0x28  // '(' is not a valid continuation byte
 };
 
 String tolerant = new String(malformed, StandardCharsets.UTF_8);
@@ -127,13 +127,13 @@ System.out.println(tolerant);
 System.out.println(tolerant.codePoints()
         .mapToObj(Integer::toHexString)
         .toList());
-```
+````
 
-Chuỗi kết quả chứa ký tự replacement `U+FFFD` thay cho phần byte lỗi, tiếp theo là ký tự `(`. Sau khi thay thế, chương trình không còn biết byte ban đầu đã sai ở đâu nếu không giữ lại mảng byte.
+The resulting string contains the replacement character `U+FFFD` for the invalid byte portion, followed by `(`. After replacement, the program can no longer tell where the original bytes failed unless the raw byte array was retained.
 
-Nếu muốn từ chối byte sai, dùng decoder:
+To reject invalid bytes, use a decoder:
 
-```java
+````java
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -149,44 +149,44 @@ try {
     String text = decoder.decode(ByteBuffer.wrap(malformed)).toString();
     System.out.println(text);
 } catch (CharacterCodingException ex) {
-    System.err.println("Dữ liệu UTF-8 không hợp lệ: " + ex);
+    System.err.println("Invalid UTF-8 data: " + ex);
 }
-```
+````
 
-`CharsetDecoder.decode(ByteBuffer)` xử lý toàn bộ input như dữ liệu cuối cùng và ném `CharacterCodingException` khi decoder cấu hình `REPORT` gặp lỗi. Với malformed UTF-8, exception cụ thể thường là `MalformedInputException`.
+`CharsetDecoder.decode(ByteBuffer)` processes the entire input as complete final data and throws `CharacterCodingException` when a decoder configured with `REPORT` encounters an error. For malformed UTF-8, the specific exception is typically `MalformedInputException`.
 
-**Đừng bỏ mảng byte gốc khi dữ liệu quan trọng.** Chuỗi đã chứa replacement character không thể tự khôi phục byte sai ban đầu.
+**Do not discard the original byte array when data is critical.** A string already containing replacement characters cannot recover the original corrupted bytes.
 
-## 5. Những byte UTF-8 cần có trong test
+## 5. UTF-8 Byte Cases to Include in Tests
 
-| Byte | Trạng thái | Lý do |
+| Bytes | Status | Reason |
 | --- | --- | --- |
-| `43 C3 A0` | Hợp lệ | `Cà` |
-| `C3 28` | Không hợp lệ | Byte tiếp nối sai |
-| `E2 82` ở cuối input | Không hợp lệ khi kết thúc input | Chuỗi 3 byte bị thiếu byte cuối |
-| `80` đứng riêng | Không hợp lệ | Byte tiếp nối không có byte mở đầu |
-| `C0 AF` | Không hợp lệ | Overlong encoding |
-| `ED A0 80` | Không hợp lệ | Cố mã hóa surrogate |
-| `F4 90 80 80` | Không hợp lệ | Code point vượt giới hạn Unicode |
+| `43 C3 A0` | Valid | `Cà` |
+| `C3 28` | Invalid | Invalid continuation byte |
+| `E2 82` at end of input | Invalid at end of input | 3-byte sequence missing final byte |
+| Standalone `80` | Invalid | Continuation byte without leading byte |
+| `C0 AF` | Invalid | Overlong encoding |
+| `ED A0 80` | Invalid | Attempt to encode surrogate |
+| `F4 90 80 80` | Invalid | Code point exceeds Unicode limit |
 
-UTF-8 decoder chuẩn từ chối các dạng encoding không hợp lệ này. Không tự viết validator UTF-8 bằng cách kiểm tra vài bit đầu byte; dùng charset decoder của Java để tuân theo quy tắc Unicode.
+A standard UTF-8 decoder rejects these invalid encoding forms. Do not write your own UTF-8 validator by inspecting leading bits; use Java's charset decoder to adhere to Unicode rules.
 
-### 5.1. Byte bị thiếu chỉ có thể kết luận khi input đã kết thúc
+### 5.1. Missing Bytes Can Only Be Concluded When Input Ends
 
-Khi đọc theo luồng, byte mở đầu có thể xuất hiện ở cuối buffer hiện tại nhưng byte tiếp nối sẽ đến ở buffer kế tiếp. Vì vậy, decoder streaming không được coi mọi chuỗi byte chưa hoàn chỉnh ở cuối buffer là lỗi ngay lập tức.
+When reading from a stream, a leading byte may appear at the end of the current buffer while continuation bytes arrive in the next buffer. Therefore, a streaming decoder must not immediately treat every incomplete sequence at the end of a buffer as an error.
 
-Với API incremental `decode(input, output, endOfInput)`:
+With the incremental API `decode(input, output, endOfInput)`:
 
-- `endOfInput=false`: decoder có thể giữ byte chưa hoàn chỉnh để chờ buffer tiếp theo.
-- `endOfInput=true`: decoder biết không còn byte nào nữa; chuỗi byte bị cắt cụt trở thành malformed input.
+- `endOfInput=false`: the decoder can leave incomplete bytes unconsumed to wait for the next buffer.
+- `endOfInput=true`: the decoder knows no more bytes will arrive; a truncated byte sequence becomes malformed input.
 
-Chỉ đánh dấu end-of-input khi thực sự đã nhận EOF hoặc kết thúc payload.
+Only signal end-of-input when EOF or the end of the payload has truly been reached.
 
-## 6. Dùng `CharsetDecoder` với `REPORT` cho một mảng byte
+## 6. Using `CharsetDecoder` with `REPORT` for a Byte Array
 
-Ví dụ hoàn chỉnh sau giải mã UTF-8 nghiêm ngặt:
+The following complete example performs strict UTF-8 decoding:
 
-```java
+````java
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -212,22 +212,22 @@ public class StrictUtf8Decode {
         try {
             System.out.println(decode(invalid));
         } catch (CharacterCodingException ex) {
-            System.err.println("Từ chối byte lỗi: "
+            System.err.println("Rejected invalid bytes: "
                     + ex.getClass().getSimpleName());
         }
     }
 }
-```
+````
 
-Tạo decoder mới cho mỗi lần giải mã độc lập. `CharsetDecoder` có trạng thái và không được thiết kế để nhiều thread dùng đồng thời. API convenience `decode(ByteBuffer)` reset decoder trước khi thực hiện, nhưng tạo decoder mới cho mỗi tác vụ độc lập thường rõ ràng hơn.
+Create a fresh decoder for each independent decoding task. `CharsetDecoder` is stateful and is not designed for concurrent use across threads. The convenience API `decode(ByteBuffer)` resets the decoder before executing, though creating a new decoder per independent task is usually clearer.
 
-## 7. Xác định vị trí byte lỗi bằng `CoderResult`
+## 7. Locating Invalid Bytes Using `CoderResult`
 
-Nếu chỉ cần biết input hợp lệ hay không, `decode(ByteBuffer)` và exception là đủ. Khi cần ghi log offset của byte lỗi, dùng API incremental `decode(ByteBuffer, CharBuffer, boolean)` để nhận `CoderResult`.
+If you only need to know whether input is valid, `decode(ByteBuffer)` and exceptions suffice. When you need to log the byte offset of invalid bytes, use the incremental API `decode(ByteBuffer, CharBuffer, boolean)` to inspect `CoderResult`.
 
-Khi decoder trả kết quả lỗi, vị trí của input buffer chỉ tới byte đầu tiên của chuỗi lỗi chưa được tiêu thụ. Với UTF-8, đó là vị trí bắt đầu của byte sequence malformed.
+When the decoder returns an error result, the input buffer's position points to the first unconsumed byte of the offending sequence. For UTF-8, that is the start offset of the malformed byte sequence.
 
-```java
+````java
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -240,7 +240,7 @@ byte[] bytes = {
 };
 
 ByteBuffer input = ByteBuffer.wrap(bytes);
-// UTF-8 tạo không quá một UTF-16 code unit trên mỗi byte.
+// UTF-8 produces at most one UTF-16 code unit per byte.
 CharBuffer output = CharBuffer.allocate(bytes.length);
 
 var decoder = StandardCharsets.UTF_8.newDecoder()
@@ -260,7 +260,7 @@ if (result.isError()) {
 }
 
 if (result.isOverflow()) {
-    throw new IllegalStateException("Output buffer không đủ lớn");
+    throw new IllegalStateException("Output buffer is not large enough");
 }
 
 CoderResult flushResult = decoder.flush(output);
@@ -274,23 +274,23 @@ if (flushResult.isError()) {
 
 output.flip();
 String text = output.toString();
-```
+````
 
-Trong ví dụ, byte `41 42` (`AB`) hợp lệ; byte lỗi bắt đầu ở offset `2` với `C3 28`. `input.position()` cho biết byte đầu tiên của chuỗi lỗi chưa được tiêu thụ.
+In this example, bytes `41 42` (`AB`) are valid; the invalid bytes begin at offset `2` with `C3 28`. `input.position()` indicates the first byte of the unconsumed invalid sequence.
 
-`CoderResult` có ba trạng thái thường gặp:
+`CoderResult` has three common states:
 
-- `UNDERFLOW`: buffer đầu vào đã được xử lý hết; nếu `endOfInput=false`, có thể còn byte chưa hoàn chỉnh được giữ lại.
-- `OVERFLOW`: buffer đầu ra không đủ chỗ; cần lấy output ra rồi tiếp tục decode.
-- `isError()`: decoder gặp malformed input hoặc unmappable input theo cấu hình.
+- `UNDERFLOW`: the input buffer has been processed as far as possible; if `endOfInput=false`, incomplete bytes may remain unconsumed.
+- `OVERFLOW`: the output buffer lacks space; drain the output and continue decoding.
+- `isError()`: the decoder encountered malformed or unmappable input per its configuration.
 
-Đoạn code trên cấp output buffer có kích thước bằng số byte đầu vào, đủ cho UTF-8 vì số UTF-16 code unit tạo ra không vượt quá số byte. Với charset khác, hãy tính kích thước dựa trên `maxCharsPerByte()` hoặc dùng vòng lặp xử lý overflow.
+The snippet above allocates an output buffer equal in size to the input byte count, which is sufficient for UTF-8 because the number of generated UTF-16 code units never exceeds the number of input bytes. For other charsets, size the buffer using `maxCharsPerByte()` or use an overflow-handling loop.
 
-## 8. Đọc file lớn bằng `InputStreamReader` và decoder nghiêm ngặt
+## 8. Reading Large Files with `InputStreamReader` and a Strict Decoder
 
-Không cần nạp toàn bộ file vào `byte[]` mới có thể dùng `REPORT`. Constructor `InputStreamReader(InputStream, CharsetDecoder)` nhận decoder đã cấu hình, nên có thể đọc tuần tự bằng buffer.
+You do not need to load the entire file into a `byte[]` to use `REPORT`. The `InputStreamReader(InputStream, CharsetDecoder)` constructor accepts a configured decoder, allowing buffered sequential reading.
 
-```java
+````java
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.CodingErrorAction;
@@ -312,46 +312,46 @@ try (var reader = new BufferedReader(
         process(line);
     }
 } catch (java.nio.charset.MalformedInputException ex) {
-    System.err.println("File có byte UTF-8 không hợp lệ: " + ex);
+    System.err.println("File contains invalid UTF-8 bytes: " + ex);
 }
-```
+````
 
-Ví dụ giả định ứng dụng có phương thức `process(String)`. Khi decoder gặp byte không hợp lệ, thao tác đọc ném exception thay vì tự thay bằng ký tự replacement. `BufferedReader` có thể đã trả về các dòng hợp lệ trước khi gặp lỗi; vì vậy, không nên ghi kết quả cuối cùng vào hệ thống đích trước khi toàn bộ file được xác thực nếu nghiệp vụ yêu cầu tính nguyên tử.
+The example assumes the application has a `process(String)` method. When the decoder hits invalid bytes, reading throws an exception instead of inserting replacement characters. `BufferedReader` may already have returned earlier valid lines before encountering the error; therefore, do not commit final results to the destination system before the entire file is validated if business rules require atomicity.
 
-### 8.1. Ghi kết quả vào file tạm trước khi commit
+### 8.1. Writing Results to a Temporary File Before Committing
 
-Một quy trình import an toàn thường:
+A safe import workflow typically:
 
-1. Đọc và giải mã bằng decoder `REPORT`.
-2. Ghi kết quả vào file tạm hoặc transaction chưa commit.
-3. Nếu toàn bộ input hợp lệ, flush và đóng tài nguyên.
-4. Kiểm tra kết quả.
-5. Thực hiện move/commit sang đích chính.
-6. Nếu gặp lỗi decode, hủy file tạm hoặc rollback transaction, giữ file nguồn để điều tra.
+1. Reads and decodes using a `REPORT` decoder.
+2. Writes results to a temporary file or uncommitted transaction.
+3. If the entire input is valid, flushes and closes resources.
+4. Verifies the output.
+5. Performs the move/commit to the primary destination.
+6. If a decode error occurs, discards the temporary file or rolls back the transaction, keeping the source file for investigation.
 
-`REPORT` bảo vệ ranh giới decode; nó không tự rollback những side effect mà ứng dụng đã thực hiện trước khi lỗi xuất hiện.
+`REPORT` protects the decoding boundary; it does not automatically roll back side effects the application already performed before the error occurred.
 
-## 9. `REPORT` không chứng minh charset nguồn đã đúng
+## 9. `REPORT` Does Not Prove the Source Charset Is Correct
 
-Đây là giới hạn quan trọng. Nếu toàn bộ byte hợp lệ theo UTF-8, decoder `REPORT` sẽ chấp nhận chúng. Nhưng điều đó không chứng minh bên tạo file thật sự định dùng UTF-8.
+This is an important limitation. If all bytes are valid UTF-8, a `REPORT` decoder will accept them. However, that does not prove the file creator actually intended UTF-8.
 
-Ví dụ, một file chỉ chứa ASCII hợp lệ trong UTF-8 và nhiều charset khác. Decoder không thể suy ra ý định của người tạo file chỉ từ byte.
+For example, a file containing only ASCII is valid in UTF-8 and many other charsets. The decoder cannot infer the creator's intent from bytes alone.
 
-Một số chuỗi byte legacy có thể tình cờ cũng hợp lệ UTF-8 nhưng cho nội dung khác với cách giải mã theo charset nguồn. Vì vậy:
+Some legacy byte sequences can also coincidentally be valid UTF-8 while yielding different text than decoding with the source charset. Therefore:
 
-- `REPORT` kiểm tra byte có hợp lệ theo charset đã chọn hay không.
-- Hợp đồng file hoặc metadata xác định charset nguồn cần dùng.
-- Kiểm tra nghiệp vụ xác nhận nội dung giải mã có đúng ý nghĩa hay không.
+- `REPORT` checks whether bytes are valid under the chosen charset.
+- The file contract or metadata specifies which source charset to use.
+- Business validation confirms whether the decoded content makes sense.
 
-Không dùng `REPORT` như công cụ tự phát hiện charset. Nó là chính sách phát hiện lỗi sau khi đã chọn charset.
+Do not use `REPORT` as a charset auto-detection tool. It is an error-detection policy applied after selecting a charset.
 
-## 10. `CharsetEncoder` cũng cần chính sách nghiêm ngặt
+## 10. `CharsetEncoder` Also Needs a Strict Policy
 
-Khi mã hóa `String` thành byte, lỗi có thể xuất hiện nếu chuỗi có surrogate không hợp lệ hoặc charset đích không thể biểu diễn một ký tự.
+When encoding a `String` to bytes, errors can occur if the string contains invalid surrogates or if the target charset cannot represent a character.
 
-Ví dụ, ASCII không thể biểu diễn chữ tiếng Việt. Dùng encoder với `REPORT`:
+For example, ASCII cannot represent Vietnamese characters. Use an encoder with `REPORT`:
 
-```java
+````java
 import java.nio.CharBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -364,27 +364,27 @@ var encoded = encoder.encode(CharBuffer.wrap("Tiếng Việt"));
 
 byte[] bytes = new byte[encoded.remaining()];
 encoded.get(bytes);
-```
+````
 
-Đoạn code sẽ ném `UnmappableCharacterException` khi encoder gặp ký tự không thể biểu diễn bằng ASCII. Với UTF-8, mọi Unicode scalar value hợp lệ đều có thể biểu diễn; tuy nhiên, một `String` Java vẫn có thể chứa unpaired surrogate và encoder UTF-8 nghiêm ngặt sẽ báo malformed input.
+This snippet throws `UnmappableCharacterException` when the encoder encounters characters unrepresentable in ASCII. With UTF-8, every valid Unicode scalar value is representable; however, a Java `String` can still contain unpaired surrogates, and a strict UTF-8 encoder will report malformed input.
 
-## 11. Khi nào dùng `REPORT`, `REPLACE` hoặc `IGNORE`?
+## 11. When to Use `REPORT`, `REPLACE`, or `IGNORE`?
 
-| Tình huống | Chính sách phù hợp | Lý do |
+| Scenario | Suitable Policy | Reason |
 | --- | --- | --- |
-| Import dữ liệu khách hàng, giao dịch hoặc định danh | `REPORT` | Không chấp nhận mất hoặc thay đổi byte âm thầm |
-| Đọc cấu hình hoặc dữ liệu có chữ ký | `REPORT` | Cần biết dữ liệu đầu vào có đúng hợp đồng |
-| Xem log hỏng để điều tra | Có thể `REPLACE` | Cần hiển thị phần còn đọc được, đồng thời ghi nhận dữ liệu lỗi |
-| Bộ lọc văn bản có chính sách bỏ ký tự cụ thể | Có thể `IGNORE` | Chỉ khi định dạng cho phép bỏ qua |
-| Chuyển file legacy sang UTF-8 | Thường `REPORT` | Tránh tạo file mới từ dữ liệu đã bị thay thế hoặc bỏ mất |
+| Importing customer, transaction, or identifier data | `REPORT` | Silent byte loss or alteration is unacceptable |
+| Reading configuration or signed data | `REPORT` | Must verify whether input complies with the contract |
+| Viewing corrupted logs for investigation | Possibly `REPLACE` | Need to display readable parts while noting corrupted data |
+| Text filter with an explicit character-stripping policy | Possibly `IGNORE` | Only when the format allows skipping |
+| Converting legacy files to UTF-8 | Usually `REPORT` | Avoid generating new files from data with replaced or dropped content |
 
-Không có chính sách nào phù hợp cho mọi ứng dụng. Hãy chọn theo hậu quả nghiệp vụ khi mất thông tin. Với dữ liệu quan trọng, bắt đầu bằng `REPORT` và chỉ chuyển sang `REPLACE` hoặc `IGNORE` khi yêu cầu sản phẩm đã quy định cách xử lý rõ ràng.
+No single policy fits every application. Choose based on the business impact of data loss. For critical data, start with `REPORT` and only switch to `REPLACE` or `IGNORE` when product requirements explicitly specify how to handle it.
 
-## 12. Kiểm thử decoder nghiêm ngặt
+## 12. Testing a Strict Decoder
 
-Một bộ test nên có cả dữ liệu hợp lệ, lỗi malformed và trường hợp kết thúc input giữa chuỗi nhiều byte.
+A test suite should include valid data, malformed errors, and end-of-input mid-sequence cases.
 
-```java
+````java
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -405,7 +405,7 @@ public class StrictUtf8DecoderTest {
             decodeUtf8Strict(bytes);
             throw new AssertionError("Expected malformed UTF-8");
         } catch (java.nio.charset.MalformedInputException expected) {
-            // Đây là kết quả mong đợi.
+            // This is the expected outcome.
         } catch (CharacterCodingException other) {
             throw new AssertionError("Unexpected coding error", other);
         }
@@ -428,50 +428,50 @@ public class StrictUtf8DecoderTest {
         System.out.println("Strict UTF-8 tests passed");
     }
 }
-```
+````
 
-Các trường hợp cần có trong test suite:
+Cases to include in the test suite:
 
-- UTF-8 ASCII hợp lệ.
-- Tiếng Việt có dấu.
-- Emoji và ký tự ngoài BMP.
-- Byte tiếp nối sai.
-- Byte mở đầu bị cắt cụt ở cuối input.
-- Byte tiếp nối đứng riêng.
-- Overlong encoding và surrogate encoding.
-- BOM UTF-8 nếu định dạng cho phép.
+- Valid UTF-8 ASCII.
+- Accented Vietnamese.
+- Emojis and non-BMP characters.
+- Invalid continuation bytes.
+- Leading byte truncated at end of input.
+- Standalone continuation bytes.
+- Overlong encodings and surrogate encodings.
+- UTF-8 BOM if permitted by the format.
 
-Một UTF-8 BOM `EF BB BF` là chuỗi byte hợp lệ, giải mã thành ký tự `U+FEFF` ở đầu văn bản. `REPORT` không tự loại BOM; nếu định dạng yêu cầu bỏ BOM, hãy xử lý riêng sau khi decode.
+A UTF-8 BOM `EF BB BF` is a valid byte sequence that decodes to `U+FEFF` at the start of text. `REPORT` does not strip a BOM automatically; if the format requires removing the BOM, handle it separately after decoding.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1.** Khi UTF-8 decoder gặp byte `C3 28`, điều gì xảy ra nếu đặt `onMalformedInput(REPORT)`?
+**Exercise 1.** When a UTF-8 decoder encounters bytes `C3 28`, what happens if `onMalformedInput(REPORT)` is set?
 
-*Đáp án:* Decoder báo malformed input. Nó không tự thay byte sai bằng `U+FFFD` và không tiếp tục như thể dữ liệu hợp lệ.
+*Answer:* The decoder reports malformed input. It does not substitute `U+FFFD` for the bad bytes and does not continue as if the data were valid.
 
-**Bài 2.** Vì sao `new String(bytes, StandardCharsets.UTF_8)` có thể che giấu lỗi byte?
+**Exercise 2.** Why can `new String(bytes, StandardCharsets.UTF_8)` hide byte errors?
 
-*Đáp án:* Constructor tiện lợi thay chuỗi byte không hợp lệ bằng replacement string của charset. Muốn từ chối dữ liệu lỗi, dùng `CharsetDecoder` với `REPORT`.
+*Answer:* The convenience constructor replaces invalid byte sequences with the charset's replacement string. To reject corrupted data, use `CharsetDecoder` with `REPORT`.
 
-**Bài 3.** `REPORT` có chứng minh file thực sự được tạo bằng UTF-8 không?
+**Exercise 3.** Does `REPORT` prove the file was actually created in UTF-8?
 
-*Đáp án:* Không. Nó chỉ chứng minh byte hợp lệ theo UTF-8. Charset nguồn phải được xác định từ hợp đồng hoặc metadata của dữ liệu.
+*Answer:* No. It only proves the bytes are valid according to UTF-8. The source charset must be determined from the data contract or metadata.
 
-**Bài 4.** Khi giải mã theo buffer, vì sao byte mở đầu nằm ở cuối buffer chưa chắc là lỗi?
+**Exercise 4.** When decoding with buffers, why is a leading byte at the end of a buffer not necessarily an error?
 
-*Đáp án:* Byte tiếp nối có thể nằm trong buffer kế tiếp. Chỉ kết luận chuỗi bị cắt cụt khi decoder được báo `endOfInput=true` và không còn byte nào nữa.
+*Answer:* Continuation bytes may reside in the next buffer. A sequence is only concluded to be truncated when the decoder is called with `endOfInput=true` and no more bytes remain.
 
-**Bài 5.** Khi decoder streaming phát hiện lỗi sau khi đã xử lý nhiều dòng hợp lệ, ứng dụng nên làm gì nếu import phải nguyên tử?
+**Exercise 5.** When a streaming decoder detects an error after processing several valid lines, what should the application do if the import must be atomic?
 
-*Đáp án:* Ghi kết quả vào file tạm hoặc transaction chưa commit. Chỉ commit khi toàn bộ input giải mã và kiểm tra thành công; nếu lỗi, rollback và giữ file nguồn.
+*Answer:* Write results to a temporary file or uncommitted transaction. Only commit once the entire input decodes and validates successfully; on error, roll back and keep the source file.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-`CharsetDecoder` giúp kiểm soát cách Java xử lý byte không hợp lệ. Với `CodingErrorAction.REPORT`, decoder báo malformed input hoặc unmappable input thay vì thay thế hay bỏ qua âm thầm. `REPLACE` và `IGNORE` chỉ nên dùng khi chính sách dữ liệu cho phép mất thông tin.
+`CharsetDecoder` lets you control how Java handles invalid bytes. With `CodingErrorAction.REPORT`, the decoder reports malformed input or unmappable input instead of silently replacing or ignoring them. `REPLACE` and `IGNORE` should only be used when the data policy permits information loss.
 
-Hãy dùng decoder `REPORT` ở ranh giới nhận dữ liệu quan trọng, giữ lại byte nguồn khi cần điều tra, xử lý `MalformedInputException` và kiểm soát side effect khi đọc theo luồng. Tuy nhiên, `REPORT` chỉ xác nhận byte hợp lệ theo charset đã chọn; nó không tự phát hiện charset nguồn. Hợp đồng dữ liệu vẫn là căn cứ để chọn UTF-8 hoặc charset legacy chính xác.
+Use a `REPORT` decoder at critical data-ingestion boundaries, retain source bytes when investigation is needed, handle `MalformedInputException`, and manage side effects when streaming. However, `REPORT` only verifies that bytes are valid under the selected charset; it does not auto-detect the source charset. The data contract remains the basis for choosing UTF-8 or the exact legacy charset.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Oracle Java SE 27 — CharsetDecoder](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CharsetDecoder.html).
 - [Oracle Java SE 27 — CodingErrorAction](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/CodingErrorAction.html).

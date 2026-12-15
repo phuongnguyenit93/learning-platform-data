@@ -1,14 +1,14 @@
-# Các bổ sung `decrementExact` của `StrictMath` trong Java 14
+# `StrictMath` `decrementExact` Additions in Java 14
 
-## 1. Vấn đề: trừ một đơn vị nhưng không phát hiện tràn số
+## 1. The problem: subtracting one without detecting overflow
 
-Với số nguyên có dấu trong Java, biểu thức `value - 1` có thể cho kết quả không đúng về mặt toán học nếu giá trị đã ở **cận dưới** của kiểu dữ liệu. Ví dụ, `int` dùng 32 bit có dấu, chứa các giá trị từ `-2_147_483_648` đến `2_147_483_647`. Không tồn tại một giá trị `int` nào biểu diễn được:
+For signed integers in Java, the expression `value - 1` can yield a mathematically incorrect result if the value is already at the **lower bound** of its type. For example, `int` uses 32 signed bits, holding values from `-2_147_483_648` to `2_147_483_647`. There is no `int` value that can represent:
 
 ```text
 -2_147_483_648 - 1 = -2_147_483_649
 ```
 
-Phép trừ số nguyên Java thông thường **không tự ném ngoại lệ** khi tràn; nó áp dụng số học có độ rộng cố định và kết quả có thể quay vòng (*wraparound*):
+Ordinary Java integer subtraction **does not automatically throw an exception** on overflow; it uses fixed-width arithmetic and the result can *wrap around*:
 
 ```java
 int value = Integer.MIN_VALUE;
@@ -16,39 +16,39 @@ int wrapped = value - 1;
 System.out.println(wrapped); // 2147483647
 ```
 
-Đây là đoạn đặt trong một phương thức. Kết quả lớn nhất của `int` hoàn toàn trái với ý định “giảm thêm một đơn vị”.
+This snippet belongs inside a method. Obtaining the maximum `int` value is the exact opposite of intending to "decrement by one."
 
-**`StrictMath.decrementExact`** giải quyết đúng bài toán này: trả về `a - 1` nếu biểu diễn được trong kiểu `int` hoặc `long`; nếu không, **ném `ArithmeticException`** thay vì trả kết quả tràn.
+**`StrictMath.decrementExact`** solves this exact problem: it returns `a - 1` if representable in `int` or `long`; otherwise, it **throws `ArithmeticException`** instead of returning an overflowed value.
 
-**Mốc phiên bản:** Hai overload `StrictMath.decrementExact(int)` và `StrictMath.decrementExact(long)` được **bổ sung từ Java 14**. Chúng vẫn là API chuẩn được tài liệu Java SE hiện hành duy trì, không phải tính năng preview. Bài dùng Java 17+ để chạy ví dụ đầy đủ, đồng thời đã xác nhận ví dụ biên dịch được với `--release 14`.
+**Version milestone:** Both `StrictMath.decrementExact(int)` and `StrictMath.decrementExact(long)` were **added in Java 14**. They remain standard APIs maintained in current Java SE documentation, not preview features. This lesson uses Java 17+ to run the full example, while also verifying compilation with `--release 14`.
 
-**Ghi nhớ sớm:** Từ `Exact` trong tên phương thức nói về **kiểm tra tràn số nguyên**, không có nghĩa đây là phép giảm nguyên tử giữa nhiều luồng, một transaction hay quy tắc kiểm tra giá trị nghiệp vụ.
+**Early reminder:** The word `Exact` in the method name refers to **integer overflow checking**, not an atomic decrement across threads, a transaction, or a business-value validation rule.
 
-## 2. API được bổ sung là gì?
+## 2. What API was added?
 
-Hai phương thức tĩnh trong `java.lang.StrictMath`:
+Two static methods in `java.lang.StrictMath`:
 
 ```java
 public static int decrementExact(int a)
 public static long decrementExact(long a)
 ```
 
-Bảng hành vi:
+Behavior table:
 
-| Overload | Đầu vào | Kết quả hợp lệ | Điều kiện ném ngoại lệ |
+| Overload | Input | Valid result | Throw condition |
 | --- | --- | --- | --- |
-| `StrictMath.decrementExact(int a)` | Một `int` | `a - 1` dưới dạng `int` | `a == Integer.MIN_VALUE` |
-| `StrictMath.decrementExact(long a)` | Một `long` | `a - 1` dưới dạng `long` | `a == Long.MIN_VALUE` |
+| `StrictMath.decrementExact(int a)` | An `int` | `a - 1` as `int` | `a == Integer.MIN_VALUE` |
+| `StrictMath.decrementExact(long a)` | A `long` | `a - 1` as `long` | `a == Long.MIN_VALUE` |
 
-Cả hai đều:
+Both methods:
 
-- Là **phương thức `static`**: gọi trực tiếp bằng tên lớp, không tạo `new StrictMath()`.
-- Nhận **một đối số**, không phải hai đối số như `subtractExact(x, y)`.
-- **Không sửa biến đối số**. Java truyền giá trị của biến kiểu nguyên thủy vào phương thức; giá trị giảm được **trả về**.
-- Ném **`java.lang.ArithmeticException`** nếu trừ một tạo kết quả ngoài miền biểu diễn.
-- Là API của **`java.base`**, không cần dependency ngoài hoặc `--enable-preview`.
+- Are **`static` methods**: called directly via the class name, without creating `new StrictMath()`.
+- Take **one argument**, unlike two-argument `subtractExact(x, y)`.
+- **Do not mutate the argument variable**. Java passes primitive variable values by value; the decremented value is **returned**.
+- Throw **`java.lang.ArithmeticException`** if subtracting one produces a result outside the representable range.
+- Are part of **`java.base`**, requiring no external dependencies or `--enable-preview`.
 
-### Kiểm tra bằng ví dụ ngắn
+### Quick verification example
 
 ```java
 int count = 5;
@@ -58,9 +58,9 @@ System.out.println(count); // 5
 System.out.println(next);  // 4
 ```
 
-Đây là hai biến riêng. `count` **vẫn bằng `5`** vì `decrementExact` trả về kết quả thay vì thay đổi đối số như toán tử `--`.
+These are two separate variables. `count` **remains `5`** because `decrementExact` returns the result instead of modifying the argument like the `--` operator.
 
-Nếu muốn cập nhật biến, phải gán lại:
+To update a variable, you must reassign it:
 
 ```java
 int remaining = 5;
@@ -68,17 +68,17 @@ remaining = StrictMath.decrementExact(remaining);
 System.out.println(remaining); // 4
 ```
 
-## 3. Vì sao chỉ tràn tại `MIN_VALUE`?
+## 3. Why does overflow only occur at `MIN_VALUE`?
 
-Với toán tử “trừ đúng một” và các kiểu số nguyên có dấu:
+For the "subtract exactly one" operation on signed integer types:
 
-- Nếu `a > MIN_VALUE`, `a - 1` vẫn nằm trong miền biểu diễn.
-- Nếu `a == MIN_VALUE`, `a - 1` thấp hơn cận dưới, không thể biểu diễn trong cùng kiểu.
-- Giá trị ở `MAX_VALUE` không gây tràn khi **giảm** một.
+- If `a > MIN_VALUE`, `a - 1` remains within the representable range.
+- If `a == MIN_VALUE`, `a - 1` falls below the lower bound and cannot be represented in the same type.
+- A value at `MAX_VALUE` does not overflow when **decrementing** by one.
 
-Bảng một số biên:
+Boundary table:
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 | --- | --- |
 | `StrictMath.decrementExact(5)` | `4` |
 | `StrictMath.decrementExact(1)` | `0` |
@@ -86,40 +86,40 @@ Bảng một số biên:
 | `StrictMath.decrementExact(-5)` | `-6` |
 | `StrictMath.decrementExact(Integer.MAX_VALUE)` | `2147483646` |
 | `StrictMath.decrementExact(Integer.MIN_VALUE + 1)` | `Integer.MIN_VALUE` |
-| `StrictMath.decrementExact(Integer.MIN_VALUE)` | Ném `ArithmeticException` |
+| `StrictMath.decrementExact(Integer.MIN_VALUE)` | Throws `ArithmeticException` |
 | `StrictMath.decrementExact(10L)` | `9L` |
 | `StrictMath.decrementExact(Long.MIN_VALUE + 1)` | `Long.MIN_VALUE` |
-| `StrictMath.decrementExact(Long.MIN_VALUE)` | Ném `ArithmeticException` |
+| `StrictMath.decrementExact(Long.MIN_VALUE)` | Throws `ArithmeticException` |
 
-**Điểm dễ nhầm:** `decrementExact(0)` **không ném ngoại lệ**. Kết quả `-1` vẫn hợp lệ với `int` và `long`. Hàm kiểm tra **biên biểu diễn số nguyên**, không kiểm tra rằng “số lượng hàng tồn kho phải không âm” hay “số vé còn lại không thể âm”.
+**Common misconception:** `decrementExact(0)` **does not throw an exception**. `-1` is completely valid for `int` and `long`. The method checks **integer representation bounds**, not business rules such as "inventory stock must be non-negative" or "remaining tickets cannot be negative."
 
-### Giá trị cực tiểu
+### Minimum values
 
 ```java
 int minInt = Integer.MIN_VALUE;  // -2147483648
 long minLong = Long.MIN_VALUE;   // -9223372036854775808L
 
-// Hai lời gọi sau đều ném ArithmeticException:
+// Both calls throw ArithmeticException:
 StrictMath.decrementExact(minInt);
 StrictMath.decrementExact(minLong);
 ```
 
-Đây là **đoạn cố ý gây ngoại lệ** khi thực thi, không phải mã dùng để chạy nối tiếp mà không bắt lỗi. Không nên khẳng định văn bản của `ArithmeticException.getMessage()` luôn giống nhau ở mọi JVM; **loại ngoại lệ** mới là điều API cam kết.
+This snippet **intentionally triggers exceptions** at runtime and is not meant to run sequentially without error handling. Do not assert that `ArithmeticException.getMessage()` text is identical across all JVMs; the **exception type** is what the API guarantees.
 
-## 4. So sánh `decrementExact` với `--`, `- 1` và `subtractExact`
+## 4. Comparing `decrementExact` with `--`, `- 1`, and `subtractExact`
 
-| Cách viết | Có tự thay đổi biến? | Phát hiện tràn ở `MIN_VALUE`? | Ý nghĩa |
+| Syntax | Mutates variable? | Detects overflow at `MIN_VALUE`? | Meaning |
 | --- | --- | --- | --- |
-| `x - 1` | Không | Không | Tính `x - 1` theo số học `int`/`long` thông thường |
-| `x--` | Có | Không | Trả giá trị cũ, sau đó giảm biến |
-| `--x` | Có | Không | Giảm biến, rồi trả giá trị mới |
-| `StrictMath.decrementExact(x)` | Không | **Có** | Trả giá trị giảm chính xác hoặc ném lỗi |
-| `Math.decrementExact(x)` | Không | **Có** | Ngữ nghĩa nguyên tương đương |
-| `StrictMath.subtractExact(x, 1)` | Không | **Có** | Trừ chính xác hai số theo overload phù hợp |
+| `x - 1` | No | No | Computes `x - 1` using ordinary `int`/`long` arithmetic |
+| `x--` | Yes | No | Returns old value, then decrements variable |
+| `--x` | Yes | No | Decrements variable, then returns new value |
+| `StrictMath.decrementExact(x)` | No | **Yes** | Returns exact decremented value or throws |
+| `Math.decrementExact(x)` | No | **Yes** | Equivalent integer semantics |
+| `StrictMath.subtractExact(x, 1)` | No | **Yes** | Exact subtraction of two numbers via matching overload |
 
-Ở đây `x` là biến kiểu `int` cho các ví dụ `- 1` và `subtractExact(x, 1)`, hoặc `long` khi đối số/overload thích hợp. Việc lựa chọn đúng kiểu rất quan trọng: số học `int` và `long` có các cận khác nhau.
+Here `x` is an `int` variable for the `- 1` and `subtractExact(x, 1)` examples, or `long` for the corresponding argument/overload. Choosing the right type is crucial: `int` and `long` arithmetic have different bounds.
 
-### Hậu tố và tiền tố đều có thể wraparound
+### Both postfix and prefix can wrap around
 
 ```java
 int a = Integer.MIN_VALUE;
@@ -131,9 +131,9 @@ int b = Integer.MIN_VALUE;
 System.out.println(b); // 2147483647
 ```
 
-Toán tử `--` làm thay đổi biến, còn `decrementExact` không. Nhưng quan trọng hơn, cả `a--` và `--b` đều **không kiểm tra overflow**. Dùng toán tử nào tùy ý định về giá trị trả về, không phải để phòng tràn.
+The `--` operator mutates the variable, while `decrementExact` does not. More importantly, neither `a--` nor `--b` **checks for overflow**. Choosing between them depends on the intended return value, not overflow protection.
 
-### `decrementExact` tương đương trừ chính xác một đơn vị
+### `decrementExact` is equivalent to exact subtraction of one
 
 ```java
 int a = 17;
@@ -143,17 +143,17 @@ System.out.println(
 ); // true
 ```
 
-Nếu `a == Integer.MIN_VALUE`, cả hai đều ném `ArithmeticException`. Sự khác biệt chính là `decrementExact` mô tả **một phép giảm đơn vị**, trong khi `subtractExact` là phép trừ hai đối số tổng quát.
+If `a == Integer.MIN_VALUE`, both throw `ArithmeticException`. The main difference is that `decrementExact` expresses **a single-unit decrement**, whereas `subtractExact` is general two-argument subtraction.
 
-### `StrictMath` so với `Math`
+### `StrictMath` versus `Math`
 
-`Math.decrementExact(int/long)` đã có trước Java 14, còn `StrictMath.decrementExact(int/long)` xuất hiện từ **Java 14**. Hai lớp đều cung cấp toán tử giảm số nguyên chính xác; đối với cùng một kiểu và đầu vào, **kết quả hoặc điều kiện tràn là giống nhau**.
+`Math.decrementExact(int/long)` existed prior to Java 14, while `StrictMath.decrementExact(int/long)` appeared in **Java 14**. Both classes provide exact integer decrement; for the same type and input, **the result or overflow condition is identical**.
 
-`StrictMath` nổi tiếng vì các hàm số học dấu phẩy động có quy tắc tái lập nghiêm ngặt, nhưng ở đây ta đang nói về **trừ số nguyên và kiểm tra miền biểu diễn**, không phải khác biệt làm tròn số thực. Không cần chọn `StrictMath` chỉ vì nghĩ tên lớp sẽ “chính xác hơn” `Math` cho `decrementExact`; hãy ưu tiên tính nhất quán API và quy ước codebase.
+`StrictMath` is well known for floating-point functions with strict reproducibility rules, but here we are dealing with **integer subtraction and representation-range checks**, not floating-point rounding differences. There is no need to pick `StrictMath` thinking the class name implies "more accurate" than `Math` for `decrementExact`; prefer API consistency and codebase conventions.
 
-## 5. Chương trình Java 17+ hoàn chỉnh: cả kết quả và trường hợp tràn
+## 5. Complete Java 17+ program: both results and overflow cases
 
-Lưu mã sau thành **`Main.java`**. Chương trình kiểm tra `int`, `long`, tính không thay đổi đối số, tràn tại cận dưới, phép trừ thông thường, ràng buộc nghiệp vụ và một ví dụ cập nhật nguyên tử riêng biệt.
+Save the following code as **`Main.java`**. The program tests `int`, `long`, argument immutability, lower-bound overflow, ordinary subtraction, business constraints, and a separate atomic update example.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -210,14 +210,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac --release 17 -encoding UTF-8 Main.java
 java Main
 ```
 
-**Stdout chính xác đã được kiểm chứng:**
+**Verified exact stdout:**
 
 ```text
 INT_RESULT=4
@@ -235,41 +235,41 @@ STOCK_ZERO=stock must be positive
 ATOMIC_LEFT=2
 ```
 
-### Giải thích kết quả theo từng nhóm
+### Line-by-line group explanation
 
-- `INT_RESULT=4`, `INPUT_UNCHANGED=true`: hàm trả về giá trị mới mà không sửa `before`.
-- `ZERO=-1`: số `-1` hợp lệ nên không có lỗi; `NEGATIVE=-6` tương tự.
-- `LONG=9`: literal `10L` chọn overload `long`.
-- `LONG_NEAR_MIN=-9223372036854775808`: đầu vào `Long.MIN_VALUE + 1` vẫn có thể giảm đúng một để về `Long.MIN_VALUE`; lỗi chỉ xuất hiện nếu muốn giảm thêm lần nữa.
-- `SAME_AS_MATH=true`: `StrictMath` và `Math` cho kết quả bằng nhau trên đầu vào hợp lệ.
-- `INT_MIN=ArithmeticException`, `LONG_MIN=ArithmeticException`: hai hàm `checkOverflow` bắt đúng loại lỗi. Output **không phụ thuộc thông báo lỗi đặc thù JVM**.
-- `ORDINARY_WRAP=true`: phép `Integer.MIN_VALUE - 1` truyền thống quay vòng về `Integer.MAX_VALUE` thay vì ném lỗi.
-- `STOCK_AFTER_ONE=1`: hàm nghiệp vụ `takeOne` kiểm tra tồn kho rồi mới giảm.
-- `STOCK_ZERO=stock must be positive`: lỗi nghiệp vụ khi số lượng không dương là **`IllegalArgumentException` do ứng dụng chủ động ném**, không phải overflow.
-- `ATOMIC_LEFT=2`: việc giảm trong `AtomicInteger.updateAndGet` được điều phối bởi `AtomicInteger`, không phải bản thân `decrementExact`.
+- `INT_RESULT=4`, `INPUT_UNCHANGED=true`: the method returns a new value without mutating `before`.
+- `ZERO=-1`: `-1` is valid so no error occurs; `NEGATIVE=-6` behaves similarly.
+- `LONG=9`: literal `10L` selects the `long` overload.
+- `LONG_NEAR_MIN=-9223372036854775808`: input `Long.MIN_VALUE + 1` can still be decremented by one to `Long.MIN_VALUE`; an error only occurs if decremented once more.
+- `SAME_AS_MATH=true`: `StrictMath` and `Math` return equal results on valid inputs.
+- `INT_MIN=ArithmeticException`, `LONG_MIN=ArithmeticException`: `checkOverflow` catches the exact exception type. Output **does not depend on JVM-specific error messages**.
+- `ORDINARY_WRAP=true`: traditional `Integer.MIN_VALUE - 1` wraps around to `Integer.MAX_VALUE` instead of throwing.
+- `STOCK_AFTER_ONE=1`: business method `takeOne` validates stock before decrementing.
+- `STOCK_ZERO=stock must be positive`: the business error for non-positive quantity is **`IllegalArgumentException` explicitly thrown by the application**, not overflow.
+- `ATOMIC_LEFT=2`: decrementing inside `AtomicInteger.updateAndGet` is coordinated by `AtomicInteger`, not by `decrementExact` itself.
 
-**Kiểm chứng phiên bản:** Chương trình cũng đã biên dịch thành công với `javac --release 14`. API `StrictMath.decrementExact` vì thế phù hợp chính xác với Java 14 và vẫn dùng tốt trên Java hiện đại. `record` và những cú pháp preview không cần thiết cho ví dụ này.
+**Version verification:** The program also compiles cleanly with `javac --release 14`. The `StrictMath.decrementExact` API therefore matches Java 14 accurately and continues to work well on modern Java. `record` and preview syntax are unnecessary for this example.
 
-## 6. Kiểu `int`, `long` và overload resolution
+## 6. `int`, `long`, and overload resolution
 
-Java chọn overload dựa trên **kiểu biểu thức** truyền vào, không dựa trên giá trị số học mà người lập trình kỳ vọng.
+Java selects the overload based on the **expression type** passed in, not on the mathematical value the programmer expects.
 
 ```java
 int a = StrictMath.decrementExact(10);   // int -> int
 long b = StrictMath.decrementExact(10L); // long -> long
-long c = StrictMath.decrementExact(10);  // int result được widening sang long
+long c = StrictMath.decrementExact(10);  // int result widened to long
 ```
 
-Trong dòng `c`, phương thức `int` được chọn vì đối số literal `10` có kiểu `int`; sau đó kết quả mới được mở rộng thành `long`. Nếu bạn muốn kiểm tra cận của kiểu `long`, dùng input kiểu `long`:
+On line `c`, the `int` method is selected because the literal `10` has type `int`; only afterward is the result widened to `long`. If you want to check `long` bounds, pass a `long` input:
 
 ```java
 long count = Long.MIN_VALUE + 1;
 long next = StrictMath.decrementExact(count); // Long.MIN_VALUE
 ```
 
-### `byte`, `short` và `char`
+### `byte`, `short`, and `char`
 
-Java có thể **widening primitive conversion** sang `int`:
+Java can perform **widening primitive conversion** to `int`:
 
 ```java
 byte small = 10;
@@ -277,18 +277,18 @@ int result = StrictMath.decrementExact(small);
 System.out.println(result); // 9
 ```
 
-Nhưng kết quả của overload đó vẫn là **`int`**, không tự co lại thành `byte`. Câu lệnh sau không hợp lệ nếu không có phép chuyển kiểu tường minh:
+However, the overload's result is still **`int`**, not automatically narrowed back to `byte`. The following statement is invalid without an explicit cast:
 
 ```java
 byte small = 10;
-// byte next = StrictMath.decrementExact(small); // lỗi: int cannot be converted to byte
+// byte next = StrictMath.decrementExact(small); // error: int cannot be converted to byte
 ```
 
-Nếu phải giới hạn kết quả trong miền `byte`, `short` hay kiểu dữ liệu ứng dụng có cận hẹp, cần kiểm tra miền riêng trước khi narrowing. **`decrementExact(int)` chỉ phát hiện tràn miền `int`**: nó không thể tự biết kết quả có hợp lệ với miền `byte`, bộ đếm 0–255 hay quy tắc nghiệp vụ không.
+If you must constrain results to `byte`, `short`, or an application type with narrower bounds, perform an explicit range check before narrowing. **`decrementExact(int)` only detects `int` overflow**: it cannot know whether the result fits `byte`, a 0–255 counter, or a business rule.
 
-### Boxing và `null`
+### Boxing and `null`
 
-Đối với `Integer` hoặc `Long`, Java có thể **unbox** để gọi overload nguyên thủy:
+For `Integer` or `Long`, Java can **unbox** to call the primitive overload:
 
 ```java
 Integer boxed = 4;
@@ -296,21 +296,21 @@ int value = StrictMath.decrementExact(boxed);
 System.out.println(value); // 3
 ```
 
-Nhưng nếu `boxed == null`, việc unboxing ném `NullPointerException` **trước khi** `decrementExact` xử lý số học. Đây **không phải `ArithmeticException` do overflow**. Khi đọc mã với boxed values, phải phân biệt lỗi thiếu dữ liệu và lỗi vượt miền số nguyên.
+However, if `boxed == null`, unboxing throws `NullPointerException` **before** `decrementExact` performs arithmetic. This is **not an `ArithmeticException` from overflow**. When reading code with boxed values, distinguish missing-data errors from integer-range errors.
 
-## 7. Tràn số nguyên không phải số lượng âm
+## 7. Integer overflow is not negative quantity
 
-Với một bộ đếm tồn kho, `0 -> -1` có thể bị coi là lỗi dù **hoàn toàn không tràn `int`**.
+For an inventory counter, `0 -> -1` may be considered an error even though **it does not overflow `int` at all**.
 
-**Cách dùng sai về quy tắc nghiệp vụ:**
+**Incorrect usage relative to business rules:**
 
 ```java
 int stock = 0;
 stock = StrictMath.decrementExact(stock);
-// stock == -1: không overflow, nhưng có thể vi phạm quy tắc tồn kho.
+// stock == -1: no overflow, but may violate inventory rules.
 ```
 
-**Cách thiết kế rõ ràng hơn:**
+**Cleaner design:**
 
 ```java
 static int takeOne(int stock) {
@@ -321,52 +321,52 @@ static int takeOne(int stock) {
 }
 ```
 
-Đây là **một phương thức trong lớp**, dùng như ví dụ đã chạy trong `Main.java`. Hợp đồng trả về số lượng mới, không thay đổi cơ sở dữ liệu, không trừ trực tiếp một field chung.
+This is **a method inside a class**, as used in `Main.java`. Its contract returns the new quantity without modifying a database or mutating a shared field directly.
 
-Hai loại kiểm tra cần độc lập:
+Two types of checks must remain independent:
 
-1. **Kiểm tra miền biểu diễn:** `decrementExact` bảo đảm toán học `stock - 1` còn biểu diễn được trong kiểu.
-2. **Kiểm tra miền nghiệp vụ:** `stock > 0`, `remaining >= 0`, có quyền giảm số lượng, đơn hàng còn hợp lệ… do mã nghiệp vụ hoặc tầng dữ liệu đảm bảo.
+1. **Representation-range check:** `decrementExact` ensures mathematically that `stock - 1` is representable in the type.
+2. **Business-domain check:** `stock > 0`, `remaining >= 0`, permission to decrement, order still valid, etc., enforced by business logic or the data layer.
 
-Một số nghiệp vụ **cho phép số âm**, ví dụ số dư nợ hoặc chênh lệch kho; vì thế không tự áp quy tắc “mọi đầu vào âm là lỗi” lên `StrictMath`. Chính sách số âm phụ thuộc miền bài toán.
+Some domains **allow negative numbers**, such as debt balances or inventory variance; therefore do not impose a "negative input is always an error" rule onto `StrictMath`. Negative-number policies depend on the problem domain.
 
-### Tránh làm mất dữ liệu khi có ngoại lệ
+### Avoiding data corruption on exceptions
 
-Ví dụ:
+Example:
 
 ```java
 int previous = Integer.MIN_VALUE;
 try {
     int next = StrictMath.decrementExact(previous);
-    // Chỉ cập nhật state khi phép tính đã trả về thành công.
+    // Update state only after the computation returns successfully.
     previous = next;
 } catch (ArithmeticException ex) {
     System.out.println("value cannot be decremented");
 }
 ```
 
-Nếu phép tính tràn, ngoại lệ được ném **trước phép gán `previous = next`**, nên biến vẫn giữ giá trị trước đó. Tuy nhiên với một hệ thống nhiều tài nguyên, việc *một phép tính* thành công không bảo đảm các cập nhật database/file liên quan đã thành công theo kiểu transaction; phải thiết kế transaction riêng nếu cần.
+If the calculation overflows, the exception is thrown **before the assignment `previous = next`**, so the variable keeps its prior value. However, in a multi-resource system, *a single calculation* succeeding does not guarantee related database/file updates succeed transactionally; design separate transactions if required.
 
-## 8. `decrementExact` không bảo đảm đồng bộ giữa các thread
+## 8. `decrementExact` does not guarantee thread synchronization
 
-Tên “exact” chỉ nói về **tràn số nguyên**. Xét:
+The word "exact" refers only to **integer overflow**. Consider:
 
 ```java
 int counter = 10;
 
-// Nếu nhiều thread cùng thực hiện mà không có cơ chế đồng bộ:
+// If multiple threads execute this without synchronization:
 counter = StrictMath.decrementExact(counter);
 ```
 
-Đây là mẫu minh họa, không phải phép thử đồng thời độc lập. Về mặt logic có ba bước **đọc → tính → ghi**. Hai thread có thể cùng đọc `10`, mỗi thread tính `9`, rồi đều ghi `9`: một lần giảm bị mất (*lost update*). `decrementExact` kiểm tra đúng mỗi phép tính, nhưng **không biến cả chuỗi thao tác thành nguyên tử**.
+This is an illustrative pattern, not a standalone concurrency test. Logically there are three steps: **read → compute → write**. Two threads can both read `10`, each compute `9`, and both write `9`: one decrement is lost (*lost update*). `decrementExact` validates each computation accurately, but **does not make the read–compute–write sequence atomic**.
 
-Để đồng bộ việc cập nhật một biến trong JVM, lựa chọn tùy thiết kế:
+To synchronize variable updates within a JVM, choices depend on design:
 
-- Dùng `synchronized` hoặc `Lock` cùng một khóa khi thao tác thuộc critical section của ứng dụng.
-- Dùng `AtomicInteger`/`AtomicLong` khi cần cập nhật kiểu nguyên thủy nguyên tử và phù hợp với yêu cầu thiết kế.
-- Với bộ đếm lưu trong database, thiết kế giao dịch/khóa/optimistic concurrency phù hợp. `StrictMath` không tự bảo vệ trạng thái ở database.
+- Use `synchronized` or a `Lock` on the same monitor when the operation belongs to a critical section.
+- Use `AtomicInteger`/`AtomicLong` when atomic primitive updates are needed and fit the design.
+- For counters stored in a database, design appropriate transactions, locks, or optimistic concurrency. `StrictMath` does not protect database state.
 
-**Ví dụ một bộ đếm nguyên tử:**
+**Example of an atomic counter:**
 
 ```java
 java.util.concurrent.atomic.AtomicInteger remaining =
@@ -376,13 +376,13 @@ int newValue = remaining.updateAndGet(StrictMath::decrementExact);
 System.out.println(newValue); // 2
 ```
 
-Phương thức tham chiếu `StrictMath::decrementExact` được dùng như một `IntUnaryOperator` thuần. `AtomicInteger.updateAndGet` tổ chức phép cập nhật nguyên tử và có thể gọi lại hàm tính toán nếu xảy ra contention. Bởi vậy **không ghi log, gửi email hay thay đổi trạng thái ngoài trong hàm cập nhật**: side effect có thể lặp lại khi cần retry.
+The method reference `StrictMath::decrementExact` acts as a pure `IntUnaryOperator`. `AtomicInteger.updateAndGet` coordinates the atomic update and may re-invoke the computation function under contention. Therefore, **do not log, send emails, or mutate external state inside the update function**: side effects may repeat on retries.
 
-Cũng không quên kiểm tra **miền nghiệp vụ**. Nếu số lượng phải không âm, chỉ gọi `updateAndGet(StrictMath::decrementExact)` trên giá trị 0 sẽ cho -1, không bị `StrictMath` chặn.
+Also do not forget **business-domain validation**. If quantity must stay non-negative, simply calling `updateAndGet(StrictMath::decrementExact)` on 0 produces -1, which `StrictMath` will not prevent.
 
-### Kiểm tra nghiệp vụ nguyên tử với `AtomicInteger`
+### Atomic business validation with `AtomicInteger`
 
-Một mẫu tùy chọn khi muốn giữ số lượng không âm:
+An optional pattern when quantity must stay non-negative:
 
 ```java
 static int takeOneAtomically(
@@ -396,27 +396,27 @@ static int takeOneAtomically(
 }
 ```
 
-Đây là **phương thức minh họa**, không chứa `main`. Nó dùng `updateAndGet` để phối hợp kiểm tra và cập nhật một `AtomicInteger`, thay vì làm `if (stock.get() > 0)` rồi `stock.set(...)` không nguyên tử. Khi thao tác liên quan nhiều trường, nhiều object hoặc hệ thống ngoài JVM, một `AtomicInteger` vẫn **không tự tạo transaction tổng thể**.
+This is an **illustrative method**, without `main`. It uses `updateAndGet` to coordinate checking and updating an `AtomicInteger`, instead of doing non-atomic `if (stock.get() > 0)` followed by `stock.set(...)`. When an operation spans multiple fields, objects, or external systems, a single `AtomicInteger` still **does not create an overall transaction**.
 
-## 9. Không thay mọi phép trừ bằng `decrementExact`
+## 9. Do not replace every subtraction with `decrementExact`
 
-`decrementExact` phù hợp khi phép toán **giảm đúng một đơn vị** và overflow là lỗi cần báo rõ. Các bài toán khác cần công cụ khác:
+`decrementExact` fits when the operation **subtracts exactly one** and overflow is an error that must be reported explicitly. Other needs require other tools:
 
-| Nhu cầu | API phù hợp | Lưu ý |
+| Need | Suitable API | Notes |
 | --- | --- | --- |
-| Cộng hai số nguyên và phát hiện tràn | `Math.addExact(a, b)` hoặc `StrictMath.addExact(a, b)` | Kiểm tra miền `int`/`long` |
-| Trừ một số khác 1 và phát hiện tràn | `Math.subtractExact(a, b)` / `StrictMath.subtractExact(a, b)` | `decrementExact` chỉ trừ 1 |
-| Tăng đúng một, kiểm tra cận trên | `Math.incrementExact(a)` / `StrictMath.incrementExact(a)` | Tràn tại `MAX_VALUE` |
-| Đổi dấu, kiểm tra cận dưới | `Math.negateExact(a)` / `StrictMath.negateExact(a)` | `-MIN_VALUE` không thể biểu diễn cùng kiểu |
-| Chuyển `long` về `int` có kiểm tra | `Math.toIntExact(longValue)` | Ném lỗi nếu ngoài miền `int` |
-| Số nguyên có thể lớn hơn miền `long` | `java.math.BigInteger` | Sử dụng phép `subtract(BigInteger.ONE)` |
-| Số thập phân/tiền tệ chính xác theo scale | `java.math.BigDecimal` (và chính sách rounding) | Không dùng `decrementExact` với `float`/`double` |
+| Add two integers and detect overflow | `Math.addExact(a, b)` or `StrictMath.addExact(a, b)` | Checks `int`/`long` range |
+| Subtract a number other than 1 and detect overflow | `Math.subtractExact(a, b)` / `StrictMath.subtractExact(a, b)` | `decrementExact` only subtracts 1 |
+| Increment by one, check upper bound | `Math.incrementExact(a)` / `StrictMath.incrementExact(a)` | Overflows at `MAX_VALUE` |
+| Negate, check lower bound | `Math.negateExact(a)` / `StrictMath.negateExact(a)` | `-MIN_VALUE` cannot be represented in same type |
+| Checked conversion from `long` to `int` | `Math.toIntExact(longValue)` | Throws if outside `int` range |
+| Integers potentially exceeding `long` | `java.math.BigInteger` | Use `subtract(BigInteger.ONE)` |
+| Exact decimal/monetary numbers with scale | `java.math.BigDecimal` (and rounding policy) | Do not use `decrementExact` with `float`/`double` |
 
-**Không có** overload `decrementExact(float)`, `decrementExact(double)` hay `decrementExact(BigInteger)` trong `StrictMath`. Chỉ dùng đúng hai kiểu nguyên thủy `int` và `long`; công cụ khác sẽ biểu diễn những miền số khác.
+There are **no** `decrementExact(float)`, `decrementExact(double)`, or `decrementExact(BigInteger)` overloads in `StrictMath`. Only the two primitives `int` and `long` are supported; other tools represent other numeric domains.
 
-### Nếu cần giá trị nhỏ hơn `Long.MIN_VALUE`
+### If values smaller than `Long.MIN_VALUE` are needed
 
-`long` không đủ rộng, nên cần đổi kiểu biểu diễn *trước khi* thực hiện phép tính:
+`long` is not wide enough, so switch representations *before* computing:
 
 ```java
 java.math.BigInteger value =
@@ -427,13 +427,13 @@ java.math.BigInteger next =
 System.out.println(next); // -9223372036854775809
 ```
 
-Ví dụ này đặt trong một phương thức. `BigInteger` có độ chính xác số nguyên tùy ý theo giới hạn bộ nhớ ứng dụng, **không** phải cơ chế “bỏ qua `ArithmeticException` rồi vẫn lưu kết quả vào `long`”. Nếu dữ liệu cần lưu trong schema kiểu 64-bit, hãy xử lý yêu cầu miền ở schema trước.
+This example sits inside a method. `BigInteger` provides arbitrary integer precision subject to application memory limits; it is **not** a mechanism to "ignore `ArithmeticException` and still store the result in `long`." If the data must fit a 64-bit schema, address the domain requirement in the schema first.
 
-## 10. Kiểm thử `decrementExact` nên tập trung vào đâu?
+## 10. What should `decrementExact` tests focus on?
 
-Một bộ kiểm thử hữu ích có thể chia thành ba nhóm:
+A useful test suite can be divided into three groups:
 
-**Nhóm 1 – giá trị thông thường:**
+**Group 1 – normal values:**
 
 ```java
 assert StrictMath.decrementExact(5) == 4;
@@ -442,9 +442,9 @@ assert StrictMath.decrementExact(-10) == -11;
 assert StrictMath.decrementExact(100L) == 99L;
 ```
 
-Những dòng này minh họa Java `assert` trong một phương thức. `assert` **có thể bị tắt mặc định**; chạy chương trình với `java -ea ...` nếu dùng assertion thuần Java làm bài kiểm thử.
+These lines illustrate Java `assert` statements inside a method. `assert` **may be disabled by default**; run with `java -ea ...` if using plain Java assertions as tests.
 
-**Nhóm 2 – cận hợp lệ:**
+**Group 2 – valid boundaries:**
 
 ```java
 assert StrictMath.decrementExact(Integer.MIN_VALUE + 1)
@@ -453,9 +453,9 @@ assert StrictMath.decrementExact(Long.MIN_VALUE + 1)
         == Long.MIN_VALUE;
 ```
 
-Giá trị `MIN_VALUE + 1` là trường hợp hợp lệ sát biên; không được bắt ngoại lệ ở đó.
+`MIN_VALUE + 1` is the valid boundary-adjacent case; it must not throw an exception there.
 
-**Nhóm 3 – cận lỗi:** dùng JUnit hoặc bắt `ArithmeticException` rõ ràng. Ví dụ JUnit Jupiter:
+**Group 3 – overflow boundaries:** use JUnit or explicitly catch `ArithmeticException`. JUnit Jupiter example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -476,72 +476,72 @@ class ExactMathTest {
 }
 ```
 
-Đây là **lớp kiểm thử cần dependency JUnit Jupiter**, không phải chương trình Java SE độc lập. Hai ca đều kiểm tra **loại ngoại lệ**, không dựa vào chuỗi `getMessage()`.
+This is a **test class requiring JUnit Jupiter**, not a standalone Java SE program. Both cases verify the **exception type**, without relying on `getMessage()` strings.
 
-**Không chỉ thử `5 -> 4` rồi kết luận đã dùng phép toán an toàn.** Giá trị chính tạo sự khác biệt giữa `decrementExact` và `- 1` nằm ở **`MIN_VALUE`**.
+**Do not only test `5 -> 4` and conclude the arithmetic is safe.** The primary difference between `decrementExact` and `- 1` lies at **`MIN_VALUE`**.
 
-## 11. Lỗi thường gặp
+## 11. Common pitfalls
 
-| Lỗi/nhầm lẫn | Vì sao sai | Cách sửa |
+| Pitfall/misconception | Why it is wrong | How to fix |
 | --- | --- | --- |
-| Coi `decrementExact(0)` là overflow | `-1` hợp lệ trong `int`/`long` | Tách kiểm tra nghiệp vụ không âm |
-| Quên gán lại giá trị trả về | `decrementExact` không tự sửa biến | `count = StrictMath.decrementExact(count)` |
-| Dùng `x--` để thay thế kiểm tra tràn | `--` vẫn wraparound | Dùng exact arithmetic nếu overflow là lỗi |
-| Chỉ chặn `Integer.MAX_VALUE` khi giảm | Tràn khi giảm ở **`MIN_VALUE`**, không phải MAX | Kiểm tra đúng cận dưới |
-| Nghĩ `StrictMath` khác `Math` về tràn số nguyên | Hai overload decrement exact có cùng điều kiện tràn | Chọn API theo style và tương thích |
-| Truyền `10` rồi nghĩ overload `long` do biến nhận là `long` | Kiểu đối số xác định overload | Dùng `10L`/biến `long` khi muốn overload long |
-| Nghĩ kết quả từ `byte` vẫn là `byte` | Widening sang `int` và trả về `int` | Khai báo biến nhận đúng kiểu, xử lý narrowing cẩn thận |
-| Nhầm `NullPointerException` unboxing với `ArithmeticException` overflow | Hai nguyên nhân riêng | Kiểm tra nullable inputs trước |
-| Nghĩ exact có nghĩa nguyên tử giữa thread | Read–modify–write vẫn có thể lost update | `AtomicInteger`, lock hoặc transaction |
-| Đặt side effect trong `AtomicInteger.updateAndGet` | Hàm có thể chạy lại khi CAS retry | Giữ hàm cập nhật thuần |
-| Dùng `decrementExact` cho `double`/tiền tệ | Không có overload đó; quy tắc số học khác | `BigDecimal` hoặc thiết kế miền số thích hợp |
-| Bắt `ArithmeticException` rồi bỏ qua, dùng giá trị cũ không báo gì | Che giấu lỗi tràn cần xử lý | Báo rõ hợp đồng và chính sách lỗi |
-| Suy luận API StrictMath này chỉ dùng ở Java 14 | API được thêm ở Java 14 và tiếp tục tồn tại | Dùng trên Java 17/21+ bình thường |
+| Treating `decrementExact(0)` as overflow | `-1` is valid in `int`/`long` | Separate non-negative business checks |
+| Forgetting to reassign the return value | `decrementExact` does not mutate the variable | `count = StrictMath.decrementExact(count)` |
+| Using `x--` as a substitute for overflow checking | `--` still wraps around | Use exact arithmetic if overflow is an error |
+| Guarding only `Integer.MAX_VALUE` when decrementing | Decrement overflows at **`MIN_VALUE`**, not MAX | Check the lower bound |
+| Thinking `StrictMath` differs from `Math` on integer overflow | Both decrement-exact overloads share overflow conditions | Pick API by style and compatibility |
+| Passing `10` expecting `long` overload due to `long` target variable | Argument type determines overload | Use `10L` or a `long` variable for the `long` overload |
+| Thinking result from `byte` stays `byte` | Widens to `int` and returns `int` | Declare target variable properly, handle narrowing carefully |
+| Confusing unboxing `NullPointerException` with overflow `ArithmeticException` | Two separate causes | Validate nullable inputs first |
+| Thinking exact means atomic across threads | Read–modify–write can still suffer lost updates | Use `AtomicInteger`, locks, or transactions |
+| Putting side effects inside `AtomicInteger.updateAndGet` | Function may rerun on CAS retries | Keep update function pure |
+| Using `decrementExact` for `double`/currency | No such overload; different arithmetic rules | Use `BigDecimal` or an appropriate numeric domain |
+| Catching `ArithmeticException`, ignoring it, and silently keeping old value | Hides overflow errors that need handling | Define explicit contract and error policy |
+| Assuming this `StrictMath` API only works in Java 14 | Added in Java 14 and remains supported | Use normally on Java 17/21+ |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** `StrictMath.decrementExact(Integer.MIN_VALUE + 1)` cho kết quả gì?
+**Question 1.** What does `StrictMath.decrementExact(Integer.MIN_VALUE + 1)` return?
 
-**Đáp án:** `Integer.MIN_VALUE`, **không** ném ngoại lệ. Giá trị đầu vào cao hơn cận dưới đúng một đơn vị.
+**Answer:** `Integer.MIN_VALUE`, **without** throwing an exception. The input is one unit above the lower bound.
 
-**Câu 2.** `StrictMath.decrementExact(0L)` ném lỗi hay trả giá trị?
+**Question 2.** Does `StrictMath.decrementExact(0L)` throw or return a value?
 
-**Đáp án:** Trả `-1L`. Không có overflow. Nếu số lượng bắt buộc không âm, phải thêm kiểm tra nghiệp vụ.
+**Answer:** Returns `-1L`. There is no overflow. If quantity must be non-negative, add business validation.
 
-**Câu 3.** Vì sao `int next = x--;` không thể thay `int next = StrictMath.decrementExact(x);`?
+**Question 3.** Why cannot `int next = x--;` replace `int next = StrictMath.decrementExact(x);`?
 
-**Đáp án:** `x--` trả giá trị **cũ**, đồng thời thay đổi `x` và không phát hiện tràn; `decrementExact(x)` trả kết quả đã giảm mà không sửa `x`, và ném lỗi khi giảm vượt cận dưới.
+**Answer:** `x--` returns the **old** value while mutating `x` and ignoring overflow; `decrementExact(x)` returns the decremented result without mutating `x`, and throws when decrementing past the lower bound.
 
-**Câu 4.** Khi `x` là `long`, có nên dùng `StrictMath.decrementExact(x)`?
+**Question 4.** When `x` is a `long`, should you use `StrictMath.decrementExact(x)`?
 
-**Đáp án:** Có. Java chọn overload `long`, kiểm tra cận `Long.MIN_VALUE`.
+**Answer:** Yes. Java selects the `long` overload, checking the `Long.MIN_VALUE` bound.
 
-**Câu 5.** Hai thread đồng thời thực hiện `count = StrictMath.decrementExact(count)`. Có tránh được lost update không?
+**Question 5.** Two threads concurrently execute `count = StrictMath.decrementExact(count)`. Does this prevent lost updates?
 
-**Đáp án:** Không. Hàm kiểm tra tràn của một phép tính, không đồng bộ hóa chuỗi đọc–tính–ghi. Cần lock/atomic update thích hợp nếu chia sẻ dữ liệu.
+**Answer:** No. The method checks overflow for a single calculation, not the read–compute–write sequence. Proper locking or atomic updates are needed for shared state.
 
-**Câu 6.** `StrictMath.decrementExact(Integer.MIN_VALUE)` có trả `Integer.MAX_VALUE` như `Integer.MIN_VALUE - 1` không?
+**Question 6.** Does `StrictMath.decrementExact(Integer.MIN_VALUE)` return `Integer.MAX_VALUE` like `Integer.MIN_VALUE - 1`?
 
-**Đáp án:** Không. Nó ném `ArithmeticException` thay vì wraparound.
+**Answer:** No. It throws `ArithmeticException` instead of wrapping around.
 
-**Câu 7.** Khi xử lý số nguyên lớn hơn miền `long`, có cách nào tránh tràn mà vẫn giữ đúng kết quả toán học?
+**Question 7.** When dealing with integers smaller than `Long.MIN_VALUE`, is there a way to avoid overflow while keeping the exact mathematical result?
 
-**Đáp án:** Chuyển sang kiểu có miền biểu diễn phù hợp, ví dụ `BigInteger`. `decrementExact(long)` chỉ cho kết quả khi nó còn nằm trong miền `long`.
+**Answer:** Switch to a type with an adequate representation range, such as `BigInteger`. `decrementExact(long)` only returns a result when it fits within `long`.
 
-## 13. Tóm tắt áp dụng
+## 13. Practical summary
 
-- **API mới ở Java 14:** `StrictMath.decrementExact(int)` và `StrictMath.decrementExact(long)`; hiện vẫn sử dụng trên JDK hiện đại.
-- **Hành vi:** trả `a - 1` nếu biểu diễn được; ném `ArithmeticException` khi `a == MIN_VALUE`.
-- **Không có side effect trên biến đối số:** muốn thay đổi state thì gán lại kết quả hoặc dùng cơ chế cập nhật thích hợp.
-- **Không thay kiểm tra nghiệp vụ:** `0 -> -1` hợp lệ về số học, có thể không hợp lệ trong ứng dụng.
-- **Không thay đồng bộ:** nếu nhiều thread cùng giảm một biến, dùng `AtomicInteger`/`AtomicLong` hoặc khóa/giao dịch đúng phạm vi.
-- **Không dành cho số thực hoặc BigInteger:** dùng API tính toán đúng kiểu và miền giá trị.
+- **New in Java 14:** `StrictMath.decrementExact(int)` and `StrictMath.decrementExact(long)`; still usable on modern JDKs.
+- **Behavior:** returns `a - 1` if representable; throws `ArithmeticException` when `a == MIN_VALUE`.
+- **No side effects on the argument variable:** reassign the result or use a suitable update mechanism to change state.
+- **Does not replace business validation:** `0 -> -1` is arithmetically valid, though it may be invalid in your application.
+- **Does not replace synchronization:** if multiple threads decrement a variable, use `AtomicInteger`/`AtomicLong` or properly scoped locks/transactions.
+- **Not for floating-point or BigInteger:** use arithmetic APIs matching the exact data type and value range.
 
-**Quy tắc thực hành:** khi giảm bộ đếm số nguyên mà wraparound là điều không thể chấp nhận, chọn `decrementExact` và xử lý `ArithmeticException`; đồng thời thêm validation nghiệp vụ và đồng bộ nếu tình huống yêu cầu. Một phép toán số học chính xác là **một phần** của mã an toàn, không phải toàn bộ hợp đồng trạng thái ứng dụng.
+**Practical rule:** when decrementing an integer counter where wraparound is unacceptable, choose `decrementExact` and handle `ArithmeticException`; also add business validation and synchronization if the scenario requires them. An exact arithmetic operation is **one piece** of safe code, not the entire application state contract.
 
-### Tham khảo chính thức
+### Official references
 
-- [Oracle Java SE 14 — StrictMath (hai overload decrementExact, Since: 14)](https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/lang/StrictMath.html).
+- [Oracle Java SE 14 — StrictMath (two decrementExact overloads, Since: 14)](https://docs.oracle.com/en/java/javase/14/docs/api/java.base/java/lang/StrictMath.html).
 - [Oracle Java SE 21 — StrictMath](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StrictMath.html).
 - [Oracle Java SE 21 — Math](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html).
 - [Oracle Java SE 21 — AtomicInteger](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/AtomicInteger.html).

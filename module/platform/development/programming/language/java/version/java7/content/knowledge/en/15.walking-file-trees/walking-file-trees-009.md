@@ -1,31 +1,31 @@
-# Phát hiện vòng lặp liên kết trong cây tệp với Java NIO
+# Detecting Link Cycles in a File Tree with Java NIO
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Khi duyệt một cây thư mục, các entry không nhất thiết tạo thành **cây thực sự**. Một symbolic link (liên kết tượng trưng, thường gọi là *symlink*) có thể trỏ tới một thư mục cha hoặc chính gốc đang duyệt. Nếu chương trình **đi theo liên kết** một cách thiếu kiểm soát, nó có thể quay lại thư mục từng đi qua rồi lặp vô hạn, quét trùng dữ liệu, tiêu tốn thời gian hoặc vượt khỏi khu vực tệp mà ứng dụng dự định xử lý.
+When traversing a directory tree, entries do not necessarily form a **true tree**. A symbolic link (*symlink*) can point to a parent directory or the traversal root itself. If a program **follows links** without proper control, it can revisit a directory it already passed through and loop indefinitely, scan duplicate data, waste time, or escape the file region the application intended to process.
 
-Java NIO.2, được giới thiệu từ **Java 7**, hỗ trợ duyệt cây an toàn bằng `Files.walkFileTree` và cung cấp `FileVisitOption.FOLLOW_LINKS` cùng `FileSystemLoopException`. Các API này **vẫn được hỗ trợ trong Java hiện hành**. Bài này giải thích chính xác thế nào là vòng lặp, cách Java nhận diện, phân biệt kết quả khi **không theo** và **có theo** symbolic link, và cách xử lý lỗi mà không nhầm với symlink hợp lệ.
+Java NIO.2, introduced in **Java 7**, supports safe tree traversal with `Files.walkFileTree` and provides `FileVisitOption.FOLLOW_LINKS` along with `FileSystemLoopException`. These APIs **remain supported in modern Java**. This lesson explains precisely what a cycle is, how Java detects it, how results differ when **not following** versus **following** symbolic links, and how to handle errors without mistaking valid symlinks for cycles.
 
-Kết thúc bài, bạn sẽ:
+By the end of this lesson, you will be able to:
 
-1. Vẽ và nhận ra vòng lặp trong cây file do liên kết trỏ ngược về **tổ tiên**.
-2. Phân biệt `Path`/tên đường dẫn với **định danh file hoặc thư mục thực**, và hiểu vai trò của `BasicFileAttributes.fileKey()` cùng `Files.isSameFile()`.
-3. Hiểu rằng `Files.walkFileTree(root, visitor)` **không theo symbolic links theo mặc định**.
-4. Bật `FOLLOW_LINKS` có chủ đích, phát hiện `FileSystemLoopException` trong callback `visitFileFailed`, và chọn `CONTINUE` hoặc dừng/lan truyền lỗi theo nghiệp vụ.
-5. Phân biệt **vòng lặp thực** với trường hợp cùng một thư mục được đến qua hai alias ở **hai nhánh không phải tổ tiên của nhau**.
-6. Biết `Files.walk(..., FOLLOW_LINKS)` (Java 8+) đưa lỗi I/O phát sinh trong khi tiêu thụ stream ra dưới dạng `UncheckedIOException`.
-7. Biết `maxDepth` giới hạn độ sâu duyệt, **không** phải bằng chứng đã kiểm tra hết mọi liên kết hay một sandbox giới hạn đường dẫn.
-8. Nhận ra liên kết hợp lệ nhưng dẫn **ra ngoài root** — không tạo cycle nhưng vẫn có thể vi phạm chính sách truy cập.
-9. Viết kiểm thử thực trên filesystem hỗ trợ symbolic links; xử lý trung thực trường hợp test bị **SKIPPED** do không có quyền tạo link.
-10. Chọn cách duyệt phù hợp cho backup, indexing, tìm kiếm tệp hoặc quét nội dung với chính sách symlink rõ ràng.
+1. Draw and recognize a file-tree cycle caused by a link pointing back to an **ancestor**.
+2. Distinguish `Path`/path strings from **real file or directory identity**, and understand the roles of `BasicFileAttributes.fileKey()` and `Files.isSameFile()`.
+3. Understand that `Files.walkFileTree(root, visitor)` **does not follow symbolic links by default**.
+4. Intentionally enable `FOLLOW_LINKS`, catch `FileSystemLoopException` in `visitFileFailed`, and choose `CONTINUE` or stop/propagate errors per business requirements.
+5. Distinguish a **true cycle** from reaching the same directory via two aliases on **branches that are not ancestors of each other**.
+6. Know that `Files.walk(..., FOLLOW_LINKS)` (Java 8+) surfaces I/O errors during stream consumption as `UncheckedIOException`.
+7. Know that `maxDepth` bounds traversal depth, **not** proof that all links were checked or a path-confinement sandbox.
+8. Recognize a valid link pointing **outside the root**—which creates no cycle yet can still violate access policies.
+9. Write real tests on filesystems supporting symbolic links, and honestly handle **`SKIPPED`** tests when link creation lacks privileges.
+10. Choose suitable traversal strategies for backup, indexing, file search, or content scanning with clear symlink policies.
 
-**Phiên bản ví dụ:** Tất cả chương trình hoàn chỉnh sử dụng cú pháp **Java 17+**, biên dịch bằng `javac -encoding UTF-8 --release 17`. `Files.walkFileTree`, `FOLLOW_LINKS`, `FileSystemLoopException`, `SimpleFileVisitor`, `isSameFile` đã tồn tại từ Java 7; `Files.walk` xuất hiện từ Java 8. Không cần dùng API đã lỗi thời.
+**Example versions:** All complete programs use **Java 17+** syntax and compile with `javac -encoding UTF-8 --release 17`. `Files.walkFileTree`, `FOLLOW_LINKS`, `FileSystemLoopException`, `SimpleFileVisitor`, and `isSameFile` have existed since Java 7; `Files.walk` was added in Java 8. No deprecated APIs are needed.
 
-**Giới hạn môi trường:** Các ví dụ được biên dịch và chạy trên OpenJDK 21 với `--release 17`. Phần có symlink thật đã được kiểm chứng trên filesystem Linux cho phép tạo symbolic link. Trong một môi trường Windows không có quyền phù hợp, lời gọi `Files.createSymbolicLink` bị từ chối; các chương trình tương ứng in `symlinkTest=SKIPPED`. Đó **không phải** kết quả kiểm thử cycle đã PASS trên Windows; phải chạy lại trên filesystem có quyền hoặc cấu hình phù hợp.
+**Environment limitations:** Examples were compiled and run on OpenJDK 21 with `--release 17`. Parts using real symlinks were verified on a Linux filesystem allowing symbolic link creation. In a Windows environment without suitable privileges, `Files.createSymbolicLink` is denied; the corresponding programs print `symlinkTest=SKIPPED`. That is **not** a `PASS` result for cycle testing on Windows; re-run on a filesystem with appropriate privileges or configuration.
 
-## 2. Vì sao cây thư mục có thể chứa chu trình?
+## 2. Why Can a Directory Tree Contain a Cycle?
 
-Hãy tưởng tượng:
+Imagine:
 
 ~~~text
 root/
@@ -33,39 +33,39 @@ root/
     └── back -> root/
 ~~~
 
-`back` là một symlink nằm trong `child` nhưng **trỏ về `root`**, tức một thư mục tổ tiên. Nếu luôn follow link, đường đi logic có thể trông như:
+`back` is a symlink inside `child` that **points to `root`**, an ancestor directory. If links are always followed, the logical path can look like:
 
 ~~~text
 root
   -> child
-     -> back (đích là root)
+     -> back (target is root)
         -> child
-           -> back (đích là root)
+           -> back (target is root)
               -> ...
 ~~~
 
-Đó là một **cycle**. Cơ chế phát hiện vòng lặp cần quan tâm **thư mục đích thực sự**, chứ không chỉ nhìn chuỗi đường dẫn khác nhau. Hai đường dẫn:
+That is a **cycle**. Cycle detection must care about **the actual target directory**, not just differing path strings. Two paths:
 
 ~~~text
 /tmp/root
 /tmp/root/child/back
 ~~~
 
-có thể là hai `Path` khác nhau nhưng trỏ tới **cùng một thư mục**.
+may be two distinct `Path` objects yet resolve to **the exact same directory**.
 
-### 2.1. Symlink không giống shortcut văn bản
+### 2.1. A Symlink Is Not a Plain Text Shortcut
 
-- **Symbolic link:** Một entry trong filesystem tham chiếu tới một đường dẫn khác. Đích có thể là file, thư mục, không tồn tại hoặc trỏ qua nhiều lớp liên kết.
-- **Hard link:** Một tên khác cùng liên hệ tới một đối tượng file theo cơ chế của filesystem; không đồng nghĩa với symlink và không nhất thiết được hỗ trợ cho directory. Bài này tập trung vào **symlink tạo vòng lặp thư mục**.
-- **Path:** Cách biểu diễn một đường dẫn. `Path.equals()` thường là so sánh theo biểu diễn/path provider, không tự thực hiện phép kiểm tra hai đường dẫn cùng một thực thể tệp.
-- **File identity:** Khái niệm thư mục thực mà filesystem cho phép xác định bằng attributes/file key hoặc `Files.isSameFile`.
-- **Ancestor:** Một thư mục đang nằm trên **đường đi từ gốc tới node hiện tại**; khác với “mọi thư mục đã từng duyệt ở bất cứ nhánh nào”.
+- **Symbolic link:** A filesystem entry referencing another path. The target can be a file, directory, nonexistent path, or chain of multiple links.
+- **Hard link:** Another name referring to the same file object via filesystem mechanics; not synonymous with a symlink and not generally supported for directories. This lesson focuses on **symlinks forming directory cycles**.
+- **Path:** A path representation. `Path.equals()` normally compares representations/providers and does not access the filesystem to check whether two paths denote the same file entity.
+- **File identity:** The underlying directory/file entity that the filesystem identifies via attributes/file keys or `Files.isSameFile`.
+- **Ancestor:** A directory sitting on **the path from the root to the current node**; distinct from "any directory visited anywhere in any branch".
 
-**Quan trọng:** Một chu trình trong DFS xuất hiện khi ta định đi vào **thư mục đã có trên chuỗi tổ tiên hiện tại**, không phải chỉ vì thư mục ấy từng được thấy ở một nhánh trước đó.
+**Important:** A cycle in DFS occurs when you are about to enter **a directory already present on the current ancestor chain**, not merely because that directory was seen earlier in a different branch.
 
-### 2.2. Hai hình cần phân biệt
+### 2.2. Two Shapes to Distinguish
 
-Vòng lặp cần chặn:
+A cycle that must be intercepted:
 
 ~~~text
 root/
@@ -73,7 +73,7 @@ root/
     └── back -> root/
 ~~~
 
-Không phải vòng lặp dù có alias trùng đích:
+Not a cycle despite aliases sharing a target:
 
 ~~~text
 root/
@@ -82,19 +82,19 @@ root/
 └── alias-b -> shared/
 ~~~
 
-Trong trường hợp thứ hai, khi duyệt `root/alias-a` hoặc `root/alias-b`, thư mục `shared` **không phải tổ tiên của chính alias đang duyệt**. Nếu theo liên kết, thuật toán có thể duyệt cùng nội dung `shared` nhiều lần, nhưng đó là **duplicate traversal**, không phải cycle theo định nghĩa của `walkFileTree`.
+In the second case, when traversing `root/alias-a` or `root/alias-b`, `shared` is **not an ancestor of the alias currently being traversed**. If following links, the algorithm may traverse the contents of `shared` multiple times, yet that is **duplicate traversal**, not a cycle by `walkFileTree`'s definition.
 
-## 3. Hai chế độ duyệt cây trong `Files.walkFileTree`
+## 3. Two Traversal Modes in `Files.walkFileTree`
 
-### 3.1. Mặc định: không đi theo symbolic link
+### 3.1. Default: Do Not Follow Symbolic Links
 
-Lời gọi:
+The call:
 
 ~~~java
 Files.walkFileTree(root, visitor);
 ~~~
 
-tương đương về cấu hình với:
+is equivalent in configuration to:
 
 ~~~java
 Files.walkFileTree(
@@ -104,18 +104,18 @@ Files.walkFileTree(
         visitor);
 ~~~
 
-Đây là **đoạn minh họa trong phương thức**, với `root` kiểu `Path` và `visitor` kiểu `FileVisitor<Path>`.
+This is an **illustrative snippet inside a method**, with `root` of type `Path` and `visitor` of type `FileVisitor<Path>`.
 
-- Symlink không được tự động theo để mở thư mục đích.
-- Symlink vẫn có thể xuất hiện dưới callback `visitFile` như một entry; `BasicFileAttributes.isSymbolicLink()` có thể dùng nhận diện nó.
-- Vì không đi theo link, bộ duyệt sẽ không bị dẫn theo symlink `child/back → root` vào một nhánh vô hạn.
-- Mặc định này thường phù hợp cho ứng dụng muốn **kiểm kê cây theo cấu trúc vật lý entry** mà không đưa các target liên kết vào phạm vi duyệt.
+- Symlinks are not automatically followed to open target directories.
+- A symlink can still appear in `visitFile` as an entry; `BasicFileAttributes.isSymbolicLink()` can identify it.
+- Because links are not followed, the walker will not be led by `child/back → root` into an infinite branch.
+- This default usually fits applications wishing to **inventory a tree by physical entry structure** without bringing link targets into traversal scope.
 
-**Không diễn giải “không theo liên kết” thành “không thấy liên kết”.** Nếu hệ thống cần backup metadata của symlink, việc nhìn thấy entry symlink rất quan trọng.
+**Do not misinterpret "do not follow links" as "do not see links".** If a system needs to back up symlink metadata, seeing the symlink entry itself is essential.
 
-### 3.2. Bật `FOLLOW_LINKS`
+### 3.2. Enabling `FOLLOW_LINKS`
 
-Lời gọi:
+The call:
 
 ~~~java
 Files.walkFileTree(
@@ -125,32 +125,32 @@ Files.walkFileTree(
         visitor);
 ~~~
 
-cho phép đi theo symbolic link khi có thể. Lúc này một symlink trỏ tới directory thường được xử lý như đi vào thư mục đích, trừ khi có lỗi hoặc một vòng lặp.
+allows following symbolic links where possible. A symlink pointing to a directory is then handled like entering the target directory, unless an error or cycle occurs.
 
-Khi `FOLLOW_LINKS` bật, Java **theo dõi các thư mục trên nhánh hiện tại** để phát hiện nếu một entry dẫn về một thư mục tổ tiên. Theo Javadoc:
+When `FOLLOW_LINKS` is enabled, Java **tracks directories along the current branch** to detect if an entry leads back to an ancestor directory. Per Javadoc:
 
-- Java dùng `BasicFileAttributes.fileKey()` để nhận diện thư mục nếu hệ thống cung cấp key;
-- nếu key không khả dụng, cơ chế có thể dùng `Files.isSameFile()` để so sánh với tổ tiên;
-- khi phát hiện vòng lặp, bộ duyệt coi đó là một **I/O error** và gọi `visitor.visitFileFailed(path, new FileSystemLoopException(...))`.
+- Java uses `BasicFileAttributes.fileKey()` to identify directories when the system provides keys;
+- if keys are unavailable, it can fall back to `Files.isSameFile()` to compare against ancestors;
+- upon detecting a cycle, the walker treats it as an **I/O error** and invokes `visitor.visitFileFailed(path, new FileSystemLoopException(...))`.
 
-Bằng cách này, vòng lặp được **báo thành một sự kiện có kiểm soát**, thay vì đi vào mãi.
+This way, a cycle is **reported as a controlled event** instead of looping forever.
 
-Nguồn: [Oracle Java SE 26 — Files.walkFileTree](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html) và [Oracle Java SE 26 — FileVisitOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileVisitOption.html).
+Source: [Oracle Java SE 26 — Files.walkFileTree](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html) and [Oracle Java SE 26 — FileVisitOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileVisitOption.html).
 
-### 3.3. Các callback chính của FileVisitor
+### 3.3. Key FileVisitor Callbacks
 
-| Callback | Khi nào xảy ra | Điều nên làm |
+| Callback | When It Occurs | What to Do |
 | --- | --- | --- |
-| `preVisitDirectory(dir, attrs)` | Trước khi đi vào một directory | Quyết định `CONTINUE` hoặc `SKIP_SUBTREE` theo chính sách |
-| `visitFile(file, attrs)` | Khi gặp file/entry được thăm mà không đi sâu | Xử lý file, symlink không theo, hoặc entry tại `maxDepth` |
-| `visitFileFailed(file, exc)` | Khi không thể thăm entry, kể cả khi phát hiện cycle | Phân loại `FileSystemLoopException` và lỗi khác |
-| `postVisitDirectory(dir, exc)` | Sau khi xử lý xong nội dung directory, hoặc lỗi khi lặp directory | Ghi nhận thành công/lỗi, kiểm soát tiến trình |
+| `preVisitDirectory(dir, attrs)` | Before entering a directory | Decide `CONTINUE` or `SKIP_SUBTREE` per policy |
+| `visitFile(file, attrs)` | When visiting a file/entry without descending | Process file, unfollowed symlink, or entry at `maxDepth` |
+| `visitFileFailed(file, exc)` | When an entry cannot be visited, including cycle detection | Distinguish `FileSystemLoopException` from other errors |
+| `postVisitDirectory(dir, exc)` | After finishing directory contents, or on directory iteration error | Record success/error, manage progress |
 
-Class `SimpleFileVisitor<Path>` cung cấp các cài đặt mặc định; đặc biệt, `visitFileFailed` theo mặc định **ném lại lỗi I/O**. Nếu muốn **bỏ qua cycle và tiếp tục**, cần override có chủ đích. Đừng bắt mọi lỗi rồi `return CONTINUE` không điều kiện trong một công cụ backup hoặc kiểm toán dữ liệu.
+`SimpleFileVisitor<Path>` provides default implementations; notably, `visitFileFailed` **rethrows I/O errors** by default. To **skip a cycle and continue**, override it intentionally. Never catch all errors and unconditionally `return CONTINUE` in a backup or data-audit tool.
 
-## 4. Ví dụ 1 — Duyệt cây bình thường không theo link
+## 4. Example 1 — Normal Tree Traversal Without Following Links
 
-Tạo file `NoFollowTreeDemo.java`. Ví dụ này **không cần quyền tạo symlink**, kiểm thử cấu trúc visitor cơ bản, đếm thư mục và file thường.
+Create the file `NoFollowTreeDemo.java`. This example **requires no symlink-creation privileges** and verifies the basic visitor setup, counting directories and regular files.
 
 ~~~java
 import java.nio.file.*;
@@ -213,13 +213,13 @@ directories=2
 regularFiles=2
 ~~~
 
-Có hai thư mục `root` và `sub`, hai file `a.txt` và `b.txt`. Thứ tự file do filesystem trả về không ảnh hưởng kết quả đếm. Chương trình chỉ chứng minh visitor/cleanup hoạt động; kiểm tra hành vi với **symlink thực** nằm ở ví dụ kế tiếp.
+There are two directories (`root` and `sub`) and two files (`a.txt` and `b.txt`). The order returned by the filesystem does not affect the counts. The program verifies visitor/cleanup operation; testing behavior with **real symlinks** appears in the next example.
 
-**Tại sao phải dọn từ dưới lên?** `Files.deleteIfExists` không xóa một directory còn chứa entry. Xóa file con trước, rồi thư mục con, cuối cùng mới xóa root. Đây cũng là quy tắc quan trọng nếu đang viết công cụ cleanup — đừng theo symlink ngoài ý muốn khi xóa.
+**Why clean up bottom-up?** `Files.deleteIfExists` does not delete a directory that still contains entries. Delete child files first, then subdirectories, and finally `root`. This is also an essential rule if writing cleanup tools—never accidentally follow symlinks when deleting.
 
-## 5. Ví dụ 2 — Tạo vòng lặp symlink thật và phát hiện bằng visitor
+## 5. Example 2 — Creating a Real Symlink Cycle and Detecting It with a Visitor
 
-Dựng:
+Construct:
 
 ~~~text
 root/
@@ -227,12 +227,12 @@ root/
     └── back -> root/
 ~~~
 
-Ví dụ sau có hai lượt:
+The example below performs two passes:
 
-- **Không FOLLOW_LINKS:** đếm symlink như một entry, không đi sâu vào target.
-- **Có FOLLOW_LINKS:** bộ duyệt thấy target là tổ tiên, gọi `visitFileFailed` với `FileSystemLoopException` và tiếp tục vì visitor trả `CONTINUE`.
+- **Without `FOLLOW_LINKS`:** counts the symlink as an entry without entering its target.
+- **With `FOLLOW_LINKS`:** the walker detects the target is an ancestor, calls `visitFileFailed` with `FileSystemLoopException`, and proceeds because the visitor returns `CONTINUE`.
 
-Tạo file `FollowLinksCycleDemo.java`:
+Create the file `FollowLinksCycleDemo.java`:
 
 ~~~java
 import java.io.IOException;
@@ -316,7 +316,7 @@ javac -encoding UTF-8 --release 17 FollowLinksCycleDemo.java
 java FollowLinksCycleDemo
 ~~~
 
-Stdout đã kiểm chứng **trên Linux cho phép tạo symlink**:
+Stdout verified **on Linux permitting symlink creation**:
 
 ~~~text
 nofollowSawLink=true
@@ -325,54 +325,54 @@ loopEvents=1
 sameTarget=true
 ~~~
 
-Nếu môi trường **không cho tạo symbolic link**, ví dụ in:
+If the environment **forbids creating symbolic links**, the example prints:
 
 ~~~text
 symlinkTest=SKIPPED
 ~~~
 
-rồi dọn thư mục. **SKIPPED không phải PASS** cho việc phát hiện vòng lặp. Trong CI, hãy phân loại test bị thiếu quyền/hỗ trợ hoặc đảm bảo runner có khả năng tạo symlink trước khi yêu cầu test pass.
+and cleans up the directories. **`SKIPPED` is not `PASS`** for cycle detection. In CI, classify tests lacking privileges/support separately or ensure the runner can create symlinks before expecting the test to pass.
 
-Giải thích:
+Explanation:
 
-1. `Files.createTempDirectory` tạo root duy nhất; `Files.createDirectory` tạo child bên trong.
-2. `Files.createSymbolicLink(back, root)` tạo entry `child/back` trỏ về root. API tạo link là **optional operation** và quyền tạo link phụ thuộc filesystem/OS.
-3. Lượt không follow coi `back` là symbolic-link entry và `visitFile` nhận thuộc tính có `isSymbolicLink()==true`.
-4. Lượt follow vào hai directory `root` và `child`. Khi sắp đi vào `back` dẫn tới root đang là tổ tiên, visitor nhận một `FileSystemLoopException`, tăng `loops`.
-5. Vì nhánh lỗi cycle trả `CONTINUE`, bộ duyệt **không đi vào vòng lặp**, nhưng có thể tiếp tục những entry khác.
-6. `Files.isSameFile(back, root)` trả `true` khi cùng trỏ tới một thư mục thực, dù đường dẫn khác nhau.
-7. Với lỗi I/O khác cycle, visitor **ném lại lỗi** thay vì bỏ qua và khiến kết quả có thể thiếu dữ liệu.
-8. `Files.deleteIfExists(back)` xóa **entry liên kết**, không có ý định duyệt theo link để xóa nội dung root; cleanup diễn ra từ dưới lên.
+1. `Files.createTempDirectory` creates a unique `root`; `Files.createDirectory` creates `child` inside it.
+2. `Files.createSymbolicLink(back, root)` creates entry `child/back` pointing back to `root`. Creating links is an **optional operation**, and privileges depend on filesystem/OS.
+3. The no-follow pass treats `back` as a symbolic-link entry, and `visitFile` receives attributes with `isSymbolicLink() == true`.
+4. The follow pass enters two directories: `root` and `child`. When about to enter `back` leading to `root` (an ancestor), the visitor receives one `FileSystemLoopException` and increments `loops`.
+5. Because the cycle branch returns `CONTINUE`, the walker **does not enter the cycle** yet can continue to other entries.
+6. `Files.isSameFile(back, root)` returns `true` when both point to the same real directory despite differing paths.
+7. For I/O errors other than cycles, the visitor **rethrows the error** instead of ignoring it and risking missing data.
+8. `Files.deleteIfExists(back)` deletes **the link entry**, never descending through the link to delete `root`'s contents; cleanup runs bottom-up.
 
-**Lưu ý khi làm sản phẩm:** Khối `catch(IOException | UnsupportedOperationException | SecurityException)` trong ví dụ dùng để cho phép chạy ở OS thiếu hỗ trợ/đặc quyền và báo `SKIPPED`. Trong CI nghiêm ngặt, nên phân loại lý do thật, không gộp mọi lỗi I/O thành “thiếu quyền”; lỗi như ổ đĩa hỏng hoặc thiếu dung lượng cần được báo riêng.
+**Production note:** Catching `IOException | UnsupportedOperationException | SecurityException` in the demo allows running on OSes without support/privileges and reporting `SKIPPED`. In strict CI, distinguish actual failure causes instead of lumping every `IOException` into "missing privileges"; hardware disk failures or out-of-space errors should be reported separately.
 
-## 6. `FileSystemLoopException` được truyền ở đâu?
+## 6. Where Is `FileSystemLoopException` Delivered?
 
-Một nhầm lẫn thường gặp là chờ xử lý vòng lặp trong `preVisitDirectory` hoặc bắt ở lời gọi `walkFileTree` ngoài cùng. **Khi dùng visitor**, API quy định lúc phát hiện cycle sẽ gọi:
+A common mistake is expecting to handle cycles in `preVisitDirectory` or catching at the outer `walkFileTree` call. **When using a visitor**, the API specifies that upon detecting a cycle it invokes:
 
 ~~~java
 @Override
 public FileVisitResult visitFileFailed(
         Path file, IOException exc) throws IOException {
     if (exc instanceof FileSystemLoopException) {
-        // Ghi nhận link quay về tổ tiên.
+        // Record link pointing back to an ancestor.
         return FileVisitResult.CONTINUE;
     }
     throw exc;
 }
 ~~~
 
-Đây là **đoạn trong class kế thừa `SimpleFileVisitor<Path>`**, không phải class chạy độc lập.
+This is a **snippet inside a class extending `SimpleFileVisitor<Path>`**, not a standalone runnable class.
 
-Vì sao không đặt vòng lặp trong `preVisitDirectory`?
+Why isn't the cycle handled in `preVisitDirectory`?
 
-- `preVisitDirectory` chỉ được gọi khi bộ duyệt đã xác định có thể đi vào directory theo quy tắc traversal.
-- Một entry phát hiện cycle được coi là lỗi trước khi đi sâu và chuyển vào `visitFileFailed`.
-- Không cần tự gọi `Files.isSameFile` cho mọi tổ tiên chỉ để thay lại cơ chế mà `walkFileTree(FOLLOW_LINKS)` đã có.
+- `preVisitDirectory` is called only after the walker has determined the directory can be entered per traversal rules.
+- An entry triggering a cycle is treated as an error before descending and routed to `visitFileFailed`.
+- There is no need to call `Files.isSameFile` manually against every ancestor just to reimplement the mechanism `walkFileTree(FOLLOW_LINKS)` already provides.
 
-Với một ứng dụng cần **dừng toàn bộ tiến trình** khi phát hiện cycle, có thể ném lại exception hoặc trả `TERMINATE` theo thiết kế. Nếu chỉ muốn thống kê và bỏ qua link lỗi để xử lý entry khác, `CONTINUE` là lựa chọn thích hợp.
+For an application needing to **halt the entire process** upon cycle detection, rethrow the exception or return `TERMINATE` per design. If you only want to count and skip the cyclic link to process remaining entries, `CONTINUE` fits.
 
-**Tuyệt đối tránh:**
+**Strictly avoid:**
 
 ~~~java
 @Override
@@ -382,20 +382,20 @@ public FileVisitResult visitFileFailed(
 }
 ~~~
 
-Đây là đoạn minh họa **không phù hợp cho nhiều bài toán sản phẩm**: nó bỏ qua **mọi lỗi** kể cả permission denied, I/O failure hoặc không thể đọc directory. Một kết quả “quét xong” có thể thực chất đã bỏ sót nhiều tệp. Hãy quyết định lỗi nào được phép tiếp tục và phải báo cáo rõ tình trạng thiếu dữ liệu.
+This snippet is **unsuitable for many production tasks**: it ignores **all errors**, including permission denied, I/O failures, or unreadable directories. A "scan complete" result could actually have skipped many files. Decide explicitly which errors may proceed and report any missing coverage clearly.
 
-Nguồn: [Java SE 26 — FileSystemLoopException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystemLoopException.html) và [Java SE 26 — SimpleFileVisitor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/SimpleFileVisitor.html).
+Source: [Java SE 26 — FileSystemLoopException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystemLoopException.html) and [Java SE 26 — SimpleFileVisitor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/SimpleFileVisitor.html).
 
-## 7. Ví dụ 3 — Kiểm thử chính sách visitor không cần quyền tạo symlink
+## 7. Example 3 — Testing Visitor Error Policy Without Symlink Privileges
 
-Trong môi trường không cho tạo symlink, vẫn có thể **kiểm thử riêng nhánh xử lý lỗi**, nhưng đó không thay thế thử nghiệm end-to-end phát hiện cycle trên filesystem thật.
+In environments disallowing symlink creation, you can still **unit-test the error-handling branch separately**, though that does not replace end-to-end cycle-detection tests on a real filesystem.
 
-Chương trình bên dưới **tự đưa một exception giả lập vào callback** để xác nhận:
+The program below **feeds a simulated exception directly into the callback** to confirm:
 
-- Với `FileSystemLoopException`, policy ghi nhận và trả `CONTINUE`.
-- Với `AccessDeniedException`, policy **ném lại** thay vì nuốt lỗi.
+- On `FileSystemLoopException`, the policy records it and returns `CONTINUE`.
+- On `AccessDeniedException`, the policy **rethrows** rather than swallowing the error.
 
-Tạo file `VisitorErrorPolicyDemo.java`:
+Create the file `VisitorErrorPolicyDemo.java`:
 
 ~~~java
 import java.io.IOException;
@@ -445,7 +445,7 @@ javac -encoding UTF-8 --release 17 VisitorErrorPolicyDemo.java
 java VisitorErrorPolicyDemo
 ~~~
 
-Stdout trên JDK kiểm thử:
+Stdout on tested JDK:
 
 ~~~text
 simulatedLoopAction=CONTINUE
@@ -453,11 +453,11 @@ simulatedLoopEvents=1
 otherErrorPropagated=true
 ~~~
 
-**Giới hạn quan trọng:** `new FileSystemLoopException("back")` trong ví dụ **chỉ mô phỏng lỗi được truyền vào visitor**. Nó không tạo chu trình trong hệ thống tệp và không chứng minh walker thực sự phát hiện cycle. Muốn kiểm thử cả cơ chế của Java NIO với filesystem, chạy ví dụ `FollowLinksCycleDemo` trên nơi cho phép tạo symlink.
+**Important limitation:** `new FileSystemLoopException("back")` in the example **merely simulates an error delivered to the visitor**. It creates no cycle on the filesystem and does not prove the walker actually detects cycles. To test Java NIO's mechanism with the real filesystem, run `FollowLinksCycleDemo` where symlink creation is permitted.
 
-## 8. `Files.walk` và lỗi được bọc trong `UncheckedIOException`
+## 8. `Files.walk` and Errors Wrapped in `UncheckedIOException`
 
-Từ Java 8, có thể duyệt bằng Stream API:
+Since Java 8, you can traverse via the Stream API:
 
 ~~~java
 try (Stream<Path> paths =
@@ -466,13 +466,13 @@ try (Stream<Path> paths =
 }
 ~~~
 
-Đây là đoạn trong phương thức có `root` và `process(Path)` đã định nghĩa, cùng import `Files`, `Path`, `FileVisitOption` và `Stream`.
+This is a snippet inside a method with `root` and `process(Path)` defined, plus imports for `Files`, `Path`, `FileVisitOption`, and `Stream`.
 
-`Files.walk` có thể đưa ra một Stream lazy; một số lỗi I/O, gồm lỗi cycle khi follow symlink, xuất hiện **trong lúc tiêu thụ Stream**, không nhất thiết ngay tại lời gọi tạo Stream. Đối với lỗi I/O phát sinh trong khi đi tiếp, API đưa ra `UncheckedIOException` chứa nguyên nhân `IOException`.
+`Files.walk` returns a lazy `Stream`; some I/O errors, including cycle errors when following symlinks, surface **while consuming the `Stream`**, not necessarily at the `Stream`-creation call. For I/O errors arising while advancing, the API throws `UncheckedIOException` wrapping the `IOException` cause.
 
-### 8.1. Ví dụ 4 — Stream gặp vòng lặp
+### 8.1. Example 4 — Stream Encountering a Cycle
 
-Tạo `WalkStreamCycleDemo.java`:
+Create `WalkStreamCycleDemo.java`:
 
 ~~~java
 import java.io.IOException;
@@ -521,48 +521,48 @@ javac -encoding UTF-8 --release 17 WalkStreamCycleDemo.java
 java WalkStreamCycleDemo
 ~~~
 
-Stdout trên Linux có hỗ trợ symlink:
+Stdout on Linux supporting symlinks:
 
 ~~~text
 streamLoopDetected=true
 ~~~
 
-Nếu không thể tạo symlink:
+If symlinks cannot be created:
 
 ~~~text
 symlinkTest=SKIPPED
 ~~~
 
-**So sánh hai kiểu API:**
+**Comparing the two API styles:**
 
-| API | Cách nhận lỗi cycle | Quản lý tài nguyên |
+| API | How Cycle Errors Arrive | Resource Management |
 | --- | --- | --- |
-| `Files.walkFileTree(... FOLLOW_LINKS ..., visitor)` | `visitFileFailed(path, FileSystemLoopException)` | Walker đóng các directory mà nó mở |
-| `Files.walk(root, FOLLOW_LINKS)` | Có thể thấy `UncheckedIOException` khi duyệt Stream; `getCause()` là `FileSystemLoopException` | Đóng Stream trong try-with-resources |
-| `Files.find(root, depth, matcher, FOLLOW_LINKS)` | Cơ chế lỗi Stream tương tự khi duyệt | Đóng Stream trong try-with-resources |
+| `Files.walkFileTree(... FOLLOW_LINKS ..., visitor)` | `visitFileFailed(path, FileSystemLoopException)` | Walker closes directories it opens |
+| `Files.walk(root, FOLLOW_LINKS)` | May throw `UncheckedIOException` during stream iteration; `getCause()` is `FileSystemLoopException` | Close `Stream` in try-with-resources |
+| `Files.find(root, depth, matcher, FOLLOW_LINKS)` | Similar `Stream` error mechanism during iteration | Close `Stream` in try-with-resources |
 
-Khi cần kiểm soát tiếp tục sau một lỗi cụ thể theo từng đường dẫn, **visitor** thường rõ hơn. Với pipeline dữ liệu mà lỗi phải khiến tác vụ thất bại, `Files.walk` thuận tiện nhưng phải chuẩn bị xử lý lỗi phát sinh lúc tiêu thụ Stream.
+When you need fine-grained control to continue past specific path errors, **a visitor** is usually clearer. For data pipelines where errors should fail the job, `Files.walk` is convenient, though you must handle errors occurring while consuming the `Stream`.
 
-**Đừng viết:**
+**Do not write:**
 
 ~~~java
 Stream<Path> stream =
         Files.walk(root, FileVisitOption.FOLLOW_LINKS);
-// Không close, cũng không xử lý lỗi có thể xảy ra khi iterate.
+// Neither closed nor handling errors that can occur during iteration.
 ~~~
 
-Đây là đoạn minh họa **thiếu quản lý tài nguyên**. Stream chứa resource filesystem, phải close. Tránh chỉ bắt `IOException` bao quanh lúc tạo Stream rồi bỏ qua `UncheckedIOException` trong terminal operation.
+This snippet demonstrates **missing resource management**. The `Stream` holds filesystem resources and must be closed. Avoid catching `IOException` only around `Stream` creation while ignoring `UncheckedIOException` in terminal operations.
 
-## 9. Hiểu đúng `maxDepth` và thời điểm vòng lặp được báo
+## 9. Understanding `maxDepth` and When Cycles Are Reported
 
-`walkFileTree(start, options, maxDepth, visitor)` giới hạn số cấp thư mục được đi vào:
+`walkFileTree(start, options, maxDepth, visitor)` limits the number of directory levels descended:
 
-- Gốc `start` ở độ sâu **0**.
-- Entry trực tiếp dưới root ở độ sâu **1**.
-- Entry nằm trong một thư mục con ở độ sâu **2**, v.v.
-- Khi ở đúng `maxDepth`, một directory có thể được chuyển cho `visitFile` thay vì được mở và đi sâu. Vì không đi vào, nó có thể **chưa làm phát sinh cycle**.
+- Root `start` is at depth **0**.
+- Direct entries under `root` are at depth **1**.
+- Entries inside a subdirectory are at depth **2**, and so on.
+- Right at `maxDepth`, a directory may be passed to `visitFile` instead of being opened and descended into. Because it is not entered, it may **not yet trigger cycle detection**.
 
-Với:
+Given:
 
 ~~~text
 root/          depth 0
@@ -570,11 +570,11 @@ root/          depth 0
     └── back   depth 2 (symlink -> root)
 ~~~
 
-một giới hạn dừng ở entry `back` chưa chắc đã kích hoạt cơ chế phát hiện loop. Chỉ khi bộ duyệt thật sự định **đi vào** target ở độ sâu cho phép thì cycle mới trở thành vấn đề cần báo.
+a depth limit stopping at `back` does not necessarily trigger loop detection. Only when the walker actually attempts to **enter** the target at a permitted depth does the cycle become an error to report.
 
-### 9.1. Ví dụ 5 — `maxDepth=1/2/3` trên cùng cycle
+### 9.1. Example 5 — `maxDepth=1/2/3` on the Same Cycle
 
-Tạo `MaxDepthCycleDemo.java`:
+Create `MaxDepthCycleDemo.java`:
 
 ~~~java
 import java.io.IOException;
@@ -636,7 +636,7 @@ javac -encoding UTF-8 --release 17 MaxDepthCycleDemo.java
 java MaxDepthCycleDemo
 ~~~
 
-Stdout đã kiểm chứng với filesystem Linux trong bài:
+Stdout verified on the Linux filesystem in this lesson:
 
 ~~~text
 depth1Loops=0
@@ -644,22 +644,22 @@ depth2Loops=0
 depth3Loops=1
 ~~~
 
-Khi không tạo được symlink: `symlinkTest=SKIPPED`.
+When symlinks cannot be created: `symlinkTest=SKIPPED`.
 
-Giải thích:
+Explanation:
 
-1. Ở depth 1, bộ duyệt mới tới `nested` như boundary, chưa tiến vào `back`.
-2. Ở depth 2, `back` ở boundary, có thể được trao cho `visitFile` chứ không đi vào target; vòng lặp chưa được báo.
-3. Ở depth 3, bộ duyệt có thể tiến tới target của `back`, phát hiện nó trùng thư mục tổ tiên `root` và báo một loop.
-4. Kết quả minh họa các ranh giới trên filesystem được kiểm thử, không phải quy tắc “mọi cycle luôn xuất hiện tại depth 3”. Với cấu trúc thư mục sâu hơn, vị trí phát hiện có thể khác.
+1. At depth 1, the walker reaches `nested` only as a boundary and has not reached `back` yet.
+2. At depth 2, `back` sits at the boundary and can be passed to `visitFile` without entering its target; the cycle is not reported yet.
+3. At depth 3, the walker can step toward `back`'s target, detects it matches ancestor `root`, and reports one loop.
+4. The output illustrates the boundaries on the tested filesystem, not a rule that "every cycle always appears at depth 3". With deeper directory structures, the detection depth differs.
 
-**Tác dụng của maxDepth:** Hữu ích để tránh quét quá sâu hoặc vượt ngân sách, **nhưng không tự giải quyết** giới hạn security domain. Một symlink ở mức nông có thể trỏ tới nơi hoàn toàn khác mà không tạo vòng lặp.
+**Role of `maxDepth`:** Useful to avoid scanning too deeply or exceeding budgets, **yet does not enforce** security domain boundaries. A shallow symlink can point somewhere completely outside without creating a cycle.
 
-Nguồn: [Files.walkFileTree — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html) — mô tả `maxDepth` và cơ chế callback ở độ sâu giới hạn.
+Source: [Files.walkFileTree — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html) — describes `maxDepth` and boundary callback behavior.
 
-## 10. Thư mục từng thăm không nhất thiết là vòng lặp
+## 10. A Previously Visited Directory Is Not Necessarily a Cycle
 
-Cấu trúc:
+Structure:
 
 ~~~text
 root/
@@ -668,18 +668,18 @@ root/
 └── b -> shared/
 ~~~
 
-Khi bật `FOLLOW_LINKS`, bộ duyệt có thể tới **cùng thư mục `shared` ba lần**: qua đường dẫn thật và qua hai alias. Nếu `shared` không phải **tổ tiên của a/b** trên stack hiện tại, Java không coi đó là loop.
+When `FOLLOW_LINKS` is enabled, the walker can reach **the same `shared` directory three times**: via the real path and via both aliases. Because `shared` is not **an ancestor of `a` or `b`** on the current stack, Java does not consider it a cycle.
 
-Đây là điểm quan trọng khi xây công cụ index/search:
+This is a key point when building indexing/search tools:
 
-- **Cycle detection** phải ngăn lặp vô hạn do gặp lại **tổ tiên**.
-- **Deduplication** là việc khác: tránh xử lý **cùng một thư mục/file** nhiều lần khi có các đường dẫn khác nhau.
-- Không nên áp dụng một global `visited` set rồi gọi mọi lần tái xuất hiện là “cycle”. Điều đó có thể chặn những nhánh hợp lệ, dù đôi khi là chính sách dedup mà ứng dụng muốn.
-- Nếu cần dedup toàn cục, phải định nghĩa identity/ownership/path semantics, file keys/provider, permission và những thay đổi đồng thời.
+- **Cycle detection** must prevent infinite recursion caused by revisiting an **ancestor**.
+- **Deduplication** is a separate task: avoiding processing **the same directory/file** multiple times across different paths.
+- Do not maintain a global `visited` set and label every revisit a "cycle". That can block legitimate branches, even when deduplication is the behavior an application wants.
+- If global deduplication is required, define identity, ownership, path semantics, file keys/provider behavior, permissions, and concurrent changes.
 
-### 10.1. Ví dụ 6 — Hai alias không tạo cycle
+### 10.1. Example 6 — Two Aliases Do Not Form a Cycle
 
-Tạo `RepeatedAliasDemo.java`:
+Create `RepeatedAliasDemo.java`:
 
 ~~~java
 import java.io.IOException;
@@ -755,50 +755,50 @@ javac -encoding UTF-8 --release 17 RepeatedAliasDemo.java
 java RepeatedAliasDemo
 ~~~
 
-Stdout trên filesystem Linux được kiểm thử:
+Stdout on the tested Linux filesystem:
 
 ~~~text
 visitsToSameDirectory=3
 loopEvents=0
 ~~~
 
-Nếu không tạo được symlink: `symlinkTest=SKIPPED`.
+If symlinks cannot be created: `symlinkTest=SKIPPED`.
 
-Lý do:
+Reasons:
 
-1. `Files.isSameFile(dir, target)` trả true khi dir thực sự là thư mục `shared`, dù đến qua alias.
-2. Có ba đường dẫn đến cùng một directory: `shared`, `a` và `b`. Mỗi nhánh kết thúc bình thường.
-3. Không có alias nào trỏ ngược về một ancestor trên **chính nhánh ấy**, nên `loops=0`.
-4. Tránh nhầm “visited 3 times” với “bị loop”. Nếu nghiệp vụ không muốn quét trùng, thêm **chính sách dedup riêng**; cycle detection built-in không hứa chỉ duyệt mỗi identity đúng một lần.
+1. `Files.isSameFile(dir, target)` returns `true` when `dir` actually resolves to `shared`, even via an alias.
+2. There are three paths leading to the same directory: `shared`, `a`, and `b`. Each branch completes normally.
+3. Neither alias points back to an ancestor on **its own branch**, so `loops=0`.
+4. Avoid confusing "visited 3 times" with "a cycle occurred". If business rules forbid duplicate scans, add a **dedicated deduplication policy**; built-in cycle detection does not promise visiting each identity only once.
 
-## 11. So sánh identity: `Path.equals`, `normalize`, `toRealPath` và `isSameFile`
+## 11. Comparing Identity: `Path.equals`, `normalize`, `toRealPath`, and `isSameFile`
 
-Bạn có thể gặp các đường dẫn:
+You may encounter paths like:
 
 ~~~text
 root/note.txt
 root/sub/../note.txt
 ~~~
 
-Cả hai có thể dẫn tới **cùng file** khi `sub` tồn tại. Nhưng đối tượng `Path` có các thành phần khác nhau; `equals` trên Path không tự truy cập filesystem để suy ra file identity.
+Both can lead to **the same file** when `sub` exists. However, the `Path` objects have different components; `Path.equals` does not access the filesystem to infer file identity.
 
-### 11.1. Bảng so sánh
+### 11.1. Comparison Table
 
-| API | Bản chất | Dùng khi nào |
+| API | Nature | When to Use |
 | --- | --- | --- |
-| `Path.equals(other)` | So sánh path theo biểu diễn và provider | Kiểm tra hai Path trực tiếp có bằng nhau theo API |
-| `path.normalize()` | Loại các thành phần `.`/`..` mang tính từ vựng; không nhất thiết truy cập filesystem | Rút gọn biểu diễn, **không** bảo đảm an toàn symlink hoặc identity |
-| `path.toRealPath()` | Giải quyết đường dẫn thực trên filesystem theo options; mặc định theo symlink | Khi cần canonical path tại một thời điểm, có thể ném IOException |
-| `Files.isSameFile(a,b)` | Kiểm tra hai Path có định vị **cùng một file/directory** hay không | Kiểm tra identity theo filesystem, có thể ném IOException |
-| `BasicFileAttributes.fileKey()` | Opaque key định danh file nếu provider cung cấp; **có thể null** | Dùng làm thành phần thuật toán trong phạm vi điều kiện provider cho phép |
+| `Path.equals(other)` | Compares paths by representation and provider | Check if two `Path`s are directly equal per API |
+| `path.normalize()` | Eliminates `.`/`..` components lexically; does not necessarily touch filesystem | Simplify display/representation; **does not** guarantee symlink safety or identity |
+| `path.toRealPath()` | Resolves real filesystem path per options; follows symlinks by default | When a canonical path at a moment in time is needed; may throw `IOException` |
+| `Files.isSameFile(a,b)` | Checks whether two `Path`s locate **the same file/directory** | Check filesystem identity; may throw `IOException` |
+| `BasicFileAttributes.fileKey()` | Opaque key identifying the file if provided; **may be null** | Use as an algorithm component within provider capabilities |
 
-Không dùng `path.toAbsolutePath().toString()` hoặc `normalize()` làm cơ chế cycle detection chính thức. Một symbolic link có thể tạo ra hai path trông khác nhau nhưng dẫn về cùng đối tượng; ngược lại các biểu diễn `..` có thể chịu tác động của symlink khi thực sự giải quyết tên.
+Do not use `path.toAbsolutePath().toString()` or `normalize()` as a formal cycle-detection mechanism. A symbolic link can produce two very different-looking paths pointing to the same entity; conversely, `..` components can be affected by symlinks when actually resolved.
 
-### 11.2. Ví dụ 7 — Hai Path khác biểu diễn nhưng cùng file
+### 11.2. Example 7 — Two Different Path Representations for the Same File
 
-Không cần quyền tạo symlink; test hoạt động với các thành phần `..` hợp lệ:
+Requires no symlink privileges; the test works with valid `..` components:
 
-Tạo `IdentityVsPathDemo.java`:
+Create `IdentityVsPathDemo.java`:
 
 ~~~java
 import java.nio.file.*;
@@ -835,7 +835,7 @@ javac -encoding UTF-8 --release 17 IdentityVsPathDemo.java
 java IdentityVsPathDemo
 ~~~
 
-Stdout trên filesystem kiểm thử:
+Stdout on the tested filesystem:
 
 ~~~text
 lexicallyEqual=false
@@ -844,15 +844,15 @@ sameFile=true
 realPathsEqual=true
 ~~~
 
-Kết quả cho thấy: **khác biểu diễn path không đồng nghĩa khác identity**. Tuy nhiên, không nên suy ra `normalize()` luôn xác định identity trong trường hợp symlink; `normalize` chỉ xử lý thành phần đường dẫn trên bình diện từ vựng.
+The result confirms: **differing path representations do not mean different identities**. Still, do not infer that `normalize()` always determines identity in the presence of symlinks; `normalize` operates on path components lexically only.
 
-**Cảnh báo file key:** Đừng lưu `fileKey()` vào cơ sở dữ liệu và giả định nó là UUID toàn cầu, tồn tại vĩnh viễn hoặc luôn có giá trị. Javadoc mô tả nó là đối tượng **opaque** và có thể `null`; tính ổn định/giới hạn phụ thuộc filesystem. Để kiểm tra cycle khi dùng `walkFileTree(FOLLOW_LINKS)`, ưu tiên cơ chế built-in đã thực hiện xử lý key và fallback `isSameFile` cho bạn.
+**File key warning:** Do not store `fileKey()` in a database assuming it is a globally unique, permanent UUID or always non-null. Javadoc describes it as an **opaque** object that may be `null`; stability and limits depend on the filesystem. For cycle checks when using `walkFileTree(FOLLOW_LINKS)`, prefer the built-in mechanism that handles keys and `isSameFile` fallbacks for you.
 
-Nguồn: [BasicFileAttributes.fileKey — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html#fileKey()), [Files.isSameFile](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#isSameFile(java.nio.file.Path,java.nio.file.Path)) và [Path.normalize/toRealPath](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Path.html).
+Source: [BasicFileAttributes.fileKey — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html#fileKey()), [Files.isSameFile](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#isSameFile(java.nio.file.Path,java.nio.file.Path)), and [Path.normalize/toRealPath](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Path.html).
 
-## 12. Phân biệt vòng lặp với liên kết trỏ ra ngoài thư mục gốc
+## 12. Distinguishing Cycles from Links Pointing Outside the Root Directory
 
-Một link có thể làm chương trình quét **ngoài phạm vi mong muốn** nhưng không tạo loop:
+A link can cause a program to scan **outside the intended scope** without forming a cycle:
 
 ~~~text
 root/
@@ -862,13 +862,13 @@ outside/
 └── marker.txt
 ~~~
 
-Nếu bật `FOLLOW_LINKS`, `walkFileTree(root,...)` có thể đi đến `/outside/marker.txt` thông qua đường dẫn link `root/external/marker.txt`. Vì `outside` không phải ancestor của `root/external`, bộ duyệt **không báo `FileSystemLoopException`**.
+If `FOLLOW_LINKS` is enabled, `walkFileTree(root, ...)` can reach `/outside/marker.txt` via `root/external/marker.txt`. Because `outside` is not an ancestor of `root/external`, the walker **does not throw `FileSystemLoopException`**.
 
-Điều này ảnh hưởng trực tiếp đến ứng dụng backup, antivirus, import dữ liệu hoặc tìm kiếm trên thư mục do người dùng cung cấp. **Cycle detection không phải sandbox đường dẫn**.
+This directly affects backup, antivirus, data-import, and search applications operating on user-supplied directories. **Cycle detection is not a path sandbox.**
 
-### 12.1. Ví dụ 8 — Link ra ngoài root nhưng không có vòng lặp
+### 12.1. Example 8 — Link Outside Root Without a Cycle
 
-Tạo file `OutsideRootDemo.java`:
+Create the file `OutsideRootDemo.java`:
 
 ~~~java
 import java.io.IOException;
@@ -943,30 +943,30 @@ javac -encoding UTF-8 --release 17 OutsideRootDemo.java
 java OutsideRootDemo
 ~~~
 
-Stdout trên Linux có quyền tạo link:
+Stdout on Linux with link-creation privileges:
 
 ~~~text
 visitedOutsideRoot=true
 cycleEvents=0
 ~~~
 
-Khi không thể tạo symlink: `symlinkTest=SKIPPED`.
+When symlinks cannot be created: `symlinkTest=SKIPPED`.
 
-**Điều rút ra:**
+**Takeaways:**
 
-- Dù root ban đầu chỉ là một thư mục tạm, follow link vẫn có thể truy cập entry nằm bên ngoài khu vực root thực.
-- Không có `FileSystemLoopException` vì symlink không dẫn tới tổ tiên.
-- Nếu ứng dụng chỉ được phép xử lý các file **thực sự nằm trong root**, chính sách an toàn thường đơn giản hơn khi **không bật FOLLOW_LINKS**.
-- Nếu bắt buộc follow link, phải có **quy tắc bảo vệ root** thích hợp, kiểm tra target/canonical paths, quyền và race theo threat model. Chỉ dùng `String.startsWith(root.toString())` để kiểm tra path là nguy hiểm: chuỗi prefix và identity filesystem không tương đương.
-- Kiểm tra `toRealPath()` tại một thời điểm cũng **không tự loại bỏ race** khi một process không tin cậy có thể đổi symlink giữa lúc kiểm tra và mở file. Với ứng dụng bảo mật cao, cần các primitive/permission và cơ chế mở file an toàn ở mức filesystem.
+- Even though `root` started as a temporary directory, following links still reached an entry outside the real root region.
+- No `FileSystemLoopException` occurred because the symlink does not lead to an ancestor.
+- If the application may only process files **genuinely inside `root`**, a safe policy is usually much simpler when **`FOLLOW_LINKS` is not enabled**.
+- If following links is mandatory, enforce appropriate **root-containment rules**, checking target/canonical paths, permissions, and races per your threat model. Checking `String.startsWith(root.toString())` alone is dangerous: string prefixes and filesystem identities are not equivalent.
+- Checking `toRealPath()` at a single instant **does not eliminate races** if an untrusted process can swap a symlink between the check and opening the file. High-security apps need filesystem-level primitives, permissions, and safe file-opening mechanisms.
 
-Đây là phần về **tránh traversal ngoài root**, không phải bài toán phát hiện cycle thuần túy, nhưng phải phân biệt để dùng `FOLLOW_LINKS` đúng trong sản phẩm.
+This concerns **preventing traversal outside root**, not pure cycle detection, yet must be distinguished to use `FOLLOW_LINKS` safely in production.
 
-## 13. Cách triển khai chính sách an toàn cho công cụ duyệt cây
+## 13. Implementing Safe Policies for Tree-Walking Tools
 
-### 13.1. Chính sách A: không follow links — đơn giản nhất
+### 13.1. Policy A: Do Not Follow Links — Simplest
 
-Nếu mục tiêu là “quét các file nằm thực sự dưới root, không đi theo symlink”:
+If the goal is "scan files actually located under `root`, without following symlinks":
 
 ~~~java
 Files.walkFileTree(root, new SimpleFileVisitor<>() {
@@ -974,23 +974,23 @@ Files.walkFileTree(root, new SimpleFileVisitor<>() {
     public FileVisitResult visitFile(
             Path file, BasicFileAttributes attrs) {
         if (attrs.isSymbolicLink()) {
-            // Ghi nhận entry link nhưng không mở target.
+            // Record link entry without opening its target.
             return FileVisitResult.CONTINUE;
         }
 
         if (attrs.isRegularFile()) {
-            // Xử lý file thông thường theo chính sách ứng dụng.
+            // Process regular file per application policy.
         }
         return FileVisitResult.CONTINUE;
     }
 });
 ~~~
 
-Đây là đoạn minh họa trong phương thức với `root` và import NIO/attributes. `walkFileTree` mặc định không follow links nên không cần thêm một lệnh đặc biệt để cắt symlink ở mức traversal.
+This is an illustrative snippet inside a method with `root` and NIO/attributes imports. `walkFileTree` does not follow links by default, so no extra directive is needed to cut off symlinks at the traversal level.
 
-### 13.2. Chính sách B: follow nhưng xử lý cycle riêng
+### 13.2. Policy B: Follow Links While Handling Cycles Explicitly
 
-Nếu ứng dụng cần đi vào target symlink, ví dụ công cụ tìm kiếm **có chủ đích** duyệt các thư mục liên kết:
+If the application needs to enter symlink targets—for example, a search tool **intentionally** traversing linked directories:
 
 ~~~java
 Files.walkFileTree(
@@ -1003,7 +1003,7 @@ Files.walkFileTree(
                     Path file, IOException exc)
                     throws IOException {
                 if (exc instanceof FileSystemLoopException) {
-                    // Log/đếm cycle rồi bỏ qua entry gây vòng lặp.
+                    // Log/count cycle, then skip the cyclic entry.
                     return FileVisitResult.CONTINUE;
                 }
                 throw exc;
@@ -1011,23 +1011,23 @@ Files.walkFileTree(
         });
 ~~~
 
-Đây là đoạn trong một phương thức với `root` và `maxDepth` đã khai báo. **Không tự thay mọi lỗi thành CONTINUE**. Với một tác vụ không cho phép kết quả thiếu dữ liệu, có thể dừng/hủy toàn bộ khi phát hiện cycle thay vì bỏ qua.
+This is a snippet inside a method with `root` and `maxDepth` declared. **Do not turn every error into `CONTINUE`.** For tasks that cannot tolerate missing data, fail/abort on cycle detection instead of skipping.
 
-### 13.3. Chính sách C: nhiều liên kết hợp lệ nhưng không muốn quét trùng
+### 13.3. Policy C: Multiple Valid Links Without Duplicate Scanning
 
-Với backup/indexer, bạn có thể muốn duyệt mỗi directory **identity** một lần trên toàn công việc. Đây là **deduplication**, cần thiết kế riêng:
+For backups or indexers, you may want to visit each directory **identity** once across the whole job. This is **deduplication**, requiring dedicated design:
 
-- Xác định identity bằng cơ chế filesystem phù hợp, cân nhắc `fileKey` có thể `null` và fallback `isSameFile`.
-- Phải phân biệt **visited globally** với **ancestors in active traversal**.
-- Quyết định có giữ nhiều đường dẫn alias hay chỉ một canonical path trong output.
-- Nếu dùng map/set để lưu key, bảo đảm phạm vi và độ ổn định của key trong phiên duyệt; tránh giả định file key là bất biến vĩnh viễn.
-- Nếu filesystem thay đổi đồng thời, một list visited hoặc một lần `Files.isSameFile` không tự tạo snapshot nhất quán.
+- Determine identity with an appropriate filesystem mechanism, accounting for `fileKey` possibly being `null` and falling back to `isSameFile`.
+- Distinguish **visited globally** from **ancestors in active traversal**.
+- Decide whether to keep multiple alias paths or only one canonical path in the output.
+- If storing keys in a map/set, ensure key scope and stability across the scan session; avoid assuming file keys are permanently immutable.
+- If the filesystem changes concurrently, a `visited` set or a `Files.isSameFile` call does not create a consistent snapshot.
 
-Trong đa số ứng dụng, **dùng built-in cycle detection của Files.walkFileTree(FOLLOW_LINKS)** trước khi cân nhắc tự xây DFS trên filesystem. Tự triển khai phát hiện chu trình bằng so sánh chuỗi đường dẫn dễ sai với symlink và các filesystem provider.
+In most applications, **use `Files.walkFileTree(FOLLOW_LINKS)`'s built-in cycle detection** before considering rolling your own filesystem DFS. Manually implementing cycle detection via path-string comparisons breaks easily with symlinks and differing providers.
 
-## 14. Khi nào cần `Files.isSymbolicLink` và `NOFOLLOW_LINKS`?
+## 14. When Are `Files.isSymbolicLink` and `NOFOLLOW_LINKS` Needed?
 
-Một số API bổ trợ:
+Auxiliary APIs:
 
 ~~~java
 boolean isLink = Files.isSymbolicLink(path);
@@ -1038,218 +1038,218 @@ BasicFileAttributes attrs = Files.readAttributes(
         LinkOption.NOFOLLOW_LINKS);
 ~~~
 
-Đây là đoạn trong phương thức với `path` kiểu `Path` và các import phù hợp.
+This is a snippet inside a method with `path` of type `Path` and appropriate imports.
 
-- `Files.isSymbolicLink(path)` hỏi entry được biểu diễn bởi path có phải symlink không.
-- `Files.readAttributes(..., NOFOLLOW_LINKS)` đọc thông tin của **entry link**, thay vì mặc định theo link tới đích.
-- `attrs.isSymbolicLink()` và `attrs.isDirectory()` có nghĩa theo cách đọc attributes đã chọn.
-- `Files.isDirectory(path)` khi không có `NOFOLLOW_LINKS` thường có thể theo symlink tới directory target, trong khi `Files.isDirectory(path, NOFOLLOW_LINKS)` không coi chính link ấy là directory target.
-- Các phép kiểm tra thuộc tính có thể thất bại hoặc trả kết quả không xác định khi filesystem thay đổi; không coi chúng là thao tác bảo vệ atomic với lời gọi mở sau đó.
+- `Files.isSymbolicLink(path)` checks whether the entry represented by `path` is a symlink.
+- `Files.readAttributes(..., NOFOLLOW_LINKS)` reads metadata of **the link entry itself**, instead of following the link to its target by default.
+- `attrs.isSymbolicLink()` and `attrs.isDirectory()` reflect the chosen attribute-reading mode.
+- `Files.isDirectory(path)` without `NOFOLLOW_LINKS` can follow a symlink to a target directory, whereas `Files.isDirectory(path, NOFOLLOW_LINKS)` does not treat the link itself as a directory.
+- Attribute checks can fail or return changing results while the filesystem mutates; do not treat them as atomic guards paired with a subsequent open call.
 
-**Symlink hỏng:** Một link tồn tại nhưng đích không tồn tại (dangling/broken symlink). Với `FOLLOW_LINKS`, Javadoc cho phép bộ duyệt **thử đọc attributes của link** nếu đọc target thất bại; nếu đọc được attributes của link, `visitFile` có thể được gọi với attrs của link, thay vì luôn `visitFileFailed`. **Không mặc định mọi link hỏng đều tạo FileSystemLoopException**. Đó là trường hợp lỗi/entry khác với cycle về tổ tiên.
+**Broken symlinks:** A link exists, yet its target does not (dangling/broken symlink). With `FOLLOW_LINKS`, the Javadoc permits the walker to **attempt reading the link's own attributes** if reading the target fails; if the link's attributes are readable, `visitFile` can be called with the link's attributes rather than always invoking `visitFileFailed`. **Do not assume every broken link raises `FileSystemLoopException`.** That is a different entry/error case from an ancestor cycle.
 
-Nguồn: [Files.readAttributes — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html), [LinkOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/LinkOption.html).
+Source: [Files.readAttributes — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html), [LinkOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/LinkOption.html).
 
-## 15. Những lỗi liên quan cần xử lý ngoài vòng lặp
+## 15. Related Errors to Handle Beyond Cycles
 
-| Tình huống | Có phải cycle không? | Cách xử lý |
+| Situation | Is It a Cycle? | How to Handle |
 | --- | --- | --- |
-| Symlink trỏ về root/tổ tiên và follow được bật | **Có** | `visitFileFailed` nhận `FileSystemLoopException` |
-| Symlink trỏ tới một sibling directory | Không nhất thiết | Có thể duyệt trùng, cần dedup riêng nếu muốn |
-| Symlink trỏ ra ngoài root | Không nhất thiết | Chính sách phạm vi/permission/sandbox |
-| Symlink đứt đích | **Không tự động** | Có thể `visitFile` cho attrs link hoặc `visitFileFailed` nếu attributes không đọc được |
-| Không có quyền vào directory | Không | IOException/AccessDeniedException; không nuốt |
-| Filesystem bị thay đổi khi đang duyệt | Không tự động | Có thể lỗi hoặc dữ liệu không nhất quán, cần chính sách retry/abort |
-| Đặt maxDepth quá thấp | Không | Không kiểm tra những nhánh chưa đi vào; không suy ra cây không có cycle |
-| `Path.equals` false với hai alias | Không đủ kết luận | Cần identity-based test |
-| `fileKey()==null` | Không phải lỗi cycle | Java có thể fallback isSameFile trong thuật toán |
-| Hard link tới cùng file dữ liệu | Không phải symlink cycle thư mục theo mặc định | Xử lý duplicate file identity riêng |
-| Lỗi lúc tiêu thụ `Files.walk` Stream | Có thể do cycle hoặc I/O khác | Kiểm tra cause của `UncheckedIOException` |
-| Có hai alias cùng trỏ một target không phải tổ tiên | Không phải cycle | Có thể được duyệt nhiều lần |
+| Symlink points to `root`/ancestor and follow is enabled | **Yes** | `visitFileFailed` receives `FileSystemLoopException` |
+| Symlink points to a sibling directory | Not necessarily | May cause duplicate traversal; add deduplication if desired |
+| Symlink points outside `root` | Not necessarily | Scope/permission/sandbox policy |
+| Broken symlink (missing target) | **Not automatically** | May call `visitFile` with link attrs, or `visitFileFailed` if attrs unreadable |
+| Lacking permission to enter directory | No | `IOException`/`AccessDeniedException`; do not swallow |
+| Filesystem modified during traversal | Not automatically | May error or yield inconsistent data; needs retry/abort policy |
+| `maxDepth` set too low | No | Unentered branches are unchecked; do not infer the tree is cycle-free |
+| `Path.equals` is `false` for two aliases | Inconclusive | Needs identity-based check |
+| `fileKey() == null` | Not a cycle error | Java can fall back to `isSameFile` in its algorithm |
+| Hard link to the same data file | Not a directory symlink cycle by default | Handle duplicate file identity separately |
+| Error while consuming `Files.walk` `Stream` | Could be cycle or other I/O | Inspect cause of `UncheckedIOException` |
+| Two aliases pointing to one non-ancestor target | Not a cycle | Target may be traversed multiple times |
 
-**Tại sao phân loại quan trọng?** Một công cụ sao lưu không nên âm thầm bỏ qua một thư mục không thể đọc và báo đã sao lưu đủ. Một công cụ tìm kiếm mang tính best-effort có thể được phép skip cycle, nhưng phải báo số entry bị bỏ qua hoặc trạng thái partial results cho caller.
+**Why does classification matter?** A backup tool must never silently skip an unreadable directory and claim the backup is complete. A best-effort search tool may be allowed to skip cycles, yet must report skipped counts or partial-result status to the caller.
 
-## 16. Giới hạn chi phí, độ sâu và bảo vệ đầu vào
+## 16. Bounding Cost, Depth, and Protecting Inputs
 
-Ngay cả khi thuật toán chặn được cycle, một cây vẫn có thể rất lớn. Khi duyệt filesystem bên ngoài kiểm soát của ứng dụng, đặt giới hạn theo yêu cầu thực:
+Even when the algorithm intercepts cycles, a tree can still be huge. When walking filesystems outside application control, enforce limits based on real requirements:
 
-1. **Giới hạn `maxDepth`** nếu không cần quét vô hạn cấp. Độ sâu không phải ranh giới bảo mật.
-2. **Giới hạn thời gian và số entry** ở tầng điều phối; Java NIO không tự áp đặt ngân sách tài nguyên cho yêu cầu nghiệp vụ của bạn.
-3. **Giới hạn quyền truy cập** của process và xác định root được phép; không dùng việc không phát hiện cycle làm bằng chứng an toàn.
-4. **Không follow symlink** nếu sản phẩm không yêu cầu.
-5. **Đóng Files.walk/find Stream** bằng try-with-resources; không giữ directory handles lâu hơn cần thiết.
-6. **Phân biệt hoàn thành thành công và kết quả từng phần** do lỗi I/O.
-7. **Không giả định thứ tự duyệt ổn định** trên mọi filesystem/OS; sort khi cần báo cáo quyết định nhưng cân nhắc bộ nhớ.
-8. **Tránh TOCTOU** khi môi trường có process không tin cậy sửa directory hoặc symlink.
-9. **Không tự duyệt lại một subtree** chỉ vì tên alias khác; khi cần dedup, định nghĩa theo identity.
-10. **Sử dụng thống kê riêng** cho symlinks, cycles, skipped errors, processed entries để debug và QA.
+1. **Limit `maxDepth`** if scanning infinite levels is unnecessary. Depth is not a security boundary.
+2. **Limit time and entry count** in the orchestration layer; Java NIO does not impose business resource budgets for you.
+3. **Restrict process access permissions** and validate allowed roots; never treat the absence of detected cycles as proof of safety.
+4. **Do not follow symlinks** if the product does not require it.
+5. **Close `Files.walk`/`find` `Stream`s** with try-with-resources; do not hold directory handles longer than needed.
+6. **Distinguish full completion from partial results** caused by I/O errors.
+7. **Do not assume stable traversal order** across filesystems/OSes; sort for deterministic reporting while watching memory.
+8. **Avoid TOCTOU** when untrusted processes can modify directories or symlinks.
+9. **Do not needlessly re-traverse a subtree** just under a different alias name; define deduplication by identity when needed.
+10. **Track separate counters** for symlinks, cycles, skipped errors, and processed entries for debugging and QA.
 
-## 17. Tổ chức kiểm thử trên Windows, Linux và macOS
+## 17. Structuring Tests Across Windows, Linux, and macOS
 
-Một test suite nghiêm túc cần có hai tầng:
+A rigorous test suite needs two tiers:
 
-**Tầng 1: luôn chạy được trên filesystem cơ bản**
+**Tier 1: Always runnable on basic filesystems**
 
-- Test `walkFileTree` với file/dir thật không cần symlink.
-- Test code policy `visitFileFailed` bằng exception giả lập (đã nêu rõ không kiểm chứng cycle filesystem).
-- Test so sánh path representation, `normalize`, `isSameFile` cho các alias `..` đơn giản.
-- Test các loại lỗi I/O và permission trong môi trường được kiểm soát.
+- Test `walkFileTree` on real files/directories without symlinks.
+- Test `visitFileFailed` policy code with simulated exceptions (explicitly noting it does not test real filesystem cycle detection).
+- Test path representation comparison, `normalize`, and `isSameFile` with simple `..` aliases.
+- Test I/O and permission error cases in a controlled environment.
 
-**Tầng 2: cần quyền tạo symbolic link thật**
+**Tier 2: Requires real symbolic-link creation privileges**
 
-- Tạo `root/child/back -> root` và đếm event `FileSystemLoopException` khi `FOLLOW_LINKS`.
-- Xác nhận **không** follow links ở overload mặc định, và symlink được nhận diện trong `visitFile`.
-- Kiểm tra `Files.walk(FOLLOW_LINKS)` báo `UncheckedIOException` với cause phù hợp.
-- Kiểm thử `maxDepth` và ranh giới khi entry link ở boundary.
-- Kiểm tra hai alias trỏ cùng sibling target **không** bị đánh thành cycle.
-- Kiểm tra symlink trỏ ra ngoài root **không tự động** gây cycle.
-- Test dangling link theo filesystem/provider khi sản phẩm có yêu cầu.
+- Create `root/child/back -> root` and count `FileSystemLoopException` events under `FOLLOW_LINKS`.
+- Verify links are **not** followed in the default overload, and symlinks are identified in `visitFile`.
+- Verify `Files.walk(FOLLOW_LINKS)` throws `UncheckedIOException` with the matching cause.
+- Test `maxDepth` and boundary behavior when a link sits right at the limit.
+- Verify two aliases pointing to the same sibling target are **not** flagged as a cycle.
+- Verify a symlink pointing outside `root` does **not** automatically trigger a cycle.
+- Test broken links per filesystem/provider if the product requires handling them.
 
-| Nền tảng | Điều cần xác minh |
+| Platform | What to Verify |
 | --- | --- |
-| Linux | Quyền tạo link, behavior của filesystem đang dùng, traversal và cleanup |
-| macOS | Cùng bộ test trên filesystem cụ thể; không suy luận từ Linux |
-| Windows | Quyền tạo symlink/Developer Mode/policy và provider; nếu thiếu quyền thì test thực phải **SKIPPED**, không coi PASS |
-| CI container | Quyền mount/filesystem hỗ trợ link; đừng mặc định giống host |
-| Network filesystem | fileKey có thể khác/null, lỗi I/O và timing có thể khác local disk |
-| ZIP filesystem/provider khác | Khả năng hỗ trợ symlink có thể hạn chế, cần kiểm tra contract của provider |
+| Linux | Link-creation permissions, behavior of the active filesystem, traversal, and cleanup |
+| macOS | Run the same suite on the specific filesystem; do not extrapolate from Linux |
+| Windows | Symlink privileges/Developer Mode/policy and provider; if lacking privileges, real tests must be **`SKIPPED`**, not `PASS` |
+| CI container | Mount/filesystem symlink support; do not assume it matches the host |
+| Network filesystem | `fileKey` may differ or be `null`; I/O errors and timing can differ from local disk |
+| ZIP filesystem/other providers | Symlink support may be limited; check the provider's contract |
 
-**Cách báo cáo trung thực:** ghi OS, JDK, filesystem, link creation supported? test actual-cycle PASS/FAIL/SKIPPED, số loop events và exception khác. Nếu có SKIPPED, tính năng không được coi đã kiểm chứng trên nền tảng đó; có thể bố trí runner được cấp quyền phù hợp.
+**Honest reporting:** record OS, JDK, filesystem, whether link creation is supported, actual-cycle test `PASS`/`FAIL`/`SKIPPED`, loop event counts, and other exceptions. If `SKIPPED`, the feature is not verified on that platform; provision a suitably privileged runner if needed.
 
-### 17.1. Vì sao không nên hardcode đường dẫn thực trong expected stdout?
+### 17.1. Why Not Hardcode Real Paths in Expected Stdout?
 
-- `Files.createTempDirectory` sinh tên ngẫu nhiên và có root path khác giữa OS.
-- `FileSystemLoopException.getMessage()` có thể chứa path và thông tin của provider.
-- Thứ tự entry của directory không được đảm bảo.
-- Symlink có thể không được phép tạo trên Windows hoặc không được hỗ trợ trên provider.
+- `Files.createTempDirectory` generates random names and different root paths across OSes.
+- `FileSystemLoopException.getMessage()` may include paths and provider-specific text.
+- Directory entry ordering is not guaranteed.
+- Symlink creation may be disallowed on Windows or unsupported by a provider.
 
-Các ví dụ dùng boolean hoặc **số lượng sự kiện** để tạo stdout ổn định trên môi trường thực sự hỗ trợ link. Với test portable, tránh dùng chuỗi đường dẫn tuyệt đối hoặc nguyên văn message của JVM làm assertion.
+Examples use booleans or **event counts** for stable stdout on environments supporting links. For portable tests, avoid asserting on absolute path strings or exact JVM exception messages.
 
-## 18. Sai lầm phổ biến
+## 18. Common Mistakes
 
-| Sai lầm | Điều đúng |
+| Mistake | Reality |
 | --- | --- |
-| “Cây tệp luôn là tree, không bao giờ có chu trình.” | Khi follow symlink, cấu trúc duyệt có thể là graph có cycle. |
-| “`Path.equals()` true/false đủ để biết hai path là cùng file.” | Cần identity theo filesystem; `Files.isSameFile` khi thích hợp. |
-| “`normalize()` là cách phát hiện mọi vòng lặp.” | Nó xử lý cú pháp `.`/`..`, không giải quyết symlink identity. |
-| “`walkFileTree(root, visitor)` sẽ follow symlink theo mặc định.” | **Không**. Cần bật `FOLLOW_LINKS`. |
-| “Không follow link là không thấy entry symlink.” | Entry có thể được thăm như một file trong `visitFile`. |
-| “Cycle phát sinh do tên đường dẫn trùng nhau.” | Phải xét cùng **thư mục thực** trên nhánh tổ tiên. |
-| “Bật `FOLLOW_LINKS` sẽ quét vòng lặp mãi.” | API built-in có cơ chế phát hiện và báo `FileSystemLoopException`. |
-| “Vòng lặp luôn được báo qua `preVisitDirectory`.” | Với `walkFileTree`, báo qua `visitFileFailed`. |
-| “Chỉ cần catch IOException ngoài lời gọi walker là đủ để skip riêng cycle.” | Visitor quyết định lỗi/cách tiếp tục. |
-| “Bắt mọi IOException trong visitor rồi CONTINUE luôn an toàn.” | Có thể che permission errors và quét thiếu dữ liệu. |
-| “Mọi lần gặp lại thư mục đã từng thăm đều là cycle.” | Chỉ quay về **tổ tiên của nhánh hiện tại** mới là cycle; alias khác có thể chỉ gây duplicate. |
-| “File key luôn có và là id toàn cầu bất biến.” | `fileKey()` opaque, có thể null và phụ thuộc provider. |
-| “`Files.walk(FOLLOW_LINKS)` luôn throw checked IOException ngay khi tạo Stream.” | Lỗi có thể xảy ra **khi tiêu thụ** dưới dạng UncheckedIOException. |
-| “Đặt maxDepth nhỏ chứng minh cây không có cycle.” | Có thể chưa đi đủ sâu để phát hiện. |
-| “Không có cycle nghĩa là không rời root.” | Symlink có thể trỏ tới một directory bên ngoài root mà không tạo loop. |
-| “`toRealPath` một lần đủ khóa đường dẫn chống thay đổi sau đó.” | Có thể có TOCTOU khi filesystem bị sửa đồng thời. |
-| “Test không tạo được symlink tức là cycle test PASS.” | Đó là SKIPPED, cần runner đủ quyền/hỗ trợ để kiểm chứng. |
-| “Dùng `FOLLOW_LINKS` mặc định cho tác vụ xóa thư mục.” | Rất nguy hiểm nếu link dẫn ra ngoài; cần chính sách tường minh. |
-| “Hai symlink cùng target chắc chắn kích hoạt FileSystemLoopException.” | Nếu target không phải ancestor, có thể chỉ bị duyệt lặp. |
-| “Broken symlink luôn được báo như cycle.” | Không, có quy tắc fallback thuộc tính link khi follow target thất bại. |
+| "A file tree is always a tree, never containing cycles." | When following symlinks, the traversal graph can contain cycles. |
+| "`Path.equals()` true/false suffices to tell if two paths are the same file." | Filesystem identity is needed; use `Files.isSameFile` where appropriate. |
+| "`normalize()` detects all cycles." | It handles `.`/`..` syntax only and does not resolve symlink identity. |
+| "`walkFileTree(root, visitor)` follows symlinks by default." | **No**. You must enable `FOLLOW_LINKS`. |
+| "Not following links means symlink entries are invisible." | Symlink entries can still be visited as files in `visitFile`. |
+| "Cycles happen due to duplicate path names." | It depends on revisiting the same **real directory** along the ancestor chain. |
+| "Enabling `FOLLOW_LINKS` loops forever on cycles." | The built-in API detects ancestor cycles and reports `FileSystemLoopException`. |
+| "Cycles are always reported via `preVisitDirectory`." | In `walkFileTree`, they are reported via `visitFileFailed`. |
+| "Catching `IOException` outside the walker call is enough to skip only cycles." | The visitor decides error handling and whether to continue. |
+| "Catching all `IOException`s in the visitor and returning `CONTINUE` is always safe." | It can mask permission errors and yield incomplete scans. |
+| "Every revisit to a previously visited directory is a cycle." | Only returning to **an ancestor on the current branch** is a cycle; other aliases cause duplicate traversal. |
+| "File keys always exist and are immutable global IDs." | `fileKey()` is opaque, provider-dependent, and may be `null`. |
+| "`Files.walk(FOLLOW_LINKS)` always throws checked `IOException` when creating the Stream." | Errors can occur **during consumption** as `UncheckedIOException`. |
+| "A small `maxDepth` proves the tree has no cycles." | Traversal may simply not have descended deep enough to reach the cycle. |
+| "No cycles means never leaving `root`." | A symlink can point to a directory outside `root` without forming a loop. |
+| "Calling `toRealPath` once permanently locks down a path." | TOCTOU can still occur if the filesystem mutates concurrently. |
+| "A test unable to create a symlink counts as cycle test PASS." | That is `SKIPPED`; a privileged/supporting runner is needed to verify it. |
+| "Using `FOLLOW_LINKS` by default for directory deletion tasks." | Very dangerous if links point outside; requires explicit policy. |
+| "Two symlinks sharing a target always trigger `FileSystemLoopException`." | If the target is not an ancestor, it simply traverses duplicates. |
+| "Broken symlinks are always reported as cycles." | No; link attributes are read as fallback when target resolution fails. |
 
-## 19. Checklist triển khai thực tế
+## 19. Practical Implementation Checklist
 
-1. Bài toán cần **theo symlink** không? Nếu không, giữ default no-follow.
-2. Có hiểu cấu trúc symlink trỏ về **ancestor** tạo cycle như thế nào không?
-3. Visitor có xử lý `FileSystemLoopException` riêng trong `visitFileFailed` không?
-4. Những lỗi khác (AccessDenied, NoSuchFile, IO errors) có được **lan truyền hoặc báo cáo** đúng không?
-5. Nếu `CONTINUE` sau một cycle, có đếm/log các event để biết kết quả đã skip gì không?
-6. Có phân biệt duplicate via alias với cycle via ancestor không?
-7. Có cần dedup toàn cục? Nếu có, identity và xử lý `fileKey==null` ra sao?
-8. Có dựa nhầm vào `Path.equals` hoặc `normalize` làm file identity không?
-9. Có giới hạn `maxDepth` theo nhu cầu mà không coi nó là sandbox không?
-10. Có chặn symlink trỏ **ra ngoài allowed root** theo threat model không?
-11. Có tránh theo symlink khi xóa, ghi hoặc thay đổi file không đáng tin cậy không?
-12. Với `Files.walk/find` Stream, có đóng đúng tài nguyên và bắt UncheckedIOException tại terminal operation không?
-13. Có test cùng một root không có symlink để kiểm tra traversal cơ bản không?
-14. Có test tạo **cycle thật** ở filesystem cho phép symlink, không chỉ đưa exception giả lập cho visitor không?
-15. Có test cùng target qua hai alias mà không đánh nhầm là loop không?
-16. Có test link nằm ở ranh giới `maxDepth` không?
-17. Có test broken link và quyền truy cập nếu sản phẩm cần xử lý không?
-18. Có ghi rõ trong CI symlink test PASS/FAIL/SKIPPED, không quy đổi SKIPPED thành PASS không?
-19. Có kiểm tra trên Windows/Linux/macOS dự kiến hỗ trợ, vì filesystem/provider có thể khác không?
-20. Có thiết kế dọn test fixture mà không đi theo link và xóa nhầm nội dung bên ngoài không?
+1. Does the task need to **follow symlinks**? If not, keep the default no-follow behavior.
+2. Is it clear how a symlink pointing back to an **ancestor** creates a cycle?
+3. Does the visitor handle `FileSystemLoopException` specifically in `visitFileFailed`?
+4. Are other errors (`AccessDenied`, `NoSuchFile`, I/O errors) **propagated or reported** properly?
+5. If returning `CONTINUE` after a cycle, are events counted/logged so missing data is visible?
+6. Are duplicate traversals via aliases distinguished from cycles via ancestors?
+7. Is global deduplication needed? If so, how are identity and `fileKey == null` handled?
+8. Are you avoiding mistakenly using `Path.equals` or `normalize` as file identity?
+9. Is `maxDepth` bounded as needed without treating it as a sandbox?
+10. Are symlinks pointing **outside the allowed root** blocked per your threat model?
+11. Are symlinks avoided when deleting, writing, or modifying untrusted files?
+12. With `Files.walk`/`find` `Stream`s, are resources properly closed and `UncheckedIOException` caught at terminal operations?
+13. Are there basic traversal tests on a symlink-free root?
+14. Are there tests creating a **real cycle** on a symlink-capable filesystem, rather than only passing simulated exceptions to a visitor?
+15. Are there tests for two aliases sharing a target without misclassifying it as a loop?
+16. Are there tests for links sitting right at the `maxDepth` boundary?
+17. Are broken links and permission errors tested if required by the product?
+18. Does CI clearly report symlink tests as `PASS`/`FAIL`/`SKIPPED` without equating `SKIPPED` with `PASS`?
+19. Are Windows/Linux/macOS target platforms tested, given filesystem/provider differences?
+20. Is test-fixture cleanup designed not to follow links and accidentally delete external contents?
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**1.** Một symlink trong `root/child` trỏ về `root` có thể gây gì khi follow?  
-**Đáp án:** Một cycle trở về ancestor `root`.
+**1.** What can following a symlink in `root/child` pointing to `root` cause?  
+**Answer:** A cycle returning to the ancestor `root`.
 
-**2.** `Files.walkFileTree(root, visitor)` có follow symlink theo mặc định không?  
-**Đáp án:** Không.
+**2.** Does `Files.walkFileTree(root, visitor)` follow symlinks by default?  
+**Answer:** No.
 
-**3.** Muốn follow symlink, bật option nào?  
-**Đáp án:** `FileVisitOption.FOLLOW_LINKS`.
+**3.** Which option enables following symlinks?  
+**Answer:** `FileVisitOption.FOLLOW_LINKS`.
 
-**4.** Khi `walkFileTree` thấy cycle, callback nào nhận lỗi?  
-**Đáp án:** `visitFileFailed(Path, IOException)`, với một `FileSystemLoopException`.
+**4.** When `walkFileTree` detects a cycle, which callback receives the error?  
+**Answer:** `visitFileFailed(Path, IOException)`, with a `FileSystemLoopException`.
 
-**5.** Nếu muốn bỏ qua cycle nhưng không che lỗi khác, visitor nên làm gì?  
-**Đáp án:** Kiểm tra `exc instanceof FileSystemLoopException`, trả `CONTINUE` cho cycle và ném lại exception khác.
+**5.** To skip cycles without hiding other errors, what should the visitor do?  
+**Answer:** Check `exc instanceof FileSystemLoopException`, return `CONTINUE` for cycles, and rethrow other exceptions.
 
-**6.** Nếu không follow, entry symlink có biến mất khỏi mọi callback không?  
-**Đáp án:** Không. Có thể được thăm như một entry qua `visitFile`, attrs.isSymbolicLink()==true.
+**6.** When not following links, do symlink entries vanish from all callbacks?  
+**Answer:** No. They can be visited as entries via `visitFile` with `attrs.isSymbolicLink() == true`.
 
-**7.** Java xác định cycle bằng cách so sánh các chuỗi path đơn giản?  
-**Đáp án:** Không. Dựa vào file-key hoặc so sánh identity `isSameFile` với tổ tiên.
+**7.** Does Java detect cycles by comparing plain path strings?  
+**Answer:** No. It uses file keys or identity checks (`isSameFile`) against ancestors.
 
-**8.** Hai alias trỏ cùng thư mục không phải tổ tiên có nhất thiết báo cycle không?  
-**Đáp án:** Không; có thể chỉ làm duyệt trùng dữ liệu.
+**8.** Do two aliases pointing to the same non-ancestor directory necessarily report a cycle?  
+**Answer:** No; they may simply cause duplicate traversal.
 
-**9.** `Path.normalize` có theo symlink để tìm directory thực không?  
-**Đáp án:** Không; đó là thao tác từ vựng, không phải giải quyết identity filesystem.
+**9.** Does `Path.normalize` follow symlinks to locate the real directory?  
+**Answer:** No; it is a lexical operation, not filesystem identity resolution.
 
-**10.** `Files.isSameFile` có thể dùng để kiểm tra hai path dẫn tới cùng file không?  
-**Đáp án:** Có, với xử lý I/O exceptions và nhận thức filesystem có thể thay đổi.
+**10.** Can `Files.isSameFile` check if two paths resolve to the same file?  
+**Answer:** Yes, with `IOException` handling and awareness that the filesystem can change.
 
-**11.** `BasicFileAttributes.fileKey()` luôn khác null không?  
-**Đáp án:** Không. Key tùy provider, có thể null.
+**11.** Is `BasicFileAttributes.fileKey()` always non-null?  
+**Answer:** No. Keys are provider-dependent and can be `null`.
 
-**12.** `Files.walk(root, FOLLOW_LINKS)` gặp vòng lặp có thể throw gì khi tiêu thụ Stream?  
-**Đáp án:** `UncheckedIOException` chứa `FileSystemLoopException` làm cause.
+**12.** What can `Files.walk(root, FOLLOW_LINKS)` throw while consuming the `Stream` if it hits a cycle?  
+**Answer:** `UncheckedIOException` wrapping `FileSystemLoopException` as its cause.
 
-**13.** Nếu `maxDepth=2` không báo cycle, có chứng minh cây không có cycle không?  
-**Đáp án:** Không. Có thể bộ duyệt chưa được phép đi sâu vào target để gặp ancestor.
+**13.** If `maxDepth=2` reports no cycles, does that prove the tree contains no cycles?  
+**Answer:** No. The walker may simply not have been permitted to descend far enough into the target to meet the ancestor.
 
-**14.** Liên kết trỏ đến thư mục **ngoài root** có nhất thiết tạo cycle không?  
-**Đáp án:** Không. Có thể không loop nhưng vẫn vượt khỏi phạm vi nghiệp vụ.
+**14.** Does a link pointing to a directory **outside root** necessarily create a cycle?  
+**Answer:** No. It may not loop yet still escape the business scope.
 
-**15.** Test không tạo được symlink trên Windows nên được báo thế nào?  
-**Đáp án:** SKIPPED hoặc setup failure theo chính sách CI, không coi đã PASS chức năng phát hiện cycle.
+**15.** How should a symlink test that cannot create symlinks on Windows be reported?  
+**Answer:** `SKIPPED` or setup failure per CI policy, never reported as `PASS` for cycle detection.
 
-**16.** `Files.createSymbolicLink` có được bảo đảm hỗ trợ trên mọi filesystem không?  
-**Đáp án:** Không, đó là optional operation; quyền và provider có thể từ chối.
+**16.** Is `Files.createSymbolicLink` guaranteed to be supported on every filesystem?  
+**Answer:** No, it is an optional operation; privileges and providers can reject it.
 
-**17.** Vì sao không bắt mọi IOException trong visitor rồi tiếp tục?  
-**Đáp án:** Có thể che lỗi permission/IO và tạo kết quả quét không đầy đủ.
+**17.** Why shouldn't you catch every `IOException` in a visitor and continue?  
+**Answer:** It can mask permission/I/O errors and yield an incomplete scan result.
 
-**18.** Khi cần xóa cây thư mục, có nên follow symlink mặc định không?  
-**Đáp án:** Không; phải có chính sách rõ để tránh tác động tới target ngoài root.
+**18.** When deleting a directory tree, should symlinks be followed by default?  
+**Answer:** No; define an explicit policy to avoid affecting targets outside `root`.
 
-**19.** Một symlink hỏng đích có tự động thành `FileSystemLoopException` không?  
-**Đáp án:** Không. Khi follow target thất bại, API có thể dùng attributes của link hoặc báo lỗi khác.
+**19.** Does a broken symlink automatically become a `FileSystemLoopException`?  
+**Answer:** No. When following its target fails, the API can use the link's own attributes or report a different error.
 
-**20.** Mục tiêu khác nhau giữa cycle detection và deduplication là gì?  
-**Đáp án:** Cycle detection chặn quay về tổ tiên trên một nhánh; dedup muốn tránh xử lý một identity nhiều lần trên toàn công việc.
+**20.** What is the difference in goal between cycle detection and deduplication?  
+**Answer:** Cycle detection prevents returning to an ancestor on a branch; deduplication avoids processing the same identity multiple times across the entire job.
 
-## 21. Tài liệu chính thức
+## 21. Official Documentation
 
-- [Oracle Java SE 26 — Files.walkFileTree / Files.walk / Files.find](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): mặc định không follow symlink, FOLLOW_LINKS, maxDepth, cycle detection bằng file-key/isSameFile và callback.
-- [Oracle Java SE 26 — FileSystemLoopException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystemLoopException.html): checked exception khi gặp vòng lặp filesystem, có từ Java 7.
-- [Oracle Java SE 26 — FileVisitOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileVisitOption.html): cấu hình FOLLOW_LINKS.
-- [Oracle Java SE 26 — SimpleFileVisitor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): callback và hành vi mặc định khi visit thất bại.
-- [Oracle Java SE 26 — FileVisitResult](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileVisitResult.html): CONTINUE, TERMINATE, SKIP_SUBTREE và SKIP_SIBLINGS.
-- [Oracle Java SE 26 — BasicFileAttributes.fileKey](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html#fileKey()): file identity key phụ thuộc provider, có thể null.
-- [Oracle Java SE 26 — Files.isSameFile](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#isSameFile(java.nio.file.Path,java.nio.file.Path)): so sánh hai Path có cùng file identity không.
-- [Oracle Java SE 26 — Path](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Path.html): equals, normalize, toRealPath.
-- [Oracle Java SE 26 — LinkOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/LinkOption.html): NOFOLLOW_LINKS cho kiểm tra thuộc tính.
-- [Oracle Java SE 26 — Files.createSymbolicLink](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#createSymbolicLink(java.nio.file.Path,java.nio.file.Path,java.nio.file.attribute.FileAttribute...)): khả năng tạo symlink và ngoại lệ do provider/quyền.
-- [Oracle Java SE 26 — UncheckedIOException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/UncheckedIOException.html): wrapper cho IOException trong Stream.
-- [Oracle Java SE 7 — Files](https://docs.oracle.com/javase/7/docs/api/java/nio/file/Files.html): mốc ra đời của walkFileTree/FOLLOW_LINKS từ Java 7, không thay thế Javadoc hiện hành.
-- [Dev.java — Walking the File Tree](https://dev.java/learn/api/io/java-io/file-system/walking-tree/): hướng dẫn chính thức xử lý cycle qua visitFileFailed.
-- [Oracle Java Tutorial — Walking the File Tree](https://docs.oracle.com/javase/tutorial/essential/io/walk.html): ví dụ visitor và FileSystemLoopException, hữu ích để đối chiếu ý tưởng; ưu tiên Javadoc hiện hành để xác nhận hợp đồng API.
+- [Oracle Java SE 26 — Files.walkFileTree / Files.walk / Files.find](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): default no-follow symlinks, `FOLLOW_LINKS`, `maxDepth`, cycle detection via file-key/`isSameFile`, and callbacks.
+- [Oracle Java SE 26 — FileSystemLoopException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystemLoopException.html): checked exception on filesystem loop detection, since Java 7.
+- [Oracle Java SE 26 — FileVisitOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileVisitOption.html): `FOLLOW_LINKS` configuration.
+- [Oracle Java SE 26 — SimpleFileVisitor](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/SimpleFileVisitor.html): callbacks and default behavior on visit failure.
+- [Oracle Java SE 26 — FileVisitResult](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileVisitResult.html): `CONTINUE`, `TERMINATE`, `SKIP_SUBTREE`, and `SKIP_SIBLINGS`.
+- [Oracle Java SE 26 — BasicFileAttributes.fileKey](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html#fileKey()): provider-dependent file identity key, possibly `null`.
+- [Oracle Java SE 26 — Files.isSameFile](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#isSameFile(java.nio.file.Path,java.nio.file.Path)): checks whether two `Path`s share the same file identity.
+- [Oracle Java SE 26 — Path](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Path.html): `equals`, `normalize`, `toRealPath`.
+- [Oracle Java SE 26 — LinkOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/LinkOption.html): `NOFOLLOW_LINKS` for attribute checks.
+- [Oracle Java SE 26 — Files.createSymbolicLink](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#createSymbolicLink(java.nio.file.Path,java.nio.file.Path,java.nio.file.attribute.FileAttribute...)): symlink creation support and provider/privilege exceptions.
+- [Oracle Java SE 26 — UncheckedIOException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/UncheckedIOException.html): wrapper for `IOException` inside `Stream`.
+- [Oracle Java SE 7 — Files](https://docs.oracle.com/javase/7/docs/api/java/nio/file/Files.html): historical origin of `walkFileTree`/`FOLLOW_LINKS` in Java 7, not replacing current Javadoc.
+- [Dev.java — Walking the File Tree](https://dev.java/learn/api/io/java-io/file-system/walking-tree/): official guide for handling cycles via `visitFileFailed`.
+- [Oracle Java Tutorial — Walking the File Tree](https://docs.oracle.com/javase/tutorial/essential/io/walk.html): visitor and `FileSystemLoopException` examples, useful for comparing ideas; prefer current Javadoc to confirm API contracts.
 
-**Ghi nhớ:** **Không bật FOLLOW_LINKS khi không có nhu cầu.** Nếu phải follow, dùng `Files.walkFileTree` với callback `visitFileFailed` để nhận `FileSystemLoopException`, kiểm tra các thư mục **tổ tiên** thay vì chỉ so tên path, và không che các lỗi I/O khác. Một alias trùng target chưa chắc tạo cycle; một symlink ra ngoài root chưa chắc loop nhưng vẫn có thể nguy hiểm. Kiểm thử cycle thật phải chạy trên filesystem có quyền tạo link; trường hợp bị thiếu quyền là **SKIPPED**, không phải PASS.
+**Takeaway:** **Do not enable `FOLLOW_LINKS` without a clear need.** If following is required, use `Files.walkFileTree` with a `visitFileFailed` callback to intercept `FileSystemLoopException`, track **ancestor** directories rather than mere path-string equality, and never mask other I/O errors. Aliases sharing a target do not necessarily form a cycle; a symlink escaping `root` may not loop yet remains hazardous. Real cycle tests must run on filesystems permitting link creation; lacking permissions is **`SKIPPED`**, not `PASS`.

@@ -1,72 +1,72 @@
-# Dựa vào API công khai thay vì chi tiết triển khai nội bộ khi làm việc với UDP và datagram (Java 15+)
+# Relying on Public APIs Instead of Internal Implementation Details for UDP and Datagrams (Java 15+)
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Java hỗ trợ UDP từ lâu qua `java.net.DatagramSocket` và `java.net.DatagramPacket`, đồng thời có API NIO `java.nio.channels.DatagramChannel`. Đáng chú ý, **Java 15 (JEP 373)** đã thay đổi phần lớn cách JDK **triển khai bên trong** các API datagram truyền thống. Điều này minh họa nguyên tắc quan trọng:
+Java has long supported UDP via `java.net.DatagramSocket` and `java.net.DatagramPacket`, alongside the NIO API `java.nio.channels.DatagramChannel`. Notably, **Java 15 (JEP 373)** changed much of how the JDK **internally implements** the traditional datagram APIs. This illustrates a vital principle:
 
-**Chương trình của bạn phải phụ thuộc vào hợp đồng API công khai, không phụ thuộc vào tên lớp nội bộ, đối tượng socket dưới hệ điều hành, buffer bí mật hay hành vi ngẫu nhiên của một phiên bản JDK.**
+**Your program must depend on the public API contract—not on internal class names, underlying OS socket objects, hidden buffers, or incidental behavior of a specific JDK release.**
 
-Bài này thuộc nhóm **UDP và datagram**, giúp bạn:
+This lesson belongs to the **UDP and Datagrams** group and helps you:
 
-1. Phân biệt API chuẩn `DatagramSocket`, `DatagramPacket`, `DatagramChannel` với những chi tiết triển khai không được bảo đảm.
-2. Hiểu ý nghĩa của JEP 373 trong Java 15: **thay triển khai bên dưới** không yêu cầu ứng dụng đúng chuẩn phải viết lại logic UDP.
-3. Gửi và nhận datagram bằng API công khai, quản lý địa chỉ/port, timeout, độ dài dữ liệu, trạng thái kết nối UDP và tài nguyên.
-4. Hiểu đúng `DatagramSocket.getChannel()` khi socket được tạo trực tiếp so với `DatagramChannel.socket()`: **không suy luận implementation từ đối tượng public**.
-5. Tránh các giả định triển khai về thứ tự nhận gói, packet reuse, buffer size, ICMP lỗi, IPv4/IPv6, OS socket, và multicast.
-6. Chạy ví dụ **JDK 17+** đầy đủ, vừa dùng classic datagram API vừa dùng NIO channel, với **13 kiểm tra có expected output rõ ràng**.
+1. Distinguish standard `DatagramSocket`, `DatagramPacket`, and `DatagramChannel` APIs from unguaranteed implementation details.
+2. Understand what JEP 373 in Java 15 means: **replacing the underlying implementation** does not require well-written applications to rewrite their UDP logic.
+3. Send and receive datagrams via public APIs while managing addresses/ports, timeouts, data lengths, UDP connection state, and resources.
+4. Understand `DatagramSocket.getChannel()` accurately when a socket is created directly vs via `DatagramChannel.socket()`: **never infer implementation from public objects**.
+5. Avoid implementation assumptions about packet arrival order, packet reuse, buffer sizes, ICMP errors, IPv4/IPv6, OS sockets, and multicast.
+6. Run a complete **JDK 17+** example exercising both the classic datagram API and NIO channels, with **13 checks producing clear expected output**.
 
-**Phạm vi:** `DatagramSocket` là API công khai còn được hỗ trợ; tên “legacy DatagramSocket API” trong JEP 373 nói tới **tên hạng mục triển khai được hiện đại hóa**, không có nghĩa mọi ứng dụng dùng `DatagramSocket` đã trở thành code legacy phải bỏ ngay. Bài ưu tiên các API hiện hành và tránh những cách truy cập nội bộ JVM đã lỗi thời.
+**Scope:** `DatagramSocket` is a supported public API; the phrase "legacy DatagramSocket API" in JEP 373 refers to **the title of the implementation area being modernized**, not that every application using `DatagramSocket` is legacy code that must be abandoned immediately. This lesson prioritizes current APIs and avoids obsolete JVM internal access techniques.
 
-## 1. Hợp đồng công khai quan trọng hơn việc JDK được cài như thế nào
+## 1. The Public Contract Matters More Than How the JDK Is Implemented
 
-API công khai cho ứng dụng một hợp đồng có thể đọc từ Java API documentation:
+Public APIs give applications a contract documented in the Java API specification:
 
-- `DatagramSocket.send(DatagramPacket)` gửi một datagram tới địa chỉ/port xác định.
-- `DatagramSocket.receive(DatagramPacket)` nhận một datagram vào buffer đã cung cấp; khi hoàn tất, packet cho biết **nguồn gửi** và **độ dài thực tế**.
-- `DatagramPacket.getData()`, `getOffset()`, `getLength()` cho biết vùng byte hữu ích.
-- `setSoTimeout(int)` giới hạn thời gian chặn của `DatagramSocket.receive(...)`.
-- `close()` giải phóng tài nguyên liên quan tới socket; dùng `try-with-resources` để chắc chắn đóng khi rời scope.
-- `DatagramChannel` cung cấp API NIO qua `ByteBuffer`, hỗ trợ blocking/non-blocking và tùy nhu cầu có thể phối hợp với selector.
+- `DatagramSocket.send(DatagramPacket)` sends a datagram to a specified address/port.
+- `DatagramSocket.receive(DatagramPacket)` receives a datagram into the provided buffer; upon completion, the packet reports the **source** and **actual length**.
+- `DatagramPacket.getData()`, `getOffset()`, and `getLength()` identify the valid byte region.
+- `setSoTimeout(int)` bounds the blocking duration of `DatagramSocket.receive(...)`.
+- `close()` releases socket-related resources; use `try-with-resources` to guarantee closing on scope exit.
+- `DatagramChannel` provides an NIO API over `ByteBuffer`, supporting blocking/non-blocking modes and optional selector integration.
 
-Ngược lại, **những điều không phải hợp đồng ứng dụng** bao gồm:
+Conversely, **things that are not part of the application contract** include:
 
-- JDK dùng lớp triển khai nào trong package nội bộ `sun.nio.ch` hoặc một package implementation khác.
-- Một lời gọi UDP sử dụng bao nhiêu thread, file descriptor hoặc lời gọi hệ điều hành ở hậu trường.
-- JDK tạo một object delegate cụ thể nào cho `DatagramSocket`.
-- Một system property phục vụ chuyển đổi implementation trong một bản JDK cụ thể sẽ tồn tại mãi.
-- Độ dài header nội bộ, layout của một object hoặc bytecode implementation.
-- Một lỗi mạng/ICMP bất kỳ nhất thiết phát sinh thành một exception giống nhau trên Windows, Linux và mọi JVM.
+- Which implementation class the JDK uses inside internal packages like `sun.nio.ch` or another implementation package.
+- How many threads, file descriptors, or OS syscalls a UDP call uses behind the scenes.
+- Which concrete delegate object the JDK instantiates for `DatagramSocket`.
+- Whether a system property toggling between implementations in one JDK release will exist forever.
+- Internal header sizes, object layouts, or implementation bytecode.
+- Whether an arbitrary network/ICMP error raises the exact same exception across Windows, Linux, and every JVM.
 
-**Cách tiếp cận đúng:** chương trình sử dụng phương thức public, kiểm tra kết quả public và kiểm thử trên các JDK/OS cần hỗ trợ. Không dùng reflection hay `--add-opens` để móc vào field/private constructor của lớp triển khai chỉ vì một phiên bản JDK cụ thể từng có chúng.
+**Right approach:** programs use public methods, verify public outcomes, and test across supported JDKs and OSes. Never use reflection or `--add-opens` to reach into fields or private constructors of implementation classes just because one JDK release happened to have them.
 
-## 2. Java 15 và JEP 373: tại sao cần quan tâm?
+## 2. Java 15 and JEP 373: Why Does It Matter?
 
-**JEP 373 — Reimplement the Legacy DatagramSocket API**, được tích hợp trong Java 15, hiện đại hóa triển khai phía dưới của `java.net.DatagramSocket` và `java.net.MulticastSocket`. Mục tiêu tập trung vào bảo trì, ổn định và khả năng phát triển JDK. Nó tiếp nối xu hướng thay đổi phần network stack bên dưới API mà người dùng vẫn quen thuộc.
+**JEP 373 — Reimplement the Legacy DatagramSocket API**, integrated in Java 15, modernized the underlying implementation of `java.net.DatagramSocket` and `java.net.MulticastSocket`. Its goals focused on maintainability, stability, and JDK evolution. It continues the trend of modernizing the network stack beneath familiar user-facing APIs.
 
-Ý nghĩa thực hành:
+Practical implications:
 
-- Nếu code tuân theo **public contract** (mở socket, bind, send/receive datagram, kiểm tra lỗi và đóng), logic nghiệp vụ không nên phụ thuộc việc JDK dùng bộ máy nội bộ nào.
-- Nếu code **ép kiểu** một object sang lớp implementation cụ thể hoặc mở private field nội bộ, nâng JDK có thể khiến code lỗi dù public API không hề đổi.
-- Nếu test dựa vào thứ tự/ICMP/buffering không được bảo đảm, một JVM hoặc OS khác có thể khiến test thất bại; đó không nhất thiết là regression trong API.
-- Không dùng cờ hoặc property nội bộ từng giúp quay về triển khai cũ làm “giải pháp lâu dài”. Chúng không phải API chuẩn cho ứng dụng, có thể biến mất và không bảo đảm tồn tại trong các JDK tương lai.
+- If code follows the **public contract** (open socket, bind, send/receive datagrams, handle errors, and close), business logic does not depend on which internal machinery the JDK uses.
+- If code **casts** an object to a concrete implementation class or accesses private internal fields, upgrading the JDK can break the code even though the public API did not change.
+- If tests rely on unguaranteed ordering, ICMP behavior, or buffering quirks, another JVM or OS can cause tests to fail; that is not necessarily an API regression.
+- Do not rely on flags or internal properties that once switched back to the old implementation as a "long-term fix". They are not standard application APIs, can be removed, and are not guaranteed to exist in future JDKs.
 
-Cũng cần phân biệt: thay triển khai JDK **không làm UDP thành TCP**. Datagram vẫn không có cam kết giao hàng, thứ tự hoặc chống trùng lặp. Quy tắc transport này vẫn đúng dù phần code bên dưới socket được viết lại.
+Also remember: changing the JDK implementation **does not turn UDP into TCP**. Datagrams still have no guarantees of delivery, ordering, or deduplication. These transport rules hold regardless of how the code beneath the socket is written.
 
-### Ví dụ anti-pattern
+### Anti-Pattern Example
 
-Mã **không nên dùng**:
+Code **never to use**:
 
 ```java
-// Chỉ là mô tả anti-pattern; KHÔNG phải mã nên biên dịch.
+// Illustrates an anti-pattern only; NOT code to compile.
 // Class<?> impl = Class.forName("sun.nio.ch.SomeInternalDatagramClass");
 // Field f = impl.getDeclaredField("privateSocketState");
 // f.setAccessible(true);
 // Object internalSocket = f.get(socket);
 ```
 
-Đừng cố tìm đúng tên class nội bộ để thay vào đoạn minh họa. **Không có hợp đồng Java SE** hứa rằng cấu trúc ấy tồn tại, gọi được hay có cùng ngữ nghĩa.
+Do not try to hunt down the exact internal class name to plug into this snippet. **No Java SE contract** promises such structures exist, remain accessible, or keep the same semantics.
 
-Thay bằng API công khai, ví dụ lấy endpoint:
+Replace it with public APIs—for instance, reading the endpoint:
 
 ```java
 int port = socket.getLocalPort();
@@ -74,34 +74,34 @@ java.net.SocketAddress bound = socket.getLocalSocketAddress();
 boolean connected = socket.isConnected();
 ```
 
-Trích đoạn trên giả định `DatagramSocket socket` đã được tạo. Không cần nhìn field nội bộ để biết port hoặc trạng thái kết nối mà public API đã cung cấp.
+This snippet assumes `DatagramSocket socket` has already been created. There is no need to inspect internal fields for port or connection state that the public API already exposes.
 
-## 3. Những API hiện hành cần biết cho UDP
+## 3. Current APIs to Know for UDP
 
-| API | Dùng cho việc gì? | Điều nên kiểm tra |
+| API | What Is It Used For? | What to Check |
 | --- | --- | --- |
-| `DatagramSocket` | Gửi/nhận UDP kiểu blocking với `DatagramPacket` | Bind, timeout, địa chỉ/port, close |
-| `DatagramPacket` | Vỏ chứa buffer byte và metadata đầu gửi/đích | `getData/getOffset/getLength/getAddress/getPort` |
-| `InetAddress` | Địa chỉ IP của peer/local | Dùng địa chỉ explicit, đừng suy ra hostname luôn chỉ có IPv4 |
-| `InetSocketAddress` | Gắn IP/host với port | Phân biệt local bind và destination |
-| `DatagramChannel` | UDP qua NIO, `ByteBuffer` và selectable channel | Blocking/non-blocking, byte order, `flip`, address |
-| `StandardProtocolFamily.INET/INET6` | Chọn họ giao thức khi tạo channel | Tương thích IPv4/IPv6, môi trường |
-| `StandardSocketOptions` | Tên option public, ví dụ `SO_RCVBUF`, `SO_SNDBUF`, `SO_REUSEADDR`, `IP_MULTICAST_IF` | Option được hỗ trợ hay chỉ là hint |
-| `NetworkInterface` | Liên hệ multicast với network interface | Chọn interface thực sự phù hợp và có quyền |
-| `SocketTimeoutException` | Hết timeout của thao tác blocking có cấu hình | Timeout không khẳng định peer đã chết |
-| `PortUnreachableException` | Có thể phát sinh khi remote không tới được | **Không được bảo đảm** luôn xuất hiện |
+| `DatagramSocket` | Blocking UDP send/receive with `DatagramPacket` | Bind, timeout, address/port, close |
+| `DatagramPacket` | Wrapper for byte buffer and source/destination metadata | `getData/getOffset/getLength/getAddress/getPort` |
+| `InetAddress` | Peer/local IP address | Use explicit addresses; do not assume hostnames resolve only to IPv4 |
+| `InetSocketAddress` | Pairs IP/host with port | Distinguish local bind from destination |
+| `DatagramChannel` | NIO-based UDP, `ByteBuffer`, and selectable channel | Blocking/non-blocking, byte order, `flip`, address |
+| `StandardProtocolFamily.INET/INET6` | Selects protocol family when opening a channel | IPv4/IPv6 compatibility, environment |
+| `StandardSocketOptions` | Public option names, e.g., `SO_RCVBUF`, `SO_SNDBUF`, `SO_REUSEADDR`, `IP_MULTICAST_IF` | Whether option is supported or merely a hint |
+| `NetworkInterface` | Associates multicast with a network interface | Pick a valid, permitted interface |
+| `SocketTimeoutException` | Expiration of configured blocking-operation timeout | Timeout does not prove the peer is dead |
+| `PortUnreachableException` | May be thrown when remote is unreachable | **Not guaranteed** to always appear |
 
-Chọn API dựa vào yêu cầu:
+Choose APIs based on requirements:
 
-- Dịch vụ nhỏ cần gửi/nhận từng packet và timeout đơn giản: `DatagramSocket` thường đủ rõ.
-- Nhiều socket, selector, non-blocking hoặc code đã dùng `ByteBuffer`: `DatagramChannel` thường phù hợp hơn.
-- Multicast hiện đại có nhu cầu any-source/source-specific hoặc tương tác NIO: cân nhắc `DatagramChannel` / `MulticastChannel` thay vì phụ thuộc vào khác biệt implementation của `MulticastSocket`.
+- Small services needing packet-by-packet send/receive and simple timeouts: `DatagramSocket` is usually clear enough.
+- Many sockets, selectors, non-blocking I/O, or existing `ByteBuffer` pipelines: `DatagramChannel` usually fits better.
+- Modern multicast needing any-source/source-specific membership or NIO integration: consider `DatagramChannel` / `MulticastChannel` rather than depending on implementation quirks of `MulticastSocket`.
 
-Không nhất thiết chuyển một codebase đang dùng `DatagramSocket` đúng chuẩn sang `DatagramChannel` chỉ vì Java 15 đã thay implementation. Hai API công khai có hợp đồng khác nhau và đều đáng học.
+There is no requirement to migrate a clean `DatagramSocket` codebase to `DatagramChannel` solely because Java 15 changed the implementation. Both public APIs have distinct contracts and are worth knowing.
 
-## 4. Gửi một datagram: luôn xác định đúng bytes và địa chỉ
+## 4. Sending a Datagram: Always Specify Exact Bytes and Address
 
-Ví dụ trích đoạn (trong phương thức có `DatagramSocket socket` và `InetAddress remoteAddress`):
+Snippet example (inside a method with `DatagramSocket socket` and `InetAddress remoteAddress`):
 
 ```java
 byte[] payload = "PING".getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -110,16 +110,16 @@ DatagramPacket outgoing = new DatagramPacket(
 socket.send(outgoing);
 ```
 
-Hành vi:
+Behavior:
 
-- `payload` là **byte thực tế** được gửi qua UDP, không phải object Java `String`.
-- `payload.length` là **số byte** mà packet sẽ gửi.
-- `remoteAddress` và `remotePort` xác định endpoint đích.
-- `send(...)` hoàn tất **không chứng minh bên nhận đã nhận được packet**. UDP có thể mất, trễ, trùng hoặc đổi thứ tự.
+- `payload` holds the **actual bytes** sent over UDP, not a Java `String` object.
+- `payload.length` is the **byte count** the packet will send.
+- `remoteAddress` and `remotePort` identify the destination endpoint.
+- Completing `send(...)` **does not prove the receiver got the packet**. UDP can lose, delay, duplicate, or reorder packets.
 
-Với dữ liệu có Unicode như tiếng Việt, số byte UTF-8 có thể **lớn hơn** số ký tự UTF-16 của `String.length()`. Không dùng `text.length()` làm độ dài `DatagramPacket` khi buffer đã chuyển sang UTF-8.
+For Unicode text such as Vietnamese, the UTF-8 byte count can be **greater than** the UTF-16 character count from `String.length()`. Never pass `text.length()` as the `DatagramPacket` length once converted to UTF-8.
 
-Ví dụ:
+Example:
 
 ```java
 String greeting = "Xin chào";
@@ -127,34 +127,34 @@ byte[] utf8 = greeting.getBytes(java.nio.charset.StandardCharsets.UTF_8);
 System.out.println(utf8.length > greeting.length()); // true
 ```
 
-Độ dài datagram phải tính từ **mảng byte**, không phải số ký tự hiển thị.
+Datagram length must be measured from the **byte array**, not visible character counts.
 
-### Port 0 cho bài thử cục bộ
+### Port 0 for Local Tests
 
-Khi bind vào `new InetSocketAddress(loopback, 0)`, hệ điều hành chọn một port còn trống. Kiểm tra bằng `getLocalPort()` thay vì hardcode port vào expected output. Cách này giúp tránh xung đột khi nhiều test chạy cùng máy.
+When binding to `new InetSocketAddress(loopback, 0)`, the OS picks an available port. Inspect it via `getLocalPort()` instead of hardcoding a port into expected output. This prevents port collisions when multiple tests run on the same host.
 
-Ví dụ loopback IPv4:
+IPv4 loopback example:
 
 ```java
 InetAddress loopback = InetAddress.getByName("127.0.0.1");
 try (DatagramSocket socket =
         new DatagramSocket(new InetSocketAddress(loopback, 0))) {
-    System.out.println(socket.getLocalPort() > 0); // true nếu bind thành công
+    System.out.println(socket.getLocalPort() > 0); // true if bind succeeds
 }
 ```
 
-Các ví dụ hoàn chỉnh phía dưới dùng loopback để không cần mạng ngoài, nhưng vẫn đòi hỏi môi trường test cho phép tạo và dùng UDP socket.
+The complete examples below use loopback so no external network is needed, though the test environment must still permit creating and using UDP sockets.
 
-## 5. Nhận một datagram: getLength không phải độ dài mảng
+## 5. Receiving a Datagram: `getLength` Is Not the Array Length
 
-`DatagramSocket.receive(DatagramPacket)` nhận gói vào mảng byte do caller cung cấp. Khi trả về:
+`DatagramSocket.receive(DatagramPacket)` receives a packet into a caller-supplied byte array. Upon return:
 
-- `packet.getData()` là **toàn bộ buffer**, có thể lớn hơn dữ liệu vừa nhận.
-- `packet.getOffset()` là vị trí bắt đầu vùng hợp lệ.
-- `packet.getLength()` là **số byte dữ liệu đã nhận**.
-- `packet.getAddress()` và `packet.getPort()` là endpoint **nguồn gửi**.
+- `packet.getData()` is the **entire buffer**, which can be larger than the newly received data.
+- `packet.getOffset()` is the start index of the valid region.
+- `packet.getLength()` is the **number of data bytes received**.
+- `packet.getAddress()` and `packet.getPort()` identify the **sender endpoint**.
 
-Ví dụ:
+Example:
 
 ```java
 byte[] buffer = new byte[2048];
@@ -168,88 +168,88 @@ String content = new String(
         StandardCharsets.UTF_8);
 ```
 
-Đây là **mã trích đoạn** và giả định `socket` cùng import tương ứng đã tồn tại. Cách giải mã chỉ phần buffer được nhận giúp tránh đọc các byte trống/cũ.
+This is a **snippet** assuming `socket` and the relevant imports exist. Decoding only the received buffer slice avoids reading empty or stale bytes.
 
-**Không làm thế này:**
+**Do not do this:**
 
 ```java
-// Sai khi buffer lớn hơn message hoặc tái sử dụng buffer.
+// Wrong when buffer is larger than message or when buffer is reused.
 String wrong = new String(received.getData(), StandardCharsets.UTF_8);
 ```
 
-Trích đoạn sai có thể đưa thêm `\0` hoặc byte dư từ thông điệp trước vào `String`. Độ dài cần lấy từ public API, không phải đoán theo byte cuối khác zero hay kiểm tra private buffer position của JDK.
+The wrong snippet can introduce `\0` bytes or leftover bytes from an earlier message into the `String`. Length must come from the public API, not by guessing up to the first zero byte or inspecting private JDK buffer positions.
 
-### 5.1. Datagram dài hơn dung lượng nhận bị cắt
+### 5.1. Datagrams Longer Than Receive Capacity Are Truncated
 
-Một datagram là **đơn vị thông điệp**, không phải byte stream TCP. Nếu buffer nhận không đủ, dữ liệu vượt dung lượng có thể bị **truncation**; không có lần `receive` sau nào tự trả phần dư của chính datagram đó.
+A datagram is a **message unit**, not a TCP byte stream. If the receive buffer is too small, excess data may suffer **truncation**; no subsequent `receive` call automatically returns the remainder of that same datagram.
 
-Vì vậy, ứng dụng cần:
+Therefore, applications must:
 
-- Quy định kích thước datagram tối đa ở tầng giao thức.
-- Dành buffer đủ cho dữ liệu hợp lệ và giới hạn phía gửi.
-- Đưa trường độ dài hoặc phiên bản payload vào protocol khi cần để phát hiện dữ liệu bị cắt.
-- Không nghĩ rằng việc tăng `SO_RCVBUF` tự tăng kích thước **mảng byte** `DatagramPacket` đã cấp.
-- Tránh các UDP payload rất lớn dễ bị IP fragmentation; nếu cần truyền dữ liệu lớn, cân nhắc chia khối có protocol ở tầng ứng dụng hoặc sử dụng transport có cơ chế reliability/stream phù hợp.
+- Specify a maximum datagram size at the protocol layer.
+- Allocate buffers sufficient for valid data and enforce sender limits.
+- Include a length field or payload version in the protocol when needed to detect truncated data.
+- Never assume increasing `SO_RCVBUF` automatically enlarges the allocated `DatagramPacket` **`byte[]`**.
+- Avoid very large UDP payloads prone to IP fragmentation; if large transfers are needed, consider application-layer chunking with a protocol or using a transport with appropriate reliability/stream semantics.
 
-Trong chương trình đầy đủ, một buffer chỉ có 4 byte nhận gói `"HELLO-WORLD"` và chỉ giữ `"HELL"`.
+In the complete program below, a 4-byte buffer receives `"HELLO-WORLD"` and retains only `"HELL"`.
 
-### 5.2. Tái sử dụng DatagramPacket: thao tác an toàn là đặt lại capacity
+### 5.2. Reusing `DatagramPacket`: The Safe Operation Is Resetting Capacity
 
-Một `DatagramPacket` có **length** dùng làm giới hạn nhận và sau khi nhận cũng mô tả độ dài message. Khi tái sử dụng packet với một buffer lớn hơn, nên đặt lại giá trị length một cách rõ ràng:
+A `DatagramPacket` uses **`length`** both as the receive limit before `receive` and as the received message length afterward. When reusing a packet with a larger buffer, reset its length explicitly:
 
 ```java
 byte[] buffer = new byte[2048];
 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
 
 while (running) {
-    packet.setLength(buffer.length);  // Đặt lại dung lượng nhận.
+    packet.setLength(buffer.length);  // Reset receive capacity.
     socket.receive(packet);
     handle(packet.getData(), packet.getOffset(), packet.getLength());
 }
 ```
 
-Đây là **mã minh họa trong phương thức**, giả định `running`, `socket` và hàm `handle` đã được định nghĩa.
+This is an **illustrative snippet inside a method**, assuming `running`, `socket`, and `handle` are already defined.
 
-Đừng viết test dựa trên **chi tiết một implementation** rằng packet luôn tự điều chỉnh capacity khi tái sử dụng, hoặc ngược lại luôn giữ đúng length cũ. Tập trung vào điều bạn kiểm soát bằng API: **thiết lập length trước mỗi lần nhận**, đọc `getLength()` sau mỗi lần nhận.
+Do not write tests relying on an **implementation detail** that a packet always resets capacity automatically on reuse, or conversely always keeps the old length. Stick to what you control via the API: **set length before every receive**, and read `getLength()` after every receive.
 
-Điểm này càng đáng chú ý với Java 15+: việc JDK thay implementation của DatagramSocket có thể làm lộ ra các test vốn vô tình phụ thuộc vào một hành vi không được mô tả rõ trong thiết kế ứng dụng.
+This is especially relevant in Java 15+: swapping the JDK's `DatagramSocket` implementation can expose tests that accidentally depended on undocumented behavior.
 
-### 5.3. Byte buffer có offset
+### 5.3. Byte Buffers with Offsets
 
-`DatagramPacket(byte[] buf, int offset, int length)` cho phép nhận vào một phần mảng. Khi tạo String, bắt buộc dùng cả `getOffset()` và `getLength()`.
+`DatagramPacket(byte[] buf, int offset, int length)` allows receiving into a sub-array slice. When creating a `String`, you must pass both `getOffset()` and `getLength()`.
 
-Không nhầm `length` với **chỉ số kết thúc**; nó là số byte có hiệu lực tính từ offset. Với packet có buffer được tái sử dụng, tuyệt đối không dùng `buffer.length` thay cho số byte thực nhận để parse JSON/protobuf hoặc lưu file.
+Do not confuse `length` with the **ending index**; it is the number of valid bytes starting from offset. With reused buffers, never use `buffer.length` instead of actual received bytes when parsing JSON/protobuf or saving files.
 
-## 6. UDP connect() không phải TCP handshake
+## 6. UDP `connect()` Is Not a TCP Handshake
 
-`DatagramSocket.connect(InetAddress,int)` đặt **peer mặc định** cho socket UDP. Socket chỉ gửi/nhận datagram từ peer đó theo các quy tắc API; đây **không phải thủ tục bắt tay thiết lập phiên tin cậy**.
+`DatagramSocket.connect(InetAddress,int)` sets a **default peer** for the UDP socket. The socket only sends/receives datagrams with that peer per API rules; this is **not a handshake establishing a reliable session**.
 
 ```java
 sender.connect(remoteAddress, remotePort);
 System.out.println(sender.isConnected());
 ```
 
-Một `true` ở `isConnected()` chỉ cho biết trạng thái peer đã được cấu hình trong socket — **không xác nhận remote server có chạy, nhận được gói, đồng ý giao thức hay xác thực danh tính**.
+A `true` from `isConnected()` only indicates peer state was configured on the socket—**it does not confirm the remote server is running, received packets, agrees on the protocol, or authenticated its identity**.
 
-Kết nối UDP cũng không bảo đảm:
+A UDP connection also does not guarantee:
 
-- Dữ liệu giao thành công.
-- Các packet đến đúng thứ tự.
-- Không bị nhận trùng.
-- Có mã hóa, xác thực nội dung hay chống giả mạo.
-- Remote có cùng giao thức ứng dụng.
+- Successful data delivery.
+- Packets arriving in order.
+- Absence of duplicates.
+- Encryption, content integrity, or anti-spoofing.
+- That the remote uses the same application protocol.
 
-UDP không có luồng byte đáng tin cậy như TCP. Nếu ứng dụng cần reliability, retransmission/ACK, sequence number, checksum ứng dụng, timeout, congestion control hoặc xác thực, phải thiết kế các cơ chế phù hợp ở lớp trên hoặc chọn một transport đã hỗ trợ chúng.
+UDP has no TCP-style reliable byte stream. If an application needs reliability, retransmission/ACKs, sequence numbers, application checksums, timeouts, congestion control, or authentication, those mechanisms must be designed at a higher layer or a transport that already supports them must be chosen.
 
-### Lưu ý với lỗi ICMP
+### Note on ICMP Errors
 
-Trên socket UDP đã `connect`, một số thao tác có thể ném `PortUnreachableException` nếu hệ thống biết remote không đến được. Nhưng tài liệu Java nói **không bảo đảm exception sẽ phát sinh**. Không dùng sự vắng mặt của `PortUnreachableException` làm bằng chứng dịch vụ đích còn sống.
+On a `connect`ed UDP socket, some operations may throw `PortUnreachableException` if the system learns the remote is unreachable. Yet Java documentation states **there is no guarantee an exception will be thrown**. Never treat the absence of `PortUnreachableException` as proof that the target service is alive.
 
-Nếu cần kiểm tra tình trạng peer, dùng protocol heartbeat/ACK hoặc request/response ở tầng ứng dụng có timeout và xác thực phù hợp.
+If peer liveness checks are needed, use an application-layer protocol heartbeat/ACK or request/response with appropriate timeouts and authentication.
 
-## 7. Timeout và quản lý tài nguyên bằng API chính thức
+## 7. Timeouts and Resource Management via Official APIs
 
-Một lời gọi `receive` trên socket blocking có thể chờ vô thời hạn nếu không có datagram. Để test và production không treo vô hạn:
+A `receive` call on a blocking socket can wait forever if no datagram arrives. To prevent tests and production services from hanging indefinitely:
 
 ```java
 socket.setSoTimeout(5000);
@@ -257,31 +257,31 @@ DatagramPacket packet = new DatagramPacket(new byte[1024], 1024);
 try {
     socket.receive(packet);
 } catch (java.net.SocketTimeoutException timeout) {
-    // Không nhận được datagram trong khoảng chờ được cấu hình.
+    // No datagram received within configured wait window.
 }
 ```
 
-`setSoTimeout(5000)` đặt giới hạn chờ nhận là **5.000 ms**. Timeout không có nghĩa remote chắc chắn chết hay việc gửi chắc chắn thất bại. Socket vẫn còn hợp lệ để tiếp tục nếu không có lỗi khác.
+`setSoTimeout(5000)` sets a receive wait limit of **5,000 ms**. A timeout does not mean the remote is definitely dead or that sending definitely failed. The socket remains valid to continue using if no other error occurred.
 
-**Không dùng** một hằng số timeout cho mọi môi trường mà không nghĩ tới latency, tải hệ thống, packet loss và yêu cầu ứng dụng. Test loopback có thể dùng timeout tương đối ngắn, production cần chính sách khác.
+**Do not apply** one constant timeout across all environments without considering latency, system load, packet loss, and application requirements. Loopback tests can use relatively short timeouts; production needs a different policy.
 
-Đóng socket:
+Closing sockets:
 
 ```java
 try (DatagramSocket socket = new DatagramSocket()) {
     // send/receive...
-} // socket.close() được gọi.
+} // socket.close() is called.
 ```
 
-Với `DatagramChannel`, cũng sử dụng `try-with-resources`. Việc đóng channel ảnh hưởng tới socket được tạo từ chính channel đó theo hợp đồng public, chứ không cần gọi trực tiếp code implementation để đóng file descriptor.
+With `DatagramChannel`, also use `try-with-resources`. Closing the channel affects any socket created from that channel per the public contract—there is no need to call internal implementation code to close file descriptors directly.
 
-## 8. DatagramSocket.getChannel() và DatagramChannel.socket()
+## 8. `DatagramSocket.getChannel()` and `DatagramChannel.socket()`
 
-Một bẫy khác khi nhìn JDK nội bộ: kể cả khi một bản JDK có thể triển khai `DatagramSocket` bằng cơ chế NIO, **không có nghĩa public `DatagramSocket.getChannel()` phải luôn trả một `DatagramChannel`**.
+Another trap when looking at JDK internals: even if a JDK release implements `DatagramSocket` internally using NIO mechanisms, **that does not mean public `DatagramSocket.getChannel()` must always return a `DatagramChannel`**.
 
-Tài liệu nói `DatagramSocket.getChannel()` chỉ trả channel gắn với socket **nếu socket thực sự được tạo từ `DatagramChannel.open(...)`**. Với socket tạo trực tiếp bằng constructor `new DatagramSocket(...)`, kết quả public API là `null`.
+Documentation states `DatagramSocket.getChannel()` returns a channel associated with the socket **only if the socket was actually created via `DatagramChannel.open(...)`**. For a socket constructed directly via `new DatagramSocket(...)`, the public API returns `null`.
 
-Ví dụ:
+Example:
 
 ```java
 try (DatagramSocket direct = new DatagramSocket()) {
@@ -289,7 +289,7 @@ try (DatagramSocket direct = new DatagramSocket()) {
 }
 ```
 
-Ngược lại, khi bạn chủ động tạo một channel:
+Conversely, when you explicitly create a channel:
 
 ```java
 try (DatagramChannel channel = DatagramChannel.open()) {
@@ -298,13 +298,13 @@ try (DatagramChannel channel = DatagramChannel.open()) {
 }
 ```
 
-Đây là **hợp đồng quan hệ giữa hai API công khai**. Không cố lấy “NIO implementation ẩn” bằng reflection trên socket chỉ để gọi các chức năng mà public API không hứa.
+This is a **contractual relationship between two public APIs**. Do not try to extract a "hidden NIO implementation" from a socket via reflection just to invoke capabilities the public API does not promise.
 
-Nếu muốn dùng `DatagramChannel`, **hãy tạo và giữ `DatagramChannel` ngay từ đầu**. Đừng lấy một `DatagramSocket` có sẵn rồi giả định có channel kèm theo.
+If you want `DatagramChannel`, **create and hold `DatagramChannel` from the start**. Do not take a pre-existing `DatagramSocket` and assume a channel is attached.
 
-## 9. DatagramChannel: phương án public NIO cho UDP
+## 9. `DatagramChannel`: The Public NIO Option for UDP
 
-`DatagramChannel` dùng `ByteBuffer` và `SocketAddress` thay vì `DatagramPacket`:
+`DatagramChannel` uses `ByteBuffer` and `SocketAddress` instead of `DatagramPacket`:
 
 ```java
 InetAddress loopback = InetAddress.getByName("127.0.0.1");
@@ -326,61 +326,61 @@ try (DatagramChannel receiver =
 }
 ```
 
-Đây là **mã minh họa cần imports**, còn chương trình hoàn chỉnh ở phần sau có đầy đủ imports và assertions.
+This is an **illustrative snippet needing imports**, whereas the complete program later includes all imports and assertions.
 
-Cần hiểu:
+Key points to understand:
 
-- `DatagramChannel.open(StandardProtocolFamily.INET)` tạo channel IPv4; `INET6` là lựa chọn khi cần IPv6 và môi trường hỗ trợ.
-- `send(ByteBuffer, SocketAddress)` truyền các byte còn lại giữa `position` và `limit` của buffer nguồn.
-- `receive(ByteBuffer)` ghi byte vào buffer đích từ `position` hiện tại, trả địa chỉ nguồn nếu nhận được datagram.
-- `flip()` của `ByteBuffer` chuẩn bị buffer từ chế độ ghi sang đọc.
-- Trong **blocking mode** (mặc định), `receive` có thể chờ datagram; với **non-blocking mode**, `receive` có thể trả `null` khi chưa có dữ liệu. Dùng `Selector` nếu kiến trúc cần multiplex nhiều channel.
-- Không bê nguyên giả định `SO_TIMEOUT` của `DatagramSocket` vào vòng `DatagramChannel.receive` non-blocking; quản lý timeout/selector theo API NIO tương ứng.
+- `DatagramChannel.open(StandardProtocolFamily.INET)` creates an IPv4 channel; `INET6` is the choice when IPv6 is needed and supported.
+- `send(ByteBuffer, SocketAddress)` sends the remaining bytes between the source buffer's `position` and `limit`.
+- `receive(ByteBuffer)` writes bytes into the destination buffer starting at its current `position`, returning the source address if a datagram was received.
+- `ByteBuffer.flip()` switches the buffer from writing mode to reading mode.
+- In **blocking mode** (default), `receive` can wait for a datagram; in **non-blocking mode**, `receive` can return `null` when no data is ready. Use a `Selector` if your architecture needs to multiplex multiple channels.
+- Do not carry `DatagramSocket`'s `SO_TIMEOUT` assumptions into a non-blocking `DatagramChannel.receive` loop; manage timeouts/selectors using the appropriate NIO APIs.
 
-**Lưu ý portability:** việc channel có thể cấu hình non-blocking, join multicast hay set socket options là lý do chọn NIO; không cần tham chiếu một lớp `sun.nio.ch` nào để đạt các tính năng này.
+**Portability note:** configuring non-blocking mode, joining multicast, or setting socket options are the very reasons to use NIO—never reference any `sun.nio.ch` class to obtain these features.
 
-## 10. Socket options: public nhưng không phải mọi tác động đều bảo đảm tuyệt đối
+## 10. Socket Options: Public, Yet Not Every Effect Is Strictly Guaranteed
 
-Java cung cấp tên option công khai qua `StandardSocketOptions`, ví dụ:
+Java exposes public option names via `StandardSocketOptions`, for instance:
 
 ```java
 socket.setOption(StandardSocketOptions.SO_RCVBUF, 64 * 1024);
 int actual = socket.getOption(StandardSocketOptions.SO_RCVBUF);
 ```
 
-Tùy chọn `SO_RCVBUF` hay `SO_SNDBUF` là **gợi ý/cấu hình cho bộ đệm của network stack**; hệ điều hành và provider có thể áp dụng, giới hạn hoặc điều chỉnh giá trị. Đừng mặc định lần gọi set thành công chứng minh thực tế bộ đệm luôn có kích thước y hệt đã yêu cầu.
+Options like `SO_RCVBUF` or `SO_SNDBUF` are **hints/configurations for the network stack's buffers**; the OS and provider can apply, clamp, or adjust the value. Never assume a successful set proves the actual buffer has the exact requested size.
 
-Kiểm tra bằng:
+Verify by:
 
-- `socket.supportedOptions()` để biết option public có được hỗ trợ.
-- `getOption(...)` hoặc accessor cụ thể để xem giá trị hiệu dụng.
-- Benchmark và test trong môi trường triển khai thật thay vì suy ra từ implementation.
+- Calling `socket.supportedOptions()` to see whether a public option is supported.
+- Calling `getOption(...)` or specific accessors to see the effective value.
+- Benchmarking and testing in the real deployment environment instead of inferring from implementation.
 
-Các thay đổi buffer socket **không đảm bảo việc nhận datagram không bị mất** khi ứng dụng xử lý chậm. UDP vẫn có thể drop do quá tải buffer, routing hoặc network.
+Socket buffer adjustments **do not guarantee datagrams won't be dropped** when the application processes slowly. UDP can still drop packets due to buffer overflow, routing, or network conditions.
 
-### Multicast hiện đại
+### Modern Multicast
 
-Với multicast, chú ý `NetworkInterface`, `IP_MULTICAST_IF`, `SO_REUSEADDR` và điều kiện OS/network. Theo API tài liệu, `DatagramChannel`/`MulticastChannel` là lựa chọn cần cân nhắc khi cần multicast có kiểm soát tốt, bao gồm source-specific multicast khi môi trường hỗ trợ.
+For multicast, pay attention to `NetworkInterface`, `IP_MULTICAST_IF`, `SO_REUSEADDR`, and OS/network conditions. Per API documentation, `DatagramChannel`/`MulticastChannel` are the right options to consider when fine-grained multicast control is needed, including source-specific multicast where supported.
 
-Không dựa vào giả định rằng tất cả interface/stack hỗ trợ cùng một multicast group, hay socket bind địa chỉ cụ thể sẽ luôn nhận multicast trên mọi OS. Test multicast ở network triển khai, không chỉ test loopback.
+Do not assume every interface/stack supports the same multicast groups, or that a socket bound to a specific address will always receive multicast across all OSes. Test multicast on real deployment networks, not solely on loopback.
 
-Tránh các phương thức thiết lập system-wide socket implementation factory cũ; đây không phải cách khuyến nghị để tùy biến một ứng dụng UDP hiện đại.
+Avoid the old system-wide socket implementation factory methods; they are not the recommended way to customize modern UDP applications.
 
-## 11. Chương trình Java hoàn chỉnh: kiểm thử API công khai
+## 11. Complete Java Program: Testing the Public API
 
-Tạo tệp **`PublicUdpApiDemo.java`** bằng UTF-8. Chương trình dùng chính public API `DatagramSocket`, `DatagramPacket` và `DatagramChannel`. Nó hoạt động trên **loopback 127.0.0.1**, tự chọn port từ hệ điều hành và không cần internet.
+Create the file **`PublicUdpApiDemo.java`** with UTF-8. The program uses strictly the public APIs `DatagramSocket`, `DatagramPacket`, and `DatagramChannel`. It operates on **loopback 127.0.0.1**, lets the OS assign ports, and needs no Internet access.
 
-Mục đích kiểm thử:
+Test objectives:
 
-- Kiểm soát timeout và port ephemeral qua accessor public.
-- Cấu hình UDP peer bằng `connect`, không suy đoán remote đã bắt tay.
-- Gửi PING và nhận PONG, kiểm tra địa chỉ nguồn và độ dài nhận.
-- Cố tình nhận datagram dài bằng buffer thật sự chỉ có bốn byte để quan sát truncate.
-- Đặt lại capacity bằng `DatagramPacket.setLength(buffer.length)` trước lần nhận khác.
-- Kiểm tra UTF-8 byte length và giao tiếp bằng `DatagramChannel`.
-- Chứng minh hợp đồng `getChannel()`: socket tạo trực tiếp **không** tự có public channel, channel tạo qua NIO có socket liên kết.
+- Control timeout and ephemeral ports via public accessors.
+- Configure a UDP peer with `connect` without inferring a remote handshake.
+- Send PING and receive PONG, checking source address and received length.
+- Intentionally receive a long datagram into a 4-byte buffer to observe truncation.
+- Restore capacity with `DatagramPacket.setLength(buffer.length)` before another receive.
+- Verify UTF-8 byte length and communication via `DatagramChannel`.
+- Demonstrate the `getChannel()` contract: a directly created socket **does not** expose a public channel, whereas an NIO-created channel has an associated socket.
 
-### 11.1. Mã nguồn đầy đủ
+### 11.1. Complete Source Code
 
 ```java
 import java.net.DatagramPacket;
@@ -486,16 +486,16 @@ public final class PublicUdpApiDemo {
 }
 ```
 
-### 11.2. Biên dịch và chạy
+### 11.2. Compiling and Running
 
-Với JDK 17 hoặc mới hơn, từ thư mục chứa `PublicUdpApiDemo.java`:
+With JDK 17 or newer, from the directory containing `PublicUdpApiDemo.java`:
 
 ```bash
 javac --release 17 -encoding UTF-8 PublicUdpApiDemo.java
 java PublicUdpApiDemo
 ```
 
-**Stdout chính xác trong môi trường cho phép UDP loopback:**
+**Exact stdout in an environment permitting UDP loopback:**
 
 ```text
 timeoutConfigured=PASS
@@ -513,131 +513,131 @@ nioDatagram=PASS
 publicChannelLink=PASS
 ```
 
-Chương trình dùng thời gian chờ để tránh `DatagramSocket.receive` block vô hạn nếu môi trường mạng cấm UDP; NIO channel ở đoạn cuối dùng blocking receive sau khi đã gửi packet trong cùng process. Môi trường sandbox/CI chặn socket hoặc UDP có thể khiến bài test **không chạy được** dù code đã biên dịch hợp lệ. Khi đó cần phân biệt hạn chế môi trường với lỗi trong Java, thay vì “fix” bằng cách lấy quyền truy cập implementation nội bộ.
+The program uses timeouts to avoid `DatagramSocket.receive` blocking indefinitely if the network environment forbids UDP; the NIO channel section at the end uses blocking receive after sending a packet in the same process. Sandboxed/CI environments that block sockets or UDP may prevent the test from **running** even though the code compiles cleanly. In that case, distinguish environment restrictions from Java bugs rather than "fixing" it by reaching into internal implementations.
 
-### 11.3. Diễn giải 13 kết quả
+### 11.3. Interpreting the 13 Results
 
-| Kết quả | Hợp đồng API được kiểm tra |
+| Result | Public API Contract Verified |
 | --- | --- |
-| `timeoutConfigured=PASS` | `setSoTimeout/getSoTimeout` công khai hoạt động |
-| `ephemeralPorts=PASS` | Bind port 0 và `getLocalPort` trả port được OS chọn |
-| `peerConfigured=PASS` | `connect/isConnected/getPort` phản ánh peer đã cấu hình |
-| `channelContract=PASS` | Socket tạo trực tiếp có `getChannel() == null`, không đồng nghĩa JDK không dùng NIO nội bộ |
-| `receivedPayload=PASS` | `getData/getOffset/getLength` giải mã đúng PING |
-| `receivedSource=PASS` | `getPort` sau receive phản ánh nguồn gửi |
-| `receivedLength=PASS` | Độ dài nhận từ packet bằng bốn byte PING |
-| `replyPayload=PASS` | Dùng địa chỉ/port nhận được để gửi reply, đọc PONG |
-| `shortBufferTruncates=PASS` | Buffer bốn byte chỉ nhận bốn byte đầu của message dài |
-| `resetCapacity=PASS` | `setLength(buffer.length)` trước khi tái sử dụng packet cho đủ dung lượng |
-| `utf8ByteLength=PASS` | Số byte UTF-8 có thể khác `String.length()` |
-| `nioDatagram=PASS` | NIO dùng `send/receive` với `ByteBuffer` và địa chỉ nguồn |
-| `publicChannelLink=PASS` | Socket lấy từ `DatagramChannel.socket()` có liên kết channel public theo contract |
+| `timeoutConfigured=PASS` | Public `setSoTimeout/getSoTimeout` works |
+| `ephemeralPorts=PASS` | Binding port 0 and `getLocalPort` return OS-selected ports |
+| `peerConfigured=PASS` | `connect/isConnected/getPort` reflect configured peer |
+| `channelContract=PASS` | Directly created socket has `getChannel() == null`, which does not mean the JDK avoids NIO internally |
+| `receivedPayload=PASS` | `getData/getOffset/getLength` decode PING accurately |
+| `receivedSource=PASS` | `getPort` after receive reflects sender source |
+| `receivedLength=PASS` | Received packet length equals PING's four bytes |
+| `replyPayload=PASS` | Using received address/port to send reply, reading PONG |
+| `shortBufferTruncates=PASS` | Four-byte buffer receives only the first four bytes of a longer message |
+| `resetCapacity=PASS` | `setLength(buffer.length)` before reusing packet restores full capacity |
+| `utf8ByteLength=PASS` | UTF-8 byte count can differ from `String.length()` |
+| `nioDatagram=PASS` | NIO uses `send/receive` with `ByteBuffer` and source address |
+| `publicChannelLink=PASS` | Socket obtained from `DatagramChannel.socket()` has the public channel link per contract |
 
-**Tại sao test không in số port hoặc tên implementation?** Port động do OS chọn; tên class/stack nội bộ do JDK quyết định. Test chỉ khẳng định những điều được public API bảo đảm. Đây chính là trọng tâm của bài.
+**Why doesn't the test print port numbers or implementation class names?** Ephemeral ports are OS-chosen; internal class/stack names are JDK-determined. The test asserts only what the public API guarantees. That is the core lesson.
 
-## 12. Hướng xử lý lỗi và khác biệt môi trường
+## 12. Error Handling and Environmental Differences
 
-### 12.1. Timeout không phải bằng chứng “server chết”
+### 12.1. Timeout Is Not Proof of a "Dead Server"
 
-`SocketTimeoutException` khi nhận nghĩa là trong khoảng chờ đã cấu hình, socket **không nhận được một datagram phù hợp**. Có thể vì packet mất, firewall, network, peer không chạy, lỗi địa chỉ, packet bị lọc hoặc scheduler chậm.
+`SocketTimeoutException` on receive means within the configured wait window, the socket **did not receive a matching datagram**. Possible causes include packet loss, firewall, network issues, peer not running, wrong address, filtered packets, or scheduler delay.
 
-Ứng dụng có thể retry theo protocol, nhưng phải cân nhắc **idempotency**, giới hạn số lần, backoff và chính sách tránh duplicate/replay. Không mặc định mọi request UDP có thể lặp vô hạn.
+Applications can retry per protocol, but must account for **idempotency**, retry limits, backoff, and anti-duplicate/replay policies. Never assume every UDP request can be retried indefinitely.
 
-### 12.2. PortUnreachableException không phải thông báo lỗi bắt buộc
+### 12.2. `PortUnreachableException` Is Not a Guaranteed Error Notification
 
-Ngay cả khi UDP remote port đóng, hệ điều hành có thể không gửi hoặc không phân phối ICMP error theo cách Java nhận được. Vì vậy **không thấy exception** không chứng minh remote thật sự lắng nghe. Lập health check/ACK ở tầng ứng dụng khi có yêu cầu.
+Even when a remote UDP port is closed, the OS may not send or deliver an ICMP error in a way Java receives. Therefore **not seeing an exception** does not prove the remote is genuinely listening. Implement application-layer health checks/ACKs when required.
 
-### 12.3. IPv4 và IPv6
+### 12.3. IPv4 and IPv6
 
-Một ứng dụng có thể chạy trên máy chỉ có IPv6 hoặc dual-stack. Việc “mặc định open socket” chọn họ địa chỉ nào còn phụ thuộc môi trường. Trong bài test, chúng ta **chỉ rõ loopback IPv4 127.0.0.1** và `StandardProtocolFamily.INET` cho NIO để tránh phụ thuộc default.
+An application may run on an IPv6-only or dual-stack machine. Which address family "default socket open" picks depends on the environment. In the test, we **explicitly specified IPv4 loopback `127.0.0.1`** and `StandardProtocolFamily.INET` for NIO to avoid relying on defaults.
 
-Trong code production, cần hỗ trợ DNS trả cả IPv4/IPv6, kiểm tra route và network interface thật. Không so sánh tên host nội bộ hoặc ép cast implementation để suy ra network family; dùng các API public như `InetAddress` và `StandardProtocolFamily` khi thích hợp.
+In production code, handle DNS returning both IPv4/IPv6, verify routes, and inspect real network interfaces. Never compare internal host names or cast implementations to infer network family; use public APIs like `InetAddress` and `StandardProtocolFamily` where appropriate.
 
-### 12.4. Socket buffer vs message buffer
+### 12.4. Socket Buffer vs Message Buffer
 
-`SO_RCVBUF` là cấu hình/hint cho network stack; `DatagramPacket.getData()` là mảng byte Java do ứng dụng cấp. Tăng `SO_RCVBUF` không có nghĩa một `new byte[64]` có thể nhận đầy đủ datagram 1.000 byte.
+`SO_RCVBUF` is a configuration/hint for the network stack; `DatagramPacket.getData()` is the application-allocated Java byte array. Increasing `SO_RCVBUF` does not mean a `new byte[64]` can hold a full 1,000-byte datagram.
 
-Muốn giảm truncation cần **buffer của ứng dụng đủ lớn** và protocol có giới hạn message hợp lý. Còn để giảm drop khi xử lý chậm, cân nhắc điều chỉnh socket buffer, kiến trúc xử lý và kiểm thử tải; không có tham số duy nhất bảo đảm không bao giờ mất UDP packet.
+To avoid truncation, make the **application's buffer large enough** and define sensible protocol message limits. To reduce drops under slow processing, consider tuning socket buffers, processing architecture, and load testing; no single parameter guarantees zero UDP packet loss.
 
-## 13. Checklist khi nâng JDK hoặc đổi implementation
+## 13. Checklist When Upgrading JDKs or Switching Implementations
 
-| Kiểm tra | Đúng trọng tâm API công khai |
+| Check | Public-API Focus |
 | --- | --- |
-| Dự án chỉ import `java.net` / `java.nio` / `java.nio.channels` chuẩn cho UDP? | Không phụ thuộc `sun.*` hoặc tên lớp nội bộ |
-| Có dùng reflection vào field private của socket không? | Loại bỏ; tìm accessor/method public |
-| Có dựa vào system property để bật implementation datagram “cũ” không? | Tránh, không coi là hợp đồng lâu dài |
-| Có giải mã đúng `getOffset/getLength` không? | Không dùng cả `getData().length` nếu dữ liệu ngắn hơn |
-| Có reset `packet.setLength(capacity)` trước khi tái sử dụng? | Rõ ràng và tránh suy luận từ implementation |
-| Có quy tắc buffer tối đa cho protocol không? | Tránh truncation, hạn chế UDP payload lớn |
-| Có `setSoTimeout` hoặc selector phù hợp? | Tránh block vô hạn trong server/test |
-| Có dùng `try-with-resources` để đóng socket/channel? | Tránh leak tài nguyên |
-| Có hiểu `connect` UDP không chứng minh peer tồn tại? | Nếu cần reliability phải có ACK/tầng ứng dụng |
-| Có test trên IPv4/IPv6 và OS cần hỗ trợ? | Tránh giả định stack mặc định |
-| Có kiểm thử multicast trên interface thật? | Không dựa vào hành vi loopback/wildcard không bảo đảm |
-| Có kết luận dựa trên `getChannel()` đúng public contract? | Không suy đoán delegate nội bộ |
-| Có giả định `PortUnreachableException` luôn xuất hiện? | Không; exception này không được bảo đảm |
-| Có phân biệt byte length với Java String length? | Dùng UTF-8 và `byte[].length` |
-| Có đánh giá bảo mật/anti-replay của tầng ứng dụng? | UDP không tự mã hóa hay xác thực |
+| Does the project only import standard `java.net` / `java.nio` / `java.nio.channels` for UDP? | No dependency on `sun.*` or internal class names |
+| Is reflection used on private socket fields? | Remove it; look for public accessors/methods |
+| Does it rely on a system property to enable the "old" datagram implementation? | Avoid; never treat it as a long-term contract |
+| Does it decode strictly `getOffset/getLength`? | Never use full `getData().length` when data is shorter |
+| Does it reset `packet.setLength(capacity)` before reuse? | Explicit and independent of implementation quirks |
+| Are max protocol buffer rules defined? | Prevents truncation, avoids oversized UDP payloads |
+| Are appropriate `setSoTimeout` or selectors configured? | Prevents infinite blocking in servers/tests |
+| Is `try-with-resources` used to close sockets/channels? | Prevents resource leaks |
+| Is it understood that UDP `connect` does not prove peer existence? | Reliability requires application-layer ACKs |
+| Tested on target IPv4/IPv6 and OSes? | Avoids default-stack assumptions |
+| Tested multicast on real interfaces? | Do not rely on unguaranteed loopback/wildcard behavior |
+| Are conclusions about `getChannel()` faithful to the public contract? | Do not guess internal delegates |
+| Assumed `PortUnreachableException` always fires? | No; this exception is not guaranteed |
+| Distinguished byte length from Java String length? | Use UTF-8 and `byte[].length` |
+| Evaluated application-layer security/anti-replay? | UDP provides neither encryption nor authentication |
 
-## 14. Các sai lầm điển hình
+## 14. Typical Mistakes
 
-| Sai lầm | Rủi ro | Cách thay |
+| Mistake | Risk | Replacement |
 | --- | --- | --- |
-| Import hoặc phản chiếu `sun.nio.ch.*` để dùng UDP | JDK nâng cấp có thể đổi class/field/method | Dùng `DatagramSocket`/`DatagramChannel` public |
-| Đặt phụ thuộc vào implementation flag của JDK cũ | Flag có thể bị bỏ hoặc có nghĩa khác | Xác minh contract và test trên JDK đích |
-| Suy ra `getChannel()!=null` vì JDK dùng NIO phía dưới | Public `getChannel` chỉ có giá trị trong trường hợp socket được tạo từ channel | Khởi tạo `DatagramChannel.open` nếu cần NIO |
-| Giải mã toàn bộ `packet.getData()` | Đọc byte trống/byte cũ | Dùng `getOffset/getLength` |
-| Giữ `getLength()` của lần nhận trước làm capacity | Bất định/giới hạn nhận ở lần tiếp theo | Đặt lại `setLength(buffer.length-offset)` |
-| Dùng `String.length()` làm độ dài UDP payload UTF-8 | Có thể cắt mất một phần byte của chữ có dấu | Dùng `bytes.length` |
-| Tin `send()` thành công nghĩa là đã giao | UDP không có ACK bắt buộc | Thiết kế protocol ACK/timeout/retry |
-| Tin `isConnected()` như TCP handshake | UDP chỉ cấu hình peer | Kiểm tra tầng ứng dụng nếu cần |
-| Nghĩ tăng `SO_RCVBUF` sẽ tăng `byte[]` | Hai loại buffer khác nhau | Cấp buffer nhận đúng kích thước |
-| Dùng `PortUnreachableException` để kiểm tra sức khỏe remote | Exception không bảo đảm phát sinh | Health check/ACK riêng |
-| Dùng `DatagramChannel.receive` non-blocking mà chờ nó luôn block | Non-blocking có thể trả `null` ngay | Selector/poll theo API NIO |
-| Cho rằng packet dài sẽ tự chia qua nhiều lần `receive` | UDP giữ biên thông điệp, phần vượt buffer bị bỏ | Dùng giao thức chunking hoặc transport thích hợp |
-| Không đóng socket khi lỗi | Tốn port/file descriptor | `try-with-resources` |
-| Test hardcode port ephemeral hoặc class name JDK | Test không ổn định giữa máy và release | Kiểm tra giá trị public và invariant |
-| Dựa vào thứ tự đến của các gói UDP | UDP không cam kết thứ tự | Sequence number và reorder logic nếu cần |
+| Importing or reflecting `sun.nio.ch.*` for UDP | JDK upgrades can rename/remove classes, fields, or methods | Use public `DatagramSocket`/`DatagramChannel` |
+| Depending on legacy JDK implementation flags | Flags may be removed or change meaning | Verify contracts and test on target JDKs |
+| Inferring `getChannel() != null` because JDK uses NIO internally | Public `getChannel` is only non-null when socket was created from a channel | Open `DatagramChannel.open` when NIO is needed |
+| Decoding all of `packet.getData()` | Reads empty/stale bytes | Use `getOffset/getLength` |
+| Keeping previous receive's `getLength()` as capacity | Unpredictable/capped next receive | Reset `setLength(buffer.length - offset)` |
+| Using `String.length()` as UTF-8 UDP payload length | Truncates trailing bytes of accented/multi-byte text | Use `bytes.length` |
+| Trusting successful `send()` means delivered | UDP has no mandatory ACK | Design protocol ACK/timeout/retry |
+| Trusting `isConnected()` as a TCP handshake | UDP only configures a peer | Verify at application layer if needed |
+| Thinking increasing `SO_RCVBUF` enlarges `byte[]` | Two separate buffer layers | Allocate a properly sized receive buffer |
+| Using `PortUnreachableException` for remote health checks | Exception is not guaranteed to be thrown | Dedicated health check/ACK |
+| Calling non-blocking `DatagramChannel.receive` expecting it to block | Non-blocking may return `null` immediately | Selector/poll per NIO API |
+| Assuming large packets split across multiple `receive` calls | UDP keeps message boundaries; excess is dropped | Use chunking protocol or suitable transport |
+| Failing to close sockets on errors | Exhausts ports/file descriptors | `try-with-resources` |
+| Hardcoding ephemeral ports or JDK class names in tests | Tests become flaky across hosts and releases | Assert public values and invariants |
+| Relying on arrival order of UDP packets | UDP makes no ordering guarantees | Sequence numbers and reorder logic if needed |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Bài 1.** Một JDK mới thay implementation của `DatagramSocket`, nhưng những lệnh `send/receive/getLength` vẫn chạy đúng. Ứng dụng có cần phản chiếu lớp implementation cũ để “tương thích Java 15” không?
+**Exercise 1.** A newer JDK replaces `DatagramSocket`'s implementation, yet `send/receive/getLength` continue working properly. Does the application need to reflect on the old implementation class for "Java 15 compatibility"?
 
-**Đáp án:** Không. JEP 373 nhấn mạnh sự thay đổi **bên dưới API**; ứng dụng phải phụ thuộc vào hợp đồng public.
+**Answer:** No. JEP 373 emphasized changing things **beneath the API**; applications must depend on the public contract.
 
-**Bài 2.** Bạn tạo `DatagramSocket socket = new DatagramSocket();`, gọi `socket.getChannel()` và thấy `null`. Có kết luận được JDK chắc chắn không dùng bất kỳ cơ chế NIO nội bộ nào không?
+**Exercise 2.** You create `DatagramSocket socket = new DatagramSocket();`, call `socket.getChannel()`, and see `null`. Can you conclude the JDK definitely uses no internal NIO mechanism?
 
-**Đáp án:** Không. `getChannel()` mô tả **channel public gắn với socket được tạo từ DatagramChannel.open**; nó không phải API tiết lộ delegate nội bộ của JDK.
+**Answer:** No. `getChannel()` describes the **public channel associated with a socket created from `DatagramChannel.open`**; it is not an API exposing the JDK's internal delegate.
 
-**Bài 3.** Receiver tạo `new DatagramPacket(new byte[4],4)` rồi nhận datagram chứa `"HELLO-WORLD"`. Có lấy tiếp phần `"O-WORLD"` trong `receive` kế tiếp không?
+**Exercise 3.** Receiver creates `new DatagramPacket(new byte[4],4)` and receives a datagram containing `"HELLO-WORLD"`. Can it read `"O-WORLD"` in the next `receive`?
 
-**Đáp án:** Không. Datagram bị truncate tới bốn byte. UDP không cung cấp byte stream để đọc “phần còn lại” của cùng gói bằng lần nhận sau.
+**Answer:** No. The datagram is truncated to four bytes. UDP provides no byte stream to read "the rest" of the same packet on a later receive.
 
-**Bài 4.** Sau khi nhận PING dài bốn byte vào buffer 64 byte, bạn muốn tái sử dụng packet để nhận message dài hơn. Nên làm gì trước `receive`?
+**Exercise 4.** After receiving a four-byte PING into a 64-byte buffer, you want to reuse the packet to receive a longer message. What should you do before `receive`?
 
-**Đáp án:** Chủ động đặt `packet.setLength(buffer.length - packet.getOffset())` hoặc capacity phù hợp. Đừng dựa vào cách một JDK xử lý reuse ngầm.
+**Answer:** Explicitly set `packet.setLength(buffer.length - packet.getOffset())` or the appropriate capacity. Do not rely on how a specific JDK handles implicit reuse.
 
-**Bài 5.** `socket.connect(remote,port)` thành công và `isConnected()==true`. Có thể kết luận remote đã nhận packet hoặc đã xác minh danh tính chưa?
+**Exercise 5.** `socket.connect(remote,port)` succeeds and `isConnected() == true`. Can you conclude the remote received a packet or authenticated its identity?
 
-**Đáp án:** Không. Kết nối UDP chỉ cấu hình peer, không thực hiện handshake tin cậy như TCP và không xác thực danh tính.
+**Answer:** No. UDP connect only configures the peer; it performs no reliable TCP-style handshake and does not authenticate identity.
 
-**Bài 6.** Một socket UDP không nhận được phản hồi và `receive` ném `SocketTimeoutException`. Có chắc dịch vụ remote đã chết không?
+**Exercise 6.** A UDP socket receives no reply and `receive` throws `SocketTimeoutException`. Is the remote service definitely dead?
 
-**Đáp án:** Không. Network/firewall/packet loss/lịch xử lý cũng có thể dẫn tới timeout; có thể retry theo chính sách nhưng cần giới hạn và chống duplicate.
+**Answer:** No. Network/firewalls/packet loss/scheduling can also cause timeouts; you may retry per policy, with bounds and duplicate protection.
 
-**Bài 7.** Khi dùng `DatagramChannel.receive(ByteBuffer)`, tại sao thường cần gọi `buffer.flip()` trước khi decode?
+**Exercise 7.** When using `DatagramChannel.receive(ByteBuffer)`, why is calling `buffer.flip()` usually necessary before decoding?
 
-**Đáp án:** Byte được nhận vào buffer từ vị trí ghi hiện tại. `flip()` đặt limit tại vị trí vừa ghi và position về đầu để giải mã **đúng các byte đã nhận**.
+**Answer:** Bytes are received into the buffer starting at the current write position. `flip()` sets limit to the end of written bytes and resets position to the start so **only the received bytes** are decoded.
 
-**Bài 8.** Một chương trình dùng `StandardSocketOptions.SO_RCVBUF` và set 64 KiB, nhưng mảng Java nhận là `new byte[32]`. Datagram dài 200 byte sẽ tự được lưu đủ vào mảng này không?
+**Exercise 8.** A program uses `StandardSocketOptions.SO_RCVBUF` set to 64 KiB, yet the Java receive array is `new byte[32]`. Will a 200-byte datagram automatically fit in full into this array?
 
-**Đáp án:** Không. Socket receive buffer của OS khác với message buffer mà ứng dụng cung cấp. Mảng 32 byte không chứa được toàn bộ datagram 200 byte; cần cấp buffer thích hợp và giới hạn protocol.
+**Answer:** No. The OS socket receive buffer is distinct from the application-supplied message buffer. A 32-byte array cannot hold a 200-byte datagram; allocate a proper buffer and protocol limit.
 
-## Ghi nhớ
+## Takeaway
 
-**Dựa vào API công khai nghĩa là kiểm thử những gì Java cam kết, không đoán cách JDK cài đặt.** Với UDP, sử dụng `DatagramSocket`/`DatagramPacket` hoặc `DatagramChannel` đúng theo yêu cầu; lấy dữ liệu từ `getData/getOffset/getLength`, cấu hình timeout bằng public API, quản lý buffer, close và xử lý UDP packet loss/truncation đúng. Java 15 đã hiện đại hóa implementation của DatagramSocket qua **JEP 373**, nhưng đó không phải lời mời gọi ứng dụng truy cập implementation hoặc dựa vào cờ nội bộ. Những kỹ thuật này áp dụng trên các JDK hiện đại và giúp code dễ nâng cấp, kiểm thử và vận hành hơn.
+**Relying on public APIs means testing what Java guarantees, not guessing how the JDK is implemented.** With UDP, use `DatagramSocket`/`DatagramPacket` or `DatagramChannel` as requirements dictate; read data via `getData/getOffset/getLength`, configure timeouts via public APIs, manage buffers, close sockets, and handle UDP packet loss/truncation properly. Java 15 modernized `DatagramSocket`'s implementation via **JEP 373**, yet that is no invitation for applications to access internal implementations or depend on internal flags. These practices apply across modern JDKs and make code easier to upgrade, test, and operate.
 
-### Tài liệu chính thức còn áp dụng
+### Official Documentation Still Applicable
 
 - [OpenJDK JEP 373 — Reimplement the Legacy DatagramSocket API (Java 15)](https://openjdk.org/jeps/373)
 - [Java SE 17 — DatagramSocket: send, receive, connect, timeout, getChannel](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/DatagramSocket.html)

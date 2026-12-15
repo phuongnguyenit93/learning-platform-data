@@ -1,40 +1,40 @@
-# Kiểm thử biên số nguyên và dữ liệu ký tự khả biến trong Java
+# Boundary Testing for Integers and Mutable Character Data in Java
 
-## Mục tiêu
+## Objectives
 
-Các API tiện ích của Java có thể xử lý đúng giá trị phổ biến nhưng tạo ra kết quả bất ngờ tại **giá trị số nhỏ nhất/lớn nhất**, **vùng cắt rỗng**, **tham số null** hoặc khi dữ liệu ký tự nguồn bị sửa. Bài này hướng dẫn thiết kế và chạy kiểm thử cho các trường hợp đó qua API hiện hành:
+Java utility APIs may handle common values properly while producing unexpected results at **minimum/maximum integer values**, **empty slices**, **null arguments**, or when source character data is mutated. This lesson guides you in designing and running tests for those cases using current APIs:
 
-- `String.valueOf(int)`, `String.valueOf(long)` và ranh giới với `Integer.parseInt(...)`.
-- `String.valueOf(char[])`, `String.copyValueOf(char[])`, overload vùng cắt `offset/count`.
-- Việc tạo `String` bất biến từ `char[]` và `StringBuilder` khả biến.
-- Null, mảng rỗng, cặp surrogate UTF-16, và biên số lần lặp của `String.repeat(int)`.
-- Cách viết kiểm thử có expected value rõ ràng, kiểm tra đúng exception và tránh gây cạn bộ nhớ.
+- `String.valueOf(int)`, `String.valueOf(long)`, and boundaries with `Integer.parseInt(...)`.
+- `String.valueOf(char[])`, `String.copyValueOf(char[])`, and `offset/count` slice overloads.
+- Creating immutable `String` snapshots from mutable `char[]` and `StringBuilder`.
+- Null, empty arrays, UTF-16 surrogate pairs, and repetition-count boundaries of `String.repeat(int)`.
+- Writing tests with explicit expected values, verifying exact exception types, and avoiding out-of-memory failures.
 
-Các API trong bài vẫn có hiệu lực ở Java hiện đại; mã hoàn chỉnh tương thích **JDK 17+** và phù hợp với bối cảnh Java 15. Không cần bật preview hay thư viện ngoài để chạy chương trình chính.
+All APIs in this lesson remain valid in modern Java; the complete code is compatible with **JDK 17+** and fits the Java 15 context. No preview flags or external libraries are needed to run the main program.
 
-## 1. Lập ma trận trường hợp biên trước khi viết test
+## 1. Build a Boundary Case Matrix Before Writing Tests
 
-Kiểm thử `String.valueOf(42)` thành `"42"` là cần thiết nhưng chưa đủ. Một ma trận hữu ích cần bao gồm:
+Testing `String.valueOf(42)` equals `"42"` is necessary but insufficient. A useful matrix should include:
 
-| Loại đầu vào | Ví dụ | Expected |
+| Input category | Example | Expected |
 | --- | --- | --- |
-| Biên dưới `int` | `Integer.MIN_VALUE` | `"-2147483648"` |
-| Biên trên `int` | `Integer.MAX_VALUE` | `"2147483647"` |
-| Số không, âm và dương nhỏ | `0`, `-1`, `1` | `"0"`, `"-1"`, `"1"` |
-| Biên dưới `long` | `Long.MIN_VALUE` | `"-9223372036854775808"` |
-| Biên trên `long` | `Long.MAX_VALUE` | `"9223372036854775807"` |
-| Văn bản nằm ngoài `int` | `"2147483648"`, `"-2147483649"` | `NumberFormatException` khi parse |
-| Mảng `char[]` khả biến | Lấy chuỗi rồi đổi phần tử | Snapshot cũ không đổi |
-| Vùng cắt hợp lệ, rỗng | `offset=length,count=0` | Chuỗi rỗng |
-| Vùng cắt ngoài biên | `offset=-1` hoặc `count` vượt phần còn lại | `IndexOutOfBoundsException` |
-| Null theo từng overload | `(Object) null` hoặc `(char[]) null` | Chuỗi `"null"` hoặc `NullPointerException` |
-| Unicode bổ sung | Cặp surrogate | Hai đơn vị `char` là một code point |
+| `int` lower bound | `Integer.MIN_VALUE` | `"-2147483648"` |
+| `int` upper bound | `Integer.MAX_VALUE` | `"2147483647"` |
+| Zero, small negative and positive | `0`, `-1`, `1` | `"0"`, `"-1"`, `"1"` |
+| `long` lower bound | `Long.MIN_VALUE` | `"-9223372036854775808"` |
+| `long` upper bound | `Long.MAX_VALUE` | `"9223372036854775807"` |
+| Text outside `int` range | `"2147483648"`, `"-2147483649"` | `NumberFormatException` on parse |
+| Mutable `char[]` array | Obtain string then mutate elements | Prior snapshot remains unchanged |
+| Valid, empty slice | `offset=length,count=0` | Empty string |
+| Out-of-bounds slice | `offset=-1` or `count` exceeding remainder | `IndexOutOfBoundsException` |
+| Null across overloads | `(Object) null` or `(char[]) null` | String `"null"` or `NullPointerException` |
+| Supplementary Unicode | Surrogate pair | Two `char` units form one code point |
 
-**Nguyên tắc:** Một ca kiểm thử phải chứng minh được hợp đồng cụ thể. Hãy so sánh với expected độc lập; so sánh `String.valueOf(n)` với chính `String.valueOf(n)` không xác minh điều gì có ích.
+**Principle:** A test case must prove a specific contract. Compare against an independent expected value; comparing `String.valueOf(n)` against `String.valueOf(n)` verifies nothing useful.
 
-## 2. Chuyển số nguyên ở hai cực trị
+## 2. Converting Integers at Both Extremes
 
-`String.valueOf(int)` tạo biểu diễn thập phân có dấu của giá trị `int`. Giá trị `Integer.MIN_VALUE` là âm và có độ lớn tuyệt đối lớn hơn `Integer.MAX_VALUE` một đơn vị. API vẫn trả đúng chuỗi:
+`String.valueOf(int)` produces the signed decimal representation of an `int` value. `Integer.MIN_VALUE` is negative and has an absolute magnitude one unit larger than `Integer.MAX_VALUE`. The API still returns the exact string:
 
 ```java
 String min = String.valueOf(Integer.MIN_VALUE);
@@ -44,7 +44,7 @@ System.out.println(min.equals("-2147483648")); // true
 System.out.println(max.equals("2147483647"));  // true
 ```
 
-Với `long`, miền giá trị rộng hơn:
+For `long`, the value range is wider:
 
 ```java
 String min = String.valueOf(Long.MIN_VALUE);
@@ -54,20 +54,20 @@ System.out.println(min.equals("-9223372036854775808")); // true
 System.out.println(max.equals("9223372036854775807"));  // true
 ```
 
-`String.valueOf(int/long)` không tự thêm dấu nhóm hàng nghìn theo locale. Nếu cần biểu diễn số cho người dùng, dùng formatter với `Locale` tường minh; còn khi kiểm tra định dạng thập phân chuẩn của số nguyên, các expected string trên ổn định.
+`String.valueOf(int/long)` does not add locale-specific thousands separators. If you need user-facing number formatting, use a formatter with an explicit `Locale`; when checking standard decimal formatting of integers, the expected strings above are stable.
 
-### 2.1. Bẫy overflow khi tự xử lý số âm
+### 2.1. Overflow Trap When Formatting Negatives Manually
 
-`Math.abs(Integer.MIN_VALUE)` vẫn cho `Integer.MIN_VALUE` do biểu diễn dương tương ứng vượt miền `int`:
+`Math.abs(Integer.MIN_VALUE)` still yields `Integer.MIN_VALUE` because the corresponding positive representation exceeds the `int` range:
 
 ```java
 int n = Integer.MIN_VALUE;
 System.out.println(Math.abs(n) == n); // true
 ```
 
-Vì vậy, không nên viết hàm đổi số nguyên thành chuỗi bằng cách lấy `Math.abs(n)` rồi tự ghép dấu mà không xét riêng biên dưới. Hãy dùng API đã có như `String.valueOf(n)` hoặc `Integer.toString(n)`. Kiểm thử tại `Integer.MIN_VALUE` sẽ phát hiện cách làm thủ công thiếu an toàn.
+Therefore, do not write an integer-to-string formatter by taking `Math.abs(n)` and manually prepending a sign without handling the lower bound specially. Use existing APIs like `String.valueOf(n)` or `Integer.toString(n)`. Testing at `Integer.MIN_VALUE` catches unsafe manual implementations.
 
-### 2.2. Chuyển số sang chuỗi khác với parse chuỗi thành số
+### 2.2. Converting Numbers to Strings Differs from Parsing Strings to Numbers
 
 ```java
 String text = String.valueOf(Integer.MAX_VALUE);
@@ -75,26 +75,26 @@ int parsed = Integer.parseInt(text);
 System.out.println(parsed == Integer.MAX_VALUE); // true
 ```
 
-Nhưng:
+However:
 
 ```java
 Integer.parseInt("2147483648");  // NumberFormatException
 Integer.parseInt("-2147483649"); // NumberFormatException
 ```
 
-Hai dòng ngay trên **chỉ minh họa hành vi ném lỗi**, không phải một chương trình hoàn chỉnh để chạy liên tiếp mà không bắt exception. Khi kiểm thử parse, hãy khẳng định đúng `NumberFormatException`. Không nên tự suy luận rằng Java sẽ cắt bớt chữ số hoặc wrap giá trị khi `parseInt` gặp số nằm ngoài miền.
+The two lines immediately above **only illustrate throwing behavior**, not a complete program to run sequentially without catching exceptions. When testing parsing, assert `NumberFormatException` specifically. Do not assume Java truncates digits or wraps values when `parseInt` encounters out-of-range numbers.
 
-## 3. Vì sao cần kiểm thử dữ liệu ký tự khả biến?
+## 3. Why Must Mutable Character Data Be Tested?
 
-`String` là bất biến (*immutable*): sau khi tạo, nội dung của chính đối tượng đó không thể bị sửa bằng các thao tác trên đối tượng nguồn. Trong khi đó:
+`String` is *immutable*: once created, the content of that object cannot be altered by operations on the source object. Meanwhile:
 
-- `char[]` cho phép cập nhật bất kỳ phần tử nào.
-- `StringBuilder` có thể thay ký tự và thêm/bớt nội dung.
-- `CharSequence` là interface mô tả chuỗi ký tự nhưng **không bảo đảm đối tượng triển khai là bất biến**; một biến `CharSequence` có thể trỏ tới `StringBuilder`.
+- `char[]` allows updating any element.
+- `StringBuilder` can replace characters and insert/delete content.
+- `CharSequence` is a character-sequence interface that **does not guarantee the implementing object is immutable**; a `CharSequence` variable can point to a `StringBuilder`.
 
-Lỗi dễ xảy ra khi lập trình viên nghĩ đang lưu “một bản chụp” nhưng thực tế giữ tham chiếu sống đến một đối tượng khả biến. Test đúng cần **lấy giá trị trước**, **sửa dữ liệu nguồn sau**, rồi **kiểm tra cả hai**.
+Bugs occur easily when a developer thinks they stored "a snapshot" while actually holding a live reference to a mutable object. A proper test must **capture the value first**, **mutate the source data afterward**, and **verify both**.
 
-### 3.1. `String.valueOf(char[])` và `String.copyValueOf(char[])`
+### 3.1. `String.valueOf(char[])` and `String.copyValueOf(char[])`
 
 ```java
 char[] letters = {'J', 'a', 'v', 'a'};
@@ -110,11 +110,11 @@ System.out.println(byConstructor.equals("Java")); // true
 System.out.println(String.valueOf(letters));       // Lava
 ```
 
-Cả ba chuỗi được tạo tại một thời điểm và lưu nội dung độc lập. Việc thay phần tử `letters[0]` không đổi các `String` cũ. `String.copyValueOf(char[])` tương đương về giá trị với `String.valueOf(char[])`; chọn cách viết thể hiện rõ mục đích trong code.
+All three strings are created at that point in time and store independent content. Mutating `letters[0]` does not alter the previously created `String` instances. `String.copyValueOf(char[])` is equivalent in value to `String.valueOf(char[])`; choose whichever communicates intent more clearly in code.
 
-Trong tình huống **một luồng khác sửa mảng cùng lúc đang copy**, chương trình cần cơ chế đồng bộ nếu muốn snapshot nhất quán. Test tuần tự ở trên không chứng minh an toàn khi cập nhật đồng thời.
+In situations where **another thread modifies the array concurrently during copying**, the program requires synchronization if a consistent snapshot is needed. The sequential test above does not prove safety under concurrent updates.
 
-### 3.2. `StringBuilder.toString()` tạo snapshot
+### 3.2. `StringBuilder.toString()` Creates a Snapshot
 
 ```java
 StringBuilder builder = new StringBuilder("alpha");
@@ -126,9 +126,9 @@ System.out.println(frozen.equals("alpha"));           // true
 System.out.println(builder.toString().equals("Alpha!")); // true
 ```
 
-Lấy `String` từ `StringBuilder` không khiến hai đối tượng chia sẻ một vùng dữ liệu khả biến theo cách cho phép sửa chuỗi đã tạo. Chuỗi `frozen` giữ nội dung cũ; builder tiếp tục thay đổi.
+Obtaining a `String` from a `StringBuilder` does not cause the two objects to share mutable storage in a way that lets builder edits mutate the created string. `frozen` retains the old content while the builder continues changing.
 
-Nhưng nếu giữ tham chiếu kiểu `CharSequence` đến builder:
+However, if you keep a `CharSequence` reference to the builder:
 
 ```java
 StringBuilder builder = new StringBuilder("old");
@@ -139,18 +139,18 @@ builder.replace(0, builder.length(), "new");
 // live.toString() -> "new", snapshot -> "old".
 ```
 
-Chỉ đổi kiểu tham chiếu sang `CharSequence` **không sao chép dữ liệu**. Khi cần một chuỗi cố định cho cache, kết quả API hoặc expected của test, hãy thực sự tạo `String` ở đúng thời điểm.
+Simply widening the reference type to `CharSequence` **does not copy the data**. When you need a fixed string for a cache, API return value, or test expectation, actually create the `String` at the right moment.
 
-## 4. Kiểm thử offset và count của vùng cắt char[]
+## 4. Testing `offset` and `count` on `char[]` Slices
 
-Các overload:
+The overloads:
 
 ```java
 String.valueOf(char[] data, int offset, int count)
 String.copyValueOf(char[] data, int offset, int count)
 ```
 
-dùng `offset` là vị trí bắt đầu (đánh số từ 0) và `count` là **số ký tự được lấy**, không phải chỉ số kết thúc. Ví dụ:
+use `offset` as the starting position (0-based) and `count` as **the number of characters to take**, not the end index. For example:
 
 ```java
 char[] data = {'x', 'y', 'z'};
@@ -158,29 +158,29 @@ String part = String.copyValueOf(data, 1, 2);
 System.out.println(part.equals("yz")); // true
 ```
 
-Một vùng hợp lệ thỏa mãn:
+A valid slice satisfies:
 
 - `0 <= offset <= data.length`.
 - `0 <= count`.
 - `count <= data.length - offset`.
 
-Vùng `offset=data.length,count=0` **hợp lệ** và trả chuỗi rỗng:
+The slice `offset=data.length,count=0` is **valid** and returns an empty string:
 
 ```java
 String empty = String.valueOf(data, data.length, 0);
 System.out.println(empty.isEmpty()); // true
 ```
 
-Những vùng sau không hợp lệ và báo `IndexOutOfBoundsException`:
+The following slices are invalid and throw `IndexOutOfBoundsException`:
 
 ```java
 String.valueOf(data, -1, 1);    // IndexOutOfBoundsException
 String.copyValueOf(data, 1, 3); // IndexOutOfBoundsException
 ```
 
-Đây là ví dụ mô tả exception dự kiến. Trong chương trình kiểm thử hoàn chỉnh, helper sẽ bắt đúng exception để chương trình tiếp tục thực hiện các test còn lại.
+These examples illustrate the expected exceptions. In a complete test program, a helper catches the expected exception so the program can continue running the remaining tests.
 
-### 4.1. Vùng cắt cũng không giữ tham chiếu mảng nguồn
+### 4.1. Slices Do Not Retain References to the Source Array Either
 
 ```java
 char[] data = {'x', 'y', 'z'};
@@ -191,33 +191,33 @@ System.out.println(part.equals("yz"));            // true
 System.out.println(String.valueOf(data).equals("xQz")); // true
 ```
 
-Biên của slice được kiểm tra tại lúc tạo chuỗi; sau khi copy, những thay đổi của mảng không làm đổi chuỗi được tạo. Khi tự kiểm tra biên đầu vào, có thể kiểm tra offset trước rồi dùng `count <= length-offset` để tránh cộng hai số chưa được xác thực làm tràn `int`.
+Slice bounds are validated when creating the string; after copying, mutations to the array do not affect the created string. When validating input bounds yourself, check `offset` first and then check `count <= length-offset` to avoid overflowing `int` by adding two unvalidated numbers.
 
-## 5. Overload và null: cùng tên API, hành vi khác nhau
+## 5. Overloads and Null: Same API Name, Different Behavior
 
-`String.valueOf` có nhiều overload nên **kiểu đối số quyết định logic**:
+`String.valueOf` has multiple overloads, so **the argument type determines the logic**:
 
 ```java
 String objectValue = String.valueOf((Object) null);
 System.out.println(objectValue.equals("null")); // true
 ```
 
-Overload `Object` null trả một chuỗi gồm bốn ký tự `"null"`. Trong khi đó:
+The `Object` overload with null returns a four-character string `"null"`. Meanwhile:
 
 ```java
 String.valueOf((char[]) null); // NullPointerException
 ```
 
-Overload `char[]` null phải đọc nội dung mảng để tạo chuỗi nên báo `NullPointerException`. Với literal `String.valueOf(null)`, trình biên dịch chọn overload `char[]` cụ thể hơn `Object`; vì vậy đừng mặc định null nào cũng thành `"null"`.
+The `char[]` overload with null must read the array contents to construct the string, so it throws `NullPointerException`. For a literal `String.valueOf(null)`, the compiler selects the more specific `char[]` overload over `Object`; therefore, never assume every null becomes `"null"`.
 
-Trường hợp **mảng rỗng thực sự** khác hẳn null:
+A **truly empty array** behaves completely differently from null:
 
 ```java
 String empty = String.valueOf(new char[0]);
 System.out.println(empty.isEmpty()); // true
 ```
 
-Cần thêm một bẫy overload:
+Watch out for another overload trap:
 
 ```java
 char[] letters = {'o', 'k'};
@@ -225,11 +225,11 @@ String direct = String.valueOf(letters);          // "ok"
 String asObject = String.valueOf((Object) letters);
 ```
 
-`asObject` là kết quả `toString()` của đối tượng mảng, thường trông như `"[C@..."` (mã định danh đối tượng khác giữa lần chạy), **không** phải `"ok"`. Khi dữ liệu kiểu `Object` có thể chứa `char[]`, hãy xử lý riêng nếu yêu cầu là biến mảng thành văn bản.
+`asObject` is the result of `toString()` on the array object, typically looking like `"[C@..."` (an object identity hash that varies across runs), **not** `"ok"`. When an `Object`-typed value might hold a `char[]`, handle it explicitly if the requirement is to turn the array into text.
 
-## 6. Biên Unicode: char không đồng nghĩa một ký tự nhìn thấy
+## 6. Unicode Boundaries: `char` Is Not Always One Visible Character
 
-Mỗi `char` lưu **một đơn vị mã UTF-16**. Một Unicode code point ngoài BMP có thể cần *hai* `char` liên tiếp (cặp surrogate). Ví dụ dùng escape để không phụ thuộc font terminal:
+Each `char` stores **one UTF-16 code unit**. A non-BMP Unicode code point can require *two* consecutive `char` values (a surrogate pair). Example using escapes to avoid terminal font dependencies:
 
 ```java
 String symbol = "\uD83D\uDE00"; // U+1F600
@@ -240,30 +240,30 @@ System.out.println(symbol.codePointCount(0, 2) == 1);  // true
 System.out.println(String.valueOf(units).equals(symbol)); // true
 ```
 
-`String.valueOf(char[])` bảo toàn chuỗi mã UTF-16 của mảng. Nhưng lấy slice `offset=0,count=1` của cặp surrogate chỉ lấy **một nửa cặp**, không biểu diễn code point ban đầu. Đừng cắt văn bản theo chỉ số `char` nếu yêu cầu nghiệp vụ là cắt theo Unicode code point hoặc grapheme cluster; phải xác định đơn vị ký tự cần xử lý và có test cho dữ liệu Unicode.
+`String.valueOf(char[])` preserves the array's UTF-16 sequence. However, slicing `offset=0,count=1` on a surrogate pair captures only **half of the pair**, failing to represent the original code point. Do not slice text by `char` indices if the business requirement is slicing by Unicode code points or grapheme clusters; determine the required character unit and include tests for Unicode data.
 
-Chuỗi tạo ra từ `char[]` có thể chứa surrogate đơn lẻ; việc tạo `String` **không tự bảo đảm dữ liệu hợp lệ với mọi yêu cầu mã hóa hoặc giao thức**.
+A `String` created from `char[]` can contain unpaired surrogates; constructing a `String` **does not automatically guarantee the data is valid for every encoding or protocol requirement**.
 
-## 7. Biên tham số int khác: String.repeat(count)
+## 7. Another `int` Parameter Boundary: `String.repeat(count)`
 
-`String.repeat(int)` nhận một số lần lặp kiểu `int`:
+`String.repeat(int)` accepts an `int` repetition count:
 
 ```java
 System.out.println("x".repeat(0).isEmpty());     // true
 System.out.println("x".repeat(3).equals("xxx")); // true
 ```
 
-Với `count < 0`, API báo `IllegalArgumentException`:
+For `count < 0`, the API throws `IllegalArgumentException`:
 
 ```java
 "x".repeat(-1); // IllegalArgumentException
 ```
 
-Đừng dùng `"x".repeat(Integer.MAX_VALUE)` trong bộ unit test bình thường để “thử biên trên”: việc cấp phát có thể tốn bộ nhớ cực lớn hoặc ném `OutOfMemoryError`. Đối với giới hạn do ứng dụng đặt ra, hãy kiểm thử quy tắc xác thực count **trước khi gọi** API cấp phát.
+Do not use `"x".repeat(Integer.MAX_VALUE)` in routine unit tests to "test the upper bound": the allocation can consume massive memory or throw `OutOfMemoryError`. For application-imposed limits, test the count validation rule **before calling** the allocating API.
 
-## 8. Chương trình kiểm thử hoàn chỉnh có thể chạy
+## 8. Complete Runnable Test Program
 
-Tạo tệp **`StringBoundaryDemo.java`** bằng UTF-8. Chương trình chỉ dùng thư viện chuẩn JDK; nó có helper tự kiểm tra điều kiện và kiểu exception, **không phụ thuộc cờ `-ea`** của Java assertions.
+Create the file **`StringBoundaryDemo.java`** in UTF-8. The program uses only the JDK standard library; it includes helpers that verify conditions and exception types directly, **without depending on the `-ea` flag** for Java assertions.
 
 ```java
 public class StringBoundaryDemo {
@@ -361,14 +361,14 @@ public class StringBoundaryDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 StringBoundaryDemo.java
 java StringBoundaryDemo
 ```
 
-**Stdout chính xác nếu tất cả kiểm thử đạt:**
+**Exact stdout if all tests pass:**
 
 ```text
 intMin=PASS
@@ -392,11 +392,11 @@ repeatZero=PASS
 repeatNegative=PASS
 ```
 
-Những dòng `PASS` không chỉ in giá trị mà xác nhận kiểm thử đúng **giá trị mong đợi** hoặc **kiểu lỗi được quy định**. Khi một case sai, chương trình ném `AssertionError` để việc chạy trong CI hay terminal không vô tình báo thành công.
+These `PASS` lines do not merely print values—they confirm tests match the **expected values** or **specified exception classes**. When a case fails, the program throws `AssertionError` so CI or terminal runs do not accidentally report success.
 
-## 9. Chuyển các kiểm thử thành JUnit 5
+## 9. Translating the Tests into JUnit 5
 
-Trong dự án đã có dependency **JUnit Jupiter**, nên dùng `assertEquals` và `assertThrows` để framework báo cáo từng trường hợp. Đoạn này là **một lớp test cần JUnit 5 trên classpath**, không phải chương trình thuần JDK có thể chạy bằng hai lệnh ở trên:
+In a project with the **JUnit Jupiter** dependency, use `assertEquals` and `assertThrows` so the framework reports each case individually. This snippet is **a test class requiring JUnit 5 on the classpath**, not a plain-JDK program runnable with the two commands above:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -438,28 +438,28 @@ class StringUtilityBoundaryTest {
 }
 ```
 
-Nếu kiểm thử nhiều cặp dữ liệu, có thể dùng *parameterized tests* của JUnit Jupiter để gom bảng input và expected. Với kiểm thử hành vi cực biên, đừng chỉ xem test “không lỗi”: hãy khẳng định cả trạng thái của dữ liệu nguồn trước/sau và hợp đồng của chuỗi đã tạo.
+When testing many input pairs, JUnit Jupiter *parameterized tests* can group input and expected tables. When testing extreme boundary behavior, do not check only that the test "did not crash": assert both the before/after state of source data and the contract of the created string.
 
-## 10. Các lỗi thường gặp trong kiểm thử
+## 10. Common Testing Mistakes
 
-| Sai lầm | Vì sao không ổn | Cách khắc phục |
+| Mistake | Why it is problematic | Fix |
 | --- | --- | --- |
-| Chỉ thử số dương nhỏ | Không phát hiện lỗi xử lý biên âm nhỏ nhất | Thử `MIN_VALUE`, `MAX_VALUE`, `-1`, `0`, `1` |
-| Tính expected bằng chính hàm đang kiểm thử | Test có thể luôn qua | So sánh với literal đã xác định độc lập |
-| Dùng `Math.abs(Integer.MIN_VALUE)` để format | `int` overflow | Dùng API chuyển số đã có và test cực trị |
-| Chỉ đọc mảng ký tự trước khi thay | Không chứng minh snapshot độc lập | Sửa nguồn *sau khi* copy và kiểm tra chuỗi cũ |
-| Giữ `CharSequence` rồi mặc định là bất biến | Có thể là `StringBuilder` | Gọi `toString()` để lấy snapshot khi cần |
-| Nhầm `offset,count` thành start/end | Slice sai hoặc exception | Kiểm tra vùng đầy đủ, rỗng, ngoài biên |
-| Cho mọi null thành `"null"` | Null `char[]` ném NPE | Chọn overload rõ kiểu; test riêng từng trường hợp |
-| Gọi `String.valueOf((Object) chars)` | Nhận mô tả đối tượng mảng | Gọi overload `char[]` khi cần văn bản |
-| Cắt ở giữa surrogate pair | Có thể tạo dữ liệu không biểu diễn code point mong muốn | Thiết kế theo code point/grapheme phù hợp |
-| Thử `repeat` bằng count khổng lồ | Có thể gây cạn bộ nhớ | Thử count âm, 0, dương nhỏ; kiểm tra giới hạn nghiệp vụ riêng |
-| Bắt mọi `Exception` và báo PASS | Che giấu exception sai loại | Dùng `assertThrows` hoặc helper kiểm tra class exception |
-| Dùng `assert` nhưng không bật `-ea` | Assertion Java có thể bị tắt | Dùng JUnit hoặc helper luôn đánh giá điều kiện |
+| Testing only small positive numbers | Misses minimum negative boundary bugs | Test `MIN_VALUE`, `MAX_VALUE`, `-1`, `0`, `1` |
+| Computing expected using the method under test | Test can always pass | Compare against independently determined literals |
+| Using `Math.abs(Integer.MIN_VALUE)` to format | `int` overflow | Use existing numeric conversion APIs and test extremes |
+| Reading the char array only before modifying | Does not prove snapshot independence | Mutate the source *after* copying and verify the old string |
+| Holding a `CharSequence` and assuming immutability | It could be a `StringBuilder` | Call `toString()` to capture a snapshot when needed |
+| Confusing `offset,count` with start/end | Wrong slice or exception | Test full, empty, and out-of-bounds ranges |
+| Assuming every null turns into `"null"` | Null `char[]` throws NPE | Pick explicit overload types; test each case separately |
+| Calling `String.valueOf((Object) chars)` | Produces array object description | Call the `char[]` overload when text is needed |
+| Slicing in the middle of a surrogate pair | Can produce data not representing the desired code point | Design around code points/graphemes appropriately |
+| Testing `repeat` with huge counts | Can cause out-of-memory failures | Test negative, 0, small positive counts; validate business limits separately |
+| Catching any `Exception` and reporting PASS | Hides wrong exception types | Use `assertThrows` or a helper checking exception class |
+| Using `assert` without enabling `-ea` | Java assertions may be disabled | Use JUnit or a helper that always evaluates conditions |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1.** Sau đoạn mã sau, `first` và `second` là gì?
+**Exercise 1.** After the following code, what are `first` and `second`?
 
 ```java
 char[] data = {'a', 'b', 'c'};
@@ -468,36 +468,36 @@ data[1] = 'X';
 String second = String.valueOf(data);
 ```
 
-**Đáp án:** `first = "abc"`, `second = "aXc"`. Chúng là hai snapshot được tạo ở hai thời điểm khác nhau.
+**Answer:** `first = "abc"`, `second = "aXc"`. They are two snapshots taken at two different moments.
 
-**Bài 2.** `String.valueOf(data, data.length, 0)` có hợp lệ khi `data` là mảng không null?
+**Exercise 2.** Is `String.valueOf(data, data.length, 0)` valid when `data` is a non-null array?
 
-**Đáp án:** Có, đây là vùng rỗng tại cuối mảng và tạo `""`.
+**Answer:** Yes, this is an empty slice at the end of the array and produces `""`.
 
-**Bài 3.** `String.valueOf((Object) null)` và `String.valueOf((char[]) null)` khác nhau thế nào?
+**Exercise 3.** How do `String.valueOf((Object) null)` and `String.valueOf((char[]) null)` differ?
 
-**Đáp án:** Overload `Object` trả `"null"`; overload `char[]` ném `NullPointerException`.
+**Answer:** The `Object` overload returns `"null"`; the `char[]` overload throws `NullPointerException`.
 
-**Bài 4.** Vì sao `Integer.parseInt("2147483648")` báo lỗi?
+**Exercise 4.** Why does `Integer.parseInt("2147483648")` throw an error?
 
-**Đáp án:** Chuỗi biểu diễn một giá trị lớn hơn `Integer.MAX_VALUE`, nên không thuộc miền `int`.
+**Answer:** The string represents a value larger than `Integer.MAX_VALUE`, so it is outside the `int` range.
 
-**Bài 5.** Sau khi lấy `String snapshot = builder.toString()` rồi gọi `builder.append("!")`, `snapshot` có đổi không?
+**Exercise 5.** After taking `String snapshot = builder.toString()` and then calling `builder.append("!")`, does `snapshot` change?
 
-**Đáp án:** Không. `String` là bất biến; `StringBuilder` vẫn có thể tiếp tục thay đổi.
+**Answer:** No. `String` is immutable; `StringBuilder` can still continue mutating.
 
-## Ghi nhớ
+## Takeaways
 
-**Số nguyên:** kiểm tra cả hai cực trị, dấu âm, số không và văn bản ngoài phạm vi; các API chuyển số thành chuỗi và parse từ chuỗi là hai hợp đồng riêng.
+**Integers:** test both extremes, negative signs, zero, and out-of-range text; APIs that convert numbers to strings and APIs that parse strings into numbers have two distinct contracts.
 
-**Dữ liệu ký tự khả biến:** lấy snapshot bằng `String.valueOf(char[])`, `String.copyValueOf(char[])` hoặc `StringBuilder.toString()`, sửa dữ liệu nguồn, rồi xác nhận snapshot cũ không đổi. Chú ý overload `Object`/`char[]`, vùng `offset/count`, null và Unicode UTF-16.
+**Mutable character data:** capture snapshots via `String.valueOf(char[])`, `String.copyValueOf(char[])`, or `StringBuilder.toString()`, mutate the source data, and confirm the old snapshot is unchanged. Mind `Object`/`char[]` overloads, `offset/count` slices, nulls, and UTF-16 Unicode.
 
-**Kiểm thử tốt:** so sánh với expected độc lập, xác nhận đúng kiểu exception, giữ dữ liệu kiểm thử nhỏ và có thể chạy lặp lại ở mọi môi trường.
+**Good tests:** compare against independent expected values, assert exact exception types, keep test data small, and ensure tests are repeatable in any environment.
 
-### Tài liệu Java chính thức
+### Official Java Documentation
 
 - [Java SE 21 — String: valueOf, copyValueOf, repeat](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/String.html)
-- [Java SE 21 — Integer và parseInt](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Integer.html)
+- [Java SE 21 — Integer and parseInt](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Integer.html)
 - [Java SE 21 — Long](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Long.html)
 - [Java SE 21 — StringBuilder](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StringBuilder.html)
-- [Java SE 21 — Character, UTF-16 và code point](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Character.html)
+- [Java SE 21 — Character, UTF-16, and code points](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Character.html)

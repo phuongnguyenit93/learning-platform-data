@@ -1,141 +1,141 @@
-# Kiểm thử tràn, hụt số và các giá trị biên
+# Testing Overflow, Underflow, and Boundary Values
 
-## 1. Vì sao cần thử ngoài những con số “bình thường”?
+## 1. Why Test Beyond "Normal" Numbers?
 
-Một hàm số học có thể cho kết quả hợp lý với `3.0` và `4.0`, nhưng thất bại khi đầu vào rất lớn, rất nhỏ, bằng zero hoặc không hữu hạn. Với `float`/`double`, các trường hợp đó thường tạo **giá trị đặc biệt**, không tự ném ngoại lệ.
+An arithmetic function may return sensible results for `3.0` and `4.0`, yet fail when inputs are very large, very small, zero, or non-finite. For `float`/`double`, such cases usually produce **special values** rather than throwing an exception automatically.
 
-Ví dụ, một phép nhân tràn có thể trả vô cực; kết quả rất nhỏ có thể đi vào miền dưới chuẩn hoặc bị làm tròn về zero. Nếu chỉ kiểm tra “không có exception”, một bài kiểm thử có thể bỏ qua sự cố quan trọng.
+For example, an overflowing multiplication can return infinity; a very small result can enter the subnormal range or round to zero. If a test checks only "no exception thrown", it can miss critical failures.
 
-Cần kiểm chứng hai lớp:
+Two layers must be verified:
 
-1. Hành vi của phép toán theo quy tắc Java.
-2. Hành vi mà hàm ứng dụng phải cung cấp khi gặp kết quả đó: chấp nhận, báo lỗi, đổi cách tính hay từ chối đầu vào.
+1. The operation's behavior according to Java rules.
+2. The behavior the application function must provide when encountering that result: accept, report an error, change the computation method, or reject the input.
 
-Bài dùng Java 17+ và các quy tắc số dấu phẩy động còn áp dụng trên Java hiện đại.
+This lesson uses Java 17+, and the floating-point rules remain applicable in modern Java.
 
-## 2. Phân loại đúng trước khi kiểm thử
+## 2. Classify Correctly Before Testing
 
-| Hiện tượng | Dấu hiệu | Không nên nhầm với |
+| Phenomenon | Symptom | Do not confuse with |
 | --- | --- | --- |
-| Tràn số dấu phẩy động | Kết quả ngoài miền hữu hạn và được làm tròn thành vô cực | Mọi phép cộng vào MAX_VALUE đều tạo vô cực |
-| Kết quả dưới chuẩn | Giá trị khác zero nhỏ hơn MIN_NORMAL về độ lớn | Tự động là một kết quả sai |
-| Hụt về zero | Kết quả thực khác zero nhưng quá nhỏ, sau làm tròn trở thành zero | Tích có đầu vào zero hợp lệ |
-| NaN | Phép toán không cho một giá trị số theo quy tắc tương ứng | Một số rất lớn hoặc một loại vô cực |
-| Mất độ chính xác | Kết quả có thể hữu hạn nhưng mất thông tin cần giữ | Chỉ xảy ra khi tràn/hụt |
+| Floating-point overflow | Result falls outside the finite range and rounds to infinity | Every addition to `MAX_VALUE` producing infinity |
+| Subnormal result | Nonzero value smaller than `MIN_NORMAL` in magnitude | Automatically being an erroneous result |
+| Underflow to zero | Nonzero real result is too small and rounds to zero | A valid product where an input was zero |
+| NaN | Operation yields no numeric value under the corresponding rule | A very large number or a kind of infinity |
+| Loss of precision | Result may be finite yet lose information that needed to be kept | Occurring only on overflow/underflow |
 
-Ví dụ:
+Examples:
 
 ```java
 Double.MAX_VALUE * 2.0;     // +Infinity
-Double.MIN_NORMAL / 2.0;    // số dưới chuẩn, vẫn khác zero và biểu diễn chính xác
-Double.MIN_VALUE / 2.0;     // +0.0 sau làm tròn
-0.0 / 0.0;                 // NaN
+Double.MIN_NORMAL / 2.0;    // subnormal number, still nonzero and exact
+Double.MIN_VALUE / 2.0;     // +0.0 after rounding
+0.0 / 0.0;                  // NaN
 ```
 
-Đây là các biểu thức minh họa, chưa phải chương trình độc lập.
+These are illustrative expressions, not a standalone program.
 
-Việc một kết quả rơi vào miền dưới chuẩn không tự chứng minh đã mất dữ liệu. Chẳng hạn `Double.MIN_NORMAL / 2.0` là lũy thừa của 2 còn biểu diễn được chính xác. Thuật ngữ underflow trong phân tích IEEE 754 còn liên quan độ nhỏ và tính không chính xác; trong kiểm thử Java nên nêu rõ đang kiểm “dưới chuẩn”, “làm tròn về zero” hay một yêu cầu sai số cụ thể.
+A result falling into the subnormal range does not automatically prove data loss. For example, `Double.MIN_NORMAL / 2.0` is an exactly representable power of 2. The term "underflow" in IEEE 754 analysis also involves tininess and inexactness; in Java testing, state clearly whether you are checking for "subnormal", "rounding to zero", or a specific error bound.
 
-## 3. Các mốc để thiết kế dữ liệu thử
+## 3. Milestones for Designing Test Data
 
-| Mốc double | Ý nghĩa |
+| `double` milestone | Meaning |
 | --- | --- |
-| `Double.MAX_VALUE` | Số dương hữu hạn lớn nhất |
-| `-Double.MAX_VALUE` | Số âm hữu hạn có độ lớn lớn nhất |
-| `Double.MIN_NORMAL` | Số dương chuẩn nhỏ nhất, `2^-1022` |
-| `Double.MIN_VALUE` | Số dương khác zero nhỏ nhất, `2^-1074` |
-| `+0.0`, `-0.0` | Hai zero có dấu |
-| `Double.POSITIVE_INFINITY`, `NEGATIVE_INFINITY` | Hai vô cực |
-| `Double.NaN` | Không phải một giá trị số |
+| `Double.MAX_VALUE` | Largest finite positive number |
+| `-Double.MAX_VALUE` | Finite negative number with the largest magnitude |
+| `Double.MIN_NORMAL` | Smallest positive normal number, `2^-1022` |
+| `Double.MIN_VALUE` | Smallest nonzero positive number, `2^-1074` |
+| `+0.0`, `-0.0` | The two signed zeros |
+| `Double.POSITIVE_INFINITY`, `NEGATIVE_INFINITY` | The two infinities |
+| `Double.NaN` | Not a numeric value |
 
-`MIN_VALUE` không phải số âm nhỏ nhất. Khi đổi sang `float`, phải dùng các hằng của `Float`; dải biểu diễn và độ chính xác khác với `double`.
+`MIN_VALUE` is not the smallest (most negative) number. When switching to `float`, use `Float` constants; its range and precision differ from `double`.
 
-Tạo hàng xóm của một mốc bằng `Math.nextDown`/`Math.nextUp`, thay vì trừ/cộng một epsilon tùy ý. Ví dụ `Math.nextDown(Double.MIN_NORMAL)` là giá trị dưới chuẩn lớn nhất phía dương, nằm ngay dưới miền chuẩn.
+Generate neighbors of a milestone with `Math.nextDown`/`Math.nextUp` instead of subtracting or adding an arbitrary epsilon. For instance, `Math.nextDown(Double.MIN_NORMAL)` is the largest positive subnormal value, right below the normal range.
 
-Các hằng và quy tắc giá trị theo [Double](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html) và [JLS về float/double](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.3).
+Constants and value rules follow [Double](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html) and the [JLS on float/double](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.3).
 
-## 4. Chọn phép kiểm phù hợp với loại kết quả
+## 4. Choosing Assertions Appropriate to the Result Category
 
-### Vô cực và NaN
+### Infinity and NaN
 
-Dùng `Double.isFinite`, `Double.isInfinite` hoặc `Double.isNaN` theo ý định. Nếu dấu vô cực quan trọng, so với hằng vô cực đúng dấu.
+Use `Double.isFinite`, `Double.isInfinite`, or `Double.isNaN` according to intent. If the sign of infinity matters, compare against the infinity constant with the right sign.
 
-Không viết:
+Do not write:
 
 ```java
 result == Double.NaN
 ```
 
-để phát hiện NaN. Biểu thức đó là `false` kể cả khi `result` là NaN.
+to detect NaN. That expression evaluates to `false` even when `result` is NaN.
 
-`Double.isFinite(result)` loại cả NaN lẫn vô cực, nhưng không phát hiện mọi mất độ chính xác hoặc mọi lần hụt về zero. Zero và số dưới chuẩn đều là hữu hạn.
+`Double.isFinite(result)` excludes both NaN and infinity, yet it does not detect every loss of precision or every underflow to zero. Zero and subnormal numbers are both finite.
 
-### Zero có dấu
+### Signed Zero
 
-`+0.0 == -0.0` là `true`, nhưng dấu có thể ảnh hưởng phép toán tiếp theo:
+`+0.0 == -0.0` is `true`, but the sign can affect subsequent operations:
 
 ```java
 1.0 / 0.0;    // +Infinity
 1.0 / -0.0;   // -Infinity
 ```
 
-Khi kiểm thử cần phân biệt dấu, dùng biểu diễn bit hoặc một phép kiểm phù hợp. Ví dụ chương trình bên dưới dùng `Double.doubleToRawLongBits`.
+When tests need to distinguish sign, use bit representations or an appropriate check. The example program below uses `Double.doubleToRawLongBits`.
 
-Không lấy `result == 0.0` làm bằng chứng tự động rằng đã hụt số: một công thức có thể cho zero chính xác theo toán học. Phải hiểu đầu vào và kết quả mong đợi.
+Do not treat `result == 0.0` as automatic proof of underflow: a formula may mathematically equal zero. You must understand the inputs and expected result.
 
-### Giá trị hữu hạn gần đúng
+### Approximate Finite Values
 
-Nếu hợp đồng là gần đúng, chọn ngưỡng tuyệt đối, tương đối hoặc ULP theo bài toán. Không đặt một epsilon cố định cho mọi miền độ lớn.
+If the contract is approximate, pick an absolute, relative, or ULP threshold suited to the problem. Do not apply one fixed epsilon across all magnitude ranges.
 
-Nếu ca thử được thiết kế bằng các lũy thừa 2 biểu diễn chính xác, có thể dùng so sánh chính xác theo giá trị mong đợi. Không cần thêm dung sai để che đi một ca mà kết quả đã biết chính xác.
+If a test case is constructed from exact powers of 2, you can use exact comparison against the expected value. Do not add tolerance just to hide uncertainty in a case whose result is known exactly.
 
-## 5. Kiểm thử cả trung gian, không chỉ kết quả toán học cuối
+## 5. Test Intermediates Too, Not Only the Final Mathematical Result
 
-Công thức:
+The formula:
 
 ```java
 Math.sqrt(x * x + y * y)
 ```
 
-có thể tràn ở các phép bình phương dù chuẩn Euclid cuối cùng vẫn hữu hạn. Với `x = y = 1e200`, các bình phương vượt miền `double`; lấy căn sau đó không phục hồi được dữ liệu đã thành vô cực.
+can overflow in the squaring steps even when the final Euclidean norm is finite. With `x = y = 1e200`, the squares exceed `double` range; taking the square root afterward cannot recover data that has already become infinity.
 
-Chiều ngược lại, `x = y = 1e-200` có thể làm các bình phương hụt về zero, dù chuẩn cuối vẫn khác zero.
+Conversely, `x = y = 1e-200` can cause the squares to underflow to zero, even though the final norm is nonzero.
 
-`Math.hypot(x, y)` được thiết kế tính chuẩn mà tránh tràn/hụt trung gian theo hợp đồng của hàm. Điều đó không có nghĩa nó luôn trả hữu hạn với mọi đầu vào: chuẩn thực sự quá lớn vẫn có thể không biểu diễn hữu hạn được.
+`Math.hypot(x, y)` is designed to compute the norm while avoiding intermediate overflow and underflow per its contract. That does not mean it always returns a finite value for all inputs: a norm that is genuinely too large still cannot be represented finitely.
 
-Một bài kiểm thử tốt cần ca mà:
+A good test suite needs cases where:
 
-- Công thức trực tiếp gặp lỗi miền trung gian.
-- Công thức phù hợp hơn tránh được lỗi trung gian.
-- Kết quả cuối thực sự vượt miền, để không hứa rằng thuật toán tránh được mọi tràn.
+- The direct formula hits an intermediate range failure.
+- A more appropriate formula avoids the intermediate failure.
+- The final result genuinely exceeds the range, so the test does not promise that the algorithm prevents all overflow.
 
-Xem [Math.hypot](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#hypot(double,double)).
+See [Math.hypot](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#hypot(double,double)).
 
-## 6. Chuyển kiểu cũng là một biên số học
+## 6. Type Conversion Is Also a Numerical Boundary
 
-Một kết quả `double` hữu hạn có thể không còn hữu hạn khi thu hẹp về `float`:
+A finite `double` result may no longer be finite when narrowed to `float`:
 
 ```java
 float tooLarge = (float) Double.MAX_VALUE; // +Infinity
 float tooSmall = (float) Double.MIN_VALUE; // +0.0f
 ```
 
-Vì vậy, thử cả điểm chuyển kiểu, lưu trữ hoặc giao tiếp với thư viện khác. Không chỉ kiểm thử kiểu của biểu thức trung gian.
+Therefore, also test conversion points, storage boundaries, and interfaces with other libraries. Do not test only the type of intermediate expressions.
 
-Đặc biệt, kiểm tra hậu tố literal:
+In particular, check literal suffixes:
 
 ```java
 float f = 1.0f;
 double d = 1.0;
 ```
 
-Nếu mục tiêu kiểm thử overload `float` mà truyền một literal `double`, phép thử đang nhắm sai định dạng.
+If the goal is to test a `float` overload and you pass a `double` literal, the test targets the wrong format.
 
-Thu hẹp số dấu phẩy động có thể làm tròn, tràn hoặc hụt; không tự ném exception chỉ vì mất độ lớn/độ chính xác. Quy tắc theo [JLS về narrowing conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.3).
+Narrowing floating-point conversion can round, overflow, or underflow; it does not automatically throw an exception simply for losing magnitude or precision. Rules follow the [JLS on narrowing primitive conversion](https://docs.oracle.com/javase/specs/jls/se25/html/jls-5.html#jls-5.1.3).
 
-## 7. Chương trình kiểm chứng Java 17+ với 18 ca
+## 7. Java 17+ Verification Program with 18 Checks
 
-Tệp `FloatingBoundaryChecks.java`:
+File `FloatingBoundaryChecks.java`:
 
 ```java
 public final class FloatingBoundaryChecks {
@@ -196,7 +196,7 @@ public final class FloatingBoundaryChecks {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac --release 17 FloatingBoundaryChecks.java
@@ -209,24 +209,24 @@ Stdout:
 PASS 18 checks
 ```
 
-Nếu một điều kiện sai, chương trình ném `AssertionError` kèm tên ca. Hàm `check` tự kiểm tra điều kiện, nên không phụ thuộc cờ `-ea` của câu lệnh `assert`.
+If a condition is false, the program throws `AssertionError` with the check name. The `check` method verifies the condition itself, so it does not depend on the `-ea` flag used by the `assert` statement.
 
-### Vì sao chọn các điều kiện này?
+### Why Were These Conditions Chosen?
 
-- Hai ca đầu thử tràn cả hai dấu.
-- Ca `exact subnormal` phân biệt kết quả dưới chuẩn chính xác với dữ liệu bị mất.
-- Hàng xóm dưới `MIN_NORMAL` kiểm tra sát ranh giới.
-- Hai ca làm tròn về zero xác nhận cả dấu dương/âm.
-- Ba phép toán NaN được kiểm bằng `isNaN`, không so bằng.
-- Hai phép ép kiểu cho thấy biên kiểu số là một nơi phát sinh mất miền biểu diễn.
-- Các ca chuẩn Euclid đối chiếu công thức trực tiếp với `hypot` ở cả độ lớn rất lớn và rất nhỏ.
-- Ca cuối cho thấy kết quả hữu hạn không đồng nghĩa phép tính giữ được mọi gia số: trong miền của `1e16`, cộng `1.0` bị làm tròn về giá trị cũ trước khi trừ lại.
+- The first two checks test overflow of both signs.
+- The `exact subnormal` check distinguishes an exact subnormal result from lost data.
+- The neighbor below `MIN_NORMAL` checks right at the boundary.
+- The two underflow-to-zero checks confirm both positive and negative signs.
+- The three NaN operations are checked with `isNaN`, not equality.
+- The two cast checks show that numeric type boundaries are a place where representable range can be lost.
+- The Euclidean norm checks contrast the direct formula against `hypot` at both very large and very small magnitudes.
+- The final check shows that a finite result does not imply an operation preserves every increment: in the scale of `1e16`, adding `1.0` rounds back to the old value before subtracting it back out.
 
-Phép kiểm `hypot` trong ví dụ chứng minh không bị lỗi trung gian ở hai ca đã chọn. Nó chưa kiểm đầy đủ giới hạn sai số ULP của hàm trên toàn miền; đó là một mục tiêu kiểm thử khác.
+The `hypot` checks in the example prove there is no intermediate failure in the two selected cases. They do not exhaustively verify the function's ULP error bound across the entire domain; that is a separate testing goal.
 
-## 8. Quy định phản ứng của hàm ứng dụng
+## 8. Defining How Application Functions Respond
 
-Một hàm nghiệp vụ cần nói rõ loại kết quả nào được phép. Ví dụ, nếu hợp đồng yêu cầu tích hữu hạn và không chấp nhận tích của hai số khác zero bị làm tròn về zero, có thể dùng kiểm tra sau:
+A business method needs to state clearly what kinds of results are permitted. For example, if the contract requires a finite product and rejects a product of two nonzero numbers rounding to zero, you can use this check:
 
 ```java
 static double multiplyChecked(double left, double right) {
@@ -245,54 +245,54 @@ static double multiplyChecked(double left, double right) {
 }
 ```
 
-Đây là phương thức minh họa để đặt trong một lớp. Các ngoại lệ là do **chính hàm kiểm tra này ném**, không phải phép nhân `double` mặc định tự báo lỗi.
+This is an illustrative method meant to be placed in a class. The exceptions are thrown by **this checking method itself**, not automatically reported by default `double` multiplication.
 
-Giới hạn của hợp đồng đó:
+Limitations of that contract:
 
-- Cho phép zero nếu một đầu vào vốn bằng zero.
-- Cho phép số dưới chuẩn khác zero.
-- Không phát hiện mọi mất chính xác hoặc mọi kết quả dưới chuẩn có làm tròn.
-- Không chứng minh tích hữu hạn là đủ chính xác cho nghiệp vụ.
+- Permits zero if an input was already zero.
+- Permits nonzero subnormal numbers.
+- Does not detect every loss of precision or every rounded subnormal result.
+- Does not prove that a finite product is accurate enough for the business requirement.
 
-Đừng đặt tên hoặc mô tả nó là “phép nhân double chính xác tuyệt đối”. Nếu yêu cầu khác — chẳng hạn cấm mọi kết quả dưới chuẩn — phải nêu rõ và kiểm thử theo yêu cầu đó, không lẫn với hành vi Java chuẩn.
+Do not name or describe it as "exact double multiplication". If the requirement differs—such as forbidding all subnormal results—state it explicitly and test against that requirement rather than conflating it with standard Java behavior.
 
-## 9. Mở rộng bộ kiểm thử theo cấu trúc, không chỉ thêm số ngẫu nhiên
+## 9. Expanding Test Suites Structurally, Not Just Adding Random Numbers
 
-Một ma trận hữu ích cho mỗi hàm số học:
+A useful matrix for each arithmetic function:
 
-| Nhóm | Ca nên có |
+| Category | Cases to include |
 | --- | --- |
-| Bình thường | Số có kết quả biết trước trong miền ổn định |
-| Dấu | Dương, âm, hai đầu vào khác dấu nếu phù hợp |
-| Biên trên | Gần MAX_VALUE, bước kế tiếp và trường hợp kết quả thực vượt miền |
-| Biên dưới | MIN_NORMAL, hàng xóm dưới nó, MIN_VALUE |
-| Zero | Cả hai dấu nếu dấu ảnh hưởng hợp đồng |
-| Không hữu hạn | NaN và hai vô cực, hoặc ca xác nhận hàm từ chối chúng |
-| Chuyển kiểu | Thu hẹp xuống float hoặc chuyển sang kiểu lưu trữ thực tế |
-| Công thức trung gian | Kết quả cuối hợp lệ nhưng trung gian tràn/hụt |
-| Sai số | Ca nhạy cảm với làm tròn, mất chữ số hoặc tích lũy |
+| Normal | Numbers with known results in a stable range |
+| Sign | Positive, negative, two inputs of opposite signs when applicable |
+| Upper boundary | Near `MAX_VALUE`, the next step, and cases where the true result exceeds the range |
+| Lower boundary | `MIN_NORMAL`, its lower neighbor, `MIN_VALUE` |
+| Zero | Both signs if sign affects the contract |
+| Non-finite | NaN and both infinities, or cases confirming the function rejects them |
+| Type conversion | Narrowing to `float` or converting to the actual storage type |
+| Intermediate formulas | Valid final result while intermediates overflow/underflow |
+| Error | Cases sensitive to rounding, digit loss, or error accumulation |
 
-Kiểm thử sinh dữ liệu có thể bổ sung độ phủ, nhưng nên chủ động đưa các mẫu biên vào. Chọn số ngẫu nhiên trong một khoảng thông thường khó đi trúng MIN_VALUE, các hàng xóm của MIN_NORMAL hoặc zero có dấu.
+Generative testing can add coverage, but boundary samples should be included deliberately. Picking random numbers in a normal range rarely hits `MIN_VALUE`, neighbors of `MIN_NORMAL`, or signed zero.
 
-Với các tính chất như “đổi tỷ lệ rồi đổi ngược sẽ trở lại ban đầu”, phải ràng buộc miền: tính chất có thể sai nếu bước trung gian tràn, hụt hoặc làm tròn. Không dùng một tính chất chỉ đúng trên số thực làm giả định kiểm thử vô điều kiện cho `double`.
+For properties like "scaling and scaling back returns the original value", constrain the domain: the property can fail if intermediate steps overflow, underflow, or round. Do not turn a property that holds only over real numbers into an unconditional test assumption for `double`.
 
-Nếu cần một giá trị tham chiếu độ chính xác cao, xác định đang so với phép toán trên dữ liệu thập phân người dùng nhập hay trên chính các giá trị nhị phân của đầu vào. Hai mục tiêu có thể khác nhau; đừng dùng một công thức có cùng lỗi làm nguồn kết quả mong đợi.
+If you need a high-precision reference value, clarify whether you are comparing against an operation on the decimal input entered by a user or on the exact binary values of the inputs. The two goals can differ; do not use a formula containing the same bug as the source of expected results.
 
-## 10. Những kết luận cần tránh
+## 10. Conclusions to Avoid
 
-| Kết quả quan sát | Chưa chứng minh |
+| Observed result | Does not prove |
 | --- | --- |
-| Không có exception | Không tràn/hụt hoặc không NaN |
-| isFinite trả true | Không mất dữ liệu số |
-| Kết quả là subnormal | Phép tính đã sai hoặc cần tự thay bằng zero |
-| Một ca gần zero đạt | Mọi ca gần zero có cùng sai số tương đối |
-| Hàm ổn với double | Ổn sau khi ép sang float |
-| 18 ca trong ví dụ đều đạt | Thuật toán của một ứng dụng bất kỳ đã đủ độ chính xác |
+| No exception thrown | No overflow/underflow or no NaN |
+| `isFinite` returns `true` | No numeric data lost |
+| Result is subnormal | Calculation is wrong or should be replaced with zero |
+| One near-zero case passes | Every near-zero case has the same relative error |
+| Function is stable in `double` | Still stable after casting to `float` |
+| All 18 checks in the example pass | Any given application's algorithm is sufficiently accurate |
 
-Tự thực hành:
+Self-practice:
 
-1. Bổ sung ca `Math.hypot(Double.MAX_VALUE, Double.MAX_VALUE)`; giải thích vì sao kết quả cuối có thể là vô cực dù hàm tránh lỗi trung gian.
-2. Thử `Double.MAX_VALUE + 1.0`; chỉ ra vai trò của làm tròn thay vì dự đoán cứ cộng thêm là tràn.
-3. Tạo ca dưới chuẩn khác zero chính xác và ca làm tròn về zero; viết hai phép kiểm riêng.
-4. Kiểm thử `multiplyChecked` với đầu vào zero, NaN, hai số lớn và hai số rất nhỏ.
-5. Với một hàm ứng dụng thật, xác định rõ nó chấp nhận hay từ chối NaN, vô cực, zero và số dưới chuẩn.
+1. Add a `Math.hypot(Double.MAX_VALUE, Double.MAX_VALUE)` check; explain why the final result can be infinity even though the method avoids intermediate errors.
+2. Test `Double.MAX_VALUE + 1.0`; point out the role of rounding instead of predicting that any addition triggers overflow.
+3. Construct an exact nonzero subnormal case and a case that rounds to zero; write two separate checks.
+4. Test `multiplyChecked` with zero, NaN, two large numbers, and two very small numbers.
+5. For a real application function, clearly specify whether it accepts or rejects NaN, infinity, zero, and subnormal numbers.

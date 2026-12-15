@@ -1,41 +1,41 @@
-# Duration, Period và phép tính khoảng thời gian
+# Duration, Period, and Time-Interval Arithmetic
 
-## 1. Hai khái niệm thời gian khác nhau
+## 1. Two Distinct Concepts of Time
 
-Trong Java 27, cụm từ **“một ngày”** không luôn có cùng ý nghĩa. Một tác vụ có thể cần chờ chính xác 24 giờ; một cuộc hẹn có thể cần lặp lại lúc 09:00 ngày hôm sau theo giờ địa phương; một hợp đồng có thể hết hạn sau một tháng lịch. Những yêu cầu đó phải được mô hình hóa khác nhau.
+In Java 27, the phrase **"one day"** does not always carry the same meaning. One task may need to wait exactly 24 hours; an appointment may need to repeat at 09:00 the next day in local time; a contract may expire after one calendar month. Those requirements must be modeled differently.
 
-- **Duration** là lượng thời gian dựa trên **giây và nano giây**, dùng cho thời gian thực đã trôi qua, timeout, thời điểm hết hạn và chênh lệch giữa hai timestamp.
-- **Period** là lượng thời gian dựa trên **năm, tháng và ngày lịch ISO**, dùng cho tuổi, hạn theo ngày, gia hạn hằng tháng và lịch lặp lại.
-- **ChronoUnit** hỗ trợ tính số đơn vị hoàn chỉnh giữa hai giá trị thời gian, ví dụ số ngày lịch hoặc số giờ thực.
+- **Duration** is an amount of time based on **seconds and nanoseconds**, used for actual elapsed time, timeouts, expiration points, and differences between two timestamps.
+- **Period** is an amount of time based on **ISO calendar years, months, and days**, used for ages, due dates, monthly renewals, and recurring schedules.
+- **ChronoUnit** helps compute the number of complete units between two temporal values, such as calendar days or actual hours.
 
-Hai lớp **java.time.Duration** và **java.time.Period** là những kiểu giá trị **immutable** và **thread-safe**, vẫn là các API chính thức, hiện hành của Java 27. Không cần sử dụng các cơ chế date/time cũ hoặc preview.
+The two classes **java.time.Duration** and **java.time.Period** are **immutable** and **thread-safe** value types, remaining the official, current APIs in Java 27. There is no need to use legacy date/time mechanisms or preview features.
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu tính khoảng thời gian"] --> B{"Ý nghĩa của khoảng cách?"}
-    B -->|"Số giây/nano giây thực tế"| D["Duration"]
-    B -->|"Năm, tháng, ngày theo lịch"| P["Period"]
-    B -->|"Đếm số ngày trên lịch"| C["ChronoUnit.DAYS + LocalDate"]
+    A["Time-interval calculation requirement"] --> B{"Meaning of the interval?"}
+    B -->|"Actual seconds/nanoseconds"| D["Duration"]
+    B -->|"Calendar years, months, days"| P["Period"]
+    B -->|"Counting calendar days"| C["ChronoUnit.DAYS + LocalDate"]
     D --> I["Instant / ZonedDateTime"]
-    P --> L["LocalDate / ZonedDateTime với ZoneId"]
+    P --> L["LocalDate / ZonedDateTime with ZoneId"]
 ~~~
 
-**Nguyên tắc:** Chọn kiểu theo hợp đồng nghiệp vụ, không thay Duration và Period cho nhau vì cả hai đều có phương thức **ofDays(1)**.
+**Rule:** Choose the type based on the business contract; do not substitute `Duration` and `Period` for one another simply because both provide an **ofDays(1)** method.
 
-## 2. Các kiểu điểm thời gian có liên quan
+## 2. Related Point-in-Time Types
 
-Trước khi tính khoảng cách, phải biết hai đầu mốc thuộc loại dữ liệu nào.
+Before computing an interval, you must know what data types the two endpoints belong to.
 
-| Kiểu | Thông tin được biểu diễn | Ví dụ ứng dụng |
+| Type | Information represented | Example application |
 |---|---|---|
-| **Instant** | Một thời điểm trên trục thời gian UTC | Timestamp sự kiện, thời điểm hết hạn |
-| **LocalDate** | Ngày lịch, không có giờ và múi giờ | Ngày sinh, ngày giao hàng |
-| **LocalTime** | Giờ trong ngày, không có ngày hay vùng | Giờ mở cửa |
-| **LocalDateTime** | Ngày + giờ địa phương, không có offset/ZoneId | Lịch địa phương chưa xác định vùng |
-| **OffsetDateTime** | Ngày giờ có UTC offset | Timestamp có offset từ API |
-| **ZonedDateTime** | Ngày giờ có ZoneId và offset hợp lệ | Lịch hẹn theo múi giờ có DST |
-| **Duration** | Lượng giây và nano giây | Timeout, elapsed time |
-| **Period** | Số năm/tháng/ngày lịch | Tuổi, kỳ hạn theo tháng |
+| **Instant** | A point on the UTC timeline | Event timestamps, expiration instants |
+| **LocalDate** | Calendar date, no time or time zone | Date of birth, delivery date |
+| **LocalTime** | Time of day, no date or zone | Opening hours |
+| **LocalDateTime** | Local date + time, no offset/ZoneId | Local schedule with zone unspecified |
+| **OffsetDateTime** | Date-time with UTC offset | Timestamps with offset from APIs |
+| **ZonedDateTime** | Date-time with ZoneId and valid offset | Appointments in a DST-observing zone |
+| **Duration** | Amount of seconds and nanoseconds | Timeouts, elapsed time |
+| **Period** | Calendar years/months/days | Age, monthly terms |
 
 ~~~java
 import java.time.*;
@@ -52,11 +52,11 @@ Duration timeout = Duration.ofSeconds(3);
 Period billingCycle = Period.ofMonths(1);
 ~~~
 
-**Instant** biểu diễn một điểm xác định trên trục thời gian. **LocalDateTime** không tự xác định được một Instant: cần chọn offset hoặc ZoneId và xử lý các trường hợp đồng hồ địa phương thay đổi.
+**Instant** represents a well-defined point on the timeline. **LocalDateTime** does not by itself identify an `Instant`: an offset or `ZoneId` must be chosen, and cases where the local clock shifts must be handled.
 
-## 3. Tạo Duration từ các đơn vị chính xác
+## 3. Creating `Duration` from Exact Units
 
-**Duration** sử dụng cặp giá trị giây (**long**) và phần nano giây (**int**, từ 0 đến 999.999.999). Thời lượng có thể dương, bằng 0 hoặc âm.
+**Duration** uses a pair consisting of seconds (**long**) and nanoseconds (**int**, from 0 to 999,999,999). A duration can be positive, zero, or negative.
 
 ~~~java
 import java.time.Duration;
@@ -74,9 +74,9 @@ System.out.println(hours);   // PT2H
 System.out.println(days);    // PT24H
 ~~~
 
-Một ngày trong **Duration.ofDays(1)** luôn bằng **86.400 giây**, tức 24 giờ chuẩn, **không** dựa trên độ dài thực của một ngày lịch ở từng múi giờ.
+One day in **Duration.ofDays(1)** always equals **86,400 seconds**, i.e., 24 standard hours, **not** the actual length of a calendar day in a given time zone.
 
-Có thể ghép thời lượng:
+Durations can be combined:
 
 ~~~java
 Duration timeout = Duration.ofSeconds(2).plusMillis(500);
@@ -85,11 +85,11 @@ System.out.println(timeout);           // PT2.5S
 System.out.println(timeout.toMillis()); // 2500
 ~~~
 
-Các phương thức **plus**, **minus**, **multipliedBy**, **dividedBy** trả về Duration mới, không sửa đối tượng cũ.
+The **plus**, **minus**, **multipliedBy**, and **dividedBy** methods return a new `Duration` without modifying the original object.
 
-## 4. Định dạng Duration và parse chuỗi
+## 4. Formatting `Duration` and Parsing Strings
 
-**Duration.parse** nhận chuỗi thời lượng theo biểu diễn hỗ trợ của ISO-8601:
+**Duration.parse** accepts duration strings in supported ISO-8601 notation:
 
 ~~~java
 Duration value = Duration.parse("PT1H30M15S");
@@ -99,7 +99,7 @@ System.out.println(value.getSeconds()); // 5415
 System.out.println(value.toMinutes());  // 90
 ~~~
 
-Trong **PT1H30M15S**, chữ **P** bắt đầu ký hiệu khoảng thời gian, **T** bắt đầu phần thời gian; các ký hiệu **H**, **M**, **S** chỉ giờ, phút, giây.
+In **PT1H30M15S**, **P** starts the period/duration designator and **T** starts the time portion; **H**, **M**, and **S** denote hours, minutes, and seconds.
 
 ~~~java
 Duration a = Duration.parse("PT0.25S");
@@ -109,13 +109,13 @@ System.out.println(a.toMillis()); // 250
 System.out.println(b.toHours());  // 27
 ~~~
 
-Chữ **M** trong phần thời gian sau T của Duration nghĩa là **minutes**; còn **M** ở Period nghĩa là **months**. Một tháng không có số giây cố định để tạo một Duration tương đương.
+The letter **M** in the time portion after `T` in `Duration` means **minutes**, whereas **M** in `Period` means **months**. A month has no fixed number of seconds to produce an equivalent `Duration`.
 
-Đầu vào sai định dạng có thể ném **DateTimeParseException**. Với cấu hình từ bên ngoài, luôn kiểm tra giới hạn và chính sách chấp nhận giá trị âm, zero hoặc quá lớn.
+Malformed input can throw **DateTimeParseException**. For external configuration, always validate bounds and policies regarding negative, zero, or overly large values.
 
-## 5. Duration.between đo thời gian thực giữa hai Instant
+## 5. `Duration.between` Measures Actual Elapsed Time Between Two `Instant`s
 
-Với timestamp, ưu tiên dùng **Instant** để tính chênh lệch chính xác:
+For timestamps, prefer **Instant** to compute exact differences:
 
 ~~~java
 import java.time.Duration;
@@ -131,7 +131,7 @@ System.out.println(elapsed.toSeconds()); // 4815
 System.out.println(elapsed.toMinutes()); // 80
 ~~~
 
-**Duration.between(start, end)** có hướng. Nếu đổi thứ tự:
+**Duration.between(start, end)** is directed. If you reverse the order:
 
 ~~~java
 Duration reverse = Duration.between(finished, started);
@@ -140,13 +140,13 @@ System.out.println(reverse.isNegative()); // true
 System.out.println(reverse.abs().toSeconds()); // 4815
 ~~~
 
-**Đừng tự động lấy abs()** khi khoảng cách âm có thể báo sai thứ tự hai sự kiện. Nên kiểm tra bất biến như **end >= start** và phản hồi đúng khi dữ liệu không hợp lệ.
+**Do not automatically call `abs()`** when a negative interval could indicate invalid event ordering. Validate invariants such as **end >= start** and report invalid data appropriately.
 
-**Không dùng Duration.between trực tiếp trên hai LocalDate** vì LocalDate chỉ chứa ngày, không hỗ trợ đơn vị giây được Duration yêu cầu. Nếu cần chênh lệch ngày lịch, sử dụng **Period.between** hoặc **ChronoUnit.DAYS.between**.
+**Do not call `Duration.between` directly on two `LocalDate`s**, because `LocalDate` holds only a date and does not support the second units required by `Duration`. When you need a calendar-day difference, use **Period.between** or **ChronoUnit.DAYS.between**.
 
-## 6. Duration.toHours và toHoursPart khác nhau
+## 6. `Duration.toHours` vs. `toHoursPart`
 
-Các phương thức **toDays**, **toHours**, **toMinutes**, **toSeconds**, **toMillis** cho giá trị ở **đơn vị tổng cộng**. Những phương thức kết thúc bằng **Part** cho thành phần của thời lượng theo biểu diễn ngày/giờ/phút/giây.
+The methods **toDays**, **toHours**, **toMinutes**, **toSeconds**, and **toMillis** return values in **total units**. Methods ending in **Part** return the individual component within a day/hour/minute/second breakdown.
 
 ~~~java
 Duration total = Duration.ofHours(26)
@@ -165,7 +165,7 @@ System.out.println(total.toSecondsPart()); // 9
 System.out.println(total.toMillisPart());  // 250
 ~~~
 
-Với Duration âm, mô hình giây và nano giây được chuẩn hóa theo quy tắc không hiển nhiên nếu tự tách số:
+For negative `Duration`s, the seconds and nanoseconds model is normalized in a way that is non-obvious if split manually:
 
 ~~~java
 Duration negativeHalfSecond = Duration.ofMillis(-500);
@@ -175,11 +175,11 @@ System.out.println(negativeHalfSecond.getNano());    // 500000000
 System.out.println(negativeHalfSecond.toMillis());   // -500
 ~~~
 
-Không chỉ lấy **getSeconds()** rồi bỏ **getNano()** khi cần độ chính xác cao. Các phép chuyển tổng **toNanos()** hoặc **toMillis()** có thể ném **ArithmeticException** nếu kết quả vượt giới hạn long, dù bản thân Duration vẫn hợp lệ.
+Do not read only **getSeconds()** and discard **getNano()** when high precision is needed. Total conversions like **toNanos()** or **toMillis()** can throw **ArithmeticException** if the result exceeds `long` range, even though the `Duration` itself is valid.
 
-## 7. Duration là lựa chọn đúng cho timeout và giới hạn chờ
+## 7. `Duration` Is the Right Choice for Timeouts and Wait Limits
 
-Một phương thức nhận **Duration timeout** diễn đạt đơn vị rõ hơn **long timeout**, vì tham số long không nói đó là giây hay mili giây.
+A method taking **Duration timeout** communicates units far more clearly than **long timeout**, because a `long` parameter does not indicate whether it is seconds or milliseconds.
 
 ~~~java
 import java.time.Duration;
@@ -204,19 +204,19 @@ RetryPolicy policy = new RetryPolicy(
 );
 ~~~
 
-Hợp đồng vẫn cần xác định:
+The contract must still clarify:
 
-1. Duration.ZERO có hợp lệ hay không? Nếu hợp lệ, có nghĩa không chờ hay chờ vô hạn?
-2. Có chấp nhận Duration âm không?
-3. API đích có hỗ trợ nano giây hay chỉ đến mili giây?
-4. Timeout có hủy tác vụ hay chỉ ngừng chờ kết quả?
-5. Khi retry, thao tác đã thực hiện thành công nhưng mất phản hồi thì sao?
+1. Is `Duration.ZERO` valid? If valid, does it mean no wait or wait indefinitely?
+2. Are negative `Duration`s accepted?
+3. Does the target API support nanoseconds or only milliseconds?
+4. Does a timeout cancel the work or only stop waiting for the result?
+5. During retries, what happens if an operation succeeded remotely but its response was lost?
 
-Một Duration dương nhưng nhỏ hơn một mili giây có thể thành 0 khi chuyển sang số nguyên mili giây. Không được tùy tiện truyền 0 tới API có hợp đồng “chờ mãi” nếu ý định ban đầu là “chờ rất ngắn”.
+A positive `Duration` shorter than one millisecond can become 0 when converted to integer milliseconds. Never pass 0 arbitrarily to an API whose contract treats 0 as "wait forever" when the intent was "wait very briefly".
 
-## 8. Period dùng năm, tháng và ngày lịch
+## 8. `Period` Uses Calendar Years, Months, and Days
 
-**Period** mô tả lượng thời gian theo ba thành phần **years**, **months**, **days** của lịch ISO-8601:
+**Period** describes an amount of time in the three ISO-8601 calendar components **years**, **months**, and **days**:
 
 ~~~java
 import java.time.Period;
@@ -234,13 +234,13 @@ System.out.println(oneYear);   // P1Y
 System.out.println(combined);  // P1Y2M10D
 ~~~
 
-**Period.ofWeeks(2)** lưu thành **14 ngày**, vì Period không có trường weeks riêng.
+**Period.ofWeeks(2)** is stored as **14 days**, because `Period` has no separate `weeks` field.
 
-Không thể chuyển **Period.ofMonths(1)** thành một Duration cố định nếu chưa chọn mốc lịch. Tháng 2 có thể chứa 28 hoặc 29 ngày; tháng 3 có 31 ngày. Tương tự, năm lịch có thể dài 365 hoặc 366 ngày.
+You cannot convert **Period.ofMonths(1)** to a fixed `Duration` without a starting calendar date. February can have 28 or 29 days; March has 31 days. Likewise, a calendar year can be 365 or 366 days long.
 
-## 9. Parse Period và giá trị âm
+## 9. Parsing `Period` and Negative Values
 
-**Period.parse** và **Period.toString** cung cấp biểu diễn năm/tháng/ngày:
+**Period.parse** and **Period.toString** provide year/month/day representations:
 
 ~~~java
 Period parsed = Period.parse("P1Y2M15D");
@@ -251,15 +251,15 @@ System.out.println(parsed.getDays());   // 15
 System.out.println(parsed);             // P1Y2M15D
 ~~~
 
-| Chuỗi | Kiểu | Ý nghĩa |
+| String | Type | Meaning |
 |---|---|---|
-| **PT30M** | Duration | 30 phút |
-| **PT24H** | Duration | 24 giờ |
-| **P1D** | Period | 1 ngày lịch |
-| **P2M** | Period | 2 tháng lịch |
-| **P1Y3M** | Period | 1 năm 3 tháng lịch |
+| **PT30M** | Duration | 30 minutes |
+| **PT24H** | Duration | 24 hours |
+| **P1D** | Period | 1 calendar day |
+| **P2M** | Period | 2 calendar months |
+| **P1Y3M** | Period | 1 year and 3 calendar months |
 
-Period có thể mang thành phần âm:
+A `Period` can contain negative components:
 
 ~~~java
 Period backward = Period.ofMonths(-2);
@@ -268,11 +268,11 @@ System.out.println(backward);             // P-2M
 System.out.println(backward.isNegative()); // true
 ~~~
 
-Các thành phần còn có thể mang dấu khác nhau nếu tạo trực tiếp, ví dụ **Period.of(1, -2, 0)**. Vì vậy, một API nghiệp vụ chấp nhận Period nên quy định rõ tổ hợp dấu nào được phép, thay vì chỉ kiểm tra tổng số tháng.
+Components can even have mixed signs if constructed directly, such as **Period.of(1, -2, 0)**. Therefore, a business API accepting a `Period` should specify which sign combinations are allowed, rather than checking only the total number of months.
 
-## 10. Period.between: tuổi và khoảng cách lịch
+## 10. `Period.between`: Age and Calendar Intervals
 
-**Period.between(LocalDate start, LocalDate end)** tính một khoảng thời gian theo năm/tháng/ngày, không dùng số giây đã trôi qua.
+**Period.between(LocalDate start, LocalDate end)** calculates an interval in years/months/days, not elapsed seconds.
 
 ~~~java
 import java.time.LocalDate;
@@ -288,9 +288,9 @@ System.out.println(age.getMonths()); // 7
 System.out.println(age.getDays());   // 12
 ~~~
 
-Phương thức loại bỏ những tháng hoàn chỉnh rồi tính phần ngày còn lại; không thể lấy số ngày rồi chia 30 để thu được kết quả tương đương.
+The method counts complete months and then computes the remaining days; you cannot divide total days by 30 to obtain the same result.
 
-Nếu end trước start, Period mang dấu âm theo hướng tính:
+If `end` is before `start`, `Period` carries negative signs reflecting direction:
 
 ~~~java
 Period negative = Period.between(
@@ -301,11 +301,11 @@ Period negative = Period.between(
 System.out.println(negative); // P-1M
 ~~~
 
-Để so sánh hai ngày theo thứ tự, dùng **LocalDate.isBefore/isAfter**. Không so độ lớn hai Period tùy ý bằng riêng **getMonths** hoặc **getDays**.
+To compare two dates chronologically, use **LocalDate.isBefore/isAfter**. Do not compare the magnitude of two arbitrary `Period`s using only **getMonths** or **getDays**.
 
-## 11. Tổng số ngày lịch: ChronoUnit.DAYS.between
+## 11. Total Calendar Days: `ChronoUnit.DAYS.between`
 
-Khi chỉ cần **bao nhiêu ngày lịch giữa hai ngày**, dùng **ChronoUnit.DAYS.between**:
+When you only need **how many calendar days lie between two dates**, use **ChronoUnit.DAYS.between**:
 
 ~~~java
 import java.time.LocalDate;
@@ -319,7 +319,7 @@ System.out.println(ChronoUnit.DAYS.between(from, to)); // 2
 System.out.println(Period.between(from, to));          // P2D
 ~~~
 
-Với nhiều tháng:
+Across multiple months:
 
 ~~~java
 LocalDate from = LocalDate.of(2024, 1, 15);
@@ -329,15 +329,15 @@ System.out.println(Period.between(from, to));          // P2M3D
 System.out.println(ChronoUnit.DAYS.between(from, to)); // 63
 ~~~
 
-Hai phép tính có cách diễn đạt khác nhau: một bên trả **cấu trúc lịch năm/tháng/ngày**, bên còn lại trả **số ngày lịch tổng cộng**.
+The two calculations express different things: one returns a **calendar year/month/day structure**, while the other returns the **total number of calendar days**.
 
-Nhiều nghiệp vụ lưu trú, phân trang lịch hoặc hợp đồng dùng khoảng nửa mở **[start, end)**: tính ngày đầu, không tính ngày kết thúc. Nếu nghiệp vụ cần tính cả hai ngày, phải định nghĩa và thực hiện quy tắc riêng; không tự ý cộng 1 trong mọi tình huống.
+Many lodging, scheduling, or contract rules use half-open intervals **[start, end)**: inclusive of the start date, exclusive of the end date. If a business rule requires counting both endpoints, define and implement that rule explicitly; do not blindly add 1 in all situations.
 
-**DAYS.between(LocalDate, LocalDate) không nói được hai thời điểm cách nhau bao nhiêu giờ thực tế**. Việc đó cần ngày/giờ và ZoneId để xác định Instant.
+**`DAYS.between(LocalDate, LocalDate)` cannot tell how many actual hours separate two instants.** That requires date/time and a `ZoneId` to resolve an `Instant`.
 
-## 12. Cộng trừ Period trên LocalDate
+## 12. Adding and Subtracting `Period` on `LocalDate`
 
-Một Period có thể cộng trừ trực tiếp với LocalDate:
+A `Period` can be added to or subtracted from a `LocalDate` directly:
 
 ~~~java
 LocalDate issued = LocalDate.of(2026, 11, 27);
@@ -349,7 +349,7 @@ System.out.println(expiry);   // 2027-02-27
 System.out.println(reminder); // 2027-02-20
 ~~~
 
-Khi chỉ dùng một đơn vị, **plusMonths**, **plusYears** và **plusDays** thường dễ đọc hơn:
+When working with a single unit, **plusMonths**, **plusYears**, and **plusDays** are often easier to read:
 
 ~~~java
 LocalDate nextMonth = issued.plusMonths(1);
@@ -357,7 +357,7 @@ LocalDate nextYear = issued.plusYears(1);
 LocalDate nextWeek = issued.plusWeeks(1);
 ~~~
 
-Các ngày cuối tháng được xử lý theo lịch:
+End-of-month dates follow calendar clamping rules:
 
 ~~~java
 LocalDate jan31 = LocalDate.of(2024, 1, 31);
@@ -366,11 +366,11 @@ System.out.println(jan31.plusMonths(1)); // 2024-02-29
 System.out.println(jan31.plusYears(1));  // 2025-01-31
 ~~~
 
-Nếu tháng đích không có ngày tương ứng, phép cộng tháng/năm điều chỉnh sang ngày hợp lệ cuối tháng theo quy tắc LocalDate. Đó là lý do “thêm một tháng” **khác** “thêm 30 ngày”.
+If the target month lacks a matching day, adding months/years adjusts to the last valid day of that month per `LocalDate` rules. That is why "adding one month" **differs** from "adding 30 days".
 
-## 13. Bẫy trôi ngày khi cộng tháng lặp lại
+## 13. Date Drift Trap When Adding Months Repeatedly
 
-Một chu kỳ hằng tháng không nên tự động lấy ngày mới nhất làm mốc nếu yêu cầu nghiệp vụ là **giữ ngày neo ban đầu**.
+A monthly cycle should not automatically use the previous period's date as the base if the business requirement is to **preserve the original anchor day**.
 
 ~~~java
 LocalDate anchor = LocalDate.of(2024, 1, 31);
@@ -383,12 +383,12 @@ LocalDate direct = anchor.plusMonths(2); // 2024-03-31
 System.out.println(step2.equals(direct)); // false
 ~~~
 
-Hai chính sách đều có thể hợp lệ:
+Either policy can be valid:
 
-- **Theo kết quả kỳ trước:** 31/01 → 29/02 → 29/03.
-- **Giữ ngày neo 31:** 31/01 → 29/02 → 31/03.
+- **Relative to previous period:** Jan 31 → Feb 29 → Mar 29.
+- **Anchored on day 31:** Jan 31 → Feb 29 → Mar 31.
 
-Nếu cần chính sách thứ hai, tính từ ngày neo và chỉ số kỳ:
+If the second policy is required, compute from the anchor date and period index:
 
 ~~~java
 import java.time.LocalDate;
@@ -413,11 +413,11 @@ System.out.println(monthlyAnniversary(anchor, 1)); // 2024-02-29
 System.out.println(monthlyAnniversary(anchor, 2)); // 2024-03-31
 ~~~
 
-Với kỳ hạn tài chính, bảo hiểm hoặc lịch thu phí, hãy viết rõ chính sách cuối tháng, ngày nghỉ và ngày nhuận trong tài liệu nghiệp vụ.
+For financial terms, insurance, or billing schedules, explicitly document end-of-month, holiday, and leap-day policies in business specifications.
 
-## 14. Period.normalized không đổi ngày thành tháng
+## 14. `Period.normalized` Does Not Convert Days into Months
 
-**Period.normalized()** chỉ điều chỉnh phần năm/tháng sao cho tháng có trị tuyệt đối nhỏ hơn 12; **days** được giữ nguyên.
+**Period.normalized()** only adjusts years/months so that months have an absolute value less than 12; **days** are left untouched.
 
 ~~~java
 Period raw = Period.of(1, 15, 45);
@@ -435,15 +435,15 @@ System.out.println(months.normalized());   // P1Y3M
 System.out.println(months.toTotalMonths()); // 15
 ~~~
 
-**toTotalMonths()** cộng năm × 12 + tháng và **bỏ qua thành phần ngày**. Không có phép chuyển tổng quát “45 ngày = 1 tháng 15 ngày” độc lập với ngày bắt đầu.
+**toTotalMonths()** computes `years * 12 + months` and **ignores the days component**. There is no universal conversion such as "45 days = 1 month and 15 days" independent of a start date.
 
-Cũng cần lưu ý cách so bằng **equals** của Period dựa trên các thành phần: Period biểu diễn 12 tháng có thể không equals một Period biểu diễn 1 năm trước khi chuẩn hóa.
+Also note that `Period.equals` compares individual fields: a `Period` representing 12 months is not equal to a `Period` representing 1 year before normalization.
 
-## 15. DST: một ngày lịch có thể dài 23 hoặc 25 giờ
+## 15. DST: A Calendar Day Can Last 23 or 25 Hours
 
-Một lý do chính để phân biệt Duration và Period là **daylight saving time (DST)**.
+A primary reason to distinguish `Duration` and `Period` is **daylight saving time (DST)**.
 
-Ví dụ tại **America/New_York**, ngày **08/03/2026** đồng hồ nhảy từ 02:00 lên 03:00. Ngày lịch đó có **23 giờ thực tế**.
+For example, in **America/New_York**, on **2026-03-08**, clocks spring forward from 02:00 to 03:00. That calendar day has **23 actual hours**.
 
 ~~~java
 import java.time.*;
@@ -470,18 +470,18 @@ System.out.println(Duration.between(start, elapsedNext).toHours());
 // 24
 ~~~
 
-| Phép cộng | Ý nghĩa | Kết quả |
+| Addition | Meaning | Result |
 |---|---|---|
-| **plus(Period.ofDays(1))** | Sang ngày lịch tiếp theo, cố giữ giờ địa phương | 12:00 ngày 08/03; thực tế **23 giờ** trôi qua |
-| **plus(Duration.ofDays(1))** | Thêm đúng 86.400 giây | 13:00 ngày 08/03; **24 giờ** trôi qua |
+| **plus(Period.ofDays(1))** | Move to next calendar day, trying to preserve local time | 12:00 on Mar 08; actually **23 hours** elapsed |
+| **plus(Duration.ofDays(1))** | Add exactly 86,400 seconds | 13:00 on Mar 08; **24 hours** elapsed |
 
-Tại lần đồng hồ lùi về giờ tiêu chuẩn trong mùa thu, một ngày lịch có thể kéo dài **25 giờ**.
+When clocks fall back to standard time in the autumn, a calendar day can last **25 hours**.
 
-**Asia/Ho_Chi_Minh** hiện không có DST, nhưng ứng dụng đa vùng không được giả định mọi ZoneId đều có ngày 24 giờ.
+**Asia/Ho_Chi_Minh** currently has no DST, yet multi-region applications must never assume every `ZoneId` has 24-hour days.
 
-## 16. ZonedDateTime.plusDays và plusHours cũng có ngữ nghĩa khác nhau
+## 16. `ZonedDateTime.plusDays` and `plusHours` Also Have Different Semantics
 
-Trên **ZonedDateTime**, phép **plusDays** làm việc trên **local timeline**; phép **plusHours** làm việc trên **instant timeline**.
+On **ZonedDateTime**, **plusDays** operates on the **local timeline**; **plusHours** operates on the **instant timeline**.
 
 ~~~java
 ZonedDateTime byDate = start.plusDays(1);
@@ -491,24 +491,24 @@ System.out.println(byDate.toLocalTime());  // 12:00
 System.out.println(byHours.toLocalTime()); // 13:00
 ~~~
 
-Tóm tắt:
+Summary:
 
-- **plusDays / plusMonths / plusYears**: tính theo lịch địa phương và giải quyết thay đổi offset.
-- **plusHours / plusMinutes / plusSeconds**: cộng lượng thời gian thực.
-- **plus(Duration)**: cộng giây/nano giây theo thời lượng.
-- **plus(Period)**: cộng năm/tháng/ngày lịch.
+- **plusDays / plusMonths / plusYears**: compute on the local calendar and resolve offset changes.
+- **plusHours / plusMinutes / plusSeconds**: add actual elapsed time.
+- **plus(Duration)**: add seconds/nanoseconds by elapsed duration.
+- **plus(Period)**: add calendar years/months/days.
 
-Chính kiểu temporal đích và đơn vị được chọn quyết định ngữ nghĩa. Không suy ra rằng cùng tên “day” trong mọi phương thức nghĩa là 24 giờ.
+The target temporal type and chosen unit determine the semantics. Do not assume the word "day" in every method means 24 hours.
 
-## 17. Gap và overlap: giờ địa phương không phải lúc nào cũng duy nhất
+## 17. Gaps and Overlaps: Local Time Is Not Always Unique
 
-Khi chuyển **LocalDateTime** thành **ZonedDateTime**, có ba trường hợp:
+When converting **LocalDateTime** to **ZonedDateTime**, there are three cases:
 
-1. **Normal:** một offset hợp lệ.
-2. **Gap:** không có offset hợp lệ vì đồng hồ nhảy tới phía trước.
-3. **Overlap:** hai offset hợp lệ vì đồng hồ lùi lại.
+1. **Normal:** one valid offset.
+2. **Gap:** no valid offset because clocks sprang forward.
+3. **Overlap:** two valid offsets because clocks fell back.
 
-Ví dụ **01:30 ngày 01/11/2026** ở New York xuất hiện hai lần khi hết DST:
+For example, **01:30 on 2026-11-01** in New York occurs twice when DST ends:
 
 ~~~java
 ZoneId newYork = ZoneId.of("America/New_York");
@@ -531,13 +531,13 @@ System.out.println(Duration.between(earlier, later).toHours());
 // 1
 ~~~
 
-Dù cùng ghi **01:30**, hai đối tượng biểu diễn **hai Instant khác nhau**, cách nhau một giờ.
+Even though both read **01:30**, the two objects represent **two different `Instant`s**, one hour apart.
 
-Trong **gap**, **LocalDateTime.atZone** thông thường điều chỉnh thời gian về phía sau điểm nhảy, tức tiến tới giờ địa phương hợp lệ tiếp theo. Với lịch hẹn quan trọng, nên xác định rõ hành vi cần áp dụng thay vì mặc nhiên chấp nhận mọi điều chỉnh.
+In a **gap**, **LocalDateTime.atZone** normally pushes the time forward past the jump to the next valid local time. For critical appointments, specify the required behavior explicitly rather than silently accepting any adjustment.
 
-**Instant** và offset hợp lệ phù hợp để ghi nhận sự kiện đã xảy ra. **LocalDate + LocalTime + ZoneId + quy tắc DST** phù hợp mô tả cuộc hẹn lặp lại theo đồng hồ địa phương.
+**Instant** and a valid offset are appropriate for recording events that have happened. **LocalDate + LocalTime + ZoneId + DST rules** are appropriate for describing recurring appointments on a local clock.
 
-## 18. Vì sao Duration.between trên LocalDateTime có thể gây hiểu nhầm?
+## 18. Why `Duration.between` on `LocalDateTime` Can Mislead
 
 ~~~java
 LocalDateTime begin = LocalDateTime.of(2026, 3, 7, 12, 0);
@@ -546,7 +546,7 @@ LocalDateTime end = LocalDateTime.of(2026, 3, 8, 12, 0);
 System.out.println(Duration.between(begin, end).toHours()); // 24
 ~~~
 
-Kết quả là 24 giờ trên **trục ngày-giờ địa phương không có offset**. Nhưng nếu hai giờ đó thuộc New York, thời gian thực đã trôi qua chỉ 23 giờ.
+The result is 24 hours on a **timezone-less local date-time axis**. However, if those two times are in New York, only 23 actual hours elapsed.
 
 ~~~java
 ZoneId zone = ZoneId.of("America/New_York");
@@ -562,11 +562,11 @@ Duration actual = Duration.between(
 System.out.println(actual.toHours()); // 23
 ~~~
 
-**Không tự gắn timezone mặc định của máy** cho LocalDateTime được nhận từ một hệ thống khác. Phải dựa vào metadata, API contract hoặc cấu hình vùng đã biết để chọn ZoneId.
+**Do not attach the machine's default time zone** to a `LocalDateTime` received from another system. Rely on metadata, API contracts, or known regional configuration to pick the `ZoneId`.
 
-## 19. ChronoUnit.between: số đơn vị nguyên hoàn chỉnh
+## 19. `ChronoUnit.between`: Complete Whole Units
 
-Đôi khi cần một số nguyên như “bao nhiêu ngày lịch” hoặc “bao nhiêu giờ đã hoàn thành” thay vì một Duration/Period.
+Sometimes you need an integer count like "how many calendar days" or "how many completed hours" rather than a `Duration`/`Period`.
 
 ~~~java
 import java.time.LocalDate;
@@ -580,7 +580,7 @@ System.out.println(ChronoUnit.WEEKS.between(from, to));  // 6
 System.out.println(ChronoUnit.MONTHS.between(from, to)); // 1
 ~~~
 
-**ChronoUnit.between** trả số đơn vị **hoàn chỉnh**, theo quy tắc của loại temporal được dùng.
+**ChronoUnit.between** returns the number of **complete** units according to the rules of the temporal type used.
 
 ~~~java
 Instant first = Instant.parse("2026-11-27T10:00:00Z");
@@ -590,13 +590,13 @@ System.out.println(ChronoUnit.HOURS.between(first, second)); // 1
 System.out.println(Duration.between(first, second)); // PT1H59M59S
 ~~~
 
-Kết quả **1** giờ hoàn chỉnh không có nghĩa Duration chỉ dài một giờ.
+A result of **1** complete hour does not mean the `Duration` is only one hour long.
 
-Khi yêu cầu “tháng hoàn chỉnh”, quy tắc của **ChronoUnit.MONTHS.between(LocalDate, LocalDate)** cần được xem xét so với quy tắc hợp đồng riêng của ứng dụng, đặc biệt khi bắt đầu từ ngày 29, 30 hoặc 31.
+When "complete months" is required, check **ChronoUnit.MONTHS.between(LocalDate, LocalDate)** rules against your application's contract, especially when starting on the 29th, 30th, or 31st.
 
-## 20. Giá trị âm, zero, so sánh và overflow
+## 20. Negative Values, Zero, Comparison, and Overflow
 
-Duration có thứ tự tự nhiên và các phép toán định hướng rõ:
+`Duration` has a natural ordering and clear directional operations:
 
 ~~~java
 Duration a = Duration.ofMinutes(1);
@@ -607,23 +607,23 @@ System.out.println(Duration.ZERO.isZero()); // true
 System.out.println(b.minus(a)); // PT30S
 ~~~
 
-**Period không có phép compareTo tổng quát** để so độ dài chính xác của các lượng năm/tháng/ngày. Ví dụ:
+**`Period` has no general `compareTo`** to compare the exact length of years/months/days. For example:
 
 ~~~java
 Period oneMonth = Period.ofMonths(1);
 Period thirtyDays = Period.ofDays(30);
 
-// Không thể tự khẳng định Period nào dài hơn
-// nếu chưa biết ngày bắt đầu.
+// Cannot decide which Period is longer
+// without knowing the start date.
 ~~~
 
-Cả Duration lẫn Period có thể gặp **ArithmeticException** khi phép nhân/cộng hoặc chuyển đơn vị vượt phạm vi số nguyên. Các phép toán trên ngày/giờ cũng có thể ném **DateTimeException** nếu vượt giới hạn lịch.
+Both `Duration` and `Period` can throw **ArithmeticException** when multiplication/addition or unit conversions exceed integer ranges. Date/time operations can also throw **DateTimeException** if calendar limits are exceeded.
 
-Với đầu vào của người dùng, cần kiểm tra giá trị âm/zero, giới hạn tối đa, độ chính xác cho phép và lỗi parse rồi chuyển chúng thành lỗi nghiệp vụ rõ nghĩa ở ranh giới thích hợp.
+For user input, validate negative/zero values, maximum limits, permitted precision, and parse errors, translating them into clear domain errors at the appropriate boundary.
 
-## 21. Clock giúp kiểm thử không phụ thuộc giờ chạy thật
+## 21. `Clock` Enables Testing Without Depending on Wall-Clock Time
 
-Để tính hạn theo thời điểm hiện tại, truyền **Clock** vào service thay vì gọi trực tiếp **Instant.now()** ở khắp nơi.
+To compute deadlines relative to the current time, pass a **Clock** into services rather than calling **Instant.now()** directly everywhere.
 
 ~~~java
 import java.time.*;
@@ -637,7 +637,7 @@ System.out.println(Instant.now(fixed));
 // 2026-11-27T10:00:00Z
 ~~~
 
-Ví dụ service:
+Service example:
 
 ~~~java
 final class ExpiryService {
@@ -653,7 +653,7 @@ final class ExpiryService {
 }
 ~~~
 
-Kiểm thử:
+Testing:
 
 ~~~java
 ExpiryService service = new ExpiryService(
@@ -668,37 +668,37 @@ System.out.println(service.isExpired(
 )); // true
 ~~~
 
-**Clock.fixed** phù hợp tính “hiện tại”. Nếu cần **đo thời gian thực thi một đoạn code**, nên dùng bộ đếm thời gian đơn điệu như **System.nanoTime()**, không dùng hiệu giữa hai giá trị thời gian tường vốn có thể bị điều chỉnh.
+**Clock.fixed** is suited for determining "now". If you need to **measure the execution time of a block of code**, use a monotonic timer such as **System.nanoTime()**, not the difference between two wall-clock readings that can be adjusted.
 
 ~~~java
 long startedNanos = System.nanoTime();
 
-// Chạy thao tác cần đo.
+// Run the operation to measure.
 
 long elapsedNanos = System.nanoTime() - startedNanos;
 Duration processingTime = Duration.ofNanos(elapsedNanos);
 ~~~
 
-Chỉ dùng **hiệu** hai lần nanoTime để đo elapsed time. Giá trị nanoTime tuyệt đối không phải timestamp và không được dùng thay Instant.
+Use only the **difference** between two `nanoTime` readings to measure elapsed time. An absolute `nanoTime` value is not a timestamp and must not replace `Instant`.
 
-## 22. Chọn kiểu đúng trong các tình huống thường gặp
+## 22. Choosing the Right Type in Common Scenarios
 
-| Yêu cầu | Kiểu phù hợp | Lý do |
+| Requirement | Suitable type | Reason |
 |---|---|---|
-| Token hết hạn đúng 15 phút sau khi tạo | **Instant + Duration.ofMinutes(15)** | Deadline tuyệt đối |
-| Timeout HTTP 3 giây | **Duration.ofSeconds(3)** | Giới hạn elapsed time |
-| Nhắc việc lúc 09:00 mỗi ngày theo giờ địa phương | **LocalTime + ZoneId + lịch/Period** | Giữ giờ địa phương qua DST |
-| Hợp đồng gia hạn mỗi tháng | **LocalDate/YearMonth + Period** | Tháng theo lịch |
-| Tuổi tại một ngày tham chiếu | **Period.between(LocalDate, LocalDate)** | Năm/tháng/ngày |
-| Số đêm lưu trú giữa hai ngày | **ChronoUnit.DAYS.between(LocalDate, LocalDate)** | Chênh lệch ngày lịch |
-| Thời gian xử lý trong JVM | **System.nanoTime() → Duration** | Đo thời lượng thực thi |
-| Chênh lệch giữa hai sự kiện đã ghi timestamp | **Duration.between(Instant, Instant)** | Giây và nano giây thực tế |
+| Token expires exactly 15 minutes after creation | **Instant + Duration.ofMinutes(15)** | Absolute deadline |
+| 3-second HTTP timeout | **Duration.ofSeconds(3)** | Elapsed-time limit |
+| Daily reminder at 09:00 local time | **LocalTime + ZoneId + schedule/Period** | Preserves local time across DST |
+| Contract renewing monthly | **LocalDate/YearMonth + Period** | Calendar months |
+| Age on a reference date | **Period.between(LocalDate, LocalDate)** | Years/months/days |
+| Number of nights stayed between two dates | **ChronoUnit.DAYS.between(LocalDate, LocalDate)** | Calendar-day difference |
+| Processing time inside the JVM | **System.nanoTime() → Duration** | Execution duration measurement |
+| Interval between two recorded timestamps | **Duration.between(Instant, Instant)** | Actual seconds and nanoseconds |
 
-Một lịch chạy định kỳ cần lưu đủ thông tin về **ngày/giờ địa phương, múi giờ, chính sách DST và quy tắc ngày cuối tháng**. Một Duration duy nhất không thể biểu diễn đầy đủ những quy tắc đó.
+A recurring schedule needs to store complete information on **local date/time, time zone, DST policy, and end-of-month rules**. A single `Duration` cannot fully express those rules.
 
-## 23. Serialization và hợp đồng dữ liệu
+## 23. Serialization and Data Contracts
 
-**Duration.toString()** và **Period.toString()** tạo biểu diễn dạng chuỗi:
+**Duration.toString()** and **Period.toString()** produce string representations:
 
 ~~~java
 Duration delay = Duration.ofMinutes(90);
@@ -711,18 +711,18 @@ System.out.println(Duration.parse("PT1H30M").equals(delay)); // true
 System.out.println(Period.parse("P1Y2M3D").equals(cycle));    // true
 ~~~
 
-Chỉ nói “chuỗi ISO” vẫn chưa đủ để tạo một hợp đồng API tốt. Nên mô tả:
+Saying only "ISO string" is not enough for a good API contract. Specify:
 
-- Trường **retryDelay** dùng Duration, đơn vị thực, giới hạn từ 1 ms đến 30 giây.
-- Trường **billingCycle** dùng Period, chấp nhận tháng/năm, không cho giá trị âm.
-- Trường **eventAt** là Instant, không phải Duration.
-- Trường **dailyReminder** cần giờ địa phương + ZoneId và chính sách DST.
+- Field **retryDelay** uses `Duration`, elapsed units, bounded from 1 ms to 30 seconds.
+- Field **billingCycle** uses `Period`, accepting months/years, disallowing negative values.
+- Field **eventAt** is an `Instant`, not a `Duration`.
+- Field **dailyReminder** requires local time + `ZoneId` and a DST policy.
 
-Không lưu Period thành một số lượng giây cố định nếu thiếu ngày gốc; không lưu Duration thành một số nguyên không kèm đơn vị rồi để mỗi client tự đoán. Nếu chọn mili giây, chú ý khả năng mất phần nano giây và overflow.
+Do not store a `Period` as a fixed number of seconds without a reference start date; do not store a `Duration` as an unlabelled integer and leave clients to guess the unit. If choosing milliseconds, watch out for nanosecond loss and overflow.
 
-## 24. Ví dụ độc lập: Duration, Period, cuối tháng và DST
+## 24. Standalone Example: `Duration`, `Period`, Month-End, and DST
 
-Lưu mã vào tệp **TimeAmountsDemo.java** và chạy với JDK 27.
+Save the code in **TimeAmountsDemo.java** and run with JDK 27.
 
 ~~~java
 import java.time.*;
@@ -737,12 +737,12 @@ public class TimeAmountsDemo {
     }
 
     public static void main(String[] args) {
-        // Timeout kỹ thuật.
+        // Technical timeout.
         Duration timeout = Duration.ofSeconds(2).plusMillis(500);
         System.out.println("timeout=" + timeout);
         System.out.println("timeoutMillis=" + timeout.toMillis());
 
-        // Tuổi theo lịch.
+        // Calendar age.
         LocalDate born = LocalDate.of(2000, 4, 15);
         LocalDate reference = LocalDate.of(2026, 11, 27);
         Period age = Period.between(born, reference);
@@ -751,12 +751,12 @@ public class TimeAmountsDemo {
         System.out.println("ageMonths=" + age.getMonths());
         System.out.println("ageDays=" + age.getDays());
 
-        // Kỳ gia hạn giữ ngày neo.
+        // Renewal preserving anchor day.
         LocalDate anchor = LocalDate.of(2024, 1, 31);
         System.out.println("renewal1=" + anniversary(anchor, 1));
         System.out.println("renewal2=" + anniversary(anchor, 2));
 
-        // Hai cách thêm "một ngày" qua DST.
+        // Two ways to add "one day" across DST.
         ZoneId zone = ZoneId.of("America/New_York");
         ZonedDateTime before = ZonedDateTime.of(
             2026, 3, 7, 12, 0, 0, 0, zone
@@ -777,7 +777,7 @@ public class TimeAmountsDemo {
         System.out.println("elapsedHours="
             + Duration.between(before, byDuration).toHours());
 
-        // Clock cố định cho kiểm thử.
+        // Fixed clock for testing.
         Clock fixed = Clock.fixed(
             Instant.parse("2026-11-27T10:00:00Z"),
             ZoneOffset.UTC
@@ -794,14 +794,14 @@ public class TimeAmountsDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac -encoding UTF-8 TimeAmountsDemo.java
 java TimeAmountsDemo
 ~~~
 
-Kết quả dự kiến, khi tzdb chứa quy tắc DST New York năm 2026:
+Expected output when tzdb includes the 2026 New York DST rules:
 
 ~~~text
 timeout=PT2.5S
@@ -818,72 +818,72 @@ elapsedHours=24
 secondsSinceEvent=50
 ~~~
 
-Chương trình sử dụng mốc thời gian cố định để kết quả có thể dự đoán. Trong hệ thống thực tế, các bản cập nhật **tzdb** có thể thay đổi quy tắc giờ của một quốc gia trong tương lai; cần có chính sách cho lịch hẹn dài hạn.
+The program uses a fixed point in time so output is predictable. In real systems, **tzdb** updates can change a country's future time rules; long-term schedules need an explicit policy.
 
-## 25. Lỗi thiết kế thường gặp
+## 25. Common Design Mistakes
 
-| Sai lầm | Nguyên nhân | Cách sửa |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Dùng Duration để biểu diễn “một tháng” | Số ngày mỗi tháng khác nhau | Dùng Period.ofMonths và ngày neo |
-| Nhắc việc bị lệch một giờ qua DST | Dùng đúng 24 giờ thay cho ngày lịch tiếp theo | Lên lịch theo LocalTime + ZoneId |
-| Dùng LocalDateTime để đo elapsed time thật | Thiếu offset/múi giờ | Chuyển thành Instant bằng quy tắc zone |
-| Ngày gia hạn 31 thành 29 vĩnh viễn | Cộng lặp tháng trên kết quả đã bị điều chỉnh | Giữ anchor date |
-| Xem số ngày lịch là số giờ/24 | DST có ngày 23 hoặc 25 giờ | Dùng Instant để đo giờ thực |
-| **Duration.between(LocalDate, LocalDate)** không hoạt động | LocalDate không chứa đơn vị giây | Dùng Period hoặc DAYS.between |
-| Hiểu **getSeconds()** là toàn bộ thời lượng | Duration còn nano giây | Dùng API tổng/part đúng mục tiêu |
-| **toNanos()** tràn số | Kết quả vượt long | Giới hạn dữ liệu và xử lý ArithmeticException |
-| **Period.normalized()** không đổi days | Số ngày mỗi tháng không cố định | Chỉ chuẩn hóa năm/tháng |
-| Giờ địa phương nằm trong DST gap | Không có offset hợp lệ | Có chính sách điều chỉnh/từ chối |
-| Một giờ địa phương ánh xạ hai Instant | DST overlap | Lưu offset hoặc Instant đúng |
-| Unit test phụ thuộc giờ chạy | Gọi Instant.now() trực tiếp | Inject Clock.fixed |
-| Đo runtime bằng đồng hồ hệ thống | Wall-clock có thể bị chỉnh | Dùng System.nanoTime() |
-| Nhầm **P1M** với **PT1M** | M là tháng với Period, phút với Duration | Định nghĩa chính xác loại giá trị |
-| Duration âm bị lấy trị tuyệt đối | Che lỗi thứ tự dữ liệu | Kiểm tra bất biến của hai mốc |
+| Using `Duration` to represent "one month" | Months vary in length | Use `Period.ofMonths` and an anchor date |
+| Reminders shift by one hour across DST | Adding 24 hours instead of next calendar day | Schedule with `LocalTime` + `ZoneId` |
+| Using `LocalDateTime` to measure real elapsed time | Lacks offset/time zone | Convert to `Instant` using zone rules |
+| Renewal day 31 permanently turns into 29 | Repeatedly adding months to clamped results | Preserve the anchor date |
+| Treating calendar days as hours / 24 | DST has 23- or 25-hour days | Use `Instant` to measure actual hours |
+| **Duration.between(LocalDate, LocalDate)** fails | `LocalDate` has no second units | Use `Period` or `DAYS.between` |
+| Assuming **getSeconds()** is the entire duration | `Duration` also holds nanoseconds | Use total/`Part` methods appropriately |
+| **toNanos()** overflows | Result exceeds `long` | Bound inputs and handle `ArithmeticException` |
+| **Period.normalized()** does not change days | Days per month is not fixed | Normalizes only years/months |
+| Local time lands in a DST gap | No valid offset exists | Have an adjustment or rejection policy |
+| One local time maps to two `Instant`s | DST overlap | Store the right offset or `Instant` |
+| Unit tests depend on execution time | Calling `Instant.now()` directly | Inject `Clock.fixed` |
+| Measuring runtime with the system wall clock | Wall clock can be adjusted | Use `System.nanoTime()` |
+| Confusing **P1M** with **PT1M** | `M` is months in `Period`, minutes in `Duration` | Define exact value types |
+| Taking absolute value of negative `Duration` | Masks ordering bugs | Validate endpoint ordering invariants |
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-**Bài tập 1 — Duration và các đơn vị.** Tạo 2 giờ, 15 phút, 400 mili giây. In **toHours**, **toMinutes**, **toMillis**, **toHoursPart**, **toMinutesPart** và **toMillisPart**. Giải thích vì sao tổng số phút và phần phút hiển thị khác nhau.
+**Exercise 1 — `Duration` and units.** Create 2 hours, 15 minutes, 400 milliseconds. Print **toHours**, **toMinutes**, **toMillis**, **toHoursPart**, **toMinutesPart**, and **toMillisPart**. Explain why total minutes and the minutes part differ.
 
-**Bài tập 2 — Tuổi theo lịch.** Với ngày sinh 29/02/2004, tính Period đến ngày 28/02/2026 và 01/03/2026. So sánh với phép tính tuổi theo quy định nghiệp vụ cụ thể; không mặc định cùng một quy tắc đúng cho mọi pháp luật.
+**Exercise 2 — Calendar age.** Given birth date 2004-02-29, compute the `Period` up to 2026-02-28 and 2026-03-01. Compare with age calculation under specific business rules; do not assume one rule applies across all jurisdictions.
 
-**Bài tập 3 — Trôi ngày cuối tháng.** Từ ngày 31/01/2024, tạo 6 kỳ gia hạn theo hai chính sách: cộng từng tháng từ kỳ trước và cộng theo chỉ số kỳ từ ngày neo. Ghi lại kết quả và giải thích sự khác biệt.
+**Exercise 3 — End-of-month drift.** Starting from 2024-01-31, generate 6 renewal dates under two policies: adding one month to the previous period, and adding by period index from the anchor date. Record the outputs and explain the difference.
 
-**Bài tập 4 — Chuyển đổi DST.** Tại New York, chọn 12:00 ngày 07/03/2026. So sánh **plusDays(1)**, **plusHours(24)**, **plus(Period.ofDays(1))** và **plus(Duration.ofDays(1))** về giờ địa phương và elapsed time.
+**Exercise 4 — DST transition.** In New York, pick 12:00 on 2026-03-07. Compare **plusDays(1)**, **plusHours(24)**, **plus(Period.ofDays(1))**, and **plus(Duration.ofDays(1))** in local time and elapsed time.
 
-**Bài tập 5 — Expiry với Clock.** Viết service nhận Clock và Duration TTL. Kiểm thử trường hợp chưa hết hạn, đúng thời điểm hết hạn và đã quá hạn với Clock.fixed.
+**Exercise 5 — Expiry with `Clock`.** Write a service taking a `Clock` and a `Duration` TTL. Test before expiry, right at expiry, and after expiry using `Clock.fixed`.
 
-**Bài tập 6 — Overlap.** Với 01:30 ngày 01/11/2026 tại America/New_York, tạo hai ZonedDateTime với hai offset hợp lệ. Chứng minh LocalDateTime như nhau nhưng Instant khác nhau một giờ.
+**Exercise 6 — Overlap.** For 01:30 on 2026-11-01 in `America/New_York`, create two `ZonedDateTime` values with the two valid offsets. Demonstrate that `LocalDateTime` is identical while `Instant` differs by one hour.
 
-**Bài tập 7 — Thiết kế giao thức.** Chọn kiểu dữ liệu và cách serialize cho: timeout 250 ms, lịch nhắc việc 08:30 mỗi ngày, gia hạn hằng tháng, hạn chót UTC và thời gian xử lý của một batch.
+**Exercise 7 — Protocol design.** Choose data types and serialization formats for: a 250 ms timeout, a daily 08:30 reminder schedule, monthly renewal, a UTC deadline, and a batch job's processing duration.
 
-## 27. Checklist dùng Duration và Period trong Java 27
+## 27. Checklist for Using `Duration` and `Period` in Java 27
 
-- [ ] Phân biệt **elapsed time** với **calendar time** ngay từ yêu cầu.
-- [ ] Dùng **Duration** cho timeout, giây/nano giây và chênh lệch Instant.
-- [ ] Dùng **Period** cho năm/tháng/ngày lịch ISO.
-- [ ] Dùng **ChronoUnit.DAYS.between(LocalDate, LocalDate)** khi cần tổng số ngày lịch.
-- [ ] Không giả định tháng luôn 30 ngày hoặc năm luôn 365 ngày.
-- [ ] Không coi LocalDateTime là timestamp tuyệt đối khi chưa có vùng/offset.
-- [ ] Dùng **ZoneId** cho lịch địa phương, xử lý DST gap và overlap theo chính sách.
-- [ ] Phân biệt **Period.ofDays(1)** và **Duration.ofDays(1)** khi cộng với ZonedDateTime.
-- [ ] Xác định quy tắc cho ngày 29, 30, 31 và năm nhuận.
-- [ ] Lưu ngày neo cho lịch định kỳ nếu không muốn trôi ngày.
-- [ ] Không nhầm **Duration.toMinutes()** với **toMinutesPart()**.
-- [ ] Xử lý parse errors, overflow và giới hạn giá trị.
-- [ ] Xác định Duration âm/zero có hợp lệ theo hợp đồng hay không.
-- [ ] Dùng **Clock** được inject để kiểm thử code phụ thuộc giờ hiện tại.
-- [ ] Dùng **System.nanoTime()** cho elapsed processing time.
-- [ ] Kiểm thử cuối tháng, năm nhuận, DST và ranh giới đầu/cuối khoảng.
-- [ ] Serialize Duration, Period và Instant bằng kiểu/định dạng/đơn vị rõ ràng.
+- [ ] Distinguish **elapsed time** from **calendar time** starting from requirements.
+- [ ] Use **Duration** for timeouts, seconds/nanoseconds, and `Instant` differences.
+- [ ] Use **Period** for ISO calendar years/months/days.
+- [ ] Use **ChronoUnit.DAYS.between(LocalDate, LocalDate)** when total calendar days are needed.
+- [ ] Do not assume a month is always 30 days or a year is always 365 days.
+- [ ] Do not treat `LocalDateTime` as an absolute timestamp without a zone or offset.
+- [ ] Use **ZoneId** for local schedules and handle DST gaps and overlaps by policy.
+- [ ] Distinguish **Period.ofDays(1)** from **Duration.ofDays(1)** when adding to `ZonedDateTime`.
+- [ ] Define rules for days 29, 30, 31, and leap years.
+- [ ] Store an anchor date for recurring schedules if date drift must be avoided.
+- [ ] Do not confuse **Duration.toMinutes()** with **toMinutesPart()**.
+- [ ] Handle parse errors, overflow, and value bounds.
+- [ ] Decide whether negative/zero `Duration`s are valid under the contract.
+- [ ] Inject **Clock** to test code depending on the current time.
+- [ ] Use **System.nanoTime()** for elapsed processing time.
+- [ ] Test month-ends, leap years, DST, and interval start/end boundaries.
+- [ ] Serialize `Duration`, `Period`, and `Instant` with unambiguous types, formats, and units.
 
-**Kết luận:** Duration và Period không phải hai cách viết khác nhau của một lượng thời gian. **Duration** đo giây/nano giây đã trôi qua; **Period** biểu đạt năm/tháng/ngày theo lịch. Kết hợp đúng chúng với **Instant**, **LocalDate**, **ZonedDateTime**, **ZoneId** và **Clock** giúp ứng dụng Java 27 xử lý timeout, lịch định kỳ, ngày đến hạn và chuyển giờ mùa hè một cách chính xác, rõ nghĩa và kiểm thử được.
+**Conclusion:** `Duration` and `Period` are not two ways of writing the same time amount. **Duration** measures elapsed seconds and nanoseconds; **Period** expresses calendar years, months, and days. Combining them properly with **Instant**, **LocalDate**, **ZonedDateTime**, **ZoneId**, and **Clock** enables Java 27 applications to handle timeouts, recurring schedules, due dates, and daylight saving transitions accurately, unambiguously, and testably.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 27 — Duration](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Duration.html): Duration, between, parse, số giây và nano giây.
-- [Java SE 27 — Period](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Period.html): Period, normalized, giữa hai LocalDate và khác biệt với Duration.
-- [Java SE 27 — ZonedDateTime](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/ZonedDateTime.html): local timeline, instant timeline, gap và overlap.
-- [Java SE 27 — LocalDate](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/LocalDate.html): phép toán theo lịch, cuối tháng và năm nhuận.
-- [Java SE 27 — Instant](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html): timestamp và trục thời gian.
-- [Java SE 27 — Clock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html): nguồn thời gian có thể thay thế cho test.
-- [Java SE 27 — ChronoUnit](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/temporal/ChronoUnit.html): đếm số đơn vị hoàn chỉnh.
+- [Java SE 27 — Duration](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Duration.html): `Duration`, `between`, `parse`, seconds and nanoseconds.
+- [Java SE 27 — Period](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Period.html): `Period`, `normalized`, between two `LocalDate`s, and differences from `Duration`.
+- [Java SE 27 — ZonedDateTime](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/ZonedDateTime.html): local timeline, instant timeline, gaps, and overlaps.
+- [Java SE 27 — LocalDate](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/LocalDate.html): calendar arithmetic, month-ends, and leap years.
+- [Java SE 27 — Instant](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Instant.html): timestamps and timeline.
+- [Java SE 27 — Clock](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html): replaceable time source for tests.
+- [Java SE 27 — ChronoUnit](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/temporal/ChronoUnit.html): counting complete units.

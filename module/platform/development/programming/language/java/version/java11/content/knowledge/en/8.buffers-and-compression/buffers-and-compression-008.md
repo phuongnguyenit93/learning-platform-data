@@ -1,39 +1,39 @@
-# Byte order, direct buffer và heap buffer trong Java 11
+# Byte Order, Direct Buffers, and Heap Buffers in Java 11
 
-**Chủ đề cha:** Buffer và nén  
-**Phạm vi:** Biểu diễn dữ liệu nhị phân nhiều byte, thứ tự byte (endianness), `ByteBuffer` nằm trên heap hoặc direct, trạng thái `position/limit/capacity`, chia sẻ bộ nhớ và lựa chọn buffer phù hợp cho I/O.
+**Parent topic:** Buffers and Compression  
+**Scope:** Multi-byte binary data representation, byte order (endianness), heap vs. direct `ByteBuffer`, `position/limit/capacity` state, memory sharing, and choosing the right buffer for I/O.
 
-`java.nio.ByteBuffer` là kiểu dữ liệu trung tâm khi xử lý byte trong Java NIO. Nó vẫn được sử dụng rộng rãi khi giao tiếp với `FileChannel`/`SocketChannel`, đọc cấu trúc file nhị phân, mã hóa/giải mã khung dữ liệu và làm việc với thư viện native. Các kiến thức trong bài đều có trên Java 11 và còn áp dụng trên những bản Java hiện đại. **Đây không phải tính năng mới ra mắt riêng ở Java 11**: phần lớn API `ByteBuffer` có từ các phiên bản trước, nhưng vẫn là nền tảng cần biết khi phát triển trên Java 11+.
+`java.nio.ByteBuffer` is the central data type for byte manipulation in Java NIO. It remains widely used when interacting with `FileChannel`/`SocketChannel`, parsing binary file structures, encoding/decoding data frames, and interoperating with native libraries. All knowledge in this lesson applies in Java 11 and remains valid in modern Java releases. **This is not a new feature introduced specifically in Java 11**: most of the `ByteBuffer` API existed in earlier releases, yet it remains essential foundational knowledge when developing on Java 11+.
 
-Điều quan trọng cần phân biệt là **byte order mô tả cách sắp xếp byte của một giá trị nhiều byte**, còn **heap/direct mô tả cách cấp phát và truy cập vùng nhớ**. Chúng là hai thuộc tính độc lập: buffer direct có thể là big-endian hoặc little-endian; heap buffer cũng vậy.
+It is crucial to distinguish that **byte order describes how bytes of a multi-byte value are arranged**, whereas **heap/direct describes how memory is allocated and accessed**. These are two orthogonal properties: a direct buffer can be big-endian or little-endian, and so can a heap buffer.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `BIG_ENDIAN`, `LITTLE_ENDIAN` và vì sao đọc cùng bốn byte theo thứ tự khác nhau sẽ tạo ra số `int` khác nhau.
-2. Dùng `ByteBuffer.order(ByteOrder)` với `getShort/putShort`, `getInt/putInt`, `getLong/putLong` và các kiểu dữ liệu nhiều byte khác.
-3. Phân biệt `ByteBuffer.allocate`, `allocateDirect` và `wrap`; kiểm tra `isDirect()`, `hasArray()` và giới hạn của `array()`.
-4. Dùng `position`, `limit`, `capacity`, `flip`, `clear`, `compact` để ghi/đọc đúng số byte, tránh overflow/underflow.
-5. Hiểu `duplicate`, `slice`, `asReadOnlyBuffer` và typed view (ví dụ `asIntBuffer`) **chia sẻ dữ liệu**, nhưng có trạng thái vị trí riêng; tránh lỗi mất byte order trong view mới.
-6. Lựa chọn direct buffer dựa trên mô hình I/O, chi phí bộ nhớ và phép đo, thay vì mặc định nó luôn nhanh hơn heap buffer.
-7. Viết test byte-by-byte cho định dạng nhị phân để chạy nhất quán trên nhiều hệ điều hành và kiến trúc CPU.
+1. Explain `BIG_ENDIAN`, `LITTLE_ENDIAN`, and why reading the same four bytes in different orders yields different `int` values.
+2. Use `ByteBuffer.order(ByteOrder)` with `getShort/putShort`, `getInt/putInt`, `getLong/putLong`, and other multi-byte types.
+3. Distinguish `ByteBuffer.allocate`, `allocateDirect`, and `wrap`; check `isDirect()`, `hasArray()`, and the limitations of `array()`.
+4. Use `position`, `limit`, `capacity`, `flip`, `clear`, and `compact` to read/write exact byte counts and avoid overflow/underflow.
+5. Understand that `duplicate`, `slice`, `asReadOnlyBuffer`, and typed views (such as `asIntBuffer`) **share data** while maintaining independent cursor state; avoid bugs from losing byte order on new views.
+6. Choose direct buffers based on I/O patterns, memory cost, and benchmarks rather than assuming they are always faster than heap buffers.
+7. Write byte-by-byte tests for binary formats so they behave consistently across operating systems and CPU architectures.
 
-## 2. Byte order: cùng một số, thứ tự byte khác nhau
+## 2. Byte Order: Same Number, Different Byte Ordering
 
-Một `int` của Java có 32 bit, tương đương **4 byte**. Với giá trị hexadecimal `0x12345678`, thứ tự các byte trong vùng lưu trữ phụ thuộc endianness:
+A Java `int` is 32 bits, or **4 bytes**. For the hexadecimal value `0x12345678`, the byte ordering in storage depends on endianness:
 
-| Thứ tự byte | Byte tại offset 0 | Offset 1 | Offset 2 | Offset 3 |
+| Byte order | Byte at offset 0 | Offset 1 | Offset 2 | Offset 3 |
 |---|---|---|---|---|
 | `ByteOrder.BIG_ENDIAN` | `12` | `34` | `56` | `78` |
 | `ByteOrder.LITTLE_ENDIAN` | `78` | `56` | `34` | `12` |
 
-Các giá trị trong bảng được viết theo **hexadecimal**, mỗi ô chứa một byte. Trong big-endian, byte quan trọng nhất đứng trước; trong little-endian, byte ít quan trọng nhất đứng trước.
+Values in the table are written in **hexadecimal**, each cell holding one byte. In big-endian, the most significant byte comes first; in little-endian, the least significant byte comes first.
 
-Ví dụ dạng byte:
+Byte-level example:
 
 ```text
-Giá trị logic: 0x12345678 (32 bit)
+Logical value: 0x12345678 (32-bit)
 
 BIG_ENDIAN:
 offset    0    1    2    3
@@ -44,26 +44,26 @@ offset    0    1    2    3
 byte     78   56   34   12
 ```
 
-**Lưu ý:** endian không thay đổi giá trị toán học của một số. Nó chỉ quyết định cách **mã hóa số thành byte và diễn giải byte thành số**. Nếu cùng một buffer được ghi theo little-endian nhưng lại đọc theo big-endian, giá trị có thể bị đảo byte ngoài ý muốn.
+**Note:** endianness does not change the mathematical value of a number. It only determines how **a number is encoded into bytes and how bytes are interpreted back into a number**. If the same buffer is written as little-endian yet read as big-endian, the value gets byte-swapped unexpectedly.
 
-### 2.1 Giá trị mặc định của Java ByteBuffer
+### 2.1 Default value of Java ByteBuffer
 
-`ByteBuffer.allocate(...)`, `ByteBuffer.allocateDirect(...)` và `ByteBuffer.wrap(...)` đều khởi tạo **byte order mặc định là `BIG_ENDIAN`**. Đây là hợp đồng của `ByteBuffer` và **không phụ thuộc** thứ tự byte native của CPU.
+`ByteBuffer.allocate(...)`, `ByteBuffer.allocateDirect(...)`, and `ByteBuffer.wrap(...)` all initialize with a **default byte order of `BIG_ENDIAN`**. This is part of the `ByteBuffer` contract and **does not depend** on the CPU's native byte order.
 
-Có thể thay đổi trực tiếp bằng:
+You can change it directly with:
 
 ```java
 ByteBuffer buffer = ByteBuffer.allocate(8)
         .order(ByteOrder.LITTLE_ENDIAN);
 ```
 
-Đây là **trích đoạn** cần import `java.nio.ByteBuffer` và `java.nio.ByteOrder`. Lệnh `order(...)` đặt cách diễn giải các phép toán **nhiều byte** trên chính buffer này. Thứ tự byte không làm thay đổi hành vi của `put(byte)` hay `get()` từng byte.
+This is a **snippet** requiring `import java.nio.ByteBuffer` and `java.nio.ByteOrder`. Calling `order(...)` sets how **multi-byte** operations interpret bytes on this buffer instance. Byte order does not change the behavior of single-byte `put(byte)` or `get()`.
 
-`ByteOrder.nativeOrder()` trả thứ tự byte native của phần cứng mà JVM đang chạy. Nó có ích trong một số tối ưu hóa native/direct I/O nhưng **không phải tiêu chuẩn tự động cho dữ liệu file hoặc giao thức**. Định dạng file, wire protocol và tài liệu API mới là nguồn xác định cần BIG_ENDIAN hay LITTLE_ENDIAN.
+`ByteOrder.nativeOrder()` returns the native byte order of the hardware running the JVM. It is useful in certain native/direct I/O optimizations, **not as an automatic default for file formats or network protocols**. File format specs, wire protocols, and API documentation dictate whether `BIG_ENDIAN` or `LITTLE_ENDIAN` is required.
 
-### 2.2 Ví dụ 1 — ghi và đọc một số int ở hai kiểu endian
+### 2.2 Example 1 — Writing and reading an int in both endiannesses
 
-Lưu chương trình hoàn chỉnh sau thành **`EndiannessDemo.java`**:
+Save the following complete program as **`EndiannessDemo.java`**:
 
 ```java
 import java.nio.ByteBuffer;
@@ -102,14 +102,14 @@ public class EndiannessDemo {
 }
 ```
 
-Chạy trên JDK 11 hoặc JDK mới có hỗ trợ `--release 11`:
+Run on JDK 11 or a newer JDK supporting `--release 11`:
 
 ```bash
 javac --release 11 -encoding UTF-8 EndiannessDemo.java
 java EndiannessDemo
 ```
 
-Kết quả đã kiểm tra:
+Verified output:
 
 ```text
 default-order=BIG_ENDIAN
@@ -121,31 +121,31 @@ duplicate-order=BIG_ENDIAN
 little-read-as-big=78563412
 ```
 
-Giải thích:
+Explanation:
 
-- `big` và `little` chứa **cùng giá trị int logic** được mã hóa khác nhau.
-- `getInt(0)` đọc **tại offset byte 0** mà không đổi `position`; vì mỗi buffer đọc theo đúng order của chính nó nên đều cho `0x12345678`.
-- `little.duplicate()` trên Java 11 chia sẻ cùng dữ liệu nhưng buffer mới có order **`BIG_ENDIAN`**. Nếu đọc mà không đặt lại `LITTLE_ENDIAN`, bốn byte `78 56 34 12` bị diễn giải thành `0x78563412`.
-- `Byte.toUnsignedInt(...)` biến byte Java có dấu (từ `-128` đến `127`) thành số 0..255 để in hex chính xác. Không dùng giá trị âm của `byte` làm kết luận rằng byte nhị phân bị sai.
+- `big` and `little` hold the **same logical int value**, encoded differently.
+- `getInt(0)` reads **at byte offset 0** without modifying `position`; because each buffer reads using its own order, both yield `0x12345678`.
+- `little.duplicate()` in Java 11 shares the same data, yet the new buffer defaults to **`BIG_ENDIAN`**. Reading without resetting `LITTLE_ENDIAN` interprets the four bytes `78 56 34 12` as `0x78563412`.
+- `Byte.toUnsignedInt(...)` turns a signed Java byte (`-128` to `127`) into `0..255` for accurate hex printing. Never infer from a negative `byte` value that binary data is corrupted.
 
-Bài học từ ví dụ: **phía ghi và phía đọc phải thống nhất endian**, và không được giả định một buffer view mới luôn kế thừa byte order bạn đã cấu hình trước đó.
+Lesson from this example: **writer and reader must agree on endianness**, and never assume a new buffer view inherits a previously configured byte order.
 
-## 3. Byte order chỉ áp dụng khi diễn giải giá trị nhiều byte
+## 3. Byte Order Applies Only When Interpreting Multi-Byte Values
 
-`ByteBuffer` có các nhóm API:
+`ByteBuffer` has several API groups:
 
-| Nhóm API | Ví dụ | Byte order có ảnh hưởng? |
+| API group | Examples | Does byte order apply? |
 |---|---|---|
-| Đọc/ghi một byte | `get()`, `get(index)`, `put(byte)` | Không |
-| Đọc/ghi nhiều byte kiểu nguyên | `getShort/putShort`, `getInt/putInt`, `getLong/putLong` | Có |
-| Đọc/ghi số thực | `getFloat/putFloat`, `getDouble/putDouble` | Có, với bit biểu diễn số thực |
-| Đọc/ghi ký tự Java `char` | `getChar/putChar` | Có, `char` gồm 2 byte |
-| Đọc/ghi một đoạn byte thô | `get(byte[])`, `put(byte[])` | Không hoán đổi byte trong mảng |
-| Typed view | `asIntBuffer()`, `asLongBuffer()`... | View sử dụng byte order được chốt lúc tạo |
+| Single-byte read/write | `get()`, `get(index)`, `put(byte)` | No |
+| Multi-byte integer read/write | `getShort/putShort`, `getInt/putInt`, `getLong/putLong` | Yes |
+| Floating-point read/write | `getFloat/putFloat`, `getDouble/putDouble` | Yes, on the floating-point bit representation |
+| Java `char` read/write | `getChar/putChar` | Yes, `char` is 2 bytes |
+| Raw byte slice read/write | `get(byte[])`, `put(byte[])` | Does not swap bytes inside the array |
+| Typed views | `asIntBuffer()`, `asLongBuffer()`... | View captures the byte order active at creation time |
 
-**Index của `getInt(int index)` là vị trí tính theo byte**, không phải “phần tử int thứ index”. Do đó `getInt(4)` đọc bốn byte bắt đầu ở offset byte 4. Với `IntBuffer` tạo bởi `asIntBuffer()`, chỉ số phần tử mới được tính theo các số `int` 4 byte.
+**The index in `getInt(int index)` is a byte offset**, not "the index-th int element". Thus `getInt(4)` reads four bytes starting at byte offset 4. In an `IntBuffer` created via `asIntBuffer()`, element indices are counted in 4-byte `int` units.
 
-Ví dụ đọc một header nhị phân có hai trường:
+Example reading a two-field binary header:
 
 ```java
 ByteBuffer header = ByteBuffer.wrap(rawHeader)
@@ -154,28 +154,28 @@ int signature = Short.toUnsignedInt(header.getShort());
 int version = Byte.toUnsignedInt(header.get());
 ```
 
-Đây là **trích đoạn**, cần import `ByteBuffer` và `ByteOrder` và phải có `rawHeader` là `byte[]` đủ ít nhất 3 byte. `getShort()` tiêu thụ hai byte, `get()` thêm một byte. `Short.toUnsignedInt` cho phép diễn giải trường 16 bit không dấu theo giao thức; Java `short` tự thân là kiểu có dấu. Nếu header được quy định little-endian thì đổi `order(ByteOrder.LITTLE_ENDIAN)` trước khi đọc.
+This is a **snippet** requiring `ByteBuffer` and `ByteOrder` imports and a `byte[]` `rawHeader` of at least 3 bytes. `getShort()` consumes two bytes, and `get()` consumes one byte. `Short.toUnsignedInt` lets you interpret a 16-bit unsigned protocol field; Java `short` itself is signed. If the header specification uses little-endian, switch to `order(ByteOrder.LITTLE_ENDIAN)` before reading.
 
-**Không có endianness chung cho “tất cả dữ liệu UTF-8”**: UTF-8 biểu diễn văn bản bằng các byte theo quy tắc mã hóa; không được tự ý đảo byte trong chuỗi UTF-8 như khi đổi thứ tự byte của một `int`. Khi xử lý dữ liệu đã nén (`gzip`, `deflate`...), byte order của các trường metadata phải theo **đặc tả định dạng nén**, còn luồng byte nén không được đổi thứ tự tùy ý. Chủ đề endian trong bài chủ yếu nói về **các trường số nhị phân nhiều byte**.
+**There is no universal endianness for "all UTF-8 data"**: UTF-8 encodes text into bytes according to its encoding rules; you must never reverse UTF-8 byte sequences the way you flip byte order of an `int`. When working with compressed data (`gzip`, `deflate`...), byte order of metadata fields must follow the **compression format specification**, while the compressed byte stream itself must not be arbitrarily byte-swapped. Endianness in this lesson mainly concerns **multi-byte binary numeric fields**.
 
-## 4. Heap buffer và direct buffer khác nhau ở đâu?
+## 4. How Do Heap Buffers and Direct Buffers Differ?
 
-`ByteBuffer` có hai dạng lớn: **non-direct** (thường dùng dạng heap) và **direct**.
+`ByteBuffer` comes in two broad categories: **non-direct** (typically heap-backed) and **direct**.
 
-| Thuộc tính | `ByteBuffer.allocate(n)` — heap | `ByteBuffer.allocateDirect(n)` — direct |
+| Property | `ByteBuffer.allocate(n)` — heap | `ByteBuffer.allocateDirect(n)` — direct |
 |---|---|---|
 | `isDirect()` | `false` | `true` |
-| Cấp phát | Có backing `byte[]` trên Java heap | Vùng lưu trữ có thể ở ngoài heap GC thông thường |
-| `hasArray()` với buffer gốc đang ghi được | `true` | **Không được giả định**; phải hỏi `hasArray()` |
-| `array()` | Có thể lấy backing array khi `hasArray() == true` | Không được gọi khi chưa kiểm tra `hasArray()` |
-| Chi phí cấp phát/thu hồi | Thường thấp hơn cho buffer nhỏ, ngắn hạn | Thường cao hơn; quản lý bộ nhớ phức tạp hơn |
-| Native I/O | Có thể phải copy qua buffer trung gian | JVM cố gắng tránh một số lần copy trung gian |
-| Byte order mặc định | `BIG_ENDIAN` | `BIG_ENDIAN` |
-| Tác vụ phù hợp | Xử lý trong bộ nhớ, buffer nhỏ, thao tác trên mảng | I/O native đủ lớn, buffer sống tương đối lâu, có lợi ích đo được |
+| Allocation | Backed by a `byte[]` on the Java heap | Storage may reside outside the ordinary GC-managed heap |
+| `hasArray()` on original writable buffer | `true` | **Do not assume**; always check `hasArray()` |
+| `array()` | Backing array accessible when `hasArray() == true` | Must not be called without checking `hasArray()` |
+| Allocation/reclamation cost | Usually lower for small, short-lived buffers | Usually higher; more complex memory management |
+| Native I/O | May require copying through an intermediate buffer | JVM attempts to avoid some intermediate copies |
+| Default byte order | `BIG_ENDIAN` | `BIG_ENDIAN` |
+| Best-fit workloads | In-memory processing, small buffers, array manipulation | Substantial native I/O, longer-lived buffers, measurable gain |
 
-**Kết luận kỹ thuật:** Direct không đồng nghĩa với “luôn off-heap theo một cơ chế máy ảo cố định” hoặc “luôn zero-copy”. Tài liệu Java chỉ đảm bảo JVM **cố gắng** tận dụng direct buffer cho các thao tác I/O native; chi phí cấp phát, khả năng dùng trực tiếp và mức lợi hiệu năng tùy JDK, OS, loại channel và workload.
+**Technical conclusion:** Direct does not mean "always off-heap via one fixed VM mechanism" or "always zero-copy". Java documentation only guarantees that the JVM **makes a best effort** to use direct buffers efficiently for native I/O; allocation cost, direct usability, and performance gains depend on JDK, OS, channel type, and workload.
 
-### 4.1 Tạo buffer
+### 4.1 Creating buffers
 
 ```java
 ByteBuffer heap = ByteBuffer.allocate(8192);
@@ -183,74 +183,74 @@ ByteBuffer direct = ByteBuffer.allocateDirect(8192);
 ByteBuffer wrapped = ByteBuffer.wrap(new byte[]{1, 2, 3});
 ```
 
-Đây là **trích đoạn** cần import `java.nio.ByteBuffer`. `allocate` và `allocateDirect` trả buffer mới có `position = 0`, `limit = capacity`, byte ban đầu được khởi tạo bằng 0 và `order = BIG_ENDIAN`. `wrap(byte[])` tạo buffer **dùng chung** với mảng truyền vào; thay nội dung buffer sẽ thay mảng và ngược lại.
+This is a **snippet** requiring `import java.nio.ByteBuffer`. `allocate` and `allocateDirect` return new buffers with `position = 0`, `limit = capacity`, bytes initialized to 0, and `order = BIG_ENDIAN`. `wrap(byte[])` creates a buffer **sharing** the supplied array; mutating the buffer mutates the array and vice versa.
 
-Buffer direct **không phải** một kiểu `byte[]` thông thường để truy cập trực tiếp bằng `array()`. Tài liệu Java không bảo đảm `allocateDirect` luôn có backing array truy cập được, nên code tổng quát phải dùng:
+A direct buffer is **not** a plain `byte[]` accessible directly via `array()`. Java does not guarantee that `allocateDirect` exposes an accessible backing array, so general-purpose code must write:
 
 ```java
 if (buffer.hasArray()) {
     byte[] backing = buffer.array();
     int firstRemainingByte = buffer.arrayOffset()
             + buffer.position();
-    // Chỉ sử dụng đúng vùng remaining() và kiểm soát việc sửa mảng.
+    // Only use the remaining() window and carefully manage array edits.
 } else {
-    // Đọc bằng get(...) hoặc truyền ByteBuffer trực tiếp cho NIO API.
+    // Read via get(...) or pass the ByteBuffer directly to NIO APIs.
 }
 ```
 
-Đây là **trích đoạn**, `buffer` phải là `ByteBuffer` hợp lệ. `array()` trả toàn bộ backing array, **không tự cắt** theo `position/limit`; phần dữ liệu còn lại bắt đầu tại `arrayOffset() + position()`, dài `remaining()`. Với buffer read-only, `hasArray()` có thể trả `false` dù bản gốc được cấp phát trên heap. Vì vậy `hasArray()` và `isDirect()` là **hai câu hỏi khác nhau**.
+This is a **snippet** where `buffer` must be a valid `ByteBuffer`. `array()` returns the entire backing array, **without slicing** to `position/limit`; remaining data starts at `arrayOffset() + position()` for length `remaining()`. For read-only buffers, `hasArray()` can return `false` even when the underlying buffer was allocated on the heap. Thus `hasArray()` and `isDirect()` are **two distinct questions**.
 
-### 4.2 Khi nào chọn direct buffer?
+### 4.2 When to choose direct buffers?
 
-Direct buffer thường đáng cân nhắc khi đồng thời có các điều kiện: I/O liên tục qua NIO channel, buffer có kích thước đáng kể và/hoặc được tái sử dụng, đã đo thấy chi phí copy là một nút thắt, và ứng dụng kiểm soát được ngân sách bộ nhớ.
+Direct buffers are usually worth considering when these conditions align: sustained I/O over NIO channels, sizable and/or reused buffers, profiling reveals copy overhead as a bottleneck, and the application tracks its memory budget.
 
-Heap buffer thường phù hợp với dữ liệu nhỏ, ngắn hạn, code có thao tác `byte[]`, bài toán chỉ xử lý trong JVM, hoặc khi benchmark không cho thấy direct mang lại lợi ích.
+Heap buffers generally suit small or short-lived data, `byte[]`-heavy code, pure in-JVM processing, or cases where benchmarks show no benefit from direct buffers.
 
-Direct buffer có thể tăng dấu chân bộ nhớ tiến trình mà metric **heap used** không phản ánh đầy đủ. Không tạo vô hạn direct buffer cho mỗi request rồi kỳ vọng bộ thu gom rác sẽ ngay lập tức trả bộ nhớ; cân nhắc tái sử dụng có giới hạn, giới hạn số lượng/kích thước, quan sát native/direct memory metrics và kiểm tra hành vi trên JDK triển khai. Tránh can thiệp vào cơ chế dọn bộ nhớ nội bộ không được Java API chuẩn bảo đảm.
+Direct buffers can raise the process memory footprint in ways that **heap used** metrics do not capture. Avoid allocating unbounded direct buffers per request and expecting GC to reclaim them immediately; consider bounded reuse, size/count caps, monitoring native/direct memory metrics, and verifying behavior on the target JDK. Avoid relying on internal, non-standard cleanup APIs not guaranteed by standard Java APIs.
 
-**Đừng đổi sang direct chỉ vì nghe nói “nhanh hơn”**. Một benchmark tin cậy phải so sánh cùng khối lượng dữ liệu, cách tái sử dụng buffer, loại channel, warm-up JVM, kết quả end-to-end và bộ nhớ tiến trình, không chỉ thời gian của một lệnh `allocateDirect()`.
+**Do not switch to direct just because you heard it is "faster"**. A reliable benchmark must compare equal data sizes, buffer reuse strategies, channel types, JVM warm-up, end-to-end throughput/latency, and total process memory—not merely the micro-time of `allocateDirect()`.
 
-## 5. Trạng thái buffer: capacity, position, limit và remaining
+## 5. Buffer State: capacity, position, limit, and remaining
 
-`ByteBuffer` là một **vùng nhớ cộng với con trỏ trạng thái**. Ba thuộc tính:
+A `ByteBuffer` is a **memory region plus state cursors**. Core properties:
 
-- `capacity()`: tổng số byte mà buffer có thể chứa; cố định trong suốt vòng đời của buffer đó.
-- `position()`: vị trí thao tác `get()/put()` tương đối tiếp theo.
-- `limit()`: biên **không bao gồm** khi đọc hoặc ghi tương đối. Vị trí hợp lệ tuân theo `0 <= position <= limit <= capacity`.
-- `remaining()`: bằng `limit - position`; `hasRemaining()` cho biết còn byte trong vùng đang hoạt động.
+- `capacity()`: total number of bytes the buffer can hold; fixed for that buffer's lifetime.
+- `position()`: index of the next relative `get()/put()` operation.
+- `limit()`: **exclusive** boundary for relative reads or writes. Valid positions satisfy `0 <= position <= limit <= capacity`.
+- `remaining()`: equals `limit - position`; `hasRemaining()` indicates whether bytes remain in the active region.
 
-Các phương thức thay đổi trạng thái rất quan trọng:
+Key state-mutating methods:
 
-| Phương thức | Tác dụng | Khi dùng |
+| Method | Effect | When to use |
 |---|---|---|
-| `put(...)` tương đối | Ghi từ `position`, rồi tăng `position` | Đang tạo dữ liệu |
-| `get(...)` tương đối | Đọc từ `position`, rồi tăng `position` | Đang tiêu thụ dữ liệu |
-| `put(index, ...)` / `get(index)` | Truy cập offset tuyệt đối, **không** đổi `position` | Header ở offset cố định |
-| `flip()` | `limit = position`, `position = 0`, hủy mark | Chuyển từ ghi sang đọc số byte vừa ghi |
-| `clear()` | `position = 0`, `limit = capacity`, hủy mark | Chuẩn bị ghi lại toàn bộ vùng |
-| `rewind()` | `position = 0`, giữ `limit` | Muốn đọc lại vùng đã giới hạn |
-| `compact()` | Dồn byte **chưa đọc** về đầu buffer, `position = số byte còn lại`, `limit = capacity` | Tiếp tục ghi thêm khi còn dữ liệu chưa tiêu thụ |
-| `mark()` / `reset()` | Lưu và khôi phục vị trí khi cần | Parser cần quay lại trong phạm vi buffer |
+| Relative `put(...)` | Writes starting at `position`, then advances `position` | Producing data |
+| Relative `get(...)` | Reads starting at `position`, then advances `position` | Consuming data |
+| `put(index, ...)` / `get(index)` | Accesses at absolute offset, **without** changing `position` | Fixed-offset header fields |
+| `flip()` | `limit = position`, `position = 0`, clears mark | Switching from writing to reading newly written bytes |
+| `clear()` | `position = 0`, `limit = capacity`, clears mark | Preparing to overwrite the whole region |
+| `rewind()` | `position = 0`, keeps `limit` | Re-reading the already bounded region |
+| `compact()` | Shifts **unread** bytes to start, `position = remaining`, `limit = capacity` | Appending more writes while unread data remains |
+| `mark()` / `reset()` | Saves and restores position when needed | Parsers needing to backtrack within the buffer |
 
-**Quan trọng:** `clear()` **không xóa byte** trong vùng lưu trữ. `flip()` cũng không sao chép dữ liệu. Chúng chỉ thay đổi trạng thái để phương thức tiếp theo biết phần nào có thể đọc/ghi. Nếu bạn đọc quá `limit`, có thể gặp `BufferUnderflowException`; ghi quá giới hạn gặp `BufferOverflowException`. Không dùng `capacity()` làm số byte dữ liệu hợp lệ sau khi đã ghi ít hơn capacity.
+**Important:** `clear()` **does not erase bytes** in storage, and `flip()` does not copy data. They only adjust state so subsequent operations know which range can be read or written. Reading past `limit` can throw `BufferUnderflowException`; writing past limit throws `BufferOverflowException`. Never use `capacity()` as the valid byte count after writing fewer bytes than capacity.
 
-### Chu trình thường gặp khi gửi dữ liệu qua channel
+### Typical cycle when sending data through a channel
 
 ```java
 ByteBuffer buffer = ByteBuffer.allocateDirect(8192);
-buffer.put(payload);      // payload là byte[] vừa đủ chỗ
-buffer.flip();            // sẵn sàng đọc các byte đã ghi
+buffer.put(payload);      // payload is a byte[] that fits capacity
+buffer.flip();            // ready to read the written bytes
 while (buffer.hasRemaining()) {
     channel.write(buffer);
 }
-buffer.clear();           // sẵn sàng tái dùng để ghi lần sau
+buffer.clear();           // ready to reuse for the next write
 ```
 
-Đây là **trích đoạn** trong phương thức, cần `payload` là `byte[]` có độ dài không vượt capacity, `channel` là một channel mở có hàm `write(ByteBuffer)` và xử lý `IOException` phù hợp. Khi ghi qua channel, một lần `write` **có thể tiêu thụ ít hơn** `remaining()`; phải lặp cho đến khi hết hoặc xử lý cơ chế non-blocking nếu channel có thể trả 0. Với `SocketChannel` non-blocking, không được busy-spin khi `write` trả 0; sử dụng cơ chế readiness/selector hoặc scheduling phù hợp.
+This is a **snippet** inside a method, requiring `payload` to be a `byte[]` within capacity, `channel` an open channel with `write(ByteBuffer)`, and proper `IOException` handling. When writing to a channel, a single `write` **may consume fewer bytes** than `remaining()`; loop until empty or handle non-blocking readiness if the channel can return 0. On a non-blocking `SocketChannel`, never busy-spin when `write` returns 0; use selector/readiness notification or proper scheduling.
 
-## 6. Ví dụ 2 — heap/direct, flip và compact
+## 6. Example 2 — heap/direct, flip, and compact
 
-Lưu chương trình sau thành **`BufferLifecycleDemo.java`**:
+Save the following program as **`BufferLifecycleDemo.java`**:
 
 ```java
 import java.nio.ByteBuffer;
@@ -291,7 +291,7 @@ javac --release 11 -encoding UTF-8 BufferLifecycleDemo.java
 java BufferLifecycleDemo
 ```
 
-Kết quả chính xác:
+Exact output:
 
 ```text
 heap-isDirect=false
@@ -306,34 +306,34 @@ compact-position=2
 remaining=30,40,50
 ```
 
-Diễn giải trạng thái:
+State walkthrough:
 
-1. `heap.put` ghi bốn byte `10,20,30,40` nên `position = 4`; `capacity = 8`.
-2. `flip()` đặt `limit = 4`, `position = 0`, cho phép đọc đúng bốn byte vừa ghi.
-3. Hai lần `get()` tiêu thụ 10 và 20; `position = 2`, còn hai byte `30,40` chưa đọc.
-4. `compact()` dồn `30,40` về đầu vùng nhớ; `position = 2` và `limit = 8`, thuận tiện ghi thêm.
-5. `put((byte)50)` nối thêm byte 50; `flip()` giúp đọc liên tục `30,40,50`.
+1. `heap.put` writes four bytes `10,20,30,40`, so `position = 4`; `capacity = 8`.
+2. `flip()` sets `limit = 4` and `position = 0`, allowing reading of the exact four written bytes.
+3. Two `get()` calls consume 10 and 20; `position = 2`, leaving two unread bytes `30,40`.
+4. `compact()` shifts `30,40` to the front; `position = 2` and `limit = 8`, ready for appending.
+5. `put((byte)50)` appends byte 50; `flip()` lets us read `30,40,50` contiguously.
 
-**Giới hạn minh họa:** `direct-slice-isDirect=true` là thuộc tính được API bảo đảm: `slice()` của direct buffer cũng direct. Ví dụ không in `direct.hasArray()` vì tài liệu không yêu cầu câu trả lời đồng nhất trên mọi triển khai; nếu cần backing array, kiểm tra `hasArray()` ở runtime.
+**Scope note:** `direct-slice-isDirect=true` is guaranteed by the API: `slice()` of a direct buffer is also direct. The example omits `direct.hasArray()` because the specification does not mandate a uniform answer across all implementations; check `hasArray()` at runtime if you need a backing array.
 
-## 7. slice, duplicate, read-only và typed view: chia sẻ dữ liệu có kiểm soát
+## 7. slice, duplicate, read-only, and Typed Views: Controlled Data Sharing
 
-Khi tạo buffer view, câu hỏi thiết yếu là: **nội dung được sao chép hay chia sẻ, còn con trỏ trạng thái có độc lập không?**
+When creating a buffer view, the essential questions are: **is content copied or shared, and are the state cursors independent?**
 
-| API | Bộ nhớ dữ liệu | Position/limit/mark | Byte order của view mới trên Java 11 |
+| API | Backing data | Position/limit/mark | Byte order of new view in Java 11 |
 |---|---|---|---|
-| `duplicate()` | Chia sẻ toàn bộ nội dung với parent | Giá trị ban đầu tương ứng parent, sau đó độc lập | `BIG_ENDIAN` |
-| `slice()` | Chia sẻ phần từ `position` đến `limit` hiện tại của parent | `position = 0`; `limit = capacity = remaining` của parent | `BIG_ENDIAN` |
-| `asReadOnlyBuffer()` | Chia sẻ dữ liệu, view không thể ghi | Ban đầu tương ứng parent, sau đó độc lập | `BIG_ENDIAN` |
-| `asIntBuffer()` | Chia sẻ dữ liệu dưới dạng các phần tử `int` 4 byte | Trạng thái riêng, index theo `int` | Chốt order của parent **tại lúc tạo view** |
+| `duplicate()` | Shares entire content with parent | Initially matches parent, then independent | `BIG_ENDIAN` |
+| `slice()` | Shares region from parent's current `position` to `limit` | `position = 0`; `limit = capacity = remaining` of parent | `BIG_ENDIAN` |
+| `asReadOnlyBuffer()` | Shares data; view cannot be written | Initially matches parent, then independent | `BIG_ENDIAN` |
+| `asIntBuffer()` | Shares data viewed as 4-byte `int` elements | Independent state; indexed in `int` elements | Captures parent's order **at view creation time** |
 
-Tài liệu Java 11 xác định các ByteBuffer view `duplicate/slice/asReadOnlyBuffer` khởi tạo order là `BIG_ENDIAN`; nếu cần little-endian, hãy **đặt lại `order(ByteOrder.LITTLE_ENDIAN)` trên view mới** trước khi đọc hoặc ghi giá trị nhiều byte. Typed view như `IntBuffer` ghi nhớ order lúc được tạo; việc đổi `parent.order(...)` sau đó không đổi order đã chốt của typed view.
+The Java 11 specification defines that `ByteBuffer` views from `duplicate/slice/asReadOnlyBuffer` start with `BIG_ENDIAN` order; if little-endian is needed, **reset `order(ByteOrder.LITTLE_ENDIAN)` on the new view** before reading or writing multi-byte values. Typed views like `IntBuffer` retain the order active when created; changing `parent.order(...)` later does not alter the typed view's captured order.
 
-**Cả ba loại view trên đều không mặc nhiên deep-copy dữ liệu.** Khi sửa parent, view nhìn thấy thay đổi ở vùng dữ liệu chung. Khi sửa view ghi được, parent cũng nhìn thấy. `asReadOnlyBuffer()` chỉ ngăn việc sửa **thông qua view đó**, chứ không làm nội dung backing storage bất biến nếu parent còn có thể sửa.
+**None of these views deep-copy data by default.** Modifying the parent makes the change visible in the shared region of the view. Modifying a writable view is visible in the parent. `asReadOnlyBuffer()` only blocks writes **through that view**, rather than making backing storage immutable if the parent remains writable.
 
-### Ví dụ 3 — hiệu ứng byte order và chia sẻ nội dung
+### Example 3 — Byte order effects and content sharing
 
-Lưu thành **`BufferViewsDemo.java`**:
+Save as **`BufferViewsDemo.java`**:
 
 ```java
 import java.nio.ByteBuffer;
@@ -382,7 +382,7 @@ javac --release 11 -encoding UTF-8 BufferViewsDemo.java
 java BufferViewsDemo
 ```
 
-Kết quả đã kiểm chứng:
+Verified output:
 
 ```text
 view-order=LITTLE_ENDIAN
@@ -398,27 +398,27 @@ read-only=true
 read-only-has-array=false
 ```
 
-**Các điểm cần suy ra:**
+**Key inferences:**
 
-- `asIntBuffer()` được tạo khi parent đang LITTLE_ENDIAN, nên view giữ LITTLE_ENDIAN. Sau khi đổi parent sang BIG_ENDIAN, `parent.getInt(0)` đọc cùng bốn byte với thứ tự khác và ra `0x04030201`.
-- `getInt(0)` là truy cập tuyệt đối, vì vậy parent vẫn `position = 0` sau thao tác này.
-- Đặt parent `position = 4` rồi `slice()` tạo view bốn byte cuối với `capacity = 4`. `slice.put(0, ...)` thực chất sửa byte tại offset 4 của parent.
-- Đổi `duplicate.position(0)` không đổi `parent.position()` (vẫn là 4), dù chúng cùng nhìn vào vùng dữ liệu.
-- Read-only view có `isReadOnly() = true` và `hasArray() = false` ở ví dụ này. Dù parent là heap buffer, code không thể lấy backing array qua read-only view.
+- `asIntBuffer()` was created while parent was `LITTLE_ENDIAN`, so the view retains `LITTLE_ENDIAN`. After switching parent to `BIG_ENDIAN`, `parent.getInt(0)` reads the same four bytes in big-endian order, yielding `0x04030201`.
+- `getInt(0)` is an absolute access, so parent remains at `position = 0` afterward.
+- Setting parent `position = 4` then calling `slice()` creates a view of the last four bytes with `capacity = 4`. `slice.put(0, ...)` modifies byte offset 4 of the parent.
+- Changing `duplicate.position(0)` does not alter `parent.position()` (still 4), even though both look at the same backing data.
+- The read-only view has `isReadOnly() = true` and `hasArray() = false` here. Even though parent is heap-backed, code cannot obtain its backing array via the read-only view.
 
-**Cảnh báo chia sẻ:** View có thể giữ vùng backing storage còn sống khi parent không còn được sử dụng. Nếu một view nhỏ tham chiếu buffer lớn, đừng kỳ vọng bộ nhớ lớn được giải phóng sớm. Không cho nhiều thread đọc/ghi chung vùng dữ liệu mutable mà không có cơ chế đồng bộ hoặc phân chia quyền sở hữu rõ ràng.
+**Sharing warning:** A view can keep a large backing buffer alive after the parent reference is dropped. If a small view references a huge buffer, do not expect the large memory block to be freed early. Never allow multiple threads to read/write shared mutable storage without synchronization or explicit ownership.
 
-## 8. Wrap và arrayOffset: khi một buffer không bắt đầu từ đầu mảng
+## 8. Wrap and arrayOffset: When a Buffer Does Not Start at the Beginning of an Array
 
-Với `ByteBuffer.wrap(array, offset, length)`, các giá trị khởi tạo rất dễ gây hiểu nhầm:
+With `ByteBuffer.wrap(array, offset, length)`, the initial values are easy to misunderstand:
 
-- `capacity = array.length`, không phải `length`.
+- `capacity = array.length`, not `length`.
 - `position = offset`.
 - `limit = offset + length`.
-- Buffer chia sẻ trực tiếp nội dung với `array`; `arrayOffset()` của wrapper ban đầu là 0.
-- Nếu muốn một view có `position = 0` và `capacity = length`, gọi `slice()` từ vùng đã giới hạn. View mới vẫn chia sẻ mảng, nhưng `arrayOffset()` có thể trở thành offset khác 0.
+- The buffer shares content directly with `array`; the wrapper's initial `arrayOffset()` is 0.
+- If you want a view with `position = 0` and `capacity = length`, call `slice()` on the bounded window. The new view still shares the array, and its `arrayOffset()` can become non-zero.
 
-Ví dụ:
+Example:
 
 ```java
 byte[] raw = {10, 20, 30, 40, 50};
@@ -433,127 +433,127 @@ System.out.println(view.capacity());    // 3
 System.out.println(view.arrayOffset()); // 1
 ```
 
-Đây là **trích đoạn** cần import `java.nio.ByteBuffer`. Dùng `region.remaining()` để biết có ba byte `20,30,40` sẵn cho hoạt động tương đối. Nếu chuyển `region.array()` cho API khác mà quên offset/length, API đó có thể xử lý **toàn bộ năm byte**, gồm cả vùng không thuộc bản ghi đang quan tâm. Tương tự, nếu bạn lấy `view.array()` mà quên `view.arrayOffset()`, bạn có thể đọc nhầm byte đầu.
+This is a **snippet** requiring `import java.nio.ByteBuffer`. Use `region.remaining()` to see the three bytes `20,30,40` ready for relative operations. Passing `region.array()` to another API without offset/length may cause that API to process **all five bytes**, including bytes outside the intended record. Similarly, reading `view.array()` without `view.arrayOffset()` reads from the wrong starting byte.
 
-Đối với API chấp nhận trực tiếp `ByteBuffer`, ưu tiên truyền buffer với `position/limit` đã được chuẩn bị đúng. Chỉ làm việc với mảng khi `hasArray()` bảo đảm truy cập được và bạn chủ động xử lý `arrayOffset()+position()`/`remaining()`.
+For APIs that accept `ByteBuffer` directly, prefer passing the buffer with properly set `position/limit`. Only access the array directly when `hasArray()` guarantees access and you explicitly handle `arrayOffset()+position()` and `remaining()`.
 
-## 9. Lựa chọn buffer trong NIO channel và pipeline nhị phân
+## 9. Choosing Buffers in NIO Channels and Binary Pipelines
 
-### 9.1 Trường hợp buffer heap đủ tốt
+### 9.1 When heap buffers are good enough
 
-- File hoặc gói nhỏ được xử lý trong bộ nhớ, dữ liệu đã ở dạng `byte[]`.
-- Parser cần thao tác nhiều với mảng; copy dữ liệu không phải nút thắt đo được.
-- Nhiều buffer ngắn hạn, cấp phát/thu hồi liên tục.
-- Đọc cấu trúc nhị phân trong ứng dụng thông thường, không có yêu cầu native I/O đặc biệt.
+- Small files or packets processed in memory, with data already in `byte[]`.
+- Parsers doing heavy array manipulation where copying is not a measured bottleneck.
+- Numerous short-lived buffers allocated and collected rapidly.
+- Typical binary parsing in applications without special native I/O demands.
 
-### 9.2 Trường hợp cân nhắc direct buffer
+### 9.2 When to consider direct buffers
 
-- Luồng dữ liệu tương đối lớn đi qua `FileChannel`/`SocketChannel` thường xuyên.
-- Buffer được tái sử dụng trong vòng đời rõ ràng thay vì cấp phát trên từng request.
-- Profiling và benchmark cho thấy chuyển dữ liệu qua buffer trung gian đang gây chi phí đáng kể.
-- Có giám sát bộ nhớ direct/native phù hợp khi chạy trong container hoặc môi trường có quota.
+- Relatively large data streams flowing frequently through `FileChannel`/`SocketChannel`.
+- Buffers reused over a well-defined lifecycle rather than allocated per request.
+- Profiling and benchmarks show intermediate-buffer copying is a significant cost.
+- Proper monitoring of direct/native memory when running in containers or quota-restricted environments.
 
-Sử dụng `allocateDirect` không tự thay đổi endian. Nếu binary protocol quy định little-endian, phải tạo:
+Using `allocateDirect` does not alter endianness. If a binary protocol specifies little-endian, construct:
 
 ```java
 ByteBuffer packet = ByteBuffer.allocateDirect(4096)
         .order(ByteOrder.LITTLE_ENDIAN);
 ```
 
-**Đọc từ channel:** `channel.read(buffer)` trả số byte được đọc, hoặc `-1` ở EOF với những channel phù hợp; một lần đọc không bảo đảm đủ cấu trúc gói. Với non-blocking channel, số byte có thể bằng 0. Vì vậy parser phải quản lý trạng thái đủ byte header/body và đọc bổ sung theo giao thức.
+**Reading from a channel:** `channel.read(buffer)` returns the number of bytes read, or `-1` at EOF for applicable channels; a single read does not guarantee a complete packet. On non-blocking channels, the byte count may be 0. Parsers must therefore track header/body completeness and read incrementally per the protocol.
 
-**Ghi ra channel:** `channel.write(buffer)` có thể ghi một phần; giữ `position/limit` và tiếp tục khi channel cho phép. `flip` trước khi ghi, `compact` khi có byte chưa xử lý và cần nhận thêm vào vùng đệm.
+**Writing to a channel:** `channel.write(buffer)` can write partially; preserve `position/limit` and resume when the channel is ready. `flip` before writing, and `compact` when unprocessed bytes remain and more input must be appended.
 
-**Không dựa vào nativeOrder khi viết file:** nếu file format quy định big-endian, hãy ghi big-endian ngay cả trên CPU little-endian. Thay đổi hardware/JVM không được làm thay đổi byte của file hay wire protocol.
+**Do not rely on `nativeOrder` when writing files:** if a file format specifies big-endian, write big-endian even on little-endian CPUs. Changing hardware or JVM must never alter file bytes or wire protocols.
 
-### 9.3 Quan hệ với bộ nén dữ liệu
+### 9.3 Relationship to data compression
 
-Buffer thường đứng trước hoặc sau một tầng nén:
+Buffers often sit before or after a compression layer:
 
 ```text
-ByteBuffer chứa payload gốc
-   -> codec nén
-   -> ByteBuffer/byte[] chứa byte nén
-   -> channel hoặc storage
+ByteBuffer holding raw payload
+   -> compression codec
+   -> ByteBuffer/byte[] holding compressed bytes
+   -> channel or storage
 ```
 
-Payload nén là **dãy byte theo đặc tả codec**; việc chọn direct hay heap ảnh hưởng bố trí bộ nhớ và cách giao tiếp I/O, còn byte order chỉ ảnh hưởng khi đọc/ghi các **trường số nhị phân nhiều byte** được định nghĩa bởi định dạng. Không tự đảo byte của payload nén khi chuyển BIG_ENDIAN sang LITTLE_ENDIAN.
+A compressed payload is a **byte sequence defined by the codec specification**; choosing direct or heap affects memory placement and I/O interfacing, while byte order only affects reading/writing **multi-byte binary numeric fields** defined by the container format. Never byte-swap a compressed payload when switching between `BIG_ENDIAN` and `LITTLE_ENDIAN`.
 
-Nếu thư viện nén chỉ nhận `byte[]`, direct buffer có thể phải copy sang mảng để gọi API đó; không có lý do khẳng định direct sẽ nhanh hơn. Nếu codec API nhận `ByteBuffer`, kiểm tra xem nó có tôn trọng `position/limit` và có yêu cầu direct buffer hay không.
+If a compression library accepts only `byte[]`, a direct buffer may have to be copied into an array to invoke that API, leaving no reason to assume direct is faster. When a codec API accepts `ByteBuffer`, verify whether it respects `position/limit` and whether it requires a direct buffer.
 
-## 10. Kiểm thử thực tế và các lỗi phổ biến
+## 10. Practical Testing and Common Pitfalls
 
-Một bài test binary parser nên xác minh **byte gốc**, **giá trị decode**, **byte order**, **số byte còn lại**, và **các trường hợp thiếu byte**. Ví dụ ma trận:
+A binary parser test should verify **raw bytes**, **decoded values**, **byte order**, **remaining bytes**, and **insufficient-byte cases**. Example matrix:
 
-| Ca | Input / trạng thái | Kỳ vọng |
+| Case | Input / state | Expected |
 |---|---|---|
-| Endian big | Byte `12 34 56 78`, order BIG | `getInt(0) == 0x12345678` |
-| Endian little | Byte `78 56 34 12`, order LITTLE | `getInt(0) == 0x12345678` |
-| Đọc sai order | Byte `78 56 34 12`, order BIG | Giá trị `0x78563412` |
-| Đủ byte | `remaining() == 4`, gọi `getInt()` | Thành công; `position` tăng 4 |
-| Thiếu byte | `remaining() < 4`, gọi `getInt()` | `BufferUnderflowException` |
-| Ghi vượt giới hạn | `remaining() < 4`, gọi `putInt(...)` | `BufferOverflowException` |
-| Byte âm dưới Java | `buffer.get() == (byte)0xFF` | `Byte.toUnsignedInt(...) == 255` |
-| Slice chia sẻ | Đổi `slice.put(0, ...)` | Parent nhìn thấy byte đổi |
-| Vị trí độc lập | Đổi `duplicate.position(...)` | Parent position không đổi |
-| Read-only | Gọi `put(...)` trên read-only view | `ReadOnlyBufferException` |
+| Big endian | Bytes `12 34 56 78`, order BIG | `getInt(0) == 0x12345678` |
+| Little endian | Bytes `78 56 34 12`, order LITTLE | `getInt(0) == 0x12345678` |
+| Wrong order read | Bytes `78 56 34 12`, order BIG | Value `0x78563412` |
+| Sufficient bytes | `remaining() == 4`, call `getInt()` | Succeeds; `position` advances by 4 |
+| Insufficient bytes | `remaining() < 4`, call `getInt()` | `BufferUnderflowException` |
+| Write past limit | `remaining() < 4`, call `putInt(...)` | `BufferOverflowException` |
+| Signed byte in Java | `buffer.get() == (byte)0xFF` | `Byte.toUnsignedInt(...) == 255` |
+| Shared slice | Modify `slice.put(0, ...)` | Parent sees the modified byte |
+| Independent cursor | Modify `duplicate.position(...)` | Parent position unchanged |
+| Read-only | Call `put(...)` on read-only view | `ReadOnlyBufferException` |
 | Heap backing | `ByteBuffer.allocate(8).hasArray()` | `true` |
 | Direct flag | `ByteBuffer.allocateDirect(8).isDirect()` | `true` |
 
-**Những lỗi hay gặp và hướng sửa:**
+**Common pitfalls and fixes:**
 
-1. **Dùng `ByteOrder.nativeOrder()` cho định dạng mạng/file.** Native order tùy nền tảng; phải chọn theo đặc tả dữ liệu.
-2. **Ghi little-endian nhưng đọc big-endian.** Giá trị có thể sai mà không ném exception; test bằng chuỗi byte cụ thể như `12 34 56 78`.
-3. **Quên `flip()` sau khi ghi.** `position` vẫn ở cuối vùng đã ghi; consumer có thể đọc byte chưa được ghi hoặc thiếu dữ liệu hợp lệ.
-4. **Nghĩ `clear()` xóa dữ liệu.** Nó chỉ reset trạng thái; dữ liệu cũ còn trong vùng nhớ và có thể bị lộ nếu serialize vượt phần hợp lệ.
-5. **Dùng `capacity()` thay `remaining()`.** Dễ gửi byte thừa hoặc đọc ngoài `limit`; dựa trên `position/limit`.
-6. **Dùng `array()` cho mọi buffer.** Direct/read-only có thể không cho truy cập mảng; kiểm tra `hasArray()` và `arrayOffset()`.
-7. **Cho rằng `slice/duplicate` deep-copy.** View dùng chung bộ nhớ; cần sao chép chủ động nếu muốn snapshot độc lập.
-8. **Quên đặt byte order cho view mới.** Với `duplicate/slice/asReadOnlyBuffer` trên Java 11, đặt lại order khi cần trước phép đọc nhiều byte.
-9. **Giả sử direct luôn nhanh hơn heap.** Chi phí cấp phát và vòng đời có thể lớn; đo đúng workload và quản lý ngân sách bộ nhớ.
-10. **Ghi thẳng buffer có dữ liệu nhạy cảm vào pool mà không kiểm soát.** `clear` không xóa nội dung; phải có chính sách reset/ghi đè dữ liệu khi tái sử dụng để tránh dữ liệu từ request trước bị đọc lại.
-11. **Dùng chung mutable buffer giữa thread.** Position/limit và dữ liệu có thể bị tranh chấp; xác định rõ quyền sở hữu hoặc đồng bộ.
-12. **Nghĩ một lệnh `channel.read/write` là đủ cả packet.** Channel có thể đọc/ghi từng phần; kiểm tra `remaining()` và xử lý I/O theo trạng thái thực.
+1. **Using `ByteOrder.nativeOrder()` for network/file formats.** Native order is platform-dependent; follow the data specification instead.
+2. **Writing little-endian yet reading big-endian.** Values silently corrupt without throwing an exception; test with asymmetric bytes like `12 34 56 78`.
+3. **Forgetting `flip()` after writing.** `position` remains at the end of written data; consumers may read unwritten bytes or see missing payload.
+4. **Thinking `clear()` erases data.** It only resets state; old bytes remain in memory and can leak if serialized beyond the valid region.
+5. **Using `capacity()` instead of `remaining()`.** Risks sending trailing garbage or reading past `limit`; rely on `position/limit`.
+6. **Calling `array()` on every buffer.** Direct/read-only buffers may prohibit array access; check `hasArray()` and `arrayOffset()`.
+7. **Assuming `slice/duplicate` deep-copy.** Views share memory; copy explicitly when an independent snapshot is required.
+8. **Forgetting to set byte order on new views.** For `duplicate/slice/asReadOnlyBuffer` in Java 11, reset order as needed before multi-byte reads.
+9. **Assuming direct is always faster than heap.** Allocation and lifecycle costs can be significant; benchmark your actual workload and manage memory budgets.
+10. **Returning buffers with sensitive data straight to a pool without scrubbing.** `clear` does not wipe content; apply an explicit zeroing/overwrite policy on reuse so data from an earlier request is never leaked.
+11. **Sharing a mutable buffer across threads.** Position/limit and contents will race; enforce clear ownership or synchronization.
+12. **Assuming a single `channel.read/write` handles a whole packet.** Channels can perform partial reads/writes; track `remaining()` and handle I/O statefully.
 
-## 11. Câu hỏi tự luyện có đáp án
+## 11. Practice Questions with Answers
 
-**1.** `0x01020304` được ghi little-endian thành byte nào?  
-**Đáp án:** `04 03 02 01`. Nếu đọc các byte này big-endian, sẽ được `0x04030201`.
+**1.** How is `0x01020304` written in little-endian bytes?  
+**Answer:** `04 03 02 01`. If those bytes are read as big-endian, the result is `0x04030201`.
 
-**2.** Một direct buffer có byte order mặc định là gì?  
-**Đáp án:** `BIG_ENDIAN`, giống heap buffer mới; direct/heap không quyết định endian.
+**2.** What is the default byte order of a direct buffer?  
+**Answer:** `BIG_ENDIAN`, the same as a new heap buffer; direct/heap does not dictate endianness.
 
-**3.** Tại sao `ByteBuffer.wrap(raw, 2, 4).capacity()` không nhất thiết là 4?  
-**Đáp án:** overload này có capacity bằng `raw.length`, `position = 2` và `limit = 6`; dùng `slice()` nếu cần view riêng chỉ gồm bốn byte.
+**3.** Why is `ByteBuffer.wrap(raw, 2, 4).capacity()` not necessarily 4?  
+**Answer:** This overload sets capacity to `raw.length`, `position = 2`, and `limit = 6`; call `slice()` if you need a separate view whose capacity is 4.
 
-**4.** Vì sao `ByteBuffer.allocateDirect(4096).array()` không phải cách dùng đáng tin?  
-**Đáp án:** API không bảo đảm direct buffer có backing array truy cập được. Kiểm tra `hasArray()` hoặc dùng `get/put` và NIO channel trực tiếp.
+**4.** Why is `ByteBuffer.allocateDirect(4096).array()` unreliable?  
+**Answer:** The API does not guarantee that a direct buffer exposes an accessible backing array. Check `hasArray()` or use `get/put` and NIO channels directly.
 
-**5.** `asIntBuffer()` được tạo lúc parent LITTLE_ENDIAN. Sau đó parent đổi sang BIG_ENDIAN. View dùng order nào?  
-**Đáp án:** Typed view giữ LITTLE_ENDIAN tại lúc tạo; parent đã đổi sẽ dùng BIG_ENDIAN cho `getInt` của chính nó.
+**5.** `asIntBuffer()` is created while the parent is `LITTLE_ENDIAN`. Afterward the parent switches to `BIG_ENDIAN`. Which order does the view use?  
+**Answer:** The typed view retains `LITTLE_ENDIAN` from creation time; the updated parent uses `BIG_ENDIAN` for its own `getInt` calls.
 
-**6.** Sau `put(new byte[]{1,2,3})` vào buffer có capacity 8, điều gì giúp consumer chỉ đọc ba byte?  
-**Đáp án:** gọi `flip()` để `limit = 3` và `position = 0`; không đọc tới capacity 8.
+**6.** After `put(new byte[]{1,2,3})` into a buffer of capacity 8, what ensures the consumer reads only three bytes?  
+**Answer:** Call `flip()` so `limit = 3` and `position = 0`; do not read up to capacity 8.
 
-**7.** Sau khi tiêu thụ hai byte trong số bốn byte, cần nhận thêm byte mà giữ hai byte chưa xử lý. Dùng gì?  
-**Đáp án:** `compact()` dồn hai byte còn lại về đầu, đặt position sau chúng; sau đó tiếp tục `put` và `flip` trước lượt đọc tiếp.
+**7.** After consuming two of four bytes, you need to receive more bytes while keeping the two unprocessed bytes. What should you call?  
+**Answer:** `compact()` shifts the two remaining bytes to the start and places position right after them; then continue `put` and `flip` before the next read pass.
 
-**8.** `asReadOnlyBuffer()` có phải bản sao dữ liệu an toàn khỏi mọi thay đổi?  
-**Đáp án:** không; nó chia sẻ vùng nhớ và chỉ chặn ghi thông qua view read-only. Parent vẫn có thể thay đổi nội dung.
+**8.** Is `asReadOnlyBuffer()` a copy of data safe from all mutations?  
+**Answer:** No; it shares memory and only prevents writes through the read-only view itself. The parent can still modify the content.
 
-**9.** Vì sao số hiển thị `ByteBuffer.get()` có thể âm khi byte nhị phân là `FF`?  
-**Đáp án:** kiểu Java `byte` có dấu. Dùng `Byte.toUnsignedInt(buffer.get())` để nhận 255 khi cần diễn giải byte không dấu.
+**9.** Why can `ByteBuffer.get()` print a negative number when the binary byte is `FF`?  
+**Answer:** Java's `byte` type is signed. Use `Byte.toUnsignedInt(buffer.get())` to get `255` when interpreting unsigned bytes.
 
-**10.** Trong hệ thống sử dụng nhiều direct buffer ngắn hạn, cần làm gì trước khi thay toàn bộ heap buffer bằng direct?  
-**Đáp án:** benchmark cùng workload, đo chi phí cấp phát/thu hồi, I/O throughput/latency, native memory và GC; chỉ chọn direct nếu lợi ích được chứng minh và ngân sách bộ nhớ được kiểm soát.
+**10.** In a system using many short-lived direct buffers, what should you do before replacing all heap buffers with direct ones?  
+**Answer:** Benchmark under the same workload, measuring allocation/reclamation cost, I/O throughput/latency, native memory, and GC; adopt direct buffers only when gains are proven and memory budgets are controlled.
 
-## 12. Tài liệu API chuẩn để tra cứu
+## 12. Standard API Reference
 
-- [Java SE 11 — ByteBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): `allocate`, `allocateDirect`, `wrap`, `order`, `get/put`, `slice`, `duplicate`, typed views, direct vs non-direct.
+- [Java SE 11 — ByteBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html): `allocate`, `allocateDirect`, `wrap`, `order`, `get/put`, `slice`, `duplicate`, typed views, direct vs. non-direct.
 - [Java SE 11 — ByteOrder](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteOrder.html): `BIG_ENDIAN`, `LITTLE_ENDIAN`, `nativeOrder()`.
 - [Java SE 11 — Buffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/Buffer.html): `position`, `limit`, `capacity`, `flip`, `clear`, `rewind`, `remaining`.
-- [Java SE 11 — IntBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/IntBuffer.html): typed view và các thao tác trên phần tử int.
-- [Java SE 11 — FileChannel](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/FileChannel.html): đọc/ghi các ByteBuffer với I/O qua channel.
-- [Java SE 11 — Byte](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Byte.html) và [Short](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Short.html): chuyển kiểu không dấu khi đọc cấu trúc nhị phân.
+- [Java SE 11 — IntBuffer](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/IntBuffer.html): typed view and operations on `int` elements.
+- [Java SE 11 — FileChannel](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/channels/FileChannel.html): reading/writing `ByteBuffer`s via channel I/O.
+- [Java SE 11 — Byte](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Byte.html) and [Short](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Short.html): unsigned conversions when reading binary structures.
 
-**Nguyên tắc thực hành:** Xác định **định dạng byte của dữ liệu trước**, sau đó chọn cấu trúc buffer và vòng đời phù hợp. Kiểu endian phải xuất phát từ đặc tả; heap/direct phải xuất phát từ I/O thực tế và phép đo. Khi chia sẻ view, quản lý rõ byte order, vùng hợp lệ và quyền sửa dữ liệu.
+**Guiding principle:** Determine **the data's byte format first**, then select the buffer type and lifecycle. Endianness must come from the format specification; heap vs. direct must come from real I/O needs and measurements. When sharing views, manage byte order, valid bounds, and mutation rights explicitly.

@@ -1,8 +1,8 @@
-# `WatchService` trong Java: Đăng ký từng thư mục khi theo dõi cả cây
+# `WatchService` in Java: Registering Every Directory When Watching an Entire Tree
 
-## 1. Bài toán: theo dõi một thư mục không tự động theo dõi tất cả thư mục con
+## 1. The Problem: Watching One Directory Does Not Automatically Watch All Subdirectories
 
-Một dịch vụ Java theo dõi thư mục `project/` để cập nhật chỉ mục, tạo thumbnail, kiểm tra tệp cấu hình hoặc xử lý file mới. Cây thư mục có thể như sau:
+A Java service monitors a `project/` directory to refresh an index, generate thumbnails, check config files, or process new uploads. The directory tree might look like this:
 
 ```text
 project/
@@ -17,7 +17,7 @@ project/
     └── incoming/
 ```
 
-Nếu chỉ gọi:
+If you only call:
 
 ```java
 WatchKey key = root.register(
@@ -27,70 +27,70 @@ WatchKey key = root.register(
         StandardWatchEventKinds.ENTRY_DELETE);
 ```
 
-thì ta đăng ký **một thư mục `root`**, không đăng ký tự động `src`, `src/app`, `docs` hay `uploads/incoming`. Sự kiện tạo `project/src/app/New.java` là thay đổi của entry **nằm trực tiếp trong `src/app`**; không được mặc định kỳ vọng registration ở `project` sẽ nhận sự kiện đó.
+you have registered **one directory `root`**, without automatically registering `src`, `src/app`, `docs`, or `uploads/incoming`. An event creating `project/src/app/New.java` is an entry change **directly inside `src/app`**; you must not assume a registration on `project` will receive that event.
 
-**Muốn theo dõi cả cây bằng API `WatchService` chuẩn của Java, phải quản lý việc đăng ký từng thư mục.** Thuật toán gồm:
+**To watch an entire tree with Java's standard `WatchService` API, you must manage registering each directory individually.** The algorithm consists of:
 
-1. Đi qua cây ban đầu bằng `Files.walkFileTree(root, visitor)` và gọi `dir.register(watcher, ...)` cho **mỗi thư mục có thật**.
-2. Lưu ánh xạ `WatchKey → Path` để biết sự kiện đến từ thư mục nào.
-3. Khi `ENTRY_CREATE` báo một entry là **thư mục mới**, đăng ký **toàn bộ cây con** của entry đó, không chỉ một cấp.
-4. Đối soát/scan các nội dung đã xuất hiện trong thư mục mới **trước khi watcher kịp đăng ký**; việc chỉ register không phát lại những sự kiện trong quá khứ.
-5. Gọi `key.pollEvents()`, xử lý `OVERFLOW`, rồi `key.reset()`; khi key invalid thì loại bỏ mapping.
-6. Dừng và đóng `WatchService` đúng vòng đời; quét lại trạng thái khi có race hoặc thông báo bị mất.
+1. Walk the initial tree with `Files.walkFileTree(root, visitor)` and call `dir.register(watcher, ...)` for **each existing directory**.
+2. Maintain a `WatchKey → Path` mapping to know which directory an event comes from.
+3. When `ENTRY_CREATE` reports an entry that is a **new directory**, register **its entire subtree**, not just one level.
+4. Reconcile/scan contents that appeared inside the new directory **before the watcher finished registering it**; registering alone does not replay past events.
+5. Call `key.pollEvents()`, handle `OVERFLOW`, then `key.reset()`; remove mappings when keys become invalid.
+6. Stop and close `WatchService` per its lifecycle; rescan state when races or lost notifications occur.
 
-`WatchService` và `Files.walkFileTree` đều là NIO.2 có từ Java 7 và **vẫn được sử dụng trong Java 17+**. Ví dụ độc lập trong bài dùng JDK 17+ và một filesystem mặc định có khả năng báo event; các giới hạn provider và đồng thời được trình bày rõ.
+`WatchService` and `Files.walkFileTree` are both NIO.2 APIs from Java 7 and **remain used in Java 17+**. The standalone example in this lesson uses JDK 17+ and a default filesystem capable of reporting events; provider and concurrency limitations are clearly explained.
 
-### 1.1. Đăng ký event khác với duyệt cây
+### 1.1. Registering for Events vs. Walking the Tree
 
-`Files.walkFileTree` cho ứng dụng **đi qua những thư mục đang tồn tại** ở thời điểm duyệt. `WatchService` cho ứng dụng **nhận tín hiệu thay đổi sau khi đăng ký**. Không API nào riêng lẻ tạo một snapshot nhất quán của cây trong lúc các tiến trình khác tiếp tục ghi dữ liệu.
+`Files.walkFileTree` lets the application **traverse directories that already exist** at traversal time. `WatchService` lets the application **receive change signals after registration**. Neither API alone produces a consistent snapshot of the tree while other processes continue writing data.
 
-Vì vậy, hệ thống theo dõi cây bền vững thường có ba thành phần:
+Therefore, a resilient tree-watching system typically has three components:
 
 ```text
-Cây tệp đã tồn tại
+Existing file tree
       |
-Duyệt và đăng ký từng thư mục  ->  WatchService + Map<WatchKey, Path>
-      |                                   |
-Quét trạng thái ban đầu                  event loop
-      |                                   |
-      +-----------> Đối soát <-------------+
-                      |
-               Chỉ mục / nghiệp vụ
+Walk and register each directory  ->  WatchService + Map<WatchKey, Path>
+      |                                     |
+Initial state scan                    event loop
+      |                                     |
+      +------------> Reconcile <------------+
+                        |
+                 Index / business logic
 ```
 
-**Thông điệp chính:** watcher là **nguồn tín hiệu**, còn trạng thái thật của filesystem cùng cơ chế quét/đối soát mới giúp ứng dụng khôi phục khi bỏ sót event.
+**Core message:** the watcher is a **signal source**, while actual filesystem state and scanning/reconciliation mechanisms allow the application to recover when events are missed.
 
-## 2. Các API cần hiểu
+## 2. APIs to Understand
 
-| API | Trách nhiệm | Không tự làm |
+| API | Responsibility | What It Does Not Do Automatically |
 | --- | --- | --- |
-| `FileSystem.newWatchService()` | Tạo dịch vụ theo dõi của provider | Không đăng ký bất cứ thư mục nào |
-| `Path.register(watcher, kinds...)` | Đăng ký **một thư mục** cho các loại event | Không tự đăng ký tất cả hậu duệ |
-| `Files.walkFileTree(root, visitor)` | Duyệt cây thư mục | Không liên tục theo dõi sau khi hoàn tất |
-| `WatchKey` | Đại diện một registration | Không chứa nội dung file hoàn chỉnh |
-| `WatchService.take()/poll()` | Nhận key đã báo hiệu | Không trả một `WatchEvent` riêng lẻ |
-| `WatchKey.pollEvents()` | Lấy event được tích lũy trên key | Không phục hồi event đã mất vì overflow |
-| `WatchKey.reset()` | Cho key sẵn sàng nhận/lên queue lần sau | Không đăng ký lại key invalid |
-| `WatchEvent.context()` | Đường dẫn tương đối của entry thay đổi đối với thư mục được watch | Không phải path tuyệt đối/an toàn để mở |
-| `WatchKey.cancel()` | Hủy một registration | Không đóng toàn bộ watcher |
-| `WatchService.close()` | Đóng watcher, invalid các key và đánh thức threads chờ | Không tự đồng bộ index dữ liệu |
+| `FileSystem.newWatchService()` | Creates a watch service for the provider | Does not register any directory |
+| `Path.register(watcher, kinds...)` | Registers **one directory** for event kinds | Does not automatically register all descendants |
+| `Files.walkFileTree(root, visitor)` | Traverses a directory tree | Does not continuously watch after finishing |
+| `WatchKey` | Represents a registration | Does not hold complete file contents |
+| `WatchService.take()/poll()` | Retrieves a signalled key | Does not return an individual `WatchEvent` |
+| `WatchKey.pollEvents()` | Retrieves accumulated events on the key | Does not recover events lost to overflow |
+| `WatchKey.reset()` | Makes key ready to receive/queue next time | Does not re-register an invalid key |
+| `WatchEvent.context()` | Relative path of changed entry against watched dir | Not an absolute/safe path to open |
+| `WatchKey.cancel()` | Cancels one registration | Does not close the entire watcher |
+| `WatchService.close()` | Closes watcher, invalidates keys, wakes waiting threads | Does not automatically sync data indexes |
 
-### 2.1. Khởi tạo watcher thuộc đúng FileSystem
+### 2.1. Initializing a Watcher from the Right FileSystem
 
 ```java
 Path root = Path.of("project").toAbsolutePath().normalize();
 
 try (WatchService watcher =
         root.getFileSystem().newWatchService()) {
-    // Register và xử lý các directory ở đây.
+    // Register and process directories here.
 }
 ```
 
-Đây là **mã minh họa bên trong một phương thức** có xử lý `IOException`. Trước khi sử dụng, `root` phải là thư mục hợp lệ đã tồn tại. `Path.of` có từ Java 11; chương trình đầy đủ dùng Java 17+.
+This is **illustrative code inside a method** handling `IOException`. Before use, `root` must be a valid existing directory. `Path.of` appeared in Java 11; the complete program uses Java 17+.
 
-Không tự động giả định watcher tạo bằng `FileSystems.getDefault()` sẽ dùng được cho một `Path` thuộc ZIP filesystem hoặc provider không mặc định.
+Do not automatically assume a watcher created via `FileSystems.getDefault()` works for a `Path` belonging to a ZIP filesystem or non-default provider.
 
-### 2.2. Các event standard
+### 2.2. Standard Events
 
 ```java
 import static java.nio.file.StandardWatchEventKinds.*;
@@ -102,29 +102,29 @@ WatchKey key = directory.register(
         ENTRY_DELETE);
 ```
 
-Các loại:
+Kinds:
 
-- `ENTRY_CREATE`: một entry được tạo hoặc được đưa/rename **vào** thư mục đã đăng ký.
-- `ENTRY_MODIFY`: entry trong thư mục đã được sửa; không nói file đã ghi xong.
-- `ENTRY_DELETE`: entry bị xóa hoặc được đưa/rename **ra khỏi** thư mục.
-- `OVERFLOW`: implementation đã loại bỏ hoặc không giữ đầy đủ một số event; event này **được hỗ trợ ngầm** và không cần truyền vào `register`.
+- `ENTRY_CREATE`: an entry was created or moved/renamed **into** the registered directory.
+- `ENTRY_MODIFY`: an entry in the directory was modified; does not state the file finished writing.
+- `ENTRY_DELETE`: an entry was deleted or moved/renamed **out of** the directory.
+- `OVERFLOW`: the implementation discarded or could not retain some events; this event is **implicitly supported** and does not need to be passed to `register`.
 
-Theo API Java, registration với cùng watchable và watch service có thể trả lại **key đang đăng ký** sau khi cập nhật tập event, không nhất thiết tạo một key mới mỗi lần. Vì vậy, khi xây bộ quản lý registration, phải hiểu và xử lý việc đăng ký lặp.
+Per the Java API, registering the same watchable with the same watch service may return **the already registered key** after updating its event kinds, rather than necessarily creating a new key each time. Thus, when building a registration manager, understand and handle repeated registrations.
 
-### 2.3. `WatchKey.watchable()` và mapping
+### 2.3. `WatchKey.watchable()` and Mappings
 
-`WatchKey.watchable()` trả object được đăng ký, thường là `Path` của thư mục. Tuy nhiên, với một watcher quản lý nhiều thư mục, lưu map **`Map<WatchKey, Path>`** là cách tiện lợi để:
+`WatchKey.watchable()` returns the registered object, usually the directory `Path`. However, with a watcher managing many directories, maintaining a **`Map<WatchKey, Path>`** is a convenient way to:
 
-- Xác định thư mục gốc của `event.context()`.
-- Quản lý số registration còn hoạt động.
-- Loại key đã invalid khỏi dữ liệu nội bộ.
-- Kết hợp với map ngược `Map<Path, WatchKey>` để tránh việc đăng ký thừa.
+- Identify the base directory of `event.context()`.
+- Track the count of active registrations.
+- Remove invalidated keys from internal state.
+- Combine with an inverse map `Map<Path, WatchKey>` to avoid redundant registrations.
 
-**Cần nhớ:** nếu thư mục bị di chuyển/đổi tên, API không bảo đảm key luôn bị hủy ngay; `watchable()` có thể không còn là path hợp lệ của đối tượng cũ. Map không phải cơ chế bảo vệ trước rename/race. Cần đối soát filesystem thật.
+**Keep in mind:** if a directory is moved/renamed, the API does not guarantee the key is immediately cancelled; `watchable()` may no longer be a valid path to the old object. A map is not protection against renames/races. Reconcile against the actual filesystem.
 
-## 3. Bước thứ nhất: đăng ký tất cả thư mục đang tồn tại
+## 3. Step One: Register All Existing Directories
 
-### 3.1. Dùng `Files.walkFileTree` với `preVisitDirectory`
+### 3.1. Using `Files.walkFileTree` with `preVisitDirectory`
 
 ```java
 static void registerTree(
@@ -153,11 +153,11 @@ static void registerTree(
 }
 ```
 
-Đây là **phương thức minh họa** cần import `java.nio.file.*`, `BasicFileAttributes`, `java.util.Map` và `IOException`.
+This is an **illustrative method** requiring imports for `java.nio.file.*`, `BasicFileAttributes`, `java.util.Map`, and `IOException`.
 
-`preVisitDirectory` được gọi trước khi duyệt các entry bên trong thư mục. Đó là vị trí thích hợp để **đăng ký watcher trước khi tiếp tục đi vào cây con**, giảm khoảng thời gian thư mục tồn tại nhưng chưa được đăng ký.
+`preVisitDirectory` is invoked before traversing entries inside the directory. It is the appropriate place to **register the watcher before descending into the subtree**, shrinking the window during which a directory exists unregistered.
 
-Với cây:
+With the tree:
 
 ```text
 root/
@@ -166,36 +166,36 @@ root/
 └── README.md
 ```
 
-Visitor đăng ký đúng **3 thư mục**: `root`, `existing` và `inner`. `README.md` là file thường, không phải directory nên không có registration riêng.
+The visitor registers exactly **3 directories**: `root`, `existing`, and `inner`. `README.md` is a regular file, not a directory, so it gets no separate registration.
 
-### 3.2. Vì sao không đăng ký trong `visitFile`?
+### 3.2. Why Not Register in `visitFile`?
 
-`visitFile` trong mô hình duyệt mặc định xử lý các entry không phải thư mục đang được đi vào, bao gồm regular files hoặc symbolic links. `WatchService` chuẩn theo dõi **entry changes trong thư mục**, không yêu cầu đăng ký watcher riêng cho từng regular file.
+In the default traversal model, `visitFile` visits non-directory entries, including regular files or symbolic links. Standard `WatchService` monitors **entry changes in directories**, requiring no separate watcher registration per regular file.
 
-Đặt `register` ở `preVisitDirectory` giúp phân biệt điều muốn theo dõi là **directory containing entries**, không phải mỗi file.
+Placing `register` in `preVisitDirectory` makes it clear that what is watched is a **directory containing entries**, not individual files.
 
-### 3.3. Vì sao chưa thể coi “đã duyệt hết” là “không bỏ sót event”?
+### 3.3. Why "Finished Walking" Does Not Mean "Zero Missed Events"
 
-Có khoảng trống thời gian:
+There is a timing gap:
 
 ```text
-T0: Chưa đăng ký /src
-T1: file được tạo trong /src
-T2: ứng dụng đăng ký /src
-T3: ứng dụng kết thúc traversal
+T0: /src not yet registered
+T1: file created in /src
+T2: application registers /src
+T3: application finishes traversal
 ```
 
-Event tại T1 có thể **không được phát lại** vì khi đó watcher chưa theo dõi `/src`. Ngay cả khi đăng ký `preVisitDirectory`, một entry có thể xuất hiện/biến mất giữa thời điểm directory được liệt kê và đăng ký.
+The event at T1 may **not be replayed** because the watcher was not watching `/src` at that moment. Even when registering in `preVisitDirectory`, an entry can appear or disappear between directory listing and registration.
 
-Cách thiết kế: **sau khi đăng ký, scan trạng thái file thực tế** theo phạm vi đã được phép, đối chiếu với chỉ mục và tiếp tục tiêu thụ events; nếu cần nhất quán nghiêm ngặt, cần snapshot/version/coordination ở tầng lưu trữ.
+Design approach: **after registration, scan actual file state** within the permitted scope, reconcile with the index, and continue consuming events; if strict consistency is required, use storage-level snapshots/versions/coordination.
 
-Không khẳng định `walkFileTree` hoặc WatchService có tính atomic toàn cây.
+Do not claim `walkFileTree` or `WatchService` provides tree-wide atomicity.
 
-## 4. Bước thứ hai: lưu map để xác định thư mục của mỗi event
+## 4. Step Two: Maintain a Map to Identify Each Event's Directory
 
-### 4.1. Tại sao key → directory là bắt buộc trong nhiều registrations?
+### 4.1. Why `key → directory` Is Essential with Multiple Registrations
 
-Khi watcher trả `WatchKey`, nó không tự đưa ra một `Path` tuyệt đối cho từng event. Với ba thư mục:
+When the watcher returns a `WatchKey`, it does not automatically yield an absolute `Path` for each event. With three directories:
 
 ```text
 keyRoot   -> root/
@@ -203,13 +203,13 @@ keySrc    -> root/src/
 keyDocs   -> root/docs/
 ```
 
-Giả sử `event.context()` là `report.txt`. Tệp đó có thể là:
+Suppose `event.context()` is `report.txt`. That file could be:
 
-- `root/report.txt` nếu key là `keyRoot`.
-- `root/src/report.txt` nếu key là `keySrc`.
-- `root/docs/report.txt` nếu key là `keyDocs`.
+- `root/report.txt` if the key is `keyRoot`.
+- `root/src/report.txt` if the key is `keySrc`.
+- `root/docs/report.txt` if the key is `keyDocs`.
 
-Vì vậy map giúp xác định **đúng nơi phát sinh sự kiện**.
+Thus the map pinpoints **exactly where the event occurred**.
 
 ```java
 Map<WatchKey, Path> dirsByKey = new HashMap<>();
@@ -220,9 +220,9 @@ WatchKey key = directory.register(
 dirsByKey.put(key, directory);
 ```
 
-Đây là mã minh họa; các biến cần có sẵn trong phương thức.
+This is illustrative code; variables must be in scope within the method.
 
-### 4.2. Ghép context với directory
+### 4.2. Resolving Context Against the Directory
 
 ```java
 WatchKey key = watcher.take();
@@ -230,14 +230,14 @@ Path parent = dirsByKey.get(key);
 
 for (WatchEvent<?> event : key.pollEvents()) {
     if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
-        // Đánh dấu cần quét lại. Không cast context.
+        // Mark rescan needed. Do not cast context.
         continue;
     }
 
     Path relativeName = (Path) event.context();
     Path affected = parent.resolve(relativeName);
 
-    // Kiểm tra thay đổi tại affected theo kind.
+    // Inspect change at affected according to kind.
 }
 
 boolean valid = key.reset();
@@ -246,27 +246,27 @@ if (!valid) {
 }
 ```
 
-Đây là mã minh họa nằm trong một vòng nhận nhiều key; cần bảo vệ trường hợp `parent == null`, xử lý interrupted/closed watcher và quy trình rescan phù hợp.
+This is illustrative code inside a multi-key loop; guard against `parent == null`, handle interrupted/closed watchers, and include an appropriate rescan workflow.
 
-**Quan trọng:**
+**Important:**
 
-- `event.context()` cho các event entry chuẩn là **relative Path**, thường là tên entry trực tiếp.
-- `OVERFLOW` có context phụ thuộc provider, có thể `null`; không cast nó thành `Path`.
-- Sau khi ghép, entry có thể **đã biến mất hoặc bị đổi thành symlink**; xử lý I/O không thể dựa duy nhất vào event.
-- `Path.normalize()`/`startsWith(root)` chỉ kiểm tra cấu trúc lexical, không chống được mọi symlink/path race.
+- `event.context()` for standard entry events is a **relative Path**, typically the direct entry name.
+- `OVERFLOW` has a provider-dependent context that may be `null`; do not cast it to `Path`.
+- After resolving, the entry may **have already disappeared or been replaced with a symlink**; I/O handling cannot rely solely on the event.
+- `Path.normalize()`/`startsWith(root)` only check lexical structure, not all symlink/path races.
 
-### 4.3. Map ngược path → key tránh đăng ký trùng
+### 4.3. Inverse Map `path → key` to Avoid Duplicate Registrations
 
-Nếu app thấy một event `ENTRY_CREATE` cho directory nhưng trước đó đã đăng ký subtree đó do quét đối soát, việc register lại không nhất thiết tạo key mới; một số provider dùng lại key và cập nhật event kinds.
+If the app sees an `ENTRY_CREATE` event for a directory that was already registered during a reconciliation scan, calling `register` again does not necessarily create a new key; some providers reuse the key and update its event kinds.
 
-Một lớp quản lý thực tế có thể giữ:
+A real manager class can keep:
 
 ```java
 Map<WatchKey, Path> dirsByKey = new HashMap<>();
 Map<Path, WatchKey> keysByDir = new HashMap<>();
 ```
 
-Trước khi đăng ký directory, kiểm tra:
+Before registering a directory, check:
 
 ```java
 WatchKey old = keysByDir.get(directory);
@@ -279,26 +279,26 @@ if (old == null || !old.isValid()) {
 }
 ```
 
-Đây là mã minh họa trong method có các import static phù hợp. Đối với input không tin cậy/multi-thread, cần thêm đồng bộ và kiểm tra các path alias hoặc rename; map theo `Path.equals` không phải cơ chế nhận biết object filesystem tuyệt đối.
+This is illustrative code inside a method with appropriate static imports. For untrusted inputs or multiple threads, add synchronization and check path aliases or renames; a map keyed by `Path.equals` is not an absolute filesystem-object identity tracker.
 
-## 5. Bước thứ ba: gặp thư mục mới thì đăng ký cả subtree của nó
+## 5. Step Three: When a New Directory Appears, Register Its Entire Subtree
 
-### 5.1. Không chỉ đăng ký một cấp
+### 5.1. Do Not Register Only One Level
 
-Nếu `root` đang được watch và một tiến trình khác **di chuyển một thư mục có sẵn** chứa các thư mục con vào root:
+If `root` is being watched and another process **moves an existing directory** containing subdirectories into `root`:
 
 ```text
-Trước sự kiện:
+Before event:
 root/
 └── existing/
 
-Nguồn được đưa tới:
+Moved-in source:
 incoming/
 ├── deep/
 │   └── existing.txt
 └── other/
 
-Sau rename/move:
+After rename/move:
 root/
 ├── existing/
 └── incoming/
@@ -307,29 +307,29 @@ root/
     └── other/
 ```
 
-WatchService ở `root` có thể phát `ENTRY_CREATE` cho entry `incoming`, nhưng **không hứa** nó sẽ phát lại `ENTRY_CREATE` cho `incoming/deep` hoặc `incoming/deep/existing.txt`.
+`WatchService` on `root` may emit `ENTRY_CREATE` for `incoming`, yet **does not promise** to emit `ENTRY_CREATE` for `incoming/deep` or `incoming/deep/existing.txt`.
 
-Nếu handler chỉ gọi `incoming.register(watcher,...)`, các thư mục `deep` và `other` vẫn **chưa được đăng ký**. File mới trong `deep` sau đó có thể bị bỏ qua.
+If the handler only calls `incoming.register(watcher,...)`, `deep` and `other` remain **unregistered**. New files inside `deep` afterward can be missed.
 
-Vì vậy, khi nhận một `ENTRY_CREATE` và entry hiện là directory:
+Therefore, upon receiving `ENTRY_CREATE` when the entry is currently a directory:
 
 ```java
 if (kind == StandardWatchEventKinds.ENTRY_CREATE
         && Files.isDirectory(
                 affected, LinkOption.NOFOLLOW_LINKS)) {
 
-    registerTree(affected); // Duyệt từ directory mới xuống toàn bộ subtree.
+    registerTree(affected); // Walk from new directory down through entire subtree.
     needsReconciliation = true;
 }
 ```
 
-Đây là minh họa; `registerTree` và `needsReconciliation` là các thành phần do ứng dụng xây dựng.
+This is illustrative; `registerTree` and `needsReconciliation` are application-defined components.
 
-### 5.2. Vì sao phải đối soát trạng thái sau khi đăng ký?
+### 5.2. Why Reconcile State After Registering?
 
-Ngay cả với việc đăng ký toàn bộ subtree, các file đã tồn tại trước lúc register **không phát lại sự kiện tạo file từ quá khứ**. Ví dụ `incoming/deep/existing.txt` đã ở đó khi subtree được chuyển vào.
+Even when registering the entire subtree, files that existed prior to registration **do not replay past creation events**. For instance, `incoming/deep/existing.txt` was already there when the subtree moved in.
 
-Đăng ký để **theo dõi thay đổi từ bây giờ**, đồng thời scan subtree để **nhận biết trạng thái đã có**:
+Register to **watch changes from now on**, and simultaneously scan the subtree to **discover pre-existing state**:
 
 ```java
 registerTree(incoming);
@@ -343,31 +343,31 @@ try (var paths = Files.walk(incoming)) {
 }
 ```
 
-Đây là đoạn minh họa Java 17+ trong phương thức có xử lý `IOException`. `Files.walk` trả stream cần đóng; trong cây lớn không nhất thiết gom toàn bộ vào `List` mà có thể xử lý trực tiếp theo visitor.
+This is a Java 17+ illustrative snippet inside a method handling `IOException`. `Files.walk` returns a stream that must be closed; for huge trees, instead of collecting all paths into a `List`, process directly via a visitor.
 
-**Khác biệt giữa các kết quả:**
+**Difference between outcomes:**
 
-- Register thành công: thư mục có registration.
-- Scan thành công: có một danh sách những file tồn tại tại thời điểm quét.
-- Chưa phải bảo đảm snapshot toàn cây và chưa nói các event đến đồng thời đã được xử lý không trùng/không thiếu.
+- Registration succeeded: the directory has a registration.
+- Scan succeeded: you have a list of files present at scan time.
+- Neither guarantees a whole-tree atomic snapshot or that concurrent events were processed without duplicates/omissions.
 
-### 5.3. Race khi directory mới biến mất
+### 5.3. Race When the New Directory Disappears
 
-`ENTRY_CREATE` chỉ nói event đã xảy ra **trong quá khứ tương đối với lúc handler đọc**. Directory có thể bị xóa hoặc chuyển đi ngay trước khi `Files.isDirectory` hay `registerTree` chạy.
+`ENTRY_CREATE` only states that an event occurred **in the past relative to handler execution**. The directory may be deleted or moved away right before `Files.isDirectory` or `registerTree` executes.
 
-Các tình huống:
+Scenarios:
 
-- `Files.isDirectory(..., NOFOLLOW_LINKS)` trả false vì entry đã biến mất.
-- `walkFileTree` ném `NoSuchFileException`/`IOException` do subtree thay đổi giữa chừng.
-- `register` thất bại vì quyền hoặc provider.
-- Thư mục là symbolic link thay vì directory thật.
-- Filesystem bị unmount/remount và key không còn hợp lệ.
+- `Files.isDirectory(..., NOFOLLOW_LINKS)` returns false because the entry disappeared.
+- `walkFileTree` throws `NoSuchFileException`/`IOException` because the subtree changed mid-walk.
+- `register` fails due to permissions or provider limits.
+- The directory is actually a symbolic link rather than a real directory.
+- The filesystem was unmounted/remounted and keys became invalid.
 
-Không được nuốt lỗi rồi báo “theo dõi đầy đủ”. Ứng dụng nên đánh dấu state **cần reconciliation**, retry có giới hạn hoặc báo trạng thái partial/failed theo contract.
+Do not swallow the error and claim "watching is complete." The application should flag state as **needing reconciliation**, retry with limits, or report partial/failed status per contract.
 
-## 6. Bước thứ tư: nhận event bằng vòng lặp và reset đúng lúc
+## 6. Step Four: Event Loop and Timely Reset
 
-### 6.1. Vòng nhận chuẩn
+### 6.1. Standard Loop
 
 ```java
 for (;;) {
@@ -377,7 +377,7 @@ for (;;) {
     try {
         for (WatchEvent<?> event : key.pollEvents()) {
             if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
-                // Cần quét lại trạng thái.
+                // State rescan needed.
                 continue;
             }
 
@@ -398,41 +398,41 @@ for (;;) {
 }
 ```
 
-Đây là **mã minh họa**, chưa phải một vòng dịch vụ production hoàn chỉnh. Nó giả định biến `dirsByKey`, `watcher`, `registerTree` tồn tại; cần xử lý `watchedDirectory == null`, shutdown, overflow, transient I/O, stopped flag và các loại event khác.
+This is **illustrative code**, not a complete production service loop. It assumes `dirsByKey`, `watcher`, and `registerTree` exist; code must handle `watchedDirectory == null`, shutdown, overflow, transient I/O, stop flags, and other event kinds.
 
-`WatchService.take()` **chờ khi hàng đợi rỗng**. `poll()` trả `null` ngay nếu rỗng; `poll(timeout, TimeUnit)` chờ tối đa một khoảng. Cả ba trả **WatchKey**, không trả từng `WatchEvent`. Chọn theo mô hình worker của ứng dụng, không quay vòng `poll()` không ngủ dẫn tới busy-wait.
+`WatchService.take()` **waits when the queue is empty**. `poll()` returns `null` immediately if empty; `poll(timeout, TimeUnit)` waits up to a duration. All three return a **WatchKey**, not individual `WatchEvent`s. Choose according to the application's worker model; avoid tight un-slept `poll()` loops that cause busy-waiting.
 
-### 6.2. Một key có thể có nhiều event
+### 6.2. One Key Can Hold Multiple Events
 
-`key.pollEvents()` lấy **danh sách các event đang tích lũy**, không bảo đảm đúng một event cho mỗi lần `take()`. Nếu file liên tục bị sửa, `ENTRY_MODIFY` có thể được gộp. Thứ tự và độ trễ event phụ thuộc provider.
+`key.pollEvents()` retrieves **the list of accumulated events**, without guaranteeing exactly one event per `take()`. If a file is modified repeatedly, `ENTRY_MODIFY` may be coalesced. Event order and latency depend on the provider.
 
-Do đó, vòng lặp cần duyệt hết `pollEvents()`, xử lý `OVERFLOW` rồi gọi `key.reset()` **sau khi xử lý**. Nếu có nhiều consumer threads, `reset` phải được phối hợp để tránh hai thread xử lý cùng một registration tại cùng thời điểm.
+Therefore, the loop must iterate through all of `pollEvents()`, handle `OVERFLOW`, and call `key.reset()` **after processing**. If multiple consumer threads exist, `reset` must be coordinated so two threads do not process the same registration concurrently.
 
-### 6.3. `reset()` trả false: loại registration invalid
+### 6.3. `reset()` Returns False: Remove Invalid Registrations
 
-`WatchKey` có thể trở nên invalid vì:
+A `WatchKey` can become invalid because:
 
-- Ứng dụng gọi `key.cancel()`.
-- Directory được watch không còn truy cập được.
-- `WatchService` bị đóng.
+- The application called `key.cancel()`.
+- The watched directory is no longer accessible.
+- `WatchService` was closed.
 
-`key.reset()` trả `false` khi registration không còn hợp lệ. Khi đó loại mapping khỏi `dirsByKey` và `keysByDir`.
+`key.reset()` returns `false` when the registration is no longer valid. In that case, remove the mapping from `dirsByKey` and `keysByDir`.
 
-**Nếu một key invalid, không nhất thiết phải đóng toàn bộ watcher:** các thư mục khác có thể vẫn đang được theo dõi. Nhưng nếu root không còn truy cập được, sản phẩm có thể phải dừng toàn bộ watch tree theo policy.
+**If one key becomes invalid, you do not necessarily close the entire watcher:** other directories may still be watched. However, if the root itself becomes inaccessible, the product may need to stop the whole watch tree per policy.
 
-### 6.4. Watch key bị cancel có thể vẫn ở queue
+### 6.4. Cancelled Watch Keys May Still Be in the Queue
 
-Theo `WatchService` API, một key đã được queue trước khi `cancel()` **có thể vẫn nằm trong queue** cho tới khi consumer lấy nó. Do vậy không suy rằng cancel làm queue trống ngay hoặc map không bao giờ nhận key invalid.
+Per the `WatchService` API, a key queued before `cancel()` **may remain in the queue** until the consumer retrieves it. Thus do not assume cancel instantly empties the queue or that the map will never encounter an invalid key.
 
-Kiểm tra `key.isValid()` và kết quả `reset()`; không dùng một key invalid như registration đang hoạt động.
+Check `key.isValid()` and the result of `reset()`; do not use an invalid key as an active registration.
 
-## 7. Sự kiện `OVERFLOW` không được bỏ qua
+## 7. `OVERFLOW` Must Not Be Ignored
 
-`OVERFLOW` xảy ra khi provider biết đã mất hoặc phải bỏ một số event do giới hạn hàng đợi/khả năng tiêu thụ. Khi đó, bộ lập chỉ mục có thể không còn đồng bộ với trạng thái thật của cây.
+`OVERFLOW` occurs when the provider knows events were lost or discarded due to queue/consumption limits. At that point, the indexer can no longer be in sync with the tree's true state.
 
-Với watcher theo dõi hàng ngàn thư mục, việc xử lý nghiệp vụ rất lâu trong event thread làm rủi ro mất event tăng lên.
+With a watcher monitoring thousands of directories, doing slow business work on the event thread increases the risk of event loss.
 
-### 7.1. Đánh dấu cần đối soát, không chỉ tiếp tục im lặng
+### 7.1. Flag Reconciliation Needed, Do Not Silently Continue
 
 ```java
 if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
@@ -442,39 +442,39 @@ if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
 }
 ```
 
-Đây là **pseudocode Java minh họa**; `dirty` và `scheduleFullReconciliation()` không thuộc JDK, cần được triển khai theo kiến trúc ứng dụng.
+This is **illustrative Java pseudocode**; `dirty` and `scheduleFullReconciliation()` are not JDK methods and must be implemented per application architecture.
 
-Một quy trình recovery đầy đủ có thể:
+A complete recovery workflow can:
 
-1. Đánh dấu toàn bộ phạm vi liên quan **có thể thiếu event**.
-2. Tạo lịch scan hiện trạng directory tree từ root được phép.
-3. Đăng ký lại những thư mục mới chưa có registration, đồng thời loại mappings không còn hợp lệ.
-4. Xây lại hoặc đối chiếu index các file hiện tại với dữ liệu cũ.
-5. Trong lúc scan, tiếp tục lưu/tiêu thụ events mới để giảm rủi ro chồng lấn.
-6. Chỉ đánh dấu index “đã đồng bộ” khi quy trình reconciliation thành công theo contract.
+1. Mark the affected scope as **potentially missing events**.
+2. Schedule a scan of current directory-tree state from the permitted root.
+3. Re-register newly discovered directories lacking registrations, while removing invalid mappings.
+4. Rebuild or reconcile the index of current files against stored data.
+5. During the scan, continue buffering/consuming new events to reduce overlap risks.
+6. Only mark the index "in sync" once reconciliation succeeds per contract.
 
-**Chỉ gọi `registerTree(root)` khi OVERFLOW là chưa đủ để khôi phục các event tạo/xóa/sửa file đã bị mất.** Phải có bước quét trạng thái file thực tế.
+**Merely calling `registerTree(root)` on OVERFLOW is not enough to recover lost file create/delete/modify events.** You must scan actual file state.
 
-### 7.2. Event ENTRY_DELETE không đủ để biết cả subtree đã biến mất
+### 7.2. `ENTRY_DELETE` Alone Is Insufficient to Know an Entire Subtree Disappeared
 
-Nếu xóa hoặc move cả một directory được watch, có thể phát event delete ở cha, các keys con lần lượt invalid, hoặc một số event không tới như mong đợi tùy provider.
+If an entire watched directory is deleted or moved, a delete event may fire on the parent, child keys may invalidate in turn, or some events may not arrive as expected depending on the provider.
 
-Với index cây, không chỉ loại entry cha khỏi map; cần:
+For a tree index, do not only remove the parent entry from the map; you must:
 
-- Xác định đường dẫn subtree trong index.
-- Dọn các registration liên quan theo thực trạng.
-- Đồng bộ lại các entries của subtree.
-- Xử lý trường hợp directory đã bị tạo lại với cùng tên.
+- Identify subtree paths in the index.
+- Clean up related registrations against actual state.
+- Resynchronize subtree entries.
+- Handle cases where a directory was recreated under the same name.
 
-Đặc biệt trong hệ thống có symlink/rename, path theo từ vựng có thể không đại diện cho object filesystem trước đó.
+Especially in systems with symlinks/renames, a lexical path may no longer represent the previous filesystem object.
 
-## 8. Bảo mật: không tự follow symlink khi duyệt cây được watch
+## 8. Security: Do Not Automatically Follow Symlinks When Walking a Watched Tree
 
-### 8.1. Mặc định `walkFileTree` không theo symlink
+### 8.1. `walkFileTree` Does Not Follow Symlinks by Default
 
-`Files.walkFileTree(start, visitor)` mặc định **không dùng `FileVisitOption.FOLLOW_LINKS`**, nên không tự đi theo symbolic links tới các thư mục bên ngoài.
+`Files.walkFileTree(start, visitor)` by default **does not use `FileVisitOption.FOLLOW_LINKS`**, so it does not automatically follow symbolic links to external directories.
 
-Ví dụ:
+Example:
 
 ```text
 root/
@@ -482,28 +482,28 @@ root/
 └── link-to-outside -> /private/other/
 ```
 
-Nếu code cho phép follow symlink một cách vô điều kiện, ứng dụng có thể bắt đầu watch hoặc đọc dữ liệu **ngoài root đã được cấp quyền**, hoặc gặp vòng lặp symlink.
+If code unconditionally follows symlinks, the application could start watching or reading data **outside the authorized root**, or hit symlink cycles.
 
-Với môi trường không tin cậy, nên định nghĩa rõ:
+In untrusted environments, clearly define:
 
-- Root đã được ứng dụng xác minh và cấp quyền.
-- Có theo symbolic link hay không.
-- Có cho phép mount points bên trong root không.
-- Có giới hạn độ sâu/số directory không.
-- Có kiểm tra race giữa lúc `isDirectory` và `register` không.
-- Có cần cơ chế chống path traversal hoặc thay đổi component của path không.
+- That `root` has been verified and authorized by the application.
+- Whether symbolic links are followed.
+- Whether mount points inside `root` are allowed.
+- Depth and directory-count limits.
+- Race checks between `isDirectory` and `register`.
+- Protections against path traversal or swapped path components.
 
-### 8.2. `NOFOLLOW_LINKS` và lexical checks không phải sandbox tuyệt đối
+### 8.2. `NOFOLLOW_LINKS` and Lexical Checks Are Not an Absolute Sandbox
 
-`Files.isDirectory(path, NOFOLLOW_LINKS)` là cách tránh tự follow **entry cuối** nếu nó là link. `Path.normalize()` và `startsWith(root)` kiểm tra quan hệ **lexical** của path.
+`Files.isDirectory(path, NOFOLLOW_LINKS)` avoids following **the final entry** if it is a link. `Path.normalize()` and `startsWith(root)` check **lexical** path containment.
 
-Nhưng các component trung gian có thể là symlink hoặc bị thay đổi đồng thời, mount alias có thể làm path logic khác path vật lý. Với security boundary thật, cần quyền OS, trusted root, kiểm soát quyền người tạo file và cơ chế chống race theo provider nếu có.
+However, intermediate components can still be symlinks or be swapped concurrently, and mount aliases can make logical paths diverge from physical paths. For a real security boundary, rely on OS permissions, trusted roots, creator permissions, and provider-supported race-resistant APIs.
 
-**Không tự xem một `ENTRY_CREATE` là quyền hợp lệ để mở bất cứ file nào được báo.** Kiểm tra authorization và trạng thái filesystem ở thời điểm sử dụng.
+**Never treat an `ENTRY_CREATE` as valid authorization to open any reported file.** Check authorization and filesystem state at the time of use.
 
-### 8.3. Root là symbolic link
+### 8.3. Root as a Symbolic Link
 
-Nếu chương trình muốn bảo đảm chỉ watch cây thư mục mà ứng dụng sở hữu, có thể yêu cầu root là directory **thật**, dùng:
+If a program wants to guarantee watching only a real directory tree it owns, it can require `root` to be a **real** directory using:
 
 ```java
 if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
@@ -511,69 +511,69 @@ if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
 }
 ```
 
-Đây là chính sách lựa chọn, không phải quy tắc bắt buộc của mọi watcher. Một số ứng dụng cho phép root là symlink có chủ đích, nhưng phải giải quyết đường vật lý, ownership, rename/race rõ ràng.
+This is an optional policy, not a mandatory rule for all watchers. Some applications intentionally allow `root` to be a symlink, provided physical paths, ownership, and rename/race handling are explicitly addressed.
 
-## 9. Kiểm soát tài nguyên: số directory có thể rất lớn
+## 9. Resource Control: Directory Counts Can Be Huge
 
-Mỗi registration có thể tiêu tốn tài nguyên OS hoặc provider. Một cây chứa 500.000 thư mục không nhất thiết phù hợp để đăng ký từng entry mà không có giới hạn.
+Each registration can consume OS or provider resources. A tree with 500,000 directories is not necessarily suited for registering every entry without bounds.
 
-### 9.1. Đặt giới hạn và quan sát
+### 9.1. Set Limits and Observe
 
-Một dịch vụ có thể theo dõi:
+A service can track:
 
-- Số `WatchKey` còn hiệu lực.
-- Số directories đã đăng ký.
-- Tốc độ event/giây và hàng đợi công việc.
-- Số lần `OVERFLOW`.
-- Số lần registration thất bại.
-- Độ trễ xử lý event.
-- Số lần scan/reconcile đang chạy.
-- Số paths bị bỏ qua vì quyền/symlink/quota.
+- Count of valid `WatchKey`s.
+- Count of registered directories.
+- Events/second rate and job queue depth.
+- `OVERFLOW` count.
+- Registration failure count.
+- Event processing latency.
+- Active scan/reconciliation count.
+- Paths skipped due to permissions/symlinks/quotas.
 
-Đây là các metric **do ứng dụng xây dựng**, không phải metric `WatchService` tự cung cấp dưới đúng tên đó.
+These are **application-built metrics**, not metrics automatically exposed by `WatchService` under those exact names.
 
-### 9.2. Không chạy xử lý file lớn trong event thread
+### 9.2. Do Not Run Heavy File Processing on the Event Thread
 
-Khi watcher nhận event `ENTRY_CREATE` cho file dung lượng GB, không nên mở/parse toàn bộ file ngay trong vòng nhận key nếu điều đó khiến consumer bị chặn lâu.
+When the watcher receives `ENTRY_CREATE` for a multi-GB file, do not open/parse the whole file directly inside the key-receiving loop if doing so stalls the consumer.
 
-Tách:
+Separate:
 
 ```text
-WatchService receiver (nhanh)
+WatchService receiver (fast)
        |
-Phân loại event, xác định Path, đánh dấu dirty khi cần
+Classify event, resolve Path, mark dirty if needed
        |
-Hàng đợi có giới hạn / executor
+Bounded queue / executor
        |
-File processing workers (có quota, retry, file-ready protocol)
+File processing workers (with quotas, retries, file-ready protocol)
        |
 Index/storage update
 ```
 
-Nếu queue công việc đầy, phải có chính sách backpressure hoặc đánh dấu cần reconciliation; không được bỏ âm thầm sự kiện quan trọng.
+If the job queue fills up, apply a backpressure policy or mark reconciliation needed; never silently drop critical events.
 
-### 9.3. Đăng ký lặp và memory leak
+### 9.3. Duplicate Registrations and Memory Leaks
 
-Nếu mỗi event MODIFY đều gọi `directory.register` mà không kiểm tra map, ứng dụng có thể làm map nội bộ phình không cần thiết, hoặc thay đổi event set ngoài ý muốn. Dùng `keysByDir`, kiểm tra `isValid`, và loại các mappings invalid khi `reset()` trả false hoặc sau scan.
+If every MODIFY event calls `directory.register` without checking a map, the application can bloat internal maps unnecessarily or unintentionally alter event sets. Use `keysByDir`, check `isValid`, and remove invalid mappings when `reset()` returns false or after scans.
 
-Cũng cần dọn state khi thư mục không còn tồn tại. Việc Java tự invalidate một số keys không đồng nghĩa ứng dụng tự xóa mọi entry khỏi `HashMap`.
+Also clean up state when directories cease to exist. Java invalidating some keys does not automatically remove entries from your `HashMap`.
 
-## 10. Chương trình Java 17+ đầy đủ: đăng ký cây hiện có và subtree mới
+## 10. Complete Java 17+ Program: Registering Existing Trees and New Subtrees
 
-Ví dụ này tạo toàn bộ dữ liệu trong **thư mục tạm riêng do chương trình sở hữu**, không chỉnh sửa dự án hiện có. Chương trình chứng minh các tình huống:
+This example creates all data inside **an isolated temporary directory owned by the program**, without modifying existing project files. It demonstrates:
 
-1. Ban đầu có ba directories: `root`, `existing`, `existing/inner`. Việc register bằng `walkFileTree` tạo **3 registrations**.
-2. Một file mới được tạo trong thư mục **`existing/inner`** sau registration; watcher nhận được `ENTRY_CREATE` đúng ở thư mục sâu.
-3. Một cây mới `incoming/deep` với file `already.txt` được tạo **trước khi consumer xử lý event của root**. Chỉ cần thấy `ENTRY_CREATE` cho `incoming`, code đăng ký **toàn bộ subtree**, nên có tổng cộng **5 directories**.
-4. `already.txt` không được giả định sẽ có event tạo file sau khi đăng ký. Chương trình **scan trạng thái hiện tại** của subtree, xác nhận file đã có.
-5. Sau khi đăng ký subtree, một file `incoming/deep/next.txt` được tạo; watcher nhận được event ở thư mục mới đăng ký.
-6. Cờ `needsReconciliation` bật khi subtree mới xuất hiện, nhấn mạnh registration chưa phải đồng bộ index đầy đủ.
-7. Sau khi watcher đóng, các keys đã đăng ký đều invalid.
-8. Workspace riêng được dọn trong `finally`.
+1. Initially three directories exist: `root`, `existing`, `existing/inner`. Registering via `walkFileTree` creates **3 registrations**.
+2. A new file is created inside **`existing/inner`** after registration; the watcher receives `ENTRY_CREATE` in that deep directory.
+3. A new tree `incoming/deep` with file `already.txt` is created **before the consumer processes root's event**. Seeing `ENTRY_CREATE` for `incoming`, the code registers the **entire subtree**, totaling **5 directories**.
+4. `already.txt` is not assumed to emit a creation event after registration. The program **scans the subtree's current state**, confirming the file is present.
+5. After subtree registration, `incoming/deep/next.txt` is created; the watcher receives the event on the newly registered directory.
+6. The `needsReconciliation` flag turns true when the new subtree appears, emphasizing that registration alone is not full index sync.
+7. After the watcher closes, all registered keys are invalid.
+8. The isolated workspace is cleaned up in `finally`.
 
-**Giới hạn kiểm thử:** Sự kiện WatchService phụ thuộc filesystem provider. Ví dụ được biên dịch và chạy trên một filesystem thử nghiệm thực hỗ trợ thông báo sự kiện; với provider không hỗ trợ hoặc phát hiện chậm, `poll(timeout)` có thể hết hạn và test báo lỗi thay vì khẳng định thành công giả. Đây là **integration demo**, không phải bảo đảm mọi OS/network share phát event theo cùng độ trễ.
+**Test limitation:** `WatchService` events depend on the filesystem provider. The example was compiled and run on a real test filesystem supporting event notifications; on unsupported or slow-detecting providers, `poll(timeout)` may expire and fail the test rather than claiming a false pass. This is an **integration demo**, not a guarantee that every OS/network share delivers events with the same latency.
 
-Tạo tệp **`RecursiveWatchRegistrationDemo.java`**:
+Create file **`RecursiveWatchRegistrationDemo.java`**:
 
 ```java
 import java.io.IOException;
@@ -873,14 +873,14 @@ public final class RecursiveWatchRegistrationDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17+:
+Compile and run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 RecursiveWatchRegistrationDemo.java
 java RecursiveWatchRegistrationDemo
 ```
 
-**Stdout chính xác đã kiểm chứng trên filesystem thử nghiệm:**
+**Exact stdout verified on the test filesystem:**
 
 ```text
 initial.directories=3
@@ -895,56 +895,56 @@ checks=PASS
 workspace.cleaned=true
 ```
 
-### 10.1. Giải thích từng dòng
+### 10.1. Line-by-Line Explanation
 
-- `initial.directories=3`: đăng ký `root`, `existing` và `existing/inner` qua `walkFileTree`.
-- `existing.createSeen=true`: file được tạo trong `existing/inner` đã được watch, dù root trực tiếp không theo dõi entry sâu đó.
-- `subtree.createSeen=true`: nhận event `ENTRY_CREATE` cho directory `incoming` trong root.
-- `subtree.directories=5`: handler đã duyệt và đăng ký cả `incoming` và `incoming/deep`.
-- `subtree.preexistingFiles=1`: file `already.txt` có mặt trong subtree khi quét, không được giả định là có event tạo file sau registration.
-- `nested.createSeen=true`: file `incoming/deep/next.txt` được tạo **sau khi** thư mục sâu đã đăng ký và event được quan sát.
-- `reconcile.flag=true`: cần đối soát nghiệp vụ vì tree mới có thể chứa những nội dung đã tồn tại trước event processing.
-- `close.keysInvalid=true`: watcher đóng làm các keys không còn valid.
-- `checks=PASS` và `workspace.cleaned=true`: điều kiện kiểm tra và việc dọn workspace trong test thành công.
+- `initial.directories=3`: registered `root`, `existing`, and `existing/inner` via `walkFileTree`.
+- `existing.createSeen=true`: the file created in `existing/inner` was watched, even though `root` does not directly monitor deep entries.
+- `subtree.createSeen=true`: received `ENTRY_CREATE` for directory `incoming` under `root`.
+- `subtree.directories=5`: the handler walked and registered both `incoming` and `incoming/deep`.
+- `subtree.preexistingFiles=1`: `already.txt` was present in the subtree during scan, without assuming a file creation event after registration.
+- `nested.createSeen=true`: `incoming/deep/next.txt` was created **after** the deep directory was registered, and its event was observed.
+- `reconcile.flag=true`: business reconciliation is needed because the new tree may contain contents created prior to event processing.
+- `close.keysInvalid=true`: closing the watcher rendered keys invalid.
+- `checks=PASS` and `workspace.cleaned=true`: test assertions and workspace cleanup succeeded.
 
-### 10.2. Giới hạn cố ý của mã demo
+### 10.2. Intentional Limitations of the Demo Code
 
-`TreeWatcher` trong bài chỉ quản lý registrations và **đánh dấu** cần reconciliation. Nó **chưa phải bộ đồng bộ index production**: không chứa database index, không có queue/background reconciler, không tự bảo đảm mọi event trong lúc rescan được hợp nhất, và không chống mọi race từ path không tin cậy.
+`TreeWatcher` here only manages registrations and **flags** reconciliation needed. It is **not yet a production index synchronizer**: it has no database index, no queue/background reconciler, does not merge events occurring during rescan, and does not defend against all untrusted-path races.
 
-`countRegularFiles(...)` là một thao tác **quét hiện trạng**, không phải khôi phục lịch sử event. Khi `OVERFLOW`, chương trình đánh dấu `needsReconciliation` và gọi `registerTree(root)` để tìm registration thiếu; để đồng bộ index thật, ứng dụng phải thực hiện **full rescan/compare** ở tầng cao hơn. Việc không xóa cờ trong demo là có chủ đích: cờ vẫn còn cho tới khi một quy trình reconciliation hoàn chỉnh được triển khai và xác nhận.
+`countRegularFiles(...)` is a **current-state scan**, not event-history recovery. On `OVERFLOW`, the program sets `needsReconciliation` and calls `registerTree(root)` to find missing registrations; to sync a real index, the application must perform a **full rescan/compare** at a higher layer. Leaving the flag set in the demo is intentional: the flag remains until a full reconciliation process runs and confirms completion.
 
-`Files.createTempDirectory` chỉ tạo workspace tạm mới. Hàm `deleteTree` **xóa đệ quy**, chỉ được gọi trên chính workspace do chương trình sở hữu; không áp dụng trực tiếp lên thư mục người dùng hoặc dự án thật.
+`Files.createTempDirectory` creates only a fresh temporary workspace. `deleteTree` **deletes recursively** and is called solely on the workspace owned by the program; never apply it directly to user directories or real projects.
 
-### 10.3. Vì sao không kiểm tra số event chính xác?
+### 10.3. Why Not Assert Exact Event Counts?
 
-WatchService phụ thuộc OS/provider. Một hành động ghi có thể sinh thêm `ENTRY_MODIFY`, event có thể được gộp, thứ tự không hứa giống nhau mọi môi trường. Bài kiểm tra **đúng loại + đúng relative Path cần thiết**, không so `pollEvents().size()==1`. Điều đó tránh biến hành vi ngẫu nhiên của một máy thành yêu cầu API chung.
+`WatchService` is OS/provider-dependent. One write can produce extra `ENTRY_MODIFY` events, events can be coalesced, and ordering is not promised identical across environments. The test checks **expected kind + relative Path**, not `pollEvents().size()==1`. That avoids turning one machine's incidental behavior into a general API requirement.
 
-## 11. Vòng đời watcher và shutdown
+## 11. Watcher Lifecycle and Shutdown
 
-### 11.1. `try-with-resources` đóng `WatchService`
+### 11.1. `try-with-resources` Closes `WatchService`
 
-`WatchService` là `Closeable`. Ví dụ:
+`WatchService` is `Closeable`. Example:
 
 ```java
 try (WatchService watcher =
         root.getFileSystem().newWatchService()) {
     registerTree(root, watcher, directories);
-    // Nhận và xử lý events...
+    // Receive and process events...
 }
 ```
 
-Đây là mã minh họa, các biến và method cần được khai báo.
+This is illustrative code; variables and methods must be declared.
 
-Khi gọi `close()`:
+Calling `close()`:
 
-- WatchService được đóng.
-- Những keys liên quan bị invalid.
-- Các thread đang `take()`/`poll(timeout)` có thể nhận `ClosedWatchServiceException`.
-- Mọi thao tác trên watcher đã đóng không nên retry vô hạn.
+- Closes the `WatchService`.
+- Invalidates associated keys.
+- Threads waiting in `take()`/`poll(timeout)` may receive `ClosedWatchServiceException`.
+- Any operations on a closed watcher should not retry indefinitely.
 
-### 11.2. Interrupt và hủy công việc
+### 11.2. Interrupts and Task Cancellation
 
-`take()` và timed `poll(...)` có thể ném `InterruptedException`. Khi worker bị yêu cầu dừng, bắt lỗi ở tầng phù hợp, khôi phục interrupt flag nếu dừng và đóng watcher.
+`take()` and timed `poll(...)` can throw `InterruptedException`. When a worker is asked to stop, catch at the proper layer, restore the interrupt flag if stopping, and close the watcher.
 
 ```java
 try {
@@ -952,234 +952,234 @@ try {
 } catch (InterruptedException interrupted) {
     Thread.currentThread().interrupt();
 } finally {
-    // Đóng watcher và tài nguyên có ownership thích hợp.
+    // Close watcher and resources with appropriate ownership.
 }
 ```
 
-Đoạn này là **phác thảo**; `watchLoop()` thuộc ứng dụng. Không `catch(InterruptedException ignored)` rồi tiếp tục chờ vô hạn nếu cancellation cần được tôn trọng.
+This is a **sketch**; `watchLoop()` belongs to the application. Do not `catch(InterruptedException ignored)` and keep waiting forever if cancellation must be respected.
 
-### 11.3. Thư mục bị xóa/rename
+### 11.3. Deleted/Renamed Directories
 
-Nếu watched directory bị xóa, một key có thể tự invalid. Nếu directory bị move/rename, hành vi và path từ `watchable()` là **implementation-specific**; không có bảo đảm key luôn tự invalidate đúng lúc.
+If a watched directory is deleted, a key may invalidate automatically. If a directory is moved/renamed, behavior and the path from `watchable()` are **implementation-specific**; there is no guarantee the key always invalidates promptly.
 
-Ứng dụng nên định kỳ kiểm tra/đối soát các registered directories, loại mappings obsolete và xử lý cây được di chuyển vào/ra root.
+Applications should periodically verify/reconcile registered directories, prune obsolete mappings, and handle trees moved into/out of root.
 
-## 12. Tại sao `ENTRY_MODIFY` không đồng nghĩa “tệp đã sẵn sàng”?
+## 12. Why Doesn't `ENTRY_MODIFY` Mean "File Is Ready"?
 
-File có thể đang được ghi, tệp đích có thể nhận thêm nội dung sau event đầu tiên. Không bắt event MODIFY rồi xử lý file như bản hoàn chỉnh nếu producer chưa đóng stream.
+A file may still be being written, and the target file may receive additional content after the first event. Do not catch a MODIFY event and treat the file as complete before the producer closes its stream.
 
-Một giao thức ổn định hơn:
+A more stable protocol:
 
 ```text
 Producer:
-    ghi output.partial
-    flush/close thành công
-    rename/publish thành output.ready
+    write output.partial
+    flush/close cleanly
+    rename/publish to output.ready
 
 Consumer:
     watch directory
-    thấy output.ready
-    xác minh quyền, file hiện tại và nội dung
-    đưa vào hàng đợi xử lý
+    see output.ready
+    verify permissions, current file, and content
+    enqueue for processing
 ```
 
-Ngay cả rename/publish cũng cần kiểm tra provider và contract lưu trữ; WatchService vẫn chỉ là cơ chế thông báo thay đổi chứ không xác thực toàn vẹn của file.
+Even with rename/publish, verify provider behavior and storage contracts; `WatchService` remains only a change notification mechanism, not file integrity validation.
 
-Khi nhận event từ thư mục sâu, đừng suy rằng `affected` còn tồn tại. Tên entry có thể đã bị xóa, ghi lại hoặc chuyển thành symbolic link trước lúc handler mở file.
+When receiving events from deep directories, do not assume `affected` still exists. The entry name may have been deleted, overwritten, or replaced with a symbolic link before the handler opens the file.
 
-## 13. Kiểm thử: cần kiểm tra cả cây ban đầu, cây mới và lỗi
+## 13. Testing: Must Test Initial Trees, New Trees, and Errors
 
-### 13.1. Ma trận kiểm thử hành vi
+### 13.1. Behavioral Testing Matrix
 
-| Ca kiểm thử | Điều cần chứng minh |
+| Test Case | What to Prove |
 | --- | --- |
-| Root trống | Một registration cho root, không có giả định về event cũ |
-| Root có nhiều thư mục lồng | `walkFileTree` đăng ký mọi directory hiện hữu |
-| Tạo file tại root | Key của root được báo với context tương đối |
-| Tạo file sâu trong cây cũ | Key của directory cha trực tiếp được báo |
-| Tạo directory mới một cấp | Handler đăng ký directory đó |
-| Di chuyển vào subtree có nhiều directory | Handler đăng ký **toàn bộ** directories trong subtree |
-| File đã nằm trong subtree mới | Scan nhận biết hiện trạng dù không có event replay |
-| Tạo file trong subtree sau registration | Nhận event từ key của thư mục mới |
-| Xóa directory đang được watch | Key invalid được dọn mapping |
-| Key bị `cancel()` | Không tiếp tục coi key là registration hoạt động |
-| `OVERFLOW` | Đánh dấu dirty và chạy reconciliation thật |
-| Source tree có symlink | Policy không tự follow ra ngoài root |
-| Không có quyền đăng ký | Báo lỗi/partial, không báo đầy đủ |
-| Watcher bị close | Consumer dừng, các key invalid |
-| Interrupt khi chờ | Worker thoát theo policy |
-| Provider phát event chậm | Timed poll không treo vô hạn trong test |
-| Multi-consumer | Không reset key trước khi hoàn thành xử lý |
+| Empty root | One registration for root, no assumptions about past events |
+| Root with nested directories | `walkFileTree` registers every existing directory |
+| File created in root | Root's key reports relative context |
+| File created deep in old tree | Direct parent directory's key reports event |
+| Single-level new directory created | Handler registers that directory |
+| Subtree with multiple directories moved in | Handler registers **all** directories in subtree |
+| Pre-existing file inside new subtree | Scan recognizes current state despite no event replay |
+| File created in subtree after registration | Receives event from new directory's key |
+| Watched directory deleted | Invalid key removed from mapping |
+| Key `cancel()`led | No longer treated as an active registration |
+| `OVERFLOW` | Marks dirty and runs actual reconciliation |
+| Source tree contains symlinks | Policy does not follow outside root |
+| Missing permission to register | Reports error/partial, does not claim completeness |
+| Watcher closed | Consumer stops, keys become invalid |
+| Interrupted while waiting | Worker exits per policy |
+| Slow-emitting provider | Timed poll does not hang forever in tests |
+| Multi-consumer | Does not reset key before finishing processing |
 
-### 13.2. Tránh test phụ thuộc lượng event cố định
+### 13.2. Avoid Tests Depending on Fixed Event Counts
 
-Không assert “tạo một file luôn sinh đúng một event” hoặc “sự kiện file luôn xuất hiện trong 10 ms”. Theo Java API, provider có thể dùng native facility hoặc polling bên trong; thứ tự/độ trễ/gộp event thay đổi.
+Do not assert "creating one file always generates one event" or "file events always arrive within 10 ms." Under the Java API, providers may use native facilities or internal polling; ordering, latency, and coalescing vary.
 
-Test tốt thường:
+Good tests usually:
 
-1. Đăng ký **trước** khi tạo file thử.
-2. Dùng worker/timeout rõ ràng.
-3. Tìm event `kind` mong muốn và `context` đúng.
-4. Bỏ qua event bổ sung không ảnh hưởng mục tiêu.
-5. Xử lý `OVERFLOW` như khả năng bỏ sót.
-6. Dọn đúng workspace test trong `finally`.
+1. Register **before** creating test files.
+2. Use explicit workers/timeouts.
+3. Look for the expected event `kind` and `context`.
+4. Ignore extra events irrelevant to the goal.
+5. Handle `OVERFLOW` as potential omissions.
+6. Clean up the test workspace properly in `finally`.
 
-Với integration test WatchService trên network shares hoặc provider ít được hỗ trợ, cần có điều kiện môi trường và chính sách timeout/failure rõ.
+For `WatchService` integration tests on network shares or lightly supported providers, set clear environment conditions and timeout/failure policies.
 
-## 14. Những sai lầm hay gặp
+## 14. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách đúng |
+| Mistake | Consequence | Correct Approach |
 | --- | --- | --- |
-| Đăng ký mỗi root rồi giả định watch đệ quy | Bỏ các event nằm trong thư mục con | Đăng ký từng directory |
-| Chỉ dùng `Files.walkFileTree` một lần | Không biết cây con mới thêm sau startup | Khi `ENTRY_CREATE` là dir, register subtree |
-| Chỉ `register` thư mục mới một cấp | Bỏ hậu duệ của subtree được move vào | `walkFileTree(newDir)` |
-| Chỉ register mà không scan trạng thái | Bỏ file có trước registration | Reconcile directory/files |
-| Thấy `ENTRY_CREATE` là file luôn | Có thể là directory, link hoặc entry đã biến mất | `Files.isDirectory(path, NOFOLLOW_LINKS)` và xử lý race |
-| Lấy `event.context()` làm absolute path | Ghép sai file khi nhiều directories | Map key→directory rồi resolve |
-| Không tách `OVERFLOW` trước cast `Path` | Context có thể `null` hoặc khác | Xử lý OVERFLOW trước |
-| Không gọi `key.reset()` | Key không tiếp tục được queue theo chu kỳ | Reset sau xử lý |
-| Bỏ qua `reset()==false` | Map chứa key không hợp lệ | Dọn cả map key/path |
-| Chỉ kiểm tra `key.isValid()` ở startup | Key có thể invalid sau đó | Theo dõi lifecycle/reconcile |
-| Bắt mọi `IOException` rồi tiếp tục | Index được báo đầy đủ dù thiếu registration | Báo partial và retry/rescan theo policy |
-| Dùng `poll()` trong vòng quay liên tục | Tốn CPU | `take()` hoặc `poll(timeout)` |
-| Bật FOLLOW_LINKS tùy ý | Nguy cơ đi ngoài root/vòng lặp | Định nghĩa symlink policy |
-| Xử lý file lớn trực tiếp trong event thread | Tồn đọng và `OVERFLOW` | Queue có giới hạn, workers |
-| Coi event là durable journal | Mất thay đổi khi offline/crash/overflow | Scan ban đầu và định kỳ |
-| Dựa vào lexical startsWith làm security boundary | Symlink/race có thể phá mô hình | Quyền OS và root trusted |
-| Quên close watcher | Rò resource | `try-with-resources` hoặc close |
-| Không dọn key của directory bị xóa | Map rò bộ nhớ và báo số đăng ký sai | Loại invalid, reconcile |
-| Giả định rename/move luôn phát cùng chuỗi event | Provider khác nhau | Dựa trên state reconciliation |
+| Registering only root assuming recursive watching | Misses events in subdirectories | Register each directory |
+| Using `Files.walkFileTree` once only | Unaware of subtrees added after startup | When `ENTRY_CREATE` is a dir, register subtree |
+| Registering new directory one level only | Misses descendants of moved-in subtrees | `walkFileTree(newDir)` |
+| Registering without scanning state | Misses files present before registration | Reconcile directory/files |
+| Assuming `ENTRY_CREATE` is always a file | Could be directory, link, or disappeared entry | `Files.isDirectory(path, NOFOLLOW_LINKS)` and handle races |
+| Treating `event.context()` as absolute path | Resolves wrong file across multiple directories | Map key→directory and resolve |
+| Not separating `OVERFLOW` before `Path` cast | Context may be `null` or other type | Handle OVERFLOW first |
+| Not calling `key.reset()` | Key stops being periodically re-queued | Reset after processing |
+| Ignoring `reset()==false` | Map retains invalid keys | Clean both key/path maps |
+| Checking `key.isValid()` at startup only | Key may invalidate later | Track lifecycle/reconcile |
+| Catching all `IOException` and continuing | Index claimed complete despite missing registrations | Report partial and retry/rescan per policy |
+| Calling `poll()` in tight loop | Burns CPU | `take()` or `poll(timeout)` |
+| Enabling `FOLLOW_LINKS` arbitrarily | Risk of escaping root / loops | Define symlink policy |
+| Processing large files directly on event thread | Backlog and `OVERFLOW` | Bounded queue, workers |
+| Treating events as a durable journal | Lost changes across offline/crash/overflow | Initial and periodic scans |
+| Relying on lexical `startsWith` as security boundary | Symlinks/races can bypass | OS permissions and trusted root |
+| Forgetting to close watcher | Leaks resources | `try-with-resources` or close |
+| Not pruning keys of deleted directories | Map leaks memory and misreports registration count | Remove invalid, reconcile |
+| Assuming rename/move always emits identical event sequence | Providers differ | Rely on state reconciliation |
 
-## 15. Thiết kế cho cây lớn và các provider khác nhau
+## 15. Designing for Large Trees and Varying Providers
 
-### 15.1. Số lượng thư mục và giới hạn OS
+### 15.1. Directory Counts and OS Limits
 
-Đăng ký từng directory có chi phí. Với cây rất lớn, có thể gặp giới hạn descriptors/handles, quota watcher của OS, phí I/O duyệt ban đầu hoặc lỗi provider.
+Per-directory registrations have a cost. On very large trees, you may hit descriptor/handle limits, OS watcher quotas, initial traversal I/O overhead, or provider errors.
 
-Một ứng dụng production nên:
+A production application should:
 
-- Giới hạn root và phạm vi theo quyền.
-- Giới hạn số directory registrations theo cấu hình.
-- Báo lỗi nếu không thể watch đầy đủ.
-- Theo dõi số keys valid và số lần OVERFLOW.
-- Có chiến lược fallback: quét định kỳ nếu không thể đặt watchers cho tất cả directories.
-- Dọn mappings và watcher khi job kết thúc.
+- Scope roots and boundaries by permissions.
+- Cap directory registration count via configuration.
+- Report an error if full watching is impossible.
+- Monitor valid key count and `OVERFLOW` count.
+- Have a fallback strategy: periodic scanning if watchers cannot be placed on all directories.
+- Clean up mappings and watcher when the job finishes.
 
-Không giả định `register` luôn thành công cho mọi provider hoặc mọi số lượng thư mục.
+Do not assume `register` always succeeds for every provider or every directory count.
 
-### 15.2. Nhiều thread và map
+### 15.2. Multiple Threads and Maps
 
-`WatchService` có thể an toàn khi được nhiều consumer dùng; **không có nghĩa `HashMap` trong ví dụ tự trở thành thread-safe**. Chương trình demo dùng **một consumer** để đơn giản hóa việc đăng ký, map và reset.
+`WatchService` can be used safely by multiple consumers; **that does not make the `HashMap` in the demo automatically thread-safe**. The demo program uses **one consumer** to keep registration, mapping, and resetting simple.
 
-Nếu cần nhiều consumers, dùng synchronization/concurrent collection thích hợp và bảo đảm **không reset một key trước khi tất cả event của registration đó đã xử lý**. Nếu không, các xử lý đồng thời có thể trùng hoặc thiếu logic nghiệp vụ.
+If multiple consumers are needed, use proper synchronization/concurrent collections and ensure **no key is reset before all events of that registration are processed**. Otherwise, concurrent processing can duplicate or drop business logic.
 
-### 15.3. Theo dõi nhiều root
+### 15.3. Watching Multiple Roots
 
-Một watcher có thể quản lý nhiều directories từ cùng provider, nhưng root nào cũng cần initial registration và state reconciliation riêng. Nên tách:
+One watcher can manage multiple directories from the same provider, yet each root requires its own initial registration and state reconciliation. Separate:
 
-- Registered roots và ownership.
+- Registered roots and ownership.
 - Key → directory.
 - Directory → key.
-- Dirty/overflow status theo root.
-- Các hàng đợi nghiệp vụ.
-- Lifecycle và shutdown.
+- Dirty/overflow status per root.
+- Business work queues.
+- Lifecycle and shutdown.
 
-Nếu hai roots chồng lấn nhau, có thể đăng ký trùng một directory; cần xác định policy để không nhân đôi xử lý.
+If two roots overlap, the same directory could be registered twice; define a policy so processing is not duplicated.
 
-### 15.4. Khi WatchService không phù hợp
+### 15.4. When WatchService Is Not Suitable
 
-Nếu yêu cầu là **giám sát sự thay đổi một cách chính xác tuyệt đối trên mọi loại filesystem, qua crash và network**, WatchService không đủ làm nguồn dữ liệu duy nhất.
+If the requirement is **100% exact change monitoring across all filesystem types, crashes, and networks**, `WatchService` alone is insufficient as the sole data source.
 
-Cân nhắc kết hợp:
+Consider combining:
 
-- Snapshot của storage khi cần tính nhất quán.
+- Storage snapshots when consistency is required.
 - Periodic inventory/rescan.
-- Durable message queue từ chính producer.
-- File-ready/publish protocol.
-- Metadata/versioning/checksum.
-- API/notification của storage provider được thiết kế cho môi trường đó.
+- Durable message queues from the producer itself.
+- File-ready/publish protocols.
+- Metadata/versioning/checksums.
+- Storage provider APIs/notifications designed for that environment.
 
-WatchService hữu ích để **giảm độ trễ phát hiện**, không thay cho hệ thống bảo đảm exactly-once hoặc transaction log.
+`WatchService` is useful for **reducing detection latency**, not replacing systems providing exactly-once guarantees or transaction logs.
 
-## 16. Checklist trước khi triển khai
+## 16. Pre-Deployment Checklist
 
-- [ ] Đã chọn đúng **root directory** và xác minh nó tồn tại.
-- [ ] Tạo `WatchService` từ filesystem của root.
-- [ ] Dùng `walkFileTree` để đăng ký **mọi thư mục hiện có**.
-- [ ] Không coi `root.register` là recursive watch.
-- [ ] Lưu map `WatchKey → Path`; có thể dùng map ngược để tránh trùng.
-- [ ] Đã xác định chính sách symlink và mount.
-- [ ] Khi `ENTRY_CREATE` cho directory, đăng ký **toàn bộ subtree mới**.
-- [ ] Scan/đối soát file đã xuất hiện trước khi directory mới được đăng ký.
-- [ ] Đã xử lý race khi directory bị xóa/thay đổi giữa event và register.
-- [ ] Phân biệt `OVERFLOW` với các event có Path context.
-- [ ] Không coi `registerTree` một lần là đã khôi phục các event bị mất.
-- [ ] Gọi `key.pollEvents()` và `key.reset()` đúng thứ tự.
-- [ ] Dọn mappings khi key invalid hoặc cancel.
-- [ ] Không dừng watcher toàn bộ chỉ vì một key con invalid nếu còn công việc.
-- [ ] Xử lý `take/poll/timeout`, `InterruptedException` và `ClosedWatchServiceException`.
-- [ ] Đóng watcher đúng vòng đời.
-- [ ] Giới hạn số registrations, độ sâu, queue và xử lý nặng.
-- [ ] Có scan ban đầu/định kỳ khi tính đầy đủ là bắt buộc.
-- [ ] Test cây hiện có, cây move vào, file sâu và cây con có file tồn tại sẵn.
-- [ ] Không dùng sự kiện làm bảo đảm authorization hoặc file-ready.
+- [ ] Chosen the right **root directory** and verified it exists.
+- [ ] Created `WatchService` from root's filesystem.
+- [ ] Used `walkFileTree` to register **all existing directories**.
+- [ ] Do not treat `root.register` as a recursive watch.
+- [ ] Maintained `WatchKey → Path` map; optionally inverse map to avoid duplicates.
+- [ ] Defined symlink and mount policies.
+- [ ] On `ENTRY_CREATE` for a directory, register **the entire new subtree**.
+- [ ] Scan/reconcile files that appeared before the new directory was registered.
+- [ ] Handled race where directory is deleted/changed between event and register.
+- [ ] Distinguished `OVERFLOW` from events with `Path` context.
+- [ ] Do not treat one `registerTree` call as recovering lost events.
+- [ ] Called `key.pollEvents()` and `key.reset()` in proper order.
+- [ ] Cleaned up mappings when keys invalidate or cancel.
+- [ ] Do not shut down the entire watcher just because one child key became invalid while work remains.
+- [ ] Handled `take/poll/timeout`, `InterruptedException`, and `ClosedWatchServiceException`.
+- [ ] Closed watcher properly per lifecycle.
+- [ ] Bounded registration count, depth, queues, and heavy processing.
+- [ ] Included initial/periodic scans when completeness is mandatory.
+- [ ] Tested existing trees, moved-in trees, deep files, and subtrees with pre-existing files.
+- [ ] Do not treat events as authorization or file-ready guarantees.
 
-## 17. Câu hỏi ôn tập
+## 17. Review Questions
 
-**Câu 1.** Đăng ký `root.register(watcher, ENTRY_CREATE)` có tự theo dõi `root/a/b/file.txt` không?  
-**Đáp án:** Không. Nó theo dõi các entry trực tiếp của `root`. Muốn event trực tiếp trong `b` cần đăng ký `b`.
+**Question 1.** Does registering `root.register(watcher, ENTRY_CREATE)` automatically watch `root/a/b/file.txt`?  
+**Answer:** No. It watches direct entries of `root`. To get events directly inside `b`, `b` must be registered.
 
-**Câu 2.** Cách nào đăng ký tất cả thư mục đã có khi chương trình khởi động?  
-**Đáp án:** `Files.walkFileTree(root)` và gọi `register` trong `preVisitDirectory` cho mỗi thư mục.
+**Question 2.** How do you register all existing directories at program startup?  
+**Answer:** `Files.walkFileTree(root)` and call `register` in `preVisitDirectory` for each directory.
 
-**Câu 3.** Khi nhận `ENTRY_CREATE` cho `incoming` chứa sẵn `incoming/deep`, nên làm gì?  
-**Đáp án:** Duyệt `walkFileTree(incoming)` để đăng ký **tất cả thư mục con**, và scan trạng thái file đã có.
+**Question 3.** When receiving `ENTRY_CREATE` for `incoming` which already contains `incoming/deep`, what should you do?  
+**Answer:** Walk `walkFileTree(incoming)` to register **all subdirectories**, and scan pre-existing file state.
 
-**Câu 4.** Tại sao chỉ đăng ký thư mục mới là chưa đủ?  
-**Đáp án:** Các file tạo trước khi đăng ký không được tự phát lại như event, nên phải quét đối soát trạng thái thực.
+**Question 4.** Why is simply registering the new directory not enough?  
+**Answer:** Files created prior to registration do not automatically replay as events, so you must scan and reconcile actual state.
 
-**Câu 5.** Vì sao cần map `WatchKey → Path`?  
-**Đáp án:** Để biết `event.context()` tương đối từ thư mục nào, giúp resolve đúng path khi nhiều thư mục được watch.
+**Question 5.** Why is a `WatchKey → Path` map needed?  
+**Answer:** To know which directory `event.context()` is relative to, enabling accurate path resolution when multiple directories are watched.
 
-**Câu 6.** `pollEvents()` lấy một hay nhiều event?  
-**Đáp án:** Danh sách các event đã tích lũy trên key, có thể rỗng hoặc nhiều; không có bảo đảm đúng một.
+**Question 6.** Does `pollEvents()` retrieve one or multiple events?  
+**Answer:** A list of accumulated events on the key, which may be empty or contain many; there is no guarantee of exactly one.
 
-**Câu 7.** `reset()` trả false nghĩa là gì?  
-**Đáp án:** Key/registration đã invalid, cần loại khỏi map và xử lý vòng đời.
+**Question 7.** What does `reset()` returning false mean?  
+**Answer:** The key/registration is invalid; remove it from the map and handle its lifecycle.
 
-**Câu 8.** `OVERFLOW` có nghĩa gì trong recursive watcher?  
-**Đáp án:** Có thể đã mất event, cần scan/đối soát lại trạng thái, không chỉ reset key.
+**Question 8.** What does `OVERFLOW` mean in a recursive watcher?  
+**Answer:** Events may have been lost; rescan/reconcile state rather than just resetting the key.
 
-**Câu 9.** Tại sao không nên follow symlink một cách mặc định?  
-**Đáp án:** Có thể đi ra ngoài root, tạo vòng lặp và theo dõi dữ liệu ngoài phạm vi được phép.
+**Question 9.** Why shouldn't symlinks be followed by default?  
+**Answer:** They can escape `root`, create loops, and watch data outside the permitted scope.
 
-**Câu 10.** Directory `incoming` bị xóa trước lúc xử lý event tạo; có lỗi Java không?  
-**Đáp án:** Không nhất thiết. Event là tín hiệu về thay đổi đã xảy ra, còn trạng thái hiện tại có thể khác; cần xử lý race.
+**Question 10.** Directory `incoming` is deleted before processing its create event; is that a Java bug?  
+**Answer:** Not necessarily. The event signals a past change while current state may differ; handle the race.
 
-**Câu 11.** WatchService có lưu lịch sử event sau khi JVM ngừng chạy không?  
-**Đáp án:** Không. Nó không phải durable journal; cần scan lại hoặc hệ thống logging khác.
+**Question 11.** Does `WatchService` retain event history after the JVM stops?  
+**Answer:** No. It is not a durable journal; rescanning or another logging system is needed.
 
-**Câu 12.** Vì sao không chạy công việc đọc file nặng ngay trong event thread?  
-**Đáp án:** Có thể khiến consumer chậm, queue đầy và xảy ra OVERFLOW; nên đẩy sang worker queue có giới hạn.
+**Question 12.** Why shouldn't heavy file reading run directly on the event thread?  
+**Answer:** It can slow the consumer, fill the queue, and cause `OVERFLOW`; offload to a bounded worker queue.
 
-**Câu 13.** Hai thread đồng thời cùng sửa map `HashMap` của watcher có an toàn không?  
-**Đáp án:** Không nếu không đồng bộ. `WatchService` thread-safe không làm state ứng dụng tự thread-safe.
+**Question 13.** Are two threads mutating the watcher's `HashMap` concurrently safe?  
+**Answer:** Not without synchronization. A thread-safe `WatchService` does not make application state automatically thread-safe.
 
-**Câu 14.** Có thể bảo đảm event tới theo đúng thứ tự, đúng một lần trên mọi filesystem?  
-**Đáp án:** Không. Provider/OS khác nhau, event có thể gộp, mất hoặc trễ; dùng reconciliation cho yêu cầu độ đầy đủ.
+**Question 14.** Can events be guaranteed to arrive in exact order, exactly once, across all filesystems?  
+**Answer:** No. Providers/OSes differ, and events can be coalesced, lost, or delayed; use reconciliation when completeness is required.
 
-## 18. Kết luận và tài liệu Java chính thức
+## 18. Conclusion and Official Java Documentation
 
-**Khi theo dõi một cây tệp bằng `WatchService`, đăng ký `root` chỉ là điểm bắt đầu.** Cần đăng ký **từng directory hiện tại**, đồng thời quản lý **các directory xuất hiện sau khi chương trình chạy**. Khi phát hiện `ENTRY_CREATE` là directory, phải duyệt toàn bộ subtree đó và quét trạng thái thực tế vì các file có trước registration không tự sinh lại event.
+**When watching a file tree with `WatchService`, registering `root` is only the starting point.** You must register **every existing directory**, while also managing **directories that appear while the program runs**. When `ENTRY_CREATE` is a directory, walk that entire subtree and scan actual state because files pre-existing registration do not re-emit events.
 
-Vòng event tiêu chuẩn cần: lấy `WatchKey` qua `take/poll`, tìm directory từ map, duyệt `key.pollEvents()`, xử lý `OVERFLOW`, gọi `key.reset()` và loại key invalid. Để có index chính xác, kết hợp watcher với scan ban đầu, đối soát sau subtree mới và reconciliation khi overflow/race; luôn quản lý vòng đời, symlink, quyền và giới hạn tài nguyên.
+A standard event loop needs: take `WatchKey` via `take/poll`, look up directory from the map, iterate `key.pollEvents()`, handle `OVERFLOW`, call `key.reset()`, and prune invalid keys. For an accurate index, combine the watcher with initial scans, post-new-subtree reconciliation, and overflow/race reconciliation; always manage lifecycle, symlinks, permissions, and resource limits.
 
-### Tài liệu chính thức còn hiệu lực
+### Current Official Documentation
 
-- [Oracle Java SE 17 — `WatchService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/WatchService.html): queue, `take`/`poll`/`close`, `OVERFLOW`, giới hạn nền tảng.
-- [Oracle Java SE 17 — `WatchKey`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/WatchKey.html): `pollEvents`, `reset`, `cancel`, `isValid`, trạng thái ready/signalled.
-- [Oracle Java SE 17 — `Path.register`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html#register(java.nio.file.WatchService,java.nio.file.WatchEvent.Kind...)): đăng ký một directory với service.
-- [Oracle Java SE 17 — `Watchable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Watchable.html): cùng watchable được register lại có thể dùng lại key.
+- [Oracle Java SE 17 — `WatchService`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/WatchService.html): queue, `take`/`poll`/`close`, `OVERFLOW`, platform limits.
+- [Oracle Java SE 17 — `WatchKey`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/WatchKey.html): `pollEvents`, `reset`, `cancel`, `isValid`, ready/signalled states.
+- [Oracle Java SE 17 — `Path.register`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html#register(java.nio.file.WatchService,java.nio.file.WatchEvent.Kind...)): registering a directory with the service.
+- [Oracle Java SE 17 — `Watchable`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Watchable.html): re-registering the same watchable may reuse the key.
 - [Oracle Java SE 17 — `WatchEvent`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/WatchEvent.html): `kind`, `count`, `context`.
-- [Oracle Java SE 17 — `Files.walkFileTree`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): traversal và visitor.
-- [Dev.java — Watching a Directory for Changes](https://dev.java/learn/api/io/java-io/file-system/watching-dir-changes/): hướng dẫn WatchService và vòng xử lý event.
+- [Oracle Java SE 17 — `Files.walkFileTree`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): traversal and visitor.
+- [Dev.java — Watching a Directory for Changes](https://dev.java/learn/api/io/java-io/file-system/watching-dir-changes/): guide to `WatchService` and event processing loops.

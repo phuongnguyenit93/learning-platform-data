@@ -1,52 +1,52 @@
-# Tạo upcall stub để thư viện native gọi ngược vào Java
+# Creating Upcall Stubs for Native Libraries to Call Back into Java
 
-## Upcall là gì?
+## What Is an Upcall?
 
-Khi Java gọi một hàm trong thư viện C/C++, đó là *downcall*. Chiều gọi ngược lại — mã native gọi một phương thức Java — được gọi là *upcall*.
+When Java calls a function in a C/C++ library, that is a *downcall*. The reverse direction — native code calling a Java method — is called an *upcall*.
 
-Một thư viện native có thể cần callback để báo tiến độ, xử lý sự kiện, yêu cầu ứng dụng cung cấp dữ liệu hoặc tùy biến một thao tác. Ví dụ quen thuộc là hàm `qsort` của thư viện C: hàm này sắp xếp mảng nhưng để bên gọi cung cấp một hàm so sánh hai phần tử. Java có thể viết hàm so sánh đó rồi truyền cho `qsort` dưới dạng con trỏ hàm.
+A native library might need a callback to report progress, handle events, request data from the application, or customize an operation. A classic example is the C library function `qsort`: it sorts an array while letting the caller supply a function that compares two elements. Java can implement that comparison function and pass it to `qsort` as a function pointer.
 
-Foreign Function & Memory API (FFM) cung cấp `Linker.upcallStub(...)` để biến một `MethodHandle` của Java thành function pointer mà mã native có thể gọi. API FFM trở thành chính thức từ JDK 22 qua JEP 454; ví dụ trong bài sử dụng API ổn định từ JDK 22 trở lên, không cần bật preview.
+The Foreign Function & Memory API (FFM) provides `Linker.upcallStub(...)` to turn a Java `MethodHandle` into a function pointer that native code can invoke. The FFM API became standard in JDK 22 under JEP 454; the examples in this lesson use the stable API from JDK 22 onward without needing preview flags.
 
-## Luồng hoạt động
+## Workflow
 
 ```text
 Java code                         Native library
     |                                   |
-    | 1. Tạo MethodHandle               |
-    | 2. Mô tả chữ ký bằng               |
+    | 1. Create MethodHandle            |
+    | 2. Describe signature via         |
     |    FunctionDescriptor             |
     |                                   |
-    | 3. Linker.upcallStub(...)          |
+    | 3. Linker.upcallStub(...)         |
     |---------------------------------->| function pointer
     |                                   |
-    | 4. Gọi hàm native (downcall)       |
+    | 4. Call native function (downcall)|
     |---------------------------------->| qsort(..., callback)
     |                                   |
-    |                         5. Native gọi callback
+    |                         5. Native invokes callback
     |<----------------------------------|
     |                                   |
-    | 6. JVM chuyển lời gọi thành        |
-    |    lời gọi MethodHandle            |
+    | 6. JVM translates call into       |
+    |    MethodHandle invocation        |
     |                                   |
-    | 7. Java trả kết quả                |
-    |---------------------------------->| native tiếp tục
+    | 7. Java returns result            |
+    |---------------------------------->| native continues
     |                                   |
-    | 8. Native kết thúc                 |
+    | 8. Native finishes                |
     |<----------------------------------|
 ```
 
-`upcallStub` tạo một đoạn mã trung gian theo ABI của nền tảng. Địa chỉ của đoạn mã đó hoạt động như con trỏ hàm native. Khi thư viện gọi con trỏ, JVM chuyển các tham số theo ABI thành các giá trị Java tương ứng rồi thực thi `MethodHandle` đã đăng ký.
+`upcallStub` generates a small piece of intermediate code matching the platform ABI. The address of that stub acts as a native function pointer. When the library calls the pointer, the JVM converts the arguments per the ABI into the corresponding Java values and executes the registered `MethodHandle`.
 
-## Ba thành phần cần có
+## Three Required Components
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `MethodHandle` | Đại diện cho phương thức Java sẽ được thực thi khi native gọi callback. |
-| `FunctionDescriptor` | Mô tả chữ ký hàm theo quy tắc ABI: kiểu trả về và layout của từng tham số native. |
-| `Arena` | Quản lý vòng đời của upcall stub. Đóng arena sẽ giải phóng stub và làm function pointer không còn hợp lệ. |
+| `MethodHandle` | Represents the Java method to be executed when native code invokes the callback. |
+| `FunctionDescriptor` | Describes the function signature per ABI rules: return type and layout of each native parameter. |
+| `Arena` | Manages the lifetime of the upcall stub. Closing the arena frees the stub and invalidates the function pointer. |
 
-Phương thức chính có dạng:
+The primary method has the form:
 
 ```java
 MemorySegment Linker.upcallStub(
@@ -56,15 +56,15 @@ MemorySegment Linker.upcallStub(
         Linker.Option... options);
 ```
 
-Kết quả là một `MemorySegment` có kích thước bằng 0 nhưng chứa địa chỉ của upcall stub. Segment này được truyền cho native code như một function pointer; không đọc hoặc ghi dữ liệu qua segment đó.
+The result is a `MemorySegment` of size 0 that holds the address of the upcall stub. This segment is passed to native code as a function pointer; do not read or write data through that segment.
 
-Chữ ký của `MethodHandle` phải tương thích với kiểu Java được suy ra từ `FunctionDescriptor`. Chẳng hạn, `JAVA_INT` tương ứng với `int`, còn `ADDRESS` tương ứng với `MemorySegment`. Nếu địa chỉ có target layout, segment nhận được trong callback có kích thước bằng `targetLayout.byteSize()`.
+The `MethodHandle` signature must be compatible with the Java types inferred from `FunctionDescriptor`. For example, `JAVA_INT` corresponds to `int`, while `ADDRESS` corresponds to `MemorySegment`. If an address has a target layout, the segment received inside the callback has size equal to `targetLayout.byteSize()`.
 
-## Ví dụ: dùng Java comparator với hàm C `qsort`
+## Example: Using a Java Comparator with C's `qsort`
 
-### Hàm native cần gọi
+### Native Function to Call
 
-Hàm chuẩn C `qsort` có chữ ký:
+The standard C function `qsort` has the signature:
 
 ```c
 void qsort(
@@ -75,18 +75,18 @@ void qsort(
 );
 ```
 
-Các tham số gồm:
+Its parameters are:
 
-- `base`: địa chỉ phần tử đầu tiên của mảng.
-- `nmemb`: số lượng phần tử.
-- `size`: kích thước mỗi phần tử tính bằng byte.
-- `compar`: con trỏ tới hàm so sánh hai phần tử. Hàm trả số âm, 0 hoặc số dương tùy quan hệ thứ tự.
+- `base`: address of the first element in the array.
+- `nmemb`: number of elements.
+- `size`: size of each element in bytes.
+- `compar`: pointer to a comparison function for two elements. The function returns a negative number, 0, or a positive number depending on the ordering relation.
 
-Ta sẽ để `qsort` thực hiện thuật toán sắp xếp trong native code, còn hàm so sánh được viết bằng Java.
+We will let `qsort` run the sorting algorithm in native code while writing the comparison function in Java.
 
-### Viết callback Java
+### Writing the Java Callback
 
-Mỗi tham số `const void *` của C trỏ tới một số nguyên `int`. Trong FFM, con trỏ được biểu diễn bằng `MemorySegment`; `ValueLayout.ADDRESS.withTargetLayout(ValueLayout.JAVA_INT)` mô tả rằng địa chỉ đó trỏ tới một giá trị `int`.
+Each C `const void *` parameter points to an `int` integer. In FFM, pointers are represented by `MemorySegment`; `ValueLayout.ADDRESS.withTargetLayout(ValueLayout.JAVA_INT)` indicates that the address points to an `int` value.
 
 ```java
 private static int compareInts(MemorySegment left, MemorySegment right) {
@@ -96,9 +96,9 @@ private static int compareInts(MemorySegment left, MemorySegment right) {
 }
 ```
 
-`Integer.compare` trả về số âm nếu `a` nhỏ hơn `b`, 0 nếu bằng nhau và số dương nếu `a` lớn hơn `b`. Cách này tránh phép trừ `a - b`, vốn có thể tràn số nguyên và làm comparator trả thứ tự sai.
+`Integer.compare` returns a negative number if `a` is less than `b`, 0 if equal, and a positive number if `a` is greater than `b`. This avoids `a - b` subtraction, which can overflow and cause the comparator to return an incorrect ordering.
 
-### Mô tả chữ ký callback
+### Describing the Callback Signature
 
 ```java
 FunctionDescriptor comparatorDescriptor = FunctionDescriptor.of(
@@ -107,7 +107,7 @@ FunctionDescriptor comparatorDescriptor = FunctionDescriptor.of(
         ValueLayout.ADDRESS.withTargetLayout(ValueLayout.JAVA_INT));
 ```
 
-Descriptor mô tả hàm C có kiểu trả về `int` và hai tham số là con trỏ tới `int`. Có thể lấy `MethodType` tương ứng trực tiếp từ descriptor để tạo `MethodHandle`:
+The descriptor models a C function returning `int` and taking two pointers to `int`. You can derive the corresponding `MethodType` directly from the descriptor to obtain the `MethodHandle`:
 
 ```java
 MethodHandle comparatorHandle = MethodHandles.lookup().findStatic(
@@ -116,17 +116,17 @@ MethodHandle comparatorHandle = MethodHandles.lookup().findStatic(
         comparatorDescriptor.toMethodType());
 ```
 
-Kiểu Java được suy ra là:
+The inferred Java type is:
 
 ```java
 int (MemorySegment, MemorySegment)
 ```
 
-Vì mỗi địa chỉ có target layout `JAVA_INT`, mỗi `MemorySegment` truyền vào callback có thể đọc một giá trị `int` tại offset `0L`. Nếu chỉ mô tả tham số bằng `ValueLayout.ADDRESS` mà không có target layout, segment nhận được có kích thước 0; khi đó không thể đọc trực tiếp dữ liệu qua `get` nếu chưa cung cấp giới hạn bộ nhớ hợp lệ bằng một cơ chế khác.
+Because each address has target layout `JAVA_INT`, each `MemorySegment` passed into the callback can read an `int` value at offset `0L`. If you describe the parameter using only `ValueLayout.ADDRESS` without a target layout, the received segment has size 0; in that case, you cannot read data directly via `get` without supplying valid memory bounds through another mechanism.
 
-### Tạo upcall stub và gọi `qsort`
+### Creating the Upcall Stub and Calling `qsort`
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ```java
 import java.lang.foreign.Arena;
@@ -149,8 +149,8 @@ public class QsortWithJavaComparator {
     public static void main(String[] args) throws Throwable {
         Linker linker = Linker.nativeLinker();
 
-        // Chữ ký qsort: void(void*, size_t, size_t, function pointer).
-        // Ví dụ này giả định ABI 64-bit, nơi size_t được biểu diễn bằng JAVA_LONG.
+        // qsort signature: void(void*, size_t, size_t, function pointer).
+        // This example assumes a 64-bit ABI where size_t is represented by JAVA_LONG.
         MethodHandle qsort = linker.downcallHandle(
                 linker.defaultLookup().findOrThrow("qsort"),
                 FunctionDescriptor.ofVoid(
@@ -159,7 +159,7 @@ public class QsortWithJavaComparator {
                         ValueLayout.JAVA_LONG,
                         ValueLayout.ADDRESS));
 
-        // Chữ ký callback C: int(const int*, const int*).
+        // C callback signature: int(const int*, const int*).
         FunctionDescriptor comparatorDescriptor = FunctionDescriptor.of(
                 ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS.withTargetLayout(ValueLayout.JAVA_INT),
@@ -172,7 +172,7 @@ public class QsortWithJavaComparator {
 
         int[] values = {9, 3, 7, 1, 4};
 
-        // Stub và mảng native chỉ cần sống trong thời gian qsort thực thi.
+        // The stub and native array only need to live while qsort executes.
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment array = arena.allocateArray(ValueLayout.JAVA_INT, values);
 
@@ -181,7 +181,7 @@ public class QsortWithJavaComparator {
                     comparatorDescriptor,
                     arena);
 
-            // Native qsort gọi ngược comparatorStub mỗi khi cần so sánh.
+            // Native qsort calls back into comparatorStub whenever it needs to compare.
             qsort.invokeExact(
                     array,
                     (long) values.length,
@@ -195,69 +195,69 @@ public class QsortWithJavaComparator {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [1, 3, 4, 7, 9]
 ```
 
-Trong ví dụ này, `qsort` là downcall từ Java sang thư viện C. Trong lúc `qsort` đang chạy, nó gọi function pointer `comparatorStub`; đó là upcall từ native code trở lại phương thức `compareInts` của Java.
+In this example, `qsort` is a downcall from Java to the C library. While `qsort` runs, it invokes the `comparatorStub` function pointer; that is an upcall from native code back into Java's `compareInts` method.
 
-Mẫu dùng `JAVA_LONG` cho hai tham số `size_t`, phù hợp với ABI 64-bit. Nếu cần hỗ trợ ABI khác, hãy lấy layout chuẩn từ `linker.canonicalLayouts().get("size_t")` thay vì mặc định mọi nền tảng đều biểu diễn `size_t` bằng `long`.
+The sample uses `JAVA_LONG` for the two `size_t` parameters, matching a 64-bit ABI. If you need to support other ABIs, retrieve the canonical layout from `linker.canonicalLayouts().get("size_t")` instead of assuming every platform represents `size_t` as `long`.
 
-## Chạy chương trình và cấp quyền native access
+## Running the Program and Granting Native Access
 
-`Linker.upcallStub(...)` là restricted method. Trong ví dụ, `Linker.downcallHandle(...)` và `AddressLayout.withTargetLayout(...)` cũng là restricted methods. Những phương thức này cho phép tương tác với mã ngoài JVM và có thể gây crash hoặc hỏng bộ nhớ nếu khai báo ABI sai.
+`Linker.upcallStub(...)` is a restricted method. In the example, `Linker.downcallHandle(...)` and `AddressLayout.withTargetLayout(...)` are also restricted methods. These methods allow interacting with code outside the JVM and can cause crashes or memory corruption if the ABI is declared incorrectly.
 
-Với ứng dụng chạy trên classpath, hãy bật native access khi khởi chạy:
+For applications running on the classpath, enable native access when launching:
 
 ```shell
 javac QsortWithJavaComparator.java
 java --enable-native-access=ALL-UNNAMED QsortWithJavaComparator
 ```
 
-Nếu ứng dụng chạy dưới dạng named module, thay `ALL-UNNAMED` bằng tên module cần sử dụng native access:
+If the application runs as a named module, replace `ALL-UNNAMED` with the name of the module requiring native access:
 
 ```shell
 java --module-path mods --enable-native-access=my.application --module my.application/com.example.Main
 ```
 
-Trong JDK 24 trở lên, truy cập restricted method khi chưa bật native access mặc định phát cảnh báo và vẫn cho phép thực thi theo chế độ `warn`; chế độ `deny` sẽ ném `IllegalCallerException`. Hãy bật quyền tường minh cho module thực sự cần gọi native code và thử nghiệm với `--illegal-native-access=deny` để phát hiện nơi còn thiếu cấu hình. Đây là quyền native access, không phải cờ preview.
+In JDK 24 and later, accessing restricted methods without native access enabled emits a warning by default and still permits execution under `warn` mode; `deny` mode throws `IllegalCallerException`. Explicitly enable permission for modules that genuinely need to call native code and test with `--illegal-native-access=deny` to uncover missing configurations. This is a native access permission, not a preview flag.
 
-## Quản lý vòng đời của upcall stub
+## Managing the Lifetime of an Upcall Stub
 
-Upcall stub được cấp phát trong `Arena` được truyền vào `Linker.upcallStub`. Khi arena đóng, bộ nhớ chứa stub được giải phóng và function pointer không còn hợp lệ.
+An upcall stub is allocated inside the `Arena` passed to `Linker.upcallStub`. When the arena closes, the stub's memory is freed and the function pointer becomes invalid.
 
-Trong ví dụ `qsort`, callback chỉ được gọi đồng bộ trong thời gian lời gọi `qsort` đang chạy. Vì vậy, có thể tạo stub trong `Arena.ofConfined()`, gọi `qsort`, đọc kết quả rồi đóng arena.
+In the `qsort` example, the callback is only invoked synchronously during the `qsort` call. Therefore, you can create the stub in `Arena.ofConfined()`, call `qsort`, read the result, and close the arena.
 
-Với thư viện đăng ký callback để gọi về sau, cần quản lý vòng đời chặt chẽ hơn:
+For libraries that register a callback to invoke later, stricter lifecycle management is required:
 
-1. Tạo arena có thời gian sống bao phủ toàn bộ thời gian đăng ký callback.
-2. Truyền function pointer cho thư viện native và giữ tham chiếu tới stub/arena trong đối tượng quản lý đăng ký.
-3. Khi kết thúc, yêu cầu thư viện hủy đăng ký callback.
-4. Chờ hoặc xác nhận không còn callback nào đang chạy.
-5. Chỉ sau đó mới đóng arena.
+1. Create an arena whose lifetime spans the entire callback registration period.
+2. Pass the function pointer to the native library and retain a reference to the stub/arena in the registration manager object.
+3. When finished, instruct the native library to unregister the callback.
+4. Wait for or confirm that no callbacks are still executing.
+5. Only then close the arena.
 
-Nếu đóng arena trong khi native code vẫn giữ và có thể gọi function pointer, chương trình có thể gọi vào vùng stub đã giải phóng và gây hành vi không xác định hoặc crash JVM. Không dựa vào garbage collector để xác định thời điểm an toàn cho một callback mà native code đang giữ.
+Closing the arena while native code still holds and might invoke the function pointer can cause the program to jump into a freed stub region, resulting in undefined behavior or a JVM crash. Do not rely on the garbage collector to determine when it is safe to release a callback held by native code.
 
-Chọn `Arena` dựa trên vòng đời và mô hình thread:
+Choose an `Arena` based on lifetime and threading model:
 
-| Arena | Khi nào phù hợp |
+| Arena | When Appropriate |
 |---|---|
-| `Arena.ofConfined()` | Callback chỉ dùng trong một lời gọi native đồng bộ và phạm vi xử lý thuộc một thread, như ví dụ `qsort`. |
-| `Arena.ofShared()` | Stub hoặc các segment liên quan cần được truy cập trong thiết kế có nhiều thread; ứng dụng vẫn phải đồng bộ dữ liệu dùng chung. |
-| `Arena.ofAuto()` | Có thể chấp nhận vòng đời do garbage collector quản lý và không cần đóng tường minh. Phải giữ tham chiếu Java tới stub trong suốt thời gian native code còn giữ function pointer; không dùng cách này để thay thế quy trình hủy đăng ký callback. |
-| `Arena.global()` | Chỉ khi stub thực sự cần tồn tại suốt vòng đời tiến trình; không thể đóng arena này. |
+| `Arena.ofConfined()` | The callback is only used within a synchronous native call and processing stays on one thread, as in the `qsort` example. |
+| `Arena.ofShared()` | The stub or related segments need to be accessed in a multithreaded design; the application must still synchronize shared data. |
+| `Arena.ofAuto()` | Garbage-collector-managed lifetime is acceptable and explicit closing is unnecessary. You must keep a Java reference to the stub for as long as native code retains the function pointer; do not use this to replace callback unregistration. |
+| `Arena.global()` | Only when the stub truly needs to live for the entire process lifetime; this arena cannot be closed. |
 
-Arena kiểm soát vòng đời và quyền truy cập của các segment gắn với nó. Arena shared không tự làm callback thread-safe và cũng không thay thế giao thức đăng ký/hủy đăng ký ở phía native.
+The arena controls the lifetime and access rights of segments tied to it. A shared arena does not automatically make a callback thread-safe, nor does it replace the native registration/unregistration protocol.
 
-## Xử lý exception bên trong callback
+## Handling Exceptions Inside Callbacks
 
-Phương thức Java được gắn với upcall stub **không được để exception thoát ra ngoài**. Theo hợp đồng của `Linker.upcallStub`, nếu target `MethodHandle` ném exception khi native gọi callback, JVM sẽ kết thúc đột ngột.
+A Java method bound to an upcall stub **must not allow exceptions to escape**. Under the contract of `Linker.upcallStub`, if the target `MethodHandle` throws an exception when native code invokes the callback, the JVM terminates abruptly.
 
-Nếu callback có thể gặp lỗi, hãy bắt lỗi ngay bên trong phương thức Java, ghi nhận lỗi vào một kênh an toàn theo từng lần đăng ký callback, rồi trả về giá trị fallback mà hợp đồng C quy định. Sau khi lời gọi native kết thúc, Java kiểm tra trạng thái lỗi và chuyển lỗi đó thành exception Java ở phía gọi. Với callback có thể chạy đồng thời, trạng thái lỗi cần thread-safe và không nên dùng một biến dùng chung không phân biệt các lần đăng ký.
+If a callback can fail, catch errors directly inside the Java method, record the error into a safe per-registration channel, and return a fallback value dictated by the C contract. After the native call completes, Java inspects the error state and rethrows or converts it into a Java exception on the calling side. For callbacks that can run concurrently, the error state must be thread-safe and should not use a single shared variable across unrelated registrations.
 
-Ví dụ về nguyên tắc xử lý:
+Example illustrating the handling pattern:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -271,7 +271,7 @@ private static int compareInts(MemorySegment left, MemorySegment right) {
         return Integer.compare(a, b);
     } catch (Throwable failure) {
         CALLBACK_FAILURE.compareAndSet(null, failure);
-        // 0 là fallback của comparator qsort trong ví dụ này.
+        // 0 is the qsort comparator fallback in this example.
         return 0;
     }
 }
@@ -284,40 +284,40 @@ private static void checkCallbackFailure() {
 }
 ```
 
-Gọi `checkCallbackFailure()` ngay sau khi `qsort` trả về. Đây là biến thể xử lý lỗi cho một lần gọi `qsort` tại một thời điểm. Trong ứng dụng có thể chạy nhiều callback đồng thời, hãy tạo trạng thái lỗi riêng cho từng registration và gắn nó vào `MethodHandle` bằng cách bind đối số hoặc một cơ chế quản lý tương đương. Kiểu tham số, kiểu trả về và giá trị fallback phải khớp chính xác với hợp đồng native; không thể dùng `return 0` cho mọi loại callback.
+Call `checkCallbackFailure()` right after `qsort` returns. This is an error-handling variant for a single `qsort` call at a time. In an application that may run multiple callbacks concurrently, create separate error state per registration and attach it to the `MethodHandle` by binding arguments or using an equivalent management mechanism. Parameter types, return type, and fallback value must match the native contract exactly; `return 0` cannot be used for every callback type.
 
-## Các lỗi thường gặp
+## Common Errors
 
-| Vấn đề | Nguyên nhân và cách xử lý |
+| Issue | Cause and Resolution |
 |---|---|
-| `IllegalCallerException` khi tạo stub | Module chưa được cấp native access. Bổ sung `--enable-native-access` cho đúng module. |
-| `IllegalArgumentException` khi gọi `upcallStub` | Chữ ký `MethodHandle` không tương thích với `FunctionDescriptor`, hoặc descriptor không được linker hỗ trợ. So sánh `target.type()` với `descriptor.toMethodType()` và kiểm tra ABI. |
-| `IndexOutOfBoundsException` khi đọc tham số con trỏ | Address layout không có target layout phù hợp hoặc target layout mô tả sai kích thước dữ liệu. |
-| `WrongThreadException` | Segment thuộc confined arena bị truy cập từ thread khác. Dùng shared arena khi mô hình truy cập thực sự cần nhiều thread và đồng bộ dữ liệu. |
-| JVM crash hoặc memory corruption | Function pointer bị gọi sau khi stub đã giải phóng, descriptor không khớp chữ ký native, hoặc native code truyền con trỏ không hợp lệ. |
-| JVM kết thúc khi callback gặp lỗi | Exception thoát khỏi target method handle. Bắt và xử lý lỗi bên trong callback. |
+| `IllegalCallerException` when creating stub | The module has not been granted native access. Add `--enable-native-access` for the appropriate module. |
+| `IllegalArgumentException` when calling `upcallStub` | The `MethodHandle` signature is incompatible with `FunctionDescriptor`, or the descriptor is unsupported by the linker. Compare `target.type()` against `descriptor.toMethodType()` and check the ABI. |
+| `IndexOutOfBoundsException` when reading pointer parameters | The address layout lacks an appropriate target layout, or the target layout describes the wrong data size. |
+| `WrongThreadException` | A segment belonging to a confined arena is accessed from another thread. Use a shared arena when the access model truly requires multiple threads and synchronize data. |
+| JVM crash or memory corruption | Function pointer called after the stub was freed, descriptor mismatched the native signature, or native code passed an invalid pointer. |
+| JVM terminates when callback fails | An exception escaped the target method handle. Catch and handle errors inside the callback. |
 
-## Giới hạn và nguyên tắc an toàn
+## Limits and Safety Principles
 
-- **Mô tả ABI chính xác.** Kiểu trả về, thứ tự tham số, layout, alignment, kiểu con trỏ và quy ước gọi phải khớp với khai báo C thực tế. Linker không thể xác minh đầy đủ rằng function pointer được truyền cho native code có đúng kiểu hay không.
-- **Giữ stub sống đủ lâu.** Native code không được giữ function pointer sau khi arena đã đóng. Với callback đăng ký dài hạn, phải hủy đăng ký và chờ callback hoàn tất trước khi đóng arena.
-- **Không ném exception qua biên native.** Mọi lỗi cần được bắt và chuyển qua trạng thái hoặc error channel do ứng dụng thiết kế.
-- **Không trả con trỏ hết hạn.** Nếu callback trả một `MemorySegment` dưới dạng địa chỉ, vùng nhớ mà địa chỉ đó trỏ tới phải còn hợp lệ sau khi callback kết thúc theo hợp đồng native.
-- **Tránh deadlock và reentrancy ngoài dự kiến.** Native library có thể gọi callback trong lúc đang giữ lock nội bộ. Callback nên ngắn, tránh gọi ngược các API có thể chờ cùng tài nguyên hoặc tái nhập thư viện theo cách không được hỗ trợ.
-- **Đối chiếu phiên bản và ABI của thư viện.** Cùng tên hàm không đảm bảo cùng chữ ký giữa các phiên bản thư viện hoặc nền tảng.
+- **Describe the ABI accurately.** Return type, parameter order, layouts, alignment, pointer types, and calling convention must match the actual C declaration. The linker cannot fully verify that a function pointer passed to native code has the right type.
+- **Keep the stub alive long enough.** Native code must not retain the function pointer after the arena has closed. For long-lived registered callbacks, unregister and wait for running callbacks to finish before closing the arena.
+- **Do not throw exceptions across the native boundary.** All errors must be caught and conveyed via status or an error channel designed by the application.
+- **Do not return expired pointers.** If a callback returns a `MemorySegment` as an address, the memory that address points to must remain valid after the callback finishes per the native contract.
+- **Avoid unexpected deadlocks and reentrancy.** The native library might invoke the callback while holding internal locks. Keep callbacks brief and avoid calling back into APIs that could contend on the same resources or re-enter the library in unsupported ways.
+- **Verify library version and ABI.** Having the same function name does not guarantee the same signature across library versions or platforms.
 
-## Khi nào nên dùng upcall stub?
+## When Should You Use an Upcall Stub?
 
-Upcall stub phù hợp khi API native yêu cầu function pointer do ứng dụng cung cấp, chẳng hạn:
+An upcall stub is appropriate when a native API requires an application-supplied function pointer, such as:
 
-- Comparator hoặc predicate cho thuật toán native như `qsort`.
-- Callback báo tiến độ hoặc sự kiện từ thư viện C/C++.
-- Hàm xử lý dữ liệu được native framework gọi theo giao thức đã định nghĩa.
-- Đăng ký callback cho event loop, thư viện thiết bị hoặc API hệ điều hành.
+- Comparators or predicates for native algorithms like `qsort`.
+- Progress or event callbacks from C/C++ libraries.
+- Data-processing functions invoked by a native framework according to a defined protocol.
+- Registering callbacks for an event loop, device library, or OS API.
 
-Nếu thư viện chỉ cần nhận một vùng dữ liệu hoặc trả kết quả trực tiếp, downcall thông thường có thể đủ. Nếu cần callback, hãy xác định rõ ai sở hữu function pointer, callback có đồng bộ hay bất đồng bộ, callback chạy trên thread nào và khi nào có thể hủy đăng ký. Các thông tin đó quyết định cách tạo arena và quản lý trạng thái Java.
+If the library only needs to receive a data region or return a result directly, a regular downcall may suffice. When a callback is needed, clearly establish who owns the function pointer, whether the callback is synchronous or asynchronous, which thread it executes on, and when it can be unregistered. Those details dictate how the arena is created and how Java state is managed.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 454 — Foreign Function & Memory API (JDK 22)](https://openjdk.org/jeps/454)
 - [Java SE 27 API — `Linker.upcallStub`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/foreign/Linker.html)

@@ -1,86 +1,86 @@
-# Khóa `cu` cho loại tiền tệ trong Unicode Locale Extension (Java 10+)
+# The `cu` Key for Currency Type in Unicode Locale Extensions (Java 10+)
 
-## 1. `cu` là gì, và vì sao Java 10 hỗ trợ?
+## 1. What Is `cu`, and Why Did Java 10 Add Support for It?
 
-Một `Locale` trong Java mô tả ngôn ngữ, vùng và các quy ước địa phương. Thông thường, loại tiền tệ mặc định được suy ra từ **vùng**: `en-US` thường đi với `USD`, `ja-JP` với `JPY`, và `vi-VN` với `VND`. Nhưng trong thực tế, một ứng dụng có thể cần **giữ ngôn ngữ/vùng hiển thị của người dùng** mà vẫn chọn một loại tiền tệ khác để đọc hoặc trình bày giá.
+A `Locale` in Java describes language, region, and local conventions. Normally, the default currency is inferred from the **region**: `en-US` typically maps to `USD`, `ja-JP` to `JPY`, and `vi-VN` to `VND`. In practice, however, an application may need to **keep the user's display language/region** while choosing a different currency to read or present prices.
 
-**Khóa `cu`** (*currency type*) là một khóa thuộc **Unicode locale extension** trong thẻ ngôn ngữ IETF **BCP 47**. Nó yêu cầu các dịch vụ quốc tế hóa hỗ trợ khóa này sử dụng **loại tiền tệ được chỉ định**, thay vì chỉ suy ra loại tiền tệ mặc định từ vùng của locale.
+**The `cu` key** (*currency type*) is a key belonging to the **Unicode locale extension** in an IETF **BCP 47** language tag. It instructs internationalization services that support this key to use **the specified currency type**, rather than solely inferring the default currency from the locale's region.
 
-Ví dụ:
+Examples:
 
 ~~~text
-en-US             → tiếng Anh, vùng Hoa Kỳ
-en-US-u-cu-eur    → tiếng Anh, vùng Hoa Kỳ, yêu cầu tiền tệ EUR
-en-US-u-cu-jpy    → tiếng Anh, vùng Hoa Kỳ, yêu cầu tiền tệ JPY
-vi-VN-u-cu-usd    → tiếng Việt, vùng Việt Nam, yêu cầu tiền tệ USD
+en-US             → English, United States region
+en-US-u-cu-eur    → English, United States region, requesting EUR currency
+en-US-u-cu-jpy    → English, United States region, requesting JPY currency
+vi-VN-u-cu-usd    → Vietnamese, Vietnam region, requesting USD currency
 ~~~
 
-Tính năng **hỗ trợ khóa `cu` trong các dịch vụ liên quan** được bổ sung ở **Java 10**, thuộc **JEP 314 — Additional Unicode Language-Tag Extensions**. Bên cạnh `cu`, Java 10 cũng bổ sung hỗ trợ phù hợp cho `fw`, `rg` và `tz`. Khả năng này **vẫn được hỗ trợ trong Java hiện đại**, nên không phải một kỹ thuật legacy.
+Support for the **`cu` key in relevant services** was added in **Java 10**, as part of **JEP 314 — Additional Unicode Language-Tag Extensions**. Alongside `cu`, Java 10 also added appropriate support for `fw`, `rg`, and `tz`. This capability **remains supported in modern Java**, so it is not a legacy technique.
 
-**Kết luận quan trọng:**
+**Key takeaways:**
 
-- `cu` là **mã lựa chọn loại tiền tệ**, **không phải tỷ giá hối đoái**.
-- `cu` **không đổi ngôn ngữ hay mã vùng cơ sở** của `Locale`.
-- `cu` có thể ảnh hưởng kết quả `Currency.getInstance(locale)` và dịch vụ định dạng tiền tệ hỗ trợ extension.
-- Không phải mọi dịch vụ dùng `Locale` đều bắt buộc phải hiểu mọi Unicode extension; cần đọc hợp đồng API và lưu ý dữ liệu/provider của JDK.
-- Chỉ định `EUR` cho một locale `en-US` **không tự chuyển số tiền USD thành EUR**.
+- `cu` is a **currency type selector**, **not an exchange rate**.
+- `cu` **does not change the base language or region code** of a `Locale`.
+- `cu` can affect the result of `Currency.getInstance(locale)` and currency formatting services that support the extension.
+- Not every service that accepts a `Locale` is required to understand every Unicode extension; inspect the API contract and note JDK data/providers.
+- Specifying `EUR` on an `en-US` locale **does not automatically convert a USD amount into EUR**.
 
-## 2. Đọc cú pháp `-u-cu-...` trong BCP 47
+## 2. Reading the `-u-cu-...` Syntax in BCP 47
 
-Thẻ ngôn ngữ:
+The language tag:
 
 ~~~text
 en-US-u-cu-eur
 ~~~
 
-có thể phân tích thành các phần:
+can be broken down into parts:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `en` | Mã ngôn ngữ: tiếng Anh |
-| `US` | Vùng: Hoa Kỳ |
-| `u` | Bắt đầu **Unicode locale extension** |
-| `cu` | Khóa Unicode locale: **currency type** |
-| `eur` | Loại tiền tệ mong muốn: **EUR** |
+| `en` | Language code: English |
+| `US` | Region: United States |
+| `u` | Introduces the **Unicode locale extension** |
+| `cu` | Unicode locale key: **currency type** |
+| `eur` | Desired currency type: **EUR** |
 
-Cấu trúc chung:
+General structure:
 
 ~~~text
 <language>-<region>-u-cu-<currency-type>
 ~~~
 
-Đây là sơ đồ đơn giản; thẻ BCP 47 thực tế có thể có script, variant và nhiều extension. Trong các ví dụ của bài, `currency-type` là mã tiền tệ ba chữ cái, chẳng hạn `usd`, `eur`, `jpy`, `vnd` hoặc `gbp`.
+This is a simplified diagram; real BCP 47 tags may include script, variant, and multiple extensions. In this lesson's examples, `currency-type` is a three-letter currency code such as `usd`, `eur`, `jpy`, `vnd`, or `gbp`.
 
-**Hai cách viết ở hai tầng:**
+**Two representations across two layers:**
 
-- Trong **thẻ ngôn ngữ**, viết theo dạng chuẩn hóa BCP 47, thường là chữ thường: `en-US-u-cu-eur`.
-- Khi gọi `Currency.getCurrencyCode()`, nhận **mã ISO 4217 chữ hoa**: `EUR`.
+- In the **language tag**, written in canonicalized BCP 47 form, usually lowercase: `en-US-u-cu-eur`.
+- When calling `Currency.getCurrencyCode()`, you receive the **uppercase ISO 4217 code**: `EUR`.
 
-Khóa `cu` là viết tắt của **currency type**. Nó không phải tên biến tùy ý do Java phát minh; nguồn ngữ nghĩa của khóa thuộc hệ thống định danh locale của Unicode/CLDR.
+The key `cu` stands for **currency type**. It is not an arbitrary variable name invented by Java; the key's semantics belong to the Unicode/CLDR locale identifier system.
 
-### Không dùng `toString()` để phân tích BCP 47
+### Do Not Use `toString()` to Parse BCP 47
 
 ~~~java
 import java.util.Locale;
 
-// Đoạn mã trong một phương thức:
+// Code snippet inside a method:
 Locale locale = Locale.forLanguageTag("en-US-u-cu-eur");
 
 System.out.println(locale.toLanguageTag());
 // en-US-u-cu-eur
 ~~~
 
-`toLanguageTag()` là API phù hợp để xuất thẻ BCP 47. `Locale.toString()` có định dạng tương thích lịch sử của Java và **không nên bị tách chuỗi bằng dấu `-` như một language tag**.
+`toLanguageTag()` is the right API for emitting a BCP 47 tag. `Locale.toString()` uses Java's historical compatibility format and **should not be split on `-` as if it were a language tag**.
 
-## 3. Tạo Locale có `cu` bằng `Locale.forLanguageTag`
+## 3. Creating a Locale with `cu` via `Locale.forLanguageTag`
 
-Cách ngắn gọn nhất khi đã có thẻ BCP 47:
+The most concise approach when you already have a BCP 47 tag:
 
 ~~~java
 import java.util.Currency;
 import java.util.Locale;
 
-// Đoạn minh họa đặt trong một phương thức:
+// Illustrative snippet placed inside a method:
 Locale us = Locale.forLanguageTag("en-US");
 Locale usEuro = Locale.forLanguageTag("en-US-u-cu-eur");
 
@@ -91,14 +91,14 @@ System.out.println(
         Currency.getInstance(usEuro).getCurrencyCode()); // EUR
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. `Locale.forLanguageTag(...)` tạo một đối tượng `Locale` từ chuỗi BCP 47.
-2. `Currency.getInstance(us)` lấy đơn vị tiền tệ của vùng Hoa Kỳ: `USD`.
-3. `Currency.getInstance(usEuro)` nhận biết extension `cu=eur` và lấy `EUR`.
-4. Phần `en-US` **không bị đổi**: locale vẫn mang ngôn ngữ `en`, vùng `US`.
+1. `Locale.forLanguageTag(...)` creates a `Locale` object from a BCP 47 string.
+2. `Currency.getInstance(us)` retrieves the currency unit for the United States region: `USD`.
+3. `Currency.getInstance(usEuro)` recognizes the `cu=eur` extension and retrieves `EUR`.
+4. The `en-US` part **is not changed**: the locale still carries language `en` and region `US`.
 
-Có thể truy vấn thành phần riêng:
+You can query individual components:
 
 ~~~java
 System.out.println(usEuro.getLanguage()); // en
@@ -106,19 +106,19 @@ System.out.println(usEuro.getCountry());  // US
 System.out.println(usEuro.getUnicodeLocaleType("cu")); // eur
 ~~~
 
-`getUnicodeLocaleType("cu")` trả về **giá trị của khóa Unicode** trong locale, ví dụ `eur`. Nếu locale không có khóa này, kết quả là `null`, khác với việc kiểu tiền tệ mặc định của vùng là rỗng.
+`getUnicodeLocaleType("cu")` returns **the value of the Unicode key** in the locale, such as `eur`. If the locale does not have this key, the result is `null`, which is different from the region's default currency being empty.
 
-**Đừng nhầm:** `Locale.forLanguageTag` xây dựng và lưu các thành phần thẻ ngôn ngữ; **chính `Currency.getInstance(locale)` mới lấy đối tượng tiền tệ** theo thông tin locale và các extension liên quan.
+**Do not confuse:** `Locale.forLanguageTag` constructs and stores the language tag components; **`Currency.getInstance(locale)` is what resolves the currency object** using the locale information and relevant extensions.
 
-## 4. Tạo Locale bằng `Locale.Builder`
+## 4. Creating a Locale with `Locale.Builder`
 
-Khi ngôn ngữ, vùng và mã tiền tệ xuất phát từ các biến riêng, `Locale.Builder` là một phương án rõ ràng và kiểm tra **cú pháp** của các thành phần:
+When the language, region, and currency code come from separate variables, `Locale.Builder` is a clear option that also checks the **syntax** of the components:
 
 ~~~java
 import java.util.Locale;
 import java.util.Currency;
 
-// Ví dụ trong một phương thức:
+// Example inside a method:
 Locale vietnameseWithUsd = new Locale.Builder()
         .setLanguage("vi")
         .setRegion("VN")
@@ -136,27 +136,27 @@ System.out.println(
 // USD
 ~~~
 
-`setUnicodeLocaleKeyword("cu", "usd")` có hai đối số:
+`setUnicodeLocaleKeyword("cu", "usd")` takes two arguments:
 
-- `"cu"`: mã khóa Unicode locale.
-- `"usd"`: giá trị loại tiền tệ được yêu cầu.
+- `"cu"`: the Unicode locale key code.
+- `"usd"`: the requested currency type value.
 
-`Locale.Builder` tự chuẩn hóa chữ hoa/thường phù hợp cho key/type. Ví dụ mã được dùng chữ thường trong tag; đối tượng `Currency` vẫn có mã `USD`.
+`Locale.Builder` automatically normalizes casing appropriately for keys/types. For example, the code is lowercased in the tag; the `Currency` object still has code `USD`.
 
-### Chọn cách tạo nào?
+### Which Creation Method Should You Choose?
 
-| Bài toán | Cách tạo phù hợp |
+| Scenario | Appropriate Creation Approach |
 | --- | --- |
-| Đã có thẻ BCP 47 hợp lệ từ cấu hình | `Locale.forLanguageTag("en-US-u-cu-eur")` |
-| Đã có các trường language/region/currency riêng | `new Locale.Builder().setLanguage(...).setRegion(...).setUnicodeLocaleKeyword("cu", ...).build()` |
-| Chỉ cần một đơn vị tiền tệ mà không cần Locale | `Currency.getInstance("EUR")` |
-| Đã có Locale và muốn thêm một khóa `cu` | `new Locale.Builder().setLocale(existing).setUnicodeLocaleKeyword("cu", "eur").build()` |
+| Already have a valid BCP 47 tag from configuration | `Locale.forLanguageTag("en-US-u-cu-eur")` |
+| Have separate language/region/currency fields | `new Locale.Builder().setLanguage(...).setRegion(...).setUnicodeLocaleKeyword("cu", ...).build()` |
+| Only need a currency unit without a Locale | `Currency.getInstance("EUR")` |
+| Already have a Locale and want to add a `cu` key | `new Locale.Builder().setLocale(existing).setUnicodeLocaleKeyword("cu", "eur").build()` |
 
-**Không cần dùng các constructor `new Locale(...)` cũ** cho ví dụ mới. Java hiện đại khuyến khích các factory như `Locale.forLanguageTag`, `Locale.of` (từ Java 19) hoặc `Locale.Builder`. Đối với code cần chạy **từ Java 10**, `Locale.forLanguageTag` và `Locale.Builder` đã đủ và vẫn còn hiện hành.
+**Do not use the old `new Locale(...)` constructors** in new examples. Modern Java encourages factories like `Locale.forLanguageTag`, `Locale.of` (since Java 19), or `Locale.Builder`. For code that must run **on Java 10+**, `Locale.forLanguageTag` and `Locale.Builder` are sufficient and remain current.
 
-### Khi muốn bỏ khóa `cu`
+### When You Want to Remove the `cu` Key
 
-Theo Javadoc `Locale.Builder.setUnicodeLocaleKeyword`, truyền `null` làm type sẽ loại bỏ khóa Unicode tương ứng khỏi builder:
+According to the Javadoc for `Locale.Builder.setUnicodeLocaleKeyword`, passing `null` as the type removes the corresponding Unicode key from the builder:
 
 ~~~java
 Locale withoutCurrencyOverride = new Locale.Builder()
@@ -168,17 +168,17 @@ System.out.println(
         withoutCurrencyOverride.getUnicodeLocaleType("cu")); // null
 ~~~
 
-Sau khi bỏ override, dịch vụ tiền tệ sẽ dựa trên thông tin vùng và các extension còn lại theo quy tắc API của nó.
+After removing the override, currency services will fall back to the region information and any remaining extensions per their API rules.
 
-## 5. `Currency.getInstance(Locale)` thực sự xử lý `cu` ra sao?
+## 5. How Does `Currency.getInstance(Locale)` Actually Handle `cu`?
 
-`Currency` trong `java.util` đại diện cho **một loại tiền tệ**. Với `Currency.getInstance(locale)`, logic thông thường là dựa vào vùng của locale; từ Java 10, phương thức này nhận biết cả `cu` và `rg` khi các extension hợp lệ được hỗ trợ.
+`Currency` in `java.util` represents **a currency**. For `Currency.getInstance(locale)`, the usual logic is based on the locale's region; since Java 10, this method also recognizes both `cu` and `rg` when valid extensions are supported.
 
 ~~~java
 import java.util.Currency;
 import java.util.Locale;
 
-// Ví dụ trong phương thức:
+// Example inside a method:
 Locale base = Locale.forLanguageTag("en-US");
 Locale euro = Locale.forLanguageTag("en-US-u-cu-eur");
 Locale yen = Locale.forLanguageTag("en-US-u-cu-jpy");
@@ -192,21 +192,21 @@ System.out.println(euroCurrency.getCurrencyCode()); // EUR
 System.out.println(yenCurrency.getCurrencyCode());  // JPY
 ~~~
 
-**Không phải `Locale` được “chuyển sang châu Âu hay Nhật Bản”:** cả ba ví dụ vẫn có `getCountry()` bằng `US`. Điều khác nhau là **loại tiền tệ được yêu cầu**.
+**It is not that the `Locale` was "moved to Europe or Japan":** all three examples still have `getCountry()` equal to `US`. What differs is **the requested currency type**.
 
-Bảng ví dụ:
+Example table:
 
-| Locale BCP 47 | Ngôn ngữ/vùng cơ sở | Yêu cầu `cu` | Mã Currency mong đợi trong JDK có hỗ trợ |
+| BCP 47 Locale | Base Language/Region | `cu` Request | Expected Currency Code on a Supporting JDK |
 | --- | --- | --- | --- |
-| `en-US` | `en`/`US` | Không có | `USD` |
+| `en-US` | `en`/`US` | None | `USD` |
 | `en-US-u-cu-eur` | `en`/`US` | `eur` | `EUR` |
 | `en-US-u-cu-jpy` | `en`/`US` | `jpy` | `JPY` |
 | `vi-VN-u-cu-usd` | `vi`/`VN` | `usd` | `USD` |
 | `ja-JP-u-cu-eur` | `ja`/`JP` | `eur` | `EUR` |
 
-**Lưu ý lịch sử dữ liệu:** loại tiền tệ gắn với một quốc gia có thể thay đổi theo thời gian. Javadoc `Currency.getInstance(Locale)` nói rõ kết quả dựa vùng có thể thay đổi khi các quốc gia đổi tiền tệ; vì vậy **không hardcode mọi quan hệ vùng–tiền tệ như một quy luật vĩnh viễn**. Các override `cu` trực tiếp hữu ích khi ứng dụng thực sự cần mã tiền tệ xác định thay vì suy ra từ vùng.
+**Data history note:** the currency associated with a country can change over time. The `Currency.getInstance(Locale)` Javadoc explicitly notes that region-based results can change when countries change currencies; therefore, **do not hardcode all region–currency mappings as permanent laws**. Explicit `cu` overrides are useful when an application truly needs a specific currency code instead of inferring it from the region.
 
-### Currency không phải số tiền
+### Currency Is Not a Monetary Amount
 
 ~~~java
 Currency currency = Currency.getInstance("EUR");
@@ -214,13 +214,13 @@ Currency currency = Currency.getInstance("EUR");
 String isoCode = currency.getCurrencyCode(); // EUR
 ~~~
 
-`Currency` **không lưu số lượng tiền**; nó mô tả đơn vị. Một giao dịch thường cần cả **số tiền** (ví dụ `BigDecimal`) và **mã Currency**. Không lấy kết quả `Currency.getInstance(locale)` rồi suy ra rằng Java đã tính ra giá trị tiền mới.
+`Currency` **does not store a monetary quantity**; it describes the unit. A transaction normally needs both an **amount** (for example `BigDecimal`) and a **Currency code**. Do not take the result of `Currency.getInstance(locale)` and assume Java has computed a new monetary value.
 
-## 6. Ưu tiên giữa `cu` và `rg`
+## 6. Precedence Between `cu` and `rg`
 
-Khóa Unicode `rg` (*region override*) có thể yêu cầu dùng quy tắc vùng khác với region cơ sở của thẻ. Trong ngữ cảnh tiền tệ, `Currency.getInstance(Locale)` từ Java 10 hỗ trợ cả `cu` lẫn `rg`.
+The Unicode key `rg` (*region override*) can request using rules from a region different from the tag's base region. In a currency context, `Currency.getInstance(Locale)` since Java 10 supports both `cu` and `rg`.
 
-Ví dụ, một locale có `en-US` nhưng yêu cầu quy tắc vùng `GB`:
+For example, a locale with `en-US` that requests `GB` regional rules:
 
 ~~~java
 Locale britishRules = Locale.forLanguageTag(
@@ -228,12 +228,12 @@ Locale britishRules = Locale.forLanguageTag(
 
 System.out.println(
         Currency.getInstance(britishRules).getCurrencyCode());
-// GBP (theo dữ liệu vùng GB hiện hành)
+// GBP (per current GB regional data)
 ~~~
 
-Phần giá trị `gbzzzz` là định dạng chuẩn được dùng cho khóa `rg`: **mã vùng `GB` đi kèm hậu tố `zzzz`**. Đây **không phải** một mã tiền tệ. Nó yêu cầu quy tắc địa phương áp dụng vùng GB ở những API có hỗ trợ extension này.
+The value `gbzzzz` is the standard format used for the `rg` key: **region code `GB` followed by the suffix `zzzz`**. This is **not** a currency code. It requests applying GB regional conventions in APIs that support this extension.
 
-Khi có **cả `cu` và `rg`**, **`cu` được ưu tiên** trong quyết định đơn vị tiền tệ:
+When **both `cu` and `rg`** are present, **`cu` takes precedence** in determining the currency unit:
 
 ~~~java
 Locale combined = Locale.forLanguageTag(
@@ -243,26 +243,26 @@ System.out.println(
         Currency.getInstance(combined).getCurrencyCode()); // JPY
 ~~~
 
-Tại đây:
+Here:
 
-1. Locale cơ sở là `en-US`.
-2. `rg=gbzzzz` yêu cầu quy tắc vùng GB.
-3. `cu=jpy` yêu cầu tiền tệ JPY.
-4. **Kết quả là `JPY`**, không phải `USD` hay `GBP`.
+1. The base locale is `en-US`.
+2. `rg=gbzzzz` requests GB regional rules.
+3. `cu=jpy` requests JPY currency.
+4. **The result is `JPY`**, not `USD` or `GBP`.
 
-Quy tắc ưu tiên này được nêu trong Javadoc Java SE hiện hành: nếu cả `cu` và `rg` xuất hiện, giá trị `cu` **thay thế loại tiền tệ ngầm định do `rg` chỉ ra**.
+This precedence rule is stated in the current Java SE Javadoc: if both `cu` and `rg` appear, the `cu` value **overrides the implicit currency implied by `rg`**.
 
-**Không suy luận** rằng `cu` loại bỏ toàn bộ tác động `rg` đối với những dữ liệu locale khác. `cu` tập trung vào **tiền tệ**; `rg` có thể ảnh hưởng các quy ước vùng khác ở những API có hỗ trợ.
+**Do not infer** that `cu` eliminates all effects of `rg` on other locale data. `cu` focuses on **currency**; `rg` can still affect other regional conventions in supporting APIs.
 
-## 7. `NumberFormat.getCurrencyInstance` và khóa `cu`
+## 7. `NumberFormat.getCurrencyInstance` and the `cu` Key
 
-`Currency.getInstance(locale)` lấy **đơn vị tiền tệ**; `NumberFormat.getCurrencyInstance(locale)` tạo một **bộ định dạng giá trị tiền** theo quy tắc locale.
+`Currency.getInstance(locale)` retrieves the **currency unit**; `NumberFormat.getCurrencyInstance(locale)` creates a **currency value formatter** according to locale rules.
 
 ~~~java
 import java.text.NumberFormat;
 import java.util.Locale;
 
-// Trong phương thức:
+// Inside a method:
 Locale locale = Locale.forLanguageTag("en-US-u-cu-eur");
 
 NumberFormat formatter =
@@ -272,42 +272,42 @@ System.out.println(
         formatter.getCurrency().getCurrencyCode()); // EUR
 ~~~
 
-Với các dịch vụ locale hỗ trợ `cu` trong JDK hiện hành, định dạng được tạo bằng `NumberFormat.getCurrencyInstance(locale)` có thể dùng đơn vị tiền tệ do `cu` chỉ định. Cần phân biệt:
+With locale services supporting `cu` in current JDKs, a formatter created via `NumberFormat.getCurrencyInstance(locale)` can use the currency unit specified by `cu`. Distinguish carefully:
 
-- **Loại tiền tệ:** `formatter.getCurrency()`.
-- **Quy tắc trình bày:** ký hiệu, dấu phân cách hàng nghìn, dấu thập phân, khoảng trắng, mẫu hiển thị... còn dựa vào locale và dữ liệu quốc tế hóa.
-- **Số tiền:** giá trị truyền vào `formatter.format(amount)`, **không được chuyển đổi tỷ giá**.
+- **Currency unit:** `formatter.getCurrency()`.
+- **Presentation rules:** symbol, thousands separator, decimal point, spacing, display pattern, etc. still depend on the locale and internationalization data.
+- **Amount:** the value passed to `formatter.format(amount)` **undergoes no exchange-rate conversion**.
 
-Ví dụ:
+Example:
 
 ~~~java
 NumberFormat formatter = NumberFormat.getCurrencyInstance(
         Locale.forLanguageTag("en-US-u-cu-eur"));
 
 String formatted = formatter.format(1234.50);
-// Chuỗi minh họa chịu ảnh hưởng của provider/CLDR.
-// Không cố định một literal để kiểm thử xuyên mọi JDK/locale.
+// The formatted string is affected by the provider/CLDR.
+// Do not hardcode a single literal to test across all JDKs/locales.
 ~~~
 
-Một bản JDK với dữ liệu CLDR nhất định có thể hiển thị biểu tượng euro theo cách riêng. **Không viết kiểm thử bắt buộc chính xác ký hiệu hoặc vị trí khoảng trắng** nếu mục tiêu là xác nhận `cu` đã chọn đúng đơn vị tiền tệ. Hãy dùng:
+A given JDK with specific CLDR data may display the euro symbol in its own way. **Do not write tests requiring an exact symbol or space placement** if the goal is to verify that `cu` selected the right currency unit. Use:
 
 ~~~java
 String code = formatter.getCurrency().getCurrencyCode();
 System.out.println(code.equals("EUR")); // true
 ~~~
 
-### `cu` khác `cf`
+### `cu` Differs from `cf`
 
-Trong Java hiện đại còn có khóa `cf` liên quan đến **currency format style**, ví dụ `cf=account` để yêu cầu cách hiển thị số âm kiểu kế toán khi provider hỗ trợ.
+Modern Java also has the `cf` key related to **currency format style**, for example `cf=account` to request accounting-style negative display when supported by the provider.
 
-- **`cu`**: chọn **loại tiền tệ** (`EUR`, `USD`, `JPY`...).
-- **`cf`**: chọn **phong cách định dạng tiền tệ**, không tự xác định loại tiền tệ.
-- **`nu`**: chọn **hệ chữ số**, không tự xác định tiền tệ.
-- **`rg`**: yêu cầu **quy tắc vùng** với các dịch vụ có hỗ trợ.
+- **`cu`**: selects the **currency type** (`EUR`, `USD`, `JPY`, ...).
+- **`cf`**: selects the **currency format style**; does not determine the currency unit itself.
+- **`nu`**: selects the **numbering system**; does not determine the currency itself.
+- **`rg`**: requests **regional rules** for supporting services.
 
-Không nên lẫn lộn các khóa vì chúng có thể cùng xuất hiện dưới extension `-u-`. Bài này tập trung vào **`cu`** được Java 10 mở rộng hỗ trợ; các khóa khác được nhắc để phân biệt chức năng hiện hành.
+Do not confuse these keys because they can appear together under the `-u-` extension. This lesson focuses on **`cu`**, whose support was expanded in Java 10; the other keys are mentioned to distinguish current capabilities.
 
-### `NumberFormat.setCurrency` không đồng nghĩa tạo formatter mới
+### `NumberFormat.setCurrency` Is Not Equivalent to Creating a New Formatter
 
 ~~~java
 NumberFormat existing =
@@ -316,39 +316,39 @@ NumberFormat existing =
 existing.setCurrency(Currency.getInstance("JPY"));
 ~~~
 
-`setCurrency` thay **đơn vị tiền tệ được liên kết** với formatter, nhưng Javadoc nói rõ phương thức này **không tự cập nhật giá trị minimum/maximum fraction digits**. Nếu mục tiêu là định dạng tiền tệ theo toàn bộ quy tắc locale mới, nên tạo formatter mới từ locale phù hợp, hoặc cấu hình chi tiết một cách có chủ đích.
+`setCurrency` changes **the currency unit associated** with the formatter, but the Javadoc explicitly notes that this method **does not automatically update the minimum/maximum fraction digits**. If the goal is to format currency according to all rules of a new locale, create a new formatter from the appropriate locale or configure those details intentionally.
 
-Đây là lý do việc chọn loại tiền tệ không đồng nghĩa với mọi quy tắc định dạng tự được cập nhật theo cách bạn kỳ vọng.
+This is why selecting a currency unit does not automatically mean every formatting rule updates the way you might expect.
 
-## 8. Chọn mã tiền tệ hợp lệ và xử lý dữ liệu không tin cậy
+## 8. Choosing Valid Currency Codes and Handling Untrusted Data
 
-Một giá trị `cu` theo Unicode locale data thường dùng mã tiền tệ ba chữ cái theo ISO 4217 hoặc mã được định nghĩa trong dữ liệu Unicode/CLDR.
+A `cu` value in Unicode locale data typically uses a three-letter ISO 4217 currency code or a code defined in Unicode/CLDR data.
 
 ~~~text
 usd   eur   jpy   vnd   gbp
 ~~~
 
-Nhưng cần phân biệt **hợp lệ về cú pháp** và **được runtime hỗ trợ về ngữ nghĩa**:
+However, you must distinguish **syntactic validity** from **semantic support by the runtime**:
 
-- `Locale.Builder.setUnicodeLocaleKeyword` kiểm tra tính **well-formed** của khóa/type Unicode extension, không phải một dịch vụ kiểm tra mọi mã tiền tệ hiện hành.
-- `Locale.forLanguageTag` phân tích language tag BCP 47, không phải trình xác minh mã ISO 4217 của nghiệp vụ.
-- `Currency.getInstance(String)` yêu cầu một **mã tiền tệ được Java hỗ trợ**; mã không được hỗ trợ sẽ gây `IllegalArgumentException`.
-- Dữ liệu tiền tệ, trạng thái mã hiện hành/lịch sử và provider có thể thay đổi theo phiên bản JDK.
+- `Locale.Builder.setUnicodeLocaleKeyword` validates **well-formedness** of the Unicode extension key/type, not whether every currency code is currently active.
+- `Locale.forLanguageTag` parses a BCP 47 language tag, not a business ISO 4217 validator.
+- `Currency.getInstance(String)` requires a **currency code supported by Java**; an unsupported code causes `IllegalArgumentException`.
+- Currency data, current/historical code status, and providers can vary across JDK versions.
 
-Nếu người dùng nhập mã tiền tệ dưới dạng chuỗi, có thể chuẩn hóa và xác thực **trước khi** xây Locale:
+If a user enters a currency code as a string, you can normalize and validate it **before** building the Locale:
 
 ~~~java
 import java.util.Currency;
 import java.util.Locale;
 
-// Trong phương thức:
-String inputCode = "eur"; // Ví dụ đến từ cấu hình đáng tin cậy.
+// Inside a method:
+String inputCode = "eur"; // Example coming from trusted configuration.
 
 String canonicalCode =
         inputCode.trim().toUpperCase(Locale.ROOT);
 
 Currency selected = Currency.getInstance(canonicalCode);
-// Nếu mã không được hỗ trợ, có thể ném IllegalArgumentException.
+// If the code is unsupported, may throw IllegalArgumentException.
 
 Locale locale = new Locale.Builder()
         .setLanguage("en")
@@ -359,27 +359,27 @@ Locale locale = new Locale.Builder()
         .build();
 ~~~
 
-**Đừng chỉ kiểm tra regex `[A-Za-z]{3}`** rồi xem đó là mã tiền tệ Java hỗ trợ. Độ dài ba chữ là điều kiện cú pháp phổ biến, nhưng chưa chắc là mã đã đăng ký. Trong ứng dụng thanh toán, còn cần kiểm tra **danh sách loại tiền tệ mà nghiệp vụ thực tế hỗ trợ**, không chỉ kiểm tra trong Java.
+**Do not just check the regex `[A-Za-z]{3}`** and treat it as a Java-supported currency code. Three-letter length is a common syntactic condition, not proof of a registered code. In payment applications, you must also validate against **the list of currencies your business actually supports**, not just Java's check.
 
-Với đầu vào không tin cậy, cần bắt và xử lý lỗi đầu vào có chủ đích. Không tự chọn một mã dự phòng im lặng nếu điều đó có thể làm thay đổi đơn vị tiền tệ của giao dịch.
+For untrusted input, catch and handle input errors deliberately. Do not silently pick a fallback currency code if doing so could alter the currency unit of a transaction.
 
-### Tránh giả định “mọi Locale luôn có Currency”
+### Avoid Assuming "Every Locale Always Has a Currency"
 
-Javadoc `Currency.getInstance(Locale)` nói rằng có những vùng **không có loại tiền tệ**, do đó kết quả có thể là **`null`**. Nó cũng có thể ném `IllegalArgumentException` khi vùng không được hỗ trợ và `NullPointerException` khi đối số locale là null. Vì vậy khi dùng các locale động/ít gặp, không nên luôn dereference kết quả một cách mù quáng.
+The `Currency.getInstance(Locale)` Javadoc states that some regions **have no currency**, so the result can be **`null`**. It can also throw `IllegalArgumentException` when the region is unsupported and `NullPointerException` when the locale argument is null. Therefore, when working with dynamic/uncommon locales, do not blindly dereference the result.
 
 ~~~java
 Currency resolved = Currency.getInstance(locale);
 
 if (resolved == null) {
-    // Ứng dụng quyết định cách xử lý vùng không có tiền tệ.
+    // The application decides how to handle regions with no currency.
 }
 ~~~
 
-Đoạn trên minh họa trong phương thức, với `locale` đã tồn tại và có dữ liệu hợp lệ. Một locale có `cu` hợp lệ có thể yêu cầu đơn vị rõ ràng; nhưng vẫn cần xử lý đúng các trường hợp dữ liệu cấu hình không hợp lệ.
+The snippet above is illustrative inside a method where `locale` already exists and has valid data. A locale with a valid `cu` can explicitly request a unit; nonetheless, invalid configuration data cases must still be handled properly.
 
-## 9. Chương trình đầy đủ: `cu`, `rg`, Builder và NumberFormat
+## 9. Complete Program: `cu`, `rg`, Builder, and NumberFormat
 
-Lưu mã sau thành tệp **`CurrencyCuDemo.java`**. Ví dụ dùng các API có mặt từ Java 10 hoặc trước đó và chạy tốt với **JDK 17+**.
+Save the following code as **`CurrencyCuDemo.java`**. The example uses APIs present in Java 10 or earlier and runs cleanly on **JDK 17+**.
 
 ~~~java
 import java.text.NumberFormat;
@@ -426,7 +426,7 @@ public class CurrencyCuDemo {
         System.out.println("combinedCurrency="
                 + Currency.getInstance(both).getCurrencyCode());
 
-        // Kiểm tra mã đơn vị; không phụ thuộc chuỗi ký hiệu tiền tệ.
+        // Check unit code; do not depend on currency symbol strings.
         System.out.println("formatterEUR="
                 + NumberFormat.getCurrencyInstance(eur)
                         .getCurrency().getCurrencyCode());
@@ -446,14 +446,14 @@ public class CurrencyCuDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac CurrencyCuDemo.java
 java CurrencyCuDemo
 ~~~
 
-**`stdout` được kiểm thử trên JDK 24 với dữ liệu locale tiêu chuẩn:**
+**`stdout` tested on JDK 24 with standard locale data:**
 
 ~~~text
 base=en-US
@@ -473,23 +473,23 @@ sameLocaleCountry=true
 selectedCode=EUR
 ~~~
 
-Cách đọc kết quả:
+How to read the results:
 
-1. `euTag=en-US-u-cu-eur` và `cuType=eur`: `Locale` đã lưu extension `cu` theo thẻ BCP 47.
-2. `usCurrency=USD`: locale Hoa Kỳ không override suy ra đơn vị USD từ vùng.
-3. `overrideEUR=EUR`, `overrideJPY=JPY`: chính khóa `cu` chọn đơn vị tiền tệ khác, **không thay vùng US**.
-4. `vnTag=vi-VN-u-cu-usd` và `vnCurrency=USD`: `Locale.Builder` tạo extension `cu` chính xác.
-5. `rgCurrency=GBP`: với `rg=gbzzzz`, quy tắc vùng GB chọn GBP trong bộ dữ liệu hiện hành.
-6. `combinedCurrency=JPY`: khi có cả `rg` và `cu`, **`cu` được ưu tiên** để chọn đơn vị tiền tệ.
-7. Ba dòng `formatter...` đọc **mã của Currency đang được NumberFormat sử dụng**, tránh phụ thuộc biểu tượng hiển thị và khoảng trắng giữa các quốc gia.
-8. `sameLocaleCountry=true` chứng minh `cu` không đổi trường vùng cơ sở của Locale.
-9. `selectedCode=EUR` cho thấy có thể lấy trực tiếp một `Currency` từ mã ISO 4217 mà không cần xây Locale khi không muốn biểu diễn ngữ cảnh địa phương.
+1. `euTag=en-US-u-cu-eur` and `cuType=eur`: `Locale` stored the `cu` extension per BCP 47.
+2. `usCurrency=USD`: the US locale without override infers USD from the region.
+3. `overrideEUR=EUR`, `overrideJPY=JPY`: the `cu` key selects a different currency unit, **without changing the US region**.
+4. `vnTag=vi-VN-u-cu-usd` and `vnCurrency=USD`: `Locale.Builder` builds the `cu` extension accurately.
+5. `rgCurrency=GBP`: with `rg=gbzzzz`, GB regional rules select GBP in the current dataset.
+6. `combinedCurrency=JPY`: when both `rg` and `cu` are present, **`cu` takes precedence** in choosing the currency unit.
+7. The three `formatter...` lines read **the code of the Currency used by NumberFormat**, avoiding reliance on display symbols and spacing across countries.
+8. `sameLocaleCountry=true` proves `cu` does not alter the base region field of Locale.
+9. `selectedCode=EUR` shows you can obtain a `Currency` directly from an ISO 4217 code without building a Locale when no regional context is needed.
 
-**Giới hạn của `stdout`:** Đây là kết quả theo bộ dữ liệu và locale provider tiêu chuẩn của JDK được thử. Tài liệu `NumberFormat` lưu ý provider có thể không hỗ trợ mọi extension; không nên hứa tuyệt đối mọi phiên bản/triển khai Java tùy biến có biểu tượng, pattern hoặc fraction digits giống nhau. Riêng nội dung về cơ chế `cu` và thứ tự ưu tiên `cu`/`rg` dựa trên đặc tả Java hiện hành.
+**Limitations of `stdout`:** These results reflect the standard dataset and locale provider of the tested JDK. `NumberFormat` documentation notes that providers might not support every extension; one should not promise that every customized Java version/implementation has identical symbols, patterns, or fraction digits. Specifically, the `cu` mechanism and `cu`/`rg` precedence order are based on the current Java specification.
 
-## 10. Khóa `cu` không thực hiện quy đổi tỷ giá
+## 10. The `cu` Key Does Not Perform Exchange-Rate Conversion
 
-Một hiểu nhầm nguy hiểm trong ứng dụng tài chính là xem việc đổi `USD` sang `EUR` bằng `cu` như một phép đổi tiền.
+A dangerous misconception in financial applications is treating switching from `USD` to `EUR` via `cu` as a currency conversion.
 
 ~~~java
 Locale displayLocale =
@@ -499,173 +499,173 @@ NumberFormat format =
         NumberFormat.getCurrencyInstance(displayLocale);
 
 String displayed = format.format(100);
-// Đây là cách ĐỊNH DẠNG số 100 với đơn vị được chọn.
-// Không có bước tự chuyển 100 USD thành số EUR tương ứng.
+// This FORMATS the number 100 with the selected unit.
+// There is no automatic step converting 100 USD to the equivalent EUR amount.
 ~~~
 
-**`cu` chỉ chọn đơn vị của biểu diễn tiền tệ**, không lưu hay tìm tỷ giá, không tính toán số lượng đơn vị mới.
+**`cu` only selects the unit for currency presentation**; it does not store or look up exchange rates, nor compute a new unit quantity.
 
-Ví dụ nghiệp vụ: hệ thống đã có giá **100 USD**. Muốn biểu diễn số tiền tương đương bằng **EUR**, cần:
+Business example: the system already has a price of **100 USD**. To represent the equivalent amount in **EUR**, you must:
 
-1. Xác định nguồn và thời điểm tỷ giá `USD → EUR` theo chính sách nghiệp vụ.
-2. Tính toán bằng loại số phù hợp (thường dùng `BigDecimal`).
-3. Áp dụng quy tắc làm tròn/đơn vị phụ phù hợp với kết quả.
-4. Gắn rõ Currency `EUR` cho giá trị sau khi đã quy đổi.
-5. Dùng locale/formatter phù hợp để **trình bày** giá trị đó.
+1. Determine the source and timestamp of the `USD → EUR` exchange rate per business policy.
+2. Compute using an appropriate numeric type (commonly `BigDecimal`).
+3. Apply rounding/minor-unit rules appropriate to the result.
+4. Explicitly attach `Currency` `EUR` to the converted value.
+5. Use an appropriate locale/formatter to **present** that value.
 
-Nếu bỏ bước quy đổi mà chỉ thay `cu=eur`, chương trình có thể hiển thị **100 EUR** trong khi dữ liệu gốc vẫn là **100 USD**, gây sai nghĩa tiền tệ nghiêm trọng.
+If you skip the conversion step and only change `cu=eur`, the program may display **100 EUR** when the underlying data is still **100 USD**, causing a serious monetary error.
 
-### Với tiền nên dùng `BigDecimal`
+### Use `BigDecimal` for Money
 
 ~~~java
 import java.math.BigDecimal;
 import java.util.Currency;
 
-// Đây là dữ liệu mô hình hóa ví dụ, không phải tỷ giá thị trường.
+// This is illustrative modeling data, not a market exchange rate.
 BigDecimal amount = new BigDecimal("100.00");
 Currency unit = Currency.getInstance("USD");
 ~~~
 
-`BigDecimal` xử lý số thập phân chính xác hơn `double` cho nhiều phép tính tiền tệ. Tuy nhiên nó cũng **không tự thực hiện quy đổi tỷ giá** hoặc tự biết quy tắc hạch toán. Cần thiết kế nghiệp vụ đầy đủ.
+`BigDecimal` handles decimal numbers more accurately than `double` for many monetary calculations. However, it also **does not automatically perform exchange-rate conversion** or know accounting rules. Full business design is still required.
 
-## 11. Mã `cu`, ký hiệu, quy tắc phần thập phân và locale provider
+## 11. `cu` Codes, Symbols, Fraction Digit Rules, and Locale Providers
 
-### Đừng nhầm ISO code với ký hiệu hiển thị
+### Do Not Confuse ISO Codes with Display Symbols
 
-`USD` và `EUR` là **mã tiền tệ**; ký hiệu `$` và `€` là dữ liệu phục vụ hiển thị. Ký hiệu có thể thay đổi theo locale hoặc theo quy tắc phân biệt nhiều đồng tiền dùng chung biểu tượng.
+`USD` and `EUR` are **currency codes**; symbols `$` and `€` are display data. Symbols can vary by locale or by disambiguation rules when multiple currencies share a symbol.
 
 ~~~java
 Currency currency = Currency.getInstance("EUR");
 
 String code = currency.getCurrencyCode(); // EUR
 String symbol = currency.getSymbol(Locale.US);
-// symbol phụ thuộc dữ liệu hiển thị của locale.
+// symbol depends on the locale's display data.
 ~~~
 
-Để truyền dữ liệu giữa các hệ thống, **mã tiền tệ** thường rõ ràng hơn ký hiệu. Một ký hiệu không phải một định danh duy nhất cho mọi loại tiền tệ.
+For transmitting data between systems, **currency codes** are generally clearer than symbols. A symbol is not a unique identifier across all currencies.
 
-### Fraction digits không phải tỷ giá
+### Fraction Digits Are Not Exchange Rates
 
-`Currency.getDefaultFractionDigits()` trả về số chữ số thập phân mặc định cho Currency trong dữ liệu runtime, ví dụ **USD thường là 2**, **JPY thường là 0**. Điều đó là quy tắc biểu diễn đơn vị phụ; **không có nghĩa JPY được tính bằng 100 lần USD** hay tương tự.
+`Currency.getDefaultFractionDigits()` returns the default number of decimal digits for a Currency in runtime data, for example **USD is typically 2**, **JPY is typically 0**. That is a minor-unit presentation rule; **it does not mean JPY is 100 times USD** or anything similar.
 
 ~~~java
 Currency usd = Currency.getInstance("USD");
 Currency jpy = Currency.getInstance("JPY");
 
-// Ví dụ theo dữ liệu thông dụng:
+// Example based on common data:
 System.out.println(usd.getDefaultFractionDigits()); // 2
 System.out.println(jpy.getDefaultFractionDigits()); // 0
 ~~~
 
-Với ứng dụng thanh toán, hãy đối chiếu quy tắc làm tròn, chữ số phần thập phân và dữ liệu tiền tệ mà nghiệp vụ thực sự hỗ trợ. Một số loại tiền tệ đặc biệt có thể không có giá trị chữ số phần thập phân thông thường.
+For payment applications, cross-check rounding rules, fraction digits, and currency data actually supported by the business. Some special currencies may not have conventional fraction digit values.
 
-### Kết quả có thể phụ thuộc dữ liệu địa phương
+### Results Can Depend on Locale Data
 
-Java sử dụng locale data provider, thường gồm dữ liệu **CLDR**. Phiên bản dữ liệu này có thể thay đổi qua JDK, các provider cài đặt thêm có thể ảnh hưởng biểu tượng và mẫu định dạng. Việc cắt giảm module locale data trong một runtime tùy biến cũng có thể thay đổi khả năng hiển thị với một locale cụ thể.
+Java uses locale data providers, typically including **CLDR** data. The version of this data can change across JDKs, and installed providers can affect symbols and formatting patterns. Trimming locale data modules in a custom runtime can also alter formatting capabilities for a specific locale.
 
-**Vì thế:** nếu muốn kiểm tra `cu`, hãy ưu tiên đọc `getUnicodeLocaleType("cu")` và `Currency.getCurrencyCode()`, hơn là cố định chuỗi đã format chứa ký hiệu, khoảng trắng, dấu thập phân trong bài test không kiểm soát provider.
+**Therefore:** if you want to verify `cu`, prefer reading `getUnicodeLocaleType("cu")` and `Currency.getCurrencyCode()` rather than hardcoding formatted strings containing symbols, spaces, and decimal separators in tests that do not control the provider.
 
-## 12. Các lưu ý khi sử dụng trong ứng dụng
+## 12. Application Usage Notes
 
-### Đừng sửa `Locale` toàn cục chỉ để định dạng một giá trị
+### Do Not Mutate the Global `Locale` Just to Format One Value
 
 ~~~java
-// Không cần thay Locale mặc định của toàn JVM:
+// No need to change the JVM-wide default Locale:
 Locale requested = Locale.forLanguageTag("en-US-u-cu-eur");
 
 NumberFormat formatter =
         NumberFormat.getCurrencyInstance(requested);
 ~~~
 
-Ưu tiên truyền **`Locale` tường minh** tới API cần nó. Gọi `Locale.setDefault(...)` thay default JVM có thể ảnh hưởng những đoạn code khác cùng tiến trình, nhất là trong dịch vụ có nhiều người dùng.
+Prefer passing an **explicit `Locale`** to the API that needs it. Calling `Locale.setDefault(...)` changes the JVM default and can affect other code in the same process, especially in multi-user services.
 
-### `Locale` và `Currency` không phải nơi lưu trạng thái thay đổi liên tục
+### `Locale` and `Currency` Are Not Places to Store Rapidly Changing State
 
-Các đối tượng `Locale` và `Currency` dùng để mô tả thuộc tính quốc tế hóa/đơn vị. Không dùng chúng như một cache tỷ giá hoặc nơi lưu giá tiền đang biến động.
+`Locale` and `Currency` objects describe internationalization properties and currency units. Do not use them as an exchange-rate cache or a place to hold fluctuating prices.
 
-### `NumberFormat` không được bảo đảm an toàn đồng thời
+### `NumberFormat` Is Not Guaranteed Thread-Safe
 
-Theo Javadoc, các đối tượng `NumberFormat` nói chung **không synchronized**. Nếu nhiều luồng cùng dùng một instance và có thao tác đọc/đổi cấu hình, cần kiểm soát đồng bộ. Cách đơn giản là **tạo formatter riêng cho từng luồng/lượt xử lý** hoặc có giao thức quản lý instance an toàn.
+According to the Javadoc, `NumberFormat` instances are generally **not synchronized**. If multiple threads share an instance and perform reads or configuration changes, synchronization must be controlled. The simpler approach is to **create a separate formatter per thread/request** or follow a safe instance-management protocol.
 
-### Xác thực quyết định tiền tệ theo nghiệp vụ
+### Validate Currency Decisions Against Business Rules
 
-Một người dùng có thể chọn locale `vi-VN-u-cu-usd` để xem báo giá bằng USD. Điều đó chỉ xác định **đơn vị được yêu cầu để trình bày**. Hệ thống vẫn phải kiểm tra:
+A user might choose locale `vi-VN-u-cu-usd` to view price quotes in USD. That only specifies **the requested display unit**. The system must still verify:
 
-- Đồng tiền giao dịch có được phép sử dụng trong thị trường/sản phẩm cụ thể không?
-- Giá gốc là đồng nào?
-- Có cần tỷ giá, thuế, phí và làm tròn theo đơn vị tiền tệ không?
-- Đơn vị hiển thị có nhất quán với đơn vị được thanh toán/lưu trữ không?
-- Có phải locale được người dùng tự nhập từ nguồn thiếu tin cậy không?
+- Is the transaction currency permitted in that specific market/product?
+- What is the original price currency?
+- Are exchange rates, taxes, fees, and currency-specific rounding needed?
+- Is the display unit consistent with the settlement/stored unit?
+- Did the locale come from user input of an untrusted source?
 
-Đừng tin một chuỗi `cu` từ client như bằng chứng đơn vị thanh toán thực tế. Định danh tiền tệ phải được xác nhận theo dữ liệu giao dịch ở phía xử lý nghiệp vụ.
+Do not trust a `cu` string from the client as proof of the actual settlement unit. Currency identity must be confirmed from transaction data in business processing.
 
-## 13. Các lỗi hay gặp
+## 13. Common Mistakes
 
-| Sai lầm | Giải thích đúng |
+| Misconception | Correct Explanation |
 | --- | --- |
-| “`cu` là tên quốc gia.” | `cu` chọn loại tiền tệ, không thay `getCountry()`. |
-| “`en-US-u-cu-eur` là tiếng Anh ở châu Âu.” | Vùng cơ sở vẫn `US`; chỉ yêu cầu tiền tệ EUR. |
-| “`cu` thực hiện quy đổi tỷ giá.” | Không; nó không tính hay lưu tỷ giá. |
-| “`getUnicodeLocaleType("cu")` trả `EUR`.” | Thường nhận `eur` theo chuẩn tag; mã `Currency` lấy qua `getCurrencyCode()` là `EUR`. |
-| “`rg` có quyền ưu tiên hơn `cu` khi chọn tiền tệ.” | Theo `Currency.getInstance(Locale)`, `cu` **ưu tiên** hơn loại tiền tệ ngầm định từ `rg`. |
-| “Locale có `cu` nên mọi API quốc tế hóa đều phải hiểu `cu`.” | Hợp đồng hỗ trợ tùy API/provider; không thể suy rộng. |
-| “Có thể dùng `Locale.Builder` để kiểm tra toàn bộ mã tiền tệ ISO.” | Builder kiểm tra cú pháp; cần xác thực hỗ trợ/nghiệp vụ riêng. |
-| “`NumberFormat` sẽ in ký hiệu giống nhau ở mọi JDK.” | Mẫu/ký hiệu phụ thuộc locale và dữ liệu/provider. |
-| “Đổi `formatter.setCurrency` tự cập nhật fraction digits.” | Javadoc nói rõ không tự cập nhật min/max fraction digits. |
-| “Nên dùng `new Locale("en", "US")` cho mã Java mới.” | Constructor đã deprecated trong Java hiện đại; dùng `forLanguageTag`/`Builder` hoặc factory phù hợp. |
-| “Mỗi thẻ Locale luôn suy ra được một loại tiền tệ.” | Một số vùng không có currency; còn có trường hợp cấu hình không hợp lệ. |
-| “Có thể dùng ký hiệu `$` thay mã ISO 4217 trong dữ liệu giao dịch.” | Ký hiệu có thể mơ hồ; lưu mã tiền tệ rõ ràng. |
+| “`cu` is a country name.” | `cu` selects the currency type; it does not change `getCountry()`. |
+| “`en-US-u-cu-eur` means English in Europe.” | The base region remains `US`; it only requests EUR currency. |
+| “`cu` performs exchange-rate conversion.” | No; it neither computes nor stores exchange rates. |
+| “`getUnicodeLocaleType("cu")` returns `EUR`.” | Usually returns `eur` per tag conventions; the `Currency` code via `getCurrencyCode()` is `EUR`. |
+| “`rg` takes precedence over `cu` when choosing currency.” | Per `Currency.getInstance(Locale)`, `cu` **takes precedence** over the implicit currency from `rg`. |
+| “A Locale has `cu`, so every i18n API must understand `cu`.” | Support contracts depend on the API/provider; do not generalize blindly. |
+| “`Locale.Builder` can validate all ISO currency codes.” | Builder validates syntax; validate runtime support/business rules separately. |
+| “`NumberFormat` will print identical symbols on every JDK.” | Patterns/symbols depend on locale and data/providers. |
+| “Calling `formatter.setCurrency` automatically updates fraction digits.” | Javadoc explicitly states it does not update min/max fraction digits. |
+| “You should use `new Locale("en", "US")` in new Java code.” | That constructor is deprecated in modern Java; use `forLanguageTag`/`Builder` or appropriate factories. |
+| “Every Locale tag always implies a currency.” | Some regions have no currency; invalid configurations can also occur. |
+| “You can use the `$` symbol instead of ISO 4217 codes in transaction data.” | Symbols can be ambiguous; store explicit currency codes. |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Câu 1: `cu` thay đổi điều gì?
+### Question 1: What Does `cu` Change?
 
 ~~~java
 Locale locale = Locale.forLanguageTag("en-US-u-cu-jpy");
 ~~~
 
-**Đáp án:** Locale cơ sở vẫn `en-US`, khóa `cu` yêu cầu tiền tệ `JPY` cho các API hỗ trợ. `locale.getCountry()` vẫn trả `US`. Không có bước tự động chuyển đổi một số tiền USD sang JPY.
+**Answer:** The base locale remains `en-US`, and the `cu` key requests `JPY` currency for supporting APIs. `locale.getCountry()` still returns `US`. There is no automatic conversion from a USD amount to JPY.
 
-### Câu 2: Cùng vùng, khác tiền tệ
+### Question 2: Same Region, Different Currency
 
 ~~~java
 Locale us = Locale.forLanguageTag("en-US");
 Locale usEuro = Locale.forLanguageTag("en-US-u-cu-eur");
 ~~~
 
-Kết quả `Currency.getInstance(...)` cho hai đối tượng là gì?
+What are the `Currency.getInstance(...)` results for the two objects?
 
-**Đáp án:** `USD` và `EUR` theo dữ liệu tiêu chuẩn hiện hành. `getCountry()` của cả hai đều là `US`.
+**Answer:** `USD` and `EUR` per current standard data. `getCountry()` for both is `US`.
 
-### Câu 3: Khi `cu` và `rg` cùng xuất hiện
+### Question 3: When Both `cu` and `rg` Appear
 
 ~~~java
 Locale locale = Locale.forLanguageTag(
         "en-US-u-cu-jpy-rg-gbzzzz");
 ~~~
 
-Loại tiền tệ nào có quyền ưu tiên, và mã Currency là gì?
+Which currency takes precedence, and what is the Currency code?
 
-**Đáp án:** `cu=jpy` ưu tiên hơn tiền tệ ngầm định do `rg=gbzzzz`, nên `Currency.getInstance(locale).getCurrencyCode()` là `JPY`.
+**Answer:** `cu=jpy` takes precedence over the currency implied by `rg=gbzzzz`, so `Currency.getInstance(locale).getCurrencyCode()` is `JPY`.
 
-### Câu 4: Đọc giá trị extension
+### Question 4: Reading Extension Values
 
 ~~~java
 Locale locale = Locale.forLanguageTag("vi-VN-u-cu-usd");
 System.out.println(locale.getUnicodeLocaleType("cu"));
 ~~~
 
-**Đáp án:** In `usd`. Hàm này đọc type của extension; nếu muốn mã tiền tệ ISO chữ hoa, dùng `Currency.getInstance(locale).getCurrencyCode()` và nhận `USD`.
+**Answer:** Prints `usd`. This method reads the extension type; if you want the uppercase ISO currency code, use `Currency.getInstance(locale).getCurrencyCode()` and get `USD`.
 
-### Câu 5: Một con số được định dạng thành EUR đã được quy đổi?
+### Question 5: Has a Number Formatted as EUR Been Converted?
 
-Ứng dụng có giá gốc `100 USD` và gọi `NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-US-u-cu-eur")).format(100)`. Điều này đã tính số EUR tương đương chưa?
+The application has an original price of `100 USD` and calls `NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-US-u-cu-eur")).format(100)`. Has this calculated the equivalent EUR amount?
 
-**Đáp án:** **Chưa.** Formatter chỉ trình bày con số `100` bằng quy ước tiền tệ được chọn. Cần thực hiện chuyển đổi tỷ giá theo nghiệp vụ trước khi hiển thị một số tiền thực sự định giá bằng EUR.
+**Answer:** **No.** The formatter simply presents the number `100` using the selected currency conventions. Business exchange-rate conversion must be performed before displaying an amount actually priced in EUR.
 
-### Câu 6: Chọn API tạo Locale
+### Question 6: Choosing a Locale Creation API
 
-Khi một hệ thống có ba biến `language="vi"`, `region="VN"`, `currency="USD"` và cần code Java 10+, có thể tạo Locale như thế nào?
+When a system has three variables `language="vi"`, `region="VN"`, `currency="USD"` and needs Java 10+ code, how can the Locale be created?
 
 ~~~java
 var locale = new Locale.Builder()
@@ -675,28 +675,28 @@ var locale = new Locale.Builder()
         .build();
 ~~~
 
-**Đáp án:** Đúng; kết quả `toLanguageTag()` là `vi-VN-u-cu-usd`. Dùng builder hiện hành, không cần constructor Locale deprecated.
+**Answer:** Correct; `toLanguageTag()` yields `vi-VN-u-cu-usd`. Uses the current builder, without needing deprecated Locale constructors.
 
-### Câu 7: Cần kiểm thử điều gì cho `cu`?
+### Question 7: What Should Be Tested for `cu`?
 
-**Đáp án:** Kiểm tra `getUnicodeLocaleType("cu")`, `Currency.getInstance(locale).getCurrencyCode()`, và khi cần `NumberFormat.getCurrencyInstance(locale).getCurrency().getCurrencyCode()`. Không mặc định kiểm tra chuỗi ký hiệu `$`/`€` với dấu cách hoặc quy tắc phân cách giống nhau trên mọi provider.
+**Answer:** Check `getUnicodeLocaleType("cu")`, `Currency.getInstance(locale).getCurrencyCode()`, and when needed `NumberFormat.getCurrencyInstance(locale).getCurrency().getCurrencyCode()`. Do not assume identical `$`/`€` symbol strings with spaces or separators across all providers.
 
-## 15. Tổng kết
+## 15. Summary
 
-- **`cu` là khóa Unicode locale extension cho `currency type`**, được Java 10 mở rộng hỗ trợ theo **JEP 314**, và vẫn dùng được ở Java hiện đại.
-- Thẻ như **`en-US-u-cu-eur`** giữ language/region cơ sở `en-US` nhưng yêu cầu **EUR** thay vì tiền tệ mặc định vùng Hoa Kỳ.
-- Tạo locale bằng **`Locale.forLanguageTag`** hoặc **`Locale.Builder.setUnicodeLocaleKeyword("cu", "...")`**; đọc khóa bằng **`getUnicodeLocaleType("cu")`**.
-- **`Currency.getInstance(Locale)`** nhận biết `cu`; **khi có cả `cu` và `rg`, `cu` được ưu tiên** để quyết định loại tiền tệ.
-- **`NumberFormat.getCurrencyInstance(locale)`** có thể sử dụng loại tiền tệ đó trong môi trường hỗ trợ, nhưng kiểu hiển thị và ký hiệu phụ thuộc locale/provider.
-- **Không nhầm chọn currency với đổi tỷ giá**; `Currency` không chứa số tiền, còn `cu` không thay đổi giá trị số.
-- **Xác thực mã Currency và nghiệp vụ**, ưu tiên mã ISO rõ ràng; cân nhắc dữ liệu CLDR và cách quản lý formatter trong ứng dụng nhiều luồng.
+- **`cu` is the Unicode locale extension key for `currency type`**, with support expanded in Java 10 via **JEP 314**, and it remains usable in modern Java.
+- A tag like **`en-US-u-cu-eur`** keeps the base language/region `en-US` while requesting **EUR** instead of the US region's default currency.
+- Create locales with **`Locale.forLanguageTag`** or **`Locale.Builder.setUnicodeLocaleKeyword("cu", "...")`**; read the key with **`getUnicodeLocaleType("cu")`**.
+- **`Currency.getInstance(Locale)`** recognizes `cu`; **when both `cu` and `rg` are present, `cu` takes precedence** in determining the currency unit.
+- **`NumberFormat.getCurrencyInstance(locale)`** can use that currency in supporting environments, though display styles and symbols depend on the locale/provider.
+- **Do not confuse selecting a currency with currency conversion**; `Currency` holds no amount, and `cu` does not change numeric values.
+- **Validate Currency codes and business rules**, prefer explicit ISO codes, and account for CLDR data and formatter management in multithreaded applications.
 
-### Tham khảo chính thức và hiện hành
+### Official and Current References
 
-1. [OpenJDK — JEP 314: Additional Unicode Language-Tag Extensions](https://openjdk.org/jeps/314) — nguồn gốc hỗ trợ `cu`/`rg` từ Java 10.
-2. [Java SE 26 — `Currency.getInstance(Locale)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Currency.html#getInstance(java.util.Locale)) — quy tắc `cu`/`rg` và thứ tự ưu tiên.
+1. [OpenJDK — JEP 314: Additional Unicode Language-Tag Extensions](https://openjdk.org/jeps/314) — origin of `cu`/`rg` support from Java 10.
+2. [Java SE 26 — `Currency.getInstance(Locale)`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Currency.html#getInstance(java.util.Locale)) — `cu`/`rg` rules and precedence order.
 3. [Java SE 26 — `Locale`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.html) — language tags, Unicode extensions, `getUnicodeLocaleType`.
-4. [Java SE 26 — `Locale.Builder.setUnicodeLocaleKeyword`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.Builder.html#setUnicodeLocaleKeyword(java.lang.String,java.lang.String)) — tạo và thay đổi khóa Unicode.
-5. [Java SE 26 — `NumberFormat`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html) — locale extensions, currency formatting, provider và synchronization.
-6. [Unicode UTS #35 — Unicode Currency Identifier](https://unicode.org/reports/tr35/) — định nghĩa khóa `cu` trong CLDR/LDML.
-7. [Oracle — Supported Locales in JDK 26](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html) — provider và Unicode locale extensions được hỗ trợ.
+4. [Java SE 26 — `Locale.Builder.setUnicodeLocaleKeyword`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Locale.Builder.html#setUnicodeLocaleKeyword(java.lang.String,java.lang.String)) — creating and modifying Unicode keys.
+5. [Java SE 26 — `NumberFormat`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/NumberFormat.html) — locale extensions, currency formatting, providers, and synchronization.
+6. [Unicode UTS #35 — Unicode Currency Identifier](https://unicode.org/reports/tr35/) — definition of the `cu` key in CLDR/LDML.
+7. [Oracle — Supported Locales in JDK 26](https://www.oracle.com/java/technologies/javase/jdk26-supported-locales.html) — supported providers and Unicode locale extensions.

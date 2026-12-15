@@ -1,26 +1,26 @@
-# Đọc lỗi biên dịch, stack trace và gỡ lỗi bằng IDE
+# Reading Compilation Errors, Stack Traces, and Debugging with an IDE
 
-Khi phát triển chương trình Java 27, bạn sẽ thường gặp ba tình huống: mã nguồn không biên dịch được, chương trình phát sinh exception khi chạy, hoặc chương trình chạy bình thường nhưng cho kết quả sai. Mỗi tình huống cần một cách điều tra khác nhau. Biết đọc thông báo của trình biên dịch, lần theo stack trace và điều khiển chương trình bằng debugger giúp bạn tìm đúng nguyên nhân thay vì sửa thử nhiều dòng mã.
+When developing Java 27 programs, you will commonly encounter three situations: the source code fails to compile, the program throws an exception at runtime, or the program runs normally yet produces the wrong result. Each situation requires a different investigation approach. Knowing how to read compiler messages, trace stack traces, and control execution with a debugger helps you find the true root cause instead of making trial-and-error edits across many lines of code.
 
-Bài viết này trình bày quy trình thực hành với JDK 27 và các IDE có hỗ trợ Java hiện nay, tập trung vào IntelliJ IDEA và Visual Studio Code. Tên menu, phím tắt và một số khả năng có thể thay đổi theo phiên bản IDE, extension và keymap đang sử dụng.
+This article presents practical workflows with JDK 27 and modern Java-capable IDEs, focusing on IntelliJ IDEA and Visual Studio Code. Menu names, keyboard shortcuts, and some capabilities may vary depending on the IDE version, extensions, and keymap in use.
 
-## 1. Phân biệt lỗi biên dịch, lỗi khi chạy và lỗi logic
+## 1. Distinguishing Compile-Time Errors, Runtime Failures, and Logic Bugs
 
-Trước khi điều tra, hãy xác định chương trình đang thất bại ở giai đoạn nào.
+Before investigating, determine which stage the program is failing in.
 
-| Loại vấn đề | Thời điểm xuất hiện | Dấu hiệu thường gặp | Cách bắt đầu xử lý |
+| Issue Type | When It Occurs | Common Symptoms | How to Start Handling |
 |---|---|---|---|
-| Lỗi biên dịch (*compile-time error*) | Khi trình biên dịch kiểm tra mã nguồn | `error:`, `cannot find symbol`, `incompatible types`, lỗi cú pháp | Đọc chẩn đoán đầu tiên, mở đúng file và dòng được chỉ ra, kiểm tra kiểu dữ liệu, tên và cấu trúc câu lệnh |
-| Lỗi khi chạy (*runtime failure*) | Sau khi chương trình đã biên dịch và bắt đầu thực thi | Exception hoặc Error cùng stack trace | Đọc loại exception và thông điệp, lần theo các stack frame và phần `Caused by` |
-| Lỗi logic (*logic bug*) | Chương trình vẫn chạy nhưng kết quả hoặc trạng thái sai | Không nhất thiết có thông báo lỗi hay stack trace | Tạo lại tình huống, đặt breakpoint trước khi kết quả sai, theo dõi giá trị qua từng bước |
+| Compile-time error | While the compiler checks source code | `error:`, `cannot find symbol`, `incompatible types`, syntax errors | Read the first diagnostic, open the exact file and line indicated, check data types, names, and statement syntax |
+| Runtime failure | After the program compiles and begins executing | Exception or Error with a stack trace | Read the exception type and message, trace the stack frames and `Caused by` sections |
+| Logic bug | Program still runs, but output or state is wrong | Not necessarily any error message or stack trace | Reproduce the scenario, set a breakpoint before the wrong result occurs, inspect values step by step |
 
-Một lỗi biên dịch có thể ngăn chương trình khởi chạy. Một exception có thể làm một luồng hoặc toàn bộ ứng dụng dừng lại nếu không được xử lý. Lỗi logic thường khó nhận biết hơn vì chương trình vẫn có thể kết thúc với mã thoát thành công.
+A compile-time error prevents the program from launching. An exception can halt a thread or the entire application if left unhandled. Logic bugs are often harder to spot because the program may still terminate with a success exit code.
 
-## 2. Đọc thông báo lỗi của trình biên dịch Java
+## 2. Reading Java Compiler Error Messages
 
-`javac` đọc mã nguồn Java và biên dịch thành các class file chạy trên JVM. Khi có lỗi, compiler thường chỉ ra file, số dòng, loại lỗi và vị trí gần đúng trong câu lệnh.
+`javac` reads Java source code and compiles it into class files that run on the JVM. When an error occurs, the compiler typically reports the file, line number, error category, and approximate position in the statement.
 
-Ví dụ, file `Price.java` có nội dung:
+For example, suppose `Price.java` contains:
 
 ```java
 public class Price {
@@ -31,7 +31,7 @@ public class Price {
 }
 ```
 
-Khi biên dịch, bạn sẽ nhận được chẩn đoán tương tự:
+When compiling, you will receive a diagnostic similar to:
 
 ```text
 Price.java:3: error: incompatible types: String cannot be converted to int
@@ -40,14 +40,14 @@ Price.java:3: error: incompatible types: String cannot be converted to int
 1 error
 ```
 
-Đọc thông báo theo thứ tự sau:
+Read the message in this order:
 
-1. `Price.java:3` cho biết file và dòng cần xem.
-2. `error` cho biết đây là lỗi khiến quá trình biên dịch không thể hoàn tất.
-3. `incompatible types` mô tả nhóm vấn đề: kiểu biểu thức ở vế phải không thể gán cho biến `int`.
-4. Dấu `^` đánh dấu vị trí compiler muốn bạn chú ý. Nó giúp khoanh vùng, nhưng nguyên nhân đôi khi nằm ở biểu thức hoặc khai báo ở dòng trước.
+1. `Price.java:3` indicates the file and line to inspect.
+2. `error` indicates this is an error preventing compilation from completing.
+3. `incompatible types` describes the problem category: the expression type on the right-hand side cannot be assigned to an `int` variable.
+4. The `^` marker highlights the location the compiler draws attention to. It helps narrow down the spot, though the cause sometimes lies in an expression or declaration on a preceding line.
 
-Sửa bằng cách chuyển chuỗi thành số một cách có chủ đích:
+Fix it by intentionally converting the string to a number:
 
 ```java
 public class Price {
@@ -58,59 +58,59 @@ public class Price {
 }
 ```
 
-Nếu dữ liệu đến từ người dùng hoặc nguồn bên ngoài, hãy kiểm tra trường hợp chuỗi không phải số. `Integer.parseInt` có thể ném `NumberFormatException`; việc biên dịch thành công không bảo đảm dữ liệu đầu vào hợp lệ.
+If the data comes from a user or an external source, check for non-numeric strings. `Integer.parseInt` can throw `NumberFormatException`; successful compilation does not guarantee valid input data.
 
-### Những dạng chẩn đoán thường gặp
+### Common Diagnostic Forms
 
-| Thông báo | Ý nghĩa | Hướng kiểm tra |
+| Message | Meaning | What to Check |
 |---|---|---|
-| `';' expected` hoặc `')' expected` | Thiếu dấu kết thúc hoặc dấu đóng mà cú pháp yêu cầu | Kiểm tra dòng được chỉ ra và biểu thức ngay trước đó |
-| `cannot find symbol` | Tên biến, phương thức, lớp hoặc thành viên không được tìm thấy trong phạm vi hiện tại | Kiểm tra chính tả, khai báo, import, phạm vi truy cập và dependency |
-| `incompatible types` | Giá trị không thể gán hoặc truyền vào tham số có kiểu yêu cầu | Kiểm tra kiểu thực tế, kiểu khai báo và phép chuyển đổi |
-| `method ... cannot be applied to given types` | Không có overload phù hợp với số lượng hoặc kiểu đối số đã truyền | Đối chiếu chữ ký phương thức và kiểu từng đối số |
-| `unreported exception ... must be caught or declared to be thrown` | Checked exception chưa được xử lý hoặc khai báo trong `throws` | Quyết định xử lý tại chỗ hay chuyển trách nhiệm cho caller |
-| `package ... does not exist` | Compiler không tìm thấy package hoặc module cần thiết | Kiểm tra dependency, class path, module path và cấu hình build |
-| `duplicate class` | Có định nghĩa lớp trùng tên đầy đủ trong phạm vi biên dịch | Kiểm tra source set, package và file được đưa vào build |
+| `';' expected` or `')' expected` | Missing terminator or closing delimiter required by syntax | Check the indicated line and the expression immediately preceding it |
+| `cannot find symbol` | Variable, method, class, or member name not found in the current scope | Check spelling, declarations, imports, access scope, and dependencies |
+| `incompatible types` | Value cannot be assigned or passed to a parameter of the required type | Check actual type, declared type, and conversions |
+| `method ... cannot be applied to given types` | No overload matches the number or types of arguments passed | Compare the method signature with each argument's type |
+| `unreported exception ... must be caught or declared to be thrown` | A checked exception has not been handled or declared in `throws` | Decide whether to handle it locally or propagate responsibility to the caller |
+| `package ... does not exist` | Compiler cannot find the required package or module | Check dependencies, class path, module path, and build configuration |
+| `duplicate class` | A class definition with the same fully qualified name appears twice in compilation scope | Check source sets, packages, and files included in the build |
 
-Không nên chỉ sửa đúng ký tự được đánh dấu mà bỏ qua thông điệp. Chẳng hạn, một dấu ngoặc bị thiếu có thể khiến compiler báo thêm nhiều lỗi ở các dòng phía sau. Hãy xử lý lỗi cấu trúc đầu tiên rồi biên dịch lại để xem những lỗi còn lại có thực sự tồn tại hay không.
+Do not fix only the highlighted character while ignoring the message. For example, a single missing brace can cause the compiler to report many cascading errors on subsequent lines. Fix the first structural error and recompile to see whether the remaining errors actually exist.
 
-### Phân biệt error và warning
+### Distinguishing Errors and Warnings
 
-- **Error**: compiler không thể tạo kết quả biên dịch hợp lệ cho phần mã liên quan.
-- **Warning**: compiler phát hiện cách sử dụng có khả năng gây vấn đề; mặc định cảnh báo không ngăn biên dịch hoàn tất, trừ khi build bật tùy chọn như `-Werror`.
-- **Note**: thông tin bổ sung, chẳng hạn compiler cho biết một số thao tác có sử dụng API deprecated hoặc unchecked.
+- **Error**: the compiler cannot produce a valid compilation output for the affected code.
+- **Warning**: the compiler detects potentially problematic usage; by default warnings do not stop compilation unless the build enables an option like `-Werror`.
+- **Note**: additional information, such as the compiler noting that certain operations use deprecated or unchecked APIs.
 
-Warning vẫn cần được xem xét. Một cảnh báo về phép ép kiểu không an toàn, API deprecated hoặc thao tác với generic có thể báo trước lỗi khó tìm khi chạy. Không nên tắt toàn bộ cảnh báo chỉ để làm output sạch hơn.
+Warnings should still be reviewed. A warning about an unsafe cast, a deprecated API, or generic operations can foreshadow hard-to-find runtime bugs. Avoid suppressing all warnings just to make output look cleaner.
 
-## 3. Dùng javac để nhận chẩn đoán rõ hơn
+## 3. Using javac for Clearer Diagnostics
 
-Trong ví dụ nhỏ, bạn có thể gọi trực tiếp compiler từ terminal. JDK 27 cung cấp các tùy chọn hữu ích sau:
+For small examples, you can invoke the compiler directly from the terminal. JDK 27 provides the following useful options:
 
-| Tùy chọn | Tác dụng |
+| Option | Effect |
 |---|---|
-| `--release 27` | Biên dịch theo quy tắc ngôn ngữ và API của Java SE 27, đồng thời tạo class file hướng tới release đó |
-| `-Xdiags:verbose` | Chọn chế độ chẩn đoán chi tiết của compiler |
-| `-Xlint:all` | Bật các nhóm lint warning |
-| `-g` | Sinh đầy đủ thông tin debug, bao gồm thông tin biến cục bộ |
-| `-d out` | Đặt class file được tạo vào thư mục `out` |
+| `--release 27` | Compiles against Java SE 27 language rules and APIs, and generates class files targeting that release |
+| `-Xdiags:verbose` | Selects the compiler's detailed diagnostic mode |
+| `-Xlint:all` | Enables all lint warning groups |
+| `-g` | Generates full debug information, including local variable info |
+| `-d out` | Places generated class files into the `out` directory |
 
-Ví dụ:
+Example:
 
 ```bash
 javac --release 27 -Xdiags:verbose -Xlint:all -g -d out src/Price.java
 ```
 
-Sau khi biên dịch, nếu không có lỗi, class file được đặt trong thư mục output. Có thể chạy chương trình bằng class path tương ứng, ví dụ:
+After compiling without errors, class files are placed in the output directory. You can run the program using the matching class path, for example:
 
 ```bash
 java -cp out Price
 ```
 
-`--release 27` đặc biệt hữu ích khi JDK dùng để biên dịch và phiên bản Java mục tiêu của dự án cần được xác định rõ. Không ghép `--release` với `--source` hoặc `--target` trong cùng lệnh; các tùy chọn đó không được dùng đồng thời theo quy định của `javac`.
+`--release 27` is particularly helpful when the JDK used for compiling and the project's target Java version need to be explicitly specified. Do not combine `--release` with `--source` or `--target` in the same command; those options cannot be used together according to `javac` rules.
 
-Theo mặc định, `javac` tạo thông tin số dòng và tên file nguồn để hỗ trợ stack trace. Tùy chọn `-g` bổ sung thông tin debug, bao gồm tên biến cục bộ, giúp debugger hiển thị dữ liệu trong một số cấu hình biên dịch. Nếu dự án dùng Maven hoặc Gradle, hãy kiểm tra cấu hình compiler của build thay vì biên dịch thủ công một file rồi kết luận rằng toàn bộ dự án đã được kiểm tra. Build tool còn quản lý dependency, source set, annotation processor và module path.
+By default, `javac` generates line number and source filename information to support stack traces. The `-g` option adds debug information, including local variable names, helping debuggers display data in certain build configurations. If the project uses Maven or Gradle, check the build's compiler configuration rather than manually compiling a single file and concluding the entire project has been verified. Build tools also manage dependencies, source sets, annotation processors, and the module path.
 
-Với dự án dùng build tool, hãy chạy tác vụ biên dịch của chính dự án, chẳng hạn:
+For projects using build tools, run the project's own compilation task, such as:
 
 ```bash
 # Gradle Wrapper
@@ -120,13 +120,13 @@ Với dự án dùng build tool, hãy chạy tác vụ biên dịch của chính
 ./mvnw compile
 ```
 
-Trên Windows, dùng script wrapper tương ứng như `gradlew.bat` hoặc `mvnw.cmd`. Wrapper giúp nhóm phát triển dùng phiên bản build tool đã được dự án cấu hình.
+On Windows, use the corresponding wrapper scripts such as `gradlew.bat` or `mvnw.cmd`. Wrappers ensure the development team uses the build tool version configured by the project.
 
-## 4. Stack trace là gì?
+## 4. What Is a Stack Trace?
 
-Khi một `Throwable` được tạo, nó có thể lưu thông điệp, cause và ảnh chụp các stack frame của luồng tại thời điểm đó. Khi in stack trace, Java hiển thị loại throwable, thông điệp và các vị trí thực thi liên quan. Stack trace vì thế là bản ghi đường đi của lời gọi phương thức dẫn đến exception.
+When a `Throwable` is created, it can capture a message, a cause, and a snapshot of the thread's stack frames at that point in time. When printing a stack trace, Java displays the throwable type, message, and relevant execution locations. A stack trace is thus a record of the method-call path leading to the exception.
 
-Ví dụ:
+Example:
 
 ```text
 Exception in thread "main" java.lang.NullPointerException: Cannot invoke "String.trim()" because "rawName" is null
@@ -135,37 +135,37 @@ Exception in thread "main" java.lang.NullPointerException: Cannot invoke "String
     at app.Main.main(Main.java:12)
 ```
 
-Các thành phần cần đọc:
+Components to read:
 
-- `Exception in thread "main"`: exception không được xử lý đã thoát khỏi luồng `main`.
-- `java.lang.NullPointerException`: lớp exception cho biết loại lỗi.
-- Phần thông điệp sau dấu hai chấm: mô tả tình huống cụ thể nếu throwable có thông điệp.
-- `at app.NameNormalizer.normalize(NameNormalizer.java:8)`: phương thức, file nguồn và số dòng của một stack frame.
-- Các dòng tiếp theo thể hiện những phương thức đã gọi đến phương thức hiện tại.
+- `Exception in thread "main"`: an unhandled exception escaped the `main` thread.
+- `java.lang.NullPointerException`: the exception class indicating the error category.
+- The message after the colon: describes the specific situation if the throwable carries a message.
+- `at app.NameNormalizer.normalize(NameNormalizer.java:8)`: method, source file, and line number of a stack frame.
+- Subsequent lines represent the methods that called into the current method.
 
-Stack frame ở phía trên thường là lời gọi gần thời điểm exception được tạo nhất; các frame phía dưới là những caller trước đó. Dùng tên package, lớp, phương thức và số dòng để mở đúng vị trí trong source code. Nếu hiển thị `Native Method` hoặc `Unknown Source`, thông tin file/dòng không có sẵn cho frame đó.
+Top stack frames are usually the calls closest to where the exception was created; lower frames are earlier callers. Use the package, class, method name, and line number to open the exact spot in source code. If `Native Method` or `Unknown Source` is displayed, file/line information is unavailable for that frame.
 
-**Dòng đầu tiên trong mã ứng dụng không nhất thiết là nguyên nhân gốc.** Đó thường là vị trí thao tác thất bại. Hãy đọc cả dữ liệu đầu vào, các caller và chuỗi cause để hiểu vì sao trạng thái đó xuất hiện.
+**The first line in application code is not necessarily the root cause.** It is typically the spot where the operation failed. Read the input data, callers, and cause chain as well to understand why that state occurred.
 
-## 5. Đọc `Caused by`, `Suppressed` và các frame rút gọn
+## 5. Reading `Caused by`, `Suppressed`, and Abbreviated Frames
 
-Một exception ở tầng cao có thể bọc exception ở tầng thấp. Ví dụ, service muốn biểu diễn lỗi theo ngữ nghĩa nghiệp vụ nhưng nguyên nhân trực tiếp lại là lỗi I/O:
+A higher-level exception can wrap a lower-level exception. For example, a service may want to express an error in business terms while the immediate cause is an I/O error:
 
 ```java
 try {
     repository.load(orderId);
 } catch (IOException cause) {
     throw new IllegalStateException(
-            "Không thể tải đơn hàng " + orderId,
+            "Unable to load order " + orderId,
             cause
     );
 }
 ```
 
-Stack trace có thể thể hiện:
+The stack trace can show:
 
 ```text
-java.lang.IllegalStateException: Không thể tải đơn hàng 42
+java.lang.IllegalStateException: Unable to load order 42
     at app.OrderService.load(OrderService.java:31)
     at app.OrderController.show(OrderController.java:18)
 Caused by: java.io.IOException: Connection timed out
@@ -173,23 +173,23 @@ Caused by: java.io.IOException: Connection timed out
     ... 2 more
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Exception ngoài cùng (`IllegalStateException`) mô tả lỗi mà tầng service công bố cho caller.
-- `Caused by` chỉ ra exception được dùng làm nguyên nhân của exception bên ngoài. Trong ví dụ, cần điều tra kết nối ở repository.
-- `... 2 more` nghĩa là hai stack frame còn lại trùng với các frame ở phần stack trace bao ngoài, nên được rút gọn.
+- The outermost exception (`IllegalStateException`) describes the error that the service layer exposes to its caller.
+- `Caused by` points to the exception used as the cause of the outer exception. In the example, investigate the connection in the repository.
+- `... 2 more` means the remaining two stack frames match the frames of the enclosing stack trace and are therefore abbreviated.
 
-Khi tạo exception bọc, hãy giữ nguyên cause:
+When creating a wrapping exception, preserve the cause:
 
 ```java
-throw new IllegalStateException("Không thể tải đơn hàng " + orderId, cause);
+throw new IllegalStateException("Unable to load order " + orderId, cause);
 ```
 
-Nếu chỉ tạo exception mới từ `cause.getMessage()` hoặc chỉ ghi thông điệp rồi bỏ throwable gốc, bạn sẽ làm mất loại exception, stack trace ban đầu và quan hệ nguyên nhân. Khi cần chuyển đổi tầng trừu tượng, hãy thêm ngữ cảnh có ích và truyền cause vào constructor.
+If you only construct a new exception from `cause.getMessage()` or record only the message and discard the original throwable, you lose the exception type, original stack trace, and causal relationship. When crossing abstraction layers, add helpful context and pass the cause into the constructor.
 
-### Exception bị suppressed
+### Suppressed Exceptions
 
-`Suppressed` thường xuất hiện khi nhiều thao tác cùng thất bại và Java cần chọn một exception chính để truyền ra ngoài. Một tình huống phổ biến là `try`-with-resources: exception trong thân `try` được truyền ra, trong khi exception phát sinh lúc đóng tài nguyên được gắn vào danh sách suppressed.
+`Suppressed` typically appears when multiple operations fail together and Java must choose one primary exception to propagate outward. A common scenario is `try`-with-resources: an exception inside the `try` body is propagated out, while an exception thrown when closing the resource is attached to the suppressed list.
 
 ```java
 try (var reader = Files.newBufferedReader(path)) {
@@ -197,68 +197,68 @@ try (var reader = Files.newBufferedReader(path)) {
 }
 ```
 
-Nếu cả `process(reader)` và thao tác `close()` đều thất bại, stack trace có thể chứa:
+If both `process(reader)` and `close()` fail, the stack trace can contain:
 
 ```text
-java.io.IOException: Không thể xử lý dữ liệu
+java.io.IOException: Unable to process data
     at app.Importer.process(Importer.java:22)
     at app.Importer.run(Importer.java:14)
-Suppressed: java.io.IOException: Không thể đóng tài nguyên
+Suppressed: java.io.IOException: Unable to close resource
     at app.ReaderResource.close(ReaderResource.java:19)
 ```
 
-Exception suppressed cung cấp thêm thông tin về lỗi xảy ra trong quá trình dọn dẹp. Đừng bỏ qua phần này nếu lỗi liên quan đến file, stream, kết nối hoặc tài nguyên cần đóng.
+Suppressed exceptions provide extra details about failures during cleanup. Do not overlook this section when errors involve files, streams, connections, or closeable resources.
 
-### Lần theo chuỗi exception bằng Java API
+### Traversing the Exception Chain via Java API
 
-Bạn có thể truy cập dữ liệu của throwable trong một phương thức xử lý lỗi:
+You can access a throwable's data inside an error-handling method:
 
 ```java
 static void inspectException(Throwable exception) {
-    System.err.println("Lỗi: " + exception.getMessage());
+    System.err.println("Error: " + exception.getMessage());
 
     Throwable cause = exception.getCause();
     while (cause != null) {
-        System.err.println("Nguyên nhân: " + cause);
+        System.err.println("Cause: " + cause);
         cause = cause.getCause();
     }
 
     for (Throwable suppressed : exception.getSuppressed()) {
-        System.err.println("Lỗi khi dọn dẹp: " + suppressed);
+        System.err.println("Cleanup error: " + suppressed);
     }
 }
 ```
 
-Đoạn mã minh họa cách duyệt cause trực tiếp và danh sách suppressed của exception hiện tại. Trong ứng dụng thực tế, hãy dùng cơ chế logging của ứng dụng để ghi throwable cùng ngữ cảnh cần thiết; tránh chỉ ghi `exception.getMessage()` vì cách đó bỏ mất stack trace.
+This snippet demonstrates traversing direct causes and the suppressed list of the current exception. In real applications, use the application's logging framework to log the throwable with necessary context; avoid logging only `exception.getMessage()`, as that drops the stack trace.
 
-## 6. Hiểu các exception thường gặp khi chạy Java
+## 6. Understanding Common Runtime Exceptions in Java
 
-Một số loại exception quen thuộc và hướng điều tra:
+Familiar exception types and investigation directions:
 
-| Exception | Tình huống thường gặp | Điều cần kiểm tra |
+| Exception | Common Scenario | What to Check |
 |---|---|---|
-| `NullPointerException` | Truy cập phương thức hoặc field thông qua tham chiếu `null` | Biến nào null, dữ liệu được tạo ở đâu, hợp đồng của phương thức có cho phép null không |
-| `IndexOutOfBoundsException` | Chỉ số nằm ngoài phạm vi collection hoặc list | Giá trị index, kích thước collection, điều kiện vòng lặp |
-| `ArrayIndexOutOfBoundsException` | Truy cập mảng bằng chỉ số không hợp lệ | Độ dài mảng và phép tính index |
-| `NumberFormatException` | Chuyển chuỗi không có định dạng số hợp lệ thành số | Giá trị đầu vào, khoảng trắng, dấu phân cách và quy tắc định dạng |
-| `ClassCastException` | Ép kiểu đối tượng sang kiểu không tương thích tại runtime | Kiểu thực tế của đối tượng, cấu trúc kế thừa và generic boundary |
-| `IllegalArgumentException` | Phương thức nhận đối số nằm ngoài miền giá trị được chấp nhận | Điều kiện đầu vào và hợp đồng phương thức |
-| `IOException` | Đọc/ghi hoặc truy cập tài nguyên gặp lỗi | Đường dẫn, quyền truy cập, trạng thái file, mạng hoặc thiết bị |
-| `ConcurrentModificationException` | Cấu trúc dữ liệu phát hiện thay đổi không phù hợp trong lúc duyệt | Cách sửa collection trong vòng lặp và cơ chế đồng bộ |
+| `NullPointerException` | Accessing a method or field through a `null` reference | Which variable is null, where the data originated, whether the method contract permits null |
+| `IndexOutOfBoundsException` | Index outside the range of a collection or list | Index value, collection size, loop conditions |
+| `ArrayIndexOutOfBoundsException` | Accessing an array with an invalid index | Array length and index calculation |
+| `NumberFormatException` | Converting a string without a valid numeric format into a number | Input value, whitespace, separators, and formatting rules |
+| `ClassCastException` | Casting an object to an incompatible type at runtime | Actual runtime type of the object, inheritance hierarchy, and generic boundaries |
+| `IllegalArgumentException` | Method receives an argument outside its accepted domain | Input conditions and method contract |
+| `IOException` | Error reading/writing or accessing a resource | Path, permissions, file state, network, or device |
+| `ConcurrentModificationException` | Data structure detects improper modification during iteration | How the collection is modified inside a loop and synchronization mechanisms |
 
-Không nên chỉ đổi loại exception hoặc bắt tất cả exception để chương trình tiếp tục. Hãy xác định hợp đồng của thao tác, dữ liệu thực tế và cách phục hồi phù hợp. Chỉ xử lý exception tại nơi có đủ thông tin để đưa ra quyết định có ý nghĩa.
+Do not simply swap exception types or catch all exceptions just to keep the program running. Identify the operation's contract, the actual data, and the appropriate recovery path. Handle exceptions only where there is enough context to make a meaningful decision.
 
 ### Helpful NullPointerException
 
-JVM hiện đại có thể cung cấp thông điệp chi tiết hơn cho `NullPointerException` do JVM phát sinh, ví dụ:
+Modern JVMs can provide more detailed messages for JVM-thrown `NullPointerException` instances, for example:
 
 ```text
 Cannot invoke "String.trim()" because "rawName" is null
 ```
 
-Thông điệp cho biết thao tác nào thất bại và tham chiếu nào có giá trị `null`. Đây là khả năng Helpful NullPointerExceptions được giới thiệu trong JEP 358 và có trong các JDK hiện đại. Thông điệp cụ thể phụ thuộc vào biểu thức, bytecode và thông tin JVM có thể xác định; exception do ứng dụng tự tạo với message riêng sẽ hiển thị message đó.
+The message identifies which operation failed and which reference had the `null` value. This is the Helpful NullPointerExceptions capability introduced in JEP 358 and available in modern JDKs. Exact messages depend on the expression, bytecode, and information the JVM can determine; exceptions instantiated directly by application code with custom messages will display those messages.
 
-Ví dụ mã gây lỗi:
+Example code causing the error:
 
 ```java
 public final class NameNormalizer {
@@ -268,13 +268,13 @@ public final class NameNormalizer {
 }
 ```
 
-Nếu `rawName` là `null`, lời gọi `trim()` thất bại. Cách sửa phụ thuộc vào hợp đồng dữ liệu. Nếu tên bắt buộc phải có, có thể từ chối đầu vào ngay tại biên hệ thống:
+If `rawName` is `null`, the `trim()` call fails. The fix depends on the data contract. If a name is mandatory, you can reject invalid input at the system boundary:
 
 ```java
 public final class NameNormalizer {
     public String normalize(String rawName) {
         if (rawName == null || rawName.isBlank()) {
-            throw new IllegalArgumentException("Tên không được để trống");
+            throw new IllegalArgumentException("Name must not be blank");
         }
 
         return rawName.trim().toUpperCase(Locale.ROOT);
@@ -282,71 +282,71 @@ public final class NameNormalizer {
 }
 ```
 
-Trong ví dụ này cần thêm `import java.util.Locale;`. Thông điệp lỗi rõ ràng giúp người gọi biết đầu vào không hợp lệ; debugger giúp lần lại vì sao dữ liệu null đi tới phương thức.
+This example requires adding `import java.util.Locale;`. Clear error messages tell callers the input is invalid; a debugger helps trace back how null data reached the method.
 
-## 7. Quy trình gỡ lỗi có hệ thống
+## 7. A Systematic Debugging Workflow
 
-Khi gặp lỗi, hãy tiến hành theo một quy trình có thể lặp lại:
+When encountering a bug, follow a repeatable workflow:
 
-1. **Tạo lại lỗi:** ghi lại thao tác, dữ liệu đầu vào, môi trường và các bước khiến lỗi xuất hiện. Một lỗi không tái hiện ổn định sẽ khó kiểm chứng bản sửa.
-2. **Xác định giai đoạn:** lỗi biên dịch, exception khi chạy hay kết quả logic sai. Chọn công cụ tương ứng.
-3. **Đọc bằng chứng đầu tiên:** với compiler, bắt đầu từ diagnostic đầu tiên; với runtime, bắt đầu từ loại exception và stack trace; với lỗi logic, xác định kết quả thực tế khác kết quả mong đợi ở đâu.
-4. **Thu hẹp phạm vi:** mở đúng source frame hoặc đặt breakpoint gần nơi dữ liệu bắt đầu sai. Không cần bước qua toàn bộ chương trình từ `main` nếu đã có vị trí đáng tin cậy.
-5. **Kiểm tra trạng thái:** quan sát tham số, biến cục bộ, field của object, kết quả phương thức và call stack.
-6. **Theo dõi luồng thực thi:** dùng Step Over, Step Into và Step Out để tìm thời điểm trạng thái chuyển từ đúng sang sai.
-7. **Sửa nguyên nhân:** cập nhật logic hoặc hợp đồng dữ liệu ở nơi chịu trách nhiệm; tránh chỉ che exception.
-8. **Chạy lại kiểm chứng:** tái hiện trường hợp lỗi, chạy test liên quan và kiểm tra các trường hợp biên có thể bị ảnh hưởng.
+1. **Reproduce the failure:** record the actions, input data, environment, and steps that trigger the issue. A failure that cannot be reliably reproduced is difficult to verify as fixed.
+2. **Identify the stage:** compile-time error, runtime exception, or wrong logical result. Pick the corresponding tool.
+3. **Read the first evidence:** for the compiler, start from the first diagnostic; for runtime, start from the exception type and stack trace; for logic bugs, determine where the actual result diverges from the expected result.
+4. **Narrow the scope:** open the relevant source frame or place a breakpoint near where the data first goes wrong. There is no need to step through the entire program from `main` if you already have a reliable location.
+5. **Inspect state:** observe parameters, local variables, object fields, method return values, and the call stack.
+6. **Follow execution flow:** use Step Over, Step Into, and Step Out to pinpoint the moment state transitions from valid to invalid.
+7. **Fix the root cause:** update the logic or data contract at the responsible location; avoid merely masking exceptions.
+8. **Re-run verification:** reproduce the failure scenario, run related tests, and check edge cases that could be affected.
 
-Ghi lại giả thuyết trước khi sửa, chẳng hạn: “`rawName` trở thành null sau khi đọc hồ sơ khách hàng”. Sau đó dùng breakpoint và watch để xác nhận hoặc bác bỏ giả thuyết đó. Cách làm này giúp mỗi lần sửa đều dựa trên bằng chứng.
+Write down a hypothesis before editing, such as: "`rawName` becomes null after reading the customer profile." Then use breakpoints and watches to confirm or refute that hypothesis. This ensures every fix is backed by evidence.
 
-## 8. Sử dụng debugger trong IDE
+## 8. Using the Debugger in an IDE
 
-Debugger cho phép tạm dừng chương trình và xem trạng thái ngay tại thời điểm thực thi. Các IDE Java phổ biến hiện nay cung cấp những khả năng cốt lõi như breakpoint, xem biến, call stack, step execution, đánh giá biểu thức và dừng khi exception xảy ra.
+A debugger lets you pause program execution and inspect state right at the moment of execution. Popular modern Java IDEs provide core capabilities such as breakpoints, variable inspection, call stacks, step execution, expression evaluation, and pausing on exceptions.
 
-### Các thao tác debugger cần biết
+### Essential Debugger Actions
 
-| Thao tác | Ý nghĩa | Khi nào dùng |
+| Action | Meaning | When to Use |
 |---|---|---|
-| Breakpoint | Tạm dừng khi chương trình đi đến vị trí được đánh dấu | Đặt trước dòng nghi ngờ hoặc nơi dữ liệu đi vào một tầng xử lý |
-| Conditional breakpoint | Chỉ dừng khi biểu thức điều kiện đúng | Vòng lặp lớn hoặc lỗi chỉ xảy ra với một ID cụ thể |
-| Exception breakpoint | Dừng khi một loại exception được ném | Muốn quan sát trạng thái tại nơi exception phát sinh, kể cả khi exception được catch ở tầng khác |
-| Step Over | Thực thi dòng hiện tại rồi dừng ở dòng tiếp theo, không đi vào thân method được gọi | Bỏ qua method đã tin cậy và quan sát kết quả trả về |
-| Step Into | Đi vào method được gọi | Kiểm tra cách method tính toán hoặc thay đổi trạng thái |
-| Step Out | Chạy tiếp đến khi thoát method hiện tại và quay lại caller | Đã hiểu phần thân method hoặc muốn quay về tầng gọi |
-| Continue/Resume | Tiếp tục đến breakpoint kế tiếp hoặc khi chương trình kết thúc | Chuyển đến điểm dừng kế tiếp sau khi kiểm tra xong |
-| Variables / Watches | Xem giá trị biến hoặc biểu thức theo dõi | So sánh giá trị trước và sau một thao tác |
-| Call Stack | Xem chuỗi lời gọi và chọn frame để kiểm tra | Xác định ai gọi method hiện tại và tham số đến từ đâu |
-| Logpoint | Ghi thông tin khi tới vị trí mà không tạm dừng | Theo dõi vòng lặp hoặc luồng chạy mà không làm gián đoạn liên tục |
+| Breakpoint | Pauses when execution reaches the marked location | Place before a suspicious line or where data enters a processing layer |
+| Conditional breakpoint | Pauses only when a conditional expression evaluates to true | Large loops or failures occurring only for a specific ID |
+| Exception breakpoint | Pauses when an exception of a specific type is thrown | Observing state where the exception originates, even if caught by another layer |
+| Step Over | Executes the current line and stops at the next line without entering called methods | Skipping trusted methods and observing return values |
+| Step Into | Enters the called method | Inspecting how a method computes values or mutates state |
+| Step Out | Continues until exiting the current method and returns to its caller | Once you understand the method body or want to return to the calling layer |
+| Continue/Resume | Continues until the next breakpoint or program termination | Moving to the next stopping point after finishing inspection |
+| Variables / Watches | Displays variable values or watched expressions | Comparing values before and after an operation |
+| Call Stack | Displays the call chain and lets you select frames to inspect | Identifying who called the current method and where arguments came from |
+| Logpoint | Logs information when reached without pausing execution | Tracing loops or execution flow without continuous interruptions |
 
-Tên và phím tắt có thể khác giữa IDE và keymap. Hãy dựa vào nhãn hành động trong cửa sổ Debug nếu phím tắt trên máy bạn không trùng ví dụ.
+Action names and shortcuts may differ across IDEs and keymaps. Rely on the action labels in the Debug tool window if your machine's shortcuts do not match examples.
 
-### Thực hành với IntelliJ IDEA
+### Practicing with IntelliJ IDEA
 
-1. Mở project Java và kiểm tra Project SDK cùng cấu hình chạy đang dùng JDK 27.
-2. Mở file có dòng cần điều tra. Nhấp vào lề bên trái số dòng thực thi để đặt line breakpoint.
-3. Chọn cấu hình Run/Debug của ứng dụng rồi khởi chạy bằng **Debug**.
-4. Khi chương trình dừng, xem **Variables** để kiểm tra biến cục bộ và field; xem **Frames/Call Stack** để biết đường đi đến vị trí hiện tại.
-5. Dùng **Step Over** để chạy qua dòng hiện tại, **Step Into** để vào method và **Step Out** để quay về caller.
-6. Thêm biểu thức vào **Watches** hoặc dùng Evaluate Expression để kiểm tra một giá trị trong frame đang chọn.
-7. Nếu cần dừng tại thời điểm exception được ném, mở cấu hình breakpoints và thêm **Java Exception Breakpoint** cho loại exception cần theo dõi.
+1. Open the Java project and verify that the Project SDK and run configuration use JDK 27.
+2. Open the file containing the line to investigate. Click in the left gutter next to an executable line number to set a line breakpoint.
+3. Select the application's Run/Debug configuration and launch with **Debug**.
+4. When the program pauses, inspect **Variables** to examine local variables and fields; inspect **Frames/Call Stack** to see the execution path to the current location.
+5. Use **Step Over** to step past the current line, **Step Into** to enter a method, and **Step Out** to return to the caller.
+6. Add expressions to **Watches** or use Evaluate Expression to check a value within the selected frame.
+7. If you need to pause right when an exception is thrown, open breakpoint configuration and add a **Java Exception Breakpoint** for the exception type to monitor.
 
-IntelliJ IDEA còn hỗ trợ conditional breakpoint và logpoint. Dùng điều kiện khi chỉ một số lần gọi gây lỗi; dùng logpoint khi muốn ghi giá trị mà không dừng chương trình. Tính năng và phím tắt cụ thể phụ thuộc phiên bản và keymap.
+IntelliJ IDEA also supports conditional breakpoints and logpoints. Use a condition when only certain invocations fail; use a logpoint when you want to log values without pausing the program. Exact features and shortcuts depend on version and keymap.
 
-### Thực hành với Visual Studio Code
+### Practicing with Visual Studio Code
 
-1. Cài **Extension Pack for Java**, trong đó có extension **Debugger for Java**.
-2. Mở thư mục project Java và chờ extension hoàn tất việc nạp project.
-3. Đặt breakpoint bằng cách nhấp vào lề cạnh dòng mã cần dừng.
-4. Mở **Run and Debug**, chọn cấu hình phù hợp hoặc dùng lệnh Debug Java trên `main()` khi extension nhận diện được entry point.
-5. Nhấn `F5` để bắt đầu phiên debug.
-6. Khi chương trình dừng, kiểm tra **VARIABLES**, **CALL STACK** và **DEBUG CONSOLE**.
-7. Dùng Step Over, Step Into, Step Out hoặc Continue trên thanh công cụ debug để điều khiển chương trình.
+1. Install **Extension Pack for Java**, which includes the **Debugger for Java** extension.
+2. Open the Java project folder and wait for the extension to finish loading the project.
+3. Set a breakpoint by clicking in the gutter next to the line where you want to pause.
+4. Open **Run and Debug**, pick an appropriate configuration, or use the Debug Java command on `main()` when the extension recognizes the entry point.
+5. Press `F5` to start the debug session.
+6. When the program pauses, inspect **VARIABLES**, **CALL STACK**, and **DEBUG CONSOLE**.
+7. Use Step Over, Step Into, Step Out, or Continue on the debug toolbar to control execution.
 
-Với ứng dụng cần tham số dòng lệnh, biến môi trường hoặc cấu hình khởi chạy riêng, tạo hay chỉnh `.vscode/launch.json` theo hướng dẫn của Debugger for Java. Nếu chương trình cần nhập dữ liệu từ bàn phím, chọn terminal phù hợp vì Debug Console mặc định của VS Code không nhận input tương tác.
+For applications needing command-line arguments, environment variables, or custom launch settings, create or edit `.vscode/launch.json` following the Debugger for Java guide. If the program reads keyboard input, select an appropriate terminal because VS Code's default Debug Console does not accept interactive input.
 
-## 9. Thực hành tìm nguyên nhân bằng breakpoint
+## 9. Hands-On Root Cause Investigation with Breakpoints
 
-Giả sử chương trình chuẩn hóa tên khách hàng nhưng thỉnh thoảng phát sinh `NullPointerException`. Hãy bắt đầu bằng một điểm dừng ở nơi nhận dữ liệu:
+Suppose a program normalizes customer names but occasionally throws a `NullPointerException`. Start with a breakpoint where the data is received:
 
 ```java
 public final class CustomerService {
@@ -354,28 +354,28 @@ public final class CustomerService {
 
     public String register(String rawName) {
         String normalizedName = normalizer.normalize(rawName);
-        return "Đã đăng ký: " + normalizedName;
+        return "Registered: " + normalizedName;
     }
 }
 ```
 
-Đặt breakpoint tại dòng gọi `normalizer.normalize(rawName)`, sau đó chạy chương trình với tình huống gây lỗi.
+Set a breakpoint on the line calling `normalizer.normalize(rawName)`, then run the program with the failing scenario.
 
-Tại điểm dừng:
+At the breakpoint:
 
-1. Xem giá trị `rawName`. Nếu giá trị đã là `null`, nguyên nhân xuất hiện trước khi gọi `normalize`.
-2. Xem Call Stack để xác định caller truyền tham số vào `register`.
-3. Chọn frame của caller để xem biến hoặc tham số tương ứng. Nếu cần, đặt breakpoint ở nơi dữ liệu được đọc hoặc chuyển đổi.
-4. Tiếp tục từng bước để xác định câu lệnh đầu tiên tạo ra giá trị không hợp lệ.
-5. Sửa tại nơi phù hợp: kiểm tra dữ liệu ở biên nhận, xác thực hợp đồng hoặc thay đổi cách xử lý null theo yêu cầu nghiệp vụ.
+1. Check the value of `rawName`. If it is already `null`, the cause occurred before `normalize` was called.
+2. Inspect the Call Stack to identify the caller passing the argument into `register`.
+3. Select the caller's frame to inspect its corresponding variables or parameters. If needed, set a breakpoint where the data is read or transformed.
+4. Step through execution to pinpoint the first statement producing the invalid value.
+5. Fix at the right place: validate data at the receiving boundary, enforce the contract, or adjust null handling per business requirements.
 
-Nếu `rawName` thường có giá trị nhưng chỉ một khách hàng cụ thể bị lỗi, dùng conditional breakpoint với điều kiện phù hợp, ví dụ kiểm tra ID khách hàng hoặc `rawName == null`. Điều kiện cần dùng đúng tên biến đang có trong scope của breakpoint.
+If `rawName` usually has a value and only a specific customer fails, use a conditional breakpoint with an appropriate condition, such as checking a customer ID or `rawName == null`. The condition must use valid variable names present in the breakpoint's scope.
 
-### Theo dõi vòng lặp và dữ liệu thay đổi
+### Tracking Loops and Changing Data
 
-Với lỗi xuất hiện sau nhiều vòng lặp, breakpoint thông thường có thể khiến bạn phải bấm Continue nhiều lần. Dùng conditional breakpoint để dừng khi index đạt giá trị quan tâm hoặc logpoint để ghi giá trị mỗi lần chạy qua.
+For bugs appearing after many loop iterations, an ordinary breakpoint may force you to press Continue repeatedly. Use a conditional breakpoint to pause when the index reaches a value of interest, or a logpoint to record values on each pass.
 
-Ví dụ, với đoạn mã:
+For example, with the snippet:
 
 ```java
 for (int index = 0; index < orders.size(); index++) {
@@ -383,48 +383,48 @@ for (int index = 0; index < orders.size(); index++) {
 }
 ```
 
-Bạn có thể đặt điều kiện `index == 25` để kiểm tra phần tử ở lần lặp thứ 26, hoặc theo dõi `orders.get(index).amount()` bằng watch/logpoint. Đảm bảo biểu thức điều kiện không gây thay đổi dữ liệu.
+You can set the condition `index == 25` to inspect the element on the 26th iteration, or track `orders.get(index).amount()` using a watch/logpoint. Ensure conditional expressions do not mutate data.
 
-### Debug nhiều luồng
+### Debugging Multiple Threads
 
-Trong ứng dụng đa luồng, mỗi thread có call stack riêng. Khi debugger tạm dừng ứng dụng, chọn đúng thread trong danh sách Threads rồi chọn frame tương ứng để xem biến. Đừng giả định stack trace của thread `main` mô tả toàn bộ hoạt động của ứng dụng. Với lỗi tranh chấp dữ liệu, hãy quan sát nơi đọc/ghi field dùng chung, thứ tự thực thi và điều kiện đồng bộ.
+In multi-threaded applications, each thread has its own call stack. When the debugger pauses the application, select the appropriate thread in the Threads list and then select the matching frame to view variables. Do not assume the `main` thread's stack trace describes the entire application's activity. For data-race issues, observe where shared fields are read/written, execution ordering, and synchronization conditions.
 
-## 10. Đảm bảo IDE và build đang dùng cùng cấu hình Java
+## 10. Ensuring the IDE and Build Use the Same Java Configuration
 
-Một nguồn gây nhầm lẫn phổ biến là terminal biên dịch bằng JDK 27 nhưng IDE hoặc build tool dùng JDK khác. Khi đó, cảnh báo và lỗi hiển thị trong editor có thể không khớp kết quả build thực tế.
+A common source of confusion is compiling with JDK 27 in the terminal while the IDE or build tool uses a different JDK. When that happens, warnings and errors shown in the editor may not match actual build results.
 
-Kiểm tra các cấu hình liên quan:
+Check the related settings:
 
-- **Project SDK/JDK:** JDK dùng để phân tích và chạy project trong IDE.
-- **Language level:** mức cú pháp Java mà editor cho phép trong project.
-- **Compiler release:** phiên bản Java mục tiêu mà build tạo class file và kiểm tra API.
-- **Gradle JVM:** JDK chạy Gradle daemon; cần phù hợp với phiên bản Gradle và cấu hình dự án.
-- **Maven JDK/Runner JRE:** JDK mà IDE dùng để chạy Maven, nếu Maven được khởi chạy từ IDE.
-- **Run/Debug configuration:** main class, classpath/module path, program arguments, VM options và environment variables.
+- **Project SDK/JDK:** the JDK used to analyze and run the project in the IDE.
+- **Language level:** the Java syntax level permitted by the editor in the project.
+- **Compiler release:** the target Java version for which the build produces class files and checks APIs.
+- **Gradle JVM:** the JDK running the Gradle daemon; must match the Gradle version and project configuration.
+- **Maven JDK/Runner JRE:** the JDK the IDE uses to run Maven, if Maven is invoked from the IDE.
+- **Run/Debug configuration:** main class, classpath/module path, program arguments, VM options, and environment variables.
 
-Sau khi thay đổi cấu hình, tải lại project hoặc đồng bộ build tool nếu IDE yêu cầu, rồi chạy lại tác vụ build. Nếu terminal và IDE cho kết quả khác nhau, so sánh JDK thực tế, compiler release, dependency và cấu hình run trước khi sửa mã nguồn.
+After changing settings, reload the project or sync the build tool if prompted by the IDE, then re-run the build task. If the terminal and IDE produce different results, compare the actual JDK, compiler release, dependencies, and run configuration before editing source code.
 
-## 11. Những sai lầm nên tránh khi điều tra lỗi
+## 11. Mistakes to Avoid When Investigating Bugs
 
-- **Chỉ nhìn dòng cuối của stack trace:** có thể bỏ lỡ exception gốc trong phần `Caused by` hoặc lỗi phụ trong `Suppressed`.
-- **Sửa dòng được đánh dấu mà không đọc diagnostic:** dấu caret chỉ là vị trí compiler khoanh vùng; nguyên nhân có thể nằm ở biểu thức hoặc khai báo liên quan.
-- **Bắt `Exception` rồi bỏ qua:** chương trình có thể tiếp tục trong trạng thái không hợp lệ và làm mất dấu vết nguyên nhân.
-- **Chỉ ghi message, không ghi throwable:** log không còn stack trace để lần theo đường gọi.
-- **Đặt breakpoint ở quá nhiều dòng:** phiên debug trở nên chậm và khó tập trung. Hãy bắt đầu từ một vị trí có bằng chứng.
-- **Đánh giá biểu thức có side effect trong Watches/Evaluate:** gọi một method có thể thay đổi trạng thái hoặc tạo I/O, làm sai lệch hiện tượng đang điều tra. Ưu tiên biểu thức đọc dữ liệu.
-- **Không kiểm tra thread/frame đang chọn:** giá trị hiển thị thuộc frame hiện tại; chọn nhầm thread hoặc frame dễ dẫn đến kết luận sai.
-- **Tin rằng IDE build pass đồng nghĩa mọi kiểm tra đều pass:** vẫn cần chạy đúng build task và test của dự án.
-- **Sửa lỗi mà không chạy lại trường hợp tái hiện:** luôn xác nhận lỗi ban đầu đã hết và kiểm tra các trường hợp liên quan.
+- **Looking only at the last line of a stack trace:** you may miss the root exception in `Caused by` or secondary errors in `Suppressed`.
+- **Editing the highlighted line without reading the diagnostic:** the caret only shows where the compiler localized the issue; the cause may lie in a related expression or declaration.
+- **Catching `Exception` and ignoring it:** the program may continue in an invalid state and erase clues to the root cause.
+- **Logging only the message without the throwable:** logs lose the stack trace needed to trace the call path.
+- **Setting breakpoints on too many lines:** debugging sessions become slow and unfocused. Start from a single evidence-backed location.
+- **Evaluating expressions with side effects in Watches/Evaluate:** calling a method can mutate state or trigger I/O, distorting the symptom under investigation. Prefer read-only expressions.
+- **Not checking the selected thread/frame:** displayed values belong to the current frame; selecting the wrong thread or frame easily leads to false conclusions.
+- **Assuming an IDE build pass means all checks pass:** still run the project's actual build tasks and tests.
+- **Fixing a bug without re-running the reproduction case:** always confirm the original failure is gone and check related cases.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [Oracle — The `javac` Command (JDK 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): cấu trúc chẩn đoán, `--release`, `-Xdiags`, `-Xlint`, `-g` và cách compiler hoạt động.
-- [Oracle — `Throwable` (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Throwable.html): stack trace, cause, suppressed exception và các API truy cập thông tin lỗi.
-- [Oracle — `NullPointerException` (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/NullPointerException.html): điều kiện phát sinh NPE và thông điệp chi tiết.
-- [OpenJDK — JEP 358: Helpful NullPointerExceptions](https://openjdk.org/jeps/358): thiết kế thông điệp NPE chi tiết trong JVM.
-- [JetBrains — Debug code](https://www.jetbrains.com/help/idea/debugging-code.html): quy trình debug trong IntelliJ IDEA.
-- [JetBrains — Breakpoints](https://www.jetbrains.com/help/idea/using-breakpoints.html): line, method, field, exception, conditional breakpoints và logpoints.
-- [JetBrains — Step through the program](https://www.jetbrains.com/help/idea/stepping-through-the-program.html): Step Over, Step Into và Step Out.
-- [Visual Studio Code — Running and debugging Java](https://code.visualstudio.com/docs/java/java-debugging): Debugger for Java, cấu hình launch, breakpoint, variables, call stack và debug console.
+- [Oracle — The `javac` Command (JDK 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): diagnostic structure, `--release`, `-Xdiags`, `-Xlint`, `-g`, and how the compiler operates.
+- [Oracle — `Throwable` (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Throwable.html): stack traces, causes, suppressed exceptions, and error-inspection APIs.
+- [Oracle — `NullPointerException` (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/NullPointerException.html): NPE conditions and detailed messages.
+- [OpenJDK — JEP 358: Helpful NullPointerExceptions](https://openjdk.org/jeps/358): design of detailed NPE messages in the JVM.
+- [JetBrains — Debug code](https://www.jetbrains.com/help/idea/debugging-code.html): debugging workflow in IntelliJ IDEA.
+- [JetBrains — Breakpoints](https://www.jetbrains.com/help/idea/using-breakpoints.html): line, method, field, exception, conditional breakpoints, and logpoints.
+- [JetBrains — Step through the program](https://www.jetbrains.com/help/idea/stepping-through-the-program.html): Step Over, Step Into, and Step Out.
+- [Visual Studio Code — Running and debugging Java](https://code.visualstudio.com/docs/java/java-debugging): Debugger for Java, launch configuration, breakpoints, variables, call stack, and debug console.
 
-Khi đọc lỗi, hãy xem diagnostic hoặc stack trace là bằng chứng để đặt giả thuyết. Compiler giúp xác định điều kiện mã nguồn không hợp lệ; stack trace chỉ ra đường gọi dẫn đến exception; debugger cho phép quan sát dữ liệu tại đúng thời điểm. Kết hợp cả ba với một tình huống tái hiện rõ ràng sẽ giúp bạn tìm và sửa nguyên nhân của lỗi trong chương trình Java 27.
+When reading errors, treat diagnostics or stack traces as evidence for forming hypotheses. The compiler identifies invalid source conditions; stack traces reveal the call path leading to an exception; the debugger lets you inspect data at the exact moment in time. Combining all three with a clear reproduction case helps you locate and fix the root cause of bugs in Java 27 programs.

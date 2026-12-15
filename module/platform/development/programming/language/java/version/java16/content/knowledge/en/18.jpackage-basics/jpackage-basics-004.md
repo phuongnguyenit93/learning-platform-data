@@ -1,33 +1,33 @@
-# Kiểm tra jpackage --version, --help và tùy chọn của JDK đang dùng
+# Checking jpackage --version, --help, and Options of the Active JDK
 
-`jpackage` thay đổi và được bổ sung tùy chọn qua các bản JDK. Ngoài ra, một số tùy chọn chỉ có trên Windows, macOS hoặc Linux. Vì vậy, trước khi viết lệnh đóng gói hoặc cập nhật pipeline release, hãy kiểm tra **phiên bản và đường dẫn của chính công cụ đang chạy**, sau đó đọc `jpackage --help` trên hệ điều hành đích.
+`jpackage` evolves and gains options across JDK releases. In addition, certain options exist only on Windows, macOS, or Linux. Therefore, before writing packaging commands or updating a release pipeline, check **the version and path of the exact tool being executed**, and then read `jpackage --help` on the target operating system.
 
-Hai lệnh cần nhớ:
+Two commands to remember:
 
-- `jpackage --version` in phiên bản của công cụ đóng gói.
-- `jpackage --help` in hướng dẫn và danh sách tùy chọn hợp lệ cho phiên bản công cụ cùng nền tảng hiện tại.
+- `jpackage --version` prints the version of the packaging tool.
+- `jpackage --help` prints usage instructions and the list of valid options for the current tool version and platform.
 
-Đây là cách kiểm tra trực tiếp, nhanh và có thể lặp lại. Không nên sao chép một tùy chọn từ tài liệu của JDK mới hơn rồi giả định JDK đang cài cũng hỗ trợ nó. Bài học thuộc chương **jpackage cơ bản** của module **JAVA_VERSION_JAVA16**, tập trung vào cách kiểm tra công cụ chính thức từ Java 16 và chọn tài liệu tương ứng với JDK đang dùng trong Java hiện đại.
+This is a direct, fast, and repeatable check. Do not copy an option from documentation for a newer JDK and assume the installed JDK also supports it. This lesson belongs to the **jpackage Basics** chapter of the **JAVA_VERSION_JAVA16** module, focusing on how to inspect the official tool from Java 16 onward and select documentation matching the active JDK in modern Java.
 
-Từ JDK 16, `jpackage` là công cụ đóng gói chính thức, thuộc module `jdk.jpackage`. Khi dùng JDK 16 trở lên, gọi executable `jpackage` trực tiếp; không dùng tên module incubator `jdk.incubator.jpackage` của các bản thử nghiệm trước đó.
+Since JDK 16, `jpackage` has been an official packaging tool belonging to the `jdk.jpackage` module. When using JDK 16 or later, invoke the `jpackage` executable directly; do not use the incubator module name `jdk.incubator.jpackage` from earlier experimental releases.
 
-## 1. Phân biệt phiên bản JDK, phiên bản jpackage và phiên bản ứng dụng
+## 1. Distinguishing JDK Version, jpackage Version, and Application Version
 
-Ba thông tin dưới đây có ý nghĩa khác nhau:
+The three pieces of information below have different meanings:
 
-| Thông tin | Cách kiểm tra hoặc khai báo | Ý nghĩa |
+| Information | How to Check or Declare | Meaning |
 | --- | --- | --- |
-| Phiên bản Java runtime/JDK | `java --version` | Phiên bản của lệnh Java đang được shell tìm thấy |
-| Phiên bản công cụ đóng gói | `jpackage --version` | Phiên bản của chính công cụ `jpackage` đang chạy |
-| Phiên bản ứng dụng được đóng gói | `jpackage --app-version 1.2.0` | Metadata phiên bản của ứng dụng/package đầu ra |
+| Java runtime/JDK version | `java --version` | Version of the `java` command currently resolved by the shell |
+| Packaging tool version | `jpackage --version` | Version of the `jpackage` tool currently running |
+| Packaged application version | `jpackage --app-version 1.2.0` | Version metadata of the output application/package |
 
-Ví dụ, máy có thể dùng JDK 25 để chạy `jpackage` nhưng ứng dụng được đặt metadata phiên bản là `1.2.0`. Giá trị `--app-version` không thay đổi phiên bản JDK, không đổi bytecode và cũng không chọn runtime Java cho ứng dụng.
+For example, a machine might use JDK 25 to run `jpackage` while setting the application's version metadata to `1.2.0`. The `--app-version` value does not change the JDK version, does not alter bytecode, and does not choose the Java runtime for the application.
 
-`jpackage --version` chỉ xác nhận phiên bản sản phẩm của công cụ. Để xác định công cụ thuộc bộ JDK nào trên máy, cần kiểm tra thêm đường dẫn executable và so sánh với `JAVA_HOME`.
+`jpackage --version` only confirms the product version of the tool. To determine which JDK installation on the machine the tool belongs to, also check the executable path and compare it against `JAVA_HOME`.
 
-## 2. Kiểm tra trên Windows bằng PowerShell
+## 2. Checking on Windows with PowerShell
 
-Mở PowerShell và chạy:
+Open PowerShell and run:
 
 ```powershell
 java --version
@@ -35,7 +35,7 @@ javac --version
 jpackage --version
 ```
 
-Ba lệnh này cho biết phiên bản của các công cụ mà shell đang tìm thấy. Tiếp theo, xác định chính xác đường dẫn:
+These three commands show the versions of the tools resolved by the shell. Next, determine the exact paths:
 
 ```powershell
 Get-Command java, javac, jpackage -All |
@@ -46,9 +46,9 @@ where.exe javac
 where.exe jpackage
 ```
 
-`Get-Command -All` và `where.exe` giúp phát hiện trường hợp máy có nhiều JDK trong `PATH`. Ví dụ, `java` có thể đến từ JDK 25 nhưng `jpackage` lại được tìm thấy trong thư mục `bin` của JDK 21 nếu cấu hình môi trường không đồng nhất.
+`Get-Command -All` and `where.exe` help detect situations where a machine has multiple JDKs on `PATH`. For instance, `java` might come from JDK 25 while `jpackage` is found in the `bin` directory of JDK 21 if the environment configuration is inconsistent.
 
-Kiểm tra `JAVA_HOME`:
+Check `JAVA_HOME`:
 
 ```powershell
 $env:JAVA_HOME
@@ -57,7 +57,7 @@ Test-Path "$env:JAVA_HOME\bin\javac.exe"
 Test-Path "$env:JAVA_HOME\bin\jpackage.exe"
 ```
 
-Nếu `JAVA_HOME` trỏ tới JDK mong muốn, có thể gọi trực tiếp công cụ trong thư mục đó để tránh phụ thuộc thứ tự `PATH`:
+If `JAVA_HOME` points to the desired JDK, you can invoke tools directly from that directory to avoid depending on `PATH` ordering:
 
 ```powershell
 & "$env:JAVA_HOME\bin\java.exe" --version
@@ -66,11 +66,11 @@ Nếu `JAVA_HOME` trỏ tới JDK mong muốn, có thể gọi trực tiếp cô
 & "$env:JAVA_HOME\bin\jpackage.exe" --help
 ```
 
-Nếu `JAVA_HOME` chưa được đặt, hãy lấy đường dẫn từ `Get-Command` hoặc `where.exe`, xác định thư mục JDK tương ứng rồi gọi executable bằng đường dẫn đầy đủ.
+If `JAVA_HOME` is not set, obtain the path from `Get-Command` or `where.exe`, locate the corresponding JDK directory, and invoke the executable by its full path.
 
-## 3. Kiểm tra trên Linux và macOS
+## 3. Checking on Linux and macOS
 
-Trên Linux hoặc macOS, dùng shell để xác định các lệnh đang được phân giải:
+On Linux or macOS, use the shell to identify how the commands are resolved:
 
 ```bash
 java --version
@@ -81,7 +81,7 @@ type -a java javac jpackage
 printf 'JAVA_HOME=%s\n' "$JAVA_HOME"
 ```
 
-`type -a` liệt kê các vị trí shell có thể tìm thấy. Nếu `JAVA_HOME` đã trỏ tới JDK cần dùng, gọi trực tiếp:
+`type -a` lists all locations the shell can find. If `JAVA_HOME` already points to the target JDK, invoke directly:
 
 ```bash
 "$JAVA_HOME/bin/java" --version
@@ -90,37 +90,37 @@ printf 'JAVA_HOME=%s\n' "$JAVA_HOME"
 "$JAVA_HOME/bin/jpackage" --help
 ```
 
-Trên một số hệ thống, nhiều JDK được cài song song và lệnh `java` mặc định có thể do package manager hoặc cơ chế alternatives chọn. Vì vậy, cần xác nhận đường dẫn `jpackage` thực tế thay vì chỉ nhìn phiên bản `java`.
+On some systems, multiple JDKs are installed side by side and the default `java` command may be selected by a package manager or the `alternatives` mechanism. Therefore, confirm the actual `jpackage` path rather than looking only at the `java` version.
 
-## 4. Đọc trợ giúp bằng --help
+## 4. Reading Help with --help
 
-Chạy:
+Run:
 
 ```bash
 jpackage --help
 ```
 
-Lệnh này in usage và danh sách tùy chọn hợp lệ cho **phiên bản `jpackage` đang chạy trên nền tảng hiện tại**, sau đó thoát. Nó không build ứng dụng, không tạo application image và không cài package.
+This command prints usage and the list of valid options for **the running `jpackage` version on the current platform**, then exits. It does not build an application, create an application image, or install a package.
 
-`--help` hữu ích khi:
+`--help` is useful when you:
 
-- Cần xem cú pháp và tham số của một tùy chọn.
-- Không chắc JDK hiện tại có hỗ trợ tùy chọn mới hay không.
-- Muốn biết tùy chọn nào chỉ xuất hiện trên hệ điều hành hiện tại.
-- Cần kiểm tra script đóng gói sau khi đổi JDK hoặc nâng cấp runner.
-- Muốn xác nhận tên định dạng package mà công cụ hiện tại chấp nhận.
+- Need to see the syntax and arguments of an option.
+- Are unsure whether the current JDK supports a new option.
+- Want to know which options appear only on the current operating system.
+- Need to verify packaging scripts after switching JDKs or upgrading runners.
+- Want to confirm the package format names accepted by the current tool.
 
-Điểm cần nhớ: `jpackage --help` trên Windows chỉ hiển thị các tùy chọn dành cho Windows cùng các tùy chọn chung. Chạy trên macOS hoặc Linux sẽ hiển thị nhóm tùy chọn nền tảng tương ứng. Một lần gọi `--help` trên Windows không thể xác nhận đầy đủ tùy chọn dành cho macOS hoặc Linux.
+Key point to remember: `jpackage --help` on Windows displays only Windows-specific options along with generic options. Running it on macOS or Linux displays the corresponding platform-specific option group. A single `--help` call on Windows cannot verify options intended for macOS or Linux.
 
-## 5. Lưu trợ giúp để tra cứu và so sánh
+## 5. Saving Help Output for Reference and Comparison
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ```powershell
 jpackage --help | Out-File -FilePath .\jpackage-help.txt -Encoding utf8
 ```
 
-Tìm một tùy chọn cụ thể:
+Search for a specific option:
 
 ```powershell
 Select-String -Path .\jpackage-help.txt -Pattern '--app-content'
@@ -128,7 +128,7 @@ Select-String -Path .\jpackage-help.txt -Pattern '--win-shortcut'
 Select-String -Path .\jpackage-help.txt -Pattern '--jlink-options'
 ```
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 jpackage --help > jpackage-help.txt 2>&1
@@ -136,94 +136,94 @@ grep -n -- '--app-content' jpackage-help.txt
 grep -n -- '--jlink-options' jpackage-help.txt
 ```
 
-Nếu lệnh tìm kiếm không có kết quả, tùy chọn đó không xuất hiện trong trợ giúp của công cụ hiện tại. Hãy kiểm tra tài liệu đúng phiên bản JDK, hệ điều hành và kiểu package trước khi quyết định cách thay thế.
+If the search command returns no matches, that option does not appear in the current tool's help output. Check documentation for the exact JDK version, operating system, and package type before deciding on an alternative.
 
-Lưu bản trợ giúp theo từng runner hoặc từng JDK trong quy trình release giúp đội phát triển nhận ra thay đổi khi nâng cấp JDK. Không nên dùng file trợ giúp cũ làm bằng chứng rằng công cụ trên máy hiện tại vẫn có cùng tùy chọn.
+Saving help output per runner or per JDK in the release process helps the team spot changes during JDK upgrades. Do not use an old help file as proof that the tool on the current machine still has the same options.
 
-## 6. Các nhóm tùy chọn thường thấy trong --help
+## 6. Common Option Groups in --help
 
-Tùy chọn của `jpackage` được chia theo công việc. Tên và phạm vi cụ thể có thể khác theo bản JDK:
+`jpackage` options are grouped by task. Exact names and scopes may vary across JDK releases:
 
-| Nhóm | Tùy chọn tiêu biểu | Mục đích |
+| Group | Representative Options | Purpose |
 | --- | --- | --- |
-| Thông tin và đầu ra chung | `--version`, `--help`, `--verbose`, `--name`, `--type`, `--dest` | Xem phiên bản, trợ giúp, tên và nơi lưu package |
-| Runtime image | `--module-path`, `--add-modules`, `--jlink-options`, `--runtime-image` | Chọn module hoặc runtime đi kèm |
-| Application payload | `--input`, `--app-content` | Chọn file ứng dụng và nội dung bổ sung |
-| Launcher | `--main-jar`, `--main-class`, `--module`, `--java-options`, `--arguments`, `--add-launcher` | Chỉ định điểm vào và cấu hình launcher |
-| Installer | `--app-image`, `--license-file`, `--install-dir`, `--file-associations` | Tạo package từ image và tùy chỉnh cài đặt |
-| Nền tảng | `--win-*`, `--mac-*`, `--linux-*` | Tùy chỉnh installer hoặc launcher theo OS |
+| General info and output | `--version`, `--help`, `--verbose`, `--name`, `--type`, `--dest` | View version, help, name, and package output location |
+| Runtime image | `--module-path`, `--add-modules`, `--jlink-options`, `--runtime-image` | Select modules or bundled runtime |
+| Application payload | `--input`, `--app-content` | Select application files and additional content |
+| Launcher | `--main-jar`, `--main-class`, `--module`, `--java-options`, `--arguments`, `--add-launcher` | Specify entry point and launcher configuration |
+| Installer | `--app-image`, `--license-file`, `--install-dir`, `--file-associations` | Create package from image and customize installation |
+| Platform-specific | `--win-*`, `--mac-*`, `--linux-*` | Customize installer or launcher per OS |
 
-Không phải tùy chọn nào cũng có mặt trong mọi JDK. Bảng này giúp nhận diện nhóm chức năng; danh sách `--help` của JDK đang dùng mới là căn cứ để biết tùy chọn có sẵn trong môi trường đó.
+Not every option is present in every JDK. This table helps identify functional groups; the `--help` output of the active JDK is the authoritative source for options available in that environment.
 
-## 7. Nhận diện tùy chọn chung và tùy chọn theo hệ điều hành
+## 7. Identifying Generic and OS-Specific Options
 
-`jpackage` có một nhóm tùy chọn chung và các nhóm dành riêng cho hệ điều hành:
+`jpackage` has a group of generic options and groups dedicated to specific operating systems:
 
-| Nền tảng | Ví dụ tùy chọn | Ý nghĩa |
+| Platform | Example Options | Meaning |
 | --- | --- | --- |
-| Windows | `--win-console`, `--win-menu`, `--win-shortcut` | Launcher console, Start Menu và shortcut |
-| macOS | `--mac-package-identifier`, `--mac-sign`, `--mac-entitlements` | Định danh bundle và ký ứng dụng |
-| Linux | `--linux-package-name`, `--linux-deb-maintainer`, `--linux-shortcut` | Metadata package và shortcut |
+| Windows | `--win-console`, `--win-menu`, `--win-shortcut` | Console launcher, Start Menu, and shortcuts |
+| macOS | `--mac-package-identifier`, `--mac-sign`, `--mac-entitlements` | Bundle identifier and application signing |
+| Linux | `--linux-package-name`, `--linux-deb-maintainer`, `--linux-shortcut` | Package metadata and shortcuts |
 
-Các ví dụ trên là những tên tùy chọn có trong tài liệu JDK tương ứng; danh sách chính xác cần đối chiếu với `--help` của bản JDK và hệ điều hành build. Không thêm tùy chọn `--win-*` vào lệnh chạy trên Linux rồi kỳ vọng nó hoạt động, hoặc dùng tùy chọn ký macOS trên Windows.
+These examples are option names found in the corresponding JDK documentation; the exact list should be checked against `--help` for the active JDK and build OS. Do not add `--win-*` options to a command running on Linux expecting them to work, or use macOS signing options on Windows.
 
-Ngoài tùy chọn, định dạng native package cũng phụ thuộc nền tảng. Ví dụ, Windows tạo `msi` hoặc `exe`; macOS tạo `pkg` hoặc `dmg`; Linux tạo `deb` hoặc `rpm`. `jpackage` không phải công cụ cross-platform để tạo installer cho một OS khác từ máy hiện tại.
+Beyond options, native package formats are also platform-dependent. For example, Windows produces `msi` or `exe`; macOS produces `pkg` or `dmg`; Linux produces `deb` or `rpm`. `jpackage` is not a cross-platform tool for building an installer for another OS from the current machine.
 
-## 8. Tùy chọn có thể thay đổi giữa các phiên bản JDK
+## 8. Options Can Change Between JDK Versions
 
-Khi nâng cấp JDK, cần kiểm tra lại các lệnh đóng gói thay vì giả định danh sách tùy chọn không đổi. Có ba kiểu thay đổi cần chú ý:
+When upgrading JDKs, re-check packaging commands instead of assuming the option list stays unchanged. There are three kinds of changes to watch for:
 
-1. **Tùy chọn mới:** một JDK hiện đại có thể bổ sung khả năng chưa có trong JDK cũ.
-2. **Tùy chọn thay đổi hoặc bị loại bỏ:** tên, cú pháp hoặc cách hoạt động có thể thay đổi theo phiên bản.
-3. **Hành vi mặc định thay đổi:** cùng một lệnh có thể tạo runtime hoặc package với nội dung khác khi JDK được nâng cấp.
+1. **New options:** a modern JDK may add capabilities not present in older JDKs.
+2. **Changed or removed options:** names, syntax, or behavior may change across versions.
+3. **Changed default behavior:** the same command may produce a runtime or package with different contents when the JDK is upgraded.
 
-Ví dụ, `--app-content` xuất hiện trong tài liệu `jpackage` hiện đại để thêm file hoặc thư mục vào application payload. Không nên mặc định JDK cũ nào cũng nhận tùy chọn này; hãy kiểm tra trợ giúp của chính công cụ đang chạy.
+For example, `--app-content` appears in modern `jpackage` documentation to add files or directories to the application payload. Do not assume any older JDK accepts this option; check the help output of the exact tool being run.
 
-Một thay đổi hành vi đáng chú ý: từ JDK 25, runtime image do `jpackage` tạo không tự động bao gồm service bindings như các bản trước. Ứng dụng cần provider được tìm thấy qua service binding có thể cần truyền `--bind-services` qua `--jlink-options`. Khi nâng cấp JDK, hãy kiểm tra lại chức năng `ServiceLoader` trên runtime được đóng gói, kể cả khi lệnh cũ vẫn chạy thành công.
+One notable behavioral change: starting in JDK 25, runtime images created by `jpackage` no longer automatically include service bindings as in previous releases. Applications needing providers discovered via service binding may need to pass `--bind-services` through `--jlink-options`. When upgrading JDKs, retest `ServiceLoader` functionality on the packaged runtime, even if the old command still runs without syntax errors.
 
-Vì vậy, cần đọc cả usage của `--help` và tài liệu phát hành đúng phiên bản. `--help` cho biết tùy chọn được nhận; tài liệu phiên bản giải thích đầy đủ ý nghĩa, mặc định và thay đổi hành vi.
+Therefore, read both `--help` usage and the release-matched documentation. `--help` tells you which options are accepted; the versioned documentation explains full semantics, defaults, and behavioral changes.
 
-## 9. Tra cứu tài liệu đúng phiên bản
+## 9. Consulting Version-Matched Documentation
 
-Ưu tiên tài liệu Oracle/OpenJDK khớp với JDK mà pipeline dùng:
+Prefer Oracle/OpenJDK documentation matching the JDK used by the pipeline:
 
-| Phiên bản cần đối chiếu | Tài liệu |
+| Version to Reference | Documentation |
 | --- | --- |
-| JDK 16 | `jpackage` man page và Packaging Tool User's Guide của Java SE 16 |
-| JDK 17 | `jpackage` man page của Java SE 17 |
-| JDK 25 | `jpackage` man page và Packaging Overview của Java SE 25 |
-| JDK 26 | `jpackage` man page và Packaging Overview của Java SE 26 |
+| JDK 16 | Java SE 16 `jpackage` man page and Packaging Tool User's Guide |
+| JDK 17 | Java SE 17 `jpackage` man page |
+| JDK 25 | Java SE 25 `jpackage` man page and Packaging Overview |
+| JDK 26 | Java SE 26 `jpackage` man page and Packaging Overview |
 
-Nếu JDK đang dùng là bản khác trong bảng, hãy thay số phiên bản trong URL tài liệu bằng release tương ứng. Tránh lấy tài liệu của bản early-access làm căn cứ cho JDK production đã cài.
+If the active JDK is another release not listed in the table, substitute the version number in the documentation URL with the corresponding release. Avoid using early-access documentation as the reference for an installed production JDK.
 
-Khi đọc man page, tập trung vào:
+When reading the man page, focus on:
 
-- Synopsis và mô tả công cụ.
-- Danh sách generic options.
-- Tùy chọn tạo runtime image.
-- Tùy chọn tạo application image và launcher.
-- Tùy chọn tạo installer.
-- Nhóm tùy chọn riêng cho Windows, macOS và Linux.
-- Examples và ghi chú về mặc định.
+- Synopsis and tool description.
+- Generic options list.
+- Options for creating the runtime image.
+- Options for creating the application image and launcher.
+- Options for creating the installer.
+- Windows-, macOS-, and Linux-specific option groups.
+- Examples and notes on defaults.
 
-## 10. Quy trình kiểm tra trước khi sửa script đóng gói
+## 10. Verification Workflow Before Modifying Packaging Scripts
 
-Khi nhận một pipeline cũ hoặc chuẩn bị nâng cấp JDK, làm theo thứ tự:
+When inheriting an old pipeline or preparing a JDK upgrade, follow this sequence:
 
-1. Ghi nhận hệ điều hành, kiến trúc và shell của runner.
-2. Chạy `java --version`, `javac --version` và `jpackage --version`.
-3. Xác định đường dẫn executable bằng `Get-Command`/`where.exe` trên Windows hoặc `type -a` trên Linux/macOS.
-4. Xác nhận `JAVA_HOME` trỏ tới JDK mong muốn và gọi `jpackage` trực tiếp từ JDK đó.
-5. Lưu output `jpackage --help` của môi trường.
-6. Đối chiếu mọi tùy chọn script đang dùng với output và tài liệu cùng phiên bản.
-7. Kiểm tra thay đổi mặc định có thể ảnh hưởng runtime hoặc installer.
-8. Chạy thử tạo `app-image`, khởi chạy launcher và kiểm tra package trên OS đích.
+1. Record the runner's operating system, architecture, and shell.
+2. Run `java --version`, `javac --version`, and `jpackage --version`.
+3. Determine executable paths with `Get-Command`/`where.exe` on Windows or `type -a` on Linux/macOS.
+4. Confirm `JAVA_HOME` points to the desired JDK and invoke `jpackage` directly from that JDK.
+5. Save the environment's `jpackage --help` output.
+6. Cross-check every option used by the script against the output and version-matched documentation.
+7. Check default behavior changes that might affect the runtime or installer.
+8. Test creating an `app-image`, launch the launcher, and verify the package on the target OS.
 
-Đừng bắt đầu bằng cách sửa tất cả tùy chọn theo một bài viết trên Internet. Trước hết, cần biết công cụ thật sự đang được pipeline gọi là bản nào và nó hỗ trợ gì.
+Do not start by rewriting all options based on a random internet article. First, know for certain which version of the tool the pipeline actually invokes and what it supports.
 
-## 11. Ví dụ kiểm tra một tùy chọn trước khi dùng
+## 11. Example: Checking an Option Before Using It
 
-Giả sử script muốn dùng `--app-content` để đưa thư mục template vào application payload. Trên PowerShell:
+Suppose a script wants to use `--app-content` to add a templates directory to the application payload. In PowerShell:
 
 ```powershell
 $jpackageHelp = jpackage --help 2>&1 | Out-String
@@ -235,9 +235,9 @@ if ($jpackageHelp -match '--app-content') {
 }
 ```
 
-Kết quả giúp xác nhận tùy chọn có xuất hiện trong usage của công cụ hiện tại. Sau đó vẫn cần đọc tài liệu tương ứng để kiểm tra cú pháp, loại đường dẫn, số lần dùng được phép và giới hạn theo nền tảng.
+The result confirms whether the option appears in the current tool's usage output. Afterward, you still need to read the corresponding documentation to verify syntax, path types, whether multiple uses are allowed, and platform restrictions.
 
-Kiểm tra tương tự với tùy chọn runtime:
+Check runtime options similarly:
 
 ```powershell
 $jpackageHelp | Select-String -Pattern '--runtime-image'
@@ -245,11 +245,11 @@ $jpackageHelp | Select-String -Pattern '--jlink-options'
 $jpackageHelp | Select-String -Pattern '--add-modules'
 ```
 
-Đừng suy luận rằng một tùy chọn hoạt động chỉ vì chuỗi tên của nó xuất hiện trong output: usage có thể mô tả option nhưng lệnh cụ thể vẫn cần giá trị hợp lệ, đúng mode và đúng OS.
+Do not infer that an option works simply because its name string appears in the output: usage may list an option while a specific command still requires valid values, the right mode, and the right OS.
 
-## 12. Lưu ý khi dùng file chứa tùy chọn
+## 12. Notes When Using Option Files
 
-`jpackage` hỗ trợ đọc tùy chọn từ file bằng cú pháp `@filename`. Cách này giúp tách lệnh dài khỏi script:
+`jpackage` supports reading options from a file using the `@filename` syntax. This helps separate long commands from scripts:
 
 ```text
 jpackage-options.txt
@@ -263,53 +263,53 @@ jpackage-options.txt
   demo.jar
 ```
 
-Sau đó gọi:
+Then invoke:
 
 ```bash
 jpackage @jpackage-options.txt
 ```
 
-Khi dùng option file, cần kiểm tra cú pháp và cách phân tách giá trị theo tài liệu của JDK đang chạy. Không giả định mọi cú pháp quoting của PowerShell, Bash và file option đều giống nhau. Đưa file option vào kiểm soát phiên bản và kiểm thử nó trên đúng OS/runner.
+When using an option file, check the syntax and value-splitting rules in the documentation for the running JDK. Do not assume quoting rules in PowerShell, Bash, and option files are all identical. Put option files under version control and test them on the exact target OS/runner.
 
-## 13. Các lỗi thường gặp khi đọc --version và --help
+## 13. Common Errors When Reading --version and --help
 
-| Triệu chứng | Nguyên nhân có thể gặp | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `jpackage` không được nhận diện | JDK không nằm trong `PATH` hoặc đang dùng runtime không có công cụ | Kiểm tra `JAVA_HOME` và đường dẫn `bin` |
-| `jpackage --version` khác phiên bản `java --version` | Hai executable đến từ hai JDK khác nhau | Kiểm tra `Get-Command`/`where.exe` hoặc `type -a` |
-| Tùy chọn không có trong `--help` | JDK hiện tại chưa hỗ trợ hoặc tùy chọn chỉ dành cho OS khác | Dùng tùy chọn được hỗ trợ hoặc nâng cấp JDK có chủ đích |
-| Tùy chọn có trong tài liệu nhưng không có trên máy | Đang đọc tài liệu của JDK khác phiên bản | Mở man page đúng release và kiểm tra đường dẫn executable |
-| Không thấy `--win-*` trên Linux | `--help` chỉ hiển thị tùy chọn nền tảng hiện tại | Chạy kiểm tra trên Windows runner |
-| Lệnh cũ chạy nhưng runtime thay đổi sau nâng cấp | Hành vi mặc định đã đổi giữa các JDK | Đọc release notes, kiểm thử runtime và service provider |
-| `--help` hiển thị option nhưng lệnh đóng gói thất bại | Sai giá trị, sai mode hoặc thiếu prerequisite hệ thống | Kiểm tra mô tả đầy đủ của option và log `--verbose` |
+| `jpackage` is not recognized | JDK is not on `PATH` or using a runtime without the tool | Check `JAVA_HOME` and `bin` directory paths |
+| `jpackage --version` differs from `java --version` | The two executables come from different JDKs | Check `Get-Command`/`where.exe` or `type -a` |
+| Option missing from `--help` | Current JDK does not support it yet, or option is for another OS | Use a supported option or intentionally upgrade the JDK |
+| Option is in docs but missing on machine | Reading docs for a different JDK version | Open the man page for the exact release and check executable path |
+| `--win-*` not visible on Linux | `--help` only shows options for the current platform | Run the check on a Windows runner |
+| Old command runs but runtime changes after upgrade | Default behavior changed between JDKs | Read release notes, test runtime and service providers |
+| `--help` shows option but packaging command fails | Wrong value, wrong mode, or missing system prerequisites | Check the full option description and `--verbose` logs |
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercise
 
-Một pipeline Windows được nâng từ JDK 17 lên JDK 25. Script cũ dùng `--win-shortcut` và `--jlink-options`. Sau khi nâng cấp, nhóm phát triển muốn thêm `--app-content`.
+A Windows pipeline is upgraded from JDK 17 to JDK 25. The old script uses `--win-shortcut` and `--jlink-options`. After upgrading, the team wants to add `--app-content`.
 
-Hãy trả lời:
+Answer the following:
 
-1. Lệnh nào xác nhận phiên bản công cụ đóng gói thực tế?
-2. Lệnh nào liệt kê các tùy chọn được hỗ trợ trên Windows runner hiện tại?
-3. Vì sao chỉ chạy `java --version` chưa đủ để xác nhận `jpackage` đến từ cùng JDK?
-4. Nếu `--app-content` không xuất hiện trong output `--help`, bước tiếp theo nên là gì?
-5. Vì sao cần kiểm thử lại runtime khi nâng từ JDK 17 lên JDK 25 dù script vẫn chấp nhận cú pháp cũ?
-6. Có thể dùng output `jpackage --help` trên Windows để xác nhận `--mac-sign` được hỗ trợ trên macOS không?
+1. Which command confirms the actual packaging tool version?
+2. Which command lists the options supported on the current Windows runner?
+3. Why is running `java --version` alone not enough to confirm that `jpackage` comes from the same JDK?
+4. If `--app-content` does not appear in `--help` output, what should the next step be?
+5. Why should the runtime be retested when upgrading from JDK 17 to JDK 25 even if the old script still accepts the old syntax?
+6. Can `jpackage --help` output on Windows be used to verify that `--mac-sign` is supported on macOS?
 
-**Đáp án:**
+**Answers:**
 
 1. `jpackage --version`.
-2. `jpackage --help` chạy bằng đúng executable trên Windows runner.
-3. Vì `java` và `jpackage` có thể được phân giải từ các thư mục JDK khác nhau trong `PATH`; cần kiểm tra đường dẫn từng executable.
-4. Đối chiếu man page của đúng JDK và xác nhận phiên bản công cụ. Nếu JDK không hỗ trợ, không dùng option đó trên môi trường hiện tại.
-5. Vì từ JDK 25, runtime image do `jpackage` tạo thay đổi hành vi service binding; ứng dụng dùng `ServiceLoader` có thể cần `--bind-services`.
-6. Không. Trợ giúp hiển thị tùy chọn dành cho nền tảng đang chạy; cần kiểm tra trên macOS runner hoặc tài liệu đúng nền tảng.
+2. `jpackage --help` run with the exact executable on the Windows runner.
+3. Because `java` and `jpackage` could be resolved from different JDK directories in `PATH`; each executable's path must be checked.
+4. Consult the man page of the exact JDK and confirm the tool version. If the JDK does not support it, do not use that option in the current environment.
+5. Because starting in JDK 25, runtime images created by `jpackage` changed service binding behavior; applications using `ServiceLoader` may need `--bind-services`.
+6. No. Help displays options for the running platform; you must check on a macOS runner or platform-appropriate documentation.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Luôn kiểm tra `jpackage --version` và `jpackage --help` từ đúng JDK, đúng executable và đúng hệ điều hành trước khi viết hoặc nâng cấp script đóng gói.** `--version` xác nhận phiên bản công cụ; `--help` cho biết usage và tùy chọn được công cụ hiện tại chấp nhận trên nền tảng hiện tại. So sánh đường dẫn `java`, `javac`, `jpackage` với `JAVA_HOME`, đọc tài liệu cùng release, rồi kiểm thử application image và installer. Không lấy danh sách option của JDK mới hơn làm bảo đảm cho JDK cũ.
+**Always check `jpackage --version` and `jpackage --help` from the exact JDK, exact executable, and target operating system before writing or upgrading packaging scripts.** `--version` confirms the tool version; `--help` shows usage and options accepted by the current tool on the current platform. Compare `java`, `javac`, and `jpackage` paths against `JAVA_HOME`, read documentation for the same release, and then test the application image and installer. Do not take a newer JDK's option list as a guarantee for an older JDK.
 
-## Tài liệu tham khảo
+## References
 
 - [Oracle Java SE 16 — The jpackage Command](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jpackage.html)
 - [Oracle Java SE 17 — The jpackage Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html)

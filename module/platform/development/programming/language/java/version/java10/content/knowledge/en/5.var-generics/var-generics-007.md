@@ -1,10 +1,10 @@
-# var với List, Set, Map và kiểu generic lồng nhau trong Java
+# `var` with List, Set, Map, and Nested Generic Types in Java
 
-*Chủ đề: Java 10 — var và generics. Các quy tắc trong bài vẫn áp dụng ở Java 17+ và các phiên bản Java hiện đại.*
+*Topic: Java 10 — `var` and generics. The rules in this lesson still apply in Java 17+ and modern Java versions.*
 
-## 1. `var` với generics thực sự có nghĩa gì?
+## 1. What Does `var` with Generics Actually Mean?
 
-Từ Java 10, `var` cho phép **suy luận kiểu tĩnh của biến cục bộ** từ biểu thức khởi tạo. Nếu biểu thức có kiểu generic như `List<String>`, `Set<Integer>` hay `Map<String,Integer>` thì biến khai báo bằng `var` vẫn giữ thông tin kiểu đó. `var` không tạo biến dynamic, không chuyển kiểu thành `Object` theo mặc định và không tắt kiểm tra generic của trình biên dịch.
+Starting in Java 10, `var` enables **static type inference for local variables** from the initializer expression. If the expression has a generic type such as `List<String>`, `Set<Integer>`, or `Map<String,Integer>`, a variable declared with `var` still retains that type information. `var` does not create dynamic variables, does not convert types to `Object` by default, and does not disable the compiler's generic checking.
 
 ~~~java
 var names = List.of("Lan", "Mai");       // List<String>
@@ -12,28 +12,28 @@ var years = Set.of(2024, 2025);         // Set<Integer>
 var scores = Map.of("Lan", 9, "Mai", 8); // Map<String, Integer>
 ~~~
 
-Các chữ ký generic của `List.of`, `Set.of` và `Map.of` cho phép compiler xác định kiểu dựa trên các đối số. Vì thế:
+The generic signatures of `List.of`, `Set.of`, and `Map.of` let the compiler determine types based on the arguments. Therefore:
 
 ~~~java
 var names = List.of("Lan", "Mai");
-String first = names.get(0);  // Hợp lệ
-// names.add(123);           // Sai kiểu: List<String> không nhận Integer
+String first = names.get(0);  // Valid
+// names.add(123);           // Type error: List<String> does not accept Integer
 ~~~
 
-Tuy nhiên, `names.add("An")` dù **đúng kiểu** vẫn ném `UnsupportedOperationException` khi chạy: danh sách tạo bằng `List.of` không thể sửa. Đây là hai khía cạnh khác nhau: **kiểu generic** được kiểm tra ở compile time, còn khả năng sửa tập hợp phụ thuộc hợp đồng của collection.
+However, `names.add("An")`, even though **correctly typed**, still throws `UnsupportedOperationException` at runtime: lists created by `List.of` cannot be modified. These are two different aspects: **generic type** is checked at compile time, while collection mutability depends on the collection's contract.
 
-So sánh:
+Compare:
 
 ~~~java
 List<String> a = List.of("Java", "SE");
 var b = List.of("Java", "SE");
 ~~~
 
-`a` và `b` đều có kiểu tĩnh `List<String>`. `var` chỉ lược bớt kiểu ở vị trí khai báo local variable.
+Both `a` and `b` have static type `List<String>`. `var` only omits the type at the local variable declaration site.
 
-## 2. `var` với `List<E>`
+## 2. `var` with `List<E>`
 
-### 2.1. Suy luận kiểu từ phần tử
+### 2.1. Type inference from elements
 
 ~~~java
 var langs = List.of("Java", "Kotlin"); // List<String>
@@ -41,21 +41,21 @@ var primes = List.of(2, 3, 5);        // List<Integer>
 var flags = List.of(true, false);    // List<Boolean>
 ~~~
 
-Với ví dụ này, kiểu phần tử của danh sách rõ ràng từ các đối số. `List.of` trả về danh sách **không thể sửa**, cấm phần tử `null` và vẫn cho phép các phần tử bằng nhau. `var` không thay đổi các đặc điểm đó.
+In these examples, the list's element type is clear from the arguments. `List.of` returns an **unmodifiable** list, forbids `null` elements, and allows duplicate equal elements. `var` does not alter those characteristics.
 
-Danh sách mutable có thể được tạo bằng cách cung cấp tham số kiểu ở biểu thức khởi tạo:
+A mutable list can be created by providing the type parameter in the initializer expression:
 
 ~~~java
 var editable = new ArrayList<String>(); // ArrayList<String>
 editable.add("Java");
 
 var copy = new ArrayList<>(List.of("Java", "SE")); // ArrayList<String>
-copy.add("JDK"); // Hợp lệ, copy có thể sửa
+copy.add("JDK"); // Valid, copy is mutable
 ~~~
 
-Chú ý **kiểu khai báo** của `editable` là `ArrayList<String>`, không phải `List<String>`. Nếu muốn local variable mang kiểu interface, hãy viết `List<String> editable = new ArrayList<>();`. Lựa chọn này có thể giúp mã ít phụ thuộc lớp triển khai.
+Notice the **declared type** of `editable` is `ArrayList<String>`, not `List<String>`. If you want the local variable to have the interface type, write `List<String> editable = new ArrayList<>();`. This choice can help keep code less coupled to the implementation class.
 
-### 2.2. Danh sách rỗng và target type
+### 2.2. Empty lists and target type
 
 ~~~java
 var empty = List.of();             // List<Object>
@@ -63,20 +63,20 @@ List<String> names = List.of();    // List<String>
 var typed = List.<String>of();     // List<String>
 ~~~
 
-Khi dùng `var`, không có kiểu đích ở vế trái để cho `List.of()` biết phần tử dự định là `String`. Với factory không có đối số, nó suy luận `Object`. Cách có kiểu bên trái hoặc **type witness** `<String>` sẽ nêu rõ ý định.
+When using `var`, there is no target type on the left to tell `List.of()` that the intended elements are `String`. For a factory without arguments, it infers `Object`. Writing the type on the left or using a **type witness** `<String>` makes the intent clear.
 
-`List.copyOf(collection)` nhận collection có kiểu và tạo danh sách không thể sửa chứa các phần tử tại thời điểm gọi:
+`List.copyOf(collection)` accepts a typed collection and creates an unmodifiable list containing the elements at the time of the call:
 
 ~~~java
 var mutableNames = new ArrayList<>(List.of("Lan", "Mai")); // ArrayList<String>
 var snapshot = List.copyOf(mutableNames);               // List<String>
 mutableNames.add("An");
-// snapshot vẫn chứa "Lan", "Mai"
+// snapshot still contains "Lan", "Mai"
 ~~~
 
-Việc gọi `copyOf` không bảo đảm sao chép sâu các phần tử tham chiếu; nó chỉ cam kết cấu trúc tập hợp không thể sửa, với các lưu ý trong API.
+Calling `copyOf` does not guarantee deep copying of reference elements; it only guarantees the collection structure cannot be modified, subject to API caveats.
 
-## 3. `var` với `Set<E>`
+## 3. `var` with `Set<E>`
 
 ~~~java
 var ids = Set.of(1, 2, 3);                 // Set<Integer>
@@ -84,9 +84,9 @@ var roles = Set.of("dev", "reviewer");     // Set<String>
 var sortedIds = new TreeSet<>(ids);        // TreeSet<Integer>
 ~~~
 
-`Set.of` tạo một tập không thể sửa, không nhận `null`, không chấp nhận phần tử trùng nhau trong factory (sẽ ném `IllegalArgumentException`). **Thứ tự duyệt phần tử của `Set.of` không được cam kết**, vì vậy không nên viết bài kiểm thử phụ thuộc thứ tự chuỗi của `Set.toString()`.
+`Set.of` creates an unmodifiable set, rejects `null`, and rejects duplicate elements in the factory call (throwing `IllegalArgumentException`). **The iteration order of elements in `Set.of` is not guaranteed**, so do not write tests depending on the string order of `Set.toString()`.
 
-Nếu cần đầu ra tăng dần có thể dự đoán với số nguyên:
+If predictable ascending output for integers is needed:
 
 ~~~java
 var ids = Set.of(20, 10, 30);
@@ -94,18 +94,18 @@ var sortedIds = new TreeSet<>(ids);
 System.out.println(sortedIds); // [10, 20, 30]
 ~~~
 
-`TreeSet` cung cấp hành vi sắp xếp, chứ không phải `var`. Với tập rỗng: `var emptySet = Set.of();` suy luận `Set<Object>`; có thể viết `Set<String> emptySet = Set.of();` hoặc `var emptySet = Set.<String>of();` nếu muốn `Set<String>`.
+`TreeSet` provides the sorting behavior, not `var`. For empty sets: `var emptySet = Set.of();` infers `Set<Object>`; you can write `Set<String> emptySet = Set.of();` or `var emptySet = Set.<String>of();` if `Set<String>` is desired.
 
-## 4. `var` với `Map<K, V>`
+## 4. `var` with `Map<K, V>`
 
 ~~~java
 var prices = Map.of("apple", 5, "pear", 7); // Map<String, Integer>
 Integer applePrice = prices.get("apple");
 ~~~
 
-`Map.of` trả về map không thể sửa, cấm khóa/giá trị `null` và cấm khóa trùng nhau khi tạo. `Map.of("a",1)` không tự trở thành `HashMap`; tên lớp nội bộ cụ thể của map không cần được ứng dụng dựa vào.
+`Map.of` returns an unmodifiable map, forbids `null` keys/values, and forbids duplicate keys at creation. `Map.of("a",1)` does not become a `HashMap`; applications should not rely on the concrete internal class name of the map.
 
-Nếu cần `Map` có thể sửa:
+If a mutable `Map` is needed:
 
 ~~~java
 var counts = new HashMap<String, Integer>(); // HashMap<String,Integer>
@@ -116,7 +116,7 @@ var seeded = new HashMap<>(Map.of("x", 10)); // HashMap<String,Integer>
 seeded.put("y", 20);
 ~~~
 
-Kiểu của biến dùng `var` ở hai trường hợp này vẫn chứa các type arguments. Một map rỗng không có thông tin khóa/giá trị sẽ suy luận rộng hơn:
+The type of the `var` variable in both cases still preserves the type arguments. An empty map without key/value information will infer more broadly:
 
 ~~~java
 var emptyMap = Map.of();             // Map<Object, Object>
@@ -124,36 +124,36 @@ Map<String, Integer> typed = Map.of(); // Map<String, Integer>
 var typed2 = Map.<String, Integer>of(); // Map<String, Integer>
 ~~~
 
-Nếu biến phải có kiểu cụ thể, hãy đưa ra thông tin kiểu tại initializer hoặc khai báo kiểu bên trái.
+If the variable must have a concrete type, provide the type information in the initializer or declare the type on the left.
 
-## 5. Cạm bẫy phổ biến nhất: diamond `<>` không có kiểu đích
+## 5. Most Common Pitfall: Diamond `<>` Without a Target Type
 
-Đặt cạnh nhau:
+Side by side:
 
 ~~~java
 List<String> names = new ArrayList<>();          // List<String>
 Map<String, Integer> counts = new HashMap<>();   // Map<String,Integer>
 ~~~
 
-Vế trái có kiểu tường minh nên diamond `<>` có thể suy luận tham số generic từ **target type**. Nhưng:
+The left-hand side has an explicit type, so diamond `<>` can infer generic arguments from the **target type**. However:
 
 ~~~java
 var names = new ArrayList<>(); // ArrayList<Object>
 var counts = new HashMap<>();  // HashMap<Object, Object>
 ~~~
 
-Vế trái `var` không cung cấp target type. Các constructor không có tham số làm ràng buộc generic nên suy luận ra `Object`. Đây là **parameterized type với `Object`**, khác với raw type.
+`var` on the left supplies no target type. The constructors have no parameters to constrain generics, so they infer `Object`. This is a **parameterized type with `Object`**, distinct from a raw type.
 
 ~~~java
 var mixed = new ArrayList<>(); // ArrayList<Object>
 mixed.add("Java");
-mixed.add(42);                 // Biên dịch vì String và Integer đều là Object
+mixed.add(42);                 // Compiles because both String and Integer are Object
 Object value = mixed.get(0);
 ~~~
 
-Đoạn này có thể chạy, nhưng thường không phải kiểu `List<String>` mà lập trình viên muốn. Không thể gọi `mixed.get(0).toUpperCase()` trực tiếp vì kiểu tĩnh của phần tử là `Object`.
+This snippet runs, yet it is usually not the `List<String>` type the developer wanted. You cannot call `mixed.get(0).toUpperCase()` directly because the element's static type is `Object`.
 
-Các cách tránh:
+Ways to avoid this:
 
 ~~~java
 var names = new ArrayList<String>();                   // ArrayList<String>
@@ -165,48 +165,48 @@ Map<String, Integer> counts2 = new HashMap<>();         // Map<String,Integer>
 var counts3 = new HashMap<>(Map.of("a", 1));            // HashMap<String,Integer>
 ~~~
 
-**Quy tắc:** chỉ dùng `var` với diamond trống khi biểu thức bên phải có đủ ngữ cảnh xác định kiểu generic mong muốn. Nếu chưa có nguồn dữ liệu hay ràng buộc, viết rõ type arguments hoặc khai báo interface ở bên trái.
+**Rule:** only use `var` with an empty diamond when the right-hand expression has enough context to determine the intended generic type. If there is no data source or constraint yet, write the type arguments explicitly or declare the interface on the left.
 
-### Phân biệt với raw type
+### Distinguishing from raw types
 
 ~~~java
-var raw = new ArrayList();     // Raw ArrayList: bỏ type arguments
-var objects = new ArrayList<>(); // ArrayList<Object>: vẫn là parameterized type
+var raw = new ArrayList();     // Raw ArrayList: omits type arguments
+var objects = new ArrayList<>(); // ArrayList<Object>: still a parameterized type
 ~~~
 
-Raw type làm giảm bảo đảm kiểm tra kiểu và có thể dẫn đến cảnh báo unchecked. `ArrayList<Object>` vẫn có generic, nhưng `Object` là kiểu quá rộng nếu cần một danh sách thuần `String`. Tránh cả hai cách khi yêu cầu dữ liệu thực sự có kiểu cụ thể.
+Raw types weaken type-checking guarantees and can lead to unchecked warnings. `ArrayList<Object>` still uses generics, though `Object` is too broad if a strictly `String` list is needed. Avoid both when data truly requires a specific type.
 
-## 6. Kiểu generic lồng nhau vẫn được suy luận đầy đủ
+## 6. Nested Generic Types Are Still Fully Inferred
 
-### 6.1. Danh sách của các danh sách
+### 6.1. List of lists
 
 ~~~java
 var lines = new ArrayList<List<String>>();
-// Kiểu tĩnh: ArrayList<List<String>>
+// Static type: ArrayList<List<String>>
 
 lines.add(List.of("Java", "SE"));
 var firstLine = lines.get(0);  // List<String>
 var firstWord = firstLine.get(0); // String
 ~~~
 
-`var` ở từng dòng giữ thông tin generic từ biểu thức tương ứng: `lines.get(0)` có kiểu `List<String>` nên `firstWord` có kiểu `String`. Không có bước nào biến nó thành `Object`.
+`var` on each line preserves generic information from its corresponding expression: `lines.get(0)` has type `List<String>`, so `firstWord` has type `String`. No step turns it into `Object`.
 
-### 6.2. Map chứa List chứa Set
+### 6.2. Map containing List containing Set
 
 ~~~java
 var teams = new HashMap<String, List<Set<Integer>>>();
-// Kiểu tĩnh: HashMap<String, List<Set<Integer>>>
+// Static type: HashMap<String, List<Set<Integer>>>
 
 teams.put("backend", List.of(Set.of(10, 20), Set.of(30)));
 
 var groups = teams.get("backend"); // List<Set<Integer>>
 var firstGroup = groups.get(0);   // Set<Integer>
-var anyId = firstGroup.iterator().next(); // Integer; không dự đoán giá trị
+var anyId = firstGroup.iterator().next(); // Integer; does not predict value
 ~~~
 
-Quan hệ kiểu:
+Type relationships:
 
-| Biểu thức | Kiểu tĩnh |
+| Expression | Static Type |
 | --- | --- |
 | `teams` | `HashMap<String, List<Set<Integer>>>` |
 | `teams.get("backend")` | `List<Set<Integer>>` |
@@ -214,14 +214,14 @@ Quan hệ kiểu:
 | `firstGroup.iterator()` | `Iterator<Integer>` |
 | `firstGroup.iterator().next()` | `Integer` |
 
-Ở runtime, `teams.get("unknown")` có thể là `null`. `var` không tự kiểm tra null và không khiến kết quả `get` trở thành `Optional`. Nếu khóa có thể thiếu, kiểm tra bằng `containsKey`, `getOrDefault` hoặc xử lý `null` theo hợp đồng nghiệp vụ.
+At runtime, `teams.get("unknown")` can be `null`. `var` does not automatically check for null and does not make `get` return an `Optional`. If a key may be missing, check with `containsKey`, `getOrDefault`, or handle `null` according to the business contract.
 
-Mỗi collection giữ quy tắc riêng: `List` bảo toàn vị trí phần tử, nhưng `Set.of` không hứa về thứ tự duyệt. Nếu cần in tập có thứ tự, hãy tạo `new TreeSet<>(firstGroup)`.
+Each collection keeps its own rules: `List` preserves element positions, whereas `Set.of` makes no iteration order promise. If ordered output for a set is needed, create `new TreeSet<>(firstGroup)`.
 
-### 6.3. Kiểu từ chữ ký generic của phương thức
+### 6.3. Types from a method's generic signature
 
 ~~~java
-// Đoạn sau là hai thành viên trong cùng một lớp:
+// The following are two members inside the same class:
 static Map<String, List<Set<Integer>>> loadTeams() {
     return Map.of("backend", List.of(Set.of(1, 2)));
 }
@@ -232,13 +232,13 @@ void inspect() {
 }
 ~~~
 
-Chữ ký phương thức `loadTeams()` đã xác định kiểu trả về, nên local `var` sử dụng kiểu đó. **Đây là đoạn code minh họa cần đặt trong lớp**, không phải một tệp Java độc lập; chương trình chạy đầy đủ ở mục 7.
+The method signature `loadTeams()` already defines the return type, so local `var` uses that type. **This is an illustrative code snippet to be placed inside a class**, not a standalone Java file; the full runnable program is in Section 7.
 
-Kiểu trả về của phương thức và kiểu field phải khai báo tường minh. `var` được dùng cho local variable, không dùng để viết `var loadTeams()` hay một field `var teams`.
+Method return types and field types must be declared explicitly. `var` is used for local variables, not for writing `var loadTeams()` or a field `var teams`.
 
-## 7. Chương trình Java 17+ hoàn chỉnh và đầu ra chính xác
+## 7. Complete Java 17+ Program and Exact Output
 
-Ví dụ sau bao gồm `List`, `Set`, `Map`, diamond, kiểu lồng nhau và việc kiểm tra lại kiểu suy luận qua các tham số phương thức generic tường minh.
+The following example covers `List`, `Set`, `Map`, diamond, nested types, and verifying inferred types via explicit generic method parameters.
 
 ~~~java
 // File: VarGenericCollectionsDemo.java
@@ -289,14 +289,14 @@ public class VarGenericCollectionsDemo {
 }
 ~~~
 
-Lưu tệp đúng tên `VarGenericCollectionsDemo.java`. Có thể biên dịch đặt mức ngôn ngữ Java 17 trên JDK hiện đại rồi chạy:
+Save the file with the exact name `VarGenericCollectionsDemo.java`. You can compile targeting Java 17 language level on a modern JDK and then run:
 
 ~~~bash
 javac --release 17 VarGenericCollectionsDemo.java
 java VarGenericCollectionsDemo
 ~~~
 
-Kết quả chuẩn:
+Standard output:
 
 ~~~text
 names = [Lan, Mai]
@@ -309,104 +309,104 @@ member count = 3
 first group sorted = [1, 2]
 ~~~
 
-Diễn giải:
+Explanation:
 
-1. `names` có kiểu tĩnh `List<String>` nên truyền được vào `verifyNames(List<String>)`. `scores` có kiểu `Map<String,Integer>` nên truyền vào `verifyScores(Map<String,Integer>)`.
-2. `roles` được kiểm tra qua `size()`, không thông qua thứ tự duyệt `Set.of` vốn không ổn định.
-3. `editableNames` có kiểu `ArrayList<String>`, nên có thể thêm `"An"` và giữ danh sách `names` gốc không đổi.
-4. `noHint` minh họa diamond suy luận ra `ArrayList<Object>` và chấp nhận cả chuỗi và số nguyên. Kiểu này hợp lệ nhưng kém chặt hơn khi ứng dụng chỉ định lưu chuỗi.
-5. `teams` có kiểu `HashMap<String,List<Set<Integer>>>`, tương thích với tham số `Map<String,List<Set<Integer>>>` của `verifyTeams`.
-6. `groups` là `List<Set<Integer>>`; số nhóm là 2, tổng số phần tử tập hợp là 2 + 1 = 3. `TreeSet` sắp xếp tập đầu thành `[1, 2]` để đầu ra không phụ thuộc thứ tự duyệt của `Set.of`.
-7. Ba hàm `verify...` có thân rỗng và được gọi chỉ để minh họa **compiler kiểm tra generic ngay tại điểm gọi**. Nếu types bị mất, chương trình không thể biên dịch các lời gọi đó.
+1. `names` has static type `List<String>`, so it can be passed to `verifyNames(List<String>)`. `scores` has type `Map<String,Integer>`, so it passes to `verifyScores(Map<String,Integer>)`.
+2. `roles` is checked via `size()`, not via `Set.of`'s unstable iteration order.
+3. `editableNames` has type `ArrayList<String>`, so `"An"` can be added while leaving the original `names` list unchanged.
+4. `noHint` illustrates diamond inferring `ArrayList<Object>` and accepting both strings and integers. This type is valid but less strict when an application specifies storing strings.
+5. `teams` has type `HashMap<String,List<Set<Integer>>>`, compatible with `verifyTeams`'s parameter `Map<String,List<Set<Integer>>>`.
+6. `groups` is `List<Set<Integer>>`; group count is 2, total set elements is 2 + 1 = 3. `TreeSet` sorts the first set into `[1, 2]` so output does not depend on `Set.of` iteration order.
+7. The three `verify...` methods have empty bodies and are called purely to demonstrate that **the compiler checks generics right at the call site**. If types were lost, the program could not compile those calls.
 
-## 8. `var` không thay đổi luật generics
+## 8. `var` Does Not Change Generics Rules
 
-### 8.1. Generic invariance vẫn áp dụng
+### 8.1. Generic invariance still applies
 
 ~~~java
 var integers = List.of(1, 2, 3); // List<Integer>
 
-// Sai: List<Integer> không phải subtype của List<Number>.
+// Invalid: List<Integer> is not a subtype of List<Number>.
 // List<Number> numbers = integers;
 
-// Hợp lệ khi cần đọc giá trị dưới dạng Number:
+// Valid when needing to read values as Number:
 List<? extends Number> numbers = integers;
 Number first = numbers.get(0);
 ~~~
 
-Dù `Integer` là subtype của `Number`, `List<Integer>` không phải subtype của `List<Number>`. `var` không biến generic Java thành covariant.
+Even though `Integer` is a subtype of `Number`, `List<Integer>` is not a subtype of `List<Number>`. `var` does not make Java generics covariant.
 
-### 8.2. Danh sách lẫn nhiều kiểu có thể suy luận kiểu chung khó đọc
+### 8.2. Lists mixing multiple types may infer a hard-to-read common type
 
 ~~~java
 var mixed = List.of(1, 2.5, "hello");
 ~~~
 
-Compiler suy luận một kiểu chung phù hợp các đối số theo quy tắc least upper bound; **đừng mặc định kết quả là `List<Number>`**. Nếu muốn chứa nhiều số khác nhau:
+The compiler infers a common type fitting the arguments according to least upper bound rules; **do not assume the result is `List<Number>`**. If you want to hold different kinds of numbers:
 
 ~~~java
 List<Number> numbers = List.of(1, 2.5);
 ~~~
 
-Nếu nghiệp vụ thật sự cho phép số và chuỗi chung một collection:
+If business logic genuinely permits numbers and strings in one collection:
 
 ~~~java
 List<Object> items = List.of(1, 2.5, "hello");
 ~~~
 
-Hãy chọn type arguments có chủ đích, tránh tạo collection quá rộng chỉ vì biểu thức initializer ngắn.
+Choose type arguments intentionally, avoiding overly broad collections merely because the initializer expression is short.
 
-### 8.3. Type erasure không biến mất
+### 8.3. Type erasure does not disappear
 
-Generic thường được kiểm tra khi biên dịch, và `var` không làm Java lưu một kiểu `List<String>` có thể kiểm tra trực tiếp bằng `instanceof` lúc chạy. Ví dụ, `instanceof List<String>` không phải phép kiểm tra runtime hợp lệ đối với một đối tượng danh sách tùy ý; có thể kiểm tra `instanceof List<?>` rồi kiểm tra phần tử theo nhu cầu.
+Generics are primarily checked at compile time, and `var` does not make Java retain a `List<String>` type that can be checked directly with `instanceof` at runtime. For example, `instanceof List<String>` is not a valid runtime check for an arbitrary list object; you can check `instanceof List<?>` and then inspect elements as needed.
 
-Không dùng `var` để kỳ vọng JVM biết các tham số generic đã bị xóa ở runtime. Đây là cơ chế generics Java, độc lập với suy luận local variable.
+Do not use `var` expecting the JVM to know generic parameters that were erased at runtime. This is a Java generics mechanism, independent of local-variable type inference.
 
-### 8.4. Lambda cần kiểu đích rõ
+### 8.4. Lambdas need a clear target type
 
 ~~~java
-// Sai: biểu thức lambda không có target type từ var.
+// Invalid: lambda expression has no target type from var.
 // var length = text -> text.length();
 
-// Đúng: functional interface cung cấp target type.
+// Valid: functional interface provides the target type.
 java.util.function.Function<String, Integer> length =
         text -> text.length();
 ~~~
 
-Vì `var` không cung cấp kiểu đích bên trái, lambda/method reference độc lập không đủ để suy luận kiểu local variable theo cách trên. Khi kiểu cần được đặt rõ ràng, hãy ghi functional interface hoặc một biểu thức có kiểu thích hợp.
+Because `var` provides no left-hand target type, a standalone lambda or method reference is insufficient to infer a local variable's type in that way. When the type needs to be clearly established, write the functional interface or an appropriately typed expression.
 
-## 9. Khi nào nên dùng `var` với collections?
+## 9. When Should You Use `var` with Collections?
 
-| Tình huống | Cách viết gợi ý | Mục tiêu |
+| Situation | Suggested Style | Goal |
 | --- | --- | --- |
-| Factory có phần tử rõ kiểu | `var names = List.of("A", "B");` | Giữ `List<String>`, gọn và dễ đọc |
-| Set có kiểu rõ | `var ids = Set.of(1, 2);` | Giữ `Set<Integer>` |
-| Map có key/value rõ | `var scores = Map.of("a", 1);` | Giữ `Map<String,Integer>` |
-| Collection rỗng với diamond | `List<String> names = new ArrayList<>();` | Tránh vô tình `ArrayList<Object>` |
-| Collection rỗng nhưng muốn viết `var` | `var names = new ArrayList<String>();` | Type argument rõ ràng |
-| Copy từ nguồn đã có kiểu | `var names = new ArrayList<>(source);` | Suy luận từ `source` |
-| Generic lồng nhau từ constructor | `var teams = new HashMap<String,List<Set<Integer>>>();` | Không mất type arguments lồng nhau |
-| Giá trị lồng nhau từ method | `var teams = loadTeams();` | Tránh lặp kiểu dài khi chữ ký method rõ |
-| Field/return type/parameter | `Map<String,List<Set<Integer>>> ...` | Giữ hợp đồng API rõ ràng |
-| Collection chứa kiểu hỗn hợp | Cân nhắc `List<Number>` hoặc `List<Object>` tường minh | Tuyên bố rõ ý định và giới hạn kiểu |
+| Factory with clearly typed elements | `var names = List.of("A", "B");` | Keeps `List<String>`, concise and readable |
+| Set with clear type | `var ids = Set.of(1, 2);` | Keeps `Set<Integer>` |
+| Map with clear key/value | `var scores = Map.of("a", 1);` | Keeps `Map<String,Integer>` |
+| Empty collection with diamond | `List<String> names = new ArrayList<>();` | Avoids accidental `ArrayList<Object>` |
+| Empty collection while wanting `var` | `var names = new ArrayList<String>();` | Explicit type argument |
+| Copy from an already-typed source | `var names = new ArrayList<>(source);` | Infers from `source` |
+| Nested generics from constructor | `var teams = new HashMap<String,List<Set<Integer>>>();` | Preserves nested type arguments |
+| Nested values from method | `var teams = loadTeams();` | Avoids repeating long types when method signature is clear |
+| Field / return type / parameter | `Map<String,List<Set<Integer>>> ...` | Keeps API contract explicit |
+| Collection holding mixed types | Consider explicit `List<Number>` or `List<Object>` | States intent and type bounds clearly |
 
-Thực hành tốt: đặt tên biến mô tả nội dung, ví dụ `scoresByName`, `groupsByTeam`; dùng `var` khi người đọc có thể biết kiểu bằng một cái nhìn ở initializer. Với type arguments sâu hoặc rỗng, việc khai báo kiểu tường minh đôi khi **dễ bảo trì hơn**.
+Good practice: give variables descriptive names such as `scoresByName` or `groupsByTeam`; use `var` when readers can tell the type at a glance from the initializer. With deep or empty type arguments, explicit type declarations are sometimes **easier to maintain**.
 
-## 10. Các lỗi thường gặp
+## 10. Common Misconceptions
 
-- **“`var` làm mất generic nên bất kỳ đối tượng nào cũng cho vào `List<String>` được.”** Sai. Kiểu generic của biểu thức vẫn được kiểm tra tĩnh.
-- **“`var list = new ArrayList<>()` là `ArrayList<String>` vì sau đó chỉ thêm chuỗi.”** Sai. Những lời gọi `add` ở các dòng sau không quay lại thay đổi kiểu suy luận ban đầu: ở đây là `ArrayList<Object>`.
-- **“Diamond `<>` và raw constructor `new ArrayList()` hoàn toàn giống nhau.”** Sai. Một bên có type argument suy luận, một bên dùng raw type.
-- **“`var` đảm bảo collection có thể thay đổi.”** Sai. `List.of`, `Set.of`, `Map.of` không thể sửa; `ArrayList` và `HashMap` có thể sửa.
-- **“`Set.of` luôn in đúng thứ tự đối số.”** Sai. Phải dùng collection có thứ tự cam kết hoặc sắp xếp trước khi in.
-- **“`HashMap<String,List<Set<Integer>>>` thành `Map<Object,Object>` khi khai báo bằng `var`.”** Sai. Nếu vế phải có đầy đủ type arguments, `var` giữ kiểu đó.
-- **“`var` tự giải quyết `null` của `Map.get`.”** Sai. Mã vẫn phải xử lý khả năng không có khóa.
-- **“`var` cho phép dùng `List<Integer>` như `List<Number>`.”** Sai. Generic invariance không đổi.
-- **“`var` dùng cho field hoặc kiểu trả về method.”** Sai. Suy luận này dành cho các vị trí local variable được ngữ pháp cho phép.
+- **"`var` erases generics so any object can go into `List<String>`."** False. The expression's generic type is still statically checked.
+- **"`var list = new ArrayList<>()` is `ArrayList<String>` because only strings are added later."** False. Later `add` calls do not go back and change the originally inferred type: here it is `ArrayList<Object>`.
+- **"Diamond `<>` and raw constructor `new ArrayList()` are completely identical."** False. One has inferred type arguments, while the other uses a raw type.
+- **"`var` guarantees the collection is mutable."** False. `List.of`, `Set.of`, and `Map.of` are unmodifiable; `ArrayList` and `HashMap` are mutable.
+- **"`Set.of` always prints in exact argument order."** False. Use a collection with guaranteed order or sort before printing.
+- **"`HashMap<String,List<Set<Integer>>>` turns into `Map<Object,Object>` when declared with `var`."** False. If the right-hand side has full type arguments, `var` preserves that type.
+- **"`var` automatically handles `null` from `Map.get`."** False. Code still must handle the possibility of a missing key.
+- **"`var` allows using `List<Integer>` as `List<Number>`."** False. Generic invariance does not change.
+- **"`var` works for fields or method return types."** False. This inference is for local variable positions permitted by the grammar.
 
-## 11. Bài tập kèm đáp án
+## 11. Exercises with Answers
 
-**Bài 1.** Xác định kiểu tĩnh:
+**Exercise 1.** Determine the static types:
 
 ~~~java
 var a = List.of("A", "B");
@@ -414,52 +414,52 @@ var b = Set.of(1, 2);
 var c = Map.of("x", true);
 ~~~
 
-**Đáp án:** `a` là `List<String>`, `b` là `Set<Integer>`, `c` là `Map<String,Boolean>`.
+**Answer:** `a` is `List<String>`, `b` is `Set<Integer>`, `c` is `Map<String,Boolean>`.
 
-**Bài 2.** Vì sao hai khai báo sau cho kiểu khác nhau?
+**Exercise 2.** Why do the following two declarations yield different types?
 
 ~~~java
 var first = new ArrayList<>();
 List<String> second = new ArrayList<>();
 ~~~
 
-**Đáp án:** `first` là `ArrayList<Object>` do không có thông tin kiểu đích; `second` có kiểu khai báo `List<String>` và diamond suy luận `String` từ kiểu đích.
+**Answer:** `first` is `ArrayList<Object>` due to having no target type information; `second` has declared type `List<String>` and diamond infers `String` from the target type.
 
-**Bài 3.** Viết local variable `byTeam` với kiểu `HashMap<String,List<Integer>>` nhưng vẫn dùng `var`.
+**Exercise 3.** Write a local variable `byTeam` of type `HashMap<String,List<Integer>>` while still using `var`.
 
-**Đáp án:**
+**Answer:**
 
 ~~~java
 var byTeam = new HashMap<String, List<Integer>>();
 ~~~
 
-**Bài 4.** Với `var teams = new HashMap<String,List<Set<Integer>>>();`, `teams.get("backend")` có kiểu gì?
+**Exercise 4.** With `var teams = new HashMap<String,List<Set<Integer>>>();`, what type does `teams.get("backend")` have?
 
-**Đáp án:** `List<Set<Integer>>`; biểu thức có thể trả về `null` nếu chưa có khóa tương ứng.
+**Answer:** `List<Set<Integer>>`; the expression can return `null` if the corresponding key does not exist yet.
 
-**Bài 5.** `var empty = List.of();` và `List<String> typed = List.of();` có cùng kiểu tĩnh không?
+**Exercise 5.** Do `var empty = List.of();` and `List<String> typed = List.of();` have the same static type?
 
-**Đáp án:** Không. `empty` có kiểu `List<Object>`; `typed` có kiểu `List<String>`.
+**Answer:** No. `empty` has type `List<Object>`; `typed` has type `List<String>`.
 
-**Bài 6.** `var names = List.of("A"); names.add("B");` có đúng kiểu generic không, và chạy được không?
+**Exercise 6.** Does `var names = List.of("A"); names.add("B");` have the right generic type, and does it run?
 
-**Đáp án:** `add("B")` phù hợp kiểu `String` khi biên dịch, nhưng khi chạy sẽ ném `UnsupportedOperationException` vì `List.of` tạo danh sách không thể sửa.
+**Answer:** `add("B")` matches the `String` type at compile time, yet at runtime it will throw `UnsupportedOperationException` because `List.of` creates an unmodifiable list.
 
-**Bài 7.** `var integers = List.of(1,2); List<Number> n = integers;` có hợp lệ không?
+**Exercise 7.** Is `var integers = List.of(1,2); List<Number> n = integers;` valid?
 
-**Đáp án:** Không. `List<Integer>` không gán trực tiếp cho `List<Number>`. Có thể dùng `List<? extends Number> n = integers;` để đọc như `Number`.
+**Answer:** No. `List<Integer>` cannot be assigned directly to `List<Number>`. You can use `List<? extends Number> n = integers;` to read as `Number`.
 
-**Bài 8.** Vì sao không nên so sánh chuỗi `Set.of(2,1).toString()` với một thứ tự cố định?
+**Exercise 8.** Why should you not compare `Set.of(2,1).toString()` against a fixed order?
 
-**Đáp án:** `Set.of` không bảo đảm thứ tự duyệt. Khi cần đầu ra có thứ tự, dùng `new TreeSet<>(ids)` hoặc sắp xếp một danh sách từ các phần tử trước khi in.
+**Answer:** `Set.of` does not guarantee iteration order. When ordered output is needed, use `new TreeSet<>(ids)` or sort a list of the elements before printing.
 
-## 12. Nguồn tham khảo chuẩn
+## 12. Official References
 
-- [JLS `14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4.1): quy tắc suy luận `var` từ kiểu của biểu thức initializer trong ngữ cảnh standalone.
-- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): mục tiêu, phạm vi và giới hạn từ Java 10.
-- [dev.java — Using the Var Type Identifier](https://dev.java/learn/language-basics/using-var/): hướng dẫn chính thức về `var` cho local variable.
-- [Java SE API — List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html), [Set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html), [Map](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): hợp đồng và kiểu generic của collection factory.
-- [Java SE API — ArrayList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayList.html), [HashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashMap.html), [TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html): constructor, kiểu dữ liệu và sắp xếp.
-- [JLS `4.5 — Parameterized Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5): tính bất biến của các tham số kiểu và quy tắc generic Java.
+- [JLS §14.4.1 — Local Variable Declarators and Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.4.1): rules for inferring `var` from the initializer expression's type in a standalone context.
+- [JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): goals, scope, and limitations since Java 10.
+- [dev.java — Using the Var Type Identifier](https://dev.java/learn/language-basics/using-var/): official guide on `var` for local variables.
+- [Java SE API — List](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html), [Set](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Set.html), [Map](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Map.html): contracts and generic types of collection factories.
+- [Java SE API — ArrayList](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayList.html), [HashMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/HashMap.html), [TreeSet](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html): constructors, data types, and ordering.
+- [JLS §4.5 — Parameterized Types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.5): invariance of type arguments and Java generics rules.
 
-**Kết luận ghi nhớ:** `var` có thể giữ chính xác kiểu `List<String>`, `Set<Integer>`, `Map<String,Integer>` hoặc các kiểu lồng nhau sâu. Hãy nhìn vào **biểu thức khởi tạo** để biết compiler có đủ dữ liệu suy luận type arguments chưa. Đặc biệt với `new ArrayList<>()`, `new HashMap<>()` và các factory rỗng, chọn kiểu cụ thể ngay từ đầu để tránh `Object` ngoài ý muốn.
+**Key conclusion:** `var` can preserve the exact types `List<String>`, `Set<Integer>`, `Map<String,Integer>`, or deeply nested types. Look at the **initializer expression** to see whether the compiler has enough data to infer type arguments. Especially with `new ArrayList<>()`, `new HashMap<>()`, and empty factories, choose concrete types upfront to avoid unintended `Object`.

@@ -1,32 +1,32 @@
-# Kiểm tra khả năng đọc và quyền truy cập package bằng `Module`
+# Checking Readability and Package Access with `Module`
 
-JPMS (Java Platform Module System) kiểm soát việc các mô-đun nhìn thấy và sử dụng nhau qua ba khía cạnh riêng:
+JPMS (Java Platform Module System) controls how modules see and use one another across three distinct dimensions:
 
-- **Readability — khả năng đọc:** mô-đun hiện tại có đọc được mô-đun đích hay không. API kiểm tra là `Module.canRead(Module)`.
-- **Export — công khai package:** package của mô-đun nguồn có được công khai cho mô-đun gọi hay không. API kiểm tra là `Module.isExported(String)` và `Module.isExported(String, Module)`.
-- **Open — mở package cho reflection:** mô-đun nguồn có cho phép mô-đun gọi deep reflection vào package hay không. API kiểm tra là `Module.isOpen(String)` và `Module.isOpen(String, Module)`.
+- **Readability:** whether the current module can read the target module. The inspection API is `Module.canRead(Module)`.
+- **Export — package exposure:** whether a package of the source module is exported to the calling module. The inspection APIs are `Module.isExported(String)` and `Module.isExported(String, Module)`.
+- **Open — opening a package for reflection:** whether the source module allows the calling module deep reflection into the package. The inspection APIs are `Module.isOpen(String)` and `Module.isOpen(String, Module)`.
 
-Ba API này trả lời những câu hỏi khác nhau. Một mô-đun có thể đọc được mô-đun khác nhưng không truy cập được package chưa export; một package có thể mở cho reflection mà không được export trong module descriptor; và các phương thức kiểm tra export/open không tự xác nhận quan hệ readability.
+These three APIs answer different questions. A module may be able to read another module without being able to access an unexported package; a package may be open for reflection without being exported in the module descriptor; and the export/open check methods do not verify readability on their own.
 
-Các API `Module` này có từ Java 9 và phản ánh trạng thái mô-đun tại runtime. Chúng hữu ích khi viết framework, plugin loader, công cụ chẩn đoán hoặc kiểm tra quyền truy cập trước khi dùng reflection.
+These `Module` APIs have existed since Java 9 and reflect module state at runtime. They are useful when writing frameworks, plugin loaders, diagnostic tools, or checking access permissions before using reflection.
 
-## 1. Lấy đối tượng `Module` cần kiểm tra
+## 1. Obtaining the `Module` Objects to Inspect
 
-Trước khi gọi các phương thức, cần có đúng hai đối tượng `Module`: mô-đun đang gọi và mô-đun chứa package cần kiểm tra.
+Before calling the methods, you need the exact two `Module` objects: the calling module and the module containing the package to check.
 
-**Lấy module của class hiện tại:**
+**Get the module of the current class:**
 
 ```java
 Module caller = Main.class.getModule();
 ```
 
-**Lấy module của một class đã được nạp:**
+**Get the module of an already-loaded class:**
 
 ```java
 Module target = SecretInfo.class.getModule();
 ```
 
-Hoặc khi chỉ biết tên lớp tại runtime:
+Or when only the class name is known at runtime:
 
 ```java
 Module target = Class
@@ -34,7 +34,7 @@ Module target = Class
     .getModule();
 ```
 
-**Lấy module theo tên trong một layer:**
+**Get a module by name in a layer:**
 
 ```java
 Module target = ModuleLayer.boot()
@@ -42,30 +42,30 @@ Module target = ModuleLayer.boot()
     .orElseThrow();
 ```
 
-`ModuleLayer.boot().findModule(...)` trả về `Optional<Module>`. Mô-đun phải có mặt trong layer đang tra cứu; nếu chưa được phân giải vào boot layer, kết quả sẽ rỗng. Khi chạy ví dụ bên dưới, `com.acme.other` được thêm làm root bằng `--add-modules`.
+`ModuleLayer.boot().findModule(...)` returns an `Optional<Module>`. The module must be present in the layer being queried; if it has not been resolved into the boot layer, the result is empty. When running the example below, `com.acme.other` is added as a root with `--add-modules`.
 
-Lưu ý hướng kiểm tra: `caller.canRead(target)` hỏi **caller có đọc target không**. Đảo hai đối tượng sẽ trả lời câu hỏi khác.
+Note the check direction: `caller.canRead(target)` asks **whether caller reads target**. Reversing the two objects answers a different question.
 
-## 2. Kiểm tra readability bằng `canRead`
+## 2. Checking Readability with `canRead`
 
-Cú pháp:
+Syntax:
 
 ```java
 boolean canRead = caller.canRead(target);
 ```
 
-`canRead` trả về `true` nếu mô-đun gọi đọc được mô-đun đích trong đồ thị readability hiện tại.
+`canRead` returns `true` if the calling module reads the target module in the current readability graph.
 
-Quan hệ đọc có thể đến từ:
+Readability relationships can come from:
 
-- Chỉ thị `requires` trực tiếp trong `module-info.java`.
-- Các quan hệ readability được truyền qua `requires transitive`.
-- Quy tắc của automatic module và unnamed module.
-- Các cạnh readability được thêm trong runtime bằng cơ chế như `Module.addReads` hoặc tùy chọn khởi chạy tương ứng.
+- Direct `requires` directives in `module-info.java`.
+- Readability relationships propagated through `requires transitive`.
+- Rules for automatic modules and unnamed modules.
+- Readability edges added at runtime via mechanisms such as `Module.addReads` or corresponding startup options.
 
-Một named module luôn đọc chính nó. Unnamed module đọc tất cả mô-đun. Vì vậy, khi kiểm tra mã chạy trên classpath, `canRead` thường trả về `true` cho mọi module đích.
+A named module always reads itself. An unnamed module reads all modules. Therefore, when checking code running on the classpath, `canRead` typically returns `true` for every target module.
 
-Ví dụ:
+Example:
 
 ```java
 Module caller = Main.class.getModule();
@@ -74,7 +74,7 @@ Module target = SecretInfo.class.getModule();
 System.out.println(caller.canRead(target));
 ```
 
-Nếu `com.acme.inspector` khai báo:
+If `com.acme.inspector` declares:
 
 ```java
 module com.acme.inspector {
@@ -82,31 +82,31 @@ module com.acme.inspector {
 }
 ```
 
-thì `caller.canRead(target)` trả về `true` khi `target` là module `com.acme.secret`.
+then `caller.canRead(target)` returns `true` when `target` is the `com.acme.secret` module.
 
-Nếu một mô-đun không có quan hệ đọc với mô-đun khác, kết quả là `false`, ngay cả khi package của mô-đun nguồn được export công khai cho mọi mô-đun. `canRead` không kiểm tra package export hay open.
+If a module has no read relationship with another module, the result is `false`, even if the source module's package is exported unconditionally to all modules. `canRead` does not check whether packages are exported or open.
 
-## 3. Kiểm tra export bằng `isExported`
+## 3. Checking Exports with `isExported`
 
-Có hai overload thường dùng.
+There are two commonly used overloads.
 
-**Kiểm tra package có được export không điều kiện:**
+**Check if a package is exported unconditionally:**
 
 ```java
 boolean exportedToEveryone =
     target.isExported("com.acme.secret.api");
 ```
 
-Overload một tham số kiểm tra package có được export không điều kiện cho mọi mô-đun hay không. Một qualified export chỉ dành cho một số mô-đun sẽ không làm overload này trả về `true`.
+The single-parameter overload checks whether the package is exported unconditionally to all modules. A qualified export limited to specific modules will not cause this overload to return `true`.
 
-**Kiểm tra package có được export cho một mô-đun cụ thể:**
+**Check if a package is exported to a specific module:**
 
 ```java
 boolean exportedToCaller =
     target.isExported("com.acme.secret.spi", caller);
 ```
 
-Overload hai tham số hữu ích khi module descriptor dùng qualified export:
+The two-parameter overload is useful when the module descriptor uses a qualified export:
 
 ```java
 module com.acme.secret {
@@ -115,37 +115,37 @@ module com.acme.secret {
 }
 ```
 
-Khi đó:
+In this case:
 
-- `com.acme.secret.api` được export không điều kiện.
-- `com.acme.secret.spi` chỉ được export cho `com.acme.inspector`.
-- Một mô-đun khác không nằm trong danh sách `to` không được nhận quyền export đó.
+- `com.acme.secret.api` is exported unconditionally.
+- `com.acme.secret.spi` is exported only to `com.acme.inspector`.
+- Any other module not listed in the `to` clause does not receive that export permission.
 
-**Chi tiết runtime cần nhớ:** `Module.isExported(packageName, other)` kiểm tra package có được export **hoặc mở** cho mô-đun đích hay không. Tương tự, overload một tham số xem package được export hoặc mở không điều kiện. Vì vậy, nếu package chỉ được khai báo bằng `opens` cho caller, `isExported(packageName, caller)` vẫn có thể trả về `true` ở runtime.
+**Important runtime detail:** `Module.isExported(packageName, other)` checks whether the package is exported **or open** to the target module. Similarly, the single-parameter overload checks whether the package is exported or open unconditionally. Therefore, if a package is only declared with `opens` to `caller`, `isExported(packageName, caller)` can still return `true` at runtime.
 
-Điều này không biến `opens` thành chỉ thị `exports` trong module descriptor và không cho phép mã nguồn import package đó khi biên dịch. Nếu cần biết module descriptor khai báo `exports` hay `opens` cụ thể, hãy kiểm tra `Module.getDescriptor().exports()` và `Module.getDescriptor().opens()` thay vì suy luận chỉ từ `isExported`.
+This does not turn `opens` into an `exports` directive in the module descriptor and does not allow source code to import that package at compile time. If you need to know specifically whether the module descriptor declares `exports` or `opens`, inspect `Module.getDescriptor().exports()` and `Module.getDescriptor().opens()` rather than inferring solely from `isExported`.
 
-Các phương thức `isExported` không kiểm tra mô-đun gọi có đọc mô-đun nguồn hay không. Hãy kiểm tra thêm `canRead` khi cần xác minh đầy đủ điều kiện truy cập qua named modules.
+The `isExported` methods do not check whether the calling module reads the source module. Also check `canRead` when you need to verify the full access conditions across named modules.
 
-## 4. Kiểm tra open package bằng `isOpen`
+## 4. Checking Open Packages with `isOpen`
 
-`isOpen` kiểm tra quyền mở package cho deep reflection.
+`isOpen` checks whether a package is open for deep reflection.
 
-**Kiểm tra package có được mở không điều kiện:**
+**Check if a package is open unconditionally:**
 
 ```java
 boolean openToEveryone =
     target.isOpen("com.acme.secret.model");
 ```
 
-**Kiểm tra package có được mở cho một mô-đun cụ thể:**
+**Check if a package is open to a specific module:**
 
 ```java
 boolean openToCaller =
     target.isOpen("com.acme.secret.model", caller);
 ```
 
-Ví dụ module descriptor:
+Example module descriptor:
 
 ```java
 module com.acme.secret {
@@ -153,26 +153,26 @@ module com.acme.secret {
 }
 ```
 
-Chỉ thị này cho phép code thuộc `com.acme.inspector` dùng deep reflection trên các kiểu trong package `com.acme.secret.model`, chẳng hạn truy cập private field hoặc private constructor sau khi gọi `trySetAccessible()` thành công.
+This directive allows code belonging to `com.acme.inspector` to use deep reflection on types in package `com.acme.secret.model`, such as accessing private fields or private constructors after `trySetAccessible()` succeeds.
 
-`isOpen` khác `isExported` ở mục đích:
+`isOpen` differs from `isExported` in purpose:
 
-- Export công khai API cho truy cập thông thường từ mô-đun khác, theo các modifier truy cập Java.
-- Open cho phép deep reflection vào các kiểu trong package.
-- Package được mở cho một mô-đun cụ thể cũng được xem là exported cho mô-đun đó tại runtime, nhưng không trở thành package có thể import từ mã nguồn bên ngoài.
-- `isOpen` không kiểm tra mô-đun đích có đọc mô-đun nguồn hay không.
+- Export exposes an API for normal access from other modules, subject to Java access modifiers.
+- Open permits deep reflection on types in the package.
+- A package opened to a specific module is also considered exported to that module at runtime, but does not become a package that external source code can import.
+- `isOpen` does not check whether the target module reads the source module.
 
-Một `open module` mở tất cả package của nó cho deep reflection ở runtime. Tuy nhiên, điều đó không tự động biến tất cả package thành API compile-time được export trong module descriptor. Unnamed module cũng có các package được xem là exported và opened ở runtime.
+An `open module` opens all of its packages for deep reflection at runtime. However, that does not automatically make all packages compile-time exported APIs in the module descriptor. An unnamed module also has its packages treated as exported and opened at runtime.
 
-## 5. Ví dụ hoàn chỉnh: kiểm tra ba trạng thái giữa các mô-đun
+## 5. Complete Example: Checking All Three States Across Modules
 
-Ví dụ có ba named modules:
+The example has three named modules:
 
-- `com.acme.secret`: mô-đun chứa API, SPI và model nội bộ.
-- `com.acme.inspector`: mô-đun thực hiện kiểm tra.
-- `com.acme.other`: mô-đun độc lập, không đọc `com.acme.secret`.
+- `com.acme.secret`: module containing an API, an SPI, and an internal model.
+- `com.acme.inspector`: module performing the checks.
+- `com.acme.other`: standalone module that does not read `com.acme.secret`.
 
-Cấu trúc:
+Structure:
 
 ```text
 src/
@@ -190,7 +190,7 @@ src/
     └── com/acme/other/Other.java
 ```
 
-**Module descriptor của mô-đun nguồn — `src/com.acme.secret/module-info.java`:**
+**Source module descriptor — `src/com.acme.secret/module-info.java`:**
 
 ```java
 module com.acme.secret {
@@ -200,7 +200,7 @@ module com.acme.secret {
 }
 ```
 
-**Package API được export không điều kiện — `SecretInfo.java`:**
+**Unconditionally exported API package — `SecretInfo.java`:**
 
 ```java
 package com.acme.secret.api;
@@ -212,7 +212,7 @@ public final class SecretInfo {
 }
 ```
 
-**Package SPI chỉ export cho inspector — `InternalSpi.java`:**
+**SPI package exported only to inspector — `InternalSpi.java`:**
 
 ```java
 package com.acme.secret.spi;
@@ -222,7 +222,7 @@ public interface InternalSpi {
 }
 ```
 
-**Package model được mở cho reflection — `Account.java`:**
+**Model package opened for reflection — `Account.java`:**
 
 ```java
 package com.acme.secret.model;
@@ -234,7 +234,7 @@ public final class Account {
 }
 ```
 
-**Module descriptor của mô-đun kiểm tra — `src/com.acme.inspector/module-info.java`:**
+**Inspector module descriptor — `src/com.acme.inspector/module-info.java`:**
 
 ```java
 module com.acme.inspector {
@@ -242,14 +242,14 @@ module com.acme.inspector {
 }
 ```
 
-**Mô-đun độc lập — `src/com.acme.other/module-info.java`:**
+**Standalone module — `src/com.acme.other/module-info.java`:**
 
 ```java
 module com.acme.other {
 }
 ```
 
-**Chương trình kiểm tra — `src/com.acme.inspector/com/acme/inspector/Main.java`:**
+**Inspection program — `src/com.acme.inspector/com/acme/inspector/Main.java`:**
 
 ```java
 package com.acme.inspector;
@@ -318,7 +318,7 @@ public final class Main {
 }
 ```
 
-Biên dịch từ thư mục gốc dự án bằng JDK 17 trở lên:
+Compile from the project root directory using JDK 17 or later:
 
 **PowerShell:**
 
@@ -334,13 +334,13 @@ mkdir -p out
 javac --module-source-path src -d out -m com.acme.secret,com.acme.inspector,com.acme.other
 ```
 
-Chạy ứng dụng và thêm `com.acme.other` làm root để nó có mặt trong boot layer:
+Run the application and add `com.acme.other` as a root so it is present in the boot layer:
 
 ```bash
 java --module-path out --add-modules com.acme.other -m com.acme.inspector/com.acme.inspector.Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 inspector reads secret: true
@@ -360,28 +360,28 @@ model exported to all: false
 deep reflection: A-101
 ```
 
-Cách đọc kết quả:
+How to interpret the output:
 
-- Inspector đọc được secret vì descriptor có `requires com.acme.secret`.
-- Inspector không đọc other và other cũng không đọc secret vì không có cạnh readability tương ứng.
-- API được export không điều kiện nên `isExported(api)` và `isExported(api, other)` đều là `true`. Kết quả này không tự tạo readability cho `other`.
-- SPI được qualified export nên chỉ inspector nhận được quyền export.
-- Model chỉ được mở cho inspector. Do đó `isOpen(model, inspector)` là `true`, còn `isOpen(model)` và `isOpen(model, other)` là `false`.
-- `isExported(model, inspector)` cũng trả về `true` ở runtime vì package được mở cho inspector. Nhưng `isExported(model)` vẫn là `false` vì package không được mở hoặc export không điều kiện.
-- `trySetAccessible()` thành công cho private constructor và private field, nên chương trình đọc được giá trị `A-101`.
+- `inspector` reads `secret` because its descriptor has `requires com.acme.secret`.
+- `inspector` does not read `other`, and `other` does not read `secret`, because there are no corresponding readability edges.
+- `api` is exported unconditionally, so both `isExported(api)` and `isExported(api, other)` are `true`. That result does not automatically grant readability to `other`.
+- `spi` has a qualified export, so only `inspector` receives export access.
+- `model` is opened only to `inspector`. Therefore `isOpen(model, inspector)` is `true`, whereas `isOpen(model)` and `isOpen(model, other)` are `false`.
+- `isExported(model, inspector)` also returns `true` at runtime because the package is open to `inspector`. However, `isExported(model)` remains `false` because the package is neither open nor exported unconditionally.
+- `trySetAccessible()` succeeds for the private constructor and private field, so the program reads the value `A-101`.
 
-Ví dụ này cho thấy không thể dùng một boolean duy nhất để kết luận toàn bộ quyền truy cập. Cần kiểm tra đúng quan hệ mà thao tác sắp thực hiện yêu cầu.
+This example shows that you cannot use a single boolean to draw conclusions about all access permissions. You must check the exact relationship required by the operation about to be performed.
 
-## 6. Phân biệt kết quả runtime với module descriptor
+## 6. Distinguishing Runtime Results from the Module Descriptor
 
-Các phương thức `Module` kiểm tra trạng thái runtime. Trạng thái này có thể phản ánh:
+`Module` methods inspect runtime state. This state can reflect:
 
-- Các chỉ thị `requires`, `exports`, `opens` trong module descriptor.
-- Quy tắc mặc định của unnamed module, automatic module hoặc open module.
-- Các thay đổi động được thêm qua `Module.addReads`, `Module.addExports`, `Module.addOpens`.
-- Các tùy chọn khởi chạy như `--add-reads`, `--add-exports`, `--add-opens`.
+- `requires`, `exports`, and `opens` directives in the module descriptor.
+- Default rules for unnamed modules, automatic modules, or open modules.
+- Dynamic changes added via `Module.addReads`, `Module.addExports`, and `Module.addOpens`.
+- Startup options such as `--add-reads`, `--add-exports`, and `--add-opens`.
 
-Nếu cần kiểm tra **module descriptor khai báo gì**, lấy descriptor:
+If you need to check **what the module descriptor declares**, retrieve the descriptor:
 
 ```java
 var descriptor = target.getDescriptor();
@@ -392,49 +392,49 @@ if (descriptor != null) {
 }
 ```
 
-`ModuleDescriptor.exports()` và `ModuleDescriptor.opens()` cho biết các directive trong descriptor. Chúng không phải phép kiểm tra tổng hợp trạng thái runtime sau mọi thay đổi động. Đối với unnamed module, `getDescriptor()` có thể trả về `null`.
+`ModuleDescriptor.exports()` and `ModuleDescriptor.opens()` report the directives in the descriptor. They are not an aggregated check of runtime state after all dynamic changes. For an unnamed module, `getDescriptor()` may return `null`.
 
-Đặc biệt, không dùng `isExported` để suy ra rằng descriptor chắc chắn có một `exports` directive: package được mở cũng được xem là exported ở runtime theo API này.
+In particular, do not use `isExported` to infer that the descriptor definitely has an `exports` directive: an opened package is also considered exported at runtime according to this API.
 
-## 7. Lỗi thường gặp và cách chẩn đoán
+## 7. Common Errors and How to Diagnose Them
 
-**Gọi `target.canRead(caller)` thay vì `caller.canRead(target)`**
+**Calling `target.canRead(caller)` instead of `caller.canRead(target)`**
 
-Hãy xác định ai đang thực hiện thao tác và ai là mô-đun chứa package. `canRead` được gọi trên mô-đun cần có khả năng đọc.
+Identify who is performing the operation and which module contains the package. `canRead` is called on the module that needs readability.
 
-**`canRead` là true nhưng vẫn không import được class**
+**`canRead` is true, yet the class still cannot be imported**
 
-Readability chỉ cho biết mô-đun có đọc mô-đun đích. Package vẫn phải được export cho caller, và class/member vẫn phải đáp ứng modifier truy cập Java.
+Readability only indicates that the module reads the target module. The package must still be exported to the caller, and the class/member must still satisfy Java access modifiers.
 
-**`isExported` trả true nhưng không tìm thấy `exports` trong descriptor**
+**`isExported` returns true, yet no `exports` directive is found in the descriptor**
 
-Kiểm tra `opens`: package mở cho caller cũng được xem là exported ở runtime. Nếu cần phân biệt directive, xem `getDescriptor().exports()` và `getDescriptor().opens()`.
+Check `opens`: a package opened to the caller is also treated as exported at runtime. If you need to distinguish directives, inspect `getDescriptor().exports()` and `getDescriptor().opens()`.
 
-**`isOpen` là false dù class có public**
+**`isOpen` is false even though the class is public**
 
-Public không đồng nghĩa package được mở cho deep reflection. Nếu framework cần truy cập private hoặc bỏ qua kiểm tra truy cập thông thường, package phải được mở cho mô-đun framework bằng `opens` hoặc cơ chế runtime phù hợp.
+Public does not mean the package is open for deep reflection. If a framework needs to access private members or bypass normal access checks, the package must be opened to the framework module via `opens` or an appropriate runtime mechanism.
 
-**Dùng overload một tham số cho qualified export/open**
+**Using the single-parameter overload for qualified exports/opens**
 
-`isExported(packageName)` và `isOpen(packageName)` hỏi quyền không điều kiện. Với directive có mệnh đề `to`, phải truyền đúng đối tượng `Module` đích vào overload hai tham số.
+`isExported(packageName)` and `isOpen(packageName)` query unconditional permissions. For directives with a `to` clause, you must pass the exact target `Module` object to the two-parameter overload.
 
-**Tra cứu module không có trong layer**
+**Looking up a module not present in the layer**
 
-`ModuleLayer.findModule` chỉ tìm trong layer được gọi. Xác nhận module đã được phân giải vào layer đó; có thể cần thêm root module bằng `--add-modules` khi chạy.
+`ModuleLayer.findModule` searches only within the layer on which it is called (and its parents). Confirm that the module was resolved into that layer; you may need to add root modules with `--add-modules` at startup.
 
-**Kiểm tra nhầm package**
+**Checking the wrong package**
 
-Tham số đầu tiên là tên package đầy đủ, ví dụ `com.acme.secret.model`, không phải tên class hay đường dẫn thư mục. Package phải thuộc module đang được kiểm tra.
+The first argument is the fully qualified package name, such as `com.acme.secret.model`, not a class name or directory path. The package must belong to the module being inspected.
 
-## 8. Checklist khi kiểm tra quyền truy cập
+## 8. Access-Checking Checklist
 
-1. Lấy đúng `Module` của caller và module chứa class/package đích.
-2. Dùng `caller.canRead(target)` để kiểm tra readability.
-3. Dùng `target.isExported(packageName, caller)` để kiểm tra quyền truy cập package ở runtime.
-4. Dùng `target.isOpen(packageName, caller)` khi cần deep reflection.
-5. Với qualified export/open, luôn truyền đúng module đích vào overload hai tham số.
-6. Không suy ra directive `exports` chỉ từ kết quả `isExported`; package được mở cũng được xem là exported ở runtime.
-7. Nếu cần biết khai báo tĩnh, kiểm tra `ModuleDescriptor`; nếu cần biết trạng thái hiện tại, kiểm tra `Module`.
-8. Khi reflection thất bại, kiểm tra `isOpen` và xử lý kết quả `trySetAccessible()` trước khi truy cập member.
+1. Obtain the correct `Module` for the caller and the module containing the target class/package.
+2. Use `caller.canRead(target)` to check readability.
+3. Use `target.isExported(packageName, caller)` to check package access at runtime.
+4. Use `target.isOpen(packageName, caller)` when deep reflection is needed.
+5. For qualified exports/opens, always pass the exact target module to the two-parameter overload.
+6. Do not infer an `exports` directive solely from `isExported`; an opened package is also treated as exported at runtime.
+7. If you need static declarations, inspect `ModuleDescriptor`; if you need current runtime state, inspect `Module`.
+8. When reflection fails, check `isOpen` and handle the result of `trySetAccessible()` before accessing the member.
 
-`canRead`, `isExported` và `isOpen` là ba phép kiểm tra bổ sung cho nhau. Dùng đúng phương thức và đúng hướng module giúp chẩn đoán chính xác lỗi readability, lỗi package access và lỗi deep reflection trong các ứng dụng Java mô-đun.
+`canRead`, `isExported`, and `isOpen` are three complementary checks. Using the right method and the right module direction helps accurately diagnose readability errors, package access errors, and deep reflection failures in modular Java applications.

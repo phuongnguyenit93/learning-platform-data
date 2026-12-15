@@ -1,50 +1,50 @@
-# Phân biệt `record` với JavaBean và lớp có danh tính riêng (Java 14 → Java hiện đại)
+# Distinguishing `record` from JavaBeans and Classes with Identity (Java 14 → Modern Java)
 
-## 1. Bài toán: cùng chứa dữ liệu, nhưng không cùng vai trò
+## 1. The Problem: Holding Data Together, Yet Playing Different Roles
 
-Ba kiểu thiết kế dưới đây đều có thể biểu diễn thông tin khách hàng, nhưng mang **ngữ nghĩa và hợp đồng sử dụng khác nhau**:
+All three design styles below can represent customer information, yet they carry **different semantics and usage contracts**:
 
-- **`record`**: biểu diễn một nhóm dữ liệu cố định, với các thành phần (*record components*) tạo nên trạng thái và cách so sánh mặc định. Thích hợp cho kết quả truy vấn, DTO, dữ liệu trao đổi hoặc ảnh chụp trạng thái tại một thời điểm.
-- **JavaBean**: là **quy ước viết lớp và truy cập thuộc tính** thông qua những phương thức như `getName()`, `setName(...)`, `isActive()`. JavaBean thường có constructor không tham số để công cụ tạo đối tượng rồi gán thuộc tính; mô hình này có thể mutable, nhưng JavaBean không bắt buộc mọi thuộc tính đều phải ghi được.
-- **Lớp có danh tính riêng** (thường gọi là *domain entity*): đối tượng đại diện cho **một thực thể có vòng đời và danh tính ổn định**. Các thuộc tính có thể thay đổi mà thực thể vẫn là cùng một khách hàng/tài khoản/đơn hàng. Danh tính có thể được biểu diễn bằng mã ID nghiệp vụ hay khóa định danh, tùy thiết kế hệ thống.
+- **`record`**: represents a fixed group of data, whose components (*record components*) define its state and default comparison behavior. Well-suited for query results, DTOs, data transfer, or state snapshots at a point in time.
+- **JavaBean**: a **convention for writing classes and accessing properties** via methods such as `getName()`, `setName(...)`, `isActive()`. A JavaBean typically has a no-argument constructor so tools can instantiate the object and populate properties; this model can be mutable, though JavaBeans do not require every property to be writable.
+- **Class with its own identity** (often called a *domain entity*): an object representing **an entity with a lifecycle and stable identity**. Attributes can change while the entity remains the same customer/account/order. Identity may be represented by a business ID or identifier key, depending on system design.
 
-**Hai khái niệm JavaBean và entity không loại trừ nhau.** Một entity có thể được viết theo quy ước JavaBean. Ngược lại, một JavaBean dùng làm DTO không nhất thiết có danh tính nghiệp vụ. `record` là **một loại lớp Java đặc biệt có ngữ nghĩa dữ liệu**, còn JavaBean là **quy ước lập trình**; không nên coi chúng là ba từ đồng nghĩa.
+**JavaBean and entity are not mutually exclusive concepts.** An entity can be written following JavaBean conventions. Conversely, a JavaBean used as a DTO does not necessarily have domain identity. `record` is **a specialized Java class with data-carrier semantics**, whereas JavaBean is a **programming convention**; the three terms should not be treated as synonyms.
 
-### Liên hệ với Java 14
+### Connection to Java 14
 
-`record` xuất hiện dưới dạng tính năng **preview trong Java 14**, sau đó được hoàn thiện thành tính năng chuẩn từ **Java 16** và vẫn được hỗ trợ trên các bản Java hiện đại như JDK 17/21. Bài này dùng **cú pháp chuẩn**, biên dịch được với JDK 17 trở lên và không cần `--enable-preview`. Mô tả `record` là preview chỉ đúng khi nói về lịch sử Java 14, không phản ánh trạng thái hiện tại.
+`record` appeared as a **preview feature in Java 14**, then was finalized into a standard feature in **Java 16** and remains supported on modern Java releases such as JDK 17/21. This lesson uses **standard syntax**, compiling on JDK 17 or later without `--enable-preview`. Describing `record` as preview is only accurate when discussing Java 14 history, not its current status.
 
-## 2. So sánh các đặc điểm thực tế
+## 2. Comparing Practical Characteristics
 
-| Tiêu chí | `record` | JavaBean thông thường | Lớp có danh tính riêng |
+| Criterion | `record` | Ordinary JavaBean | Class with Identity |
 | --- | --- | --- | --- |
-| Mục đích | Mô hình hóa bộ dữ liệu/giá trị | Thuộc tính theo quy ước getter/setter | Mô hình hóa một thực thể tồn tại qua thời gian |
-| Khai báo | `record Point(int x, int y) {}` | `class` với các thuộc tính và phương thức | `class` với định danh và hành vi nghiệp vụ |
-| Truy cập dữ liệu | Accessor cùng tên thành phần: `point.x()` | Thường là `getX()`/`isX()` | Theo API thiết kế: `getId()`, `rename(...)`, ... |
-| Thay đổi trạng thái | Các trường thành phần mặc định `private final`, không có setter thay thế | Setter thường cho phép cập nhật, có thể chỉ đọc | Có thể cập nhật thuộc tính trong vòng đời |
-| `equals` / `hashCode` | Java sinh theo **toàn bộ các thành phần** (trừ khi tự định nghĩa) | Không tự sinh theo thuộc tính; nếu không override thì dùng hành vi `Object` | Thiết kế theo quy tắc danh tính: có thể dùng ID ổn định hoặc tham chiếu, tùy miền |
-| `toString` | Được sinh từ tên lớp và thành phần | Thừa hưởng `Object.toString()` nếu không override | Tự quyết định định dạng |
-| Kế thừa | `record` ngầm kế thừa `java.lang.Record`, là `final`; có thể triển khai interface | Lớp thường có thể kế thừa nếu không bị giới hạn | Theo yêu cầu miền/framework; không mặc định là `final` |
-| Thích hợp | DTO, projection, dữ liệu bất biến nông | Bind thuộc tính, tích hợp công cụ dựa trên JavaBeans | Tài khoản, khách hàng, đơn hàng có vòng đời và identity |
+| Purpose | Models a data/value bundle | Properties following getter/setter conventions | Models an entity persisting over time |
+| Declaration | `record Point(int x, int y) {}` | `class` with properties and methods | `class` with identifier and domain behavior |
+| Data access | Accessors matching component names: `point.x()` | Typically `getX()`/`isX()` | Per API design: `getId()`, `rename(...)`, ... |
+| State mutation | Component fields default to `private final`, no replacement setters | Setters usually allow updates; can also be read-only | Attributes can change over its lifecycle |
+| `equals` / `hashCode` | Generated by Java from **all components** (unless customized) | Not auto-generated from properties; uses `Object` behavior if not overridden | Designed per identity rules: may use stable ID or reference, depending on domain |
+| `toString` | Generated from class name and components | Inherits `Object.toString()` unless overridden | Custom-formatted as needed |
+| Inheritance | `record` implicitly extends `java.lang.Record` and is `final`; can implement interfaces | Regular class can be extended unless restricted | Per domain/framework requirements; not implicitly `final` |
+| Best fit | DTOs, projections, shallowly immutable data | Property binding, integrating JavaBean-based tools | Accounts, customers, orders with lifecycle and identity |
 
-Bảng thể hiện **hành vi mặc định**: một JavaBean hoàn toàn có thể tự cài `equals` theo giá trị; một lớp thực thể cũng có thể có getter/setter như JavaBean. Vì vậy **ngữ nghĩa equality là quyết định thiết kế**, còn cú pháp chỉ hỗ trợ thực thi quyết định đó.
+The table describes **default behavior**: a JavaBean can certainly implement value-based `equals` manually; an entity class can also have getters/setters like a JavaBean. Thus, **equality semantics are a design decision**, while syntax merely helps express that decision.
 
-## 3. `record`: mô hình dữ liệu và equality theo thành phần
+## 3. `record`: Data Model and Component-Based Equality
 
-Ví dụ một bản hiển thị thông tin khách hàng:
+Example of a customer information view:
 
 ```java
 record CustomerSnapshot(String id, String name) {}
 ```
 
-Java tạo ra các thành phần cơ bản tương đương về hành vi công khai với:
+Java generates core members equivalent in public behavior to:
 
-- Constructor nhận `id` và `name` theo thứ tự đã khai báo.
-- Hai accessor `id()` và `name()` (không tự sinh `getId()`, `getName()`).
-- Các trường dữ liệu tương ứng là `private final`.
-- `equals(Object)` và `hashCode()` dựa trên các thành phần; `toString()` mô tả tên record và từng thành phần.
+- A constructor accepting `id` and `name` in declared order.
+- Two accessors `id()` and `name()` (no auto-generated `getId()`, `getName()`).
+- Corresponding data fields marked `private final`.
+- Component-based `equals(Object)` and `hashCode()`; `toString()` describing the record name and each component.
 
-Ví dụ:
+Example:
 
 ```java
 var a = new CustomerSnapshot("C01", "Lan");
@@ -57,13 +57,13 @@ System.out.println(a.equals(c));  // false
 System.out.println(a.name());     // Lan
 ```
 
-Các đoạn này nằm trong một phương thức; `CustomerSnapshot` đã được khai báo ở ngoài. `a.equals(b)` đúng vì mọi thành phần bằng nhau. `a == b` sai vì đây là **hai đối tượng riêng trong bộ nhớ**. `a.equals(c)` sai dù hai bản cùng `id = "C01"` vì `name` khác nhau.
+These snippets live inside a method; `CustomerSnapshot` is declared outside. `a.equals(b)` is true because all components match. `a == b` is false because they are **two separate objects in memory**. `a.equals(c)` is false even though both share `id = "C01"`, because `name` differs.
 
-Vì thế **chỉ thêm thành phần `id` vào record không khiến `equals` trở thành so sánh theo ID**. Mặc định equality của record xem **mọi thành phần** là một phần của giá trị.
+Therefore, **simply having an `id` component in a record does not make `equals` compare by ID**. By default, record equality treats **every component** as part of the value.
 
-### Bất biến nông (*shallow immutability*)
+### Shallow Immutability
 
-Định nghĩa record không tự tạo **deep immutable object graph**. Nếu một thành phần trỏ đến mảng hay collection có thể sửa, nội dung bên trong vẫn có thể đổi khi giữ tham chiếu đó:
+Declaring a record does not automatically create a **deeply immutable object graph**. If a component points to a mutable array or collection, internal contents can still change while that reference is held:
 
 ```java
 record UnsafeSnapshot(String[] tags) {}
@@ -74,9 +74,9 @@ values[0] = "changed";
 System.out.println(snapshot.tags()[0]); // changed
 ```
 
-Record ngăn thay thế trường `tags` bằng tham chiếu mới, nhưng **không tự sao chép mảng và không đóng băng phần tử**. Ngoài ra, nếu thành phần là mảng, cách sinh `equals` mặc định xét equality của thành phần mảng theo `equals` của mảng (so sánh tham chiếu), không tự so sánh sâu nội dung mảng.
+The record prevents replacing the `tags` field with a new reference, yet **does not copy the array or freeze its elements**. Furthermore, when a component is an array, the default generated `equals` checks the array component using the array's `equals` (reference comparison), rather than deeply comparing array elements.
 
-Nếu cần dữ liệu cố định ở biên hệ thống, có thể phòng vệ bằng collection không sửa được:
+If fixed data is needed at a system boundary, you can defend it with an unmodifiable collection:
 
 ```java
 import java.util.List;
@@ -88,11 +88,11 @@ record Tags(List<String> items) {
 }
 ```
 
-Đây là đoạn khai báo record độc lập đặt ở mức lớp. Trong **compact constructor**, gán lại tham số `items` cho danh sách sao chép; Java dùng giá trị tham số sau khi khối constructor kết thúc để khởi tạo trường thành phần. `List.copyOf` trả danh sách không sửa được và không chấp nhận phần tử `null`, nhưng vẫn chỉ sao chép **nông**: nếu phần tử là một đối tượng mutable, phần tử đó có thể đổi. Với `String` bất biến như ví dụ, cách này phù hợp.
+This is a standalone record declaration placed at class level. Inside the **compact constructor**, reassigning the `items` parameter to the copied list causes Java to use that parameter value after the constructor block completes to initialize the component field. `List.copyOf` returns an unmodifiable list and rejects `null` elements, though it is still a **shallow** copy: if elements are mutable objects, those elements can mutate. With immutable `String` elements as shown here, this approach works well.
 
-## 4. JavaBean: hợp đồng truy cập thuộc tính
+## 4. JavaBean: Property Access Contract
 
-Một JavaBean quen thuộc thường có các trường riêng tư, constructor không tham số và phương thức truy cập theo quy ước:
+A familiar JavaBean typically has private fields, a no-argument constructor, and accessor methods following conventions:
 
 ```java
 public class CustomerBean {
@@ -120,7 +120,7 @@ public class CustomerBean {
 }
 ```
 
-Đây là **lớp `CustomerBean` hoàn chỉnh** nếu đặt trong `CustomerBean.java`. Có thể khởi tạo rỗng, sau đó điền thuộc tính:
+This is a **complete `CustomerBean` class** if saved in `CustomerBean.java`. It can be constructed empty and populated afterward:
 
 ```java
 CustomerBean bean = new CustomerBean();
@@ -131,7 +131,7 @@ bean.setName("Mai");
 System.out.println(bean.getName()); // Mai
 ```
 
-Đoạn sử dụng nằm trong phương thức Java. Cách này có ích khi công cụ đọc tên property và gán giá trị dựa trên getter/setter. Tuy nhiên **JavaBean không tự sinh `equals`/`hashCode` theo thuộc tính**:
+This usage snippet lives inside a Java method. This pattern is useful when tools inspect property names and populate values via getters/setters. However, **JavaBeans do not auto-generate property-based `equals`/`hashCode`**:
 
 ```java
 var first = new CustomerBean();
@@ -142,16 +142,16 @@ var second = new CustomerBean();
 second.setId("C01");
 second.setName("Lan");
 
-System.out.println(first.equals(second)); // false nếu không override equals
+System.out.println(first.equals(second)); // false unless equals is overridden
 ```
 
-Hai đối tượng có cùng nội dung vẫn không bằng nhau theo `Object.equals` mặc định (so sánh tham chiếu). Muốn so sánh theo giá trị trong JavaBean, phải tự xác định và cài đặt quy tắc `equals`/`hashCode` thích hợp.
+Two objects with identical contents are still unequal under default `Object.equals` (reference comparison). To compare JavaBeans by value, you must define and implement appropriate `equals`/`hashCode` rules yourself.
 
-**JavaBean không đồng nghĩa bắt buộc mutable:** có thể có property chỉ đọc (getter mà không có setter). Constructor không tham số và setter thường gặp ở các công cụ binding nhưng mức hỗ trợ phụ thuộc framework. `record` không theo quy ước getter JavaBean truyền thống vì accessor là `name()`, mặc dù một số framework hiện đại đã hỗ trợ record trực tiếp.
+**JavaBean does not strictly mean mutable:** a bean can have read-only properties (getter without setter). No-arg constructors and setters are common in binding tools, though exact support depends on the framework. `record` does not follow traditional JavaBean getter naming since its accessor is `name()`, even though several modern frameworks now support records directly.
 
-## 5. Lớp có danh tính riêng: phân biệt thay đổi trạng thái và cùng thực thể
+## 5. Classes with Identity: Separating State Changes from Same Entity
 
-Xét khách hàng có **ID không thay đổi**, nhưng tên hiển thị có thể đổi. Với một lớp domain entity, ta có thể quyết định: hai đối tượng cùng mã ID là hai biểu diễn của **cùng thực thể nghiệp vụ**, dù các thuộc tính khác khác nhau.
+Consider a customer with an **unchanging ID**, whose display name can change. For a domain entity class, you may decide that two objects sharing the same ID represent **the same business entity**, even when other attributes differ.
 
 ```java
 import java.util.Objects;
@@ -193,7 +193,7 @@ public final class CustomerEntity {
 }
 ```
 
-Đây là **lớp Java độc lập**, lưu trong `CustomerEntity.java`. Có thể sử dụng:
+This is a **standalone Java class**, saved in `CustomerEntity.java`. It can be used as follows:
 
 ```java
 var first = new CustomerEntity("C01", "Lan");
@@ -205,19 +205,19 @@ first.rename("Hương");
 System.out.println(first.equals(second)); // true
 ```
 
-Ở đây:
+Here:
 
-- **Object identity**: `first == second` sai, vì chúng là hai tham chiếu đến hai đối tượng khác nhau.
-- **Domain identity**: `first.equals(second)` đúng vì triển khai `equals` dựa trên ID nghiệp vụ `"C01"`.
-- **State/attributes**: `name` là thuộc tính thay đổi được; đổi `"Lan"` thành `"Hương"` không thay đổi danh tính nghiệp vụ.
+- **Object identity**: `first == second` is false, as they are two references to two distinct objects.
+- **Domain identity**: `first.equals(second)` is true because `equals` is implemented around the business ID `"C01"`.
+- **State/attributes**: `name` is a mutable attribute; changing `"Lan"` to `"Hương"` does not change business identity.
 
-**Không phải mọi entity đều phải override `equals` theo ID.** Đây là chính sách thường hữu ích khi một ID ổn định được cấp ngay khi tạo đối tượng và thực sự đại diện cho danh tính. Có miền chọn identity theo tham chiếu, hoặc phải xử lý ID chưa gán cho entity mới. Nếu khóa định danh có thể `null` hoặc thay đổi sau khi đối tượng đi vào `HashSet`/`HashMap`, `equals`/`hashCode` có thể gây lỗi khó phát hiện. Cần chọn một chính sách nhất quán theo vòng đời và hệ thống lưu trữ thực tế.
+**Not every entity should override `equals` by ID.** This policy works best when a stable ID is assigned at object creation and genuinely represents identity. Some domains choose reference identity, or must handle unassigned IDs on newly created entities. If an identifier key can be `null` or change after the object enters a `HashSet`/`HashMap`, `equals`/`hashCode` can cause subtle bugs. Choose a consistent policy matching the actual lifecycle and persistence layer.
 
-**Lưu ý về JPA:** `CustomerEntity` ở ví dụ là một lớp domain thuần Java, **không phải thực thể JPA**. Ví dụ cố ý là `final` để minh họa ID bất biến trong lớp thường. Nếu triển khai entity theo Jakarta Persistence/JPA, phải tuân thủ các yêu cầu riêng (ví dụ lớp entity không được `final` và có constructor không tham số với khả năng truy cập phù hợp). `record` tự thân là `final` và không đáp ứng đầy đủ mô hình entity JPA truyền thống; record thường phù hợp hơn với **DTO hoặc projection** nếu công cụ hỗ trợ. Không đánh đồng mọi lớp domain entity với `@Entity`.
+**Note on JPA:** `CustomerEntity` in the example is a pure Java domain class, **not a JPA entity**. The example intentionally uses `final` to show an immutable ID in a regular class. When implementing Jakarta Persistence/JPA entities, you must follow their specific requirements (for instance, entity classes cannot be `final` and need a suitable no-argument constructor). A `record` itself is `final` and does not satisfy the traditional JPA entity model; records generally fit **DTOs or projections** better when supported by tooling. Do not equate every domain entity class with `@Entity`.
 
-## 6. Chương trình hoàn chỉnh Java 17+: quan sát ba kiểu cùng lúc
+## 6. Complete Java 17+ Program: Observing All Three Together
 
-Lưu toàn bộ mã dưới đây vào **`Main.java`**:
+Save all the code below to **`Main.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -334,14 +334,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-**Kết quả chuẩn:**
+**Standard output:**
 
 ```text
 record equals: true
@@ -356,64 +356,64 @@ entity getter: Hương
 defensive copy: [new]
 ```
 
-**Vì sao ra kết quả này?**
+**Why does this output occur?**
 
-1. Hai `CustomerSnapshot` đầu có các thành phần bằng nhau nên `record equals: true`, nhưng vẫn là hai đối tượng độc lập nên `record ==: false`. `viewC` khác trường `name` nên equality theo record là `false`.
-2. `CustomerBean` cung cấp getter/setter, nhưng không override `equals`: hai instance khác nhau vẫn không bằng nhau, dù các thuộc tính ban đầu giống nhau. Setter cho phép `beanA` đổi tên.
-3. `CustomerEntity` tự định nghĩa equality theo `id`: tên ban đầu khác nhau và sau đó được đổi tiếp, kết quả vẫn là `true` nếu ID giữ nguyên.
-4. `Tags` tạo bản sao `List.copyOf` trong compact constructor. Khi danh sách nguồn thêm `"changed"`, danh sách được record giữ vẫn là `[new]`.
+1. The first two `CustomerSnapshot` objects have equal components so `record equals: true`, yet remain two independent objects so `record ==: false`. `viewC` differs in `name` so record equality is `false`.
+2. `CustomerBean` provides getters/setters without overriding `equals`: two distinct instances remain unequal despite starting with identical properties. The setter lets `beanA` change its name.
+3. `CustomerEntity` defines equality by `id`: differing initial names and a later rename still yield `true` as long as the ID remains unchanged.
+4. `Tags` creates a `List.copyOf` snapshot in its compact constructor. When `"changed"` is added to the source list, the list retained by the record stays `[new]`.
 
-Mã sử dụng những tính năng Java ổn định (record chuẩn, `instanceof` pattern, `List.copyOf`) và không yêu cầu bật preview.
+The code uses stable Java features (standard records, `instanceof` pattern matching, `List.copyOf`) and requires no preview flags.
 
-## 7. Ba câu hỏi để chọn mô hình phù hợp
+## 7. Three Questions to Choose the Right Model
 
-**Câu hỏi 1: Hai dữ liệu có cùng mọi thành phần có được coi là tương đương không?**
+**Question 1: Should two data objects with all identical components be treated as equivalent?**
 
-Nếu **có**, và đối tượng nhằm vận chuyển/hiển thị dữ liệu, `record` thường là lựa chọn rõ ràng:
+If **yes**, and the object is meant for transporting/displaying data, `record` is usually the clearest choice:
 
 ```java
 record PriceQuote(String currency, long amountInMinorUnits) {}
 ```
 
-`new PriceQuote("VND", 1000)` tương đương về giá trị với một instance khác có hai thành phần giống hệt. Nó là một **bản kết quả/báo giá**, không nhất thiết đại diện cho một thực thể với vòng đời và identity duy nhất.
+`new PriceQuote("VND", 1000)` is equivalent in value to another instance with identical components. It is a **result/quote value**, not necessarily an entity with a unique lifecycle and identity.
 
-**Câu hỏi 2: Công cụ cần tạo object rỗng và gán property bằng setter hay tuân theo API JavaBeans?**
+**Question 2: Does a tool need to instantiate an empty object and set properties via setters or follow the JavaBeans API?**
 
-Nếu **có**, lớp với getter/setter và constructor thích hợp có thể là lựa chọn tương thích. Cần kiểm tra framework cụ thể vì nhiều công cụ hiện đại đã hỗ trợ constructor binding/record, nhưng cũng có công cụ vẫn dựa trên JavaBeans. Sử dụng JavaBean theo yêu cầu tích hợp hiện tại, không coi nó là mặc định cho mọi DTO.
+If **yes**, a class with getters/setters and an appropriate constructor may be the compatible choice. Check your specific framework because many modern tools already support constructor binding/records, while some still rely on JavaBeans. Use JavaBeans according to current integration needs, rather than making it the default for every DTO.
 
-**Câu hỏi 3: Đối tượng có một danh tính tồn tại qua nhiều lần thay đổi dữ liệu không?**
+**Question 3: Does the object have an identity that persists across multiple data changes?**
 
-Nếu **có**, dùng lớp domain biểu diễn ID và hành vi nghiệp vụ. Ví dụ một đơn hàng vẫn là **đơn hàng `ORD-01`** sau khi chuyển trạng thái từ `NEW` sang `SHIPPED`; hai bản ghi mô tả các trạng thái khác nhau có thể thuộc **cùng entity**. Nếu đóng gói trạng thái đơn hàng thành `record OrderView(String id, String status)`, hai view cùng ID nhưng khác status sẽ **không bằng nhau theo equality mặc định của record**.
+If **yes**, use a domain class expressing ID and business behavior. For example, an order remains **order `ORD-01`** after transitioning from `NEW` to `SHIPPED`; two snapshots describing different states can belong to **the same entity**. If you model order state as `record OrderView(String id, String status)`, two views with the same ID but different statuses will **not be equal under default record equality**.
 
-## 8. Các lỗi hiểu sai thường gặp
+## 8. Common Misconceptions
 
-| Ngộ nhận | Sửa lại cho đúng |
+| Misconception | Accurate Correction |
 | --- | --- |
-| "`record` là JavaBean viết ngắn hơn" | Record có accessor `componentName()` và equality theo thành phần; không tự có constructor rỗng hay setter JavaBean. |
-| "`record` luôn bất biến hoàn toàn" | Trường thành phần final nhưng đối tượng tham chiếu bên trong có thể mutable; cần defensive copy và đánh giá từng loại phần tử. |
-| "`record` không có object identity" | Record vẫn là đối tượng tham chiếu thông thường; `==` có thể khác `equals`. |
-| "Có trường ID thì record chỉ so sánh ID" | Equality mặc định của record dựa trên **tất cả components**, kể cả trường tên/trạng thái nếu khai báo. |
-| "JavaBean tự so sánh nội dung getter" | JavaBean convention không tự sinh equals/hashCode theo thuộc tính. |
-| "Cùng ID thì mọi đối tượng Java đều bằng nhau" | Chỉ đúng nếu quy tắc equality đã được cài/định nghĩa như vậy; `==` vẫn kiểm tra cùng một tham chiếu. |
-| "Mọi lớp có identity đều là JPA entity" | Domain entity là khái niệm mô hình; `@Entity` là cấu hình persistence có quy tắc riêng. |
-| "Dùng record làm JPA entity thay lớp thường" | Record là final và không có constructor rỗng theo mô hình JPA entity thông thường; thường dùng cho DTO/projection phù hợp hơn. |
-| "Đổi tên trong entity phải đổi ID" | Đổi thuộc tính không nhất thiết đổi danh tính; ID nên ổn định theo vòng đời nếu dùng ID làm khóa equality. |
+| "`record` is just a shorter JavaBean" | Records have `componentName()` accessors and component-based equality; they do not automatically provide no-arg constructors or JavaBean setters. |
+| "`record` is always completely immutable" | Component fields are final, yet referenced objects inside may be mutable; defensive copies and per-element evaluation are needed. |
+| "`record` has no object identity" | A record is still a normal reference object; `==` can differ from `equals`. |
+| "Having an ID field means a record compares only by ID" | Default record equality relies on **all components**, including name/status fields if declared. |
+| "JavaBeans automatically compare getter contents" | The JavaBean convention does not auto-generate property-based `equals`/`hashCode`. |
+| "Same ID means any two Java objects are equal" | Only true if equality rules are implemented/defined that way; `==` still checks for the same reference. |
+| "Every class with identity is a JPA entity" | Domain entity is a modeling concept; `@Entity` is a persistence configuration with its own rules. |
+| "Use records as JPA entities instead of normal classes" | Records are final and lack the no-arg constructor expected by traditional JPA entities; they generally fit DTOs/projections better. |
+| "Renaming an entity must change its ID" | Changing attributes does not change identity; IDs should remain stable across the lifecycle if used as equality keys. |
 
-### Không nhầm record với một thực thể "chỉ đọc"
+### Do Not Confuse a Record with a “Read-Only” Entity
 
-Một thực thể nghiệp vụ có thể **không cung cấp setter công khai** nhưng vẫn có identity và vòng đời; ví dụ chuyển trạng thái qua phương thức `approve()` bảo đảm quy tắc nghiệp vụ. Ngược lại, một record có thể chứa component là đối tượng mutable. Vì vậy tiêu chí quan trọng là **ngữ nghĩa giá trị hay danh tính**, không chỉ đếm setter.
+A domain entity may **expose no public setters** yet still have identity and a lifecycle; for instance, transitioning state through an `approve()` method that enforces business rules. Conversely, a record can hold mutable object components. Thus, the decisive criterion is **value semantics vs. identity semantics**, not simply counting setters.
 
-### Không nhầm generated `toString()` với định dạng trao đổi an toàn
+### Do Not Confuse Generated `toString()` with a Safe Exchange Format
 
-Record tự sinh `toString()` rất tiện để quan sát dữ liệu, nhưng không phải hợp đồng JSON, không đảm bảo bảo mật thông tin nhạy cảm, và không thay thế serializer. Với các component chứa bí mật/token, cần thiết kế cách log an toàn, bất kể chọn record hay class.
+A record's generated `toString()` is very convenient for inspecting data, yet it is not a JSON contract, does not protect sensitive data, and does not replace a serializer. For components carrying secrets/tokens, design safe logging practices regardless of whether you choose a record or a class.
 
-### Duy trì hợp đồng `equals` / `hashCode`
+### Maintain the `equals` / `hashCode` Contract
 
-Một khi dùng đối tượng làm khóa của `HashMap` hoặc phần tử của `HashSet`, equality và hash code phải nhất quán. Record sinh hai phương thức dựa theo component, nhưng component có thể mutable và khiến hash thay đổi gián tiếp; entity dùng khóa ID thì phải có chiến lược ID ổn định. Nếu tự override, phải đảm bảo hai đối tượng `equals` thì `hashCode` bằng nhau.
+Whenever objects serve as `HashMap` keys or `HashSet` elements, equality and hash codes must stay consistent. Records generate both methods from components, yet mutable components can indirectly alter hash codes; entities using ID keys need a stable ID strategy. If overriding manually, ensure two `equals` objects always produce equal `hashCode` values.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercise
 
-Cho các khai báo đặt cùng một nơi hợp lệ trong Java:
+Given these declarations placed in a valid Java scope:
 
 ```java
 record OrderView(String id, String status) {}
@@ -424,14 +424,14 @@ var v2 = new OrderView("ORD-01", "SHIPPED");
 System.out.println(v1.equals(v2));
 ```
 
-**Kết quả:** `false`. Dù chung mã `ORD-01`, hai record khác `status`. Đây là hai **giá trị mô tả hai trạng thái**, có thể cùng thuộc một entity đơn hàng.
+**Output:** `false`. Despite sharing ID `ORD-01`, the two records differ in `status`. They are two **values describing two states**, which may belong to the same order entity.
 
-Nếu một bean có `getStatus()`/`setStatus(...)`, việc gọi `setStatus("SHIPPED")` là thay đổi property trên **chính instance đó**, nhưng getter/setter không quyết định sẵn quy tắc equality. Nếu một class đơn hàng có identity `ORD-01`, domain có thể vẫn coi đó là cùng một đơn hàng khi `status` thay đổi; lớp domain phải thể hiện quy tắc identity và các chuyển trạng thái hợp lệ.
+If a bean has `getStatus()`/`setStatus(...)`, calling `setStatus("SHIPPED")` mutates a property on **that same instance**, though getters/setters themselves do not establish equality rules. If an order class has identity `ORD-01`, the domain may still consider it the same order when `status` changes; the domain class must enforce its identity rules and valid state transitions.
 
-**Ghi nhớ:** Chọn `record` cho **giá trị/bản chụp dữ liệu**, JavaBean khi cần **quy ước truy cập thuộc tính** hoặc tích hợp framework, và lớp có danh tính riêng cho **thực thể có vòng đời, ID và hành vi nghiệp vụ**. Ba lựa chọn không phải ba nhãn thay thế nhau; cần quyết định dựa trên equality, mutability, identity và hợp đồng với hệ thống sử dụng.
+**Key Takeaway:** Choose `record` for **data values/snapshots**, JavaBeans when **property-access conventions** or framework integration demand it, and classes with identity for **entities having lifecycles, IDs, and domain behavior**. The three options are not interchangeable labels; decide based on equality, mutability, identity, and contracts with consuming systems.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [JEP 395 — Records (tính năng chính thức từ Java 16)](https://openjdk.org/jeps/395).
-- [JEP 359 — Records (preview trong Java 14)](https://openjdk.org/jeps/359).
+- [JEP 395 — Records (finalized feature since Java 16)](https://openjdk.org/jeps/395).
+- [JEP 359 — Records (preview in Java 14)](https://openjdk.org/jeps/359).
 - [Java Language Specification — Record Declarations](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html#jls-8.10).

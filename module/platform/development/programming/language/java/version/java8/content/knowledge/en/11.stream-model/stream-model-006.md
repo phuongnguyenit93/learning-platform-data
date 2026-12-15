@@ -1,40 +1,40 @@
-# Stream trong Java: Encounter order và thứ tự thực thi
+# Streams in Java: Encounter Order and Execution Order
 
-**Encounter order** là thứ tự logic mà các phần tử của một `Stream` được xem là xuất hiện. **Thứ tự thực thi** là trình tự thực tế mà JVM gọi các thao tác `map`, `filter`, `peek` hoặc hành động ở terminal operation trên thread. Hai khái niệm này **không đồng nhất**, nhất là khi một stream được chạy song song.
+**Encounter order** is the logical order in which elements of a `Stream` are considered to appear. **Execution order** is the actual sequence in which the JVM invokes `map`, `filter`, `peek`, or terminal actions on threads. These two concepts are **not identical**, especially when a stream executes in parallel.
 
-Ví dụ, nguồn `List.of(3, 1, 2)` có encounter order là `3 → 1 → 2`. Một pipeline `parallelStream().map(x -> x * 10).toList()` vẫn tạo danh sách `[30, 10, 20]` theo encounter order, dù các lời gọi mapper có thể diễn ra trên nhiều thread và không theo chuỗi `3, 1, 2`.
+For example, the source `List.of(3, 1, 2)` has an encounter order of `3 → 1 → 2`. A pipeline `parallelStream().map(x -> x * 10).toList()` still produces `[30, 10, 20]` in encounter order, even though mapper invocations may occur across multiple threads and not in the sequence `3, 1, 2`.
 
-Từ Java 8, Stream API phân biệt **ordering constraint** với **execution mode**. Những quy tắc này vẫn là nền tảng khi dùng Java 17+ và các JDK hiện đại:
+Since Java 8, the Stream API has separated **ordering constraints** from **execution mode**. These rules remain foundational in Java 17+ and modern JDKs:
 
-- Stream **ordered** không bắt buộc mọi phần tử được *tính toán* lần lượt theo encounter order.
-- Stream **parallel** không tự động làm mất encounter order của kết quả.
-- `unordered()` không phải thao tác xáo trộn phần tử; nó loại bỏ yêu cầu giữ encounter order đối với những operation có thể tận dụng điều đó.
-- `forEach()` không hứa giữ encounter order, kể cả đầu vào có thứ tự; `forEachOrdered()` giữ thứ tự khi stream có encounter order.
-- `findFirst()` và `findAny()` có các contract khác nhau; `limit()`, `skip()`, `distinct()`, `sorted()` cũng chịu ảnh hưởng của ordering.
-- **Không dùng thứ tự thực thi hoặc side effects trong lambda làm cơ sở xác định thứ tự kết quả** khi Stream API không bảo đảm điều đó.
+- An **ordered** stream does not require every element to be *computed* sequentially in encounter order.
+- A **parallel** stream does not automatically lose the encounter order of its result.
+- `unordered()` is not an element-shuffling operation; it removes the requirement to preserve encounter order for operations that can take advantage of that relaxation.
+- `forEach()` does not promise to preserve encounter order, even when the input is ordered; `forEachOrdered()` preserves order when the stream has an encounter order.
+- `findFirst()` and `findAny()` have different contracts; `limit()`, `skip()`, `distinct()`, and `sorted()` are also affected by ordering.
+- **Do not use execution order or side effects in lambdas as the basis for determining result order** when the Stream API does not guarantee it.
 
-Bài này trình bày cơ chế, ví dụ đúng/sai, lưu ý hiệu năng và chương trình Java 17+ chạy độc lập với stdout ổn định.
+This lesson covers the mechanics, right/wrong examples, performance notes, and a standalone Java 17+ program with deterministic stdout.
 
-## 1. Encounter order được quyết định từ đâu?
+## 1. Where Is Encounter Order Determined?
 
-Một stream có thể có hoặc không có **defined encounter order** tùy nguồn và các intermediate operations:
+A stream may or may not have a **defined encounter order** depending on its source and intermediate operations:
 
-| Nguồn hoặc thao tác | Tình trạng encounter order | Ghi chú |
+| Source or Operation | Encounter Order Status | Notes |
 | --- | --- | --- |
-| `List.stream()`, `List.parallelStream()` | Có | Thứ tự phần tử của List |
-| `Arrays.stream(array)` | Có | Thứ tự phần tử theo chỉ số mảng |
-| `IntStream.range(start,end)` | Có | Thứ tự giá trị tăng dần |
-| `Stream.of(a,b,c)` | Có | Thứ tự các tham số được cung cấp |
-| `LinkedHashSet.stream()` | Có | Thứ tự iterator do LinkedHashSet xác định |
-| `TreeSet.stream()` | Có | Thứ tự do cấu trúc sorted set xác định |
-| `HashSet.stream()` | Không có bảo đảm encounter order | Thứ tự quan sát được không phải contract |
-| `Stream.generate(supplier)` | Không có | Nguồn vô hạn unordered theo đặc tả |
-| `stream.unordered()` | Bỏ ràng buộc ordering | Không bắt buộc sắp xếp hoặc xáo trộn |
-| `stream.sorted()` | Áp đặt thứ tự sắp xếp | Có thể dùng để tạo encounter order từ stream trước đó chưa ordered |
+| `List.stream()`, `List.parallelStream()` | Present | Order of elements in the List |
+| `Arrays.stream(array)` | Present | Element order by array index |
+| `IntStream.range(start,end)` | Present | Ascending value order |
+| `Stream.of(a,b,c)` | Present | Order of supplied arguments |
+| `LinkedHashSet.stream()` | Present | Iterator order defined by LinkedHashSet |
+| `TreeSet.stream()` | Present | Order defined by the sorted set structure |
+| `HashSet.stream()` | No encounter-order guarantee | Observed order is not a contract |
+| `Stream.generate(supplier)` | None | Unordered infinite source per specification |
+| `stream.unordered()` | Removes ordering constraint | Does not require sorting or shuffling |
+| `stream.sorted()` | Imposes sorted order | Can establish an encounter order from a previously unordered stream |
 
-**Điểm tinh tế:** một lần lặp `HashSet` có thể *tình cờ* in kết quả theo một thứ tự quen thuộc. Điều đó **không biến HashSet thành ordered source**. Khi dữ liệu, hash, phiên bản JDK hoặc quá trình thực thi thay đổi, thứ tự có thể khác. Nếu cần order như một phần contract, dùng cấu trúc nguồn có order rõ ràng hoặc đưa một thao tác sắp xếp vào pipeline.
+**Subtle point:** a single iteration over a `HashSet` may *coincidentally* print elements in a familiar order. That **does not turn `HashSet` into an ordered source**. When data, hashes, JDK version, or execution changes, the order can change. If order is part of the contract, use an explicitly ordered source structure or place a sort operation in the pipeline.
 
-### Ví dụ đơn giản với List
+### Simple Example with List
 
 ```java
 List<Integer> numbers = List.of(3, 1, 2);
@@ -46,9 +46,9 @@ List<Integer> mapped = numbers.stream()
 System.out.println(mapped); // [30, 10, 20]
 ```
 
-Đây là **đoạn minh họa** cần `java.util.List`, đặt trong phương thức của một class. `List` xác định encounter order `[3,1,2]`, `map` tạo phần tử tương ứng mà không tự đổi order, còn `toList()` (từ Java 16) trả phần tử theo encounter order khi stream có thứ tự.
+This is an **illustrative snippet** requiring `java.util.List`, placed inside a method of a class. `List` defines encounter order `[3,1,2]`, `map` creates corresponding elements without changing order, and `toList()` (Java 16+) returns elements in encounter order when the stream is ordered.
 
-### Không phải List và Set đều giống nhau
+### Lists and Sets Are Not All Alike
 
 ```java
 Set<String> names = new HashSet<>();
@@ -56,22 +56,22 @@ names.add("An");
 names.add("Binh");
 names.add("Chi");
 
-// Không dự đoán một thứ tự cụ thể:
+// Do not predict a specific order:
 names.stream().forEach(System.out::println);
 ```
 
-Đây là đoạn minh họa, cần import `java.util.Set`/`HashSet`. Có thể thấy một thứ tự ổn định trên máy đang chạy nhưng không được dựa vào nó như hợp đồng. Khi cần thứ tự có thể dự đoán, có thể sử dụng:
+This is an illustrative snippet requiring `java.util.Set`/`HashSet` imports. You might see a consistent order on your machine, but you must not rely on it as a contract. When predictable ordering is required, you can use:
 
 ```java
 List<String> sorted = names.stream().sorted().toList();
 System.out.println(sorted); // [An, Binh, Chi]
 ```
 
-Đây là minh họa nối tiếp, dùng cùng `names`. `sorted()` cho kết quả theo thứ tự tự nhiên của `String` bất kể encounter order trước đó của `HashSet`.
+This is a follow-up illustration using the same `names`. `sorted()` produces results in `String`'s natural order regardless of `HashSet`'s prior lack of encounter order.
 
-## 2. Thứ tự phần tử và thứ tự gọi mapper là hai trục độc lập
+## 2. Element Order and Mapper Invocation Order Are Two Independent Axes
 
-Với stream tuần tự:
+With a sequential stream:
 
 ```java
 List<Integer> result = List.of(1, 2, 3).stream()
@@ -79,9 +79,9 @@ List<Integer> result = List.of(1, 2, 3).stream()
         .toList();
 ```
 
-Kết quả là `[2,4,6]`. Nhưng từ kết quả đó **không nên suy rằng Java có hợp đồng gọi mapper đúng một lần cho từng phần tử ở mọi pipeline khác**. Intermediate operations là lazy, các giai đoạn có thể được fusion, và một số pipeline có thể bị tối ưu hóa để không gọi mapper cho những phần tử không cần thiết.
+The result is `[2,4,6]`. Yet from that result **you should not infer that Java contracts to call the mapper once per element across all other pipelines**. Intermediate operations are lazy, stages can be fused, and some pipelines can be optimized not to invoke mappers for unneeded elements.
 
-Với stream song song:
+With a parallel stream:
 
 ```java
 List<Integer> result = List.of(1, 2, 3).parallelStream()
@@ -91,36 +91,36 @@ List<Integer> result = List.of(1, 2, 3).parallelStream()
 System.out.println(result); // [2, 4, 6]
 ```
 
-Đây là minh họa. `parallelStream()` cho phép xử lý song song; nó không làm `List` tự mất encounter order. `toList()` vẫn giữ order của kết quả, mặc dù việc xử lý từng phần tử có thể được lập lịch khác nhau.
+This is an illustration. `parallelStream()` enables parallel execution; it does not strip encounter order from the `List`. `toList()` still preserves result order, even though per-element processing may be scheduled differently.
 
-**Phân biệt bốn câu hỏi:**
+**Distinguish four questions:**
 
-1. **Thứ tự nguồn:** các phần tử có encounter order không?
-2. **Ordering constraint của pipeline:** thao tác có giữ, tạo hoặc bỏ ràng buộc này?
-3. **Execution mode:** pipeline đang tuần tự hay song song?
-4. **Terminal operation:** kết quả/hành động cuối có hứa tôn trọng encounter order không?
+1. **Source order:** do the elements have an encounter order?
+2. **Pipeline ordering constraint:** does an operation preserve, create, or drop this constraint?
+3. **Execution mode:** is the pipeline sequential or parallel?
+4. **Terminal operation:** does the final result/action promise to respect encounter order?
 
-Chỉ khi xét cả bốn mới kết luận đúng. Không được suy ra “parallel thì lộn xộn” hoặc “ordered thì lambda luôn chạy lần lượt”.
+Only by examining all four can you draw the right conclusion. Never infer "parallel means jumbled" or "ordered means lambdas always run one after another."
 
-## 3. Stream là pipeline lazy, không phải vòng lặp thực thi tức thì
+## 3. A Stream Is a Lazy Pipeline, Not an Immediately Executed Loop
 
-Tạo một pipeline thường **chưa xử lý toàn bộ phần tử ngay**:
+Creating a pipeline usually **does not process all elements immediately**:
 
 ```java
 Stream<Integer> pipeline = List.of(1, 2, 3).stream()
         .filter(x -> x > 1)
         .map(x -> x * 10);
 
-// Một terminal operation mới kích hoạt việc duyệt:
+// A terminal operation triggers traversal:
 List<Integer> values = pipeline.toList();
 System.out.println(values); // [20, 30]
 ```
 
-Đây là minh họa, cần `java.util.stream.Stream` và `List`. Intermediate operations như `filter`, `map` mô tả pipeline; terminal operation như `toList` kích hoạt traversal cần thiết. Không được **tái sử dụng cùng Stream instance sau terminal operation** để bắt đầu một terminal operation thứ hai.
+This is an illustration requiring `java.util.stream.Stream` and `List`. Intermediate operations like `filter` and `map` describe the pipeline; a terminal operation like `toList` triggers the necessary traversal. Never **reuse the same Stream instance after a terminal operation** to start a second terminal operation.
 
-Một pipeline tuần tự có thể xử lý từng phần tử qua nhiều stage, thay vì chạy toàn bộ `filter` cho tất cả rồi mới chạy toàn bộ `map`. Một pipeline song song có thể phân chia công việc, phối hợp kết quả theo order yêu cầu, hoặc áp dụng các tối ưu hóa khác.
+A sequential pipeline can process each element across multiple stages rather than running `filter` over everything before running `map` over everything. A parallel pipeline can split work, combine results in the required order, or apply other optimizations.
 
-### Vì sao không dùng side effect để suy ra thứ tự?
+### Why Shouldn't Side Effects Be Used to Infer Order?
 
 ```java
 List<Integer> output = List.of(1, 2, 3).parallelStream()
@@ -131,29 +131,29 @@ List<Integer> output = List.of(1, 2, 3).parallelStream()
         .toList();
 ```
 
-Đây là đoạn minh họa chỉ để chỉ ra vấn đề. `output` vẫn giữ encounter order `[2,4,6]`, nhưng **thứ tự các dòng `mapping ...` không được bảo đảm**. Logging từ mapper là tác dụng phụ; không thể coi nó là bằng chứng về thứ tự logic của stream.
+This is an illustrative snippet solely to point out the issue. `output` still preserves encounter order `[2,4,6]`, yet **the order of the `mapping ...` lines is not guaranteed**. Logging from a mapper is a side effect; it cannot be treated as proof of the stream's logical order.
 
-Trong thực tế, hãy tách phần biến đổi dữ liệu khỏi logging/tác dụng phụ và test kết quả bằng giá trị, không bằng thứ tự console output từ mapper chạy song song.
+In practice, separate data transformation from logging/side effects and test results by values, not by console output order from a parallel mapper.
 
-## 4. forEach() không bảo đảm giữ encounter order
+## 4. `forEach()` Does Not Guarantee Preserving Encounter Order
 
-`forEach(Consumer)` là terminal operation. Theo contract, nó có hành vi **không xác định về thứ tự** với parallel streams; hành động có thể chạy trên bất kỳ thread/thời điểm nào phù hợp với thư viện. Ngay cả khi nguồn là ordered `List`, `forEach` không hứa duy trì encounter order.
+`forEach(Consumer)` is a terminal operation. By contract, its ordering behavior is **explicitly nondeterministic** for parallel streams; actions may run on any thread/timing chosen by the library. Even when the source is an ordered `List`, `forEach` does not promise to maintain encounter order.
 
 ```java
 List.of("A", "B", "C").parallelStream()
         .forEach(System.out::println);
 ```
 
-Đây là minh họa. Output có thể là `A,B,C` hoặc một hoán vị khác; **không đưa một stdout duy nhất làm đáp án đúng** cho đoạn này.
+This is an illustration. Output may be `A,B,C` or any permutation; **do not treat a single stdout as the right answer** for this snippet.
 
-### forEachOrdered() khi thứ tự quan sát được là yêu cầu
+### `forEachOrdered()` When Observable Order Is Required
 
 ```java
 List.of("A", "B", "C").parallelStream()
         .forEachOrdered(System.out::println);
 ```
 
-Với nguồn `List` ordered, các dòng được in:
+With an ordered `List` source, the lines printed are:
 
 ```text
 A
@@ -161,28 +161,28 @@ B
 C
 ```
 
-`forEachOrdered` thực hiện action theo encounter order khi stream có encounter order. Trong parallel execution, action đối với một phần tử **happens-before** action đối với phần tử kế tiếp. Tuy vậy, nó **không buộc mọi intermediate stage** như `map` hoặc `filter` đều chạy tuần tự/trên cùng một thread.
+`forEachOrdered` performs the action in encounter order when the stream has an encounter order. In parallel execution, the action for one element **happens-before** the action for the next element. However, it **does not force all intermediate stages** like `map` or `filter` to run sequentially or on the same thread.
 
-### Khi nào cần forEachOrdered?
+### When Is `forEachOrdered` Needed?
 
-- Bạn thực sự phải **thực hiện một tác vụ quan sát được theo thứ tự**, như tạo log có thứ tự từ danh sách events.
-- Bạn không thể biểu diễn thao tác đó thành kết quả collection/reduction đơn giản.
-- Bạn chấp nhận ràng buộc order có thể làm mất một phần lợi ích song song.
+- You genuinely must **perform an observable action in order**, such as producing ordered logs from a list of events.
+- You cannot express that operation as a simple collection/reduction result.
+- You accept that the ordering constraint may reduce parallel gains.
 
-Nếu chỉ muốn một danh sách kết quả, **ưu tiên `map(...).toList()`** hoặc collector phù hợp thay vì dùng `forEachOrdered` để tự thêm vào list bên ngoài.
+If you merely want a list of results, **prefer `map(...).toList()`** or an appropriate collector rather than using `forEachOrdered` to manually add to an external list.
 
-## 5. forEachOrdered không “tạo thứ tự” cho unordered stream
+## 5. `forEachOrdered` Does Not "Create Order" for an Unordered Stream
 
-`forEachOrdered` chỉ hứa encounter order **nếu stream có defined encounter order**. Nó không tự sắp xếp một `HashSet` hay khôi phục order đã bỏ qua `unordered()`.
+`forEachOrdered` only promises encounter order **if the stream has a defined encounter order**. It does not sort a `HashSet` or restore order discarded by `unordered()`.
 
 ```java
 Set<Integer> values = new HashSet<>(List.of(4, 1, 3, 2));
 values.stream().forEachOrdered(System.out::println);
 ```
 
-Đây là minh họa. Không được khẳng định các dòng in là `1,2,3,4`; không có defined encounter order từ `HashSet`.
+This is an illustration. You cannot assert the printed lines are `1,2,3,4`; there is no defined encounter order from `HashSet`.
 
-Nếu cần ascending order, hãy khai báo rõ:
+If ascending order is needed, declare it explicitly:
 
 ```java
 values.stream()
@@ -190,42 +190,42 @@ values.stream()
         .forEachOrdered(System.out::println);
 ```
 
-Đây là minh họa nối tiếp; kết quả được in `1` rồi `2`, `3`, `4`. `sorted()` tạo ràng buộc order theo comparator/natural order trước terminal operation.
+This is a follow-up illustration; the printed output is `1`, then `2`, `3`, `4`. `sorted()` establishes an ordering constraint by comparator/natural order before the terminal operation.
 
-## 6. unordered() thay đổi contract, không phải phép shuffle
+## 6. `unordered()` Changes the Contract, Not a Shuffle Operation
 
-`BaseStream.unordered()` làm pipeline **không còn bắt buộc giữ encounter order**. Nó không cam kết đổi vị trí phần tử hay random hóa dữ liệu. Trên một số pipeline, output sau `unordered()` vẫn **tình cờ** giống thứ tự đầu vào.
+`BaseStream.unordered()` removes the pipeline's **requirement to preserve encounter order**. It does not promise to change element positions or randomize data. On some pipelines, output after `unordered()` may still **coincidentally** match input order.
 
 ```java
 List<Integer> values = List.of(9, 2, 7, 1);
 
-// Không yêu cầu bảo toàn encounter order:
+// No requirement to preserve encounter order:
 List<Integer> result = values.parallelStream()
         .unordered()
         .map(x -> x * 2)
         .toList();
 ```
 
-Đây là minh họa. Các giá trị của kết quả vẫn tương ứng `18,4,14,2` theo phép ánh xạ, nhưng thứ tự danh sách **không còn được ràng buộc** theo encounter order nguồn. Đừng viết test bắt buộc `result.equals(List.of(18,4,14,2))`; hãy kiểm tra tập đa giá trị (multiset) hoặc sắp xếp nếu thứ tự không phải yêu cầu.
+This is an illustration. The result values still correspond to `18,4,14,2` from the mapping, yet the list order is **no longer constrained** to the source encounter order. Do not write a test requiring `result.equals(List.of(18,4,14,2))`; check as a multiset or sort if order is not a requirement.
 
-**Không đồng nghĩa với `Collections.shuffle`:** `unordered()` không yêu cầu tạo ngẫu nhiên một permutation mới. Nếu nghiệp vụ thực sự cần xáo trộn có kiểm soát, dùng thuật toán shuffle trên collection với seed thích hợp, không dùng Stream ordering flag để giả lập randomization.
+**Not equivalent to `Collections.shuffle`:** `unordered()` does not require randomly generating a new permutation. If business logic genuinely requires controlled shuffling, use a shuffle algorithm on a collection with an appropriate seed, not a Stream ordering flag to simulate randomization.
 
-### Khi nào dùng unordered()?
+### When Should `unordered()` Be Used?
 
-Chỉ khi bạn đã chứng minh thứ tự không quan trọng với kết quả, ví dụ:
+Only when you have proven order does not matter for the result, such as:
 
-- Tính tổng và những reduction giao hoán/kết hợp thích hợp.
-- Lấy một phần tử bất kỳ thỏa điều kiện.
-- Loại trùng mà không cần giữ phần tử xuất hiện đầu tiên.
-- Thu thập vào tập hợp, nếu ứng dụng không yêu cầu iteration order.
+- Summing and appropriate commutative/associative reductions.
+- Taking any element matching a condition.
+- Deduplicating without needing to retain the first occurrence.
+- Collecting into a set, if the application does not require a specific iteration order.
 
-Với pipeline song song có `distinct`, `limit`, `skip` hoặc một số collector concurrent, bỏ ràng buộc order có thể giúp cải thiện hiệu suất. Đó **không phải bảo đảm tăng tốc**; nên benchmark trên dữ liệu và máy thật.
+In parallel pipelines with `distinct`, `limit`, `skip`, or certain concurrent collectors, dropping the ordering constraint can improve performance. That is **not a guaranteed speedup**; benchmark on real data and hardware.
 
-## 7. findFirst() khác findAny() ở hợp đồng lựa chọn
+## 7. `findFirst()` Differs from `findAny()` in Selection Contract
 
-Hai terminal operations đều trả `Optional<T>` và đều là short-circuiting, nhưng ý nghĩa khác nhau.
+Both terminal operations return `Optional<T>` and both are short-circuiting, yet their semantics differ.
 
-### findFirst: phần tử đầu theo encounter order
+### `findFirst`: First Element in Encounter Order
 
 ```java
 List<Integer> numbers = List.of(8, 3, 5);
@@ -237,9 +237,9 @@ int first = numbers.parallelStream()
 System.out.println(first); // 8
 ```
 
-Đây là minh họa. Dù pipeline là parallel, `findFirst()` trên ordered `List` phải tìm **phần tử đầu theo encounter order**.
+This is an illustration. Even though the pipeline is parallel, `findFirst()` on an ordered `List` must find **the first element in encounter order**.
 
-Sau `filter`:
+After `filter`:
 
 ```java
 int firstOdd = numbers.parallelStream()
@@ -250,9 +250,9 @@ int firstOdd = numbers.parallelStream()
 System.out.println(firstOdd); // 3
 ```
 
-Trong ordered source, filter giữ thứ tự tương đối của các phần tử còn lại. Vì vậy `3` là phần tử lẻ đầu tiên trong encounter order, không phải “phần tử được thread đầu tiên tính xong”.
+In an ordered source, `filter` preserves the relative order of remaining elements. Therefore `3` is the first odd element in encounter order, not "the element finished first by some thread."
 
-### findAny: một phần tử hợp lệ bất kỳ
+### `findAny`: Any Valid Element
 
 ```java
 int any = numbers.parallelStream()
@@ -260,20 +260,20 @@ int any = numbers.parallelStream()
         .orElseThrow();
 ```
 
-Đây là minh họa; `any` có thể là `8`, `3` hoặc `5`. Đặc tả **cố ý không bảo đảm** cùng một giá trị giữa các lần gọi. Với stream tuần tự, một implementation có thể thường trả phần tử đầu, nhưng đó không phải hợp đồng để test.
+This is an illustration; `any` can be `8`, `3`, or `5`. The specification **intentionally does not guarantee** the same value across calls. With sequential streams, an implementation may often return the first element, yet that is not a contract to test against.
 
-Nếu thứ tự không quan trọng, `findAny()` diễn đạt đúng ý hơn và có thể cho phép tối ưu hóa khi chạy song song. Nếu nghiệp vụ đòi bản ghi đầu tiên, dùng `findFirst()` trên stream có encounter order rõ ràng.
+If order does not matter, `findAny()` expresses intent more accurately and can allow parallel optimization. If business logic requires the first record, use `findFirst()` on a stream with a clear encounter order.
 
-### Không dùng findFirst để định nghĩa “đầu tiên” trên HashSet
+### Do Not Use `findFirst` to Define "First" on a `HashSet`
 
-Với unordered source, `findFirst()` cũng có thể chọn bất kỳ phần tử nào; vì stream **không có phần tử đầu xác định theo encounter order**. Khi cần phần tử nhỏ nhất hoặc ưu tiên cao nhất, dùng `min(comparator)` hoặc `sorted().findFirst()` nếu phù hợp dữ liệu, không dựa vào cấu trúc nguồn unordered.
+On an unordered source, `findFirst()` can also pick any element, because the stream **has no defined first element in encounter order**. When you need the minimum or highest-priority element, use `min(comparator)` or `sorted().findFirst()` if appropriate for the data, rather than relying on an unordered source structure.
 
-## 8. limit() và skip(): order làm thay đổi lựa chọn
+## 8. `limit()` and `skip()`: Order Changes Selection
 
-`limit(n)` là stateful, short-circuiting intermediate operation. `skip(n)` cũng là stateful intermediate operation. Với **ordered stream**:
+`limit(n)` is a stateful, short-circuiting intermediate operation. `skip(n)` is also a stateful intermediate operation. For an **ordered stream**:
 
-- `limit(n)` lấy tối đa **n phần tử đầu tiên** theo encounter order.
-- `skip(n)` loại bỏ **n phần tử đầu tiên** theo encounter order.
+- `limit(n)` takes at most **the first `n` elements** in encounter order.
+- `skip(n)` drops **the first `n` elements** in encounter order.
 
 ```java
 List<Integer> values = List.of(5, 1, 4, 2, 3);
@@ -282,16 +282,16 @@ System.out.println(values.stream().limit(3).toList());
 System.out.println(values.stream().skip(2).toList());
 ```
 
-Kết quả xác định:
+Deterministic output:
 
 ```text
 [5, 1, 4]
 [4, 2, 3]
 ```
 
-Khi nguồn có order, pipeline parallel vẫn phải tôn trọng những ngữ nghĩa này. Chính vì vậy, `limit`/`skip` có thể đắt hơn khi stream song song: hệ thống phải nhận diện **đúng prefix** hoặc đúng phần tử cần bỏ qua, không thể tùy tiện lấy những phần tử thread xử lý nhanh nhất.
+When the source is ordered, a parallel pipeline must still honor these semantics. Consequently, `limit`/`skip` can be costlier on parallel streams: the system must identify **the exact prefix** or exact elements to skip, rather than arbitrarily picking whichever elements threads finish fastest.
 
-### Với unordered stream
+### On an Unordered Stream
 
 ```java
 List<Integer> sample = values.parallelStream()
@@ -300,13 +300,13 @@ List<Integer> sample = values.parallelStream()
         .toList();
 ```
 
-Đây là minh họa. Không hứa `sample` là `[5,1,4]`. Nếu nguồn có đủ dữ liệu, `limit(3)` vẫn ràng buộc số lượng tối đa là 3 và với nguồn hữu hạn đủ phần tử thường lấy 3, nhưng **không phải ba phần tử đầu của List** sau khi bạn đã bỏ ordering constraint. Cần thiết kế test theo **số lượng/tính hợp lệ**, không theo thứ tự nguồn.
+This is an illustration. It does not promise `sample` is `[5,1,4]`. If the source has enough data, `limit(3)` still enforces a maximum count of 3 and on a finite source with enough elements typically returns 3, yet **not necessarily the first three elements of the List** once you have dropped the ordering constraint. Design tests around **count/validity**, not source order.
 
-**Ghi nhớ:** `unordered` không phải cách tăng tốc hợp lệ nếu business logic cần lấy 100 giao dịch **đầu tiên theo thời gian**. Khi đó cần giữ ordering theo thời gian hoặc chọn thuật toán dữ liệu thích hợp.
+**Remember:** `unordered` is not a valid speedup if business logic needs the **first 100 transactions chronologically**. In that case, preserve chronological ordering or choose an appropriate data algorithm.
 
-## 9. distinct(): giữ phần tử xuất hiện trước hay không?
+## 9. `distinct()`: Keeps the First Occurrence or Not?
 
-`distinct()` dùng `Object.equals` để loại các phần tử trùng. Với **ordered stream**, operation này **stable**: khi có nhiều phần tử bằng nhau, phần tử xuất hiện trước theo encounter order được giữ.
+`distinct()` uses `Object.equals` to eliminate duplicate elements. For an **ordered stream**, this operation is **stable**: when multiple elements are equal, the one appearing first in encounter order is retained.
 
 ```java
 List<Integer> ids = List.of(4, 2, 4, 1, 2, 3);
@@ -318,11 +318,11 @@ List<Integer> unique = ids.stream()
 System.out.println(unique); // [4, 2, 1, 3]
 ```
 
-Đây là minh họa. Nếu chạy `ids.parallelStream().distinct().toList()`, contract giữ encounter order vẫn áp dụng; thứ tự kết quả tương ứng vẫn là `[4,2,1,3]`.
+This is an illustration. Running `ids.parallelStream().distinct().toList()` still follows the encounter-order contract; the corresponding result order remains `[4,2,1,3]`.
 
-### Vì sao unordered có thể nhanh hơn?
+### Why Can Unordered Be Faster?
 
-Với stream song song, bảo toàn tính stable trong `distinct` có thể cần **đồng bộ/đệm dữ liệu** đáng kể. `unordered().distinct()` có thể được thực hiện hiệu quả hơn nếu không cần giữ phần tử đầu.
+With parallel streams, preserving stability in `distinct` can require substantial **synchronization/buffering**. `unordered().distinct()` can execute more efficiently if retaining the first occurrence is unnecessary.
 
 ```java
 Set<Integer> uniqueSet = ids.parallelStream()
@@ -330,13 +330,13 @@ Set<Integer> uniqueSet = ids.parallelStream()
         .collect(Collectors.toSet());
 ```
 
-Đây là minh họa cần import `Set` và `Collectors`. Nó lấy **tập giá trị** không trùng, nhưng `Collectors.toSet()` không cam kết iteration order. Không in trực tiếp tập đó rồi so một thứ tự stdout cố định trong unit test.
+This is an illustration requiring `Set` and `Collectors` imports. It retrieves the **set of unique values**, though `Collectors.toSet()` does not promise iteration order. Do not print that set directly and assert a fixed stdout order in unit tests.
 
-**Lưu ý đối tượng thực:** hai objects có thể `equals` bằng nhau nhưng khác metadata không tham gia `equals`. Với ordered `distinct`, phần tử đầu tiên trong encounter order là đối tượng được giữ; sau `unordered()`, không được kỳ vọng giữ cùng object representative. Nếu cần quy tắc chọn “bản mới nhất”, phải biểu diễn bằng comparator/reduction có định nghĩa rõ ràng, không dùng `distinct` tùy ý.
+**Real-object note:** two objects may be `equals` while differing in metadata not included in `equals`. With ordered `distinct`, the first element in encounter order is the object retained; after `unordered()`, you cannot expect the same representative object. If you need a rule like "pick the latest version," express it via an explicit comparator/reduction rather than relying arbitrarily on `distinct`.
 
-## 10. sorted(): áp đặt order, còn stable sort phụ thuộc nguồn
+## 10. `sorted()`: Imposes Order, While Stable Sort Depends on the Source
 
-`sorted()` tạo stream theo thứ tự tự nhiên hoặc theo `Comparator`. Với ordered stream, sort là **stable**: các phần tử mà comparator xem là bằng nhau duy trì thứ tự tương đối ban đầu. Với unordered stream, **không có bảo đảm stable** cho các phần tử có cùng key sắp xếp.
+`sorted()` produces a stream ordered by natural ordering or a `Comparator`. For an ordered stream, sorting is **stable**: elements considered equal by the comparator maintain their original relative order. For an unordered stream, **stability is not guaranteed** for elements sharing the same sort key.
 
 ```java
 List<String> names = List.of("bbb", "a", "cc");
@@ -348,9 +348,9 @@ List<String> byLength = names.stream()
 System.out.println(byLength); // [a, cc, bbb]
 ```
 
-Đây là minh họa cần `java.util.Comparator`. Mặc dù `sorted` có thể dùng trong parallel pipeline, thứ tự logical result vẫn do comparator quyết định. **Không kết luận mapper và comparator đã được gọi tuần tự chỉ từ danh sách đã sắp xếp.**
+This is an illustration requiring `java.util.Comparator`. Although `sorted` can be used in a parallel pipeline, logical result order is still governed by the comparator. **Do not conclude that mappers and comparators ran sequentially merely from seeing a sorted list.**
 
-### Stable sorting với ties
+### Stable Sorting with Ties
 
 ```java
 record Item(String code, int rank) {}
@@ -368,18 +368,18 @@ List<String> codes = input.stream()
 System.out.println(codes); // [A, B, C]
 ```
 
-Đây là đoạn minh họa cần đặt trong class/method hợp lệ; `record` là tính năng ổn định từ Java 16. Hai item `A` và `B` có `rank=1` nên, với ordered source, stable sort giữ `A` trước `B`. Nếu bỏ encounter order trước `sorted`, comparator ties không còn được bảo đảm giữ thứ tự cũ. Khi muốn thứ tự **tất định kể cả ties**, dùng comparator bổ sung khóa phân biệt:
+This illustrative snippet must sit inside a valid class/method; `record` is a standard feature since Java 16. Items `A` and `B` both have `rank=1`, so with an ordered source, stable sort keeps `A` before `B`. If encounter order is discarded prior to `sorted`, comparator ties are no longer guaranteed to keep the old order. When you want **deterministic order including ties**, use a comparator with a tie-breaking key:
 
 ```java
 Comparator<Item> order = Comparator.comparingInt(Item::rank)
         .thenComparing(Item::code);
 ```
 
-Đây là minh họa. Lúc ấy comparator quyết định rõ `A` trước `B` ngay cả khi stream ban đầu không ordered.
+This is an illustration. Now the comparator explicitly dictates `A` before `B` even if the initial stream was unordered.
 
-## 11. map(), filter(), flatMap(): thứ tự logic không phải thứ tự gọi lambda
+## 11. `map()`, `filter()`, `flatMap()`: Logical Order Is Not Lambda Invocation Order
 
-Các intermediate operations `map` và `filter` không tự loại bỏ encounter order của stream. Với ordered source, kết quả cuối cùng khi được thu thập bằng terminal operation tôn trọng order sẽ giữ vị trí tương đối:
+The intermediate operations `map` and `filter` do not themselves strip encounter order from a stream. With an ordered source, final results gathered by an order-preserving terminal operation retain relative positions:
 
 ```java
 List<String> words = List.of("ab", "x", "java");
@@ -392,9 +392,9 @@ List<Integer> lengths = words.parallelStream()
 System.out.println(lengths); // [2, 4]
 ```
 
-Đây là minh họa. Dù `filter`/`map` có thể được gọi ngoài thứ tự hoặc trên các thread khác nhau, danh sách kết quả theo encounter order vẫn là `[2,4]`.
+This is an illustration. Even though `filter`/`map` may be invoked out of order or on different threads, the resulting list in encounter order is still `[2,4]`.
 
-### flatMap với thứ tự lồng nhau
+### `flatMap` with Nested Order
 
 ```java
 List<String> result = List.of("A", "B").parallelStream()
@@ -404,22 +404,22 @@ List<String> result = List.of("A", "B").parallelStream()
 System.out.println(result); // [A1, A2, B1, B2]
 ```
 
-Đây là minh họa, cần `java.util.stream.Stream`. Nguồn ngoài là ordered `[A,B]` và mỗi inner `Stream.of(...)` cũng ordered. `flatMap` tạo chuỗi logic các phần tử của inner streams theo encounter order của outer stream; `toList` bảo toàn thứ tự đó. Không suy từ đó rằng toàn bộ code tạo inner streams được thực thi lần lượt theo timeline.
+This is an illustration requiring `java.util.stream.Stream`. The outer source is ordered `[A,B]` and each inner `Stream.of(...)` is also ordered. `flatMap` creates the logical sequence of inner-stream elements following the outer stream's encounter order; `toList` preserves that order. Do not infer from this that all inner stream creation code executed sequentially along a timeline.
 
-### Side effects trong map là anti-pattern
+### Side Effects in `map` Are an Anti-Pattern
 
 ```java
 List<Integer> output = new ArrayList<>();
 
-// KHÔNG NÊN: shared mutable list + parallel forEach.
+// AVOID: shared mutable list + parallel forEach.
 List.of(1, 2, 3).parallelStream()
         .map(x -> x * 2)
         .forEach(output::add);
 ```
 
-Đây là đoạn minh họa **có vấn đề**, cần `ArrayList`; `ArrayList` không thread-safe, nên việc thêm đồng thời gây data race/race condition hoặc kết quả sai. Ngay cả khi thay bằng synchronized list, thứ tự các `add` vẫn không nhất thiết là encounter order.
+This is a **problematic** illustrative snippet requiring `ArrayList`; `ArrayList` is not thread-safe, so concurrent additions cause data races or wrong results. Even if replaced by a synchronized list, the `add` order still does not necessarily match encounter order.
 
-Phiên bản đúng, ngắn hơn:
+Correct, shorter version:
 
 ```java
 List<Integer> output = List.of(1, 2, 3).parallelStream()
@@ -427,26 +427,26 @@ List<Integer> output = List.of(1, 2, 3).parallelStream()
         .toList();
 ```
 
-Đoạn minh họa trả `[2,4,6]` và không quản lý shared mutable state.
+This illustrative snippet returns `[2,4,6]` without managing shared mutable state.
 
-## 12. forEachOrdered có bảo đảm mapper chạy một lần, tuần tự không?
+## 12. Does `forEachOrdered` Guarantee Mappers Run Once, Sequentially?
 
-**Không.** `forEachOrdered` chỉ đưa ra ordering contract cho **terminal action**. Nó không biến `parallelStream` thành `stream`, cũng không đảm bảo từng `map`/`filter` stage gọi đúng một lần đối với mỗi phần tử nguồn trong mọi pipeline.
+**No.** `forEachOrdered` only establishes an ordering contract for the **terminal action**. It does not turn `parallelStream` into `stream`, nor does it guarantee each `map`/`filter` stage runs once per source element across all pipelines.
 
 ```java
 List.of(1, 2, 3).parallelStream()
         .map(x -> {
-            // Việc tính toán có thể thực hiện song song.
+            // Computation may still run in parallel.
             return x * 2;
         })
         .forEachOrdered(System.out::println);
 ```
 
-Đoạn minh họa sẽ in `2`, `4`, `6` theo dòng, nhưng trình tự/cách phân thread cho mapper không được suy ra từ thứ tự terminal action. Do đó, đừng dùng `forEachOrdered` để “chữa” một pipeline chứa mutation nguy hiểm trong `map`.
+This snippet prints `2`, `4`, `6` line by line, yet the sequence and thread assignment of the mapper cannot be inferred from terminal action ordering. Therefore, never use `forEachOrdered` to "fix" a pipeline containing dangerous mutations inside `map`.
 
-## 13. peek() không phải công cụ đảm bảo thực thi
+## 13. `peek()` Is Not an Execution Guarantee Tool
 
-`peek` chủ yếu hữu ích để quan sát/debug một pipeline; nó là **intermediate operation**, không phải một terminal operation.
+`peek` is primarily useful for observing/debugging a pipeline; it is an **intermediate operation**, not a terminal operation.
 
 ```java
 List<Integer> values = List.of(1, 2, 3).stream()
@@ -454,13 +454,13 @@ List<Integer> values = List.of(1, 2, 3).stream()
         .toList();
 ```
 
-Đây là đoạn minh họa. Mặc dù khi chạy nhiều implementation có thể in các dòng quan sát được, **không nên dùng peek như contract thực thi side effect**. Stream implementation được phép tối ưu hóa để tránh evaluation của một số giai đoạn khi điều đó không ảnh hưởng kết quả của terminal operation. Ví dụ `count()` trên nguồn đã biết kích thước có thể không cần gọi `peek` hoặc `map`.
+This is an illustration. Although many implementations may print observable lines here, **do not use `peek` as a side-effect execution contract**. Stream implementations are allowed to optimize away evaluation of stages when it does not affect the terminal result. For instance, `count()` on a sized source may skip calling `peek` or `map`.
 
-Đây là lý do phải tách **biến đổi có kết quả** và **tác dụng phụ bắt buộc** thành hai công việc rõ ràng. Nếu nghiệp vụ thật sự yêu cầu gọi một hành động trên từng phần tử, hãy chọn một terminal operation thích hợp hoặc dùng vòng lặp dễ quan sát và kiểm soát.
+This is why you must separate **transformations producing results** from **mandatory side effects** into two clear tasks. If business logic truly requires calling an action on every element, choose an appropriate terminal operation or use an easily observed and controlled loop.
 
-## 14. reduce(), collect() và thứ tự kết hợp
+## 14. `reduce()`, `collect()`, and Combination Order
 
-Một phép reduction đúng cho parallel stream cần tuân theo contract của operator/collector. Với `reduce`, phép tích lũy phải có tính **associative** theo quy tắc liên quan, có identity tương thích và không can thiệp nguồn.
+A valid reduction for a parallel stream must adhere to the operator/collector contract. With `reduce`, the accumulation operation must be **associative** per the rules, have a compatible identity, and be non-interfering.
 
 ```java
 int sum = IntStream.rangeClosed(1, 5)
@@ -470,9 +470,9 @@ int sum = IntStream.rangeClosed(1, 5)
 System.out.println(sum); // 15
 ```
 
-Đây là minh họa cần `java.util.stream.IntStream`. Phép cộng số nguyên ở ví dụ này cho kết quả xác định. Chạy song song có thể chia mảng công việc và kết hợp tổng theo cấu trúc khác mà vẫn cho `15`.
+This is an illustration requiring `java.util.stream.IntStream`. Integer addition here produces a deterministic result. Parallel execution can partition the work and combine partial sums differently while still yielding `15`.
 
-### Không dùng operator không associative cho parallel reduce
+### Do Not Use Non-Associative Operators for Parallel `reduce`
 
 ```java
 int result = IntStream.rangeClosed(1, 4)
@@ -480,30 +480,30 @@ int result = IntStream.rangeClosed(1, 4)
         .reduce(0, (left, right) -> left - right);
 ```
 
-Đây là **ví dụ không nên dùng**. Phép trừ không associative: cách nhóm khác nhau có thể cho kết quả khác. Nếu muốn “lấy phần tử đầu trừ lần lượt phần còn lại”, cần một thuật toán tuần tự rõ ràng; đừng dùng parallel reduction sai contract.
+This is an **example to avoid**. Subtraction is not associative: different groupings yield different results. If you want "the first element minus each subsequent element in turn," use an explicit sequential algorithm; do not misuse parallel reduction against its contract.
 
-### Collector nào giữ order?
+### Which Collectors Preserve Order?
 
-`Stream.toList()` (từ Java 16) bảo toàn encounter order nếu stream ordered và trả một `List` **unmodifiable**. Với `Collectors.toList()`, result được thu thập theo encounter order nhưng **không được bảo đảm** về implementation type hoặc khả năng sửa theo contract; đừng mặc định nó phải là một `ArrayList` có thể sửa.
+`Stream.toList()` (Java 16+) preserves encounter order if the stream is ordered and returns an **unmodifiable** `List`. With `Collectors.toList()`, results are collected in encounter order, yet there is **no guarantee** of implementation type or mutability by contract; do not assume it must be a modifiable `ArrayList`.
 
-Nếu cần một `ArrayList` mutable theo order:
+If you need a mutable `ArrayList` in order:
 
 ```java
 List<Integer> mutable = List.of(1, 2, 3).parallelStream()
         .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Đây là minh họa cần `Collectors` và `ArrayList`. `toCollection(ArrayList::new)` tạo collection loại mong muốn và với ordered stream thì thứ tự phần tử được bảo toàn. Phần thực thi song song quản lý containers trung gian; **không** đồng nghĩa với việc nhiều threads cùng gọi `add` vào một `ArrayList` do code ứng dụng tự chia sẻ.
+This is an illustration requiring `Collectors` and `ArrayList`. `toCollection(ArrayList::new)` creates the desired collection type, and on an ordered stream element order is preserved. Parallel execution manages intermediate containers; this **does not** mean multiple threads concurrently invoke `add` on one application-shared `ArrayList`.
 
-### Map collectors và iteration order
+### Map Collectors and Iteration Order
 
-`Collectors.toMap` và `Collectors.groupingBy` không hứa iteration order của resulting `Map` nếu bạn không chọn nhà cung cấp Map/order rõ ràng. Dù stream đầu vào ordered, không kết luận `map.keySet()` sẽ có cùng order như source.
+`Collectors.toMap` and `Collectors.groupingBy` do not promise iteration order of the resulting `Map` unless you explicitly specify a Map supplier/order. Even if the input stream is ordered, do not conclude `map.keySet()` will match source order.
 
-Nếu key insertion order là yêu cầu cụ thể trong một use case, chọn collector có supplier `LinkedHashMap::new` và định nghĩa cách merge rõ. Với parallel collectors, vẫn phải xem contract của collector và các ràng buộc ordering để xác định kết quả, không dựa vào hành vi thấy tình cờ trên một JVM.
+If key insertion order is a specific requirement in a use case, choose a collector with supplier `LinkedHashMap::new` and define an explicit merge function. With parallel collectors, check the collector contract and ordering constraints to determine the outcome rather than relying on accidental behavior observed on one JVM.
 
-## 15. Concurrent collectors và đánh đổi ordering
+## 15. Concurrent Collectors and Ordering Trade-offs
 
-Một số collectors hỗ trợ concurrent reduction, như `groupingByConcurrent`. Khi thực hiện concurrent accumulation, ứng dụng phải hiểu rằng thứ tự chèn phần tử vào các collection con hoặc thứ tự duyệt map không nhất thiết theo encounter order.
+Some collectors support concurrent reduction, such as `groupingByConcurrent`. When performing concurrent accumulation, the application must understand that element insertion order in sub-collections or map iteration order does not necessarily follow encounter order.
 
 ```java
 ConcurrentMap<Integer, List<String>> grouped =
@@ -512,13 +512,13 @@ ConcurrentMap<Integer, List<String>> grouped =
                         String::length));
 ```
 
-Đây là **đoạn minh họa**, cần import `java.util.concurrent.ConcurrentMap`, `java.util.List` và `Collectors`. Kết quả có nhóm khóa `1` và `2` với các giá trị phù hợp, nhưng không xây test yêu cầu thứ tự iteration của `ConcurrentMap` hay thứ tự phần tử trong từng nhóm tuân theo `[A,C]`.
+This is an **illustrative snippet** requiring imports `java.util.concurrent.ConcurrentMap`, `java.util.List`, and `Collectors`. The result contains groups for keys `1` and `2` with the appropriate values, but do not write tests expecting `ConcurrentMap` iteration order or list order within each group to follow `[A,C]`.
 
-Nếu business logic cần **thứ tự phần tử trong nhóm** hoặc thứ tự các nhóm khi xuất báo cáo, hãy dùng cấu trúc/collector và bước sắp xếp có contract cụ thể. Không dùng concurrent collector chỉ vì input là parallel; đo kết quả và hiệu suất.
+If business logic needs **element order within groups** or group order when generating reports, use structures/collectors and explicit sorting steps with concrete contracts. Do not use a concurrent collector merely because the input is parallel; measure both results and performance.
 
-## 16. short-circuit: không hứa xử lý hết mọi phần tử
+## 16. Short-Circuit: Does Not Promise Processing All Elements
 
-Các terminal operations như `anyMatch`, `allMatch`, `noneMatch`, `findFirst`, `findAny` có thể **dừng sớm** khi xác định kết quả. Intermediate operations như `limit` hoặc `takeWhile` có semantics short-circuiting riêng.
+Terminal operations like `anyMatch`, `allMatch`, `noneMatch`, `findFirst`, and `findAny` can **stop early** once the result is determined. Intermediate operations like `limit` or `takeWhile` have their own short-circuiting semantics.
 
 ```java
 boolean exists = List.of(1, 2, 3, 4).stream()
@@ -527,18 +527,18 @@ boolean exists = List.of(1, 2, 3, 4).stream()
 System.out.println(exists); // true
 ```
 
-Đây là minh họa. Không được khẳng định predicate được gọi với cả `1,2,3,4` đúng một lần. Khi chạy parallel, một số công việc có thể đã được lập lịch cùng lúc dù kết quả cuối có thể kết thúc sớm. Đây là một lý do khác để **giữ mapper/predicate không có side effect bắt buộc**.
+This is an illustration. You cannot assert the predicate was invoked for all `1,2,3,4` exactly once. In parallel execution, some tasks may already be scheduled concurrently even though the final result finishes early. This is another reason to **keep mappers/predicates free of mandatory side effects**.
 
-### Stream.count() có thể tối ưu hóa
+### `Stream.count()` Can Optimize
 
-Trên nguồn có kích thước biết trước và pipeline cho phép suy kích thước trực tiếp, `count()` có thể trả số lượng mà không cần duyệt tất cả phần tử. Vì vậy, code như `stream.peek(sendEmail).count()` không phải cách chắc chắn để gửi email cho mọi phần tử; kết quả count đúng không chứng minh peek đã được gọi.
+On a sized source and a pipeline allowing direct size inference, `count()` can return the count without traversing all elements. Thus, code like `stream.peek(sendEmail).count()` is not a reliable way to send emails for every element; getting the right count does not prove `peek` was called.
 
-## 17. takeWhile() và dropWhile(): prefix phụ thuộc encounter order
+## 17. `takeWhile()` and `dropWhile()`: Encounter-Order-Dependent Prefixes
 
-`takeWhile` và `dropWhile` là operations được chuẩn hóa từ Java 9. Với ordered stream:
+`takeWhile` and `dropWhile` were standardized in Java 9. On an ordered stream:
 
-- `takeWhile(predicate)` giữ **prefix dài nhất** gồm các phần tử liên tiếp từ đầu còn thỏa predicate.
-- `dropWhile(predicate)` bỏ **prefix dài nhất** thỏa predicate, rồi giữ phần còn lại.
+- `takeWhile(predicate)` retains the **longest contiguous prefix** from the start matching the predicate.
+- `dropWhile(predicate)` discards the **longest matching prefix**, then retains all remaining elements.
 
 ```java
 List<Integer> values = List.of(2, 4, 5, 6, 8);
@@ -549,51 +549,51 @@ System.out.println(values.stream()
         .dropWhile(x -> x % 2 == 0).toList());
 ```
 
-Kết quả xác định:
+Deterministic output:
 
 ```text
 [2, 4]
 [5, 6, 8]
 ```
 
-Điểm mấu chốt là `takeWhile` **không tương đương `filter`**. `filter(x -> even)` sẽ giữ `2,4,6,8`, còn `takeWhile` dừng prefix khi gặp `5`.
+The key point is that `takeWhile` **is not equivalent to `filter`**. `filter(x -> even)` keeps `2,4,6,8`, whereas `takeWhile` stops the prefix upon hitting `5`.
 
-Trên **unordered stream**, không có ý nghĩa prefix xác định theo encounter order. Theo contract, `takeWhile` có thể lấy một subset hợp lệ từ các phần tử thỏa predicate; `dropWhile` có thể bỏ một subset hợp lệ. Đừng dùng `unordered().takeWhile(...)` như một cách biểu diễn “lấy các phần tử đầu tiên” theo thứ tự dữ liệu ban đầu.
+On an **unordered stream**, there is no defined prefix by encounter order. By contract, `takeWhile` may take any valid subset of elements matching the predicate; `dropWhile` may drop any valid subset. Do not use `unordered().takeWhile(...)` as a way to express "take the first matching elements" in original data order.
 
-## 18. Parallel stream không tự đảm bảo nhanh hơn
+## 18. Parallel Streams Do Not Automatically Guarantee Faster Execution
 
-Bật `parallel()` hoặc dùng `parallelStream()` cho phép stream pipeline thực thi song song, nhưng không cam kết được cấp nhiều threads, không cam kết thứ tự completion, cũng **không cam kết tăng tốc**.
+Enabling `parallel()` or using `parallelStream()` allows a stream pipeline to run in parallel, but does not promise multiple threads are allocated, does not promise completion order, and **does not promise a speedup**.
 
-Hiệu quả phụ thuộc:
+Effectiveness depends on:
 
-- Kích thước dữ liệu, chi phí mỗi phần tử và khả năng tách nguồn.
-- Mức contention, allocation, boxing và locality của bộ nhớ.
-- Stateful operations: `sorted`, ordered `distinct`, `limit`, `skip` và `takeWhile` có thể có chi phí đồng bộ/đệm.
-- Side effects: I/O, khóa, truy cập shared state hoặc external services có thể làm pipeline chậm và khó dự đoán.
-- Các tác vụ khác cùng dùng tài nguyên parallel execution.
+- Data size, per-element cost, and source splittability.
+- Contention, allocation, boxing, and memory locality.
+- Stateful operations: `sorted`, ordered `distinct`, `limit`, `skip`, and `takeWhile` may incur synchronization/buffering costs.
+- Side effects: I/O, locks, shared state access, or external services can slow down the pipeline and make behavior unpredictable.
+- Other tasks competing for parallel execution resources.
 
-### Khi nào giữ sequential?
+### When to Stay Sequential?
 
-- Dữ liệu ít, phép tính rẻ.
-- Phải tương tác theo thứ tự với hệ thống ngoài.
-- Cần debug đơn giản hoặc semantics tuần tự rõ ràng.
-- Pipeline có nhiều stateful ordered operations khiến parallel overhead đáng kể.
-- Không có benchmark cho thấy parallel đáng giá.
+- Small data, cheap operations.
+- Must interact in order with external systems.
+- Need simple debugging or clear sequential semantics.
+- Pipeline contains multiple stateful ordered operations creating significant parallel overhead.
+- No benchmark shows parallel is worthwhile.
 
-### Khi nào cân nhắc parallel?
+### When to Consider Parallel?
 
-- Dữ liệu đủ lớn, nguồn dễ chia.
-- Per-element computation tương đối nặng, pure/stateless/non-interfering.
-- Reduction hỗ trợ kết hợp đúng.
-- Có benchmark và test tính đúng trên những điều kiện xử lý phù hợp.
+- Sufficiently large data and easily splittable source.
+- Relatively heavy per-element computation that is pure/stateless/non-interfering.
+- Reduction supports proper combination.
+- Benchmarks and correctness tests exist under appropriate operating conditions.
 
-Không nên tự bật `unordered()` chỉ để tối ưu nếu business requirement thực chất phụ thuộc thứ tự; có thể đổi semantics mà test không phát hiện ngay.
+Never enable `unordered()` solely for optimization if business requirements actually depend on order; it can silently alter semantics in ways tests do not catch right away.
 
-## 19. Chương trình Java 17+ chạy độc lập
+## 19. Standalone Java 17+ Program
 
-Ví dụ dưới đây tách **ordering logic** khỏi **thứ tự tính toán**, chỉ in những đầu ra có thể dự đoán. Không dùng `parallel forEach` để tạo stdout ngẫu nhiên.
+The example below separates **ordering logic** from **computation order**, printing only predictable outputs. It does not use `parallel forEach` to produce random stdout.
 
-Lưu toàn bộ vào **StreamEncounterOrderDemo.java**:
+Save everything into **StreamEncounterOrderDemo.java**:
 
 ```java
 import java.util.Comparator;
@@ -664,14 +664,14 @@ public class StreamEncounterOrderDemo {
 }
 ```
 
-Lệnh biên dịch và chạy, dùng JDK 17 trở lên:
+Compile and run commands using JDK 17 or later:
 
 ```bash
 javac StreamEncounterOrderDemo.java
 java StreamEncounterOrderDemo
 ```
 
-**Stdout xác định:**
+**Deterministic stdout:**
 
 ```text
 source=[4, 1, 3, 2, 3]
@@ -689,36 +689,36 @@ dropWhile=[5, 6, 8]
 forEachOrdered=4 1 3 2 3 
 ```
 
-*Lưu ý:* dòng cuối có **một dấu cách sau số `3`**, vì lambda in `x + " "` trước khi gọi `println()`. Đây là khác biệt nhỏ nhưng cần giữ nếu kiểm tra stdout exact.
+*Note:* the final line has **one trailing space after `3`**, because the lambda prints `x + " "` before calling `println()`. That is a minor detail but worth preserving if checking exact stdout.
 
-### Giải thích theo từng nhóm
+### Group-by-Group Explanation
 
-1. **`parallelMap`**: pipeline parallel nhưng `toList` giữ encounter order của `source`; không cam kết mapper được gọi theo thứ tự nguồn.
-2. **`distinct`**: trên ordered List, operation giữ phần tử đầu tiên theo encounter order cho mỗi giá trị, nên `[4,1,3,2]`.
-3. **`sortedDistinct`**: `sorted` đặt thứ tự tự nhiên `[1,2,3,3,4]` trước khi loại trùng; kết quả `[1,2,3,4]`.
-4. **`findFirst`**: phần tử đầu theo nguồn là `4`, dù chạy song song.
-5. **`firstSorted`**: phần tử đầu sau sorting là `1`.
-6. **`skipLimit`**: bỏ phần tử đầu `4` rồi lấy ba phần tử `1,3,2` theo order.
-7. **`byLength`**: sắp xếp `a` (1), `cc` (2), `bbb` (3) bằng comparator.
-8. **`unorderedSum`**: bỏ ordering constraint nhưng tính tổng không phụ thuộc thứ tự; giá trị là `15`.
-9. **`uniqueCount`**: chỉ kiểm tra số phần tử duy nhất; không in trực tiếp Set vì thứ tự iteration không được bảo đảm.
-10. **`takeWhile`/`dropWhile`**: lấy hoặc bỏ prefix chẵn `2,4` trước phần tử lẻ `5`.
-11. **`forEachOrdered`**: terminal action in các phần tử theo encounter order của source List, dù stream là parallel.
+1. **`parallelMap`**: parallel pipeline, yet `toList` preserves `source`'s encounter order; no promise that mappers ran in source order.
+2. **`distinct`**: on an ordered List, keeps the first element in encounter order for each value, yielding `[4,1,3,2]`.
+3. **`sortedDistinct`**: `sorted` establishes natural order `[1,2,3,3,4]` before deduplicating; result `[1,2,3,4]`.
+4. **`findFirst`**: the first element in source order is `4`, despite running in parallel.
+5. **`firstSorted`**: the first element after sorting is `1`.
+6. **`skipLimit`**: skips the first element `4`, then takes three elements `1,3,2` in order.
+7. **`byLength`**: sorts `a` (1), `cc` (2), `bbb` (3) via comparator.
+8. **`unorderedSum`**: drops ordering constraint, yet summation is order-independent; value is `15`.
+9. **`uniqueCount`**: checks only unique count; avoids printing the Set directly because iteration order is not guaranteed.
+10. **`takeWhile`/`dropWhile`**: takes or drops the even prefix `2,4` before odd element `5`.
+11. **`forEachOrdered`**: terminal action prints elements in the source List's encounter order, even though the stream is parallel.
 
-Chương trình dùng API hiện đại: `Stream.toList()` từ Java 16, `takeWhile`/`dropWhile` từ Java 9, còn ordering semantics của Stream có từ Java 8 và vẫn được duy trì. Không sử dụng hành vi đã lỗi thời hoặc chi tiết triển khai nội bộ để suy ra kết quả.
+The program uses modern APIs: `Stream.toList()` from Java 16, `takeWhile`/`dropWhile` from Java 9, while Stream ordering semantics have existed since Java 8 and continue to be maintained. It relies on no deprecated behaviors or internal implementation details to infer results.
 
-## 20. Thử nghiệm hành vi không xác định mà không viết test sai
+## 20. Experimenting with Nondeterministic Behavior Without Writing Bad Tests
 
-Để quan sát sự khác biệt giữa thứ tự logic và thứ tự thực thi, có thể chạy đoạn sau riêng biệt:
+To observe the difference between logical order and execution order, you can run the following snippet separately:
 
 ```java
 List.of(1, 2, 3, 4, 5).parallelStream()
         .forEach(x -> System.out.print(x + " "));
 ```
 
-Đây là đoạn minh họa, **không có một stdout duy nhất được bảo đảm**. Việc quan sát `1 2 3 4 5` ở một lần chạy cũng không chứng minh `forEach` có contract về order. Dùng đoạn này để khám phá, không dùng để chứng minh kết quả chương trình chính.
+This is an illustrative snippet with **no single guaranteed stdout**. Seeing `1 2 3 4 5` on one run does not prove `forEach` has an ordering contract. Use this snippet to explore, not to assert the output of a main program.
 
-Một kiểm thử đúng khi kết quả không có order:
+A proper test when the result is unordered:
 
 ```java
 List<Integer> result = List.of(1, 2, 3, 4).parallelStream()
@@ -730,134 +730,134 @@ List<Integer> sorted = result.stream().sorted().toList();
 System.out.println(sorted); // [2, 4, 6, 8]
 ```
 
-Đây là đoạn minh họa; kiểm tra **multiset qua sắp xếp** thay vì kiểm tra thứ tự không được bảo đảm. Với dữ liệu có phần tử trùng, so sánh sorted lists (gồm cả tần suất) thích hợp hơn so sánh sets vì set bỏ mất số lần xuất hiện.
+This is an illustrative snippet; verify the **multiset via sorting** instead of asserting an unguaranteed order. When data contains duplicate elements, comparing sorted lists (preserving multiplicities) is preferable to comparing sets because sets discard duplicate counts.
 
-### Kiểm thử không nên dựa vào tên thread
+### Tests Should Not Depend on Thread Names
 
-Ngay cả khi parallel pipeline dùng nhiều thread, tên thread, số lượng thread và cách phân công phần tử là chi tiết thực thi. Không viết bài test như “`map(1)` phải chạy trên worker-1” hoặc “`map(2)` luôn chạy trước `map(3)`”. Test cần dựa trên hợp đồng của Stream API, không dựa vào scheduler.
+Even when a parallel pipeline uses multiple threads, thread names, thread counts, and work assignment are implementation details. Never write tests like "`map(1)` must run on worker-1" or "`map(2)` always runs before `map(3)`." Tests must rely on Stream API contracts, not the scheduler.
 
-## 21. Bảng quyết định: chọn operation theo yêu cầu
+## 21. Decision Table: Choosing Operations by Requirement
 
-| Yêu cầu | Operation hoặc cấu trúc phù hợp | Lưu ý |
+| Requirement | Appropriate Operation or Construct | Notes |
 | --- | --- | --- |
-| Biến đổi dữ liệu và giữ thứ tự của List | `map(...).toList()` | Kể cả parallel, nếu pipeline còn ordered |
-| In/gửi hành động theo thứ tự của List | `forEachOrdered(...)` | Terminal action được ordered; intermediate stages không nhất thiết |
-| Thực hiện một hành động trên mọi phần tử, không cần thứ tự | `forEach(...)` | Side effects phải thread-safe nếu chạy parallel |
-| Lấy bản ghi đầu tiên theo encounter order | `findFirst()` | Nguồn phải có order xác định |
-| Lấy bất kỳ bản ghi phù hợp | `findAny()` | Không kiểm tra một giá trị cố định |
-| Lấy n phần tử đầu | `limit(n)` trên ordered stream | Parallel có thể tốn chi phí |
-| Bỏ n phần tử đầu | `skip(n)` trên ordered stream | Chỉ có ý nghĩa đầu khi có order |
-| Loại trùng, giữ đại diện đầu tiên | `distinct()` trên ordered stream | Có thể đắt trên parallel |
-| Sắp xếp có tie-breaker ổn định | `sorted(comparator)` | Dùng comparator đủ khóa |
-| Tính tổng không phụ thuộc thứ tự | `sum()` hoặc associative reduce | Tránh side effects |
-| Thu thập set không quan tâm order | `Collectors.toSet()` | Set iteration order không có guarantee |
-| Nhóm kết quả song song, không cần thứ tự nhóm | `groupingByConcurrent` | Hiểu unordered/concurrent collector |
-| Lấy prefix đáp ứng điều kiện | `takeWhile` trên ordered stream | Khác `filter` |
-| Muốn bỏ ordering constraint để benchmark | `unordered()` | Chỉ khi semantics cho phép |
+| Transform data and keep List order | `map(...).toList()` | Even in parallel, if pipeline stays ordered |
+| Print/send actions in List order | `forEachOrdered(...)` | Terminal action is ordered; intermediate stages need not be |
+| Perform an action on every element, order unimportant | `forEach(...)` | Side effects must be thread-safe if parallel |
+| Get first record in encounter order | `findFirst()` | Source must have a defined order |
+| Get any matching record | `findAny()` | Do not assert a fixed element |
+| Take first `n` elements | `limit(n)` on ordered stream | Parallel may incur overhead |
+| Skip first `n` elements | `skip(n)` on ordered stream | "First" only makes sense when ordered |
+| Deduplicate, keeping first representative | `distinct()` on ordered stream | Can be expensive in parallel |
+| Sort with stable tie-breaker | `sorted(comparator)` | Use a comparator with sufficient keys |
+| Sum independently of order | `sum()` or associative `reduce` | Avoid side effects |
+| Collect set without caring about order | `Collectors.toSet()` | Set iteration order has no guarantee |
+| Group in parallel without group order | `groupingByConcurrent` | Understand unordered/concurrent collector |
+| Take prefix matching condition | `takeWhile` on ordered stream | Differs from `filter` |
+| Relax ordering constraint for benchmarking | `unordered()` | Only when semantics permit |
 
-## 22. Các nhầm lẫn điển hình
+## 22. Typical Misconceptions
 
-### Nhầm lẫn 1: “parallelStream() luôn trả danh sách lộn xộn”
+### Misconception 1: "`parallelStream()` always returns a scrambled list"
 
-**Sai.** Với ordered source và terminal operation bảo toàn order như `toList()`, kết quả vẫn theo encounter order. Việc tính toán là chuyện khác.
+**False.** With an ordered source and an order-preserving terminal operation such as `toList()`, the result still follows encounter order. How computation is scheduled is a separate matter.
 
-### Nhầm lẫn 2: “stream() luôn đảm bảo mọi tác dụng phụ xảy ra đúng thứ tự”
+### Misconception 2: "`stream()` always guarantees all side effects run in exact order"
 
-**Không nên suy ra vậy.** Hợp đồng Stream API tập trung vào kết quả và những bảo đảm cụ thể của từng operation; tối ưu hóa hoặc short-circuit có thể bỏ qua việc gọi các lambda khi không cần. Đừng biến `peek` thành cơ chế bảo đảm gửi thông báo.
+**Do not infer this.** The Stream API contract focuses on results and explicit per-operation guarantees; optimizations or short-circuiting can omit invoking lambdas when unnecessary. Do not turn `peek` into a guaranteed notification mechanism.
 
-### Nhầm lẫn 3: “unordered() xáo trộn dữ liệu để random”
+### Misconception 3: "`unordered()` shuffles data randomly"
 
-**Sai.** Nó loại bỏ ordering constraint; implementation không bắt buộc đổi thứ tự nào cả.
+**False.** It removes the ordering constraint; implementations are not required to change any element order at all.
 
-### Nhầm lẫn 4: “forEachOrdered() làm mọi map/filter tuần tự”
+### Misconception 4: "`forEachOrdered()` makes all `map`/`filter` steps sequential"
 
-**Sai.** Nó sắp thứ tự **hành động terminal** theo encounter order nếu có; không cam kết thứ tự gọi các intermediate operations.
+**False.** It orders the **terminal action** according to encounter order if present; it makes no promise about the invocation order of intermediate operations.
 
-### Nhầm lẫn 5: “findAny() trên List vẫn luôn lấy phần tử đầu tiên”
+### Misconception 5: "`findAny()` on a List always picks the first element"
 
-**Không được dựa vào.** `findAny` có contract nondeterministic; dùng `findFirst` nếu cần first.
+**Do not rely on it.** `findAny` has a nondeterministic contract; use `findFirst` if you need the first element.
 
-### Nhầm lẫn 6: “HashSet có thứ tự vì lần nào in cũng giống”
+### Misconception 6: "`HashSet` is ordered because it prints the same way every time"
 
-**Sai về hợp đồng.** Trường hợp quan sát ổn định không thay thế guarantee. `HashSet` không có defined encounter order.
+**Wrong about the contract.** Accidental consistent observation does not replace a guarantee. `HashSet` has no defined encounter order.
 
-### Nhầm lẫn 7: “ordered distinct lúc parallel có thể giữ bản duplicate bất kỳ”
+### Misconception 7: "Ordered parallel `distinct` may keep an arbitrary duplicate"
 
-**Sai.** Với ordered stream, `distinct` stable. Việc loại bỏ ordering constraint mới cho phép không bảo đảm representative đầu tiên.
+**False.** On an ordered stream, `distinct` is stable. Only removing the ordering constraint allows not guaranteeing the first representative.
 
-### Nhầm lẫn 8: “Set hoặc Map kết quả collect luôn theo source order”
+### Misconception 8: "A `Set` or `Map` returned by `collect` always follows source order"
 
-**Sai.** `Collectors.toSet`, `toMap` và một số map collectors không hứa iteration order theo encounter order nếu không chọn cấu trúc/collector phù hợp.
+**False.** `Collectors.toSet`, `toMap`, and several map collectors do not promise iteration order matching encounter order unless an appropriate structure/collector is chosen.
 
-### Nhầm lẫn 9: “Một stream có thể gọi hai terminal operations”
+### Misconception 9: "One stream can invoke two terminal operations"
 
-**Sai.** Stream là một pipeline tiêu thụ một lần; để tính hai kết quả độc lập, tạo hai stream mới từ collection gốc hoặc thiết kế collector tổng hợp thích hợp.
+**False.** A stream is a single-use pipeline; to compute two independent results, create two new streams from the original collection or design a single aggregating collector.
 
-### Nhầm lẫn 10: “Giữ order luôn nhanh hơn, hoặc bỏ order luôn nhanh hơn”
+### Misconception 10: "Keeping order is always faster, or dropping order is always faster"
 
-**Không có bảo đảm hiệu năng chung.** Ordered parallel stateful operations có thể đắt; với những pipeline khác, chi phí ordering không đáng kể. Benchmark mới quyết định.
+**No general performance guarantee.** Ordered parallel stateful operations can be costly; for other pipelines, ordering cost is negligible. Benchmarks decide.
 
-## 23. Quy trình phân tích thứ tự cho một pipeline
+## 23. Process for Analyzing Ordering in a Pipeline
 
-Khi đọc một chuỗi `source.stream().op1().op2().terminal()`, làm theo thứ tự:
+When reading a chain `source.stream().op1().op2().terminal()`, proceed in order:
 
-1. **Xác định nguồn:** `List`, array, `HashSet`, `LinkedHashSet`, `TreeSet`, generator hay custom spliterator?
-2. **Xác định encounter order nguồn:** có contract hay chỉ quan sát tình cờ?
-3. **Theo dõi các operations:** `unordered()` loại bỏ order, `sorted()` tạo thứ tự, `filter/map` thường giữ vị trí tương đối nếu source ordered.
-4. **Xác định execution mode:** tuần tự hay song song? Có `parallel()` hoặc `sequential()` ở phía sau không?
-5. **Xem terminal operation:** `toList`, `forEach`, `forEachOrdered`, `findFirst`, `findAny` hay collector concurrent?
-6. **Xem stateful/short-circuit:** `distinct`, `sorted`, `limit`, `skip`, `takeWhile`, `dropWhile` có yêu cầu prefix hoặc ordering barrier không?
-7. **Xem side effects:** lambda có viết ra mutable shared state, log, I/O hoặc sửa source không? Nếu có, cần thiết kế lại.
-8. **Xác định kết quả có thể test:** so đúng list khi order bảo đảm; so set/multiset/aggregation khi không cần order.
-9. **Nếu hiệu năng là vấn đề:** đo nhiều kích thước dữ liệu và mức song song khác nhau; không dựa vào phỏng đoán từ tên method.
+1. **Identify the source:** `List`, array, `HashSet`, `LinkedHashSet`, `TreeSet`, generator, or custom spliterator?
+2. **Identify source encounter order:** is it a contract or merely accidental observation?
+3. **Trace operations:** `unordered()` removes order, `sorted()` imposes order, `filter`/`map` normally preserve relative positions if the source is ordered.
+4. **Identify execution mode:** sequential or parallel? Is there a `parallel()` or `sequential()` call later in the chain?
+5. **Inspect the terminal operation:** `toList`, `forEach`, `forEachOrdered`, `findFirst`, `findAny`, or a concurrent collector?
+6. **Check stateful/short-circuit stages:** do `distinct`, `sorted`, `limit`, `skip`, `takeWhile`, or `dropWhile` require a prefix or ordering barrier?
+7. **Check side effects:** do lambdas write to mutable shared state, logs, I/O, or modify the source? If so, redesign.
+8. **Determine testable outcomes:** assert exact list equality when order is guaranteed; assert set/multiset/aggregation equality when order is not required.
+9. **If performance matters:** measure across multiple data sizes and parallelism levels; do not guess from method names.
 
-### Hỏi trước khi chuyển stream sang parallel
+### Ask Before Switching a Stream to Parallel
 
-“Dữ liệu này cần giữ encounter order ở kết quả hay không?” là một câu hỏi **độc lập** với “Có thể tính toán nhiều phần tử cùng lúc hay không?”. Nếu câu trả lời là **cần order nhưng tính toán độc lập**, parallel + order-preserving terminal có thể hợp lệ. Nếu cần **side effects tuần tự**, vòng lặp đơn giản hoặc một worker có hàng đợi theo thứ tự có thể dễ bảo trì hơn.
+"Does this data need to preserve encounter order in the result?" is a question **independent** of "Can elements be computed concurrently?" If the answer is **order needed, yet per-element computation is independent**, parallel + an order-preserving terminal may be valid. If **sequential side effects** are required, a simple loop or an ordered worker queue can be easier to maintain.
 
-## 24. Bài tập tự luyện có đáp án
+## 24. Practice Exercises with Answers
 
-**Bài 1 — parallel map.** Cho `List.of(2,1,3).parallelStream().map(x -> x*10).toList()`. Thứ tự danh sách kết quả là gì? **Đáp án:** `[20,10,30]`. Không suy ra thứ tự gọi lambda.
+**Exercise 1 — Parallel map.** Given `List.of(2,1,3).parallelStream().map(x -> x*10).toList()`, what is the result list order? **Answer:** `[20,10,30]`. Do not infer lambda invocation order.
 
-**Bài 2 — foreach.** Vì sao `parallelStream().forEach(System.out::println)` không thích hợp cho log cần theo nguồn? **Đáp án:** `forEach` không đảm bảo encounter order; dùng `forEachOrdered` hoặc thu thập kết quả có order rồi log.
+**Exercise 2 — `forEach`.** Why is `parallelStream().forEach(System.out::println)` unsuitable for logs that must follow source order? **Answer:** `forEach` does not guarantee encounter order; use `forEachOrdered` or collect ordered results and log them.
 
-**Bài 3 — HashSet.** `new HashSet<>(List.of(3,1,2)).stream().findFirst()` có trả `1` theo contract không? **Đáp án:** không. HashSet không cung cấp defined encounter order.
+**Exercise 3 — `HashSet`.** Does `new HashSet<>(List.of(3,1,2)).stream().findFirst()` return `1` by contract? **Answer:** No. `HashSet` provides no defined encounter order.
 
-**Bài 4 — findAny.** Thay `findFirst` bằng `findAny` trong parallel stream ordered có giữ lựa chọn phần tử đầu không? **Đáp án:** không; `findAny` có thể chọn bất kỳ phần tử nào.
+**Exercise 4 — `findAny`.** Does replacing `findFirst` with `findAny` in an ordered parallel stream preserve selecting the first element? **Answer:** No; `findAny` may return any element.
 
-**Bài 5 — unordered.** `unordered()` có bắt buộc sinh ra thứ tự khác input không? **Đáp án:** không, chỉ bỏ yêu cầu giữ order.
+**Exercise 5 — `unordered`.** Must `unordered()` produce a different order from the input? **Answer:** No, it merely drops the order-preservation requirement.
 
-**Bài 6 — limit.** `List.of(8,4,7,2).parallelStream().limit(2).toList()` trả gì? **Đáp án:** `[8,4]` vì ordered List. Nếu thêm `unordered()` trước `limit`, không được hứa hai phần tử đó.
+**Exercise 6 — `limit`.** What does `List.of(8,4,7,2).parallelStream().limit(2).toList()` return? **Answer:** `[8,4]` because the List is ordered. If `unordered()` is added before `limit`, those specific two elements are not promised.
 
-**Bài 7 — distinct.** `List.of(3,1,3,2,1).parallelStream().distinct().toList()` trả gì? **Đáp án:** `[3,1,2]` theo encounter order và stable distinct.
+**Exercise 7 — `distinct`.** What does `List.of(3,1,3,2,1).parallelStream().distinct().toList()` return? **Answer:** `[3,1,2]` by encounter order and stable `distinct`.
 
-**Bài 8 — takeWhile.** `List.of(2,4,5,6).stream().takeWhile(x -> x%2==0).toList()` trả gì? **Đáp án:** `[2,4]`, không phải `[2,4,6]`. Đây là prefix, không phải filter.
+**Exercise 8 — `takeWhile`.** What does `List.of(2,4,5,6).stream().takeWhile(x -> x%2==0).toList()` return? **Answer:** `[2,4]`, not `[2,4,6]`. It is a prefix operation, not `filter`.
 
-**Bài 9 — reduce.** Vì sao `parallel().reduce(0,(a,b)->a-b)` sai về mặt thiết kế? **Đáp án:** phép trừ không associative, nên kết quả phụ thuộc cách nhóm các phép tính.
+**Exercise 9 — `reduce`.** Why is `parallel().reduce(0,(a,b)->a-b)` a flawed design? **Answer:** Subtraction is not associative, so the result depends on how computations are grouped.
 
-**Bài 10 — collection result.** Vì sao không so trực tiếp `Collectors.toSet()` bằng chuỗi `[1,2,3]` khi in? **Đáp án:** iteration order của Set kết quả không được bảo đảm.
+**Exercise 10 — Collection result.** Why shouldn't you compare `Collectors.toSet()` directly against the printed string `[1,2,3]`? **Answer:** Iteration order of the resulting Set is not guaranteed.
 
-**Bài 11 — ordered terminal.** `parallelStream().map(...).forEachOrdered(...)` bảo đảm thứ tự ở đâu? **Đáp án:** ở terminal action đối với encounter order, không phải từng lời gọi mapper.
+**Exercise 11 — Ordered terminal.** Where does `parallelStream().map(...).forEachOrdered(...)` guarantee ordering? **Answer:** At the terminal action with respect to encounter order, not on individual mapper calls.
 
-**Bài 12 — performance.** Khi nào `unordered().distinct()` đáng thử? **Đáp án:** khi không cần representative đầu tiên/order và pipeline parallel với dữ liệu đủ lớn; cần benchmark và correctness tests.
+**Exercise 12 — Performance.** When is `unordered().distinct()` worth trying? **Answer:** When the first representative/order is unneeded and the pipeline is parallel with sufficiently large data; benchmark and run correctness tests.
 
-## 25. Ghi nhớ cốt lõi
+## 25. Core Takeaways
 
-- **Encounter order** là *thứ tự logic* của phần tử; **execution order** là *lịch thực thi* các bước tính toán và callback.
-- `parallel` và `ordered` **không đối lập**; một pipeline có thể parallel mà vẫn có kết quả ordered.
-- `forEach` không hứa giữ order; `forEachOrdered` giữ encounter order cho terminal actions nếu order tồn tại.
-- `unordered()` loại ordering constraint; nó không shuffle hay sort.
-- `findFirst` lấy first theo encounter order; `findAny` cho phép chọn bất kỳ phần tử.
-- `limit`/`skip` trên ordered streams nói về **prefix**. `takeWhile`/`dropWhile` cũng dựa vào prefix, khác `filter`.
-- `distinct` stable khi stream ordered; `sorted` stable đối với ties khi input ordered.
-- `toList` giữ encounter order nếu có; iteration order của Set/Map không tự nhiên giống List.
-- Lambda trong stream nên **stateless, non-interfering**, tránh side effects phụ thuộc lịch thread.
-- Chỉ bỏ order để tối ưu khi domain cho phép; test dựa trên API contract, benchmark trên workload thật.
+- **Encounter order** is the *logical order* of elements; **execution order** is the *runtime schedule* of computations and callbacks.
+- `parallel` and `ordered` are **not opposites**; a pipeline can run in parallel while still producing an ordered result.
+- `forEach` does not promise to preserve order; `forEachOrdered` preserves encounter order for terminal actions when order exists.
+- `unordered()` removes the ordering constraint; it does not shuffle or sort.
+- `findFirst` gets the first element in encounter order; `findAny` allows picking any element.
+- `limit`/`skip` on ordered streams operate on **prefixes**. `takeWhile`/`dropWhile` are also prefix-based, unlike `filter`.
+- `distinct` is stable when a stream is ordered; `sorted` is stable for ties when the input is ordered.
+- `toList` preserves encounter order if present; iteration order of `Set`/`Map` does not inherently match `List`.
+- Lambdas in streams should be **stateless, non-interfering**, avoiding side effects dependent on thread scheduling.
+- Only relax ordering for optimization when the domain allows it; test against API contracts and benchmark on real workloads.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Java SE 25 — java.util.stream package: Ordering và Parallelism](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html)
-- [Java SE 25 — Stream: forEach, forEachOrdered, findFirst, findAny, distinct, sorted, limit](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
-- [Java SE 25 — BaseStream: unordered, parallel, sequential](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/BaseStream.html)
-- [Java SE 25 — Collectors: toList, toSet, groupingByConcurrent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html)
-- [Java SE 25 — Spliterator characteristics (ORDERED)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html)
+- [Java SE 25 — `java.util.stream` package: Ordering and Parallelism](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/package-summary.html)
+- [Java SE 25 — `Stream`: `forEach`, `forEachOrdered`, `findFirst`, `findAny`, `distinct`, `sorted`, `limit`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
+- [Java SE 25 — `BaseStream`: `unordered`, `parallel`, `sequential`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/BaseStream.html)
+- [Java SE 25 — `Collectors`: `toList`, `toSet`, `groupingByConcurrent`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collectors.html)
+- [Java SE 25 — `Spliterator` characteristics (`ORDERED`)](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Spliterator.html)

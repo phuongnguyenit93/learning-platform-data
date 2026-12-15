@@ -1,26 +1,26 @@
-# Tạo tiến trình bằng ProcessBuilder và xác định chủ sở hữu
+# Creating Processes with ProcessBuilder and Identifying Ownership
 
-Java tạo tiến trình hệ điều hành bằng **ProcessBuilder**. Lệnh và tham số được cấu hình trước, sau đó gọi **start()** để khởi chạy tiến trình con và nhận về một đối tượng **Process**. Từ đối tượng này, ứng dụng có thể đọc/ghi luồng chuẩn, chờ kết thúc, lấy exit code và chuyển sang **ProcessHandle** để quan sát hoặc yêu cầu dừng tiến trình.
+Java creates operating system processes using **ProcessBuilder**. The command and arguments are configured first, then **start()** is called to launch the child process and return a **Process** object. From this object, the application can read/write standard streams, wait for termination, retrieve the exit code, and convert to a **ProcessHandle** to observe or request stopping the process.
 
-Điểm quan trọng của quản lý vòng đời là xác định thành phần nào trong ứng dụng chịu trách nhiệm với tiến trình đã khởi chạy. ProcessBuilder chỉ cấu hình và khởi chạy; nó không tự quản lý vòng đời thay cho ứng dụng. Thành phần gọi start() cần lưu Process/ProcessHandle, xác định chính sách timeout, thu thập output và dọn dẹp tiến trình khi công việc kết thúc hoặc bị hủy.
+The key to lifecycle management is determining which component in the application is responsible for the launched process. ProcessBuilder only configures and starts it; it does not manage the lifecycle on behalf of the application. The component that calls start() needs to retain the Process/ProcessHandle, define a timeout policy, collect output, and clean up the process when the work finishes or is canceled.
 
-Các API ProcessBuilder, Process và ProcessHandle đã ổn định từ Java 9. Trong JDK 26, chúng không phải preview hay incubator API; không cần bật --enable-preview hoặc thêm module thử nghiệm.
+The ProcessBuilder, Process, and ProcessHandle APIs have been stable since Java 9. In JDK 26, they are neither preview nor incubator APIs; there is no need to enable --enable-preview or add experimental modules.
 
-## 1. Vai trò của ProcessBuilder, Process và ProcessHandle
+## 1. Roles of ProcessBuilder, Process, and ProcessHandle
 
-| API | Vai trò | Dùng khi |
+| API | Role | Use when |
 |---|---|---|
-| ProcessBuilder | Cấu hình executable, tham số, thư mục làm việc, environment và redirect stream; gọi start() để chạy | Chuẩn bị lệnh và tạo process |
-| Process | Đại diện cho tiến trình do ứng dụng khởi chạy; cung cấp stdin/stdout/stderr, waitFor(), exitValue(), destroy() và onExit() | Điều phối tiến trình trực tiếp đã tạo |
-| ProcessHandle | Đại diện cho một tiến trình hệ điều hành; cung cấp PID, thông tin, parent/children/descendants, trạng thái và thao tác destroy | Quan sát process tree và quản lý process theo handle |
+| ProcessBuilder | Configures executable, arguments, working directory, environment, and stream redirection; calls start() to run | Preparing a command and creating a process |
+| Process | Represents the process launched by the application; provides stdin/stdout/stderr, waitFor(), exitValue(), destroy(), and onExit() | Coordinating the directly created process |
+| ProcessHandle | Represents an operating system process; provides PID, info, parent/children/descendants, state, and destroy operations | Observing the process tree and managing processes by handle |
 
-Mỗi lần gọi ProcessBuilder.start() sẽ tạo một tiến trình mới và trả về Process tương ứng. Có thể gọi start() nhiều lần trên cùng một ProcessBuilder để tạo nhiều tiến trình với cấu hình tương tự; mỗi lần gọi trả về Process riêng. Thay đổi ProcessBuilder sau khi start() không thay đổi tiến trình đã chạy.
+Each call to ProcessBuilder.start() creates a new process and returns the corresponding Process. You can call start() multiple times on the same ProcessBuilder to create multiple processes with similar configuration; each call returns a separate Process. Modifying ProcessBuilder after start() does not affect processes that are already running.
 
-Process.toHandle() trả về ProcessHandle của tiến trình đó. Nên lưu handle ngay sau khi start() nếu ứng dụng cần ghi log PID, quan sát tiến trình hoặc quản lý các tiến trình con.
+Process.toHandle() returns the ProcessHandle of that process. You should retain the handle right after start() if the application needs to log the PID, observe the process, or manage child processes.
 
-## 2. Cấu hình lệnh và môi trường trước khi start()
+## 2. Configuring Command and Environment Before start()
 
-ProcessBuilder nhận một danh sách các chuỗi: phần tử đầu tiên là chương trình cần chạy, các phần tử tiếp theo là đối số. Mỗi đối số nên là một phần tử riêng trong danh sách.
+ProcessBuilder accepts a list of strings: the first element is the program to run, and subsequent elements are arguments. Each argument should be a separate element in the list.
 
     Path workingDirectory = Path.of("C:/workspace/my-app");
 
@@ -35,22 +35,22 @@ ProcessBuilder nhận một danh sách các chuỗi: phần tử đầu tiên l�
 
     Process process = builder.start();
 
-Các thuộc tính thường cấu hình:
+Commonly configured properties:
 
-- **command()**: executable và các đối số.
-- **directory(File)**: thư mục làm việc của tiến trình con. Nếu không đặt, tiến trình thường kế thừa working directory của tiến trình Java hiện tại.
-- **environment()**: bản đồ biến môi trường. Mặc định là bản sao môi trường của tiến trình hiện tại; có thể thêm, sửa hoặc xóa biến trước khi start().
-- **redirectInput(...)**, **redirectOutput(...)**, **redirectError(...)**: chuyển hướng stdin, stdout và stderr đến file, pipe hoặc stream kế thừa.
-- **redirectErrorStream(true)**: gộp stderr vào stdout để đọc hoặc chuyển hướng chung.
-- **inheritIO()**: cho tiến trình con dùng các stream chuẩn của tiến trình Java hiện tại.
+- **command()**: executable and arguments.
+- **directory(File)**: working directory of the child process. If unset, the process typically inherits the working directory of the current Java process.
+- **environment()**: map of environment variables. By default, it is a copy of the current process's environment; variables can be added, modified, or removed before start().
+- **redirectInput(...)**, **redirectOutput(...)**, **redirectError(...)**: redirect stdin, stdout, and stderr to files, pipes, or inherited streams.
+- **redirectErrorStream(true)**: merges stderr into stdout for combined reading or redirection.
+- **inheritIO()**: lets the child process use the standard streams of the current Java process.
 
-ProcessBuilder không tự phân tích một chuỗi lệnh như terminal shell. Ví dụ, truyền "git", "status", "--short" tạo ra executable và hai đối số riêng. Cách này giúp tránh lỗi quoting và giảm nguy cơ command injection. Nếu chủ động gọi shell như cmd.exe /c hoặc sh -c, ứng dụng phải tự xử lý quoting và dữ liệu đầu vào không tin cậy.
+ProcessBuilder does not parse a single command string like a terminal shell. For example, passing "git", "status", "--short" produces an executable and two separate arguments. This approach avoids quoting errors and reduces the risk of command injection. If you intentionally invoke a shell such as cmd.exe /c or sh -c, the application must handle quoting and untrusted input itself.
 
-Nên dùng đường dẫn executable đáng tin cậy hoặc xác định rõ executable cần dùng. Nếu chỉ truyền tên lệnh, hệ điều hành sẽ tìm executable theo cơ chế tìm kiếm của môi trường, thường liên quan PATH. Đừng giả định PATH trong tiến trình con luôn giống PATH khi bạn mở terminal tương tác.
+You should use a trusted executable path or clearly specify the executable to run. If only a command name is passed, the operating system searches for the executable according to the environment's lookup mechanism, usually involving PATH. Do not assume PATH in the child process is always identical to PATH when you open an interactive terminal.
 
-## 3. Xác định tiến trình do ứng dụng khởi chạy
+## 3. Identifying the Process Launched by the Application
 
-Sau khi start(), giữ lại cả Process và ProcessHandle:
+After start(), keep both the Process and the ProcessHandle:
 
     Process process = builder.start();
     ProcessHandle child = process.toHandle();
@@ -58,24 +58,24 @@ Sau khi start(), giữ lại cả Process và ProcessHandle:
     System.out.println("Child PID: " + child.pid());
     System.out.println("Alive: " + child.isAlive());
 
-Process là đối tượng thuận tiện để điều khiển tiến trình mà chính lời gọi start() đã tạo. ProcessHandle bổ sung khả năng quan sát process theo PID và quan hệ cha-con của hệ điều hành.
+Process is the convenient object for controlling the process created by the start() call itself. ProcessHandle adds the ability to observe processes by PID and operating system parent-child relationships.
 
-Có thể lấy PID trực tiếp từ Process.pid() hoặc ProcessHandle.pid(). PID hữu ích cho log, giám sát và đối chiếu với công cụ hệ điều hành. Không nên chỉ lưu PID rồi dùng nó như định danh lâu dài: sau khi tiến trình kết thúc, hệ điều hành có thể tái sử dụng PID cho một tiến trình khác. Trong ứng dụng Java, ưu tiên giữ ProcessHandle trả về từ process.toHandle() cho đúng tiến trình đã tạo.
+You can retrieve the PID directly from Process.pid() or ProcessHandle.pid(). The PID is useful for logging, monitoring, and cross-referencing with OS tools. You should not store only the PID and use it as a long-term identifier: after a process terminates, the operating system may reuse the PID for another process. In a Java application, prefer retaining the ProcessHandle returned from process.toHandle() for the specific process you created.
 
-### ProcessBuilder không phải chủ sở hữu vòng đời
+### ProcessBuilder Is Not the Lifecycle Owner
 
-Có hai khái niệm cần tách biệt:
+Two concepts must be kept separate:
 
-- **Quan hệ cha-con của hệ điều hành:** khi JVM gọi start(), tiến trình mới thường được tạo như một child process của tiến trình Java tại thời điểm đó. ProcessHandle.parent() cho biết parent hiện có nếu hệ điều hành cung cấp thông tin.
-- **Chủ sở hữu ở cấp ứng dụng:** thành phần trong mã Java đã yêu cầu chạy tiến trình và chịu trách nhiệm quản lý nó, ví dụ một service, job runner hoặc component thực thi lệnh.
+- **Operating system parent-child relationship:** when the JVM calls start(), the new process is typically created as a child process of the Java process at that moment. ProcessHandle.parent() reports the current parent if the operating system provides that information.
+- **Application-level ownership:** the component in Java code that requested running the process and is responsible for managing it, such as a service, job runner, or command execution component.
 
-ProcessBuilder không giữ một danh sách tiến trình đã tạo và không tự động đóng chúng khi đối tượng builder hết phạm vi. Vì vậy, component gọi start() cần lưu Process/ProcessHandle và chuyển trách nhiệm rõ ràng cho một component quản lý vòng đời nếu process cần tồn tại lâu hơn request hiện tại.
+ProcessBuilder does not keep a list of created processes and does not automatically close them when the builder object goes out of scope. Therefore, the component calling start() must retain the Process/ProcessHandle and explicitly transfer responsibility to a lifecycle-managing component if the process needs to outlive the current request.
 
-Việc parent JVM kết thúc không phải là một hợp đồng portable rằng mọi child process hoặc descendant đều sẽ bị kết thúc theo. Hệ điều hành có thể re-parent child process hoặc để nó tiếp tục chạy. Nếu ứng dụng cần dừng tiến trình ngoài khi shutdown, phải chủ động thiết kế và kiểm thử chính sách cleanup.
+The termination of the parent JVM is not a portable contract that all child processes or descendants will be terminated along with it. The operating system may re-parent a child process or allow it to continue running. If the application needs to stop external processes on shutdown, it must actively design and test a cleanup policy.
 
-## 4. Quan sát parent, children và descendants
+## 4. Observing parent, children, and descendants
 
-ProcessHandle cung cấp các API để xem quan hệ tiến trình:
+ProcessHandle provides APIs to inspect process relationships:
 
     ProcessHandle current = ProcessHandle.current();
 
@@ -93,22 +93,22 @@ ProcessHandle cung cấp các API để xem quan hệ tiến trình:
             System.out.println("Descendant PID: " + descendant.pid())
     );
 
-Ý nghĩa:
+Meaning:
 
-- **current()** trả về handle của JVM hiện tại.
-- **parent()** trả về Optional chứa parent process nếu thông tin có sẵn.
-- **children()** trả về stream các tiến trình con trực tiếp.
-- **descendants()** trả về stream các tiến trình con và hậu duệ ở các cấp sâu hơn.
+- **current()** returns the handle of the current JVM.
+- **parent()** returns an Optional containing the parent process if the information is available.
+- **children()** returns a stream of direct child processes.
+- **descendants()** returns a stream of child processes and descendants at deeper levels.
 
-Các stream children() và descendants() phản ánh một snapshot của process tree tại thời điểm truy vấn. Process có thể kết thúc hoặc tạo thêm child trong lúc ứng dụng đang duyệt. Vì vậy, danh sách này không phải một giao dịch nguyên tử khóa toàn bộ process tree.
+The children() and descendants() streams reflect a snapshot of the process tree at the time of the query. Processes can terminate or spawn additional children while the application is iterating. Therefore, this list is not an atomic transaction locking the entire process tree.
 
-Parent cũng có thể không còn tồn tại hoặc không thể xác định tại thời điểm truy vấn. Hệ điều hành có thể thay đổi quan hệ parent sau khi tiến trình cha kết thúc. Không dùng parent() như một bằng chứng bảo mật hoặc bằng chứng sở hữu.
+The parent may also no longer exist or be indeterminable at the time of query. The operating system may change parent relationships after a parent process terminates. Do not use parent() as security evidence or proof of ownership.
 
-Nếu cần quản lý một tiến trình cụ thể do ứng dụng tạo, dùng ProcessHandle từ Process.toHandle(). Nếu cần quản lý cả process tree, hãy xây dựng chính sách riêng: theo dõi các child mà ứng dụng khởi chạy, ghi nhận descendant cần quản lý, và xử lý race khi process tree thay đổi. Không gọi destroy() trên mọi descendant của JVM chỉ vì chúng xuất hiện trong snapshot; một tiến trình có thể thuộc một component khác hoặc không còn liên quan đến công việc đang dừng.
+If you need to manage a specific process created by the application, use the ProcessHandle from Process.toHandle(). If you need to manage an entire process tree, build a dedicated policy: track the children launched by the application, record descendants that need management, and handle races when the process tree changes. Do not call destroy() on every descendant of the JVM simply because it appeared in a snapshot; a process might belong to another component or no longer be related to the work being stopped.
 
-## 5. Đọc thông tin tiến trình qua ProcessHandle.Info
+## 5. Reading Process Information via ProcessHandle.Info
 
-ProcessHandle.info() cung cấp thông tin tùy thuộc khả năng của hệ điều hành và quyền truy cập:
+ProcessHandle.info() provides information depending on operating system capabilities and access permissions:
 
     ProcessHandle.Info info = child.info();
 
@@ -136,78 +136,78 @@ ProcessHandle.info() cung cấp thông tin tùy thuộc khả năng của hệ �
             System.out.println("User: " + user)
     );
 
-Các thuộc tính command, commandLine, arguments, startInstant, totalCpuDuration và user được biểu diễn bằng Optional vì hệ điều hành có thể không cung cấp hoặc không cho phép đọc thông tin đó. Không giả định mọi Optional đều có giá trị.
+The properties command, commandLine, arguments, startInstant, totalCpuDuration, and user are represented as Optional because the operating system might not provide or allow reading that information. Do not assume every Optional has a value.
 
-Thông tin command line có thể chứa token, mật khẩu hoặc tham số nhạy cảm nếu ứng dụng truyền chúng trực tiếp trên dòng lệnh. Tránh ghi toàn bộ commandLine/arguments vào log production. Dùng biến môi trường hoặc secret manager cũng cần cân nhắc quyền đọc environment của các tiến trình khác trên hệ điều hành; không có phương thức truyền bí mật nào tự động an toàn trong mọi môi trường.
+Command-line information may contain tokens, passwords, or sensitive parameters if the application passes them directly on the command line. Avoid writing full commandLine/arguments to production logs. Using environment variables or a secret manager also requires considering whether other processes on the OS have permission to read the environment; no secret-passing mechanism is automatically safe in every environment.
 
-## 6. Quản lý stdin, stdout và stderr để tránh deadlock
+## 6. Managing stdin, stdout, and stderr to Avoid Deadlocks
 
-Mặc định, ProcessBuilder tạo pipe cho stdin, stdout và stderr của tiến trình con. Java có thể truy cập chúng qua:
+By default, ProcessBuilder creates pipes for stdin, stdout, and stderr of the child process. Java can access them via:
 
-- **getOutputStream()**: dữ liệu Java ghi vào đây đi đến stdin của tiến trình con.
-- **getInputStream()**: Java đọc stdout của tiến trình con.
-- **getErrorStream()**: Java đọc stderr của tiến trình con.
+- **getOutputStream()**: data Java writes here goes to the child process's stdin.
+- **getInputStream()**: Java reads the child process's stdout.
+- **getErrorStream()**: Java reads the child process's stderr.
 
-Một lỗi thường gặp là gọi waitFor() trong khi tiến trình con đang ghi nhiều dữ liệu ra stdout hoặc stderr mà ứng dụng không đọc. Pipe có dung lượng hữu hạn; khi đầy, tiến trình con bị block khi ghi, còn Java bị block khi chờ tiến trình kết thúc. Hai phía chờ nhau và tạo deadlock.
+A common mistake is calling waitFor() while the child process writes large amounts of data to stdout or stderr that the application is not reading. Pipes have finite capacity; when full, the child process blocks on write, while Java blocks waiting for the process to terminate. Both sides wait on each other and create a deadlock.
 
-Có ba cách xử lý phổ biến:
+There are three common ways to handle this:
 
-1. Chuyển hướng stdout/stderr đến file bằng redirectOutput và redirectError.
-2. Dùng redirectErrorStream(true) rồi đọc một stream chung.
-3. Nếu cần đọc stdout và stderr riêng, tiêu thụ hai stream đồng thời bằng hai task riêng hoặc cơ chế I/O bất đồng bộ.
+1. Redirect stdout/stderr to files using redirectOutput and redirectError.
+2. Use redirectErrorStream(true) and then read a single combined stream.
+3. If stdout and stderr must be read separately, consume both streams concurrently using two separate tasks or an asynchronous I/O mechanism.
 
-Ví dụ chuyển hướng output vào file:
+Example of redirecting output to a file:
 
     ProcessBuilder builder = new ProcessBuilder("java", "-version");
     builder.redirectErrorStream(true);
     builder.redirectOutput(Path.of("child-output.log").toFile());
 
     Process process = builder.start();
-    process.getOutputStream().close(); // Báo EOF cho stdin nếu không gửi input.
+    process.getOutputStream().close(); // Signal EOF to stdin if no input is sent.
 
     int exitCode = process.waitFor();
 
-Lệnh java -version thường ghi thông tin phiên bản vào stderr; redirectErrorStream(true) gộp stream đó vào stdout và file nhận được toàn bộ output. Đóng getOutputStream() khi không có dữ liệu đầu vào giúp child nhận EOF thay vì chờ input mãi.
+The java -version command typically writes version info to stderr; redirectErrorStream(true) merges that stream into stdout and the file receives all output. Closing getOutputStream() when there is no input helps the child receive EOF instead of waiting indefinitely for input.
 
-Nếu cần đọc trực tiếp, hãy bắt đầu task tiêu thụ stdout và stderr trước hoặc đồng thời với việc chờ tiến trình. Không đọc tuần tự stdout đến EOF rồi mới đọc stderr nếu child có thể ghi đầy stderr trong lúc Java đang chờ stdout.
+If you need to read directly, start the tasks consuming stdout and stderr before or concurrently with waiting for the process. Do not sequentially read stdout until EOF and only then read stderr if the child might fill stderr while Java is waiting on stdout.
 
-## 7. Chờ tiến trình kết thúc và đọc exit code
+## 7. Waiting for Process Termination and Reading the Exit Code
 
-Process.waitFor() chờ tiến trình kết thúc và trả về exit code. Phương thức này có thể ném InterruptedException nếu luồng Java đang chờ bị interrupt.
+Process.waitFor() waits for the process to terminate and returns the exit code. This method may throw InterruptedException if the waiting Java thread is interrupted.
 
-Process.waitFor(timeout, unit) chờ trong khoảng thời gian giới hạn và trả về boolean:
+Process.waitFor(timeout, unit) waits for a bounded duration and returns a boolean:
 
-- true: tiến trình đã kết thúc trong thời hạn.
-- false: hết thời gian chờ nhưng tiến trình vẫn chưa kết thúc.
+- true: the process terminated within the deadline.
+- false: the wait timed out and the process has not yet terminated.
 
-Chỉ gọi exitValue() sau khi xác nhận tiến trình đã kết thúc. Nếu process còn chạy, exitValue() ném IllegalThreadStateException.
+Only call exitValue() after confirming the process has terminated. If the process is still running, exitValue() throws IllegalThreadStateException.
 
     boolean finished = process.waitFor(10, TimeUnit.SECONDS);
 
     if (finished) {
         System.out.println("Exit code: " + process.exitValue());
     } else {
-        System.out.println("Process vẫn đang chạy sau timeout");
+        System.out.println("Process is still running after timeout");
     }
 
-Quy ước exit code 0 thường biểu thị thành công, còn giá trị khác 0 thường biểu thị lỗi theo hợp đồng của chương trình con. Tuy nhiên, ý nghĩa cụ thể của exit code phụ thuộc executable được gọi; ứng dụng cần đọc tài liệu hoặc quy ước của lệnh đó.
+By convention, exit code 0 typically indicates success, while non-zero values indicate errors according to the child program's contract. However, the specific meaning of an exit code depends on the invoked executable; the application must consult that command's documentation or convention.
 
-### Chờ bất đồng bộ với onExit()
+### Waiting Asynchronously with onExit()
 
-Nếu không muốn block luồng hiện tại, dùng Process.onExit():
+If you do not want to block the current thread, use Process.onExit():
 
     process.onExit().thenAccept(exited -> {
         System.out.println("Child ended with code "
                 + exited.exitValue());
     });
 
-onExit() trả về CompletableFuture<Process>, hoàn tất khi tiến trình kết thúc. Có thể kết hợp với các thao tác CompletableFuture khác để điều phối công việc. Tuy nhiên, onExit() không tự đọc stdout/stderr; vẫn phải xử lý stream hoặc redirect để tránh child bị block do pipe đầy.
+onExit() returns a CompletableFuture<Process> that completes when the process terminates. It can be composed with other CompletableFuture operations to coordinate work. However, onExit() does not read stdout/stderr automatically; you still must handle streams or redirects to prevent the child from blocking due to a full pipe.
 
-## 8. Dừng tiến trình có timeout và xác nhận đã kết thúc
+## 8. Stopping Processes with a Timeout and Confirming Termination
 
-Process.destroy() yêu cầu dừng tiến trình. Cách hệ điều hành thực hiện có thể khác nhau; không giả định mọi nền tảng đều gửi cùng một loại tín hiệu hoặc đảm bảo shutdown graceful. Process.destroyForcibly() yêu cầu kết thúc cưỡng bức, nhưng cũng không có nghĩa tiến trình đã biến mất ngay tại thời điểm phương thức trả về.
+Process.destroy() requests stopping the process. How the operating system executes it may vary; do not assume every platform sends the same signal or guarantees a graceful shutdown. Process.destroyForcibly() requests forcible termination, but that also does not mean the process has disappeared immediately when the method returns.
 
-Sau khi yêu cầu dừng, cần chờ và xác nhận bằng waitFor() hoặc isAlive():
+After requesting a stop, wait and confirm using waitFor() or isAlive():
 
     process.destroy();
 
@@ -216,20 +216,20 @@ Sau khi yêu cầu dừng, cần chờ và xác nhận bằng waitFor() hoặc i
 
         if (!process.waitFor(2, TimeUnit.SECONDS)) {
             throw new IllegalStateException(
-                    "Process chưa kết thúc sau yêu cầu forcible termination"
+                    "Process did not terminate after forcible termination request"
             );
         }
     }
 
-ProcessHandle có các phương thức tương ứng destroy(), destroyForcibly() và supportsNormalTermination(). supportsNormalTermination() cho biết destroy() có yêu cầu kết thúc bình thường theo khả năng implementation hay không. Nó không đảm bảo ứng dụng con sẽ hoàn tất cleanup trong một thời gian cụ thể.
+ProcessHandle has corresponding methods destroy(), destroyForcibly(), and supportsNormalTermination(). supportsNormalTermination() indicates whether destroy() requests normal termination according to the implementation's capability. It does not guarantee the child application will complete cleanup within a specific time.
 
-Đừng gọi destroyForcibly() ngay khi hết timeout nếu ứng dụng con có thể hoàn tất cleanup trong một khoảng ngắn. Một chính sách thường dùng là yêu cầu dừng trước, chờ grace period, rồi mới yêu cầu kết thúc cưỡng bức. Sau đó vẫn phải chờ và kiểm tra tiến trình đã kết thúc hay chưa.
+Do not call destroyForcibly() immediately upon timeout if the child application can finish cleanup within a short window. A common policy is to request stopping first, wait a grace period, and only then request forcible termination. Afterward, still wait and verify whether the process has terminated.
 
-## 9. Xử lý interruption khi luồng Java đang chờ
+## 9. Handling Interruption While the Java Thread Is Waiting
 
-waitFor() là thao tác interruptible. Nếu thread owner bị interrupt trong lúc chờ, waitFor() ném InterruptedException và xóa interrupt status khi ném exception. Ứng dụng cần quyết định việc đó có nghĩa là hủy công việc hay chỉ truyền tín hiệu lên tầng cao hơn.
+waitFor() is an interruptible operation. If the owner thread is interrupted while waiting, waitFor() throws InterruptedException and clears the interrupt status when throwing the exception. The application must decide whether that means canceling the work or simply propagating the signal up to a higher layer.
 
-Nếu thread bị interrupt, component quản lý process thường nên yêu cầu child dừng, chờ trong khoảng grace period, chuyển sang destroyForcibly() nếu cần, sau đó khôi phục interrupt status và truyền exception lên:
+If the thread is interrupted, the process-managing component should generally request the child to stop, wait for a grace period, escalate to destroyForcibly() if necessary, then restore the interrupt status and propagate the exception:
 
     static void stopProcess(Process process) {
         process.destroy();
@@ -238,7 +238,7 @@ Nếu thread bị interrupt, component quản lý process thường nên yêu c�
             if (!process.waitFor(2, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
                 if (!process.waitFor(2, TimeUnit.SECONDS)) {
-                    System.err.println("Child vẫn còn hoạt động");
+                    System.err.println("Child is still alive");
                 }
             }
         } catch (InterruptedException e) {
@@ -261,11 +261,11 @@ Nếu thread bị interrupt, component quản lý process thường nên yêu c�
         }
     }
 
-Trong mã thực tế, tránh để nhiều component cùng tranh quyền dừng một Process. Hãy chỉ định một lifecycle owner chịu trách nhiệm timeout, interrupt và cleanup. Nếu có nhiều caller, họ nên gửi yêu cầu hủy đến owner thay vì mỗi caller tự gọi destroy().
+In production code, avoid having multiple components compete for the right to stop the same Process. Designate a single lifecycle owner responsible for timeouts, interrupts, and cleanup. If there are multiple callers, they should send a cancellation request to the owner rather than each caller invoking destroy() directly.
 
-## 10. Ví dụ hoàn chỉnh: start, ghi nhận owner, redirect và timeout
+## 10. Complete Example: start, Record Owner, Redirect, and Timeout
 
-Ví dụ sau khởi chạy Java executable của cùng JDK đang chạy chương trình. Nó chuyển hướng stdout/stderr vào log file, lưu ProcessHandle, chờ tối đa 10 giây và thực hiện dừng theo hai giai đoạn nếu cần.
+The following example launches the Java executable of the same JDK running the program. It redirects stdout/stderr to a log file, stores the ProcessHandle, waits up to 10 seconds, and performs a two-stage stop if needed.
 
     import java.io.IOException;
     import java.nio.file.Path;
@@ -317,7 +317,7 @@ Ví dụ sau khởi chạy Java executable của cùng JDK đang chạy chương
             Process process = builder.start();
             ProcessHandle handle = process.toHandle();
 
-            // Không gửi input: đóng stdin để child nhận EOF.
+            // No input sent: close stdin so child receives EOF.
             process.getOutputStream().close();
 
             System.out.println("Owner PID: "
@@ -335,10 +335,10 @@ Ví dụ sau khởi chạy Java executable của cùng JDK đang chạy chương
                 if (!finished) {
                     if (!stop(process)) {
                         throw new IllegalStateException(
-                                "Không xác nhận được child đã dừng"
+                                "Could not confirm child stopped"
                         );
                     }
-                    System.out.println("Child đã bị dừng do timeout");
+                    System.out.println("Child was stopped due to timeout");
                 }
 
                 System.out.println("Exit code: " + process.exitValue());
@@ -352,16 +352,16 @@ Ví dụ sau khởi chạy Java executable của cùng JDK đang chạy chương
         }
     }
 
-Biên dịch và chạy bằng JDK 26:
+Compile and run with JDK 26:
 
     javac --release 26 -encoding UTF-8 -d out src/ManagedChildProcess.java
     java -cp out ManagedChildProcess
 
-Ví dụ này dùng API đã ổn định nên không cần --enable-preview. File child-process.log chứa thông tin phiên bản Java mà child ghi ra. PID của JVM hiện tại và child được ghi riêng để thấy quan hệ process ở thời điểm khởi chạy.
+This example uses stable APIs, so `--enable-preview` is not needed. The child-process.log file contains the Java version information printed by the child. The PIDs of the current JVM and the child are logged separately to show the process relationship at launch time.
 
-## 11. Quản lý process tree và tiến trình con do child tạo
+## 11. Managing the Process Tree and Child Processes Spawned by a Child
 
-Một tiến trình con có thể tự tạo thêm tiến trình khác. Khi đó, Process đại diện cho child trực tiếp không tự cung cấp Process object cho mọi descendant. Có thể dùng ProcessHandle.descendants() để quan sát cây con tại một thời điểm:
+A child process can itself spawn other processes. In that case, the Process representing the direct child does not automatically provide Process objects for all descendants. You can use ProcessHandle.descendants() to observe the subtree at a given point in time:
 
     ProcessHandle root = process.toHandle();
 
@@ -374,49 +374,49 @@ Một tiến trình con có thể tự tạo thêm tiến trình khác. Khi đó
         );
     }
 
-Snapshot có thể trở nên cũ ngay sau khi lấy: tiến trình có thể kết thúc, sinh thêm child hoặc bị hệ điều hành re-parent. Không có thao tác portable duy nhất bảo đảm dừng nguyên tử toàn bộ process tree đang thay đổi.
+A snapshot can become stale immediately after it is taken: processes can terminate, spawn more children, or be re-parented by the operating system. There is no single portable operation that guarantees atomically stopping an entire changing process tree.
 
-Nếu ứng dụng có yêu cầu dừng cả cây, nên thiết kế từ đầu để mỗi tiến trình do ứng dụng khởi chạy đều được ghi nhận và có lifecycle owner. Khi cần cleanup, lấy snapshot descendant, yêu cầu dừng các tiến trình cần quản lý, chờ trong grace period, sau đó mới dừng root. Cần lặp lại việc quan sát nếu workload có thể tạo descendant mới trong lúc cleanup; vẫn phải chấp nhận race và kiểm thử trên hệ điều hành triển khai.
+If the application requires stopping the entire tree, design from the start so that every process launched by the application is tracked and has a lifecycle owner. When cleanup is needed, take a descendant snapshot, request stopping the managed processes, wait a grace period, and only then stop the root. Observation should be repeated if the workload can spawn new descendants during cleanup; you must still account for races and test on the deployment operating system.
 
-Không dùng ProcessHandle.allProcesses() để suy ra tiến trình nào thuộc ứng dụng. API đó liệt kê các process có thể quan sát trên hệ thống, không xác định ownership nghiệp vụ. Tương tự, ProcessHandle.of(pid) chỉ tìm handle cho PID hiện tại nếu có; biết PID không có nghĩa ứng dụng có quyền hoặc trách nhiệm dừng process đó.
+Do not use ProcessHandle.allProcesses() to infer which processes belong to the application. That API lists observable processes on the system, not business ownership. Similarly, ProcessHandle.of(pid) only looks up a handle for a current PID if present; knowing a PID does not mean the application has the right or responsibility to stop that process.
 
-## 12. Các vấn đề bảo mật và độ tin cậy
+## 12. Security and Reliability Considerations
 
-- **Command injection:** không nối input không tin cậy vào một chuỗi shell. Dùng executable cố định và từng argument riêng; xác thực giá trị đối số theo nghiệp vụ.
-- **Executable search path:** không tin PATH hoặc working directory do người dùng kiểm soát khi chạy lệnh nhạy cảm. Dùng đường dẫn executable đáng tin cậy.
-- **Environment:** chỉ truyền biến môi trường cần thiết; tránh đưa secret vào command line hoặc log. Process con có thể thừa hưởng environment từ JVM.
-- **Output:** log của child có thể chứa token, thông tin cá nhân hoặc dữ liệu nhạy cảm. Đặt quyền file log và chính sách lưu trữ phù hợp.
-- **Resource exhaustion:** giới hạn thời gian chạy, output size, số process đồng thời và số lần retry. Redirect ra file cũng cần kiểm soát dung lượng file.
-- **Process ownership:** chỉ dừng những process mà component của bạn thực sự quản lý. Không giết process theo PID chỉ vì nó có quan hệ descendant trong một snapshot cũ.
-- **Cleanup:** dừng child trong lifecycle kết thúc bình thường và khi cancellation; shutdown hook chỉ là biện pháp dự phòng, không thay thế cleanup tường minh.
+- **Command injection:** never concatenate untrusted input into a shell string. Use a fixed executable and individual arguments; validate argument values according to business rules.
+- **Executable search path:** do not trust user-controlled PATH or working directory when running sensitive commands. Use a trusted executable path.
+- **Environment:** pass only necessary environment variables; avoid placing secrets on the command line or in logs. Child processes may inherit the environment from the JVM.
+- **Output:** child logs may contain tokens, personal information, or sensitive data. Set appropriate log file permissions and retention policies.
+- **Resource exhaustion:** limit execution time, output size, concurrent process count, and retry count. Redirecting to a file also requires controlling file size.
+- **Process ownership:** only stop processes that your component actually manages. Never kill a process by PID solely because it had a descendant relationship in a stale snapshot.
+- **Cleanup:** stop the child during normal lifecycle completion and on cancellation; a shutdown hook is only a fallback measure, not a replacement for explicit cleanup.
 
-Nếu cần truyền dữ liệu lớn giữa Java và child process, dùng stream có kiểm soát và tiêu thụ đồng thời. Nếu chỉ cần gọi một công cụ tạo file, redirect output đến file và giới hạn thời gian thường đơn giản hơn.
+If large data must be transferred between Java and a child process, use controlled streams and consume them concurrently. If you only need to invoke a tool that produces a file, redirecting output to a file and limiting execution time is usually simpler.
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-1. Dùng ProcessBuilder để cấu hình executable và arguments thành từng phần tử.
-2. Xác định working directory, environment và redirect policy trước start().
-3. Ngay sau start(), giữ Process và ProcessHandle của child.
-4. Xác định component nào là lifecycle owner và ai chịu trách nhiệm dừng process.
-5. Đọc stdout/stderr đồng thời hoặc redirect để tránh pipe deadlock.
-6. Đóng stdin nếu child không cần input.
-7. Dùng waitFor(timeout, unit) hoặc onExit() thay cho chờ vô hạn không kiểm soát.
-8. Chỉ đọc exitValue() sau khi process đã kết thúc.
-9. Khi timeout/interruption, yêu cầu dừng, chờ grace period, rồi mới dùng destroyForcibly().
-10. Xác nhận isAlive() hoặc waitFor() sau khi yêu cầu dừng.
-11. Nếu quản lý descendants, hiểu rằng children()/descendants() là snapshot có thể thay đổi.
-12. Không suy ra quyền sở hữu từ PID hoặc parent() đơn thuần.
-13. Chạy thử trên đúng OS, quyền người dùng và container/runtime production.
-14. Dùng API stable của JDK 26; không bật preview hoặc phụ thuộc API nội bộ.
+1. Use ProcessBuilder to configure the executable and arguments as separate elements.
+2. Specify working directory, environment, and redirect policy before start().
+3. Immediately after start(), retain the child's Process and ProcessHandle.
+4. Identify which component is the lifecycle owner and who is responsible for stopping the process.
+5. Read stdout/stderr concurrently or redirect them to avoid pipe deadlocks.
+6. Close stdin if the child does not need input.
+7. Use waitFor(timeout, unit) or onExit() instead of uncontrolled infinite waiting.
+8. Only read exitValue() after the process has terminated.
+9. On timeout/interruption, request stopping, wait a grace period, and only then use destroyForcibly().
+10. Verify with isAlive() or waitFor() after requesting a stop.
+11. If managing descendants, understand that children()/descendants() are snapshots that can change.
+12. Do not infer ownership solely from a PID or parent().
+13. Test on the target OS, user permissions, and production container/runtime.
+14. Use stable JDK 26 APIs; do not enable preview or depend on internal APIs.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java SE 26 API — ProcessBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): cấu hình command, directory, environment, redirect và start().
-- [Java SE 26 API — Process](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html): stream, waitFor, timeout, exitValue, destroy, onExit và toHandle.
-- [Java SE 26 API — ProcessHandle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.html): PID, parent, children, descendants, info, onExit và thao tác điều khiển.
-- [Java SE 26 API — ProcessHandle.Info](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.Info.html): command, arguments, start time, CPU duration và user.
-- [Java SE 26 API — ProcessBuilder.Redirect](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.Redirect.html): redirect stream đến file, pipe, DISCARD hoặc stream kế thừa.
-- [Oracle Java Tutorials — Process API](https://docs.oracle.com/javase/tutorial/essential/environment/process.html): mô hình khởi chạy và giao tiếp với process.
-- [Java SE 26 API — CompletableFuture](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): phối hợp kết quả bất đồng bộ từ Process.onExit().
+- [Java SE 26 API — ProcessBuilder](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.html): configuring command, directory, environment, redirects, and start().
+- [Java SE 26 API — Process](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Process.html): streams, waitFor, timeouts, exitValue, destroy, onExit, and toHandle.
+- [Java SE 26 API — ProcessHandle](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.html): PID, parent, children, descendants, info, onExit, and control operations.
+- [Java SE 26 API — ProcessHandle.Info](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessHandle.Info.html): command, arguments, start time, CPU duration, and user.
+- [Java SE 26 API — ProcessBuilder.Redirect](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ProcessBuilder.Redirect.html): redirecting streams to files, pipes, DISCARD, or inherited streams.
+- [Oracle Java Tutorials — Process API](https://docs.oracle.com/javase/tutorial/essential/environment/process.html): model for launching and communicating with processes.
+- [Java SE 26 API — CompletableFuture](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): coordinating asynchronous results from Process.onExit().
 
-ProcessBuilder và ProcessHandle là API Java ổn định, dùng được trên JDK 26 mà không cần preview flag. Điều cần thiết kế cẩn thận là quyền sở hữu vòng đời, luồng I/O, timeout, interruption và việc dừng descendant. JVM không tự thay ứng dụng quyết định khi nào một tiến trình ngoài cần kết thúc.
+ProcessBuilder and ProcessHandle are stable Java APIs usable on JDK 26 without a preview flag. What must be designed carefully are lifecycle ownership, I/O streams, timeouts, interruption, and descendant termination. The JVM does not decide on the application's behalf when an external process needs to end.

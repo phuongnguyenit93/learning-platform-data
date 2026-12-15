@@ -1,8 +1,8 @@
-# subMap, headMap, tailMap và cờ giới hạn
+# subMap, headMap, tailMap, and Bound Flags
 
-## 1. Chọn một khoảng khóa, giữ lại cả khóa và giá trị
+## 1. Selecting a Key Range While Keeping Both Keys and Values
 
-Giả sử bản đồ dữ liệu có các ánh xạ:
+Suppose a data map has the mappings:
 
 ```text
 100 -> A
@@ -12,33 +12,33 @@ Giả sử bản đồ dữ liệu có các ánh xạ:
 500 -> E
 ```
 
-Ứng dụng cần làm việc với các bản ghi có khóa từ 200 đến 400. Yêu cầu ấy chưa rõ liệu khóa 200 và khóa 400 có được lấy hay không.
+The application needs to work with records whose keys are from 200 to 400. That requirement does not yet clarify whether key 200 and key 400 are included.
 
-`NavigableMap<K,V>` cung cấp ba nhóm phương thức để diễn đạt khoảng theo khóa:
+`NavigableMap<K,V>` provides three method groups to express key-based ranges:
 
-- `subMap`: giữa hai mốc.
-- `headMap`: phần đầu đến một mốc.
-- `tailMap`: phần đuôi từ một mốc.
+- `subMap`: between two bounds.
+- `headMap`: the leading portion up to a bound.
+- `tailMap`: the trailing portion from a bound.
 
-Các cờ `boolean` cho biết có bao gồm khóa bằng mốc tương ứng hay không. Kết quả giữ nguyên các cặp khóa–giá trị thỏa điều kiện, chứ không chỉ lấy riêng khóa.
+`boolean` flags specify whether a key equal to the corresponding bound is included. The result preserves the qualifying key–value pairs, rather than taking only the keys.
 
-Mô hình cần hiểu là: **thứ tự khóa → điều kiện khoảng → cờ ở từng biên → một khung nhìn trên các ánh xạ phù hợp**. Bài dùng API còn áp dụng trong Java hiện đại; chương trình độc lập chạy với Java 17 trở lên.
+The model to understand is: **key order → range condition → flags at each endpoint → a view over the qualifying mappings**. This article uses APIs still applicable in modern Java; the standalone program runs on Java 17 or later.
 
-## 2. Đọc đúng tham số và vai trò của cờ
+## 2. Reading Parameters and the Role of Flags Correctly
 
-Với khóa số nguyên có thứ tự tự nhiên tăng dần:
+With integer keys in ascending natural order:
 
-| Lời gọi | Điều kiện chọn khóa k |
+| Call | Selection condition for key k |
 | --- | --- |
-| `subMap(from, fromInclusive, to, toInclusive)` | Nằm giữa from và to; mỗi cờ quyết định lấy/bỏ biên tương ứng |
+| `subMap(from, fromInclusive, to, toInclusive)` | Between from and to; each flag decides whether to include/exclude its bound |
 | `headMap(to, true)` | k ≤ to |
 | `headMap(to, false)` | k < to |
 | `tailMap(from, true)` | k ≥ from |
 | `tailMap(from, false)` | k > from |
 
-Cờ `true` nhận khóa bằng biên; `false` loại khóa bằng biên. Các overload có cờ trả `NavigableMap<K,V>`. Xem [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
+A `true` flag includes a key equal to the bound; `false` excludes it. The overloads with flags return `NavigableMap<K,V>`. See [NavigableMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/NavigableMap.html).
 
-Ví dụ minh họa trong phương thức, với `records` là map ở đầu bài:
+Illustrative snippet inside a method, where `records` is the map from the beginning of the article:
 
 ```java
 NavigableMap<Integer, String> middle =
@@ -49,7 +49,7 @@ NavigableMap<Integer, String> later =
         records.tailMap(300, false);
 ```
 
-Kết quả:
+Results:
 
 ```text
 middle  = {200=B, 300=C}
@@ -57,60 +57,60 @@ earlier = {100=A, 200=B, 300=C}
 later   = {400=D, 500=E}
 ```
 
-Giới hạn ở đây là **giới hạn khóa**, không phải giới hạn số lượng bản ghi, dung lượng lưu trữ hay điều kiện so sánh trên giá trị B/C/D.
+The bounds here are **key bounds**, not record count limits, storage capacities, or comparison conditions on the values B/C/D.
 
-## 3. Bốn khoảng của subMap
+## 3. Four Intervals of subMap
 
-Với dữ liệu ban đầu:
+With the initial data:
 
-| Lời gọi | Ký hiệu khoảng khóa | Kết quả |
+| Call | Key interval notation | Result |
 | --- | --- | --- |
 | `subMap(200, true, 400, true)` | [200, 400] | {200=B, 300=C, 400=D} |
 | `subMap(200, true, 400, false)` | [200, 400) | {200=B, 300=C} |
 | `subMap(200, false, 400, true)` | (200, 400] | {300=C, 400=D} |
 | `subMap(200, false, 400, false)` | (200, 400) | {300=C} |
 
-Dấu ngoặc vuông nhận đầu biên; dấu ngoặc tròn loại đầu biên. Trong lời gọi Java, mỗi cờ nằm ngay sau mốc mà nó điều khiển.
+Square brackets include the endpoint; parentheses exclude the endpoint. In the Java call, each flag sits immediately after the bound it controls.
 
-Một cách chống nhầm là viết bất đẳng thức trước:
+One way to prevent mistakes is to write out the inequality first:
 
 ```text
-Muốn: 200 <= k < 400
-Suy ra: from=200, fromInclusive=true
-        to=400,   toInclusive=false
+Want: 200 <= k < 400
+Thus: from=200, fromInclusive=true
+      to=400,   toInclusive=false
 ```
 
-Nếu chia dữ liệu thành hai khoảng liên tiếp, dạng nửa mở giúp phân chia mốc chung rõ ràng. Chẳng hạn `[100,300)` và `[300,500)` chỉ đưa khóa 300 vào khoảng thứ hai.
+If splitting data into two contiguous intervals, the half-open form partitions the shared boundary cleanly. For example, `[100,300)` and `[300,500)` place key 300 only into the second interval.
 
-Không cần tự tăng biên 400 thành 401 để nhận khóa 400. Cách đó gắn với một loại khóa cụ thể và có thể tràn miền giá trị; cờ bao gồm biên diễn đạt trực tiếp ý định.
+Do not manually increment bound 400 to 401 in order to include key 400. That approach is tied to a specific key type and can overflow the value domain; the inclusive flag expresses the intent directly.
 
-## 4. Biên không cần tồn tại trong map
+## 4. Bounds Do Not Need to Exist in the Map
 
-`subMap(210, true, 390, true)` trên dữ liệu ban đầu trả `{300=C}`. Không cần có ánh xạ cho 210 hoặc 390.
+`subMap(210, true, 390, true)` on the initial data returns `{300=C}`. No mapping needs to exist for 210 or 390.
 
-Một khoảng hợp lệ cũng có thể chưa chứa bản ghi nào. Ví dụ `subMap(210, true, 290, true)` ban đầu rỗng, nhưng sau khi gốc được thêm khóa 250, bản ghi đó sẽ xuất hiện trong khung nhìn.
+A valid range can also contain no records initially. For instance, `subMap(210, true, 290, true)` is initially empty, but once key 250 is added to the backing map, that record will appear in the view.
 
-Nếu hai biên đều bằng 300:
+If both bounds are equal to 300:
 
-- `subMap(300, true, 300, true)` có thể chứa ánh xạ tại khóa 300, nếu khóa đó tồn tại.
-- Nếu một trong hai đầu loại 300, kết quả rỗng.
-- Cờ không tự tạo thêm ánh xạ; bao gồm biên chỉ có tác dụng với dữ liệu phù hợp đang tồn tại.
+- `subMap(300, true, 300, true)` can contain the mapping at key 300, if that key exists.
+- If either endpoint excludes 300, the result is empty.
+- Flags do not synthesize mappings; including a bound only applies to matching data that actually exists.
 
-Một biên đi sau biên còn lại theo thứ tự của map làm yêu cầu khoảng không hợp lệ và gây `IllegalArgumentException`. Với map tăng dần, `subMap(400, true, 200, true)` là ví dụ sai thứ tự.
+One bound coming after the other according to the map's order makes the range request invalid and causes `IllegalArgumentException`. On an ascending map, `subMap(400, true, 200, true)` is an example of reversed bounds.
 
-## 5. Quy ước của overload không có cờ
+## 5. Conventions of the Flagless Overloads
 
-Các overload sau vẫn là API hiện hành với quy ước cố định:
+The following overloads remain current APIs with fixed conventions:
 
-| Lời gọi | Khoảng tương đương |
+| Call | Equivalent range |
 | --- | --- |
 | `subMap(from, to)` | `subMap(from, true, to, false)` |
 | `headMap(to)` | `headMap(to, false)` |
 | `tailMap(from)` | `tailMap(from, true)` |
 
-Các quy ước này thuộc hợp đồng [SortedMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/SortedMap.html).
+These conventions belong to the [SortedMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/SortedMap.html) contract.
 
-Vì vậy, với dữ liệu ban đầu:
+Thus, with the initial data:
 
 ```text
 subMap(200, 400) -> {200=B, 300=C}
@@ -118,7 +118,7 @@ headMap(300)    -> {100=A, 200=B}
 tailMap(300)    -> {300=C, 400=D, 500=E}
 ```
 
-Trên biến khai báo kiểu `NavigableMap<K,V>`, các overload không có cờ được khai báo trả `SortedMap<K,V>`. Nếu cần tiếp tục gọi phương thức điều hướng trên kết quả, ưu tiên overload có cờ thay vì ép kiểu:
+On a variable declared as `NavigableMap<K,V>`, the flagless overloads are declared to return `SortedMap<K,V>`. If you need to keep calling navigation methods on the result, prefer the overloads with flags instead of casting:
 
 ```java
 SortedMap<Integer, String> ordinary =
@@ -127,25 +127,25 @@ NavigableMap<Integer, String> navigable =
         records.subMap(200, true, 400, false);
 ```
 
-Đây là đoạn minh họa trong phương thức; cần import `SortedMap`, `NavigableMap` từ `java.util` và một biến `records` đã khởi tạo.
+This is an illustrative snippet inside a method; it requires importing `SortedMap` and `NavigableMap` from `java.util` and an initialized `records` variable.
 
-## 6. Kết quả là view có phạm vi, không phải bản sao
+## 6. The Result Is a Bounded View, Not a Copy
 
-Với `TreeMap`, các kết quả lấy khoảng được hỗ trợ bởi map gốc: thay đổi phù hợp ở gốc hiện ra trong view; cập nhật/xóa qua view tác động đến gốc. `put` một khóa ngoài phạm vi view ném `IllegalArgumentException`. Xem [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
+With `TreeMap`, range results are backed by the original map: matching changes in the original appear in the view; updates/removals through the view affect the original. Calling `put` with a key outside the view's range throws `IllegalArgumentException`. See [TreeMap](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html).
 
-Với view `[200,400)`:
+With view `[200,400)`:
 
-- `put(250,"X")` hợp lệ và thêm ánh xạ vào gốc.
-- `put(200,"B2")` hợp lệ, cập nhật giá trị của khóa đã có.
-- `put(400,"Z")` không hợp lệ vì biên trên bị loại, dù khóa 400 đang tồn tại ở gốc.
-- `remove(300)` xóa khóa 300 khỏi gốc.
-- `clear()` xóa các ánh xạ đang thuộc view, không xóa toàn bộ map gốc.
+- `put(250,"X")` is valid and inserts the mapping into the backing map.
+- `put(200,"B2")` is valid and updates the value of the existing key.
+- `put(400,"Z")` is invalid because the upper bound is excluded, even though key 400 exists in the backing map.
+- `remove(300)` removes key 300 from the backing map.
+- `clear()` removes the mappings belonging to the view, not the entire backing map.
 
-Nếu cần map riêng để chỉnh sửa độc lập, tạo `new TreeMap<>(view)`. Khi nguồn được khai báo là `NavigableMap`, constructor nguồn đã sắp xếp giữ thứ tự của nguồn. Đây là sao chép cấu trúc ánh xạ, không phải sao chép sâu đối tượng khóa hoặc giá trị.
+If you need a separate map for independent edits, create `new TreeMap<>(view)`. When the source is typed as `NavigableMap`, the sorted-source constructor preserves the source's ordering. This is a structural copy of mappings, not a deep copy of key or value objects.
 
-## 7. Chương trình Java đầy đủ
+## 7. Complete Java Program
 
-Lưu tệp `MapRangeDemo.java`:
+Save the file as `MapRangeDemo.java`:
 
 ```java
 import java.util.Comparator;
@@ -221,7 +221,7 @@ public class MapRangeDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```shell
 javac --release 17 MapRangeDemo.java
@@ -252,55 +252,55 @@ copy.after.clear={200=B2, 250=X, 350=Y}
 descending.range={400=D, 300=C, 200=B}
 ```
 
-Cách đối chiếu:
+How to verify:
 
-1. Bốn dòng đầu chỉ thay cờ, vì thế khác nhau đúng ở hai khóa biên.
-2. Cờ của `headMap` quyết định có khóa 300 ở phần đầu không; cờ của `tailMap` quyết định có khóa 300 ở phần đuôi không.
-3. Hai khóa 210 và 390 không tồn tại nhưng vẫn tạo được khoảng hợp lệ.
-4. Thêm/cập nhật qua `range` thay dữ liệu gốc; khóa 400 bị loại nên không nhận giá trị Z.
-5. Bản sao được tạo trước khi xóa view vẫn giữ các ánh xạ riêng sau `clear`.
-6. `descending` là map riêng đã được nạp dữ liệu ban đầu bằng `putAll`; nó không bị xóa theo `records`.
+1. The first four lines only change flags, so they differ strictly at the two boundary keys.
+2. The `headMap` flag decides whether key 300 is in the head; the `tailMap` flag decides whether key 300 is in the tail.
+3. Keys 210 and 390 do not exist yet still form a valid interval.
+4. Adding/updating through `range` alters the backing data; key 400 is excluded, so it cannot receive value Z.
+5. The copy created before clearing the view still holds its own mappings after `clear`.
+6. `descending` is a separate map populated initially via `putAll`; it is not cleared alongside `records`.
 
-## 8. Giới hạn cũng phải đúng theo comparator
+## 8. Bounds Must Also Be Valid Under the Comparator
 
-Các từ “đầu”, “đuôi”, “từ”, “đến” đều theo thứ tự khóa của map. Với comparator giảm dần, khóa 400 đứng trước 300, 200 và 100.
+The words "head", "tail", "from", and "to" all follow the map's key order. With a descending comparator, key 400 comes before 300, 200, and 100.
 
-Vì vậy, `subMap(400, true, 100, false)` trên map giảm dần chọn 400, 300, 200. Nếu mang nguyên lời gọi `subMap(100, true, 400, false)` của map tăng dần sang đây, thứ tự biên không còn hợp lệ.
+Therefore, `subMap(400, true, 100, false)` on a descending map selects 400, 300, and 200. If you bring over an ascending map's call `subMap(100, true, 400, false)` verbatim, the bound order is no longer valid.
 
-Comparator cung cấp quan hệ thứ tự chứ không thay đổi kiểu giá trị hay nghĩa của cờ: `true` vẫn nhận khóa bằng biên, `false` vẫn loại khóa bằng biên. Xem [Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
+The comparator provides the ordering relation rather than changing the value type or flag meaning: `true` still includes a key equal to the bound, and `false` still excludes it. See [Comparator](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html).
 
-Đối với khóa tự định nghĩa, cần hiểu tiêu chí so sánh trước khi phát biểu khoảng. Chọn theo một trường trong giá trị V không phải việc mà các phương thức này tự thực hiện.
+For custom key types, you must understand the comparison criteria before stating a range. Filtering by a field inside the value V is not something these methods perform on their own.
 
-## 9. Khoảng lồng nhau và lỗi dễ gặp
+## 9. Nested Ranges and Common Mistakes
 
-### View con không được mở rộng ngoài view cha
+### A Sub-View Cannot Expand Beyond Its Parent View
 
-Nếu `range` có phạm vi `[200,400)`, có thể yêu cầu một khoảng con như `[250,350]`. Nhưng không dùng nó để yêu cầu biên trên 450. Đây không phải phép “giao khoảng nếu được”; biên ngoài phạm vi cha gây `IllegalArgumentException`.
+If `range` has span `[200,400)`, you can request a sub-range such as `[250,350]`. However, you cannot use it to request an upper bound of 450. This is not an "intersect ranges if possible" operation; a bound outside the parent's range throws `IllegalArgumentException`.
 
-Cờ cũng quan trọng: cha loại 400 thì con không thể yêu cầu nhận 400. Nếu cần khoảng rộng hơn, bắt đầu từ map gốc phù hợp.
+Flags also matter: if the parent excludes 400, the child cannot ask to include 400. If you need a wider range, start from an appropriate backing map.
 
-### Biên khác vị trí
+### Bounds Are Not Positional Indices
 
-`subMap(2, true, 5, false)` chọn khóa từ 2 đến trước 5, không chọn bản ghi thứ hai đến thứ tư. Nếu khóa là mã rời rạc, số bản ghi kết quả có thể không liên hệ với chênh lệch hai biên.
+`subMap(2, true, 5, false)` selects keys from 2 up to before 5, not the second through fourth records. If keys are sparse IDs, the number of resulting records may bear no relation to the difference between the two bounds.
 
-### Tạo view không làm dữ liệu bất biến
+### Creating a View Does Not Make Data Immutable
 
-View liên kết với gốc, không tự tạo ảnh chụp và không tự đồng bộ giữa các luồng. Nếu cần một bản kết quả ổn định về cấu trúc trước các thay đổi tiếp theo, phải sao chép có chủ đích. Nếu đang duyệt, cũng không mặc định được tùy ý sửa cấu trúc qua một đường truy cập khác.
+A view is backed by the original, does not automatically create a snapshot, and does not synchronize across threads. If you need a structurally stable result before further changes, you must copy intentionally. While iterating, you also cannot assume arbitrary structural modifications through another access path are permitted.
 
-### Không coi cờ là thao tác tạo dữ liệu
+### Do Not Treat Flags as Data-Creation Operations
 
-`true` không chèn bản ghi ở đầu biên. `false` không xóa bản ghi đó khỏi gốc. Cờ chỉ quy định ánh xạ nào thuộc phạm vi view.
+`true` does not insert a record at the endpoint. `false` does not delete that record from the original. Flags only specify which mappings belong within the view's scope.
 
-## 10. Tự thực hành
+## 10. Self-Practice
 
-Với map tăng dần `{10=X, 20=Y, 30=Z, 40=W}`:
+With the ascending map `{10=X, 20=Y, 30=Z, 40=W}`:
 
-1. Lấy các khóa lớn hơn 10 và không vượt quá 30.
-2. Lấy mọi khóa trước 30, không nhận 30.
-3. Lấy mọi khóa từ 20 trở đi, có nhận 20.
-4. Tạo view `[20,40)`; `put(40,"NEW")` qua view có hợp lệ không?
-5. Nếu chỉ muốn sửa kết quả đã chọn mà không sửa gốc, cần bước nào?
+1. Retrieve keys greater than 10 and not exceeding 30.
+2. Retrieve all keys before 30, excluding 30.
+3. Retrieve all keys from 20 onward, including 20.
+4. Create view `[20,40)`; is `put(40,"NEW")` through the view valid?
+5. If you only want to edit the selected result without editing the original, what step is needed?
 
-Định hướng: (1) `subMap(10, false, 30, true)` → `{20=Y,30=Z}`; (2) `headMap(30, false)`; (3) `tailMap(20, true)`; (4) không, khóa 40 nằm ở biên bị loại; (5) tạo map riêng như `new TreeMap<>(view)` trước khi sửa.
+Guidance: (1) `subMap(10, false, 30, true)` → `{20=Y,30=Z}`; (2) `headMap(30, false)`; (3) `tailMap(20, true)`; (4) no, key 40 lies on the excluded bound; (5) create a separate map such as `new TreeMap<>(view)` before editing.
 
-Trước khi dùng một kết quả lấy khoảng, hãy kiểm tra thứ tự khóa, điều kiện bằng ở từng đầu và việc kết quả có được phép tác động tới map gốc hay không.
+Before using a range result, check the key ordering, the inclusivity condition at each endpoint, and whether the result is allowed to affect the backing map.

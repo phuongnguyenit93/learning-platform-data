@@ -1,18 +1,18 @@
-# Tính, so sánh và kiểm thử khoảng thời gian âm
+# Computing, Comparing, and Testing Negative Time Intervals
 
-Khoảng thời gian âm là kết quả hợp lệ khi thời điểm kết thúc đứng trước thời điểm bắt đầu. Ví dụ: deadline đã qua, dữ liệu đến muộn so với mốc tham chiếu, hoặc phép so sánh hai timestamp theo chiều ngược lại. Trong Java, không nên tự đổi dấu số mili giây hoặc tự cộng/trừ các thành phần thời gian; API `java.time` đã biểu diễn được khoảng thời gian có hướng, so sánh chính xác và xử lý các trường hợp biên.
+A negative time interval is a valid result when the end point precedes the start point. Examples include a deadline that has already passed, data arriving late relative to a reference point, or comparing two timestamps in reverse order. In Java, you should not manually negate millisecond counts or manually add/subtract time components; the `java.time` API already represents directed time intervals, compares them accurately, and handles boundary cases.
 
-Điều quan trọng là chọn đúng loại dữ liệu. `Duration` mô tả lượng thời gian chính xác theo giây và nano giây; `Period` mô tả lượng thời gian theo lịch gồm năm, tháng và ngày. Cả hai đều có thể mang giá trị âm, nhưng quy tắc so sánh và ý nghĩa của chúng khác nhau.
+The key is choosing the right data type. `Duration` describes an exact amount of time in seconds and nanoseconds; `Period` describes a calendar-based amount of time consisting of years, months, and days. Both can carry negative values, but their comparison rules and meanings differ.
 
-## 1. Khi nào khoảng thời gian âm xuất hiện?
+## 1. When Do Negative Time Intervals Occur?
 
-Một khoảng thời gian được tính từ `start` đến `end` có hướng:
+An interval computed from `start` to `end` is directed:
 
-- `end` sau `start`: khoảng thời gian dương.
-- `end` bằng `start`: khoảng thời gian bằng không.
-- `end` trước `start`: khoảng thời gian âm.
+- `end` after `start`: positive interval.
+- `end` equal to `start`: zero interval.
+- `end` before `start`: negative interval.
 
-Ví dụ trong hệ thống đặt lịch, nếu thời điểm hiện tại là 10:05 nhưng deadline là 10:00, thời gian còn lại là âm 5 phút. Giá trị âm có ích vì nó cho biết deadline đã trễ bao lâu. Nếu chỉ cần biết deadline đã hết hạn hay chưa, có thể kiểm tra trực tiếp thứ tự hai `Instant`.
+For example, in a scheduling system, if the current time is 10:05 but the deadline is 10:00, the remaining time is negative 5 minutes. A negative value is useful because it tells you how overdue the deadline is. If you only need to know whether the deadline has expired, you can compare the ordering of the two `Instant` values directly.
 
 ```java
 Instant deadline = Instant.parse("2026-11-27T10:00:00Z");
@@ -23,24 +23,24 @@ System.out.println(remaining);       // PT-5M
 System.out.println(remaining.isNegative()); // true
 ```
 
-`Duration.between(startInclusive, endExclusive)` trả về khoảng thời gian có hướng từ đối số đầu tới đối số thứ hai. Nếu đối số thứ hai ở trước đối số đầu, kết quả là `Duration` âm; API không tự đổi thành trị tuyệt đối.
+`Duration.between(startInclusive, endExclusive)` returns the directed duration from the first argument to the second. If the second argument precedes the first, the result is a negative `Duration`; the API does not automatically convert it to an absolute value.
 
-## 2. Duration biểu diễn khoảng thời gian âm
+## 2. Duration Represents Negative Time Intervals
 
-`java.time.Duration` biểu diễn lượng thời gian theo giây và nano giây. Nó có độ phân giải nano giây và có thể dương, bằng không hoặc âm. `Duration` là immutable và thread-safe.
+`java.time.Duration` represents an amount of time in seconds and nanoseconds. It has nanosecond resolution and can be positive, zero, or negative. `Duration` is immutable and thread-safe.
 
-Các phương thức thường dùng để kiểm tra dấu:
+Common methods for checking sign:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `isNegative()` | Độ dài tổng thể nhỏ hơn 0 |
-| `isZero()` | Độ dài bằng 0 |
-| `isPositive()` | Độ dài lớn hơn 0; có từ Java 18 |
-| `abs()` | Trả về bản sao có độ dài không âm |
-| `negated()` | Đổi dấu độ dài |
-| `compareTo(other)` | So sánh hai Duration theo độ dài chính xác |
+| `isNegative()` | Overall length is less than 0 |
+| `isZero()` | Length equals 0 |
+| `isPositive()` | Overall length is greater than 0; available since Java 18 |
+| `abs()` | Returns a copy with non-negative length |
+| `negated()` | Reverses the sign of the length |
+| `compareTo(other)` | Compares two Durations by exact length |
 
-Ví dụ kiểm tra cả ba trạng thái:
+Example checking all three states:
 
 ```java
 Duration late = Duration.ofMinutes(-5);
@@ -52,11 +52,11 @@ System.out.println(noDelay.isZero());    // true
 System.out.println(early.isPositive());  // true
 ```
 
-Không nên dùng `duration.getSeconds() < 0` như cách duy nhất để hiểu cấu trúc hoặc độ lớn của Duration. Giá trị được lưu bằng hai phần: seconds và nano-of-second đã chuẩn hóa. Với duration âm nhỏ hơn một giây, seconds có thể là `-1` trong khi nano-of-second vẫn là số dương.
+Do not use `duration.getSeconds() < 0` as the sole way to understand the structure or magnitude of a `Duration`. The value is stored in two normalized parts: seconds and nano-of-second. For a negative duration smaller than one second, seconds can be `-1` while nano-of-second remains positive.
 
-### 2.1. Vì sao -1 nano giây có seconds = -1?
+### 2.1. Why Does -1 Nanosecond Have seconds = -1?
 
-`Duration` luôn chuẩn hóa nano-of-second về khoảng từ `0` đến `999_999_999`. Vì thế, một nano giây âm được biểu diễn như sau:
+`Duration` always normalizes nano-of-second into the range `0` to `999_999_999`. Therefore, negative one nanosecond is represented as follows:
 
 ```java
 Duration minusOneNano = Duration.ofNanos(-1);
@@ -67,48 +67,48 @@ System.out.println(minusOneNano.getNano());    // 999999999
 System.out.println(minusOneNano.isNegative()); // true
 ```
 
-Hai thành phần `getSeconds()` và `getNano()` phải được hiểu cùng nhau. Tổng độ dài là `-1` nano giây, không phải `-1` giây cộng thêm gần một giây theo nghĩa số học thông thường. Quy tắc chuẩn hóa giúp biểu diễn duy nhất một giá trị duration; dùng `isNegative()` để kiểm tra dấu và `compareTo()` để so sánh.
+The two components `getSeconds()` and `getNano()` must be interpreted together. The total length is `-1` nanosecond, not `-1` second plus nearly one second in ordinary arithmetic terms. This normalization rule ensures a unique representation for each duration value; use `isNegative()` to check the sign and `compareTo()` to compare.
 
-### 2.2. Tạo Duration âm
+### 2.2. Creating Negative Durations
 
-Có thể tạo Duration âm từ factory, phép tính hoặc `between()`:
+Negative Durations can be created via factories, calculations, or `between()`:
 
 ```java
 Duration a = Duration.ofSeconds(-12);
 Duration b = Duration.ofMillis(-250);
-Duration c = Duration.ofSeconds(0, -1); // -1 nano giây
+Duration c = Duration.ofSeconds(0, -1); // -1 nanosecond
 
 Instant start = Instant.parse("2026-11-27T10:00:00Z");
 Instant end = Instant.parse("2026-11-27T09:59:59.750Z");
 Duration d = Duration.between(start, end); // -250 ms
 ```
 
-Các factory như `ofSeconds`, `ofMillis`, `ofNanos` nhận số âm. Với `ofSeconds(seconds, nanoAdjustment)`, phần điều chỉnh nano cũng có thể âm; factory tự chuẩn hóa hai thành phần về dạng nội bộ hợp lệ.
+Factories such as `ofSeconds`, `ofMillis`, and `ofNanos` accept negative numbers. With `ofSeconds(seconds, nanoAdjustment)`, the nano adjustment can also be negative; the factory normalizes the two components into a valid internal representation.
 
-## 3. So sánh Duration mà không mất độ chính xác
+## 3. Comparing Durations Without Losing Precision
 
-`Duration` triển khai `Comparable<Duration>`. Dùng `compareTo()` khi cần thứ tự tổng quát:
+`Duration` implements `Comparable<Duration>`. Use `compareTo()` when a total ordering is needed:
 
 ```java
 Duration a = Duration.ofMillis(-500);
 Duration b = Duration.ofMillis(-250);
 Duration zero = Duration.ZERO;
 
-System.out.println(a.compareTo(b) < 0);    // true: -500 ms nhỏ hơn -250 ms
+System.out.println(a.compareTo(b) < 0);    // true: -500 ms is less than -250 ms
 System.out.println(b.compareTo(zero) < 0); // true
 System.out.println(a.compareTo(b) == 0);   // false
 ```
 
-`compareTo()` so sánh tổng độ dài của hai Duration và nhất quán với `equals()`. Không chuyển cả hai sang `toNanos()` để so sánh vì một Duration lớn có thể vượt phạm vi `long` nano giây và ném `ArithmeticException`. So sánh trực tiếp bằng `compareTo()` tránh bước chuyển đổi có nguy cơ tràn số.
+`compareTo()` compares the total length of two Durations and is consistent with `equals()`. Do not convert both to `toNanos()` for comparison because a large Duration can exceed the `long` nanosecond range and throw `ArithmeticException`. Comparing directly with `compareTo()` avoids a conversion step that risks overflow.
 
-Không viết logic so sánh bằng cách trừ hai giá trị mili giây:
+Do not write comparison logic by subtracting two millisecond values:
 
 ```java
-// Tránh: phép trừ long có thể overflow.
+// Avoid: long subtraction can overflow.
 long difference = end.toEpochMilli() - start.toEpochMilli();
 ```
 
-Thay vào đó, so sánh hai `Instant` trực tiếp hoặc tạo `Duration`:
+Instead, compare two `Instant` objects directly or construct a `Duration`:
 
 ```java
 boolean endBeforeStart = end.isBefore(start);
@@ -116,11 +116,11 @@ Duration difference = Duration.between(start, end);
 boolean negative = difference.isNegative();
 ```
 
-Nếu chỉ cần xác định thứ tự, `Instant.isBefore()`/`isAfter()` đơn giản hơn. Nếu cần đo khoảng cách, `Duration` giữ độ chính xác nano giây.
+If you only need to determine order, `Instant.isBefore()`/`isAfter()` is simpler. If you need to measure the distance, `Duration` preserves nanosecond precision.
 
-## 4. Dùng abs() và negated() đúng mục đích
+## 4. Using abs() and negated() for the Right Purpose
 
-`abs()` trả về bản sao có độ dài không âm. `negated()` đảo dấu của khoảng thời gian. Hai phương thức không thay đổi instance gốc vì `Duration` immutable:
+`abs()` returns a copy with non-negative length. `negated()` reverses the sign of the duration. Neither method modifies the original instance because `Duration` is immutable:
 
 ```java
 Duration delay = Duration.ofSeconds(-7);
@@ -130,46 +130,46 @@ Duration reversed = delay.negated();
 
 System.out.println(magnitude); // PT7S
 System.out.println(reversed); // PT7S
-System.out.println(delay);    // PT-7S, giá trị ban đầu không đổi
+System.out.println(delay);    // PT-7S, original value unchanged
 ```
 
-Chỉ dùng `abs()` khi nghiệp vụ thực sự cần độ lớn không quan tâm chiều, ví dụ hiển thị “trễ 7 giây”. Không dùng nó khi dấu âm thể hiện trạng thái cần xử lý, như deadline đã quá hạn hoặc dữ liệu timestamp sai thứ tự.
+Only use `abs()` when business logic genuinely needs the magnitude regardless of direction, such as displaying "7 seconds late." Do not use it when the negative sign indicates a state requiring handling, such as an expired deadline or out-of-order timestamp data.
 
-### 4.1. Tràn số ở biên Duration
+### 4.1. Overflow at Duration Boundaries
 
-JDK 26 bổ sung các hằng `Duration.MIN` và `Duration.MAX`. `MIN` là giá trị nhỏ nhất có thể biểu diễn: `Long.MIN_VALUE` giây; `MAX` là `Long.MAX_VALUE` giây cộng `999_999_999` nano giây. Các giá trị này hữu ích cho sentinel và kiểm thử biên.
+JDK 26 adds the constants `Duration.MIN` and `Duration.MAX`. `MIN` is the smallest representable value: `Long.MIN_VALUE` seconds; `MAX` is `Long.MAX_VALUE` seconds plus `999_999_999` nanoseconds. These values are useful for sentinels and boundary testing.
 
-Do phạm vi số nguyên có dấu không đối xứng, trị tuyệt đối của giá trị nhỏ nhất không thể biểu diễn bằng kiểu tương ứng. Vì vậy `Duration.MIN.abs()` và `Duration.MIN.negated()` có thể ném `ArithmeticException`. Các phép cộng, trừ, nhân, chuyển sang mili giây/nano giây cũng có thể overflow:
+Because the signed integer range is asymmetric, the absolute value of the minimum value cannot be represented by the corresponding type. Thus `Duration.MIN.abs()` and `Duration.MIN.negated()` can throw `ArithmeticException`. Addition, subtraction, multiplication, and conversions to milliseconds/nanoseconds can also overflow:
 
 ```java
 try {
     Duration largestPositive = Duration.MIN.abs();
 } catch (ArithmeticException ex) {
-    // Không thể biểu diễn trị tuyệt đối của Duration.MIN.
+    // Cannot represent the absolute value of Duration.MIN.
 }
 
 try {
     long nanos = Duration.ofDays(200_000).toNanos();
 } catch (ArithmeticException ex) {
-    // Duration quá lớn để chứa tổng nano giây trong một long.
+    // Duration is too large to hold total nanoseconds in a long.
 }
 ```
 
-Không giả định `abs()`, `negated()`, `toMillis()` hoặc `toNanos()` luôn thành công. Nếu nhận timestamp hoặc khoảng thời gian từ dữ liệu ngoài, hãy xác định miền giá trị nghiệp vụ và xử lý `ArithmeticException` ở ranh giới chuyển đổi.
+Do not assume `abs()`, `negated()`, `toMillis()`, or `toNanos()` always succeed. If receiving timestamps or intervals from external data, define business value ranges and handle `ArithmeticException` at conversion boundaries.
 
-## 5. Tính khoảng thời gian từ hai mốc thời gian
+## 5. Computing Intervals from Two Points in Time
 
-Chọn loại temporal phù hợp với dữ liệu:
+Choose the temporal type suited to the data:
 
-| Dữ liệu | API tính khoảng | Đặc điểm |
+| Data | Interval API | Characteristics |
 |---|---|---|
-| Hai mốc thời gian tuyệt đối | `Duration.between(Instant, Instant)` | So sánh trên timeline, độc lập múi giờ |
-| Hai thời điểm có offset | `Duration.between(OffsetDateTime, OffsetDateTime)` | Tính theo thời gian thực tương ứng với offset |
-| Hai thời điểm có múi giờ | `Duration.between(ZonedDateTime, ZonedDateTime)` | Tính số giây thực tế giữa hai mốc, có xét chuyển đổi offset/DST |
-| Hai ngày lịch | `Period.between(LocalDate, LocalDate)` | Trả về năm, tháng, ngày theo lịch |
-| Số ngày nguyên giữa hai ngày | `ChronoUnit.DAYS.between(start, end)` | Trả về số ngày có dấu dưới dạng `long` |
+| Two absolute instants | `Duration.between(Instant, Instant)` | Compares on timeline, time-zone independent |
+| Two instants with offsets | `Duration.between(OffsetDateTime, OffsetDateTime)` | Computes based on actual instant corresponding to offsets |
+| Two zoned date-times | `Duration.between(ZonedDateTime, ZonedDateTime)` | Computes actual seconds between two points, accounting for offset/DST changes |
+| Two calendar dates | `Period.between(LocalDate, LocalDate)` | Returns calendar years, months, days |
+| Whole days between two dates | `ChronoUnit.DAYS.between(start, end)` | Returns signed day count as `long` |
 
-`Duration.between()` yêu cầu các temporal hỗ trợ đơn vị `SECONDS`; để có độ chính xác đầy đủ, cần hỗ trợ `NANOS` hoặc `NANO_OF_SECOND`. `LocalDate` không có giờ/giây nên không phù hợp để tính `Duration`; dùng `Period` hoặc `ChronoUnit.DAYS`.
+`Duration.between()` requires temporals supporting the `SECONDS` unit; for full precision, they must support `NANOS` or `NANO_OF_SECOND`. `LocalDate` has no hours/seconds and is therefore unsuitable for computing a `Duration`; use `Period` or `ChronoUnit.DAYS`.
 
 ```java
 LocalDate today = LocalDate.of(2026, 11, 27);
@@ -182,13 +182,13 @@ System.out.println(calendarGap.isNegative()); // true
 System.out.println(dayGap);                   // -7
 ```
 
-Với `LocalTime`, không có ngày đi kèm nên `Duration.between(23:00, 01:00)` biểu diễn khoảng âm 22 giờ theo thứ tự cùng một ngày, không tự hiểu là 2 giờ qua nửa đêm. Nếu nghiệp vụ có thể qua ngày, hãy dùng `LocalDateTime` hoặc `ZonedDateTime` đầy đủ ngày.
+With `LocalTime`, there is no accompanying date, so `Duration.between(23:00, 01:00)` represents negative 22 hours within the same day, rather than automatically interpreting it as 2 hours across midnight. If business logic can span days, use `LocalDateTime` or `ZonedDateTime` with a full date.
 
-## 6. Phân biệt Duration âm và Period âm
+## 6. Distinguishing Negative Duration from Negative Period
 
-`Duration` đo thời lượng chính xác. `Period` mô tả thay đổi theo lịch với ba thành phần năm, tháng và ngày. Không thể luôn đổi một `Period` thành số giây cố định vì tháng có độ dài khác nhau, năm có thể có ngày nhuận và ngày lịch có thể dài 23 hoặc 25 giờ khi đổi DST.
+`Duration` measures exact elapsed time. `Period` describes calendar changes with three components: years, months, and days. A `Period` cannot always be converted into a fixed number of seconds because months have different lengths, years can have leap days, and calendar days can be 23 or 25 hours long across DST transitions.
 
-`Period.between(startDate, endDate)` trả về Period âm nếu ngày kết thúc trước ngày bắt đầu. Với phép tính ngược chiều này, dấu của các thành phần năm, tháng và ngày được điều chỉnh cùng chiều:
+`Period.between(startDate, endDate)` returns a negative Period if the end date precedes the start date. In this reverse calculation, the signs of the year, month, and day components are adjusted in the same direction:
 
 ```java
 LocalDate start = LocalDate.of(2026, 6, 10);
@@ -199,24 +199,24 @@ System.out.println(backwards.isNegative()); // true
 System.out.println(backwards.isZero());     // false
 ```
 
-`Period.isNegative()` có ý nghĩa riêng: trả về `true` nếu **bất kỳ** thành phần năm, tháng hoặc ngày nào nhỏ hơn 0. `Period` có thể chứa các thành phần trái dấu vì các phép toán được thực hiện riêng trên từng đơn vị và không tự chuẩn hóa:
+`Period.isNegative()` has its own specific meaning: it returns `true` if **any** of the years, months, or days components is less than 0. A `Period` can hold mixed-sign components because operations apply to each unit individually without automatic normalization:
 
 ```java
 Period mixed = Period.of(1, -2, 3);
 
-System.out.println(mixed.isNegative()); // true vì months = -2
+System.out.println(mixed.isNegative()); // true because months = -2
 
 LocalDate base = LocalDate.of(2026, 1, 1);
-System.out.println(base.plus(mixed));  // 2026-11-04, vẫn sau base
+System.out.println(base.plus(mixed));  // 2026-11-04, still after base
 ```
 
-Ví dụ cho thấy `Period.isNegative()` không phải phép tính tổng quát để xác định kết quả khi áp dụng Period vào một ngày cụ thể. Nó chỉ kiểm tra có thành phần nào âm hay không. Nếu cần biết ngày sau khi áp dụng Period nằm trước hay sau mốc gốc, hãy áp dụng Period vào cùng một ngày nền rồi so sánh hai `LocalDate`.
+This example shows that `Period.isNegative()` is not a general check for the direction of the result when applying a Period to a specific date. It only checks whether any component is negative. If you need to know whether a date after applying a Period is before or after the base point, apply the Period to the same base date and compare the two `LocalDate` instances.
 
-### 6.1. Period không có compareTo()
+### 6.1. Period Does Not Have compareTo()
 
-`Period` không triển khai `Comparable` và không có `compareTo()`. Không thể xếp thứ tự mọi Period chỉ dựa vào các con số năm/tháng/ngày vì ý nghĩa của tháng và năm phụ thuộc ngày bắt đầu. Ví dụ cộng một tháng vào ngày 31 có thể đưa tới ngày cuối tháng kế tiếp, trong khi cộng một tháng vào ngày 15 giữ ngày 15.
+`Period` does not implement `Comparable` and has no `compareTo()`. It is not possible to order all Periods solely from their year/month/day numbers because the meaning of months and years depends on the start date. For instance, adding one month to the 31st can land on the last day of the next month, whereas adding one month to the 15th preserves the 15th.
 
-Nếu cần so sánh hai thay đổi lịch trong một nghiệp vụ cụ thể, hãy xác định ngày nền:
+If two calendar adjustments must be compared in a specific business context, specify a base date:
 
 ```java
 LocalDate baseDate = LocalDate.of(2026, 1, 31);
@@ -229,11 +229,11 @@ LocalDate result2 = baseDate.plus(p2);
 int comparison = result1.compareTo(result2);
 ```
 
-Kết quả so sánh chỉ có ý nghĩa đối với `baseDate` đã chọn. Không chuyển `Period` sang `Duration` bằng cách giả định một tháng bằng 30 ngày hoặc một năm bằng 365 ngày.
+The comparison result is meaningful only for the chosen `baseDate`. Do not convert `Period` to `Duration` by assuming one month equals 30 days or one year equals 365 days.
 
-### 6.2. normalized() không biến Period thành một con số thời gian
+### 6.2. normalized() Does Not Turn a Period into a Scalar Time Value
 
-`Period.normalized()` chỉ chuẩn hóa phần năm và tháng, đưa tháng về khoảng nhỏ hơn 12 và điều chỉnh năm tương ứng. Phần ngày không thay đổi; phép chuẩn hóa không tính số ngày thực tế và không loại bỏ khả năng có thành phần âm:
+`Period.normalized()` only normalizes the years and months parts, bringing months into a range smaller than 12 and adjusting years accordingly. The days part does not change; normalization does not calculate actual day counts and does not eliminate mixed-sign components:
 
 ```java
 Period original = Period.of(1, -25, 3);
@@ -243,11 +243,11 @@ System.out.println(original);   // P1Y-25M3D
 System.out.println(normalized); // P-1Y-1M3D
 ```
 
-Vì ngày vẫn là `+3D`, Period chuẩn hóa vẫn có thành phần trái dấu. `normalized()` không phải phép chuyển đổi để so sánh Period như một số nguyên ngày.
+Because days remains `+3D`, the normalized Period still has components with opposite signs. `normalized()` is not a conversion for comparing Periods as an integer number of days.
 
-## 7. Duration và Period khác nhau khi qua DST
+## 7. Duration and Period Differ Across DST
 
-Một ngày lịch không phải lúc nào cũng dài chính xác 24 giờ ở múi giờ có daylight saving time. `Period.ofDays(1)` cộng một ngày lịch và cố giữ giờ địa phương; `Duration.ofDays(1)` luôn cộng chính xác 86.400 giây.
+A calendar day is not always exactly 24 hours long in time zones with daylight saving time. `Period.ofDays(1)` adds one calendar day and attempts to preserve local time; `Duration.ofDays(1)` always adds exactly 86,400 seconds.
 
 ```java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -261,13 +261,13 @@ System.out.println(Duration.between(beforeDst, nextCalendarDay)); // PT23H
 System.out.println(Duration.between(beforeDst, after24Hours));    // PT24H
 ```
 
-Trong ví dụ, Paris chuyển sang giờ mùa hè vào ngày 29-03-2026. Cộng một ngày lịch giữ 12:00 giờ địa phương nhưng chỉ đi qua 23 giờ thực tế; cộng `Duration.ofDays(1)` đi qua đúng 24 giờ và cho kết quả 13:00 giờ địa phương.
+In this example, Paris switches to summer time on 2026-03-29. Adding one calendar day keeps 12:00 local time while only 23 actual hours elapse; adding `Duration.ofDays(1)` elapses exactly 24 hours and results in 13:00 local time.
 
-Khi kiểm tra khoảng thời gian âm liên quan lịch hẹn, hạn chót hoặc sự kiện có múi giờ, hãy dùng `Instant`/`ZonedDateTime` để biểu diễn đúng mốc thời gian và `Duration` để đo thời lượng thực. Khi tính tuổi, kỳ hạn theo tháng hoặc số ngày lịch, dùng `LocalDate`/`Period` theo quy tắc nghiệp vụ.
+When checking negative intervals involving appointments, deadlines, or zoned events, use `Instant`/`ZonedDateTime` to represent exact instants and `Duration` to measure real elapsed time. When calculating age, monthly terms, or calendar day spans, use `LocalDate`/`Period` per business rules.
 
-## 8. Kiểm tra deadline và khoảng thời gian âm
+## 8. Checking Deadlines and Negative Intervals
 
-Một mẫu phổ biến là tính thời gian còn lại đến deadline:
+A common pattern is computing the remaining time until a deadline:
 
 ```java
 static Duration remainingUntil(Instant deadline, Clock clock) {
@@ -279,9 +279,9 @@ static boolean isExpired(Instant deadline, Clock clock) {
 }
 ```
 
-Nếu `remainingUntil()` trả về Duration âm, deadline đã qua; nếu bằng zero, thời điểm hiện tại đúng bằng deadline; nếu dương, deadline còn ở tương lai. `isExpired()` dùng so sánh mốc trực tiếp và xem thời điểm bằng deadline là hết hạn. Hãy xác định rõ quy tắc biên này trong nghiệp vụ.
+If `remainingUntil()` returns a negative Duration, the deadline has passed; if zero, the current time equals the deadline; if positive, the deadline is still in the future. `isExpired()` uses direct instant comparison and treats the instant equal to the deadline as expired. Define this boundary rule clearly in business logic.
 
-Inject `Clock` giúp code kiểm thử được mà không phải chờ thời gian thực. Không dùng `Thread.sleep()` để kiểm thử deadline vì test sẽ chậm và phụ thuộc scheduler của máy chạy:
+Injecting `Clock` makes code testable without waiting for real time. Do not use `Thread.sleep()` to test deadlines because tests become slow and dependent on the host scheduler:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -339,11 +339,11 @@ class DeadlineTest {
 }
 ```
 
-Các phương thức `remainingUntil()` và `isExpired()` là code ứng dụng minh họa. Trong dự án, đặt chúng trong class cần kiểm thử và inject `Clock` qua constructor hoặc tham số thay vì đọc trực tiếp `Instant.now()` bên trong logic.
+The `remainingUntil()` and `isExpired()` methods are illustrative application code. In a project, place them in the class under test and inject `Clock` via constructor or parameter rather than reading `Instant.now()` directly inside the logic.
 
-## 9. Kiểm thử riêng các trường hợp âm và biên
+## 9. Testing Negative and Boundary Cases Specifically
 
-Ngoài kiểm thử deadline, nên kiểm tra các đặc điểm dễ bị nhầm của `Duration` và `Period`:
+Beyond deadline testing, test the easily misunderstood behaviors of `Duration` and `Period`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -396,11 +396,11 @@ class NegativeAmountTest {
 }
 ```
 
-Test không nên giả định `Period.isNegative()` có nghĩa tổng thay đổi lịch luôn đi lùi. Hãy kiểm tra riêng quy tắc API và kết quả sau khi áp dụng Period vào một ngày nền nếu đó là điều nghiệp vụ cần xác nhận.
+Tests should not assume `Period.isNegative()` means the overall calendar shift always moves backward. Separately test the API contract and the result after applying the Period to a base date if that is what the business logic needs to verify.
 
-### 9.1. Kiểm thử overflow
+### 9.1. Testing Overflow
 
-Với những phép tính có thể chạm giới hạn kiểu dữ liệu, kiểm tra exception một cách tường minh:
+For operations that can hit data-type limits, test exceptions explicitly:
 
 ```java
 @Test
@@ -415,34 +415,34 @@ void convertingHugeDurationToNanosOverflows() {
 }
 ```
 
-Đây là kiểm thử biên theo API JDK 26. `Duration.MIN` và `Duration.MAX` được bổ sung từ JDK 26; nếu source phải chạy trên JDK cũ hơn, hãy tạo giá trị biên bằng `Duration.ofSeconds(Long.MIN_VALUE)` thay cho hằng `MIN`.
+These are boundary tests under the JDK 26 API. `Duration.MIN` and `Duration.MAX` were added in JDK 26; if source must run on older JDKs, construct the boundary value with `Duration.ofSeconds(Long.MIN_VALUE)` instead of the `MIN` constant.
 
-## 10. Các lỗi thường gặp khi xử lý khoảng thời gian âm
+## 10. Common Mistakes When Handling Negative Intervals
 
-| Cách làm dễ sai | Vấn đề | Cách làm phù hợp |
+| Pitfall | Problem | Appropriate Practice |
 |---|---|---|
-| Luôn gọi `abs()` ngay sau `between()` | Che mất việc end trước start | Kiểm tra `isNegative()` trước; chỉ lấy trị tuyệt đối nếu nghiệp vụ cần |
-| So sánh bằng `toNanos()` | Có thể overflow với Duration lớn | Dùng `compareTo()` |
-| Chỉ nhìn `getNano()` để xác định dấu | Nano-of-second luôn nằm từ 0 đến 999.999.999 | Dùng `isNegative()` |
-| Dùng `Duration` cho hai `LocalDate` | `LocalDate` không có đơn vị giây | Dùng `Period` hoặc `ChronoUnit.DAYS` |
-| Coi một ngày luôn bằng 24 giờ | Sai khi cộng ngày lịch qua DST | Phân biệt `Period` và `Duration` |
-| Coi `Period.isNegative()` là tổng dấu | Chỉ cần một thành phần âm là true | Xem từng thành phần hoặc áp dụng vào ngày nền |
-| Tự chuyển Period thành số ngày bằng 30 ngày/tháng | Tháng và năm có độ dài khác nhau | Giữ Period hoặc tính trên ngày nền cụ thể |
-| Dùng `Instant.now()` trong logic cần test | Test phụ thuộc đồng hồ thật | Inject `Clock` và dùng `Clock.fixed()` |
-| Dùng `Thread.sleep()` để kiểm tra deadline | Test chậm, dễ flaky | Dịch chuyển Clock cố định để kiểm tra quá khứ/hiện tại/tương lai |
-| Không xử lý `ArithmeticException` | Phép tính hoặc chuyển đổi có thể overflow | Xác định miền giá trị và kiểm thử biên |
+| Always calling `abs()` right after `between()` | Hides that end precedes start | Check `isNegative()` first; only take absolute value if business logic needs it |
+| Comparing using `toNanos()` | Can overflow with large Durations | Use `compareTo()` |
+| Looking only at `getNano()` to determine sign | Nano-of-second is always between 0 and 999,999,999 | Use `isNegative()` |
+| Using `Duration` for two `LocalDate`s | `LocalDate` has no seconds unit | Use `Period` or `ChronoUnit.DAYS` |
+| Treating a day as always 24 hours | Incorrect when adding calendar days across DST | Distinguish `Period` and `Duration` |
+| Treating `Period.isNegative()` as overall sign | True as soon as any single component is negative | Inspect individual components or apply to a base date |
+| Converting Period to days using 30 days/month | Months and years have varying lengths | Keep Period or compute on a specific base date |
+| Calling `Instant.now()` inside testable logic | Tests depend on the real clock | Inject `Clock` and use `Clock.fixed()` |
+| Using `Thread.sleep()` to test deadlines | Tests become slow and flaky | Shift a fixed Clock to test past/present/future |
+| Not handling `ArithmeticException` | Calculations or conversions can overflow | Define valid value ranges and test boundaries |
 
-## 11. Chọn API theo mục đích
+## 11. Choosing an API by Purpose
 
-- Dùng `Duration` khi đo thời gian thực giữa hai `Instant`, timeout, thời gian xử lý, độ trễ hoặc khoảng cách tới deadline.
-- Dùng `Period` khi tính thay đổi theo lịch như tuổi, số tháng hợp đồng, ngày gia hạn hoặc khoảng ngày trên lịch.
-- Dùng `ChronoUnit` khi chỉ cần số nguyên của một đơn vị cụ thể, ví dụ số ngày giữa hai `LocalDate`.
-- Dùng `Clock` khi logic phụ thuộc thời điểm hiện tại và cần kiểm thử xác định.
-- Dùng `Instant.isBefore()`/`isAfter()` nếu chỉ cần thứ tự mốc thời gian, không cần tạo Duration.
+- Use `Duration` when measuring real time between two `Instant`s, timeouts, processing time, latency, or distance to a deadline.
+- Use `Period` when computing calendar-based changes such as age, contract months, renewal dates, or calendar day spans.
+- Use `ChronoUnit` when only an integer count of a specific unit is needed, such as the number of days between two `LocalDate`s.
+- Use `Clock` when logic depends on the current time and requires deterministic testing.
+- Use `Instant.isBefore()`/`isAfter()` if only timestamp ordering is needed without creating a `Duration`.
 
-Các API `java.time.Duration`, `Period`, `Instant`, `LocalDate`, `ZonedDateTime` và `Clock` là API chuẩn từ Java 8, vẫn áp dụng trên JDK 26 và không cần bật preview. JDK 26 bổ sung `Duration.MIN` và `Duration.MAX`; những phần còn lại trong bài là cách sử dụng API ổn định hiện hành, không phụ thuộc incubator hoặc tính năng preview.
+The `java.time.Duration`, `Period`, `Instant`, `LocalDate`, `ZonedDateTime`, and `Clock` APIs have been standard since Java 8, continue to apply on JDK 26, and do not require enabling preview. JDK 26 adds `Duration.MIN` and `Duration.MAX`; the rest of this lesson covers standard usage of current stable APIs, with no dependency on incubator or preview features.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26 API: Duration](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html)
 - [Java SE 26 API: Period](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Period.html)

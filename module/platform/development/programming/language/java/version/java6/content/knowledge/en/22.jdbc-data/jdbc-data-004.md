@@ -1,67 +1,67 @@
-# JDBC dữ liệu: Tạo Blob, Clob, NClob từ Connection
+# JDBC Data: Creating Blob, Clob, and NClob from Connection
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong ứng dụng Java kết nối cơ sở dữ liệu, một trường có thể chứa hình ảnh, file PDF, văn bản dài hoặc dữ liệu ký tự theo bộ chữ quốc gia. JDBC cung cấp các đối tượng **LOB (Large Object)** và ba factory methods trên `java.sql.Connection` để tạo chúng:
+In a Java application connected to a database, a field may store images, PDF files, long text, or character data in a national character set. JDBC provides **LOB (Large Object)** objects and three factory methods on `java.sql.Connection` to create them:
 
-- `Connection.createBlob()` → một `java.sql.Blob` rỗng cho **binary large object**.
-- `Connection.createClob()` → một `java.sql.Clob` rỗng cho **character large object**.
-- `Connection.createNClob()` → một `java.sql.NClob` rỗng cho **national character large object**.
+- `Connection.createBlob()` → an empty `java.sql.Blob` for a **binary large object**.
+- `Connection.createClob()` → an empty `java.sql.Clob` for a **character large object**.
+- `Connection.createNClob()` → an empty `java.sql.NClob` for a **national character large object**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **BLOB**, **CLOB**, **NCLOB** và quyết định khi nào cần từng kiểu SQL/JDBC.
-2. Nắm cơ chế factory: đối tượng mới **chưa chứa dữ liệu**, phải ghi dữ liệu rồi liên kết với câu SQL thích hợp; chỉ gọi `create...` **không tự tạo một hàng trong database**.
-3. Ghi dữ liệu bằng `Blob.setBytes(...)`/`setBinaryStream(...)`, `Clob.setString(...)`/`setCharacterStream(...)` và các phương thức tương ứng được `NClob` kế thừa.
-4. Đọc dữ liệu bằng `getBytes(...)`, `getBinaryStream()`, `getSubString(...)` và `getCharacterStream()`; chú ý **vị trí SQL LOB bắt đầu từ 1**.
-5. Sử dụng `PreparedStatement.setBlob`, `setClob` và `setNClob` khi driver và SQL schema hỗ trợ, thay vì ghép nội dung lớn vào câu lệnh SQL.
-6. Quản lý **transaction, vòng đời LOB, tài nguyên stream, `free()` và `SQLException`**, phân biệt hành vi của các driver.
-7. Biết sự khác biệt hiện hành quan trọng: từ **JDK 26**, `Blob`, `Clob`, `NClob` tham gia `AutoCloseable`, có `close()`; code tương thích Java 17–25 vẫn dùng `free()`.
-8. Biên dịch/chạy một chương trình **Java 17+ tự chứa** mô phỏng `Connection` bằng dynamic proxy để kiểm thử cả ba factory methods, dữ liệu tiếng Việt, stream và giải phóng LOB, không đòi cài một database.
+1. Distinguish **BLOB**, **CLOB**, and **NCLOB** and decide when each SQL/JDBC type is needed.
+2. Understand the factory mechanism: newly created objects **do not yet contain data**; you must write data and bind them to an appropriate SQL statement; merely calling `create...` **does not automatically create a row in the database**.
+3. Write data using `Blob.setBytes(...)`/`setBinaryStream(...)`, `Clob.setString(...)`/`setCharacterStream(...)`, and the corresponding methods inherited by `NClob`.
+4. Read data using `getBytes(...)`, `getBinaryStream()`, `getSubString(...)`, and `getCharacterStream()`; note that **SQL LOB positions start at 1**.
+5. Use `PreparedStatement.setBlob`, `setClob`, and `setNClob` when supported by the driver and SQL schema, instead of concatenating large content into SQL statements.
+6. Manage **transactions, LOB lifecycles, stream resources, `free()`, and `SQLException`**, distinguishing driver behaviors.
+7. Recognize an important current difference: starting in **JDK 26**, `Blob`, `Clob`, and `NClob` participate in `AutoCloseable` with `close()`; Java 17–25 compatible code still uses `free()`.
+8. Compile and run a **self-contained Java 17+** program simulating `Connection` with a dynamic proxy to test all three factory methods, Vietnamese data, streams, and LOB freeing, without requiring a database installation.
 
-**Phạm vi:** nhóm *JDBC dữ liệu*. Chỉ trình bày API còn được hỗ trợ hiện nay; không khuyến nghị các giải pháp hoặc kiến thức đã lỗi thời. Các ví dụ được đối chiếu với Javadoc Java SE 26 và giữ tính tương thích Java 17 khi được nêu là runnable Java 17+.
+**Scope:** *JDBC data* group. Presents only currently supported APIs; obsolete workarounds or outdated knowledge are not recommended. Examples are verified against Java SE 26 Javadoc and maintain Java 17 compatibility where stated as runnable Java 17+.
 
-## 1. LOB là gì và có những dạng nào?
+## 1. What is a LOB and what forms exist?
 
-LOB là cơ chế biểu diễn **dữ liệu lớn** trong cơ sở dữ liệu. Về phía Java, `java.sql.Blob`, `Clob` và `NClob` là **interfaces**, không phải các class mà bạn thường gọi constructor trực tiếp.
+LOB is a mechanism for representing **large data** in a database. On the Java side, `java.sql.Blob`, `Clob`, and `NClob` are **interfaces**, not classes whose constructors you normally invoke directly.
 
-| Giao diện Java | Kiểu SQL tương ứng | Nội dung | Ví dụ |
+| Java interface | Corresponding SQL type | Content | Examples |
 | --- | --- | --- | --- |
-| `Blob` | `BLOB` | **Dãy byte**; không áp một charset lên nội dung | File ảnh, chữ ký số dạng byte, file nén, dữ liệu nhị phân |
-| `Clob` | `CLOB` | **Chuỗi ký tự** dài | Nội dung bài viết, văn bản lớn, XML/text lưu ở cột CLOB |
-| `NClob` | `NCLOB` | **Chuỗi ký tự** dài theo **national character set** của database | Trường NCLOB mà schema/driver hỗ trợ, ví dụ một số hệ DB tách national character types |
+| `Blob` | `BLOB` | **Byte sequence**; applies no charset to content | Image files, byte digital signatures, compressed files, binary data |
+| `Clob` | `CLOB` | Long **character string** | Article content, large text, XML/text stored in a CLOB column |
+| `NClob` | `NCLOB` | Long **character string** using the database's **national character set** | NCLOB fields supported by schema/driver, e.g., some DBs separating national character types |
 
-`NClob` **extends `Clob`**, nên có các thao tác character như `setString`, `setCharacterStream` và `getCharacterStream`. Nó không phải kiểu mới chỉ dùng cho tiếng Việt; **có cần NCLOB hay không phụ thuộc schema, database và driver**.
+`NClob` **extends `Clob`**, so it has character operations like `setString`, `setCharacterStream`, and `getCharacterStream`. It is not a new type exclusively for Vietnamese; **whether NCLOB is needed depends on the schema, database, and driver**.
 
-### 1.1. BLOB không tự hiểu UTF-8
+### 1.1. BLOB does not assume UTF-8
 
-`Blob` là dãy byte; JDBC không tự mặc định những byte ấy là UTF-8 text. Nếu nội dung là ảnh hoặc PDF, nên giữ nguyên bytes, không chuyển bừa qua `String`.
+`Blob` is a sequence of bytes; JDBC does not automatically assume those bytes are UTF-8 text. If the content is an image or PDF, keep the bytes intact and do not blindly convert them through `String`.
 
 ```java
 byte[] bytes = {0x00, (byte) 0xFE, 0x41};
-// Dãy byte nhị phân, không phải văn bản.
+// Binary byte sequence, not text.
 ```
 
-Đây là đoạn khai báo mẫu trong method; `(byte) 0xFE` biểu diễn một byte có bit pattern FE bất kể khi Java hiển thị signed byte thì giá trị số là âm.
+This is a sample declaration snippet inside a method; `(byte) 0xFE` represents a byte with bit pattern FE regardless of Java displaying a negative numeric value for signed bytes.
 
-### 1.2. CLOB lưu ký tự, không phải “byte[] dài”
+### 1.2. CLOB stores characters, not a "long byte[]"
 
-`Clob` là nội dung dạng ký tự. Từ góc nhìn Java, bạn thao tác qua `String` hoặc `Reader`/`Writer`. Driver chịu trách nhiệm chuyển đổi sang encoding/collation của database khi cần.
+`Clob` holds character content. From Java's perspective, you interact via `String` or `Reader`/`Writer`. The driver handles converting to the database's encoding/collation when needed.
 
-**Không dùng `Clob.setAsciiStream` cho văn bản tiếng Việt có dấu** khi muốn bảo toàn Unicode. Dùng `setString` hoặc `setCharacterStream`. `setAsciiStream` chỉ dành cho nội dung ASCII theo hợp đồng.
+**Do not use `Clob.setAsciiStream` for accented Vietnamese text** when preserving Unicode. Use `setString` or `setCharacterStream`. `setAsciiStream` is contracted only for ASCII content.
 
-### 1.3. NCLOB là một lựa chọn của schema
+### 1.3. NCLOB is a schema choice
 
-`NClob` biểu diễn **SQL NCLOB**. Nhiều hệ DB có cách lưu Unicode riêng, và một số không cần kiểu NCLOB để lưu các chuỗi Unicode thông thường trong CLOB. Vì vậy:
+`NClob` represents **SQL NCLOB**. Many DB systems have their own ways of storing Unicode, and some do not need the NCLOB type to store ordinary Unicode strings in CLOB. Therefore:
 
-- Nếu cột là `NCLOB` và driver hỗ trợ, dùng `createNClob`/`setNClob` thích hợp.
-- Nếu cột là `CLOB` và database/driver lưu Unicode đúng, `Clob` có thể hoàn toàn đủ.
-- **Không khẳng định:** “Muốn lưu tiếng Việt thì bắt buộc chọn NClob”; đây là một quy tắc sai trên nhiều nền tảng.
-- Tương thích loại cột, encoding và capability cần được kiểm thử với database thực tế. `java.sql.NClob` là interface Java chuẩn, không đồng nghĩa mọi driver thực hiện mọi phương thức.
+- If the column is `NCLOB` and the driver supports it, using `createNClob`/`setNClob` is appropriate.
+- If the column is `CLOB` and the database/driver stores Unicode properly, `Clob` can be completely sufficient.
+- **Do not claim:** "To store Vietnamese you must choose NClob"; this is a false rule on many platforms.
+- Column type compatibility, encoding, and capability must be tested against a real database. `java.sql.NClob` is a standard Java interface, which does not imply every driver implements every method.
 
-## 2. Ba factory methods hiện hành trên `Connection`
+## 2. The three current factory methods on `Connection`
 
-Theo Java SE 26, chữ ký:
+According to Java SE 26, signatures:
 
 ```java
 Blob createBlob() throws SQLException;
@@ -69,19 +69,19 @@ Clob createClob() throws SQLException;
 NClob createNClob() throws SQLException;
 ```
 
-**Đây là chữ ký API**, không phải methods cần tự cài đặt trong project. `Connection` và các interfaces LOB ở package `java.sql` thuộc module `java.sql` của Java SE.
+**These are API signatures**, not methods you need to implement yourself in a project. `Connection` and the LOB interfaces reside in package `java.sql` within Java SE's `java.sql` module.
 
-### 2.1. Điểm chung của ba method
+### 2.1. Common characteristics of the three methods
 
-1. Được gọi trên **một Connection đang mở** do JDBC driver/pool cung cấp.
-2. Trả một object implement interface tương ứng, **ban đầu chưa có dữ liệu**.
-3. Cho phép ghi vào LOB qua methods riêng: bytes cho Blob, character data cho Clob/NClob.
-4. Có thể ném `SQLException` vì connection đã đóng, lỗi database hoặc không thể khởi tạo LOB.
-5. Có thể ném `SQLFeatureNotSupportedException` nếu driver không hỗ trợ loại dữ liệu/method đó.
-6. Việc khởi tạo **không đồng nghĩa INSERT/UPDATE đã chạy**. Muốn lưu vào cột, cần bind LOB vào `PreparedStatement` hoặc thao tác driver thích hợp.
-7. LOB có thể dùng **locator** gắn với database thay vì sao chép toàn bộ payload vào heap, nên có vòng đời và tài nguyên riêng.
+1. Called on **an open Connection** provided by a JDBC driver/pool.
+2. Return an object implementing the corresponding interface, **initially containing no data**.
+3. Allow writing into the LOB via dedicated methods: bytes for Blob, character data for Clob/NClob.
+4. May throw `SQLException` due to a closed connection, database error, or inability to initialize the LOB.
+5. May throw `SQLFeatureNotSupportedException` if the driver does not support that data type/method.
+6. Creation **does not mean INSERT/UPDATE has run**. To save to a column, bind the LOB to a `PreparedStatement` or perform an appropriate driver operation.
+7. A LOB may use a **locator** tied to the database rather than copying the whole payload onto the heap, so it has its own lifecycle and resources.
 
-### 2.2. Minh họa tạo rỗng rồi ghi
+### 2.2. Illustrating creating empty and then writing
 
 ```java
 Blob blob = connection.createBlob();
@@ -94,16 +94,16 @@ NClob nclob = connection.createNClob();
 nclob.setString(1, nationalText);
 ```
 
-Đoạn này **không độc lập**: `connection` phải là `Connection` hoạt động, `fileBytes` là `byte[]`, `longText` và `nationalText` là `String`, và cần giải phóng tài nguyên sau sử dụng. Đừng copy ba dòng rồi bỏ qua `free()`/close hoặc vòng đời transaction.
+This snippet is **not standalone**: `connection` must be an active `Connection`, `fileBytes` is `byte[]`, `longText` and `nationalText` are `String`, and resources must be freed after use. Do not copy three lines and ignore `free()`/close or transaction lifecycles.
 
-### 2.3. Thứ tự đúng trong luồng ghi dữ liệu
+### 2.3. Correct order in the data write flow
 
 ```text
-Connection (đang mở)
+Connection (open)
     |
-    +--> createBlob()  --> Blob rỗng  --> setBytes / setBinaryStream
-    +--> createClob()  --> Clob rỗng  --> setString / setCharacterStream
-    +--> createNClob() --> NClob rỗng --> setString / setCharacterStream
+    +--> createBlob()  --> empty Blob  --> setBytes / setBinaryStream
+    +--> createClob()  --> empty Clob  --> setString / setCharacterStream
+    +--> createNClob() --> empty NClob --> setString / setCharacterStream
                                       |
                                       v
                        PreparedStatement.setBlob / setClob / setNClob
@@ -112,15 +112,15 @@ Connection (đang mở)
                               executeUpdate()
                                       |
                                       v
-                             giải phóng LOB (free)
+                             release LOB (free)
                                       |
                                       v
-                       kết thúc transaction/đóng Connection
+                       end transaction / close Connection
 ```
 
-Đây là quy trình điển hình; **chi tiết resource lifetime và hỗ trợ tính năng do driver/database quyết định**. Không nên `free` LOB **trước khi** JDBC driver đã tiêu thụ dữ liệu ở bước execute.
+This is a typical flow; **details of resource lifetime and feature support are determined by the driver/database**. Do not `free` the LOB **before** the JDBC driver has consumed the data in the execute step.
 
-## 3. BLOB: ghi/đọc dữ liệu nhị phân
+## 3. BLOB: writing/reading binary data
 
 ### 3.1. `Blob.setBytes(long pos, byte[] bytes)`
 
@@ -129,24 +129,24 @@ byte[] data = {0x00, (byte) 0xFE, 0x41};
 
 Blob blob = connection.createBlob();
 try {
-    int written = blob.setBytes(1, data); // Ghi bắt đầu tại byte thứ nhất.
+    int written = blob.setBytes(1, data); // Write starting at the first byte.
     byte[] copied = blob.getBytes(1, written);
-    // copied có nội dung tương ứng data nếu driver thực hiện thành công.
+    // copied contains content matching data if the driver succeeds.
 } finally {
     blob.free();
 }
 ```
 
-Đây là đoạn tích hợp, cần `connection` thực tế và `throws SQLException` hoặc catch phù hợp. `setBytes` trả **số byte đã ghi**, không trả `Blob`. Ghi vào vị trí bắt đầu **1**, không phải 0 như chỉ số Java array.
+This is an integration snippet, requiring a real `connection` and `throws SQLException` or proper catch. `setBytes` returns **the number of bytes written**, not `Blob`. Writing starts at position **1**, not 0 like Java array indices.
 
-- `pos = 1`: byte đầu tiên của LOB.
-- `getBytes(1, length)`: lấy `length` byte từ vị trí SQL LOB đầu tiên.
-- `Blob.length()`: số byte của BLOB, trả `long`.
-- `setBytes(pos, bytes, offset, len)`: có overload ghi một phần của mảng, với `offset` trong Java array là **0-based**, còn `pos` trong LOB là **1-based**.
+- `pos = 1`: first byte of the LOB.
+- `getBytes(1, length)`: retrieves `length` bytes from the first SQL LOB position.
+- `Blob.length()`: byte count of the BLOB, returning `long`.
+- `setBytes(pos, bytes, offset, len)`: has an overload writing part of an array, where `offset` in the Java array is **0-based**, while `pos` in the LOB is **1-based**.
 
 ### 3.2. `Blob.setBinaryStream(long pos)`
 
-Đối với nội dung lớn hoặc dữ liệu được tạo theo luồng, có thể dùng:
+For large content or streamed data generation, you can use:
 
 ```java
 Blob blob = connection.createBlob();
@@ -154,32 +154,32 @@ try {
     try (OutputStream out = blob.setBinaryStream(1)) {
         out.write(binaryPayload);
     }
-    // Có thể bind blob vào PreparedStatement sau khi writer đã được đóng.
+    // The blob can be bound to PreparedStatement after the writer/stream is closed.
 } finally {
     blob.free();
 }
 ```
 
-Đây là đoạn minh họa, cần import `java.io.OutputStream` và có `binaryPayload` kiểu `byte[]`. Đối với payload thật sự lớn, code thường đọc từng buffer từ source stream và chuyển sang output stream; **đừng tải toàn bộ file vào một mảng** rồi gọi `out.write(binaryPayload)` nếu mục tiêu là streaming để giảm bộ nhớ.
+This is an illustrative snippet requiring `import java.io.OutputStream` and `binaryPayload` of type `byte[]`. For genuinely large payloads, code typically reads buffer by buffer from a source stream and transfers to the output stream; **do not load the whole file into an array** and call `out.write(binaryPayload)` if the goal is streaming to save memory.
 
-`Blob.setBinaryStream` trả `OutputStream` có thể ghi vào BLOB bắt đầu tại vị trí 1; nguồn dữ liệu cần được copy và stream nên được **flush/close đúng lúc** trước khi execute SQL. Driver có thể áp dụng cơ chế buffering/chunking khác nhau.
+`Blob.setBinaryStream` returns an `OutputStream` that writes into the BLOB starting at position 1; the data source should be copied and the stream **flushed/closed properly** before executing SQL. Drivers may apply different buffering/chunking mechanisms.
 
 ### 3.3. `Blob.getBinaryStream()`
 
-Để đọc:
+To read:
 
 ```java
 try (InputStream in = blob.getBinaryStream()) {
     byte[] smallSample = in.readNBytes(1024);
-    // Với dữ liệu lớn: xử lý qua buffer hoặc chuyển sang output stream.
+    // For large data: process via buffer or transfer to an output stream.
 }
 ```
 
-Đây là snippet trong method, cần `blob` đã có dữ liệu, import `java.io.InputStream`, và exception handling (`IOException`, `SQLException`).
+This is a snippet inside a method, requiring a populated `blob`, `import java.io.InputStream`, and exception handling (`IOException`, `SQLException`).
 
-**Không mặc định `Blob.getBytes(1, (int)blob.length())` phù hợp mọi BLOB.** `length()` là `long`, có thể vượt `Integer.MAX_VALUE` hoặc làm tràn bộ nhớ. Dùng stream cho payload lớn và giới hạn kích thước theo nghiệp vụ.
+**Do not assume `Blob.getBytes(1, (int)blob.length())` fits every BLOB.** `length()` is a `long`, which can exceed `Integer.MAX_VALUE` or overflow memory. Use streams for large payloads and enforce business size limits.
 
-### 3.4. Lưu binary bằng prepared statement
+### 3.4. Saving binary via prepared statement
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -189,9 +189,9 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Đây là **snippet tích hợp**, cần bảng `files` có cột tương thích, connection và Blob còn hợp lệ. `?` là parameter marker; dùng `setBlob` thay vì nối byte/data vào SQL string.
+This is an **integration snippet**, requiring a `files` table with a compatible column, and a valid connection and Blob. `?` is a parameter marker; use `setBlob` instead of concatenating bytes/data into a SQL string.
 
-## 4. CLOB: ghi/đọc văn bản dài
+## 4. CLOB: writing/reading long text
 
 ### 4.1. `Clob.setString`
 
@@ -206,9 +206,9 @@ try {
 }
 ```
 
-`setString(1,text)` ghi vào đầu CLOB; `getSubString(1, written)` đọc ký tự từ vị trí đầu tiên. `Clob.length()` trả `long` đo chiều dài character data theo JDBC, **không phải số bytes của UTF-8**.
+`setString(1,text)` writes at the start of the CLOB; `getSubString(1, written)` reads characters from the first position. `Clob.length()` returns a `long` measuring character data length per JDBC, **not UTF-8 byte count**.
 
-Đối với một `String` Java chứa code points ngoài BMP, `String.length()` đếm **UTF-16 code units**, không phải grapheme clusters. Driver/database có thể có đơn vị đếm ký tự theo hệ thống của nó; khi dữ liệu lớn hoặc cần chính xác với supplementary characters, ưu tiên Reader/Writer và test theo schema/driver.
+For a Java `String` containing code points outside the BMP, `String.length()` counts **UTF-16 code units**, not grapheme clusters. The driver/database may have its own character counting unit; when data is large or accuracy with supplementary characters is needed, prefer Reader/Writer and test per schema/driver.
 
 ### 4.2. `Clob.setCharacterStream`
 
@@ -218,30 +218,30 @@ try {
     try (Writer writer = clob.setCharacterStream(1)) {
         writer.write("Nội dung bài viết có dấu tiếng Việt.");
     }
-    // Bind clob sau khi kết thúc writer.
+    // Bind clob after closing writer.
 } finally {
     clob.free();
 }
 ```
 
-Đây là đoạn tích hợp, cần import `java.io.Writer`; không phải mã độc lập. `setCharacterStream(1)` nhận Unicode characters qua `Writer`. Không nhầm với `setAsciiStream` nếu payload chứa ký tự ngoài ASCII.
+This is an integration snippet requiring `import java.io.Writer`; it is not standalone code. `setCharacterStream(1)` accepts Unicode characters via `Writer`. Do not confuse with `setAsciiStream` if the payload contains non-ASCII characters.
 
 ### 4.3. `Clob.getCharacterStream`
 
 ```java
 try (Reader reader = clob.getCharacterStream()) {
-    // Đọc từng buffer ký tự từ reader.
+    // Read character buffers from reader.
     char[] buffer = new char[4096];
     int n;
     while ((n = reader.read(buffer)) != -1) {
-        // Xử lý buffer[0..n).
+        // Process buffer[0..n).
     }
 }
 ```
 
-Đây là snippet đọc, cần import `java.io.Reader` và code xử lý thực tế ở phần loop. Với CLOB lớn, Reader tránh tải toàn bộ nội dung vào `String` nếu pipeline thực sự xử lý theo stream.
+This is a reading snippet requiring `import java.io.Reader` and actual processing code inside the loop. With large CLOBs, Reader avoids loading the entire content into a `String` if the pipeline truly processes as a stream.
 
-### 4.4. Lưu text bằng `setClob`
+### 4.4. Saving text with `setClob`
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -251,25 +251,25 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Đây là đoạn tích hợp; SQL table/column phải tồn tại. Không gọi `clob.free()` trước `ps.executeUpdate()`.
+This is an integration snippet; the SQL table/column must exist. Do not call `clob.free()` before `ps.executeUpdate()`.
 
-## 5. NCLOB: dạng character LOB theo national character set
+## 5. NCLOB: character LOB in the national character set
 
-`NClob` kế thừa `Clob`, nên cú pháp ghi giống CLOB:
+`NClob` extends `Clob`, so the write syntax matches CLOB:
 
 ```java
 NClob nclob = connection.createNClob();
 try {
     nclob.setString(1, "Tài liệu đa ngôn ngữ: Việt Nam, 日本語.");
     try (Reader reader = nclob.getCharacterStream()) {
-        // Đọc nội dung sau khi ghi.
+        // Read content after writing.
     }
 } finally {
     nclob.free();
 }
 ```
 
-Và khi lưu:
+And when saving:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -279,42 +279,42 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Hai đoạn trên là **snippets tích hợp**, cần một Connection còn mở và một SQL schema hỗ trợ `NCLOB`. `NClob` không cung cấp bộ methods hoàn toàn riêng cho đọc ký tự; các methods như `getCharacterStream`, `setString` và `free` **được kế thừa từ `Clob`**.
+Both snippets above are **integration snippets**, requiring an open Connection and a SQL schema supporting `NCLOB`. `NClob` does not provide a completely separate set of character-reading methods; methods such as `getCharacterStream`, `setString`, and `free` **are inherited from `Clob`**.
 
-### 5.1. Khác với `Clob` thế nào?
+### 5.1. How does it differ from `Clob`?
 
-- `Clob` ánh xạ SQL `CLOB`.
-- `NClob` ánh xạ SQL `NCLOB` sử dụng national character set.
-- Cả hai được thao tác từ Java qua chuỗi/stream ký tự.
-- Database/driver quyết định encoding, conversion và kiểu cột thực tế.
-- **Không khẳng định** cứ truyền tiếng Việt vào `Clob` sẽ sai hoặc mất dấu; nhiều database dùng Unicode cho cả `CLOB`.
-- **Không khẳng định** `createNClob` bắt buộc thành công: driver có thể không hỗ trợ NCLOB, ném `SQLFeatureNotSupportedException`.
+- `Clob` maps to SQL `CLOB`.
+- `NClob` maps to SQL `NCLOB` using the national character set.
+- Both are manipulated from Java via character strings/streams.
+- The database/driver determines encoding, conversion, and actual column type.
+- **Do not claim** that passing Vietnamese into `Clob` will fail or lose accents; many databases use Unicode for `CLOB` as well.
+- **Do not claim** `createNClob` must succeed: the driver may not support NCLOB, throwing `SQLFeatureNotSupportedException`.
 
-### 5.2. `setNCharacterStream` và `setNClob` không giống nhau
+### 5.2. `setNCharacterStream` and `setNClob` are not the same
 
-`PreparedStatement` còn có `setNCharacterStream(index, reader[, length])` để truyền text qua Reader cho trường national character types, không cần tạo riêng đối tượng `NClob` trong một số workflow. Điều này hữu ích khi dữ liệu được đọc theo luồng.
+`PreparedStatement` also has `setNCharacterStream(index, reader[, length])` to pass text via Reader for national character types without separately creating an `NClob` object in some workflows. This is useful when data is read as a stream.
 
-So sánh:
+Comparison:
 
-| Cách | Đầu vào | Lúc nào chọn |
+| Approach | Input | When to choose |
 | --- | --- | --- |
-| `ps.setNClob(1, nclob)` | `NClob` đã tạo bằng `createNClob` hoặc lấy từ DB | Khi cần một đối tượng NCLOB để thao tác/bind |
-| `ps.setNClob(1, reader)` | `Reader`, nếu overload/driver hỗ trợ | Truyền character data qua reader |
-| `ps.setNCharacterStream(1, reader)` | `Reader` | Truyền stream ký tự national theo hợp đồng |
-| `ps.setClob(1, clob)` | `Clob` | Cột CLOB theo schema |
-| `ps.setCharacterStream(1, reader)` | `Reader` | Truyền character data dạng stream cho kiểu phù hợp |
+| `ps.setNClob(1, nclob)` | `NClob` created via `createNClob` or fetched from DB | When an NCLOB object is needed for manipulation/binding |
+| `ps.setNClob(1, reader)` | `Reader`, if overload/driver supports it | Transmitting character data via reader |
+| `ps.setNCharacterStream(1, reader)` | `Reader` | Transmitting a national character stream per contract |
+| `ps.setClob(1, clob)` | `Clob` | CLOB column per schema |
+| `ps.setCharacterStream(1, reader)` | `Reader` | Transmitting character data as a stream for suitable types |
 
-**Lưu ý khả năng tương thích:** Dùng `setNClob`/`setNCharacterStream` hay `setClob`/`setCharacterStream` phải căn cứ JDBC driver và cột SQL. Các overload nhận Reader có thể yêu cầu giữ stream mở đến khi driver thực sự tiêu thụ dữ liệu ở `executeUpdate`/`execute`.
+**Compatibility note:** Whether to use `setNClob`/`setNCharacterStream` or `setClob`/`setCharacterStream` must be based on the JDBC driver and SQL column. Overloads taking a Reader may require keeping the stream open until the driver actually consumes the data during `executeUpdate`/`execute`.
 
-## 6. Ví dụ Java 17+ hoàn chỉnh, không cần cài database
+## 6. Complete Java 17+ example, without installing a database
 
-Ví dụ sau tạo một `Connection` bằng **dynamic proxy** và mô phỏng ba phương thức `createBlob`, `createClob`, `createNClob`. Mỗi LOB là một proxy lưu dữ liệu **trong bộ nhớ**. Mã cho phép kiểm thử việc sử dụng interface JDBC, `setBytes`, `setBinaryStream`, `setString`, `setCharacterStream`, `getBinaryStream`, `getCharacterStream`, `free`.
+The following example creates a `Connection` using a **dynamic proxy** and simulates the three methods `createBlob`, `createClob`, and `createNClob`. Each LOB is a proxy storing data **in memory**. The code lets you test using JDBC interfaces, `setBytes`, `setBinaryStream`, `setString`, `setCharacterStream`, `getBinaryStream`, `getCharacterStream`, and `free`.
 
-**Giới hạn minh bạch:** Đây là một **test double**. Nó **không phải JDBC driver**, không kết nối DB, không thực thi SQL và không chứng minh database nào hỗ trợ `NClob`. Các methods ngoài phạm vi minh họa ném `SQLFeatureNotSupportedException`. Hành vi thật của LOB locator, transaction, SQL binding và buffering phải được kiểm chứng với JDBC driver thực tế.
+**Transparent limitation:** This is a **test double**. It is **not a JDBC driver**, connects to no DB, executes no SQL, and proves no database supports `NClob`. Methods outside the illustrated scope throw `SQLFeatureNotSupportedException`. Real LOB locator, transaction, SQL binding, and buffering behavior must be verified against a real JDBC driver.
 
-### 6.1. Tạo file `LobCreationDemo.java`
+### 6.1. Create file `LobCreationDemo.java`
 
-Toàn bộ mã dưới đây được biên dịch bằng `javac --release 17` và chạy trên OpenJDK 24. Nó không phụ thuộc external JAR.
+The entire code below was compiled with `javac --release 17` and run on OpenJDK 24. It has no external JAR dependencies.
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -531,18 +531,18 @@ public final class LobCreationDemo {
 }
 ```
 
-### 6.2. Biên dịch và chạy
+### 6.2. Compiling and running
 
-Từ thư mục chứa file `LobCreationDemo.java`:
+From the directory containing `LobCreationDemo.java`:
 
 ```bash
 javac --release 17 LobCreationDemo.java
 java LobCreationDemo
 ```
 
-Không cần thêm thư viện ngoài JDK. `java.sql` thuộc Java SE và sẽ được javac/java tìm theo module mặc định của classpath app. Khi chạy trên Java 17–25, cú pháp quản lý LOB bằng `free()` như chương trình vẫn hợp lệ.
+No libraries outside the JDK are needed. `java.sql` belongs to Java SE and will be located by javac/java via the default module graph on the app classpath. When running on Java 17–25, managing LOBs with `free()` as in the program remains valid.
 
-### 6.3. Stdout chính xác đã kiểm chứng trên OpenJDK 24
+### 6.3. Exact stdout verified on OpenJDK 24
 
 ```text
 blobInitiallyEmpty=true
@@ -562,44 +562,44 @@ nclobReader=true
 connectionClosed=true
 ```
 
-**Tất cả 15 dòng được xác nhận bằng assertions.** Helper `check` ném `AssertionError` nếu điều kiện sai, nên mỗi `=true` thực sự đến từ một phép kiểm thử đạt. Dữ liệu `Blob` có byte `0xFE` ngoài phạm vi ASCII; `NClob` có chữ tiếng Việt và emoji (code point ngoài BMP). Ví dụ đã biên dịch/thi hành thành công trên JDK 24 bằng `--release 17`.
+**All 15 lines are verified by assertions.** The `check` helper throws `AssertionError` if a condition fails, so each `=true` genuinely comes from a passing check. `Blob` data includes byte `0xFE` outside the ASCII range; `NClob` contains Vietnamese characters and an emoji (non-BMP code point). The example compiled and executed cleanly on JDK 24 with `--release 17`.
 
-### 6.4. Kiến thức rút ra từ chương trình
+### 6.4. Takeaways from the program
 
-| Kết quả | Điều chứng minh |
+| Output | What it demonstrates |
 | --- | --- |
-| `blobInitiallyEmpty` | Factory `createBlob` trả đối tượng ban đầu chưa có data trong mock. |
-| `blobSetBytes` | `setBytes(1, payload)` ghi từ vị trí 1, trả số byte đã ghi. |
-| `blobExact` | `getBytes` đọc đúng byte, bao gồm byte không phải text. |
-| `blobInputStream` | `getBinaryStream` trả `InputStream` đọc data binary. |
-| `blobOutputStream` | `setBinaryStream` nhận bytes; sau khi đóng stream, mock chứa dữ liệu đã ghi. |
-| `blobFree` | Sau `free`, mock từ chối tiếp tục truy cập dữ liệu. |
-| `clobInitiallyEmpty` | Factory `createClob` trả text LOB rỗng. |
-| `clobSetString` | `setString(1, value)` ghi nội dung Unicode từ vị trí đầu tiên. |
-| `clobExact` | `getSubString` trả về chính xác văn bản tiếng Việt. |
-| `clobReader` | `getCharacterStream` trả `Reader` để đọc theo luồng. |
-| `nclobInitiallyEmpty` | Factory `createNClob` trả NClob rỗng. |
+| `blobInitiallyEmpty` | Factory `createBlob` returns an object initially containing no data in the mock. |
+| `blobSetBytes` | `setBytes(1, payload)` writes from position 1, returning the byte count written. |
+| `blobExact` | `getBytes` reads exact bytes, including non-text bytes. |
+| `blobInputStream` | `getBinaryStream` returns an `InputStream` to read binary data. |
+| `blobOutputStream` | `setBinaryStream` accepts bytes; after closing the stream, the mock holds the written data. |
+| `blobFree` | After `free`, the mock rejects further access to the data. |
+| `clobInitiallyEmpty` | Factory `createClob` returns an empty text LOB. |
+| `clobSetString` | `setString(1, value)` writes Unicode content starting at the first position. |
+| `clobExact` | `getSubString` returns exact Vietnamese text. |
+| `clobReader` | `getCharacterStream` returns a `Reader` for streaming reads. |
+| `nclobInitiallyEmpty` | Factory `createNClob` returns an empty NClob. |
 | `nclobIsClob` | `NClob` extends `Clob`. |
-| `nclobWriter` | `setCharacterStream` chấp nhận nội dung tiếng Việt và emoji. |
-| `nclobReader` | Đọc `NClob` qua `Reader`, không qua byte stream. |
-| `connectionClosed` | `Connection` được đóng tự động bởi `try-with-resources`. |
+| `nclobWriter` | `setCharacterStream` accepts Vietnamese and emoji content. |
+| `nclobReader` | Reading `NClob` via `Reader`, not via a byte stream. |
+| `connectionClosed` | `Connection` is automatically closed by `try-with-resources`. |
 
-**Không suy rộng hành vi mock sang driver thật.** `MemoryLob` trong chương trình chỉ cho phép `pos=1`, một tập phương thức nhỏ và giữ toàn bộ dữ liệu trong heap. Nó không mô tả transaction, locator, memory allocation hay byte encoding của một RDBMS.
+**Do not generalize mock behavior to real drivers.** `MemoryLob` in the program only permits `pos=1`, a small subset of methods, and holds all data on the heap. It does not model transactions, locators, memory allocation, or byte encoding of an RDBMS.
 
-### 6.5. Tại sao dùng dynamic proxy?
+### 6.5. Why use a dynamic proxy?
 
-Một JDBC `Connection` có rất nhiều methods. Nếu tự implement thủ công chỉ để trả LOB giả, ví dụ sẽ chứa hàng trăm dòng methods không liên quan. `Proxy.newProxyInstance` tạo object implement interface với `InvocationHandler`; các methods không được mock hỗ trợ cố ý ném `SQLFeatureNotSupportedException`.
+A JDBC `Connection` has many methods. Implementing it manually just to return fake LOBs would produce hundreds of lines of unrelated methods. `Proxy.newProxyInstance` creates an object implementing the interface with an `InvocationHandler`; unsupported methods intentionally throw `SQLFeatureNotSupportedException`.
 
-Một mock giúp **học và test cách sử dụng API**, nhưng không thay thế driver thật. Nếu đưa ứng dụng vào production, nên dùng driver/database integration test, không xây một “JDBC driver” từ handler này.
+A mock helps **learn and test API usage**, but does not replace a real driver. When deploying an application to production, use driver/database integration tests rather than building a "JDBC driver" out of this handler.
 
-## 7. Ghi ba loại LOB vào SQL bằng PreparedStatement
+## 7. Writing all three LOB types to SQL with PreparedStatement
 
-Phần này minh họa **cách tích hợp**, không thể chạy độc lập vì cần driver, `DataSource` và bảng database thật.
+This section illustrates **integration**, and cannot run standalone because it needs a real driver, `DataSource`, and database table.
 
-Giả sử schema có:
+Assume the schema has:
 
 ```sql
--- Minh họa khái niệm; cú pháp khai báo NCLOB khác nhau theo DBMS.
+-- Conceptual illustration; NCLOB declaration syntax varies by DBMS.
 CREATE TABLE documents (
     file_content BLOB,
     body_text CLOB,
@@ -607,9 +607,9 @@ CREATE TABLE documents (
 );
 ```
 
-**Không mặc định đoạn SQL tương thích mọi DBMS.** Một số hệ quản trị dùng `BLOB`/`CLOB`/`NCLOB` khác nhau hoặc không có national type riêng. Khi triển khai, dùng đúng DDL của database và driver đang sử dụng.
+**Do not assume this SQL is compatible with every DBMS.** Some DBMSs use `BLOB`/`CLOB`/`NCLOB` differently or lack a separate national type. In deployment, use the exact DDL of the database and driver in use.
 
-Một method dùng `Connection` có sẵn:
+A method using an existing `Connection`:
 
 ```java
 static int insertDocument(Connection connection,
@@ -649,90 +649,90 @@ static int insertDocument(Connection connection,
 }
 ```
 
-Đây là **method snippet**, cần các imports `java.sql.Blob`, `Clob`, `NClob`, `Connection`, `PreparedStatement`, `SQLException`. Nó không có `main`; chỉ chạy khi connection thật và DB schema phù hợp. Các `finally` lồng nhau bảo đảm mỗi `free()` đều **được thử gọi**, dù lần giải phóng trước có lỗi.
+This is a **method snippet**, requiring imports `java.sql.Blob`, `Clob`, `NClob`, `Connection`, `PreparedStatement`, `SQLException`. It has no `main`; it runs only with a real connection and matching DB schema. The nested `finally` blocks ensure every `free()` is **attempted**, even if a previous release fails.
 
-**Quan trọng về exception:** Ví dụ này ưu tiên dọn sạch tài nguyên. Trong code production có nhiều lỗi đồng thời, một `SQLException` từ `free` có thể che mất exception chính từ `executeUpdate`. Có thể dùng một utility quản lý suppressed exceptions, hoặc với JDK 26+ dùng `AutoCloseable`/try-with-resources theo phiên bản runtime; cần thử với driver thực tế. Không lờ lỗi release nhưng cũng không làm mất nguyên nhân chính.
+**Important regarding exceptions:** This example prioritizes resource cleanup. In production code with concurrent errors, a `SQLException` from `free` can mask the primary exception from `executeUpdate`. You can use a utility managing suppressed exceptions, or with JDK 26+ use `AutoCloseable`/try-with-resources per runtime version; test with the real driver. Do not ignore release errors, yet do not lose the primary cause either.
 
-### 7.1. Tại sao bind trước khi execute?
+### 7.1. Why bind before executing?
 
-`ps.setBlob(1, b)`, `ps.setClob(2, c)` và `ps.setNClob(3, n)` **gán tham số**. Câu SQL thực sự thực thi ở `ps.executeUpdate()`. Thời điểm driver đọc dữ liệu từ LOB có thể phụ thuộc driver; vì vậy không gọi `free` trên đối tượng cần dùng **trước execute**.
+`ps.setBlob(1, b)`, `ps.setClob(2, c)`, and `ps.setNClob(3, n)` **assign parameters**. The SQL statement actually executes at `ps.executeUpdate()`. When the driver reads data from the LOB may depend on the driver; therefore, do not call `free` on objects still needed **before execution**.
 
-### 7.2. LOB có được lưu chỉ vì đã gọi create?
+### 7.2. Is a LOB saved simply by calling create?
 
-**Không.** `connection.createBlob()` hoặc `createNClob()` tạo một đối tượng JDBC có thể cần tài nguyên tạm thời, nhưng không tự thực hiện `INSERT` vào bảng nghiệp vụ của bạn. Cần thao tác SQL và transaction thành công theo contract.
+**No.** `connection.createBlob()` or `createNClob()` creates a JDBC object that may hold temporary resources, but does not perform an `INSERT` into your business table. A SQL operation and successful transaction are required per contract.
 
-### 7.3. Transaction và đóng Connection
+### 7.3. Transactions and closing Connection
 
-`Connection` có chế độ auto-commit và transaction như JDBC thông thường. Một LOB có thể sử dụng locator sống trong phạm vi transaction được tạo. Do đó:
+`Connection` has auto-commit and transaction modes as usual in JDBC. A LOB may use a locator valid within the transaction in which it was created. Hence:
 
-- Giữ Connection còn hợp lệ trong khi ghi, bind, execute và khi thực hiện thao tác cần locator.
-- Nếu dùng `setAutoCommit(false)`, thực hiện `commit`/`rollback` rõ ràng theo chính sách nghiệp vụ.
-- Không giữ một `Blob` hoặc `Clob` để đọc sau khi Connection/transaction đã kết thúc nếu driver không bảo đảm.
-- Với connection pool, đóng **logical handle** đúng vòng đời; đừng tách LOB locator khỏi transaction hoặc giữ trong cache toàn cục.
-- `free()` giải phóng tài nguyên LOB; **không phải `commit()` hoặc `rollback()`**.
+- Keep the Connection valid while writing, binding, executing, and performing operations requiring the locator.
+- If using `setAutoCommit(false)`, perform explicit `commit`/`rollback` per business policy.
+- Do not retain a `Blob` or `Clob` to read after the Connection/transaction has ended unless guaranteed by the driver.
+- With a connection pool, close the **logical handle** according to lifecycle; do not detach a LOB locator from its transaction or store it in a global cache.
+- `free()` releases LOB resources; **it is not `commit()` or `rollback()`**.
 
-## 8. Một thay đổi quan trọng ở Java SE 26: LOB hỗ trợ AutoCloseable
+## 8. An important change in Java SE 26: LOBs support AutoCloseable
 
-**Đây là kiến thức hiện hành dễ bị thiếu nếu chỉ đọc tutorial Java 17 hoặc cũ hơn.** Trong **JDK 26/JDBC 4.5 MR**, các interfaces `Blob`, `Clob`, `NClob` (cùng một số JDBC SQL types khác) được cập nhật để hỗ trợ `AutoCloseable`. Methods `close()` mặc định gọi `free()`.
+**This is current knowledge easily missed if reading only Java 17 or older tutorials.** In **JDK 26 / JDBC 4.5 MR**, the `Blob`, `Clob`, and `NClob` interfaces (along with some other JDBC SQL types) were updated to support `AutoCloseable`. Default `close()` methods call `free()`.
 
-| JDK target | `Blob/Clob/NClob` là AutoCloseable? | Quản lý tài nguyên phù hợp |
+| JDK target | Are `Blob/Clob/NClob` AutoCloseable? | Appropriate resource management |
 | --- | --- | --- |
-| **Java 17–25** | **Chưa** (không thể compile try-with-resources trực tiếp trên biến `Blob`/`Clob`) | Gọi `free()` tường minh trong `finally` |
-| **Java 26+** | **Có**; `close()` gọi `free()` theo default implementation | Có thể dùng `try-with-resources` trực tiếp; hoặc vẫn dùng `free()` |
- 
-### 8.1. Mã đúng cho Java 17+
+| **Java 17–25** | **No** (cannot compile try-with-resources directly on `Blob`/`Clob` variables) | Call `free()` explicitly in `finally` |
+| **Java 26+** | **Yes**; `close()` calls `free()` via default implementation | Can use `try-with-resources` directly; or still use `free()` |
+
+### 8.1. Correct code for Java 17+
 
 ```java
 Blob blob = connection.createBlob();
 try {
     blob.setBytes(1, data);
-    // Dùng blob theo contract JDBC.
+    // Use blob per JDBC contract.
 } finally {
     blob.free();
 }
 ```
 
-Đoạn minh họa trên tương thích Java 17 và JDK 26. Nó không giả định `Blob` đã implement `AutoCloseable` ở Java 17.
+The snippet above is compatible with Java 17 and JDK 26. It does not assume `Blob` already implements `AutoCloseable` in Java 17.
 
-### 8.2. Mã chỉ compile khi target JDK 26+
+### 8.2. Code that only compiles when targeting JDK 26+
 
 ```java
-// Chỉ dùng khi biên dịch với --release 26 / target Java 26+.
+// Use only when compiling with --release 26 / Java 26+ target.
 try (Blob blob = connection.createBlob();
      Clob clob = connection.createClob();
      NClob nclob = connection.createNClob()) {
     blob.setBytes(1, bytes);
     clob.setString(1, text);
     nclob.setString(1, nationalText);
-    // Bind và execute SQL trước khi kết thúc scope này.
+    // Bind and execute SQL before exiting this scope.
 }
 ```
 
-Đây là **snippet Java 26+**, không nằm trong chương trình Java 17+ đã kiểm thử. `blob`, `clob`, `nclob` được tự động gọi `close()` theo thứ tự ngược lúc rời scope; JDK 26 `close` mặc định gọi `free`. Dùng `--release 17` sẽ **không biên dịch** snippet này với các interface LOB; đó là sự khác biệt phiên bản có chủ đích.
+This is a **Java 26+ snippet**, not included in the tested Java 17+ program. `blob`, `clob`, and `nclob` automatically have `close()` called in reverse order upon exiting the scope; JDK 26 `close` delegates to `free` by default. Using `--release 17` will **fail to compile** this snippet for the LOB interfaces; that version difference is intentional.
 
-**Cảnh báo:** `try-with-resources` giúp dọn dẹp, nhưng không tự làm INSERT, COMMIT hoặc xử lý compatibility NCLOB cho database. Chỉ sử dụng khi runtime/driver và target compilation thực sự hỗ trợ.
+**Warning:** `try-with-resources` handles cleanup, but does not automatically INSERT, COMMIT, or handle NCLOB database compatibility. Only use it when the runtime/driver and compilation target genuinely support it.
 
-### 8.3. Vì sao bài vẫn dùng `free()` trong ví dụ chính?
+### 8.3. Why does the lesson still use `free()` in the main example?
 
-Chương trình độc lập đặt mục tiêu chạy từ **Java 17 trở lên**. `free()` là API còn hiệu lực và tương thích từ nhiều phiên bản JDBC. Vì vậy sử dụng `free` cho bài thực hành không phải dạy một kỹ thuật lỗi thời: đó là cách quản lý LOB hợp lệ trên Java 17–25, và vẫn hợp lệ trên Java 26+.
+The standalone program targets running on **Java 17 and above**. `free()` is a valid API compatible across many JDBC versions. Thus using `free` in the practice exercise is not teaching an obsolete technique: it is the valid LOB management approach on Java 17–25, and remains valid on Java 26+.
 
-Tham khảo **[Oracle JDK 26 Release Notes — Add JDBC 4.5 MR Support](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html)** và Javadoc Java SE 26 phần `Blob.close`/`Clob.close`.
+See **[Oracle JDK 26 Release Notes — Add JDBC 4.5 MR Support](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html)** and Java SE 26 Javadoc for `Blob.close`/`Clob.close`.
 
-## 9. Streaming hay buffer toàn bộ LOB?
+## 9. Streaming or buffering the entire LOB?
 
-Việc chọn API ghi ảnh hưởng trực tiếp **bộ nhớ, thời gian thực thi và hiệu năng**.
+The choice of write API directly impacts **memory, execution time, and performance**.
 
-| Nhu cầu | Cách trực tiếp | Cách streaming |
+| Need | Direct approach | Streaming approach |
 | --- | --- | --- |
-| Binary nhỏ đã có `byte[]` | `blob.setBytes(1, bytes)` | `blob.setBinaryStream(1)` |
-| Text nhỏ đã có `String` | `clob.setString(1, text)` | `clob.setCharacterStream(1)` |
-| National text nhỏ | `nclob.setString(1, text)` | `nclob.setCharacterStream(1)` |
-| Insert binary source rất lớn | Tránh `Files.readAllBytes` nếu giới hạn RAM | `PreparedStatement.setBinaryStream(...)` hoặc stream ghi vào Blob |
-| Insert text source lớn | Tránh tải toàn bộ vào một `String` | `setCharacterStream`, `setClob(index,Reader)` hoặc `setNCharacterStream` theo DB |
-| Đọc dữ liệu BLOB lớn | Tránh cast `(int) blob.length()` rồi cấp phát mảng khổng lồ | `getBinaryStream()` và xử lý theo buffer |
-| Đọc CLOB/NCLOB lớn | Tránh `getSubString(1,(int)clob.length())` | `getCharacterStream()` và xử lý từng phần |
+| Small binary already in `byte[]` | `blob.setBytes(1, bytes)` | `blob.setBinaryStream(1)` |
+| Small text already in `String` | `clob.setString(1, text)` | `clob.setCharacterStream(1)` |
+| Small national text | `nclob.setString(1, text)` | `nclob.setCharacterStream(1)` |
+| Insert very large binary source | Avoid `Files.readAllBytes` if RAM is constrained | `PreparedStatement.setBinaryStream(...)` or stream write into Blob |
+| Insert large text source | Avoid loading everything into one `String` | `setCharacterStream`, `setClob(index,Reader)`, or `setNCharacterStream` per DB |
+| Read large BLOB data | Avoid casting `(int) blob.length()` and allocating huge arrays | `getBinaryStream()` and process via buffer |
+| Read large CLOB/NCLOB | Avoid `getSubString(1,(int)clob.length())` | `getCharacterStream()` and process incrementally |
 
-### 9.1. Ví dụ ghi file qua OutputStream
+### 9.1. Example writing a file via OutputStream
 
 ```java
 try (InputStream source = Files.newInputStream(file);
@@ -741,11 +741,11 @@ try (InputStream source = Files.newInputStream(file);
 }
 ```
 
-Đây là **snippet tích hợp** cần biến `file` kiểu `Path`, `blob` còn mở và imports `java.io.*`, `java.nio.file.Files`. `InputStream.transferTo` (Java 9+) chuyển dữ liệu theo luồng. Bộ nhớ nội bộ, số lần gửi xuống database và tốc độ phụ thuộc driver.
+This is an **integration snippet** requiring a `Path` variable `file`, an open `blob`, and imports `java.io.*`, `java.nio.file.Files`. `InputStream.transferTo` (Java 9+) transfers data as a stream. Internal memory, number of database round-trips, and speed depend on the driver.
 
-### 9.2. Có cần gọi createBlob trước nếu chỉ có InputStream?
+### 9.2. Do you need to call createBlob first if you only have an InputStream?
 
-Không nhất thiết. JDBC `PreparedStatement` có overload nhận stream trực tiếp:
+Not necessarily. JDBC `PreparedStatement` has overloads accepting streams directly:
 
 ```java
 try (InputStream in = Files.newInputStream(file);
@@ -756,19 +756,19 @@ try (InputStream in = Files.newInputStream(file);
 }
 ```
 
-Đây là **snippet tích hợp**; cần driver/database và các imports. Khi source đã là stream, cách này có thể ít bước hơn so với tạo một Blob trung gian. Driver có thể hỗ trợ/đòi overload có độ dài, có thể buffer nội bộ và thường chỉ đọc stream khi execute.
+This is an **integration snippet**; it requires a driver/database and imports. When the source is already a stream, this approach can take fewer steps than creating an intermediate Blob. The driver may support/require the length overload, may buffer internally, and typically reads the stream only upon execution.
 
-**Không mặc định “streaming API” luôn thực hiện truyền dữ liệu không buffer.** Đo/quan sát với driver cụ thể khi dữ liệu rất lớn.
+**Do not assume a "streaming API" always performs unbuffered data transmission.** Measure/observe with the specific driver for very large data.
 
-### 9.3. Ký tự tiếng Việt và encoding
+### 9.3. Vietnamese characters and encoding
 
-`Writer`/`Reader` làm việc với **characters** ở phía Java. Tầng JDBC driver chịu trách nhiệm convert sang encoding/national charset của database. Với `InputStream`/`OutputStream` của `Blob`, bạn làm việc với **bytes thô**, không có chuyển đổi ngôn ngữ.
+`Writer`/`Reader` work with **characters** on the Java side. The JDBC driver layer handles converting to the database's encoding/national charset. With `Blob`'s `InputStream`/`OutputStream`, you work with **raw bytes**, with no language conversion.
 
-Vì vậy khi lưu văn bản từ file UTF-8, một pipeline có thể là `Files.newBufferedReader(file, StandardCharsets.UTF_8)` rồi `setCharacterStream`/`setNCharacterStream`. Không đọc file UTF-8 thành bytes rồi đưa vào CLOB như dữ liệu nhị phân mà kỳ vọng database tự giải mã chính xác.
+Therefore, when saving text from a UTF-8 file, a suitable pipeline is `Files.newBufferedReader(file, StandardCharsets.UTF_8)` followed by `setCharacterStream`/`setNCharacterStream`. Do not read a UTF-8 file as bytes and put it into a CLOB as binary data expecting the database to decode it properly.
 
-## 10. Vị trí 1-based và kích thước dữ liệu
+## 10. 1-based positions and data sizes
 
-### 10.1. Các cặp tham số dễ nhầm
+### 10.1. Easily confused parameter pairs
 
 ```java
 blob.setBytes(1, bytes);           // 1-based LOB position
@@ -781,30 +781,30 @@ nclob.setString(1, unicodeText);   // 1-based LOB position
 nclob.getSubString(1, count);      // 1-based LOB position
 ```
 
-Ngược lại `byte[]`/`char[]` có chỉ số `0-based`. `Blob.setBytes(pos, bytes, offset, len)` trộn **LOB position** và **array offset**, cần kiểm tra mỗi đơn vị.
+Conversely, `byte[]`/`char[]` have `0-based` indices. `Blob.setBytes(pos, bytes, offset, len)` mixes **LOB position** and **array offset**, requiring checking each unit.
 
-### 10.2. Khi `length()` lớn hơn int
+### 10.2. When `length()` is larger than int
 
-`Blob.length()` và `Clob.length()` trả `long`. `Blob.getBytes`/`Clob.getSubString` có tham số chiều dài `int`. Với LOB rất lớn:
+`Blob.length()` and `Clob.length()` return `long`. `Blob.getBytes`/`Clob.getSubString` take an `int` length parameter. For very large LOBs:
 
 ```java
 long lobLength = blob.length();
-// Không cast không kiểm tra: int bytes = (int) lobLength;
+// Do not cast without checking: int bytes = (int) lobLength;
 ```
 
-Nên stream theo buffer thay vì đọc hết vào RAM. Nếu nghiệp vụ thật sự cần mảng, kiểm tra dữ liệu nằm trong giới hạn bộ nhớ và chiều dài `int` trước khi cấp phát.
+You should stream using a buffer instead of reading everything into RAM. If business logic genuinely needs an array, verify the data fits within memory limits and `int` length bounds before allocating.
 
-### 10.3. Chuỗi có emoji, dấu tiếng Việt
+### 10.3. Strings with emoji and Vietnamese diacritics
 
-Một `String` Java có thể chứa supplementary code points (emoji) biểu diễn bằng **hai UTF-16 code units**. `String.length()` không phải số ký tự người dùng nhìn thấy. Trong mock, `String.length()` được dùng để đo chiều dài nội bộ theo implementation của mock. Với database thật, hãy kiểm thử quy tắc length/substring của driver và tránh dùng số code points thay thế tùy ý cho JDBC character offsets.
+A Java `String` can contain supplementary code points (emoji) represented as **two UTF-16 code units**. `String.length()` is not the user-visible character count. In the mock, `String.length()` is used to measure internal length per the mock's implementation. With a real database, test the driver's length/substring rules and avoid arbitrarily substituting code point counts for JDBC character offsets.
 
-## 11. Vòng đời và ownership của LOB
+## 11. LOB lifecycle and ownership
 
-### 11.1. LOB thường gắn với Connection và transaction
+### 11.1. LOBs are typically tied to Connection and transaction
 
-Javadoc mô tả các LOB dạng locator (con trỏ logic tới dữ liệu DB) thường chỉ hợp lệ trong transaction nơi chúng được tạo. Một số driver có thể materialize dữ liệu trong bộ nhớ, nhưng **không được xem đó là bảo đảm chung**.
+Javadoc states that locator-based LOBs (logical pointers to DB data) are generally valid only within the transaction in which they were created. Some drivers may materialize data in memory, but **that must not be treated as a general guarantee**.
 
-Ví dụ không nên làm:
+Example of what not to do:
 
 ```java
 static Blob getBlobAndCloseConnection(DataSource ds) throws SQLException {
@@ -814,99 +814,99 @@ static Blob getBlobAndCloseConnection(DataSource ds) throws SQLException {
 }
 ```
 
-Đây là **anti-pattern minh họa**: hàm trả LOB được tạo từ một Connection đã đóng. Đối tượng có thể trở nên không hợp lệ ngay khi caller sử dụng. Mã chỉ trình bày điểm sai, không nên áp dụng.
+This is an **illustrative anti-pattern**: the function returns a LOB created from a closed Connection. The object may become invalid immediately upon use by the caller. The code only demonstrates the flaw and should not be applied.
 
-### 11.2. `free()` không giống `close()` của Connection
+### 11.2. `free()` is not the same as Connection `close()`
 
-- `Blob.free()`: giải phóng tài nguyên do **Blob** giữ.
-- `Clob.free()`/`NClob.free()`: giải phóng tài nguyên **character LOB**.
-- `Connection.close()`: kết thúc logical JDBC connection handle; với pool, nó có thể trả connection về pool.
-- `PreparedStatement.close()`: giải phóng statement resources.
-- `InputStream.close()`/`Writer.close()`: giải phóng stream I/O.
+- `Blob.free()`: releases resources held by the **Blob**.
+- `Clob.free()`/`NClob.free()`: releases **character LOB** resources.
+- `Connection.close()`: ends the logical JDBC connection handle; with a pool, it may return the connection to the pool.
+- `PreparedStatement.close()`: releases statement resources.
+- `InputStream.close()`/`Writer.close()`: releases I/O streams.
 
-**Không gộp** các loại resource này thành một đối tượng và mặc định đóng một loại sẽ dọn sạch tất cả loại còn lại ngay lập tức. Dọn LOB theo contract, rồi đóng statement/connection đúng vòng đời.
+**Do not lump** these resource types into one object and assume closing one immediately cleans up all others. Clean up LOBs per contract, then close statements/connections according to their lifecycles.
 
-### 11.3. Nên giải phóng khi nào?
+### 11.3. When should you release?
 
-Khi đã hoàn tất các thao tác cần LOB, sau khi stream liên quan và SQL statement đã được driver tiêu thụ:
+Once operations needing the LOB are finished, after related streams and the SQL statement have been consumed by the driver:
 
 ```text
 create LOB
-  -> ghi data
-  -> đóng output stream/writer
+  -> write data
+  -> close output stream/writer
   -> bind parameter
   -> execute statement
-  -> không cần LOB nữa
+  -> LOB no longer needed
   -> free LOB
-  -> transaction commit/rollback theo ứng dụng
-  -> trả connection về pool
+  -> commit/rollback transaction per application
+  -> return connection to pool
 ```
 
-Chi tiết giữa free/commit phụ thuộc driver và pattern sử dụng; phải kiểm thử khi LOB có locator hoặc dữ liệu được đọc/ghi sau execute.
+Details between free/commit depend on the driver and usage pattern; test when the LOB uses a locator or data is read/written after execution.
 
-### 11.4. LOB không dùng chung giữa nhiều requests
+### 11.4. Do not share LOBs across multiple requests
 
-Không giữ một `Blob`/`Clob` tạo từ request A trong singleton rồi đưa sang request B đang dùng Connection khác. LOB có thể mang state, locator và tài nguyên gắn với session/transaction ban đầu. Tương tự, không để client API nhận trực tiếp đối tượng `Blob` mà hệ thống đã đóng Connection.
+Do not hold a `Blob`/`Clob` created in request A inside a singleton and pass it to request B using another Connection. A LOB may carry state, locators, and resources tied to the original session/transaction. Likewise, do not expose a `Blob` object directly to an API client after the system has closed the Connection.
 
-Với service boundary, nên chuyển dữ liệu qua stream có vòng đời xác định, lưu file/object storage nếu nghiệp vụ phù hợp, hoặc trích xuất payload theo contract trước khi giải phóng JDBC resources.
+Across service boundaries, transfer data via a stream with a defined lifetime, store in file/object storage if appropriate, or extract the payload per contract before releasing JDBC resources.
 
-## 12. Xử lý SQLException và trường hợp driver không hỗ trợ
+## 12. Handling SQLException and unsupported driver cases
 
-Cả ba `Connection.create...` đều có thể ném `SQLException`. Theo Javadoc, nếu JDBC driver **không hỗ trợ** loại LOB tương ứng, có thể ném `SQLFeatureNotSupportedException`.
+All three `Connection.create...` methods may throw `SQLException`. According to Javadoc, if the JDBC driver **does not support** the corresponding LOB type, it may throw `SQLFeatureNotSupportedException`.
 
 ```java
 try {
     NClob nclob = connection.createNClob();
     try {
         nclob.setString(1, text);
-        // Bind vào cột NCLOB thích hợp.
+        // Bind to an appropriate NCLOB column.
     } finally {
         nclob.free();
     }
 } catch (SQLFeatureNotSupportedException unsupported) {
-    // Driver/schema không hỗ trợ hành vi được yêu cầu.
-    // Chọn giải pháp theo contract và loại cột thực tế.
+    // Driver/schema does not support the requested behavior.
+    // Choose a solution per contract and actual column type.
 }
 ```
 
-Đây là snippet tích hợp, cần `connection`, `text` và imports tương ứng. Không nên catch exception rồi âm thầm chuyển nội dung Unicode sang bytes ASCII: có thể làm mất dữ liệu.
+This is an integration snippet requiring `connection`, `text`, and corresponding imports. Do not catch the exception and silently convert Unicode content to ASCII bytes: that can lose data.
 
-### 12.1. Không có driver là một lỗi riêng
+### 12.1. Missing driver is a separate failure
 
-`DriverManager.getConnection(...)` hoặc `dataSource.getConnection()` có thể thất bại vì URL/credentials/network hoặc thiếu driver. Đó **không phải** cùng lỗi với `createNClob()` không hỗ trợ data type. Trình tự debug:
+`DriverManager.getConnection(...)` or `dataSource.getConnection()` may fail due to URL/credentials/network or a missing driver. That is **not** the same error as `createNClob()` not supporting a data type. Debugging checklist:
 
-1. Đã lấy được Connection thật chưa?
-2. Connection còn mở không?
-3. Driver đang dùng phiên bản nào?
-4. DB có cột/data type `BLOB`, `CLOB`, `NCLOB` tương ứng không?
-5. `createBlob/Clob/NClob` có được driver triển khai không?
-6. `setBlob/Clob/NClob` có hỗ trợ cách binding hiện tại không?
-7. Stream đã ghi/đóng đúng thời điểm trước execute chưa?
-8. Transaction/locator chưa hết lifetime chứ?
-9. Giới hạn kích thước của DB/column và storage quota có phù hợp không?
+1. Was a real Connection obtained?
+2. Is the Connection still open?
+3. Which driver version is in use?
+4. Does the DB have the corresponding `BLOB`, `CLOB`, or `NCLOB` column/data type?
+5. Is `createBlob/Clob/NClob` implemented by the driver?
+6. Does `setBlob/Clob/NClob` support the current binding approach?
+7. Was the stream written/closed at the right time before execution?
+8. Have the transaction/locator lifetimes not yet expired?
+9. Are DB/column size limits and storage quotas appropriate?
 
-### 12.2. Fallback có điều kiện
+### 12.2. Conditional fallback
 
-Nếu driver không hỗ trợ `createBlob` nhưng có `PreparedStatement.setBinaryStream`, ứng dụng **có thể** chuyển sang stream binding nếu data type và driver hỗ trợ. Nếu `createNClob` không hỗ trợ nhưng schema dùng một CLOB Unicode bình thường, **có thể** dùng `Clob` hoặc `setCharacterStream` tùy contract.
+If the driver does not support `createBlob` but provides `PreparedStatement.setBinaryStream`, the application **may** switch to stream binding if the data type and driver support it. If `createNClob` is unsupported while the schema uses a normal Unicode CLOB, you **may** use `Clob` or `setCharacterStream` depending on the contract.
 
-**Không thay `NCLOB` bằng `BLOB` hoặc tự chuyển text sang mã hóa bất kỳ** chỉ để loại exception. Việc thay đổi loại dữ liệu đòi hiểu rõ schema, encoding và yêu cầu nghiệp vụ.
+**Do not replace `NCLOB` with `BLOB` or arbitrarily convert text to some encoding** just to eliminate an exception. Changing data types requires clearly understanding schema, encoding, and business requirements.
 
-### 12.3. Dọn dẹp khi có exception
+### 12.3. Cleanup when exceptions occur
 
-Với Java 17–25, `Blob`/`Clob`/`NClob` không phải `AutoCloseable` trực tiếp. Vì thế dùng `finally` để `free` là cần thiết. Nếu một phương thức `free` có thể ném, code production nên bảo toàn exception chính và thêm lỗi release dưới dạng **suppressed exceptions** hoặc sử dụng utility dọn dẹp được kiểm thử. Một vòng lặp `free` “best effort” tự nuốt mọi lỗi cũng có thể che leak trong môi trường nhạy cảm.
+In Java 17–25, `Blob`/`Clob`/`NClob` are not directly `AutoCloseable`. Therefore, using `finally` to `free` is necessary. If a `free` method can throw, production code should preserve the primary exception and attach release errors as **suppressed exceptions** or use a tested cleanup utility. A "best effort" `free` block that swallows all errors can also hide leaks in sensitive environments.
 
-## 13. So sánh `createBlob` với `ResultSet.getBlob`
+## 13. Comparing `createBlob` with `ResultSet.getBlob`
 
-| API | Khi dùng | Ý nghĩa |
+| API | When to use | Meaning |
 | --- | --- | --- |
-| `connection.createBlob()` | Tạo LOB rỗng để ghi data mới | Tạo đối tượng BLOB mới, chưa chứa dữ liệu |
-| `resultSet.getBlob(index)` | Đọc BLOB từ một cột trong hàng kết quả | Nhận giá trị BLOB đã lưu |
-| `connection.createClob()` | Tạo character LOB rỗng | Chuẩn bị data text để ghi |
-| `resultSet.getClob(index)` | Đọc CLOB từ query result | Nhận text LOB đã lưu |
-| `connection.createNClob()` | Tạo national character LOB rỗng | Chuẩn bị NCLOB nếu có support |
-| `resultSet.getNClob(index)` | Đọc NCLOB từ query result | Nhận national text LOB |
+| `connection.createBlob()` | Create an empty LOB to write new data | Creates a new BLOB object, not yet containing data |
+| `resultSet.getBlob(index)` | Read a BLOB from a column in a result row | Retrieves an already stored BLOB value |
+| `connection.createClob()` | Create an empty character LOB | Prepares text data for writing |
+| `resultSet.getClob(index)` | Read a CLOB from a query result | Retrieves a stored text LOB |
+| `connection.createNClob()` | Create an empty national character LOB | Prepares an NCLOB if supported |
+| `resultSet.getNClob(index)` | Read an NCLOB from a query result | Retrieves a national text LOB |
 
-Hai hướng **tạo** và **đọc từ DB** không hoán đổi. Ví dụ:
+The two directions—**creating** and **reading from the DB**—are not interchangeable. For example:
 
 ```java
 try (PreparedStatement ps = connection.prepareStatement(
@@ -918,7 +918,7 @@ try (PreparedStatement ps = connection.prepareStatement(
             if (saved != null) {
                 try {
                     try (InputStream in = saved.getBinaryStream()) {
-                        // Đọc/stream nội dung vào đích phù hợp.
+                        // Read/stream content to an appropriate destination.
                     }
                 } finally {
                     saved.free();
@@ -929,133 +929,133 @@ try (PreparedStatement ps = connection.prepareStatement(
 }
 ```
 
-Đây là đoạn **tích hợp** với bảng `documents` có cột BLOB. Nó không chạy nếu không có DB, và kiểm tra `saved != null` vì cột SQL có thể là `NULL`. Không gọi `getBlob` trên một kết quả NULL rồi truy cập stream.
+This is an **integration** snippet with a `documents` table having a BLOB column. It will not run without a DB, and it checks `saved != null` because the SQL column may be `NULL`. Do not call `getBlob` on a NULL result and then access the stream.
 
-## 14. Thực hành với image, tài liệu và dữ liệu tiếng Việt
+## 14. Practice with images, documents, and Vietnamese data
 
-### 14.1. Lưu ảnh/file
+### 14.1. Storing images/files
 
-Nếu file đã có dạng `byte[]` nhỏ, `createBlob`/`setBytes` tiện lợi. Nếu file lớn, dùng `Files.newInputStream` và `setBinaryStream` hoặc bind stream trực tiếp. Không convert ảnh sang `String` chỉ để lưu vào CLOB.
+If the file is already a small `byte[]`, `createBlob`/`setBytes` is convenient. If the file is large, use `Files.newInputStream` and `setBinaryStream`, or bind the stream directly. Do not convert images to `String` just to store them in a CLOB.
 
-### 14.2. Lưu nội dung bài viết
+### 14.2. Storing article content
 
-Nếu text đã có trong `String` và kích thước hợp lý, `createClob`/`setString` trực tiếp. Nếu text có thể rất lớn hoặc do một Reader cung cấp, cân nhắc `setCharacterStream` hay `PreparedStatement.setClob(index, Reader)`.
+If text is already in a `String` of reasonable size, use `createClob`/`setString` directly. If text can be very large or comes from a Reader, consider `setCharacterStream` or `PreparedStatement.setClob(index, Reader)`.
 
-### 14.3. Lưu tên/tài liệu đa ngôn ngữ
+### 14.3. Storing multilingual names/documents
 
-Đối với dữ liệu Unicode tiếng Việt, tiếng Nhật hoặc ngôn ngữ khác, chọn CLOB hay NCLOB theo **loại cột, driver encoding và database**. Trong nhiều hệ thống hiện đại, CLOB dùng Unicode đúng cách. Trong hệ khác, national character types là yêu cầu của schema. `NClob` hỗ trợ character stream và kế thừa Clob API, không cần chuyển chuỗi sang byte thủ công.
+For Vietnamese, Japanese, or other Unicode data, choose CLOB or NCLOB based on **column type, driver encoding, and database**. In many modern systems, CLOB handles Unicode properly. In others, national character types are required by the schema. `NClob` supports character streams and inherits the Clob API, without needing to manually convert strings to bytes.
 
-### 14.4. Khi nào không nên dùng LOB?
+### 14.4. When should you avoid LOBs?
 
-Đối với tiêu đề ngắn hoặc một mô tả nhỏ, một `VARCHAR`/`NVARCHAR` theo khả năng DB có thể phù hợp hơn một LOB; tùy DBMS và yêu cầu index/query. Không tạo Blob/Clob chỉ vì mọi kiểu chuỗi đều có thể biểu diễn ở đó. Với file lớn và yêu cầu CDN/object storage, có thể cần đánh giá lưu metadata trong DB và payload trong object storage thay vì LOB.
+For short titles or small descriptions, a `VARCHAR`/`NVARCHAR` matching DB capabilities may be more suitable than a LOB, depending on the DBMS and indexing/query requirements. Do not create Blob/Clob just because any string type can fit there. For large files with CDN/object storage requirements, consider storing metadata in the DB and payloads in object storage instead of LOBs.
 
-**Bài này hướng dẫn JDBC LOB API**, không áp đặt một kiến trúc lưu trữ cho mọi hệ thống.
+**This lesson covers the JDBC LOB API**, rather than prescribing a single storage architecture for every system.
 
-## 15. Checklist trước khi dùng trong production
+## 15. Production readiness checklist
 
-1. **Xác nhận cột SQL:** `BLOB`, `CLOB` hay `NCLOB` thật sự tồn tại và được DB hỗ trợ.
-2. **Kiểm tra driver:** `Connection.createBlob/Clob/NClob` và `PreparedStatement.setBlob/Clob/NClob` hoạt động với version triển khai.
-3. **Định dạng dữ liệu:** binary giữ nguyên bytes; text dùng characters/encoding phù hợp.
-4. **Đừng mặc định NCLOB là bắt buộc cho mọi Unicode.**
-5. **LOB mới ban đầu rỗng:** phải ghi data trước khi bind/execute.
-6. **SQL phải parameterized:** không ghép byte/text dài trực tiếp vào SQL literals.
-7. **Vị trí JDBC LOB bắt đầu từ 1:** phân biệt với Java array offset 0.
-8. **Đóng writer/output stream trước execute** để dữ liệu đã được hoàn tất trước khi driver tiêu thụ.
-9. **Đọc LOB lớn bằng stream** thay vì cấp phát mảng/string dựa vào `(int)length()`.
-10. **Giới hạn tải và kiểm tra size:** tránh file vô hạn hoặc payload vượt quota.
-11. **Giải phóng LOB:** `free()` cho Java 17–25 và Java 26+; `close()` qua `AutoCloseable` chỉ dùng khi target Java 26+.
-12. **Connection/statement/result set có vòng đời riêng:** đóng đúng tài nguyên của chúng.
-13. **Không giữ locator qua transaction/connection đã đóng** trừ khi driver có contract rõ ràng.
-14. **Xử lý SQLException:** phân biệt lỗi driver capability với DB access/transaction.
-15. **Kiểm tra cột NULL:** `ResultSet.getBlob/Clob/NClob` có thể trả `null`.
-16. **Test dữ liệu Unicode thực:** tiếng Việt, ký tự supplementary, và text dài.
-17. **Test binary không phải text:** dữ liệu chứa 0x00, 0xFF và các byte có bit cao.
-18. **Đo hiệu năng/memory:** có thể có buffering nội bộ dù dùng streaming API.
-19. **Test với connection pool thật:** không tách tài nguyên LOB khỏi logical connection được mượn.
-20. **Đánh giá migration JDK:** JDK26 có AutoCloseable LOB mới; không copy code try-with-resources vào project target Java17.
+1. **Verify SQL column:** confirm `BLOB`, `CLOB`, or `NCLOB` actually exists and is supported by the DB.
+2. **Check driver:** verify `Connection.createBlob/Clob/NClob` and `PreparedStatement.setBlob/Clob/NClob` work on the deployed version.
+3. **Data format:** keep binary as raw bytes; use characters/proper encoding for text.
+4. **Do not assume NCLOB is mandatory for all Unicode.**
+5. **Newly created LOBs start empty:** write data before binding/executing.
+6. **SQL must be parameterized:** never concatenate large bytes/text directly into SQL literals.
+7. **JDBC LOB positions start at 1:** distinguish from 0-based Java array offsets.
+8. **Close writer/output stream before execute** so data is finalized before the driver consumes it.
+9. **Read large LOBs via streams** rather than allocating arrays/strings based on `(int)length()`.
+10. **Limit upload size and validate sizes:** prevent unbounded files or quota-exceeding payloads.
+11. **Free LOBs:** `free()` for Java 17–25 and Java 26+; `close()` via `AutoCloseable` only when targeting Java 26+.
+12. **Connection/statement/result set have their own lifecycles:** close their resources properly.
+13. **Do not keep locators across closed transactions/connections** unless the driver explicitly contracts this.
+14. **Handle SQLException:** distinguish driver capability errors from DB access/transaction errors.
+15. **Check NULL columns:** `ResultSet.getBlob/Clob/NClob` can return `null`.
+16. **Test real Unicode data:** Vietnamese, supplementary characters, and long text.
+17. **Test non-text binary:** data containing `0x00`, `0xFF`, and high-bit bytes.
+18. **Measure performance/memory:** internal buffering may exist even when using streaming APIs.
+19. **Test with a real connection pool:** do not detach LOB resources from the borrowed logical connection.
+20. **Assess JDK migration:** JDK 26 introduces AutoCloseable LOBs; do not copy try-with-resources LOB code into projects targeting Java 17.
 
-## 16. Các lỗi lập trình thường gặp
+## 16. Common programming mistakes
 
-| Lỗi | Vì sao sai | Cách xử lý |
+| Mistake | Why it is wrong | How to handle |
 | --- | --- | --- |
-| Gọi `createBlob()` rồi nghĩ data đã được lưu trong bảng | Chỉ mới tạo LOB rỗng | Ghi data, bind `setBlob` và execute SQL |
-| `blob.setBytes(0, bytes)` | LOB position là 1-based | Dùng `setBytes(1,bytes)` |
-| Dùng `clob.setAsciiStream` cho text có dấu | ASCII stream không đại diện Unicode đầy đủ | Dùng `setString`/`setCharacterStream` |
-| Dùng `NClob` chỉ vì text là tiếng Việt | Phụ thuộc database national charset và schema | Chọn loại cột theo DB/driver |
-| Quên `free()` trên Java17 | LOB có thể giữ resource tạm thời/locator | `finally { lob.free(); }` |
-| Dùng `try(Blob b=...)` khi `--release 17` | Blob chưa implement AutoCloseable ở Java17 | Dùng `free`; chỉ try-with-resources LOB ở JDK26+ |
-| `free` LOB trước `ps.executeUpdate()` | Driver có thể vẫn cần đọc LOB | Giữ LOB hợp lệ tới khi execute hoàn tất |
-| `connection.close()` trước khi đọc `ResultSet.getClob` | Locator có thể hết hiệu lực | Đọc trong phạm vi connection/transaction |
-| `(int)blob.length()` rồi cấp phát lớn | Tràn int hoặc OutOfMemoryError | Dùng `getBinaryStream` và buffer |
-| Lưu file bằng `new String(bytes)` không charset | Đổi bytes, mất dữ liệu nhị phân | Dùng BLOB và raw bytes |
-| Bỏ qua `SQLFeatureNotSupportedException` | Driver không hỗ trợ loại LOB/method | Kiểm tra schema/driver, chọn fallback hợp lệ |
-| Chuyển NCLOB sang ASCII khi không hỗ trợ | Có thể mất chữ và thông tin | Dùng Unicode-capable column/driver hoặc báo lỗi |
-| Không đóng InputStream/Writer | Resource và buffering không được giải phóng | Dùng try-with-resources cho streams |
-| Giữ LOB trên singleton sau request | Locator hết transaction, connection khác | Không lưu LOB object xuyên request |
-| Giả định SQL type giống nhau trên mọi DBMS | DDL/charset khác nhau | Test schema và driver cụ thể |
-| Không phân biệt bytes/characters | Sai encoding/length | Dùng BLOB byte stream, CLOB/NCLOB Reader/Writer |
+| Calling `createBlob()` and thinking data is saved in the table | Only creates an empty LOB | Write data, bind `setBlob`, and execute SQL |
+| `blob.setBytes(0, bytes)` | LOB positions are 1-based | Use `setBytes(1,bytes)` |
+| Using `clob.setAsciiStream` for accented text | ASCII streams do not represent full Unicode | Use `setString`/`setCharacterStream` |
+| Using `NClob` solely because text is Vietnamese | Depends on database national charset and schema | Pick column type per DB/driver |
+| Forgetting `free()` on Java 17 | LOB may hold temporary resources/locators | `finally { lob.free(); }` |
+| Using `try(Blob b=...)` with `--release 17` | Blob does not implement AutoCloseable in Java 17 | Use `free`; try-with-resources for LOBs only on JDK 26+ |
+| Calling `free` on LOB before `ps.executeUpdate()` | Driver may still need to read the LOB | Keep LOB valid until execute finishes |
+| Calling `connection.close()` before reading `ResultSet.getClob` | Locator may become invalid | Read within connection/transaction scope |
+| `(int)blob.length()` then large allocation | Int overflow or OutOfMemoryError | Use `getBinaryStream` and a buffer |
+| Saving files via `new String(bytes)` without charset | Alters bytes, corrupts binary data | Use BLOB and raw bytes |
+| Ignoring `SQLFeatureNotSupportedException` | Driver does not support the LOB type/method | Check schema/driver, pick valid fallback |
+| Converting NCLOB to ASCII when unsupported | May lose characters and information | Use Unicode-capable column/driver or raise error |
+| Not closing InputStream/Writer | Resources and buffers are not released | Use try-with-resources for streams |
+| Holding LOB in a singleton across requests | Locator's transaction ends, different connection | Do not retain LOB objects across requests |
+| Assuming SQL types are identical across all DBMSs | DDL/charsets differ | Test specific schema and driver |
+| Not distinguishing bytes/characters | Wrong encoding/length | Use BLOB byte streams, CLOB/NCLOB Reader/Writer |
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**1. `Connection.createBlob()` trả gì và có tự INSERT dữ liệu không?**
+**1. What does `Connection.createBlob()` return and does it automatically INSERT data?**
 
-Nó trả một `Blob` **rỗng**. Muốn lưu, ghi data rồi bind vào `PreparedStatement` và execute một câu lệnh SQL hợp lệ.
+It returns an **empty** `Blob`. To save it, write data, bind to `PreparedStatement`, and execute a valid SQL statement.
 
-**2. BLOB và CLOB khác nhau ở đâu?**
+**2. How do BLOB and CLOB differ?**
 
-`Blob` lưu **binary bytes**; `Clob` lưu **text characters**. Không tự ép một file nhị phân thành String để đưa vào CLOB.
+`Blob` stores **binary bytes**; `Clob` stores **text characters**. Do not coerce a binary file into a String to store in a CLOB.
 
-**3. NClob có phương thức `getNCharacterStream()` riêng không?**
+**3. Does `NClob` have its own `getNCharacterStream()` method?**
 
-Không. `NClob extends Clob` và dùng các character methods như `getCharacterStream()`/`setCharacterStream()`. `PreparedStatement` có các methods `setNClob`/`setNCharacterStream` phù hợp ở tầng binding.
+No. `NClob extends Clob` and uses character methods like `getCharacterStream()`/`setCharacterStream()`. `PreparedStatement` has `setNClob`/`setNCharacterStream` methods appropriate at the binding layer.
 
-**4. Vì sao `clob.setString(0,text)` sai?**
+**4. Why is `clob.setString(0,text)` wrong?**
 
-Vì vị trí JDBC LOB là **1-based**; ký tự đầu ở pos=1.
+Because JDBC LOB positions are **1-based**; the first character is at `pos=1`.
 
-**5. Nếu có một file 1 GB, có nên `Files.readAllBytes` rồi `setBytes` không?**
+**5. With a 1 GB file, should you call `Files.readAllBytes` and then `setBytes`?**
 
-Thường không nên: tải cả file vào một mảng có thể gây áp lực bộ nhớ. Cân nhắc stream và giới hạn kích thước, kiểm thử driver có thật sự streaming.
+Usually not: loading the entire file into an array creates memory pressure. Consider streaming with size limits and testing whether the driver truly streams.
 
-**6. `Blob.free()` có phải rollback transaction không?**
+**6. Does `Blob.free()` roll back the transaction?**
 
-Không. `free` giải phóng tài nguyên LOB, không thay `commit/rollback` của Connection.
+No. `free` releases LOB resources and does not replace Connection `commit/rollback`.
 
-**7. Java 17 có thể viết `try (Blob b = connection.createBlob())` không?**
+**7. Can Java 17 write `try (Blob b = connection.createBlob())`?**
 
-Không, `Blob` chưa là AutoCloseable ở Java 17. Java 26 bổ sung hỗ trợ này; code Java17 dùng `free()`.
+No, `Blob` is not AutoCloseable in Java 17. Java 26 adds this support; Java 17 code uses `free()`.
 
-**8. CLOB có thể lưu Unicode không?**
+**8. Can CLOB store Unicode?**
 
-Có thể, nếu database/driver dùng character encoding hỗ trợ dữ liệu đó. Không có quy tắc toàn cục “Unicode phải là NCLOB”. Phải xét schema và driver cụ thể.
+Yes, if the database/driver uses a character encoding that supports that data. There is no universal rule that "Unicode must be NCLOB". Consider the specific schema and driver.
 
-**9. Khi nào `createNClob()` ném `SQLFeatureNotSupportedException`?**
+**9. When does `createNClob()` throw `SQLFeatureNotSupportedException`?**
 
-Khi JDBC driver không hỗ trợ loại dữ liệu/method tương ứng theo contract; phải kiểm tra DB/driver/cột SQL, không ép fallback làm mất dữ liệu.
+When the JDBC driver does not support the corresponding data type/method per contract; verify DB/driver/SQL column rather than forcing a lossy fallback.
 
-**10. Tại sao ví dụ không kết nối database vẫn cho phép kiểm thử method calls?**
+**10. Why does the example allow testing method calls without connecting to a database?**
 
-Vì nó dùng **dynamic proxy mock** của JDBC interfaces, minh họa cách gọi, dữ liệu và vòng đời. Nó không xác minh driver hoặc DB thật có hỗ trợ NCLOB.
+Because it uses a **dynamic proxy mock** of the JDBC interfaces, illustrating calls, data, and lifecycle. It does not verify whether a real driver or DB supports NCLOB.
 
-**11. Vì sao đọc dữ liệu lớn nên dùng stream thay vì `getSubString(1,(int)length())`?**
+**11. Why should reading large data use streams instead of `getSubString(1,(int)length())`?**
 
-Vì `length` là long, payload có thể rất lớn và một mảng/String duy nhất gây áp lực memory hoặc không nằm trong phạm vi int. Reader/InputStream hỗ trợ xử lý từng phần.
+Because `length` is a long, payloads can be huge, and a single array/String causes memory pressure or exceeds `int` range. Reader/InputStream supports incremental processing.
 
-**12. Nên đóng stream ghi vào LOB trước hay sau `ps.executeUpdate()`?**
+**12. Should you close the stream writing into a LOB before or after `ps.executeUpdate()`?**
 
-Thông thường hoàn thành và đóng output stream/writer trước execute để dữ liệu đã được ghi xong; sau đó bind/execute, rồi giải phóng LOB khi driver không cần nữa. Chi tiết cần test theo driver.
+Normally finish and close the output stream/writer before executing so the data is completely written; then bind/execute, and release the LOB once the driver no longer needs it. Verify details per driver.
 
-## Tài liệu chính thức đang có hiệu lực
+## Current official documentation
 
-- [Oracle Java SE 26 — `Connection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `createBlob`, `createClob`, `createNClob`, điều kiện và exceptions.
-- [Oracle Java SE 26 — `Blob`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Blob.html): binary LOB, `setBytes`, binary streams, `free` và `close`.
-- [Oracle Java SE 26 — `Clob`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Clob.html): text LOB, `setString`, character streams, `free` và `close`.
-- [Oracle Java SE 26 — `NClob`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/NClob.html): national character set SQL type, inherited Clob methods và resource lifetime.
-- [Oracle Java SE 26 — `PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setBlob`, `setClob`, `setNClob` và stream bindings.
-- [Oracle Java SE 26 — `ResultSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getBlob`, `getClob`, `getNClob` và SQL NULL.
-- [Oracle Java SE 26 — `SQLException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): xử lý lỗi JDBC.
-- [Oracle Java SE 26 — `SQLFeatureNotSupportedException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): driver không hỗ trợ tính năng.
-- [Oracle JDK 26 Release Notes — JDBC 4.5 MR](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): `Blob/Clob/NClob` hỗ trợ `AutoCloseable` kể từ Java 26.
-- [Oracle Java SE 17 — `Blob`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Blob.html): đối chiếu lý do Java17-compatible code vẫn dùng `free()`.
+- [Oracle Java SE 26 — `Connection`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `createBlob`, `createClob`, `createNClob`, conditions, and exceptions.
+- [Oracle Java SE 26 — `Blob`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Blob.html): binary LOB, `setBytes`, binary streams, `free`, and `close`.
+- [Oracle Java SE 26 — `Clob`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Clob.html): text LOB, `setString`, character streams, `free`, and `close`.
+- [Oracle Java SE 26 — `NClob`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/NClob.html): national character set SQL type, inherited Clob methods, and resource lifetime.
+- [Oracle Java SE 26 — `PreparedStatement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setBlob`, `setClob`, `setNClob`, and stream bindings.
+- [Oracle Java SE 26 — `ResultSet`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getBlob`, `getClob`, `getNClob`, and SQL NULL.
+- [Oracle Java SE 26 — `SQLException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): JDBC error handling.
+- [Oracle Java SE 26 — `SQLFeatureNotSupportedException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): driver unsupported feature.
+- [Oracle JDK 26 Release Notes — JDBC 4.5 MR](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html): `Blob/Clob/NClob` support `AutoCloseable` starting in Java 26.
+- [Oracle Java SE 17 — `Blob`](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Blob.html): reference for why Java 17-compatible code still uses `free()`.
 
-**Ghi nhớ:** `Connection.createBlob()`, `createClob()` và `createNClob()` tạo **ba loại LOB rỗng** để ứng dụng ghi bytes hoặc characters, rồi bind vào SQL khi driver và schema hỗ trợ. **BLOB ≠ CLOB ≠ NCLOB** về loại dữ liệu; vị trí JDBC LOB bắt đầu từ **1**; chỉ tạo LOB không tự INSERT; cần quản lý streams, `free()`, transaction và connection lifetime. Với **JDK 26+**, LOB thêm `AutoCloseable.close()`; khi cần tương thích **Java 17+**, `free()` vẫn là lựa chọn chuẩn xác và hiện hành.
+**Key takeaway:** `Connection.createBlob()`, `createClob()`, and `createNClob()` create **three empty LOB types** for applications to write bytes or characters, then bind to SQL when supported by the driver and schema. **BLOB ≠ CLOB ≠ NCLOB** in data type; JDBC LOB positions start at **1**; merely creating a LOB does not INSERT; manage streams, `free()`, transactions, and connection lifetimes. With **JDK 26+**, LOBs add `AutoCloseable.close()`; when targeting **Java 17+** compatibility, `free()` remains the accurate and current choice.

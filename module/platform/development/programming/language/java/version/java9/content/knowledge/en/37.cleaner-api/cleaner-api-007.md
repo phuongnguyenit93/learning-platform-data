@@ -1,98 +1,98 @@
-# Tránh chặn luồng dọn dẹp hoặc làm mất lỗi quan trọng
+# Avoiding Blocking the Cleanup Thread or Losing Critical Errors
 
-`Cleaner` dùng một thread gắn với cleaner để xử lý các object đã trở nên phantom reachable và chạy cleaning action. API cho phép nhiều đăng ký dùng chung một Cleaner; vì vậy một action bị block có thể trì hoãn những action khác trong cùng Cleaner. Tài liệu Java cũng quy định mọi exception thoát ra từ cleaning action đều bị Cleaner bỏ qua.
+`Cleaner` uses a thread associated with the cleaner to process objects that have become phantom reachable and run cleaning actions. The API allows multiple registrations to share a single Cleaner; therefore, a blocked action can delay other actions in the same Cleaner. Java documentation also specifies that any exception escaping from a cleaning action is ignored by Cleaner.
 
-Điều này tạo ra hai yêu cầu thiết kế: action phải ngắn và không chặn; mọi lỗi cleanup quan trọng phải được ghi nhận ngay bên trong action. Với đường đóng tường minh, `close()` cần thực hiện cleanup trong ngữ cảnh caller và truyền lỗi trở lại caller. Không dùng exception thoát khỏi `Runnable.run()` hoặc `UncaughtExceptionHandler` làm kênh báo lỗi cho Cleaner.
+This creates two design requirements: actions must be short and non-blocking; any critical cleanup error must be recorded immediately inside the action. For the explicit close path, `close()` needs to perform cleanup in the caller's context and propagate errors back to the caller. Do not use exceptions escaping from `Runnable.run()` or `UncaughtExceptionHandler` as an error-reporting channel for Cleaner.
 
-## Mục tiêu
+## Objectives
 
-- Hiểu thread thực thi cleaning action và tác động của action bị block.
-- Giữ action ngắn, không chờ I/O, network, lock hoặc tác vụ khác.
-- Tách cleanup nhanh khỏi công việc shutdown có thể block.
-- Hiểu vì sao exception từ cleaning action không được truyền tới caller.
-- Ghi nhận lỗi fallback bằng một kênh thread-safe, không block.
-- Thiết kế `close()` để lỗi cleanup tường minh được trả về caller.
-- Giữ exception chính và exception cleanup bằng cơ chế suppressed của try-with-resources.
-- Đồng bộ trạng thái khi explicit close và Cleaner action cạnh tranh.
+- Understand the thread executing cleaning actions and the impact of blocked actions.
+- Keep actions short without waiting on I/O, network, locks, or other tasks.
+- Separate fast cleanup from shutdown work that can block.
+- Understand why exceptions from cleaning actions are not propagated to the caller.
+- Record fallback errors using a thread-safe, non-blocking channel.
+- Design `close()` so explicit cleanup errors are returned to the caller.
+- Preserve both the primary exception and cleanup exceptions via try-with-resources suppressed exceptions.
+- Synchronize state when explicit close and the Cleaner action race.
 
-## 1. Cleaner thực thi action trên thread riêng
+## 1. Cleaner Executes Actions on Its Own Thread
 
-`Cleaner.create()` tạo một Cleaner cùng một daemon thread để xử lý các object phantom reachable và gọi cleaning action. Có thể cung cấp `ThreadFactory` bằng `Cleaner.create(threadFactory)` nếu cần cấu hình thread, nhưng điều đó không biến cleaning action thành công việc chạy trên executor có queue riêng.
+`Cleaner.create()` creates a Cleaner along with a daemon thread to process phantom reachable objects and invoke cleaning actions. A `ThreadFactory` can be supplied via `Cleaner.create(threadFactory)` if thread configuration is needed, but that does not turn cleaning actions into tasks running on an executor with separate queues.
 
-Một Cleaner quản lý nhiều đăng ký. Nếu một action chờ network, chờ lock, sleep hoặc chờ một future chưa hoàn tất, thread của Cleaner có thể bị giữ lại và các action khác của cùng Cleaner bị trì hoãn.
+One Cleaner manages many registrations. If one action waits on the network, waits on a lock, sleeps, or waits on an incomplete future, Cleaner's thread can be held up and other actions of the same Cleaner are delayed.
 
 ~~~text
 Cleaner thread
      |
-     +---- action A: release nhanh ----> hoàn tất
+     +---- action A: fast release --------> completes
      |
-     +---- action B: chờ network ------> BLOCKED
+     +---- action B: waits on network ----> BLOCKED
      |
-     +---- action C: cleanup ngắn -----> phải chờ B
+     +---- action C: short cleanup -------> must wait for B
 ~~~
 
-API note khuyến nghị cleaning action chạy rất nhanh và không block. Các action cũng phải tương thích khi có thể được gọi đồng thời với action khác. Không dựa vào một thứ tự thực thi cố định giữa các đăng ký.
+The API note recommends that cleaning actions execute very quickly and not block. Actions must also be compatible with being invoked concurrently with other actions. Do not rely on a fixed execution order among registrations.
 
-## 2. Những việc không nên làm trong cleaning action
+## 2. Things to Avoid in a Cleaning Action
 
-Tránh các thao tác có thể chờ không giới hạn hoặc phụ thuộc hệ thống bên ngoài:
+Avoid operations that can wait unboundedly or depend on external systems:
 
-- Gọi network, HTTP, database hoặc RPC.
-- Flush/close một pipeline I/O có thể chờ dữ liệu hoặc peer.
-- Dùng `Thread.sleep()`, `join()`, `Future.get()` hoặc `CompletableFuture.join()` để đợi.
-- Chờ `CountDownLatch`, semaphore hoặc condition mà thread khác có thể không giải phóng.
-- Lấy lock có thời gian chờ không xác định.
-- Chạy shutdown hook, callback nghiệp vụ hoặc chuỗi cleanup dài.
-- Ghi log đồng bộ tới đĩa, console hoặc remote collector nếu logger có thể block.
+- Calling the network, HTTP, database, or RPC.
+- Flushing/closing an I/O pipeline that may wait for data or a peer.
+- Calling `Thread.sleep()`, `join()`, `Future.get()`, or `CompletableFuture.join()` to wait.
+- Waiting on a `CountDownLatch`, semaphore, or condition that another thread might not release.
+- Acquiring locks with unbounded wait times.
+- Running shutdown hooks, business callbacks, or long cleanup chains.
+- Synchronous logging to disk, console, or a remote collector if the logger can block.
 
-Cleanup action nên làm phần tối thiểu cần thiết để nhả tài nguyên và trả về. Nếu tài nguyên cần một quy trình đóng có thể block, hãy để caller thực hiện qua `close()` trên thread do ứng dụng quản lý; Cleaner chỉ phù hợp làm fallback best-effort cho phần cleanup ngắn, an toàn.
+A cleanup action should do the minimum necessary to release the resource and return. If a resource requires a close procedure that may block, let the caller perform it via `close()` on an application-managed thread; Cleaner is only suitable as a best-effort fallback for short, safe cleanup.
 
-## 3. Phân biệt cleanup nhanh và công việc shutdown
+## 3. Distinguishing Fast Cleanup from Shutdown Work
 
-Không phải mọi thao tác mang tên `close()` đều có chi phí như nhau. Ví dụ:
+Not every operation named `close()` has the same cost. For example:
 
-| Công việc | Nơi phù hợp | Lý do |
+| Task | Appropriate Place | Reason |
 | --- | --- | --- |
-| Đánh dấu state đã đóng bằng atomic flag | Cleaning action | Nhanh, không chờ |
-| Nhả một handle native bằng API có thời gian thực thi ngắn | Cleaning action nếu hợp đồng API cho phép | Có thể hoàn tất nhanh |
-| Flush buffer ra network | Explicit `close()` | Có thể block và phát sinh lỗi I/O |
-| Gửi thông báo tới service khác | Thread/executor do ứng dụng quản lý | Phụ thuộc hệ thống bên ngoài |
-| Chờ worker kết thúc | Explicit shutdown path | Cần timeout, cancellation và quản lý vòng đời |
+| Marking state closed with an atomic flag | Cleaning action | Fast, non-waiting |
+| Releasing a native handle via a short-running API | Cleaning action if the API contract permits | Can complete quickly |
+| Flushing buffers to the network | Explicit `close()` | May block and raise I/O errors |
+| Sending notifications to another service | Application-managed thread/executor | Depends on external systems |
+| Waiting for workers to terminate | Explicit shutdown path | Needs timeouts, cancellation, and lifecycle management |
 
-Nếu cleanup bắt buộc phải hoàn tất trước khi ứng dụng tiếp tục, không thể giao trách nhiệm đó cho GC. Hãy đóng tường minh và chờ kết quả trong luồng điều khiển của ứng dụng.
+If cleanup must complete before the application proceeds, that responsibility cannot be handed off to the GC. Close explicitly and wait for the result in the application's control flow.
 
-### 3.1. Offload sang worker có điều kiện
+### 3.1. Conditional Offloading to a Worker
 
-Trong một số hệ thống, cleaning action có thể chỉ enqueue một yêu cầu cleanup vào queue để worker riêng xử lý. Cách này chỉ phù hợp khi:
+In some systems, a cleaning action may only enqueue a cleanup request onto a queue for a dedicated worker to process. This approach is appropriate only when:
 
-- Enqueue thực sự không block.
-- Queue có chính sách đầy rõ ràng.
-- Worker có vòng đời được quản lý và còn hoạt động khi cần xử lý.
-- Lỗi của worker được ghi nhận và giám sát.
-- Ứng dụng không giả định enqueue đồng nghĩa tài nguyên đã được giải phóng.
+- Enqueuing is genuinely non-blocking.
+- The queue has a clear full-queue policy.
+- The worker has a managed lifecycle and is still active when processing is needed.
+- Worker errors are recorded and monitored.
+- The application does not assume enqueuing means the resource has already been released.
 
-Không enqueue rồi bỏ quên future. Cleaner daemon có thể kết thúc khi JVM thoát; một công việc đã enqueue không có bảo đảm sẽ hoàn tất. Nếu việc giải phóng là bắt buộc, explicit close phải chờ worker và trả lỗi cho caller.
+Do not enqueue and forget a future. The Cleaner daemon may terminate when the JVM exits; an enqueued task has no guarantee of completion. If release is mandatory, explicit close must wait for the worker and return errors to the caller.
 
-## 4. Exception từ cleaning action bị Cleaner bỏ qua
+## 4. Exceptions from Cleaning Actions Are Ignored by Cleaner
 
-`Cleaner` quy định các exception thoát ra từ cleaning action bị bỏ qua. Cleaner và các action khác không bị ảnh hưởng bởi exception của một action. Vì vậy đoạn mã sau làm mất thông tin lỗi:
+`Cleaner` specifies that exceptions escaping from a cleaning action are ignored. Cleaner and other actions are unaffected by an exception from one action. Consequently, the following code loses error information:
 
 ~~~java
 private static final class State implements Runnable {
     @Override
     public void run() {
-        releaseNativeResource(); // Có thể ném exception
+        releaseNativeResource(); // May throw an exception
     }
 }
 ~~~
 
-Nếu `releaseNativeResource()` ném lỗi, caller ban đầu có thể đã không còn tồn tại; Cleaner không chuyển exception này về một thread nghiệp vụ. Không thể dựa vào `try/catch` bên ngoài `cleaner.register()` để bắt lỗi xảy ra về sau.
+If `releaseNativeResource()` throws an error, the original caller may no longer exist; Cleaner does not transfer this exception to a business thread. You cannot rely on a `try/catch` outside `cleaner.register()` to catch errors occurring later.
 
-Không dựa vào `Thread.UncaughtExceptionHandler` để quan sát exception từ action. Cleaner xử lý exception theo hợp đồng của nó; action phải tự bắt và chuyển thông tin lỗi tới kênh quan sát.
+Do not rely on `Thread.UncaughtExceptionHandler` to observe exceptions from actions. Cleaner handles exceptions per its contract; the action must catch and forward error details to an observability channel itself.
 
-### 4.1. Bắt và ghi nhận lỗi bên trong action
+### 4.1. Catching and Recording Errors Inside the Action
 
-Cleaning action nên bắt các lỗi cleanup có thể dự đoán, lưu chúng vào một kênh thread-safe và kết thúc nhanh:
+A cleaning action should catch predictable cleanup failures, store them in a thread-safe channel, and return quickly:
 
 ~~~java
 @Override
@@ -105,19 +105,19 @@ public void run() {
 }
 ~~~
 
-Ví dụ dùng `ConcurrentLinkedQueue` vì thao tác enqueue không chờ một consumer giải phóng slot. Trong hệ thống production, cần drain queue và kiểm soát bộ nhớ; queue không giới hạn mà không có consumer sẽ tăng mãi. Có thể dùng metrics, error reporter không block hoặc một queue giới hạn kèm counter/alert khi queue đầy.
+The example uses `ConcurrentLinkedQueue` because enqueuing does not wait for a consumer to free a slot. In production systems, the queue must be drained and memory must be bounded; an unbounded queue with no consumer will grow forever. You can use metrics, a non-blocking error reporter, or a bounded queue with counters/alerts when full.
 
-Không gọi logger đồng bộ có thể block bên trong action. Không chỉ tăng một counter chung nếu cần biết resource nào thất bại; lưu mã định danh và loại lỗi đủ để truy vết, đồng thời tránh giữ lại object owner hoặc dữ liệu nhạy cảm.
+Do not call a synchronous logger that might block inside the action. Do not merely increment a generic counter if you need to know which resource failed; store an identifier and error type sufficient for tracing, while avoiding retaining the owner object or sensitive data.
 
-### 4.2. Không nuốt lỗi fatal
+### 4.2. Do Not Swallow Fatal Errors
 
-Không dùng `catch (Throwable ignored) {}`. Nếu phải bắt `Throwable` tại ranh giới của Cleaner để ghi nhận mọi lỗi, hãy ghi nhận trước và giữ nguyên chính sách với `Error` nghiêm trọng, ví dụ rethrow sau khi ghi nhận. Không biến lỗi bộ nhớ hoặc lỗi VM thành trạng thái cleanup thành công.
+Do not use `catch (Throwable ignored) {}`. If you must catch `Throwable` at the Cleaner boundary to record all failures, record it first and preserve the policy for severe `Error`s, such as rethrowing after recording. Do not turn out-of-memory or VM errors into a successful cleanup status.
 
-Với explicit close, để lỗi được truyền ra caller. Với fallback Cleaner, ghi nhận lỗi vào error sink vì không có caller đồng bộ để nhận exception.
+For explicit close, let errors propagate to the caller. For Cleaner fallback, record errors into an error sink because there is no synchronous caller to receive the exception.
 
-## 5. Explicit close phải báo lỗi cho caller
+## 5. Explicit Close Must Report Errors to the Caller
 
-Đường đóng tường minh có một lợi thế mà Cleaner fallback không có: caller đang chờ kết quả và có thể xử lý exception.
+The explicit close path has an advantage the Cleaner fallback lacks: the caller is waiting for the result and can handle exceptions.
 
 ~~~java
 @Override
@@ -130,17 +130,17 @@ public void close() throws IOException {
 }
 ~~~
 
-Trong mẫu này, `state.releaseExplicitly()` thực hiện cleanup và có thể ném `IOException`. `finally` gọi `cleanable.clean()` để hủy đăng ký Cleaner. State phải có guard nguyên tử để action được gọi bởi `cleanable.clean()` không giải phóng lần thứ hai.
+In this pattern, `state.releaseExplicitly()` performs the cleanup and can throw `IOException`. `finally` calls `cleanable.clean()` to unregister the Cleaner. `State` must have an atomic guard so the action invoked by `cleanable.clean()` does not release a second time.
 
-Đừng chỉ gọi `cleanable.clean()` rồi mong exception của action truyền ra khỏi `close()`. Hợp đồng Cleaner bỏ qua exception của cleaning action; vì vậy đường explicit close cần gọi logic release có khả năng trả lỗi trực tiếp.
+Do not simply call `cleanable.clean()` and expect an action exception to propagate out of `close()`. Cleaner's contract ignores exceptions from cleaning actions; therefore, the explicit close path needs to invoke error-reporting release logic directly.
 
-## 6. Giữ exception chính và lỗi cleanup
+## 6. Preserving the Primary Exception and Cleanup Errors
 
-Try-with-resources có quy tắc exception quan trọng: nếu phần thân ném exception và `close()` cũng ném exception, exception từ phần thân được giữ làm primary exception; exception từ `close()` được gắn vào danh sách suppressed.
+Try-with-resources has an important exception rule: if the body throws an exception and `close()` also throws an exception, the exception from the body is preserved as the primary exception; the exception from `close()` is attached to the suppressed list.
 
 ~~~java
 try (Resource resource = openResource()) {
-    performWork(); // Ném WorkException
+    performWork(); // Throws WorkException
 } catch (WorkException primary) {
     for (Throwable cleanupFailure : primary.getSuppressed()) {
         reportCleanupFailure(cleanupFailure);
@@ -149,36 +149,36 @@ try (Resource resource = openResource()) {
 }
 ~~~
 
-Không bỏ qua `getSuppressed()` nếu lỗi cleanup có ý nghĩa vận hành. Khi cần ghi log, ghi primary exception cùng suppressed exceptions để giữ đầy đủ nguyên nhân.
+Do not ignore `getSuppressed()` if cleanup errors have operational significance. When logging, log the primary exception along with suppressed exceptions to retain the full root cause.
 
-Không tự bắt exception trong `close()` rồi chỉ log một dòng chung hoặc thay thế exception chính bằng exception cleanup. Hãy để try-with-resources duy trì quan hệ primary/suppressed và để tầng gọi quyết định cách xử lý.
+Do not catch exceptions inside `close()` only to log a generic line or replace the primary exception with the cleanup exception. Let try-with-resources preserve the primary/suppressed relationship and let the calling layer decide how to handle it.
 
-## 7. Tránh cleanup hai lần khi close và Cleaner chạy cạnh tranh
+## 7. Preventing Double Cleanup When Close and Cleaner Race
 
-Explicit close có thể xảy ra gần thời điểm Cleaner phát hiện object phantom reachable. Cần bảo đảm chỉ một bên bắt đầu giải phóng tài nguyên. `AtomicBoolean.compareAndSet()` là guard đơn giản; nếu explicit close cần nhận kết quả từ cleanup đã được Cleaner bắt đầu, có thể lưu kết quả hoàn tất trong `CompletableFuture`.
+Explicit close may occur near the moment Cleaner detects the object is phantom reachable. You must ensure only one side begins releasing the resource. `AtomicBoolean.compareAndSet()` is a simple guard; if explicit close needs to receive the result of cleanup already started by Cleaner, the completion result can be stored in a `CompletableFuture`.
 
-Trong ví dụ:
+In the example:
 
-- `started` chỉ cho phép một thread bắt đầu release.
-- `result` lưu kết quả cleanup để explicit close có thể chờ nếu Cleaner đã bắt đầu.
-- `run()` không gọi `join()`; nếu một thread khác đã bắt đầu, action trả về ngay.
-- `closeExplicitly()` có thể chờ kết quả trên caller thread và ném lại lỗi.
-- `cleanable.clean()` trong `finally` hủy đăng ký; action không thực hiện release lần thứ hai.
+- `started` allows only one thread to begin releasing.
+- `result` stores the cleanup result so explicit close can wait if Cleaner has already started.
+- `run()` does not call `join()`; if another thread has already started, the action returns immediately.
+- `closeExplicitly()` can wait for the result on the caller thread and rethrow the error.
+- `cleanable.clean()` in `finally` unregisters; the action does not release a second time.
 
-Điểm quan trọng là không để Cleaner thread chờ một future do một action khác tạo ra. Việc chờ kết quả chỉ xảy ra trong đường close do caller chủ động gọi.
+The key point is never to let the Cleaner thread wait on a future produced by another action. Waiting for the result only happens on the close path proactively called by the caller.
 
-## 8. Ví dụ hoàn chỉnh chạy trên Java 17+
+## 8. Complete Example Running on Java 17+
 
-Ví dụ dưới đây kiểm tra bốn tình huống:
+The example below tests four scenarios:
 
-1. Explicit close thành công.
-2. Explicit close thất bại và ném `IOException` về caller.
-3. Body exception vẫn là primary, cleanup exception được lưu trong suppressed.
-4. Cleaning action fallback bắt lỗi và ghi vào queue thay vì để exception bị Cleaner bỏ qua.
+1. Explicit close succeeds.
+2. Explicit close fails and throws `IOException` to the caller.
+3. Body exception remains primary, while cleanup exception is stored in suppressed.
+4. Fallback cleaning action catches the error and records it in a queue instead of letting the exception be ignored by Cleaner.
 
-Để tránh phụ thuộc thời điểm GC, ví dụ gọi `cleanable.clean()` trực tiếp cho trường hợp fallback. Lời gọi này kích hoạt cùng `Runnable` đã đăng ký; nó kiểm tra logic ghi nhận lỗi nhưng không giả định khi nào object sẽ phantom reachable.
+To avoid depending on GC timing, the example calls `cleanable.clean()` directly for the fallback case. This call triggers the same registered `Runnable`; it verifies the error-recording logic without assuming when the object will become phantom reachable.
 
-**Tệp:** `CleanerFailureHandlingDemo.java`
+**File:** `CleanerFailureHandlingDemo.java`
 
 ~~~java
 import java.io.IOException;
@@ -308,7 +308,7 @@ public final class CleanerFailureHandlingDemo implements AutoCloseable {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~text
 javac --release 17 CleanerFailureHandlingDemo.java
@@ -327,76 +327,76 @@ suppressed: simulated cleanup failure: suppressed
 cleaner action failure recorded: fallback: IOException: simulated cleanup failure: fallback
 ~~~
 
-### 8.1. Giải thích thiết kế
+### 8.1. Design Explanation
 
-`State` là static nested class và không giữ tham chiếu tới `CleanerFailureHandlingDemo`. Cleaner chỉ giữ State và `Runnable`, do đó owner có thể trở nên phantom reachable.
+`State` is a static nested class and holds no reference to `CleanerFailureHandlingDemo`. Cleaner holds only `State` and `Runnable`, so the owner can become phantom reachable.
 
-`releaseResource()` mô phỏng một thao tác ngắn. Trong ứng dụng thật, không đưa network, sleep, wait hoặc logging đồng bộ vào đây. Thành công và lỗi được lưu qua các queue để demo in trên main thread.
+`releaseResource()` simulates a short operation. In a real application, do not put network calls, sleeps, waits, or synchronous logging here. Successes and failures are stored via queues so the demo can print them on the main thread.
 
-`run()` chỉ bắt đầu nếu `started.compareAndSet(false, true)` thành công. Nếu release thất bại, action ghi nhận định danh và lỗi vào `CLEANUP_FAILURES`. Exception không thoát ra khỏi action; với `Error`, ví dụ ghi nhận rồi rethrow để không che giấu lỗi fatal.
+`run()` begins only if `started.compareAndSet(false, true)` succeeds. If release fails, the action records the identifier and error into `CLEANUP_FAILURES`. Exceptions do not escape from the action; for `Error`, the example records it and then rethrows so fatal errors are not hidden.
 
-`closeExplicitly()` dùng cùng guard. Nếu close là bên bắt đầu, nó thực hiện release và lưu kết quả; nếu Cleaner đã bắt đầu, close chờ kết quả trên caller thread. Nó ném lại `IOException`, `RuntimeException` hoặc `Error` theo loại. `close()` gọi `cleanable.clean()` trong `finally` để unregister đăng ký dù release thành công hay thất bại.
+`closeExplicitly()` uses the same guard. If close is the side that starts, it performs the release and stores the result; if Cleaner has already started, close waits for the result on the caller thread. It rethrows `IOException`, `RuntimeException`, or `Error` according to type. `close()` calls `cleanable.clean()` in `finally` to unregister the registration whether release succeeded or failed.
 
-Queue trong ví dụ là queue không giới hạn và được drain ngay để giữ output dễ kiểm chứng. Trong production, phải đặt chính sách dung lượng, drain và cảnh báo overflow; không để error queue tăng không giới hạn.
+The queues in the example are unbounded and drained immediately to keep the output easy to verify. In production, you must set a capacity policy, drain, and alert on overflow; do not let an error queue grow without bound.
 
-## 9. Các giới hạn cần nhớ
+## 9. Limitations to Remember
 
-- Cleaner không bảo đảm action chạy ngay khi object không còn được dùng.
-- Không có bảo đảm action hoàn tất trước `System.exit()`.
-- Cleaner mặc định dùng daemon thread; không dùng nó làm cơ chế shutdown bắt buộc.
-- Action bị block có thể trì hoãn action khác cùng Cleaner.
-- Exception thoát khỏi action bị Cleaner bỏ qua.
-- Action phải thread-safe và không giữ tham chiếu tới referent.
-- Explicit close có thể báo lỗi; fallback action cần error sink riêng.
-- `cleanable.clean()` chỉ thực hiện action tối đa một lần cho mỗi đăng ký.
+- Cleaner does not guarantee the action runs immediately when an object is no longer used.
+- There is no guarantee the action completes before `System.exit()`.
+- Cleaner uses a daemon thread by default; do not use it as a mandatory shutdown mechanism.
+- A blocked action can delay other actions sharing the same Cleaner.
+- Exceptions escaping an action are ignored by Cleaner.
+- Actions must be thread-safe and must not hold a reference to the referent.
+- Explicit close can report errors; fallback actions need a separate error sink.
+- `cleanable.clean()` executes the action at most once per registration.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | How to Handle |
 | --- | --- | --- |
-| Gọi network hoặc chờ I/O trong action | Cleaner thread bị block; action khác bị trì hoãn | Đưa công việc block vào explicit close hoặc worker có lifecycle rõ ràng |
-| Dùng `Future.get()`/`join()` trong action | Cleaner thread chờ vô thời hạn | Không chờ trong action; enqueue công việc nhanh nếu có worker được quản lý |
-| Ghi log đồng bộ từ action | Logger có thể block trên disk hoặc remote sink | Ghi vào queue/metrics không block rồi drain ở thread khác |
-| Để exception thoát khỏi `run()` | Cleaner bỏ qua exception; lỗi có thể mất dấu | Catch lỗi cleanup, ghi nhận, rồi áp dụng chính sách với Error |
-| Chỉ dùng `cleanable.clean()` trong `close()` | Lỗi action không phải kênh trả exception đáng tin | Gọi state cleanup trực tiếp để explicit close truyền lỗi về caller, sau đó unregister |
-| Bắt rồi bỏ `IOException` trong close | Caller tưởng resource đã đóng thành công | Ném lại lỗi hoặc wrap với cause phù hợp |
-| Bỏ qua suppressed exceptions | Mất thông tin lỗi cleanup khi body cũng thất bại | Kiểm tra `Throwable.getSuppressed()` |
-| Không đồng bộ close và fallback | Có thể release hai lần hoặc close không thấy kết quả lỗi | Dùng atomic guard và lưu kết quả cleanup |
-| Dùng queue lỗi không drain | Tăng bộ nhớ theo thời gian | Dùng sink có dung lượng/chính sách overflow và monitoring |
-| Cho rằng Cleaner action chạy trước khi JVM thoát | Tài nguyên có thể không được giải phóng | Explicit close và quản lý shutdown tường minh |
+| Calling the network or waiting on I/O in an action | The Cleaner thread gets blocked; other actions are delayed | Move blocking work to explicit close or a worker with a clear lifecycle |
+| Calling `Future.get()`/`join()` in an action | The Cleaner thread waits indefinitely | Do not wait in the action; enqueue fast work if a managed worker exists |
+| Synchronous logging from an action | Logger may block on disk or a remote sink | Write to a non-blocking queue/metrics and drain on another thread |
+| Letting exceptions escape `run()` | Cleaner ignores the exception; errors may go unnoticed | Catch cleanup errors, record them, and apply policy for `Error` |
+| Only calling `cleanable.clean()` in `close()` | Action errors are not a reliable exception-propagation channel | Call state cleanup directly so explicit close propagates errors to the caller, then unregister |
+| Catching and discarding `IOException` in close | Caller thinks the resource closed successfully | Rethrow the error or wrap it with an appropriate cause |
+| Ignoring suppressed exceptions | Cleanup failure info is lost when the body also fails | Inspect `Throwable.getSuppressed()` |
+| Not synchronizing close and fallback | May release twice or close may miss the error result | Use an atomic guard and store the cleanup result |
+| Using an error queue that is never drained | Memory grows over time | Use a sink with capacity/overflow policies and monitoring |
+| Assuming Cleaner actions run before JVM exit | Resources may not be released | Explicit close and explicit shutdown management |
 
-## 11. Quy tắc thực hành
+## 11. Practical Rules
 
-1. Giữ cleaning action ngắn, không block và không phụ thuộc hệ thống bên ngoài.
-2. Không chờ future, latch, lock hoặc network trong Cleaner thread.
-3. Nếu cleanup cần thời gian hoặc có thể thất bại, cung cấp `AutoCloseable.close()` cho caller.
-4. Để explicit close thực hiện release trực tiếp và truyền exception về caller.
-5. Dùng `cleanable.clean()` trong `finally` để unregister sau explicit close.
-6. Dùng state thread-safe để tránh release hai lần khi close và Cleaner cạnh tranh.
-7. Bắt và ghi nhận lỗi trong fallback action vì Cleaner bỏ qua exception thoát ra.
-8. Dùng error sink không block; drain và giám sát queue.
-9. Kiểm tra suppressed exceptions khi cả body và close cùng thất bại.
-10. Không dựa vào UncaughtExceptionHandler hoặc System.gc() để bảo đảm báo lỗi/cleanup.
-11. Không catch rồi bỏ qua `Throwable`; giữ nguyên chính sách với Error nghiêm trọng.
-12. Kiểm thử explicit close và error reporting độc lập với thời điểm GC.
+1. Keep cleaning actions short, non-blocking, and independent of external systems.
+2. Do not wait on futures, latches, locks, or the network on the Cleaner thread.
+3. If cleanup takes time or can fail, provide `AutoCloseable.close()` to the caller.
+4. Have explicit close perform release directly and propagate exceptions to the caller.
+5. Call `cleanable.clean()` in `finally` to unregister after explicit close.
+6. Use thread-safe state to prevent double release when close and Cleaner race.
+7. Catch and record errors in the fallback action because Cleaner ignores escaping exceptions.
+8. Use a non-blocking error sink; drain and monitor the queue.
+9. Inspect suppressed exceptions when both body and close fail.
+10. Do not rely on `UncaughtExceptionHandler` or `System.gc()` to guarantee error reporting/cleanup.
+11. Do not catch and discard `Throwable`; preserve policy for severe `Error`s.
+12. Test explicit close and error reporting independently of GC timing.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-- Cleaner chạy action bằng loại thread nào? Thread gắn với Cleaner; `create()` mặc định tạo daemon thread.
-- Một action bị block ảnh hưởng gì? Có thể trì hoãn các action khác đăng ký cùng Cleaner.
-- Cleaner có truyền exception từ `Runnable.run()` về caller không? Không; exception thoát ra từ action bị bỏ qua.
-- Có thể dùng UncaughtExceptionHandler làm error sink không? Không nên; Cleaner xử lý exception theo hợp đồng riêng.
-- Cần ghi nhận lỗi fallback ở đâu? Ngay trong action, qua queue/metrics/error sink thread-safe không block.
-- Vì sao close() nên gọi release trực tiếp? Để caller nhận được exception cleanup.
-- Vì sao vẫn gọi cleanable.clean() trong finally? Để unregister đăng ký và ngăn fallback chạy lại.
-- Nếu body và close cùng ném lỗi, lỗi nào là primary? Lỗi từ body; lỗi close nằm trong suppressed.
-- Làm sao tránh release hai lần? Atomic guard và trạng thái cleanup dùng chung.
-- Có nên chờ network hoặc Future trong Cleaner action không? Không.
-- Cleaner có bảo đảm action chạy trước System.exit không? Không.
+- What kind of thread does Cleaner use to run actions? A thread associated with Cleaner; `create()` creates a daemon thread by default.
+- What is the impact of a blocked action? It can delay other actions registered with the same Cleaner.
+- Does Cleaner propagate exceptions from `Runnable.run()` back to the caller? No; exceptions escaping an action are ignored.
+- Can `UncaughtExceptionHandler` be used as an error sink? You should not; Cleaner handles exceptions according to its own contract.
+- Where should fallback errors be recorded? Directly inside the action, via a non-blocking thread-safe queue/metrics/error sink.
+- Why should `close()` call release directly? So the caller receives cleanup exceptions.
+- Why still call `cleanable.clean()` in `finally`? To unregister the registration and prevent fallback from running again.
+- If both the body and `close()` throw errors, which is primary? The error from the body; the close error is in suppressed.
+- How do you prevent double release? An atomic guard and shared cleanup state.
+- Should you wait on the network or a `Future` inside a Cleaner action? No.
+- Does Cleaner guarantee the action runs before `System.exit`? No.
 
-## Tài liệu API Java SE 17
+## Java SE 17 API Documentation
 
 - [Cleaner — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ref/Cleaner.html)
 - [Cleaner.Cleanable — Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ref/Cleaner.Cleanable.html)
 
-Điểm cốt lõi: **Cleaner action phải ngắn và không block; exception thoát khỏi action bị Cleaner bỏ qua.** Ghi nhận lỗi ngay trong fallback action, còn explicit `close()` phải truyền lỗi về caller và giữ nguyên suppressed exceptions.
+Key takeaway: **Cleaner actions must be short and non-blocking; exceptions escaping an action are ignored by Cleaner.** Record errors immediately in the fallback action, while explicit `close()` must propagate errors to the caller and preserve suppressed exceptions.

@@ -1,44 +1,44 @@
-# Test double và kiểm soát phụ thuộc ngoài trong Java 27
+# Test Doubles and Controlling External Dependencies in Java 27
 
-Trong chương **Kiểm thử và chất lượng** của lộ trình **Java 27**, một bài kiểm thử đáng tin cậy phải kiểm tra được **hành vi nghiệp vụ** mà không vô tình gửi email thật, tính tiền khách hàng, chờ mạng bên ngoài hoặc phụ thuộc vào thời gian hệ thống. Để làm được điều đó, ta cần xác định rõ **ranh giới giữa code đang kiểm thử và những cộng tác viên bên ngoài** rồi thay thế có kiểm soát một số cộng tác viên bằng **test double**.
+In the **Testing and Quality** chapter of the **Java 27** track, a reliable test must verify **business behavior** without accidentally sending real emails, charging customers, waiting on external networks, or depending on system time. To achieve that, we need a clear **boundary between the code under test and external collaborators**, then controlled replacement of certain collaborators with **test doubles**.
 
-*Test double* là tên gọi chung cho một đối tượng được đưa vào thay cho đối tượng cộng tác thật trong kiểm thử. Những loại thường gặp là **dummy**, **stub**, **fake**, **spy** và **mock**. Điểm cốt lõi không phải chọn được một framework tạo mock, mà là thiết kế hệ thống có ranh giới phụ thuộc rõ ràng, chọn đúng mức độ cô lập và vẫn có kiểm thử xác nhận cách hệ thống tương tác với dịch vụ thật.
+*Test double* is the umbrella term for an object substituted in place of a real collaborator during testing. The common kinds are **dummy**, **stub**, **fake**, **spy**, and **mock**. The core point is not picking a mocking framework, but designing systems with clean dependency boundaries, choosing the right level of isolation, and still having tests that verify how the system interacts with real services.
 
-Bài học dùng các đặc điểm Java vẫn phù hợp trong Java 27: `interface`, `record`, constructor injection, `java.time.Clock`, `java.net.http.HttpClient`, `java.util.concurrent` và **JUnit Jupiter** hiện hành. Code mẫu chính dùng Java thuần để có thể hiểu và chạy không cần framework; ví dụ JUnit được trình bày riêng.
+This lesson uses Java features that remain current in Java 27: `interface`, `record`, constructor injection, `java.time.Clock`, `java.net.http.HttpClient`, `java.util.concurrent`, and current **JUnit Jupiter**. The main code samples use plain Java so they can be understood and run without frameworks; JUnit examples are presented separately.
 
-> **Nguyên tắc:** test double giúp **kiểm thử nhanh, xác định và an toàn**; chúng **không chứng minh** database, HTTP API hay hệ thống thanh toán thật sẽ hành xử giống hệt. Những khác biệt ấy cần contract test và integration test.
+> **Principle:** test doubles make tests **fast, deterministic, and safe**; they **do not prove** that a real database, HTTP API, or payment system behaves identically. Those differences require contract tests and integration tests.
 
-## 1. Vấn đề: nghiệp vụ vô tình phụ thuộc thế giới bên ngoài
+## 1. The Problem: Business Logic Accidentally Depending on the Outside World
 
-Giả sử một service nhắc khách hàng thanh toán hóa đơn:
+Suppose a service reminds customers to pay invoices:
 
 ```java
 class ReminderService {
     void sendReminder(String invoiceId) {
-        // Truy vấn database thật.
-        // Đọc giờ hệ thống.
-        // Gọi API email thật.
-        // Cập nhật trạng thái database.
+        // Query real database.
+        // Read system clock.
+        // Call real email API.
+        // Update database state.
     }
 }
 ```
 
-Nếu test gọi thẳng service này, một lần chạy có thể:
+If a test calls this service directly, a single run could:
 
-- Gửi thông báo đến người thật hoặc tính phí API.
-- Chậm/thất bại do DNS, TLS, mạng, quota hoặc dịch vụ bảo trì.
-- Cho kết quả khác giữa các lần chạy vì `Instant.now()`.
-- Bị ảnh hưởng bởi dữ liệu từ test khác hoặc môi trường staging.
-- Khó tái hiện trường hợp email gửi thất bại tại đúng một bước.
-- Làm thay đổi database cần chia sẻ với các thành phần khác.
+- Send notifications to real people or incur API charges.
+- Run slowly or fail due to DNS, TLS, network issues, quotas, or service maintenance.
+- Produce different outcomes across runs because of `Instant.now()`.
+- Be polluted by data from other tests or staging environments.
+- Make it hard to reproduce an email failure at one exact step.
+- Mutate a database shared with other components.
 
-Trong khi đó, logic mà ta muốn xác nhận thường rất nhỏ: **chỉ gửi nhắc khi hóa đơn đến hạn và chưa được nhắc; nếu gửi thành công mới đánh dấu đã gửi**.
+Meanwhile, the logic we actually want to verify is often small: **send a reminder only when an invoice is due and not yet reminded; mark it as sent only if sending succeeds**.
 
-Thay vì mô phỏng cả Internet, ta đưa những thao tác ngoài phạm vi xử lý nghiệp vụ qua **interface do ứng dụng sở hữu**.
+Instead of simulating the entire Internet, we route operations outside core business logic through **interfaces owned by the application**.
 
 ```text
                   REMINDER SERVICE
-                  (logic cần test)
+                  (logic to test)
                          |
         +----------------+------------------+
         |                |                  |
@@ -52,91 +52,91 @@ Thay vì mô phỏng cả Internet, ta đưa những thao tác ngoài phạm vi 
   FakeStore           Spy/Stub          fixed()
 ```
 
-Ở đây `Clock` đã là abstraction có sẵn của JDK, không cần tự tạo `TimeProvider` chỉ để trả về thời gian.
+Here `Clock` is already a built-in JDK abstraction, so there is no need to invent a custom `TimeProvider` just to return the current time.
 
-## 2. Xác định ranh giới SUT và collaborator
+## 2. Identifying the Boundary Between SUT and Collaborators
 
-**System Under Test (SUT)** là thành phần hoặc hành vi được kiểm tra. **Collaborator** là thành phần mà SUT gọi để hoàn thành công việc.
+The **System Under Test (SUT)** is the component or behavior being verified. A **Collaborator** is a component called by the SUT to carry out its work.
 
-Trong ví dụ:
+In the example:
 
-- SUT: logic của `ReminderService`.
-- Collaborator: kho hóa đơn (`InvoiceStore`), kênh gửi thông báo (`Notifier`), nguồn thời gian (`Clock`).
-- Output quan trọng: quyết định gửi hay không, trạng thái được đánh dấu, số lần gửi.
-- Lỗi cần thử: kho dữ liệu trả thiếu bản ghi, gửi thông báo thất bại, thời điểm trước/sau hạn.
+- SUT: the logic inside `ReminderService`.
+- Collaborators: invoice store (`InvoiceStore`), notification channel (`Notifier`), time source (`Clock`).
+- Key outputs: whether to send, marked status, delivery count.
+- Error cases to test: missing record from store, notification failure, timestamps before/after due time.
 
-Không phải collaborator nào cũng phải bị thay thế. Một `record` bất biến, một `List`, hoặc hàm thuần Java không phụ thuộc I/O thường nên được dùng **thật** trong test. Thay mọi thứ bằng mock khiến test chỉ còn kiểm tra một kịch bản do chính mock lập trình.
+Not every collaborator needs replacing. An immutable `record`, a `List`, or pure Java functions without I/O should normally be used **directly** in tests. Replacing everything with mocks turns the test into a check of a script programmed inside the mocks themselves.
 
-### 2.1. Những phụ thuộc dễ tạo nondeterminism
+### 2.1. Dependencies That Commonly Cause Nondeterminism
 
-| Phụ thuộc | Nguồn biến động | Ranh giới kiểm soát |
+| Dependency | Source of Variability | Control Boundary |
 | --- | --- | --- |
-| Đồng hồ | Thời gian thực, timezone, ngày chuyển đổi | `Clock`/`InstantSource` |
-| Network/HTTP | Latency, timeout, lỗi 4xx/5xx, redirect | HTTP gateway/transport adapter |
-| Database | Schema, transaction, isolation, dữ liệu chung | Repository port và integration test DB thật |
-| Filesystem | Permission, đường dẫn, file tồn tại, dung lượng | File store abstraction hoặc thư mục tạm test |
-| Email/SMS/payment | Side effect, quota, dữ liệu khách hàng | Gateway port + fake/spy, sandbox integration |
-| Random/UUID | Giá trị mỗi lần khác nhau | `Supplier<UUID>` hoặc abstraction sinh ID |
-| Executor/async | Scheduling và race condition | Điểm submit task, latch/future/scheduler thích hợp |
-| Environment | Biến môi trường, secrets, locale | Cấu hình được inject và fixture riêng |
-| Cache | Shared state, TTL, eviction | Cache abstraction + test thời gian/contract |
+| Clock | Real time, timezone, date rollovers | `Clock`/`InstantSource` |
+| Network/HTTP | Latency, timeouts, 4xx/5xx errors, redirects | HTTP gateway/transport adapter |
+| Database | Schema, transactions, isolation, shared data | Repository port and real-DB integration tests |
+| Filesystem | Permissions, paths, existing files, disk space | File store abstraction or test temp directories |
+| Email/SMS/payment | Side effects, quotas, customer data | Gateway port + fake/spy, sandbox integration |
+| Random/UUID | Different value every run | `Supplier<UUID>` or ID-generation abstraction |
+| Executor/async | Scheduling and race conditions | Task submission seam, suitable latches/futures/schedulers |
+| Environment | Environment variables, secrets, locale | Injected configuration and isolated fixtures |
+| Cache | Shared state, TTL, eviction | Cache abstraction + time/contract tests |
 
-**Chú ý:** không phải cứ có I/O là bắt buộc mock. Nếu có thể dùng file tạm hoặc một server loopback được quản lý trong test, chạy với hệ thống thật ở mức nhỏ thường cung cấp bằng chứng thực tế tốt hơn.
+**Note:** having I/O does not automatically mandate mocking. If you can use a temporary file or a test-managed loopback server, running against the real subsystem at small scale often provides stronger real-world evidence.
 
-## 3. Năm loại test double: dummy, stub, fake, spy, mock
+## 3. Five Types of Test Doubles: Dummy, Stub, Fake, Spy, Mock
 
-Thuật ngữ này thường được nhắc tới trong mô hình của Gerard Meszaros và Martin Fowler:
+This terminology is widely known from Gerard Meszaros and Martin Fowler's classification:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 | --- | --- | --- |
-| **Dummy** | Điền một tham số bắt buộc nhưng test không sử dụng tới | Đối tượng không được gọi trong nhánh đang test |
-| **Stub** | Trả kết quả/exception được chuẩn bị sẵn | Repository trả `Optional.empty()` hoặc gateway trả HTTP 503 |
-| **Fake** | Triển khai logic hoạt động được nhưng rút gọn so với production | Repository lưu trong `HashMap` thay database |
-| **Spy** | Ghi nhận các lời gọi hoặc side effect để quan sát sau | Ghi danh sách email đã “gửi” |
-| **Mock** | Có kỳ vọng tương tác đã khai báo; test xác minh kỳ vọng đó | Kỳ vọng `charge()` đúng một lần với tham số cụ thể |
+| **Dummy** | Fills a required parameter that the test never uses | Object never called in the branch under test |
+| **Stub** | Returns canned answers or exceptions | Repository returning `Optional.empty()` or gateway returning HTTP 503 |
+| **Fake** | Working implementation that takes shortcuts compared to production | Repository stored in a `HashMap` instead of a database |
+| **Spy** | Records calls or side effects for later inspection | Recording a list of "sent" emails |
+| **Mock** | Has pre-declared interaction expectations verified by the test | Expecting `charge()` exactly once with specific arguments |
 
-Trong giao tiếp hằng ngày, từ “mock” đôi khi bị dùng để chỉ mọi test double. Tuy nhiên, phân biệt chính xác giúp trả lời: **test đang kiểm tra kết quả trạng thái hay đang kiểm tra tương tác?**
+In everyday conversation, "mock" is sometimes used loosely for any test double. Distinguishing them accurately answers an essential question: **is the test checking resulting state or checking interactions?**
 
-### 3.1. State verification và behavior verification
+### 3.1. State Verification vs. Behavior Verification
 
-**State verification** kiểm tra kết quả sau khi thực thi:
+**State verification** checks outcomes after execution:
 
 ```java
-// Sau khi gửi reminder, hóa đơn đã được đánh dấu.
+// After sending the reminder, the invoice is marked as sent.
 assertTrue(store.find("INV-1").orElseThrow().sent());
 ```
 
-**Behavior verification** kiểm tra tương tác giữa SUT và collaborator:
+**Behavior verification** checks interactions between the SUT and collaborators:
 
 ```java
-// Đã gửi đúng một notification.
+// Exactly one notification was sent.
 assertEquals(1, notifier.deliveries().size());
 ```
 
-Hai phong cách có thể kết hợp. Hãy chỉ kiểm tra tương tác **mang ý nghĩa hợp đồng**: số lần thực hiện side effect, recipient, thông tin thanh toán, không gọi payment sau khi validation thất bại. Tránh xác minh mọi lệnh gọi helper nội bộ theo thứ tự nếu thứ tự đó không quan trọng với nghiệp vụ.
+Both styles can be combined. Verify only interactions that are **contractually meaningful**: how many times a side effect occurs, the recipient, payment details, or not charging after validation fails. Avoid asserting every internal helper call in sequence when that order does not matter to the business domain.
 
-## 4. Dummy: điền chỗ trống nhưng không được sử dụng
+## 4. Dummy: Filling a Slot Without Being Used
 
-Giả sử một method cần nhận `AuditSink`, nhưng test đang kiểm tra nhánh trả về sớm trước khi audit được dùng.
+Suppose a method takes an `AuditSink`, while the test exercises an early-return branch before auditing happens.
 
 ```java
 interface AuditSink {
     void record(String event);
 }
 
-// Dùng như dummy trong test chỉ khi biết nhánh này KHÔNG gọi audit.
+// Used as a dummy in a test only when this branch MUST NOT invoke audit.
 AuditSink unusedAudit = event -> {
     throw new AssertionError("Audit must not be called here");
 };
 ```
 
-Một dummy có thể là object tối giản hoặc **throwing implementation** để phát hiện nếu test bất ngờ sử dụng nó. Nhưng đừng dùng `null` vô điều kiện: null có thể khiến code thất bại vì lý do khác với hành vi cần test, và không đại diện cho contract thực tế.
+A dummy can be a minimal no-op object or a **throwing implementation** to catch unexpected usage. Avoid passing `null` indiscriminately: `null` may fail for reasons unrelated to the behavior under test and does not reflect the real contract.
 
-Khi một tham số không cần cho nhiều test, có thể đó là dấu hiệu class đang nắm quá nhiều trách nhiệm; cân nhắc tách dependency theo chức năng.
+When a parameter goes unused across many tests, it may be a sign that the class has too many responsibilities; consider splitting dependencies by role.
 
-## 5. Stub: trả kết quả được sắp đặt
+## 5. Stub: Returning Arranged Answers
 
-Stub cung cấp **câu trả lời có kiểm soát** từ dependency, không cần triển khai toàn bộ logic của nó.
+A stub supplies **controlled responses** from a dependency without implementing its full logic.
 
 ```java
 import java.util.Optional;
@@ -152,9 +152,9 @@ UserDirectory notFound = userId ->
     Optional.empty();
 ```
 
-Có thể thử hai nhánh mà không tạo database thật. Nếu phương thức có thể ném checked exception, stub cũng có thể được cấu hình để ném exception đúng kiểu; nếu signature không khai báo checked exception, đừng ép một `IOException` sai contract.
+Both branches can be tested without spinning up a real database. If a method declares checked exceptions, a stub can also be configured to throw the matching exception type; if the signature declares no checked exceptions, do not force an `IOException` that violates the contract.
 
-### 5.1. Stub giúp tái hiện lỗi hiếm
+### 5.1. Stubs Help Reproduce Rare Failures
 
 ```java
 interface ExchangeRateGateway {
@@ -166,13 +166,13 @@ ExchangeRateGateway unavailable = currency -> {
 };
 ```
 
-Test sẽ điều khiển chính xác thời điểm lỗi, thay vì tắt mạng hoặc chờ dịch vụ thật gặp sự cố. Tuy nhiên, nếu production gateway thực tế ném một exception được wrap khác, integration test phải xác nhận mapping exception từ adapter thật sang contract của port.
+The test controls the exact failure moment instead of disabling networking or waiting for a live outage. However, if the production gateway wraps exceptions differently in reality, an integration test must verify the exception mapping from the real adapter to the port's contract.
 
-**Không tạo stub trả dữ liệu phi thực tế rồi kết luận nghiệp vụ đúng**. Stub phải tôn trọng những điều kiện cơ bản của interface; các dữ liệu bất hợp lệ nên là testcase có chủ ý.
+**Never build stubs returning unrealistic data and conclude the business logic is sound.** Stubs must respect the interface's basic invariants; invalid data should be deliberate test cases.
 
-## 6. Fake: một triển khai có trạng thái nhưng đơn giản hơn production
+## 6. Fake: A Stateful Implementation Simpler Than Production
 
-Một fake repository lưu dữ liệu trong bộ nhớ:
+A fake repository storing data in memory:
 
 ```java
 import java.util.HashMap;
@@ -199,28 +199,28 @@ final class FakeProductStore implements ProductStore {
 }
 ```
 
-Nó có thể dùng trong nhiều test và cho phép kiểm tra **trạng thái sau thao tác**, nhưng không tương đương database thật.
+It can be reused across many tests and lets you inspect **post-operation state**, yet it is not equivalent to a real database.
 
-### 6.1. Các hành vi fake thường không tái hiện đủ
+### 6.1. Behaviors Fakes Commonly Fail to Reproduce
 
-| Hợp đồng cần kiểm tra | In-memory fake có thể khác production |
+| Contract to Verify | How an In-Memory Fake Can Differ from Production |
 | --- | --- |
-| Unique constraint | `HashMap.put` có thể overwrite thay vì reject |
-| Transaction/rollback | Không có commit/rollback |
-| Isolation và concurrency | `HashMap` không thread-safe |
-| Query ordering | Thứ tự có thể khác nếu không được định nghĩa |
-| SQL NULL, collation, timezone | Các quy tắc khác Java object semantics |
-| Pagination | Fake có thể tính sai offset/limit |
-| Generated IDs | Fake dùng bộ đếm khác database sequence |
-| Optimistic locking | Thiếu version/check-and-update |
-| Serialization | Không kiểm tra JSON hoặc database mapping thật |
-| Network failure | Mọi thao tác in-memory thường thành công tức thì |
+| Unique constraints | `HashMap.put` overwrites instead of rejecting |
+| Transactions/rollback | No real commit/rollback semantics |
+| Isolation and concurrency | `HashMap` is not thread-safe |
+| Query ordering | Order can differ if unspecified |
+| SQL NULL, collation, timezone | Rules differ from Java object semantics |
+| Pagination | Fakes can get offset/limit wrong |
+| Generated IDs | Fakes use counters instead of DB sequences |
+| Optimistic locking | Missing version checks/compare-and-update |
+| Serialization | Does not exercise real JSON or DB mapping |
+| Network failures | In-memory operations usually succeed instantaneously |
 
-Đừng cố biến fake thành **một hệ thống database thứ hai viết lại trong Java**. Khi contract phụ thuộc tính năng database thật, tốt hơn nên có integration test trên database tương ứng, có thể khởi tạo bằng Testcontainers.
+Do not turn a fake into **a second database system reimplemented in Java**. When the contract depends on real database features, write integration tests against that database engine, such as via Testcontainers.
 
-## 7. Spy và mock: quan sát tương tác quan trọng
+## 7. Spy and Mock: Observing Important Interactions
 
-Spy lưu lại lời gọi, thường **không gửi thông tin ra ngoài**.
+A spy records calls without typically **sending anything outside**.
 
 ```java
 import java.util.ArrayList;
@@ -246,14 +246,14 @@ final class RecordingMailer implements Mailer {
 }
 ```
 
-Test có thể xác minh `deliveries()` chứa đúng một email và đúng recipient. Đây là **hand-written spy**; không cần Mockito.
+The test can verify that `deliveries()` contains exactly one email for the right recipient. This is a **hand-written spy**; no Mockito needed.
 
-### 7.1. Mock với kỳ vọng xác định
+### 7.1. Mocks with Explicit Expectations
 
-Trong Mockito hoặc framework tương tự, một mock có thể được cấu hình và xác minh:
+In Mockito or similar frameworks, a mock can be configured and verified:
 
 ```java
-// Ví dụ minh họa khi test project đã có Mockito.
+// Illustrative example when the test project already includes Mockito.
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
 
@@ -264,24 +264,24 @@ verify(mailer, times(1))
     .send(eq("customer@example.invalid"), eq("Reminder"));
 ```
 
-Mục tiêu của ví dụ là **mô tả kỳ vọng tương tác**. Đặt phần sử dụng Mockito vào một test class hoặc method phù hợp, không coi các lệnh `import` là có thể đặt giữa một method Java.
+The point of this snippet is to **illustrate interaction expectations**. Place Mockito usage inside a proper test class or method—`import` statements cannot go inside a Java method body.
 
-Mockito giúp tạo double nhanh, nhưng **không bắt buộc** trong Java 27. Trong nhiều trường hợp, một fake/spy viết tay rõ nghĩa và không phụ thuộc cơ chế bytecode instrumentation là đủ.
+Mockito speeds up creating doubles, yet it is **optional** in Java 27. Often a clear hand-written fake or spy with zero bytecode instrumentation dependencies suffices.
 
-### 7.2. Khi nào cần xác minh “không được gọi”?
+### 7.2. When Must You Verify "Was Never Called"?
 
-Với thanh toán hoặc side effect không thể đảo ngược, *không gọi* là một yêu cầu quan trọng:
+For payments or irreversible side effects, *not calling* is a critical requirement:
 
 ```java
-// Nếu đơn hàng không hợp lệ, payment gateway không được charge.
+// If the order is invalid, the payment gateway must not charge.
 verify(paymentGateway, never()).charge(any());
 ```
 
-Nhưng đừng biến mọi test thành “mọi helper đều được gọi đúng 1 lần” nếu thứ tự và số lần gọi không nằm trong hợp đồng. Test kiểu đó dễ thất bại chỉ vì refactor nội bộ, dù kết quả nghiệp vụ vẫn đúng.
+However, do not turn every test into "every helper was called once" when call counts and order are not part of the contract. Such tests break on internal refactorings even while business behavior stays correct.
 
-## 8. Tạo điểm thay thế bằng dependency inversion
+## 8. Creating Substitution Seams via Dependency Inversion
 
-Production code nên phụ thuộc vào **contract** mà ứng dụng kiểm soát, không bị khóa vào một lớp SDK cụ thể:
+Production code should depend on **contracts** controlled by the application rather than being locked into a specific SDK class:
 
 ```java
 interface PaymentGateway {
@@ -292,7 +292,7 @@ record PaymentRequest(String orderId, long cents) { }
 record Receipt(String providerReference) { }
 ```
 
-Adapter thật:
+Real adapter:
 
 ```java
 final class RemotePaymentGateway implements PaymentGateway {
@@ -304,16 +304,16 @@ final class RemotePaymentGateway implements PaymentGateway {
 
     @Override
     public Receipt charge(PaymentRequest request) {
-        // Chuyển request/domain type sang contract của SDK.
-        // Xử lý lỗi và trả lại Receipt.
+        // Translate request/domain types to the SDK contract.
+        // Handle errors and return a Receipt.
         throw new UnsupportedOperationException("Adapter sketch");
     }
 }
 ```
 
-`PaymentSdk` là tên placeholder của một dependency bên thứ ba; đây là **phác thảo kiến trúc**, không phải đoạn code có thể biên dịch khi chưa có SDK. Phần ví dụ chạy độc lập phía sau sẽ chỉ dùng các interface và class đã định nghĩa trong cùng file.
+`PaymentSdk` is a placeholder name for a third-party dependency; this is an **architectural sketch**, not code that compiles without the SDK. The standalone runnable example below uses only interfaces and classes defined in the same file.
 
-### 8.1. Constructor injection là lựa chọn đơn giản
+### 8.1. Constructor Injection Is the Simplest Option
 
 ```java
 final class CheckoutService {
@@ -329,33 +329,33 @@ final class CheckoutService {
 }
 ```
 
-Trong production:
+In production:
 
 ```java
 // CheckoutService service = new CheckoutService(realPaymentGateway);
 ```
 
-Trong test:
+In tests:
 
 ```java
 PaymentGateway fakeGateway = request -> new Receipt("TEST-REF-42");
 CheckoutService service = new CheckoutService(fakeGateway);
 ```
 
-**Không cần dependency injection framework** chỉ để thực hiện constructor injection. Framework có thể hữu ích trong ứng dụng nhiều component, nhưng nguyên tắc thiết kế vẫn là tách contract khỏi implementation.
+**You do not need a dependency injection framework** just to practice constructor injection. Frameworks can help in large multi-component apps, yet the core design principle remains separating contracts from implementations.
 
-## 9. Ví dụ hoàn chỉnh: service nhắc hạn thanh toán có thể test độc lập
+## 9. Complete Example: An Independently Testable Payment Reminder Service
 
-Một bài toán minh họa gồm:
+Illustrative scenario:
 
-- Tìm một hóa đơn theo ID.
-- Nếu chưa đến hạn hoặc đã gửi reminder, không gửi nữa.
-- Nếu đến hạn và chưa gửi, gọi `Notifier`.
-- Chỉ đánh dấu đã gửi sau khi lời gọi notifier trả thành công.
+- Look up an invoice by ID.
+- If not yet due or already reminded, do not send again.
+- If due and not yet sent, invoke `Notifier`.
+- Mark as sent only after the notifier call returns successfully.
 
-Dữ liệu được biểu diễn bằng `record` bất biến; `Clock.fixed` kiểm soát thời gian; repository và notifier được cung cấp qua interface.
+Data is modeled using an immutable `record`; `Clock.fixed` controls time; repository and notifier are supplied via interfaces.
 
-Lưu toàn bộ chương trình dưới tên `ReminderExample.java` khi thực hành:
+Save the complete program as `ReminderExample.java` when practicing:
 
 ```java
 import java.time.Clock;
@@ -424,7 +424,7 @@ public final class ReminderExample {
         }
     }
 
-    // Fake lưu dữ liệu trong memory để test logic.
+    // In-memory fake for testing logic.
     public static final class FakeInvoiceStore implements InvoiceStore {
         private final Map<String, Invoice> data = new HashMap<>();
 
@@ -452,7 +452,7 @@ public final class ReminderExample {
         }
     }
 
-    // Spy ghi lời gọi, không gửi email thật.
+    // Spy recording calls without sending real emails.
     public static final class RecordingNotifier implements Notifier {
         public record Delivery(String recipient, String body) { }
 
@@ -503,40 +503,40 @@ public final class ReminderExample {
 }
 ```
 
-Chạy không cần JUnit hay Mockito:
+Run without JUnit or Mockito:
 
 ```text
 javac ReminderExample.java
 java ReminderExample
 ```
 
-Kết quả:
+Output:
 
 ```text
 Reminder checks passed
 ```
 
-### 9.1. Vì sao ví dụ có giá trị kiểm thử?
+### 9.1. Why Is This Example Valuable for Testability?
 
-- `ReminderService` không biết repository dùng JDBC hay `HashMap`.
-- `Notifier` không biết email provider nào đang được dùng.
-- `Clock` không phụ thuộc thời gian thực.
-- `FakeInvoiceStore` cho phép thiết lập trạng thái đầu vào chính xác.
-- `RecordingNotifier` quan sát được tác dụng phụ mà không gửi email.
-- Mỗi test có thể tạo **fixture riêng**; không cần một singleton fake hoặc database dùng chung.
-- Code nghiệp vụ vẫn chạy thật; chỉ thay ranh giới ngoài.
+- `ReminderService` does not know whether the repository uses JDBC or a `HashMap`.
+- `Notifier` does not know which email provider is used.
+- `Clock` does not depend on real wall-clock time.
+- `FakeInvoiceStore` lets tests set exact input states.
+- `RecordingNotifier` observes side effects without sending emails.
+- Each test can instantiate its **own fixture**; no singleton fake or shared database is needed.
+- Business code runs for real; only external boundaries are substituted.
 
-### 9.2. Hạn chế thiết kế của ví dụ
+### 9.2. Design Limitations of the Example
 
-Đây là ví dụ dạy testability, **không phải mô hình gửi thông báo exactly-once production**.
+This example teaches testability; it is **not a production exactly-once notification architecture**.
 
-Nếu hai request đồng thời đọc cùng hóa đơn trước khi một request đánh dấu đã gửi, cả hai có thể gọi `Notifier` và gây thông báo trùng. Nếu notification đã được gửi nhưng `store.markSent()` thất bại, lần retry cũng có thể gửi lại.
+If two concurrent requests read the same invoice before either marks it sent, both can call `Notifier` and trigger duplicate emails. If a notification is sent and `store.markSent()` then fails, a retry could send again.
 
-Production thường cần giải quyết bằng transaction/outbox, idempotency key, trạng thái có kiểm soát concurrency hoặc một giao thức phối hợp; **fake in-memory đơn luồng không kiểm tra được những bảo đảm đó**.
+Production systems typically address this with transactions/outbox tables, idempotency keys, concurrency-controlled state transitions, or coordination protocols; **a single-threaded in-memory fake cannot test those guarantees**.
 
-## 10. Viết JUnit Jupiter test cho cùng use case
+## 10. Writing JUnit Jupiter Tests for the Same Use Case
 
-Các class `ReminderExample` ở trên là Java thuần. Trong project đã cấu hình **JUnit Jupiter**, ta có thể viết `ReminderExampleTest.java`:
+The `ReminderExample` classes above are plain Java. In a project configured with **JUnit Jupiter**, you can write `ReminderExampleTest.java`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -624,27 +624,27 @@ class ReminderExampleTest {
 }
 ```
 
-**Để chạy:** đặt mã trong cấu trúc source/test của dự án và khai báo dependency JUnit Jupiter + test engine trong công cụ build đang dùng. Các phiên bản JUnit hiện hành dùng package `org.junit.jupiter.api`; bài này không đóng đinh một artifact version để tránh ép cấu hình không phù hợp với build của dự án.
+**To run:** place the code in your project's source/test directories and declare the JUnit Jupiter + test engine dependencies in your build tool. Current JUnit versions use the `org.junit.jupiter.api` package; this lesson does not hardcode one artifact version here to avoid prescribing a setup incompatible with your project's build.
 
-**Lưu ý:** `List.getFirst()` có từ Java 21, nên hợp lệ với Java 27. Trên JDK cũ hơn cần một cách truy cập khác, nhưng phạm vi bài là Java 27.
+**Note:** `List.getFirst()` was introduced in Java 21, so it is valid in Java 27. Older JDKs require another accessor, though this lesson's scope is Java 27.
 
-### 10.1. Đặt tên test theo hành vi
+### 10.1. Naming Tests After Behavior
 
-Tên như `doesNotMarkSentWhenNotificationFails()` mô tả contract hơn `testReminderServiceMethod3()`.
+Names such as `doesNotMarkSentWhenNotificationFails()` describe the contract far better than `testReminderServiceMethod3()`.
 
-Một test nên trả lời rõ:
+A test should clearly answer:
 
-1. **Given:** trạng thái nào được chuẩn bị?
-2. **When:** thao tác nghiệp vụ nào được gọi?
-3. **Then:** kết quả hoặc side effect nào phải đúng?
+1. **Given:** what state is prepared?
+2. **When:** what business operation is invoked?
+3. **Then:** what outcome or side effect must hold?
 
-Không bắt buộc phải viết comment “Given/When/Then” trong mọi test; tính dễ đọc của fixture và assertion quan trọng hơn nghi thức.
+Writing "Given/When/Then" comments in every test is optional; readability of the fixture and assertions matters more than ceremony.
 
-## 11. Kiểm soát thời gian mà không gọi `Thread.sleep()`
+## 11. Controlling Time Without Calling `Thread.sleep()`
 
-Kiểm thử expiry, TTL, deadline hoặc khuyến mãi hết hạn bằng `Instant.now()` có thể thất bại khi chạy qua nửa đêm, timezone khác hoặc máy CI chậm.
+Testing expiration, TTL, deadlines, or promo end dates with `Instant.now()` can fail when crossing midnight, switching timezones, or running on slow CI machines.
 
-Java có `Clock.fixed`:
+Java provides `Clock.fixed`:
 
 ```java
 import java.time.Clock;
@@ -657,10 +657,10 @@ Clock clock = Clock.fixed(
 );
 
 Instant observed = clock.instant();
-// observed luôn bằng 2026-11-27T08:00:00Z.
+// observed is always 2026-11-27T08:00:00Z.
 ```
 
-Có thể dùng `Clock.offset(base, duration)` để mô phỏng thời gian khác:
+You can use `Clock.offset(base, duration)` to simulate another point in time:
 
 ```java
 import java.time.Duration;
@@ -668,20 +668,20 @@ import java.time.Duration;
 Clock tomorrow = Clock.offset(clock, Duration.ofDays(1));
 ```
 
-### 11.1. Test các mốc biên
+### 11.1. Testing Boundary Points
 
-Với `expiresAt`, nên thử:
-- Trước hạn một nanosecond/millisecond theo độ chính xác nghiệp vụ.
-- Đúng lúc đến hạn.
-- Sau hạn.
-- Mốc chuyển ngày theo timezone được định nghĩa.
-- Trường hợp `Duration.ZERO` hoặc deadline đã qua nếu API cho phép.
+For `expiresAt`, test:
+- One nanosecond/millisecond before due, matching business precision.
+- Exactly at due time.
+- Past due time.
+- Day-rollover boundaries in the defined timezone.
+- `Duration.ZERO` or already-elapsed deadlines if allowed by the API.
 
-**Không xem `Clock.fixed` là một scheduler.** Nó chỉ cung cấp một thời điểm cố định khi code gọi `clock.instant()`. Nó không tự đánh thức task, không tự hoàn thành `CompletableFuture`, và không thay thế timeout thực tế của network API.
+**Do not treat `Clock.fixed` as a scheduler.** It only supplies a fixed instant when code calls `clock.instant()`. It does not wake tasks, complete `CompletableFuture` instances, or replace real timeouts in network APIs.
 
-### 11.2. Khi nào dùng `InstantSource`?
+### 11.2. When to Use `InstantSource`?
 
-`java.time.InstantSource` là interface có trong JDK hiện đại và được `Clock` triển khai. Nếu một service chỉ cần **instant**, không cần timezone, có thể phụ thuộc vào `InstantSource` thay `Clock` để contract hẹp hơn.
+`java.time.InstantSource` is an interface in modern JDKs implemented by `Clock`. If a service only needs an **instant** and not a timezone, it can depend on `InstantSource` instead of `Clock` for a narrower contract.
 
 ```java
 import java.time.InstantSource;
@@ -699,11 +699,11 @@ final class TimestampService {
 }
 ```
 
-Không cần xây abstraction riêng khi JDK đã có contract đáp ứng yêu cầu.
+No need to build a custom abstraction when the JDK already provides a contract that fits.
 
-## 12. Random và ID: ranh giới kiểm soát đúng mức
+## 12. Randomness and IDs: Right-Sized Control Boundaries
 
-Với ID nghiệp vụ:
+For business IDs:
 
 ```java
 import java.util.UUID;
@@ -741,13 +741,13 @@ if (!service.allocate().equals(expected.toString())) {
 }
 ```
 
-Chỉ inject randomness khi output của nó **thực sự ảnh hưởng tính xác định của test**. Với mật mã, tuyệt đối không biến test double có giá trị dự đoán được thành **nguồn sinh key/nonce trong production**. Test vector cố định hợp lệ trong phạm vi test được cô lập, nhưng không được làm suy yếu tính an toàn của runtime.
+Inject randomness only when its output **genuinely affects test determinism**. For cryptography, never let a predictable test double become the **key/nonce generator in production**. Fixed test vectors are valid in isolated tests, but must never weaken runtime security.
 
-## 13. HTTP: mock ở boundary hay dùng server cục bộ?
+## 13. HTTP: Mock at the Boundary or Use a Local Server?
 
-`HttpClient` trong `java.net.http` là API JDK có nhiều hành vi: HTTP version, TLS, redirect, timeout, body subscription và lifecycle. Unit test không nên giả vờ tái triển khai toàn bộ `HttpClient`.
+`HttpClient` in `java.net.http` is a rich JDK API handling HTTP versions, TLS, redirects, timeouts, body subscriptions, and lifecycles. Unit tests should not pretend to reimplement all of `HttpClient`.
 
-Một thiết kế thường dễ kiểm thử hơn:
+A more testable design:
 
 ```java
 interface CatalogGateway {
@@ -780,92 +780,92 @@ if (!service.title("P-42").equals("Java 27")) {
 }
 ```
 
-**Adapter `CatalogGateway` thật** sẽ chịu trách nhiệm tạo `HttpRequest`, gọi `HttpClient.send`, kiểm tra status, parse JSON và chuyển transport errors thành contract của gateway. Unit test ở tầng domain không nên quan tâm `HttpRequest.Builder` dùng option nào; phần ấy thuộc **adapter/integration tests**.
+**The real `CatalogGateway` adapter** will be responsible for building `HttpRequest`, calling `HttpClient.send`, checking status codes, parsing JSON, and translating transport errors into the gateway contract. Domain-layer unit tests should not care which options `HttpRequest.Builder` sets; that belongs in **adapter/integration tests**.
 
-### 13.1. Khi nào dùng HTTP test server?
+### 13.1. When to Use an HTTP Test Server?
 
-Nếu mục tiêu là kiểm tra **HTTP mapping** thực tế, có thể dùng một server cục bộ với cổng hệ điều hành tự cấp:
+When the goal is testing actual **HTTP mapping**, you can run a local server on an OS-assigned ephemeral port:
 
 ```text
 Test process
     |
-    | HttpClient thật
+    | Real HttpClient
     v
 Loopback HTTP server (ephemeral port)
     |
-    +-- trả 200 + JSON đúng
-    +-- trả 404 / 429 / 500
-    +-- trả body sai định dạng
-    +-- thử header / redirect / timeout có kiểm soát
+    +-- returns 200 + valid JSON
+    +-- returns 404 / 429 / 500
+    +-- returns malformed body
+    +-- tests headers / redirects / controlled timeouts
 ```
 
-Module JDK `jdk.httpserver` có `com.sun.net.httpserver.HttpServer`, hữu ích cho test đơn giản. Với dự án lớn có thể dùng thư viện HTTP stubbing như WireMock hoặc MockWebServer, nhưng cần kiểm soát dependency version và không thay thế integration test với API thật.
+The JDK module `jdk.httpserver` provides `com.sun.net.httpserver.HttpServer`, useful for simple tests. Larger projects may use HTTP stubbing libraries like WireMock or MockWebServer, while managing dependency versions and recognizing they do not replace integration tests against real APIs.
 
-Không phụ thuộc cổng cố định `8080` hoặc Internet trong unit test thông thường; tránh đụng cổng khi test chạy song song.
+Never rely on a fixed port like `8080` or the Internet in regular unit tests; avoid port collisions during parallel execution.
 
-### 13.2. Stub HTTP response không chứng minh parser đúng
+### 13.2. Stubbing HTTP Responses Does Not Prove the Parser Works
 
-Một stub ở `CatalogGateway` bypass cả network và JSON parsing. Vì vậy test `ProductService.title()` pass **không chứng minh** adapter xử lý được `Content-Type`, `429`, body rỗng hay schema biến đổi. Phải có test riêng cho adapter bằng HTTP server stub hoặc contract verification.
+A stub at `CatalogGateway` bypasses both networking and JSON parsing. Thus `ProductService.title()` passing **does not prove** the adapter handles `Content-Type`, `429`, empty bodies, or evolving schemas. You must test the adapter separately using an HTTP stub server or contract verification.
 
-## 14. Database: fake repository khác in-memory database
+## 14. Databases: Fake Repositories vs. In-Memory Databases
 
-Ba cách thường dùng:
+Three common options:
 
-| Cách | Mức độ giống production | Mục tiêu |
+| Approach | Fidelity to Production | Purpose |
 | --- | --- | --- |
-| Fake repository bằng `Map` | Thấp với transaction/SQL semantics | Kiểm tra logic nghiệp vụ rất nhanh |
-| Embedded/in-memory database | Có SQL/JDBC nhưng có thể khác engine/schema thật | Integration test nhẹ nếu tương thích |
-| Database thật trong container test | Cao hơn về engine và protocol | Kiểm tra migration, constraints, query, transaction |
+| `Map`-backed fake repository | Low for transaction/SQL semantics | Very fast verification of business logic |
+| Embedded/in-memory database | Exercises SQL/JDBC, though engine/schema may differ | Lightweight integration tests when compatible |
+| Real database in a test container | High fidelity for engine and protocol | Verifying migrations, constraints, queries, transactions |
 
-Một in-memory database **không phải tự động tương đương PostgreSQL, MySQL hay Oracle**. Collation, isolation, JSON, index, generated columns và SQL dialect có thể khác.
+An in-memory database is **not automatically equivalent to PostgreSQL, MySQL, or Oracle**. Collations, isolation levels, JSON support, indexes, generated columns, and SQL dialects can differ.
 
-### 14.1. Testcontainers trong kiểm thử tích hợp
+### 14.1. Testcontainers in Integration Testing
 
-**Testcontainers for Java** có thể khởi chạy dịch vụ trong container dùng cho test, ví dụ database engine cùng loại với production. Test vẫn có chi phí khởi tạo và phụ thuộc runtime container, nên không nên biến **mọi unit test** thành container test.
+**Testcontainers for Java** can spin up containerized services for tests, such as the exact database engine used in production. Container tests carry startup cost and require a container runtime, so do not turn **every unit test** into a container test.
 
-Kiểm thử thực tế nên xác nhận:
-- Schema migration chạy thành công.
-- Unique constraints và khóa ngoại thực sự áp dụng.
-- Transaction rollback khi exception.
-- Cùng query trả dữ liệu đúng và phân trang có thứ tự xác định.
-- Mapping thời gian, timezone, precision và `NULL`.
-- Concurrency/optimistic locking khi logic phụ thuộc.
-- Connection pool acquisition và giải phóng resource.
+Real integration tests should verify:
+- Schema migrations apply cleanly.
+- Unique constraints and foreign keys are enforced.
+- Transactions roll back on exceptions.
+- Queries return the right rows and pagination has deterministic ordering.
+- Timestamp, timezone, precision, and `NULL` mapping.
+- Concurrency/optimistic locking when logic depends on it.
+- Connection pool acquisition and resource release.
 
-**Không dùng database production chung cho test.** Test fixture phải được cô lập, cleanup có kiểm soát, dùng credential cấp riêng và không tác động dữ liệu thật.
+**Never share a production database for tests.** Test fixtures must be isolated, cleaned up deliberately, use dedicated credentials, and never touch live data.
 
-## 15. Contract test: giữ fake và adapter không bị lệch nhau
+## 15. Contract Tests: Keeping Fakes and Adapters Aligned
 
-Fake có thể cho unit test pass vì nó **quá dễ dãi**. Khi đó, cần định nghĩa hành vi chung mà mọi implementation của một port phải thỏa.
+A fake can let unit tests pass because it is **too permissive**. In such cases, define the shared behavior that every implementation of a port must satisfy.
 
-Ví dụ contract cho `InvoiceStore`:
+Example contract for `InvoiceStore`:
 
 ```text
-1. find(id) trả empty nếu bản ghi không tồn tại.
-2. Sau khi lưu fixture INV-1, find("INV-1") trả đúng dữ liệu.
-3. markSent("INV-1") khiến find("INV-1").sent() là true.
-4. markSent(id không tồn tại) phát lỗi theo contract đã ghi.
-5. Nếu có concurrency contract, kiểm tra atomicity/isolation tương ứng.
+1. find(id) returns empty if no record exists.
+2. After saving fixture INV-1, find("INV-1") returns the exact data.
+3. markSent("INV-1") causes find("INV-1").sent() to become true.
+4. markSent(nonexistent id) raises an error per the documented contract.
+5. If a concurrency contract exists, verify corresponding atomicity/isolation.
 ```
 
-Một tập contract tests có thể chạy lại với:
+A contract test suite can be executed against:
 - `FakeInvoiceStore`.
-- `JdbcInvoiceStore` trên test database thật.
-- Bất kỳ implementation mới nào của cùng interface.
+- `JdbcInvoiceStore` on a real test database.
+- Any new implementation of the same interface.
 
-**Nhưng không thể giả định fake giống database chỉ vì cả hai pass bốn test đơn giản**. Contract phải bao quát những đặc điểm mà business thực sự dựa vào, nhất là transaction, error mapping và concurrency.
+**Yet you cannot assume a fake matches a database just because both pass four simple tests.** The contract must cover the semantics the business actually relies on, especially transactions, error mapping, and concurrency.
 
-### 15.1. Consumer-driven contract cho dịch vụ HTTP
+### 15.1. Consumer-Driven Contracts for HTTP Services
 
-Với microservices, *consumer-driven contract testing* có thể xác nhận request/response mà client mong đợi được provider đáp ứng. Công cụ như Pact hỗ trợ workflow đó, nhưng điều kiện quan trọng vẫn là **xác minh contract ở provider thật hoặc môi trường provider được quản lý**.
+In microservices, *consumer-driven contract testing* confirms that requests/responses expected by a client are honored by the provider. Tools like Pact support this workflow, though the critical requirement remains **verifying the contract against the real provider or a provider-managed environment**.
 
-Một fixture JSON do client tự dựng **không phải chứng cứ** provider cũng trả JSON đó. Cần sự tham gia của provider hoặc một artifact contract được thực thi đúng quy trình.
+A JSON fixture invented by the client alone **is not proof** that the provider actually returns that JSON. Provider participation or a properly enforced contract artifact is required.
 
-## 16. Async và virtual threads: test deterministic thay vì `sleep`
+## 16. Async and Virtual Threads: Deterministic Tests Instead of `sleep`
 
-Với code bất đồng bộ, dùng `Thread.sleep(100)` rồi assert rằng callback chắc đã chạy là anti-pattern: máy CI chậm sẽ thất bại ngẫu nhiên; máy nhanh che giấu race.
+In asynchronous code, calling `Thread.sleep(100)` and asserting that a callback must have run is an anti-pattern: slow CI runners fail randomly, while fast machines hide races.
 
-Sử dụng đồng bộ hóa rõ ràng:
+Use explicit synchronization:
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -873,7 +873,7 @@ import java.util.concurrent.TimeUnit;
 
 CompletableFuture<String> result = new CompletableFuture<>();
 
-// Một test double có thể hoàn tất future ngay lập tức:
+// A test double can complete the future immediately:
 result.complete("OK");
 
 String actual = result.get(1, TimeUnit.SECONDS);
@@ -882,27 +882,27 @@ if (!actual.equals("OK")) {
 }
 ```
 
-Đối với các bước bắt buộc xảy ra theo thứ tự, `CountDownLatch`, `CyclicBarrier`, `Phaser` hoặc cơ chế quản lý task do framework cung cấp phù hợp hơn một khoảng `sleep` đoán mò.
+When steps must occur in a specific order, `CountDownLatch`, `CyclicBarrier`, `Phaser`, or framework-provided task coordination fits far better than guessing a `sleep` duration.
 
-### 16.1. Test cancellation và timeout
+### 16.1. Testing Cancellation and Timeouts
 
-Một `CompletableFuture` được hoàn tất sớm giúp test nhánh thành công, nhưng không đảm bảo code xử lý đúng **request đang pending** hoặc cancellation.
+Pre-completing a `CompletableFuture` tests the happy path, but does not verify how code handles **pending requests** or cancellation.
 
-Các trường hợp nên kiểm tra:
+Cases to test:
 
-1. Dependency trả kết quả bình thường.
-2. Dependency hoàn tất exceptionally.
-3. Dependency không bao giờ hoàn tất, code áp dụng deadline đúng.
-4. Caller cancel request, cleanup được kích hoạt.
-5. Kết quả trả muộn sau timeout không tạo side effect không mong muốn.
+1. Dependency completes normally.
+2. Dependency completes exceptionally.
+3. Dependency never completes; code enforces the deadline properly.
+4. Caller cancels the request; cleanup runs.
+5. Late results arriving after timeout produce no unwanted side effects.
 
-**`orTimeout` và HTTP request timeout không phải cùng một hợp đồng.** Một future timeout không bảo đảm tác vụ I/O hoặc side effect bên ngoài đã bị hủy hoàn toàn.
+**`orTimeout` and an HTTP request timeout are not the same contract.** A future timeout does not guarantee that underlying I/O or external side effects were cancelled.
 
-### 16.2. Recording spy trong concurrency test cần thread safety
+### 16.2. Recording Spies in Concurrency Tests Must Be Thread-Safe
 
-`RecordingNotifier` dùng `ArrayList` trong ví dụ đơn luồng. Nếu nhiều virtual threads cùng gọi `send`, class này **không thread-safe**.
+`RecordingNotifier` uses `ArrayList` in the single-threaded example. If multiple virtual threads call `send` concurrently, that class is **not thread-safe**.
 
-Có thể dùng collection đồng bộ phù hợp hoặc ghi nhận qua một queue concurrent:
+Use an appropriate synchronized collection or record into a concurrent queue:
 
 ```java
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -922,11 +922,11 @@ final class ConcurrentRecordingMailer implements Mailer {
 }
 ```
 
-Concurrent collection không tự làm toàn bộ test deterministic: test vẫn phải **chờ tất cả task hoàn tất** trước khi assert, và phải xác định ordering có phải requirement hay không.
+A concurrent collection alone does not make the whole test deterministic: the test must still **await completion of all tasks** before asserting, and decide whether ordering is a requirement.
 
-## 17. Filesystem: file tạm thường tốt hơn fake filesystem
+## 17. Filesystem: Temporary Files Are Usually Better Than Fake Filesystems
 
-Nếu đang kiểm tra logic xử lý file thật, test có thể dùng thư mục tạm:
+When testing real file-handling logic, tests can use a temporary directory:
 
 ```java
 import java.nio.file.Files;
@@ -948,12 +948,12 @@ try {
         throw new AssertionError();
     }
 } finally {
-    // Phải cleanup những file test tự tạo.
-    // Trong ví dụ này nên xóa file trước, sau đó xóa thư mục.
+    // Must clean up files created by the test.
+    // In this example, delete the file first, then the directory.
 }
 ```
 
-Đoạn code trên minh họa thiết lập file nhưng phần cleanup để dưới dạng comment. Trong test thật **không để lại file tạm**:
+The snippet above shows file setup with cleanup left as a comment. In real tests, **do not leave temporary files behind**:
 
 ```java
 Path dir = Files.createTempDirectory("invoice-test-");
@@ -970,7 +970,7 @@ try {
 }
 ```
 
-Trong JUnit Jupiter, annotation `@TempDir` quản lý một thư mục tạm cho test và giúp tránh cleanup thủ công:
+In JUnit Jupiter, `@TempDir` manages a temporary directory for the test and avoids manual cleanup:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -990,69 +990,69 @@ class FileExampleTest {
 }
 ```
 
-Không hard-code đường dẫn người dùng, không xóa cả thư mục tùy tiện, và không dùng cùng một file test cho nhiều test chạy song song.
+Do not hardcode user paths, do not delete entire directories recklessly, and do not share a single file path across tests running in parallel.
 
-## 18. Quản lý setup, teardown và tài nguyên
+## 18. Managing Setup, Teardown, and Resources
 
-Nếu test double mở resource hoặc test khởi chạy một dịch vụ thật, **ownership và cleanup** vẫn cần rõ ràng.
+If a test double opens resources or a test starts a real service, **ownership and cleanup** must remain explicit.
 
-| Resource | Cleanup cần thiết |
+| Resource | Required Cleanup |
 | --- | --- |
 | JDBC `Connection` / `ResultSet` | `try-with-resources` |
-| HTTP client dùng ngắn hạn | `HttpClient.close()` theo vòng đời |
-| HTTP test server | `stop()` khi test kết thúc |
-| Executor | `shutdown`/`close` và chờ các task đúng hạn |
-| Container test | Stop/cleanup theo lifecycle Testcontainers |
-| Temp files | `@TempDir` hoặc xóa có kiểm soát |
-| Static test doubles | Reset hoặc tránh state dùng chung |
-| Environment/system properties | Restore giá trị cũ sau test |
+| Short-lived HTTP client | `HttpClient.close()` per lifecycle |
+| HTTP test server | `stop()` when test finishes |
+| Executor | `shutdown`/`close` and bounded await |
+| Test container | Stop/cleanup via Testcontainers lifecycle |
+| Temp files | `@TempDir` or controlled deletion |
+| Static test doubles | Reset or avoid shared state |
+| Environment/system properties | Restore previous values after test |
 
-Một test pass rồi để lại thread, port, connection hoặc file lock có thể làm **test kế tiếp thất bại**. Test isolation bao gồm cả **vòng đời resource**, không chỉ reset object state.
+A passing test that leaks threads, ports, connections, or file locks can cause **subsequent tests to fail**. Test isolation covers **resource lifecycles**, not just resetting object state.
 
-### 18.1. `@BeforeEach` và `@AfterEach`
+### 18.1. `@BeforeEach` and `@AfterEach`
 
-JUnit Jupiter có lifecycle callbacks để chuẩn bị/cleanup theo mỗi test. Tuy nhiên, ưu tiên fixture ngắn ngay trong test nếu nó giúp dễ đọc hơn. Khi resource implement `AutoCloseable`, dùng `try-with-resources` hoặc extension phù hợp thay vì tự viết quy trình cleanup phức tạp.
+JUnit Jupiter provides lifecycle callbacks for per-test setup and cleanup. Prefer short inline fixtures inside tests when that improves readability. When resources implement `AutoCloseable`, use `try-with-resources` or suitable extensions rather than writing elaborate cleanup logic.
 
-### 18.2. Không đặt thứ tự test ngầm định
+### 18.2. Do Not Rely on Implicit Test Ordering
 
-Đừng để test B phụ thuộc test A đã lưu một hóa đơn trong shared fake. Một test độc lập phải có thể chạy:
-- Riêng lẻ.
-- Theo thứ tự bất kỳ.
-- Lặp lại nhiều lần.
-- Song song nếu suite cho phép và fixture thiết kế an toàn.
+Never let test B depend on test A having stored an invoice in a shared fake. An independent test must run reliably:
+- Standalone.
+- In any order.
+- Repeated multiple times.
+- In parallel when the suite allows it and fixtures are designed safely.
 
-## 19. Mocking framework: thuận tiện nhưng có giới hạn
+## 19. Mocking Frameworks: Convenient but Limited
 
-Các framework như Mockito giúp tạo stub/mock từ interface hoặc class và cấu hình bằng API ngắn. Nhưng trong Java 27, cần thận trọng với các kỹ thuật phụ thuộc **bytecode instrumentation**, dynamic agent attachment, static/final mocking và strong encapsulation của JPMS.
+Frameworks like Mockito let you generate stubs/mocks from interfaces or classes via a concise API. In Java 27, however, be cautious with techniques relying on **bytecode instrumentation**, dynamic agent attachment, static/final mocking, and strong JPMS encapsulation.
 
-Các lời khuyên thực tế:
+Practical guidelines:
 
-- Ưu tiên mock ở **interface boundary** thay vì chọc vào private internals.
-- Tránh mock `String`, `List`, value objects hoặc toàn bộ domain entities.
-- Tránh static mocking trên diện rộng để che giấu hard-coded dependencies.
-- Nếu công cụ test cần Java agent, kiểm tra tài liệu phiên bản công cụ và cấu hình test JVM; không giả định mọi JDK/vendor hỗ trợ ngầm như nhau.
-- Đừng dùng `--add-opens` tràn lan để lách encapsulation; điều chỉnh module/test integration một cách có chủ đích.
-- Không đặt bí mật thực vào mock arguments, snapshots hoặc assertion output.
+- Prefer mocking at **interface boundaries** instead of reaching into private internals.
+- Avoid mocking `String`, `List`, value objects, or entire domain entities.
+- Avoid widespread static mocking to mask hard-coded dependencies.
+- If a test tool requires a Java agent, check its version documentation and test JVM configuration; do not assume all JDKs/vendors allow implicit attachment identically.
+- Do not sprinkle `--add-opens` everywhere to bypass encapsulation; configure module/test integration deliberately.
+- Never embed real secrets in mock arguments, snapshots, or assertion outputs.
 
-**Không phải mọi method final đều “không test được”.** Thường code vẫn có thể test qua public API và dependency seam. Mục tiêu là test behavior, không phải phá encapsulation bằng mọi giá.
+**Not every `final` method is "untestable."** Code can usually still be tested via public APIs and dependency seams. The aim is testing behavior, not breaking encapsulation at any cost.
 
-## 20. Test double có thể gây false confidence thế nào?
+## 20. How Test Doubles Can Create False Confidence
 
-Một unit test chỉ nhìn stub/fake có thể pass trong khi production hỏng:
+A unit test looking only at stubs/fakes can pass while production breaks:
 
 ```text
 Unit test
     Service -> FakeStore
-    FakeStore.find("42") -> trả đúng ngay
+    FakeStore.find("42") -> returns right away
     => PASS
 
 Production
     Service -> SQL adapter
-    Query SQL sai column name
+    SQL query uses wrong column name
     => FAIL
 ```
 
-Hoặc:
+Or:
 
 ```text
 Unit test
@@ -1060,132 +1060,132 @@ Unit test
     => PASS
 
 Production
-    Provider đổi schema, trả {"amount": "1200"}
+    Provider changes schema, returns {"amount": "1200"}
     => parse/mapping FAIL
 ```
 
-Một tầng kiểm thử khỏe nên có nhiều mức:
+A healthy testing pyramid spans multiple layers:
 
-| Mức | Cái gì được chạy thật? | Cái gì có thể thay? |
+| Level | What Runs for Real? | What Can Be Replaced? |
 | --- | --- | --- |
-| Unit test | Logic SUT, model, validation | DB/network/time/payment |
-| Component test | Nhiều service/adapter trong cùng process | Một số hệ thống ngoài |
-| Integration test | Adapter + database/test HTTP server thật | Upstream bên ngoài hoặc credential production |
-| Contract test | Hợp đồng consumer/provider hoặc repository | Một số môi trường thực thi |
-| End-to-end test | Luồng nghiệp vụ qua nhiều thành phần | Hạn chế tối đa, vẫn phải tránh side effect thật nguy hiểm |
+| Unit test | SUT logic, models, validation | DB/network/time/payment |
+| Component test | Multiple services/adapters in-process | Selected external systems |
+| Integration test | Adapters + real test database/HTTP server | External upstreams or production credentials |
+| Contract test | Consumer/provider or repository contracts | Selected execution environments |
+| End-to-end test | Business flow across multiple components | Minimized; still avoid dangerous real side effects |
 
-Không có tỷ lệ cố định bắt buộc như “90% mock, 10% real”. Chọn theo rủi ro nghiệp vụ, chi phí triển khai, thời gian suite và các chỗ fake dễ khác production.
+There is no mandatory fixed ratio like "90% mocks, 10% real." Choose based on business risk, implementation cost, suite speed, and where fakes diverge most easily from production.
 
-## 21. Phân biệt flaky test với lỗi nghiệp vụ
+## 21. Distinguishing Flaky Tests from Business Defects
 
-**Flaky test** là test có thể pass hoặc fail trên cùng code/dữ liệu vì những biến không được kiểm soát.
+A **flaky test** is a test that can pass or fail on the same code/data due to uncontrolled variables.
 
-Các nguyên nhân:
+Common causes:
 
-- Dùng `sleep` để chờ async event.
-- Giả định thời gian hiện tại/locale/timezone.
-- Port cố định hoặc file tạm dùng chung.
-- Database/Redis dùng chung giữa các test.
-- Test phụ thuộc thứ tự chạy.
-- Network service thật không ổn định.
-- Data race trong chính fake/spy.
-- Hạn thời gian test quá chặt so với môi trường CI.
-- Test để lại thread hoặc process sau khi kết thúc.
+- Using `sleep` to wait for async events.
+- Assuming current time/locale/timezone.
+- Fixed ports or shared temporary files.
+- Shared database/Redis across tests.
+- Tests depending on execution order.
+- Unstable real network services.
+- Data races inside the fake/spy itself.
+- Test timeouts too tight for CI load.
+- Tests leaving lingering threads or processes after finishing.
 
-### 21.1. Không sửa flaky test bằng cách retry vô hạn
+### 21.1. Never Fix Flaky Tests with Infinite Retries
 
-Retry một test thất bại có thể giúp thu thêm thông tin, nhưng không biến test đó thành deterministic. Hãy ghi lại:
-- Seed/dữ liệu đầu vào.
-- Thread/task IDs và thời điểm.
-- Test fixture và dependency version.
+Retrying a failed test may gather extra diagnostic data, but it does not make the test deterministic. Record:
+- Seed/input data.
+- Thread/task IDs and timestamps.
+- Test fixture and dependency versions.
 - Call stack/cause.
-- Logs/traces đủ mức nhưng không lộ secret.
-- Cách tái hiện và điều kiện race.
+- Sufficient logs/traces without exposing secrets.
+- Reproduction steps and race conditions.
 
-Sau khi tìm nguyên nhân, điều chỉnh synchronization, ownership, test setup hoặc ranh giới dependency. Không tăng timeout vô hạn để che một deadlock.
+Once the root cause is found, fix synchronization, ownership, test setup, or dependency boundaries. Do not raise timeouts indefinitely to mask a deadlock.
 
-## 22. Lựa chọn test double theo câu hỏi cần trả lời
+## 22. Choosing a Test Double Based on the Question Being Asked
 
-| Câu hỏi của test | Lựa chọn ưu tiên |
+| Test Question | Preferred Choice |
 | --- | --- |
-| “Service có xử lý trường hợp không tìm thấy user?” | Stub trả `Optional.empty()` |
-| “Sau khi thao tác, trạng thái hóa đơn có đúng?” | Fake store có state hoặc repository test DB |
-| “Có gửi email đúng một lần đến đúng người?” | Recording spy hoặc mock kỳ vọng |
-| “Không được charge khi validation thất bại?” | Mock/spy xác minh **không có side effect** |
-| “SQL có tôn trọng unique constraint?” | DB thật trong integration test |
-| “HTTP adapter xử lý 429 và timeout?” | HTTP server cục bộ/stub server |
-| “JSON parser nhận schema thật?” | Payload fixtures + provider contract |
-| “Nghiệp vụ đúng ở giờ biên?” | `Clock.fixed`, `Clock.offset` |
-| “Hai task có race?” | Latch/barrier + fake thread-safe khi cần; integration concurrency |
-| “Email provider thật có nhận request chuẩn?” | Sandbox provider hoặc integration được cấp phép |
-| “Migration DB chạy trên engine production?” | Testcontainers hoặc môi trường DB tương đương |
-| “UI và dịch vụ phối hợp đúng?” | End-to-end trên môi trường cô lập |
+| "Does the service handle a missing user?" | Stub returning `Optional.empty()` |
+| "After the operation, is invoice state right?" | Stateful fake store or test-DB repository |
+| "Was an email sent once to the right person?" | Recording spy or expectation mock |
+| "Are charges skipped when validation fails?" | Mock/spy verifying **no side effect** |
+| "Does SQL enforce the unique constraint?" | Real DB in an integration test |
+| "Does the HTTP adapter handle 429 and timeouts?" | Local HTTP server / stub server |
+| "Does the JSON parser handle real schemas?" | Payload fixtures + provider contract |
+| "Is business logic right at hour boundaries?" | `Clock.fixed`, `Clock.offset` |
+| "Do two tasks race?" | Latch/barrier + thread-safe fake when needed; concurrency integration |
+| "Does the real email provider accept our request?" | Sandbox provider or authorized integration |
+| "Do DB migrations run on the production engine?" | Testcontainers or matching DB environment |
+| "Do UI and services coordinate properly?" | End-to-end in an isolated environment |
 
-### 22.1. Thử kiểm tra output trước khi kiểm tra interactions
+### 22.1. Try Checking Outputs Before Checking Interactions
 
-Nếu có thể diễn đạt yêu cầu nghiệp vụ thành **state hoặc result**, test thường bền hơn qua refactor. Xác minh interaction khi nó chính là hợp đồng, đặc biệt **side effect ra bên ngoài** hoặc yêu cầu không gửi trùng.
+Whenever a business requirement can be expressed as **state or return values**, tests tend to survive refactoring better. Verify interactions when the interaction itself is the contract, especially **external side effects** or non-duplication guarantees.
 
-Một test tốt thất bại khi có **regression hành vi**, không phải bất cứ khi nào thay đổi implementation detail.
+A good test fails on **behavioral regressions**, not every time an implementation detail changes.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| SUT tự `new` mọi DB/HTTP client | Khó thay thế, unit test phải chạm I/O | Constructor injection, ports/adapters |
-| Dùng mock cho mọi `record`/collection | Test xác minh mock thay vì logic thực | Dùng value objects thật |
-| Fake store không có unique/transaction rules mà production phụ thuộc | False positive khi kiểm thử | Contract tests + database integration |
-| Để singleton fake dùng chung toàn suite | Test chạy theo thứ tự gây lẫn state | Fixture mới cho mỗi test |
-| Dùng `Instant.now()` trong logic cần kiểm thử giờ biên | Nondeterminism, CI flaky | Inject `Clock` hoặc `InstantSource` |
-| Dùng `Thread.sleep` để đợi async | Race, chạy nhanh/chậm khác nhau | Future/latch và deadline rõ |
-| Spy dùng `ArrayList` khi bị gọi từ nhiều threads | Data race/lỗi không ổn định | Concurrent queue + await completion |
-| Mock static/native/JDK internals cho mọi testcase | Coupling và phụ thuộc agent/JPMS | Thiết kế seam ở API boundary |
-| Assert mọi lời gọi helper nội bộ | Test vỡ khi refactor vô hại | Verify outcome + interactions trọng yếu |
-| Tin HTTP stub là provider contract | Mismatch với API thật | Contract/provider integration tests |
-| Gửi email/payment thật trong unit tests | Side effect và rủi ro | Stub/spy, sandbox integrations |
-| Dùng DB production/shared cho test | Làm hỏng dữ liệu hoặc test flaky | DB cô lập/container + cleanup |
-| Bỏ qua retry, timeout, cancellation | Trường hợp lỗi thật chưa được kiểm | Inject failure, kiểm tra deadline/lifecycle |
-| Test pass nhưng giữ executor/port/file | Test sau fail, CI treo | `try-with-resources`, teardown |
-| Dùng `null` dummy mọi nơi | `NullPointerException` che lỗi khác | Dummy có contract hoặc throwing implementation |
-| Tin mock đảm bảo side effect exactly-once | Mock không tái hiện retry/crash/concurrency thật | Outbox/idempotency và integration concurrency |
-| Không kiểm tra lỗi `markSent` sau `send` | Có thể gửi reminder trùng khi retry | Phân tích consistency và transaction boundary |
+| SUT `new`s every DB/HTTP client itself | Hard to substitute, unit tests hit I/O | Constructor injection, ports/adapters |
+| Mocking every `record`/collection | Tests verify mocks instead of real logic | Use real value objects |
+| Fake store lacks unique/transaction rules production relies on | False positives during testing | Contract tests + DB integration |
+| Sharing a singleton fake suite-wide | Order-dependent state leaks | Fresh fixture per test |
+| Using `Instant.now()` in boundary-sensitive logic | Nondeterminism, flaky CI | Inject `Clock` or `InstantSource` |
+| Using `Thread.sleep` to await async work | Races, differs on fast/slow runners | Futures/latches and explicit deadlines |
+| Spy using `ArrayList` under multi-thread calls | Data races / erratic errors | Concurrent queue + await completion |
+| Mocking static/native/JDK internals for every case | Tight coupling, agent/JPMS dependency | Design seams at API boundaries |
+| Asserting every internal helper invocation | Tests break on harmless refactors | Verify outcomes + key interactions |
+| Treating HTTP stubs as provider contracts | Mismatches real API | Contract/provider integration tests |
+| Sending real emails/payments in unit tests | Unwanted side effects and risk | Stubs/spies, sandbox integrations |
+| Using production/shared DB for tests | Data corruption or flaky tests | Isolated DB/container + cleanup |
+| Ignoring retries, timeouts, cancellation | Real error paths untested | Inject failures, check deadlines/lifecycle |
+| Passing tests leave executors/ports/files open | Later tests fail, CI hangs | `try-with-resources`, teardown |
+| Passing `null` dummies everywhere | `NullPointerException` masks other bugs | Contract-compliant dummy or throwing impl |
+| Trusting mocks to prove exactly-once side effects | Mocks miss retries/crashes/real concurrency | Outbox/idempotency and integration concurrency |
+| Not testing `markSent` failure after `send` | Duplicate reminders on retry | Analyze consistency and transaction boundaries |
 
-## 24. Checklist áp dụng trong dự án Java 27
+## 24. Checklist for Java 27 Projects
 
-Trước khi kết luận module đã được kiểm thử tốt, hãy xác minh:
+Before concluding a module is well-tested, verify:
 
-1. [ ] SUT và external dependencies có ranh giới rõ, kiểm soát được không?
-2. [ ] Dùng object thật cho logic thuần và giá trị bất biến thay vì mock mọi thứ?
-3. [ ] Mỗi dependency được thay bằng dummy/stub/fake/spy/mock **đúng mục tiêu**?
-4. [ ] Clock, random ID và config có được inject khi ảnh hưởng kết quả test?
-5. [ ] Có test các nhánh thành công, không tìm thấy dữ liệu, lỗi và giới hạn không?
-6. [ ] Có test side effect “không được xảy ra” khi request không hợp lệ?
-7. [ ] Fake có contract và giới hạn được tài liệu hóa không?
-8. [ ] Những hành vi SQL/transaction/JSON/HTTP thực tế có integration/contract tests không?
-9. [ ] Không có email/payment/network thật ngoài phạm vi test được phép?
-10. [ ] Async tests có đồng bộ hóa rõ ràng, không dựa vào `sleep` tùy ý?
-11. [ ] Test doubles và fixtures có an toàn nếu suite chạy parallel?
-12. [ ] Có cleanup tài nguyên và tránh shared static mutable state không?
-13. [ ] Test không phụ thuộc thứ tự, timezone, tài khoản người dùng hay dữ liệu bên ngoài?
-14. [ ] Những assertion interaction có gắn với hợp đồng nghiệp vụ?
-15. [ ] Có chạy unit tests nhanh thường xuyên và integration tests ở môi trường phù hợp?
-16. [ ] Có kiểm soát secrets, logs và dữ liệu nhạy cảm trong test reports?
-17. [ ] Nếu dùng Mockito/JUnit, dependency và JVM test configuration phù hợp Java 27?
-18. [ ] Khi một test fail, output có đủ thông tin để tái hiện mà không cần đoán?
+1. [ ] Are the SUT and external dependencies separated by clear, controllable boundaries?
+2. [ ] Are real objects used for pure logic and immutable values instead of mocking everything?
+3. [ ] Is each dependency replaced with a dummy/stub/fake/spy/mock **matching the test goal**?
+4. [ ] Are clocks, random IDs, and configs injected when they affect test results?
+5. [ ] Are happy paths, missing-data paths, errors, and boundaries tested?
+6. [ ] Are "must not happen" side effects verified when requests are invalid?
+7. [ ] Are fake contracts and limitations documented?
+8. [ ] Do real SQL/transaction/JSON/HTTP behaviors have integration/contract tests?
+9. [ ] Are real emails/payments/network calls completely absent outside authorized test scopes?
+10. [ ] Do async tests use explicit synchronization instead of arbitrary `sleep` calls?
+11. [ ] Are test doubles and fixtures safe if the suite runs in parallel?
+12. [ ] Are resources cleaned up and shared static mutable state avoided?
+13. [ ] Are tests independent of execution order, timezones, user accounts, or external data?
+14. [ ] Are interaction assertions tied to business contracts?
+15. [ ] Do fast unit tests run frequently and integration tests run in suitable environments?
+16. [ ] Are secrets, logs, and sensitive data controlled in test reports?
+17. [ ] If using Mockito/JUnit, do dependencies and JVM test configs fit Java 27?
+18. [ ] When a test fails, does the output provide enough details to reproduce without guessing?
 
-**Ghi nhớ:** test double **không phải mục tiêu kiểm thử**; nó là công cụ kiểm soát phần thế giới mà test không muốn phụ thuộc. Kiểm thử tốt giữ **logic thật** ở giữa, thay ranh giới ngoài một cách có chủ đích và xác nhận lại bằng contract/integration tests nơi mà một fake không thể đảm bảo giống môi trường production.
+**Remember:** a test double **is not the goal of testing**; it is a tool for controlling the parts of the world a test does not want to depend on. Good testing keeps **real logic** in the middle, substitutes external boundaries deliberately, and validates where fakes fall short using contract and integration tests.
 
-## Tài liệu tham khảo
+## References
 
-- [Martin Fowler — Test Double](https://martinfowler.com/bliki/TestDouble.html): thuật ngữ dummy, fake, stub, spy và mock theo Gerard Meszaros.
-- [Martin Fowler — Mocks Aren't Stubs](https://martinfowler.com/articles/mocksArentStubs.html): state verification và behavior verification.
-- [JUnit User Guide — JUnit Jupiter](https://docs.junit.org/current/user-guide/): `@Test`, assertions, lifecycle và parameterized tests.
-- [JUnit 6 — Overview](https://docs.junit.org/6.0.2/overview): mô hình Jupiter/Platform và yêu cầu Java runtime hiện hành.
-- [Java SE 27 API — `Clock`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html): `Clock.fixed`, `Clock.offset` và time injection.
-- [Java SE 27 API — `InstantSource`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/InstantSource.html): nguồn instant thay thế được.
-- [Java SE 27 API — `CompletableFuture`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html): hoàn tất futures và xử lý lỗi bất đồng bộ.
-- [Java SE 27 API — `HttpClient`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): HTTP adapter thật và lifecycle.
-- [Java SE 27 API — `HttpServer` (JDK)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): loopback HTTP server cho kiểm thử tích hợp.
-- [Java SE 27 API — `Files`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): xử lý filesystem thật với thư mục test.
-- [Mockito — Documentation](https://site.mockito.org/): mocking framework và verification.
-- [Testcontainers for Java — Documentation](https://java.testcontainers.org/): integration tests với database/dịch vụ thật trong container.
-- [Pact — Documentation](https://docs.pact.io/): consumer-driven contract testing cho dịch vụ.
+- [Martin Fowler — Test Double](https://martinfowler.com/bliki/TestDouble.html): dummy, fake, stub, spy, and mock terminology after Gerard Meszaros.
+- [Martin Fowler — Mocks Aren't Stubs](https://martinfowler.com/articles/mocksArentStubs.html): state verification vs. behavior verification.
+- [JUnit User Guide — JUnit Jupiter](https://docs.junit.org/current/user-guide/): `@Test`, assertions, lifecycle, and parameterized tests.
+- [JUnit 6 — Overview](https://docs.junit.org/6.0.2/overview): Jupiter/Platform model and current Java runtime requirements.
+- [Java SE 27 API — `Clock`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/Clock.html): `Clock.fixed`, `Clock.offset`, and time injection.
+- [Java SE 27 API — `InstantSource`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/InstantSource.html): substitutable instant source.
+- [Java SE 27 API — `CompletableFuture`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletableFuture.html): completing futures and async error handling.
+- [Java SE 27 API — `HttpClient`](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/HttpClient.html): real HTTP adapter and lifecycle.
+- [Java SE 27 API — `HttpServer` (JDK)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/HttpServer.html): loopback HTTP server for integration testing.
+- [Java SE 27 API — `Files`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): real filesystem handling with test directories.
+- [Mockito — Documentation](https://site.mockito.org/): mocking framework and verification.
+- [Testcontainers for Java — Documentation](https://java.testcontainers.org/): integration tests with real containerized databases and services.
+- [Pact — Documentation](https://docs.pact.io/): consumer-driven contract testing for services.

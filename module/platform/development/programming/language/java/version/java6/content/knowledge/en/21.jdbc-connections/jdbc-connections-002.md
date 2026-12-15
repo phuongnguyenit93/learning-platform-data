@@ -1,48 +1,48 @@
-# Tự phát hiện java.sql.Driver bằng cơ chế service provider trong JDBC
+# Automatic Discovery of java.sql.Driver via the Service Provider Mechanism in JDBC
 
-Từ **JDBC 4.0 (Java 6)**, ứng dụng Java có thể **tự phát hiện JDBC driver** thông qua cơ chế **Java Service Provider**. Thay vì luôn gọi `Class.forName("tên-class-driver")` để ép nạp class, ứng dụng thông thường chỉ cần có **driver JAR đúng chuẩn trên runtime classpath hoặc module path**, rồi gọi `DriverManager.getConnection(...)` với JDBC URL phù hợp. Khi được khởi tạo, `DriverManager` dùng service-provider loading để tìm các implementation của `java.sql.Driver`.
+Since **JDBC 4.0 (Java 6)**, Java applications can **automatically discover JDBC drivers** through the **Java Service Provider** mechanism. Instead of always calling `Class.forName("driver-class-name")` to force class loading, a typical application only needs a **standard-compliant driver JAR on the runtime classpath or module path**, and then calls `DriverManager.getConnection(...)` with an appropriate JDBC URL. When initialized, `DriverManager` uses service-provider loading to find implementations of `java.sql.Driver`.
 
-Đây là kiến thức **vẫn còn áp dụng trong Java 17+ và JDK hiện hành**. Tuy nhiên, tự phát hiện driver **khác** với mở kết nối thành công: ứng dụng vẫn cần driver dependency chính xác, database URL, quyền truy cập, credentials và kết nối mạng/TLS phù hợp.
+This knowledge **still applies in Java 17+ and current JDKs**. However, automatic driver discovery is **different** from successfully opening a connection: the application still needs the exact driver dependency, database URL, access permissions, credentials, and proper network/TLS connectivity.
 
-`java.sql.Driver` là **service type**, một interface. Provider là một class triển khai interface này. Trên classpath, provider được khai báo bằng một file có tên chính xác **`META-INF/services/java.sql.Driver`**. Trên JPMS named module, provider có thể được công bố bằng `provides java.sql.Driver with ...`. `DriverManager` quản lý registry của những drivers được đăng ký và chọn driver hiểu URL khi kết nối.
+`java.sql.Driver` is a **service type**, an interface. A provider is a class implementing this interface. On the classpath, a provider is declared using a file with the exact name **`META-INF/services/java.sql.Driver`**. In a JPMS named module, a provider can be declared using `provides java.sql.Driver with ...`. `DriverManager` manages a registry of registered drivers and selects the driver that understands the URL when connecting.
 
-Bài thuộc chủ đề **JDBC kết nối**, đi sâu vào:
+This lesson belongs to the **JDBC Connections** topic and dives into:
 
-- Cách `DriverManager` khởi tạo, tìm service provider, đăng ký driver và chọn driver cho URL.
-- Phân biệt discovery, registration, URL matching và connection.
-- Tên chính xác và nội dung của service descriptor.
-- Khi nào không cần `Class.forName`, khi nào phải chú ý classloader/module.
-- Ví dụ **Java 17+ có thể chạy ngay không cần database**, đã kiểm chứng hai trạng thái **có và không có descriptor**.
-- Khắc phục `SQLException: No suitable driver`, những lỗi packaging, fat JAR, plugin, TCCL và dynamic loading.
-- Vai trò của `DataSource`/connection pooling và các lưu ý bảo mật/vòng đời driver.
+- How `DriverManager` initializes, finds service providers, registers drivers, and selects a driver for a URL.
+- Distinguishing discovery, registration, URL matching, and connection.
+- The exact name and content of the service descriptor.
+- When `Class.forName` is unnecessary, and when classloader/module details matter.
+- A **Java 17+ example runnable immediately without a database**, verified in both states: **with and without the descriptor**.
+- Troubleshooting `SQLException: No suitable driver`, packaging bugs, fat JARs, plugins, TCCL, and dynamic loading.
+- The role of `DataSource`/connection pooling and security/driver lifecycle considerations.
 
-## 1. Kiến trúc tổng quát
+## 1. Overall Architecture
 
-| Thành phần | Chức năng |
+| Component | Function |
 | --- | --- |
-| `java.sql.Driver` | Interface triển khai bởi một JDBC driver. Có `connect(...)` và `acceptsURL(...)`. |
-| `java.sql.DriverManager` | Quản lý tập drivers, tìm driver phù hợp URL và gọi driver để mở kết nối. |
-| `java.util.ServiceLoader` | Cơ chế nền tảng giúp tìm service provider implementations. |
-| `META-INF/services/java.sql.Driver` | Service configuration file dành cho **classpath**. |
-| `DriverManager.registerDriver(driver)` | Đăng ký một instance vào registry của DriverManager. |
-| `DriverManager.getDriver(url)` | Tìm driver hiểu URL; **không mở kết nối**. |
-| `DriverManager.getConnection(url, ...)` | Yêu cầu mở một `Connection` thật nếu driver có thể thực hiện. |
-| `javax.sql.DataSource` | Abstraction lấy connection; tài liệu Java khuyến nghị ưu tiên cho ứng dụng production. |
+| `java.sql.Driver` | Interface implemented by a JDBC driver. Has `connect(...)` and `acceptsURL(...)`. |
+| `java.sql.DriverManager` | Manages the set of drivers, finds a driver matching the URL, and invokes it to open a connection. |
+| `java.util.ServiceLoader` | Underlying mechanism for finding service provider implementations. |
+| `META-INF/services/java.sql.Driver` | Service configuration file for the **classpath**. |
+| `DriverManager.registerDriver(driver)` | Registers an instance into `DriverManager`'s registry. |
+| `DriverManager.getDriver(url)` | Finds a driver that understands the URL; **does not open a connection**. |
+| `DriverManager.getConnection(url, ...)` | Requests opening a real `Connection` if the driver can perform it. |
+| `javax.sql.DataSource` | Connection-acquisition abstraction; Java docs recommend preferring it for production applications. |
 
-Sơ đồ học tập:
+Learning diagram:
 
 ```text
-Ứng dụng + driver library
+Application + driver library
          |
          v
 runtime classpath / module path
          |
          v
 META-INF/services/java.sql.Driver
-hoặc JPMS provides java.sql.Driver with ...
+or JPMS provides java.sql.Driver with ...
          |
          v
-DriverManager lần đầu khởi tạo
+DriverManager first initialization
          |
          v
 ServiceLoader<java.sql.Driver>
@@ -51,7 +51,7 @@ ServiceLoader<java.sql.Driver>
 Load/instantiate provider
          |
          v
-Provider tự đăng ký DriverManager.registerDriver(...)
+Provider self-registers DriverManager.registerDriver(...)
          |
          v
 DriverManager.getDriver("jdbc:demo:memory")
@@ -62,77 +62,77 @@ DriverManager.getConnection("jdbc:demo:memory")
          v
 Driver.connect(url, properties)
          |
-         +-- Không hiểu URL -> null
-         +-- Hiểu URL nhưng lỗi -> SQLException
-         +-- Thành công -> Connection
+         +-- Unrecognized URL -> null
+         +-- Recognized URL but error -> SQLException
+         +-- Success -> Connection
 ```
 
-Sơ đồ này mô tả luồng điển hình, **không phải lời hứa về thứ tự nội bộ của mọi driver vendor**. Cách driver thực thi registration là một phần của implementation; Java API khuyến nghị driver tạo và đăng ký instance của mình khi driver class được nạp.
+This diagram describes the typical flow, **not a guarantee of the internal order of every vendor driver**. How a driver performs registration is part of its implementation; the Java API recommends that a driver create and register its instance when the driver class is loaded.
 
-### 1.1. Ba chuyện riêng biệt
+### 1.1. Three Separate Concerns
 
-**Discovery:** môi trường runtime tìm ra class provider. Có class `DriverImpl.class` trên classpath chưa chắc đồng nghĩa ServiceLoader sẽ tìm nó. Service descriptor hoặc module declaration phải đúng.
+**Discovery:** the runtime environment locates the provider class. Having `DriverImpl.class` on the classpath does not automatically mean `ServiceLoader` will find it. The service descriptor or module declaration must be correct.
 
-**Registration:** `DriverManager` quản lý các **driver instances đã đăng ký**. Driver implementation thường tự gọi `DriverManager.registerDriver` trong static initializer hoặc theo thiết kế của nó. Application thông thường không cần gọi registration thủ công khi driver JAR được chuẩn bị đúng.
+**Registration:** `DriverManager` maintains **registered driver instances**. A driver implementation typically calls `DriverManager.registerDriver` in a static initializer or according to its own design. Normal applications do not need to call registration manually when the driver JAR is properly prepared.
 
-**Connection:** `getConnection` lựa chọn và gọi driver để mở kết nối. Driver có thể đã được discover/registered nhưng trả lỗi do URL, credentials, TLS, server down hoặc network timeout.
+**Connection:** `getConnection` selects and invokes a driver to open a connection. A driver can be discovered and registered yet still fail due to URL, credentials, TLS, server down, or network timeout.
 
-Không dùng một kết quả “driver đã phát hiện” làm bằng chứng rằng database hoạt động.
+Never use a "driver discovered" result as proof that the database is operational.
 
-## 2. Vì sao JDBC 4.0 không còn cần ứng dụng gọi Class.forName?
+## 2. Why Does JDBC 4.0 No Longer Require Applications to Call Class.forName?
 
-Ở chương trình JDBC hiện đại, thường chỉ cần:
+In modern JDBC programs, usually all you need is:
 
 ```java
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 
-// Mảnh code minh họa trong một method đã được khai báo throws SQLException:
+// Illustrative snippet inside a method declared throws SQLException:
 try (Connection c = DriverManager.getConnection(
         "jdbc:vendor:database", user, password)) {
-    // Dùng Connection do driver thật tạo ra.
+    // Use the Connection created by a real driver.
 }
 ```
 
-`"jdbc:vendor:database"` là **placeholder giải thích**, không phải URL kết nối thật. URL vendor-specific cần lấy từ tài liệu driver; `user`/`password` do tầng cấu hình hoặc secret manager cung cấp. Ví dụ **không thể chạy độc lập** nếu chưa có driver và database tương ứng.
+`"jdbc:vendor:database"` is an **explanatory placeholder**, not a real connection URL. Vendor-specific URLs must come from driver documentation; `user`/`password` should come from a configuration layer or secret manager. The example **cannot run standalone** without a matching driver and database.
 
-Trước cơ chế JDBC SPI, mã có thể chủ động kích hoạt driver bằng:
+Before the JDBC SPI mechanism, code might proactively trigger a driver via:
 
 ```java
-// Cách nạp class tường minh còn có thể gặp trong code cũ:
+// Explicit class loading style still occasionally seen in legacy code:
 Class.forName("vendor.jdbc.Driver");
 ```
 
-`Class.forName` vẫn là một API Java hợp lệ. Nhưng với driver hỗ trợ JDBC 4.0+ **được đăng ký service đúng**, ứng dụng **không phải biết tên class driver** để tải bằng tay. Nếu bạn thường xuyên phải bổ sung `Class.forName` mới chạy, nên kiểm tra runtime dependency, service descriptor và classloader trước khi coi đó là cách sửa lâu dài.
+`Class.forName` is still a valid Java API. However, for JDBC 4.0+ drivers with **properly registered services**, the application **does not need to know the driver class name** to load it manually. If you regularly have to add `Class.forName` to make things run, inspect your runtime dependencies, service descriptor, and classloader before treating it as a permanent fix.
 
-**Có thể vẫn cần nạp/đăng ký tường minh** trong những môi trường cố tình quản lý driver động, chẳng hạn plugin classloader riêng. Đây không phải quy tắc chung cho mọi ứng dụng.
+**Explicit loading/registration may still be needed** in environments that intentionally manage drivers dynamically, such as isolated plugin classloaders. That is not a general rule for all applications.
 
-### 2.1. JDK có DriverManager nhưng không có mọi database driver
+### 2.1. The JDK Includes DriverManager, Not Every Database Driver
 
-Module `java.sql` cung cấp **JDBC API**, không phải gói sẵn mọi driver cho PostgreSQL/MySQL/SQL Server. Driver JAR của vendor hoặc implementation được ứng dụng lựa chọn vẫn phải hiện diện lúc chạy.
+The `java.sql` module provides the **JDBC API**, not pre-bundled drivers for PostgreSQL/MySQL/SQL Server. The vendor's driver JAR or chosen implementation must still be present at runtime.
 
-Biên dịch thành công một class chỉ import `java.sql.DriverManager` **không chứng minh** runtime có driver database. `DriverManager` chỉ là cơ sở quản lý drivers.
+Successfully compiling a class that only imports `java.sql.DriverManager` **does not prove** a database driver exists at runtime. `DriverManager` is only the driver management facility.
 
-## 3. Hợp đồng của java.sql.Driver
+## 3. Contract of java.sql.Driver
 
-`java.sql.Driver` là interface trong module `java.sql`. Một JDBC driver cần triển khai các method:
+`java.sql.Driver` is an interface in the `java.sql` module. A JDBC driver must implement these methods:
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `connect(String url, Properties info)` | Thử tạo Connection; **trả null** nếu driver không hiểu URL; ném `SQLException` nếu driver hiểu nhưng không kết nối được. |
-| `acceptsURL(String url)` | Thể hiện có nhận dạng URL hay không. |
-| `getPropertyInfo(String url, Properties info)` | Cung cấp mô tả các thuộc tính kết nối. |
-| `getMajorVersion()` / `getMinorVersion()` | Báo phiên bản driver. |
-| `jdbcCompliant()` | Chỉ trả true nếu thực sự đáp ứng các yêu cầu JDBC compliance. |
-| `getParentLogger()` | Truy cập logger gốc của driver theo API. |
+| `connect(String url, Properties info)` | Attempts to create a Connection; **returns null** if the driver does not understand the URL; throws `SQLException` if it understands the URL but cannot connect. |
+| `acceptsURL(String url)` | Indicates whether the driver recognizes the URL. |
+| `getPropertyInfo(String url, Properties info)` | Supplies descriptions of connection properties. |
+| `getMajorVersion()` / `getMinorVersion()` | Reports driver version. |
+| `jdbcCompliant()` | Returns true only if it genuinely meets JDBC compliance requirements. |
+| `getParentLogger()` | Accesses the driver's parent logger per the API. |
 
-### 3.1. Driver.connect không được “chiếm” mọi URL
+### 3.1. Driver.connect Must Not "Claim" Every URL
 
-Giả sử `DemoDriver` chỉ hỗ trợ `jdbc:demo:`:
+Suppose `DemoDriver` only supports `jdbc:demo:`:
 
 ```java
-// Mảnh code nằm trong một Driver implementation:
+// Snippet inside a Driver implementation:
 @Override
 public boolean acceptsURL(String url) {
     return url != null && url.startsWith("jdbc:demo:");
@@ -143,77 +143,77 @@ public Connection connect(String url, Properties info) throws SQLException {
     if (!acceptsURL(url)) {
         return null;
     }
-    // Tạo Connection thực sự hoặc ném SQLException nếu thất bại.
+    // Create the actual Connection or throw SQLException on failure.
 }
 ```
 
-Nếu URL của vendor khác, driver cần trả null để DriverManager có thể thử driver tiếp theo. Nếu URL **đúng** nhưng không truy cập được server, hãy ném `SQLException` có thông tin phù hợp, không trả null như thể URL không thuộc mình.
+If the URL belongs to another vendor, the driver must return `null` so `DriverManager` can try the next driver. If the URL **is valid for it** but the server is unreachable, throw an informative `SQLException`, rather than returning `null` as if the URL did not belong to it.
 
-`DriverManager.getDriver(url)` và `getConnection(url)` không giống nhau. Method thứ nhất tìm một driver hiểu URL; method thứ hai có thể mở socket, xác thực credentials, thỏa thuận TLS và khởi tạo tài nguyên DB.
+`DriverManager.getDriver(url)` and `getConnection(url)` are not the same. The first finds a driver that understands the URL; the second may open a socket, authenticate credentials, negotiate TLS, and initialize DB resources.
 
-### 3.2. Không đoán định dạng JDBC URL
+### 3.2. Do Not Guess JDBC URL Formats
 
-JDBC URL thường có dạng `jdbc:subprotocol:subname`, nhưng phần đằng sau phụ thuộc vendor. `jdbc:demo:memory` của bài chỉ là **URL giả lập**, không phải engine database trong bộ JDK. Khi thực hành với database thật, hãy dùng URL, options và driver class do vendor chính thức công bố.
+A JDBC URL typically takes the form `jdbc:subprotocol:subname`, though the trailing details depend on the vendor. `jdbc:demo:memory` in this lesson is a **simulated URL**, not a database engine built into the JDK. When working with a real database, use the URL, options, and driver class officially published by the vendor.
 
-## 4. Service descriptor phải có tên đúng tuyệt đối
+## 4. The Service Descriptor Name Must Be Exact
 
-Với **classpath**, nội dung driver JAR cần có file:
+For the **classpath**, the driver JAR contents need the file:
 
 ```text
 META-INF/services/java.sql.Driver
 ```
 
-Nếu implementation class là `demo.jdbc.DemoDriver`, nội dung file gồm:
+If the implementation class is `demo.jdbc.DemoDriver`, the file content is:
 
 ```text
 demo.jdbc.DemoDriver
 ```
 
-**Tên file** là fully qualified name của **service**; **nội dung file** là fully qualified name của **provider implementation**.
+The **file name** is the fully qualified name of the **service**; the **file content** is the fully qualified name of the **provider implementation**.
 
-Những cách sai phổ biến:
+Common mistakes:
 
-- `META-INF/services/demo.jdbc.DemoDriver`: nhầm service name và provider name.
-- `META-INF/services/java.sql.Driver.txt`: thêm extension khiến ServiceLoader không tra đúng tên.
-- `META-INF/services/javax.sql.Driver`: package service sai.
-- Chỉ để file này ở source tree, không package vào JAR/classpath lúc chạy.
-- Ghi nhầm provider class name, class không public/không implement interface hoặc constructor không hợp lệ.
-- Đóng gói shaded JAR nhưng ghi đè/mất descriptor khi merge.
-- Đặt file metadata trong sai classpath root (ví dụ thêm một cấp thư mục `resources` không mong muốn).
+- `META-INF/services/demo.jdbc.DemoDriver`: confusing the service name and provider name.
+- `META-INF/services/java.sql.Driver.txt`: adding an extension prevents `ServiceLoader` from matching the exact name.
+- `META-INF/services/javax.sql.Driver`: wrong service package.
+- Leaving this file only in the source tree without packaging it into the runtime JAR/classpath.
+- Misspelling the provider class name, making the class non-public/not implementing the interface, or having an invalid constructor.
+- Packaging a shaded JAR and overwriting/losing descriptors during merging.
+- Placing the metadata file under the wrong classpath root (e.g., an unwanted extra `resources` folder level).
 
-Một service file có thể liệt kê nhiều class providers, mỗi tên một dòng; chú thích bắt đầu bằng `#`. Với Java, file này theo định dạng chuẩn của `ServiceLoader`; nên dùng UTF-8 **không BOM** cho portability.
+A service file can list multiple provider classes, one per line; comments start with `#`. In Java, this file follows the standard `ServiceLoader` format; use UTF-8 **without BOM** for portability.
 
-Lệnh xem danh sách entries của JAR:
+Command to list JAR entries:
 
 ```bash
 jar tf driver.jar
 ```
 
-Đây là lệnh kiểm tra một JAR **giả định**. Sau build, bạn cần thấy class provider **và** `META-INF/services/java.sql.Driver`. Nếu có nhiều driver dependencies trong fat JAR, cần cấu hình **merge service descriptors**, không chỉ copy class files.
+This is a command to inspect a **hypothetical** JAR. After building, you should see both the provider class **and** `META-INF/services/java.sql.Driver`. If multiple driver dependencies are bundled in a fat JAR, configure **merging of service descriptors**, rather than simply copying class files.
 
-### 4.1. Điều gì xảy ra khi thiếu descriptor?
+### 4.1. What Happens When the Descriptor Is Missing?
 
-Có thể class `DemoDriver.class` hoàn toàn nằm trong runtime classpath nhưng **không ai kích hoạt class initialization**. `ServiceLoader` không có metadata để tìm class; DriverManager không có driver được đăng ký, nên `getDriver("jdbc:demo:...")`/`getConnection` có thể báo `No suitable driver`.
+`DemoDriver.class` may reside completely on the runtime classpath while **nothing triggers class initialization**. `ServiceLoader` lacks the metadata to locate the class; `DriverManager` has no registered driver, so `getDriver("jdbc:demo:...")`/`getConnection` may report `No suitable driver`.
 
-Trong phần thực hành, ta kiểm tra chính xác điều đó bằng **hai runtime classpaths**: một có descriptor, một vẫn có toàn bộ class driver nhưng không có descriptor. App không bao giờ tự gọi `Class.forName`.
+In the hands-on section, we verify this exact behavior using **two runtime classpaths**: one with the descriptor, and one containing all driver classes without the descriptor. The app never calls `Class.forName` itself.
 
-## 5. DriverManager tự khám phá và đăng ký ở thời điểm nào?
+## 5. When Does DriverManager Discover and Register Drivers?
 
-Tài liệu Java SE 26 của `DriverManager` ghi:
+Java SE 26 documentation for `DriverManager` states:
 
-- Việc khởi tạo DriverManager là **lazy**.
-- DriverManager khám phá các `java.sql.Driver` service providers bằng `ServiceLoader`.
-- Thực thi hiện hành tìm các provider qua **thread context classloader (TCCL)** của thread làm kích hoạt driver initialization.
-- Ngoài SPI, system property `jdbc.drivers` vẫn hỗ trợ danh sách driver class names.
-- Khi lựa chọn kết nối, DriverManager chỉ xét những drivers **caller có thể truy cập** theo classloader.
+- `DriverManager` initialization is **lazy**.
+- `DriverManager` discovers `java.sql.Driver` service providers using `ServiceLoader`.
+- Current implementations locate providers via the **thread context classloader (TCCL)** of the thread that triggers driver initialization.
+- In addition to SPI, the `jdbc.drivers` system property still supports a list of driver class names.
+- When selecting a connection, `DriverManager` only considers drivers **accessible to the caller** according to its classloader.
 
-Một việc dễ xảy ra trong container: thread A chạm DriverManager lần đầu với TCCL không nhìn thấy plugin X, sau đó plugin X được tải bởi classloader khác. Việc gọi `getConnection` sau đó không bảo đảm DriverManager tự lặp lại toàn bộ khám phá service providers.
+A common issue in containers: thread A touches `DriverManager` first with a TCCL that cannot see plugin X, and later plugin X is loaded by another classloader. Subsequent `getConnection` calls are not guaranteed to make `DriverManager` repeat the entire service provider discovery.
 
-### 5.1. Discovery không đồng nghĩa registration
+### 5.1. Discovery Does Not Equal Registration
 
-`ServiceLoader` tìm và tạo provider object. `DriverManager` duy trì **registry riêng** với `registerDriver`/`deregisterDriver`. Java API của `Driver` khuyến nghị class driver tự tạo và đăng ký instance khi class được tải.
+`ServiceLoader` locates and instantiates the provider object. `DriverManager` maintains its **own registry** via `registerDriver`/`deregisterDriver`. The `Driver` Java API recommends that a driver class create and register an instance when the class is loaded.
 
-Ví dụ trong `DemoDriver`:
+Example in `DemoDriver`:
 
 ```java
 static {
@@ -225,27 +225,27 @@ static {
 }
 ```
 
-Đoạn trên nằm **bên trong thư viện driver**, không phải ở ứng dụng. App chỉ biết interface `java.sql.Driver` và gọi `DriverManager`.
+The snippet above lives **inside the driver library**, not in the application. The app only knows the `java.sql.Driver` interface and calls `DriverManager`.
 
-Mỗi vendor có thể chọn chi tiết implementation khác nhau; điều ứng dụng cần là **driver được đăng ký và có thể truy cập**, không phải biết constructor/static block của driver vendor.
+Each vendor may choose different implementation details; what the application needs is **a driver that is registered and accessible**, not knowledge of the vendor driver's constructors or static blocks.
 
-### 5.2. Kiểm tra driver mà caller thực sự nhìn thấy
+### 5.2. Inspecting Drivers Actually Visible to the Caller
 
-`DriverManager.getDrivers()` trả `Enumeration<Driver>`; `DriverManager.drivers()` (có từ Java 9) trả `Stream<Driver>`, **chỉ gồm các driver caller có thể truy cập**.
+`DriverManager.getDrivers()` returns `Enumeration<Driver>`; `DriverManager.drivers()` (available since Java 9) returns `Stream<Driver>`, **containing only drivers accessible to the caller**.
 
 ```java
-// Mảnh Java 17+ chẩn đoán trong một method:
+// Diagnostic Java 17+ snippet inside a method:
 DriverManager.drivers()
         .forEach(d -> System.out.println(d.getClass().getName()));
 ```
 
-Không coi danh sách này là “toàn bộ JDBC drivers cài trên máy”. Không coi thứ tự enumeration là thứ tự ưu tiên ổn định cho các driver có URL overlap.
+Do not treat this list as "all JDBC drivers installed on the machine". Do not treat enumeration order as a stable priority order for drivers with overlapping URLs.
 
-## 6. Demo Java 17+ hoàn chỉnh: auto-discovery có và không có service descriptor
+## 6. Complete Java 17+ Demo: Auto-Discovery With and Without a Service Descriptor
 
-Ví dụ xây **một JDBC driver giả lập** không yêu cầu cài cơ sở dữ liệu, nhằm chứng minh cơ chế SPI bằng API thật. Driver trả `Connection` dưới dạng Java dynamic proxy, hỗ trợ đúng ba thao tác quan sát: `close`, `isClosed`, `toString`. Các method còn lại ném `SQLFeatureNotSupportedException`; driver **không hỗ trợ SQL và không dành cho production**.
+This example builds a **simulated JDBC driver** requiring no database installation, to demonstrate the SPI mechanism with real APIs. The driver returns a `Connection` as a Java dynamic proxy supporting three observable operations: `close`, `isClosed`, and `toString`. All other methods throw `SQLFeatureNotSupportedException`; the driver **does not support SQL and is not for production**.
 
-Cấu trúc:
+Structure:
 
 ```text
 jdbc-spi-demo/
@@ -261,7 +261,7 @@ jdbc-spi-demo/
     no-spi/demo/jdbc/DemoDriver$1.class
 ```
 
-Các file bên dưới là code hoàn chỉnh biên dịch với `javac --release 17`.
+The files below are complete code compiled with `javac --release 17`.
 
 ### 6.1. Driver: `driver-src/demo/jdbc/DemoDriver.java`
 
@@ -336,17 +336,17 @@ public final class DemoDriver implements Driver {
 }
 ```
 
-**Phân tích:**
+**Analysis:**
 
-- Class implements `Driver`, có constructor public không tham số để ServiceLoader khởi tạo.
-- Static initializer gọi `DriverManager.registerDriver(new DemoDriver())` đúng contract; không cần ứng dụng gọi.
-- `acceptsURL` nhận duy nhất URL bắt đầu `jdbc:demo:`.
-- `connect` trả null khi URL không thuộc driver; trả mock Connection nếu thuộc.
-- `InvocationHandler` chỉ minh họa cách tạo object implementing `Connection`; không có database/transaction/query.
-- `getParentLogger` trả Java logger bình thường; `jdbcCompliant` phải false vì driver giả không đáp ứng JDBC compliance.
-- Class có nested class anonymous implementation được javac tạo thành `DemoDriver$1.class`; khi test không có descriptor cần copy **cả nested class**, nếu không `connect` sẽ gặp `NoClassDefFoundError`.
+- The class implements `Driver` and has a public no-arg constructor so `ServiceLoader` can instantiate it.
+- The static initializer calls `DriverManager.registerDriver(new DemoDriver())` per contract; the application does not need to call it.
+- `acceptsURL` accepts only URLs starting with `jdbc:demo:`.
+- `connect` returns `null` when the URL does not belong to the driver; returns a mock `Connection` if it does.
+- `InvocationHandler` merely demonstrates creating an object implementing `Connection`; there is no database/transaction/query.
+- `getParentLogger` returns a normal Java logger; `jdbcCompliant` must be `false` because the fake driver does not meet JDBC compliance.
+- The class contains an anonymous nested implementation compiled by `javac` into `DemoDriver$1.class`; when testing without the descriptor, **the nested class must also be copied**, otherwise `connect` would encounter `NoClassDefFoundError`.
 
-**Vì sao có thể có hai DemoDriver objects?** ServiceLoader có thể khởi tạo provider instance, trong khi static initializer tạo một instance khác để đăng ký với DriverManager. Trong demo, điều quan trọng là registry chỉ có **một driver được đăng ký** qua static block; các chi tiết instance là quyết định của implementation.
+**Why might there be two `DemoDriver` objects?** `ServiceLoader` may instantiate a provider instance while the static initializer creates another instance to register with `DriverManager`. In the demo, what matters is that the registry holds **one registered driver** via the static block; instance details are an implementation decision.
 
 ### 6.2. App: `app-src/demo/JdbcDiscoveryDemo.java`
 
@@ -383,31 +383,31 @@ public final class JdbcDiscoveryDemo {
 }
 ```
 
-Ứng dụng **không import DemoDriver**, không gọi `Class.forName` hoặc `registerDriver`. Nó chỉ gọi JDBC API.
+The application **does not import `DemoDriver`**, and does not call `Class.forName` or `registerDriver`. It calls only the JDBC API.
 
-- `DriverManager.drivers()` là bước chẩn đoán và đếm đúng class name để không phụ thuộc các driver khác trong JVM.
-- `getDriver` tìm driver hiểu `jdbc:demo:memory` mà không tạo connection.
-- `getConnection` gọi driver và nhận proxy.
-- `try (c)` là try-with-resources hợp lệ trên Java 17, đóng connection sau block.
-- Nếu discovery không có, `getDriver` ném SQLException, app báo SQLState/message.
+- `DriverManager.drivers()` is a diagnostic step counting the exact class name so it does not depend on other drivers in the JVM.
+- `getDriver` finds the driver understanding `jdbc:demo:memory` without creating a connection.
+- `getConnection` invokes the driver and receives the proxy.
+- `try (c)` is valid try-with-resources on Java 17, closing the connection after the block.
+- If discovery fails, `getDriver` throws `SQLException` and the app reports SQLState/message.
 
-### 6.3. Service descriptor
+### 6.3. Service Descriptor
 
-Tệp:
+File:
 
 ```text
 build/driver/META-INF/services/java.sql.Driver
 ```
 
-Nội dung:
+Content:
 
 ```text
 demo.jdbc.DemoDriver
 ```
 
-Đặt đúng nơi ứng với **classpath root `build/driver`**, không đặt vào `build/app` trừ khi muốn service metadata thuộc app artifact. Ứng dụng không được trực tiếp tạo DemoDriver.
+Place it under the **classpath root `build/driver`**, not under `build/app` unless you want service metadata to belong to the app artifact. The application must not instantiate `DemoDriver` directly.
 
-### 6.4. Chạy trên Bash (Linux/macOS)
+### 6.4. Running on Bash (Linux/macOS)
 
 ```bash
 mkdir -p build/driver/META-INF/services build/app build/no-spi/demo/jdbc
@@ -421,17 +421,17 @@ javac --release 17 -encoding UTF-8 -d build/app \
 printf 'demo.jdbc.DemoDriver\n' \
   > build/driver/META-INF/services/java.sql.Driver
 
-# Case A: có service descriptor.
+# Case A: with service descriptor.
 java -cp "build/driver:build/app" demo.JdbcDiscoveryDemo
 
-# Case B: vẫn giữ toàn bộ class, nhưng không copy descriptor.
+# Case B: keep all classes, but do not copy descriptor.
 cp build/driver/demo/jdbc/DemoDriver*.class build/no-spi/demo/jdbc/
 java -cp "build/no-spi:build/app" demo.JdbcDiscoveryDemo
 ```
 
-Dấu phân cách classpath trên Linux/macOS là `:`. Những lệnh này không cần database thật, cũng không cần Maven/Gradle hoặc driver vendor bên ngoài.
+The classpath separator on Linux/macOS is `:`. These commands require no real database, no Maven/Gradle, and no external vendor driver.
 
-### 6.5. Chạy trên PowerShell (Windows)
+### 6.5. Running on PowerShell (Windows)
 
 ```powershell
 New-Item -ItemType Directory -Force build/driver,build/app,build/no-spi/demo/jdbc,build/driver/META-INF/services | Out-Null
@@ -448,11 +448,11 @@ Copy-Item build/driver/demo/jdbc/DemoDriver*.class -Destination build/no-spi/dem
 java -cp 'build/no-spi;build/app' demo.JdbcDiscoveryDemo
 ```
 
-Windows phân tách classpath bằng `;`. `UTF8Encoding($false)` tạo service configuration file không có BOM. Trong Windows PowerShell 5.1, tránh dùng một chuỗi ghi file UTF-8 có BOM khiến tên provider bị thêm ký tự ẩn ở đầu.
+Windows separates classpaths with `;`. `UTF8Encoding($false)` creates a service configuration file without a BOM. In Windows PowerShell 5.1, avoid writing a UTF-8 file with a BOM, which prepends a hidden character to the provider name.
 
-### 6.6. Stdout kiểm chứng thực tế trên JDK 24
+### 6.6. Actual Verified Stdout on JDK 24
 
-**Case A — có descriptor và class driver:**
+**Case A — with descriptor and driver class:**
 
 ```text
 registered=1
@@ -462,7 +462,7 @@ closed.inTry=false
 closed.afterTry=true
 ```
 
-**Case B — class driver vẫn có nhưng không có descriptor:**
+**Case B — driver class present but without descriptor:**
 
 ```text
 registered=0
@@ -470,261 +470,261 @@ sqlState=08001
 message=No suitable driver
 ```
 
-Đã chạy hai Java processes tách biệt sau khi biên dịch `--release 17`; những dòng trên là **stdout thực tế** của bản thử nghiệm JDK 24. Cụm `No suitable driver`/SQLState `08001` được kiểm chứng trên runtime đó; đừng dựa vào exact English message thay cho error category của mọi driver/JDK.
+Two separate Java processes were run after compiling with `--release 17`; the lines above are the **actual stdout** of the JDK 24 test run. The `No suitable driver`/SQLState `08001` output was verified on that runtime; do not rely on the exact English message instead of error categories across all drivers/JDKs.
 
-**Bài học từ Case B:** nếu chỉ sao chép class file mà mất `META-INF/services/java.sql.Driver`, ServiceLoader không biết provider để tự khám phá. Ứng dụng không gọi tên class driver bằng tay, vì vậy registry vẫn trống trong test. Điều này chứng minh lý do descriptor quan trọng.
+**Lesson from Case B:** if you only copy class files and lose `META-INF/services/java.sql.Driver`, `ServiceLoader` has no way to know the provider for automatic discovery. Because the application never loads the driver class name manually, the registry remains empty in the test. This proves why the descriptor matters.
 
-**Giới hạn:** Connection trong Case A chỉ là proxy, không xử lý SQL. `createStatement`, transactions, metadata và những method khác chưa hỗ trợ sẽ ném `SQLFeatureNotSupportedException`. Không sử dụng driver này trong ứng dụng sản xuất.
+**Limitations:** the Connection in Case A is just a proxy and does not process SQL. `createStatement`, transactions, metadata, and other unsupported methods throw `SQLFeatureNotSupportedException`. Do not use this driver in production applications.
 
-## 7. Chẩn đoán “No suitable driver” theo đúng nguyên nhân
+## 7. Diagnosing "No suitable driver" by Root Cause
 
-Khi thấy lỗi:
+When you see the error:
 
 ```text
 java.sql.SQLException: No suitable driver
 ```
 
-hãy phân loại:
+classify it:
 
-| Nhóm | Dấu hiệu | Cách kiểm tra |
+| Category | Symptoms | How to verify |
 | --- | --- | --- |
-| **JAR thiếu** | App compile được nhưng runtime không có vendor driver. | In runtime classpath/module path, kiểm tra dependency scopes và artifact. |
-| **Service descriptor thiếu/sai** | Class driver có mặt nhưng không được đăng ký tự động. | Mở JAR, xem `META-INF/services/java.sql.Driver` và nội dung. |
-| **URL sai** | Driver đã đăng ký nhưng không driver nào nhận URL. | Đối chiếu vendor URL, thử `DriverManager.getDriver(url)`. |
-| **Classloader visibility** | Plugin/app server gọi DriverManager từ classloader khác. | Kiểm tra TCCL của thread init, caller loader và driver class identity. |
-| **JPMS module** | Provider module không resolve hoặc thiếu `provides`. | Xem module graph và module descriptor. |
-| **Class initialization lỗi** | ServiceLoader tìm provider nhưng nó không khởi tạo được. | Kiểm tra transitive dependencies, `ServiceConfigurationError`/initializer failure. |
-| **Packaging fat JAR** | Khi merge nhiều JAR, service descriptors bị ghi đè. | Cấu hình service descriptor merger, xem output artifact cuối cùng. |
-| **Dynamic loading muộn** | JAR nạp sau khi DriverManager đã initialized. | Thiết kế registration/lifecycle rõ, không chờ auto-rescan. |
-| **Database/network/auth lỗi** | Driver đã chọn, nhưng connect thất bại. | Đọc SQLException, SQLState, vendor code/cause, kiểm tra server/TLS/credentials. |
+| **Missing JAR** | App compiles, but runtime lacks vendor driver. | Print runtime classpath/module path, check dependency scopes and artifacts. |
+| **Missing/wrong service descriptor** | Driver class is present but not automatically registered. | Open JAR, inspect `META-INF/services/java.sql.Driver` and its contents. |
+| **Wrong URL** | Driver is registered, but no driver accepts the URL. | Compare against vendor URL docs, test `DriverManager.getDriver(url)`. |
+| **Classloader visibility** | Plugin/app server invokes `DriverManager` from a different classloader. | Check TCCL of init thread, caller loader, and driver class identity. |
+| **JPMS module** | Provider module fails to resolve or lacks `provides`. | Inspect module graph and module descriptor. |
+| **Class initialization failure** | `ServiceLoader` finds provider, but it fails to initialize. | Check transitive dependencies, `ServiceConfigurationError`/initializer failure. |
+| **Fat JAR packaging** | Merging multiple JARs overwrites service descriptors. | Configure a service descriptor merger, inspect the final output artifact. |
+| **Late dynamic loading** | JAR loaded after `DriverManager` has already initialized. | Design explicit registration/lifecycle; do not expect automatic rescanning. |
+| **Database/network/auth failure** | Driver was selected, but `connect` failed. | Read `SQLException`, SQLState, vendor code/cause; check server/TLS/credentials. |
 
-**Phân biệt:** một `No suitable driver` không đồng nghĩa database down. Nếu `getDriver(url)` trả driver nhưng `getConnection(url)` báo lỗi, nhiều khả năng lỗi đã đi qua giai đoạn discovery. Đừng biến mọi SQLException thành “thiếu driver”.
+**Distinction:** a `No suitable driver` error does not mean the database is down. If `getDriver(url)` returns a driver while `getConnection(url)` fails, the failure likely occurred after discovery. Do not turn every `SQLException` into "missing driver".
 
-### Mẫu diagnostics tối thiểu
+### Minimal Diagnostic Snippet
 
 ```java
-// Mảnh code trong ứng dụng, có import java.sql.DriverManager:
+// Snippet inside application, importing java.sql.DriverManager:
 DriverManager.drivers().forEach(driver ->
         System.out.println("driver=" + driver.getClass().getName()));
 ```
 
-Không dùng log danh sách drivers để suy ra kết nối thành công: `DriverManager.drivers` chỉ hiển thị những driver **caller có quyền truy cập**.
+Do not use logged driver lists to infer connection success: `DriverManager.drivers` only shows drivers **accessible to the caller**.
 
-Với `SQLException`, có thể dùng `getSQLState()`, `getErrorCode()`, `getCause()`, `getNextException()` cùng logging framework phù hợp. Tránh in password, token hoặc JDBC URL chứa credentials vào log.
+For `SQLException`, use `getSQLState()`, `getErrorCode()`, `getCause()`, `getNextException()` with an appropriate logging framework. Avoid printing passwords, tokens, or JDBC URLs containing credentials to logs.
 
-## 8. TCCL, classloader isolation và plugin systems
+## 8. TCCL, Classloader Isolation, and Plugin Systems
 
-Theo implementation note của `DriverManager` hiện hành, service-provider loading trong lần khởi tạo đầu dùng **thread context classloader**. Ở server/plugin host, mỗi webapp hoặc plugin có thể có classloader riêng; vì vậy driver hiện diện ở plugin A không đồng nghĩa plugin B có thể dùng.
+According to the current `DriverManager` implementation note, service-provider loading on initial setup uses the **thread context classloader**. In servers/plugin hosts, each webapp or plugin may have its own classloader; therefore a driver present in plugin A does not mean plugin B can use it.
 
 ```java
-// Mảnh chẩn đoán môi trường:
+// Environment diagnostic snippet:
 ClassLoader loader = Thread.currentThread().getContextClassLoader();
 System.out.println("TCCL=" + loader);
 ```
 
-Các hệ quả:
+Consequences:
 
-- DriverManager có thể đã khởi tạo từ một thread không nhìn thấy driver JAR muốn thêm.
-- Một driver có thể được đăng ký nhưng **caller khác không có classloader visibility phù hợp** nên `getDriver/getConnection/getDrivers` không dùng hoặc không hiện nó.
-- Class cùng tên nhưng nạp bởi hai classloaders khác nhau không có cùng class identity.
-- Tự thay đổi TCCL trong thread pool có thể ảnh hưởng hàng loạt SPI khác; chỉ thay có chủ đích và khôi phục trong `finally`.
+- `DriverManager` may already have initialized from a thread that could not see the desired driver JAR.
+- A driver may be registered, yet **another caller lacks the required classloader visibility**, so `getDriver/getConnection/getDrivers` cannot use or see it.
+- Classes with the same name loaded by two different classloaders do not share the same class identity.
+- Modifying TCCL in a thread pool can affect many other SPIs; change it only intentionally and restore it in `finally`.
 
-Việc `ServiceLoader.reload()` trên một instance `ServiceLoader` do ứng dụng tạo **không phải cách ra lệnh DriverManager khám phá lại registry**. DriverManager đã quản lý state riêng và có cơ chế đăng ký riêng.
+Calling `ServiceLoader.reload()` on a `ServiceLoader` instance created by the application **is not a way to tell `DriverManager` to rediscover its registry**. `DriverManager` maintains its own state and has its own registration mechanism.
 
-### Hot-loading cần lifecycle riêng
+### Hot-Loading Requires a Dedicated Lifecycle
 
-Với hệ thống cố ý thêm driver trong lúc chạy:
+For systems that intentionally add drivers at runtime:
 
-1. Quản lý thời điểm tạo classloader/module layer.
-2. Đăng ký instance driver trong phạm vi có thể truy cập bằng `DriverManager.registerDriver` khi phù hợp.
-3. Đảm bảo caller dùng đúng classloader/driver.
-4. Quản lý connections, pools, thread resources và cleanup khi plugin dừng.
-5. Nếu driver được deregister, các connections cũ **không chắc tự đóng** (tùy implementation).
-6. Tránh giữ classloader plugin lâu dài qua static registry/reference.
+1. Manage when classloaders/module layers are created.
+2. Register the driver instance within the accessible scope via `DriverManager.registerDriver` when appropriate.
+3. Ensure callers use the right classloader/driver.
+4. Manage connections, pools, thread resources, and cleanup when the plugin stops.
+5. If a driver is deregistered, existing connections are **not guaranteed to close automatically** (implementation-dependent).
+6. Avoid retaining plugin classloaders long-term via static registries/references.
 
-Không tự động deregister mọi driver của JVM từ một plugin không sở hữu chúng.
+Do not automatically deregister every driver in the JVM from a plugin that does not own them.
 
-## 9. JPMS: named module cung cấp java.sql.Driver
+## 9. JPMS: Named Modules Providing java.sql.Driver
 
-Với classpath driver JAR, `META-INF/services` là registration tiêu chuẩn. Trong ứng dụng **JPMS named modules**, provider module thường dùng `provides`:
+For classpath driver JARs, `META-INF/services` is standard registration. In **JPMS named module** applications, provider modules typically use `provides`:
 
 ```java
-// module-info.java của driver module, mảnh minh họa:
+// module-info.java of a driver module, illustrative snippet:
 module demo.jdbc.driver {
     requires java.sql;
     provides java.sql.Driver with demo.jdbc.DemoDriver;
 }
 ```
 
-- `requires java.sql` vì service interface nằm trong module `java.sql`.
-- `provides ... with ...` công bố implementation cho module-aware ServiceLoader.
-- Provider module cần **được resolve** và có implementation hợp lệ; chỉ đặt file JAR vào một thư mục chưa đủ.
-- Module chuẩn `java.sql` có `uses java.sql.Driver` theo Java SE 26 module descriptor; ứng dụng gọi `DriverManager` bình thường không cần tự triển khai `ServiceLoader`.
-- Nếu **ứng dụng named module** tự gọi `ServiceLoader.load(Driver.class)`, nó phải đáp ứng yêu cầu `uses java.sql.Driver` của `ServiceLoader` trong chính module tương ứng.
-- Không nhầm tệp `META-INF/services` dành cho classpath với directive `provides` cho named module.
+- `requires java.sql` because the service interface lives in module `java.sql`.
+- `provides ... with ...` declares the implementation to the module-aware `ServiceLoader`.
+- The provider module must **be resolved** and have a valid implementation; merely placing a JAR file in a folder is not enough.
+- The standard `java.sql` module declares `uses java.sql.Driver` per the Java SE 26 module descriptor; normal applications calling `DriverManager` do not need to call `ServiceLoader` themselves.
+- If a **named module application** calls `ServiceLoader.load(Driver.class)` directly, it must declare `uses java.sql.Driver` in its own module to satisfy `ServiceLoader`.
+- Do not confuse the `META-INF/services` file for the classpath with the `provides` directive for named modules.
 
-Đoạn descriptor trên **không phải dự án modular hoàn chỉnh**. Demo mục 6 được xác minh theo classpath, không tuyên bố đã kiểm thử riêng module mode.
+The descriptor snippet above is **not a complete modular project**. The demo in section 6 was verified in classpath mode, with no claim of separately testing module mode.
 
-Trong JDK 9+ (bao gồm 17+), service discovery ở module path còn phụ thuộc module resolution/layers. Xem build tool và tài liệu driver vendor để triển khai đúng hệ thống của bạn.
+In JDK 9+ (including 17+), service discovery on the module path also depends on module resolution/layers. Consult your build tool and vendor driver documentation to configure your system properly.
 
-## 10. DriverManager, DataSource và connection pooling
+## 10. DriverManager, DataSource, and Connection Pooling
 
-`DriverManager.getConnection` là một factory kết nối cấp thấp tiện cho ví dụ và chương trình đơn giản. Nó **không cung cấp pooling**.
+`DriverManager.getConnection` is a low-level connection factory convenient for examples and simple programs. It **does not provide pooling**.
 
-Tài liệu Java hiện hành của `DriverManager` nói rõ **`javax.sql.DataSource` là cách được ưu tiên hơn** để lấy database connections trong ứng dụng.
+Current Java documentation for `DriverManager` clearly states that **`javax.sql.DataSource` is the preferred way** to obtain database connections in applications.
 
 ```java
 import java.sql.Connection;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 
-// Mảnh code trong service, dataSource đã được cấu hình/inject:
+// Snippet inside a service, dataSource already configured/injected:
 try (Connection c = dataSource.getConnection()) {
-    // Thao tác JDBC nghiệp vụ.
+    // Business JDBC operations.
 }
 ```
 
-Những lợi ích có thể đạt được:
+Achievable benefits:
 
-- Tách JDBC URL, driver credentials và thiết lập TLS khỏi business code.
-- Dependency injection và testability tốt hơn.
-- Pooling, metrics, resource limits/timeout nếu **DataSource implementation có hỗ trợ**.
-- Thay nguồn dữ liệu mà không gắn tên driver class vào code nghiệp vụ.
-- Quản lý lifecycle của pool khi ứng dụng dừng.
+- Decouples JDBC URLs, driver credentials, and TLS settings from business code.
+- Better dependency injection and testability.
+- Pooling, metrics, resource limits/timeouts if **supported by the `DataSource` implementation**.
+- Swapping data sources without embedding driver class names in business code.
+- Managing pool lifecycle on application shutdown.
 
-**DataSource không tự động bảo đảm pooling**: cần dùng implementation/pool phù hợp và cấu hình đúng. Dù dùng DataSource hay DriverManager, database driver/implementation vẫn phải có trong runtime.
+**`DataSource` does not automatically guarantee pooling**: an appropriate implementation/pool and proper configuration are needed. Whether using `DataSource` or `DriverManager`, the database driver/implementation must still be present at runtime.
 
-## 11. Vấn đề bảo mật khi auto-load bên thứ ba
+## 11. Security Concerns When Auto-Loading Third-Party Drivers
 
-Driver SPI có thể **thực thi code trong JVM tại thời điểm discovery/initialization**. Vì vậy cơ chế service provider là cơ chế mở rộng **đáng tin cậy**, không phải sandbox cho mã không rõ nguồn gốc.
+The Driver SPI can **execute code inside the JVM at discovery/initialization time**. Thus, the service provider mechanism is a **trusted** extension mechanism, not a sandbox for untrusted code.
 
-- Chỉ sử dụng JDBC driver dependencies từ nguồn được tổ chức chấp thuận, có quản lý versions và vulnerability scanning.
-- Không tải và chạy JAR JDBC không tin cậy chỉ vì file descriptor của nó đúng cú pháp.
-- Dùng JDBC URL/credentials theo vendor và chính sách bảo mật; không lưu password trong source hoặc lệnh CLI.
-- Kiểm tra TLS/certificate/hostname verification theo driver vendor; SPI auto-discovery **không tự thiết lập TLS an toàn**.
-- Không in toàn bộ `Properties` chứa username/password hoặc token vào log.
-- Tránh đặt password trong URL nếu có kênh secrets riêng; URL dễ bị log/telemetry thu thập.
-- Dùng `PreparedStatement` với SQL thực để phòng SQL injection; việc tự tìm driver không thay thế parameter binding.
-- Đóng `Connection`, `Statement` và `ResultSet` theo lifecycle/try-with-resources.
-- Không dùng mock driver trong bài làm bằng chứng rằng đã test database, network hoặc transactions.
+- Only use JDBC driver dependencies from organization-approved sources with version management and vulnerability scanning.
+- Do not load and run untrusted JDBC JARs simply because their descriptor file is syntactically valid.
+- Supply JDBC URLs/credentials according to vendor guidance and security policy; do not store passwords in source code or CLI commands.
+- Verify TLS/certificates/hostname verification according to the vendor driver; SPI auto-discovery **does not set up secure TLS by itself**.
+- Do not print entire `Properties` containing usernames/passwords or tokens into logs.
+- Avoid putting passwords in the URL when a dedicated secrets channel exists; URLs are easily captured by logs/telemetry.
+- Use `PreparedStatement` with real SQL to prevent SQL injection; automatic driver discovery does not replace parameter binding.
+- Close `Connection`, `Statement`, and `ResultSet` via lifecycle/try-with-resources.
+- Do not treat the mock driver in this lesson as proof that database, network, or transactions have been tested.
 
-## 12. Vòng đời registration và deregistration
+## 12. Registration and Deregistration Lifecycle
 
-`DriverManager` duy trì registry static trong JVM. API:
+`DriverManager` maintains a static registry in the JVM. API:
 
 ```java
-// Mảnh API minh họa, không phải chương trình độc lập:
+// Illustrative API snippet, not a standalone program:
 DriverManager.registerDriver(driver);
 DriverManager.registerDriver(driver, action);
 DriverManager.deregisterDriver(driver);
 ```
 
-`DriverAction` là callback tùy chọn để driver được thông báo khi deregister. Đây là khả năng còn áp dụng, không phải bắt buộc với ứng dụng CRUD thông thường.
+`DriverAction` is an optional callback notifying a driver when it is deregistered. This capability remains supported, though not required for standard CRUD applications.
 
-Trong app server/plugin, classloader leak có thể xảy ra nếu một registry giữ driver của classloader đã không còn sống. Quản lý deregistration hợp lý khi unload là cần thiết, nhưng **không gọi `deregisterDriver` sau mỗi connection**. Kết nối đang mở không tự động bị đóng theo contract chỉ vì driver deregister; cách xử lý connections phụ thuộc driver.
+In app servers/plugins, a classloader leak can occur if a registry retains a driver from a classloader that is no longer alive. Proper deregistration management on unload is necessary, but **do not call `deregisterDriver` after every connection**. Open connections are not automatically closed by contract simply because a driver is deregistered; connection behavior depends on the driver.
 
-Ứng dụng dùng DataSource/pool vẫn phải đóng pool/threads/timers theo lifecycle. Đừng kỳ vọng DriverManager deregister thay thế toàn bộ việc giải phóng tài nguyên.
+Applications using a DataSource/pool must still close the pool/threads/timers according to their lifecycle. Do not expect `DriverManager` deregistration to replace full resource cleanup.
 
-## 13. Các lỗi phổ biến
+## 13. Common Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| “JDK có java.sql nên tự có PostgreSQL/MySQL driver.” | API khác driver implementation. | Thêm JDBC driver dependency đúng vào runtime. |
-| “Class file có sẵn thì tự động discover.” | ServiceLoader phải biết provider thông qua descriptor/module metadata. | Giữ `META-INF/services/java.sql.Driver` hoặc `provides`. |
-| “Phải gọi Class.forName ở mọi kết nối.” | JDBC 4.0+ hỗ trợ SPI auto-discovery. | Sửa package/loader/URL thay vì bắt buộc legacy workaround. |
-| “Có descriptor tức là DB kết nối thành công.” | Discovery không kiểm chứng server/credentials/TLS. | Xử lý `getConnection` và SQLException riêng. |
-| “No suitable driver chỉ do thiếu JAR.” | Có thể do URL hoặc classloader. | Kiểm tra registry, URL, module path và TCCL. |
-| “Driver.connect phải ném lỗi khi gặp URL của driver khác.” | Contract yêu cầu trả null nếu URL không thuộc driver. | Kiểm tra `acceptsURL` trước khi connect. |
-| “Đã nhận URL nhưng DB down thì trả null.” | Trường hợp lỗi khi kết nối thực phải báo SQLException. | Propagate nguyên nhân kết nối đúng. |
-| “DriverManager.drivers() là tất cả drivers của JVM.” | Chỉ gồm drivers caller có thể truy cập. | Kiểm tra classloader/caller. |
-| “Copy class vào fat JAR là đủ.” | Service descriptor có thể bị mất khi shading. | Merge descriptor, kiểm tra final artifact. |
-| “Đổi classpath sau init sẽ tự scan lại.” | Khởi tạo SPI là lazy và không hứa tự rescan. | Dynamic registration/lifecycle riêng. |
-| “Module path giống classpath.” | Named modules dùng `provides` và resolution. | Thiết lập JPMS đúng. |
-| “DriverManager có connection pool.” | DriverManager chỉ chọn và mở connection. | Dùng DataSource/pool implementation khi cần. |
-| “Deregister driver sẽ đóng mọi connections.” | Active-connection behavior phụ thuộc implementation. | Đóng connection/pool theo lifecycle. |
-| “Chỉ chạy ServiceLoader.load để kiểm tra DriverManager.” | ServiceLoader discovery và DriverManager registry không hoàn toàn đồng nhất. | Test `getDriver`/`drivers()` từ caller thực tế. |
-| “Log nguyên URL và connection Properties an toàn.” | Có thể chứa credentials. | Redact logs, quản lý secrets. |
+| "The JDK has `java.sql` so it comes with PostgreSQL/MySQL drivers." | The API is separate from driver implementations. | Add the right JDBC driver dependency at runtime. |
+| "Having the class file guarantees auto-discovery." | `ServiceLoader` must locate the provider via descriptor/module metadata. | Keep `META-INF/services/java.sql.Driver` or `provides`. |
+| "You must call `Class.forName` for every connection." | JDBC 4.0+ supports SPI auto-discovery. | Fix packaging/loader/URL instead of forcing a legacy workaround. |
+| "Having the descriptor means the DB connects successfully." | Discovery does not verify server/credentials/TLS. | Handle `getConnection` and `SQLException` separately. |
+| "`No suitable driver` only happens from missing JARs." | It can also be due to URL or classloader. | Check registry, URL, module path, and TCCL. |
+| "`Driver.connect` should throw on another driver's URL." | The contract requires returning `null` if the URL does not belong to the driver. | Check `acceptsURL` before connecting. |
+| "URL recognized but DB down should return `null`." | Failures on an accepted URL must throw `SQLException`. | Propagate the actual connection failure cause. |
+| "`DriverManager.drivers()` lists every driver in the JVM." | It only includes drivers accessible to the caller. | Check classloader/caller visibility. |
+| "Copying classes into a fat JAR is enough." | Service descriptors can be lost during shading. | Merge descriptors and inspect the final artifact. |
+| "Changing classpath after init triggers a rescan." | SPI initialization is lazy and does not promise automatic rescanning. | Manage dynamic registration/lifecycle explicitly. |
+| "Module path works just like classpath." | Named modules use `provides` and module resolution. | Configure JPMS properly. |
+| "`DriverManager` includes a connection pool." | `DriverManager` only selects and opens connections. | Use a `DataSource`/pool implementation when needed. |
+| "Deregistering a driver closes all connections." | Active-connection behavior is implementation-dependent. | Close connections/pools according to lifecycle. |
+| "Running `ServiceLoader.load` alone checks `DriverManager`." | `ServiceLoader` discovery and `DriverManager`'s registry are not identical. | Test `getDriver`/`drivers()` from the actual caller. |
+| "Logging raw URLs and connection `Properties` is safe." | They may contain credentials. | Redact logs and manage secrets. |
 
-## 14. Checklist QA cho ứng dụng JDBC thật
+## 14. QA Checklist for Real JDBC Applications
 
-- [ ] Driver JAR phù hợp JDK và phiên bản database?
-- [ ] Dependency có ở **runtime**, không chỉ compile/test?
-- [ ] Provider class triển khai `java.sql.Driver` và có thể khởi tạo?
-- [ ] Classpath descriptor đúng `META-INF/services/java.sql.Driver`? Nếu module path, có `provides` đúng?
-- [ ] Final JAR/fat JAR còn nguyên metadata và class names sau relocation?
-- [ ] `DriverManager.getDriver(url)` tìm driver cho đúng vendor JDBC URL?
-- [ ] TCCL và caller classloader có thể nhìn thấy provider?
-- [ ] Database thực sự reachable, TLS/credentials đúng theo vendor?
-- [ ] `getConnection` báo lỗi có SQLState/cause hữu ích nhưng không rò secret?
-- [ ] Connection được đóng bằng try-with-resources hoặc pool lifecycle?
-- [ ] Production đã cân nhắc `DataSource`/pool và giới hạn tài nguyên?
-- [ ] Hot-load/unload có registration/deregistration và classloader cleanup?
-- [ ] Tests có hai tình huống: **có metadata** và **chỉ có class mà không có metadata**?
-- [ ] Không dùng “driver đã được discover” thay cho test tích hợp database?
+- [ ] Does the driver JAR match the JDK and database version?
+- [ ] Is the dependency scoped for **runtime**, not just compile/test?
+- [ ] Does the provider class implement `java.sql.Driver` and instantiate cleanly?
+- [ ] Is the classpath descriptor exact: `META-INF/services/java.sql.Driver`? If module path, is `provides` correct?
+- [ ] Does the final JAR/fat JAR preserve metadata and class names after relocation?
+- [ ] Does `DriverManager.getDriver(url)` locate the driver for the exact vendor JDBC URL?
+- [ ] Can the TCCL and caller classloader see the provider?
+- [ ] Is the database actually reachable, with vendor-appropriate TLS/credentials?
+- [ ] Does `getConnection` report useful SQLState/cause on failure without leaking secrets?
+- [ ] Are connections closed via try-with-resources or pool lifecycle?
+- [ ] Has production considered `DataSource`/pooling and resource limits?
+- [ ] Do hot-load/unload scenarios handle registration/deregistration and classloader cleanup?
+- [ ] Do tests cover both cases: **with metadata** and **class only without metadata**?
+- [ ] Are "driver discovered" checks kept separate from real database integration tests?
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-**A — Xóa descriptor.** Giữ nguyên mọi `DemoDriver*.class` trên classpath nhưng bỏ `META-INF/services/java.sql.Driver`. Chạy lại app và giải thích `registered=0`; vì sao đây là phép thử chính xác hơn việc xóa hẳn driver JAR?
+**A — Remove the descriptor.** Keep all `DemoDriver*.class` files on the classpath but remove `META-INF/services/java.sql.Driver`. Re-run the app and explain `registered=0`; why is this a more accurate test than deleting the entire driver JAR?
 
-**B — URL không khớp.** Sửa URL `jdbc:demo:memory` thành `jdbc:other:memory`. Dự đoán lỗi ở `getDriver` và giải thích tại sao `connect` của DemoDriver phải trả null cho URL đó.
+**B — Mismatched URL.** Change the URL `jdbc:demo:memory` to `jdbc:other:memory`. Predict the error in `getDriver` and explain why `DemoDriver`'s `connect` must return `null` for that URL.
 
-**C — Class.forName và cơ chế cũ.** Trong **một test riêng**, ở chế độ không có descriptor, thử nạp `demo.jdbc.DemoDriver` bằng `Class.forName` trước khi gọi `DriverManager.drivers()`. Static initializer đã làm gì? Tại sao đây không phải cách phải thêm mặc định vào mọi app JDBC 4.0+?
+**C — `Class.forName` and the legacy mechanism.** In **a separate test** without the descriptor, load `demo.jdbc.DemoDriver` using `Class.forName` before calling `DriverManager.drivers()`. What did the static initializer do? Why should this not be added by default to every JDBC 4.0+ app?
 
-**D — Đóng gói JAR.** Dùng `jar` tạo artifact từ `build/driver`, xem `jar tf`, rồi đặt JAR trong classpath. Đổi metadata và kiểm tra output.
+**D — Packaging a JAR.** Use `jar` to build an artifact from `build/driver`, inspect `jar tf`, and put the JAR on the classpath. Modify the metadata and check the output.
 
-**E — ServiceLoader và registry.** Thử `ServiceLoader.load(Driver.class)` trong một chương trình test phù hợp, so với `DriverManager.drivers()`. Phân biệt provider discovery và các instances đã được đăng ký.
+**E — `ServiceLoader` vs. registry.** Run `ServiceLoader.load(Driver.class)` in an appropriate test program and compare with `DriverManager.drivers()`. Distinguish provider discovery from registered instances.
 
-**F — Named module.** Tạo module descriptor `provides java.sql.Driver with demo.jdbc.DemoDriver`, chạy với module path được resolve đúng và so với classpath variant.
+**F — Named module.** Create a module descriptor `provides java.sql.Driver with demo.jdbc.DemoDriver`, run it with a properly resolved module path, and compare with the classpath variant.
 
-**G — DataSource.** Với một driver thật, thay service code sử dụng `DriverManager.getConnection` bằng `DataSource.getConnection`, inject DataSource và thử implementation có pool. Không dùng mock Connection để đo hiệu năng DB.
+**G — `DataSource`.** With a real driver, replace service code using `DriverManager.getConnection` with `DataSource.getConnection`, inject the `DataSource`, and test a pooled implementation. Do not use a mock `Connection` to benchmark DB performance.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** JDBC 4.0 còn yêu cầu app tự `Class.forName` mọi driver?
+**Question 1.** Does JDBC 4.0 still require apps to call `Class.forName` for every driver?
 
-**Đáp án:** Không. Driver JAR đúng chuẩn SPI được DriverManager tự khám phá khi khởi tạo; application có thể gọi thẳng `getConnection`.
+**Answer:** No. A properly SPI-packaged driver JAR is automatically discovered by `DriverManager` upon initialization; the application can call `getConnection` directly.
 
-**Câu 2.** Tên service descriptor trên classpath là gì?
+**Question 2.** What is the service descriptor name on the classpath?
 
-**Đáp án:** `META-INF/services/java.sql.Driver`. Nội dung ghi fully qualified implementation class name.
+**Answer:** `META-INF/services/java.sql.Driver`. Its content specifies the fully qualified implementation class name.
 
-**Câu 3.** Class driver tồn tại trong JAR mà thiếu descriptor có được tự phát hiện không?
+**Question 3.** If a driver class exists in a JAR without the descriptor, is it automatically discovered?
 
-**Đáp án:** Không được bảo đảm. Khi app không có cơ chế tải/đăng ký tường minh khác, ServiceLoader không tìm provider đó qua service file; demo cho `registered=0`.
+**Answer:** Not guaranteed. Without another explicit loading/registration mechanism in the app, `ServiceLoader` will not find that provider via the service file; the demo yields `registered=0`.
 
-**Câu 4.** DriverManager có phải khám phá lại SPI sau mỗi `getConnection` không?
+**Question 4.** Must `DriverManager` rediscover SPI on every `getConnection` call?
 
-**Đáp án:** Không. DriverManager khởi tạo lazy và có registry riêng. Plugin hot-load cần quản lý discovery/registration.
+**Answer:** No. `DriverManager` initializes lazily and keeps its own registry. Hot-loading plugins must manage discovery/registration.
 
-**Câu 5.** `getDriver(url)` có gọi database không?
+**Question 5.** Does `getDriver(url)` call the database?
 
-**Đáp án:** Không, nó xác định driver hiểu URL. `getConnection` mới thử tạo Connection.
+**Answer:** No, it identifies a driver that understands the URL. `getConnection` is what attempts to create a `Connection`.
 
-**Câu 6.** Driver có nên trả null khi đã nhận URL nhưng server không truy cập được?
+**Question 6.** Should a driver return `null` when it recognizes the URL but the server is unreachable?
 
-**Đáp án:** Không. Khi URL thuộc driver mà kết nối thất bại, báo SQLException; null dành cho URL không thuộc driver đó.
+**Answer:** No. When the URL belongs to the driver and connecting fails, throw `SQLException`; `null` is reserved for URLs not belonging to that driver.
 
-**Câu 7.** Vì sao hai callers cùng JVM có thể nhìn thấy danh sách drivers khác nhau?
+**Question 7.** Why might two callers in the same JVM see different lists of drivers?
 
-**Đáp án:** `DriverManager` áp dụng classloader visibility và caller access. TCCL ở thời điểm init cũng ảnh hưởng discovery.
+**Answer:** `DriverManager` enforces classloader visibility and caller access checks. The TCCL at initialization time also affects discovery.
 
-**Câu 8.** Dùng `DataSource` có luôn tự có connection pool không?
+**Question 8.** Does using `DataSource` always provide a connection pool automatically?
 
-**Đáp án:** Không. DataSource là abstraction tạo connection; pooling cần implementation/cấu hình phù hợp.
+**Answer:** No. `DataSource` is a connection-creation abstraction; pooling requires a suitable implementation and configuration.
 
-**Câu 9.** Khi driver được deregister, Connection đang mở có chắc bị đóng?
+**Question 9.** When a driver is deregistered, are open `Connection`s guaranteed to close?
 
-**Đáp án:** Không. Tác động đến active connections là implementation-specific; cần quản lý connection/pool lifecycle riêng.
+**Answer:** No. Effects on active connections are implementation-specific; manage connection/pool lifecycles separately.
 
-## 17. Tài liệu chính thức vẫn còn áp dụng
+## 17. Official References Still Applicable
 
 - [DriverManager — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DriverManager.html): auto-discovery, lazy init, TCCL, `jdbc.drivers`, registry, connection APIs.
-- [Driver — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Driver.html): contract `connect`/`acceptsURL`, registration advice.
+- [Driver — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Driver.html): `connect`/`acceptsURL` contract, registration advice.
 - [java.sql package summary — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): JDBC 4.0 auto driver discovery.
-- [java.sql module — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/module-summary.html): JDBC module và `uses java.sql.Driver`.
+- [java.sql module — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/module-summary.html): JDBC module and `uses java.sql.Driver`.
 - [ServiceLoader — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ServiceLoader.html): service descriptors, provider discovery, JPMS `provides`.
 - [Connection — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): connection lifecycle, `AutoCloseable`.
-- [SQLException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor error code và cause.
-- [DataSource — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): ưu tiên DataSource để quản lý nguồn kết nối.
+- [SQLException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor error code, and cause.
+- [DataSource — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): preferring `DataSource` for managing connection sources.
 
-**Ghi nhớ:** Tự phát hiện driver = **service metadata hoặc module `provides` + implementation có thể nạp + đăng ký với DriverManager + caller nhìn thấy driver**. Sau đó `DriverManager` chọn driver hiểu JDBC URL; mở kết nối vẫn có thể thất bại do database, credentials hoặc mạng. Không bắt buộc `Class.forName` cho JDBC 4.0+ driver được đóng gói chuẩn; với ứng dụng hiện đại nên quản lý dependency, security, classloader và cân nhắc `DataSource`/pool.
+**Remember:** Automatic driver discovery = **service metadata or module `provides` + loadable implementation + registration with `DriverManager` + driver visible to caller**. `DriverManager` then selects the driver understanding the JDBC URL; opening the connection can still fail due to the database, credentials, or network. `Class.forName` is not mandatory for properly packaged JDBC 4.0+ drivers; in modern applications, manage dependencies, security, classloaders, and consider `DataSource`/pooling.

@@ -1,10 +1,10 @@
-# Collectors.collectingAndThen và hoàn thiện đầu ra của Stream
+# Collectors.collectingAndThen and Finalizing Stream Output
 
-## 1. Khi nào cần `collectingAndThen`?
+## 1. When Do You Need `collectingAndThen`?
 
-Trong Java Stream API, `Collectors.collectingAndThen` là một **collector adapter**: nó nhận một collector có sẵn, để collector đó tích lũy dữ liệu, rồi áp dụng thêm **một phép biến đổi sau khi thu thập xong** nhằm tạo kết quả cuối cùng.
+In the Java Stream API, `Collectors.collectingAndThen` is a **collector adapter**: it accepts an existing collector, lets that collector accumulate the data, and then applies **one post-collection transformation** to produce the final result.
 
-Cú pháp tổng quát:
+General syntax:
 
 ```java
 Collector<T, ?, RR> adapted =
@@ -13,14 +13,14 @@ Collector<T, ?, RR> adapted =
 RR result = stream.collect(adapted);
 ```
 
-Đây là đoạn cú pháp minh họa: các kiểu `T`, `RR` và hai biến `downstream`/`finisher` cần được khai báo trong ngữ cảnh thực tế.
+This is an illustrative syntax snippet: types `T`, `RR`, and the two variables `downstream`/`finisher` must be declared in actual code.
 
-Ý nghĩa hai tham số:
+Meaning of the two parameters:
 
-- **`downstream`:** `Collector` thực hiện việc thu thập, như `toList()`, `counting()`, `averagingInt()`, `maxBy()`, `groupingBy()`.
-- **`finisher`:** `Function` chuyển kết quả **đã hoàn thành** của downstream thành kiểu hoặc hình thức đầu ra mong muốn: danh sách không sửa được, chuỗi trình bày, DTO, giá trị lấy ra từ `Optional`, kết quả kiểm tra hoặc cấu trúc lồng nhau.
+- **`downstream`:** the `Collector` performing the collection, such as `toList()`, `counting()`, `averagingInt()`, `maxBy()`, or `groupingBy()`.
+- **`finisher`:** a `Function` transforming the **completed** downstream result into the desired output type or form: an unmodifiable list, formatted string, DTO, unwrapped `Optional` value, validation result, or nested structure.
 
-Chữ ký API hiện hành (từ Java 8):
+Current API signature (since Java 8):
 
 ```java
 public static <T, A, R, RR> Collector<T, A, RR> collectingAndThen(
@@ -28,65 +28,65 @@ public static <T, A, R, RR> Collector<T, A, RR> collectingAndThen(
         Function<R, RR> finisher)
 ```
 
-| Ký hiệu | Vai trò |
+| Symbol | Role |
 | --- | --- |
-| `T` | Kiểu phần tử đầu vào của Stream |
-| `A` | Kiểu vùng chứa trung gian khi downstream thu thập |
-| `R` | Kiểu kết quả downstream trước bước hoàn thiện |
-| `RR` | Kiểu kết quả cuối sau khi chạy finisher |
+| `T` | Input element type of the Stream |
+| `A` | Intermediate container type used while downstream collects |
+| `R` | Downstream result type before finalization |
+| `RR` | Final result type after running finisher |
 
-**Điểm cốt lõi:** `finisher` được gọi sau khi downstream hoàn tất công việc thu thập. Nó **không chạy một lần cho mỗi phần tử**. Với một phép `stream.collect(collectingAndThen(...))` ở cấp ngoài cùng, nó hoàn thiện kết quả của phép thu thập đó. Nếu đặt `collectingAndThen` làm downstream của `groupingBy` thì finisher lồng trong được áp dụng cho **kết quả của từng nhóm**, không phải cho toàn bộ bản đồ một lần.
+**Core point:** `finisher` is invoked after downstream finishes collecting. It **does not run once per element**. In a top-level `stream.collect(collectingAndThen(...))`, it finalizes that collection's result. If `collectingAndThen` is placed as the downstream of `groupingBy`, the inner finisher is applied to **each group's result**, not once to the entire map.
 
-Ví dụ trực quan:
+Visual example:
 
 ```text
 Stream<T>
   └── collect(
         collectingAndThen(
-            toList(),          // gom tất cả phần tử thành List<T>
-            List::copyOf       // chuyển List<T> thành List<T> không sửa được
+            toList(),          // gather all elements into List<T>
+            List::copyOf       // convert List<T> into unmodifiable List<T>
         )
       )
                   ↓
-             List<T> đầu ra
+             Output List<T>
 ```
 
-Không dùng `collectingAndThen` chỉ vì muốn biến đổi **từng phần tử**. Trường hợp đó, `map(...)` là lựa chọn chính xác:
+Do not use `collectingAndThen` just because you want to transform **each element**. For that, `map(...)` is the right choice:
 
 ```java
 List<String> result = names.stream()
-        .map(String::trim)    // chạy cho từng tên
+        .map(String::trim)    // runs for each name
         .collect(Collectors.collectingAndThen(
                 Collectors.toList(),
-                List::copyOf   // chạy sau khi toàn bộ danh sách đã được thu thập
+                List::copyOf   // runs after the whole list has been collected
         ));
 ```
 
-Đây là đoạn minh họa trong ngữ cảnh đã có `List<String> names`.
+This snippet illustrates usage in a context where `List<String> names` already exists.
 
-## 2. Vì sao cần hoàn thiện đầu ra sau khi thu thập?
+## 2. Why Finalize Output After Collection?
 
-Những tình huống phổ biến:
+Common situations:
 
-1. **Khóa cấu trúc kết quả**: tạo danh sách/map không cho người nhận thêm, sửa hoặc xóa phần tử.
-2. **Đổi kiểu kết quả**: thu thập thành `Double` rồi định dạng thành `String`, hoặc biến `Optional<T>` thành một đối tượng phù hợp quy tắc nghiệp vụ.
-3. **Kiểm tra và chuẩn hóa kết quả tổng thể**: sau khi đã có toàn bộ dữ liệu, xác minh ràng buộc liên quan đến cả tập, sắp xếp và tạo bản sao đầu ra.
-4. **Hoàn thiện từng nhóm**: `groupingBy` tạo các nhóm, còn `collectingAndThen` ở downstream làm mỗi nhóm thành một danh sách không sửa được.
-5. **Đóng gói cấu trúc trả về**: xây một DTO/record từ tổng, số lượng hoặc thống kê đã được tính.
+1. **Lock down result structure**: create a list/map preventing callers from adding, editing, or removing elements.
+2. **Convert result type**: collect into `Double` and format into `String`, or turn `Optional<T>` into an object matching business rules.
+3. **Validate and normalize the whole result**: once all data is gathered, check set-wide invariants, sort, and produce an output copy.
+4. **Finalize each group**: `groupingBy` builds groups, while `collectingAndThen` downstream turns each group into an unmodifiable list.
+5. **Package a return structure**: construct a DTO/record from computed totals, counts, or statistics.
 
-So sánh:
+Comparison:
 
-| Cách viết | Kết quả và ngữ nghĩa |
+| Approach | Result and Semantics |
 | --- | --- |
-| `stream.collect(toList())` | Thu thập một `List`, nhưng API `Collectors.toList()` **không cam kết** có thể sửa hay không thể sửa, kiểu triển khai hoặc thread-safety |
-| `stream.collect(collectingAndThen(toList(), List::copyOf))` | Thu thập rồi trả `List` không sửa được, không chứa `null` |
-| `stream.collect(toUnmodifiableList())` | Thu trực tiếp thành `List` không sửa được, từ Java 10, từ chối `null` |
-| `stream.toList()` | Terminal operation từ Java 16, trả `List` không sửa được; không phải collector adapter |
-| `stream.collect(collectingAndThen(counting(), n -> "Count=" + n))` | Thu số lượng thành `Long`, sau đó định dạng `String` |
+| `stream.collect(toList())` | Collects a `List`, though `Collectors.toList()` **makes no promise** on mutability, concrete class, or thread safety |
+| `stream.collect(collectingAndThen(toList(), List::copyOf))` | Collects then returns an unmodifiable `List`, containing no `null` |
+| `stream.collect(toUnmodifiableList())` | Collects directly into an unmodifiable `List`, since Java 10, rejecting `null` |
+| `stream.toList()` | Terminal operation since Java 16, returning an unmodifiable `List`; not a collector adapter |
+| `stream.collect(collectingAndThen(counting(), n -> "Count=" + n))` | Collects count as `Long`, then formats a `String` |
 
-Nếu chỉ cần một danh sách không sửa được, với Java 17+ thường có thể chọn **`stream.toList()`** hoặc **`Collectors.toUnmodifiableList()`** để biểu đạt gọn hơn. `collectingAndThen` phát huy tác dụng khi cần **kết hợp một downstream cụ thể với logic hoàn thiện riêng**.
+If you only need an unmodifiable list, on Java 17+ you can usually pick **`stream.toList()`** or **`Collectors.toUnmodifiableList()`** for clearer expression. `collectingAndThen` shines when you need to **combine a specific downstream collector with custom finalization logic**.
 
-## 3. Mẫu 1: tạo danh sách không thể sửa từ kết quả thu thập
+## 3. Pattern 1: Creating an Unmodifiable List from Collected Results
 
 ```java
 List<String> immutableNames = names.stream()
@@ -95,14 +95,14 @@ List<String> immutableNames = names.stream()
                 List::copyOf));
 ```
 
-Đây là đoạn minh họa trong ngữ cảnh có `List<String> names`. `List.copyOf` có từ Java 10:
+This snippet assumes a context with `List<String> names`. `List.copyOf` has existed since Java 10:
 
-- Danh sách trả về **không cho thêm, xóa hay thay phần tử**; các thao tác sửa thông thường ném `UnsupportedOperationException`.
-- `List.copyOf` không nhận các phần tử `null`; nếu đầu ra downstream chứa `null`, bước hoàn thiện ném `NullPointerException`.
-- Không cam kết đối tượng danh sách luôn là bản sao vật lý mới. `List.copyOf` có thể tái sử dụng một danh sách đầu vào đã không sửa được.
-- Nếu các phần tử bên trong là đối tượng mutable, `List.copyOf` **không biến chúng thành immutable**. Nó chỉ bảo vệ cấu trúc danh sách.
+- The returned list **forbids adding, removing, or replacing elements**; standard modification methods throw `UnsupportedOperationException`.
+- `List.copyOf` rejects `null` elements; if the downstream output contains `null`, the finalization step throws `NullPointerException`.
+- There is no guarantee the returned list is always a fresh physical copy. `List.copyOf` may reuse an input list that is already unmodifiable.
+- If the inner elements are mutable objects, `List.copyOf` **does not make them immutable**. It only protects the list structure.
 
-Một lựa chọn tương thích Java 8:
+A Java 8–compatible alternative:
 
 ```java
 List<String> readonlyNames = names.stream()
@@ -111,13 +111,13 @@ List<String> readonlyNames = names.stream()
                 Collections::unmodifiableList));
 ```
 
-`Collections.unmodifiableList` tạo **view không sửa được** trên danh sách được đưa vào; nếu một mã khác có tham chiếu tới danh sách bên dưới và thay đổi nó thì view cũng phản ánh thay đổi. Trong ví dụ `toList()` thông thường, danh sách tích lũy được tạo riêng và không lộ cho bên ngoài, nhưng vẫn cần hiểu khác biệt giữa **wrapper view** và **bản sao không sửa được**.
+`Collections.unmodifiableList` creates an **unmodifiable view** over the passed-in list; if other code holds a reference to the underlying list and mutates it, the view reflects those changes. In a standard `toList()` call, the accumulated list is created internally and not exposed outside, yet it is still important to understand the difference between a **wrapper view** and an **unmodifiable copy**.
 
-Nếu chỉ cần đầu ra không sửa được trên Java 17+, tránh thêm adapter khi đã có `Collectors.toUnmodifiableList()` hoặc `Stream.toList()` đáp ứng chính xác yêu cầu.
+If you only need unmodifiable output on Java 17+, avoid adding an adapter when `Collectors.toUnmodifiableList()` or `Stream.toList()` already meets the exact requirement.
 
-## 4. Mẫu 2: chuyển kết quả tổng hợp sang định dạng cuối
+## 4. Pattern 2: Converting an Aggregated Result into Final Format
 
-Ví dụ: muốn hiển thị điểm trung bình với một chữ số thập phân:
+Example: wanting to display an average score with one decimal digit:
 
 ```java
 String averageDisplay = tasks.stream()
@@ -126,9 +126,9 @@ String averageDisplay = tasks.stream()
                 value -> String.format(Locale.ROOT, "%.1f", value)));
 ```
 
-Đoạn trên giả sử đã có `List<Task> tasks`, `record Task(..., int points)` và import liên quan.
+The snippet above assumes `List<Task> tasks`, `record Task(..., int points)`, and relevant imports already exist.
 
-Luồng tính toán là:
+The computation flow is:
 
 ```text
 Task(3), Task(4), Task(5)
@@ -138,11 +138,11 @@ Task(3), Task(4), Task(5)
             String "4.0"
 ```
 
-`Locale.ROOT` giúp ví dụ tạo dấu thập phân ổn định khi chạy ở máy có locale khác nhau.
+`Locale.ROOT` ensures a consistent decimal separator when running on machines with different locales.
 
-**Cẩn thận nguồn rỗng:** `Collectors.averagingInt(...)` cho kết quả `0.0` nếu không có phần tử. Đây là hợp đồng collector, **không tự động có nghĩa điểm trung bình nghiệp vụ của tập rỗng bằng 0**. Nếu nghiệp vụ yêu cầu “không có dữ liệu” thay vì số 0, hãy chọn downstream khác (chẳng hạn gom thành danh sách rồi kiểm tra rỗng), hoặc dùng `summarizingInt` để biết `count` trước khi quyết định.
+**Watch out for empty sources:** `Collectors.averagingInt(...)` returns `0.0` when there are no elements. That is the collector contract, **not automatically meaning the business average of an empty set is 0**. If business logic requires "no data" instead of 0, choose another downstream (such as collecting to a list and checking emptiness) or use `summarizingInt` to check `count` before deciding.
 
-Ví dụ minh họa kiểm tra số lượng:
+Example checking the count:
 
 ```java
 String display = tasks.stream().collect(Collectors.collectingAndThen(
@@ -153,13 +153,13 @@ String display = tasks.stream().collect(Collectors.collectingAndThen(
 ));
 ```
 
-Ở đây finisher là nơi hợp lý để áp dụng **quy tắc hiển thị dựa trên toàn bộ kết quả**.
+Here, the finisher is the natural place to apply **display rules based on the overall collected result**.
 
-## 5. Mẫu 3: hoàn thiện `Optional` từ `minBy` / `maxBy`
+## 5. Pattern 3: Finalizing an `Optional` from `minBy` / `maxBy`
 
-`maxBy` và `minBy` trả về `Optional<T>` vì tập dữ liệu có thể rỗng. `collectingAndThen` giúp định nghĩa đầu ra nghiệp vụ rõ ràng ngay trong pipeline.
+`maxBy` and `minBy` return `Optional<T>` because the dataset may be empty. `collectingAndThen` lets you define a clear business output right inside the pipeline.
 
-Ví dụ lựa chọn công việc có điểm lớn nhất; nếu không có công việc thì trả `"none"`:
+Example picking the task with the highest points, or `"none"` if there are no tasks:
 
 ```java
 Collector<Task, ?, String> topTitle = Collectors.collectingAndThen(
@@ -169,25 +169,25 @@ Collector<Task, ?, String> topTitle = Collectors.collectingAndThen(
 String title = tasks.stream().collect(topTitle);
 ```
 
-Đây là đoạn minh họa trong ngữ cảnh đã khai báo `Task`, `tasks` và import `java.util.*`, `java.util.stream.*`.
+This snippet assumes `Task`, `tasks`, and `java.util.*`, `java.util.stream.*` imports are declared.
 
-| Nguồn | Kết quả downstream | Kết quả cuối từ finisher |
+| Source | Downstream Result | Final Result from Finisher |
 | --- | --- | --- |
-| Danh sách Task có điểm lớn nhất 5 | `Optional.of(Task(..., "Auth", 5))` | `"Auth"` |
-| Stream rỗng | `Optional.empty()` | `"none"` |
+| Task list with max points 5 | `Optional.of(Task(..., "Auth", 5))` | `"Auth"` |
+| Empty Stream | `Optional.empty()` | `"none"` |
 
-Nếu **không có kết quả phải là lỗi**, chọn:
+If **having no result must be an error**, choose:
 
 ```java
 option -> option.orElseThrow(
-        () -> new IllegalStateException("Danh sách công việc rỗng"))
+        () -> new IllegalStateException("Task list is empty"))
 ```
 
-Không dùng `Optional.get()` khi có thể gặp nguồn rỗng. `Optional.orElseThrow(Supplier)` có từ Java 8, là cách rõ nghĩa để biểu thị tình huống thiếu kết quả. Ngoài ra cần quyết định chính sách **trường hợp bằng điểm**: nếu có nhiều phần tử cùng giá trị lớn nhất, cần tiêu chí phụ để chọn một kết quả xác định thay vì dựa vào thứ tự thực thi song song.
+Do not call `Optional.get()` when an empty source is possible. `Optional.orElseThrow(Supplier)` has existed since Java 8 and is a clear way to signal a missing-result condition. You should also decide the policy for **tied scores**: if multiple elements share the maximum value, add a secondary criterion to select deterministically instead of depending on parallel execution order.
 
-## 6. Mẫu 4: hoàn thiện đầu ra của `groupingBy`
+## 6. Pattern 4: Finalizing the Output of `groupingBy`
 
-Phân nhóm theo đội rồi lấy danh sách tên công việc. Nếu chỉ viết:
+Group by team and collect task titles. If you only write:
 
 ```java
 Map<String, List<String>> grouped = tasks.stream().collect(
@@ -196,9 +196,9 @@ Map<String, List<String>> grouped = tasks.stream().collect(
                 Collectors.mapping(Task::title, Collectors.toList())));
 ```
 
-Kết quả là một `Map` chứa nhiều `List`, nhưng không có bảo đảm chuẩn của API rằng các container kết quả đã được khóa chống sửa.
+The result is a `Map` containing multiple `List`s, but the API gives no standard guarantee that the result containers are locked against modification.
 
-### 6.1. Chỉ khóa từng danh sách trong nhóm
+### 6.1. Locking Only Each Group's List
 
 ```java
 Map<String, List<String>> grouped = tasks.stream().collect(
@@ -211,9 +211,9 @@ Map<String, List<String>> grouped = tasks.stream().collect(
                                 List::copyOf))));
 ```
 
-Mỗi **danh sách của từng nhóm** sẽ không sửa được. Tuy nhiên **Map bao ngoài vẫn có thể sửa** nếu loại map được dùng cho phép; không được suy ra “các giá trị khóa rồi thì toàn Map cũng khóa”.
+Each **per-group list** becomes unmodifiable. However, **the outer Map remains mutable** if the underlying map implementation allows it; do not infer "values are locked so the whole Map is locked."
 
-### 6.2. Khóa cả Map và danh sách bên trong
+### 6.2. Locking Both the Map and the Inner Lists
 
 ```java
 Collector<Task, ?, Map<String, List<String>>> byTeam =
@@ -231,18 +231,18 @@ Collector<Task, ?, Map<String, List<String>>> byTeam =
 Map<String, List<String>> output = tasks.stream().collect(byTeam);
 ```
 
-Đoạn này giả sử `Task`, `tasks` và các import đã tồn tại. Có **hai tầng hoàn thiện**:
+This snippet assumes `Task`, `tasks`, and imports already exist. There are **two levels of finalization**:
 
-1. `collectingAndThen(toList(), List::copyOf)` bên trong `mapping` chạy cho **mỗi nhóm**, tạo các `List` không sửa được.
-2. `collectingAndThen(groupingBy(...), Collections::unmodifiableMap)` bên ngoài chạy sau khi Map được thu thập xong, trả Map không sửa được.
+1. `collectingAndThen(toList(), List::copyOf)` inside `mapping` runs for **each group**, creating unmodifiable `List`s.
+2. `collectingAndThen(groupingBy(...), Collections::unmodifiableMap)` on the outside runs after the Map finishes collecting, returning an unmodifiable Map.
 
-`TreeMap::new` được chọn khi muốn **thứ tự khóa có quy tắc** (ở đây là thứ tự tự nhiên của `String`). `Collections.unmodifiableMap` là wrapper của Map đã thu thập, nhờ đó giữ được cách duyệt của `TreeMap`; `Map.copyOf` không hứa giữ thứ tự duyệt của Map đầu vào.
+`TreeMap::new` is chosen when **deterministic key order** is desired (here, natural `String` ordering). `Collections.unmodifiableMap` wraps the collected Map, thereby preserving `TreeMap` iteration order; `Map.copyOf` does not promise to preserve input Map iteration order.
 
-Với `Task` là record chứa các `String` và `int`, Map cùng danh sách tên có thể được xem là cấu trúc read-only hợp lý. Với các phần tử là đối tượng mutable, hai tầng bảo vệ container **không phải deep immutable của mọi object**. Muốn deep immutable đúng nghĩa cần thiết kế hoặc sao chép chính các phần tử.
+Because `Task` is a record containing `String` and `int`, the Map and title lists form a reasonable read-only structure. With mutable element objects, two layers of container protection **do not provide deep immutability of all objects**. True deep immutability requires designing or copying the elements themselves.
 
-## 7. Ví dụ hoàn chỉnh Java 17+ có thể biên dịch và chạy
+## 7. Complete Java 17+ Example That Compiles and Runs
 
-Tạo tệp **`CollectingAndThenDemo.java`**:
+Create file **`CollectingAndThenDemo.java`**:
 
 ```java
 import java.util.*;
@@ -316,14 +316,14 @@ public class CollectingAndThenDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac CollectingAndThenDemo.java
 java CollectingAndThenDemo
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 names=[An, Binh, Chi]
@@ -338,33 +338,33 @@ emptyGroups={}
 identityFinish=false
 ```
 
-Giải thích kết quả:
+Explanation of output:
 
-- `namesUnmodifiable=true` vì `List.copyOf` tạo danh sách không cho thêm/xóa phần tử.
-- `average=4.0` do ba điểm 3, 4 và 5.
-- `topTitle=Auth` là Task có điểm lớn nhất; `emptyTopTitle=none` chứng minh finisher xử lý được `Optional.empty()`.
-- `groups={A=[API, Auth], B=[UI]}` vì tên nhóm được sắp theo `TreeMap` và thứ tự tên công việc trong từng nhóm theo thứ tự gặp của nguồn có thứ tự.
-- `nestedUnmodifiable=true` vì không thể `put` vào Map và không thể `add` vào danh sách trong nhóm.
-- `parallelEqualsSequential=true` là so sánh cùng dữ liệu và cùng collector trên hai pipeline. Đây là bằng chứng kiểm thử ví dụ cụ thể, không phải tuyên bố mọi collector tùy biến luôn an toàn song song.
-- `emptyGroups={}`: `groupingBy` trên Stream rỗng tạo Map rỗng và finisher bên ngoài vẫn trả Map rỗng không sửa được.
-- `identityFinish=false`: vì adapter có bước hoàn thiện thực sự, không thể đánh dấu `IDENTITY_FINISH` để cho phép bỏ qua nó.
+- `namesUnmodifiable=true` because `List.copyOf` creates a list forbidding element addition/removal.
+- `average=4.0` from the three scores 3, 4, and 5.
+- `topTitle=Auth` is the Task with the highest points; `emptyTopTitle=none` proves the finisher handles `Optional.empty()`.
+- `groups={A=[API, Auth], B=[UI]}` because team names are sorted by `TreeMap` and task titles within each group follow the encounter order of the ordered source.
+- `nestedUnmodifiable=true` because you cannot `put` into the Map and cannot `add` into a group's list.
+- `parallelEqualsSequential=true` compares the same data and collector across both pipelines. This is test evidence for this concrete example, not a claim that any arbitrary custom collector is always parallel-safe.
+- `emptyGroups={}`: `groupingBy` on an empty Stream builds an empty Map, and the outer finisher still returns an unmodifiable empty Map.
+- `identityFinish=false`: because the adapter has a real finalization step, it cannot mark `IDENTITY_FINISH` to allow skipping it.
 
-## 8. Nguồn rỗng: kiểm tra hợp đồng của downstream trước
+## 8. Empty Sources: Check the Downstream Contract First
 
-`collectingAndThen` **không tự định nghĩa** kết quả khi Stream rỗng. Downstream làm việc đó trước, rồi finisher nhận kết quả.
+`collectingAndThen` **does not independently define** empty-Stream behavior. The downstream runs first, and the finisher receives that result.
 
-| Downstream | Kết quả với Stream rỗng | Finisher ví dụ | Kết quả đầu ra |
+| Downstream | Result on Empty Stream | Example Finisher | Output Result |
 | --- | --- | --- | --- |
-| `toList()` | Danh sách rỗng | `List::copyOf` | Danh sách rỗng không sửa được |
+| `toList()` | Empty list | `List::copyOf` | Unmodifiable empty list |
 | `counting()` | `0L` | `count -> "Total=" + count` | `"Total=0"` |
-| `averagingInt(Task::points)` | `0.0` | Định dạng một chữ số thập phân | `"0.0"` |
-| `maxBy(comparator)` | `Optional.empty()` | `o -> o.orElseThrow(...)` | Ném exception do nghiệp vụ |
-| `maxBy(comparator)` | `Optional.empty()` | `o -> o.orElse(defaultValue)` | Trả giá trị dự phòng |
-| `groupingBy(key)` | Map rỗng | `Collections::unmodifiableMap` | Map rỗng không sửa được |
+| `averagingInt(Task::points)` | `0.0` | Format with one decimal digit | `"0.0"` |
+| `maxBy(comparator)` | `Optional.empty()` | `o -> o.orElseThrow(...)` | Throws business exception |
+| `maxBy(comparator)` | `Optional.empty()` | `o -> o.orElse(defaultValue)` | Returns fallback value |
+| `groupingBy(key)` | Empty Map | `Collections::unmodifiableMap` | Unmodifiable empty Map |
 
-**Cách chọn chuẩn:** Kiểm tra hành vi downstream rỗng trước, rồi định nghĩa rõ finisher sẽ trả kết quả dự phòng, báo lỗi hay biểu diễn “không có dữ liệu”. Đừng chỉ dựa vào test có phần tử.
+**Standard approach:** check empty downstream behavior first, then clearly define whether the finisher returns a fallback, throws an error, or displays "no data". Do not test only with non-empty inputs.
 
-Ví dụ minh họa muốn báo lỗi nếu danh sách rỗng:
+Illustrative example that throws if the list is empty:
 
 ```java
 List<String> requiredNames = Stream.<String>empty().collect(
@@ -372,40 +372,40 @@ List<String> requiredNames = Stream.<String>empty().collect(
                 Collectors.toList(),
                 list -> {
                     if (list.isEmpty()) {
-                        throw new IllegalArgumentException("Phải có ít nhất một tên");
+                        throw new IllegalArgumentException("At least one name is required");
                     }
                     return List.copyOf(list);
                 }));
 ```
 
-Đoạn code trên sẽ ném `IllegalArgumentException` theo chính quy tắc đã viết trong finisher. Đây là ví dụ có chủ đích cho nhánh lỗi, không phải chương trình thành công.
+This snippet throws `IllegalArgumentException` per the rule written in the finisher. It is an intentional failure-branch example, not a succeeding program.
 
-## 9. Song song, thứ tự, `Collector.Characteristics` và chi phí
+## 9. Parallelism, Ordering, `Collector.Characteristics`, and Cost
 
-### 9.1. Khi song song, finisher nằm ở cuối quá trình thu thập
+### 9.1. In Parallel, the Finisher Runs at the End of Collection
 
-Một `parallelStream()` có thể tích lũy vào các vùng chứa trung gian rồi kết hợp chúng. Đối với `collect(collectingAndThen(downstream, finisher))` cấp ngoài, **finisher hoàn thiện kết quả đã hợp nhất**, không áp dụng lên từng phần tử, và không phải hàm combiner. Không viết finisher với kỳ vọng nó sẽ chạy riêng trên từng phân vùng song song.
+A `parallelStream()` may accumulate into intermediate containers and combine them. For a top-level `collect(collectingAndThen(downstream, finisher))`, **the finisher finalizes the already-merged result**; it is not applied per element, and it is not a combiner function. Do not write a finisher expecting it to run separately on each parallel partition.
 
-Finisher nên là hàm rõ ràng, không phụ thuộc việc ai đang chạy hay trạng thái mutable bên ngoài. Nếu nó đọc một biến có thể thay đổi đồng thời, kết quả cuối có thể khó dự đoán.
+The finisher should be a clean function that does not depend on who is running or external mutable state. If it reads a variable that can be mutated concurrently, the final result can become unpredictable.
 
-### 9.2. `IDENTITY_FINISH` và các đặc tính collector
+### 9.2. `IDENTITY_FINISH` and Collector Characteristics
 
-`Collector.Characteristics.IDENTITY_FINISH` nói rằng finisher có thể được bỏ qua vì kết quả tích lũy là chính kết quả trả về. `collectingAndThen` có bước biến đổi ở cuối nên **collector sau adapter không có `IDENTITY_FINISH`**, ngay cả khi downstream đã có đặc tính đó.
+`Collector.Characteristics.IDENTITY_FINISH` states that the finisher can be skipped because the accumulation result is already the return value. `collectingAndThen` has a transformation step at the end, so **the adapted collector never has `IDENTITY_FINISH`**, even when the downstream collector has that characteristic.
 
-Các đặc tính khác như `UNORDERED` hoặc `CONCURRENT` phụ thuộc downstream và hợp đồng của collector; adapter không tự biến một collector không thread-safe thành thread-safe. Nên kiểm tra `collector.characteristics()` và tài liệu API, không suy luận từ tên phương thức.
+Other characteristics such as `UNORDERED` or `CONCURRENT` depend on the downstream collector and its contract; the adapter does not turn a non-thread-safe collector into a thread-safe one. Check `collector.characteristics()` and the API documentation rather than guessing from method names.
 
-### 9.3. Duy trì thứ tự dữ liệu
+### 9.3. Preserving Data Order
 
-- `toList()` khi dùng cho nguồn có encounter order (như `List`) bảo toàn thứ tự gặp phần tử theo hợp đồng collector.
-- `TreeMap::new` giúp Map có thứ tự khóa xác định; `HashMap` không cam kết thứ tự duyệt. `Map.copyOf` cũng không cam kết giữ thứ tự duyệt từ nguồn.
-- Với nguồn unordered hoặc downstream có đặc tính unordered, không ép unit test kỳ vọng thứ tự cố định nếu API không bảo đảm.
-- Một collector đúng hợp đồng vẫn có thể cho kết quả tương đương khi chạy song song, nhưng thời gian chạy không nhất thiết nhanh hơn.
+- `toList()` on a source with an encounter order (such as `List`) preserves element encounter order per the collector contract.
+- `TreeMap::new` gives the Map deterministic key order; `HashMap` makes no iteration-order guarantee. `Map.copyOf` also makes no promise to preserve source iteration order.
+- With unordered sources or unordered downstream collectors, do not force unit tests to expect fixed ordering when the API does not guarantee it.
+- A contract-compliant collector still yields equivalent results when run in parallel, though execution time is not necessarily faster.
 
-### 9.4. Tránh biến finisher thành tác vụ nặng không cần thiết
+### 9.4. Avoid Making the Finisher Unnecessarily Expensive
 
-`collectingAndThen(toList(), List::copyOf)` có thể phải duyệt/sao chép cấu trúc dữ liệu để tạo kết quả không sửa được. Nếu chỉ muốn unmodifiable list, `Stream.toList()`/`toUnmodifiableList()` thường đơn giản hơn. Khi finisher cần sắp xếp, xác minh cả tập hoặc đóng gói DTO thì chi phí đó là phần hợp lý của yêu cầu.
+`collectingAndThen(toList(), List::copyOf)` may have to iterate/copy the data structure to build an unmodifiable result. If you only want an unmodifiable list, `Stream.toList()`/`toUnmodifiableList()` is usually simpler. When the finisher needs to sort, validate the whole set, or assemble a DTO, that cost is a legitimate part of the requirement.
 
-Nếu finisher cần sắp xếp bản thu thập, có thể viết:
+If the finisher needs to sort the collected list, you can write:
 
 ```java
 List<String> sorted = names.stream().collect(
@@ -415,66 +415,66 @@ List<String> sorted = names.stream().collect(
         }));
 ```
 
-`list.sort(...)` chạy trên danh sách đã gom xong. `List.copyOf` khóa kết quả cuối. Đoạn này giả định các chuỗi không `null`; nếu có null thì cần chính sách so sánh và sao chép riêng.
+`list.sort(...)` runs on the already-collected list. `List.copyOf` locks the final result. This snippet assumes strings are non-`null`; if `null` is possible, a separate comparison and copying policy is needed.
 
-## 10. Những lỗi dễ gặp và cách sửa
+## 10. Common Pitfalls and Fixes
 
-**Lỗi 1 — Nhầm finisher với phép biến đổi từng phần tử.**
+**Mistake 1 — Confusing the finisher with per-element transformation.**
 
-`collectingAndThen(toList(), list -> ...)` nhận một **List**, không nhận lần lượt các phần tử. Để xử lý mỗi bản ghi, dùng `stream.map(...)` hoặc `Collectors.mapping(...)` khi ở bên trong downstream của `groupingBy`.
+`collectingAndThen(toList(), list -> ...)` receives a **List**, not individual elements one by one. To process each record, use `stream.map(...)` or `Collectors.mapping(...)` inside the downstream of `groupingBy`.
 
-**Lỗi 2 — Chỉ khóa Map, quên danh sách con.**
+**Mistake 2 — Locking only the Map and forgetting the inner lists.**
 
-`collectingAndThen(groupingBy(..., toList()), Collections::unmodifiableMap)` chỉ làm Map bên ngoài không sửa được. `List` giá trị vẫn có thể sửa. Muốn đầu ra khóa cả hai tầng, dùng `collectingAndThen(toList(), List::copyOf)` ở downstream từng nhóm **và** finisher ngoài Map.
+`collectingAndThen(groupingBy(..., toList()), Collections::unmodifiableMap)` only makes the outer Map unmodifiable. The value `List`s remain mutable. To lock both levels of output, use `collectingAndThen(toList(), List::copyOf)` as each group's downstream **and** an outer finisher on the Map.
 
-**Lỗi 3 — Tin rằng unmodifiable đồng nghĩa với bất biến sâu.**
+**Mistake 3 — Believing unmodifiable means deeply immutable.**
 
-Một `List<PersonMutable>` không sửa được vẫn chứa các `PersonMutable` có thể đổi trạng thái. Cần tạo snapshot bất biến của phần tử (ví dụ record với thành phần bất biến) nếu nghiệp vụ yêu cầu.
+An unmodifiable `List<PersonMutable>` can still contain `PersonMutable` objects whose internal state changes. Build immutable snapshots of elements (such as records with immutable components) if business rules require it.
 
-**Lỗi 4 — Bỏ qua `null` khi dùng `List.copyOf`/`toUnmodifiableList`.**
+**Mistake 4 — Overlooking `null` when using `List.copyOf`/`toUnmodifiableList`.**
 
-Hai lựa chọn này không nhận phần tử null. Xác định chính sách: bỏ các giá trị null bằng `filter(Objects::nonNull)`, thay bằng giá trị hợp lệ, hoặc chủ động báo lỗi. Không lọc null âm thầm nếu null có ý nghĩa nghiệp vụ.
+Both options reject null elements. Decide your policy: drop nulls via `filter(Objects::nonNull)`, replace with a valid value, or fail explicitly. Do not silently filter nulls if null carries business meaning.
 
-**Lỗi 5 — Dùng `orElseThrow` mà không tính trường hợp rỗng.**
+**Mistake 5 — Using `orElseThrow` without considering empty input.**
 
-`maxBy`/`minBy` trả Optional rỗng trên nguồn rỗng. Finisher dùng `orElseThrow(...)` sẽ ném lỗi. Đây là hành vi hợp lệ **nếu được yêu cầu**, nhưng phải có test kiểm tra nhánh rỗng.
+`maxBy`/`minBy` return an empty Optional on empty sources. A finisher using `orElseThrow(...)` will throw. That is valid **when required**, provided tests cover the empty branch.
 
-**Lỗi 6 — Cho rằng mọi `collectingAndThen` đều cần thiết.**
+**Mistake 6 — Thinking every `collectingAndThen` is necessary.**
 
-Nếu đã có `Collectors.toUnmodifiableList()`, không cần kết hợp `toList()` với `List::copyOf` chỉ để khóa danh sách. Nếu mục tiêu là chuyển từng phần tử sang tên, hãy dùng `map`. Dùng adapter cho việc **hoàn thiện kết quả tổng**.
+When `Collectors.toUnmodifiableList()` already exists, do not combine `toList()` with `List::copyOf` just to lock a list. If the goal is mapping each element to a name, use `map`. Use the adapter for **finalizing the aggregate result**.
 
-**Lỗi 7 — Tin rằng kết quả song song luôn có thứ tự ngẫu nhiên hoặc luôn nhanh hơn.**
+**Mistake 7 — Assuming parallel results always have random order or are always faster.**
 
-Kết quả và encounter order phụ thuộc nguồn, các thao tác và collector. Test theo hợp đồng: so giá trị hay thứ tự chỉ khi API bảo đảm. Đánh giá hiệu năng qua benchmark có thiết kế tốt trên dữ liệu thực, không qua một lần bấm chạy.
+Results and encounter order depend on the source, operations, and collector. Test against the contract: assert values or ordering only when guaranteed by the API. Evaluate performance via well-designed benchmarks on realistic data, not a single ad-hoc run.
 
-**Lỗi 8 — Cố dùng finisher để sửa shared state bên ngoài.**
+**Mistake 8 — Trying to mutate external shared state inside a finisher.**
 
-Với logic tính toán thuần, finisher nên nhận giá trị downstream và trả giá trị mới. Hạn chế thay đổi biến toàn cục, gọi hệ thống bên ngoài hoặc cố ghi log dùng làm bằng chứng số lần thực thi. Ngoại lệ có thể có ở tích hợp nghiệp vụ chủ đích, nhưng nên tách side effect khỏi pipeline thu thập để dễ kiểm thử.
+For pure computation logic, a finisher should accept the downstream value and return a new value. Avoid mutating global variables, calling external systems, or logging to count executions. Intentional business integration may have exceptions, yet separating side effects from the collection pipeline makes testing much easier.
 
-## 11. Checklist áp dụng trong dự án
+## 11. Project Adoption Checklist
 
-- [ ] Downstream nào thực sự cần thiết, và kiểu `R` của nó là gì?
-- [ ] Muốn đầu ra là kiểu `RR` nào: List không sửa được, DTO, String, hay giá trị lấy từ Optional?
-- [ ] Finisher có xử lý nguồn rỗng theo nghiệp vụ không?
-- [ ] Có phần tử null không? `List.copyOf`/`toUnmodifiableList` có phù hợp không?
-- [ ] Nếu kết quả là Map chứa List, cần khóa một tầng hay cả hai tầng?
-- [ ] Có yêu cầu encounter order hay thứ tự khóa của Map không?
-- [ ] Khi dùng song song, downstream có hợp đồng phù hợp không? Finisher có thuần và dễ dự đoán không?
-- [ ] Test đã xác minh cả giá trị trả về, khả năng không sửa được và các nhánh rỗng/lỗi chưa?
-- [ ] Trên Java 17+, liệu `toUnmodifiableList()` hoặc `Stream.toList()` đã đủ đơn giản hơn chưa?
+- [ ] Which downstream collector is truly needed, and what is its result type `R`?
+- [ ] What final output type `RR` is wanted: unmodifiable List, DTO, String, or value unwrapped from Optional?
+- [ ] Does the finisher handle empty sources according to business rules?
+- [ ] Can null elements appear? Are `List.copyOf`/`toUnmodifiableList` appropriate?
+- [ ] If the result is a Map of Lists, should one level or both levels be locked?
+- [ ] Are there encounter-order or Map key-order requirements?
+- [ ] When using parallel streams, does the downstream have a suitable contract? Is the finisher pure and predictable?
+- [ ] Do tests verify return values, unmodifiability, and empty/error branches?
+- [ ] On Java 17+, would `toUnmodifiableList()` or `Stream.toList()` be simpler?
 
-## Tự luyện tập
+## Self-Practice
 
-1. Thu thập `Stream.of("A", "BB", "CCC")` bằng `collectingAndThen(counting(), n -> "Items: " + n)`. Kết quả là gì? **`"Items: 3"`**.
-2. `Stream.<String>empty().collect(collectingAndThen(maxBy(Comparator.naturalOrder()), o -> o.orElse("N/A")))` cho ra gì? **`"N/A"`**.
-3. Một `groupingBy` có `collectingAndThen(toList(), List::copyOf)` làm downstream có tự biến cả Map thành unmodifiable không? **Không**: các danh sách con không sửa được, Map ngoài chưa được khóa.
-4. Với dữ liệu có `null`, `collectingAndThen(toList(), List::copyOf)` có luôn chạy thành công không? **Không**: `List.copyOf` ném `NullPointerException` nếu có phần tử null.
-5. Dùng `collectingAndThen(toList(), List::copyOf)` trên Stream rỗng cho kết quả gì? **Danh sách rỗng không sửa được**, không phải `Optional.empty()`.
+1. Collect `Stream.of("A", "BB", "CCC")` with `collectingAndThen(counting(), n -> "Items: " + n)`. What is the result? **`"Items: 3"`**.
+2. What does `Stream.<String>empty().collect(collectingAndThen(maxBy(Comparator.naturalOrder()), o -> o.orElse("N/A")))` produce? **`"N/A"`**.
+3. Does a `groupingBy` with `collectingAndThen(toList(), List::copyOf)` as downstream automatically make the outer Map unmodifiable? **No**: the inner lists are unmodifiable, while the outer Map is not locked.
+4. With data containing `null`, will `collectingAndThen(toList(), List::copyOf)` always succeed? **No**: `List.copyOf` throws `NullPointerException` if a null element is present.
+5. What does `collectingAndThen(toList(), List::copyOf)` return on an empty Stream? **An unmodifiable empty list**, not `Optional.empty()`.
 
-## Tài liệu tham khảo (API vẫn đang được sử dụng)
+## References (Currently Used APIs)
 
-- [Oracle JDK 26 — Collectors.collectingAndThen và các Collector khác](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
-- [Oracle JDK 25 — Collector và Characteristics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collector.html)
-- [Oracle JDK 25 — List.copyOf và unmodifiable lists](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html)
-- [Oracle JDK 25 — Stream.toList và collect](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
+- [Oracle JDK 26 — Collectors.collectingAndThen and other Collectors](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Collectors.html)
+- [Oracle JDK 25 — Collector and Characteristics](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Collector.html)
+- [Oracle JDK 25 — List.copyOf and unmodifiable lists](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html)
+- [Oracle JDK 25 — Stream.toList and collect](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html)
 - [Oracle JDK 25 — Creating Unmodifiable Lists, Sets, and Maps](https://docs.oracle.com/en/java/javase/25/core/creating-immutable-lists-sets-and-maps.html)

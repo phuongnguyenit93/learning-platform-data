@@ -1,89 +1,89 @@
-# Quy tắc khi một mảng là tiền tố của mảng kia
+# Rules When One Array Is a Prefix of Another
 
-Khi so sánh hai mảng theo thứ tự từ điển (lexicographic order), Java lần lượt so sánh các phần tử ở cùng vị trí từ đầu đến cuối. Nếu tất cả phần tử trong phần chung đều bằng nhau và một mảng kết thúc trước, **mảng ngắn hơn được xem là nhỏ hơn**. Đây là quy tắc quyết định khi một mảng là tiền tố của mảng kia.
+When comparing two arrays in lexicographical order, Java compares elements at matching positions sequentially from start to finish. If all elements in the common part are equal and one array ends first, **the shorter array is considered smaller**. This is the deciding rule when one array is a prefix of another.
 
-Từ Java 9, có thể dùng **Arrays.compare()** để so sánh hai mảng theo quy tắc này. Phương thức hỗ trợ mảng primitive và mảng object, đồng thời có overload nhận Comparator để tùy chỉnh thứ tự của phần tử.
+Since Java 9, you can use **Arrays.compare()** to compare two arrays according to this rule. The method supports primitive arrays and object arrays, and also provides overloads accepting a Comparator to customize element ordering.
 
-## 1. Thế nào là một mảng tiền tố của mảng kia?
+## 1. What Makes One Array a Prefix of Another?
 
-Mảng A là tiền tố của mảng B khi:
+Array A is a prefix of array B when:
 
-- A không dài hơn B.
-- Mọi phần tử của A đều bằng phần tử ở cùng chỉ số trong B.
-- A kết thúc trước hoặc cùng lúc với B.
+- A is no longer than B.
+- Every element of A equals the element at the same index in B.
+- A ends before or at the same time as B.
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [2, 4]
 B = [2, 4, 6]
 ~~~
 
-Hai phần tử chung ở vị trí 0 và 1 bằng nhau. A kết thúc trước khi B có phần tử thứ ba, vì vậy A là tiền tố thực sự của B.
+The two common elements at indices 0 and 1 are equal. A ends before B's third element, so A is a proper prefix of B.
 
-Theo thứ tự từ điển:
+In lexicographical order:
 
 ~~~text
 [2, 4] < [2, 4, 6]
 [2, 4, 6] > [2, 4]
 ~~~
 
-Nếu hai mảng có cùng độ dài và mọi phần tử tương ứng bằng nhau, chúng được xem là bằng nhau theo phép so sánh:
+If both arrays have the same length and all corresponding elements are equal, they are considered equal under the comparison:
 
 ~~~text
 [2, 4] = [2, 4]
 ~~~
 
-Một mảng rỗng là tiền tố của mọi mảng không rỗng cùng kiểu phần tử:
+An empty array is a prefix of every non-empty array of the same element type:
 
 ~~~text
 [] < [1]
 [] < [1, 2, 3]
 ~~~
 
-## 2. Quy tắc so sánh từ trái sang phải
+## 2. Left-to-Right Comparison Rules
 
-Khi so sánh hai mảng, thứ tự được xác định theo các bước:
+When comparing two arrays, the order is determined by these steps:
 
-1. So sánh phần tử tại chỉ số 0.
-2. Nếu hai phần tử khác nhau, kết quả so sánh phần tử đó quyết định thứ tự của cả hai mảng; không cần xét các phần tử phía sau.
-3. Nếu hai phần tử bằng nhau, tiếp tục với chỉ số kế tiếp.
-4. Nếu đã so sánh hết phần tử của mảng ngắn hơn mà chưa tìm thấy khác biệt, so sánh độ dài hai mảng.
-5. Nếu độ dài cũng bằng nhau, hai mảng bằng nhau theo thứ tự so sánh.
+1. Compare the elements at index 0.
+2. If the two elements differ, the result of comparing those elements determines the order of both arrays; there is no need to inspect later elements.
+3. If the two elements are equal, continue to the next index.
+4. If all elements of the shorter array have been compared without finding any difference, compare the lengths of the two arrays.
+5. If the lengths are also equal, the two arrays are equal under comparison order.
 
-Ví dụ:
+Examples:
 
-| Mảng A | Mảng B | Kết quả | Lý do |
+| Array A | Array B | Result | Reason |
 |---|---|---|---|
-| [1, 2] | [1, 2, 3] | A < B | A là tiền tố của B; A ngắn hơn |
-| [1, 2, 3] | [1, 2] | A > B | B là tiền tố của A; B ngắn hơn |
-| [1, 4] | [1, 3, 9] | A > B | Khác nhau tại chỉ số 1; 4 lớn hơn 3 |
-| [1, 2] | [1, 2] | A = B | Cùng độ dài và mọi phần tử tương ứng bằng nhau |
-| [] | [5] | A < B | Mảng rỗng là tiền tố và ngắn hơn |
+| [1, 2] | [1, 2, 3] | A < B | A is a prefix of B; A is shorter |
+| [1, 2, 3] | [1, 2] | A > B | B is a prefix of A; B is shorter |
+| [1, 4] | [1, 3, 9] | A > B | Differ at index 1; 4 is greater than 3 |
+| [1, 2] | [1, 2] | A = B | Same length and all corresponding elements are equal |
+| [] | [5] | A < B | Empty array is a prefix and is shorter |
 
-**Lưu ý:** Quy tắc độ dài chỉ được áp dụng sau khi toàn bộ phần chung đã bằng nhau. Không được kết luận mảng ngắn hơn luôn nhỏ hơn nếu hai mảng đã khác nhau ở một vị trí trước khi mảng ngắn kết thúc.
+**Note:** The length rule is applied only after the entire common part is equal. You must not conclude that the shorter array is always smaller if the two arrays already differ at a position before the shorter array ends.
 
-Ví dụ [1, 9] lớn hơn [1, 5, 7], dù mảng thứ nhất ngắn hơn, vì phần tử đầu tiên khác nhau là 9 và 5 tại chỉ số 1.
+For example, [1, 9] is greater than [1, 5, 7], even though the first array is shorter, because the first differing elements are 9 and 5 at index 1.
 
-## 3. Dùng Arrays.compare() từ Java 9
+## 3. Using Arrays.compare() Since Java 9
 
-Phương thức Arrays.compare() được bổ sung trong Java 9. Nó trả về một số nguyên thể hiện thứ tự tương đối của hai mảng:
+The Arrays.compare() method was added in Java 9. It returns an integer representing the relative order of the two arrays:
 
 ~~~java
 int result = Arrays.compare(first, second);
 ~~~
 
-Ý nghĩa của kết quả:
+Meaning of the result:
 
-- Giá trị âm: mảng thứ nhất nhỏ hơn mảng thứ hai.
-- Giá trị 0: hai mảng bằng nhau theo quy tắc so sánh.
-- Giá trị dương: mảng thứ nhất lớn hơn mảng thứ hai.
+- Negative value: the first array is less than the second array.
+- Value 0: the two arrays are equal according to the comparison rules.
+- Positive value: the first array is greater than the second array.
 
-Chỉ nên dựa vào dấu âm, 0 hoặc dương. Không nên phụ thuộc vào một giá trị âm hoặc dương cụ thể, vì độ lớn chính xác của kết quả không phải điều cần dùng để xác định thứ tự.
+Rely only on whether the sign is negative, 0, or positive. Do not depend on a specific negative or positive number, because the exact magnitude of the result is not what you should use to determine ordering.
 
-### Mảng primitive
+### Primitive Arrays
 
-Arrays.compare() có overload cho các kiểu mảng primitive như:
+Arrays.compare() has overloads for primitive array types such as:
 
 - byte[]
 - short[]
@@ -94,7 +94,7 @@ Arrays.compare() có overload cho các kiểu mảng primitive như:
 - double[]
 - boolean[]
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] shorter = {1, 2};
@@ -107,17 +107,17 @@ if (result < 0) {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 shorter comes first
 ~~~
 
-Với mảng primitive, phần tử được so sánh theo quy tắc tương ứng với kiểu dữ liệu. Với float và double, Java sử dụng quy tắc so sánh của các kiểu đó; nếu ứng dụng cần thứ tự số học đặc biệt cho NaN hoặc signed zero, hãy kiểm tra rõ yêu cầu trước khi chọn phép so sánh.
+For primitive arrays, elements are compared according to the rules for that data type. For float and double, Java uses the comparison rules of those types; if an application needs special arithmetic ordering for NaN or signed zero, explicitly verify requirements before choosing the comparison.
 
-### Mảng object
+### Object Arrays
 
-Có thể so sánh các mảng object nếu phần tử có thứ tự tự nhiên, tức kiểu phần tử triển khai Comparable:
+You can compare object arrays if the elements have a natural ordering, meaning the element type implements Comparable:
 
 ~~~java
 String[] first = {"api", "stream"};
@@ -126,21 +126,21 @@ String[] second = {"api", "stream", "optional"};
 int result = Arrays.compare(first, second);
 ~~~
 
-String triển khai Comparable<String>, nên Java có thể dùng thứ tự tự nhiên của String. Vì hai chuỗi đầu giống nhau và mảng first kết thúc trước, kết quả âm.
+String implements Comparable<String>, so Java can use String's natural ordering. Because the first two strings are identical and `first` ends earlier, the result is negative.
 
-Nếu phần tử không có thứ tự tự nhiên phù hợp hoặc ứng dụng cần quy tắc khác, dùng overload nhận Comparator.
+If elements do not have a suitable natural ordering or the application requires a different rule, use the overload taking a Comparator.
 
-## 4. Dùng Comparator để thay đổi cách so sánh phần tử
+## 4. Using Comparator to Change Element Comparison
 
-Overload có Comparator cho phép xác định cách so sánh từng cặp phần tử:
+The overload with a Comparator lets you specify how each pair of elements is compared:
 
 ~~~java
 Arrays.compare(first, second, comparator);
 ~~~
 
-Comparator quyết định thứ tự của phần tử tại vị trí đang xét. Quy tắc tiền tố vẫn giữ nguyên: chỉ khi mọi cặp phần tử trong phần chung được Comparator xem là bằng nhau thì độ dài mới được dùng để phân định.
+The Comparator determines the order of the elements at the current position. The prefix rule remains unchanged: only when every pair of elements in the common part is considered equal by the Comparator is length used to decide.
 
-Ví dụ so sánh String không phân biệt chữ hoa và chữ thường:
+Example comparing Strings case-insensitively:
 
 ~~~java
 String[] first = {"Alpha", "zeta"};
@@ -153,13 +153,13 @@ int result = Arrays.compare(
 );
 ~~~
 
-Ở phần tử đầu tiên, Alpha và alpha được xem là bằng nhau theo Comparator. Ở phần tử thứ hai, zeta lớn hơn beta, vì vậy mảng first lớn hơn second.
+At the first element, Alpha and alpha are considered equal by the Comparator. At the second element, zeta is greater than beta, so `first` is greater than `second`.
 
-Comparator cũng có thể xác định cách xử lý phần tử null. Nếu mảng có null, Comparator cần được thiết kế để xử lý null an toàn; không nên giả định thứ tự tự nhiên của phần tử sẽ tự xử lý được null.
+The Comparator can also specify how null elements are handled. If the arrays contain nulls, the Comparator must be designed to handle null safely; do not assume the elements' natural ordering handles null automatically.
 
-## 5. Ví dụ hoàn chỉnh: so sánh tiền tố và phần tử khác nhau
+## 5. Complete Example: Comparing Prefixes and Differing Elements
 
-Lưu chương trình dưới tên **ArrayPrefixComparisonDemo.java**. Ví dụ dùng API Arrays.compare() có từ Java 9 và biên dịch được với Java 9 trở lên.
+Save the program as **ArrayPrefixComparisonDemo.java**. The example uses the Arrays.compare() API introduced in Java 9 and compiles on Java 9 or later.
 
 ~~~java
 import java.util.Arrays;
@@ -199,14 +199,14 @@ public class ArrayPrefixComparisonDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 9 ArrayPrefixComparisonDemo.java
 java ArrayPrefixComparisonDemo
 ~~~
 
-Kết quả stdout:
+Stdout output:
 
 ~~~text
 prefix vs longer: -1
@@ -219,51 +219,51 @@ custom comparator: 1
 empty vs non-empty: -1
 ~~~
 
-Giải thích:
+Explanation:
 
-- prefix vs longer là -1 vì mảng [1, 2] là tiền tố của [1, 2, 3] và ngắn hơn.
-- longer vs prefix là 1 vì thứ tự so sánh được đảo lại.
-- first differing element là 1 vì tại chỉ số 1, giá trị 4 lớn hơn 3; độ dài không còn là yếu tố quyết định.
-- equal arrays là 0 vì hai mảng int có cùng nội dung.
-- object prefix là -1 vì hai phần tử String chung bằng nhau và mảng thứ nhất kết thúc trước.
-- natural object order là -1 vì String được so sánh theo thứ tự tự nhiên, có phân biệt chữ hoa/chữ thường.
-- custom comparator là 1 vì Comparator bỏ qua khác biệt hoa/thường ở phần tử đầu, rồi xác định zeta lớn hơn beta ở phần tử tiếp theo.
-- empty vs non-empty là -1 vì mảng rỗng ngắn hơn mảng có một phần tử.
+- prefix vs longer is -1 because `[1, 2]` is a prefix of `[1, 2, 3]` and is shorter.
+- longer vs prefix is 1 because the comparison order is reversed.
+- first differing element is 1 because at index 1, the value 4 is greater than 3; length is no longer the deciding factor.
+- equal arrays is 0 because both int arrays have identical contents.
+- object prefix is -1 because the two common String elements are equal and the first array ends earlier.
+- natural object order is -1 because Strings are compared in natural order, which is case-sensitive.
+- custom comparator is 1 because the Comparator ignores the case difference on the first element, then determines zeta is greater than beta on the next element.
+- empty vs non-empty is -1 because an empty array is shorter than a one-element array.
 
-## 6. Cách hiểu thuật toán tiền tố
+## 6. Understanding the Prefix Algorithm
 
-Có thể hình dung quy tắc tổng quát như sau:
+You can visualize the general rule as follows:
 
 ~~~text
-So sánh từng cặp phần tử từ trái sang phải
+Compare each pair of elements from left to right
                  |
                  v
-       Có cặp phần tử khác nhau?
+     Is there a differing pair?
             /           \
-          Có             Không
+          Yes            No
           |                |
           v                v
-  Trả thứ tự của       So sánh độ dài
-  cặp khác nhau             |
+  Return order of      Compare lengths
+  differing pair            |
                             v
-                 Mảng ngắn hơn nhỏ hơn
-                 Cùng độ dài thì bằng nhau
+                 Shorter array is smaller
+                 Same length means equal
 ~~~
 
-Với mảng object, phép so sánh từng cặp phần tử được thực hiện bằng thứ tự tự nhiên hoặc Comparator được truyền vào. Với mảng primitive, Java dùng phép so sánh phù hợp với kiểu primitive.
+For object arrays, each pair of elements is compared using natural ordering or the passed Comparator. For primitive arrays, Java uses the comparison appropriate for the primitive type.
 
-Đây là cách hiểu để dự đoán kết quả. Trong ứng dụng, nên dùng Arrays.compare() thay vì tự viết vòng lặp nếu chỉ cần phép so sánh chuẩn.
+This is a mental model for predicting results. In applications, use Arrays.compare() rather than writing manual loops when only standard comparison is needed.
 
-## 7. Phân biệt Arrays.compare() và Arrays.equals()
+## 7. Distinguishing Arrays.compare() and Arrays.equals()
 
-Hai phương thức có mục đích khác nhau:
+The two methods serve different purposes:
 
-| Phương thức | Mục đích | Kết quả |
+| Method | Purpose | Result |
 |---|---|---|
-| Arrays.compare(a, b) | Xác định thứ tự từ điển giữa hai mảng | Số âm, 0 hoặc số dương |
-| Arrays.equals(a, b) | Kiểm tra hai mảng có nội dung tương ứng bằng nhau không | true hoặc false |
+| Arrays.compare(a, b) | Determines lexicographical order between two arrays | Negative number, 0, or positive number |
+| Arrays.equals(a, b) | Checks whether two arrays have equal corresponding contents | true or false |
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] prefix = {1, 2};
@@ -273,36 +273,36 @@ System.out.println(Arrays.equals(prefix, longer));
 System.out.println(Arrays.compare(prefix, longer) < 0);
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 false
 true
 ~~~
 
-Arrays.equals() trả về false vì hai mảng khác độ dài. Arrays.compare() cung cấp thêm thông tin rằng mảng prefix đứng trước mảng longer theo thứ tự từ điển.
+Arrays.equals() returns false because the two arrays have different lengths. Arrays.compare() provides additional information that `prefix` comes before `longer` in lexicographical order.
 
-Arrays.compare() không thay đổi nội dung hai mảng. Nó chỉ đọc và so sánh các phần tử.
+Arrays.compare() does not modify the contents of either array. It only reads and compares the elements.
 
-## 8. Lỗi thường gặp
+## 8. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to handle |
 |---|---|---|
-| Cho rằng mảng ngắn hơn luôn nhỏ hơn | Kết luận sai khi hai mảng khác nhau trước khi mảng ngắn kết thúc | Chỉ so sánh độ dài sau khi phần chung bằng nhau |
-| So sánh độ dài trước khi so sánh phần tử | Không tuân theo thứ tự từ điển | So sánh từ chỉ số 0 và dừng tại cặp đầu tiên khác nhau |
-| Kiểm tra result == -1 hoặc result == 1 | Phụ thuộc vào độ lớn kết quả không được bảo đảm | Dùng result < 0, result == 0 hoặc result > 0 |
-| Dùng Arrays.compare() cho object không có thứ tự tự nhiên | Không có phép so sánh phần tử phù hợp | Triển khai Comparable hoặc truyền Comparator |
-| Dùng Comparator không xử lý null trong khi mảng có null | Có thể phát sinh NullPointerException | Dùng Comparator có quy tắc null rõ ràng |
-| Nhầm Arrays.compare() với Arrays.equals() | Dùng phép kiểm tra bằng nhau khi cần xác định thứ tự | Dùng compare cho thứ tự; equals cho kiểm tra nội dung bằng nhau |
-| Nghĩ Arrays.compare() sắp xếp mảng | Hiểu sai tác dụng của API | compare chỉ trả về kết quả so sánh, không sửa đổi mảng |
+| Assuming the shorter array is always smaller | Wrong conclusion when the two arrays differ before the shorter array ends | Compare lengths only after the common part is equal |
+| Comparing length before comparing elements | Violates lexicographical order | Compare from index 0 and stop at the first differing pair |
+| Checking `result == -1` or `result == 1` | Depends on a result magnitude that is not guaranteed | Use `result < 0`, `result == 0`, or `result > 0` |
+| Using Arrays.compare() on objects without natural ordering | No suitable element comparison available | Implement Comparable or pass a Comparator |
+| Using a Comparator that does not handle null when the array has nulls | May throw NullPointerException | Use a Comparator with an explicit null policy |
+| Confusing Arrays.compare() with Arrays.equals() | Using an equality check when ordering is needed | Use compare for ordering; equals for content equality |
+| Thinking Arrays.compare() sorts the array | Misunderstanding what the API does | compare only returns the comparison result and does not mutate the arrays |
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-- Java 9 bổ sung Arrays.compare() để so sánh mảng theo thứ tự từ điển.
-- Hai mảng được so sánh từ trái sang phải; cặp phần tử khác nhau đầu tiên quyết định kết quả.
-- Nếu mọi phần tử trong phần chung bằng nhau, mảng ngắn hơn nhỏ hơn.
-- Nếu cùng độ dài và mọi phần tử tương ứng bằng nhau, kết quả là 0.
-- Quy tắc tiền tố áp dụng cho cả mảng primitive và mảng object.
-- Với object array, có thể dùng thứ tự tự nhiên hoặc Comparator để tùy chỉnh cách so sánh phần tử.
-- Chỉ dựa vào dấu âm, 0 hoặc dương của kết quả; không phụ thuộc vào giá trị cụ thể.
-- Arrays.compare() không thay đổi mảng và không thay thế Arrays.equals() khi mục tiêu chỉ là kiểm tra bằng nhau.
+- Java 9 added Arrays.compare() to compare arrays in lexicographical order.
+- Two arrays are compared from left to right; the first differing pair of elements determines the result.
+- If all elements in the common part are equal, the shorter array is smaller.
+- If lengths are equal and all corresponding elements are equal, the result is 0.
+- The prefix rule applies to both primitive arrays and object arrays.
+- For object arrays, you can use natural ordering or a Comparator to customize element comparison.
+- Rely only on whether the sign of the result is negative, 0, or positive; do not depend on a specific value.
+- Arrays.compare() does not modify arrays and does not replace Arrays.equals() when the goal is solely checking equality.

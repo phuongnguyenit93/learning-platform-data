@@ -1,30 +1,30 @@
-# Đọc thông báo biên dịch để phát hiện API vượt quá mức Java 16
+# Reading Compiler Diagnostics to Detect APIs Exceeding Java 16
 
-> **Chương:** Định hướng Java 16  
-> **Phạm vi:** Dùng thông báo của `javac` để tìm lời gọi API không có trong Java 16, phân biệt lỗi phiên bản với lỗi kiểu, import, dependency hoặc module. Bài học tập trung vào cách xử lý ổn định: khóa baseline bằng `--release 16`, tra Javadoc đúng phiên bản và chọn phương án thay thế phù hợp.
+> **Chapter:** Java 16 Overview  
+> **Scope:** Use `javac` diagnostics to spot API calls not present in Java 16 and distinguish version mismatches from type, import, dependency, or module errors. This lesson focuses on stable practices: locking the baseline with `--release 16`, checking version-specific Javadoc, and choosing appropriate alternatives.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Đọc các phần `symbol`, `location`, kiểu dữ liệu và thông điệp lỗi trong output của `javac`.
-2. Nhận biết dấu hiệu mã đang gọi API được thêm sau Java 16.
-3. Phân biệt API vượt baseline với lỗi viết sai tên, import, classpath, module path hoặc dependency.
-4. Dùng `--release 16` để tái hiện lỗi một cách đáng tin cậy.
-5. Tra `Since` trong Javadoc để xác nhận phiên bản xuất hiện của API.
-6. Chọn giải pháp tương thích Java 16 hoặc điều chỉnh baseline một cách có chủ đích.
+1. Read `symbol`, `location`, types, and error messages in `javac` output.
+2. Recognize symptoms of code calling an API added after Java 16.
+3. Distinguish baseline-exceeding APIs from typos, missing imports, classpath, module path, or dependency errors.
+4. Use `--release 16` to reproduce errors reliably.
+5. Check `Since` in Javadoc to confirm when an API was introduced.
+6. Choose a Java 16-compatible alternative or intentionally raise the baseline.
 
-## 1. Vì sao cần đọc đúng thông báo compiler?
+## 1. Why Read Compiler Diagnostics Carefully?
 
-Một dự án có thể được phát triển bằng JDK mới, trong khi ứng dụng vẫn phải hỗ trợ Java 16. Khi đó, mã nguồn vô tình gọi một phương thức mới hơn có thể biên dịch thành công nếu build không khóa API mục tiêu. Ứng dụng chỉ bộc lộ lỗi khi chạy trên runtime cũ, thường dưới dạng `NoSuchMethodError` hoặc `NoClassDefFoundError`.
+A project may be developed on a newer JDK while the application must still support Java 16. In that setup, source code accidentally calling a newer method might compile cleanly if the build does not lock the target API surface. The application then fails only when executed on an older runtime—often with `NoSuchMethodError` or `NoClassDefFoundError`.
 
-Compiler có thể phát hiện phần lớn trường hợp này ngay lúc build nếu cấu hình `--release 16`. Tuy nhiên, thông báo thường chỉ nói rằng compiler không tìm thấy symbol hoặc phương thức. `javac` không nhất thiết ghi rõ “API này được thêm ở Java 21”; người phát triển phải đọc kiểu được báo, xác định API và tra tài liệu phiên bản.
+The compiler can catch most of these cases at build time if `--release 16` is configured. However, the diagnostic usually states only that the compiler cannot find a symbol or method. `javac` does not automatically say "this API was added in Java 21"; developers must inspect the reported type, identify the API, and check version documentation.
 
-Ví dụ, `List.getFirst()` có từ Java 21. Nếu mã gọi phương thức này nhưng dự án đặt baseline Java 16, compiler sẽ từ chối. Khi hiểu đúng thông báo, ta có thể xác định đây là API mới hơn baseline thay vì sửa nhầm import hoặc thay đổi JDK một cách tùy tiện.
+For instance, `List.getFirst()` has existed since Java 21. If code calls it while the project uses a Java 16 baseline, the compiler rejects it. Reading the diagnostic properly lets you recognize an API newer than the baseline rather than blindly editing imports or changing JDKs.
 
-## 2. Luôn tái hiện lỗi với đúng baseline
+## 2. Always Reproduce the Error Against the Intended Baseline
 
-Trước khi đọc sâu thông báo, xác nhận compiler thực tế và cấu hình release:
+Before analyzing a diagnostic deeply, verify the actual compiler and release setting:
 
 ```bash
 javac --version
@@ -32,27 +32,27 @@ java --version
 javac --help
 ```
 
-Nếu dùng JDK mới (ví dụ JDK 25), biên dịch với:
+On a newer JDK (such as JDK 25), compile with:
 
 ```bash
 javac --release 16 -Xdiags:verbose -d out src/example/*.java
 ```
 
-Ý nghĩa:
+Meaning of the flags:
 
-- `--release 16`: giới hạn quy tắc ngôn ngữ, API Java SE/JDK được hỗ trợ và class file ở mức Java 16.
-- `-Xdiags:verbose`: yêu cầu compiler hiển thị dạng chẩn đoán chi tiết hơn khi có thể.
-- `-d out`: đặt file `.class` vào thư mục `out`.
+- `--release 16`: constrains language rules, supported Java SE/JDK APIs, and class files to Java 16.
+- `-Xdiags:verbose`: asks the compiler to show more detailed diagnostic output where available.
+- `-d out`: writes `.class` files to the `out` directory.
 
-Không dùng riêng `--source 16` hoặc `--target 16` để kiểm tra API. Hai tùy chọn này không khóa tập API của nền tảng đích như `--release`.
+Do not use `--source 16` or `--target 16` alone to validate APIs. Those options do not lock the target platform's API surface the way `--release` does.
 
-Nếu build bằng Maven hoặc Gradle, hãy kiểm tra lệnh và toolchain thực tế. Một IDE có thể biên dịch bằng JDK khác với terminal hoặc CI. Cần xác định compiler nào phát ra thông báo lỗi trước khi kết luận.
+If building with Maven or Gradle, check the actual command and toolchain used. An IDE might compile with a different JDK than your terminal or CI. Identify which compiler emitted the diagnostic before drawing conclusions.
 
-## 3. Cách đọc cấu trúc một diagnostic
+## 3. How to Read the Structure of a Diagnostic
 
-Một thông báo `javac` thường chứa vị trí lỗi trong file, dòng mã liên quan, dấu `^` chỉ vị trí, loại lỗi và thông tin về symbol mà compiler không phân giải được.
+A `javac` message typically includes the file path and line number, the relevant source line, a `^` caret pointing to the position, the error kind, and details about the symbol the compiler could not resolve.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 ApiLevelDemo.java:6: error: cannot find symbol
@@ -62,23 +62,23 @@ ApiLevelDemo.java:6: error: cannot find symbol
   location: variable values of type List<String>
 ```
 
-Đọc từ dưới lên hoặc theo các trường sau:
+Read from bottom to top or field by field:
 
-| Phần | Cần đọc gì? | Câu hỏi để chẩn đoán |
+| Part | What to Read | Diagnostic Question |
 | --- | --- | --- |
-| `ApiLevelDemo.java:6` | File và số dòng | Lỗi nằm ở lời gọi nào? |
-| `cannot find symbol` | Compiler không phân giải được tên | Thiếu lớp, phương thức, trường hay biến? |
-| `symbol: method getFirst()` | Tên và chữ ký mà compiler đang tìm | Có phải API được thêm sau Java 16? |
-| `location: variable values of type List<String>` | Kiểu khai báo của receiver | Compiler đang tìm phương thức trên đúng kiểu nào? |
-| Dòng mã và dấu `^` | Vị trí biểu thức gây lỗi | Có lời gọi hoặc import nào khác liên quan? |
+| `ApiLevelDemo.java:6` | File and line number | Which call site failed? |
+| `cannot find symbol` | Compiler could not resolve a name | Is a class, method, field, or variable missing? |
+| `symbol: method getFirst()` | Name and signature the compiler is looking for | Was this API added after Java 16? |
+| `location: variable values of type List<String>` | Declared type of the receiver | On which exact type is the compiler looking up the method? |
+| Source line and `^` | Exact expression causing the error | Are other calls or imports involved? |
 
-**`location` đặc biệt quan trọng.** Nếu compiler ghi `type List<String>`, hãy tra API của `java.util.List` trong Java 16. Nếu receiver thực tế là một kiểu khác hoặc một kiểu generic, cần kiểm tra kiểu khai báo và kiểu suy luận trước khi kết luận phiên bản API.
+**`location` is especially important.** If the compiler prints `type List<String>`, check the `java.util.List` API in Java 16. If the receiver is actually another type or generic type, verify its declared and inferred types before blaming an API version mismatch.
 
-Thông điệp lỗi là bằng chứng về điều compiler không phân giải được; nó chưa tự chứng minh nguyên nhân là API quá mới. Hãy kiểm tra release, kiểu, import và dependency.
+The error message proves what the compiler failed to resolve; it does not by itself prove the cause is a newer API. Verify release setting, types, imports, and dependencies.
 
-## 4. Ví dụ: phát hiện `List.getFirst()` vượt quá Java 16
+## 4. Example: Detecting `List.getFirst()` Exceeding Java 16
 
-Tạo `ApiLevelDemo.java`:
+Create `ApiLevelDemo.java`:
 
 ```java
 import java.util.List;
@@ -90,13 +90,13 @@ public class ApiLevelDemo {
 }
 ```
 
-`List.getFirst()` thuộc API `SequencedCollection` được bổ sung từ Java 21. Vì `List` của Java 16 chưa có phương thức này, biên dịch với baseline 16:
+`List.getFirst()` belongs to the `SequencedCollection` API added in Java 21. Because Java 16's `List` lacks this method, compiling with baseline 16:
 
 ```bash
 javac --release 16 -Xdiags:verbose -d out16 ApiLevelDemo.java
 ```
 
-Compiler sẽ báo lỗi tương tự:
+produces a diagnostic similar to:
 
 ```text
 error: cannot find symbol
@@ -106,86 +106,86 @@ error: cannot find symbol
   location: variable values of type List<String>
 ```
 
-Nội dung chi tiết có thể khác đôi chút giữa phiên bản JDK và cách gọi compiler, nhưng điểm cần nhận ra là:
+Exact wording may vary slightly across JDK versions and compiler invocations, but the key facts are:
 
-1. Symbol cần tìm là method `getFirst()`.
-2. Receiver có kiểu `List<String>`.
-3. Build đang dùng `--release 16`.
-4. API `List.getFirst()` được thêm từ Java 21 nên không thuộc tập API mục tiêu.
+1. The unresolved symbol is method `getFirst()`.
+2. The receiver has type `List<String>`.
+3. The build is using `--release 16`.
+4. `List.getFirst()` was added in Java 21 and is outside the target API set.
 
-Đối chiếu Javadoc:
+Cross-checking Javadoc:
 
-- Java SE 16 `List`: không có `getFirst()`.
-- Java SE 21 `List`: có `getFirst()`; tài liệu ghi `Since: 21`.
+- Java SE 16 `List`: does not have `getFirst()`.
+- Java SE 21 `List`: has `getFirst()`; documentation states `Since: 21`.
 
-Đây là trường hợp điển hình của API vượt mức Java 16. Nếu bỏ `--release 16` và biên dịch mặc định bằng JDK 21 trở lên, lời gọi có thể thành công, nhưng class file và API được tham chiếu không còn đáp ứng baseline Java 16.
+This is a classic example of an API exceeding Java 16. If you remove `--release 16` and compile with defaults on JDK 21 or later, the call compiles, yet the resulting class file and referenced API no longer satisfy a Java 16 baseline.
 
-## 5. Phân biệt API quá mới với các lỗi thường gặp khác
+## 5. Distinguishing Newer APIs from Other Common Errors
 
-Không phải mọi lỗi `cannot find symbol` đều là do API mới. Dùng `symbol` và `location` để khoanh vùng:
+Not every `cannot find symbol` error is caused by a newer API. Use `symbol` and `location` to narrow it down:
 
-| Diagnostic | Nguyên nhân có thể | Cách xác minh |
+| Diagnostic | Possible Cause | How to Verify |
 | --- | --- | --- |
-| `cannot find symbol: method getFirst()` trên `List<String>` | Phương thức không có trong API của release mục tiêu; cũng có thể gọi sai tên | Tra Javadoc `List` đúng release và kiểm tra tên method |
-| `cannot find symbol: class SomeType` | Thiếu import, sai package, lớp chưa có trong release hoặc dependency chưa được thêm | Kiểm tra import, package, API `Since` và classpath |
-| `package some.api does not exist` | Package không có trong nền tảng mục tiêu hoặc dependency/module chưa được đưa vào build | Kiểm tra API JDK, dependency và module path |
-| `no suitable method found` | Có method cùng tên nhưng không overload nào nhận kiểu đối số hiện tại | Đọc các overload compiler liệt kê, kiểm tra kiểu và generic |
-| `method ... cannot be applied to given types` | Sai số lượng hoặc kiểu tham số, hoặc overload không phù hợp | So sánh chữ ký method với kiểu đối số |
-| `incompatible types` | Kiểu trả về/đối số không tương thích | Kiểm tra generic, phép gán và kiểu suy luận |
-| `class file has wrong version` | Dependency được biên dịch bằng mức Java mới hơn compiler/runtime đang xử lý | Kiểm tra major version và phiên bản artifact |
-| `module not found` hoặc package không được export | Thiếu module hoặc module không export package cần dùng | Kiểm tra `module-info.java`, module path và module graph |
+| `cannot find symbol: method getFirst()` on `List<String>` | Method absent in target release API; or misspelled method name | Check `List` Javadoc for the target release and verify spelling |
+| `cannot find symbol: class SomeType` | Missing import, wrong package, class absent in release, or missing dependency | Check imports, package, API `Since` tag, and classpath |
+| `package some.api does not exist` | Package absent in target platform or dependency/module missing from build | Check JDK APIs, dependencies, and module path |
+| `no suitable method found` | Method name exists, but no overload matches current argument types | Read the listed candidate overloads; check types and generics |
+| `method ... cannot be applied to given types` | Wrong argument count/types or mismatched overload | Compare method signature with argument types |
+| `incompatible types` | Return or argument type mismatch | Check generics, assignments, and type inference |
+| `class file has wrong version` | Dependency compiled for a newer Java version than compiler/runtime supports | Check artifact major version and library version |
+| `module not found` or package not exported | Missing module or module does not export the needed package | Check `module-info.java`, module path, and module graph |
 
-### Phép thử đối chứng
+### Control Comparison Test
 
-Khi nghi API quá mới, thử biên dịch cùng một file bằng hai cấu hình:
+When you suspect an API is newer than the baseline, compile the same file under two configurations:
 
 ```bash
-# Kiểm tra baseline cần hỗ trợ.
+# Check the baseline to support.
 javac --release 16 -Xdiags:verbose -d out16 ApiLevelDemo.java
 
-# Kiểm tra compiler JDK mới có nhận diện API này không.
+# Check whether the newer JDK compiler recognizes the API.
 javac -Xdiags:verbose -d outCurrent ApiLevelDemo.java
 ```
 
-Nếu lệnh thứ nhất thất bại còn lệnh thứ hai thành công, đây là dấu hiệu mạnh cho thấy mã đang dùng cú pháp hoặc API mới hơn baseline. Nhưng phép thử này vẫn chưa đủ: hãy tra Javadoc và xác minh kiểu thực tế để loại trừ sự khác nhau về classpath hoặc dependency.
+If the first fails and the second succeeds, that is strong evidence the code uses syntax or an API newer than your baseline. Even then, verify Javadoc and confirm the exact type to rule out classpath or dependency differences.
 
-Không dùng kết quả biên dịch mặc định trên JDK mới làm bằng chứng rằng ứng dụng chạy được trên Java 16.
+Do not treat a default compilation success on a newer JDK as evidence that the application runs on Java 16.
 
-## 6. Tra Javadoc để xác nhận API xuất hiện ở phiên bản nào
+## 6. Checking Javadoc to Confirm Which Release Introduced an API
 
-Khi diagnostic chỉ ra một method hoặc class không tìm thấy, đừng đoán phiên bản từ tên API. Mở Javadoc của đúng lớp và đúng phiên bản Java:
+When a diagnostic flags a missing method or class, do not guess its version from its name. Open Javadoc for the exact class and Java version:
 
-1. Xác định kiểu receiver từ `location` trong thông báo.
-2. Mở Javadoc của kiểu đó ở Java SE 16.
-3. Tìm method hoặc lớp cần dùng; nếu không có, kiểm tra API ở các phiên bản sau.
-4. Đọc thẻ `Since` trên đúng thành viên hoặc lớp được thêm.
-5. Kiểm tra kiểu tham số, kiểu trả về, ngoại lệ và hợp đồng hành vi.
+1. Identify the receiver type from `location` in the error.
+2. Open Javadoc for that type in Java SE 16.
+3. Search for the method or class; if absent, check subsequent Java releases.
+4. Read the `Since` tag on the exact added member or class.
+5. Inspect parameter types, return type, exceptions, and behavioral contract.
 
-Ví dụ với `List.getFirst()`:
+Example with `List.getFirst()`:
 
-| Tài liệu | Kết quả tra cứu |
+| Reference | Lookup Result |
 | --- | --- |
-| [Java SE 16 `List`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/List.html) | Không có `getFirst()` |
-| [Java SE 21 `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html) | Có phương thức kế thừa từ `SequencedCollection` |
-| [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431) | Giới thiệu các collection có thứ tự và thao tác đầu/cuối ở Java 21 |
+| [Java SE 16 `List`](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/List.html) | No `getFirst()` |
+| [Java SE 21 `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html) | Present, inherited from `SequencedCollection` |
+| [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431) | Introduces ordered collections and first/last operations in Java 21 |
 
-Thẻ `Since` giúp xác nhận mốc API được đưa vào nền tảng. Nếu phương thức được kế thừa, hãy mở tài liệu interface cha như `SequencedCollection` để đọc hợp đồng đầy đủ.
+The `Since` tag confirms when the API joined the platform. If a method is inherited, open the superinterface documentation (such as `SequencedCollection`) to read the full contract.
 
-### Phân biệt `Since` với phiên bản compiler
+### Distinguish `Since` from Compiler Version
 
-`Since: 21` nói API có từ Java 21. Nó không có nghĩa compiler của Java 16 bị lỗi, cũng không có nghĩa phải bật một flag đặc biệt. Khi target Java 16, API đó đơn giản là không thuộc bề mặt API mà compiler được phép dùng.
+`Since: 21` means the API has existed since Java 21. It does not mean the Java 16 compiler is broken or that you should turn on a special flag. When targeting Java 16, that API simply is not part of the permitted API surface.
 
-Một phương thức có thể có cùng tên ở một thư viện bên thứ ba hoặc một kiểu khác. Vì vậy luôn tra đúng lớp được hiển thị trong `location`, không tìm tên method một cách độc lập rồi kết luận.
+A method name might also exist in a third-party library or a different type. Always check the exact class shown in `location`, rather than searching for a method name in isolation.
 
-## 7. Chọn cách sửa tương thích Java 16
+## 7. Choosing a Java 16-Compatible Fix
 
-Sau khi xác nhận API vượt baseline, có ba hướng xử lý:
+Once you confirm an API exceeds the baseline, there are three paths:
 
-1. Dùng API tương đương đã có trong Java 16.
-2. Viết một adapter nhỏ để giữ hợp đồng nghiệp vụ cần thiết.
-3. Nâng baseline tối thiểu của dự án nếu hệ sinh thái và môi trường triển khai cho phép.
+1. Use an equivalent API already present in Java 16.
+2. Write a small adapter that preserves the required business contract.
+3. Raise the project's minimum baseline if the ecosystem and deployment environments permit.
 
-Với ví dụ `List.getFirst()`, Java 16 đã có `List.get(0)`. Tuy nhiên, hai phương thức có hành vi khác nhau khi danh sách rỗng: `getFirst()` ném `NoSuchElementException`, còn `get(0)` ném `IndexOutOfBoundsException`. Nếu cần giữ hành vi của `getFirst()`, phải xử lý trường hợp rỗng:
+For `List.getFirst()`, Java 16 already has `List.get(0)`. However, the two methods differ on empty lists: `getFirst()` throws `NoSuchElementException`, whereas `get(0)` throws `IndexOutOfBoundsException`. If you must preserve `getFirst()`'s contract, handle the empty case explicitly:
 
 ```java
 import java.util.List;
@@ -201,34 +201,34 @@ public class ApiLevelDemo {
 }
 ```
 
-Nếu hợp đồng nghiệp vụ cho phép biểu diễn trường hợp rỗng rõ ràng, có thể đổi kiểu trả về thành `Optional<String>` và dùng `values.stream().findFirst()`. Đây là thay đổi API của chính ứng dụng, vì caller phải xử lý `Optional`; hãy cập nhật test và tài liệu hợp đồng.
+If your business contract allows representing emptiness explicitly, you can change the return type to `Optional<String>` and use `values.stream().findFirst()`. That changes your own application's API because callers must handle `Optional`; update tests and contract docs accordingly.
 
-Không thay API mới bằng một lời gọi “gần giống” mà không kiểm tra:
+Do not swap in a "similar" API without checking:
 
-- Hành vi với collection rỗng.
-- Cách xử lý phần tử `null`.
-- Thứ tự phần tử.
-- Ngoại lệ được ném.
-- Khả năng sửa đổi của kết quả.
-- Độ phức tạp hoặc chi phí thực thi nếu nghiệp vụ nhạy hiệu năng.
+- Behavior on empty collections.
+- Handling of `null` elements.
+- Element ordering.
+- Thrown exceptions.
+- Mutability of the returned result.
+- Time complexity or runtime cost if performance-sensitive.
 
-### Khi nào nên nâng baseline?
+### When Should You Raise the Baseline?
 
-Nếu ứng dụng thực sự cần API mới, framework hoặc dependency đã yêu cầu Java mới hơn, có thể nâng phiên bản Java tối thiểu. Trước khi quyết định:
+If the application genuinely needs the new API, or frameworks/dependencies already require a newer Java version, you may raise the minimum Java version. Before doing so:
 
-- Kiểm tra runtime ở production, container và môi trường khách hàng có hỗ trợ không.
-- Kiểm tra ma trận tương thích của framework, build tool và dependency.
-- Chạy test trên runtime đích.
-- Cập nhật `--release`, CI, Docker/base image và tài liệu vận hành.
-- Thông báo rõ yêu cầu runtime mới cho người dùng hoặc nhóm triển khai.
+- Confirm production, container, and customer runtimes support the new version.
+- Check framework, build tool, and dependency compatibility matrices.
+- Run tests on the target runtime.
+- Update `--release`, CI, Docker/base images, and operations documentation.
+- Communicate the updated runtime requirement clearly to users or deployment teams.
 
-Không nâng baseline chỉ để làm biến mất thông báo compiler khi API mới không mang lại giá trị cần thiết.
+Do not raise the baseline merely to silence a compiler error when the newer API adds no real value.
 
-## 8. Những diagnostic khác và cách khoanh vùng
+## 8. Other Diagnostics and How to Isolate Them
 
-### Lớp hoặc package không tìm thấy
+### Missing Class or Package
 
-Ví dụ:
+Example:
 
 ```text
 error: cannot find symbol
@@ -238,56 +238,56 @@ import java.util.SequencedCollection;
   location: package java.util
 ```
 
-Nếu package hoặc kiểu chỉ được thêm ở release mới hơn, `--release 16` sẽ không cung cấp nó. Nhưng lỗi tương tự cũng xuất hiện khi dependency chưa được khai báo hoặc module chưa nằm trên module path.
+If a package or type was added in a newer release, `--release 16` will not expose it. Yet the exact same error appears when a third-party dependency is undeclared or a module is missing from the module path.
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Package có thuộc Java SE/JDK không, hay thuộc thư viện ngoài?
-2. Nếu thuộc JDK, nó có trong Javadoc Java 16 không?
-3. Nếu thuộc thư viện ngoài, dependency có trong classpath/module path không?
-4. Nếu dùng module, module có yêu cầu đúng module và package được export không?
+1. Does the package belong to Java SE/JDK, or to an external library?
+2. If JDK, is it listed in Java 16 Javadoc?
+3. If external, is the dependency on the classpath or module path?
+4. If using modules, does `module-info.java` require the module and does the module export the package?
 
 ### `no suitable method found`
 
-Thông báo này thường có nghĩa method cùng tên tồn tại nhưng không overload nào nhận được các kiểu đối số đang truyền. Đọc phần compiler liệt kê các overload và kiểu cần thiết. Nguyên nhân có thể là:
+This typically means a method with that name exists, but none of its overloads accept the argument types passed. Read the compiler's listing of candidate overloads and required types. Possible causes:
 
-- Truyền nhầm kiểu đối số.
-- Generic type bị suy luận khác mong đợi.
-- Overload phù hợp chỉ xuất hiện ở release mới hơn.
-- Một dependency đang được compiler nhìn thấy khác với dependency dự định.
+- Wrong argument type passed.
+- Generic type inferred differently from what you expected.
+- The matching overload was added in a newer release.
+- A different version of a dependency is visible to the compiler than intended.
 
-Không tự động coi đây là API vượt Java 16. Tra Javadoc và kiểm tra chữ ký ở release mục tiêu.
+Do not automatically assume this means the API exceeds Java 16. Check Javadoc and verify signatures in the target release.
 
 ### `class file has wrong version`
 
-Đây thường là dấu hiệu một dependency đã được biên dịch bằng phiên bản Java mới hơn mức compiler/runtime có thể đọc. Ví dụ class file major version 65 là Java 21, trong khi Java 16 dùng major version 60.
+This usually indicates a dependency was compiled with a newer Java version than the compiler or runtime can read. For example, class file major version 65 is Java 21, while Java 16 uses major version 60.
 
-Phân biệt:
+Distinguish these failures:
 
-- **Compiler đọc dependency:** có thể báo class file có phiên bản không hỗ trợ.
-- **Runtime nạp dependency:** có thể ném `UnsupportedClassVersionError`.
-- **Method không tồn tại ở runtime:** có thể ném `NoSuchMethodError`.
+- **Compiler reading a dependency:** may report an unsupported class file version.
+- **Runtime loading a dependency:** may throw `UnsupportedClassVersionError`.
+- **Method missing at runtime:** may throw `NoSuchMethodError`.
 
-`--release 16` kiểm tra mã nguồn đang biên dịch; nó không chuyển bytecode của dependency Java 21 thành bytecode Java 16. Cần chọn phiên bản dependency có hỗ trợ runtime mục tiêu.
+`--release 16` validates the source code being compiled; it does not downgrade Java 21 dependency bytecode to Java 16 bytecode. Choose a dependency version that supports your target runtime.
 
-### `module not found` hoặc package không được export
+### `module not found` or Package Not Exported
 
-Khi dự án dùng module system, kiểm tra:
+When a project uses the module system, check:
 
-- Module cần thiết đã có trong module path chưa?
-- Tên module trong `requires` có chính xác không?
-- Package có được module cung cấp export không?
-- Đang dùng đúng JDK/module descriptor cho release mục tiêu không?
+- Is the required module on the module path?
+- Is the module name in `requires` accurate?
+- Does the providing module export that package?
+- Are you using the right JDK and module descriptors for the target release?
 
-Lỗi module thường cần sửa cấu hình module path hoặc descriptor; nâng release không phải lúc nào cũng là cách giải quyết.
+Module errors usually require fixing the module path or module descriptor; bumping the release version is not always the solution.
 
-## 9. Đọc lỗi trong Maven và Gradle
+## 9. Reading Errors in Maven and Gradle
 
-Trong build tool, lỗi compiler thường nằm sâu trong log. Hãy tìm diagnostic đầu tiên của `javac`, sau đó xác minh JDK/toolchain và release được truyền vào compiler.
+In build tools, compiler errors are often buried inside build logs. Locate the first `javac` diagnostic, then verify which JDK/toolchain and release flag were passed to the compiler.
 
 ### Maven
 
-Đặt baseline trong `pom.xml`:
+Set the baseline in `pom.xml`:
 
 ```xml
 <properties>
@@ -295,24 +295,24 @@ Trong build tool, lỗi compiler thường nằm sâu trong log. Hãy tìm diagn
 </properties>
 ```
 
-Chạy build:
+Run the build:
 
 ```bash
 mvn -version
 mvn -e -DskipTests compile
 ```
 
-`mvn -version` cho biết JVM đang chạy Maven. Nếu cần xem thêm chi tiết cấu hình compiler, dùng log debug:
+`mvn -version` shows which JVM runs Maven. To inspect detailed compiler configuration, enable debug logs:
 
 ```bash
 mvn -X -DskipTests compile
 ```
 
-Log debug có thể dài và chứa thông tin môi trường. Khi chia sẻ log, chỉ gửi đoạn liên quan đến compiler và xóa thông tin nhạy cảm của máy hoặc repository.
+Debug logs can be long and contain environment details. When sharing logs, include only the compiler-relevant excerpt and redact sensitive machine or repository information.
 
 ### Gradle
 
-Đặt toolchain và release trong Gradle Kotlin DSL:
+Configure toolchain and release in Gradle Kotlin DSL:
 
 ```kotlin
 java {
@@ -326,84 +326,84 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Chạy compile với log thông tin:
+Compile with info logging:
 
 ```bash
 ./gradlew --version
 ./gradlew compileJava --info
 ```
 
-Trên Windows dùng `gradlew.bat`. `--info` giúp xem thông tin task và toolchain; nếu cần thêm chi tiết, dùng `--debug` có chọn lọc và không chia sẻ log thô chứa đường dẫn hoặc thông tin nội bộ.
+On Windows, use `gradlew.bat`. `--info` displays task and toolchain details; if further detail is needed, use `--debug` selectively and avoid sharing raw logs containing internal paths or credentials.
 
-Trong cả Maven và Gradle, cần xác minh:
+In both Maven and Gradle, verify:
 
-- JDK đang chạy build tool.
-- JDK toolchain thực hiện compile.
-- Giá trị release được truyền cho compiler.
-- Classpath/module path có đúng dependency dự kiến.
-- Diagnostic đầu tiên có trỏ tới API, kiểu hoặc dependency nào.
+- The JDK running the build tool.
+- The JDK toolchain executing compilation.
+- The release value passed to the compiler.
+- That the classpath/module path has the intended dependencies.
+- Which API, type, or dependency the first diagnostic points to.
 
-## 10. Quy trình chẩn đoán nhanh
+## 10. Quick Diagnostic Workflow
 
 ```mermaid
 flowchart TD
-    A["javac báo lỗi"] --> B["Xác nhận javac và --release 16"]
-    B --> C["Đọc symbol và location"]
-    C --> D{"Loại lỗi?"}
-    D -->|Method/class không tìm thấy| E["Tra Javadoc đúng kiểu và release"]
-    D -->|Sai kiểu/overload| F["Kiểm tra chữ ký và kiểu đối số"]
-    D -->|Package/module không thấy| G["Kiểm tra import, dependency, module path"]
-    D -->|Class file sai version| H["Kiểm tra bytecode dependency"]
-    E --> I{"API có sau Java 16?"}
-    I -->|Có| J["Thay API hoặc nâng baseline có chủ đích"]
-    I -->|Không| K["Kiểm tra typo, import và classpath"]
-    F --> L["Sửa kiểu hoặc overload"]
-    G --> M["Sửa dependency/module"]
-    H --> N["Chọn artifact hỗ trợ runtime mục tiêu"]
+    A["javac reports error"] --> B["Verify javac and --release 16"]
+    B --> C["Read symbol and location"]
+    C --> D{"Error kind?"}
+    D -->|Method/class not found| E["Check Javadoc for exact type and release"]
+    D -->|Type/overload mismatch| F["Check signatures and argument types"]
+    D -->|Package/module missing| G["Check imports, dependencies, module path"]
+    D -->|Wrong class file version| H["Check dependency bytecode"]
+    E --> I{"API added after Java 16?"}
+    I -->|Yes| J["Replace API or intentionally raise baseline"]
+    I -->|No| K["Check typo, imports, and classpath"]
+    F --> L["Fix types or overload"]
+    G --> M["Fix dependencies/modules"]
+    H --> N["Pick artifact supporting target runtime"]
 ```
 
-Thực hiện theo thứ tự:
+Follow these steps in order:
 
-1. Ghi lại `javac --version` và release mục tiêu.
-2. Đọc diagnostic đầu tiên; ghi `symbol` và `location`.
-3. Xác định kiểu receiver hoặc lớp bị thiếu.
-4. Tra Javadoc đúng phiên bản và đọc `Since`.
-5. Kiểm tra import, classpath, module path và dependency nếu API có vẻ tồn tại.
-6. Chọn API tương thích hoặc quyết định nâng baseline.
-7. Build sạch và chạy test trên runtime nhỏ nhất mà dự án hỗ trợ.
+1. Record `javac --version` and the target release.
+2. Read the first diagnostic; note `symbol` and `location`.
+3. Identify the receiver type or missing class.
+4. Check Javadoc for the exact version and inspect `Since`.
+5. Check imports, classpath, module path, and dependencies if the API appears to exist.
+6. Choose a compatible API or decide to raise the baseline.
+7. Run a clean build and execute tests on the minimum runtime supported by the project.
 
-Sửa lỗi đầu tiên rồi biên dịch lại. Một lỗi kiểu hoặc import ban đầu có thể tạo ra nhiều diagnostic thứ cấp; không nên xử lý tất cả thông báo như các lỗi độc lập.
+Fix the first error and recompile. One initial type or import error can cascade into many secondary diagnostics; do not treat every message as an independent bug.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-### Bài 1 — API vượt baseline
+### Exercise 1 — API Exceeding the Baseline
 
-Tạo chương trình gọi `List.getFirst()`. Biên dịch bằng JDK mới với `--release 16`, ghi lại `symbol` và `location`, rồi tra Javadoc để xác nhận `Since: 21`.
+Create a program calling `List.getFirst()`. Compile it with a newer JDK using `--release 16`, record `symbol` and `location`, then check Javadoc to confirm `Since: 21`.
 
-### Bài 2 — Phân biệt lỗi API và lỗi kiểu
+### Exercise 2 — Distinguish API Errors from Type Errors
 
-Thử gọi một method có thật với kiểu đối số sai. So sánh `no suitable method found` với `cannot find symbol`. Giải thích vì sao hai diagnostic yêu cầu cách xử lý khác nhau.
+Call an existing method with incorrect argument types. Compare `no suitable method found` with `cannot find symbol`. Explain why the two diagnostics call for different fixes.
 
-### Bài 3 — Sửa tương thích Java 16
+### Exercise 3 — Fix for Java 16 Compatibility
 
-Viết lại ví dụ `List.getFirst()` bằng API Java 16. Kiểm thử danh sách có phần tử và danh sách rỗng; xác minh ngoại lệ hoặc kiểu kết quả phù hợp với hợp đồng bạn chọn.
+Rewrite the `List.getFirst()` example using Java 16 APIs. Test both non-empty and empty lists; verify that the exception or return type matches your chosen contract.
 
-### Bài 4 — Lỗi dependency
+### Exercise 4 — Dependency Version Mismatch
 
-Tạo tình huống dependency được biên dịch bằng Java mới hơn. Đọc thông báo `class file has wrong version`, tìm major version và đề xuất phiên bản artifact phù hợp.
+Simulate a dependency compiled with a newer Java version. Read the `class file has wrong version` message, identify the major version, and propose a compatible artifact version.
 
-### Bài 5 — Chẩn đoán build tool
+### Exercise 5 — Build Tool Diagnostics
 
-Trong Maven hoặc Gradle, cố ý dùng API vượt Java 16, chạy compile và tìm diagnostic đầu tiên trong log. Xác nhận JDK/toolchain và release; sau đó thay API hoặc điều chỉnh baseline rồi chạy lại test.
+In Maven or Gradle, intentionally use an API newer than Java 16, run compilation, and locate the first diagnostic in the log. Confirm the JDK/toolchain and release flag, then replace the API or adjust the baseline and re-run tests.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [The `javac` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — tùy chọn `--release` và `-Xdiags`.
-- [Java SE 16 API Specification](https://docs.oracle.com/en/java/javase/16/docs/api/index.html) — tra API đúng baseline.
-- [Java SE 21 — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html) — API `List` có các phương thức kế thừa mới.
-- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431) — mốc Java 21 cho collection có thứ tự.
-- [Java Language Specification — Chapter 13](https://docs.oracle.com/javase/specs/jls/se16/html/jls-13.html) — liên kết và tương thích nhị phân.
-- [Maven Compiler Plugin — Setting the `--release` of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — khóa API và bytecode đích trong Maven.
-- [Gradle Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — xác định JDK thực hiện compile.
+- [The `javac` Command — JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html) — `--release` and `-Xdiags` options.
+- [Java SE 16 API Specification](https://docs.oracle.com/en/java/javase/16/docs/api/index.html) — verify APIs for the baseline.
+- [Java SE 21 — `List`](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/List.html) — `List` API with newly inherited methods.
+- [JEP 431 — Sequenced Collections](https://openjdk.org/jeps/431) — Java 21 milestone for ordered collections.
+- [Java Language Specification — Chapter 13](https://docs.oracle.com/javase/specs/jls/se16/html/jls-13.html) — linkage and binary compatibility.
+- [Maven Compiler Plugin — Setting the `--release` of the Java Compiler](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html) — locking target API and bytecode in Maven.
+- [Gradle Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html) — specifying the JDK used for compilation.
 
-**Nguyên tắc áp dụng:** Khi gặp lỗi compiler, đọc `symbol` và `location` trước, xác nhận đúng `--release 16`, rồi tra Javadoc của đúng kiểu. Chỉ kết luận API vượt baseline sau khi đã loại trừ lỗi tên, kiểu, import, dependency và module. Chọn phương án tương thích hoặc nâng baseline có kiểm soát, sau đó build sạch và kiểm thử trên runtime mục tiêu.
+**Rule of thumb:** When encountering a compiler error, read `symbol` and `location` first, verify `--release 16`, and then inspect Javadoc for the exact type. Conclude an API exceeds the baseline only after ruling out typos, type errors, imports, dependencies, and module configuration. Choose a compatible alternative or raise the baseline deliberately, then run a clean build and test on the target runtime.

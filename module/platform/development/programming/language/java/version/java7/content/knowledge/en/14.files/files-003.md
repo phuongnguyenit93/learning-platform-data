@@ -1,21 +1,21 @@
-# Đọc, ghi byte với `Files` và lựa chọn cách xử lý theo kích thước dữ liệu trong Java
+# Reading and Writing Bytes with `Files` and Choosing a Strategy by Data Size in Java
 
-## 1. Bài toán: dữ liệu nhỏ và dữ liệu lớn cần hai chiến lược khác nhau
+## 1. The Problem: Small and Large Data Need Two Different Strategies
 
-Giả sử ứng dụng phải xử lý ba kiểu tệp:
+Suppose an application must handle three types of files:
 
-- Một ảnh đại diện có kích thước nhỏ: cần đọc toàn bộ dữ liệu để gửi lên API hoặc tính hash.
-- Một tệp sao lưu vài gigabyte: cần sao chép sang vị trí khác mà không đưa tất cả nội dung vào RAM.
-- Một bản ghi nhị phân được cập nhật liên tục: cần ghi thêm byte hoặc tạo bản mới theo quy tắc không ghi đè.
+- A small avatar image: all bytes need to be read to send to an API or compute a hash.
+- A several-gigabyte backup file: needs to be copied elsewhere without loading all content into RAM.
+- A continuously updated binary log: needs bytes appended or a new file created under non-overwrite rules.
 
-Với Java, lớp tiện ích **`java.nio.file.Files`** cung cấp các phương thức đọc/ghi byte rất gọn và các phương thức mở stream để xử lý từng phần. `Files` thuộc Java NIO.2, có từ **Java 7** và vẫn được dùng trong các phiên bản Java hiện đại.
+In Java, the utility class **`java.nio.file.Files`** provides concise methods for reading/writing bytes and methods to open streams for chunked processing. `Files` belongs to Java NIO.2, introduced in **Java 7**, and is still used in modern Java versions.
 
-Có hai nhóm tiếp cận chính:
+There are two main approaches:
 
-1. **Đọc/ghi toàn bộ bằng `byte[]`:** `Files.readAllBytes(path)` và `Files.write(path, data, options...)`. Cách này thường tiện cho **dữ liệu nhỏ đã biết giới hạn**.
-2. **Đọc/ghi từng khối:** `Files.newInputStream(path)` và `Files.newOutputStream(path, options...)`, kết hợp vòng lặp đọc buffer rồi ghi. Cách này giúp **bộ nhớ phụ thuộc kích thước buffer**, phù hợp khi dữ liệu lớn hoặc chưa rõ kích thước.
+1. **Reading/writing everything via `byte[]`:** `Files.readAllBytes(path)` and `Files.write(path, data, options...)`. This is generally convenient for **small, bounded data**.
+2. **Reading/writing in chunks:** `Files.newInputStream(path)` and `Files.newOutputStream(path, options...)`, combined with a buffered read-then-write loop. This keeps **memory usage proportional to the buffer size**, suitable when data is large or of unknown size.
 
-Ví dụ hai thao tác khác nhau:
+Examples of the two different operations:
 
 ```java
 import java.nio.file.Files;
@@ -25,7 +25,7 @@ Path source = Path.of("input.bin");
 byte[] data = Files.readAllBytes(source);
 ```
 
-Và:
+And:
 
 ```java
 try (var input = Files.newInputStream(source)) {
@@ -37,74 +37,74 @@ try (var input = Files.newInputStream(source)) {
 }
 ```
 
-Đây là các **đoạn minh họa đặt trong phương thức có `throws IOException`**. `source` phải được khai báo ở cùng phạm vi; `processChunk` là hàm của ứng dụng cần tự định nghĩa. Các ví dụ hoàn chỉnh có thể biên dịch độc lập nằm ở mục 10.
+These are **illustrative snippets placed inside a method with `throws IOException`**. `source` must be declared in the same scope; `processChunk` is an application method you must define yourself. Complete, independently compilable examples are in Section 10.
 
-**Nguyên tắc quyết định:** Không có ngưỡng “mọi tệp dưới X MB đều nên `readAllBytes`” đúng cho mọi JVM. Phải xem **giới hạn bộ nhớ, mức độ đồng thời, loại dữ liệu, nhu cầu xử lý và kích thước tối đa được phép**. Một tệp 10 MB có thể nhỏ với công cụ chạy đơn lẻ nhưng quá lớn nếu hàng nghìn yêu cầu đồng thời cùng giữ mảng byte.
+**Decision principle:** There is no universal threshold like "every file under X MB should use `readAllBytes`" that holds for every JVM. You must consider **memory limits, concurrency level, data type, processing needs, and maximum allowed size**. A 10 MB file may be small for a single-run CLI tool, yet too large if thousands of concurrent requests hold byte arrays simultaneously.
 
-## 2. `Path` và `Files`: giá trị đường dẫn khác thao tác I/O
+## 2. `Path` and `Files`: Path Values vs. I/O Operations
 
-`Path` mô tả một đường dẫn thuộc hệ thống tệp, còn `Files` chứa các thao tác truy cập hệ thống tệp:
+`Path` describes a path on the file system, while `Files` contains operations that access the file system:
 
 ```java
-Path file = Path.of("data", "payload.bin"); // Chỉ tạo giá trị Path.
-byte[] content = Files.readAllBytes(file);  // Thực hiện I/O thật.
+Path file = Path.of("data", "payload.bin"); // Only creates a Path value.
+byte[] content = Files.readAllBytes(file);  // Performs actual I/O.
 ```
 
-`Path.of` có từ **Java 11**. Nếu biên dịch theo Java 7/8, cách tạo đường dẫn tương thích là `Paths.get("data", "payload.bin")`. `Files.readAllBytes`, `Files.write`, `Files.newInputStream` và `Files.newOutputStream` đã có từ Java 7.
+`Path.of` was introduced in **Java 11**. If compiling for Java 7/8, the compatible way to create a path is `Paths.get("data", "payload.bin")`. `Files.readAllBytes`, `Files.write`, `Files.newInputStream`, and `Files.newOutputStream` have existed since Java 7.
 
-Tạo `Path` **không tạo tệp**, không kiểm tra tệp có tồn tại và không tự mở stream. Khi gọi các phương thức `Files`, chương trình có thể gặp `IOException` vì tệp không tồn tại, quyền bị từ chối, ổ đĩa đầy, lỗi mạng hoặc lỗi từ provider.
+Creating a `Path` **does not create a file**, does not check whether the file exists, and does not open a stream. When calling `Files` methods, the program may encounter `IOException` due to a missing file, denied permissions, full disk, network errors, or provider errors.
 
-Các phương thức `Files` thao tác dựa trên dữ liệu **tại thời điểm gọi**. Tệp có thể bị tiến trình khác sửa, xóa hoặc thay thế trong lúc chương trình đang đọc/ghi. Không coi `Files.size(path)` hay `Files.exists(path)` là bảo đảm trạng thái sẽ không đổi về sau.
+`Files` methods operate on data **at the time of the call**. A file may be modified, deleted, or replaced by another process while the program is reading/writing. Do not treat `Files.size(path)` or `Files.exists(path)` as guarantees that the state will not change afterward.
 
-## 3. Đọc toàn bộ tệp nhỏ: `Files.readAllBytes`
+## 3. Reading an Entire Small File: `Files.readAllBytes`
 
-Chữ ký quen thuộc:
+Familiar signature:
 
 ```java
 byte[] bytes = Files.readAllBytes(path);
 ```
 
-Đây là biểu thức minh họa trong phương thức có biến `path` kiểu `Path` và khai báo/xử lý `IOException`. Phương thức cố gắng đọc toàn bộ byte của tệp vào **một mảng `byte[]` mới**, rồi trả mảng cho chương trình.
+This is an illustrative expression inside a method with a `Path` variable `path` and `IOException` declared/handled. The method attempts to read all bytes of the file into **a new `byte[]` array**, then returns that array to the program.
 
-Ví dụ với tệp bốn byte:
+Example with a four-byte file:
 
 ```java
 Path small = Path.of("small.bin");
 byte[] data = Files.readAllBytes(small);
 
-// Nếu nội dung thực là 00 01 02 FF, data.length == 4.
+// If actual content is 00 01 02 FF, data.length == 4.
 ```
 
-**Ưu điểm:**
+**Advantages:**
 
-- Mã ngắn, dễ đọc và dễ kiểm thử.
-- Phù hợp khi thuật toán cần toàn bộ dữ liệu cùng lúc, ví dụ parse định dạng nhỏ, tính checksum hoặc xử lý tệp cấu hình nhị phân giới hạn.
-- Không cần tự viết vòng lặp và không phải tự đóng một `InputStream` trong mã gọi `readAllBytes`.
+- Short, easy-to-read, and easy-to-test code.
+- Suitable when an algorithm needs all data at once, such as parsing a small format, computing a checksum, or processing a bounded binary config file.
+- No need to write a loop or manually close an `InputStream` in the code calling `readAllBytes`.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Phải cấp phát một mảng đủ chứa dữ liệu, cộng thêm các vùng nhớ trung gian mà implementation có thể cần.
-- Kích thước mảng Java bị giới hạn bởi số phần tử kiểu `int` và giới hạn thực tế của JVM; không thể coi `readAllBytes` là cách đọc an toàn một tệp nhiều gigabyte.
-- Khi tệp quá lớn, việc cấp phát có thể gây `OutOfMemoryError`. Chỉ `catch IOException` **không bảo vệ được khỏi hết bộ nhớ**.
-- Trong một dịch vụ có nhiều yêu cầu đồng thời, tổng dữ liệu của **mọi mảng còn sống** mới là yếu tố tiêu thụ heap.
-- Một tệp nhỏ khi được kiểm tra có thể lớn lên lúc đọc nếu có writer khác; số byte thực tế không được bảo đảm cố định từ trước.
+- Must allocate an array large enough to hold the data, plus any intermediate buffers the implementation may need.
+- Java array size is bounded by `int` element indexing and practical JVM limits; `readAllBytes` cannot be considered a safe way to read a multi-gigabyte file.
+- When a file is too large, allocation can cause `OutOfMemoryError`. Merely catching `IOException` **does not protect against running out of memory**.
+- In a service handling many concurrent requests, the sum of **all live arrays** is what consumes heap.
+- A file that appears small when checked may grow by the time it is read if another writer is active; the actual byte count is not guaranteed fixed in advance.
 
-Javadoc của API cũng định hướng `readAllBytes` cho những trường hợp đọc toàn bộ byte là **thuận tiện**, chứ không phải công cụ mặc định cho tệp rất lớn.
+The API Javadoc also guides `readAllBytes` toward cases where reading all bytes is **convenient**, not as the default tool for very large files.
 
-### Đọc byte khác đọc văn bản
+### Reading Bytes vs. Reading Text
 
-`byte[]` chứa **byte thô**, không tự có charset. Không tự giải mã ảnh, tệp nén, tài liệu PDF hay payload nhị phân như chuỗi UTF-8 chỉ vì Java có constructor `String`:
+`byte[]` holds **raw bytes** and has no intrinsic charset. Do not decode images, archives, PDFs, or binary payloads as UTF-8 strings merely because Java has a `String` constructor:
 
 ```java
 byte[] bytes = Files.readAllBytes(path);
 String text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
 ```
 
-Đây là đoạn minh họa phù hợp **chỉ khi biết nội dung là văn bản UTF-8**. Với dữ liệu nhị phân, decode có thể thay thế các byte không phải UTF-8 hợp lệ và không bảo toàn dữ liệu. Trong Java 11+, nếu cần xử lý **văn bản**, có thể dùng `Files.readString(path, StandardCharsets.UTF_8)` theo đúng hợp đồng charset. Bài này tập trung xử lý **byte**, nên ví dụ dùng tệp `.bin` và so sánh theo byte.
+This illustrative snippet is appropriate **only when the content is known to be UTF-8 text**. For binary data, decoding may replace invalid UTF-8 byte sequences and fail to preserve the data. In Java 11+, if you need to process **text**, you can use `Files.readString(path, StandardCharsets.UTF_8)` under the proper charset contract. This lesson focuses on **byte** handling, so examples use `.bin` files and byte-level comparisons.
 
-## 4. Ghi toàn bộ byte: `Files.write`
+## 4. Writing All Bytes: `Files.write`
 
-`Files.write(Path, byte[], OpenOption...)` ghi các byte được cung cấp vào đường dẫn. Với dữ liệu nhỏ đã ở sẵn trong RAM:
+`Files.write(Path, byte[], OpenOption...)` writes the supplied bytes to the path. For small data already in RAM:
 
 ```java
 byte[] header = {0x00, 0x01, 0x02, (byte) 0xff};
@@ -113,15 +113,15 @@ Path output = Path.of("output.bin");
 Files.write(output, header);
 ```
 
-Đoạn mã là ví dụ trong phương thức có `throws IOException`. Khi **không truyền `OpenOption`**, `Files.write` có cách mở mặc định tương ứng **`CREATE`, `TRUNCATE_EXISTING` và `WRITE`**:
+This snippet is an example inside a method with `throws IOException`. When **no `OpenOption` is passed**, `Files.write` uses default open behavior equivalent to **`CREATE`, `TRUNCATE_EXISTING`, and `WRITE`**:
 
-- Nếu tệp chưa có, tạo tệp mới theo khả năng/quyền của file system.
-- Nếu tệp đã có, **cắt nội dung cũ** trước khi ghi.
-- Ghi byte của mảng vào tệp.
+- If the file does not exist, create a new file per file system capabilities/permissions.
+- If the file already exists, **truncate the old content** before writing.
+- Write the array's bytes to the file.
 
-**Không gọi `Files.write(output, data)` khi cần bảo toàn nội dung cũ.** Nếu hệ thống không cho phép ghi đè, phải quy định rõ tùy chọn mở phù hợp.
+**Do not call `Files.write(output, data)` when old content must be preserved.** If the system forbids overwriting, you must specify the appropriate open options explicitly.
 
-### 4.1. Tạo mới, không được ghi đè
+### 4.1. Create New, Do Not Overwrite
 
 ```java
 Files.write(output, header,
@@ -129,16 +129,16 @@ Files.write(output, header,
         java.nio.file.StandardOpenOption.WRITE);
 ```
 
-`CREATE_NEW` yêu cầu thao tác tạo file mới và **thất bại nếu mục tiêu đã tồn tại**. Nó khác với `CREATE`, vốn cho phép tệp đã tồn tại và mở theo các option khác. Chọn `CREATE_NEW` khi ghi đè tệp cũ là lỗi nghiệp vụ, ví dụ tạo artifact mang tên duy nhất.
+`CREATE_NEW` requests creating a new file and **fails if the target already exists**. It differs from `CREATE`, which allows an existing file and opens it according to other options. Choose `CREATE_NEW` when overwriting an old file is a business error, such as creating uniquely named artifacts.
 
-### 4.2. Ghi thêm vào cuối tệp
+### 4.2. Appending to the End of a File
 
 ```java
 Files.write(output, new byte[] {42},
         java.nio.file.StandardOpenOption.APPEND);
 ```
 
-Nếu `output` đã có, byte `42` được ghi thêm, thay vì thay thế toàn bộ. Với dạng `APPEND` đơn lẻ này, **không dựa vào việc tệp chưa tồn tại sẽ tự được tạo**. Nếu chính sách cho phép tạo mới khi chưa có:
+If `output` already exists, byte `42` is appended rather than replacing the entire file. With this standalone `APPEND` form, **do not rely on a non-existent file being automatically created**. If policy allows creating it when missing:
 
 ```java
 Files.write(output, new byte[] {42},
@@ -146,27 +146,27 @@ Files.write(output, new byte[] {42},
         java.nio.file.StandardOpenOption.APPEND);
 ```
 
-Nếu nhiều tiến trình/luồng cùng append, không tự suy ra **tính nguyên tử của cả một record**, thứ tự record hay khả năng an toàn ở mọi provider. Những đảm bảo này phụ thuộc file system, cách mở file và cơ chế đồng bộ của ứng dụng.
+If multiple processes/threads append concurrently, do not automatically infer **atomicity of an entire record**, record ordering, or safety across all providers. Such guarantees depend on the file system, how the file is opened, and application synchronization mechanisms.
 
-### 4.3. Tùy chọn mở quyết định rủi ro mất dữ liệu
+### 4.3. Open Options Determine Data-Loss Risks
 
-| Tùy chọn | Ý nghĩa chính | Khi nên dùng |
+| Option | Main Meaning | When to Use |
 | --- | --- | --- |
-| `CREATE` | Tạo file nếu chưa tồn tại | Có thể dùng trong ghi mới/append khi chấp nhận file cũ |
-| `CREATE_NEW` | Tạo mới và báo lỗi nếu đã tồn tại | Tránh ghi đè file cũ |
-| `TRUNCATE_EXISTING` | Cắt file cũ khi mở để ghi | Cố ý thay toàn bộ nội dung |
-| `APPEND` | Ghi ở cuối file | Log nhị phân hoặc các record nối tiếp, có hợp đồng rõ |
-| `WRITE` | Mở để ghi | Mở output rõ mục đích |
-| `READ` | Mở để đọc | Thường dùng với input stream |
-| `SYNC` / `DSYNC` | Yêu cầu đồng bộ một số cập nhật xuống thiết bị lưu trữ theo hợp đồng | Khi có yêu cầu durability được thiết kế và kiểm thử cụ thể |
+| `CREATE` | Create file if it does not exist | Usable for new writes/appends when existing files are acceptable |
+| `CREATE_NEW` | Create new and fail if already exists | Avoid overwriting existing files |
+| `TRUNCATE_EXISTING` | Truncate existing file when opening to write | Intentionally replace all content |
+| `APPEND` | Write at the end of the file | Binary logs or sequential records, with a clear contract |
+| `WRITE` | Open for writing | Make output intent explicit |
+| `READ` | Open for reading | Typically used with input streams |
+| `SYNC` / `DSYNC` | Request synchronizing certain updates to storage device per contract | When there is a specifically designed and tested durability requirement |
 
-Đừng ghép các `OpenOption` theo thói quen. Một số tổ hợp không hợp lệ hoặc có hành vi phụ thuộc provider. Đặc biệt, **`APPEND` và `TRUNCATE_EXISTING` không diễn đạt một chính sách nhất quán**; thay vì dùng cả hai, hãy chọn rõ ghi thêm hoặc ghi thay thế.
+Do not combine `OpenOption` values out of habit. Some combinations are invalid or have provider-dependent behavior. In particular, **`APPEND` and `TRUNCATE_EXISTING` do not express a consistent policy**; rather than passing both, explicitly choose appending or replacing.
 
-Một lệnh `write` hoàn tất không nhất thiết có nghĩa một bản cập nhật nhiều bước trên nhiều file đã trở thành một **giao dịch nguyên tử**. Nếu ghi tệp cấu hình quan trọng, cần xem xét chiến lược tạo file tạm, đồng bộ dữ liệu, rồi di chuyển/đổi tên theo cơ chế hỗ trợ.
+A completed `write` call does not necessarily mean a multi-step update across multiple files has become an **atomic transaction**. When writing critical configuration files, consider creating a temporary file, syncing data, and then moving/renaming via a supported mechanism.
 
-## 5. Đọc dữ liệu lớn: `Files.newInputStream` và buffer
+## 5. Reading Large Data: `Files.newInputStream` and Buffers
 
-Với dữ liệu lớn, không cần đưa toàn bộ byte vào mảng. Mở một `InputStream`, đọc theo khối cố định rồi xử lý từng khối:
+For large data, there is no need to load all bytes into an array. Open an `InputStream`, read in fixed-size chunks, and process each chunk:
 
 ```java
 import java.io.IOException;
@@ -188,31 +188,31 @@ static long countBytes(Path source) throws IOException {
 }
 ```
 
-Đây là **phương thức Java hoàn chỉnh để đặt trong một lớp**. Bộ đếm kiểu `long` giúp biểu diễn tổng số byte vượt giới hạn `int` mà không phải giữ dữ liệu trong RAM.
+This is a **complete Java method to place inside a class**. Using a `long` counter lets you represent total byte counts beyond the `int` limit without keeping the data in RAM.
 
-Điểm cần nhớ:
+Key points to remember:
 
-1. `newInputStream(source)` trả stream đọc tệp; **không đọc hết tệp ngay lúc mở**.
-2. `in.read(buffer)` đọc **tối đa `buffer.length` byte** và trả số byte thực sự đọc được.
-3. Phải dùng giá trị **`count`** để biết có bao nhiêu byte hợp lệ trong lượt đọc; không được mặc định mảng luôn đầy.
-4. `-1` biểu thị đã đến cuối stream.
-5. `try-with-resources` tự đóng stream khi thoát khối, kể cả khi có ngoại lệ; nếu đóng lỗi khi đang có lỗi chính, cơ chế suppressed exception có thể giữ thông tin lỗi đóng.
-6. Stream và những thao tác đọc có thể ném `IOException`; ứng dụng phải báo lỗi hoặc có chính sách phục hồi thích hợp.
+1. `newInputStream(source)` returns a stream to read the file; **it does not read the entire file when opened**.
+2. `in.read(buffer)` reads **at most `buffer.length` bytes** and returns the number of bytes actually read.
+3. You must use **`count`** to know how many valid bytes are in that read; never assume the array is always full.
+4. `-1` indicates end of stream (EOF).
+5. `try-with-resources` closes the stream automatically upon exiting the block, even if an exception occurs; if closing fails while a primary error is active, suppressed exceptions can preserve the close failure details.
+6. Streams and read operations can throw `IOException`; the application must report the error or have an appropriate recovery policy.
 
-### 5.1. Không được xử lý toàn bộ buffer sau lần đọc ngắn
+### 5.1. Never Process the Entire Buffer After a Short Read
 
-Đoạn sau **sai** khi dùng cho xử lý byte:
+The following snippet is **wrong** for byte processing:
 
 ```java
 byte[] buffer = new byte[8192];
 int count = in.read(buffer);
 
 if (count > 0) {
-    process(buffer); // Sai nếu process luôn dùng đủ 8192 byte.
+    process(buffer); // Wrong if process always uses all 8192 bytes.
 }
 ```
 
-`in` và `process` là các phần phụ thuộc ứng dụng; đây là ví dụ **cố ý có lỗi**. Nếu chỉ có 120 byte mới, 8072 vị trí còn lại có thể chứa giá trị cũ hoặc chưa được dùng. Cần truyền số lượng byte hợp lệ:
+`in` and `process` are application-supplied; this is an **intentionally buggy** example. If only 120 new bytes were read, the remaining 8072 positions may contain stale or unused values. Pass the valid byte count:
 
 ```java
 if (count > 0) {
@@ -220,19 +220,19 @@ if (count > 0) {
 }
 ```
 
-Đoạn này chỉ minh họa **hợp đồng xử lý một đoạn trong mảng**. API `process(...)` phải do ứng dụng định nghĩa. Tương tự, khi ghi stream, phải dùng `out.write(buffer, 0, count)`, **không** dùng `out.write(buffer)` nếu lượt đọc chưa đầy.
+This snippet illustrates **the contract for processing a slice of an array**. The `process(...)` API must be defined by the application. Similarly, when writing to a stream, use `out.write(buffer, 0, count)`, **not** `out.write(buffer)` when a read is partial.
 
-### 5.2. Kích thước buffer là cấu hình hiệu năng, không phải giới hạn tệp
+### 5.2. Buffer Size Is a Performance Configuration, Not a File Size Limit
 
-Một mảng `byte[8192]` chỉ chiếm khoảng 8 KiB dung lượng phần tử. Nếu stream đọc một tệp 2 GiB, nhiều lần đọc/ghi sẽ tái sử dụng **cùng buffer**. Số byte xử lý có thể lớn hơn bộ nhớ buffer rất nhiều.
+A `byte[8192]` array occupies only about 8 KiB of element storage. If a stream reads a 2 GiB file, multiple read/write iterations reuse **the same buffer**. The number of processed bytes can far exceed the buffer memory.
 
-Các kích thước 4 KiB, 8 KiB, 16 KiB hoặc lớn hơn có thể hợp lý tùy môi trường; **không có một số tối ưu bắt buộc cho mọi hệ thống**. Hiệu năng còn phụ thuộc storage, network, provider, mức đồng thời và bộ đệm nội bộ.
+Sizes such as 4 KiB, 8 KiB, 16 KiB, or larger can be reasonable depending on the environment; **there is no single mandatory optimal number for every system**. Performance also depends on storage, network, provider, concurrency, and internal buffers.
 
-`Files.newInputStream` không phải cam kết tự cung cấp buffering có kích thước phù hợp cho mọi cách đọc. Nếu cần giảm số lần gọi I/O khi chương trình đọc nhiều thao tác nhỏ, có thể sử dụng `BufferedInputStream`. Trong các ví dụ sao chép, việc đọc cả khối lớn và dùng buffered stream là hai kỹ thuật có thể kết hợp.
+`Files.newInputStream` does not promise to provide built-in buffering of an optimal size for every read pattern. If you need to reduce I/O calls when performing many tiny reads, you can wrap it in `BufferedInputStream`. In copy examples, reading larger chunks and using buffered streams are two techniques that can be combined.
 
-## 6. Ghi dữ liệu lớn: `Files.newOutputStream` và buffer
+## 6. Writing Large Data: `Files.newOutputStream` and Buffers
 
-Muốn ghi lần lượt các đoạn byte, thay vì tạo một mảng lớn rồi `Files.write` một lần, dùng `OutputStream`:
+To write chunks of bytes sequentially instead of building a giant array and calling `Files.write` once, use `OutputStream`:
 
 ```java
 import java.io.IOException;
@@ -251,15 +251,15 @@ static void writeBlock(Path target, byte[] block) throws IOException {
 }
 ```
 
-Đây là phương thức minh họa đặt trong một lớp; `block` được truyền từ caller. Trong pipeline thực tế, phương thức thường nhận từng khối được sinh ra, tải về hoặc nhận từ input stream, rồi gọi `out.write(buffer, 0, count)` liên tục.
+This is an illustrative method placed in a class; `block` is passed from the caller. In a real pipeline, the method typically receives generated, downloaded, or input-stream chunks and calls `out.write(buffer, 0, count)` repeatedly.
 
-Nếu không truyền option cho `Files.newOutputStream(path)`, chế độ mở mặc định tương ứng **`CREATE`, `TRUNCATE_EXISTING` và `WRITE`**. Đây là cùng rủi ro ghi đè mà `Files.write` có khi không truyền option.
+If no options are passed to `Files.newOutputStream(path)`, the default open mode corresponds to **`CREATE`, `TRUNCATE_EXISTING`, and `WRITE`**. This carries the same overwrite risk that `Files.write` has when called without options.
 
-**Ghi không tự đồng nghĩa với flush thành công xuống thiết bị vật lý:** `OutputStream.close()` giúp giải phóng stream và flush những dữ liệu buffered theo hợp đồng của stream, nhưng yêu cầu durability sau mất điện, ghi đồng bộ hoặc cập nhật nhiều tệp là chủ đề thiết kế riêng. Khi gặp lỗi ghi, file đích có thể đã chứa **một phần dữ liệu**.
+**Writing does not automatically mean flushed to the physical device:** `OutputStream.close()` releases the stream and flushes buffered data per the stream's contract, whereas crash durability after power loss, synchronous writes, or multi-file updates are separate design topics. On write failure, the target file may already contain **partial data**.
 
-### 6.1. Tại sao phải đóng output stream?
+### 6.1. Why Must Output Streams Be Closed?
 
-`try-with-resources` bảo đảm gọi `close()` khi thoát phạm vi, kể cả khi thân `try` có `return` hoặc ném ngoại lệ. Điều này quan trọng vì output stream có thể giữ buffer và tài nguyên hệ điều hành.
+`try-with-resources` guarantees calling `close()` upon exiting the scope, even if the `try` body executes `return` or throws an exception. This matters because output streams may hold buffers and OS resources.
 
 ```java
 try (OutputStream out = Files.newOutputStream(target)) {
@@ -267,20 +267,20 @@ try (OutputStream out = Files.newOutputStream(target)) {
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có `target` và `data` đã khai báo. Không đóng sớm rồi tiếp tục ghi, không bỏ qua ngoại lệ khi đóng chỉ vì thân đã ghi xong, và không gọi `close()` thủ công không cần thiết bên trong `try`.
+This is an illustrative snippet inside a method where `target` and `data` are declared. Do not close early and keep writing, do not ignore close exceptions just because the body finished writing, and do not manually call `close()` redundantly inside `try`.
 
-### 6.2. Tạo mới hay ghi đè?
+### 6.2. Create New or Overwrite?
 
-- Dữ liệu mới **không được phép đè lên file cũ**: `CREATE_NEW`.
-- Dữ liệu được phép **thay thế** nội dung file cũ: chọn chính sách tạo/cắt phù hợp, sau khi xác thực quyền/đường dẫn.
-- Dữ liệu được phép **nối vào file**: `APPEND` và có thể `CREATE` nếu cho phép tạo tệp mới.
-- Đầu ra là file quan trọng phải cập nhật **nguyên vẹn**: cân nhắc ghi file tạm và thay thế theo quy trình an toàn hơn, thay vì truncate file đích ngay rồi ghi từng đoạn.
+- New data **must not overwrite an existing file**: `CREATE_NEW`.
+- Data is allowed to **replace** existing file contents: choose the appropriate create/truncate policy after validating permissions/path.
+- Data is allowed to **append to the file**: `APPEND`, and possibly `CREATE` if creating a new file is permitted.
+- Output is a critical file that must update **intact**: consider writing a temporary file and replacing via a safer workflow instead of truncating the target immediately and writing in chunks.
 
-Không nên quyết định dựa vào `Files.exists` rồi mở file theo hai bước, vì file có thể thay đổi giữa lần kiểm tra và lần mở (*time-of-check/time-of-use*). `CREATE_NEW` truyền yêu cầu “không được tồn tại” vào chính thao tác mở/tạo, phù hợp hơn với mục tiêu tránh ghi đè.
+Do not decide based on `Files.exists` and then open the file in two steps, because the file can change between check and open (*time-of-check/time-of-use*). `CREATE_NEW` embeds the "must not exist" condition directly into the open/create call, aligning better with preventing overwrites.
 
-## 7. Sao chép byte từng khối với bộ nhớ hữu hạn
+## 7. Copying Bytes in Chunks with Bounded Memory
 
-Một ứng dụng muốn sao chép byte từ `source` sang `destination` có thể dùng:
+An application that wants to copy bytes from `source` to `destination` can use:
 
 ```java
 import java.io.BufferedInputStream;
@@ -317,20 +317,20 @@ static long copyInChunks(Path source, Path destination)
 }
 ```
 
-Đây là **phương thức tự chứa** để đặt trong một lớp. Phần `try-with-resources` tự đóng cả input lẫn output theo thứ tự ngược lúc rời khối. Việc đóng output buffered là cần thiết để đẩy những byte còn lại ra stream bên dưới.
+This is a **self-contained method** to place inside a class. `try-with-resources` closes both input and output in reverse declaration order when leaving the block. Closing the buffered output is necessary to flush remaining bytes to the underlying stream.
 
-**Các bất biến chính:**
+**Key invariants:**
 
-- `copied` là tổng số byte **thực sự đọc từ input và ghi vào output stream** theo các lời gọi thành công, không được suy ra bằng số lượt `read` nhân kích thước buffer.
-- Gọi `out.write(buffer, 0, count)` bảo đảm chỉ ghi phần buffer hợp lệ của lượt đọc.
-- Chỉ giữ một buffer dữ liệu có kích thước cố định (ngoài bộ đệm của các stream); không cần nạp toàn bộ nội dung file.
-- `CREATE_NEW` tránh cố ý ghi đè file đích đã tồn tại.
-- Nếu có lỗi giữa chừng, file đích **có thể tồn tại và chỉ chứa một phần dữ liệu**. Caller phải quyết định giữ để điều tra, xóa tệp tạm, hoặc xử lý lỗi như thế nào.
-- Đừng ngầm định mã này phù hợp mọi tình huống copy file đặc biệt như symbolic link, quyền/attributes, hoặc cấu trúc thư mục; nó sao chép **byte của stream được mở**, không phải mọi metadata.
+- `copied` is the total number of bytes **actually read from input and written to the output stream** across successful calls, not inferred by multiplying `read` count by buffer size.
+- Calling `out.write(buffer, 0, count)` ensures only the valid portion of the buffer for that read is written.
+- Only one fixed-size data buffer is held (aside from stream buffers); no need to load the entire file content.
+- `CREATE_NEW` prevents unintentionally overwriting an existing target file.
+- If an error occurs midway, the target file **may exist and contain only partial data**. The caller must decide whether to keep it for investigation, delete the partial file, or handle the failure otherwise.
+- Do not implicitly assume this code suits every special file copy scenario such as symbolic links, permissions/attributes, or directory trees; it copies **the bytes of the opened stream**, not all metadata.
 
-### 7.1. Dùng `InputStream.transferTo` nếu không cần tự thao tác từng khối
+### 7.1. Using `InputStream.transferTo` When You Don't Need Per-Chunk Control
 
-Từ **Java 9**, `InputStream.transferTo(OutputStream)` hỗ trợ truyền toàn bộ nội dung còn lại sang một stream đích, trả về số byte truyền:
+Since **Java 9**, `InputStream.transferTo(OutputStream)` supports transferring all remaining contents to a target stream and returning the transferred byte count:
 
 ```java
 try (InputStream in = Files.newInputStream(source);
@@ -344,51 +344,51 @@ try (InputStream in = Files.newInputStream(source);
 }
 ```
 
-Đây là đoạn minh họa trong phương thức có `source`/`destination` kiểu `Path` và xử lý `IOException`. `transferTo` **không tự đóng** hai stream; `try-with-resources` vẫn cần để bảo đảm đóng tài nguyên.
+This is an illustrative snippet inside a method with `Path` variables `source`/`destination` and `IOException` handling. `transferTo` **does not close** either stream; `try-with-resources` is still required to ensure resource closure.
 
-So với vòng lặp buffer tự viết:
+Compared to a manual buffer loop:
 
-- `transferTo` gọn và thích hợp khi chỉ cần chuyển toàn bộ byte còn lại.
-- Vòng lặp thủ công thích hợp khi cần kiểm tra từng khối, cập nhật tiến độ, hash, giới hạn byte, giải mã/xử lý từng phần hoặc kiểm soát timeout/cancellation.
-- `transferTo` là API có từ Java 9, **không có trong Java 7 nguyên thủy**.
-- Không suy ra mọi implementation `transferTo` đều là **zero-copy** ở mức hệ điều hành hoặc có cùng hiệu năng.
+- `transferTo` is concise and suitable when you only need to transfer all remaining bytes.
+- A manual loop is suitable when you need to inspect chunks, update progress, hash, enforce byte limits, decrypt/process incrementally, or check timeouts/cancellation.
+- `transferTo` is a Java 9+ API, **not present in original Java 7**.
+- Do not infer that every `transferTo` implementation is OS-level **zero-copy** or has identical performance.
 
-### 7.2. Khi chỉ muốn copy file, có `Files.copy`
+### 7.2. When You Only Want to Copy a File, There Is `Files.copy`
 
-Nếu không cần tự xử lý buffer, Java có các API chuyên dụng:
+If you do not need to manipulate buffers manually, Java has dedicated APIs:
 
 ```java
 Files.copy(source, destination);
 ```
 
-Mặc định, `Files.copy(Path, Path, ...)` sẽ **thất bại nếu file đích đã tồn tại**, trừ khi cung cấp một tùy chọn phù hợp. Ví dụ cho phép thay đích:
+By default, `Files.copy(Path, Path, ...)` will **fail if the destination file already exists**, unless an appropriate option is supplied. For example, allowing replacement of the target:
 
 ```java
 Files.copy(source, destination,
         java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 ```
 
-Đây là các câu lệnh minh họa trong phương thức có `Path` và xử lý `IOException`. `Files.copy` là lựa chọn tốt để sao chép file **mà không cần biến đổi byte**. Các thuộc tính tệp, symbolic link, khả năng sao chép giữa provider và bảo đảm của thao tác được điều chỉnh bởi API/options; không mặc định mọi metadata được giữ nguyên tuyệt đối.
+These are illustrative statements inside a method with `Path` variables and `IOException` handling. `Files.copy` is a good choice to copy a file **without transforming bytes**. File attributes, symbolic links, cross-provider copying, and operation guarantees are governed by the API/options; do not assume all metadata is preserved identically.
 
-**Chọn công cụ theo nhu cầu:** không cần viết lại vòng lặp để sao chép nguyên tệp nếu `Files.copy` đáp ứng hợp đồng. Vòng lặp stream hữu ích khi bạn thật sự phải biến đổi hoặc quan sát nội dung trong lúc đọc/ghi.
+**Pick the tool for the job:** do not rewrite a loop to copy an entire file verbatim if `Files.copy` meets the contract. Stream loops are useful when you genuinely need to transform or observe content during reading/writing.
 
-## 8. Cách chọn API theo kích thước và cách sử dụng
+## 8. Choosing the API by Size and Usage Pattern
 
-| Tình huống | Cách tiếp cận | Vì sao |
+| Scenario | Approach | Why |
 | --- | --- | --- |
-| Tệp nhỏ, có giới hạn rõ, cần toàn bộ byte cùng lúc | `Files.readAllBytes` | Cú pháp đơn giản, dữ liệu ở sẵn trong `byte[]` |
-| Đã có mảng byte nhỏ cần ghi một lần | `Files.write` | Gọn, có thể quy định options tạo/ghi đè/append |
-| Tệp lớn hoặc không biết trước kích thước | `Files.newInputStream` + buffer | Tránh giữ toàn bộ byte cùng lúc |
-| Sinh dữ liệu lớn dần theo thời gian | `Files.newOutputStream` + ghi từng khối | Không phải tích lũy toàn bộ đầu ra trong RAM |
-| Chuyển từ một stream sang một stream | Vòng lặp buffer hoặc `InputStream.transferTo` | Dữ liệu chạy theo luồng |
-| Sao chép tệp nguyên trạng | `Files.copy` | API chuyên dụng và ngắn gọn |
-| Đọc/ghi ở các offset cụ thể của tệp lớn | `FileChannel`/`SeekableByteChannel` khi có yêu cầu | Hỗ trợ vị trí, buffer và mô hình I/O nâng cao |
-| Dữ liệu là **văn bản** chứ không phải nhị phân | `Files.readString/writeString` (Java 11+) hoặc Reader/Writer có charset | Tránh lẫn byte với ký tự |
-| Cần kiểm soát dung lượng đầu vào không tin cậy | Giới hạn byte khi stream và chính sách từ chối | Không phụ thuộc chỉ vào `Files.size` |
+| Small, clearly bounded file needing all bytes at once | `Files.readAllBytes` | Simple syntax, data ready in `byte[]` |
+| Already have a small byte array to write once | `Files.write` | Concise, can specify create/overwrite/append options |
+| Large file or unknown size | `Files.newInputStream` + buffer | Avoids holding all bytes at once |
+| Generating large output incrementally over time | `Files.newOutputStream` + chunk writes | Avoids accumulating full output in RAM |
+| Transferring from one stream to another | Buffer loop or `InputStream.transferTo` | Data flows as a stream |
+| Copying a file verbatim | `Files.copy` | Dedicated and concise API |
+| Reading/writing at specific offsets of a large file | `FileChannel`/`SeekableByteChannel` when required | Supports positioning, buffers, and advanced I/O models |
+| Data is **text** rather than binary | `Files.readString/writeString` (Java 11+) or charset Reader/Writer | Avoids mixing bytes with characters |
+| Need to bound untrusted input size | Byte limit during streaming and rejection policy | Do not rely solely on `Files.size` |
 
-### 8.1. Ngưỡng kích thước là quyết định nghiệp vụ
+### 8.1. Size Thresholds Are a Business Decision
 
-Ví dụ một ứng dụng đặt **ngưỡng minh họa 64 KiB**:
+Suppose an application sets an **illustrative threshold of 64 KiB**:
 
 ```java
 private static final long MEMORY_LIMIT = 64 * 1024;
@@ -399,29 +399,29 @@ static String choose(Path path) throws IOException {
 }
 ```
 
-Đoạn này là **phương thức minh họa trong lớp**, và ứng dụng cần chọn ngưỡng dựa trên nguồn lực thực tế. Ngưỡng 64 KiB ở đây **không phải khuyến nghị bắt buộc của JDK**.
+This is an **illustrative method in a class**, and the application must select its threshold based on real resources. The 64 KiB value here is **not a mandatory JDK recommendation**.
 
-Bản thân phép `Files.size(path)` chỉ báo một kích thước **được quan sát tại thời điểm gọi**, và có thể không chính xác theo một số loại tệp/file system. Tệp có thể thay đổi sau đó. Nếu đầu vào không tin cậy, cần thêm **giới hạn byte trong quá trình đọc**, không chỉ kiểm tra metadata rồi mặc định `readAllBytes` sẽ luôn cấp phát ít bộ nhớ.
+`Files.size(path)` itself only reports a size **observed at the time of the call**, and may be inaccurate for certain file types/file systems. The file may also change afterward. If the input is untrusted, add **a byte limit while reading**, rather than checking metadata and assuming `readAllBytes` will always allocate little memory.
 
-### 8.2. Bộ nhớ tổng cộng quan trọng hơn kích thước của một file
+### 8.2. Total Memory Matters More Than One File's Size
 
-Giả sử 200 yêu cầu chạy đồng thời, mỗi yêu cầu giữ một `byte[]` cỡ 20 MiB. Chỉ riêng vùng byte trong các mảng đã xấp xỉ **4.000 MiB**, chưa tính overhead, cache, thread stacks, object khác hoặc bản sao trong pipeline.
+Suppose 200 concurrent requests run simultaneously, each holding a `byte[]` of roughly 20 MiB. The byte arrays alone consume approximately **4,000 MiB**, not counting overhead, caches, thread stacks, other objects, or pipeline copies.
 
-Nếu thay bằng buffer 8 KiB cho mỗi yêu cầu, dữ liệu buffer phần này chỉ khoảng **1.600 KiB**, nhưng tổng tài nguyên còn phụ thuộc việc có stream/file descriptor, việc xếp hàng dữ liệu ở nơi khác và các thao tác sau đọc.
+If replaced with an 8 KiB buffer per request, this buffer data is only about **1,600 KiB**, though total resources still depend on stream/file descriptors, queuing elsewhere, and post-read processing.
 
-Do đó, ngay cả một tệp được gọi là “nhỏ” vẫn có thể làm quá tải heap khi chương trình giữ quá nhiều bản sao cùng lúc. Thiết kế nên có giới hạn upload/download, số lượng request đồng thời, backpressure và chính sách dừng khi vượt quá giới hạn.
+Therefore, even a supposedly "small" file can overload the heap if the program retains too many concurrent copies. Designs should enforce upload/download caps, concurrency limits, backpressure, and rejection policies when limits are exceeded.
 
-### 8.3. Giới hạn mảng Java
+### 8.3. Java Array Limits
 
-`byte[]` dùng chỉ số kiểu `int` và không thể chứa số lượng phần tử tùy ý. Dù server có heap lớn, **mảng đơn** vẫn có giới hạn phần tử và overhead của JVM. Vì vậy, đối với file kích thước cực lớn, streaming là lựa chọn phù hợp hơn cho copy, checksum, tìm kiếm tuần tự hoặc xử lý block.
+`byte[]` uses `int` indexing and cannot hold an arbitrary number of elements. Even on servers with large heaps, a **single array** still has element count limits and JVM overhead. Hence, for very large files, streaming is the safer choice for copying, checksums, sequential scanning, or block processing.
 
-Không nên coi việc cấp thêm RAM cho JVM là cách duy nhất để “sửa” một đường đọc file không giới hạn. Lựa chọn thuật toán và cách truyền dữ liệu quyết định đáng kể tính an toàn.
+Do not treat adding more JVM RAM as the sole way to "fix" an unbounded file-reading path. Algorithm and data-transfer choices significantly determine safety.
 
-## 9. Kiểm tra byte, tính nguyên vẹn và hiện tượng file thay đổi
+## 9. Verifying Bytes, Integrity, and File Mutation
 
-### 9.1. Đọc byte phải có kỳ vọng nhị phân
+### 9.1. Reading Bytes Requires Binary Expectations
 
-Với các byte `00 01 02 FF`, giá trị `FF` có thể hiện thành `-1` nếu in riêng một `byte` dưới dạng số có dấu trong Java. Điều đó **không phải lỗi dữ liệu**. Để quan sát nội dung nhị phân, có thể in hex bằng `HexFormat` (Java 17+):
+For bytes `00 01 02 FF`, the value `FF` can print as `-1` if you print a single Java `byte` as a signed number. That is **not a data error**. To inspect binary content, you can print hex using `HexFormat` (Java 17+):
 
 ```java
 byte[] bytes = {0, 1, 2, (byte) 0xff};
@@ -429,45 +429,45 @@ String hex = java.util.HexFormat.of().formatHex(bytes);
 // hex = "000102ff"
 ```
 
-Đoạn minh họa trên chạy từ Java 17+. `HexFormat` không có trong Java 7; còn `byte[]` và các API của `Files` đã có từ Java 7.
+This illustrative snippet runs on Java 17+. `HexFormat` does not exist in Java 7; `byte[]` and the `Files` APIs have existed since Java 7.
 
-### 9.2. `Files.mismatch` kiểm tra hai file theo byte
+### 9.2. `Files.mismatch` Compares Two Files Byte-by-Byte
 
-Từ **Java 12**, `Files.mismatch(Path, Path)` trả:
+Since **Java 12**, `Files.mismatch(Path, Path)` returns:
 
-- `-1L` nếu không tìm thấy vị trí khác biệt và hai file có cùng nội dung byte.
-- Chỉ số `long` của byte đầu tiên khác nhau khi có khác biệt.
-- Nếu một file là tiền tố của file kia, vị trí khác biệt là **độ dài file ngắn hơn**.
+- `-1L` if no mismatch position is found and both files have identical byte content.
+- The `long` index of the first differing byte when they differ.
+- If one file is a prefix of the other, the mismatch position is **the length of the shorter file**.
 
 ```java
 long mismatch = Files.mismatch(source, destination);
 boolean identical = mismatch == -1L;
 ```
 
-Đây là đoạn minh họa trong phương thức có xử lý `IOException`. `Files.mismatch` có thể phải đọc dữ liệu và vẫn chịu sự thay đổi đồng thời của file system. Nó giúp **kiểm tra hai file** mà code gọi không phải `readAllBytes` cả hai file để so sánh.
+This is an illustrative snippet inside a method handling `IOException`. `Files.mismatch` may read data and remains subject to concurrent filesystem changes. It lets you **compare two files** without calling `readAllBytes` on both files in caller code.
 
-Nếu đã có mảng byte nhỏ trong RAM, `java.util.Arrays.equals(byteA, byteB)` là cách so sánh nội dung hai mảng. Không dùng `byteA == byteB` để so nội dung vì `==` so sánh **tham chiếu mảng**.
+If you already have small byte arrays in RAM, `java.util.Arrays.equals(byteA, byteB)` compares the contents of two arrays. Do not use `byteA == byteB` to compare contents because `==` compares **array references**.
 
-### 9.3. Hash/checksum khi cần độ tin cậy qua hệ thống
+### 9.3. Hashes/Checksums When Cross-System Reliability Is Needed
 
-Một digest như SHA-256 có thể được tính dần bằng `MessageDigest.update(byte[], offset, length)` trong lúc đọc stream, không cần gom toàn bộ dữ liệu vào RAM. Điều này hữu ích khi cần so sánh qua mạng hoặc kiểm chứng dữ liệu tải về với hash mong đợi.
+A digest like SHA-256 can be computed incrementally using `MessageDigest.update(byte[], offset, length)` while reading a stream, without gathering all data in RAM. This is useful when comparing across a network or verifying downloaded data against an expected hash.
 
-Tuy nhiên, **hash trùng không phải bằng chứng mật mã tuyệt đối rằng hai tệp giống hệt từng byte trong mọi mô hình đe dọa**, và hash không tự xác thực **nguồn** dữ liệu nếu kẻ tấn công có thể thay cả nội dung lẫn hash mong đợi. Khi cần xác minh nguồn tin cậy, sử dụng hash kèm cơ chế ký số/xác thực được thiết kế phù hợp.
+However, **matching hashes are not absolute cryptographic proof that two files are byte-identical under every threat model**, and a hash alone does not authenticate **the origin** of data if an attacker can replace both content and expected hash. When origin verification is needed, pair hashes with properly designed digital signatures/authentication.
 
-### 9.4. Không đoán số byte được ghi khi chỉ nhìn file size trước đó
+### 9.4. Do Not Assume the Bytes Written Match an Earlier File Size
 
-Một file có thể bị append bởi tiến trình khác trong khi đang copy. `Files.size` là phép quan sát, không phải “chốt” dữ liệu. Đối với yêu cầu cần một **snapshot nhất quán**, cần cơ chế tệp tạm, khóa, snapshot ở tầng storage hoặc quy trình đồng bộ phù hợp hệ thống. Một vòng lặp đọc tới EOF tự nó không bảo đảm mọi byte đều thuộc cùng một thời điểm.
+A file may be appended to by another process while being copied. `Files.size` is an observation, not a data "lock". When a **consistent snapshot** is required, use temporary files, locking, storage-level snapshots, or an appropriate application synchronization protocol. A loop reading until EOF does not by itself guarantee all bytes belong to the same instant in time.
 
-## 10. Ví dụ Java 17+ hoàn chỉnh: lựa chọn theo kích thước và kiểm thử round-trip
+## 10. Complete Java 17+ Example: Size-Based Selection and Round-Trip Verification
 
-Chương trình sau tự tạo tệp nhị phân trong **thư mục tạm**, kiểm tra hai chế độ:
+The following program creates binary files in a **temporary directory** and tests two modes:
 
-1. Tệp nhỏ bốn byte: `Files.write` và `Files.readAllBytes`, in hex.
-2. Tệp lớn 131.072 byte: sinh từng block, chọn streaming vì vượt ngưỡng minh họa 64 KiB, sao chép bằng buffer 8 KiB.
-3. Kiểm tra hai file giống nhau theo từng byte, sau đó append một byte để thấy kết quả không còn giống nhau.
-4. Xóa file tạm khi kết thúc để không phụ thuộc dữ liệu bên ngoài.
+1. A small four-byte file: `Files.write` and `Files.readAllBytes`, printed in hex.
+2. A large 131,072-byte file: generated block by block, selecting streaming because it exceeds the illustrative 64 KiB threshold, copied using an 8 KiB buffer.
+3. Verifies both files match byte-for-byte, then appends one byte to show they are no longer identical.
+4. Deletes temporary files on exit so it has no external data dependencies.
 
-Tạo tệp **`FilesByteStrategyDemo.java`**:
+Create file **`FilesByteStrategyDemo.java`**:
 
 ```java
 import java.io.BufferedInputStream;
@@ -558,14 +558,14 @@ public final class FilesByteStrategyDemo {
 }
 ```
 
-Biên dịch bằng **JDK 17+** để dùng `HexFormat`, `Path.of`, `Files.mismatch`:
+Compile with **JDK 17+** to use `HexFormat`, `Path.of`, `Files.mismatch`:
 
 ```bash
 javac --release 17 -Xlint:all -Werror -encoding UTF-8 FilesByteStrategyDemo.java
 java FilesByteStrategyDemo
 ```
 
-**Stdout chính xác trên môi trường kiểm thử thông thường:**
+**Exact stdout in a typical test environment:**
 
 ```text
 small hex = 000102ff
@@ -579,32 +579,32 @@ after append identical = false
 cleanup = ok
 ```
 
-### 10.1. Giải thích tệp nhỏ
+### 10.1. Small File Explanation
 
-`small.bin` chứa đúng bốn byte: `00 01 02 FF`. `readAllBytes` trả `byte[]` dài 4; `HexFormat` in `000102ff`. `Files.size(small)` nhỏ hơn `64 * 1024` nên hàm minh họa `choose` trả `readAllBytes`. Chương trình dùng lựa chọn đó để trình bày cách chọn chiến lược, không phải một hệ thống tự điều phối mọi lời gọi đọc file.
+`small.bin` contains exactly four bytes: `00 01 02 FF`. `readAllBytes` returns a `byte[]` of length 4; `HexFormat` prints `000102ff`. `Files.size(small)` is less than `64 * 1024`, so the illustrative `choose` method returns `readAllBytes`. The program uses that choice to demonstrate strategy selection, not as a system that automatically routes every file read call.
 
-### 10.2. Giải thích tệp lớn
+### 10.2. Large File Explanation
 
-Mảng `block` có 4.096 byte, được ghi **32 lần**, nên file có `4096 × 32 = 131072` byte, lớn hơn ngưỡng `65536`. Hàm `choose` trả `stream`. `copyInChunks` cấp phát buffer 8.192 byte và sao chép tuần tự. Vì input tệp không đổi trong lúc test, `copied bytes = 131072`.
+The `block` array has 4,096 bytes and is written **32 times**, so the file is `4096 × 32 = 131072` bytes, exceeding the `65536` threshold. The `choose` method returns `stream`. `copyInChunks` allocates an 8,192-byte buffer and copies sequentially. Since the input file does not change during the test, `copied bytes = 131072`.
 
-### 10.3. Kiểm chứng đúng byte
+### 10.3. Byte-Exact Verification
 
-`Files.mismatch(large, copy) == -1L` xác nhận hai file bằng nhau từng byte sau khi copy. Sau đó `Files.write(copy, new byte[] {42}, APPEND)` thêm **một byte** vào cuối file đã tồn tại, khiến độ dài đích thành 131.073 và `Files.mismatch(...)` không còn trả `-1L`.
+`Files.mismatch(large, copy) == -1L` confirms the two files are byte-for-byte equal after copying. Next, `Files.write(copy, new byte[] {42}, APPEND)` adds **one byte** to the end of the existing file, making the target length 131,073 and causing `Files.mismatch(...)` to no longer return `-1L`.
 
-Ở đây byte `42` là giá trị thập phân của một byte; không có liên quan tới charset. Chương trình không chuyển payload sang `String` nên dữ liệu nhị phân được giữ nguyên.
+Here byte `42` is the decimal value of a byte; there is no charset involved. The program never converts the payload to `String`, so binary data is preserved intact.
 
-### 10.4. Phạm vi được đảm bảo của ví dụ
+### 10.4. Guaranteed Scope of the Example
 
-- File và thư mục mẫu được tạo tại **vị trí tạm**; không in đường dẫn thực nên output không phụ thuộc tên thư mục.
-- `try-with-resources` đóng stream; `finally` cố xóa các file và thư mục khi hoàn tất.
-- Nếu môi trường không cho phép tạo/đọc/ghi/xóa file tạm hoặc có thay đổi từ tác nhân bên ngoài, chương trình có thể ném `IOException`; đó là giới hạn môi trường I/O.
-- Hàm `choose` chỉ là **heuristic dựa trên `Files.size`**, không phải một bộ đọc **tự động giới hạn dung lượng**. Phần tiếp theo giải thích cách thực thi giới hạn thực tế khi đọc dữ liệu không tin cậy.
+- Sample files and directory are created in a **temporary location**; actual paths are not printed, so output does not depend on directory names.
+- `try-with-resources` closes streams; `finally` attempts to delete the files and directory on completion.
+- If the environment forbids creating/reading/writing/deleting temp files or external actors interfere, the program can throw `IOException`; that is an I/O environment boundary.
+- The `choose` function is merely a **heuristic based on `Files.size`**, not a reader that **automatically enforces size limits**. The next section explains how to enforce real limits when reading untrusted data.
 
-## 11. Đọc có giới hạn dung lượng khi đầu vào không tin cậy
+## 11. Bounded-Size Reading for Untrusted Input
 
-Giả sử dịch vụ chỉ cho phép tối đa `MAX_BYTES` byte trên mỗi yêu cầu. Chỉ kiểm tra `Files.size(path)` trước khi đọc không đủ, vì kích thước có thể thay đổi hoặc metadata có thể không phản ánh đúng số byte sẽ nhận. Cần đếm số byte **thực đọc**, đồng thời từ chối khi vượt giới hạn.
+Suppose a service allows at most `MAX_BYTES` bytes per request. Checking `Files.size(path)` before reading is not enough, because the size can change or metadata may not reflect the actual number of bytes received. You must count the bytes **actually read** and reject when the limit is exceeded.
 
-Một bộ khung xử lý stream:
+A stream-processing skeleton:
 
 ```java
 import java.io.IOException;
@@ -627,82 +627,82 @@ static long consumeAtMost(Path path, long maxBytes)
                 throw new IOException("Input exceeds limit");
             }
             total += count;
-            // Xử lý chính xác count byte ở vị trí [0, count).
+            // Process exactly count bytes at indices [0, count).
         }
     }
     return total;
 }
 ```
 
-Đây là **phương thức để đặt trong lớp Java**. Việc dùng `count > maxBytes - total` tránh lỗi tràn số khi tính `total + count` nếu `total` được quản lý trong giới hạn. Mã **không gom tất cả dữ liệu vào RAM**; việc xử lý từng khối phải được ứng dụng định nghĩa và không nên tự giữ lại toàn bộ các block nếu mục tiêu là giới hạn bộ nhớ.
+This is a **method to place in a Java class**. Using `count > maxBytes - total` prevents integer overflow when evaluating `total + count` while `total` is kept within bounds. The code **does not gather all data in RAM**; per-chunk processing must be defined by the application and should not retain all blocks if the goal is bounding memory.
 
-Nếu chính sách yêu cầu đọc tối đa một số byte và **dừng ngay khi đạt giới hạn mà không kiểm tra phần tiếp theo**, đó là một hợp đồng khác với “từ chối nếu nguồn có nhiều byte hơn giới hạn”. Mẫu ở trên đọc cho đến EOF hoặc đến khi phát hiện vượt giới hạn, phù hợp với chính sách từ chối nguồn quá lớn.
+If policy requires reading up to a byte count and **stopping immediately upon reaching the limit without checking further bytes**, that is a different contract from "reject if the source has more bytes than the limit". The pattern above reads until EOF or until exceeding the limit is detected, fitting a policy that rejects oversized sources.
 
-Nếu cần kiểm tra tính nguyên vẹn hoặc xử lý một upload từ network, ứng dụng cũng phải đặt giới hạn thời gian, tốc độ truyền hoặc quota lưu trữ phù hợp; giới hạn số byte không thay thế những chính sách đó.
+If integrity checks or network uploads are involved, the application must also enforce appropriate timeouts, transfer-rate limits, or storage quotas; a byte-count limit does not replace those policies.
 
-### Có nên gọi `readAllBytes` sau khi `Files.size <= maxBytes`?
+### Should You Call `readAllBytes` After `Files.size <= maxBytes`?
 
-Có thể khi **nguồn đáng tin cậy và ổn định**, dữ liệu nhỏ và API cần toàn bộ byte. Nhưng không coi kiểm tra size là **bảo đảm cứng** trong hệ thống có writer khác hoặc đầu vào đối kháng. Muốn giới hạn cứng trước khi cấp phát lớn, hãy dùng cơ chế đọc có giới hạn và lựa chọn cấu trúc xử lý phù hợp, thay vì `readAllBytes` trên nguồn không kiểm soát.
+You can when **the source is trusted and stable**, the data is small, and the API requires all bytes. However, do not treat a size check as a **hard guarantee** in systems with concurrent writers or adversarial inputs. To enforce hard bounds before large allocations, use a bounded-reading mechanism and appropriate processing structures rather than `readAllBytes` on uncontrolled sources.
 
-## 12. An toàn dữ liệu khi đang ghi file
+## 12. Data Safety While Writing Files
 
-### 12.1. Lỗi giữa chừng và file chỉ được ghi một phần
+### 12.1. Mid-Write Errors and Partially Written Files
 
-Giả sử đầu ra được tạo bằng `Files.newOutputStream` rồi chương trình ném `IOException` sau vài block. Một phần dữ liệu có thể đã nằm trong file đích. `try-with-resources` giúp đóng stream, nhưng **không tự rollback** nội dung file như một giao dịch cơ sở dữ liệu.
+Suppose output is opened via `Files.newOutputStream` and then the program throws `IOException` after a few blocks. Partial data may already reside in the target file. `try-with-resources` closes the stream, but **does not roll back** file contents like a database transaction.
 
-Nếu đây là file cấu hình hoặc artifact quan trọng, có thể thiết kế:
+If this is a critical configuration file or artifact, you can design:
 
-1. Tạo file tạm mới trong thư mục/quyền phù hợp.
-2. Ghi đầy đủ nội dung vào file tạm, đóng và kiểm chứng khi cần.
-3. Thay thế file đích bằng thao tác di chuyển/đổi tên phù hợp; nếu cần nguyên tử, xem xét `StandardCopyOption.ATOMIC_MOVE` và **xử lý tình huống provider không hỗ trợ**.
-4. Dọn dẹp file tạm nếu thất bại; xác định rõ chính sách khôi phục.
+1. Create a new temporary file in an appropriate directory with appropriate permissions.
+2. Write the complete content to the temporary file, close it, and verify as needed.
+3. Replace the target file via an appropriate move/rename operation; if atomicity is needed, consider `StandardCopyOption.ATOMIC_MOVE` and **handle the case where the provider does not support it**.
+4. Clean up the temporary file on failure; define a clear recovery policy.
 
-`Files.move` với `ATOMIC_MOVE` không được bảo đảm luôn hỗ trợ mọi file system hoặc mọi cách thay thế file. Cần test môi trường triển khai và thiết kế xử lý lỗi, không kết luận chỉ cần một dòng `move` là đủ cho mọi yêu cầu durability.
+`Files.move` with `ATOMIC_MOVE` is not guaranteed to be supported on every file system or for every file-replacement pattern. You must test the target deployment environment and design error handling rather than concluding a single `move` line suffices for all durability requirements.
 
-### 12.2. Không ghi đè chỉ vì một đường dẫn trông có vẻ phù hợp
+### 12.2. Do Not Overwrite Just Because a Path Looks Safe
 
-`Path.resolve` hoặc `normalize` xử lý giá trị đường dẫn. Nếu một phần tên file đến từ người dùng, một symbolic link hoặc `..` có thể làm phép mở file chạm đến vị trí ngoài phạm vi dự kiến.
+`Path.resolve` or `normalize` manipulates path values. If part of a filename comes from a user, a symbolic link or `..` can cause file opening to touch a location outside the intended scope.
 
-Một phép kiểm tra `candidate.startsWith(root)` sau normalize chỉ giúp kiểm tra **cú pháp tên đường dẫn**, không tự ngăn thay đổi symbolic link hoặc race giữa kiểm tra và ghi. Khi thao tác với file không tin cậy, phải kết hợp policy về root, quyền, link, thao tác mở an toàn và ranh giới sở hữu dữ liệu.
+A `candidate.startsWith(root)` check after `normalize` checks only **lexical path syntax**, and does not prevent symbolic link changes or races between checking and writing. When working with untrusted files, combine root policies, permissions, link handling, safe open operations, and data-ownership boundaries.
 
-### 12.3. Tránh copy file vào chính nó
+### 12.3. Avoid Copying a File Onto Itself
 
-Khi xử lý `source` và `destination`, đừng giả định hai chuỗi `Path.toString()` khác nhau chắc chắn là hai file khác nhau: symbolic link/hard link có thể dẫn đến cùng file. Nếu dùng output truncate lên file đầu vào, dữ liệu có thể bị mất ngay lúc mở output.
+When handling `source` and `destination`, do not assume two different `Path.toString()` values necessarily refer to two different files: symbolic links/hard links may resolve to the same file. Opening a truncating output onto the input file can destroy data immediately on open.
 
-Với tệp **đã tồn tại** và khi cần xác minh danh tính file, `Files.isSameFile(source, destination)` có thể giúp kiểm tra, nhưng nó có I/O, có thể ném `IOException` và vẫn chịu race condition. Khi copy với mục tiêu tin cậy, chọn API chuyên dụng và chính sách tạo file, file tạm và xác minh phù hợp thay vì tự suy từ chuỗi tên.
+For **existing** files when file identity verification is required, `Files.isSameFile(source, destination)` can help check, though it performs I/O, can throw `IOException`, and remains subject to race conditions. For reliable copying, use dedicated APIs and appropriate file-creation, temporary-file, and verification policies rather than inferring from name strings.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-| Nhầm lẫn | Vấn đề | Cách hiểu đúng |
+| Misconception | Problem | Correct Understanding |
 | --- | --- | --- |
-| `Files.readAllBytes` là lựa chọn tốt cho mọi kích thước file | Dễ OOME khi file lớn hoặc nhiều request đồng thời | Dùng khi biết dữ liệu nhỏ và có giới hạn |
-| `Files.size` là kích thước bất biến suốt quá trình đọc | File có thể thay đổi hoặc metadata có giới hạn | Xem đó là một quan sát/heuristic, đặt quota khi đọc |
-| `read(buffer)` luôn lấp đầy mảng | Lượt đọc có thể ít byte hơn kích thước buffer | Dùng giá trị `count` |
-| `out.write(buffer)` luôn đúng sau mọi lượt `read` | Có thể ghi byte dư hoặc dữ liệu cũ trong buffer | Dùng `out.write(buffer,0,count)` |
-| Ghi dữ liệu bằng `Files.write` không options là “chỉ tạo mới” | File cũ có thể bị truncate và thay thế | Dùng `CREATE_NEW` nếu phải từ chối file tồn tại |
-| `APPEND` đơn lẻ luôn tạo file mới | Có thể lỗi nếu file chưa có | Kết hợp `CREATE` nếu hợp đồng cho phép tạo |
-| Stream tự đóng khi biến ra khỏi scope | Không có bảo đảm đóng kịp thời theo vòng đời biến | Dùng `try-with-resources` |
-| Coi `close()` là rollback khi write lỗi | File có thể đã được ghi một phần | Thiết kế ghi file tạm và thay thế |
-| Đọc byte nhị phân qua `new String` không có rủi ro | Decode theo charset có thể làm thay đổi dữ liệu | Giữ `byte[]`/stream; chỉ decode văn bản đã biết charset |
-| Cho rằng `Files.copy` luôn sao chép mọi metadata | Hành vi chịu API/options/provider | Xác định requirements về attributes |
-| Cho rằng `InputStream.transferTo` tự đóng stream | API không quản lý ownership như vậy | Dùng `try-with-resources` |
-| Cho rằng `transferTo` luôn là zero-copy | Implementation có thể truyền qua buffer | Đo hiệu năng trong môi trường thực |
-| Dùng `int` cho tổng byte cực lớn | Có thể tràn số | Dùng `long` cho byte count |
-| Xác nhận file tồn tại rồi an tâm ghi | Có race TOCTOU và rủi ro link/path traversal | Dùng options đúng và kiểm soát I/O thực |
-| Chỉ so file size để kết luận nội dung giống nhau | Cùng độ dài vẫn có thể khác byte | Dùng `Files.mismatch`, digest hoặc kiểm tra nội dung phù hợp |
-| Mỗi file nhỏ nên có một mảng riêng giữ tới hết request | Nhiều mảng đồng thời tốn heap | Tính tổng memory, streaming khi cần |
-| Truyền đầu vào không tin cậy thẳng vào `readAllBytes` | Không giới hạn byte thực tế được nhận | Áp dụng giới hạn đọc và quota |
-| Coi buffer 8 KiB là “chuẩn tối ưu” | Tốc độ phụ thuộc storage/profiling | Chọn kích thước theo đo đạc và mục tiêu |
+| `Files.readAllBytes` is a good choice for all file sizes | Easily causes OOME on large files or many concurrent requests | Use when data is known to be small and bounded |
+| `Files.size` is an immutable size throughout reading | The file can change or metadata has limitations | Treat it as an observation/heuristic; enforce quotas while reading |
+| `read(buffer)` always fills the array | A read may return fewer bytes than the buffer size | Use the returned `count` value |
+| `out.write(buffer)` is always right after every `read` | Can write trailing garbage or stale buffer data | Use `out.write(buffer,0,count)` |
+| Writing with `Files.write` without options means "create new only" | Existing files can be truncated and replaced | Use `CREATE_NEW` if existing files must be rejected |
+| `APPEND` alone always creates a new file | Can fail if the file does not exist | Combine with `CREATE` if the contract allows creation |
+| Streams close automatically when variables leave scope | No guarantee of timely closure on variable lifetime | Use `try-with-resources` |
+| Treating `close()` as rollback on write failure | The file may already be partially written | Design temp-file write and replacement |
+| Reading binary bytes via `new String` is risk-free | Charset decoding can alter data | Keep `byte[]`/streams; decode only text with a known charset |
+| Assuming `Files.copy` always copies all metadata | Behavior depends on API/options/provider | Specify attribute requirements explicitly |
+| Assuming `InputStream.transferTo` closes streams automatically | The API does not manage ownership that way | Use `try-with-resources` |
+| Assuming `transferTo` is always zero-copy | Implementations may transfer via a buffer | Benchmark performance in the real environment |
+| Using `int` for huge byte totals | Can overflow | Use `long` for byte counts |
+| Checking file existence then writing safely | TOCTOU races and link/path traversal risks | Use proper open options and control actual I/O |
+| Comparing only file size to conclude contents match | Equal lengths can still differ in bytes | Use `Files.mismatch`, digests, or appropriate content checks |
+| Each small file should keep its own array for the entire request | Many concurrent arrays exhaust heap | Account for total memory; stream when needed |
+| Passing untrusted input straight into `readAllBytes` | No limit on bytes actually received | Enforce read limits and quotas |
+| Treating an 8 KiB buffer as the "optimal standard" | Throughput depends on storage/profiling | Choose size via measurement and target goals |
 
-## 14. Bài tập có đáp án
+## 14. Exercises with Answers
 
-### Bài 1 — Chọn API cho hai cỡ tệp
+### Exercise 1 — Choosing APIs for Two File Sizes
 
-Một tiện ích phải đọc một metadata blob 2 KiB và một log nhị phân 12 GiB. API nào phù hợp?
+A utility must read a 2 KiB metadata blob and a 12 GiB binary log. Which APIs are appropriate?
 
-**Đáp án:** Metadata nhỏ, có giới hạn, có thể dùng `Files.readAllBytes` để xử lý gọn. Log 12 GiB không phù hợp với một mảng `byte[]`; dùng `newInputStream` cùng buffer để xử lý tuần tự, hoặc `Files.copy` nếu chỉ muốn sao chép nguyên file. Giới hạn tài nguyên thực tế vẫn phải được xác định theo ứng dụng.
+**Answer:** The small, bounded metadata can use `Files.readAllBytes` for concise handling. The 12 GiB log is unsuitable for a single `byte[]`; use `newInputStream` with a buffer for sequential processing, or `Files.copy` if you only want to copy the whole file. Actual resource limits must still be determined per application.
 
-### Bài 2 — Vì sao vòng lặp dưới đây sai?
+### Exercise 2 — Why Is This Loop Wrong?
 
 ```java
 byte[] buffer = new byte[4096];
@@ -712,76 +712,76 @@ if (count > 0) {
 }
 ```
 
-**Đáp án:** `count` có thể nhỏ hơn 4096. `out.write(buffer)` ghi toàn bộ 4096 byte, kể cả phần không thuộc lượt đọc hợp lệ. Phải gọi `out.write(buffer,0,count)`, và đọc tiếp trong vòng lặp tới `-1`.
+**Answer:** `count` can be less than 4096. `out.write(buffer)` writes all 4096 bytes, including elements outside the valid read. You must call `out.write(buffer,0,count)` and continue reading in a loop until `-1`.
 
-### Bài 3 — Tự chọn ngưỡng không phải chuẩn chung
+### Exercise 3 — A Custom Threshold Is Not a Universal Standard
 
-Một chương trình quyết định file có size nhỏ hơn 64 KiB thì `readAllBytes`. Java có bắt buộc ngưỡng 64 KiB không?
+A program decides to use `readAllBytes` if the file size is under 64 KiB. Does Java mandate a 64 KiB threshold?
 
-**Đáp án:** Không. Đây chỉ là ngưỡng **minh họa của ứng dụng**. Quyết định thực tế phụ thuộc heap, dữ liệu đồng thời, thuật toán và độ tin cậy của metadata.
+**Answer:** No. That is only an **illustrative application threshold**. The real decision depends on heap, concurrency, algorithm, and metadata reliability.
 
-### Bài 4 — Ghi vào file đã tồn tại
+### Exercise 4 — Writing to an Existing File
 
-Nếu gọi `Files.write(path, data)` mà không truyền option trên một tệp đã tồn tại, điều gì có thể xảy ra?
+If you call `Files.write(path, data)` without options on an existing file, what can happen?
 
-**Đáp án:** Với cách mở mặc định tương ứng `CREATE`, `TRUNCATE_EXISTING`, `WRITE`, nội dung cũ có thể bị xóa và thay bằng các byte mới. Nếu muốn tránh ghi đè, dùng `CREATE_NEW` với chính sách lỗi phù hợp.
+**Answer:** With default open behavior equivalent to `CREATE`, `TRUNCATE_EXISTING`, `WRITE`, the old content may be deleted and replaced by the new bytes. To avoid overwriting, use `CREATE_NEW` with an appropriate error policy.
 
-### Bài 5 — Append một byte
+### Exercise 5 — Appending One Byte
 
-Tệp `data.bin` có kích thước 100 byte. Gọi `Files.write(data, new byte[]{42}, APPEND)` trên file đó và không có writer khác. Kích thước dự kiến là bao nhiêu?
+File `data.bin` has size 100 bytes. Call `Files.write(data, new byte[]{42}, APPEND)` on it with no other writers. What is the expected size?
 
-**Đáp án:** 101 byte. Đây là ghi **một byte** ở cuối file; nếu file không tồn tại mà chỉ truyền `APPEND`, không nên giả định nó được tạo. Thêm `CREATE` khi hợp đồng cho phép.
+**Answer:** 101 bytes. This writes **one byte** at the end of the file; if the file did not exist and only `APPEND` was passed, do not assume it will be created. Add `CREATE` when the contract permits.
 
-### Bài 6 — Lựa chọn sao chép
+### Exercise 6 — Copy Options
 
-Nếu chỉ cần sao chép một file nguyên trạng, không cần hash, tiến độ hoặc biến đổi từng byte, có bắt buộc viết vòng lặp stream không?
+If you only need to copy a file verbatim, without hashing, progress tracking, or byte-by-byte transformation, do you have to write a stream loop?
 
-**Đáp án:** Không. `Files.copy(source,destination)` là API chuyên dụng. Nếu muốn thay file đích, xác định rõ `REPLACE_EXISTING` và các yêu cầu metadata; nếu phải thao tác từng khối, dùng stream/`transferTo` theo phiên bản hỗ trợ.
+**Answer:** No. `Files.copy(source,destination)` is the dedicated API. If replacing the target is desired, specify `REPLACE_EXISTING` and metadata requirements; if chunk-level control is required, use streams/`transferTo` according to supported versions.
 
-### Bài 7 — So sánh nội dung file
+### Exercise 7 — Comparing File Contents
 
-Hai file đều dài 10.000 byte. Có thể kết luận chúng bằng nhau không?
+Two files are both 10,000 bytes long. Can we conclude they are equal?
 
-**Đáp án:** Không. Chúng có thể khác nội dung ở bất kỳ byte nào. Trên Java 12+, có thể dùng `Files.mismatch(a,b)` để tìm vị trí khác biệt đầu tiên; kết quả `-1L` khi không có khác biệt theo lần kiểm tra.
+**Answer:** No. They can differ at any byte. On Java 12+, `Files.mismatch(a,b)` can find the first differing position; a result of `-1L` indicates no difference at the time of inspection.
 
-### Bài 8 — Đếm byte rất lớn
+### Exercise 8 — Counting Very Large Byte Totals
 
-Một vòng lặp copy chạy với file vài gigabyte. Vì sao `long copied` thích hợp hơn `int copied`?
+A copy loop runs on multi-gigabyte files. Why is `long copied` better than `int copied`?
 
-**Đáp án:** `int` có thể tràn khi tổng vượt phạm vi số nguyên 32-bit; `long` biểu diễn được tổng byte lớn hơn nhiều. Tuy nhiên nó không tự làm mã copy an toàn khỏi các lỗi I/O hoặc giới hạn dung lượng lưu trữ.
+**Answer:** `int` can overflow when the total exceeds the 32-bit integer range; `long` represents much larger byte totals. However, it does not by itself protect copy code from I/O errors or storage capacity limits.
 
-### Bài 9 — Kiểm soát file không tin cậy
+### Exercise 9 — Controlling Untrusted Files
 
-Một client cung cấp đường dẫn và khẳng định file chỉ 100 KiB; server kiểm tra `Files.size(path)` trước khi `readAllBytes`. Điều gì còn thiếu?
+A client supplies a path claiming the file is only 100 KiB; the server checks `Files.size(path)` before `readAllBytes`. What is missing?
 
-**Đáp án:** Kiểm soát nguồn/đường dẫn và quyền, tính ổn định của tệp giữa các bước, quota thực đọc, giới hạn đồng thời, xử lý file quá lớn và rủi ro symbolic link/path traversal. Nếu dữ liệu không đáng tin, dùng đọc streaming với giới hạn thực tế thay vì tin vào metadata một lần.
+**Answer:** Source/path and permission validation, file stability between steps, actual read quotas, concurrency limits, handling oversized files, and symbolic link/path traversal risks. If data is untrusted, use bounded streaming reads instead of trusting a single metadata check.
 
-### Bài 10 — Hiểu output kiểm thử
+### Exercise 10 — Understanding Test Output
 
-Trong `FilesByteStrategyDemo`, vì sao `after append identical = false` sau khi chương trình đã từng in `byte-for-byte equal = true`?
+In `FilesByteStrategyDemo`, why is `after append identical = false` printed after the program had printed `byte-for-byte equal = true`?
 
-**Đáp án:** Ban đầu `copyInChunks` tạo đích có cùng 131.072 byte; sau đó `Files.write(copy,new byte[]{42},APPEND)` thêm một byte, làm file đích thành 131.073 byte. Hai file không còn có cùng nội dung, nên `Files.mismatch` không trả `-1L`.
+**Answer:** Initially `copyInChunks` produced a target with the same 131,072 bytes; then `Files.write(copy,new byte[]{42},APPEND)` added one byte to the end of the existing file, making the target length 131,073. The two files no longer share identical content, so `Files.mismatch` no longer returns `-1L`.
 
-## 15. Checklist áp dụng cho chương trình Java hiện đại
+## 15. Checklist for Modern Java Programs
 
-- [ ] Xác định dữ liệu **nhị phân hay văn bản**; chỉ decode text khi biết charset.
-- [ ] Chọn `readAllBytes` khi toàn bộ dữ liệu nhỏ, có giới hạn và có lý do cần ở trong RAM.
-- [ ] Chọn stream/buffer hoặc `Files.copy` cho file lớn, file biến động và thao tác copy tuần tự.
-- [ ] Không dùng một `Files.size` đơn lẻ như bảo đảm quota cứng; giới hạn số byte đọc thực tế.
-- [ ] Dùng `out.write(buffer,0,count)` theo số byte `read` trả về.
-- [ ] Dùng `long` cho tổng số byte đã đọc/ghi.
-- [ ] Áp dụng `try-with-resources` cho `InputStream`/`OutputStream` được mở.
-- [ ] Chọn `CREATE_NEW`/`APPEND`/`TRUNCATE_EXISTING` theo đúng quy tắc ghi đè dữ liệu.
-- [ ] Xử lý `IOException`, file không tồn tại, quyền từ chối, file thay đổi và lỗi ghi giữa chừng.
-- [ ] Có chính sách xóa hoặc giữ file đích ghi dở khi thất bại.
-- [ ] Nếu cần bảo toàn nội dung file quan trọng, cân nhắc file tạm và thao tác thay thế theo khả năng file system.
-- [ ] Với dữ liệu lớn và đồng thời, đo **tổng heap**, buffer, số file descriptor và throughput.
-- [ ] Khi kiểm chứng file, so byte hoặc hash phù hợp, không dựa riêng vào kích thước.
-- [ ] Đánh dấu rõ API theo phiên bản: `Files.readAllBytes/write/newInputStream/newOutputStream/copy` (Java 7), `InputStream.transferTo` (Java 9), `Files.mismatch` (Java 12), `HexFormat` (Java 17).
-- [ ] Có test trên file rỗng, file nhỏ, file lớn hơn ngưỡng, đọc ngắn, đường dẫn không hợp lệ, lỗi quyền, append, không được ghi đè và cleanup.
+- [ ] Identify whether data is **binary or text**; decode text only when the charset is known.
+- [ ] Choose `readAllBytes` when total data is small, bounded, and genuinely needed in RAM.
+- [ ] Choose streams/buffers or `Files.copy` for large files, changing files, and sequential copies.
+- [ ] Do not use a single `Files.size` check as a hard quota guarantee; bound actual bytes read.
+- [ ] Use `out.write(buffer,0,count)` according to the byte count returned by `read`.
+- [ ] Use `long` for total bytes read/written.
+- [ ] Apply `try-with-resources` to opened `InputStream`/`OutputStream` instances.
+- [ ] Choose `CREATE_NEW`/`APPEND`/`TRUNCATE_EXISTING` according to data-overwrite rules.
+- [ ] Handle `IOException`, missing files, denied permissions, mutating files, and mid-write failures.
+- [ ] Have a policy for deleting or retaining partially written target files upon failure.
+- [ ] If critical file contents must be preserved, consider temporary files and replacement operations per file system capability.
+- [ ] For large data and concurrency, measure **total heap**, buffers, file descriptors, and throughput.
+- [ ] When verifying files, compare bytes or appropriate hashes rather than relying solely on size.
+- [ ] Note APIs by version: `Files.readAllBytes/write/newInputStream/newOutputStream/copy` (Java 7), `InputStream.transferTo` (Java 9), `Files.mismatch` (Java 12), `HexFormat` (Java 17).
+- [ ] Test empty files, small files, files above threshold, short reads, invalid paths, permission errors, append, no-overwrite, and cleanup.
 
-## 16. Tổng kết
+## 16. Summary
 
-Với `java.nio.file.Files`, **đọc/ghi toàn bộ `byte[]`** là giải pháp đơn giản khi biết rõ kích thước và bộ nhớ cho phép. **Đọc/ghi qua stream theo từng khối** phù hợp hơn khi file lớn, kích thước thay đổi hoặc dữ liệu cần xử lý tuần tự. Các phương thức `Files.copy` và `InputStream.transferTo` giúp giảm mã tự viết trong các trường hợp chuyển byte, nhưng vẫn cần quản lý tài nguyên và hiểu chính sách ghi đè.
+With `java.nio.file.Files`, **reading/writing an entire `byte[]`** is a simple solution when size is known and memory permits. **Streaming read/write in chunks** is better suited when files are large, sizes vary, or data must be processed sequentially. `Files.copy` and `InputStream.transferTo` reduce boilerplate for byte transfers, while still requiring resource management and an understanding of overwrite policies.
 
-Không có một ngưỡng kích thước chuẩn áp dụng cho mọi ứng dụng: `Files.size` là một quan sát về metadata, không phải bảo đảm chống thay đổi hoặc chống hết bộ nhớ. Chọn cách xử lý dựa trên **giới hạn byte, bộ nhớ tổng thể, độ đồng thời, chính sách mở file, yêu cầu nguyên vẹn và rủi ro đầu vào không tin cậy**. Những nguyên tắc này dựa trên NIO.2 từ Java 7 và các tiện ích Java 9/12/17, đều còn phù hợp trong Java hiện đại.
+There is no universal size threshold applicable to every application: `Files.size` is a metadata observation, not a guarantee against mutation or out-of-memory failures. Choose a handling approach based on **byte limits, total memory, concurrency, file-open policies, integrity requirements, and untrusted-input risks**. These principles rest on NIO.2 from Java 7 and Java 9/12/17 utilities, all of which remain relevant in modern Java.

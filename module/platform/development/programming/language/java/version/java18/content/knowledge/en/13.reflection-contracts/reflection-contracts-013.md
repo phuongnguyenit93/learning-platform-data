@@ -1,92 +1,92 @@
-# InvocationTargetException và getCause(): tách lỗi nghiệp vụ của đích khỏi lỗi lời gọi reflection
+# InvocationTargetException and getCause(): Separating Target Business Errors from Reflection Call Errors
 
-> **Chương:** Hợp đồng reflection — **mô-đun:** `JAVA_VERSION_JAVA18`. Bài học thuộc lộ trình Java 18 và tập trung vào hợp đồng Reflection API vẫn còn hiệu lực trên các JDK hiện đại. Bạn sẽ học cách nhận diện lỗi được ném **bên trong phương thức/constructor đích** so với lỗi do **cách gọi reflection**, truy xuất `getCause()`, bảo toàn stack trace và báo lỗi đúng trách nhiệm.
+> **Chapter:** Reflection Contracts — **module:** `JAVA_VERSION_JAVA18`. This lesson belongs to the Java 18 track and focuses on Reflection API contracts that remain valid on modern JDKs. You will learn how to identify errors thrown **inside the target method/constructor** versus errors caused by **the reflection call itself**, extract `getCause()`, preserve stack traces, and report errors with proper responsibility.
 
-Khi gọi phương thức Java theo cách thông thường, exception phát sinh từ phương thức đi thẳng tới caller. Khi dùng `Method.invoke(...)` hoặc `Constructor.newInstance(...)`, exception do mã đích ném được đưa vào một lớp bọc `InvocationTargetException`. Ngược lại, truyền sai receiver, sai số lượng/kiểu tham số, hoặc thiếu quyền truy cập là những vấn đề của thao tác reflection; chúng thường được báo **trực tiếp**, không có lớp bọc `InvocationTargetException`.
+When calling a Java method normally, exceptions thrown by the method go straight to the caller. When using `Method.invoke(...)` or `Constructor.newInstance(...)`, exceptions thrown by target code are wrapped in `InvocationTargetException`. Conversely, passing the wrong receiver, wrong argument count/types, or lacking access permissions are problems with the reflection operation itself; they are usually reported **directly**, without an `InvocationTargetException` wrapper.
 
-Phân biệt hai nguồn lỗi này là điều kiện để chẩn đoán chính xác. Nếu chỉ log tên `InvocationTargetException`, hệ thống sẽ che đi nguyên nhân như `IllegalArgumentException` của nghiệp vụ, `IOException` từ adapter hay `IllegalStateException` của đối tượng đích. Nếu luôn quy mọi `IllegalArgumentException` thành lỗi tham số của reflection, bạn cũng dễ xử lý sai khi chính phương thức đích ném kiểu exception đó.
+Distinguishing these two error sources is essential for accurate diagnostics. If the system only logs the name `InvocationTargetException`, it hides root causes such as a business `IllegalArgumentException`, an `IOException` from an adapter, or an `IllegalStateException` from the target object. And if you blame every `IllegalArgumentException` on reflection argument errors, you will mishandle cases where the target method itself throws that exception type.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích điều kiện phát sinh `InvocationTargetException` tại `Method.invoke` và `Constructor.newInstance`.
-2. Dùng `InvocationTargetException.getCause()` để lấy đúng `Throwable` do mã đích ném.
-3. Phân biệt lỗi nghiệp vụ trong đích với `IllegalAccessException`, `IllegalArgumentException`, `NullPointerException` và lỗi khởi tạo lớp của thao tác reflection.
-4. Nhận diện vì sao **cùng một lớp exception** có thể có ý nghĩa khác nhau tùy vị trí xuất hiện trong chuỗi lỗi.
-5. Viết mã xử lý phù hợp cho exception checked, unchecked và `Error`, không làm mất nguyên nhân.
-6. Áp dụng quy tắc logging, mapping lỗi và chẩn đoán trong ứng dụng sử dụng plugin, DI container, RPC hoặc adapter dựa trên reflection.
+1. Explain the conditions that trigger `InvocationTargetException` in `Method.invoke` and `Constructor.newInstance`.
+2. Use `InvocationTargetException.getCause()` to obtain the exact `Throwable` thrown by target code.
+3. Distinguish target business errors from `IllegalAccessException`, `IllegalArgumentException`, `NullPointerException`, and class initialization errors of the reflection operation.
+4. Recognize why **the same exception class** can have different meanings depending on where it appears in the error chain.
+5. Write appropriate handling for checked exceptions, unchecked exceptions, and `Error`s without losing the cause.
+6. Apply logging, error mapping, and diagnostic rules in applications using reflection-based plugins, DI containers, RPC, or adapters.
 
-## 2. Hợp đồng `InvocationTargetException`
+## 2. `InvocationTargetException` contract
 
-`InvocationTargetException` là một **checked exception**, kế thừa `ReflectiveOperationException`. Theo Javadoc, nó bọc ngoại lệ được ném bởi phương thức hoặc constructor đích khi gọi qua Reflection API.
+`InvocationTargetException` is a **checked exception** extending `ReflectiveOperationException`. According to Javadoc, it wraps an exception thrown by an invoked method or constructor when called via the Reflection API.
 
 ```text
-Ứng dụng
+Application
   |
   | Method.invoke(target, args)
   v
 Reflection API --------------------------------------+
   |                                                  |
-  | kiểm tra receiver, arguments, access             | lỗi tại lời gọi reflection
+  | check receiver, arguments, access                | error in reflection call
   |                                                  +--> IllegalArgumentException,
   |                                                       IllegalAccessException, ...
   v
-Phương thức đích thực sự chạy
+Target method actually runs
   |
-  +--> trả kết quả thành công --> Method.invoke trả kết quả
+  +--> returns result normally --> Method.invoke returns result
   |
-  +--> ném Throwable ---------> InvocationTargetException
+  +--> throws Throwable ---------> InvocationTargetException
                                   |
-                                  +--> getCause() == Throwable của đích
+                                  +--> getCause() == target Throwable
 ```
 
-Với `Constructor.newInstance(...)`, quy tắc tương tự: constructor ném exception thì caller nhận `InvocationTargetException`; còn lỗi chọn constructor, truyền tham số hay truy cập constructor có các lỗi riêng.
+For `Constructor.newInstance(...)`, the rule is similar: if the constructor throws an exception, the caller receives `InvocationTargetException`; whereas errors selecting the constructor, passing arguments, or accessing the constructor have their own exceptions.
 
-### 2.1. `getCause()` là API nên dùng
+### 2.1. `getCause()` is the API to use
 
-`InvocationTargetException.getCause()` trả về ngoại lệ đích đã được bọc. API cũ `getTargetException()` vẫn còn, nhưng Javadoc khuyến nghị dùng `Throwable.getCause()` theo cơ chế exception chaining chung.
+`InvocationTargetException.getCause()` returns the wrapped target exception. The older `getTargetException()` API still exists, yet Javadoc recommends using `Throwable.getCause()` under the standard exception-chaining mechanism.
 
 ```java
 try {
     method.invoke(target, arguments);
 } catch (InvocationTargetException wrapper) {
     Throwable targetFailure = wrapper.getCause();
-    // Phân loại, ghi log hoặc chuyển tiếp targetFailure.
+    // Classify, log, or propagate targetFailure.
 }
 ```
 
-`getCause()` trả về `Throwable`, không phải mặc định `Exception`. Mã đích có thể ném `RuntimeException`, checked exception, hoặc `Error`. Đừng ép kiểu thẳng sang một exception nghiệp vụ cụ thể khi chưa kiểm tra `instanceof`.
+`getCause()` returns `Throwable`, not `Exception` by default. Target code can throw a `RuntimeException`, a checked exception, or an `Error`. Do not cast directly to a specific business exception without checking `instanceof` first.
 
-API cho phép `InvocationTargetException` được tạo với target exception bằng `null`. Trong luồng `Method.invoke` thông thường khi đích thực sự ném lỗi, nguyên nhân sẽ được cung cấp; song một utility hoặc thư viện tạo wrapper thủ công có thể khiến `getCause()` trả `null`. Mã xử lý tổng quát nên có nhánh dự phòng.
+The API allows constructing `InvocationTargetException` with a `null` target exception. In a normal `Method.invoke` flow when the target actually throws an error, the cause is provided; however, a utility or library constructing the wrapper manually can leave `getCause()` returning `null`. General handling code should include a fallback branch.
 
-### 2.2. Không gọi lại phương thức đích để “lấy lỗi thật”
+### 2.2. Do not re-invoke the target method to "get the real error"
 
-Một lỗi sai là thấy wrapper rồi gọi `method.invoke` lại để tìm nguyên nhân. Điều này có thể lặp giao dịch, ghi dữ liệu hai lần hoặc thay đổi trạng thái hệ thống. Chỉ cần đọc `wrapper.getCause()` để truy vết exception của lần thực thi đã thất bại.
+A common mistake is catching the wrapper and calling `method.invoke` again to find the cause. That can repeat transactions, write data twice, or mutate system state. Simply read `wrapper.getCause()` to trace the exception from the failed execution.
 
-## 3. Bảng phân biệt lỗi đích và lỗi tại lời gọi reflection
+## 3. Table distinguishing target errors from reflection call errors
 
-| Tình huống | Exception quan sát ở caller | Nguồn phát sinh |
+| Situation | Exception observed at caller | Origin |
 |---|---|---|
-| Đích ném `IllegalArgumentException` | `InvocationTargetException`; `getCause()` là `IllegalArgumentException` | Mã đích |
-| Đích ném `IOException` | `InvocationTargetException`; cause là `IOException` | Mã đích |
-| Đích ném `IllegalStateException` | `InvocationTargetException`; cause là `IllegalStateException` | Mã đích |
-| Đích ném `AssertionError` | `InvocationTargetException`; cause là `AssertionError` | Mã đích |
-| Truyền receiver sai kiểu cho instance method | `IllegalArgumentException` trực tiếp | Lời gọi reflection |
-| Sai số lượng/kiểu tham số hoặc không thể unbox/convert | `IllegalArgumentException` trực tiếp | Lời gọi reflection |
-| Receiver `null` khi gọi instance method | `NullPointerException` trực tiếp | Lời gọi reflection |
-| Không được truy cập method/constructor | `IllegalAccessException` trực tiếp | Lời gọi reflection |
-| `setAccessible(true)` bị chặn bởi module encapsulation | `InaccessibleObjectException` tại thao tác mở quyền | Thiết lập quyền truy cập |
-| Khởi tạo lớp kích hoạt bởi invocation bị lỗi | `ExceptionInInitializerError` theo hợp đồng của `Method.invoke` / `Constructor.newInstance` | Khởi tạo lớp, trước khi đích hoàn thành |
-| Không tìm thấy method/constructor theo signature | `NoSuchMethodException` tại bước tra cứu | Khâu tìm member |
+| Target throws `IllegalArgumentException` | `InvocationTargetException`; `getCause()` is `IllegalArgumentException` | Target code |
+| Target throws `IOException` | `InvocationTargetException`; cause is `IOException` | Target code |
+| Target throws `IllegalStateException` | `InvocationTargetException`; cause is `IllegalStateException` | Target code |
+| Target throws `AssertionError` | `InvocationTargetException`; cause is `AssertionError` | Target code |
+| Wrong receiver type passed for instance method | Direct `IllegalArgumentException` | Reflection call |
+| Wrong parameter count/type or failed unbox/conversion | Direct `IllegalArgumentException` | Reflection call |
+| `null` receiver when invoking instance method | Direct `NullPointerException` | Reflection call |
+| Not permitted to access method/constructor | Direct `IllegalAccessException` | Reflection call |
+| `setAccessible(true)` blocked by module encapsulation | `InaccessibleObjectException` at access-enabling call | Access setup |
+| Class initialization triggered by invocation fails | `ExceptionInInitializerError` per `Method.invoke` / `Constructor.newInstance` contract | Class initialization, before target finishes |
+| Method/constructor matching signature not found | `NoSuchMethodException` at lookup step | Member lookup |
 
-**Quy tắc phân loại:** bắt `InvocationTargetException` trước, sau đó đọc `getCause()`. Những exception khác phát sinh trực tiếp từ lời gọi hoặc bước chuẩn bị reflection cần được xử lý ở nhánh riêng. Đừng đoán nguồn lỗi chỉ từ tên lớp `IllegalArgumentException`.
+**Classification rule:** catch `InvocationTargetException` first, then read `getCause()`. Other exceptions thrown directly by the call or reflection preparation steps must be handled in separate branches. Never guess the error source solely from the class name `IllegalArgumentException`.
 
-## 4. Thực hành: cùng `IllegalArgumentException` nhưng hai nguồn lỗi khác nhau
+## 4. Practice: same `IllegalArgumentException` from two different sources
 
-Ví dụ sau chạy từ source file trên JDK 18 trở lên. Chương trình tạo một đối tượng, lấy method và constructor công khai, rồi cố ý gây các trường hợp lỗi.
+The following example runs from a source file on JDK 18 or later. The program creates an object, retrieves a public method and constructor, and intentionally triggers error cases.
 
-Tạo `ReflectionFailureLab.java`:
+Create `ReflectionFailureLab.java`:
 
 ```java
 import java.io.IOException;
@@ -100,23 +100,23 @@ public class ReflectionFailureLab {
         public CheckoutService(int initialBalance) {
             if (initialBalance < 0) {
                 throw new IllegalArgumentException(
-                        "Số dư ban đầu không hợp lệ");
+                        "Invalid initial balance");
             }
         }
 
         public int charge(int amount) throws IOException {
             if (amount < 0) {
                 throw new IllegalArgumentException(
-                        "Số tiền thanh toán phải không âm");
+                        "Payment amount must be non-negative");
             }
             if (amount == 0) {
-                throw new IOException("Cổng thanh toán không phản hồi");
+                throw new IOException("Payment gateway did not respond");
             }
             return amount * 2;
         }
 
         public void failWithError() {
-            throw new AssertionError("Lỗi nghiêm trọng tại đích");
+            throw new AssertionError("Severe error at target");
         }
     }
 
@@ -154,97 +154,97 @@ public class ReflectionFailureLab {
         Constructor<CheckoutService> constructor =
                 CheckoutService.class.getConstructor(int.class);
 
-        probe("1. Thành công", () -> charge.invoke(service, 5));
+        probe("1. Success", () -> charge.invoke(service, 5));
 
-        probe("2. Đích ném IllegalArgumentException",
+        probe("2. Target throws IllegalArgumentException",
                 () -> charge.invoke(service, -1));
 
-        probe("3. Đích ném checked IOException",
+        probe("3. Target throws checked IOException",
                 () -> charge.invoke(service, 0));
 
-        probe("4. Sai kiểu tham số reflection",
-                () -> charge.invoke(service, "năm"));
+        probe("4. Wrong reflection parameter type",
+                () -> charge.invoke(service, "five"));
 
-        probe("5. Sai receiver reflection",
+        probe("5. Wrong reflection receiver",
                 () -> charge.invoke("not-a-service", 5));
 
-        probe("6. Receiver null cho instance method",
+        probe("6. Null receiver for instance method",
                 () -> charge.invoke(null, 5));
 
-        probe("7. Constructor đích ném exception",
+        probe("7. Target constructor throws exception",
                 () -> constructor.newInstance(-1));
 
-        probe("8. Sai tham số Constructor.newInstance",
+        probe("8. Wrong argument for Constructor.newInstance",
                 () -> constructor.newInstance("not-an-int"));
 
-        probe("9. Đích ném Error",
+        probe("9. Target throws Error",
                 () -> fail.invoke(service));
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```text
 java ReflectionFailureLab.java
 ```
 
-Kết quả rút gọn dự kiến:
+Expected condensed output:
 
 ```text
-1. Thành công
+1. Success
 SUCCESS: 10
 
-2. Đích ném IllegalArgumentException
+2. Target throws IllegalArgumentException
 TARGET_THROWN: IllegalArgumentException
 
-3. Đích ném checked IOException
+3. Target throws checked IOException
 TARGET_THROWN: IOException
 
-4. Sai kiểu tham số reflection
+4. Wrong reflection parameter type
 REFLECTION_CALL_ERROR: IllegalArgumentException
 
-5. Sai receiver reflection
+5. Wrong reflection receiver
 REFLECTION_CALL_ERROR: IllegalArgumentException
 
-6. Receiver null cho instance method
+6. Null receiver for instance method
 REFLECTION_CALL_ERROR: NullPointerException
 
-7. Constructor đích ném exception
+7. Target constructor throws exception
 TARGET_THROWN: IllegalArgumentException
 
-8. Sai tham số Constructor.newInstance
+8. Wrong argument for Constructor.newInstance
 REFLECTION_CALL_ERROR: IllegalArgumentException
 
-9. Đích ném Error
+9. Target throws Error
 TARGET_THROWN: AssertionError
 ```
 
-Điểm then chốt nằm ở trường hợp 2 và 4: cả hai đều liên quan đến `IllegalArgumentException`, nhưng trường hợp 2 được bọc trong `InvocationTargetException` vì mã nghiệp vụ đã chạy và ném lỗi; trường hợp 4 bị từ chối khi chuẩn bị gọi method, trước khi method đích nhận được tham số.
+The key lies in cases 2 and 4: both involve `IllegalArgumentException`, yet case 2 is wrapped inside `InvocationTargetException` because business code ran and threw the error; case 4 was rejected while preparing the method call, before the target method ever received an argument.
 
-### 4.1. Checked exception trong method đích không thoát trực tiếp
+### 4.1. Checked exceptions in the target method do not escape directly
 
-`CheckoutService.charge` khai báo `throws IOException`. Khi gọi trực tiếp, caller phải xử lý hoặc khai báo `IOException`. Khi gọi qua `Method.invoke`, phần khai báo `throws` của API reflection là `IllegalAccessException` và `InvocationTargetException`; checked `IOException` của đích nằm trong cause.
+`CheckoutService.charge` declares `throws IOException`. On a direct call, the caller must handle or declare `IOException`. When called via `Method.invoke`, the `throws` clause of the reflection API lists `IllegalAccessException` and `InvocationTargetException`; the target's checked `IOException` sits inside the cause.
 
-Điều này không có nghĩa checked exception bị mất. Nó vẫn là đối tượng `Throwable` nguyên gốc và có thể được lấy qua `getCause()`, sau đó chuyển đổi sang error contract phù hợp của adapter.
+This does not mean the checked exception is lost. It remains the original `Throwable` object and can be retrieved via `getCause()`, then translated into the adapter's appropriate error contract.
 
-### 4.2. Constructor ném lỗi cũng được bọc
+### 4.2. Constructor exceptions are also wrapped
 
-Ở trường hợp 7, constructor của `CheckoutService` bắt đầu chạy rồi ném `IllegalArgumentException`. `Constructor.newInstance` bọc lỗi đó vào `InvocationTargetException`. Ở trường hợp 8, tham số `String` không phù hợp tham số `int` của constructor, nên `newInstance` ném `IllegalArgumentException` ngay tại tầng reflection.
+In case 7, `CheckoutService`'s constructor begins executing and throws `IllegalArgumentException`. `Constructor.newInstance` wraps that error in `InvocationTargetException`. In case 8, the `String` argument does not match the constructor's `int` parameter, so `newInstance` throws `IllegalArgumentException` directly at the reflection layer.
 
-Trong mã hiện đại, dùng `getDeclaredConstructor(...)` hoặc `getConstructor(...)` rồi `Constructor.newInstance(...)`. Tránh `Class.newInstance()` vì phương thức này đã deprecated và có hành vi lan truyền exception của constructor khác với API `Constructor.newInstance`.
+In modern code, use `getDeclaredConstructor(...)` or `getConstructor(...)` followed by `Constructor.newInstance(...)`. Avoid `Class.newInstance()`, as that method is deprecated and propagates constructor exceptions differently from `Constructor.newInstance`.
 
-## 5. Ba bước xử lý lỗi an toàn
+## 5. Three steps for safe error handling
 
-Khi viết adapter gọi reflection, nên giữ rõ các nhánh xử lý:
+When writing a reflection invocation adapter, keep the handling branches clear:
 
-1. **Phân biệt nguồn lỗi tại ranh giới `invoke`:** bắt `InvocationTargetException` để biết lỗi đến từ mã đích; bắt các exception reflection trực tiếp cho lỗi cấu hình hoặc gọi sai.
-2. **Giữ nguyên nguyên nhân:** chuyển cause vào exception cấp ứng dụng bằng constructor nhận `Throwable cause`, hoặc truyền tiếp exception nếu hợp đồng cho phép.
-3. **Giữ bối cảnh phù hợp:** bổ sung tên member, loại thao tác và mã định danh request/operation mà không ghi các tham số chứa bí mật.
+1. **Separate error sources at the `invoke` boundary:** catch `InvocationTargetException` to know the error came from target code; catch direct reflection exceptions for misconfiguration or wrong calls.
+2. **Preserve the cause:** pass the cause into an application-level exception using a constructor taking `Throwable cause`, or rethrow if the contract allows.
+3. **Keep appropriate context:** include member name, operation kind, and request/operation ID without logging arguments that contain secrets.
 
-### 5.1. Một adapter giữ phân loại đúng
+### 5.1. An adapter that preserves proper classification
 
-Đoạn mã sau minh họa một adapter gọi method có một đối số; nó giữ nguyên unchecked exception của đích, chuyển checked exception sang wrapper nghiệp vụ, còn lỗi gọi reflection được chuyển sang exception cấu hình riêng:
+The snippet below illustrates an adapter invoking a single-argument method; it preserves the target's unchecked exceptions, converts checked exceptions to a business wrapper, and turns reflection call errors into a dedicated configuration exception:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -283,7 +283,7 @@ public final class ReflectiveInvoker {
             }
 
             throw new TargetCheckedFailure(
-                    "Đích thất bại khi gọi " + method.toGenericString(),
+                    "Target failed when invoking " + method.toGenericString(),
                     cause != null ? cause : wrapper);
 
         } catch (IllegalAccessException
@@ -291,26 +291,26 @@ public final class ReflectiveInvoker {
                  | NullPointerException callFailure) {
 
             throw new ReflectiveCallFailure(
-                    "Không thể gọi " + method.toGenericString(),
+                    "Cannot invoke " + method.toGenericString(),
                     callFailure);
         }
     }
 }
 ```
 
-Cách xử lý trên phù hợp khi contract của adapter cho phép unchecked exception của đích đi ra nguyên trạng. Trong một số framework, bạn có thể muốn bọc **mọi** lỗi của đích vào một kiểu `TargetFailure` để không trộn lỗi nghiệp vụ với lỗi lập trình ở tầng caller. Dù chọn chiến lược nào, hãy giữ cause và phân loại ngay tại nơi gọi reflection.
+The approach above fits when the adapter contract allows target unchecked exceptions to propagate as-is. In some frameworks, you may want to wrap **every** target error into a `TargetFailure` type so business errors are never mixed with programming bugs at the caller layer. Regardless of which strategy you pick, preserve the cause and classify right at the reflection call site.
 
-Lưu ý: nếu `method` bằng `null` thì `method.invoke(...)` ném `NullPointerException` và nhánh xây dựng message sẽ lại truy cập `method.toGenericString()`, tạo thêm lỗi. Adapter dùng trong production nên kiểm tra đối số bắt buộc ngay đầu hàm:
+Note: if `method` is `null`, `method.invoke(...)` throws `NullPointerException`, and the message-building branch would access `method.toGenericString()`, causing a secondary error. Production adapters should validate required arguments up front:
 
 ```java
 java.util.Objects.requireNonNull(method, "method");
 ```
 
-Khi xử lý `Error`, chỉ truyền tiếp nếu chính sách xử lý của hệ thống cho phép; không âm thầm coi nó là lỗi nghiệp vụ có thể retry.
+When handling `Error`, propagate it only if system policy permits; never silently treat it as a retryable business error.
 
-### 5.2. Vì sao phải bắt `InvocationTargetException` trước?
+### 5.2. Why must `InvocationTargetException` be caught first?
 
-`InvocationTargetException` kế thừa `ReflectiveOperationException`. Nếu chỉ có:
+`InvocationTargetException` extends `ReflectiveOperationException`. If you only have:
 
 ```java
 catch (ReflectiveOperationException e) {
@@ -318,29 +318,29 @@ catch (ReflectiveOperationException e) {
 }
 ```
 
-thì code có thể gộp lỗi do đích ném với lỗi truy cập method. Khi cần phân loại, bắt `InvocationTargetException` trước và `ReflectiveOperationException` sau như trong ví dụ `probe`. Nếu đảo thứ tự hai nhánh catch theo quan hệ cha/con trong cùng try, Java compiler sẽ báo nhánh con không thể tới được.
+then code can lump target-thrown errors together with method access errors. When classification is needed, catch `InvocationTargetException` first and `ReflectiveOperationException` afterward, as in the `probe` example. If you reverse the order of two catch blocks with a parent/child relationship in the same `try`, the Java compiler reports the child block as unreachable.
 
-## 6. Khi nào `getCause()` không phải “lỗi gốc cuối cùng”?
+## 6. When is `getCause()` not the "final root cause"?
 
-`getCause()` của `InvocationTargetException` trả về **lỗi mà method/constructor đích ném ra**, không có nghĩa luôn là điểm bắt đầu sâu nhất của một chuỗi nguyên nhân.
+`InvocationTargetException.getCause()` returns the **error thrown by the target method/constructor**, which does not necessarily mean the deepest origin of a cause chain.
 
-Ví dụ phương thức đích có thể bắt `SQLException`, rồi ném `RepositoryException` có cause là `SQLException`:
+For instance, the target method may catch `SQLException` and throw `RepositoryException` with `SQLException` as its cause:
 
 ```text
 InvocationTargetException
-  caused by RepositoryException (do mã đích ném)
-    caused by SQLException (được mã đích gắn vào cause)
+  caused by RepositoryException (thrown by target code)
+    caused by SQLException (attached as cause by target code)
 ```
 
-Ở ranh giới reflection, `wrapper.getCause()` là `RepositoryException`. Tùy mục đích, bạn có thể đọc tiếp `RepositoryException.getCause()` khi chẩn đoán. Nhưng không nên tự động đi tới “root cause” rồi loại bỏ `RepositoryException`, vì wrapper này có thể mang thông tin nghiệp vụ quan trọng như mã giao dịch và ngữ cảnh repository.
+At the reflection boundary, `wrapper.getCause()` is `RepositoryException`. Depending on your purpose, you may inspect `RepositoryException.getCause()` further during diagnostics. However, do not automatically jump to the "root cause" and discard `RepositoryException`, as that wrapper may carry vital business context such as transaction IDs and repository state.
 
-Trường hợp khác: method đích tự sử dụng reflection và ném tiếp `InvocationTargetException` nội bộ. Khi đó, `getCause()` của **wrapper ngoài cùng** có thể là một `InvocationTargetException` khác. Điều này không biến lần `Method.invoke` ngoài thành lỗi infrastructure; chính method đích đã ném object exception đó. Phải xét từng ranh giới lời gọi.
+Another case: the target method itself uses reflection and throws an internal `InvocationTargetException`. In that case, `getCause()` of the **outermost wrapper** may be another `InvocationTargetException`. This does not turn the outer `Method.invoke` into an infrastructure error; the target method itself threw that exception object. Inspect each call boundary separately.
 
-## 7. Stack trace, logging và truyền lỗi qua tầng API
+## 7. Stack traces, logging, and propagating errors across API layers
 
-### 7.1. In toàn bộ chuỗi cause khi chẩn đoán
+### 7.1. Printing the entire cause chain during diagnostics
 
-Cách sau giữ chuỗi lỗi khi ghi stack trace:
+The following preserves the error chain when printing stack traces:
 
 ```java
 catch (InvocationTargetException wrapper) {
@@ -348,35 +348,35 @@ catch (InvocationTargetException wrapper) {
 }
 ```
 
-`Throwable.printStackTrace()` hiển thị cả phần `Caused by`. Trong hệ thống thực tế, dùng logger có thể nhận đối tượng `Throwable` nguyên vẹn:
+`Throwable.printStackTrace()` displays all `Caused by` sections. In production systems, use a logger that accepts the `Throwable` object intact:
 
 ```java
 logger.error("Reflective target failed: {}", method.toGenericString(),
              wrapper.getCause());
 ```
 
-Đoạn logger là ví dụ minh họa API của logging framework, không phải mã Java SE chạy độc lập.
+The logger line is an illustrative example of a logging framework API, not standalone Java SE code.
 
-Nếu chỉ log `wrapper.getMessage()`, thông tin có thể rất ít hoặc `null`, mất tên lỗi và stack trace của method đích. Nếu log cùng một exception ở mọi tầng, hệ thống sẽ tạo nhiều sự kiện trùng gây nhiễu; nên quyết định một tầng chịu trách nhiệm log đầy đủ và để các tầng khác chuyển tiếp nguyên nhân.
+If you log only `wrapper.getMessage()`, the output can be sparse or `null`, losing the error name and the target method's stack trace. If every layer logs the same exception, the system generates noisy duplicate events; decide which single layer owns full logging and let other layers propagate the cause.
 
-### 7.2. Đừng gửi stack trace nội bộ ra client
+### 7.2. Do not expose internal stack traces to clients
 
-Trong HTTP/RPC endpoint, phân loại lỗi nhằm quyết định response:
+In HTTP/RPC endpoints, classify errors to choose the right response:
 
-| Loại lỗi | Hướng xử lý |
+| Error kind | Handling direction |
 |---|---|
-| Đích báo lỗi validate/input theo contract | Trả mã lỗi nghiệp vụ hoặc response được chuẩn hóa |
-| Đích báo lỗi tạm thời với retry policy rõ ràng | Có thể retry theo chính sách nghiệp vụ; cân nhắc idempotency |
-| Lỗi cấu hình reflection, sai method signature, sai receiver | Log như lỗi tích hợp/lập trình; trả lỗi server thích hợp |
-| Không có quyền truy cập theo JPMS | Kiểm tra exports/opens và thiết kế module, không mặc định mở toàn bộ module |
-| `Error` từ đích | Bảo toàn tín hiệu lỗi nghiêm trọng theo chính sách runtime |
-| `ExceptionInInitializerError` | Kiểm tra static initializer và nguyên nhân được báo theo hợp đồng khởi tạo lớp |
+| Target reports validation/input error per contract | Return business error code or standardized response |
+| Target reports transient error with clear retry policy | May retry per business policy; account for idempotency |
+| Reflection configuration error, wrong method signature, wrong receiver | Log as integration/programming error; return appropriate server error |
+| No access permission under JPMS | Check exports/opens and module design; do not open entire modules by default |
+| `Error` from target | Preserve severe error signal per runtime policy |
+| `ExceptionInInitializerError` | Check static initializer and reported cause per class initialization contract |
 
-Không nên trả nguyên văn stack trace, tên class nội bộ hoặc thông tin nhạy cảm tới người dùng cuối. Nhưng trong log chẩn đoán an toàn, lưu tên member, class loader/module khi cần, nơi gọi, loại exception và chuỗi cause.
+Never return raw stack traces, internal class names, or sensitive details to end users. In secure diagnostic logs, record the member name, class loader/module if needed, call site, exception type, and cause chain.
 
-## 8. Những lỗi ở giai đoạn chuẩn bị khác với lỗi ở đích
+## 8. Preparation-stage errors differ from target errors
 
-Thao tác reflection thường có nhiều giai đoạn:
+A reflection operation usually has multiple stages:
 
 ```text
 Class.forName / load class
@@ -385,36 +385,36 @@ Class.forName / load class
 getMethod / getDeclaredMethod
           |
           v
-kiểm tra và cấu hình access
+check and configure access
           |
           v
 Method.invoke / Constructor.newInstance
           |
           v
-mã đích (nếu bắt đầu chạy)
+target code (if execution starts)
 ```
 
-Các lỗi trước khi gọi method có ý nghĩa riêng:
+Pre-invocation errors have distinct meanings:
 
-- `ClassNotFoundException` khi không tìm thấy class theo tên ở bước tra cứu.
-- `NoSuchMethodException` khi không tìm thấy method/constructor với tên và kiểu tham số chính xác.
-- `IllegalAccessException` nếu reflection call phải thực thi kiểm soát truy cập và member không được phép truy cập.
-- `InaccessibleObjectException` có thể xảy ra khi `setAccessible(true)` không thể mở quyền truy cập do module encapsulation. `trySetAccessible()` có thể trả `false` thay vì ném exception đó.
-- `IllegalArgumentException` khi receiver hoặc tham số truyền vào không phù hợp, kể cả sai số lượng tham số hoặc chuyển đổi primitive không hợp lệ.
+- `ClassNotFoundException` when a class cannot be found by name during lookup.
+- `NoSuchMethodException` when no method/constructor matches the exact name and parameter types.
+- `IllegalAccessException` if the reflection call enforces access control and the member is inaccessible.
+- `InaccessibleObjectException` can occur when `setAccessible(true)` cannot open access due to module encapsulation. `trySetAccessible()` can return `false` instead of throwing that exception.
+- `IllegalArgumentException` when receiver or passed arguments are incompatible, including wrong parameter count or invalid primitive conversion.
 
-Không dùng `setAccessible(true)` một cách tràn lan như giải pháp mặc định cho mọi lỗi reflection. Trên JDK hiện đại, Java Platform Module System có quy tắc `exports`/`opens`; API mở access có giới hạn được quy định trong `AccessibleObject`.
+Do not sprinkle `setAccessible(true)` blindly as a default fix for every reflection error. On modern JDKs, the Java Platform Module System enforces `exports`/`opens` rules; bounded access-enabling APIs are defined on `AccessibleObject`.
 
-### 8.1. Khởi tạo lớp thất bại là nhánh riêng
+### 8.1. Class initialization failure is a separate branch
 
-Khi `Method.invoke` gọi static method hoặc `Constructor.newInstance` khởi tạo một class, việc khởi tạo lớp có thể được kích hoạt. Nếu static initializer thất bại, Javadoc khai báo `ExceptionInInitializerError` theo hợp đồng của các thao tác này.
+When `Method.invoke` calls a static method or `Constructor.newInstance` instantiates a class, class initialization may be triggered. If the static initializer fails, Javadoc specifies `ExceptionInInitializerError` under these operations' contracts.
 
-Do đó không nên mặc định rằng mọi exception quan sát thấy khi invoke đều là `InvocationTargetException`. Phân biệt lỗi khởi tạo lớp với exception do **thân** phương thức hoặc constructor đã thực sự chạy và ném.
+Hence, never assume every exception observed during `invoke` is `InvocationTargetException`. Separate class initialization failures from exceptions thrown after the method or constructor **body** actually began executing.
 
-## 9. Kiểm thử mà không phụ thuộc stack trace nguyên văn
+## 9. Testing without depending on verbatim stack traces
 
-Stack trace có thể thay đổi giữa JDK, build và implementation. Thay vì assert một chuỗi stack trace cố định, kiểm thử **kiểu exception và chuỗi cause**.
+Stack traces can vary across JDKs, builds, and implementations. Instead of asserting a fixed stack-trace string, test **exception types and cause chains**.
 
-Ví dụ kiểm thử độc lập theo cách assert bằng Java thông thường:
+Standalone test example using plain Java assertions:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -435,80 +435,79 @@ public class ReflectionFailureAssertions {
 
         try {
             method.invoke(target, -1);
-            throw new AssertionError("Phải nhận InvocationTargetException");
+            throw new AssertionError("Should receive InvocationTargetException");
         } catch (InvocationTargetException wrapper) {
             if (!(wrapper.getCause() instanceof IllegalArgumentException)) {
-                throw new AssertionError("Sai cause", wrapper);
+                throw new AssertionError("Wrong cause", wrapper);
             }
         }
 
         try {
             method.invoke(target, "wrong");
-            throw new AssertionError("Phải nhận IllegalArgumentException");
+            throw new AssertionError("Should receive IllegalArgumentException");
         } catch (IllegalArgumentException expected) {
-            // Sai kiểu tham số tại tầng reflection; không có wrapper.
+            // Wrong parameter type at reflection layer; no wrapper.
         }
 
-        System.out.println("PASS: phân loại lỗi đúng theo nguồn phát sinh");
+        System.out.println("PASS: errors classified accurately by origin");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```text
 java ReflectionFailureAssertions.java
 ```
 
-Bài kiểm thử cho thấy cùng một kiểu `IllegalArgumentException` nhưng xuất hiện ở hai tầng khác nhau. Bạn có thể mở rộng thêm cho checked exception, constructor, static initializer và trường hợp access bị từ chối trong một module boundary.
+This test shows the same `IllegalArgumentException` type appearing at two different layers. You can extend it to checked exceptions, constructors, static initializers, and denied access across a module boundary.
 
-## 10. Ranh giới với các API gọi động khác
+## 10. Boundaries with other dynamic invocation APIs
 
-Mô hình ngoại lệ trong bài này là hợp đồng của **Core Reflection API** `Method.invoke` và `Constructor.newInstance`.
+The exception model in this lesson is the contract of the **Core Reflection API** `Method.invoke` and `Constructor.newInstance`.
 
-- `MethodHandle.invoke` và `MethodHandle.invokeExact` có hợp đồng riêng, khai báo `throws Throwable`; lỗi từ underlying target có thể lan truyền trực tiếp, không tự động có `InvocationTargetException` như Core Reflection.
-- Dynamic proxy qua `InvocationHandler` có cơ chế exception riêng; với checked exception không nằm trong `throws` của interface, proxy có thể phát sinh `UndeclaredThrowableException`. Đây là một wrapper khác với `InvocationTargetException`.
-- Một framework có thể bọc `InvocationTargetException` thêm bằng exception của chính framework, ví dụ exception do plugin loader hoặc DI container định nghĩa. Khi debug, đọc từng lớp cause từ API framework tới lớp reflection rồi tới exception của mã đích.
+- `MethodHandle.invoke` and `MethodHandle.invokeExact` have their own contract declaring `throws Throwable`; errors from the underlying target can propagate directly without automatically being wrapped in `InvocationTargetException` like Core Reflection.
+- Dynamic proxies via `InvocationHandler` have their own exception mechanism; for checked exceptions not in the interface's `throws` clause, a proxy can throw `UndeclaredThrowableException`. That is a different wrapper from `InvocationTargetException`.
+- A framework may wrap `InvocationTargetException` further in its own framework exception, e.g., exceptions defined by a plugin loader or DI container. When debugging, read each cause layer from the framework API through the reflection layer down to the target code exception.
 
-Dù triển khai Core Reflection trên các JDK mới có thay đổi nội bộ kể từ Java 18, ứng dụng nên dựa vào hợp đồng Javadoc công khai của `Method.invoke` và `Constructor.newInstance`, không dựa vào tên class implementation xuất hiện trong một phiên bản stack trace.
+Even though Core Reflection's internal implementation on newer JDKs changed starting in Java 18, applications should rely on the public Javadoc contract of `Method.invoke` and `Constructor.newInstance`, not on internal implementation class names appearing in a particular version's stack trace.
 
-## 11. Checklist khi xử lý sự cố reflection
+## 11. Checklist when troubleshooting reflection issues
 
-1. Xác định rõ lời gọi lỗi tại `getMethod`, `setAccessible`, `Method.invoke` hay `Constructor.newInstance`.
-2. Nếu nhận `InvocationTargetException`, đọc `getCause()` và giữ nguyên object `Throwable` nếu phải báo tiếp.
-3. Nếu nhận `IllegalArgumentException` trực tiếp từ `invoke`, kiểm tra receiver, số lượng và kiểu tham số đã truyền.
-4. Nếu nhận `IllegalAccessException` hoặc `InaccessibleObjectException`, kiểm tra access visibility và ranh giới module.
-5. Nếu nhận `ExceptionInInitializerError`, điều tra static initializer và lỗi khởi tạo class.
-6. Ghi lại `method.toGenericString()`, class/module liên quan và dữ liệu chẩn đoán không nhạy cảm.
-7. Không gọi lại target chỉ để tái tạo exception. Retry chỉ khi nghiệp vụ cho phép và đã xem xét side effects/idempotency.
-8. Không làm mất cause bằng cách tạo `new RuntimeException(e.getMessage())` mà không truyền nguyên nhân.
-9. Phân biệt lỗi nghiệp vụ/target với lỗi wiring reflection trước khi quyết định retry, response status hoặc báo động.
-10. Kiểm tra trên JDK chạy thật; không viết test phụ thuộc vào tên internal reflection accessor hoặc thứ tự stack frame.
+1. Identify clearly whether the call failed at `getMethod`, `setAccessible`, `Method.invoke`, or `Constructor.newInstance`.
+2. If receiving `InvocationTargetException`, read `getCause()` and preserve the `Throwable` object when rethrowing.
+3. If receiving `IllegalArgumentException` directly from `invoke`, check receiver, argument count, and passed types.
+4. If receiving `IllegalAccessException` or `InaccessibleObjectException`, inspect access visibility and module boundaries.
+5. If receiving `ExceptionInInitializerError`, investigate static initializers and class initialization failures.
+6. Record `method.toGenericString()`, relevant class/module, and non-sensitive diagnostic data.
+7. Do not re-invoke the target just to reproduce the exception. Retry only when business rules permit and side effects/idempotency have been considered.
+8. Never drop the cause by writing `new RuntimeException(e.getMessage())` without passing the underlying cause.
+9. Distinguish target/business errors from reflection wiring errors before deciding retries, response status, or alerts.
+10. Test on the actual target JDK; do not write tests depending on internal reflection accessor names or stack frame ordering.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-1. `InvocationTargetException` là checked hay unchecked exception?
-2. `InvocationTargetException.getCause()` khác gì `getTargetException()` theo hướng dẫn Javadoc hiện đại?
-3. Vì sao target ném `IllegalArgumentException` lại khác việc `Method.invoke` ném trực tiếp `IllegalArgumentException`?
-4. Nếu target ném `IOException`, caller dùng `Method.invoke` sẽ bắt kiểu gì ở tầng đầu tiên?
-5. `Constructor.newInstance(-1)` khi constructor ném lỗi khác gì `Constructor.newInstance("abc")` với constructor nhận `int`?
-6. Vì sao không thể ép `getCause()` sang `Exception` trong mọi trường hợp?
-7. Nếu `getCause()` trả `RepositoryException` có cause là `SQLException`, bạn nên giữ thông tin nào khi chuyển lỗi?
-8. Khi `setAccessible(true)` bị từ chối bởi JPMS, đó có phải `InvocationTargetException` từ target không?
-9. Vì sao nên bắt `InvocationTargetException` trước `ReflectiveOperationException`?
-10. Vì sao `MethodHandle.invokeExact` không thể mặc định xử lý giống `Method.invoke`?
-11. Vì sao một lần retry target không nên được thực hiện chỉ để lấy stack trace rõ hơn?
+1. Is `InvocationTargetException` a checked or unchecked exception?
+2. How does `InvocationTargetException.getCause()` differ from `getTargetException()` per modern Javadoc guidance?
+3. Why is the target throwing `IllegalArgumentException` different from `Method.invoke` directly throwing `IllegalArgumentException`?
+4. If the target throws `IOException`, what type does a caller using `Method.invoke` catch at the first layer?
+5. How does `Constructor.newInstance(-1)` when the constructor throws differ from `Constructor.newInstance("abc")` on a constructor taking `int`?
+6. Why can `getCause()` not be cast to `Exception` in every case?
+7. If `getCause()` returns `RepositoryException` whose cause is `SQLException`, what information should you keep when translating the error?
+8. When `setAccessible(true)` is rejected by JPMS, is that an `InvocationTargetException` from the target?
+9. Why should `InvocationTargetException` be caught before `ReflectiveOperationException`?
+10. Why can `MethodHandle.invokeExact` not be handled identically to `Method.invoke` by default?
+11. Why should a target call not be retried solely to obtain a clearer stack trace?
 
-**Tiêu chí hoàn thành:** Bạn có thể nhìn vào vị trí ném exception và chuỗi cause để xác định lỗi thuộc đích hay cơ chế gọi reflection, bảo toàn exception gốc và viết cách xử lý/kiểm thử phù hợp trên JDK hiện đại.
+**Completion criterion:** You can inspect the exception throw site and cause chain to determine whether an error belongs to the target or the reflection invocation mechanism, preserve the original exception, and write appropriate handling/testing on modern JDKs.
 
-## 13. Tài liệu chuẩn
+## 13. Official references
 
-- [Method — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html): hợp đồng `Method.invoke`, conversions, receiver và các exception trực tiếp.
-- [Constructor — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Constructor.html): hợp đồng `Constructor.newInstance` và phân biệt lỗi tham số/lỗi constructor.
-- [InvocationTargetException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/InvocationTargetException.html): `getCause()` và lý do nên dùng thay vì `getTargetException()`.
-- [AccessibleObject — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html): kiểm soát truy cập, `trySetAccessible()` và module encapsulation.
-- [Class — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `getMethod`/`getDeclaredMethod` và lưu ý về `Class.newInstance()` deprecated.
-- [Throwable — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Throwable.html): chuỗi cause, stack trace và chaining.
-- [MethodHandle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): hợp đồng ném `Throwable` của `invoke` và `invokeExact`.
-- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): thay đổi implementation ở Java 18 mà ứng dụng cần phân biệt với hợp đồng API.
-
+- [Method — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Method.html): `Method.invoke` contract, conversions, receiver, and direct exceptions.
+- [Constructor — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Constructor.html): `Constructor.newInstance` contract and distinguishing argument errors from constructor errors.
+- [InvocationTargetException — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/InvocationTargetException.html): `getCause()` and why to prefer it over `getTargetException()`.
+- [AccessibleObject — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/AccessibleObject.html): access control, `trySetAccessible()`, and module encapsulation.
+- [Class — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Class.html): `getMethod`/`getDeclaredMethod` and notes on deprecated `Class.newInstance()`.
+- [Throwable — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Throwable.html): cause chains, stack traces, and chaining.
+- [MethodHandle — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandle.html): `throws Throwable` contract of `invoke` and `invokeExact`.
+- [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416): the Java 18 implementation change that applications must separate from the API contract.

@@ -1,85 +1,85 @@
-# Thuộc tính `type` của `@highlight` và lựa chọn kiểu nhấn mạnh phù hợp
+# The `type` Attribute of `@highlight` and Choosing the Right Emphasis Style
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Java 18 đưa `{@snippet}` vào tài liệu API thông qua **JEP 413**. Tính năng này tiếp tục được hỗ trợ bởi công cụ `javadoc` trong các JDK hiện đại. Khi tài liệu có ví dụ mã, markup tag `@highlight` giúp người đọc chú ý đến phần quan trọng. Thuộc tính **`type`** quyết định *kiểu trình bày* của phần được chọn.
+Java 18 introduced `{@snippet}` into API documentation through **JEP 413**. This feature continues to be supported by the `javadoc` tool in modern JDKs. When documentation includes code examples, the `@highlight` markup tag helps readers notice key parts. The **`type`** attribute determines the *presentation style* of the selected part.
 
-Bài học nằm trong chương **Markup và region** của module `JAVA_VERSION_JAVA18`. Trọng tâm là sử dụng những khả năng hiện còn áp dụng: phân biệt ba giá trị của `type`, chọn kiểu phù hợp với mục đích giải thích API, hiểu sự phụ thuộc vào stylesheet và kiểm chứng trên JDK đang dùng.
+This lesson is part of the **Markup and Regions** chapter of module `JAVA_VERSION_JAVA18`. The focus is on capabilities that remain applicable: distinguishing the three values of `type`, choosing a style suited to the API explanation goal, understanding stylesheet dependence, and verifying on your current JDK.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết đúng cú pháp `@highlight type=bold`, `@highlight type=italic` và `@highlight type=highlighted`.
-- Giải thích vì sao `type` chỉ quyết định **hình thức nhấn mạnh**, trong khi `substring`, `regex` và `region` quyết định **phần nội dung được nhấn mạnh**.
-- Đọc ví dụ có `type` bị lược bỏ và hiểu kiểu mặc định trong standard doclet.
-- Chọn mức nhấn mạnh phù hợp khi diễn giải tên biến, phép gọi API, nhánh xử lý và dòng mã cần chú ý.
-- Kiểm tra CSS class và khả năng đọc của đoạn mã trong Javadoc đã sinh, kể cả khi dự án dùng stylesheet tùy chỉnh.
+- Write `@highlight type=bold`, `@highlight type=italic`, and `@highlight type=highlighted` with proper syntax.
+- Explain why `type` only determines the **emphasis style**, while `substring`, `regex`, and `region` determine **which content is emphasized**.
+- Read examples where `type` is omitted and understand the default style in the standard doclet.
+- Choose appropriate emphasis levels when explaining variable names, API calls, execution branches, and lines needing attention.
+- Check CSS classes and readability of code fragments in generated Javadoc, including when a project uses a custom stylesheet.
 
-> **Phạm vi:** Đây là cú pháp dành cho markup trong `{@snippet}` của Javadoc. Nó không phải một annotation, không phải từ khóa Java, cũng không phải lệnh thay đổi hành vi thực thi của chương trình.
+> **Scope:** This syntax belongs to markup inside Javadoc `{@snippet}`. It is not an annotation, not a Java keyword, and not an instruction that alters program runtime behavior.
 
-## 1. Nhắc lại: `@highlight` gồm hai quyết định độc lập
+## 1. Recap: `@highlight` Consists of Two Independent Decisions
 
-Khi thêm một chỉ dẫn `@highlight`, người viết thực chất trả lời hai câu hỏi:
+When adding a `@highlight` directive, the author effectively answers two questions:
 
-1. **Nhấn mạnh chữ nào?** Chọn dòng hiện tại, chuỗi con trong dòng bằng `substring`, phần khớp mẫu bằng `regex`, hoặc mở rộng trên nhiều dòng bằng `region`.
-2. **Nhấn mạnh bằng cách nào?** Chọn `type=bold`, `type=italic` hay `type=highlighted`.
+1. **Which text to emphasize?** Select the current line, a substring on the line using `substring`, a pattern match using `regex`, or span multiple lines using `region`.
+2. **How to emphasize it?** Choose `type=bold`, `type=italic`, or `type=highlighted`.
 
-Cú pháp tổng quát:
+General syntax:
 
 ~~~text
-// @highlight [substring="văn bản" | regex="biểu thức"] [region="tên"] [type=bold|italic|highlighted]
+// @highlight [substring="text" | regex="expression"] [region="name"] [type=bold|italic|highlighted]
 ~~~
 
-Trong Java, markup nằm ở phần comment cuối dòng. Ví dụ:
+In Java, markup appears inside end-of-line comments. For example:
 
 ~~~java
 int attempts = 3; // @highlight substring="attempts" type=bold
 ~~~
 
-Khi sinh tài liệu:
+When generating documentation:
 
-- Nội dung `int attempts = 3;` vẫn xuất hiện.
-- Từ `attempts` được gắn kiểu nhấn mạnh `bold`.
-- Phần `// @highlight ...` bị lược khỏi khối mã mà người đọc thấy.
+- The content `int attempts = 3;` still appears.
+- The word `attempts` receives the `bold` emphasis style.
+- The `// @highlight ...` part is stripped from the code block seen by readers.
 
-Nếu không có `substring` hoặc `regex`, phần được nhấn sẽ là **cả dòng** theo phạm vi mặc định. Nếu có `region`, cùng quy tắc chọn chữ được áp dụng qua các dòng thuộc region đó. **`type` không thay đổi phạm vi chọn.**
+If neither `substring` nor `regex` is given, the emphasized part is the **entire line** by default scope. If `region` is present, the same text selection rule applies across the lines in that region. **`type` does not change the selection scope.**
 
-Để tránh nhầm lẫn, có thể hình dung chuỗi xử lý như sau:
+To avoid confusion, visualize the processing pipeline as follows:
 
 ~~~text
-Nội dung snippet
+Snippet content
       |
       v
-Xác định phạm vi: dòng / region
+Determine scope: line / region
       |
       v
-Xác định đoạn được chọn: toàn phạm vi / substring / regex
+Determine selected span: full scope / substring / regex
       |
       v
-Áp dụng kiểu: bold / italic / highlighted
+Apply style: bold / italic / highlighted
       |
       v
-Khối mã trong HTML Javadoc
+Code block in Javadoc HTML
 ~~~
 
-## 2. Ba giá trị hợp lệ của `type`
+## 2. Three Valid Values of `type`
 
-Theo **JavaDoc Documentation Comment Specification** của standard doclet, danh sách giá trị hợp lệ gồm **`bold`, `italic` và `highlighted`**. Tên kiểu được chuyển thành một **CSS class** trong HTML sinh ra; stylesheet của Javadoc hoặc stylesheet dự án quyết định cách hiển thị cuối cùng.
+According to the **JavaDoc Documentation Comment Specification** for the standard doclet, the valid values are **`bold`, `italic`, and `highlighted`**. The style name is converted into a **CSS class** in the generated HTML; the Javadoc stylesheet or project stylesheet determines the final appearance.
 
-| Giá trị | Hiệu ứng điển hình với stylesheet chuẩn | Khi nào nên dùng | Điều cần lưu ý |
+| Value | Typical Effect with Standard Stylesheet | When to Use | What to Watch Out For |
 | --- | --- | --- | --- |
-| `type=bold` | Chữ được chọn hiển thị **đậm**. | Tên API hoặc biểu thức trọng tâm cần người đọc nhận ra ngay. | Phần quá dài nếu đều in đậm sẽ khó phân cấp thị giác. |
-| `type=italic` | Chữ được chọn hiển thị *nghiêng*. | Chú thích nhẹ cho một tên, tham số, hoặc từ đang giải thích trong dòng mã. | Chữ nghiêng trong font monospace có thể khó đọc ở cỡ nhỏ; nên dùng tiết chế. |
-| `type=highlighted` | Phần được chọn có kiểu nổi bật rõ, thường dựa vào màu nền hoặc tương phản màu. | Một dòng quyết định, thao tác dễ bỏ sót, hoặc điểm khác biệt cần nhìn thấy khi quét nhanh. | Màu cụ thể phụ thuộc stylesheet và theme, nên cần kiểm tra độ tương phản. |
+| `type=bold` | Selected text renders in **bold**. | Key API names or expressions readers should spot immediately. | If too long a span is bolded, visual hierarchy suffers. |
+| `type=italic` | Selected text renders in *italic*. | Light emphasis for a name, parameter, or term being explained on a line. | Italic in monospace fonts can be hard to read at small sizes; use sparingly. |
+| `type=highlighted` | Selected part receives prominent styling, typically via background color or contrast. | A decisive line, an easily overlooked step, or a difference to notice while skimming. | Exact colors depend on stylesheet and theme, so check contrast. |
 
-Bảng mô tả **cách dùng được khuyến nghị**, không phải quy tắc bắt buộc của ngôn ngữ. Javadoc không tự hiểu rằng `bold` nghĩa là “tên phương thức”, `italic` nghĩa là “tham số” hay `highlighted` nghĩa là “cảnh báo”. Ý nghĩa sư phạm đến từ lời giải thích đi kèm và cách bạn dùng thống nhất trong tài liệu.
+This table describes **recommended usage**, not a mandatory language rule. Javadoc does not inherently know that `bold` means "method name", `italic` means "parameter", or `highlighted` means "warning". Pedagogical meaning comes from the accompanying explanation and consistent usage in your documentation.
 
-### 2.1. `type=bold`: nhấn mạnh rõ nhưng gọn
+### 2.1. `type=bold`: Clear Yet Compact Emphasis
 
-Ví dụ, ta cần chỉ ra phương thức chuẩn hóa chuỗi trước khi kiểm tra dữ liệu:
+For example, suppose we want to point out the method that normalizes a string before validating data:
 
 ~~~java
 /**
- * Chuẩn hóa chuỗi trước khi kiểm tra:
+ * Normalizes a string before checking:
  * {@snippet :
  *     String normalized = input.strip(); // @highlight substring="strip" type=bold
  *     boolean empty = normalized.isBlank();
@@ -89,20 +89,20 @@ public class BoldSnippetDoc {
 }
 ~~~
 
-Nội dung chữ được hiển thị trong tài liệu:
+Text displayed in the documentation:
 
 ~~~java
 String normalized = input.strip();
 boolean empty = normalized.isBlank();
 ~~~
 
-Trên trang HTML, phần `strip` được nhấn đậm. Dòng còn lại giữ cách trình bày thông thường. `String.strip()` và `String.isBlank()` là các API ổn định từ Java 11, vẫn hữu ích trong các JDK hiện đại.
+On the HTML page, `strip` is rendered bold. The remaining line keeps standard styling. `String.strip()` and `String.isBlank()` are stable APIs since Java 11 and remain useful in modern JDKs.
 
-Kiểu `bold` phù hợp khi bạn muốn người đọc **nhận diện chính xác tên phương thức hoặc biến** mà không làm nổi cả dòng.
+The `bold` style works well when you want readers to **identify the exact method or variable name** without highlighting the whole line.
 
-### 2.2. `type=italic`: nhấn nhẹ vào một thành phần
+### 2.2. `type=italic`: Light Emphasis on One Component
 
-Giả sử tài liệu minh họa cách chuyển đổi tên đầu vào thành giá trị dùng để lưu trữ:
+Suppose the documentation illustrates converting an input name into a value for storage:
 
 ~~~java
 /**
@@ -116,11 +116,11 @@ public class ItalicSnippetDoc {
 }
 ~~~
 
-Ở dòng thứ hai, từ `normalized` được hiển thị theo kiểu *italic* của stylesheet. Dòng thứ ba không bị tác động vì chỉ dẫn không khai báo region.
+On the second line, `normalized` is rendered in the stylesheet's *italic* style. The third line is unaffected because the directive declares no region.
 
-`italic` có ích khi tác giả đang giới thiệu một biến trung gian. Tuy nhiên, nếu mục tiêu là làm bật một thao tác dễ gây lỗi hoặc một điểm cần nhìn thấy rất nhanh, `bold` hoặc `highlighted` thường dễ nhận ra hơn. Nên dùng `italic` sau khi kiểm tra xem font monospace của giao diện có phân biệt đủ rõ chữ nghiêng và chữ thường hay không.
+`italic` is useful when introducing an intermediate variable. However, if the goal is to draw attention to an error-prone operation or something that must be spotted quickly, `bold` or `highlighted` is usually easier to notice. Use `italic` after checking whether the UI monospace font distinguishes italic text clearly from upright text.
 
-### 2.3. `type=highlighted`: tạo điểm tập trung thị giác
+### 2.3. `type=highlighted`: Creating a Visual Focal Point
 
 ~~~java
 /**
@@ -135,13 +135,13 @@ public class HighlightedSnippetDoc {
 }
 ~~~
 
-Trong khối mã đã sinh, chỉ dòng `if (normalized.isBlank()) {` được áp dụng class `highlighted`. Hai dòng bên trong khối `if` không tự động nhận class chỉ vì chúng nằm trong cặp ngoặc nhọn.
+In the generated code block, only the line `if (normalized.isBlank()) {` receives the `highlighted` class. The two lines inside the `if` block do not automatically inherit the class just because they sit inside curly braces.
 
-`highlighted` phù hợp với câu lệnh điều kiện cần chú ý, bước có tác động quan trọng đến luồng xử lý hoặc chỗ khác nhau giữa hai cách sử dụng API. Hiệu ứng có thể sử dụng màu và không nên đoán màu cụ thể của trang từ tên `highlighted`.
+`highlighted` suits conditional checks worth noticing, steps with major impact on control flow, or differences between two ways of using an API. The effect may use color, and you should not assume a specific page color from the name `highlighted`.
 
-## 3. Nếu không ghi `type` thì sao?
+## 3. What Happens If `type` Is Omitted?
 
-Với standard doclet, **kiểu tô nổi bật mặc định là `bold`**. Vì vậy hai chỉ dẫn sau nhằm tạo cùng kiểu nhấn mạnh cho từ `strip`:
+In the standard doclet, **the default highlight style is `bold`**. Therefore, the following two directives aim to produce the same emphasis style for `strip`:
 
 ~~~java
 String value = input.strip(); // @highlight substring="strip"
@@ -151,19 +151,19 @@ String value = input.strip(); // @highlight substring="strip"
 String value = input.strip(); // @highlight substring="strip" type=bold
 ~~~
 
-Trong nhiều trường hợp, bỏ `type` giúp comment gọn hơn. Viết tường minh `type=bold` có thể hữu ích khi cùng một ví dụ hoặc nhóm tài liệu sử dụng cả `italic` và `highlighted`: người bảo trì dễ thấy chủ đích định dạng.
+In many cases, omitting `type` keeps the comment shorter. Writing `type=bold` explicitly can be helpful when the same example or set of docs also uses `italic` and `highlighted`: maintainers can immediately see the formatting intent.
 
-**Đừng đồng nhất kiểu mặc định với `highlighted`.** Ba tên kiểu đều là các lựa chọn hợp lệ, còn mặc định standard doclet dùng `bold`. Khi dự án tùy chỉnh CSS, hiệu ứng thực tế của `bold` vẫn có thể được định nghĩa lại.
+**Do not equate the default style with `highlighted`.** All three style names are valid choices, while the standard doclet defaults to `bold`. When a project customizes CSS, the actual appearance of `bold` can still be redefined.
 
-Nếu tài liệu nội bộ dùng stylesheet riêng, cách đáng tin cậy nhất là sinh HTML với đúng cấu hình triển khai rồi xem trực tiếp.
+If internal documentation uses a custom stylesheet, the most reliable approach is to generate HTML with the exact deployment configuration and inspect it directly.
 
-## 4. Một ví dụ so sánh đủ ba kiểu
+## 4. A Single Example Comparing All Three Styles
 
-Tạo file `HighlightTypesDoc.java` với một Javadoc comment chứa cả ba kiểu:
+Create `HighlightTypesDoc.java` with one Javadoc comment containing all three styles:
 
 ~~~java
 /**
- * Các vị trí trọng tâm khi kiểm tra dữ liệu người dùng:
+ * Focal points when validating user input:
  *
  * {@snippet :
  *     String normalized = raw.strip();                  // @highlight substring="strip" type=bold
@@ -177,9 +177,9 @@ public class HighlightTypesDoc {
 }
 ~~~
 
-Đây là **một mảnh mã minh họa**, có biến `raw` được giả định đã khai báo ở ngữ cảnh bên ngoài; snippet không nhất thiết phải là chương trình Java có thể biên dịch độc lập.
+This is an **illustrative code fragment** where variable `raw` is assumed to be declared in an outer context; a snippet does not have to be a standalone compilable Java program.
 
-Nội dung chữ mà Javadoc trình bày:
+Text content presented by Javadoc:
 
 ~~~java
 String normalized = raw.strip();
@@ -189,67 +189,67 @@ if (missing) {
 }
 ~~~
 
-Ba tác động độc lập:
+Three independent effects:
 
-1. `strip` được nhấn **đậm** vì `substring="strip" type=bold`.
-2. `isBlank` được nhấn *nghiêng* vì `substring="isBlank" type=italic`.
-3. Toàn bộ dòng `if (missing) {` được áp dụng kiểu `highlighted` do không có `substring`/`regex`.
+1. `strip` is rendered **bold** because of `substring="strip" type=bold`.
+2. `isBlank` is rendered *italic* because of `substring="isBlank" type=italic`.
+3. The entire line `if (missing) {` receives the `highlighted` style because neither `substring` nor `regex` is specified.
 
-Các comment điều khiển không xuất hiện trong khối mã. Câu lệnh `throw` và dấu `}` ở hai dòng sau không bị tô theo kiểu `highlighted`, vì không có region kéo dài.
+The control comments do not appear in the code block. The `throw` statement and closing `}` on the next two lines do not receive `highlighted`, because no region extends over them.
 
-Điểm mạnh của ví dụ nằm ở **sự phân cấp**: tên phương thức chính nhận trọng tâm rõ, lời gọi hỗ trợ có mức nhấn nhẹ, còn câu lệnh quyết định nhánh được làm nổi ở cấp toàn dòng. Một tài liệu khác có thể ưu tiên cách trình bày khác; trước khi chọn, hãy xác định người đọc cần nhận ra điều gì.
+The strength of this example lies in **visual hierarchy**: the primary method name gets clear emphasis, the helper call gets light emphasis, and the branching statement is highlighted at the full-line level. Another document might prioritize differently; before choosing, decide what the reader needs to notice.
 
-## 5. `type` kết hợp với `substring`, `regex` và toàn dòng
+## 5. Combining `type` with `substring`, `regex`, and Full Lines
 
-`type` chỉ chọn **kiểu**; các thuộc tính còn lại quyết định **văn bản**:
+`type` chooses only the **style**; the remaining attributes determine the **text**:
 
-| Ví dụ markup comment | Phần được chọn | Kiểu |
+| Markup Comment Example | Selected Part | Style |
 | --- | --- | --- |
-| `// @highlight type=bold` | Toàn bộ dòng có comment. | `bold` |
-| `// @highlight substring="strip" type=italic` | Mọi lần xuất hiện của chuỗi `strip` trên dòng. | `italic` |
-| `// @highlight regex='get[A-Z][a-z]+' type=bold` | Các đoạn phù hợp mẫu regex trên dòng. | `bold` |
-| `// @highlight substring="null" type=highlighted` | Mọi lần xuất hiện của chữ `null` trên dòng. | `highlighted` |
-| `// @highlight substring="value"` | Mọi lần xuất hiện của `value` trên dòng. | Mặc định `bold` |
+| `// @highlight type=bold` | Entire line containing the comment. | `bold` |
+| `// @highlight substring="strip" type=italic` | Every occurrence of literal `strip` on the line. | `italic` |
+| `// @highlight regex='get[A-Z][a-z]+' type=bold` | Segments matching the regex pattern on the line. | `bold` |
+| `// @highlight substring="null" type=highlighted` | Every occurrence of `null` on the line. | `highlighted` |
+| `// @highlight substring="value"` | Every occurrence of `value` on the line. | Default `bold` |
 
-### 5.1. Với `substring`: không có hiểu biết về cú pháp Java
+### 5.1. With `substring`: No Awareness of Java Syntax
 
 ~~~java
 String statusText = "status=" + status; // @highlight substring="status" type=italic
 ~~~
 
-`substring="status"` khớp cả bên trong tên `statusText`, chuỗi `"status="` và tên biến `status`. Công cụ chọn **văn bản**, không kiểm tra loại token Java.
+`substring="status"` matches inside the identifier `statusText`, inside the string `"status="`, and at the variable `status`. The tool selects **text**, without checking Java token kinds.
 
-Nếu cần chọn đúng một tên theo quy tắc cụ thể, dùng regex để giới hạn kết quả, hoặc đơn giản điều chỉnh ví dụ sao cho phần cần nhấn có vị trí rõ ràng.
+If you need to select an exact name by specific rules, use a regex to narrow matches, or simply adjust the example so the target appears unambiguously.
 
-### 5.2. Với `regex`: chọn một mẫu rồi áp kiểu
+### 5.2. With `regex`: Match a Pattern, Then Apply a Style
 
 ~~~java
 String id1 = "A", id2 = "B"; // @highlight regex='id[0-9]+' type=bold
 ~~~
 
-Cả `id1` và `id2` được nhấn `bold`, vì cả hai cùng khớp mẫu. Lựa chọn `type` **không thay đổi biểu thức chính quy**. Nếu viết `type=italic`, cùng hai đoạn sẽ được nhấn nghiêng.
+Both `id1` and `id2` are styled `bold` because both match the pattern. Choosing `type` **does not alter the regular expression**. If you write `type=italic`, the same two spans are italicized.
 
-Với regex phức tạp, phải chú ý cú pháp `java.util.regex.Pattern` và cách đặt dấu nháy của thuộc tính markup. Luôn kiểm tra ví dụ cả ở trường hợp khớp và trường hợp không khớp.
+For complex regexes, pay attention to `java.util.regex.Pattern` syntax and how markup attribute quotes are placed. Always test examples with both matching and non-matching cases.
 
-### 5.3. Với cả dòng: giới hạn mạnh hơn cần thiết có thể gây nhiễu
+### 5.3. With Full Lines: Highlighting More Than Needed Creates Noise
 
 ~~~java
 if (input == null) { // @highlight type=highlighted
 ~~~
 
-Không có `substring`/`regex` nên toàn bộ dòng `if (input == null) {` được làm nổi. Cách này thường phù hợp nếu mục đích giải thích là **điều kiện kiểm tra**, chứ không riêng từ `null`.
+Without `substring`/`regex`, the whole line `if (input == null) {` is highlighted. This is appropriate when the explanation focuses on the **guard condition itself**, rather than just the word `null`.
 
-Nếu chỉ muốn người đọc chú ý tới việc kiểm tra giá trị `null`:
+If you only want readers to notice the `null` value check:
 
 ~~~java
 if (input == null) { // @highlight substring="null" type=bold
 ~~~
 
-Hai cách dùng khác nhau ở **phần được chọn** lẫn **kiểu**. Người viết nên chọn mức đủ để truyền đạt ý tưởng, không mặc định tô cả dòng cho mọi ví dụ.
+The two forms differ in both **selected span** and **style**. Authors should choose just enough emphasis to convey the point rather than highlighting entire lines by default in every example.
 
-## 6. Kết hợp `type` với phạm vi nhiều dòng
+## 6. Combining `type` with Multi-Line Scope
 
-Khi muốn áp cùng một kiểu cho nhiều vị trí, dùng `region` để mở vùng và `@end` để kết thúc. Trong ví dụ sau, mỗi lần xuất hiện của từ `normalized` trong vùng được nhấn đậm:
+When you want to apply the same style across multiple locations, use `region` to open a scope and `@end` to close it. In the following example, every occurrence of `normalized` in the region is bolded:
 
 ~~~java
 /**
@@ -266,7 +266,7 @@ public class HighlightRegionTypeDoc {
 }
 ~~~
 
-Văn bản hiển thị:
+Displayed text:
 
 ~~~java
 String normalized = input.strip();
@@ -275,60 +275,60 @@ System.out.println(normalized);
 System.out.println("finished");
 ~~~
 
-Ba lần xuất hiện `normalized` ở ba dòng đầu được nhấn `bold`; dòng `"finished"` ở ngoài vùng không chịu ảnh hưởng của markup. Dòng comment `@highlight ... :` và `@end ...` bị loại khỏi mã hiển thị.
+The three occurrences of `normalized` on the first three lines are bolded; the `"finished"` line outside the region is unaffected by the markup. The `@highlight ... :` and `@end ...` comment lines are stripped from the rendered code.
 
-Hai chi tiết quan trọng:
+Two important details:
 
-- `region="normalize"` điều khiển **phạm vi** của `@highlight` cho đến marker `@end region="normalize"`.
-- Dấu `:` cuối markup comment khiến vùng bắt đầu từ **dòng kế tiếp**. Nhờ đó comment điều khiển có thể đứng riêng, dễ đọc trong file nguồn.
+- `region="normalize"` controls the **scope** of `@highlight` up to the `@end region="normalize"` marker.
+- The trailing `:` on the markup comment starts the region on the **next line**. This lets the control comment sit on its own readable line in source code.
 
-Khi sử dụng region cho kiểu `highlighted` trên nhiều dòng, cân nhắc lượng nội dung được đánh dấu. Tô nổi quá nhiều dòng làm phần cần chú ý không còn nổi bật.
+When applying `highlighted` over a multi-line region, consider how much content gets marked. Highlighting too many lines keeps the important part from standing out.
 
-### Region chọn nội dung và region áp dụng kiểu
+### Content-Selecting Regions vs. Style-Applying Regions
 
-Một external snippet có thể dùng `{@snippet file="Example.java" region="example"}` để **chọn đoạn mã được đưa vào tài liệu**. Còn `@highlight region="focus" type=bold` dùng `region` để **mở rộng nơi áp dụng cách nhấn mạnh**.
+An external snippet can use `{@snippet file="Example.java" region="example"}` to **choose which code fragment is included in documentation**. Meanwhile, `@highlight region="focus" type=bold` uses `region` to **extend where emphasis is applied**.
 
-Chúng giải quyết hai bài toán khác nhau. Thuộc tính `type` của `@highlight` không làm thay đổi đoạn mã mà thẻ `{@snippet}` chọn từ file bên ngoài.
+They solve two different problems. The `type` attribute of `@highlight` does not change which code fragment `{@snippet}` extracts from an external file.
 
-## 7. Thực hành: quyết định kiểu nhấn mạnh theo mục đích truyền đạt
+## 7. Practice: Deciding Emphasis Style by Communication Goal
 
-Không có một `type` đúng cho mọi ví dụ. Cách lựa chọn nên dựa trên **đối tượng mà người đọc cần nhìn thấy trước**:
+There is no single `type` right for every example. Choose based on **what the reader needs to see first**:
 
-| Mục đích của đoạn giải thích | Gợi ý chọn | Ví dụ nội dung |
+| Goal of the Explanation | Suggested Choice | Example Content |
 | --- | --- | --- |
-| Chỉ đúng một phương thức mới được giới thiệu | `type=bold` với `substring`. | Nhấn `strip` trong `input.strip()`. |
-| Đề cập tên biến trung gian mà không muốn nó chiếm toàn bộ sự chú ý | `type=italic` với `substring`. | Nhấn `normalized` trong câu lệnh gán. |
-| Chỉ ra nhánh xử lý quyết định hoặc một bước dễ bỏ sót | `type=highlighted`, thường đi với cả dòng. | Nhấn dòng `if (normalized.isBlank()) {`. |
-| Đánh dấu cùng một tên xuất hiện nhiều lần trong một vùng | `type=bold` với `region` và `substring`. | Nhấn `normalized` xuyên suốt ba dòng. |
-| Mẫu API lặp lại với các hậu tố khác nhau | `type=bold` hoặc `italic` với `regex`. | Nhấn `getName`, `getAge` nếu khớp mẫu có chủ đích. |
-| Trang có nhiều ví dụ và nhiều mức độ quan trọng | Quy định một bộ quy tắc dùng chung, rồi áp dụng nhất quán. | Nhấn API bằng `bold`, bước trọng yếu bằng `highlighted`. |
+| Point out one newly introduced method | `type=bold` with `substring`. | Highlight `strip` in `input.strip()`. |
+| Mention an intermediate variable without letting it dominate attention | `type=italic` with `substring`. | Highlight `normalized` in an assignment statement. |
+| Point out a decisive branch or easily missed step | `type=highlighted`, often on the full line. | Highlight the line `if (normalized.isBlank()) {`. |
+| Mark the same name appearing multiple times in a region | `type=bold` with `region` and `substring`. | Highlight `normalized` across three lines. |
+| Repeated API patterns with varying suffixes | `type=bold` or `italic` with `regex`. | Highlight `getName`, `getAge` when matched intentionally. |
+| A page with many examples and multiple levels of importance | Define a shared convention and apply it consistently. | Emphasize APIs with `bold`, critical steps with `highlighted`. |
 
-Một quy trình lựa chọn đơn giản:
+A simple selection workflow:
 
-1. Viết câu giải thích trước đoạn mã: “Người đọc cần chú ý đến điều gì?”.
-2. Chọn mức phạm vi hẹp nhất truyền đạt được ý: một chuỗi con, một dòng, hoặc region nhiều dòng.
-3. Chọn `type` phù hợp với mức nhấn mong muốn và thống nhất với các ví dụ xung quanh.
-4. Sinh Javadoc, xem kết quả và điều chỉnh nếu đoạn cần chú ý chưa đủ rõ.
+1. Write the explanatory sentence before the code: "What should the reader pay attention to?".
+2. Pick the narrowest scope that conveys the idea: a substring, one line, or a multi-line region.
+3. Pick the `type` matching the desired emphasis level and stay consistent with surrounding examples.
+4. Generate Javadoc, inspect the result, and adjust if the focal point is not clear enough.
 
-Ví dụ, nếu mục tiêu là giải thích cách xử lý chuỗi rỗng, **`isBlank`** mới là trọng tâm:
+For example, if the goal is explaining how to handle empty strings, **`isBlank`** is the focus:
 
 ~~~java
 boolean empty = normalized.isBlank(); // @highlight substring="isBlank" type=bold
 ~~~
 
-Nếu mục tiêu là nhắc người đọc thực hiện kiểm tra **trước khi tiếp tục xử lý**, nhấn toàn bộ dòng điều kiện có thể hợp lý hơn:
+If the goal is reminding readers to perform a check **before proceeding**, highlighting the full conditional line may be clearer:
 
 ~~~java
 if (normalized.isBlank()) { // @highlight type=highlighted
 ~~~
 
-Cùng một API nhưng khác thông điệp sẽ dẫn tới lựa chọn `type` và phạm vi khác nhau.
+The same API with a different message leads to a different choice of `type` and scope.
 
-## 8. Vì sao `type` gắn với CSS và ảnh hưởng của theme
+## 8. Why `type` Maps to CSS and the Effect of Themes
 
-Standard doclet chuyển mỗi giá trị `type` thành **tên CSS class** tương ứng. Đặc tả HTML đầu ra của Javadoc liệt kê các class `bold`, `italic`, `highlighted` dùng trong snippet.
+The standard doclet translates each `type` value into the corresponding **CSS class name**. The Javadoc HTML output specification lists the `bold`, `italic`, and `highlighted` classes used inside snippets.
 
-Có thể hình dung ý tưởng hiển thị như sau:
+You can picture the rendering idea like this:
 
 ~~~html
 <pre class="snippet">
@@ -336,56 +336,56 @@ Có thể hình dung ý tưởng hiển thị như sau:
 </pre>
 ~~~
 
-Đoạn HTML trên **chỉ minh họa ý tưởng CSS class**, không phải cam kết về toàn bộ cấu trúc HTML chính xác do mọi phiên bản JDK tạo ra. Tên class và ý nghĩa kiểu theo đặc tả là phần ổn định cần biết; chi tiết phần tử bao quanh do standard doclet quyết định.
+The HTML above **only illustrates the CSS class idea**; it is not a guarantee of the exact surrounding HTML structure produced by every JDK version. The class names and style meanings defined by the specification are the stable facts to know; exact wrapper elements are decided by the standard doclet.
 
-### 8.1. Có thể thay giao diện mà không đổi comment
+### 8.1. Changing Visual Appearance Without Editing Comments
 
-Giả sử tài liệu sử dụng mặc định:
+Suppose the documentation uses the default setup:
 
 ~~~java
 String value = input.strip(); // @highlight substring="strip" type=highlighted
 ~~~
 
-Dù cùng nội dung nguồn, `highlighted` có thể trông khác khi trang sử dụng stylesheet riêng, theme sáng/tối hoặc CSS của phiên bản JDK khác. Không nên mô tả kỹ thuật này thành “`type=highlighted` luôn tô nền vàng”, vì đặc tả không cam kết một màu cố định.
+Even with identical source code, `highlighted` can look different when the site uses a custom stylesheet, light/dark themes, or CSS from another JDK version. You should not describe this feature as "`type=highlighted` always paints a yellow background", because the specification guarantees no fixed color.
 
-Nếu cần tùy chỉnh trên các JDK hiện đại, có thể thêm CSS mà không phải thay toàn bộ stylesheet của Javadoc. Ví dụ một file `snippet-emphasis.css` dành cho dự án:
+If customization is needed on modern JDKs, you can add CSS without replacing the entire Javadoc stylesheet. For example, a project-specific `snippet-emphasis.css` file:
 
 ~~~css
-/* Chỉ là ví dụ tùy chỉnh màu nhấn; kiểm tra trên theme thực tế. */
+/* Example only for customizing highlight colors; verify on the actual theme. */
 .snippet .highlighted {
     background-color: #ffe9a6;
     color: #202020;
 }
 ~~~
 
-Sau khi đã có file CSS riêng, có thể chạy:
+Once the custom CSS file exists, you can run:
 
 ~~~bash
 javadoc --add-stylesheet snippet-emphasis.css -d docs HighlightTypesDoc.java
 ~~~
 
-`--add-stylesheet` thêm stylesheet bên cạnh stylesheet mặc định. Với tác vụ này, nó phù hợp hơn việc thay hẳn stylesheet chính bằng `--main-stylesheet`. Đây là cách kiểm soát ngoại hình khi thật sự cần giao diện nhất quán theo sản phẩm.
+`--add-stylesheet` adds a stylesheet alongside the default stylesheet. For this task, it is preferable to replacing the main stylesheet altogether with `--main-stylesheet`. This gives control over appearance when consistent product branding is genuinely required.
 
-Không cần CSS riêng cho mọi bài: mặc định của Javadoc thường đã đủ cho phần lớn tài liệu API. Cần tùy chỉnh khi tổ chức có quy chuẩn màu sắc và đã kiểm thử khả năng đọc.
+Not every project needs custom CSS: Javadoc defaults are usually sufficient for most API documentation. Customize when your organization has color standards and you have tested readability.
 
-### 8.2. Lưu ý khả năng tiếp cận
+### 8.2. Accessibility Considerations
 
-Kiểu nhấn mạnh là **tín hiệu thị giác bổ trợ**, không nên là cách duy nhất để truyền đạt một yêu cầu quan trọng.
+Emphasis styles are **supplementary visual cues**; they should never be the sole means of communicating an important requirement.
 
-- Với `type=highlighted`, kiểm tra độ tương phản chữ/nền ở theme sáng và tối.
-- Với `type=italic`, đọc thử trên font monospace và màn hình nhỏ để chắc chắn nét nghiêng dễ nhận ra.
-- Với mọi `type`, viết lời giải thích cụ thể như “Dòng này kiểm tra dữ liệu đầu vào” thay vì “Xem dòng màu vàng”.
-- Dùng ít kiểu nhấn mạnh trong cùng một khối mã để người đọc nhận biết được thứ tự ưu tiên.
+- For `type=highlighted`, check text/background contrast in both light and dark themes.
+- For `type=italic`, inspect in monospace fonts and on small screens to ensure italic strokes remain distinguishable.
+- For every `type`, write explicit prose such as "This line validates input data" rather than "See the yellow line".
+- Use few emphasis styles within one code block so readers can discern priority.
 
-Điều này cũng giúp tài liệu duy trì ý nghĩa khi stylesheet được thay đổi hoặc được xem trong môi trường có khả năng hiển thị khác nhau.
+This also ensures documentation keeps its meaning when stylesheets change or when viewed in environments with different display capabilities.
 
-## 9. Kiểm chứng trên JDK đang sử dụng
+## 9. Verifying on Your Current JDK
 
-Tạo file `HighlightTypesDoc.java` ở thư mục làm việc với ví dụ sau:
+Create `HighlightTypesDoc.java` in your working directory with the following example:
 
 ~~~java
 /**
- * Minh họa các kiểu nhấn mạnh trong Javadoc snippet.
+ * Demonstrates emphasis styles in Javadoc snippets.
  *
  * {@snippet :
  *     String input = "  sample  ";
@@ -400,70 +400,70 @@ public class HighlightTypesDoc {
 }
 ~~~
 
-Chạy với JDK hiện tại có hỗ trợ `@snippet`:
+Run with a current JDK that supports `@snippet`:
 
 ~~~bash
 javadoc -d docs HighlightTypesDoc.java
 ~~~
 
-Mở trang `docs/HighlightTypesDoc.html` được tạo ra rồi kiểm tra:
+Open the generated `docs/HighlightTypesDoc.html` page and check:
 
-1. Khối mã hiển thị nguyên các câu lệnh từ ví dụ; các comment `@highlight` không còn xuất hiện như comment trong mã.
-2. `strip` được nhấn `bold`, `isBlank` được nhấn `italic`.
-3. Dòng `if (empty) {` nhận kiểu `highlighted`; câu lệnh `throw` không tự được nhấn vì ở dòng khác.
-4. So sánh giao diện khi dùng stylesheet mặc định với stylesheet tùy chỉnh nếu dự án đã có cấu hình riêng.
-5. Khi xem HTML hoặc công cụ Inspect của trình duyệt, tìm class `bold`, `italic` và `highlighted` ở các phần mã tương ứng.
+1. The code block displays the statements verbatim from the example; the `@highlight` comments no longer appear as code comments.
+2. `strip` is rendered `bold` and `isBlank` is rendered `italic`.
+3. The line `if (empty) {` receives the `highlighted` style; the `throw` statement is not automatically highlighted because it is on another line.
+4. Compare appearance between the default stylesheet and a custom stylesheet if the project has custom styling.
+5. In the HTML source or browser Inspect tool, look for the `bold`, `italic`, and `highlighted` classes on the respective code spans.
 
-**Cần phân biệt hai phép kiểm:** `javac` biên dịch lớp Java; `javadoc` tạo và kiểm tra tài liệu API. Ví dụ `{@snippet}` được xử lý khi sinh tài liệu, nên chỉ chạy chương trình Java sẽ không cho biết kiểu nhấn mạnh có đúng hay không.
+**Distinguish two checks:** `javac` compiles Java classes; `javadoc` builds and validates API documentation. `{@snippet}` examples are processed during documentation generation, so simply running the Java program will not tell you whether the emphasis styles are right.
 
-Nếu công cụ báo lỗi do tên `type`, cú pháp thuộc tính, regex hoặc region, hãy sửa markup rồi sinh lại trang. Khi chỉ dùng loại nhấn mạnh, không cần chạy thêm framework hoặc công cụ ngoài chuẩn JDK.
+If the tool reports errors caused by `type` names, attribute syntax, regexes, or regions, fix the markup and regenerate the page. Using emphasis types alone requires no frameworks or tools outside the standard JDK.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Nhầm lẫn | Điều gì thực sự xảy ra | Cách xử lý |
+| Misconception | What Actually Happens | Resolution |
 | --- | --- | --- |
-| Nghĩ `type=highlighted` là giá trị mặc định. | Kiểu mặc định của standard doclet là `bold`. | Ghi `type=highlighted` tường minh khi muốn kiểu này. |
-| Dùng `type=underline`, `type=red` hoặc tên tự đặt. | Đây không thuộc ba giá trị `type` hợp lệ theo đặc tả. | Chỉ dùng `bold`, `italic`, `highlighted`; tùy chỉnh giao diện qua CSS nếu cần. |
-| Dùng `type=bold` và mong chỉ tên biến được tô. | Khi không có `substring`/`regex`, cả phạm vi dòng/region được nhấn. | Thêm `substring` hoặc `regex` để giới hạn phần chữ. |
-| Đặt comment `// @highlight type=italic` ở một dòng riêng, muốn nhấn dòng tiếp theo. | Mặc định chỉ dẫn áp dụng trên dòng chứa comment. | Đặt comment ở cuối dòng mục tiêu, hoặc thêm `:` ở cuối markup comment. |
-| Dùng `region` nhưng không đóng `@end`. | Phạm vi đánh dấu không được kết thúc hợp lệ. | Thêm `@end` hoặc `@end region="..."` tương ứng. |
-| Giả định `highlighted` luôn có một màu cụ thể. | Stylesheet quyết định màu thực tế. | Kiểm tra cả stylesheet mặc định và theme dự án. |
-| Dùng `italic` cho cả đoạn mã dài. | Nhiều dòng nghiêng có thể giảm khả năng đọc. | Chỉ chọn đoạn ngắn hoặc ưu tiên `bold`/`highlighted` theo mục đích. |
-| Xem `type` như chỉ dẫn semantic của Java. | `type` chỉ điều khiển hình thức trình bày trong Javadoc. | Kết hợp chú giải rõ nghĩa bên ngoài snippet. |
-| Nghĩ đổi `type` sẽ sửa mã nguồn. | Chỉ HTML Javadoc thay đổi cách hiển thị; file Java vẫn nguyên. | Muốn đổi mã thực thi phải sửa mã nguồn và kiểm thử riêng. |
+| Thinking `type=highlighted` is the default value. | The standard doclet's default style is `bold`. | Write `type=highlighted` explicitly when you want that style. |
+| Using `type=underline`, `type=red`, or custom names. | These are not among the three valid `type` values in the spec. | Use only `bold`, `italic`, `highlighted`; customize appearance via CSS if needed. |
+| Using `type=bold` expecting only a variable name to be bolded. | Without `substring`/`regex`, the whole line/region scope is emphasized. | Add `substring` or `regex` to limit the text span. |
+| Placing `// @highlight type=italic` on its own line intending to style the next line. | By default, a directive applies to the line containing the comment. | Put the comment at the end of the target line, or append `:` to the markup comment. |
+| Using `region` without closing `@end`. | The highlight scope is not validly terminated. | Add the matching `@end` or `@end region="..."`. |
+| Assuming `highlighted` always has a specific color. | The stylesheet determines the actual color. | Check both the default stylesheet and project theme. |
+| Using `italic` across a long block of code. | Many italicized lines can reduce readability. | Select only short spans or prefer `bold`/`highlighted` depending on intent. |
+| Treating `type` as a Java semantic directive. | `type` only controls presentation in Javadoc. | Pair it with clear explanatory prose outside the snippet. |
+| Thinking changing `type` edits the source code. | Only Javadoc HTML presentation changes; the Java file stays unchanged. | To change runtime code, edit the source and test separately. |
 
-## 11. Bài tập tự đánh giá
+## 11. Self-Check Exercises
 
-### Bài 1 — Xác định giá trị `type`
+### Exercise 1 — Identify the `type` Value
 
-Giả sử muốn nhấn **toàn bộ** dòng kiểm tra dưới đây bằng kiểu có nền nổi bật điển hình:
+Suppose you want to emphasize the **entire** check line below using the style typically rendered with a highlighted background:
 
 ~~~java
 if (input == null) {
 ~~~
 
-**Gợi ý đáp án:** Viết ở cuối dòng `// @highlight type=highlighted`. Vì không có `substring`/`regex`, cả dòng được chọn. Màu chính xác do stylesheet điều khiển.
+**Suggested answer:** Append `// @highlight type=highlighted` at the end of the line. Because there is no `substring`/`regex`, the whole line is selected. The exact color is controlled by the stylesheet.
 
-### Bài 2 — Sự khác nhau giữa các kiểu
+### Exercise 2 — Differences Between Styles
 
-Xét hai dòng:
+Consider two lines:
 
 ~~~java
 String normalized = input.strip(); // @highlight substring="strip" type=italic
 boolean empty = normalized.isBlank(); // @highlight substring="isBlank" type=bold
 ~~~
 
-**Đáp án:** Chỉ `strip` nhận class `italic` và chỉ `isBlank` nhận class `bold`. Đổi `type` chỉ thay đổi loại trình bày, không thay đổi các đoạn chữ mà `substring` đã chọn.
+**Answer:** Only `strip` receives class `italic` and only `isBlank` receives class `bold`. Changing `type` alters only the presentation style, not the text spans selected by `substring`.
 
-### Bài 3 — Khi bỏ qua `type`
+### Exercise 3 — When `type` Is Omitted
 
 ~~~java
 int attempts = 3; // @highlight substring="attempts"
 ~~~
 
-**Đáp án:** `attempts` được nhấn theo kiểu mặc định của standard doclet, tức `bold`. Nó không được tự hiểu là `highlighted`.
+**Answer:** `attempts` is emphasized with the standard doclet's default style, namely `bold`. It is not automatically interpreted as `highlighted`.
 
-### Bài 4 — Vùng nhiều dòng
+### Exercise 4 — Multi-Line Region
 
 ~~~java
 // @highlight region="validation" substring="valid" type=bold :
@@ -475,11 +475,11 @@ if (valid) {
 System.out.println("done");
 ~~~
 
-**Đáp án:** Những đoạn chữ khớp `valid` trong region `validation` được làm nổi bằng `bold`: tên `valid` ở khai báo, tên `valid` ở điều kiện, và chữ `valid` trong string literal. Dòng cuối có `"done"` nằm ngoài region; marker điều khiển bị lược khỏi khối mã. `substring` nhận diện văn bản nên không phân biệt tên biến với string literal.
+**Answer:** Occurrences matching `valid` inside region `validation` are bolded: `valid` in the declaration, `valid` in the condition, and `valid` inside the string literal. The last line with `"done"` is outside the region; control markers are stripped from the code block. `substring` matches text and therefore does not distinguish variable names from string literals.
 
-### Bài 5 — Chọn kiểu cho người đọc
+### Exercise 5 — Choosing a Style for Readers
 
-Trong tài liệu hướng dẫn người dùng tránh truyền chuỗi rỗng vào API, hãy chọn một trong hai cách sau và giải thích vì sao:
+When documenting guidance to avoid passing empty strings to an API, choose one of the two options below and explain why:
 
 ~~~java
 boolean invalid = input.isBlank(); // @highlight substring="isBlank" type=bold
@@ -489,20 +489,20 @@ boolean invalid = input.isBlank(); // @highlight substring="isBlank" type=bold
 if (input.isBlank()) { // @highlight type=highlighted
 ~~~
 
-**Đáp án tham khảo:** Cả hai đều hợp lý nhưng mang trọng tâm khác nhau. Khi đang giải thích **API nào cần gọi**, nên nhấn `isBlank`. Khi đang giải thích **bước kiểm tra phải có trước xử lý**, nhấn dòng `if` rõ hơn. Tiêu chí lựa chọn là ý định truyền đạt, không có một kiểu cố định cho mọi tình huống.
+**Reference answer:** Both are reasonable but carry different focal points. When explaining **which API to call**, emphasize `isBlank`. When explaining **the validation step required before processing**, highlighting the `if` line is clearer. The selection criterion is communicative intent; there is no single fixed style for all situations.
 
-## Tổng kết
+## Summary
 
-- `@highlight` hỗ trợ ba `type` hợp lệ: **`bold`, `italic`, `highlighted`**.
-- `type` xác định **kiểu trình bày**, còn `substring`, `regex`, dòng hiện tại và `region` xác định **phần mã được chọn**.
-- Khi bỏ `type`, standard doclet dùng **`bold`** làm mặc định.
-- Mỗi tên `type` được thể hiện dưới dạng **CSS class**; ngoại hình thực tế phụ thuộc stylesheet Javadoc và cấu hình theme của dự án.
-- Chọn kiểu theo mục tiêu học tập và kiểm tra bằng trang HTML do `javadoc` sinh ra. Đây là hành vi tài liệu còn áp dụng trên các JDK hiện đại.
+- `@highlight` supports three valid `type` values: **`bold`, `italic`, `highlighted`**.
+- `type` specifies the **presentation style**, while `substring`, `regex`, the current line, and `region` specify **which code is selected**.
+- When `type` is omitted, the standard doclet uses **`bold`** by default.
+- Each `type` name is rendered as a **CSS class**; actual appearance depends on the Javadoc stylesheet and project theme configuration.
+- Choose styles according to the learning objective and verify via the HTML page generated by `javadoc`. This documentation behavior remains applicable on modern JDKs.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [Oracle — JavaDoc Documentation Comment Specification, JDK 26, mục Highlighting](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html#snippet): các giá trị `type` hợp lệ, cách chọn phạm vi và chuyển kiểu sang CSS class.
-2. [Oracle — JavaDoc Output Generated by the Standard Doclet, JDK 25, mục Snippets](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/std-doclet-output.html#snippets): CSS class `bold`, `italic`, `highlighted` trong HTML.
-3. [Oracle — JavaDoc CSS Themes, JDK 25](https://docs.oracle.com/en/java/javase/25/javadoc/javadoc-css-themes.html): tùy chỉnh style bằng `--add-stylesheet` và theme.
-4. [Oracle Java Magazine — Snippets add a lot of value to Java’s Javadoc facility](https://blogs.oracle.com/javamagazine/java-javadoc-snippet/): ví dụ thực tế và kiểu tô nổi bật mặc định `bold`.
-5. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): nền tảng tính năng snippet trong Java 18.
+1. [Oracle — JavaDoc Documentation Comment Specification, JDK 26, section Highlighting](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html#snippet): valid `type` values, scope selection, and mapping styles to CSS classes.
+2. [Oracle — JavaDoc Output Generated by the Standard Doclet, JDK 25, section Snippets](https://docs.oracle.com/en/java/javase/25/docs/specs/javadoc/std-doclet-output.html#snippets): `bold`, `italic`, and `highlighted` CSS classes in HTML.
+3. [Oracle — JavaDoc CSS Themes, JDK 25](https://docs.oracle.com/en/java/javase/25/javadoc/javadoc-css-themes.html): customizing styles with `--add-stylesheet` and themes.
+4. [Oracle Java Magazine — Snippets add a lot of value to Java’s Javadoc facility](https://blogs.oracle.com/javamagazine/java-javadoc-snippet/): practical examples and default `bold` highlight style.
+5. [OpenJDK — JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413): foundation of the snippet feature in Java 18.

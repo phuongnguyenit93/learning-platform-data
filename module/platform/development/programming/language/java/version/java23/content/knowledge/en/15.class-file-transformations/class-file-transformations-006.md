@@ -1,51 +1,51 @@
-# Constant pool, stack map và các hỗ trợ tự động của API
+# Constant Pool, Stack Maps, and Automatic API Assistance
 
-Class file của Java không chỉ chứa bytecode. Mỗi class còn có constant pool để biểu diễn chuỗi, kiểu, trường, phương thức và các hằng số; các attribute mô tả metadata; riêng thân phương thức có code array, exception table và thông tin phục vụ bytecode verifier. Khi tạo hoặc biến đổi class file, các thành phần này liên kết với nhau bằng index và offset. Chèn một instruction hoặc thay một entry có thể khiến nhiều tham chiếu phải được cập nhật đồng bộ.
+A Java class file does not contain only bytecode. Every class also has a constant pool to represent strings, types, fields, methods, and constants; attributes describing metadata; and, for method bodies, a code array, exception table, and information for the bytecode verifier. When generating or transforming a class file, these components reference one another via indices and offsets. Inserting an instruction or replacing an entry can require many references to be updated in sync.
 
-**Java Class-File API đã ổn định từ JDK 24 qua JEP 484 và tiếp tục là API chuẩn trong JDK 27.** API tự quản lý phần lớn việc tạo/tái sử dụng constant pool entry, ánh xạ lại index, tính lại vị trí label và sinh stack map khi cần. Người viết transform vẫn phải giữ đúng luồng điều khiển, operand stack, loại dữ liệu và các phụ thuộc mà API không thể suy ra.
+**The Java Class-File API has been stable since JDK 24 via JEP 484 and continues as the standard API in JDK 27.** The API automatically manages most constant pool entry creation and reuse, index remapping, label position recalculation, and stack map generation when required. Transform authors still must maintain valid control flow, operand stack shapes, data types, and dependencies that the API cannot infer.
 
-## 1. Bức tranh tổng thể của class file
+## 1. Big Picture of a Class File
 
-Một class file có các phần chính sau:
+A class file has the following main sections:
 
-| Thành phần | Chứa gì | Liên quan đến việc ghi/biến đổi |
+| Component | Contents | Relevance to Writing/Transforming |
 |---|---|---|
-| Header | Magic number, minor version, major version | Xác định định dạng và phiên bản class file |
-| Constant pool | Hằng số, tên lớp, tên trường/phương thức, descriptor, method handle, dynamic constant và dynamic call site | Instruction và nhiều attribute tham chiếu entry qua index |
-| Class/member metadata | Access flags, tên lớp, superclass, interfaces, fields, methods | Có thể tham chiếu constant pool và các attribute |
-| Code attribute | Bytecode, max stack, max locals, exception table và các attribute con | Label, branch, handler, local-variable metadata và stack map phải khớp code array |
-| BootstrapMethods | Bootstrap method handle và các đối số của bootstrap | Được dùng bởi `CONSTANT_InvokeDynamic` và `CONSTANT_Dynamic` |
+| Header | Magic number, minor version, major version | Identifies the class file format and version |
+| Constant pool | Constants, class names, field/method names, descriptors, method handles, dynamic constants, and dynamic call sites | Instructions and many attributes reference entries by index |
+| Class/member metadata | Access flags, class name, superclass, interfaces, fields, methods | May reference the constant pool and attributes |
+| Code attribute | Bytecode, max stack, max locals, exception table, and sub-attributes | Labels, branches, handlers, local-variable metadata, and stack maps must match the code array |
+| BootstrapMethods | Bootstrap method handles and bootstrap arguments | Used by `CONSTANT_InvokeDynamic` and `CONSTANT_Dynamic` |
 
-Class-File API mô hình hóa các cấu trúc này bằng `ClassModel`, `MethodModel`, `CodeModel`, `Attribute` và các loại `PoolEntry`. Các model là mô tả bất biến; builder tạo class file mới từ các element. Vì constant pool và code array có nhiều tham chiếu chéo, không nên tự sửa byte array hoặc tự thay index bằng số nguyên khi đang transform.
+The Class-File API models these structures with `ClassModel`, `MethodModel`, `CodeModel`, `Attribute`, and `PoolEntry` subtypes. Models are immutable descriptions; builders construct a new class file from elements. Because the constant pool and code array have numerous cross-references, you should not manually edit raw byte arrays or replace indices with raw integers during transformation.
 
-## 2. Constant pool dùng để làm gì?
+## 2. What Is the Constant Pool Used For?
 
-Constant pool là bảng entry được đánh chỉ số trong mỗi class file. Nó không chỉ chứa literal như số hoặc chuỗi. Các entry còn mô tả:
+The constant pool is an indexed table of entries in every class file. It does not store only literals like numbers or strings. Its entries also describe:
 
-- Tên lớp, interface và package.
-- Tên trường, tên phương thức cùng descriptor của chúng.
-- Tham chiếu tới field, method và interface method.
-- Method handle và method type.
-- Hằng số động (`CONSTANT_Dynamic`) và lời gọi động (`CONSTANT_InvokeDynamic`).
-- Các giá trị nguyên thủy, chuỗi và những hằng số có thể nạp lên operand stack.
+- Class, interface, and package names.
+- Field names and method names along with their descriptors.
+- References to fields, methods, and interface methods.
+- Method handles and method types.
+- Dynamic constants (`CONSTANT_Dynamic`) and dynamic call sites (`CONSTANT_InvokeDynamic`).
+- Primitive values, strings, and loadable constants that can be pushed onto the operand stack.
 
-Ví dụ, instruction `invokevirtual` không chứa trực tiếp chuỗi `java/lang/String.length`. Nó tham chiếu một entry `CONSTANT_Methodref`; entry này lại liên kết đến entry mô tả class và entry `NameAndType`. Khi biến đổi class file, thay đổi index của một entry có thể ảnh hưởng instruction và attribute đang tham chiếu nó.
+For example, an `invokevirtual` instruction does not directly contain the string `java/lang/String.length`. It references a `CONSTANT_Methodref` entry, which in turn links to a class entry and a `NameAndType` entry. When transforming a class file, changing an entry's index can affect instructions and attributes referencing it.
 
-Một số quy tắc cần nhớ:
+A few rules to keep in mind:
 
-- Index `0` không phải entry hợp lệ. Các index thực tế nằm trong khoảng `[1, size())`.
-- `LongEntry` và `DoubleEntry` chiếm hai vị trí trong bảng. Vị trí kế tiếp của chúng là slot không sử dụng được.
-- `ConstantPool.size()` là cận trên loại trừ của index hợp lệ, không phải số lượng entry có thể duyệt.
-- `PoolEntry.width()` cho biết entry chiếm một hay hai slot.
-- `ConstantPool` còn cung cấp bảng bootstrap method thông qua `bootstrapMethodCount()` và `bootstrapMethodEntry(index)`.
+- Index `0` is not a valid entry. Actual indices lie in the range `[1, size())`.
+- `LongEntry` and `DoubleEntry` occupy two slots in the table. Their immediately following slot is unusable.
+- `ConstantPool.size()` is the exclusive upper bound of valid indices, not the count of iterable entries.
+- `PoolEntry.width()` indicates whether an entry occupies one or two slots.
+- `ConstantPool` also provides access to the bootstrap method table via `bootstrapMethodCount()` and `bootstrapMethodEntry(index)`.
 
-Không nên duyệt constant pool bằng cách giả định mọi số nguyên từ `1` đến `size() - 1` đều có entry. Iterator của `ConstantPool` bỏ qua slot không sử dụng, nên ít lỗi hơn việc tự duyệt index.
+Do not iterate over a constant pool by assuming every integer from `1` to `size() - 1` holds an entry. `ConstantPool`'s iterator skips unused slots, making it less error-prone than manual index iteration.
 
-## 3. Đọc constant pool bằng Class-File API
+## 3. Reading the Constant Pool with the Class-File API
 
-`ClassModel.constantPool()` cung cấp view chỉ đọc của constant pool. Các entry được nạp theo nhu cầu (lazy inflation): khi parse class file, API chưa cần phân tích sâu toàn bộ entry. Nội dung và symbolic descriptor chỉ được đánh giá khi code truy cập đến chúng. Vì vậy, một class file lỗi có thể chỉ phát sinh `IllegalArgumentException` tại lúc gọi accessor, không nhất thiết ngay ở lệnh `parse`.
+`ClassModel.constantPool()` returns a read-only view of the constant pool. Entries are loaded on demand (lazy inflation): when parsing a class file, the API does not eagerly decode every entry in full. Contents and symbolic descriptors are evaluated only when code accesses them. Thus, a malformed class file may throw `IllegalArgumentException` only when an accessor is called, not necessarily during the `parse` call itself.
 
-Ví dụ đọc entry và bảng bootstrap method:
+Example reading entries and the bootstrap method table:
 
 ~~~java
 import java.io.IOException;
@@ -75,20 +75,20 @@ public final class InspectConstantPool {
 }
 ~~~
 
-Truyền đường dẫn một file `.class` làm đối số. Iterator bỏ qua slot không sử dụng sau `long` hoặc `double`. Mỗi `PoolEntry` cho biết index, tag và width; các kiểu con như `ClassEntry`, `MethodRefEntry`, `NameAndTypeEntry`, `Utf8Entry` cung cấp thông tin có cấu trúc hơn.
+Pass the path to a `.class` file as an argument. The iterator skips unused slots after `long` or `double` entries. Each `PoolEntry` reports its index, tag, and width; subtypes such as `ClassEntry`, `MethodRefEntry`, `NameAndTypeEntry`, and `Utf8Entry` provide more structured information.
 
-Nếu chỉ cần so sánh một tên UTF-8, có thể dùng `Utf8Entry.equalsString("run")` thay vì gọi `stringValue()` rồi tạo một `String` chỉ để so sánh. Tương tự, các phương thức `matches(...)` trên symbolic entry giúp kiểm tra descriptor mà không cần giải mã toàn bộ biểu diễn khi không cần.
+If you only need to compare a UTF-8 name, you can use `Utf8Entry.equalsString("run")` rather than calling `stringValue()` and allocating a `String` solely for comparison. Similarly, `matches(...)` methods on symbolic entries let you check descriptors without decoding the entire representation unnecessarily.
 
-## 4. ConstantPoolBuilder tự tạo và tái sử dụng entry
+## 4. ConstantPoolBuilder Automatically Creates and Reuses Entries
 
-Khi ghi class file, thông thường không cần tự quản lý index constant pool. `ClassFileBuilder.constantPool()` cung cấp `ConstantPoolBuilder`; các factory nhận symbolic information như `ClassDesc`, `MethodTypeDesc`, `ConstantDesc` hoặc `DynamicCallSiteDesc` sẽ tự tạo các entry phụ thuộc cần thiết và tái sử dụng entry phù hợp nếu đã có.
+When writing a class file, you normally do not need to manage constant pool indices manually. `ClassFileBuilder.constantPool()` exposes a `ConstantPoolBuilder`; factory methods accepting symbolic information such as `ClassDesc`, `MethodTypeDesc`, `ConstantDesc`, or `DynamicCallSiteDesc` automatically create the required dependent entries and reuse matching entries if already present.
 
-`ConstantPoolBuilder` có hai đặc điểm quan trọng:
+`ConstantPoolBuilder` has two important properties:
 
-- **Append-only:** entry mới được thêm vào cuối bảng, index mới tăng dần; API không chèn entry mới vào giữa để làm dịch index cũ.
-- **Idempotent:** gọi factory với thông tin tương đương sẽ trả về entry phù hợp đã có thay vì tạo bản trùng không cần thiết.
+- **Append-only:** new entries are appended to the end of the table with monotonically increasing indices; the API does not insert new entries in the middle and shift existing indices.
+- **Idempotent:** calling a factory with equivalent information returns an existing matching entry instead of creating unnecessary duplicates.
 
-Ví dụ tạo tham chiếu tới lớp `String` và phương thức `length()`:
+Example creating references to the `String` class and its `length()` method:
 
 ~~~java
 import java.lang.classfile.constantpool.ClassEntry;
@@ -109,7 +109,7 @@ public final class BuildPoolEntries {
                 "length",
                 MethodTypeDesc.of(ConstantDescs.CD_int));
 
-        // Entry tương đương được tái sử dụng trong cùng builder.
+        // An equivalent entry is reused within the same builder.
         ClassEntry sameStringClass = pool.classEntry(stringType);
 
         System.out.println(stringClass.index());
@@ -120,20 +120,20 @@ public final class BuildPoolEntries {
 }
 ~~~
 
-Factory `methodRefEntry` tạo cả các entry phụ thuộc như class entry và name-and-type entry. Cách làm này tránh phải tự tạo từng entry rồi tự nối các index. Khi xây dựng instruction hoặc attribute, nên ưu tiên factory nhận symbolic descriptor; chỉ dùng overload nhận `PoolEntry` khi đã có entry hợp lệ và thực sự cần kiểm soát ở mức thấp.
+The `methodRefEntry` factory creates dependent entries such as the class entry and name-and-type entry as well. This avoids having to create each entry separately and wire indices by hand. When building instructions or attributes, prefer factories that accept symbolic descriptors; use overloads taking `PoolEntry` only when you already hold a valid entry and truly need low-level control.
 
-Một entry lấy từ constant pool khác có thể là *alien entry* đối với builder đang hoạt động. API tự chuyển entry đó sang constant pool đích, tái sử dụng entry tương đương nếu có hoặc thêm entry mới. Việc chuyển đổi có thể làm instruction được mã hóa bằng dạng tương đương khác, nhưng không làm thay đổi hành vi class file. Vì vậy, không lưu hoặc giả định một index cũ vẫn giữ nguyên sau khi đổi builder.
+An entry obtained from another constant pool can be an *alien entry* to the active builder. The API automatically converts that entry into the target constant pool, reusing an equivalent entry if present or adding a new entry. This conversion may cause an instruction to be encoded in an equivalent form, without altering the class file's behavior. Therefore, do not cache or assume an old index stays identical across builders.
 
-## 5. Constant pool khi transform: SHARED_POOL và NEW_POOL
+## 5. Constant Pool During Transformation: SHARED_POOL and NEW_POOL
 
-Khi gọi `ClassFile.transformClass`, API cần quyết định constant pool của class kết quả được tạo như thế nào. JDK 27 có hai lựa chọn:
+When calling `ClassFile.transformClass`, the API must decide how the constant pool of the resulting class is constructed. JDK 27 provides two options:
 
-| Option | Cách hoạt động | Khi phù hợp |
+| Option | How It Works | When Appropriate |
 |---|---|---|
-| `SHARED_POOL` | Mặc định. Tạo pool mới mở rộng từ pool của class gốc, giữ nguyên index của các entry cũ | Transform giữ lại nhiều method, field và attribute; ưu tiên tốc độ và sao chép dữ liệu gốc theo lô |
-| `NEW_POOL` | Tạo pool mới từ đầu, các entry được thêm lại theo nội dung class kết quả | Transform loại bỏ nhiều thành phần và muốn tránh mang theo nhiều entry không còn được tham chiếu |
+| `SHARED_POOL` | Default. Creates a new pool extending the original class's pool, keeping the indices of existing entries | Transforms retaining many methods, fields, and attributes; prioritizes speed and bulk copying of original data |
+| `NEW_POOL` | Builds a fresh pool from scratch, re-adding entries according to the resulting class contents | Transforms dropping many components and wanting to avoid carrying over unreferenced entries |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.lang.classfile.ClassFile;
@@ -143,52 +143,52 @@ import java.lang.classfile.ClassTransform;
 ClassModel original = ClassFile.of().parse(inputPath);
 ClassTransform keepAll = (builder, element) -> builder.with(element);
 
-// Mặc định dùng SHARED_POOL.
+// Defaults to SHARED_POOL.
 byte[] sharedPoolResult =
         ClassFile.of().transformClass(original, keepAll);
 
-// Tạo pool mới và ánh xạ lại các tham chiếu cần thiết.
+// Creates a fresh pool and remaps necessary references.
 byte[] newPoolResult = ClassFile.of(
         ClassFile.ConstantPoolSharingOption.NEW_POOL)
         .transformClass(original, keepAll);
 ~~~
 
-`SHARED_POOL` giữ index cũ nên API có thể bulk-copy nhiều cấu trúc chưa bị thay đổi, giảm thời gian parse và ghi lại. Đổi lại, nếu transform xóa nhiều method hoặc attribute, các constant pool entry cũ không còn được dùng vẫn có thể tồn tại trong file kết quả.
+`SHARED_POOL` preserves existing indices so the API can bulk-copy many unmodified structures, reducing parsing and re-serialization time. On the flip side, if a transform deletes many methods or attributes, old constant pool entries that are no longer referenced may remain in the output file.
 
-`NEW_POOL` tránh giữ các entry không còn được tham chiếu, nhưng phải xây dựng lại bảng và cập nhật các index liên quan. Không có lựa chọn nào luôn tốt hơn; hãy chọn theo quy mô thay đổi và mục tiêu của transform.
+`NEW_POOL` avoids retaining unreferenced entries, at the cost of rebuilding the table and updating related indices. Neither choice is universally better; choose based on the scale of changes and the goals of the transform.
 
-**Không dùng index constant pool như một định danh ổn định giữa hai phiên bản class file.** Khi dùng `NEW_POOL`, index có thể thay đổi. Ngay cả với `SHARED_POOL`, entry mới vẫn được thêm vào cuối và các entry alien phải được chuyển đổi. Hãy giữ symbolic descriptor hoặc `PoolEntry` trong phạm vi builder phù hợp, để API quản lý ánh xạ.
+**Do not use a constant pool index as a stable identifier across two class file versions.** Under `NEW_POOL`, indices can change. Even under `SHARED_POOL`, new entries are appended at the end and alien entries must be translated. Keep symbolic descriptors or `PoolEntry` references within the appropriate builder scope, letting the API manage mapping.
 
-## 6. Dynamic constant, invokedynamic và BootstrapMethods
+## 6. Dynamic Constants, invokedynamic, and BootstrapMethods
 
-Constant pool còn có hai loại entry đặc biệt:
+The constant pool also contains two special entry types:
 
-- `ConstantDynamicEntry` biểu diễn `CONSTANT_Dynamic`, thường gọi là *condy*. Giá trị được tính bởi bootstrap method khi JVM cần nạp hằng số.
-- `InvokeDynamicEntry` biểu diễn `CONSTANT_InvokeDynamic`, thường gọi là *indy*. Entry mô tả một dynamic call site có bootstrap method và method descriptor.
+- `ConstantDynamicEntry` represents `CONSTANT_Dynamic`, commonly called *condy*. Its value is computed by a bootstrap method when the JVM needs to load the constant.
+- `InvokeDynamicEntry` represents `CONSTANT_InvokeDynamic`, commonly called *indy*. The entry describes a dynamic call site with a bootstrap method and a method descriptor.
 
-Cả hai đều tham chiếu `BootstrapMethodEntry`. Bootstrap method table là cấu trúc riêng được truy cập qua `ConstantPool`, không phải một dãy entry thông thường trong constant pool. Một `InvokeDynamicEntry` có `nameAndType` chứa method descriptor; `ConstantDynamicEntry` dùng field descriptor.
+Both reference a `BootstrapMethodEntry`. The bootstrap method table is a separate structure accessed via `ConstantPool`, rather than a sequence of regular entries in the constant pool. An `InvokeDynamicEntry` has a `nameAndType` containing a method descriptor; `ConstantDynamicEntry` uses a field descriptor.
 
-Các cơ chế này là một phần ổn định của định dạng class file, không phải tính năng preview của JDK 27. Lambda expression, method reference và một số cơ chế ngôn ngữ/runtime có thể được compiler biểu diễn bằng `invokedynamic`; không nên giả định mỗi lambda luôn tương ứng một object hoặc một chuỗi entry đơn giản trong constant pool.
+These mechanisms are a stable part of the class file format, not a preview feature of JDK 27. Lambda expressions, method references, and certain language/runtime features may be represented by the compiler using `invokedynamic`; do not assume every lambda corresponds to a single object or a simple constant pool entry sequence.
 
-Khi transform, đừng chỉ sao chép một `InvokeDynamicEntry` mà bỏ quên bootstrap method hoặc các đối số của nó. Sử dụng `ConstantPoolBuilder.bsmEntry(...)`, `invokeDynamicEntry(...)` hoặc `constantDynamicEntry(...)` với symbolic descriptor phù hợp để API dựng đủ cấu trúc tham chiếu.
+When transforming, do not merely copy an `InvokeDynamicEntry` while forgetting its bootstrap method or arguments. Use `ConstantPoolBuilder.bsmEntry(...)`, `invokeDynamicEntry(...)`, or `constantDynamicEntry(...)` with appropriate symbolic descriptors so the API constructs the full reference structure.
 
-## 7. StackMapTable là gì?
+## 7. What Is StackMapTable?
 
-`StackMapTable` là attribute nằm trong `Code` attribute của method. Nó mô tả trạng thái kiểu của local variables và operand stack tại các điểm trong luồng điều khiển. JVM dùng các frame này để xác minh bytecode bằng type checking mà không phải suy diễn lại toàn bộ mọi đường đi từ đầu method.
+`StackMapTable` is an attribute inside a method's `Code` attribute. It describes the type state of local variables and the operand stack at points in control flow. The JVM uses these frames to verify bytecode by type checking without having to re-infer every path from the beginning of the method.
 
-Một stack map frame chứa:
+A stack map frame contains:
 
-- `target`: label tại đầu basic block mà frame mô tả.
-- `locals`: kiểu xác minh của các local variable tại vị trí đó.
-- `stack`: kiểu của các giá trị trên operand stack tại vị trí đó.
+- `target`: the label at the start of the basic block described by the frame.
+- `locals`: verification types of local variables at that location.
+- `stack`: types of values on the operand stack at that location.
 
-Thông thường, frame cần có tại các branch target và đầu exception handler. Frame đầu tiên của method được suy ra từ method descriptor và trạng thái ban đầu; các frame trong `StackMapTable` mô tả những điểm tiếp theo. Với class file từ major version 50 trở lên, nếu `StackMapTable` không xuất hiện thì JVM hiểu như một bảng ngầm có zero frame entry; điều đó không có nghĩa mọi bytecode có branch đều có thể bỏ frame tùy ý.
+Typically, frames are required at branch targets and the start of exception handlers. The method's initial frame is derived from the method descriptor and initial state; frames in `StackMapTable` describe subsequent points. For class files with major version 50 or higher, if `StackMapTable` is absent, the JVM interprets it as an implicit table with zero frame entries; that does not mean any bytecode with branches can arbitrarily omit frames.
 
-Stack map không phải dữ liệu runtime được cập nhật mỗi lần method chạy. Đây là metadata tĩnh giúp verifier kiểm tra rằng các đường điều khiển nối vào cùng một điểm có trạng thái stack và local-variable hợp lệ.
+Stack maps are not runtime data updated on each method invocation. They are static metadata helping the verifier check that control-flow paths merging at the same point have valid stack and local-variable states.
 
-## 8. Class-File API tự sinh hoặc tái sử dụng stack map
+## 8. The Class-File API Generates or Reuses Stack Maps Automatically
 
-`StackMapTableAttribute` là derived property của `Code` attribute. Nó không được phát ra trong traversal thông thường của `CodeModel`; API tính toán nó khi ghi class file. Nếu cần đọc stack map có sẵn, hãy truy cập attribute tường minh:
+`StackMapTableAttribute` is a derived property of the `Code` attribute. It is not emitted during normal traversal of `CodeModel`; the API computes it when writing the class file. If you need to read existing stack maps, access the attribute explicitly:
 
 ~~~java
 import java.lang.classfile.Attributes;
@@ -210,15 +210,15 @@ static void printStackMaps(MethodModel method) {
 }
 ~~~
 
-API có ba `StackMapsOption`:
+The API offers three `StackMapsOption` settings:
 
-| Option | Hành vi |
+| Option | Behavior |
 |---|---|
-| `STACK_MAPS_WHEN_REQUIRED` | Mặc định. Tái sử dụng stack map cũ nếu code array và exception handlers vẫn tương thích; nếu không, tự sinh lại |
-| `GENERATE_STACK_MAPS` | Buộc chạy quá trình sinh stack map, kể cả khi có thể tái sử dụng frame cũ |
-| `DROP_STACK_MAPS` | Không sinh stack map tự động; người dùng phải cung cấp `StackMapTableAttribute` phù hợp khi bytecode cần frame |
+| `STACK_MAPS_WHEN_REQUIRED` | Default. Reuses old stack maps if the code array and exception handlers remain compatible; otherwise regenerates them |
+| `GENERATE_STACK_MAPS` | Forces stack map generation even when existing frames could be reused |
+| `DROP_STACK_MAPS` | Does not generate stack maps automatically; the user must provide an appropriate `StackMapTableAttribute` when the bytecode requires frames |
 
-Ví dụ buộc API sinh lại stack map sau transform:
+Example forcing the API to regenerate stack maps after transformation:
 
 ~~~java
 ClassFile classFile = ClassFile.of(
@@ -227,40 +227,40 @@ ClassFile classFile = ClassFile.of(
 byte[] transformed = classFile.transformClass(original, keepAll);
 ~~~
 
-`STACK_MAPS_WHEN_REQUIRED` thường là lựa chọn thích hợp cho transform thông thường. Khi code array hoặc exception table thay đổi, frame cũ có thể không còn đúng; API sẽ chạy bộ sinh frame thay vì giữ metadata không tương thích. `GENERATE_STACK_MAPS` hữu ích khi muốn kiểm tra rõ quá trình sinh frame và fail sớm nếu dữ liệu đầu vào không hỗ trợ.
+`STACK_MAPS_WHEN_REQUIRED` is usually the right choice for ordinary transforms. When the code array or exception table changes, old frames may no longer be accurate; the API runs the frame generator instead of preserving incompatible metadata. `GENERATE_STACK_MAPS` is helpful when you want to test frame generation explicitly and fail early if the input data is unsupported.
 
-`DROP_STACK_MAPS` dành cho tình huống nâng cao như giữ nguyên dead code hoặc tự xây dựng stack map. Nếu method có branch hoặc exception handler mà không có frame hợp lệ, class file có thể thất bại khi JVM verify. Khi dùng option này, phải thêm stack map thủ công vào `CodeBuilder`; nếu chỉ muốn loại bỏ metadata, không được nhầm rằng JVM sẽ tự suy diễn mọi trạng thái cho bytecode hiện đại.
+`DROP_STACK_MAPS` is for advanced scenarios such as keeping dead code intact or building stack maps manually. If a method has branches or exception handlers without valid frames, the class file may fail JVM verification. When using this option, you must add stack maps manually to `CodeBuilder`; if you only want to strip metadata, do not mistakenly assume the JVM will infer all states for modern bytecode.
 
-## 9. Dead code và giới hạn của stack map generation
+## 9. Dead Code and Limits of Stack Map Generation
 
-Một đoạn code có thể trở nên unreachable sau `goto`, `return` hoặc `athrow`. Stack map generator cần biết trạng thái kiểu ở đầu mỗi basic block; code unreachable không có trạng thái hợp lệ để suy ra từ đường chạy trước đó.
+A code segment can become unreachable after `goto`, `return`, or `athrow`. The stack map generator needs to know the type state at the start of every basic block; unreachable code has no valid state that can be inferred from preceding execution paths.
 
-`ClassFile.DeadCodeOption` có hai lựa chọn:
+`ClassFile.DeadCodeOption` provides two choices:
 
-| Option | Hành vi |
+| Option | Behavior |
 |---|---|
-| `PATCH_DEAD_CODE` | Mặc định. Thay unreachable code bằng dummy code và tạo dummy stack map hợp lệ cho phần đã vá |
-| `KEEP_DEAD_CODE` | Giữ nguyên bytecode unreachable để bảo toàn hình dạng class file; stack map generation có thể thất bại |
+| `PATCH_DEAD_CODE` | Default. Replaces unreachable code with dummy code and generates valid dummy stack maps for the patched portion |
+| `KEEP_DEAD_CODE` | Retains unreachable bytecode to preserve class file shape; stack map generation may fail |
 
-Nếu cần giữ dead code, API hướng dẫn kết hợp `KEEP_DEAD_CODE` với `DROP_STACK_MAPS` và cung cấp `StackMapTableAttribute` riêng vượt qua verifier. Đây là tình huống chuyên biệt; không nên chọn cấu hình này cho transform thông thường chỉ để tránh sửa code unreachable.
+If you must preserve dead code, the API advises combining `KEEP_DEAD_CODE` with `DROP_STACK_MAPS` and supplying a custom `StackMapTableAttribute` that passes verification. This is a specialized scenario; do not choose this configuration for normal transforms merely to avoid patching unreachable code.
 
-API không thể tự sinh stack map nếu method chứa unreachable code mà trạng thái kiểu không xác định, hoặc legacy jump-subroutine instructions như `jsr`, `jsr_w`, `ret`. Các opcode này thuộc cơ chế subroutine cũ của bytecode; không nên tạo bytecode mới dựa trên chúng. Nếu gặp class file cũ có các lệnh này, cần xử lý có chủ đích thay vì giả định stack map generator sẽ tự khắc phục.
+The API cannot automatically generate stack maps if a method contains unreachable code whose type state is undetermined, or legacy jump-subroutine instructions such as `jsr`, `jsr_w`, and `ret`. Those opcodes belong to an obsolete bytecode subroutine mechanism; do not emit new bytecode using them. If you encounter legacy class files containing these instructions, handle them deliberately rather than assuming the stack map generator will fix them automatically.
 
-## 10. ClassHierarchyResolver và kiểu tham chiếu trong frame
+## 10. ClassHierarchyResolver and Reference Types in Frames
 
-Để sinh stack map, API phải biết quan hệ kế thừa giữa các kiểu tham chiếu xuất hiện trên operand stack và local variables. Ví dụ, khi hai nhánh đưa hai kiểu con khác nhau vào cùng một điểm nối, verifier cần kiểu chung phù hợp theo hệ thống kiểu JVM.
+To generate stack maps, the API must know inheritance relationships among reference types appearing on the operand stack and in local variables. For instance, when two branches feed two different subtypes into the same join point, the verifier needs the appropriate common supertype under the JVM type system.
 
-Mặc định, `ClassHierarchyResolver.defaultResolver()` dùng reflection qua system class loader. Resolver này có thể không tìm thấy lớp chỉ tồn tại trong application class loader, plugin loader hoặc môi trường instrumentation; nó cũng có thể tải lớp hệ thống mà agent không muốn tải.
+By default, `ClassHierarchyResolver.defaultResolver()` uses reflection via the system class loader. This resolver may fail to find classes present only in an application class loader, plugin loader, or instrumentation environment; it can also cause system classes to be loaded when an agent prefers not to load them.
 
-Khi tạo hoặc transform class file có kiểu ngoài system class loader, hãy cung cấp resolver phù hợp qua `ClassFile.ClassHierarchyResolverOption.of(...)`. JDK 27 có các lựa chọn như:
+When creating or transforming class files with types outside the system class loader, provide an appropriate resolver via `ClassFile.ClassHierarchyResolverOption.of(...)`. JDK 27 provides options such as:
 
-- `ClassHierarchyResolver.ofClassLoading(loader)` dùng class loader cụ thể.
-- `ClassHierarchyResolver.ofResourceParsing(loader)` đọc metadata từ class file resource mà không cần nạp class.
-- `ClassHierarchyResolver.ofResourceParsing(function)` cho phép ứng dụng tự ánh xạ `ClassDesc` sang `InputStream`.
-- `ClassHierarchyResolver.of(interfaces, classToSuperClass)` dùng metadata hierarchy đã có.
-- `resolver.orElse(other)` ghép resolver dự phòng khi resolver đầu không biết một kiểu.
+- `ClassHierarchyResolver.ofClassLoading(loader)` uses a specific class loader.
+- `ClassHierarchyResolver.ofResourceParsing(loader)` reads metadata from class file resources without loading classes.
+- `ClassHierarchyResolver.ofResourceParsing(function)` lets an application map `ClassDesc` to `InputStream` itself.
+- `ClassHierarchyResolver.of(interfaces, classToSuperClass)` uses pre-existing hierarchy metadata.
+- `resolver.orElse(other)` chains a fallback resolver when the first resolver does not recognize a type.
 
-Ví dụ sử dụng resource parsing từ class loader của ứng dụng:
+Example using resource parsing from an application class loader:
 
 ~~~java
 ClassHierarchyResolver resolver =
@@ -271,39 +271,39 @@ ClassFile classFile = ClassFile.of(
         ClassFile.StackMapsOption.STACK_MAPS_WHEN_REQUIRED);
 ~~~
 
-Resolver phải cung cấp được thông tin cho mọi class và interface mà quá trình sinh stack map hoặc verify gặp phải, bao gồm component type của array. Nếu không phân giải được một kiểu cần thiết, quá trình ghi class file có thể thất bại với `IllegalArgumentException`.
+The resolver must be able to supply information for every class and interface encountered during stack map generation or verification, including array component types. If a required type cannot be resolved, writing the class file may fail with `IllegalArgumentException`.
 
-## 11. Những việc API tự xử lý khi ghi class file
+## 11. What the API Handles Automatically When Writing a Class File
 
-Ngoài constant pool và stack map, Class-File API còn tự quản lý nhiều liên kết cấu trúc:
+Beyond the constant pool and stack maps, the Class-File API automatically manages many structural links:
 
-| Công việc | Hỗ trợ của API | Điều người viết transform cần chú ý |
+| Task | API Support | What Transform Authors Must Watch |
 |---|---|---|
-| Tạo constant pool entry | Tạo hoặc tái sử dụng entry từ symbolic information | Ưu tiên `ClassDesc`, `MethodTypeDesc`, `ConstantDesc` thay cho tự tính index |
-| Chuyển entry giữa pool | Chuyển alien entry sang pool đích và tái sử dụng entry tương đương | Không giữ raw index qua nhiều builder |
-| Chia sẻ pool khi transform | `SHARED_POOL` hoặc `NEW_POOL` | Chọn theo lượng cấu trúc được giữ hoặc loại bỏ |
-| Label và offset | Tính lại vị trí label, BCI và các tham chiếu do API quản lý | Giữ đúng `LabelTarget` và không dùng offset cũ |
-| Nhánh ngắn | `FIX_SHORT_JUMPS` tự mở rộng nhánh khi offset vượt giới hạn; mặc định được bật | Dùng `FAIL_ON_SHORT_JUMPS` nếu muốn fail-fast và kiểm soát hình dạng bytecode |
-| Stack map | Tái sử dụng frame tương thích hoặc sinh lại theo option | Giữ control flow và cung cấp hierarchy resolver phù hợp |
-| Dead code | `PATCH_DEAD_CODE` vá code unreachable khi sinh frame | Chỉ chọn `KEEP_DEAD_CODE` khi có lý do và kế hoạch tự cung cấp frame |
-| Attribute có dependency đã biết | Tái tính index và tham chiếu do API theo dõi | Đừng xóa label hoặc entry mà attribute còn phụ thuộc |
-| Attribute không rõ dependency | Có thể giữ hoặc loại bỏ theo `AttributesProcessingOption` | Kiểm tra attribute riêng nếu transform đổi cấu trúc mà API không theo dõi |
+| Creating constant pool entries | Creates or reuses entries from symbolic information | Prefer `ClassDesc`, `MethodTypeDesc`, and `ConstantDesc` over manual index calculation |
+| Moving entries across pools | Translates alien entries to the target pool and reuses equivalent entries | Do not persist raw indices across builders |
+| Pool sharing during transforms | `SHARED_POOL` or `NEW_POOL` | Choose based on how much structure is retained versus dropped |
+| Labels and offsets | Recalculates label positions, BCIs, and API-managed references | Preserve `LabelTarget` properly and do not use old offsets |
+| Short jumps | `FIX_SHORT_JUMPS` automatically widens branches when offsets overflow; enabled by default | Use `FAIL_ON_SHORT_JUMPS` if you want fail-fast behavior and control over bytecode shape |
+| Stack maps | Reuses compatible frames or regenerates according to option | Maintain valid control flow and provide an appropriate hierarchy resolver |
+| Dead code | `PATCH_DEAD_CODE` patches unreachable code during frame generation | Choose `KEEP_DEAD_CODE` only with a clear reason and a plan to supply frames yourself |
+| Attributes with known dependencies | Recomputes indices and tracked references | Do not drop labels or entries that attributes still depend on |
+| Attributes with unknown dependencies | Can keep or drop according to `AttributesProcessingOption` | Inspect custom attributes if the transform alters structures the API does not track |
 
-### Attribute không phải lúc nào cũng tự cập nhật được
+### Attributes Cannot Always Be Updated Automatically
 
-Mặc định `PASS_ALL_ATTRIBUTES` giữ lại các attribute gốc. Nhiều attribute chỉ phụ thuộc vào constant pool index hoặc label; API theo dõi các dữ liệu này và có thể tái tính index khi ghi. Tuy nhiên, một số attribute như type annotations có thể phụ thuộc vào dữ liệu cấu trúc tùy ý, chẳng hạn index của một interface trong danh sách interfaces. Nếu transform thay đổi danh sách đó, API không thể luôn chứng minh nội dung attribute cũ còn đúng.
+By default, `PASS_ALL_ATTRIBUTES` keeps original attributes. Many attributes depend only on constant pool indices or labels; the API tracks those references and can recompute indices when writing. However, certain attributes such as type annotations can depend on arbitrary structural data, such as the index of an interface in the interfaces list. If a transform modifies that list, the API cannot always guarantee the old attribute contents remain valid.
 
-`AttributesProcessingOption` cung cấp:
+`AttributesProcessingOption` provides:
 
-- `PASS_ALL_ATTRIBUTES`: giữ tất cả attribute như cũ.
-- `DROP_UNKNOWN_ATTRIBUTES`: bỏ attribute có dependency stability là `UNKNOWN` trong transform.
-- `DROP_UNSTABLE_ATTRIBUTES`: bỏ attribute có dependency stability là `UNSTABLE` hoặc mức rủi ro cao hơn.
+- `PASS_ALL_ATTRIBUTES`: preserves all attributes as-is.
+- `DROP_UNKNOWN_ATTRIBUTES`: drops attributes whose dependency stability is `UNKNOWN` during transformation.
+- `DROP_UNSTABLE_ATTRIBUTES`: drops attributes whose dependency stability is `UNSTABLE` or riskier.
 
-Chọn option không thể thay thế việc hiểu metadata của framework hoặc compiler. Nếu class file có custom attribute quan trọng, hãy đăng ký mapper phù hợp hoặc tự kiểm tra rằng transform không làm mất tính đúng đắn của attribute đó.
+Choosing an option does not replace understanding framework or compiler metadata. If a class file contains critical custom attributes, register an appropriate mapper or verify yourself that your transform does not invalidate those attributes.
 
-## 12. Một quy trình transform có cấu hình và verify
+## 12. A Configured and Verified Transformation Workflow
 
-Ví dụ sau đọc class file, giữ nguyên các element bằng một transform identity, để API tự quản lý constant pool và stack map theo mặc định, rồi xác minh class file đầu ra:
+The following example reads a class file, preserves elements via an identity transform, lets the API manage the constant pool and stack maps with default settings, and verifies the resulting class file:
 
 ~~~java
 import java.io.IOException;
@@ -335,47 +335,47 @@ public final class RewriteClassFile {
 }
 ~~~
 
-`ClassTransform.ACCEPT_ALL` chuyển nguyên vẹn mọi element sang builder. Ví dụ minh họa cách cấu hình các hỗ trợ tự động trong một lần ghi lại class file. Trong transform thực tế, thay `ACCEPT_ALL` bằng `ClassTransform` hoặc `CodeTransform` của ứng dụng. Sau đó, `verify` trả về danh sách `VerifyError`; danh sách rỗng nghĩa là không phát hiện lỗi verification trong lần kiểm tra đó.
+`ClassTransform.ACCEPT_ALL` forwards every element intact to the builder. The example demonstrates how to configure automatic assistance during a class file rewrite. In a real transform, replace `ACCEPT_ALL` with your application's `ClassTransform` or `CodeTransform`. Afterward, `verify` returns a list of `VerifyError` instances; an empty list means no verification errors were detected in that check.
 
-`verify` không chứng minh transform giữ đúng ý nghĩa nghiệp vụ, không xác nhận mọi linkage sẽ thành công trong môi trường chạy và không thay thế test tích hợp. Nó là một bước kiểm tra cấu trúc/type verification cần có trước khi nạp hoặc phát hành class file đã biến đổi.
+`verify` does not prove the transform preserves business semantics, does not confirm all linkage will succeed in the runtime environment, and does not replace integration tests. It is a necessary structural and type-verification step before loading or releasing a transformed class file.
 
-## 13. API ổn định và các ví dụ preview cũ
+## 13. Stable API vs. Legacy Preview Examples
 
-Class-File API đã trải qua hai vòng preview trước khi trở thành API chuẩn:
+The Class-File API went through two preview rounds before becoming a standard API:
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 |---|---:|---|
-| Java 22 | [JEP 457](https://openjdk.org/jeps/457) | Preview lần đầu |
-| Java 23 | [JEP 466](https://openjdk.org/jeps/466) | Preview lần thứ hai |
-| Java 24 | [JEP 484](https://openjdk.org/jeps/484) | Hoàn tất, API ổn định |
-| Java 25–27 | — | Tiếp tục ổn định trong module `java.base` |
+| Java 22 | [JEP 457](https://openjdk.org/jeps/457) | First preview |
+| Java 23 | [JEP 466](https://openjdk.org/jeps/466) | Second preview |
+| Java 24 | [JEP 484](https://openjdk.org/jeps/484) | Finalized, stable API |
+| Java 25–27 | — | Continues stable in the `java.base` module |
 
-Trên JDK 24 trở lên, dùng trực tiếp `java.lang.classfile`, `java.lang.classfile.constantpool` và các package con; không cần `--enable-preview` hoặc `--add-modules`.
+On JDK 24 and later, use `java.lang.classfile`, `java.lang.classfile.constantpool`, and subpackages directly; neither `--enable-preview` nor `--add-modules` is needed.
 
-Một số ví dụ cũ trong JDK 22/23 dùng component preview như `java.lang.classfile.components.CodeStackTracker` để theo dõi operand stack và tính max stack. Không dùng chúng như API hiện hành của JDK 27. Với code hiện tại, hãy dùng stack map generation ổn định qua `ClassFile.StackMapsOption`, `ClassFile.DeadCodeOption` và `ClassHierarchyResolver` theo nhu cầu.
+Some older examples from JDK 22/23 used preview components such as `java.lang.classfile.components.CodeStackTracker` to track the operand stack and compute max stack. Do not use them as the current JDK 27 API. For current code, rely on stable stack map generation through `ClassFile.StackMapsOption`, `ClassFile.DeadCodeOption`, and `ClassHierarchyResolver` as needed.
 
-Không xây dựng bytecode mới dựa trên `jsr`, `jsr_w` hoặc `ret`. Đây là legacy jump-subroutine instructions, không phù hợp với stack map generation hiện đại và có thể khiến quá trình tự sinh stack map thất bại.
+Do not build new bytecode based on `jsr`, `jsr_w`, or `ret`. These are legacy jump-subroutine instructions that are incompatible with modern stack map generation and can cause automatic stack map generation to fail.
 
-## 14. Nguyên tắc áp dụng
+## 14. Principles of Application
 
-- Khi đọc constant pool, dùng `ClassModel.constantPool()` và iterator thay vì giả định mọi index đều có entry.
-- Dùng `Utf8Entry.equalsString()` hoặc `PoolEntry.matches(...)` khi chỉ cần so sánh symbolic information.
-- Khi ghi class file, ưu tiên symbolic factory methods để API tạo và tái sử dụng entry phụ thuộc.
-- Dùng `SHARED_POOL` cho transform giữ lại nhiều thành phần; cân nhắc `NEW_POOL` khi xóa nhiều nội dung và muốn loại entry không còn dùng.
-- Không lưu raw constant pool index hoặc BCI để dùng lại sau transform.
-- Dùng `STACK_MAPS_WHEN_REQUIRED` trong hầu hết trường hợp; bật `GENERATE_STACK_MAPS` khi cần ép sinh frame để kiểm tra.
-- Chỉ dùng `DROP_STACK_MAPS` khi có thể tự cung cấp stack map hợp lệ.
-- Xử lý dead code có chủ đích; hiểu rằng `PATCH_DEAD_CODE` có thể thay unreachable code bằng dummy code.
-- Cung cấp `ClassHierarchyResolver` nếu class hierarchy không thể được tìm thấy qua system class loader mặc định.
-- Giữ branch target, exception handler và label nhất quán để stack map generator có đủ thông tin.
-- Chọn `AttributesProcessingOption` theo yêu cầu tương thích của custom attribute; không giả định mọi metadata đều được API hiểu.
-- Chạy `ClassFile.verify()` và kiểm thử class file đã transform trong môi trường class loader/module thực tế.
+- When reading the constant pool, use `ClassModel.constantPool()` and its iterator rather than assuming every index holds an entry.
+- Use `Utf8Entry.equalsString()` or `PoolEntry.matches(...)` when only symbolic comparison is needed.
+- When writing class files, prefer symbolic factory methods so the API creates and reuses dependent entries.
+- Use `SHARED_POOL` for transforms that retain most components; consider `NEW_POOL` when deleting significant content and wanting to discard unused entries.
+- Do not persist raw constant pool indices or BCIs for reuse after transformation.
+- Use `STACK_MAPS_WHEN_REQUIRED` in most cases; enable `GENERATE_STACK_MAPS` when you want to force frame generation for validation.
+- Use `DROP_STACK_MAPS` only when you can provide valid stack maps yourself.
+- Handle dead code deliberately; understand that `PATCH_DEAD_CODE` can replace unreachable code with dummy code.
+- Provide a `ClassHierarchyResolver` if the class hierarchy cannot be discovered via the default system class loader.
+- Keep branch targets, exception handlers, and labels consistent so the stack map generator has complete information.
+- Choose `AttributesProcessingOption` according to custom attribute compatibility requirements; do not assume the API understands all metadata.
+- Run `ClassFile.verify()` and test transformed class files in the actual class loader/module environment.
 
-## Kết luận
+## Conclusion
 
-Constant pool và stack map là hai phần có nhiều tham chiếu chéo trong class file. Class-File API giảm đáng kể công việc thủ công bằng cách tạo/tái sử dụng pool entry, ánh xạ lại index, giữ hoặc tái tạo stack map, xử lý dead code và mở rộng nhánh ngắn. Cơ chế mặc định `SHARED_POOL`, `STACK_MAPS_WHEN_REQUIRED` và `PATCH_DEAD_CODE` phù hợp với phần lớn transform thông thường. Khi class hierarchy, unreachable code hoặc custom attribute vượt khỏi thông tin API theo dõi, người viết transform phải cung cấp dữ liệu hoặc chính sách phù hợp và xác minh kết quả.
+The constant pool and stack maps are two heavily cross-referenced parts of a class file. The Class-File API substantially reduces manual effort by creating and reusing pool entries, remapping indices, preserving or regenerating stack maps, handling dead code, and widening short jumps. The defaults `SHARED_POOL`, `STACK_MAPS_WHEN_REQUIRED`, and `PATCH_DEAD_CODE` fit most ordinary transforms. When class hierarchies, unreachable code, or custom attributes go beyond what the API tracks, transform authors must supply the appropriate data or policies and verify the output.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 484 — Class-File API (Final), JDK 24](https://openjdk.org/jeps/484)
 - [JEP 466 — Class-File API (Second Preview), JDK 23](https://openjdk.org/jeps/466)

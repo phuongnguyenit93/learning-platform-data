@@ -1,25 +1,25 @@
-# `IOException` và thay đổi trạng thái hệ thống tệp khi truy vấn `FileStore` trong Java
+# `IOException` and File System State Changes When Querying `FileStore` in Java
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-`java.nio.file.FileStore` đại diện cho vùng lưu trữ mà Java có thể quan sát: phân vùng, volume, thiết bị, storage pool, file system hoặc một loại kho lưu trữ do **file-system provider** định nghĩa. Ta thường lấy `FileStore` bằng `Files.getFileStore(Path)`, rồi hỏi tổng dung lượng, dung lượng còn có thể dùng, dung lượng chưa cấp phát hoặc kích thước block.
+`java.nio.file.FileStore` represents storage observable by Java: a partition, volume, device, storage pool, file system, or a kind of storage defined by a **file-system provider**. We normally obtain a `FileStore` with `Files.getFileStore(Path)`, and then query total space, usable space, unallocated space, or block size.
 
-Những phép truy vấn này **không làm hệ thống tệp đứng yên**. Trong khi ứng dụng đang chạy, tệp có thể bị di chuyển, volume bị tháo gắn kết, ổ đĩa rời bị ngắt, mount mạng mất kết nối, quota thay đổi hoặc tiến trình khác tiêu thụ dung lượng. Vì vậy `FileStore` vừa liên quan đến **checked `IOException`**, vừa liên quan đến việc **số liệu đúng khi vừa đọc có thể không còn đúng ngay sau đó**.
+These queries **do not freeze the file system**. While the application is running, files can be moved, volumes unmounted, removable drives disconnected, network mounts dropped, quotas changed, or space consumed by other processes. Consequently, `FileStore` involves both **checked `IOException`** and the fact that **metrics accurate at read time may cease to be accurate immediately afterwards**.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-- Nhận diện chính xác API nào của `FileStore` ném `IOException`, API nào có thể ném `UnsupportedOperationException`.
-- Hiểu tác động của thay đổi trạng thái hệ thống tệp lên `Files.getFileStore(path)` và những lần dùng `FileStore` sau đó.
-- Phân biệt `getUsableSpace()`, `getUnallocatedSpace()`, `getTotalSpace()` và `isReadOnly()`.
-- Tránh lỗi **time-of-check to time-of-use (TOCTOU)**: kiểm tra đủ dung lượng không bảo đảm lần ghi kế tiếp thành công.
-- Thiết kế xử lý lỗi, cảnh báo, tái truy vấn và ghi dữ liệu theo hướng an toàn.
-- Chạy chương trình Java 17+ mô phỏng số liệu thay đổi và `IOException` với kết quả kiểm tra được, không cần tháo ổ đĩa thật.
+- Identify exactly which `FileStore` APIs throw `IOException` and which may throw `UnsupportedOperationException`.
+- Understand the impact of file system state changes on `Files.getFileStore(path)` and subsequent uses of `FileStore`.
+- Distinguish `getUsableSpace()`, `getUnallocatedSpace()`, `getTotalSpace()`, and `isReadOnly()`.
+- Avoid **time-of-check to time-of-use (TOCTOU)** bugs: checking sufficient space does not guarantee the next write succeeds.
+- Design safe error handling, alerting, re-querying, and data writing.
+- Run a Java 17+ program simulating drifting metrics and `IOException` with verifiable output, without disconnecting a real drive.
 
-**Phạm vi Java:** `FileStore` và `Files.getFileStore` có từ Java 7, tiếp tục được hỗ trợ. Riêng `FileStore.getBlockSize()` được bổ sung từ **Java 10** và cũng vẫn có mặt trong JDK hiện hành. Không dùng API legacy.
+**Java scope:** `FileStore` and `Files.getFileStore` have existed since Java 7 and remain supported. `FileStore.getBlockSize()` specifically was added in **Java 10** and is also present in current JDKs. No legacy APIs are used.
 
-## 1. Từ `Path` tới `FileStore`
+## 1. From `Path` to `FileStore`
 
-Để lấy thông tin vùng lưu trữ nơi một đường dẫn **đang tồn tại**, dùng:
+To obtain storage info where an **existing** path resides, use:
 
 ~~~java
 import java.nio.file.FileStore;
@@ -30,13 +30,13 @@ Path path = Path.of(".").toAbsolutePath().normalize();
 FileStore store = Files.getFileStore(path);
 ~~~
 
-`Path.of(".")` ở đây trỏ tới thư mục làm việc hiện tại. Khi gọi `Files.getFileStore(path)`, Java hỏi provider của `Path` để xác định vùng lưu trữ chứa đường dẫn đó.
+Here `Path.of(".")` points to the current working directory. Calling `Files.getFileStore(path)` asks the `Path`'s provider to identify the storage region containing that path.
 
-`FileStore` **không đồng nghĩa một tệp**, cũng không luôn đồng nghĩa một ổ đĩa vật lý riêng biệt: một vùng lưu trữ có thể tương ứng với mount, volume, thiết bị, vùng lưu trữ ảo hoặc một provider đặc thù. `store.name()` và `store.type()` do provider định nghĩa; không viết logic nghiệp vụ phụ thuộc vào một giá trị tên/type cố định trên mọi hệ điều hành.
+`FileStore` **is not synonymous with a file**, nor always synonymous with a separate physical disk: a storage region can correspond to a mount, volume, device, virtual storage region, or custom provider. `store.name()` and `store.type()` are provider-defined; do not write business logic depending on a fixed name/type across all OSes.
 
-**Điểm cần nhớ:** `Files.getFileStore(Path)` khai báo `throws IOException`. Truy vấn có thể không thành công nếu đường dẫn, provider hoặc hệ thống tệp không thể truy cập tại thời điểm gọi.
+**Key takeaway:** `Files.getFileStore(Path)` declares `throws IOException`. The query can fail if the path, provider, or file system is inaccessible at call time.
 
-### Ví dụ đọc có bắt lỗi
+### Example Reading with Error Handling
 
 ~~~java
 import java.io.IOException;
@@ -55,72 +55,72 @@ try {
     System.out.println("total bytes: " + total);
     System.out.println("usable bytes: " + usable);
 } catch (IOException ex) {
-    System.err.println("Không thể đọc thông tin vùng lưu trữ: " + ex.getMessage());
+    System.err.println("Cannot read storage info: " + ex.getMessage());
 }
 ~~~
 
-Đây là **đoạn minh họa trong một phương thức**, không phải chương trình độc lập. Giá trị in ra tùy máy, quyền truy cập, provider và trạng thái tại thời điểm chạy; không có stdout số cụ thể nào đúng trên mọi hệ thống.
+This is an **illustrative snippet inside a method**, not a standalone program. Printed values vary by machine, permissions, provider, and state at runtime; there is no single exact numeric stdout valid across all systems.
 
-## 2. Những phương thức nào liên quan đến lỗi?
+## 2. Which Methods Involve Errors?
 
-| API | Kết quả | Lỗi cần tính tới |
+| API | Result | Errors to Account For |
 | --- | --- | --- |
-| `Files.getFileStore(path)` | `FileStore` chứa một path | `IOException` khi không thể xác định/truy cập; loại lỗi cụ thể phụ thuộc provider |
-| `store.getTotalSpace()` | Tổng số byte của file store | `IOException` |
-| `store.getUsableSpace()` | Số byte **có thể dùng bởi JVM hiện tại**, theo ước lượng | `IOException` |
-| `store.getUnallocatedSpace()` | Số byte **chưa cấp phát** | `IOException` |
-| `store.getBlockSize()` | Kích thước block, tính bằng byte | `IOException`; **`UnsupportedOperationException` nếu không được hỗ trợ** |
-| `store.getAttribute(name)` | Thuộc tính do provider định nghĩa | `IOException`; `UnsupportedOperationException` nếu attribute/view không hỗ trợ |
-| `store.isReadOnly()` | Cờ read-only dạng `boolean` | Không khai báo checked `IOException` trong chữ ký |
-| `store.name()`, `store.type()` | Chuỗi tên và loại vùng lưu trữ | Không khai báo checked `IOException` trong chữ ký |
+| `Files.getFileStore(path)` | `FileStore` containing a path | `IOException` when unable to locate/access; exact subtype depends on provider |
+| `store.getTotalSpace()` | Total bytes of the file store | `IOException` |
+| `store.getUsableSpace()` | Bytes **usable by the current JVM**, estimated | `IOException` |
+| `store.getUnallocatedSpace()` | **Unallocated** bytes | `IOException` |
+| `store.getBlockSize()` | Block size, in bytes | `IOException`; **`UnsupportedOperationException` if unsupported** |
+| `store.getAttribute(name)` | Provider-defined attribute | `IOException`; `UnsupportedOperationException` if attribute/view unsupported |
+| `store.isReadOnly()` | Read-only `boolean` flag | Does not declare checked `IOException` in signature |
+| `store.name()`, `store.type()` | Name and type strings of storage region | Do not declare checked `IOException` in signature |
 
-Với `getBlockSize()`, cần chú ý hợp đồng của Java 10+: implementation mặc định trong lớp `FileStore` ném `UnsupportedOperationException`. Một provider **có thể** ghi đè và hỗ trợ phương thức này, nhưng không phải provider nào cũng làm vậy. Đừng coi việc truy vấn được `getTotalSpace` là bằng chứng `getBlockSize` chắc chắn hoạt động.
+For `getBlockSize()`, note the Java 10+ contract: the default implementation in the `FileStore` class throws `UnsupportedOperationException`. A provider **may** override and support this method, yet not every provider does so. Do not treat querying `getTotalSpace` successfully as proof that `getBlockSize` definitely works.
 
 ~~~java
 try {
     long blockSize = store.getBlockSize();
     System.out.println("block size = " + blockSize);
 } catch (UnsupportedOperationException ex) {
-    // Provider không hỗ trợ thuộc tính block size.
+    // Provider does not support the block size attribute.
 } catch (IOException ex) {
-    // Có hỗ trợ về mặt API nhưng truy vấn gặp lỗi I/O.
+    // API-supported in principle, but query encountered an I/O error.
 }
 ~~~
 
-Đây là hai tình huống khác nhau: **không hỗ trợ tính năng** và **tính năng truy vấn thất bại**. Không tự quy cả hai thành `0` vì `0` dễ bị hiểu nhầm là giá trị đo hợp lệ.
+These are two distinct situations: **feature not supported** and **feature query failed**. Do not convert both to `0` because `0` is easily mistaken for a valid measurement.
 
-## 3. Vì sao `IOException` xuất hiện?
+## 3. Why Does `IOException` Occur?
 
-`IOException` là **checked exception**. Nó có thể xuất hiện cả khi **lấy** `FileStore` từ `Path` lẫn khi **đọc thông tin** từ `FileStore`.
+`IOException` is a **checked exception**. It can occur both when **retrieving** a `FileStore` from a `Path` and when **reading info** from a `FileStore`.
 
-Một số tình huống thực tế:
+Real-world scenarios:
 
-| Thay đổi / vấn đề | Ảnh hưởng có thể xảy ra |
+| Change / Issue | Possible Impact |
 | --- | --- |
-| Tệp hoặc thư mục bị xóa trước khi truy vấn | `Files.getFileStore(path)` có thể thất bại; loại exception cụ thể tùy provider |
-| Đường dẫn chuyển sang một mount/volume khác | Kết quả truy vấn cũ có thể không còn gắn với nơi tệp mới nằm |
-| Ổ đĩa rời bị tháo, network share mất kết nối | Truy vấn metadata hoặc dung lượng có thể thất bại hoặc không còn ý nghĩa |
-| Volume được unmount/remount hoặc provider thay đổi trạng thái | FileStore cũ có thể trở nên không còn truy cập được; phải xử lý bằng kiểm tra I/O thực |
-| Quyền truy cập, chính sách hệ điều hành hoặc quota thay đổi | Kết quả usable có thể đổi; ghi thực tế có thể bị từ chối |
-| File system bị đóng (với provider cho phép đóng) | Thao tác liên quan có thể ném `ClosedFileSystemException` không checked |
-| Lỗi lưu trữ hoặc provider | Có thể ném `IOException` mà ứng dụng không dự đoán chính xác subtype |
+| File or directory deleted before querying | `Files.getFileStore(path)` may fail; exact exception type depends on provider |
+| Path moved to a different mount/volume | Previous query results may no longer correspond to where the file now lives |
+| Removable drive unplugged, network share disconnected | Metadata or space queries may fail or lose meaning |
+| Volume unmounted/remounted or provider changes state | Old FileStore may become inaccessible; handle with real I/O checks |
+| Permissions, OS policies, or quotas change | Usable results may change; actual writes may be denied |
+| File system closed (for closeable providers) | Related operations may throw unchecked `ClosedFileSystemException` |
+| Storage or provider failure | May throw `IOException` whose exact subtype the application cannot predict precisely |
 
-Tài liệu `Files.getFileStore` nêu rõ một điểm thường bỏ qua: **sau khi lấy được một `FileStore`, việc các thao tác trên đối tượng đó còn phụ thuộc vào sự tồn tại của tệp hay không là chuyện đặc thù implementation**. Đặc biệt, khi tệp **bị xóa hoặc bị di chuyển sang file store khác**, hành vi tiếp theo của `FileStore` cũ **không được API bảo đảm**.
+The `Files.getFileStore` documentation highlights an often-overlooked point: **once a `FileStore` is obtained, whether operations on that object continue to depend on the file's existence is implementation-specific**. Specifically, if the file **is deleted or moved to a different file store**, subsequent behavior of the old `FileStore` is **not guaranteed by the API**.
 
-Do đó:
+Therefore:
 
-- Không giả định rằng tham chiếu `FileStore` tồn tại lâu sẽ luôn mô tả đúng nơi chứa một `Path` đã bị di chuyển.
-- Không giả định rằng `store.getUsableSpace()` sẽ luôn trả số chỉ vì đối tượng `store` từng được lấy thành công.
-- Không suy luận một subtype cố định như `NoSuchFileException` là kết quả bắt buộc trên mọi provider.
-- Nếu đường dẫn đích có thể thay đổi nơi lưu trữ, **xác định lại file store từ Path đích hiện tại** khi quyết định cần thông tin mới — và vẫn phải xử lý lỗi ở lúc sử dụng.
+- Do not assume a long-lived `FileStore` reference always describes the location of a moved `Path`.
+- Do not assume `store.getUsableSpace()` will always return a number merely because `store` was initially retrieved successfully.
+- Do not assume a specific subtype like `NoSuchFileException` is mandatory across all providers.
+- If the destination path's storage location can change, **re-determine the file store from the current target Path** when fresh info is needed — and still handle errors at time of use.
 
-### `FileStore` không phải một kết nối luôn sống
+### `FileStore` Is Not an Always-Live Connection
 
-Đối tượng `FileStore` không phải `AutoCloseable`, không có bước `close()` riêng để “làm mới”. Việc giữ tham chiếu không khóa filesystem và không ngăn thao tác mount/unmount. Muốn biết dung lượng hiện tại, gọi lại các phương thức truy vấn; nếu cần xác định **vùng lưu trữ của một path mới/đã di chuyển**, gọi `Files.getFileStore(path)` lại và tính đến race condition.
+A `FileStore` object is not `AutoCloseable` and has no separate `close()` to "refresh". Holding a reference does not lock the filesystem and does not prevent mount/unmount operations. To get current space, call the query methods again; to identify the **storage region of a new/moved path**, call `Files.getFileStore(path)` again while accounting for race conditions.
 
-## 4. Dung lượng là số liệu động, không phải một lời cam kết
+## 4. Space Is a Dynamic Metric, Not a Commitment
 
-Ba đại lượng quan trọng:
+Three key quantities:
 
 ~~~java
 long total = store.getTotalSpace();
@@ -128,13 +128,13 @@ long unallocated = store.getUnallocatedSpace();
 long usable = store.getUsableSpace();
 ~~~
 
-**`getTotalSpace()`**: tổng dung lượng vùng lưu trữ (byte). Trong thực tế, tổng dung lượng có thể thay đổi khi storage pool, volume, thin provisioning hoặc cấu hình phân vùng thay đổi; không nên coi đây là hằng số vĩnh viễn.
+**`getTotalSpace()`**: total capacity of the storage region (bytes). In practice, total capacity can change when a storage pool, volume, thin provisioning, or partition configuration changes; do not treat it as an eternal constant.
 
-**`getUnallocatedSpace()`**: dung lượng chưa cấp phát tại thời điểm truy vấn. Nó không đồng nghĩa rằng tiến trình hiện tại có quyền sử dụng toàn bộ số byte ấy.
+**`getUnallocatedSpace()`**: unallocated capacity at query time. It does not mean the current process has permission to use all of those bytes.
 
-**`getUsableSpace()`**: dung lượng được ước tính là **có thể sử dụng bởi JVM hiện tại**. Đây thường là đại lượng phù hợp hơn để ước lượng khả năng ghi dữ liệu từ ứng dụng, bởi nó có thể phản ánh hạn chế quyền truy cập hoặc điều kiện hệ thống tệp.
+**`getUsableSpace()`**: capacity estimated to be **usable by the current JVM**. This is usually the better metric for estimating an application's ability to write data, since it may reflect access restrictions or file system conditions.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Total space       : 10 GiB
@@ -142,11 +142,11 @@ Unallocated space :  3 GiB
 Usable space      :  2 GiB
 ~~~
 
-Các số trên chỉ minh họa, không phải kết quả của máy cụ thể. Sự khác nhau có thể đến từ phần dung lượng dành riêng, quota hoặc ràng buộc của provider. **Không bảo đảm rằng usable luôn bằng unallocated.**
+These numbers are illustrative only, not measurements from a specific machine. Differences may stem from reserved space, quotas, or provider constraints. **There is no guarantee that usable always equals unallocated.**
 
-### Dùng `long` cho đơn vị byte
+### Use `long` for Byte Units
 
-Những phương thức dung lượng trên trả `long`, vì số byte có thể vượt quá giới hạn `int`. Khi cần đổi đơn vị để hiển thị:
+These space methods return `long`, since byte counts can exceed `int` limits. When converting units for display:
 
 ~~~java
 long usableBytes = store.getUsableSpace();
@@ -154,9 +154,9 @@ double gib = usableBytes / (1024.0 * 1024 * 1024);
 System.out.printf(java.util.Locale.ROOT, "usable GiB: %.2f%n", gib);
 ~~~
 
-Nếu dùng phép chia số nguyên, hãy chấp nhận nó bỏ phần thập phân; khi định dạng số để máy đọc, cố định `Locale` nếu yêu cầu định dạng dấu thập phân nhất quán.
+If using integer division, accept that it truncates fractional parts; when formatting numbers for machine readability, fix the `Locale` if consistent decimal separators are required.
 
-### Các lần đọc liên tiếp không tạo một snapshot nguyên tử
+### Consecutive Reads Do Not Form an Atomic Snapshot
 
 ~~~java
 long total = store.getTotalSpace();
@@ -164,107 +164,107 @@ long usable = store.getUsableSpace();
 long unallocated = store.getUnallocatedSpace();
 ~~~
 
-Ba biến là kết quả của **ba lời gọi riêng biệt**. Giữa các lời gọi, tiến trình khác có thể ghi/xóa dữ liệu hoặc trạng thái file store có thể đổi. Đừng coi ba số đó là một snapshot nguyên tử của toàn bộ hệ thống tệp tại một thời điểm duy nhất.
+The three variables come from **three separate calls**. Between calls, other processes may write/delete data or file store state may change. Do not treat those three numbers as an atomic snapshot of the entire file system at one single instant.
 
-Khi tính `used = total - unallocated` để hiển thị dashboard, hiểu đây là **ước lượng từ các phép đo ở những thời điểm có thể hơi khác nhau**. Với dữ liệu thay đổi hoặc provider đặc thù, những phép tính tổng hợp có thể không khớp hoàn toàn như kỳ vọng. Không biến sai lệch tức thời thành khẳng định hệ thống tệp bị hỏng.
+When computing `used = total - unallocated` for a dashboard, treat it as an **estimate from measurements at slightly different instants**. With changing data or special providers, derived sums may not align strictly as expected. Do not turn instantaneous drift into a claim that the file system is corrupt.
 
-## 5. Giá trị `getUsableSpace()` chỉ là gợi ý
+## 5. `getUsableSpace()` Value Is Only a Hint
 
-Javadoc của `FileStore.getUsableSpace()` nói rõ: số byte trả về là **hint**, không phải bảo đảm rằng bạn có thể dùng hết hoặc một phần số byte đó. Thông tin thường chính xác nhất **ngay sau lúc truy vấn** và có thể trở nên không còn đúng do thao tác I/O từ chính JVM này hoặc từ hệ thống bên ngoài.
+The Javadoc for `FileStore.getUsableSpace()` states explicitly: the returned byte count is a **hint**, not a guarantee that you can use most or all of those bytes. The info is typically most accurate **immediately after the query** and can quickly become stale due to I/O from this JVM or external systems.
 
-Ví dụ lỗi tư duy:
+Flawed thinking example:
 
 ~~~java
 long available = store.getUsableSpace();
 if (available >= uploadSize) {
-    // Sai nếu kết luận Files.write(...) chắc chắn thành công.
+    // Wrong if concluding Files.write(...) is guaranteed to succeed.
 }
 ~~~
 
-Giữa lúc kiểm tra và ghi:
+Between checking and writing:
 
-- Tiến trình khác có thể dùng mất dung lượng.
-- Quota của người dùng/container có thể thay đổi hoặc đã gần giới hạn.
-- Đích có thể đã chuyển sang vùng lưu trữ khác.
-- File system có thể chuyển sang read-only, mất kết nối hoặc gặp lỗi ghi.
-- Metadata, journal, block allocation, replication hoặc cấu hình provider có thể làm lượng cần ghi khác ước lượng `uploadSize`.
+- Another process may consume the space.
+- User/container quotas may change or be near their limit.
+- The destination may have moved to another storage region.
+- The file system may become read-only, disconnect, or hit a write error.
+- Metadata, journaling, block allocation, replication, or provider configuration may make the needed space differ from `uploadSize`.
 
-**Hệ quả:** kiểm tra trước khi ghi chỉ là **preflight về khả năng**, không phải một phép “giữ chỗ dung lượng” và không thay thế việc bắt `IOException` trong thao tác ghi thật.
+**Consequence:** checking before writing is only a **feasibility preflight**, not a "space reservation", and never replaces catching `IOException` in the actual write operation.
 
-### TOCTOU: kiểm tra trước, dùng sau
+### TOCTOU: Check First, Use Later
 
-Đây là một dạng lỗi **time-of-check to time-of-use**:
+This is a form of **time-of-check to time-of-use** bug:
 
 ~~~text
 T0: Files.getFileStore(targetDir)
 T1: store.getUsableSpace() -> 500 MiB
-T2: một tiến trình khác ghi 480 MiB, hoặc mount/permission thay đổi
-T3: ứng dụng thử ghi tệp 100 MiB
-T4: thao tác ghi có thể thất bại dù preflight từng báo “đủ chỗ”
+T2: another process writes 480 MiB, or mount/permissions change
+T3: application tries to write a 100 MiB file
+T4: write operation may fail even though preflight reported "enough space"
 ~~~
 
-Các con số là mô phỏng. Không cần cố gắng “đo lại nhiều lần cho đến khi chắc chắn” vì một phép đo mới cũng chỉ phản ánh một thời điểm. Điều quan trọng là xử lý lỗi ngay **tại thao tác sử dụng tài nguyên**.
+The numbers are simulated. Do not try "re-measuring repeatedly until sure" because each new measurement still reflects only a single instant. What matters is handling errors directly **at the operation consuming the resource**.
 
-## 6. `isReadOnly()` cũng không cam kết ghi thành công
+## 6. `isReadOnly()` Also Does Not Guarantee Write Success
 
-`store.isReadOnly()` cho biết file store có được báo là chỉ đọc hay không:
+`store.isReadOnly()` indicates whether the file store is reported read-only:
 
 ~~~java
 boolean readOnly = store.isReadOnly();
 ~~~
 
-Nếu báo `true`, các thao tác tạo/sửa tệp trên vùng lưu trữ đó không được hỗ trợ theo hợp đồng. Nếu báo `false`, **không thể** kết luận rằng:
+If it returns `true`, creating/modifying files on that storage region is not supported per contract. If it returns `false`, **you cannot** conclude that:
 
-- Tiến trình hiện tại có quyền ghi vào mọi thư mục.
-- Mọi tệp trong vùng đều cho phép thay đổi.
-- Quota còn đủ.
-- Không có lỗi thiết bị hoặc mạng.
-- Trạng thái sẽ giữ nguyên đến lúc ghi thật.
+- The current process has write permission to every directory.
+- Every file in the region allows modification.
+- Quotas are sufficient.
+- There are no device or network errors.
+- State will stay the same until the actual write.
 
-Vì vậy việc kiểm tra:
+Therefore checks like:
 
 ~~~java
 if (!store.isReadOnly() && store.getUsableSpace() > neededBytes) {
-    // Chỉ có thể xem là điều kiện sơ bộ, không phải bảo đảm.
+    // Can only be considered a preliminary condition, not a guarantee.
 }
 ~~~
 
-vẫn đòi hỏi `try/catch IOException` quanh thao tác ghi. `isReadOnly()` **không khai báo checked `IOException`**, nhưng một số vấn đề trạng thái/provider vẫn có thể biểu hiện ở các thao tác I/O sau đó.
+still require `try/catch IOException` around the write operation. `isReadOnly()` **does not declare checked `IOException`**, yet state/provider issues can still manifest in subsequent I/O operations.
 
-## 7. `getBlockSize()` của Java 10: lỗi khác với I/O thông thường
+## 7. Java 10's `getBlockSize()`: Different Error From Ordinary I/O
 
-`FileStore.getBlockSize()` được bổ sung ở **Java 10**. Kết quả là kích thước block của vùng lưu trữ, tính bằng byte, nếu provider cung cấp thông tin.
+`FileStore.getBlockSize()` was added in **Java 10**. Its result is the storage region's block size in bytes, if exposed by the provider.
 
 ~~~java
 try {
     long bytesPerBlock = store.getBlockSize();
     System.out.println("block size = " + bytesPerBlock);
 } catch (UnsupportedOperationException ex) {
-    System.out.println("Provider không cung cấp kích thước block");
+    System.out.println("Provider does not expose block size");
 } catch (IOException ex) {
-    System.out.println("Truy vấn block size bị lỗi I/O");
+    System.out.println("Querying block size hit an I/O error");
 }
 ~~~
 
-**Sự khác biệt cần nhớ:**
+**Distinctions to remember:**
 
-- `UnsupportedOperationException`: tính năng này không được provider hỗ trợ.
-- `IOException`: lỗi thực tế khi truy vấn I/O.
-- `getBlockSize()` không phải số byte của một tệp, cũng không phải dung lượng còn trống.
-- Kích thước block không tự chứng minh rằng hệ thống đủ chỗ cho tệp cần ghi, vì phân bổ thực tế, metadata và quota có thể khác nhau.
+- `UnsupportedOperationException`: this feature is not supported by the provider.
+- `IOException`: actual failure during the I/O query.
+- `getBlockSize()` is neither the byte count of a file nor free space.
+- Block size alone does not prove the system has enough room for the file to be written, as actual allocation, metadata, and quotas can differ.
 
-Nếu đây chỉ là số liệu hiển thị phụ, một ứng dụng có thể báo **“không hỗ trợ”** và tiếp tục các chức năng chính. Nếu đo lường này là điều kiện bắt buộc của một phép tính, hãy báo lỗi rõ ràng, không ngầm dùng một block size mặc định rồi coi là đã đo được.
+If this is merely secondary display data, an application can report **"unsupported"** and proceed with core functions. If the measurement is a strict prerequisite for a calculation, report a clear error rather than silently assuming a default block size and pretending it was measured.
 
-## 8. Chương trình Java 17+ mô phỏng thay đổi và `IOException`
+## 8. Java 17+ Program Simulating Drift and `IOException`
 
-Các chỉ số từ ổ đĩa thật không có stdout cố định; chúng phụ thuộc hệ thống. Vì vậy, để kiểm chứng chính xác thứ tự lỗi và giá trị, ta tạo một **FileStore giả lập trong bộ nhớ phục vụ bài học**, không đụng tới ổ đĩa hay tháo mount thật.
+Metrics from real drives have no fixed stdout; they depend on the system. Therefore, to verify exact error order and values, we create an **in-memory simulated FileStore for educational purposes**, without touching real disks or unmounting drives.
 
-- Lần 1 hỏi `getUsableSpace()`: 1200 byte.
-- Lần 2: 900 byte (giá trị thay đổi).
-- Lần 3: ném `IOException`, mô phỏng provider không thể trả lời.
-- `getBlockSize()` không được override: dùng hợp đồng mặc định của lớp `FileStore`, ném `UnsupportedOperationException`.
+- 1st call to `getUsableSpace()`: 1200 bytes.
+- 2nd call: 900 bytes (value drifted).
+- 3rd call: throws `IOException`, simulating a provider unable to respond.
+- `getBlockSize()` is not overridden: uses `FileStore`'s default contract, throwing `UnsupportedOperationException`.
 
-Lưu vào tệp **FileStoreDriftDemo.java**:
+Save to **FileStoreDriftDemo.java**:
 
 ~~~java
 import java.io.IOException;
@@ -335,8 +335,8 @@ public class FileStoreDriftDemo {
             throw new UnsupportedOperationException("not supported");
         }
 
-        // Không override getBlockSize():
-        // FileStore.getBlockSize() mặc định ném UnsupportedOperationException.
+        // Does not override getBlockSize():
+        // FileStore.getBlockSize() throws UnsupportedOperationException by default.
     }
 
     public static void main(String[] args) throws IOException {
@@ -367,14 +367,14 @@ public class FileStoreDriftDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac FileStoreDriftDemo.java
 java FileStoreDriftDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 store: sample (demo)
@@ -387,22 +387,22 @@ block size: UnsupportedOperationException
 read only: false
 ~~~
 
-**Phân tích:**
+**Analysis:**
 
-1. `FileStore` là một lớp trừu tượng, nên bài thử tạo `ChangingStore` để kiểm soát kết quả, không gọi hệ thống tệp thật.
-2. `getTotalSpace()` và `getUnallocatedSpace()` trả những con số cố định cho ví dụ.
-3. Hai lần đọc usable không bằng nhau; điều này minh họa rằng một kết quả cũ không thể là giá trị hiện thời cho lần truy vấn sau.
-4. Lần đọc thứ ba mô phỏng `IOException`. Không có giá trị `long` hợp lệ nào trả về từ lời gọi lỗi.
-5. `getBlockSize()` phát sinh `UnsupportedOperationException` vì implementation giả lập kế thừa phương thức mặc định từ `FileStore`. Đây **không phải** tình huống đầy đĩa hoặc hết quota.
-6. `isReadOnly() == false` không thể chứng minh hoạt động ghi thực tế thành công; bài thử còn cố ý cho thấy các truy vấn khác vẫn có thể lỗi.
+1. `FileStore` is an abstract class, so the test creates `ChangingStore` to control outputs without invoking a real file system.
+2. `getTotalSpace()` and `getUnallocatedSpace()` return fixed example numbers.
+3. The two usable reads differ; this illustrates that an old result cannot be treated as the current value for a subsequent query.
+4. The third read simulates `IOException`. No valid `long` value is returned from a failed call.
+5. `getBlockSize()` throws `UnsupportedOperationException` because the simulated implementation inherits the default method from `FileStore`. This is **not** a full-disk or out-of-quota condition.
+6. `isReadOnly() == false` cannot prove real write operations succeed; the test deliberately shows other queries can still fail.
 
-Đây là **mô phỏng deterministic** để học API và xử lý lỗi; trên hệ thống thật, số byte, loại ngoại lệ cụ thể và thời điểm lỗi phụ thuộc provider. Không cần và không nên phá kết nối ổ đĩa thật để kiểm thử.
+This is a **deterministic simulation** for learning the API and error handling; on real systems, byte counts, specific exception types, and failure timing depend on the provider. You do not need and should not break real drive connections to test.
 
-## 9. Đọc `FileStore` thật: kết quả phụ thuộc máy, không có stdout cố định
+## 9. Reading a Real `FileStore`: Machine-Dependent Output, No Fixed Stdout
 
-Đoạn sau cho biết cách thu thập số liệu thực trên thư mục đang tồn tại. Đây là một **chương trình độc lập khác**, không phải phần bổ sung trực tiếp vào chương trình mô phỏng ở mục 8.
+The following shows how to collect real metrics on an existing directory. This is a **different standalone program**, not a direct addition to the simulation program in Section 8.
 
-Lưu thành tệp **FileStoreInspection.java**:
+Save as **FileStoreInspection.java**:
 
 ~~~java
 import java.io.IOException;
@@ -439,18 +439,18 @@ public class FileStoreInspection {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac FileStoreInspection.java
 java FileStoreInspection
 ~~~
 
-**Không công bố một stdout số cố định** cho chương trình này. Tên store, loại filesystem, tổng dung lượng, usable/unallocated bytes và hỗ trợ block size phụ thuộc vào máy, container, mount và provider. Nếu có lỗi truy vấn, chương trình in tên loại `IOException` quan sát được. Với yêu cầu production, cần ghi log đầy đủ hơn (đường dẫn, thao tác, exception/cause và thời điểm), nhưng tránh tiết lộ đường dẫn nhạy cảm cho người dùng không được phép xem.
+**Do not publish fixed numeric stdout** for this program. Store name, filesystem type, total space, usable/unallocated bytes, and block-size support depend on the machine, container, mount, and provider. On query failure, the program prints the observed `IOException` subtype name. For production needs, log fuller details (path, operation, exception/cause, and timestamp), while avoiding exposing sensitive paths to unauthorized users.
 
-## 10. Không coi một lần đọc `FileStore` là kiểm tra ghi thành công
+## 10. Do Not Treat a Single `FileStore` Read as a Guarantee of Write Success
 
-Một flow upload thường cần ước lượng dung lượng trước khi nhận dữ liệu lớn:
+An upload flow often needs to estimate space before accepting large data:
 
 ~~~java
 import java.io.IOException;
@@ -469,61 +469,61 @@ static boolean likelyEnoughSpace(
     FileStore store = Files.getFileStore(existingTargetDirectory);
     long usable = store.getUsableSpace();
 
-    // Tránh cộng bytesNeeded + reserveBytes gây tràn long.
+    // Avoid adding bytesNeeded + reserveBytes and overflowing long.
     return usable >= bytesNeeded
             && usable - bytesNeeded >= reserveBytes;
 }
 ~~~
 
-Đây là **phương thức minh họa nằm trong một class**, không phải chương trình riêng. Kết quả `true` chỉ có nghĩa rằng **theo ước lượng tại thời điểm truy vấn**, ứng dụng có vẻ đủ dung lượng để thực hiện tác vụ, sau khi trừ một biên dự phòng. Nó **không phải giấy phép ghi chắc chắn thành công**.
+This is an **illustrative method inside a class**, not a separate program. A `true` result only means that **by estimate at query time**, the application appears to have enough space for the task after subtracting a reserve margin. It is **not a guarantee that writing will succeed**.
 
-Khi ghi thật:
+When writing for real:
 
 ~~~java
-// Minh họa trong phương thức; target và bytes đã được chuẩn bị.
+// Illustrative inside a method; target and bytes are already prepared.
 try {
     Files.write(target, bytes);
 } catch (IOException ex) {
-    // Báo lỗi ghi, xử lý tệp dở dang/cleanup theo hợp đồng nghiệp vụ.
+    // Report write failure, handle partial file/cleanup per business contract.
     throw ex;
 }
 ~~~
 
-Bất kể kiểm tra preflight ra sao, `Files.write` vẫn có thể ném `IOException`. Với luồng ghi lớn, ứng dụng có thể đã ghi được **một phần** trước khi lỗi xuất hiện. Cần thiết kế quá trình xử lý tệp tạm, cleanup, kiểm tra checksum/độ dài và công bố kết quả theo nhu cầu, không chỉ kiểm tra dung lượng rồi giả định không thể lỗi.
+Regardless of preflight checks, `Files.write` can still throw `IOException`. For large write streams, the application may have already written **partial data** before failure occurs. Design temp-file handling, cleanup, checksum/length verification, and publication as needed, rather than checking space and assuming failure is impossible.
 
-### Lưu ý khi đích chưa tồn tại
+### Note When the Destination Does Not Yet Exist
 
-`Files.getFileStore(path)` hỏi vùng lưu trữ **nơi tệp/đường dẫn tồn tại**. Nếu đường dẫn tệp cần tạo **chưa có**, hãy truy vấn một **thư mục cha đã tồn tại** và thật sự là nơi dự kiến ghi. Đừng luôn gọi `Files.getFileStore(newFilePath)` rồi dựa vào kết quả cho path chưa tồn tại; provider có thể ném `IOException`.
+`Files.getFileStore(path)` queries the storage region **where a file/path exists**. If the file path to be created **does not exist yet**, query an **existing parent directory** that is genuinely where the write is planned. Do not blindly call `Files.getFileStore(newFilePath)` relying on results for a non-existent path; providers may throw `IOException`.
 
-Nếu đường dẫn qua symlink, bị đổi thư mục, hoặc mount thay đổi, kết quả trên thư mục cha tại T0 vẫn không bảo đảm đường dẫn đích khi sử dụng T1 là cùng một file store. Việc giải quyết hoàn toàn các race condition về path cần thiết kế truy cập tệp/định danh đường dẫn an toàn theo nền tảng, không chỉ gọi lại `getFileStore`.
+If the path passes through a symlink, a directory is renamed, or a mount changes, the result on the parent directory at T0 still does not guarantee the destination path at T1 belongs to the same file store. Fully resolving path race conditions requires platform-appropriate safe file access/path identity design, not merely re-calling `getFileStore`.
 
-## 11. Khi nào nên truy vấn lại, khi nào không nên retry?
+## 11. When to Re-Query vs. When Not to Retry
 
-Một chiến lược tốt phân biệt **đọc metadata để hiển thị** và **thao tác ghi dữ liệu có hậu quả**.
+A sound strategy distinguishes **reading metadata for display** from **data-writing operations with side effects**.
 
-### Hiển thị trạng thái dung lượng
+### Displaying Space Status
 
-- Thu thập theo chu kỳ phù hợp, **gắn thời điểm đo**.
-- Khi `getUsableSpace()` ném `IOException`, hiển thị “không lấy được số liệu” / “unknown” kèm lỗi chẩn đoán trong log, **không đổi thành `0 bytes`**.
-- Không tiếp tục hiển thị kết quả cũ như thể vừa đo được; nếu giữ số cũ, đánh dấu rõ **stale** và thời điểm cuối cùng thành công.
-- Với file store biến mất hoặc không truy cập được, cân nhắc tái khám phá từ path, không chỉ gọi mãi trên cùng đối tượng cũ.
-- Tránh polling quá dày gây thêm tải hoặc spam log khi storage/network đang có sự cố.
+- Collect on an appropriate cadence, **attaching the measurement timestamp**.
+- When `getUsableSpace()` throws `IOException`, display "unavailable" / "unknown" along with diagnostic errors in logs; **never convert it to `0 bytes`**.
+- Do not keep displaying stale results as if freshly measured; if keeping old numbers, mark them clearly as **stale** with the last success timestamp.
+- When a file store disappears or becomes unreachable, consider re-discovering from the path rather than calling repeatedly on the same stale object.
+- Avoid overly tight polling that adds load or spams logs during storage/network outages.
 
-### Truy vấn lỗi `IOException`: có nên retry?
+### Query Failing with `IOException`: Should You Retry?
 
-Có thể retry **hữu hạn, có delay/backoff** khi lỗi có khả năng tạm thời (ví dụ network filesystem chập chờn), nhưng cần:
+You may retry **a bounded number of times with delay/backoff** when the error is likely transient (such as an intermittent network filesystem), provided you:
 
-1. Đảm bảo thao tác đọc metadata an toàn để thử lại.
-2. Kiểm tra nguồn/path vẫn là đối tượng mục tiêu.
-3. Giới hạn số lần và thời gian chờ; hỗ trợ cancel khi phù hợp.
-4. Không che lỗi liên tục bằng vòng lặp vô hạn.
-5. Phân biệt lỗi không hỗ trợ tính năng (`UnsupportedOperationException`) với lỗi I/O tạm thời: retry không thể tự biến một API không được provider hỗ trợ thành được hỗ trợ.
+1. Ensure the metadata read operation is safe to retry.
+2. Verify the source/path is still the intended target.
+3. Cap retry attempts and wait times; support cancellation where appropriate.
+4. Never mask persistent errors with an infinite loop.
+5. Distinguish unsupported-feature errors (`UnsupportedOperationException`) from transient I/O errors: retrying cannot turn an unsupported provider API into a supported one.
 
-Khi retry **thao tác ghi**, yêu cầu khó hơn: nếu lần ghi trước đã tạo nội dung một phần, cần chiến lược đảm bảo idempotency hoặc cleanup trước khi thử lại; không tự động lặp ghi mà không hiểu trạng thái đích.
+When retrying **write operations**, requirements are stricter: if an earlier attempt left partial content, ensure idempotency or cleanup before retrying; never automatically repeat writes without knowing destination state.
 
-## 12. Liệt kê tất cả FileStore: không phải một danh sách bất biến
+## 12. Enumerating All FileStores: Not an Immutable List
 
-Ngoài việc truy vấn `FileStore` theo `Path`, có thể duyệt:
+Besides querying `FileStore` by `Path`, you can iterate:
 
 ~~~java
 import java.nio.file.FileStore;
@@ -539,68 +539,68 @@ for (FileStore store : FileSystems.getDefault().getFileStores()) {
 }
 ~~~
 
-Đây là đoạn minh họa trong một phương thức. Theo hợp đồng của `FileSystem.getFileStores()`:
+This is an illustrative snippet inside a method. Per the `FileSystem.getFileStores()` contract:
 
-- Thứ tự file store **không được bảo đảm**.
-- Danh sách có thể thay đổi trong vòng đời JVM do mount, unmount, thiết bị rời hoặc provider.
-- Khi một store không thể truy cập vì lỗi I/O, **iterator có thể bỏ qua store đó** thay vì nhất thiết ném `IOException` trong vòng lặp.
-- Ngay cả store đã được liệt kê, một lần gọi `getUsableSpace()` sau đó vẫn có thể ném `IOException`.
+- File store ordering is **not guaranteed**.
+- The list can change during the JVM's lifetime due to mounts, unmounts, removable devices, or providers.
+- When a store is inaccessible due to an I/O error, **the iterator may omit that store** rather than necessarily throwing `IOException` during iteration.
+- Even for a store already enumerated, a subsequent `getUsableSpace()` call can still throw `IOException`.
 
-Vì vậy, “không thấy store trong kết quả liệt kê” **không chứng minh chắc chắn** thiết bị không tồn tại. Cũng không coi tập được liệt kê một lần là inventory đầy đủ và cố định cho mọi thời điểm.
+Therefore, "store not appearing in the enumeration" **does not conclusively prove** the device does not exist. Nor should a once-enumerated set be treated as a complete, fixed inventory for all times.
 
-Nếu cần biết vùng lưu trữ của **một đường dẫn cụ thể**, `Files.getFileStore(path)` thường sát mục đích hơn việc dựa vào tên store tìm thấy trong danh sách.
+If you need the storage region of **a specific path**, `Files.getFileStore(path)` is generally more direct than matching store names from the list.
 
-## 13. Theo dõi, ghi log và xử lý lỗi có thể hành động
+## 13. Monitoring, Logging, and Actionable Error Handling
 
-Một thông báo lỗi tốt nên phân biệt:
+Good error reporting distinguishes:
 
-| Trạng thái | Ý nghĩa | Hành động phù hợp |
+| Status | Meaning | Appropriate Action |
 | --- | --- | --- |
-| `OK` | Đọc được số liệu tại thời điểm đo | Dùng số liệu để hiển thị / đánh giá sơ bộ |
-| `IO_ERROR` | Không truy vấn được một thuộc tính | Log thao tác và cause; không dùng giá trị giả |
-| `UNSUPPORTED` | Provider không hỗ trợ thuộc tính phụ, ví dụ block size | Ẩn chỉ số phụ hoặc báo “not available” |
-| `STALE` | Chỉ còn giá trị đã đo trước đây | Hiển thị timestamp, thử làm mới có kiểm soát |
-| `READ_ONLY` | File store báo chỉ đọc | Không lên kế hoạch ghi; vẫn cần xử lý các lỗi khác |
-| `WRITE_FAILED` | Thao tác ghi thực tế thất bại | Xử lý cleanup/trạng thái giao dịch, thông báo lỗi |
+| `OK` | Metrics read at measurement time | Use metrics for display / preliminary assessment |
+| `IO_ERROR` | Failed to query an attribute | Log operation and cause; do not use fake values |
+| `UNSUPPORTED` | Provider lacks secondary attribute, e.g., block size | Hide secondary metric or show "not available" |
+| `STALE` | Only previously measured value remains | Show timestamp, attempt controlled refresh |
+| `READ_ONLY` | File store reports read-only | Do not schedule writes; still handle other errors |
+| `WRITE_FAILED` | Actual write operation failed | Handle cleanup/transaction state, report error |
 
-Một kiến trúc đo lường thường tách **kết quả đo** khỏi **lỗi truy vấn**, chẳng hạn dữ liệu có các trường `measuredAt`, `totalBytes`, `usableBytes`, `unallocatedBytes`, `status`, `errorType`. Nếu một phép đo thất bại, không tạo một bản ghi có `usableBytes=0` mà không ghi rõ đó là giá trị chưa đo được.
+A measurement architecture typically separates **measurement results** from **query errors**, such as a record containing `measuredAt`, `totalBytes`, `usableBytes`, `unallocatedBytes`, `status`, and `errorType`. If a measurement fails, do not emit a record with `usableBytes=0` without clearly indicating it was unmeasured.
 
-Khi thu thập trong môi trường container, NAS hoặc network share, điều kiện/quota thực tế của tiến trình có thể khác với hình dung về “free disk toàn máy”. Hãy dựa vào đại lượng mô tả **khả năng sử dụng bởi JVM** và vẫn đánh giá thao tác ghi thật.
+When collecting inside containers, NAS, or network shares, effective process limits/quotas may differ from expectations of "whole-machine free disk". Rely on metrics describing **usability by the JVM** and still evaluate actual write operations.
 
-### FileStore có luôn cần query lại mọi lần đọc giao diện?
+### Must FileStore Be Re-Queried on Every UI Read?
 
-Không nhất thiết. Dashboard có thể lưu cache trong một khoảng ngắn kèm thời điểm; nhưng việc cache là quyết định về **độ tươi dữ liệu**, không biến giá trị thành bất biến. Với quyết định nhạy cảm như chuẩn bị một upload lớn, nên lấy đo gần thời điểm sử dụng nhất có thể mà không nhầm nó với một bảo đảm ghi.
+Not necessarily. A dashboard can cache briefly with a timestamp; caching is a decision about **data freshness**, not turning values immutable. For sensitive decisions like preparing a large upload, measure as close to use time as possible without mistaking it for a write guarantee.
 
-## 14. Những hiểu nhầm thường gặp
+## 14. Common Misconceptions
 
-| Hiểu nhầm | Thực tế | Cách xử lý |
+| Misconception | Reality | How to Handle |
 | --- | --- | --- |
-| “Đã lấy được FileStore thì lần sau query chắc chắn không lỗi.” | Lưu trữ, đường dẫn và provider có thể thay đổi. | Bắt `IOException` khi truy vấn lại. |
-| “`getUsableSpace` là số byte được đặt trước cho ứng dụng.” | Chỉ là ước lượng/hint hiện tại. | Vẫn bắt lỗi trong thao tác ghi thật. |
-| “`total`, `usable`, `unallocated` là snapshot nguyên tử.” | Ba lời gọi xảy ra ở thời điểm khác nhau. | Hiển thị là số liệu đo, không khẳng định bất biến đồng thời. |
-| “`getUnallocatedSpace` chính là số byte tôi được phép ghi.” | Không nhất thiết, vì quota/quyền/giới hạn. | Dùng `getUsableSpace` để tham khảo khả năng ghi của JVM. |
-| “`isReadOnly() == false` nghĩa là mọi lần ghi sẽ thành công.” | Quyền thư mục, quota và lỗi I/O vẫn có thể cản trở. | Thử ghi và xử lý `IOException`. |
-| “`getBlockSize` Java 10 luôn được hỗ trợ.” | Mặc định có thể ném `UnsupportedOperationException`. | Có fallback / báo không hỗ trợ. |
-| “Một path đã di chuyển vẫn gắn với FileStore cũ chính xác.” | Javadoc không bảo đảm hành vi sau khi xóa hoặc chuyển sang store khác. | Lấy lại FileStore theo path hiện tại khi cần. |
-| “File store không có trong danh sách nghĩa là không tồn tại.” | Iterator có thể bỏ qua store không truy cập được. | Dùng nguồn xác thực phù hợp, có trạng thái unknown. |
-| “Khi query lỗi, giá trị free bằng 0.” | Lỗi truy vấn là **không biết**, không phải có 0 byte. | Tách metric khỏi status/error. |
-| “Retry đến khi hết IOException là an toàn.” | Không đúng với mọi lỗi; có thể treo luồng và che sự cố. | Retry hữu hạn, backoff, cảnh báo. |
-| “Preflight free-space đủ thì có thể bỏ try/catch quanh ghi.” | TOCTOU khiến thao tác ghi vẫn thất bại. | Bắt lỗi tại điểm thực hiện và xử lý tệp dở dang. |
-| “Tên/type FileStore dùng để nhận diện volume trên mọi OS.” | `name()`, `type()` mang tính provider-specific. | Dùng path/provider và metadata phù hợp thay vì hard-code. |
+| "Once a FileStore is obtained, future queries won't fail." | Storage, paths, and providers can change. | Catch `IOException` when re-querying. |
+| "`getUsableSpace` is bytes reserved for the application." | It is only a current estimate/hint. | Still catch errors in the actual write operation. |
+| "`total`, `usable`, `unallocated` are an atomic snapshot." | Three calls happen at different times. | Display as observed measurements; assert no concurrency invariant. |
+| "`getUnallocatedSpace` equals bytes I am allowed to write." | Not necessarily, due to quotas/permissions/limits. | Use `getUsableSpace` to gauge JVM write ability. |
+| "`isReadOnly() == false` means every write will succeed." | Directory permissions, quotas, and I/O errors can still block writes. | Attempt the write and handle `IOException`. |
+| "Java 10 `getBlockSize` is always supported." | By default it can throw `UnsupportedOperationException`. | Provide a fallback / report unsupported. |
+| "A moved path still maps accurately to the old FileStore." | Javadoc gives no guarantee after deletion or move to another store. | Re-fetch FileStore for the current path when needed. |
+| "A file store missing from the list means it doesn't exist." | Iterator may skip inaccessible stores. | Use appropriate authoritative sources and unknown status. |
+| "On query error, free space equals 0." | Query failure is **unknown**, not 0 bytes free. | Separate metrics from status/error. |
+| "Retrying until IOException disappears is safe." | False for many errors; can hang threads and hide outages. | Bounded retries, backoff, alerting. |
+| "Sufficient preflight free space lets you skip try/catch around writes." | TOCTOU can still cause writes to fail. | Catch errors at execution point and clean up partial files. |
+| "FileStore name/type identifies volumes across all OSes." | `name()`, `type()` are provider-specific. | Use paths/providers and proper metadata instead of hardcoding. |
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-### Bài 1 — ba lần đo
+### Exercise 1 — Three Measurements
 
-Giả sử cùng một `FileStore` lần lượt trả `getUsableSpace()` như sau: `1000L`, `700L`, rồi ném `IOException`.
+Suppose the same `FileStore` successively returns from `getUsableSpace()`: `1000L`, `700L`, and then throws `IOException`.
 
-- A. Có được cache `1000` và khẳng định đó là dung lượng hiện tại ở lần thứ ba không?
-- B. Nên ghi nhận gì khi truy vấn thứ ba thất bại?
-- C. Nếu cần tạo tệp 500 byte và lần đo thứ hai trả 700 byte, có thể đảm bảo ghi thành công không?
+- A. May you cache `1000` and claim it is the current space on the third attempt?
+- B. What should be recorded when the third query fails?
+- C. If you need to create a 500-byte file and the second read returned 700 bytes, can you guarantee the write succeeds?
 
-**Đáp án:** A = không, số liệu có thể thay đổi; B = trạng thái không thể truy vấn, có thể giữ số đo cũ **kèm nhãn stale/timestamp**; C = không, vì có TOCTOU, quota và lỗi I/O khác.
+**Answer:** A = no, metrics can change; B = an unqueryable status, optionally keeping the old measurement **labeled stale with a timestamp**; C = no, because of TOCTOU, quotas, and other I/O errors.
 
-### Bài 2 — loại ngoại lệ
+### Exercise 2 — Exception Types
 
 ~~~java
 try {
@@ -612,44 +612,44 @@ try {
 }
 ~~~
 
-**Đáp án:** nhánh đầu xử lý **provider không hỗ trợ thuộc tính block size**; nhánh thứ hai xử lý **lỗi I/O** khi truy vấn. Hai trạng thái không nên được đồng nhất.
+**Answer:** the first branch handles **the provider not supporting the block-size attribute**; the second branch handles **I/O errors** during the query. The two states must not be conflated.
 
-### Bài 3 — tệp đã chuyển sang volume khác
+### Exercise 3 — File Moved to Another Volume
 
-Một ứng dụng lấy `FileStore a = Files.getFileStore(path)`, sau đó tiến trình khác chuyển tệp được chỉ bởi `path` sang vùng lưu trữ khác. Có thể tin rằng mọi thao tác trên `a` vẫn mô tả đúng vị trí mới của tệp không?
+An application obtains `FileStore a = Files.getFileStore(path)`, after which another process moves the file referenced by `path` to another storage region. Can you trust that all operations on `a` still accurately describe the file's new location?
 
-**Đáp án:** không. Hành vi sau khi đường dẫn bị xóa hoặc chuyển sang một file store khác là **implementation-specific/không được bảo đảm** theo Javadoc. Nếu cần thông tin ở vị trí mới, phải xác định lại từ path hiện tại và xử lý lỗi/race condition.
+**Answer:** no. Behavior after the path is deleted or moved to another file store is **implementation-specific/unguaranteed** per Javadoc. When info for the new location is needed, re-identify it from the current path and handle errors/race conditions.
 
-### Bài 4 — liệt kê store
+### Exercise 4 — Enumerating Stores
 
-`FileSystems.getDefault().getFileStores()` trả hai store. Trước đó dashboard hiển thị ba store. Có đủ bằng chứng kết luận store thứ ba đã bị xóa hoàn toàn không?
+`FileSystems.getDefault().getFileStores()` returns two stores. Earlier the dashboard displayed three stores. Is that sufficient proof to conclude the third store was completely deleted?
 
-**Đáp án:** không. File store có thể thay đổi trong vòng đời JVM; iterator có thể bỏ qua store không truy cập được do lỗi I/O. Cần đối chiếu bằng nguồn dữ liệu và trạng thái truy vấn phù hợp.
+**Answer:** no. File stores can change during the JVM lifecycle; the iterator may omit stores inaccessible due to I/O errors. Cross-check using appropriate data sources and query statuses.
 
-### Bài 5 — cần ước lượng trước upload
+### Exercise 5 — Estimating Before Upload
 
-Khi `getUsableSpace()` báo đủ chỗ để ghi, mã ứng dụng nên làm gì tiếp theo?
+When `getUsableSpace()` reports enough room to write, what should the application code do next?
 
-**Đáp án:** có thể tiếp tục thao tác **nếu các điều kiện nghiệp vụ khác đã hợp lệ**, nhưng vẫn phải bắt lỗi trong lúc thực sự ghi dữ liệu và xử lý cleanup/partial output. Số liệu FileStore chỉ hỗ trợ quyết định sơ bộ, không cấp phát/quyền ghi hoặc giữ chỗ dung lượng.
+**Answer:** proceed **if other business conditions are valid**, while still catching errors during the actual data write and handling cleanup/partial output. FileStore metrics only assist preliminary decisions; they do not grant write permissions or reserve space.
 
-## 16. Ghi nhớ và tài liệu chính thức
+## 16. Takeaways and Official Documentation
 
-- `Files.getFileStore(Path)` và các phương thức dung lượng của `FileStore` có thể ném **checked `IOException`**.
-- `FileStore.getBlockSize()` có từ **Java 10**; ngoài `IOException` còn phải tính tới `UnsupportedOperationException` khi không được hỗ trợ.
-- `getUsableSpace()` và `getUnallocatedSpace()` là **số liệu động/hint**, có thể nhanh chóng cũ đi do hoạt động I/O khác; không thể bảo đảm thao tác ghi thành công.
-- `getTotalSpace()` là tổng byte của file store tại thời điểm truy vấn; không nên xem hệ thống tệp là bất biến.
-- Khi path bị xóa hoặc chuyển sang store khác, hành vi của đối tượng `FileStore` cũ **không được cam kết**.
-- `FileSystem.getFileStores()` không có thứ tự cố định, có thể thay đổi theo mount và có thể bỏ qua store không truy cập được.
-- Kiểm tra dung lượng trước khi ghi **không thay thế** xử lý lỗi I/O tại lần ghi thật.
-- Khi truy vấn thất bại, phân biệt **UNKNOWN/IO_ERROR** với “0 byte còn trống”; khi dữ liệu cũ được dùng, ghi nhãn stale và thời điểm đo.
-- Thiết kế retry hữu hạn, có giới hạn và kiểm tra tác động của việc thử lại, nhất là với thao tác ghi có thể tạo tệp dở dang.
+- `Files.getFileStore(Path)` and `FileStore` space methods can throw **checked `IOException`**.
+- `FileStore.getBlockSize()` has existed since **Java 10**; besides `IOException`, account for `UnsupportedOperationException` when unsupported.
+- `getUsableSpace()` and `getUnallocatedSpace()` are **dynamic metrics/hints** that can quickly grow stale due to other I/O; they cannot guarantee write success.
+- `getTotalSpace()` is total bytes of the file store at query time; do not treat the file system as immutable.
+- When a path is deleted or moved to a different store, the behavior of the old `FileStore` object **is not guaranteed**.
+- `FileSystem.getFileStores()` has no fixed ordering, can change with mounts, and may omit inaccessible stores.
+- Pre-write space checks **do not replace** I/O error handling during the actual write.
+- When a query fails, distinguish **UNKNOWN/IO_ERROR** from "0 bytes remaining"; when stale data is displayed, attach a stale label and measurement timestamp.
+- Design bounded retries with limits and verify retry side effects, especially for write operations that may leave partial files.
 
-Các tài liệu chuẩn hiện hành:
+Current standard documentation:
 
 - [Java SE 17 — `FileStore`, `getTotalSpace`, `getUsableSpace`, `getUnallocatedSpace`, `getBlockSize`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileStore.html)
-- [Java SE 25 — `FileStore`, hợp đồng `IOException` và dung lượng động](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileStore.html)
+- [Java SE 25 — `FileStore`, `IOException` contract and dynamic space](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/FileStore.html)
 - [Java SE 17 — `Files.getFileStore(Path)`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html#getFileStore(java.nio.file.Path))
 - [Java SE 17 — `FileSystem.getFileStores()`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileSystem.html#getFileStores())
 - [Java SE 17 — `IOException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/IOException.html)
 
-**Kết luận:** `FileStore` giúp **quan sát** trạng thái lưu trữ, không khóa trạng thái đó và không bảo đảm kết quả ghi trong tương lai. Muốn code an toàn, hãy xử lý `IOException`, phân biệt API không được hỗ trợ, chấp nhận số liệu có thể cũ và luôn bắt lỗi tại **thao tác tệp thực tế**.
+**Conclusion:** `FileStore` lets you **observe** storage state without locking that state or guaranteeing future write outcomes. To write safe code, handle `IOException`, distinguish unsupported APIs, accept that metrics can grow stale, and always catch errors at the **actual file operation**.

@@ -1,51 +1,51 @@
-# Đóng SubmissionPublisher bình thường hoặc với lỗi
+# Closing SubmissionPublisher Normally or with an Error
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt \`SubmissionPublisher.close()\` và \`closeExceptionally(Throwable)\`.
-- Chọn tín hiệu kết thúc đúng với kết quả của luồng dữ liệu.
-- Hiểu việc đóng publisher ảnh hưởng đến subscriber hiện tại và subscriber đăng ký sau đó như thế nào.
-- Biết vì sao \`close()\` trả về không có nghĩa mọi subscriber đã xử lý xong tín hiệu kết thúc.
-- Kiểm tra trạng thái đóng bằng \`isClosed()\` và \`getClosedException()\`.
-- Quản lý executor và lỗi khi đóng publisher an toàn.
+- Distinguish between `SubmissionPublisher.close()` and `closeExceptionally(Throwable)`.
+- Choose the terminal signal matching the outcome of the data stream.
+- Understand how closing the publisher affects current subscribers and subscribers that register afterward.
+- Know why returning from `close()` does not mean every subscriber has finished processing the terminal signal.
+- Inspect closed state using `isClosed()` and `getClosedException()`.
+- Safely manage the executor and errors when closing a publisher.
 
-## 1. Hai cách kết thúc một SubmissionPublisher
+## 1. Two Ways to Terminate a SubmissionPublisher
 
-\`SubmissionPublisher<T>\` là publisher bất đồng bộ có sẵn trong JDK, triển khai \`Flow.Publisher<T>\`. Publisher tiếp nhận item qua \`submit\` hoặc \`offer\`, rồi chuyển chúng đến các subscriber hiện tại theo thứ tự, tùy theo demand và chính sách gửi.
+`SubmissionPublisher<T>` is a built-in asynchronous publisher in the JDK that implements `Flow.Publisher<T>`. The publisher accepts items via `submit` or `offer` and delivers them to current subscribers in order, depending on demand and the publishing policy.
 
-Khi nguồn dữ liệu đã hoàn tất, ứng dụng cần kết thúc publisher. Java cung cấp hai cách:
+When the data source is finished, the application needs to terminate the publisher. Java provides two ways:
 
 ~~~java
 publisher.close();
 publisher.closeExceptionally(error);
 ~~~
 
-| Method | Tín hiệu kết thúc | Ý nghĩa |
+| Method | Terminal Signal | Meaning |
 |---|---|---|
-| \`close()\` | \`onComplete()\` | Nguồn kết thúc bình thường, không có lỗi |
-| \`closeExceptionally(error)\` | \`onError(error)\` | Nguồn kết thúc do lỗi |
+| `close()` | `onComplete()` | Source completed normally, without error |
+| `closeExceptionally(error)` | `onError(error)` | Source terminated due to an error |
 
-Cả hai method đều đánh dấu publisher đã đóng và không nhận thêm lần gửi mới. Chúng không xóa hay biến các item đã gửi thành kết quả khác. Subscriber nhận tín hiệu kết thúc theo giao thức Flow.
+Both methods mark the publisher as closed and reject further submissions. They do not discard or alter already submitted items into a different outcome. Subscribers receive the terminal signal according to the Flow protocol.
 
-Chọn method theo kết quả thực tế:
+Choose the method based on the actual outcome:
 
-- Đọc file, truy vấn hoặc xử lý luồng hoàn tất thành công: gọi \`close()\`.
-- Nguồn dữ liệu thất bại và không thể tiếp tục: gọi \`closeExceptionally(cause)\`.
-- Không dùng \`close()\` để che giấu lỗi đã xảy ra; nếu subscriber cần biết luồng thất bại, hãy gửi \`onError\` qua \`closeExceptionally\`.
+- Reading a file, query, or stream processing completed successfully: call `close()`.
+- The data source failed and cannot continue: call `closeExceptionally(cause)`.
+- Do not use `close()` to hide an error that occurred; if subscribers need to know the stream failed, emit `onError` via `closeExceptionally`.
 
-## 2. close(): kết thúc bình thường
+## 2. close(): Normal Completion
 
-Khi gọi:
+When calling:
 
 ~~~java
 publisher.close();
 ~~~
 
-\`SubmissionPublisher\` phát tín hiệu \`onComplete()\` đến các subscriber hiện tại và từ chối những lần publish tiếp theo.
+`SubmissionPublisher` emits `onComplete()` to current subscribers and rejects subsequent publish calls.
 
-Một subscriber xử lý tín hiệu bình thường trong callback:
+A subscriber handles the normal signal in its callback:
 
 ~~~java
 @Override
@@ -54,27 +54,27 @@ public void onComplete() {
 }
 ~~~
 
-Tín hiệu hoàn tất biểu thị publisher không còn item nào được phát thêm cho subscription đó. Đây là tín hiệu kết thúc một chiều; subscriber không thể yêu cầu publisher mở lại.
+The completion signal indicates the publisher will emit no further items for that subscription. This is a one-way terminal signal; a subscriber cannot ask the publisher to reopen.
 
-Một publisher đã đóng không thể được tái sử dụng để phát một đợt dữ liệu mới. Nếu ứng dụng cần một luồng mới, hãy tạo một \`SubmissionPublisher\` khác.
+A closed publisher cannot be reused to emit a new batch of data. If the application needs a new stream, create another `SubmissionPublisher`.
 
-### 2.1. Item đã gửi và tín hiệu hoàn tất
+### 2.1. Already Submitted Items and Completion Signals
 
-\`SubmissionPublisher\` chuyển item bất đồng bộ. Các item đã được chấp nhận cho subscriber được xử lý theo thứ tự trước tín hiệu kết thúc tương ứng, miễn là chúng không bị drop và subscriber có demand để nhận.
+`SubmissionPublisher` delivers items asynchronously. Items already accepted for a subscriber are processed in order prior to the corresponding terminal signal, provided they are not dropped and the subscriber has demand to receive them.
 
-Subscriber phải tiếp tục yêu cầu dữ liệu theo hợp đồng Flow. Đóng publisher không làm tăng demand thay subscriber và không biến một item bị drop thành item được giao.
+Subscribers must continue requesting data per the Flow contract. Closing the publisher does not increase demand on a subscriber's behalf and does not turn a dropped item into a delivered item.
 
-Nếu subscriber không còn demand hoặc đã hủy subscription, đừng giả định mọi item đều đã được xử lý. Hãy thiết kế subscriber và chính sách gửi để phù hợp với yêu cầu dữ liệu.
+If a subscriber has no remaining demand or has cancelled its subscription, do not assume every item was processed. Design subscribers and publishing policies to match data requirements.
 
-## 3. closeExceptionally(): kết thúc do lỗi
+## 3. closeExceptionally(): Error Termination
 
-Khi nguồn không thể tiếp tục vì lỗi, gọi:
+When the source cannot continue due to an error, call:
 
 ~~~java
 publisher.closeExceptionally(cause);
 ~~~
 
-Publisher phát tín hiệu \`onError(cause)\` đến các subscriber hiện tại. Subscriber có thể ghi log, giải phóng tài nguyên hoặc hoàn tất một future exceptional:
+The publisher emits `onError(cause)` to current subscribers. Subscribers can log, release resources, or complete a future exceptionally:
 
 ~~~java
 @Override
@@ -83,74 +83,74 @@ public void onError(Throwable error) {
 }
 ~~~
 
-\`closeExceptionally\` không ném chính \`cause\` ra như một exception đồng bộ để thay cho callback. Nó chuyển lỗi thành tín hiệu kết thúc của publisher. Caller vẫn có thể nhận exception khác nếu executor không thể lập lịch callback; truyền \`null\` làm \`error\` sẽ ném \`NullPointerException\`.
+`closeExceptionally` does not throw `cause` itself synchronously in place of the callback. It turns the error into the publisher's terminal signal. The caller may still receive a different exception if the executor cannot schedule callbacks; passing `null` as `error` throws `NullPointerException`.
 
-Không tiếp tục gọi \`submit\` để phát dữ liệu sau khi đã kết thúc exceptional. Nếu muốn thử lại một nguồn, tạo publisher mới cho lần chạy mới và xác định rõ subscriber nào cần đăng ký lại.
+Do not keep calling `submit` to emit data after closing exceptionally. If you want to retry a source, create a new publisher for the new run and define clearly which subscribers should resubscribe.
 
-## 4. Subscriber đăng ký sau khi publisher đã đóng
+## 4. Subscribers Registering After the Publisher Is Closed
 
-Một điểm quan trọng của \`SubmissionPublisher\` là subscriber đăng ký sau khi publisher đóng vẫn nhận tín hiệu kết thúc:
+An important property of `SubmissionPublisher` is that subscribers registering after the publisher closes still receive the terminal signal:
 
-- Nếu publisher đã đóng bình thường, subscriber mới nhận \`onSubscribe\` rồi \`onComplete\`.
-- Nếu publisher đã đóng exceptional, subscriber mới nhận \`onSubscribe\` rồi \`onError\` với lỗi đóng tương ứng.
+- If the publisher closed normally, the new subscriber receives `onSubscribe` followed by `onComplete`.
+- If the publisher closed exceptionally, the new subscriber receives `onSubscribe` followed by `onError` with the corresponding closing error.
 
-Subscriber mới không nhận lại các item đã được gửi trước lúc đăng ký. \`SubmissionPublisher\` không phải replay publisher hay kho lưu lịch sử.
+Late subscribers do not receive items submitted prior to registration. `SubmissionPublisher` is not a replay publisher or history store.
 
-Điều này hữu ích khi một thành phần đăng ký muộn và chỉ cần biết nguồn đã kết thúc theo cách nào. Nếu cần phát lại dữ liệu cũ, ứng dụng phải lưu trữ và phát lại bằng cơ chế riêng.
+This is useful when a component subscribes late and only needs to know how the source terminated. If replaying past data is needed, the application must store and replay it using a separate mechanism.
 
-## 5. Đóng publisher không đồng nghĩa callback đã chạy xong
+## 5. Closing the Publisher Does Not Mean Callbacks Have Finished Running
 
-Cả \`close()\` và \`closeExceptionally()\` đều không bảo đảm rằng mọi subscriber đã hoàn tất callback khi method trả về. Việc phân phối tín hiệu là bất đồng bộ và phụ thuộc executor.
+Neither `close()` nor `closeExceptionally()` guarantees that every subscriber has finished its callback when the method returns. Signal delivery is asynchronous and depends on the executor.
 
-Ví dụ:
+For example:
 
 ~~~java
 publisher.close();
-// Không suy ra rằng mọi onComplete() đã chạy xong tại đây.
+// Do not infer that every onComplete() has finished running here.
 ~~~
 
-Nếu ứng dụng cần đợi subscriber xử lý xong tín hiệu cuối, hãy tạo cơ chế xác nhận ở subscriber, chẳng hạn \`CompletableFuture\`, \`CountDownLatch\` hoặc một future do \`consume(consumer)\` trả về.
+If the application needs to wait for subscribers to finish processing the final signal, build an acknowledgment mechanism in the subscriber, such as a `CompletableFuture`, `CountDownLatch`, or the future returned by `consume(consumer)`.
 
-Không shutdown executor ngay sau khi gọi close nếu executor đó vẫn cần thực thi callback đang chờ. Hãy đợi các subscriber hoàn tất công việc cần thiết, sau đó mới shutdown executor do ứng dụng sở hữu.
+Do not shut down the executor immediately after calling close if that executor still needs to run pending callbacks. Wait for subscribers to finish necessary work, and only then shut down the application-owned executor.
 
-\`SubmissionPublisher\` không sở hữu vòng đời của executor được truyền vào constructor. Đóng publisher không tự shutdown executor dùng chung.
+`SubmissionPublisher` does not own the lifecycle of the executor passed to its constructor. Closing the publisher does not automatically shut down a shared executor.
 
-## 6. Kiểm tra trạng thái đóng
+## 6. Checking Closed State
 
-Hai method hữu ích:
+Two useful methods:
 
 ~~~java
 boolean closed = publisher.isClosed();
 Throwable failure = publisher.getClosedException();
 ~~~
 
-- \`isClosed()\` trả về \`true\` khi publisher không còn nhận submission.
-- \`getClosedException()\` trả về lỗi được truyền vào \`closeExceptionally\`, hoặc \`null\` nếu publisher chưa đóng hay đã đóng bình thường.
+- `isClosed()` returns `true` when the publisher no longer accepts submissions.
+- `getClosedException()` returns the error passed to `closeExceptionally`, or `null` if the publisher is not yet closed or closed normally.
 
-Vì \`getClosedException()\` trả về \`null\` ở cả trạng thái chưa đóng và đóng bình thường, hãy kết hợp nó với \`isClosed()\`:
+Because `getClosedException()` returns `null` both when open and when closed normally, combine it with `isClosed()`:
 
-| isClosed | getClosedException | Diễn giải |
+| isClosed | getClosedException | Interpretation |
 |---|---|---|
-| \`false\` | \`null\` | Publisher còn mở |
-| \`true\` | \`null\` | Publisher đã đóng bình thường |
-| \`true\` | Có lỗi | Publisher đã đóng exceptional |
+| `false` | `null` | Publisher is still open |
+| `true` | `null` | Publisher closed normally |
+| `true` | Non-null error | Publisher closed exceptionally |
 
-Đây là thông tin trạng thái để quan sát và chẩn đoán. Không dùng việc đọc trạng thái để thay thế đồng bộ hóa giữa các thread hoặc để dự đoán một thao tác publish kế tiếp chắc chắn thành công.
+This is state information for observation and diagnostics. Do not use status reads to replace synchronization between threads or to predict that a subsequent publish operation will definitely succeed.
 
-## 7. Đóng là thao tác một chiều
+## 7. Closing Is a One-Way Operation
 
-Hai method chỉ có hiệu lực nếu publisher chưa đóng. Khi đã đóng:
+Both methods take effect only if the publisher is not yet closed. Once closed:
 
-- Gọi \`close()\` lần nữa không mở lại publisher.
-- Gọi \`closeExceptionally()\` sau khi đã đóng bình thường không đổi tín hiệu kết thúc thành lỗi.
-- Gọi \`close()\` sau khi đã đóng exceptional không xóa lỗi đã ghi nhận.
-- \`submit\` hoặc \`offer\` sau khi đóng sẽ bị từ chối, thường bằng \`IllegalStateException\`.
+- Calling `close()` again does not reopen the publisher.
+- Calling `closeExceptionally()` after normal closure does not change the terminal signal to an error.
+- Calling `close()` after exceptional closure does not clear the recorded error.
+- `submit` or `offer` after closing is rejected, typically with `IllegalStateException`.
 
-Vì vậy, nếu nhiều thread có thể quyết định kết thúc cùng một publisher, ứng dụng cần thống nhất thành phần nào chịu trách nhiệm đóng và xử lý race giữa thành công, lỗi và hủy. Không giả định một lời gọi đóng đến sau có thể ghi đè quyết định trước.
+Therefore, if multiple threads can decide to terminate the same publisher, the application must agree on which component is responsible for closing and handle races among success, error, and cancellation. Do not assume a later close call can override an earlier decision.
 
-## 8. Ví dụ hoàn chỉnh: đóng bình thường và đóng với lỗi
+## 8. Complete Example: Closing Normally and Closing with an Error
 
-Tạo file **SubmissionPublisherCloseDemo.java**:
+Create file **SubmissionPublisherCloseDemo.java**:
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -224,7 +224,7 @@ public class SubmissionPublisherCloseDemo {
             normalPublisher.submit(20);
             normalPublisher.close();
 
-            // close() chỉ phát tín hiệu; chờ callback hoàn tất riêng.
+            // close() only emits the signal; await callback completion separately.
             normal.awaitTerminal();
 
             System.out.println("normal closed = "
@@ -232,7 +232,7 @@ public class SubmissionPublisherCloseDemo {
             System.out.println("normal close exception = "
                     + (normalPublisher.getClosedException() == null));
 
-            // Subscriber đến muộn chỉ nhận tín hiệu kết thúc.
+            // Late subscriber receives only the terminal signal.
             LoggingSubscriber lateNormal =
                     new LoggingSubscriber("late normal");
             normalPublisher.subscribe(lateNormal);
@@ -268,7 +268,7 @@ public class SubmissionPublisherCloseDemo {
                 System.out.println("submit after close = rejected");
             }
         } finally {
-            // Hai publisher đã đóng; lời gọi lặp lại không đổi kết quả.
+            // Both publishers are already closed; repeated calls do not change the outcome.
             normalPublisher.close();
             failedPublisher.close();
 
@@ -281,14 +281,14 @@ public class SubmissionPublisherCloseDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17:
+Compile and run with JDK 17:
 
 ~~~bash
 javac --release 17 -Xlint:all -d out SubmissionPublisherCloseDemo.java
 java -cp out SubmissionPublisherCloseDemo
 ~~~
 
-Output chính xác:
+Exact output:
 
 ~~~text
 normal subscribed
@@ -309,72 +309,71 @@ late error failed: IllegalStateException
 submit after close = rejected
 ~~~
 
-Ví dụ dùng một executor đơn luồng để callback có thứ tự dễ quan sát. Subscriber yêu cầu một item mỗi lần và xác nhận khi nhận tín hiệu kết thúc. Phần kiểm tra subscriber đăng ký muộn minh họa rằng publisher giữ trạng thái đóng, nhưng không phát lại các item cũ.
+The example uses a single-thread executor so callbacks execute in an easy-to-observe order. Subscribers request one item at a time and signal completion upon receiving the terminal signal. The late-subscriber check illustrates that the publisher retains its closed state, without replaying old items.
 
-## 9. Xử lý lỗi trong vòng đời publisher
+## 9. Handling Errors in the Publisher Lifecycle
 
-Một publisher có thể gặp lỗi ở nhiều giai đoạn:
+A publisher can encounter errors at multiple stages:
 
-- Nguồn dữ liệu thất bại trước khi phát item.
-- Executor từ chối task phân phối.
-- Handler xử lý drop ném exception.
-- Subscriber ném exception trong callback.
+- The data source fails before emitting items.
+- The executor rejects a delivery task.
+- A drop handler throws an exception.
+- A subscriber throws an exception inside a callback.
 
-Khi nguồn không thể tiếp tục, hãy đóng exceptional với nguyên nhân phù hợp. Nếu lỗi xảy ra ở executor hoặc khi phân phối, không giả định mọi subscriber đã nhận cùng một tập item; việc gửi có thể không hoàn tất đồng đều.
+When the source cannot continue, close exceptionally with an appropriate cause. If an error occurs in the executor or during delivery, do not assume every subscriber received the same set of items; delivery may not complete uniformly.
 
-Subscriber nên tự bảo vệ callback của mình. Exception do subscriber ném ra có thể khiến subscription của subscriber đó bị hủy. Handler truyền vào constructor của \`SubmissionPublisher\` chỉ có vai trò được tài liệu API mô tả đối với exception trong \`onNext\`; không coi nó là bộ xử lý chung cho mọi lỗi ở \`onSubscribe\`, \`onError\` và \`onComplete\`.
+Subscribers should guard their own callbacks. An exception thrown by a subscriber can cause that subscriber's subscription to be cancelled. The handler passed to `SubmissionPublisher`'s constructor only plays the role described in the API documentation for exceptions in `onNext`; do not treat it as a general handler for all errors in `onSubscribe`, `onError`, and `onComplete`.
 
-Nếu cần độ tin cậy cao, ghi nhận trạng thái nguồn, lỗi kết thúc và số liệu giao nhận ở tầng ứng dụng. Không dựa riêng vào việc \`closeExceptionally\` đã trả về để kết luận mọi subscriber đã xử lý lỗi xong.
+If high reliability is required, record source state, terminal errors, and delivery metrics at the application layer. Do not rely solely on `closeExceptionally` returning to conclude that every subscriber has finished handling the error.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-### Gọi close() khi nguồn thực tế thất bại
+### Calling close() When the Source Actually Failed
 
-Subscriber sẽ nhận \`onComplete\` và có thể hiểu nhầm dữ liệu đã đầy đủ. Dùng \`closeExceptionally(cause)\` nếu luồng kết thúc do lỗi.
+Subscribers will receive `onComplete` and may mistakenly assume data is complete. Use `closeExceptionally(cause)` if the stream ended due to an error.
 
-### Nghĩ close() đợi tất cả subscriber
+### Thinking close() Waits for All Subscribers
 
-Lệnh đóng phát tín hiệu bất đồng bộ. Dùng future hoặc latch ở subscriber để đợi callback nếu cần.
+Closing emits the signal asynchronously. Use a future or latch at the subscriber to wait for callbacks if needed.
 
-### Shutdown executor ngay sau khi đóng
+### Shutting Down the Executor Immediately After Closing
 
-Callback có thể còn nằm trong hàng đợi. Đợi subscriber hoàn tất rồi mới shutdown executor do ứng dụng sở hữu.
+Callbacks may still be sitting in the queue. Wait for subscribers to complete before shutting down an application-owned executor.
 
-### Tiếp tục submit sau khi đóng
+### Continuing to Submit After Closing
 
-Publisher không nhận item mới sau terminal state. Tạo publisher mới cho một lần phát dữ liệu mới.
+The publisher does not accept new items after entering a terminal state. Create a new publisher for a new data emission run.
 
-### Coi getClosedException() == null là chắc chắn đang mở
+### Treating getClosedException() == null as Proof the Publisher Is Open
 
-Giá trị null có thể biểu thị publisher chưa đóng hoặc đã đóng bình thường. Kiểm tra thêm \`isClosed()\`.
+A null value can mean the publisher is not yet closed or closed normally. Check `isClosed()` as well.
 
-### Dùng closeExceptionally để ném lỗi ngược về caller
+### Using closeExceptionally to Throw an Error Back to the Caller
 
-Method phát \`onError\` cho subscriber. Nó không thay thế cơ chế throw/catch của luồng gọi; caller phải tự xử lý lỗi tại nơi phát sinh.
+The method emits `onError` to subscribers. It does not replace throw/catch in the calling thread; the caller must handle the error where it arises.
 
-### Nghĩ subscriber đăng ký muộn sẽ nhận lại dữ liệu cũ
+### Thinking Late Subscribers Will Receive Old Data
 
-Subscriber đến sau chỉ nhận subscription và tín hiệu kết thúc tương ứng. Muốn replay, phải lưu và phát dữ liệu bằng cơ chế khác.
+Late subscribers receive only the subscription and the corresponding terminal signal. To replay data, store and emit it using a different mechanism.
 
-### Gọi cả close và closeExceptionally để đổi trạng thái
+### Calling Both close and closeExceptionally to Change State
 
-Đóng publisher là một chiều. Lời gọi sau không thay thế terminal state đã được thiết lập.
+Closing a publisher is one-way. Subsequent calls do not replace an already established terminal state.
 
 ## 11. Checklist
 
-- [ ] Đã chọn \`close()\` cho kết thúc bình thường.
-- [ ] Đã chọn \`closeExceptionally(cause)\` khi nguồn kết thúc do lỗi.
-- [ ] Đã hiểu publisher không nhận submission sau khi đóng.
-- [ ] Đã tính đến subscriber hiện tại và subscriber đăng ký sau khi đóng.
-- [ ] Đã hiểu lời gọi close không bảo đảm callback đã hoàn tất.
-- [ ] Đã chờ subscriber nếu cần xác nhận xử lý xong terminal signal.
-- [ ] Đã quản lý executor độc lập với vòng đời publisher.
-- [ ] Đã dùng \`isClosed()\` cùng \`getClosedException()\` để đọc trạng thái.
-- [ ] Đã xử lý race giữa các thread cùng muốn đóng publisher.
-- [ ] Đã kiểm thử cả đường kết thúc bình thường và exceptional.
+- [ ] Chose `close()` for normal completion.
+- [ ] Chose `closeExceptionally(cause)` when the source terminates due to an error.
+- [ ] Understood the publisher does not accept submissions after closing.
+- [ ] Accounted for current subscribers and subscribers registering after close.
+- [ ] Understood calling close does not guarantee callbacks have finished.
+- [ ] Awaited subscribers if confirmation of terminal signal processing is needed.
+- [ ] Managed the executor independently from the publisher lifecycle.
+- [ ] Used `isClosed()` together with `getClosedException()` to read state.
+- [ ] Handled races among threads trying to close the same publisher.
+- [ ] Tested both normal and exceptional termination paths.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Java SE 17 API: SubmissionPublisher](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/SubmissionPublisher.html)
 - [Java SE 11 API: SubmissionPublisher](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/util/concurrent/SubmissionPublisher.html)
-

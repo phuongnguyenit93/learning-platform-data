@@ -1,93 +1,93 @@
-# Instant và điểm trên trục thời gian trong Java
+# Instant and Points on a Timeline in Java
 
-**Chủ đề:** Java 8 → Instant và offset → Instant và điểm trên trục thời gian.
+**Topic:** Java 8 → Instants and offsets → Instant and points on a timeline.
 
-**java.time.Instant** là kiểu biểu diễn **một thời điểm xác định trên trục thời gian** (timeline). Một Instant phù hợp để ghi thời điểm sự kiện xảy ra, thời điểm tạo bản ghi, dấu thời gian (timestamp), thời điểm hết hạn và các mốc cần so sánh độc lập với vị trí địa lý của người dùng.
+**java.time.Instant** is the type that represents **a specific point in time on the timeline**. An Instant is well-suited for recording when an event occurred, record creation times, timestamps, expiration times, and milestones that must be compared independently of a user's geographic location.
 
-Điểm cần nhớ: **Instant không lưu giờ địa phương, ngày của người dùng, múi giờ vùng (ZoneId) hay offset như những thuộc tính của bản thân nó**. Nó biểu diễn vị trí trên một time-line chuẩn. Muốn hiển thị **năm/tháng/ngày/giờ ở Hà Nội, Tokyo hoặc New York**, hãy **kết hợp Instant với ZoneId hoặc ZoneOffset** để chuyển thành kiểu ngày giờ tương ứng.
+Key point to remember: **Instant does not store a local time, a user's calendar date, a regional time zone (ZoneId), or an offset as its own properties**. It represents a position on a standard timeline. To display **year/month/day/time in Hanoi, Tokyo, or New York**, **combine Instant with a ZoneId or ZoneOffset** to convert it into the corresponding date-time type.
 
-**Instant có từ Java 8 và vẫn là API hiện đại.** Các ví dụ độc lập trong bài chạy trên **Java 17+**; những cú pháp phụ trợ như **record** và **List.of(...)** được ghi rõ khi sử dụng.
+**Instant has been available since Java 8 and remains the modern API.** The standalone examples in this lesson run on **Java 17+**; auxiliary syntax such as **record** and **List.of(...)** is explicitly noted when used.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **Instant là một điểm trên timeline**, không phải ngày hoặc giờ địa phương.
-2. Phân biệt **Instant**, **LocalDate**, **LocalDateTime**, **OffsetDateTime**, **ZonedDateTime** và **Duration**.
-3. Tạo Instant bằng **now()**, **now(Clock)**, **parse(...)**, **ofEpochSecond(...)** và **ofEpochMilli(...)**.
-4. Hiểu Java epoch, giá trị âm trước epoch và hai thành phần **epoch-seconds/nanoseconds**.
-5. Đọc, so sánh, cộng trừ, cắt độ chính xác và tính thời gian giữa hai Instant.
-6. Chuyển cùng một Instant sang các ngày giờ tại nhiều ZoneId, và chuyển một ngày-giờ địa phương hợp lệ trở lại Instant.
-7. Tránh nhầm **giây với mili-giây**, nhầm **nanosecond precision** với độ chính xác của đồng hồ hệ điều hành hoặc timestamp database.
-8. Dùng **Clock.fixed(...)** để viết test có thể lặp lại, và mô hình hóa khoảng thời gian **[startInclusive, endExclusive)**.
-9. Hiểu tại sao **cộng 86.400 giây** không luôn tương đương **sang ngày lịch kế tiếp ở một múi giờ có DST**.
-10. Chọn kiểu dữ liệu hợp lý cho API, lưu trữ, audit và nghiệp vụ.
+1. Explain that **Instant is a point on a timeline**, not a local date or local time.
+2. Distinguish between **Instant**, **LocalDate**, **LocalDateTime**, **OffsetDateTime**, **ZonedDateTime**, and **Duration**.
+3. Create an Instant using **now()**, **now(Clock)**, **parse(...)**, **ofEpochSecond(...)**, and **ofEpochMilli(...)**.
+4. Understand the Java epoch, negative values before the epoch, and the two components **epoch-seconds/nanoseconds**.
+5. Read, compare, add/subtract, truncate precision, and calculate the elapsed time between two Instants.
+6. Convert the same Instant into date-times across multiple ZoneIds, and convert a valid local date-time back to an Instant.
+7. Avoid confusing **seconds with milliseconds**, or confusing **nanosecond precision** with the resolution of the operating system clock or database timestamps.
+8. Use **Clock.fixed(...)** to write repeatable tests, and model time intervals as **[startInclusive, endExclusive)**.
+9. Understand why **adding 86,400 seconds** is not always equivalent to **advancing to the next calendar day in a time zone with DST**.
+10. Choose the appropriate data type for APIs, storage, auditing, and business logic.
 
-## 2. Instant là một thời điểm, không phải ngày giờ hiển thị
+## 2. Instant Is a Point in Time, Not a Display Date-Time
 
-Hình dung một timeline chung cho các hệ thống:
+Picture a shared timeline across systems:
 
 ~~~text
-Một trục thời gian
+A timeline
 ───────────●──────────────────────────────────────────────►
            │
            └── Instant: 2026-01-01T23:30:00Z
 
-Cùng điểm trên timeline:
+Same point on the timeline:
 UTC                  2026-01-01 23:30
 Asia/Ho_Chi_Minh     2026-01-02 06:30 (+07:00)
-America/New_York     2026-01-01 18:30 (-05:00, mùa đông 2026)
+America/New_York     2026-01-01 18:30 (-05:00, winter 2026)
 
-Ba cách hiển thị, một thời điểm.
+Three ways to display it, one point in time.
 ~~~
 
-**2026-01-01T23:30:00Z** là cách biểu diễn ISO-8601 của một Instant. Chữ **Z** biểu thị **zero offset** trong cách hiển thị UTC. Chữ Z ở đây không có nghĩa Instant lưu thêm một ZoneId tên "UTC"; giá trị Instant biểu diễn điểm trên timeline.
+**2026-01-01T23:30:00Z** is the ISO-8601 representation of an Instant. The letter **Z** denotes a **zero offset** in UTC representation. The letter Z here does not mean that Instant stores an extra ZoneId named "UTC"; an Instant value represents a point on the timeline.
 
-Đối với một sự kiện như **yêu cầu thanh toán hoàn tất**, dữ liệu cần ghi thường là **thời điểm thật xảy ra**. Nếu chỉ lưu **LocalDateTime 2026-01-02T06:30**, không có thông tin zone/offset, ta **không thể** xác định chắc chắn đó là một Instant cụ thể.
+For an event such as **a payment request completed**, the data that needs to be recorded is usually the **actual moment it occurred**. If you only store **LocalDateTime 2026-01-02T06:30** without zone/offset information, you **cannot** reliably determine a specific Instant.
 
-### 2.1. Các kiểu java.time dùng cho những ý nghĩa khác nhau
+### 2.1. java.time Types Used for Different Meanings
 
-| Kiểu | Dữ liệu mà nó mang | Ví dụ nhu cầu |
+| Type | Data It Carries | Example Use Case |
 |---|---|---|
-| **Instant** | Điểm trên timeline | Log, audit, createdAt, expiresAt |
-| **LocalDate** | Ngày lịch ISO, không có giờ/zone | Ngày sinh, ngày hóa đơn |
-| **LocalTime** | Giờ trong ngày, không có ngày/zone | Giờ mở cửa |
-| **LocalDateTime** | Ngày và giờ địa phương, không có zone | Giờ lịch hẹn khi zone được quản lý riêng |
-| **OffsetDateTime** | Ngày giờ với **UTC offset** | Giao tiếp dữ liệu ngày giờ kèm độ lệch |
-| **ZonedDateTime** | Ngày giờ với **ZoneId và quy tắc zone** | Lịch hẹn tại một địa điểm có DST |
-| **Duration** | Khoảng thời gian dựa trên giây và nano | Timeout 90 giây, chênh lệch giữa hai Instant |
-| **Period** | Khoảng lịch theo năm/tháng/ngày | Gia hạn một tháng lịch |
+| **Instant** | Point on the timeline | Logs, audit, createdAt, expiresAt |
+| **LocalDate** | ISO calendar date, no time/zone | Date of birth, invoice date |
+| **LocalTime** | Time of day, no date/zone | Opening hours |
+| **LocalDateTime** | Local date and time, no zone | Appointment time when the zone is managed separately |
+| **OffsetDateTime** | Date and time with a **UTC offset** | Exchanging date-time data with an offset |
+| **ZonedDateTime** | Date and time with a **ZoneId and zone rules** | Appointments at a location with DST |
+| **Duration** | Time span based on seconds and nanoseconds | 90-second timeout, difference between two Instants |
+| **Period** | Calendar span in years/months/days | Extending by one calendar month |
 
-**Không dùng kiểu phức tạp hơn khi nghiệp vụ chỉ cần loại đơn giản.** Ví dụ một **ngày sinh** không có một timestamp duy nhất; chọn LocalDate. Một **request được nhận lúc nào** cần điểm trên timeline; chọn Instant.
+**Do not use a more complex type when the business requirement only needs a simpler one.** For example, a **date of birth** does not have a single timestamp; choose LocalDate. Recording **when a request was received** requires a point on the timeline; choose Instant.
 
-### 2.2. Instant thuộc miền thời gian UTC nhưng không mang timezone
+### 2.2. Instant Uses the UTC Timeline Model Without Carrying a Timezone
 
-Cách nói **"Instant là timestamp UTC"** thường hữu ích ở cấp ứng dụng, nhưng cần phân biệt:
+Saying **"Instant is a UTC timestamp"** is often helpful at the application level, but it is important to distinguish:
 
-- **Instant là một giá trị trên timeline**, có thể biểu diễn và serialize theo chuẩn UTC.
-- **atZone(zone)** và **atOffset(offset)** là thao tác **xem cùng một Instant dưới một hệ tọa độ ngày giờ**.
-- Instant **không ghi nhớ** nó được tạo từ New York, Hà Nội hay một zone khác.
-- Đổi ZoneId khi hiển thị không làm thay đổi Instant gốc.
+- **Instant is a value on the timeline**, which can be represented and serialized according to the UTC standard.
+- **atZone(zone)** and **atOffset(offset)** are operations that **view the same Instant under a date-time coordinate system**.
+- Instant **does not remember** whether it was created from New York, Hanoi, or another zone.
+- Changing the ZoneId for display does not alter the underlying Instant.
 
-**Không tự lấy ngày trong chuỗi Instant UTC rồi dùng làm ngày địa phương của người dùng.** Ở ranh giới ngày, hai giá trị có thể khác nhau.
+**Do not extract the date from a UTC Instant string and use it as the user's local date.** Around day boundaries, the two values can differ.
 
-## 3. Mốc epoch: 1970-01-01T00:00:00Z
+## 3. The Epoch Reference: 1970-01-01T00:00:00Z
 
-Java dùng **epoch** tại:
+Java uses the **epoch** at:
 
 ~~~text
 1970-01-01T00:00:00Z
        epoch-second = 0
 ~~~
 
-Một Instant có thể được mô tả bởi:
+An Instant can be described by:
 
-1. **epochSecond** — số giây nguyên **long** tính từ epoch; trước epoch là giá trị âm.
-2. **nanoOfSecond** — phần nano của **giây hiện tại**, là số **int** trong khoảng **0..999_999_999**.
+1. **epochSecond** — signed whole seconds (**long**) from the epoch; negative values represent times before the epoch.
+2. **nanoOfSecond** — the nanosecond fraction of the **current second**, an **int** in the range **0..999_999_999**.
 
-**Instant.ofEpochSecond(1, 250_000_000)** là thời điểm **1,25 giây sau epoch**. Nó không có gì liên quan đến ngày 1/1 theo múi giờ người dùng, trừ khi ta chọn một zone để chuyển đổi.
+**Instant.ofEpochSecond(1, 250_000_000)** is the point **1.25 seconds after the epoch**. It has nothing to do with January 1 in a user's time zone unless you choose a zone to convert to.
 
-### 3.1. Những factory thông dụng
+### 3.1. Common Factories
 
 ~~~java
 Instant epoch = Instant.EPOCH;
@@ -105,25 +105,25 @@ Instant parsed =
         Instant.parse("1970-01-01T00:00:01.250Z");
 ~~~
 
-Đây là **đoạn minh họa**, cần import **java.time.Instant**.
+This is an **illustrative snippet** and requires importing **java.time.Instant**.
 
-**oneAndQuarter**, **fromMillis** và **parsed** cùng biểu diễn một điểm trên timeline. **Instant.EPOCH** có giá trị cố định bằng epoch, không phải Instant.now().
+**oneAndQuarter**, **fromMillis**, and **parsed** represent the same point on the timeline. **Instant.EPOCH** has a fixed value equal to the epoch, not Instant.now().
 
-**Phân biệt đơn vị:** **ofEpochSecond(...)** nhận **giây**; **ofEpochMilli(...)** nhận **mili-giây**. Nếu API gửi số epoch dưới dạng long không có chú thích đơn vị, rất dễ đọc sai timestamp.
+**Distinguish units:** **ofEpochSecond(...)** takes **seconds**; **ofEpochMilli(...)** takes **milliseconds**. If an API sends an epoch number as a `long` without documenting the unit, it is very easy to misread the timestamp.
 
-### 3.2. Một giây bằng bao nhiêu nano?
+### 3.2. How Many Nanoseconds Are in One Second?
 
 ~~~text
 1 second      = 1_000 milliseconds
 1 second      = 1_000_000 microseconds
 1 second      = 1_000_000_000 nanoseconds
 
-250_000_000 ns = 250 ms = 0,25 s
+250_000_000 ns = 250 ms = 0.25 s
 ~~~
 
-**Instant lưu phần nano-of-second, không chỉ mili-giây**. Nhưng điều này **không đảm bảo đồng hồ dùng để tạo Instant có độ chính xác nano**. Độ phân giải đồng hồ thực tế phụ thuộc JDK, OS, hardware và nguồn dữ liệu; khi đưa qua database/API, độ chính xác có thể còn bị giới hạn.
+**Instant stores the nano-of-second part, not just milliseconds.** However, this **does not guarantee that the clock used to create the Instant has nanosecond precision**. Actual clock resolution depends on the JDK, OS, hardware, and data source; when passed through a database/API, precision may be further limited.
 
-### 3.3. Hai thành phần là biểu diễn chuẩn hóa
+### 3.3. The Two Components Form a Normalized Representation
 
 ~~~java
 Instant a = Instant.ofEpochSecond(1, 250_000_000);
@@ -134,13 +134,13 @@ Instant b = Instant.ofEpochSecond(0, 1_250_000_000);
 // a.getNano() == 250_000_000
 ~~~
 
-Đoạn này minh họa overload **ofEpochSecond(long, long)**: tham số **nanoAdjustment** có thể vượt 1 tỷ hoặc âm; factory sẽ chuẩn hóa để phần nano lưu trữ nằm trong **0..999_999_999**.
+This snippet illustrates the **ofEpochSecond(long, long)** overload: the **nanoAdjustment** parameter can exceed 1 billion or be negative; the factory normalizes it so that the stored nanosecond part stays within **0..999_999_999**.
 
-**Không** kết luận rằng **getNano()** trả tổng số nano từ epoch. Nó chỉ trả **phần lẻ trong một giây** của Instant.
+**Do not** conclude that **getNano()** returns the total nanoseconds since the epoch. It only returns **the fractional part within a single second** of the Instant.
 
-## 4. Chương trình đầy đủ: epoch seconds và nano
+## 4. Complete Program: Epoch Seconds and Nanoseconds
 
-Lưu thành **InstantBasicsDemo.java**:
+Save as **InstantBasicsDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -184,24 +184,24 @@ sameAsMillis=true
 adjusted=1970-01-01T00:01:31Z
 ~~~
 
-**Diễn giải:**
+**Explanation:**
 
-- **getEpochSecond()** trả 1 vì Instant nằm 1,25 giây sau epoch.
-- **getNano()** trả 250 triệu nano vì đó là phần 0,25 giây.
-- **toEpochMilli()** trả 1.250 mili-giây.
-- **equals(...)** kiểm tra giá trị timeline và xác nhận hai cách tạo ra cùng Instant.
-- **plusSeconds(90).minusMillis(250)** tạo Instant mới ở **91 giây sau epoch**. Không thay đổi đối tượng instant ban đầu.
+- **getEpochSecond()** returns 1 because the Instant is 1.25 seconds after the epoch.
+- **getNano()** returns 250 million nanoseconds because that is the 0.25-second fraction.
+- **toEpochMilli()** returns 1,250 milliseconds.
+- **equals(...)** checks the timeline value and confirms both ways produce the same Instant.
+- **plusSeconds(90).minusMillis(250)** creates a new Instant at **91 seconds after the epoch**. It does not modify the original `instant` object.
 
-## 5. Thời điểm trước epoch và giá trị âm
+## 5. Pre-Epoch Points and Negative Values
 
-Instant không bị giới hạn vào những thời điểm sau năm 1970. Ví dụ:
+Instant is not limited to times after 1970. For example:
 
 ~~~java
 Instant before = Instant.ofEpochSecond(-1);
 // 1969-12-31T23:59:59Z
 ~~~
 
-**Trường hợp dễ sai:** một thời điểm **1 nanosecond trước epoch**:
+**Error-prone case:** a point **1 nanosecond before the epoch**:
 
 ~~~java
 Instant justBefore =
@@ -213,23 +213,23 @@ Instant justBefore =
 // toEpochMilli(): -1
 ~~~
 
-Các trường ở trên **không mâu thuẫn**. Giá trị biểu diễn chuẩn hóa của Instant trước epoch dùng **epochSecond âm** và **nanoOfSecond không âm**.
+The fields above **do not contradict each other**. The normalized representation of a pre-epoch Instant uses a **negative epochSecond** and a **non-negative nanoOfSecond**.
 
-### 5.1. Vì sao chuyển epoch milliseconds âm cần cẩn thận?
+### 5.1. Why Negative Epoch Milliseconds Require Care
 
-Nếu bạn tự chuyển một số mili-giây âm thành epochSecond/nano bằng phép chia và số dư theo kiểu Java mà không xem xét phép làm tròn, bạn có thể xây một cặp số không chuẩn hóa hoặc xử lý sai thời điểm. **Ưu tiên Instant.ofEpochMilli(millis)**.
+If you manually convert a negative millisecond count into epochSecond/nano using Java integer division and remainder without accounting for rounding direction, you can construct an unnormalized pair or handle the point in time incorrectly. **Prefer Instant.ofEpochMilli(millis)**.
 
-Khi cần chuyển ngược:
+When converting back:
 
 ~~~java
 long millis = instant.toEpochMilli();
 ~~~
 
-Phương thức này có thể **mất phần nano nhỏ hơn 1ms**; với thời điểm ngay trước epoch, kết quả có thể là **-1** mili-giây vì giá trị bị đưa về millisecond trên trục thời gian. **Không tự viết công thức chỉ lấy getEpochSecond()*1000** nếu cần xét phần nano.
+This method can **lose sub-millisecond nanoseconds**; for a point just before the epoch, the result can be **-1** millisecond because the value is floored to a millisecond on the timeline. **Do not write a formula that only computes getEpochSecond()*1000** if the nanosecond part matters.
 
-### 5.2. Ví dụ độc lập cho timestamp âm
+### 5.2. Standalone Example for Negative Timestamps
 
-Lưu thành **InstantNegativeEpochDemo.java**:
+Save as **InstantNegativeEpochDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -265,25 +265,25 @@ millis=-1
 minusOneMilli=1969-12-31T23:59:59.999Z
 ~~~
 
-**Phân biệt hai Instant:** thời điểm **-1 nano** và **-1 milli** không bằng nhau, dù phép **toEpochMilli()** của cả hai có thể là -1. Không bao giờ sử dụng một timestamp chỉ có mili-giây để kết luận hai Instant khác nhau ở mức nano là cùng thời điểm.
+**Distinguishing the two Instants:** the points **-1 nano** and **-1 milli** are not equal, even though **toEpochMilli()** for both is -1. Never use a millisecond-only timestamp to conclude that two Instants differing at the nanosecond level are the same point in time.
 
-## 6. Lấy Instant hiện tại với Clock
+## 6. Getting the Current Instant with Clock
 
-Cách thông dụng:
+Common usage:
 
 ~~~java
 Instant now = Instant.now();
 ~~~
 
-**Instant.now()** đọc nguồn thời gian của hệ thống. Nó trả một điểm trên timeline chứ **không cần biết timezone mặc định của người dùng** để biểu diễn giá trị. Dù người dùng ở đâu, cùng một Instant có thể hiển thị khác nhau khi kết hợp ZoneId.
+**Instant.now()** reads the system time source. It returns a point on the timeline and **does not need to know the user's default timezone** to represent the value. Regardless of where the user is, the same Instant can be displayed differently when combined with a ZoneId.
 
-**Tuy nhiên**, giá trị now() thay đổi theo lúc gọi. Đừng dùng đầu ra mẫu cố định cho **Instant.now()**, và đừng viết unit test yêu cầu nó đúng một timestamp cụ thể.
+**However**, the value of `now()` changes depending on when it is called. Do not use a fixed sample output for **Instant.now()**, and do not write unit tests that expect it to match a specific timestamp.
 
-### 6.1. now(Clock): tiêm nguồn thời gian cho test
+### 6.1. now(Clock): Injecting a Time Source for Testing
 
-**Instant.now(Clock)** nhận đồng hồ do ứng dụng cung cấp; **Clock.fixed(...)** giúp cố định thời gian.
+**Instant.now(Clock)** accepts a clock provided by the application; **Clock.fixed(...)** helps freeze time.
 
-Lưu thành **InstantClockDemo.java**:
+Save as **InstantClockDemo.java**:
 
 ~~~java
 import java.time.Clock;
@@ -320,16 +320,16 @@ zone=Asia/Ho_Chi_Minh
 again=2026-01-01T23:30:00Z
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- **Clock.fixed** luôn trả cùng một Instant.
-- **Clock** có một ZoneId để phục vụ các phép chuyển đổi ngày giờ khác, nhưng **Instant.now(clock) vẫn trả Instant**, không mang region zone vào đối tượng kết quả.
-- Clock.fixed rất hữu ích khi kiểm thử **createdAt**, **expiresAt** và các điều kiện hết hạn.
-- **LocalDate.now(clock)** sẽ dùng zone của clock để xác định **ngày địa phương**; đó là phép tính khác với **Instant.now(clock)**.
+- **Clock.fixed** always returns the same Instant.
+- **Clock** holds a ZoneId for other date-time conversions, but **Instant.now(clock) still returns an Instant**, without embedding a regional zone in the resulting object.
+- Clock.fixed is very useful when testing **createdAt**, **expiresAt**, and expiration conditions.
+- **LocalDate.now(clock)** uses the clock's zone to determine the **local date**; that is a different calculation from **Instant.now(clock)**.
 
-### 6.2. Thiết kế dịch vụ có thể kiểm thử
+### 6.2. Designing Testable Services
 
-Một service tạo dấu thời gian thường nên nhận Clock qua constructor:
+A service that generates timestamps should generally accept a Clock via its constructor:
 
 ~~~java
 import java.time.Clock;
@@ -349,47 +349,47 @@ public class EventTimeService {
 }
 ~~~
 
-Đây là **class có thể biên dịch độc lập**, nhưng không có **main(...)** nên không thể chạy trực tiếp bằng **java EventTimeService**. Trong production có thể truyền **Clock.systemUTC()**; trong test truyền **Clock.fixed(...)**. Không để unit test phụ thuộc đồng hồ máy chạy test.
+This is a **standalone compilable class**, but it has no **main(...)** method and therefore cannot be run directly with **java EventTimeService**. In production, you can pass **Clock.systemUTC()**; in tests, pass **Clock.fixed(...)**. Do not let unit tests depend on the clock of the machine running the tests.
 
-**Không sử dụng Clock.fixed để giả lập một hệ thống thời gian thực có thay đổi**, trừ khi đó chính là mục tiêu kiểm thử. Khi cần đồng hồ tiến dần có kiểm soát, có thể tạo abstraction test clock thích hợp.
+**Do not use Clock.fixed to simulate a real-time changing system**, unless that is specifically the test objective. When a controlled advancing clock is needed, you can create an appropriate test clock abstraction.
 
-## 7. Immutable, thread-safe và so sánh theo giá trị
+## 7. Immutability, Thread Safety, and Value-Based Comparison
 
-**Instant là immutable và value-based**:
+**Instant is immutable and value-based**:
 
 ~~~java
 Instant original = Instant.parse("2026-01-01T00:00:00Z");
 
 Instant next = original.plusSeconds(60);
 
-// original vẫn là 2026-01-01T00:00:00Z
-// next là 2026-01-01T00:01:00Z
+// original is still 2026-01-01T00:00:00Z
+// next is 2026-01-01T00:01:00Z
 ~~~
 
-Một lời gọi **plusSeconds()** không sửa Instant cũ; nó trả một Instant mới. Nếu muốn cập nhật **biến**, phải gán lại:
+Calling **plusSeconds()** does not mutate the old Instant; it returns a new Instant. To update a **variable**, you must reassign it:
 
 ~~~java
 deadline = deadline.plusSeconds(60);
 ~~~
 
-**Không dùng == để so sánh hai Instant theo timeline**, cũng không dùng instance Instant làm monitor lock với **synchronized(instant)**. Dùng:
+**Do not use == to compare two Instants on the timeline**, and do not use an Instant instance as a monitor lock with **synchronized(instant)**. Use:
 
-- **a.equals(b)**: cùng điểm trên timeline.
-- **a.isBefore(b)**: a đứng trước b.
-- **a.isAfter(b)**: a đứng sau b.
-- **a.compareTo(b)**: số âm, 0, dương theo thứ tự timeline.
+- **a.equals(b)**: same point on the timeline.
+- **a.isBefore(b)**: `a` comes before `b`.
+- **a.isAfter(b)**: `a` comes after `b`.
+- **a.compareTo(b)**: negative, 0, or positive according to timeline order.
 
-**compareTo** của Instant nhất quán với **equals**. Không cần tự so sánh riêng epoch-second và nano để viết một comparator cho Instant.
+Instant's **compareTo** is consistent with **equals**. There is no need to manually compare epoch-seconds and nanoseconds separately to write a comparator for Instant.
 
-### 7.1. Phân biệt thứ tự và độ chính xác
+### 7.1. Distinguishing Ordering and Precision
 
-Hai Instant có thể khác nhau chỉ **một nano**, nhưng nếu đưa chúng qua API chỉ lưu mili-giây thì hai giá trị có thể trùng nhau sau khi convert. Khi ứng dụng yêu cầu **thứ tự tuyệt đối của sự kiện**, chỉ dựa vào timestamp có cùng giá trị không phải bằng chứng về thứ tự xảy ra trong hệ thống phân tán; có thể cần **sequence number**, log offset hoặc đồng hồ logic tùy bài toán.
+Two Instants can differ by only **one nanosecond**, yet if passed through an API that only stores milliseconds, the two values can collide after conversion. When an application requires **strict event ordering**, relying solely on equal-valued timestamps is not proof of occurrence order in a distributed system; you may need a **sequence number**, log offset, or logical clock depending on the problem.
 
-**Instant là mô hình thời điểm tốt**, nhưng không tự cung cấp đồng hồ toàn cục hoàn hảo giữa nhiều máy hoặc thứ tự nhân quả của mọi sự kiện.
+**Instant is a solid model for points in time**, but it does not by itself provide a perfect global clock across multiple machines or causal ordering of all events.
 
-## 8. Parse và serialize timestamp
+## 8. Parsing and Serializing Timestamps
 
-**Instant.parse(text)** sử dụng formatter ISO_INSTANT. Các timestamp ISO có chỉ định offset hợp lệ có thể được quy đổi về cùng một Instant.
+**Instant.parse(text)** uses the ISO_INSTANT formatter. ISO timestamps that specify a valid offset can be resolved to the same Instant.
 
 ~~~java
 Instant a = Instant.parse("2026-01-01T23:30:00Z");
@@ -398,18 +398,18 @@ Instant b = Instant.parse("2026-01-02T06:30:00+07:00");
 // a.equals(b) == true
 ~~~
 
-Cả hai cách viết trỏ tới cùng điểm thời gian. **Instant.toString()** biểu diễn theo dạng ISO UTC với chữ **Z**, và phần giây lẻ được định dạng theo độ chính xác cần biểu diễn; **không nhất thiết luôn có đúng ba chữ số millisecond**.
+Both representations point to the same instant in time. **Instant.toString()** formats as ISO UTC with the letter **Z**, and fractional seconds are formatted according to the precision required to represent the value; **it does not necessarily always have exactly three millisecond digits**.
 
-### 8.1. Parse không đoán timezone cho một ngày giờ không offset
+### 8.1. Parsing Does Not Guess a Timezone for a Date-Time Without an Offset
 
 ~~~java
-// Không đủ thông tin để parse trực tiếp thành Instant:
+// Insufficient information to parse directly into an Instant:
 Instant.parse("2026-01-02T06:30:00");
 ~~~
 
-Dữ liệu chỉ có ngày giờ địa phương; thiếu offset/zone nên không xác định được một Instant duy nhất. **Instant.parse(...)** sẽ ném **DateTimeParseException** cho trường hợp này.
+The data only has a local date and time; lacking an offset/zone, it cannot uniquely identify an Instant. **Instant.parse(...)** will throw a **DateTimeParseException** in this case.
 
-**Cách đúng:** nếu đầu vào có ngày giờ cục bộ và một ZoneId được quy định, trước hết parse thành LocalDateTime, sau đó kết hợp zone:
+**Correct approach:** if the input contains a local date-time and a specified ZoneId, first parse it as a LocalDateTime, then combine it with the zone:
 
 ~~~java
 LocalDateTime local =
@@ -421,11 +421,11 @@ Instant event =
                 .toInstant();
 ~~~
 
-Đây là **đoạn minh họa**, cần import **LocalDateTime, ZoneId, Instant**. **atZone(...)** phải giải quyết những trường hợp giờ địa phương không tồn tại hoặc lặp lại theo DST; hành vi mặc định của nó có quy tắc cụ thể. Với nghiệp vụ nhạy cảm, hãy xác thực chính sách xử lý gap/overlap thay vì tự giả định mọi giờ địa phương ánh xạ 1–1 sang một Instant.
+This is an **illustrative snippet** and requires importing **LocalDateTime, ZoneId, Instant**. **atZone(...)** must resolve cases where a local time does not exist or repeats due to DST; its default behavior follows specific rules. For sensitive business logic, verify the policy for handling gaps/overlaps rather than assuming every local time maps 1-to-1 to an Instant.
 
-### 8.2. Định dạng output chính xác theo hệ thống
+### 8.2. Formatting Output Consistently Across Systems
 
-Ở ranh giới REST/JSON, nếu trường mang ý nghĩa timestamp, ví dụ JSON:
+At a REST/JSON boundary, if a field represents a timestamp, for example in JSON:
 
 ~~~json
 {
@@ -434,13 +434,13 @@ Instant event =
 }
 ~~~
 
-Cần phân biệt **date-only field** và **timestamp field** trong schema. Thư viện JSON/ORM phải được cấu hình để giữ đúng semantics và precision của Instant; không cho rằng mọi serializer tự động giữ đủ 9 chữ số nano.
+Distinguish between a **date-only field** and a **timestamp field** in the schema. JSON/ORM libraries must be configured to preserve the proper semantics and precision of Instant; do not assume every serializer automatically retains all 9 nanosecond digits.
 
-**Không gửi LocalDate như một Instant tại UTC midnight** chỉ để làm kiểu dữ liệu đồng nhất. Điều đó có thể gây lệch ngày khi user ở vùng có offset âm.
+**Do not send a LocalDate as an Instant at UTC midnight** just to make data types uniform. That can cause date shifts for users in negative-offset regions.
 
-## 9. Chuyển Instant sang ZoneId hoặc ZoneOffset
+## 9. Converting Instant to a ZoneId or ZoneOffset
 
-Các phương thức phổ biến:
+Common methods:
 
 ~~~java
 ZonedDateTime byZone = instant.atZone(
@@ -450,19 +450,19 @@ OffsetDateTime byOffset = instant.atOffset(
         ZoneOffset.ofHours(7));
 ~~~
 
-Đây là **đoạn minh họa**, giả sử instant là Instant đã tạo, import **ZonedDateTime**, **OffsetDateTime**, **ZoneId**, **ZoneOffset**.
+This is an **illustrative snippet**, assuming `instant` is an already created Instant, and importing **ZonedDateTime**, **OffsetDateTime**, **ZoneId**, **ZoneOffset**.
 
-**Khác nhau:**
+**Differences:**
 
-- **ZoneOffset** là độ lệch từ UTC, ví dụ **+07:00**, không mang lịch sử/quy tắc vùng.
-- **ZoneId** như **America/New_York** hoặc **Asia/Ho_Chi_Minh** có thể được JDK liên kết với **quy tắc múi giờ** và lịch sử DST.
-- **Instant.atZone(zone)** tạo **ZonedDateTime** biểu diễn cùng Instant theo zone vùng.
-- **Instant.atOffset(offset)** tạo **OffsetDateTime** với cùng Instant ở offset đã chọn.
-- **Đổi zone không dịch chuyển sự kiện sang thời điểm mới**; chỉ thay cách biểu diễn ngày/giờ địa phương.
+- **ZoneOffset** is an offset from UTC, such as **+07:00**, without carrying regional history or rules.
+- **ZoneId** such as **America/New_York** or **Asia/Ho_Chi_Minh** can be associated by the JDK with **time-zone rules** and DST history.
+- **Instant.atZone(zone)** creates a **ZonedDateTime** representing the same Instant in the regional zone.
+- **Instant.atOffset(offset)** creates an **OffsetDateTime** with the same Instant at the chosen offset.
+- **Changing the zone does not shift the event to a new point in time**; it only changes the local date/time representation.
 
-### 9.1. Chương trình hoàn chỉnh: cùng một Instant, hai ngày lịch
+### 9.1. Complete Program: Same Instant, Two Calendar Dates
 
-Lưu thành **InstantZoneDemo.java**:
+Save as **InstantZoneDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -515,23 +515,23 @@ vietnamTime=2026-01-02T06:30+07:00[Asia/Ho_Chi_Minh]
 vietnamStart=2026-01-01T17:00:00Z
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- Sự kiện có cùng Instant, nhưng **ngày ở UTC** là 1/1, còn **ngày ở Việt Nam** là 2/1.
-- Đầu ngày 2/1 tại Việt Nam theo quy tắc vùng ở thời điểm ví dụ tương ứng **17:00Z ngày 1/1**.
-- **Instant** cần cho câu hỏi "sự kiện xảy ra khi nào"; **LocalDate** cần cho câu hỏi "ngày của sự kiện ở khu vực nào".
-- ZoneId nên được xác định từ nghiệp vụ, người dùng hoặc cấu hình. **Không lấy timezone mặc định server một cách ngầm định** khi nghiệp vụ cần múi giờ của người dùng.
+- The event has the same Instant, yet the **date in UTC** is Jan 1 while the **date in Vietnam** is Jan 2.
+- The start of Jan 2 in Vietnam under the regional rules at the example time corresponds to **17:00Z on Jan 1**.
+- **Instant** answers "when did the event occur"; **LocalDate** answers "what date was the event in a given region".
+- ZoneId should be determined from business rules, user settings, or configuration. **Do not implicitly use the server's default timezone** when business logic requires the user's time zone.
 
-### 9.2. Không tạo một Instant chỉ từ LocalDate
+### 9.2. Do Not Create an Instant from a LocalDate Alone
 
 ~~~java
 LocalDate due = LocalDate.of(2026, 1, 2);
 
-// SAI: LocalDate không có phương thức toInstant() độc lập.
+// WRONG: LocalDate does not have a standalone toInstant() method.
 // Instant x = due.toInstant();
 ~~~
 
-Muốn hiểu "hết hạn đầu ngày" phải chọn zone và ranh giới thời gian:
+To interpret "expires at the start of the day", you must choose a zone and a time boundary:
 
 ~~~java
 Instant boundary = due.atStartOfDay(
@@ -539,11 +539,11 @@ Instant boundary = due.atStartOfDay(
         .toInstant();
 ~~~
 
-**atStartOfDay(zone)** trả thời điểm đầu ngày hợp lệ theo quy tắc vùng; có nơi không có đúng **00:00** vì chuyển offset. Không nên tự gắn **00:00Z** cho mọi ngày lịch.
+**atStartOfDay(zone)** returns the valid start of the day according to regional rules; in some places it may not be exactly **00:00** due to an offset transition. You should not blindly attach **00:00Z** to every calendar date.
 
-## 10. Cộng trừ trên timeline: Duration và các đơn vị được hỗ trợ
+## 10. Adding and Subtracting on the Timeline: Duration and Supported Units
 
-**Instant.plusSeconds(...)**, **plusMillis(...)**, **plusNanos(...)**, **minusSeconds(...)** và **plus(Duration)** tạo một điểm thời gian mới.
+**Instant.plusSeconds(...)**, **plusMillis(...)**, **plusNanos(...)**, **minusSeconds(...)**, and **plus(Duration)** create a new point in time.
 
 ~~~java
 Instant start = Instant.parse("2026-01-01T10:00:00Z");
@@ -552,7 +552,7 @@ Instant timeout = start.plusSeconds(90);
 Instant plusHalf = timeout.plusMillis(500);
 ~~~
 
-**Duration** biểu diễn một độ dài dựa trên giây và nano, phù hợp với hai Instant:
+**Duration** represents a length of time based on seconds and nanoseconds, well-suited for two Instants:
 
 ~~~java
 Duration elapsed = Duration.between(start, plusHalf);
@@ -561,25 +561,25 @@ Duration elapsed = Duration.between(start, plusHalf);
 // elapsed.toMillis() == 90500
 ~~~
 
-Đây là **đoạn minh họa**, cần import **Instant** và **Duration**.
+This is an **illustrative snippet** and requires importing **Instant** and **Duration**.
 
-### 10.1. Instant không có phép cộng tháng lịch
+### 10.1. Instant Does Not Support Calendar Month Addition
 
-**Instant** không biết tháng của một múi giờ bất kỳ dài bao nhiêu. Vì vậy, cố gắng:
+**Instant** does not know how long a month is in an arbitrary time zone. Therefore, attempting:
 
 ~~~java
 instant.plus(1, ChronoUnit.MONTHS);
 ~~~
 
-sẽ gây **UnsupportedTemporalTypeException**. Đây là **đoạn minh họa**, cần instant và import **ChronoUnit**.
+will throw an **UnsupportedTemporalTypeException**. This is an **illustrative snippet**, requiring `instant` and importing **ChronoUnit**.
 
-Nếu muốn "một tháng lịch sau, cùng giờ địa phương tại một zone", cần:
+If you want "one calendar month later, at the same local time in a zone", you need to:
 
-1. Chuyển Instant sang **ZonedDateTime** ở zone nghiệp vụ.
-2. Thực hiện phép cộng tháng trên ngày-giờ đã có zone.
-3. Chuyển kết quả trở lại Instant.
+1. Convert the Instant to a **ZonedDateTime** in the business zone.
+2. Perform the month addition on the zoned date-time.
+3. Convert the result back to an Instant.
 
-Ví dụ:
+Example:
 
 ~~~java
 ZoneId zone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -590,30 +590,30 @@ Instant nextMonthAtLocalTime =
                 .toInstant();
 ~~~
 
-**Không thay thế tháng lịch bằng 30 * 24 * 60 * 60 giây** trừ khi nghiệp vụ nói rõ "30 ngày cố định, mỗi ngày 24 giờ".
+**Do not replace a calendar month with 30 * 24 * 60 * 60 seconds** unless the business requirement explicitly specifies "a fixed 30 days, 24 hours per day".
 
-### 10.2. Instant.plus(1, DAYS) là 86.400 giây
+### 10.2. Instant.plus(1, DAYS) Is 86,400 Seconds
 
-Đối với **Instant**, **ChronoUnit.DAYS** là đơn vị thời lượng cố định **86.400 giây**, không phải quy tắc "sang ngày địa phương kế tiếp" trong một khu vực có DST.
+For **Instant**, **ChronoUnit.DAYS** is a fixed duration unit of **86,400 seconds**, not the rule "advance to the next local day" in a region with DST.
 
 ~~~java
 Instant later = instant.plus(1, ChronoUnit.DAYS);
 ~~~
 
-**later** là điểm sau **86.400 giây** trên timeline. Khi phải tính ranh giới **ngày mai theo giờ vùng**, nên dùng **LocalDate.plusDays(1).atStartOfDay(zone).toInstant()** hoặc phép toán lịch trên ZonedDateTime được thiết kế theo yêu cầu.
+**later** is the point **86,400 seconds** further along the timeline. When computing the boundary of **tomorrow in regional time**, use **LocalDate.plusDays(1).atStartOfDay(zone).toInstant()** or calendar arithmetic on ZonedDateTime designed for the requirement.
 
-## 11. DST: cùng một ngày lịch có thể dài 23 hoặc 25 giờ
+## 11. DST: A Calendar Day Can Be 23 or 25 Hours Long
 
-Tại một số zone có chuyển giờ mùa hè (DST), hai đầu ngày liên tiếp có thể cách nhau 23 hoặc 25 giờ thực.
+In zones that observe daylight saving time (DST), two consecutive starts of day can be 23 or 25 actual hours apart.
 
-Ví dụ **America/New_York** năm 2024:
+For example, **America/New_York** in 2024:
 
-- Từ đầu **2024-03-10** tới đầu **2024-03-11**: **23 giờ thực**.
-- Từ đầu **2024-11-03** tới đầu **2024-11-04**: **25 giờ thực**.
+- From the start of **2024-03-10** to the start of **2024-03-11**: **23 actual hours**.
+- From the start of **2024-11-03** to the start of **2024-11-04**: **25 actual hours**.
 
-Dù vậy, đây đều là **hai ngày lịch liên tiếp**. Sự khác biệt đến từ quy tắc zone áp dụng cho giờ địa phương.
+Even so, both pairs are **two consecutive calendar days**. The difference comes from the zone rules applied to local time.
 
-Lưu thành **InstantDstDemo.java**:
+Save as **InstantDstDemo.java**:
 
 ~~~java
 import java.time.Duration;
@@ -665,13 +665,13 @@ hours=23
 fixedDayAtZone=2024-03-11T01:00-04:00[America/New_York]
 ~~~
 
-**Giải thích:** **start.plus(1, DAYS)** cộng đúng **24 giờ** nên ở New York thành **01:00 ngày kế tiếp**, không phải 00:00. Nếu bài toán là **"bắt đầu ngày tiếp theo"**, tính ngày lịch bằng LocalDate và **atStartOfDay(zone)** mới thể hiện đúng yêu cầu.
+**Explanation:** **start.plus(1, DAYS)** adds exactly **24 hours**, so in New York it lands at **01:00 on the next day**, not 00:00. If the requirement is **"the start of the next day"**, computing the calendar date with LocalDate and **atStartOfDay(zone)** accurately expresses the requirement.
 
-**Chú ý:** offset của một vùng có thể thay đổi theo lịch sử và chính sách; không hard-code số giờ DST cho mọi năm và mọi địa điểm. Ví dụ này mô tả quy tắc lịch sử cụ thể năm 2024.
+**Note:** A region's offsets can change over history and due to policy; do not hard-code DST hours for all years and all locations. This example describes the specific historical rule for 2024.
 
-## 12. Chênh lệch và so sánh hai Instant
+## 12. Difference Between and Comparison of Two Instants
 
-**Duration.between(start, end)** trả độ dài giữa hai điểm trên timeline:
+**Duration.between(start, end)** returns the length of time between two points on the timeline:
 
 ~~~java
 Instant start =
@@ -686,22 +686,22 @@ Duration elapsed = Duration.between(start, end);
 // elapsed.toMillis() == 90500
 ~~~
 
-Đoạn này cần import **Instant** và **Duration**.
+This snippet requires importing **Instant** and **Duration**.
 
-### 12.1. Trước, sau và bằng nhau
+### 12.1. Before, After, and Equal
 
 ~~~java
 boolean before = start.isBefore(end); // true
 boolean after = start.isAfter(end);   // false
 boolean same = start.equals(end);     // false
-int order = start.compareTo(end);     // âm
+int order = start.compareTo(end);     // negative
 ~~~
 
-**compareTo** chỉ cần hiểu dấu, không giả định kết quả luôn bằng -1 hoặc 1.
+For **compareTo**, only check the sign; do not assume the result is always -1 or 1.
 
-### 12.2. Ví dụ đầy đủ: Duration và thứ tự
+### 12.2. Complete Example: Duration and Ordering
 
-Lưu thành **InstantTimelineDemo.java**:
+Save as **InstantTimelineDemo.java**:
 
 ~~~java
 import java.time.Duration;
@@ -755,24 +755,24 @@ truncated=2026-03-01T10:15:30.123Z
 samePoint=true
 ~~~
 
-**Giải thích:** **truncatedTo(MILLIS)** loại phần nhỏ hơn 1ms khỏi Instant. **samePoint=true** vì hai chuỗi timestamp có offset khác nhau nhưng cùng chỉ một điểm trên timeline.
+**Explanation:** **truncatedTo(MILLIS)** strips sub-millisecond fractions from the Instant. **samePoint=true** because the two timestamp strings have different offsets but point to the same point on the timeline.
 
-## 13. Nanosecond precision và mất độ chính xác khi chuyển đổi
+## 13. Nanosecond Precision and Precision Loss During Conversion
 
-**Instant** hỗ trợ phần nano trong một giây, nhưng pipeline dữ liệu thường đi qua các lớp chỉ giữ được mili-giây hoặc micro-giây.
+**Instant** supports the nanosecond fraction within a second, but data pipelines often pass through layers that only preserve milliseconds or microseconds.
 
 ~~~text
-Instant nguyên gốc:
+Original Instant:
 2026-03-01T10:15:30.123456789Z
 
-truncate về millisecond:
+Truncate to millisecond:
 2026-03-01T10:15:30.123Z
 
-Khác biệt:
-456789 nanoseconds đã bị bỏ.
+Difference:
+456789 nanoseconds were dropped.
 ~~~
 
-### 13.1. toEpochMilli() không bảo toàn mọi nano
+### 13.1. toEpochMilli() Does Not Preserve All Nanoseconds
 
 ~~~java
 Instant precise =
@@ -785,68 +785,68 @@ Instant reconstructed = Instant.ofEpochMilli(millis);
 // precise.equals(reconstructed) == false
 ~~~
 
-**Mất chính xác** vì số nguyên milliseconds không biểu diễn được phần nanosecond lẻ. Đây không phải lỗi khi truyền dữ liệu, nhưng cần xác định **yêu cầu precision** của hệ thống.
+**Precision is lost** because an integer number of milliseconds cannot represent fractional sub-millisecond nanoseconds. This is not a bug when transmitting data, but you must define the **precision requirements** of the system.
 
-### 13.2. truncatedTo là thao tác tạo bản sao
+### 13.2. truncatedTo Creates a Copy
 
 ~~~java
 Instant truncated =
         precise.truncatedTo(ChronoUnit.MILLIS);
 ~~~
 
-**Instant ban đầu không bị sửa.** **truncatedTo** làm giảm độ chính xác theo một đơn vị thời gian phù hợp. Khi dùng **Instant.truncatedTo(DAYS)**, đây là ngày tính theo timeline tại mốc UTC/epoch, **không** phải phép cắt về đầu ngày theo múi giờ địa phương. Nếu cần ranh giới đầu ngày theo người dùng, dùng **date.atStartOfDay(zone).toInstant()**.
+**The original Instant is not modified.** **truncatedTo** reduces precision to an appropriate time unit. When using **Instant.truncatedTo(DAYS)**, the day is calculated along the UTC/epoch timeline, **not** truncated to the start of the day in a local time zone. If you need the start-of-day boundary for a user, use **date.atStartOfDay(zone).toInstant()**.
 
-### 13.3. Độ phân giải clock khác precision của kiểu
+### 13.3. Clock Resolution Differs from Type Precision
 
-- **Instant** có trường nano với độ phân giải biểu diễn 1ns.
-- **Instant.now()** lấy thời gian từ clock thực tế, có độ phân giải/phương pháp nội suy tùy nền tảng.
-- **Database** có thể chỉ lưu timestamp tới microsecond hoặc millisecond.
-- **JSON serializer** có thể làm tròn hoặc thay đổi dạng chuỗi trong một số cấu hình.
-- **System.currentTimeMillis()** cho số milliseconds từ epoch, không cho cùng khả năng biểu diễn nano.
-- **System.nanoTime()** dùng để đo thời gian trôi qua, **không** phải epoch timestamp. Không chuyển giá trị nanoTime trực tiếp thành Instant.
+- **Instant** has a nanosecond field with 1 ns representational resolution.
+- **Instant.now()** reads time from a real clock, whose resolution or interpolation mechanism depends on the platform.
+- **Databases** may only store timestamps down to microseconds or milliseconds.
+- **JSON serializers** may round or alter the string representation under certain configurations.
+- **System.currentTimeMillis()** returns milliseconds since the epoch, without providing nanosecond representation.
+- **System.nanoTime()** is for measuring elapsed time, **not** an epoch timestamp. Do not convert a nanoTime value directly into an Instant.
 
-**Không coi "chuỗi dài chín chữ số nano" là chứng cứ rằng timestamp thực sự được đo chính xác tới nano.**
+**Do not treat a "nine-digit nanosecond string" as proof that a timestamp was actually measured with nanosecond accuracy.**
 
-## 14. Thời gian đo thực tế và vấn đề đồng hồ hệ thống
+## 14. Real-World Time Measurement and System Clock Issues
 
-Một lưu ý quan trọng trong ứng dụng:
+An important caveat in applications:
 
-**Instant.now() là wall-clock time source**. Đồng hồ hệ thống có thể được điều chỉnh do đồng bộ thời gian, thay đổi cấu hình hoặc cơ chế nền tảng. Hai lần gọi now() không được đảm bảo cho giá trị tăng đều trong mọi tình huống.
+**Instant.now() is a wall-clock time source**. The system clock can be adjusted by time synchronization, configuration changes, or platform mechanisms. Two calls to `now()` are not guaranteed to return monotonically increasing values in all situations.
 
-Nếu mục tiêu là **đo elapsed time của một đoạn code**, thường nên dùng:
+If the goal is to **measure elapsed time of a piece of code**, you should typically use:
 
 ~~~java
 long start = System.nanoTime();
 
-// Thực hiện công việc cần đo ở đây.
+// Perform the work to measure here.
 
 long elapsedNanos = System.nanoTime() - start;
 ~~~
 
-Đây là **đoạn minh họa**, không phải một benchmark hoàn chỉnh. **System.nanoTime()** thích hợp để tính chênh lệch trong cùng một JVM; giá trị tuyệt đối của nó không được định nghĩa theo epoch. Không gửi giá trị nanoTime như timestamp sang hệ thống khác.
+This is an **illustrative snippet**, not a complete benchmark. **System.nanoTime()** is suitable for computing differences within the same JVM; its absolute value is not defined relative to the epoch. Do not send `nanoTime` values as timestamps to other systems.
 
-Nếu mục tiêu là **ghi thời điểm một sự kiện**, dùng **Instant.now(clock)** (có thể tiêm clock để test). Nếu cần một thứ tự sự kiện hoàn toàn xác định trong hệ thống phân tán, ngoài timestamp còn có thể cần **ID**, **sequence number**, **log offset** hoặc cơ chế đồng bộ đồng hồ phù hợp.
+If the goal is to **record when an event occurred**, use **Instant.now(clock)** (allowing clock injection for testing). If a completely deterministic event order is required in a distributed system, in addition to timestamps you may need an **ID**, **sequence number**, **log offset**, or an appropriate clock synchronization mechanism.
 
-### 14.1. Timestamp không tự là định danh duy nhất
+### 14.1. A Timestamp Is Not Automatically a Unique Identifier
 
-Hai yêu cầu tạo gần nhau có thể có cùng Instant nếu đồng hồ/đường lưu trữ chỉ phân biệt đến millisecond. **Không tự dùng Instant.now().toString() làm khóa duy nhất** cho giao dịch hoặc bản ghi; nên dùng một định danh đúng nghĩa và dùng Instant cho thời gian.
+Two requests arriving closely together can have the same Instant if the clock/storage layer only distinguishes down to milliseconds. **Do not use Instant.now().toString() by itself as a unique key** for transactions or records; use a proper identifier and use Instant for time.
 
-### 14.2. Không lấy timestamp làm bằng chứng thứ tự nhân quả tuyệt đối
+### 14.2. Do Not Treat Timestamps as Proof of Absolute Causal Order
 
-Trong hệ thống đa máy, clock có thể lệch nhau; sự kiện ở máy B có timestamp sớm hơn dù thực tế xảy ra sau sự kiện ở máy A. Instant giúp biểu diễn thời điểm quan sát, nhưng không tự đảm bảo đồng bộ clock hoặc causal ordering.
+In a multi-machine system, clocks can drift; an event on machine B can have an earlier timestamp even though it actually occurred after an event on machine A. Instant helps represent observed times, but does not by itself guarantee clock synchronization or causal ordering.
 
-## 15. Mô hình hóa khoảng thời gian [startInclusive, endExclusive)
+## 15. Modeling Time Intervals as [startInclusive, endExclusive)
 
-Đối với một khoảng chứa **các thời điểm** trên timeline, dùng ranh giới:
+For an interval containing **points in time** on a timeline, use the boundaries:
 
 ~~~text
 [startInclusive, endExclusive)
 
-start được tính trong khoảng;
-end không được tính trong khoảng.
+start is included in the interval;
+end is excluded from the interval.
 ~~~
 
-Điều kiện:
+Condition:
 
 ~~~java
 boolean inWindow =
@@ -854,13 +854,13 @@ boolean inWindow =
                 && time.isBefore(endExclusive);
 ~~~
 
-Đây là **đoạn minh họa**, các biến phải là Instant.
+This is an **illustrative snippet**; the variables must be Instants.
 
-**Vì sao không dùng endInclusive tùy tiện?** End-exclusive giúp ghép các khoảng liền kề mà không trùng tại biên, và không cần trừ 1 millisecond/nanosecond (điều đó phụ thuộc độ chính xác của dữ liệu).
+**Why not arbitrarily use endInclusive?** End-exclusive allows adjacent intervals to be joined without overlapping at the boundary, and avoids subtracting 1 millisecond/nanosecond (which depends on data precision).
 
-### 15.1. Ví dụ đầy đủ: kiểm tra phiên có hiệu lực
+### 15.1. Complete Example: Checking Whether a Session Is Active
 
-Lưu thành **InstantWindowDemo.java**:
+Save as **InstantWindowDemo.java**:
 
 ~~~java
 import java.time.Duration;
@@ -929,23 +929,23 @@ endIncluded=false
 length=PT1M30S
 ~~~
 
-**Giải thích:** Cửa sổ thời gian dài 90 giây **thực**, không bị ảnh hưởng bởi timezone của người dùng. Ranh giới cuối **không bao gồm** điểm end. Với yêu cầu "phiên còn hiệu lực đến trước thời điểm X", điều kiện **now.isBefore(expiresAt)** diễn đạt trực tiếp chính sách hết hạn.
+**Explanation:** The time window is **90 actual seconds** long, unaffected by any user's timezone. The end boundary **excludes** the `end` point. For the requirement "session is valid until before time X", the condition **now.isBefore(expiresAt)** directly expresses the expiration policy.
 
-**Lưu ý nghiệp vụ:** Nếu hệ thống cho phép start==end để biểu diễn khoảng rỗng, có thể điều chỉnh validation. Ví dụ này cố ý cấm khoảng rỗng/đảo ngược. Không suy rằng java.time tự buộc mọi interval phải có start<end.
+**Business note:** If a system allows `start==end` to represent an empty interval, validation can be adjusted. This example intentionally forbids empty/inverted intervals. Do not assume `java.time` itself enforces `start<end` for every interval.
 
-## 16. Ứng dụng thực tế: createdAt, updatedAt và expiresAt
+## 16. Practical Applications: createdAt, updatedAt, and expiresAt
 
-### 16.1. Tạo event timestamp
+### 16.1. Creating an Event Timestamp
 
-Một bản ghi sự kiện có thể gồm:
+An event record might consist of:
 
 ~~~java
 record Event(String id, Instant occurredAt) {}
 ~~~
 
-Đây là **mã minh họa Java 17+**, cần import **Instant** và một class chứa record hợp lệ. **occurredAt** biểu diễn **điểm trên timeline**. Có thể lưu thêm nguồn sự kiện, ID và các thông tin khác, nhưng không cần gắn timezone của người nhận để biểu diễn timestamp.
+This is **Java 17+ illustrative code**, requiring importing **Instant** and a valid enclosing class for the record. **occurredAt** represents a **point on the timeline**. You can store the event source, ID, and other details, without attaching the recipient's timezone to represent the timestamp.
 
-### 16.2. Hết hạn tính theo Duration
+### 16.2. Expiration Calculated with Duration
 
 ~~~java
 Instant issuedAt = Instant.now(clock);
@@ -954,13 +954,13 @@ Instant expiresAt = issuedAt.plus(Duration.ofMinutes(15));
 boolean valid = Instant.now(clock).isBefore(expiresAt);
 ~~~
 
-Đoạn minh họa với **Clock clock** được truyền từ ngoài.
+Illustrative snippet with **Clock clock** passed in externally.
 
-Nếu nghiệp vụ nói **"có hiệu lực đúng 15 phút kể từ khi phát hành"**, Duration là kiểu phù hợp. Nếu nói **"hết hạn lúc nửa đêm ngày mai theo New York"**, đó là quy tắc **ngày giờ địa phương**, cần ZoneId và ngày lịch; không thay bằng Duration cố định 24 giờ.
+If the business rule states **"valid for exactly 15 minutes from issuance"**, Duration is the right type. If it states **"expires at midnight tomorrow in New York"**, that is a **local date-time** rule requiring ZoneId and a calendar date; do not replace it with a fixed 24-hour Duration.
 
-### 16.3. Đặt timestamp ở ranh giới hệ thống
+### 16.3. Setting Timestamps at System Boundaries
 
-Trong một request hoặc giao dịch, thường nên lấy **một Instant** nếu nhiều trường phải phản ánh cùng thời điểm:
+Within a single request or transaction, it is usually best to capture **one Instant** if multiple fields must reflect the same point in time:
 
 ~~~java
 Instant now = Instant.now(clock);
@@ -969,17 +969,17 @@ entity.setCreatedAt(now);
 entity.setUpdatedAt(now);
 ~~~
 
-Đây là **mã minh họa** (entity và clock phụ thuộc ứng dụng). Nếu gọi now() hai lần riêng biệt, chúng có thể cho hai giá trị hơi khác nhau, không có gì sai nhưng có thể không phù hợp nếu nghiệp vụ yêu cầu cùng thời điểm cho lần tạo đầu tiên.
+This is **illustrative code** (entity and clock depend on the application). Calling `now()` twice separately can yield two slightly different values—nothing is wrong with that, but it may be undesirable if the business requires identical timestamps upon initial creation.
 
-### 16.4. Đồng hồ ứng dụng và đồng hồ database
+### 16.4. Application Clock vs. Database Clock
 
-Nếu cả ứng dụng và database đều tự gán createdAt, cần xác định **nguồn thời gian có thẩm quyền**. Dùng Instant trong Java không khiến đồng hồ các thành phần tự đồng bộ. Đừng giả định timestamp Java và **CURRENT_TIMESTAMP** của database sẽ giống nhau tuyệt đối.
+If both the application and the database assign `createdAt`, you must define **the authoritative time source**. Using Instant in Java does not automatically synchronize clocks across components. Do not assume a Java timestamp and a database's **CURRENT_TIMESTAMP** will match exactly.
 
-## 17. Lưu trữ và truyền timestamp qua API
+## 17. Storing and Transmitting Timestamps Over APIs
 
-### 17.1. Trên REST/JSON
+### 17.1. Over REST/JSON
 
-Dạng ISO dễ đọc:
+Readable ISO format:
 
 ~~~json
 {
@@ -988,7 +988,7 @@ Dạng ISO dễ đọc:
 }
 ~~~
 
-Hoặc một API có thể dùng epoch milliseconds:
+Or an API may use epoch milliseconds:
 
 ~~~json
 {
@@ -997,79 +997,79 @@ Hoặc một API có thể dùng epoch milliseconds:
 }
 ~~~
 
-Cần **ghi rõ đơn vị** trong schema. Một số hệ thống trả số **epoch seconds**, một số dùng **milliseconds**, microseconds hoặc nanoseconds. Không đoán đơn vị chỉ từ kiểu long. Nếu phải hiển thị ngày theo người dùng, chọn **ZoneId của người dùng** sau khi parse timestamp.
+Always **specify the unit explicitly** in the schema. Some systems return **epoch seconds**, while others use **milliseconds**, microseconds, or nanoseconds. Do not guess the unit just from the `long` type. If you need to display the date for a user, choose the **user's ZoneId** after parsing the timestamp.
 
-**Bổ sung:** số epoch-millis trong JSON ở ví dụ trên chỉ mang nghĩa timestamp sau khi API contract xác định rõ giá trị và đơn vị. Khi sử dụng mã thực, cần kiểm thử phép round-trip giữa chuỗi ISO và số epoch.
+**Addition:** the epoch-millis number in the JSON example above only carries timestamp meaning once the API contract explicitly defines the value and unit. In production code, test round-trip conversion between ISO strings and epoch numbers.
 
-### 17.2. Trong cơ sở dữ liệu
+### 17.2. In Databases
 
-Một số JDBC driver/ORM hỗ trợ ánh xạ **Instant** trực tiếp tới kiểu timestamp tương ứng, nhưng semantics của cột **TIMESTAMP**, **TIMESTAMP WITH TIME ZONE**, độ chính xác phần giây và cách chuyển zone phụ thuộc database, driver và cấu hình.
+Some JDBC drivers/ORMs support mapping **Instant** directly to the corresponding timestamp type, but the semantics of **TIMESTAMP** and **TIMESTAMP WITH TIME ZONE** columns, fractional-second precision, and zone conversion depend on the database, driver, and configuration.
 
-**Không có một lời hứa chung** rằng mọi hệ quản trị CSDL sẽ lưu/đọc **Instant** với đủ nanosecond và cùng cách áp timezone. Nên:
+**There is no universal guarantee** that every DBMS will store/read **Instant** with full nanoseconds and the same timezone handling. Therefore:
 
-1. Chọn kiểu cột đáp ứng semantics của **một thời điểm tuyệt đối**.
-2. Kiểm thử ghi/đọc cùng Instant qua driver và môi trường production.
-3. Kiểm tra precision thật (nano, micro hay milli).
-4. Quy định rõ timezone tại lớp chuyển đổi hoặc lưu trữ nếu database cần.
-5. Không trộn timestamp sự kiện với cột **DATE** dành cho ngày lịch.
-6. Dùng đồng hồ/time source có thẩm quyền; kiểm thử dữ liệu gần ranh giới ngày.
+1. Choose a column type that satisfies the semantics of **an absolute point in time**.
+2. Test writing/reading the same Instant through the driver and production-like environment.
+3. Verify the actual precision (nanoseconds, microseconds, or milliseconds).
+4. Explicitly define timezone handling at the conversion or storage layer if the database requires it.
+5. Do not mix event timestamps with **DATE** columns meant for calendar dates.
+6. Use an authoritative clock/time source; test data near day boundaries.
 
-### 17.3. Epoch time không phải lúc nào cũng là thời gian hiển thị
+### 17.3. Epoch Time Is Not Always Display Time
 
-Một timestamp dưới dạng long không cung cấp locale, ngày giờ hiển thị hoặc quy tắc DST. Client cần áp dụng **ZoneId/Locale** phù hợp. Nếu bạn chỉ lưu **LocalDateTime** thiếu zone như một "timestamp toàn cục", sau này rất khó xác định đúng Instant của các sự kiện lịch sử.
+A timestamp as a `long` does not provide a locale, display date-time, or DST rules. The client must apply the appropriate **ZoneId/Locale**. If you only store a **LocalDateTime** without a zone as a "global timestamp", it becomes very difficult later to determine the exact Instant of historical events.
 
-## 18. Phạm vi hỗ trợ, ngoại lệ và Java Time-Scale
+## 18. Supported Range, Exceptions, and the Java Time-Scale
 
-**Instant.MIN**, **Instant.MAX** xác định miền giá trị được API hỗ trợ. Instant đủ rộng cho nhiều ứng dụng, nhưng không vô hạn. Các phép cộng trừ vượt phạm vi, hoặc phép chuyển sang một kiểu date-time không biểu diễn được năm tương ứng, có thể ném **DateTimeException** hoặc **ArithmeticException** tùy phương thức.
+**Instant.MIN** and **Instant.MAX** define the value range supported by the API. Instant is wide enough for many applications, but not infinite. Arithmetic operations that exceed the range, or conversions to a date-time type that cannot represent the corresponding year, can throw **DateTimeException** or **ArithmeticException** depending on the method.
 
-**toEpochMilli()** có thể ném **ArithmeticException** nếu số milliseconds vượt phạm vi **long**, dù bản thân Instant hợp lệ. Không cho rằng mọi Instant đều có thể encode không mất mát thành một long millisecond.
+**toEpochMilli()** can throw **ArithmeticException** if the number of milliseconds exceeds the **long** range, even though the Instant itself is valid. Do not assume every Instant can be losslessly encoded into a `long` millisecond value.
 
-### 18.1. Không tự lấy các trường YEAR/MONTH từ Instant
+### 18.1. Do Not Directly Extract YEAR/MONTH Fields from an Instant
 
 ~~~java
-// SAI: Instant không trực tiếp hỗ trợ calendar YEAR.
+// WRONG: Instant does not directly support calendar YEAR.
 // instant.get(ChronoField.YEAR);
 ~~~
 
-Nếu cần năm/tháng/ngày của thời điểm, phải chọn một ZoneId hoặc ZoneOffset, sau đó đọc từ ZonedDateTime/OffsetDateTime:
+If you need the year/month/day of a point in time, you must choose a ZoneId or ZoneOffset, then read it from ZonedDateTime/OffsetDateTime:
 
 ~~~java
 int year = instant.atZone(zone).getYear();
 ~~~
 
-Đây là **đoạn minh họa**, các biến instant và zone phải được khai báo.
+This is an **illustrative snippet**; the variables `instant` and `zone` must be declared.
 
-### 18.2. Leap seconds và độ chính xác vật lý
+### 18.2. Leap Seconds and Physical Accuracy
 
-API java.time định nghĩa **Java Time-Scale** cho Instant và mô tả cách quan hệ với thời gian dân sự, bao gồm cách xử lý quanh leap second. **Đừng suy rằng mọi máy/JVM có thể quan sát hoặc đánh dấu riêng giây nhuận bằng chính đồng hồ hệ thống**, hay rằng số nanosecond ghi trong Instant luôn là đo đạc vật lý chính xác đến 1ns.
+The `java.time` API defines the **Java Time-Scale** for Instant and describes how it relates to civil time, including handling around leap seconds. **Do not assume every machine/JVM can observe or individually mark leap seconds using the system clock**, or that the nanoseconds recorded in an Instant always represent a physical measurement accurate to 1 ns.
 
-Với phần lớn ứng dụng cần timestamp, dùng API Instant và Duration đúng hợp đồng là lựa chọn phù hợp. Nếu xây hệ thống đo thời gian khoa học hoặc yêu cầu leap-second semantics nghiêm ngặt, cần xác định chuẩn thời gian và nguồn clock ở cấp hệ thống, không coi Instant.now() là đồng hồ nguyên tử.
+For most applications needing timestamps, using the Instant and Duration APIs according to their contracts is the right choice. If building scientific time-measurement systems or systems requiring strict leap-second semantics, you must define the time standard and clock source at the system level rather than treating `Instant.now()` as an atomic clock.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-### Lỗi 1 — Lưu LocalDateTime để thay Instant
+### Mistake 1 — Storing LocalDateTime Instead of Instant
 
 ~~~java
 LocalDateTime createdAt = LocalDateTime.now();
 ~~~
 
-Nếu mục tiêu là **mốc sự kiện toàn cục**, LocalDateTime thiếu zone/offset để diễn giải. Chọn **Instant.now(clock)**.
+If the goal is a **global event milestone**, LocalDateTime lacks a zone/offset for interpretation. Choose **Instant.now(clock)**.
 
-### Lỗi 2 — Nhầm epoch seconds và milliseconds
+### Mistake 2 — Confusing Epoch Seconds and Milliseconds
 
 ~~~java
 long seconds = 1_000L;
 
-// SAI nếu đây là epoch seconds:
+// WRONG if this is epoch seconds:
 Instant wrong = Instant.ofEpochMilli(seconds);
 
-// ĐÚNG:
+// CORRECT:
 Instant correct = Instant.ofEpochSecond(seconds);
 ~~~
 
-Sai đơn vị làm timestamp lệch nhiều bậc độ lớn. Schema và tên biến phải thể hiện đơn vị.
+Using the wrong unit shifts the timestamp by orders of magnitude. Schemas and variable names should reflect the unit.
 
-### Lỗi 3 — Nghĩ getNano là tổng nanoseconds từ epoch
+### Mistake 3 — Thinking getNano Is Total Nanoseconds Since the Epoch
 
 ~~~java
 Instant time = Instant.ofEpochSecond(2, 500_000_000);
@@ -1078,193 +1078,193 @@ long seconds = time.getEpochSecond(); // 2
 int nanos = time.getNano();           // 500000000
 ~~~
 
-Hai thành phần có ý nghĩa riêng; **getNano** không bằng số nano tích lũy kể từ 1970.
+The two components have distinct meanings; **getNano** is not the cumulative nanoseconds since 1970.
 
-### Lỗi 4 — Nhầm Instant và ZoneId
+### Mistake 4 — Confusing Instant and ZoneId
 
 ~~~java
 Instant event = Instant.now();
 
-// Không có event.getZone().
-// Chỉ khi gọi event.atZone(zone) mới có biểu diễn ZonedDateTime.
+// There is no event.getZone().
+// Only by calling event.atZone(zone) do you get a ZonedDateTime representation.
 ~~~
 
-ZoneId dùng để hiển thị hoặc chuyển sang ngày giờ địa phương, không gắn vào Instant.
+ZoneId is used to display or convert to local date-time, not attached to Instant.
 
-### Lỗi 5 — Dùng Instant.parse cho LocalDateTime không offset
+### Mistake 5 — Using Instant.parse on a LocalDateTime Without an Offset
 
 ~~~java
-// Không hợp lệ:
+// Invalid:
 Instant.parse("2026-01-02T06:30:00");
 ~~~
 
-Cần chuỗi timestamp có đủ offset hoặc chuyển LocalDateTime với ZoneId được quy định.
+You need a timestamp string with an offset or to convert LocalDateTime with a specified ZoneId.
 
-### Lỗi 6 — Cộng 24h để tìm đầu ngày mai ở mọi nơi
+### Mistake 6 — Adding 24h to Find Tomorrow's Start of Day Everywhere
 
 ~~~java
 Instant tomorrow = start.plus(Duration.ofHours(24));
 ~~~
 
-Đúng nếu cần **24 giờ thực**, nhưng có thể sai nếu yêu cầu **đầu ngày địa phương kế tiếp** trong zone có DST.
+Correct if you need **24 actual hours**, but potentially wrong if the requirement is **the start of the next local day** in a zone with DST.
 
-### Lỗi 7 — Cộng MONTHS trực tiếp trên Instant
+### Mistake 7 — Adding MONTHS Directly on an Instant
 
 ~~~java
-// Không hỗ trợ:
+// Not supported:
 instant.plus(1, ChronoUnit.MONTHS);
 ~~~
 
-Chuyển sang ZonedDateTime khi nghiệp vụ cần cộng theo **tháng lịch**.
+Convert to ZonedDateTime when business logic requires adding **calendar months**.
 
-### Lỗi 8 — Mong Instant có setter
+### Mistake 8 — Expecting Instant to Have Setters
 
 ~~~java
-instant.plusSeconds(60); // Không thay đổi instance cũ.
+instant.plusSeconds(60); // Does not modify the old instance.
 ~~~
 
-LocalDate/Instant và các class java.time phổ biến đều immutable; gán kết quả về biến khác hoặc chính biến đó.
+LocalDate/Instant and common `java.time` classes are immutable; assign the result to another variable or back to the same variable.
 
-### Lỗi 9 — So sánh object identity
+### Mistake 9 — Comparing Object Identity
 
 ~~~java
-// Không dùng == để kiểm tra cùng timeline.
+// Do not use == to check if points are on the same timeline position.
 boolean same = a.equals(b);
 ~~~
 
-Instant là value-based class; dùng equals/isBefore/isAfter.
+Instant is a value-based class; use equals/isBefore/isAfter.
 
-### Lỗi 10 — Biến epoch-millis thành precision nano
+### Mistake 10 — Converting Epoch-Millis Back to Nanosecond Precision
 
 ~~~java
 Instant reconstructed =
         Instant.ofEpochMilli(original.toEpochMilli());
 ~~~
 
-Không chắc **original.equals(reconstructed)** nếu original có phần sub-millisecond.
+**original.equals(reconstructed)** is not guaranteed if `original` has a sub-millisecond fraction.
 
-### Lỗi 11 — Dùng Instant.now để đo benchmark
+### Mistake 11 — Using Instant.now for Benchmarking
 
-Thời gian hệ thống có thể bị điều chỉnh; dùng **System.nanoTime()** để tính elapsed-time của đoạn code trong cùng JVM (cùng với công cụ benchmark phù hợp nếu cần đo hiệu năng nghiêm túc).
+System time can be adjusted; use **System.nanoTime()** to calculate elapsed time of code within the same JVM (alongside proper benchmarking tools if serious performance measurement is needed).
 
-### Lỗi 12 — Dùng timestamp làm primary key duy nhất
+### Mistake 12 — Using a Timestamp as a Unique Primary Key
 
-Hai sự kiện gần nhau có thể trùng timestamp ở độ chính xác mà clock/database hỗ trợ. Dùng ID riêng nếu nghiệp vụ cần uniqueness.
+Two closely occurring events can collide in timestamp at the precision supported by the clock/database. Use a dedicated ID if business rules require uniqueness.
 
-### Lỗi 13 — Hiển thị timestamp theo UTC mà gọi là "ngày của người dùng"
+### Mistake 13 — Displaying a UTC Timestamp and Calling It the "User's Date"
 
-Có thể lệch ngày. Phải chuyển Instant sang **userZone** trước khi lấy LocalDate hoặc hiển thị thời gian.
+The date can be off by a day. Always convert the Instant to **userZone** before extracting a LocalDate or displaying the time.
 
-### Lỗi 14 — Dùng số millis trong JSON không có schema
+### Mistake 14 — Using Millisecond Numbers in JSON Without a Schema
 
-Một số ngôn ngữ/hệ thống mặc định seconds, một số mặc định milliseconds. Đặt tên rõ ràng và kiểm tra round-trip.
+Some languages/systems default to seconds, while others default to milliseconds. Use clear naming and test round-trips.
 
-### Lỗi 15 — Giả định mọi Instant có thể chuyển toEpochMilli
+### Mistake 15 — Assuming Every Instant Can Be Converted via toEpochMilli
 
-Một Instant hợp lệ quá xa mốc epoch vẫn có thể vượt phạm vi long millisecond. Xem xét exception và miền dữ liệu của hệ thống.
+A valid Instant far from the epoch can still overflow a `long` millisecond value. Account for exceptions and the system's data domain.
 
-### Lỗi 16 — Trộn business date với audit timestamp
+### Mistake 16 — Mixing Business Dates with Audit Timestamps
 
-**Ngày giao hàng** thuộc nghiệp vụ date-only có thể cần LocalDate. **Thời điểm sửa đơn hàng** cần Instant. Đừng ép hai kiểu này vào một field rồi phụ thuộc timezone hiển thị.
+A **delivery date** with date-only semantics may require LocalDate. **Order modification time** requires Instant. Do not force these two types into one field and depend on display timezone.
 
-## 20. Checklist kiểm thử
+## 20. Testing Checklist
 
-Một bộ test hợp lý nên bao gồm:
+A solid test suite should include:
 
-1. **EPOCH**, số giây dương, số giây âm.
-2. **ofEpochSecond** với nanoAdjustment lớn hơn 1 tỷ hoặc âm.
-3. **ofEpochMilli** và **toEpochMilli**, kể cả phần nano không tròn mili-giây.
-4. **Parse timestamp ISO** có **Z** và offset, xác nhận hai chuỗi biểu diễn cùng một Instant.
-5. **Parse thiếu offset** phải bị từ chối khi định parse trực tiếp thành Instant.
-6. **Clock.fixed** để kết quả now có thể lặp lại.
-7. **Đổi ZoneId**: cùng Instant cho ngày UTC và Việt Nam khác nhau ở ranh giới ngày.
-8. **Duration** cho khoảng vài giây, sub-second và khoảng âm.
-9. **Ranh giới [start,end)**: start được tính, end không được tính.
-10. **DST**: 24 giờ trên timeline khác một ngày lịch theo zone tại mốc chuyển giờ.
-11. **Immutable**: plus/minus không thay object cũ.
-12. **Giá trị rất xa epoch**: phương thức đổi millis có thể ném lỗi.
-13. **Precision round-trip** giữa Java, JSON và database.
-14. **Đồng hồ được tiêm**: không có test dựa vào ngày giờ thực hoặc timezone mặc định.
-15. **Quy tắc expiry**: phân biệt 15 phút thực với "hết ngày theo múi giờ".
-16. **Timezone của client**: không hiển thị nhầm ngày UTC thành ngày địa phương.
+1. **EPOCH**, positive seconds, negative seconds.
+2. **ofEpochSecond** with nanoAdjustment greater than 1 billion or negative.
+3. **ofEpochMilli** and **toEpochMilli**, including non-millisecond-aligned nanosecond fractions.
+4. **Parsing ISO timestamps** with **Z** and offsets, verifying that both strings represent the same Instant.
+5. **Parsing without an offset** must be rejected when parsing directly into an Instant.
+6. **Clock.fixed** so that `now` results are repeatable.
+7. **Changing ZoneId**: the same Instant yields different dates in UTC and Vietnam near day boundaries.
+8. **Duration** for intervals of a few seconds, sub-seconds, and negative intervals.
+9. **Boundaries [start,end)**: start is included, end is excluded.
+10. **DST**: 24 hours on the timeline differs from one calendar day in a zone at a transition.
+11. **Immutability**: plus/minus does not mutate the old object.
+12. **Values very far from epoch**: methods converting to millis can throw errors.
+13. **Precision round-trip** across Java, JSON, and the database.
+14. **Injected clock**: no tests relying on wall-clock time or the default timezone.
+15. **Expiry rules**: distinguish 15 actual minutes from "end of day in a time zone".
+16. **Client timezone**: do not mistakenly display a UTC date as a local date.
 
-### 20.1. Quy ước kết quả test
+### 20.1. Test Output Conventions
 
-Với những phép dựa trên **Instant.parse(...)** hoặc **Clock.fixed(...)**, có thể ghi stdout cố định như các ví dụ trong bài. Với **Instant.now()**, **không** ghi stdout cố định; cùng code chạy vào thời điểm khác nhau chắc chắn có thể cho giá trị khác.
+For operations based on **Instant.parse(...)** or **Clock.fixed(...)**, fixed stdout can be asserted as in the examples in this lesson. For **Instant.now()**, **do not** expect fixed stdout; running the same code at different times will naturally produce different values.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Exercises
 
-**Câu 1.** Instant có chứa ZoneId hoặc ngày giờ địa phương không?
+**Question 1.** Does Instant contain a ZoneId or local date-time?
 
-**Câu 2.** **Instant.EPOCH** có giá trị ISO nào? **getEpochSecond()** của nó là bao nhiêu?
+**Question 2.** What is the ISO value of **Instant.EPOCH**? What is its **getEpochSecond()**?
 
-**Câu 3.** Hai chuỗi **2026-01-01T23:30:00Z** và **2026-01-02T06:30:00+07:00** có trỏ tới cùng Instant không?
+**Question 3.** Do the two strings **2026-01-01T23:30:00Z** and **2026-01-02T06:30:00+07:00** point to the same Instant?
 
-**Câu 4.** Khi gọi **Instant.ofEpochSecond(1, 250_000_000)**, giá trị getEpochSecond, getNano và toEpochMilli là gì?
+**Question 4.** When calling **Instant.ofEpochSecond(1, 250_000_000)**, what are the values of `getEpochSecond`, `getNano`, and `toEpochMilli`?
 
-**Câu 5.** **Instant.ofEpochSecond(-1, 999_999_999)** nằm trước hay sau epoch? **toEpochMilli()** của nó là bao nhiêu?
+**Question 5.** Is **Instant.ofEpochSecond(-1, 999_999_999)** before or after the epoch? What is its **toEpochMilli()**?
 
-**Câu 6.** Vì sao **Instant.now()** không phù hợp để so sánh với một timestamp cố định trong unit test? Nên dùng API nào?
+**Question 6.** Why is **Instant.now()** unsuitable for comparing against a fixed timestamp in unit tests? Which API should be used instead?
 
-**Câu 7.** Khi ở UTC là **2026-01-01T23:30Z**, ngày tại **Asia/Ho_Chi_Minh** là ngày nào?
+**Question 7.** When UTC is **2026-01-01T23:30Z**, what is the date in **Asia/Ho_Chi_Minh**?
 
-**Câu 8.** **Duration.between(a,b)** có thể tính từ hai Instant mà không cần ZoneId không?
+**Question 8.** Can **Duration.between(a,b)** be calculated from two Instants without a ZoneId?
 
-**Câu 9.** Vì sao **Instant.plus(1, ChronoUnit.DAYS)** có thể khác **ngày tiếp theo theo lịch địa phương**?
+**Question 9.** Why can **Instant.plus(1, ChronoUnit.DAYS)** differ from **the next day on the local calendar**?
 
-**Câu 10.** Có nên lưu ngày sinh dưới dạng **Instant tại 00:00 UTC** khi nghiệp vụ chỉ cần date-only không?
+**Question 10.** Should a date of birth be stored as an **Instant at 00:00 UTC** when business logic only needs a date-only value?
 
-**Câu 11.** Nếu một Instant có phần nano không tròn millisecond, **ofEpochMilli(toEpochMilli(...))** có bảo toàn toàn bộ Instant không?
+**Question 11.** If an Instant has a nanosecond fraction that is not an exact millisecond multiple, does **ofEpochMilli(toEpochMilli(...))** preserve the entire Instant?
 
-**Câu 12.** **System.nanoTime()** có dùng trực tiếp làm epoch timestamp trong JSON được không?
+**Question 12.** Can **System.nanoTime()** be used directly as an epoch timestamp in JSON?
 
-**Câu 13.** **Instant.parse("2026-01-02T06:30:00")** có đủ thông tin để tạo Instant không?
+**Question 13.** Does **Instant.parse("2026-01-02T06:30:00")** have enough information to create an Instant?
 
-**Câu 14.** Trong khoảng **[start,end)**, thời điểm đúng bằng end có được tính là nằm trong khoảng không?
+**Question 14.** In the interval **[start,end)**, is a point equal to `end` considered inside the interval?
 
-**Câu 15.** Muốn tăng một tháng lịch theo giờ New York kể từ một Instant, làm thế nào?
+**Question 15.** How do you add one calendar month in New York time starting from an Instant?
 
-**Câu 16.** Nếu đã có Instant, muốn hiển thị năm/tháng/ngày cho khách hàng ở Paris, cần thêm gì?
+**Question 16.** Given an Instant, what else is needed to display year/month/day for a customer in Paris?
 
-### Đáp án
+### Answers
 
-1. **Không.** Instant là điểm trên timeline, không mang zone/offset như thuộc tính của nó.
-2. **1970-01-01T00:00:00Z**, epochSecond bằng **0**.
-3. **Có.** Chúng cùng một điểm thời gian, chỉ khác cách viết offset.
-4. **1**, **250.000.000**, **1.250**.
-5. **Trước epoch một nanosecond**; **toEpochMilli() == -1**.
-6. Vì now() đọc đồng hồ thực và thay đổi theo thời điểm chạy. Dùng **Instant.now(Clock.fixed(...))** để test.
+1. **No.** Instant is a point on the timeline and does not carry a zone/offset as its property.
+2. **1970-01-01T00:00:00Z**, with `epochSecond` equal to **0**.
+3. **Yes.** They are the same point in time, just written with different offsets.
+4. **1**, **250,000,000**, **1,250**.
+5. **One nanosecond before the epoch**; **toEpochMilli() == -1**.
+6. Because `now()` reads the real clock and changes depending on execution time. Use **Instant.now(Clock.fixed(...))** for testing.
 7. **2026-01-02**.
-8. **Có.** Duration đo chênh lệch theo timeline, không cần ZoneId.
-9. Vì **DAYS trên Instant = 86.400 giây**, còn ngày lịch tại zone có DST có thể dài 23 hoặc 25 giờ.
-10. **Không nên.** Dùng **LocalDate** để tránh tự đưa timezone/timestamp vào một ngày lịch.
-11. **Không.** Chuyển qua millisecond làm mất độ chính xác nhỏ hơn 1ms.
-12. **Không.** nanoTime có gốc tùy ý và phục vụ đo elapsed time, không phải epoch.
-13. **Không.** Thiếu offset/zone. Cần chọn zone hoặc cung cấp chuỗi có offset.
-14. **Không**, vì endExclusive không thuộc khoảng.
-15. Chuyển sang **ZonedDateTime** với **ZoneId.of("America/New_York")**, gọi **plusMonths(1)** rồi **toInstant()**.
-16. Cần **ZoneId vùng** phù hợp, ví dụ **Europe/Paris**, rồi gọi **instant.atZone(zone)**.
+8. **Yes.** Duration measures elapsed difference along the timeline without needing a ZoneId.
+9. Because **DAYS on Instant = 86,400 seconds**, whereas a calendar day in a zone with DST can be 23 or 25 hours long.
+10. **No.** Use **LocalDate** to avoid introducing timezone/timestamp semantics into a calendar date.
+11. **No.** Converting through milliseconds loses sub-millisecond precision.
+12. **No.** `nanoTime` has an arbitrary origin and serves elapsed-time measurement, not the epoch.
+13. **No.** It lacks an offset/zone. You must choose a zone or provide a string with an offset.
+14. **No**, because `endExclusive` is excluded from the interval.
+15. Convert to **ZonedDateTime** with **ZoneId.of("America/New_York")**, call **plusMonths(1)**, and then **toInstant()**.
+16. You need an appropriate **regional ZoneId**, such as **Europe/Paris**, then call **instant.atZone(zone)**.
 
-## 22. Tóm tắt và tài liệu chính thức
+## 22. Summary and Official Documentation
 
-**Instant là kiểu Java hiện đại để mô tả một điểm trên timeline.** Nó phù hợp cho timestamp sự kiện, audit, giao dịch, thời điểm hết hạn và khoảng Duration. Cấu trúc biểu diễn gồm **epoch seconds** và **nano-of-second**, vì vậy đừng nhầm các đơn vị seconds/milliseconds/nanoseconds khi lưu hoặc chuyển dữ liệu.
+**Instant is the modern Java type for describing a point on the timeline.** It is suitable for event timestamps, auditing, transactions, expiration times, and Duration intervals. Its representation consists of **epoch seconds** and **nano-of-second**, so do not confuse seconds/milliseconds/nanoseconds when storing or transferring data.
 
-Những nguyên tắc quan trọng nhất:
+Most important principles:
 
-- **Instant không phải LocalDateTime hay ZonedDateTime.** Nó không có ngày/giờ địa phương cho tới khi gắn một ZoneId/offset để chuyển đổi.
-- **Instant.now(Clock)** cho phép test có thời gian cố định; Instant.now() đọc thời gian hệ thống.
-- **Instant immutable**, so sánh bằng equals/isBefore/isAfter, và Duration đo khoảng giữa các Instant.
-- **Instant.plus(1, DAYS)** tính đúng 86.400 giây; quy tắc "ngày mai tại một vùng" là phép tính lịch có zone và DST.
-- **toEpochMilli() có thể mất phần nanosecond** hoặc tràn long nếu Instant quá xa epoch; timestamp cần schema đơn vị và precision.
-- **LocalDate** dành cho ngày lịch; **Instant** dành cho thời điểm cụ thể.
-- **Hệ thống phân tán** vẫn cần quản lý đồng hồ, sequence và transaction phù hợp; Instant không tự bảo đảm timestamp duy nhất hoặc thứ tự nhân quả.
+- **Instant is not LocalDateTime or ZonedDateTime.** It has no local date/time until combined with a ZoneId/offset for conversion.
+- **Instant.now(Clock)** enables tests with fixed time; `Instant.now()` reads system time.
+- **Instant is immutable**, compared with equals/isBefore/isAfter, and Duration measures the span between Instants.
+- **Instant.plus(1, DAYS)** adds exactly 86,400 seconds; the rule "tomorrow in a region" is a calendar calculation with zone and DST.
+- **toEpochMilli() can lose nanoseconds** or overflow a `long` if the Instant is too far from the epoch; timestamps require a schema specifying units and precision.
+- **LocalDate** is for calendar dates; **Instant** is for specific points in time.
+- **Distributed systems** still require proper management of clocks, sequences, and transactions; Instant does not by itself guarantee unique timestamps or causal ordering.
 
-Tài liệu Oracle Java API còn áp dụng:
+Applicable Oracle Java API documentation:
 
-- [Instant — Java SE 26: điểm trên timeline, epoch seconds/nanos, parse, now, conversion và arithmetic](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html)
-- [java.time package — Java SE 26: mô hình ngày giờ và Java Time-Scale](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/package-summary.html)
-- [Clock — Java SE 26: nguồn thời gian và Clock.fixed](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html)
-- [Duration — Java SE 26: khoảng thời gian trên timeline](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html)
-- [ZoneId — Java SE 26: quy tắc múi giờ vùng](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html)
-- [ZonedDateTime — Java SE 26: thời gian địa phương và thay đổi zone](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
+- [Instant — Java SE 26: point on timeline, epoch seconds/nanos, parse, now, conversion, and arithmetic](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Instant.html)
+- [java.time package — Java SE 26: date-time model and Java Time-Scale](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/package-summary.html)
+- [Clock — Java SE 26: time sources and Clock.fixed](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html)
+- [Duration — Java SE 26: time spans on the timeline](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html)
+- [ZoneId — Java SE 26: regional time-zone rules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html)
+- [ZonedDateTime — Java SE 26: local time and zone changes](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
 - [DateTimeFormatter — Java SE 26: ISO_INSTANT](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html)

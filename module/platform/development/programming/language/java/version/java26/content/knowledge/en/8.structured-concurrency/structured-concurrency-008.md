@@ -1,57 +1,57 @@
-# Thất bại một phần và cách chuyển lỗi cho công việc cha
+# Partial Failures and Propagating Errors to the Parent Task
 
-Trong một tác vụ tổng hợp dữ liệu, nhiều phần việc con có thể chạy đồng thời: lấy hồ sơ, đọc đơn hàng, tải thông báo và truy vấn gợi ý. Có phần việc là bắt buộc; chỉ cần một phần thất bại thì tác vụ cha phải thất bại. Có phần việc khác chỉ mang tính bổ sung; ứng dụng vẫn có thể trả kết quả một phần và ghi nhận phần dữ liệu bị thiếu.
+In a data aggregation task, multiple subtasks can execute concurrently: fetching a profile, reading orders, loading notifications, and querying recommendations. Some subtasks are mandatory; if even one fails, the parent task must fail. Other subtasks are merely supplementary; the application can still return a partial result and record the missing data.
 
-Structured Concurrency cung cấp một ranh giới rõ ràng để nhóm các phần việc con, chờ kết quả và quyết định cách xử lý lỗi. `StructuredTaskScope.join()` là điểm công việc cha nhận kết quả hoặc exception từ nhóm tác vụ. `Joiner` xác định chính sách khi một hay nhiều phần việc hoàn tất hoặc thất bại.
+Structured Concurrency provides an explicit boundary to group subtasks, wait for results, and decide how to handle failures. `StructuredTaskScope.join()` is the point where the parent task receives results or exceptions from the task group. `Joiner` defines the policy when one or more subtasks complete or fail.
 
-Trong Java 26, API này ở preview lần thứ sáu qua JEP 525. Đến JDK 27, preview lần thứ bảy qua JEP 533 thay đổi cách khai báo exception của `join()`. JEP 543 đã đưa API vào trạng thái final trong JDK 28; tuy nhiên, tại ngày 27-11-2026, JDK 28 vẫn là Early Access. Bài này giải thích hành vi của Java 26, đồng thời ưu tiên các chính sách và cách viết còn phù hợp với API final để tránh phụ thuộc vào thiết kế preview đã bị thay thế.
+In Java 26, this API is in its sixth preview via JEP 525. By JDK 27, the seventh preview via JEP 533 changed how `join()` declares exceptions. JEP 543 moved the API to final status in JDK 28; however, as of 27-11-2026, JDK 28 is still Early Access. This article explains Java 26 behavior while prioritizing policies and patterns that remain compatible with the final API so you avoid depending on superseded preview designs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách exception từ subtask được chuyển về owner thread qua `join()`.
-- Phân biệt chính sách fail-fast, cần ít nhất một kết quả thành công và thu thập kết quả từng phần.
-- Giữ nguyên exception gốc làm cause khi chuyển lỗi kỹ thuật thành exception nghiệp vụ của tác vụ cha.
-- Đọc trạng thái `SUCCESS`, `FAILED`, `UNAVAILABLE` và chỉ lấy kết quả hoặc exception khi trạng thái cho phép.
-- Hiểu vai trò của `Joiner`, hủy các tác vụ còn chạy và yêu cầu subtask phản hồi interruption.
-- Phân biệt API Java 26 preview lần 6, Java 27 preview lần 7 và API final của JDK 28.
+- Explain how exceptions from subtasks are propagated to the owner thread via `join()`.
+- Distinguish fail-fast policies, needing at least one successful result, and collecting partial results.
+- Preserve the original exception as the cause when translating technical errors into business exceptions of the parent task.
+- Read `SUCCESS`, `FAILED`, and `UNAVAILABLE` states and access results or exceptions only when the state permits.
+- Understand the role of `Joiner`, cancelling still-running tasks, and requiring subtasks to respond to interruption.
+- Distinguish Java 26 sixth preview, Java 27 seventh preview, and the JDK 28 final API.
 
-## 1. Ranh giới lỗi giữa tác vụ con và tác vụ cha
+## 1. Error Boundary Between Child Tasks and the Parent Task
 
-Khi owner thread mở `StructuredTaskScope`, nó trở thành cha của các subtask được tạo bằng `fork(...)`. Các subtask chạy đồng thời trong những thread riêng; mặc định JDK sử dụng virtual thread. Owner thread tiếp tục công việc thiết lập, sau đó gọi `join()` để nhận một kết quả chung từ scope.
+When the owner thread opens a `StructuredTaskScope`, it becomes the parent of subtasks created with `fork(...)`. Subtasks execute concurrently on separate threads; by default, the JDK uses virtual threads. The owner thread finishes its setup work, then calls `join()` to receive a collective outcome from the scope.
 
-Một subtask có thể:
+A subtask can:
 
-- Hoàn thành thành công và trả về giá trị.
-- Ném exception hoặc error.
-- Chưa có kết quả khả dụng vì scope đã bị hủy trước khi subtask hoàn tất hoặc trước khi nó được chạy.
+- Complete successfully and return a value.
+- Throw an exception or error.
+- Have no available result because the scope was cancelled before the subtask completed or before it ran.
 
-Khi subtask thất bại, exception không tự nhảy trực tiếp vào call stack của owner thread. `Joiner` quan sát trạng thái hoàn tất, quyết định có hủy các subtask khác hay không, rồi tạo kết quả hoặc exception cho `join()`. Owner nhận exception tại điểm `join()` và có thể chuyển nó thành lỗi ở tầng nghiệp vụ.
+When a subtask fails, the exception does not jump directly onto the owner thread's call stack. `Joiner` observes the completion state, decides whether to cancel other subtasks, and produces the result or exception for `join()`. The owner receives the exception at `join()` and can translate it into a business-layer failure.
 
 ```text
-Owner thread (tác vụ cha)
+Owner thread (parent task)
     │
-    ├── fork() ──> Subtask A ──> thành công
+    ├── fork() ──> Subtask A ──> succeeded
     │
     ├── fork() ──> Subtask B ──> IOException
     │
-    ├── fork() ──> Subtask C ──> đang chạy
+    ├── fork() ──> Subtask C ──> still running
     │
     └── join()
           │
-          ├── Joiner áp dụng chính sách hoàn tất/thất bại
-          ├── có thể hủy Subtask C bằng interruption
-          └── trả kết quả hoặc ném exception về owner
+          ├── Joiner applies completion/failure policy
+          ├── may cancel Subtask C via interruption
+          └── returns result or throws exception to owner
 ```
 
-Đây là điểm khác biệt quan trọng so với việc khởi chạy nhiều tác vụ độc lập rồi để chúng chạy nền. Scope có vòng đời gắn với block `try` và `close()` chờ các thread con kết thúc trước khi owner thoát khỏi scope.
+This is a key difference from launching independent tasks and letting them run in the background. A scope has a lifetime bound to the `try` block, and `close()` waits for child threads to terminate before the owner exits the scope.
 
-## 2. Chính sách mặc định: mọi subtask đều phải thành công
+## 2. Default Policy: Every Subtask Must Succeed
 
-Với `StructuredTaskScope.open()` không truyền `Joiner`, chính sách mặc định tương đương `Joiner.awaitAllSuccessfulOrThrow()`. Scope chờ tất cả subtask thành công; nếu một subtask thất bại, scope bị hủy và `join()` ném exception.
+With `StructuredTaskScope.open()` and no `Joiner` argument, the default policy is equivalent to `Joiner.awaitAllSuccessfulOrThrow()`. The scope waits for all subtasks to succeed; if one subtask fails, the scope is cancelled and `join()` throws an exception.
 
-Ví dụ một trang hồ sơ cần đồng thời thông tin người dùng và danh sách đơn hàng:
+Example of a profile page concurrently requiring user info and an order list:
 
 ```java
 import java.util.List;
@@ -69,14 +69,14 @@ static Profile loadProfile(String userId)
         Subtask<List<Order>> orders =
                 scope.fork(() -> orderService.findByUser(userId));
 
-        // Nếu một subtask thất bại, join() chuyển lỗi về owner.
+        // If a subtask fails, join() propagates the failure to the owner.
         scope.join();
 
-        // Chỉ đọc kết quả sau khi join() thành công.
+        // Read results only after join() succeeds.
         return new Profile(user.get(), orders.get());
     } catch (StructuredTaskScope.FailedException e) {
         throw new ProfileLoadException(
-                "Không thể tải đầy đủ hồ sơ người dùng " + userId,
+                "Cannot load complete profile for user " + userId,
                 e.getCause());
     }
 }
@@ -88,13 +88,13 @@ final class ProfileLoadException extends Exception {
 }
 ```
 
-Ví dụ trên dùng API Java 26 preview lần thứ sáu. Khi cả hai subtask thành công, owner gọi `get()` để lấy dữ liệu và tạo `Profile`. Nếu một subtask ném exception, `join()` ném `StructuredTaskScope.FailedException`; exception gốc được giữ trong `getCause()`. Scope hủy subtask còn chạy bằng interruption.
+The example above uses the Java 26 sixth preview API. When both subtasks succeed, the owner calls `get()` to retrieve data and construct `Profile`. If a subtask throws an exception, `join()` throws `StructuredTaskScope.FailedException`; the original exception is preserved in `getCause()`. The scope cancels the still-running subtask via interruption.
 
-`Subtask.get()` chỉ được gọi sau khi owner đã join và subtask ở trạng thái `SUCCESS`. Nếu subtask thất bại, dùng `exception()` sau khi join để lấy exception gốc. Không gọi `get()` trong nhánh thất bại.
+`Subtask.get()` may only be called after the owner has joined and the subtask is in state `SUCCESS`. If the subtask failed, use `exception()` after joining to retrieve the original exception. Never call `get()` on the failure branch.
 
-### Chuyển lỗi kỹ thuật thành lỗi nghiệp vụ của cha
+### Translating Technical Failures into Parent Business Failures
 
-Exception từ tầng HTTP, database hoặc file system thường không nên trở thành hợp đồng công khai của tầng dịch vụ. Owner có thể giữ nguyên cause nhưng bọc bằng exception mô tả thao tác nghiệp vụ:
+Exceptions from the HTTP, database, or filesystem layer should generally not become the public contract of a service layer. The owner can preserve the cause while wrapping it in an exception describing the business operation:
 
 ```java
 catch (StructuredTaskScope.FailedException e) {
@@ -102,21 +102,21 @@ catch (StructuredTaskScope.FailedException e) {
 
     if (cause instanceof java.io.IOException io) {
         throw new ProfileLoadException(
-                "Dịch vụ hồ sơ không đọc được dữ liệu", io);
+                "Profile service could not read data", io);
     }
 
     throw new ProfileLoadException(
-            "Không thể hoàn tất yêu cầu hồ sơ", cause);
+            "Cannot complete profile request", cause);
 }
 ```
 
-Giữ cause giúp log, telemetry và tầng xử lý lỗi vẫn truy được nguyên nhân gốc. Không chỉ ghi message rồi bỏ exception gốc; như vậy sẽ mất stack trace của lỗi từ subtask.
+Preserving the cause ensures logs, telemetry, and upper error handlers can still trace the root failure. Do not log only a message and drop the original exception; doing so loses the subtask failure's stack trace.
 
-## 3. API final của JDK 28: chuyển lỗi qua `ExecutionException` hoặc exception riêng
+## 3. JDK 28 Final API: Propagating Failures via `ExecutionException` or Custom Exception
 
-JDK 27 bổ sung tham số kiểu thứ ba `R_X` cho `StructuredTaskScope<T, R, R_X extends Throwable>`. Tham số này mô tả chính xác exception mà `join()` có thể ném. JEP 543 final hóa API này trong JDK 28 mà không thay đổi hình dạng API đã có ở preview lần thứ bảy.
+JDK 27 added a third type parameter `R_X` to `StructuredTaskScope<T, R, R_X extends Throwable>`. This parameter describes the exact exception that `join()` can throw. JEP 543 finalizes this API in JDK 28 without changing the API shape introduced in the seventh preview.
 
-Với chính sách mặc định của JDK 28, `join()` ném `ExecutionException` nếu một subtask thất bại. Exception của subtask nằm trong `getCause()`:
+Under the JDK 28 default policy, `join()` throws `ExecutionException` if a subtask fails. The subtask's exception resides in `getCause()`:
 
 ```java
 import java.util.List;
@@ -135,13 +135,13 @@ static Profile loadProfile(String userId)
         return new Profile(user.get(), orders.get());
     } catch (ExecutionException e) {
         throw new ProfileLoadException(
-                "Không thể tải đầy đủ hồ sơ người dùng " + userId,
+                "Cannot load complete profile for user " + userId,
                 e.getCause());
     }
 }
 ```
 
-Nếu muốn `join()` ném trực tiếp exception nghiệp vụ đã định nghĩa, dùng `Joiner.awaitAllSuccessfulOrThrow(Function)`:
+If you want `join()` to throw a custom business exception directly, use `Joiner.awaitAllSuccessfulOrThrow(Function)`:
 
 ```java
 import java.util.List;
@@ -154,7 +154,7 @@ static Profile loadProfile(String userId)
     var joiner = Joiner.<Object, ProfileLoadException>
             awaitAllSuccessfulOrThrow(cause ->
                     new ProfileLoadException(
-                            "Không thể tải đầy đủ hồ sơ người dùng " + userId,
+                            "Cannot load complete profile for user " + userId,
                             cause));
 
     try (var scope = StructuredTaskScope.open(joiner)) {
@@ -162,36 +162,36 @@ static Profile loadProfile(String userId)
         Subtask<List<Order>> orders =
                 scope.fork(() -> orderService.findByUser(userId));
 
-        scope.join(); // Ném ProfileLoadException nếu có subtask thất bại.
+        scope.join(); // Throws ProfileLoadException if any subtask fails.
         return new Profile(user.get(), orders.get());
     }
 }
 ```
 
-`Object` là kiểu kết quả chung của scope nên có thể fork các subtask trả về kiểu khác nhau. `awaitAllSuccessfulOrThrow` phù hợp khi cần giữ handle từng subtask để đọc các kết quả có kiểu riêng sau khi tất cả thành công. Hàm chuyển exception của `Joiner` phải tạo exception mới với exception đầu vào làm cause.
+`Object` is the common result type of the scope so subtasks returning different types can be forked. `awaitAllSuccessfulOrThrow` fits when you need to retain individual subtask handles to read typed results after all succeed. The `Joiner`'s exception-mapping function should construct a new exception with the input exception as its cause.
 
-## 4. Một lỗi làm hủy các phần việc còn lại
+## 4. One Failure Cancels the Remaining Subtasks
 
-Fail-fast là chính sách đúng khi kết quả chỉ có ý nghĩa nếu tất cả thành phần bắt buộc đều thành công. Ví dụ, không thể tạo hóa đơn hợp lệ nếu thiếu thông tin khách hàng hoặc thiếu dữ liệu tính tiền. Khi một subtask thất bại, tiếp tục chờ các subtask khác có thể chỉ lãng phí tài nguyên.
+Fail-fast is the right policy when a result is meaningful only if every mandatory component succeeds. For example, a valid invoice cannot be generated if customer info or billing data is missing. When one subtask fails, continuing to wait for the others merely wastes resources.
 
-Khi scope bị hủy:
+When a scope is cancelled:
 
-1. Không nhận thêm subtask mới.
-2. Các subtask chưa hoàn tất bị hủy; thread đang chạy được interrupt.
-3. `join()` thức dậy với kết quả hoặc exception theo chính sách của `Joiner`.
-4. `close()` vẫn đợi các thread con kết thúc trước khi owner thoát khỏi block.
+1. No new subtasks are accepted.
+2. Unfinished subtasks are cancelled; running threads are interrupted.
+3. `join()` wakes up with a result or exception according to the `Joiner` policy.
+4. `close()` still waits for child threads to finish before the owner leaves the block.
 
-Hủy bằng interruption là yêu cầu hợp tác. Mỗi subtask nên dùng API có thể bị interrupt và thoát nhanh khi nhận tín hiệu. Không nên nuốt `InterruptedException` rồi tiếp tục vòng lặp hoặc chờ một thao tác không thể bị hủy. Nếu subtask dùng client mạng hoặc driver có timeout riêng, cấu hình timeout để thời gian đóng scope có giới hạn thực tế.
+Interrupt-based cancellation is a cooperative requirement. Every subtask should use interruptible APIs and exit promptly upon receiving the signal. Never swallow `InterruptedException` and keep looping or waiting on an un-interruptible operation. If a subtask uses a network client or driver with its own timeout, configure that timeout so scope closing time has a practical bound.
 
-Nếu nhiều subtask thất bại gần như đồng thời, đừng dựa vào thứ tự hoàn tất để suy ra exception nào chắc chắn được chọn làm cause. Hãy xử lý exception được báo như nguyên nhân đại diện cho lần join thất bại; nếu nghiệp vụ cần tổng hợp mọi lỗi, dùng chính sách thu thập kết quả từng phần ở phần tiếp theo.
+If multiple subtasks fail almost simultaneously, do not rely on completion order to assume which exception will definitely be chosen as the cause. Treat the reported exception as a representative cause of the failed join; if business logic requires aggregating all errors, use the partial-results collection policy described in the next section.
 
-## 5. Thất bại một phần: giữ kết quả thành công và ghi nhận phần lỗi
+## 5. Partial Failures: Keeping Successful Results and Recording Failures
 
-Không phải mọi phần việc đều bắt buộc. Một dashboard có thể hiển thị thông tin tài khoản và cảnh báo ngay cả khi phần gợi ý sản phẩm không tải được. Với trường hợp này, fail-fast mặc định quá nghiêm ngặt: một lỗi phụ sẽ hủy các phần việc khác và không cho owner xử lý kết quả thành công theo cách mong muốn.
+Not every subtask is mandatory. A dashboard can display account info and alerts even if product recommendations fail to load. In such cases, default fail-fast is too strict: a secondary failure would cancel the remaining work and prevent the owner from handling successful results as intended.
 
-`Joiner.allUntil(_ -> false)` cho phép chờ mọi subtask kết thúc và trả về danh sách handle theo thứ tự fork. Predicate luôn trả về `false`, vì vậy nó không yêu cầu hủy scope khi có lỗi. Owner kiểm tra trạng thái từng subtask sau `join()` và tự quyết định phần nào được hiển thị.
+`Joiner.allUntil(_ -> false)` waits for every subtask to finish and returns the list of handles in fork order. The predicate always returns `false`, so it never asks to cancel the scope on failure. The owner inspects each subtask's state after `join()` and decides what to display.
 
-Ví dụ dưới đây dùng Java 26 preview lần thứ sáu; cách dùng `allUntil` và các trạng thái subtask tiếp tục có trong API final JDK 28:
+The example below uses Java 26 sixth preview; `allUntil` and subtask states remain available in the JDK 28 final API:
 
 ```java
 import java.util.ArrayList;
@@ -215,7 +215,7 @@ static Dashboard loadDashboard() throws InterruptedException {
         Subtask<PartResult> recommendations = scope.fork(() ->
                 new PartResult("recommendations", recommendationService.load()));
 
-        // allUntil(false) chờ các subtask hoàn tất; owner giữ các handle bên dưới.
+        // allUntil(false) waits for subtasks to finish; owner retains handles below.
         scope.join();
 
         List<PartResult> successful = new ArrayList<>();
@@ -239,38 +239,38 @@ static void collect(
         case SUCCESS -> successful.add(subtask.get());
         case FAILED -> failed.add(new PartFailure(name, subtask.exception()));
         case UNAVAILABLE -> failed.add(new PartFailure(
-                name, new IllegalStateException("Subtask chưa có kết quả")));
+                name, new IllegalStateException("Subtask has no result yet")));
     }
 }
 ```
 
-Trong ví dụ không cấu hình timeout và predicate không hủy scope, vì vậy các subtask được chờ tới khi hoàn tất. Các biến `profile`, `alerts` và `recommendations` giữ handle để owner gắn lỗi với tên thành phần. Nếu có timeout hoặc scope bị hủy bởi một chính sách khác, trạng thái `UNAVAILABLE` cho biết kết quả chưa dùng được.
+In this example, no timeout is configured and the predicate does not cancel the scope, so subtasks are awaited until completion. The `profile`, `alerts`, and `recommendations` variables hold handles so the owner can attach component names to errors. If there is a timeout or the scope is cancelled by another policy, `UNAVAILABLE` indicates no usable result is available.
 
-Quy tắc đọc trạng thái:
+Rules for reading states:
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| State | Meaning | How to Handle |
 |---|---|---|
-| `SUCCESS` | Subtask hoàn thành thành công | Gọi `get()` để lấy kết quả |
-| `FAILED` | Subtask ném exception/error hoặc không tạo được thread | Gọi `exception()` để lấy nguyên nhân |
-| `UNAVAILABLE` | Kết quả chưa khả dụng, ví dụ chưa hoàn tất trước khi scope bị hủy | Không gọi `get()` hoặc `exception()`; xử lý như phần dữ liệu chưa có |
+| `SUCCESS` | Subtask completed successfully | Call `get()` to retrieve the result |
+| `FAILED` | Subtask threw an exception/error or failed to start a thread | Call `exception()` to retrieve the cause |
+| `UNAVAILABLE` | Result is unavailable, e.g., did not finish before scope was cancelled | Do not call `get()` or `exception()`; treat as missing data |
 
-Sau khi thu thập, owner có thể trả dashboard thiếu một số phần, ghi warning theo tên thành phần, hoặc quyết định thất bại toàn bộ nếu không đạt ngưỡng dữ liệu tối thiểu. Chính sách nghiệp vụ nằm ở owner; `Joiner` chỉ quyết định khi nào scope tiếp tục hay hủy và trả về những handle nào.
+After collecting, the owner can return a dashboard missing some sections, record warnings by component name, or decide to fail the entire operation if a minimum data threshold is not met. Business policy resides in the owner; `Joiner` only decides when the scope continues or cancels and which handles are returned.
 
-## 6. Chọn Joiner theo yêu cầu nghiệp vụ
+## 6. Choosing a Joiner by Business Requirement
 
-| Chính sách | Joiner | Hành vi khi có lỗi |
+| Policy | Joiner | Behavior on Failure |
 |---|---|---|
-| Mọi subtask đều bắt buộc, kết quả khác kiểu | `awaitAllSuccessfulOrThrow()` hoặc `open()` | Hủy phần việc còn chạy và ném exception về owner |
-| Mọi subtask đều bắt buộc, kết quả cùng kiểu | `allSuccessfulOrThrow()` | Hủy khi một subtask thất bại; trả `List<T>` nếu tất cả thành công |
-| Chỉ cần một kết quả thành công | `anySuccessfulOrThrow()` | Hủy các phần việc còn lại khi có kết quả thành công; chỉ ném nếu tất cả thất bại |
-| Muốn thu thập thành công và thất bại của từng phần | `allUntil(_ -> false)` | Chờ hoàn tất, trả danh sách `Subtask<T>` để owner kiểm tra trạng thái |
-| Muốn hủy khi đạt ngưỡng hoàn tất hoặc số lỗi | `allUntil(predicate)` | Predicate quyết định khi nào hủy; phải an toàn khi được gọi đồng thời |
+| All subtasks mandatory, different result types | `awaitAllSuccessfulOrThrow()` or `open()` | Cancels remaining work and throws exception to owner |
+| All subtasks mandatory, same result type | `allSuccessfulOrThrow()` | Cancels when one subtask fails; returns `List<T>` if all succeed |
+| Only one successful result needed | `anySuccessfulOrThrow()` | Cancels remaining work when one succeeds; throws only if all fail |
+| Want to collect successes and failures of each part | `allUntil(_ -> false)` | Waits for completion, returns list of `Subtask<T>` for owner to inspect states |
+| Want to cancel upon reaching completion or failure threshold | `allUntil(predicate)` | Predicate decides when to cancel; must be safe for concurrent invocation |
 
-Các Joiner trả về một kết quả không `null` có thể giúp owner không phải tự giữ từng handle. Nếu cần kết quả khác kiểu, cần đọc `Subtask` riêng sau join hoặc bọc các loại kết quả trong một kiểu chung. Không dùng `anySuccessfulOrThrow` nếu nghiệp vụ yêu cầu tổng hợp tất cả kết quả thành công; Joiner này dừng khi có một kết quả đủ điều kiện.
+Joiners returning a non-`null` result can spare the owner from manually tracking individual handles. If different result types are needed, read individual `Subtask` handles after joining or wrap result variants in a common type. Do not use `anySuccessfulOrThrow` if business logic requires aggregating all successful results; this Joiner stops as soon as one qualifying result arrives.
 
-### Chuyển lỗi có chọn lọc ngay trong subtask
+### Selective Error Translation Inside a Subtask
 
-Một số lỗi có thể khôi phục bằng giá trị mặc định. Ví dụ, nếu phần gợi ý không tải được thì trả danh sách rỗng, nhưng lỗi tải hồ sơ vẫn phải làm tác vụ cha thất bại. Có thể xử lý đúng loại lỗi trong Callable:
+Some failures can be recovered with a default value. For example, if recommendations fail to load, return an empty list, while a profile failure must still fail the parent task. You can handle the specific error inside the Callable:
 
 ```java
 Subtask<List<String>> recommendations = scope.fork(() -> {
@@ -282,13 +282,13 @@ Subtask<List<String>> recommendations = scope.fork(() -> {
 });
 ```
 
-Trong trường hợp này, subtask hoàn tất thành công với giá trị fallback nên Joiner mặc định không hủy các phần việc khác. Chỉ xử lý những lỗi mà nghiệp vụ đã xác định có thể thay thế bằng fallback. Không bắt mọi `Throwable`, không che giấu lỗi lập trình và không nuốt interruption. Nếu cần hiển thị cảnh báo rằng đã dùng fallback, trả về một kiểu kết quả có metadata như `Result<T>(value, warning)` thay vì làm như dữ liệu là kết quả bình thường.
+In this case, the subtask completes successfully with the fallback value, so the default Joiner does not cancel the other subtasks. Handle only errors that business rules explicitly permit replacing with a fallback. Never catch all `Throwable`, never hide programming bugs, and never swallow interruption. If you need to display a warning that a fallback was used, return a result type carrying metadata such as `Result<T>(value, warning)` rather than treating degraded data as normal.
 
-## 7. Dùng Joiner tùy chỉnh để đặt ngưỡng hủy
+## 7. Using a Custom Joiner to Set a Cancellation Threshold
 
-Với hệ thống đọc dữ liệu từ nhiều replica, có thể muốn tiếp tục khi một replica lỗi nhưng dừng sau khi đã có đủ kết quả hoặc khi số lỗi vượt ngưỡng. `Joiner.allUntil(predicate)` hỗ trợ quyết định hủy dựa trên từng subtask vừa hoàn tất.
+In systems reading data from multiple replicas, you may want to continue when one replica fails but stop once enough results arrive or failures exceed a threshold. `Joiner.allUntil(predicate)` supports cancellation decisions based on each completing subtask.
 
-Ví dụ dừng khi có hai replica thất bại:
+Example stopping after two replicas fail:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -302,112 +302,112 @@ var joiner = Joiner.<String>allUntil(subtask ->
                 && failures.incrementAndGet() >= 2);
 ```
 
-`onComplete` của Joiner có thể được gọi đồng thời từ nhiều thread. Vì vậy, bộ đếm phải thread-safe; không dùng `int` thường rồi tăng trực tiếp từ predicate. Khi predicate trả `true`, scope hủy các subtask chưa hoàn tất. Danh sách trả về có thể chứa `UNAVAILABLE` cho những subtask chưa hoàn tất hoặc hoàn tất sau khi scope đã bị hủy.
+A Joiner's `onComplete` can be invoked concurrently from multiple threads. Therefore, counters must be thread-safe; never use a plain `int` and increment it directly from the predicate. When the predicate returns `true`, the scope cancels unfinished subtasks. The returned list may contain `UNAVAILABLE` for subtasks that had not finished or finished after the scope was cancelled.
 
-Nếu nghiệp vụ yêu cầu ít nhất hai replica thành công, predicate cũng có thể theo dõi số kết quả `SUCCESS`. Hãy xác định rõ hành vi khi hết timeout, khi tất cả replica đều lỗi và khi scope bị hủy trước khi đủ kết quả. `Joiner` là nơi đặt chính sách đồng thời; owner vẫn chịu trách nhiệm diễn giải các trạng thái và tạo phản hồi nghiệp vụ.
+If business logic requires at least two replicas to succeed, the predicate can similarly track the count of `SUCCESS` results. Define clear behavior for timeouts, when all replicas fail, and when the scope is cancelled before reaching the required count. `Joiner` is where concurrency policy lives; the owner remains responsible for interpreting states and building the business response.
 
-## 8. Phân biệt lỗi subtask, lỗi của join và timeout
+## 8. Distinguishing Subtask Errors, `join()` Errors, and Timeouts
 
-Không phải exception nào ở parent cũng có nghĩa là một subtask thất bại:
+Not every exception at the parent means a subtask failed:
 
-| Nguồn lỗi | Nơi owner nhận được | Cách xử lý |
+| Error Source | Where the Owner Receives It | How to Handle |
 |---|---|---|
-| Callable/Runnable của subtask ném exception | `join()` theo chính sách Joiner; cause được giữ lại hoặc subtask chuyển sang `FAILED` | Ánh xạ sang lỗi nghiệp vụ hoặc thu thập theo từng phần |
-| Owner thread bị interrupt khi chờ | `join()` ném `InterruptedException` | Thường truyền tiếp interruption; không gộp thành lỗi dịch vụ thông thường |
-| Timeout của scope | Kết quả/exception theo Joiner và cấu hình timeout của phiên bản JDK | Phân biệt timeout với lỗi từ dịch vụ con |
-| Không tạo được thread cho subtask | `fork()` có thể ném `RejectedExecutionException`; với một số Joiner, handle có thể ở `FAILED` | Xử lý như lỗi khởi chạy công việc, không giả định Callable đã chạy |
-| Lỗi khi đóng scope hoặc vi phạm cấu trúc | `close()` hoặc API scope ném exception tương ứng | Kiểm tra owner thread, thứ tự scope và việc đã gọi `join()` |
+| Subtask Callable/Runnable throws exception | `join()` per Joiner policy; cause is preserved or subtask transitions to `FAILED` | Map to business error or collect partially |
+| Owner thread interrupted while waiting | `join()` throws `InterruptedException` | Usually propagate interruption; do not merge into ordinary service failure |
+| Scope timeout | Result/exception per Joiner and JDK version timeout configuration | Distinguish timeout from child service error |
+| Failed to create thread for subtask | `fork()` may throw `RejectedExecutionException`; with some Joiners, handle may be `FAILED` | Treat as task-launch error; do not assume Callable ran |
+| Error closing scope or structure violation | `close()` or scope API throws corresponding exception | Verify owner thread, scope order, and whether `join()` was called |
 
-Nếu `join()` ném `InterruptedException`, hãy để phương thức cha khai báo và truyền tiếp nếu không có lý do nghiệp vụ rõ ràng để xử lý tại chỗ. Nếu buộc phải bắt mà không thể ném tiếp, khôi phục trạng thái interrupt bằng `Thread.currentThread().interrupt()` trước khi kết thúc hoặc chuyển điều khiển. Không bọc interruption thành `ProfileLoadException` như thể dịch vụ từ xa đã trả lỗi.
+If `join()` throws `InterruptedException`, let the parent method declare and propagate it unless there is a clear business reason to handle it locally. If you must catch it without rethrowing, restore the interrupt status with `Thread.currentThread().interrupt()` before returning or transferring control. Do not wrap interruption into `ProfileLoadException` as though a remote service returned an error.
 
-Trong Java 26, timeout được biểu diễn bằng `StructuredTaskScope.TimeoutException` và callback `Joiner.onTimeout()`. Ở API final JDK 28, timeout được biểu diễn qua `StructuredTaskScope.CancelledByTimeoutException` làm cause của exception do Joiner ném; phương thức của Joiner là `timeout()`. Khi nâng cấp, hãy tách nhánh timeout khỏi exception của subtask để không ghi nhận sai nguyên nhân.
+In Java 26, timeout is represented by `StructuredTaskScope.TimeoutException` and callback `Joiner.onTimeout()`. In the JDK 28 final API, timeout is represented via `StructuredTaskScope.CancelledByTimeoutException` as the cause of the exception thrown by the Joiner; the Joiner method is `timeout()`. When upgrading, keep timeout branches separate from subtask exceptions so root causes are not misattributed.
 
-## 9. Ràng buộc vòng đời và an toàn khi hủy
+## 9. Lifecycle Constraints and Cancellation Safety
 
-Một số quy tắc cần giữ trong mọi chính sách:
+Several rules hold across all policies:
 
-- Chỉ owner thread mở scope mới được gọi `fork()`, `join()` và `close()`.
-- Gọi `join()` sau khi fork để nhận kết quả của scope; không đọc `get()` hoặc `exception()` trước khi owner đã join.
-- Không fork thêm subtask sau khi đã join.
-- Dùng `try`-with-resources để scope luôn được đóng, kể cả khi owner xử lý exception.
-- Khi scope bị hủy, subtask chưa hoàn tất được interrupt; code con phải phản hồi interruption và giải phóng tài nguyên.
-- `close()` chờ các thread con kết thúc. Nếu một subtask mắc kẹt trong thao tác không thể interrupt, thời gian đóng scope có thể kéo dài vô hạn.
-- Nếu dùng timeout, nhớ rằng timeout bắt đầu theo cấu hình scope và Joiner quyết định kết quả `join()` khi deadline hết hạn.
+- Only the owner thread that opened the scope may call `fork()`, `join()`, and `close()`.
+- Call `join()` after forking to obtain the scope's outcome; never read `get()` or `exception()` before the owner has joined.
+- Do not fork additional subtasks after joining.
+- Use `try`-with-resources so the scope always closes, even when the owner handles an exception.
+- When a scope is cancelled, unfinished subtasks are interrupted; child code must respond to interruption and release resources.
+- `close()` waits for child threads to finish. If a subtask gets stuck in a non-interruptible operation, closing the scope can block indefinitely.
+- When using a timeout, remember it starts per scope configuration, and the Joiner decides the outcome of `join()` upon expiration.
 
-Không dùng scope như một cơ chế khởi chạy tác vụ nền rồi bỏ mặc. Công việc con phải thuộc vòng đời của tác vụ cha và kết thúc trước khi cha rời scope. Nếu một tác vụ cần sống độc lập sau request, hãy thiết kế một thành phần quản lý công việc nền có vòng đời riêng thay vì giữ nó trong scope của request.
+Never use a scope as a mechanism to launch background tasks and leave them running. Child work must belong to the parent task's lifetime and terminate before the parent leaves the scope. If a task must live independently past the request, design a background-job component with its own lifecycle rather than keeping it inside the request's scope.
 
-## 10. Trạng thái preview và thay đổi API từ Java 26 tới JDK 28
+## 10. Preview Status and API Changes from Java 26 to JDK 28
 
-Structured Concurrency đã trải qua nhiều lần preview. Trạng thái liên quan trực tiếp tới module này:
+Structured Concurrency has gone through multiple preview rounds. Status directly relevant to this module:
 
-| JDK | JEP | Trạng thái | Khác biệt đáng chú ý về exception |
+| JDK | JEP | Status | Notable Exception Differences |
 |---|---|---|---|
-| Java 26 | JEP 525 | Preview lần 6 | `join()` ném `StructuredTaskScope.FailedException`; timeout dùng `TimeoutException` và `Joiner.onTimeout()` |
-| Java 27 | JEP 533 | Preview lần 7 | Thêm kiểu generic `R_X`; Joiner khai báo kiểu exception của `join()`; mặc định dùng `ExecutionException` và `CancelledByTimeoutException` |
-| Java 28 | JEP 543 | Final | Giữ hình dạng API của preview lần 7; `StructuredTaskScope` không còn yêu cầu bật preview |
+| Java 26 | JEP 525 | 6th Preview | `join()` throws `StructuredTaskScope.FailedException`; timeout uses `TimeoutException` and `Joiner.onTimeout()` |
+| Java 27 | JEP 533 | 7th Preview | Adds generic type `R_X`; Joiner declares `join()` exception type; defaults to `ExecutionException` and `CancelledByTimeoutException` |
+| Java 28 | JEP 543 | Final | Preserves 7th preview API shape; `StructuredTaskScope` no longer requires enabling preview |
 
-JDK 28 đã tích hợp JEP 543 và final hóa Structured Concurrency, nhưng tại ngày 27-11-2026 JDK 28 vẫn là Early Access; lịch phát hành GA được công bố cho tháng 03-2027. Vì vậy, không coi một EA build là runtime production ổn định. JDK 26 và JDK 27 phát hành GA vẫn yêu cầu bật preview khi dùng StructuredTaskScope.
+JDK 28 has integrated JEP 543 and finalized Structured Concurrency, though as of 27-11-2026 JDK 28 is still Early Access; GA is announced for 03-2027. Therefore, do not treat an EA build as a stable production runtime. Released GA builds of JDK 26 and JDK 27 still require enabling preview to use `StructuredTaskScope`.
 
-Khi nâng mã từ Java 26 lên API final JDK 28, chú ý:
+When upgrading code from Java 26 to the JDK 28 final API, note:
 
-- Đổi `catch (StructuredTaskScope.FailedException e)` thành `catch (ExecutionException e)` khi dùng Joiner mặc định, hoặc khai báo kiểu exception riêng qua `R_X` và Joiner tương ứng.
-- `StructuredTaskScope` có ba tham số kiểu `T, R, R_X` thay vì hai tham số `T, R`.
-- Timeout được báo qua `CancelledByTimeoutException` làm cause; API final dùng `Joiner.timeout()` thay cho `onTimeout()`.
-- `Joiner.awaitAll()` có trong preview Java 26 nhưng không còn trong API final. Dùng `Joiner.allUntil(_ -> false)` nếu cần chờ mọi subtask và nhận danh sách handle để kiểm tra trạng thái.
-- `Joiner.allUntil` vẫn là lựa chọn phù hợp để thu thập kết quả từng phần; predicate phải thread-safe vì có thể được gọi đồng thời.
+- Change `catch (StructuredTaskScope.FailedException e)` to `catch (ExecutionException e)` when using the default Joiner, or declare a custom exception type via `R_X` and a matching Joiner.
+- `StructuredTaskScope` has three type parameters `T, R, R_X` instead of two `T, R`.
+- Timeout is reported via `CancelledByTimeoutException` as cause; the final API uses `Joiner.timeout()` instead of `onTimeout()`.
+- `Joiner.awaitAll()` existed in the Java 26 preview but is gone in the final API. Use `Joiner.allUntil(_ -> false)` if you need to wait for all subtasks and obtain handles to inspect states.
+- `Joiner.allUntil` remains a solid choice for collecting partial results; the predicate must be thread-safe because it can be called concurrently.
 
-## 11. Biên dịch và chạy theo JDK
+## 11. Compiling and Running by JDK
 
-Với mã dùng Structured Concurrency preview của Java 26, compiler và runtime phải là JDK 26. Ví dụ:
+For code using Java 26 preview Structured Concurrency, both compiler and runtime must be JDK 26. Example:
 
 ```bash
 javac --release 26 --enable-preview -Xlint:preview DashboardService.java
 java --enable-preview DashboardService
 ```
 
-Với Java 27 preview lần thứ bảy, dùng JDK 27 ở cả hai bước và vẫn bật `--enable-preview`:
+With Java 27 seventh preview, use JDK 27 for both steps and keep `--enable-preview`:
 
 ```bash
 javac --release 27 --enable-preview -Xlint:preview DashboardService.java
 java --enable-preview DashboardService
 ```
 
-Với API final trong JDK 28, không cần `--enable-preview`. Tuy nhiên, tại thời điểm hiện tại chỉ dùng JDK 28 Early Access để đánh giá và thử nghiệm nâng cấp; chờ bản GA và kiểm tra chính sách hỗ trợ của môi trường triển khai trước khi đưa vào production.
+With the final API in JDK 28, `--enable-preview` is not needed. However, at present use JDK 28 Early Access only for evaluation and upgrade testing; wait for the GA release and verify your deployment environment's support policy before using it in production.
 
-Nếu dự án chưa thể dùng preview và chưa thể nâng lên JDK có API final, không đưa StructuredTaskScope preview vào hợp đồng thư viện production. Có thể tiếp tục dùng các API đồng thời chính thức sẵn có trong JDK mục tiêu với chính sách quản lý Future, hủy tác vụ và đóng executor rõ ràng.
+If a project cannot yet use preview features and cannot upgrade to a JDK with the final API, do not expose preview `StructuredTaskScope` in production library contracts. Continue using the official concurrency APIs available in your target JDK with explicit Future management, task cancellation, and executor shutdown policies.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Bạn đang xây dựng API dashboard gồm ba phần: hồ sơ người dùng, cảnh báo và gợi ý. Hồ sơ là dữ liệu bắt buộc; cảnh báo và gợi ý có thể thiếu mà dashboard vẫn hiển thị được.
+You are building a dashboard API with three parts: user profile, alerts, and recommendations. The profile is mandatory data; alerts and recommendations may be missing and the dashboard can still be displayed.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo ba subtask chạy song song để tải ba phần dữ liệu.
-2. Viết phiên bản fail-fast bằng `StructuredTaskScope.open()`; nếu hồ sơ hoặc một phần bất kỳ thất bại, giải thích cách lỗi đi qua `join()` về owner.
-3. Viết phiên bản chịu lỗi một phần bằng `Joiner.allUntil(_ -> false)`; thu thập các trạng thái `SUCCESS`, `FAILED`, `UNAVAILABLE`.
-4. Giữ exception gốc của mỗi phần thất bại và gắn tên phần dữ liệu vào báo cáo lỗi.
-5. Nếu hồ sơ thất bại, ném exception nghiệp vụ `DashboardUnavailableException`; nếu chỉ cảnh báo hoặc gợi ý thất bại, trả dashboard kèm danh sách phần bị thiếu.
-6. Thử hủy scope khi có hai phần thất bại; dùng bộ đếm thread-safe trong predicate.
-7. Thử interrupt owner thread khi đang join và phân biệt `InterruptedException` với lỗi của subtask.
-8. Đối chiếu mã Java 26 preview lần 6 với API final JDK 28; giải thích thay đổi từ `FailedException` sang `ExecutionException` hoặc exception type do `R_X` khai báo.
+1. Create three subtasks running in parallel to load the three pieces of data.
+2. Write a fail-fast version using `StructuredTaskScope.open()`; if the profile or any part fails, explain how the error travels through `join()` to the owner.
+3. Write a partial-failure-tolerant version using `Joiner.allUntil(_ -> false)`; collect the `SUCCESS`, `FAILED`, and `UNAVAILABLE` states.
+4. Preserve the original exception of each failed part and attach the data part's name to the failure report.
+5. If the profile fails, throw business exception `DashboardUnavailableException`; if only alerts or recommendations fail, return the dashboard along with the list of missing parts.
+6. Test cancelling the scope when two parts fail; use a thread-safe counter inside the predicate.
+7. Test interrupting the owner thread during join and distinguish `InterruptedException` from subtask failures.
+8. Compare Java 26 sixth preview code with the JDK 28 final API; explain the change from `FailedException` to `ExecutionException` or the exception type declared by `R_X`.
 
-**Kết quả mong đợi:**
+**Expected Outcomes:**
 
-- Phiên bản fail-fast hủy các subtask còn chạy khi có lỗi bắt buộc và chuyển cause về owner.
-- Phiên bản chịu lỗi một phần vẫn thu thập các kết quả thành công và ghi nhận lỗi của từng phần.
-- Owner không gọi `get()` khi trạng thái không phải `SUCCESS`, cũng không gọi `exception()` khi trạng thái không phải `FAILED`.
-- Exception nghiệp vụ của parent giữ nguyên cause gốc.
-- Subtask phản hồi interruption để `close()` không bị kẹt khi hủy.
-- Người học không dùng `Joiner.awaitAll()` trong mã hướng tới API final JDK 28.
+- The fail-fast version cancels remaining running subtasks on a mandatory failure and propagates the cause to the owner.
+- The partial-failure version still collects successful results and records each part's failure.
+- The owner never calls `get()` when state is not `SUCCESS`, nor `exception()` when state is not `FAILED`.
+- Parent business exceptions preserve the original cause.
+- Subtasks respond to interruption so `close()` does not hang on cancellation.
+- Learners do not use `Joiner.awaitAll()` in code targeting the JDK 28 final API.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 525: Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525): trạng thái và thay đổi API của Structured Concurrency trong Java 26.
-- [StructuredTaskScope — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): fail-fast mặc định, `FailedException`, vòng đời scope và cách xử lý cause.
-- [StructuredTaskScope.Joiner — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): `allSuccessfulOrThrow`, `anySuccessfulOrThrow`, `awaitAll`, `allUntil` và yêu cầu thread safety.
-- [StructuredTaskScope.Subtask.State — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.State.html): ý nghĩa của `SUCCESS`, `FAILED` và `UNAVAILABLE`.
-- [JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): thay đổi generic exception type và xử lý exception trong Java 27.
-- [StructuredTaskScope — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): `ExecutionException`, `R_X` và cause của lỗi.
-- [JEP 543: Structured Concurrency](https://openjdk.org/jeps/543): final hóa API trong JDK 28.
-- [StructuredTaskScope — JDK 28 Early Access API](https://cr.openjdk.org/~alanb/sc-jdk28/api/java.base/java/util/concurrent/StructuredTaskScope.html) và [StructuredTaskScope.Joiner — JDK 28 Early Access API](https://cr.openjdk.org/~alanb/sc-jdk28/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): API final, exception type, joiner và cách thu thập trạng thái subtask.
-- [Structured Concurrency — Java SE 27 Core Libraries](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html): mô hình scope, fork/join/close và xử lý lỗi.
+- [JEP 525: Structured Concurrency (Sixth Preview)](https://openjdk.org/jeps/525): status and API changes of Structured Concurrency in Java 26.
+- [StructuredTaskScope — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): default fail-fast, `FailedException`, scope lifecycle, and handling causes.
+- [StructuredTaskScope.Joiner — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): `allSuccessfulOrThrow`, `anySuccessfulOrThrow`, `awaitAll`, `allUntil`, and thread-safety requirements.
+- [StructuredTaskScope.Subtask.State — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.State.html): meanings of `SUCCESS`, `FAILED`, and `UNAVAILABLE`.
+- [JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533): generic exception type changes and exception handling in Java 27.
+- [StructuredTaskScope — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html): `ExecutionException`, `R_X`, and error causes.
+- [JEP 543: Structured Concurrency](https://openjdk.org/jeps/543): finalizing the API in JDK 28.
+- [StructuredTaskScope — JDK 28 Early Access API](https://cr.openjdk.org/~alanb/sc-jdk28/api/java.base/java/util/concurrent/StructuredTaskScope.html) and [StructuredTaskScope.Joiner — JDK 28 Early Access API](https://cr.openjdk.org/~alanb/sc-jdk28/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html): final API, exception types, joiners, and collecting subtask states.
+- [Structured Concurrency — Java SE 27 Core Libraries](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html): scope model, fork/join/close, and error handling.

@@ -1,37 +1,37 @@
-# Chạy kiểm thử trên đúng JDK mục tiêu
+# Running Tests on the Exact Target JDK
 
-Khi một ứng dụng hoặc thư viện tuyên bố “chạy được trên Java X”, phải **chạy bộ kiểm thử bằng JVM của Java X thực tế**. Việc biên dịch thành công, đặt `--release X` hoặc nhìn thấy `java -version` trên máy lập trình chưa chứng minh điều đó. Mục tiêu bài này là chọn đúng JDK cho khâu chạy test, xác minh bằng chứng và tái lập kết quả trên máy lập trình lẫn CI.
+When an application or library claims "runs on Java X," you must **run the test suite on the actual Java X JVM**. Compiling successfully, passing `--release X`, or seeing `java -version` on a developer workstation does not prove it. The goal of this lesson is to select the right JDK for test execution, verify proof of execution, and reproduce results on both developer machines and CI.
 
-**Bối cảnh Java 15:** Java 15 phát hành tháng 9/2020, là bản **non-LTS** đã bị thay thế và kết thúc chu kỳ hỗ trợ cập nhật thông thường từ tháng 3/2021. Năm 2026, chỉ kiểm thử trên Java 15 khi còn **cam kết tương thích với hệ thống đã tồn tại**; không chọn Java 15 cho triển khai sản xuất mới. Với dự án mới, ưu tiên một phiên bản LTS đang được nhà phân phối hỗ trợ, chẳng hạn Java 21 hoặc 25. Cách dùng `--release`, toolchain, kiểm thử nhiều JDK và CI bên dưới vẫn áp dụng cho các phiên bản Java đang được hỗ trợ.
+**Java 15 context:** Java 15 was released in September 2020 as a **non-LTS** version that was superseded and ended its regular update cycle in March 2021. In 2026, test on Java 15 only when maintaining an **existing system compatibility commitment**; do not select Java 15 for new production deployments. For new projects, prefer a vendor-supported LTS release such as Java 21 or 25. The `--release`, toolchain, multi-JDK testing, and CI practices below still apply to actively supported Java versions.
 
-## 1. “Đúng JDK mục tiêu” nghĩa là gì?
+## 1. What does "the exact target JDK" mean?
 
-Một pipeline Java có thể liên quan đến nhiều JVM khác nhau:
+A Java pipeline can involve multiple distinct JVMs:
 
-| Thành phần | Vai trò | Điều phải xác nhận |
+| Component | Role | What must be confirmed |
 | --- | --- | --- |
-| JDK khởi động Maven hoặc Gradle | Chạy chính công cụ build | `mvn -version` hoặc `./gradlew --version`; Gradle daemon còn có JVM riêng |
-| JDK biên dịch | Chạy `javac` qua compiler/toolchain | Phiên bản compiler, các option và nguồn API |
-| Mức phát hành (`--release X`) | Giới hạn cú pháp, API chuẩn và bytecode mà compiler tạo ra | Có đặt đúng X hay chưa |
-| **JVM chạy bài kiểm thử** | Thực thi test và lớp ứng dụng dưới test | **Phiên bản JVM được test runner thật sự khởi chạy** |
-| JVM khi triển khai | Chạy ứng dụng trong container, máy chủ hoặc môi trường người dùng | JDK/JRE, bản vá, hệ điều hành và cấu hình gần môi trường thật |
+| JDK launching Maven or Gradle | Runs the build tool itself | `mvn -version` or `./gradlew --version`; Gradle daemon also has its own JVM |
+| Compiler JDK | Runs `javac` via compiler/toolchain | Compiler version, options, and API source |
+| Release level (`--release X`) | Restricts syntax, standard APIs, and bytecode emitted by the compiler | Whether X is set accurately |
+| **JVM running tests** | Executes tests and application classes under test | **The JVM version actually launched by the test runner** |
+| Deployment JVM | Runs the application in containers, servers, or user environments | JDK/JRE, patch level, OS, and configuration matching production |
 
-**Quy tắc:** `--release 15` không tự chuyển tiến trình test sang Java 15; `JAVA_HOME` không bảo đảm thắng cấu hình toolchain; JVM chạy Gradle daemon không nhất thiết là JVM được task `test` sử dụng. Các cơ chế phải được cấu hình và quan sát riêng.
+**Rule:** `--release 15` does not switch the test process to Java 15; `JAVA_HOME` is not guaranteed to override toolchain configuration; the JVM running the Gradle daemon is not necessarily the JVM used by the `test` task. Each mechanism must be configured and observed separately.
 
-Ví dụ, có thể chạy Gradle bằng JDK 25, biên dịch mã với `--release 15`, rồi chạy test trên **JDK 15**. Phương án này hợp lệ khi dự án thực sự còn hỗ trợ 15, và chỉ khi bộ compiler, test framework cùng dependencies tương thích với JVM 15.
+For example, you can run Gradle on JDK 25, compile code with `--release 15`, and then run tests on **JDK 15**. This approach is valid when the project still actively supports 15, and only when the compiler, test framework, and dependencies are all compatible with JVM 15.
 
-## 2. Vì sao chỉ biên dịch thành công là chưa đủ?
+## 2. Why is successful compilation alone not enough?
 
-- **Bytecode quá mới:** JVM Java 15 hỗ trợ class file đến **major version 59**. Nếu mã hoặc thư viện phụ thuộc được biên dịch cho Java mới hơn, chạy trên 15 có thể ném `UnsupportedClassVersionError`.
-- **API và liên kết lúc chạy:** `--release 15` phát hiện việc gọi trực tiếp API chuẩn xuất hiện sau Java 15 trong mã biên dịch; nó không kiểm tra toàn bộ thư viện bên thứ ba, cấu hình reflection, lời gọi nạp động hay mọi đường đi của ứng dụng. Khi chạy thật vẫn có thể gặp `NoSuchMethodError`, `NoClassDefFoundError` hoặc lỗi khởi tạo.
-- **Khác biệt hành vi JVM:** Thay đổi truy cập module, thư viện bảo mật/TLS, múi giờ, charset, native library hoặc garbage collector có thể chỉ lộ ra khi chạy.
-- **Sai bản JDK của test runner:** IDE, Maven Surefire, Gradle test worker và CI có thể lựa chọn JVM khác nhau, dù kết quả hiện ra là “BUILD SUCCESS”.
+- **Bytecode too new:** a Java 15 JVM supports class files up to **major version 59**. If application code or a dependency was compiled for a newer Java, running on 15 can throw `UnsupportedClassVersionError`.
+- **Runtime APIs and linkage:** `--release 15` catches direct calls to post-Java 15 standard APIs in compiled code; it does not check all third-party libraries, reflection configurations, dynamic loading calls, or every execution path. At runtime you can still hit `NoSuchMethodError`, `NoClassDefFoundError`, or initialization failures.
+- **JVM behavioral differences:** changes in module access, security/TLS libraries, time zones, charsets, native libraries, or garbage collectors may surface only at runtime.
+- **Wrong test runner JDK:** IDE, Maven Surefire, Gradle test workers, and CI can pick different JVMs even when the build reports "BUILD SUCCESS."
 
-Vì thế cần **hai hàng rào**: (1) giới hạn API/bytecode lúc biên dịch; (2) chạy unit test và integration test dưới JVM đúng với cam kết tương thích. Test về tính năng ứng dụng vẫn quan trọng hơn một phép kiểm tra phiên bản đơn lẻ.
+Therefore **two guardrails** are needed: (1) restrict APIs/bytecode at compile time; (2) run unit and integration tests under the JVM matching the compatibility commitment. Application-feature tests remain more important than a standalone version check.
 
-## 3. Xác nhận môi trường và kiểm tra JVM đang chạy
+## 3. Confirming the environment and verifying the running JVM
 
-Trước khi chạy, ghi nhận phiên bản và nơi công cụ tìm thấy Java:
+Before running, record the versions and where tools locate Java:
 
 ~~~bash
 java --version
@@ -40,15 +40,15 @@ mvn --version
 ./gradlew --version
 ~~~
 
-Lệnh `mvn --version` cho biết JVM khởi động Maven; `./gradlew --version` cho biết môi trường của Gradle, nhưng **không đủ** để xác nhận JVM chạy test nếu cấu hình toolchain/fork riêng. Nếu dùng Windows, chạy `gradlew.bat --version`. Khi dùng Maven Wrapper, thay `mvn` bằng `./mvnw` (hoặc `mvnw.cmd` trên Windows) nếu dự án có wrapper.
+`mvn --version` shows the JVM launching Maven; `./gradlew --version` shows Gradle's environment, which is **not enough** to confirm the test JVM if separate toolchains/forks are configured. On Windows, run `gradlew.bat --version`. When using Maven Wrapper, substitute `./mvnw` (or `mvnw.cmd` on Windows) if present.
 
-Có thể tự kiểm tra phiên bản JVM bằng chương trình Java độc lập sau. Lưu dưới tên **TargetJdkProbe.java**:
+You can verify the JVM version yourself with the standalone Java program below. Save as **TargetJdkProbe.java**:
 
 ~~~java
 public final class TargetJdkProbe {
     public static void main(String[] args) {
         if (args.length != 1) {
-            throw new IllegalArgumentException("Cần một phiên bản Java mong đợi");
+            throw new IllegalArgumentException("Expected one Java version");
         }
 
         int expected = Integer.parseInt(args[0]);
@@ -56,7 +56,7 @@ public final class TargetJdkProbe {
 
         if (actual != expected) {
             throw new IllegalStateException(
-                "Cần Java " + expected + ", nhưng JVM hiện tại là Java " + actual
+                "Expected Java " + expected + ", but current JVM is Java " + actual
             );
         }
 
@@ -65,21 +65,21 @@ public final class TargetJdkProbe {
 }
 ~~~
 
-Với JDK có `javac` hỗ trợ target 15, biên dịch:
+Using a JDK whose `javac` supports target 15, compile:
 
 ~~~bash
 javac --release 15 TargetJdkProbe.java
 ~~~
 
-**Sau đó dùng lệnh `java` thuộc chính JDK 15 đã cài** để chạy `java TargetJdkProbe 15`. Chỉ khi JVM thực sự là Java 15, stdout sẽ là:
+**Then invoke `java` from the actual installed JDK 15** to run `java TargetJdkProbe 15`. Only when the JVM is genuinely Java 15 will stdout be:
 
 ~~~text
 OK: test JVM = Java 15
 ~~~
 
-Nếu dùng Java 21 để chạy cùng class file, chương trình **phải thất bại** với thông báo về việc mong đợi Java 15 nhưng nhận Java 21. Đây là kiểm tra có chủ đích, không phải lỗi của `--release`. Ví dụ không cần JUnit hoặc thư viện ngoài và sử dụng API có sẵn từ Java 9.
+If Java 21 runs the same class file, the program **must fail** reporting that it expected Java 15 but received Java 21. That is an intentional check, not a flaw in `--release`. The example needs no JUnit or external libraries and uses an API available since Java 9.
 
-Trong test framework, đặt một phép kiểm tra tương tự **bên trong tiến trình test** (không chỉ ở shell trước khi test). Ví dụ với **JUnit Jupiter 5.x** trong dự án đã cấu hình dependency phù hợp, lưu ở `src/test/java/TargetJdkTest.java`:
+In a test framework, place a similar check **inside the test process itself** (not solely in the shell before tests). Example with **JUnit Jupiter 5.x** in a project with appropriate dependencies, saved at `src/test/java/TargetJdkTest.java`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -98,11 +98,11 @@ class TargetJdkTest {
 }
 ~~~
 
-Đây là **một class test trong dự án JUnit**, không phải chương trình chạy độc lập bằng `java`. Chỉ kích hoạt phép kiểm tra cố định “15” ở job có mục tiêu Java 15; khi chạy ma trận nhiều phiên bản, truyền phiên bản kỳ vọng theo từng job. **Lưu ý cập nhật:** JUnit **6** yêu cầu Java **17+**; nếu phải chạy test thật trên Java 15, dùng nhánh framework còn tương thích, chẳng hạn **JUnit 5.x**, và đánh giá chính sách bảo trì dependencies. Không coi việc chạy JUnit 6 trên Java 21 để test code `--release 15` là đã xác nhận JVM 15.
+This is **a JUnit test class inside a project**, not a standalone program executed directly with `java`. Enable a hardcoded "15" check only on jobs targeting Java 15; in multi-version matrices, pass the expected version per job. **Update note:** JUnit **6** requires Java **17+**; if tests must genuinely run on Java 15, use a compatible framework branch such as **JUnit 5.x**, and review dependency maintenance policies. Never treat running JUnit 6 on Java 21 against `--release 15` code as proof of JVM 15 execution.
 
-## 4. Maven: tách mục tiêu biên dịch và JVM của Surefire
+## 4. Maven: separating compilation target from Surefire's JVM
 
-Trong Maven 3, có thể dùng `maven.compiler.release` để yêu cầu compiler tạo code đúng với Java 15. Trích đoạn dưới nằm **bên trong `<project>` của `pom.xml`**; dự án còn phải có dependency test tương ứng:
+In Maven 3, `maven.compiler.release` instructs the compiler to emit code for Java 15. The snippet below sits **inside `<project>` in `pom.xml`**; the project must also declare the corresponding test dependencies:
 
 ~~~xml
 <properties>
@@ -130,9 +130,9 @@ Trong Maven 3, có thể dùng `maven.compiler.release` để yêu cầu compile
 </build>
 ~~~
 
-- `maven.compiler.release=15` giới hạn việc **biên dịch**; nó **không** quyết định JVM chạy test.
-- `maven-surefire-plugin` chạy unit test ở pha `test`. Cấu hình `jdkToolchain` yêu cầu Surefire chọn JVM đúng phiên bản từ **Maven Toolchains**. Nếu không tìm được toolchain tương ứng, cần xử lý lỗi cấu hình thay vì âm thầm chấp nhận chạy test trên JVM khác.
-- Cần khai báo JDK 15 thật trong `~/.m2/toolchains.xml` hoặc cơ chế phát hiện/cấp toolchain mà phiên bản plugin của dự án hỗ trợ. Ví dụ trên Linux, nếu JDK 15 **thực sự được cài ở `/opt/jdks/jdk-15`**, cấu hình dạng:
+- `maven.compiler.release=15` constrains **compilation**; it **does not** choose the JVM running tests.
+- `maven-surefire-plugin` executes unit tests in the `test` phase. Configuring `jdkToolchain` instructs Surefire to select a matching JVM from **Maven Toolchains**. If no matching toolchain is found, treat it as a configuration failure rather than silently allowing tests to run on a different JVM.
+- An actual JDK 15 must be declared in `~/.m2/toolchains.xml` or via a toolchain discovery/provisioning mechanism supported by your plugin versions. On Linux, for instance, if JDK 15 is **actually installed at `/opt/jdks/jdk-15`**, configure:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -149,9 +149,9 @@ Trong Maven 3, có thể dùng `maven.compiler.release` để yêu cầu compile
 </toolchains>
 ~~~
 
-Hãy thay đường dẫn theo vị trí JDK thực tế và bảo đảm công cụ đọc đúng file. Tùy phiên bản Maven/plugin, có thể dùng cơ chế toolchain tự phát hiện được hỗ trợ; luôn xác minh JDK mà Surefire chọn.
+Adjust the path to the actual JDK location and ensure the tool reads the right file. Depending on Maven/plugin versions, supported auto-discovery mechanisms may exist; always verify which JDK Surefire selects.
 
-Chạy các bài test khi JDK và dependencies đã sẵn sàng:
+Run tests once JDKs and dependencies are in place:
 
 ~~~bash
 mvn --version
@@ -159,15 +159,15 @@ mvn --batch-mode test
 mvn --batch-mode verify
 ~~~
 
-`test` chạy các unit test do Surefire khám phá; `verify` chạy đến pha xác minh của Maven, nhưng **integration test chỉ được thực thi khi dự án đã cấu hình plugin/binding tương ứng**, thường là Failsafe. Kiểm tra số lượng test và báo cáo trong `target/surefire-reports/`. Một test “pass” trên JVM sai vẫn chưa đạt yêu cầu tương thích.
+`test` runs unit tests discovered by Surefire; `verify` runs through Maven's verification phase, though **integration tests execute only when the project configures the corresponding plugin/binding**, typically Failsafe. Inspect test counts and reports in `target/surefire-reports/`. A test "passing" on the wrong JVM fails the compatibility requirement.
 
-Nếu không cần tách các JDK, cách đơn giản là khởi chạy Maven trực tiếp bằng JDK mục tiêu và xác nhận JVM trong test. Khi cần compile và test trên hai JDK khác nhau, dùng toolchain thay vì dựa vào thứ tự biến môi trường trên từng máy.
+When separating JDKs is unnecessary, the simplest approach is launching Maven directly with the target JDK and asserting the JVM inside the test. When compiling and testing on two different JDKs, use toolchains instead of relying on environment variable ordering per machine.
 
-## 5. Gradle: chọn JDK cho compiler và task Test
+## 5. Gradle: choosing JDKs for compiler and Test tasks
 
-Gradle có **Java toolchains**: `javaCompiler` dùng cho compile, `javaLauncher` dùng cho Test/JavaExec. Với Gradle hiện đại, JVM khởi chạy **Gradle daemon** có thể khác JVM mà các task sử dụng. Chẳng hạn Gradle 9 yêu cầu JVM **17+ để chạy daemon**, nhưng vẫn có thể dùng toolchain để chạy test trên Java 15.
+Gradle provides **Java toolchains**: `javaCompiler` for compiling, `javaLauncher` for `Test`/`JavaExec`. In modern Gradle, the JVM running the **Gradle daemon** can differ from the JVM used by tasks. For example, Gradle 9 requires JVM **17+ to run the daemon**, yet can still use a toolchain to run tests on Java 15.
 
-Trích đoạn **build.gradle.kts** sau minh họa rõ việc *biên dịch bằng JDK 25 hướng đến Java 15, nhưng chạy test bằng JDK 15*. Dự án dùng plugin Java và đã khai báo test framework hỗ trợ Java 15 (nếu dùng JUnit Jupiter thì dùng nhánh 5.x):
+The **`build.gradle.kts`** snippet below clearly illustrates *compiling with JDK 25 targeting Java 15, while running tests on JDK 15*. The project applies the Java plugin and declares a Java 15-compatible test framework (such as JUnit Jupiter 5.x):
 
 ~~~kotlin
 plugins {
@@ -192,9 +192,9 @@ tasks.withType<Test>().configureEach {
 }
 ~~~
 
-Cần cài **cả JDK 25 và JDK 15** để ví dụ này chạy, hoặc cấu hình cơ chế cấp toolchain có khả năng lấy đúng phiên bản; Gradle không tự tải JDK khi không có kho cấp toolchain được thiết lập. Không nhầm `options.release.set(15)` với cấu hình `javaLauncher`: cái đầu ràng buộc đầu ra compiler, cái sau quyết định JVM chạy test. Nếu toàn bộ ứng dụng nhắm Java 21, thay cấu hình phù hợp về 21, không giữ cứng 15.
+**Both JDK 25 and JDK 15** must be installed for this example to run, or a toolchain provisioning repository must be configured; Gradle does not auto-download JDKs without a configured toolchain resolver. Do not confuse `options.release.set(15)` with `javaLauncher`: the former constrains compiler output, while the latter determines the JVM running tests. If the whole application targets Java 21, change the corresponding settings to 21 rather than hardcoding 15.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 ./gradlew javaToolchains
@@ -202,18 +202,18 @@ Các lệnh hữu ích:
 ./gradlew check
 ~~~
 
-`javaToolchains` giúp kiểm tra JDK Gradle phát hiện; `test` mới thực thi test, và `check` bao gồm các tác vụ xác minh đã cấu hình. Đọc báo cáo ở `build/reports/tests/test/index.html` và kiểm tra tính đúng đắn của JVM test. Nếu thiếu JDK yêu cầu, sửa cấu hình cấp toolchain hoặc cài phiên bản đúng; không hạ mức kiểm tra để làm build xanh.
+`javaToolchains` lists JDKs detected by Gradle; `test` executes tests, and `check` runs all configured verification tasks. Inspect reports at `build/reports/tests/test/index.html` and confirm the test JVM is accurate. If a required JDK is missing, fix toolchain provisioning or install the proper version; never weaken checks just to get a green build.
 
-## 6. CI: chạy trên phiên bản thực sự cần hỗ trợ
+## 6. CI: testing on the versions actually supported
 
-Xây dựng **ma trận phiên bản** từ hợp đồng hỗ trợ của sản phẩm:
+Build a **version matrix** from the product's support contract:
 
-- **Ứng dụng triển khai trên một JDK:** test tối thiểu trên đúng JDK của môi trường triển khai (kể cả bản cập nhật quan trọng); chạy thêm phiên bản mới hơn để phát hiện lỗi trước khi nâng cấp.
-- **Thư viện hỗ trợ nhiều JDK:** chạy test trên **phiên bản tối thiểu được cam kết** và các phiên bản được quảng bá là hỗ trợ, thay vì chỉ test JDK mới nhất.
-- **Dự án còn cam kết Java 15:** phải có một job chạy test **trên JVM 15 thực sự**, với bản phân phối cũ được xác minh nguồn gốc và môi trường kiểm thử phù hợp. Vì Java 15 đã hết vòng đời hỗ trợ, ưu tiên lên kế hoạch loại bỏ cam kết này; một job chạy Java 21 không thay thế được job Java 15.
-- **Sản phẩm mới năm 2026:** ví dụ có thể test Java 21 và 25 nếu hai phiên bản này nằm trong phạm vi hỗ trợ thực tế. Java 17 hoặc phiên bản khác chỉ nên thêm theo yêu cầu của sản phẩm, không suy diễn từ tên module.
+- **Application deployed on a single JDK:** test at minimum on the exact deployment JDK (including significant patch updates); also run on a newer version to catch issues ahead of upgrades.
+- **Library supporting multiple JDKs:** run tests on the **minimum committed version** and advertised supported versions, rather than testing only the newest JDK.
+- **Project still committed to Java 15:** maintain a job running tests **on a real JVM 15**, using a verified-provenance legacy distribution in an appropriate test environment. Because Java 15 is end-of-life, prioritize deprecating that commitment; a Java 21 job cannot substitute for a Java 15 job.
+- **New product in 2026:** for instance, test Java 21 and 25 if those two versions are within the actual support scope. Java 17 or other versions should be added only per product requirements, not inferred from module naming.
 
-Ví dụ `.github/workflows/java-tests.yml` dành cho dự án Maven được cấu hình để **để JVM test đi theo JDK của từng job**, và có dependency tương thích với các phiên bản trong ma trận:
+Example `.github/workflows/java-tests.yml` for a Maven project configured to **let the test JVM follow each job's JDK**, with dependencies compatible across the matrix:
 
 ~~~yaml
 name: Java compatibility tests
@@ -246,44 +246,44 @@ jobs:
         run: mvn --batch-mode --no-transfer-progress verify
 ~~~
 
-**Bẫy quan trọng:** Nếu `pom.xml` đang khóa `maven-surefire-plugin/jdkToolchain` ở phiên bản 15, hoặc task `Test` của Gradle khóa `javaLauncher` ở 15, thì chỉ đổi `setup-java` thành 21/25 **không làm test chạy trên 21/25**. Muốn ma trận thật, phải để launcher của test theo từng job (hoặc thiết lập toolchain cho mỗi job) và xác nhận từ bên trong test. Tương tự, `setup-java` cài Java 21 không tự thay đổi JVM của một service/container mà integration test gọi đến.
+**Critical pitfall:** If `pom.xml` pins `maven-surefire-plugin/jdkToolchain` to 15, or Gradle's `Test` task pins `javaLauncher` to 15, then changing `setup-java` to 21/25 **will not make tests run on 21/25**. For a true matrix, let the test launcher follow each job (or configure toolchains per job) and verify from inside the tests. Likewise, `setup-java` installing Java 21 does not change the JVM inside an external service/container called by integration tests.
 
-Lưu báo cáo số test chạy, failures, phiên bản JDK, bản phân phối, hệ điều hành và kiến trúc khi chúng ảnh hưởng đến hành vi. Với ứng dụng đóng gói container, hãy kiểm thử cả image/chạy thực tế, đặc biệt khi base image dùng JRE khác với JVM chạy test.
+Archive reports of executed test counts, failures, JDK versions, distributions, operating systems, and architectures whenever they affect behavior. For containerized apps, test the packaged image/execution directly, especially when the base image uses a different JRE than the test JVM.
 
-## 7. Những tình huống sai và cách xử lý
+## 7. Failure modes and how to handle them
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to inspect | Remediation |
 | --- | --- | --- |
-| `UnsupportedClassVersionError` trên JDK mục tiêu | Một class của ứng dụng hoặc dependency có bytecode mới hơn JVM | Xem dependency, mức `--release` và toolchain; chọn bản dependency còn chạy được trên target; chạy test lại trên target |
-| `NoSuchMethodError` hoặc `NoClassDefFoundError` | Lệch phiên bản jar, API/runtime hoặc cấu hình classpath/module path | Kiểm tra dependency tree, phiên bản runtime và đường đi gây lỗi; tái hiện trên JVM mục tiêu |
-| `mvn -version`/`java --version` đúng nhưng test vẫn chạy sai JDK | Surefire fork/toolchain hoặc IDE override JDK | Ghi `Runtime.version().feature()` và `java.home` ngay **trong test**, kiểm tra `jdkToolchain` |
-| Gradle daemon trên JDK 25, test bất ngờ chạy JDK khác | `javaLauncher` ở task `Test` đang chọn toolchain riêng | Xem `javaToolchains` và cấu hình task; kiểm chứng bằng test probe |
-| Gradle báo không tìm thấy matching toolchain | JDK chưa cài hoặc resolver/toolchain repository chưa cấu hình | Cài JDK phù hợp hoặc cấu hình nguồn cấp rõ ràng; không giả định tự tải |
-| Unit test pass nhưng integration test lỗi ở môi trường thật | Chỉ test logic, chưa chạy database/HTTP/native libs/runtime image tương ứng | Thêm integration/smoke test trên runtime triển khai; kiểm tra plugin thực sự chạy test |
-| CI “xanh” với 0 test | Test bị skip, task không chạy, filter hoặc test framework không được khám phá | Xem log/số lượng test và XML/HTML reports; bỏ cờ skip, sửa cấu hình test discovery |
-| Chạy được trên JDK mới nhưng hỏng trên JDK cũ đã cam kết | Chỉ test phiên bản mới hoặc thư viện test/dependency yêu cầu Java mới | Thêm job JDK tối thiểu thật sự, kiểm tra bytecode và mức Java tối thiểu của cả test framework |
+| `UnsupportedClassVersionError` on target JDK | An app or dependency class has newer bytecode than the JVM | Inspect dependencies, `--release`, and toolchain; pick a dependency version runnable on target; re-test on target |
+| `NoSuchMethodError` or `NoClassDefFoundError` | JAR version mismatch, API/runtime drift, or classpath/module-path config | Inspect dependency tree, runtime version, and failing code path; reproduce on target JVM |
+| `mvn -version`/`java --version` look right, yet tests run on wrong JDK | Surefire fork/toolchain or IDE JDK override | Log `Runtime.version().feature()` and `java.home` **inside the test**; inspect `jdkToolchain` |
+| Gradle daemon on JDK 25, tests unexpectedly use another JDK | `javaLauncher` on `Test` task selects a separate toolchain | Inspect `javaToolchains` and task config; verify via a test probe |
+| Gradle reports no matching toolchain found | JDK not installed or toolchain resolver/repository unconfigured | Install the matching JDK or configure provisioning explicitly; do not assume auto-download |
+| Unit tests pass, integration tests fail in real environment | Only logic tested; missing DB/HTTP/native libs/runtime image parity | Add integration/smoke tests on the deployment runtime; confirm plugins actually run tests |
+| CI "green" with 0 tests | Tests skipped, task did not run, filter or test discovery broken | Inspect logs/test counts and XML/HTML reports; remove skip flags, fix test discovery |
+| Works on newer JDK, fails on older committed JDK | Only new version tested, or test library/dependency requires newer Java | Add a real minimum-JDK job; check bytecode and minimum Java level of the test framework too |
 
-Đặc biệt tránh dùng `-DskipTests`, `-Dmaven.test.skip=true` hay `-x test` trong job được coi là bằng chứng kiểm thử. Khi đổi JDK, nên kiểm tra lại các đường đi quan trọng như TLS, reflection, serialization, các driver kết nối, lớp native và mọi test phụ thuộc hệ điều hành.
+Specifically avoid using `-DskipTests`, `-Dmaven.test.skip=true`, or `-x test` in jobs treated as test evidence. When changing JDKs, re-verify critical paths such as TLS, reflection, serialization, database drivers, native classes, and OS-dependent tests.
 
-## 8. Checklist hoàn thành
+## 8. Completion checklist
 
-1. **Định nghĩa rõ cam kết:** JDK tối thiểu, JDK sản xuất, những phiên bản bổ sung cần hỗ trợ và môi trường quan trọng. Phân biệt yêu cầu tương thích lịch sử Java 15 với lựa chọn JDK được bảo trì hiện nay.
-2. **Khóa mức biên dịch:** dùng `--release` hoặc cấu hình tương đương; không dựa riêng vào `sourceCompatibility`/`targetCompatibility` để bảo vệ khỏi API mới.
-3. **Cấu hình runner:** Maven Surefire `jdkToolchain` hoặc Gradle `Test.javaLauncher` chọn JVM cần kiểm tra; nếu có matrix, dùng giá trị theo từng job.
-4. **Tạo bằng chứng thực thi:** kiểm tra `Runtime.version().feature()` và `java.home` **trong test process**; không suy luận chỉ từ shell/Gradle daemon/Maven process.
-5. **Chạy đủ test:** unit và integration/smoke test thích hợp; xác nhận số lượng test thực tế > 0, không skip và lưu báo cáo.
-6. **Đối chiếu môi trường triển khai:** runtime/container, dependencies, vendor, patch level và hệ điều hành khi ảnh hưởng tương thích.
-7. **Cài lại toàn bộ khi đổi target:** cập nhật phiên bản compiler, test framework, plugin, toolchain và CI nhất quán; đừng để test trên JDK mới “che” một cam kết JDK cũ.
+1. **Define commitments clearly:** minimum JDK, production JDK, additional supported versions, and key environments. Separate historical Java 15 compatibility needs from currently maintained JDK choices.
+2. **Lock compilation level:** use `--release` or equivalent configuration; do not rely on `sourceCompatibility`/`targetCompatibility` alone to guard against newer APIs.
+3. **Configure the runner:** Maven Surefire `jdkToolchain` or Gradle `Test.javaLauncher` picks the JVM to verify; in matrices, vary per job.
+4. **Produce execution proof:** assert `Runtime.version().feature()` and `java.home` **inside the test process**; never infer solely from shell/Gradle daemon/Maven processes.
+5. **Run full coverage:** unit and appropriate integration/smoke tests; confirm executed test count > 0, no skips, and preserve reports.
+6. **Match deployment environment:** runtime/container, dependencies, vendor, patch level, and OS wherever they affect compatibility.
+7. **Update everything consistently when changing targets:** update compiler, test framework, plugins, toolchains, and CI together; never let tests on a newer JDK "mask" an older JDK commitment.
 
-**Tình huống kết luận:** Nếu bytecode được build bằng JDK 25 với `--release 15`, nhưng test chỉ chạy bằng JDK 25, kết quả mới chứng minh mã được biên dịch theo giới hạn Java 15 và chạy tốt trên JVM 25. Muốn khẳng định “chạy được trên Java 15”, bắt buộc phải thực thi bộ kiểm thử phù hợp **trên JVM 15 thật**. Với dự án hiện đại, áp dụng cùng nguyên tắc này cho JDK LTS thực sự được chọn.
+**Concluding scenario:** If bytecode is built with JDK 25 using `--release 15`, yet tests run only on JDK 25, that proves only that the code compiled within Java 15 constraints and ran well on JVM 25. To assert "runs on Java 15," you must execute an appropriate test suite **on a real Java 15 JVM**. For modern projects, apply this exact same principle to whichever LTS JDK is chosen.
 
-## Tài liệu chính thức tham khảo
+## Official documentation references
 
-- [Oracle `javac --release` và giới hạn API/bytecode](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)
-- [Oracle Java SE Support Roadmap: Java 15 non-LTS, các bản LTS hiện hành](https://www.oracle.com/technetwork/java/javase/tech/eol-135779.html)
+- [Oracle `javac --release` and API/bytecode restrictions](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html)
+- [Oracle Java SE Support Roadmap: non-LTS Java 15, current LTS releases](https://www.oracle.com/technetwork/java/javase/tech/eol-135779.html)
 - [Maven Compiler Plugin: target release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html)
-- [Maven Surefire: chạy test bằng JDK toolchain](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains)
-- [Gradle Java Toolchains và Test.javaLauncher](https://docs.gradle.org/current/userguide/toolchains.html)
-- [Gradle Compatibility Matrix (phiên bản JVM chạy Gradle và toolchain)](https://docs.gradle.org/current/userguide/compatibility.html)
-- [GitHub Actions setup-java: matrix, distribution và phiên bản Java](https://github.com/actions/setup-java)
-- [JUnit 6: yêu cầu Java 17+; đối chiếu với JUnit 5](https://github.com/junit-team/junit-framework/wiki/Upgrading-to-JUnit-6.0)
+- [Maven Surefire: running tests with JDK toolchains](https://maven.apache.org/surefire/maven-surefire-plugin/examples/toolchains)
+- [Gradle Java Toolchains and `Test.javaLauncher`](https://docs.gradle.org/current/userguide/toolchains.html)
+- [Gradle Compatibility Matrix (JVM versions running Gradle vs. toolchains)](https://docs.gradle.org/current/userguide/compatibility.html)
+- [GitHub Actions setup-java: matrix, distribution, and Java versions](https://github.com/actions/setup-java)
+- [JUnit 6: Java 17+ requirement; compare with JUnit 5](https://github.com/junit-team/junit-framework/wiki/Upgrading-to-JUnit-6.0)

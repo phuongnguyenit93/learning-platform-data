@@ -1,40 +1,40 @@
-# Xử lý phần tử Set trùng hoặc khóa Map trùng trong Java
+# Handling Duplicate Set Elements or Duplicate Map Keys in Java
 
-## 1. Phân biệt phần tử của Set và khóa của Map
+## 1. Distinguishing Set Elements and Map Keys
 
-Set là collection chỉ giữ một phần tử trong mỗi nhóm phần tử được xem là bằng nhau theo quy tắc so sánh của Set. Khi thêm một phần tử đã tồn tại, Set không tạo bản sao thứ hai.
+A Set is a collection that retains only one element in each group of elements considered equal according to the Set's comparison rules. When adding an element that already exists, a Set does not create a second copy.
 
-Map lưu các cặp khóa và giá trị. Mỗi khóa chỉ ánh xạ tới một giá trị tại một thời điểm. Khi đưa một khóa đã có vào Map, thao tác cập nhật thường thay thế giá trị cũ bằng giá trị mới. Giá trị của nhiều khóa khác nhau vẫn có thể trùng nhau.
+A Map stores key-value pairs. Each key maps to at most one value at a time. When putting a key that already exists into a Map, the update operation typically replaces the old value with the new value. Values for different keys can still be identical.
 
-Các API tạo collection có quy tắc xử lý trùng khác nhau:
+Collection-creation APIs have different rules for handling duplicates:
 
-- **Set.of(...)** từ chối phần tử trùng và ném **IllegalArgumentException**.
-- **Map.of(...)** và **Map.ofEntries(...)** từ chối khóa trùng và ném **IllegalArgumentException**.
-- **Set.add(element)** trả về **false** nếu Set đã chứa phần tử tương đương.
-- **Map.put(key, value)** thay giá trị của khóa đã có và trả về giá trị trước đó.
-- **Set.copyOf(collection)** loại bỏ trùng theo quy tắc Set; một phần tử đại diện được giữ lại.
-- **Collectors.toMap(...)** không có merge function sẽ ném **IllegalStateException** nếu nhiều phần tử tạo ra cùng một khóa.
+- **Set.of(...)** rejects duplicate elements and throws **IllegalArgumentException**.
+- **Map.of(...)** and **Map.ofEntries(...)** reject duplicate keys and throw **IllegalArgumentException**.
+- **Set.add(element)** returns **false** if the Set already contains an equivalent element.
+- **Map.put(key, value)** replaces the value of an existing key and returns the previous value.
+- **Set.copyOf(collection)** deduplicates according to Set rules; one representative element is kept.
+- **Collectors.toMap(...)** without a merge function throws **IllegalStateException** if multiple elements produce the same key.
 
-Vì vậy, cần chọn hành vi phù hợp với mục đích: từ chối dữ liệu trùng, bỏ qua bản trùng, ghi đè giá trị, gộp dữ liệu hoặc nhóm nhiều giá trị dưới cùng một khóa.
+Therefore, choose the behavior suited to your goal: reject duplicate data, ignore duplicates, overwrite values, merge data, or group multiple values under the same key.
 
-## 2. Set.of từ chối phần tử trùng
+## 2. Set.of Rejects Duplicate Elements
 
-**Set.of** là factory method có từ Java 9. Phương thức này tạo một Set không thể thay đổi và yêu cầu các phần tử đầu vào không trùng nhau:
+**Set.of** is a factory method available since Java 9. This method creates an unmodifiable Set and requires that input elements not duplicate each other:
 
 ~~~java
 Set<String> languages = Set.of("Java", "Kotlin");
 
-// Ném IllegalArgumentException vì "Java" xuất hiện hai lần.
+// Throws IllegalArgumentException because "Java" appears twice.
 Set<String> invalid = Set.of("Java", "Kotlin", "Java");
 ~~~
 
-Việc kiểm tra trùng dựa trên quan hệ bằng nhau của phần tử. Nếu hai đối tượng được xem là bằng nhau, chúng không thể cùng xuất hiện trong Set được tạo bằng **Set.of**. Ngoài lỗi trùng, factory này cũng từ chối **null** bằng **NullPointerException**.
+Duplicate checking is based on element equality. If two objects are considered equal, they cannot both appear in a Set created with **Set.of**. In addition to duplicate errors, this factory also rejects **null** with **NullPointerException**.
 
-Khi dữ liệu đầu vào có thể chứa phần tử trùng và mục tiêu là giữ một bản đại diện, hãy dùng một Set có thể thay đổi hoặc **Set.copyOf** sau khi xác định rõ chính sách dữ liệu. Không nên gọi **Set.of** trực tiếp trên dữ liệu chưa được kiểm tra nếu trùng lặp là tình huống có thể xảy ra.
+When input data may contain duplicate elements and the goal is to keep a single representative, use a mutable Set or **Set.copyOf** after clearly defining the data policy. Do not call **Set.of** directly on unvalidated data if duplication is a possible scenario.
 
-## 3. Set.add báo kết quả khi gặp phần tử đã tồn tại
+## 3. Set.add Reports Whether an Element Already Exists
 
-Với Set có thể thay đổi như **HashSet**, phương thức **add** không ném lỗi chỉ vì phần tử đã có:
+For a mutable Set such as **HashSet**, the **add** method does not throw an error simply because the element is already present:
 
 ~~~java
 Set<String> languages = new HashSet<>();
@@ -47,7 +47,7 @@ System.out.println(second);
 System.out.println(languages.size());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
@@ -55,24 +55,24 @@ false
 1
 ~~~
 
-Giá trị trả về cho biết Set có thay đổi hay không:
+The return value indicates whether the Set was modified:
 
-- **true**: phần tử được thêm mới.
-- **false**: Set đã có phần tử tương đương nên không thêm bản sao.
+- **true**: the element was newly added.
+- **false**: the Set already had an equivalent element, so no duplicate was added.
 
-Có thể dùng kết quả này để phát hiện trùng ngay tại nơi nhập dữ liệu:
+You can use this result to detect duplicates right where data is entered:
 
 ~~~java
 if (!languages.add(input)) {
-    System.out.println("Phần tử đã tồn tại");
+    System.out.println("Element already exists");
 }
 ~~~
 
-Cách này hữu ích khi muốn loại trùng mà vẫn tiếp tục xử lý các phần tử còn lại. Nếu cần báo lỗi hoặc từ chối toàn bộ dữ liệu đầu vào khi phát hiện trùng, hãy kiểm tra kết quả **add** và chủ động quyết định cách xử lý.
+This is useful when you want to deduplicate while continuing to process the remaining elements. If you need to report an error or reject the entire input when a duplicate is detected, check the result of **add** and explicitly decide how to handle it.
 
-## 4. Map.of và Map.ofEntries từ chối khóa trùng
+## 4. Map.of and Map.ofEntries Reject Duplicate Keys
 
-Map không thể lưu hai ánh xạ độc lập cho cùng một khóa. Các factory method **Map.of** và **Map.ofEntries** yêu cầu khóa không trùng:
+A Map cannot store two independent mappings for the same key. The **Map.of** and **Map.ofEntries** factory methods require distinct keys:
 
 ~~~java
 Map<String, Integer> versions = Map.of(
@@ -80,7 +80,7 @@ Map<String, Integer> versions = Map.of(
     "Kotlin", 2
 );
 
-// Ném IllegalArgumentException vì khóa "Java" bị lặp.
+// Throws IllegalArgumentException because key "Java" is repeated.
 Map<String, Integer> invalid = Map.of(
     "Java", 17,
     "Kotlin", 2,
@@ -88,7 +88,7 @@ Map<String, Integer> invalid = Map.of(
 );
 ~~~
 
-Với **Map.ofEntries**, quy tắc tương tự áp dụng cho các entry:
+For **Map.ofEntries**, the same rule applies to entries:
 
 ~~~java
 Map<String, Integer> versions = Map.ofEntries(
@@ -96,16 +96,16 @@ Map<String, Integer> versions = Map.ofEntries(
     Map.entry("Kotlin", 2)
 );
 
-// Ném IllegalArgumentException vì hai entry có cùng khóa.
+// Throws IllegalArgumentException because two entries have the same key.
 Map<String, Integer> invalid = Map.ofEntries(
     Map.entry("Java", 17),
     Map.entry("Java", 21)
 );
 ~~~
 
-Các factory này cũng từ chối khóa hoặc giá trị **null**. Khi có khóa trùng, chúng ném **IllegalArgumentException**; khi có khóa hoặc giá trị **null**, chúng ném **NullPointerException**.
+These factories also reject **null** keys or values. When duplicate keys occur, they throw **IllegalArgumentException**; when a key or value is **null**, they throw **NullPointerException**.
 
-Khóa phải duy nhất, nhưng giá trị không cần duy nhất:
+Keys must be unique, but values do not need to be unique:
 
 ~~~java
 Map<String, Integer> scores = Map.of(
@@ -114,11 +114,11 @@ Map<String, Integer> scores = Map.of(
 );
 ~~~
 
-Ví dụ trên hợp lệ vì hai khóa khác nhau có thể cùng ánh xạ tới giá trị 10.
+The example above is valid because two different keys can map to the same value 10.
 
-## 5. Map.put thay thế giá trị của khóa đã có
+## 5. Map.put Replaces the Value of an Existing Key
 
-Với Map có thể thay đổi như **HashMap**, **put** cập nhật ánh xạ khi khóa đã tồn tại. Phương thức trả về giá trị trước đó; nếu khóa chưa có, kết quả thường là **null**:
+For a mutable Map such as **HashMap**, **put** updates the mapping when the key already exists. The method returns the previous value; if the key was not yet present, the result is normally **null**:
 
 ~~~java
 Map<String, Integer> versions = new HashMap<>();
@@ -131,7 +131,7 @@ System.out.println(previousSecond);
 System.out.println(versions.get("Java"));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 null
@@ -139,13 +139,13 @@ null
 21
 ~~~
 
-Lần gọi đầu thêm khóa Java với giá trị 17. Lần gọi thứ hai thay giá trị thành 21 và trả về giá trị cũ là 17. Map vẫn chỉ có một ánh xạ cho khóa Java.
+The first call adds the key Java with value 17. The second call replaces the value with 21 and returns the old value 17. The Map still has only one mapping for the key Java.
 
-Nếu cần phân biệt rõ khóa chưa tồn tại với khóa tồn tại nhưng đang ánh xạ tới **null** trong Map cho phép null, hãy dùng **containsKey** trước khi cập nhật. Với các Map factory như **Map.of**, giá trị null không được phép nên tình huống này không phát sinh.
+If you need to distinguish a missing key from an existing key mapped to **null** in a Map that permits null, use **containsKey** before updating. With Map factories like **Map.of**, null values are not allowed, so this ambiguity does not arise.
 
-## 6. Set.copyOf xử lý phần tử trùng bằng cách giữ một phần tử
+## 6. Set.copyOf Handles Duplicates by Keeping One Element
 
-**Set.copyOf** có từ Java 10. Phương thức nhận một Collection và tạo Set không thể thay đổi. Nếu collection nguồn có nhiều phần tử bằng nhau, kết quả chỉ giữ một phần tử đại diện trong mỗi nhóm trùng:
+**Set.copyOf** has been available since Java 10. It accepts a Collection and creates an unmodifiable Set. If the source collection contains multiple equal elements, the result retains only one representative element from each duplicate group:
 
 ~~~java
 List<String> source = List.of("Java", "Kotlin", "Java");
@@ -155,27 +155,27 @@ System.out.println(unique.size());
 System.out.println(unique.contains("Java"));
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 2
 true
 ~~~
 
-Đây là khác biệt quan trọng giữa **Set.of** và **Set.copyOf**:
+This is an important difference between **Set.of** and **Set.copyOf**:
 
-| API | Khi đầu vào có phần tử trùng |
+| API | When input has duplicate elements |
 |---|---|
-| **Set.of(...)** | Ném **IllegalArgumentException** |
-| **Set.copyOf(collection)** | Giữ một phần tử đại diện, loại phần tử trùng |
+| **Set.of(...)** | Throws **IllegalArgumentException** |
+| **Set.copyOf(collection)** | Retains one representative element, removes duplicates |
 
-Không nên phụ thuộc vào việc chính xác đối tượng nào trong nhóm bằng nhau sẽ được giữ lại. Nếu các đối tượng bằng nhau nhưng mang thêm thông tin phụ khác nhau, hãy xác định chính sách chọn đối tượng trước khi tạo Set.
+Do not rely on which exact object among equal objects is retained. If equal objects carry different auxiliary information, define an object-selection policy before creating the Set.
 
-**Set.copyOf** cũng từ chối phần tử **null**. Nếu collection nguồn có null, phương thức ném **NullPointerException**, không tự lọc null.
+**Set.copyOf** also rejects **null** elements. If the source collection contains null, the method throws **NullPointerException** instead of filtering out null automatically.
 
-## 7. Collectors.toMap và cách giải quyết khóa trùng trong Stream
+## 7. Collectors.toMap and Resolving Duplicate Keys in Streams
 
-Khi chuyển một Stream thành Map, nhiều phần tử có thể tạo ra cùng một khóa. Overload hai tham số của **Collectors.toMap** không tự chọn giá trị thắng:
+When converting a Stream into a Map, multiple elements may produce the same key. The two-parameter overload of **Collectors.toMap** does not automatically pick a winning value:
 
 ~~~java
 List<String> languages = List.of("Java", "Kotlin", "Java");
@@ -187,9 +187,9 @@ Map<String, Integer> lengths = languages.stream()
     ));
 ~~~
 
-Đoạn mã trên ném **IllegalStateException** vì hai phần tử Java tạo ra cùng khóa Java. Đây là lỗi tại lúc collect, khác với **IllegalArgumentException** của **Map.of**.
+The snippet above throws **IllegalStateException** because two Java elements produce the same key Java. This is a collection-time error, distinct from the **IllegalArgumentException** thrown by **Map.of**.
 
-Nếu có chính sách gộp, hãy dùng overload có merge function:
+If there is a merging policy, use the overload with a merge function:
 
 ~~~java
 Map<String, Integer> counts = languages.stream()
@@ -200,20 +200,20 @@ Map<String, Integer> counts = languages.stream()
     ));
 ~~~
 
-Kết quả Map có Java bằng 2 và Kotlin bằng 1. Merge function nhận giá trị cũ và giá trị mới rồi trả về giá trị cần lưu. Một số chính sách thường dùng:
+The resulting Map has Java equal to 2 and Kotlin equal to 1. The merge function receives the old value and the new value and returns the value to store. Some commonly used policies:
 
 ~~~java
-// Giữ giá trị xuất hiện đầu tiên.
+// Keep the first occurrence.
 (oldValue, newValue) -> oldValue
 
-// Giữ giá trị xuất hiện sau cùng.
+// Keep the last occurrence.
 (oldValue, newValue) -> newValue
 
-// Gộp bằng phép cộng.
+// Merge by addition.
 Integer::sum
 ~~~
 
-Nếu cần kiểm soát kiểu Map được tạo, overload bốn tham số cho phép truyền thêm Map supplier:
+If you need to control the type of Map created, the four-parameter overload lets you pass a Map supplier:
 
 ~~~java
 Map<String, Integer> counts = languages.stream()
@@ -225,11 +225,11 @@ Map<String, Integer> counts = languages.stream()
     ));
 ~~~
 
-**LinkedHashMap** giữ thứ tự duyệt theo thứ tự chèn. Nếu thứ tự không phải yêu cầu, có thể dùng overload ba tham số đơn giản hơn.
+**LinkedHashMap** preserves iteration order by insertion order. If order is not a requirement, the simpler three-parameter overload can be used.
 
-## 8. Khi cần giữ tất cả giá trị có cùng khóa
+## 8. When All Values Sharing the Same Key Must Be Kept
 
-Nếu các phần tử trùng khóa đều có ý nghĩa và không nên bỏ hoặc ghi đè, hãy nhóm chúng thành một danh sách bằng **Collectors.groupingBy**:
+If elements with duplicate keys are all meaningful and should not be discarded or overwritten, group them into a list using **Collectors.groupingBy**:
 
 ~~~java
 List<String> events = List.of("login", "purchase", "login");
@@ -238,19 +238,19 @@ Map<String, List<String>> grouped = events.stream()
     .collect(Collectors.groupingBy(Function.identity()));
 ~~~
 
-Kết quả là Map có một khóa cho mỗi loại sự kiện, còn danh sách giá trị giữ các lần xuất hiện. Đây là cách phù hợp khi cần đếm, tổng hợp hoặc xử lý toàn bộ bản ghi thuộc cùng một nhóm.
+The result is a Map with one key per event type, while the value list holds all occurrences. This is appropriate when you need to count, aggregate, or process all records belonging to the same group.
 
-Một lựa chọn khác là tự duyệt và dùng **computeIfAbsent** để thêm từng phần tử vào danh sách theo khóa. Cách này hữu ích khi cần thêm logic riêng trong quá trình nhóm.
+Another option is to iterate manually and use **computeIfAbsent** to add each element to a list by key. This approach is useful when custom logic is needed during grouping.
 
-## 9. Quy tắc xác định hai phần tử hoặc hai khóa là trùng
+## 9. Rules for Determining Whether Two Elements or Keys Are Duplicates
 
-Cách xác định trùng phụ thuộc vào loại Set hoặc Map:
+How duplicates are determined depends on the type of Set or Map:
 
-- **HashSet** và **HashMap** dựa trên **hashCode()** và **equals()**. Hai đối tượng bằng nhau theo **equals** phải có cùng **hashCode**.
-- **TreeSet** và **TreeMap** dựa trên thứ tự tự nhiên hoặc Comparator. Nếu phép so sánh trả về 0, cấu trúc xem hai phần tử hoặc khóa là tương đương cho mục đích lưu trữ.
-- Các Set và Map factory dùng quy tắc bằng nhau của hợp đồng Set/Map; không nên dựa vào identity của đối tượng để xác định trùng.
+- **HashSet** and **HashMap** rely on **hashCode()** and **equals()**. Two objects equal according to **equals** must have the same **hashCode**.
+- **TreeSet** and **TreeMap** rely on natural ordering or a Comparator. If the comparison returns 0, the structure treats the two elements or keys as equivalent for storage purposes.
+- Factory Sets and Maps follow the equality rules of the Set/Map contract; do not rely on object identity to determine duplicates.
 
-Ví dụ, TreeSet không phân biệt hai chuỗi chỉ khác chữ hoa/thường khi dùng comparator không phân biệt hoa thường:
+For example, TreeSet does not distinguish two strings differing only in case when using a case-insensitive comparator:
 
 ~~~java
 Set<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -260,7 +260,7 @@ System.out.println(names.add("JAVA"));
 System.out.println(names.size());
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 true
@@ -268,15 +268,15 @@ false
 1
 ~~~
 
-Dù hai chuỗi khác nhau theo **String.equals**, comparator trả về 0 nên TreeSet không thêm phần tử thứ hai. TreeMap có hành vi tương tự với khóa: comparator quyết định hai khóa có cùng vị trí khóa hay không.
+Even though the two strings differ according to **String.equals**, the comparator returns 0, so TreeSet does not add the second element. TreeMap behaves similarly for keys: the comparator decides whether two keys occupy the same key slot.
 
-Với lớp tự định nghĩa dùng trong HashSet hoặc làm khóa HashMap, cần triển khai **equals** và **hashCode** nhất quán. Nếu hai đối tượng bằng nhau nhưng có hash code khác nhau, cấu trúc băm có thể không nhận diện chúng là cùng một phần tử hoặc khóa như mong đợi.
+For custom classes used in HashSet or as HashMap keys, **equals** and **hashCode** must be implemented consistently. If two objects are equal but have different hash codes, hash-based structures may fail to recognize them as the same element or key as expected.
 
-## 10. Ví dụ chạy được
+## 10. Runnable Example
 
-Chương trình sau kiểm tra các hành vi quan trọng: factory từ chối trùng, Set.add bỏ qua bản trùng, Map.put thay giá trị, Set.copyOf gộp phần tử trùng, Stream toMap yêu cầu merge function và TreeSet tuân theo Comparator.
+The following program verifies key behaviors: factories rejecting duplicates, Set.add ignoring duplicates, Map.put replacing values, Set.copyOf merging duplicates, Stream toMap requiring a merge function, and TreeSet obeying a Comparator.
 
-**Tệp DuplicateCollectionsDemo.java:**
+**File DuplicateCollectionsDemo.java:**
 
 ~~~java
 import java.util.HashMap;
@@ -341,14 +341,14 @@ public class DuplicateCollectionsDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ~~~bash
 javac --release 17 -Xlint:all DuplicateCollectionsDemo.java
 java DuplicateCollectionsDemo
 ~~~
 
-Kết quả chuẩn:
+Expected output:
 
 ~~~text
 Set.of duplicate: rejected
@@ -368,20 +368,20 @@ TreeSet case variant: false
 TreeSet size: 1
 ~~~
 
-## 11. Chọn cách xử lý theo yêu cầu dữ liệu
+## 11. Choosing Handling Strategy by Data Requirements
 
-| Yêu cầu | Cách dùng |
+| Requirement | Approach |
 |---|---|
-| Dữ liệu trùng là lỗi và cần phát hiện ngay khi tạo | **Set.of**, **Map.of**, **Map.ofEntries** |
-| Bỏ qua phần tử Set đã tồn tại | Kiểm tra kết quả **Set.add** |
-| Cập nhật giá trị của khóa đã có | **Map.put** |
-| Tạo Set không thể thay đổi và chấp nhận đầu vào trùng | **Set.copyOf** |
-| Gộp giá trị khi Stream tạo ra khóa trùng | **Collectors.toMap** với merge function |
-| Giữ tất cả phần tử có cùng khóa | **Collectors.groupingBy** |
-| Xác định trùng theo thứ tự tùy chỉnh | **TreeSet** hoặc **TreeMap** với Comparator phù hợp |
+| Duplicate data is an error and must be caught immediately upon creation | **Set.of**, **Map.of**, **Map.ofEntries** |
+| Skip an existing Set element | Check the return value of **Set.add** |
+| Update the value of an existing key | **Map.put** |
+| Create an unmodifiable Set while accepting duplicate inputs | **Set.copyOf** |
+| Merge values when a Stream produces duplicate keys | **Collectors.toMap** with a merge function |
+| Keep all elements sharing the same key | **Collectors.groupingBy** |
+| Determine duplicates using a custom order | **TreeSet** or **TreeMap** with an appropriate Comparator |
 
-Trước khi chọn API, hãy trả lời ba câu hỏi: dữ liệu trùng có hợp lệ không, nếu hợp lệ thì bản nào được giữ, và nếu nhiều giá trị cùng khóa thì cần ghi đè, gộp hay giữ tất cả? Chính sách rõ ràng giúp tránh mất dữ liệu ngoài ý muốn.
+Before selecting an API, answer three questions: is duplicate data valid, if valid which copy is kept, and if multiple values share a key should they be overwritten, merged, or all kept? A clear policy prevents unintended data loss.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Set chỉ giữ một phần tử theo quy tắc so sánh của nó; Map chỉ giữ một ánh xạ cho mỗi khóa. **Set.of**, **Map.of** và **Map.ofEntries** từ chối trùng bằng **IllegalArgumentException**. **Set.add** trả về false khi phần tử đã có, còn **Map.put** thay giá trị cũ và trả lại giá trị trước. **Set.copyOf** giữ một đại diện của các phần tử trùng. Khi tạo Map từ Stream, hãy cung cấp merge function nếu muốn giải quyết khóa trùng, hoặc dùng **groupingBy** nếu cần giữ tất cả giá trị trong nhóm.
+A Set keeps only one element according to its comparison rules; a Map keeps only one mapping per key. **Set.of**, **Map.of**, and **Map.ofEntries** reject duplicates with **IllegalArgumentException**. **Set.add** returns false when the element is already present, while **Map.put** replaces the old value and returns the previous value. **Set.copyOf** keeps one representative among duplicate elements. When building a Map from a Stream, provide a merge function if you want to resolve duplicate keys, or use **groupingBy** if you need to keep all values in each group.

@@ -1,27 +1,27 @@
-# Byte.toUnsignedInt, Short.toUnsignedInt và mở rộng giá trị trong Java
+# `Byte.toUnsignedInt`, `Short.toUnsignedInt`, and Value Widening in Java
 
-## 1. Vì sao byte âm lại có thể đại diện số 255?
+## 1. Why can a negative `byte` represent 255?
 
-Trong Java, kiểu nguyên thủy `byte` là số nguyên **có dấu** 8 bit, biểu diễn giá trị từ **-128 đến 127**; kiểu `short` là số nguyên **có dấu** 16 bit, từ **-32768 đến 32767**. Nhưng trong định dạng file, giao thức mạng, ảnh, thiết bị nhúng hoặc packet nhị phân, cùng 8 hoặc 16 bit đó thường được quy định là **số không dấu**:
+In Java, the primitive type `byte` is an 8-bit **signed** integer representing values from **-128 to 127**; `short` is a 16-bit **signed** integer from **-32768 to 32767**. However, in file formats, network protocols, images, embedded devices, or binary packets, those same 8 or 16 bits are frequently specified as **unsigned integers**:
 
-| Số bit | Kiểu lưu bit trong Java | Miền số có dấu | Miền diễn giải không dấu |
+| Bit width | Java storage type | Signed range | Unsigned interpretation range |
 | --- | --- | --- | --- |
 | 8 | `byte` | -128…127 | 0…255 |
 | 16 | `short` | -32768…32767 | 0…65535 |
 
-Ví dụ chuỗi bit `11111111` (hex `FF`) được Java lưu trong `byte` với giá trị **-1**. Nhưng một protocol định nghĩa trường này là **unsigned 8-bit integer** thì cùng chuỗi bit ấy có ý nghĩa **255**, không phải -1.
+For example, the bit sequence `11111111` (hex `FF`) is stored by Java in a `byte` with value **-1**. Yet if a protocol defines this field as an **unsigned 8-bit integer**, that exact bit sequence means **255**, not -1.
 
-Tương tự, `short` có toàn bộ 16 bit là 1 (`FFFF`) mang giá trị có dấu `-1` hoặc giá trị không dấu `65535` tùy **hợp đồng dữ liệu**.
+Similarly, a `short` with all 16 bits set to 1 (`FFFF`) has signed value `-1` or unsigned value `65535` depending on the **data contract**.
 
-Hai API trọng tâm của bài là:
+The two core APIs in this lesson are:
 
 ```java
-// Chữ ký từ java.lang, có từ Java 8.
+// Signatures from java.lang, available since Java 8.
 public static int Byte.toUnsignedInt(byte value);
 public static int Short.toUnsignedInt(short value);
 ```
 
-Cách gọi đúng của các static method này:
+Proper invocation of these static methods:
 
 ```java
 byte b = (byte) 0xFF;
@@ -31,97 +31,97 @@ int unsignedByte = Byte.toUnsignedInt(b);   // 255
 int unsignedShort = Short.toUnsignedInt(s); // 65535
 ```
 
-Không có kiểu primitive riêng tên `unsigned byte` hay `unsigned short` trong Java. Các phương thức trên **không đổi bit gốc của b/s**; chúng đưa các bit vào kiểu `int` đủ rộng để biểu diễn giá trị **không dấu** tương ứng.
+Java has no primitive types named `unsigned byte` or `unsigned short`. These methods **do not alter the original bits of `b`/`s`**; they place the bits into an `int` wide enough to represent the corresponding **unsigned** value.
 
-Đây là kiến thức nền đã có từ Java 8 và **vẫn áp dụng trong Java hiện đại**, kể cả khi ứng dụng chạy JDK 17 trở lên. Bài sử dụng API hiện hành, không khuyến nghị cách làm lỗi thời/legacy.
+This foundational knowledge has been available since Java 8 and **still applies in modern Java**, including applications running on JDK 17 and later. The lesson uses current APIs and avoids obsolete/legacy workarounds.
 
-## 2. Hai cơ chế khác nhau: sign extension và zero extension
+## 2. Two distinct mechanisms: sign extension and zero extension
 
-### 2.1. Mở rộng nguyên thủy thông thường: giữ **giá trị có dấu**
+### 2.1. Ordinary primitive widening: preserving the **signed value**
 
-Phép `byte -> int` hoặc `short -> int` là **widening primitive conversion**. Với các kiểu nguyên có dấu, Java dùng **sign extension**: lặp lại bit dấu vào các bit mới thêm ở phía trái.
+`byte -> int` or `short -> int` is a **widening primitive conversion**. For signed integer types, Java uses **sign extension**: repeating the sign bit into the newly added high-order bits on the left.
 
-Nếu giá trị âm, bit dấu bằng `1`, nên khi mở rộng thành 32 bit, các bit cao mới cũng bằng `1`.
+If the value is negative, the sign bit is `1`, so when widened to 32 bits, the new upper bits are also `1`.
 
 ```text
 byte -1:
-8 bit:    11111111                  = 0xFF
+8 bits:   11111111                  = 0xFF
 
 (int) b:
-32 bit:   11111111 11111111 11111111 11111111
+32 bits:  11111111 11111111 11111111 11111111
 hex:      FFFFFFFF
 signed:   -1
 ```
 
-Với `short -1`:
+For `short -1`:
 
 ```text
 short -1:
-16 bit:            11111111 11111111  = 0xFFFF
+16 bits:           11111111 11111111  = 0xFFFF
 
 (int) s:
-32 bit:   11111111 11111111 11111111 11111111
+32 bits:  11111111 11111111 11111111 11111111
 signed:   -1
 ```
 
-**Widening không có nghĩa biến mọi số thành số dương.** Widening thông thường giữ nguyên **giá trị signed**. Vì thế:
+**Widening does not turn every number positive.** Ordinary widening preserves the **signed value**. Thus:
 
 ```java
 byte raw = (byte) 255;
 
 int a = raw;        // -1: sign extension
-int b = (int) raw;  // -1: cũng sign extension
+int b = (int) raw;  // -1: also sign extension
 ```
 
-Việc có hoặc không viết cast `(int)` không làm thay đổi kết quả.
+Whether you write the explicit `(int)` cast or not makes no difference to the result.
 
-### 2.2. Mở rộng theo ngữ nghĩa unsigned: giữ **các bit thấp**, thêm zero
+### 2.2. Unsigned widening: preserving **low bits**, zero-filling high bits
 
-`Byte.toUnsignedInt(b)` giữ nguyên 8 bit thấp và đặt **24 bit cao của int bằng 0**. `Short.toUnsignedInt(s)` giữ nguyên 16 bit thấp và đặt **16 bit cao bằng 0**.
+`Byte.toUnsignedInt(b)` preserves the lower 8 bits and sets the **upper 24 bits of `int` to 0**. `Short.toUnsignedInt(s)` preserves the lower 16 bits and sets the **upper 16 bits to 0**.
 
 ```text
 Byte.toUnsignedInt((byte) 0xFF)
 
-8 bit nguồn:         11111111
-32 bit kết quả:      00000000 00000000 00000000 11111111
+8 source bits:       11111111
+32 result bits:      00000000 00000000 00000000 11111111
 hex:                000000FF
-giá trị int:         255
+int value:           255
 
 Short.toUnsignedInt((short) 0xFFFF)
 
-16 bit nguồn:        11111111 11111111
-32 bit kết quả:      00000000 00000000 11111111 11111111
+16 source bits:      11111111 11111111
+32 result bits:      00000000 00000000 11111111 11111111
 hex:                0000FFFF
-giá trị int:         65535
+int value:           65535
 ```
 
-Với số nguồn không âm, hai cách mở rộng tạo cùng giá trị số. Chúng khác nhau khi bit dấu của `byte`/`short` đang là 1.
+For non-negative source values, both widening approaches yield the same numerical value. They diverge when the sign bit of `byte`/`short` is 1.
 
-### 2.3. Công thức chính xác
+### 2.3. Exact formulas
 
-Với byte `b`:
+For a `byte` `b`:
 
 ```text
 Byte.toUnsignedInt(b)
-  = b                    nếu 0 <= b <= 127
-  = b + 256              nếu -128 <= b < 0
-  nằm trong [0, 255]
+  = b                    if 0 <= b <= 127
+  = b + 256              if -128 <= b < 0
+  within [0, 255]
 ```
 
-Với short `s`:
+For a `short` `s`:
 
 ```text
 Short.toUnsignedInt(s)
-  = s                    nếu 0 <= s <= 32767
-  = s + 65536            nếu -32768 <= s < 0
-  nằm trong [0, 65535]
+  = s                    if 0 <= s <= 32767
+  = s + 65536            if -32768 <= s < 0
+  within [0, 65535]
 ```
 
-Đây là **diễn giải giá trị từ cùng một mẫu bit**, không phải điều chỉnh giá trị thực bằng cách cộng 256/65536 trong mọi trường hợp. Khi triển khai, ưu tiên gọi phương thức thư viện thay cho tự viết nhánh điều kiện.
+This is a **value interpretation of the same bit pattern**, not a recommendation to manually branch and add 256/65536 everywhere. In production code, prefer the standard library methods over hand-written conditionals.
 
-## 3. Ví dụ 1 — signed widening và unsigned widening
+## 3. Example 1 — signed widening vs. unsigned widening
 
-Tạo file **WideningDemo.java**:
+Create **`WideningDemo.java`**:
 
 ```java
 public class WideningDemo {
@@ -154,14 +154,14 @@ public class WideningDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac WideningDemo.java
 java WideningDemo
 ```
 
-Stdout đã kiểm thử với JDK 21:
+Verified stdout on JDK 21:
 
 ```text
 byteSigned=-1
@@ -176,16 +176,16 @@ shortMask=65535
 shortUnsignedLong=65535
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `(int)b` và `(int)s` giữ nghĩa có dấu: đều là `-1`.
-- `Byte.toUnsignedInt`/`Short.toUnsignedInt` tạo `int` không âm, đúng miền 8/16 bit unsigned.
-- Các phép mask `b & 0xFF` và `s & 0xFFFF` cho kết quả tương đương trong ngữ cảnh này, nhưng tên phương thức `toUnsignedInt` diễn đạt ý định rõ hơn.
-- `Byte.toUnsignedLong` và `Short.toUnsignedLong` cũng có từ Java 8, trả cùng giá trị unsigned nhưng ở kiểu `long`. Không có ý nghĩa “byte/short nay được nâng lên 32 hoặc 64 bit về số bit nguồn”; chỉ là kiểu **chứa kết quả**.
+- `(int)b` and `(int)s` preserve signed meaning: both equal `-1`.
+- `Byte.toUnsignedInt`/`Short.toUnsignedInt` produce non-negative `int`s matching the 8/16-bit unsigned ranges.
+- Bitmasks `b & 0xFF` and `s & 0xFFFF` produce identical results in this context, while `toUnsignedInt` states intent more explicitly.
+- `Byte.toUnsignedLong` and `Short.toUnsignedLong` also exist since Java 8 and return the same unsigned values as `long`. This does not mean "the `byte`/`short` now holds 32 or 64 source bits"; it is merely the **result container type**.
 
-## 4. Bảng các giá trị ranh giới cần thuộc
+## 4. Boundary value table to memorize
 
-| Mẫu bit | Giá trị kiểu Java | Diễn giải unsigned |
+| Bit pattern | Java type value | Unsigned interpretation |
 | --- | ---: | ---: |
 | byte `0x00` | 0 | 0 |
 | byte `0x7F` | 127 | 127 |
@@ -196,9 +196,9 @@ shortUnsignedLong=65535
 | short `0x8000` | -32768 | 32768 |
 | short `0xFFFF` | -1 | 65535 |
 
-Một lỗi rất thường gặp là coi `0x80` là 128 **ở mọi biểu thức**. Trong một `byte`, nó được lưu thành -128; chỉ khi dùng unsigned conversion thì kết quả mới là 128.
+A very common mistake is assuming `0x80` equals 128 **in every expression**. Inside a `byte`, it is stored as -128; only unsigned conversion yields 128.
 
-### Ví dụ 2 — BoundaryDemo.java
+### Example 2 — `BoundaryDemo.java`
 
 ```java
 public class BoundaryDemo {
@@ -254,11 +254,11 @@ short signed=-32768 unsigned=32768
 short signed=-1 unsigned=65535
 ```
 
-Không cần đoán bit âm có giá trị unsigned gì; chuyển về `int` trước khi xử lý số học, validate hoặc log giá trị protocol.
+There is no need to mentally decode negative bit values; convert to `int` before performing arithmetic, validation, or protocol logging.
 
-## 5. Bit mask: b & 0xFF và s & 0xFFFF
+## 5. Bit masks: `b & 0xFF` and `s & 0xFFFF`
 
-Trong Java, toán tử bit `&` khi nhận `byte`/`short` sẽ thúc đẩy toán hạng lên `int` (*binary numeric promotion*). Vì vậy:
+In Java, applying the bitwise `&` operator to `byte`/`short` promotes the operand to `int` (*binary numeric promotion*). Therefore:
 
 ```java
 byte b = (byte) 0xFF;
@@ -270,37 +270,37 @@ short s = (short) 0xFFFF;
 int y = s & 0xFFFF; // 65535
 ```
 
-Giải thích cho `b & 0xFF`:
+How `b & 0xFF` works:
 
 ```text
-b được sign-extend thành:   FFFFFFFF
+b is sign-extended to:       FFFFFFFF
 mask:                        000000FF
 AND:                         000000FF  -> 255
 ```
 
-`s & 0xFFFF` tương tự giữ lại 16 bit thấp. Như vậy hai cặp biểu thức sau tương đương về **giá trị** cho mọi giá trị nguồn:
+`s & 0xFFFF` similarly retains the lower 16 bits. Thus the following two pairs of expressions are equivalent in **value** for every source value:
 
 ```java
 Byte.toUnsignedInt(b)  == (b & 0xFF)
 Short.toUnsignedInt(s) == (s & 0xFFFF)
 ```
 
-**Khuyến nghị:** Dùng phương thức `toUnsignedInt` khi muốn người đọc hiểu rõ dữ liệu là **unsigned 8/16 bit**. Dùng mask khi đang thao tác **bitfields, extraction hoặc layout nhị phân** và bit mask giúp thể hiện rõ cấu trúc.
+**Recommendation:** Use `toUnsignedInt` when you want readers to see clearly that the data is an **unsigned 8/16-bit integer**. Use a mask when manipulating **bitfields, bit extraction, or binary layouts** where the bitmask clarifies structure.
 
-**Đừng nhầm:** `b & 0xFF` trả về kiểu `int`, không trả kiểu `byte`. Nếu bạn cast kết quả về `byte`, biểu diễn signed lại hiện ra:
+**Do not confuse types:** `b & 0xFF` returns `int`, not `byte`. If you cast the result back to `byte`, signed representation reappears:
 
 ```java
 int u = ((byte) 0xFF) & 0xFF; // 255
 byte back = (byte) u;         // -1
 ```
 
-Cùng 8 bit được giữ nguyên; chỉ khác **loại giá trị và cách diễn giải**.
+The same 8 bits are preserved; only the **value type and interpretation** differ.
 
-## 6. Ví dụ 3 — đọc mảng byte và tránh cộng sai vì dấu
+## 6. Example 3 — reading a byte array and avoiding signed addition bugs
 
-Giả sử mảng dữ liệu nhị phân gồm byte `C8 FF 00 7F`, tương ứng bốn giá trị unsigned `200, 255, 0, 127`. Nếu cộng trực tiếp các `byte` dưới phép toán Java, hai byte đầu lại được xem như `-56` và `-1`.
+Suppose a binary array contains bytes `C8 FF 00 7F`, corresponding to four unsigned values `200, 255, 0, 127`. Adding the `byte` elements directly under Java arithmetic treats the first two bytes as `-56` and `-1`.
 
-Tạo file **PacketArrayDemo.java**:
+Create **`PacketArrayDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -357,25 +357,25 @@ firstUnsigned=200
 secondHex=FF
 ```
 
-Ở đây `Arrays.toString(byte[])` hiển thị các giá trị **signed**. Nó không tự làm hỏng byte đã lưu; sai sót chỉ xuất hiện nếu người dùng **đọc signed value như số unsigned**. Khi xử lý packet/image/file có định nghĩa unsigned octets, dùng `Byte.toUnsignedInt(payload[i])`.
+Here `Arrays.toString(byte[])` prints **signed** values. It does not corrupt the stored bytes; bugs arise only if the consumer **reads signed values as unsigned numbers**. When processing packets, images, or files defined in terms of unsigned octets, use `Byte.toUnsignedInt(payload[i])`.
 
-**Cẩn thận với cộng dồn:** Với số lượng rất lớn, `int unsignedSum` vẫn có thể overflow. Cần dùng `long` cho tổng dài:
+**Watch out for accumulation:** With very large counts, `int unsignedSum` can still overflow. Use `long` for large totals:
 
 ```java
-// Đoạn minh họa, không phụ thuộc lớp demo.
+// Illustrative snippet, independent of the demo class.
 long total = 0;
 for (byte b : payload) {
     total += Byte.toUnsignedInt(b);
 }
 ```
 
-Chuyển đổi unsigned **không tự phòng overflow của các phép toán tiếp theo**.
+Unsigned conversion **does not automatically prevent overflow in subsequent operations**.
 
-## 7. Ghép nhiều byte thành một số 16 bit không dấu
+## 7. Combining multiple bytes into an unsigned 16-bit integer
 
-Trong protocol nhị phân, hai octet `FF FE` có thể biểu diễn một unsigned 16-bit number bằng `65534` theo thứ tự **big-endian**.
+In binary protocols, two octets `FF FE` can represent an unsigned 16-bit number equal to `65534` in **big-endian** order.
 
-Công thức đúng:
+Correct formula:
 
 ```java
 int high = Byte.toUnsignedInt(wire[0]);
@@ -384,16 +384,16 @@ int low = Byte.toUnsignedInt(wire[1]);
 int value = (high << 8) | low;
 ```
 
-Giới hạn:
+Bounds:
 
-- `high` và `low` đều thuộc `0..255`.
-- `high << 8` thuộc `0..65280`, an toàn trong `int`.
-- `value` thuộc `0..65535`, không âm.
-- Không có loss do sign extension vì đã diễn giải từng byte unsigned.
+- `high` and `low` are both in `0..255`.
+- `high << 8` is in `0..65280`, safe inside `int`.
+- `value` is in `0..65535`, non-negative.
+- No corruption from sign extension because each byte was interpreted as unsigned.
 
-Nếu viết `(wire[0] << 8) | wire[1]`, cả hai byte sẽ được sign-extend lên `int`. Khi byte đầu/cuối có bit dấu, kết quả có thể bị ảnh hưởng bởi những bit cao được mở rộng. Đặt conversion/mask **trước khi shift và OR** để đúng contract.
+If you write `(wire[0] << 8) | wire[1]`, both bytes get sign-extended to `int`. Whenever either byte has its sign bit set, the result can be corrupted by the extended high bits. Apply conversion/masking **before shifting and ORing** to satisfy the contract.
 
-### Ví dụ 4 — CombineBytesDemo.java
+### Example 4 — `CombineBytesDemo.java`
 
 ```java
 public class CombineBytesDemo {
@@ -443,24 +443,24 @@ restored=65534
 hex=FFFE
 ```
 
-**Ý nghĩa của `storedShort=-2`:** Khi cast `65534` về `short`, chỉ 16 bit thấp được giữ. Java diễn giải mẫu `FFFE` là signed -2. Dùng `Short.toUnsignedInt(stored16)` sẽ diễn giải đúng lại là 65534.
+**Meaning of `storedShort=-2`:** When casting `65534` to `short`, only the lower 16 bits are kept. Java interprets `FFFE` as signed -2. Calling `Short.toUnsignedInt(stored16)` properly restores 65534.
 
-Nếu bạn cần thực hiện số học 0..65535, nên **giữ ở int** trong ứng dụng; chỉ cast về `short` khi API/storage yêu cầu chính xác 16 bit.
+If you need to perform arithmetic in `0..65535`, **keep the value in `int`** within your application; cast to `short` only when an API or storage boundary requires exact 16-bit storage.
 
-## 8. Endianness: đúng unsigned vẫn có thể đọc sai thứ tự byte
+## 8. Endianness: valid unsigned conversion can still read the wrong byte order
 
-Unsigned conversion giải quyết **ngữ nghĩa bit dấu**, không giải quyết **thứ tự byte** (*byte order*).
+Unsigned conversion resolves **sign-bit semantics**, not **byte order**.
 
-Hai byte `AB CD`:
+Two bytes `AB CD`:
 
 - Big-endian: `0xABCD` = **43981**.
 - Little-endian: `0xCDAB` = **52651**.
 
-Cả hai đều là các số unsigned hợp lệ, nhưng **chỉ một cách đọc** đúng theo protocol.
+Both are valid unsigned numbers, yet **only one reading** matches the protocol.
 
-`ByteBuffer.getShort()` trả `short` **signed**. Sau đó `Short.toUnsignedInt(...)` cho phép diễn giải 16 bit ấy thành unsigned. `ByteBuffer` có thể cấu hình `ByteOrder.BIG_ENDIAN` hoặc `ByteOrder.LITTLE_ENDIAN`.
+`ByteBuffer.getShort()` returns a **signed** `short`. Calling `Short.toUnsignedInt(...)` then interprets those 16 bits as unsigned. `ByteBuffer` can be configured with `ByteOrder.BIG_ENDIAN` or `ByteOrder.LITTLE_ENDIAN`.
 
-### Ví dụ 5 — EndiannessDemo.java
+### Example 5 — `EndiannessDemo.java`
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -521,35 +521,35 @@ littleUnsigned=52651
 streamUnsignedShort=43981
 ```
 
-`DataInputStream.readUnsignedShort()` đọc hai byte theo thứ tự big-endian và trả `int` 0..65535. Nếu protocol dùng little-endian, không dùng trực tiếp cách đọc này mà không đổi thứ tự theo đặc tả. Việc “unsigned” và việc “big/little endian” là **hai quyết định độc lập**.
+`DataInputStream.readUnsignedShort()` reads two bytes in big-endian order and returns an `int` in `0..65535`. If the protocol uses little-endian, do not use this method directly without reordering bytes per specification. "Unsignedness" and "big/little endian" are **two independent decisions**.
 
-**Rủi ro thực tế:** Kiểu `short` không lưu thông tin endian trong giá trị của nó. Endian chỉ là cách nhiều byte nằm trong buffer/file/wire được **sắp xếp/đọc**.
+**Practical risk:** The `short` type stores no endianness metadata inside its value. Endianness is solely how multiple bytes in a buffer, file, or wire stream are **ordered and read**.
 
-## 9. Shift và toán tử >>>: một lỗi rất tinh vi khi byte âm
+## 9. Shifting and the `>>>` operator: a subtle bug with negative bytes
 
-Trong Java, khi `byte`/`short` tham gia phép dịch bit, nó được thúc đẩy lên `int` trước khi shift. Điều đó có nghĩa toán tử dịch logic `>>>` hoạt động trên **32 bit của int đã sign-extend**, không phải trực tiếp 8 bit của byte.
+In Java, when a `byte`/`short` participates in a bit shift, it is promoted to `int` before shifting. That means the logical right shift `>>>` operates on the **32 bits of the sign-extended `int`**, not directly on the 8 bits of the `byte`.
 
-Ví dụ `byte b=(byte)0xF0`, nghĩa signed -16 và unsigned 240.
+For example, `byte b=(byte)0xF0` has signed value -16 and unsigned value 240.
 
 ```java
 int bad = b >>> 4;
-// Không phải 15! Vì b được sign-extend trước shift.
+// Not 15! Because b is sign-extended before shifting.
 ```
 
-Khi b được chuyển thành `int -16`, 32 bit là `FFFFFFF0`. Dịch phải không dấu 4 bit tạo `0FFFFFFF` = **268435455**.
+When `b` is widened to `int -16`, its 32 bits are `FFFFFFF0`. Logical right shift by 4 bits yields `0FFFFFFF` = **268435455**.
 
-Cách đúng nếu cần 4 bit cao của unsigned octet:
+Correct way to extract the upper 4 bits of an unsigned octet:
 
 ```java
 int highNibble =
     Byte.toUnsignedInt(b) >>> 4; // 15
 
-// Hoặc:
+// Or:
 int highNibble2 =
     (b & 0xFF) >>> 4; // 15
 ```
 
-### Ví dụ 6 — ShiftDemo.java
+### Example 6 — `ShiftDemo.java`
 
 ```java
 public class ShiftDemo {
@@ -602,38 +602,38 @@ shortHighByte=255
 shortLowByte=0
 ```
 
-Bài học: **zero-extend/mask trước** rồi mới dùng `>>>` nếu nghiệp vụ đang xử lý trường unsigned 8 hoặc 16 bit. Toán tử `>>>` không tự diễn giải biến `byte`/`short` là unsigned.
+Takeaway: **zero-extend/mask first**, then apply `>>>` when handling unsigned 8- or 16-bit protocol fields. The `>>>` operator does not automatically treat a `byte`/`short` variable as unsigned.
 
-### 9.1. Khi nào dùng >> và >>>
+### 9.1. When to use `>>` and `>>>`
 
-- `>>`: dịch phải có dấu, giữ bit dấu sau khi operand được promotion.
-- `>>>`: dịch phải logic, điền zero ở bit cao của kiểu operand được promotion.
-- Với `byte`/`short`, operand đã thành **int** khi shift.
-- Chọn `toUnsignedInt`/mask trước khi dịch nếu muốn thao tác trên dữ liệu protocol không dấu.
+- `>>`: arithmetic right shift, preserving the sign bit after operand promotion.
+- `>>>`: logical right shift, inserting zeros into high bits of the promoted operand type.
+- With `byte`/`short`, the operand has already become an **`int`** when shifted.
+- Call `toUnsignedInt`/mask before shifting when manipulating unsigned protocol data.
 
-Không áp dụng công thức `>>>` của một `int` 32 bit trực tiếp để suy ra cách một giá trị byte 8 bit được diễn giải; cần xét bước promotion.
+Do not apply the 32-bit `int` `>>>` rule blindly to deduce how an 8-bit `byte` behaves; account for the promotion step.
 
-## 10. Phép ép kiểu hẹp và kiểm tra phạm vi trước khi đóng gói
+## 10. Narrowing casts and range checks before packing
 
-`(byte)255` không tạo một số `byte` dương 255: Java giữ 8 bit thấp, nên kết quả signed là -1. `(short)65535` tương tự có giá trị -1.
+`(byte)255` does not create a positive `byte` 255: Java retains the lower 8 bits, so the signed value is -1. `(short)65535` likewise has value -1.
 
-Đó là **narrowing primitive conversion**. Nếu input vượt miền số nguyên unsigned mong muốn, cast vẫn chỉ giữ các bit thấp và có thể **lặng lẽ mất dữ liệu**:
+This is a **narrowing primitive conversion**. If the input exceeds the intended unsigned integer range, casting silently keeps only the low bits and can **quietly lose data**:
 
 ```java
 byte wrong = (byte) 256;  // 0
 short wrong2 = (short) 65536; // 0
 ```
 
-Với parser của unsigned field, hãy:
+When parsing an unsigned field:
 
-1. Đọc input ở kiểu `int` hoặc `long` đủ rộng.
-2. **Validate** phạm vi `0..255` hoặc `0..65535`.
-3. Cast xuống `byte`/`short` chỉ để lưu các bit.
-4. Khi cần số học/hiển thị, dùng `toUnsignedInt` để đọc lại.
+1. Read the input into a sufficiently wide `int` or `long`.
+2. **Validate** the range `0..255` or `0..65535`.
+3. Cast down to `byte`/`short` solely for bit storage.
+4. When arithmetic or display is needed, call `toUnsignedInt` to read it back.
 
-**Không dùng `Byte.parseByte("255")` để parse unsigned byte.** Phương thức đó parse số `byte` **signed**, tối đa 127. Với unsigned 8-bit field dưới dạng chuỗi thập phân, có thể dùng `Integer.parseInt` rồi kiểm tra miền.
+**Do not use `Byte.parseByte("255")` to parse an unsigned byte.** That method parses a **signed** `byte`, at most 127. For an unsigned 8-bit decimal string, use `Integer.parseInt` and validate the range.
 
-### Ví dụ 7 — CheckedConversionDemo.java
+### Example 7 — `CheckedConversionDemo.java`
 
 ```java
 public class CheckedConversionDemo {
@@ -718,31 +718,31 @@ byte256=REJECTED
 short65536=REJECTED
 ```
 
-**Điểm cần nhớ:** Round-trip `int(0..255) → byte bits → Byte.toUnsignedInt` giữ nguyên giá trị nếu đã validate phạm vi. Còn cast không kiểm tra `256 → byte 0` sẽ đánh mất dữ liệu ban đầu và có thể gây lỗi nghiêm trọng khi xử lý length, offset, checksum hay security-sensitive protocol.
+**Key takeaway:** The round-trip `int(0..255) → byte bits → Byte.toUnsignedInt` preserves values once range-validated. Unchecked casting `256 → byte 0` discards original data and can cause serious bugs in length, offset, checksum, or security-sensitive protocols.
 
-Đối với input số nguyên từ text không tin cậy, còn cần kiểm tra null, chuỗi rỗng, dấu, radix, chiều dài chuỗi, lỗi `NumberFormatException` và quy tắc dữ liệu nghiệp vụ. Không cố chuyển mọi lỗi parse về 0 hoặc 255 nếu contract không yêu cầu.
+For integer text from untrusted input, also check `null`, empty strings, signs, radix, string length, `NumberFormatException`, and domain rules. Never coerce arbitrary parse errors to 0 or 255 unless the contract explicitly mandates it.
 
-## 11. So sánh unsigned: đừng dùng thứ tự signed
+## 11. Unsigned comparison: avoid signed ordering
 
-Giả sử hai byte có ý nghĩa unsigned:
+Suppose two bytes carry unsigned semantics:
 
 ```text
 low  = 127   -> signed  127
 high = 200   -> signed  -56
 ```
 
-So sánh trực tiếp theo signed sẽ cho `127 > -56`. Nhưng theo unsigned thì `127 < 200`.
+Direct signed comparison evaluates `127 > -56`. Under unsigned semantics, however, `127 < 200`.
 
-Trong Java 9+ có:
+Java 9+ provides:
 
 ```java
 Byte.compareUnsigned(byte x, byte y)
 Short.compareUnsigned(short x, short y)
 ```
 
-Đây là API hiện hành, nhưng **được bổ sung sau Java 8**. Nếu mã nguồn của bạn cần biên dịch Java 8, dùng `Integer.compare(Byte.toUnsignedInt(x),Byte.toUnsignedInt(y))` và tương tự cho short. Hãy phân biệt **module học Java 8** với các bổ sung Java phiên bản mới hơn để không giới thiệu nhầm API Java 9 như API có sẵn của Java 8.
+These are current APIs, yet **were added after Java 8**. If your source must compile for Java 8, use `Integer.compare(Byte.toUnsignedInt(x),Byte.toUnsignedInt(y))` and the equivalent for `short`. Distinguish the **Java 8 learning module** from newer JDK additions so you do not mistake Java 9 APIs for Java 8 features.
 
-### Ví dụ 8 — UnsignedCompareDemo.java
+### Example 8 — `UnsignedCompareDemo.java`
 
 ```java
 public class UnsignedCompareDemo {
@@ -781,12 +781,12 @@ public class UnsignedCompareDemo {
 ```
 
 ```bash
-# Ví dụ có compareUnsigned(byte/short) yêu cầu Java 9+.
+# Example uses compareUnsigned(byte/short), requiring Java 9+.
 javac UnsignedCompareDemo.java
 java UnsignedCompareDemo
 ```
 
-Stdout trên JDK 21:
+Stdout on JDK 21:
 
 ```text
 byteSignedOrdering=true
@@ -796,34 +796,34 @@ shortSignedOrdering=true
 shortUnsignedOrdering=true
 ```
 
-Khi sort các bản ghi theo unsigned byte/short, comparator phải dùng unsigned value. Nếu dùng comparator signed cho trường protocol unsigned, dải 128..255 hoặc 32768..65535 sẽ bị sắp trước các số không âm.
+When sorting records by an unsigned `byte`/`short`, the comparator must use unsigned values. Sorting an unsigned protocol field with a signed comparator places `128..255` or `32768..65535` before non-negative values.
 
-**Không nhầm `Byte.compareUnsigned` với `Byte.toUnsignedInt`:** phương thức thứ nhất trả thứ tự hai giá trị, phương thức thứ hai trả một giá trị số unsigned.
+**Do not confuse `Byte.compareUnsigned` with `Byte.toUnsignedInt`:** the first returns the relative ordering of two values, while the second returns an unsigned numeric value.
 
-## 12. Bitfield: giải mã flag từ một byte âm
+## 12. Bitfields: decoding flags from a negative `byte`
 
-Một byte có thể chứa nhiều trường bit độc lập. Ví dụ `0b1011_0101` là:
+A single `byte` can pack multiple independent bit fields. For example, `0b1011_0101` is:
 
 ```text
 bit:       7 6 5 4 3 2 1 0
-giá trị:   1 0 1 1 0 1 0 1
+value:     1 0 1 1 0 1 0 1
 
 hex:       B5
 signed:    -75
 unsigned:  181
 ```
 
-Ta có thể tách:
+We can extract:
 
-- 4 bit cao: `1011` = 11.
-- 4 bit thấp: `0101` = 5.
+- High 4 bits: `1011` = 11.
+- Low 4 bits: `0101` = 5.
 - Bit 7: 1.
 - Bit 6: 0.
 - Bit 4: 1.
 
-Giải mã nên bắt đầu bằng `int u = Byte.toUnsignedInt(flags)` để các biểu thức shift/mask dễ suy luận.
+Decoding should start with `int u = Byte.toUnsignedInt(flags)` so shift and mask expressions are easy to reason about.
 
-### Ví dụ 9 — BitfieldDemo.java
+### Example 9 — `BitfieldDemo.java`
 
 ```java
 public class BitfieldDemo {
@@ -870,28 +870,28 @@ bit6=0
 bit4=1
 ```
 
-**Đừng suy ngữ nghĩa chỉ từ bit:** việc bit 7 có giá trị 1 có thể là flag boolean, bit trạng thái, version hoặc phần của một số nguyên; cần dựa vào đặc tả protocol. `toUnsignedInt` chỉ giúp diễn giải **giá trị số của bit pattern**, không biết cấu trúc của field.
+**Do not infer semantics from bits alone:** bit 7 being 1 could represent a boolean flag, status bit, version, or part of an integer; consult the protocol specification. `toUnsignedInt` only interprets the **numeric value of the bit pattern**, not the field layout.
 
-## 13. InputStream.read() đã trả int unsigned — đừng chuyển sớm sang byte
+## 13. `InputStream.read()` already returns an unsigned `int` — do not cast to `byte` prematurely
 
-Một điểm rất quan trọng trong `java.io`: `InputStream.read()` trả về **int**, với:
+A critical detail in `java.io`: `InputStream.read()` returns an **`int`**, with:
 
-- `0..255` cho một byte đọc thành công.
-- `-1` khi đã tới EOF.
+- `0..255` for a successfully read byte.
+- `-1` when EOF is reached.
 
-Vì sao không trả `byte`? Vì `-1` được dành làm **sentinel EOF** và các giá trị byte thật có thể gồm `0xFF`. Nếu trả signed byte, hai trường hợp này dễ bị nhầm.
+Why doesn't it return `byte`? Because `-1` is reserved as the **EOF sentinel**, while real byte values include `0xFF`. Returning a signed `byte` would conflate the two.
 
-**Sai:**
+**Wrong:**
 
 ```java
-// Phản ví dụ: làm mất thông tin EOF vs dữ liệu 0xFF.
+// Anti-pattern: conflates EOF with data byte 0xFF.
 byte raw = (byte) input.read();
 
-// Nếu input.read() trả -1 (EOF), raw = -1.
-// Nếu input.read() trả 255 (byte FF), raw cũng = -1.
+// If input.read() returns -1 (EOF), raw = -1.
+// If input.read() returns 255 (byte FF), raw is also -1.
 ```
 
-**Đúng:**
+**Right:**
 
 ```java
 int value = input.read();
@@ -899,13 +899,13 @@ int value = input.read();
 if (value == -1) {
     // EOF
 } else {
-    // value chắc chắn từ 0 tới 255.
+    // value is guaranteed to be in 0..255.
 }
 ```
 
-`DataInputStream.readUnsignedByte()` cũng trả `int` 0..255. `DataInputStream.readUnsignedShort()` trả `int` 0..65535 và đọc 2 byte big-endian. `ByteBuffer.get()` thì trả **byte signed**, nên khi đọc qua ByteBuffer cần `Byte.toUnsignedInt(buffer.get())`.
+`DataInputStream.readUnsignedByte()` also returns an `int` in `0..255`. `DataInputStream.readUnsignedShort()` returns an `int` in `0..65535` by reading 2 big-endian bytes. By contrast, `ByteBuffer.get()` returns a **signed `byte`**, so when reading via `ByteBuffer` call `Byte.toUnsignedInt(buffer.get())`.
 
-### Ví dụ 10 — StreamUnsignedDemo.java
+### Example 10 — `StreamUnsignedDemo.java`
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -957,62 +957,62 @@ eof=-1
 dataUnsignedByte=128
 ```
 
-Khi đọc byte stream theo từng byte, **giữ kết quả ở int trước khi kiểm tra EOF**. Nếu bạn đã có `byte[]` hoặc `ByteBuffer.get()`, đó là signed byte; khi protocol cần unsigned, gọi `Byte.toUnsignedInt`.
+When reading a byte stream one byte at a time, **keep the result as `int` until after checking EOF**. If you already have a `byte[]` or `ByteBuffer.get()`, you have a signed `byte`; when the protocol requires unsigned, call `Byte.toUnsignedInt`.
 
-## 14. Chuyển đổi unsigned không đồng nghĩa mở rộng số bit của protocol
+## 14. Unsigned conversion does not expand the protocol's bit width
 
-Khi gọi `Byte.toUnsignedInt`:
+When calling `Byte.toUnsignedInt`:
 
-- Số bit dữ liệu có ý nghĩa vẫn là **8**.
-- Kiểu mang kết quả là **int 32 bit**, với 24 bit cao bằng zero.
-- Không có việc tạo thêm giá trị thông tin mới.
+- Meaningful data bits remain **8**.
+- The carrier type is a **32-bit `int`**, with its upper 24 bits set to zero.
+- No new information is created.
 
-Tương tự `Short.toUnsignedInt` giữ 16 bit có ý nghĩa và thêm zero ở 16 bit cao.
+Similarly, `Short.toUnsignedInt` preserves 16 meaningful bits and zero-fills the upper 16 bits.
 
-Điều này quan trọng khi ghi dữ liệu ngược vào protocol. Một số `int 255` có thể được encode thành byte `FF` nếu hợp đồng field là uint8. Nhưng số `int 256` **không thể mã hóa nguyên vẹn bằng một byte**; cần từ chối hoặc xử lý theo chính sách dữ liệu chứ không cast âm thầm.
+This matters when writing values back to a protocol. An `int 255` can be encoded into byte `FF` if the field contract is `uint8`. However, `int 256` **cannot be encoded losslessly into a single byte**; reject or handle it per data policy rather than casting silently.
 
-### 14.1. byte và short không có toán học unsigned tự động
+### 14.1. `byte` and `short` do not have automatic unsigned arithmetic
 
-Sau khi đã có unsigned int, phép toán diễn ra theo **quy tắc int**:
+Once converted to an unsigned `int`, operations follow **`int` rules**:
 
 ```java
 int u = Byte.toUnsignedInt((byte) 255);
 
-int plusOne = u + 1; // 256, không tự wrap về 0
+int plusOne = u + 1; // 256, does not auto-wrap to 0
 ```
 
-Nếu protocol định nghĩa arithmetic modulo 256, cần áp dụng mask có chủ đích:
+If the protocol defines modulo-256 arithmetic, apply an explicit mask:
 
 ```java
 int wrapped = (u + 1) & 0xFF; // 0
 ```
 
-Không tự thêm `&0xFF` sau mọi phép cộng vì điều đó có thể **che lỗi overflow/range**. Với count, length, offset hoặc số tiền, giá trị 256 khi input chỉ cho uint8 có thể phải **báo lỗi**, không wrap.
+Do not blindly append `&0xFF` after every addition because doing so can **mask overflow/range bugs**. For counts, lengths, offsets, or monetary amounts, a value of 256 for a `uint8` input should **fail**, not wrap.
 
-### 14.2. Overflow sau khi mở rộng
+### 14.2. Overflow after widening
 
-`Short.toUnsignedInt` trả tối đa 65535, phù hợp với `int`. Nhưng phép **nhân** hai số uint16 có thể vượt `Integer.MAX_VALUE`:
+`Short.toUnsignedInt` returns at most 65535, which fits in `int`. Yet **multiplying** two `uint16` numbers can exceed `Integer.MAX_VALUE`:
 
 ```java
-// Ví dụ minh họa, Java:
+// Illustrative example, Java:
 int u = Short.toUnsignedInt((short) 0xFFFF);
 
 int overflow = u * u;        // -131071 (int overflow)
 long safe = (long) u * u;    // 4294836225
 ```
 
-Việc ép sang `long` phải xảy ra **trước phép nhân**, không phải sau:
+Promoting to `long` must occur **before the multiplication**, not afterward:
 
 ```java
-long wrong = (long) (u * u); // Kết quả int đã overflow.
-long right = (long) u * u;   // Đúng trong long.
+long wrong = (long) (u * u); // int result already overflowed.
+long right = (long) u * u;   // Exact in long.
 ```
 
-Tương tự, đối với byte unsigned (tối đa 255), các phép cộng/tích lũy với lượng dữ liệu lớn vẫn có thể vượt `int`. Chọn miền số cho **toàn bộ phép toán**, không chỉ cho một phần tử.
+Likewise, for unsigned bytes (up to 255), sums or accumulations over large datasets can still overflow `int`. Choose the numeric range for the **entire computation**, not just a single element.
 
-### 14.3. Mở rộng nguyên thủy sang long
+### 14.3. Primitive widening to `long`
 
-Khi `byte`/`short` được chuyển trực tiếp thành `long`, Java vẫn **sign-extend** nếu nguồn âm:
+When a `byte`/`short` is widened directly to `long`, Java still **sign-extends** if the source is negative:
 
 ```java
 byte b = -1;
@@ -1021,21 +1021,21 @@ long signed = b;                 // -1
 long unsigned = Byte.toUnsignedLong(b); // 255
 ```
 
-`Byte.toUnsignedLong` và `Short.toUnsignedLong` có từ Java 8, thích hợp khi caller muốn kiểu long trực tiếp. Nhưng nếu chỉ xử lý uint8/uint16 và không có lý do dùng long, `toUnsignedInt` là API rõ ràng và đủ rộng.
+`Byte.toUnsignedLong` and `Short.toUnsignedLong` have existed since Java 8 and are convenient when the caller directly wants a `long`. If you are only working with `uint8`/`uint16` and have no need for `long`, `toUnsignedInt` is clear and wide enough.
 
-## 15. Ví dụ 11 — kiểm thử toàn miền thay vì chỉ vài giá trị mẫu
+## 15. Example 11 — exhaustive testing across the full domain instead of a few samples
 
-Với byte và short, miền không quá lớn: 256 giá trị uint8 và 65.536 giá trị uint16. Vì vậy một bộ test có thể kiểm tra **tất cả** các trường hợp:
+For `byte` and `short`, the domains are small: 256 `uint8` values and 65,536 `uint16` values. A test suite can therefore verify **every single** value:
 
 ```java
 Byte.toUnsignedInt((byte)i) == i
-// với 0 <= i <= 255
+// for 0 <= i <= 255
 
 Short.toUnsignedInt((short)i) == i
-// với 0 <= i <= 65535
+// for 0 <= i <= 65535
 ```
 
-### ExhaustiveRoundTripDemo.java
+### `ExhaustiveRoundTripDemo.java`
 
 ```java
 public class ExhaustiveRoundTripDemo {
@@ -1081,13 +1081,13 @@ shortCases=65536
 shortMismatches=0
 ```
 
-Bài test đã đi qua **toàn bộ miền unsigned byte và short**. Đây là phép kiểm tra rất mạnh cho round-trip của phép ép bit và `toUnsignedInt`, nhưng **không tự kiểm tra** endianness, giới hạn độ dài packet hoặc các quy tắc nghiệp vụ của protocol; chúng cần test riêng.
+This test exhaustively covers **the entire unsigned `byte` and `short` domains**. It strongly verifies the bit-cast and `toUnsignedInt` round-trip, yet **does not automatically test** endianness, packet length limits, or protocol business rules; those require separate tests.
 
-## 16. Sự khác biệt với char, int và các API unsigned khác
+## 16. Differences from `char`, `int`, and other unsigned APIs
 
-### 16.1. char được mở rộng theo zero extension
+### 16.1. `char` widens via zero extension
 
-`char` trong Java là kiểu 16 bit không dấu dùng cho **UTF-16 code unit**, không phải một số short signed. Khi chuyển `char` sang `int`, Java **zero-extend** chứ không sign-extend:
+`char` in Java is a 16-bit unsigned type for **UTF-16 code units**, not a signed `short`. When converting `char` to `int`, Java **zero-extends** rather than sign-extending:
 
 ```java
 char c = '\uFFFF';
@@ -1100,54 +1100,54 @@ int fromShort = s; // -1
 int interpreted = Short.toUnsignedInt(s); // 65535
 ```
 
-**Không coi char là kiểu uint16 thay thế trong mọi API:** `char` có vai trò xử lý ký tự/code units; việc dùng nó làm số của protocol có thể gây nhầm lẫn tên trường và ý nghĩa dữ liệu. Với unsigned short binary, dùng `int` trong phần tính toán và `short`/`byte[]` ở ranh giới lưu trữ là dễ hiểu hơn.
+**Do not treat `char` as a general-purpose `uint16` substitute in APIs:** `char` exists for characters and code units; using it for protocol numbers confuses field names and data semantics. For binary unsigned shorts, keeping `int` in computations and `short`/`byte[]` at storage boundaries is much clearer.
 
-### 16.2. Integer.toUnsignedLong không giống Short.toUnsignedInt
+### 16.2. `Integer.toUnsignedLong` is not `Short.toUnsignedInt`
 
-Một `int` có 32 bit signed; `Integer.toUnsignedLong(int)` diễn giải nó như uint32 và trả `long` trong miền 0..4294967295. Nó là ví dụ tương tự nhưng ngoài trọng tâm 8/16 bit của bài.
+An `int` has 32 signed bits; `Integer.toUnsignedLong(int)` interprets it as `uint32` and returns a `long` in `0..4294967295`. It is an analogous utility, though outside the 8/16-bit focus of this lesson.
 
-Các hàm `Byte.toUnsignedInt`, `Short.toUnsignedInt`, `Byte.toUnsignedLong`, `Short.toUnsignedLong` đã có từ **Java 8**. `Byte.compareUnsigned` và `Short.compareUnsigned` xuất hiện ở **Java 9**. Nếu codebase có yêu cầu source/target Java 8, cân nhắc version của API khi biên dịch; không vì tính năng còn mới hơn mà lầm rằng nó là thành phần Java 8.
+`Byte.toUnsignedInt`, `Short.toUnsignedInt`, `Byte.toUnsignedLong`, and `Short.toUnsignedLong` have existed since **Java 8**. `Byte.compareUnsigned` and `Short.compareUnsigned` appeared in **Java 9**. If your codebase enforces Java 8 source/target compatibility, check API versions when compiling; do not mistake newer features for Java 8 APIs.
 
-### 16.3. Không phải số âm nào cũng “nên chuyển unsigned”
+### 16.3. Not every negative number "should be converted to unsigned"
 
-Không bao giờ tự áp dụng `Byte.toUnsignedInt` cho mọi `byte` âm. Nếu giá trị trong một dữ liệu y tế/âm thanh được **quy định signed** thì `-1` thật sự có ý nghĩa -1. Chuyển sang 255 sẽ **sai ngữ nghĩa**. Hãy đọc schema/data format trước: unsigned conversion chỉ đúng khi field được **định nghĩa là không dấu**.
+Never blindly apply `Byte.toUnsignedInt` to every negative `byte`. If a value in medical or audio data is **specified as signed**, `-1` genuinely means -1. Converting it to 255 would **corrupt semantics**. Read the schema/data format first: unsigned conversion is valid only when the field is **defined as unsigned**.
 
-## 17. Một số tình huống ứng dụng thực tế
+## 17. Practical application scenarios
 
-| Dữ liệu | Kiểu lưu/đọc | Cách diễn giải đúng |
+| Data | Storage/read type | Correct interpretation |
 | --- | --- | --- |
-| Một kênh pixel 8 bit theo quy định unsigned | `byte` trong mảng | `Byte.toUnsignedInt(pixel)` |
-| Octet của địa chỉ IPv4 | `byte` | 0..255 qua `toUnsignedInt` |
-| Byte flags của header | `byte` | `int u=Byte.toUnsignedInt(b)` rồi mask/shift |
-| Số thứ tự 16 bit unsigned | `short` | `Short.toUnsignedInt(s)` |
-| Hai byte big-endian tạo uint16 | `byte[2]` | `(u0<<8)\|u1` |
-| Đọc 2 byte từ DataInputStream | `int` | `readUnsignedShort()` vốn unsigned |
-| ByteBuffer.getShort() | `short` | `Short.toUnsignedInt(buffer.getShort())` |
-| InputStream.read() | `int` | Đã là 0..255; -1 dành cho EOF |
-| Nạp text "255" vào uint8 | `int` parse | `Integer.parseInt`, validate 0..255, cast |
-| Nhân hai uint16 | `int` input | Convert sang `long` trước phép nhân |
-| Sort unsigned byte | `byte` | `Byte.compareUnsigned` (Java 9+) hoặc convert rồi compare |
-| Ngày/giá trị được quy định signed | `byte`/`short` | Giữ signed, **không** tự convert |
+| 8-bit unsigned pixel channel | `byte` in array | `Byte.toUnsignedInt(pixel)` |
+| IPv4 address octet | `byte` | `0..255` via `toUnsignedInt` |
+| Header flags byte | `byte` | `int u=Byte.toUnsignedInt(b)` then mask/shift |
+| 16-bit unsigned sequence number | `short` | `Short.toUnsignedInt(s)` |
+| Two big-endian bytes forming `uint16` | `byte[2]` | `(u0<<8)\|u1` |
+| Reading 2 bytes from `DataInputStream` | `int` | `readUnsignedShort()` is already unsigned |
+| `ByteBuffer.getShort()` | `short` | `Short.toUnsignedInt(buffer.getShort())` |
+| `InputStream.read()` | `int` | Already `0..255`; `-1` means EOF |
+| Parsing `"255"` into `uint8` | `int` parse | `Integer.parseInt`, validate `0..255`, cast |
+| Multiplying two `uint16` values | `int` inputs | Convert to `long` before multiplying |
+| Sorting unsigned bytes | `byte` | `Byte.compareUnsigned` (Java 9+) or convert then compare |
+| Signed offset/sample values | `byte`/`short` | Keep signed; **do not** auto-convert |
 
-### 17.1. Đọc độ dài và offset từ dữ liệu không tin cậy
+### 17.1. Reading lengths and offsets from untrusted data
 
-Một protocol có trường length uint16 được đọc bằng `Short.toUnsignedInt` có thể trả tới 65535. Nhưng trước khi dùng làm offset/index phải xác minh:
+A protocol with a `uint16` length field read via `Short.toUnsignedInt` can return up to 65535. Before using it as an offset or index, verify:
 
-- Buffer còn đủ byte để đọc header.
-- Endian đúng.
-- Trường length hợp lệ với spec, không vượt max business.
-- Không vượt `remaining()` của buffer khi đọc payload.
-- Khi tính `offset + length`, tránh overflow và kiểm tra ranh giới.
-- Không dùng giá trị length âm theo signed khiến validation sai.
+- The buffer has enough bytes to read the header.
+- Endianness is right.
+- The length field satisfies the spec and does not exceed business maximums.
+- It does not exceed `buffer.remaining()` when reading the payload.
+- When computing `offset + length`, prevent overflow and check bounds.
+- No signed-negative length is slipping past validation.
 
-**Unsigned conversion không phải validation.** Nó chỉ biến bit thành một số không âm phù hợp miền biểu diễn; còn quy tắc protocol và kiểm tra an toàn bộ nhớ vẫn phải thực hiện.
+**Unsigned conversion is not validation.** It merely turns bits into a non-negative number fitting the representable range; protocol rules and memory safety bounds still must be enforced.
 
-### 17.2. Ghi lại giá trị unsigned
+### 17.2. Writing unsigned values back
 
-Nếu API nhận `int` trong miền 0..255, bạn có thể cast xuống `byte` để **lưu đúng 8 bit** sau khi validate. Khi ghi `OutputStream.write(int)`, nó ghi 8 bit thấp của int; nếu cần bảo toàn contract uint8, vẫn phải validate input trước khi gọi:
+If an API accepts an `int` in `0..255`, you may cast down to `byte` to **store the exact 8 bits** after validation. When calling `OutputStream.write(int)`, it writes the lowest 8 bits of the `int`; to preserve the `uint8` contract, validate the input beforehand:
 
 ```java
-// Đoạn minh họa:
+// Illustrative snippet:
 int code = 255;
 
 if (code < 0 || code > 255) {
@@ -1157,208 +1157,208 @@ if (code < 0 || code > 255) {
 output.write(code);
 ```
 
-Lời gọi `write(256)` sẽ chỉ ghi byte thấp `00` theo API, không tự báo rằng dữ liệu đầu vào ngoài miền unsigned byte. Vì thế **kiểm tra phạm vi trước khi ghi**, đừng phụ thuộc cast/bit truncation để làm validation.
+Calling `write(256)` simply writes the low byte `00` per API contract without reporting out-of-range input. Therefore **validate range before writing**, rather than relying on casting or bit truncation for validation.
 
-## 18. Các lỗi phổ biến cần tránh
+## 18. Common mistakes to avoid
 
-### Lỗi 1 — Cho rằng ép kiểu (int) là unsigned conversion
+### Mistake 1 — Assuming `(int)` cast performs unsigned conversion
 
-`(int)((byte)0xFF)` bằng -1, không phải 255. Dùng `Byte.toUnsignedInt`.
+`(int)((byte)0xFF)` equals -1, not 255. Use `Byte.toUnsignedInt`.
 
-### Lỗi 2 — Cho rằng mở rộng long tự zero-extend
+### Mistake 2 — Assuming widening to `long` zero-extends
 
-`long x = (byte)-1` vẫn là -1. Dùng `Byte.toUnsignedLong` nếu cần 255.
+`long x = (byte)-1` is still -1. Use `Byte.toUnsignedLong` if you need 255.
 
-### Lỗi 3 — Coi short unsigned luôn có thể chứa bằng short signed dương
+### Mistake 3 — Thinking an unsigned `short` can always fit as a positive signed `short`
 
-`65535` không thể là giá trị dương của `short`; lưu bits bằng `(short)65535` rồi dùng `Short.toUnsignedInt` để đọc số.
+`65535` cannot be a positive `short` value; store the bits via `(short)65535` and read the number back with `Short.toUnsignedInt`.
 
-### Lỗi 4 — Cast trước khi kiểm tra phạm vi
+### Mistake 4 — Casting before range validation
 
-`(byte)256` thành 0; `(short)65536` thành 0. Validate `0..255`/`0..65535` ở `int` trước.
+`(byte)256` becomes 0; `(short)65536` becomes 0. Validate `0..255`/`0..65535` as `int` first.
 
-### Lỗi 5 — Dùng Byte.parseByte("255") đọc uint8
+### Mistake 5 — Using `Byte.parseByte("255")` to read `uint8`
 
-Parser này dành cho signed byte. Dùng `Integer.parseInt` và kiểm tra miền.
+That parser expects a signed `byte`. Use `Integer.parseInt` and validate the range.
 
-### Lỗi 6 — Thực hiện phép dịch >>> trực tiếp trên byte âm
+### Mistake 6 — Applying `>>>` directly on a negative `byte`
 
-Operand được sign-extend lên int. Dùng `Byte.toUnsignedInt` hoặc mask trước khi shift.
+The operand gets sign-extended to `int`. Use `Byte.toUnsignedInt` or mask before shifting.
 
-### Lỗi 7 — Ghép hai byte bằng shift/OR không mask
+### Mistake 7 — Combining two bytes with shift/OR without masking
 
-Byte âm bị sign extension. Đổi từng byte sang unsigned int trước khi ghép.
+Negative bytes undergo sign extension. Convert each byte to unsigned `int` before combining.
 
-### Lỗi 8 — Nhầm endian với signedness
+### Mistake 8 — Confusing endianness with signedness
 
-`Short.toUnsignedInt` không sửa byte order. Phải chọn big/little-endian theo format.
+`Short.toUnsignedInt` does not fix byte order. Select big/little-endian according to the format.
 
-### Lỗi 9 — Chuyển InputStream.read() thành byte trước khi kiểm tra EOF
+### Mistake 9 — Casting `InputStream.read()` to `byte` before checking EOF
 
-`-1` (EOF) và `255` (FF) đều thành byte -1. Giữ kết quả int cho tới khi kiểm tra EOF.
+`-1` (EOF) and `255` (FF) both become `byte` -1. Keep the result in `int` until after checking EOF.
 
-### Lỗi 10 — Dùng Arrays.toString(byte[]) để diễn giải octet unsigned
+### Mistake 10 — Using `Arrays.toString(byte[])` to read unsigned octets
 
-Nó in số signed. In qua `Byte.toUnsignedInt` khi format dữ liệu là unsigned.
+It prints signed values. Format via `Byte.toUnsignedInt` when displaying unsigned data.
 
-### Lỗi 11 — Dùng Byte.compare khi cần thứ tự unsigned
+### Mistake 11 — Using `Byte.compare` when unsigned ordering is required
 
-Các octet ≥128 sẽ là số âm, nên sort không đúng. Dùng `compareUnsigned` (Java 9+) hoặc so giá trị đã convert.
+Octets `≥128` are negative, so sorting is wrong. Use `compareUnsigned` (Java 9+) or compare converted values.
 
-### Lỗi 12 — Sử dụng compareUnsigned không kiểm tra yêu cầu Java 8
+### Mistake 12 — Calling `compareUnsigned` without checking Java 8 compatibility
 
-`Byte.compareUnsigned`/`Short.compareUnsigned` từ Java 9; nếu source Java 8, dùng `Integer.compare(Byte.toUnsignedInt(...),...)`.
+`Byte.compareUnsigned`/`Short.compareUnsigned` were added in Java 9; for Java 8 source, use `Integer.compare(Byte.toUnsignedInt(...),...)`.
 
-### Lỗi 13 — Nghĩ sau khi toUnsignedInt thì mọi phép toán không thể overflow
+### Mistake 13 — Thinking `toUnsignedInt` prevents all subsequent overflow
 
-`int u=65535; u*u` có thể overflow. Đưa phép toán cần miền lớn lên `long` trước khi tính.
+`int u=65535; u*u` overflows. Promote operations needing larger ranges to `long` beforehand.
 
-### Lỗi 14 — Mask mọi kết quả tính toán để “cho vừa”
+### Mistake 14 — Masking every computed result to "make it fit"
 
-`(value & 0xFF)` là modulo 256, có thể che giá trị ngoài miền. Chỉ dùng khi protocol định nghĩa wrap.
+`(value & 0xFF)` is modulo 256, which hides out-of-range values. Use it only when the protocol specifies wrapping.
 
-### Lỗi 15 — Mặc định mọi dữ liệu byte âm đều phải unsigned
+### Mistake 15 — Assuming every negative `byte` must be unsigned
 
-Nếu field quy định signed, kết quả -1 có thể là giá trị hợp lệ. Schema quyết định.
+If a field is specified as signed, -1 can be a valid value. The schema decides.
 
-### Lỗi 16 — Lẫn chiều rộng lưu trữ và chiều rộng giá trị xử lý
+### Mistake 16 — Confusing storage width with value container width
 
-`Byte.toUnsignedInt` trả int 32 bit nhưng dữ liệu vẫn chỉ chứa 8 bit thông tin; không thay kích thước payload.
+`Byte.toUnsignedInt` returns a 32-bit `int`, yet the data still represents only 8 bits of information; payload size does not change.
 
-### Lỗi 17 — Dùng char thay short unsigned mà không có lý do
+### Mistake 17 — Using `char` in place of unsigned `short` without reason
 
-`char` là UTF-16 code unit; có quy tắc zero-extension riêng, nhưng không phải một kiểu numeric uint16 tổng quát phù hợp mọi API.
+`char` is a UTF-16 code unit; it has zero-extension rules, yet is not a general numeric `uint16` type suited to arbitrary APIs.
 
-### Lỗi 18 — Đọc field length mà không kiểm tra remaining/buffer bounds
+### Mistake 18 — Reading a length field without checking `remaining()`/buffer bounds
 
-Unsigned 0..65535 không có nghĩa giá trị đó hợp lệ với kích thước packet thực tế. Validate length và offset.
+Unsigned `0..65535` does not imply the value is valid for the actual packet size. Validate both length and offsets.
 
-## 19. Checklist khi code review
+## 19. Code review checklist
 
-1. Data format định nghĩa field là signed hay unsigned?
-2. Field có độ rộng 8 hay 16 bit?
-3. Kiểu lưu bit là byte, short, byte array hay ByteBuffer?
-4. Dữ liệu từ `InputStream.read` đã được trả dưới dạng int 0..255 chưa?
-5. Có kiểm tra EOF ở int trước khi cast sang byte không?
-6. Khi mở rộng byte/short, cần sign extension hay zero extension?
-7. Có dùng `Byte.toUnsignedInt`/`Short.toUnsignedInt` thay cho cast `(int)` khi cần unsigned không?
-8. Nếu dùng mask, mask đã đúng `0xFF` hoặc `0xFFFF` chưa?
-9. Phép shift có chạy trên int đã được zero-extend chưa?
-10. Có xác định big/little-endian trước khi ghép nhiều byte không?
-11. `ByteBuffer.getShort` được convert nếu field là uint16 chưa?
-12. Input text được parse trong kiểu đủ rộng rồi validate 0..255/0..65535 chưa?
-13. Có cast xuống byte/short **sau khi** validate không?
-14. Các trường length, offset, count có kiểm tra giới hạn business/buffer không?
-15. Có tránh overflow trong cộng/nhân bằng `long` trước phép toán cần thiết không?
-16. Khi sort/compare, semantics có phải unsigned không?
-17. Có xét phiên bản JDK trước khi dùng `Byte.compareUnsigned`/`Short.compareUnsigned` không?
-18. Có test 0, max signed, min signed và max unsigned chưa?
-19. Có test byte `0x80`, `0xFF` và short `0x8000`, `0xFFFF` chưa?
-20. Có test endianness với cặp byte khác nhau như `AB CD` chưa?
-21. Có test toàn bộ 256/65536 trường hợp round-trip khi điều kiện cho phép không?
-22. Có tránh nhầm một giá trị unsigned hợp lệ với lỗi EOF hoặc dấu âm không?
-23. Nếu ghi ra protocol, có validate trước khi `OutputStream.write` hoặc cast không?
-24. Log/hiển thị của các octet unsigned có phản ánh đúng giá trị 0..255 không?
-25. Có tài liệu hóa field interpretation để người bảo trì không đoán từ kiểu Java không?
+1. Does the data format define the field as signed or unsigned?
+2. Is the field 8 or 16 bits wide?
+3. Is the bit container a `byte`, `short`, `byte[]`, or `ByteBuffer`?
+4. Is `InputStream.read` handled as an `int` in `0..255`?
+5. Is EOF checked on `int` before casting to `byte`?
+6. When widening `byte`/`short`, is sign extension or zero extension needed?
+7. Are `Byte.toUnsignedInt`/`Short.toUnsignedInt` used instead of `(int)` casts when unsigned is needed?
+8. If using masks, are `0xFF` and `0xFFFF` applied accurately?
+9. Do shifts run on an `int` that has already been zero-extended?
+10. Is big/little-endian determined before combining multiple bytes?
+11. Is `ByteBuffer.getShort` converted when the field is `uint16`?
+12. Is text input parsed into a wide type and validated against `0..255`/`0..65535`?
+13. Does narrowing cast to `byte`/`short` occur **after** validation?
+14. Are length, offset, and count fields checked against business and buffer bounds?
+15. Is overflow in additions/multiplications avoided by using `long` before the operation where needed?
+16. When sorting or comparing, are the semantics unsigned?
+17. Was the target JDK version checked before using `Byte.compareUnsigned`/`Short.compareUnsigned`?
+18. Are `0`, max signed, min signed, and max unsigned tested?
+19. Are byte `0x80`, `0xFF` and short `0x8000`, `0xFFFF` tested?
+20. Is endianness tested with asymmetric byte pairs like `AB CD`?
+21. Are all 256/65,536 round-trip cases tested when feasible?
+22. Are valid unsigned values prevented from being confused with EOF or negative errors?
+23. When writing to a protocol, is range validated before `OutputStream.write` or casting?
+24. Do logs/displays of unsigned octets show `0..255` accurately?
+25. Is field interpretation documented so maintainers do not guess from the Java type?
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-**1.** `byte b=(byte)0xFF; int x=b;` — x bằng bao nhiêu?
+**1.** `byte b=(byte)0xFF; int x=b;` — what is `x`?
 
-**Đáp án:** -1 do sign extension.
+**Answer:** -1 due to sign extension.
 
-**2.** `Byte.toUnsignedInt((byte)0xFF)` bằng bao nhiêu?
+**2.** What is `Byte.toUnsignedInt((byte)0xFF)`?
 
-**Đáp án:** 255.
+**Answer:** 255.
 
-**3.** `Short.toUnsignedInt((short)0xFFFF)` bằng bao nhiêu?
+**3.** What is `Short.toUnsignedInt((short)0xFFFF)`?
 
-**Đáp án:** 65535.
+**Answer:** 65535.
 
-**4.** `(int)(short)-1` có phải 65535 không?
+**4.** Is `(int)(short)-1` equal to 65535?
 
-**Đáp án:** Không, nó là -1.
+**Answer:** No, it is -1.
 
-**5.** Hai biểu thức `Byte.toUnsignedInt(b)` và `b & 0xFF` có cùng giá trị không?
+**5.** Do `Byte.toUnsignedInt(b)` and `b & 0xFF` always have the same value?
 
-**Đáp án:** Có, đối với mọi `byte b`.
+**Answer:** Yes, for every `byte b`.
 
-**6.** Với short thì mask phù hợp là gì?
+**6.** What is the matching mask for `short`?
 
-**Đáp án:** `s & 0xFFFF`.
+**Answer:** `s & 0xFFFF`.
 
-**7.** Khi nào `(byte)255` có thể là cách lưu dữ liệu đúng?
+**7.** When can `(byte)255` be a valid way to store data?
 
-**Đáp án:** Khi input đã được xác nhận là unsigned 8-bit value và cần lưu đúng 8 bit `FF`. Giá trị `byte` sẽ hiển thị -1.
+**Answer:** When the input has been validated as an unsigned 8-bit value and you need to store the exact 8 bits `FF`. The `byte` value displays as -1.
 
-**8.** Vì sao `Byte.parseByte("255")` ném lỗi?
+**8.** Why does `Byte.parseByte("255")` throw an error?
 
-**Đáp án:** Vì parser nhận signed byte tối đa 127.
+**Answer:** Because the parser accepts signed bytes up to 127.
 
-**9.** `InputStream.read()` trả gì cho byte `FF`?
+**9.** What does `InputStream.read()` return for byte `FF`?
 
-**Đáp án:** 255, không phải -1.
+**Answer:** 255, not -1.
 
-**10.** `InputStream.read()` trả `-1` khi nào?
+**10.** When does `InputStream.read()` return `-1`?
 
-**Đáp án:** Khi EOF.
+**Answer:** At EOF.
 
-**11.** Vì sao `b>>>4` với b=(byte)F0 không ra 15?
+**11.** Why does `b>>>4` with `b=(byte)0xF0` not evaluate to 15?
 
-**Đáp án:** Vì b được sign-extend thành int trước khi shift logic.
+**Answer:** Because `b` is sign-extended to `int` before the logical right shift.
 
-**12.** Hai byte `FF FE` big-endian tạo uint16 bao nhiêu?
+**12.** What `uint16` value do big-endian bytes `FF FE` form?
 
-**Đáp án:** 65534.
+**Answer:** 65534.
 
-**13.** ByteBuffer.getShort() trả signed hay unsigned short?
+**13.** Does `ByteBuffer.getShort()` return a signed or unsigned `short`?
 
-**Đáp án:** Signed short. Dùng `Short.toUnsignedInt` nếu field là unsigned.
+**Answer:** Signed `short`. Call `Short.toUnsignedInt` if the field is unsigned.
 
-**14.** Big-endian `AB CD` và little-endian `AB CD` có cùng giá trị uint16 không?
+**14.** Do big-endian `AB CD` and little-endian `AB CD` represent the same `uint16` value?
 
-**Đáp án:** Không; lần lượt 43981 và 52651.
+**Answer:** No; they represent 43981 and 52651, respectively.
 
-**15.** Byte.compareUnsigned có từ Java 8 không?
+**15.** Has `Byte.compareUnsigned` existed since Java 8?
 
-**Đáp án:** Không, từ Java 9. Java 8 có thể so `Integer.compare(Byte.toUnsignedInt(a),Byte.toUnsignedInt(b))`.
+**Answer:** No, since Java 9. Java 8 can compare `Integer.compare(Byte.toUnsignedInt(a),Byte.toUnsignedInt(b))`.
 
-**16.** `Byte.toUnsignedInt` có thay đổi bit trong byte gốc không?
+**16.** Does `Byte.toUnsignedInt` modify the bits in the original `byte`?
 
-**Đáp án:** Không, chỉ diễn giải bằng int với zero extension.
+**Answer:** No, it only interprets them as an `int` via zero extension.
 
-**17.** Vì sao `65535*65535` nguy hiểm trong int?
+**17.** Why is `65535*65535` dangerous in `int`?
 
-**Đáp án:** Kết quả 4294836225 vượt miền int signed, cần long trước khi nhân.
+**Answer:** The product 4294836225 exceeds the signed `int` range; convert to `long` before multiplying.
 
-**18.** char và short được widen lên int giống nhau không?
+**18.** Are `char` and `short` widened to `int` the same way?
 
-**Đáp án:** Không; char zero-extend, short signed sign-extend.
+**Answer:** No; `char` zero-extends, while signed `short` sign-extends.
 
-**19.** Vì sao test toàn 65.536 giá trị short có ích?
+**19.** Why is testing all 65,536 `short` values useful?
 
-**Đáp án:** Xác minh round-trip bit interpretation của mọi uint16, không bỏ sót ranh giới.
+**Answer:** It exhaustively verifies round-trip bit interpretation for every `uint16`, leaving no boundary untested.
 
-**20.** Có nên luôn áp dụng toUnsignedInt cho một byte âm không?
+**20.** Should you always apply `toUnsignedInt` to any negative `byte`?
 
-**Đáp án:** Không, chỉ khi định dạng dữ liệu quy định field unsigned.
+**Answer:** No, only when the data format specifies the field as unsigned.
 
-**21.** Nếu uint8 field chứa 256, cast về byte rồi lấy unsigned lại có phục hồi được 256 không?
+**21.** If a `uint8` field holds 256, can casting to `byte` and reading back as unsigned recover 256?
 
-**Đáp án:** Không, sẽ thu được 0 vì 256 không nằm trong 8 bit.
+**Answer:** No, you get 0 because 256 does not fit in 8 bits.
 
-**22.** Dùng toUnsignedInt cho field length đã đủ bảo vệ việc đọc buffer chưa?
+**22.** Is calling `toUnsignedInt` on a length field enough to make buffer reads safe?
 
-**Đáp án:** Chưa; còn cần kiểm tra tính hợp lệ của length, buffer remaining và overflow offset.
+**Answer:** Not yet; you still must validate length bounds, `buffer.remaining()`, and offset overflow.
 
-## 21. Tài liệu chính thức còn áp dụng
+## 21. Maintained official documentation
 
 - [Oracle Java SE 25 — Byte](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Byte.html): `toUnsignedInt`, `toUnsignedLong`, `compareUnsigned`, signed `parseByte`.
 - [Oracle Java SE 25 — Short](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Short.html): `toUnsignedInt`, `toUnsignedLong`, `compareUnsigned`, `parseShort`.
-- [Java Language Specification `5.1.2 — Widening Primitive Conversion](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html): sign extension của signed integers, zero extension của `char`.
-- [Oracle Java SE 25 — InputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStream.html): `read()` trả int 0..255 hoặc -1 khi EOF.
+- [Java Language Specification §5.1.2 — Widening Primitive Conversion](https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html): sign extension of signed integers, zero extension of `char`.
+- [Oracle Java SE 25 — InputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/InputStream.html): `read()` returns `int` `0..255` or `-1` on EOF.
 - [Oracle Java SE 25 — DataInputStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/DataInputStream.html): `readUnsignedByte()`/`readUnsignedShort()`.
-- [Oracle Java SE 25 — ByteBuffer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/ByteBuffer.html): `get()`, `getShort()` và byte order.
-- [Oracle Java SE 25 — Integer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html): `parseInt` và công cụ diễn giải số nguyên.
+- [Oracle Java SE 25 — ByteBuffer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/ByteBuffer.html): `get()`, `getShort()`, and byte order.
+- [Oracle Java SE 25 — Integer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Integer.html): `parseInt` and integer interpretation utilities.
 
-**Ghi nhớ:** `byte`/`short` luôn có dấu trong Java; ép rộng bằng `(int)` là **sign extension**. `Byte.toUnsignedInt` và `Short.toUnsignedInt` là **zero extension theo độ rộng 8/16 bit**, trả các miền số 0..255 và 0..65535. Chúng **không thay bit gốc**, không tự xử lý endianness, overflow, validation hay cấu trúc protocol. Hãy chuyển sang unsigned `int` khi ý nghĩa dữ liệu yêu cầu, kiểm tra range trước khi ghi/cast, và giữ kiểu đủ rộng cho các phép toán tiếp theo.
+**Key takeaway:** `byte`/`short` are always signed in Java; widening via `(int)` performs **sign extension**. `Byte.toUnsignedInt` and `Short.toUnsignedInt` perform **zero extension at 8/16-bit width**, yielding ranges `0..255` and `0..65535`. They **do not alter the underlying bits**, nor do they automatically handle endianness, overflow, validation, or protocol framing. Convert to unsigned `int` when data semantics call for it, validate range before writing/casting, and keep types wide enough for subsequent arithmetic.

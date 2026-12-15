@@ -1,20 +1,20 @@
-# Đối chiếu số liệu với JFR và công cụ hệ điều hành
+# Cross-Checking Metrics with JFR and Operating System Tools
 
-> **Ngữ cảnh:** Java 14 → *Số liệu hệ thống* → **Đối chiếu số liệu với JFR và công cụ hệ điều hành**. JFR Event Streaming có từ Java 14 (JEP 349) và vẫn được hỗ trợ trên JDK hiện đại. Bài dùng **Java 17+**, `jdk.jfr`, `jdk.management`, `jcmd` và `jfr`; không sử dụng những cờ JFR thương mại cũ hoặc phương thức MXBean đã deprecated.
+> **Context:** Java 14 → *System Metrics* → **Cross-Checking Metrics with JFR and Operating System Tools**. JFR Event Streaming was introduced in Java 14 (JEP 349) and remains supported in modern JDKs. This lesson uses **Java 17+**, `jdk.jfr`, `jdk.management`, `jcmd`, and `jfr`; it avoids old commercial JFR flags or deprecated MXBean methods.
 
-## 1. Nguyên tắc: khác số không có nghĩa một công cụ đo sai
+## 1. Principle: Differing Numbers Do Not Mean One Tool Is Wrong
 
-Một JVM có thể được JFR báo **CPU khoảng 20%**, trong khi Linux `top` hiện **160% CPU cho process Java**. JVM heap có thể đang dùng **500 MiB** trong khi RSS của process là **900 MiB**, và `jdk.PhysicalMemory` cho thấy tổng memory hệ thống đang dùng **24 GiB**. Những số này **có thể đều đúng**, bởi chúng đo phạm vi và đơn vị khác nhau.
+A JVM may have JFR report **around 20% CPU**, while Linux `top` displays **160% CPU for the Java process**. The JVM heap might be using **500 MiB** while process RSS is **900 MiB**, and `jdk.PhysicalMemory` shows **24 GiB** total system memory in use. All of these numbers **can be simultaneously true**, because they measure different scopes and units.
 
-Để đối chiếu phải thống nhất ít nhất năm yếu tố:
+To reconcile them, you must align at least five factors:
 
-1. **Scope:** host/máy, môi trường VM/container, cgroup, JVM process, Java thread hay Java heap?
-2. **Đơn vị:** CPU fraction trong `[0,1]`, phần trăm, nanoseconds, seconds, bytes, KiB, MiB hay page count?
-3. **Kiểu metric:** giá trị tức thời (*gauge*), counter tích lũy, trung bình trong một khoảng hay thời lượng event?
-4. **Thời gian:** khoảng lấy mẫu, UTC timestamp, thời điểm callback hay event start/end; độ lệch đồng hồ?
-5. **Nguồn và cấu hình:** JDK/version, JFR settings/period, OS tool/counter, virtual machine, quota, quyền đọc và container boundaries?
+1. **Scope:** host/machine, VM/container environment, cgroup, JVM process, Java thread, or Java heap?
+2. **Unit:** CPU fraction in `[0,1]`, percentage, nanoseconds, seconds, bytes, KiB, MiB, or page count?
+3. **Metric type:** instantaneous value (*gauge*), cumulative counter, interval average, or event duration?
+4. **Time:** sampling interval, UTC timestamp, callback instant vs. event start/end; clock skew?
+5. **Source and configuration:** JDK/version, JFR settings/period, OS tool/counter, virtual machine, quotas, read permissions, and container boundaries?
 
-**Không so trực tiếp** Java heap với RAM toàn máy; không so một số CPU time cộng dồn với CPU load gần đây; không yêu cầu JFR periodic sample và một OS snapshot xảy ra ở **hai thời điểm khác nhau** phải bằng nhau.
+**Never compare directly:** Java heap with total machine RAM; cumulative CPU time with recent CPU load; or require a JFR periodic sample and an OS snapshot taken at **two different instants** to match identically.
 
 ~~~text
 JVM application
@@ -23,65 +23,65 @@ JVM application
   +-- OS: process CPU, RSS, virtual memory, host RAM
   +-- cgroup: container CPU quota, usage, memory limits
                        |
-                 Căn phạm vi + PID
-                 Căn thời gian + units
+                 Align scope + PID
+                 Align time + units
                        |
-                Kiểm tra giả thuyết
+                 Test hypotheses
 ~~~
 
-JFR bổ trợ công cụ OS: JFR biết **bối cảnh JVM**, còn OS biết **tài nguyên process và host**. Kết hợp cả hai giúp tránh quy kết nguyên nhân sai.
+JFR complements OS tools: JFR understands **JVM context**, while the OS understands **process and host resources**. Combining both helps avoid misattributing root causes.
 
-## 2. Bảng ghép metric theo đúng đại lượng
+## 2. Metric Matching Table by Exact Quantity
 
-| Câu hỏi | JFR hoặc API Java | OS tool tương ứng | Không được nhầm |
+| Question | JFR or Java API | Corresponding OS Tool | Do Not Confuse With |
 | --- | --- | --- | --- |
-| CPU toàn máy/môi trường bao nhiêu? | `jdk.CPULoad.machineTotal`, `OperatingSystemMXBean.getCpuLoad()` | Linux `top`/`sar`; Windows Processor counter; macOS `top` | Không phải CPU chỉ của JVM |
-| JVM process dùng CPU bao nhiêu? | `jdk.CPULoad.jvmUser+jvmSystem`, `getProcessCpuLoad()` | `pidstat -u`, `ps %cpu`, process counters | Normalize per-core vs tổng CPUs |
-| CPU time tích lũy? | `getProcessCpuTime()` (nanoseconds) | `Get-Process.CPU` (seconds), `/proc/PID/stat` | Counter tích lũy, không phải tải tức thời |
-| Java heap used? | `MemoryMXBean.getHeapMemoryUsage().getUsed()`; `jdk.GCHeapSummary` | `jcmd PID GC.heap_info` | Heap không bằng process RSS |
-| Memory toàn môi trường? | `jdk.PhysicalMemory.totalSize/usedSize`; `getTotalMemorySize()` | `free -h`, `/proc/meminfo`, Windows RAM counters | Không phải RAM riêng Java |
-| Resident process memory? | Không có một JFR event luôn tương đương RSS | `ps rss`, `/proc/PID/status`, Windows WorkingSet64 | Có native, mappings, shared memory |
-| Hoạt động GC? | `jdk.GarbageCollection`, `jdk.GCHeapSummary` | `-Xlog:gc*`, heap diagnostics | GC pause khác response latency |
-| Java/OS threads? | `ThreadMXBean`, JFR thread events | `pidstat -t`, `ps -L` | Virtual threads không nhất thiết có OS thread 1:1 |
-| Container CPU/RAM? | JVM environment-specific views | cgroup v2 `cpu.stat`, `memory.current` | Counter của cả cgroup, không chỉ một PID |
+| How much CPU is the whole machine/environment using? | `jdk.CPULoad.machineTotal`, `OperatingSystemMXBean.getCpuLoad()` | Linux `top`/`sar`; Windows Processor counter; macOS `top` | Not JVM-only CPU |
+| How much CPU is the JVM process using? | `jdk.CPULoad.jvmUser+jvmSystem`, `getProcessCpuLoad()` | `pidstat -u`, `ps %cpu`, process counters | Per-core vs. total-CPUs normalization |
+| Cumulative CPU time? | `getProcessCpuTime()` (nanoseconds) | `Get-Process.CPU` (seconds), `/proc/PID/stat` | Cumulative counter, not instantaneous load |
+| Java heap used? | `MemoryMXBean.getHeapMemoryUsage().getUsed()`; `jdk.GCHeapSummary` | `jcmd PID GC.heap_info` | Heap does not equal process RSS |
+| Total environment memory? | `jdk.PhysicalMemory.totalSize/usedSize`; `getTotalMemorySize()` | `free -h`, `/proc/meminfo`, Windows RAM counters | Not Java-only RAM |
+| Resident process memory? | No single JFR event always equals RSS | `ps rss`, `/proc/PID/status`, Windows WorkingSet64 | Includes native, mappings, shared memory |
+| GC activity? | `jdk.GarbageCollection`, `jdk.GCHeapSummary` | `-Xlog:gc*`, heap diagnostics | GC pause differs from response latency |
+| Java/OS threads? | `ThreadMXBean`, JFR thread events | `pidstat -t`, `ps -L` | Virtual threads need not map 1:1 to OS threads |
+| Container CPU/RAM? | JVM environment-specific views | cgroup v2 `cpu.stat`, `memory.current` | Counter for whole cgroup, not just one PID |
 
-JFR events có thể **không xuất hiện** nếu không bật, không có hoạt động phù hợp hoặc recording quá ngắn. Không được chuyển “không có event” thành “giá trị bằng 0”.
+JFR events may **not appear** if disabled, if no matching activity occurred, or if the recording was too short. Never convert "no event" into "value equals 0".
 
-## 3. CPU: hiểu đúng `jdk.CPULoad` và MXBean
+## 3. CPU: Understanding `jdk.CPULoad` and MXBean Properly
 
-### 3.1. Các trường của JFR
+### 3.1. JFR Fields
 
-JFR `jdk.CPULoad` trong OpenJDK hiện đại có các trường `float`:
+JFR `jdk.CPULoad` in modern OpenJDK has these `float` fields:
 
-- `jvmUser`: phần CPU gần đây JVM process tiêu thụ ở user mode.
-- `jvmSystem`: phần CPU gần đây JVM process tiêu thụ ở system/kernel mode.
-- `machineTotal`: CPU load của máy/môi trường mà JFR đo.
+- `jvmUser`: recent CPU fraction consumed by the JVM process in user mode.
+- `jvmSystem`: recent CPU fraction consumed by the JVM process in system/kernel mode.
+- `machineTotal`: CPU load of the machine/environment measured by JFR.
 
-Giá trị được biểu diễn dạng **fraction**: `0.52` tương ứng **52%**. `jfr print` có thể hiển thị thành `52%` nhờ annotation content type, nhưng Java `RecordedEvent.getFloat("jvmUser")` đọc **0.52**, không phải 52. Đừng nhân 100 hai lần.
+Values are represented as **fractions**: `0.52` corresponds to **52%**. `jfr print` may format it as `52%` thanks to content-type annotations, while Java `RecordedEvent.getFloat("jvmUser")` reads **0.52**, not 52. Do not multiply by 100 twice.
 
-Tổng `jvmUser+jvmSystem` biểu diễn process CPU theo định nghĩa của event, không đồng nhất với `machineTotal` và không nhất thiết trùng số phần trăm do OS tools in. Khoảng lấy mẫu do event period và triển khai quyết định.
+The sum `jvmUser+jvmSystem` represents process CPU per the event's definition; it is not identical to `machineTotal` and need not match percentages printed by OS tools. Sampling intervals depend on the event period and implementation.
 
-### 3.2. API quản lý OS còn áp dụng
+### 3.2. Applicable OS Management APIs
 
-`com.sun.management.OperatingSystemMXBean` (module `jdk.management`) cung cấp:
+`com.sun.management.OperatingSystemMXBean` (module `jdk.management`) provides:
 
-| API | Kiểu/đơn vị | Ý nghĩa |
+| API | Type/Unit | Meaning |
 | --- | --- | --- |
-| `getCpuLoad()` | `double` trong `[0,1]` hoặc âm | Recent CPU của operating environment |
-| `getProcessCpuLoad()` | `double` trong `[0,1]` hoặc âm | Recent CPU riêng JVM process |
-| `getProcessCpuTime()` | `long` nanoseconds hoặc `-1` | CPU time process tích lũy |
-| `getTotalMemorySize()` | `long` bytes | Total memory của operating environment |
-| `getFreeMemorySize()` | `long` bytes | Free memory của operating environment |
+| `getCpuLoad()` | `double` in `[0,1]` or negative | Recent CPU of the operating environment |
+| `getProcessCpuLoad()` | `double` in `[0,1]` or negative | Recent CPU of the JVM process alone |
+| `getProcessCpuTime()` | `long` nanoseconds or `-1` | Cumulative process CPU time |
+| `getTotalMemorySize()` | `long` bytes | Total memory of the operating environment |
+| `getFreeMemorySize()` | `long` bytes | Free memory of the operating environment |
 
-**Tên hiện hành:** từ Java 14, `getSystemCpuLoad()`, `getTotalPhysicalMemorySize()`, `getFreePhysicalMemorySize()` **deprecated**. Hướng dẫn mới dùng `getCpuLoad()`, `getTotalMemorySize()` và `getFreeMemorySize()`.
+**Current names:** since Java 14, `getSystemCpuLoad()`, `getTotalPhysicalMemorySize()`, and `getFreePhysicalMemorySize()` are **deprecated**. Modern guidance uses `getCpuLoad()`, `getTotalMemorySize()`, and `getFreeMemorySize()`.
 
-Lưu ý `getProcessCpuLoad()` và `getCpuLoad()` là các số gần đây với **cửa sổ quan sát phụ thuộc implementation**; lần gọi đầu có thể chưa có mẫu, caller khác có thể ảnh hưởng sampling. Không assert một giá trị MXBean phải bằng đúng một JFR event.
+Note that `getProcessCpuLoad()` and `getCpuLoad()` report recent usage over **implementation-dependent observation windows**; the first invocation may lack a sample, and other callers can influence sampling. Never assert that an MXBean value must equal a JFR event identically.
 
-### 3.3. Một JVM có thể dùng hơn 100% CPU theo `top`
+### 3.3. A JVM Can Use Over 100% CPU in `top`
 
-Một số OS tools tính **mỗi logical core là 100%**. Process chạy song song trên nhiều cores có thể hiển thị **160%**.
+Some OS tools treat **each logical core as 100%**. A process running concurrently across multiple cores can display **160%**.
 
-Để hiểu tỷ lệ này, đo delta theo hai thời điểm:
+To understand that ratio, measure the delta between two timestamps:
 
 ~~~text
 deltaCpuNs   = cpuTimeAfter - cpuTimeBefore
@@ -91,22 +91,22 @@ coreEquivalents = deltaCpuNs / deltaWallNs
 normalizedApprox = coreEquivalents / effectiveProcessorCount
 ~~~
 
-Nếu process dùng **1.6 giây CPU** trong **1.0 giây wall time**, nó tiêu thụ trung bình **1.6 core equivalents**. Công cụ tính per-core có thể hiển thị **160%**. Nếu có đúng **8 logical processors** cùng làm mẫu số, tỷ lệ tổng capacity ước lượng là **1.6/8 = 0.20**, tức **20%**.
+If the process uses **1.6 CPU-seconds** in **1.0 wall-second**, it consumes an average of **1.6 core equivalents**. A per-core tool may show **160%**. With **8 logical processors** as the denominator, the estimated fraction of total capacity is **1.6/8 = 0.20**, or **20%**.
 
-Đây là **cách giải thích gần đúng**, không phải hợp đồng về sự bằng nhau. `Runtime.getRuntime().availableProcessors()` có thể bị ảnh hưởng bởi cpuset/quota/container và cách làm tròn; trên các container có CPU quota fractional, cách quy đổi cần xem chính sách thực tế.
+This is an **approximate explanation**, not an equality contract. `Runtime.getRuntime().availableProcessors()` can be affected by cpusets/quotas/containers and rounding; in containers with fractional CPU quotas, verify the actual conversion policy.
 
-`System.nanoTime()` phù hợp **đo độ dài khoảng thời gian**, không phải epoch timestamp để join với JFR `Instant`.
+`System.nanoTime()` is suited for **measuring elapsed intervals**, not epoch timestamps to join with JFR `Instant`.
 
-## 4. Memory: Java heap khác RSS và RAM hệ thống
+## 4. Memory: Java Heap Differs from RSS and System RAM
 
-- **Heap used:** `MemoryMXBean.getHeapMemoryUsage().getUsed()` trả bytes được JVM báo dùng cho Java heap. `committed`, `max` và `used` khác nhau. `max` có thể là `-1` nếu không xác định.
-- **Process RSS/Working Set:** memory resident của process, gồm heap resident **và** thread stacks, metaspace, JIT code cache, direct buffers, native libraries, JNI allocations, mmap, shared mappings.
-- **JFR `jdk.PhysicalMemory`:** `totalSize`/`usedSize` mô tả physical memory toàn môi trường hệ thống theo implementation, **không phải RSS riêng JVM**.
-- **cgroup `memory.current`:** bytes được tính cho **cả cgroup**, không nhất thiết chỉ một Java PID.
+- **Heap used:** `MemoryMXBean.getHeapMemoryUsage().getUsed()` returns bytes reported by the JVM as used for the Java heap. `committed`, `max`, and `used` differ. `max` can be `-1` if undefined.
+- **Process RSS/Working Set:** resident memory of the process, including resident heap **plus** thread stacks, metaspace, JIT code cache, direct buffers, native libraries, JNI allocations, mmap, and shared mappings.
+- **JFR `jdk.PhysicalMemory`:** `totalSize`/`usedSize` describe physical memory of the whole system environment per implementation, **not JVM-only RSS**.
+- **cgroup `memory.current`:** bytes accounted to the **entire cgroup**, not necessarily a single Java PID.
 
 ~~~text
 Host/OS memory
-  +-- nhiều processes, kernel, cache
+  +-- multiple processes, kernel, cache
   +-- Java process resident memory
        +-- resident Java heap
        +-- native/non-heap metadata and JIT code
@@ -114,83 +114,83 @@ Host/OS memory
        +-- shared mappings
 ~~~
 
-Sơ đồ trên chỉ để hiểu phạm vi: các vùng có thể chia sẻ pages, nên **không cộng từng dòng như các tập độc lập**.
+This diagram illustrates scope only: regions can share pages, so **do not sum each line as disjoint sets**.
 
-### 4.1. Đơn vị cần nhớ
+### 4.1. Units to Remember
 
-| Giá trị | Đơn vị điển hình |
+| Value | Typical Unit |
 | --- | --- |
 | `getHeapMemoryUsage().getUsed()` | bytes |
-| `jdk.PhysicalMemory.totalSize` và `usedSize` | bytes |
-| `ps rss` / `ps vsz` trên Linux | KiB |
+| `jdk.PhysicalMemory.totalSize` and `usedSize` | bytes |
+| `ps rss` / `ps vsz` on Linux | KiB |
 | `/proc/PID/status`: `VmRSS` | KiB, kernel estimate |
 | Windows `WorkingSet64` | bytes |
 | cgroup `memory.current` | bytes |
 
-`1 MiB = 1_048_576 bytes`; tránh nhầm MiB nhị phân và MB thập phân, đặc biệt khi số được in bởi các công cụ khác nhau.
+`1 MiB = 1_048_576 bytes`; avoid confusing binary MiB with decimal MB, especially when numbers come from different tools.
 
-**Ví dụ:** heap used **500 MiB**, RSS **900 MiB**, OS memory used **24 GiB**. Không kết luận ngay **400 MiB** chênh lệch là “native leak”; muốn tìm nguyên nhân cần đo thêm trực tiếp các vùng memory, metaspace, threads, direct buffers, mmap, NMT và thay đổi theo thời gian.
+**Example:** heap used **500 MiB**, RSS **900 MiB**, OS memory used **24 GiB**. Do not immediately conclude the **400 MiB** gap is a "native leak"; investigate by measuring memory regions, metaspace, threads, direct buffers, mmap, NMT, and trends over time.
 
-**Native Memory Tracking (NMT)** có thể giúp phân nhóm HotSpot native memory nếu đã bật theo cấu hình JVM từ lúc khởi động, nhưng có overhead và không đo mọi allocation bên ngoài HotSpot. NMT committed cũng **không tự bằng RSS**.
+**Native Memory Tracking (NMT)** can categorize HotSpot native memory if enabled at JVM startup, though it carries overhead and does not track every allocation outside HotSpot. NMT committed also **does not automatically equal RSS**.
 
-### 4.2. Heap và GC events gắn với thời điểm khác nhau
+### 4.2. Heap and GC Events Correspond to Different Instants
 
-`jdk.GarbageCollection` ghi một hoạt động GC và duration. `jdk.GCHeapSummary` (khi được bật và event phát sinh) có `heapUsed` cùng ngữ cảnh **Before/After GC**, thường có `gcId`. `MemoryMXBean` là snapshot theo thời điểm gọi; `GC.heap_info` là chẩn đoán heap từ JVM.
+`jdk.GarbageCollection` records a GC activity and its duration. `jdk.GCHeapSummary` (when enabled and emitted) carries `heapUsed` with **Before/After GC** context, typically with a `gcId`. `MemoryMXBean` is a snapshot at call time; `GC.heap_info` is a JVM heap diagnostic.
 
-Đừng so heap **Before GC** của JFR với RSS được đọc **20 giây sau** để tuyên bố “GC không trả RAM”. Ngoài live objects, còn có heap committed giữ lại để tái sử dụng và OS page residency.
+Do not compare JFR's **Before GC** heap against RSS read **20 seconds later** to declare "GC did not free RAM". Aside from live objects, there is committed heap retained for reuse as well as OS page residency behavior.
 
-## 5. Căn đúng mốc thời gian, PID và sampling window
+## 5. Aligning Timestamps, PID, and Sampling Windows
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định **PID đúng**, JVM version/distribution, host OS, architecture, container identity và thời điểm process khởi chạy.
-2. Bắt đầu recording và OS monitoring sao cho **hai khoảng đo chồng lấn**, ví dụ 60 giây.
-3. Lấy OS samples theo interval cố định (thí dụ 1 giây) và gắn **UTC timestamp**.
-4. Dùng `RecordedEvent.getStartTime()/getEndTime()` (`Instant`) để đặt JFR events lên timeline; không dùng timestamp của file `.jfr` được copy.
-5. Khi so CPU load, so **các cửa sổ thời gian gần tương ứng**, không so một instant với một average.
-6. Với CPU time/cgroup counters tích lũy, **lấy delta**; với gauge như heap used, dùng snapshot gần nhau.
-7. Nếu nhiều host, xác minh clock synchronization (NTP/chrony hoặc cơ chế tương đương); clock drift có thể đảo giả thứ tự sự kiện.
+1. Verify the **exact PID**, JVM version/distribution, host OS, architecture, container identity, and process start time.
+2. Start the recording and OS monitoring so **both windows overlap**, e.g., for 60 seconds.
+3. Capture OS samples at a fixed interval (say 1 second) with **UTC timestamps**.
+4. Use `RecordedEvent.getStartTime()/getEndTime()` (`Instant`) to place JFR events on the timeline; never rely on the copied `.jfr` file's filesystem timestamp.
+5. When comparing CPU load, compare **roughly corresponding time windows**, not an instant against an average.
+6. For cumulative CPU time/cgroup counters, **take deltas**; for gauges like heap used, compare closely timed snapshots.
+7. Across multiple hosts, verify clock synchronization (NTP/chrony or equivalent); clock drift can falsely invert event ordering.
 
 ~~~java
-// Đặt trong handler có biến RecordedEvent event:
+// Inside a handler with RecordedEvent variable event:
 java.time.Instant start = event.getStartTime();
 System.out.println(start); // ISO-8601 UTC
 
-// Khi cần hiển thị giờ địa phương:
+// When local wall time display is needed:
 System.out.println(
         start.atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")));
 ~~~
 
-Đổi timezone chỉ đổi cách trình bày. `System.nanoTime()` không phải timestamp UTC, chỉ thích hợp lấy hiệu thời gian trong JVM.
+Changing the timezone changes only presentation. `System.nanoTime()` is not a UTC timestamp, only suitable for measuring time differences inside the JVM.
 
-**Sai lệch hợp lý:** JFR periodic events có period/chunk/flush; `pidstat` hay Performance Counters có interval khác. Hai timestamp cùng giây trên màn hình không đồng nghĩa hai phép đo cùng cửa sổ.
+**Expected discrepancies:** JFR periodic events have periods/chunks/flushes; `pidstat` or Performance Counters have their own intervals. Two timestamps showing the same second on screen do not mean both measurements covered the exact same window.
 
-## 6. Dùng `jcmd` để ghi JFR và `jfr` để đọc
+## 6. Using `jcmd` to Record JFR and `jfr` to Read
 
-### 6.1. Xác định đúng PID JVM
+### 6.1. Identifying the Right JVM PID
 
 ~~~bash
 jcmd -l
 ~~~
 
-Trong ví dụ Linux sau, thay **12345** bằng PID JVM thực, và bảo đảm output path có quyền ghi:
+In the Linux example below, replace **12345** with the real JVM PID, and ensure the output path is writable:
 
 ~~~bash
 jcmd 12345 JFR.start name=SystemCompare settings=default duration=60s filename=/tmp/system-compare.jfr
 jcmd 12345 JFR.check
 ~~~
 
-Khi recording còn chạy, có thể dump mà không nhất thiết dừng recording:
+While a recording is running, you can dump it without stopping the recording:
 
 ~~~bash
 jcmd 12345 JFR.dump name=SystemCompare filename=/tmp/system-compare-snapshot.jfr
 ~~~
 
-`JFR.check` kiểm tra recording **đang chạy**, còn `jfr summary` kiểm tra **file đã lưu**. `jcmd` cần attach đúng process và quyền thực tế (thường cùng effective user/host; container có thể cần phù hợp PID namespace).
+`JFR.check` inspects a **running** recording, whereas `jfr summary` inspects a **saved file**. `jcmd` must attach to the right process with appropriate permissions (typically same effective user/host; containers may require matching PID namespaces).
 
-`settings=default` và `settings=profile` có cấu hình events/overhead khác nhau. Muốn kiểm tra event và period, dùng `JFR.check verbose=true`, `jfr metadata` và cấu hình `.jfc` hoặc Java Recording API. Không bảo đảm mọi recording có mọi event.
+`settings=default` and `settings=profile` differ in enabled events and overhead. To verify events and periods, use `JFR.check verbose=true`, `jfr metadata`, and `.jfc` configs or the Java Recording API. Not every recording is guaranteed to contain every event.
 
-### 6.2. Đọc file
+### 6.2. Reading the File
 
 ~~~bash
 jfr summary /tmp/system-compare.jfr
@@ -199,46 +199,46 @@ jfr print --events jdk.GarbageCollection,jdk.GCHeapSummary /tmp/system-compare.j
 jfr metadata --events CPULoad /tmp/system-compare.jfr
 ~~~
 
-`jfr print` hỗ trợ `--json`, `--xml` và `--exact`. Khi kết hợp lọc theo category và event, theo tài liệu Oracle các bộ lọc có thể được kết hợp theo **union**, không phải phép intersection.
+`jfr print` supports `--json`, `--xml`, and `--exact`. When combining category and event filters, Oracle documentation notes filters may combine as a **union**, not an intersection.
 
-Nếu file thiếu event, kiểm tra **event enabled, platform và thời lượng**; đừng tự gán giá trị 0.
+If a file is missing events, check **event enablement, platform support, and duration**; never default missing values to 0.
 
-### 6.3. Heap snapshot từ cùng JVM
+### 6.3. Heap Snapshot from the Same JVM
 
 ~~~bash
 jcmd 12345 GC.heap_info
 ~~~
 
-Đây là thông tin **Java heap**, không phải process RSS. Oracle `jcmd` ghi impact của `GC.heap_info` là **Medium**; cần cân nhắc tần suất trong production.
+This reports **Java heap** details, not process RSS. Oracle's `jcmd` documentation rates the impact of `GC.heap_info` as **Medium**; weigh its frequency in production.
 
-Không dùng cờ JFR thương mại legacy của các thế hệ JDK cũ; `jcmd JFR.start` và các API/launcher options hiện đại là lựa chọn phù hợp.
+Do not use legacy commercial JFR flags from older JDK generations; `jcmd JFR.start` and modern API/launcher options are the right choices.
 
-## 7. Linux: lấy OS metrics trên đúng PID
+## 7. Linux: Capturing OS Metrics for the Exact PID
 
-Ví dụ PID `12345` vẫn đang chạy:
+Assuming PID `12345` is running:
 
 ~~~bash
 pid=12345
 date -u '+%Y-%m-%dT%H:%M:%SZ'
 
-# Process CPU, elapsed, RSS và virtual size:
+# Process CPU, elapsed time, RSS, and virtual size:
 ps -p "$pid" -o pid,etime,%cpu,rss,vsz,cmd
 
-# Dữ liệu theo cửa sổ một giây từ sysstat khi có:
+# 1-second interval data from sysstat when available:
 pidstat -u -r -p "$pid" 1 5
 
-# Memory và thread count theo process:
+# Process memory and thread count:
 grep -E 'VmRSS|VmSize|VmHWM|Threads' "/proc/$pid/status"
 
-# RAM toàn hệ thống:
+# System-wide RAM:
 free -h
 ~~~
 
-- `ps %cpu` có cách tính riêng và **không nhất thiết** là CPU của đúng một giây gần nhất.
-- `pidstat` cho các mẫu theo interval, cần đọc cách định nghĩa `%CPU` của bản sysstat.
-- `rss` và `vsz` thông thường là KiB; `vsz` là virtual memory, **không phải resident**.
-- Linux kernel ghi rõ `VmRSS` trong `/proc/PID/status` chỉ là ước lượng có thể lệch. Với phân tích chi tiết hơn, xem `/proc/PID/smaps_rollup` (nếu có quyền), nhưng chi phí đọc cao hơn.
-- `free -h` là số liệu **host**, có page cache/buffers và không tương đương JVM RSS.
+- `ps %cpu` has its own calculation method and is **not necessarily** CPU over the single most recent second.
+- `pidstat` emits interval samples; check how your sysstat version defines `%CPU`.
+- `rss` and `vsz` are typically in KiB; `vsz` is virtual memory, **not resident**.
+- The Linux kernel notes that `VmRSS` in `/proc/PID/status` is an estimate that can drift. For finer detail, inspect `/proc/PID/smaps_rollup` (if permitted), at a higher read cost.
+- `free -h` is a **host** metric including page cache/buffers and does not equal JVM RSS.
 
 ### Thread CPU
 
@@ -247,9 +247,9 @@ pidstat -t -u -p "$pid" 1 5
 ps -L -p "$pid" -o pid,tid,pcpu,comm
 ~~~
 
-JFR `jdk.ThreadCPULoad` có thể giúp nhìn theo Java thread nếu event được bật; OS TID/CPU thread khác tên Java thread. Với **virtual threads (Java 21+)**, không giả định mọi virtual thread có một OS thread riêng.
+JFR `jdk.ThreadCPULoad` can expose per-Java-thread views if enabled; OS TID/CPU threads differ from Java thread names. With **virtual threads (Java 21+)**, never assume every virtual thread has a dedicated OS thread 1:1.
 
-## 8. Windows PowerShell và macOS Terminal
+## 8. Windows PowerShell and macOS Terminal
 
 ### 8.1. Windows
 
@@ -259,15 +259,15 @@ Get-Date -Format o
 Get-Process -Id $javaPid |
     Select-Object Id, ProcessName, CPU, WorkingSet64, PrivateMemorySize64
 
-# Ví dụ performance counter trên Windows tiếng Anh:
+# Example performance counter on English Windows:
 Get-Counter '\Processor(_Total)\% Processor Time' -SampleInterval 1 -MaxSamples 5
 ~~~
 
-`Get-Process.CPU` là **số giây CPU tích lũy**, không phải %CPU tức thời. `WorkingSet64` là bytes đang resident theo Windows; `PrivateMemorySize64` đo điều khác nữa, không được dùng thay Java heap used.
+`Get-Process.CPU` is **cumulative CPU seconds**, not instantaneous %CPU. `WorkingSet64` is resident bytes per Windows; `PrivateMemorySize64` measures something else again and must not substitute for Java heap used.
 
-`Get-Counter` có tên counters được **địa phương hóa**: ví dụ tên tiếng Anh có thể không tồn tại trên Windows ngôn ngữ khác. Dùng `Get-Counter -ListSet *` để tìm tên thực tế.
+`Get-Counter` uses **localized** counter names: English names may not exist on non-English Windows installations. Use `Get-Counter -ListSet *` to discover actual names.
 
-**Chú ý:** `$PID` là biến tự động biểu thị PID **PowerShell hiện tại**, không phải JVM cần quan sát. Dùng biến riêng `$javaPid`.
+**Note:** `$PID` is an automatic variable holding the **current PowerShell process's** PID, not the JVM you want to inspect. Use a separate variable like `$javaPid`.
 
 ### 8.2. macOS
 
@@ -279,13 +279,13 @@ top -l 1
 vm_stat
 ~~~
 
-MacOS `ps` có các khác biệt so với GNU/Linux; `vm_stat` thường báo **page count**, phải biết page size trước khi tính bytes. `top -l 1` là snapshot, không tự trùng interval với JFR.
+macOS `ps` differs from GNU/Linux; `vm_stat` typically reports **page counts**, so you must know the page size before converting to bytes. `top -l 1` is a snapshot and will not automatically align intervals with JFR.
 
-## 9. Container/cgroup tạo thêm một phạm vi đo
+## 9. Containers/cgroups Introduce Another Measurement Scope
 
-Trong container, phân biệt **host**, **cgroup/container**, **JVM process**. Một cgroup có thể có nhiều processes. JFR/MXBean có thể quan sát phạm vi không trùng dashboard theo JVM vendor, JDK version và container policy.
+In containers, distinguish **host**, **cgroup/container**, and **JVM process**. One cgroup can hold multiple processes. JFR/MXBean may observe a scope that diverges from dashboards depending on JDK vendor, JDK version, and container policy.
 
-Trên **Linux cgroup v2**, các file thường gặp tại mount cgroup tương ứng là:
+On **Linux cgroup v2**, common files at the corresponding cgroup mount are:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.max
@@ -295,22 +295,22 @@ cat /sys/fs/cgroup/memory.max
 cat /sys/fs/cgroup/memory.events
 ~~~
 
-| File/counter | Cách hiểu |
+| File/Counter | How to Interpret |
 | --- | --- |
-| `cpu.max` | Quota và period CPU của cgroup |
-| `cpu.stat usage_usec` | CPU time tích lũy của cgroup, microseconds |
-| `cpu.stat nr_throttled` / `throttled_usec` | Số lần/thời gian throttle khi có cung cấp |
-| `memory.current` | Current memory usage bytes của **toàn cgroup** |
-| `memory.max` | Memory limit; `max` có thể nghĩa không giới hạn tại cấp đó |
-| `memory.events oom/oom_kill` | Kernel memory events, khác Java heap exception |
+| `cpu.max` | CPU quota and period of the cgroup |
+| `cpu.stat usage_usec` | Cumulative CPU time of the cgroup, microseconds |
+| `cpu.stat nr_throttled` / `throttled_usec` | Throttle count/duration when provided |
+| `memory.current` | Current memory usage in bytes of the **entire cgroup** |
+| `memory.max` | Memory limit; `max` can mean unlimited at that level |
+| `memory.events oom/oom_kill` | Kernel memory events, distinct from Java heap exceptions |
 
-Đường dẫn `/sys/fs/cgroup` chỉ là ví dụ. Dùng `/proc/PID/cgroup` và mount info để tìm **đúng cgroup của JVM**; trên cgroup v1 các đường dẫn khác.
+The `/sys/fs/cgroup` path is only an example. Inspect `/proc/PID/cgroup` and mount info to find the **JVM's actual cgroup**; under cgroup v1, paths differ.
 
-Một JVM có heap chưa đầy vẫn có thể bị **OOMKilled** bởi cgroup vì native memory, stacks, page cache, mmap và process khác. Kernel kill process không đồng nghĩa có `OutOfMemoryError` của Java heap.
+A JVM whose heap is not yet full can still be **OOMKilled** by its cgroup due to native memory, stacks, page cache, mmap, and other processes. Kernel termination does not imply a Java heap `OutOfMemoryError`.
 
-## 10. Chương trình Java 17+ minh họa đối chiếu hai nguồn
+## 10. Java 17+ Program Illustrating Cross-Checking Two Sources
 
-Ví dụ tạo JFR recording **3,5 giây**, bật `jdk.CPULoad`/`jdk.PhysicalMemory`, lấy số MXBean, đọc events từ file tạm. Kết quả dùng **boolean kiểm tra kiểu/phạm vi**, không in CPU và RAM thật thành số cố định.
+This example creates a **3.5-second** JFR recording, enables `jdk.CPULoad`/`jdk.PhysicalMemory`, reads MXBean values, and reads events from a temporary file. Results use **booleans checking types/ranges**, rather than turning live CPU and RAM into fixed numbers.
 
 **File: `JfrSystemComparisonDemo.java`**
 
@@ -406,14 +406,14 @@ public class JfrSystemComparisonDemo {
 }
 ~~~
 
-**Biên dịch và chạy** bằng JDK 17+ có `jdk.jfr` và `jdk.management`:
+**Compile and run** with JDK 17+ having `jdk.jfr` and `jdk.management`:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 JfrSystemComparisonDemo.java
 java JfrSystemComparisonDemo
 ~~~
 
-**Stdout trong một lần kiểm thử trên Windows/JDK 24 (exit 0):**
+**Observed stdout in a verification run on Windows/JDK 24 (exit 0):**
 
 ~~~text
 pidPositive=true
@@ -427,99 +427,99 @@ jfrCpuFieldsValid=true
 jfrPhysicalMemoryValid=true
 ~~~
 
-Giải thích:
+Explanation:
 
-- `pidPositive` kiểm tra PID JVM dương; trong container PID có thể khác host.
-- `wallTimePositive` chỉ khẳng định monotonic time tăng, không bắt buộc đúng 3500 ms.
-- `cpuTimeSupported` kiểm tra API có CPU time hợp lệ; platform khác có thể trả `-1`.
-- Hai dòng `*CpuLoadValidOrUnavailable` chấp nhận giá trị `[0,1]` hoặc giá trị âm khi không khả dụng.
-- Hai dòng `*EventsPresent` xác nhận periodic events **thực sự xuất hiện ở lần chạy này**. Recording quá ngắn, JDK khác hoặc event bị tắt có thể không có.
-- `jfrCpuFieldsValid` kiểm tra 3 fields CPU float fractions hợp lệ; không có ý định đo benchmark.
-- `jfrPhysicalMemoryValid` kiểm tra các field memory ở đơn vị **bytes hệ thống**, không phải JVM RSS.
+- `pidPositive` checks the JVM PID is positive; inside a container, PID may differ from the host.
+- `wallTimePositive` asserts only that monotonic time advances, not strictly 3500 ms.
+- `cpuTimeSupported` checks the API yields valid CPU time; other platforms may return `-1`.
+- Both `*CpuLoadValidOrUnavailable` lines accept `[0,1]` values or negative values when unavailable.
+- Both `*EventsPresent` lines confirm periodic events **actually appeared during this run**. Overly short recordings, different JDKs, or disabled events may yield none.
+- `jfrCpuFieldsValid` checks that the three float CPU fraction fields are valid; it is not intended as a benchmark.
+- `jfrPhysicalMemoryValid` checks memory fields in **system bytes**, not JVM RSS.
 
-**Giới hạn quan trọng:** những boolean `true` trong stdout là **quan sát đã kiểm thử trên JDK 24**, không phải kết quả được bảo đảm trên mọi JVM. Chương trình không lấy số CPU/RAM thật làm output cố định. Nếu đọc recording rất lớn, `readAllEvents` sẽ tốn RAM; dùng `RecordingFile` đọc tuần tự hoặc `RecordingStream` để xử lý live. `RecordingStream.start()` chặn thread gọi, còn `startAsync()` chạy trên thread riêng; cần có cơ chế đóng hợp lệ.
+**Important caveat:** the `true` booleans in stdout are **verified observations on JDK 24**, not guaranteed output on every JVM. The program avoids hardcoding real CPU/RAM numbers. When reading very large recordings, `readAllEvents` consumes substantial RAM; use `RecordingFile` sequentially or `RecordingStream` for live processing. `RecordingStream.start()` blocks the calling thread, while `startAsync()` runs on a separate thread; ensure proper closing mechanisms.
 
-## 11. Kịch bản chẩn đoán với cả hai nguồn
+## 11. Diagnostic Scenarios Using Both Sources
 
-### 11.1. JVM process CPU cao và p99 latency tăng
+### 11.1. High JVM Process CPU and Rising p99 Latency
 
-1. Xác nhận đúng PID/process CPU từ OS và JFR, cùng interval.
-2. Ghép thời điểm `jdk.CPULoad` với `jdk.GarbageCollection`, `jdk.GCHeapSummary`, thread metrics, request latency.
-3. Nếu GC pause/duration tăng, xem logs và heap/allocation rates; nếu không, tìm busy-loop, contention, JIT/compiler, workload CPU-heavy hoặc process khác.
-4. Với container, kiểm tra `cpu.stat` throttling: p99 có thể tăng khi quota không đủ dù process không còn khả năng dùng thêm CPU.
+1. Confirm exact PID/process CPU from both OS and JFR over matching intervals.
+2. Align timestamps of `jdk.CPULoad` with `jdk.GarbageCollection`, `jdk.GCHeapSummary`, thread metrics, and request latency.
+3. If GC pause/duration increases, inspect GC logs and heap/allocation rates; otherwise look for busy loops, contention, JIT/compiler activity, CPU-heavy workloads, or other processes.
+4. In containers, check `cpu.stat` throttling: p99 can rise when quota runs short even if the process cannot consume more CPU.
 
-**Không mặc định CPU cao là do GC.**
+**Do not assume high CPU is always caused by GC.**
 
-### 11.2. RSS tăng nhưng heap ổn định
+### 11.2. RSS Rising While Heap Is Stable
 
-1. Xem là RSS hay virtual size (`VmSize`) và thời điểm có đúng không.
-2. Xem direct buffers, native allocations, metaspace, code cache, thread stacks, mmap, JNI/shared pages.
-3. Sử dụng NMT nếu đã bật, OS memory maps và nhiều samples.
-4. Không gọi ngay phần `RSS - heapUsed` là “native memory leak”.
+1. Check whether you are looking at RSS or virtual size (`VmSize`) and verify timestamps.
+2. Inspect direct buffers, native allocations, metaspace, code cache, thread stacks, mmap, and JNI/shared pages.
+3. Use NMT if enabled, OS memory maps, and multiple samples.
+4. Do not immediately call `RSS - heapUsed` a "native memory leak".
 
-### 11.3. Java heap thấp nhưng pod bị OOMKilled
+### 11.3. Low Java Heap, Yet Pod Gets OOMKilled
 
-1. Đọc `memory.current`, `memory.max`, `memory.events` và restart reason.
-2. Kiểm tra non-heap, off-heap, page cache và các processes chung cgroup.
-3. Phân biệt **kernel OOMKilled** với **Java heap OutOfMemoryError**: kernel kill có thể không để lại Java stack trace hoặc JFR dump cuối.
-4. Không tăng `-Xmx` vô điều kiện, vì có thể làm cgroup memory pressure nặng hơn.
+1. Read `memory.current`, `memory.max`, `memory.events`, and restart reason.
+2. Check non-heap, off-heap, page cache, and co-located processes sharing the cgroup.
+3. Distinguish **kernel OOMKilled** from **Java heap OutOfMemoryError**: a kernel kill may leave no Java stack trace or final JFR dump.
+4. Do not raise `-Xmx` blindly, as that can worsen cgroup memory pressure.
 
-## 12. Lỗi hiểu sai hay gặp
+## 12. Common Misconceptions
 
-| Hiểu sai | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “JFR CPU 20% và OS 160% phải có lỗi.” | Kiểm tra per-core vs normalized CPU, core count, window |
-| “`getProcessCpuTime()` là tải CPU tức thời.” | Counter nanoseconds tích lũy, phải tính delta |
-| “`jdk.PhysicalMemory.usedSize` là RSS Java.” | Nó mô tả memory của môi trường, không riêng JVM |
-| “Heap used bằng process RSS.” | RSS gồm native memory, thread stacks, code/mappings |
-| “Thiếu JFR event nghĩa là số liệu bằng 0.” | Có thể chưa bật hoặc không có event trong window |
-| “`ps vsz` là RAM thực tế đã dùng.” | Đó là virtual address space, khác resident |
-| “Cgroup `memory.current` là của riêng một PID.” | Cgroup có thể có nhiều processes |
-| “CPU time 1.6 giây trong 1 giây wall là vô lý.” | Multicore process có thể dùng CPU song song |
-| “Kernel OOMKilled chính là Java OutOfMemoryError.” | Hai tầng giới hạn và cách thất bại khác |
-| “Mọi timestamp cùng giây là cùng mẫu.” | Sampling windows và JFR batching khác nhau |
-| “`VmRSS` là phép đo chính xác tuyệt đối.” | Linux kernel ghi rõ là ước lượng |
-| “Có file `.jfr` thì không cần bảo vệ.” | Có thể chứa stack traces, file paths, class/thread names nhạy cảm |
+| "JFR 20% CPU and OS 160% must mean a bug." | Check per-core vs. normalized CPU, core count, and windows |
+| "`getProcessCpuTime()` is instantaneous CPU load." | Cumulative nanosecond counter; compute deltas |
+| "`jdk.PhysicalMemory.usedSize` is Java RSS." | Describes environment memory, not JVM-only |
+| "Heap used equals process RSS." | RSS includes native memory, thread stacks, code/mappings |
+| "Missing JFR event means value is 0." | May be disabled or no event occurred in the window |
+| "`ps vsz` is actual physical RAM used." | It is virtual address space, distinct from resident |
+| "Cgroup `memory.current` belongs to one PID alone." | A cgroup can contain multiple processes |
+| "1.6 CPU seconds in 1 wall second is impossible." | Multicore processes can use CPUs in parallel |
+| "Kernel OOMKilled is the same as Java OutOfMemoryError." | Two different limit layers and failure modes |
+| "Timestamps in the same second come from the same sample." | Sampling windows and JFR batching differ |
+| "`VmRSS` is an exact absolute measurement." | Linux kernel documents it as an estimate |
+| "A `.jfr` file needs no protection." | It can contain sensitive stack traces, file paths, and class/thread names |
 
-## 13. Checklist thực hành và bài tập
+## 13. Practice Checklist and Exercises
 
 **Checklist:**
 
-- [ ] Đã chọn **đúng JVM PID** và biết JDK version, OS, VM/container.
-- [ ] Xác định host/process/cgroup/thread/heap trước khi so các metric.
-- [ ] Đã kiểm tra JFR events hiện diện bằng `jfr summary`/`jfr metadata`.
-- [ ] Thu JFR và OS samples trên **cùng khoảng thời gian**.
-- [ ] Chuẩn hóa UTC, period, fraction/percent, bytes/KiB/MiB, nanoseconds/seconds.
-- [ ] Dùng delta cho CPU time và cgroup counters; không coi counter là gauge.
-- [ ] Không so heap used/RSS/physical RAM như cùng một đại lượng.
-- [ ] Với container, kiểm tra quota, throttling, memory events và cgroup thật.
-- [ ] Coi missing/unavailable là **thiếu số liệu**, không mặc định bằng 0.
-- [ ] Đánh giá overhead và quyền truy cập `jcmd`, JFR, `/proc` và file `.jfr`.
-- [ ] Lấy nhiều samples trước khi kết luận về GC, leak hoặc throttling.
+- [ ] Selected the **right JVM PID** and know JDK version, OS, and VM/container context.
+- [ ] Clarified host/process/cgroup/thread/heap scope before comparing metrics.
+- [ ] Verified JFR events are present using `jfr summary`/`jfr metadata`.
+- [ ] Collected JFR and OS samples over the **same time span**.
+- [ ] Normalized UTC, period, fraction/percent, bytes/KiB/MiB, and nanoseconds/seconds.
+- [ ] Used deltas for CPU time and cgroup counters; never treated counters as gauges.
+- [ ] Avoided comparing heap used, RSS, and physical RAM as one quantity.
+- [ ] In containers, checked quotas, throttling, memory events, and actual cgroup.
+- [ ] Treated missing/unavailable as **missing data**, never defaulting to 0.
+- [ ] Evaluated overhead and access permissions for `jcmd`, JFR, `/proc`, and `.jfr` files.
+- [ ] Collected multiple samples before concluding on GC, leaks, or throttling.
 
-**Bài tập:**
+**Exercises:**
 
-1. Giải thích CPU 160% per-core tương ứng khoảng 20% normalized ở hệ 8 CPUs khi process dùng 1.6 core equivalents.
-2. Viết chương trình lấy delta `getProcessCpuTime()`/`System.nanoTime()`. Vì sao ratio có thể lớn hơn 1?
-3. Chạy `JfrSystemComparisonDemo` trên JDK 17+. Nếu thiếu event `jdk.CPULoad`, bạn sẽ kiểm tra điều gì?
-4. Chạy `pidstat -u -r -p PID 1 5` (Linux) và lấy JFR CPU trong cùng giai đoạn. Những khác biệt window cần chú ý?
-5. Phân biệt `Get-Process.CPU`, `WorkingSet64` và `getProcessCpuLoad()` trên Windows.
-6. Heap 500 MiB, RSS 900 MiB: vì sao chưa đủ kết luận memory leak?
-7. Giải thích `jdk.GCHeapSummary` khác `jdk.PhysicalMemory` theo scope và thời điểm.
-8. Trên container, `memory.current` gần `memory.max` trong khi heap thấp: cần điều tra gì?
-9. Lập cấu trúc dữ liệu với `timestampUTC, source, metricName, scope, unit, value, interval, pid, jdkVersion` để so JFR/OS.
-10. So sánh câu hỏi được trả lời bởi `JFR.check` (recording đang chạy) và `jfr summary` (file đã lưu).
+1. Explain why 160% per-core CPU corresponds to roughly 20% normalized on an 8-CPU system when a process uses 1.6 core equivalents.
+2. Write a program taking deltas of `getProcessCpuTime()`/`System.nanoTime()`. Why can the ratio exceed 1?
+3. Run `JfrSystemComparisonDemo` on JDK 17+. If `jdk.CPULoad` events are missing, what would you check?
+4. Run `pidstat -u -r -p PID 1 5` (Linux) and capture JFR CPU over the same interval. Which window differences should you watch out for?
+5. Distinguish `Get-Process.CPU`, `WorkingSet64`, and `getProcessCpuLoad()` on Windows.
+6. Heap 500 MiB, RSS 900 MiB: why is that insufficient to conclude a memory leak?
+7. Explain how `jdk.GCHeapSummary` differs from `jdk.PhysicalMemory` in scope and timing.
+8. In a container, `memory.current` nears `memory.max` while heap stays low: what should you investigate?
+9. Design a data record with `timestampUTC, source, metricName, scope, unit, value, interval, pid, jdkVersion` to reconcile JFR and OS metrics.
+10. Compare the questions answered by `JFR.check` (running recording) versus `jfr summary` (saved file).
 
-## 14. Tài liệu hiện hành
+## 14. Current References
 
-- [Oracle Java SE 25 – OperatingSystemMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): CPU load/time, memory và các phương thức deprecated từ Java 14.
+- [Oracle Java SE 25 – OperatingSystemMXBean](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.management/com/sun/management/OperatingSystemMXBean.html): CPU load/time, memory, and methods deprecated since Java 14.
 - [Oracle JDK 25 – jcmd](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): `JFR.start`, `JFR.check`, `JFR.dump`, `GC.heap_info`.
 - [Oracle JDK 25 – jfr](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): `summary`, `print`, `metadata`, JSON output.
-- [Oracle Java SE 25 – JFR settings](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): periodic events và cấu hình period.
-- [Oracle Java SE 25 – RecordingFile](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): đọc `RecordedEvent`.
-- [OpenJDK JFR metadata](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/metadata/metadata.xml): fields của `jdk.CPULoad` và `jdk.PhysicalMemory`.
+- [Oracle Java SE 25 – JFR settings](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/package-summary.html): periodic events and period configuration.
+- [Oracle Java SE 25 – RecordingFile](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/consumer/RecordingFile.html): reading `RecordedEvent`.
+- [OpenJDK JFR metadata](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/jfr/metadata/metadata.xml): fields of `jdk.CPULoad` and `jdk.PhysicalMemory`.
 - [Linux kernel – proc filesystem](https://docs.kernel.org/filesystems/proc.html): `VmRSS`, `VmSize`, process status.
-- [Microsoft Learn – Get-Counter](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.diagnostics/get-counter?view=powershell-5.1): Windows counters và sampling.
-- [OpenJDK JEP 349 – JFR Event Streaming](https://openjdk.org/jeps/349): streaming API từ Java 14.
+- [Microsoft Learn – Get-Counter](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.diagnostics/get-counter?view=powershell-5.1): Windows counters and sampling.
+- [OpenJDK JEP 349 – JFR Event Streaming](https://openjdk.org/jeps/349): streaming API since Java 14.
 
-**Ghi nhớ:** JFR cho **ngữ cảnh JVM**, OS tools cho **phạm vi process/host**, cgroup cho **quota và consumption của container**. Đối chiếu đáng tin đòi hỏi **đúng PID, đúng scope, đúng đơn vị và thời gian**. `jdk.CPULoad` khác per-core `%CPU` khi chưa quy đổi; `jdk.PhysicalMemory` không phải JVM RSS và Java heap không bằng process resident memory.
+**Key takeaway:** JFR gives **JVM context**, OS tools give **process/host scope**, and cgroups give **container quotas and consumption**. Reliable reconciliation requires **matching PID, matching scope, matching units, and aligned time**. `jdk.CPULoad` differs from per-core `%CPU` before conversion; `jdk.PhysicalMemory` is not JVM RSS, and Java heap does not equal process resident memory.

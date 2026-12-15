@@ -1,64 +1,64 @@
-# Phần thời gian, tính duy nhất và mục đích dùng UUIDv7
+# Timestamp Component, Uniqueness, and Purpose of UUIDv7
 
-UUIDv7 kết hợp dấu thời gian Unix theo mili giây với phần bit ngẫu nhiên trong một định danh 128 bit. Cách bố trí này làm cho UUID có xu hướng sắp xếp theo thời điểm tạo, đồng thời vẫn có không gian ngẫu nhiên lớn để giảm xác suất trùng giữa các máy phát độc lập. Từ JDK 26, Java cung cấp trực tiếp UUID.ofEpochMillis(long) để tạo UUIDv7 theo RFC 9562.
+UUIDv7 combines a Unix timestamp in milliseconds with random bits in a 128-bit identifier. This layout makes UUIDs tend to sort by creation time while maintaining a large random space to reduce collision probability across independent generators. Starting in JDK 26, Java directly provides `UUID.ofEpochMillis(long)` to create UUIDv7s per RFC 9562.
 
-UUIDv7 phù hợp với định danh bản ghi, sự kiện, message và dữ liệu cần khả năng sắp xếp gần theo thời gian. Nó không phải bộ đếm toàn cục, không bảo đảm thứ tự tuyệt đối giữa mọi máy và không nên dùng làm bí mật xác thực. Muốn hiểu đúng giá trị của UUIDv7, cần tách ba khái niệm: timestamp được nhúng, xác suất không trùng và tính đơn điệu của thứ tự sinh.
+UUIDv7 fits identifiers for records, events, messages, and data requiring approximate chronological sorting. It is not a global counter, does not guarantee absolute ordering across all machines, and should not be used as an authentication secret. To understand the value of UUIDv7 accurately, separate three concepts: the embedded timestamp, uniqueness probability, and monotonicity of generation order.
 
-## 1. UUIDv7 là gì?
+## 1. What Is UUIDv7?
 
-UUID là định danh 128 bit. RFC 9562 chuẩn hóa các phiên bản UUID hiện đại, trong đó UUIDv7 sử dụng Unix timestamp theo mili giây ở phần đầu của giá trị. Các byte còn lại chứa version, variant và dữ liệu ngẫu nhiên hoặc cấu trúc bổ sung để hỗ trợ tính đơn điệu.
+A UUID is a 128-bit identifier. RFC 9562 standardizes modern UUID versions, in which UUIDv7 uses a Unix timestamp in milliseconds at the front of the value. The remaining bytes hold version, variant, and random data or optional structures to support monotonicity.
 
-UUIDv7 có dạng chuỗi chuẩn 36 ký tự, gồm 32 chữ số hex và 4 dấu gạch nối:
+UUIDv7 has a standard 36-character string format, consisting of 32 hex digits and 4 hyphens:
 
 ~~~text
 0195f4a8-6c20-7b31-9f2a-7d7e8c4a1023
 ~~~
 
-Ví dụ trên chỉ minh họa hình dạng UUIDv7; không dùng nó như một giá trị kiểm thử có timestamp thật.
+The example above only illustrates the shape of a UUIDv7; do not use it as a test value with a real timestamp.
 
-Khác với UUIDv4, vốn dùng gần như toàn bộ phần bit khả dụng cho dữ liệu ngẫu nhiên, UUIDv7 dành 48 bit đầu cho timestamp. Vì vậy, khi biểu diễn cùng thứ tự byte chuẩn, các UUID có timestamp mili giây sớm hơn thường đứng trước UUID có timestamp muộn hơn.
+Unlike UUIDv4, which uses nearly all available bits for random data, UUIDv7 dedicates the first 48 bits to the timestamp. Therefore, when represented in standard byte order, UUIDs with an earlier millisecond timestamp generally precede UUIDs with a later timestamp.
 
-## 2. Cấu trúc bit của UUIDv7
+## 2. Bit Layout of UUIDv7
 
-UUIDv7 có 128 bit với các trường sau:
+UUIDv7 has 128 bits with the following fields:
 
 ~~~text
 Bit 0                                                        Bit 127
 +-------------------------------+----+------------+--+-------------------------------+
 | unix_ts_ms                    |ver | rand_a     |var| rand_b                        |
-| 48 bit                        |4   | 12 bit     |2 | 62 bit                        |
+| 48 bits                       |4   | 12 bits    |2 | 62 bits                       |
 +-------------------------------+----+------------+--+-------------------------------+
-       48 bit timestamp                  74 bit còn lại cho random/counter
+       48-bit timestamp                  74 remaining bits for random/counter
 ~~~
 
-| Trường | Kích thước | Ý nghĩa |
+| Field | Size | Meaning |
 |---|---:|---|
-| unix_ts_ms | 48 bit | Unix timestamp tính bằng mili giây kể từ 1970-01-01T00:00:00Z, không tính leap second |
-| ver | 4 bit | Giá trị 0111, nhận diện UUID version 7 |
-| rand_a | 12 bit | Ngẫu nhiên hoặc một phần cấu trúc hỗ trợ đơn điệu |
-| var | 2 bit | Giá trị 10, nhận diện IETF/RFC variant |
-| rand_b | 62 bit | Ngẫu nhiên hoặc phần counter bổ sung |
+| unix_ts_ms | 48 bits | Unix timestamp in milliseconds since 1970-01-01T00:00:00Z, excluding leap seconds |
+| ver | 4 bits | Value 0111, identifying UUID version 7 |
+| rand_a | 12 bits | Random or optional structure supporting monotonicity |
+| var | 2 bits | Value 10, identifying the IETF/RFC variant |
+| rand_b | 62 bits | Random or additional counter bits |
 
-Sau khi dành 4 bit version và 2 bit variant, UUIDv7 còn 74 bit cho dữ liệu ngẫu nhiên và/hoặc các cấu trúc tùy chọn hỗ trợ monotonicity. RFC 9562 quy định timestamp nằm trong 48 bit đầu theo thứ tự big-endian.
+After reserving 4 version bits and 2 variant bits, UUIDv7 leaves 74 bits for random data and/or optional structures supporting monotonicity. RFC 9562 specifies that the timestamp sits in the first 48 bits in big-endian order.
 
-Điều này mang lại hai đặc điểm:
+This yields two characteristics:
 
-- **Sắp xếp theo thời gian ở độ phân giải mili giây:** timestamp chiếm phần quan trọng nhất của UUID.
-- **Không cần máy chủ cấp ID trung tâm:** phần còn lại có entropy đủ lớn để các node độc lập tạo ID với xác suất va chạm thấp.
+- **Time sorting at millisecond resolution:** the timestamp occupies the most significant portion of the UUID.
+- **No central ID-issuing server needed:** the remaining portion has enough entropy for independent nodes to generate IDs with low collision probability.
 
-UUIDv7 không chứa timezone. Timestamp là số mili giây Unix UTC; chuyển sang giờ địa phương chỉ là bước hiển thị.
+UUIDv7 contains no time zone. The timestamp is UTC Unix milliseconds; converting to local time is purely a display step.
 
-## 3. Tạo UUIDv7 bằng Java 26
+## 3. Creating UUIDv7 in Java 26
 
-JDK 26 bổ sung phương thức chính thức:
+JDK 26 adds the official method:
 
 ~~~java
 public static UUID ofEpochMillis(long timestamp)
 ~~~
 
-Phương thức nhận số mili giây kể từ Unix Epoch và tạo UUID version 7. Sáu byte đầu chứa timestamp; các bit version và variant được đặt theo RFC 9562; 74 bit còn lại được lấy từ bộ sinh số giả ngẫu nhiên có tính chất mật mã mạnh.
+The method takes milliseconds since the Unix Epoch and creates a version 7 UUID. The first six bytes store the timestamp; version and variant bits are set per RFC 9562; the remaining 74 bits are drawn from a cryptographically strong pseudo-random number generator.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 import java.time.Instant;
@@ -78,32 +78,32 @@ public class UuidV7Example {
 }
 ~~~
 
-Kết quả cần có:
+Expected output properties:
 
-- id.version() trả về 7.
-- id.variant() trả về 2, là IETF variant mà java.util.UUID sử dụng.
-- Timestamp được truyền vào được nhúng trong 48 bit đầu.
-- Phần còn lại được tạo ngẫu nhiên bằng bộ sinh mạnh về mật mã.
+- `id.version()` returns 7.
+- `id.variant()` returns 2, the IETF variant used by `java.util.UUID`.
+- The passed timestamp is embedded in the first 48 bits.
+- The remainder is randomly generated by a cryptographically strong generator.
 
-UUID.ofEpochMillis() không tự đọc đồng hồ hệ thống. Caller phải truyền timestamp. Cách thông thường là lấy từ Instant.now().toEpochMilli() hoặc từ một Clock được inject để dễ kiểm thử.
+`UUID.ofEpochMillis()` does not read the system clock on its own. The caller must pass the timestamp. Typical usage gets it from `Instant.now().toEpochMilli()` or an injected `Clock` for testability.
 
-### Kiểm tra miền timestamp
+### Validating Timestamp Range
 
-48 bit là số nguyên không dấu. API Java nhận long nhưng chỉ chấp nhận timestamp trong khoảng:
+The 48 bits form an unsigned integer. The Java API accepts a `long` but only permits timestamps within:
 
 ~~~text
 0 <= timestamp <= 2^48 - 1
 ~~~
 
-Nếu giá trị âm hoặc lớn hơn giới hạn, phương thức ném IllegalArgumentException. Phạm vi này bao phủ nhiều thiên niên kỷ sau Unix Epoch, nên không phải giới hạn thực tế đối với ứng dụng hiện nay.
+If the value is negative or exceeds the limit, the method throws `IllegalArgumentException`. This range covers several millennia past the Unix Epoch, so it is not a practical constraint for current applications.
 
-Không truyền System.nanoTime() vào ofEpochMillis(). nanoTime() là đồng hồ đo khoảng thời gian, không phải Unix timestamp. Dùng Instant.now().toEpochMilli() để tạo timestamp theo thời gian lịch.
+Do not pass `System.nanoTime()` into `ofEpochMillis()`. `nanoTime()` is an interval-measuring clock, not a Unix timestamp. Use `Instant.now().toEpochMilli()` to produce a wall-clock timestamp.
 
-## 4. Đọc timestamp từ UUIDv7
+## 4. Reading the Timestamp from UUIDv7
 
-Không dùng UUID.timestamp() để lấy thời gian UUIDv7. Phương thức này được định nghĩa cho UUID version 1 và ném UnsupportedOperationException với các version khác.
+Do not use `UUID.timestamp()` to retrieve a UUIDv7's time. That method is defined for UUID version 1 and throws `UnsupportedOperationException` for other versions.
 
-Trong UUIDv7, timestamp nằm ở 48 bit cao nhất của getMostSignificantBits(). Có thể trích xuất như sau:
+In UUIDv7, the timestamp lies in the highest 48 bits of `getMostSignificantBits()`. It can be extracted as follows:
 
 ~~~java
 import java.time.Instant;
@@ -119,9 +119,9 @@ static Instant timestampOf(UUID id) {
 }
 ~~~
 
-Phép dịch phải không dấu >>> 16 loại bỏ 12 bit rand_a cùng 4 bit version, giữ lại 48 bit timestamp ở dạng số dương.
+The unsigned right shift `>>> 16` discards the 12 `rand_a` bits and 4 version bits, keeping the 48 timestamp bits as a positive number.
 
-Kiểm thử tạo rồi đọc lại:
+Round-trip check:
 
 ~~~java
 long timestamp = Instant.now().toEpochMilli();
@@ -134,86 +134,86 @@ if (decoded.toEpochMilli() != timestamp) {
 }
 ~~~
 
-Khi nhận UUID từ hệ thống khác, kiểm tra cả version và variant trước khi diễn giải bit. UUID.fromString() chỉ phân tích cú pháp chuỗi UUID; nó không tự bảo đảm giá trị nhận vào là version 7.
+When receiving UUIDs from another system, check both version and variant before interpreting bits. `UUID.fromString()` only parses the UUID string syntax; it does not guarantee the incoming value is version 7.
 
-## 5. Timestamp, uniqueness và monotonicity là ba khái niệm khác nhau
+## 5. Timestamp, Uniqueness, and Monotonicity Are Three Distinct Concepts
 
-Các khái niệm này thường bị dùng thay thế cho nhau nhưng không đồng nghĩa:
+These concepts are often used interchangeably, though they are not synonymous:
 
-| Khái niệm | Ý nghĩa | UUIDv7 của JDK 26 |
+| Concept | Meaning | JDK 26 UUIDv7 |
 |---|---|---|
-| Timestamp | Thời điểm được mã hóa trong UUID | Có, độ phân giải mili giây |
-| Uniqueness | Xác suất hai ID có cùng 128 bit | Rất cao nhờ 74 bit ngẫu nhiên; không phải bảo đảm toán học tuyệt đối |
-| Monotonicity | ID sinh sau luôn lớn hơn ID sinh trước | Không được bảo đảm chỉ bằng UUID.ofEpochMillis() |
+| Timestamp | Point in time encoded in the UUID | Yes, millisecond resolution |
+| Uniqueness | Probability that two IDs share the same 128 bits | Very high thanks to 74 random bits; not an absolute mathematical guarantee |
+| Monotonicity | Later-generated IDs are always greater than earlier IDs | Not guaranteed by `UUID.ofEpochMillis()` alone |
 
-Timestamp tăng thường làm UUID tăng khi so sánh theo thứ tự byte chuẩn. Tuy nhiên, nếu nhiều UUID được tạo trong cùng một mili giây, phần timestamp giống nhau và thứ tự giữa chúng phụ thuộc vào 74 bit còn lại. JDK 26 tạo phần này bằng dữ liệu ngẫu nhiên, không phải counter tăng dần.
+Increasing timestamps usually cause UUIDs to increase when compared in standard byte order. However, if multiple UUIDs are generated within the same millisecond, the timestamp portion is identical and the order between them depends on the remaining 74 bits. JDK 26 fills this part with random data, not an incrementing counter.
 
-Ví dụ hai UUID cùng timestamp:
+Example of two UUIDs with the same timestamp:
 
 ~~~text
 0195f4a8-6c20-7b31-9f2a-7d7e8c4a1023
 0195f4a8-6c20-7b31-8a11-42f0a0b1c2d3
 ~~~
 
-Cả hai có thể được tạo trong cùng một mili giây. Không thể kết luận UUID nào được tạo trước chỉ bằng phần random.
+Both can be created within the same millisecond. You cannot deduce which UUID was created first solely from the random part.
 
-Do đó, UUIDv7 cung cấp thứ tự gần theo thời gian, không tự tạo ra một thứ tự giao dịch tuyệt đối.
+Therefore, UUIDv7 provides approximate chronological ordering, not an automatic absolute transaction order.
 
-## 6. Vì sao UUIDv7 có xác suất trùng thấp?
+## 6. Why Does UUIDv7 Have a Low Collision Probability?
 
-Sau khi dành timestamp, version và variant, UUIDv7 có 74 bit dành cho dữ liệu ngẫu nhiên hoặc cấu trúc bổ sung. Với cách sinh ngẫu nhiên độc lập, số khả năng cho một timestamp mili giây là 2^74.
+After reserving the timestamp, version, and variant, UUIDv7 has 74 bits for random data or additional structures. With independent random generation, the number of possibilities for a given millisecond timestamp is 2^74.
 
-Nếu có n UUID được tạo trong cùng một mili giây và cùng miền timestamp, xác suất va chạm gần đúng theo birthday bound:
+If *n* UUIDs are generated within the same millisecond and timestamp domain, the collision probability approximates the birthday bound:
 
 ~~~text
 P ≈ n(n - 1) / (2 * 2^74)
 ~~~
 
-Ví dụ với một triệu UUID trong cùng một mili giây:
+For example, with one million UUIDs in the same millisecond:
 
 ~~~text
 P ≈ 2.65 × 10^-11
 ~~~
 
-Đây là xác suất rất nhỏ, nhưng không bằng zero. Khi số ID tăng, xác suất va chạm cũng tăng theo quy luật birthday paradox.
+This is a very small probability, though not zero. As the number of IDs increases, collision probability rises per the birthday paradox.
 
-Cần hiểu đúng phạm vi phép tính:
+Understand the scope of this calculation accurately:
 
-- Hai UUID có timestamp khác nhau thì giá trị 128 bit khác nhau vì phần timestamp đã khác.
-- Rủi ro va chạm tập trung vào các UUID có cùng timestamp mili giây.
-- Trong hệ thống phân tán, phải tính tổng lượng UUID có thể được sinh trên mọi node trong cùng timestamp bucket.
-- Nếu thuật toán dùng counter thay cho một phần random, phải quản lý counter và overflow đúng chuẩn.
+- Two UUIDs with different timestamps have different 128-bit values because their timestamp portions already differ.
+- Collision risk concentrates on UUIDs sharing the same millisecond timestamp.
+- In distributed systems, you must count the total volume of UUIDs generated across all nodes within the same timestamp bucket.
+- If an algorithm uses a counter in place of part of the random space, counter management and overflow must follow the specification.
 
-Không dùng xác suất va chạm thấp để bỏ qua unique constraint ở database. Với dữ liệu quan trọng, vẫn đặt primary key hoặc unique constraint để phát hiện và xử lý trường hợp hiếm gặp.
+Do not rely on low collision probability to omit unique constraints in databases. For critical data, still define a primary key or unique constraint to detect and handle rare collisions.
 
-## 7. Vì sao UUIDv7 có thể sắp xếp gần theo thời gian?
+## 7. Why Can UUIDv7 Sort Roughly by Time?
 
-RFC 9562 đặt timestamp ở các bit có trọng số cao nhất. Với hai UUIDv7 có timestamp mili giây khác nhau, giá trị có timestamp nhỏ hơn sẽ đứng trước khi so sánh theo thứ tự byte unsigned của biểu diễn chuẩn.
+RFC 9562 places the timestamp in the most significant bits. For two UUIDv7s with different millisecond timestamps, the value with the smaller timestamp precedes the other when comparing standard representations in unsigned byte order.
 
-Điều này có ích trong:
+This is helpful for:
 
-- Chỉ mục B-tree của cơ sở dữ liệu.
-- Log và event stream cần sắp xếp gần theo thời gian tạo.
-- Phân trang theo khóa trong bảng lớn.
-- Đồng bộ dữ liệu và xử lý batch.
-- Truy vấn dữ liệu mới nhất theo ID khi ID được dùng làm khóa sắp xếp phù hợp.
+- Database B-tree indexes.
+- Logs and event streams needing approximate sorting by creation time.
+- Keyset pagination in large tables.
+- Data synchronization and batch processing.
+- Querying the latest records by ID when ID serves as an appropriate sort key.
 
-Tuy nhiên, không nên khẳng định mọi cơ sở dữ liệu, kiểu lưu trữ hoặc collation đều sắp xếp UUID giống nhau. Hãy kiểm tra cách database so sánh kiểu UUID native, binary(16) hoặc chuỗi ký tự. Nếu lưu dưới dạng chuỗi, phải thống nhất format và collation. Nếu lưu binary, giữ đúng byte order của UUID chuẩn.
+However, do not assert that every database, storage type, or collation sorts UUIDs identically. Check how the database compares its native UUID type, `binary(16)`, or character strings. If stored as strings, standardize formatting and collation. If stored as binary, preserve standard UUID byte order.
 
-UUIDv7 cải thiện locality so với UUIDv4 trong nhiều workload chèn tăng dần theo thời gian. Nó không đảm bảo mọi truy vấn nhanh hơn: hiệu quả còn phụ thuộc index, phân bố dữ liệu, mức độ ghi đồng thời và chiến lược partitioning. Hãy đo trên workload thật.
+UUIDv7 improves locality compared to UUIDv4 in many time-ascending insert workloads. It does not guarantee every query is faster: performance also depends on indexes, data distribution, write concurrency, and partitioning strategy. Measure on real workloads.
 
-## 8. Mục đích sử dụng phù hợp
+## 8. Appropriate Use Cases
 
-### Khóa chính cho bản ghi mới
+### Primary Keys for New Records
 
-UUIDv7 có thể phù hợp làm primary key khi:
+UUIDv7 can be a good fit as a primary key when:
 
-- Nhiều service hoặc node cần tự tạo ID mà không hỏi sequence trung tâm.
-- Muốn ID có xu hướng sắp xếp theo thời gian tạo.
-- Database hỗ trợ kiểu UUID hoặc lưu 16 byte nhất quán.
-- Không muốn lộ một sequence số nguyên liên tục.
+- Multiple services or nodes must generate IDs independently without consulting a central sequence.
+- IDs should tend to sort by creation time.
+- The database supports a UUID type or consistent 16-byte storage.
+- You do not want to expose a sequential integer sequence.
 
-Ví dụ entity:
+Entity example:
 
 ~~~java
 import java.time.Instant;
@@ -228,52 +228,52 @@ record OrderId(UUID value) {
 }
 ~~~
 
-Dùng wrapper type như OrderId để phân biệt ID của đơn hàng với ID của khách hàng hoặc sự kiện, tránh truyền nhầm UUID giữa các API.
+Use a wrapper type such as `OrderId` to distinguish order IDs from customer or event IDs, preventing accidental swapping of UUIDs across APIs.
 
-### Event ID và message ID
+### Event IDs and Message IDs
 
-UUIDv7 phù hợp cho event ID, message ID hoặc correlation record khi nhiều producer tạo dữ liệu độc lập. Timestamp hỗ trợ quan sát và sắp xếp gần theo thời gian; phần random giảm nhu cầu phối hợp giữa producer.
+UUIDv7 suits event IDs, message IDs, or correlation records when multiple producers generate data independently. The timestamp aids observability and approximate chronological sorting; the random portion reduces coordination overhead among producers.
 
-Tuy nhiên, không dùng UUIDv7 thay cho sequence offset của message broker. Offset thường biểu diễn thứ tự commit/append trong một partition; UUIDv7 không cung cấp semantics đó.
+However, do not use UUIDv7 in place of a message broker's sequence offset. Offsets typically represent commit/append order within a partition; UUIDv7 does not provide those semantics.
 
-### Log và audit record
+### Logs and Audit Records
 
-UUIDv7 có thể làm ID cho log event hoặc audit record để liên kết các bản ghi giữa service. Timestamp trong UUID hỗ trợ phân nhóm theo thời gian, nhưng timestamp của ID là thời điểm caller truyền vào, không nhất thiết là thời điểm transaction commit hoặc sự kiện thực sự xảy ra.
+UUIDv7 can serve as IDs for log events or audit records to correlate entries across services. The timestamp in the UUID aids time-based grouping, but the ID's timestamp is what the caller passed in, not necessarily when a transaction committed or the event actually occurred.
 
-Nếu cần thời điểm nghiệp vụ chính xác, lưu một cột timestamp riêng với semantics rõ ràng như created_at hoặc committed_at. Không dùng timestamp trong UUID thay cho dữ liệu thời gian nghiệp vụ.
+If exact business time is needed, store a separate timestamp column with clear semantics such as `created_at` or `committed_at`. Do not use the timestamp inside a UUID as a substitute for business time data.
 
-## 9. So sánh UUIDv7 với các version thường gặp
+## 9. Comparing UUIDv7 with Common Versions
 
-| Version | Cách tạo | Đặc điểm | Trường hợp dùng |
+| Version | Generation Method | Characteristics | Use Case |
 |---|---|---|---|
-| UUIDv1 | Timestamp 100 ns theo Gregorian epoch, clock sequence và node | Có tính thời gian; cấu trúc node có thể tiết lộ thông tin định danh máy | Chủ yếu duy trì tương thích hệ thống cũ |
-| UUIDv3 | Hash MD5 từ namespace và name | Cùng namespace/name tạo cùng ID; MD5 không phù hợp cho mục tiêu bảo mật hiện đại | Tương thích định danh xác định cũ |
-| UUIDv4 | Dữ liệu ngẫu nhiên | Không chứa thời gian; có 122 bit ngẫu nhiên | ID ngẫu nhiên khi không cần sort theo thời gian |
-| UUIDv5 | Hash SHA-1 từ namespace và name | Tạo ID xác định từ đầu vào; không phải ID ngẫu nhiên cho mỗi lần gọi | Định danh ổn định từ tên |
-| UUIDv6 | Timestamp time-based được sắp xếp lại, cùng clock sequence/node | Cải thiện khả năng sắp xếp của UUIDv1 | Tương thích hệ thống time-based cũ |
-| UUIDv7 | Unix timestamp mili giây + random/counter | Sắp xếp gần theo thời gian, entropy cao, không cần node ID | ID cho record, event và message |
-| UUIDv8 | Layout tùy biến theo ứng dụng | Ý nghĩa và uniqueness phụ thuộc implementation | Giao thức tùy chỉnh có quy định riêng |
+| UUIDv1 | 100-ns timestamp from Gregorian epoch, clock sequence, and node | Time-based; node structure can reveal machine identity | Primarily legacy compatibility |
+| UUIDv3 | MD5 hash from namespace and name | Same namespace/name yields same ID; MD5 unsuitable for modern security goals | Legacy deterministic identifier compatibility |
+| UUIDv4 | Random data | Contains no time; 122 random bits | Random IDs when time sorting is not needed |
+| UUIDv5 | SHA-1 hash from namespace and name | Deterministic ID from input; not random per call | Stable name-based identifiers |
+| UUIDv6 | Reordered time-based timestamp, same clock sequence/node | Improves UUIDv1 sortability | Legacy time-based system compatibility |
+| UUIDv7 | Unix millisecond timestamp + random/counter | Roughly time-ordered, high entropy, no node ID needed | IDs for records, events, and messages |
+| UUIDv8 | Application-defined custom layout | Meaning and uniqueness depend on implementation | Custom protocols with specific rules |
 
-RFC 9562 khuyến nghị dùng UUIDv7 thay cho UUIDv1/UUIDv6 khi có thể. Điều này không có nghĩa phải chuyển đổi mọi UUID cũ: dữ liệu lịch sử và giao thức tương thích vẫn cần giữ nguyên cách diễn giải.
+RFC 9562 recommends using UUIDv7 instead of UUIDv1/UUIDv6 where possible. This does not mean every legacy UUID must be converted: historical data and compatibility protocols still need their existing interpretation preserved.
 
-UUID.randomUUID() trong Java vẫn tạo UUIDv4. Nó không tự chuyển sang UUIDv7 khi chạy trên JDK 26. Muốn tạo v7, gọi rõ UUID.ofEpochMillis().
+`UUID.randomUUID()` in Java still creates UUIDv4. It does not automatically switch to UUIDv7 when running on JDK 26. To generate v7, explicitly call `UUID.ofEpochMillis()`.
 
-## 10. Không nhầm UUIDv7 với sequence tăng dần
+## 10. Do Not Confuse UUIDv7 with an Incrementing Sequence
 
-UUIDv7 không phải auto-increment ID. Hai UUID có thể:
+UUIDv7 is not an auto-increment ID. Two UUIDs can:
 
-- Cùng timestamp nhưng random suffix theo thứ tự bất kỳ.
-- Được tạo trên hai node có đồng hồ lệch nhau.
-- Có timestamp nhỏ hơn ID đã tạo trước đó nếu đồng hồ hệ thống bị chỉnh lùi.
-- Được ghi vào database theo thứ tự khác với thứ tự được tạo, do concurrency hoặc transaction commit.
+- Share the same timestamp with arbitrary random suffixes.
+- Be generated on two nodes with skewed clocks.
+- Have a smaller timestamp than a previously created ID if the system clock stepped backward.
+- Be written to the database in a different order than generated, due to concurrency or transaction commit order.
 
-Ví dụ: service A có đồng hồ nhanh hơn service B 200 ms. Một ID được tạo ở A có thể mang timestamp lớn hơn ID tạo sau đó ở B. Khi sắp xếp hai ID, kết quả phản ánh timestamp do mỗi node cung cấp, không phải thứ tự toàn cục của sự kiện.
+For example: service A's clock runs 200 ms faster than service B's. An ID created on A can carry a larger timestamp than an ID created afterward on B. When sorting the two IDs, the result reflects the timestamp supplied by each node, not the global order of events.
 
-Nếu cần thứ tự commit chính xác, dùng sequence/offset do nơi ghi dữ liệu quản lý, transaction timestamp hoặc cơ chế ordering của hệ thống phân tán. UUIDv7 có thể làm khóa bổ trợ, nhưng không thay thế cơ chế đồng bộ.
+If exact commit order is required, use a sequence/offset managed by the storage writer, a transaction timestamp, or a distributed ordering mechanism. UUIDv7 can serve as a secondary key, but does not replace synchronization mechanisms.
 
-## 11. Tạo thứ tự tăng nghiêm ngặt trong một JVM
+## 11. Producing Strictly Increasing Order Within One JVM
 
-Nếu một ứng dụng đơn tiến trình cần thứ tự UUID tăng nghiêm ngặt, có thể cấp timestamp logic tăng dần trước khi gọi UUID.ofEpochMillis(). Ví dụ dưới đây bảo đảm timestamp được cấp bởi class này tăng nghiêm ngặt trong một JVM:
+If a single-process application needs strictly increasing UUID order, a monotonically increasing logical timestamp can be issued before calling `UUID.ofEpochMillis()`. The example below ensures timestamps issued by this class strictly increase within one JVM:
 
 ~~~java
 import java.time.Instant;
@@ -309,132 +309,132 @@ public final class MonotonicUuidV7 {
 }
 ~~~
 
-Mỗi lần gọi thành công, timestamp nhúng vào UUID lớn hơn timestamp của lần gọi trước trong cùng classloader/JVM. Vì timestamp nằm ở phần bit cao nhất, các UUID cũng tăng theo thứ tự giá trị chuẩn.
+On each successful call, the timestamp embedded in the UUID is greater than the previous call's timestamp within the same classloader/JVM. Because the timestamp sits in the highest bits, the UUIDs also increase in canonical value order.
 
-Đây là bộ cấp timestamp logic tối giản, có các giới hạn:
+This is a minimal logical timestamp issuer with limitations:
 
-- Timestamp có thể chạy trước đồng hồ thật nếu tạo nhiều ID trong cùng một mili giây.
-- Khi đồng hồ hệ thống bị chỉnh lùi, bộ cấp tiếp tục từ giá trị logic trước đó.
-- Trạng thái AtomicLong mất khi tiến trình khởi động lại; không bảo đảm thứ tự xuyên lần restart.
-- Hai JVM hoặc hai node có trạng thái độc lập; không bảo đảm thứ tự toàn cục.
-- Không phù hợp nếu timestamp phải phản ánh chính xác thời điểm thực tế của từng event.
+- The timestamp can drift ahead of real wall-clock time if many IDs are generated in the same millisecond.
+- When the system clock steps backward, the issuer continues from the prior logical value.
+- `AtomicLong` state is lost on process restart; ordering across restarts is not guaranteed.
+- Two JVMs or two nodes have independent state; global ordering is not guaranteed.
+- Unsuitable if the timestamp must accurately reflect the real-world occurrence time of each event.
 
-Nếu cần monotonicity qua restart hoặc trên nhiều node, cần một bộ cấp counter/clock state có đồng bộ và lưu bền vững, hoặc dùng sequence/ordering service phù hợp. RFC 9562 mô tả các phương pháp counter và cách xử lý clock rollback/overflow; không tự chế một layout UUIDv7 riêng nếu chưa xác định yêu cầu entropy và tương thích.
+If monotonicity across restarts or multiple nodes is needed, a synchronized and persistently stored counter/clock state, or an appropriate sequence/ordering service, is required. RFC 9562 describes counter methods and how to handle clock rollback/overflow; do not invent a custom UUIDv7 layout without verifying entropy and compatibility requirements.
 
-## 12. Đồng hồ hệ thống và clock rollback
+## 12. System Clocks and Clock Rollback
 
-Instant.now() lấy thời gian lịch từ clock hệ thống. Đồng hồ này có thể thay đổi do NTP, chỉnh giờ thủ công, VM migration hoặc cấu hình hệ thống. Nó không phải monotonic clock.
+`Instant.now()` reads civil time from the system clock. This clock can change due to NTP, manual clock edits, VM migration, or system configuration. It is not a monotonic clock.
 
-Các tình huống cần lưu ý:
+Situations to keep in mind:
 
-- Nếu đồng hồ lùi, UUID mới có thể mang timestamp nhỏ hơn UUID tạo trước đó.
-- Nếu đồng hồ đứng yên trong cùng mili giây, các UUID có cùng timestamp và random suffix.
-- Nếu node có clock skew, thứ tự UUID giữa node không phản ánh chắc chắn thứ tự sự kiện.
-- Nếu clock nhảy tiến, UUID mang timestamp tương lai so với thời điểm thực.
+- If the clock steps backward, new UUIDs can carry a smaller timestamp than earlier UUIDs.
+- If the clock stays within the same millisecond, UUIDs share the same timestamp and differ by random suffix.
+- If nodes have clock skew, UUID order across nodes does not reliably reflect event order.
+- If the clock jumps forward, UUIDs carry timestamps in the future relative to real time.
 
-Với mục đích lưu trữ, đây thường là giới hạn chấp nhận được của ID có timestamp. Nếu thời gian nghiệp vụ cần chính xác, lưu timestamp riêng lấy từ nguồn thời gian đã xác định và xử lý clock synchronization theo yêu cầu hệ thống.
+For storage purposes, these are usually acceptable limits of timestamp-based IDs. If exact business time is needed, store a separate timestamp from a defined time source and manage clock synchronization per system requirements.
 
-Không thay Instant.now() bằng System.nanoTime() để “tăng độ chính xác”. nanoTime() không có mốc Unix Epoch và không thể được diễn giải thành thời gian lịch.
+Do not replace `Instant.now()` with `System.nanoTime()` to "increase precision." `nanoTime()` has no Unix Epoch reference and cannot be interpreted as calendar time.
 
-## 13. Tính riêng tư và bảo mật
+## 13. Privacy and Security
 
-UUIDv7 để lộ timestamp theo mili giây ở phần đầu. Người quan sát ID có thể suy ra gần đúng thời điểm tạo và phân tích xu hướng tăng của hệ thống. Điều này có thể làm lộ:
+UUIDv7 exposes a millisecond timestamp at the front. Anyone observing the ID can deduce its approximate creation time and analyze system growth trends. This can leak:
 
-- Thời điểm một bản ghi hoặc tài nguyên được tạo.
-- Mật độ hoạt động trong một khoảng thời gian.
-- Quan hệ gần nhau về thời gian giữa các ID.
-- Một phần thông tin vận hành khi ID xuất hiện trong URL công khai hoặc log bên ngoài.
+- When a record or resource was created.
+- Activity density over a time period.
+- Temporal proximity between IDs.
+- Operational details when IDs appear in public URLs or external logs.
 
-Phần random của JDK 26 được tạo bằng bộ sinh số giả ngẫu nhiên mạnh về mật mã, nhưng UUIDv7 vẫn không nên được dùng làm password, API key hoặc bearer token. Lý do là timestamp công khai, UUID là định danh có thể xuất hiện ở nhiều nơi và thiết kế ID không thay thế cơ chế cấp quyền.
+The random portion in JDK 26 comes from a cryptographically strong pseudo-random number generator, yet UUIDv7 should still not be used as a password, API key, or bearer token. The reasons are the public timestamp, the fact that UUIDs are identifiers appearing in many places, and that ID design does not replace authorization mechanisms.
 
-Nếu cần token bí mật:
+If secret tokens are needed:
 
-- Dùng token ngẫu nhiên có entropy phù hợp, không nhúng timestamp công khai.
-- Lưu hash token nếu cần xác minh token ở server.
-- Giới hạn thời hạn, scope và khả năng thu hồi.
-- Không dùng UUID làm bằng chứng người gọi có quyền truy cập tài nguyên.
+- Use random tokens with appropriate entropy without an embedded public timestamp.
+- Store token hashes when server-side verification is needed.
+- Enforce expiration, scope, and revocation.
+- Do not use a UUID as proof that a caller has permission to access a resource.
 
-UUIDv7 cũng không mã hóa dữ liệu. Không đặt thông tin cá nhân hoặc dữ liệu nghiệp vụ vào các bit tùy biến của UUIDv8 rồi coi chúng là bí mật.
+UUIDv7 also does not encrypt data. Do not place personal information or business data into custom UUIDv8 bits and assume they are secret.
 
-## 14. Lưu trữ và index trong database
+## 14. Storage and Indexing in Databases
 
-UUID có kích thước 16 byte ở dạng nhị phân và thường được hiển thị thành chuỗi 36 ký tự. Với UUIDv7, lưu dạng native UUID hoặc 16 byte theo byte order chuẩn thường tiết kiệm hơn so với chuỗi, nếu database và driver hỗ trợ tốt.
+A UUID is 16 bytes in binary form and typically rendered as a 36-character string. With UUIDv7, storing as a native UUID type or 16 bytes in standard byte order is usually more compact than strings, provided the database and driver support it well.
 
-Các điểm cần quyết định:
+Key decisions:
 
-| Lựa chọn | Lưu ý |
+| Choice | Notes |
 |---|---|
-| Kiểu UUID native | Ưu tiên khi database hỗ trợ và driver ánh xạ chuẩn |
-| BINARY(16) / kiểu byte 16 | Giữ đúng byte order RFC; kiểm tra cách so sánh và serialize |
-| CHAR(36) / VARCHAR(36) | Dễ đọc/debug nhưng tốn dung lượng hơn; collation phải thống nhất |
-| Primary key | Kiểm tra tác động lên index, foreign key và các bảng liên quan |
-| Secondary index | Đo chi phí ghi và truy vấn theo workload thật |
+| Native UUID type | Preferred when database supports it and driver maps cleanly |
+| BINARY(16) / 16-byte type | Preserve RFC byte order; check comparison and serialization behavior |
+| CHAR(36) / VARCHAR(36) | Easy to read/debug but takes more space; collation must be consistent |
+| Primary key | Evaluate impact on indexes, foreign keys, and related tables |
+| Secondary index | Measure write and query cost on real workloads |
 
-Do timestamp nằm ở phần đầu, UUIDv7 thường tạo vị trí insert gần cuối vùng index hiện tại hơn UUIDv4. Điều này có thể giảm random page insertion và cải thiện cache locality trong workload ghi nhiều. Mức lợi ích phụ thuộc database engine, cấu trúc index và phân bố dữ liệu.
+Because the timestamp sits at the front, UUIDv7 typically inserts closer to the end of the current index range than UUIDv4. This can reduce random page insertions and improve cache locality in write-heavy workloads. The actual benefit depends on the database engine, index structure, and data distribution.
 
-Không dùng hàm byte-swap dành riêng cho UUIDv1 khi lưu UUIDv7. UUIDv7 đã sắp timestamp theo thứ tự byte cao trước; đổi thứ tự byte có thể phá tính sắp xếp mong muốn.
+Do not apply UUIDv1-specific byte-swapping functions when storing UUIDv7. UUIDv7 already arranges the timestamp in most-significant-byte-first order; swapping bytes can break the desired sort order.
 
-Khi phân trang, có thể dùng keyset pagination với điều kiện theo UUID nếu thứ tự database tương thích với thứ tự UUIDv7. Nếu cần sắp xếp theo thời điểm nghiệp vụ, vẫn dùng cột timestamp nghiệp vụ và thêm khóa phụ để phân định các bản ghi có cùng thời điểm.
+For pagination, keyset pagination on the UUID column can be used if the database ordering matches UUIDv7 ordering. If sorting by business time is required, still use a business timestamp column and add a tie-breaker key to order records with identical timestamps.
 
-## 15. Hỗ trợ theo phiên bản Java
+## 15. Support by Java Version
 
-| JDK | Khả năng |
+| JDK | Capability |
 |---|---|
-| JDK 25 trở về trước | java.util.UUID chưa có ofEpochMillis(long) trong API chuẩn |
-| JDK 26 | Có UUID.ofEpochMillis(long) để tạo UUIDv7; API chính thức, không phải preview |
-| JDK 27 | Tiếp tục có UUID.ofEpochMillis(long) |
+| JDK 25 and earlier | `java.util.UUID` does not have `ofEpochMillis(long)` in the standard API |
+| JDK 26 | Has `UUID.ofEpochMillis(long)` to create UUIDv7; official API, not preview |
+| JDK 27 | Continues to have `UUID.ofEpochMillis(long)` |
 
-API mới được đánh dấu Since: 26. Không cần --enable-preview hoặc tùy chọn JVM đặc biệt để bật UUIDv7.
+The new API is marked `Since: 26`. No `--enable-preview` or special JVM flag is needed to enable UUIDv7.
 
-Nếu ứng dụng vẫn phải biên dịch với JDK 25 hoặc cũ hơn, có thể dùng thư viện bên ngoài có hỗ trợ RFC 9562, nhưng cần xác minh:
+If an application must still compile against JDK 25 or earlier, an external library supporting RFC 9562 can be used, but verify:
 
-- Layout đúng RFC 9562.
-- Timestamp là Unix epoch milliseconds ở 48 bit đầu.
-- Version và variant bits được đặt đúng.
-- Thuật toán random/counter và hành vi khi clock rollback.
-- Khả năng tương thích giữa các service và ngôn ngữ.
-- Chính sách nâng cấp thư viện và cách serialize/deserialize.
+- Correct RFC 9562 layout.
+- Timestamp is Unix epoch milliseconds in the first 48 bits.
+- Version and variant bits are set properly.
+- Random/counter algorithm and clock rollback behavior.
+- Compatibility across services and languages.
+- Library upgrade policy and serialization/deserialization behavior.
 
-Khi baseline đã là JDK 26+, ưu tiên API chuẩn UUID.ofEpochMillis() để giảm phụ thuộc vào cách triển khai riêng của thư viện. API này tạo UUIDv7, trong khi UUID.randomUUID() vẫn là UUIDv4.
+Once the baseline is JDK 26+, prefer the standard `UUID.ofEpochMillis()` API to reduce reliance on library-specific implementations. This API generates UUIDv7, while `UUID.randomUUID()` remains UUIDv4.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 |---|---|---|
-| Gọi UUID.timestamp() trên UUIDv7 bị lỗi | Phương thức timestamp cũ chỉ hỗ trợ UUIDv1 | Trích xuất 48 bit đầu bằng getMostSignificantBits() >>> 16 sau khi kiểm tra version |
-| UUID tạo bằng randomUUID() có version 4 | randomUUID() vẫn sinh UUIDv4 | Gọi ofEpochMillis() để tạo UUIDv7 |
-| ID không tăng theo thứ tự từng lệnh gọi | Nhiều ID cùng mili giây có suffix ngẫu nhiên | Chấp nhận thứ tự gần theo thời gian hoặc thiết kế monotonic generator riêng |
-| ID mới có timestamp nhỏ hơn ID cũ | Đồng hồ hệ thống bị chỉnh lùi hoặc node clock lệch | Dùng logical clock nếu cần đơn điệu trong phạm vi xác định; không giả định thứ tự toàn cục |
-| IllegalArgumentException từ ofEpochMillis() | Timestamp âm hoặc vượt 48 bit | Kiểm tra nguồn timestamp và giới hạn API |
-| Sắp xếp trong DB không như mong đợi | Kiểu lưu, byte order hoặc collation không phù hợp | Kiểm tra thứ tự so sánh của database với UUIDv7 thực tế |
-| UUID bị lộ thời gian tạo | Timestamp là phần công khai của UUIDv7 | Không dùng ID như secret; cân nhắc UUIDv4 hoặc token bí mật khi cần |
-| Nghĩ UUIDv7 bảo đảm không trùng tuyệt đối | Uniqueness dựa trên xác suất | Giữ unique constraint và xử lý xung đột ở tầng lưu trữ |
-| Nghĩ UUIDv7 là sequence phân tán | Timestamp không đồng bộ và suffix không có counter mặc định | Dùng sequence/offset/ordering service nếu cần thứ tự commit chính xác |
-| Mã không biên dịch trên JDK 25 | API ofEpochMillis() mới từ JDK 26 | Nâng baseline hoặc dùng thư viện tương thích RFC 9562 |
+| Calling `UUID.timestamp()` on UUIDv7 fails | The legacy `timestamp` method only supports UUIDv1 | Extract the first 48 bits via `getMostSignificantBits() >>> 16` after checking version |
+| UUID created by `randomUUID()` has version 4 | `randomUUID()` still generates UUIDv4 | Call `ofEpochMillis()` to create UUIDv7 |
+| IDs do not increase in order of each call | Multiple IDs in the same millisecond have random suffixes | Accept approximate time order or design a dedicated monotonic generator |
+| New ID has smaller timestamp than older ID | System clock stepped backward or node clocks skewed | Use a logical clock if monotonicity within a scope is required; do not assume global order |
+| `IllegalArgumentException` from `ofEpochMillis()` | Negative timestamp or exceeds 48 bits | Validate timestamp source and API limits |
+| Database sorting differs from expectations | Storage type, byte order, or collation mismatch | Verify database comparison order on actual UUIDv7 values |
+| UUID leaks creation time | Timestamp is a public part of UUIDv7 | Do not use IDs as secrets; consider UUIDv4 or secret tokens when needed |
+| Assuming UUIDv7 guarantees zero collisions | Uniqueness is probabilistic | Keep unique constraints and handle collisions at the storage layer |
+| Treating UUIDv7 as a distributed sequence | Clocks are unsynchronized and suffix has no default counter | Use a sequence/offset/ordering service when exact commit order is needed |
+| Code fails to compile on JDK 25 | `ofEpochMillis()` API is new in JDK 26 | Raise baseline or use an RFC 9562-compatible library |
 
-## 17. Bài thực hành
+## 17. Practice Exercise
 
-Thực hiện bằng JDK 26 trở lên:
+Perform on JDK 26 or later:
 
-1. Tạo 100 UUID bằng UUID.ofEpochMillis(Instant.now().toEpochMilli()) và xác nhận tất cả có version() == 7 và variant() == 2.
-2. Tạo UUID với timestamp cố định rồi giải mã bằng getMostSignificantBits() >>> 16; xác nhận timestamp khớp.
-3. Gọi UUID.timestamp() với UUIDv7 và ghi nhận vì sao phương thức này không phù hợp.
-4. Tạo nhiều UUID trong cùng một mili giây; quan sát chúng không nhất thiết tăng theo thứ tự gọi.
-5. Tạo UUID ở hai timestamp khác nhau và so sánh thứ tự byte chuẩn.
-6. Thử timestamp âm và timestamp lớn hơn (1L << 48) - 1; xác nhận IllegalArgumentException.
-7. Thử bộ cấp timestamp logic đơn JVM và kiểm tra thứ tự tăng qua nhiều thread.
-8. Lưu UUIDv7 trong database native UUID hoặc binary 16 byte; kiểm tra thứ tự index và keyset pagination.
-9. So sánh workload insert với UUIDv4 và UUIDv7 bằng cùng schema, index và dữ liệu.
-10. Kiểm tra log/API public để chắc chắn hệ thống không coi UUIDv7 là token bí mật.
+1. Generate 100 UUIDs with `UUID.ofEpochMillis(Instant.now().toEpochMilli())` and verify all have `version() == 7` and `variant() == 2`.
+2. Create a UUID with a fixed timestamp, then decode it via `getMostSignificantBits() >>> 16`; verify the timestamp matches.
+3. Call `UUID.timestamp()` on a UUIDv7 and note why that method is inappropriate.
+4. Generate multiple UUIDs within the same millisecond; observe they do not necessarily increase in call order.
+5. Generate UUIDs at two different timestamps and compare standard byte order.
+6. Test negative timestamps and timestamps greater than `(1L << 48) - 1`; verify `IllegalArgumentException`.
+7. Test the single-JVM logical timestamp issuer and verify increasing order across multiple threads.
+8. Store UUIDv7s in a native UUID or 16-byte binary database column; test index order and keyset pagination.
+9. Compare insert workloads between UUIDv4 and UUIDv7 with the same schema, indexes, and data.
+10. Audit public logs/APIs to ensure the system does not treat UUIDv7 as a secret token.
 
-**Tiêu chí hoàn thành:** giải thích được 48 bit timestamp và 74 bit còn lại; tạo UUIDv7 bằng API chuẩn JDK 26; kiểm tra version/variant; giải mã timestamp đúng cách; phân biệt timestamp, uniqueness và monotonicity; biết giới hạn khi đồng hồ lệch hoặc nhiều node; chọn đúng trường hợp dùng cho primary key/event ID; đánh giá tác động lên index và quyền riêng tư; xác định khả năng tương thích JDK 25/26/27.
+**Completion criteria:** ability to explain the 48 timestamp bits and remaining 74 bits; create UUIDv7s using the standard JDK 26 API; check version/variant; decode timestamps properly; distinguish timestamp, uniqueness, and monotonicity; recognize limits under clock skew or multiple nodes; choose appropriate primary key/event ID use cases; evaluate impact on indexes and privacy; and determine JDK 25/26/27 compatibility.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [RFC 9562: Universally Unique IDentifiers (UUIDs)](https://www.rfc-editor.org/rfc/rfc9562.html) — chuẩn UUID hiện hành, layout UUIDv7, timestamp, entropy, monotonicity và các khuyến nghị sử dụng.
-- [Java 26 UUID API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/UUID.html) — UUID.ofEpochMillis(long), miền timestamp hợp lệ, version/variant và hành vi của timestamp().
-- [Java 26 New API List](https://docs.oracle.com/en/java/javase/26/docs/api/new-list.html) — xác nhận UUID.ofEpochMillis(long) là API mới từ JDK 26.
-- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html) — mục “Added Support for Creating a Type 7 UUID (UUIDv7)”.
-- [Java 27 New API List](https://docs.oracle.com/en/java/javase/27/docs/api/new-list.html) — xác nhận API UUIDv7 tiếp tục hiện diện ở JDK 27.
+- [RFC 9562: Universally Unique IDentifiers (UUIDs)](https://www.rfc-editor.org/rfc/rfc9562.html) — current UUID standard, UUIDv7 layout, timestamps, entropy, monotonicity, and usage recommendations.
+- [Java 26 UUID API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/UUID.html) — `UUID.ofEpochMillis(long)`, valid timestamp range, version/variant, and `timestamp()` behavior.
+- [Java 26 New API List](https://docs.oracle.com/en/java/javase/26/docs/api/new-list.html) — confirms `UUID.ofEpochMillis(long)` is a new API in JDK 26.
+- [JDK 26 Release Notes](https://www.oracle.com/java/technologies/javase/26-relnote-issues.html) — section "Added Support for Creating a Type 7 UUID (UUIDv7)".
+- [Java 27 New API List](https://docs.oracle.com/en/java/javase/27/docs/api/new-list.html) — confirms the UUIDv7 API remains present in JDK 27.
 
-UUIDv7 cung cấp định danh có timestamp và khả năng sắp xếp gần theo thời gian. Hãy dùng nó khi cần ID phân tán, dễ index và có thể quan sát thời điểm tạo; dùng cơ chế khác khi cần thứ tự toàn cục nghiêm ngặt, timestamp chính xác theo nghiệp vụ hoặc token bí mật.
+UUIDv7 provides identifiers with an embedded timestamp and approximate time-sorting capability. Use it when distributed, index-friendly IDs with observable creation times are needed; use other mechanisms when strict global ordering, exact business timestamps, or secret tokens are required.

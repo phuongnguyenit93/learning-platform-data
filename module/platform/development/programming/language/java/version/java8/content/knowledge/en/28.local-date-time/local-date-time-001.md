@@ -1,77 +1,77 @@
-# LocalDate và ngày không gắn múi giờ trong Java
+# LocalDate and Timezone-Free Dates in Java
 
-**Chủ đề:** Java 8 → Ngày giờ cục bộ → LocalDate và ngày không gắn múi giờ.
+**Topic:** Java 8 → Local Date and Time → LocalDate and timezone-free dates.
 
-**java.time.LocalDate** biểu diễn **một ngày theo lịch ISO-8601**, gồm **năm, tháng, ngày**. Nó **không chứa giờ, phút, giây, độ lệch UTC (offset), múi giờ (ZoneId) hoặc một thời điểm tuyệt đối (Instant)**. Vì vậy, cùng một giá trị **2026-01-02** có thể là ngày sinh, ngày hẹn, ngày lập hóa đơn hoặc ngày bắt đầu một kỳ — nhưng **chưa thể suy ra một timestamp** chỉ từ giá trị này.
+**java.time.LocalDate** represents **a date in the ISO-8601 calendar**, consisting of **year, month, and day**. It **does not contain hours, minutes, seconds, a UTC offset, a time zone (ZoneId), or an absolute point in time (Instant)**. Therefore, the same value **2026-01-02** can represent a birth date, an appointment date, an invoice date, or the start date of a period — yet **a timestamp cannot be inferred** from this value alone.
 
-LocalDate được giới thiệu cùng API **java.time** từ Java 8 và vẫn là lựa chọn hiện đại cho dữ liệu **date-only**. Ví dụ trong bài dùng **Java 17+** để có thể sử dụng **List.of(...)**, **record** hoặc **Stream.toList()** khi tiện; chính **LocalDate** không đòi Java 17.
+LocalDate was introduced with the **java.time** API in Java 8 and remains the modern choice for **date-only** data. The examples in this article use **Java 17+** so that **List.of(...)**, **record**, or **Stream.toList()** can be used where convenient; **LocalDate** itself does not require Java 17.
 
-**Điều cốt lõi:** LocalDate là **ngày không gắn múi giờ**, nhưng **việc tính ngày hiện tại từ đồng hồ** hay **chuyển một thời điểm Instant sang ngày địa phương** lại **phải xét múi giờ**. Hai điều này không mâu thuẫn.
+**Core takeaway:** LocalDate is a **timezone-free date**, yet **computing today's date from a clock** or **converting an Instant to a local date** **must consider a time zone**. These two facts do not contradict each other.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác biệt giữa **LocalDate**, **LocalTime**, **LocalDateTime**, **ZonedDateTime**, **OffsetDateTime** và **Instant**.
-2. Tạo LocalDate bằng **of(...)**, **parse(...)**, **ofEpochDay(...)** và lấy ngày hiện tại bằng **now(...)** có kiểm soát ZoneId/Clock.
-3. Đọc năm, tháng, ngày trong tháng, ngày trong tuần; xử lý năm nhuận và ngày không hợp lệ.
-4. Dùng **plusDays**, **minusDays**, **plusMonths**, **plusYears**, **with(...)** mà không nghĩ rằng đối tượng ban đầu bị sửa.
-5. Phân biệt **số ngày giữa hai ngày** với **Period năm/tháng/ngày** và với thời lượng **Duration** trên trục thời gian.
-6. Parse/format ngày theo ISO hoặc định dạng tùy biến với **DateTimeFormatter** và **ResolverStyle.STRICT**.
-7. Hiểu cách kết hợp **LocalDate + giờ + ZoneId** để tạo **ZonedDateTime/Instant**, bao gồm rủi ro daylight saving time (DST).
-8. Chọn LocalDate cho bài toán nghiệp vụ date-only, tránh lỗi lệch ngày khi lưu trữ, API hoặc chuyển múi giờ.
+1. Explain the differences among **LocalDate**, **LocalTime**, **LocalDateTime**, **ZonedDateTime**, **OffsetDateTime**, and **Instant**.
+2. Create LocalDate instances with **of(...)**, **parse(...)**, **ofEpochDay(...)**, and obtain the current date with **now(...)** while controlling ZoneId/Clock.
+3. Read the year, month, day of month, and day of week; handle leap years and invalid dates.
+4. Use **plusDays**, **minusDays**, **plusMonths**, **plusYears**, and **with(...)** without assuming the original object is mutated.
+5. Distinguish between **the number of days between two dates**, a calendar **Period** of years/months/days, and a timeline **Duration**.
+6. Parse and format dates in ISO or custom formats using **DateTimeFormatter** and **ResolverStyle.STRICT**.
+7. Understand how to combine **LocalDate + time + ZoneId** to produce a **ZonedDateTime/Instant**, including daylight saving time (DST) risks.
+8. Choose LocalDate for date-only business problems, avoiding off-by-one-day bugs across storage, APIs, or time-zone conversions.
 
-## 2. Mô hình tư duy: ngày theo lịch khác thời điểm tuyệt đối
+## 2. Mental Model: Calendar Dates Differ from Absolute Instants
 
-Hãy so sánh:
+Compare the following:
 
 ~~~text
 LocalDate
 2026-01-02
-  └── Năm / tháng / ngày theo lịch ISO
-      Không có giờ, offset, zone, timestamp.
+  └── Year / month / day in the ISO calendar
+      No time, offset, zone, or timestamp.
 
 LocalDateTime
 2026-01-02T09:30:00
-  └── Ngày và giờ địa phương; chưa có zone/offset.
+  └── Local date and time; no zone/offset yet.
 
 ZonedDateTime
 2026-01-02T09:30+07:00[Asia/Ho_Chi_Minh]
-  └── Ngày, giờ, zone ID và offset được xác định theo zone rules.
+  └── Date, time, zone ID, and offset resolved according to zone rules.
 
 OffsetDateTime
 2026-01-02T09:30+07:00
-  └── Ngày, giờ và offset; không mang region ZoneId.
+  └── Date, time, and offset; carries no region ZoneId.
 
 Instant
 2026-01-02T02:30:00Z
-  └── Một điểm trên UTC timeline.
+  └── A point on the UTC timeline.
 ~~~
 
-Các giá trị trên chỉ là **minh họa cho những kiểu khác nhau**; cùng giá trị ngày giờ cục bộ chưa thể tự suy ra offset nếu không có quy tắc zone.
+The values above are merely **illustrations of different types**; a local date-time value alone cannot deduce an offset without zone rules.
 
-| Kiểu | Chứa gì? | Dùng khi nào? |
+| Type | What does it hold? | When to use? |
 |---|---|---|
-| **LocalDate** | Năm/tháng/ngày ISO | Sinh nhật, ngày đáo hạn, ngày giao hàng, ngày hiệu lực |
-| **LocalTime** | Giờ/phút/giây, không có ngày/zone | Giờ mở cửa theo đồng hồ địa phương |
-| **LocalDateTime** | Ngày + giờ cục bộ, không có zone | Lịch hẹn theo giờ địa phương **khi zone được quản lý riêng** |
-| **ZonedDateTime** | Ngày giờ gắn **ZoneId** và offset được giải quyết | Lịch hẹn tại một địa điểm có quy tắc múi giờ |
-| **OffsetDateTime** | Ngày giờ + offset | Dữ liệu timestamp kèm UTC offset, khi không cần region rules |
-| **Instant** | Thời điểm tuyệt đối trên UTC timeline | Log, audit, sự kiện, mốc bắt đầu/kết thúc chính xác |
+| **LocalDate** | ISO year/month/day | Birthdays, due dates, delivery dates, effective dates |
+| **LocalTime** | Hour/minute/second, no date/zone | Opening hours on a local wall clock |
+| **LocalDateTime** | Local date + time, no zone | Local appointments **when the zone is managed separately** |
+| **ZonedDateTime** | Date and time attached to a **ZoneId** with a resolved offset | Appointments at a location with time-zone rules |
+| **OffsetDateTime** | Date and time + offset | Timestamp data with a UTC offset, when region rules are not needed |
+| **Instant** | Absolute point on the UTC timeline | Logs, audits, events, exact start/end timestamps |
 
-**Ví dụ nghiệp vụ:** Một người sinh ngày **1998-07-15** — đây là LocalDate. Không nên tự thêm **00:00 UTC** vào ngày sinh rồi chuyển zone, vì khi hiển thị ở vùng có offset âm, nó có thể thành **1998-07-14**. Bản thân ngày sinh không phải một Instant.
+**Business example:** A person born on **1998-07-15** — this is a LocalDate. You should not arbitrarily attach **00:00 UTC** to a birth date and then convert zones, because when displayed in a region with a negative offset, it could become **1998-07-14**. A birth date itself is not an Instant.
 
-Ngược lại, sự kiện xảy ra vào **2026-01-01T23:30:00Z** là một Instant. Ở UTC đó là ngày **2026-01-01**, nhưng tại **Asia/Ho_Chi_Minh** đã là **2026-01-02**. Nếu muốn rút ra **ngày địa phương của sự kiện**, phải chỉ định zone.
+Conversely, an event occurring at **2026-01-01T23:30:00Z** is an Instant. In UTC it is **2026-01-01**, whereas in **Asia/Ho_Chi_Minh** it is already **2026-01-02**. If you want to extract the **local date of the event**, you must specify a zone.
 
-### 2.1. LocalDate dùng lịch nào?
+### 2.1. Which Calendar Does LocalDate Use?
 
-**LocalDate** dùng **hệ lịch ISO-8601** theo mô hình **proleptic Gregorian** của Java, kể cả những năm lịch sử trước khi lịch Gregorian thực tế được áp dụng. Nó không tự đổi sang lịch âm, lịch Phật giáo hoặc lịch khác theo **Locale** của người dùng.
+**LocalDate** uses the **ISO-8601 calendar system** based on Java's **proleptic Gregorian** model, even for historical years before the Gregorian calendar was actually adopted. It does not automatically switch to lunar, Buddhist, or other calendars based on the user's **Locale**.
 
-**Locale** có thể thay đổi cách **hiển thị** một LocalDate; **ZoneId** có thể dùng khi **xác định ngày từ một thời điểm**; còn ba trường năm/tháng/ngày đã lưu trong LocalDate vẫn là các trường của lịch ISO.
+**Locale** can change how a LocalDate is **displayed**; **ZoneId** can be used when **determining a date from an instant**; the three year/month/day fields stored in LocalDate remain fields of the ISO calendar.
 
-## 3. Tạo LocalDate: of, parse, ofEpochDay
+## 3. Creating LocalDate: of, parse, ofEpochDay
 
-Các cách thường dùng:
+Common ways:
 
 ~~~java
 LocalDate a = LocalDate.of(2024, 2, 29);
@@ -81,19 +81,19 @@ LocalDate c = LocalDate.parse("2024-02-29");
 LocalDate epochDate = LocalDate.ofEpochDay(0);
 ~~~
 
-Đây là **đoạn minh họa**, cần import **java.time.LocalDate** và **java.time.Month**.
+This is an **illustrative snippet**; it requires importing **java.time.LocalDate** and **java.time.Month**.
 
-- **of(year, month, day)** yêu cầu ba thành phần hợp lệ theo lịch ISO.
-- **of(year, Month, day)** cho phép dùng enum **Month** thay số nguyên tháng.
-- **parse(text)** mặc định đọc dạng **ISO local date**, thường là **yyyy-MM-dd** đối với năm hiện đại như 2024 (ví dụ **2024-02-29**).
-- **ofEpochDay(0)** tạo **1970-01-01** theo số **ngày lịch** tính từ mốc epoch; **không** có nghĩa đối tượng chứa một Instant.
-- **LocalDate.EPOCH** là hằng ngày **1970-01-01**; có thể dùng thay **ofEpochDay(0)** khi phù hợp.
+- **of(year, month, day)** requires three valid components in the ISO calendar.
+- **of(year, Month, day)** lets you use the **Month** enum instead of an integer month.
+- **parse(text)** reads the **ISO local date** format by default, typically **yyyy-MM-dd** for modern years such as 2024 (for example **2024-02-29**).
+- **ofEpochDay(0)** creates **1970-01-01** from the number of **calendar days** counted from the epoch; it does **not** mean the object contains an Instant.
+- **LocalDate.EPOCH** is the constant for **1970-01-01**; it can be used instead of **ofEpochDay(0)** where appropriate.
 
-**Không viết** **LocalDate.of(2025, 2, 29)** rồi mong Java tự đổi sang 1/3/2025. Ngày 29/2/2025 không tồn tại; factory sẽ ném **DateTimeException**. Parse văn bản tương ứng sẽ ném **DateTimeParseException**.
+**Do not write** **LocalDate.of(2025, 2, 29)** expecting Java to automatically convert it to 2025-03-01. February 29, 2025 does not exist; the factory throws **DateTimeException**. Parsing the corresponding text throws **DateTimeParseException**.
 
-### 3.1. Ví dụ đầy đủ: thông tin của một ngày
+### 3.1. Complete Example: Information About a Date
 
-Lưu thành **LocalDateBasicsDemo.java**:
+Save as **LocalDateBasicsDemo.java**:
 
 ~~~java
 import java.time.LocalDate;
@@ -119,7 +119,7 @@ public class LocalDateBasicsDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac -encoding UTF-8 LocalDateBasicsDemo.java
@@ -142,17 +142,17 @@ monthLength=29
 epoch=1970-01-01
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- **getMonth()** trả enum **Month.FEBRUARY**, còn **getMonthValue()** trả số **2**.
-- **getDayOfYear()** là ngày thứ **60** của năm 2024: 31 ngày tháng 1 + 29 ngày tháng 2.
-- **getDayOfWeek()** trả enum **THURSDAY**. Theo enum Java, **getValue()** đánh số **MONDAY=1 ... SUNDAY=7**, khác với quy ước của một số thư viện/lịch khác.
-- **isLeapYear()** và **lengthOfMonth()** trả dữ liệu lịch, không phụ thuộc vào zone.
-- **equals(...)** so sánh giá trị LocalDate, không so danh tính tham chiếu đối tượng.
+- **getMonth()** returns the enum **Month.FEBRUARY**, whereas **getMonthValue()** returns the number **2**.
+- **getDayOfYear()** is the **60th** day of 2024: 31 days in January + 29 days in February.
+- **getDayOfWeek()** returns the enum **THURSDAY**. According to Java's enum, **getValue()** numbers **MONDAY=1 ... SUNDAY=7**, which differs from the convention of some other libraries or calendars.
+- **isLeapYear()** and **lengthOfMonth()** return calendar data and do not depend on a zone.
+- **equals(...)** compares LocalDate values, not object reference identity.
 
-## 4. LocalDate là immutable, thread-safe và value-based
+## 4. LocalDate Is Immutable, Thread-Safe, and Value-Based
 
-**LocalDate là immutable**: không có setter cập nhật trường năm, tháng, ngày của instance đang có. Phương thức **plusDays(...)**, **minusMonths(...)**, **withYear(...)**, **withDayOfMonth(...)**... trả **một LocalDate kết quả**, không sửa đối tượng gốc.
+**LocalDate is immutable**: there are no setters to update the year, month, or day fields of an existing instance. Methods such as **plusDays(...)**, **minusMonths(...)**, **withYear(...)**, and **withDayOfMonth(...)** return **a resulting LocalDate** without modifying the original object.
 
 ~~~java
 LocalDate original = LocalDate.of(2026, 1, 1);
@@ -164,32 +164,32 @@ LocalDate next = original.plusDays(1);
 System.out.println(next);     // 2026-01-02
 ~~~
 
-Đây là **đoạn minh họa**, cần import LocalDate.
+This is an **illustrative snippet**; it requires importing LocalDate.
 
-**Lỗi thường gặp:**
+**Common mistake:**
 
 ~~~java
-// SAI nếu muốn cập nhật biến:
-date.plusDays(7); // Giá trị trả về bị bỏ đi.
+// WRONG if you intend to update the variable:
+date.plusDays(7); // The returned value is discarded.
 ~~~
 
-**Đúng:**
+**Correct:**
 
 ~~~java
 date = date.plusDays(7);
 ~~~
 
-Giá trị ngày mới có thể được gán lại cho **biến**, nhưng **đối tượng LocalDate cũ vẫn không bị thay đổi**. Tính immutable giúp việc truyền ngày giữa các lớp, luồng và cache dễ kiểm soát hơn.
+A new date value can be reassigned to the **variable**, while **the old LocalDate object remains unchanged**. Immutability makes passing dates across classes, threads, and caches easier to reason about.
 
-**LocalDate là value-based class.** Không dùng **==** để kiểm tra hai ngày bằng nhau; dùng **equals()** hoặc **isEqual()**. Tránh sử dụng instance LocalDate làm khóa khóa đồng bộ kiểu **synchronized(date)**; danh tính object không phải một phần hợp đồng giá trị cần dựa vào.
+**LocalDate is a value-based class.** Do not use **==** to check whether two dates are equal; use **equals()** or **isEqual()**. Avoid using a LocalDate instance as a synchronization lock such as **synchronized(date)**; object identity is not part of the value contract to rely upon.
 
-## 5. Lấy ngày hiện tại: now(), now(ZoneId), now(Clock)
+## 5. Getting the Current Date: now(), now(ZoneId), now(Clock)
 
-Đây là nội dung rất quan trọng vì tiêu đề bài nói **"không gắn múi giờ"**.
+This is very important because the article title says **"timezone-free"**.
 
-### 5.1. LocalDate không có zone, nhưng "hôm nay" cần zone
+### 5.1. LocalDate Has No Zone, Yet "Today" Needs a Zone
 
-Ba overload:
+Three overloads:
 
 ~~~java
 LocalDate systemToday = LocalDate.now();
@@ -199,18 +199,18 @@ LocalDate todayInZone = LocalDate.now(
 LocalDate todayFromClock = LocalDate.now(clock);
 ~~~
 
-Đây là **đoạn minh họa**; cần import **LocalDate/ZoneId**, và biến clock kiểu **Clock** được khai báo phù hợp.
+This is an **illustrative snippet**; it requires importing **LocalDate/ZoneId**, with a `clock` variable of type **Clock** declared appropriately.
 
-- **now()** dùng **đồng hồ hệ thống và múi giờ mặc định của JVM**.
-- **now(ZoneId)** dùng **đồng hồ hệ thống trong zone chỉ định**.
-- **now(Clock)** dùng **Clock được cung cấp**, gồm cả instant và zone của clock; rất phù hợp để unit test, dependency injection.
-- Kết quả của cả ba vẫn là **LocalDate không mang zone**. Zone chỉ là **tham số để xác định ngày** tại thời điểm đọc đồng hồ.
+- **now()** uses the **system clock and the JVM's default time zone**.
+- **now(ZoneId)** uses the **system clock in the specified zone**.
+- **now(Clock)** uses the **provided Clock**, including both the clock's instant and zone; well suited for unit testing and dependency injection.
+- The result of all three is still a **LocalDate carrying no zone**. The zone is only a **parameter for determining the date** at the moment the clock is read.
 
-**Vì sao ngày hiện tại có thể khác nhau?** Cùng một Instant gần nửa đêm, những zone khác nhau có thể thuộc hai ngày lịch khác nhau. Nếu ứng dụng có người dùng ở nhiều nước, **LocalDate.now()** phụ thuộc zone server có thể không đáp ứng ý nghĩa "hôm nay của người dùng".
+**Why can the current date differ?** At the same Instant near midnight, different zones may fall on two different calendar dates. If an application serves users across multiple countries, **LocalDate.now()** depending on the server zone may not match what "user's today" means.
 
-### 5.2. Clock cố định giúp test không phụ thuộc thời điểm chạy
+### 5.2. A Fixed Clock Keeps Tests Independent of Execution Time
 
-Lưu thành **LocalDateClockDemo.java**:
+Save as **LocalDateClockDemo.java**:
 
 ~~~java
 import java.time.Clock;
@@ -255,31 +255,31 @@ vietnamToday=2026-01-02
 utcToday=2026-01-01
 ~~~
 
-Đây là **cùng một Instant**. Khi dùng zone Việt Nam, nó đã sang ngày 2/1; khi dùng UTC, vẫn là ngày 1/1. LocalDate được trả không lưu zone, nhưng zone đã quyết định phép **Instant → calendar date**.
+This is the **same Instant**. With the Vietnam zone, it is already January 2; with UTC, it is still January 1. The returned LocalDate does not store the zone, yet the zone determined the **Instant → calendar date** conversion.
 
-**Trong test**, hãy tiêm **Clock** thay vì khẳng định **LocalDate.now()** bằng một ngày cố định. Một service có thể nhận Clock qua constructor và gọi **LocalDate.now(clock)**, giúp unit test không bị lỗi khi chạy gần nửa đêm.
+**In tests**, inject **Clock** instead of asserting **LocalDate.now()** against a fixed date. A service can accept Clock via its constructor and call **LocalDate.now(clock)**, preventing unit tests from failing when run near midnight.
 
-**Lưu ý:** **now(ZoneId)** vẫn đọc đồng hồ hệ thống thật, nên nó xác định zone nhưng **không** cung cấp tính cố định cho test. Dùng **now(Clock)** khi cần kiểm soát thời điểm.
+**Note:** **now(ZoneId)** still reads the real system clock, so it specifies the zone but does **not** provide test determinism. Use **now(Clock)** when you need to control the instant.
 
-## 6. Định dạng và parsing: ISO, DateTimeFormatter, dữ liệu không hợp lệ
+## 6. Formatting and Parsing: ISO, DateTimeFormatter, Invalid Data
 
-### 6.1. Mặc định dùng dạng ISO
+### 6.1. Using ISO Format by Default
 
 ~~~java
 LocalDate day = LocalDate.parse("2024-02-29");
 String serialized = day.toString();
-// serialized.equals("2024-02-29") là true
+// serialized.equals("2024-02-29") is true
 ~~~
 
-Đây là đoạn minh họa.
+This is an illustrative snippet.
 
-Khi lưu dữ liệu hoặc trao đổi qua API dưới dạng date-only, **chuỗi ISO local date** như **"2024-02-29"** thường rõ nghĩa vì **không kèm giờ hoặc timezone**. Tuy nhiên các năm ngoài phạm vi bốn chữ số có biểu diễn ISO mở rộng; đừng tự giả định mọi LocalDate đều có chuỗi dài đúng 10 ký tự.
+When storing data or exchanging it via APIs as date-only, an **ISO local date string** such as **"2024-02-29"** is unambiguous because **it has no time or timezone**. However, years outside the four-digit range have an extended ISO representation; do not assume every LocalDate always has a string length of exactly 10 characters.
 
-**LocalDate.parse(...)** không diễn giải tùy ý văn bản như **"29/02/2024"** nếu không có formatter phù hợp. Và chuỗi **"2024-02-29T00:00:00"** là date-time, không phải định dạng ISO LocalDate mặc định.
+**LocalDate.parse(...)** does not arbitrarily interpret text like **"29/02/2024"** without an appropriate formatter. And a string like **"2024-02-29T00:00:00"** is a date-time, not the default ISO LocalDate format.
 
-### 6.2. Formatter tùy biến và STRICT parsing
+### 6.2. Custom Formatter and STRICT Parsing
 
-Lưu thành **LocalDateParsingDemo.java**:
+Save as **LocalDateParsingDemo.java**:
 
 ~~~java
 import java.time.LocalDate;
@@ -324,37 +324,37 @@ formatted=29/02/2024
 invalid=DateTimeParseException
 ~~~
 
-**Ý nghĩa:**
+**Meaning:**
 
-- **dd** là ngày trong tháng có hai chữ số, **MM** là tháng có hai chữ số, **uuuu** là **proleptic year**.
-- **ResolverStyle.STRICT** đảm bảo ngày tồn tại trong tháng/năm đã parse; **29/02/2025** bị từ chối thay vì tự đổi sang ngày khác.
-- **DateTimeFormatter** là immutable và thread-safe, có thể tái sử dụng khi cấu hình cố định.
-- **parse(...)** ném **DateTimeParseException** khi văn bản không hợp lệ; xử lý lỗi đầu vào tại ranh giới của API hoặc UI.
+- **dd** is the two-digit day of month, **MM** is the two-digit month, and **uuuu** is the **proleptic year**.
+- **ResolverStyle.STRICT** ensures the date exists in the parsed month and year; **29/02/2025** is rejected rather than silently adjusted to another date.
+- **DateTimeFormatter** is immutable and thread-safe, so it can be reused when its configuration is fixed.
+- **parse(...)** throws **DateTimeParseException** when text is invalid; handle input errors at the API or UI boundary.
 
-### 6.3. yyyy, uuuu và YYYY khác nhau
+### 6.3. yyyy, uuuu, and YYYY Are Different
 
-Trong các pattern của DateTimeFormatter:
+In DateTimeFormatter patterns:
 
-| Mẫu | Ý nghĩa | Lưu ý |
+| Pattern | Meaning | Notes |
 |---|---|---|
-| **uuuu** | Proleptic year | Thường dùng với parsing STRICT cho ISO LocalDate |
-| **yyyy** | Year-of-era | Với STRICT parsing có thể cần era hoặc cách giải quyết bổ sung |
-| **YYYY** | Week-based-year | **Không phải năm lịch thông thường**; có thể lệch ở tuần gần đầu/cuối năm |
-| **MM** | Tháng bằng số | Dùng với ngày/tháng/năm |
-| **mm** | Phút | **Không** thay cho MM |
-| **dd** | Ngày trong tháng | Khác với ngày trong năm |
+| **uuuu** | Proleptic year | Commonly used with STRICT parsing for ISO LocalDate |
+| **yyyy** | Year-of-era | With STRICT parsing, may require an era or additional resolution |
+| **YYYY** | Week-based-year | **Not a regular calendar year**; can differ near the start/end of the year |
+| **MM** | Numeric month | Used with day/month/year |
+| **mm** | Minute | **Do not** substitute for MM |
+| **dd** | Day of month | Distinct from day of year |
 
-**Không dùng "YYYY-MM-dd" để định dạng ngày lịch thông thường.** Week-based-year có thể khác calendar year ở những ngày cuối hoặc đầu năm, tùy quy tắc tuần/locale. Nếu muốn ISO date, ưu tiên **DateTimeFormatter.ISO_LOCAL_DATE** hoặc **LocalDate.toString()**.
+**Do not use "YYYY-MM-dd" to format regular calendar dates.** The week-based-year can differ from the calendar year on days at the end or beginning of a year, depending on week/locale rules. If you want an ISO date, prefer **DateTimeFormatter.ISO_LOCAL_DATE** or **LocalDate.toString()**.
 
-Khi hiển thị cho người dùng, có thể chọn **Locale** cụ thể để định dạng tên tháng/thứ, nhưng **Locale không tự bổ sung múi giờ** cho LocalDate.
+When displaying to users, you can choose a specific **Locale** to format month/weekday names, but **Locale does not add a time zone** to LocalDate.
 
-## 7. Năm nhuận, độ dài tháng và ngày cuối tháng
+## 7. Leap Years, Month Lengths, and End of Month
 
-**isLeapYear()** kiểm tra năm nhuận theo lịch ISO (Gregorian):
+**isLeapYear()** checks leap years according to the ISO (Gregorian) calendar:
 
-- Năm chia hết cho 4 thường là nhuận.
-- Năm chia hết cho 100 không nhuận, trừ khi chia hết cho 400.
-- Vì vậy **2000** là năm nhuận; **1900** không nhuận; **2024** nhuận, **2025** không nhuận.
+- A year divisible by 4 is usually a leap year.
+- A year divisible by 100 is not a leap year, unless it is also divisible by 400.
+- Therefore **2000** is a leap year; **1900** is not; **2024** is a leap year, **2025** is not.
 
 ~~~java
 LocalDate leap = LocalDate.of(2024, 2, 29);
@@ -364,9 +364,9 @@ System.out.println(leap.lengthOfMonth()); // 29
 System.out.println(leap.lengthOfYear());  // 366
 ~~~
 
-Đây là đoạn minh họa, cần import LocalDate.
+This is an illustrative snippet; it requires importing LocalDate.
 
-**Không hard-code tháng 2 có 28 ngày.** Dùng **lengthOfMonth()** hoặc **YearMonth.lengthOfMonth()** khi nghiệp vụ chỉ cần cấu trúc năm-tháng. Để tìm ngày cuối tháng của LocalDate:
+**Do not hard-code February as having 28 days.** Use **lengthOfMonth()**, or **YearMonth.lengthOfMonth()** when business logic only needs a year-month structure. To find the last day of the month for a LocalDate:
 
 ~~~java
 LocalDate lastDay = LocalDate.of(2024, 2, 10)
@@ -375,20 +375,20 @@ LocalDate lastDay = LocalDate.of(2024, 2, 10)
 // lastDay == 2024-02-29
 ~~~
 
-Đoạn minh họa cần import **LocalDate** và **TemporalAdjusters**. Đây là cách rõ ý nghĩa và không đòi tự viết quy tắc tháng 2.
+This illustrative snippet requires importing **LocalDate** and **TemporalAdjusters**. It expresses intent clearly and avoids writing February rules manually.
 
-### 7.1. Ngày không hợp lệ là lỗi, không tự chuẩn hóa
+### 7.1. Invalid Dates Are Errors, Not Auto-Normalized
 
 ~~~java
-// Lỗi ngay khi chạy:
+// Fails at runtime:
 LocalDate invalid = LocalDate.of(2025, 2, 29);
 ~~~
 
-**DateTimeException** thể hiện ngày không tồn tại. Tùy trường hợp, **plusMonths/plusYears** có thể điều chỉnh ngày cuối tháng để ra một ngày hợp lệ — đó là **quy tắc cộng lịch**, không phải việc factory chấp nhận mọi ngày đầu vào.
+**DateTimeException** indicates a nonexistent date. In certain cases, **plusMonths/plusYears** may adjust the end of the month to produce a valid date — that is a **calendar addition rule**, not a factory accepting any input date.
 
-## 8. Cộng trừ ngày tháng: plusDays, plusMonths, plusYears
+## 8. Adding and Subtracting Dates: plusDays, plusMonths, plusYears
 
-LocalDate hỗ trợ:
+LocalDate supports:
 
 ~~~java
 LocalDate nextDay = date.plusDays(1);
@@ -397,37 +397,37 @@ LocalDate nextMonth = date.plusMonths(1);
 LocalDate previousYear = date.minusYears(1);
 ~~~
 
-Đây là các đoạn minh họa, giả sử date là LocalDate đã khai báo.
+These are illustrative snippets, assuming `date` is a previously declared LocalDate.
 
-**plusDays(1)** tiến một ngày **lịch**; nó không có ý nghĩa "tiến đúng 24 giờ theo một múi giờ". **plusWeeks(1)** tương đương tiến 7 ngày lịch. **plusMonths(1)** tiến một tháng theo lịch và có quy tắc điều chỉnh nếu ngày trong tháng không tồn tại ở tháng đích.
+**plusDays(1)** advances by one **calendar** day; it does not mean "advance by exactly 24 hours in a time zone". **plusWeeks(1)** is equivalent to advancing 7 calendar days. **plusMonths(1)** advances by one calendar month and has an adjustment rule if that day of the month does not exist in the target month.
 
-### 8.1. Quy tắc cuối tháng
+### 8.1. End-of-Month Rule
 
-Ví dụ:
+Example:
 
 ~~~text
-2024-01-31 + 1 tháng = 2024-02-29
-2025-01-31 + 1 tháng = 2025-02-28
-2024-02-29 + 1 năm   = 2025-02-28
+2024-01-31 + 1 month = 2024-02-29
+2025-01-31 + 1 month = 2025-02-28
+2024-02-29 + 1 year  = 2025-02-28
 ~~~
 
-**Vì sao?** Nếu tháng/năm đích không có ngày tương ứng, Java điều chỉnh về **ngày cuối cùng hợp lệ** của tháng đích. Đây là hành vi được định nghĩa, không phải lỗi.
+**Why?** If the target month or year has no corresponding day, Java adjusts to the **last valid day** of the target month. This is defined behavior, not a bug.
 
-**Cẩn thận với chuỗi thao tác:**
+**Be careful with chained operations:**
 
 ~~~text
 2024-01-31.plusMonths(1) = 2024-02-29
 2024-02-29.plusMonths(1) = 2024-03-29
 
-Nhưng:
+However:
 2024-01-31.plusMonths(2) = 2024-03-31
 ~~~
 
-Tức là **cộng một tháng hai lần** không nhất thiết bằng **cộng hai tháng một lần** khi ngày cuối tháng bị điều chỉnh. Nếu nghiệp vụ muốn "ngày cuối mỗi tháng", hãy **giữ quy tắc cuối tháng rõ ràng** hoặc dùng **YearMonth.atEndOfMonth()**, thay vì lặp plusMonths từ ngày đã bị clip.
+That is, **adding one month twice** is not necessarily equal to **adding two months once** when an end-of-month date is adjusted. If business rules want "the last day of every month", **keep the end-of-month rule explicit** or use **YearMonth.atEndOfMonth()**, rather than calling `plusMonths` repeatedly on an already clipped date.
 
-### 8.2. Ví dụ chạy đầy đủ về số học lịch
+### 8.2. Complete Runnable Example on Calendar Arithmetic
 
-Lưu thành **LocalDateArithmeticDemo.java**:
+Save as **LocalDateArithmeticDemo.java**:
 
 ~~~java
 import java.time.DayOfWeek;
@@ -486,16 +486,16 @@ nextMonday=2026-01-05
 original=2024-01-31
 ~~~
 
-**Phân tích:** LocalDate đầu tiên vẫn là ngày 31/1 vì immutable. **Period.between(2024-01-31, 2024-02-29)** cho kết quả **P29D**, không phải P1M, do cách Period phân tách tháng/ngày giữa hai ngày. **plusMonths(1)** và **Period.between(...)** phục vụ hai mục đích khác nhau, không nên coi chúng là phép nghịch đảo hoàn hảo trong mọi trường hợp cuối tháng.
+**Analysis:** The first LocalDate remains January 31 because it is immutable. **Period.between(2024-01-31, 2024-02-29)** produces **P29D**, not P1M, because of how Period splits months and days between two dates. **plusMonths(1)** and **Period.between(...)** serve different purposes and should not be treated as exact inverses in all end-of-month cases.
 
-## 9. Period và số ngày thực tế trên lịch là hai phép đo khác nhau
+## 9. Period and Actual Calendar Days Are Two Different Measurements
 
-Cùng hai LocalDate, ta có thể đặt hai câu hỏi:
+Given two LocalDates, we can ask two questions:
 
-1. **Cách nhau bao nhiêu ngày lịch?** Dùng **ChronoUnit.DAYS.between(start, end)** hoặc **start.until(end, ChronoUnit.DAYS)**.
-2. **Chênh lệch theo các thành phần năm/tháng/ngày là bao nhiêu?** Dùng **Period.between(start, end)**.
+1. **How many calendar days apart are they?** Use **ChronoUnit.DAYS.between(start, end)** or **start.until(end, ChronoUnit.DAYS)**.
+2. **What is the difference in year/month/day components?** Use **Period.between(start, end)**.
 
-Ví dụ:
+Example:
 
 ~~~java
 LocalDate a = LocalDate.of(2024, 2, 28);
@@ -505,36 +505,36 @@ long days = ChronoUnit.DAYS.between(a, b); // 2
 Period period = Period.between(a, b);      // P2D
 ~~~
 
-Đây là đoạn minh họa. Vì 2024 có ngày 29/2, từ 28/2 đến 1/3 cách **hai ngày lịch**, không phải một.
+This is an illustrative snippet. Because 2024 has February 29, February 28 to March 1 is **two calendar days**, not one.
 
-### 9.1. Period là khoảng lịch, Duration là thời lượng thời gian
+### 9.1. Period Is a Calendar Amount, Duration Is Elapsed Time
 
-| Kiểu/cách tính | Ý nghĩa | Ví dụ |
+| Type/Calculation | Meaning | Example |
 |---|---|---|
-| **ChronoUnit.DAYS.between(LocalDate, LocalDate)** | Số ngày lịch giữa hai ngày | 2 |
-| **Period.between(LocalDate, LocalDate)** | Khoảng dạng năm/tháng/ngày lịch | P2D |
-| **Duration.between(Instant, Instant)** | Số giờ/phút/giây thực trên timeline | PT23H |
-| **LocalDate.plusMonths(1)** | Quy tắc cộng tháng theo lịch | 31/1 → cuối tháng 2 nếu cần |
+| **ChronoUnit.DAYS.between(LocalDate, LocalDate)** | Number of calendar days between two dates | 2 |
+| **Period.between(LocalDate, LocalDate)** | Calendar amount in years/months/days | P2D |
+| **Duration.between(Instant, Instant)** | Actual hours/minutes/seconds on the timeline | PT23H |
+| **LocalDate.plusMonths(1)** | Calendar month addition rule | Jan 31 → end of Feb if needed |
 
-**Không dùng Duration để thay Period khi tính "một tháng lịch".** Tháng có 28, 29, 30 hoặc 31 ngày; Duration là độ dài thời gian, không biểu diễn tháng lịch theo cách nghiệp vụ.
+**Do not use Duration instead of Period to compute "one calendar month".** Months have 28, 29, 30, or 31 days; Duration is a time length and does not represent a calendar month in the business sense.
 
-**Không dùng Period để đếm chính xác số giây hoặc giờ đã trôi qua.** LocalDate không có thời điểm bắt đầu của ngày trong một zone; vì thế nó chưa thể trả lời "đã qua bao nhiêu giờ thực".
+**Do not use Period to count the exact number of seconds or hours elapsed.** LocalDate has no start-of-day instant in a zone; therefore it cannot answer "how many actual hours have passed".
 
-### 9.2. Khoảng ngày nên dùng [startInclusive, endExclusive)
+### 9.2. Date Ranges Should Use [startInclusive, endExclusive)
 
-Trong tính toán lịch, một quy ước rõ ràng là **bao gồm ngày bắt đầu, loại trừ ngày kết thúc**:
+In calendar calculations, a clear convention is **start-inclusive, end-exclusive**:
 
 ~~~text
 [startInclusive, endExclusive)
 
 [2024-02-28, 2024-03-01)
 
-Bao gồm: 2024-02-28, 2024-02-29
-Không bao gồm: 2024-03-01
-Số ngày: 2
+Included: 2024-02-28, 2024-02-29
+Excluded: 2024-03-01
+Day count: 2
 ~~~
 
-Điều kiện kiểm tra:
+Membership check:
 
 ~~~java
 boolean contains =
@@ -542,13 +542,13 @@ boolean contains =
                 && day.isBefore(endExclusive);
 ~~~
 
-Đây là đoạn minh họa với ba biến LocalDate khai báo trước. Cách biểu diễn **[start,end)** giúp ghép các kỳ liền nhau không chồng biên và dễ dùng **ChronoUnit.DAYS.between(start,end)**.
+This is an illustrative snippet with three previously declared LocalDate variables. Representing ranges as **[start,end)** lets adjacent periods abut without overlapping boundaries and makes **ChronoUnit.DAYS.between(start,end)** easy to use.
 
-Nếu nghiệp vụ dùng **endInclusive**, cần quy định rõ, không âm thầm áp dụng công thức của khoảng end-exclusive vào khoảng inclusive.
+If business logic uses **endInclusive**, specify it explicitly instead of silently applying an end-exclusive range formula to an inclusive range.
 
-## 10. So sánh LocalDate: equals, isBefore, isAfter, isEqual
+## 10. Comparing LocalDate: equals, isBefore, isAfter, isEqual
 
-Các phép thường dùng:
+Common operations:
 
 ~~~java
 LocalDate a = LocalDate.of(2026, 1, 2);
@@ -557,25 +557,25 @@ LocalDate b = LocalDate.of(2026, 1, 5);
 boolean earlier = a.isBefore(b);     // true
 boolean later = a.isAfter(b);        // false
 boolean same = a.isEqual(b);         // false
-int order = a.compareTo(b);          // âm
+int order = a.compareTo(b);          // negative
 ~~~
 
-Đây là đoạn minh họa.
+This is an illustrative snippet.
 
-- **isBefore/isAfter** diễn tả quan hệ trước/sau theo ngày lịch.
-- **isEqual** trả true nếu hai ngày có cùng giá trị trên trục epoch-day; với **hai LocalDate ISO**, kết quả phù hợp với equals.
-- **equals** là phép so sánh object theo giá trị LocalDate, nên dùng khi kiểm tra equality.
-- **compareTo** trả số âm/0/dương; không dựa vào một số âm cố định như -1.
-- **Không dùng ==** để kết luận hai ngày có cùng giá trị vì LocalDate là value-based object.
+- **isBefore/isAfter** express before/after relationships by calendar date.
+- **isEqual** returns true if two dates have the same value on the epoch-day axis; for **two ISO LocalDates**, the result matches equals.
+- **equals** compares LocalDate objects by value and should be used when checking equality.
+- **compareTo** returns negative/0/positive; do not rely on a specific negative constant like -1.
+- **Do not use ==** to conclude two dates have the same value because LocalDate is a value-based object.
 
-Một LocalDate không thể trả lời **"ngày này xảy ra trước thời điểm Instant kia hay không"** nếu chưa chọn cách quy đổi ngày thành một khoảng thời gian theo **ZoneId** và chính sách thời điểm trong ngày.
+A LocalDate cannot answer **"did this date occur before that Instant?"** unless you choose how to map the date to a time span using a **ZoneId** and a time-of-day policy.
 
-## 11. Điều chỉnh theo ngày trong tuần và ngày cuối tháng
+## 11. Adjusting by Day of Week and End of Month
 
-**TemporalAdjusters** cung cấp các quy tắc lịch hay gặp:
+**TemporalAdjusters** provides common calendar rules:
 
 ~~~java
-LocalDate date = LocalDate.of(2026, 1, 2); // thứ Sáu
+LocalDate date = LocalDate.of(2026, 1, 2); // Friday
 
 LocalDate nextMonday = date.with(
         TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
@@ -584,15 +584,15 @@ LocalDate monthEnd = date.with(
         TemporalAdjusters.lastDayOfMonth());
 ~~~
 
-Đây là đoạn minh họa, cần import **DayOfWeek**, **LocalDate**, **TemporalAdjusters**.
+This is an illustrative snippet; it requires importing **DayOfWeek**, **LocalDate**, and **TemporalAdjusters**.
 
-**nextOrSame(MONDAY)** cho thứ Hai gần nhất **không trước** date. Nếu date đã là thứ Hai, kết quả chính là date đó; nếu bạn muốn **thứ Hai sau date**, dùng **TemporalAdjusters.next(MONDAY)**.
+**nextOrSame(MONDAY)** gives the nearest Monday **not before** `date`. If `date` is already Monday, the result is `date` itself; if you want the **Monday after `date`**, use **TemporalAdjusters.next(MONDAY)**.
 
-**lastDayOfMonth()** tránh phải tự kiểm tra tháng 2 năm nhuận hay số ngày mỗi tháng.
+**lastDayOfMonth()** avoids having to manually check leap-year February or the number of days in each month.
 
-### 11.1. Dùng YearMonth khi bài toán chỉ cần tháng
+### 11.1. Use YearMonth When the Problem Only Needs a Month
 
-Nếu bạn đang tính "ngày cuối cùng của tháng N", có thể dùng:
+If you are computing "the last day of month N", you can use:
 
 ~~~java
 YearMonth month = YearMonth.of(2024, 2);
@@ -601,13 +601,13 @@ LocalDate lastDay = month.atEndOfMonth();
 // lastDay == 2024-02-29
 ~~~
 
-Đoạn minh họa cần import **YearMonth** và **LocalDate**. **YearMonth** là lựa chọn thích hợp khi dữ liệu ban đầu chỉ có năm-tháng, thay vì tự đặt tạm ngày 1 rồi tính toán.
+This illustrative snippet requires importing **YearMonth** and **LocalDate**. **YearMonth** is the right choice when the initial data only has year and month, rather than temporarily setting day 1 and computing from there.
 
-## 12. Duyệt một dải ngày theo lịch
+## 12. Iterating Over a Calendar Date Range
 
-Khi cần danh sách tất cả ngày trong một khoảng, Java có **LocalDate.datesUntil(...)** từ **Java 9**; với Java 17+ có thể dùng trực tiếp:
+When you need a list of all dates in a range, Java provides **LocalDate.datesUntil(...)** starting in **Java 9**; on Java 17+ it can be used directly:
 
-Lưu thành **LocalDateRangeDemo.java**:
+Save as **LocalDateRangeDemo.java**:
 
 ~~~java
 import java.time.LocalDate;
@@ -640,15 +640,15 @@ days=[2024-02-27, 2024-02-28, 2024-02-29, 2024-03-01]
 count=4
 ~~~
 
-Dãy gồm **ngày bắt đầu** nhưng **không gồm ngày kết thúc**, phù hợp với quy ước khoảng **[start,end)**.
+The sequence includes the **start date** and **excludes the end date**, matching the **[start,end)** range convention.
 
-**datesUntil** không phải API gốc của Java 8; nó được thêm từ Java 9. Nếu đang duy trì mã Java 8 thực sự, có thể sử dụng vòng lặp ngày bắt đầu rồi **plusDays(1)** cho tới khi **isBefore(endExclusive)** không còn đúng. Trên JDK hiện đại, **datesUntil** là lựa chọn rõ ràng.
+**datesUntil** is not part of the original Java 8 API; it was added in Java 9. If maintaining strict Java 8 code, you can loop from the start date and call **plusDays(1)** while **isBefore(endExclusive)** remains true. On modern JDKs, **datesUntil** is the clear choice.
 
-**Cẩn trọng với dải ngày rất dài:** Không thu thập nhiều triệu ngày thành List chỉ vì có datesUntil; stream có thể xử lý từng ngày, hoặc bạn có thể dùng truy vấn/tính toán tối ưu hơn theo bài toán.
+**Beware of very long date ranges:** Do not collect millions of days into a List just because `datesUntil` exists; the stream can process one day at a time, or you can use a more optimized query/calculation for your problem.
 
-## 13. LocalDate và ZoneId: từ một ngày sang thời điểm
+## 13. LocalDate and ZoneId: From a Date to an Instant
 
-LocalDate tự thân không mang ZoneId. Muốn diễn giải một ngày thành **một thời điểm bắt đầu ngày tại một địa điểm**, cần cung cấp **zone**:
+LocalDate itself does not carry a ZoneId. To interpret a date as **the start-of-day instant at a location**, you must provide a **zone**:
 
 ~~~java
 LocalDate date = LocalDate.of(2026, 1, 2);
@@ -658,31 +658,31 @@ ZonedDateTime start = date.atStartOfDay(zone);
 Instant instant = start.toInstant();
 ~~~
 
-Đây là đoạn minh họa; cần import **LocalDate**, **ZoneId**, **ZonedDateTime**, **Instant**.
+This is an illustrative snippet; it requires importing **LocalDate**, **ZoneId**, **ZonedDateTime**, and **Instant**.
 
-**Ý nghĩa:**
+**Meaning:**
 
-1. **date** chỉ là **2026-01-02**, chưa có giờ.
-2. **zone** nói quy tắc múi giờ nào được áp dụng.
-3. **atStartOfDay(zone)** tìm **thời điểm đầu ngày hợp lệ sớm nhất** theo quy tắc zone, trả ZonedDateTime.
-4. **toInstant()** chuyển thành một thời điểm tuyệt đối trên UTC timeline.
+1. **date** is only **2026-01-02**, with no time yet.
+2. **zone** specifies which time-zone rules apply.
+3. **atStartOfDay(zone)** finds the **earliest valid start-of-day instant** under the zone rules and returns a ZonedDateTime.
+4. **toInstant()** converts it to an absolute point on the UTC timeline.
 
-**Không thể gọi date.toInstant() trực tiếp** vì LocalDate không đủ thông tin để xác định một Instant.
+**You cannot call date.toInstant() directly** because LocalDate does not have enough information to determine an Instant.
 
-### 13.1. atStartOfDay() và atStartOfDay(zone) khác nhau
+### 13.1. atStartOfDay() and atStartOfDay(zone) Are Different
 
-| Lời gọi | Kiểu trả về | Ý nghĩa |
+| Call | Return type | Meaning |
 |---|---|---|
-| **date.atStartOfDay()** | **LocalDateTime** | Ghép ngày với **00:00** ở cấp lịch, **không** có zone |
-| **date.atStartOfDay(zone)** | **ZonedDateTime** | Thời điểm bắt đầu ngày hợp lệ sớm nhất theo **quy tắc zone** |
-| **date.atTime(LocalTime.of(9,0))** | **LocalDateTime** | Ghép ngày với **09:00** nhưng vẫn **chưa** có zone |
-| **date.atTime(time).atZone(zone)** | **ZonedDateTime** | Giải quyết ngày-giờ địa phương theo zone rules |
+| **date.atStartOfDay()** | **LocalDateTime** | Combines the date with **00:00** at the calendar level, **without** a zone |
+| **date.atStartOfDay(zone)** | **ZonedDateTime** | Earliest valid start of day according to **zone rules** |
+| **date.atTime(LocalTime.of(9,0))** | **LocalDateTime** | Combines the date with **09:00** yet still **without** a zone |
+| **date.atTime(time).atZone(zone)** | **ZonedDateTime** | Resolves local date-time according to zone rules |
 
-**Cẩn trọng:** **atStartOfDay(zone)** không phải lúc nào cũng là **00:00**. Với một số zone có bước nhảy DST/offset tại nửa đêm, **00:00 có thể không tồn tại**. API chọn thời điểm sớm nhất hợp lệ cho ngày theo các quy tắc hiện hành. Khi có overlap, API chọn offset sớm hơn theo hợp đồng. Với trường hợp gap, kết quả được điều chỉnh tới sau gap. Không tự ghép giờ **00:00 UTC** để đại diện cho "bắt đầu ngày của mọi người".
+**Caution:** **atStartOfDay(zone)** is not always **00:00**. In some zones with a DST/offset jump at midnight, **00:00 may not exist**. The API picks the earliest valid time on that date under the active rules. When there is an overlap, the API selects the earlier offset per its contract. In a gap, the result is adjusted past the gap. Do not blindly attach **00:00 UTC** to represent "everyone's start of day".
 
-### 13.2. Một Instant có thể thành hai LocalDate khác nhau
+### 13.2. One Instant Can Become Two Different LocalDates
 
-Lưu thành **LocalDateZoneDemo.java**:
+Save as **LocalDateZoneDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -729,21 +729,21 @@ vietnamDate=2026-01-02
 vietnamStartUTC=2026-01-01T17:00:00Z
 ~~~
 
-**Giải thích:** Đầu ngày 2/1/2026 tại Việt Nam (UTC+07 tại thời điểm ví dụ) tương ứng **17:00 UTC ngày 1/1/2026**. LocalDate vẫn là **2026-01-02**; mốc Instant đầu ngày lại mang ngày **2026-01-01 theo UTC**.
+**Explanation:** Start of day on 2026-01-02 in Vietnam (UTC+07 at the example time) corresponds to **17:00 UTC on 2026-01-01**. LocalDate is still **2026-01-02**; the start-of-day Instant has date **2026-01-01 in UTC**.
 
-**Nên chọn ZoneId vùng** như **Asia/Ho_Chi_Minh** khi nghiệp vụ gắn với địa điểm, thay vì hard-code offset **+07:00** cho mọi dữ liệu lịch sử/tương lai. Region zone rules có thể có thay đổi theo thời gian và được cập nhật trong dữ liệu timezone của JDK.
+**Prefer a region ZoneId** such as **Asia/Ho_Chi_Minh** when business logic is tied to a location, rather than hard-coding the **+07:00** offset for all historical/future data. Region zone rules can change over time and are updated in the JDK's timezone data.
 
-## 14. Một ngày lịch không nhất thiết dài 24 giờ
+## 14. A Calendar Day Is Not Necessarily 24 Hours Long
 
-Một sai lầm tinh vi là nghĩ **một ngày LocalDate luôn tương ứng Duration.ofHours(24)** khi đổi sang Instant. Tại những zone áp dụng **daylight saving time**, ngày lịch có thể dài **23 giờ** hoặc **25 giờ**.
+A subtle mistake is assuming **one LocalDate day always corresponds to Duration.ofHours(24)** when converted to an Instant. In zones with **daylight saving time**, a calendar day can be **23 hours** or **25 hours** long.
 
-Ví dụ tại **America/New_York** theo quy tắc DST năm 2024:
+For example, in **America/New_York** under 2024 DST rules:
 
-- Ngày **2024-03-10** có bước chuyển giờ mùa xuân, khoảng từ đầu ngày này tới đầu ngày sau dài **23 giờ thực**.
-- Ngày **2024-11-03** có bước chuyển giờ mùa thu, khoảng từ đầu ngày này tới đầu ngày sau dài **25 giờ thực**.
-- Trong cả hai trường hợp, **ChronoUnit.DAYS.between(localDate, localDate.plusDays(1)) == 1**.
+- On **2024-03-10**, the spring transition occurs, so the span from start of this day to start of the next day is **23 real hours**.
+- On **2024-11-03**, the autumn transition occurs, so the span from start of this day to start of the next day is **25 real hours**.
+- In both cases, **ChronoUnit.DAYS.between(localDate, localDate.plusDays(1)) == 1**.
 
-Lưu thành **LocalDateDstDemo.java**:
+Save as **LocalDateDstDemo.java**:
 
 ~~~java
 import java.time.Duration;
@@ -787,7 +787,7 @@ javac -encoding UTF-8 LocalDateDstDemo.java
 java LocalDateDstDemo
 ~~~
 
-**Stdout với zone rules lịch sử New York năm 2024:**
+**Stdout with 2024 historical New York zone rules:**
 
 ~~~text
 springHours=23
@@ -795,22 +795,22 @@ autumnHours=25
 calendarDays=1
 ~~~
 
-**Bài học:** Nếu một đơn hàng phải hết hạn **cuối ngày theo khu vực của người dùng**, hãy xác định **ngày kết thúc** và **ZoneId**, rồi chuyển ranh giới ngày sang Instant đúng quy tắc. Không mặc định lấy một Instant và cộng **86.400 giây** cho mọi "ngày tiếp theo" của mọi zone.
+**Lesson:** If an order must expire at the **end of the day in the user's region**, determine the **end date** and **ZoneId**, then convert the date boundary to an Instant following the rules. Do not blindly take an Instant and add **86,400 seconds** for every "next day" in every zone.
 
-**Đặc biệt:** Offset không phải ZoneId vùng. **ZoneOffset.of("+07:00")** chỉ là độ lệch cố định, còn **ZoneId.of("America/New_York")** được liên kết với lịch sử/quy tắc DST, vì thế ngày có thể dài khác 24 giờ.
+**Specifically:** An offset is not a region ZoneId. **ZoneOffset.of("+07:00")** is only a fixed offset, whereas **ZoneId.of("America/New_York")** is tied to historical/DST rules, so a day's length can differ from 24 hours.
 
-## 15. Ví dụ nghiệp vụ: khoảng ngày hiệu lực [start, end)
+## 15. Business Example: Effective Date Range [start, end)
 
-Giả sử một chương trình khuyến mãi có hiệu lực theo **ngày lịch**, không phải theo một timestamp chính xác: bắt đầu **28/2/2024**, kết thúc **trước ngày 2/3/2024**.
+Suppose a promotion is valid by **calendar date**, not by an exact timestamp: starting **2024-02-28** and ending **before 2024-03-02**.
 
-Yêu cầu:
+Requirements:
 
-- **28/2**, **29/2**, **1/3** được tính là đang trong kỳ.
-- **2/3** không thuộc kỳ.
-- Số ngày là **3** vì 2024 có ngày 29/2.
-- Nếu start không trước end, không tạo khoảng rỗng/đảo ngược do nhập sai (đây là quy tắc nghiệp vụ của ví dụ).
+- **Feb 28**, **Feb 29**, and **Mar 1** are considered within the period.
+- **Mar 2** is not in the period.
+- The number of days is **3** because 2024 has Feb 29.
+- If start is not before end, do not create an empty/inverted range from invalid input (this is the example's business rule).
 
-Lưu thành **LocalDateBusinessDemo.java**:
+Save as **LocalDateBusinessDemo.java**:
 
 ~~~java
 import java.time.LocalDate;
@@ -881,25 +881,25 @@ feb29=true
 march2=false
 ~~~
 
-**Giải thích:** Một **Window** lưu hai LocalDate để mô tả **quy tắc ngày lịch**, không quy định nơi người dùng đang ở hoặc giờ bắt đầu. Phương thức **contains** chỉ so sánh các ngày theo lịch ISO.
+**Explanation:** A **Window** stores two LocalDates to describe a **calendar-date rule**, without specifying where the user is or what hour it starts. The **contains** method only compares dates in the ISO calendar.
 
-Nếu chương trình khuyến mãi có giới hạn "hết hạn đúng 00:00 theo giờ Việt Nam", khi đó hệ thống phải xác định **ZoneId.of("Asia/Ho_Chi_Minh")** và chuyển endExclusive thành **Instant** theo zone rules. **Date-only window** và **timestamp window** cần được lựa chọn theo hợp đồng nghiệp vụ, không tự động thay thế cho nhau.
+If the promotion has a limit like "expires at exactly 00:00 Vietnam time", then the system must specify **ZoneId.of("Asia/Ho_Chi_Minh")** and convert `endExclusive` to an **Instant** using zone rules. **Date-only windows** and **timestamp windows** must be chosen according to the business contract, not substituted for one another automatically.
 
-### 15.1. Trường hợp ngày sinh, ngày kỷ niệm, ngày giao hàng
+### 15.1. Birthdays, Anniversaries, and Delivery Dates
 
-**Sinh nhật:** Lưu **LocalDate** của ngày sinh. Không tự gắn UTC midnight và chuyển múi giờ chỉ để hiển thị ngày.
+**Birthdays:** Store a **LocalDate** for the birth date. Do not attach UTC midnight and convert zones just to display a date.
 
-**Ngày lập hóa đơn:** Nếu hóa đơn dùng một ngày kế toán cố định, lưu LocalDate riêng cho ngày đó. **Thời điểm tạo bản ghi** (audit) vẫn nên là một **Instant** độc lập.
+**Invoice date:** If an invoice uses a fixed accounting date, store a separate LocalDate for that date. The **record creation time** (audit) should still be an independent **Instant**.
 
-**Ngày giao dự kiến:** LocalDate thể hiện ngày giao theo lịch địa điểm được thỏa thuận. Nếu cần thêm giờ giao và địa điểm, mô hình có thể dùng LocalDate + LocalTime + ZoneId hoặc ZonedDateTime.
+**Expected delivery date:** LocalDate expresses the delivery date on the agreed location's calendar. If delivery time and location are needed, the model can use LocalDate + LocalTime + ZoneId or ZonedDateTime.
 
-**Hạn thanh toán:** Phải thống nhất "hạn đến hết ngày X" là **end-inclusive** hay **end-exclusive**, xét theo zone nào, và ranh giới giờ ra sao. LocalDate lưu giá trị ngày tốt, nhưng không tự quyết định chính sách "quá hạn" tại một Instant.
+**Payment due date:** Agree on whether "due by end of day X" is **end-inclusive** or **end-exclusive**, in which zone, and at what time boundary. LocalDate stores the date value well, but does not by itself decide an "overdue" policy at an Instant.
 
-## 16. Lưu trữ, trao đổi API và cơ sở dữ liệu
+## 16. Storage, API Exchange, and Databases
 
-### 16.1. JSON hoặc REST: truyền ngày đúng nghĩa date-only
+### 16.1. JSON or REST: Passing Truly Date-Only Dates
 
-Đối với một API dùng ngày theo lịch, trường đơn giản có thể là:
+For an API using calendar dates, simple fields can be:
 
 ~~~json
 {
@@ -908,108 +908,108 @@ Nếu chương trình khuyến mãi có giới hạn "hết hạn đúng 00:00 t
 }
 ~~~
 
-Đây là **JSON minh họa**, không đính offset hoặc ký tự Z vì các giá trị là **date-only**. Nếu API dùng một thư viện serializer, hãy cấu hình rõ kiểu **LocalDate** và định dạng ISO; hành vi tự động phụ thuộc thư viện/cấu hình, không phải tính năng mà java.time tự "đẩy" vào JSON.
+This is **illustrative JSON**, with no offset or `Z` character attached because the values are **date-only**. If the API uses a serializer library, explicitly configure the **LocalDate** type and ISO format; automatic behavior depends on the library/configuration, not something java.time "pushes" into JSON by itself.
 
-**Không đổi** giá trị **"2026-01-02"** thành **"2026-01-02T00:00:00Z"** để gửi qua API như thể hai dữ liệu cùng nghĩa. Chuỗi thứ hai biểu diễn **một thời điểm cụ thể theo UTC** (nếu được parse thành Instant), có thể hiển thị là ngày khác ở một zone khác.
+**Do not turn** **"2026-01-02"** into **"2026-01-02T00:00:00Z"** to send over an API as if the two meant the same thing. The second string represents **a specific UTC instant** (if parsed as an Instant), which may display as a different date in another zone.
 
-### 16.2. SQL DATE không đồng nghĩa với TIMESTAMP
+### 16.2. SQL DATE Is Not Equivalent to TIMESTAMP
 
-Khi mục tiêu là cột **SQL DATE** theo nghĩa **ngày lịch** và driver hỗ trợ JDBC 4.2 mappings, có thể dùng LocalDate:
+When targeting a **SQL DATE** column in the sense of a **calendar date** and the driver supports JDBC 4.2 mappings, LocalDate can be used:
 
 ~~~java
-// Đoạn minh họa; statement là PreparedStatement.
+// Illustrative snippet; statement is a PreparedStatement.
 statement.setObject(1, LocalDate.of(2026, 1, 2));
 
-// Đoạn minh họa; resultSet là ResultSet.
+// Illustrative snippet; resultSet is a ResultSet.
 LocalDate date = resultSet.getObject(
         "invoice_date",
         LocalDate.class
 );
 ~~~
 
-Phải kiểm tra **mức hỗ trợ JDBC 4.2/driver cụ thể**, kiểu cột và cách thư viện ORM ánh xạ. Không suy ra rằng mọi database đều xử lý date/timestamp/zone giống nhau.
+Check the **level of JDBC 4.2/driver support**, column type, and how the ORM library maps it. Do not assume every database handles date/timestamp/zone identically.
 
-**Chọn kiểu dữ liệu theo ngữ nghĩa:**
+**Choose data types by semantics:**
 
-| Dữ liệu | Kiểu Java thường phù hợp |
+| Data | Typically suitable Java type |
 |---|---|
-| Ngày sinh, ngày hiệu lực | **LocalDate** |
-| Giờ trong ngày, không có ngày | **LocalTime** |
-| Thời điểm tạo sự kiện trong audit | **Instant** |
-| Lịch họp tại một region zone | **ZonedDateTime** hoặc lưu LocalDateTime + ZoneId theo hợp đồng |
-| Ngày kế toán theo zone của tổ chức | **LocalDate** cho ngày kế toán, quản lý riêng nguồn tính ngày/zone |
+| Birth date, effective date | **LocalDate** |
+| Time of day, no date | **LocalTime** |
+| Event creation time in audit | **Instant** |
+| Meeting schedule in a region zone | **ZonedDateTime**, or store LocalDateTime + ZoneId per contract |
+| Accounting date in the organization's zone | **LocalDate** for the accounting date; manage date source/zone separately |
 
-**Tránh lưu date-only thành epoch milliseconds** nếu business không yêu cầu timestamp. Mốc milliseconds là thông tin của một thời điểm; không có một phép chuyển ngày sang milliseconds nào là duy nhất khi thiếu zone và giờ.
+**Avoid storing date-only values as epoch milliseconds** if business rules do not require a timestamp. Epoch milliseconds represent an instant; there is no unique conversion from a date to milliseconds without a zone and time.
 
-### 16.3. Dữ liệu từ hệ thống khác
+### 16.3. Data from External Systems
 
-Khi nhận ngày từ nơi khác, hỏi trước: trường này là **calendar date** hay **timestamp**?
+When receiving a date from elsewhere, ask first: is this field a **calendar date** or a **timestamp**?
 
-- Nếu văn bản thực sự là **ISO date-only**, dùng **LocalDate.parse(...)**.
-- Nếu là **Instant** có UTC hoặc offset, parse thành Instant/OffsetDateTime rồi **chọn ZoneId** để lấy LocalDate.
-- Nếu là **LocalDateTime** không có zone, không tự phán đoán nó là UTC. Cần bổ sung zone theo hợp đồng.
-- Nếu là ngày trong **lịch khác ISO**, cần mô hình và quy tắc chuyển đổi lịch phù hợp, không đơn giản ép về LocalDate và hy vọng đúng.
+- If the text is genuinely **ISO date-only**, use **LocalDate.parse(...)**.
+- If it is an **Instant** with UTC or an offset, parse it into Instant/OffsetDateTime and then **choose a ZoneId** to obtain a LocalDate.
+- If it is a **LocalDateTime** without a zone, do not assume it is UTC. Supply the zone per contract.
+- If it is a date in a **non-ISO calendar**, use an appropriate calendar model and conversion rules rather than forcing it into LocalDate and hoping it is right.
 
-## 17. Những lỗi phổ biến khi làm việc với LocalDate
+## 17. Common Mistakes When Working with LocalDate
 
-### Lỗi 1 — Coi LocalDate là timestamp
+### Mistake 1 — Treating LocalDate as a Timestamp
 
 ~~~java
 LocalDate birthday = LocalDate.of(1998, 7, 15);
-// birthday không chứa giờ hoặc Instant.
+// birthday contains no time or Instant.
 ~~~
 
-**Sửa:** dùng LocalDate cho ngày sinh; nếu cần thời điểm sự kiện, dùng Instant hoặc một kiểu ngày-giờ có zone/offset.
+**Fix:** use LocalDate for birth dates; if an event instant is needed, use Instant or a date-time type with a zone/offset.
 
-### Lỗi 2 — Tự áp UTC midnight cho mọi ngày
+### Mistake 2 — Blindly Applying UTC Midnight to Every Date
 
 ~~~java
-// Chỉ đúng nếu nghiệp vụ cố ý chọn UTC đầu ngày:
+// Only right if business logic intentionally picks UTC start of day:
 Instant utcMidnight = date.atStartOfDay(
         ZoneOffset.UTC).toInstant();
 ~~~
 
-Nếu ngày thuộc lịch địa phương của người dùng, phải dùng **ZoneId phù hợp** thay vì mặc định UTC. Với người ở UTC-âm, UTC midnight có thể là ngày trước đó.
+If the date belongs to a user's local calendar, use the **appropriate ZoneId** instead of defaulting to UTC. For users at negative UTC offsets, UTC midnight may fall on the previous day.
 
-### Lỗi 3 — Dùng LocalDate.now() trong server đa khu vực mà quên zone
+### Mistake 3 — Using LocalDate.now() on a Multi-Region Server Without a Zone
 
 ~~~java
 LocalDate today = LocalDate.now();
 ~~~
 
-**now() phụ thuộc default ZoneId của JVM**. Một số môi trường production đặt zone mặc định UTC; "hôm nay" theo nghiệp vụ của người dùng có thể khác. Dùng **now(userZone)** hoặc **now(injectedClock)** theo yêu cầu.
+**now() depends on the JVM's default ZoneId**. Some production environments set the default zone to UTC; "today" for the user's business context may differ. Use **now(userZone)** or **now(injectedClock)** as required.
 
-### Lỗi 4 — Test phụ thuộc ngày giờ hiện tại
+### Mistake 4 — Tests Depending on the Current Date/Time
 
 ~~~java
-// Test không ổn định:
+// Unstable test:
 assert LocalDate.now().equals(LocalDate.of(2026, 1, 2));
 ~~~
 
-Dùng **Clock.fixed(...)** với Instant và ZoneId rõ ràng để tạo ngày hôm nay có thể kiểm thử.
+Use **Clock.fixed(...)** with an explicit Instant and ZoneId to create a testable "today".
 
-### Lỗi 5 — Quên LocalDate immutable
+### Mistake 5 — Forgetting LocalDate Is Immutable
 
 ~~~java
 LocalDate deadline = LocalDate.of(2026, 1, 2);
-deadline.plusDays(7); // deadline không đổi.
+deadline.plusDays(7); // deadline does not change.
 ~~~
 
-Gán giá trị được trả về: **deadline = deadline.plusDays(7)**.
+Assign the returned value: **deadline = deadline.plusDays(7)**.
 
-### Lỗi 6 — Dùng == thay vì equals
+### Mistake 6 — Using == Instead of equals
 
 ~~~java
 LocalDate a = LocalDate.parse("2024-02-29");
 LocalDate b = LocalDate.of(2024, 2, 29);
 
-// Đúng: a.equals(b)
-// Không dựa vào a == b.
+// Correct: a.equals(b)
+// Do not rely on a == b.
 ~~~
 
-LocalDate là **value-based**.
+LocalDate is **value-based**.
 
-### Lỗi 7 — Nhầm cộng một tháng với cộng 30 ngày
+### Mistake 7 — Confusing Adding One Month with Adding 30 Days
 
 ~~~java
 LocalDate a = LocalDate.of(2024, 1, 31);
@@ -1018,157 +1018,157 @@ LocalDate oneMonth = a.plusMonths(1); // 2024-02-29
 LocalDate thirtyDays = a.plusDays(30); // 2024-03-01
 ~~~
 
-Câu trên dùng **30 ngày lịch** và **một tháng lịch**, là hai quy tắc khác nhau. Chính sách gia hạn cần được định nghĩa rõ.
+These use **30 calendar days** and **one calendar month**, which are two different rules. Renewal policies must be clearly defined.
 
-### Lỗi 8 — Không dự liệu điều chỉnh ngày cuối tháng
+### Mistake 8 — Failing to Account for End-of-Month Adjustment
 
-**31/1 + 1 tháng** có thể thành **28/2 hoặc 29/2**, nên cộng tiếp một tháng không nhất thiết quay lại ngày 31. Với nghiệp vụ recurring end-of-month, dùng quy tắc end-of-month rõ ràng.
+**Jan 31 + 1 month** can become **Feb 28 or Feb 29**, so adding another month will not necessarily return to the 31st. For recurring end-of-month business rules, use an explicit end-of-month rule.
 
-### Lỗi 9 — Dùng mẫu định dạng YYYY-MM-dd
+### Mistake 9 — Using Pattern YYYY-MM-dd
 
-**YYYY** là **week-based-year**, không phải năm lịch thông thường; có thể đổi năm ở ranh giới tuần. Dùng **uuuu-MM-dd**, formatter ISO hoặc **LocalDate.toString()**.
+**YYYY** is the **week-based-year**, not the regular calendar year; it can change years at week boundaries. Use **uuuu-MM-dd**, an ISO formatter, or **LocalDate.toString()**.
 
-### Lỗi 10 — Coi Period và Duration là cùng một
+### Mistake 10 — Treating Period and Duration as the Same
 
-**Period** biểu diễn lượng năm/tháng/ngày theo lịch; **Duration** đo thời lượng giây/nano trên trục thời gian. Ngày DST có thể dài 23 hoặc 25 giờ; LocalDate liên tiếp vẫn cách nhau một ngày lịch.
+**Period** represents calendar years/months/days; **Duration** measures seconds/nanos on the timeline. A DST day can be 23 or 25 hours long; consecutive LocalDates remain one calendar day apart.
 
-### Lỗi 11 — Tính đủ 24 giờ để ra "ngày mai"
+### Mistake 11 — Adding 24 Hours to Get "Tomorrow"
 
 ~~~java
-// Có thể sai với ngày địa phương tại zone có DST:
+// Can be wrong for local dates in a zone with DST:
 Instant tomorrow = todayStart.plus(
         Duration.ofHours(24));
 ~~~
 
-Muốn ranh giới ngày kế tiếp theo zone, hãy tính **date.plusDays(1).atStartOfDay(zone).toInstant()**.
+To get the next day's boundary in a zone, compute **date.plusDays(1).atStartOfDay(zone).toInstant()**.
 
-### Lỗi 12 — Parse ngày invalid bằng formatter quá dễ dãi
+### Mistake 12 — Parsing Invalid Dates with an Overly Permissive Formatter
 
-Một formatter mặc định do **ofPattern(...)** tạo có thể sử dụng **ResolverStyle.SMART**, dẫn tới xử lý một số giá trị ngày theo hướng điều chỉnh. Khi yêu cầu đầu vào phải đúng chính xác ngày trong tháng, chọn **ResolverStyle.STRICT**, kèm pattern **uuuu** phù hợp.
+A default formatter created by **ofPattern(...)** may use **ResolverStyle.SMART**, leading to adjusting some date values. When input must match an exact day of the month, choose **ResolverStyle.STRICT** with the appropriate **uuuu** pattern.
 
-### Lỗi 13 — Ép "múi giờ của LocalDate"
+### Mistake 13 — Trying to Mutate "LocalDate's Time Zone"
 
-LocalDate **không lưu múi giờ**. **date.atStartOfDay(zone)** trả **ZonedDateTime mới**; nó không cập nhật LocalDate để "gắn zone". Nếu cần lưu cả ngày giờ và vùng, phải lưu kiểu/field phù hợp.
+LocalDate **does not store a time zone**. **date.atStartOfDay(zone)** returns a **new ZonedDateTime**; it does not update LocalDate to "attach a zone". If you need to store both date/time and zone, store the appropriate type/fields.
 
-### Lỗi 14 — Dùng ngày theo UTC cho nghiệp vụ theo giờ địa phương
+### Mistake 14 — Using UTC Dates for Local-Time Business Logic
 
-Cùng một Instant, ngày UTC có thể là 1/1 nhưng ngày Việt Nam là 2/1. Nếu nghiệp vụ tính ngày giao hoặc ngày đăng ký theo địa phương, chọn ZoneId đúng **trước khi trích LocalDate**.
+At the same Instant, the UTC date might be Jan 1 while in Vietnam it is Jan 2. If business logic computes delivery or registration dates locally, choose the right ZoneId **before extracting LocalDate**.
 
-### Lỗi 15 — Coi tên tháng/ngày từ Locale là thay lịch
+### Mistake 15 — Assuming Locale Month/Day Names Change the Calendar
 
-Định dạng theo Locale có thể đổi cách hiển thị tên tháng/ngày. **LocalDate vẫn là ISO calendar**, không tự biến thành một lịch khác.
+Formatting with a Locale can change how month/day names are displayed. **LocalDate remains the ISO calendar** and does not turn into a different calendar system.
 
-### Lỗi 16 — Dùng LocalDate khi sự kiện cần thời gian chính xác
+### Mistake 16 — Using LocalDate When an Event Requires an Exact Time
 
-Nếu hệ thống cần "hết hạn vào 17:00 ngày 31/12 tại New York", chỉ lưu **LocalDate.of(...,12,31)** là thiếu thông tin. Cần **LocalTime và ZoneId**, cùng chính sách DST/gap/overlap nếu có.
+If a system needs "expires at 17:00 on Dec 31 in New York", storing only **LocalDate.of(...,12,31)** is missing information. You need **LocalTime and ZoneId**, along with DST/gap/overlap policies if applicable.
 
-## 18. Checklist thiết kế data model và kiểm thử
+## 18. Data Model Design and Testing Checklist
 
-### 18.1. Trước khi chọn LocalDate
+### 18.1. Before Choosing LocalDate
 
-Hãy trả lời:
+Answer:
 
-- Dữ liệu là **ngày theo lịch** hay **một thời điểm trên timeline**?
-- Ngày này thuộc **lịch ISO** hay hệ lịch khác?
-- Nếu phải tính "hôm nay", **ZoneId của ai** quyết định?
-- Nếu cần convert sang Instant, **giờ nào trong ngày** và **ZoneId nào**?
-- Khoảng ngày tính **bao gồm đầu/kết thúc** như thế nào?
-- Quy tắc "một tháng sau" là **tháng lịch**, **30 ngày**, hay **ngày cuối tháng**?
-- Đầu vào có thể có **ngày nhuận**, **ngày invalid** hoặc thiếu giá trị không?
-- API/database lưu **date-only** hay timestamp?
-- Test có thể dùng **Clock.fixed** để tránh phụ thuộc thời gian thật không?
+- Is the data a **calendar date** or a **point on the timeline**?
+- Does this date belong to the **ISO calendar** or another calendar system?
+- If "today" must be computed, **whose ZoneId** governs it?
+- If converting to an Instant is needed, **what time of day** and **which ZoneId**?
+- How is the date range defined for **start/end inclusivity**?
+- Does "one month later" mean a **calendar month**, **30 days**, or the **end of the month**?
+- Can inputs contain **leap days**, **invalid dates**, or missing values?
+- Does the API/database store **date-only** or a timestamp?
+- Can tests use **Clock.fixed** to avoid depending on real time?
 
-### 18.2. Bộ test nên có
+### 18.2. Test Cases to Include
 
-1. **Tạo hợp lệ:** 2024-02-29, 2025-02-28, 2000-02-29.
-2. **Tạo không hợp lệ:** 2025-02-29, tháng 13, ngày 32.
-3. **Cuối tháng:** 31/1 plusMonths 1 ở năm nhuận và thường.
-4. **Độc lập đối tượng:** gọi plusDays mà không gán không đổi giá trị.
-5. **Parse STRICT:** ngày invalid phải bị từ chối.
-6. **Hai zone khác nhau:** cùng Instant gần nửa đêm có thể cho hai LocalDate khác.
-7. **Clock cố định:** kết quả "hôm nay" không phụ thuộc lúc chạy test.
-8. **DST:** chênh lệch hai ranh giới ngày có thể không là 24 giờ.
-9. **Date range:** quy tắc [start,end), gồm đầu loại cuối, năm nhuận.
-10. **Null/untrusted input:** xử lý phù hợp tại API boundary.
-11. **Persistence:** không chuyển nhầm date-only sang timestamp UTC.
-12. **Giới hạn miền dữ liệu:** không cộng/đổi năm vượt phạm vi LocalDate được hỗ trợ.
-13. **So sánh:** isBefore/isAfter/equals cho đúng giá trị, không dùng object identity.
-14. **Tái diễn hàng tháng:** quy tắc cuối tháng không bị biến mất qua mỗi lần cộng.
+1. **Valid creation:** 2024-02-29, 2025-02-28, 2000-02-29.
+2. **Invalid creation:** 2025-02-29, month 13, day 32.
+3. **End of month:** Jan 31 `plusMonths(1)` in leap and common years.
+4. **Object immutability:** calling `plusDays` without assignment does not change the value.
+5. **STRICT parsing:** invalid dates must be rejected.
+6. **Two different zones:** the same Instant near midnight can yield two different LocalDates.
+7. **Fixed clock:** "today" does not depend on when tests run.
+8. **DST:** the difference between two day boundaries may not be 24 hours.
+9. **Date range:** `[start,end)` rule, start-inclusive/end-exclusive, leap year.
+10. **Null/untrusted input:** handled appropriately at the API boundary.
+11. **Persistence:** do not mistakenly convert date-only to a UTC timestamp.
+12. **Range bounds:** do not add/change years beyond LocalDate's supported range.
+13. **Comparison:** `isBefore`/`isAfter`/`equals` compare values properly without using object identity.
+14. **Monthly recurrence:** the end-of-month rule is not lost across iterations.
 
-### 18.3. Lưu ý về miền giá trị
+### 18.3. Notes on Value Range
 
-LocalDate hỗ trợ khoảng năm rộng hơn rất nhiều so với 0000–9999, nhưng các hệ thống ngoài Java (SQL driver, JSON schema, ứng dụng web) có thể giới hạn ngày. Nếu tích hợp, cần xác định miền giá trị hợp lệ của toàn hệ thống; đừng cho rằng vì Java tạo được ngày nào đó thì mọi nơi khác đều lưu/hiển thị được.
+LocalDate supports a far wider year range than 0000–9999, but systems outside Java (SQL drivers, JSON schemas, web apps) may restrict dates. When integrating, determine the valid range of the entire system; do not assume that because Java can construct a date, every other component can store or display it.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Câu 1.** LocalDate **2026-01-02** có thể tự chuyển thành một Instant duy nhất không? Vì sao?
+**Question 1.** Can LocalDate **2026-01-02** convert itself into a unique Instant? Why or why not?
 
-**Câu 2.** **LocalDate.now()** có phụ thuộc múi giờ không? Điều đó có làm LocalDate mang ZoneId sau khi tạo không?
+**Question 2.** Does **LocalDate.now()** depend on a time zone? Does that cause the created LocalDate to carry a ZoneId?
 
-**Câu 3.** Kết quả của **LocalDate.of(2024,1,31).plusMonths(1)** là gì?
+**Question 3.** What is the result of **LocalDate.of(2024,1,31).plusMonths(1)**?
 
-**Câu 4.** Kết quả của **LocalDate.of(2024,2,29).plusYears(1)** là gì?
+**Question 4.** What is the result of **LocalDate.of(2024,2,29).plusYears(1)**?
 
-**Câu 5.** Từ **2024-02-28** đến **2024-03-01**, **ChronoUnit.DAYS.between(...)** là bao nhiêu?
+**Question 5.** From **2024-02-28** to **2024-03-01**, what is **ChronoUnit.DAYS.between(...)**?
 
-**Câu 6.** Vì sao **Period.between(2024-01-31,2024-02-29)** không bắt buộc trả P1M?
+**Question 6.** Why does **Period.between(2024-01-31,2024-02-29)** not necessarily return P1M?
 
-**Câu 7.** Sau khi gọi **deadline.plusDays(1)** nhưng không gán kết quả, deadline có đổi không?
+**Question 7.** After calling **deadline.plusDays(1)** without assigning the result, does `deadline` change?
 
-**Câu 8.** Chuỗi **29/02/2025** có hợp lệ với **dd/MM/uuuu** và **ResolverStyle.STRICT** không?
+**Question 8.** Is the string **29/02/2025** valid with **dd/MM/uuuu** and **ResolverStyle.STRICT**?
 
-**Câu 9.** Cùng Instant **2026-01-01T23:30:00Z**, ngày theo UTC và theo **Asia/Ho_Chi_Minh** lần lượt là gì?
+**Question 9.** For the same Instant **2026-01-01T23:30:00Z**, what are the dates in UTC and **Asia/Ho_Chi_Minh**, respectively?
 
-**Câu 10.** **date.atStartOfDay()** khác **date.atStartOfDay(zone)** về kiểu trả về và semantics như thế nào?
+**Question 10.** How does **date.atStartOfDay()** differ from **date.atStartOfDay(zone)** in return type and semantics?
 
-**Câu 11.** Hai LocalDate liên tiếp luôn cách nhau 24 giờ thực tại mọi zone không? Ví dụ nào phản chứng?
+**Question 11.** Are two consecutive LocalDates always 24 real hours apart in every zone? Give a counterexample.
 
-**Câu 12.** Để lưu **ngày sinh** cho người dùng xuyên múi giờ, nên dùng LocalDate hay tự ép ngày sinh thành UTC midnight Instant?
+**Question 12.** To store a user's **birth date** across time zones, should you use LocalDate or force the birth date into a UTC midnight Instant?
 
-**Câu 13.** Nếu một chương trình hiệu lực trong **[2024-02-28, 2024-03-02)**, có ngày 2/3 không? Có bao nhiêu ngày?
+**Question 13.** If a promotion is valid in **[2024-02-28, 2024-03-02)**, is March 2 included? How many days are there?
 
-**Câu 14.** Khi cần parse năm lịch theo STRICT, **uuuu** hay **YYYY** là lựa chọn đúng cho mẫu date-only ISO thông thường?
+**Question 14.** When parsing a calendar year with STRICT, is **uuuu** or **YYYY** the right choice for a standard ISO date-only pattern?
 
-**Câu 15.** Muốn liệt kê các ngày từ đầu đến trước cuối ở Java 17, nên dùng API nào? API đó có từ Java 8 không?
+**Question 15.** To list dates from start up to before end in Java 17, which API should be used? Has that API existed since Java 8?
 
-### Đáp án
+### Answers
 
-1. **Không.** Cần thêm **giờ và ZoneId/offset cùng quy tắc chuyển đổi** để xác định một Instant.
-2. **Có**, vì now() đọc đồng hồ tại **default ZoneId của JVM**; **không**, LocalDate được tạo vẫn không mang zone.
-3. **2024-02-29**, do ngày cuối tháng đích được điều chỉnh hợp lệ.
+1. **No.** You need a **time and a ZoneId/offset along with conversion rules** to determine an Instant.
+2. **Yes**, because `now()` reads the clock in the **JVM's default ZoneId**; **no**, the resulting LocalDate still carries no zone.
+3. **2024-02-29**, because the last day of the target month is adjusted to remain valid.
 4. **2025-02-28**.
-5. **2 ngày lịch**, vì 2024 là năm nhuận.
-6. Vì **Period.between** biểu diễn độ lệch năm/tháng/ngày theo quy tắc phân tách của Period; với cặp này là **P29D**, trong khi plusMonths(1) có quy tắc clip cuối tháng.
-7. **Không đổi**, LocalDate immutable; phải gán giá trị trả về.
-8. **Không**, parse ném **DateTimeParseException**.
+5. **2 calendar days**, because 2024 is a leap year.
+6. Because **Period.between** expresses the year/month/day difference according to Period's splitting rules; for this pair it is **P29D**, whereas `plusMonths(1)` has an end-of-month clipping rule.
+7. **Unchanged**, LocalDate is immutable; you must assign the returned value.
+8. **No**, parsing throws **DateTimeParseException**.
 9. **UTC: 2026-01-01**; **Asia/Ho_Chi_Minh: 2026-01-02**.
-10. Bản không tham số trả **LocalDateTime tại 00:00 không có zone**; bản có zone trả **ZonedDateTime ở đầu ngày hợp lệ theo zone rules**, có thể không đúng 00:00.
-11. **Không.** Ngày DST tại New York như 2024-03-10 dài **23 giờ** hoặc 2024-11-03 dài **25 giờ**.
-12. **LocalDate** để giữ đúng ngày sinh theo lịch, tránh rủi ro lệch ngày khi chuyển múi giờ.
-13. **Không có ngày 2/3**; gồm **28/2, 29/2, 1/3**, tổng **3 ngày**.
-14. **uuuu** (hoặc formatter **ISO_LOCAL_DATE**). **YYYY** là week-based-year, có thể khác năm lịch.
-15. **LocalDate.datesUntil(endExclusive)** (và có thể thu bằng toList trên Java 17); **datesUntil được thêm từ Java 9**.
+10. The no-argument version returns a **LocalDateTime at 00:00 with no zone**; the version with a zone returns a **ZonedDateTime at the valid start of day under zone rules**, which might not be exactly 00:00.
+11. **No.** DST days in New York such as 2024-03-10 are **23 hours** long, or 2024-11-03 is **25 hours** long.
+12. **LocalDate**, to preserve the exact calendar birth date and avoid off-by-one-day risks when converting time zones.
+13. **March 2 is not included**; it consists of **Feb 28, Feb 29, Mar 1**, totaling **3 days**.
+14. **uuuu** (or the **ISO_LOCAL_DATE** formatter). **YYYY** is the week-based-year, which can differ from the calendar year.
+15. **LocalDate.datesUntil(endExclusive)** (which can be collected with `toList` in Java 17); **datesUntil was added in Java 9**.
 
-## 20. Tổng kết
+## 20. Summary
 
-**LocalDate** là kiểu chuẩn để biểu diễn một **ngày lịch ISO không có giờ và không gắn múi giờ**. Nó **immutable**, phù hợp cho ngày sinh, ngày hiệu lực, ngày hóa đơn, ngày thanh toán hoặc khoảng ngày theo lịch.
+**LocalDate** is the standard type for representing an **ISO calendar date without time or time zone**. It is **immutable** and well suited for birth dates, effective dates, invoice dates, payment dates, or calendar date ranges.
 
-Các nguyên tắc cần nhớ:
+Principles to remember:
 
-- **LocalDate không phải Instant.** Muốn xác định thời điểm, phải có đủ giờ và ZoneId/offset theo hợp đồng nghiệp vụ.
-- **now() cần một zone để xác định "hôm nay".** Chọn **now(ZoneId)** khi biết zone; dùng **now(Clock)** để test có thể lặp lại.
-- **plusDays/plusMonths/plusYears trả đối tượng mới**, và cộng tháng có quy tắc điều chỉnh ngày cuối tháng.
-- **DateTimeFormatter.ISO_LOCAL_DATE** phù hợp cho trao đổi date-only; với định dạng tùy biến cần xét **uuuu**, **MM** và **ResolverStyle.STRICT**.
-- **ChronoUnit.DAYS** đếm ngày lịch; **Period** mô tả tháng/năm/ngày; **Duration** đo thời lượng thực trên timeline.
-- **DST khiến một ngày địa phương có thể dài 23 hoặc 25 giờ**; dùng **atStartOfDay(zone)** và **date.plusDays(1)** để xây ranh giới theo lịch, không tự giả định mỗi ngày là 86.400 giây.
-- **Lưu date-only như date-only**, không tự ép nó thành timestamp nếu nghiệp vụ không đòi.
+- **LocalDate is not an Instant.** Determining a point in time requires a time of day and a ZoneId/offset according to the business contract.
+- **now() needs a zone to determine "today".** Choose **now(ZoneId)** when the zone is known; use **now(Clock)** for repeatable tests.
+- **plusDays/plusMonths/plusYears return a new object**, and adding months applies an end-of-month adjustment rule.
+- **DateTimeFormatter.ISO_LOCAL_DATE** fits date-only exchange; for custom formats consider **uuuu**, **MM**, and **ResolverStyle.STRICT**.
+- **ChronoUnit.DAYS** counts calendar days; **Period** describes months/years/days; **Duration** measures elapsed time on the timeline.
+- **DST means a local day can be 23 or 25 hours long**; use **atStartOfDay(zone)** and **date.plusDays(1)** to construct calendar boundaries rather than assuming every day is 86,400 seconds.
+- **Store date-only values as date-only**, without forcing them into timestamps if business logic does not require it.
 
-### Tài liệu chính thức (còn áp dụng trong Java hiện đại)
+### Official Documentation (Still Applicable in Modern Java)
 
-- [LocalDate — Java SE 26: ISO date, now, parse, arithmetic, atStartOfDay và immutable semantics](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html)
-- [Clock — Java SE 26: fixed, system, zone và khả năng kiểm thử](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html)
-- [ZoneId — Java SE 26: region IDs và zone rules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html)
-- [DateTimeFormatter — Java SE 26: ISO_LOCAL_DATE, pattern và parsing](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html)
+- [LocalDate — Java SE 26: ISO date, now, parse, arithmetic, atStartOfDay, and immutable semantics](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/LocalDate.html)
+- [Clock — Java SE 26: fixed, system, zone, and testability](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Clock.html)
+- [ZoneId — Java SE 26: region IDs and zone rules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html)
+- [DateTimeFormatter — Java SE 26: ISO_LOCAL_DATE, patterns, and parsing](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeFormatter.html)
 - [ResolverStyle — Java SE 26: STRICT/SMART/LENIENT](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/ResolverStyle.html)
 - [Period — Java SE 26: date-based amount](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Period.html)
 - [Duration — Java SE 26: time-based amount](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/Duration.html)

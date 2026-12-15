@@ -1,24 +1,24 @@
-# Phân tích JAR, package và class bằng `jdeps`
+# Analyzing JARs, Packages, and Classes with `jdeps`
 
-`jdeps` (Java Dependency Analysis Tool) là công cụ dòng lệnh đi kèm JDK để phân tích các phụ thuộc được thể hiện trong bytecode Java. Công cụ có thể đọc một file `.class`, thư mục chứa class hoặc JAR, sau đó báo cáo phụ thuộc ở cấp module, package hoặc class. Đây là công cụ hữu ích khi kiểm tra thư viện, tìm dependency bị thiếu, chuẩn bị chuyển JAR cũ sang JPMS và xác định việc sử dụng JDK internal API.
+`jdeps` (Java Dependency Analysis Tool) is a command-line tool included with the JDK for analyzing dependencies expressed in Java bytecode. The tool can read a `.class` file, a directory containing classes, or a JAR, and then report dependencies at the module, package, or class level. It is useful when inspecting libraries, finding missing dependencies, preparing to migrate legacy JARs to JPMS, and identifying the use of JDK internal APIs.
 
-`jdeps` thực hiện phân tích tĩnh, không chạy ứng dụng. Kết quả cho biết những tham chiếu mà công cụ tìm được trong bytecode và module descriptor; nó không chứng minh toàn bộ đường chạy runtime đều đã được kiểm tra. Các class được nạp qua tên chuỗi, reflection, cấu hình ngoài, plugin và thư viện native có thể cần kiểm tra bổ sung.
+`jdeps` performs static analysis without running the application. The results show the references that the tool found in bytecode and module descriptors; it does not prove that all runtime execution paths have been verified. Classes loaded by string name, reflection, external configuration, plugins, and native libraries may require additional checks.
 
-## 1. `jdeps` phân tích những gì?
+## 1. What Does `jdeps` Analyze?
 
-Ở mức cơ bản, `jdeps` đọc class file và xác định các kiểu mà class tham chiếu. Từ những tham chiếu đó, công cụ tổng hợp các cạnh phụ thuộc:
+At a basic level, `jdeps` reads class files and identifies the types that a class references. From those references, the tool aggregates dependency edges:
 
-- **Class-level:** class nào tham chiếu tới class nào, ví dụ `CatalogService -> Logger`.
-- **Package-level:** package nguồn phụ thuộc vào package đích nào, ví dụ `com.acme.catalog.api -> java.util.logging`.
-- **Module-level:** module cần đọc module nào, ví dụ `com.acme.catalog -> java.logging`.
-- **API-only:** phụ thuộc xuất hiện trong public/protected API của public class, như kiểu tham số, kiểu trả về, field và checked exception.
-- **JDK internal API:** tham chiếu tới API nội bộ của JDK có nguy cơ thay đổi hoặc bị loại bỏ.
+- **Class-level:** which class references which class, for example `CatalogService -> Logger`.
+- **Package-level:** which source package depends on which target package, for example `com.acme.catalog.api -> java.util.logging`.
+- **Module-level:** which module needs to read which module, for example `com.acme.catalog -> java.logging`.
+- **API-only:** dependencies appearing in the public/protected API of public classes, such as parameter types, return types, fields, and checked exceptions.
+- **JDK internal API:** references to JDK internal APIs that are at risk of changing or being removed.
 
-`jdeps` không phải trình profiler hay công cụ đo hiệu năng. Nó không cho biết một class được gọi bao nhiêu lần, nhánh nào chạy hoặc dependency nào được sử dụng trong một lần chạy cụ thể.
+`jdeps` is not a profiler or a performance measurement tool. It does not tell you how many times a class is called, which branch runs, or which dependencies are used in a specific run.
 
-## 2. Cài đặt và xác định phiên bản
+## 2. Setup and Version Identification
 
-`jdeps` nằm trong thư mục `bin` của JDK. Hãy dùng công cụ từ JDK tương ứng với phiên bản Java mà dự án biên dịch hoặc triển khai:
+`jdeps` is located in the `bin` directory of the JDK. Use the tool from the JDK corresponding to the Java version that the project compiles or deploys with:
 
 ```shell
 java -version
@@ -27,11 +27,11 @@ jdeps --version
 jdeps --help
 ```
 
-`jdeps --help` liệt kê tùy chọn của đúng phiên bản đang cài. Cú pháp có cả dạng viết tắt và dạng dài; một số tùy chọn như `-summary`, `-verbose:package`, `-verbose:class` dùng một dấu gạch ngang theo tên được công bố trong help.
+`jdeps --help` lists the options of the exact installed version. The syntax has both short and long forms; some options such as `-summary`, `-verbose:package`, and `-verbose:class` use a single dash as published in the help output.
 
-## 3. Đầu vào: JAR, thư mục class và một class cụ thể
+## 3. Inputs: JARs, Class Directories, and Specific Classes
 
-`jdeps` nhận một hoặc nhiều đường dẫn:
+`jdeps` accepts one or more paths:
 
 ```shell
 jdeps library.jar
@@ -39,36 +39,36 @@ jdeps build/classes
 jdeps build/classes/com/acme/catalog/CatalogService.class
 ```
 
-- **JAR:** phân tích các class trong archive và descriptor nếu JAR là modular JAR.
-- **Thư mục:** phân tích các class trong thư mục đã biên dịch, phù hợp với output của `javac`.
-- **Một class:** khoanh vùng dependency của class cần điều tra; các dependency ngoài input cần được cung cấp qua class path hoặc module path để phân giải đầy đủ.
+- **JAR:** analyzes the classes inside the archive and the descriptor if the JAR is a modular JAR.
+- **Directory:** analyzes the classes in a compiled directory, suited for the output of `javac`.
+- **A single class:** isolates the dependencies of the class under investigation; external dependencies outside the input must be provided via the class path or module path for full resolution.
 
-Phân biệt vị trí của thư viện:
+Distinguishing library locations:
 
-| Vị trí | Cách Java nhìn nhận | Tùy chọn phân tích thường dùng |
+| Location | How Java views it | Commonly used analysis options |
 |---|---|---|
-| Classpath | Các class thuộc unnamed module. | `--class-path` / `-cp`. |
-| Module path, JAR có `module-info.class` | Explicit named module. | `--module-path`, `--module`. |
-| Module path, JAR không có descriptor | Automatic module. | `--module-path`, tên automatic module. |
+| Classpath | Classes belong to the unnamed module. | `--class-path` / `-cp`. |
+| Module path, JAR with `module-info.class` | Explicit named module. | `--module-path`, `--module`. |
+| Module path, JAR without descriptor | Automatic module. | `--module-path`, automatic module name. |
 
-Đường dẫn dependency cần được cung cấp đúng. Nếu thiếu dependency, `jdeps` có thể báo `not found`; đừng kết luận rằng dependency không tồn tại chỉ vì nó không có trong output.
+Dependency paths must be provided accurately. If dependencies are missing, `jdeps` may report `not found`; do not conclude that a dependency does not exist just because it is absent from the output.
 
-## 4. Chọn cấp độ phân tích: summary, package và class
+## 4. Choosing the Analysis Level: Summary, Package, and Class
 
-Đây là các chế độ cơ bản nhất:
+These are the most basic modes:
 
-| Tùy chọn | Kết quả | Khi nên dùng |
+| Option | Output | When to use |
 |---|---|---|
-| `-summary` hoặc `-s` | Tóm tắt dependency theo archive/module. | Muốn xem nhanh một JAR phụ thuộc vào module nào. |
-| `-verbose:package` | Quan hệ phụ thuộc giữa package. | Tìm package nội bộ hoặc package JDK mà một package đang dùng. |
-| `-verbose:class` | Quan hệ phụ thuộc giữa class. | Truy nguyên một class cụ thể hoặc tìm nguồn tham chiếu. |
-| `-v` hoặc `-verbose` | Phân tích class-level chi tiết, bao gồm cả phụ thuộc trong cùng package. | Cần xem toàn bộ class-level edge. |
+| `-summary` or `-s` | Dependency summary by archive/module. | When you want a quick look at which modules a JAR depends on. |
+| `-verbose:package` | Dependency relationships between packages. | Finding internal packages or JDK packages that a package is using. |
+| `-verbose:class` | Dependency relationships between classes. | Tracing a specific class or finding the source of a reference. |
+| `-v` or `-verbose` | Detailed class-level analysis, including dependencies within the same package. | When you need to view all class-level edges. |
 
-Mặc định, các chế độ verbose lọc một số phụ thuộc nội bộ cùng package/archive. Dùng `-filter:none` khi cần xem cả các quan hệ đó.
+By default, verbose modes filter out some internal dependencies within the same package/archive. Use `-filter:none` when you need to see those relationships as well.
 
-### Ví dụ output
+### Example Output
 
-Giả sử JAR `com.acme.catalog` có class `CatalogService` sử dụng `java.util.logging.Logger`, `java.time.Instant` và class nội bộ `Store`.
+Suppose the `com.acme.catalog` JAR has a `CatalogService` class that uses `java.util.logging.Logger`, `java.time.Instant`, and an internal class `Store`.
 
 Summary:
 
@@ -76,7 +76,7 @@ Summary:
 jdeps -summary mods/com.acme.catalog.jar
 ```
 
-Output mẫu từ JDK 24:
+Sample output from JDK 24:
 
 ```text
 com.acme.catalog -> java.base
@@ -89,7 +89,7 @@ Package-level:
 jdeps -verbose:package mods/com.acme.catalog.jar
 ```
 
-Đoạn output tiêu biểu:
+Typical output snippet:
 
 ```text
 com.acme.catalog.api -> com.acme.catalog.internal  com.acme.catalog
@@ -103,7 +103,7 @@ Class-level:
 jdeps -verbose:class mods/com.acme.catalog.jar
 ```
 
-Đoạn output tiêu biểu:
+Typical output snippet:
 
 ```text
 com.acme.catalog.api.CatalogService -> com.acme.catalog.internal.Store  com.acme.catalog
@@ -111,25 +111,25 @@ com.acme.catalog.api.CatalogService -> java.time.Instant                java.bas
 com.acme.catalog.api.CatalogService -> java.util.logging.Logger         java.logging
 ```
 
-Nhìn từ các mức này, có thể đi từ câu hỏi tổng quát “JAR cần module nào?” tới câu hỏi cụ thể “class nào kéo `java.logging` vào?”.
+Looking at these levels, you can move from the general question "Which modules does the JAR need?" to the specific question "Which class pulls `java.logging` in?".
 
-## 5. Chỉ phân tích dependency xuất hiện trong public API
+## 5. Analyzing Only Dependencies Exposed in the Public API
 
-`--api-only` giới hạn kết quả vào dependency được tham chiếu từ public/protected members của public classes, gồm kiểu field, kiểu tham số, kiểu trả về và checked exception trong chữ ký API.
+`--api-only` restricts results to dependencies referenced from public/protected members of public classes, including field types, parameter types, return types, and checked exceptions in API signatures.
 
 ```shell
 jdeps --api-only mods/com.acme.catalog.jar
 ```
 
-Trong ví dụ, `CatalogService` dùng `Logger` ở phần triển khai nhưng không đưa `Logger` ra chữ ký công khai. Vì vậy `java.logging` có thể xuất hiện trong phân tích tổng thể nhưng không xuất hiện trong phần API-only. Kiểu `Instant` là kiểu trả về công khai nên được giữ lại.
+In the example, `CatalogService` uses `Logger` in its implementation but does not expose `Logger` in its public signature. Therefore, `java.logging` may appear in the full analysis but not in the API-only output. The `Instant` type is a public return type, so it is retained.
 
-Đây là cách kiểm tra dependency bị lộ ra ngoài hợp đồng API. Nếu một thư viện định thay thế hoặc ẩn implementation, hãy xem API-only để biết kiểu nào từ dependency đang xuất hiện trong chữ ký công khai.
+This is a way to check for dependencies leaked into the API contract. If a library plans to replace or hide an implementation, check API-only to see which types from a dependency are appearing in public signatures.
 
-`--api-only` không thay thế phân tích đầy đủ: dependency nội bộ vẫn cần thiết để chương trình chạy.
+`--api-only` does not replace a full analysis: internal dependencies are still required for the program to run.
 
-## 6. Lọc dependency theo package, regex hoặc module
+## 6. Filtering Dependencies by Package, Regex, or Module
 
-Ba tùy chọn lọc dependency thường dùng:
+Three commonly used dependency-filtering options:
 
 ```shell
 jdeps --package java.util.logging library.jar
@@ -137,23 +137,23 @@ jdeps --regex 'java[.]util[.].*' library.jar
 jdeps --require java.logging library.jar
 ```
 
-- `--package` tìm dependency khớp tên package; có thể chỉ định nhiều lần.
-- `--regex` lọc theo biểu thức chính quy của dependency.
-- `--require` lọc theo tên module đích.
+- `--package` finds dependencies matching a package name; can be specified multiple times.
+- `--regex` filters dependencies by regular expression.
+- `--require` filters by target module name.
 
-`--package`, `--regex` và `--require` là các lựa chọn loại trừ lẫn nhau trong một lần chạy. Dùng một trong ba tùy chọn phù hợp với câu hỏi cần trả lời.
+`--package`, `--regex`, and `--require` are mutually exclusive in a single run. Use whichever of the three fits the question you need to answer.
 
-Để chỉ phân tích một nhóm class nguồn, dùng `-include` với regex class:
+To analyze only a specific group of source classes, use `-include` with a class regex:
 
 ```shell
 jdeps -include 'com[.]acme[.]catalog[.]api[.].*' -verbose:class library.jar
 ```
 
-`-include` giới hạn các class được phân tích; `--package` hoặc `--regex` giới hạn các dependency được báo cáo. Hai nhóm tùy chọn này giải quyết hai câu hỏi khác nhau.
+`-include` restricts which classes are analyzed; `--package` or `--regex` restricts which dependencies are reported. These two groups of options answer different questions.
 
-## 7. Phân tích đệ quy và dependency gián tiếp
+## 7. Recursive Analysis and Transitive Dependencies
 
-Mặc định, `jdeps` phân tích dependency trực tiếp của input. Khi cần theo dõi sâu hơn:
+By default, `jdeps` analyzes the direct dependencies of the input. When you need to trace deeper:
 
 ```shell
 jdeps --recursive library.jar
@@ -161,79 +161,79 @@ jdeps --no-recursive library.jar
 jdeps --compile-time library.jar
 ```
 
-- `--recursive` (hoặc `-R`) tiếp tục duyệt dependency runtime và ngầm dùng `-filter:none`.
-- `--no-recursive` chỉ phân tích dependency trực tiếp.
-- `--compile-time` hiển thị góc nhìn dependency compile-time theo quan hệ bắc cầu.
+- `--recursive` (or `-R`) continues traversing runtime dependencies and implicitly uses `-filter:none`.
+- `--no-recursive` analyzes only direct dependencies.
+- `--compile-time` shows the compile-time view of dependencies via transitive relationships.
 
-Phân tích đệ quy có thể làm output lớn hơn vì bao gồm các dependency gián tiếp. Hãy bắt đầu từ summary/direct dependency rồi mở rộng khi cần xác định dependency được kéo vào qua chuỗi nào.
+Recursive analysis can produce much larger output because it includes indirect dependencies. Start with summary/direct dependencies and expand when you need to identify the chain through which a dependency is pulled in.
 
-`--inverse` có thể dùng cùng `--package`, `--regex` hoặc `--require` để tìm những artifact/module phụ thuộc trực tiếp hoặc gián tiếp vào node khớp. Tùy chọn này hữu ích khi muốn biết “ai đang dùng package/module này?” thay vì “artifact này đang dùng gì?”.
+`--inverse` can be used together with `--package`, `--regex`, or `--require` to find artifacts/modules that depend directly or indirectly on matching nodes. This option is useful when you want to know "who is using this package/module?" rather than "what is this artifact using?".
 
-## 8. Tìm dependency bị thiếu bằng `--missing-deps`
+## 8. Finding Missing Dependencies with `--missing-deps`
 
-Khi phân tích JAR cũ hoặc output class, một class có thể tham chiếu tới dependency không còn trong class path/module path hiện tại. Dùng:
+When analyzing a legacy JAR or class output, a class may reference a dependency that is no longer on the current class path/module path. Use:
 
 ```shell
 jdeps --missing-deps application.jar
 ```
 
-Ví dụ output:
+Example output:
 
 ```text
 app.jar -> not found
    com.acme.app.App -> com.acme.helper.Helper  not found
 ```
 
-Trong trường hợp này, `App` tham chiếu `Helper`, nhưng JAR chứa `Helper` chưa được cung cấp cho lần phân tích.
+In this case, `App` references `Helper`, but the JAR containing `Helper` was not provided for the analysis run.
 
-Thêm dependency vào class path:
+Add the dependency to the class path:
 
 ```shell
 jdeps --missing-deps --class-path lib/helper.jar application.jar
 ```
 
-Nếu không còn dependency bị thiếu, lệnh không in danh sách missing dependency. Với named module, dùng `--module-path` để cung cấp module dependencies.
+If no missing dependencies remain, the command prints no missing dependency list. For named modules, use `--module-path` to supply module dependencies.
 
-`--missing-deps` giúp phát hiện tham chiếu không phân giải được trong bytecode. Nó không xác minh các class được nạp bằng `Class.forName` từ chuỗi runtime, plugin được tìm qua cấu hình hay tài nguyên được mở theo tên động.
+`--missing-deps` helps detect unresolved references in bytecode. It does not verify classes loaded via `Class.forName` from runtime strings, plugins discovered via configuration, or resources opened by dynamic names.
 
-## 9. Tìm JDK internal API bằng `--jdk-internals`
+## 9. Finding JDK Internal APIs with `--jdk-internals`
 
-Thư viện có thể tham chiếu các API nội bộ của JDK, ví dụ `sun.misc.Unsafe`. Các API này không phải hợp đồng Java SE ổn định và có thể thay đổi hoặc bị loại bỏ.
+Libraries may reference JDK internal APIs, such as `sun.misc.Unsafe`. These APIs are not part of the stable Java SE contract and may change or be removed.
 
 ```shell
 jdeps --jdk-internals legacy-library.jar
 ```
 
-Output mẫu:
+Sample output:
 
 ```text
 legacy-library.jar -> jdk.unsupported
    com.acme.legacy.UnsafeUse -> sun.misc.Unsafe  JDK internal API (jdk.unsupported)
 ```
 
-Tool cũng in cảnh báo và gợi ý thay thế nếu có thông tin. Khi thấy kết quả, xác định class và API cụ thể rồi tìm API công khai được hỗ trợ hoặc thiết kế lại phần phụ thuộc.
+The tool also prints a warning and suggested replacements if available. When you see results, identify the specific class and API, then find a supported public API or redesign the dependent part.
 
-`--jdk-internals` không phải bộ lọc thông thường; theo help của JDK, không kết hợp nó với `--package`, `--regex` hoặc `-summary` trong cùng lần chạy.
+`--jdk-internals` is not an ordinary filter; according to the JDK help output, do not combine it with `--package`, `--regex`, or `-summary` in the same run.
 
-## 10. Phân tích module và kiểm tra module descriptor
+## 10. Analyzing Modules and Checking Module Descriptors
 
-Với explicit modular JAR, chỉ định module path và tên module:
+For an explicit modular JAR, specify the module path and module name:
 
 ```shell
 jdeps --module-path mods --module com.acme.catalog -summary
 ```
 
-Phân tích module cụ thể giúp làm việc theo module graph thay vì chỉ dựa vào một đường dẫn archive.
+Analyzing a specific module lets you work with the module graph rather than relying solely on an archive path.
 
-### Kiểm tra descriptor
+### Checking the Descriptor
 
 ```shell
 jdeps --module-path mods --check com.acme.catalog
 ```
 
-`--check` in descriptor, các dependency sau phân tích và đồ thị sau khi rút gọn quan hệ đọc được bắc cầu. Nó cũng có thể nhận diện qualified export không được dùng.
+`--check` prints the descriptor, the analyzed dependencies, and the graph after transitive readability reduction. It can also identify unused qualified exports.
 
-### Liệt kê dependency module
+### Listing Module Dependencies
 
 ```shell
 jdeps --module-path mods --module com.acme.catalog --list-deps
@@ -241,39 +241,39 @@ jdeps --module-path mods --module com.acme.catalog --list-reduced-deps
 jdeps --module-path mods --module com.acme.catalog --print-module-deps
 ```
 
-- `--list-deps` liệt kê module dependencies và có thể phân tích bắc cầu.
-- `--list-reduced-deps` loại các cạnh đọc được suy ra từ `requires transitive`.
-- `--print-module-deps` in danh sách tên module phân cách bằng dấu phẩy; kết quả có thể dùng làm đầu vào `jlink --add-modules` khi tạo runtime image.
+- `--list-deps` lists module dependencies and can perform transitive analysis.
+- `--list-reduced-deps` removes readability edges implied by `requires transitive`.
+- `--print-module-deps` prints a comma-separated list of module names; the result can be passed as input to `jlink --add-modules` when creating a runtime image.
 
-Ví dụ output của `--print-module-deps`:
+Example output of `--print-module-deps`:
 
 ```text
 java.base,java.logging
 ```
 
-Không lấy output này làm danh sách module hoàn chỉnh cho mọi môi trường triển khai nếu ứng dụng còn dùng reflection, service binding, plugin hoặc dependency runtime không thể suy ra từ bytecode. Kiểm tra thêm cấu hình triển khai và chạy thử runtime image.
+Do not treat this output as the complete module list for all deployment environments if the application also uses reflection, service binding, plugins, or runtime dependencies that cannot be inferred from bytecode. Also check the deployment configuration and test the runtime image.
 
-## 11. Xuất đồ thị phụ thuộc
+## 11. Exporting Dependency Graphs
 
-`--dot-output` tạo file DOT để quan sát đồ thị dependency:
+`--dot-output` generates DOT files for visualizing the dependency graph:
 
 ```shell
 jdeps --dot-output build/jdeps-graph mods/com.acme.catalog.jar
 ```
 
-Thư mục đích chứa file `.dot` cho archive và summary. Có thể dùng Graphviz hoặc công cụ đọc DOT để chuyển thành hình. Với JAR lớn, đồ thị giúp nhìn ra dependency trung tâm, package liên kết rộng và nhóm module cần tách.
+The target directory contains `.dot` files for the archives and the summary. You can use Graphviz or another DOT viewer to render them as images. For large JARs, the graph helps spot central dependencies, widely coupled packages, and module groups that need to be split.
 
-Không chỉnh sửa file DOT rồi coi đó là kết quả gốc của `jdeps`; nếu thay đổi input hoặc tùy chọn, chạy lại lệnh để tạo đồ thị mới.
+Do not edit DOT files and treat them as original `jdeps` output; if inputs or options change, rerun the command to generate a new graph.
 
-## 12. Tạo module descriptor gợi ý cho JAR cũ
+## 12. Generating a Suggested Module Descriptor for Legacy JARs
 
-Đối với JAR chưa có `module-info.class`, `jdeps` có thể tạo module descriptor mẫu:
+For JARs that do not yet have `module-info.class`, `jdeps` can generate a template module descriptor:
 
 ```shell
 jdeps --generate-module-info generated-modules legacy-library.jar
 ```
 
-Ví dụ descriptor được tạo:
+Example generated descriptor:
 
 ```java
 module legacy.lib {
@@ -281,30 +281,30 @@ module legacy.lib {
 }
 ```
 
-Đây là điểm khởi đầu để modularize thư viện, không phải descriptor đã được xác nhận đúng cho mọi tình huống. Cần kiểm tra lại:
+This is a starting point for modularizing a library, not a descriptor verified to be right for every situation. You need to review:
 
-- Module name và tính ổn định của tên.
-- Tất cả dependency thật sự cần thiết và phạm vi `requires`.
-- Package nào là API cần `exports`, package nào nên giữ nội bộ.
-- Reflection cần `opens` hay không.
-- Service consumer/provider có cần `uses` và `provides` hay không.
-- Class được nạp động, resource, native library và cấu hình runtime.
+- The module name and its stability.
+- All truly required dependencies and `requires` scope.
+- Which packages are APIs that need `exports`, and which should remain internal.
+- Whether reflection requires `opens`.
+- Whether service consumers/providers require `uses` and `provides`.
+- Dynamically loaded classes, resources, native libraries, and runtime configuration.
 
-`--generate-module-info` làm việc trên các JAR được chỉ định và không nhận `--class-path` hoặc `--dot-output` cùng lần chạy. Nếu thư viện thực sự cần mở toàn bộ package cho deep reflection, có tùy chọn `--generate-open-module`; chỉ dùng khi thiết kế yêu cầu điều đó, vì open module mở rộng quyền reflection ở runtime.
+`--generate-module-info` operates on the specified JARs and does not accept `--class-path` or `--dot-output` in the same run. If the library genuinely needs to open all packages for deep reflection, there is `--generate-open-module`; use it only when the design calls for it, because an open module widens reflection access at runtime.
 
-## 13. Multi-release JAR
+## 13. Multi-Release JARs
 
-Multi-release JAR có thể chứa các class khác nhau theo phiên bản Java trong `META-INF/versions/`. Khi cần phân tích một phiên bản cụ thể, chỉ định:
+A multi-release JAR can contain different classes per Java version under `META-INF/versions/`. When you need to analyze a specific version, specify:
 
 ```shell
 jdeps --multi-release 17 library.jar
 ```
 
-Giá trị có thể là một số nguyên từ 9 trở lên hoặc `base`. Chọn đúng phiên bản mục tiêu để kết quả phản ánh class variant mà runtime tương ứng sẽ sử dụng. Không dùng tùy chọn này cho JAR thông thường không phải multi-release nếu không có nhu cầu cụ thể.
+The value can be an integer of 9 or higher, or `base`. Choose the exact target version so the result reflects the class variant that the corresponding runtime will use. Do not use this option on ordinary non-multi-release JARs unless specifically needed.
 
-## 14. Ví dụ xuyên suốt: phân tích JAR có API và implementation package
+## 14. End-to-End Example: Analyzing a JAR with API and Implementation Packages
 
-Ví dụ gồm một explicit module `com.acme.catalog` có package API và package nội bộ:
+This example consists of an explicit module `com.acme.catalog` with an API package and an internal package:
 
 ```text
 src/
@@ -359,9 +359,9 @@ public final class Store {
 }
 ```
 
-### Biên dịch và đóng gói
+### Compiling and Packaging
 
-Chạy từ thư mục dự án bằng JDK 17 trở lên:
+Run from the project directory using JDK 17 or higher:
 
 ```shell
 javac --module-source-path src -d out -m com.acme.catalog
@@ -369,7 +369,7 @@ mkdir mods
 jar --create --file mods/com.acme.catalog.jar -C out/com.acme.catalog .
 ```
 
-### Xem dependency theo từng mức
+### Viewing Dependencies at Each Level
 
 ```shell
 jdeps -summary mods/com.acme.catalog.jar
@@ -378,11 +378,11 @@ jdeps -verbose:class mods/com.acme.catalog.jar
 jdeps --api-only mods/com.acme.catalog.jar
 ```
 
-Với JDK 24.0.2, summary của ví dụ cho thấy `java.base` và `java.logging`. Package-level cho thấy `com.acme.catalog.api` tham chiếu `com.acme.catalog.internal`, `java.time` và `java.util.logging`. Class-level chỉ ra `CatalogService` là class sử dụng `Store`, `Instant` và `Logger`.
+With JDK 24.0.2, the example summary shows `java.base` and `java.logging`. Package-level shows `com.acme.catalog.api` referencing `com.acme.catalog.internal`, `java.time`, and `java.util.logging`. Class-level points to `CatalogService` as the class using `Store`, `Instant`, and `Logger`.
 
-API-only giữ `java.time.Instant` vì đây là kiểu trả về công khai, nhưng không giữ `Logger` chỉ được dùng trong implementation. Kết quả này giúp phân biệt dependency của hợp đồng API với dependency triển khai.
+API-only keeps `java.time.Instant` because it is a public return type, but omits `Logger` which is used only in the implementation. This result helps separate API contract dependencies from implementation dependencies.
 
-### Kiểm tra module graph và tạo DOT
+### Checking the Module Graph and Generating DOT
 
 ```shell
 jdeps --module-path mods --check com.acme.catalog
@@ -390,44 +390,44 @@ jdeps --module-path mods --module com.acme.catalog --print-module-deps
 jdeps --dot-output build/jdeps-graph mods/com.acme.catalog.jar
 ```
 
-Với JAR này, danh sách module tối thiểu do phân tích trả về là `java.base,java.logging`. File DOT cho phép xem trực quan cạnh từ `com.acme.catalog` tới các module nền tảng.
+For this JAR, the minimal module list returned by the analysis is `java.base,java.logging`. The DOT file lets you visually inspect the edges from `com.acme.catalog` to the platform modules.
 
-## 15. Quy trình phân tích một thư viện trong dự án thực tế
+## 15. Workflow for Analyzing a Library in a Real Project
 
-1. Xác định đúng artifact và phiên bản JAR; lưu lại checksum nếu cần so sánh kết quả giữa các lần build.
-2. Chạy `jdeps -summary` để xem dependency tổng quan.
-3. Chạy `-verbose:package` để xác định package nội bộ và dependency ngoài.
-4. Chạy `-verbose:class` để truy về class tạo ra dependency cần điều tra.
-5. Dùng `--api-only` để kiểm tra kiểu dependency bị lộ trong public API.
-6. Bổ sung đúng `--class-path` hoặc `--module-path`, rồi chạy `--missing-deps` để phát hiện dependency chưa phân giải.
-7. Chạy `--jdk-internals` để tìm API nội bộ JDK.
-8. Với modular JAR, dùng `--check`, `--list-deps` hoặc `--print-module-deps` để xem module graph.
-9. Xuất `--dot-output` khi cần trình bày hoặc phân tích cấu trúc dependency.
-10. Nếu đang modularize JAR cũ, dùng `--generate-module-info` làm bản nháp rồi review thủ công và kiểm thử runtime.
-11. Chạy test tích hợp trên đúng JDK, classpath/module path và cấu hình triển khai thực tế.
+1. Identify the exact JAR artifact and version; record its checksum if you need to compare results across builds.
+2. Run `jdeps -summary` to get an overview of dependencies.
+3. Run `-verbose:package` to identify internal packages and external dependencies.
+4. Run `-verbose:class` to trace back to the class creating a dependency under investigation.
+5. Use `--api-only` to check for dependency types leaked in the public API.
+6. Supply the proper `--class-path` or `--module-path`, then run `--missing-deps` to detect unresolved dependencies.
+7. Run `--jdk-internals` to find JDK internal APIs.
+8. For modular JARs, use `--check`, `--list-deps`, or `--print-module-deps` to inspect the module graph.
+9. Export `--dot-output` when you need to present or analyze the dependency structure.
+10. If modularizing a legacy JAR, use `--generate-module-info` as a draft, then manually review and test at runtime.
+11. Run integration tests on the exact JDK, classpath/module path, and actual deployment configuration.
 
-## 16. Giới hạn cần nhớ
+## 16. Limitations to Keep in Mind
 
-- `jdeps` phân tích bytecode tĩnh; nó không chạy ứng dụng và không đo tần suất sử dụng dependency.
-- `Class.forName("...")`, reflection, service discovery, plugin registry, tên class trong file cấu hình và JNI có thể không tạo dependency edge thông thường trong bytecode.
-- Một dependency có thể được nạp trong runtime nhưng không hiện đầy đủ trong báo cáo tĩnh; cần kiểm tra cấu hình và integration test.
-- `--api-only` chỉ xem public/protected API của public classes, không đại diện cho toàn bộ dependency runtime.
-- `--print-module-deps` hỗ trợ tạo runtime image nhưng không tự bảo đảm image có mọi tài nguyên, provider hoặc plugin mà ứng dụng cần.
-- Descriptor được sinh tự động là gợi ý. Cần review `requires`, `exports`, `opens`, `uses` và `provides` trước khi phát hành explicit modular JAR.
+- `jdeps` analyzes bytecode statically; it does not run the application and does not measure dependency usage frequency.
+- `Class.forName("...")`, reflection, service discovery, plugin registries, class names in configuration files, and JNI may not produce ordinary dependency edges in bytecode.
+- A dependency may be loaded at runtime without appearing fully in static reports; check configuration and integration tests.
+- `--api-only` inspects only public/protected APIs of public classes and does not represent all runtime dependencies.
+- `--print-module-deps` helps build a runtime image but does not guarantee by itself that the image has every resource, provider, or plugin the application needs.
+- An auto-generated descriptor is a suggestion. Review `requires`, `exports`, `opens`, `uses`, and `provides` before releasing an explicit modular JAR.
 
-## 17. Lỗi thường gặp
+## 17. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| `not found` trong output. | Thiếu dependency trên class path/module path hoặc khai báo sai đường dẫn. | Bổ sung đúng dependency bằng `--class-path` hoặc `--module-path`. |
-| Không thấy dependency của một class. | Đang dùng summary/package filter hoặc class không thuộc tập được phân tích. | Chạy `-verbose:class`, kiểm tra input và dùng `-include` đúng cách. |
-| Output quá lớn. | Dùng recursive hoặc class-level trên toàn bộ dependency graph. | Bắt đầu với `-summary`, `-verbose:package`, `--no-recursive`, rồi mở rộng. |
-| `--module` báo không tìm thấy module. | Module path thiếu JAR hoặc tên module không khớp descriptor. | Kiểm tra `jar --describe-module` và `--module-path`. |
-| `--jdk-internals` phát hiện API nội bộ. | Bytecode phụ thuộc API không phải Java SE ổn định. | Tìm API thay thế và cập nhật thư viện. |
-| Descriptor được sinh ra nhưng module không chạy. | Thiếu service declaration, opens, dependency động hoặc cấu hình runtime. | Review descriptor và chạy integration tests; không phát hành bản sinh tự động ngay. |
-| `--multi-release` cho kết quả khác mong đợi. | Phân tích sai class variant hoặc sai target release. | Chọn đúng phiên bản bằng `--multi-release`. |
+| `not found` in output. | Missing dependency on the class path/module path or incorrect path specified. | Supply the proper dependencies using `--class-path` or `--module-path`. |
+| Dependencies of a class are not shown. | A summary/package filter is active or the class is not in the analyzed set. | Run `-verbose:class`, verify the input, and use `-include` properly. |
+| Output is too large. | Using recursive or class-level across the entire dependency graph. | Start with `-summary`, `-verbose:package`, and `--no-recursive`, then expand. |
+| `--module` reports module not found. | Module path is missing the JAR or the module name does not match the descriptor. | Check `jar --describe-module` and `--module-path`. |
+| `--jdk-internals` detects an internal API. | Bytecode depends on an API that is not stable Java SE. | Find a replacement API and update the library. |
+| Generated descriptor compiles, but the module fails to run. | Missing service declarations, opens, dynamic dependencies, or runtime configuration. | Review the descriptor and run integration tests; do not release the auto-generated version directly. |
+| `--multi-release` produces unexpected results. | Analyzing the wrong class variant or wrong target release. | Select the right version with `--multi-release`. |
 
-## Tài liệu tham khảo
+## References
 
 - [The `jdeps` Command — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jdeps.html)
 - [The `jar` Command — JDK 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/jar.html)

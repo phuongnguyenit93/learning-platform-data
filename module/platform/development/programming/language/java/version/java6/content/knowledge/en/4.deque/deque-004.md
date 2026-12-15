@@ -1,113 +1,113 @@
-# Nhóm offer, poll, peek và kết quả đặc biệt
+# The offer, poll, peek Group and Special Results
 
-## 1. Vì sao cần một nhóm thao tác trả kết quả đặc biệt?
+## 1. Why Do We Need a Group of Operations That Return Special Results?
 
-Khi xử lý một hàng đợi hai đầu (deque), có những tình huống không thực hiện được thao tác nhưng vẫn hoàn toàn bình thường:
+When working with a double-ended queue (deque), there are situations where an operation cannot be performed yet everything is completely normal:
 
-- Nơi tiếp nhận việc đang đầy nên chưa thể nhận thêm.
-- Nơi xử lý chưa có phần tử để lấy.
-- Mã chỉ muốn xem đầu hàng đợi và chấp nhận việc hiện chưa có dữ liệu.
+- The receiver is full and cannot accept more work right now.
+- The processor has no element available to take yet.
+- Code only wants to inspect the front of the queue and accepts that no data is currently present.
 
-Thay vì phải dùng ngoại lệ cho mỗi lần gặp các trạng thái ấy, nhóm `offer`, `poll`, `peek` cung cấp kết quả để mã gọi chủ động quyết định bước tiếp theo:
+Instead of using an exception every time these states occur, the `offer`, `poll`, `peek` group returns a result so the calling code can actively decide the next step:
 
-- `offer...` trả `boolean`: có tiếp nhận phần tử hay không.
-- `poll...` trả phần tử vừa lấy, hoặc `null` khi rỗng.
-- `peek...` trả phần tử được xem, hoặc `null` khi rỗng; nó không xóa phần tử.
+- `offer...` returns `boolean`: whether the element was accepted.
+- `poll...` returns the removed element, or `null` when empty.
+- `peek...` returns the examined element, or `null` when empty; it does not remove the element.
 
-“Kết quả đặc biệt” ở đây là một phần của hợp đồng phương thức. Nó không có nghĩa Java đã chuyển mọi loại lỗi thành `false` hoặc `null`.
+"Special result" here is part of the method contract. It does not mean Java converts every kind of error into `false` or `null`.
 
-Ví dụ trong bài dùng API hiện vẫn áp dụng trên Java hiện đại và chạy được với JDK 17 trở lên. Một deque có giới hạn sức chứa được dùng để quan sát rõ trường hợp `offer` trả `false`.
+The examples in this article use APIs still applicable in modern Java and run on JDK 17 or later. A capacity-bounded deque is used to observe clearly the case where `offer` returns `false`.
 
-## 2. Đọc tên phương thức theo hành động và đầu được chọn
+## 2. Reading Method Names by Action and Chosen End
 
-Deque cho phép thao tác ở hai đầu:
+A deque supports operations at both ends:
 
 ```text
-First / đầu trước                         Last / đầu sau
+First / front end                         Last / back end
         |                                      |
         v                                      v
       [ A ] ------------ [ B ] ------------ [ C ]
 ```
 
-Đọc tên phương thức bằng cách tách hai phần:
+Read a method name by splitting it into two parts:
 
-- `offer`: đề nghị thêm phần tử.
-- `poll`: lấy và xóa một phần tử.
-- `peek`: xem một phần tử, giữ nguyên dữ liệu.
-- `First`: chọn đầu trước.
-- `Last`: chọn đầu sau.
+- `offer`: propose adding an element.
+- `poll`: take and remove an element.
+- `peek`: inspect an element while leaving the data unchanged.
+- `First`: select the front end.
+- `Last`: select the back end.
 
-Bảng này giúp nhìn cả kết quả lẫn tác động:
+This table shows both results and effects:
 
-| Phương thức | Khi thực hiện được | Khi không có chỗ hoặc đang rỗng | Thay đổi deque? |
+| Method | When possible | When out of space or empty | Modifies deque? |
 | --- | --- | --- | --- |
-| `offerFirst(e)` | Thêm đầu trước, trả `true` | Trả `false` nếu bị giới hạn sức chứa và không còn chỗ | Có, nếu thêm được |
-| `offerLast(e)` | Thêm đầu sau, trả `true` | Trả `false` nếu bị giới hạn sức chứa và không còn chỗ | Có, nếu thêm được |
-| `pollFirst()` | Trả và xóa phần tử đầu trước | `null` nếu rỗng | Có, nếu có phần tử |
-| `pollLast()` | Trả và xóa phần tử đầu sau | `null` nếu rỗng | Có, nếu có phần tử |
-| `peekFirst()` | Trả phần tử đầu trước | `null` nếu rỗng | Không |
-| `peekLast()` | Trả phần tử đầu sau | `null` nếu rỗng | Không |
+| `offerFirst(e)` | Inserts at front, returns `true` | Returns `false` if capacity-bounded and no room left | Yes, if inserted |
+| `offerLast(e)` | Inserts at back, returns `true` | Returns `false` if capacity-bounded and no room left | Yes, if inserted |
+| `pollFirst()` | Returns and removes front element | `null` if empty | Yes, if an element existed |
+| `pollLast()` | Returns and removes back element | `null` if empty | Yes, if an element existed |
+| `peekFirst()` | Returns front element | `null` if empty | No |
+| `peekLast()` | Returns back element | `null` if empty | No |
 
-Đối với cách gọi thừa hưởng từ `Queue`, `offer(e)` tương ứng với `offerLast(e)`, còn `poll()` và `peek()` tương ứng với `pollFirst()` và `peekFirst()`. Tên không có hậu tố không có nghĩa phương thức tự chọn đầu tùy tình huống. [Hợp đồng Deque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html)
+For calls inherited from `Queue`, `offer(e)` corresponds to `offerLast(e)`, while `poll()` and `peek()` correspond to `pollFirst()` and `peekFirst()`. A name without a suffix does not mean the method chooses an end dynamically depending on the situation. [Deque Contract](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html)
 
-Với dãy A, B, C trong hình:
+With the sequence A, B, C shown in the diagram:
 
-- `peekFirst()` trả A và dãy vẫn là A, B, C.
-- `pollFirst()` trả A và dãy còn B, C.
-- `pollLast()` trả C và dãy còn A, B.
-- `offerFirst("X")`, nếu thành công, tạo X, A, B, C.
-- `offerLast("X")`, nếu thành công, tạo A, B, C, X.
+- `peekFirst()` returns A and the sequence remains A, B, C.
+- `pollFirst()` returns A and the sequence has B, C left.
+- `pollLast()` returns C and the sequence has A, B left.
+- `offerFirst("X")`, if successful, yields X, A, B, C.
+- `offerLast("X")`, if successful, yields A, B, C, X.
 
-Các dòng trên là các tình huống độc lập, đều bắt đầu từ cùng dãy ban đầu.
+The lines above are independent scenarios, each starting from the same initial sequence.
 
-## 3. offer: kết quả tiếp nhận không phải kết quả xử lý
+## 3. offer: Acceptance Result Is Not Processing Result
 
-### true nghĩa là đã thêm được
+### true Means Already Inserted
 
-Nếu `offerLast(job)` trả `true`, lời gọi đã thêm phần tử vào đầu sau theo hợp đồng triển khai. Nó không khẳng định công việc đã được xử lý, đã ghi ra cơ sở dữ liệu hoặc được giữ bền vững sau khi chương trình dừng.
+If `offerLast(job)` returns `true`, the call has added the element at the back according to the implementation's contract. It does not assert that the job has been processed, written to a database, or persisted across program restarts.
 
-Có thể hình dung ba mốc khác nhau:
-
-```text
-Đề nghị tiếp nhận -> Đã vào deque -> Được lấy ra -> Xử lý nghiệp vụ
-                         ^
-                         |
-              offer trả true xác nhận mốc này
-```
-
-Nếu phần tử là một đối tượng có thể thay đổi, việc thêm nó vào deque không tự sao chép toàn bộ đối tượng. Cần quản lý việc sửa dữ liệu nếu nhiều phần mã cùng giữ tham chiếu đến nó.
-
-### false nghĩa là lần đề nghị này không thêm được vì không còn sức chứa
-
-Trong một deque có giới hạn, ví dụ sức chứa 2 đang chứa A và B, `offerFirst("URGENT")` trả `false`. Phần tử URGENT không được tự động giữ ở nơi khác và deque không tự bỏ A hoặc B để nhường chỗ.
-
-Mã gọi phải quyết định chính sách:
-
-- Báo từ chối cho nơi gửi.
-- Giữ lại ở một cơ chế khác đã được thiết kế.
-- Chờ hoặc thử lại theo điều kiện rõ ràng.
-- Bỏ qua nếu nghiệp vụ cho phép và có cách ghi nhận phù hợp.
-
-Bỏ qua giá trị trả về có thể làm chương trình đánh mất một yêu cầu mà không báo gì. Cũng không nên lặp `offer` liên tục không có khoảng chờ hay giới hạn, vì dễ tạo vòng lặp chiếm tài nguyên khi bên xử lý đang chậm.
-
-### Không phải deque nào cũng có một mức “đầy” cấu hình được
-
-`ArrayDeque` tăng kích thước khi cần; đối số dung lượng khởi tạo không đặt sức chứa tối đa. Vì vậy, dùng `new ArrayDeque<>(2)` không tạo một hàng đợi chỉ nhận tối đa hai phần tử.
-
-Ngược lại, `new LinkedBlockingDeque<>(2)` tạo deque có sức chứa cố định là 2. Bài chọn lớp này để minh họa kết quả từ chối do đầy. Đây là đặc điểm của triển khai, không phải điều suy ra từ mọi biến kiểu `Deque`. [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html), [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html)
-
-Khả năng tăng kích thước không đồng nghĩa bộ nhớ vô hạn. Nếu nghiệp vụ cần kiểm soát tồn đọng, phải có thiết kế sức chứa và tiếp nhận rõ ràng, thay vì dựa vào việc chưa nhìn thấy `false` khi thử vài phần tử.
-
-## 4. poll: lấy dữ liệu và diễn đạt trạng thái rỗng
-
-`pollFirst()` có hai kết quả nghiệp vụ khác nhau:
+You can picture three distinct milestones:
 
 ```text
-Có phần tử: trả phần tử, đồng thời xóa nó
-Đang rỗng: trả null, không có phần tử để xóa
+Propose acceptance -> Inside deque -> Taken out -> Business processing
+                           ^
+                           |
+               offer returning true confirms this milestone
 ```
 
-Ví dụ minh họa trong một phương thức, với `pending` là `Deque<String>` không chứa `null`:
+If the element is a mutable object, adding it to the deque does not automatically copy the entire object. Manage data mutation if multiple parts of the code hold references to it.
+
+### false Means This Proposal Could Not Be Inserted Due to Lack of Capacity
+
+In a bounded deque, for example capacity 2 currently holding A and B, `offerFirst("URGENT")` returns `false`. The element URGENT is not automatically held elsewhere, and the deque does not evict A or B to make room.
+
+Calling code must decide the policy:
+
+- Report rejection to the sender.
+- Hold it in another designed mechanism.
+- Wait or retry under explicit conditions.
+- Discard it if the business logic allows and logs/records it appropriately.
+
+Ignoring the return value can cause the program to drop a request silently. Nor should you spin calling `offer` continuously without a wait interval or bound, as that easily creates a resource-burning loop when the consumer side is slow.
+
+### Not Every Deque Has a Configurable "Full" Threshold
+
+`ArrayDeque` grows in size as needed; its initial capacity argument does not set a maximum capacity. Therefore, `new ArrayDeque<>(2)` does not create a queue that accepts at most two elements.
+
+Conversely, `new LinkedBlockingDeque<>(2)` creates a deque with a fixed capacity of 2. This article chooses that class to illustrate rejection due to fullness. That is a property of the implementation, not something to infer from every variable of type `Deque`. [ArrayDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html), [LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html)
+
+Being able to grow in size does not mean infinite memory. If the domain needs backlog control, there must be an explicit capacity and admission design instead of relying on not having observed `false` while testing a few elements.
+
+## 4. poll: Taking Data and Expressing the Empty State
+
+`pollFirst()` has two distinct business outcomes:
+
+```text
+Has element: returns the element and removes it
+Empty:       returns null, nothing to remove
+```
+
+Illustrative example inside a method, where `pending` is a `Deque<String>` that does not contain `null`:
 
 ```java
 String job = pending.pollFirst();
@@ -118,87 +118,87 @@ if (job == null) {
 }
 ```
 
-Điều quan trọng là dùng chính giá trị đã lấy ra. Nếu gọi `pollFirst()` một lần trong điều kiện rồi gọi lần nữa để xử lý, hai lời gọi có thể lấy hai phần tử khác nhau:
+The crucial point is to use the exact value just taken. If you call `pollFirst()` once in the condition and call it again to process, the two calls can take two different elements:
 
 ```java
-// Minh họa sai: phần tử lấy trong điều kiện bị bỏ đi.
+// Incorrect illustration: the element taken in the condition is discarded.
 if (pending.pollFirst() != null) {
     String job = pending.pollFirst();
     System.out.println(job);
 }
 ```
 
-Nếu ban đầu chỉ có một việc A, điều kiện lấy mất A, rồi lời gọi trong thân trả `null`. Nếu có A và B, mã bỏ A rồi xử lý B. Lỗi này có thể xảy ra ngay cả khi chỉ có một luồng.
+If initially there is only one task A, the condition takes A, and the call in the body returns `null`. If there are A and B, the code drops A and processes B. This bug can happen even with a single thread.
 
-### null chỉ nói về lần quan sát hoặc lấy hiện tại
+### null Only Speaks About the Current Observation or Removal
 
-Kết quả `null` từ `poll` không phải lời tuyên bố rằng nguồn dữ liệu đã kết thúc vĩnh viễn. Một deque đang rỗng có thể được thêm phần tử sau đó.
+A `null` result from `poll` is not a declaration that the data source has ended permanently. An empty deque can receive new elements later.
 
-Với một tập dữ liệu cục bộ đã nạp xong và không còn bên thêm mới, có thể dùng vòng lặp lấy đến khi rỗng. Nhưng với bên sản xuất việc hoạt động đồng thời, muốn xác định “đã hoàn thành toàn bộ” phải có thêm giao thức kết thúc hoặc trạng thái của hệ thống.
+With a local dataset already loaded and no remaining producers, you can loop until empty. But with a concurrent producer, determining "everything is finished" requires an additional termination protocol or system state.
 
-### Lấy khỏi deque chưa phải hoàn thành công việc
+### Removing from the Deque Is Not Completing the Task
 
-Sau khi `poll` trả A, A đã bị xóa khỏi deque. Nếu bước xử lý A gặp lỗi, deque không tự đặt A trở lại.
+After `poll` returns A, A has been removed from the deque. If processing A fails, the deque does not automatically put A back.
 
-Do đó, yêu cầu thử lại, lưu kết quả, chống xử lý trùng hoặc phục hồi sau sự cố cần có chính sách riêng. Không thể dùng kết quả khác `null` của `poll` làm bằng chứng rằng tác vụ ngoài hệ thống đã thành công.
+Therefore, requirements for retries, saving results, preventing duplicate processing, or crash recovery need their own policy. A non-`null` return from `poll` cannot serve as proof that an external side effect succeeded.
 
-## 5. peek: quan sát nhưng không giữ chỗ
+## 5. peek: Observing Without Reserving
 
-`peekFirst()` và `peekLast()` không xóa phần tử. Chúng phù hợp khi chỉ muốn xem phần tử sắp được xử lý ở một đầu.
+`peekFirst()` and `peekLast()` do not remove elements. They fit when you only want to look at the element next in line at one end.
 
-Ví dụ, với A và B:
-
-```text
-peekFirst() -> A, deque vẫn [ A, B ]
-peekFirst() -> A, deque vẫn [ A, B ]
-pollFirst() -> A, deque còn [ B ]
-peekFirst() -> B, deque vẫn [ B ]
-```
-
-Nếu đặt `peek` vào vòng lặp mà không có bước thay đổi dữ liệu hoặc điều kiện dừng, chương trình có thể in mãi cùng một phần tử.
-
-Cũng không nên dùng `peek` như một thao tác giữ chỗ. Trong môi trường có nhiều bên truy cập, phần tử vừa được nhìn thấy có thể bị bên khác lấy trước lời gọi tiếp theo của mình.
-
-Một trình tự như sau có hai bước riêng:
+For example, with A and B:
 
 ```text
-Bước 1: xem đầu bằng peek
-Bước 2: lấy đầu bằng poll
+peekFirst() -> A, deque is still [ A, B ]
+peekFirst() -> A, deque is still [ A, B ]
+pollFirst() -> A, deque has [ B ] left
+peekFirst() -> B, deque is still [ B ]
 ```
 
-Không có bảo đảm chung rằng bước 2 sẽ lấy đúng đối tượng bước 1 đã thấy nếu deque có thể bị thay đổi xen giữa. Nếu mục đích là nhận một phần tử để xử lý, nên lấy trực tiếp bằng thao tác phù hợp và dùng kết quả của lần lấy đó.
+If `peek` is placed inside a loop without a data-modifying step or stopping condition, the program can print the same element forever.
 
-Sự khác biệt “quan sát” và “tiêu thụ” quan trọng hơn việc hai phương thức đều trả cùng một kiểu `E`.
+Nor should `peek` be used as a reservation operation. When multiple parties access the deque, the element just seen can be taken by another party before your next call.
 
-## 6. false, null và ngoại lệ là ba loại thông tin khác nhau
+A sequence like the following consists of two separate steps:
 
-Không nên gom chúng thành một khái niệm “lỗi” duy nhất:
+```text
+Step 1: examine front with peek
+Step 2: remove front with poll
+```
 
-| Kết quả hoặc hiện tượng | Ý nghĩa trong các tình huống của bài | Hướng xử lý |
+There is no general guarantee that step 2 will retrieve the exact object step 1 saw if the deque can be modified in between. If the goal is to obtain an element for processing, take it directly with the appropriate removal operation and use the result of that call.
+
+The difference between "observing" and "consuming" matters more than the fact that both methods return the same type `E`.
+
+## 6. false, null, and Exceptions Are Three Different Kinds of Information
+
+They should not be merged into a single vague concept of "error":
+
+| Result or phenomenon | Meaning in this article's scenarios | How to handle |
 | --- | --- | --- |
-| `offer...` trả `false` | Deque có giới hạn hiện không còn chỗ cho lần thêm | Áp dụng chính sách tiếp nhận |
-| `poll...` trả `null` | Không lấy được phần tử vì đang rỗng | Xử lý trạng thái chưa có việc |
-| `peek...` trả `null` | Không có phần tử để xem | Hiển thị hoặc tiếp tục theo trạng thái rỗng |
-| `NullPointerException` khi thêm `null` | Đầu vào vi phạm quy tắc của triển khai cấm `null` | Sửa dữ liệu hoặc cách biểu diễn |
-| Lỗi từ bước xử lý sau `poll` | Công việc đã được lấy nhưng xử lý thất bại | Áp dụng chính sách lỗi của nghiệp vụ |
+| `offer...` returns `false` | Bounded deque currently has no room for this insertion | Apply admission policy |
+| `poll...` returns `null` | Could not take an element because it is empty | Handle the no-work state |
+| `peek...` returns `null` | No element available to examine | Display or proceed per empty state |
+| `NullPointerException` when inserting `null` | Input violates the rule of an implementation forbidding `null` | Fix input data or representation |
+| Error from processing step after `poll` | Work was taken but processing failed | Apply business failure policy |
 
-### Vì sao không nên lưu null?
+### Why Shouldn't You Store null?
 
-`null` là dấu hiệu rỗng trong hợp đồng `poll` và `peek`. Nếu một triển khai cho phép lưu `null`, giá trị trả về đó gây khó phân biệt giữa “không có phần tử” và “phần tử là null”.
+`null` is the empty signal in the `poll` and `peek` contracts. If an implementation allows storing `null`, that return value makes it hard to tell apart "no element" and "the element is null".
 
-Không nên khẳng định mọi triển khai `Deque` đều cấm `null`; hãy đọc hợp đồng lớp cụ thể. Hai lớp được nhắc trong bài là `ArrayDeque` và `LinkedBlockingDeque` đều cấm nó. Đối với ví dụ và các mẫu xử lý này, giả định rõ rằng deque không chứa `null`.
+Do not claim every `Deque` implementation forbids `null`; read the specific class contract. Both classes mentioned in this article, `ArrayDeque` and `LinkedBlockingDeque`, forbid it. For these examples and processing patterns, explicitly assume the deque does not contain `null`.
 
-Nếu nghiệp vụ cần một giá trị đặc biệt, hãy dùng một đối tượng hoặc kiểu trạng thái có ý nghĩa. “Tín hiệu kết thúc” và “hiện chưa có việc” nên được biểu diễn khác nhau.
+If the domain needs a special sentinel value, use a meaningful object or status type. "End signal" and "no work yet" should be represented differently.
 
-### Nhóm trả kết quả đặc biệt không miễn việc tuân thủ điều kiện đầu vào
+### The Special-Result Group Does Not Waive Input Preconditions
 
-`offer` chỉ diễn đạt một số tình huống thất bại bằng `false`, không thay thế toàn bộ hợp đồng phương thức. Không nên viết một khối bắt mọi ngoại lệ rồi đổi thành `false`, vì cách đó che khuất sự khác nhau giữa đầy, đầu vào sai và lỗi lập trình. [Quy tắc thêm và trạng thái rỗng của Queue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Queue.html)
+`offer` expresses only certain failure situations as `false`; it does not replace the entire method contract. Do not write a catch-all block that turns every exception into `false`, because doing so hides the distinction between fullness, invalid input, and programming bugs. [Queue Insertion and Empty-State Rules](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Queue.html)
 
-## 7. Chương trình hoàn chỉnh: quan sát đủ true, false và null
+## 7. Complete Program: Observing true, false, and null
 
-Ví dụ dùng `LinkedBlockingDeque` với sức chứa 2. Dù lớp này hỗ trợ thêm các thao tác chặn chờ, chương trình chỉ dùng các phương thức cơ bản không chờ điều kiện đầy hoặc rỗng thay đổi. Nó chạy trong một luồng để stdout xác định.
+The example uses `LinkedBlockingDeque` with capacity 2. Although this class also supports blocking operations, the program uses only the basic methods that do not wait for full or empty conditions to change. It runs on a single thread so stdout is deterministic.
 
-Lưu tệp `OfferPollPeekDemo.java`:
+Save the file as `OfferPollPeekDemo.java`:
 
 ```java
 import java.util.Deque;
@@ -235,7 +235,7 @@ public class OfferPollPeekDemo {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```shell
 javac --release 17 OfferPollPeekDemo.java
@@ -262,130 +262,130 @@ pollC=C
 offerNull=NullPointerException
 ```
 
-### Theo dõi trạng thái để hiểu kết quả
+### Tracing State to Understand the Output
 
-| Sau bước | Nội dung từ First đến Last |
+| After step | Contents from First to Last |
 | --- | --- |
-| Tạo deque | Rỗng |
+| Create deque | Empty |
 | `offerLast("A")` | A |
 | `offerLast("B")` | A, B |
-| `offerFirst("URGENT")` trả `false` | A, B |
-| Hai lần `peek` | A, B |
+| `offerFirst("URGENT")` returns `false` | A, B |
+| Two `peek` calls | A, B |
 | `pollFirst()` | B |
-| `pollLast()` | Rỗng |
-| Hai lời gọi trên deque rỗng | Rỗng |
+| `pollLast()` | Empty |
+| Two calls on empty deque | Empty |
 | `offerFirst("C")` | C |
 | `peekFirst()` | C |
-| `pollFirst()` | Rỗng |
-| Thử thêm `null` gây ngoại lệ | Rỗng |
+| `pollFirst()` | Empty |
+| Attempting to insert `null` throws exception | Empty |
 
-Ba điểm cần kiểm tra bằng cách đọc cả stdout lẫn trạng thái:
+Three points to verify by reading both stdout and state:
 
-1. URGENT không được tiếp nhận; việc gọi `offerFirst` không có quyền vượt sức chứa.
-2. Hai lần `peek` không làm giảm kích thước.
-3. Ngoại lệ khi thêm `null` khác hoàn toàn với `false` do đầy.
+1. URGENT is not accepted; calling `offerFirst` does not bypass capacity.
+2. Two `peek` calls do not reduce size.
+3. The exception on `null` insertion is completely different from `false` due to being full.
 
-Việc bắt `NullPointerException` trong ví dụ chỉ nhằm quan sát quy tắc. Trong mã ứng dụng, nên ngăn giá trị không hợp lệ trước khi gọi thay vì dùng ngoại lệ này làm nhánh xử lý bình thường.
+Catching `NullPointerException` in the example is solely to observe the rule. In application code, prevent invalid values before calling instead of using this exception as a normal control-flow branch.
 
-## 8. Phân biệt với các phương thức báo bằng ngoại lệ
+## 8. Distinguishing from Exception-Throwing Methods
 
-Các tên tương ứng giúp diễn đạt kỳ vọng của thuật toán:
+Corresponding names help express the algorithm's expectations:
 
-| Nhu cầu | Dạng kết quả đặc biệt | Dạng báo bằng ngoại lệ |
+| Need | Special-result form | Exception-throwing form |
 | --- | --- | --- |
-| Thêm đầu trước khi có thể đầy | `offerFirst(e)` | `addFirst(e)` |
-| Thêm đầu sau khi có thể đầy | `offerLast(e)` | `addLast(e)` |
-| Lấy đầu trước khi có thể rỗng | `pollFirst()` | `removeFirst()` |
-| Lấy đầu sau khi có thể rỗng | `pollLast()` | `removeLast()` |
-| Xem đầu trước khi có thể rỗng | `peekFirst()` | `getFirst()` |
-| Xem đầu sau khi có thể rỗng | `peekLast()` | `getLast()` |
+| Insert at front when it may be full | `offerFirst(e)` | `addFirst(e)` |
+| Insert at back when it may be full | `offerLast(e)` | `addLast(e)` |
+| Remove from front when it may be empty | `pollFirst()` | `removeFirst()` |
+| Remove from back when it may be empty | `pollLast()` | `removeLast()` |
+| Examine front when it may be empty | `peekFirst()` | `getFirst()` |
+| Examine back when it may be empty | `peekLast()` | `getLast()` |
 
-Khi rỗng, các dạng `remove...` và `get...` trong bảng ném `NoSuchElementException`. Với `LinkedBlockingDeque` đã đầy, `addFirst` hoặc `addLast` ném `IllegalStateException` thay vì trả `false`.
+When empty, the `remove...` and `get...` forms in the table throw `NoSuchElementException`. On a full `LinkedBlockingDeque`, `addFirst` or `addLast` throws `IllegalStateException` instead of returning `false`.
 
-Chọn `poll` khi rỗng là trạng thái cần xử lý như bình thường. Chọn `remove` nếu điều kiện của thuật toán yêu cầu phải có phần tử và muốn nhận báo lỗi khi điều kiện ấy bị vi phạm.
+Choose `poll` when empty is a state to handle normally. Choose `remove` if the algorithm's invariant requires an element to exist and you want an error reported when that invariant is broken.
 
-Cả hai cách vẫn cần xử lý đúng ngữ nghĩa. Dùng `poll` rồi truy cập ngay phương thức của kết quả mà không kiểm tra `null` chỉ đẩy lỗi sang dòng tiếp theo; nó không làm thuật toán trở nên an toàn hơn.
+Both approaches still require proper semantics. Using `poll` and immediately invoking a method on the result without checking `null` merely shifts the failure to the next line; it does not make the algorithm safer.
 
-Tương tự, bỏ qua `false` của `offer` có thể nguy hiểm hơn một ngoại lệ rõ ràng, bởi nơi gửi tưởng công việc đã được nhận.
+Likewise, ignoring `false` from `offer` can be more dangerous than an explicit exception, because the sender assumes the task was accepted.
 
-## 9. Không nhầm phương thức cơ bản với phương thức chặn chờ
+## 9. Do Not Confuse Basic Methods with Blocking Methods
 
-Một lớp thuộc nhóm `BlockingDeque` có thể cung cấp nhiều dạng thao tác:
+A class in the `BlockingDeque` family can provide several forms of operations:
 
-- Các dạng cơ bản như `offerFirst(e)`, `pollFirst()` báo kết quả mà không chờ điều kiện có chỗ hoặc có phần tử xuất hiện.
-- Các dạng như `putFirst` và `takeFirst` có thể chờ điều kiện.
-- Các dạng nhận thời hạn có thể chờ tối đa trong giới hạn được cung cấp.
+- Basic forms such as `offerFirst(e)` and `pollFirst()` report results without waiting for space or an element to appear.
+- Forms such as `putFirst` and `takeFirst` can wait for the condition.
+- Timed forms can wait at most up to the supplied timeout.
 
-Đây là các hợp đồng riêng. Từ “Blocking” trong tên lớp không làm mọi lời gọi `poll` hoặc `offer` tự động chờ. “Không chờ điều kiện” cũng không phải một cam kết rằng mã hoàn toàn không dùng khóa hoặc có thời gian chạy cố định. [Các nhóm thao tác BlockingDeque](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html)
+These are separate contracts. The word "Blocking" in the class name does not make every `poll` or `offer` call wait automatically. "Not waiting for a condition" is also not a guarantee that the code is lock-free or has fixed runtime. [BlockingDeque Operation Groups](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/BlockingDeque.html)
 
-Bài không dùng thao tác chặn chờ vì mục đích là nhìn rõ giá trị đặc biệt. Nếu một hệ thống cần đợi việc mới, thời hạn, hủy hoặc dừng luồng, phải thiết kế thêm giao thức ấy thay vì liên tục gọi `poll` trong một vòng lặp trống.
+This article does not use blocking operations because the goal is to see the special return values clearly. If a system needs to wait for new work, timeouts, cancellation, or thread shutdown, design that protocol rather than calling `poll` continuously in a busy loop.
 
-## 10. Các mẫu sử dụng và giới hạn cần nhớ
+## 10. Usage Patterns and Limits to Remember
 
-### Lấy một lần rồi kiểm tra chính kết quả đó
+### Take Once and Check That Exact Result
 
-Mẫu này tránh làm mất phần tử do gọi hai lần:
+This pattern avoids losing an element by calling twice:
 
 ```java
-// Minh họa: pending không chứa null.
+// Illustration: pending does not contain null.
 String job = pending.pollFirst();
 if (job != null) {
     process(job);
 }
 ```
 
-`process` ở đây đại diện cho bước xử lý của ứng dụng, không phải một phương thức chuẩn của Java. Đoạn mã là mẫu sử dụng, không phải chương trình độc lập.
+`process` here stands for the application's processing step, not a standard Java method. The snippet is a usage pattern, not a standalone program.
 
-### Tiêu thụ dữ liệu đã nạp xong trong một luồng
+### Consuming Pre-Loaded Data on One Thread
 
 ```java
-// Minh họa: không có bên thêm mới; pending không chứa null.
+// Illustration: no concurrent producer adding items; pending does not contain null.
 String job;
 while ((job = pending.pollFirst()) != null) {
     process(job);
 }
 ```
 
-Điều kiện “không có bên thêm mới” làm cho rỗng trở thành dấu hiệu kết thúc đợt dữ liệu này. Không tự áp dụng cách suy luận đó cho một nguồn liên tục có công việc mới.
+The condition "no concurrent producer adding items" makes empty a termination signal for this batch of data. Do not blindly apply that reasoning to a continuous source of new work.
 
-### Dùng kết quả offer thay vì kiểm tra kích thước rồi thêm
+### Use the Result of offer Instead of Checking Size Before Inserting
 
-Nếu có nhiều bên cùng thêm, một phép kiểm tra “còn chỗ” có thể không còn đúng khi đến bước thêm. Hãy dùng kết quả của chính thao tác tiếp nhận trên triển khai đồng thời phù hợp.
+If multiple parties insert concurrently, a check for "is there room" may no longer hold by the time insertion occurs. Use the return value of the insertion operation itself on a suitable concurrent implementation.
 
-Việc mỗi lời gọi là an toàn khi dùng một triển khai đồng thời không biến mọi chuỗi thao tác thành một giao dịch. `peek` rồi `poll`, hay kiểm tra kích thước rồi `offer`, vẫn là những bước riêng.
+Having each individual call be safe on a concurrent implementation does not turn arbitrary sequences of operations into a transaction. `peek` then `poll`, or checking size then `offer`, remain separate steps.
 
-Đối với `ArrayDeque`, trước hết còn phải giải quyết việc chia sẻ giữa các luồng; không thể chỉ thay vòng lặp rồi coi đối tượng đã an toàn.
+For `ArrayDeque`, sharing across threads must first be addressed directly; you cannot merely change the loop and consider the object thread-safe.
 
-## 11. Tự kiểm tra bằng các tình huống biên
+## 11. Self-Check with Boundary Cases
 
-### Tình huống 1: đầy rồi thêm đầu
+### Case 1: Full and Then Insert at Front
 
-Deque sức chứa 1 đang chứa A. Gọi `offerFirst("B")`.
+A deque with capacity 1 currently contains A. Call `offerFirst("B")`.
 
-Kết quả là `false`, nội dung vẫn là A. Không có thao tác tự loại bỏ phần tử cuối để nhận B.
+The result is `false`, and the contents remain A. There is no automatic eviction of the back element to accept B.
 
-### Tình huống 2: xem hai lần rồi lấy
+### Case 2: Examine Twice and Then Remove
 
-Deque chứa A, B. Gọi lần lượt `peekLast()`, `peekLast()`, `pollLast()`.
+A deque contains A, B. Call `peekLast()`, `peekLast()`, `pollLast()` in sequence.
 
-Cả ba lần trả B, nhưng chỉ lần cuối thay đổi deque. Sau đó deque còn A.
+All three return B, but only the last call modifies the deque. Afterward the deque has A left.
 
-### Tình huống 3: rỗng rồi được bổ sung
+### Case 3: Empty and Then Replenished
 
-Deque rỗng nên `pollFirst()` trả `null`. Sau đó một bước khác thêm C thành công.
+The deque is empty, so `pollFirst()` returns `null`. Later another step inserts C successfully.
 
-Lần `pollFirst()` tiếp theo có thể trả C. Kết quả `null` trước đó chỉ phản ánh trạng thái ở lần gọi trước, không khóa deque ở trạng thái rỗng.
+The next `pollFirst()` can return C. The earlier `null` result only reflected the state at that previous call, without locking the deque in an empty state.
 
-### Tình huống 4: bỏ qua kết quả tiếp nhận
+### Case 4: Ignoring the Acceptance Result
 
-Một hàm báo “đã nhận yêu cầu” ngay sau `pending.offerLast(request)` mà không đọc giá trị trả về.
+A function reports "request accepted" immediately after `pending.offerLast(request)` without reading its return value.
 
-Hãy sửa thiết kế để chỉ báo đã nhận khi lời gọi trả `true`; với `false`, phải thực hiện nhánh từ chối hoặc chính sách đã định. Đồng thời phân biệt việc đã nhận vào bộ nhớ với việc đã xử lý xong.
+Fix the design to report accepted only when the call returns `true`; on `false`, execute the rejection branch or defined policy. Also distinguish "accepted into memory" from "processing completed".
 
-### Tình huống 5: làm mất công việc sau khi lấy
+### Case 5: Losing Work After Removal
 
-`pollFirst()` trả A, rồi `process(A)` thất bại.
+`pollFirst()` returns A, and then `process(A)` fails.
 
-A không còn trong deque. Cần quyết định cách ghi nhận thất bại và thử lại, thay vì giả định một giá trị khác `null` đã bảo đảm thành công.
+A is no longer in the deque. You must decide how to record the failure and retry, instead of assuming a non-`null` result guaranteed success.
 
-Khi đọc hoặc viết mã, hãy luôn xác định ba điều: **thao tác có thay đổi deque không, giá trị đặc biệt có ý nghĩa gì, và bước tiếp theo phải làm gì với kết quả ấy**. Đó là cơ sở để dùng `offer`, `poll`, `peek` đúng cả trong trường hợp có dữ liệu lẫn ở các trạng thái biên.
+When reading or writing code, always identify three things: **does the operation mutate the deque, what does the special value mean, and what must happen next with that result**. That is the basis for using `offer`, `poll`, `peek` properly both with data present and at boundary states.

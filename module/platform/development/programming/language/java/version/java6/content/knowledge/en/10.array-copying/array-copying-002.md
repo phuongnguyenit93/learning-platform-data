@@ -1,64 +1,64 @@
-# Arrays.copyOfRange và khoảng chỉ số đầu gồm, cuối không gồm
+# Arrays.copyOfRange and Half-Open Index Ranges
 
-## 1. Sao chép một đoạn mảng là làm gì?
+## 1. What Does Copying an Array Range Do?
 
-Khi chỉ cần một phần dữ liệu, chẳng hạn các phần tử từ vị trí 2 đến trước vị trí 5, ta có thể tạo một mảng mới chứa đoạn đó thay vì tự viết vòng lặp sao chép.
+When you only need a portion of the data, such as the elements from position 2 up to before position 5, you can create a new array containing that range instead of writing a copy loop yourself.
 
-`Arrays.copyOfRange(original, from, to)` nhận mảng nguồn và hai mốc chỉ số. Mảng kết quả bắt đầu lại từ chỉ số 0; mảng nguồn không bị cắt ngắn hay thay đổi cấu trúc.
+`Arrays.copyOfRange(original, from, to)` takes the source array and two index bounds. The resulting array starts again at index 0; the source array is neither shortened nor structurally modified.
 
-Điểm quan trọng là tham số thứ ba **là mốc kết thúc**, không phải số phần tử và không phải chỉ số phần tử cuối cùng được lấy:
-
-```text
-khoảng yêu cầu: [from, to)
-                 ↑      ↑
-            có lấy    không lấy
-
-độ dài mảng kết quả = to - from
-```
-
-Ví dụ:
+The key point is that the third parameter **is the ending bound**, not the element count and not the index of the last element included:
 
 ```text
-chỉ số nguồn:   0    1    2    3    4
-giá trị:       10   20   30   40   50
-                    └────────┘
-                   [1, 4)
+requested range: [from, to)
+                  ↑     ↑
+             included  excluded
 
-kết quả:       20   30   40
-chỉ số mới:     0    1    2
+resulting array length = to - from
 ```
 
-`copyOfRange(source, 1, 4)` lấy các chỉ số 1, 2, 3. Phần tử chỉ số 4 không thuộc đoạn.
+Example:
 
-Đây là API có từ Java 6 và vẫn được sử dụng trong Java hiện nay. Các ví dụ trong bài có thể chạy với Java 17 trở lên. Hợp đồng chính thức nằm tại [Arrays.copyOfRange](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#copyOfRange(int%5B%5D,int,int)).
+```text
+source indices:  0    1    2    3    4
+values:         10   20   30   40   50
+                     └────────┘
+                     [1, 4)
 
-## 2. Vì sao dùng khoảng [from, to)?
+result:         20   30   40
+new indices:     0    1    2
+```
 
-Cách biểu diễn đầu gồm, cuối không gồm (inclusive start, exclusive end) giúp thao tác với đoạn liên tiếp dễ tính toán:
+`copyOfRange(source, 1, 4)` takes indices 1, 2, and 3. The element at index 4 is not part of the range.
 
-- Số phần tử là `to - from`, không cần cộng thêm 1.
-- Hai đoạn `[0, split)` và `[split, length)` ghép lại phủ toàn bộ mảng mà không trùng phần tử tại `split`.
-- `[k, k)` là đoạn rỗng có độ dài 0.
-- Đoạn từ một vị trí đến hết mảng dùng `to = source.length`, dù `source[source.length]` không phải truy cập hợp lệ.
+This API has existed since Java 6 and is still used in modern Java. The examples in this lesson can run on Java 17 and later. The official contract is at [Arrays.copyOfRange](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#copyOfRange(int%5B%5D,int,int)).
 
-Cần phân biệt **mốc biên** với **chỉ số để truy cập phần tử**. Mốc cuối có thể bằng độ dài mảng vì chính vị trí đó không được lấy.
+## 2. Why Use the Range [from, to)?
 
-Nếu bài toán dùng mô tả “từ chỉ số 2 đến chỉ số 4, có lấy cả hai”, cần chuyển thành `copyOfRange(source, 2, 5)`. Không giữ nguyên số 4 làm `to`.
+The inclusive-start, exclusive-end representation makes calculations on contiguous ranges straightforward:
 
-## 3. Điều kiện chỉ số và phần được bù mặc định
+- The number of elements is `to - from`, without needing to add 1.
+- Two ranges `[0, split)` and `[split, length)` combine to cover the entire array without duplicating the element at `split`.
+- `[k, k)` is an empty range of length 0.
+- A range from a position to the end of the array uses `to = source.length`, even though `source[source.length]` is not a valid element access.
 
-Với nguồn khác `null`, các mốc cơ bản phải thỏa:
+Distinguish a **boundary marker** from an **element-access index**. The ending bound may equal the array length because that position itself is not read.
+
+If a problem states "from index 2 to index 4, inclusive of both", translate it to `copyOfRange(source, 2, 5)`. Do not keep the number 4 as `to`.
+
+## 3. Index Conditions and Default Padding
+
+For a non-`null` source, the basic bounds must satisfy:
 
 ```text
 0 <= from <= original.length
 from <= to
 ```
 
-Điểm dễ bất ngờ: **to được phép lớn hơn original.length**. Khi đó mảng mới vẫn có độ dài `to - from`; phần vượt dữ liệu nguồn được bù bằng giá trị mặc định theo kiểu phần tử.
+A potentially surprising point: **`to` is allowed to be greater than `original.length`**. In that case, the new array still has length `to - from`; the portion beyond the source data is padded with the default value for the element type.
 
-Ví dụ nguồn `[10, 20, 30, 40, 50]`:
+Example with source `[10, 20, 30, 40, 50]`:
 
-| Lời gọi | Độ dài | Kết quả |
+| Call | Length | Result |
 | --- | ---: | --- |
 | `copyOfRange(a, 1, 4)` | 3 | `[20, 30, 40]` |
 | `copyOfRange(a, 3, 5)` | 2 | `[40, 50]` |
@@ -67,49 +67,49 @@ Ví dụ nguồn `[10, 20, 30, 40, 50]`:
 | `copyOfRange(a, 5, 5)` | 0 | `[]` |
 | `copyOfRange(a, 5, 7)` | 2 | `[0, 0]` |
 
-Trường hợp cuối hợp lệ vì `from` bằng độ dài nguồn. Nó không đọc `a[5]`; toàn bộ kết quả được bù mặc định.
+The last case is valid because `from` equals the source length. It does not read `a[5]`; the entire result is default-padded.
 
-Ngược lại, `copyOfRange(a, 6, 6)` không hợp lệ dù độ dài yêu cầu là 0: mốc bắt đầu đã nằm sau độ dài nguồn.
+Conversely, `copyOfRange(a, 6, 6)` is invalid even though the requested length is 0: the starting bound already lies past the source length.
 
-### Giá trị mặc định phụ thuộc kiểu phần tử
+### Default Values Depend on the Element Type
 
-| Kiểu phần tử | Phần bù |
+| Element type | Padding |
 | --- | --- |
-| `byte`, `short`, `int`, `long` | Giá trị số 0 tương ứng |
-| `float`, `double` | Giá trị 0.0 tương ứng |
+| `byte`, `short`, `int`, `long` | Corresponding numeric zero |
+| `float`, `double` | Corresponding `0.0` |
 | `boolean` | `false` |
-| `char` | Ký tự có mã 0 |
-| Kiểu tham chiếu như `String`, `Integer`, lớp tự định nghĩa | `null` |
+| `char` | Character with code 0 |
+| Reference types such as `String`, `Integer`, custom classes | `null` |
 
-`Integer[]` là mảng tham chiếu nên được bù `null`, không phải đối tượng `Integer` mang giá trị 0. Ký tự có mã 0 cũng khác ký tự `'0'`, có mã 48.
+`Integer[]` is a reference array, so it is padded with `null`, not an `Integer` object holding 0. The character with code 0 is also different from the character `'0'`, which has code 48.
 
-Không xem phần bù là dữ liệu đã tồn tại trong nguồn. Trong xử lý bản tin hoặc đọc khối dữ liệu, việc được bù 0 có thể che giấu lỗi thiếu dữ liệu nếu ứng dụng lẽ ra phải từ chối đoạn vượt biên.
+Do not treat padding as data that existed in the source. When processing messages or reading data blocks, zero-padding can hide missing-data errors if the application ought to reject out-of-bounds ranges.
 
-## 4. Ánh xạ vị trí nguồn sang kết quả
+## 4. Mapping Source Positions to the Result
 
-Với một vị trí `i` trong mảng kết quả:
+For a position `i` in the resulting array:
 
 ```text
-vị trí nguồn tương ứng = from + i
+corresponding source position = from + i
 ```
 
-Nếu vị trí nguồn đó còn nằm trong mảng, giá trị được sao chép. Nếu đã vượt cuối nguồn, vị trí kết quả nhận giá trị mặc định.
+If that source position is still within the array, the value is copied. If it is past the end of the source, the result position receives the default value.
 
-Ví dụ `copyOfRange(a, 3, 8)`:
+Example `copyOfRange(a, 3, 8)`:
 
-| Chỉ số kết quả | Vị trí nguồn tương ứng | Giá trị |
+| Result index | Corresponding source position | Value |
 | ---: | ---: | --- |
 | 0 | 3 | 40 |
 | 1 | 4 | 50 |
-| 2 | 5 | 0 do bù |
-| 3 | 6 | 0 do bù |
-| 4 | 7 | 0 do bù |
+| 2 | 5 | 0 from padding |
+| 3 | 6 | 0 from padding |
+| 4 | 7 | 0 from padding |
 
-Vì vậy không giữ nguyên chỉ số nguồn khi truy cập kết quả. Phần tử `a[3]` nằm tại `result[0]`, không phải `result[3]`.
+Therefore, do not reuse the source index when accessing the result. The element `a[3]` is at `result[0]`, not `result[3]`.
 
-## 5. Chương trình đầy đủ: đoạn thường, đoạn rỗng, phần bù và lỗi
+## 5. Complete Program: Normal Range, Empty Range, Padding, and Errors
 
-Lưu tệp **CopyOfRangeDemo.java**:
+Save the file **CopyOfRangeDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -169,7 +169,7 @@ public class CopyOfRangeDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac CopyOfRangeDemo.java
@@ -197,59 +197,59 @@ reversed range: IllegalArgumentException
 null source: NullPointerException
 ```
 
-`middle[0] = 999` chỉ thay đổi phần tử của mảng kết quả. Nguồn vẫn giữ số 20 ở chỉ số 1 vì hai mảng là hai vùng chứa khác nhau.
+`middle[0] = 999` only changes the element of the resulting array. The source still keeps 20 at index 1 because the two arrays are different containers.
 
-Hàm `showFailure` chỉ phục vụ quan sát ví dụ. Không nên dùng cách bắt mọi `RuntimeException` rồi tiếp tục như vậy cho xử lý lỗi nghiệp vụ nếu chưa xác định được khả năng phục hồi.
+The `showFailure` helper is only for observing the example. You should not catch every `RuntimeException` and continue like that for business error handling unless recoverability is established.
 
-## 6. Hiểu đúng các ngoại lệ
+## 6. Understanding the Exceptions Correctly
 
-Các tình huống độc lập thường gặp:
+Common independent cases:
 
-| Tình huống | Ngoại lệ |
+| Situation | Exception |
 | --- | --- |
 | `from < 0` | `ArrayIndexOutOfBoundsException` |
 | `from > original.length` | `ArrayIndexOutOfBoundsException` |
 | `from > to` | `IllegalArgumentException` |
 | `original == null` | `NullPointerException` |
-| Yêu cầu kiểu mảng tham chiếu đích không chứa được một phần tử được sao chép | `ArrayStoreException` |
+| Requested target reference array type cannot hold a copied element | `ArrayStoreException` |
 
-Nếu một lời gọi đồng thời vi phạm nhiều điều kiện, không thiết kế chương trình dựa vào việc điều kiện nào bị phát hiện trước. Hãy kiểm tra đúng hợp đồng đầu vào của ứng dụng.
+If a single call violates multiple conditions simultaneously, do not design your program around which condition is detected first. Validate your application's input contract properly.
 
-Phân biệt rõ hai điều:
+Distinguish these two cases clearly:
 
-- `to > original.length` là trường hợp có thể được bù mặc định.
-- `from > original.length` là mốc bắt đầu không hợp lệ.
+- `to > original.length` is a case that can be default-padded.
+- `from > original.length` is an invalid starting bound.
 
-Không suy từ việc `copyOfRange` cho phép `to` vượt cuối rằng mọi API có tham số `from/to` đều cho phép như vậy. Cùng cách ký hiệu khoảng không có nghĩa cùng chính sách xử lý biên.
+Do not infer from `copyOfRange` allowing `to` past the end that every API with `from/to` parameters allows this as well. Using the same interval notation does not imply the same boundary-handling policy.
 
-## 7. Mảng mới không đồng nghĩa các đối tượng mới
+## 7. A New Array Does Not Mean New Objects
 
-Với mảng kiểu nguyên thủy như `int[]`, phần tử là giá trị nguyên thủy. Với mảng đối tượng, phần tử là tham chiếu. `copyOfRange` sao chép các tham chiếu vào một mảng mới; nó không tự tạo bản sao độc lập của từng đối tượng.
+For primitive arrays such as `int[]`, elements are primitive values. For object arrays, elements are references. `copyOfRange` copies the references into a new array; it does not automatically create independent copies of each object.
 
-Đây là sao chép nông (shallow copy):
+This is a shallow copy:
 
 ```text
-mảng nguồn  ── phần tử 0 ──┐
-                          ├── cùng một đối tượng Box
-mảng mới    ── phần tử 0 ──┘
+source array ── element 0 ──┐
+                            ├── same Box object
+new array    ── element 0 ──┘
 ```
 
-Hai thao tác sau khác nhau:
+The following two operations are different:
 
-- Thay `copy[0]` bằng một đối tượng khác chỉ thay phần tử trong mảng mới.
-- Thay `copy[0].value` làm thay đổi đối tượng đang được cả hai mảng tham chiếu.
+- Replacing `copy[0]` with another object changes only the slot in the new array.
+- Modifying `copy[0].value` mutates the object currently referenced by both arrays.
 
-Với mảng hai chiều, mỗi phần tử của mảng ngoài cũng là một tham chiếu tới mảng con. Sao chép một đoạn của mảng ngoài không tự sao chép từng hàng bên trong.
+For two-dimensional arrays, each element of the outer array is also a reference to a subarray. Copying a range of the outer array does not automatically copy each inner row.
 
-### Kiểu khai báo và kiểu mảng thực tế
+### Declared Type and Actual Array Type
 
-Với phiên bản ba tham số dành cho mảng tham chiếu, kiểu mảng thực tế của kết quả giống nguồn. Nếu biến có kiểu `Number[]` nhưng đang trỏ tới một `Integer[]`, bản sao vẫn là `Integer[]`.
+With the three-parameter version for reference arrays, the actual array type of the result matches the source. If a variable has type `Number[]` but points to an `Integer[]`, the copy is still an `Integer[]`.
 
-Phiên bản có tham số thứ tư cho phép yêu cầu kiểu mảng kết quả, chẳng hạn `Number[].class`. Nó vẫn sao chép tham chiếu và vẫn yêu cầu phần tử nguồn tương thích với kiểu đích. Xem [copyOfRange cho mảng tham chiếu](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#copyOfRange(U%5B%5D,int,int,java.lang.Class)).
+The four-parameter version lets you request a resulting array type, such as `Number[].class`. It still copies references and still requires the source elements to be compatible with the target type. See [copyOfRange for reference arrays](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Arrays.html#copyOfRange(U%5B%5D,int,int,java.lang.Class)).
 
-## 8. Chương trình đầy đủ: tham chiếu dùng chung và kiểu thực tế
+## 8. Complete Program: Shared References and Actual Type
 
-Lưu tệp **ReferenceRangeDemo.java**:
+Save the file **ReferenceRangeDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -314,7 +314,7 @@ public class ReferenceRangeDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```shell
 javac ReferenceRangeDemo.java
@@ -337,24 +337,24 @@ wider contents: [1.5, 2]
 incompatible requested type: ArrayStoreException
 ```
 
-Hai trường hợp `ArrayStoreException` có nguyên nhân khác thời điểm:
+The two `ArrayStoreException` cases occur for reasons at different times:
 
-- `sameType` được tạo thành công nhưng việc gán một `Double` vào `Integer[]` xảy ra lỗi sau đó.
-- Bản sao từ `mixed` sang `Integer[]` thất bại ngay trong thao tác sao chép vì phần tử `2.5` không chứa được trong mảng đích.
+- `sameType` is created successfully, but assigning a `Double` into `Integer[]` fails afterward.
+- Copying from `mixed` to `Integer[]` fails during the copy operation itself because the element `2.5` cannot be stored in the target array.
 
-Yêu cầu `Number[].class` tạo vùng chứa rộng hơn; nó không biến các phần tử `Integer` hiện có thành các đối tượng kiểu khác.
+Requesting `Number[].class` creates a wider container; it does not turn the existing `Integer` elements into objects of another type.
 
-## 9. Khi nghiệp vụ yêu cầu cắt đoạn nghiêm ngặt
+## 9. When Business Logic Requires Strict Slicing
 
-Nếu đang tách một gói dữ liệu và yêu cầu mọi phần tử của đoạn phải có trong nguồn, phần bù mặc định có thể là điều không mong muốn. Khi đó nên kiểm tra thêm `to <= source.length` trước khi sao chép.
+If you are splitting a data packet and require every element of the slice to be present in the source, default padding may be undesirable. In that case, you should also check `to <= source.length` before copying.
 
-Ví dụ một phương thức tiện ích, đặt bên trong lớp của ứng dụng:
+Example utility method placed inside an application class:
 
 ```java
 import java.util.Arrays;
 import java.util.Objects;
 
-// Phương thức thành viên, không phải chương trình độc lập.
+// Member method, not a standalone program.
 static int[] strictSlice(int[] source, int from, int to) {
     Objects.requireNonNull(source, "source");
     Objects.checkFromToIndex(from, to, source.length);
@@ -362,49 +362,49 @@ static int[] strictSlice(int[] source, int from, int to) {
 }
 ```
 
-[`Objects.checkFromToIndex`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html#checkFromToIndex(int,int,int)) kiểm tra khoảng hoàn toàn nằm trong giới hạn. Vì vậy `strictSlice(source, 3, 8)` sẽ từ chối với nguồn dài 5, trong khi `Arrays.copyOfRange(source, 3, 8)` sẽ tạo phần bù. Đây là chính sách đầu vào bổ sung của phương thức tiện ích.
+[`Objects.checkFromToIndex`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Objects.html#checkFromToIndex(int,int,int)) checks that the range lies completely within bounds. Thus `strictSlice(source, 3, 8)` rejects a source of length 5, whereas `Arrays.copyOfRange(source, 3, 8)` produces padding. This is an additional input policy of the utility method.
 
-Với dữ liệu do bên ngoài cung cấp, còn cần giới hạn kích thước kết quả hợp lý. Một mốc `to` rất lớn có thể yêu cầu cấp phát một mảng rất lớn; việc cho phép bù mặc định không biến thao tác thành không tốn bộ nhớ.
+With externally supplied data, you also need to cap the result size reasonably. A very large `to` bound can request allocation of a huge array; allowing default padding does not make the operation memory-free.
 
-## 10. Chọn đúng thao tác và tránh lỗi lệch một vị trí
+## 10. Choosing the Right Operation and Avoiding Off-by-One Errors
 
-| Nhu cầu | Thao tác phù hợp |
+| Need | Appropriate operation |
 | --- | --- |
-| Tạo mảng mới từ một đoạn bắt đầu tại `from` | `Arrays.copyOfRange` |
-| Tạo mảng mới từ đầu nguồn với độ dài mong muốn | `Arrays.copyOf` |
-| Ghi một đoạn vào mảng đích đã có | `System.arraycopy` |
+| Create a new array from a range starting at `from` | `Arrays.copyOfRange` |
+| Create a new array from the start of the source with a desired length | `Arrays.copyOf` |
+| Write a range into an existing target array | `System.arraycopy` |
 
-`copyOfRange` tự tạo mảng kết quả. Không truyền mảng đích hay vị trí đích như với `System.arraycopy`.
+`copyOfRange` creates the resulting array itself. Do not pass a target array or target position as with `System.arraycopy`.
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Dùng `to = source.length - 1` khi muốn lấy tới cuối, làm bỏ phần tử cuối.
-- Dùng `to = count` khi yêu cầu là “lấy count phần tử từ from”. Mốc đúng là `from + count`, sau khi đã kiểm tra số học và giới hạn.
-- Cho rằng `from == to` luôn hợp lệ, dù `from` đã nằm ngoài phạm vi cho phép.
-- Cho rằng `to` vượt biên luôn gây ngoại lệ, rồi vô tình chấp nhận dữ liệu thiếu vì được bù 0 hoặc `null`.
-- Nhầm mảng kết quả với một khung nhìn chia sẻ các phần tử mảng nguồn. Vùng chứa là mới; đối tượng được tham chiếu có thể vẫn dùng chung.
-- Sao chép liên tục các đoạn lớn trong vòng lặp dù chỉ cần đọc chúng. Mỗi lời gọi tạo vùng chứa mới; nếu không cần mảng độc lập, có thể truyền nguồn cùng các mốc để xử lý trực tiếp theo thiết kế của ứng dụng.
+- Using `to = source.length - 1` when you want to go to the end, dropping the last element.
+- Using `to = count` when the requirement is "take `count` elements starting at `from`". The right bound is `from + count`, after checking arithmetic and bounds.
+- Assuming `from == to` is always valid, even when `from` is already out of the allowed range.
+- Assuming an out-of-bounds `to` always throws an exception, thereby accidentally accepting truncated data because it gets padded with 0 or `null`.
+- Confusing the resulting array with a view sharing the source array's elements. The container is new; referenced objects may still be shared.
+- Repeatedly copying large slices inside a loop when you only need to read them. Every call creates a new container; if an independent array is not needed, you can pass the source along with bounds to process directly according to your application's design.
 
-Để tính `from + count` an toàn với số liệu ngoài ứng dụng, có thể kiểm tra trước `count >= 0`, `0 <= from <= source.length` và `count <= source.length - from` khi yêu cầu không bù. Cách kiểm tra này tránh cộng trước rồi mới phát hiện tràn số.
+To compute `from + count` safely with external values, you can check beforehand `count >= 0`, `0 <= from <= source.length`, and `count <= source.length - from` when padding is disallowed. This check avoids adding first and only discovering integer overflow afterward.
 
-## 11. Tự thực hành
+## 11. Practice
 
-Với `int[] a = {4, 8, 12, 16};`, hãy dự đoán trước khi chạy:
+Given `int[] a = {4, 8, 12, 16};`, predict the result before running:
 
-| Lời gọi | Câu hỏi |
+| Call | Question |
 | --- | --- |
-| `copyOfRange(a, 1, 3)` | Những chỉ số nào được lấy? |
-| `copyOfRange(a, 2, 6)` | Bao nhiêu phần tử thật và bao nhiêu phần tử bù? |
-| `copyOfRange(a, 4, 4)` | Vì sao không truy cập `a[4]`? |
-| `copyOfRange(a, 4, 6)` | Toàn bộ kết quả có nguồn gốc từ đâu? |
-| `copyOfRange(a, 5, 5)` | Đoạn dài 0 có đủ để làm lời gọi hợp lệ không? |
+| `copyOfRange(a, 1, 3)` | Which indices are taken? |
+| `copyOfRange(a, 2, 6)` | How many real elements and how many padding elements? |
+| `copyOfRange(a, 4, 4)` | Why does it not access `a[4]`? |
+| `copyOfRange(a, 4, 6)` | Where does the entire result come from? |
+| `copyOfRange(a, 5, 5)` | Is a length-0 range enough to make the call valid? |
 
-Đáp án:
+Answers:
 
-1. `[8, 12]`, lấy chỉ số 1 và 2.
-2. `[12, 16, 0, 0]`, có hai phần tử nguồn và hai phần tử bù.
-3. `[]`, vì khoảng rỗng và mốc bắt đầu bằng độ dài nguồn được cho phép.
-4. `[0, 0]`, cả hai vị trí đều là phần bù.
-5. Ném `ArrayIndexOutOfBoundsException`, vì mốc bắt đầu vượt độ dài nguồn.
+1. `[8, 12]`, taking indices 1 and 2.
+2. `[12, 16, 0, 0]`, two source elements and two padding elements.
+3. `[]`, because the range is empty and a starting bound equal to the source length is permitted.
+4. `[0, 0]`, both positions are padding.
+5. Throws `ArrayIndexOutOfBoundsException`, because the starting bound exceeds the source length.
 
-Sau đó thử cùng yêu cầu với `Integer[]` để quan sát phần bù `null`, và với mảng chứa đối tượng có thể thay đổi để phân biệt sao chép vùng chứa với sao chép đối tượng.
+Next, try the same requests with `Integer[]` to observe `null` padding, and with an array of mutable objects to distinguish copying the container from copying the objects.

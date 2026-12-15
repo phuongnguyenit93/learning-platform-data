@@ -1,39 +1,39 @@
-# @SafeVarargs trên phương thức private của đối tượng
+# @SafeVarargs on Private Instance Methods
 
-## 1. Mục đích của @SafeVarargs
+## 1. Purpose of @SafeVarargs
 
-Java hỗ trợ tham số biến số lượng bằng cú pháp varargs (`...`). Ví dụ:
+Java supports a variable number of arguments via the varargs (`...`) syntax. For example:
 
 ```java
 void print(String... values) {
-    // values được sử dụng như một mảng String.
+    // values is used as a String array.
 }
 ```
 
-Khi gọi `print("Java", "Generics")`, trình biên dịch tạo hoặc truyền một mảng để phương thức nhận các phần tử. Với kiểu tham số thông thường như `String...`, kiểu phần tử có thể kiểm tra được tại runtime. Với kiểu generic không reifiable như `List<String>...`, thông tin `String` bị xóa do type erasure; kiểu mảng tại runtime chỉ còn là `List[]`.
+When calling `print("Java", "Generics")`, the compiler creates or passes an array so the method receives the elements. With a regular parameter type like `String...`, the element type can be checked at runtime. With a non-reifiable generic type like `List<String>...`, the `String` information is erased due to type erasure; the array type at runtime is only `List[]`.
 
-Điều này tạo ra nguy cơ *heap pollution*: một tham chiếu được khai báo với kiểu tham số hóa, chẳng hạn `List<String>`, lại trỏ đến đối tượng có phần tử không phù hợp với `String`. Trình biên dịch cảnh báo khi một phương thức khai báo varargs với kiểu phần tử không reifiable vì phương thức có thể xử lý mảng theo cách không an toàn.
+This creates the risk of *heap pollution*: a reference declared with a parameterized type, such as `List<String>`, ends up pointing to an object whose elements do not conform to `String`. The compiler warns when a method declares varargs with a non-reifiable element type because the method might handle the array in an unsafe way.
 
-`@SafeVarargs` là lời cam kết của người viết rằng phần thân phương thức hoặc constructor không thực hiện thao tác có thể gây heap pollution thông qua tham số varargs. Annotation giúp biểu đạt cam kết đó và loại bỏ các cảnh báo unchecked liên quan đến việc sử dụng varargs khi cam kết là đúng.
+`@SafeVarargs` is the author's assertion that the method or constructor body performs no operations that could cause heap pollution through the varargs parameter. The annotation expresses that commitment and suppresses unchecked warnings related to varargs usage when the commitment holds.
 
-## 2. Vì sao Java 9 cho phép dùng trên private instance method?
+## 2. Why does Java 9 allow it on private instance methods?
 
-Từ Java 9, `@SafeVarargs` được phép đặt trên:
+Starting from Java 9, `@SafeVarargs` is permitted on:
 
-- Constructor có tham số varargs.
-- Phương thức `static` có tham số varargs.
-- Phương thức instance `final` có tham số varargs.
-- Phương thức instance `private` có tham số varargs.
+- Constructors with a varargs parameter.
+- `static` methods with a varargs parameter.
+- `final` instance methods with a varargs parameter.
+- `private` instance methods with a varargs parameter.
 
-Trước Java 9, phương thức instance private chưa thuộc nhóm phương thức được phép dùng annotation này. Java 9 mở rộng quy tắc vì phương thức private không thể bị lớp con override. Vì vậy, người viết có thể kiểm soát toàn bộ phần triển khai của helper method và chịu trách nhiệm trực tiếp về cách nó sử dụng mảng varargs.
+Before Java 9, private instance methods were not among the methods allowed to use this annotation. Java 9 expanded the rule because a private method cannot be overridden by subclasses. Therefore, the author controls the entire implementation of the helper method and is directly responsible for how it uses the varargs array.
 
-Một phương thức instance public hoặc protected muốn dùng `@SafeVarargs` phải là `final`; phương thức instance không private và không final không được phép dùng annotation này. Annotation chỉ áp dụng cho constructor hoặc phương thức thực sự khai báo tham số varargs. Đặt nó trên phương thức không có `...` là lỗi biên dịch.
+A public or protected instance method that wants to use `@SafeVarargs` must be `final`; an instance method that is neither private nor final is not allowed to use this annotation. The annotation applies only to a constructor or method that actually declares a varargs parameter. Placing it on a method without `...` is a compile-time error.
 
-Điểm cần nhớ là quyền sử dụng annotation không tự làm phương thức an toàn. Java 9 chỉ cho phép người viết đưa ra cam kết này trên private instance method.
+Keep in mind that permission to use the annotation does not by itself make the method safe. Java 9 only allows the author to make this assertion on a private instance method.
 
-## 3. Ví dụ private instance method hợp lệ và an toàn
+## 3. Example of a valid and safe private instance method
 
-Ví dụ sau khai báo `printGroups` là một phương thức instance `private`, không cần `static` hoặc `final`. Phương thức nhận nhiều danh sách chuỗi, chỉ đọc từng danh sách và in nội dung. Nó không sửa, lưu trữ hay trả lại mảng varargs.
+The following example declares `printGroups` as a `private` instance method, without needing `static` or `final`. The method accepts multiple lists of strings, only reads each list, and prints the contents. It does not modify, store, or return the varargs array.
 
 ```java
 import java.util.List;
@@ -56,48 +56,48 @@ public class SafeVarargsPrivateDemo {
 }
 ```
 
-Lưu mã nguồn trong tệp `SafeVarargsPrivateDemo.java`. Biên dịch và chạy với Java 17 trở lên:
+Save the source code in the file `SafeVarargsPrivateDemo.java`. Compile and run with Java 17 or later:
 
 ```bash
 javac --release 17 -Xlint:all SafeVarargsPrivateDemo.java
 java SafeVarargsPrivateDemo
 ```
 
-Kết quả:
+Output:
 
 ```text
 Java, Generics
 Varargs
 ```
 
-Lệnh biên dịch trên đã được kiểm tra với tùy chọn `--release 17 -Xlint:all`; ví dụ biên dịch không phát cảnh báo. Phương thức chỉ duyệt mảng và đọc các giá trị theo kiểu `List<String>`, do đó không làm thay đổi thành phần mảng hoặc để mảng thoát ra ngoài.
+The compile command above was verified with `--release 17 -Xlint:all`; the example compiles without warnings. The method only iterates over the array and reads values as `List<String>`, so it does not mutate array components or let the array escape.
 
-## 4. Điều kiện để lời cam kết thực sự đúng
+## 4. Conditions for the commitment to actually hold
 
-Trước khi thêm `@SafeVarargs`, hãy xem xét cách phương thức sử dụng chính mảng varargs. Với tham số generic không reifiable, một cách triển khai thường an toàn là đọc từng phần tử và gọi các thao tác phù hợp với kiểu phần tử mà không làm lộ mảng.
+Before adding `@SafeVarargs`, examine how the method uses the varargs array itself. With a non-reifiable generic parameter, a typically safe implementation reads each element and invokes operations appropriate for the element type without exposing the array.
 
-Các hành vi cần tránh gồm:
+Behaviors to avoid include:
 
-- Gán mảng varargs cho `Object[]` rồi ghi vào đó một giá trị có kiểu generic không tương thích.
-- Trả trực tiếp mảng varargs cho bên gọi.
-- Lưu mảng vào field, collection hoặc một đối tượng có vòng đời dài hơn để mã khác có thể sửa nó.
-- Chuyển mảng cho phương thức khác có thể thay thế các phần tử bằng giá trị không đúng kiểu.
-- Ép kiểu mảng sang kiểu rộng hơn để ghi dữ liệu không an toàn.
+- Assigning the varargs array to `Object[]` and writing a value with an incompatible generic type into it.
+- Returning the varargs array directly to the caller.
+- Storing the array in a field, collection, or longer-lived object so other code can modify it.
+- Passing the array to another method that might replace elements with wrongly typed values.
+- Casting the array to a wider type in order to write unsafe data.
 
-Cần phân biệt việc đọc phần tử với việc thao tác trên mảng. Ví dụ, duyệt `for (List<String> group : groups)` và xử lý từng `group` là phù hợp khi phương thức không làm rò rỉ hoặc thay đổi mảng. Ngược lại, việc sửa mảng có thể phá vỡ giả định kiểu mà mã gọi đang dựa vào.
+Distinguish reading elements from operating on the array itself. For instance, iterating `for (List<String> group : groups)` and processing each `group` is appropriate when the method neither leaks nor mutates the array. Conversely, modifying the array can break type assumptions that calling code relies on.
 
-## 5. Ví dụ cam kết sai có thể gây heap pollution
+## 5. Example of a false commitment that can cause heap pollution
 
-Đoạn dưới đây cố ý không an toàn. Phương thức trả lại chính mảng varargs, khiến mảng có thể bị mã bên ngoài thay đổi:
+The snippet below is intentionally unsafe. The method returns the varargs array itself, allowing the array to be mutated by external code:
 
 ```java
 @SafeVarargs
 private List<String>[] expose(List<String>... values) {
-    return values; // Không an toàn: làm lộ mảng varargs.
+    return values; // Unsafe: exposes the varargs array.
 }
 ```
 
-Nếu bên gọi truyền vào một mảng `List<String>[]` đã tồn tại, phương thức trả về cùng đối tượng mảng. Vì kiểu phần tử thực tế của mảng đã bị xóa thành `List`, mã bên ngoài có thể ghi một `List<Integer>` thông qua góc nhìn `Object[]`:
+If the caller passes an existing `List<String>[]` array, the method returns the same array object. Because the array's actual element type has been erased to `List`, external code can write a `List<Integer>` through an `Object[]` view:
 
 ```java
 @SuppressWarnings("unchecked")
@@ -111,30 +111,30 @@ writable[0] = List.of(42);
 String text = leaked[0].get(0); // ClassCastException
 ```
 
-Khi đọc phần tử như `String`, JVM phải ép kiểu giá trị lấy ra từ danh sách. Giá trị thực tế là `Integer`, nên thao tác ném `ClassCastException`. Đây là hậu quả của heap pollution.
+When reading the element as a `String`, the JVM must cast the value retrieved from the list. The actual value is an `Integer`, so the operation throws a `ClassCastException`. This is the consequence of heap pollution.
 
-Khi biên dịch một phương thức cố ý làm lộ mảng như trên với `-Xlint:all`, javac có thể phát cảnh báo `[varargs]` ngay tại thao tác trả về tham số. Cảnh báo này cho biết phần thân có thao tác nguy hiểm dù phương thức đã được gắn `@SafeVarargs`. Hãy sửa thiết kế để mảng không bị lộ; không dùng annotation để che một triển khai sai.
+When compiling a method that intentionally exposes the array like above with `-Xlint:all`, `javac` may emit a `[varargs]` warning right at the return of the parameter. This warning indicates that the body performs a dangerous operation even though the method is annotated with `@SafeVarargs`. Fix the design so the array is not exposed; do not use the annotation to mask a broken implementation.
 
-## 6. @SafeVarargs khác gì @SuppressWarnings?
+## 6. How is @SafeVarargs different from @SuppressWarnings?
 
-`@SafeVarargs` thể hiện một cam kết cụ thể về tính an toàn của tham số varargs. Nó cho compiler biết người viết đã kiểm tra phần thân và bảo đảm không có thao tác gây heap pollution qua tham số đó.
+`@SafeVarargs` expresses a specific commitment about the safety of the varargs parameter. It tells the compiler that the author has inspected the body and ensured there are no heap-pollution operations through that parameter.
 
-`@SuppressWarnings("unchecked")` chỉ yêu cầu compiler ẩn một nhóm cảnh báo unchecked trong phạm vi được gắn annotation. Nó không tự mô tả hợp đồng an toàn của varargs và cũng không biến một thao tác không an toàn thành an toàn.
+`@SuppressWarnings("unchecked")` merely asks the compiler to hide a category of unchecked warnings within the annotated scope. It does not document a varargs safety contract and does not turn an unsafe operation into a safe one.
 
-Vì vậy:
+Therefore:
 
-- Dùng `@SafeVarargs` khi phương thức có varargs, kiểu phần tử không reifiable và người viết có thể chứng minh phần thân an toàn.
-- Không thêm annotation chỉ để làm sạch cửa sổ cảnh báo.
-- Nếu compiler vẫn báo `[varargs]` tại một thao tác trong phần thân, hãy xem lại thao tác đó và loại bỏ nguy cơ thay vì bỏ qua cảnh báo.
+- Use `@SafeVarargs` when the method has varargs, the element type is non-reifiable, and the author can prove the body is safe.
+- Do not add the annotation merely to clear the warnings pane.
+- If the compiler still reports `[varargs]` on an operation inside the body, inspect that operation and eliminate the risk instead of ignoring the warning.
 
-## 7. Checklist khi review private @SafeVarargs method
+## 7. Checklist when reviewing a private @SafeVarargs method
 
-1. Phương thức có khai báo tham số varargs bằng `...` hay không?
-2. Mã được biên dịch với Java 9 trở lên để private instance method được phép dùng annotation hay không?
-3. Phương thức thực sự là `private`, `static` hoặc `final` theo điều kiện áp dụng hay không?
-4. Kiểu phần tử có phải kiểu không reifiable, khiến cảnh báo varargs có liên quan hay không?
-5. Phần thân chỉ đọc và xử lý phần tử, hay có sửa, ép kiểu, lưu trữ hoặc trả lại mảng?
-6. Mảng có thể thoát ra ngoài hoặc được chuyển cho mã có thể sửa phần tử hay không?
-7. Khi chạy `javac -Xlint:all`, còn cảnh báo `[varargs]` nào cần xử lý hay không?
+1. Does the method declare a varargs parameter using `...`?
+2. Is the code compiled with Java 9 or later so private instance methods are permitted to use the annotation?
+3. Is the method actually `private`, `static`, or `final` as required by the applicability rules?
+4. Is the element type non-reifiable, making varargs warnings relevant?
+5. Does the body only read and process elements, or does it mutate, cast, store, or return the array?
+6. Can the array escape or be passed to code that might modify its elements?
+7. When running `javac -Xlint:all`, are there any remaining `[varargs]` warnings to address?
 
-`@SafeVarargs` trên private instance method là khả năng được Java 9 bổ sung để người viết helper method có thể khai báo rõ cam kết an toàn cho varargs generic. Hãy dùng nó sau khi đã kiểm tra cách mảng được đọc, sửa và chia sẻ; annotation ghi nhận trách nhiệm của người viết chứ không thay thế việc bảo đảm an toàn kiểu.
+`@SafeVarargs` on private instance methods is a capability added in Java 9 so helper method authors can explicitly declare a safety commitment for generic varargs. Use it only after verifying how the array is read, modified, and shared; the annotation records the author's responsibility rather than replacing type safety assurance.

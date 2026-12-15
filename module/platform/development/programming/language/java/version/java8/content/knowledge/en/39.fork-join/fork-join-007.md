@@ -1,55 +1,55 @@
-# Chia hạt công việc theo chi phí thực tế với Fork/Join trong Java
+# Choosing Task Granularity by Actual Cost with Fork/Join in Java
 
-## 1. Mục tiêu: không chỉ chia đều số phần tử
+## 1. Goal: Not Just Splitting Element Counts Equally
 
-`ForkJoinPool` và `ForkJoinTask` trong `java.util.concurrent` giúp phân rã một bài toán CPU thành các phần việc có thể xử lý song song, kết hợp kết quả và tận dụng cơ chế **work-stealing**. Khi dùng `RecursiveTask<V>` hoặc `RecursiveAction`, một quyết định quan trọng nằm trong phương thức `compute()`: **đến mức nào thì dừng chia và xử lý tuần tự?**
+`ForkJoinPool` and `ForkJoinTask` in `java.util.concurrent` decompose a CPU problem into parts that can be processed in parallel, combine results, and leverage **work-stealing**. When using `RecursiveTask<V>` or `RecursiveAction`, a crucial decision inside `compute()` is: **at what point do we stop splitting and process sequentially?**
 
-Quyết định này gọi là lựa chọn **độ hạt** (*task granularity* hoặc *grain size*). “Mỗi task xử lý 1.000 phần tử” chỉ hợp lý khi chi phí của từng phần tử gần giống nhau. Nếu một phần tử cần hàng triệu phép tính còn phần tử khác chỉ cần một phép cộng, chia đôi số phần tử chưa chắc chia đôi khối lượng công việc.
+This decision is choosing **task granularity** (or *grain size*). "Each task processes 1,000 elements" only makes sense when per-element cost is roughly uniform. If one element requires millions of operations while another needs a single addition, splitting the element count in half does not necessarily split the workload in half.
 
-Bài học tập trung vào chủ đề **“Chia hạt công việc theo chi phí thực tế”**, thuộc nhóm **Fork/Join**. Kết thúc bài, bạn có thể:
+This lesson focuses on **"Choosing task granularity by actual cost"** under **Fork/Join**. By the end, you will be able to:
 
-1. Hiểu quan hệ giữa **chi phí hữu ích tại lá**, **overhead tạo/điều phối task**, **độ sâu cây chia**, **critical path** và số worker thực sự sẵn có.
-2. Viết bài toán `RecursiveTask` có điều kiện dừng an toàn, không chia một phần tử vô hạn.
-3. Dùng `fork()` cho một nhánh, tính nhánh còn lại bằng `compute()`, rồi `join()`; biết vì sao không nên fork mọi phép tính nhỏ.
-4. Đo sự khác biệt giữa **256 lá nhỏ** và **4 lá lớn** mà không nhầm số lá với tốc độ.
-5. Chọn ngưỡng ban đầu dựa trên kích cỡ input và target parallelism, rồi benchmark để điều chỉnh.
-6. Xử lý công việc **không đều chi phí** bằng ước lượng cost, prefix sums và điểm chia cân bằng **khối lượng** thay vì chỉ cân bằng **số lượng**.
-7. Giữ các vùng ghi **không chồng lấn**, giảm tranh chấp, bảo đảm reducer đúng và không trộn kết quả sai do thứ tự.
-8. Phân biệt tác vụ CPU với blocking I/O; hiểu tác dụng và giới hạn của `ForkJoinPool.managedBlock`.
-9. Dùng `getStealCount()`, `getQueuedTaskCount()`, JFR và JMH đúng mục đích, không biến metric ước lượng thành bảo đảm.
-10. Kiểm tra các cạnh biên: input rỗng, một phần tử, ngưỡng không hợp lệ, exception, overflow và cleanup pool.
+1. Understand the relationship between **useful leaf work**, **task creation/scheduling overhead**, **tree depth**, **critical path**, and actual available workers.
+2. Write `RecursiveTask` problems with safe stopping conditions that never split a single item endlessly.
+3. Call `fork()` on one branch, compute the other via `compute()`, and then `join()`; understand why you should not fork every tiny calculation.
+4. Measure the difference between **256 small leaves** and **4 large leaves** without confusing leaf count with speed.
+5. Pick an initial threshold from input size and target parallelism, then benchmark to tune.
+6. Handle **uneven work costs** using cost estimates, prefix sums, and split points balanced by **work volume** rather than merely **item count**.
+7. Keep write regions **disjoint**, reduce contention, ensure valid reducers, and avoid order-induced result bugs.
+8. Distinguish CPU tasks from blocking I/O; understand the role and limits of `ForkJoinPool.managedBlock`.
+9. Use `getStealCount()`, `getQueuedTaskCount()`, JFR, and JMH appropriately without treating estimated metrics as guarantees.
+10. Test edge cases: empty input, single element, invalid thresholds, exceptions, overflow, and pool cleanup.
 
-Các API `ForkJoinPool`, `RecursiveTask`, `RecursiveAction`, `fork`, `join` và `invoke` đều là API **còn hiệu lực**. Ví dụ chạy độc lập bằng Java 17+ và không dựa vào cơ chế đã legacy. Những thông tin phụ thuộc máy hoặc thời gian chạy được trình bày như **heuristic cần đo**, không phải số liệu tốc độ được khẳng định.
+`ForkJoinPool`, `RecursiveTask`, `RecursiveAction`, `fork`, `join`, and `invoke` are all **currently supported** APIs. Examples run standalone on Java 17+ and do not rely on legacy mechanisms. Machine- or runtime-dependent details are presented as **heuristics to measure**, not guaranteed speed figures.
 
-## 2. Fork/Join hoạt động như thế nào?
+## 2. How Does Fork/Join Work?
 
-Mẫu cơ bản là **divide–conquer–combine**:
+The core pattern is **divide–conquer–combine**:
 
 ```text
-                   toàn bộ đầu vào [lo, hi)
+                   entire input [lo, hi)
                              |
-                   đủ nhỏ theo cost?
+                   small enough by cost?
                        /           \
-                    có              không
-                    |                 |
-              xử lý tuần tự        chia thành
-               tại leaf           [lo,mid) [mid,hi)
-                                      |       |
-                                   fork      compute
-                                      \       /
+                     yes            no
+                      |              |
+              process sequentially  split into
+                 at leaf         [lo,mid) [mid,hi)
+                                     |       |
+                                  fork    compute
+                                     \       /
                                         join
                                          |
-                                 kết hợp kết quả
+                                  combine results
 ```
 
-Hai công cụ thường gặp:
+Two common tools:
 
-- `RecursiveTask<V>`: dùng khi tác vụ **trả về một giá trị V**, chẳng hạn tổng, min/max hoặc một object kết quả.
-- `RecursiveAction`: dùng khi tác vụ **không trả giá trị**, ví dụ ghi vào các dải index không chồng lấn của một mảng đích.
+- `RecursiveTask<V>`: used when a task **returns a value `V`**, such as a sum, min/max, or result object.
+- `RecursiveAction`: used when a task **returns no value**, e.g., writing into disjoint index ranges of a target array.
 
-`ForkJoinPool` điều phối các task bằng nhiều hàng đợi và cơ chế **work-stealing**. Một worker bận có thể tạo subtask, còn worker khác có thể lấy việc chưa chạy để làm. Nhưng việc “được steal” không có nghĩa task sẽ hoàn thành đúng theo thứ tự tạo, và không có bảo đảm mỗi nhánh sẽ có một thread riêng.
+`ForkJoinPool` coordinates tasks via multiple queues and **work-stealing**. A busy worker can spawn subtasks while another worker takes unstarted work. However, "being stealable" does not mean tasks finish in creation order, nor is each branch guaranteed its own dedicated thread.
 
-Một pattern hữu ích trong `RecursiveTask`:
+A useful pattern inside `RecursiveTask`:
 
 ```java
 LeftTask left = new LeftTask(...);
@@ -60,52 +60,52 @@ Result leftResult = left.join();
 return combine(leftResult, rightResult);
 ```
 
-*Đây là đoạn minh họa pattern, không phải class Java chạy độc lập.*
+*This snippet illustrates the pattern, not a standalone runnable Java class.*
 
-**Vì sao fork một nhánh, compute một nhánh?** Worker hiện tại có thể xử lý một nửa ngay thay vì đưa cả hai nửa vào hàng đợi và chờ. Nhánh được `fork` có thể được worker khác steal; nếu không có worker khác rảnh, quá trình `join` có thể hỗ trợ tiến trình hoàn thành. Mẫu này thường dễ kiểm soát overhead hơn việc fork hai task rồi chặn chờ cả hai.
+**Why fork one branch and compute the other?** The current worker immediately processes half the work instead of pushing both halves onto queues and waiting. The `fork`ed branch can be stolen by another worker; if no other worker is idle, `join` can assist completion progress. This pattern typically keeps overhead easier to control than forking two tasks and blocking to wait for both.
 
-## 3. “Hạt” và chi phí phải được định nghĩa ở đúng đơn vị
+## 3. "Grain" and Cost Must Be Defined in the Right Units
 
-Một **leaf** là subtask không tiếp tục tách nhỏ và trực tiếp thực hiện vòng lặp/thuật toán tuần tự. “Grain size” có thể được biểu diễn bằng:
+A **leaf** is a subtask that stops splitting further and directly runs a sequential loop/algorithm. "Grain size" can be expressed in terms of:
 
-- **Số phần tử:** `hi - lo`. Phù hợp khi công việc/element gần đồng đều.
-- **Số phép tính ước lượng:** khoảng các phép kiểm tra, số cạnh trong graph, số lần nhân ma trận hoặc số lần thử chia khi kiểm tra số nguyên tố.
-- **Số byte hoặc vùng bộ nhớ:** hữu ích khi bottleneck là memory bandwidth/cache, nhưng không đồng nhất với CPU work.
-- **Chi phí CPU đo được:** `ns/task` hoặc CPU cycles từ profiling; có nhiễu, không nên đo lại mỗi leaf nếu chính việc đo làm tăng overhead.
-- **Độ sâu còn lại của cây:** đôi khi được dùng để tránh tạo quá nhiều task, nhưng chỉ là proxy cho khối lượng thật.
-- **Một tổ hợp:** dừng khi cost ước lượng đủ nhỏ **hoặc** phạm vi chỉ còn một item không thể phân nhỏ.
+- **Element count:** `hi - lo`. Suitable when work per element is nearly uniform.
+- **Estimated operation count:** check counts, graph edge counts, matrix multiplications, or trial divisions in primality testing.
+- **Bytes or memory regions:** useful when memory bandwidth/cache is the bottleneck, though not identical to CPU work.
+- **Measured CPU cost:** `ns/task` or CPU cycles from profiling; noisy, and should not be measured inside every leaf if measurement itself adds overhead.
+- **Remaining tree depth:** sometimes used to cap total tasks, though only a rough proxy for true work volume.
+- **A combination:** stop when estimated cost is small enough **or** the range contains only one indivisible item.
 
-Chọn đúng đơn vị là phần quan trọng nhất của bài. Ví dụ duyệt 100 số lớn để kiểm tra primality thường tốn khác hẳn 100 số nhỏ. Chia chính xác 50 số mỗi nhánh chưa chắc tạo hai nhánh chạy lâu bằng nhau.
+Choosing the right unit is the most important part of the problem. For example, checking 100 huge integers for primality costs vastly more than 100 small integers. Splitting into exactly 50 numbers per branch will not necessarily create two equal-duration branches.
 
-**Nguyên tắc:** đừng lầm tưởng mỗi `RecursiveTask` mất đúng một chi phí cố định; chi phí thực bao gồm object allocation, đưa việc vào hàng đợi, điều phối, cache miss, work-stealing, `join`, callback và chính phép tính.
+**Principle:** do not assume every `RecursiveTask` has a fixed cost; real cost includes object allocation, queuing, scheduling, cache misses, work-stealing, `join`, callbacks, and the computation itself.
 
-### 3.1. Công thức chi phí để suy nghĩ, không phải dự báo thời gian chính xác
+### 3.1. A Cost Formula for Reasoning, Not Exact Time Prediction
 
-Với tổng công việc hữu ích `W`, số worker `P`, số leaf `L` và overhead điều phối trung bình `h`:
+Given total useful work `W`, worker count `P`, leaf count `L`, and average scheduling overhead `h`:
 
 ```text
-T_parallel   chịu ảnh hưởng bởi:
-    W / P                      (cận dưới lý tưởng về CPU work)
-    critical path              (nhánh tuần tự dài nhất)
-    L * h                      (chi phí tạo/điều phối leaf/task)
-    contention + cache misses  (tài nguyên chia sẻ)
-    idle time                  (nhánh không đều, worker hết việc)
+T_parallel   is influenced by:
+    W / P                      (ideal lower bound on CPU work)
+    critical path              (longest sequential chain)
+    L * h                      (task/leaf creation & scheduling overhead)
+    contention + cache misses  (shared resources)
+    idle time                  (uneven branches, workers out of work)
 
-Không thể đơn giản khẳng định:
+One cannot simply claim:
     T_parallel = W / P
 ```
 
-Nếu chia **quá mịn**: `L` tăng mạnh, làm tăng overhead, allocation, lịch task, cache miss và contention. Nếu chia **quá thô**: số nhánh có thể ít hơn số worker, hoặc một nhánh nặng kéo dài critical path khiến worker khác nhàn rỗi.
+If split **too finely**: `L` grows sharply, increasing overhead, allocation, task scheduling, cache misses, and contention. If split **too coarsely**: there may be fewer branches than workers, or one heavy branch stretches the critical path while other workers sit idle.
 
-**Mục tiêu thường là vừa đủ task để cân bằng tải nhưng mỗi task vẫn làm đủ công việc hữu ích.** Không phải “càng nhiều task càng nhanh”.
+**The goal is usually just enough tasks to balance load while each task still performs substantial useful work.** Not "more tasks always equals faster."
 
-Javadoc `ForkJoinTask` có đưa ra một kinh nghiệm rất sơ bộ về lượng tính toán trong một task (cỡ hàng trăm đến hàng nghìn bước cơ bản). Đó là **ước lượng giáo dục**, không phải ngưỡng chuẩn hay số đo áp dụng trực tiếp cho mọi phép toán, CPU, JIT, cấu trúc dữ liệu hoặc workload. Cần benchmark trên môi trường đích.
+`ForkJoinTask` Javadoc gives a very rough rule of thumb for computation inside a task (on the order of hundreds to thousands of basic steps). That is an **educational estimate**, not a rigid benchmark or direct constant for all operations, CPUs, JITs, data structures, or workloads. Always benchmark in the target environment.
 
-## 4. Ví dụ nền: tính tổng dải với điều kiện dừng bằng số phần tử
+## 4. Baseline Example: Range Sum Stopping by Element Count
 
-Đây là bài toán có **chi phí/element đồng đều**: một phép cộng `long` mỗi phần tử, nên dùng ngưỡng `hi-lo` có ý nghĩa.
+This problem has **uniform cost per element**: one `long` addition per element, so a `hi-lo` threshold makes sense.
 
-Lưu `ForkJoinRangeSumDemo.java`:
+Save **`ForkJoinRangeSumDemo.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -170,7 +170,7 @@ public class ForkJoinRangeSumDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ForkJoinRangeSumDemo.java
@@ -185,32 +185,32 @@ leaves = 4
 correct = true
 ```
 
-Giải thích:
+Explanation:
 
-- Input có 8 phần tử, `grain=2` nên chia dải 8 → 4+4 → 2+2+2+2.
-- Có 4 leaf, mỗi leaf tính tổng tuần tự trên 2 phần tử.
-- `left.fork()` đưa nhánh trái vào cơ chế scheduling; worker hiện tại tính nhánh phải.
-- `left.join()` lấy kết quả từ task trái; phép cộng kết hợp hai nửa. Tổng bằng 36 bất kể thứ tự thực thi.
+- Input has 8 elements and `grain=2`, splitting `8 → 4+4 → 2+2+2+2`.
+- There are 4 leaves, each summing 2 elements sequentially.
+- `left.fork()` pushes the left branch into scheduling; the current worker computes the right branch.
+- `left.join()` retrieves the left result; addition combines the two halves. The total equals 36 regardless of execution order.
 
-Đây **không phải** bằng chứng mức grain 2 nhanh hơn grain 4 hoặc 8. Với chỉ 8 phần tử, cả bài có thể chạy tuần tự nhanh hơn nhiều. Ví dụ chủ yếu minh họa **ranh giới tách** và đảm bảo kết quả đúng.
+This is **not** proof that grain 2 is faster than grain 4 or 8. With only 8 elements, running sequentially would likely be much faster. The example primarily illustrates **split boundaries** and result correctness.
 
-## 5. Quá mịn và quá thô: đếm số task thay vì đo tốc độ giả
+## 5. Too Fine vs. Too Coarse: Counting Tasks Instead of Fake Speedups
 
-Khi chia đôi dải 256 phần tử tới từng item, sẽ có:
+Splitting a 256-element range down to single items creates:
 
-- 256 leaf.
-- 255 internal node chia đôi.
-- 511 task node tổng cộng.
+- 256 leaves.
+- 255 internal splitting nodes.
+- 511 task nodes total.
 
-Nếu grain là 64 và chia đôi đều thì chỉ có:
+With grain 64 and even halving, there are only:
 
-- 4 leaf.
-- 3 internal node.
-- 7 task node tổng cộng.
+- 4 leaves.
+- 3 internal nodes.
+- 7 task nodes total.
 
-Số task khác nhau rất lớn, nhưng **tổng phép cộng hữu ích vẫn như nhau**. Đây là chi phí tổ chức task cần đưa vào cân nhắc.
+Task counts differ drastically, yet **useful additions remain identical**. This task-organization cost must be factored in.
 
-Lưu `ForkJoinGrainCountDemo.java`:
+Save **`ForkJoinGrainCountDemo.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -286,23 +286,23 @@ fine sum=32896 leaves=256 nodes=511
 coarse sum=32896 leaves=4 nodes=7
 ```
 
-**Diễn giải đúng:** ví dụ chứng minh overhead tiềm năng từ **số task**, không đo trực tiếp độ trễ. Trong một phép cộng rẻ như thế này, chia quá nhỏ thường không đáng, nhưng muốn kết luận phải đo trên bộ dữ liệu, môi trường và cách sử dụng pool thực tế.
+**Proper interpretation:** the example demonstrates potential overhead from **task counts**, without directly measuring latency. For an addition this cheap, splitting too finely rarely pays off, though conclusions require measuring on real datasets, environments, and pool usage.
 
-### 5.1. Bảng so sánh cơ chế
+### 5.1. Comparison Table of Approaches
 
-| Lựa chọn | Ưu điểm | Nguy cơ |
+| Choice | Advantage | Risk |
 | --- | --- | --- |
-| Một leaf cho toàn bộ input | Không fork, ít overhead | Không tận dụng nhiều worker |
-| Rất ít leaf lớn | Ít task, cache locality tốt hơn trong nhiều bài | Load imbalance, worker thiếu việc |
-| Một số leaf nhiều hơn số worker | Có cơ hội work-stealing cân bằng tải | Vẫn tốn scheduling; cần đo |
-| Một leaf cho mỗi item | Chia rất mịn | Task allocation/scheduling có thể lấn át công việc |
-| Leaf theo **chi phí ước lượng** | Cân bằng được item không đồng đều | Tốn công ước lượng, có sai số và cần fallback |
+| One leaf for entire input | No forking, minimal overhead | Fails to utilize multiple workers |
+| Very few large leaves | Few tasks, better cache locality in many problems | Load imbalance, workers run out of work |
+| Moderately more leaves than workers | Allows work-stealing to balance load | Still incurs scheduling overhead; must measure |
+| One leaf per item | Ultra-fine splitting | Task allocation/scheduling can overwhelm work |
+| Leaves by **estimated cost** | Balances uneven items | Estimation cost, inaccuracy, and requires fallback |
 
-Trong thực tế, không dùng một bảng cố định “P=8 thì luôn tạo 32 task” như luật cứng. Đó chỉ có thể là **điểm thử ban đầu**.
+In practice, do not treat a fixed table like "P=8 always means 32 tasks" as a hard law. It can only serve as an **initial test point**.
 
-## 6. Chọn ngưỡng sơ bộ theo số worker và cỡ input
+## 6. Choosing a Preliminary Threshold from Worker Count and Input Size
 
-Với input khá đồng đều, có thể thử số leaf mục tiêu **gấp vài lần target parallelism** để cho phép work-stealing xử lý bất cân bằng nhỏ. Ví dụ:
+For fairly uniform inputs, you can try a target leaf count **a small multiple of target parallelism** so work-stealing can absorb minor imbalances. Example:
 
 ```text
 n = 100 items
@@ -311,9 +311,9 @@ targetLeaves = 2 * 4 = 8
 initialGrain = ceil(100 / 8) = 13
 ```
 
-Hệ số **4** chỉ là **một heuristic thử nghiệm**, không phải thông số JDK bắt buộc. Chi phí leaf, loại dữ liệu, số core, memory bandwidth và CPU quota có thể khiến hệ số tốt nhất khác hẳn.
+The factor **4** is merely an **experimental heuristic**, not a JDK-mandated constant. Leaf cost, data type, core count, memory bandwidth, and CPU quotas can make the best factor completely different.
 
-Lưu `ForkJoinAdaptiveGrainDemo.java`:
+Save **`ForkJoinAdaptiveGrainDemo.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -389,13 +389,13 @@ leaves = 8
 sum = 5050
 ```
 
-**Điều cần lưu ý:** `ForkJoinPool.getParallelism()` là **target parallelism**, không bảo đảm hai CPU thực sự chạy đồng thời trong máy/container. Công thức từ `n` và `P` chỉ là ngưỡng khởi đầu. Nếu mỗi element tốn 1 µs hay 1 ms, cùng số lượng element lại có hai lựa chọn grain rất khác nhau.
+**Note:** `ForkJoinPool.getParallelism()` is **target parallelism**, not a guarantee that two CPUs actually run concurrently in the host/container. Formulas based on `n` and `P` are only starting thresholds. Whether each element takes 1 µs or 1 ms yields very different optimal grains for the exact same element count.
 
-Mọi công thức dạng `(n + targetLeaves - 1) / targetLeaves` cũng cần cẩn thận overflow với n rất lớn; trong code production, có thể dùng long hoặc phép chia và remainder để tính ceiling an toàn. Ví dụ trên có n=100 nên không có nguy cơ.
+Any formula like `(n + targetLeaves - 1) / targetLeaves` must also guard against overflow for very large `n`; production code can use `long` or division with remainder to compute ceiling safely. The example above uses `n=100`, so there is no risk.
 
-## 7. Vì sao chia đôi theo index có thể tạo hai nhánh lệch nặng?
+## 7. Why Can Halving by Index Create Severely Skewed Branches?
 
-Xem 8 công việc có **chi phí ước lượng**:
+Consider 8 jobs with **estimated costs**:
 
 ```text
 index:      0   1  2  3  4  5  6  7
@@ -403,25 +403,25 @@ cost:      10   1  1  1  1  1  1  1
 total cost = 17
 ```
 
-Nếu chia theo **số item** ở `mid=4`:
+If split by **item count** at `mid=4`:
 
 ```text
 left  indices [0,4): cost 10+1+1+1 = 13
 right indices [4,8): cost 1+1+1+1  = 4
 ```
 
-Nếu chia theo **tổng cost**, điểm chia `cut=1` cho:
+If split by **total cost**, a cut at `cut=1` gives:
 
 ```text
 left  [0,1): cost 10
 right [1,8): cost 7
 ```
 
-Sự chênh 10/7 ít hơn 13/4. Chia số item bằng nhau không tương đương chia công việc bằng nhau. Tuy nhiên, **item tại index 0 vẫn có cost 10**, vượt ngưỡng leaf nếu ngưỡng dưới 10. Vì item không thể chia nhỏ hơn nếu thuật toán chỉ xử lý whole items, critical path còn phụ thuộc item này. Một cost estimator tốt không làm một task nguyên tử nặng **tự trở nên song song**.
+A 10/7 imbalance is smaller than 13/4. Splitting item counts equally is not the same as splitting work equally. Still, **the item at index 0 alone has cost 10**, exceeding leaf thresholds below 10. Because an item cannot be split further if the algorithm only handles whole items, the critical path still depends on that item. A good cost estimator cannot make a single heavy atomic task **parallel by itself**.
 
-### 7.1. Chứng minh dữ liệu đầu vào trước khi viết scheduler
+### 7.1. Verify Input Data Before Writing a Scheduler
 
-Lưu `ForkJoinUnevenBalanceDemo.java`:
+Save **`ForkJoinUnevenBalanceDemo.java`**:
 
 ```java
 public class ForkJoinUnevenBalanceDemo {
@@ -461,11 +461,11 @@ byIndex = 13,4
 byCost = 10,7
 ```
 
-**Lưu ý:** cost là **mô hình**, không phải thời gian CPU thật được đo trong ví dụ. Khi áp dụng thực tế, cost có thể là số phép kiểm tra ước lượng, độ phức tạp input, số cạnh graph hoặc thông tin từ các lần xử lý trước. Cần kiểm tra rằng cost ước lượng thực sự tương quan với CPU work; nếu không, “cân bằng theo cost” có thể làm tình hình tệ hơn.
+**Note:** `cost` here is a **model**, not actual measured CPU time. In practice, cost might be estimated check counts, input complexity, graph edge counts, or historical runtime stats. Always verify that estimated cost genuinely correlates with CPU work; otherwise "cost-balanced splitting" can make things worse.
 
-## 8. Chia theo tổng cost bằng prefix sums
+## 8. Splitting by Total Cost Using Prefix Sums
 
-Nếu thứ tự item phải được giữ trong các range liên tiếp, có thể tạo mảng prefix sum:
+If item ordering must be preserved in contiguous ranges, build a prefix-sum array:
 
 ```text
 costs:  [10, 1, 1, 1, 1, 1, 1, 1]
@@ -474,9 +474,9 @@ prefix: [0,10,11,12,13,14,15,16,17]
 estimatedWork(lo,hi) = prefix[hi] - prefix[lo]
 ```
 
-Với một range `[lo,hi)`, tìm cut nằm giữa `lo+1` và `hi-1` sao cho **chi phí ước lượng của hai nửa gần nhau nhất**, thay vì chọn midpoint theo index. Nếu mỗi cost dương, prefix sums tăng dần, ta có thể dùng **binary search** để tìm ranh giới gần một nửa cost; nếu input có cost âm, thuật toán đó không hợp lệ. Cost âm không có nghĩa là “khối lượng CPU âm”; phải kiểm tra dữ liệu trước.
+For a range `[lo,hi)`, choose a cut between `lo+1` and `hi-1` so **estimated costs of the two halves are as close as possible**, instead of picking the index midpoint. If every cost is positive, prefix sums are strictly increasing, enabling **binary search** to find the boundary nearest half the cost; if inputs have negative costs, that algorithm is invalid. Negative costs do not represent "negative CPU work"; validate input data first.
 
-Quy tắc dừng:
+Stopping rule:
 
 ```text
 if range has <= 1 indivisible item:
@@ -488,7 +488,7 @@ else:
     fork one side, compute other, join
 ```
 
-Lưu `ForkJoinWeightedCostDemo.java`:
+Save **`ForkJoinWeightedCostDemo.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -609,36 +609,36 @@ workDone = 17
 sameAsCostSum = true
 ```
 
-**Vì sao chương trình tính bằng vòng đếm `operations++`?** Để xây dựng một workload nhỏ, xác định được kết quả mà không cần đo thời gian hay lệ thuộc tốc độ CPU. Nó chỉ chứng minh thuật toán **chia theo cost và phủ đủ phạm vi**, không chứng minh thực thi song song có lợi hơn.
+**Why does the program count via an `operations++` loop?** To build a tiny, deterministic workload without relying on timing or CPU speed. It proves only that the algorithm **splits by cost and covers the full range**, not that parallel execution is faster here.
 
-Giới hạn quan trọng khi áp dụng:
+Important caveats when applying this:
 
-- Chuẩn bị `prefix` tốn O(n) thời gian và O(n) bộ nhớ. Nếu phép xử lý thật rất rẻ, riêng chi phí này có thể không đáng.
-- `bestCut` dùng binary search vì `prefix` tăng đều theo cost dương; cost bằng 0 cần xử lý cẩn thận, cost âm phải bị loại trừ.
-- `Math.addExact` giúp phát hiện tràn long khi cộng cost. Ví dụ bài học có cost rất nhỏ.
-- Nếu một item không thể chia có cost lớn hơn budget, điều kiện `hi-lo<=1` ngăn tách vô hạn; đó là leaf quá nặng **không thể tự cân bằng**.
-- `Math.abs` trên `Long.MIN_VALUE` có góc cạnh overflow; với cost cực lớn, nên dùng phép so chênh lệch không overflow hoặc `BigInteger`/giới hạn tổng rõ ràng. Ví dụ đã kiểm tra tổng chi phí nhỏ.
-- Biết được cost *ước lượng* không đồng nghĩa biết chính xác thời gian CPU; cần profiling và hiệu chỉnh mô hình.
+- Preparing `prefix` takes $O(n)$ time and $O(n)$ memory. If actual processing is very cheap, this step alone may outweigh any gain.
+- `bestCut` uses binary search because `prefix` increases strictly with positive costs; zero costs need care, and negative costs must be rejected.
+- `Math.addExact` catches `long` overflow when summing costs. The lesson's example has tiny costs.
+- If an indivisible item's cost exceeds `budget`, `hi-lo<=1` prevents infinite splitting; that heavy leaf **cannot balance itself**.
+- `Math.abs` on `Long.MIN_VALUE` has an overflow edge case; for huge costs, compare differences without overflow or use `BigInteger`/explicit total bounds. The example checks small cost sums.
+- Knowing *estimated* cost does not equate to knowing exact CPU time; profiling and model calibration are necessary.
 
-## 9. Khi nào nên chia lại bên trong một phần tử nặng?
+## 9. When Should You Split Inside a Heavy Element?
 
-Với input dạng `[10,1,1,1,...]`, một phần tử nặng có thể trở thành critical path. Có ba hướng giải:
+With inputs like `[10,1,1,1,...]`, a single heavy item can become the critical path. Three options exist:
 
-1. **Phân rã phần tử:** nếu item chứa 10.000 cạnh hoặc 10.000 pixel độc lập, tách item đó thành các unit nhỏ hơn rồi dùng Fork/Join ngay trong item.
-2. **Tạo nhiều task độc lập:** với danh sách item không cần các range liên tiếp, có thể dùng lịch task theo cost (chẳng hạn task lớn được đưa vào pool đủ sớm) và tận dụng work-stealing.
-3. **Không chia nữa:** nếu item là một thuật toán tuần tự hoặc tài nguyên không thể chia, chấp nhận nhánh nặng. Chia wrapper quanh nó thành hàng trăm task không thể tăng tính song song của công việc bên trong.
+1. **Decompose the item:** if an item contains 10,000 edges or 10,000 independent pixels, split that item itself into smaller units and apply Fork/Join within it.
+2. **Create multiple independent tasks:** for item lists not requiring contiguous ranges, schedule tasks by cost (e.g., submitting large tasks early) and let work-stealing balance them.
+3. **Stop splitting:** if the item is an indivisible sequential algorithm or resource, accept the heavy branch. Wrapping it in hundreds of tasks cannot parallelize its internals.
 
-Phải phân biệt **“chi phí cao”** với **“có thể chia nhỏ”**. Không tự áp dụng thêm recursion cho một phép gọi vốn không có đơn vị độc lập.
+Distinguish **"high cost"** from **"splittable."** Do not apply extra recursion to a call that lacks independent sub-units.
 
-Một số workload không đều theo **dữ liệu tại từng điểm**: phân tích cú pháp, giải nén, đánh giá cây biểu thức, xử lý graph, render các vùng ảnh phức tạp, tính số nguyên tố. Trong trường hợp đó, threshold dựa trên count chỉ là proxy và cần test với dữ liệu đại diện.
+Some workloads vary by **per-item data**: parsing, decompression, expression-tree evaluation, graph traversal, rendering complex image regions, or primality testing. In those cases, count-based thresholds are only proxies and must be tested with representative data.
 
-## 10. `RecursiveAction`: chia công việc ghi trên các dải không chồng lấn
+## 10. `RecursiveAction`: Splitting Write Work Across Disjoint Ranges
 
-Không phải mọi tác vụ đều trả giá trị. Nếu biến đổi mảng đầu ra, `RecursiveAction` phù hợp, miễn mỗi leaf chỉ ghi vùng thuộc quyền của nó.
+Not every task returns a value. When transforming an output array, `RecursiveAction` fits well, provided each leaf writes only to its own owned region.
 
-Mẫu an toàn: chia mảng theo các dải `[lo,hi)` **không trùng nhau**. Không dùng một `ArrayList` hay `StringBuilder` chung để nhiều leaf gọi `add`/`append` mà không có synchronization.
+Safe pattern: split the array into **disjoint** `[lo,hi)` slices. Never share a single `ArrayList` or `StringBuilder` where multiple leaves call `add`/`append` without synchronization.
 
-Lưu `ForkJoinDisjointActionDemo.java`:
+Save **`ForkJoinDisjointActionDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -706,17 +706,17 @@ squared = [1, 4, 9, 16, 25, 36, 49, 64]
 sum = 204
 ```
 
-Ở đây các leaf không cùng ghi một index nên không có **write/write race tại phần tử mảng**. Sau khi `pool.invoke` hoàn tất bình thường, caller có thể đọc kết quả đã được publish theo cơ chế hoàn tất task. Nếu các leaf cùng sửa **một object mutable nằm trong mảng**, việc chia index không tự đảm bảo bên trong object đó thread-safe.
+Here leaves never write to the same index, avoiding **element-level write/write races**. Once `pool.invoke` completes normally, the caller can read the results published via task completion. If leaves mutate **a shared mutable object referenced inside the array**, index splitting alone does not make that object's internals thread-safe.
 
-### 10.1. Data locality và false sharing
+### 10.1. Data Locality and False Sharing
 
-Một worker xử lý một dải liên tiếp thường khai thác cache locality tốt hơn việc đọc/ghi các index rải rác. Tuy nhiên, hai thread có thể ghi các field hoặc phần tử gần nhau ở **cùng cache line** dẫn đến **false sharing**: cache line di chuyển giữa core dù về logic các giá trị khác nhau.
+A worker processing a contiguous slice typically gets better cache locality than reading/writing scattered indices. However, two threads writing neighboring fields or elements on the **same cache line** can cause **false sharing**: the cache line bounces between cores even though values are logically independent.
 
-Granularity quá nhỏ có thể tăng khả năng nhiều worker liên tục ghi các vùng sát nhau. Nhưng **không phải mọi bài toán mảng đều bị false sharing**, và không nên tự “padding mọi object” khi chưa có profiling. Các công cụ như Java Flight Recorder và profiler CPU/cache giúp xác minh bottleneck thật.
+Overly fine granularity increases the chance of multiple workers writing adjacent memory. Yet **not every array problem suffers from false sharing**, and you should not "pad every object" without profiling first. Tools like Java Flight Recorder and CPU/cache profilers verify real bottlenecks.
 
-## 11. Tổng hợp kết quả: tránh shared accumulator khi có thể
+## 11. Combining Results: Avoid Shared Accumulators When Possible
 
-Mẫu chuẩn cho tổng số:
+Standard pattern for summing numbers:
 
 ```java
 long leftResult = left.join();
@@ -724,17 +724,17 @@ long rightResult = right.compute();
 return leftResult + rightResult;
 ```
 
-*Đây chỉ là công thức minh họa; trong triển khai thực tế phải fork/tính/join theo thứ tự hợp lệ. Không dùng đoạn này nguyên xi như một chương trình.*
+*This is only an illustrative formula; in real code you must fork/compute/join in valid order. Do not use this snippet verbatim as a program.*
 
-Nên để mỗi leaf tạo **local result**, rồi merge theo cây. Nếu tất cả leaf cùng cập nhật một `AtomicLong` hoặc một collection concurrent, tính đúng vẫn có thể đảm bảo, nhưng contention ở một biến dùng chung có thể làm giảm scalability.
+Prefer having each leaf produce a **local result**, then merging up the tree. If all leaves update a single `AtomicLong` or concurrent collection, correctness can still hold, yet contention on one shared variable can hurt scalability.
 
-Không phải reducer nào cũng phù hợp:
+Not every reducer is valid:
 
-- Tổng số nguyên có kiểm soát overflow, min/max, bitwise OR/AND có thể dùng các phép kết hợp phù hợp.
-- Phép trừ, nối text yêu cầu thứ tự hoặc cập nhật state ngoài có thể **không phù hợp** với cây gộp bất kỳ.
-- Phép cộng floating-point không **associative chính xác** vì quy tắc làm tròn. Thay đổi thứ tự gộp có thể làm kết quả khác từng bit.
+- Overflow-checked integer sums, min/max, and bitwise OR/AND can use appropriate associative merges.
+- Subtraction, order-sensitive string concatenation, or external state updates may **not suit** arbitrary merge trees.
+- Floating-point addition is not **strictly associative** due to rounding rules. Changing merge order can alter results down to the last bit.
 
-Lưu `ForkJoinFloatingOrderDemo.java`:
+Save **`ForkJoinFloatingOrderDemo.java`**:
 
 ```java
 public class ForkJoinFloatingOrderDemo {
@@ -775,13 +775,13 @@ balanced = 0.0
 sameBits = false
 ```
 
-Đây là ví dụ số thực IEEE-754, **không phải race**. Nếu nghiệp vụ yêu cầu tổng chính xác theo một thứ tự nhất định hoặc độ ổn định bit-by-bit, cần chọn phương pháp số học/reduction khác (ví dụ số nguyên đơn vị nhỏ nhất với kiểm tra overflow, thuật toán cộng giảm sai số, deterministic grouping, hoặc `BigDecimal` trong bối cảnh phù hợp).
+This is IEEE-754 floating-point arithmetic, **not a data race**. If business rules require exact summation in a fixed order or bit-for-bit stability, pick a different numeric/reduction approach (e.g., smallest-unit integers with overflow checks, compensated summation, deterministic grouping, or `BigDecimal` where appropriate).
 
-### 11.1. Cẩn thận overflow khi trả `Integer`
+### 11.1. Watch for Overflow When Returning `Integer`
 
-Một cây tính tổng mà mỗi leaf trả `Integer` sẽ chịu quy tắc tràn int. Nếu đầu vào hoặc tổng có thể vượt dải int, dùng `RecursiveTask<Long>`/`long` và kiểm tra phạm vi.
+A summation tree whose leaves return `Integer` is subject to `int` overflow rules. If inputs or totals can exceed `int` range, use `RecursiveTask<Long>`/`long` and range checks.
 
-Lưu `ForkJoinOverflowDemo.java`:
+Save **`ForkJoinOverflowDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -817,45 +817,45 @@ longSum = 4294967294
 correctInLong = true
 ```
 
-Không sử dụng output overflow làm số liệu nghiệp vụ hợp lệ. Dù thực thi tuần tự hay song song, overflow vẫn có thể xảy ra. Việc đổi `grain` không sửa được bài toán miền giá trị.
+Never treat overflowed output as valid business numbers. Overflow happens whether execution is sequential or parallel. Changing `grain` does not fix value-range issues.
 
-## 12. Work-stealing giúp phân phối việc nhưng không xóa mọi bất cân bằng
+## 12. Work-Stealing Helps Distribute Work but Does Not Erase All Imbalance
 
-`ForkJoinPool` dùng **work-stealing** để worker rảnh tìm task chưa chạy. Nó hiệu quả nhất khi:
+`ForkJoinPool` uses **work-stealing** so idle workers pick up unstarted tasks. It works best when:
 
-- Có đủ subtask độc lập để worker khác lấy.
-- Công việc bên trong đủ nhiều để chi phí lấy việc không lấn át.
-- Chia task không tạo các dependency blocking hoặc vùng ghi tranh chấp nặng.
-- Công việc thật sự có thể chạy đồng thời (không bị tuần tự hóa bởi một lock, một connection hoặc một bước merge dài).
+- Enough independent subtasks exist for other workers to take.
+- Work inside each task is large enough that stealing overhead does not dominate.
+- Splitting tasks does not introduce blocking dependencies or heavy write contention.
+- Work can genuinely run concurrently (not serialized by a lock, a connection, or a long merge step).
 
-Work-stealing **không thể** làm một leaf duy nhất, không thể chia được, chạy đồng thời trên nhiều core. Nó cũng không cam kết cân bằng hoàn hảo: một nhánh có cost bị ước lượng sai vẫn có thể thành critical path.
+Work-stealing **cannot** make a single indivisible leaf run simultaneously across multiple cores. Nor does it guarantee perfect balance: a branch with an underestimated cost can still become the critical path.
 
-### 12.1. Khi nào nên tăng số leaf?
+### 12.1. When Should You Increase the Leaf Count?
 
-Cần tăng khả năng chia việc khi:
+Split more finely when:
 
-- Có ít leaf hơn worker, nhiều worker không có việc.
-- Một số leaf rất nặng so với leaf khác.
-- Profiling cho thấy một worker bận lâu trong khi các worker khác gần như idle và không còn task để steal.
+- There are fewer leaves than workers, leaving many workers idle.
+- Some leaves are vastly heavier than others.
+- Profiling shows one worker busy for a long time while others sit nearly idle with nothing left to steal.
 
-### 12.2. Khi nào nên tăng grain (ít leaf hơn)?
+### 12.2. When Should You Increase Grain (Fewer Leaves)?
 
-Cần giảm số task nếu:
+Reduce task counts when:
 
-- Số lượng fork/join tăng vọt so với công việc hữu ích.
-- Allocation/GC, scheduling hoặc queue contention chiếm tỷ lệ lớn.
-- Thêm worker không cải thiện throughput dù CPU không thiếu.
-- Leaf quá ngắn khiến data/cache locality suy giảm.
+- Fork/join counts spike relative to useful work.
+- Allocation/GC, scheduling, or queue contention dominates runtime.
+- Adding workers does not improve throughput even with spare CPU.
+- Leaves are so short that data/cache locality degrades.
 
-Không rút ra “nhiều steals = tốt” hoặc “ít steals = xấu” đơn giản. `getStealCount()` là một **metric ước lượng**, cần đọc cùng throughput, active worker, queue depth và critical path.
+Never jump to simplistic rules like "many steals = good" or "few steals = bad." `getStealCount()` is an **estimated metric** that must be read alongside throughput, active workers, queue depth, and critical path.
 
-## 13. Tác vụ có chi phí không đều: ví dụ đếm số nguyên tố
+## 13. Tasks with Uneven Cost: Prime-Counting Example
 
-Kiểm tra `n` có nguyên tố không bằng trial division tốn số phép chia phụ thuộc `n` và khi nào gặp ước số đầu tiên. Ngay cả khi hai input có cùng số chữ số, một số chẵn có thể kết thúc gần như ngay, còn số nguyên tố phải thử nhiều ước số hơn.
+Testing whether `n` is prime via trial division takes a number of divisions depending on `n` and when the first divisor is found. Even for two inputs with the same digit count, an even number exits almost immediately, while a prime tests many divisors.
 
-Vì vậy số item không phản ánh chính xác CPU work. Một cost model đơn giản có thể lấy `floor(sqrt(n))` làm **cận trên gần đúng về số vòng kiểm tra**; với số hợp số, phép thử có thể dừng sớm hơn nhiều.
+Thus item count does not accurately reflect CPU work. A simple cost model can use `floor(sqrt(n))` as an **approximate upper bound on test iterations**; for composite numbers, testing may stop much earlier.
 
-Lưu `ForkJoinIrregularCpuDemo.java`:
+Save **`ForkJoinIrregularCpuDemo.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -946,29 +946,29 @@ estimatedWork = 37
 primeCount = 4
 ```
 
-Số nguyên tố trong input là `2, 17, 19, 97`. Cost estimate 37 chỉ là một proxy tính từ sqrt của 8 giá trị; **không phải số phép chia thật** và cũng không phải thời gian CPU. Đây là lý do cần hiệu chỉnh cost model theo dữ liệu thật.
+The primes in the input are `2, 17, 19, 97`. The cost estimate `37` is merely a proxy derived from `sqrt` of 8 values; it is **not the actual division count** nor CPU time. This illustrates why cost models must be calibrated against real data.
 
-Nếu có 100.000 số lớn, bạn có thể dùng prefix sum của estimated work để chia dải theo tổng cost, tương tự `ForkJoinWeightedCostDemo`. Nhưng với chỉ 8 số như trên, chuẩn bị prefix sum và tách thêm task không có cơ sở để kỳ vọng tăng tốc.
+With 100,000 large integers, you could build a prefix sum of estimated work to split ranges by total estimated cost, much like `ForkJoinWeightedCostDemo`. With only 8 numbers as above, preparing a prefix sum and splitting further offers no basis to expect a speedup.
 
-## 14. Blocking I/O là trường hợp khác với CPU-bound Fork/Join
+## 14. Blocking I/O Differs from CPU-Bound Fork/Join
 
-Một task Fork/Join lý tưởng thường có phần tính toán CPU tương đối ngắn và ít blocking không được quản lý. Nếu mỗi leaf:
+An ideal Fork/Join task consists of relatively short CPU computation with minimal unmanaged blocking. If each leaf:
 
-- Gọi HTTP/DB đồng bộ.
-- Chờ socket hoặc một lock trong thời gian dài.
-- Gọi `Thread.sleep` để mô phỏng I/O.
-- Chờ một future/task khác bị queue sau trong cùng một pool ít worker.
+- Makes synchronous HTTP/DB calls,
+- Waits on a socket or lock for a long time,
+- Calls `Thread.sleep` to simulate I/O, or
+- Waits on another future/task queued later in the same small-worker pool,
 
-thì worker có thể bị giữ lại thay vì xử lý task hữu ích. Work-stealing không tự bù đắp mọi dạng blocking I/O.
+then workers get held instead of running useful tasks. Work-stealing does not automatically compensate for every form of blocking I/O.
 
-`ForkJoinPool.managedBlock(ForkJoinPool.ManagedBlocker)` là **API vẫn còn hiệu lực** cho các trường hợp blocking mà pool có thể nhận biết; nó có thể cho phép pool bù trừ worker đang bị chặn. Nhưng:
+`ForkJoinPool.managedBlock(ForkJoinPool.ManagedBlocker)` is a **currently valid API** for blocking scenarios recognizable by the pool; it may allow the pool to compensate for blocked workers. However:
 
-- **Không** có bảo đảm chắc chắn tạo thêm worker trong mọi cấu hình.
-- Cần triển khai `ManagedBlocker.isReleasable()` và `block()` đúng contract, xử lý interruption.
-- Đây **không phải** giải pháp chung để biến bất kỳ tác vụ I/O dài nào thành phù hợp với Fork/Join.
-- Với nhiều HTTP/DB request, thường nên dùng asynchronous client hoặc bounded executor có policy I/O, timeout và backpressure rõ ràng.
+- There is **no guarantee** extra threads will always be created in every configuration.
+- `ManagedBlocker.isReleasable()` and `block()` must follow their contract and handle interruption.
+- It is **not** a general fix to make arbitrary slow I/O suitable for Fork/Join.
+- For many HTTP/DB requests, an asynchronous client or bounded executor with explicit I/O policies, timeouts, and backpressure is usually preferable.
 
-**Anti-pattern minh họa:**
+**Illustrative anti-pattern:**
 
 ```java
 protected Integer compute() {
@@ -977,24 +977,24 @@ protected Integer compute() {
 }
 ```
 
-*Chỉ minh họa một method không độc lập; `slowBlockingHttpCall()` không được định nghĩa. Nếu gọi loại tác vụ này với số lượng rất lớn trên common pool, có thể dẫn đến chiếm worker và tải I/O không kiểm soát.*
+*Merely illustrates a non-standalone method; `slowBlockingHttpCall()` is undefined. Calling this type of task in large numbers on the common pool can tie up workers and cause uncontrolled I/O load.*
 
-Khi bottleneck là **network latency**, đổi grain từ 100 xuống 10 không tự tăng tốc CPU; bạn cần xử lý ở **tầng giới hạn connections, concurrency, timeout, rate limit và batching request**.
+When the bottleneck is **network latency**, shrinking grain from 100 to 10 does not accelerate CPU work; you must address it at the **connection-limit, concurrency, timeout, rate-limit, and request-batching layer**.
 
-## 15. Tránh chờ chặn vô ích và dependency vòng
+## 15. Avoid Wasteful Blocking Waits and Circular Dependencies
 
-Mẫu đúng trong nhiều divide-and-conquer:
+Good pattern in many divide-and-conquer tasks:
 
 ```java
-left.fork();                 // một nhánh có thể được steal
-Result rightValue = right.compute(); // tự xử lý nhánh kia
-Result leftValue = left.join();       // chờ khi thực sự cần
+left.fork();                         // one branch can be stolen
+Result rightValue = right.compute(); // compute the other directly
+Result leftValue = left.join();      // wait only when truly needed
 return merge(leftValue, rightValue);
 ```
 
-*Đây là pseudocode dạng Java, không phải chương trình độc lập.*
+*This is Java-style pseudocode, not a standalone program.*
 
-Mẫu không nên mặc định:
+Pattern to avoid by default:
 
 ```java
 left.fork();
@@ -1002,27 +1002,27 @@ right.fork();
 return merge(left.join(), right.join());
 ```
 
-*Minh họa phương án có thể tạo thêm scheduling overhead; không phải cú pháp sai trong mọi bối cảnh.*
+*Illustrates an approach that can add scheduling overhead; not a syntax error in all contexts.*
 
-Cả hai có thể cho kết quả đúng, nhưng **fork hai nhánh rồi không làm gì ngoài chờ** dễ tạo thêm overhead ở workload nhỏ. Trong nhiều thuật toán, fork một nhánh và tự compute nhánh còn lại là lựa chọn mặc định thực dụng.
+Both can compute the right answer, yet **forking both branches and doing nothing except waiting** easily adds overhead on small workloads. In many algorithms, forking one branch and computing the other directly is the pragmatic default.
 
-**Nguy cơ deadlock lô-gic:** nếu task A chờ B mà B chờ ngược A, hoặc các task chiếm lock rồi đợi nhau, việc dùng ForkJoinPool không tự giải quyết dependency vòng. Đừng xây một cây phụ thuộc có các cạnh chờ không thể thỏa.
+**Logical deadlock risk:** if task A waits for B while B waits back on A, or tasks hold locks while waiting on one another, `ForkJoinPool` does not resolve circular dependencies. Never construct a dependency graph with unsatisfiable wait edges.
 
-## 16. Quan sát pool bằng metric — không biến số đo ước lượng thành assertion
+## 16. Observing Pools with Metrics — Do Not Turn Estimates into Assertions
 
-`ForkJoinPool` hiện có các API quan sát hữu ích:
+`ForkJoinPool` currently offers useful observation APIs:
 
-- `getParallelism()`: mức parallelism mục tiêu.
-- `getPoolSize()`: số worker đã được tạo (không phải lúc nào cũng đang chạy).
-- `getActiveThreadCount()`: ước lượng worker đang hoạt động.
-- `getRunningThreadCount()`: ước lượng worker không chặn vì join/managed synchronization.
-- `getStealCount()`: ước lượng số task được thực hiện nhờ steal từ submitter khác.
-- `getQueuedTaskCount()`: ước lượng task nằm trong queue của worker.
-- `getQueuedSubmissionCount()`: ước lượng submission từ bên ngoài chưa chạy.
+- `getParallelism()`: target parallelism level.
+- `getPoolSize()`: number of created workers (not necessarily all running).
+- `getActiveThreadCount()`: estimate of active workers.
+- `getRunningThreadCount()`: estimate of workers not blocked on joins/managed synchronization.
+- `getStealCount()`: estimate of tasks executed via stealing from another submitter.
+- `getQueuedTaskCount()`: estimate of tasks in worker queues.
+- `getQueuedSubmissionCount()`: estimate of unstarted external submissions.
 
-Những metric này có thể thay đổi ngay khi đọc; một lần lấy mẫu **không phải snapshot nguyên tử của toàn pool**. Không viết unit test ép `getStealCount()==4` cho một bài toán nhỏ, vì kết quả phụ thuộc scheduler và CPU.
+These metrics can change while being read; a single sample is **not an atomic pool-wide snapshot**. Never write unit tests asserting `getStealCount()==4` for a small problem, as values depend on the scheduler and CPU.
 
-Lưu `ForkJoinPoolMetricsDemo.java`:
+Save **`ForkJoinPoolMetricsDemo.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -1086,23 +1086,23 @@ stealsNonNegative = true
 queuedNonNegative = true
 ```
 
-Ví dụ chỉ kiểm tra kết quả tính và tính hợp lệ cơ bản của metric, không cố định số steals/queue thật. Trong production, cần ghi **chuỗi mẫu theo thời gian** và liên hệ với throughput, latency, CPU utilization, GC và workload.
+The example checks only the computed result and basic metric validity, without fixing actual steal/queue counts. In production, record **time-series samples** and correlate them with throughput, latency, CPU utilization, GC, and workload.
 
-### 16.1. Khi nhìn thấy high steal count thì làm gì?
+### 16.1. What to Do When Seeing a High Steal Count?
 
-Đừng kết luận ngay “cần giảm grain” hoặc “cần tăng grain”. Có thể:
+Do not jump to "decrease grain" or "increase grain." It could mean:
 
-- Nhiều steals vì có rất nhiều task nhỏ cần lấy.
-- Nhiều steals vì load balancing đang hoạt động tốt.
-- Ít steals vì một worker làm xong hầu hết task trước khi worker khác rảnh.
-- Ít steals vì cây quá thô, không có việc để steal.
-- Ít steals vì toàn bộ pool đang bị blocking.
+- Many steals because there are many tiny tasks to steal.
+- Many steals because load balancing is working effectively.
+- Few steals because one worker finishes most tasks before others become idle.
+- Few steals because the tree is too coarse, leaving nothing to steal.
+- Few steals because the entire pool is blocked.
 
-Cần kết hợp metric với **thời gian lá**, **kích cỡ hàng đợi**, **CPU idle/busy** và cấu trúc cây nhiệm vụ.
+Combine metrics with **leaf durations**, **queue sizes**, **CPU idle/busy**, and task-tree structure.
 
-## 17. Cạnh biên: dải rỗng, một phần tử, ngưỡng <= 0
+## 17. Edge Cases: Empty Range, Single Element, Threshold <= 0
 
-Một điều kiện dừng tốt phải ngăn **recursion vô hạn** khi range chỉ còn một phần tử:
+A sound stopping condition must prevent **infinite recursion** when a range shrinks to one element:
 
 ```java
 if (hi - lo <= 1 || estimatedCost <= budget) {
@@ -1110,11 +1110,11 @@ if (hi - lo <= 1 || estimatedCost <= budget) {
 }
 ```
 
-*Snippet minh họa; `estimatedCost`, `budget` và hàm xử lý cần được khai báo.*
+*Illustrative snippet; `estimatedCost`, `budget`, and the processing method must be declared.*
 
-Với `budget` dự kiến dương, nên validate sớm. Khi dải rỗng, nhiều phép reduction có identity là 0, nhưng các bài toán khác có thể cần identity khác (min/max dùng empty result hoặc Optional).
+For an expected positive `budget`, validate early. On an empty range, many reductions use identity `0`, though others require different identities (min/max use an empty result or `Optional`).
 
-Lưu `ForkJoinEdgeCasesDemo.java`:
+Save **`ForkJoinEdgeCasesDemo.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -1194,19 +1194,19 @@ singleton = 7
 invalidGrainRejected = true
 ```
 
-Bên cạnh ngưỡng, code production cần kiểm tra phạm vi `0 <= lo <= hi <= values.length` nếu input đến từ bên ngoài. Ví dụ tập trung vào grain nên không thêm phần validation đó vào mọi constructor.
+Besides the threshold, production code should validate bounds `0 <= lo <= hi <= values.length` when inputs come externally. The example focuses on grain and omits those checks in every constructor.
 
-## 18. Exceptions, cancellation và yêu cầu dừng công việc
+## 18. Exceptions, Cancellation, and Stopping Work
 
-Nếu một leaf trong cây ném `RuntimeException`, kết quả của root `invoke()` có thể hoàn tất bất thường và exception được lan truyền theo cơ chế task. Nhưng:
+If a leaf in the tree throws a `RuntimeException`, the root `invoke()` can complete abnormally and propagate the exception per task semantics. However:
 
-- Các nhánh khác có thể **đã chạy** hoặc **đang chạy** trước khi lỗi được phát hiện.
-- Không có transaction rollback tự động cho side effect.
-- Hủy task không đồng nghĩa mọi phép tính đang chạy chắc chắn ngừng ngay.
-- Nếu phải dừng công việc lớn kịp thời, cần cơ chế cooperative cancellation/flag và kiểm tra tại các điểm hợp lý; chính sách interrupt/cancellation phụ thuộc API cụ thể.
-- `ForkJoinTask.join()` trả giá trị khi hoàn tất bình thường, nhưng có thể rethrow exception khi task thất bại; không dùng `join` như một phép lấy giá trị không bao giờ lỗi.
+- Other branches may have **already run** or **be running** before the error is noticed.
+- There is no automatic transactional rollback for side effects.
+- Cancelling a task does not guarantee running computations halt immediately.
+- If large work must stop promptly, implement cooperative cancellation/flags checked at suitable points; interrupt/cancellation semantics depend on specific APIs.
+- `ForkJoinTask.join()` returns a value on normal completion, yet rethrows exceptions on task failure; never treat `join` as an infallible getter.
 
-Lưu `ForkJoinFailureDemo.java`:
+Save **`ForkJoinFailureDemo.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -1282,23 +1282,23 @@ failed = true
 inputStillLength = 4
 ```
 
-**Không suy ra rằng mọi nhánh đã hoàn tất khi nhận exception đầu tiên**, hoặc rằng toàn bộ side effect bị đảo ngược. Nếu tác vụ cần tạo file, ghi database hay gửi message, phải có chính sách commit/rollback riêng ở tầng nghiệp vụ.
+**Do not assume all branches finished when the first exception is caught**, or that all side effects were undone. If tasks create files, write to databases, or send messages, handle commit/rollback policies explicitly in the business layer.
 
-## 19. Common pool hay custom pool?
+## 19. Common Pool or Custom Pool?
 
-`ForkJoinPool.commonPool()` là pool chia sẻ và phù hợp với nhiều ứng dụng. Khi có nhu cầu tách workload CPU hoặc kiểm soát target parallelism, có thể tạo `new ForkJoinPool(parallelism)`.
+`ForkJoinPool.commonPool()` is a shared pool suitable for many applications. When isolating CPU workloads or controlling target parallelism is required, create `new ForkJoinPool(parallelism)`.
 
-Không nhầm:
+Do not confuse:
 
-- **Parallelism**: mục tiêu số worker có thể hoạt động (không phải số task chính xác).
-- **Grain**: lượng công việc một leaf xử lý trước khi trả kết quả.
-- **Task count**: tổng số node/leaf được tạo theo cấu trúc cây.
-- **CPU quota/availableProcessors**: tài nguyên có thể sử dụng trong container/JVM.
-- **Blocking compensation**: pool có thể điều chỉnh nhân sự trong một số trường hợp, không bảo đảm loại bỏ mọi lãng phí do I/O.
+- **Parallelism**: target count of active workers (not exact task count).
+- **Grain**: amount of work one leaf handles before returning.
+- **Task count**: total nodes/leaves created in the tree.
+- **CPU quota/`availableProcessors`**: usable CPU resources in container/JVM.
+- **Blocking compensation**: pool may adjust staffing in certain situations, with no guarantee of eliminating I/O waste.
 
-Đổi pool từ `parallelism=2` sang `parallelism=8` không tự làm một cây chỉ có 2 leaf xử lý trên 8 core. Đổi grain từ 1.000 xuống 1 cũng không tự làm máy có thêm core.
+Changing a pool from `parallelism=2` to `parallelism=8` will not make a 2-leaf tree run across 8 cores. Shrinking grain from 1,000 to 1 will not give the machine extra cores either.
 
-Lưu `ForkJoinCustomPoolsDemo.java`:
+Save **`ForkJoinCustomPoolsDemo.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -1369,44 +1369,44 @@ second = 36
 sameResult = true
 ```
 
-Output chỉ nói hai pool có target parallelism khác nhau và cho **cùng đáp số**, không chứng minh pool hai nhanh hơn pool một. Với bài 8 phép cộng, thời gian chạy không đáng dùng để kết luận.
+Output shows only that two pools have different target parallelism and produce the **same answer**, not that pool two is faster than pool one. For 8 additions, runtime is not meaningful for drawing conclusions.
 
 ### 19.1. Cleanup
 
-`ForkJoinPool` là một `ExecutorService`. Với custom pool có vòng đời tạm, gọi `shutdown()` trong `finally` sau khi hoàn tất tác vụ. Trong ứng dụng lâu dài, pool có thể được quản lý ở phạm vi service, tránh tạo/hủy pool cho từng request nhỏ. `shutdown()` khởi động quy trình ngừng nhận task mới; nếu yêu cầu đợi termination, thực hiện theo hợp đồng `awaitTermination` hoặc lifecycle thích hợp.
+`ForkJoinPool` is an `ExecutorService`. For temporary custom pools, call `shutdown()` inside `finally` after tasks finish. In long-lived apps, pools can be service-managed to avoid creating/destroying a pool per small request. `shutdown()` starts rejecting new submissions; if waiting for termination is needed, follow `awaitTermination` or proper lifecycle contracts.
 
-**Không shutdown common pool cho mỗi request.** `ForkJoinPool.commonPool()` là tài nguyên chia sẻ với cách quản lý đặc biệt; nên để JVM quản lý vòng đời chung.
+**Do not shut down the common pool per request.** `ForkJoinPool.commonPool()` is a shared resource with special management; let the JVM manage its global lifecycle.
 
-## 20. Benchmark đúng cách: so chi phí thực, không chạy một lần rồi đoán
+## 20. Benchmarking Properly: Compare Real Costs, Not One Guess Run
 
-**JMH** là công cụ benchmark Java có thể dùng để so sánh grain/pool/workload có kiểm soát. Tài liệu của `java.time` không liên quan tới đây; tài liệu chính là `java.util.concurrent`, và JMH là một dự án công cụ benchmark Java riêng.
+**JMH** is the Java benchmarking tool for comparing grains/pools/workloads under controlled conditions. `java.time` docs do not apply here; primary API docs are `java.util.concurrent`, and JMH is a dedicated Java benchmarking harness.
 
-Các điểm chuẩn bị:
+Preparation points:
 
-1. **Dữ liệu đại diện:** cỡ input, giá trị nặng/nhẹ, tỷ lệ skew, locality và kích cỡ object.
-2. **Nhiều grain:** ví dụ tuần tự, `n` (một leaf), `n/2`, `n/8`, `n/32` và các ngưỡng cost tương ứng. Chọn các điểm để **đo**, không công bố là tối ưu.
-3. **Nhiều mức P:** 1, 2, 4, ... theo tài nguyên thật; lưu ý CPU quota trong container.
-4. **Warmup/JIT:** chạy đủ warmup, nhiều lần fork JVM để giảm nhiễu.
-5. **Cô lập setup:** không tạo mảng input/pool trong vùng đo nếu nghiệp vụ thực tái sử dụng chúng; hoặc đo cả setup nếu setup thật sự nằm trên critical path.
-6. **Đo nhiều đại lượng:** throughput, p50/p95 latency, allocation/GC, CPU utilization, worker idle, steal/queue counts và tail latency.
-7. **Xác minh kết quả:** không để JIT loại bỏ toàn bộ tính toán vì kết quả không được tiêu thụ.
-8. **Đo contention:** hai benchmark cùng JVM có thể cạnh tranh common pool; cần kịch bản song song thực tế và so sánh công bằng.
-9. **Lặp lại:** không kết luận từ một con số `System.nanoTime` trong `main`.
-10. **Tách CPU và I/O:** một case blocking I/O không đại diện cho chi phí phép tính CPU ở leaf.
+1. **Representative data:** input sizes, heavy/light values, skew ratios, locality, and object sizes.
+2. **Multiple grains:** e.g., sequential, `n` (one leaf), `n/2`, `n/8`, `n/32`, and corresponding cost thresholds. Pick points to **measure**, not declare optimal upfront.
+3. **Multiple P levels:** 1, 2, 4, ... matching real resources; note container CPU quotas.
+4. **Warmup/JIT:** run sufficient warmups and multiple JVM forks to reduce noise.
+5. **Isolate setup:** do not allocate input arrays or pools inside the measured region if production reuses them; or measure setup explicitly if setup is truly on the critical path.
+6. **Measure multiple metrics:** throughput, p50/p95 latency, allocation/GC, CPU utilization, idle workers, steal/queue counts, and tail latency.
+7. **Consume results:** prevent JIT dead-code elimination of unused computations.
+8. **Measure contention:** two benchmarks in one JVM can contend for the common pool; design realistic concurrent scenarios and fair comparisons.
+9. **Repeatability:** never draw conclusions from a single `System.nanoTime` call in `main`.
+10. **Separate CPU and I/O:** a blocking I/O case does not represent CPU leaf computation costs.
 
-**Không tạo bảng “grain=1 nhanh gấp 4 lần grain=1000” khi chưa có phép đo.** Trong các demo, hầu hết kết quả in là số học xác định; phần benchmark cần làm trên máy đích và dữ liệu thật.
+**Never produce a table claiming "grain=1 is 4x faster than grain=1000" without measurements.** In the demos, printed results are deterministic arithmetic; actual benchmarking belongs on the target machine with real data.
 
-### 20.1. Công thức thử nghiệm ban đầu
+### 20.1. Initial Trial Formulas
 
-Với các phần tử tương tự nhau:
+For roughly uniform items:
 
 ```text
 targetLeafCount ~= parallelism * trialFactor
-trialFactor in {2, 4, 8}    // ví dụ ba ứng viên để benchmark
+trialFactor in {2, 4, 8}    // example three benchmark candidates
 initialLeafItems ~= ceil(N / targetLeafCount)
 ```
 
-Với công việc không đều:
+For uneven work:
 
 ```text
 estimatedTotalWork = sum(cost(item))
@@ -1414,79 +1414,79 @@ initialLeafBudget ~= ceil(estimatedTotalWork / targetLeafCount)
 split by work budget, not merely item count
 ```
 
-Đây là công thức **chọn các cấu hình thử**, không phải lời khuyên cố định. Nếu overhead cost estimation cao, chỉ dùng cost-aware splitting khi lợi ích lớn hơn chi phí chuẩn bị/sắp xếp.
+These formulas **pick trial configurations**, not fixed rules. If cost-estimation overhead is high, use cost-aware splitting only when its benefits outweigh preparation/sorting costs.
 
-### 20.2. Dùng JFR và profiler để tìm đúng bottleneck
+### 20.2. Using JFR and Profilers to Find the Real Bottleneck
 
-Khi thử nghiệm, đừng chỉ đo tổng thời gian:
+When experimenting, do not measure total wall time alone:
 
-- Nếu allocation và GC tăng khi grain nhỏ, có thể task quá nhiều.
-- Nếu nhiều core rảnh nhưng một worker rất bận, có thể grain quá thô hoặc input skew.
-- Nếu CPU gần bão hòa và memory bandwidth là nút thắt, thêm task không giúp nhiều.
-- Nếu nhiều worker chờ lock/IO, thay đổi cách đồng bộ/I/O trước khi tinh chỉnh threshold.
-- Nếu một leaf rất dài, xem có thể chia chính computation bên trong hay không.
+- If allocations and GC rise at small grain, there may be too many tasks.
+- If many cores sit idle while one worker stays busy, grain may be too coarse or input skewed.
+- If CPU is near saturation and memory bandwidth is the bottleneck, adding tasks will not help much.
+- If many workers wait on locks/IO, fix synchronization/I/O before tuning thresholds.
+- If a single leaf takes too long, inspect whether computation inside it can be split.
 
-**JFR (Java Flight Recorder)** là công cụ profiling hiện hành của Java. Cũng có thể dùng JMH cho microbenchmarks. Các metric nên được phân tích trên môi trường Java và hạ tầng phù hợp, không suy đoán từ thread name.
+**JFR (Java Flight Recorder)** is Java's current profiling tool. JMH can also be used for microbenchmarks. Analyze metrics in the target Java and infrastructure environment rather than guessing from thread names.
 
-## 21. Khi nào Fork/Join không phải cách giải phù hợp?
+## 21. When Is Fork/Join Not the Right Tool?
 
-| Bài toán | Hướng suy nghĩ | Lý do |
+| Problem | Direction to Think | Why |
 | --- | --- | --- |
-| Sum/map CPU-heavy trên dữ liệu độc lập lớn | Fork/Join hoặc parallel stream, benchmark | Có cơ hội chia thành leaf độc lập |
-| Dữ liệu rất nhỏ, phép cộng rẻ | Vòng lặp tuần tự | Tránh scheduling overhead |
-| Nhiều job HTTP/DB cần bounded concurrency | Async client / executor được cấu hình cho I/O | Fork/Join không thay thế timeout/connection pool |
-| Tác vụ phải chạy theo thứ tự rõ ràng | Pipeline ordered hoặc tuần tự | Work-stealing không bảo đảm thứ tự |
-| Nhiều task viết một mutable object chung | Thiết kế lại state/partition | Race và contention lấn át |
-| Một item cực nặng không thể chia | Tối ưu thuật toán item; chấp nhận critical path | Chia wrapper không thêm song song thật |
-| Kết quả cần bit-for-bit deterministic khi reducer không kết hợp | Sequential hoặc deterministic reduction | Thứ tự gộp ảnh hưởng đáp số |
-| Cần phản hồi kết quả ngay khi job bất kỳ hoàn tất | Executor/CompletionStage theo event | Không nhất thiết phải chờ cây reduction |
-| Cần transaction nhiều hệ thống | Transaction/idempotent workflow | Fork/Join chỉ là điều phối CPU |
+| CPU-heavy sum/map over large independent data | Fork/Join or parallel stream, benchmarked | Opportunity to split into independent leaves |
+| Very small data, cheap additions | Sequential loop | Avoids scheduling overhead |
+| Many HTTP/DB jobs needing bounded concurrency | Async client / I/O-configured executor | Fork/Join does not replace timeouts/connection pools |
+| Tasks requiring strict execution order | Ordered or sequential pipeline | Work-stealing guarantees no ordering |
+| Many tasks writing one shared mutable object | Redesign state/partitioning | Races and contention dominate |
+| One massive indivisible item | Optimize item algorithm; accept critical path | Splitting wrapper adds no real parallelism |
+| Bit-for-bit deterministic result with non-associative reducer | Sequential or deterministic reduction | Merge order affects the answer |
+| Responding immediately as any job finishes | Event-driven Executor/`CompletionStage` | No need to wait for a reduction tree |
+| Multi-system transactions | Transactional/idempotent workflow | Fork/Join only coordinates CPU work |
 
-Bài tập “đang có nhiều phần tử” không đủ để kết luận cần Fork/Join. Phải có **công việc song song thực sự**, đủ lớn, ít dependency và phương pháp kết hợp đúng.
+Merely "having many elements" is not enough to choose Fork/Join. There must be **genuinely parallelizable work**, large enough volume, minimal dependencies, and a valid combination method.
 
-## 22. Lỗi phổ biến khi chọn grain
+## 22. Common Mistakes When Choosing Grain
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Dùng cố định `grain=1000` cho mọi workload | Chi phí mỗi item có thể khác hàng nghìn lần | Dùng work estimate/profiling |
-| Mỗi item một ForkJoinTask | Task allocation/scheduling có thể lấn át CPU work | Gom nhiều item vào leaf |
-| Chỉ chia 2 task cho 32 worker | Worker thiếu việc, nhánh dài thành critical path | Có thêm leaf nếu work thật cho phép |
-| Cho rằng work-stealing tự chia một leaf nặng | Nó chỉ chuyển task chưa chạy | Phân rã leaf nếu có thể |
-| Lấy `Runtime.availableProcessors()` làm số thread chắc chắn chạy | Container quota và tài nguyên ảnh hưởng thực | Đo CPU thực, dùng target parallelism như cấu hình |
-| Fork hai nhánh rồi chờ mà không tự tính | Có thể tạo thêm overhead | Thử fork một nhánh, compute nhánh kia |
-| Chia theo số item khi cost rất skew | Hai nhánh có work chênh lớn | Prefix sums/estimated cost |
-| Tính cost model phức tạp hơn chính phép tính | Tiền xử lý phá lợi ích | Dùng proxy rẻ hoặc chia count |
-| Quên `hi-lo<=1` khi budget quá nhỏ | Có thể chia vô hạn/empty branches | Base case đúng |
-| Dùng shared ArrayList cho mọi leaf | Không thread-safe, có race | Local result/disjoint ranges/concurrent collection |
-| Mặc định output có thứ tự theo fork | Scheduler không bảo đảm | Combine theo cấu trúc, sort khi cần |
-| Gộp double và đòi kết quả bit-for-bit giống tuần tự | Floating-point không associative chính xác | Cấu trúc reduction/precision policy |
-| Bỏ qua overflow trong int sum | Sai kết quả dù chạy atomically | long/BigInteger theo nhu cầu |
-| Blocking I/O lâu trên pool CPU | Worker chờ thay vì làm việc hữu ích | Async I/O, bounded executor hoặc managedBlock khi phù hợp |
-| Đọc `getStealCount()` là số công việc chính xác | Là metric ước lượng theo lúc đo | Dùng với metrics khác |
-| Đo `nanoTime` một lần rồi gọi là benchmark | JIT, GC, scheduler và dữ liệu gây nhiễu | JMH/warmup/nhiều lần |
-| Bỏ qua task exception/cancellation | Có thể còn partial work/side effect | Chính sách lỗi, dừng hợp tác |
-| Tạo một pool mới cho mọi request rất nhỏ | Chi phí quản lý và cô lập không cần thiết | Pool có lifecycle phù hợp |
-| Nhầm grain với `parallelismThreshold` của ConcurrentHashMap | Là hai API khác nhau | Tập trung vào leaf budget trong RecursiveTask |
+| Using fixed `grain=1000` for every workload | Per-item cost can vary by thousands of times | Use work estimates/profiling |
+| One `ForkJoinTask` per item | Task allocation/scheduling can swamp CPU work | Group multiple items into a leaf |
+| Splitting into only 2 tasks for 32 workers | Workers starve; long branch becomes critical path | Produce more leaves if real work permits |
+| Assuming work-stealing splits a heavy leaf itself | It only steals unstarted tasks | Decompose the leaf if possible |
+| Treating `Runtime.availableProcessors()` as guaranteed running threads | Container quotas and resources affect actual CPU | Measure real CPU; treat target parallelism as config |
+| Forking both branches and waiting without computing | Adds unnecessary overhead | Try forking one branch and computing the other |
+| Splitting by item count when cost is heavily skewed | Branches have vastly unequal work | Prefix sums / estimated cost |
+| Computing a cost model heavier than the actual work | Preprocessing destroys speedup | Use a cheap proxy or count split |
+| Forgetting `hi-lo<=1` when budget is too small | Risks infinite splitting / empty branches | Proper base case |
+| Sharing an `ArrayList` across all leaves | Not thread-safe; data race | Local results / disjoint ranges / concurrent collection |
+| Assuming output order matches fork order | Scheduler gives no order guarantee | Combine structurally; sort if needed |
+| Merging `double` and expecting bit-for-bit match with sequential | Floating-point is not strictly associative | Reduction structure / precision policy |
+| Ignoring overflow in `int` sums | Wrong results even if atomic | `long`/`BigInteger` as required |
+| Long blocking I/O on a CPU pool | Workers wait instead of doing useful work | Async I/O, bounded executor, or `managedBlock` when fitting |
+| Reading `getStealCount()` as exact work done | Point-in-time estimate | Read alongside other metrics |
+| Measuring `nanoTime` once and calling it a benchmark | JIT, GC, scheduler, and data create noise | JMH / warmup / multiple runs |
+| Ignoring task exceptions/cancellation | Partial work/side effects may linger | Error policy, cooperative stopping |
+| Creating a new pool per tiny request | Unnecessary management and isolation cost | Properly lifecycle-managed pool |
+| Confusing grain with `ConcurrentHashMap`'s `parallelismThreshold` | Two different APIs | Focus on leaf budget in `RecursiveTask` |
 
-## 23. Bài tập và lời giải
+## 23. Exercises and Solutions
 
-**Bài 1 — Quá mịn:** Có 256 phần tử và chỉ làm phép cộng. So sánh số leaf/internal node với `grain=1` và `grain=64`. Điều gì có thể tăng overhead? Có được kết luận luôn `grain=64` chạy nhanh hơn không?
+**Exercise 1 — Too Fine:** You have 256 elements performing simple addition. Compare leaf/internal node counts for `grain=1` vs. `grain=64`. What can increase overhead? Can you automatically conclude `grain=64` runs faster?
 
-**Bài 2 — Cost skew:** Cho `costs={10,1,1,1,1,1,1,1}`. Chia theo item midpoint rồi chia theo cost. Giải thích điểm khác và phần tử nào vẫn là critical path.
+**Exercise 2 — Cost Skew:** Given `costs={10,1,1,1,1,1,1,1}`, split by item midpoint and then by cost. Explain the difference and which element remains the critical path.
 
-**Bài 3 — Adaptive budget:** Với `n=100`, pool target parallelism=2 và trialFactor=4, tính số leaf mục tiêu và initial grain. Vì sao chỉ là điểm benchmark đầu tiên?
+**Exercise 3 — Adaptive Budget:** With `n=100`, pool target parallelism=2, and `trialFactor=4`, compute target leaf count and initial grain. Why is this only a first benchmark candidate?
 
-**Bài 4 — Pure reduction:** Với dải `1..16`, viết RecursiveTask trả `long`. Fork một bên, compute bên kia và join; test kết quả bằng 136.
+**Exercise 4 — Pure Reduction:** For range `1..16`, write a `RecursiveTask` returning `long`. Fork one side, compute the other, and join; test that the result equals 136.
 
-**Bài 5 — Dải rỗng:** Thử `[0,0)` và `[0,1)`. Base case nào ngăn recursion vô hạn nếu threshold bằng 0? Nên từ chối threshold<=0 hay xử lý bằng điều kiện dừng riêng?
+**Exercise 5 — Empty Range:** Test `[0,0)` and `[0,1)`. Which base case prevents infinite recursion if threshold is 0? Should `threshold<=0` be rejected or handled by a separate stopping condition?
 
-**Bài 6 — Precision:** Dùng dãy `[1e16,1,-1e16,1]`. Giải thích vì sao tuần tự cho 1.0 và cân bằng cặp cho 0.0 dù không có race.
+**Exercise 6 — Precision:** Use `[1e16,1,-1e16,1]`. Explain why sequential yields `1.0` and balanced pairing yields `0.0` despite zero data races.
 
-**Bài 7 — Blocking I/O:** Mỗi leaf gọi một HTTP request đồng bộ 2 giây. Vì sao giảm grain có thể làm common pool bị giữ worker và gây quá tải downstream? Nêu giải pháp concurrency/rate/timeout phù hợp hơn.
+**Exercise 7 — Blocking I/O:** Each leaf makes a synchronous 2-second HTTP request. Why can lowering grain tie up common pool workers and overload downstream? Propose a better concurrency/rate/timeout design.
 
-### 23.1. Lời giải Java cho bài 4
+### 23.1. Java Solution for Exercise 4
 
-Lưu `ForkJoinGrainPractice.java`:
+Save **`ForkJoinGrainPractice.java`**:
 
 ```java
 import java.util.concurrent.ForkJoinPool;
@@ -1554,45 +1554,45 @@ leaves = 4
 matches = true
 ```
 
-Đáp án ngắn:
+Short answers:
 
-- Bài 1: 256 leaf và 255 internal node so với 4 leaf và 3 internal node; nhiều task hơn có overhead hơn, **không có kết luận tốc độ khi chưa benchmark**.
-- Bài 2: theo count là 13/4, theo cost là 10/7; item cost 10 vẫn không chia thêm nếu indivisible.
-- Bài 3: targetLeaves=8, grain=ceil(100/8)=13; điều chỉnh sau profiling và benchmark.
-- Bài 5: xử lý len 0/1 đúng identity và từ chối threshold không hợp lệ; không để một item bị chia thành các range 0/1 vô hạn.
-- Bài 6: floating-point làm tròn theo thứ tự gộp.
-- Bài 7: dùng client async hoặc bounded I/O executor, deadline, connection/rate policy; `managedBlock` chỉ hỗ trợ khi có đúng blocker contract và không bảo đảm giải quyết mọi blocking.
+- Exercise 1: 256 leaves and 255 internal nodes vs. 4 leaves and 3 internal nodes; more tasks mean more overhead, **with no speed conclusion until benchmarked**.
+- Exercise 2: by count it is 13/4, by cost it is 10/7; the cost-10 item still cannot be split further if indivisible.
+- Exercise 3: `targetLeaves=8`, `grain=ceil(100/8)=13`; tune after profiling and benchmarking.
+- Exercise 5: handle lengths 0/1 with proper identity and reject invalid thresholds; never let one item split into endless 0/1 ranges.
+- Exercise 6: floating-point rounding depends on merge order.
+- Exercise 7: use an async client or bounded I/O executor, deadlines, and connection/rate policies; `managedBlock` only helps with a valid blocker contract and does not guarantee solving all blocking.
 
-## 24. Checklist review trước khi đưa vào production
+## 24. Production Review Checklist
 
-- Tôi đã xác định **đơn vị công việc thực tế** và biến nào tương quan với thời gian CPU chưa?
-- Các phần tử có chi phí gần đồng đều không? Nếu không, có cần cost-based splitter hay xử lý item nặng riêng?
-- Tôi có đúng base case cho empty/singleton và threshold<=0?
-- Tôi đã tránh tạo task cho từng phép tính rất nhỏ?
-- Tôi đã tạo đủ leaf để worker có cơ hội steal nhưng không làm queue/task count phình quá mức?
-- `fork`, `compute` và `join` có đúng thứ tự và không có dependency vòng?
-- Dữ liệu input có immutable hoặc read-only trong toàn lượt xử lý? Các leaf có ghi vào dải không chồng lấn?
-- Reducer có phù hợp nếu cây kết hợp khác thứ tự tuần tự? Có nguy cơ floating-point deviation hoặc overflow?
-- Có shared accumulator/lock nào làm contention và phá mục tiêu song song?
-- Tôi có đo trên **dữ liệu skew** và input cân bằng, thay vì chỉ test với số ngẫu nhiên đồng đều?
-- Benchmark có warmup, đa lần lặp, phân biệt setup và computation thật không?
-- Có đo CPU, allocation, GC, latency và tail latency thay vì chỉ một con số thời gian tổng?
-- Nếu workload là blocking I/O, đã xem xét thiết kế khác thay vì giảm grain trên common pool?
-- Tôi có dùng pool đúng lifecycle, cleanup custom pool mà không shutdown tài nguyên chung?
-- Các metric `getStealCount/getQueuedTaskCount` có được xem là ước lượng?
-- Có kiểm thử exception và cancellation không? Code có giả định mọi nhánh chắc chắn dừng ngay khi root lỗi?
-- Có nêu rõ **grain heuristic không phải giá trị JDK bắt buộc**, kết quả đo phụ thuộc CPU/JDK/container/GC?
-- Các ví dụ dùng API `java.util.concurrent` hiện hành, phù hợp Java 17+ và không dựa vào kiến thức lỗi thời?
+- Have I identified the **actual unit of work** and which variable correlates with CPU time?
+- Are element costs roughly uniform? If not, do I need a cost-based splitter or special handling for heavy items?
+- Do I have proper base cases for empty/singleton ranges and `threshold<=0`?
+- Have I avoided creating a task for every tiny calculation?
+- Have I created enough leaves to give workers stealing opportunities without bloating queues/task counts?
+- Are `fork`, `compute`, and `join` in proper order with no circular dependencies?
+- Is input data immutable or read-only throughout execution? Do leaves write to disjoint regions?
+- Is the reducer valid if the tree merges in a different order than sequential? Is there floating-point drift or overflow risk?
+- Does any shared accumulator/lock cause contention and defeat parallelism?
+- Have I measured on **skewed data** as well as balanced inputs, rather than only uniform random numbers?
+- Do benchmarks include warmup, multiple iterations, and separation of setup from real computation?
+- Are CPU, allocations, GC, latency, and tail latency measured rather than a single total runtime number?
+- If the workload is blocking I/O, have I considered a different design instead of shrinking grain on the common pool?
+- Am I managing pool lifecycles properly, cleaning up custom pools without shutting down shared resources?
+- Are `getStealCount/getQueuedTaskCount` metrics treated as estimates?
+- Have exceptions and cancellation been tested? Does code avoid assuming all branches definitely stop immediately when the root fails?
+- Is it clearly stated that **grain heuristics are not JDK-mandated constants**, and measurements depend on CPU/JDK/container/GC?
+- Do examples use current `java.util.concurrent` APIs suitable for Java 17+ without relying on obsolete techniques?
 
-## 25. Tài liệu chính thức Java còn hiệu lực
+## 25. Official, Currently Applicable Java Documentation
 
 - Oracle Java SE 26 — `ForkJoinTask`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinTask.html
-- Oracle Java SE 26 — `ForkJoinPool`, work-stealing, `managedBlock`, metrics và pool lifecycle: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
+- Oracle Java SE 26 — `ForkJoinPool`, work-stealing, `managedBlock`, metrics, and pool lifecycle: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html
 - Oracle Java SE 26 — `RecursiveTask<V>`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveTask.html
 - Oracle Java SE 26 — `RecursiveAction`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RecursiveAction.html
 - Oracle Java SE 26 — `ExecutorService`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html
 - Oracle Java SE 26 — `ForkJoinPool.ManagedBlocker`: https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.ManagedBlocker.html
-- OpenJDK JMH project — framework hiện hành để benchmark Java: https://github.com/openjdk/jmh
-- OpenJDK JFR documentation — tooling giám sát/profiling JVM: https://openjdk.org/jeps/328
+- OpenJDK JMH project — current Java benchmarking framework: https://github.com/openjdk/jmh
+- OpenJDK JFR documentation — JVM monitoring/profiling tooling: https://openjdk.org/jeps/328
 
-**Ghi nhớ:** chia hạt Fork/Join theo **chi phí thật của leaf**, không chỉ theo **số lượng element**. Granularity quá nhỏ tốn scheduling/allocation; quá lớn khiến ít task và critical path dài. Với cost không đều, một cost model đơn giản và điểm chia theo tổng estimated work có thể giúp cân bằng, nhưng bản thân cost model cũng tốn chi phí và không thay thế profiling. Hãy giữ `fork`/`compute`/`join` gọn, state an toàn, reduction đúng, tránh blocking I/O trên pool CPU và kiểm chứng trên workload thực trước khi gọi một threshold là “tối ưu”.
+**Remember:** choose Fork/Join granularity by **actual leaf cost**, not merely **element count**. Overly fine granularity wastes scheduling/allocation overhead; overly coarse granularity yields too few tasks and long critical paths. For uneven costs, a simple cost model and estimated-work split points help balance load, yet the cost model itself has cost and does not replace profiling. Keep `fork`/`compute`/`join` clean, state safe, reductions valid, avoid blocking I/O on CPU pools, and verify on real workloads before calling any threshold "optimal."

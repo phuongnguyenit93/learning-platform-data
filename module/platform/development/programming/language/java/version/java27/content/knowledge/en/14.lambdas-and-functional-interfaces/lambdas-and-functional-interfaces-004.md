@@ -1,19 +1,19 @@
-# Predicate, Function, Consumer, Supplier và các biến thể nguyên thủy trong Java 27
+# Predicate, Function, Consumer, Supplier, and Primitive Variants in Java 27
 
-Trong Java, **functional interface** mô tả một hành vi có thể được truyền vào phương thức, lưu trong biến, kết hợp với hành vi khác hoặc sử dụng trong các API như Stream, Optional và Map. Bốn giao diện được dùng thường xuyên nhất trong `java.util.function` là:
+In Java, a **functional interface** describes a behavior that can be passed to a method, stored in a variable, composed with other behavior, or used in APIs such as Stream, Optional, and Map. The four most frequently used interfaces in `java.util.function` are:
 
-- `Predicate<T>`: kiểm tra một điều kiện, trả về `boolean`.
-- `Function<T, R>`: biến đổi dữ liệu từ `T` sang `R`.
-- `Consumer<T>`: tiếp nhận dữ liệu và thực hiện hành động, không trả về kết quả.
-- `Supplier<T>`: cung cấp dữ liệu khi được gọi, không nhận đối số.
+- `Predicate<T>`: tests a condition and returns `boolean`.
+- `Function<T, R>`: transforms data from `T` to `R`.
+- `Consumer<T>`: accepts data and performs an action, returning no result.
+- `Supplier<T>`: provides data when called, taking no arguments.
 
-Java còn cung cấp các biến thể cho hai đầu vào, phép toán cùng kiểu và kiểu nguyên thủy (`int`, `long`, `double`, `boolean` ở một số nhóm), nhằm diễn đạt ý định rõ hơn và tránh boxing/unboxing không cần thiết.
+Java also provides variants for two inputs, same-type operations, and primitive types (`int`, `long`, `double`, and `boolean` in certain groups) to express intent more clearly and avoid unnecessary boxing/unboxing.
 
-Bài này thuộc chương **Lambda và interface hàm**, nằm trong module **Java 27 và các kiến thức liên quan**. Nội dung tập trung vào các API chính thức, đang được hỗ trợ trong Java hiện hành; không sử dụng tính năng preview hoặc kỹ thuật đã lỗi thời.
+This article belongs to the **Lambdas and Functional Interfaces** chapter in the **Java 27 and Related Knowledge** module. The content focuses on official APIs supported in current Java; no preview features or deprecated techniques are used.
 
-## 1. Kiến thức nền: functional interface và lambda
+## 1. Background: functional interfaces and lambdas
 
-Functional interface là interface có **một phương thức trừu tượng chức năng** (*single abstract method*, SAM) theo quy tắc của ngôn ngữ Java. Nó vẫn có thể có `default` method, `static` method, `private` method và những khai báo phương thức tương ứng với các public method của `Object` mà không làm tăng số phương thức trừu tượng chức năng.
+A functional interface is an interface with **one functional abstract method** (*single abstract method*, SAM) under Java language rules. It can still contain `default` methods, `static` methods, `private` methods, and method declarations corresponding to public methods of `Object` without increasing the number of functional abstract methods.
 
 ```java
 @FunctionalInterface
@@ -26,7 +26,7 @@ interface TextRule {
 }
 ```
 
-Một lambda có thể cung cấp cách triển khai cho phương thức trừu tượng:
+A lambda can supply the implementation for the abstract method:
 
 ```java
 TextRule nonBlank = text -> text != null && !text.isBlank();
@@ -35,51 +35,51 @@ System.out.println(nonBlank.accepts("Java")); // true
 System.out.println(nonBlank.accepts("   "));   // false
 ```
 
-Annotation `@FunctionalInterface` không bắt buộc để interface được xem là functional interface, nhưng nên sử dụng khi tự định nghĩa hợp đồng SAM: compiler sẽ cảnh báo nếu sau này vô tình thay đổi interface khiến nó không còn đúng quy tắc.
+The `@FunctionalInterface` annotation is not mandatory for an interface to count as a functional interface, but you should use it when defining custom SAM contracts: the compiler will warn if an accidental future change breaks the rules.
 
 ### 1.1. Target typing
 
-Lambda không có một kiểu tự thân như `String` hay `int`; compiler cần ngữ cảnh để xác định *target type*:
+A lambda has no standalone inherent type like `String` or `int`; the compiler needs context to determine the *target type*:
 
 ```java
 java.util.function.Predicate<String> check = s -> s.length() >= 3;
 java.util.function.Function<String, Integer> length = s -> s.length();
 java.util.function.Consumer<String> print = s -> System.out.println(s);
-java.util.function.Supplier<String> greeting = () -> "Xin chào";
+java.util.function.Supplier<String> greeting = () -> "Hello";
 ```
 
-Cùng tham số `s` nhưng:
+With the same parameter `s`:
 
-- `check` có phương thức `test(String)` trả `boolean`.
-- `length` có phương thức `apply(String)` trả `Integer`; giá trị `int` từ `length()` được boxing.
-- `print` có phương thức `accept(String)` trả `void`.
-- `greeting` có phương thức `get()` trả `String` và không nhận đối số.
+- `check` has `test(String)` returning `boolean`.
+- `length` has `apply(String)` returning `Integer`; the `int` from `length()` is boxed.
+- `print` has `accept(String)` returning `void`.
+- `greeting` has `get()` returning `String` and takes no arguments.
 
-Nếu không có target type phù hợp, trình biên dịch không thể hiểu một lambda trần như một biểu thức độc lập:
+Without a suitable target type, the compiler cannot interpret a bare lambda as a standalone expression:
 
 ```java
-// Không hợp lệ: chưa có target type.
+// Invalid: no target type yet.
 // var rule = s -> s.isBlank();
 ```
 
-Có thể khai báo rõ kiểu hoặc truyền trực tiếp lambda vào tham số method có kiểu functional interface.
+You can declare the type explicitly or pass the lambda directly to a method parameter whose type is a functional interface.
 
-### 1.2. Lambda không đồng nghĩa với hàm thuần
+### 1.2. A lambda does not imply a pure function
 
-Kiểu `Function` không buộc lời gọi `apply` phải thuần túy hay không có side effect. `Supplier` không tự động cache, `Consumer` không tự động chạy bất đồng bộ, và `Predicate` không được runtime đảm bảo luôn trả cùng kết quả cho cùng đầu vào.
+The `Function` type does not force `apply` calls to be pure or side-effect-free. `Supplier` does not automatically cache, `Consumer` does not automatically execute asynchronously, and `Predicate` is not guaranteed by the runtime to always return the same result for the same input.
 
-**Hợp đồng nghiệp vụ và cách sử dụng** mới quyết định hành vi có thuần, thread-safe, idempotent hay tốn tài nguyên hay không.
+**The domain contract and usage** determine whether behavior is pure, thread-safe, idempotent, or resource-intensive.
 
-## 2. Bảng so sánh bốn giao diện cốt lõi
+## 2. Comparison table of the four core interfaces
 
-| Interface | SAM | Hình dung | Khi sử dụng |
+| Interface | SAM | Mental model | When to use |
 |---|---|---|---|
-| `Predicate<T>` | `boolean test(T value)` | `T -> boolean` | Lọc, kiểm tra, xác thực |
-| `Function<T, R>` | `R apply(T value)` | `T -> R` | Chuyển đổi, ánh xạ dữ liệu |
-| `Consumer<T>` | `void accept(T value)` | `T -> void` | In, ghi log, gửi sự kiện, cập nhật đích |
-| `Supplier<T>` | `T get()` | `() -> T` | Giá trị dự phòng, khởi tạo theo nhu cầu, factory |
+| `Predicate<T>` | `boolean test(T value)` | `T -> boolean` | Filtering, checking, validating |
+| `Function<T, R>` | `R apply(T value)` | `T -> R` | Transforming, mapping data |
+| `Consumer<T>` | `void accept(T value)` | `T -> void` | Printing, logging, emitting events, updating targets |
+| `Supplier<T>` | `T get()` | `() -> T` | Fallback values, on-demand creation, factories |
 
-Ví dụ cùng làm việc với một chuỗi:
+Example working with the same string:
 
 ```java
 import java.util.function.*;
@@ -87,21 +87,21 @@ import java.util.function.*;
 Predicate<String> valid = text -> text != null && !text.isBlank();
 Function<String, Integer> count = String::length;
 Consumer<String> logger = System.out::println;
-Supplier<String> fallback = () -> "Chưa có giá trị";
+Supplier<String> fallback = () -> "No value yet";
 
 String name = "Java";
 
 System.out.println(valid.test(name)); // true
 System.out.println(count.apply(name)); // 4
 logger.accept(name);                  // Java
-System.out.println(fallback.get());    // Chưa có giá trị
+System.out.println(fallback.get());    // No value yet
 ```
 
-Không cần tạo interface tùy chỉnh khi một interface tiêu chuẩn đã biểu diễn chính xác mục đích. Ngược lại, nếu contract có ngữ nghĩa quan trọng, nhiều phương thức liên quan hoặc checked exception chuyên biệt, một interface do dự án định nghĩa có thể hợp lý hơn.
+There is no need to create a custom interface when a standard interface accurately expresses your intent. Conversely, if the contract carries important domain semantics, multiple related methods, or specific checked exceptions, a project-defined interface may make more sense.
 
-## 3. Predicate<T>: mô tả điều kiện
+## 3. `Predicate<T>`: describing a condition
 
-`Predicate<T>` được dùng để kiểm tra một đối tượng có thỏa một điều kiện hay không.
+`Predicate<T>` is used to test whether an object satisfies a condition.
 
 ```java
 import java.util.function.Predicate;
@@ -112,15 +112,15 @@ System.out.println(positive.test(10)); // true
 System.out.println(positive.test(-3)); // false
 ```
 
-Trong ví dụ, `Predicate<Integer>` nhận một `Integer` và `test` trả về `boolean` nguyên thủy.
+In this example, `Predicate<Integer>` takes an `Integer` and `test` returns a primitive `boolean`.
 
-### 3.1. Kết hợp điều kiện bằng and, or và negate
+### 3.1. Combining conditions with `and`, `or`, and `negate`
 
-`Predicate` có các default method giúp kết hợp quy tắc:
+`Predicate` provides default methods for composing rules:
 
-- `and(other)`: cả hai điều kiện đều đúng.
-- `or(other)`: ít nhất một điều kiện đúng.
-- `negate()`: phủ định điều kiện.
+- `and(other)`: both conditions are true.
+- `or(other)`: at least one condition is true.
+- `negate()`: negates the condition.
 
 ```java
 Predicate<Integer> positive = n -> n > 0;
@@ -134,13 +134,13 @@ System.out.println(valid.test(150));   // false
 System.out.println(invalid.test(-2));  // true
 ```
 
-`and` và `or` có **short-circuit evaluation**:
+`and` and `or` use **short-circuit evaluation**:
 
-- `left.and(right)` không gọi `right.test(value)` nếu `left` trả `false`.
-- `left.or(right)` không gọi `right.test(value)` nếu `left` trả `true`.
-- Nếu lần đánh giá cần thiết ném exception thì exception lan ra theo lời gọi; không có kết quả `boolean` bình thường.
+- `left.and(right)` does not call `right.test(value)` if `left` returns `false`.
+- `left.or(right)` does not call `right.test(value)` if `left` returns `true`.
+- If a required evaluation throws an exception, the exception propagates out of the call; no normal `boolean` result is produced.
 
-Ví dụ xử lý `null` an toàn:
+Null-safe example:
 
 ```java
 import java.util.Objects;
@@ -154,13 +154,13 @@ System.out.println(validText.test(null));    // false
 System.out.println(validText.test("Java"));  // true
 ```
 
-Ở đầu vào `null`, `nonNull` trả `false`, nên `nonBlank` không chạy và không gọi `isBlank()` trên `null`.
+On `null` input, `nonNull` returns `false`, so `nonBlank` does not run and `isBlank()` is not invoked on `null`.
 
-**Không nên** đổi thứ tự thành `nonBlank.and(nonNull)` nếu `nonBlank` không tự kiểm tra null: phép đánh giá đầu tiên có thể ném `NullPointerException`.
+**Do not** reverse the order to `nonBlank.and(nonNull)` if `nonBlank` does not check for null itself: the first evaluation would throw `NullPointerException`.
 
-### 3.2. Predicate.not và Predicate.isEqual
+### 3.2. `Predicate.not` and `Predicate.isEqual`
 
-Java có các static method hữu ích:
+Java provides helpful static methods:
 
 ```java
 Predicate<String> notBlank = Predicate.not(String::isBlank);
@@ -171,28 +171,28 @@ System.out.println(isJava.test("Java"));   // true
 System.out.println(isJava.test(null));     // false
 ```
 
-`Predicate.not(predicate)` trả về phép phủ định của predicate đã cho. Nó có thể đọc rõ hơn `predicate.negate()` khi kết hợp method reference.
+`Predicate.not(predicate)` returns the negation of the given predicate. It can read more cleanly than `predicate.negate()` when paired with a method reference.
 
-`Predicate.isEqual(target)` kiểm tra bằng ngữ nghĩa tương đương `Objects.equals(target, value)`, do đó có thể xét `null` mà không cần tự gọi `equals` trên tham chiếu nullable.
+`Predicate.isEqual(target)` tests equality with semantics equivalent to `Objects.equals(target, value)`, allowing `null` checks without manually calling `equals` on a nullable reference.
 
-### 3.3. Predicate trong Stream và Optional
+### 3.3. `Predicate` in `Stream` and `Optional`
 
-`Stream.filter` nhận một predicate (chính xác hơn là một kiểu tương thích với `Predicate<? super T>`):
+`Stream.filter` accepts a predicate (more precisely, a type compatible with `Predicate<? super T>`):
 
 ```java
 import java.util.List;
 import java.util.function.Predicate;
 
-List<String> names = List.of("An", " ", "Bình", "Java");
+List<String> names = List.of("An", " ", "Binh", "Java");
 
 List<String> meaningful = names.stream()
         .filter(Predicate.not(String::isBlank))
         .toList();
 
-System.out.println(meaningful); // [An, Bình, Java]
+System.out.println(meaningful); // [An, Binh, Java]
 ```
 
-`Optional.filter` cũng nhận predicate:
+`Optional.filter` also accepts a predicate:
 
 ```java
 import java.util.Optional;
@@ -200,20 +200,20 @@ import java.util.Optional;
 Optional<String> result = Optional.of("Java")
         .filter(text -> text.length() >= 3);
 
-System.out.println(result.orElse("Không phù hợp")); // Java
+System.out.println(result.orElse("Not matching")); // Java
 ```
 
-Nếu predicate không đạt, `Optional.filter` trả về một `Optional` rỗng. Nếu đối tượng `Optional` vốn rỗng, predicate không được gọi.
+If the predicate fails, `Optional.filter` returns an empty `Optional`. If the `Optional` is already empty, the predicate is not invoked.
 
-### 3.4. Predicate không thay thế một kết quả giải thích lỗi
+### 3.4. A `Predicate` does not replace an error-explaining result
 
-Một predicate chỉ trả `true` hoặc `false`. Nếu kiểm tra đầu vào cần giải thích chi tiết tại sao sai, không nên gộp toàn bộ validation nghiệp vụ vào một predicate phức tạp rồi mất thông tin lỗi.
+A predicate only returns `true` or `false`. If input validation needs to explain in detail why something is invalid, do not cram all business validation into a complex predicate and lose the failure reasons.
 
-Có thể dùng predicate để sàng lọc nhanh và một loại kết quả có cấu trúc (ví dụ record mô tả lỗi) ở bước validation chính thức.
+You can use predicates for quick filtering and a structured result type (for example, a record describing errors) in formal validation steps.
 
-## 4. Function<T, R>: biến đổi dữ liệu
+## 4. `Function<T, R>`: transforming data
 
-`Function<T, R>` nhận một giá trị kiểu `T`, trả một giá trị kiểu `R`:
+`Function<T, R>` takes a value of type `T` and returns a value of type `R`:
 
 ```java
 import java.util.function.Function;
@@ -224,11 +224,11 @@ Integer number = parseNumber.apply("42");
 System.out.println(number); // 42
 ```
 
-`Function<String, Integer>` không tự xử lý dữ liệu không hợp lệ. `Integer.parseInt("abc")` vẫn ném `NumberFormatException`; điều đó thuộc về hành vi của function được truyền vào.
+`Function<String, Integer>` does not handle invalid data on its own. `Integer.parseInt("abc")` still throws `NumberFormatException`; that belongs to the behavior of the supplied function.
 
-### 4.1. andThen: xử lý theo thứ tự trước rồi sau
+### 4.1. `andThen`: process first, then next
 
-`f.andThen(g)` tương đương ý tưởng `g(f(x))`:
+`f.andThen(g)` corresponds to `g(f(x))`:
 
 ```java
 Function<String, Integer> parse = Integer::parseInt;
@@ -239,16 +239,16 @@ Function<String, Integer> parseAndDouble = parse.andThen(doubleValue);
 System.out.println(parseAndDouble.apply("21")); // 42
 ```
 
-Các bước:
+Steps:
 
-1. `parse.apply("21")` trả `21`.
-2. `doubleValue.apply(21)` trả `42`.
+1. `parse.apply("21")` returns `21`.
+2. `doubleValue.apply(21)` returns `42`.
 
-Nếu `parse` ném exception thì `doubleValue` không được gọi.
+If `parse` throws an exception, `doubleValue` is not called.
 
-### 4.2. compose: chạy hàm trước đầu vào của hàm hiện tại
+### 4.2. `compose`: run a function before the current function's input
 
-`f.compose(g)` tương đương `f(g(x))`:
+`f.compose(g)` corresponds to `f(g(x))`:
 
 ```java
 Function<String, Integer> parse = Integer::parseInt;
@@ -259,18 +259,18 @@ Function<String, Integer> result = doubleValue.compose(parse);
 System.out.println(result.apply("21")); // 42
 ```
 
-Bảng ghi nhớ:
+Cheat sheet:
 
-| Cú pháp | Trình tự thực thi |
+| Syntax | Execution order |
 |---|---|
-| `f.andThen(g)` | Chạy `f`, rồi `g` |
-| `f.compose(g)` | Chạy `g`, rồi `f` |
+| `f.andThen(g)` | Run `f`, then `g` |
+| `f.compose(g)` | Run `g`, then `f` |
 
-Không chỉ tên method mà **kiểu đầu vào và đầu ra** phải khớp nhau khi kết hợp. `andThen` và `compose` từ chối function đối số `null` bằng `NullPointerException` theo hợp đồng API.
+Not only the method names, but also the **input and output types** must align when composing. Both `andThen` and `compose` reject a `null` function argument with `NullPointerException` per the API contract.
 
-### 4.3. Function.identity()
+### 4.3. `Function.identity()`
 
-`Function.identity()` trả function giữ nguyên giá trị:
+`Function.identity()` returns a function that always returns its input argument unchanged:
 
 ```java
 Function<String, String> unchanged = Function.identity();
@@ -278,11 +278,11 @@ Function<String, String> unchanged = Function.identity();
 System.out.println(unchanged.apply("Java")); // Java
 ```
 
-Nó hữu ích khi API cần truyền một phép biến đổi, nhưng hiện tại muốn giữ nguyên đối tượng đầu vào.
+It is useful when an API requires a transformation function, yet in the current case you want to keep the input object as is.
 
-### 4.4. Function trong Stream.map
+### 4.4. `Function` in `Stream.map`
 
-`Stream.map` biến từng phần tử bằng một function:
+`Stream.map` transforms each element using a function:
 
 ```java
 List<String> words = List.of("java", "lambda");
@@ -294,13 +294,13 @@ List<Integer> lengths = words.stream()
 System.out.println(lengths); // [4, 6]
 ```
 
-Ở đây `String::length` có thể thích nghi với `Function<String, Integer>`; giá trị nguyên thủy `int` được boxing thành `Integer`.
+Here `String::length` adapts to `Function<String, Integer>`; the primitive `int` is boxed into `Integer`.
 
-Nếu chỉ cần tính toán số nguyên, `mapToInt` thường biểu đạt nhu cầu chính xác hơn; phần biến thể nguyên thủy sẽ giải thích điều này.
+If you only need integer calculations, `mapToInt` usually expresses that need more accurately; the primitive variants section explains this.
 
-### 4.5. Function trong Map.computeIfAbsent
+### 4.5. `Function` in `Map.computeIfAbsent`
 
-`Map.computeIfAbsent` nhận một mapping function để tạo giá trị khi khóa chưa ánh xạ tới giá trị khác null:
+`Map.computeIfAbsent` takes a mapping function to compute a value when the key is not already mapped to a non-null value:
 
 ```java
 import java.util.HashMap;
@@ -312,79 +312,79 @@ int value = lengths.computeIfAbsent("Java", String::length);
 System.out.println(value); // 4
 ```
 
-Nếu mapping function trả `null`, `computeIfAbsent` không tạo ánh xạ mới cho khóa đó. Với các map có hành vi đồng thời đặc biệt, cần đọc contract của implementation, không tự suy rằng việc tính toán luôn chỉ diễn ra một lần.
+If the mapping function returns `null`, `computeIfAbsent` does not record a new mapping for that key. For maps with special concurrency behavior, read the implementation's contract instead of assuming computation always runs at most once.
 
-## 5. Consumer<T>: thực hiện hành động
+## 5. `Consumer<T>`: performing an action
 
-`Consumer<T>` nhận giá trị kiểu `T` và không trả kết quả:
+`Consumer<T>` accepts a value of type `T` and returns no result:
 
 ```java
 import java.util.function.Consumer;
 
 Consumer<String> show = System.out::println;
-show.accept("Xin chào Java");
+show.accept("Hello Java");
 ```
 
-Các ứng dụng thường gặp: in dữ liệu, gửi sự kiện, ghi log, cập nhật một đối tượng đích hoặc chuyển dữ liệu sang hệ thống khác.
+Common uses: printing data, emitting events, logging, updating a target object, or forwarding data to another system.
 
-**Consumer không đồng nghĩa nhất thiết có side effect**; nhưng loại này thường được chọn khi mục đích quan trọng là thực hiện hành động, chứ không tạo giá trị để tiếp tục biến đổi.
+**`Consumer` does not strictly require side effects**; however, this type is typically chosen when the main intent is performing an action rather than producing a value for further transformation.
 
-### 5.1. Ghép hành động bằng andThen
+### 5.1. Chaining actions with `andThen`
 
-`Consumer.andThen(other)` chạy consumer hiện tại trước rồi chạy consumer thứ hai với **cùng một đầu vào**:
+`Consumer.andThen(other)` runs the current consumer first and then runs the second consumer with the **same input**:
 
 ```java
 Consumer<String> printUpper = text ->
         System.out.println(text.toUpperCase());
 
 Consumer<String> printLength = text ->
-        System.out.println("Độ dài: " + text.length());
+        System.out.println("Length: " + text.length());
 
 Consumer<String> combined = printUpper.andThen(printLength);
 
 combined.accept("Java");
 ```
 
-Kết quả:
+Output:
 
 ```text
 JAVA
-Độ dài: 4
+Length: 4
 ```
 
-Nếu consumer đầu tiên ném exception, consumer thứ hai **không** được gọi. `andThen(null)` không phải cách khai báo "không có hành động tiếp theo"; đối số phải khác `null`.
+If the first consumer throws an exception, the second consumer is **not** called. `andThen(null)` is not a way to specify "no follow-up action"; the argument must be non-`null`.
 
-### 5.2. Consumer trong forEach
+### 5.2. `Consumer` in `forEach`
 
-`Iterable.forEach`, `Stream.forEach` và `Map.forEach` dùng các biến thể consumer:
+`Iterable.forEach`, `Stream.forEach`, and `Map.forEach` use consumer variants:
 
 ```java
-List<String> names = List.of("An", "Bình", "Chi");
+List<String> names = List.of("An", "Binh", "Chi");
 
 names.forEach(System.out::println);
 ```
 
-Với stream tuần tự có thứ tự gặp phần tử như ví dụ này, kết quả thường theo thứ tự dữ liệu. Nhưng với **parallel stream**, không được giả định `forEach` luôn xử lý theo thứ tự đầu vào:
+For a sequential stream with encounter order like this example, output typically follows the data order. However, with a **parallel stream**, never assume `forEach` processes elements in input order:
 
 ```java
 names.parallelStream().forEach(System.out::println);
 ```
 
-Nếu thứ tự hành động quan trọng với stream có encounter order, `forEachOrdered` duy trì thứ tự đó:
+If action order matters on a stream with encounter order, `forEachOrdered` preserves that order:
 
 ```java
 names.parallelStream().forEachOrdered(System.out::println);
 ```
 
-Dù vậy, thiết kế pipeline thường nên tránh side effect dùng chung, nhất là khi chạy song song. Nếu mục đích là tạo collection kết quả, nên dùng `map`, `filter`, `collect` hoặc `toList()` thay vì sửa một danh sách bên ngoài từ `forEach`.
+Even so, pipeline designs should generally avoid shared side effects, especially in parallel execution. If the goal is building a resulting collection, use `map`, `filter`, `collect`, or `toList()` instead of mutating an external list from `forEach`.
 
-### 5.3. Không dựa vào Consumer để bảo đảm giao dịch
+### 5.3. Do not rely on `Consumer` for transactional guarantees
 
-`Consumer<T>` không mô tả chính sách retry, khả năng phát lại, tính idempotent hay transaction. Nếu nó ghi database hoặc phát message, cần thiết kế riêng cách xử lý khi tác vụ thành công một phần hoặc ném exception.
+`Consumer<T>` says nothing about retry policies, replayability, idempotency, or transactions. If it writes to a database or publishes a message, design explicit handling for partial success and thrown exceptions.
 
-## 6. Supplier<T>: cung cấp giá trị khi được gọi
+## 6. `Supplier<T>`: providing a value when called
 
-`Supplier<T>` không nhận đối số, trả một giá trị kiểu `T`:
+`Supplier<T>` takes no arguments and returns a value of type `T`:
 
 ```java
 import java.util.ArrayList;
@@ -399,18 +399,18 @@ List<String> second = newList.get();
 System.out.println(first == second); // false
 ```
 
-Mỗi lời gọi ở đây tạo một `ArrayList` mới vì **đó là cách lambda/method reference được định nghĩa**. Interface `Supplier` không tự yêu cầu tạo mới hay tự cache.
+Each invocation here creates a new `ArrayList` because **that is how the lambda/method reference is defined**. The `Supplier` interface itself neither requires creating a new instance nor provides caching.
 
-### 6.1. Lazy fallback với Optional.orElseGet
+### 6.1. Lazy fallback with `Optional.orElseGet`
 
-`Optional.orElseGet` nhận `Supplier<? extends T>`. Supplier chỉ được gọi khi `Optional` rỗng:
+`Optional.orElseGet` takes `Supplier<? extends T>`. The supplier is called only when the `Optional` is empty:
 
 ```java
 import java.util.Optional;
 
 static String expensiveFallback() {
-    System.out.println("Tạo giá trị dự phòng");
-    return "Khách";
+    System.out.println("Creating fallback value");
+    return "Guest";
 }
 
 static void example() {
@@ -421,21 +421,21 @@ static void example() {
 }
 ```
 
-Trong ví dụ, `expensiveFallback()` không chạy vì `Optional` có sẵn giá trị.
+In this example, `expensiveFallback()` does not run because the `Optional` already has a value.
 
-So sánh với:
+Compare with:
 
 ```java
 String result = Optional.of("An").orElse(expensiveFallback());
 ```
 
-Ở đây Java phải đánh giá đối số `expensiveFallback()` trước khi gọi `orElse`, nên việc tạo giá trị dự phòng xảy ra **kể cả khi không cần**.
+Here Java must evaluate the `expensiveFallback()` argument before calling `orElse`, so fallback creation runs **even when not needed**.
 
-Dùng `orElseGet` khi fallback có chi phí hoặc tác dụng phụ cần tránh, còn `orElse` thường ổn khi truyền một hằng hoặc biểu thức rất rẻ.
+Use `orElseGet` when the fallback has a cost or side effect to avoid, whereas `orElse` is generally fine for constants or very cheap expressions.
 
-### 6.2. Supplier trong Stream.generate
+### 6.2. `Supplier` in `Stream.generate`
 
-`Stream.generate` nhận Supplier để tạo phần tử theo nhu cầu xử lý của stream:
+`Stream.generate` accepts a Supplier to produce elements on demand as the stream processes them:
 
 ```java
 import java.util.stream.Stream;
@@ -447,31 +447,31 @@ List<String> values = Stream.generate(() -> "tick")
 System.out.println(values); // [tick, tick, tick]
 ```
 
-`Stream.generate` có thể sinh stream không giới hạn; hãy dùng `limit` hoặc một cơ chế giới hạn phù hợp nếu muốn duyệt hết kết quả. Với supplier có trạng thái, việc dùng trong pipeline song song cần đặc biệt cẩn trọng về khả năng dùng lại và đồng thời.
+`Stream.generate` produces an unbounded stream; use `limit` or another bounding mechanism if you intend to consume all results. With a stateful supplier, using it in a parallel pipeline requires special care regarding reusability and concurrency.
 
-### 6.3. Supplier không tự bảo đảm thread-safety
+### 6.3. `Supplier` does not guarantee thread safety
 
-Hai thread có thể gọi cùng một `Supplier`. Nếu supplier đọc/ghi trạng thái mutable không đồng bộ, vẫn có nguy cơ race condition. Cần bảo đảm thread-safety bằng thiết kế của hàm và đối tượng nó sử dụng, không dựa vào tên interface.
+Two threads can call the same `Supplier`. If the supplier reads/writes unsynchronized mutable state, a race condition can still occur. Thread safety must come from the function's design and the objects it uses, not from the interface name.
 
-## 7. Khi nào dùng interface nào?
+## 7. When should you use which interface?
 
-| Tình huống | Chọn interface | Ví dụ |
+| Scenario | Choose interface | Example |
 |---|---|---|
-| Kiểm tra đơn hàng đạt điều kiện | `Predicate<Order>` | `order -> order.total() > 0` |
-| Đổi đơn hàng thành DTO | `Function<Order, OrderDto>` | `OrderDto::from` |
-| Ghi log một sự kiện | `Consumer<Event>` | `logger::record` |
-| Cung cấp thời điểm hiện tại | `Supplier<Instant>` | `Instant::now` |
-| So sánh hai đầu vào | `BiPredicate<A, B>` | `(a, b) -> a.equals(b)` nếu a không null |
-| Kết hợp hai giá trị | `BiFunction<A, B, R>` | `(a, b) -> a + b` |
-| Xử lý cặp khóa và giá trị | `BiConsumer<K, V>` | `(k, v) -> ...` |
-| Chuyển đổi một giá trị cùng kiểu | `UnaryOperator<T>` | `String::strip` |
-| Kết hợp hai giá trị cùng kiểu | `BinaryOperator<T>` | `Integer::sum` |
+| Check if an order meets a condition | `Predicate<Order>` | `order -> order.total() > 0` |
+| Convert an order into a DTO | `Function<Order, OrderDto>` | `OrderDto::from` |
+| Log an event | `Consumer<Event>` | `logger::record` |
+| Supply the current timestamp | `Supplier<Instant>` | `Instant::now` |
+| Compare two inputs | `BiPredicate<A, B>` | `(a, b) -> a.equals(b)` if `a` is non-null |
+| Combine two values | `BiFunction<A, B, R>` | `(a, b) -> a + b` |
+| Process a key-value pair | `BiConsumer<K, V>` | `(k, v) -> ...` |
+| Transform a single value of the same type | `UnaryOperator<T>` | `String::strip` |
+| Combine two values of the same type | `BinaryOperator<T>` | `Integer::sum` |
 
-Hãy đặt tên theo **hành vi quan sát được**, không dựa trên số dòng trong lambda. Một phép biến đổi vẫn có thể phát sinh exception; một consumer vẫn có thể phức tạp; quan trọng là contract của API.
+Choose based on **observable behavior**, not on how many lines are in the lambda. A transformation can still throw an exception; a consumer can still be complex; what matters is the API contract.
 
-## 8. BiPredicate, BiFunction và BiConsumer: hai tham số đầu vào
+## 8. `BiPredicate`, `BiFunction`, and `BiConsumer`: two input parameters
 
-Bốn interface cốt lõi có những biến thể nhận hai đầu vào cho ba nhóm Predicate, Function và Consumer:
+Three of the four core interfaces have two-argument variants for the Predicate, Function, and Consumer groups:
 
 ```java
 import java.util.function.*;
@@ -489,46 +489,46 @@ System.out.println(add.apply(20, 22));        // 42
 printScore.accept("An", 9);
 ```
 
-| Interface | Phương thức trừu tượng | Trả về |
+| Interface | Abstract method | Return type |
 |---|---|---|
 | `BiPredicate<T, U>` | `test(T, U)` | `boolean` |
 | `BiFunction<T, U, R>` | `apply(T, U)` | `R` |
 | `BiConsumer<T, U>` | `accept(T, U)` | `void` |
 
-- `BiPredicate` có `and`, `or` và `negate` tương tự `Predicate`.
-- `BiFunction` có `andThen`, nhưng không có `compose` tương ứng như `Function`.
-- `BiConsumer` có `andThen`; hai consumer nhận cùng cặp đầu vào.
-- Không có `BiSupplier` tiêu chuẩn, vì Supplier vốn được định nghĩa không nhận đầu vào.
+- `BiPredicate` has `and`, `or`, and `negate` just like `Predicate`.
+- `BiFunction` has `andThen`, but has no `compose` counterpart like `Function`.
+- `BiConsumer` has `andThen`; both consumers receive the same pair of inputs.
+- There is no standard `BiSupplier`, because a Supplier by definition takes no inputs.
 
-### 8.1. Map.forEach dùng BiConsumer
+### 8.1. `Map.forEach` uses `BiConsumer`
 
 ```java
 import java.util.Map;
 
-Map<String, Integer> stock = Map.of("Bút", 10, "Vở", 5);
+Map<String, Integer> stock = Map.of("Pen", 10, "Notebook", 5);
 
 stock.forEach((name, quantity) ->
         System.out.println(name + ": " + quantity));
 ```
 
-`Map.forEach` chuyển cả khóa và giá trị cho hành động. Với `Map.of`, **không nên giả định thứ tự duyệt cố định**; nếu cần thứ tự cụ thể, dùng cấu trúc có contract về thứ tự hoặc sắp xếp trước.
+`Map.forEach` passes both key and value to the action. With `Map.of`, **do not assume a fixed iteration order**; if a specific order is needed, use a collection with an ordering contract or sort beforehand.
 
-### 8.2. BiFunction.andThen
+### 8.2. `BiFunction.andThen`
 
 ```java
 BiFunction<Integer, Integer, Integer> sum = Integer::sum;
-Function<Integer, String> label = total -> "Tổng = " + total;
+Function<Integer, String> label = total -> "Total = " + total;
 
 BiFunction<Integer, Integer, String> described = sum.andThen(label);
 
-System.out.println(described.apply(10, 20)); // Tổng = 30
+System.out.println(described.apply(10, 20)); // Total = 30
 ```
 
-Hàm `label` được áp dụng lên **kết quả** của `sum`, không chạy độc lập trên từng đối số.
+The `label` function is applied to the **result** of `sum`, not separately to each argument.
 
-## 9. UnaryOperator và BinaryOperator: cùng kiểu đầu vào, đầu ra
+## 9. `UnaryOperator` and `BinaryOperator`: same input and output types
 
-`UnaryOperator<T>` là một dạng chuyên biệt của `Function<T, T>`: đầu vào và đầu ra cùng kiểu.
+`UnaryOperator<T>` is a specialization of `Function<T, T>`: input and output have the same type.
 
 ```java
 import java.util.function.UnaryOperator;
@@ -538,7 +538,7 @@ UnaryOperator<String> normalize = String::strip;
 System.out.println(normalize.apply("  Java  ")); // Java
 ```
 
-`BinaryOperator<T>` là dạng chuyên biệt của `BiFunction<T, T, T>`:
+`BinaryOperator<T>` is a specialization of `BiFunction<T, T, T>`:
 
 ```java
 import java.util.function.BinaryOperator;
@@ -548,21 +548,21 @@ BinaryOperator<Integer> sum = Integer::sum;
 System.out.println(sum.apply(10, 32)); // 42
 ```
 
-`BinaryOperator.minBy(comparator)` và `BinaryOperator.maxBy(comparator)` tạo phép chọn phần tử nhỏ nhất/lớn nhất theo comparator. Chúng có ích với `Stream.reduce` khi hai toán hạng có cùng kiểu và kết quả cũng cùng kiểu.
+`BinaryOperator.minBy(comparator)` and `BinaryOperator.maxBy(comparator)` produce operators selecting the smallest or largest element according to a comparator. They are useful with `Stream.reduce` when both operands and the result share the same type.
 
-**Lưu ý về phép gộp:** nếu dùng toán tử trong `reduce` chạy song song, phép toán cần đáp ứng contract về tính kết hợp (*associativity*) mà reduction yêu cầu. Không phải bất kỳ `BinaryOperator` nào cũng thích hợp để giảm song song; chẳng hạn phép trừ thông thường không có tính kết hợp.
+**Note on reduction:** if an operator is used in a parallel `reduce`, the operation must satisfy the **associativity** contract required by reduction. Not every `BinaryOperator` is suitable for parallel reduction; for example, ordinary subtraction is not associative.
 
-## 10. Tại sao Java có primitive functional interfaces?
+## 10. Why does Java have primitive functional interfaces?
 
-Một lambda dùng `Predicate<Integer>` hoạt động với wrapper `Integer`:
+A lambda using `Predicate<Integer>` works with the `Integer` wrapper:
 
 ```java
 Predicate<Integer> isEven = value -> value % 2 == 0;
 ```
 
-Khi làm việc với dữ liệu `int`, các thao tác chuyển giữa `int` và `Integer` có thể phát sinh boxing/unboxing. Trong vòng lặp lớn hay pipeline số học, đây có thể là chi phí không cần thiết, mặc dù mức ảnh hưởng thực tế còn phụ thuộc JVM và ngữ cảnh.
+When working with `int` data, converting between `int` and `Integer` can incur boxing/unboxing. In large loops or numeric pipelines, this can be unnecessary overhead, although the actual impact depends on the JVM and workload.
 
-Java cung cấp các interface chuyên biệt như `IntPredicate`:
+Java provides specialized interfaces such as `IntPredicate`:
 
 ```java
 import java.util.function.IntPredicate;
@@ -572,25 +572,25 @@ IntPredicate isEven = value -> value % 2 == 0;
 System.out.println(isEven.test(8)); // true
 ```
 
-`IntPredicate.test` nhận trực tiếp `int`, không yêu cầu đầu vào `Integer` theo chữ ký.
+`IntPredicate.test` accepts `int` directly, without requiring `Integer` in its signature.
 
-### 10.1. Phân biệt kiểu đầu vào và đầu ra
+### 10.1. Distinguishing input and output specialization
 
-Có ba hướng chuyên biệt hóa:
+There are three directions of specialization:
 
-1. **Đầu vào nguyên thủy**: `IntFunction<R>` nhận `int` nhưng trả `R`.
-2. **Đầu ra nguyên thủy**: `ToIntFunction<T>` nhận `T` nhưng trả `int`.
-3. **Cả đầu vào và đầu ra nguyên thủy**: `IntUnaryOperator` nhận và trả `int`; `IntToLongFunction` nhận `int` và trả `long`.
+1. **Primitive input**: `IntFunction<R>` accepts `int` and returns `R`.
+2. **Primitive output**: `ToIntFunction<T>` accepts `T` and returns `int`.
+3. **Both primitive input and output**: `IntUnaryOperator` accepts and returns `int`; `IntToLongFunction` accepts `int` and returns `long`.
 
-Tương tự cho `long` và `double`, với những tổ hợp được thư viện chuẩn định nghĩa.
+The same applies to `long` and `double`, for the combinations defined by the standard library.
 
-## 11. Nhóm Predicate nguyên thủy
+## 11. Primitive `Predicate` group
 
-| Interface | SAM | Công dụng |
+| Interface | SAM | Purpose |
 |---|---|---|
-| `IntPredicate` | `boolean test(int value)` | Điều kiện trên `int` |
-| `LongPredicate` | `boolean test(long value)` | Điều kiện trên `long` |
-| `DoublePredicate` | `boolean test(double value)` | Điều kiện trên `double` |
+| `IntPredicate` | `boolean test(int value)` | Condition on `int` |
+| `LongPredicate` | `boolean test(long value)` | Condition on `long` |
+| `DoublePredicate` | `boolean test(double value)` | Condition on `double` |
 
 ```java
 import java.util.function.*;
@@ -604,7 +604,7 @@ System.out.println(large.test(2_000_000L));  // true
 System.out.println(finite.test(Double.NaN)); // false
 ```
 
-Ba loại primitive predicate đều có `and`, `or` và `negate` tương ứng, đồng thời giữ giá trị nguyên thủy xuyên suốt lời gọi.
+All three primitive predicates provide corresponding `and`, `or`, and `negate` methods, keeping primitive values throughout the call.
 
 ```java
 IntPredicate positiveEven =
@@ -614,7 +614,7 @@ IntPredicate positiveEven =
 System.out.println(positiveEven.test(12)); // true
 ```
 
-Để tránh phải cast lambda trong ví dụ thực tế, thường dễ đọc hơn khi đặt tên các predicate riêng rồi kết hợp:
+To avoid casting lambdas in real code, it is usually more readable to name the separate predicates and then compose them:
 
 ```java
 IntPredicate positive = n -> n > 0;
@@ -622,11 +622,11 @@ IntPredicate even = n -> n % 2 == 0;
 IntPredicate positiveEven = positive.and(even);
 ```
 
-## 12. Nhóm Function chuyên biệt theo kiểu đầu vào hoặc đầu ra
+## 12. `Function` variants specialized by input or output type
 
-Các interface sau **không đồng nghĩa** dù cùng có từ "Int":
+The following interfaces are **not interchangeable** even though they all contain "Int":
 
-| Interface | Phương thức | Ý nghĩa |
+| Interface | Method | Meaning |
 |---|---|---|
 | `IntFunction<R>` | `R apply(int value)` | `int -> R` |
 | `LongFunction<R>` | `R apply(long value)` | `long -> R` |
@@ -635,27 +635,27 @@ Các interface sau **không đồng nghĩa** dù cùng có từ "Int":
 | `ToLongFunction<T>` | `long applyAsLong(T value)` | `T -> long` |
 | `ToDoubleFunction<T>` | `double applyAsDouble(T value)` | `T -> double` |
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.function.*;
 
-IntFunction<String> numberLabel = n -> "Mã #" + n;
+IntFunction<String> numberLabel = n -> "Code #" + n;
 ToIntFunction<String> textLength = String::length;
 
-System.out.println(numberLabel.apply(7));       // Mã #7
+System.out.println(numberLabel.apply(7));       // Code #7
 System.out.println(textLength.applyAsInt("Java")); // 4
 ```
 
-Chú ý tên phương thức:
+Pay attention to method names:
 
-- `IntFunction<R>` dùng `apply(int)` vì kết quả kiểu tham chiếu `R`.
-- `ToIntFunction<T>` dùng `applyAsInt(T)` vì kết quả `int`.
-- `ToLongFunction` và `ToDoubleFunction` dùng `applyAsLong`, `applyAsDouble`.
+- `IntFunction<R>` uses `apply(int)` because the return type is the reference type `R`.
+- `ToIntFunction<T>` uses `applyAsInt(T)` because the return type is `int`.
+- `ToLongFunction` and `ToDoubleFunction` use `applyAsLong` and `applyAsDouble`.
 
-### 12.1. Tạo mảng bằng IntFunction<R[]>
+### 12.1. Creating arrays with `IntFunction<R[]>`
 
-Một nơi API tiêu chuẩn sử dụng primitive input là `Stream.toArray(IntFunction<A[]>)`:
+One place the standard API uses a primitive input is `Stream.toArray(IntFunction<A[]>)`:
 
 ```java
 import java.util.stream.Stream;
@@ -666,11 +666,11 @@ String[] words = Stream.of("Java", "Lambda")
 System.out.println(words.length); // 2
 ```
 
-`String[]::new` thích nghi với `IntFunction<String[]>`: hàm nhận **độ dài `int`** để tạo một mảng mới.
+`String[]::new` adapts to `IntFunction<String[]>`: the function takes an **`int` length** to allocate a new array.
 
-Điều này khác với `Supplier<String[]>`, vốn không có tham số số lượng.
+This differs from `Supplier<String[]>`, which has no size parameter.
 
-### 12.2. Chuyển sang primitive stream bằng mapToInt
+### 12.2. Switching to a primitive stream with `mapToInt`
 
 ```java
 import java.util.List;
@@ -684,13 +684,13 @@ int totalCharacters = words.stream()
 System.out.println(totalCharacters); // 13
 ```
 
-`mapToInt` nhận kiểu tương thích với `ToIntFunction<String>` và trả về `IntStream`. Các phép toán tiếp theo như `sum` làm việc trực tiếp trên `int`.
+`mapToInt` accepts a type compatible with `ToIntFunction<String>` and returns an `IntStream`. Subsequent operations such as `sum` work directly on `int`.
 
-## 13. Nhóm UnaryOperator và BinaryOperator nguyên thủy
+## 13. Primitive `UnaryOperator` and `BinaryOperator` groups
 
-Khi **cả đầu vào và đầu ra** là nguyên thủy cùng kiểu, các interface operator thường ngắn gọn nhất:
+When **both input and output** are primitives of the same type, the operator interfaces are usually the most concise:
 
-| Interface | SAM | Ý nghĩa |
+| Interface | SAM | Meaning |
 |---|---|---|
 | `IntUnaryOperator` | `int applyAsInt(int x)` | `int -> int` |
 | `LongUnaryOperator` | `long applyAsLong(long x)` | `long -> long` |
@@ -709,7 +709,7 @@ System.out.println(twice.applyAsInt(21)); // 42
 System.out.println(sum.applyAsInt(20, 22)); // 42
 ```
 
-Primitive unary operators có `compose`, `andThen` và `identity`:
+Primitive unary operators provide `compose`, `andThen`, and `identity`:
 
 ```java
 IntUnaryOperator plusOne = n -> n + 1;
@@ -722,16 +722,16 @@ System.out.println(firstPlusThenDouble.applyAsInt(3)); // 8
 System.out.println(firstDoubleThenPlus.applyAsInt(3)); // 7
 ```
 
-Phân tích:
+Breakdown:
 
 - `plusOne.andThen(doubleIt)`: `(3 + 1) * 2 = 8`.
 - `plusOne.compose(doubleIt)`: `3 * 2 + 1 = 7`.
 
-**Tràn số nguyên:** một `IntUnaryOperator` không tự động kiểm tra overflow. Nếu nghiệp vụ yêu cầu báo lỗi, dùng `Math.addExact` hoặc `Math.multiplyExact` khi phù hợp.
+**Integer overflow:** an `IntUnaryOperator` does not automatically check for overflow. If business logic requires failure on overflow, use `Math.addExact` or `Math.multiplyExact` as appropriate.
 
-### 13.1. Phép biến đổi giữa các kiểu nguyên thủy
+### 13.1. Conversions between primitive types
 
-Các interface chuyển từ một kiểu nguyên thủy sang kiểu khác:
+Interfaces converting from one primitive type to another:
 
 | Interface | SAM |
 |---|---|
@@ -742,7 +742,7 @@ Các interface chuyển từ một kiểu nguyên thủy sang kiểu khác:
 | `DoubleToIntFunction` | `int applyAsInt(double value)` |
 | `DoubleToLongFunction` | `long applyAsLong(double value)` |
 
-Ví dụ:
+Example:
 
 ```java
 IntToLongFunction toMilliseconds = seconds -> seconds * 1_000L;
@@ -752,18 +752,18 @@ System.out.println(toMilliseconds.applyAsLong(10)); // 10000
 System.out.println(toInt.applyAsInt(3.9));            // 3
 ```
 
-Phép chuyển `double` sang `int` trong ví dụ là **ép kiểu có mất thông tin** và có các quy tắc xử lý riêng cho NaN, infinity, giá trị ngoài miền `int`. Khi ứng dụng cần quy tắc làm tròn hoặc phát hiện giá trị không hợp lệ, phải tự định nghĩa rõ, không dùng cast mặc định một cách vô ý.
+Converting `double` to `int` in the example is a **narrowing (lossy) cast** and has specific handling rules for NaN, infinity, and out-of-range values for `int`. When an application needs explicit rounding or invalid-value detection, define it explicitly instead of relying carelessly on default casting.
 
-## 14. Nhóm Consumer nguyên thủy
+## 14. Primitive `Consumer` group
 
-| Interface | SAM | Tình huống |
+| Interface | SAM | Scenario |
 |---|---|---|
-| `IntConsumer` | `void accept(int)` | Xử lý `int` |
-| `LongConsumer` | `void accept(long)` | Xử lý `long` |
-| `DoubleConsumer` | `void accept(double)` | Xử lý `double` |
-| `ObjIntConsumer<T>` | `void accept(T, int)` | Đối tượng và số `int` |
-| `ObjLongConsumer<T>` | `void accept(T, long)` | Đối tượng và số `long` |
-| `ObjDoubleConsumer<T>` | `void accept(T, double)` | Đối tượng và số `double` |
+| `IntConsumer` | `void accept(int)` | Processing `int` |
+| `LongConsumer` | `void accept(long)` | Processing `long` |
+| `DoubleConsumer` | `void accept(double)` | Processing `double` |
+| `ObjIntConsumer<T>` | `void accept(T, int)` | Object and `int` |
+| `ObjLongConsumer<T>` | `void accept(T, long)` | Object and `long` |
+| `ObjDoubleConsumer<T>` | `void accept(T, double)` | Object and `double` |
 
 ```java
 import java.util.function.*;
@@ -773,12 +773,12 @@ ObjLongConsumer<String> printAmount =
         (label, amount) -> System.out.println(label + ": " + amount);
 
 printInt.accept(42);                      // 42
-printAmount.accept("Tổng VND", 150_000L); // Tổng VND: 150000
+printAmount.accept("Total VND", 150_000L); // Total VND: 150000
 ```
 
-`IntConsumer`, `LongConsumer` và `DoubleConsumer` có `andThen` với consumer cùng kiểu primitive. Các biến thể `ObjIntConsumer`, `ObjLongConsumer` và `ObjDoubleConsumer` chủ yếu cung cấp SAM tương ứng; **không nên giả định chúng có cùng đầy đủ các default method như `BiConsumer`**.
+`IntConsumer`, `LongConsumer`, and `DoubleConsumer` provide `andThen` for consumers of the same primitive type. The `ObjIntConsumer`, `ObjLongConsumer`, and `ObjDoubleConsumer` variants primarily supply their SAM; **do not assume they have the same full set of default methods as `BiConsumer`**.
 
-### 14.1. Stream nguyên thủy và forEach
+### 14.1. Primitive streams and `forEach`
 
 ```java
 import java.util.stream.IntStream;
@@ -787,11 +787,11 @@ IntStream.rangeClosed(1, 3)
         .forEach(System.out::println);
 ```
 
-`IntStream.forEach` nhận `IntConsumer`, không phải `Consumer<Integer>`. Do đó pipeline có thể truyền `int` mà không cần biểu diễn từng phần tử bằng wrapper trong chữ ký xử lý.
+`IntStream.forEach` takes `IntConsumer`, not `Consumer<Integer>`. Thus the pipeline can pass `int` values without wrapping each element in the processing signature.
 
-## 15. Nhóm Supplier nguyên thủy
+## 15. Primitive `Supplier` group
 
-| Interface | SAM | Giá trị trả về |
+| Interface | SAM | Return value |
 |---|---|---|
 | `IntSupplier` | `int getAsInt()` | `int` |
 | `LongSupplier` | `long getAsLong()` | `long` |
@@ -811,13 +811,13 @@ System.out.println(pi.getAsDouble());         // 3.141592653589793
 System.out.println(enabled.getAsBoolean());   // true
 ```
 
-`BooleanSupplier` là biến thể quan trọng dành cho `boolean`. Không có toàn bộ một họ `BooleanPredicate`, `BooleanFunction` hay `BooleanConsumer` tiêu chuẩn tương ứng với họ `Int...`.
+`BooleanSupplier` is an important variant for `boolean`. There is no full standard `BooleanPredicate`, `BooleanFunction`, or `BooleanConsumer` family matching the `Int...` family.
 
-Lưu ý: `BooleanSupplier` **không phải subtype của** `Supplier<Boolean>`. Nếu một API yêu cầu `Supplier<Boolean>`, có thể cung cấp lambda hoặc method reference phù hợp với target type đó, nhưng sẽ có chuyển đổi kiểu tương ứng khi lấy giá trị.
+Note: `BooleanSupplier` **is not a subtype of** `Supplier<Boolean>`. If an API requires `Supplier<Boolean>`, you can pass a lambda or method reference compatible with that target type, with the corresponding type conversion when retrieving the value.
 
-## 16. Các biến thể nhận hai đầu vào và trả kết quả nguyên thủy
+## 16. Variants accepting two inputs and returning a primitive
 
-Một số API cần hai đối tượng nhưng trả số nguyên thủy. Khi đó có:
+Some APIs take two objects and return a primitive number. For those cases:
 
 | Interface | SAM |
 |---|---|
@@ -825,7 +825,7 @@ Một số API cần hai đối tượng nhưng trả số nguyên thủy. Khi �
 | `ToLongBiFunction<T, U>` | `long applyAsLong(T left, U right)` |
 | `ToDoubleBiFunction<T, U>` | `double applyAsDouble(T left, U right)` |
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.function.ToLongBiFunction;
@@ -836,20 +836,20 @@ ToLongBiFunction<Long, Integer> total =
 System.out.println(total.applyAsLong(5_000L, 3)); // 15000
 ```
 
-Chữ ký vẫn nhận hai wrapper/reference type (`Long`, `Integer`), nhưng trả primitive `long`. Vì vậy không nên hiểu tên `ToLongBiFunction` là "mọi đối số đều là long".
+The signature still receives two wrapper/reference types (`Long`, `Integer`), but returns primitive `long`. Therefore, do not read the name `ToLongBiFunction` as "all arguments are `long`".
 
-Nếu **cả hai đối số** đều là `long` và kết quả là `long`, hãy chọn `LongBinaryOperator` để tránh boxing ở đầu vào.
+If **both arguments** are `long` and the result is `long`, choose `LongBinaryOperator` to avoid boxing on input.
 
-## 17. Biến thể nguyên thủy trong Stream
+## 17. Primitive variants in `Stream`
 
-Một lợi ích thực tế nhất là các stream chuyên biệt:
+One of the most practical benefits appears in specialized streams:
 
-- `IntStream` dùng `IntPredicate` cho `filter`, `IntUnaryOperator` cho `map` và `IntConsumer` cho `forEach`.
-- `LongStream` dùng `LongPredicate`, `LongUnaryOperator` và `LongConsumer`.
-- `DoubleStream` dùng `DoublePredicate`, `DoubleUnaryOperator` và `DoubleConsumer`.
-- `Stream<T>.mapToInt`, `mapToLong` và `mapToDouble` dùng các interface `ToIntFunction<T>`, `ToLongFunction<T>` và `ToDoubleFunction<T>` tương ứng.
+- `IntStream` uses `IntPredicate` for `filter`, `IntUnaryOperator` for `map`, and `IntConsumer` for `forEach`.
+- `LongStream` uses `LongPredicate`, `LongUnaryOperator`, and `LongConsumer`.
+- `DoubleStream` uses `DoublePredicate`, `DoubleUnaryOperator`, and `DoubleConsumer`.
+- `Stream<T>.mapToInt`, `mapToLong`, and `mapToDouble` use `ToIntFunction<T>`, `ToLongFunction<T>`, and `ToDoubleFunction<T>` respectively.
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ```java
 import java.util.stream.IntStream;
@@ -862,11 +862,11 @@ int result = IntStream.rangeClosed(1, 6)
 System.out.println(result); // 56 = 2² + 4² + 6²
 ```
 
-Về mặt target type, lambda trong `filter` là `IntPredicate`, còn lambda trong `map` là `IntUnaryOperator`.
+Regarding target types, the lambda in `filter` is an `IntPredicate`, and the lambda in `map` is an `IntUnaryOperator`.
 
-### 17.1. boxed() khi cần đối tượng
+### 17.1. `boxed()` when objects are needed
 
-Nếu API sau đó cần một `Stream<Integer>`, có thể chuyển qua `boxed()`:
+If a downstream API needs a `Stream<Integer>`, convert via `boxed()`:
 
 ```java
 import java.util.List;
@@ -879,16 +879,16 @@ List<Integer> values = IntStream.range(1, 4)
 System.out.println(values); // [1, 2, 3]
 ```
 
-Chỉ dùng `boxed()` khi cần làm việc với kiểu wrapper/reference. Việc chuyên biệt hóa primitive thường giúp tránh boxing không cần thiết, nhưng **không bảo đảm một pipeline luôn nhanh hơn**: hiệu suất phải đánh giá trên dữ liệu và JVM thực tế.
+Use `boxed()` only when working with wrapper/reference types is required. Primitive specialization helps avoid unnecessary boxing, though it **does not guarantee a pipeline is always faster**: performance must be evaluated on real data and JVM conditions.
 
-### 17.2. Tổng hợp dữ liệu bằng primitive pipeline
+### 17.2. Aggregating data with a primitive pipeline
 
 ```java
 record Line(String item, long unitPrice, int quantity) {}
 
 List<Line> lines = List.of(
-        new Line("Bút", 5_000L, 3),
-        new Line("Vở", 12_000L, 2)
+        new Line("Pen", 5_000L, 3),
+        new Line("Notebook", 12_000L, 2)
 );
 
 long total = lines.stream()
@@ -899,19 +899,19 @@ long total = lines.stream()
 System.out.println(total); // 39000
 ```
 
-`mapToLong` dùng contract giống `ToLongFunction<Line>`. Ở đây `Math.multiplyExact` phát hiện tràn số khi nhân từng dòng, nhưng `LongStream.sum()` **không kiểm tra overflow theo cách tương đương `Math.addExact`**. Nếu dữ liệu tiền có thể vượt giới hạn `long`, hãy chọn biểu diễn và phép cộng có kiểm tra thích hợp.
+`mapToLong` uses a contract matching `ToLongFunction<Line>`. Here `Math.multiplyExact` detects overflow when multiplying each line, but `LongStream.sum()` **does not check for overflow the way `Math.addExact` does**. If monetary totals could exceed `long` limits, choose an appropriate representation and overflow-checked addition.
 
-## 18. Ví dụ chạy được: phối hợp cả bốn vai trò và primitive specialization
+## 18. Runnable example: combining all four roles and primitive specializations
 
-Chương trình sau tự chứa trong file `FunctionalInterfacesDemo.java`. Nó áp dụng:
+The following program is self-contained in `FunctionalInterfacesDemo.java`. It applies:
 
-1. `Predicate<Item>` để chọn mặt hàng.
-2. `Function<Item, String>` để tạo nhãn hiển thị.
-3. `Consumer<String>` để xuất kết quả.
-4. `Supplier<String>` làm giá trị dự phòng.
-5. `ToLongFunction<Item>` để tính tiền từ một mặt hàng.
-6. `IntPredicate` và `IntUnaryOperator` qua `IntStream`.
-7. `ObjLongConsumer<String>` để in tên chỉ tiêu cùng giá trị `long`.
+1. `Predicate<Item>` to select items.
+2. `Function<Item, String>` to build display labels.
+3. `Consumer<String>` to print results.
+4. `Supplier<String>` as a fallback value.
+5. `ToLongFunction<Item>` to compute line totals from an item.
+6. `IntPredicate` and `IntUnaryOperator` via `IntStream`.
+7. `ObjLongConsumer<String>` to print a metric label along with its `long` value.
 
 ```java
 import java.util.List;
@@ -939,10 +939,10 @@ public class FunctionalInterfacesDemo {
 
     public static void main(String[] args) {
         List<Item> items = List.of(
-                new Item("Bút", 3, 5_000L),
-                new Item("Vở", 1, 12_000L),
-                new Item("Cặp", 2, 30_000L),
-                new Item("Tẩy", 2, 0L)
+                new Item("Pen", 3, 5_000L),
+                new Item("Notebook", 1, 12_000L),
+                new Item("Backpack", 2, 30_000L),
+                new Item("Eraser", 2, 0L)
         );
 
         Predicate<Item> bulk = item -> item.quantity() >= 2;
@@ -954,7 +954,7 @@ public class FunctionalInterfacesDemo {
 
         Consumer<String> output = System.out::println;
         Supplier<String> fallback =
-                () -> "Chưa có sản phẩm phù hợp";
+                () -> "No matching items yet";
 
         ToLongFunction<Item> lineTotal = item ->
                 Math.multiplyExact(
@@ -967,7 +967,7 @@ public class FunctionalInterfacesDemo {
                 .map(toLabel)
                 .toList();
 
-        output.accept("Đã chọn: " + labels);
+        output.accept("Selected: " + labels);
 
         long total = items.stream()
                 .filter(selected)
@@ -978,12 +978,12 @@ public class FunctionalInterfacesDemo {
                 (label, value) ->
                         System.out.println(label + ": " + value);
 
-        printAmount.accept("Tổng tiền (VND)", total);
+        printAmount.accept("Total amount (VND)", total);
 
         String firstOrFallback =
                 labels.stream().findFirst().orElseGet(fallback);
 
-        output.accept("Đầu tiên: " + firstOrFallback);
+        output.accept("First: " + firstOrFallback);
 
         IntPredicate even = n -> n % 2 == 0;
         IntUnaryOperator square = n -> n * n;
@@ -993,44 +993,44 @@ public class FunctionalInterfacesDemo {
                 .map(square)
                 .sum();
 
-        System.out.println("Điểm: " + score);
+        System.out.println("Score: " + score);
     }
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac FunctionalInterfacesDemo.java
 java FunctionalInterfacesDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Đã chọn: [Bút x3, Cặp x2]
-Tổng tiền (VND): 75000
-Đầu tiên: Bút x3
-Điểm: 56
+Selected: [Pen x3, Backpack x2]
+Total amount (VND): 75000
+First: Pen x3
+Score: 56
 ```
 
-### 18.1. Phân tích thiết kế
+### 18.1. Design analysis
 
-`Predicate<Item>` chỉ quan tâm điều kiện chọn hàng. `Function<Item, String>` xử lý trình bày nhãn. `ToLongFunction<Item>` tạo số tiền dưới dạng `long` để không phải trả `Long` wrapper. `Consumer<String>` xử lý hành động xuất, còn `Supplier<String>` chỉ được dùng khi tìm phần tử đầu tiên không thành công.
+`Predicate<Item>` concerns only item-selection conditions. `Function<Item, String>` handles label formatting. `ToLongFunction<Item>` produces amounts as `long` so no `Long` wrapper is returned. `Consumer<String>` handles output actions, and `Supplier<String>` is invoked only if finding the first element produces no match.
 
-Hai phép lọc và biến đổi được mô tả bằng functional interface nhưng không cần tự viết class riêng cho từng hành vi. Đồng thời, phép cộng tiền dùng `Math.addExact` bên trong `reduce` để phát hiện tràn số.
+Filtering and transformation are described using functional interfaces without needing dedicated classes for each behavior. Additionally, monetary summation uses `Math.addExact` inside `reduce` to detect overflow.
 
-### 18.2. Vì sao không biến mọi hành vi thành lambda?
+### 18.2. Why not turn every behavior into a lambda?
 
-Việc viết lambda không tự làm thiết kế tốt hơn. Nếu quy tắc nghiệp vụ trở nên phức tạp, cần nhiều dependency, nhiều nhánh kiểm tra hoặc thông báo lỗi chi tiết, nên đặt nó vào method/class có tên và hợp đồng rõ ràng rồi truyền qua method reference khi cần.
+Writing a lambda does not automatically make a design better. If business rules grow complex, require several dependencies, multiple validation branches, or detailed error messages, put them into a named method or class with an explicit contract and pass them via a method reference when needed.
 
-Ví dụ một method `isEligible(Item item)` trong service phù hợp có thể được truyền dưới dạng `service::isEligible` mà không cần nhồi logic vào một biểu thức lambda dài.
+For instance, an `isEligible(Item item)` method in a suitable service can be passed as `service::isEligible` without stuffing complex logic into a long lambda expression.
 
-## 19. Method reference và tương thích chữ ký
+## 19. Method references and signature compatibility
 
-Lambda có thể được thay bằng method reference khi biểu thức có thể liên kết trực tiếp đến một method/constructor phù hợp với target type.
+A lambda can be replaced by a method reference when the expression binds directly to a method or constructor matching the target type.
 
-| Lambda | Method reference tương ứng | Target type ví dụ |
+| Lambda | Corresponding method reference | Example target type |
 |---|---|---|
 | `s -> s.length()` | `String::length` | `ToIntFunction<String>` |
 | `s -> Integer.parseInt(s)` | `Integer::parseInt` | `ToIntFunction<String>` |
@@ -1039,7 +1039,7 @@ Lambda có thể được thay bằng method reference khi biểu thức có th�
 | `(a, b) -> Integer.sum(a, b)` | `Integer::sum` | `IntBinaryOperator` |
 | `size -> new String[size]` | `String[]::new` | `IntFunction<String[]>` |
 
-Ví dụ:
+Example:
 
 ```java
 ToIntFunction<String> length = String::length;
@@ -1047,47 +1047,47 @@ Supplier<List<String>> listFactory = ArrayList::new;
 IntBinaryOperator add = Integer::sum;
 ```
 
-Với method reference tới method instance chưa gắn receiver, ví dụ `String::length`, tham số đầu tiên của functional interface đóng vai trò **receiver**.
+With an unbound instance method reference such as `String::length`, the functional interface's first parameter acts as the **receiver**.
 
-Không phải method reference nào cũng có ý nghĩa trong mọi ngữ cảnh: compiler phải đối chiếu số đối số, kiểu tham số, kiểu kết quả, khả năng truy cập và quy tắc về exception của target SAM.
+Not every method reference makes sense in every context: the compiler must match argument count, parameter types, return type, accessibility, and exception rules of the target SAM.
 
-### 19.1. Overload và target type
+### 19.1. Overloads and target types
 
-Một lambda có thể tương thích với nhiều overload, khiến lời gọi trở nên mơ hồ.
+A lambda can match multiple overloads, making a call ambiguous.
 
 ```java
-// Minh họa API có overload:
+// Illustrating an overloaded API:
 // static void choose(Predicate<String> p) { ... }
 // static void choose(Function<String, Boolean> f) { ... }
 //
-// choose(s -> !s.isBlank()); // Có thể mơ hồ giữa hai target type.
+// choose(s -> !s.isBlank()); // Can be ambiguous between the two target types.
 ```
 
-Giải pháp là sử dụng biến có kiểu khai báo rõ hoặc ép kiểu có chủ đích ở lời gọi:
+The solution is to use a variable with an explicit type or an intentional cast at the call site:
 
 ```java
 Predicate<String> rule = s -> !s.isBlank();
 // choose(rule);
 ```
 
-Không nên sửa bằng cast raw hoặc unchecked cast. Hãy diễn đạt target type mong muốn.
+Do not fix it with raw casts or unchecked casts. State the intended target type explicitly.
 
-## 20. Checked exception và functional interface
+## 20. Checked exceptions and functional interfaces
 
-Các SAM tiêu chuẩn trong `java.util.function` nói chung **không khai báo checked exception** như `IOException`. Vì vậy, không thể tùy ý truyền method có checked exception vào `Function<T, R>` nếu chưa xử lý ngoại lệ.
+The standard SAMs in `java.util.function` generally **do not declare checked exceptions** such as `IOException`. Therefore, you cannot freely pass a method throwing a checked exception to `Function<T, R>` without handling the exception.
 
-Ví dụ sau không hợp lệ:
+The following example is invalid:
 
 ```java
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.function.Function;
 
-// Không biên dịch: Files.readString có thể ném IOException.
+// Does not compile: Files.readString may throw IOException.
 // Function<Path, String> reader = Files::readString;
 ```
 
-Một cách xử lý là đặt logic tại ranh giới thích hợp và chuyển exception theo một hợp đồng được thiết kế rõ:
+One approach is to place the logic at an appropriate boundary and translate the exception under a clearly designed contract:
 
 ```java
 import java.io.IOException;
@@ -1107,13 +1107,13 @@ static Function<Path, String> uncheckedReader() {
 }
 ```
 
-Ví dụ này **chuyển checked exception sang unchecked exception**; không làm lỗi I/O biến mất. Caller vẫn cần quyết định cách xử lý `UncheckedIOException`.
+This example **translates a checked exception into an unchecked exception**; it does not make I/O errors disappear. Callers still need to decide how to handle `UncheckedIOException`.
 
-Nếu checked exception là phần thiết yếu của API, một functional interface tùy chỉnh khai báo `throws` có thể đúng hơn việc ép mọi lỗi thành unchecked exception. Việc chọn cách nào cần phản ánh hợp đồng thực tế.
+If checked exceptions are an essential part of the API, a custom functional interface declaring `throws` may be more accurate than forcing every failure into an unchecked exception. The choice should reflect the actual contract.
 
-## 21. Captured variables và tính effectively final
+## 21. Captured variables and effective finality
 
-Lambda có thể đọc biến cục bộ từ phạm vi bao quanh khi biến đó là `final` hoặc **effectively final** (không bị gán lại).
+A lambda can read local variables from the enclosing scope when those variables are `final` or **effectively final** (never reassigned).
 
 ```java
 int minimum = 10;
@@ -1123,28 +1123,28 @@ Predicate<Integer> valid = n -> n >= minimum;
 System.out.println(valid.test(12)); // true
 ```
 
-Không hợp lệ:
+Invalid:
 
 ```java
 // int minimum = 10;
 // Predicate<Integer> valid = n -> n >= minimum;
-// minimum = 20; // Không biên dịch: minimum không effectively final.
+// minimum = 20; // Does not compile: minimum is not effectively final.
 ```
 
-Quy tắc này áp dụng cho **biến tham chiếu cục bộ**, không tự động làm bất biến trạng thái của đối tượng mà biến ấy trỏ đến. Một lambda có thể gọi method thay đổi đối tượng mutable được capture, nhưng phải cân nhắc thread safety và side effect.
+This rule applies to the **local reference variable**, not automatically making the state of the referenced object immutable. A lambda can invoke mutating methods on a captured mutable object, but thread safety and side effects must be considered.
 
-### 21.1. Stateful lambda trong parallel stream
+### 21.1. Stateful lambdas in parallel streams
 
-Ví dụ nên tránh:
+Example to avoid:
 
 ```java
-// Không nên dùng với parallel stream:
+// Avoid using with parallel streams:
 // List<Integer> result = new ArrayList<>();
 // IntStream.range(0, 1_000).parallel()
-//         .forEach(result::add); // ArrayList không thread-safe.
+//         .forEach(result::add); // ArrayList is not thread-safe.
 ```
 
-Thay vì sửa một collection dùng chung, hãy ưu tiên collector phù hợp hoặc biểu diễn kết quả bằng pipeline thuần:
+Instead of mutating a shared collection, prefer an appropriate collector or express the result via a pure pipeline:
 
 ```java
 List<Integer> result = IntStream.range(0, 1_000)
@@ -1153,20 +1153,20 @@ List<Integer> result = IntStream.range(0, 1_000)
         .toList();
 ```
 
-Cách này giao việc phối hợp kết quả cho pipeline, không cập nhật `ArrayList` dùng chung từ nhiều thread. Với bài toán cần thứ tự, hãy hiểu contract về encounter order của nguồn và thao tác terminal được dùng.
+This delegates result assembly to the pipeline rather than mutating a shared `ArrayList` from multiple threads. When ordering matters, verify the encounter-order contract of the source and terminal operation used.
 
-## 22. Generics, wildcard và variance trong chữ ký API
+## 22. Generics, wildcards, and variance in API signatures
 
-Dù một lambda có thể dùng trên subtype, `Predicate<Number>` không phải subtype trực tiếp của `Predicate<Integer>`: Java generics **bất biến** theo type argument. Các API chuẩn sử dụng wildcard để thể hiện linh hoạt đầu vào/đầu ra.
+Even though a lambda can operate on subtypes, `Predicate<Number>` is not a direct subtype of `Predicate<Integer>`: Java generics are **invariant** in their type arguments. Standard APIs use wildcards to express input/output flexibility.
 
-Ví dụ chữ ký phổ biến:
+Common signature examples:
 
-- `Stream<T>.filter(Predicate<? super T>)`: nhận một predicate có thể kiểm tra đối tượng kiểu `T`.
-- `Stream<T>.map(Function<? super T, ? extends R>)`: nhận đầu vào ở kiểu phù hợp và trả một subtype của `R`.
-- `Stream<T>.forEach(Consumer<? super T>)`: chấp nhận consumer xử lý được `T`.
-- `Optional<T>.orElseGet(Supplier<? extends T>)`: supplier có thể trả một subtype của `T`.
+- `Stream<T>.filter(Predicate<? super T>)`: accepts a predicate capable of testing objects of type `T`.
+- `Stream<T>.map(Function<? super T, ? extends R>)`: accepts inputs of a compatible type and returns a subtype of `R`.
+- `Stream<T>.forEach(Consumer<? super T>)`: accepts a consumer capable of processing `T`.
+- `Optional<T>.orElseGet(Supplier<? extends T>)`: supplier can return a subtype of `T`.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -1183,113 +1183,113 @@ List<Integer> kept = values.stream()
 System.out.println(kept); // [0, 3]
 ```
 
-`Predicate<Number>` xử lý được `Integer` vì `Integer extends Number`. Điều này hợp lệ nhờ `filter` nhận `Predicate<? super Integer>`; không cần ép kiểu thủ công.
+`Predicate<Number>` can handle `Integer` because `Integer extends Number`. This works because `filter` accepts `Predicate<? super Integer>`; no manual cast is needed.
 
-**Quy tắc gợi nhớ PECS** cũng có ích: các tham số làm nguồn dữ liệu thường dùng `? extends T`, còn nơi nhận và tiêu thụ dữ liệu thường dùng `? super T`. Hãy xem chữ ký cụ thể thay vì suy ra mọi method của `java.util.function` đều giống nhau.
+The **PECS mnemonic** is also helpful: parameters acting as data producers typically use `? extends T`, while parameters accepting and consuming data typically use `? super T`. Inspect the exact signature rather than assuming all `java.util.function` methods follow the same pattern.
 
-## 23. Chi phí boxing và giới hạn của tối ưu hóa
+## 23. Boxing costs and limits of optimization
 
-So sánh hai pipeline:
+Compare two pipelines:
 
 ```java
-// Có wrapper Integer trong kiểu Stream<Integer>.
+// Uses Integer wrappers in Stream<Integer>.
 long sum1 = java.util.stream.IntStream.range(0, 1000)
         .boxed()
         .filter(n -> n % 2 == 0)
         .mapToLong(Integer::longValue)
         .sum();
 
-// Ở mức chữ ký, giữ dữ liệu ở dạng int lâu hơn.
+// At the signature level, keeps data as int longer.
 long sum2 = java.util.stream.IntStream.range(0, 1000)
         .filter(n -> n % 2 == 0)
         .asLongStream()
         .sum();
 ```
 
-Cả hai đều tính tổng các số chẵn trong khoảng từ 0 đến 999. Pipeline thứ hai tránh nhu cầu chuyển sang `Stream<Integer>` ở mức API.
+Both compute the sum of even numbers from 0 to 999. The second pipeline avoids converting to `Stream<Integer>` at the API level.
 
-Tuy nhiên, **không khẳng định mỗi giá trị boxing nhất thiết tạo một object mới**, hoặc mọi primitive stream đều nhanh hơn đáng kể. JVM có caching, escape analysis và tối ưu hóa khác; hiệu suất phụ thuộc workload, JDK, JIT và môi trường chạy.
+However, **do not claim that every boxed value necessarily allocates a new object**, or that every primitive stream is dramatically faster. The JVM performs caching, escape analysis, and other optimizations; performance depends on workload, JDK, JIT, and runtime environment.
 
-Khi hiệu năng quan trọng, đo bằng công cụ benchmark phù hợp (ví dụ JMH) thay vì dựa trên giả định từ tên interface. Trước hết hãy chọn API có ngữ nghĩa rõ ràng.
+When performance matters, measure with a proper benchmarking tool (such as JMH) instead of relying on assumptions from interface names. First and foremost, choose the API with the clearest semantics.
 
-## 24. Những lỗi thường gặp
+## 24. Common mistakes
 
-| Sai lầm | Vì sao sai hoặc rủi ro | Cách tránh |
+| Mistake | Why it is wrong or risky | How to avoid it |
 |---|---|---|
-| Nhầm `Predicate` với `Function<T, Boolean>` | Predicate có SAM trả primitive `boolean`; Function trả object `Boolean` | Chọn theo ngữ nghĩa, chú ý boxing |
-| Dùng `Consumer` khi cần giá trị trả về | `accept` trả `void` | Dùng Function hoặc operator |
-| Cho rằng `Supplier` tự memoize | `get` không có hợp đồng caching | Tự thiết kế cache/lazy holder khi cần |
-| Nghĩ `Supplier` mặc định chạy bất đồng bộ | Interface không quyết định thời điểm/thread thực thi | Xem API gọi supplier, ví dụ CompletableFuture |
-| Đảo thứ tự `compose` và `andThen` | Hai phép có thứ tự đánh giá khác nhau | Viết `f.andThen(g) = g(f(x))` |
-| Đặt predicate không an toàn với null trước `and` | Short-circuit chỉ bảo vệ vế phải | Đặt kiểm tra null ở trước |
-| Dùng `forEach` để sửa dữ liệu dùng chung trong parallel stream | Race condition và thứ tự không bảo đảm | Dùng collector/terminal operation phù hợp |
-| Cho rằng `Consumer.andThen` vẫn chạy phần sau khi phần đầu lỗi | Nếu đầu tiên ném exception, phần sau không chạy | Xử lý lỗi theo contract |
-| Dùng `Function<String, Integer>` trong pipeline số học lớn dù chỉ cần `int` | Có thể boxing/unboxing | Cân nhắc `ToIntFunction` và `IntStream` |
-| Nhầm `IntFunction<R>` với `ToIntFunction<T>` | Một loại nhận primitive, loại còn lại trả primitive | Đọc chữ ký `apply` / `applyAsInt` |
-| Gọi `get()` trên `IntSupplier` | SAM đúng là `getAsInt()` | Dùng tên method chuyên biệt |
-| Nghĩ `BooleanSupplier` là `Supplier<Boolean>` | Hai interface khác nhau | Chuyển qua lambda/method reference nếu cần |
-| Dùng lambda với checked exception chưa xử lý | SAM không khai báo checked exception tương ứng | Xử lý lỗi hoặc định nghĩa interface có `throws` |
-| Capture biến cục bộ rồi gán lại | Biến không còn effectively final | Dùng biến không thay đổi hoặc thiết kế trạng thái rõ ràng |
-| Kỳ vọng method reference luôn suy luận được | Có thể thiếu target type hoặc overload mơ hồ | Khai báo kiểu rõ |
-| Xem lambda là thread-safe vì cú pháp ngắn | Mutable captured state vẫn có thể race | Thiết kế bất biến hoặc đồng bộ phù hợp |
-| Quên contract của `Map.computeIfAbsent` | Mapping function có thể không chạy hoặc trả null | Thiết kế function an toàn và hiểu Map implementation |
+| Confusing `Predicate` with `Function<T, Boolean>` | `Predicate`'s SAM returns primitive `boolean`; `Function` returns `Boolean` | Choose by semantics and watch boxing |
+| Using `Consumer` when a return value is needed | `accept` returns `void` | Use `Function` or an operator |
+| Assuming `Supplier` memoizes automatically | `get` has no caching contract | Build a cache or lazy holder explicitly when needed |
+| Thinking `Supplier` runs asynchronously by default | The interface dictates neither timing nor thread | Check the API calling the supplier, e.g., `CompletableFuture` |
+| Swapping `compose` and `andThen` order | The two operations have opposite evaluation orders | Remember `f.andThen(g) = g(f(x))` |
+| Placing a null-unsafe predicate first in `and` | Short-circuiting protects only the right-hand side | Put the null check first |
+| Using `forEach` to mutate shared data in a parallel stream | Race conditions and unguaranteed order | Use an appropriate collector or terminal operation |
+| Assuming `Consumer.andThen` runs the second action after the first fails | If the first throws an exception, the second does not run | Handle errors per contract |
+| Using `Function<String, Integer>` in heavy numeric pipelines when `int` suffices | Potential boxing/unboxing | Consider `ToIntFunction` and `IntStream` |
+| Confusing `IntFunction<R>` with `ToIntFunction<T>` | One takes a primitive; the other returns a primitive | Read the `apply` / `applyAsInt` signatures |
+| Calling `get()` on `IntSupplier` | The actual SAM is `getAsInt()` | Use the specialized method name |
+| Thinking `BooleanSupplier` is a `Supplier<Boolean>` | They are two unrelated interfaces | Adapt via a lambda or method reference if needed |
+| Using a lambda with unhandled checked exceptions | The SAM does not declare the checked exception | Handle the error or define a `throws`-capable interface |
+| Capturing a local variable and reassigning it | The variable is no longer effectively final | Use an unchanged variable or design state explicitly |
+| Expecting method references to always be inferred | May lack a target type or have ambiguous overloads | Declare types explicitly |
+| Assuming lambdas are thread-safe due to short syntax | Mutable captured state can still race | Design immutability or proper synchronization |
+| Forgetting the `Map.computeIfAbsent` contract | Mapping function may not run or may return null | Write safe functions and understand the Map implementation |
 
-## 25. Bài tập thực hành
+## 25. Practice exercises
 
-### Bài 1: Predicate và short-circuit
+### Exercise 1: `Predicate` and short-circuiting
 
-Tạo `Predicate<String>` kiểm tra chuỗi khác null, không blank và dài không quá 50 ký tự. Sử dụng `and` để kết hợp, bảo đảm đầu vào null không gây `NullPointerException`. Kiểm tra với `null`, `""`, `"Java"` và chuỗi dài 51 ký tự.
+Create a `Predicate<String>` that checks a string is non-null, non-blank, and at most 50 characters long. Use `and` to compose them, ensuring `null` input does not throw `NullPointerException`. Test with `null`, `""`, `"Java"`, and a 51-character string.
 
-### Bài 2: Function compose và andThen
+### Exercise 2: `Function` `compose` and `andThen`
 
-Viết `Function<String, Integer>` parse số và `Function<Integer, Integer>` nhân đôi. Tạo một function bằng `andThen` và một function bằng `compose`, kiểm tra cả hai với `"21"`. Thử `"abc"`, giải thích exception phát sinh ở bước nào.
+Write a `Function<String, Integer>` that parses a number and a `Function<Integer, Integer>` that doubles it. Create one function with `andThen` and one with `compose`, and test both with `"21"`. Try `"abc"`, and explain at which step the exception occurs.
 
-### Bài 3: Consumer kết hợp
+### Exercise 3: Composing `Consumer`
 
-Tạo hai `Consumer<String>`: một ghi nhãn "START" và chuỗi, một ghi nhãn "END" và độ dài chuỗi. Ghép bằng `andThen`. Sau đó làm consumer đầu tiên ném exception để quan sát consumer thứ hai có chạy không.
+Create two `Consumer<String>` instances: one printing `"START"` and the string, the other printing `"END"` and the string's length. Chain them with `andThen`. Then make the first consumer throw an exception to observe whether the second consumer runs.
 
-### Bài 4: Supplier và Optional
+### Exercise 4: `Supplier` and `Optional`
 
-Viết method dự phòng có thể quan sát được (ví dụ in log "Generating default"). So sánh `Optional.of("value").orElse(...)` với `orElseGet(...)`; mô tả số lần fallback được gọi khi Optional có giá trị và khi Optional rỗng.
+Write an observable fallback method (for example, logging `"Generating default"`). Compare `Optional.of("value").orElse(...)` with `orElseGet(...)`; describe how many times the fallback is called when the `Optional` has a value and when it is empty.
 
-### Bài 5: Primitive Predicate và Operator
+### Exercise 5: Primitive `Predicate` and `Operator`
 
-Dùng `IntStream.rangeClosed(1, 100)`, một `IntPredicate` chọn số chia hết cho 3, một `IntUnaryOperator` tính bình phương, rồi tính tổng bằng `sum()`. Giải thích vì sao phép biến đổi không cần `Integer` theo chữ ký của các interface này.
+Using `IntStream.rangeClosed(1, 100)`, an `IntPredicate` selecting numbers divisible by 3, and an `IntUnaryOperator` squaring values, compute the sum using `sum()`. Explain why the transformation does not need `Integer` according to these interfaces' signatures.
 
-### Bài 6: IntFunction và ToIntFunction
+### Exercise 6: `IntFunction` and `ToIntFunction`
 
-Tạo `IntFunction<String[]>` nhận độ dài và tạo mảng `String[]`. Tạo `ToIntFunction<String>` trả độ dài chuỗi. Giải thích đâu là kiểu đầu vào và đầu ra nguyên thủy ở từng trường hợp.
+Create an `IntFunction<String[]>` taking a length and allocating a `String[]` array. Create a `ToIntFunction<String>` returning string length. Explain which side is the primitive input and which is the primitive output in each case.
 
-### Bài 7: BiFunction và ObjLongConsumer
+### Exercise 7: `BiFunction` and `ObjLongConsumer`
 
-Dùng `ToLongBiFunction<Long, Integer>` tính tổng tiền dòng hàng bằng `Math.multiplyExact`. Dùng `ObjLongConsumer<String>` in tên mặt hàng và tổng tiền dưới dạng `long`. Thử giá trị lớn để quan sát cách phát hiện overflow.
+Use `ToLongBiFunction<Long, Integer>` to compute a line-item total with `Math.multiplyExact`. Use `ObjLongConsumer<String>` to print the item name and total as a `long`. Try large values to observe overflow detection.
 
-### Bài 8: Refactor một pipeline
+### Exercise 8: Refactoring a pipeline
 
-Cho một danh sách record `Student(String name, int score)`. Dùng `Predicate<Student>` lọc điểm từ 60 trở lên, `Function<Student, String>` lấy tên và `Consumer<String>` in kết quả. Sau đó tính tổng điểm bằng `mapToInt(Student::score).sum()` và giải thích lựa chọn `ToIntFunction` của `mapToInt`.
+Given a list of `Student(String name, int score)` records, use `Predicate<Student>` to filter scores of 60 or higher, `Function<Student, String>` to extract names, and `Consumer<String>` to print the results. Then compute the total score with `mapToInt(Student::score).sum()` and explain why `mapToInt` uses `ToIntFunction`.
 
-### Bài 9: Interface tự định nghĩa khi có checked exception
+### Exercise 9: Custom interface for checked exceptions
 
-Giả sử cần đọc file và giữ nguyên `IOException` ở hợp đồng. Thiết kế functional interface chỉ có một abstract method `read(Path) throws IOException`. Viết lambda triển khai và so sánh nó với việc buộc dùng `Function<Path, String>`.
+Suppose you need to read a file and preserve `IOException` in the contract. Design a functional interface with a single abstract method `read(Path) throws IOException`. Write an implementing lambda and compare it with forcing `Function<Path, String>`.
 
-### Bài 10: Chọn đúng interface
+### Exercise 10: Choosing the right interface
 
-Đối với các hành vi sau, chọn interface chính xác và tên SAM: kiểm tra số `double` hữu hạn, đổi `long` thành `double`, tạo timestamp `long`, ghi một số `int`, tính giá trị lớn nhất của hai số `int` và chuyển một `String` thành `int`. Giải thích khi nào wrapper type là cần thiết.
+For each behavior below, select the exact interface and SAM name: checking whether a `double` is finite, converting `long` to `double`, producing a `long` timestamp, logging an `int`, computing the maximum of two `int` values, and converting a `String` to `int`. Explain when wrapper types are necessary.
 
-## 26. Tóm tắt
+## 26. Summary
 
-Bốn functional interface chính có thể ghi nhớ như sau:
+The four core functional interfaces can be remembered as follows:
 
-- **`Predicate<T>` — `test(T)`**: trả `boolean` để mô tả điều kiện; hỗ trợ `and`, `or` và `negate`.
-- **`Function<T, R>` — `apply(T)`**: biến đổi dữ liệu; hỗ trợ `compose`, `andThen` và `identity`.
-- **`Consumer<T>` — `accept(T)`**: thực hiện hành động không trả kết quả; có `andThen`.
-- **`Supplier<T>` — `get()`**: cung cấp giá trị không nhận đối số, phù hợp với dữ liệu dự phòng hoặc factory theo nhu cầu.
+- **`Predicate<T>` — `test(T)`**: returns `boolean` to describe a condition; supports `and`, `or`, and `negate`.
+- **`Function<T, R>` — `apply(T)`**: transforms data; supports `compose`, `andThen`, and `identity`.
+- **`Consumer<T>` — `accept(T)`**: performs an action returning no result; provides `andThen`.
+- **`Supplier<T>` — `get()`**: supplies a value taking no arguments, suitable for fallbacks or on-demand factories.
 
-Các biến thể như `BiPredicate`, `BiFunction`, `BiConsumer`, `UnaryOperator` và `BinaryOperator` mô tả chính xác hơn số lượng tham số và mối quan hệ kiểu. Các interface nguyên thủy (`IntPredicate`, `ToLongFunction`, `IntUnaryOperator`, `IntConsumer`, `IntSupplier`, `ObjLongConsumer`...) giúp giữ `int`, `long` và `double` trong chữ ký khi cần, đồng thời cải thiện tính rõ ràng của các pipeline số học.
+Variants such as `BiPredicate`, `BiFunction`, `BiConsumer`, `UnaryOperator`, and `BinaryOperator` express parameter counts and type relationships more precisely. Primitive interfaces (`IntPredicate`, `ToLongFunction`, `IntUnaryOperator`, `IntConsumer`, `IntSupplier`, `ObjLongConsumer`, etc.) preserve `int`, `long`, and `double` in signatures when needed while improving clarity in numeric pipelines.
 
-Chọn interface dựa trên **hợp đồng hành vi**, không dựa vào thói quen viết lambda. Hãy chú ý null, short-circuit, thứ tự composition, checked exception, biến bị capture, side effect và khả năng chạy song song. Khi cần tối ưu hiệu năng, primitive specialization là công cụ hữu ích nhưng không thay thế việc đo đạc thực tế.
+Choose an interface based on the **behavioral contract**, not out of habit when writing lambdas. Pay attention to nulls, short-circuiting, composition order, checked exceptions, captured variables, side effects, and potential parallel execution. When performance optimization matters, primitive specialization is a useful tool, though it never replaces actual measurement.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 27 API — java.util.function (package summary)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/package-summary.html)
 - [Java SE 27 API — Predicate](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/function/Predicate.html)

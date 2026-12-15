@@ -1,27 +1,27 @@
-# Khai báo biến cục bộ không tên và yêu cầu về biểu thức khởi tạo
+# Unnamed Local Variable Declarations and Initializer Requirements
 
-Từ Java 22, bạn có thể khai báo một biến cục bộ bằng ký tự gạch dưới `_` khi chương trình cần tạo biến nhưng không cần đọc giá trị của biến đó. Cú pháp này thuộc tính năng **Unnamed Variables and Patterns**, được chuẩn hóa qua JEP 456. Trong Java SE 22, đây là tính năng chính thức, vì vậy chương trình không cần bật preview feature.
+Starting in Java 22, you can declare a local variable using the underscore character `_` when the program needs to create a variable without needing to read its value. This syntax belongs to the **Unnamed Variables and Patterns** feature, standardized via JEP 456. In Java SE 22, this is a permanent feature, so programs do not need to enable preview features.
 
-Bài học này tập trung vào biến cục bộ không tên và quy tắc khởi tạo của chúng. Cùng ký tự `_` còn được dùng trong unnamed patterns; pattern có quy tắc khớp dữ liệu riêng, không phải một khai báo biến thông thường.
+This lesson focuses on unnamed local variables and their initialization rules. The same `_` character is also used in unnamed patterns; patterns have their own data-matching rules and are not ordinary variable declarations.
 
-## 1. Biến cục bộ không tên là gì?
+## 1. What Is an Unnamed Local Variable?
 
-Biến cục bộ không tên là một biến được khai báo và khởi tạo nhưng không có tên để chương trình tham chiếu. Thay vì đặt tên như `result`, `item` hoặc `ignored`, ta viết `_`:
+An unnamed local variable is a variable that is declared and initialized without a name for the program to reference. Instead of naming it `result`, `item`, or `ignored`, we write `_`:
 
 ```java
 int _ = calculateTotal();
 ```
 
-Biểu thức `calculateTotal()` vẫn được thực thi và giá trị trả về được gán cho biến không tên. Tuy nhiên, chương trình không thể đọc giá trị đó ở câu lệnh tiếp theo vì `_` không tạo ra một tên có thể tham chiếu.
+The expression `calculateTotal()` is still executed and the return value is assigned to the unnamed variable. However, the program cannot read that value in subsequent statements because `_` does not create a referenceable name.
 
 ```java
 int _ = calculateTotal();
-System.out.println(_); // Lỗi biên dịch: không thể tham chiếu biến không tên
+System.out.println(_); // Compile error: cannot reference unnamed variable
 ```
 
-`_` là từ khóa dành riêng của Java từ Java 9. Từ Java 22, nó được phép xuất hiện trong một số ngữ cảnh khai báo biến và pattern được quy định rõ. Không thể dùng `_` làm tên tùy ý cho field, tham số method hoặc tham số constructor.
+`_` has been a reserved keyword in Java since Java 9. Since Java 22, it is allowed to appear in certain well-defined variable declaration and pattern contexts. You cannot use `_` as an arbitrary name for fields, method parameters, or constructor parameters.
 
-Vì biến không tên không đưa một tên vào phạm vi khai báo, cùng một block có thể chứa nhiều biến không tên, kể cả khi kiểu của chúng khác nhau:
+Because an unnamed variable does not introduce a name into scope, the same block can contain multiple unnamed variables, even when their types differ:
 
 ```java
 void process() {
@@ -31,21 +31,21 @@ void process() {
 }
 ```
 
-Các khai báo trên độc lập với nhau. Chúng không xung đột tên vì không có tên biến nào được thêm vào scope. Điều này hữu ích khi mỗi thao tác cần được thực hiện nhưng kết quả không được sử dụng.
+The declarations above are independent of each other. They do not cause name conflicts because no variable name is added to scope. This is useful when each operation needs to be performed without using its result.
 
-## 2. Những vị trí có thể khai báo biến cục bộ không tên
+## 2. Positions Where Unnamed Local Variables Can Be Declared
 
-Java cho phép khai báo biến cục bộ không tên trong các vị trí khai báo local variable được quy định trong ngôn ngữ:
+Java allows declaring unnamed local variables in the local variable declaration positions specified by the language:
 
-| Vị trí | Ví dụ | Giá trị được cung cấp như thế nào? |
+| Position | Example | How the Value Is Provided |
 | --- | --- | --- |
-| Câu lệnh khai báo biến trong block | `Order _ = loadOrder();` | Biểu thức khởi tạo ở bên phải dấu `=` |
-| Phần khởi tạo của vòng lặp `for` cơ bản | `for (int _ = begin(); ... )` | Biểu thức khởi tạo của vòng lặp |
-| Biến lặp của enhanced `for` | `for (Order _ : orders)` | Phần tử hiện tại của iterable hoặc array |
-| Khai báo resource trong try-with-resources | `try (var _ = acquireLock())` | Biểu thức tạo resource |
-| Type pattern | `if (value instanceof String _)` | Giá trị được khớp với pattern |
+| Variable declaration statement in a block | `Order _ = loadOrder();` | Initializer expression on the right-hand side of `=` |
+| Initialization section of a basic `for` loop | `for (int _ = begin(); ... )` | Initialization expression of the loop |
+| Iteration variable of an enhanced `for` | `for (Order _ : orders)` | Current element of the iterable or array |
+| Resource declaration in try-with-resources | `try (var _ = acquireLock())` | Resource-creation expression |
+| Type pattern | `if (value instanceof String _)` | Value matched against the pattern |
 
-Ví dụ enhanced `for` dưới đây đếm số phần tử mà không cần dùng giá trị của từng phần tử:
+The enhanced `for` example below counts the number of elements without needing the value of each element:
 
 ```java
 static int countOrders(Iterable<Order> orders) {
@@ -59,9 +59,9 @@ static int countOrders(Iterable<Order> orders) {
 }
 ```
 
-Mỗi lượt lặp, phần tử hiện tại được gán cho biến lặp không tên. Thân vòng lặp chỉ tăng bộ đếm nên không cần một tên như `order`.
+On each iteration, the current element is assigned to the unnamed loop variable. The loop body only increments the counter, so a name like `order` is unnecessary.
 
-Trong try-with-resources, biến không tên vẫn giữ nguyên cơ chế quản lý tài nguyên. Ví dụ, giả sử `acquireLock()` trả về một đối tượng guard triển khai `AutoCloseable`:
+In try-with-resources, an unnamed variable preserves the resource management mechanism. For instance, suppose `acquireLock()` returns a guard object that implements `AutoCloseable`:
 
 ```java
 try (var _ = acquireLock()) {
@@ -69,9 +69,9 @@ try (var _ = acquireLock()) {
 }
 ```
 
-Java gọi `close()` cho resource khi rời khỏi block, kể cả khi block kết thúc do exception. Chương trình không cần tên biến nếu không gọi trực tiếp phương thức nào khác trên guard.
+Java calls `close()` on the resource upon exiting the block, even if the block terminates due to an exception. The program does not need a variable name if it does not directly call any other methods on the guard.
 
-Các tham số `catch` và tham số lambda cũng có thể không tên, nhưng chúng là những ngữ cảnh khai báo riêng. Ví dụ:
+`catch` parameters and lambda parameters can also be unnamed, though they are distinct declaration contexts. For example:
 
 ```java
 import java.util.function.BiConsumer;
@@ -81,7 +81,7 @@ class UnnamedParametersExample {
         try {
             performOptionalOperation();
         } catch (UnsupportedOperationException _) {
-            // Bỏ qua loại exception này theo chính sách của ứng dụng.
+            // Ignore this exception type per application policy.
         }
 
         BiConsumer<String, Integer> logger = (_, code) ->
@@ -92,26 +92,26 @@ class UnnamedParametersExample {
 }
 ```
 
-Trong lambda, nếu khai báo kiểu tường minh hoặc dùng `var` cho một tham số thì các tham số còn lại phải tuân theo cùng kiểu hình thức khai báo theo quy tắc lambda của Java. Dùng `_` giúp thể hiện rõ tham số đầu tiên được nhận nhưng không được sử dụng.
+In a lambda, if an explicit type or `var` is declared for one parameter, the remaining parameters must follow the same formal declaration style under Java's lambda rules. Using `_` clearly indicates that the first parameter is accepted but unused.
 
-## 3. Quy tắc bắt buộc có initializer
+## 3. Mandatory Initializer Rule
 
-Điểm quan trọng của biến cục bộ không tên là: trong một số vị trí, khai báo bắt buộc phải có biểu thức khởi tạo. Quy tắc này chặt hơn khai báo biến cục bộ có tên.
+An important aspect of unnamed local variables is that in certain positions, the declaration must include an initializer expression. This rule is stricter than for named local variable declarations.
 
-### 3.1. Khai báo trong block phải có initializer
+### 3.1. Block Declarations Must Have an Initializer
 
-Khi khai báo biến cục bộ không tên trực tiếp trong block, phải khởi tạo biến ngay tại khai báo:
+When declaring an unnamed local variable directly in a block, the variable must be initialized at the declaration:
 
 ```java
 void example() {
-    int _ = calculateValue();  // Hợp lệ
-    String _ = readMessage();  // Hợp lệ
+    int _ = calculateValue();  // Valid
+    String _ = readMessage();  // Valid
 
-    // int _;                  // Lỗi biên dịch: thiếu initializer
+    // int _;                  // Compile error: missing initializer
 }
 ```
 
-Với biến có tên, Java cho phép khai báo trước rồi gán sau, miễn là mọi lần đọc đều được bảo đảm đã gán giá trị (definite assignment):
+For named variables, Java allows declaring first and assigning later, provided that every read is guaranteed to be assigned (definite assignment):
 
 ```java
 void example() {
@@ -121,11 +121,11 @@ void example() {
 }
 ```
 
-Không thể áp dụng cách này cho biến không tên. Sau khai báo, chương trình không có tên để thực hiện phép gán tiếp theo. Vì vậy, Java quy định khai báo không tên trong block phải có initializer ngay từ đầu.
+This approach cannot be applied to unnamed variables. After the declaration, the program has no name to perform a subsequent assignment. Therefore, Java mandates that an unnamed declaration in a block have an initializer from the start.
 
-### 3.2. Khai báo trong phần khởi tạo của basic `for` cũng phải có initializer
+### 3.2. Declarations in Basic `for` Initialization Must Also Have an Initializer
 
-Quy tắc tương tự áp dụng cho biến không tên được khai báo trong phần khởi tạo của vòng lặp `for` cơ bản:
+A similar rule applies to unnamed variables declared in the initialization section of a basic `for` loop:
 
 ```java
 for (int _ = initializeCounter(); hasNext(); advance()) {
@@ -133,19 +133,19 @@ for (int _ = initializeCounter(); hasNext(); advance()) {
 }
 ```
 
-`initializeCounter()` được gọi đúng một lần khi bắt đầu vòng lặp. Giá trị trả về được gán cho biến không tên và không được sử dụng. Khai báo sau không hợp lệ vì thiếu initializer:
+`initializeCounter()` is called exactly once when the loop starts. Its return value is assigned to the unnamed variable and is not used. The following declaration is invalid because it lacks an initializer:
 
 ```java
-for (int _; hasNext(); advance()) { // Lỗi biên dịch
+for (int _; hasNext(); advance()) { // Compile error
     processNext();
 }
 ```
 
-Quy tắc này được áp dụng riêng cho khai báo không tên. Với một biến có tên, việc không viết initializer có thể hợp lệ nếu quy tắc definite assignment vẫn được thỏa mãn.
+This rule applies specifically to unnamed declarations. With a named variable, omitting the initializer can be valid if the definite assignment rules are still satisfied.
 
-### 3.3. Enhanced `for` và try-with-resources có cách khởi tạo riêng
+### 3.3. Enhanced `for` and Try-with-Resources Have Their Own Initialization Rules
 
-Trong enhanced `for`, giá trị của biến lặp được cung cấp bởi phần tử của array hoặc iterable ở mỗi lượt lặp. Do đó, cú pháp không có initializer `=`:
+In an enhanced `for`, the value of the iteration variable is supplied by the element of the array or iterable on each iteration. Thus, the syntax has no `=` initializer:
 
 ```java
 for (var _ : orders) {
@@ -153,7 +153,7 @@ for (var _ : orders) {
 }
 ```
 
-Trong try-with-resources, khai báo resource phải có biểu thức khởi tạo hoặc tham chiếu đến resource đã tồn tại theo cú pháp try-with-resources. Với resource không tên, thường dùng dạng khai báo có initializer:
+In try-with-resources, a resource declaration must have an initializer expression or reference an existing resource per try-with-resources syntax. For an unnamed resource, a declaration with an initializer is typically used:
 
 ```java
 try (var _ = openResource()) {
@@ -161,15 +161,15 @@ try (var _ = openResource()) {
 }
 ```
 
-Với pattern, giá trị được khớp và gán theo quy tắc pattern matching. Unnamed pattern không tạo biến để đọc, nên không có biểu thức khởi tạo theo cách của local variable declaration statement.
+For patterns, values are matched and bound according to pattern matching rules. Unnamed patterns do not create variables to read, so they have no initializer expression in the manner of a local variable declaration statement.
 
-## 4. Dùng kiểu tường minh và `var`
+## 4. Using Explicit Types and `var`
 
-Biến không tên có thể khai báo với kiểu cụ thể hoặc dùng `var` để trình biên dịch suy luận kiểu từ initializer.
+Unnamed variables can be declared with an explicit type or using `var` so the compiler infers the type from the initializer.
 
-### 4.1. Khai báo với kiểu tường minh
+### 4.1. Declaring with an Explicit Type
 
-Khi kiểu dữ liệu đã rõ, có thể ghi kiểu trực tiếp:
+When the data type is clear, it can be written directly:
 
 ```java
 int _ = computeScore();
@@ -177,39 +177,39 @@ String _ = readLabel();
 int[] _ = {10, 20, 30};
 ```
 
-Với kiểu mảng, có thể dùng array initializer vì kiểu phần tử và kiểu mảng đã được khai báo tường minh.
+For array types, an array initializer can be used because the element type and array type are explicitly declared.
 
-### 4.2. Khai báo bằng `var`
+### 4.2. Declaring with `var`
 
-`var` yêu cầu initializer để trình biên dịch xác định kiểu. Quy tắc này vẫn áp dụng khi tên biến là `_`:
+`var` requires an initializer so the compiler can determine the type. This rule still applies when the variable name is `_`:
 
 ```java
-var _ = computeScore();       // Suy luận thành kiểu int nếu phương thức trả về int
-var _ = readLabel();          // Suy luận theo kiểu trả về của readLabel()
-var _ = new int[] {10, 20};   // Hợp lệ: initializer là biểu thức tạo mảng
+var _ = computeScore();       // Inferred as int if the method returns int
+var _ = readLabel();          // Inferred from the return type of readLabel()
+var _ = new int[] {10, 20};   // Valid: initializer is an array creation expression
 ```
 
-Khai báo bằng `var` phải tuân thủ các giới hạn sau:
+Declarations using `var` must obey the following restrictions:
 
-- Chỉ khai báo một biến trong một declarator; `var _ = 1, _ = 2;` và `var first = 1, second = 2;` đều không hợp lệ.
-- Phải có initializer; `var _;` không hợp lệ.
-- Không thêm cặp dấu ngoặc vuông vào phần khai báo biến, ví dụ `var _[] = ...` không hợp lệ.
-- Initializer không thể là array initializer độc lập. `var _ = {1, 2};` không hợp lệ; hãy dùng `var _ = new int[] {1, 2};`.
-- Kiểu của initializer phải suy luận được. `var _ = null;` không hợp lệ vì `null` không cung cấp một kiểu cụ thể để suy luận.
-- Lambda expression và method reference đứng độc lập cũng không thể làm initializer cho `var` vì chúng cần một target type, ví dụ `var _ = () -> 42;` không hợp lệ.
+- Declare only one variable per declarator; `var _ = 1, _ = 2;` and `var first = 1, second = 2;` are both invalid.
+- Must have an initializer; `var _;` is invalid.
+- Do not add square brackets to the variable declaration part, e.g. `var _[] = ...` is invalid.
+- The initializer cannot be a standalone array initializer. `var _ = {1, 2};` is invalid; use `var _ = new int[] {1, 2};`.
+- The type of the initializer must be inferable. `var _ = null;` is invalid because `null` provides no concrete type to infer.
+- Standalone lambda expressions and method references also cannot serve as initializers for `var` because they require a target type; for example, `var _ = () -> 42;` is invalid.
 
-Các giới hạn này là quy tắc chung của local variable dùng `var`, không phải ngoại lệ riêng cho `_`.
+These restrictions are general rules for local variables using `var`, not special exceptions for `_`.
 
-## 5. Điều gì xảy ra khi initializer được thực thi?
+## 5. What Happens When the Initializer Is Executed?
 
-Biến không tên không làm mất tác dụng phụ của biểu thức khởi tạo. Khi câu lệnh khai báo được thực thi:
+An unnamed variable does not suppress the side effects of the initializer expression. When the declaration statement is executed:
 
-1. Java đánh giá biểu thức initializer.
-2. Nếu biểu thức hoàn tất bình thường, giá trị của nó được gán cho biến không tên.
-3. Chương trình không thể đọc giá trị thông qua `_` ở các câu lệnh sau.
-4. Nếu initializer ném exception, câu lệnh khai báo kết thúc đột ngột theo exception đó.
+1. Java evaluates the initializer expression.
+2. If the expression completes normally, its value is assigned to the unnamed variable.
+3. The program cannot read the value via `_` in subsequent statements.
+4. If the initializer throws an exception, the declaration statement completes abruptly with that exception.
 
-Ví dụ:
+Example:
 
 ```java
 static int writeAuditRecord(Request request) {
@@ -223,28 +223,28 @@ void handle(Request request) {
 }
 ```
 
-`writeAuditRecord` vẫn chạy và ghi audit. Giá trị `int` trả về được bỏ qua. Nếu phương thức ném exception, `continueProcessing` sẽ không chạy trừ khi exception được xử lý ở nơi phù hợp.
+`writeAuditRecord` still runs and writes the audit record. The returned `int` value is discarded. If the method throws an exception, `continueProcessing` will not run unless the exception is handled appropriately.
 
-Nếu một lời gọi method có thể viết trực tiếp thành expression statement và không cần khai báo biến, cách viết ngắn hơn thường dễ đọc hơn:
+If a method call can be written directly as an expression statement and does not need a variable declaration, the shorter form is usually easier to read:
 
 ```java
 writeAuditRecord(request);
 ```
 
-Hãy dùng biến không tên khi vị trí cú pháp cần một khai báo hoặc khi khai báo làm rõ ý định bỏ qua kết quả, chẳng hạn biến lặp, resource hoặc tham số không dùng.
+Use an unnamed variable when the syntactic position requires a declaration or when the declaration clarifies the intent to discard the result, such as loop variables, resources, or unused parameters.
 
-## 6. Những điều cần nhớ
+## 6. Key Takeaways
 
-- `_` là từ khóa dành riêng, không phải tên biến thông thường.
-- Biến cục bộ không tên được khởi tạo nhưng không thể được tham chiếu trong code.
-- Có thể khai báo nhiều biến không tên trong cùng scope vì chúng không tạo ra tên để xung đột.
-- Khai báo không tên trong block và phần khởi tạo của basic `for` bắt buộc có initializer.
-- Enhanced `for` lấy giá trị từ phần tử đang lặp; try-with-resources khởi tạo resource theo biểu thức resource.
-- Khi dùng `var`, initializer luôn cần thiết và phải đủ thông tin để suy luận kiểu; `var` chỉ cho phép một declarator.
-- Unnamed pattern cũng dùng `_`, nhưng có ngữ nghĩa khớp dữ liệu và quy tắc riêng.
-- Tính năng đã chính thức từ Java 22 theo JEP 456; không cần `--enable-preview` để sử dụng trên Java 22 trở lên.
+- `_` is a reserved keyword, not an ordinary variable name.
+- Unnamed local variables are initialized but cannot be referenced in code.
+- Multiple unnamed variables can be declared in the same scope because they do not create names that conflict.
+- Unnamed declarations in a block and in basic `for` initialization must have an initializer.
+- Enhanced `for` receives its value from the iterated element; try-with-resources initializes the resource via the resource expression.
+- When using `var`, an initializer is always required and must provide enough information to infer the type; `var` allows only one declarator.
+- Unnamed patterns also use `_`, but they have data-matching semantics and their own rules.
+- The feature has been official since Java 22 under JEP 456; `--enable-preview` is not needed on Java 22 or later.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 456: Unnamed Variables & Patterns](https://openjdk.org/jeps/456)
 - [Java SE 26 Language Guide — Unnamed Variables and Patterns](https://docs.oracle.com/en/java/javase/26/language/unnamed-variables-patterns.html)

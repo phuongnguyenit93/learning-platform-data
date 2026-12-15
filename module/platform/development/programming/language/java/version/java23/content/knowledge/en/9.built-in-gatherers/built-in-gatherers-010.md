@@ -1,39 +1,39 @@
-# So sánh Gatherer với `map`, `flatMap` và `Collector`
+# Comparing Gatherer with `map`, `flatMap`, and `Collector`
 
-`map`, `flatMap`, `Gatherer` và `Collector` đều tham gia xử lý dữ liệu trong Stream, nhưng giải quyết các bài toán khác nhau. `map()` biến đổi từng phần tử thành một phần tử mới; `flatMap()` biến mỗi phần tử thành một Stream con rồi làm phẳng các Stream đó; `Gatherer` cho phép xây dựng một intermediate operation tổng quát hơn, có thể giữ trạng thái, đệm dữ liệu, phát nhiều kết quả hoặc thực hiện bước kết thúc; `Collector` gom toàn bộ dữ liệu thành một kết quả cuối cùng ở terminal operation.
+`map`, `flatMap`, `Gatherer`, and `Collector` all participate in Stream data processing, but solve different problems. `map()` transforms each element into a new element; `flatMap()` turns each element into a sub-Stream and flattens those Streams; `Gatherer` allows building a more general intermediate operation that can maintain state, buffer data, emit multiple results, or run a finishing step; `Collector` aggregates all data into a single final result at the terminal operation.
 
-Điểm quan trọng khi lựa chọn là xác định ta đang cần biến đổi luồng dữ liệu để tiếp tục pipeline, hay đang cần tổng hợp luồng thành một kết quả. Với biến đổi đơn giản, các thao tác Stream có sẵn thường rõ ràng nhất. Khi cần một intermediate operation có trạng thái hoặc có logic phát dữ liệu phức tạp, `Gatherer` là lựa chọn phù hợp. Khi cần một kết quả tổng hợp cuối cùng như `List`, `Map`, tổng hoặc thống kê, dùng `collect()` với `Collector`.
+The key to choosing is determining whether you need to transform a data stream to continue the pipeline, or aggregate the stream into one result. For simple transformations, built-in Stream operations are usually clearest. When you need a stateful intermediate operation or complex emission logic, `Gatherer` is the right choice. When you need a final aggregated result such as a `List`, `Map`, sum, or summary statistics, use `collect()` with a `Collector`.
 
-## Trạng thái và phiên bản
+## Status and Versions
 
-Stream Gatherers trải qua hai lần preview trước khi được hoàn tất:
+Stream Gatherers went through two previews before being finalized:
 
-| Phiên bản Java | JEP | Trạng thái |
+| Java Version | JEP | Status |
 |---|---|---|
-| Java 22 | JEP 461 — Stream Gatherers | Preview lần đầu |
-| Java 23 | JEP 473 — Stream Gatherers | Preview lần thứ hai |
-| Java 24 | JEP 485 — Stream Gatherers | Chính thức, không còn preview |
-| Java 25, 26 và 27 | — | API ổn định được kế thừa từ Java 24 |
+| Java 22 | JEP 461 — Stream Gatherers | First preview |
+| Java 23 | JEP 473 — Stream Gatherers | Second preview |
+| Java 24 | JEP 485 — Stream Gatherers | Official, no longer preview |
+| Java 25, 26, and 27 | — | Stable API inherited from Java 24 |
 
-`Gatherer`, `Gatherers` và `Stream.gather()` thuộc `java.base`, package `java.util.stream`; API có từ Java 24. Mã sử dụng chúng trên JDK 24 trở lên không cần `--enable-preview`. Java 23 chỉ có phiên bản preview, vì vậy ví dụ hiện hành trong bài dùng API đã ổn định từ Java 24.
+`Gatherer`, `Gatherers`, and `Stream.gather()` belong to `java.base`, package `java.util.stream`; the API has been available since Java 24. Code using them on JDK 24 or later does not require `--enable-preview`. Java 23 only had the preview version, so current examples in this article use the stabilized API from Java 24.
 
-## Nhìn nhanh sự khác nhau
+## Quick Overview of Differences
 
-| Tiêu chí | `map()` | `flatMap()` | `Gatherer` | `Collector` |
+| Criterion | `map()` | `flatMap()` | `Gatherer` | `Collector` |
 |---|---|---|---|---|
-| Vai trò | Intermediate operation | Intermediate operation | Intermediate operation | Dùng với terminal `collect()` |
-| Đầu vào mỗi bước | Một phần tử `T` | Một phần tử `T` | Một phần tử `T` cùng state nếu cần | Một phần tử `T` cùng accumulator |
-| Đầu ra | Một phần tử `R` cho mỗi phần tử vào | Không, hoặc nhiều phần tử `R` sau khi flatten | Không, một hoặc nhiều phần tử `R` qua downstream | Một kết quả cuối kiểu `R` |
-| Trạng thái giữa các phần tử | Không có state do operation quản lý | Không có state do operation quản lý | Có thể có state `A` | Có accumulator `A` |
-| Đệm dữ liệu | Không phải mục đích của `map` | Không phải mục đích của `flatMap` | Có thể đệm để phát kết quả sau | Tích lũy dữ liệu vào container |
-| Kết thúc xử lý | Tiếp tục downstream cho từng phần tử | Tiếp tục downstream cho từng phần tử con | Có thể chạy `finisher` để phát dữ liệu còn lại | Chạy `finisher` để trả kết quả cuối |
-| Mục tiêu thường gặp | Chuyển đổi một-một | Mở rộng một-nhiều | Logic trung gian có state, window, scan, buffering, custom transformation | Gom nhóm, tạo collection, thống kê, reduction |
+| Role | Intermediate operation | Intermediate operation | Intermediate operation | Used with terminal `collect()` |
+| Input per step | One element `T` | One element `T` | One element `T` plus state if needed | One element `T` plus accumulator |
+| Output | One element `R` per input element | Zero or more elements `R` after flattening | Zero, one, or more elements `R` via downstream | One final result of type `R` |
+| State across elements | No state managed by the operation | No state managed by the operation | May have state `A` | Has accumulator `A` |
+| Buffering data | Not the purpose of `map` | Not the purpose of `flatMap` | Can buffer to emit results later | Accumulates data into a container |
+| End of processing | Continues downstream per element | Continues downstream per sub-element | Can run `finisher` to emit remaining data | Runs `finisher` to return the final result |
+| Common use cases | One-to-one conversion | One-to-many expansion | Stateful intermediate logic, windows, scan, buffering, custom transformations | Grouping, building collections, statistics, reduction |
 
-`Gatherer` không phải một phiên bản thay thế bắt buộc cho `map()` và `flatMap()`. Nó là abstraction tổng quát hơn cho intermediate operation. `Collector` có cấu trúc hàm tương tự Gatherer ở mức tên gọi, nhưng vị trí trong pipeline và ý nghĩa đầu ra khác hẳn.
+`Gatherer` is not a mandatory replacement for `map()` and `flatMap()`. It is a more general abstraction for intermediate operations. `Collector` has a function structure similar to Gatherer at the naming level, but its position in the pipeline and output semantics are completely different.
 
-## `map()`: một phần tử vào, một phần tử ra
+## `map()`: One Element In, One Element Out
 
-`map()` áp dụng một `Function<T, R>` cho từng phần tử. Số lượng phần tử của Stream về cơ bản được giữ nguyên; chỉ kiểu hoặc giá trị phần tử thay đổi.
+`map()` applies a `Function<T, R>` to each element. The number of elements in the Stream is essentially preserved; only the element type or value changes.
 
 ```java
 import java.util.List;
@@ -51,19 +51,19 @@ List<String> names = products.stream()
         .toList();
 ```
 
-Kết quả:
+Output:
 
 ```text
 [Keyboard, Mouse, Monitor]
 ```
 
-Mỗi `Product` được chuyển thành một `String`. Không cần tự quản lý state hay viết một Gatherer riêng cho thao tác một-một như vậy.
+Each `Product` is converted into a `String`. There is no need to manage state manually or write a custom Gatherer for such a one-to-one operation.
 
-Một điểm cần nhớ: nếu mapper trả về `null`, Stream vẫn có thể chứa `null` như một phần tử. `map()` không tự loại bỏ giá trị null. Nếu cần bỏ phần tử, hãy kết hợp `filter(Objects::nonNull)` hoặc biểu đạt quy tắc chuyển đổi rõ ràng.
+One point to remember: if the mapper returns `null`, the Stream can still contain `null` as an element. `map()` does not automatically filter out null values. If you need to drop elements, combine with `filter(Objects::nonNull)` or express the transformation rule explicitly.
 
-## `flatMap()`: một phần tử vào, nhiều phần tử sau khi làm phẳng
+## `flatMap()`: One Element In, Many Elements After Flattening
 
-`flatMap()` dùng một hàm biến mỗi phần tử đầu vào thành một Stream con. Các phần tử của từng Stream con được ghép nối vào Stream kết quả theo encounter order khi Stream có thứ tự.
+`flatMap()` uses a function that turns each input element into a sub-Stream. The elements of each sub-Stream are concatenated into the resulting Stream in encounter order when the Stream is ordered.
 
 ```java
 import java.util.List;
@@ -86,43 +86,43 @@ List<LineItem> allItems = orders.stream()
         .toList();
 ```
 
-Kết quả là một Stream phẳng gồm ba `LineItem`, không còn cấu trúc nhóm theo từng `Order`.
+The result is a flat Stream of three `LineItem` instances, no longer grouped by `Order`.
 
-`flatMap()` phù hợp khi mỗi phần tử có thể mở rộng thành một tập hợp phần tử con, ví dụ đơn hàng thành dòng hàng, dòng văn bản thành từ, thư mục thành các file hoặc một đối tượng thành danh sách kết quả. Stream con do mapper trả về sẽ được đóng sau khi các phần tử của nó được đưa vào Stream kết quả; nếu mapper trả về `null`, nó được xem như Stream rỗng.
+`flatMap()` fits when each element can expand into a collection of sub-elements, such as orders into line items, text lines into words, directories into files, or an object into a list of results. The sub-Stream returned by the mapper is closed after its elements are placed into the resulting Stream; if the mapper returns `null`, it is treated as an empty Stream.
 
-Nếu cần tạo một số lượng nhỏ phần tử bằng cách gọi một `Consumer` nhiều lần, `mapMulti()` cũng là một lựa chọn có sẵn từ Java 16. Nó tránh việc tạo một Stream con cho từng phần tử như `flatMap()`. Khi logic cần state, buffering hoặc phát dữ liệu ở cuối luồng, `mapMulti()` vẫn không thay thế được Gatherer.
+If you need to emit a small number of elements by calling a `Consumer` multiple times, `mapMulti()` is also an option available since Java 16. It avoids creating a sub-Stream for each element like `flatMap()`. When logic requires state, buffering, or emitting data at the end of the stream, `mapMulti()` still cannot replace a Gatherer.
 
-## `Gatherer`: một intermediate operation tổng quát
+## `Gatherer`: A General Intermediate Operation
 
-`Gatherer<T, A, R>` mô tả một phép biến đổi từ Stream đầu vào kiểu `T` thành Stream đầu ra kiểu `R`, với state trung gian kiểu `A` nếu cần. Gatherer có thể:
+`Gatherer<T, A, R>` describes a transformation from an input Stream of type `T` to an output Stream of type `R`, with intermediate state of type `A` if needed. A Gatherer can:
 
-- Không giữ state hoặc giữ state giữa nhiều phần tử.
-- Phát không, một hoặc nhiều phần tử đầu ra cho một phần tử đầu vào.
-- Đệm các phần tử đầu vào rồi mới phát kết quả.
-- Phát thêm kết quả khi upstream kết thúc.
-- Báo downstream không cần thêm phần tử để dừng tích hợp đầu vào.
-- Hỗ trợ xử lý tuần tự hoặc song song nếu có combiner đúng.
+- Maintain no state or maintain state across multiple elements.
+- Emit zero, one, or multiple output elements for a single input element.
+- Buffer input elements before emitting results.
+- Emit additional results when upstream finishes.
+- Signal downstream that no more elements are needed to stop consuming input.
+- Support sequential or parallel processing if equipped with a valid combiner.
 
-Ví dụ về các bài toán phù hợp gồm gom phần tử thành cửa sổ cố định hoặc trượt, tích lũy prefix, loại bỏ các phần tử trùng nhau liên tiếp, giới hạn số tác vụ đồng thời hoặc xây dựng một intermediate operation theo quy tắc nghiệp vụ riêng.
+Examples of suitable problems include grouping elements into fixed or sliding windows, prefix accumulation, deduplicating consecutive elements, bounding concurrent tasks, or building a custom intermediate operation based on specific business rules.
 
-### Bốn thành phần của Gatherer
+### Four Components of a Gatherer
 
-Một Gatherer có thể được mô tả bằng bốn hàm:
+A Gatherer can be described by four functions:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `initializer()` | Tạo state mới cho một lần thực thi hoặc một partition |
-| `integrator()` | Nhận state và phần tử đầu vào; cập nhật state và gửi không, một hoặc nhiều phần tử đến `Downstream` |
-| `combiner()` | Ghép hai state khi Gatherer hỗ trợ thực thi song song |
-| `finisher()` | Thực hiện hành động cuối khi upstream kết thúc, có thể phát dữ liệu còn được đệm xuống downstream |
+| `initializer()` | Creates new state for an execution or partition |
+| `integrator()` | Receives state and an input element; updates state and pushes zero, one, or more elements to `Downstream` |
+| `combiner()` | Merges two states when the Gatherer supports parallel execution |
+| `finisher()` | Performs a final action when upstream ends, optionally emitting remaining buffered data downstream |
 
-Trong integrator, `downstream.push(value)` gửi một phần tử tới bước tiếp theo và trả về `false` nếu downstream không còn muốn nhận thêm dữ liệu. Integrator cũng trả về một Boolean: `false` có nghĩa Gatherer không cần nhận thêm phần tử đầu vào. Điều này cho phép một Gatherer dừng xử lý sớm.
+Inside the integrator, `downstream.push(value)` sends an element to the next step and returns `false` if downstream no longer wants to receive more data. The integrator also returns a Boolean: `false` means the Gatherer does not need to receive any more input elements. This allows a Gatherer to short-circuit early.
 
-Không phải Gatherer nào cũng cần đủ bốn hàm do các factory method cung cấp mặc định cho một số vai trò. `Gatherer.of(...)` với initializer, integrator, combiner và finisher cho phép định nghĩa Gatherer có khả năng song song; `Gatherer.ofSequential(...)` tạo Gatherer chỉ chạy tuần tự. Chỉ cung cấp combiner khi có thể kết hợp state của các partition mà vẫn giữ đúng ngữ nghĩa đầu ra.
+Not every Gatherer needs all four functions because factory methods provide defaults for certain roles. `Gatherer.of(...)` with initializer, integrator, combiner, and finisher allows defining a parallelizable Gatherer; `Gatherer.ofSequential(...)` creates a sequential-only Gatherer. Only provide a combiner when partition states can be combined while preserving output semantics.
 
-### Ví dụ: loại bỏ các giá trị trùng nhau liên tiếp
+### Example: Removing Consecutive Duplicate Values
 
-Giả sử nguồn phát sự kiện trạng thái như `OPEN, OPEN, ACTIVE, ACTIVE, CLOSED`. Ta chỉ muốn phát trạng thái khi nó thay đổi. Đây là phép biến đổi có state: phải nhớ phần tử trước đó.
+Suppose a source emits status events like `OPEN, OPEN, ACTIVE, ACTIVE, CLOSED`. We only want to emit a status when it changes. This is a stateful transformation: it must remember the previous element.
 
 ```java
 import java.util.Objects;
@@ -161,27 +161,27 @@ public class ConsecutiveDistinctDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [OPEN, ACTIVE, CLOSED]
 ```
 
-State lưu phần tử trước đó và cờ cho biết đã nhận phần tử nào chưa. Khi phần tử mới giống phần tử trước, integrator không gọi `downstream.push()` nhưng trả `true` để tiếp tục đọc upstream. Khi phần tử thay đổi, nó phát phần tử mới. Ví dụ dùng `ofSequential()` vì logic so sánh phần tử kề nhau phụ thuộc thứ tự và không có combiner hợp lệ để ghép hai partition độc lập một cách tùy ý.
+`State` stores the previous element and a flag indicating whether any element has been received yet. When a new element equals the previous one, the integrator does not call `downstream.push()` and returns `true` to keep reading upstream. When the element changes, it emits the new element. The example uses `ofSequential()` because comparing adjacent elements depends on order and lacks a valid combiner to arbitrarily merge two independent partitions.
 
 ### Built-in Gatherers
 
-Java cung cấp sẵn một số Gatherer phổ biến qua `Gatherers`:
+Java provides several common built-in Gatherers via `Gatherers`:
 
-| Built-in Gatherer | Mục đích | Ví dụ |
+| Built-in Gatherer | Purpose | Example |
 |---|---|---|
-| `Gatherers.windowFixed(n)` | Gom các phần tử thành nhóm cố định; nhóm cuối có thể ít hơn `n` | Batch xử lý mỗi 100 bản ghi |
-| `Gatherers.windowSliding(n)` | Tạo cửa sổ trượt; mỗi cửa sổ mới bỏ phần tử cũ nhất và thêm phần tử tiếp theo | Tính chỉ số theo 5 sự kiện gần nhất |
-| `Gatherers.scan(initial, scanner)` | Phát trạng thái tích lũy sau mỗi phần tử | Running total, số dư tài khoản |
-| `Gatherers.fold(initial, folder)` | Tích lũy và phát kết quả cuối cùng khi kết thúc | Ghép hoặc tổng hợp toàn bộ luồng thành một kết quả |
-| `Gatherers.mapConcurrent(limit, mapper)` | Thực hiện mapper đồng thời bằng virtual threads với giới hạn số tác vụ và giữ encounter order | Gọi dịch vụ từ xa có giới hạn concurrency |
+| `Gatherers.windowFixed(n)` | Group elements into fixed-size chunks; the final group may have fewer than `n` | Batch processing every 100 records |
+| `Gatherers.windowSliding(n)` | Create sliding windows; each new window drops the oldest element and adds the next | Computing metrics over the last 5 events |
+| `Gatherers.scan(initial, scanner)` | Emit accumulated state after each element | Running total, account balance |
+| `Gatherers.fold(initial, folder)` | Accumulate and emit the final result upon completion | Joining or aggregating the entire stream into one result |
+| `Gatherers.mapConcurrent(limit, mapper)` | Execute mapper concurrently using virtual threads with a task limit and preserved encounter order | Calling remote services with bounded concurrency |
 
-Ví dụ tạo các batch:
+Example of creating batches:
 
 ```java
 import java.util.List;
@@ -193,13 +193,13 @@ List<List<Integer>> batches = Stream.of(1, 2, 3, 4, 5, 6, 7)
         .toList();
 ```
 
-Kết quả:
+Output:
 
 ```text
 [[1, 2, 3], [4, 5, 6], [7]]
 ```
 
-Để tạo cửa sổ trượt ba phần tử:
+To create three-element sliding windows:
 
 ```java
 import java.util.List;
@@ -211,28 +211,28 @@ List<List<Integer>> windows = Stream.of(1, 2, 3, 4, 5)
         .toList();
 ```
 
-Kết quả:
+Output:
 
 ```text
 [[1, 2, 3], [2, 3, 4], [3, 4, 5]]
 ```
 
-Các list cửa sổ do built-in window Gatherer phát ra là unmodifiable. Hãy kiểm tra tài liệu API cho giới hạn kích thước cửa sổ và chi phí bộ nhớ nếu dùng cửa sổ lớn.
+The window lists emitted by built-in window Gatherers are unmodifiable. Check the API documentation for window size limits and memory costs if using large windows.
 
-## `Collector`: tổng hợp toàn bộ Stream thành kết quả cuối
+## `Collector`: Aggregating the Entire Stream into a Final Result
 
-`Collector<T, A, R>` được dùng với `Stream.collect()` để thực hiện mutable reduction. `T` là kiểu phần tử đầu vào, `A` là kiểu container tích lũy mutable và `R` là kiểu kết quả cuối. Khác Gatherer, Collector không tạo ra một Stream mới để nối thêm intermediate operation; nó trả về kết quả cuối khi terminal operation hoàn tất.
+`Collector<T, A, R>` is used with `Stream.collect()` to perform mutable reduction. `T` is the input element type, `A` is the mutable accumulation container type, and `R` is the final result type. Unlike a Gatherer, a Collector does not create a new Stream for chaining more intermediate operations; it returns the final result once the terminal operation finishes.
 
-Một Collector gồm bốn thành phần:
+A Collector consists of four components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `supplier()` | Tạo container tích lũy mới |
-| `accumulator()` | Đưa một phần tử đầu vào vào container |
-| `combiner()` | Ghép hai container tích lũy khi reduction song song |
-| `finisher()` | Chuyển container trung gian thành kết quả cuối |
+| `supplier()` | Creates a new accumulation container |
+| `accumulator()` | Incorporates an input element into the container |
+| `combiner()` | Merges two accumulation containers during parallel reduction |
+| `finisher()` | Transforms the intermediate container into the final result |
 
-Ví dụ tổng doanh thu theo loại sản phẩm:
+Example of total sales by product category:
 
 ```java
 import java.util.List;
@@ -254,39 +254,39 @@ Map<String, Integer> totalsByCategory = sales.stream()
         ));
 ```
 
-Kết quả:
+Output:
 
 ```text
 {Book=180, Food=50}
 ```
 
-`collect()` tiêu thụ Stream và trả về một `Map`. Sau đó không thể nối `map()` hoặc `gather()` lên chính Stream đã tiêu thụ; nếu cần tiếp tục xử lý kết quả, hãy dùng `Map` vừa nhận hoặc xây dựng một pipeline mới từ dữ liệu phù hợp.
+`collect()` consumes the Stream and returns a `Map`. Afterward, you cannot chain `map()` or `gather()` onto that already-consumed Stream; if you need to process the result further, use the returned `Map` or build a new pipeline from appropriate data.
 
-### Vì sao Collector có combiner?
+### Why Does `Collector` Have a Combiner?
 
-Với parallel stream, framework có thể chia dữ liệu thành các partition. Mỗi partition có container riêng; accumulator xử lý phần tử trong partition, sau đó combiner ghép các container con. Để kết quả tuần tự và song song tương đương, phép reduction phải thỏa các ràng buộc identity và associativity. Không phải phép tính theo thứ tự nào cũng có thể được viết thành một Collector song song đúng.
+With a parallel stream, the framework can split data into partitions. Each partition gets its own container; the accumulator processes elements within the partition, and then the combiner merges the sub-containers. For sequential and parallel results to be equivalent, the reduction must satisfy identity and associativity constraints. Not every order-dependent computation can be written as a valid parallel Collector.
 
-Collector phù hợp cho việc gom nhóm, tạo collection, tính tổng/min/max/average, nối chuỗi hoặc tạo summary. Dùng Collector khi câu hỏi là: *Sau khi xử lý hết Stream, tôi cần trả về một kết quả tổng hợp nào?*
+Collector is suitable for grouping, creating collections, computing sum/min/max/average, joining strings, or producing summaries. Use a Collector when the question is: *After processing the entire Stream, what single aggregated result do I need to return?*
 
-## Gatherer và Collector giống nhau ở đâu, khác nhau ở đâu?
+## Where Are `Gatherer` and `Collector` Similar, and Where Do They Differ?
 
-Cả hai có thể giữ state và có khái niệm combiner/finisher, nhưng chúng phục vụ hai vị trí khác nhau:
+Both can maintain state and share the concepts of combiner/finisher, yet they serve two different positions:
 
-| Khía cạnh | Gatherer | Collector |
+| Aspect | `Gatherer` | `Collector` |
 |---|---|---|
-| Vị trí | Intermediate operation qua `Stream.gather()` | Terminal operation qua `Stream.collect()` |
-| Kết quả chính | Một Stream mới gồm các phần tử `R` | Một kết quả cuối kiểu `R` |
-| State | Có thể cập nhật state khi xử lý và phát kết quả từng bước | Tích lũy vào container rồi trả kết quả cuối |
-| Phát kết quả | Integrator có thể phát nhiều lần qua downstream; finisher cũng có thể phát | Finisher trả một kết quả reduction |
-| Buffering | Có thể đệm một phần dữ liệu trước khi phát | Container giữ dữ liệu/tóm tắt phục vụ reduction |
-| Dừng sớm | Integrator có thể báo không nhận thêm input; downstream cũng có thể short-circuit | Thường tiêu thụ toàn bộ nguồn cần thiết cho reduction; short-circuit không phải mục đích của Collector |
-| Parallel | Có thể song song nếu Gatherer có combiner hợp lệ; `ofSequential()` thì không | Hỗ trợ parallel reduction nếu các hàm thỏa identity/associativity và characteristics phù hợp |
+| Position | Intermediate operation via `Stream.gather()` | Terminal operation via `Stream.collect()` |
+| Primary result | A new Stream consisting of `R` elements | A single final result of type `R` |
+| State | Can update state during processing and emit results step by step | Accumulates into a container and returns the final result |
+| Emitting results | Integrator can emit multiple times via downstream; finisher can also emit | Finisher returns a single reduction result |
+| Buffering | Can buffer part of the data before emitting | Container holds data/summary for the reduction |
+| Early termination | Integrator can signal no more input needed; downstream can also short-circuit | Typically consumes all source data needed for reduction; short-circuiting is not the purpose of Collector |
+| Parallel | Can run in parallel if the Gatherer has a valid combiner; `ofSequential()` does not | Supports parallel reduction if functions satisfy identity/associativity and appropriate characteristics |
 
-Một cách nhớ hữu ích: Gatherer biến đổi *dòng chảy* của dữ liệu; Collector gom dữ liệu để tạo *kết quả cuối*. Gatherer có thể được đặt giữa `filter()` và `map()` rồi tiếp tục pipeline. Collector kết thúc pipeline hiện tại.
+A helpful mnemonic: `Gatherer` transforms the *flow* of data; `Collector` collects data to produce a *final result*. A Gatherer can be placed between `filter()` and `map()` and continue the pipeline. A Collector terminates the current pipeline.
 
-## Có thể viết `map()` hoặc `flatMap()` bằng Gatherer không?
+## Can `map()` or `flatMap()` Be Written with a Gatherer?
 
-Có. Javadoc của `Gatherer` minh họa một Gatherer tương đương `map()` bằng cách áp dụng mapper rồi đẩy đúng một kết quả xuống downstream:
+Yes. The `Gatherer` Javadoc illustrates a Gatherer equivalent to `map()` by applying a mapper and pushing exactly one result downstream:
 
 ```java
 import java.util.stream.Gatherer;
@@ -300,41 +300,41 @@ static <T, R> Gatherer<T, ?, R> mapWithGatherer(
 }
 ```
 
-Ví dụ này cho thấy Gatherer đủ tổng quát để mô tả phép một-một. Tuy nhiên, trong ứng dụng thông thường hãy gọi `stream.map(mapper)`: API ngắn gọn hơn và diễn đạt đúng ý định. Tương tự, nếu chỉ cần biến mỗi phần tử thành một Stream con rồi flatten, `flatMap()` đã thể hiện ý định rõ ràng.
+This example shows that Gatherer is general enough to describe a one-to-one operation. However, in ordinary applications call `stream.map(mapper)`: the API is more concise and expresses intent directly. Likewise, if you only need to turn each element into a sub-Stream and flatten it, `flatMap()` already expresses that intent clearly.
 
-Hãy tạo Gatherer riêng khi cần state qua nhiều phần tử, buffering, phát kết quả cuối, dừng upstream có kiểm soát, hoặc một phép biến đổi phức tạp không thể diễn đạt gọn bằng các intermediate operation có sẵn.
+Write a custom Gatherer when you need state across multiple elements, buffering, final emission, controlled upstream stopping, or a complex transformation that cannot be expressed concisely using existing intermediate operations.
 
-## Cách chọn đúng abstraction
+## How to Choose the Right Abstraction
 
-| Câu hỏi | Lựa chọn |
+| Question | Choice |
 |---|---|
-| Mỗi phần tử chỉ cần đổi thành một giá trị khác? | `map()` |
-| Mỗi phần tử có thể tạo ra một Stream con cần flatten? | `flatMap()`; cân nhắc `mapMulti()` nếu chỉ phát ít phần tử bằng callback |
-| Cần giữ state giữa các phần tử hoặc gom thành cửa sổ rồi phát ra tiếp? | `Gatherer` |
-| Cần gọi mapper đồng thời với mức concurrency giới hạn trong một pipeline? | `Gatherers.mapConcurrent()` |
-| Cần biến một Stream thành `List`, `Map`, summary hoặc một giá trị cuối? | `collect()` với `Collector` hoặc reduction phù hợp |
-| Cần chạy phép tích lũy nhưng vẫn giữ mọi prefix? | `Gatherers.scan()` |
-| Chỉ cần kết quả cuối của phép tích lũy? | `reduce()`, `collect()` hoặc `Gatherers.fold()` tùy semantics |
+| Each element only needs to be converted to another value? | `map()` |
+| Each element can produce a sub-Stream that needs flattening? | `flatMap()`; consider `mapMulti()` if emitting only a few elements via callback |
+| Need to keep state across elements or group into windows and emit onward? | `Gatherer` |
+| Need to invoke a mapper concurrently with bounded concurrency in a pipeline? | `Gatherers.mapConcurrent()` |
+| Need to turn a Stream into a `List`, `Map`, summary, or single final value? | `collect()` with `Collector` or an appropriate reduction |
+| Need to run an accumulation while keeping every prefix? | `Gatherers.scan()` |
+| Only need the final result of an accumulation? | `reduce()`, `collect()`, or `Gatherers.fold()` depending on semantics |
 
-Trước khi tự viết Gatherer hoặc Collector, hãy kiểm tra `Gatherers` và `Collectors` vì JDK đã cung cấp nhiều thao tác phổ biến. Với Gatherer tùy chỉnh, bắt đầu bằng `ofSequential()` nếu logic phụ thuộc encounter order hoặc chưa có combiner đúng; chỉ thiết kế combiner khi có thể chứng minh cách ghép state cho kết quả tương đương.
+Before writing your own Gatherer or Collector, check `Gatherers` and `Collectors`, since the JDK already provides many common operations. For a custom Gatherer, start with `ofSequential()` if the logic depends on encounter order or lacks a valid combiner; only design a combiner when you can prove that merging states produces equivalent results.
 
-## Biên dịch và chạy
+## Compiling and Running
 
-Các ví dụ Gatherer trong bài dùng API ổn định từ Java 24. Biên dịch với JDK 24 trở lên:
+The Gatherer examples in this article use the stable API from Java 24. Compile with JDK 24 or later:
 
 ```bash
 javac --release 24 GathererComparisonDemo.java
 java GathererComparisonDemo
 ```
 
-Không cần `--enable-preview`. `map()`, `flatMap()`, `mapMulti()` và `Collector` đã ổn định từ các phiên bản Java trước; `Gatherer`/`Stream.gather()` ổn định từ Java 24.
+No `--enable-preview` is needed. `map()`, `flatMap()`, `mapMulti()`, and `Collector` have been stable since earlier Java releases; `Gatherer`/`Stream.gather()` are stable as of Java 24.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — hoàn tất Stream Gatherers trong Java 24.
-- [Gatherer — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html) — mô hình state, integrator, downstream, combiner, finisher, `andThen()` và ví dụ triển khai `map()`.
-- [Gatherers — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherers.html) — các built-in Gatherer như `fold`, `mapConcurrent`, `scan`, `windowFixed`, `windowSliding`.
-- [Stream — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html) — semantics của `map()`, `flatMap()`, `mapMulti()`, `gather()` và `collect()`.
-- [Collector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Collector.html) — mutable reduction, bốn thành phần và ràng buộc khi chạy song song.
-- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — preview lần đầu trong Java 22.
-- [JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) — preview lần thứ hai trong Java 23.
+- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — finalizes Stream Gatherers in Java 24.
+- [Gatherer — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html) — state model, integrator, downstream, combiner, finisher, `andThen()`, and `map()` implementation example.
+- [Gatherers — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherers.html) — built-in Gatherers such as `fold`, `mapConcurrent`, `scan`, `windowFixed`, and `windowSliding`.
+- [Stream — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html) — semantics of `map()`, `flatMap()`, `mapMulti()`, `gather()`, and `collect()`.
+- [Collector — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Collector.html) — mutable reduction, four components, and parallel execution constraints.
+- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — first preview in Java 22.
+- [JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) — second preview in Java 23.

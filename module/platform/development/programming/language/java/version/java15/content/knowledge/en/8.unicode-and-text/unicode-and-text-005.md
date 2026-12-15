@@ -1,59 +1,59 @@
-# Regex với thuộc tính Unicode và cụm grapheme trong Java 15
+# Regex with Unicode Properties and Grapheme Clusters in Java 15
 
-> **Mục tiêu:** Viết và hiểu biểu thức chính quy (*regular expression*) dùng **thuộc tính Unicode** và **cụm grapheme** trong Java; phân biệt UTF-16 code unit, Unicode code point và ký tự người dùng cảm nhận; sử dụng đúng `\p{...}`, `\P{...}`, `\X`, `\b{g}` và `Pattern.UNICODE_CHARACTER_CLASS`; xử lý dấu tiếng Việt ở dạng tổ hợp, emoji, ranh giới nhóm ký tự và Unicode normalization. Nội dung chỉ gồm cơ chế **còn áp dụng trong Java hiện đại**, minh họa bằng **Java 17+** chạy được, không dùng tính năng preview.
+> **Goal:** Write and understand regular expressions (*regular expressions*) using **Unicode properties** and **grapheme clusters** in Java; distinguish between UTF-16 code units, Unicode code points, and user-perceived characters; properly use `\p{...}`, `\P{...}`, `\X`, `\b{g}`, and `Pattern.UNICODE_CHARACTER_CLASS`; and handle decomposed Vietnamese diacritics, emoji, cluster boundaries, and Unicode normalization. This lesson covers only mechanisms that **still apply in modern Java**, illustrated with runnable **Java 17+** code and no preview features.
 
-## 1. Bối cảnh Java 15: regex phải hiểu Unicode
+## 1. Java 15 Context: Regex Must Be Unicode-Aware
 
-Java đã hỗ trợ xử lý Unicode từ lâu, và `java.util.regex.Pattern` là API chính thức còn được sử dụng trong Java 15 cũng như các JDK hiện đại. `\X` và `\b{g}`, các biểu thức thuộc tính `\p{...}` và cờ Unicode đều **không cần preview**. Đây là năng lực xử lý văn bản đang được dùng thường xuyên, chứ không phải thay đổi chỉ có trong bản phát hành Java 15.
+Java has long supported Unicode processing, and `java.util.regex.Pattern` is the official API still used in Java 15 as well as modern JDKs. `\X` and `\b{g}`, `\p{...}` property expressions, and Unicode flags **do not require preview**. These are everyday text-processing capabilities rather than features exclusive to the Java 15 release.
 
-Tại sao regex kiểu ASCII như `[A-Za-z]+` dễ sai?
+Why do ASCII-style regexes like `[A-Za-z]+` easily fail?
 
-- Tên **`Hà`**, **`Đức`**, **`TiếngViệt`** chứa những chữ nằm ngoài `A-Z`/`a-z`.
-- Một ký tự nhìn giống **é** có thể được lưu thành một code point `U+00E9` hoặc **`e` + dấu sắc kết hợp `U+0301`**.
-- Emoji **🇻🇳** gồm hai Unicode code points (regional indicators) nhưng thường được hiển thị như **một cụm grapheme**.
-- Emoji gia đình **👩‍👩‍👧‍👦** là một chuỗi nhiều code points nối bằng zero-width joiner; cắt ở giữa chuỗi có thể tạo biểu diễn không mong muốn.
+- Names like **`Hà`**, **`Đức`**, and **`TiếngViệt`** contain letters outside `A-Z`/`a-z`.
+- A character appearing as **é** can be stored as one code point `U+00E9` or as **`e` + combining acute accent `U+0301`**.
+- The emoji **🇻🇳** consists of two Unicode code points (regional indicators) yet typically renders as **one grapheme cluster**.
+- The family emoji **👩‍👩‍👧‍👦** is a sequence of multiple code points joined by zero-width joiners; slicing mid-sequence can produce unintended representations.
 
-**Định hướng:** Dùng regex để phân tích và khớp cấu trúc Unicode; dùng `Normalizer` để xử lý tính tương đương canonical; dùng `\X` khi cần tách/cắt theo ranh giới grapheme. Đừng gộp những nhiệm vụ này thành một giả định “một Java `char` = một ký tự con người nhìn thấy”.
+**Guidance:** Use regex to analyze and match Unicode structure; use `Normalizer` to handle canonical equivalence; and use `\X` when you need to split or slice along grapheme boundaries. Do not collapse these tasks into a single assumption that "one Java `char` = one human-visible character".
 
-## 2. Ba đơn vị đếm cần phân biệt
+## 2. Three Counting Units to Distinguish
 
-| Đơn vị | API tiêu biểu | Đang đếm gì? | Ví dụ |
+| Unit | Representative API | What is it counting? | Example |
 | --- | --- | --- | --- |
-| **UTF-16 code unit** | `String.length()`, chỉ số `substring`, `Matcher.start()/end()` | Đơn vị `char` 16 bit trong chuỗi Java | `"🇻🇳".length() == 4` |
-| **Unicode code point** | `String.codePointCount(...)`, `String.codePoints()` | Một điểm mã Unicode; ký tự ngoài BMP thường chiếm hai code units | Cờ `🇻🇳` có 2 code points |
-| **Extended grapheme cluster** | Regex `\X` | Cụm ký tự theo quy tắc phân đoạn Unicode, gần với “ký tự người dùng thấy” | Cờ `🇻🇳` thường là 1 cụm |
+| **UTF-16 code unit** | `String.length()`, `substring` indices, `Matcher.start()/end()` | 16-bit `char` units in a Java string | `"🇻🇳".length() == 4` |
+| **Unicode code point** | `String.codePointCount(...)`, `String.codePoints()` | One Unicode code point; characters outside the BMP typically take two code units | Flag `🇻🇳` has 2 code points |
+| **Extended grapheme cluster** | Regex `\X` | Character cluster per Unicode segmentation rules, close to "user-visible character" | Flag `🇻🇳` is typically 1 cluster |
 
-Ví dụ với dấu sắc kết hợp:
+Example with a combining acute accent:
 
 ~~~java
-String composed = "\u00E9";   // é: một code point
+String composed = "\u00E9";   // é: one code point
 String decomposed = "e\u0301"; // e + combining acute accent
 
 System.out.println(composed.length());   // 1
 System.out.println(decomposed.length()); // 2
 ~~~
 
-Hai chuỗi **có thể hiển thị giống nhau nhưng `String.equals()` trả `false`** vì dãy code points khác nhau. `\X` sẽ xem cả chuỗi tổ hợp `e\u0301` là một cụm grapheme. **Đếm code points cũng chưa đủ để đếm grapheme**: cờ, dấu kết hợp và emoji nối bằng ZWJ có thể chứa nhiều code points trong một cụm.
+Two strings **can look identical yet `String.equals()` returns `false`** because their code point sequences differ. `\X` treats the entire combining sequence `e\u0301` as one grapheme cluster. **Counting code points is also insufficient for counting graphemes**: flags, combining marks, and ZWJ-joined emoji can pack multiple code points into one cluster.
 
-**Giới hạn khái niệm:** Một grapheme cluster là ranh giới **được Unicode xác định theo thuật toán**, không phải cam kết luôn bằng một ô hiển thị, một glyph, một byte hoặc một đơn vị độ rộng cột. Font, trình hiển thị, ngôn ngữ và phiên bản Unicode vẫn ảnh hưởng trải nghiệm người dùng.
+**Conceptual limit:** A grapheme cluster is a boundary **determined algorithmically by Unicode**, not a guarantee of equaling one display cell, one glyph, one byte, or one column width unit. Fonts, renderers, languages, and Unicode versions still affect the user experience.
 
-## 3. Thuộc tính Unicode: `\p{...}` và `\P{...}`
+## 3. Unicode Properties: `\p{...}` and `\P{...}`
 
-`java.util.regex.Pattern` hỗ trợ các nhóm thuộc tính Unicode. Trong cú pháp regex, `\p{prop}` khớp một code point mang thuộc tính `prop`, còn `\P{prop}` khớp một code point **không** mang thuộc tính đó.
+`java.util.regex.Pattern` supports Unicode property categories. In regex syntax, `\p{prop}` matches a code point having property `prop`, while `\P{prop}` matches a code point **not** having that property.
 
-| Regex | Ý nghĩa | Ứng dụng thường gặp |
+| Regex | Meaning | Common use case |
 | --- | --- | --- |
-| `\p{L}` | Unicode general category **Letter**: các loại chữ cái | Lọc các ký tự thuộc nhóm chữ |
-| `\p{Lu}`, `\p{Ll}` | Chữ hoa, chữ thường theo general category | Phân tích dạng chữ hoa/thường |
-| `\p{M}` | **Mark**: dấu kết hợp, dấu phụ trợ | Cho phép dấu ở dạng decomposed |
-| `\p{Nd}` | Số thập phân thuộc nhiều hệ chữ | Nhận chữ số Unicode khi phù hợp nghiệp vụ |
-| `\p{N}` | Nhóm **Number** rộng hơn `Nd` | Khi muốn nhận mọi kiểu số thuộc category |
-| `\p{IsAlphabetic}` | Thuộc tính nhị phân Unicode **Alphabetic** | Khác với chỉ hỏi general category `L` |
-| `\p{sc=Greek}` | Chữ có **script** là Greek | Xác định hệ chữ |
-| `\p{InGreek}` | Code point nằm trong **Unicode block** Greek | Kiểm tra vị trí thuộc khối mã |
-| `\P{L}` | Một code point không thuộc nhóm Letter | Tìm dấu câu/ký tự khác chữ (cũng có thể là dấu kết hợp) |
+| `\p{L}` | Unicode general category **Letter**: all letter kinds | Filtering letter-class characters |
+| `\p{Lu}`, `\p{Ll}` | Uppercase and lowercase letters by general category | Analyzing letter case forms |
+| `\p{M}` | **Mark**: combining marks, spacing/non-spacing marks | Allowing diacritics in decomposed form |
+| `\p{Nd}` | Decimal digits across scripts | Matching Unicode digits where business rules allow |
+| `\p{N}` | **Number** group broader than `Nd` | When accepting all numeric categories |
+| `\p{IsAlphabetic}` | Unicode binary property **Alphabetic** | Distinct from querying general category `L` alone |
+| `\p{sc=Greek}` | Characters whose **script** is Greek | Identifying writing system |
+| `\p{InGreek}` | Code points within the Greek **Unicode block** | Checking membership in a code range |
+| `\P{L}` | A code point not in the Letter category | Finding punctuation/non-letters (may also match combining marks) |
 
-Trong **mã Java**, ký tự backslash của regex cần được escape lần nữa:
+In **Java source code**, the regex backslash must be escaped a second time:
 
 ~~~java
 java.util.regex.Pattern letters =
@@ -62,13 +62,13 @@ java.util.regex.Pattern letters =
 System.out.println(letters.matcher("Hà").matches()); // true
 ~~~
 
-Chuỗi Java `"\\p{L}+"` có giá trị runtime là regex `\p{L}+`. Viết thẳng `"\p{L}+"` trong string literal thông thường là **escape Java không hợp lệ**. Sự khác nhau giữa hai tầng escaping là nguyên nhân phổ biến của lỗi compile.
+The Java string `"\\p{L}+"` evaluates at runtime to the regex `\p{L}+`. Writing `"\p{L}+"` directly in a regular string literal is an **invalid Java escape**. Confusing these two escaping layers is a common cause of compilation errors.
 
-**Lưu ý quan trọng:** `\p{L}` khớp **một code point thuộc category Letter**. Nó không mặc nhiên gộp dấu kết hợp thành chữ, không đảm bảo tính hợp lệ của tên người và không tự ngăn các ký tự gây nhầm lẫn thị giác.
+**Important note:** `\p{L}` matches **a single code point in the Letter category**. It does not automatically attach combining marks to letters, does not guarantee valid personal names, and does not prevent visually confusable characters.
 
-## 4. Letter và Mark: vì sao regex chữ có thể thất bại trên tiếng Việt tổ hợp?
+## 4. Letter and Mark: Why Letter Regexes Can Fail on Decomposed Vietnamese
 
-Xét:
+Consider:
 
 ~~~java
 String composed = "\u00E9";   // é
@@ -82,28 +82,28 @@ System.out.println(
         java.util.regex.Pattern.matches("\\p{L}\\p{M}*", decomposed)); // true
 ~~~
 
-Ở dạng decomposed, `e` thuộc category `L`, còn dấu sắc `U+0301` thuộc category `M`. Vì thế mẫu `\p{L}+` **không khớp toàn bộ** chuỗi `e\u0301` khi dùng `matches()`.
+In decomposed form, `e` belongs to category `L`, while the acute accent `U+0301` belongs to category `M`. Consequently, the pattern `\p{L}+` **does not match the entire** `e\u0301` string under `matches()`.
 
-Nếu dữ liệu nghiệp vụ cho phép các chữ kèm dấu kết hợp, một mẫu đơn giản hơn là:
+If business data allows letters with combining marks, a simpler pattern is:
 
 ~~~java
 String oneOrMoreLettersWithMarks = "(?:\\p{L}\\p{M}*)+";
 ~~~
 
-Nó mô tả một hoặc nhiều chữ Unicode, mỗi chữ có thể theo sau bởi số lượng dấu kết hợp bất kỳ. Đây là **một ví dụ về cấu trúc regex**, không phải bộ xác thực tên người cho mọi ngôn ngữ; một số hệ chữ cần quy tắc riêng về thứ tự dấu, dấu nối, joiner, phân đoạn âm tiết hoặc ký tự hợp lệ. Không mặc định rằng mọi dãy `\p{L}`/`\p{M}` đều là văn bản hợp lệ theo ngữ pháp ngôn ngữ.
+This describes one or more Unicode letters, each optionally followed by any number of combining marks. This is **an example of regex structure**, not a universal personal-name validator for all languages; some scripts require specific rules for mark ordering, hyphens, joiners, syllable segmentation, or allowed characters. Do not assume every sequence of `\p{L}`/`\p{M}` is linguistically valid text.
 
-**Tại sao vẫn cần `\X`?** Mẫu `\p{L}\p{M}*` chỉ xét chữ và dấu; còn một grapheme cluster có thể gồm **regional indicators, emoji modifier, ZWJ và thành phần khác**, không thể biểu diễn đầy đủ bằng mẫu “một chữ và vài dấu”.
+**Why is `\X` still needed?** The pattern `\p{L}\p{M}*` considers only letters and marks, whereas a grapheme cluster can involve **regional indicators, emoji modifiers, ZWJ, and other components** that cannot be fully expressed as "a letter and some marks".
 
-## 5. Script khác với Block: hai câu hỏi khác nhau
+## 5. Script vs. Block: Two Different Questions
 
-Unicode tổ chức ký tự theo nhiều cách. Khi dùng `\p{...}`, phải biết rõ đang hỏi **thuộc tính script** hay **vị trí trong block**:
+Unicode organizes characters in multiple ways. When using `\p{...}`, be sure whether you are asking about the **script property** or **block membership**:
 
-- **Script:** phân loại hệ chữ mà ký tự thuộc về, ví dụ Greek, Latin, Han. Viết `\p{sc=Greek}` hoặc `\p{IsGreek}`.
-- **Block:** một **dải mã liên tiếp** được đặt tên trong Unicode, ví dụ Greek, Greek Extended. Viết `\p{InGreek}` hoặc `\p{InGreekExtended}`.
-- **General category:** kiểu ký tự như `L`, `M`, `Nd`, `Lu`; câu hỏi độc lập với script hay block.
-- **Binary property:** thuộc tính có/không như `IsAlphabetic`; không đồng nhất một cách máy móc với category `L`.
+- **Script:** classifies the writing system a character belongs to, such as Greek, Latin, or Han. Written `\p{sc=Greek}` or `\p{IsGreek}`.
+- **Block:** a named **contiguous range of code points** in Unicode, such as Greek or Greek Extended. Written `\p{InGreek}` or `\p{InGreekExtended}`.
+- **General category:** character type such as `L`, `M`, `Nd`, `Lu`; orthogonal to script or block.
+- **Binary property:** boolean property such as `IsAlphabetic`; not mechanically identical to category `L`.
 
-Một code point thuộc script Greek **không nhất thiết ở block Greek**. Ví dụ `U+1F00`, chữ Hy Lạp alpha có dấu psili, nằm trong block **Greek Extended**:
+A code point in the Greek script **does not necessarily reside in the Greek block**. For example, `U+1F00`, Greek small letter alpha with psili, resides in the **Greek Extended** block:
 
 ~~~java
 String greekExtended = "\u1F00";
@@ -116,19 +116,19 @@ System.out.println(java.util.regex.Pattern.matches(
         "\\p{InGreekExtended}", greekExtended)); // true
 ~~~
 
-**Chọn script khi câu hỏi liên quan đến hệ chữ**, chọn block khi cần kiểm tra phạm vi mã Unicode cụ thể. Block không phải danh sách đầy đủ những ký tự của một ngôn ngữ; một hệ chữ có thể nằm trong nhiều block, và việc một ký tự thuộc block nào đó không chứng minh đó là từ/ngữ hợp lệ.
+**Choose script when the question concerns a writing system**, and choose block when checking a specific Unicode code range. A block is not an exhaustive list of a language's characters; a single script can span multiple blocks, and belonging to a block does not prove a character is a valid word or token.
 
-Đối với đầu vào nhiều ngôn ngữ, đừng dùng một script cố định để xác thực tên hoặc nội dung nếu sản phẩm không thật sự yêu cầu giới hạn đó. Cũng cần hiểu regex một mình chưa giải quyết được văn bản *mixed-script* hoặc ký tự Unicode dễ gây nhầm lẫn thị giác.
+For multilingual input, do not use a fixed script to validate names or content unless the product genuinely requires that restriction. Also recognize that regex alone does not handle *mixed-script* text or visually confusable Unicode characters.
 
-## 6. `UNICODE_CHARACTER_CLASS`: ảnh hưởng tới `\w`, `\d`, `\s`
+## 6. `UNICODE_CHARACTER_CLASS`: Effect on `\w`, `\d`, `\s`
 
-Nhiều lập trình viên kỳ vọng `\w` luôn có nghĩa “mọi chữ trên thế giới”. Trong Java, các lớp ký tự dựng sẵn này mặc định có phạm vi tương thích ASCII:
+Many developers expect `\w` to always mean "all letters in the world". In Java, these predefined character classes default to ASCII-compatible ranges:
 
-- `\w` mặc định tương ứng chữ/số ASCII và underscore.
-- `\d` mặc định là `[0-9]`.
-- `\s` mặc định là tập whitespace ASCII thông dụng như space, tab, newline.
+- `\w` defaults to ASCII letters, digits, and underscore.
+- `\d` defaults to `[0-9]`.
+- `\s` defaults to common ASCII whitespace such as space, tab, and newline.
 
-Bật `Pattern.UNICODE_CHARACTER_CLASS` (cú pháp cờ nhúng `(?U)`) để chúng hoạt động theo phân loại Unicode:
+Enable `Pattern.UNICODE_CHARACTER_CLASS` (inline flag `(?U)`) so they operate according to Unicode classification:
 
 ~~~java
 import java.util.regex.Pattern;
@@ -147,37 +147,37 @@ boolean unicodeSpace = Pattern.compile(
         .matcher("\u00A0").matches(); // true: NO-BREAK SPACE
 ~~~
 
-Ví dụ này minh họa **phạm vi nhận diện ký tự**, không phải một regex kiểm tra tên người hoàn chỉnh. Unicode `\w` có thể chấp nhận các nhóm ký tự khác chữ thường theo định nghĩa của cờ; cần thiết kế whitelist nghiệp vụ riêng nếu chỉ cho phép một số loại ký tự.
+This example illustrates **character matching scope**, not a complete personal-name validation regex. Unicode `\w` may accept character groups beyond ordinary letters as defined by the flag; design an explicit business whitelist if only specific character types are allowed.
 
-**Không nhầm cờ:**
+**Do not confuse the flags:**
 
-- `UNICODE_CHARACTER_CLASS` hoặc `(?U)` mở rộng ý nghĩa của **predefined** và **POSIX character classes**, đồng thời hàm ý `UNICODE_CASE`.
-- `UNICODE_CASE` hoặc `(?u)` liên quan đến **case folding theo Unicode**; **không tương đương** với việc bật `UNICODE_CHARACTER_CLASS`.
-- `CASE_INSENSITIVE` hoặc `(?i)` yêu cầu so khớp không phân biệt hoa/thường. Khi muốn so khớp chữ hoa/thường Unicode, cân nhắc kết hợp `CASE_INSENSITIVE | UNICODE_CASE` và test với ngôn ngữ thực tế.
+- `UNICODE_CHARACTER_CLASS` or `(?U)` expands **predefined** and **POSIX character classes**, and implies `UNICODE_CASE`.
+- `UNICODE_CASE` or `(?u)` governs **Unicode-aware case folding**; it is **not equivalent** to enabling `UNICODE_CHARACTER_CLASS`.
+- `CASE_INSENSITIVE` or `(?i)` requests case-insensitive matching. When matching Unicode case-insensitively, consider combining `CASE_INSENSITIVE | UNICODE_CASE` and testing with real target languages.
 
-Cờ Unicode **không tự chuẩn hóa NFC/NFD**, không tự đếm grapheme và không tự thay thế chính sách xác thực input.
+Unicode flags **do not perform NFC/NFD normalization**, do not count graphemes, and do not replace input validation policies.
 
-## 7. Cụm grapheme: `\X` khớp một extended grapheme cluster
+## 7. Grapheme Clusters: `\X` Matches One Extended Grapheme Cluster
 
-Java `Pattern` hỗ trợ:
+Java `Pattern` supports:
 
-- **`\X`:** khớp **một Unicode extended grapheme cluster**, theo thuật toán phân đoạn grapheme của Unicode.
-- **`\b{g}`:** khớp **ranh giới grapheme**; đây là **zero-width assertion**, không tiêu thụ ký tự.
-- **`\b`:** ranh giới từ theo semantics regex, **không phải** ranh giới grapheme; không thay thế `\b{g}`.
+- **`\X`:** matches **one Unicode extended grapheme cluster**, per the Unicode grapheme segmentation algorithm.
+- **`\b{g}`:** matches a **grapheme boundary**; this is a **zero-width assertion** that consumes no characters.
+- **`\b`:** a word boundary under regex semantics, **not** a grapheme boundary; do not use it in place of `\b{g}`.
 
-Để đếm grapheme:
+To count graphemes:
 
 ~~~java
 import java.util.regex.Pattern;
 
 Pattern grapheme = Pattern.compile("\\X");
-String text = "e\u0301"; // e + dấu sắc kết hợp
+String text = "e\u0301"; // e + combining acute accent
 
 long clusters = grapheme.matcher(text).results().count();
 System.out.println(clusters); // 1
 ~~~
 
-Vì `\X` khớp **cụm** thay vì từng code point riêng lẻ, có thể dùng để tìm các phần tử hợp lý khi cắt hiển thị:
+Because `\X` matches **clusters** rather than individual code points, it can be used to extract logical units for display truncation:
 
 ~~~java
 List<String> parts = grapheme.matcher("A" + "e\u0301" + "🇻🇳")
@@ -186,15 +186,15 @@ List<String> parts = grapheme.matcher("A" + "e\u0301" + "🇻🇳")
         .toList();
 ~~~
 
-Đoạn `parts` là **code minh họa trong một phương thức** (cần import `java.util.List` nếu dùng như trên); nó tạo ba phần: `"A"`, `"e\u0301"`, `"🇻🇳"`. Phần tiếp theo cung cấp chương trình đầy đủ với imports và stdout đã kiểm chứng.
+The `parts` snippet is **illustrative code inside a method** (requiring `import java.util.List` if used as shown); it produces three elements: `"A"`, `"e\u0301"`, and `"🇻🇳"`. The next section provides a complete program with imports and verified stdout.
 
-Ranh giới `\b{g}` dùng cho việc xác định **vị trí có thể ngắt cụm** mà không lấy nội dung cụm. Với `"e\u0301"`, có ranh giới ở vị trí UTF-16 `0` và `2`; không có ranh giới giữa `e` và combining mark.
+The `\b{g}` boundary is used to locate **valid break positions** without capturing the cluster itself. For `"e\u0301"`, there are boundaries at UTF-16 offsets `0` and `2`, and no boundary between `e` and the combining mark.
 
-**Giới hạn:** `\X` mô hình hóa **extended grapheme cluster**; nó không xác định độ rộng ký tự trên terminal, số glyph font vẽ, số ô trong bảng hay ranh giới từ theo ngôn ngữ. Đừng dùng `\X` thay thế các API dành riêng cho line breaking, collation, word segmentation hoặc chuẩn hóa.
+**Limits:** `\X` models an **extended grapheme cluster**; it does not determine terminal column width, rendered font glyph count, table cell count, or linguistic word boundaries. Do not use `\X` in place of dedicated APIs for line breaking, collation, word segmentation, or normalization.
 
-## 8. Ví dụ hoàn chỉnh: Unicode properties, grapheme và normalization
+## 8. Complete Example: Unicode Properties, Graphemes, and Normalization
 
-Tạo tệp **UnicodeRegexDemo.java**, mã nguồn UTF-8. Chương trình dùng các tính năng đã ổn định trên **Java 17+**:
+Create the UTF-8 source file **UnicodeRegexDemo.java**. The program uses features stable on **Java 17+**:
 
 ~~~java
 import java.text.Normalizer;
@@ -272,14 +272,14 @@ public class UnicodeRegexDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac --release 17 -encoding UTF-8 UnicodeRegexDemo.java
 java UnicodeRegexDemo
 ~~~
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ~~~text
 sameText=false
@@ -307,29 +307,29 @@ unicodeSpace=true
 defaultSpace=false
 ~~~
 
-**Giải thích kết quả then chốt:**
+**Explanation of key results:**
 
-1. `composed.equals(decomposed) == false`: cùng hình thức nhìn thấy không đồng nghĩa cùng dãy UTF-16/code points. Sau khi chuẩn hóa decomposed về NFC, hai giá trị bằng nhau.
-2. `decomposedUtf16=2` và `decomposedCodePoints=2`, nhưng `decomposedClusters=1`: dấu sắc kết hợp được nhóm chung với chữ `e`.
-3. Cờ `🇻🇳` có 4 UTF-16 code units, 2 code points, 1 grapheme cluster. Chuỗi emoji gia đình có 7 code points nhưng chỉ 1 cụm trong môi trường JDK đã kiểm thử.
-4. `\p{L}+` không khớp toàn bộ dạng decomposed vì dấu sắc thuộc `M`; mẫu `\p{L}\p{M}*` thì có.
-5. `\p{sc=Greek}` nhận U+1F00, nhưng `\p{InGreek}` không vì ký tự thuộc block Greek Extended.
-6. `\w+` mặc định không nhận toàn bộ `Hà_Nội`; bật `UNICODE_CHARACTER_CLASS` thì nhận. `\s` mở rộng nhận NO-BREAK SPACE U+00A0.
-7. `\X` tách `A`, `e + dấu sắc` và `🇻🇳` thành 3 cụm. `\b{g}` tìm được hai ranh giới của một cụm `e + dấu sắc` (đầu và cuối).
+1. `composed.equals(decomposed) == false`: identical visual appearance does not imply identical UTF-16/code point sequences. After normalizing `decomposed` to NFC, the two values are equal.
+2. `decomposedUtf16=2` and `decomposedCodePoints=2`, yet `decomposedClusters=1`: the combining acute accent is grouped with `e`.
+3. The flag `🇻🇳` has 4 UTF-16 code units, 2 code points, and 1 grapheme cluster. The family emoji sequence has 7 code points yet only 1 cluster in the tested JDK environment.
+4. `\p{L}+` does not match the whole decomposed form because the acute mark belongs to `M`; `\p{L}\p{M}*` does match.
+5. `\p{sc=Greek}` matches U+1F00, whereas `\p{InGreek}` does not because the character lies in the Greek Extended block.
+6. `\w+` does not match all of `Hà_Nội` by default; enabling `UNICODE_CHARACTER_CLASS` does. Extended `\s` matches NO-BREAK SPACE U+00A0.
+7. `\X` splits `A`, `e + combining acute`, and `🇻🇳` into 3 clusters. `\b{g}` finds two boundaries for the single cluster `e + combining acute` (start and end).
 
-**Kiểm tra giao diện:** Chuỗi `segmentsText` chứa `e` và **combining acute accent** thật; nếu font hoặc nền tảng hiển thị khác đi, vẫn nên dùng mã Unicode/`equals` trong test để xác nhận nội dung.
+**UI check:** The string `segmentsText` contains `e` and an actual **combining acute accent**; if fonts or platforms render it differently, rely on Unicode code points/`equals` in tests to verify content.
 
-## 9. Cắt chuỗi an toàn theo số grapheme: tránh cắt vào giữa dấu hoặc emoji
+## 9. Safe Slicing by Grapheme Count: Avoiding Split Marks or Emoji
 
-Một lỗi thực tế là giới hạn nội dung nhập hoặc tạo preview bằng:
+A common real-world bug is truncating input or creating previews with:
 
 ~~~java
 String preview = input.substring(0, maxCharacters);
 ~~~
 
-`substring` dùng **chỉ số UTF-16 code units**. Lệnh này có thể cắt giữa **surrogate pair**, giữa chữ và combining mark, hoặc giữa các thành phần của một cụm emoji. Ngay cả khi dùng `codePoints()` để cắt theo code point, vẫn có thể chia một grapheme cluster thành nhiều phần.
+`substring` uses **UTF-16 code unit indices**. This can slice inside a **surrogate pair**, between a letter and a combining mark, or inside an emoji cluster. Even using `codePoints()` to slice by code points can still split a grapheme cluster into multiple parts.
 
-Ví dụ đầy đủ thứ hai — tệp **GraphemePrefixDemo.java**:
+Second complete example — file **GraphemePrefixDemo.java**:
 
 ~~~java
 import java.util.regex.Matcher;
@@ -368,7 +368,7 @@ javac --release 17 -encoding UTF-8 GraphemePrefixDemo.java
 java GraphemePrefixDemo
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 prefix=Aé
@@ -378,15 +378,15 @@ zero=true
 all=true
 ~~~
 
-**Cơ chế:** `Matcher.find()` tìm lần lượt từng `\X`. `Matcher.end()` trả **chỉ số UTF-16 ngay sau cụm**. Chỉ số này an toàn để sử dụng với `String.substring(0, end)` vì ranh giới đã được tìm theo grapheme. Nếu `limit=0`, kết quả rỗng; nếu `limit` lớn hơn số cụm có trong chuỗi, kết quả là toàn bộ chuỗi.
+**Mechanism:** `Matcher.find()` matches each `\X` sequentially. `Matcher.end()` returns the **UTF-16 index immediately after the cluster**. This index is safe for `String.substring(0, end)` because the boundary was located on a grapheme basis. When `limit=0`, the result is empty; when `limit` exceeds the number of clusters in the string, the entire string is returned.
 
-**Tối ưu:** Nếu chỉ cần tiền tố có `n` cụm, vòng lặp `Matcher.find()` như trên không phải tạo `List` chứa mọi cụm. Nếu cần *mọi* cụm để xử lý tiếp, `matcher.results().map(MatchResult::group).toList()` tiện lợi nhưng cấp phát danh sách theo số match; cân nhắc đặc điểm tải thực tế.
+**Optimization:** If you only need a prefix of `n` clusters, a `Matcher.find()` loop like this avoids allocating a `List` of every cluster. If you need *all* clusters for further processing, `matcher.results().map(MatchResult::group).toList()` is convenient, though it allocates a list sized to the match count; evaluate against real workload characteristics.
 
-**Hợp đồng rõ ràng:** `limit` ở đây là **số extended grapheme clusters**, không phải giới hạn byte, code points, độ rộng hiển thị, ô giao diện hay số ký tự được cơ sở dữ liệu tính theo quy tắc riêng. Đừng gọi nó là “giới hạn 10 ký tự” nếu sản phẩm chưa định nghĩa từ “ký tự”.
+**Clear contract:** `limit` here is the **number of extended grapheme clusters**, not a limit in bytes, code points, display width, UI cells, or characters counted by database-specific rules. Never call it a "10-character limit" unless the product defines what "character" means.
 
-## 10. Normalization không đồng nghĩa grapheme segmentation
+## 10. Normalization Is Not Grapheme Segmentation
 
-Java hiện đại có `java.text.Normalizer` để chuẩn hóa Unicode:
+Modern Java provides `java.text.Normalizer` for Unicode normalization:
 
 ~~~java
 import java.text.Normalizer;
@@ -400,24 +400,24 @@ String normalized = Normalizer.normalize(
 System.out.println(composed.equals(normalized)); // true
 ~~~
 
-- **NFC:** chuẩn hóa canonical rồi tổ hợp khi có thể; hữu ích khi hệ thống muốn lưu/so sánh văn bản ở một dạng Unicode nhất quán.
-- **NFD:** phân rã canonical; hữu ích khi cần phân tích dấu kết hợp theo quy trình xác định.
-- **NFKC/NFKD:** chuẩn hóa có thêm tương đương tương thích, có thể biến đổi những khác biệt có ý nghĩa theo nghiệp vụ; không áp dụng hàng loạt khi chưa có chính sách dữ liệu.
+- **NFC:** canonical decomposition followed by canonical composition where possible; useful when systems want to store/compare text in a consistent Unicode form.
+- **NFD:** canonical decomposition; useful when processing combining marks deliberately.
+- **NFKC/NFKD:** compatibility normalization that can alter distinctions meaningful to business logic; do not apply wholesale without a data policy.
 
-**Hai công việc độc lập:**
+**Two independent tasks:**
 
-- `Normalizer.normalize` giải quyết việc **nhiều dãy code points có thể tương đương canonical**.
-- Regex `\X` giải quyết việc **tìm ranh giới extended grapheme clusters**.
+- `Normalizer.normalize` addresses the fact that **multiple code point sequences can be canonically equivalent**.
+- Regex `\X` addresses **finding extended grapheme cluster boundaries**.
 
-Vì vậy `"é"` và `"e\u0301"` có thể cùng là **một grapheme cluster**, nhưng **chưa chắc bằng nhau theo `equals`**. Ngược lại, chuẩn hóa NFC không biến một chuỗi nhiều emoji thành một code point duy nhất. Với tìm kiếm Unicode, thường cần định nghĩa cả **cách normalize dữ liệu** và **cách phân đoạn/so khớp**.
+Thus, `"é"` and `"e\u0301"` can both be **one grapheme cluster** yet **not equal under `equals`**. Conversely, NFC normalization does not collapse a multi-emoji sequence into a single code point. For Unicode search, you typically need to define both **how data is normalized** and **how it is segmented/matched**.
 
-Java `Pattern` còn có cờ `CANON_EQ` hỗ trợ canonical equivalence trong regex, nhưng có chi phí đáng kể và có thể tăng rủi ro dùng bộ nhớ; khi bài toán chỉ cần đối chiếu hai chuỗi theo một dạng canonical thống nhất, chuẩn hóa dữ liệu **có chủ đích** bằng `Normalizer` thường dễ kiểm soát và kiểm thử hơn.
+Java `Pattern` also offers the `CANON_EQ` flag for canonical equivalence in regex, but it carries substantial overhead and can increase memory risk; when a problem simply requires matching two strings under a unified canonical form, **deliberately** normalizing data with `Normalizer` is usually easier to control and test.
 
-**Tránh nhầm:** NFC không đồng nghĩa “loại dấu”, “đổi chữ hoa thành chữ thường”, “chống giả mạo Unicode” hay “chuẩn hóa mọi thứ trông giống nhau”.
+**Avoid confusion:** NFC does not mean "accent removal", "lowercasing", "Unicode anti-spoofing", or "normalizing everything that looks alike".
 
-## 11. `matches()`, `find()` và vị trí match trên Unicode
+## 11. `matches()`, `find()`, and Match Positions on Unicode
 
-Một `Pattern` giống nhau có thể cho kết quả rất khác tùy cách sử dụng:
+The same `Pattern` can behave very differently depending on how it is invoked:
 
 ~~~java
 Pattern letters = Pattern.compile("\\p{L}+");
@@ -427,93 +427,93 @@ boolean entire = letters.matcher(input).matches(); // false
 boolean contains = letters.matcher(input).find();   // true
 ~~~
 
-- **`matches()`** yêu cầu regex khớp **toàn bộ vùng input**.
-- **`find()`** tìm **một vùng con khớp**.
-- **`Matcher.results()`** trả stream các match liên tiếp.
-- **`Matcher.start()`/`end()`** trả **chỉ số UTF-16 code units**, không phải chỉ số grapheme.
+- **`matches()`** requires the regex to match the **entire input region**.
+- **`find()`** searches for **a matching subsequence**.
+- **`Matcher.results()`** returns a stream of consecutive matches.
+- **`Matcher.start()`/`end()`** return **UTF-16 code unit indices**, not grapheme indices.
 
-Khi cần xác thực dữ liệu, `matches()` hoặc neo `^...$` theo ngữ nghĩa phù hợp có thể giúp tránh việc chấp nhận chuỗi chỉ vì **một đoạn nhỏ hợp lệ**. Tuy nhiên, anchor và chế độ dòng cũng có quy tắc riêng: nên chọn `matches()` khi yêu cầu chính xác là “toàn bộ input hợp lệ”.
+For input validation, `matches()` or properly anchored `^...$` avoids accepting an entire string just because **a small slice is valid**. Note that anchors and line-mode flags have their own rules: prefer `matches()` when the exact requirement is "the entire input is valid".
 
-Khi hiển thị vị trí lỗi trong giao diện, đừng mặc nhiên xem `start()/end()` là “vị trí ký tự thứ n theo mắt người”. Vị trí Java dựa trên UTF-16; chuyển đổi sang grapheme index nếu UI đòi đếm theo cụm người dùng nhìn thấy.
+When reporting error positions in a UI, do not treat `start()/end()` as "the nth human-visible character position". Java indices are UTF-16-based; convert to grapheme indices if the UI counts user-visible clusters.
 
-**Hiệu năng:** `Pattern.compile(...)` tạo mẫu regex có thể tái sử dụng; với regex cố định gọi nhiều lần, khai báo `private static final Pattern ...` giúp tránh biên dịch lặp. `Pattern.matches(regex, input)` là API ngắn gọn cho trường hợp ít dùng, nhưng không tối ưu bằng tái sử dụng mẫu khi chạy trong vòng lặp lớn.
+**Performance:** `Pattern.compile(...)` builds a reusable regex pattern; for fixed regexes called repeatedly, declare a `private static final Pattern ...` to avoid recompiling. `Pattern.matches(regex, input)` is a concise API for infrequent calls, not optimal inside tight loops.
 
-## 12. Ứng dụng thực tế: xác thực, tìm kiếm và trải nghiệm nhập văn bản
+## 12. Practical Applications: Validation, Search, and Text Input Experience
 
-### 12.1. Tên người và dữ liệu đa ngôn ngữ
+### 12.1. Personal Names and Multilingual Data
 
-Mẫu `[A-Za-z]+` bỏ sót chữ có dấu và nhiều hệ chữ. `\p{L}`, `\p{M}` và thuộc tính Script giúp bao quát Unicode. Nhưng **không có một regex ngắn nào xác thực đúng tên người cho mọi quốc gia**. Tên có thể chứa dấu cách, dấu nối, dấu nháy, chữ kết hợp và quy tắc ngôn ngữ cụ thể.
+`[A-Za-z]+` misses accented letters and many scripts. `\p{L}`, `\p{M}`, and Script properties cover Unicode broadly. Still, **no short regex correctly validates personal names across every country**. Names can contain spaces, hyphens, apostrophes, combining characters, and language-specific rules.
 
-Với form nhập tên, nên xác định chính sách thực tế (giới hạn độ dài, ký tự điều khiển bị cấm, chấp nhận script nào, có cần trim hay NFC không) thay vì cấm mọi ký tự ngoài Latin ASCII.
+For name inputs, define practical policies (length limits, forbidden control characters, accepted scripts, whether to trim or NFC-normalize) rather than rejecting everything outside Latin ASCII.
 
-### 12.2. Tìm kiếm có dấu và không dấu
+### 12.2. Accented vs. Accent-Insensitive Search
 
-Chuẩn hóa NFC trước khi lưu hoặc so sánh giúp giảm khác biệt giữa dạng composed/decomposed. **Tìm kiếm không phân biệt dấu** là yêu cầu khác: phải có quy tắc rõ việc phân rã, xử lý combining marks và những chữ **không** thể được biến đổi bằng cách xóa dấu đơn giản. Tránh áp dụng quy trình “xóa mọi `\p{M}`” một cách máy móc trên toàn bộ ngôn ngữ, vì có thể xóa những dấu mang nghĩa thiết yếu.
+Normalizing to NFC before storing or comparing eliminates differences between composed and decomposed forms. **Accent-insensitive search** is a different requirement: it needs explicit rules for decomposition, handling combining marks, and handling letters that **cannot** be transformed by simple mark removal. Avoid mechanically stripping all `\p{M}` across all languages, as it can erase essential distinctions.
 
-Khi yêu cầu phân loại theo ngôn ngữ, so sánh/lọc/sắp xếp theo locale, cân nhắc API ngôn ngữ như `Collator` hoặc bộ tìm kiếm có thiết kế Unicode thay vì chỉ dựa vào regex.
+When linguistic classification, locale-aware comparison, filtering, or sorting is needed, consider linguistic APIs such as `Collator` or Unicode-aware search engines rather than relying solely on regex.
 
-### 12.3. Cắt preview, SMS, ô nhập liệu và emoji
+### 12.3. Preview Truncation, SMS, Input Fields, and Emoji
 
-Nếu giao diện hứa “tối đa 20 ký tự người dùng nhìn thấy”, hãy cân nhắc đếm theo extended grapheme clusters bằng `\X` và xử lý UI tương thích. Nhưng giới hạn bytes của API, giới hạn UTF-16/code points của database hay kích thước payload vẫn cần kiểm tra riêng. Một grapheme cluster có thể gồm nhiều code points và rất nhiều bytes UTF-8.
+If a UI promises "at most 20 user-visible characters", consider counting extended grapheme clusters with `\X` and aligning UI handling accordingly. However, API byte limits, database UTF-16/code point limits, and payload size limits still require separate checks. A single grapheme cluster can contain many code points and many UTF-8 bytes.
 
-### 12.4. Chuỗi bị trộn script và ký tự dễ gây nhầm lẫn
+### 12.4. Mixed-Script Strings and Confusable Characters
 
-Regex `\p{L}+` có thể chấp nhận trộn chữ Latin, Cyrillic và Greek trong cùng một identifier. Đây là thuộc tính Unicode hợp lệ nhưng có thể không phù hợp với tên người dùng, miền hoặc mã định danh nhạy cảm. Với dữ liệu có rủi ro giả mạo bằng chữ đồng hình, cần thêm chính sách phát hiện *confusable/mixed-script* theo tiêu chuẩn Unicode Security; **regex thuộc tính đơn lẻ không đủ để bảo đảm an toàn**.
+Regex `\p{L}+` can accept mixed Latin, Cyrillic, and Greek letters within a single identifier. That is valid by Unicode category yet may be inappropriate for usernames, domains, or sensitive identifiers. For data exposed to homograph spoofing risks, add *confusable/mixed-script* detection policies per Unicode Security standards; **property regexes alone do not guarantee safety**.
 
-## 13. Những lỗi dễ mắc
+## 13. Common Pitfalls
 
-1. **Viết `"\p{L}"` trong Java source.** Sai vì backslash phải escape ở tầng Java string. Đúng là `"\\p{L}"`.
-2. **Dùng `[A-Za-z]` để nhận mọi chữ cái.** Sai với chữ có dấu, Greek, Cyrillic, Han và các hệ chữ khác.
-3. **Cho rằng `\p{L}+` luôn nhận chữ có dấu ở dạng decomposed.** Dấu kết hợp có thể thuộc `\p{M}` và khiến `matches()` thất bại.
-4. **Nhầm `Script` và `Block`.** U+1F00 là Greek script nhưng thuộc Greek Extended block.
-5. **Dùng `\w` mặc định rồi tưởng đã hỗ trợ mọi Unicode.** Java mặc định giữ phạm vi ASCII cho `\w`; dùng `UNICODE_CHARACTER_CLASS` khi đúng yêu cầu.
-6. **Dùng `(?u)` thay `(?U)` mà không hiểu khác biệt.** `(?u)` liên quan case folding, còn `(?U)` bật Unicode character classes.
-7. **Dùng `String.length()` hoặc `codePoints().count()` để đếm số grapheme.** Chúng đếm đơn vị khác; dấu kết hợp, cờ và emoji ZWJ là phản ví dụ rõ ràng.
-8. **Cắt `substring` ở một chỉ số bất kỳ rồi kỳ vọng không vỡ emoji.** Chỉ số là UTF-16 code units; phải xác định ranh giới phù hợp trước.
-9. **Nhầm `\b` với `\b{g}`.** Một cái là ranh giới từ, một cái là ranh giới grapheme.
-10. **Tin rằng `\X` kiểm tra một “ký tự hợp lệ” cho mọi nghiệp vụ.** Nó phân đoạn; nó không thực hiện xác thực domain, lọc ký tự điều khiển hoặc chống spoofing.
-11. **Dùng `Normalizer.NFKC` cho mọi văn bản mà không có chính sách.** Chuẩn hóa tương thích có thể thay đổi phân biệt mang nghĩa đối với người dùng.
-12. **Quên phiên bản Unicode/JDK khi test.** Những thuộc tính và quy tắc phân đoạn Unicode có thể thay đổi theo bản Unicode JDK hỗ trợ; nên chạy regression tests khi nâng JDK.
-13. **Dùng `find()` khi muốn toàn bộ input phải hợp lệ.** `find()` có thể chỉ khớp một đoạn nhỏ; `matches()` kiểm tra toàn bộ.
-14. **Đồng nhất độ rộng giao diện với số cụm `\X`.** Grapheme clusters không cho biết kích thước pixel, ô terminal hoặc số glyph hiển thị.
+1. **Writing `"\p{L}"` in Java source.** Invalid because backslashes must be escaped at the Java string level. Correct: `"\\p{L}"`.
+2. **Using `[A-Za-z]` to match all letters.** Fails for accented letters, Greek, Cyrillic, Han, and other scripts.
+3. **Assuming `\p{L}+` always matches decomposed accented letters.** Combining marks can belong to `\p{M}`, causing `matches()` to fail.
+4. **Confusing `Script` and `Block`.** U+1F00 has the Greek script yet belongs to the Greek Extended block.
+5. **Using default `\w` thinking it supports all Unicode.** Java keeps `\w` ASCII-scoped by default; enable `UNICODE_CHARACTER_CLASS` when needed.
+6. **Using `(?u)` instead of `(?U)` without knowing the difference.** `(?u)` controls case folding, whereas `(?U)` enables Unicode character classes.
+7. **Using `String.length()` or `codePoints().count()` to count graphemes.** They count different units; combining marks, flags, and ZWJ emoji are clear counterexamples.
+8. **Calling `substring` at an arbitrary index expecting emoji not to break.** Indices are UTF-16 code units; find valid boundaries first.
+9. **Confusing `\b` with `\b{g}`.** One is a word boundary; the other is a grapheme boundary.
+10. **Believing `\X` validates a "valid character" for any domain.** It performs segmentation; it does not enforce domain validation, filter control characters, or stop spoofing.
+11. **Applying `Normalizer.NFKC` to all text without a policy.** Compatibility normalization can erase distinctions meaningful to users.
+12. **Forgetting the Unicode/JDK version during testing.** Unicode properties and segmentation rules can change with the JDK's Unicode version; run regression tests on JDK upgrades.
+13. **Using `find()` when the entire input must be valid.** `find()` can match a tiny substring; `matches()` checks the whole input.
+14. **Equating UI width with `\X` cluster count.** Grapheme clusters do not tell you pixel width, terminal columns, or rendered glyph count.
 
-## 14. Checklist chọn công cụ
+## 14. Tool Selection Checklist
 
-| Câu hỏi thực tế | Công cụ nên xem xét | Điều vẫn phải xác minh |
+| Practical question | Tool to consider | What still needs verification |
 | --- | --- | --- |
-| “Code point này là chữ Unicode?” | `\p{L}` hoặc `Character.isLetter` | Có cần cho phép dấu kết hợp `\p{M}` không? |
-| “Nó thuộc hệ chữ Greek?” | `\p{sc=Greek}` | Có giới hạn nghiệp vụ về mixed script không? |
-| “Nó nằm trong block Unicode nào?” | `\p{InGreek}` / `\p{InGreekExtended}` | Block có phải đại diện đủ cho script cần kiểm tra không? |
-| “`\w`/`\d`/`\s` nhận Unicode?” | `Pattern.UNICODE_CHARACTER_CLASS` | Có những ký tự Unicode ngoài mong đợi không? |
-| “Tôi muốn một cụm ký tự để cắt preview.” | `\X`; lấy `Matcher.end()` | UI/db/API giới hạn theo đơn vị nào? |
-| “Tôi cần vị trí ranh giới cụm.” | `\b{g}` | Chỉ số nhận được là UTF-16 hay grapheme index? |
-| “Hai chuỗi nhìn giống nhau có nên bằng nhau?” | `Normalizer.normalize(..., NFC)` theo chính sách | Canonical equivalence có phù hợp dữ liệu không? |
-| “Regex phải khớp cả input.” | `Matcher.matches()` | Ký tự hợp lệ và độ dài domain đã được định nghĩa chưa? |
+| "Is this code point a Unicode letter?" | `\p{L}` or `Character.isLetter` | Do combining marks `\p{M}` need to be allowed? |
+| "Does it belong to the Greek script?" | `\p{sc=Greek}` | Are there business rules restricting mixed scripts? |
+| "Which Unicode block does it sit in?" | `\p{InGreek}` / `\p{InGreekExtended}` | Does the block cover all of the target script? |
+| "Should `\w`/`\d`/`\s` match Unicode?" | `Pattern.UNICODE_CHARACTER_CLASS` | Does it include unexpected Unicode characters? |
+| "I want one character cluster for preview truncation." | `\X`; use `Matcher.end()` | What unit do the UI/DB/API limits enforce? |
+| "I need cluster boundary positions." | `\b{g}` | Are the returned indices UTF-16 or grapheme indices? |
+| "Should two visually identical strings be equal?" | `Normalizer.normalize(..., NFC)` per policy | Does canonical equivalence fit the data? |
+| "Regex must match the entire input." | `Matcher.matches()` | Are valid characters and domain lengths defined? |
 
-## 15. Bài tự luyện và tiêu chí đạt
+## 15. Practice Exercises and Passing Criteria
 
-**Bài 1 — Ba cách đếm.** Tính `length()`, `codePointCount()` và số match `\X` cho `"e\u0301"` và `"🇻🇳"`. **Đạt** khi giải thích kết quả lần lượt `2/2/1` và `4/2/1`; nêu được UTF-16, code point và grapheme khác nhau thế nào.
+**Exercise 1 — Three ways to count.** Compute `length()`, `codePointCount()`, and `\X` match count for `"e\u0301"` and `"🇻🇳"`. **Pass** when you obtain `2/2/1` and `4/2/1` respectively and explain how UTF-16, code points, and graphemes differ.
 
-**Bài 2 — Chữ và dấu.** Dùng `\p{L}+` và `\p{L}\p{M}*` để kiểm tra chuỗi `"e\u0301"` bằng `matches()`. **Đạt** khi nêu `false` và `true`, rồi mô tả vì sao `M` cần thiết trong dạng decomposed.
+**Exercise 2 — Letters and marks.** Use `\p{L}+` and `\p{L}\p{M}*` to test `"e\u0301"` with `matches()`. **Pass** when you report `false` and `true`, then explain why `M` is required in decomposed form.
 
-**Bài 3 — Script/Block.** Thử U+1F00 với `\p{sc=Greek}`, `\p{InGreek}` và `\p{InGreekExtended}`. **Đạt** khi cho `true/false/true` và giải thích hai loại thuộc tính.
+**Exercise 3 — Script/Block.** Test U+1F00 with `\p{sc=Greek}`, `\p{InGreek}`, and `\p{InGreekExtended}`. **Pass** when you obtain `true/false/true` and explain both property types.
 
-**Bài 4 — Bật Unicode mode.** Khớp `"Hà_Nội"` bằng `\w+` trước/sau khi bật `UNICODE_CHARACTER_CLASS`; sau đó thử U+00A0 với `\s+`. **Đạt** khi hiểu kết quả `false/true` và `false/true` theo cờ, đồng thời biết Unicode mode không có nghĩa dữ liệu hợp lệ theo domain.
+**Exercise 4 — Enabling Unicode mode.** Match `"Hà_Nội"` with `\w+` before and after enabling `UNICODE_CHARACTER_CLASS`; then test U+00A0 with `\s+`. **Pass** when you explain the `false/true` and `false/true` outcomes by flag, and note that Unicode mode does not imply domain validity.
 
-**Bài 5 — Preview theo grapheme.** Cài đặt `firstClusters(String, int)` dựa trên `Pattern.compile("\\X")`, kiểm tra chuỗi `"A" + "e\u0301" + "🇻🇳"`. **Đạt** khi lấy hai cụm đầu tạo `"Ae\u0301"`, độ dài UTF-16 là 3, không cắt giữa dấu sắc hoặc cặp surrogate.
+**Exercise 5 — Grapheme-safe preview.** Implement `firstClusters(String, int)` based on `Pattern.compile("\\X")`, testing `"A" + "e\u0301" + "🇻🇳"`. **Pass** when taking the first two clusters yields `"Ae\u0301"` with UTF-16 length 3, without splitting the acute accent or surrogate pair.
 
-**Bài 6 — Normalization.** So sánh `"\u00E9"` và `"e\u0301"` bằng `equals()`, rồi chuẩn hóa dạng thứ hai về NFC. **Đạt** khi được `false` rồi `true`, và biết NFC không tự giải quyết case folding hay chữ đồng hình.
+**Exercise 6 — Normalization.** Compare `"\u00E9"` and `"e\u0301"` with `equals()`, then normalize the second to NFC. **Pass** when you observe `false` then `true`, and recognize that NFC does not handle case folding or homoglyphs.
 
-**Bài 7 — Matching và bảo trì.** Viết test phân biệt `find()` và `matches()` trên `"Code: Hà Nội"`; kiểm chứng các case Unicode khi nâng JDK. **Đạt** khi tránh coi một match con là bằng chứng toàn bộ đầu vào hợp lệ, ghi rõ mong đợi theo từng trường hợp.
+**Exercise 7 — Matching and maintenance.** Write a test contrasting `find()` and `matches()` on `"Code: Hà Nội"`; verify Unicode cases when upgrading the JDK. **Pass** when you avoid treating a partial match as whole-input validity and explicitly document expectations per case.
 
-## 16. Tài liệu chính thức
+## 16. Official References
 
-- [Oracle Java SE 25 — Pattern](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/regex/Pattern.html): cú pháp `\p`, `\P`, script/block/category, `\X`, `\b{g}`, `UNICODE_CHARACTER_CLASS`, các cờ và `CANON_EQ`.
-- [Oracle Java SE 25 — Matcher](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/regex/Matcher.html): `find()`, `matches()`, `results()`, chỉ số `start()/end()`.
-- [Oracle Java SE 25 — Normalizer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html): NFC, NFD, NFKC, NFKD và tương đương Unicode.
-- [Oracle Java SE 25 — String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `length()`, `codePointCount()`, `substring()`, Unicode trong Java.
-- [Unicode UAX #29 — Unicode Text Segmentation](https://www.unicode.org/reports/tr29/): cơ sở quy tắc extended grapheme cluster.
-- [Unicode UAX #15 — Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): chuẩn hóa Unicode và ý nghĩa canonical/compatibility.
-- [Unicode UTS #39 — Unicode Security Mechanisms](https://www.unicode.org/reports/tr39/): bối cảnh về confusable và mixed-script khi xử lý định danh.
+- [Oracle Java SE 25 — Pattern](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/regex/Pattern.html): syntax for `\p`, `\P`, script/block/category, `\X`, `\b{g}`, `UNICODE_CHARACTER_CLASS`, flags, and `CANON_EQ`.
+- [Oracle Java SE 25 — Matcher](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/regex/Matcher.html): `find()`, `matches()`, `results()`, `start()/end()` indices.
+- [Oracle Java SE 25 — Normalizer](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/Normalizer.html): NFC, NFD, NFKC, NFKD, and Unicode equivalence.
+- [Oracle Java SE 25 — String](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): `length()`, `codePointCount()`, `substring()`, Unicode in Java.
+- [Unicode UAX #29 — Unicode Text Segmentation](https://www.unicode.org/reports/tr29/): basis for extended grapheme cluster rules.
+- [Unicode UAX #15 — Unicode Normalization Forms](https://www.unicode.org/reports/tr15/): Unicode normalization and canonical/compatibility semantics.
+- [Unicode UTS #39 — Unicode Security Mechanisms](https://www.unicode.org/reports/tr39/): background on confusables and mixed-script identifiers.
 
-**Ghi nhớ:** `\p{...}` giúp hỏi **thuộc tính của code point**, còn `\X` giúp tìm **ranh giới của cụm grapheme**. `String.length()` và `Matcher.start()/end()` vẫn dùng **UTF-16 code units**. Khi ứng dụng cần xử lý văn bản Unicode đúng đắn, hãy lựa chọn rõ đơn vị đếm, ranh giới match, chính sách normalization và kiểm thử dữ liệu đa ngôn ngữ trên JDK thực tế.
+**Remember:** `\p{...}` queries **code point properties**, while `\X` finds **grapheme cluster boundaries**. `String.length()` and `Matcher.start()/end()` still use **UTF-16 code units**. When an application needs correct Unicode text handling, explicitly choose the counting unit, match boundaries, normalization policy, and test multilingual data on the actual JDK.

@@ -1,284 +1,284 @@
-# Tình huống G1 phải dùng đến Full GC (Java 10+)
+# Situations Where G1 Must Resort to Full GC (Java 10+)
 
-## 1. Khái niệm và mục tiêu
+## 1. Concept and Goals
 
-**Garbage-First Garbage Collector (G1 GC)** là bộ thu gom rác theo vùng (*regions*) của HotSpot JVM. G1 cố gắng thu hồi bộ nhớ từng phần, kết hợp các pause ngắn với những công việc chạy đồng thời với ứng dụng. Trong điều kiện bình thường, G1 sử dụng **young GC**, **concurrent marking** và **mixed GC**, không cần thường xuyên thu gom và nén toàn bộ heap.
+**Garbage-First Garbage Collector (G1 GC)** is a region-based garbage collector in the HotSpot JVM. G1 tries to reclaim memory incrementally, combining short pauses with work running concurrently with the application. Under normal conditions, G1 uses **young GC**, **concurrent marking**, and **mixed GC**, without frequently needing to collect and compact the whole heap.
 
-Nhưng khi tiến độ thu hồi không đủ đáp ứng nhu cầu cấp phát, G1 có thể phải dùng **Full GC** như một phương án dự phòng (*fallback*). Đây là một lượt **stop-the-world (STW)** xử lý và nén toàn heap, thường gây độ trễ lớn hơn các young/mixed collections.
+However, when reclamation progress cannot keep up with allocation demand, G1 may have to use **Full GC** as a *fallback* option. This is a **stop-the-world (STW)** pass that processes and compacts the entire heap, typically causing higher latency than young/mixed collections.
 
-**Java 10 — JEP 307: Parallel Full GC for G1** cải thiện trường hợp dự phòng này bằng cách **thực hiện công việc Full GC song song bằng nhiều GC worker threads**. Song song **không có nghĩa concurrent**: application threads vẫn dừng trong Full GC và không có bảo đảm pause ngắn.
+**Java 10 — JEP 307: Parallel Full GC for G1** improves this fallback case by **executing Full GC work in parallel using multiple GC worker threads**. Parallel **does not mean concurrent**: application threads still stop during Full GC, and short pauses are not guaranteed.
 
-Bài học thuộc nhóm **G1 Full GC song song**, tập trung vào câu hỏi: **Trong tình huống nào G1 phải dùng đến Full GC, nhận biết ra sao và xử lý như thế nào?**
+This lesson belongs to the **Parallel G1 Full GC** group, focusing on the question: **In what situations must G1 resort to Full GC, how do you recognize them, and how do you handle them?**
 
-Sau bài học, bạn sẽ có thể:
-1. Phân biệt **Full GC** với các pause/chu kỳ G1 bình thường.
-2. Giải thích **evacuation failure**, đặc biệt là thiếu không gian đích (*to-space*).
-3. Hiểu vì sao **old generation** tăng quá nhanh hoặc **concurrent marking** không hoàn tất kịp có thể dẫn tới fallback.
-4. Giải thích **humongous object allocation**, yêu cầu các region liên tiếp và phân mảnh.
-5. Phân biệt Full GC do **allocation pressure** và Full GC do **`System.gc()`**/công cụ bên ngoài.
-6. Nhận diện `Pause Full` trong GC logs của JDK hiện đại mà không nhầm với `Pause Young`.
-7. Hiểu cải tiến Full GC song song từ Java 10 và những giới hạn của nó.
-8. Xây dựng quy trình điều tra dựa trên heap occupancy, GC cause, region counts, allocation rate và retained data.
+After the lesson, you will be able to:
+1. Distinguish **Full GC** from normal G1 pauses/cycles.
+2. Explain **evacuation failure**, especially lack of destination space (*to-space*).
+3. Understand why rapid **old generation** growth or **concurrent marking** not finishing in time can lead to fallback.
+4. Explain **humongous object allocation**, contiguous region requirements, and fragmentation.
+5. Distinguish Full GC caused by **allocation pressure** from Full GC caused by **`System.gc()`**/external tools.
+6. Recognize `Pause Full` in modern JDK GC logs without confusing it with `Pause Young`.
+7. Understand the parallel Full GC improvement from Java 10 and its limitations.
+8. Build an investigation workflow based on heap occupancy, GC cause, region counts, allocation rate, and retained data.
 
-**Phiên bản:** Kiến thức G1 được trình bày theo HotSpot/JDK hiện đại; ví dụ Java độc lập sử dụng **JDK 17+**. Các định dạng log JDK 17 và JDK mới hơn có thể khác nhau; không giả định một chuỗi log duy nhất tồn tại ở mọi bản.
+**Version note:** G1 knowledge is presented for modern HotSpot/JDKs; standalone Java examples use **JDK 17+**. Log formats in JDK 17 and newer JDKs may differ; do not assume a single log string exists in every release.
 
-## 2. Ôn lại cách G1 thu gom bình thường
+## 2. Reviewing How G1 Collects Normally
 
-Java heap dưới G1 được chia thành các **region** có kích thước đồng nhất. Những region ấy có thể được sử dụng cho:
-- **Eden:** phần lớn object mới được cấp phát tại đây.
-- **Survivor:** object trẻ sống sót qua GC.
-- **Old:** object sống lâu hoặc được promote.
-- **Humongous:** object rất lớn, thường được cấp trực tiếp vào old regions.
-- **Free:** region còn trống để cấp phát hoặc di chuyển object.
+The Java heap under G1 is divided into uniformly sized **regions**. Those regions can be used for:
+- **Eden:** most new objects are allocated here.
+- **Survivor:** young objects surviving a GC.
+- **Old:** long-lived or promoted objects.
+- **Humongous:** very large objects, usually allocated directly in old regions.
+- **Free:** empty regions available for allocation or moving objects.
 
-Với young/mixed GC, G1 chọn một **collection set**. Các object còn sống trong những region được chọn thường được **copy sang region đích**, rồi các region nguồn có thể được tái sử dụng. Hoạt động này gọi là **evacuation**.
+For young/mixed GC, G1 selects a **collection set**. Live objects in the selected regions are normally **copied to destination regions**, and the source regions can then be reused. This operation is called **evacuation**.
 
-Chu trình được đơn giản hóa:
-
-~~~text
-Ứng dụng cấp phát object
-      │
-      ▼
-Young GC: dọn Eden/Survivor
-      │
-      ├─ Object sống → Survivor/Old
-      └─ Region nguồn → Free
-      │
-      ▼
-Old occupancy tăng đến điều kiện khởi động marking
-      │
-      ▼
-Concurrent marking: xác định object sống ở Old
-      │
-      ▼
-Mixed GCs: thu hồi các old regions được chọn
-      │
-      ▼
-Ứng dụng tiếp tục cấp phát
-~~~
-
-G1 có mục tiêu thu hồi bộ nhớ theo từng phần, với **pause-time goal** mềm. Nếu việc cấp phát hoặc di chuyển object không còn được đáp ứng, hệ thống có thể chuyển sang đường dự phòng:
+Simplified cycle:
 
 ~~~text
-Free regions giảm
-      │
-      ├─ Concurrent marking chưa kịp tạo cơ hội thu hồi
-      │
-      ├─ Di chuyển object sống thiếu destination space
-      │
-      └─ Object lớn cần các regions liên tiếp
+Application allocates objects
       │
       ▼
-G1 tìm cách tiếp tục các GC phù hợp
+Young GC: cleans Eden/Survivor
       │
-      ├─ Thu hồi đủ chỗ → ứng dụng tiếp tục
+      ├─ Live objects → Survivor/Old
+      └─ Source regions → Free
       │
-      └─ Không thu hồi đủ → Full GC (STW, compact)
-                                │
-                                ├─ Có đủ chỗ → tiếp tục
-                                └─ Vẫn thiếu → có thể OutOfMemoryError
+      ▼
+Old occupancy grows to marking start condition
+      │
+      ▼
+Concurrent marking: identifies live objects in Old
+      │
+      ▼
+Mixed GCs: reclaim selected old regions
+      │
+      ▼
+Application continues allocating
 ~~~
 
-Sơ đồ chỉ biểu diễn **chuỗi tình huống có thể xảy ra**; không phải state machine cố định ở mọi phiên bản G1.
+G1 aims to reclaim memory incrementally, with a soft **pause-time goal**. If allocation or object evacuation can no longer be satisfied, the system may switch to the fallback path:
 
-## 3. Full GC khác Young GC, Mixed GC và Remark
+~~~text
+Free regions shrink
+      │
+      ├─ Concurrent marking cannot create reclamation opportunities in time
+      │
+      ├─ Moving live objects lacks destination space
+      │
+      └─ Large objects need contiguous regions
+      │
+      ▼
+G1 attempts to continue suitable GCs
+      │
+      ├─ Reclaims enough space → application continues
+      │
+      └─ Does not reclaim enough → Full GC (STW, compact)
+                                      │
+                                      ├─ Enough space → continues
+                                      └─ Still short → possible OutOfMemoryError
+~~~
 
-| Sự kiện | Công việc chính | Dừng ứng dụng? | Có phải Full GC? |
+The diagram only represents a **possible sequence of situations**; it is not a fixed state machine across all G1 versions.
+
+## 3. Full GC Differs from Young GC, Mixed GC, and Remark
+
+| Event | Main Work | Stops Application? | Is It Full GC? |
 | --- | --- | --- | --- |
-| `Pause Young (Normal)` | Thu gom collection set gồm young regions | Có, STW pause | **Không** |
-| `Pause Young (Concurrent Start)` | Young collection và bắt đầu chu kỳ marking | Có ở young pause | **Không** |
-| `Concurrent Mark Cycle` | Xác định object sống, phần lớn công việc concurrent | Có thể có các pause thành phần | **Không** |
-| `Pause Remark` | Hoàn tất đánh dấu và công việc liên quan | Có | **Không** |
-| `Pause Cleanup` | Hoàn tất công việc dọn/chuẩn bị | Có ở pause tương ứng | **Không** |
-| `Pause Young (Mixed)` | Young + một số old regions | Có, STW pause | **Không** |
-| `Pause Full` | Thu gom và nén toàn heap | **Có, STW** | **Có** |
+| `Pause Young (Normal)` | Collects a collection set of young regions | Yes, STW pause | **No** |
+| `Pause Young (Concurrent Start)` | Young collection and starts a marking cycle | Yes during young pause | **No** |
+| `Concurrent Mark Cycle` | Identifies live objects, mostly concurrent work | May have component pauses | **No** |
+| `Pause Remark` | Completes marking and related work | Yes | **No** |
+| `Pause Cleanup` | Completes cleanup/preparation work | Yes during its pause | **No** |
+| `Pause Young (Mixed)` | Young + some old regions | Yes, STW pause | **No** |
+| `Pause Full` | Whole-heap collection and compaction | **Yes, STW** | **Yes** |
 
-**Không nhầm “STW” với “Full GC”.** Young GC cũng có stop-the-world pause. Ngược lại, **G1 Full GC dù song song bên trong vẫn là stop-the-world**.
+**Do not confuse "STW" with "Full GC."** Young GC also has a stop-the-world pause. Conversely, **G1 Full GC, even when parallel internally, is still stop-the-world**.
 
-Tùy chọn `-XX:MaxGCPauseMillis` biểu thị **mục tiêu mềm**; nó không bảo đảm rằng mọi GC, đặc biệt Full GC, đều kết thúc trước thời gian đã đặt.
+The `-XX:MaxGCPauseMillis` option expresses a **soft goal**; it does not guarantee every GC, especially Full GC, finishes within the configured time.
 
-## 4. Tình huống thứ nhất: evacuation failure vì thiếu vùng đích
+## 4. Situation One: Evacuation Failure Due to Missing Destination Regions
 
-Đây là nguyên nhân quan trọng nhất cần điều tra khi thấy Full GC do áp lực cấp phát.
+This is the most important cause to investigate when seeing Full GC due to allocation pressure.
 
-### Evacuation cần destination space
+### Evacuation Needs Destination Space
 
-Trong một young/mixed collection, G1 phải chuyển các object còn sống khỏi region nguồn sang survivor hoặc old region đích. Giả sử:
-- Heap đã có nhiều old regions đang chứa object sống.
-- Young GC có rất nhiều object sống sót và phải promote.
-- Free regions còn ít.
-- G1 không tìm được đủ chỗ để copy một số object.
+During a young/mixed collection, G1 must move live objects from source regions to destination survivor or old regions. Suppose:
+- The heap already has many old regions holding live objects.
+- A Young GC has very many surviving objects that must be promoted.
+- Few free regions remain.
+- G1 cannot find enough space to copy some objects.
 
-Đây là **evacuation failure**. Trên những JDK khác nhau, tín hiệu có thể được ghi là:
+This is an **evacuation failure**. On different JDKs, the signal may be logged as:
 
 ~~~text
 To-space exhausted
 ~~~
 
-hoặc ở những phiên bản hỗ trợ reason chi tiết:
+or on versions supporting detailed reasons:
 
 ~~~text
 Evacuation Failure: Allocation
 ~~~
 
-`Allocation` ở đây phản ánh **không có đủ không gian đích để di chuyển object**.
+`Allocation` here reflects **insufficient destination space to move objects**.
 
-### Failure không đồng nghĩa lập tức Full GC
+### Failure Does Not Mean Immediate Full GC
 
-Không nên lập luận:
-
-~~~text
-To-space exhausted ⇒ bắt buộc Full GC ở ngay pause kế tiếp
-~~~
-
-G1 có thể để lại các object chưa di chuyển và đưa những region liên quan vào kế hoạch xử lý trong các lượt GC sau. **Chỉ khi việc thu gom không cung cấp đủ dung lượng cần thiết**, G1 mới có thể phải dùng Full GC như phương án cuối.
-
-Cách đọc đúng:
-1. **Warning:** thấy `To-space exhausted` hoặc `Evacuation Failure`.
-2. **Nguy cơ:** việc reclaim/evacuation không đạt mục tiêu.
-3. **Bằng chứng Full GC:** xuất hiện **dòng `Pause Full`** riêng.
-4. **Đánh giá kết quả:** xem heap occupied sau Full GC và các lần GC kế tiếp.
-
-Evacuation failure có thể đi kèm allocation rate cao, promotion tăng, old live set lớn hoặc heap quá nhỏ. **Không kết luận memory leak chỉ từ một failure.**
-
-### Vì sao thiếu vùng đích dù heap chưa đạt 100%?
-
-Vì evacuation không chỉ cần “một tổng số byte rảnh”. Nó cần các destination regions đủ dùng **ngay thời điểm GC cần copy object**. Một phần dung lượng còn trống trên lý thuyết không nhất thiết chuyển được thành vùng đích phù hợp với tiến độ GC hiện tại.
-
-Ngoài ra, ứng dụng có thể tăng allocation rate nhanh hơn khả năng G1 thu hồi free regions.
-
-## 5. Tình huống thứ hai: concurrent marking và mixed GC không theo kịp
-
-G1 dùng **concurrent marking** để xác định tình trạng sống/chết của object ở old generation. Sau khi có thông tin đủ phù hợp, **mixed collections** có thể chọn old regions chứa nhiều garbage để thu hồi.
-
-Nếu **old occupancy tăng quá nhanh**, chu kỳ marking có thể **bắt đầu quá muộn hoặc hoàn tất quá muộn**. Khi đó mixed collections chưa có cơ hội thu hồi đủ bộ nhớ, trong khi ứng dụng vẫn cấp phát và promote object.
-
-Chuỗi thường gặp:
+You should not reason:
 
 ~~~text
-Allocation/promotion rate tăng
-      │
-      ▼
-Old occupancy tăng nhanh
-      │
-      ▼
-Concurrent marking chưa kịp hoàn tất
-      │
-      ▼
-Mixed GC chưa thu hồi đủ Old
-      │
-      ▼
-Free regions giảm
-      │
-      ▼
-Evacuation/allocation pressure → Full GC có thể xảy ra
+To-space exhausted ⇒ mandatory Full GC on the very next pause
 ~~~
 
-Ví dụ:
-- Một tác vụ batch tạo rất nhiều object còn sống trong khoảng thời gian ngắn.
-- Cache giữ nhiều phần tử lớn và đẩy nhanh việc sử dụng old generation.
-- Một service nhận nhiều request cùng lúc, tạo queue dài.
-- Ứng dụng có quá nhiều object sống để promotion so với heap budget.
+G1 can leave unmoved objects behind and schedule the affected regions in subsequent GC passes. **Only when collection cannot provide enough needed capacity** may G1 have to use Full GC as a last resort.
 
-**IHOP** (*Initiating Heap Occupancy Percent*) liên quan thời điểm G1 bắt đầu concurrent marking. HotSpot hiện đại thường sử dụng các heuristic thích ứng theo hoạt động trước đó. Khi workload thay đổi đột ngột, dự đoán có thể không đủ tốt.
+Proper reading:
+1. **Warning:** see `To-space exhausted` or `Evacuation Failure`.
+2. **Risk:** reclamation/evacuation did not achieve its goal.
+3. **Full GC evidence:** a separate **`Pause Full` line** appears.
+4. **Assess result:** check heap occupied after Full GC and subsequent GCs.
 
-### Điều tra trước khi chỉnh tuning flags
+Evacuation failure can accompany high allocation rate, rising promotion, large old live set, or too small a heap. **Do not conclude a memory leak from a single failure.**
 
-Kiểm tra:
-- **Old occupancy** theo thời gian, không chỉ một mẫu.
-- Allocation rate, promotion rate và peak load.
-- Khi nào concurrent mark bắt đầu, kéo dài bao lâu, hoàn tất trước áp lực allocation không.
-- Mixed GC có diễn ra không, thu hồi được bao nhiêu.
-- Có xuất hiện `Evacuation Failure` và `Pause Full` trong cùng khoảng thời gian không.
+### Why Run Out of Destination Regions Even When Heap Is Not at 100%?
 
-Hướng xử lý thường cần xem **ứng dụng** trước:
-1. Giảm số object sống lâu hoặc thời gian giữ tham chiếu.
-2. Kiểm tra cache, queue, batch size, stream data thay vì giữ mọi thứ trên heap.
-3. Tăng heap khi live set hợp lệ thực sự cần nhiều bộ nhớ và hệ thống còn RAM.
-4. Sau khi có log, cân nhắc các cờ thích hợp như `-XX:G1ReservePercent`, `-XX:ConcGCThreads`, tham số IHOP đúng **phiên bản JDK**, không thay hàng loạt theo công thức cứng.
+Because evacuation does not just need "a total count of free bytes." It needs enough usable destination regions **at the exact moment GC must copy objects**. Theoretical remaining free capacity does not necessarily translate into usable destination regions at the current GC pace.
 
-Oracle khuyến nghị **bắt đầu từ G1 defaults**, điều chỉnh ít tham số dựa trên dữ liệu đo được.
+Additionally, the application's allocation rate can rise faster than G1 can reclaim free regions.
 
-## 6. Tình huống thứ ba: humongous allocation và heap fragmentation
+## 5. Situation Two: Concurrent Marking and Mixed GC Cannot Keep Up
 
-Trong G1, object có kích thước **bằng hoặc lớn hơn khoảng một nửa heap region** được xem là **humongous**.
+G1 uses **concurrent marking** to determine the live/dead status of objects in the old generation. Once sufficiently accurate information is available, **mixed collections** can pick old regions with lots of garbage to reclaim.
 
-Đặc điểm:
-- Thường được cấp trực tiếp trong old-generation regions.
-- Có thể chiếm **nhiều region liên tiếp**.
-- Không di chuyển như object nhỏ trong các GC thông thường.
-- Phần cuối region của một object humongous có thể còn dư nhưng không được tận dụng như các free regions bình thường.
-- G1 có thể thu hồi object humongous đã chết trong những hoạt động GC phù hợp.
+If **old occupancy grows too quickly**, the marking cycle may **start too late or finish too late**. Then mixed collections do not get the chance to reclaim enough memory while the application keeps allocating and promoting objects.
 
-### Tổng chỗ trống khác chỗ trống liên tiếp
+Common chain:
 
-Ví dụ cấu trúc region đơn giản:
+~~~text
+Allocation/promotion rate increases
+      │
+      ▼
+Old occupancy rises rapidly
+      │
+      ▼
+Concurrent marking cannot finish in time
+      │
+      ▼
+Mixed GC has not reclaimed enough Old
+      │
+      ▼
+Free regions decrease
+      │
+      ▼
+Evacuation/allocation pressure → Full GC may occur
+~~~
+
+Examples:
+- A batch task creates very many live objects in a short period.
+- A cache retains large entries and accelerates old-generation usage.
+- A service receives many concurrent requests, creating long queues.
+- The application has too many live objects to promote relative to the heap budget.
+
+**IHOP** (*Initiating Heap Occupancy Percent*) relates to when G1 starts concurrent marking. Modern HotSpot usually uses adaptive heuristics based on prior activity. When workload changes abruptly, predictions may fall short.
+
+### Investigate Before Changing Tuning Flags
+
+Check:
+- **Old occupancy** over time, not just a single sample.
+- Allocation rate, promotion rate, and peak load.
+- When concurrent mark started, how long it ran, and whether it finished before allocation pressure.
+- Whether Mixed GCs occurred and how much they reclaimed.
+- Whether `Evacuation Failure` and `Pause Full` appeared in the same period.
+
+Remediation usually needs to look at the **application** first:
+1. Reduce the number of long-lived objects or reference retention duration.
+2. Check caches, queues, batch sizes, and stream data instead of holding everything on the heap.
+3. Increase heap when the legitimate live set truly needs more memory and the system has RAM.
+4. Once logs are available, consider appropriate flags like `-XX:G1ReservePercent`, `-XX:ConcGCThreads`, or IHOP parameters for your exact **JDK version**, rather than changing batches of flags by rigid recipe.
+
+Oracle recommends **starting from G1 defaults**, tuning only a few parameters based on measured data.
+
+## 6. Situation Three: Humongous Allocation and Heap Fragmentation
+
+In G1, objects **equal to or larger than roughly half a heap region** are considered **humongous**.
+
+Characteristics:
+- Usually allocated directly in old-generation regions.
+- Can occupy **multiple contiguous regions**.
+- Not moved like small objects during normal GCs.
+- The tail end of the last region of a humongous object may have leftover space that cannot be used like normal free regions.
+- G1 can reclaim dead humongous objects during appropriate GC operations.
+
+### Total Free Space Differs from Contiguous Free Space
+
+Simple region layout example:
 
 ~~~text
 [Free][Old][Free][Old][Free][Free][Old][Free]
 ~~~
 
-Có **năm Free regions** nhưng **không có ba Free regions liền nhau**. Một object cần ba region liên tiếp có thể khó cấp phát dù tổng số region rảnh trông lớn hơn nhu cầu.
+There are **five Free regions** but **no three contiguous Free regions**. An object needing three contiguous regions may struggle to allocate even though total free regions appear larger than the request.
 
-Đó là **fragmentation**. Khi thiếu contiguous regions:
-- G1 có thể khởi động marking hoặc thu gom theo những cơ chế của nó.
-- Những allocation humongous liên tục làm áp lực lớn hơn.
-- Full GC có thể được dùng để compact, tìm thêm không gian liên tiếp.
-- Nếu Full GC không tạo đủ chỗ, ứng dụng có thể gặp `OutOfMemoryError`.
+That is **fragmentation**. When contiguous regions are lacking:
+- G1 may initiate marking or collection via its mechanisms.
+- Ongoing humongous allocations add greater pressure.
+- Full GC may be used to compact and find more contiguous space.
+- If Full GC cannot create enough space, the application may encounter `OutOfMemoryError`.
 
-### `G1 Humongous Allocation` không có nghĩa là Full GC
+### `G1 Humongous Allocation` Does Not Mean Full GC
 
-Dòng log dạng:
+A log line like:
 
 ~~~text
 Pause Young (Concurrent Start) (G1 Humongous Allocation)
 ~~~
 
-chỉ thể hiện **young pause liên quan tới việc khởi động concurrent marking do humongous allocation**. Nó **không phải** một `Pause Full`.
+only indicates a **young pause associated with starting concurrent marking due to humongous allocation**. It is **not** a `Pause Full`.
 
-Khi điều tra, tìm thêm:
+When investigating, also look for:
 
 ~~~text
 Humongous regions: 14->11
 ~~~
 
-Đây là ví dụ hình thức log: số region humongous trước/sau một GC, không phải số liệu đo thực của người đọc. Kiểm tra cả **heap region size** và những loại object lớn như `byte[]`, `char[]`, buffer, cache blobs, dữ liệu serialization.
+This is a log-format example: humongous region count before/after a GC, not the reader's real measurement. Check **heap region size** and large object types like `byte[]`, `char[]`, buffers, cache blobs, and serialized data.
 
-**Hướng xử lý:** tránh tạo object quá lớn không cần thiết, giới hạn batch/cache, xem cách chunk/stream dữ liệu. `-XX:G1HeapRegionSize` có thể thay đổi tỷ lệ object bị xếp loại humongous, nhưng có trade-off và cần đo, không phải cờ “chữa Full GC” phổ quát.
+**Remediation:** avoid creating unnecessarily huge objects, bound batches/caches, consider chunking/streaming data. `-XX:G1HeapRegionSize` can change the proportion of objects classified as humongous, but has trade-offs and requires measurement; it is not a universal "Full GC fix" flag.
 
-## 7. Tình huống thứ tư: live set quá lớn hoặc memory leak
+## 7. Situation Four: Live Set Too Large or Memory Leak
 
-Full GC không thể xóa những object **vẫn còn reachable** từ GC roots.
+Full GC cannot remove objects **still reachable** from GC roots.
 
-Khi phần lớn heap chứa dữ liệu còn sống:
-- Young GC reclaim ít.
-- Mixed GC reclaim ít nếu Old chủ yếu là live objects.
-- Full GC có thể compact nhưng không tạo nhiều free space.
-- Ứng dụng nhanh chóng đầy lại và có thể trải qua **Full GC liên tiếp**.
-- Nếu vẫn không cấp phát được, có thể phát sinh `OutOfMemoryError: Java heap space` hoặc một lỗi tài nguyên khác tùy tình huống.
+When most of the heap contains live data:
+- Young GC reclaims little.
+- Mixed GC reclaims little if Old is mostly live objects.
+- Full GC can compact yet creates little free space.
+- The application quickly fills up again and may experience **consecutive Full GCs**.
+- If allocation still fails, `OutOfMemoryError: Java heap space` or another resource error may occur depending on the situation.
 
-Ví dụ **giả lập về cách đọc occupancy**, không phải log đã thu từ JVM thật:
+Simulated example **of how to read occupancy**, not a log captured from a real JVM:
 
 ~~~text
 GC(71) Pause Full (G1 Compaction Pause) 980M->945M(1024M)
 GC(72) Pause Full (G1 Compaction Pause) 1001M->987M(1024M)
 ~~~
 
-Ở lần đầu, heap giảm **35 MiB**, lần sau giảm **14 MiB**, trong khi sau Full GC vẫn gần đầy. Đây là tín hiệu **live set/retention cao**, không phải bằng chứng tự động của memory leak.
+In the first event, heap drops **35 MiB**, in the next **14 MiB**, while after Full GC it remains nearly full. This signals **high live set/retention**, not automatic proof of a memory leak.
 
-Có thể là:
-- Một ứng dụng hợp lệ cần rất nhiều RAM nhưng heap budget không đủ.
-- Cache không giới hạn; hàng đợi backlog.
-- Dữ liệu batch được giữ hết trong bộ nhớ.
-- Đường tham chiếu GC roots giữ object ngoài ý muốn.
+It could be:
+- A legitimate application needing lots of RAM with an insufficient heap budget.
+- An unbounded cache or backed-up queue.
+- Batch data held entirely in memory.
+- GC root reference paths holding objects unintentionally.
 
-Muốn phân biệt, kiểm tra **heap dump**, retained-size analysis, object histogram, object counts theo thời gian và các đường tham chiếu đến GC roots.
+To distinguish, examine **heap dumps**, retained-size analysis, object histograms, object counts over time, and reference paths to GC roots.
 
-**Không chỉ tăng `-Xmx` để giấu một leak thực**. Tăng heap có thể giúp khi live set lớn hợp lệ nhưng chỉ trì hoãn một cache tăng vô hạn.
+**Do not just raise `-Xmx` to hide a real leak**. More heap can help a legitimately large live set, but only delays an unboundedly growing cache.
 
-## 8. Tình huống thứ năm: Full GC do yêu cầu rõ ràng
+## 8. Situation Five: Full GC Due to Explicit Requests
 
-Không phải mọi Full GC đều do allocation failure.
+Not every Full GC is caused by allocation failure.
 
 ### `System.gc()`
 
@@ -286,43 +286,43 @@ Không phải mọi Full GC đều do allocation failure.
 System.gc();
 ~~~
 
-Đây là **lời yêu cầu**, không phải bảo đảm JVM sẽ tạo đúng một Full GC ở mọi runtime.
+This is a **request**, not a guarantee that the JVM will produce a Full GC in every runtime.
 
-Trên HotSpot/G1, explicit GC có thể dẫn tới một Full GC tùy cấu hình. Các JVM options liên quan:
+On HotSpot/G1, explicit GC may lead to a Full GC depending on configuration. Related JVM options:
 
 ~~~text
 -XX:+ExplicitGCInvokesConcurrent
 -XX:+DisableExplicitGC
 ~~~
 
-- `ExplicitGCInvokesConcurrent`: làm yêu cầu `System.gc()` trên G1 sử dụng một hướng thu gom concurrent phù hợp thay vì mặc định yêu cầu full-heap STW theo cách thông thường.
-- `DisableExplicitGC`: bỏ qua yêu cầu `System.gc()` từ code; **không ngăn JVM tự thu gom khi thiếu bộ nhớ**.
+- `ExplicitGCInvokesConcurrent`: makes `System.gc()` requests on G1 use an appropriate concurrent collection path instead of the usual full-heap STW default.
+- `DisableExplicitGC`: ignores `System.gc()` requests from code; **does not stop the JVM from collecting when out of memory**.
 
-Đây là những **lựa chọn cần đánh giá theo runtime và ứng dụng**, không phải hai cờ nên bật mặc định. Một số ứng dụng/thư viện có lý do riêng để yêu cầu thu gom; cần xác định call site trước khi thay đổi.
+These are **options to evaluate per runtime and application**, not two flags to enable by default. Some applications/libraries have specific reasons to request collection; identify the call site before changing them.
 
-### Công cụ quản trị
+### Administrative Tools
 
-Một agent hoặc công cụ bên ngoài có thể yêu cầu GC theo cơ chế được VM hỗ trợ. Khi log có Full GC nhưng không có dấu hiệu heap thiếu chỗ, phải xem **GC cause** và hoạt động quản trị trong khoảng thời gian tương ứng.
+An agent or external tool can request GC via VM-supported mechanisms. When logs show Full GC without signs of heap shortage, check the **GC cause** and administrative activity in that timeframe.
 
-Không chạy một lệnh cưỡng bức GC trên production **chỉ để thử**: nó có thể gây STW pause và ảnh hưởng người dùng.
+Do not run a forced GC command in production **just to test**: it can cause a STW pause and impact users.
 
-### Periodic GC khi cấu hình đặc biệt
+### Periodic GC Under Special Configuration
 
-Một số HotSpot G1 hỗ trợ periodic GC với tùy chọn như `-XX:G1PeriodicGCInterval` và hành vi concurrent/full tùy các cờ liên quan. Đây không phải khẳng định mọi JDK luôn thực hiện Full GC khi hệ thống idle. Kiểm tra **cấu hình thực tế** và tài liệu của bản JDK đang dùng.
+Some HotSpot G1 builds support periodic GC with options like `-XX:G1PeriodicGCInterval`, with concurrent/full behavior depending on related flags. This does not mean every JDK always runs Full GC when idle. Check the **actual configuration** and docs for the JDK version in use.
 
-### Bảng phân biệt nguyên nhân
+### Cause Differentiation Table
 
-| Nhóm | Tín hiệu quan trọng | Không nên kết luận ngay |
+| Group | Key Signals | Do Not Jump to Conclusion |
 | --- | --- | --- |
-| Allocation pressure | Old occupancy cao, evacuation failure, heap gần đầy | Chắc chắn có leak |
-| Marking không theo kịp | Old tăng mạnh, concurrent cycle chưa reclaim kịp | Mọi concurrent marking là vấn đề |
-| Humongous fragmentation | Nhiều humongous regions, cần vùng liên tiếp | Mỗi humongous allocation đều Full GC |
-| Explicit request | GC cause `System.gc()` hoặc request ngoài | Heap bị thiếu chỗ |
-| Config/periodic | Full GC trùng lịch periodic được cấu hình | Đây là mặc định mọi JVM |
+| Allocation pressure | High Old occupancy, evacuation failure, heap nearly full | Definitely has a leak |
+| Marking falling behind | Old spikes sharply, concurrent cycle cannot reclaim in time | Every concurrent marking is a problem |
+| Humongous fragmentation | Many humongous regions, contiguous regions needed | Every humongous allocation triggers Full GC |
+| Explicit request | GC cause `System.gc()` or external request | Heap is out of space |
+| Config/periodic | Full GC aligns with configured periodic schedule | This is default on all JVMs |
 
-## 9. Evacuation failure trên JDK mới: `Allocation` khác `Pinned`
+## 9. Evacuation Failure on Newer JDKs: `Allocation` vs. `Pinned`
 
-HotSpot/G1 đã phát triển cơ chế eviction/evacuation và ghi log chi tiết hơn trong các JDK mới. Một số bản có thể hiển thị:
+HotSpot/G1 has evolved its eviction/evacuation mechanisms and prints more detailed logs in newer JDKs. Some releases may display:
 
 ~~~text
 Evacuation Failure: Allocation
@@ -330,111 +330,111 @@ Evacuation Failure: Pinned
 Evacuation Failure: Allocation/Pinned
 ~~~
 
-- **Allocation:** thiếu vùng đích để copy object.
-- **Pinned:** một object/region bị giữ tại vị trí hiện tại vì tương tác native/JNI; GC chưa thể di chuyển nó như bình thường.
-- **Allocation/Pinned:** có thể có hơn một yếu tố trong cùng pause.
+- **Allocation:** lack of destination regions to copy objects.
+- **Pinned:** an object/region is held at its current location due to native/JNI interaction; GC cannot move it as usual.
+- **Allocation/Pinned:** more than one factor may exist in the same pause.
 
-**Pinning không đồng nghĩa heap leak hoặc cạn bộ nhớ.** G1 được cải tiến khả năng region pinning trong các JDK mới, liên quan **JEP 423**. Nếu vì pinning một region không được dọn như dự kiến, cần nhìn thêm kết quả của những lần GC sau đó để biết có gây pressure nghiêm trọng không.
+**Pinning does not mean heap leak or memory exhaustion.** G1 improved region pinning capabilities in newer JDKs, related to **JEP 423**. If pinning prevented a region from being cleaned as expected, check subsequent GC results to see if it causes serious pressure.
 
-Dùng hướng tiếp cận theo phiên bản:
-- JDK 17 thường có tín hiệu `To-space exhausted`.
-- Nhiều JDK mới sử dụng `Evacuation Failure` và có thể in reason chi tiết.
-- **Dấu hiệu failure** không thay thế việc xác nhận **`Pause Full`**.
-- Không tự viết parser chỉ tìm một từ rồi dùng cho tất cả JDK.
+Take a version-aware approach:
+- JDK 17 typically emits `To-space exhausted`.
+- Many newer JDKs use `Evacuation Failure` and may print detailed reasons.
+- **Failure signs** do not replace confirming **`Pause Full`**.
+- Do not write a parser looking for a single phrase and use it across all JDKs.
 
-## 10. Java 10: Full GC của G1 được song song hóa, nhưng vẫn STW
+## 10. Java 10: G1 Full GC Was Parallelized, Yet Remains STW
 
-**JEP 307 — Parallel Full GC for G1** ra đời để giảm worst-case latency của G1 khi buộc phải thực hiện Full GC. Trước cải tiến này, đường Full GC của G1 còn có hạn chế về khả năng sử dụng nhiều luồng. Từ Java 10, các pha xử lý liên quan Full GC được song song hóa bằng GC worker threads.
+**JEP 307 — Parallel Full GC for G1** was created to reduce G1's worst-case latency when forced to perform Full GC. Before this improvement, G1's Full GC path had limitations in using multiple threads. Since Java 10, phases related to Full GC are parallelized using GC worker threads.
 
-Phân biệt hai từ thường bị nhầm:
+Distinguish two commonly confused terms:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| **Parallel GC work** | Nhiều GC worker threads cùng thực hiện công việc GC |
-| **Concurrent GC work** | Một phần công việc GC diễn ra đồng thời với application threads |
-| **Stop-the-world** | Application threads tạm dừng trong một giai đoạn GC |
+| **Parallel GC work** | Multiple GC worker threads perform GC work together |
+| **Concurrent GC work** | Part of GC work happens simultaneously with application threads |
+| **Stop-the-world** | Application threads pause during a GC stage |
 
-G1 Full GC có thể **parallel** bên trong mà vẫn **stop-the-world**. Nó cũng **không tự chuyển sang collector `ParallelGC` riêng**.
+G1 Full GC can be **parallel** internally while remaining **stop-the-world**. Nor does it **automatically switch to the separate `ParallelGC` collector**.
 
-### Threads và thời gian pause
+### Threads and Pause Time
 
-Tùy chọn `-XX:ParallelGCThreads` có thể ảnh hưởng đến số worker ở các pha GC song song. Nhưng tăng số luồng **không bảo đảm Full GC nhanh hơn**, vì:
-- Bộ nhớ và băng thông cache có giới hạn.
-- CPU quota/container limits có thể thấp.
-- Live set và fragmentation ảnh hưởng khối lượng công việc.
-- Quá nhiều luồng có thể tạo overhead và cạnh tranh CPU.
-- Cờ này còn tác động đến các pha khác, không riêng Full GC.
+`-XX:ParallelGCThreads` can influence worker counts in parallel GC phases. Yet increasing thread count **does not guarantee faster Full GC**, because:
+- Memory and cache bandwidth are limited.
+- CPU quota/container limits may be low.
+- Live set and fragmentation affect the amount of work.
+- Too many threads can create overhead and CPU contention.
+- This flag also affects other phases, not just Full GC.
 
-**Bài học từ Java 10:** Full GC có thể xử lý tốt hơn trong trường hợp xấu, nhưng **cần ngăn nguyên nhân khiến G1 rơi vào Full GC**, thay vì coi song song hóa là lời giải triệt để.
+**Lesson from Java 10:** Full GC can handle worst cases better, yet **you must prevent the causes pushing G1 into Full GC**, rather than treating parallelization as a complete solution.
 
-## 11. Cách nhận diện Full GC bằng Unified Logging
+## 11. How to Identify Full GC Using Unified Logging
 
-Trên HotSpot JDK hiện đại, có thể bật log:
+On modern HotSpot JDKs, you can enable logging:
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc*=info:file=g1.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-Đây là lệnh **minh họa**: cần sẵn `app.jar`, quyền ghi file log và dung lượng đủ. Không phải lệnh tự kích hoạt Full GC. Trong production, quản lý vòng quay log và chọn mức logging phù hợp để tránh I/O overhead.
+This is an **illustrative** command: it requires an existing `app.jar`, log file write permission, and sufficient disk space. It is not a command that triggers Full GC by itself. In production, manage log rotation and pick appropriate logging levels to avoid I/O overhead.
 
-Để xem phân bố các loại region:
+To view distribution of region types:
 
 ~~~bash
 java -XX:+UseG1GC -Xlog:gc*,gc+heap=info:file=g1.log:time,uptime,level,tags -jar app.jar
 ~~~
 
-**Không dùng các GC logging flags legacy đã bị thay bằng Unified Logging** trên JDK hiện đại.
+**Do not use legacy GC logging flags that were replaced by Unified Logging** on modern JDKs.
 
-### Mẫu cần tìm
+### Patterns to Look For
 
-| Chuỗi trong log | Diễn giải |
+| String in Log | Interpretation |
 | --- | --- |
-| `Pause Full` | Có sự kiện **Full GC** |
-| `G1 Compaction Pause` | Nhãn của quá trình Full GC compaction ở một số JDK |
-| `To-space exhausted` | Thiếu destination space trong evacuation, format thường gặp ở JDK cũ hơn |
-| `Evacuation Failure: Allocation` | Evacuation thiếu vùng đích ở JDK mới |
-| `Evacuation Failure: Pinned` | Evacuation bị ảnh hưởng bởi pinning |
-| `G1 Humongous Allocation` | Sự kiện liên quan allocation object lớn; **không đồng nghĩa Full GC** |
-| `Humongous regions: X->Y` | Region humongous trước/sau GC |
-| `System.gc()` | Một GC cause/request có thể xuất hiện |
-| `Pause Young (Mixed)` | Mixed GC, **không phải Full GC** |
-| `Pause Remark` | Pause thuộc marking, **không phải Full GC** |
+| `Pause Full` | A **Full GC** event occurred |
+| `G1 Compaction Pause` | Label for the Full GC compaction process in some JDKs |
+| `To-space exhausted` | Lack of destination space during evacuation, common format in older JDKs |
+| `Evacuation Failure: Allocation` | Evacuation lacked destination regions in newer JDKs |
+| `Evacuation Failure: Pinned` | Evacuation affected by pinning |
+| `G1 Humongous Allocation` | Event related to large-object allocation; **not synonymous with Full GC** |
+| `Humongous regions: X->Y` | Humongous regions before/after GC |
+| `System.gc()` | A GC cause/request that may appear |
+| `Pause Young (Mixed)` | Mixed GC, **not Full GC** |
+| `Pause Remark` | Pause belonging to marking, **not Full GC** |
 
-### Cú pháp Full GC thay đổi giữa các phiên bản
+### Full GC Syntax Varies Across Versions
 
-Một số JDK báo nguyên nhân `Allocation Failure` trong dòng Full GC; các JDK khác dùng nhãn `G1 Compaction Pause`. **Đừng chỉ tìm `Allocation Failure` để đếm Full GC.** Đầu mối chính là `Pause Full` cùng GC ID và thông tin lân cận.
+Some JDKs report cause `Allocation Failure` in the Full GC line; others use the label `G1 Compaction Pause`. **Do not only search for `Allocation Failure` to count Full GCs.** The primary cue is `Pause Full` along with the GC ID and surrounding info.
 
-Dòng **giả lập về cấu trúc**, không phải một phép đo thực tế:
+A **structurally simulated** line, not an actual measurement:
 
 ~~~text
 [12.345s][info][gc] GC(45) Pause Full (G1 Compaction Pause) 950M->700M(1024M) 450.0ms
 ~~~
 
-Ý nghĩa:
-- `GC(45)`: ID của sự kiện, giúp nối các dòng liên quan.
-- `Pause Full`: bằng chứng một Full GC.
-- `950M->700M(1024M)`: heap occupied trước, sau và capacity ở thời điểm được báo.
-- `450.0ms`: thời gian pause được báo cho sự kiện.
-- `12.345s`: uptime trong decorator của log nếu cấu hình có.
+Meaning:
+- `GC(45)`: ID of the event, used to link related lines.
+- `Pause Full`: proof of a Full GC.
+- `950M->700M(1024M)`: heap occupied before, after, and capacity at the reported time.
+- `450.0ms`: pause duration reported for the event.
+- `12.345s`: uptime in the log decorator if configured.
 
-Từ số liệu mẫu, heap giảm `250 MiB`. Không thể chỉ từ một dòng khẳng định object loại nào được dọn hoặc nguồn gốc Full GC. Cần xem **old/humongous regions, sự kiện trước đó, concurrent cycle và dữ liệu ứng dụng**.
+From the sample numbers, the heap dropped by `250 MiB`. From a single line alone, you cannot state which object types were cleaned or the root origin of the Full GC. You must inspect **old/humongous regions, preceding events, concurrent cycles, and application data**.
 
-### Dấu hiệu đáng lo
+### Worrying Signs
 
-- `Pause Full` xuất hiện nhiều lần trong thời gian ngắn.
-- Heap occupied sau mỗi Full GC vẫn gần `-Xmx`.
-- Thời gian pause tăng cao hoặc làm request timeout.
-- Nhiều `Evacuation Failure` trước Full GC.
-- Humongous region count tăng và nhiều object lớn.
-- Concurrent marking chưa kịp hoàn tất trước áp lực cấp phát.
+- `Pause Full` appears multiple times within a short period.
+- Heap occupied after each Full GC stays close to `-Xmx`.
+- Pause times climb high or cause request timeouts.
+- Many `Evacuation Failure` events precede Full GC.
+- Humongous region count rises with many large objects.
+- Concurrent marking cannot finish in time before allocation pressure.
 
-**Một Full GC đơn lẻ có explicit cause không có cùng ý nghĩa với chuỗi Full GC vì thiếu bộ nhớ.**
+**A single Full GC with an explicit cause does not carry the same meaning as a chain of Full GCs due to memory shortage.**
 
-## 12. Chương trình Java 17+ độc lập: đọc tín hiệu Full GC
+## 12. Standalone Java 17+ Program: Reading Full GC Signals
 
-Không cần cố gây `OutOfMemoryError` chỉ để học. Chương trình sau phân loại một tập **dòng log giả lập** có thể đọc độc lập và cho stdout xác định. Nó minh họa vì sao cần phân biệt `Pause Full`, `To-space exhausted`, `G1 Humongous Allocation` và `System.gc()`.
+You do not need to force an `OutOfMemoryError` just to learn. The following program classifies a set of **simulated log lines** that can run standalone and produce deterministic stdout. It illustrates why you must distinguish `Pause Full`, `To-space exhausted`, `G1 Humongous Allocation`, and `System.gc()`.
 
-Tạo file **G1FullGcSignalsDemo.java**:
+Create file **G1FullGcSignalsDemo.java**:
 
 ~~~java
 import java.util.List;
@@ -494,14 +494,14 @@ public class G1FullGcSignalsDemo {
 }
 ~~~
 
-Biên dịch/chạy trên JDK 17+:
+Compile/run on JDK 17+:
 
 ~~~bash
 javac --release 17 G1FullGcSignalsDemo.java
 java G1FullGcSignalsDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 full events = 2
@@ -513,191 +513,191 @@ warning forces immediate Full GC = false
 humongous event itself is Full GC = false
 ~~~
 
-Giải thích:
-1. Có hai dòng `Pause Full`, nên bộ đếm Full bằng 2.
-2. Một Full GC chứa `System.gc()`, được phân loại explicit.
-3. Có một dòng `To-space exhausted`, chỉ báo warning.
-4. Có một dòng `G1 Humongous Allocation`, nhưng đây là **young pause**, không phải Full GC.
-5. Hai dòng kết quả `false` diễn giải đúng rằng **warning không chứng minh Full GC lập tức**.
+Explanation:
+1. There are two `Pause Full` lines, so the Full counter equals 2.
+2. One Full GC contains `System.gc()`, classified as explicit.
+3. There is one `To-space exhausted` line, indicating only a warning.
+4. There is one `G1 Humongous Allocation` line, which is a **young pause**, not a Full GC.
+5. The two `false` result lines accurately express that **a warning does not prove an immediate Full GC**.
 
-**Giới hạn:** Các dòng training là **giả lập**, không phải GC log đã đo trên máy. Trình đọc bằng `String.contains` chỉ để học; công cụ production cần xử lý event IDs, timestamps, log multiline, format JDK khác nhau, heap/region stats và nguyên nhân thực. **Không cộng các dòng log tùy ý rồi coi đó là số event đáng tin nếu một sự kiện được in nhiều dòng.**
+**Limitations:** The training lines are **simulated**, not GC logs measured on a machine. Reading via `String.contains` is for learning only; production tools must handle event IDs, timestamps, multiline logs, different JDK formats, heap/region stats, and actual causes. **Do not arbitrarily sum log lines and treat them as a reliable event count if a single event is printed across multiple lines.**
 
-## 13. Có nên cố ép JVM sinh Full GC để kiểm tra?
+## 13. Should You Force the JVM to Trigger Full GC for Testing?
 
-Thông thường **không cần**. Dùng một workload giữ các mảng lớn trong heap rất nhỏ có thể làm GC tăng, nhưng kết quả phụ thuộc:
-- `-Xmx`, heap thực, container quota và phiên bản JDK;
-- Tốc độ tạo object, tỷ lệ object còn sống;
-- Kích thước region, humongous threshold;
-- CPU và chính sách G1;
-- Những thay đổi tối ưu giữa các phiên bản.
+Usually **no**. Running a workload that retains large arrays in a tiny heap can increase GC activity, yet results depend on:
+- `-Xmx`, actual heap, container quota, and JDK version;
+- Object creation rate and surviving-object ratio;
+- Region size and humongous threshold;
+- CPU and G1 policies;
+- Optimization changes across versions.
 
-Thậm chí thử nghiệm có thể kết thúc bằng `OutOfMemoryError`, container bị kill hoặc pause quá dài.
+The experiment can even end in `OutOfMemoryError`, a killed container, or excessively long pauses.
 
-Nếu có ứng dụng test độc lập, bạn có thể bật log dưới một heap budget thử nghiệm:
+If you have a standalone test application, you can enable logging under a test heap budget:
 
 ~~~bash
 java -XX:+UseG1GC -Xmx256m -Xlog:gc* -jar test-app.jar
 ~~~
 
-Lệnh này **không tự tạo Full GC**; nó chọn G1, đặt giới hạn heap của bài test và bật log. Không dùng `256m` như khuyến nghị production.
+This command **does not generate Full GC on its own**; it selects G1, sets the test heap limit, and enables logging. Do not use `256m` as a production recommendation.
 
-Đặc biệt, **`System.gc()` chỉ là một lời yêu cầu** và các JVM flags có thể điều khiển cách xử lý; không dùng việc gọi này để tuyên bố rằng đã benchmark đúng đường fallback Full GC vì allocation failure.
+Specifically, **`System.gc()` is only a request** and JVM flags can control how it is handled; do not use calling it to claim you properly benchmarked the allocation-failure Full GC fallback path.
 
-## 14. Quy trình điều tra khi nhìn thấy `Pause Full`
+## 14. Investigation Workflow When Seeing `Pause Full`
 
-### Bước 1 — Xác nhận event và JVM
+### Step 1 — Confirm the Event and JVM
 
-Xác nhận process đang dùng G1, thông tin JDK build/vendor, heap settings và Unified GC Logging. Không suy từ log của một process khác.
+Confirm the process is using G1, JDK build/vendor info, heap settings, and Unified GC Logging. Do not infer from another process's logs.
 
-### Bước 2 — Đọc GC cause
+### Step 2 — Read the GC Cause
 
-Xác định có:
-- `Allocation Failure` hoặc diễn giải Full compaction;
-- `Evacuation Failure` trước đó;
+Determine if there is:
+- `Allocation Failure` or Full compaction description;
+- Preceding `Evacuation Failure`;
 - `G1 Humongous Allocation`;
-- `System.gc()` hoặc explicit request;
-- periodic GC configuration.
+- `System.gc()` or explicit request;
+- Periodic GC configuration.
 
-Đừng dùng nhãn **`G1 Compaction Pause`** một mình làm phân tích nguyên nhân: nó nói **loại pause**, không nhất thiết lý do phải dùng fallback.
+Do not use the label **`G1 Compaction Pause`** alone as root-cause analysis: it tells the **pause type**, not necessarily why fallback had to be used.
 
-### Bước 3 — Đọc heap occupied trước/sau
+### Step 3 — Read Heap Occupied Before/After
 
-Một Full GC ước lượng dọn ít bộ nhớ trong khi heap sau Full vẫn gần đầy là tín hiệu **live set cao**. Cần xem nhiều lượt, không kết luận leak chỉ từ một event.
+A Full GC estimated to reclaim little memory while the post-Full heap remains nearly full signals a **high live set**. Inspect multiple cycles rather than concluding a leak from a single event.
 
-### Bước 4 — Kiểm tra old/humongous
+### Step 4 — Inspect Old/Humongous
 
-Kiểm tra old regions, humongous regions và loại object lớn; xem có **fragmentation** hoặc tỷ lệ retention cao.
+Inspect old regions, humongous regions, and large object types; check for **fragmentation** or high retention rates.
 
-### Bước 5 — Xem tiến độ concurrent marking
+### Step 5 — Check Concurrent Marking Progress
 
-Đối chiếu thời điểm marking bắt đầu/kết thúc với tốc độ cấp phát. Nếu bắt đầu muộn hoặc tải tăng đột ngột, G1 có thể không thu hồi kịp.
+Compare when marking started/finished against allocation rate. If it started late or load spiked suddenly, G1 may not have reclaimed in time.
 
-### Bước 6 — Tìm root cause ở ứng dụng
+### Step 6 — Find the Root Cause in the Application
 
-Kiểm tra cache không giới hạn, queue backlog, batch size, object lifetime, heap dump, retained references và profiler. Tuning GC không thể thu hồi object vẫn còn được ứng dụng giữ hợp lệ.
+Check unbounded caches, queue backlogs, batch sizes, object lifetimes, heap dumps, retained references, and profilers. GC tuning cannot reclaim objects still validly held by the application.
 
-### Bước 7 — Chọn biện pháp đúng nguyên nhân
+### Step 7 — Choose the Fix Matching the Cause
 
-| Phát hiện | Hướng xử lý |
+| Finding | Remediation Direction |
 | --- | --- |
-| Live set hợp lệ lớn, heap budget thiếu | Cân đối RAM/container và tăng heap nếu khả thi |
-| Object retention/leak | Sửa cache/queue/references, giảm thời gian sống |
-| Marking không theo kịp | Giảm promotion/allocations; đánh giá reserve/IHOP theo log |
-| Nhiều humongous objects | Giảm allocation khối lớn, xem region size và workload |
-| Explicit `System.gc()` | Tìm caller, cân nhắc chính sách explicit GC |
-| Native pinning | Điều tra JNI pinning và các GC events có liên quan |
-| Không có `Pause Full` | Không chẩn đoán sai thành Full GC |
+| Legitimately large live set, insufficient heap budget | Balance RAM/container and raise heap if feasible |
+| Object retention/leak | Fix caches/queues/references, shorten lifetimes |
+| Marking falling behind | Reduce promotion/allocations; evaluate reserve/IHOP via logs |
+| Many humongous objects | Reduce large-block allocations, review region size and workload |
+| Explicit `System.gc()` | Find caller, evaluate explicit GC policy |
+| Native pinning | Investigate JNI pinning and related GC events |
+| No `Pause Full` | Do not misdiagnose as Full GC |
 
-### Bước 8 — Đo lại
+### Step 8 — Re-measure
 
-Dùng cùng workload, cùng runtime, cùng heap budget khi so sánh, báo **Full GC count, pause p95/p99, throughput và memory**. Thay **một nhóm biến tại một thời điểm** để biết điều gì đem lại cải thiện.
+Use the same workload, same runtime, and same heap budget when comparing; report **Full GC count, p95/p99 pauses, throughput, and memory**. Change **one group of variables at a time** to know what brought the improvement.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-**Sai 1 — “G1 luôn Full GC nếu heap hơn 80%.”**  
-Không có luật phổ quát này. Full GC phụ thuộc tiến độ dọn bộ nhớ, allocation pressure, free regions, explicit requests và nhiều điều kiện.
+**Mistake 1 — "G1 always does Full GC if heap exceeds 80%."**  
+There is no such universal rule. Full GC depends on reclamation progress, allocation pressure, free regions, explicit requests, and many conditions.
 
-**Sai 2 — “Young GC có STW nên chắc là Full GC.”**  
-Sai: Young/mixed GC có pause nhưng không thu gom toàn heap.
+**Mistake 2 — "Young GC has STW so it must be Full GC."**  
+False: Young/mixed GCs have pauses but do not collect the whole heap.
 
-**Sai 3 — “Có `To-space exhausted` là lập tức Full GC.”**  
-Sai: đó là cảnh báo evacuation failure, G1 có thể phục hồi.
+**Mistake 3 — "Seeing `To-space exhausted` means immediate Full GC."**  
+False: it is an evacuation failure warning; G1 can recover.
 
-**Sai 4 — “`G1 Humongous Allocation` chứng minh Full GC.”**  
-Sai: đó có thể là nguyên nhân của một `Pause Young (Concurrent Start)`.
+**Mistake 4 — "`G1 Humongous Allocation` proves Full GC."**  
+False: it can be the cause of a `Pause Young (Concurrent Start)`.
 
-**Sai 5 — “Full GC song song từ Java 10 tức application vẫn chạy.”**  
-Sai: nhiều GC workers cùng làm nhưng ứng dụng **STW**.
+**Mistake 5 — "Parallel Full GC from Java 10 means the application keeps running."**  
+False: multiple GC workers work together, but the application is **STW**.
 
-**Sai 6 — “`MaxGCPauseMillis=200` bảo đảm Full GC dưới 200 ms.”**  
-Sai: pause target của G1 là mục tiêu mềm, Full GC có thể dài hơn nhiều.
+**Mistake 6 — "`MaxGCPauseMillis=200` guarantees Full GC under 200 ms."**  
+False: G1's pause target is a soft goal; Full GC can take much longer.
 
-**Sai 7 — “Cứ thấy Full GC thì tăng `ParallelGCThreads`.”**  
-Sai: thread count không giải quyết heap pressure/retention, và có thể tạo overhead.
+**Mistake 7 — "Whenever you see Full GC, raise `ParallelGCThreads`."**  
+False: thread count does not solve heap pressure/retention, and can add overhead.
 
-**Sai 8 — “Sau Full GC còn nhiều heap occupied nghĩa chắc chắn leak.”**  
-Chưa đủ: live set lớn hợp lệ cũng có thể gây hiện tượng này.
+**Mistake 8 — "Lots of heap occupied after Full GC definitely means a leak."**  
+Insufficient: a legitimately large live set can cause the same symptom.
 
-**Sai 9 — “`System.gc()` luôn ném ra Full GC.”**  
-Sai: explicit request phụ thuộc JVM/cờ và không đảm bảo một kiểu GC duy nhất.
+**Mistake 9 — "`System.gc()` always triggers a Full GC."**  
+False: explicit requests depend on JVM/flags and do not guarantee a single GC type.
 
-**Sai 10 — “`Evacuation Failure: Pinned` đồng nghĩa thiếu destination memory.”**  
-Sai: pinning native/JNI là một nguyên nhân khác.
+**Mistake 10 — "`Evacuation Failure: Pinned` means lacking destination memory."**  
+False: native/JNI pinning is a separate cause.
 
-**Sai 11 — “Một dòng log đủ kết luận root cause.”**  
-Sai: phải xem chuỗi sự kiện, GC ID, heap/region states và workload.
+**Mistake 11 — "A single log line is enough to conclude root cause."**  
+False: inspect the event sequence, GC ID, heap/region states, and workload.
 
-**Sai 12 — “Tăng `-Xmx` là giải pháp bền vững cho mọi Full GC.”**  
-Sai: heap lớn hơn không sửa cache vô hạn hoặc lỗi giữ object.
+**Mistake 12 — "Increasing `-Xmx` is a sustainable solution for every Full GC."**  
+False: a larger heap does not fix an unbounded cache or object-retention bug.
 
-**Sai 13 — “Full GC luôn được sinh ra do allocation pressure.”**  
-Sai: yêu cầu explicit hoặc cấu hình periodic có thể gây Full GC.
+**Mistake 13 — "Full GC is always caused by allocation pressure."**  
+False: explicit requests or periodic configuration can cause Full GC.
 
-**Sai 14 — “Đổi vài GC flags cùng lúc rồi so hiệu năng là đủ.”**  
-Sai: không cô lập được nguyên nhân; cần đo có đối chứng.
+**Mistake 14 — "Changing several GC flags at once and comparing performance is enough."**  
+False: you cannot isolate the cause; controlled measurement is needed.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge Self-Check
 
-**Câu 1. Full GC của G1 được gọi là fallback vì sao?**  
-Vì các cơ chế incremental/concurrent bình thường đôi khi không thu hồi được đủ không gian để tiếp tục cấp phát.
+**Q1. Why is G1 Full GC called a fallback?**  
+Because normal incremental/concurrent mechanisms sometimes cannot reclaim enough space to continue allocating.
 
-**Câu 2. Evacuation failure xảy ra khi nào?**  
-Khi G1 không thể di chuyển một số object cần di chuyển, phổ biến do **thiếu destination space**, và trên JDK mới còn có thể liên quan **pinning**.
+**Q2. When does evacuation failure happen?**  
+When G1 cannot move some objects that need moving, commonly due to **lack of destination space**, and on newer JDKs it can also involve **pinning**.
 
-**Câu 3. Evacuation failure có nhất thiết kích hoạt Full GC ngay không?**  
-Không. G1 có thể xử lý trong các collection kế tiếp; phải xác nhận bằng dòng `Pause Full`.
+**Q3. Does evacuation failure necessarily trigger Full GC immediately?**  
+No. G1 can handle it in subsequent collections; it must be confirmed via a `Pause Full` line.
 
-**Câu 4. Vì sao concurrent marking chậm có thể dẫn đến Full GC?**  
-Old occupancy tăng nhanh hơn tốc độ phân tích/thu hồi, free regions cạn trước khi mixed collections dọn được đủ.
+**Q4. Why can slow concurrent marking lead to Full GC?**  
+Old occupancy grows faster than analysis/reclamation speed, exhausting free regions before mixed collections clean enough.
 
-**Câu 5. Humongous object liên quan gì đến fragmentation?**  
-Nó có thể cần nhiều region liên tiếp, trong khi free regions bị phân tán khiến không đủ một dải liên tục.
+**Q5. How do humongous objects relate to fragmentation?**  
+They may need multiple contiguous regions, while scattered free regions prevent having a single contiguous span.
 
-**Câu 6. Dòng `Pause Young (Concurrent Start) (G1 Humongous Allocation)` là Full GC không?**  
-Không. Đó là young pause gắn với humongous allocation.
+**Q6. Is the line `Pause Young (Concurrent Start) (G1 Humongous Allocation)` a Full GC?**  
+No. It is a young pause tied to humongous allocation.
 
-**Câu 7. Full GC G1 được song song hóa từ phiên bản nào?**  
+**Q7. Starting in which version was G1 Full GC parallelized?**  
 Java 10, **JEP 307**.
 
-**Câu 8. Full GC song song có còn STW không?**  
-Có. “Parallel” nói về GC workers, không có nghĩa application threads chạy concurrent.
+**Q8. Is parallel Full GC still STW?**  
+Yes. "Parallel" refers to GC workers; it does not mean application threads run concurrently.
 
-**Câu 9. Cờ `-XX:MaxGCPauseMillis` có giới hạn cứng Full GC không?**  
-Không. Đây là mục tiêu mềm của G1.
+**Q9. Does `-XX:MaxGCPauseMillis` put a hard limit on Full GC?**  
+No. It is G1's soft goal.
 
-**Câu 10. Full GC do `System.gc()` có chứng minh heap thiếu không?**  
-Không. Cần xác định explicit cause; không suy ra allocation pressure.
+**Q10. Does a Full GC caused by `System.gc()` prove the heap is short on memory?**  
+No. Identify the explicit cause; do not infer allocation pressure.
 
-**Câu 11. Nếu heap sau mỗi Full GC vẫn gần đầy, nên làm gì?**  
-Kiểm tra live set, retained references, cache, queue, heap dump và giới hạn heap.
+**Q11. If the heap stays nearly full after each Full GC, what should you do?**  
+Inspect the live set, retained references, caches, queues, heap dumps, and heap limits.
 
-**Câu 12. Tại sao không nên dùng một chuỗi log duy nhất để đếm Full GC trên mọi JDK?**  
-Format GC log và cách diễn tả evacuation failure/full compaction có thể thay đổi. Tìm đúng `Pause Full`, GC ID và ngữ cảnh.
+**Q12. Why shouldn't you use a single log string to count Full GCs across all JDKs?**  
+GC log formatting and wording for evacuation failure/full compaction can change. Look accurately for `Pause Full`, GC ID, and context.
 
-**Câu 13. Có cần dùng `System.gc()` để tái hiện lỗi Full GC vì thiếu bộ nhớ không?**  
-Không. Explicit GC có thể đi qua đường xử lý khác; dùng workload đại diện và logging để điều tra.
+**Q13. Should you use `System.gc()` to reproduce out-of-memory Full GC issues?**  
+No. Explicit GC may take a different path; use a representative workload and logging to investigate.
 
-**Câu 14. Nếu tăng heap giúp giảm Full GC, có thể kết luận vấn đề đã sửa triệt để không?**  
-Chưa chắc. Cần đánh giá leak, cache, live set và xu hướng sử dụng bộ nhớ qua thời gian.
+**Q14. If raising heap reduces Full GC, can you conclude the issue is permanently fixed?**  
+Not necessarily. Evaluate leaks, caches, live set, and memory usage trends over time.
 
-**Câu 15. Vì sao một Full GC trong G1 là tín hiệu đáng xem xét dù JEP 307 đã song song hóa?**  
-Vì Full GC vẫn STW, có thể gây pause dài và thường phản ánh áp lực cấp phát hoặc yêu cầu thu gom ngoài luồng bình thường.
+**Q15. Why is a Full GC in G1 worth investigating even after JEP 307 parallelized it?**  
+Because Full GC is still STW, can cause long pauses, and usually reflects allocation pressure or out-of-band collection requests.
 
-## 17. Tóm tắt
+## 17. Summary
 
-- **G1 bình thường** cố gắng dọn heap bằng young/mixed collections và concurrent marking, không cần Full GC thường xuyên.
-- **Full GC có thể cần thiết** khi thiếu vùng đích khi evacuation, old occupancy tăng nhanh, concurrent marking chưa thu hồi kịp, humongous fragmentation hoặc live set quá lớn.
-- **Không đồng nhất tín hiệu với kết luận:** `To-space exhausted` và `Evacuation Failure` là cảnh báo; `G1 Humongous Allocation` thường liên quan young GC. Chỉ `Pause Full` xác nhận Full GC trong log.
-- **Không phải mọi Full GC do thiếu heap:** `System.gc()`, công cụ quản trị hoặc các cấu hình đặc biệt có thể là nguyên nhân.
-- **Java 10 / JEP 307** giúp G1 Full GC xử lý song song, nhưng vẫn **stop-the-world** và không được đảm bảo dưới pause target.
-- Khi Full GC lặp lại và reclaim ít bộ nhớ, phải điều tra **live set, cache, queue, heap dump và object retention**.
-- Dùng **Unified Logging `-Xlog`**, theo dõi GC ID, occupancy, old/humongous regions, concurrent cycles và workload trước khi điều chỉnh JVM flags.
-- **Chỉ tuning có bằng chứng**, và đo lại trên cùng điều kiện sau mỗi thay đổi.
+- **Normal G1** tries to clean the heap using young/mixed collections and concurrent marking, without needing frequent Full GCs.
+- **Full GC may be needed** when evacuation lacks destination regions, old occupancy climbs rapidly, concurrent marking fails to reclaim in time, humongous fragmentation occurs, or the live set is too large.
+- **Do not confuse signals with conclusions:** `To-space exhausted` and `Evacuation Failure` are warnings; `G1 Humongous Allocation` usually accompanies young GC. Only `Pause Full` confirms Full GC in logs.
+- **Not all Full GCs stem from heap shortage:** `System.gc()`, administrative tools, or special configurations can be the cause.
+- **Java 10 / JEP 307** lets G1 Full GC execute in parallel, yet it remains **stop-the-world** and is not guaranteed to stay under the pause target.
+- When Full GC repeats and reclaims little memory, investigate **live set, caches, queues, heap dumps, and object retention**.
+- Use **Unified Logging `-Xlog`**, tracking GC IDs, occupancy, old/humongous regions, concurrent cycles, and workload before adjusting JVM flags.
+- **Tune only with evidence**, and re-measure under the same conditions after every change.
 
-**Tài liệu chính thức còn áp dụng:**
-- [Oracle Java SE 25 — G1 Garbage Collector Tuning: Full GC và Humongous Object Fragmentation](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html).
+**Current official documentation:**
+- [Oracle Java SE 25 — G1 Garbage Collector Tuning: Full GC and Humongous Object Fragmentation](https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html).
 - [Oracle Java SE 24 — G1 Garbage Collector: marking, evacuation failure, humongous objects](https://docs.oracle.com/en/java/javase/24/gctuning/garbage-first-g1-garbage-collector1.html).
 - [Oracle Java SE 17 — G1 Garbage Collector Tuning](https://docs.oracle.com/en/java/javase/17/gctuning/garbage-first-garbage-collector-tuning.html).
-- [Oracle Java SE 25 — `java` launcher và G1 JVM options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
+- [Oracle Java SE 25 — `java` launcher and G1 JVM options](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html).
 - [OpenJDK — JEP 307: Parallel Full GC for G1](https://openjdk.org/jeps/307).
 - [OpenJDK — JEP 423: Region Pinning for G1](https://openjdk.org/jeps/423).

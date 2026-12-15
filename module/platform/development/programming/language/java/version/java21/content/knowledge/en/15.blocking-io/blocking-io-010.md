@@ -1,104 +1,104 @@
-# Phân tích bottleneck ở dịch vụ phụ thuộc khi tăng mức đồng thời
+# Analyzing bottlenecks in dependent services under increasing concurrency
 
-Khi tăng số tác vụ đồng thời trong ứng dụng Java 21, throughput không nhất thiết tăng theo. Một ứng dụng có thể tạo rất nhiều virtual thread nhưng vẫn bị giới hạn bởi database, HTTP service, message broker, connection pool hoặc quota của hệ thống bên ngoài. Khi dịch vụ phụ thuộc đạt giới hạn, số tác vụ đang chờ và thời gian phản hồi thường tăng nhanh trong khi throughput gần như đứng yên.
+When increasing the number of concurrent tasks in a Java 21 application, throughput does not necessarily scale along with it. An application can spawn vast numbers of virtual threads and still remain constrained by a database, HTTP service, message broker, connection pool, or external system quota. When a dependent service hits its limit, waiting tasks and response times typically rise sharply while throughput stays nearly flat.
 
-Phân tích bottleneck cần đo cả ứng dụng gọi và dịch vụ được gọi. Chỉ nhìn CPU của ứng dụng hoặc số virtual thread đang chạy sẽ không đủ để xác định nguyên nhân. Cần tìm xem thời gian bị tiêu tốn ở bước chờ connection, chờ permit, truyền dữ liệu, xử lý tại dịch vụ đích hay chờ kết quả trả về.
+Bottleneck analysis requires measuring both the calling application and the called service. Looking solely at the application's CPU or active virtual thread count is insufficient to pinpoint the cause. You must identify whether time is spent waiting for connections, waiting for permits, transmitting data, processing at the target service, or waiting for responses to return.
 
-## 1. Hiểu quan hệ giữa concurrency, latency và throughput
+## 1. Understanding the relationship between concurrency, latency, and throughput
 
-Ba đại lượng cần theo dõi:
+Three metrics to track:
 
-- **Concurrency**: số tác vụ hoặc lời gọi đang được xử lý đồng thời.
-- **Latency**: thời gian từ lúc bắt đầu đến lúc hoàn tất một thao tác.
-- **Throughput**: số thao tác hoàn tất trong một đơn vị thời gian, ví dụ request/giây.
+- **Concurrency**: number of tasks or calls being processed simultaneously.
+- **Latency**: elapsed time from start to completion of an operation.
+- **Throughput**: number of operations completed per unit of time, e.g., requests/second.
 
-Trong một hệ thống ổn định, định luật Little mô tả quan hệ:
+In a stable system, Little's Law describes the relationship:
 
 **L = λ × W**
 
-Trong đó:
+Where:
 
-- **L** là số yêu cầu trung bình đang ở trong hệ thống, bao gồm cả yêu cầu chờ.
-- **λ** là throughput trung bình, tính bằng yêu cầu mỗi giây.
-- **W** là thời gian trung bình một yêu cầu ở trong hệ thống, tính bằng giây.
+- **L** is the average number of requests in the system, including waiting requests.
+- **λ** is the average throughput, in requests per second.
+- **W** is the average time a request spends in the system, in seconds.
 
-Ví dụ, nếu trung bình có 80 yêu cầu đang chờ hoặc được xử lý và thời gian trung bình trong hệ thống là 0,4 giây, throughput tương ứng ở trạng thái ổn định là khoảng 200 yêu cầu/giây. Công thức này mô tả một hệ thống ổn định; nó không có nghĩa tăng L vô hạn sẽ làm throughput tăng vô hạn.
+For example, if an average of 80 requests are waiting or in progress and the average time in the system is 0.4 seconds, steady-state throughput is around 200 requests/second. This formula describes a stable system; it does not mean increasing L infinitely will increase throughput infinitely.
 
-Khi dịch vụ phụ thuộc đã đạt công suất, tăng concurrency thường làm tăng số yêu cầu xếp hàng. Throughput bị giới hạn bởi năng lực xử lý của dịch vụ đích, còn W tăng do thời gian chờ. Đây là lý do một bài kiểm thử có thể cho thấy số virtual thread tăng mạnh nhưng số request hoàn tất mỗi giây gần như không đổi.
+Once a dependent service reaches capacity, increasing concurrency generally increases queued requests. Throughput is capped by the target service's processing capacity, while W increases due to wait time. This explains why a benchmark can show virtual thread counts surging while completed requests per second barely move.
 
-## 2. Nhận diện đường cong bão hòa
+## 2. Recognizing the saturation curve
 
-Khi tăng tải theo từng bước, hệ thống thường có ba vùng:
+As load increases in steps, a system typically exhibits three regions:
 
-| Vùng tải | Throughput | Latency và hàng đợi |
+| Load region | Throughput | Latency and queuing |
 |---|---|---|
-| Dưới điểm bão hòa | Tăng theo tải | Latency tương đối ổn định, hàng đợi nhỏ |
-| Gần điểm bão hòa | Tăng chậm dần | p95/p99 bắt đầu tăng, tài nguyên gần chạm giới hạn |
-| Vượt điểm bão hòa | Gần như đi ngang hoặc giảm | Hàng đợi, timeout và lỗi tăng nhanh |
+| Below saturation | Scales with load | Latency relatively stable, small queues |
+| Near saturation | Growth slows down | p95/p99 start rising, resources approach limits |
+| Beyond saturation | Nearly flat or drops | Queues, timeouts, and errors spike rapidly |
 
-Điểm bắt đầu mà latency tăng mạnh trong khi throughput không còn tăng tương ứng thường được gọi là saturation knee. Mục tiêu vận hành là giữ tải trong vùng có độ trễ và tỷ lệ lỗi chấp nhận được, đồng thời có đủ khoảng trống cho đợt tăng tải ngắn.
+The point where latency starts rising steeply while throughput stops growing proportionally is often called the saturation knee. The operational goal is to keep load in the region with acceptable latency and error rates while leaving headroom for brief traffic bursts.
 
-Không chỉ xem latency trung bình. Hãy theo dõi **p50, p95 và p99**. Trung bình có thể vẫn đẹp trong khi một nhóm request phải chờ connection hoặc bị retry nhiều lần.
+Do not look only at average latency. Track **p50, p95, and p99**. The average may still look fine while a subset of requests waits on connections or undergoes repeated retries.
 
-## 3. Đo ở từng ranh giới của lời gọi phụ thuộc
+## 3. Measuring at each boundary of a dependency call
 
-Một request có thể đi qua nhiều bước: nhận request, lấy connection, gửi dữ liệu, chờ dịch vụ đích, đọc response và giải phóng tài nguyên. Gắn thời gian và bộ đếm cho từng bước sẽ giúp xác định chính xác nơi chờ.
+A request may pass through several steps: receiving the request, acquiring a connection, sending data, waiting for the target service, reading the response, and releasing resources. Placing timers and counters around each step identifies precisely where time is spent waiting.
 
-| Chỉ số | Ý nghĩa khi tăng concurrency |
+| Metric | Meaning as concurrency increases |
 |---|---|
-| Request rate và throughput hoàn tất | Tải vào và năng lực xử lý thực tế |
-| In-flight requests | Số request đang chạy hoặc chờ |
-| p50/p95/p99 latency | Mức độ trễ và phần đuôi phân phối |
-| Thời gian chờ semaphore và số lần từ chối | Caller có đang bị giới hạn bởi bulkhead hay không |
-| Thời gian chờ connection pool | Nút thắt ở pool trước khi request tới dịch vụ đích |
-| Active connections và pending borrowers | Pool có chạm giới hạn hay không |
-| Thời gian gọi downstream | Dịch vụ đích, mạng và xử lý response |
-| Timeout, HTTP 429, HTTP 5xx và lỗi kết nối | Quá tải, giới hạn tốc độ hoặc lỗi phụ thuộc |
-| Retry attempts trên mỗi request | Mức độ khuếch đại tải do retry |
-| CPU, heap, GC và thread pinning ở ứng dụng | Nút thắt nội bộ của caller |
-| Queue depth, CPU và latency ở dịch vụ đích | Năng lực và hàng đợi phía downstream |
+| Request rate and completed throughput | Incoming load vs. actual processing capacity |
+| In-flight requests | Number of running or waiting requests |
+| p50/p95/p99 latency | Latency level and tail distribution |
+| Semaphore wait time and rejection count | Whether the caller is throttled by a bulkhead |
+| Connection pool wait time | Pool bottleneck before requests reach the target service |
+| Active connections and pending borrowers | Whether the pool is hitting its limit |
+| Downstream call duration | Target service, network, and response processing |
+| Timeouts, HTTP 429, HTTP 5xx, and connection errors | Overload, rate limiting, or dependency failures |
+| Retry attempts per request | Load amplification caused by retries |
+| Application CPU, heap, GC, and thread pinning | Caller-side internal bottlenecks |
+| Target service queue depth, CPU, and latency | Downstream capacity and queuing |
 
-Đặt timer quanh từng ranh giới thay vì chỉ đo toàn bộ request. Ví dụ, với JDBC, tách thời gian chờ lấy connection khỏi thời gian thực thi query. Với HTTP, tách thời gian chờ giới hạn concurrency nội bộ khỏi thời gian gửi và nhận response.
+Place timers around each boundary rather than measuring only the whole request. For instance, with JDBC, separate connection acquisition wait time from query execution time. With HTTP, separate waiting on internal concurrency limits from sending and receiving the response.
 
-Các metric nên có nhãn với số lượng giá trị hữu hạn như tên dịch vụ, operation hoặc kết quả. Tránh dùng request ID, user ID hay URL chứa ID làm metric label vì cardinality lớn làm tăng chi phí lưu trữ và truy vấn metrics. Dùng trace hoặc log có cấu trúc để theo dõi từng request.
+Metrics should carry labels with bounded cardinality such as service name, operation, or outcome. Avoid using request IDs, user IDs, or URLs containing IDs as metric labels because high cardinality inflates storage and query costs. Use traces or structured logs to follow individual requests.
 
-## 4. Phân biệt bottleneck ở caller, pool và dịch vụ đích
+## 4. Distinguishing bottlenecks in caller, pool, and target service
 
-Một số dấu hiệu thường gặp:
+Common diagnostic patterns:
 
-| Quan sát | Khả năng cần kiểm tra |
+| Observation | Likely cause to investigate |
 |---|---|
-| CPU caller cao, CPU downstream thấp | Caller đang tốn CPU ở serialize, validate, mã hóa hoặc xử lý dữ liệu |
-| CPU caller thấp, nhiều virtual thread chờ, pool hết connection | Pool hoặc giới hạn connection đang làm hàng đợi tích tụ |
-| Thời gian lấy connection cao nhưng query sau khi lấy connection nhanh | Pool quá nhỏ, connection bị giữ quá lâu hoặc có transaction dài |
-| Thời gian query tăng cùng CPU/queue ở database | Database gần giới hạn xử lý, query hoặc lock contention cần kiểm tra |
-| HTTP 429 tăng | Dịch vụ đích đang áp dụng rate limit hoặc quota |
-| HTTP 5xx và timeout tăng cùng latency downstream | Dịch vụ đích hoặc một dependency phía sau đang quá tải |
-| Latency tăng nhưng downstream vẫn khỏe, có nhiều thời gian chờ ở caller | Queue, semaphore hoặc scheduler phía ứng dụng có thể là giới hạn |
-| CPU caller thấp nhưng JFR có nhiều virtual thread pinned trên JDK 21 | Blocking trong synchronized monitor hoặc native call có thể giữ carrier |
+| High caller CPU, low downstream CPU | Caller is spending CPU on serialization, validation, encryption, or data processing |
+| Low caller CPU, many waiting virtual threads, pool exhausted | Pool or connection limit is causing queue buildup |
+| High connection acquisition time, but fast queries once acquired | Pool is too small, connections are held too long, or long transactions exist |
+| Query duration rises alongside database CPU/queue | Database is near processing capacity; check queries or lock contention |
+| Increasing HTTP 429 | Target service is enforcing rate limits or quotas |
+| Increasing HTTP 5xx and timeouts alongside downstream latency | Target service or a deeper dependency is overloaded |
+| Latency rises while downstream stays healthy, with heavy caller-side wait | Application-side queues, semaphores, or scheduler may be the limit |
+| Low caller CPU, but JFR shows many pinned virtual threads on JDK 21 | Blocking inside synchronized monitors or native calls may be holding carriers |
 
-Một metric riêng lẻ không chứng minh nguyên nhân. Hãy đối chiếu thời điểm tăng tải ở caller với metrics và trace của downstream, rồi kiểm tra xem bottleneck có di chuyển khi thay đổi một giới hạn cụ thể hay không.
+No single metric proves root cause on its own. Correlate load spikes on the caller with downstream metrics and traces, then verify whether the bottleneck shifts when adjusting a specific limit.
 
-## 5. Virtual thread không làm tăng công suất của dependency
+## 5. Virtual threads do not increase dependency capacity
 
-Virtual thread giúp ứng dụng duy trì nhiều tác vụ đang chờ I/O mà không cần giữ một platform thread cho mỗi tác vụ. Khi một thao tác blocking được JDK hỗ trợ, virtual thread có thể nhường carrier trong lúc chờ và tiếp tục sau đó.
+Virtual threads enable an application to keep many I/O-waiting tasks alive without holding a platform thread for each task. During JDK-supported blocking operations, virtual threads can yield carriers while waiting and resume afterward.
 
-Tuy nhiên, virtual thread không tăng:
+However, virtual threads do not increase:
 
-- Số connection mà database cho phép.
-- Throughput hoặc quota mà HTTP service cấp.
-- Băng thông mạng hoặc số file descriptor của hệ điều hành.
-- Năng lực CPU và bộ nhớ của dịch vụ phụ thuộc.
+- The number of connections a database allows.
+- The throughput or quota granted by an HTTP service.
+- Network bandwidth or OS file descriptor limits.
+- CPU and memory capacity of dependent services.
 
-**Executors.newVirtualThreadPerTaskExecutor()** tạo một virtual thread mới cho mỗi task; nó không phải một pool giới hạn số task đang chờ. Vì vậy, nếu gửi mọi request tới một dịch vụ đang quá tải, ứng dụng có thể tạo ra rất nhiều virtual thread cùng chờ. Chi phí thread thấp hơn không đồng nghĩa chi phí hàng đợi bằng không.
+**Executors.newVirtualThreadPerTaskExecutor()** creates a new virtual thread per task; it is not a pool that bounds waiting tasks. Thus, forwarding every request to an overloaded service can generate huge numbers of waiting virtual threads. Lower per-thread cost does not mean zero queuing cost.
 
-Hãy giới hạn số lời gọi đang đi vào dependency bằng connection pool, semaphore hoặc cơ chế admission control phù hợp. Giới hạn này phải dựa trên năng lực đo được của dependency và thời gian giữ tài nguyên, không dựa đơn thuần vào số carrier hoặc số CPU.
+Constrain calls entering dependencies using connection pools, semaphores, or appropriate admission control. Base these limits on measured dependency capacity and resource hold durations, not simply on carrier or CPU counts.
 
-Lưu ý rằng semaphore giới hạn số lời gọi đã lấy permit, nhưng không tự giới hạn số virtual thread đang chờ permit. Nếu lượng request đến cao hơn khả năng xử lý trong thời gian dài, hãy kết hợp timeout chờ permit với admission control ở đầu vào hoặc một hàng đợi có giới hạn. Tránh nhận vô hạn công việc rồi để tất cả virtual thread chờ trong bộ nhớ.
+Note that a semaphore limits calls that have acquired a permit, not the virtual threads waiting for a permit. If arrival rate exceeds processing capacity over a sustained period, combine permit wait timeouts with ingress admission control or a bounded queue. Avoid accepting unbounded work and leaving all virtual threads queued in memory.
 
-## 6. Giới hạn số lời gọi đồng thời bằng Semaphore
+## 6. Limiting concurrent calls with Semaphore
 
-**Semaphore** có thể tạo một bulkhead đơn giản cho dịch vụ phụ thuộc. Mỗi lời gọi phải lấy một permit trước khi gọi; permit được trả lại trong finally. Khi hết permit, caller chờ trong một khoảng thời gian giới hạn hoặc từ chối request.
+A **Semaphore** can implement a simple bulkhead for a dependent service. Each call must acquire a permit before executing; the permit is released in `finally`. When permits are exhausted, the caller waits for a bounded duration or rejects the request.
 
 ~~~java
 import java.io.IOException;
@@ -121,7 +121,7 @@ class DownstreamClient {
     static HttpResponse<String> get(URI uri)
             throws IOException, InterruptedException, TimeoutException {
         if (!SLOTS.tryAcquire(100, TimeUnit.MILLISECONDS)) {
-            throw new TimeoutException("Dịch vụ phụ thuộc đang bận");
+            throw new TimeoutException("Dependent service is busy");
         }
 
         try {
@@ -141,104 +141,104 @@ class DownstreamClient {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Semaphore cho phép tối đa 40 lời gọi giữ permit cùng lúc.
-- **tryAcquire(100, MILLISECONDS)** giới hạn thời gian chờ permit; nếu không lấy được, caller nhận TimeoutException.
-- **connectTimeout** giới hạn thời gian thiết lập kết nối mới.
-- **HttpRequest.timeout** giới hạn thời gian chờ response của request.
-- finally bảo đảm permit được trả lại cả khi lời gọi lỗi hoặc bị interrupt.
+- The semaphore permits at most 40 calls to hold permits simultaneously.
+- **tryAcquire(100, MILLISECONDS)** bounds permit wait time; if unavailable, the caller receives a `TimeoutException`.
+- **connectTimeout** bounds time to establish a new connection.
+- **HttpRequest.timeout** bounds response wait time for the request.
+- `finally` ensures the permit is released even if the call fails or is interrupted.
 
-Con số 40 chỉ là ví dụ. Hãy chọn giới hạn từ thử nghiệm tải và giới hạn được thống nhất với dịch vụ đích. Nếu giới hạn quá thấp, caller tự tạo bottleneck; nếu quá cao, downstream vẫn có thể quá tải.
+The number 40 is illustrative only. Derive the limit from load tests and agreements with the target service. If set too low, the caller creates an artificial bottleneck; if too high, downstream can still overload.
 
-Semaphore giới hạn số lời gọi đang đồng thời ở trong vùng được bảo vệ, không giới hạn tổng số virtual thread đã được tạo và cũng không giới hạn số request mỗi giây. Muốn giới hạn tốc độ đến, cần thêm rate limiter hoặc quota phù hợp.
+A semaphore limits concurrent calls inside the protected section; it does not limit total created virtual threads or requests per second. To cap arrival rate, add a rate limiter or suitable quota mechanism.
 
-## 7. Phân biệt concurrency limit, rate limit và connection pool
+## 7. Distinguishing concurrency limit, rate limit, and connection pool
 
-Ba cơ chế này giải quyết các giới hạn khác nhau:
+These three mechanisms address different constraints:
 
-| Cơ chế | Giới hạn | Ví dụ |
+| Mechanism | What it limits | Example |
 |---|---|---|
-| Concurrency limit | Số thao tác đang in-flight cùng lúc | Semaphore cho tối đa 40 lời gọi |
-| Rate limit | Số thao tác bắt đầu trong một khoảng thời gian | Tối đa 200 request/giây |
-| Connection pool | Số kết nối vật lý được giữ hoặc cho mượn | JDBC pool có tối đa 30 connection |
+| Concurrency limit | Number of simultaneous in-flight operations | Semaphore allowing at most 40 calls |
+| Rate limit | Number of operations started within a time window | Maximum 200 requests/second |
+| Connection pool | Number of physical connections held or borrowed | JDBC pool with maximum 30 connections |
 
-Một dịch vụ có thể chịu được 100 request đồng thời nhưng chỉ cho phép 200 request mỗi giây. Một database có thể xử lý nhiều query nhưng chỉ cho phép một số lượng connection nhỏ. Chỉ tăng connection pool có thể làm database chịu thêm context switching, lock contention và bộ nhớ mà không tăng throughput.
+A service may handle 100 concurrent requests yet permit only 200 requests per second. A database may execute many queries yet allow only a small number of connections. Simply enlarging a connection pool can inflict extra context switching, lock contention, and memory overhead on the database without increasing throughput.
 
-Đặt giới hạn ở đúng tài nguyên cần bảo vệ. Nếu database là bottleneck, hãy xem thời gian giữ connection, query latency và pool wait trước khi tăng max pool size. Nếu dịch vụ HTTP áp quota theo giây, semaphore một mình không thay thế rate limiter.
+Place limits on the exact resource needing protection. If the database is the bottleneck, inspect connection hold times, query latency, and pool waits before raising max pool size. If an HTTP service enforces a per-second quota, a semaphore alone does not replace a rate limiter.
 
-## 8. Đặt timeout theo ngân sách của request
+## 8. Setting timeouts within the request budget
 
-Timeout ngăn một request chiếm tài nguyên quá lâu. Nên xác định ngân sách thời gian ở cấp request, rồi phân bổ cho các bước phụ thuộc sao cho tổng thời gian vẫn nằm trong deadline.
+Timeouts prevent a request from holding resources for too long. Define a time budget at the request level and allocate it across dependent steps so total elapsed time stays within the deadline.
 
-Với HTTP Client trong Java 21:
+With HttpClient in Java 21:
 
-- **HttpClient.Builder.connectTimeout(Duration)** áp dụng cho thời gian thiết lập kết nối.
-- **HttpRequest.Builder.timeout(Duration)** áp dụng cho thời gian chờ response của request.
-- **HttpClient.send()** là API đồng bộ; có thể gọi theo luồng mã tuần tự trong virtual thread mà không phải chuyển logic sang callback. Khi thao tác blocking được runtime hỗ trợ, virtual thread có thể nhường carrier trong lúc chờ.
+- **HttpClient.Builder.connectTimeout(Duration)** applies to connection establishment time.
+- **HttpRequest.Builder.timeout(Duration)** applies to waiting for the request's response.
+- **HttpClient.send()** is a synchronous API; it can be called sequentially in a virtual thread without rewriting logic into callbacks. When the blocking operation is supported by the runtime, the virtual thread can yield its carrier while waiting.
 
-Timeout không phải cơ chế tăng năng lực downstream. Nó giúp caller ngừng chờ vô hạn và giải phóng permit/tài nguyên khi request không thể hoàn tất trong ngân sách. Cần chọn timeout theo latency phân vị của dịch vụ, mạng và yêu cầu trải nghiệm người dùng; timeout quá ngắn sẽ tạo lỗi giả khi hệ thống có dao động bình thường.
+Timeouts do not increase downstream capacity. They help callers stop waiting indefinitely and free permits/resources when a request cannot complete within budget. Choose timeouts based on percentile service latency, network conditions, and UX requirements; overly short timeouts trigger false errors during normal fluctuations.
 
-Nếu một request gọi nhiều dependency tuần tự, không cấp cho từng dependency một timeout đầy đủ bằng toàn bộ deadline. Hãy trừ thời gian đã tiêu tốn và dành phần ngân sách còn lại cho các bước tiếp theo cùng việc trả response.
+If a request calls multiple dependencies sequentially, do not grant each dependency a full timeout equal to the entire deadline. Subtract elapsed time and reserve remaining budget for subsequent steps and sending the response.
 
-## 9. Retry có thể khuếch đại bottleneck
+## 9. Retries can amplify bottlenecks
 
-Khi downstream chậm hoặc trả lỗi, retry làm tăng số lần gọi cho cùng một request nghiệp vụ. Nếu nhiều caller cùng retry ngay lập tức, tải tăng đúng lúc dependency đang yếu nhất.
+When downstream slows down or returns errors, retries multiply calls for the same business request. If many callers retry immediately, load surges precisely when the dependency is weakest.
 
-Chỉ retry khi lỗi có khả năng tạm thời và thao tác có thể lặp an toàn. Với thao tác ghi, cần bảo đảm idempotency hoặc dùng idempotency key để tránh tạo tác động lặp. Một timeout không chứng minh dịch vụ đích chưa thực hiện request; server có thể đã hoàn tất nhưng response bị mất trên đường về.
+Retry only when errors are likely transient and operations are safe to repeat. For write operations, ensure idempotency or use idempotency keys to avoid duplicate effects. A timeout does not prove the target service failed to process the request; the server may have completed it while the response was lost in transit.
 
-Chính sách retry nên có:
+A retry policy should include:
 
-- Số lần thử tối đa hữu hạn.
-- Exponential backoff và jitter để tránh nhiều client retry cùng thời điểm.
-- Deadline tổng thể cho request, không để mỗi lần retry khởi động lại toàn bộ ngân sách.
-- Phân loại lỗi có thể retry, ví dụ một số lỗi kết nối hoặc phản hồi tạm thời; không retry lỗi validation hay authorization.
-- Giới hạn retry toàn hệ thống để tránh khuếch đại lưu lượng.
+- A finite maximum attempt count.
+- Exponential backoff and jitter so multiple clients do not retry in lockstep.
+- An overall request deadline, rather than resetting the full budget on each retry.
+- Classification of retryable errors, such as certain connection errors or transient responses; do not retry validation or authorization errors.
+- System-wide retry budgets to avoid traffic amplification.
 
-Đo **retry attempts/request** và tổng số request thực tế gửi tới dependency. Nếu một request nghiệp vụ tạo ra nhiều lần thử, throughput ở tầng HTTP có thể cao hơn số request nghiệp vụ hoàn tất.
+Measure **retry attempts/request** and total actual requests sent to dependencies. If a single business request triggers multiple attempts, HTTP-layer throughput can appear higher than completed business requests.
 
-## 10. Thiết kế thử tải để tìm điểm bão hòa
+## 10. Designing load tests to find the saturation point
 
-Một phép thử hữu ích phải giữ ổn định các yếu tố khác trong khi tăng concurrency:
+A useful test must hold other variables constant while increasing concurrency:
 
-1. Chọn một workload đại diện: tỷ lệ đọc/ghi, kích thước payload, số dependency và phân bố dữ liệu.
-2. Warm up JVM, JIT, connection pool và cache trước khi lấy số liệu chính.
-3. Tăng concurrency theo từng bước, giữ mỗi bước đủ lâu để quan sát trạng thái ổn định.
-4. Ghi throughput, p50/p95/p99, error rate, timeout, pool wait và metrics phía downstream.
-5. Kiểm tra load generator không trở thành bottleneck về CPU, mạng hoặc số connection.
-6. Lặp lại khi thay đổi một giới hạn, chẳng hạn semaphore hoặc pool size, để xem bottleneck có dịch chuyển không.
+1. Select a representative workload: read/write ratio, payload sizes, dependency mix, and data distribution.
+2. Warm up the JVM, JIT, connection pools, and caches before recording primary metrics.
+3. Increase concurrency in steps, holding each step long enough to observe steady state.
+4. Record throughput, p50/p95/p99, error rates, timeouts, pool wait times, and downstream metrics.
+5. Verify that the load generator does not become a CPU, network, or connection bottleneck.
+6. Repeat while adjusting a single limit, such as semaphore or pool size, to observe whether the bottleneck shifts.
 
-Nên dùng cả hai kiểu tải khi phù hợp:
+Use both load models when appropriate:
 
-- **Closed-loop**: client gửi request mới sau khi request trước hoàn tất. Cách này phản ánh một số mô hình người dùng nhưng có thể che khuất mức tải đến khi latency tăng.
-- **Open-loop**: client phát request theo tốc độ đến đã định trước, độc lập với thời gian hoàn tất của request trước. Cách này giúp kiểm tra hệ thống có chịu được arrival rate mục tiêu và bộc lộ hàng đợi tăng.
+- **Closed-loop**: clients send a new request after the previous completes. This reflects certain user behaviors but can mask arrival load when latency rises.
+- **Open-loop**: clients emit requests at a predetermined arrival rate independent of prior completion times. This tests whether the system sustains a target arrival rate and exposes queue growth.
 
-Không chỉ ghi lại mức concurrency tối đa. Cần tìm mức tải mà p95/p99, error rate và queue vẫn đáp ứng SLO. Tải tối đa trước khi sụp đổ thường không phải mức vận hành an toàn.
+Do not record only maximum concurrency. Identify the load level where p95/p99, error rate, and queues still meet SLOs. Maximum load right before collapse is rarely a safe operating point.
 
-## 11. Quan sát virtual thread và pinning trên JDK 21
+## 11. Observing virtual threads and pinning on JDK 21
 
-Khi caller dùng virtual thread nhưng throughput vẫn thấp, hãy phân biệt thời gian virtual thread chờ dependency với thời gian carrier không thể chạy task khác.
+When a caller uses virtual threads yet throughput remains low, distinguish time virtual threads spend waiting on dependencies from time carriers cannot run other tasks.
 
-Trên JDK 21, virtual thread có thể bị pin khi blocking trong synchronized monitor hoặc trong native/foreign call. Pinning kéo dài có thể làm giảm số carrier sẵn sàng cho công việc khác. JDK Flight Recorder có event **jdk.VirtualThreadPinned** để hỗ trợ tìm các trường hợp này.
+On JDK 21, virtual threads can become pinned when blocking inside synchronized monitors or native/foreign calls. Prolonged pinning can reduce carriers available for other work. JDK Flight Recorder provides the **jdk.VirtualThreadPinned** event to help detect such cases.
 
-Nếu event pinning xuất hiện nhiều, kiểm tra stack trace và vùng mã đang giữ monitor hoặc gọi native. Không thay mọi synchronized bằng lock khác một cách máy móc; hãy xác định vùng blocking kéo dài và đo ảnh hưởng trước khi thay đổi. Hành vi monitor pinning đã được cải thiện từ JDK 24 bởi JEP 491, nên khi phân tích cần ghi rõ runtime thực tế đang chạy.
+If pinning events occur frequently, inspect stack traces and code regions holding monitors or invoking native code. Do not mechanically replace every `synchronized` with another lock; locate prolonged blocking regions and measure impact before changing code. Monitor pinning behavior improved in JDK 24 via JEP 491, so always note the actual runtime version during analysis.
 
-## 12. Checklist phân tích bottleneck
+## 12. Bottleneck analysis checklist
 
-- [ ] Đo throughput và p50/p95/p99 ở caller lẫn dependency.
-- [ ] Đo thời gian chờ connection/permit tách khỏi thời gian xử lý downstream.
-- [ ] Theo dõi active connection, pending wait, queue depth, timeout và HTTP 429/5xx.
-- [ ] Dùng định luật Little để hiểu quan hệ giữa in-flight, latency và throughput trong trạng thái ổn định.
-- [ ] Tìm saturation knee thay vì chỉ tăng concurrency đến mức cao nhất.
-- [ ] Không nhầm số virtual thread lớn với năng lực xử lý lớn của dependency.
-- [ ] Dùng semaphore/bulkhead để giới hạn in-flight và rate limiter cho giới hạn request/giây.
-- [ ] Đặt timeout theo deadline và trả permit/tài nguyên trong finally.
-- [ ] Giới hạn retry, dùng backoff/jitter và bảo đảm thao tác retry an toàn.
-- [ ] Thử cả closed-loop và open-loop nếu phù hợp với traffic thực tế.
-- [ ] Kiểm tra JFR và virtual thread pinning khi caller bị nghẽn dù CPU thấp.
-- [ ] Chọn mức concurrency theo SLO và năng lực dependency đã đo được.
+- [ ] Measure throughput and p50/p95/p99 on both caller and dependencies.
+- [ ] Measure connection/permit wait times separately from downstream processing time.
+- [ ] Monitor active connections, pending waiters, queue depth, timeouts, and HTTP 429/5xx.
+- [ ] Use Little's Law to understand the steady-state relationship between in-flight, latency, and throughput.
+- [ ] Locate the saturation knee instead of only pushing concurrency to its peak.
+- [ ] Do not mistake high virtual thread counts for high dependency processing capacity.
+- [ ] Use semaphores/bulkheads to cap in-flight calls and rate limiters for requests/second caps.
+- [ ] Enforce timeouts within deadlines and release permits/resources in `finally`.
+- [ ] Bound retries, apply backoff/jitter, and ensure retries are safe.
+- [ ] Test both closed-loop and open-loop models when matching production traffic.
+- [ ] Check JFR and virtual thread pinning if the caller stalls despite low CPU usage.
+- [ ] Choose concurrency levels based on SLOs and measured dependency capacity.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 21: Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)
 - [Java SE 21 API: Semaphore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html)

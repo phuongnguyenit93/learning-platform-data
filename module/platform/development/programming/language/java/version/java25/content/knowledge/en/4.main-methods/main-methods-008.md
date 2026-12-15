@@ -1,41 +1,41 @@
-# Xử lý lỗi điểm vào chương trình và tương thích với launcher, IDE, công cụ đóng gói
+# Troubleshooting Entry-Point Errors and Compatibility with Launchers, IDEs, and Packaging Tools
 
-## 1. Mục tiêu và tình huống thực tế
+## 1. Objectives and Real-World Scenarios
 
-Khi học Java 25, ta có thể viết một chương trình chỉ bằng vài dòng trong tệp nguồn gọn (**compact source file**), dùng một phương thức **instance main** mà không cần khai báo lớp tường minh. Chương trình chạy được khi gọi **java Hello.java**, nhưng có thể không xuất hiện nút Run trong IDE cũ, bị công cụ đóng gói báo không tìm thấy main class hoặc thất bại khi chạy JAR trên một JDK thấp hơn.
+When learning Java 25, you can write a program in just a few lines in a **compact source file**, using an **instance main** method without declaring an explicit class. The program runs when invoking **java Hello.java**, yet it might not show a Run button in an older IDE, packaging tools might report no main class found, or running the JAR on an older JDK might fail.
 
-Bài **Xử lý lỗi điểm vào chương trình và tương thích với launcher, IDE, công cụ đóng gói**, thuộc chương **Hàm main** của **JAVA_VERSION_JAVA25**, hướng dẫn tìm đúng nguồn lỗi thay vì thay đổi cú pháp main một cách tùy tiện. Kiến thức áp dụng cho các chương trình nguồn gọn, ứng dụng dòng lệnh, bài thực hành Java 25 và dự án đóng gói để phân phối.
+The lesson **Troubleshooting Entry-Point Errors and Compatibility with Launchers, IDEs, and Packaging Tools**, part of the **Main Methods** chapter of **JAVA_VERSION_JAVA25**, guides you to locate the true source of errors instead of arbitrarily changing `main` syntax. This knowledge applies to compact source programs, command-line applications, Java 25 exercises, and applications packaged for distribution.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **lỗi biên dịch**, **lỗi chọn entry point**, **lỗi khởi tạo instance**, **lỗi classpath/module path**, **lỗi JAR manifest** và **lỗi do ứng dụng ném ra sau khi chạy main**.
-2. Áp dụng đúng quy tắc chọn main trong Java 25, gồm **static/instance**, **có hoặc không có String[]**, phương thức truy cập được và constructor phù hợp.
-3. Chạy compact source file bằng launcher, sau đó chuyển sang lớp tường minh để IDE, Maven/Gradle và công cụ đóng gói có một định danh entry point ổn định.
-4. Tách logic trả mã trạng thái khỏi điểm vào main để kiểm thử và xử lý lỗi dòng lệnh nhất quán.
-5. Chẩn đoán vấn đề tương thích khi đưa chương trình vào JAR, jpackage, CI hoặc runtime image.
+1. Distinguish **compilation errors**, **entry-point selection errors**, **instance creation errors**, **classpath/module path errors**, **JAR manifest errors**, and **exceptions thrown by the application after `main` starts**.
+2. Correctly apply Java 25's `main` selection rules, including **static/instance**, **with or without `String[]`**, accessible methods, and suitable constructors.
+3. Run a compact source file with the launcher, then transition to an explicit class so IDEs, Maven/Gradle, and packaging tools have a stable entry-point identifier.
+4. Separate exit-status logic from the `main` entry point for consistent testing and command-line error handling.
+5. Diagnose compatibility issues when packaging a program into a JAR, `jpackage`, CI, or a runtime image.
 
-**Phạm vi phiên bản:** Java 25 là dòng LTS; **JEP 512 – Compact Source Files and Instance Main Methods** đã được hoàn thiện trong Java 25. Không cần **--enable-preview** để dùng riêng hai khả năng này. Tránh sao chép nguyên các ví dụ preview của Java 21–24: trong Java 25, lớp **java.lang.IO** tồn tại và lời gọi in ra console cần viết **IO.println(...)** (hoặc System.out.println), không mặc định dùng hàm **println(...)** độc lập như một số bản preview cũ.
+**Version scope:** Java 25 is an LTS release; **JEP 512 – Compact Source Files and Instance Main Methods** has been finalized in Java 25. **--enable-preview** is not needed to use these two capabilities. Avoid copying Java 21–24 preview examples verbatim: in Java 25, the **java.lang.IO** class exists and console printing calls should be written **IO.println(...)** (or `System.out.println`), not defaulting to standalone **println(...)** as in some older preview builds.
 
-## 2. Java 25 có những kiểu main nào?
+## 2. Which Forms of main Does Java 25 Have?
 
-Trong Java 25, launcher có thể gọi phương thức main đáp ứng một trong hai hình dạng: **void main(String[] args)** hoặc **void main()**. Phương thức có thể là **static** hoặc **instance**, với quyền truy cập **public**, **protected** hoặc **package-private**; **private main** không phải candidate được launcher chọn. Dấu **String... args** có cùng dạng tham số mảng như **String[] args**.
+In Java 25, the launcher can invoke a `main` method matching one of two shapes: **void main(String[] args)** or **void main()**. The method can be **static** or **instance**, with **public**, **protected**, or **package-private** access; **private main** is not a candidate selected by the launcher. **String... args** has the same array parameter shape as **String[] args**.
 
-| Khai báo trong một lớp có thể khởi chạy | Có là launchable main trong Java 25? | Ghi chú |
+| Declaration in a launchable class | Launchable main in Java 25? | Notes |
 | --- | --- | --- |
-| **public static void main(String[] args)** | Có | Hình thức phổ biến; rất phù hợp với công cụ đóng gói và hệ sinh thái. |
-| **static void main(String[] args)** | Có | Không bắt buộc public trong Java 25. |
-| **void main(String[] args)** | Có | Instance main; cần tạo instance của lớp trước khi gọi. |
-| **public static void main()** | Có | Không nhận tham số dòng lệnh. |
-| **void main()** | Có | Instance main không tham số, phù hợp compact source file. |
-| **protected void main()** | Có, với constructor phù hợp | Java 25 cho phép protected. |
-| **private static void main(String[] args)** | Không | Private không được launcher coi là candidate. |
-| **int main(String[] args)** | Không | Phải trả về **void**, không trả số nguyên làm exit code. |
-| **void main(String arg)** | Không | Một String đơn lẻ không phải String[]. |
-| **void main(String[] args, int n)** | Không | Có hai tham số nên sai hình dạng. |
+| **public static void main(String[] args)** | Yes | Common form; works smoothly with packaging tools and the ecosystem. |
+| **static void main(String[] args)** | Yes | `public` is not mandatory in Java 25. |
+| **void main(String[] args)** | Yes | Instance `main`; requires creating an instance of the class before invocation. |
+| **public static void main()** | Yes | Does not receive command-line arguments. |
+| **void main()** | Yes | Parameterless instance `main`, suitable for compact source files. |
+| **protected void main()** | Yes, with suitable constructor | Java 25 permits `protected`. |
+| **private static void main(String[] args)** | No | `private` is not considered a candidate by the launcher. |
+| **int main(String[] args)** | No | Must return **void**, not an integer as an exit code. |
+| **void main(String arg)** | No | A single `String` is not `String[]`. |
+| **void main(String[] args, int n)** | No | Two parameters, so wrong shape. |
 
-**Quy tắc ưu tiên:** nếu có một candidate **main(String[])**, launcher chọn nó trước **main()**, bất kể một trong hai là static hay instance. Nếu không có candidate với mảng String, launcher mới chọn candidate không tham số. Không nên suy luận rằng static sẽ được ưu tiên hơn instance.
+**Priority rule:** if a candidate **main(String[])** exists, the launcher selects it before **main()**, regardless of whether either is static or instance. Only if no `String[]` candidate exists does the launcher pick the parameterless candidate. Do not infer that static takes priority over instance.
 
-Ví dụ lưu thành **PickMain.java**:
+Example saved as **PickMain.java**:
 
 ~~~java
 class PickMain {
@@ -49,27 +49,27 @@ class PickMain {
 }
 ~~~
 
-Chạy bằng JDK 25:
+Run with JDK 25:
 
 ~~~bash
 java PickMain.java A B
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 CHON: A,B
 ~~~
 
-**Vì sao?** Candidate có tham số **String[]** được chọn trước, dù nó là instance main, còn static main không tham số bị bỏ qua. Một class không thể đồng thời khai báo **static** và **instance** main có *cùng chữ ký* vì Java không phân biệt method overload chỉ bằng static.
+**Why?** The candidate with the **String[]** parameter is chosen first, even though it is an instance `main`, while the parameterless static `main` is skipped. A class cannot simultaneously declare both a **static** and an **instance** `main` with the *same signature*, because Java does not distinguish method overloads solely by `static`.
 
-### 2.1. Instance main cần constructor có thể dùng được
+### 2.1. Instance main Needs a Usable Constructor
 
-Launcher phải tạo một instance để gọi instance main. Với lớp tường minh, cần constructor **không tham số** và **không private** (public/protected/package-private) theo quy tắc Java 25. Một constructor chỉ nhận tham số hoặc constructor không tham số nhưng private có thể khiến việc launch thất bại, ngay cả khi code biên dịch được.
+The launcher must create an instance to invoke an instance `main`. For an explicit class, a **no-argument** and **non-private** (`public`/`protected`/package-private) constructor is needed under Java 25 rules. A parameter-only constructor or a `private` no-argument constructor can cause launch to fail, even when the code compiles.
 
 ~~~java
 class NeedsConstructor {
-    private NeedsConstructor() {} // Không phù hợp cho instance main.
+    private NeedsConstructor() {} // Unsuitable for instance main.
 
     void main() {
         System.out.println("Khong the launch theo quy tac Java 25");
@@ -77,13 +77,13 @@ class NeedsConstructor {
 }
 ~~~
 
-**Sửa:** sử dụng constructor không tham số có quyền truy cập thích hợp hoặc chuyển entry point sang static main nếu không cần trạng thái instance. Đừng biến mọi constructor thành public không cần thiết; chỉ cần thiết kế điểm vào rõ ràng.
+**Fix:** use a no-argument constructor with appropriate access, or switch the entry point to a static `main` if instance state is not needed. Do not unnecessarily make every constructor `public`; simply design a clear entry point.
 
-Compact source file có lớp **được khai báo ngầm** với default constructor, nên ví dụ đơn giản **void main()** không gặp vấn đề trên. Khi chuyển từ nguồn gọn sang lớp tường minh có constructor tùy chỉnh, phải kiểm tra lại điều kiện này.
+A compact source file has an **implicitly declared** class with a default constructor, so simple **void main()** examples do not encounter this issue. When migrating from a compact source to an explicit class with custom constructors, re-verify this condition.
 
-## 3. Chạy compact source file bằng launcher Java 25
+## 3. Running a Compact Source File with the Java 25 Launcher
 
-Lưu **Hello.java**:
+Save **Hello.java**:
 
 ~~~java
 void main(String[] args) {
@@ -92,7 +92,7 @@ void main(String[] args) {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 java --version
@@ -100,35 +100,35 @@ java Hello.java
 java Hello.java Lan
 ~~~
 
-Kết quả của hai lệnh cuối:
+Output of the last two commands:
 
 ~~~text
 Hello, world!
 Hello, Lan!
 ~~~
 
-Đây là **source-file mode**: launcher biên dịch nguồn rồi chạy trực tiếp, không cần thao tác tạo JAR hoặc gọi **javac** trước. Java 25 có thể dùng **IO.println** nhờ lớp **java.lang.IO**, và compact source file tự có phạm vi import các kiểu public từ các package mà module **java.base** export. Khi cần, vẫn có thể dùng **System.out.println**.
+This is **source-file mode**: the launcher compiles the source and runs it directly, without creating a JAR or running **javac** first. Java 25 can use **IO.println** thanks to **java.lang.IO**, and compact source files automatically have in scope public types from packages exported by the **java.base** module. When needed, **System.out.println** can still be used.
 
-**Không cần --enable-preview** cho compact source file/instance main đã finalized trong Java 25. Nếu tài liệu cũ đề nghị **java --enable-preview --source 22 Hello.java** cho tính năng này, đó là ví dụ gắn với giai đoạn preview cũ, không phù hợp làm hướng dẫn Java 25 hiện hành.
+**--enable-preview is not needed** for compact source files/instance `main` finalized in Java 25. If old documentation suggests **java --enable-preview --source 22 Hello.java** for this feature, that example belongs to an old preview stage and is not appropriate as current Java 25 guidance.
 
-### 3.1. Phân biệt các cách gọi launcher
+### 3.1. Distinguishing Launcher Invocation Modes
 
-| Lệnh | Điều launcher xử lý | Cần chuẩn bị |
+| Command | What the launcher processes | What must be prepared |
 | --- | --- | --- |
-| **java Hello.java** | Source-file mode, compile và launch tệp nguồn. | Có **Hello.java**, JDK 25. |
-| **javac Hello.java** | Biên dịch ra class file. | JDK 25 và nguồn hợp lệ. |
-| **java Hello** | Class launch mode, tải class tên Hello từ classpath. | Class file và tên class phù hợp; với compact file, tên biên dịch là chi tiết triển khai. |
-| **java -cp out demo.Main** | Class launch mode theo tên fully qualified class. | Đã compile **demo.Main** vào **out**. |
-| **java -jar app.jar** | JAR launch mode, đọc **Main-Class** từ manifest. | JAR chứa main class, manifest và dependencies. |
-| **java -m demo.app/demo.Main** | Named-module launch mode. | Module descriptor và module path phù hợp. |
+| **java Hello.java** | Source-file mode, compiles and launches the source file. | **Hello.java**, JDK 25. |
+| **javac Hello.java** | Compiles into class files. | JDK 25 and valid source. |
+| **java Hello** | Class launch mode, loads class named `Hello` from classpath. | Compiled class file and matching class name; for compact files, the compiled name is an implementation detail. |
+| **java -cp out demo.Main** | Class launch mode by fully qualified class name. | Compiled **demo.Main** into **out**. |
+| **java -jar app.jar** | JAR launch mode, reads **Main-Class** from manifest. | JAR containing main class, manifest, and dependencies. |
+| **java -m demo.app/demo.Main** | Named-module launch mode. | Module descriptor and appropriate module path. |
 
-Với compact file **Hello.java**, compiler JDK 25 có thể sinh **Hello.class** khi gọi **javac Hello.java** và sau đó **java Hello** hoạt động. Tuy nhiên, **tên lớp khai báo ngầm là chi tiết do compiler chọn** và không thể tham chiếu trực tiếp từ mã Java nguồn. Vì vậy, **không nên xây quy trình đóng gói lâu dài dựa trên tên class ngầm**; hãy chuyển sang lớp tường minh trước khi cần một entry point ổn định cho manifest, plugin, IDE hoặc công cụ khác.
+For the compact file **Hello.java**, the JDK 25 compiler can emit **Hello.class** when running **javac Hello.java**, and **java Hello** subsequently works. However, **the implicitly declared class name is chosen by the compiler** and cannot be referenced directly from Java source code. Therefore, **do not build a long-term packaging workflow around the implicit class name**; convert to an explicit class before needing a stable entry point for a manifest, plugin, IDE, or other tool.
 
-### 3.2. Source mode khi có nhiều class
+### 3.2. Source Mode with Multiple Classes
 
-Khi tệp nguồn chứa nhiều **top-level class tường minh**, source-file mode chọn **top-level class xuất hiện đầu tiên trong tệp** để launch. Nó không tự dò tìm mọi class cho đến khi gặp main hợp lệ.
+When a source file contains multiple **explicit top-level classes**, source-file mode picks **the first top-level class appearing in the file** to launch. It does not scan through every class until it finds a valid `main`.
 
-Ví dụ lưu **TwoClasses.java**:
+Example saved as **TwoClasses.java**:
 
 ~~~java
 class Helper {
@@ -144,15 +144,15 @@ class Application {
 }
 ~~~
 
-Gọi **java TwoClasses.java** có thể báo không tìm thấy main của **Helper**, vì Helper là lớp top-level đầu tiên. **Sửa:** đưa lớp Application có launchable main lên trước hoặc tách thành các tệp nguồn/lớp rõ ràng, rồi compile và chạy theo tên class.
+Running **java TwoClasses.java** may report that `main` was not found in **Helper**, because `Helper` is the first top-level class. **Fix:** place the `Application` class with the launchable `main` first, or split into separate source files/classes, then compile and run by class name.
 
-**Lưu ý:** đây là quy tắc lựa chọn *lớp* của source-file mode; nó khác quy tắc ưu tiên lựa chọn *phương thức main* trong một lớp.
+**Note:** this is source-file mode's *class* selection rule; it differs from the priority rule for selecting a *`main` method* within a single class.
 
-## 4. Tạo lớp entry point tường minh khi chương trình lớn dần
+## 4. Creating an Explicit Entry-Point Class as the Program Grows
 
-Compact source file rất phù hợp bài học, thí nghiệm và công cụ nhỏ. Khi chương trình có **package**, nhiều lớp, unit test, dependency, installer hoặc cần plugin chỉ định main class, chuyển sang lớp tường minh sẽ giúp build lặp lại và giảm phụ thuộc vào hành vi nhận diện của từng IDE.
+Compact source files are great for lessons, experiments, and small tools. Once a program has **packages**, multiple classes, unit tests, dependencies, installers, or requires a plugin specifying a main class, switching to an explicit class makes builds repeatable and reduces reliance on individual IDE detection behavior.
 
-Ví dụ:
+Example:
 
 ~~~java
 package demo;
@@ -165,68 +165,68 @@ public final class Main {
 }
 ~~~
 
-Giả sử lưu ở **src/demo/Main.java**, có thể compile/run từ thư mục dự án:
+Assuming it is saved at **src/demo/Main.java**, compile/run from the project directory:
 
 ~~~bash
 javac --release 25 -d out src/demo/Main.java
 java -cp out demo.Main Lan
 ~~~
 
-Ở đây:
+Here:
 
-- **demo.Main** là tên lớp đầy đủ gồm package và class, không phải **src/demo/Main.java**.
-- **--release 25** yêu cầu compiler dùng cú pháp, API nền tảng và bytecode Java 25.
-- **-d out** đưa **demo/Main.class** vào đúng cấu trúc package; **-cp out** cho class launcher biết root classpath.
-- Java runtime cần đủ mới để đọc class file Java 25 (major **69**).
+- **demo.Main** is the fully qualified class name including package and class, not **src/demo/Main.java**.
+- **--release 25** instructs the compiler to use Java 25 syntax, platform APIs, and bytecode.
+- **-d out** outputs **demo/Main.class** into the proper package structure; **-cp out** tells the class launcher the classpath root.
+- The Java runtime must be new enough to read Java 25 class files (major **69**).
 
-**Hình thức public static void main(String[] args) không lỗi thời.** Nó vẫn là lựa chọn thực tiễn cho ứng dụng phân phối rộng, đặc biệt khi IDE cũ, plugin hoặc integration code dùng phép nhận diện main truyền thống. Java 25 *mở rộng* các hình thức hợp lệ, không bắt buộc chuyển mọi ứng dụng hiện có sang instance main.
+**The `public static void main(String[] args)` form is not obsolete.** It remains a practical choice for widely distributed applications, especially when older IDEs, plugins, or integration code rely on traditional `main` detection. Java 25 *expands* the valid forms; it does not require migrating every existing application to instance `main`.
 
-### 4.1. Không nhầm chương trình nguồn gọn với package được đặt tên
+### 4.1. Do Not Confuse Compact Source Programs with Named Packages
 
-Trong Java 25, compact source file khai báo **lớp ngầm** thuộc **unnamed package** và **unnamed module**. Khi một ứng dụng cần package có tên, module-info, API được các lớp khác gọi hoặc artifact đóng gói ổn định, chuyển sang class declaration tường minh. Đừng chỉ thêm **package demo;** trước một tập method top-level rồi kỳ vọng compact source file vẫn hợp lệ theo cùng cơ chế.
+In Java 25, a compact source file declares an **implicit class** belonging to the **unnamed package** and **unnamed module**. When an application needs a named package, `module-info`, an API callable by other classes, or a stable packaged artifact, switch to an explicit class declaration. Do not merely add **package demo;** above top-level methods and expect the compact source file to remain valid under the same mechanism.
 
-## 5. Lỗi điểm vào khác lỗi bên trong ứng dụng
+## 5. Entry-Point Errors Differ from In-Application Errors
 
-Không phải lỗi nào xuất hiện ngay lúc chạy cũng là lỗi **main method**. Phân tầng theo tiến trình:
+Not every error appearing immediately at launch is a **`main` method** error. Layer by progression:
 
 ~~~mermaid
 flowchart TD
-    A["java launcher nhận lệnh"] --> B{"Nguồn / class / JAR / module có tìm thấy?"}
-    B -->|Không| E1["Lỗi đường dẫn, classpath, module path, manifest"]
-    B -->|Có| C{"Bytecode và main hợp lệ?"}
-    C -->|Không| E2["Lỗi JDK, signature, constructor, lựa chọn class"]
-    C -->|Có| D["Tạo instance nếu cần; gọi main"]
-    D --> F{"Logic xử lý hoàn tất?"}
-    F -->|Không| E3["Lỗi tham số, I/O, dependency, khởi tạo, exception"]
-    F -->|Có| G["Exit 0 / hoàn thành"]
+    A["java launcher receives command"] --> B{"Source / class / JAR / module found?"}
+    B -->|No| E1["Path, classpath, module path, or manifest error"]
+    B -->|Yes| C{"Bytecode and main valid?"}
+    C -->|No| E2["JDK, signature, constructor, or class selection error"]
+    C -->|Yes| D["Create instance if needed; invoke main"]
+    D --> F{"Processing logic completes?"}
+    F -->|No| E3["Argument, I/O, dependency, initialization, or exception error"]
+    F -->|Yes| G["Exit 0 / complete"]
 ~~~
 
-**Phân loại đầu tiên cần ghi trong báo cáo sự cố:** compiler có báo lỗi trước khi chạy không? Launcher có nêu class/method không hợp lệ không? Hay main đã bắt đầu và chính code ứng dụng ném exception?
+**First classification to record in an incident report:** did the compiler report an error before running? Did the launcher state the class/method was invalid? Or did `main` start and the application code itself throw an exception?
 
-| Triệu chứng | Tầng lỗi | Nguyên nhân thường gặp |
+| Symptom | Error layer | Common cause |
 | --- | --- | --- |
-| **cannot find symbol: IO** | Biên dịch | Compiler không phải JDK 25 hoặc cấu hình release cũ. |
-| **class, interface, enum, or record expected** ở phương thức top-level | Biên dịch | Biên dịch nguồn gọn bằng release/IDE cũ không hỗ trợ compact source file. |
-| **Main method not found** | Launch | Chỉ có private main, main sai chữ ký, hoặc source mode chọn nhầm lớp. |
-| Không tạo được instance của main class | Launch | Instance main nhưng không có constructor không tham số phù hợp. |
-| **Could not find or load main class** | Class loading | Dùng sai fully qualified class name, classpath hoặc output directory. |
-| **NoClassDefFoundError** | Class loading/linking | Thiếu dependency hoặc cấu trúc package/classpath không khớp. |
-| **UnsupportedClassVersionError** | Runtime compatibility | Bytecode build bằng Java 25 nhưng runtime quá cũ. |
-| **no main manifest attribute** | JAR packaging | Không đặt **Main-Class** trong manifest. |
-| **Unable to access jarfile** | JAR launch | Đường dẫn/file JAR không tồn tại hoặc không đọc được. |
-| Stack trace sau khi in **Starting...** | Application | main đã được gọi; lỗi nằm trong logic, dependency hoặc khởi tạo tiếp theo. |
+| **cannot find symbol: IO** | Compilation | Compiler is not JDK 25 or release configuration is older. |
+| **class, interface, enum, or record expected** at top-level method | Compilation | Compiling a compact source with an older release/IDE lacking compact source support. |
+| **Main method not found** | Launch | Only private `main`, wrong signature, or source mode picked the wrong class. |
+| Could not instantiate main class | Launch | Instance `main` without a suitable no-argument constructor. |
+| **Could not find or load main class** | Class loading | Wrong fully qualified class name, classpath, or output directory. |
+| **NoClassDefFoundError** | Class loading/linking | Missing dependency or mismatched package/classpath layout. |
+| **UnsupportedClassVersionError** | Runtime compatibility | Bytecode built with Java 25, but runtime is too old. |
+| **no main manifest attribute** | JAR packaging | **Main-Class** not set in manifest. |
+| **Unable to access jarfile** | JAR launch | JAR path/file does not exist or is unreadable. |
+| Stack trace after printing **Starting...** | Application | `main` was invoked; error lies in logic, dependencies, or subsequent initialization. |
 
-Với lỗi main, hãy trích **lệnh chạy đầy đủ**, **stderr**, **exit status**, **JDK thực thi** và tên class/JAR. Chỉ xem đoạn code main thường chưa đủ để tìm nguyên nhân.
+For `main` errors, include the **full command**, **stderr**, **exit status**, **executing JDK**, and class/JAR name. Reading only the `main` snippet is often insufficient to identify the root cause.
 
-## 6. Thiết kế CLI xử lý lỗi và exit status rõ ràng
+## 6. Designing a CLI with Clear Error Handling and Exit Status
 
-Java main vẫn trả **void**, kể cả trong Java 25. Muốn trả kết quả cho shell, không viết **int main()**. Thay vào đó, có thể tổ chức ứng dụng thành:
+Java `main` still returns **void**, even in Java 25. To return a result to the shell, do not write **int main()**. Instead, structure the application as:
 
-1. **main** làm adapter của launcher, gọi hàm nghiệp vụ.
-2. **run** hoặc **execute** trả về một mã kết quả có thể kiểm thử.
-3. **main** chỉ gọi **System.exit(code)** khi thực sự cần chuyển mã lỗi cho process ngoài cùng.
+1. **main** acts as the launcher adapter, calling the business method.
+2. **run** or **execute** returns a testable result code.
+3. **main** calls **System.exit(code)** only when it actually needs to pass a non-zero status code to the outer process.
 
-Ví dụ lớp tường minh **src/demo/CountMain.java**:
+Explicit class example **src/demo/CountMain.java**:
 
 ~~~java
 package demo;
@@ -242,7 +242,7 @@ public final class CountMain {
     int run(String[] args) {
         if (args.length != 1) {
             System.err.println("Usage: java demo.CountMain <non-negative-number>");
-            return 2; // Ví dụ: lỗi cách dùng CLI.
+            return 2; // Example: CLI usage error.
         }
         try {
             int count = Integer.parseInt(args[0]);
@@ -260,7 +260,7 @@ public final class CountMain {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac --release 25 -d out src/demo/CountMain.java
@@ -268,13 +268,13 @@ java -cp out demo.CountMain 3
 java -cp out demo.CountMain invalid
 ~~~
 
-Kết quả nghiệp vụ thành công in **count=3** và process kết thúc với mã **0**. Khi tham số sai, chương trình in thông báo lên **stderr** rồi kết thúc với mã **2** do code ví dụ chủ động chọn. **0** thường là thành công, còn **non-zero** báo thất bại; cần quy ước số mã lỗi nhất quán giữa ứng dụng và shell script.
+A successful business result prints **count=3** and the process exits with code **0**. When the argument is invalid, the program prints a message to **stderr** and exits with code **2** explicitly chosen by the sample code. **0** typically indicates success, while **non-zero** signals failure; maintain a consistent error-code convention between the application and shell scripts.
 
-### 6.1. Đừng System.exit trong code khó kiểm thử
+### 6.1. Do Not Call System.exit Inside Hard-to-Test Code
 
-Lỗi phổ biến là gọi **System.exit(...)** sâu bên trong service, khiến unit test hoặc IDE Run dừng toàn bộ JVM. Tốt hơn hãy trả kết quả/throw exception từ logic, rồi đổi thành exit code tại boundary của ứng dụng CLI.
+A common mistake is calling **System.exit(...)** deep inside a service, causing unit tests or IDE Run to terminate the entire JVM. It is better to return a result or throw an exception from logic, and convert it into an exit code at the CLI application boundary.
 
-Ví dụ JUnit test chỉ kiểm tra **run**:
+Example JUnit test testing only **run**:
 
 ~~~java
 package demo;
@@ -295,17 +295,17 @@ class CountMainTest {
 }
 ~~~
 
-Test này không yêu cầu chặn **System.exit** hoặc dựng thêm process. Muốn kiểm tra **exit status thực** của launcher, viết integration test khởi chạy một JVM con (**ProcessBuilder**) và so exit status, stdout, stderr; không chỉ gọi trực tiếp main trong cùng JVM.
+This test does not require intercepting **System.exit** or spawning an extra process. To verify the **actual exit status** of the launcher, write an integration test that launches a child JVM (**ProcessBuilder**) and checks exit status, stdout, and stderr rather than only calling `main` directly in the same JVM.
 
-### 6.2. Exception ở main không phải lỗi chọn main
+### 6.2. Exceptions in main Are Not main-Selection Errors
 
-Nếu launcher tìm thấy main rồi code ném exception chưa xử lý, JVM sẽ báo stack trace và process thường kết thúc không thành công. Xử lý exception tại biên CLI khi có thể cung cấp thông báo hữu ích; để exception bất ngờ hiển thị stack trace trong môi trường phát triển nhưng tránh lộ secrets/thông tin nhạy cảm ở môi trường phân phối.
+If the launcher finds `main` and the code throws an unhandled exception, the JVM prints a stack trace and the process typically exits with failure. Handle exceptions at the CLI boundary when you can provide helpful messages; let unexpected exceptions show stack traces in development, while avoiding leaking secrets or sensitive information in distributed environments.
 
-Không dùng **catch (Throwable)** để nuốt mọi lỗi hệ thống. Phân biệt lỗi nhập liệu, I/O, cấu hình và lỗi lập trình. Trong ứng dụng server/framework, tránh chủ động gọi **System.exit** trong service hoặc listener.
+Do not use **catch (Throwable)** to swallow all system errors. Distinguish input errors, I/O errors, configuration errors, and programming bugs. In server/framework applications, avoid explicitly calling **System.exit** inside services or listeners.
 
-## 7. Truyền tham số dòng lệnh đúng vị trí
+## 7. Passing Command-Line Arguments in the Right Position
 
-Tham số truyền cho main nằm **sau** tên lớp, tệp nguồn hoặc tên JAR; JVM options thường đứng **trước** entry point.
+Arguments passed to `main` come **after** the class name, source file, or JAR name; JVM options normally go **before** the entry point.
 
 ~~~bash
 java -Xmx256m Hello.java Lan
@@ -313,51 +313,51 @@ java -Xmx256m -cp out demo.Main Lan
 java -Xmx256m -jar dist/demo.jar Lan
 ~~~
 
-Ở dòng đầu, launcher chọn source mode vì **Hello.java** là tệp nguồn; **Lan** được truyền vào **args[0]** nếu main dùng **String[]**. Nếu main là **void main()**, nó không nhận mảng args; lời gọi vẫn có thể chạy nhưng không có cách truy cập các đối số qua tham số main.
+On the first line, the launcher chooses source mode because **Hello.java** is a source file; **Lan** is passed into **args[0]** if `main` takes **String[]**. If `main` is **void main()**, it does not receive the `args` array; the call can still run, but there is no way to access arguments through a `main` parameter.
 
-**Sai vị trí:** viết **java Hello.java -Xmx256m** sẽ khiến **-Xmx256m** là một argument của chương trình, không phải thiết lập memory của JVM. Với **java -jar**, các phần tử sau tên JAR cũng là application arguments; tùy tiện đặt **-cp** ở sau JAR không bổ sung dependency như bạn nghĩ.
+**Wrong position:** writing **java Hello.java -Xmx256m** makes **-Xmx256m** a program argument rather than a JVM memory setting. With **java -jar**, tokens after the JAR name are also application arguments; placing **-cp** after the JAR does not add dependencies as you might assume.
 
-**Khuyến nghị:** tạo parser/validation rõ ràng cho CLI có nhiều options và test với bộ args thực tế. Đừng lấy String args bằng cách ghép thành một chuỗi shell rồi parse lại thủ công, vì dễ lỗi ký tự trắng và escaping.
+**Recommendation:** create an explicit parser/validation layer for CLIs with many options and test with realistic argument sets. Do not take `String[] args`, join them into a shell string, and manually re-parse them, as whitespace and escaping bugs happen easily.
 
-## 8. IDE: nhận diện entry point và cấu hình JDK
+## 8. IDEs: Entry-Point Recognition and JDK Configuration
 
-IDE hiện đại có thể chạy main với nhiều dạng hợp lệ trong Java 25, nhưng **khả năng nhận diện nút Run do phiên bản IDE/plugin quyết định**. Ngay cả khi JDK 25 launcher chạy tốt trên terminal, IDE hoặc build plugin cũ có thể chỉ tìm **public static void main(String[])** bằng quy tắc cổ điển.
+Modern IDEs can run `main` in many forms valid in Java 25, but **whether the Run button appears is determined by the IDE/plugin version**. Even when the JDK 25 launcher runs cleanly in the terminal, an older IDE or build plugin may still search strictly for **public static void main(String[])** using classic rules.
 
-### 8.1. IntelliJ IDEA, Eclipse và VS Code
+### 8.1. IntelliJ IDEA, Eclipse, and VS Code
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. IDE, Java language server/JDT và plugin được **cập nhật tới phiên bản hỗ trợ Java 25**.
-2. **Project SDK**, **compiler language level/release** hoặc Gradle/Maven toolchain được đặt đúng **25**.
-3. **Run/Debug Configuration** sử dụng JDK 25, đúng **main class** nếu chạy class mode, hoặc đúng **source file** nếu chạy source mode.
-4. Với compact source file, thử **java Hello.java** trong terminal tích hợp IDE để xác nhận compiler/launcher; sau đó mới chẩn đoán việc IDE không hiện nút Run.
-5. Nếu công cụ chạy ứng dụng chưa hỗ trợ main dạng mới, dùng **lớp entry point tường minh** và **public static void main(String[] args)** ở boundary để giữ tương thích, trong khi mã nghiệp vụ vẫn dùng các API Java 25.
+1. The IDE, Java language server/JDT, and plugins are **updated to versions supporting Java 25**.
+2. **Project SDK**, **compiler language level/release**, or Gradle/Maven toolchain is properly set to **25**.
+3. The **Run/Debug Configuration** uses JDK 25, the right **main class** in class mode, or the right **source file** in source mode.
+4. For compact source files, try **java Hello.java** in the IDE's integrated terminal to confirm the compiler/launcher before diagnosing why the IDE does not show a Run button.
+5. If the runner tool does not yet support the new `main` forms, use an **explicit entry-point class** and **public static void main(String[] args)** at the boundary for compatibility, while business code still uses Java 25 APIs.
 
-| Môi trường | Chỗ dễ lệch | Cách tìm |
+| Environment | Common mismatch | Where to look |
 | --- | --- | --- |
-| **IntelliJ IDEA** | Project SDK khác Run JRE/Gradle JVM. | Project Structure, Gradle JVM, Run Configuration và terminal tích hợp. |
-| **Eclipse JDT** | Compiler compliance/JRE khác Java 25, plugin Java cũ. | Installed JREs, Java Compiler, Run Configurations. |
-| **VS Code Java** | Language server runtime khác debug runtime hoặc terminal. | Java: Configure Java Runtime, Java extension và launch config. |
-| **Maven/Gradle import** | IDE phát hiện main theo bytecode hoặc cấu hình plugin cũ. | Chạy từ wrapper trước, kiểm tra output và run task của IDE. |
+| **IntelliJ IDEA** | Project SDK differs from Run JRE/Gradle JVM. | Project Structure, Gradle JVM, Run Configuration, and integrated terminal. |
+| **Eclipse JDT** | Compiler compliance/JRE differs from Java 25, old Java plugin. | Installed JREs, Java Compiler, Run Configurations. |
+| **VS Code Java** | Language server runtime differs from debug runtime or terminal. | `Java: Configure Java Runtime`, Java extension, and launch config. |
+| **Maven/Gradle import** | IDE detects `main` via bytecode or old plugin config. | Run via wrapper first; check output and IDE run tasks. |
 
-Đừng đổi source code hàng loạt vì một biểu tượng Run chưa hiện. Trước hết kiểm tra hỗ trợ Java 25 trong IDE; nếu mục tiêu là **artifact phân phối**, class entry point tường minh vẫn là quyết định ổn định.
+Do not refactor source code en masse because a Run icon is missing. First verify Java 25 support in the IDE; if the goal is a **distributable artifact**, an explicit entry-point class remains the stable decision.
 
-### 8.2. Nhận diện lỗi do JDK khác
+### 8.2. Identifying Errors Caused by a Different JDK
 
-Trong chính chương trình có thể in:
+Inside the program itself you can print:
 
 ~~~java
 System.out.println(Runtime.version());
 System.out.println(System.getProperty("java.home"));
 ~~~
 
-Nếu terminal chạy bằng Java 25 còn IDE chạy Java 21, compact source file có thể không được biên dịch hoặc class file 69 không được nạp. Đây là lỗi **môi trường/JDK**, không phải lỗi chọn main theo Java 25.
+If the terminal runs Java 25 while the IDE runs Java 21, a compact source file may fail to compile or class file version 69 may fail to load. That is an **environment/JDK** issue, not a Java 25 `main`-selection bug.
 
-## 9. Đóng gói JAR: Main-Class là tên lớp, không phải đường dẫn nguồn
+## 9. JAR Packaging: Main-Class Is a Class Name, Not a Source Path
 
-Để chạy bằng **java -jar**, JAR cần manifest với **Main-Class** chỉ định **fully qualified name** của class được launcher khởi chạy. Khi giao cho người dùng, đừng buộc họ biết vị trí tệp **Hello.java** trong source tree.
+To run via **java -jar**, a JAR needs a manifest with **Main-Class** specifying the **fully qualified name** of the class launched by the launcher. When delivering to users, do not force them to know the location of **Hello.java** in the source tree.
 
-Ví dụ sử dụng lớp tường minh **demo.Main** ở mục 4. Chạy trong Bash/Zsh:
+Example using the explicit class **demo.Main** from section 4. Run in Bash/Zsh:
 
 ~~~bash
 mkdir -p out dist
@@ -367,44 +367,44 @@ jar --describe-module --file dist/demo.jar
 java -jar dist/demo.jar Lan
 ~~~
 
-**Lưu ý về ví dụ:** lệnh **jar --describe-module** có thể mô tả JAR như **automatic module** nếu không có module-info; nó không phải bước bắt buộc để chạy JAR ở classpath. Có thể bỏ lệnh này nếu mục tiêu chỉ là xác minh manifest và chạy. Để xem manifest:
+**Note on the example:** **jar --describe-module** can describe the JAR as an **automatic module** if no `module-info` is present; it is not a required step to run the JAR on the classpath. You can omit this command if your goal is only to inspect the manifest and run. To view the manifest:
 
 ~~~bash
 unzip -p dist/demo.jar META-INF/MANIFEST.MF
 ~~~
 
-**unzip** là tiện ích thường có trên Linux/macOS, có thể thiếu trên Windows. Trên Windows, dùng công cụ ZIP phù hợp để kiểm tra **META-INF/MANIFEST.MF**. Manifest cần có một dòng tương tự:
+**unzip** is commonly available on Linux/macOS and may be missing on Windows. On Windows, use a suitable ZIP tool to inspect **META-INF/MANIFEST.MF**. The manifest should have a line similar to:
 
 ~~~text
 Main-Class: demo.Main
 ~~~
 
-Với PowerShell, thay bước tạo thư mục bằng:
+With PowerShell, replace the directory creation step with:
 
 ~~~powershell
 New-Item -ItemType Directory -Force out, dist | Out-Null
 ~~~
 
-Phần còn lại dùng **javac**, **jar** và **java** từ JDK 25 có thể thực thi trong PowerShell.
+The rest, using **javac**, **jar**, and **java** from JDK 25, can be executed in PowerShell.
 
-**Java 25 launcher có giao thức main mới**, nhưng **plugin hoặc trình phát hiện main class bên ngoài JDK** có thể vẫn nhận diện main theo chữ ký cũ. Vì vậy khi phát hành JAR bằng Maven/Gradle, khuyến nghị giữ lớp **public static void main(String[] args)** tường minh để cải thiện tương thích rộng. Đó là lựa chọn thiết kế, không phải tuyên bố rằng Java 25 cấm instance main trong JAR.
+**The Java 25 launcher has a new `main` protocol**, but **plugins or main-class detectors outside the JDK** may still recognize `main` by the old signature. Therefore, when releasing JARs via Maven/Gradle, keeping an explicit **public static void main(String[] args)** class is recommended for broad compatibility. That is a design choice, not a claim that Java 25 forbids instance `main` in a JAR.
 
-### 9.1. Những lỗi manifest thường gặp
+### 9.1. Common Manifest Errors
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Error | Cause | Fix |
 | --- | --- | --- |
-| **no main manifest attribute** | JAR không có Main-Class. | Cấu hình jar plugin/manifest hoặc **jar --main-class**. |
-| **Could not find or load main class** | Giá trị Main-Class sai tên package hoặc class không có trong JAR. | Kiểm tra đường dẫn **demo/Main.class** và manifest. |
-| **NoClassDefFoundError** khi main bắt đầu | Dependency runtime không có trên classpath/module path. | Đóng gói dependency phù hợp, kiểm tra Class-Path hoặc dùng distribution build hợp lệ. |
-| **UnsupportedClassVersionError** | JAR biên dịch release 25 nhưng runtime thấp hơn. | Dùng Java 25 runtime hoặc build cho target thấp hơn nếu code hỗ trợ. |
+| **no main manifest attribute** | JAR has no `Main-Class`. | Configure jar plugin/manifest or **jar --main-class**. |
+| **Could not find or load main class** | `Main-Class` value has wrong package name or class is absent from JAR. | Check **demo/Main.class** path and manifest. |
+| **NoClassDefFoundError** when `main` starts | Runtime dependency missing from classpath/module path. | Package dependencies properly, check `Class-Path`, or use a valid distribution build. |
+| **UnsupportedClassVersionError** | JAR compiled with release 25, yet runtime is older. | Use a Java 25 runtime or build for a lower target if the code supports it. |
 
-**Một JAR có manifest không tự động là fat/uber JAR.** Ví dụ **jar --create** chỉ đóng gói các class trong **out**; nếu ứng dụng cần thư viện bên ngoài, phải phân phối dependency qua classpath, plugin tạo executable distribution hoặc cơ chế đóng gói của framework. Với Spring Boot, executable Boot JAR có cấu trúc launcher/manifest riêng; dùng plugin Boot tương thích thay vì tự chép một Main-Class tùy ý.
+**A JAR with a manifest is not automatically a fat/uber JAR.** For example, **jar --create** packages only the classes in **out**; if the application needs external libraries, distribute dependencies via classpath, an executable distribution plugin, or the framework's packaging mechanism. For Spring Boot, an executable Boot JAR has its own launcher/manifest structure; use the compatible Boot plugin rather than manually setting an arbitrary `Main-Class`.
 
-## 10. jpackage: tạo launcher ứng dụng từ JAR/module
+## 10. jpackage: Creating an Application Launcher from a JAR/Module
 
-**jpackage** của JDK 25 tạo application image hoặc native installer theo hệ điều hành. Nó không trực tiếp nhận tệp compact source file như một entry point ổn định: bạn cần một **main JAR** hoặc **named module**, rồi chỉ định class/module để launch.
+JDK 25's **jpackage** creates an OS-specific application image or native installer. It does not directly take a compact source file as a stable entry point: you need a **main JAR** or **named module**, then specify the class/module to launch.
 
-Sau khi có **dist/demo.jar**:
+Once **dist/demo.jar** exists:
 
 ~~~bash
 jpackage --type app-image \
@@ -415,31 +415,31 @@ jpackage --type app-image \
   --dest package-out
 ~~~
 
-Ví dụ dùng cú pháp nối dòng Bash; trên Windows PowerShell có thể viết một dòng:
+The example uses Bash line continuation; in Windows PowerShell it can be written on one line:
 
 ~~~powershell
 jpackage --type app-image --name DemoMain --input dist --main-jar demo.jar --main-class demo.Main --dest package-out
 ~~~
 
-Lựa chọn **--type app-image** tạo ứng dụng và runtime image, hữu ích để thử launcher trước khi tạo installer. **jpackage** hỗ trợ các loại package khác nhau tùy OS; muốn tạo gói cài đặt native có thể cần công cụ hệ điều hành bổ sung. Khi ứng dụng có dependency ngoài hoặc module dependencies, cần cung cấp đầy đủ trong input/module path và kiểm tra output thực.
+The **--type app-image** option creates the application and runtime image, useful for testing the launcher before building an installer. **jpackage** supports different package types depending on the OS; building native installers may require additional OS tools. When the application has external or module dependencies, supply all of them in the input/module path and verify the actual output.
 
-**Không nhầm option:** **--main-class** là tên lớp, không phải chữ ký main hoặc đường dẫn .java. **--main-jar** trỏ tới JAR trong **--input**. Khi dùng **--module**, công cụ nhận **module[/main-class]** trên module path; không chỉ định đồng thời hai chế độ **--main-jar** và **--module**.
+**Do not confuse options:** **--main-class** is the class name, not the `main` signature or a `.java` path. **--main-jar** points to the JAR inside **--input**. When using **--module**, the tool accepts **module[/main-class]** on the module path; do not specify both **--main-jar** and **--module** simultaneously.
 
-### 10.1. Smoke test bắt buộc sau packaging
+### 10.1. Mandatory Smoke Test After Packaging
 
-1. Chạy **java -jar dist/demo.jar Lan** trước khi tạo application image.
-2. Chạy executable được tạo trong **package-out** (đường dẫn phụ thuộc OS) với tham số **Lan**.
-3. Kiểm tra stdout/stderr và exit status; xác nhận output khớp bản JAR.
-4. Xác nhận image chứa Java runtime tương thích class file Java 25.
-5. Nếu đóng gói trên các OS khác nhau, tạo và thử image trên **mỗi OS đích**; không giả định package Windows chạy trên Linux.
+1. Run **java -jar dist/demo.jar Lan** before creating the application image.
+2. Run the generated executable in **package-out** (exact path depends on OS) with argument **Lan**.
+3. Inspect stdout/stderr and exit status; confirm output matches the JAR run.
+4. Confirm the image includes a Java runtime compatible with Java 25 class files.
+5. If packaging for multiple OSes, build and test the image on **each target OS**; do not assume a Windows package runs on Linux.
 
-Đối với command-line app, kiểm tra việc wrapper có hiển thị stdout/stderr như mong đợi trên hệ điều hành đó. Một ứng dụng đóng gói thành GUI launcher có thể không hiển thị console dù logic main đã chạy.
+For command-line apps, verify whether the wrapper displays stdout/stderr as expected on that OS. An application packaged as a GUI launcher might not show a console even when `main` logic executes.
 
-## 11. Maven và Gradle: cấu hình entry point tường minh
+## 11. Maven and Gradle: Configuring an Explicit Entry Point
 
-### 11.1. Gradle application plugin
+### 11.1. Gradle Application Plugin
 
-Ví dụ **build.gradle.kts**:
+Example **build.gradle.kts**:
 
 ~~~kotlin
 plugins {
@@ -461,9 +461,9 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Gradle Application plugin tạo nhiệm vụ **run** và distribution với entry point **demo.Main**. Kiểm tra toolchain, plugin và Gradle wrapper đều hỗ trợ Java 25. Với Gradle Java 25, dùng bản Gradle tương thích theo **Gradle Compatibility Matrix**; đừng chỉ đặt Java 25 nhưng vẫn giữ Gradle/plugin quá cũ.
+The Gradle Application plugin creates the **run** task and distributions with entry point **demo.Main**. Verify that the toolchain, plugins, and Gradle wrapper all support Java 25. For Gradle on Java 25, use a compatible Gradle version per the **Gradle Compatibility Matrix**; do not merely set Java 25 while leaving Gradle/plugins too old.
 
-Các lệnh kiểm thử trong dự án tương ứng:
+Corresponding project verification commands:
 
 ~~~bash
 ./gradlew --version
@@ -471,11 +471,11 @@ Các lệnh kiểm thử trong dự án tương ứng:
 ./gradlew installDist
 ~~~
 
-**mainClass** phải trỏ tới class được compile trong source set phù hợp; nếu chỉ có tệp compact source file và plugin không nhận diện entry point, chuyển sang explicit class là cách chắc chắn hơn khi cần phát hành distribution.
+**mainClass** must point to a class compiled in the appropriate source set; if you only have a compact source file and the plugin does not detect an entry point, switching to an explicit class is the more reliable choice for releasing distributions.
 
-### 11.2. Maven JAR manifest
+### 11.2. Maven JAR Manifest
 
-Với dự án Maven có compiler configuration Java 25, có thể khai báo **maven-jar-plugin**:
+For a Maven project configured with a Java 25 compiler, you can configure **maven-jar-plugin**:
 
 ~~~xml
 <properties>
@@ -499,13 +499,13 @@ Với dự án Maven có compiler configuration Java 25, có thể khai báo **m
 </build>
 ~~~
 
-Đây là **trích đoạn bổ sung vào POM hiện có**, không phải POM hoàn chỉnh. Nên dùng phiên bản plugin được parent/BOM hoặc tổ chức quản lý. **maven.compiler.release=25** kiểm soát target API/bytecode; **mainClass** kiểm soát manifest. Hai thiết lập giải quyết hai việc khác nhau.
+This is an **excerpt to add to an existing POM**, not a complete POM. Use a plugin version managed by the parent/BOM or organization. **maven.compiler.release=25** controls the target API/bytecode; **mainClass** controls the manifest. The two settings solve two different problems.
 
-Nếu chương trình phụ thuộc các thư viện khác, Maven JAR plugin không tự gói toàn bộ thư viện vào một JAR. Hãy dùng giải pháp packaging/distribution phù hợp hoặc plugin application/framework của dự án. Để build có thể tái lập, ghi versions của compiler, jar plugin và JDK, đừng dựa vào mặc định của máy.
+If the program depends on other libraries, the Maven JAR plugin does not bundle all dependencies into a single JAR automatically. Use an appropriate packaging/distribution solution or application/framework plugin for the project. For reproducible builds, pin the versions of the compiler, jar plugin, and JDK instead of relying on machine defaults.
 
-## 12. CI và runtime: tránh “works on my machine”
+## 12. CI and Runtime: Avoiding "Works on My Machine"
 
-Trong pipeline, hãy kiểm tra thực tế:
+In the pipeline, verify all paths explicitly:
 
 ~~~bash
 java --version
@@ -516,36 +516,36 @@ java -cp out demo.Main Lan
 java -jar dist/demo.jar Lan
 ~~~
 
-Với lệnh cuối cần tạo **dist/demo.jar** ở bước đóng gói trước đó. Nếu CI thiếu tệp này, lỗi đường dẫn JAR không phải do main. Một pipeline Java 25 nên có **JDK 25**, toolchain/release 25, kiểm thử, build artifact, sau đó chạy smoke test **artifact thực tế** trên JVM tương thích.
+The last command requires **dist/demo.jar** to have been created in an earlier packaging step. If CI is missing that file, a JAR path error is not a `main` problem. A Java 25 pipeline should have **JDK 25**, toolchain/release 25, tests, artifact build, and then run a smoke test of the **actual artifact** on a compatible JVM.
 
-| Kiểm tra | Cách xác minh | Mục tiêu |
+| Check | How to verify | Goal |
 | --- | --- | --- |
-| JDK CLI | java/javac --version | Java 25 thực sự được chọn. |
-| Compact source | java Hello.java Lan | JEP 512 đã được hỗ trợ, không cần preview. |
-| Explicit class | java -cp out demo.Main Lan | Tên package, classpath và main hợp lệ. |
-| JAR | java -jar dist/demo.jar Lan | Manifest và class/dependencies đủ. |
-| jpackage | Chạy binary trong app image | Native launcher có entry point đúng. |
-| IDE | Chạy cùng class/source bằng Run Config | Cấu hình IDE dùng Java 25. |
-| Runtime compatibility | In Runtime.version() từ process | JVM vận hành hỗ trợ class file 69. |
-| Exit status | Test input hợp lệ và không hợp lệ | 0 cho thành công, nonzero theo quy ước. |
+| JDK CLI | `java`/`javac --version` | Java 25 is actually selected. |
+| Compact source | `java Hello.java Lan` | JEP 512 is supported, no preview needed. |
+| Explicit class | `java -cp out demo.Main Lan` | Package name, classpath, and `main` are valid. |
+| JAR | `java -jar dist/demo.jar Lan` | Manifest and classes/dependencies are complete. |
+| jpackage | Run binary inside app image | Native launcher has the right entry point. |
+| IDE | Run same class/source via Run Config | IDE configuration uses Java 25. |
+| Runtime compatibility | Print `Runtime.version()` from process | Operating JVM supports class file version 69. |
+| Exit status | Test valid and invalid inputs | 0 for success, non-zero per convention. |
 
-Không nên chỉ kiểm tra **javac** đã biên dịch thành công. Packaging và launcher có thể lỗi ở **manifest**, **module path**, **classpath** hoặc **JVM đích** sau đó.
+Do not check only that **javac** compiled cleanly. Packaging and the launcher can fail later at the **manifest**, **module path**, **classpath**, or **target JVM**.
 
-## 13. Quy trình triage một lỗi entry point
+## 13. Triage Workflow for an Entry-Point Error
 
-Khi gặp sự cố, xử lý tuần tự:
+When encountering an issue, proceed step by step:
 
-1. **Chép lại lệnh chạy chính xác**: source-file mode, class mode, **-jar** hay **-m**? Đối số JVM và args đứng đúng phía chưa?
-2. **Xác minh JDK chạy thực**: **java --version**, **javac --version**, **java.home** của IDE/CI/runtime. Java 25 cần JDK/VM tương thích, không phải chỉ thiết lập compiler.
-3. **Kiểm tra lớp đầu vào**: compact source file hay class tường minh? Nếu source có nhiều top-level class, lớp đầu tiên là lớp nào?
-4. **Kiểm tra main candidate**: **void**; tham số **String[]** hoặc không tham số; quyền truy cập không private; nếu instance thì có constructor không tham số không private.
-5. **Kiểm tra vị trí class**: package/classpath đúng chưa? **demo.Main** phải tương ứng với **demo/Main.class** tại classpath root.
-6. **Kiểm tra artifact**: JAR manifest **Main-Class**, class/dependencies; module-info và module path khi dùng **-m**.
-7. **Kiểm tra lỗi ứng dụng**: nếu main đã chạy, phân biệt thiếu tham số, input sai, exception/I-O hoặc khởi tạo dependency.
-8. **Tái hiện không qua IDE**: chạy thẳng **java** cùng JDK/args để phân biệt lỗi IDE/plugin với lỗi launcher.
-9. **Tái hiện từ artifact**: smoke test JAR/app image bằng JVM/runtime thực dùng ở CI/deploy.
+1. **Copy the exact command**: source-file mode, class mode, **-jar**, or **-m**? Are JVM options and args on the right sides?
+2. **Verify the executing JDK**: **java --version**, **javac --version**, **java.home** in the IDE/CI/runtime. Java 25 requires a compatible JDK/VM, not just a compiler setting.
+3. **Inspect the input class**: compact source file or explicit class? If the source has multiple top-level classes, which class is first?
+4. **Check `main` candidates**: **void**; parameter **String[]** or none; non-private access; if instance, a non-private no-argument constructor.
+5. **Check class location**: are package/classpath correct? **demo.Main** must correspond to **demo/Main.class** at the classpath root.
+6. **Inspect the artifact**: JAR manifest **Main-Class**, classes/dependencies; `module-info` and module path when using **-m**.
+7. **Check application errors**: if `main` ran, distinguish missing arguments, bad input, exceptions/I-O, or dependency initialization.
+8. **Reproduce outside the IDE**: run **java** directly with the same JDK/args to separate IDE/plugin issues from launcher issues.
+9. **Reproduce from the artifact**: smoke-test the JAR/app image using the actual JVM/runtime used in CI/deployment.
 
-### Mẫu thông tin nên lưu khi báo lỗi
+### Information Template to Capture When Reporting an Error
 
 ~~~text
 JDK: <java --version>
@@ -560,48 +560,48 @@ Actual: <stderr/stack trace, exit code>
 Reproduction: <minimal source and steps>
 ~~~
 
-Đừng đưa token, password hoặc dữ liệu nhạy cảm trong command line/trace/report. Nếu lỗi phụ thuộc phiên bản IDE/build plugin, ghi rõ **version đã cài**, không chỉ ghi “mới nhất”.
+Do not include tokens, passwords, or sensitive data in commands/traces/reports. If the error depends on an IDE/build plugin version, state the exact **installed version**, not just "latest."
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-**Bài 1 – nhận diện main:** Tạo một class có **static main()** và **instance main(String[])** như **PickMain**. Trên JDK 25, dự đoán phương thức được chọn rồi chạy để xác minh.
+**Exercise 1 – Identifying `main`:** Create a class with **static main()** and **instance main(String[])** like **PickMain**. On JDK 25, predict the selected method and run to verify.
 
-**Bài 2 – lỗi constructor:** Tạo class có **void main()** nhưng constructor không tham số **private**; quan sát lỗi launcher. Sửa quyền truy cập constructor rồi chạy lại.
+**Exercise 2 – Constructor error:** Create a class with **void main()** but a **private** no-argument constructor; observe the launcher error. Fix constructor accessibility and rerun.
 
-**Bài 3 – lỗi source-file mode:** Tạo tệp chứa hai top-level class, main chỉ nằm ở class thứ hai. Chạy trực tiếp source, sau đó đưa class có main lên đầu hoặc compile/run theo tên class.
+**Exercise 3 – Source-file mode error:** Create a file containing two top-level classes where `main` is only in the second class. Run the source directly, then move the class with `main` first or compile/run by class name.
 
-**Bài 4 – bảo toàn thông số lỗi:** Viết ứng dụng CLI nhận một số nguyên không âm, trả **0** khi hợp lệ, **2** khi sai input. Unit test hàm **run** mà không kết thúc JVM test; smoke test process ngoài để kiểm tra mã lỗi.
+**Exercise 4 – Preserving error status:** Write a CLI app taking a non-negative integer, returning **0** when valid and **2** on invalid input. Unit-test **run** without terminating the test JVM; smoke-test an external process to verify exit codes.
 
-**Bài 5 – chuyển nguồn gọn thành artifact:** Bắt đầu bằng **void main()** trong compact source file; chuyển sang **demo.Main** tường minh, compile với **--release 25**, tạo JAR có **Main-Class** và chạy bằng **java -jar**.
+**Exercise 5 – Turning compact source into an artifact:** Start with **void main()** in a compact source file; convert to an explicit **demo.Main**, compile with **--release 25**, build a JAR with **Main-Class**, and run with **java -jar**.
 
-**Bài 6 – tương thích IDE/build:** Dùng cùng project trên JDK 25 CLI và trong IDE. Nếu IDE không hiện Run cho compact source file, ghi version IDE, JDK, chế độ chạy; thử bản class tường minh và xác minh.
+**Exercise 6 – IDE/build compatibility:** Use the same project on JDK 25 CLI and inside an IDE. If the IDE does not show Run for a compact source file, record the IDE version, JDK, and run mode; test the explicit class version and verify.
 
-**Bài 7 – jpackage:** Tạo application image từ JAR đã smoke test, chạy launcher thực và so tham số/exit status. Ghi OS, kiến trúc và JVM/runtime image đích.
+**Exercise 7 – jpackage:** Build an application image from the smoke-tested JAR, run the native launcher, and compare arguments/exit status. Record the OS, architecture, and target JVM/runtime image.
 
-### Tự kiểm tra
+### Self-Check
 
-1. Trong Java 25, vì sao **void main()** hợp lệ, và khi nào launcher phải tạo instance?
-2. Nếu có **static void main()** và **void main(String[])**, phương thức nào được chọn?
-3. Vì sao **private static void main(String[])** không phải entry point hợp lệ?
-4. Khi **java TwoClasses.java** chọn sai class, khác gì lỗi chọn overload main?
-5. Vì sao compact source file chạy bằng **java Hello.java** nhưng không nên phụ thuộc tên lớp ngầm khi đóng gói JAR?
-6. **--release 25** giải quyết điều gì, và **Main-Class** trong manifest giải quyết điều gì?
-7. Một JAR có Main-Class đúng vẫn có thể báo **NoClassDefFoundError** vì nguyên nhân nào?
-8. Vì sao unit test không nên gọi trực tiếp main chứa **System.exit**?
-9. Khi nút Run IDE thất bại nhưng terminal Java 25 chạy được, những lớp cấu hình nào cần kiểm tra?
-10. Tại sao không cần **--enable-preview** cho compact source file và instance main trong Java 25?
+1. In Java 25, why is **void main()** valid, and when must the launcher create an instance?
+2. If both **static void main()** and **void main(String[])** exist, which method is selected?
+3. Why is **private static void main(String[])** not a valid entry point?
+4. When **java TwoClasses.java** picks the wrong class, how does that differ from a `main` overload selection error?
+5. Why does a compact source file run with **java Hello.java**, yet you should not rely on the implicit class name when packaging a JAR?
+6. What does **--release 25** solve, and what does **Main-Class** in the manifest solve?
+7. A JAR with the right `Main-Class` can still throw **NoClassDefFoundError** for what reasons?
+8. Why should unit tests not directly invoke a `main` containing **System.exit**?
+9. When the IDE Run button fails while the Java 25 terminal works, which configuration layers should be checked?
+10. Why is **--enable-preview** not needed for compact source files and instance `main` in Java 25?
 
-## 15. Nguồn tham khảo hiện hành
+## 15. Current References
 
-- **JEP 512 – Compact Source Files and Instance Main Methods (final trong Java 25):** https://openjdk.org/jeps/512
+- **JEP 512 – Compact Source Files and Instance Main Methods (final in Java 25):** https://openjdk.org/jeps/512
 - **Oracle Java 25 Language Updates – Compact Source Files and Instance main Methods:** https://docs.oracle.com/en/java/javase/25/language/compact-source-files-instance-main-methods.html
 - **Java 25 Language Changes by Release:** https://docs.oracle.com/en/java/javase/25/language/java-language-changes-release.html
-- **Java Language Specification, Java SE 25 – quy tắc chọn main:** https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html
+- **Java Language Specification, Java SE 25 – main selection rules:** https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html
 - **Java 25 java launcher:** https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
 - **JAR File Specification, manifest Main-Class:** https://docs.oracle.com/en/java/javase/25/docs/specs/jar/jar.html
 - **Java 25 jpackage – Basic Packaging:** https://docs.oracle.com/en/java/javase/25/jpackage/basic-packaging.html
 - **Gradle Application Plugin:** https://docs.gradle.org/current/userguide/application_plugin.html
 
-**Lưu ý đọc tài liệu:** một số đoạn mô tả ngắn của manual/IDE cũ vẫn viết main chỉ có thể là **public static void main(String[])**. Quy tắc Java 25 cho phép nhiều dạng hơn; khi có khác biệt, đối chiếu **JEP 512**, **Java 25 Language Updates** và JLS của đúng phiên bản. Ngược lại, khi muốn tối đa hóa tương thích với công cụ đóng gói bên thứ ba, tiếp tục dùng entry point tường minh và chữ ký static truyền thống là hợp lý, không phải sử dụng kiến thức legacy.
+**Note on reading documentation:** some brief descriptions in older manuals/IDEs still state that `main` can only be **public static void main(String[])**. Java 25 rules allow more forms; when discrepancies appear, verify against **JEP 512**, **Java 25 Language Updates**, and the JLS for the exact version. Conversely, when aiming to maximize compatibility with third-party packaging tools, continuing to use an explicit entry point and the traditional static signature is reasonable—not using legacy knowledge.
 
-**Kết quả cần nộp:** bộ ví dụ chạy nguồn gọn và lớp tường minh; bảng lỗi entry point kèm cách tái hiện; CLI trả exit status có kiểm thử; JAR có manifest đúng; application image từ jpackage; bảng xác minh launcher/IDE/CI/runtime. Đầu ra này cho phép ứng dụng Java 25 tận dụng khả năng main hiện đại nhưng vẫn chạy và đóng gói có thể dự đoán trong môi trường thực tế.
+**Deliverables:** examples running compact source and explicit classes; an entry-point error table with reproduction steps; a tested CLI returning exit status; a JAR with a proper manifest; an application image from `jpackage`; and a launcher/IDE/CI/runtime verification table. These deliverables allow Java 25 applications to take advantage of modern `main` capabilities while running and packaging predictably in real-world environments.

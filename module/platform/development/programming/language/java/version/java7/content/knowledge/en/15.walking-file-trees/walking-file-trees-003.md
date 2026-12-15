@@ -1,44 +1,44 @@
-# Lọc bằng glob hoặc `DirectoryStream.Filter` khi duyệt thư mục trong Java
+# Filtering with Glob or `DirectoryStream.Filter` When Traversing Directories in Java
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Khi ứng dụng cần liệt kê những mục phù hợp trong một thư mục — chẳng hạn các file `.java`, báo cáo `.txt` đủ lớn, hoặc file đáp ứng nhiều điều kiện — Java cung cấp hai overload rất hữu ích của `Files.newDirectoryStream`:
+When an application needs to list matching items in a directory—such as `.java` files, sufficiently large `.txt` reports, or files meeting multiple criteria—Java provides two very useful overloads of `Files.newDirectoryStream`:
 
 ~~~java
 Files.newDirectoryStream(directory, "*.java");
 Files.newDirectoryStream(directory, customFilter);
 ~~~
 
-Đây là **hai biểu thức minh họa**, trong đó `directory` là `Path` và `customFilter` là `DirectoryStream.Filter<Path>`. Phương thức thứ nhất lọc bằng **glob pattern** trên **tên từng entry**; phương thức thứ hai gọi một hàm lọc có thể kiểm tra **tên, loại mục, kích thước hoặc metadata**.
+These are **two illustrative expressions**, where `directory` is a `Path` and `customFilter` is a `DirectoryStream.Filter<Path>`. The first method filters by a **glob pattern** on **each entry's name**; the second invokes a filter function that can inspect **name, entry type, size, or metadata**.
 
-Hai overload này xuất hiện từ **Java 7**, vẫn được hỗ trợ trong Java hiện hành. Chúng được dùng cho **một thư mục trực tiếp**, không tự đi vào thư mục con. Chủ đề thuộc phần *Duyệt cây tệp*, nhưng cần phân biệt rõ: **lọc một cấp** bằng `DirectoryStream` là nền tảng để chọn entry, còn **duyệt toàn cây** phải sử dụng vòng lặp đệ quy có kiểm soát hoặc các API như `Files.walkFileTree`/`Files.walk`/`Files.find` khi thích hợp.
+These two overloads appeared in **Java 7** and remain supported in modern Java. They are used for **a single direct directory** and do not automatically enter subdirectories. Although this topic belongs to *Walking File Trees*, it is important to distinguish clearly: **single-level filtering** with `DirectoryStream` is the foundation for selecting entries, whereas **full-tree traversal** requires controlled recursion or APIs like `Files.walkFileTree`/`Files.walk`/`Files.find` where appropriate.
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Chọn glob hoặc `DirectoryStream.Filter<Path>` đúng với loại điều kiện.
-2. Viết pattern `*.java`, `*.{java,md}`, `file?.log` và `file[12].log` đúng ngữ nghĩa.
-3. Phân biệt **file name** với **đường dẫn đầy đủ** khi khớp glob.
-4. Hiểu rằng glob lọc **tên entry**, không tự giới hạn chỉ file thường, không tự đi sâu vào thư mục con.
-5. Kết hợp `Files.isRegularFile`, `Files.size`, phần mở rộng và `LinkOption.NOFOLLOW_LINKS` trong Filter.
-6. Sử dụng try-with-resources và hiểu vòng lặp trên `DirectoryStream<Path>`, thứ tự không được đảm bảo và giới hạn **một iterator**.
-7. Xử lý `PatternSyntaxException`, `DirectoryIteratorException` và các lỗi `IOException`.
-8. Giữ kết quả test có thứ tự ổn định bằng cách sắp xếp sau khi duyệt.
-9. Chọn API tương đương phù hợp trong Java 17+: `Files.list`, `Files.walk` và `Files.find`.
-10. Nhận biết các rủi ro portability, symlink, thay đổi file đồng thời và lọc nhầm file không được phép xử lý.
+1. Choose glob or `DirectoryStream.Filter<Path>` accurately for each kind of condition.
+2. Write patterns like `*.java`, `*.{java,md}`, `file?.log`, and `file[12].log` with exact semantics.
+3. Distinguish **file name** from **full path** when matching globs.
+4. Understand that glob filters **entry names**, does not restrict to regular files by itself, and does not descend into subdirectories.
+5. Combine `Files.isRegularFile`, `Files.size`, file extensions, and `LinkOption.NOFOLLOW_LINKS` inside a `Filter`.
+6. Use try-with-resources and understand iteration over `DirectoryStream<Path>`, unguaranteed ordering, and the **single-iterator** limit.
+7. Handle `PatternSyntaxException`, `DirectoryIteratorException`, and `IOException` errors.
+8. Keep test results stably ordered by sorting after iteration.
+9. Choose appropriate equivalents in Java 17+: `Files.list`, `Files.walk`, and `Files.find`.
+10. Recognize risks around portability, symlinks, concurrent file modifications, and accidentally filtering files you are not permitted to process.
 
-**Phiên bản:** Tất cả các ví dụ hoàn chỉnh được viết và kiểm thử với Java 17+, sử dụng API vẫn được hỗ trợ hiện nay. `Files.newDirectoryStream` và `FileSystem.getPathMatcher` có từ Java 7. `Files.list`, `Files.walk` và `Files.find` có từ Java 8. Không dùng thư viện ngoài hoặc kiến thức legacy để thay thế những API hiện hành.
+**Version note:** All complete examples are written and tested on Java 17+, using APIs still supported today. `Files.newDirectoryStream` and `FileSystem.getPathMatcher` have existed since Java 7. `Files.list`, `Files.walk`, and `Files.find` were added in Java 8. No external libraries or legacy techniques are used to replace these current APIs.
 
-## 2. Hiểu đúng cấu trúc `DirectoryStream`
+## 2. Understanding the Structure of `DirectoryStream`
 
-Khởi tạo một `Path` đến thư mục:
+Create a `Path` to a directory:
 
 ~~~java
 Path directory = Path.of("src");
 ~~~
 
-Đây là một dòng minh họa trong phương thức đã import `java.nio.file.Path`. `Path.of` có từ Java 11; nếu dự án thực sự biên dịch với source level Java 7, có thể dùng `Paths.get("src")`.
+This is an illustrative line inside a method that has imported `java.nio.file.Path`. `Path.of` was added in Java 11; if a project actually compiles at Java 7 source level, `Paths.get("src")` can be used.
 
-Khi gọi:
+When calling:
 
 ~~~java
 try (DirectoryStream<Path> stream =
@@ -49,25 +49,25 @@ try (DirectoryStream<Path> stream =
 }
 ~~~
 
-đoạn này sẽ:
+this block will:
 
-- Mở một **directory stream** cho thư mục `directory`.
-- Duyệt các entry **trực tiếp** trong thư mục đó. Ví dụ `src/Main.java` và `src/Utils.java` là các entry; `src/nested/Deep.java` không phải entry trực tiếp.
-- Chỉ đưa ra những entry có **tên** khớp glob `*.java`.
-- Trả mỗi entry bằng một `Path` đại diện cho vị trí đó, không trả một String tên file.
-- Đóng directory stream khi rời try-with-resources, giải phóng handle và tài nguyên filesystem có liên quan.
+- Open a **directory stream** for `directory`.
+- Iterate over **direct** entries in that directory. For example, `src/Main.java` and `src/Utils.java` are direct entries; `src/nested/Deep.java` is not a direct entry.
+- Yield only entries whose **name** matches the glob `*.java`.
+- Return each entry as a `Path` representing that location, rather than a filename `String`.
+- Close the directory stream upon exiting try-with-resources, releasing the handle and associated filesystem resources.
 
-`DirectoryStream<Path>` implement `Iterable<Path>` và `AutoCloseable`. Nó **không phải** `java.util.stream.Stream<Path>`; vì vậy không tự gọi các phép `filter/map/collect` của Java Stream trực tiếp trên đối tượng DirectoryStream. Muốn dùng phong cách Java Stream, có thể xem `Files.list` (Java 8+) và vẫn phải đóng nó.
+`DirectoryStream<Path>` implements `Iterable<Path>` and `AutoCloseable`. It is **not** a `java.util.stream.Stream<Path>`; therefore, you cannot directly chain Java Stream operations like `filter/map/collect` on a `DirectoryStream` object. To use Java Stream style, look at `Files.list` (Java 8+), which must still be closed.
 
-### 2.1. Chữ “lọc” không có nghĩa dữ liệu đã được đọc vào bộ nhớ
+### 2.1. "Filtering" Does Not Mean Reading Everything Into Memory
 
-`DirectoryStream` được thiết kế để duyệt entry của một thư mục **theo iterator**, không yêu cầu nạp toàn bộ danh sách từ đầu. Tuy nhiên, kết quả từ directory stream **không có thứ tự cố định theo API**; muốn hiển thị theo tên hoặc kiểm tra stdout chính xác, hãy lưu các tên đã lọc vào list rồi `Collections.sort`.
+`DirectoryStream` is designed to iterate over a directory's entries **via an iterator**, without requiring the whole list to be loaded upfront. However, results from a directory stream have **no fixed API-guaranteed order**; to display by name or assert deterministic stdout, store filtered names into a list and call `Collections.sort`.
 
-Chỉ lưu list khi phù hợp với kích thước đầu ra. Với một thư mục rất lớn và quy trình xử lý theo từng file, có thể xử lý entry ngay khi lặp để giảm bộ nhớ.
+Only buffer into a list when appropriate for the output size. For a very large directory with per-file processing, process entries directly as you iterate to reduce memory usage.
 
-### 2.2. Một cấp duyệt khác duyệt đệ quy
+### 2.2. Single-Level Iteration vs. Recursive Traversal
 
-Giả sử cây tệp:
+Suppose we have the file tree:
 
 ~~~text
 project/
@@ -78,19 +78,19 @@ project/
     └── Deep.java
 ~~~
 
-Lời gọi:
+The call:
 
 ~~~java
 Files.newDirectoryStream(projectPath, "*.java")
 ~~~
 
-chỉ xem các **entry của `project/`**, tức `Main.java` và `Utils.java`. Nó **không** tự tìm `nested/Deep.java`.
+only inspects **entries of `project/`**, namely `Main.java` and `Utils.java`. It does **not** automatically find `nested/Deep.java`.
 
-**Đừng suy ra rằng** đổi glob thành `**/*.java` sẽ khiến DirectoryStream tự đi xuống thư mục con: glob vẫn chỉ được áp dụng cho **tên của các entry trực tiếp**, còn việc duyệt cây là hành vi của API gọi, không phải quyền năng của dấu sao kép.
+**Do not infer** that changing the glob to `**/*.java` will make `DirectoryStream` descend into subdirectories: the glob still applies only to **the names of direct entries**, while tree traversal is a behavior of the calling API, not a power of the double star.
 
-## 3. Ví dụ hoàn chỉnh 1 — Glob `*.java` chỉ lọc một cấp
+## 3. Complete Example 1 — Glob `*.java` Filters Only One Level
 
-Tạo file `GlobJavaDemo.java`:
+Create the file `GlobJavaDemo.java`:
 
 ~~~java
 import java.nio.file.*;
@@ -137,67 +137,67 @@ public class GlobJavaDemo {
 }
 ~~~
 
-Biên dịch và chạy trong thư mục chứa source:
+Compile and run in the directory containing the source:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 GlobJavaDemo.java
 java GlobJavaDemo
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 java=Main.java,Utils.java
 nestedStillExists=true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. File tạm được tạo trong thư mục tạm của hệ điều hành, giúp test không sửa dữ liệu dự án.
-2. `Main.java` và `Utils.java` là entry trực tiếp của `root`, tên khớp `*.java`.
-3. `notes.md` không khớp phần mở rộng.
-4. `Deep.java` tuy tồn tại nhưng thuộc `nested/`, nên không được glob `*.java` trên `root` trả ra.
-5. Hàm `names` chuyển `Path.getFileName()` thành String rồi **sort**, tránh lệ thuộc thứ tự trả về của filesystem.
-6. Sau khi đóng directory stream, cleanup xóa file con trước, thư mục cha sau.
+1. Temporary files are created in the OS temp directory so tests do not alter project data.
+2. `Main.java` and `Utils.java` are direct entries of `root` whose names match `*.java`.
+3. `notes.md` does not match the extension.
+4. `Deep.java` exists, yet belongs to `nested/`, so it is not returned by glob `*.java` on `root`.
+5. The `names` helper converts `Path.getFileName()` to `String` and **sorts**, avoiding dependence on filesystem return order.
+6. After closing the directory stream, cleanup deletes child files first, then parent directories.
 
-**Chỉ dùng cách `names` lưu cả kết quả vào List cho tập dữ liệu vừa phải**. Trong hệ thống duyệt hàng triệu mục, cần đánh giá yêu cầu thứ tự và mức sử dụng bộ nhớ trước khi gom tất cả kết quả.
+**Only use the `names` approach of collecting all results into a `List` for moderate datasets.** In systems scanning millions of entries, evaluate ordering requirements and memory usage before collecting all results.
 
-## 4. Cú pháp glob được Java hỗ trợ
+## 4. Glob Syntax Supported by Java
 
-Với `Files.newDirectoryStream(dir, glob)`, tham số `glob` là một **chuỗi pattern đơn thuần**. Không cần thêm tiền tố `"glob:"` cho overload này; phương thức sẽ giải thích theo quy tắc glob của FileSystem provider.
+With `Files.newDirectoryStream(dir, glob)`, the `glob` parameter is a **plain pattern string**. You do not add a `"glob:"` prefix to this overload; the method interprets it according to the `FileSystem` provider's glob rules.
 
-Các mẫu cần nhớ:
+Patterns to remember:
 
-| Glob | Nghĩa |
+| Glob | Meaning |
 | --- | --- |
-| `*` | Không hoặc nhiều ký tự trong một **thành phần tên** |
-| `?` | Đúng **một ký tự** trong thành phần tên |
-| `*.java` | Tên kết thúc `.java` |
-| `*.{java,md}` | Tên kết thúc bằng `.java` **hoặc** `.md` |
-| `file?.log` | `file` + đúng một ký tự + `.log` |
-| `file[12].log` | Chỉ `file1.log` hoặc `file2.log` |
-| `report[0-9].txt` | Một chữ số trong khoảng 0–9 |
-| `[!a-z]*` | Ký tự đầu **không** thuộc khoảng a–z |
-| `*.{txt,csv,json}` | Một trong ba phần mở rộng |
-| `**` | Về mặt ngôn ngữ glob, khớp qua ranh giới thư mục; **không khiến DirectoryStream duyệt đệ quy** |
+| `*` | Zero or more characters within a **name component** |
+| `?` | Exactly **one character** within a name component |
+| `*.java` | Name ending with `.java` |
+| `*.{java,md}` | Name ending with `.java` **or** `.md` |
+| `file?.log` | `file` + exactly one character + `.log` |
+| `file[12].log` | Only `file1.log` or `file2.log` |
+| `report[0-9].txt` | A single digit in the range 0–9 |
+| `[!a-z]*` | First character **not** in the range a–z |
+| `*.{txt,csv,json}` | One of the three extensions |
+| `**` | In glob syntax, matches across directory boundaries; **does not make `DirectoryStream` recurse** |
 
-Các dấu `{...}` tạo tập lựa chọn, phân cách bởi dấu phẩy; theo chuẩn glob của `FileSystem.getPathMatcher`, nhóm lựa chọn không được lồng nhau. Ký tự `\` dùng để escape metacharacters trong pattern; trong Java source, backslash phải escape theo cú pháp String Java, nên việc viết pattern cho dấu đặc biệt cần chú ý **hai lớp escaping**.
+Braces `{...}` form a set of alternatives separated by commas; per `FileSystem.getPathMatcher`'s glob specification, alternative groups cannot be nested. The `\` character escapes metacharacters in the pattern; in Java source code, backslashes must also be escaped per Java `String` syntax, so writing patterns for special characters requires attention to **two layers of escaping**.
 
-**Một số điểm dễ hiểu sai:**
+**Common points of confusion:**
 
-- `*` khớp **zero hoặc nhiều** ký tự trong một thành phần tên; `?` là **đúng một** ký tự.
-- `file?.log` khớp `file1.log` nhưng không khớp `file10.log` vì hai chữ số không phải một.
-- Glob không phải regex. Viết `.*\.java` theo thói quen regex không phải mẫu glob nên dùng; với glob, chọn `*.java`.
-- `*.java` áp dụng cho **filename**, không buộc entry đó là file thường: một thư mục tên `archive.java` cũng có thể khớp.
-- Một filename bắt đầu bằng dấu chấm **không bị glob `*` tự loại**. Nếu muốn loại file ẩn, cần chính sách riêng; khái niệm hidden có thể khác theo provider.
-- Quy tắc **case sensitivity** của glob do filesystem implementation quyết định. Không mặc định `*.java` sẽ xử lý `Main.JAVA` giống nhau trên mọi OS.
-- Dấu phân tách đường dẫn, root và một số chi tiết match phụ thuộc FileSystem provider; đừng ép syntax toàn bộ path thành kết luận chung cho mọi OS.
+- `*` matches **zero or more** characters in a name component; `?` matches **exactly one** character.
+- `file?.log` matches `file1.log` but not `file10.log` because two digits are not one character.
+- Glob is not regex. Writing `.*\.java` out of regex habit is not a glob pattern to use; for glob, choose `*.java`.
+- `*.java` applies to the **filename**, without forcing the entry to be a regular file: a directory named `archive.java` can also match.
+- A filename starting with a dot is **not automatically excluded by glob `*`**. To exclude hidden files, you need an explicit policy; the definition of hidden can vary by provider.
+- **Case-sensitivity** rules for glob are decided by the filesystem implementation. Do not assume `*.java` handles `Main.JAVA` identically across all operating systems.
+- Path separators, roots, and certain matching details depend on the `FileSystem` provider; do not generalize full-path syntax behavior across all OSes.
 
-Nguồn: [FileSystem.getPathMatcher — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystem.html#getPathMatcher(java.lang.String)).
+Source: [FileSystem.getPathMatcher — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystem.html#getPathMatcher(java.lang.String)).
 
-## 5. Ví dụ hoàn chỉnh 2 — `{...}`, `?` và `[...]`
+## 5. Complete Example 2 — `{...}`, `?`, and `[...]`
 
-Tạo file `GlobSyntaxDemo.java`:
+Create the file `GlobSyntaxDemo.java`:
 
 ~~~java
 import java.nio.file.*;
@@ -262,19 +262,19 @@ characterClass=file1.log,file2.log
 all=Alpha.java,README.md,file1.log,file10.log,file2.log,plain
 ~~~
 
-Các kết quả cho thấy:
+What the results show:
 
-1. `*.{java,md}` chọn `Alpha.java` và `README.md`; không cần hai lượt duyệt.
-2. `file?.log` chọn `file1.log` và `file2.log`; loại `file10.log` vì phần `?` chỉ nhận một ký tự.
-3. `file[12].log` cũng chọn hai tên đó nhưng **chỉ** chấp nhận 1 hoặc 2 ở vị trí được yêu cầu.
-4. `*` bao phủ mọi entry trực tiếp ở root trong bộ fixture.
-5. Hàm sắp xếp tên trước khi in, vì Java **không quy định thứ tự directory iteration**.
+1. `*.{java,md}` selects `Alpha.java` and `README.md`; no need for two passes.
+2. `file?.log` selects `file1.log` and `file2.log`; excludes `file10.log` because `?` matches only one character.
+3. `file[12].log` selects those same two names while **only** allowing `1` or `2` in that position.
+4. `*` covers all direct entries at `root` in the fixture.
+5. The method sorts names before printing because Java **does not specify directory iteration order**.
 
-Trong code sản phẩm, pattern có thể được cung cấp qua cấu hình; cần kiểm tra/giới hạn cú pháp được phép và xử lý `PatternSyntaxException`. Không coi glob là ranh giới an ninh để cấp quyền đọc tệp.
+In production code, patterns may come from configuration; validate/restrict permitted syntax and handle `PatternSyntaxException`. Do not treat globs as a security boundary for granting file read permissions.
 
-## 6. `FileSystem.getPathMatcher` và khác biệt name/path
+## 6. `FileSystem.getPathMatcher` and the Name vs. Path Difference
 
-Khi cần **kiểm tra một Path riêng lẻ** hoặc tái sử dụng matcher trong nhiều nơi, Java cung cấp:
+When you need to **check an individual `Path`** or reuse a matcher in multiple places, Java provides:
 
 ~~~java
 PathMatcher matcher =
@@ -283,19 +283,19 @@ PathMatcher matcher =
 boolean accepted = matcher.matches(path.getFileName());
 ~~~
 
-Đây là **đoạn minh họa** trong phương thức có `directory`/`path` kiểu `Path`. Khác với `Files.newDirectoryStream(dir, "*.java")`, API `getPathMatcher` nhận **chuỗi gồm prefix cú pháp**: `"glob:" + pattern`. Ngoài `glob:`, nó cũng hỗ trợ `regex:`, nhưng chính sách và escaping của regex **khác** glob.
+This is an **illustrative snippet** inside a method with `directory`/`path` of type `Path`. Unlike `Files.newDirectoryStream(dir, "*.java")`, `getPathMatcher` takes a **string with a syntax prefix**: `"glob:" + pattern`. Besides `glob:`, it also supports `regex:`, though regex rules and escaping **differ** from glob.
 
-Quan trọng: Một pattern `*.java` chỉ khớp **tên file**. Nếu đưa cả đường dẫn chứa nhiều thành phần như `/tmp/run-123/Example.java` vào matcher, pattern không nhất thiết khớp vì path có separator. Cách thường gặp khi chỉ quan tâm extension là:
+Important: A `*.java` pattern matches only a **filename**. If you pass a multi-component path like `/tmp/run-123/Example.java` to the matcher, the pattern will not necessarily match because the path has separators. The common approach when you only care about the extension is:
 
 ~~~java
 matcher.matches(path.getFileName())
 ~~~
 
-Chính `Files.newDirectoryStream(dir, glob)` theo Javadoc cũng so khớp **String representation của file name** của mỗi entry, không phải cả absolute path.
+Even `Files.newDirectoryStream(dir, glob)`, per Javadoc, matches the **String representation of the file name** of each entry, not the full absolute path.
 
-### 6.1. Ví dụ hoàn chỉnh 3 — Matcher áp dụng đúng đối tượng
+### 6.1. Complete Example 3 — Applying the Matcher to the Right Target
 
-Tạo file `PathMatcherDemo.java`:
+Create the file `PathMatcherDemo.java`:
 
 ~~~java
 import java.nio.file.*;
@@ -333,7 +333,7 @@ javac -encoding UTF-8 --release 17 PathMatcherDemo.java
 java PathMatcherDemo
 ~~~
 
-Stdout trong môi trường đã kiểm thử:
+Stdout in the tested environment:
 
 ~~~text
 filenameMatches=true
@@ -341,20 +341,20 @@ fullPathMatches=false
 txtMatches=false
 ~~~
 
-**Giải thích:** Tên `Example.java` khớp, nhưng đường dẫn đầy đủ từ root tạm chứa thêm thành phần và dấu phân tách nên không khớp `glob:*.java`; `notes.txt` không có phần mở rộng cần thiết. Quy tắc matching path có thể phụ thuộc provider, nên lời khuyên chuẩn là **chủ động đưa `getFileName()` khi muốn match tên**.
+**Explanation:** The name `Example.java` matches, whereas the full path from the temp root contains extra components and separators so it does not match `glob:*.java`; `notes.txt` lacks the required extension. Path-matching rules can depend on the provider, so standard advice is to **explicitly pass `getFileName()` when matching by name**.
 
-**Tình huống khác:** Nếu bạn thực sự muốn khớp một đường dẫn tương đối có nhiều cấp, cần thiết kế pattern theo **cấu trúc path** và API duyệt cây phù hợp; không nhầm việc chọn `PathMatcher` có `**` với việc tự duyệt cây.
+**Other scenarios:** If you truly want to match a multi-level relative path, design the pattern according to the **path structure** and pair it with an appropriate tree-traversal API; do not confuse choosing a `PathMatcher` with `**` with automatic tree traversal.
 
-## 7. `DirectoryStream.Filter<Path>`: điều kiện tùy chỉnh
+## 7. `DirectoryStream.Filter<Path>`: Custom Conditions
 
-Glob rất hợp khi chỉ cần khớp tên. Nhưng điều kiện nghiệp vụ thường phức tạp hơn:
+Glob works great when only name matching is needed. Business conditions, however, are often more complex:
 
-- Chỉ lấy **file thường**, không lấy thư mục.
-- Chỉ nhận file có phần mở rộng `.txt` không phân biệt chữ hoa/thường.
-- Chỉ nhận file có kích thước **ít nhất 3 byte**.
-- Chỉ lấy file do ứng dụng được phép xử lý, hoặc metadata phù hợp.
+- Take only **regular files**, excluding directories.
+- Accept only files with a `.txt` extension, case-insensitively.
+- Accept only files of size **at least 3 bytes**.
+- Take only files the application is allowed to process, or matching specific metadata.
 
-Dùng `DirectoryStream.Filter<Path>`:
+Use `DirectoryStream.Filter<Path>`:
 
 ~~~java
 DirectoryStream.Filter<Path> filter = entry ->
@@ -366,27 +366,27 @@ DirectoryStream.Filter<Path> filter = entry ->
 try (DirectoryStream<Path> stream =
              Files.newDirectoryStream(directory, filter)) {
     for (Path entry : stream) {
-        // entry đáp ứng tất cả điều kiện trong filter.
+        // entry satisfies every condition in the filter.
     }
 }
 ~~~
 
-Đây là **đoạn trong phương thức** đã khai báo `directory` kiểu `Path`; cần import `java.nio.file.*` và `java.util.Locale`. `Filter<Path>` là **functional interface** có phương thức `boolean accept(Path entry) throws IOException`, nên có thể dùng lambda Java 8+ hoặc anonymous class nếu cần cú pháp kiểu Java 7.
+This is a **snippet inside a method** with `directory` declared as `Path`; requires importing `java.nio.file.*` and `java.util.Locale`. `Filter<Path>` is a **functional interface** with the method `boolean accept(Path entry) throws IOException`, so Java 8+ lambdas can be used, or an anonymous class if Java 7 syntax is needed.
 
-### 7.1. Từng điều kiện có tác dụng gì?
+### 7.1. What Each Condition Does
 
-1. `Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)` kiểm tra đó là file thường **mà không theo symbolic link**. Vì đứng đầu phép `&&`, nếu không phải regular file, hai điều kiện sau không được chạy.
-2. `entry.getFileName()` nhận tên entry, không chứa đường dẫn thư mục cha.
-3. `toLowerCase(Locale.ROOT)` giúp so sánh phần mở rộng ASCII `.txt` một cách ổn định không phụ thuộc locale mặc định. Đây là **chính sách do ứng dụng tự định nghĩa**; không phải tính case-insensitive tự động của glob.
-4. `Files.size(entry) >= 3L` kiểm tra kích thước file theo byte. `Files.size` có thể ném `IOException`; không có cách nào biến kiểm tra metadata thành “miễn phí”.
-5. Dấu `&&` làm các điều kiện kết hợp theo **AND**; nếu muốn OR, phải viết `||` và dùng ngoặc rõ ràng.
-6. `NOFOLLOW_LINKS` được chọn có chủ đích để không nhận symlink trỏ tới file khác. Nếu ứng dụng cần theo symlink, có thể đổi chính sách nhưng phải đánh giá rủi ro/path ownership.
+1. `Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)` checks that it is a regular file **without following symbolic links**. Because it comes first in `&&`, if it is not a regular file, the next two conditions do not run.
+2. `entry.getFileName()` retrieves the entry's name without parent directory components.
+3. `toLowerCase(Locale.ROOT)` compares the ASCII `.txt` extension consistently independent of the default locale. This is an **application-defined policy**, not automatic case-insensitivity from glob.
+4. `Files.size(entry) >= 3L` checks file size in bytes. `Files.size` can throw `IOException`; there is no way to make metadata checks "free".
+5. The `&&` operator combines conditions with **AND**; if you want OR, write `||` with explicit parentheses.
+6. `NOFOLLOW_LINKS` is chosen intentionally to avoid accepting symlinks pointing to other files. If the application needs to follow symlinks, you can change the policy, but you must evaluate path-ownership and security risks.
 
-**Một điểm tinh tế:** `Files.isRegularFile` trả `false` nếu không thể xác định file là regular file, bao gồm một số tình huống lỗi I/O. Nếu ứng dụng cần phân biệt “không phải file thường” với “không đọc được attributes”, nên dùng `Files.readAttributes` và xử lý IOException rõ ràng, thay vì coi `false` là kết luận chắc chắn về loại file.
+**A subtle point:** `Files.isRegularFile` returns `false` if it cannot determine whether the file is a regular file, including in certain I/O error cases. If the application needs to distinguish "not a regular file" from "unable to read attributes", use `Files.readAttributes` and handle `IOException` explicitly rather than treating `false` as a definitive file-type conclusion.
 
-### 7.2. Ví dụ hoàn chỉnh 4 — Lọc đồng thời loại file, phần mở rộng và size
+### 7.2. Complete Example 4 — Filtering by File Type, Extension, and Size Together
 
-Tạo `CustomFilterDemo.java`:
+Create `CustomFilterDemo.java`:
 
 ~~~java
 import java.nio.file.*;
@@ -453,30 +453,30 @@ directoryExcluded=true
 shortExcluded=true
 ~~~
 
-Phân tích:
+Analysis:
 
-- `a.txt` (3 byte) và `c.txt` (4 byte) thỏa mọi điều kiện.
-- `b.TXT` có phần mở rộng chấp nhận vì đã dùng `Locale.ROOT`, nhưng kích thước chỉ 1 byte nên bị loại.
-- `notes.md` không có phần mở rộng cần thiết.
-- `archive.txt` có tên đúng phần mở rộng nhưng là **directory**, nên bị loại bởi `Files.isRegularFile(..., NOFOLLOW_LINKS)`.
-- Không có phụ thuộc vào thứ tự liệt kê vì code sort trước khi in.
+- `a.txt` (3 bytes) and `c.txt` (4 bytes) satisfy all conditions.
+- `b.TXT` has an accepted extension thanks to `Locale.ROOT`, but its size is only 1 byte, so it is excluded.
+- `notes.md` does not have the required extension.
+- `archive.txt` has a matching extension in its name, yet is a **directory**, so it is excluded by `Files.isRegularFile(..., NOFOLLOW_LINKS)`.
+- There is no dependency on listing order because the code sorts before printing.
 
-Một filter làm I/O như `Files.size` có thể chậm nếu thư mục chứa rất nhiều entry hoặc filesystem nằm trên mạng. Hãy tối ưu thứ tự điều kiện rẻ trước, điều kiện I/O sau; nếu cần lọc theo rất nhiều thuộc tính, cân nhắc API `Files.find` khi duyệt cây để tận dụng `BasicFileAttributes` có sẵn.
+A filter performing I/O such as `Files.size` can be slow if the directory has many entries or resides on a network filesystem. Optimize the order by placing cheap conditions first and I/O conditions after; if filtering on many attributes during tree traversal, consider `Files.find` to leverage the already-fetched `BasicFileAttributes`.
 
-## 8. Glob khớp tên — không khẳng định đó là file thường
+## 8. Glob Matches Names — It Does Not Confirm Regular Files
 
-Nếu thư mục chứa cả:
+If a directory contains both:
 
 ~~~text
-archive.log/    (đây là directory)
-event.log       (đây là file)
+archive.log/    (this is a directory)
+event.log       (this is a file)
 ~~~
 
-thì glob `*.log` có thể trả **cả hai** vì hai tên đều khớp. Muốn file thường, kiểm tra thêm loại entry.
+then the glob `*.log` may return **both** because both names match. If you only want regular files, also check the entry type.
 
-### 8.1. Ví dụ hoàn chỉnh 5 — Tách glob và kiểm tra loại
+### 8.1. Complete Example 5 — Separating Glob and Type Checking
 
-Tạo file `GlobDirectoryTypeDemo.java`:
+Create the file `GlobDirectoryTypeDemo.java`:
 
 ~~~java
 import java.nio.file.*;
@@ -531,11 +531,11 @@ globEntries=archive.log,event.log
 regularOnly=event.log
 ~~~
 
-Đây không phải lỗi glob. Glob chỉ kiểm tra **tên entry**; điều kiện loại mục là một bước nghiệp vụ khác. Bạn có thể lọc loại bằng `DirectoryStream.Filter` ngay từ đầu, hoặc lọc kết quả sau khi lấy từ glob nếu việc duyệt một lần là đủ. `Files.newDirectoryStream` không có overload trực tiếp nhận **vừa String glob vừa Filter** trong cùng một lời gọi; khi cần hai loại điều kiện, đưa chúng vào một Filter (ví dụ tự tạo `PathMatcher`) hoặc lọc sau khi duyệt.
+This is not a glob bug. Glob only checks **entry names**; entry type filtering is a separate business requirement. You can filter by type upfront using `DirectoryStream.Filter`, or filter results after reading from glob if a single pass suffices. `Files.newDirectoryStream` does not have an overload accepting **both a `String` glob and a `Filter`** in the same call; when both kinds of conditions are needed, combine them in one `Filter` (for example, creating a `PathMatcher`) or filter after iterating.
 
-## 9. Kết hợp glob matcher và điều kiện tùy chỉnh trong một Filter
+## 9. Combining a Glob Matcher and Custom Conditions in One Filter
 
-Khi muốn “tên `*.java` **và** là file thường”, có thể dùng `PathMatcher`:
+When you want "name `*.java` **and** is a regular file", you can use `PathMatcher`:
 
 ~~~java
 PathMatcher matcher = directory.getFileSystem()
@@ -549,28 +549,28 @@ DirectoryStream.Filter<Path> filter = entry ->
 try (DirectoryStream<Path> stream =
              Files.newDirectoryStream(directory, filter)) {
     for (Path entry : stream) {
-        // Chỉ file thường tên *.java.
+        // Only regular files named *.java.
     }
 }
 ~~~
 
-Đây là **đoạn minh họa trong một phương thức**, cần import `java.nio.file.*`. Thứ tự điều kiện giúp tránh kiểm tra thuộc tính khi tên không khớp. Một filter có thể bao gồm nhiều điều kiện AND/OR, nhưng hãy giữ predicate dễ đọc, dễ test.
+This is an **illustrative snippet inside a method**, requiring `import java.nio.file.*`. Condition ordering avoids checking attributes when the name does not match. A filter can combine multiple AND/OR conditions, though keep predicates readable and testable.
 
-**Nếu pattern đến từ người dùng:** `getPathMatcher("glob:" + pattern)` có thể ném `PatternSyntaxException` nếu pattern không hợp lệ. Đừng nuốt ngoại lệ rồi âm thầm trả danh sách trống: “không có file nào khớp” và “pattern sai cú pháp” là hai trạng thái khác nhau.
+**If the pattern comes from a user:** `getPathMatcher("glob:" + pattern)` may throw `PatternSyntaxException` if the pattern is invalid. Do not swallow the exception and silently return an empty list: "no files matched" and "syntax error in pattern" are two different states.
 
-## 10. Lỗi glob và IOException bên trong Filter
+## 10. Glob Errors and IOException Inside a Filter
 
-Hai nguồn lỗi khác nhau cần xử lý riêng:
+Two different error sources require separate handling:
 
-- **Pattern không hợp lệ:** `Files.newDirectoryStream(directory, "[")` có thể ném `PatternSyntaxException` (unchecked), vì dấu `[` mở character class nhưng không đóng.
-- **I/O khi mở thư mục:** không tồn tại, không có quyền, không phải thư mục, hoặc lỗi provider dẫn tới `IOException`; subclass `NotDirectoryException` có thể được dùng nhưng không được bảo đảm ở mọi provider.
-- **I/O trong lúc duyệt:** một `IOException` từ filesystem **hoặc từ `Filter.accept`** được bọc trong `DirectoryIteratorException`, ném bởi `hasNext()` hoặc `next()`. Lỗi gốc nằm trong `getCause()`.
-- **RuntimeException/Error trong Filter:** được lan truyền đến thao tác iterator tương ứng; chúng không biến thành “không khớp”.
-- **Lỗi close:** `DirectoryStream.close()` có thể ném IOException; dùng try-with-resources để quản lý đóng và suppressed exceptions phù hợp.
+- **Invalid pattern:** `Files.newDirectoryStream(directory, "[")` can throw `PatternSyntaxException` (unchecked) because `[` opens a character class without closing it.
+- **I/O when opening directory:** nonexistent directory, lack of permission, not a directory, or provider errors lead to `IOException`; subclasses like `NotDirectoryException` may be used but are not guaranteed across every provider.
+- **I/O during iteration:** an `IOException` from the filesystem **or from `Filter.accept`** is wrapped in `DirectoryIteratorException`, thrown by `hasNext()` or `next()`. The original error is in `getCause()`.
+- **RuntimeException/Error in Filter:** propagated directly to the corresponding iterator operation; they do not turn into "no match".
+- **Close error:** `DirectoryStream.close()` can throw `IOException`; use try-with-resources to manage closure and suppressed exceptions properly.
 
-### 10.1. Ví dụ hoàn chỉnh 6 — Hai loại lỗi
+### 10.1. Complete Example 6 — Two Kinds of Errors
 
-Tạo file `GlobErrorsDemo.java`:
+Create the file `GlobErrorsDemo.java`:
 
 ~~~java
 import java.io.IOException;
@@ -587,7 +587,7 @@ public class GlobErrorsDemo {
             boolean invalidGlob = false;
             try (DirectoryStream<Path> ignored =
                          Files.newDirectoryStream(root, "[")) {
-                // Pattern sai nên không vào khối này.
+                // Invalid pattern, so this block is not entered.
             } catch (PatternSyntaxException e) {
                 invalidGlob = true;
             }
@@ -601,7 +601,7 @@ public class GlobErrorsDemo {
             try (DirectoryStream<Path> stream =
                          Files.newDirectoryStream(root, broken)) {
                 for (Path unused : stream) {
-                    // Không có entry hợp lệ vì filter ném IOException.
+                    // No valid entries because filter throws IOException.
                 }
             } catch (DirectoryIteratorException e) {
                 wrapped = e.getCause() instanceof IOException
@@ -629,34 +629,34 @@ invalidGlob=true
 ioWrapped=true
 ~~~
 
-**Vì sao cần biết `DirectoryIteratorException`?**
+**Why know about `DirectoryIteratorException`?**
 
-Filter được chạy **trong quá trình lặp**, nên câu lệnh mở stream có thể thành công trước khi lỗi I/O xuất hiện. Nếu chỉ bao `Files.newDirectoryStream(...)` trong `try/catch(IOException)` mà bỏ qua lỗi khi iterator duyệt, bạn có thể chưa xử lý được tình huống này. Khi cần thông tin chi tiết, kiểm tra cause của `DirectoryIteratorException` rồi xác định chính sách thử lại, báo lỗi, log hoặc dừng tiến trình.
+The filter runs **during iteration**, so opening the stream may succeed before any I/O error occurs. If you only wrap `Files.newDirectoryStream(...)` in `try/catch(IOException)` and ignore errors while the iterator traverses, you may miss this situation. When details are needed, inspect `DirectoryIteratorException`'s cause and determine your retry, error-reporting, logging, or abort policy.
 
-Đừng coi danh sách chưa liệt kê hết là một kết quả hợp lệ nếu bắt được lỗi giữa chừng mà không thông báo. Một hệ thống backup/indexing có thể gặp hậu quả nghiêm trọng nếu âm thầm bỏ qua các file chưa duyệt.
+Do not treat a partially listed result as valid if an error was caught mid-way without reporting it. A backup or indexing system can suffer serious consequences if it silently skips unvisited files.
 
-Nguồn: [Files.newDirectoryStream(Path, Filter) — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#newDirectoryStream(java.nio.file.Path,java.nio.file.DirectoryStream.Filter)) và [DirectoryIteratorException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/DirectoryIteratorException.html).
+Source: [Files.newDirectoryStream(Path, Filter) — Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html#newDirectoryStream(java.nio.file.Path,java.nio.file.DirectoryStream.Filter)) and [DirectoryIteratorException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/DirectoryIteratorException.html).
 
-## 11. Một `DirectoryStream` chỉ cấp một iterator
+## 11. A `DirectoryStream` Provides Only One Iterator
 
-`DirectoryStream` **khác một collection có thể duyệt lại tùy ý**. Theo hợp đồng của nó, mỗi DirectoryStream chỉ cấp **một iterator**. Gọi `stream.iterator()` lần thứ hai dẫn đến `IllegalStateException`, kể cả khi iterator đầu tiên chưa dùng hết.
+`DirectoryStream` **differs from a collection that can be re-iterated at will**. By contract, each `DirectoryStream` provides **only one iterator**. Calling `stream.iterator()` a second time throws `IllegalStateException`, even if the first iterator has not been exhausted.
 
-Cách dùng bình thường:
+Normal usage:
 
 ~~~java
 try (DirectoryStream<Path> stream =
              Files.newDirectoryStream(directory)) {
     for (Path entry : stream) {
-        // Duyệt một lần rồi đóng.
+        // Iterate once, then close.
     }
 }
 ~~~
 
-Không viết hai vòng `for (Path entry : stream)` trên **cùng một** DirectoryStream với kỳ vọng chạy lại từ đầu. Nếu cần hai lượt duyệt, mở một DirectoryStream mới hoặc lưu kết quả vào một Collection theo yêu cầu bộ nhớ và tính nhất quán.
+Do not write two `for (Path entry : stream)` loops on **the same** `DirectoryStream` expecting it to restart from the beginning. If two passes are needed, open a new `DirectoryStream` or store results in a `Collection` depending on memory and consistency requirements.
 
-### 11.1. Ví dụ hoàn chỉnh 7 — Contract của iterator
+### 11.1. Complete Example 7 — Iterator Contract
 
-Tạo file `IteratorContractDemo.java`:
+Create the file `IteratorContractDemo.java`:
 
 ~~~java
 import java.nio.file.*;
@@ -704,15 +704,15 @@ secondIteratorBlocked=true
 firstHasEntry=true
 ~~~
 
-**Lưu ý thực tế:** Một iterator của `DirectoryStream` được định nghĩa là **weakly consistent**. Nếu thư mục thay đổi trong khi đang duyệt, nó có thể phản ánh hoặc không phản ánh một số thay đổi; đừng coi danh sách thu được là snapshot transactional của hệ thống tệp.
+**Practical note:** A `DirectoryStream` iterator is defined as **weakly consistent**. If the directory changes during iteration, it may or may not reflect some changes; do not treat the collected list as a transactional snapshot of the file system.
 
-Cũng không có thứ tự cụ thể. Với thao tác cần dữ liệu có thứ tự xác định, hãy thu thập, sắp xếp rồi mới xử lý theo thứ tự; nhưng nếu có process khác đang ghi/xóa file, **sort không biến một lần duyệt thành snapshot nhất quán**.
+There is also no specific order. For operations needing deterministic order, collect, sort, and then process in order; note, however, that if another process is writing or deleting files, **sorting does not turn a traversal pass into a consistent snapshot**.
 
-Nguồn: [DirectoryStream Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/DirectoryStream.html).
+Source: [DirectoryStream Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/DirectoryStream.html).
 
-## 12. `Files.list` so với `DirectoryStream` trong Java mới
+## 12. `Files.list` Compared to `DirectoryStream` in Modern Java
 
-Từ Java 8, `Files.list(dir)` trả `Stream<Path>`, nên có thể viết điều kiện theo Java Stream API:
+Since Java 8, `Files.list(dir)` returns `Stream<Path>`, allowing conditions to be written with the Java Stream API:
 
 ~~~java
 try (Stream<Path> entries = Files.list(directory)) {
@@ -723,19 +723,19 @@ try (Stream<Path> entries = Files.list(directory)) {
 }
 ~~~
 
-Đây là **đoạn minh họa trong phương thức** có `directory`, `process(Path)` đã khai báo và import `java.nio.file.Files`/`java.util.stream.Stream`. Cũng như `DirectoryStream`, `Files.list` không tự duyệt đệ quy và **phải đóng** stream; đừng gọi `Files.list(dir).collect(...)` mà bỏ qua quản lý resource.
+This is an **illustrative snippet inside a method** with `directory` and `process(Path)` declared and `java.nio.file.Files`/`java.util.stream.Stream` imported. Like `DirectoryStream`, `Files.list` does not recurse automatically and **must be closed**; do not call `Files.list(dir).collect(...)` while neglecting resource management.
 
-Khi nào dùng?
+When to use which?
 
-- **`Files.newDirectoryStream(dir, "*.java")`:** ngắn gọn, tập trung vào lọc filename glob, có từ Java 7.
-- **`Files.newDirectoryStream(dir, filter)`:** rõ ràng khi predicate phức tạp/kiểm tra metadata và cần kiểm soát iterator.
-- **`Files.list(dir)`:** thuận tiện khi cần pipeline `filter/map/sorted/collect` của Stream API; vẫn có lỗi I/O và resource lifecycle.
-- **`Files.walk(dir, depth)` hoặc `Files.find(dir, depth, ...)`:** khi cần duyệt cây nhiều tầng (Java 8+), với giới hạn độ sâu và quy tắc symlink.
-- **`Files.walkFileTree`:** khi cần kiểm soát sâu hơn về trước/sau khi vào thư mục, cách báo lỗi và quyết định bỏ qua subtree; API đã có từ Java 7.
+- **`Files.newDirectoryStream(dir, "*.java")`:** concise, focused on glob filename filtering, available since Java 7.
+- **`Files.newDirectoryStream(dir, filter)`:** clear when predicates are complex/check metadata and iterator control is needed.
+- **`Files.list(dir)`:** convenient when needing a Stream API `filter/map/sorted/collect` pipeline; still involves I/O errors and resource lifecycle.
+- **`Files.walk(dir, depth)` or `Files.find(dir, depth, ...)`:** when multi-level tree traversal is needed (Java 8+), with depth limits and symlink rules.
+- **`Files.walkFileTree`:** when deeper control is needed over before/after directory entry, error reporting, and subtree-skipping decisions; available since Java 7.
 
-### 12.1. Ví dụ hoàn chỉnh 8 — Cùng một yêu cầu, hai API
+### 12.1. Complete Example 8 — Same Requirement, Two APIs
 
-Tạo file `FilesListAlternativeDemo.java`:
+Create the file `FilesListAlternativeDemo.java`:
 
 ~~~java
 import java.nio.file.*;
@@ -803,13 +803,13 @@ list=Main.java,Utils.java
 equal=true
 ~~~
 
-**Điểm so sánh:** Ở ví dụ này, cả hai cách đều chọn file thường `*.java` trực tiếp trong `root`, bỏ thư mục `ignore.java` dù tên của nó khớp glob. Kết quả được sắp xếp để có stdout ổn định.
+**Comparison note:** In this example, both approaches select direct `*.java` regular files in `root`, skipping the `ignore.java` directory even though its name matches the glob. Results are sorted for stable stdout.
 
-Tuy nhiên, hai API **không tuyệt đối đồng nghĩa** trong mọi trường hợp: glob có quy tắc FileSystem provider riêng, còn predicate `endsWith(".java")` là logic String Java, có thể có chính sách case khác nhau. Với directory mutation và I/O errors, cơ chế lỗi/lifecycle của Iterator và Java Stream cũng có khác biệt. Chọn API phù hợp và viết test theo yêu cầu thật.
+However, the two APIs are **not strictly equivalent** in all cases: glob follows the `FileSystem` provider's own rules, whereas `endsWith(".java")` is Java `String` logic and may have different case behavior. For directory mutations and I/O errors, the error and lifecycle mechanisms of `Iterator` and Java `Stream` also differ. Choose the right API and write tests based on actual requirements.
 
-## 13. Lọc đệ quy: khi một cấp không đủ
+## 13. Recursive Filtering: When One Level Is Not Enough
 
-Nếu bài toán yêu cầu “tìm mọi file `.java` trong cả cây `src/`”, `newDirectoryStream(src, "*.java")` **không đáp ứng**. Một mẫu Java 17+ dùng `Files.walk`:
+If the task requires "finding all `.java` files in the entire `src/` tree", `newDirectoryStream(src, "*.java")` **cannot satisfy it**. A Java 17+ pattern uses `Files.walk`:
 
 ~~~java
 try (Stream<Path> paths = Files.walk(root)) {
@@ -822,26 +822,26 @@ try (Stream<Path> paths = Files.walk(root)) {
 }
 ~~~
 
-Đây là **đoạn minh họa**, chưa phải class chạy độc lập; `root` là `Path`, `handle(Path)` do ứng dụng định nghĩa, cần import `Files`, `LinkOption`, `Path`, `Stream`. Nó cho thấy khác biệt của **traversal** với **filtering**: `Files.walk` duyệt cây, rồi hai predicate lọc kết quả.
+This is an **illustrative snippet**, not a standalone runnable class; `root` is a `Path`, `handle(Path)` is application-defined, and imports for `Files`, `LinkOption`, `Path`, and `Stream` are needed. It illustrates the distinction between **traversal** and **filtering**: `Files.walk` walks the tree, then two predicates filter the results.
 
-Cân nhắc thực tế:
+Practical considerations:
 
-- Với cây sâu hoặc rất lớn, đặt **maxDepth** khi có giới hạn nghiệp vụ: `Files.walk(root, maxDepth)`.
-- `Files.walk` mặc định không đi theo symbolic links (trừ khi có option) và trả Stream cần đóng.
-- `Files.find` (Java 8+) cho phép predicate nhận cả `BasicFileAttributes`, hữu ích khi cần kiểm tra loại file/kích thước trong quá trình duyệt cây.
-- `Files.walkFileTree` (Java 7+) phù hợp khi cần xử lý lỗi riêng cho từng thư mục, quyết định không đi vào subtree hay có lifecycle rõ ràng.
-- Với symlink, vòng lặp/cycle và đường dẫn trỏ ngoài gốc, phải có chính sách bảo mật rõ. Không tự chọn `FOLLOW_LINKS` chỉ vì muốn “duyệt được nhiều hơn”.
-- Không chỉ dựa vào phần mở rộng để suy ra nội dung file, tính an toàn hay quyền truy cập.
+- For deep or very large trees, set **`maxDepth`** when business limits apply: `Files.walk(root, maxDepth)`.
+- `Files.walk` does not follow symbolic links by default (unless configured via options) and returns a `Stream` that must be closed.
+- `Files.find` (Java 8+) passes `BasicFileAttributes` to the predicate, useful when checking file type or size during tree traversal.
+- `Files.walkFileTree` (Java 7+) fits cases requiring per-directory error handling, decisions not to enter a subtree, or explicit lifecycle control.
+- For symlinks, cycles, and paths pointing outside the root, have a clear security policy. Do not enable `FOLLOW_LINKS` just to "scan more things".
+- Do not rely on file extensions alone to infer file contents, safety, or access permissions.
 
-**Tách đúng hai bước:** quyết định **đi vào những thư mục nào** là bài toán traversal; quyết định **nhận entry nào** là bài toán filtering. Một predicate `*.java` không thể tự thiết kế chiến lược duyệt cây.
+**Separate the two steps properly:** deciding **which directories to enter** is a traversal problem; deciding **which entries to accept** is a filtering problem. A `*.java` predicate cannot define a tree traversal strategy on its own.
 
-## 14. Tính di động giữa Windows, Linux và filesystem khác nhau
+## 14. Portability Across Windows, Linux, and Different Filesystems
 
-### 14.1. Phân biệt hoa/thường
+### 14.1. Case Sensitivity
 
-Glob trên Java tuân theo FileSystem provider; tài liệu không cam kết case-sensitive ở mọi nền tảng. Vì vậy không nên viết một bài test cứng rằng `"*.java"` nhất định bỏ qua `Main.JAVA` trên mọi máy.
+Glob in Java follows the `FileSystem` provider; the documentation does not guarantee case-sensitivity across all platforms. Therefore, do not write a rigid test asserting that `"*.java"` must ignore `Main.JAVA` on every machine.
 
-Nếu nghiệp vụ quy định file `.JAVA` và `.java` đều hợp lệ, hãy viết chính sách trong `Filter<Path>`:
+If business logic dictates that both `.JAVA` and `.java` are valid, encode that policy inside `Filter<Path>`:
 
 ~~~java
 DirectoryStream.Filter<Path> filter = entry ->
@@ -852,182 +852,182 @@ DirectoryStream.Filter<Path> filter = entry ->
                 .endsWith(".java");
 ~~~
 
-Đây là **đoạn trong phương thức**, cần import `Locale` và NIO. Dùng `Locale.ROOT` cho phép so sánh extension ASCII có kiểm soát; việc xử lý Unicode case folding cho tên ở một hệ thống phức tạp có thể cần quy tắc chuyên biệt.
+This is a **snippet inside a method**, requiring imports for `Locale` and NIO. Using `Locale.ROOT` enables controlled ASCII extension comparison; handling Unicode case folding for names in complex systems may require specialized rules.
 
-### 14.2. File ẩn và tên bắt đầu bằng dấu chấm
+### 14.2. Hidden Files and Dot-Prefixed Names
 
-Theo ngôn ngữ glob của Java, ký tự `.` đầu tên **không bị xử lý đặc biệt**; một glob `*` có thể nhận `.config`. Nhưng `Files.isHidden(entry)` là một API khác và kết quả có thể phụ thuộc filesystem/OS. Muốn ẩn/hiện mục nào, cần chính sách riêng; đừng mặc định dotfile và hidden attribute là một khái niệm thống nhất trên mọi máy.
+In Java's glob language, a leading `.` in a name **is not treated specially**; a glob `*` can match `.config`. However, `Files.isHidden(entry)` is a separate API whose result can depend on the filesystem/OS. To hide or show specific items, define a dedicated policy; do not assume dotfiles and hidden attributes are the same concept on every machine.
 
-### 14.3. Symbolic links và việc kiểm tra loại file
+### 14.3. Symbolic Links and File Type Checks
 
-`Files.isRegularFile(entry)` mặc định có thể **theo symbolic link** tới target. Nếu yêu cầu chỉ xử lý file thường **không phải symlink**, dùng:
+`Files.isRegularFile(entry)` may **follow a symbolic link** to its target by default. If you require processing only regular files **that are not symlinks**, use:
 
 ~~~java
 Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
 ~~~
 
-Đây là một biểu thức minh họa. Đừng coi một lần kiểm tra loại file là giải pháp an ninh hoàn chỉnh khi kẻ khác có thể đổi đường dẫn giữa lúc kiểm tra và mở file (**TOCTOU**, time-of-check-to-time-of-use). Với thư mục không tin cậy, kiểm soát quyền, sandbox và các primitive filesystem mạnh hơn khi cần.
+This is an illustrative expression. Do not treat a single file-type check as a complete security measure if another actor could swap the path between check and file open (**TOCTOU**, time-of-check-to-time-of-use). For untrusted directories, enforce permissions, sandboxing, and stronger filesystem primitives where needed.
 
-### 14.4. Thứ tự duyệt và thay đổi đồng thời
+### 14.4. Iteration Order and Concurrent Changes
 
-DirectoryStream không bảo đảm thứ tự file; Windows, Linux, macOS và từng filesystem có thể trả các entry theo thứ tự khác nhau. Nếu stdout hoặc báo cáo phải ổn định, hãy sort **sau khi lọc**.
+`DirectoryStream` does not guarantee file ordering; Windows, Linux, macOS, and different filesystems can return entries in different orders. If stdout or reports must be deterministic, sort **after filtering**.
 
-Iterator được mô tả là **weakly consistent**. Khi có process khác tạo/xóa/đổi tên file trong lúc liệt kê, danh sách có thể phản ánh hoặc không phản ánh thay đổi. Một lần liệt kê và sort không bảo đảm snapshot giống nhau giữa các máy hay giữa các thời điểm. Với quy trình cần độ nhất quán mạnh, cần phối hợp quyền ghi hoặc snapshot cấp filesystem/ứng dụng.
+The iterator is described as **weakly consistent**. When another process creates, deletes, or renames files during listing, the list may or may not reflect those changes. A single pass plus sorting does not guarantee an identical snapshot across machines or across points in time. Processes requiring strong consistency need write coordination or filesystem/application-level snapshots.
 
-## 15. Hiệu năng và quản lý tài nguyên
+## 15. Performance and Resource Management
 
-Một vài quy tắc khi lọc trên directory thực:
+A few rules when filtering on a real directory:
 
-1. **Đóng stream:** Dùng try-with-resources cho cả `DirectoryStream` và `Files.list/walk/find` Stream. Directory handle là tài nguyên hệ điều hành.
-2. **Lọc rẻ trước:** So khớp tên bằng String/PathMatcher trước, chỉ gọi `Files.size/readAttributes` khi thực sự cần.
-3. **Không quét lại nhiều lần vô cớ:** Một Filter có thể gộp nhiều điều kiện. Nhưng nếu danh sách cần được kiểm tra tại nhiều thời điểm, mỗi lần quét có thể thấy trạng thái mới.
-4. **Không dựa vào thứ tự:** Nếu cần sort, cân nhắc bộ nhớ cho list các kết quả; tránh gom tất cả nếu không cần.
-5. **Không dùng glob làm validation bảo mật:** Pattern chỉ giúp chọn tên; việc được phép đọc/ghi file còn phụ thuộc policy và kiểm tra đường dẫn an toàn.
-6. **Phân biệt kết quả rỗng và lỗi:** Pattern không khớp cho iterator rỗng; glob sai syntax hoặc thư mục không đọc được phải được xử lý thành lỗi tương ứng.
-7. **Không gọi lại iterator:** Một DirectoryStream chỉ được cấp iterator một lần. Nếu cần duyệt lại, mở mới hoặc lưu list.
-8. **Chú ý metadata race:** Kiểm tra `Files.size` hoặc `Files.isRegularFile` rồi xử lý entry có thể không còn đúng nếu file bị thay sau đó.
-9. **Thao tác trên từng entry có thể lỗi:** Kể cả khi liệt kê thành công, mở file cho xử lý sau đó vẫn có thể thất bại.
-10. **Giới hạn cây lớn:** Với duyệt đệ quy, đặt maxDepth và chính sách symlink, tránh quét vô hạn/tốn quá nhiều tài nguyên.
+1. **Close streams:** Use try-with-resources for both `DirectoryStream` and `Files.list/walk/find` `Stream`s. Directory handles are OS resources.
+2. **Cheap filters first:** Match names via `String`/`PathMatcher` first; only call `Files.size/readAttributes` when truly necessary.
+3. **Avoid needless re-scans:** A `Filter` can combine multiple conditions. Note that if a list must be checked at multiple times, each scan may observe a new state.
+4. **Do not rely on order:** If sorting is needed, consider memory for the result list; avoid collecting everything unnecessarily.
+5. **Do not use glob as security validation:** Patterns only select names; permission to read/write files still depends on policies and safe path validation.
+6. **Distinguish empty results from errors:** Non-matching patterns yield an empty iterator; invalid glob syntax or unreadable directories must be handled as their respective errors.
+7. **Do not request another iterator:** A `DirectoryStream` yields an iterator only once. To iterate again, open a new stream or buffer into a list.
+8. **Watch out for metadata races:** Checking `Files.size` or `Files.isRegularFile` before processing an entry may no longer hold true if the file changes afterward.
+9. **Per-entry operations can fail:** Even when listing succeeds, opening a file for subsequent processing can still fail.
+10. **Bound large trees:** With recursive traversal, configure `maxDepth` and symlink policies to avoid infinite scans or excessive resource usage.
 
-## 16. Khi nào nên chọn glob, Filter hay duyệt cây?
+## 16. When to Choose Glob, Filter, or Tree Traversal?
 
-| Nhu cầu | Lựa chọn đề xuất | Lý do |
+| Requirement | Recommended Choice | Reason |
 | --- | --- | --- |
-| Liệt kê `*.java` ngay trong một thư mục | `newDirectoryStream(dir, "*.java")` | Ngắn, rõ và đủ |
-| Chọn nhiều phần mở rộng theo tên | `newDirectoryStream(dir, "*.{java,md}")` | Glob có group |
-| Chọn file thường có kích thước tối thiểu | `DirectoryStream.Filter<Path>` | Cần metadata ngoài tên |
-| Không theo symlink | Filter + `NOFOLLOW_LINKS` | Kiểm soát loại entry |
-| Case-insensitive extension theo quy định ứng dụng | Filter dùng `Locale.ROOT` | Tránh phụ thuộc case matching của provider |
-| Kết hợp glob và metadata | Filter chứa `PathMatcher.matches(entry.getFileName())` | Một lượt lọc với AND/OR |
-| Cần pipeline Stream `map/filter/sorted` | `Files.list(dir)` (Java 8+) | API Stream, vẫn chỉ một cấp và phải close |
-| Tìm file trong toàn cây | `Files.walk/find` (Java 8+) hoặc `walkFileTree` (Java 7+) | Cần traversal đệ quy |
-| Duyệt cây với xử lý lỗi riêng từng thư mục | `Files.walkFileTree` | Có visitor và quyết định subtree |
-| Cần xử lý dữ liệu rất lớn từng mục | DirectoryStream/streaming traversal | Tránh nạp toàn bộ danh sách khi không cần |
+| List `*.java` directly in one directory | `newDirectoryStream(dir, "*.java")` | Concise, clear, and sufficient |
+| Select multiple extensions by name | `newDirectoryStream(dir, "*.{java,md}")` | Glob supports groups |
+| Select regular files with minimum size | `DirectoryStream.Filter<Path>` | Needs metadata beyond name |
+| Do not follow symlinks | Filter + `NOFOLLOW_LINKS` | Controls entry type |
+| App-defined case-insensitive extension | Filter using `Locale.ROOT` | Avoids provider case-matching differences |
+| Combine glob and metadata | Filter containing `PathMatcher.matches(entry.getFileName())` | Single pass with AND/OR |
+| Need Stream `map/filter/sorted` pipeline | `Files.list(dir)` (Java 8+) | Stream API, still single-level and must be closed |
+| Find files across the entire tree | `Files.walk/find` (Java 8+) or `walkFileTree` (Java 7+) | Requires recursive traversal |
+| Traverse tree with per-directory error handling | `Files.walkFileTree` | Provides visitor and subtree decisions |
+| Process huge data one item at a time | `DirectoryStream`/streaming traversal | Avoids loading full list when unneeded |
 
-**Một tiêu chí giúp chọn nhanh:** Nếu câu hỏi là **“Tên file này có hợp pattern?”**, glob đủ. Nếu là **“Entry này có thuộc tính và quy tắc nghiệp vụ nào?”**, Filter phù hợp. Nếu là **“Có ở bất cứ đâu trong cả cây?”**, phải thêm cơ chế traversal.
+**A quick rule of thumb:** If the question is **"Does this filename match a pattern?"**, glob suffices. If it is **"What attributes and business rules does this entry satisfy?"**, `Filter` fits. If it is **"Is it anywhere in the entire tree?"**, you must add a traversal mechanism.
 
-## 17. Các lỗi và ngộ nhận phổ biến
+## 17. Common Mistakes and Misconceptions
 
-| Ngộ nhận | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “`newDirectoryStream(dir,"*.java")` tìm mọi thư mục con.” | Chỉ entry trực tiếp; không đệ quy. |
-| “Thêm `**` vào glob tự khiến stream đi sâu.” | Không. Traversal và matching là hai cơ chế khác nhau. |
-| “Glob được so với absolute path của entry.” | Overload `newDirectoryStream(dir, glob)` so với **tên entry**. |
-| “`*.java` chỉ chọn file thường.” | Thư mục `archive.java` cũng có thể khớp tên. |
-| “Glob là regex Java.” | Không. Có ngôn ngữ syntax riêng. |
-| “`file?.log` sẽ chọn `file10.log`.” | `?` chỉ một ký tự. |
-| “`*.{java,md}` chỉ dùng được trong shell.” | Java FileSystem hỗ trợ group glob. |
-| “File bắt đầu bằng dấu chấm tự bị `*` loại.” | Dấu chấm là ký tự bình thường trong glob Java. |
-| “Glob luôn phân biệt hoa/thường như Linux.” | Case sensitivity tùy FileSystem implementation. |
-| “`DirectoryStream.Filter` chỉ lọc theo tên.” | Có thể kiểm tra type/size/metadata và điều kiện nghiệp vụ. |
-| “Mỗi lần `stream.iterator()` sẽ duyệt từ đầu.” | DirectoryStream chỉ cấp **một** iterator. |
-| “Kết quả directory stream luôn alphabetically sorted.” | Không có thứ tự cụ thể; sort nếu cần. |
-| “Iterator nhìn thấy mọi file được tạo trong lúc duyệt.” | Iterator weakly consistent, không phải snapshot. |
-| “Mọi lỗi Filter sẽ chỉ xuất hiện khi mở stream.” | Lỗi có thể xuất hiện trong `hasNext/next`. |
-| “`IOException` từ `Filter.accept` sẽ được ném y nguyên.” | Nó được bọc thành `DirectoryIteratorException` trong lúc duyệt. |
-| “Pattern sai trả danh sách rỗng.” | Có thể ném `PatternSyntaxException`. |
-| “Đóng DirectoryStream là không cần vì chỉ đọc.” | Handle filesystem cần được đóng. |
-| “`Files.list` không cần try-with-resources vì là Stream Java.” | `Files.list` trả Stream gắn với tài nguyên cần close. |
-| “`Files.isRegularFile` false luôn chứng minh entry chắc là thư mục.” | False còn có thể do loại khác hoặc không đọc được attributes. |
-| “`NOFOLLOW_LINKS` giải quyết mọi race bảo mật.” | Nó chỉ điều chỉnh follow-links tại kiểm tra; không thay policy và phòng TOCTOU. |
+| "`newDirectoryStream(dir,"*.java")` searches all subdirectories." | Direct entries only; not recursive. |
+| "Adding `**` to the glob automatically makes the stream go deep." | No. Traversal and matching are two separate mechanisms. |
+| "The glob is matched against the entry's absolute path." | The `newDirectoryStream(dir, glob)` overload matches **the entry name**. |
+| "`*.java` only selects regular files." | A directory named `archive.java` can also match by name. |
+| "Glob is Java regex." | No. It has its own syntax language. |
+| "`file?.log` will select `file10.log`." | `?` matches only one character. |
+| "`*.{java,md}` only works in a shell." | Java `FileSystem` supports glob groups. |
+| "Dot-prefixed files are automatically excluded by `*`." | A leading dot is a normal character in Java glob. |
+| "Glob is always case-sensitive like Linux." | Case sensitivity depends on the `FileSystem` implementation. |
+| "`DirectoryStream.Filter` only filters by name." | It can inspect type, size, metadata, and business conditions. |
+| "Each `stream.iterator()` call iterates from the start." | `DirectoryStream` provides **only one** iterator. |
+| "Directory stream results are always alphabetically sorted." | No specific order is guaranteed; sort if needed. |
+| "The iterator sees every file created during iteration." | The iterator is weakly consistent, not a snapshot. |
+| "All Filter errors occur only when opening the stream." | Errors can occur during `hasNext`/`next`. |
+| "`IOException` from `Filter.accept` is thrown as-is." | It is wrapped in `DirectoryIteratorException` during iteration. |
+| "An invalid pattern returns an empty list." | It may throw `PatternSyntaxException`. |
+| "Closing `DirectoryStream` isn't necessary because it's read-only." | Filesystem handles must be closed. |
+| "`Files.list` doesn't need try-with-resources because it's a Java Stream." | `Files.list` returns a `Stream` backed by resources that must be closed. |
+| "`Files.isRegularFile` returning false proves the entry is a directory." | `false` could also mean another type or unreadable attributes. |
+| "`NOFOLLOW_LINKS` eliminates all security races." | It only disables following links during the check; it does not replace policies or TOCTOU defense. |
 
-## 18. Checklist trước khi đưa bộ lọc vào production
+## 18. Pre-Production Filter Checklist
 
-1. Thư mục cần lọc có tồn tại/được phép mở không? Nếu không, lỗi sẽ được trình bày thế nào?
-2. Cần lọc **một cấp** hay **toàn cây**? Chọn đúng API traversal.
-3. Mẫu glob có thực sự áp dụng cho tên file không, hay bạn đang lẫn với absolute path?
-4. Pattern có thể nhập từ ngoài không? Có kiểm tra `PatternSyntaxException` và giới hạn thao tác không?
-5. Cần file thường hay mọi entry phù hợp tên? Nếu chỉ file, kiểm tra `isRegularFile`.
-6. Có cần loại symlink không? Có dùng `NOFOLLOW_LINKS` hoặc quy tắc khác theo threat model không?
-7. Điều kiện phần mở rộng có case-sensitive hay case-insensitive theo nghiệp vụ?
-8. Có phụ thuộc vào dấu chấm đầu tên hoặc trạng thái hidden của OS không?
-9. Có kiểm tra size/metadata không? I/O errors từ Filter được xử lý qua `DirectoryIteratorException` chứ?
-10. DirectoryStream/Files.list/walk/find đã được đóng trong try-with-resources chưa?
-11. Có vô tình gọi `iterator()` lần thứ hai trên cùng stream không?
-12. Thứ tự output cần ổn định không? Nếu cần, đã sort chưa?
-13. Bộ lọc có thể thay đổi kết quả khi directory được ghi/xóa đồng thời không? Chính sách nhất quán là gì?
-14. Nếu phải xử lý hàng triệu entry, có cần streaming và giới hạn bộ nhớ không?
-15. Có phân biệt “không có kết quả” với “lỗi giữa chừng” để tránh bỏ sót dữ liệu?
-16. Có test ít nhất các mẫu `*.java`, `*.{java,md}`, `file?.log` và `file[12].log` không?
-17. Có test folder trùng phần mở rộng, tên case khác, file bị symlink, file ẩn khi nghiệp vụ yêu cầu?
-18. Có test glob lỗi cú pháp và filter ném IOException không?
-19. Có test Windows/Linux/macOS nếu sản phẩm hỗ trợ, thay vì giả định filename/glob semantics giống nhau?
-20. Có phân biệt code minh họa một phần với class main runnable để người khác có thể chạy lại không?
+1. Does the directory to filter exist and is it readable? If not, how will the error be surfaced?
+2. Do you need **single-level** or **full-tree** filtering? Pick the right traversal API.
+3. Does the glob pattern actually apply to filenames, or are you mixing it up with absolute paths?
+4. Can patterns come from external input? Are `PatternSyntaxException` checks and operation limits in place?
+5. Do you need regular files only or any entry matching the name? If files only, check `isRegularFile`.
+6. Should symlinks be excluded? Are `NOFOLLOW_LINKS` or other threat-model rules applied?
+7. Should extension matching be case-sensitive or case-insensitive per business rules?
+8. Are you relying on leading dots or OS hidden status?
+9. Do you check size/metadata? Are I/O errors from `Filter` handled via `DirectoryIteratorException`?
+10. Are `DirectoryStream`/`Files.list/walk/find` closed inside try-with-resources?
+11. Could `iterator()` accidentally be called a second time on the same stream?
+12. Does output order need to be deterministic? If so, is it sorted?
+13. Can concurrent writes/deletes affect filter results? What is the consistency policy?
+14. If handling millions of entries, are streaming and memory bounds enforced?
+15. Are "no results" and "mid-scan failure" distinguished to avoid silently dropping data?
+16. Have you tested at least patterns like `*.java`, `*.{java,md}`, `file?.log`, and `file[12].log`?
+17. Have you tested folders with matching extensions, differing filename cases, symlinked files, and hidden files if required?
+18. Have you tested invalid glob syntax and filters throwing `IOException`?
+19. Have you tested across Windows/Linux/macOS if supported, rather than assuming identical filename/glob semantics?
+20. Are partial code snippets clearly distinguished from runnable `main` classes so others can execute them?
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1.** `Files.newDirectoryStream(dir, "*.java")` có đi vào thư mục con không?  
-**Đáp án:** Không. Nó chỉ liệt kê các entry trực tiếp của `dir`.
+**1.** Does `Files.newDirectoryStream(dir, "*.java")` descend into subdirectories?  
+**Answer:** No. It only lists direct entries of `dir`.
 
-**2.** Dùng `**/*.java` có tự bật đệ quy cho DirectoryStream không?  
-**Đáp án:** Không. Dấu sao kép là cú pháp matching, không thay đổi cách API duyệt thư mục.
+**2.** Does using `**/*.java` automatically enable recursion for `DirectoryStream`?  
+**Answer:** No. Double star is matching syntax; it does not change how the API traverses directories.
 
-**3.** `file?.log` khớp `file10.log` không?  
-**Đáp án:** Không; `?` chỉ khớp đúng một ký tự.
+**3.** Does `file?.log` match `file10.log`?  
+**Answer:** No; `?` matches exactly one character.
 
-**4.** Glob `*.{java,md}` có ý nghĩa gì?  
-**Đáp án:** Chọn tên kết thúc `.java` hoặc `.md`.
+**4.** What does the glob `*.{java,md}` mean?  
+**Answer:** Matches names ending with `.java` or `.md`.
 
-**5.** Glob `*.java` có thể trả đường dẫn của thư mục `archive.java` không?  
-**Đáp án:** Có, nếu tên entry khớp. Muốn chỉ file, thêm `Files.isRegularFile`.
+**5.** Can the glob `*.java` return the path of a directory named `archive.java`?  
+**Answer:** Yes, if the entry name matches. To get files only, add `Files.isRegularFile`.
 
-**6.** Dùng `FileSystem.getPathMatcher` có cần tiền tố `glob:` không?  
-**Đáp án:** Có, ví dụ `getPathMatcher("glob:*.java")`. Với `Files.newDirectoryStream(dir, "*.java")` không cần tiền tố.
+**6.** When using `FileSystem.getPathMatcher`, is the `glob:` prefix required?  
+**Answer:** Yes, e.g., `getPathMatcher("glob:*.java")`. With `Files.newDirectoryStream(dir, "*.java")`, no prefix is needed.
 
-**7.** Vì sao nên dùng `matcher.matches(entry.getFileName())` thay vì đưa entire path khi lọc extension?  
-**Đáp án:** Pattern `*.java` mô tả **tên**, còn đường dẫn chứa nhiều thành phần.
+**7.** Why should you call `matcher.matches(entry.getFileName())` instead of passing the entire path when filtering by extension?  
+**Answer:** The `*.java` pattern describes a **name**, whereas a full path contains multiple components.
 
-**8.** Với file `b.TXT` và filter `toLowerCase(Locale.ROOT).endsWith(".txt")`, extension có được chấp nhận không?  
-**Đáp án:** Có, theo logic do ứng dụng định nghĩa.
+**8.** Given a file `b.TXT` and the filter `toLowerCase(Locale.ROOT).endsWith(".txt")`, is the extension accepted?  
+**Answer:** Yes, according to the application-defined logic.
 
-**9.** `Files.isRegularFile(entry, NOFOLLOW_LINKS)` dùng khi nào?  
-**Đáp án:** Khi muốn nhận file thường nhưng không coi symlink tới file là file thường.
+**9.** When is `Files.isRegularFile(entry, NOFOLLOW_LINKS)` used?  
+**Answer:** When you want regular files without treating a symlink to a file as a regular file.
 
-**10.** Filter có thể dùng `Files.size(entry)` không?  
-**Đáp án:** Có. Nó có thể ném `IOException` và nên được gọi sau điều kiện rẻ khác.
+**10.** Can a `Filter` call `Files.size(entry)`?  
+**Answer:** Yes. It can throw `IOException` and should be placed after cheaper conditions.
 
-**11.** Khi `Filter.accept` ném `IOException`, lỗi nào xuất hiện trong vòng lặp?  
-**Đáp án:** `DirectoryIteratorException` có `IOException` làm cause.
+**11.** When `Filter.accept` throws `IOException`, what error appears in the loop?  
+**Answer:** `DirectoryIteratorException` with `IOException` as its cause.
 
-**12.** Glob sai cú pháp như dấu `[` không đóng có thể gây gì?  
-**Đáp án:** `PatternSyntaxException`.
+**12.** What can an invalid glob syntax such as an unclosed `[` cause?  
+**Answer:** `PatternSyntaxException`.
 
-**13.** `DirectoryStream` có bảo đảm thứ tự theo tên không?  
-**Đáp án:** Không. Thu thập rồi sort nếu cần output ổn định.
+**13.** Does `DirectoryStream` guarantee alphabetical order by name?  
+**Answer:** No. Collect and sort if deterministic output is required.
 
-**14.** Có thể gọi `iterator()` hai lần trên cùng một DirectoryStream không?  
-**Đáp án:** Không; lần thứ hai bị `IllegalStateException`.
+**14.** Can `iterator()` be called twice on the same `DirectoryStream`?  
+**Answer:** No; the second call fails with `IllegalStateException`.
 
-**15.** Tạo file mới trong khi đang duyệt có chắc xuất hiện trong kết quả không?  
-**Đáp án:** Không. Iterator weakly consistent, không đảm bảo snapshot hay cập nhật tức thời.
+**15.** If a new file is created during iteration, is it guaranteed to appear in the results?  
+**Answer:** No. The iterator is weakly consistent and does not guarantee a snapshot or immediate updates.
 
-**16.** `Files.list(dir)` có tự đi vào thư mục con không?  
-**Đáp án:** Không. Nó trả Stream entry trực tiếp và cần được close.
+**16.** Does `Files.list(dir)` descend into subdirectories automatically?  
+**Answer:** No. It returns a `Stream` of direct entries and must be closed.
 
-**17.** Muốn tìm toàn cây, dùng gì?  
-**Đáp án:** `Files.walk/find` (Java 8+) hoặc `Files.walkFileTree` (Java 7+) tùy yêu cầu lỗi/duyệt.
+**17.** What should be used to search an entire tree?  
+**Answer:** `Files.walk/find` (Java 8+) or `Files.walkFileTree` (Java 7+) depending on error/traversal needs.
 
-**18.** Glob Java có mặc định bỏ file ẩn theo dấu chấm đầu tên không?  
-**Đáp án:** Không. Dấu chấm đầu tên là ký tự bình thường; trạng thái hidden cần logic riêng.
+**18.** Does Java glob exclude hidden files with leading dots by default?  
+**Answer:** No. A leading dot is a normal character; hidden status requires separate logic.
 
-**19.** Vì sao không nên coi `Files.isRegularFile(entry)==false` luôn là “directory”?  
-**Đáp án:** Entry có thể là symlink, loại khác hoặc không đọc được attributes.
+**19.** Why shouldn't `Files.isRegularFile(entry) == false` always be interpreted as "directory"?  
+**Answer:** The entry could be a symlink, another special type, or have unreadable attributes.
 
-**20.** Có thể bảo đảm một lần lọc trả danh sách tuyệt đối nhất quán khi ứng dụng khác đang thay đổi directory không?  
-**Đáp án:** Không chỉ bằng DirectoryStream. Cần phối hợp nghiệp vụ hoặc snapshot mạnh hơn nếu yêu cầu.
+**20.** Can you guarantee that a single filter pass returns a strictly consistent list while another application is modifying the directory?  
+**Answer:** Not with `DirectoryStream` alone. Stronger business coordination or snapshots are needed if required.
 
-## 20. Nguồn tài liệu chính thức
+## 20. Official References
 
-- [Oracle Java SE 26 — Files.newDirectoryStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): overload không filter, overload `String glob` và overload `DirectoryStream.Filter`.
-- [Oracle Java SE 26 — FileSystem.getPathMatcher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystem.html#getPathMatcher(java.lang.String)): cú pháp glob/regex, `*`, `**`, `?`, `{...}` và `[...]`, case-sensitivity tùy implementation.
-- [Oracle Java SE 26 — DirectoryStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/DirectoryStream.html): một iterator, weakly consistent, không bảo đảm thứ tự, quản lý đóng stream.
-- [Oracle Java SE 26 — DirectoryIteratorException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/DirectoryIteratorException.html): I/O error trong lúc iterator.
-- [Oracle Java SE 26 — LinkOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/LinkOption.html): kiểm tra thuộc tính không theo symbolic links.
-- [Oracle Java SE 26 — Files.isRegularFile, Files.size](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): kiểm tra loại entry và metadata có thể lỗi.
-- [Oracle Java SE 26 — Files.list/walk/find](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): các lựa chọn Stream và duyệt cây.
-- [Oracle Java SE 26 — Files.walkFileTree](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): duyệt cây tệp bằng visitor và kiểm soát lỗi.
-- [Oracle Java SE 7 — Files](https://docs.oracle.com/javase/7/docs/api/java/nio/file/Files.html): xác nhận `newDirectoryStream`/filter/glob đã tồn tại từ Java 7; dùng làm mốc lịch sử, không thay đặc tả hiện hành.
-- [Java Developer — Listing the Content of a Directory](https://dev.java/learn/api/io/java-io/file-system/listing/): hướng dẫn chính thức về DirectoryStream, filtering và glob.
-- [Oracle Java SE 26 — PathMatcher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/PathMatcher.html): khớp một Path với pattern theo FileSystem.
+- [Oracle Java SE 26 — Files.newDirectoryStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): unfiltered overload, `String glob` overload, and `DirectoryStream.Filter` overload.
+- [Oracle Java SE 26 — FileSystem.getPathMatcher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/FileSystem.html#getPathMatcher(java.lang.String)): glob/regex syntax, `*`, `**`, `?`, `{...}`, and `[...]`, implementation-dependent case sensitivity.
+- [Oracle Java SE 26 — DirectoryStream](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/DirectoryStream.html): single iterator, weakly consistent, no ordering guarantee, stream close management.
+- [Oracle Java SE 26 — DirectoryIteratorException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/DirectoryIteratorException.html): I/O error during iteration.
+- [Oracle Java SE 26 — LinkOption](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/LinkOption.html): checking attributes without following symbolic links.
+- [Oracle Java SE 26 — Files.isRegularFile, Files.size](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): checking entry type and metadata that may fail.
+- [Oracle Java SE 26 — Files.list/walk/find](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): Stream and tree-traversal options.
+- [Oracle Java SE 26 — Files.walkFileTree](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/Files.html): traversing file trees with a visitor and error control.
+- [Oracle Java SE 7 — Files](https://docs.oracle.com/javase/7/docs/api/java/nio/file/Files.html): confirms `newDirectoryStream`/filter/glob existed in Java 7; historical milestone, not replacing current specifications.
+- [Java Developer — Listing the Content of a Directory](https://dev.java/learn/api/io/java-io/file-system/listing/): official guide on `DirectoryStream`, filtering, and glob.
+- [Oracle Java SE 26 — PathMatcher](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/file/PathMatcher.html): matching a `Path` against a pattern per `FileSystem`.
 
-**Ghi nhớ:** **Glob** giúp lọc *tên* entry, **`DirectoryStream.Filter<Path>`** giúp lọc theo *nhiều điều kiện*, còn **Files.walk/find/walkFileTree** đảm nhiệm *traversal nhiều cấp*. Với mọi trường hợp, đóng tài nguyên bằng try-with-resources, không dựa vào thứ tự directory stream, xử lý đúng lỗi pattern/I/O và kiểm tra loại file/symlink theo yêu cầu thực tế.
+**Takeaway:** **Glob** filters entry *names*, **`DirectoryStream.Filter<Path>`** filters by *multiple conditions*, and **`Files.walk/find/walkFileTree`** handle *multi-level traversal*. In all cases, close resources with try-with-resources, do not rely on directory stream ordering, handle pattern/I/O errors properly, and check file types/symlinks according to actual requirements.

@@ -1,148 +1,148 @@
-# Chọn tải huấn luyện đại diện cho ứng dụng
+# Choosing a representative training workload for the application
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao AOT cache cần một lần chạy huấn luyện với workload đại diện.
-- Phân biệt dữ liệu về class loading/linking, method profile và object caching.
-- Chọn kịch bản, tỷ lệ request, dữ liệu và mức đồng thời gần với production.
-- Thiết kế training run an toàn cho ứng dụng có side effect như ghi database, gửi email hoặc phát message.
-- Chọn cách tạo cache một bước hoặc tách riêng training và assembly.
-- Kiểm tra cache có tương thích và được JVM nạp trong production hay không.
-- Đo startup, warmup và tài nguyên để xác định workload huấn luyện có đem lại lợi ích thực tế.
+- Explain why an AOT cache requires a training run with a representative workload.
+- Distinguish data about class loading/linking, method profiles, and object caching.
+- Select scenarios, request ratios, data, and concurrency levels close to production.
+- Design a safe training run for applications with side effects such as writing to databases, sending emails, or publishing messages.
+- Choose between single-step cache creation and separating training from assembly.
+- Verify whether the cache is compatible and loaded by the JVM in production.
+- Measure startup, warmup, and resources to determine whether the training workload delivers real benefits.
 
-## 1. Training run có vai trò gì?
+## 1. What is the role of a training run?
 
-AOT cache của HotSpot giúp giảm một phần công việc JVM phải lặp lại khi khởi động ứng dụng. Cache được tạo từ những quan sát thu thập trong một lần chạy ứng dụng trước đó. Lần chạy này gọi là **training run**.
+HotSpot's AOT cache reduces part of the work the JVM must repeat when starting an application. The cache is built from observations collected during a prior application run. This run is called a **training run**.
 
-Trong training run, ứng dụng phải thực sự chạy các luồng xử lý cần được tối ưu. JVM quan sát những lớp được nạp/liên kết, những method được thực thi và các object đủ điều kiện để đưa vào AOT cache. Sau đó, bước assembly tạo cache để những lần chạy sau có thể sử dụng.
+During the training run, the application must actually execute the processing flows to be optimized. The JVM observes which classes are loaded/linked, which methods are executed, and which objects qualify for inclusion in the AOT cache. Afterward, the assembly step builds the cache so subsequent runs can use it.
 
-Training không phải thao tác phân tích source code tĩnh. Nếu một endpoint hoặc một nhánh nghiệp vụ chưa từng chạy trong training, JVM không thể dựa vào lần chạy đó để quan sát đầy đủ lớp và hành vi của nhánh ấy.
+Training is not static source-code analysis. If an endpoint or business branch never runs during training, the JVM cannot rely on that run to fully observe the classes and behavior of that branch.
 
-Ví dụ, nếu training chỉ khởi động một HTTP server rồi gửi một request health check, cache có thể thiếu các lớp và method chỉ được dùng khi người dùng đăng nhập, tìm kiếm, thanh toán hoặc tải báo cáo. Ứng dụng vẫn chạy đúng khi production gọi các chức năng đó, nhưng chúng có thể phải chịu chi phí nạp lớp và warmup như trước.
+For example, if training only starts an HTTP server and sends one health-check request, the cache may miss classes and methods used only when users log in, search, check out, or download reports. The application still runs correctly when production calls those features, but they may still incur class-loading and warmup costs as before.
 
-## 2. Training quan sát ba nhóm hành vi
+## 2. Training observes three groups of behavior
 
-Cần thiết kế workload dựa trên mục tiêu của từng nhóm dữ liệu.
+Design the workload based on the goal of each data group.
 
-| Nhóm | JVM quan sát điều gì? | Workload cần có |
+| Group | What does the JVM observe? | Required workload |
 |---|---|---|
-| Class loading và linking | Lớp nào được nạp, khởi tạo và liên kết trong các luồng xử lý. | Khởi động ứng dụng và gọi các chức năng cần sẵn sàng nhanh. |
-| Method execution profile | Method nào được gọi thường xuyên, nhánh và kiểu thực thi nào xuất hiện trong training. | Chạy đủ lâu các đường xử lý thường gặp với tỷ lệ gần production. |
-| AOT object caching | Một số object heap đủ điều kiện để lưu và tái sử dụng khi khởi động. | Chạy các bước khởi tạo tạo ra object dùng chung, ổn định và có thể tái sử dụng. |
+| Class loading and linking | Which classes are loaded, initialized, and linked across processing flows. | Start the application and invoke features that need to be ready quickly. |
+| Method execution profile | Which methods are called frequently, and which branches and receiver types appear during training. | Run common processing paths long enough at ratios close to production. |
+| AOT object caching | Selected heap objects eligible to be saved and reused at startup. | Execute initialization steps that create shared, stable, and reusable objects. |
 
-JEP 483 (JDK 24) đưa vào AOT class loading và linking. JEP 515 (JDK 25) bổ sung AOT method profiling để profile thu thập trong training có thể được sử dụng sớm hơn khi ứng dụng chạy lại. JEP 516 (JDK 26) mở rộng AOT object caching để hoạt động với mọi garbage collector HotSpot, bao gồm ZGC.
+JEP 483 (JDK 24) introduced AOT class loading and linking. JEP 515 (JDK 25) added AOT method profiling so profiles collected during training can be used earlier when the application runs again. JEP 516 (JDK 26) extended AOT object caching to work with any HotSpot garbage collector, including ZGC.
 
-Method profile từ training là điểm khởi đầu cho JIT, không phải bản biên dịch native cố định cho mọi tình huống. Trong production, JVM vẫn tiếp tục quan sát hành vi thật, profiling và biên dịch lại khi cần. Nếu workload production khác đáng kể với training, JIT vẫn có thể thích nghi, nhưng lợi ích warmup ban đầu có thể giảm.
+Method profiles from training are a starting point for the JIT, not a fixed native compilation for every situation. In production, the JVM continues observing real behavior, profiling, and recompiling as needed. If the production workload differs significantly from training, the JIT can still adapt, though initial warmup benefits may be reduced.
 
-AOT cache không phải snapshot trạng thái nghiệp vụ. Không dùng nó để khôi phục session người dùng, giao dịch, nội dung request, dữ liệu database hoặc trạng thái runtime cần thay đổi giữa các lần chạy.
+An AOT cache is not a snapshot of business state. Do not use it to restore user sessions, transactions, request payloads, database contents, or runtime state that must vary across runs.
 
-## 3. Xác định workload production trước khi huấn luyện
+## 3. Characterizing the production workload before training
 
-Đừng bắt đầu bằng việc chọn một bộ test có sẵn. Trước tiên, hãy xác định ứng dụng thực sự làm gì trong môi trường triển khai.
+Do not start by picking an existing test suite. First, identify what the application actually does in its deployment environment.
 
-Có thể lấy thông tin từ:
+Information can be gathered from:
 
-- Access log, API gateway metrics hoặc request metrics.
-- Phân bố endpoint và tỷ lệ request theo chức năng.
-- Số lượng người dùng đồng thời và thời điểm tải cao.
-- Kích thước payload, kích thước batch và phân bố dữ liệu.
-- Các bước khởi tạo sau startup như kết nối pool, nạp schema, dựng router hoặc nạp metadata.
-- Các consumer, scheduler và background worker hoạt động ngay sau khi service sẵn sàng.
-- Các luồng ít gặp nhưng bắt buộc phải sẵn sàng nhanh, ví dụ xác thực hoặc xử lý giao dịch quan trọng.
+- Access logs, API gateway metrics, or request metrics.
+- Endpoint distribution and request ratios by feature.
+- Concurrent user counts and peak load periods.
+- Payload sizes, batch sizes, and data distributions.
+- Post-startup initialization steps such as connection pooling, schema loading, router construction, or metadata loading.
+- Consumers, schedulers, and background workers that become active right after the service is ready.
+- Infrequent flows that still must be ready quickly, such as authentication or critical transaction processing.
 
-Nên lấy dữ liệu trong một khoảng thời gian đủ đại diện cho chu kỳ sử dụng. Nếu ứng dụng có giờ cao điểm, ngày chốt sổ hoặc batch theo lịch, cần xác định các luồng đó có nằm trong mục tiêu warmup hay không.
+Gather data over a window representative enough of the usage cycle. If the application has peak hours, settlement days, or scheduled batches, determine whether those flows belong in the warmup target.
 
-Không lấy riêng một ngày bất thường, một đợt stress test hoặc một kịch bản kiểm thử hiếm gặp làm đại diện cho toàn bộ production. Workload training cần phản ánh cách ứng dụng thường chạy sau khi khởi động.
+Do not take a single anomalous day, a stress test, or a rare test scenario as representative of all of production. The training workload should reflect how the application normally runs after startup.
 
-## 4. Phân biệt độ phủ class với tỷ lệ method nóng
+## 4. Distinguishing class coverage from hot method ratios
 
-Hai mục tiêu này liên quan nhưng không giống nhau.
+These two goals are related but not identical.
 
-**Độ phủ class loading** cần các luồng xử lý quan trọng được thực thi ít nhất một lần để JVM quan sát các lớp cần dùng. Ví dụ, nếu ứng dụng có endpoint đăng nhập, tìm kiếm và xuất báo cáo, training nên gọi cả ba nếu chúng thuộc phạm vi cần tối ưu startup.
+**Class loading coverage** requires key processing flows to execute at least once so the JVM observes the classes needed. For instance, if an application has login, search, and report-export endpoints, training should call all three if they fall within the startup-optimization scope.
 
-**Method profiling** cần các đường xử lý phổ biến được thực thi đủ thường xuyên để JVM nhận biết method nóng. Gọi mỗi endpoint đúng một lần có thể giúp nạp lớp, nhưng thường không đủ để thể hiện chính xác hành vi thường xuyên của ứng dụng.
+**Method profiling** requires common processing paths to execute frequently enough for the JVM to recognize hot methods. Calling each endpoint once may load the classes, but is usually insufficient to accurately reflect the application's frequent behavior.
 
-Do đó, hãy kết hợp:
+Therefore, combine:
 
-1. Một lượt khởi động với cấu hình production-like.
-2. Các smoke request để đi qua những đường xử lý quan trọng.
-3. Một workload có tỷ lệ request và mức đồng thời gần với production.
-4. Các bước khởi tạo hoặc background task thật sự cần chạy sớm sau startup.
+1. A startup pass with production-like configuration.
+2. Smoke requests to traverse critical processing paths.
+3. A workload with request ratios and concurrency close to production.
+4. Initialization steps or background tasks that genuinely need to run early after startup.
 
-Không cần chạy mọi test case trong test suite. Những test hiếm, framework kiểm thử, mock framework và công cụ chẩn đoán có thể nạp thêm nhiều lớp không được dùng trong production. Việc đưa chúng vào training có thể làm cache lớn và kém tập trung.
+There is no need to run every test case in the test suite. Rare tests, test frameworks, mocking frameworks, and diagnostic tools can load many extra classes not used in production. Including them in training can bloat the cache and make it less focused.
 
-## 5. Xây dựng ma trận workload
+## 5. Building a workload matrix
 
-Một ma trận workload giúp nhóm thống nhất những gì cần được chạy trong training. Ví dụ dưới đây chỉ minh họa cách phân bổ; hãy thay tỷ lệ bằng số liệu của ứng dụng thật.
+A workload matrix helps the team align on what needs to run during training. The example below only illustrates allocation; replace the percentages with metrics from your real application.
 
-| Kịch bản | Tỷ lệ minh họa | Mục đích | Dữ liệu cần đại diện |
+| Scenario | Illustrative share | Purpose | Representative data |
 |---|---:|---|---|
-| Đọc danh sách và chi tiết | 50% | Đường xử lý phổ biến, đọc dữ liệu và serialize response | Kích thước danh sách, số trường, phân trang |
-| Tìm kiếm và lọc | 25% | Query, validation, mapping và xử lý kết quả | Bộ lọc phổ biến, truy vấn ngắn/dài |
-| Ghi hoặc cập nhật | 15% | Validation, transaction và cập nhật object graph | Payload hợp lệ, các trạng thái nghiệp vụ thường gặp |
-| Xác thực và phân quyền | 8% | Security filter, token parsing và authorization | Vai trò, quyền và loại token thường dùng |
-| Báo cáo hoặc chức năng quản trị | 2% | Đường ít gặp nhưng cần nạp lớp đúng | Dữ liệu đại diện, kích thước báo cáo |
+| List and detail reads | 50% | Common path, data reads, and response serialization | List sizes, field counts, pagination |
+| Search and filtering | 25% | Queries, validation, mapping, and result processing | Common filters, short/long queries |
+| Writes or updates | 15% | Validation, transactions, and object graph updates | Valid payloads, common business states |
+| Authentication and authorization | 8% | Security filters, token parsing, and authorization | Common roles, permissions, and token types |
+| Reports or admin features | 2% | Less frequent path that still needs proper class loading | Representative data, report sizes |
 
-Tỷ lệ trong bảng không phải cấu hình tối ưu mặc định. Nếu ứng dụng thực tế có 80% request tìm kiếm, training cũng phải phản ánh điều đó.
+Percentages in the table are not a default optimal configuration. If the real application receives 80% search requests, training must reflect that too.
 
-Mỗi kịch bản nên ghi:
+Each scenario should record:
 
-- Endpoint hoặc entry point được gọi.
-- Số lần gọi và tỷ lệ tương đối.
-- Kích thước và phân bố dữ liệu đầu vào.
-- Mức đồng thời.
-- Các dependency được sử dụng.
-- Những class hoặc module quan trọng cần được đi qua.
-- Side effect có thể xảy ra và cách cô lập chúng.
+- Endpoint or entry point invoked.
+- Call count and relative ratio.
+- Input data size and distribution.
+- Concurrency level.
+- Dependencies exercised.
+- Critical classes or modules that must be traversed.
+- Potential side effects and how they are isolated.
 
-Với ứng dụng không dùng HTTP, hãy thay endpoint bằng message type, command, scheduled job, batch partition hoặc luồng giao diện tương ứng.
+For non-HTTP applications, replace endpoints with the corresponding message types, commands, scheduled jobs, batch partitions, or UI flows.
 
-## 6. Chọn mức đồng thời và thời lượng training
+## 6. Choosing concurrency and training duration
 
-Training không nhất thiết phải mô phỏng tải cực đại. Mục tiêu là thu thập hành vi đại diện, đặc biệt các đường xử lý thường gặp và method nóng.
+Training does not have to simulate peak load. The goal is collecting representative behavior, especially common paths and hot methods.
 
-Khi chọn mức đồng thời, cân nhắc:
+When choosing concurrency, consider:
 
-- Số request đồng thời bình thường.
-- Số worker và thread pool thực tế.
-- Các tác vụ nền khởi chạy cùng thời điểm.
-- Tỷ lệ request đọc/ghi.
-- Các luồng có dùng chung cache, pool hoặc lock.
-- Hành vi khi dependency phản hồi chậm.
+- Normal concurrent request count.
+- Realistic worker counts and thread pools.
+- Background tasks starting at the same time.
+- Read/write request ratio.
+- Flows sharing caches, pools, or locks.
+- Behavior when dependencies respond slowly.
 
-Nếu production thường chạy 20 request đồng thời nhưng training chỉ chạy tuần tự, profile có thể không phản ánh đầy đủ cách ứng dụng được thực thi. Ngược lại, nếu training chạy hàng nghìn request đồng thời trong khi production hiếm khi đạt mức đó, profile có thể bị chi phối bởi workload bất thường.
+If production normally runs 20 concurrent requests while training runs only sequentially, profiles may not adequately reflect how the application executes. Conversely, if training runs thousands of concurrent requests when production rarely reaches that level, profiles may be skewed by an abnormal workload.
 
-Thời lượng training cần đủ để các luồng quan trọng được thực thi và các method thường dùng có cơ hội trở thành hot method. Không có một số phút cố định phù hợp cho mọi ứng dụng. Hãy dựa trên:
+Training duration should be long enough for key flows to execute and frequent methods to have a chance to become hot methods. There is no fixed number of minutes suitable for all applications. Base it on:
 
-- Thời gian startup và khởi tạo thành phần.
-- Số vòng xử lý cần thiết để method profile có ý nghĩa.
-- Mức ổn định của phân bố request.
-- Thời gian và chi phí tạo cache.
-- Khả năng tái hiện workload trong CI hoặc staging.
+- Startup and component initialization time.
+- Number of processing iterations needed for method profiles to be meaningful.
+- Stability of the request distribution.
+- Cache build time and cost.
+- Reproducibility of the workload in CI or staging.
 
-Tránh kéo dài training chỉ để tạo một file cache lớn hơn. Training dài có thể ghi nhận các luồng hiếm hoặc tác vụ một lần không đại diện cho hoạt động thường xuyên. Hãy ưu tiên workload đúng hơn workload dài.
+Avoid extending training solely to produce a larger cache file. Long training runs can record rare flows or one-off tasks unrepresentative of regular activity. Prioritize the right workload over a long workload.
 
-## 7. Training cho ứng dụng có side effect
+## 7. Training applications with side effects
 
-Training run thực thi ứng dụng thật. Vì vậy, nó có thể gửi email, ghi database, tạo đơn hàng, phát message, cập nhật cache hoặc gọi dịch vụ bên ngoài.
+A training run executes the real application. Consequently, it can send emails, write to databases, create orders, publish messages, update caches, or call external services.
 
-Không chạy training tùy tiện trên production data. Hãy chọn một trong các cách sau:
+Do not run training arbitrarily against production data. Choose one of these approaches:
 
-- Dùng staging có cấu hình, schema và dependency gần production.
-- Dùng dữ liệu đã ẩn danh hoặc dữ liệu tổng hợp có hình dạng tương tự production.
-- Dùng tài khoản và namespace riêng để mọi thay đổi có thể xóa hoặc reset.
-- Cô lập email, SMS, payment, message broker và các API ghi dữ liệu ra ngoài.
-- Nếu cần mock dependency, chỉ mock ở ranh giới bên ngoài và bảo đảm đường code ứng dụng quan trọng vẫn được thực thi.
+- Use a staging environment with configuration, schema, and dependencies close to production.
+- Use anonymized or synthetic data shaped similarly to production.
+- Use dedicated accounts and namespaces so all changes can be deleted or reset.
+- Isolate email, SMS, payments, message brokers, and external write APIs.
+- If dependencies must be mocked, mock only at external boundaries and ensure critical application code paths still execute.
 
-Mock không phải lúc nào cũng tốt hơn dependency thật. Một mock framework có thể nạp thêm lớp và làm workload khác với production. Nếu có thể, dùng môi trường kiểm thử có database hoặc service tương thích để giữ đường xử lý gần với production nhưng không gây side effect lên dữ liệu thật.
+Mocks are not always better than real dependencies. A mocking framework can load extra classes and make the workload diverge from production. When possible, use a test environment with a compatible database or service to keep processing paths close to production without causing side effects on real data.
 
-Đặc biệt chú ý các tác vụ không idempotent. Một lần training có thể thực hiện thao tác nhiều lần, vì workload cần lặp request để thu thập profile. Không dùng ID giao dịch thật, không gửi thanh toán thật và không phát message vào topic production nếu chưa có cơ chế cô lập.
+Pay special attention to non-idempotent operations. A training run may execute operations many times because the workload must repeat requests to gather profiles. Do not use real transaction IDs, submit real payments, or publish messages to production topics without isolation mechanisms.
 
-## 8. Ví dụ training cho HTTP service
+## 8. HTTP service training example
 
-Giả sử ứng dụng được đóng gói trong app.jar và có các endpoint:
+Suppose the application is packaged in app.jar and has these endpoints:
 
 - GET /health
 - POST /login
@@ -151,93 +151,93 @@ Giả sử ứng dụng được đóng gói trong app.jar và có các endpoint
 - POST /orders
 - GET /reports/monthly
 
-Một training run có thể được tổ chức như sau:
+A training run can be organized as follows:
 
-1. Khởi động ứng dụng bằng đúng JDK và cấu hình JVM dự kiến dùng ở production.
-2. Chờ ứng dụng hoàn tất startup và readiness.
-3. Gọi health check để xác nhận service sẵn sàng.
-4. Gọi login với nhiều vai trò đại diện.
-5. Gọi danh sách và chi tiết đơn hàng với nhiều kích thước dữ liệu.
-6. Gọi tạo đơn hàng trong môi trường sandbox để đi qua validation, transaction và mapping.
-7. Gọi báo cáo với dữ liệu đại diện nếu đây là chức năng cần tối ưu.
-8. Phát một workload có tỷ lệ request tương tự production và mức đồng thời phù hợp.
-9. Dừng ứng dụng theo quy trình graceful shutdown để hoàn tất training và tạo cache.
+1. Start the application with the exact JDK and JVM configuration intended for production.
+2. Wait for the application to finish startup and readiness.
+3. Call the health check to confirm the service is ready.
+4. Call login across multiple representative roles.
+5. Call order list and detail endpoints with varying data sizes.
+6. Call order creation in a sandbox environment to exercise validation, transactions, and mapping.
+7. Call reports with representative data if this is a feature to optimize.
+8. Replay a workload with request ratios similar to production and appropriate concurrency.
+9. Stop the application using graceful shutdown to complete training and build the cache.
 
-Không cần gọi health endpoint hàng nghìn lần nếu nó không đại diện cho workload thực tế. Cũng không nên chỉ gọi health endpoint rồi kết luận cache đã bao phủ các đường nghiệp vụ.
+Do not call the health endpoint thousands of times if it does not represent the real workload. Nor should you call only the health endpoint and conclude the cache covers business paths.
 
-Nếu service có consumer, scheduler hoặc background worker, hãy xác định chúng có chạy ngay khi ứng dụng khởi động hay không. Chỉ đưa chúng vào training nếu hành vi đó tương ứng với production và các side effect đã được cô lập.
+If the service has consumers, schedulers, or background workers, determine whether they start immediately upon application startup. Include them in training only if that behavior matches production and side effects are isolated.
 
-## 9. Ví dụ training cho batch và message consumer
+## 9. Batch and message consumer training examples
 
 ### Batch application
 
-Với batch application, workload đại diện có thể gồm:
+For a batch application, a representative workload may include:
 
-- Đọc một tập dữ liệu có kích thước gần mức thông thường.
-- Thực hiện parse, validate và transform.
-- Ghi kết quả vào một đích kiểm thử.
-- Xử lý một số bản ghi lỗi đại diện nếu đây là đường xử lý quan trọng.
+- Reading a dataset sized close to typical levels.
+- Performing parsing, validation, and transformation.
+- Writing results to a test destination.
+- Handling several representative error records if that is an important processing path.
 
-Không nhất thiết chạy toàn bộ dataset production. Chọn mẫu dữ liệu có đủ các kiểu record và nhánh xử lý thường gặp. Nếu chỉ chạy một record đơn giản, những lớp và method chỉ dùng ở các record khác có thể không được quan sát.
+You do not necessarily have to run the entire production dataset. Pick a data sample containing all common record types and processing branches. If only a single simple record runs, classes and methods used only for other records may not be observed.
 
 ### Message consumer
 
-Với consumer, gửi các loại message phổ biến theo tỷ lệ thực tế:
+For a consumer, send common message types in realistic proportions:
 
-- Message hợp lệ thường gặp.
-- Message có payload lớn hoặc nhiều trường.
-- Message cần gọi dependency.
-- Message có lỗi định dạng nếu nhánh xử lý lỗi là một phần quan trọng của runtime.
+- Common valid messages.
+- Messages with large payloads or many fields.
+- Messages requiring dependency calls.
+- Malformed messages if the error-handling branch is an important part of runtime.
 
-Dùng topic, queue hoặc broker riêng. Không replay message production vào consumer training nếu việc xử lý có thể tạo side effect không thể đảo ngược.
+Use dedicated topics, queues, or brokers. Do not replay production messages into a training consumer if processing could produce irreversible side effects.
 
-## 10. Quan sát training bằng class log và JFR
+## 10. Observing training with class logs and JFR
 
-Sau khi thiết kế workload, cần xác nhận ứng dụng đã đi qua những lớp và method mong muốn.
+After designing the workload, verify that the application traversed the intended classes and methods.
 
-### Theo dõi class loading
+### Tracking class loading
 
-Có thể dùng:
+You can use:
 
 ~~~bash
 java -verbose:class -XX:AOTMode=record -XX:AOTConfiguration=app.aotconfig -jar app.jar
 ~~~
 
-Output giúp quan sát các class được nạp trong training. Log có thể rất lớn, nên lưu vào file và lọc theo package hoặc nhóm chức năng cần kiểm tra.
+The output lets you observe classes loaded during training. Logs can be very large, so save them to a file and filter by the packages or feature groups to inspect.
 
-Một lựa chọn khác là JFR với event class loading. JFR có thể giúp xem thời điểm class được nạp và các method được sample trong quá trình training. Dùng JDK Mission Control hoặc công cụ JFR tương ứng để xem Hot Methods và Call Tree.
+Another option is JFR with class-loading events. JFR helps show when classes are loaded and which methods are sampled during training. Use JDK Mission Control or the corresponding JFR tooling to view Hot Methods and the Call Tree.
 
-### Theo dõi method nóng
+### Tracking hot methods
 
-Method profile có ý nghĩa khi các đường xử lý thường gặp thực sự được thực thi. Dùng JFR để xác định method nào chiếm nhiều thời gian CPU hoặc được gọi thường xuyên. Nếu method quan trọng không xuất hiện, hãy kiểm tra:
+Method profiles are meaningful when common processing paths actually execute. Use JFR to see which methods consume significant CPU time or are called frequently. If an important method is missing, check:
 
-- Workload có gọi đúng chức năng không?
-- Dữ liệu có đi qua nhánh mong muốn không?
-- Thời lượng training có đủ không?
-- Có cấu hình feature flag làm tắt đường xử lý không?
-- Dependency mock có bỏ qua phần code cần được quan sát không?
+- Did the workload invoke the right feature?
+- Did the data take the expected branch?
+- Was the training duration long enough?
+- Did a feature-flag configuration disable that processing path?
+- Did a mocked dependency bypass the code that needed to be observed?
 
-JFR và class log là công cụ chẩn đoán; bản thân việc ghi JFR không thay thế AOT training. Hãy tránh dùng cấu hình profiler nặng trong phép đo hiệu năng cuối cùng vì instrumentation có thể làm thay đổi hành vi và tài nguyên.
+JFR and class logs are diagnostic tools; recording JFR itself does not replace AOT training. Avoid heavy profiler configurations during final performance measurements because instrumentation can alter behavior and resource usage.
 
-## 11. Tạo AOT cache sau khi chọn workload
+## 11. Creating the AOT cache after selecting the workload
 
-### Cách một bước: training và assembly tự động
+### One-step approach: automatic training and assembly
 
-JDK 26 hỗ trợ cách tạo cache bằng một lệnh:
+JDK 26 supports creating the cache with a single command:
 
 ~~~bash
 java -XX:AOTCacheOutput=app.aot -jar app.jar
 ~~~
 
-Ở chế độ mặc định AOTMode=auto, khi chỉ định AOTCacheOutput, JVM chuyển sang training mode. Ứng dụng chạy với workload huấn luyện. Khi tiến trình kết thúc, JVM khởi chạy một JVM thứ hai để assembly và ghi file app.aot.
+In the default AOTMode=auto mode, when AOTCacheOutput is specified, the JVM switches to training mode. The application runs with the training workload. When the process exits, the JVM launches a second JVM to perform assembly and write app.aot.
 
-Vì vậy, với một service chạy liên tục, hãy có cách kết thúc training run có kiểm soát sau khi workload đã hoàn tất. Không để tiến trình training chạy mãi và chờ cache tự xuất hiện.
+Therefore, for a continuously running service, provide a controlled way to end the training run after the workload finishes. Do not leave the training process running indefinitely waiting for the cache to appear on its own.
 
-Cách một bước tiện lợi, nhưng JVM assembly sử dụng thêm tài nguyên. Theo hướng dẫn của Inside Java, tiến trình assembly có thể dùng heap cùng kích thước với heap training; môi trường cần tính đến mức bộ nhớ đỉnh gần gấp đôi heap đã cấu hình. Nếu máy/container bị giới hạn RAM, việc tạo cache có thể thất bại do thiếu tài nguyên.
+The one-step approach is convenient, but the assembly JVM uses additional resources. Per Inside Java guidance, the assembly process can use a heap of the same size as the training heap; the environment needs to account for peak memory near double the configured heap. If the machine or container is RAM-constrained, cache creation may fail due to insufficient resources.
 
-### Cách ba giai đoạn: tách training và assembly
+### Three-phase approach: separating training and assembly
 
-Nếu cần kiểm soát tài nguyên hoặc muốn assembly trên một máy mạnh hơn, tách riêng hai bước:
+If you need tighter resource control or want to run assembly on a larger machine, separate the two steps:
 
 Training:
 
@@ -251,116 +251,116 @@ Assembly:
 java -XX:AOTMode=create -XX:AOTConfiguration=app.aotconfig -XX:AOTCache=app.aot -cp app.jar
 ~~~
 
-Trong bước training, chạy ứng dụng và workload đại diện rồi kết thúc tiến trình. JVM ghi dữ liệu quan sát vào app.aotconfig.
+In the training step, run the application and representative workload, then terminate the process. The JVM writes observed data to app.aotconfig.
 
-Trong bước assembly, JVM đọc file cấu hình và tạo app.aot. Bản thân ứng dụng không được thực thi ở giai đoạn assembly.
+In the assembly step, the JVM reads the configuration file and produces app.aot. The application itself is not executed during the assembly phase.
 
-Có thể chạy training trên một instance có cùng hệ điều hành và kiến trúc CPU với production, sau đó assembly trên instance lớn hơn cùng nền tảng. Cách này hữu ích khi máy training có ít RAM nhưng workload cần phản ánh môi trường triển khai.
+You can run training on an instance with the same OS and CPU architecture as production, and then run assembly on a larger instance on the same platform. This is useful when the training machine has limited RAM but the workload needs to reflect the deployment environment.
 
 ### Production run
 
-Khi triển khai, trỏ JVM tới cache:
+At deployment, point the JVM to the cache:
 
 ~~~bash
 java -XX:AOTCache=app.aot -jar app.jar
 ~~~
 
-Ở chế độ mặc định auto, JVM cố gắng nạp cache. Nếu cache không tương thích, JVM tiếp tục chạy ứng dụng mà không dùng cache. Đây là hành vi phù hợp cho production vì AOT cache là tối ưu hóa, không phải điều kiện để ứng dụng hoạt động đúng.
+In the default auto mode, the JVM tries to load the cache. If the cache is incompatible, the JVM continues running the application without using the cache. This is the right behavior for production because AOT cache is an optimization, not a requirement for correct operation.
 
-Khi cần kiểm tra fail-fast trong môi trường test, có thể dùng:
+When fail-fast verification is needed in a test environment, you can use:
 
 ~~~bash
 java -XX:AOTMode=on -XX:AOTCache=app.aot -Xlog:aot -jar app.jar
 ~~~
 
-Chế độ on báo lỗi và dừng nếu cache không thể được nạp. Không nên bật chế độ này một cách vô thức trong production nếu môi trường có thể thêm JVM option hoặc agent ngoài dự kiến.
+The on mode reports an error and stops if the cache cannot be loaded. Do not enable this mode blindly in production if the environment can inject unexpected JVM options or agents.
 
-## 12. Điều kiện để training và production tương thích
+## 12. Compatibility conditions between training and production
 
-AOT cache gắn với ứng dụng và môi trường cụ thể. Trước khi tạo cache, cần xác nhận:
+An AOT cache is tied to a specific application and environment. Before creating the cache, confirm:
 
-- Cùng JDK release; nên giữ cùng bản phân phối và build trong quy trình tạo và sử dụng cache.
-- Cùng hệ điều hành và kiến trúc CPU.
-- Cùng artifact ứng dụng và dependency tương ứng.
-- Classpath, JAR hoặc module path được khai báo nhất quán.
-- Các JVM option có ảnh hưởng tới AOT cache tương thích giữa training, assembly và production.
-- Các agent hoặc công cụ biến đổi class không làm thay đổi cấu trúc class theo cách cache không hỗ trợ.
+- Same JDK release; keep the same distribution and build across cache creation and usage.
+- Same operating system and CPU architecture.
+- Same application artifact and corresponding dependencies.
+- Classpath, JARs, or module path declared consistently.
+- JVM options affecting the AOT cache are compatible across training, assembly, and production.
+- Agents or class-transforming tools do not alter class structures in a way the cache does not support.
 
-AOT cache được tạo cho một ứng dụng cụ thể theo classpath, -jar hoặc module path. Khi đổi artifact, thêm hoặc nâng cấp thư viện, thay JDK release, chuyển OS/CPU architecture hoặc thay đổi cấu hình không tương thích, hãy tạo lại cache.
+An AOT cache is created for a specific application by classpath, -jar, or module path. When changing artifacts, adding or upgrading libraries, switching JDK releases, changing OS/CPU architecture, or modifying incompatible configuration, regenerate the cache.
 
-Với classpath, nên dùng danh sách JAR xác định rõ thay vì wildcard, thư mục hoặc nested JAR. Production classpath phải bao gồm các thành phần đã được training ghi nhận. Giữ nguyên timestamp của JAR trong quy trình training/assembly nếu build pipeline cần tái sử dụng cùng artifact.
+For the classpath, prefer an explicit list of JARs rather than wildcards, directories, or nested JARs. The production classpath must include the components recorded during training. Preserve JAR timestamps across training/assembly if the build pipeline needs to reuse the same artifacts.
 
-Một số JVMTI agent hoặc class transformation có thể làm cache không sử dụng được. Nếu JVM bỏ qua cache, hãy kiểm tra AOT log thay vì giả định cache vẫn có tác dụng.
+Some JVMTI agents or class transformations can render the cache unusable. If the JVM skips the cache, inspect the AOT logs rather than assuming the cache is still taking effect.
 
-## 13. Liên hệ với GC trong JDK 26
+## 13. Relation to GC in JDK 26
 
-JDK 26 có JEP 516 – Ahead-of-Time Object Caching with Any GC. Trước thay đổi này, cách biểu diễn object trong AOT cache bị ràng buộc với garbage collector và cấu hình heap nhất định. JDK 26 bổ sung định dạng object cache độc lập với GC, cho phép AOT object caching hoạt động với các collector HotSpot, bao gồm ZGC.
+JDK 26 includes JEP 516 – Ahead-of-Time Object Caching with Any GC. Before this change, object representation in the AOT cache was tied to specific garbage collectors and heap configurations. JDK 26 adds a GC-independent object cache format, allowing AOT object caching to work with any HotSpot collector, including ZGC.
 
-Điều này có ý nghĩa khi chọn workload:
+What this means for workload selection:
 
-- Nếu production dùng ZGC vì yêu cầu độ trễ thấp, vẫn có thể dùng AOT cache.
-- Nếu production dùng G1 hoặc collector khác, vẫn cần đo startup và warmup trên collector mục tiêu.
-- Không nên đổi GC chỉ để làm cache tương thích.
-- Hãy dùng cấu hình GC gần production trong training để đánh giá sát hơn hành vi triển khai, dù JEP 516 đã mở rộng khả năng tương thích object cache.
+- If production uses ZGC for low-latency requirements, AOT cache can still be used.
+- If production uses G1 or another collector, still measure startup and warmup on the target collector.
+- Do not switch GCs solely to make the cache compatible.
+- Use a GC configuration close to production during training to more accurately evaluate deployment behavior, even though JEP 516 broadened object cache compatibility.
 
-AOT cache có thể dùng dạng object GC-specific để memory-map nhanh hoặc dạng GC-agnostic/streamable để dựng object theo GC đang chạy. Định dạng streamable có thể cần thêm CPU khi khởi động; hãy để JVM chọn mặc định trước, chỉ ép tùy chọn nâng cao sau khi benchmark chứng minh có lợi.
+The AOT cache can use a GC-specific object format for fast memory mapping or a GC-agnostic/streamable format to materialize objects for the running GC. The streamable format can require extra CPU at startup; let the JVM pick the default first, and only force advanced options after benchmarks prove a benefit.
 
-## 14. Đánh giá training có đại diện hay không
+## 14. Evaluating whether training is representative
 
-Không thể xác nhận workload tốt chỉ vì file .aot đã được tạo. Hãy đánh giá bằng hai nhóm bằng chứng.
+You cannot confirm a good workload merely because the .aot file was created. Evaluate using two kinds of evidence.
 
-**Bằng chứng về độ phủ:**
+**Coverage evidence:**
 
-- Các lớp khởi động quan trọng xuất hiện trong class loading log hoặc JFR.
-- Các endpoint, message type và background task thuộc phạm vi tối ưu đã được thực thi.
-- Method quan trọng xuất hiện trong profile theo kỳ vọng.
-- Không có nhiều lớp của test framework, mock hoặc công cụ chẩn đoán không cần thiết trong production.
+- Important startup classes appear in class-loading logs or JFR.
+- Endpoints, message types, and background tasks within the optimization scope were executed.
+- Key methods appear in profiles as expected.
+- Not many classes from test frameworks, mocks, or diagnostic tools unnecessary in production are present.
 
-**Bằng chứng về hiệu năng:**
+**Performance evidence:**
 
-- So sánh startup-to-ready giữa chạy không cache và chạy có cache.
-- Đo warmup tới ngưỡng throughput/latency mục tiêu.
-- Đo nhiều lần với cùng artifact, JDK, CPU, RAM và JVM options.
-- Thử cả cold start và warm start nếu môi trường có khác biệt về filesystem page cache.
-- Theo dõi CPU, heap, RSS và thời gian assembly.
-- Kiểm tra cache thực sự được JVM nạp bằng AOT log.
+- Compare startup-to-ready between uncached and cached runs.
+- Measure warmup to target throughput/latency thresholds.
+- Measure multiple times with the exact same artifact, JDK, CPU, RAM, and JVM options.
+- Test both cold start and warm start if the environment differs in filesystem page cache state.
+- Track CPU, heap, RSS, and assembly time.
+- Verify the JVM actually loads the cache via AOT logs.
 
-Không chỉ đo thời gian tới hàm main. Với server, mốc quan trọng là khi readiness báo ứng dụng có thể nhận request. Nếu AOT làm startup nhanh hơn nhưng request đầu tiên vẫn chậm vì method chưa được profile, cần bổ sung workload cho đường xử lý đó.
+Do not measure only time to `main`. For servers, the key milestone is when readiness signals that the application can accept requests. If AOT makes startup faster yet the first request remains slow because methods were not profiled, add workload coverage for that path.
 
-## 15. Những lỗi chọn workload thường gặp
+## 15. Common workload selection mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Chỉ chạy health check | Cache thiếu class và method của luồng nghiệp vụ | Gọi các endpoint và chức năng quan trọng |
-| Chạy toàn bộ test suite | Nạp nhiều lớp test/mock không dùng trong production | Chọn smoke và integration scenario có mục tiêu |
-| Dùng tỷ lệ request không giống production | Method profile lệch so với runtime thật | Dựa vào metrics/log thực tế để phân bổ workload |
-| Training quá ngắn | Method nóng chưa được quan sát đủ | Tăng thời gian có kiểm soát, kiểm tra JFR |
-| Training stress test cực đại | Profile có thể bị chi phối bởi tải bất thường | Dùng workload thường gặp và thêm kịch bản tải cao nếu thật sự quan trọng |
-| Chạy trên dữ liệu production có side effect | Giao dịch, email hoặc message bị tạo lặp | Dùng staging/sandbox và dữ liệu an toàn |
-| Thay artifact sau training | Cache không còn tương ứng với ứng dụng | Tạo lại cache từ đúng artifact release |
-| Chỉ nhìn thấy file .aot | Có thể cache không tương thích hoặc bị JVM bỏ qua | Dùng AOT log và kiểm tra production run |
-| Bắt buộc AOTMode=on trong mọi môi trường | Ứng dụng có thể dừng khi cache không dùng được | Dùng auto ở production, on cho kiểm tra fail-fast |
+| Running only health checks | Cache lacks classes and methods of business flows | Invoke key endpoints and features |
+| Running the entire test suite | Loads many test/mock classes unused in production | Pick targeted smoke and integration scenarios |
+| Using request ratios unlike production | Method profiles skew away from real runtime | Use real metrics/logs to allocate workload |
+| Training too short | Hot methods are not observed sufficiently | Increase duration in a controlled way, check JFR |
+| Training with peak stress tests | Profiles can be dominated by abnormal load | Use typical workloads and add high-load scenarios only if truly important |
+| Running on production data with side effects | Transactions, emails, or messages generated repeatedly | Use staging/sandbox and safe data |
+| Changing artifacts after training | Cache no longer matches the application | Regenerate the cache from the exact release artifact |
+| Looking only at `.aot` file presence | Cache may be incompatible or skipped by the JVM | Use AOT logs and verify the production run |
+| Enforcing AOTMode=on everywhere | Application may fail to start when cache cannot be used | Use auto in production, on for fail-fast checks |
 
-## 16. Checklist trước khi phát hành cache
+## 16. Pre-release cache checklist
 
-- [ ] Workload được xây dựng từ dữ liệu sử dụng thực tế hoặc mô hình production đã được xác nhận.
-- [ ] Các đường startup và chức năng quan trọng đã được thực thi.
-- [ ] Tỷ lệ request, kích thước dữ liệu và mức đồng thời phù hợp.
-- [ ] Side effect được cô lập; không dùng dữ liệu hoặc tài khoản production để tạo giao dịch thử.
-- [ ] Không nạp thừa test framework, mock framework hoặc công cụ không chạy trong production.
-- [ ] Đã kiểm tra class loading và method profile bằng log/JFR.
-- [ ] Training và production dùng cùng JDK release, OS và CPU architecture.
-- [ ] Artifact và classpath/module path được giữ nhất quán.
-- [ ] Đã tính đủ bộ nhớ cho giai đoạn assembly.
-- [ ] Đã xác nhận JVM thực sự nạp cache bằng AOT log.
-- [ ] Đã benchmark startup-to-ready, warmup, CPU và memory với baseline không cache.
-- [ ] Có quy trình tạo lại cache khi build hoặc dependency thay đổi.
+- [ ] Workload built from real usage data or a validated production model.
+- [ ] Startup paths and critical features executed.
+- [ ] Request ratios, data sizes, and concurrency levels are appropriate.
+- [ ] Side effects isolated; no production data or accounts used to generate test transactions.
+- [ ] No excess loading of test frameworks, mocking frameworks, or tools not run in production.
+- [ ] Class loading and method profiles verified via logs/JFR.
+- [ ] Training and production use the same JDK release, OS, and CPU architecture.
+- [ ] Artifacts and classpath/module path kept consistent.
+- [ ] Sufficient memory accounted for during the assembly phase.
+- [ ] Verified via AOT logs that the JVM actually loads the cache.
+- [ ] Benchmarked startup-to-ready, warmup, CPU, and memory against an uncached baseline.
+- [ ] Process in place to regenerate the cache when builds or dependencies change.
 
-## Kết luận
+## Conclusion
 
-Training run quyết định những lớp, method profile và object nào có thể được chuẩn bị cho AOT cache. Một workload tốt phải phản ánh cả đường khởi động lẫn các chức năng thực tế, với tỷ lệ request, dữ liệu và mức đồng thời gần production. Chỉ chạy health check thường không đủ; chạy toàn bộ test suite hoặc stress test không đại diện cũng có thể làm cache kém tập trung. Hãy dùng ma trận workload dựa trên metrics, cô lập side effect, kiểm tra class loading và method nóng bằng JFR, sau đó xác nhận cache được nạp và cải thiện startup/warmup trên đúng môi trường triển khai. JDK 26 hỗ trợ AOT object caching với mọi GC theo JEP 516; AOT cache vẫn là tối ưu hóa phụ thuộc ứng dụng, JDK và nền tảng, nên cần được tạo lại khi các yếu tố đó thay đổi.
+The training run determines which classes, method profiles, and objects can be prepared for the AOT cache. A good workload must reflect both the startup path and real features, with request ratios, data, and concurrency close to production. Running only a health check is usually insufficient; running the entire test suite or an unrepresentative stress test can also make the cache unfocused. Use a metrics-based workload matrix, isolate side effects, inspect class loading and hot methods with JFR, and then confirm the cache loads and improves startup/warmup in the actual deployment environment. JDK 26 supports AOT object caching with any GC under JEP 516; the AOT cache remains an optimization dependent on the application, JDK, and platform, so it must be regenerated whenever those factors change.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 483: Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483)
 - [JEP 514: Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514)

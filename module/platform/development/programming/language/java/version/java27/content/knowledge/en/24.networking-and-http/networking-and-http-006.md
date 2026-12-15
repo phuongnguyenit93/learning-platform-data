@@ -1,14 +1,14 @@
-# WebSocket client và xử lý thông điệp có kiểm soát nhu cầu trong Java 27
+# WebSocket Client and Demand-Controlled Message Handling in Java 27
 
-WebSocket là giao thức trao đổi dữ liệu **hai chiều** qua một kết nối tồn tại lâu dài. Sau khi thiết lập kết nối bằng opening handshake, client và server có thể gửi các thông điệp văn bản, nhị phân và control frame theo cả hai hướng. Nó phù hợp với thông báo thời gian thực, bảng giá trực tuyến, ứng dụng tương tác hay đồng bộ trạng thái.
+WebSocket is a **bidirectional** data exchange protocol over a long-lived connection. After establishing a connection via an opening handshake, client and server can send text messages, binary messages, and control frames in both directions. It fits real-time notifications, live price tickers, interactive apps, and state synchronization.
 
-Trong **Java SE 27**, API WebSocket client tiêu chuẩn nằm trong module `java.net.http`. Khác với cách lập trình callback không giới hạn thông thường, API này có cơ chế **kiểm soát nhu cầu nhận** (*receive demand control*): chương trình phải gọi `WebSocket.request(n)` để cấp quyền gọi các callback nhận dữ liệu. Một đơn vị demand biểu diễn **một lần gọi callback**, không phải một thông điệp hoàn chỉnh hay một số byte cố định.
+In **Java SE 27**, the standard WebSocket client API lives in the `java.net.http` module. Unlike typical unbounded callback programming, this API features **receive demand control**: the program must call `WebSocket.request(n)` to grant permission to invoke receive callbacks. One unit of demand represents **one callback invocation**, not one complete message or a fixed byte count.
 
-Bài học thuộc chương **Mạng và HTTP**, trình bày các API hiện hành của Java 27: `HttpClient`, `WebSocket`, `WebSocket.Builder`, `WebSocket.Listener`, `CompletableFuture`, `CompletionStage` và `ByteBuffer`. Trọng tâm là nhận dữ liệu có kiểm soát, phân mảnh message, an toàn bộ nhớ, xử lý bất đồng bộ, đóng kết nối và thiết kế phù hợp cho hệ thống thực tế.
+This lesson belongs to the **Networking and HTTP** chapter and covers current Java 27 APIs: `HttpClient`, `WebSocket`, `WebSocket.Builder`, `WebSocket.Listener`, `CompletableFuture`, `CompletionStage`, and `ByteBuffer`. Focus areas include demand-controlled reception, message fragmentation, memory safety, asynchronous processing, connection closing, and production-ready design.
 
-## 1. WebSocket khác HTTP request/response thế nào?
+## 1. How Does WebSocket Differ from HTTP Request/Response?
 
-Với HTTP thông thường, client gửi một request và nhận response tương ứng. Với WebSocket, client mở một phiên, sau đó hai bên có thể chủ động gửi nhiều thông điệp.
+With standard HTTP, a client sends one request and receives a matching response. With WebSocket, the client opens a session, after which either side can proactively send multiple messages.
 
 ~~~text
 HTTP:
@@ -17,7 +17,7 @@ Client <-- response --- Server
 
 WebSocket:
 Client --- opening handshake ---> Server
-Client <-- thành công ------------- Server
+Client <-- success ---------------- Server
 Client --- text/binary -----------> Server
 Client <--- text/binary ----------- Server
 Client <--- Ping ------------------ Server
@@ -25,41 +25,41 @@ Client --- Pong ------------------> Server
 Client <--- Close ----------------- Server
 ~~~
 
-WebSocket không đồng nghĩa với HTTP streaming. Nó có framing, phân loại thông điệp, ping/pong và quy trình đóng riêng. WebSocket chỉ vận chuyển payload: **JSON schema, xác thực, quyền truy cập, ID bản tin và quy tắc xử lý** là trách nhiệm của ứng dụng.
+WebSocket is not synonymous with HTTP streaming. It has its own framing, message typing, ping/pong, and close procedure. WebSocket only transports payloads: **JSON schemas, authentication, access control, message IDs, and processing rules** are the application's responsibility.
 
-### 1.1. ws và wss
+### 1.1. ws and wss
 
-| Scheme | Ý nghĩa | Sử dụng |
+| Scheme | Meaning | Usage |
 |---|---|---|
-| `ws://` | WebSocket không được bảo vệ bằng TLS | Phát triển cục bộ hoặc môi trường có bảo vệ khác |
-| `wss://` | WebSocket sử dụng TLS | Kết nối production và truyền dữ liệu nhạy cảm |
+| `ws://` | WebSocket not protected by TLS | Local development or otherwise protected environments |
+| `wss://` | WebSocket using TLS | Production connections and transmitting sensitive data |
 
-Ví dụ:
+Examples:
 
 ~~~text
 ws://localhost:8080/events
 wss://stream.example.org/v1/events
 ~~~
 
-Trong sản phẩm, ưu tiên `wss://` với chứng chỉ TLS hợp lệ. TLS không thay thế xác thực ứng dụng hoặc kiểm tra dữ liệu do server gửi tới.
+In production, prefer `wss://` with valid TLS certificates. TLS does not replace application authentication or validation of server-sent data.
 
-## 2. Bản đồ API Java 27
+## 2. Java 27 API Map
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `HttpClient` | Cung cấp cấu hình HTTP, TLS, proxy và tạo WebSocket builder |
-| `HttpClient.newWebSocketBuilder()` | Tạo `WebSocket.Builder` |
-| `WebSocket.Builder` | Cấu hình timeout, handshake header, subprotocol và URI |
-| `buildAsync(uri, listener)` | Thực hiện thiết lập kết nối, trả `CompletableFuture<WebSocket>` |
-| `WebSocket` | Gửi message, gọi `request(n)`, đóng input/output |
-| `WebSocket.Listener` | Nhận callback mở kết nối, text, binary, ping, pong, close và error |
-| `request(n)` | Cho phép thêm n lần gọi callback nhận |
-| `CompletionStage<?>` | Báo khi dữ liệu callback có thể được WebSocket thu hồi/tái sử dụng |
-| `sendText`, `sendBinary` | Gửi dữ liệu bất đồng bộ |
-| `sendPing`, `sendPong` | Gửi control message |
-| `sendClose`, `abort` | Đóng có bắt tay hoặc đóng đột ngột |
+| `HttpClient` | Provides HTTP, TLS, and proxy config and creates WebSocket builders |
+| `HttpClient.newWebSocketBuilder()` | Creates a `WebSocket.Builder` |
+| `WebSocket.Builder` | Configures timeout, handshake headers, subprotocols, and URI |
+| `buildAsync(uri, listener)` | Establishes connection asynchronously, returning `CompletableFuture<WebSocket>` |
+| `WebSocket` | Sends messages, calls `request(n)`, closes input/output |
+| `WebSocket.Listener` | Receives callbacks for open, text, binary, ping, pong, close, and error |
+| `request(n)` | Permits n additional receive callback invocations |
+| `CompletionStage<?>` | Signals when callback data may be reclaimed/reused by WebSocket |
+| `sendText`, `sendBinary` | Sends data asynchronously |
+| `sendPing`, `sendPong` | Sends control messages |
+| `sendClose`, `abort` | Handshake close or abrupt termination |
 
-Module ứng dụng cần khai báo `requires java.net.http;` khi sử dụng JPMS:
+Application modules must declare `requires java.net.http;` when using JPMS:
 
 ~~~java
 module com.example.websocketclient {
@@ -67,9 +67,9 @@ module com.example.websocketclient {
 }
 ~~~
 
-Chương trình chạy trên class path thông thường không bắt buộc có `module-info.java`.
+Programs running on the regular classpath do not require `module-info.java`.
 
-### 2.1. Khởi tạo kết nối bằng HttpClient
+### 2.1. Initiating a Connection via HttpClient
 
 ~~~java
 import java.net.URI;
@@ -83,7 +83,7 @@ HttpClient client = HttpClient.newHttpClient();
 WebSocket.Listener listener = new WebSocket.Listener() {
     @Override
     public void onOpen(WebSocket socket) {
-        System.out.println("Đã kết nối");
+        System.out.println("Connected");
         socket.request(1);
     }
 };
@@ -97,80 +97,80 @@ CompletableFuture<WebSocket> connecting =
                 );
 ~~~
 
-Đây là đoạn minh họa API, **không phải lời khẳng định rằng máy chủ example.org có WebSocket endpoint hoạt động**. Ở ví dụ chạy đầy đủ bên dưới, endpoint sẽ được truyền qua tham số dòng lệnh.
+This snippet illustrates the API and **is not an assertion that example.org runs a live WebSocket endpoint**. In the complete runnable example below, the endpoint is passed via command-line arguments.
 
-`buildAsync` trả future, không trả socket kết nối ngay. Kết nối có thể thất bại vì TCP, TLS, opening handshake, từ chối dịch vụ hoặc hết timeout. `WebSocket.Builder` là đối tượng cấu hình mutable, **không thread-safe** nếu nhiều thread cùng dùng mà không đồng bộ bên ngoài.
+`buildAsync` returns a future, not an immediately connected socket. Connection establishment can fail due to TCP, TLS, the opening handshake, service rejection, or timeout. `WebSocket.Builder` is a mutable configuration object and is **not thread-safe** if used across threads without external synchronization.
 
-### 2.2. Cấu hình opening handshake
+### 2.2. Configuring the Opening Handshake
 
 ~~~java
 WebSocket.Builder builder = client.newWebSocketBuilder()
         .connectTimeout(Duration.ofSeconds(8))
         .subprotocols("chat.v2", "chat.v1");
 
-// Header tùy chỉnh, không được trùng header thuộc protocol:
+// Custom header; must not duplicate protocol-managed headers:
 builder.header("Authorization", "Bearer " + accessToken);
 
 CompletableFuture<WebSocket> connecting =
         builder.buildAsync(uri, listener);
 ~~~
 
-Đoạn trên giả định `client`, `accessToken`, `uri` và `listener` đã có giá trị hợp lệ. Chỉ gửi token tới endpoint đã xác thực và cho phép. `header` từ chối các header do WebSocket protocol tự quản lý. Sau kết nối, `socket.getSubprotocol()` trả subprotocol đã được chấp nhận, hoặc chuỗi rỗng nếu không có.
+This snippet assumes `client`, `accessToken`, `uri`, and `listener` already hold valid values. Send tokens only to authenticated, permitted endpoints. `header` rejects headers managed by the WebSocket protocol itself. Once connected, `socket.getSubprotocol()` returns the negotiated subprotocol, or an empty string if none was chosen.
 
-**Connect timeout chỉ áp dụng cho giai đoạn thiết lập**, không phải idle timeout hay timeout xử lý từng message. Các loại timeout này cần cấu hình/triển khai riêng.
+**Connect timeout applies only to the setup phase**, not to idle timeouts or per-message processing timeouts. Those timeouts must be configured/implemented separately.
 
-## 3. WebSocket.Listener và vòng đời nhận dữ liệu
+## 3. WebSocket.Listener and the Receive Lifecycle
 
-Callback của một kết nối:
+Callbacks of a connection:
 
 ~~~text
 buildAsync(...)
       |
    onOpen()
       |
-      +------ onText(...) hoặc onBinary(...)
-      |                   (có thể nhiều fragment)
-      +------ onPing(...) hoặc onPong(...)
+      +------ onText(...) or onBinary(...)
+      |                   (possibly multiple fragments)
+      +------ onPing(...) or onPong(...)
       |
-   onClose(...) HOẶC onError(...)
+   onClose(...) OR onError(...)
       |
-   Không có callback nào khác từ WebSocket đó
+   No further callbacks from that WebSocket
 ~~~
 
-| Callback | Sự kiện | Tốn receive demand? |
+| Callback | Event | Consumes Receive Demand? |
 |---|---|---|
-| `onOpen` | Kết nối được mở | Không |
-| `onText` | Nhận một phần text | Có |
-| `onBinary` | Nhận một phần binary | Có |
-| `onPing` | Nhận Ping | Có |
-| `onPong` | Nhận Pong | Có |
-| `onClose` | Nhận Close | Có |
-| `onError` | Lỗi kết nối hoặc xử lý listener | Không |
+| `onOpen` | Connection opened | No |
+| `onText` | Received a text part | Yes |
+| `onBinary` | Received a binary part | Yes |
+| `onPing` | Received Ping | Yes |
+| `onPong` | Received Pong | Yes |
+| `onClose` | Received Close | Yes |
+| `onError` | Connection or listener error | No |
 
-`onClose` đánh dấu input đã đóng; `onError` là thông báo lỗi kết thúc kết nối, có thể được gọi mà **không cần demand**. Với cùng một WebSocket, sau `onClose` hoặc `onError` không có callback listener tiếp theo.
+`onClose` marks input as closed; `onError` is a terminal error notification that can be invoked **without demand**. On a single WebSocket, no further listener callbacks occur after `onClose` or `onError`.
 
-### 3.1. Thứ tự callback và thread safety
+### 3.1. Callback Ordering and Thread Safety
 
-Với **một WebSocket**, các phương thức listener được gọi theo thứ tự, không tái nhập: callback kế tiếp không bắt đầu trước khi callback trước **trả về**. Điều này cho phép dùng một `StringBuilder` nội bộ để ghép các mảnh tuần tự.
+For **one WebSocket**, listener methods are invoked sequentially and non-reentrantly: the next callback does not start before the previous callback **returns**. This allows using an internal `StringBuilder` to assemble sequential fragments.
 
-Tuy nhiên:
+However:
 
-- Callback kế tiếp **có thể được gọi trước khi `CompletionStage` trả về từ callback trước hoàn thành**, nếu còn demand.
-- Không có cam kết mọi callback đều dùng một thread cụ thể.
-- Cùng một listener instance dùng cho **nhiều WebSocket** có thể nhận callback của các connection khác nhau đồng thời.
-- Tác vụ bất đồng bộ do listener tự khởi chạy không tự được bảo vệ bởi cơ chế gọi callback tuần tự.
+- The next callback **may be invoked before the `CompletionStage` returned by the previous callback completes**, if demand remains.
+- There is no guarantee that every callback runs on one specific thread.
+- Sharing a single listener instance across **multiple WebSockets** can cause callbacks from different connections to execute concurrently.
+- Asynchronous tasks launched by the listener are not automatically protected by sequential callback invocation.
 
-Mẫu đơn giản và dễ kiểm soát là **một listener instance cho một kết nối**, mỗi listener sở hữu bộ đệm ghép fragment và trạng thái đóng riêng.
+A simple, controllable pattern is **one listener instance per connection**, with each listener owning its own fragment buffer and close state.
 
-## 4. request(n): kiểm soát nhu cầu nhận
+## 4. request(n): Controlling Receive Demand
 
-WebSocket mới có bộ đếm receive demand bằng 0. Lời gọi:
+A newly opened WebSocket starts with a receive demand counter of 0. Calling:
 
 ~~~java
 socket.request(1);
 ~~~
 
-cộng thêm một đơn vị demand. Mỗi lần WebSocket gọi `onText`, `onBinary`, `onPing`, `onPong` hoặc `onClose`, nó giảm bộ đếm một đơn vị.
+adds one unit of demand. Whenever the WebSocket invokes `onText`, `onBinary`, `onPing`, `onPong`, or `onClose`, it decrements the counter by one.
 
 ~~~text
 demand = 0
@@ -179,22 +179,22 @@ request(1)
     v
 demand = 1
     |
-WebSocket gọi onText(...)
+WebSocket calls onText(...)
     v
 demand = 0
     |
-Listener xử lý và quyết định cấp tiếp
+Listener processes and decides whether to grant more
     |
 request(1)
     v
 demand = 1
 ~~~
 
-Khi demand bằng 0, WebSocket không gọi thêm các callback **nhận**. `onOpen` và `onError` không bị chặn bởi điều kiện này.
+When demand is 0, the WebSocket stops invoking further **receive** callbacks. `onOpen` and `onError` are not gated by this counter.
 
-### 4.1. Demand là số lượt callback, không phải số message
+### 4.1. Demand Counts Callbacks, Not Messages
 
-Giả sử server gửi **một** text message dưới ba phần:
+Suppose the server sends **one** text message in three parts:
 
 ~~~text
 onText("Xin ", false)
@@ -202,11 +202,11 @@ onText("chào ", false)
 onText("Java!", true)
 ~~~
 
-Để nhận trọn message, listener cần **ba lượt callback**. Nếu chỉ request một lần rồi không cấp tiếp demand, nó sẽ nhận phần đầu nhưng không thể trông đợi phần sau tự đến listener.
+To receive the full message, the listener needs **three callback invocations**. If it calls request once and never grants more demand, it receives the first part and cannot expect subsequent parts to arrive on their own.
 
-Ping, Pong và Close cũng dùng một đơn vị demand. Vì vậy, không thể chỉ cấp tiếp ở callback text rồi bỏ qua control message.
+Ping, Pong, and Close also consume one unit of demand each. Therefore, you cannot grant demand only inside text callbacks while neglecting control messages.
 
-### 4.2. Một listener request từng callback
+### 4.2. A Listener Requesting One Callback at a Time
 
 ~~~java
 import java.net.http.WebSocket;
@@ -222,8 +222,8 @@ final class SimpleListener implements WebSocket.Listener {
     public CompletionStage<?> onText(
             WebSocket socket, CharSequence data, boolean last) {
 
-        System.out.println("Nhận phần: " + data);
-        System.out.println("Có phải phần cuối? " + last);
+        System.out.println("Received part: " + data);
+        System.out.println("Is last part? " + last);
 
         socket.request(1);
         return null;
@@ -231,43 +231,43 @@ final class SimpleListener implements WebSocket.Listener {
 }
 ~~~
 
-Đây là ví dụ để học cơ chế cấp demand. Nếu thay phần in bằng đưa dữ liệu vào một hàng đợi **không giới hạn**, ứng dụng vẫn có thể hết RAM. `request(1)` không tự đảm bảo rằng hệ thống downstream có đủ tài nguyên.
+This example teaches the demand mechanism. If you replace printing with pushing data into an **unbounded** queue, the application can still run out of RAM. `request(1)` does not automatically guarantee downstream systems have capacity.
 
-### 4.3. request(0) và request(-1) là lỗi
+### 4.3. request(0) and request(-1) Are Errors
 
 ~~~java
-// Các lời gọi sau sẽ ném IllegalArgumentException:
+// The following calls throw IllegalArgumentException:
 // socket.request(0);
 // socket.request(-1);
 
 socket.request(1);
 ~~~
 
-Tham số phải lớn hơn 0. Gọi nhiều lần `request(n)` cộng thêm demand; không cần mỗi lần bằng 1, nhưng cửa sổ demand nhỏ giúp dễ phân tích bộ nhớ khi downstream chậm.
+The argument must be greater than 0. Calling `request(n)` multiple times accumulates demand; the increment need not always be 1, though a small demand window makes memory usage easier to reason about when downstream processing is slow.
 
-### 4.4. Vì sao không cấp demand vô hạn?
+### 4.4. Why Not Grant Infinite Demand?
 
-Dữ liệu nhận có thể cần giải mã, kiểm tra schema, ghi xuống database, chạy thuật toán hoặc đẩy vào một queue. Một cửa sổ demand rất lớn không phải là giới hạn byte, không tạo ra tốc độ xử lý cao hơn và cũng không ngăn bộ nhớ tăng nếu callback tiếp tục tạo công việc bất đồng bộ.
+Incoming data may require decoding, schema validation, database writes, computation, or queueing. A massive demand window is not a byte cap, does not increase processing throughput, and does not prevent memory growth if callbacks keep spawning asynchronous work.
 
-Chiến lược an toàn thường là:
+A safe strategy is usually:
 
-1. Nhận đủ một message theo các fragment.
-2. Giới hạn kích thước đã ghép.
-3. Đưa message hoàn chỉnh sang một bước xử lý có giới hạn.
-4. **Chỉ request tiếp sau khi downstream chấp nhận/hoàn thành công việc**.
+1. Receive a complete message across its fragments.
+2. Bound the assembled size.
+3. Hand the complete message off to a bounded processing step.
+4. **Request more only after downstream accepts or completes the work.**
 
-## 5. CompletionStage khác request(n)
+## 5. CompletionStage Differs from request(n)
 
-`onText`, `onBinary`, `onPing` và `onPong` trả `CompletionStage<?>`, hoặc có thể trả `null`.
+`onText`, `onBinary`, `onPing`, and `onPong` return a `CompletionStage<?>`, or may return `null`.
 
-| Cơ chế | Chức năng |
+| Mechanism | Function |
 |---|---|
-| `socket.request(n)` | Cấp quyền WebSocket gọi thêm n callback nhận |
-| `CompletionStage` của callback | Thông báo thời điểm WebSocket có thể thu hồi/tái sử dụng dữ liệu mà callback nhận |
+| `socket.request(n)` | Grants permission for the WebSocket to invoke n more receive callbacks |
+| Callback `CompletionStage` | Signals when the WebSocket may reclaim/reuse the data passed to that callback |
 
-**Completing một `CompletionStage` không tự tăng demand.** Gọi `request(1)` cũng không buộc WebSocket phải đợi `CompletionStage` trước đó hoàn tất trước khi gọi callback tiếp theo.
+**Completing a `CompletionStage` does not increase demand.** Likewise, calling `request(1)` does not force the WebSocket to wait for an earlier `CompletionStage` to finish before invoking the next callback.
 
-### 5.1. Trả null khi đã nhận/copy xong
+### 5.1. Returning null Once Received/Copied
 
 ~~~java
 @Override
@@ -282,11 +282,11 @@ public CompletionStage<?> onText(
 }
 ~~~
 
-Trả `null` có nghĩa dữ liệu callback có thể được tái sử dụng **ngay**. `String` được tạo bởi `toString()` tách khỏi vòng đời của `CharSequence` được callback nhận, nên thích hợp để chuyển qua xử lý khác.
+Returning `null` means the callback's data may be reused **immediately**. The `String` produced by `toString()` is independent of the `CharSequence` lifetime passed to the callback, making it safe to pass to other processing.
 
-Không lưu giữ `data` gốc trong queue rồi trả `null`: WebSocket được phép tái sử dụng dữ liệu đó.
+Never retain the raw `data` reference in a queue while returning `null`: the WebSocket is allowed to reuse that data.
 
-### 5.2. CompletionStage chưa hoàn tất không thay thế backpressure
+### 5.2. An Incomplete CompletionStage Does Not Replace Backpressure
 
 ~~~java
 @Override
@@ -308,19 +308,19 @@ public CompletionStage<?> onText(
 }
 ~~~
 
-Đây là ví dụ **khái niệm**. `asyncConsumer` phải được định nghĩa và không được sử dụng `data` sau khi `consumed` hoàn thành. Mặc dù `consumed` còn pending, WebSocket vẫn có thể gọi callback kế tiếp vì `request(1)` đã được cấp.
+This is a **conceptual** example. `asyncConsumer` must be defined and must not touch `data` after `consumed` completes. Even while `consumed` is still pending, the WebSocket can invoke the next callback because `request(1)` was already granted.
 
-Để **không nhận message nghiệp vụ mới trước khi xử lý message hiện tại**, cần giữ demand bằng 0 sau mảnh cuối và chỉ cấp lại khi xử lý thành công.
+To **avoid receiving a new business message before finishing the current one**, leave demand at 0 after the final fragment and grant more only when processing succeeds.
 
-### 5.3. Copy dữ liệu trước khi chuyển thread
+### 5.3. Copy Data Before Crossing Threads
 
-Đối với text:
+For text:
 
 ~~~java
 String copiedText = data.toString();
 ~~~
 
-Đối với binary:
+For binary:
 
 ~~~java
 ByteBuffer readOnly = data.asReadOnlyBuffer();
@@ -328,39 +328,39 @@ byte[] bytes = new byte[readOnly.remaining()];
 readOnly.get(bytes);
 ~~~
 
-Đối với binary, các byte hợp lệ nằm trong phạm vi `position` đến `limit`. Không mặc định gọi `array()`, vì buffer có thể không có backing array hoặc ở chế độ read-only.
+For binary data, valid bytes span from `position` to `limit`. Do not assume `array()` works, because the buffer may lack a backing array or be read-only.
 
-Việc copy giúp tách lifetime của dữ liệu khỏi callback, nhưng **không miễn trừ yêu cầu giới hạn kích thước và tổng số message đang chờ xử lý**.
+Copying decouples data lifetime from the callback, yet **does not remove the need to bound message sizes and total queued messages**.
 
-## 6. onOpen: cấp demand ban đầu
+## 6. onOpen: Granting Initial Demand
 
 ~~~java
 @Override
 public void onOpen(WebSocket socket) {
-    System.out.println("Kết nối đã mở");
+    System.out.println("Connection opened");
     socket.request(1);
 }
 ~~~
 
-Implementation mặc định của `onOpen` gọi `request(1)`. Nếu bạn override `onOpen` mà không tự gọi `request` hoặc không gọi default implementation, hành vi đó không còn nữa. Kết nối có thể mở thành công nhưng các callback nhận sẽ không được phát cho đến khi có demand, trừ `onError`.
+The default `onOpen` implementation calls `request(1)`. If you override `onOpen` without calling `request` or invoking the default implementation, that behavior disappears. The connection opens successfully, yet no receive callbacks will fire until demand is granted, except `onError`.
 
-Nếu hệ thống chưa sẵn sàng nhận, có thể trì hoãn `request`, nhưng phải có chính sách deadline/hủy rõ ràng nếu tình trạng này kéo dài.
+If the system is not yet ready to receive, `request` can be deferred, provided a clear deadline/cancellation policy handles prolonged delays.
 
-## 7. onText: ghép fragment bằng cờ last
+## 7. onText: Reassembling Fragments via the last Flag
 
-Callback:
+The callback:
 
 ~~~java
 CompletionStage<?> onText(
         WebSocket socket, CharSequence data, boolean last)
 ~~~
 
-có thể được gọi nhiều lần cho cùng một message:
+can be invoked multiple times for a single message:
 
-- `last == false`: còn dữ liệu tiếp theo của message.
-- `last == true`: phần cuối của message.
+- `last == false`: more fragments follow for this message.
+- `last == true`: final fragment of the message.
 
-Ví dụ ghép mảnh:
+Fragment assembly example:
 
 ~~~java
 import java.net.http.WebSocket;
@@ -383,7 +383,7 @@ final class JoinTextListener implements WebSocket.Listener {
         if (last) {
             String message = parts.toString();
             parts.setLength(0);
-            System.out.println("Đã ghép: " + message);
+            System.out.println("Assembled: " + message);
         }
 
         socket.request(1);
@@ -392,9 +392,9 @@ final class JoinTextListener implements WebSocket.Listener {
 }
 ~~~
 
-Mẫu trên **chưa an toàn với message quá lớn hoặc không kết thúc** vì không có hạn mức. Để tránh hết RAM, cần kiểm tra giới hạn trước mỗi `append`.
+This pattern is **unsafe against huge or never-ending messages** because it has no limit. To avoid running out of RAM, check the bound before every `append`.
 
-### 7.1. Giới hạn text đã giải mã
+### 7.1. Bounding Decoded Text
 
 ~~~java
 private static final int MAX_UTF16_UNITS = 64 * 1024;
@@ -402,28 +402,28 @@ private final StringBuilder parts = new StringBuilder();
 
 private void appendBounded(CharSequence data) {
     if ((long) parts.length() + data.length() > MAX_UTF16_UNITS) {
-        throw new IllegalArgumentException("Text quá lớn");
+        throw new IllegalArgumentException("Text too large");
     }
     parts.append(data);
 }
 ~~~
 
-`CharSequence.length()` và `StringBuilder.length()` đếm **UTF-16 code units**, không phải số byte trên wire. Nếu giao thức yêu cầu hạn mức UTF-8 byte hoặc hạn mức theo code point, hãy đo đúng đại lượng đó. Kiểm soát RAM cho text đã giải mã vẫn hữu ích nhưng không phải quota network chính xác.
+`CharSequence.length()` and `StringBuilder.length()` count **UTF-16 code units**, not wire byte count. If the protocol mandates a UTF-8 byte limit or code-point limit, measure that exact quantity. Bounding RAM for decoded text is still useful, though not an exact wire quota.
 
-### 7.2. Callback có thể nhận một phần hoặc toàn bộ message
+### 7.2. Callbacks May Receive a Partial or Complete Message
 
-Đừng mặc định mọi `onText` đều có `last == true`; message có thể bị chia nhỏ tùy implementation, kích thước và điều kiện nhận. Thiết kế đúng phải cho ra cùng một kết quả không phụ thuộc việc server chia message thành một, hai hay nhiều fragment.
+Never assume every `onText` has `last == true`; messages may be fragmented depending on implementation, size, and receive conditions. Proper logic must yield the same result regardless of whether the server splits a message into one, two, or many fragments.
 
-## 8. onBinary: ByteBuffer và dữ liệu nhị phân
+## 8. onBinary: ByteBuffer and Binary Data
 
-Callback:
+The callback:
 
 ~~~java
 CompletionStage<?> onBinary(
         WebSocket socket, ByteBuffer data, boolean last)
 ~~~
 
-nhận phần binary message với số byte nằm trong `data.remaining()`.
+receives part of a binary message with byte count `data.remaining()`.
 
 ~~~java
 @Override
@@ -434,16 +434,16 @@ public CompletionStage<?> onBinary(
     byte[] chunk = new byte[source.remaining()];
     source.get(chunk);
 
-    processChunk(chunk, last); // Hàm ứng dụng tự triển khai.
+    processChunk(chunk, last); // Application-defined method.
 
     socket.request(1);
     return null;
 }
 ~~~
 
-`last` có cùng ngữ nghĩa kết thúc message như `onText`. Đừng giả định binary message luôn đến trong một callback hoặc buffer luôn là heap buffer.
+`last` has the same end-of-message meaning as in `onText`. Never assume binary messages arrive in a single callback or that the buffer is always heap-backed.
 
-### 8.1. Ghép binary trong quota
+### 8.1. Reassembling Binary Within Quota
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -459,7 +459,7 @@ final class BoundedBinaryMessage {
 
         if ((long) output.size() + length > MAX_BYTES) {
             throw new IllegalArgumentException(
-                    "Binary message quá lớn"
+                    "Binary message too large"
             );
         }
 
@@ -480,18 +480,18 @@ final class BoundedBinaryMessage {
 }
 ~~~
 
-Với payload lớn, thay vì giữ toàn bộ trong RAM, cần xử lý theo chunk hoặc ghi vào nơi lưu trữ được giới hạn và kiểm soát. Đừng chuyển dữ liệu nhị phân tùy ý sang `String`.
+For large payloads, instead of holding everything in RAM, process chunk by chunk or write to bounded, controlled storage. Never convert arbitrary binary data to `String`.
 
-## 9. onPing và onPong cũng tiêu thụ demand
+## 9. onPing and onPong Also Consume Demand
 
-WebSocket dùng Ping/Pong để kiểm tra kết nối. Trong Java `WebSocket`, việc nhận Ping đã có **cơ chế tự động phản hồi Pong** theo giao thức, vì vậy hiếm khi cần tự gửi Pong trong `onPing`.
+WebSocket uses Ping/Pong to check connection liveness. In Java's `WebSocket`, receiving a Ping already has **automatic Pong reply handling** per protocol, so you rarely need to send Pong manually inside `onPing`.
 
 ~~~java
 @Override
 public CompletionStage<?> onPing(
         WebSocket socket, ByteBuffer payload) {
 
-    System.out.println("Có Ping");
+    System.out.println("Ping received");
     socket.request(1);
     return null;
 }
@@ -500,37 +500,37 @@ public CompletionStage<?> onPing(
 public CompletionStage<?> onPong(
         WebSocket socket, ByteBuffer payload) {
 
-    System.out.println("Có Pong");
+    System.out.println("Pong received");
     socket.request(1);
     return null;
 }
 ~~~
 
-Nếu override hai callback này, hãy **cấp lại demand theo chính sách nhận**, vì cả hai cũng làm bộ đếm giảm một. Nếu chỉ request thêm trong `onText`, một Ping có thể tiêu thụ đơn vị demand cuối và khiến ứng dụng ngừng nhận tiếp.
+If you override these two callbacks, **replenish demand according to your receive policy**, because both decrement the counter by one. If you only request more in `onText`, an incoming Ping can consume the last unit of demand and stall further reception.
 
-Payload Ping/Pong tối đa **125 byte**. Ví dụ gửi Ping:
+Ping/Pong payloads are capped at **125 bytes**. Example sending a Ping:
 
 ~~~java
 socket.sendPing(ByteBuffer.wrap(new byte[] {1, 2, 3}));
 ~~~
 
-Future của `sendPing` chỉ báo lần **gửi** hoàn thành; nó không có nghĩa client đã nhận Pong tương ứng. Muốn phát hiện heartbeat timeout, theo dõi `onPong` và dùng deadline riêng.
+The future from `sendPing` only indicates the **send** finished; it does not mean the client received the matching Pong. To detect heartbeat timeouts, observe `onPong` with a separate deadline.
 
-## 10. Gửi text/binary và thứ tự gửi
+## 10. Sending Text/Binary and Send Ordering
 
-Các phương thức gửi trả `CompletableFuture<WebSocket>`:
+Send methods return `CompletableFuture<WebSocket>`:
 
 ~~~java
 socket.sendText("Xin chào!", true);
 socket.sendBinary(ByteBuffer.wrap(new byte[] {1, 2, 3}), true);
 ~~~
 
-Cờ `last` có nghĩa:
+The `last` flag means:
 
-- `false`: message chưa hoàn chỉnh, lời gọi sau sẽ gửi tiếp.
-- `true`: hoàn tất message hiện tại.
+- `false`: incomplete message; subsequent calls will send more parts.
+- `true`: completes the current message.
 
-Khi gửi nhiều phần, **xâu chuỗi các future**:
+When sending in multiple parts, **chain the futures**:
 
 ~~~java
 socket.sendText("Xin ", false)
@@ -540,75 +540,76 @@ socket.sendText("Xin ", false)
         .join();
 ~~~
 
-Không khởi chạy các send data độc lập cùng lúc rồi giả định thứ tự: nếu còn một data send đang pending hoặc trước đó đang ở giữa message chưa hoàn tất, API có thể báo `IllegalStateException`.
+Do not launch independent data sends concurrently and assume ordering: if a data send is still pending or an earlier message is unfinished, the API may throw `IllegalStateException`.
 
-### 10.1. Vòng đời dữ liệu gửi
+### 10.1. Outbound Data Lifecycle
 
-- Không sửa `CharSequence` gửi qua `sendText` trước khi future tương ứng hoàn tất.
-- Không truy cập `ByteBuffer` gửi qua `sendBinary` khi send còn pending; sau lần gửi thành công, vị trí buffer tiến theo số byte đã gửi.
-- Nên dùng `String` bất biến và buffer riêng cho mỗi send.
-- Cần **send queue có giới hạn** khi nhiều producer cùng muốn gửi. Receive demand không giới hạn số message đang xếp hàng gửi.
+- Do not mutate a `CharSequence` passed to `sendText` before its future completes.
+- Do not access a `ByteBuffer` passed to `sendBinary` while the send is pending; upon completion, the buffer's position advances by the bytes sent.
+- Prefer immutable `String` values and a dedicated buffer per send.
+- Maintain a **bounded send queue** when multiple producers send concurrently. Receive demand does not bound outbound queued messages.
 
-### 10.2. Đóng bình thường và abort
+### 10.2. Normal Close and Abort
 
 ~~~java
 socket.sendClose(WebSocket.NORMAL_CLOSURE, "")
         .join();
 ~~~
 
-`sendClose` đóng **output**, còn input có thể vẫn mở cho đến khi nhận Close từ peer hoặc có lỗi/abort. Với kết nối kết thúc bình thường, cần chờ phản hồi Close có thời hạn. Nếu peer không đóng:
+`sendClose` closes **output**, while input may remain open until a Close arrives from the peer or an error/abort occurs. For a normal close, wait for the Close reply with a timeout. If the peer fails to close:
 
 ~~~java
 socket.abort();
 ~~~
 
-`abort` đóng cả input và output đột ngột, làm các send pending thất bại. Đây là phương án thu hồi khi deadline hết, không thay thế quy trình đóng có bắt tay trong tình huống bình thường.
+`abort` abruptly closes both input and output, failing pending sends. This is a recovery fallback when a deadline expires, not a substitute for the handshake close in normal conditions.
 
-## 11. Kiểm soát nhu cầu theo từng message hoàn chỉnh
+## 11. Controlling Demand per Complete Message
 
-Một listener nhận fragment theo cửa sổ một callback có thể hoạt động:
+A listener receiving fragments with a one-callback window can operate like this:
 
 ~~~text
 onOpen
    |
  request(1)
    |
-onText(last=false) -> copy fragment, kiểm tra quota -> request(1)
+onText(last=false) -> copy fragment, check quota -> request(1)
    |
 onText(last=true)
    |
-ghép message, tách String độc lập
+assemble message, extract independent String
    |
-giao downstream xử lý
+hand off to downstream processing
    |
-KHÔNG request thêm ngay tại đây
+DO NOT request more here yet
    |
-xử lý hoàn tất và chấp nhận message
+processing finishes and accepts message
    |
-request(1) để nhận callback mới
+request(1) to receive next callback
 
-onPing/onPong: xử lý nhanh rồi request(1)
-onClose: kết thúc, không request tiếp
-onError: lỗi, không phụ thuộc demand
+onPing/onPong: handle quickly then request(1)
+onClose: terminate, do not request more
+onError: error, independent of demand
 ~~~
 
-Nhờ trì hoãn `request(1)` sau mảnh cuối, một kết nối có thể giới hạn số **complete message đang xử lý** xuống một, trong khi vẫn request mảnh tiếp theo để ghép cho trọn message hiện tại.
+By deferring `request(1)` after the final fragment, a connection limits **in-flight complete messages** to one while still requesting subsequent fragments needed to finish the current message.
 
-**Giới hạn của cơ chế:** Java demand kiểm soát lần gọi callback ở tầng API, không phải chặn chắc chắn mọi byte đã gửi ở network/TCP. Runtime có thể đã nhận/buffer dữ liệu từ peer. Vẫn cần giới hạn kích thước từng message, quota lưu trữ, deadline xử lý và chính sách đóng khi quá tải.
-## 12. Ví dụ hoàn chỉnh: client nhận một message mỗi lượt xử lý
+**Mechanism limitation:** Java demand controls callback invocations at the API layer; it does not strictly block every byte sent over TCP/the network. The runtime may already have received/buffered peer data. You still need per-message size limits, storage quotas, processing deadlines, and overload close policies.
 
-Ví dụ sau là một chương trình Java độc lập minh họa cách kết hợp:
+## 12. Complete Example: Client Processing One Message per Turn
 
-- `HttpClient.newWebSocketBuilder()` và `buildAsync`.
-- `onOpen` cấp một đơn vị demand.
-- `onText` ghép fragment với giới hạn số UTF-16 code units.
-- Khi nhận đủ message, **tạm dừng cấp demand**, chạy việc xử lý trên executor riêng.
-- Sau khi xử lý thành công, mới `request(1)` để tiếp tục nhận.
-- `onPing` và `onPong` xử lý nhanh và bù demand.
-- `onClose`/`onError` hoàn thành các future trạng thái.
-- Khi close handshake không kết thúc đúng hạn, ứng dụng fallback `abort()`.
+The following example is a standalone Java program illustrating how to combine:
 
-Chương trình nhận **một endpoint WebSocket echo** qua tham số. Echo server là server gửi lại text được client gửi; chương trình chỉ hoạt động đúng luồng chờ phản hồi nếu endpoint thực sự hỗ trợ hành vi này.
+- `HttpClient.newWebSocketBuilder()` and `buildAsync`.
+- `onOpen` granting one unit of demand.
+- `onText` assembling fragments bounded by UTF-16 code units.
+- Once a full message arrives, **pausing demand** and running processing on a dedicated executor.
+- After successful processing, calling `request(1)` to resume receiving.
+- `onPing` and `onPong` handling promptly and replenishing demand.
+- `onClose`/`onError` completing status futures.
+- Falling back to `abort()` if the close handshake times out.
+
+The program accepts **a WebSocket echo endpoint** via arguments. An echo server returns the text sent by the client; the program's response-waiting flow works properly only if the endpoint actually supports echo behavior.
 
 ~~~java
 import java.io.IOException;
@@ -645,7 +646,7 @@ public final class DemandControlledWebSocketClient {
 
         @Override
         public void onOpen(WebSocket socket) {
-            System.out.println("Kết nối thành công");
+            System.out.println("Connected successfully");
             socket.request(1);
         }
 
@@ -653,30 +654,30 @@ public final class DemandControlledWebSocketClient {
         public CompletionStage<?> onText(
                 WebSocket socket, CharSequence data, boolean last) {
 
-            // Giới hạn trước khi append để không giữ message vô hạn.
+            // Bound before appending so unbounded messages are never buffered.
             if ((long) fragments.length() + data.length()
                     > MAX_UTF16_UNITS) {
 
                 fail(socket, new IOException(
-                        "Text message vượt giới hạn"
+                        "Text message exceeds limit"
                 ));
                 return null;
             }
 
-            // Copy đồng bộ từ CharSequence do WebSocket sở hữu.
+            // Copy synchronously from the WebSocket-owned CharSequence.
             fragments.append(data);
 
             if (!last) {
-                // Vẫn đang ở giữa message; cần fragment tiếp theo.
+                // Still mid-message; need the next fragment.
                 socket.request(1);
                 return null;
             }
 
-            // Tách thành String độc lập, không giữ callback buffer.
+            // Detach an independent String; do not retain callback buffer.
             String completeMessage = fragments.toString();
             fragments.setLength(0);
 
-            // Không request ở đây: chỉ một message đang xử lý.
+            // Do not request here: only one message processed at a time.
             CompletableFuture
                     .runAsync(() -> process(completeMessage),
                             messageExecutor)
@@ -686,27 +687,27 @@ public final class DemandControlledWebSocketClient {
                             return;
                         }
 
-                        // Hạ nguồn đã xử lý xong: cấp demand tiếp.
+                        // Downstream finished: grant next demand.
                         socket.request(1);
                         firstProcessed.complete(completeMessage);
                     });
 
-            // Dữ liệu callback đã được copy xong.
+            // Callback data has already been copied.
             return null;
         }
 
         private void process(String message) {
-            // Thay bằng xử lý nghiệp vụ có giới hạn thực tế.
-            System.out.println("Đã xử lý: " + message);
+            // Replace with bounded real business processing.
+            System.out.println("Processed: " + message);
         }
 
         @Override
         public CompletionStage<?> onBinary(
                 WebSocket socket, ByteBuffer data, boolean last) {
 
-            // Client ví dụ chỉ hỗ trợ text.
+            // Example client only supports text.
             fail(socket, new IOException(
-                    "Không chấp nhận binary message"
+                    "Binary messages are not accepted"
             ));
             return null;
         }
@@ -715,7 +716,7 @@ public final class DemandControlledWebSocketClient {
         public CompletionStage<?> onPing(
                 WebSocket socket, ByteBuffer message) {
 
-            // JDK đã tự gửi Pong theo protocol.
+            // JDK automatically sends Pong per protocol.
             socket.request(1);
             return null;
         }
@@ -733,17 +734,17 @@ public final class DemandControlledWebSocketClient {
                 WebSocket socket, int statusCode, String reason) {
 
             System.out.printf(
-                    "Peer đóng: code=%d, reason=%s%n",
+                    "Peer closed: code=%d, reason=%s%n",
                     statusCode,
                     reason
             );
 
             firstProcessed.completeExceptionally(
-                    new IOException("Đóng trước khi có phản hồi")
+                    new IOException("Closed before response arrived")
             );
             closed.complete(null);
 
-            // JDK có thể hoàn thành việc đóng output mặc định.
+            // JDK can complete output close by default.
             return null;
         }
 
@@ -763,7 +764,7 @@ public final class DemandControlledWebSocketClient {
     public static void main(String[] args) {
         if (args.length != 1) {
             System.err.println(
-                    "Dùng: java DemandControlledWebSocketClient "
+                    "Usage: java DemandControlledWebSocketClient "
                     + "wss://<echo-server>/socket"
             );
             return;
@@ -774,7 +775,7 @@ public final class DemandControlledWebSocketClient {
         if (!"wss".equalsIgnoreCase(uri.getScheme())
                 && !"ws".equalsIgnoreCase(uri.getScheme())) {
             throw new IllegalArgumentException(
-                    "Endpoint phải dùng ws:// hoặc wss://"
+                    "Endpoint must use ws:// or wss://"
             );
         }
 
@@ -796,19 +797,19 @@ public final class DemandControlledWebSocketClient {
                         .orTimeout(5, TimeUnit.SECONDS)
                         .join();
 
-                // Demo này đợi echo server trả text và xử lý xong.
+                // This demo waits for the echo server to reply and finish processing.
                 String echo = listener.firstProcessed
                         .orTimeout(15, TimeUnit.SECONDS)
                         .join();
 
-                System.out.println("Echo đã nhận: " + echo);
+                System.out.println("Echo received: " + echo);
 
                 socket.sendClose(WebSocket.NORMAL_CLOSURE, "")
                         .orTimeout(5, TimeUnit.SECONDS)
                         .join();
 
-                // Chờ peer phản hồi Close; nếu quá hạn,
-                // khối finally sẽ abort kết nối còn mở.
+                // Wait for peer Close reply; if timed out,
+                // finally will abort any still-open connection.
                 listener.closed
                         .orTimeout(5, TimeUnit.SECONDS)
                         .join();
@@ -823,27 +824,27 @@ public final class DemandControlledWebSocketClient {
 }
 ~~~
 
-### 12.1. Cách chạy
+### 12.1. How to Run
 
-Lưu toàn bộ chương trình thành `DemandControlledWebSocketClient.java`, sau đó biên dịch:
+Save the entire program as `DemandControlledWebSocketClient.java`, then compile:
 
 ~~~shell
 javac --release 27 -encoding UTF-8 DemandControlledWebSocketClient.java
 ~~~
 
-Chạy với endpoint **do bạn vận hành hoặc đã kiểm tra đáng tin cậy**:
+Run against an endpoint **that you operate or have verified as trustworthy**:
 
 ~~~shell
 java DemandControlledWebSocketClient wss://your-echo-host.example/socket
 ~~~
 
-Tên host ở trên chỉ là placeholder. Một endpoint WebSocket thường không tự động là echo server; nếu server không trả text tương ứng, ví dụ sẽ hết thời gian chờ như thiết kế.
+The hostname above is only a placeholder. A typical WebSocket endpoint is not automatically an echo server; if the server does not return matching text, the example times out as designed.
 
-Ví dụ cũng cho phép `ws://` để thử nghiệm nội bộ, nhưng **không dùng token hoặc dữ liệu nhạy cảm qua ws không có TLS**. Với dịch vụ production, hãy xác thực URI/host bằng allowlist; không cho phép input không tin cậy trực tiếp quyết định đích kết nối.
+The example also allows `ws://` for internal testing, but **never send tokens or sensitive data over unencrypted ws**. In production services, validate URIs/hosts against an allowlist; never allow untrusted input to determine connection destinations directly.
 
-### 12.2. Phân tích luồng request chi tiết
+### 12.2. Detailed Request Flow Analysis
 
-Giả sử echo server trả text trong ba fragment:
+Suppose the echo server returns text in three fragments:
 
 ~~~text
 onOpen: request(1)
@@ -851,71 +852,71 @@ onOpen: request(1)
     v
 onText("Xin ", false)
     |
-    +--> ghép, request(1)
+    +--> append, request(1)
     v
 onText("chào ", false)
     |
-    +--> ghép, request(1)
+    +--> append, request(1)
     v
 onText("Java 27", true)
     |
-    +--> copy full message, đưa sang messageExecutor
-    |    demand hiện là 0
+    +--> copy full message, dispatch to messageExecutor
+    |    demand is now 0
     |
     v
-process(...) hoàn thành
+process(...) finishes
     |
     +--> request(1)
     +--> firstProcessed.complete(message)
     |
     v
-onClose có thể đến khi peer gửi Close
+onClose may arrive when peer sends Close
 ~~~
 
-Nếu downstream chậm, callback text mới **không được request** cho đến khi xử lý xong message trước. Đây là điểm tạo ra cửa sổ xử lý một message, thay vì đặt một future trong callback rồi tiếp tục request ngay.
+If downstream is slow, no new text callback is **requested** until the previous message finishes processing. This creates a single-message processing window, rather than launching a future inside the callback and requesting again right away.
 
-### 12.3. Vì sao onPing/onPong vẫn request?
+### 12.3. Why Do onPing/onPong Still Request?
 
-Ping và Pong cũng giảm demand. Nếu một Ping đến ngay trong lúc đang ghép message, cần cấp thêm một lượt callback để phần text còn lại có thể đến. Khi chương trình chủ động dừng demand do downstream đang xử lý, callback Ping/Pong cũng không được gửi đến listener cho đến khi có demand.
+Ping and Pong also decrement demand. If a Ping arrives mid-message during reassembly, another callback grant is needed so the remaining text fragments can arrive. When the program intentionally holds demand at 0 while downstream is busy, Ping/Pong callbacks are also withheld from the listener until demand is granted.
 
-Do đó, heartbeat phải được thiết kế phù hợp với chính sách nhận; không thể lấy việc `sendPing` thành công làm bằng chứng rằng `onPong` chắc chắn đã chạy.
+Therefore, heartbeats must align with the receive policy; a successful `sendPing` cannot be used as proof that `onPong` ran.
 
-### 12.4. Vì sao return null vẫn đúng?
+### 12.4. Why Is Returning null Still Correct?
 
-Trong `onText`, chương trình đã gọi `fragments.append(data)` đồng bộ. Khi message hoàn chỉnh, nó chuyển thành `String` độc lập. Không có tác vụ bất đồng bộ nào giữ `CharSequence` mà callback nhận. Vì vậy trả `null` là đúng hợp đồng vòng đời dữ liệu.
+In `onText`, the program called `fragments.append(data)` synchronously. Once the message is complete, it is extracted into an independent `String`. No asynchronous task retains the callback-owned `CharSequence`. Thus returning `null` satisfies the data-lifetime contract.
 
-Việc xử lý bất đồng bộ chậm được điều tiết bằng **thời điểm gọi `request(1)`**, không phải bằng việc giữ callback `CompletionStage` pending.
+Slow asynchronous processing is throttled by **when `request(1)` is called**, not by leaving a callback `CompletionStage` pending.
 
-### 12.5. Giới hạn của chương trình mẫu
+### 12.5. Limitations of the Sample Program
 
-Đây là ví dụ học thuật, không phải WebSocket client production hoàn chỉnh:
+This is a teaching example, not a complete production WebSocket client:
 
-- Nó chỉ cho phép một complete text message đang được xử lý tại một thời điểm.
-- Giới hạn `MAX_UTF16_UNITS` không đo byte trên mạng.
-- Không hỗ trợ binary message; nhận binary sẽ abort và báo lỗi.
-- Xử lý lỗi `CompletableFuture` có thể bọc nguyên nhân trong `CompletionException`; ứng dụng thực cần phân loại/logging phù hợp.
-- Khi xử lý trong `messageExecutor` kéo dài, demand bị giữ ở 0; cần deadline cho cả công việc đó.
-- Không có reconnect/backoff, refresh credential hay heartbeat policy hoàn chỉnh.
-- Để kiểm soát số message đang chờ gửi, còn cần **send queue có giới hạn**.
-- Không có server echo tích hợp; kết quả phụ thuộc endpoint bạn chỉ định.
+- It permits only one complete text message in processing at a time.
+- The `MAX_UTF16_UNITS` cap does not measure wire bytes.
+- Binary messages are unsupported; receiving binary aborts and reports an error.
+- `CompletableFuture` error handling may wrap causes in `CompletionException`; production apps need proper classification/logging.
+- While processing in `messageExecutor` runs long, demand stays at 0; that work also needs a deadline.
+- There is no reconnect/backoff, credential refresh, or full heartbeat policy.
+- Controlling outbound queued messages also requires a **bounded send queue**.
+- No echo server is built in; execution depends on the endpoint you specify.
 
-## 13. onClose, onError và trạng thái input/output
+## 13. onClose, onError, and Input/Output State
 
-`WebSocket` có **hai chiều độc lập**:
+`WebSocket` has **two independent directions**:
 
-- Input: nhận từ peer.
-- Output: gửi sang peer.
+- Input: receiving from the peer.
+- Output: sending to the peer.
 
-Các phương thức:
+The methods:
 
 ~~~java
 boolean inputClosed = socket.isInputClosed();
 boolean outputClosed = socket.isOutputClosed();
 ~~~
 
-báo trạng thái hiện tại. Khi một chiều đã đóng, nó không được mở lại.
+report current state. Once a direction is closed, it cannot be reopened.
 
-### 13.1. onClose nhận status code và reason
+### 13.1. onClose Receives Status Code and Reason
 
 ~~~java
 @Override
@@ -932,56 +933,56 @@ public CompletionStage<?> onClose(
 }
 ~~~
 
-Đoạn minh họa giả định `terminated` là một `CompletableFuture<Void>` đã khai báo. Khi nhận `onClose`, input đã đóng. Nếu output chưa đóng, việc hoàn tất stage trả về cho phép implementation thực hiện đóng output theo quy trình phản hồi Close mặc định.
+This snippet assumes `terminated` is an already-declared `CompletableFuture<Void>`. When `onClose` is called, input is already closed. If output is not yet closed, completing the returned stage allows the implementation to close output via its default Close response flow.
 
-`onClose` **tiêu thụ một đơn vị demand**. Nếu ứng dụng dừng request vô thời hạn, nó cũng có thể trì hoãn quan sát Close từ peer.
+`onClose` **consumes one unit of demand**. If the application pauses requesting indefinitely, it can also delay observing Close from the peer.
 
-### 13.2. Không request thêm sau onClose
+### 13.2. Do Not Request More After onClose
 
-`onClose` là callback kết thúc, không phải một message nghiệp vụ để request thêm. Trả `null` hoặc một completed stage theo hợp đồng khi có thể hoàn tất đóng; không tạo một stage không bao giờ hoàn thành nếu bạn thực sự mong muốn WebSocket đóng đúng cách.
+`onClose` is a terminal callback, not a business message requiring further requests. Return `null` or a completed stage per contract so closing can finish; never return a stage that never completes if you actually want the WebSocket to close properly.
 
-### 13.3. onError là callback cuối và không cần demand
+### 13.3. onError Is Final and Requires No Demand
 
 ~~~java
 @Override
 public void onError(WebSocket socket, Throwable error) {
-    System.err.println("WebSocket thất bại: " + error);
+    System.err.println("WebSocket failed: " + error);
     terminated.completeExceptionally(error);
 }
 ~~~
 
-Khi `onError` bắt đầu, cả input và output đã bị đóng theo hợp đồng. Không tiếp tục gửi hoặc request với kỳ vọng connection sẽ phục hồi. Nếu muốn kết nối lại, tạo WebSocket mới và khởi động giao thức phiên mới.
+When `onError` begins, both input and output are already closed per contract. Do not continue sending or requesting expecting the connection to recover. To reconnect, create a new WebSocket and start a fresh session protocol.
 
-Không ném ngoại lệ từ `onError`: hành vi phát sinh từ việc đó không được xác định bởi hợp đồng listener. Hãy ghi nhận lỗi vào một future hoặc kênh theo dõi khác.
+Never throw an exception from `onError`: behavior from doing so is unspecified by the listener contract. Record the error in a future or other tracking channel instead.
 
-### 13.4. sendClose và abort khác nhau
+### 13.4. sendClose and abort Differ
 
-| API | Ý nghĩa | Thời điểm dùng |
+| API | Meaning | When to Use |
 |---|---|---|
-| `sendClose(WebSocket.NORMAL_CLOSURE, "")` | Bắt đầu gửi Close, đóng output theo quy trình | Đóng bình thường |
-| `onClose(...)` | Peer đã gửi Close, input đã đóng | Nhận biết close handshake |
-| `abort()` | Đóng đột ngột cả hai chiều, thất bại các send đang chờ | Timeout, lỗi nghiêm trọng hoặc hủy khẩn cấp |
+| `sendClose(WebSocket.NORMAL_CLOSURE, "")` | Begins sending Close, closes output gracefully | Normal shutdown |
+| `onClose(...)` | Peer sent Close, input is closed | Observing close handshake |
+| `abort()` | Abruptly closes both directions, fails pending sends | Timeouts, fatal errors, or emergency cancellation |
 
-Với `sendClose`, status code phải hợp lệ theo API. `WebSocket.NORMAL_CLOSURE` là `1000`. Không tự đưa các mã trạng thái bị cấm như `1006` hoặc `1009` vào `sendClose`, dù chúng có thể xuất hiện trong tài liệu protocol với mục đích mô tả khác.
+With `sendClose`, the status code must be valid per API. `WebSocket.NORMAL_CLOSURE` is `1000`. Do not pass prohibited status codes such as `1006` or `1009` into `sendClose`, even though they appear in protocol specs for other descriptive purposes.
 
-Lý do đóng được mã hóa UTF-8, tối đa **123 byte**. Không gửi exception stack trace hoặc dữ liệu nhạy cảm trong Close reason.
+The close reason is UTF-8 encoded, at most **123 bytes**. Never send exception stack traces or sensitive data inside a Close reason.
 
-## 14. Handshake, xác thực và subprotocol
+## 14. Handshake, Authentication, and Subprotocols
 
-### 14.1. URI và TLS
+### 14.1. URI and TLS
 
-Khi kết nối, client cần xác minh:
+When connecting, the client should verify:
 
-1. Scheme có là `ws` hoặc `wss` không?
-2. Host có nằm trong danh sách endpoint được phép không?
-3. Với `wss`, chứng chỉ TLS có tin cậy và khớp tên host không?
-4. Có yêu cầu xác thực không, và token có được lấy từ nơi lưu an toàn không?
-5. Đã đặt connect timeout chưa?
-6. Đã xác định subprotocol và schema message mà server hỗ trợ chưa?
+1. Is the scheme `ws` or `wss`?
+2. Is the host on the list of permitted endpoints?
+3. For `wss`, is the TLS certificate trusted and matching the hostname?
+4. Is authentication required, and is the token fetched from secure storage?
+5. Has a connect timeout been configured?
+6. Are the subprotocol and message schema supported by the server known?
 
-Khi dùng input người dùng để chọn endpoint, cần phòng chống **SSRF** hoặc kết nối tới loopback/metadata service/internal network ngoài ý muốn. Các ví dụ đơn giản nhận URI từ CLI chỉ thích hợp khi người vận hành chủ động kiểm soát tham số.
+When user input chooses an endpoint, guard against **SSRF** or unintended connections to loopback, metadata services, or internal networks. Simple CLI examples taking a URI are appropriate only when an operator explicitly controls arguments.
 
-### 14.2. Header Authorization
+### 14.2. Authorization Header
 
 ~~~java
 WebSocket socket = client.newWebSocketBuilder()
@@ -991,14 +992,14 @@ WebSocket socket = client.newWebSocketBuilder()
         .join();
 ~~~
 
-Cần bảo đảm:
+Ensure:
 
-- `token` lấy từ nguồn an toàn, không hard-code trong source.
-- Chỉ gửi token đến server tin cậy qua `wss`.
-- Không ghi token vào log, exception text hay URL query tùy tiện.
-- Không dùng `header(...)` để tự đặt các header protocol được JDK quản lý.
+- `token` comes from a secure source, never hardcoded in source files.
+- Tokens are sent only to trusted servers over `wss`.
+- Tokens are never written into logs, exception messages, or arbitrary URL queries.
+- `header(...)` is not used to set protocol-managed headers owned by the JDK.
 
-### 14.3. Subprotocol được đàm phán
+### 14.3. Negotiated Subprotocol
 
 ~~~java
 WebSocket socket = client.newWebSocketBuilder()
@@ -1009,33 +1010,33 @@ WebSocket socket = client.newWebSocketBuilder()
 String protocol = socket.getSubprotocol();
 
 if (!protocol.isEmpty()) {
-    System.out.println("Protocol đã chọn: " + protocol);
+    System.out.println("Selected protocol: " + protocol);
 }
 ~~~
 
-Phần code cần được bao trong một phương thức có các biến phù hợp. Nếu không có subprotocol được đàm phán, `getSubprotocol()` trả chuỗi rỗng. Nếu ứng dụng yêu cầu một subprotocol nhất định, phải **kiểm tra và từ chối hoạt động** khi kết quả không phù hợp, thay vì lặng lẽ hiểu mọi payload theo schema mong muốn.
+Place this snippet in a method with appropriate variables. If no subprotocol is negotiated, `getSubprotocol()` returns an empty string. If the application requires a specific subprotocol, **check and fail fast** when the result does not match rather than silently parsing payloads under an assumed schema.
 
-### 14.4. Lỗi opening handshake
+### 14.4. Opening Handshake Errors
 
-`buildAsync` có thể hoàn thành ngoại lệ `WebSocketHandshakeException` khi server từ chối/không hoàn tất handshake hợp lệ. Ngoại lệ này cung cấp thông tin HTTP response liên quan để hỗ trợ chẩn đoán.
+`buildAsync` may complete exceptionally with `WebSocketHandshakeException` when the server rejects or fails to complete a valid handshake. This exception exposes the associated HTTP response details to aid diagnosis.
 
-Không log tùy tiện các header nhạy cảm hoặc dữ liệu cá nhân từ phản hồi. Phân biệt thất bại handshake với việc kết nối đã mở nhưng sau đó gặp `onError` trong lúc trao đổi message.
+Avoid arbitrarily logging sensitive headers or personal data from responses. Distinguish handshake failure from a connection that opened successfully and later encountered `onError` during message exchange.
 
-## 15. Xử lý timeout, cancel và reconnect có trách nhiệm
+## 15. Responsible Timeout, Cancellation, and Reconnect Handling
 
-Một WebSocket client thực tế có nhiều đồng hồ thời gian khác nhau:
+A real-world WebSocket client has multiple clocks:
 
-| Loại timeout | Vấn đề giải quyết |
+| Timeout Type | Problem Solved |
 |---|---|
-| Connect/handshake timeout | Không đợi thiết lập kết nối mãi |
-| Timeout của send operation | Không giữ future gửi pending vô hạn |
-| Idle timeout | Phát hiện ứng dụng không nhận dữ liệu trong thời gian cho phép |
-| Heartbeat/Pong timeout | Phát hiện kết nối không phản hồi heartbeat |
-| Downstream processing timeout | Không giữ demand bằng 0 quá lâu |
-| Close handshake timeout | Fallback abort nếu peer không hoàn tất đóng |
-| Tổng deadline của request nghiệp vụ | Hạn chế thời gian toàn workflow |
+| Connect/handshake timeout | Avoids waiting forever to establish a connection |
+| Send operation timeout | Avoids keeping outbound futures pending indefinitely |
+| Idle timeout | Detects no data arriving within the allowed window |
+| Heartbeat/Pong timeout | Detects a connection unresponsive to heartbeats |
+| Downstream processing timeout | Avoids holding demand at 0 for too long |
+| Close handshake timeout | Triggers abort fallback if peer doesn't finish closing |
+| Overall business request deadline | Caps total workflow duration |
 
-Không dùng một `connectTimeout` rồi cho rằng nó đồng thời là idle timeout hoặc timeout toàn phiên.
+Never configure only `connectTimeout` and assume it also serves as an idle timeout or whole-session timeout.
 
 ### 15.1. CompletableFuture.orTimeout
 
@@ -1047,11 +1048,11 @@ WebSocket socket = client.newWebSocketBuilder()
         .join();
 ~~~
 
-`orTimeout` làm future kết thúc ngoại lệ khi đến thời hạn, nhưng **không nên mặc định nó sẽ giải phóng mọi tài nguyên hoặc hủy tất cả các thao tác I/O bên dưới**. Cần có luồng cleanup riêng, kể cả khi khởi tạo đã bắt đầu.
+`orTimeout` completes the future exceptionally on expiry, yet **should not be assumed to release all resources or cancel all underlying I/O**. Provide dedicated cleanup logic even when initialization has started.
 
-Với kết nối đã thành công, nhớ quản lý `WebSocket.abort()` hoặc đóng bình thường theo deadline.
+For an already-established connection, manage `WebSocket.abort()` or normal closing upon deadline expiration.
 
-### 15.2. Heartbeat cần tương quan Ping/Pong
+### 15.2. Heartbeats Require Ping/Pong Correlation
 
 ~~~java
 ByteBuffer ping = ByteBuffer.wrap(new byte[] {42});
@@ -1059,34 +1060,34 @@ socket.sendPing(ping)
         .orTimeout(3, TimeUnit.SECONDS);
 ~~~
 
-Đoạn này chỉ đợi **gửi Ping**, không chờ Pong. Để có heartbeat thật:
+This snippet only waits for **sending the Ping**, not for receiving Pong. For a real heartbeat:
 
-1. Ghi thời điểm/ID payload Ping hợp lệ.
-2. Gửi Ping và theo dõi lỗi gửi.
-3. Quan sát `onPong`, đối chiếu ID/payload nếu cần.
-4. Dùng deadline dựa trên `System.nanoTime()` hoặc cơ chế lập lịch.
-5. Nếu không có Pong hợp lệ đúng hạn, quyết định reconnect/abort.
+1. Record the timestamp and valid Ping payload/ID.
+2. Send Ping and monitor send errors.
+3. Observe `onPong`, matching ID/payload if needed.
+4. Track deadlines using `System.nanoTime()` or a scheduler.
+5. If no valid Pong arrives on time, decide to reconnect/abort.
 
-Vì Ping và Pong callback cũng tiêu thụ demand, việc dừng request trong thời gian xử lý có thể ảnh hưởng tới heartbeat ở mức listener. Deadline phải tính đến chính sách receive demand.
+Because Ping and Pong callbacks also consume demand, pausing `request` during heavy processing can delay heartbeat handling at the listener level. Deadlines must account for the receive demand policy.
 
-### 15.3. Reconnect có backoff và jitter
+### 15.3. Reconnecting with Backoff and Jitter
 
-Khi mất mạng hoặc server bảo trì, kết nối lại có thể hợp lý. Tuy nhiên:
+When the network drops or a server restarts, reconnecting may make sense. However:
 
-- Không reconnect ngay lập tức vô hạn.
-- Dùng exponential backoff có **jitter** và giới hạn thời gian/số lần.
-- Không khởi động nhiều vòng reconnect cho cùng session.
-- Khi reconnect, xem xét token expiry và xác thực lại.
-- Nếu protocol có sequence ID, quản lý resume, duplicate và missing message.
-- Không giả định reconnect tự khôi phục những message bị mất trong thời gian offline.
+- Never reconnect immediately in an infinite tight loop.
+- Use exponential backoff with **jitter** and time/attempt caps.
+- Do not launch multiple overlapping reconnect loops for the same session.
+- On reconnect, account for token expiry and re-authentication.
+- If the protocol has sequence IDs, handle resume, duplicates, and missed messages.
+- Do not assume reconnecting automatically recovers messages lost while offline.
 
-Ví dụ, WebSocket có thể chở dữ liệu sự kiện, nhưng API Java tự nó **không cung cấp bảo đảm exactly-once delivery**. Cần thiết kế protocol ứng dụng cho những bảo đảm như vậy.
+For example, WebSocket can carry event data, yet the Java API itself **provides no exactly-once delivery guarantee**. Design application protocols for such guarantees.
 
-## 16. Một send queue có giới hạn để tránh quá tải chiều gửi
+## 16. A Bounded Send Queue to Prevent Outbound Overload
 
-Receive demand chỉ kiểm soát callback nhận. Nếu hàng chục producer liên tục gọi `sendText`, có thể tạo nhiều payload/future đang đợi và gặp lỗi gửi đồng thời.
+Receive demand controls only inbound callbacks. If dozens of producers repeatedly call `sendText`, many pending payloads/futures can accumulate and trigger concurrent-send exceptions.
 
-Một mẫu quản lý đơn giản là serialize những lời gọi send trên một connection. Ý tưởng:
+A simple management pattern is serializing sends on a connection. Idea:
 
 ~~~java
 CompletableFuture<WebSocket> chain =
@@ -1099,238 +1100,238 @@ chain = chain.thenCompose(ws ->
         ws.sendText("message B", true));
 ~~~
 
-Đây chỉ là phần minh họa cấu trúc future. Trong ứng dụng có producer đồng thời, cần đồng bộ quyền cập nhật chuỗi `chain` hoặc dùng một actor/single-writer queue; không để nhiều thread cùng cập nhật biến này mà không bảo vệ.
+This illustrates only the future-chaining structure. In an application with concurrent producers, synchronize updates to `chain` or use an actor/single-writer queue; never let multiple threads mutate that variable unprotected.
 
-**Một chuỗi future nối dài không giới hạn vẫn có thể giữ rất nhiều payload trong bộ nhớ.** Để thật sự có backpressure chiều gửi:
+**An unbounded chain of futures can still retain massive payloads in memory.** For true outbound backpressure:
 
-- Dùng queue có dung lượng tối đa K message hoặc B byte.
-- Khi đầy, block có timeout, từ chối, gộp sự kiện hoặc áp dụng drop policy theo yêu cầu nghiệp vụ.
-- Không giữ payload mutable đang được dùng bởi `sendBinary`.
-- Theo dõi số send đang pending và thời gian hoàn tất.
-- Khi đóng, xác định xử lý những message còn trong queue như thế nào.
+- Use a queue bounded by K messages or B bytes.
+- When full, block with a timeout, reject, coalesce events, or apply a business-appropriate drop policy.
+- Never retain mutable payloads still in use by `sendBinary`.
+- Monitor pending sends and completion latencies.
+- Decide how queued messages are handled when closing.
 
-### 16.1. Không dùng synchronized làm backpressure duy nhất
+### 16.1. Do Not Use synchronized as Your Only Backpressure
 
-Một method `synchronized send(...)` chỉ đảm bảo các lời gọi Java không xen lẫn tại thời điểm đó. Nếu method mỗi lần chỉ gọi `sendText` rồi trả ngay, nhiều send operation vẫn có thể đang pending trên WebSocket.
+A `synchronized send(...)` method only ensures Java calls do not overlap at entry. If each call fires `sendText` and returns right away, many send operations can still stack up pending on the WebSocket.
 
-Phải điều phối theo **future hoàn tất**, không chỉ khóa quanh lời gọi khởi tạo send.
+Coordinate on **future completion**, not merely locking around send initiation.
 
-## 17. Bảo mật và hạn mức trong hệ thống thực tế
+## 17. Security and Quotas in Production Systems
 
-### 17.1. Không tin cậy payload từ peer
+### 17.1. Never Trust Peer Payloads
 
-Một message text có thể chứa JSON không hợp lệ, nội dung rất lớn, chuỗi Unicode phức tạp hoặc dữ liệu được tạo nhằm tiêu thụ tài nguyên.
+A text message may contain malformed JSON, huge content, complex Unicode, or resource-exhaustion payloads.
 
-Với mọi payload:
+For every payload:
 
-1. Giới hạn kích thước trước và trong quá trình ghép mảnh.
-2. Parse có giới hạn độ sâu/kích thước.
-3. Validate schema và kiểu dữ liệu.
-4. Kiểm tra quyền truy cập cho từng hành động nghiệp vụ.
-5. Không log toàn bộ payload chứa token, dữ liệu nhạy cảm.
-6. Không sử dụng trực tiếp một path/URL từ message để truy cập file hoặc mạng.
-7. Quy định chính sách xử lý message không hợp lệ: bỏ qua có kiểm soát, từ chối hoặc đóng connection.
+1. Enforce size caps before and during fragment reassembly.
+2. Parse with depth/size limits.
+3. Validate schemas and data types.
+4. Check authorization for each business action.
+5. Never log full payloads containing tokens or sensitive data.
+6. Never pass a path/URL straight from a message to file or network APIs.
+7. Define invalid-message handling: controlled ignore, rejection, or connection close.
 
-### 17.2. Demand không thay thế giới hạn bộ nhớ
+### 17.2. Demand Does Not Replace Memory Quotas
 
-Giả sử một text message được chia thành hàng triệu fragment. Nếu listener vẫn cấp `request(1)` sau mỗi fragment nhưng chỉ giới hạn số message hoàn chỉnh đang xử lý, bộ ghép mảnh **vẫn có thể phình to**.
+Suppose a text message arrives split into a million fragments. If a listener still calls `request(1)` after each fragment while capping only concurrent complete messages, the reassembly buffer **can still grow unboundedly**.
 
-Vì vậy, phải kết hợp hai lớp:
+Therefore, combine two layers:
 
-- **Fragment accumulation quota:** giới hạn byte/code unit cho một message chưa hoàn chỉnh.
-- **Processing concurrency quota:** chỉ cho tối đa K message đã hoàn chỉnh ở downstream.
+- **Fragment accumulation quota:** cap bytes/code units for a single incomplete message.
+- **Processing concurrency quota:** allow at most K complete messages downstream.
 
-Ngoài ra, cần quan tâm số connection đồng thời, tổng RAM, tốc độ nhận dữ liệu, timeout cho message bị bỏ dở và giới hạn hạ tầng mạng.
+Also watch concurrent connections, total RAM, ingest rates, timeouts for abandoned partial messages, and network infrastructure limits.
 
-### 17.3. Đừng block lâu trong callback
+### 17.3. Never Block Long Inside Callbacks
 
-Ví dụ dễ gây vấn đề:
+Problematic pattern:
 
 ~~~java
 @Override
 public CompletionStage<?> onText(
         WebSocket socket, CharSequence data, boolean last) {
 
-    database.save(data.toString()); // Có thể chặn lâu.
+    database.save(data.toString()); // May block for a long time.
     socket.request(1);
     return null;
 }
 ~~~
 
-Nếu `database.save` chậm hoặc treo, callback bị chiếm lâu, làm trì hoãn xử lý control message và ảnh hưởng đến phản ứng của kết nối. Thường nên copy dữ liệu, đưa sang worker/executor phù hợp, **chỉ cấp tiếp demand khi downstream sẵn sàng**.
+If `database.save` slows down or hangs, the callback thread stays occupied, delaying control messages and degrading connection responsiveness. Usually, copy the data, hand it off to an appropriate worker/executor, and **request more demand only when downstream is ready**.
 
-Tuy nhiên, chỉ đơn giản đưa vào unbounded queue là sai. Queue phải có giới hạn và chính sách quá tải.
+However, simply dumping into an unbounded queue is wrong. The queue must be bounded with an overload policy.
 
-### 17.4. Giới hạn connection và xác thực nguồn
+### 17.4. Connection Limits and Source Validation
 
-Với ứng dụng kết nối tới nhiều endpoint:
+For apps connecting to many endpoints:
 
-- Áp dụng allowlist cho host/port/protocol.
-- Ưu tiên `wss`.
-- Không đặt credential trong URI nếu không cần.
-- Giới hạn số kết nối đang mở và số lần reconnect.
-- Kiểm tra certificate và subprotocol.
-- Phân biệt lỗi do handshake, mạng và ứng dụng.
-- Không bỏ qua TLS validation để “sửa” lỗi chứng chỉ.
+- Enforce host/port/protocol allowlists.
+- Prefer `wss`.
+- Omit credentials from URIs when unnecessary.
+- Bound active connections and reconnect attempts.
+- Verify certificates and subprotocols.
+- Distinguish handshake, network, and application errors.
+- Never bypass TLS validation to “fix” certificate errors.
 
-## 18. Các lỗi thường gặp và cách phân tích
+## 18. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Đã kết nối nhưng không nhận `onText` | Override `onOpen` nhưng không `request` | Cấp demand ban đầu |
-| Nhận đúng một fragment rồi dừng | Demand đã về 0, chưa request tiếp | Request theo từng fragment |
-| Ping đến rồi ngừng nhận text | `onPing` tiêu thụ demand nhưng không bù | Xử lý Ping và cấp demand mới |
-| `onClose` không được quan sát | Không còn receive demand | Duy trì chính sách request/timeout; dùng abort khi cần |
-| Message bị cắt | Xử lý mỗi `onText` như message đầy đủ | Ghép fragment đến `last == true` |
-| Heap tăng dần | Message chưa giới hạn hoặc queue downstream vô hạn | Quota per-message và bounded queue |
-| Dữ liệu binary bị sai | Dùng `ByteBuffer.array()` hoặc quên `position/limit` | Đọc đúng `remaining()`, copy phù hợp |
-| Lỗi dùng buffer sau callback | Giữ reference sau khi stage hoàn tất | Copy dữ liệu hoặc quản lý stage đúng |
-| `IllegalStateException` khi gửi | Pending data send hoặc message trước chưa hoàn tất | Serialize send bằng future chain có giới hạn |
-| `sendPing` hoàn tất nhưng không có Pong | Send future không biểu diễn Pong receipt | Theo dõi `onPong` và timeout |
-| `sendClose` xong nhưng kết nối chưa hoàn toàn đóng | Chỉ output đóng | Đợi `onClose` hoặc abort khi hết deadline |
-| `WebSocketHandshakeException` | Server không chấp nhận handshake | Kiểm tra URL, auth, TLS, subprotocol và response |
-| `HttpTimeoutException` khi kết nối | Handshake/connect vượt thời hạn | Xem network, proxy, server và timeout phù hợp |
-| `onError` không tới sau khi ngừng request | `onError` vẫn có thể tới không cần demand, nhưng không phải tất cả trạng thái im lặng đều là lỗi I/O | Dùng heartbeat/deadline chủ động |
-| Reconnect tạo bản tin trùng | Protocol ứng dụng chưa có ID/dedup | Thiết kế ID, resume và idempotency |
+| Connected yet no `onText` received | Overrode `onOpen` without calling `request` | Grant initial demand |
+| Received one fragment then stalled | Demand hit 0 without another request | Request per fragment |
+| Ping arrived then text stopped | `onPing` consumed demand without replenishing | Handle Ping and grant new demand |
+| `onClose` never observed | No receive demand remaining | Maintain request/timeout policy; abort if needed |
+| Truncated messages | Treated each `onText` as a full message | Assemble fragments until `last == true` |
+| Heap grows steadily | Unbounded messages or unbounded downstream queue | Per-message quotas and bounded queues |
+| Corrupted binary data | Used `ByteBuffer.array()` or ignored `position/limit` | Read `remaining()` properly, copy safely |
+| Post-callback buffer error | Kept reference after stage completed | Copy data or manage stage lifetime properly |
+| `IllegalStateException` on send | Pending data send or incomplete prior message | Serialize sends via bounded future chain |
+| `sendPing` completes but no Pong | Send future does not represent Pong receipt | Track `onPong` and timeout |
+| `sendClose` done yet connection not fully closed | Only output closed | Wait for `onClose` or abort on deadline |
+| `WebSocketHandshakeException` | Server rejected handshake | Check URL, auth, TLS, subprotocol, and response |
+| `HttpTimeoutException` on connect | Handshake/connect exceeded timeout | Check network, proxy, server, and timeout |
+| `onError` absent after stopping requests | `onError` needs no demand, though silent stalls aren't always I/O errors | Use active heartbeats/deadlines |
+| Duplicate messages on reconnect | App protocol lacks IDs/dedup | Design IDs, resume, and idempotency |
 
-## 19. Kiểm thử demand và fragmentation
+## 19. Testing Demand and Fragmentation
 
-Để kiểm thử, nên dùng **WebSocket test server cục bộ** hoặc server tích hợp trong môi trường test. Java SE 27 có WebSocket **client** tiêu chuẩn trong `java.net.http`, không cung cấp một API server WebSocket tương đương theo cùng giao diện.
+For testing, use a **local WebSocket test server** or embedded server in the test environment. Java SE 27 includes a standard WebSocket **client** in `java.net.http`, without providing a matching WebSocket server API in that same package.
 
-### 19.1. Tình huống test thiết yếu
+### 19.1. Essential Test Cases
 
-| Test | Kết quả mong đợi |
+| Test | Expected Outcome |
 |---|---|
-| Listener không request sau `onOpen` | Không có receive callback thường, trừ `onError` |
-| Request 1 rồi server gửi text nhiều fragment | Nhận một callback, cần request tiếp để có fragment kế |
-| Request 1, nhận Ping | Demand giảm; cần cấp lại để tiếp tục |
-| Gửi text nhiều fragment | Ghép đúng một logical message |
-| Message trống | Xử lý đúng khi `last == true` |
-| Message vượt MAX_UTF16_UNITS | Từ chối, không tăng buffer vô hạn |
-| Binary ngoài schema | Phản ứng theo chính sách lỗi, không giả làm text |
-| Worker xử lý chậm | Không request complete message mới quá sớm |
-| Worker ném ngoại lệ | Connection được kết thúc/cấp quản lý quan sát thất bại |
-| Peer gửi Close | `onClose` chỉ kết thúc một lần khi có demand |
-| Peer cắt kết nối | `onError` hoặc timeout/heartbeat phát hiện sự cố |
-| Gửi hai data send đồng thời | Không thiết kế phụ thuộc hành vi không được cam kết |
-| Send close rồi peer im lặng | Close deadline kích hoạt abort |
-| URI không đáng tin | Bị chặn theo chính sách allowlist |
-| Reconnect sau lỗi | Backoff/jitter và giới hạn số kết nối |
+| Listener does not request after `onOpen` | No regular receive callbacks fire, except `onError` |
+| Request 1, server sends multi-fragment text | Receives one callback; needs another request for next fragment |
+| Request 1, receives Ping | Demand decrements; must replenish to continue |
+| Send multi-fragment text | Correctly assembles one logical message |
+| Empty message | Handled cleanly when `last == true` |
+| Message exceeding MAX_UTF16_UNITS | Rejected without unbounded buffer growth |
+| Out-of-schema binary | Handled via error policy, never coerced to text |
+| Slow worker | Does not request new complete message prematurely |
+| Worker throws exception | Connection terminates/supervisor observes failure |
+| Peer sends Close | `onClose` completes once when demand exists |
+| Peer drops connection | `onError` or heartbeat/timeout detects failure |
+| Two concurrent data sends | Design does not rely on unspecified concurrency behavior |
+| Send close then peer goes silent | Close deadline triggers abort |
+| Untrusted URI | Blocked by allowlist policy |
+| Reconnect after error | Backoff/jitter and connection limits enforced |
 
-### 19.2. Tránh kiểm thử bằng Thread.sleep tùy tiện
+### 19.2. Avoid Testing with Arbitrary Thread.sleep
 
 ~~~java
 Thread.sleep(100);
-// Không chứng minh listener đã xử lý message.
+// Does not prove the listener processed the message.
 ~~~
 
-Một máy CI chậm có thể khiến test thất bại ngẫu nhiên. Thay vào đó, dùng `CompletableFuture` hoặc latch được hoàn thành bởi **sự kiện thực** trong listener rồi gọi `get(timeout, unit)`.
+A slow CI runner can make such tests flaky. Instead, use a `CompletableFuture` or latch completed by the **actual event** inside the listener, then call `get(timeout, unit)`.
 
-Đừng để test chờ vô hạn khi server không gửi callback do hết demand.
+Never let a test wait forever when the server stops sending callbacks due to zero demand.
 
-### 19.3. Đo lường những gì?
+### 19.3. What to Measure?
 
-Các metric có ích:
+Useful metrics:
 
-- Kết nối đang mở và tỉ lệ handshake thành công/thất bại.
-- Số message và fragment nhận theo loại.
-- Kích thước message đã ghép; số lần vượt quota.
-- Thời gian xử lý downstream.
-- Số message trong bounded queue và tỉ lệ bị từ chối.
-- Thời gian gửi message, số send pending.
-- Heartbeat round-trip hoặc deadline vi phạm.
-- Mã đóng kết nối, số lần reconnect và độ trễ backoff.
+- Open connections and handshake success/failure rates.
+- Messages and fragments received by type.
+- Assembled message sizes; quota-violation counts.
+- Downstream processing latency.
+- Messages in bounded queues and rejection rates.
+- Outbound send duration and pending send counts.
+- Heartbeat round-trip times or deadline breaches.
+- Close status codes, reconnect counts, and backoff delays.
 
-Không đưa payload/credential vào metric labels. Đừng coi số callback là số message hoàn chỉnh vì mỗi message có thể có nhiều callback.
+Never include payloads or credentials in metric labels. Do not treat callback counts as complete message counts, since one message can span multiple callbacks.
 
-## 20. Lựa chọn thiết kế theo yêu cầu
+## 20. Choosing a Design by Requirement
 
-| Yêu cầu | Cách thiết kế phù hợp |
+| Requirement | Suitable Design |
 |---|---|
-| Nhận message text nhỏ để in log | Listener đơn giản, request từng callback và quota cơ bản |
-| Nhận text nhiều fragment | `StringBuilder` có giới hạn, xử lý khi `last == true` |
-| Nhận binary | Đọc `ByteBuffer.remaining`, giới hạn byte và copy/stream |
-| Downstream chậm | Không request message mới trước khi xử lý trước xong |
-| Cần xử lý nhiều message đồng thời | Queue bounded, worker pool và demand theo sức chứa |
-| Cần chỉ một message đang xử lý | Request fragments tiếp, ngừng request sau last đến khi xử lý xong |
-| Nhiều producer gửi dữ liệu | Send queue serialized có giới hạn byte/message |
-| Cần health check | Ping/Pong được tương quan và có deadline |
-| Cần đóng đúng cách | `sendClose`, chờ `onClose` có timeout, fallback `abort` |
-| Cần tự động kết nối lại | Reconnect có backoff/jitter, chính sách resume và dedup |
-| Cần an toàn production | `wss`, auth, allowlist, quota, schema validation và không log bí mật |
+| Receive small text messages for logging | Simple listener, per-callback request and basic quota |
+| Receive multi-fragment text | Bounded `StringBuilder`, process when `last == true` |
+| Receive binary | Read `ByteBuffer.remaining`, byte cap, and copy/stream |
+| Slow downstream | Do not request next message before current processing finishes |
+| Concurrent message processing | Bounded queue, worker pool, demand tied to capacity |
+| Only one message in flight | Request remaining fragments; pause after `last` until processed |
+| Multiple outbound producers | Serialized send queue bounded by messages/bytes |
+| Health check needed | Correlated Ping/Pong with deadline |
+| Clean shutdown | `sendClose`, wait for `onClose` with timeout, fallback `abort` |
+| Auto-reconnect | Reconnect with backoff/jitter, resume and dedup policy |
+| Production safety | `wss`, auth, allowlist, quotas, schema validation, no secret logging |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài tập 1: Demand cơ bản
+### Exercise 1: Basic Demand
 
-Tạo listener chỉ cấp `request(1)` trong `onOpen`, rồi kết nối tới server test gửi hai text messages. Quan sát callback. Sau đó bổ sung request trong `onText`.
+Create a listener that calls `request(1)` only in `onOpen`, then connect to a test server sending two text messages. Observe callbacks. Next, add `request` inside `onText`.
 
-**Câu hỏi:** Tại sao một đơn vị demand không tương đương một text message?
+**Question:** Why does one unit of demand not equal one text message?
 
-### Bài tập 2: Text fragmentation
+### Exercise 2: Text Fragmentation
 
-Tạo bộ ghép text có `MAX_UTF16_UNITS = 1000`. Server test lần lượt gửi các fragment với `last=false`, `last=false`, `last=true`.
+Build a text assembler with `MAX_UTF16_UNITS = 1000`. Have a test server send fragments sequentially with `last=false`, `last=false`, `last=true`.
 
-Yêu cầu: chỉ xử lý một logical message khi đủ fragment; reset buffer sau `last=true`; ngắt connection khi vượt quota.
+Requirement: process a logical message only once all fragments arrive; reset the buffer after `last=true`; abort the connection if the quota is exceeded.
 
-### Bài tập 3: Backpressure theo downstream
+### Exercise 3: Downstream-Driven Backpressure
 
-Giả lập xử lý mỗi message mất một khoảng thời gian, sử dụng executor một thread.
+Simulate slow message processing using a single-threaded executor.
 
-Yêu cầu: chỉ cấp `request(1)` sau mảnh cuối khi future xử lý hoàn tất; có deadline cho xử lý; nếu executor từ chối task, phải báo lỗi và hủy theo chính sách.
+Requirement: grant `request(1)` after the final fragment only when the processing future completes; enforce a processing deadline; if the executor rejects a task, fail and cancel per policy.
 
-**Câu hỏi:** Trả về một `CompletionStage` chưa hoàn thành có tự ngăn callback kế tiếp nếu đã cấp demand không?
+**Question:** Does returning an incomplete `CompletionStage` prevent the next callback if demand was already granted?
 
-### Bài tập 4: Binary và ByteBuffer lifetime
+### Exercise 4: Binary and ByteBuffer Lifetime
 
-Tạo listener nhận binary, copy đúng phạm vi `position/limit` rồi gửi bản sao sang worker. Không truy cập buffer callback sau khi stage hoàn thành.
+Build a binary listener that copies the exact `position/limit` slice and hands the copy to a worker. Never touch the callback buffer after the stage completes.
 
-**Câu hỏi:** Tại sao `data.array()` không phải lựa chọn đúng cho mọi `ByteBuffer`?
+**Question:** Why is `data.array()` not valid for every `ByteBuffer`?
 
-### Bài tập 5: Ping, Close và lỗi
+### Exercise 5: Ping, Close, and Errors
 
-Tạo server test gửi Ping trước text và sau đó Close. Listener phải cấp lại demand sau Ping, nhận text đúng và hoàn tất `onClose`. Sau đó mô phỏng kết nối bị cắt không gửi Close.
+Create a test server that sends a Ping before text and then sends Close. The listener must replenish demand after Ping, receive the text cleanly, and complete `onClose`. Then simulate an abrupt drop without Close.
 
-**Câu hỏi:** Khi nào cần dùng `abort()` thay vì chỉ `sendClose()`?
+**Question:** When is `abort()` needed instead of only `sendClose()`?
 
-## 22. Checklist triển khai an toàn
+## 22. Safe Implementation Checklist
 
-- [ ] Endpoint có dùng `wss://` ở môi trường production?
-- [ ] Host và port có được kiểm soát bằng allowlist khi nhận từ input ngoài?
-- [ ] Token/credential có được bảo vệ và không ghi log?
-- [ ] Có thiết lập connect timeout và deadline tổng thể?
-- [ ] Listener có cấp demand ban đầu trong `onOpen`?
-- [ ] Có nhớ Ping, Pong và Close cũng tiêu thụ demand?
-- [ ] Có phân biệt số lượt callback với số message/byte?
-- [ ] Text và binary có được ghép theo `last` không?
-- [ ] Message chưa hoàn tất có được giới hạn kích thước?
-- [ ] Có copy hoặc giữ stage đúng để tránh truy cập dữ liệu callback đã được tái sử dụng?
-- [ ] Có phân biệt CompletionStage với backpressure của `request`?
-- [ ] Khi downstream chậm, demand có được trì hoãn phù hợp?
-- [ ] Worker queue và send queue có giới hạn số lượng/byte?
-- [ ] Các thao tác gửi có được serialize theo future completion?
-- [ ] Có heartbeat/idle timeout, quan sát Pong và hủy khi quá hạn?
-- [ ] Có xử lý `onClose`/`onError` mà không rò rỉ tài nguyên?
-- [ ] Có thiết kế close handshake có deadline và fallback abort?
-- [ ] Có policy reconnect/backoff, khôi phục session và xử lý duplicate?
-- [ ] Có test fragment, Ping, payload quá lớn, server im lặng và lỗi handshake?
-- [ ] Có kiểm tra source code theo đúng Java SE 27 API thay vì dùng API incubator/lỗi thời?
+- [ ] Does the endpoint use `wss://` in production?
+- [ ] Are hosts and ports validated against an allowlist when coming from external input?
+- [ ] Are tokens/credentials protected and excluded from logs?
+- [ ] Are connect timeout and overall deadlines configured?
+- [ ] Does the listener grant initial demand in `onOpen`?
+- [ ] Is it accounted for that Ping, Pong, and Close also consume demand?
+- [ ] Are callback counts distinguished from message/byte counts?
+- [ ] Are text and binary messages reassembled via `last`?
+- [ ] Are incomplete messages bounded in size?
+- [ ] Is data copied or the stage held properly to avoid reading reused callback buffers?
+- [ ] Is `CompletionStage` distinguished from `request` backpressure?
+- [ ] When downstream is slow, is demand deferred appropriately?
+- [ ] Are worker queues and send queues bounded by count/bytes?
+- [ ] Are outbound sends serialized by future completion?
+- [ ] Are heartbeats/idle timeouts, Pong tracking, and expiry cancellation in place?
+- [ ] Are `onClose`/`onError` handled without leaking resources?
+- [ ] Does the close handshake have a deadline and `abort` fallback?
+- [ ] Is there a reconnect/backoff policy with session recovery and deduplication?
+- [ ] Are fragments, Pings, oversized payloads, silent servers, and handshake errors tested?
+- [ ] Has the source been checked against Java SE 27 APIs rather than incubator/deprecated APIs?
 
-## 23. Tóm tắt
+## 23. Summary
 
-- **Java 27** cung cấp WebSocket client tiêu chuẩn qua `java.net.http.HttpClient` và `WebSocket`.
-- `buildAsync` thiết lập kết nối bất đồng bộ và trả future.
-- `WebSocket.Listener` nhận callback text, binary, control message và sự kiện đóng/lỗi.
-- **`request(n)` cấp quyền cho n receive callbacks, không phải n logical messages hoặc n byte.**
-- `onOpen` và `onError` không tiêu thụ demand; `onText`, `onBinary`, `onPing`, `onPong` và `onClose` đều tiêu thụ.
-- Cờ `last` xác định khi nào một message text/binary đã hoàn tất qua các fragment.
-- **`CompletionStage` báo vòng đời buffer callback, không tự điều khiển nhu cầu nhận.**
-- Nếu downstream chậm, hãy copy fragment có giới hạn, xử lý message hoàn chỉnh và **chỉ request tiếp khi downstream sẵn sàng**.
-- `sendText`/`sendBinary` là bất đồng bộ; điều phối các send bằng future chain hoặc bounded queue.
-- `sendClose` chỉ bắt đầu đóng output; chờ phản hồi Close có deadline, rồi `abort` khi cần.
-- Một client production còn phải đảm bảo TLS, auth, schema validation, timeout, quota, heartbeat và reconnect có kiểm soát.
+- **Java 27** provides a standard WebSocket client via `java.net.http.HttpClient` and `WebSocket`.
+- `buildAsync` establishes connections asynchronously and returns a future.
+- `WebSocket.Listener` receives text, binary, control message, and close/error callbacks.
+- **`request(n)` grants permission for n receive callbacks, not n logical messages or n bytes.**
+- `onOpen` and `onError` do not consume demand; `onText`, `onBinary`, `onPing`, `onPong`, and `onClose` all do.
+- The `last` flag identifies when a text/binary message is complete across fragments.
+- **`CompletionStage` signals callback buffer lifetime, not receive demand control.**
+- If downstream is slow, copy fragments with bounds, process the complete message, and **request more only when downstream is ready**.
+- `sendText`/`sendBinary` are asynchronous; coordinate sends using a future chain or bounded queue.
+- `sendClose` only starts closing output; wait for a Close reply with a deadline, then `abort` if needed.
+- A production client must also enforce TLS, auth, schema validation, timeouts, quotas, heartbeats, and controlled reconnects.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [WebSocket — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/WebSocket.html)
 - [WebSocket.Listener — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.net.http/java/net/http/WebSocket.Listener.html)

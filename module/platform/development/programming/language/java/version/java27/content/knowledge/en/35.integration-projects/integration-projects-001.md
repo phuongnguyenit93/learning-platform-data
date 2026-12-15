@@ -1,16 +1,16 @@
-# Xây dựng ứng dụng CLI xử lý tệp bằng `record` và collection trong Java 27
+# Building a File-Processing CLI Application with `record` and Collections in Java 27
 
-Trong chương **Thực hành tích hợp** của lộ trình **Java 27**, chúng ta sẽ xây dựng một chương trình dòng lệnh thực tế, sử dụng hoàn toàn **Java Standard Library**, để **đọc tệp UTF-8, kiểm tra dữ liệu, biểu diễn từng dòng bằng `record`, lọc và tổng hợp bằng các collection, rồi ghi báo cáo có thứ tự xác định**.
+In the **Integration Projects** chapter of the **Java 27** track, we will build a practical command-line program using exclusively the **Java Standard Library** to **read UTF-8 files, validate data, represent each row as a `record`, filter and aggregate with collections, and write a deterministically ordered report**.
 
-Dự án có tên **Expense CLI**: nhận tệp chi tiêu cá nhân theo định dạng TSV (*tab-separated values*), kiểm tra từng giao dịch và tạo báo cáo tổng tiền theo danh mục. Không cần Spring, database, network hay dependency runtime bên ngoài.
+The project is named **Expense CLI**: it accepts a personal expense file in TSV (*tab-separated values*) format, validates each transaction, and generates a total amount report by category. No Spring, database, network, or external runtime dependencies are required.
 
-Mục tiêu không chỉ là chạy được một vòng lặp đọc file. Một CLI đáng tin cậy cần giải quyết **hợp đồng dữ liệu đầu vào**, **xử lý lỗi có số dòng**, **số tiền chính xác**, **kết quả ổn định qua nhiều lần chạy**, **đóng tài nguyên**, và đặc biệt **không ghi hỏng file đầu ra khi một bước thất bại**.
+The goal is not merely running a file-reading loop. A reliable CLI must address the **input data contract**, **error handling with line numbers**, **accurate monetary amounts**, **consistent results across repeated runs**, **resource closing**, and especially **never corrupting the output file when a step fails**.
 
-Các tính năng ngôn ngữ/API ở đây đều hiện hành với Java 27: `record` (ổn định từ Java 16), `List`, `Map`, `Set`, Stream API, `BigDecimal`, `LocalDate`, `Path`, `Files`, `StandardCharsets.UTF_8` và `try-with-resources`. Không cần dựa vào preview feature.
+All language/API features used here are current in Java 27: `record` (stable since Java 16), `List`, `Map`, `Set`, Stream API, `BigDecimal`, `LocalDate`, `Path`, `Files`, `StandardCharsets.UTF_8`, and `try-with-resources`. No preview features are required.
 
-## 1. Yêu cầu sản phẩm và kết quả kỳ vọng
+## 1. Product Requirements and Expected Output
 
-Ứng dụng hỗ trợ hai lệnh:
+The application supports two commands:
 
 ```text
 validate <input.tsv>
@@ -18,16 +18,16 @@ validate <input.tsv>
 report <input.tsv> <output.tsv> [--from=YYYY-MM-DD] [--to=YYYY-MM-DD]
 ```
 
-- `validate`: đọc toàn bộ đầu vào, kiểm tra header, kiểu dữ liệu và ID trùng; **không tạo file mới**.
-- `report`: kiểm tra đầu vào trước, lọc theo khoảng ngày nếu có, nhóm theo danh mục, cộng số tiền và ghi một tệp báo cáo.
-- `--from` và `--to` là ngày **bao gồm cả hai đầu mút**.
-- Báo cáo sắp xếp theo **tổng tiền giảm dần**; nếu bằng nhau thì theo tên danh mục tăng dần để kết quả ổn định.
-- Khi gặp lỗi cấu trúc, chương trình báo **dòng gây lỗi** và kết thúc khác `0`.
-- Chỉ khi đã đọc và tổng hợp thành công, chương trình mới thực hiện bước ghi file tạm và chuyển file vào đích.
+- `validate`: reads the entire input, validates the header, data types, and duplicate IDs; **creates no new file**.
+- `report`: validates the input first, filters by date range if provided, groups by category, sums amounts, and writes a report file.
+- `--from` and `--to` are dates **inclusive of both endpoints**.
+- The report is sorted by **total amount descending**; ties are broken by category name ascending for deterministic output.
+- When encountering a structural error, the program reports the **offending line** and exits with a non-`0` status.
+- Only after reading and aggregating succeed does the program write a temporary file and move it to the destination.
 
-### 1.1. Ví dụ nhanh
+### 1.1. Quick Example
 
-Tệp `expenses.tsv` được lưu bằng UTF-8, sử dụng ký tự **TAB thực sự** giữa các cột:
+The `expenses.tsv` file is saved in UTF-8, using an **actual TAB character** between columns:
 
 ```text
 id	date	category	amount
@@ -37,7 +37,7 @@ E-003	2026-11-26	Ăn uống	30.00
 E-004	2026-11-27	Sách	80.00
 ```
 
-Báo cáo cho toàn bộ giao dịch:
+Report for all transactions:
 
 ```text
 category	count	total
@@ -47,7 +47,7 @@ Sách	1	80.00
 TOTAL	4	290.50
 ```
 
-Nếu chạy với `--from=2026-11-26 --to=2026-11-27`, kết quả là:
+If run with `--from=2026-11-26 --to=2026-11-27`, the result is:
 
 ```text
 category	count	total
@@ -57,36 +57,36 @@ Sách	1	80.00
 TOTAL	3	170.00
 ```
 
-Các dấu tab trong khối ví dụ là **dấu phân cách trường**, không phải nhiều dấu cách được căn chỉnh theo cột.
+The tab characters in the example blocks are **field delimiters**, not multiple spaces aligned to columns.
 
-## 2. Vì sao chọn TSV thay vì giả lập parser CSV?
+## 2. Why Choose TSV Instead of Faking a CSV Parser?
 
-CSV tổng quát có thể chứa dấu phẩy bên trong chuỗi được quote, dấu `"` được escape, và đôi khi cả **newline bên trong một field**. Vì vậy code kiểu `line.split(",")` **không phải parser CSV chuẩn**.
+General CSV can contain commas inside quoted strings, escaped `"` characters, and sometimes even **newlines inside a field**. Therefore, code like `line.split(",")` is **not a standard CSV parser**.
 
-Dự án cố ý chọn một **hợp đồng TSV có giới hạn**:
+The project intentionally adopts a **bounded TSV contract**:
 
-| Quy tắc | Yêu cầu |
+| Rule | Requirement |
 | --- | --- |
-| Encoding | UTF-8, **không có BOM** |
-| Dòng đầu | Chính xác `id<TAB>date<TAB>category<TAB>amount` |
-| Dòng dữ liệu | Đúng **bốn trường**, ngăn bằng TAB |
-| `id` | 1–40 ký tự ASCII: chữ, số, `_`, `-`; duy nhất |
-| `date` | ISO `yyyy-MM-dd`, chẳng hạn `2026-11-27` |
-| `category` | 1–40 ký tự thuộc nhóm chữ/số Unicode, khoảng trắng, `_`, `-` |
-| `amount` | Số không âm: tối đa 12 chữ số phần nguyên, tối đa 2 chữ số thập phân, dùng dấu `.` |
-| Dòng trống | Bị từ chối |
-| Ký tự TAB trong field | Không hỗ trợ; sẽ bị coi là cột bổ sung |
-| Dấu quote và newline trong field | Không hỗ trợ |
-| Header/giá trị không hợp lệ | Báo lỗi, không bỏ qua im lặng |
-| Số dòng dữ liệu | Giới hạn **100.000** cho bản minh họa |
+| Encoding | UTF-8, **without BOM** |
+| First line | Exactly `id<TAB>date<TAB>category<TAB>amount` |
+| Data row | Exactly **four fields**, separated by TAB |
+| `id` | 1–40 ASCII characters: letters, digits, `_`, `-`; unique |
+| `date` | ISO `yyyy-MM-dd`, such as `2026-11-27` |
+| `category` | 1–40 characters belonging to Unicode letters/digits, space, `_`, `-` |
+| `amount` | Non-negative number: at most 12 integer digits, at most 2 fractional digits, using `.` |
+| Blank line | Rejected |
+| TAB character inside field | Not supported; treated as an extra column |
+| Quotes and newlines inside field | Not supported |
+| Invalid header/value | Reports an error, does not silently skip |
+| Number of data rows | Limited to **100,000** for the demonstration |
 
-Đây là **định dạng riêng của bài tập**, không được gọi là bộ đọc mọi TSV/CSV hợp lệ trên thị trường. Khi cần dữ liệu có trích dẫn, xuống dòng trong field hoặc định dạng không kiểm soát, hãy chọn thư viện parser CSV/TSV chuyên dụng với contract được xác định.
+This is a **custom format for the exercise**, and must not be claimed as a reader for all valid TSV/CSV files in the wild. When data requires quoting, embedded newlines, or uncontrolled formats, choose a dedicated CSV/TSV parser library with a well-defined contract.
 
-### 2.1. Không phụ thuộc default charset hoặc locale
+### 2.1. Do Not Depend on Default Charset or Locale
 
-Chương trình luôn dùng `StandardCharsets.UTF_8` khi đọc/ghi và `BigDecimal` khi xử lý tiền. Không lấy `Double.parseDouble` để lưu tiền và không để số tiền phụ thuộc dấu phẩy thập phân của locale máy người dùng.
+The program always uses `StandardCharsets.UTF_8` when reading/writing and `BigDecimal` when handling money. It does not use `Double.parseDouble` to store money and does not let monetary values depend on the decimal separator of the user's machine locale.
 
-Ví dụ **không nên dùng** cho tiền:
+Example **not recommended** for money:
 
 ```java
 double a = 0.1;
@@ -94,11 +94,11 @@ double b = 0.2;
 System.out.println(a + b == 0.3); // false
 ```
 
-`BigDecimal` được khởi tạo từ chuỗi thập phân tránh nhiều sai khác thường gặp do biểu diễn nhị phân của `double`.
+`BigDecimal` constructed from a decimal string avoids many common discrepancies caused by the binary representation of `double`.
 
-## 3. Thiết kế mô hình bằng `record`
+## 3. Designing the Model with `record`
 
-Một bản ghi chi tiêu:
+An expense record:
 
 ```java
 import java.math.BigDecimal;
@@ -112,11 +112,11 @@ record Expense(
 ) { }
 ```
 
-Java tự tạo constructor, accessors (`id()`, `date()`...), `equals`, `hashCode`, `toString`; các field của record là `final`. Đây là **shallowly immutable data carrier**: record không tự biến object mutable được giữ bên trong thành immutable.
+Java automatically generates the constructor, accessors (`id()`, `date()`, ...), `equals`, `hashCode`, and `toString`; record fields are `final`. This is a **shallowly immutable data carrier**: a record does not automatically make mutable objects held inside it immutable.
 
-Với `Expense`, các component `String`, `LocalDate` và `BigDecimal` đều là các value objects bất biến, nên bản ghi có mô hình dữ liệu tương đối an toàn để chia sẻ.
+With `Expense`, the components `String`, `LocalDate`, and `BigDecimal` are all immutable value objects, so the record provides a data model that is relatively safe to share.
 
-### 3.1. Dùng compact constructor để bảo vệ invariant
+### 3.1. Using a Compact Constructor to Protect Invariants
 
 ```java
 import java.math.RoundingMode;
@@ -149,26 +149,26 @@ record Expense(
 }
 ```
 
-Trong compact constructor, gán lại tên parameter như `id = id.strip()` được phép; các giá trị cuối cùng sẽ được gán vào record fields sau khi constructor body hoàn tất.
+In a compact constructor, reassigning parameter names such as `id = id.strip()` is permitted; the final values are assigned to the record fields after the constructor body completes.
 
-`RoundingMode.UNNECESSARY` **không làm tròn ngầm**. Với giá trị không thể biểu diễn chính xác ở hai chữ số thập phân, phép `setScale(2, ...)` ném `ArithmeticException`. Phần parser còn giới hạn cú pháp số tiền để từ chối dữ liệu không phù hợp trước khi chuyển thành `BigDecimal`.
+`RoundingMode.UNNECESSARY` **does not round silently**. For a value that cannot be represented exactly with two decimal places, `setScale(2, ...)` throws `ArithmeticException`. The parser also restricts amount syntax to reject unsuitable inputs before converting to `BigDecimal`.
 
-**Lưu ý về danh mục:** ví dụ cho phép chữ/số Unicode và các ký tự an toàn đơn giản để hạn chế lỗi định dạng và rủi ro *formula injection* khi báo cáo được mở bằng bảng tính. Đây **không phải giải pháp bảo mật hoàn chỉnh cho mọi định dạng spreadsheet**.
+**Note on categories:** the example allows Unicode letters/digits and simple safe characters to reduce formatting errors and *formula injection* risks when the report is opened in a spreadsheet. This is **not a complete security solution for all spreadsheet formats**.
 
-## 4. Lựa chọn collection theo vai trò
+## 4. Choosing Collections by Role
 
-| Collection | Nhiệm vụ trong dự án | Lý do |
+| Collection | Role in the Project | Reason |
 | --- | --- | --- |
-| `ArrayList<Expense>` | Lưu giao dịch sau parse | Có thứ tự, duyệt tuần tự hiệu quả |
-| `HashSet<String>` | Phát hiện ID trùng | `add(id)` trả `false` nếu đã tồn tại |
-| `HashMap<String, CategorySummary>` | Tổng hợp số liệu theo danh mục | Tra cứu và cập nhật theo khóa |
-| `List<CategorySummary>` | Báo cáo đã sắp xếp | Thuận tiện hiển thị/ghi file |
-| `List.copyOf(...)` | Chặn thay đổi list từ caller | Tạo unmodifiable snapshot |
-| `Map.merge(...)` | Cộng dồn kết quả nhóm | Giảm logic `containsKey`/`get`/`put` thủ công |
+| `ArrayList<Expense>` | Store transactions after parsing | Ordered, efficient sequential iteration |
+| `HashSet<String>` | Detect duplicate IDs | `add(id)` returns `false` if already present |
+| `HashMap<String, CategorySummary>` | Aggregate figures by category | Lookup and update by key |
+| `List<CategorySummary>` | Sorted report | Convenient for display/file writing |
+| `List.copyOf(...)` | Prevent list modification by caller | Creates an unmodifiable snapshot |
+| `Map.merge(...)` | Accumulate grouped results | Reduces manual `containsKey`/`get`/`put` logic |
 
-Không nên dùng `HashMap` rồi dựa vào thứ tự duyệt của nó. Nếu output cần ổn định, phải **sort tường minh**; `HashMap` không cam kết iteration order.
+Do not use `HashMap` and rely on its iteration order. If output needs to be deterministic, **sort explicitly**; `HashMap` makes no guarantee about iteration order.
 
-### 4.1. Các record phụ trợ
+### 4.1. Auxiliary Records
 
 ```java
 record CategorySummary(
@@ -189,12 +189,12 @@ record Report(
 }
 ```
 
-`Report` sử dụng bản sao list **không thể sửa bằng các thao tác collection thông thường**. Nếu các phần tử là object mutable, `List.copyOf` vẫn chỉ bảo vệ cấu trúc danh sách; trường hợp này `CategorySummary` cũng là record chứa những component bất biến.
+`Report` uses a list copy that **cannot be modified by standard collection operations**. If elements are mutable objects, `List.copyOf` still only protects the list structure; in this case `CategorySummary` is also a record containing immutable components.
 
-## 5. Kiến trúc CLI đơn giản, dễ kiểm thử
+## 5. Simple, Testable CLI Architecture
 
 ```text
-Arguments từ terminal
+Arguments from terminal
           |
           v
 parseOptions(args)
@@ -209,7 +209,7 @@ load(input.tsv) ---------------------+
           v
 List<Expense>
           |
-          +---- validate ---> In số dòng, exit 0
+          +---- validate ---> Print row count, exit 0
           |
           +---- report
                     |
@@ -231,25 +231,25 @@ List<Expense>
                +-- cleanup temp on failure
 ```
 
-Phân chia này quan trọng hơn việc đưa mọi thứ vào một `main()` lớn:
-- **Parse/validation** không phụ thuộc output.
-- **Aggregate** là hàm logic dễ unit test.
-- **Write** là phần có side effect và quyền truy cập filesystem.
-- **CLI** chỉ phụ trách ghép các bước và báo exit code.
+This separation matters more than putting everything into one large `main()`:
+- **Parse/validation** does not depend on output.
+- **Aggregate** is a logic function that is easy to unit test.
+- **Write** is the part with side effects and filesystem permissions.
+- **CLI** is only responsible for wiring the steps together and reporting the exit code.
 
-### 5.1. Quy tắc exit code của dự án
+### 5.1. Project Exit Code Convention
 
-| Exit code | Nghĩa |
+| Exit code | Meaning |
 | --- | --- |
-| `0` | Hoàn tất thành công |
-| `2` | Sai cú pháp hoặc dữ liệu input không hợp lệ |
-| `1` | Lỗi I/O như file không đọc được, thiếu quyền, atomic move không hỗ trợ |
+| `0` | Completed successfully |
+| `2` | Invalid syntax or input data |
+| `1` | I/O error such as unreadable file, missing permissions, unsupported atomic move |
 
-Đây là **quy ước của Expense CLI**, không phải quy tắc bắt buộc của JVM. Chương trình dùng `System.exit` **chỉ ở điểm vào**; các method xử lý nghiệp vụ trả kết quả hoặc ném exception để dễ unit test.
+This is an **Expense CLI convention**, not a mandatory JVM rule. The program uses `System.exit` **only at the entry point**; business-processing methods return results or throw exceptions so they are easy to unit test.
 
-## 6. Mã nguồn đầy đủ: `ExpenseCli.java`
+## 6. Complete Source Code: `ExpenseCli.java`
 
-Chương trình dưới đây là **một file Java độc lập**, có thể biên dịch bằng JDK 27, không dùng package hoặc thư viện ngoài. Lưu file với UTF-8 dưới tên `ExpenseCli.java` và giữ nguyên toàn bộ các phần bên trong cùng một source file.
+The program below is **a standalone Java file**, compilable with JDK 27, without packages or external libraries. Save the file in UTF-8 as `ExpenseCli.java` and keep all parts intact inside the same source file.
 
 ```java
 import java.io.BufferedReader;
@@ -571,7 +571,7 @@ public final class ExpenseCli {
                 "Output directory does not exist: " + parent);
         }
 
-        // File tạm nằm trong thư mục đích, thuận lợi cho atomic rename.
+        // Temporary file is placed in the destination directory to favor atomic rename.
         Path temporary = Files.createTempFile(
             parent, ".expense-report-", ".tmp");
 
@@ -598,7 +598,7 @@ public final class ExpenseCli {
                 writer.newLine();
             }
 
-            // Fail-closed: không ghi đè bằng non-atomic move.
+            // Fail-closed: do not overwrite using a non-atomic move.
             try {
                 Files.move(
                     temporary, target,
@@ -616,24 +616,24 @@ public final class ExpenseCli {
 }
 ```
 
-### 6.1. Những điều cần lưu ý trong code
+### 6.1. Notable Points in the Code
 
-- `record Expense` chỉ được tạo sau khi parser kiểm tra đủ bốn trường.
-- `Set.add(id)` giúp phát hiện ID bị lặp trong file.
-- `List.copyOf(rows)` cung cấp snapshot không cho caller tự thêm/xóa hàng.
-- `DateRange.contains` thể hiện điều kiện bao gồm ngày đầu và cuối.
-- `Map.merge` kết hợp hai `CategorySummary` thành một giá trị mới.
-- `BigDecimal` cộng tiền chính xác, `toPlainString()` tránh ký pháp số mũ.
-- `Comparator...reversed().thenComparing(...)` cố định thứ tự báo cáo.
-- `try-with-resources` đóng `BufferedReader` và `BufferedWriter`.
-- Không ghi trực tiếp vào output; file được tạo ở một đường dẫn tạm trong cùng thư mục.
-- Nếu hệ thống file **không hỗ trợ atomic move**, chương trình từ chối hoàn tất và xóa file tạm, thay vì âm thầm chuyển sang thao tác không nguyên tử.
+- `record Expense` is only instantiated after the parser verifies all four fields.
+- `Set.add(id)` detects duplicate IDs within the file.
+- `List.copyOf(rows)` provides a snapshot that prevents the caller from adding/removing rows.
+- `DateRange.contains` expresses the condition inclusive of both start and end dates.
+- `Map.merge` combines two `CategorySummary` instances into a new value.
+- `BigDecimal` adds monetary amounts accurately, and `toPlainString()` avoids scientific notation.
+- `Comparator...reversed().thenComparing(...)` fixes the report ordering.
+- `try-with-resources` closes `BufferedReader` and `BufferedWriter`.
+- The output is never written directly; the file is created at a temporary path in the same directory.
+- If the filesystem **does not support atomic move**, the program refuses to complete and deletes the temporary file, rather than silently falling back to a non-atomic operation.
 
-**Giới hạn quan trọng của `ATOMIC_MOVE`:** Java NIO không bảo đảm mọi file provider sẽ thay thế một file đích đã tồn tại khi `ATOMIC_MOVE` được yêu cầu; hành vi khi đích tồn tại có thể phụ thuộc implementation. Trường hợp move không thành công, chương trình trả lỗi, giữ output cũ nếu nó chưa bị thay thế. Với môi trường nhiều process cùng ghi hoặc kịch bản chống crash nghiêm ngặt, cần thiết kế thêm locking, durability (`fsync`) và chính sách overwrite; ví dụ này không tự nhận là một transaction filesystem tổng quát.
+**Important limitation of `ATOMIC_MOVE`:** Java NIO does not guarantee that every file provider will replace an existing destination file when `ATOMIC_MOVE` is requested; behavior when the destination already exists may depend on the implementation. If the move fails, the program returns an error and preserves the old output if it was not replaced. In multi-process concurrent-write environments or strict crash-resistance scenarios, additional locking, durability (`fsync`), and overwrite policies must be designed; this example does not claim to be a general filesystem transaction.
 
-## 7. Tạo dữ liệu mẫu và chạy CLI
+## 7. Creating Sample Data and Running the CLI
 
-Tạo `expenses.tsv` bằng text editor lưu **UTF-8 không BOM**, chọn TAB làm dấu phân cách. Không phải mọi editor đều hiển thị TAB rõ ràng; nên kiểm tra cấu trúc cột trước khi chạy.
+Create `expenses.tsv` using a text editor saved as **UTF-8 without BOM**, choosing TAB as the delimiter. Not every editor displays TAB characters clearly; verify the column structure before running.
 
 ```text
 id	date	category	amount
@@ -643,33 +643,33 @@ E-003	2026-11-26	Ăn uống	30.00
 E-004	2026-11-27	Sách	80.00
 ```
 
-### 7.1. Chạy source-file mode
+### 7.1. Running in Source-File Mode
 
-Với JDK 27, Java hỗ trợ chạy trực tiếp một source file:
+With JDK 27, Java supports running a single source file directly:
 
 ```text
 java ExpenseCli.java validate expenses.tsv
 ```
 
-Kỳ vọng:
+Expected output:
 
 ```text
 VALID: 4 rows
 ```
 
-Tạo báo cáo:
+Generate the report:
 
 ```text
 java ExpenseCli.java report expenses.tsv summary.tsv
 ```
 
-Kỳ vọng ở console:
+Expected console output:
 
 ```text
 OK: input=4, selected=4, total=290.50, output=summary.tsv
 ```
 
-Nội dung `summary.tsv`:
+Contents of `summary.tsv`:
 
 ```text
 category	count	total
@@ -679,9 +679,9 @@ Sách	1	80.00
 TOTAL	4	290.50
 ```
 
-### 7.2. Biên dịch rồi chạy
+### 7.2. Compiling and Running
 
-Nếu muốn tái sử dụng class đã compile:
+If you want to reuse the compiled classes:
 
 ```text
 javac -encoding UTF-8 ExpenseCli.java
@@ -689,15 +689,15 @@ java ExpenseCli validate expenses.tsv
 java ExpenseCli report expenses.tsv summary.tsv
 ```
 
-Đặt hai file đầu vào/đầu ra trong một thư mục người dùng được quyền đọc/ghi. Khi chạy trong một shell, chú ý đường dẫn tương đối được giải theo **working directory** của tiến trình.
+Place the input and output files in a directory where the user has read/write permissions. When running in a shell, note that relative paths are resolved against the process **working directory**.
 
-### 7.3. Lọc theo ngày
+### 7.3. Filtering by Date
 
 ```text
 java ExpenseCli.java report expenses.tsv filtered.tsv --from=2026-11-26 --to=2026-11-27
 ```
 
-Bản report dự kiến:
+Expected report:
 
 ```text
 category	count	total
@@ -707,40 +707,40 @@ Sách	1	80.00
 TOTAL	3	170.00
 ```
 
-Nếu chỉ cần giới hạn dưới:
+If only a lower bound is needed:
 
 ```text
 java ExpenseCli.java report expenses.tsv newer.tsv --from=2026-11-26
 ```
 
-Nếu `--from` lớn hơn `--to`, `DateRange` từ chối ngay; không ghi output.
+If `--from` is greater than `--to`, `DateRange` rejects it immediately; no output is written.
 
-## 8. Tách trách nhiệm: vì sao không đọc rồi ghi trong cùng một vòng lặp?
+## 8. Separation of Concerns: Why Not Read and Write in the Same Loop?
 
-Chương trình đi theo các giai đoạn:
+The program proceeds through clear phases:
 
-1. Kiểm tra cấu trúc của **toàn bộ input**.
-2. Đưa giao dịch hợp lệ vào `List<Expense>`.
-3. Lọc và tổng hợp trong bộ nhớ.
-4. Chuẩn bị report ở file tạm.
-5. Thay file đích khi report đã được ghi và đóng.
+1. Validate the structure of the **entire input**.
+2. Collect valid transactions into `List<Expense>`.
+3. Filter and aggregate in memory.
+4. Prepare the report in a temporary file.
+5. Replace the target file once the report has been written and closed.
 
-Lợi thế: nếu dòng cuối cùng sai định dạng, ứng dụng **không sửa một nửa báo cáo cũ**. Cách làm này dễ test và phù hợp file nhỏ/vừa.
+Advantage: if the last line is malformed, the application **does not partially overwrite the previous report**. This approach is easy to test and suited to small/medium files.
 
-Nhược điểm: giữ toàn bộ giao dịch trong `ArrayList` cần bộ nhớ **tăng theo số dòng**. Giới hạn 100.000 dòng trong demo nhằm tránh tự nhận có thể xử lý file dung lượng không giới hạn. Để xử lý dữ liệu lớn hơn, có thể **aggregate streaming** mà không giữ từng `Expense`, nhưng vẫn phải quyết định chiến lược phát hiện ID trùng.
+Disadvantage: keeping all transactions in an `ArrayList` requires memory that **scales with the number of rows**. The 100,000-row limit in the demo avoids claiming it can handle unbounded file sizes. To process larger datasets, you can perform **streaming aggregation** without retaining each `Expense`, though you still need to decide on a duplicate-ID detection strategy.
 
-## 9. Vì sao cần `try-with-resources`?
+## 9. Why Is `try-with-resources` Needed?
 
 ```java
 try (BufferedReader reader =
         Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-    // Đọc nhiều dòng.
+    // Read multiple lines.
 }
 ```
 
-Khi rời scope, reader được đóng dù parse ném exception. Tương tự với writer.
+When exiting the scope, the reader is closed even if parsing throws an exception. The same applies to the writer.
 
-Nếu dùng `Files.lines(path)` để lấy `Stream<String>` từ file, stream có tài nguyên liên quan và cũng cần đóng:
+If using `Files.lines(path)` to obtain a `Stream<String>` from a file, the stream holds an underlying resource and must also be closed:
 
 ```java
 try (var lines = Files.lines(
@@ -750,30 +750,30 @@ try (var lines = Files.lines(
 }
 ```
 
-Không trả một stream từ `Files.lines` ra ngoài rồi đóng reader trước khi caller tiêu thụ. Không mặc định GC sẽ đóng file descriptor đúng thời điểm.
+Do not return a stream from `Files.lines` outside the block and close the reader before the caller consumes it. Do not assume GC will close the file descriptor in a timely manner.
 
-### 9.1. Không dùng `readAllLines()` với file không biết kích thước
+### 9.1. Do Not Use `readAllLines()` for Files of Unknown Size
 
 ```java
-// Chỉ nên dùng khi đã biết file nhỏ:
+// Should only be used when the file is known to be small:
 List<String> lines = Files.readAllLines(
     path, StandardCharsets.UTF_8);
 ```
 
-`readAllLines` materialize mọi dòng vào bộ nhớ. `newBufferedReader` cho phép đọc tuần tự. Trong demo, dù parser đọc tuần tự, nó vẫn **chủ ý giữ record** để minh họa collection và cho phép kiểm tra toàn bộ input.
+`readAllLines` materializes every line into memory. `newBufferedReader` allows sequential reading. In the demo, although the parser reads sequentially, it **intentionally retains the records** to illustrate collections and allow full input validation.
 
-## 10. Record không có nghĩa dữ liệu tự hợp lệ
+## 10. A Record Does Not Mean Data Is Automatically Valid
 
-Compiler tạo accessors/equality nhưng **không tự kiểm tra giá trị nghiệp vụ**. Nếu gọi:
+The compiler generates accessors/equality, but **does not automatically validate business values**. If you call:
 
 ```java
 new Expense("E-5", LocalDate.now(), "Sách",
     new BigDecimal("-5"));
 ```
 
-compact constructor phải từ chối số tiền âm theo chính sách của dự án.
+the compact constructor must reject negative amounts according to project policy.
 
-Nếu dùng một record chứa `List` hoặc `Map`, việc field là `final` chỉ ngăn gán lại reference, **không tự ngăn sửa collection**:
+If using a record containing a `List` or `Map`, making the field `final` only prevents reassigning the reference, **not modifying the collection**:
 
 ```java
 record Batch(List<Expense> expenses) {
@@ -783,11 +783,11 @@ record Batch(List<Expense> expenses) {
 }
 ```
 
-Không nên đưa một `ArrayList` mutable trực tiếp vào record rồi tuyên bố model hoàn toàn immutable. `List.copyOf` cũng không deep-copy các phần tử bên trong, nhưng `Expense` ở ví dụ có component bất biến.
+Do not pass a mutable `ArrayList` directly into a record and claim the model is completely immutable. `List.copyOf` also does not deep-copy inner elements, though `Expense` in the example has immutable components.
 
-## 11. BigDecimal: chính xác và chính sách làm tròn
+## 11. BigDecimal: Precision and Rounding Policy
 
-Một số quy tắc:
+Several rules:
 
 ```java
 BigDecimal a = new BigDecimal("10.10");
@@ -797,19 +797,20 @@ BigDecimal sum = a.add(b);
 System.out.println(sum.toPlainString()); // 10.30
 ```
 
-**Không** dùng constructor `new BigDecimal(0.1)` nếu muốn giá trị tiền thập phân đúng 0.1; nó phản ánh biểu diễn binary floating-point đầu vào. Dùng string hoặc `BigDecimal.valueOf(...)` tùy nguồn.
+**Do not** use the `new BigDecimal(0.1)` constructor when you want an exact decimal monetary value of 0.1; it reflects the binary floating-point representation of the input. Use a string or `BigDecimal.valueOf(...)` depending on the source.
 
-Phân biệt:
+Distinguish between:
 
-- `equals`: so cả **value và scale** (`10.0` khác `10.00`).
-- `compareTo`: so **giá trị số học** (`10.0` bằng `10.00` về mặt số).
-- `setScale(2, UNNECESSARY)`: yêu cầu số có thể biểu diễn đúng ở hai chữ số thập phân, không âm thầm làm tròn.
-- `toPlainString`: ghi dạng thập phân không sử dụng ký pháp khoa học.
+- `equals`: compares both **value and scale** (`10.0` differs from `10.00`).
+- `compareTo`: compares **numerical value** (`10.0` equals `10.00` numerically).
+- `setScale(2, UNNECESSARY)`: requires the number to be representable at exactly two decimal places, without silent rounding.
+- `toPlainString`: formats as decimal without scientific notation.
 
-Dự án chỉ chấp nhận số tiền có tối đa hai chữ số sau dấu chấm. Nếu nghiệp vụ có thuế, tỷ giá, crypto hoặc nhiều loại tiền tệ, cần **mô hình hóa currency và rounding policy** tường minh; không áp dụng cứng hai chữ số cho mọi đơn vị tiền.
+The project only accepts amounts with at most two digits after the decimal point. If the domain involves taxes, exchange rates, crypto, or multiple currencies, **explicitly model currency and rounding policy**; do not hardcode two decimal places for all monetary units.
 
-## 12. Lựa chọn xử lý lỗi: fail-fast có số dòng
-Khi một dòng sai, bản minh họa **từ chối toàn bộ file** thay vì im lặng bỏ qua dữ liệu. Ví dụ:
+## 12. Error Handling Choice: Fail-Fast with Line Numbers
+
+When a line is invalid, the demo **rejects the entire file** instead of silently skipping data. For example:
 
 ```text
 id	date	category	amount
@@ -817,7 +818,7 @@ E-001	2026-11-25	Ăn uống	120.50
 E-001	2026-11-26	Đi lại	60.00
 ```
 
-Lần chạy `validate` có thể in:
+Running `validate` may print:
 
 ```text
 Input error: Line 3: Duplicate ID: E-001
@@ -826,31 +827,31 @@ Usage:
   java ExpenseCli.java report <input.tsv> <output.tsv> [--from=YYYY-MM-DD] [--to=YYYY-MM-DD]
 ```
 
-Exit code của quy ước dự án là `2`. Lỗi file không đọc được, file đích không ghi được hoặc atomic move không hỗ trợ trả `1` qua nhánh `IOException`.
+The project's convention exit code is `2`. Unreadable file, unwritable target file, or unsupported atomic move returns `1` through the `IOException` branch.
 
-### 12.1. Những trường hợp parser từ chối
+### 12.1. Cases Rejected by the Parser
 
-| Dữ liệu | Lý do | Hành vi |
+| Input | Reason | Behavior |
 | --- | --- | --- |
-| File trống | Không có header bắt buộc | Lỗi dòng 1 |
-| Header sai thứ tự | Không đúng contract | Lỗi dòng 1 |
-| Có UTF-8 BOM trước `id` | Header không khớp chính xác | Lỗi dòng 1 |
-| Dòng trống | Không đủ bốn trường | Lỗi tương ứng |
-| Thêm TAB trong danh mục | Có hơn bốn trường | Lỗi tương ứng |
-| `2026-02-30` | Ngày không hợp lệ | Parse error có số dòng |
-| `12,50` | Dùng dấu phẩy thập phân | Reject |
-| `1e3` | Không thuộc cú pháp số tiền đã chọn | Reject |
-| `12.999` | Nhiều hơn hai chữ số thập phân | Reject |
-| `-10.00` | Số tiền âm ngoài phạm vi | Reject |
-| Hai dòng cùng ID | Vi phạm uniqueness trong file | Reject |
-| Danh mục `TOTAL` | Đụng nhãn tổng kết dành riêng | Reject |
-| Hơn 100.000 dòng dữ liệu | Vượt giới hạn bản demo | Reject |
+| Empty file | Missing required header | Line 1 error |
+| Reordered header | Violates contract | Line 1 error |
+| UTF-8 BOM before `id` | Header does not match exactly | Line 1 error |
+| Blank line | Fewer than four fields | Corresponding line error |
+| Extra TAB in category | More than four fields | Corresponding line error |
+| `2026-02-30` | Invalid date | Parse error with line number |
+| `12,50` | Uses decimal comma | Reject |
+| `1e3` | Not in the chosen amount syntax | Reject |
+| `12.999` | More than two decimal places | Reject |
+| `-10.00` | Negative amount out of range | Reject |
+| Two rows with same ID | Violates per-file uniqueness | Reject |
+| Category `TOTAL` | Collides with reserved summary label | Reject |
+| More than 100,000 data rows | Exceeds demo limit | Reject |
 
-Nếu cần nhập dữ liệu đã xuất từ Excel, phải xác định rõ delimiter, BOM, quoting và locale; **đừng tự sửa bằng cách bỏ mọi dòng lỗi**. Việc bỏ dòng sai có thể làm số liệu báo cáo không còn đối soát được.
+If importing data exported from Excel, explicitly define delimiter, BOM, quoting, and locale; **do not fix it by dropping all bad rows**. Dropping bad rows can make report numbers impossible to reconcile.
 
-### 12.2. Vì sao dùng `split("\t", -1)`?
+### 12.2. Why Use `split("\t", -1)`?
 
-Với regex TAB và tham số `-1`, Java giữ lại các **trường trống ở cuối**:
+With the TAB regex and `-1` limit, Java retains **trailing empty fields**:
 
 ```java
 String[] fields = "E-1\t2026-11-27\tSách\t".split("\t", -1);
@@ -858,26 +859,26 @@ System.out.println(fields.length); // 4
 System.out.println(fields[3].isEmpty()); // true
 ```
 
-Nếu dùng `split("\t")` không có limit âm, cột `amount` rỗng ở cuối có thể bị loại khỏi array. Trong cả hai trường hợp có thể báo lỗi, nhưng `-1` giúp parser xác định **đúng số cột** và phân biệt thiếu cột với cột có giá trị rỗng.
+If using `split("\t")` without a negative limit, an empty trailing `amount` column would be dropped from the array. In both cases an error can be reported, but `-1` lets the parser determine the **exact column count** and distinguish a missing column from an empty field value.
 
-`String.split` không phải CSV parser tổng quát: không hỗ trợ quy tắc quote/escape của CSV. Đây là giới hạn **có chủ đích** của dự án.
+`String.split` is not a general CSV parser: it does not support CSV quote/escape rules. This is an **intentional** limitation of the project.
 
-### 12.3. Bảo toàn thông tin lỗi hữu ích
+### 12.3. Preserving Useful Error Information
 
-Trong `load`, exception được wrap cùng số dòng:
+In `load`, the exception is wrapped with the line number:
 
 ```java
 throw new IllegalArgumentException(
     "Line " + lineNo + ": " + ex.getMessage(), ex);
 ```
 
-Việc giữ `cause` giúp unit test và logging nội bộ có thể biết nguyên nhân gốc. CLI chỉ xuất thông tin lỗi ngắn gọn cho người dùng; không tự in stack trace dài hoặc dump toàn bộ nội dung input ra stderr.
+Preserving `cause` allows unit tests and internal logging to inspect the root cause. The CLI outputs only a concise error message to the user; it does not print long stack traces or dump the entire input to stderr.
 
-Nếu làm ứng dụng phục vụ tệp của người dùng không tin cậy, cần thêm giới hạn **độ dài từng dòng** trước khi materialize chuỗi, kiểm tra kích thước file và giám sát thời gian/CPU parse. `BufferedReader.readLine()` vẫn có thể cấp phát một chuỗi rất dài trước khi bước kiểm tra số dòng kịp chạy.
+When building an application serving files from untrusted users, also add a **per-line length limit** before materializing strings, check file size, and monitor parse time/CPU. `BufferedReader.readLine()` can still allocate a huge string before the row-count check runs.
 
-## 13. Tổng hợp bằng `Map.merge` và sắp xếp xác định
+## 13. Aggregating with `Map.merge` and Deterministic Sorting
 
-Tâm điểm xử lý collection:
+The heart of collection processing:
 
 ```java
 Map<String, CategorySummary> totals = new HashMap<>();
@@ -895,17 +896,17 @@ for (Expense row : selected) {
 }
 ```
 
-`merge(key, value, remappingFunction)` hoạt động như sau:
+`merge(key, value, remappingFunction)` works as follows:
 
-- Nếu key chưa có giá trị tương ứng, đặt `value`.
-- Nếu key đã có, kết hợp giá trị cũ và mới bằng hàm được cung cấp.
-- Nếu remapping trả `null`, entry có thể bị xóa; ví dụ này **không** làm vậy.
+- If the key has no mapped value yet, associate it with `value`.
+- If the key already exists, combine the old and new values using the provided function.
+- If the remapping function returns `null`, the entry may be removed; this example does **not** do that.
 
-Nhờ sử dụng record `CategorySummary`, mỗi lần cập nhật tạo một **giá trị kết quả mới** thay vì sửa trực tiếp các field của object summary.
+Because `CategorySummary` is a record, each update creates a **new result value** rather than mutating fields on an existing summary object.
 
-### 13.1. Có thể tách một accumulator mutable cho hiệu năng
+### 13.1. Extracting a Mutable Accumulator for Performance
 
-Với file rất lớn, tạo nhiều `CategorySummary` trong `merge` có thêm allocation. Một giải pháp khác:
+For very large files, allocating many `CategorySummary` objects in `merge` adds allocation overhead. An alternative:
 
 ```java
 final class MutableTotal {
@@ -927,11 +928,11 @@ for (Expense row : selected) {
 }
 ```
 
-Dùng mutable accumulator là lựa chọn kỹ thuật hợp lý khi việc cập nhật chỉ xảy ra trong một scope rõ. Sau đó có thể **chuyển sang record bất biến** để xuất kết quả. Không có quy tắc phải tránh hoàn toàn mutable object; vấn đề chính là **không để trạng thái mutable lan ra ngoài phạm vi kiểm soát**.
+Using a mutable accumulator is a sound engineering choice when updates are confined to a well-defined scope. Afterward, you can **convert to an immutable record** to emit the result. There is no rule against mutable objects entirely; the key is **preventing mutable state from escaping the controlled boundary**.
 
-### 13.2. Vì sao không giữ thứ tự của `HashMap`?
+### 13.2. Why Not Rely on `HashMap` Order?
 
-Với output:
+For output:
 
 ```text
 category	count	total
@@ -940,7 +941,7 @@ Sách	1	80.00
 Đi lại	1	60.00
 ```
 
-thứ tự đến từ:
+the order comes from:
 
 ```java
 totals.values().stream()
@@ -952,13 +953,13 @@ totals.values().stream()
     .toList();
 ```
 
-Comparator chọn tổng tiền giảm dần, sau đó category tăng dần khi bằng nhau. Nhờ vậy cùng input và cùng rule sẽ có thứ tự output nhất quán, độc lập với hash bucket layout.
+The comparator orders by total amount descending, then by category ascending on ties. Consequently, the same input and rules always produce a consistent output order, independent of hash bucket layout.
 
-**So sánh `String` mặc định không phải sắp xếp theo từ điển tiếng Việt.** Nếu người dùng cần collation theo locale, phải dùng `Collator` hoặc quy tắc sắp xếp riêng và test bằng dữ liệu có dấu, không suy ra từ `String.compareTo`.
+**Default `String` comparison is not Vietnamese dictionary collation.** If users require locale-sensitive collation, use `Collator` or custom sorting rules and test with accented data rather than assuming `String.compareTo`.
 
-## 14. Lọc ngày và ý nghĩa của `LocalDate`
+## 14. Date Filtering and the Semantics of `LocalDate`
 
-`LocalDate` biểu diễn **ngày theo lịch**, không mang giờ hay timezone. Đầu vào được yêu cầu theo ISO 8601 dạng `YYYY-MM-DD`; `LocalDate.parse` không cần suy đoán `dd/MM/yyyy`.
+`LocalDate` represents a **calendar date**, without time-of-day or timezone. Input is required in ISO 8601 `YYYY-MM-DD` format; `LocalDate.parse` does not need to guess `dd/MM/yyyy`.
 
 ```java
 record DateRange(LocalDate from, LocalDate to) {
@@ -969,65 +970,65 @@ record DateRange(LocalDate from, LocalDate to) {
 }
 ```
 
-Đây là khoảng **bao gồm hai đầu**. Nếu `--from=2026-11-26 --to=2026-11-26`, chỉ các dòng đúng ngày 26-11 được chọn.
+This is an **inclusive range on both ends**. With `--from=2026-11-26 --to=2026-11-26`, only rows on exactly Nov 26 are selected.
 
-Nếu một hệ thống ghi dữ liệu bằng `Instant` hoặc timestamp UTC và cần báo cáo theo ngày của người dùng, phải **chọn `ZoneId` rõ ràng** để chuyển timestamp thành ngày. Không tự cắt mười ký tự đầu của timestamp hoặc phụ thuộc vào timezone mặc định của máy chạy CLI.
+If a system records data using `Instant` or UTC timestamps and needs to report by the user's local date, an **explicit `ZoneId` must be chosen** to convert timestamps to dates. Do not slice the first ten characters of a timestamp or rely on the default timezone of the machine running the CLI.
 
-### 14.1. Vì sao lọc sau khi parse toàn bộ file?
+### 14.1. Why Filter After Parsing the Entire File?
 
-Trong bản demo, cả `validate` và `report` yêu cầu **mọi dòng trong file hợp lệ**, kể cả dòng ngoài khoảng ngày lọc. Cách này giúp tránh một input hỏng bị che khuất chỉ vì ngày đó không xuất hiện trong báo cáo hiện tại.
+In the demo, both `validate` and `report` require **every line in the file to be valid**, including lines outside the filtered date range. This prevents corrupted input from being masked simply because that date did not appear in the current report.
 
-Một thiết kế khác có thể cho phép **lưu riêng rejected rows** để dữ liệu tốt tiếp tục được xử lý, nhưng phải có:
-- Chính sách chấp nhận lỗi.
-- File lỗi/quarantine.
-- Số lượng/tỷ lệ dòng bị bỏ.
-- Khả năng đối soát.
-- Tiêu chí khi nào job bị coi là thất bại.
+Another design might **record rejected rows separately** so valid data continues processing, but that requires:
+- An error-acceptance policy.
+- An error/quarantine file.
+- Rejected row counts/rates.
+- Reconcilability.
+- Criteria for when the job is considered failed.
 
-Không lặng lẽ `catch` mọi exception rồi `continue`.
+Never silently `catch` every exception and `continue`.
 
-## 15. Ghi file an toàn hơn: temp file và atomic move
+## 15. Safer File Writing: Temporary File and Atomic Move
 
-Nếu ghi trực tiếp vào `summary.tsv` bằng `Files.newBufferedWriter(output)`, mặc định tệp có thể bị **truncate ngay khi mở**. Nếu chương trình lỗi giữa chừng, output cũ biến mất và file mới bị thiếu dữ liệu.
+If writing directly to `summary.tsv` with `Files.newBufferedWriter(output)`, by default the file may be **truncated immediately upon opening**. If the program fails midway, the old output disappears and the new file is incomplete.
 
-Mẫu trong dự án:
+Pattern used in the project:
 
 ```text
-Đọc + validate toàn bộ input
+Read + validate entire input
             |
             v
-Aggregate và sort trong bộ nhớ
+Aggregate and sort in memory
             |
             v
-Tạo temp trong CÙNG thư mục đích
+Create temp in the SAME destination directory
             |
             v
-Ghi báo cáo và đóng writer thành công
+Write report and close writer successfully
             |
             v
 Files.move(temp, target, ATOMIC_MOVE, REPLACE_EXISTING)
             |
-            +-- Thành công: target mới
+            +-- Success: new target
             |
-            +-- Không hỗ trợ/lỗi: báo lỗi, dọn temp
+            +-- Unsupported/error: report error, clean up temp
 ```
 
-### 15.1. `ATOMIC_MOVE` cung cấp điều gì?
+### 15.1. What Does `ATOMIC_MOVE` Provide?
 
-`StandardCopyOption.ATOMIC_MOVE` yêu cầu một thao tác di chuyển **nguyên tử ở tầng filesystem** khi provider hỗ trợ. Ý nghĩa thường mong muốn là observer không thấy file đích đang được viết dở.
+`StandardCopyOption.ATOMIC_MOVE` requests an **atomic move at the filesystem layer** when supported by the provider. The intended effect is that observers never see a partially written destination file.
 
-Nhưng:
-- Không phải mọi filesystem/provider đều hỗ trợ.
-- Với `ATOMIC_MOVE`, các option khác (bao gồm `REPLACE_EXISTING`) có thể bị bỏ qua theo contract; việc đích đã tồn tại có được thay thế hay phát sinh lỗi có thể phụ thuộc implementation.
-- Không bảo đảm **durability sau mất điện** chỉ vì rename được coi là atomic.
-- Không ngăn một process khác đồng thời ghi đè file sau đó.
-- Không loại bỏ race condition khi một đường dẫn bị thay đổi bởi process khác.
+However:
+- Not every filesystem/provider supports it.
+- With `ATOMIC_MOVE`, other options (including `REPLACE_EXISTING`) may be ignored per the contract; whether an existing destination is replaced or raises an error can depend on the implementation.
+- Being an atomic rename does **not guarantee durability after power loss**.
+- It does not prevent another process from concurrently overwriting the file afterward.
+- It does not eliminate race conditions if a path is modified by another process.
 
-Bản demo chọn **fail-closed**: không tự fallback sang move không nguyên tử; nếu môi trường không đáp ứng, người dùng nhận lỗi thay vì nhận một cam kết bảo toàn chưa được kiểm chứng.
+The demo chooses **fail-closed**: it does not automatically fall back to a non-atomic move; if the environment does not support it, the user receives an error rather than an unverified preservation guarantee.
 
-### 15.2. Không để report ghi đè input
+### 15.2. Preventing the Report from Overwriting Input
 
-Ứng dụng kiểm tra:
+The application checks:
 
 ```java
 source.equals(target)
@@ -1035,54 +1036,54 @@ source.equals(target)
         && Files.isSameFile(source, target))
 ```
 
-Điều này chặn trường hợp hai đường dẫn tuyệt đối chuẩn hóa bằng nhau hoặc hai đường dẫn đang chỉ tới **cùng file hiện hữu** qua alias/hard link.
+This blocks cases where two normalized absolute paths are equal or two paths point to the **same existing file** via aliases/hard links.
 
-Đây là **kiểm tra an toàn cho tiện ích CLI tin cậy, không phải hàng rào bảo mật chống TOCTOU**: attacker có quyền thay filesystem đồng thời có thể đổi link/path giữa kiểm tra và move. Nếu xử lý đường dẫn của người dùng không tin cậy trên hệ thống đặc quyền, cần cơ chế sandbox, quyền tối thiểu và thiết kế truy cập tệp chống race chuyên dụng.
+This is a **safety check for a trusted CLI utility, not a TOCTOU security barrier**: an attacker with concurrent filesystem modification privileges could swap links/paths between the check and the move. When handling untrusted user paths on a privileged system, sandboxing, least privilege, and race-resistant file access designs are required.
 
-### 15.3. Xử lý lỗi khi cleanup
+### 15.3. Error Handling During Cleanup
 
-Mã mẫu dùng `finally { Files.deleteIfExists(temporary); }`. Trên một số filesystem, nếu write/move thất bại và cleanup lại thất bại, exception cleanup có thể che lỗi gốc. Khi cần vận hành nghiêm ngặt, hãy bổ sung logic giữ primary exception, gắn suppressed exceptions hoặc ghi nhận cả hai lỗi mà không làm lộ đường dẫn nhạy cảm.
+The sample code uses `finally { Files.deleteIfExists(temporary); }`. On some filesystems, if writing/moving fails and cleanup also fails, the cleanup exception can mask the original error. For strict operational robustness, add logic to preserve the primary exception, attach suppressed exceptions, or log both failures without exposing sensitive paths.
 
-**Không coi thao tác ghi file là transaction database.** Nếu quy trình phải đảm bảo crash consistency, cần thêm chính sách fsync file/directory khi phù hợp, journaling/commit markers hoặc một storage service có atomicity/durability contract đủ mạnh.
+**Do not treat file writes as database transactions.** If a workflow requires crash consistency, add file/directory fsync policies where appropriate, journaling/commit markers, or a storage service with sufficiently strong atomicity/durability contracts.
 
-## 16. Chạy CLI đúng trên các hệ điều hành
+## 16. Running the CLI Properly Across Operating Systems
 
-Ví dụ lệnh:
+Example commands:
 
 ```text
 java ExpenseCli.java validate expenses.tsv
 java ExpenseCli.java report expenses.tsv output.tsv --from=2026-11-26
 ```
 
-Nếu đường dẫn chứa khoảng trắng, đặt trong dấu quote:
+If a path contains spaces, wrap it in quotes:
 
 ```text
 java ExpenseCli.java report "My Data/expenses.tsv" "My Data/summary.tsv"
 ```
 
-Điều này áp dụng cho command shell như PowerShell hoặc Bash; ký tự quote giúp shell truyền **một argument** tương ứng với đường dẫn.
+This applies to command shells such as PowerShell or Bash; quotes instruct the shell to pass **a single argument** corresponding to the path.
 
-### 16.1. Không tự tách `args` bằng dấu cách
+### 16.1. Do Not Split `args` by Spaces
 
-Java `main(String[] args)` đã nhận các token từ shell/runtime. Không nối mọi argument rồi dùng `split(" ")`, vì đường dẫn chứa khoảng trắng sẽ bị vỡ.
+Java `main(String[] args)` already receives tokens from the shell/runtime. Do not join all arguments and call `split(" ")`, because paths containing spaces will break.
 
-### 16.2. Lệnh `validate` không ghi bất kỳ báo cáo nào
+### 16.2. The `validate` Command Writes No Report
 
 ```text
 java ExpenseCli.java validate expenses.tsv
 ```
 
-Chế độ này hữu ích trước khi đưa dữ liệu vào batch pipeline. Một job scheduler có thể coi exit code `0` là hợp lệ; các mã khác cần được ghi nhận và xử lý theo runbook.
+This mode is useful before feeding data into a batch pipeline. A job scheduler can treat exit code `0` as valid; other codes must be recorded and handled per the runbook.
 
-### 16.3. Exit code khác biệt với HTTP status
+### 16.3. Exit Codes Differ from HTTP Status Codes
 
-CLI không có HTTP server. Exit code `1`/`2` thuộc **hợp đồng của chương trình**, không phải mã HTTP. Đừng trả `200` hay `404` từ main như thể đó là response code của một API web.
+The CLI has no HTTP server. Exit codes `1`/`2` belong to the **program's contract**, not HTTP status codes. Do not return `200` or `404` from `main` as if it were a web API response code.
 
-## 17. Kiểm thử thuần logic bằng JUnit Jupiter
+## 17. Unit Testing Pure Logic with JUnit Jupiter
 
-Để test mà không phải chạy subprocess cho mọi trường hợp, các method `load`, `summarize`, `writeReport` và nested records trong ví dụ được để **package-private**. Test đặt cùng package (ở đây là unnamed package khi demo một file).
+To test without launching a subprocess for every case, the `load`, `summarize`, `writeReport` methods and nested records in the example are **package-private**. Tests are placed in the same package (here, the unnamed package in the single-file demo).
 
-JUnit Jupiter test minh họa:
+Illustrative JUnit Jupiter tests:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1183,129 +1184,129 @@ class ExpenseCliTest {
 }
 ```
 
-### 17.1. Những điểm kiểm thử cần hiểu
+### 17.1. Testing Points to Understand
 
-- `@TempDir` cho test một directory riêng, giảm nguy cơ đụng file dùng chung.
-- `assertThrows` xác nhận **đúng loại lỗi**, không dựa vào stack trace.
-- Một test kiểm tra `grandTotal` và thứ tự category theo comparator.
-- Test không ghi đè input kiểm tra cả exception lẫn **nội dung file gốc được giữ nguyên**.
-- `List.getFirst()` là API chính thức từ Java 21, hợp lệ trên Java 27.
-- `ExpenseCliTest` dùng JUnit Jupiter; **JUnit không nằm sẵn trong JDK**, phải cấu hình test dependencies trong build của dự án.
+- `@TempDir` gives each test a dedicated directory, reducing the risk of colliding on shared files.
+- `assertThrows` verifies the **exact exception type**, rather than relying on stack traces.
+- One test checks `grandTotal` and category ordering per the comparator.
+- The non-overwriting test verifies both the exception and that the **original file contents remain intact**.
+- `List.getFirst()` is an official API since Java 21, valid on Java 27.
+- `ExpenseCliTest` uses JUnit Jupiter; **JUnit is not bundled in the JDK** and must be configured in the project's test dependencies.
 
-### 17.2. Không giả định mọi filesystem hỗ trợ atomic move
+### 17.2. Do Not Assume Every Filesystem Supports Atomic Move
 
-Một integration test ghi output thành công chỉ nên chạy khi môi trường test hỗ trợ contract filesystem được yêu cầu, hoặc test phải xử lý trường hợp `AtomicMoveNotSupportedException` đúng kỳ vọng. **Không coi `ATOMIC_MOVE` là bảo đảm portable** giữa mọi OS/provider.
+An integration test that succeeds at writing output should only run when the test environment supports the required filesystem contract, or the test must handle `AtomicMoveNotSupportedException` as expected. **Do not treat `ATOMIC_MOVE` as a portable guarantee** across all OSes/providers.
 
-### 17.3. Test ma trận input lỗi
+### 17.3. Invalid-Input Test Matrix
 
-Ít nhất nên có test cho:
-- Header sai, file rỗng, BOM, blank lines.
-- Ít/nhiều hơn bốn trường.
-- ID rỗng, ID trùng, ID ký tự không hợp lệ.
-- Ngày sai hoặc `from > to`.
-- Danh mục trống, `"TOTAL"` và ký tự nguy hiểm.
-- `amount` âm, 3 chữ số thập phân, exponent, dấu phẩy.
-- Input chỉ có header và report rỗng.
-- Nhiều dòng cùng category, thứ tự bằng tổng tiền.
-- Output trùng input qua alias/hard link nếu môi trường hỗ trợ.
-- Directory không tồn tại, thiếu quyền, atomic move không hỗ trợ.
+At a minimum, include tests for:
+- Wrong header, empty file, BOM, blank lines.
+- Fewer/more than four fields.
+- Empty ID, duplicate ID, invalid ID characters.
+- Invalid date or `from > to`.
+- Empty category, `"TOTAL"`, and unsafe characters.
+- Negative `amount`, 3 decimal places, exponent, decimal comma.
+- Header-only input and empty report.
+- Multiple rows in the same category, tie-breaking when totals are equal.
+- Output matching input via alias/hard link if supported by the environment.
+- Non-existent directory, missing permissions, unsupported atomic move.
 
-Một số trường hợp như quyền file/atomic move phụ thuộc hệ điều hành, cần integration test được thiết kế riêng, không ép thành unit test thuần.
+Some cases such as file permissions/atomic move depend on the OS and require dedicated integration tests rather than being forced into pure unit tests.
 
-## 18. Kiểm thử chức năng cuối-cuối và kiểm tra output thực
+## 18. End-to-End Functional Testing and Verifying Actual Output
 
-Unit test của `summarize` **không chứng minh** report thực sự được ghi bằng UTF-8 và đúng TAB. Cần một test end-to-end trên file tạm:
+Unit testing `summarize` **does not prove** that the report is actually written in UTF-8 with proper TABs. An end-to-end test on temporary files is needed:
 
 ```text
 Given:
-  expenses.tsv hợp lệ có ba giao dịch thuộc hai category
+  valid expenses.tsv with three transactions across two categories
 
 When:
-  chạy report đến summary.tsv
+  run report to summary.tsv
 
 Then:
   exit code = 0
-  summary.tsv được tạo
-  header đúng thứ tự
-  mỗi dòng có ba trường
-  tổng tiền bằng tổng của những record đã chọn
-  input.tsv không bị thay đổi
+  summary.tsv is created
+  header matches expected order
+  each row has three fields
+  total equals the sum of selected records
+  input.tsv is unchanged
 ```
 
-Các tiêu chí bổ sung:
-1. Gọi lại cùng command với cùng input tạo output có **cùng nội dung byte** nếu không có tác nhân ngoài thay đổi.
-2. File đầu ra cũ không bị ghi nửa chừng khi input có lỗi ở dòng cuối.
-3. Khi error, không còn file tạm bị bỏ lại nếu cleanup thành công.
-4. Không có file descriptor hoặc process do test tạo còn sống sau khi kết thúc.
-5. Encoding tiếng Việt có dấu được giữ đúng.
+Additional criteria:
+1. Re-running the same command with the same input produces **byte-identical output** if no external actor intervenes.
+2. An existing output file is not half-written when input has an error on the last line.
+3. On error, no temporary file is left behind if cleanup succeeds.
+4. No file descriptor or process created by the test remains alive after completion.
+5. Accented Vietnamese encoding is preserved accurately.
 
-Một số kiểm thử chạm filesystem cần cleanup rõ ràng và không nên chạy song song trên cùng path.
+Tests touching the filesystem require explicit cleanup and should not run concurrently on the same paths.
 
-## 19. Phức tạp thuật toán và giới hạn bộ nhớ
+## 19. Algorithmic Complexity and Memory Limits
 
-Gọi:
-- `n` là số giao dịch hợp lệ trong input.
-- `k` là số category khác nhau.
+Let:
+- `n` be the number of valid transactions in the input.
+- `k` be the number of distinct categories.
 
-Với bản demo:
+For the demo:
 
-| Giai đoạn | Thời gian ước lượng | Bộ nhớ bổ sung |
+| Phase | Estimated Time | Additional Memory |
 | --- | --- | --- |
-| Parse `n` dòng + phát hiện ID trùng | Trung bình gần O(n) với hash structures | O(n) records và IDs |
-| Lọc theo ngày | O(n) | Tối đa O(n) list kết quả |
-| Tổng hợp `Map` | Trung bình O(n) | O(k) |
-| Sort category | O(k log k) | O(k) cho list |
-| Ghi report | O(k) | Buffer ghi theo dòng |
+| Parse `n` rows + detect duplicate IDs | Near O(n) average with hash structures | O(n) records and IDs |
+| Filter by date | O(n) | Up to O(n) result list |
+| `Map` aggregation | O(n) average | O(k) |
+| Sort categories | O(k log k) | O(k) for list |
+| Write report | O(k) | Line-by-line write buffer |
 
-Đây là **ước lượng cấu trúc thuật toán**, không bảo đảm độ trễ thực: I/O, GC, hash collisions, encoding, độ dài chuỗi và filesystem có thể làm runtime khác đi.
+These are **algorithmic structural estimates**, not real latency guarantees: I/O, GC, hash collisions, encoding, string lengths, and the filesystem can alter actual runtime.
 
-### 19.1. Phương án streaming aggregate cho file lớn
+### 19.1. Streaming Aggregation Approach for Large Files
 
-Nếu không cần giữ mỗi `Expense`, có thể cộng dồn khi đọc:
+If retaining each `Expense` is unnecessary, you can accumulate while reading:
 
 ```java
 Map<String, BigDecimal> sums = new HashMap<>();
 
-// Trong vòng lặp đã parse và validate từng Expense:
+// Inside the loop after parsing and validating each Expense:
 sums.merge(row.category(), row.amount(), BigDecimal::add);
 ```
 
-Việc này giảm phần nhớ dành cho `List<Expense>` xuống gần O(k) **nếu** không cần lưu mọi record khác. Tuy nhiên, muốn phát hiện **ID trùng chính xác trên toàn file**, vẫn cần một tập ID (O(n)) hoặc một cơ chế khác như:
-- Database/index ngoài bộ nhớ.
-- External sort theo ID rồi so các phần tử kề nhau.
-- Partitioning/hash-on-disk có kiểm soát.
-- Một hợp đồng đầu vào đã bảo đảm uniqueness và được kiểm chứng ở tầng khác.
+This reduces memory for `List<Expense>` down to near O(k) **if** storing all records is unnecessary. However, to detect **exact duplicate IDs across the entire file**, you still need an ID set (O(n)) or another mechanism such as:
+- Out-of-memory database/index.
+- External sort by ID followed by adjacent comparison.
+- Controlled on-disk partitioning/hashing.
+- An input contract that already guarantees uniqueness and is verified at another layer.
 
-**Không thay exact duplicate detection bằng `HashSet` bỏ đi rồi vẫn tuyên bố uniqueness được bảo đảm.**
+**Do not remove `HashSet` exact duplicate detection and still claim uniqueness is guaranteed.**
 
-### 19.2. Dùng streaming không tự bảo vệ khỏi file độc hại
+### 19.2. Streaming Alone Does Not Protect Against Malicious Files
 
-`BufferedReader.readLine()` có thể phải cấp phát một chuỗi lớn nếu có dòng hàng gigabyte không có newline. Để xử lý file không tin cậy quy mô lớn, cần kích thước file tối đa, parser có **giới hạn độ dài từng record**, và quota CPU/RAM/disk. Chỉ giới hạn số dòng chưa đủ.
+`BufferedReader.readLine()` may have to allocate a massive string if a file contains a gigabyte-long line without a newline. To handle large untrusted files, enforce a maximum file size, a parser with a **per-record length limit**, and CPU/RAM/disk quotas. Limiting row count alone is not enough.
 
-## 20. An toàn dữ liệu và filesystem
+## 20. Data and Filesystem Safety
 
-Một CLI đọc/ghi file có thể được chạy dưới quyền cao hơn dữ liệu người dùng, hoặc đầu vào được tải từ nguồn khác. Khi đó:
+A file-reading/writing CLI may execute with higher privileges than the user's data, or receive input from external sources. In such cases:
 
-- **Không cho phép đường dẫn ra ngoài phạm vi workspace** nếu CLI được nhúng trong một dịch vụ nhiều người dùng.
-- Dùng quyền hệ điều hành tối thiểu, không chạy batch xử lý file người dùng với quyền admin/root không cần thiết.
-- Không ghi đè input hoặc các file quan trọng; output directory phải nằm trong vùng cho phép.
-- Tránh log toàn bộ dữ liệu tài chính, thông tin cá nhân hoặc đường dẫn nhạy cảm.
-- Kiểm tra file size, line length, số record và thời gian xử lý.
-- Cân nhắc symbolic links, hard links, race conditions và file provider khác nhau.
-- Nếu output được mở trong Excel/LibreOffice, tiếp tục kiểm soát formula injection, encoding và định dạng theo hợp đồng.
-- Khi dữ liệu đầu vào có nhiều loại currency, không cộng các amount khác currency thành một tổng duy nhất.
+- **Disallow paths escaping the workspace** if the CLI is embedded in a multi-user service.
+- Use least-privilege OS accounts; do not run batch jobs over user files as admin/root unnecessarily.
+- Do not overwrite input or critical files; the output directory must lie within allowed bounds.
+- Avoid logging full financial data, personal information, or sensitive paths.
+- Validate file size, line length, record count, and processing time.
+- Account for symbolic links, hard links, race conditions, and differing file providers.
+- If output is opened in Excel/LibreOffice, further guard against formula injection, encoding issues, and formatting per contract.
+- When input data involves multiple currencies, never sum amounts of different currencies into a single total.
 
-### 20.1. Giới hạn dự án: không phải bảng tính
+### 20.1. Project Boundary: Not a Spreadsheet
 
-Một TSV file có thể được mở trong chương trình spreadsheet, nhưng nó chỉ là **dữ liệu văn bản**. Nó không có kiểu cột, formula model, validation rule hay transaction guarantee như workbook. Bản demo cố ý hạn chế category, ID và amount để giảm mơ hồ; không tuyên bố phòng mọi rủi ro khi file bị mở bằng phần mềm khác.
+A TSV file can be opened in spreadsheet software, yet it is strictly **plain text data**. It lacks column types, formula models, validation rules, or transaction guarantees like a workbook. The demo intentionally restricts category, ID, and amount to reduce ambiguity; it does not claim to prevent all risks when a file is opened in external software.
 
-### 20.2. Không tin rằng `record` tự vô hiệu hóa input độc hại
+### 20.2. Do Not Assume `record` Neutralizes Malicious Input
 
-`record` là cấu trúc mô hình hóa dữ liệu trong Java, không phải tường lửa. Input vẫn cần parsing, validation, quyền truy cập file, giới hạn tài nguyên và chính sách xử lý lỗi.
+`record` is a Java data-modeling construct, not a firewall. Input still requires parsing, validation, file access permissions, resource limits, and error-handling policies.
 
-## 21. Đóng gói để phân phối
+## 21. Packaging for Distribution
 
-Sau khi code đã được kiểm thử trong dự án, có thể đóng gói thành executable JAR:
+Once code is tested in the project, it can be packaged into an executable JAR:
 
 ```text
 mkdir out
@@ -1313,143 +1314,143 @@ javac -encoding UTF-8 -d out ExpenseCli.java
 jar --create --file expense-cli.jar --main-class ExpenseCli -C out .
 ```
 
-Chạy:
+Run:
 
 ```text
 java -jar expense-cli.jar validate expenses.tsv
 java -jar expense-cli.jar report expenses.tsv summary.tsv
 ```
 
-Lệnh `jar` lấy **toàn bộ các `.class`** trong thư mục `out`, bao gồm class do compiler tạo cho những nested `record` và `enum`. Vì vậy không chỉ đưa riêng `ExpenseCli.class` vào JAR.
+The `jar` command packages **all `.class` files** inside the `out` directory, including compiler-generated classes for nested `record` and `enum` types. Thus, do not include only `ExpenseCli.class` in the JAR.
 
-Một số môi trường cần file manifest, module descriptor hoặc quyền truy cập file theo policy riêng. Với project được module hóa, có thể dùng module JAR, `jlink` hoặc `jpackage` khi thực sự cần custom runtime hoặc native installer, nhưng **không cần** cho bài tập CLI một file này.
+Some environments require a manifest file, module descriptor, or specific file permissions per policy. For modularized projects, a modular JAR, `jlink`, or `jpackage` can be used when a custom runtime or native installer is actually needed, though it is **unnecessary** for this single-file CLI exercise.
 
-### 21.1. Đừng nhầm `java ExpenseCli.java` với `java -jar`
+### 21.1. Do Not Confuse `java ExpenseCli.java` with `java -jar`
 
-- `java ExpenseCli.java ...`: JDK chạy **source-file mode**.
-- `javac` rồi `java ExpenseCli ...`: chạy class đã compile.
-- `java -jar expense-cli.jar ...`: chạy executable JAR có main class được khai báo.
+- `java ExpenseCli.java ...`: JDK runs in **source-file mode**.
+- `javac` then `java ExpenseCli ...`: runs compiled classes.
+- `java -jar expense-cli.jar ...`: runs an executable JAR with a declared main class.
 
-Trong production deployment nên ghi lại JDK version, checksum artifact và contract CLI; không phải lúc nào cũng chạy source file trực tiếp.
+In production deployments, record the JDK version, artifact checksum, and CLI contract; running source files directly is not always appropriate.
 
-## 22. Mở rộng bài tập theo từng cấp
+## 22. Progressive Exercise Extensions
 
-### Cấp 1 — Thêm tùy chọn lọc category
+### Level 1 — Add a Category Filter Option
 
-Ví dụ:
+Example:
 
 ```text
 report expenses.tsv summary.tsv --category="Ăn uống"
 ```
 
-Thiết kế:
-1. Cập nhật parse options.
-2. Thêm field vào `Options`.
-3. Mở rộng predicate lọc.
-4. Viết test rỗng và case-sensitive/insensitive rõ.
-5. Không phá hợp đồng `--from`, `--to`.
+Design:
+1. Update option parsing.
+2. Add a field to `Options`.
+3. Extend the filter predicate.
+4. Write empty-result and clear case-sensitive/insensitive tests.
+5. Do not break the `--from`, `--to` contract.
 
-### Cấp 2 — In `top N` category
+### Level 2 — Print `top N` Categories
 
-Thêm `--top=5` với validation số dương. Cần xác định tổng dòng `TOTAL` là:
-- Tổng **tất cả** categories được lọc, hay
-- Chỉ tổng **top N** categories được xuất?
+Add `--top=5` with positive-number validation. Clarify whether the `TOTAL` row represents:
+- The sum of **all** filtered categories, or
+- Only the sum of the **top N** output categories?
 
-Nếu không định nghĩa, report có thể gây hiểu lầm.
+If left undefined, the report can be misleading.
 
-### Cấp 3 — Hỗ trợ nhiều loại tiền
+### Level 3 — Support Multiple Currencies
 
-Thêm component `Currency` hoặc `currencyCode` vào record. Không cộng USD và VND vào một `BigDecimal` duy nhất; nhóm riêng theo currency hoặc quy đổi theo tỷ giá có nguồn thời gian rõ.
+Add a `Currency` or `currencyCode` component to the record. Do not add USD and VND into a single `BigDecimal`; group separately by currency or convert using exchange rates with an explicit source and timestamp.
 
-### Cấp 4 — Dữ liệu lỗi được cách ly
+### Level 4 — Quarantining Invalid Rows
 
-Cho phép `--rejects=rejected.tsv`, nhưng phải:
-- Ghi số dòng lỗi và lý do.
-- Định nghĩa số lỗi tối đa được phép.
-- Tránh xuất raw dữ liệu nhạy cảm tùy tiện.
-- Quy định atomicity giữa report và rejects file.
-- Có test khi một trong hai output ghi thất bại.
+Allow `--rejects=rejected.tsv`, while ensuring you:
+- Record the offending line number and reason.
+- Define a maximum allowed error count.
+- Avoid arbitrarily outputting raw sensitive data.
+- Define atomicity between the report and rejects files.
+- Test when writing one of the two outputs fails.
 
-### Cấp 5 — Parser CSV thật
+### Level 5 — Real CSV Parser
 
-Thay parser TSV đơn giản bằng một thư viện parser hỗ trợ quoting, escaped delimiters và newline trong field. **Không tự thay `split("\t", -1)` thành `split(",")` rồi gọi đó là CSV chuẩn.**
+Replace the simple TSV parser with a parser library supporting quoting, escaped delimiters, and embedded newlines. **Do not swap `split("\t", -1)` for `split(",")` and call it standard CSV.**
 
-### Cấp 6 — Xử lý nhiều file
+### Level 6 — Processing Multiple Files
 
-Có thể đọc directory bằng `Files.list`/`Files.walk`, nhưng nhớ:
-- Đóng stream trả về trong `try-with-resources`.
-- Quy định thứ tự file (sort nếu cần deterministic).
-- Loại bỏ file đầu ra của chính job khỏi tập input.
-- Kiểm soát symbolic links và directory traversal.
-- Xác định uniqueness của ID **trên từng file hay toàn batch**.
+You can read a directory using `Files.list`/`Files.walk`, but remember to:
+- Close the returned stream in `try-with-resources`.
+- Define file ordering (sort if determinism is required).
+- Exclude the job's own output file from the input set.
+- Guard against symbolic links and directory traversal.
+- Decide whether ID uniqueness is **per file or across the entire batch**.
 
-## 23. Các lỗi thường gặp khi thực hành
+## 23. Common Mistakes in Practice
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `double` để lưu tiền | Sai số thập phân | `BigDecimal` từ string |
-| Gọi `split(",")` cho CSV thật | Hỏng trường quoted | Parser CSV có contract |
-| Tin default charset luôn tương thích file | Lỗi dấu tiếng Việt | Chỉ định UTF-8 và input contract |
-| Không dùng `-1` trong `split` | Mất trường rỗng cuối | `split("\t", -1)` |
-| Bỏ qua dòng lỗi | Báo cáo thiếu dữ liệu âm thầm | Fail-fast hoặc rejects policy |
-| Dùng `HashMap` làm thứ tự output | Kết quả không ổn định | Sort bằng comparator |
-| Dùng mutable collection trong record mà không copy | Bị sửa state từ bên ngoài | `List.copyOf` hoặc ownership rõ |
-| Dùng `BigDecimal.equals` để so value | `1.0` khác `1.00` do scale | `compareTo` khi so giá trị số |
-| Ghi trực tiếp vào output cũ | Có thể truncate trước khi job hoàn tất | Temp file + rename có kiểm tra |
-| Mặc định `ATOMIC_MOVE` hỗ trợ mọi FS | Lỗi trên provider khác | Fail-closed hoặc policy fallback rõ |
-| Không kiểm output trùng input | Làm hỏng nguồn | Normalize path và `isSameFile` |
-| Đọc hết file nhiều GB vào `List` | OOM | Streaming aggregate, giới hạn tài nguyên |
-| Không giới hạn dòng quá dài | Memory exhaustion | Bounded parser và file-size quota |
-| Bỏ `try-with-resources` | Rò rỉ file handle | Đóng reader/writer/stream |
-| Để báo cáo mở ra chạy formula ngoài ý muốn | Rủi ro spreadsheet injection | Giới hạn/escape dữ liệu theo output format |
-| Lọc ngày bằng substring | Sai ISO/timezone khi input khác | `LocalDate` và `DateTimeFormatter` hợp đồng |
-| Dùng `LocalDate.now()` trong kết quả | Non-deterministic | Truyền ngày/Clock rõ khi cần |
-| Test dùng chung file path | Flaky khi chạy song song | `@TempDir` và fixture riêng |
-| Đưa mỗi `ExpenseCli.class` vào JAR | Thiếu nested record/enum classes | Đóng gói tất cả compiled classes |
+| Using `double` to store money | Decimal precision errors | `BigDecimal` from string |
+| Calling `split(",")` for real CSV | Breaks quoted fields | CSV parser with explicit contract |
+| Assuming default charset always matches files | Broken Vietnamese diacritics | Specify UTF-8 and input contract |
+| Omitting `-1` in `split` | Drops trailing empty fields | `split("\t", -1)` |
+| Skipping invalid rows | Report silently misses data | Fail-fast or explicit rejects policy |
+| Using `HashMap` as output order | Unstable results | Sort with a comparator |
+| Putting a mutable collection in a record without copying | External state mutation | `List.copyOf` or clear ownership |
+| Using `BigDecimal.equals` to compare values | `1.0` differs from `1.00` due to scale | `compareTo` when comparing numeric value |
+| Writing directly to existing output | Can truncate before job finishes | Temp file + checked rename |
+| Assuming `ATOMIC_MOVE` works on every FS | Fails on other providers | Fail-closed or explicit fallback policy |
+| Not checking if output equals input | Corrupts source data | Normalize paths and `isSameFile` |
+| Reading multi-GB files into a `List` | OOM | Streaming aggregate, resource limits |
+| Not capping overly long lines | Memory exhaustion | Bounded parser and file-size quota |
+| Omitting `try-with-resources` | File handle leaks | Close reader/writer/stream |
+| Allowing reports to execute unintended formulas | Spreadsheet injection risk | Restrict/escape data per output format |
+| Filtering dates by substring | Broken ISO/timezone on varied input | `LocalDate` and contracted `DateTimeFormatter` |
+| Using `LocalDate.now()` in results | Non-deterministic | Pass date/`Clock` explicitly when needed |
+| Sharing file paths across tests | Flaky under parallel runs | `@TempDir` and isolated fixtures |
+| Putting only `ExpenseCli.class` into the JAR | Missing nested record/enum classes | Package all compiled classes |
 
-## 24. Checklist trước khi coi ứng dụng hoàn thành
+## 24. Completion Checklist
 
-1. [ ] Dữ liệu đầu vào có **format và encoding rõ ràng**?
-2. [ ] Header, số cột, ngày, category, ID, amount đều được validate?
-3. [ ] Không có duplicate ID bị bỏ qua?
-4. [ ] Dùng `record` cho những thực thể dữ liệu phù hợp?
-5. [ ] Hiểu `record` chỉ bảo đảm shallow immutability?
-6. [ ] Chọn `List`, `Set`, `Map` đúng mục đích?
-7. [ ] Có quy định stable sorting cho report?
-8. [ ] Dùng `BigDecimal` và chính sách scale/currency rõ?
-9. [ ] Lọc `from`/`to` nhất quán, inclusive nếu đã công bố?
-10. [ ] Trả exit code khác `0` khi input/I/O lỗi?
-11. [ ] Lỗi parser có chỉ ra số dòng và lý do?
-12. [ ] Có kiểm report không ghi đè input?
-13. [ ] Không ghi output dở dang nếu input sai?
-14. [ ] Có chủ đích khi FS không hỗ trợ atomic move?
-15. [ ] Reader, writer và stream được đóng đúng scope?
-16. [ ] Có giới hạn kích thước/file/record phù hợp nguồn dữ liệu?
-17. [ ] Có test Unicode, BOM, dòng trống, tiền âm và ID trùng?
-18. [ ] Unit tests và integration tests được phân chia rõ?
-19. [ ] Tệp đầu ra giữ đúng TAB, UTF-8 và tổng tiền?
-20. [ ] Có hướng dẫn biên dịch, chạy và đóng gói JAR?
-21. [ ] Không lẫn code từ JDK preview hoặc hướng dẫn đã lỗi thời?
-22. [ ] Có quy trình chạy dưới quyền file tối thiểu và bảo vệ dữ liệu nhạy cảm?
+1. [ ] Does the input data have a **clear format and encoding**?
+2. [ ] Are header, column count, date, category, ID, and amount all validated?
+3. [ ] Are duplicate IDs never ignored?
+4. [ ] Is `record` used for appropriate data entities?
+5. [ ] Is it understood that `record` only guarantees shallow immutability?
+6. [ ] Are `List`, `Set`, and `Map` chosen for the right purposes?
+7. [ ] Is stable sorting defined for the report?
+8. [ ] Are `BigDecimal` and explicit scale/currency policies used?
+9. [ ] Is `from`/`to` filtering consistent, and inclusive if specified?
+10. [ ] Does it return a non-`0` exit code on input/I/O errors?
+11. [ ] Do parser errors indicate the line number and reason?
+12. [ ] Is the report checked not to overwrite the input?
+13. [ ] Is partial output avoided if the input is invalid?
+14. [ ] Is behavior intentional when the FS does not support atomic move?
+15. [ ] Are readers, writers, and streams closed in the proper scope?
+16. [ ] Are file/record/size limits appropriate for the data source?
+17. [ ] Are there tests for Unicode, BOM, blank lines, negative amounts, and duplicate IDs?
+18. [ ] Are unit tests and integration tests clearly separated?
+19. [ ] Does the output file preserve exact TABs, UTF-8, and totals?
+20. [ ] Are instructions provided for compiling, running, and packaging the JAR?
+21. [ ] Is there no mix of JDK preview code or outdated guidance?
+22. [ ] Is there a procedure to run under least file privileges and protect sensitive data?
 
-**Kết luận:** một ứng dụng CLI xử lý tệp bằng Java 27 tốt là một đường đi rõ ràng từ **byte dữ liệu → giá trị đã được kiểm tra → `record` → collection/aggregation → output an toàn**. `record` làm mô hình dữ liệu ngắn gọn, `Set` giúp kiểm tra uniqueness, `Map` hỗ trợ tổng hợp, `List` và comparator cho output ổn định, còn `Files` cùng `try-with-resources` quản lý ranh giới I/O. Khi kích thước dữ liệu và mức độ tin cậy nguồn tăng, bước tiếp theo là bổ sung parser/streaming/bounded resource policies chứ không chỉ tăng heap.
+**Conclusion:** a solid file-processing CLI application in Java 27 is a clear pipeline from **data bytes → validated values → `record` → collections/aggregation → safe output**. `record` keeps the data model concise, `Set` checks uniqueness, `Map` supports aggregation, `List` and comparators produce deterministic output, and `Files` with `try-with-resources` manages the I/O boundary. As data size and source untrustworthiness grow, the next step is adding parser/streaming/bounded-resource policies rather than simply increasing heap size.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Java SE 27 API — `Record`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html): record là data carrier shallowly immutable, các thành phần do compiler sinh.
-- [Java SE 27 API — `Files`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): buffered reading/writing, `lines`, `move`, `ATOMIC_MOVE`, lỗi encoding và I/O.
-- [Java SE 27 API — `Path`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html): path semantics, normalize và absolute path.
+- [Java SE 27 API — `Record`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/Record.html): records as shallowly immutable data carriers with compiler-generated members.
+- [Java SE 27 API — `Files`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Files.html): buffered reading/writing, `lines`, `move`, `ATOMIC_MOVE`, encoding and I/O errors.
+- [Java SE 27 API — `Path`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/Path.html): path semantics, normalization, and absolute paths.
 - [Java SE 27 API — `StandardCopyOption`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/file/StandardCopyOption.html): `ATOMIC_MOVE`, `REPLACE_EXISTING`.
-- [Java SE 27 API — `BigDecimal`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): toán học số thập phân và scale.
-- [Java SE 27 API — `RoundingMode`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/RoundingMode.html): chính sách làm tròn/từ chối làm tròn.
-- [Java SE 27 API — `LocalDate`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/LocalDate.html): ngày ISO, parse và so sánh.
-- [Java SE 27 API — `List`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): collections, `copyOf`, unmodifiable list và sequenced operations.
+- [Java SE 27 API — `BigDecimal`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/BigDecimal.html): decimal arithmetic and scale.
+- [Java SE 27 API — `RoundingMode`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/math/RoundingMode.html): rounding/no-rounding policies.
+- [Java SE 27 API — `LocalDate`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/time/LocalDate.html): ISO dates, parsing, and comparison.
+- [Java SE 27 API — `List`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): collections, `copyOf`, unmodifiable lists, and sequenced operations.
 - [Java SE 27 API — `Map`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Map.html): grouping, `merge`, `computeIfAbsent`.
 - [Java SE 27 API — `Set`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Set.html): unique IDs.
-- [Java SE 27 API — `Comparator`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html): stable order của report.
-- [Java SE 27 API — `Stream`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): filter, sort, `toList`, terminal operations.
-- [Java SE 27 API — `StandardCharsets`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8 và các charset tiêu chuẩn.
-- [Java SE 27 — `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): source-file mode và CLI execution.
-- [Java SE 27 — `javac` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): biên dịch Java source.
-- [Java SE 27 — `jar` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html): đóng gói executable JAR.
-- [JUnit User Guide — JUnit Jupiter](https://docs.junit.org/current/user-guide/): `@Test`, assertions và `@TempDir` cho kiểm thử.
+- [Java SE 27 API — `Comparator`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html): stable report ordering.
+- [Java SE 27 API — `Stream`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html): filtering, sorting, `toList`, terminal operations.
+- [Java SE 27 API — `StandardCharsets`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8 and standard charsets.
+- [Java SE 27 — `java` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): source-file mode and CLI execution.
+- [Java SE 27 — `javac` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): compiling Java source.
+- [Java SE 27 — `jar` Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jar.html): packaging executable JARs.
+- [JUnit User Guide — JUnit Jupiter](https://docs.junit.org/current/user-guide/): `@Test`, assertions, and `@TempDir` for testing.

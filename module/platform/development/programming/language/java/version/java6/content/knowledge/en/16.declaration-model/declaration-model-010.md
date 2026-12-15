@@ -1,152 +1,152 @@
-# Tương thích annotation processor khi compiler bổ sung loại phần tử mới
+# Annotation Processor Compatibility When the Compiler Adds New Element Kinds
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chủ đề **Mô hình khai báo** của Java, annotation processor làm việc với các đối tượng `Element` đại diện cho class, interface, method, field, package, module, record component và các loại khai báo khác. Khi Java phát triển, mô hình này cũng có thể xuất hiện **`ElementKind` mới hoặc phương thức visitor mới**.
+In Java's **Declaration Model**, annotation processors work with `Element` objects representing classes, interfaces, methods, fields, packages, modules, record components, and other declaration kinds. As Java evolves, this model may also gain **new `ElementKind` values or new visitor methods**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao một annotation processor đang chạy tốt với một JDK có thể **ném lỗi hoặc bỏ sót phần tử** sau khi nâng compiler/source level.
-- Phân biệt `Element`, `ElementKind`, `TypeElement`, `RecordComponentElement`, `ElementVisitor` và hai nhóm giải pháp duyệt cây: `SimpleElementVisitor14` và `ElementScanner14`.
-- Viết visitor có chiến lược rõ ràng cho phần tử đã biết (`visitType`, `visitRecordComponent`), phần tử chưa xử lý cụ thể (`defaultAction`) và loại phần tử vượt khả năng nhận diện (`visitUnknown`).
-- Hiểu các ví dụ lịch sử **vẫn có ý nghĩa hiện nay**: module (`MODULE`), record (`RECORD`), record component (`RECORD_COMPONENT`) và binding variable (`BINDING_VARIABLE`).
-- Xây dựng phép kiểm thử tích hợp với `javac` cho cả class thông thường và record; xác minh số record components thực sự được duyệt, thay vì chỉ xem compiler có trả mã thành công.
-- Định nghĩa chính sách **tương thích tiến về phía trước**: ghi diagnostics, xử lý không rõ một cách có chủ ý, kiểm thử trên các JDK được hỗ trợ và chỉ công bố source version đã được kiểm chứng.
+- Explain why an annotation processor that runs cleanly on one JDK can **throw errors or miss elements** after upgrading the compiler or source level.
+- Distinguish `Element`, `ElementKind`, `TypeElement`, `RecordComponentElement`, `ElementVisitor`, and the two tree-handling families: `SimpleElementVisitor14` and `ElementScanner14`.
+- Write visitors with clear policies for known elements (`visitType`, `visitRecordComponent`), elements not handled individually (`defaultAction`), and elements beyond recognized kinds (`visitUnknown`).
+- Understand historical additions **that remain relevant today**: module (`MODULE`), record (`RECORD`), record component (`RECORD_COMPONENT`), and binding variable (`BINDING_VARIABLE`).
+- Build integration tests with `javac` covering both ordinary classes and records; verify the actual count of visited record components rather than merely checking whether the compiler exits with success.
+- Define a **forward-compatibility** policy: emit diagnostics, handle unknowns intentionally, test across supported JDKs, and advertise only verified source versions.
 
-**Điều kiện thực hành:** JDK 17+ với `javac`, không cần thư viện ngoài JDK. Ví dụ sử dụng API chuẩn của module `java.compiler`, đang được duy trì trong Java hiện đại. Những thay đổi của phiên bản cũ chỉ được dùng để làm rõ nguyên nhân tương thích; không khuyến nghị phụ thuộc cách kích hoạt annotation processing mặc định đã thay đổi từ JDK 23.
+**Prerequisites:** JDK 17+ with `javac`, requiring no external libraries. Examples use standard APIs in module `java.compiler`, actively maintained in modern Java. Past version changes are cited solely to clarify compatibility causes; relying on the legacy default annotation-processing activation that changed in JDK 23 is discouraged.
 
-## 1. Tại sao thêm một loại phần tử lại ảnh hưởng processor cũ?
+## 1. Why Does Adding a New Element Kind Affect Older Processors?
 
-Một annotation processor có thể đọc source qua:
+An annotation processor may inspect source via:
 
 ```java
 Element element = ...;
 ElementKind kind = element.getKind();
 ```
 
-hoặc áp dụng visitor:
+or apply a visitor:
 
 ```java
 String result = element.accept(visitor, null);
 ```
 
-Hai đoạn trên là **minh họa bên trong processor**; biến `element` và `visitor` phải được cấp từ môi trường compile-time. Chúng không phải chương trình `main` độc lập.
+Both snippets are **illustrations inside a processor**; `element` and `visitor` must come from the compile-time environment. They are not standalone `main` programs.
 
-Giả sử processor trước đây chỉ quan tâm `CLASS` và `FIELD`. Sau khi Java bổ sung `record`, một đầu vào:
+Suppose a processor previously cared only about `CLASS` and `FIELD`. After Java added `record`, an input:
 
 ```java
 record Ticket(String id, int count) {}
 ```
 
-có thể xuất hiện trong mô hình compiler với:
+can appear in the compiler model with:
 
-- `TypeElement` của `Ticket` có `ElementKind.RECORD` (không phải `CLASS`).
-- Từng declaration `id` và `count` trong record header được biểu diễn bằng `RecordComponentElement` có `ElementKind.RECORD_COMPONENT`.
-- Record còn có các thành phần được sinh ngầm, chẳng hạn accessor, field, constructor; **chúng không thay thế hoàn toàn record component như một phần tử khai báo riêng**.
+- `Ticket`'s `TypeElement` having `ElementKind.RECORD` (not `CLASS`).
+- Each declaration `id` and `count` in the record header represented by a `RecordComponentElement` with `ElementKind.RECORD_COMPONENT`.
+- Records also have implicitly generated constructs such as accessors, fields, and constructors; **they do not completely replace record components as distinct declared elements**.
 
-Nếu processor dùng:
+If a processor writes:
 
 ```java
 if (element.getKind() == ElementKind.CLASS) {
-    // kiểm tra mọi class cần quan tâm
+    // validate every class of interest
 }
 ```
 
-thì `Ticket` không đi qua nhánh này. Build vẫn có thể **hoàn tất thành công** nhưng quy tắc kiểm tra đã bỏ sót record — nguy hiểm hơn lỗi ném exception vì rất dễ bị bỏ qua trong CI.
+then `Ticket` skips this branch. The build may still **succeed**, yet validation rules silently miss the record — more dangerous than throwing an exception because it easily goes unnoticed in CI.
 
-Nếu visitor chưa có cách xử lý `RecordComponentElement`, lời gọi `accept(...)` có thể điều hướng đến `visitUnknown(...)`. Triển khai mặc định ở họ `AbstractElementVisitor6` có thể ném `UnknownElementException`. Đây là dạng **lỗi rõ ràng** khi cấu trúc ngôn ngữ mới đi vào processor.
+If a visitor lacks handling for `RecordComponentElement`, calling `accept(...)` may route to `visitUnknown(...)`. The default implementation in the `AbstractElementVisitor6` family can throw `UnknownElementException`. That is an **explicit failure** when a new language construct enters the processor.
 
-Một processor tương thích tốt phải giải quyết **cả hai tình huống**:
+A well-behaved compatible processor must address **both scenarios**:
 
-1. **Không crash ngoài ý muốn** khi nhận loại phần tử mới.
-2. **Không im lặng xem là đã kiểm tra hợp lệ** đối với loại phần tử nằm ngoài phạm vi kiểm chứng của nó.
+1. **Do not crash unexpectedly** upon receiving a new element kind.
+2. **Do not silently treat elements outside its verified scope as valid**.
 
-## 2. Những khái niệm trong mô hình khai báo
+## 2. Core Concepts in the Declaration Model
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `Element` | Giao diện mô tả một phần tử chương trình ở **compile time**: module, package, type, field, method, record component... |
-| `Element.getKind()` | Trả về một giá trị `ElementKind` mô tả loại phần tử. |
-| `TypeElement` | Mô hình class, interface, enum, record, annotation interface ở mức khai báo. |
-| `RecordComponentElement` | Mô hình một thành phần khai báo trong record header. |
-| `ElementVisitor<R,P>` | Hợp đồng visitor; `R` là kiểu trả về, `P` là kiểu tham số đi kèm. |
-| `SimpleElementVisitor14<R,P>` | Visitor có `defaultAction` hữu ích khi chỉ muốn xử lý vài loại element nhất định. |
-| `ElementScanner14<R,P>` | Visitor chủ động **duyệt các phần tử con**, dùng khi cần quét cây khai báo. |
-| `ElementKindVisitor14<R,P>` | Visitor dispatch chi tiết theo `ElementKind`, ví dụ record/enum/class, khi cần phân biệt kind. |
-| `RoundEnvironment` | Cho processor các phần tử được gắn annotation trong một round. |
-| `ProcessingEnvironment` | Cung cấp `Elements`, `Types`, `Messager`, `Filer` và source version đang biên dịch. |
+| `Element` | Interface describing a program element at **compile time**: module, package, type, field, method, record component... |
+| `Element.getKind()` | Returns an `ElementKind` describing the element kind. |
+| `TypeElement` | Models a class, interface, enum, record, or annotation interface at the declaration level. |
+| `RecordComponentElement` | Models a component declared in a record header. |
+| `ElementVisitor<R,P>` | Visitor contract; `R` is return type, `P` is extra parameter type. |
+| `SimpleElementVisitor14<R,P>` | Visitor with `defaultAction`, useful when handling only a few element kinds. |
+| `ElementScanner14<R,P>` | Visitor that actively **traverses child elements**, used when walking the declaration tree. |
+| `ElementKindVisitor14<R,P>` | Visitor dispatching specifically by `ElementKind`, e.g., record/enum/class, when distinguishing kinds. |
+| `RoundEnvironment` | Provides the processor with annotated elements in a round. |
+| `ProcessingEnvironment` | Supplies `Elements`, `Types`, `Messager`, `Filer`, and the current source version. |
 
-Một `TypeElement` có thể có kind là `CLASS`, `ENUM`, `INTERFACE`, `ANNOTATION_TYPE` hoặc `RECORD`. Vì vậy, **kiểu Java của object (`TypeElement`) và giá trị `ElementKind` của nó không đồng nhất**.
+A `TypeElement` can have kind `CLASS`, `ENUM`, `INTERFACE`, `ANNOTATION_TYPE`, or `RECORD`. Therefore, **the Java type of the object (`TypeElement`) and its `ElementKind` value are not one-to-one**.
 
-Không nên chỉ dựa vào `element instanceof SomeElementInterface` để suy ra loại *ngữ nghĩa* của element: Javadoc của `Element` lưu ý một implementation có thể dùng cùng object cho nhiều subinterfaces. Ưu tiên visitor hoặc `getKind()` để phân loại.
+Do not rely solely on `element instanceof SomeElementInterface` to infer the *semantic* kind of an element: `Element`'s Javadoc notes that an implementation may reuse the same object across multiple subinterfaces. Prefer a visitor or `getKind()` for classification.
 
-## 3. Ví dụ về các lần mở rộng đã xảy ra trong Java
+## 3. Examples of Past Expansions in Java
 
-Đây đều là **khái niệm đang tồn tại** trong Java hiện đại, không phải đề xuất cho tương lai:
+All of these are **existing concepts** in modern Java, not speculative proposals:
 
-| ElementKind | Vai trò hiện nay | Bối cảnh phiên bản |
+| ElementKind | Current role | Version context |
 | --- | --- | --- |
-| `MODULE` | Mô tả module của Java Platform Module System. | Từ Java 9 |
-| `RECORD` | Record class; là loại type riêng, không có kind `CLASS`. | Từ Java 16 khi record trở thành tính năng chính thức |
-| `RECORD_COMPONENT` | Một component trong record header. | Từ Java 16 |
-| `BINDING_VARIABLE` | Biến ràng buộc của pattern. | Từ Java 16 |
-| `CLASS`, `INTERFACE`, `ENUM` | Các loại khai báo type cơ bản. | Vẫn được sử dụng |
-| `FIELD`, `METHOD`, `PARAMETER` | Các phần tử field, method, parameter. | Vẫn được sử dụng |
+| `MODULE` | Describes a Java Platform Module System module. | Since Java 9 |
+| `RECORD` | Record class; a distinct type kind, not `CLASS`. | Since Java 16 when records became standard |
+| `RECORD_COMPONENT` | A component in a record header. | Since Java 16 |
+| `BINDING_VARIABLE` | Pattern binding variable. | Since Java 16 |
+| `CLASS`, `INTERFACE`, `ENUM` | Core type declaration kinds. | Still in use |
+| `FIELD`, `METHOD`, `PARAMETER` | Field, method, and parameter elements. | Still in use |
 
-**Phân biệt:** `RECORD_COMPONENT` không phải `FIELD`; một record component có thể dẫn đến các thành phần sinh ra tương ứng nhưng vẫn giữ danh tính riêng trong model. Khi lập quy tắc validate, không nên kiểm tra mọi thứ bằng `ElementFilter.fieldsIn(...)` rồi nghĩ đã duyệt các record components.
+**Distinction:** `RECORD_COMPONENT` is not `FIELD`; a record component may give rise to corresponding generated elements while keeping its distinct identity in the model. When writing validation rules, do not inspect everything with `ElementFilter.fieldsIn(...)` and assume record components were covered.
 
-Với `ElementKind`, Javadoc còn cảnh báo **có thể bổ sung các enum constants khác trong những bản Java sau** để đại diện cho cấu trúc ngôn ngữ chưa biết. Vì vậy processor không nên giả định danh sách kind là một tập bất biến vĩnh viễn.
+For `ElementKind`, the Javadoc also warns that **additional enum constants may be added in future Java releases** to represent as-yet-unknown language constructs. Hence a processor must not assume the kind list is permanently fixed.
 
-### `ElementKind` có các helper hiện hành, nhưng chú ý baseline
+### `ElementKind` Has Modern Helpers, Yet Watch the Baseline
 
-Trên JDK mới hơn, `ElementKind` có các helper như `isClass()`, `isInterface()`, `isField()`, `isVariable()`. Ví dụ:
+On newer JDKs, `ElementKind` provides helpers such as `isClass()`, `isInterface()`, `isField()`, `isVariable()`. For example:
 
 ```java
 boolean classLike = kind.isClass();
 ```
 
-`isClass()` bao gồm `CLASS`, `ENUM` và `RECORD`. Tuy nhiên, một số helper phân loại dạng tổng quát này được bổ sung **từ Java 19**; nếu dự án phải **biên dịch processor trên JDK 17**, không đưa chúng vào ví dụ chính. Hãy dùng các kinds đã tồn tại trên Java 17 hoặc điều chỉnh baseline toolchain có chủ đích.
+`isClass()` covers `CLASS`, `ENUM`, and `RECORD`. However, several of these generalized classification helpers were added **in Java 19**; if a project must **compile the processor on JDK 17**, do not put them in core code targeting 17. Use kinds already present on Java 17 or adjust the baseline toolchain deliberately.
 
-Một API tiện hơn trong JDK mới không có nghĩa mọi bản JDK được dự án hỗ trợ đều cung cấp nó.
+A more convenient API in a newer JDK does not mean every JDK supported by the project provides it.
 
-## 4. Hai trục tương thích phải được kiểm soát
+## 4. Two Compatibility Axes That Must Be Controlled
 
-**Trục 1 — Compiler/runtime dùng để chạy processor.** Ví dụ javac từ JDK 24 tải một JAR processor được biên dịch cho Java 17. JVM chạy compiler phải đọc được class file của processor và API mà nó dùng.
+**Axis 1 — The compiler/runtime executing the processor.** For example, `javac` from JDK 24 loads a processor JAR compiled for Java 17. The JVM running the compiler must be able to read the processor's class files and the APIs it uses.
 
-**Trục 2 — Source language level của mã ứng dụng.** Lựa chọn `--release 17` quy định compiler phân tích Java 17, dù JDK host có thể mới hơn. Trong processor:
+**Axis 2 — The source language level of application code.** Passing `--release 17` instructs the compiler to parse Java 17, even if the host JDK is newer. Inside the processor:
 
 ```java
 @SupportedSourceVersion(SourceVersion.RELEASE_17)
 ```
 
-khai báo phiên bản source cao nhất mà processor **tuyên bố hỗ trợ**. Nó không bảo đảm processor tự xử lý đúng mọi loại element mới ở bản Java 21, 24 hoặc tương lai.
+declares the highest source version the processor **claims to support**. It does not guarantee the processor automatically handles every new element kind in Java 21, 24, or future releases.
 
-| Câu hỏi | Kiểm tra |
+| Question | Verification |
 | --- | --- |
-| JDK hiện tại có tải và chạy processor được không? | Thực thi build processor trên JDK thực tế. |
-| Processor có hỗ trợ source level đích không? | `getSupportedSourceVersion()` cùng các integration tests. |
-| Source đang biên dịch với level nào? | `processingEnv.getSourceVersion()` và lựa chọn compiler `--release`/`-source`. |
-| Processor có nhận các kinds mới không? | Source fixtures chứa cấu trúc mới và assertions cho đường đi xử lý. |
-| Có missing diagnostics hoặc bỏ sót công việc? | Kiểm chứng đầu ra semantic, không chỉ exit code. |
+| Can the current JDK load and run the processor? | Build and run the processor on the target JDKs. |
+| Does the processor support the target source level? | `getSupportedSourceVersion()` plus integration tests. |
+| At what level is source being compiled? | `processingEnv.getSourceVersion()` and compiler `--release`/`-source` flags. |
+| Does the processor recognize new kinds? | Source fixtures with new constructs and assertions on processing paths. |
+| Are diagnostics missing or work skipped? | Verify semantic outputs, not just exit code. |
 
-Với processor đa JDK, phải chạy các phép thử trên **những toolchain được tổ chức công bố hỗ trợ**, không coi một lần build xanh trên JDK 17 là bằng chứng đủ cho mọi bản sau.
+For multi-JDK processors, run tests across **all toolchains the organization claims to support**, rather than treating a green build on JDK 17 as proof for all future versions.
 
-## 5. `ElementVisitor`, `defaultAction` và `visitUnknown`
+## 5. `ElementVisitor`, `defaultAction`, and `visitUnknown`
 
-### 5.1. `accept` dispatch theo loại element
+### 5.1. `accept` Dispatches by Element Type
 
-`Element.accept(ElementVisitor<R,P> visitor, P parameter)` gọi đúng phương thức visitor tương ứng với element. Với một `RecordComponentElement` đã được model nhận biết, visitor hiện đại gọi `visitRecordComponent(...)`; với `TypeElement` record, visitor nhận phương thức `visitType(...)` và có thể quan sát `e.getKind() == RECORD`.
+`Element.accept(ElementVisitor<R,P> visitor, P parameter)` invokes the matching visitor method for the element. For a recognized `RecordComponentElement`, a modern visitor calls `visitRecordComponent(...)`; for a record `TypeElement`, the visitor receives `visitType(...)` and can inspect `e.getKind() == RECORD`.
 
 ```java
-// Trong code đã có Element e và visitor nhận String, Void:
+// In code with Element e and a visitor taking String, Void:
 String description = e.accept(visitor, null);
 ```
 
-**Chi tiết dễ nhầm:** `Element.accept` có **hai tham số** (visitor và tham số phụ). Nó không có overload `accept(visitor)` trong giao diện này. Một số lớp visitor có tiện ích `visitor.visit(e)` với một tham số; hai cách có thể tương đương, nhưng khi gọi trực tiếp `accept` phải truyền `null` nếu tham số loại `Void` không dùng.
+**Easily confused detail:** `Element.accept` takes **two parameters** (the visitor and the extra parameter). There is no `accept(visitor)` overload on this interface. Some visitor base classes offer a single-argument `visitor.visit(e)` helper; the two forms can be equivalent, yet calling `accept` directly requires passing `null` when the `Void` parameter is unused.
 
-### 5.2. `defaultAction` dành cho loại element *đã biết* nhưng chưa xử lý riêng
+### 5.2. `defaultAction` Is for *Known* Element Kinds Without Custom Handling
 
-Với `SimpleElementVisitor14`, bạn có thể override:
+With `SimpleElementVisitor14`, you can override:
 
 ```java
 @Override
@@ -155,15 +155,15 @@ protected String defaultAction(Element e, Void unused) {
 }
 ```
 
-Đây là hành vi dự phòng cho những phương thức visitor mặc định gọi `defaultAction` (ví dụ `visitVariable` khi bạn không override). Nếu processor chỉ muốn đánh nhãn field đã biết mà không có chính sách xử lý đặc biệt, đây là lựa chọn gọn.
+This is the fallback behavior for known visitor methods whose default implementation delegates to `defaultAction` (e.g., `visitVariable` when un-overridden). If a processor only needs to label known fields without specialized handling, this is concise.
 
-**Không nên kết luận `defaultAction` sẽ luôn bắt mọi loại element tương lai.** Khi giao diện `ElementVisitor` bổ sung một method mới, implementation mặc định có thể chuyển qua `visitUnknown`, không tự nhiên chuyển tới `defaultAction` của subclass.
+**Do not conclude that `defaultAction` will always catch every future element kind.** When `ElementVisitor` adds a new method, default implementations may route to `visitUnknown`, not automatically to a subclass's `defaultAction`.
 
-### 5.3. `visitUnknown` dành cho element không có nhánh visitor phù hợp
+### 5.3. `visitUnknown` Is for Elements Without a Matching Visitor Branch
 
-Javadoc mô tả `visitUnknown(Element e,P p)` cho trường hợp Java phát triển và hierarchy có loại element chưa biết với visitor đang sử dụng.
+The Javadoc specifies `visitUnknown(Element e, P p)` for cases where Java evolves and the hierarchy gains element kinds unknown to the visitor in use.
 
-Ví dụ chính sách “tiếp tục để báo cáo”:
+Example "log and continue" policy:
 
 ```java
 @Override
@@ -172,11 +172,11 @@ public String visitUnknown(Element e, Void unused) {
 }
 ```
 
-Đây là **đoạn cài đặt trong visitor**, chưa phải một chương trình độc lập.
+This is an **implementation snippet inside a visitor**, not a standalone program.
 
-Nếu processor chỉ là công cụ thống kê/tài liệu hóa, ghi cảnh báo và tiếp tục một cách có kiểm soát có thể hợp lý. Nếu processor là **bộ kiểm tra đảm bảo quy tắc an toàn hoặc sinh mã có yêu cầu đầy đủ**, nuốt phần tử không biết rồi báo mọi thứ hợp lệ lại là sai.
+If the processor is merely a statistics or documentation tool, logging a warning and continuing in a controlled way may be reasonable. If the processor is a **validator enforcing safety invariants or a code generator requiring completeness**, swallowing an unknown element and reporting everything valid is wrong.
 
-Chính sách nghiêm hơn:
+Stricter policy:
 
 ```java
 @Override
@@ -186,46 +186,46 @@ public String visitUnknown(Element e, Void unused) {
 }
 ```
 
-Trong production, có thể dùng `processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, ..., e)` để báo lỗi gắn với phần tử thay vì dừng bằng exception khó đọc.
+In production, `processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, ..., e)` can report an error anchored to the element rather than aborting with a raw exception.
 
-**Điều quan trọng:** một nhánh dự phòng phải có **chủ ý nghiệp vụ**, không chỉ để ứng dụng không crash.
+**Key principle:** a fallback branch must reflect **intentional business policy**, not merely prevent crashes.
 
-### 5.4. Vì sao có `UnknownElementException`?
+### 5.4. Why Does `UnknownElementException` Exist?
 
-Họ `AbstractElementVisitor6` định nghĩa implementation mặc định của `visitUnknown(...)` ném `UnknownElementException`. Đây là cơ chế phát hiện rằng visitor chưa cam kết hỗ trợ loại element ấy. Nếu processor sử dụng visitor thuộc thế hệ chưa xử lý record component, một record component có thể đi vào đường này và gây lỗi trong quá trình build.
+The `AbstractElementVisitor6` family defines the default implementation of `visitUnknown(...)` to throw `UnknownElementException`. This mechanism detects that the visitor has not committed to supporting that element kind. If a processor uses an older visitor generation lacking record component support, a record component can hit this path and fail the build.
 
-Từ quan điểm tương thích, không nên dùng `catch (Exception ignored)` quanh toàn bộ processor để “chữa” vấn đề. Nó chỉ che lỗi và cho ra kết quả thiếu dữ liệu. Hãy nâng visitor phù hợp baseline, override `visitUnknown` theo chính sách thực sự và kiểm thử loại element mới.
+From a compatibility standpoint, do not wrap the entire processor in `catch (Exception ignored)` to "fix" it. That merely hides errors and produces incomplete results. Upgrade the visitor to match the baseline, override `visitUnknown` with an explicit policy, and test new element kinds.
 
-## 6. Chọn họ visitor nào?
+## 6. Which Visitor Family Should You Choose?
 
-| Họ visitor | Khi nào dùng | Hành vi đáng quan tâm |
+| Visitor family | When to use | Notable behavior |
 | --- | --- | --- |
-| `SimpleElementVisitor14` | Muốn xử lý một số kinds và có `defaultAction` cho những element đã biết. | Có `visitRecordComponent`; có thể override `visitUnknown` cho unknown. |
-| `ElementScanner14` | Muốn duyệt **cây phần tử**, bao gồm type parameters, members và record components. | `scan(e)` đệ quy qua các thành phần theo API; override method rồi gọi `super` nếu muốn tiếp tục traversal. |
-| `ElementKindVisitor14` | Cần phân biệt `CLASS`, `ENUM`, `RECORD`, loại variable cụ thể và ghi logic theo kind. | Có những `visitXyzAsKind`; thêm kinds có thể cần xử lý bổ sung. |
-| `AbstractElementVisitor14` | Muốn buộc subclass tự triển khai các phương thức cần thiết, không cần fallback `defaultAction` kiểu simple visitor. | Phù hợp khi cố ý yêu cầu logic tường minh; cần hiểu `visitUnknown`. |
+| `SimpleElementVisitor14` | Handling selected kinds with `defaultAction` for known elements. | Includes `visitRecordComponent`; can override `visitUnknown` for unknowns. |
+| `ElementScanner14` | Traversing **element trees**, including type parameters, members, and record components. | `scan(e)` recurses per API contract; override and call `super` to continue traversal. |
+| `ElementKindVisitor14` | Distinguishing `CLASS`, `ENUM`, `RECORD`, specific variable kinds, and writing per-kind logic. | Provides `visitXyzAsKind`; new kinds may need additional handling. |
+| `AbstractElementVisitor14` | Forcing subclasses to implement required methods explicitly without a simple-visitor `defaultAction`. | Suits explicit per-method enforcement; understand `visitUnknown`. |
 
-Những con số trong tên lớp visitor là **thế hệ cấu trúc ngôn ngữ** mà class visitor được thiết kế để hỗ trợ, không phải lệnh buộc source target luôn đúng bằng số đó. Ví dụ `SimpleElementVisitor14` vẫn là API hợp lệ trong Java SE 26 và dùng được trên JDK 17+.
+The numbers in visitor class names represent the **language construct generation** the visitor class was designed to support, not a command requiring the source target to equal that number. For example, `SimpleElementVisitor14` remains a valid API in Java SE 26 and works on JDK 17+.
 
-Bài thực hành dùng **`SimpleElementVisitor14` và `ElementScanner14`** để có cả hai loại hành vi: thăm một element theo yêu cầu và quét các elements con.
+The hands-on example uses **`SimpleElementVisitor14` and `ElementScanner14`** to demonstrate both behaviors: visiting a single element on demand and scanning child elements.
 
-Không chọn lớp có chữ `Preview` làm mặc định trong thư viện production nếu không chủ động quản lý preview features. Ưu tiên API chuẩn, không preview khi bài toán không cần tính năng thử nghiệm.
+Do not default to `Preview` classes in production libraries unless preview features are actively managed. Prefer standard non-preview APIs when the problem does not require experimental features.
 
-### Vấn đề tên các method bắt đầu bằng `visit`
+### Naming Methods Starting with `visit`
 
-Javadoc của các lớp visitor cảnh báo rằng trong tương lai có thể **bổ sung phương thức `visit...`**. Do đó, subclass **không nên tự nghĩ thêm các instance methods có tên bắt đầu bằng `visit`** không nằm trong contract hiện tại, vì có thể vô tình trùng tên một phương thức sẽ được API thêm ở phiên bản sau.
+The Javadoc of visitor classes warns that future versions may **add new `visit...` methods**. Therefore, subclasses **should not invent custom instance methods starting with `visit`** outside the current contract, as they might accidentally collide with a method added in a later API release.
 
-Khi muốn override method đã có, dùng `@Override` để compiler kiểm tra chữ ký. Với helper riêng, chọn tên như `describeRecord(...)`, `handleField(...)`, `validateElement(...)` thay vì `visitFutureThing(...)`.
+When overriding an existing method, apply `@Override` so the compiler verifies the signature. For private helpers, pick names like `describeRecord(...)`, `handleField(...)`, or `validateElement(...)` instead of `visitFutureThing(...)`.
 
-## 7. Ví dụ chạy được Java 17+: processor xử lý class và record
+## 7. Runnable Java 17+ Example: Processor Handling Classes and Records
 
-Ví dụ tạo annotation `@Audit`, một class thông thường, một record, và processor dùng **hai kiểu visitor**:
+The example defines an annotation `@Audit`, an ordinary class, a record, and a processor using **two visitor styles**:
 
-- `SimpleElementVisitor14` phân loại `CLASS`, `RECORD`, `FIELD` và mô tả hai `RECORD_COMPONENT`.
-- `ElementScanner14` đếm record components thực sự được duyệt trong các phần tử con.
-- `visitUnknown` được triển khai sẵn như một nhánh bảo vệ cho element chưa hỗ trợ. Trong **JDK 24 với source fixture này**, không có element tương lai nên nhánh `visitUnknown` **không được kích hoạt**; đây là điều bình thường và được nói rõ để tránh hiểu nhầm là đã kiểm thử được một cấu trúc Java chưa tồn tại.
+- `SimpleElementVisitor14` classifies `CLASS`, `RECORD`, `FIELD`, and describes the two `RECORD_COMPONENT`s.
+- `ElementScanner14` counts the record components actually visited among enclosed elements.
+- `visitUnknown` is implemented upfront as a safeguard for unsupported elements. On **JDK 24 with this source fixture**, no future element exists, so `visitUnknown` **is not triggered**; this is normal and stated explicitly so it is not mistaken for having tested an unimplemented future Java construct.
 
-### 7.1. Cấu trúc file
+### 7.1. File Structure
 
 ```text
 compat-demo/
@@ -239,8 +239,8 @@ compat-demo/
 │       ├── Box.java
 │       └── Ticket.java
 └── out/
-    ├── processor/  (được tạo khi build)
-    └── classes/    (được tạo khi build)
+    ├── processor/  (created during build)
+    └── classes/    (created during build)
 ```
 
 ### 7.2. Annotation `src/compat/Audit.java`
@@ -258,9 +258,9 @@ import java.lang.annotation.Target;
 public @interface Audit {}
 ```
 
-`@Target(TYPE)` cho phép gắn `@Audit` lên class/record. `RetentionPolicy.SOURCE` đủ cho compiler xử lý annotation ở thời gian biên dịch; không cần lưu lại annotation này trong bytecode.
+`@Target(TYPE)` allows attaching `@Audit` to classes/records. `RetentionPolicy.SOURCE` suffices for compile-time compiler processing; this annotation does not need to be retained in bytecode.
 
-### 7.3. Class truyền thống: `src/compat/Box.java`
+### 7.3. Traditional Class: `src/compat/Box.java`
 
 ```java
 package compat;
@@ -271,7 +271,7 @@ class Box {
 }
 ```
 
-`Box` được biểu diễn bởi `TypeElement` có kind `CLASS`. Field `label` có kind `FIELD`. Chúng sẽ đi qua `visitType` và `defaultAction` tương ứng.
+`Box` is represented by a `TypeElement` of kind `CLASS`. Field `label` has kind `FIELD`. They will pass through `visitType` and `defaultAction` respectively.
 
 ### 7.4. Record: `src/compat/Ticket.java`
 
@@ -282,9 +282,9 @@ package compat;
 record Ticket(String id, int count) {}
 ```
 
-`Ticket` là một `TypeElement` với `getKind() == RECORD`; `id` và `count` là `RecordComponentElement` trong record header. Vì record đã là tính năng chính thức từ Java 16, fixture này hợp lệ với Java 17 mà không cần `--enable-preview`.
+`Ticket` is a `TypeElement` with `getKind() == RECORD`; `id` and `count` are `RecordComponentElement`s in the record header. Because records have been standard since Java 16, this fixture is valid in Java 17 without `--enable-preview`.
 
-### 7.5. Processor đầy đủ: `processor/compat/processor/CompatibilityProcessor.java`
+### 7.5. Complete Processor: `processor/compat/processor/CompatibilityProcessor.java`
 
 ```java
 package compat.processor;
@@ -378,9 +378,9 @@ public final class CompatibilityProcessor extends AbstractProcessor {
 }
 ```
 
-### 7.6. Build bằng PowerShell trên Windows
+### 7.6. Build with PowerShell on Windows
 
-Tại thư mục `compat-demo`:
+From the `compat-demo` directory:
 
 ```powershell
 New-Item -ItemType Directory -Force out\processor, out\classes | Out-Null
@@ -390,7 +390,7 @@ javac --release 17 -d out\processor processor\compat\processor\CompatibilityProc
 javac --release 17 -processorpath out\processor -processor compat.processor.CompatibilityProcessor -proc:only -d out\classes src\compat\Audit.java src\compat\Box.java src\compat\Ticket.java
 ```
 
-### 7.7. Build bằng Bash trên Linux/macOS
+### 7.7. Build with Bash on Linux/macOS
 
 ```bash
 mkdir -p out/processor out/classes
@@ -406,9 +406,9 @@ javac --release 17 \
   src/compat/Audit.java src/compat/Box.java src/compat/Ticket.java
 ```
 
-`-processorpath` và `-processor` chọn processor **tường minh**; đây là cách ổn định trên JDK mới, đặc biệt vì JDK 23 đã thay đổi mặc định tìm và chạy annotation processors. `-proc:only` chạy annotation processing nhưng không sinh `Box.class` hay `Ticket.class` từ các source fixture; nhiệm vụ của bài là kiểm tra model và visitor, không phải chạy bytecode ứng dụng.
+`-processorpath` and `-processor` select the processor **explicitly**; this works consistently on newer JDKs, especially since JDK 23 changed the default for discovering and running annotation processors. `-proc:only` runs annotation processing without generating `Box.class` or `Ticket.class` from the source fixtures; the goal of this lesson is checking the model and visitors, not running application bytecode.
 
-### 7.8. Kết quả chính xác đã kiểm tra với JDK 24
+### 7.8. Exact Verified Output on JDK 24
 
 ```text
 item=Box,kind=CLASS,visitor=type:CLASS
@@ -421,67 +421,67 @@ visit=record-component:count:int
 scanned-components=2
 ```
 
-Tại sao output ổn định?
+Why is the output deterministic?
 
-- `items.sort(...)` sắp theo tên đơn giản của `Box` và `Ticket`, thay vì giả định thứ tự của `Set` từ `RoundEnvironment`.
-- `Box` có một field `label`; `visitVariable` đi theo `defaultAction` và trả `other:FIELD`.
-- `Ticket` có đúng hai record components `id` và `count`; `getRecordComponents()` trả theo thứ tự khai báo trong record header.
-- `ElementScanner14` tự quét các thành phần con và gọi `visitRecordComponent` hai lần đối với `Ticket`, không lần nào đối với `Box`.
-- Lệnh `javac` thành công chứng tỏ processor và fixture hợp lệ; **các dòng output chứng minh đã xử lý đúng các loại phần tử quan trọng**, chứ không chỉ là kết quả build xanh chung chung.
+- `items.sort(...)` sorts by the simple names of `Box` and `Ticket`, rather than assuming an order on the `Set` from `RoundEnvironment`.
+- `Box` has one field `label`; `visitVariable` routes to `defaultAction` and returns `other:FIELD`.
+- `Ticket` has exactly two record components `id` and `count`; `getRecordComponents()` returns them in declaration order from the record header.
+- `ElementScanner14` automatically scans enclosed elements and invokes `visitRecordComponent` twice for `Ticket`, and zero times for `Box`.
+- The `javac` command succeeding proves the processor and fixtures are valid; **the output lines prove the important element kinds were actually processed**, rather than just showing a generic green build.
 
-**Chú ý:** ví dụ kiểm tra thủ công output để học cách hoạt động. Trong CI chuyên nghiệp nên có assertions hoặc expected-result checks thực sự, không chỉ in log.
+**Note:** the example inspects output manually to demonstrate how it works. In professional CI, include real assertions or expected-result checks rather than only printing logs.
 
-## 8. Phân tích từng lựa chọn trong processor
+## 8. Analyzing Each Design Choice in the Processor
 
-### 8.1. Vì sao kiểm tra `ElementKind.RECORD` trước khi gọi `getRecordComponents()`?
+### 8.1. Why Check `ElementKind.RECORD` Before Calling `getRecordComponents()`?
 
-`getRecordComponents()` là API của `TypeElement`, nhưng danh sách chỉ có ý nghĩa với type được khai báo là record. Nhánh `if (item.getKind() == ElementKind.RECORD)` xác định chính xác đây là record class, sau đó ép về `TypeElement` và đọc header components.
+`getRecordComponents()` is an API on `TypeElement`, yet the list is meaningful only for types declared as records. The branch `if (item.getKind() == ElementKind.RECORD)` confirms that this is a record class, then casts to `TypeElement` and reads the header components.
 
-Không nhầm `RECORD_COMPONENT` với `FIELD`; record component có thể liên quan đến field/accessor tổng hợp, nhưng các entity đó là những phần tử khác trong model. Cần hiểu bài toán đang kiểm tra record header hay field thực tế.
+Do not confuse `RECORD_COMPONENT` with `FIELD`; a record component can relate to synthesized fields/accessors, yet those entities are distinct elements in the model. Be clear on whether the task inspects the record header or actual fields.
 
-### 8.2. Vì sao dùng `SimpleElementVisitor14` thay vì một chuỗi `if (kind == ...)`?
+### 8.2. Why Use `SimpleElementVisitor14` Instead of a Chain of `if (kind == ...)`?
 
-Visitor khiến quy tắc xử lý phân tách theo **loại mô hình** và tự dispatch từ `Element.accept(...)`. Nó giúp phân biệt:
+A visitor separates handling logic by **model kind** and dispatches automatically from `Element.accept(...)`. It distinguishes:
 
-- `visitType` cho class/record/enum/interface dưới dạng `TypeElement`;
-- `visitRecordComponent` cho record component;
-- `defaultAction` cho loại đã biết chưa có handler riêng, ví dụ `FIELD` trong demo;
-- `visitUnknown` cho nhánh tương thích với loại element không có handler nhận biết.
+- `visitType` for class/record/enum/interface as `TypeElement`;
+- `visitRecordComponent` for record components;
+- `defaultAction` for known kinds without a dedicated handler, such as `FIELD` in the demo;
+- `visitUnknown` for the compatibility branch covering unrecognized element kinds.
 
-Một chuỗi `if` hoặc `switch` không sai, nhưng bạn phải tự duy trì mọi nhánh. Đối với processor mở rộng theo JDK, visitor thường trình bày contract rõ hơn và giúp thiết kế chính sách cho unknown elements.
+An `if` or `switch` chain is not wrong, yet you must maintain every branch manually. For processors evolving alongside JDK releases, visitors usually express the contract more clearly and encourage designing an explicit policy for unknown elements.
 
-### 8.3. Vì sao vẫn cần `ElementScanner14`?
+### 8.3. Why Is `ElementScanner14` Still Needed?
 
-Visitor thường chỉ thăm **một element** được truyền cho nó. Để đi qua các phần tử con, bạn phải chủ động duyệt hoặc dùng scanner. `ElementScanner14` quét type parameters/enclosed elements/parameters theo contract của từng method.
+A visitor usually visits only the **single element** passed to it. To walk child elements, you must traverse explicitly or use a scanner. `ElementScanner14` scans type parameters, enclosed elements, and parameters per each method's contract.
 
-Trong demo, scanner không dựa vào việc biết record chứa mấy field/accessor sinh ngầm; nó chỉ đếm **lượt ghé thăm `RecordComponentElement`**.
+In the demo, the scanner does not rely on knowing how many synthesized fields or accessors a record contains; it solely counts **visits to `RecordComponentElement`**.
 
-Nếu override một method scanner mà vẫn muốn duyệt các phần tử con, nên gọi `super.visitXyz(e, p)`. Nếu bỏ lời gọi `super` một cách vô ý, thuật toán quét có thể dừng ở một node mà không báo lỗi, gây thiếu dữ liệu.
+When overriding a scanner method while still wanting to descend into children, call `super.visitXyz(e, p)`. Accidentally omitting the `super` call can stop scanning at a node without any error, silently losing data.
 
-### 8.4. Đừng nghĩ `visitUnknown` đã được chạy vì trong code có override
+### 8.4. Do Not Assume `visitUnknown` Ran Just Because It Is Overridden
 
-Fixture chỉ chứa các loại đã biết với Java 17+ (`CLASS`, `FIELD`, `RECORD`, `RECORD_COMPONENT`). Output **không có dòng `unknown:...`**. Điều này không làm đoạn override vô ích: nó định nghĩa chính sách khi một loại mới xuất hiện trong tương lai.
+The fixture contains only kinds known to Java 17+ (`CLASS`, `FIELD`, `RECORD`, `RECORD_COMPONENT`). Output **has no `unknown:...` line**. This does not make the override useless: it defines the policy when a new kind appears in the future.
 
-Một integration test cho **thật sự loại mới** chỉ có thể được chạy khi có compiler/JDK cung cấp loại đó. Không thể tự khẳng định tính tương thích với một cấu trúc chưa tồn tại bằng cách chỉ gọi thử `visitUnknown` thủ công.
+An integration test for a **truly new kind** can only be run once a compiler/JDK provides that kind. You cannot claim compatibility with a nonexistent construct merely by invoking `visitUnknown` manually.
 
-## 9. Làm thế nào để tránh “tương thích giả” do nhánh mặc định?
+## 9. How to Avoid "False Compatibility" from Default Branches?
 
-Một processor chạy không crash nhưng bỏ qua quy tắc nghiệp vụ vẫn có thể gây lỗi.
+A processor that runs without crashing yet silently skips business rules can still introduce bugs.
 
-Ví dụ giả định: bộ kiểm tra bắt mọi khai báo DTO phải có annotation `@Validated`. Nếu nó chỉ tìm `ElementKind.CLASS`, sau khi dự án thêm:
+Hypothetical example: a checker requires every DTO declaration to carry `@Validated`. If it only looks for `ElementKind.CLASS`, then after the project adds:
 
 ```java
 record RequestDto(String name) {}
 ```
 
-thì `RequestDto` có thể không được kiểm tra, dù build thành công. **Không có exception** nhưng validation bị bỏ qua.
+`RequestDto` may go unchecked even though the build passes. **No exception is thrown**, yet validation is skipped.
 
-Một cách thiết kế rõ ràng là tách yêu cầu thành hai phần:
+A clean design splits the requirement into two parts:
 
-1. **Phạm vi type hợp lệ:** class thông thường, record, enum...? Quyết định theo nghiệp vụ. Một số validation áp dụng cho mọi declaration type, một số chỉ dành cho class.
-2. **Phạm vi code hiện hỗ trợ:** processor đã triển khai xử lý tất cả các loại đó chưa? Nếu chưa, phải phát diagnostic hoặc từ chối cấu trúc không hỗ trợ.
+1. **Valid target type scope:** ordinary class, record, enum...? Decide by business rules. Some validations apply to all declaration types, others only to classes.
+2. **Currently supported code scope:** has the processor implemented handling for all those kinds? If not, emit a diagnostic or reject unsupported constructs rather than letting them pass.
 
-Ví dụ helper minh họa cho Java 17+:
+Illustrative helper for Java 17+:
 
 ```java
 static boolean supportsDtoKind(ElementKind kind) {
@@ -490,13 +490,13 @@ static boolean supportsDtoKind(ElementKind kind) {
 }
 ```
 
-Đây là một **đoạn helper**, không phải toàn bộ processor. Nếu quy tắc thật sự cho phép record, code nên chủ động hỗ trợ nó chứ không để `defaultAction` bỏ qua.
+This is a **helper snippet**, not a complete processor. If the rule genuinely allows records, the code should actively support them rather than letting `defaultAction` ignore them.
 
-Trên JDK 19+ có các helper `ElementKind.isClass()` thuận tiện, nhưng API đó không thuộc baseline Java 17 của ví dụ; hãy chọn theo phiên bản processor phải biên dịch.
+On JDK 19+, convenience helpers like `ElementKind.isClass()` exist, yet that API is not in the example's Java 17 baseline; choose according to the version the processor must compile against.
 
-### Đừng dùng `defaultAction` để tuyên bố mọi thứ hợp lệ
+### Do Not Use `defaultAction` to Declare Everything Valid
 
-Một visitor dùng:
+A visitor doing:
 
 ```java
 @Override
@@ -505,13 +505,13 @@ protected Boolean defaultAction(Element e, Void unused) {
 }
 ```
 
-có thể rất nguy hiểm trong validator nếu `true` mang nghĩa "đã kiểm tra và đạt". Nó sẽ gộp "không thuộc loại quan tâm" và "đã được kiểm tra" thành một trạng thái.
+can be very dangerous in a validator if `true` means "checked and passed". It conflates "not in target scope" with "verified valid" into a single state.
 
-Thiết kế tốt hơn là một kết quả phân loại riêng như `HANDLED`, `NOT_APPLICABLE`, `UNSUPPORTED` hoặc một object chứa diagnostics. Khi phải validate các loại mới, chuyển `UNSUPPORTED` thành cảnh báo hoặc lỗi thay vì coi là pass.
+A better design uses a distinct classification result such as `HANDLED`, `NOT_APPLICABLE`, `UNSUPPORTED`, or an object carrying diagnostics. When validating new kinds is required, turn `UNSUPPORTED` into a warning or error instead of treating it as passing.
 
-## 10. Chiến lược cho `switch(ElementKind)` khi enum được mở rộng
+## 10. Strategy for `switch (ElementKind)` When the Enum Expands
 
-Javadoc ghi rõ `ElementKind` có thể được bổ sung hằng enum. Vì vậy code dạng:
+The Javadoc explicitly states that enum constants may be added to `ElementKind`. Therefore, code like:
 
 ```java
 switch (element.getKind()) {
@@ -526,9 +526,9 @@ switch (element.getKind()) {
 }
 ```
 
-là một **mô hình minh họa**, với các helper `validateClass`, `validateRecord`, `reportUnsupported` thuộc về ứng dụng; đoạn này **không tự chạy độc lập**. Vai trò của `default` là tránh giả định mọi kind hiện tại và tương lai đều đã có case tường minh.
+is an **illustrative pattern**, where helpers `validateClass`, `validateRecord`, and `reportUnsupported` belong to the application; this snippet **does not run standalone**. The `default` branch avoids assuming every current and future kind has an explicit `case`.
 
-Nếu dùng switch expression Java 17+, có thể mô tả trạng thái rõ ràng:
+With Java 17+ switch expressions, states can be expressed clearly:
 
 ```java
 static String classify(ElementKind kind) {
@@ -541,49 +541,49 @@ static String classify(ElementKind kind) {
 }
 ```
 
-Khi `ElementKind` được thêm constant trong tương lai, nhánh `default` cho kết quả có chủ đích. Tuy nhiên, nếu ứng dụng coi `unsupported` như thành công thì vẫn bị bỏ sót nghiệp vụ; phải quyết định cách ứng xử với trạng thái đó.
+When `ElementKind` gains a constant in the future, the `default` branch produces an intentional result. Still, if the application treats `unsupported` as success, business checks remain skipped; decide explicitly how to react to that state.
 
-**Lưu ý:** ngay cả khi code enum-switch chạy được trên JDK mới, việc xử lý **đúng ngữ nghĩa** của kind mới vẫn cần được implement và test. Tương thích nhị phân hoặc tránh crash không đồng nghĩa tương thích về chức năng.
+**Note:** even when enum-switch code compiles and runs on a new JDK, handling the **exact semantics** of a new kind still requires implementation and testing. Binary compatibility or avoiding crashes does not equate to functional compatibility.
 
-## 11. Cần kiểm thử gì khi nâng compiler?
+## 11. What Should Be Tested When Upgrading the Compiler?
 
-Không chỉ thử `javac -version` và biên dịch processor. Hãy chạy một ma trận test ứng với những source levels và tính năng Java có liên quan:
+Do not merely run `javac -version` and recompile the processor. Run a test matrix covering the relevant source levels and Java features:
 
-| Ca | Fixture | Điều cần kiểm chứng |
+| Case | Fixture | What to verify |
 | --- | --- | --- |
-| Class thường | `class Box { String label; }` | Processor nhận `CLASS`, duyệt đúng field. |
-| Enum | `enum State { READY, DONE }` | Nếu phạm vi áp dụng có enum, không chỉ kiểm tra `CLASS`. |
-| Annotation interface | `@interface Marker {}` | Nếu công cụ xử lý khai báo annotation, xác định `ANNOTATION_TYPE`. |
-| Module | `module example.module { ... }` | Nếu processor hỗ trợ module-aware compilation, không bỏ qua `MODULE`. |
-| Record | `record Ticket(String id, int count) {}` | Processor nhận `RECORD` và kiểm tra đúng record header. |
-| Record component | `id`, `count` | Visitor/scanner phải ghé thăm đúng `RecordComponentElement`. |
-| Binding variable | Pattern binding trong source được hỗ trợ | Nếu công cụ thực sự phân tích variables qua compiler model, xử lý đúng `BINDING_VARIABLE` khi xuất hiện. |
-| New kind ở JDK tương lai | Fixture dùng cú pháp nguồn mới, khi đã có | Chính sách `visitUnknown`/unsupported đúng; không crash hoặc im lặng pass. |
-| Multiple processing rounds | Processor tạo source mới và round tiếp theo | Không đếm trùng hoặc bỏ qua elements, không giữ state sai. |
-| Source level mới | `--release <supported>` được hỗ trợ | Supported source version đã kiểm tra, không bỏ qua cảnh báo tương thích. |
+| Ordinary class | `class Box { String label; }` | Processor recognizes `CLASS` and traverses fields properly. |
+| Enum | `enum State { READY, DONE }` | If enums are in scope, do not check only `CLASS`. |
+| Annotation interface | `@interface Marker {}` | If processing annotation declarations, identify `ANNOTATION_TYPE`. |
+| Module | `module example.module { ... }` | If module-aware compilation is supported, do not skip `MODULE`. |
+| Record | `record Ticket(String id, int count) {}` | Processor recognizes `RECORD` and inspects the record header properly. |
+| Record component | `id`, `count` | Visitor/scanner properly visits `RecordComponentElement`. |
+| Binding variable | Pattern binding in supported source | If analyzing variables through the compiler model, handle `BINDING_VARIABLE` when encountered. |
+| New kind in future JDK | Fixture using new source syntax, once available | `visitUnknown`/unsupported policy works; neither crashes nor silently passes. |
+| Multiple processing rounds | Processor generates new source and runs next round | Does not double-count, skip elements, or retain stale state. |
+| New source level | Supported `--release <supported>` | Supported source version tested; compatibility warnings not ignored. |
 
-Các ca test cần **cả positive và negative assertions**. Ví dụ với một record có hai components, hãy kiểm tra đúng **hai lần ghé thăm record components**, không chỉ xem code javac không ném exception.
+Tests need **both positive and negative assertions**. For example, for a record with two components, assert **exactly two record component visits**, not merely that `javac` threw no exceptions.
 
-Có thể kiểm thử ở hai mức:
+You can test at two levels:
 
-- **Unit test** cho các helper phân loại `ElementKind`, chính sách `HANDLED/UNSUPPORTED`, mã chuẩn hóa diagnostics.
-- **Integration test** thực sự khởi chạy javac với processor path, source fixtures và assertion trên kết quả/diagnostics/outputs; đây là cách bắt vấn đề dispatcher/visitor và compiler model thực tế.
+- **Unit tests** for `ElementKind` classification helpers, `HANDLED/UNSUPPORTED` policies, and diagnostic formatting.
+- **Integration tests** actually launching `javac` with processor path, source fixtures, and assertions on results/diagnostics/outputs; this catches real dispatcher/visitor and compiler-model issues.
 
-Cần kiểm thử trên JDK mà ứng dụng hỗ trợ và các source levels mà processor **công bố** hỗ trợ. Một phần tử mới có thể xuất hiện trên compiler mới nhưng không xuất hiện khi dùng `--release` cũ; hai chiều JDK host/source target phải được ghi rõ.
+Test on the JDKs your application supports and the source levels your processor **declares** it supports. A new element kind may appear on a newer compiler while not appearing under an older `--release`; keep both the host JDK and source target dimensions explicit.
 
-## 12. `@SupportedSourceVersion` và lời cảnh báo khi nâng JDK
+## 12. `@SupportedSourceVersion` and Warnings When Upgrading the JDK
 
-Trong ví dụ:
+In the example:
 
 ```java
 @SupportedSourceVersion(SourceVersion.RELEASE_17)
 ```
 
-processor khai báo hỗ trợ source Java 17. Nếu javac mới được dùng để biên dịch source version mới hơn, nó có thể phát cảnh báo rằng source version mà processor hỗ trợ thấp hơn source version hiện tại.
+the processor declares support for Java 17 source. If a newer `javac` compiles a newer source version, it may emit a warning that the processor's supported source version is lower than the current source version.
 
-Không khắc phục bằng cách chỉ đổi annotation thành version mới mà không test. Cập nhật cần dựa vào **mã nguồn fixture và các logic xử lý element mới** đã được kiểm chứng.
+Do not fix this merely by bumping the annotation to a newer version without testing. Updates should rest on verified **source fixtures and handling logic for new elements**.
 
-Một lựa chọn khác của API là:
+Another API option is:
 
 ```java
 @Override
@@ -592,35 +592,35 @@ public SourceVersion getSupportedSourceVersion() {
 }
 ```
 
-Đây là **đoạn tùy biến**, không phải một chương trình hoàn chỉnh. Nó khai báo version mới nhất mà execution environment hiện tại hỗ trợ đầy đủ; **không** có nghĩa processor của bạn tự nhiên hiểu mọi loại `ElementKind` hay cú pháp Java mới. Chỉ dùng khi chính sách tương thích của processor thực sự cho phép và có test xác nhận.
+This is a **customization snippet**, not a complete program. It reports the latest version fully supported by the current execution environment; it **does not** mean your processor automatically understands every new `ElementKind` or Java syntax. Use it only when your compatibility policy truly permits it and tests confirm it.
 
-Đối với thư viện compiler tools muốn phát hành lâu dài, một quy trình an toàn hơn:
+For compiler tooling libraries intended for long-term release, a safer workflow is:
 
-1. Ghi rõ minimum JDK để chạy processor và những source versions được hỗ trợ.
-2. Có test fixtures cho constructs mà source level mới đem lại.
-3. Chạy bộ test trên JDK mới trước khi công bố version tương ứng.
-4. Nếu bộ phân tích chưa hỗ trợ một kind mới quan trọng, phát cảnh báo/lỗi có thể xử lý thay vì đánh dấu pass.
-5. Cập nhật metadata hỗ trợ sau khi đã sửa và test.
+1. Document the minimum JDK to run the processor and supported source versions.
+2. Add test fixtures for constructs introduced by new source levels.
+3. Run the test suite on the new JDK before advertising support for that version.
+4. If the analyzer does not yet support an important new kind, emit an actionable warning/error instead of marking it as passing.
+5. Update support metadata after fixing and testing.
 
-**Chú ý thêm:** Trên JDK 23+, annotation processing cần cấu hình kích hoạt thích hợp, chẳng hạn chỉ định `-processor` tường minh như ví dụ. Nếu không bật processor, CI có thể **xanh giả** vì compiler chỉ biên dịch source và không hề chạy validator của bạn. Luôn có phép kiểm chứng rằng processor đã thực sự hoạt động.
+**Additional note:** On JDK 23+, annotation processing requires explicit activation configuration, such as specifying `-processor` as in the example. Without enabling the processor, CI can produce a **false green** because the compiler simply compiles the sources without ever running your validator. Always verify that the processor actually executed.
 
-## 13. Mô hình khai báo khác với AST đầy đủ
+## 13. Declaration Model vs. Full AST
 
-`javax.lang.model.element` biểu diễn **khai báo** trong mô hình biên dịch; không phải một API chuẩn bao phủ mọi cấu trúc statement/expression như `if`, `switch`, lambda body hoặc pattern expression.
+`javax.lang.model.element` represents **declarations** in the compilation model; it is not a standard API covering every statement/expression construct such as `if`, `switch`, lambda bodies, or pattern expressions.
 
-Vì vậy:
+Therefore:
 
-- `ElementKind.BINDING_VARIABLE` biểu diễn một loại biến có thể được model cung cấp, nhưng không suy ra mỗi expression/pattern trong chương trình đều xuất hiện như phần tử con của `TypeElement.getEnclosedElements()`.
-- Khi nhiệm vụ là phân tích *cú pháp/AST* chi tiết, có thể cần compiler tree API `com.sun.source.tree` và `com.sun.source.util` thuộc `jdk.compiler`, với hợp đồng riêng và điều kiện đóng gói tương ứng.
-- Không “sửa” việc thiếu một `Element` bằng cách ép scanner đi qua các statement mà element model không cam kết mô tả.
+- `ElementKind.BINDING_VARIABLE` represents a variable kind that may be provided by the model, yet this does not imply every expression/pattern in a program appears as a child of `TypeElement.getEnclosedElements()`.
+- When the task requires detailed *syntax/AST* analysis, you may need the Compiler Tree API `com.sun.source.tree` and `com.sun.source.util` in `jdk.compiler`, with its own contract and packaging requirements.
+- Do not try to "fix" the absence of an `Element` by forcing a scanner through statements that the element model does not promise to represent.
 
-Bài này tập trung vào **tính tương thích của processor dùng mô hình khai báo chuẩn**; chuyển sang AST analysis là một vấn đề khác cần thiết kế độc lập.
+This lesson focuses on **compatibility of processors using the standard declaration model**; switching to AST analysis is a separate design concern.
 
-## 14. Xử lý unknown elements cho hai loại sản phẩm
+## 14. Handling Unknown Elements for Two Product Categories
 
-### Công cụ thống kê/tài liệu hóa: tiếp tục có cảnh báo
+### Statistics/Documentation Tools: Continue with a Warning
 
-Một công cụ chỉ báo cáo số loại declaration có thể ghi:
+A tool that only reports declaration counts might write:
 
 ```java
 @Override
@@ -632,11 +632,11 @@ public String visitUnknown(Element e, Void p) {
 }
 ```
 
-Đây là **đoạn thêm vào processor**, cần import `javax.tools.Diagnostic`. Nó không tự làm compiler hiểu element mới; nó chỉ ghi nhận và tránh bỏ qua một cách âm thầm.
+This is a **snippet added to a processor**, requiring `import javax.tools.Diagnostic`. It does not make the compiler understand the new element; it records it and avoids silently skipping it.
 
-### Bộ sinh mã/validator có ràng buộc chặt: từ chối thiếu hỗ trợ
+### Strict Code Generators/Validators: Reject Missing Support
 
-Nếu một processor cần đảm bảo mọi DTO đều được kiểm tra, có thể dùng:
+If a processor must guarantee every DTO was validated, it can use:
 
 ```java
 @Override
@@ -648,90 +648,90 @@ public String visitUnknown(Element e, Void p) {
 }
 ```
 
-Trong Java annotation processing, phát `Diagnostic.Kind.ERROR` làm compilation thất bại theo quy trình compiler. Nó giúp đội phát triển biết phải cập nhật processor khi thêm một language construct chưa được hỗ trợ.
+In Java annotation processing, emitting `Diagnostic.Kind.ERROR` causes compilation to fail under the compiler workflow. It alerts developers that the processor must be updated when an unsupported language construct is introduced.
 
-Không nên dùng một policy duy nhất cho mọi library; lựa chọn tùy hậu quả của việc thiếu một element. **Điều bắt buộc là công bố policy và kiểm thử nó.**
+Do not use a single policy for every library; the choice depends on the impact of missing an element. **What is mandatory is documenting the policy and testing it.**
 
-## 15. Những lỗi thường gặp
+## 15. Common Errors
 
-| Triệu chứng | Nguyên nhân | Khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Processor ném `UnknownElementException` | Visitor chưa xử lý kind mới, `visitUnknown` mặc định ném. | Dùng visitor phù hợp baseline và implement chiến lược unknown có chủ đích. |
-| Record không bị validate dù build xanh | Code chỉ nhận `ElementKind.CLASS`. | Bổ sung `RECORD` khi nghiệp vụ áp dụng cho record. |
-| Đếm record header bằng `fieldsIn(...)` cho kết quả không đúng kỳ vọng | Field và record component là những phần tử model khác. | Dùng `TypeElement.getRecordComponents()`, `RecordComponentElement` hoặc scanner phù hợp. |
-| Scanner thiếu record components | Sử dụng visitor/scanner thế hệ không hỗ trợ hoặc override không gọi `super` khi cần. | Dùng `ElementScanner14` với traversal đúng; assert số node đã duyệt. |
-| Một `switch` phân loại element bỏ sót kind mới | Giả định các enum constants không thay đổi. | Cung cấp `default` báo unsupported, sau đó bổ sung nhánh thật khi cần. |
-| `defaultAction` làm validator pass tất cả | Gộp “không kiểm tra” với “đã kiểm tra”. | Dùng trạng thái `HANDLED` / `UNSUPPORTED` rõ ràng hoặc diagnostic. |
-| Lệnh `accept(visitor)` báo lỗi biên dịch | `Element.accept` yêu cầu cả tham số phụ `P`. | Dùng `element.accept(visitor, null)` khi `P=Void` hoặc `visitor.visit(element)`. |
-| Bị lỗi trên JDK 17 khi gọi helper ElementKind mới | Chọn API chỉ có từ Java 19+. | Giữ baseline đúng; dùng `ElementKind.RECORD`/`CLASS` cho ví dụ Java 17. |
-| Compiler mới cảnh báo supported source version cũ | `@SupportedSourceVersion` nhỏ hơn source đang biên dịch. | Test với source level mới, rồi cập nhật chính sách/metadata khi đạt. |
-| Processor không được chạy trên JDK 23+ | Build chưa kích hoạt annotation processing tường minh. | Cấu hình processor path và tên processor; kiểm tra output/diagnostic xác nhận chạy. |
-| Tưởng đã kiểm thử tương lai vì có `visitUnknown` | Fixture hiện tại không chứa kinds chưa tồn tại. | Kiểm thử những kind hiện có, thử trên JDK mới khi xuất hiện, báo rõ chưa kiểm chứng tương lai. |
-| So sánh class của object `Element` bằng `instanceof` để quyết định mọi loại | Implementation có thể triển khai nhiều element subinterfaces. | Ưu tiên `getKind()`/visitor theo model. |
+| Processor throws `UnknownElementException` | Visitor does not handle a new kind; default `visitUnknown` throws. | Use a visitor matching your baseline and implement an explicit unknown strategy. |
+| Records are not validated despite green build | Code checks only `ElementKind.CLASS`. | Add `RECORD` when business rules apply to records. |
+| Counting record headers via `fieldsIn(...)` gives unexpected results | Fields and record components are distinct model elements. | Use `TypeElement.getRecordComponents()`, `RecordComponentElement`, or an appropriate scanner. |
+| Scanner misses record components | Using an older visitor/scanner generation or overriding without calling `super`. | Use `ElementScanner14` with proper traversal; assert visited node count. |
+| An element-classifying `switch` misses a new kind | Assuming enum constants never change. | Provide a `default` reporting unsupported, then add real branches when needed. |
+| `defaultAction` makes a validator pass everything | Conflating "not checked" with "verified". | Return explicit `HANDLED` / `UNSUPPORTED` statuses or emit diagnostics. |
+| `accept(visitor)` fails to compile | `Element.accept` requires the extra parameter `P`. | Use `element.accept(visitor, null)` when `P=Void`, or `visitor.visit(element)`. |
+| Fails on JDK 17 calling new `ElementKind` helpers | Selected an API introduced in Java 19+. | Keep the right baseline; use `ElementKind.RECORD`/`CLASS` for Java 17 code. |
+| Newer compiler warns about old supported source version | `@SupportedSourceVersion` is lower than source being compiled. | Test with the new source level, then update policy/metadata when verified. |
+| Processor does not run on JDK 23+ | Build does not activate annotation processing explicitly. | Configure processor path and processor name; assert output/diagnostics confirming execution. |
+| Thinking future kinds are tested because `visitUnknown` exists | Current fixtures do not contain nonexistent kinds. | Test existing kinds, retest on new JDKs when released, and state clearly that future kinds are unverified. |
+| Checking `Element` object classes with `instanceof` for every kind | Implementations may implement multiple element subinterfaces. | Prefer `getKind()`/model visitors. |
 
-## 16. Checklist review processor trước khi nâng Java
+## 16. Processor Review Checklist Before Upgrading Java
 
-1. **Tài liệu hỗ trợ:** xác định baseline JDK của processor và source levels được công bố.
-2. **API còn hiệu lực:** dùng `javax.lang.model`, `SimpleElementVisitor14`, `ElementScanner14` và `ElementKind` theo Javadoc hiện hành.
-3. **Phạm vi kiểm tra:** xác định `CLASS`, `ENUM`, `RECORD`, `ANNOTATION_TYPE`, `MODULE`, `RECORD_COMPONENT` có liên quan tới nghiệp vụ không.
-4. **Fallback rõ nghĩa:** `defaultAction` cho known-but-unhandled; `visitUnknown` cho unknown; không mặc định thiếu hỗ trợ là hợp lệ.
-5. **Tránh xung đột tên method:** không tự đặt helper instance bắt đầu bằng `visit` trong subclass visitor; dùng `@Override` khi thực sự override API.
-6. **Traversal:** kiểm tra `ElementScanner14` có đi qua node cần quan tâm, giữ `super.visitXyz` khi muốn scan tiếp.
-7. **Kiểm thử ít nhất một record:** type kind `RECORD` và đúng số `RECORD_COMPONENT`, không chỉ class thường.
-8. **Diagnostics:** khi unsupported ảnh hưởng correctness, phát `WARNING` hoặc `ERROR` thích hợp, gắn với `Element` khi có thể.
-9. **Không nhầm version:** `--release` chọn source target; `@SupportedSourceVersion` công bố khả năng processor; `latestSupported()` không tự bảo đảm tương thích.
-10. **Processor thực sự chạy:** kiểm tra explicit `-processor`/processor path, tránh build xanh do processor bị tắt.
-11. **Kiểm thử đa JDK:** chạy trên ma trận compiler/toolchain mà sản phẩm hỗ trợ, bổ sung fixture khi Java thêm constructs mới.
-12. **Không lạm dụng preview:** chỉ bật preview khi nghiệp vụ yêu cầu và hệ thống kiểm soát được compiler version, feature flags và vòng đời phát hành.
+1. **Support documentation:** define the processor's minimum JDK baseline and advertised source levels.
+2. **Current APIs:** use `javax.lang.model`, `SimpleElementVisitor14`, `ElementScanner14`, and `ElementKind` per current Javadoc.
+3. **Validation scope:** decide whether `CLASS`, `ENUM`, `RECORD`, `ANNOTATION_TYPE`, `MODULE`, and `RECORD_COMPONENT` apply to your rules.
+4. **Meaningful fallbacks:** `defaultAction` for known-but-unhandled; `visitUnknown` for unknowns; never default unsupported constructs to valid.
+5. **Avoid method name collisions:** do not define custom instance helpers starting with `visit` in visitor subclasses; use `@Override` when overriding API methods.
+6. **Traversal:** verify `ElementScanner14` reaches all nodes of interest and keep `super.visitXyz` when descending further.
+7. **Test at least one record:** verify type kind `RECORD` and the exact count of `RECORD_COMPONENT`s, not only ordinary classes.
+8. **Diagnostics:** when unsupported elements affect correctness, emit `WARNING` or `ERROR` appropriately, attached to the `Element` when possible.
+9. **Do not confuse versions:** `--release` sets the source target; `@SupportedSourceVersion` declares processor capability; `latestSupported()` does not guarantee compatibility by itself.
+10. **Processor actually runs:** verify explicit `-processor`/processor path to avoid false-green builds caused by disabled processing.
+11. **Multi-JDK testing:** run across the supported compiler/toolchain matrix, adding fixtures whenever Java introduces new constructs.
+12. **Do not overuse preview:** enable preview only when required and when compiler versions, feature flags, and release lifecycles are controlled.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1.** Processor trước kia chỉ dùng `if (e.getKind() == ElementKind.CLASS)`. Điều gì xảy ra với `record Ticket(...)`?
+**1.** A processor previously used only `if (e.getKind() == ElementKind.CLASS)`. What happens with `record Ticket(...)`?
 
-**Đáp:** `Ticket` có kind `RECORD`, nên bị nhánh `CLASS` bỏ qua. Build có thể vẫn thành công trong khi validation thiếu dữ liệu.
+**Answer:** `Ticket` has kind `RECORD`, so it is skipped by the `CLASS` branch. The build may still succeed while validation misses data.
 
-**2.** `defaultAction` và `visitUnknown` có đồng nghĩa?
+**2.** Are `defaultAction` and `visitUnknown` synonymous?
 
-**Đáp:** Không. `defaultAction` phục vụ những visit methods đã biết nhưng chưa có xử lý riêng trong các simple visitors; `visitUnknown` xử lý element mà visitor chưa nhận diện theo hợp đồng, thường do language model được mở rộng.
+**Answer:** No. `defaultAction` serves known visit methods without custom overrides in simple visitors; `visitUnknown` handles elements unrecognized by the visitor's contract, typically when the language model expands.
 
-**3.** Khi một `SimpleElementVisitor14` chưa override `visitRecordComponent`, có nhất thiết ném lỗi trên record components hiện nay không?
+**3.** When a `SimpleElementVisitor14` does not override `visitRecordComponent`, does it necessarily throw an error on today's record components?
 
-**Đáp:** Không. `SimpleElementVisitor14` đã có method `visitRecordComponent` và implementation mặc định gọi `defaultAction`. Với visitor cũ hơn chưa xử lý cấu trúc này, đường dispatch có thể đưa đến `visitUnknown`. Đừng đánh đồng mọi lớp visitor hoặc mọi version.
+**Answer:** No. `SimpleElementVisitor14` already has `visitRecordComponent`, whose default implementation calls `defaultAction`. On older visitors lacking support for this construct, dispatch may route to `visitUnknown`. Do not conflate all visitor classes or versions.
 
-**4.** `ElementScanner14` đã in đầy đủ mọi record component nếu chỉ gọi `scan(record)`?
+**4.** Does `ElementScanner14` print all record components simply by calling `scan(record)`?
 
-**Đáp:** Scanner có logic duyệt các thành phần con và biết `RecordComponentElement`. Tuy nhiên, nếu subclass override method làm gián đoạn traversal, hoặc logic in/đếm không được implement, có thể không nhận output mong đợi. Kiểm tra bằng assertions trên count và các nodes thực tế.
+**Answer:** The scanner contains traversal logic for child elements and knows `RecordComponentElement`. However, if a subclass overrides a method breaking traversal, or lacks printing/counting logic, expected output will not appear. Verify with assertions on counts and actual visited nodes.
 
-**5.** Tại sao `@SupportedSourceVersion(RELEASE_17)` không phải lời hứa hỗ trợ Java 26?
+**5.** Why is `@SupportedSourceVersion(RELEASE_17)` not a promise of Java 26 support?
 
-**Đáp:** Đây là mức source version được processor công bố hỗ trợ. Để hỗ trợ Java 26 cần kiểm chứng khả năng phân tích các structures liên quan, cập nhật metadata/phần xử lý khi đã đạt.
+**Answer:** It declares the source version the processor claims to support. Supporting Java 26 requires verifying handling of relevant structures and updating metadata/logic once tested.
 
-**6.** Cách nào phù hợp với processor chuyên kiểm tra an toàn khi gặp kind mới chưa hỗ trợ?
+**6.** What is appropriate for a safety-checking processor when it encounters an unsupported new kind?
 
-**Đáp:** Không được tự động chấm pass. Phát diagnostic `ERROR` hoặc từ chối rõ ràng, cập nhật processor và tests trước khi công bố hỗ trợ mới.
+**Answer:** It must not automatically pass it. Emit an `ERROR` diagnostic or reject explicitly, and update the processor and tests before claiming support.
 
-**7.** Khi Java thêm enum constant vào `ElementKind`, có nên giả định `switch` không cần nhánh dự phòng?
+**7.** When Java adds an enum constant to `ElementKind`, can you assume a `switch` needs no fallback branch?
 
-**Đáp:** Không. Nên có chính sách fallback/unsupported, và thêm xử lý tường minh khi nghiệp vụ cần hỗ trợ kind mới.
+**Answer:** No. Have an explicit fallback/unsupported policy, and add explicit handling when business logic needs to support the new kind.
 
-**8.** Code `record` có cần `--enable-preview` trong Java 17 không?
+**8.** Does `record` code require `--enable-preview` in Java 17?
 
-**Đáp:** Không. Record là tính năng chính thức từ Java 16 và hoạt động với `--release 17` trong ví dụ.
+**Answer:** No. Records have been a standard feature since Java 16 and work with `--release 17` in the example.
 
-**9.** Có thể khẳng định đã kiểm tra mọi element kind tương lai bằng cách gọi `visitor.visitUnknown(currentElement, null)` không?
+**9.** Can you claim to have tested all future element kinds by calling `visitor.visitUnknown(currentElement, null)`?
 
-**Đáp:** Không. Gọi method thủ công chỉ chứng minh nhánh dự phòng thực thi được; nó không xác minh dispatch/hành vi của compiler khi một cấu trúc mới thật sự được thêm. Cần integration test với JDK cung cấp cấu trúc mới.
+**Answer:** No. Calling the method manually only proves the fallback branch executes; it does not verify compiler dispatch or behavior when a real new construct is introduced. Integration tests with a JDK providing the new construct are required.
 
-## Tài liệu chính thức vẫn đang được duy trì
+## Official Documentation Still Actively Maintained
 
-- [Oracle Java SE 26 — `Element`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/Element.html): `getKind()`, `accept(...)`, các loại declaration và cảnh báo về `instanceof`.
-- [Oracle Java SE 26 — `ElementKind`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/ElementKind.html): enum kinds và khả năng thêm constants trong tương lai.
-- [Oracle Java SE 26 — `ElementVisitor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/ElementVisitor.html): dispatch và `visitUnknown`.
-- [Oracle Java SE 26 — `SimpleElementVisitor14`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/SimpleElementVisitor14.html): `defaultAction` và `visitRecordComponent`.
-- [Oracle Java SE 26 — `ElementScanner14`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/ElementScanner14.html): quét các elements con, hỗ trợ record components.
-- [Oracle Java SE 26 — `ElementKindVisitor14`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/ElementKindVisitor14.html): phân nhánh visitor theo kind.
-- [Oracle Java SE 26 — `TypeElement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/TypeElement.html): `getRecordComponents()` và mô hình record.
-- [Oracle Java SE 26 — `AbstractElementVisitor6`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/AbstractElementVisitor6.html): cách `visitUnknown` mặc định phát hiện element chưa biết.
-- [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): thay đổi mặc định kích hoạt annotation processing.
+- [Oracle Java SE 26 — `Element`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/Element.html): `getKind()`, `accept(...)`, declaration kinds, and warnings about `instanceof`.
+- [Oracle Java SE 26 — `ElementKind`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/ElementKind.html): enum kinds and potential future constants.
+- [Oracle Java SE 26 — `ElementVisitor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/ElementVisitor.html): dispatch and `visitUnknown`.
+- [Oracle Java SE 26 — `SimpleElementVisitor14`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/SimpleElementVisitor14.html): `defaultAction` and `visitRecordComponent`.
+- [Oracle Java SE 26 — `ElementScanner14`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/ElementScanner14.html): scanning child elements, supporting record components.
+- [Oracle Java SE 26 — `ElementKindVisitor14`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/ElementKindVisitor14.html): visitor branching by kind.
+- [Oracle Java SE 26 — `TypeElement`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/element/TypeElement.html): `getRecordComponents()` and the record model.
+- [Oracle Java SE 26 — `AbstractElementVisitor6`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/lang/model/util/AbstractElementVisitor6.html): how default `visitUnknown` detects unknown elements.
+- [Oracle JDK 23 Release Notes](https://www.oracle.com/java/technologies/javase/23-relnote-issues.html): default change for enabling annotation processing.
 
-**Ghi nhớ:** Khi compiler bổ sung một loại khai báo mới, processor có thể **crash** hoặc **bỏ qua dữ liệu mà không báo lỗi**. Thiết kế tương thích cần visitor/scanner đúng thế hệ, nhánh dự phòng `defaultAction` và `visitUnknown` với chính sách nghiệp vụ rõ ràng, kiểm tra `ElementKind` không giả định bất biến, và test thực tế với các constructs mới trên từng JDK được hỗ trợ.
+**Key takeaway:** When the compiler adds a new declaration kind, processors can **crash** or **silently drop data without errors**. Compatible design requires the right visitor/scanner generation, `defaultAction` and `visitUnknown` fallbacks with clear business policies, `ElementKind` checks that do not assume immutability, and real tests with new constructs on every supported JDK.

@@ -1,31 +1,31 @@
-# mapMulti và phép biến đổi một phần tử thành không, một hoặc nhiều phần tử
+# mapMulti and Transforming One Element into Zero, One, or Many Elements
 
-Từ Java 16, Stream API có phương thức `mapMulti` để biến đổi mỗi phần tử đầu vào thành **không, một hoặc nhiều phần tử đầu ra**. Phương thức này hữu ích khi logic biến đổi cần rẽ nhánh hoặc duyệt một tập hợp con bên trong từng phần tử. Thay vì phải tạo một Stream trung gian cho mỗi phần tử như cách thường làm với `flatMap`, ta nhận một Consumer và gọi `accept` mỗi khi muốn phát ra kết quả.
+Since Java 16, the Stream API provides the `mapMulti` method to transform each input element into **zero, one, or many output elements**. This method is useful when the transformation logic requires branching or iterating over a nested collection inside each element. Instead of having to create an intermediate Stream for each element as is commonly done with `flatMap`, you receive a Consumer and call `accept` whenever you want to emit a result.
 
-`mapMulti` vẫn là một phần của Stream API trong các phiên bản Java hiện đại. Các ví dụ dưới đây dùng cú pháp Java 16 trở lên và tập trung vào cách dùng ổn định.
+`mapMulti` remains part of the Stream API in modern Java versions. The examples below use Java 16 and later syntax and focus on stable usage patterns.
 
-## 1. Ý tưởng cốt lõi
+## 1. Core Idea
 
-Với mỗi phần tử nguồn được pipeline xử lý, hàm mapper được gọi một lần. Mapper nhận:
+For each source element processed by the pipeline, the mapper function is invoked once. The mapper receives:
 
-1. Phần tử đầu vào hiện tại.
-2. Một Consumer để gửi các phần tử kết quả xuống phần còn lại của pipeline.
+1. The current input element.
+2. A Consumer to send resulting elements downstream to the rest of the pipeline.
 
-Số lần gọi Consumer quyết định số phần tử được tạo ra:
+The number of times the Consumer is called determines how many elements are produced:
 
-| Số lần gọi `accept` | Kết quả của phần tử đầu vào |
+| Number of `accept` calls | Result for the input element |
 |---|---|
-| Không gọi | Không tạo phần tử đầu ra, tương tự loại bỏ phần tử |
-| Gọi một lần | Tạo một phần tử đầu ra |
-| Gọi nhiều lần | Tạo nhiều phần tử đầu ra |
+| Not called | Produces no output elements, similar to filtering out the element |
+| Called once | Produces one output element |
+| Called multiple times | Produces multiple output elements |
 
-Ví dụ, một đơn hàng có thể không có sản phẩm hợp lệ, có một sản phẩm hoặc có nhiều sản phẩm. Mapper có thể duyệt các dòng hàng và chỉ phát ra những dòng thỏa điều kiện.
+For example, an order may have no valid items, one item, or multiple items. The mapper can iterate over the line items and emit only those that satisfy a condition.
 
-Điểm quan trọng là Consumer được dùng ngay trong lần gọi mapper tương ứng. Hãy phát các kết quả trong callback; không lưu Consumer để gọi về sau hoặc chuyển việc gọi nó sang một tác vụ bất đồng bộ.
+An important point is that the Consumer is used immediately within the corresponding mapper invocation. Emit results inside the callback; do not store the Consumer to call later or pass its invocation to an asynchronous task.
 
-## 2. Cú pháp và các phương thức liên quan
+## 2. Syntax and Related Methods
 
-Phương thức tổng quát trên `Stream<T>` có dạng:
+The general method on `Stream<T>` has the form:
 
 ```java
 <R> Stream<R> mapMulti(
@@ -33,15 +33,15 @@ Phương thức tổng quát trên `Stream<T>` có dạng:
 )
 ```
 
-Trong đó:
+Where:
 
-- `T` là kiểu phần tử của Stream nguồn.
-- `R` là kiểu phần tử được phát ra.
-- Tham số thứ nhất của mapper là phần tử nguồn hiện tại.
-- Tham số thứ hai là Consumer nhận các phần tử kiểu `R`.
-- Mapper có thể gọi Consumer không lần nào, một lần hoặc nhiều lần.
+- `T` is the element type of the source Stream.
+- `R` is the type of the emitted elements.
+- The first parameter of the mapper is the current source element.
+- The second parameter is a Consumer that accepts elements of type `R`.
+- The mapper may call the Consumer zero times, once, or multiple times.
 
-Ví dụ khung:
+Skeleton example:
 
 ```java
 Stream<String> result = source.<String>mapMulti((element, emit) -> {
@@ -55,15 +55,15 @@ Stream<String> result = source.<String>mapMulti((element, emit) -> {
 });
 ```
 
-Cú pháp `.<String>mapMulti` chỉ rõ kiểu đầu ra. Có thể bỏ phần chỉ định kiểu khi trình biên dịch suy luận được kiểu `R` từ ngữ cảnh.
+The syntax `.<String>mapMulti` explicitly specifies the output type. The type witness can be omitted when the compiler can infer type `R` from context.
 
-Ngoài phiên bản trả về `Stream<R>`, Stream API còn có các phương thức chuyên biệt cho kiểu nguyên thủy:
+In addition to the version returning `Stream<R>`, the Stream API also provides specialized methods for primitive types:
 
-- `mapMultiToInt` trả về `IntStream`.
-- `mapMultiToLong` trả về `LongStream`.
-- `mapMultiToDouble` trả về `DoubleStream`.
+- `mapMultiToInt` returns an `IntStream`.
+- `mapMultiToLong` returns a `LongStream`.
+- `mapMultiToDouble` returns a `DoubleStream`.
 
-Ví dụ chữ ký của phiên bản int:
+Example signature for the int version:
 
 ```java
 IntStream mapMultiToInt(
@@ -71,11 +71,11 @@ IntStream mapMultiToInt(
 )
 ```
 
-Các phiên bản này hữu ích khi kết quả là số nguyên thủy và ta muốn tiếp tục dùng các phép toán như `sum`, `average` hoặc `summaryStatistics` mà không phải chuyển qua `Stream<Integer>`, `Stream<Long>` hay `Stream<Double>`.
+These versions are useful when the results are primitive numbers and you want to continue using operations such as `sum`, `average`, or `summaryStatistics` without converting through `Stream<Integer>`, `Stream<Long>`, or `Stream<Double>`.
 
-## 3. Ví dụ: một phần tử tạo ra không, một hoặc nhiều kết quả
+## 3. Example: One Element Producing Zero, One, or Many Results
 
-Giả sử mỗi người dùng có thể có địa chỉ email chính và email dự phòng. Ta muốn lấy tất cả địa chỉ hợp lệ. Mỗi người dùng có thể đóng góp từ không đến hai địa chỉ:
+Suppose each user may have a primary email address and a backup email address. We want to collect all valid addresses. Each user can contribute from zero to two addresses:
 
 ```java
 import java.util.List;
@@ -101,19 +101,19 @@ List<String> emails = users.stream()
     .toList();
 ```
 
-Kết quả gồm ba địa chỉ:
+The result contains three addresses:
 
 ```text
 [an@example.com, an.backup@example.com, binh@example.com]
 ```
 
-Người dùng cuối cùng không tạo kết quả vì cả hai địa chỉ đều không hợp lệ. Người dùng đầu tiên tạo hai kết quả vì mapper gọi `emit.accept` hai lần.
+The last user produces no results because both addresses are invalid. The first user produces two results because the mapper calls `emit.accept` twice.
 
-Ví dụ này cũng cho thấy `mapMulti` có thể thực hiện nhiều nhánh phát kết quả trong cùng một mapper. Nếu chỉ cần lọc rồi chuyển đổi đúng một phần tử, tổ hợp `filter` và `map` thường dễ đọc hơn; không cần dùng `mapMulti` chỉ để thay thế các thao tác đơn giản đó.
+This example also shows that `mapMulti` can execute multiple result-emitting branches within the same mapper. If you only need to filter and then transform a single element into exactly one result, combining `filter` and `map` is usually easier to read; there is no need to use `mapMulti` just to replace those simple operations.
 
-## 4. Ví dụ: làm phẳng danh sách con
+## 4. Example: Flattening Nested Lists
 
-Một trường hợp tự nhiên hơn là mỗi phần tử nguồn chứa một danh sách phần tử con. Ta muốn chuyển danh sách đơn hàng thành danh sách mã sản phẩm của các dòng hàng có số lượng dương.
+A more natural use case is when each source element contains a list of child elements. We want to transform a list of orders into a list of product SKUs for line items with a positive quantity.
 
 ```java
 import java.util.List;
@@ -143,15 +143,15 @@ List<String> purchasedSkus = orders.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [BOOK-01, BAG-03, NOTE-04]
 ```
 
-Mỗi đơn hàng được xử lý một lần. Trong lần xử lý đó, vòng lặp phát ra mã của từng dòng hàng hợp lệ. Dòng có số lượng bằng không không tạo phần tử đầu ra.
+Each order is processed once. During that processing, the loop emits the SKU of each valid line item. A line item with zero quantity produces no output element.
 
-Nếu không cần lọc dòng hàng, mapper có thể ngắn hơn:
+If filtering line items is not needed, the mapper can be shorter:
 
 ```java
 List<LineItem> allItems = orders.stream()
@@ -161,11 +161,11 @@ List<LineItem> allItems = orders.stream()
     .toList();
 ```
 
-Ở đây, `forEach` gọi Consumer cho từng dòng hàng, vì vậy danh sách các dòng hàng của tất cả đơn được nối thành một Stream duy nhất.
+Here, `forEach` invokes the Consumer for each line item, so the line-item lists across all orders are concatenated into a single Stream.
 
-## 5. Ví dụ: tách mỗi dòng văn bản thành nhiều từ
+## 5. Example: Splitting Each Line of Text into Multiple Words
 
-Một dòng văn bản có thể chứa nhiều từ. Ta có thể phát từng từ trực tiếp:
+A line of text can contain multiple words. We can emit each word directly:
 
 ```java
 import java.util.List;
@@ -187,17 +187,17 @@ List<String> words = lines.stream()
     .toList();
 ```
 
-Kết quả:
+Result:
 
 ```text
 [Java, Stream, API, mapMulti, emits, values, Java, 16]
 ```
 
-Mỗi dòng đầu vào tạo ra nhiều từ. Nếu một dòng không có từ hợp lệ, mapper không gọi Consumer và dòng đó đóng góp không phần tử nào.
+Each input line produces multiple words. If a line has no valid words, the mapper does not call the Consumer and that line contributes zero elements.
 
-## 6. Dùng phiên bản chuyên biệt cho kiểu nguyên thủy
+## 6. Using Primitive Specializations
 
-Khi kết quả là số, `mapMultiToInt` giúp phát trực tiếp giá trị `int` vào một `IntStream`. Ví dụ tính tổng số lượng của tất cả dòng hàng:
+When results are numeric, `mapMultiToInt` lets you emit `int` values directly into an `IntStream`. For example, calculating the total quantity across all line items:
 
 ```java
 int totalQuantity = orders.stream()
@@ -209,26 +209,26 @@ int totalQuantity = orders.stream()
     .sum();
 ```
 
-Mỗi dòng hàng đóng góp một giá trị int. Sau khi các giá trị được phát ra, `sum()` tính tổng trên IntStream.
+Each line item contributes an int value. After the values are emitted, `sum()` computes the sum on the IntStream.
 
-Tương tự, dùng `mapMultiToLong` khi kết quả là `long`, hoặc `mapMultiToDouble` khi kết quả là `double`. Nên chọn đúng kiểu nguyên thủy của dữ liệu để tránh boxing không cần thiết trong pipeline.
+Similarly, use `mapMultiToLong` when the result is `long`, or `mapMultiToDouble` when the result is `double`. Choose the appropriate primitive type for the data to avoid unnecessary boxing in the pipeline.
 
-## 7. So sánh mapMulti với map, filter và flatMap
+## 7. Comparing mapMulti with map, filter, and flatMap
 
-Các thao tác này có mục đích khác nhau:
+These operations serve different purposes:
 
-| Thao tác | Số kết quả từ một phần tử nguồn | Mục đích thường gặp |
+| Operation | Number of results from one source element | Common purpose |
 |---|---:|---|
-| `map` | Chính xác một | Chuyển một giá trị thành một giá trị khác |
-| `filter` | Không hoặc một | Giữ hoặc loại phần tử hiện tại |
-| `flatMap` | Không, một hoặc nhiều | Chuyển mỗi phần tử thành một Stream rồi làm phẳng |
-| `mapMulti` | Không, một hoặc nhiều | Phát trực tiếp các kết quả qua Consumer |
+| `map` | Exactly one | Convert one value into another value |
+| `filter` | Zero or one | Keep or discard the current element |
+| `flatMap` | Zero, one, or many | Convert each element into a Stream and then flatten |
+| `mapMulti` | Zero, one, or many | Emit results directly via a Consumer |
 
-### mapMulti và flatMap
+### mapMulti and flatMap
 
-Hai phương thức đều có thể làm phẳng kết quả từ một phần tử nguồn thành nhiều phần tử đầu ra.
+Both methods can flatten results from one source element into multiple output elements.
 
-Với `flatMap`, mapper phải trả về một Stream cho mỗi phần tử:
+With `flatMap`, the mapper must return a Stream for each element:
 
 ```java
 List<LineItem> items = orders.stream()
@@ -236,7 +236,7 @@ List<LineItem> items = orders.stream()
     .toList();
 ```
 
-Với `mapMulti`, mapper gửi từng phần tử con qua Consumer:
+With `mapMulti`, the mapper sends each child element through the Consumer:
 
 ```java
 List<LineItem> items = orders.stream()
@@ -246,49 +246,49 @@ List<LineItem> items = orders.stream()
     .toList();
 ```
 
-Nên cân nhắc `mapMulti` khi logic phát kết quả vốn là một vòng lặp, có nhiều nhánh điều kiện, hoặc mỗi phần tử chỉ tạo ra một số lượng nhỏ kết quả. Phương thức này giúp tránh việc phải viết biểu thức tạo Stream con cho từng phần tử nguồn.
+Consider `mapMulti` when the emission logic is naturally a loop, has multiple conditional branches, or each element produces only a small number of results. This method avoids having to write an expression that creates a child Stream for each source element.
 
-Nên dùng `flatMap` khi phép biến đổi tự nhiên trả về một Stream, khi muốn kết hợp các thao tác Stream trên từng phần tử con, hoặc khi cách viết đó rõ ràng hơn. Cả hai đều là lựa chọn hợp lệ; hãy ưu tiên cách diễn đạt dễ hiểu đối với logic đang xử lý.
+Use `flatMap` when the transformation naturally returns a Stream, when you want to compose Stream operations on each child element, or when that style is clearer. Both are valid options; prioritize the expression that is easiest to understand for the logic being handled.
 
-### mapMulti có luôn nhanh hơn flatMap không?
+### Is mapMulti always faster than flatMap?
 
-Không. API được thiết kế để phù hợp với trường hợp mỗi phần tử tạo ra một số lượng nhỏ kết quả, có thể bằng không. Hiệu năng thực tế còn phụ thuộc vào cách viết mapper, số lượng kết quả, dữ liệu đầu vào, phiên bản JDK và cách pipeline được thực thi. Cài đặt mặc định của API cũng không tạo ra cam kết rằng mọi trường hợp đều tránh được Stream hoặc vùng đệm trung gian.
+No. The API is designed to fit cases where each element produces a small number of results, possibly zero. Actual performance also depends on how the mapper is written, the number of results, the input data, the JDK version, and how the pipeline is executed. The default API implementation also makes no guarantee that intermediate Streams or buffers are avoided in every case.
 
-Vì vậy, hãy chọn `mapMulti` trước hết vì mô hình phát kết quả phù hợp và mã dễ đọc. Nếu hiệu năng là yêu cầu quan trọng, hãy đo trên dữ liệu và môi trường gần với ứng dụng thực tế thay vì mặc định rằng một phương thức luôn nhanh hơn phương thức còn lại.
+Therefore, choose `mapMulti` primarily because the emission model fits and the code is readable. If performance is an important requirement, measure on data and an environment close to the real application instead of assuming one method is always faster than the other.
 
-## 8. Đặc tính khi chạy trong Stream pipeline
+## 8. Execution Behavior in a Stream Pipeline
 
-`mapMulti` là một intermediate operation (thao tác trung gian). Bản thân lời gọi chưa xử lý toàn bộ dữ liệu ngay lập tức. Mapper được thực thi khi một terminal operation như `toList`, `collect`, `count` hoặc `sum` tiêu thụ pipeline.
+`mapMulti` is an intermediate operation. Calling it alone does not process all data immediately. The mapper is executed when a terminal operation such as `toList`, `collect`, `count`, or `sum` consumes the pipeline.
 
-Một số hệ quả cần nhớ:
+Several consequences to keep in mind:
 
-- Nếu pipeline không có terminal operation, mapper chưa được chạy.
-- Terminal operation có khả năng dừng sớm có thể chỉ yêu cầu xử lý một phần dữ liệu.
-- Với Stream có thứ tự, các giá trị được phát ra theo thứ tự gọi `accept` trong từng lần mapper; thứ tự gặp của các phần tử nguồn được duy trì bởi pipeline có thứ tự.
-- `mapMulti` không tự biến Stream thành parallel hoặc sequential. Chế độ xử lý phụ thuộc vào Stream nguồn và các thao tác `parallel()` hoặc `sequential()` trong pipeline.
-- Trong parallel Stream, mapper có thể được thực thi đồng thời cho các phần tử nguồn khác nhau. Không nên dùng chung trạng thái có thể thay đổi giữa các lần gọi mapper.
+- If the pipeline has no terminal operation, the mapper has not run yet.
+- A short-circuiting terminal operation may request processing only part of the data.
+- For an ordered Stream, values are emitted in the order `accept` is called within each mapper invocation; the encounter order of source elements is preserved by an ordered pipeline.
+- `mapMulti` does not itself make a Stream parallel or sequential. The execution mode depends on the source Stream and `parallel()` or `sequential()` operations in the pipeline.
+- In a parallel Stream, the mapper may execute concurrently for different source elements. Do not share mutable state across mapper invocations.
 
-Các hàm hành vi truyền vào Stream nên không can thiệp vào nguồn dữ liệu và nên không phụ thuộc trạng thái thay đổi bên ngoài. Hãy tạo kết quả bằng Consumer thay vì sửa danh sách nguồn hoặc cập nhật một collection dùng chung từ bên trong mapper.
+Behavioral functions passed to a Stream should not interfere with the data source and should not depend on external mutable state. Produce results using the Consumer rather than modifying the source list or updating a shared collection from inside the mapper.
 
-## 9. Lỗi thường gặp và cách tránh
+## 9. Common Mistakes and How to Avoid Them
 
-**Không gọi Consumer khi muốn giữ kết quả.** Nếu mapper kết thúc mà không gọi `accept`, phần tử nguồn đó không tạo ra phần tử đầu ra. Hãy kiểm tra các nhánh điều kiện để chắc rằng mọi trường hợp cần giữ đều phát kết quả.
+**Forgetting to call the Consumer when you want to keep a result.** If the mapper finishes without calling `accept`, that source element produces no output elements. Check conditional branches to make sure every case that should be kept emits a result.
 
-**Gọi Consumer nhiều lần ngoài dự kiến.** Mỗi lần gọi `accept` tạo thêm một phần tử. Nếu vòng lặp chạy qua ba phần tử con thì có thể tạo ba kết quả; hãy kiểm tra điều kiện và số vòng lặp để tránh phát trùng.
+**Calling the Consumer more times than expected.** Each call to `accept` produces an additional element. If a loop runs across three child elements, it can produce three results; check conditions and loop counts to avoid duplicate emissions.
 
-**Để trình biên dịch không suy luận được kiểu đầu ra.** Khi kiểu kết quả chưa rõ từ ngữ cảnh, chỉ định kiểu tường minh như `.<String>mapMulti(...)` hoặc khai báo kiểu đích của biến nhận kết quả.
+**Leaving the compiler unable to infer the output type.** When the result type is not clear from context, specify it explicitly such as `.<String>mapMulti(...)` or declare the target type of the receiving variable.
 
-**Giữ Consumer để dùng sau callback.** Consumer đại diện cho điểm phát kết quả trong lần gọi mapper hiện tại. Hãy gọi nó ngay trong callback và không lưu để dùng ở một luồng hoặc tác vụ chạy sau.
+**Holding onto the Consumer to use after the callback.** The Consumer represents the emission target for the current mapper invocation. Call it immediately inside the callback and do not store it for use on another thread or a task running later.
 
-**Dùng mapMulti cho một phép biến đổi đơn giản.** Nếu mỗi phần tử luôn tạo đúng một giá trị, dùng `map`. Nếu chỉ cần loại bỏ một số phần tử, dùng `filter`. Chọn thao tác thể hiện đúng ý định sẽ giúp pipeline dễ đọc hơn.
+**Using mapMulti for a simple transformation.** If each element always produces exactly one value, use `map`. If you only need to discard some elements, use `filter`. Choosing the operation that accurately expresses intent makes the pipeline easier to read.
 
-**Giả định mapMulti luôn cải thiện hiệu năng.** Số lượng kết quả lớn, logic mapper phức tạp hoặc đặc điểm dữ liệu có thể làm thay đổi kết quả đo. Hãy benchmark nếu cần tối ưu hiệu năng.
+**Assuming mapMulti always improves performance.** A large number of results, complex mapper logic, or data characteristics can change measurement results. Benchmark if performance optimization is needed.
 
-## 10. Lưu ý về kết quả toList()
+## 10. Notes on toList() Results
 
-Các ví dụ dùng `Stream.toList()`, phương thức có từ Java 16. Danh sách trả về không hỗ trợ sửa đổi cấu trúc; các thao tác như `add`, `remove` hoặc `clear` sẽ không được hỗ trợ.
+The examples use `Stream.toList()`, available since Java 16. The returned list does not support structural modification; operations such as `add`, `remove`, or `clear` will not be supported.
 
-Nếu cần một danh sách có thể thay đổi, hãy thu thập bằng collector tạo danh sách mới:
+If you need a mutable list, collect with a collector that creates a new list:
 
 ```java
 import java.util.ArrayList;
@@ -305,18 +305,17 @@ List<String> mutableWords = lines.stream()
     .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Đây là lựa chọn dựa trên yêu cầu mutability của kết quả; nó không làm thay đổi cách hoạt động của `mapMulti`.
+This is a choice based on the mutability requirement of the result; it does not change how `mapMulti` works.
 
-## 11. Khi nào nên chọn mapMulti?
+## 11. When Should You Choose mapMulti?
 
-Hãy chọn `mapMulti` khi cần chuyển từng phần tử nguồn thành không, một hoặc một số ít phần tử đầu ra và việc phát kết quả được diễn đạt tự nhiên bằng vòng lặp hoặc các nhánh điều kiện. Các tình huống điển hình gồm:
+Choose `mapMulti` when you need to turn each source element into zero, one, or a small number of output elements and emitting results is naturally expressed with loops or conditional branches. Typical scenarios include:
 
-- Lọc và phát các phần tử con từ một đối tượng cha.
-- Tách một bản ghi thành một số giá trị cần xử lý tiếp.
-- Phát một hoặc nhiều giá trị tùy điều kiện.
-- Chuyển các giá trị sang `IntStream`, `LongStream` hoặc `DoubleStream` bằng các phương thức chuyên biệt.
+- Filtering and emitting child elements from a parent object.
+- Splitting a record into several values for further processing.
+- Emitting one or more values depending on conditions.
+- Converting values to `IntStream`, `LongStream`, or `DoubleStream` using the specialized methods.
 
-Nếu mỗi đầu vào luôn tương ứng với một đầu ra, hãy dùng `map`. Nếu chỉ giữ hoặc loại phần tử, hãy dùng `filter`. Nếu phép biến đổi vốn đã tạo ra một Stream và cách viết đó dễ hiểu, `flatMap` vẫn phù hợp.
+If each input always corresponds to one output, use `map`. If you only keep or discard elements, use `filter`. If the transformation already produces a Stream and that style is easy to understand, `flatMap` remains appropriate.
 
-`mapMulti` bổ sung một cách diễn đạt trực tiếp cho phép biến đổi một-nhiều trong Stream API. Hiểu rõ số lần phát kết quả, phạm vi sử dụng Consumer và đặc tính lazy của pipeline sẽ giúp áp dụng phương thức này chính xác trong các ứng dụng Java hiện đại.
-
+`mapMulti` adds a direct way to express one-to-many transformations in the Stream API. Understanding emission counts, the scope of the Consumer, and the lazy nature of pipelines will help apply this method accurately in modern Java applications.

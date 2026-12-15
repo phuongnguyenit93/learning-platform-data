@@ -1,31 +1,31 @@
-# Phân biệt lỗi trong Future với lỗi chuyển tới uncaught exception handler
+# Distinguishing Errors in Future from Errors Sent to an Uncaught Exception Handler
 
-Khi một tác vụ chạy trong thread hoặc executor phát sinh exception, cách Java báo lỗi phụ thuộc vào cách tác vụ được khởi chạy. Nếu exception thoát trực tiếp khỏi `Thread.run()` hoặc khỏi task chạy bằng `ThreadPoolExecutor.execute()`, thread có thể kết thúc bất thường và `UncaughtExceptionHandler` được gọi. Nếu tác vụ được gửi bằng `ExecutorService.submit()`, exception thường được lưu trong `Future`; nó không thoát khỏi worker thread và vì vậy không kích hoạt uncaught handler của worker.
+When a task running in a thread or executor throws an exception, how Java reports the error depends on how the task was launched. If an exception escapes directly from `Thread.run()` or from a task executed via `ThreadPoolExecutor.execute()`, the thread can terminate abnormally and `UncaughtExceptionHandler` is invoked. If the task is submitted via `ExecutorService.submit()`, the exception is typically stored in the `Future`; it does not escape the worker thread and therefore does not trigger the worker's uncaught handler.
 
-Đây là khác biệt quan trọng khi thiết kế logging và giám sát. Một default uncaught handler không phải bộ nghe toàn cục cho mọi lỗi của task. Với `Future`, ứng dụng phải đọc kết quả hoặc quan sát completion stage để phát hiện lỗi.
+This is a critical distinction when designing logging and monitoring. A default uncaught handler is not a global listener for all task failures. With `Future`, the application must read the result or observe the completion stage to detect errors.
 
-## 1. Hai nơi khác nhau để quan sát lỗi
+## 1. Two Different Places to Observe Errors
 
-Java có hai cơ chế thường gặp:
+Java has two common mechanisms:
 
-- **Uncaught exception của thread:** exception thoát khỏi phương thức `run()` mà không được bắt. JVM gọi `Thread.UncaughtExceptionHandler` của thread, hoặc cơ chế handler mặc định của thread group/JVM.
-- **Exception được lưu trong Future:** executor hoặc completion framework giữ lại exception như kết quả thất bại của tác vụ. Lỗi được trả về cho mã gọi khi đọc `Future` hoặc khi xử lý completion stage.
+- **Thread uncaught exception:** an exception escapes `run()` without being caught. The JVM invokes the thread's `Thread.UncaughtExceptionHandler`, or the thread group/JVM default handler mechanism.
+- **Exception stored in a Future:** the executor or completion framework captures the exception as the task's failed outcome. The error is returned to the caller when reading the `Future` or handling a completion stage.
 
-Hai cơ chế phục vụ hai ranh giới khác nhau. Uncaught handler quan sát việc một thread kết thúc do lỗi không được xử lý. `Future` đại diện cho kết quả của một tác vụ, cho phép mã gọi lấy giá trị, exception hoặc trạng thái hủy.
+These two mechanisms serve two different boundaries. An uncaught handler observes a thread terminating due to an unhandled error. A `Future` represents the result of a task, allowing callers to retrieve the value, exception, or cancellation state.
 
-| Cách chạy tác vụ | Nơi lưu/chuyển exception | Cách quan sát chính |
+| How the task is run | Where exception is stored/routed | Primary observation mechanism |
 |---|---|---|
-| `Thread.start()` với `Runnable` | Thoát khỏi `run()` | Uncaught exception handler |
-| `ThreadPoolExecutor.execute()` | Exception thoát khỏi task chạy trên worker | Handler của worker; `afterExecute` cũng nhận throwable |
-| `ExecutorService.submit()` | Được lưu trong `Future` | `Future.get()` hoặc `Future` completion |
-| `CompletableFuture` async stage | Được lưu trong trạng thái exceptional completion | `get()`, `join()`, `whenComplete()`, `handle()` |
-| `ScheduledExecutorService.schedule()` | Được lưu trong `ScheduledFuture` | `get()` trên future |
+| `Thread.start()` with `Runnable` | Escapes `run()` | Uncaught exception handler |
+| `ThreadPoolExecutor.execute()` | Exception escapes the task running on the worker | Worker handler; `afterExecute` also receives the throwable |
+| `ExecutorService.submit()` | Stored in `Future` | `Future.get()` or `Future` completion |
+| `CompletableFuture` async stage | Stored in exceptional completion state | `get()`, `join()`, `whenComplete()`, `handle()` |
+| `ScheduledExecutorService.schedule()` | Stored in `ScheduledFuture` | `get()` on the future |
 
-Lưu ý: `Executor.execute()` là một interface method và hợp đồng `Executor` không bắt buộc mọi implementation phải tạo thread. Mô tả worker kết thúc và uncaught handler ở phần tiếp theo áp dụng cụ thể cho `ThreadPoolExecutor` với task được thực thi trên worker thread.
+Note: `Executor.execute()` is an interface method and the `Executor` contract does not require every implementation to create threads. The descriptions of worker termination and uncaught handlers in the following sections apply specifically to `ThreadPoolExecutor` when tasks execute on worker threads.
 
-## 2. Exception thoát trực tiếp khỏi Thread
+## 2. Exceptions Escaping Directly from a Thread
 
-Khi một thread chạy `Runnable` và exception thoát khỏi `run()`, JVM gọi uncaught handler của thread. Handler nhận thread bị lỗi và đối tượng `Throwable`:
+When a thread runs a `Runnable` and an exception escapes `run()`, the JVM invokes the thread's uncaught handler. The handler receives the failing thread and the `Throwable` object:
 
 ```java
 Thread.UncaughtExceptionHandler handler = (thread, error) -> {
@@ -43,17 +43,17 @@ Thread worker = Thread.ofPlatform()
 worker.join();
 ```
 
-`IllegalStateException` không được bắt nên thoát khỏi `run()`. Handler được gọi trong quá trình worker kết thúc. `join()` chỉ đợi worker kết thúc; nó không ném lại exception mà worker gặp.
+`IllegalStateException` is not caught, so it escapes `run()`. The handler is invoked while the worker is terminating. `join()` only waits for the worker to finish; it does not rethrow the exception encountered by the worker.
 
-`Runnable.run()` không khai báo `throws` cho checked exception. Nếu công việc có thể ném checked exception, mã chạy trong `Runnable` phải bắt và xử lý nó hoặc chuyển thành một unchecked exception. Với `Callable<V>`, checked exception có thể được ném ra từ `call()` và khi submit sẽ được lưu trong `Future`.
+`Runnable.run()` does not declare `throws` for checked exceptions. If the work can throw a checked exception, code running inside `Runnable` must catch and handle it or wrap it in an unchecked exception. With `Callable<V>`, checked exceptions can be thrown from `call()`, and when submitted they are stored in the `Future`.
 
-Uncaught handler chỉ được gọi khi exception thật sự thoát khỏi thread. Nếu `run()` bắt exception rồi ghi log, trả về hoặc ném một exception khác đã được xử lý ở trong thread, handler không được gọi cho exception đã bắt.
+The uncaught handler is only called when an exception actually escapes the thread. If `run()` catches the exception and logs it, returns, or throws another exception that is handled inside the thread, the handler is not invoked for the caught exception.
 
-## 3. ThreadPoolExecutor.execute(): exception có thể làm worker kết thúc
+## 3. ThreadPoolExecutor.execute(): Exceptions Can Terminate Workers
 
-Với `ThreadPoolExecutor`, `execute(Runnable)` đưa task vào hàng đợi hoặc giao cho worker chạy trực tiếp. Task không được bọc trong một `Future` chỉ để giữ kết quả. Nếu `Runnable.run()` ném unchecked exception và exception thoát khỏi task, worker thread đang chạy task có thể kết thúc bất thường.
+With `ThreadPoolExecutor`, `execute(Runnable)` enqueues the task or hands it directly to a worker to run. The task is not wrapped in a `Future` solely to hold a result. If `Runnable.run()` throws an unchecked exception and the exception escapes the task, the worker thread executing the task may terminate abnormally.
 
-Có thể gắn handler cho worker bằng `ThreadFactory`:
+You can attach a handler to workers using `ThreadFactory`:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -75,15 +75,15 @@ try (ExecutorService executor = Executors.newFixedThreadPool(2, factory)) {
 }
 ```
 
-`Executors.newFixedThreadPool` dùng `ThreadPoolExecutor`. Với task gửi bằng `execute`, exception thoát khỏi `Runnable.run()` có thể làm worker kết thúc; uncaught handler được gắn vào worker sẽ nhận lỗi. Khi pool chưa shutdown và cần duy trì số worker, `ThreadPoolExecutor` có thể tạo worker thay thế.
+`Executors.newFixedThreadPool` uses `ThreadPoolExecutor`. For tasks submitted with `execute`, an exception escaping `Runnable.run()` can terminate the worker; the uncaught handler attached to the worker receives the error. When the pool has not been shut down and needs to maintain its worker count, `ThreadPoolExecutor` can create a replacement worker.
 
-Không nên suy ra rằng executor sẽ luôn có hành vi này. Một `Executor` khác có thể chạy task trên thread gọi, bắt exception hoặc áp dụng chính sách riêng. Cần đọc hợp đồng của implementation đang dùng.
+Do not infer that every executor always behaves this way. Another `Executor` may run tasks on the calling thread, catch exceptions, or apply its own policy. Always read the contract of the implementation in use.
 
-## 4. ExecutorService.submit(): exception được lưu trong Future
+## 4. ExecutorService.submit(): Exceptions Are Stored in Future
 
-`submit()` trả về `Future` để theo dõi kết quả tác vụ. Trong `ThreadPoolExecutor`, task được bọc bởi `FutureTask`. `FutureTask.run()` bắt exception phát sinh trong `Callable.call()` hoặc `Runnable.run()` và lưu exception vào trạng thái hoàn tất bất thường của future.
+`submit()` returns a `Future` to track task outcomes. In `ThreadPoolExecutor`, the task is wrapped in a `FutureTask`. `FutureTask.run()` catches exceptions thrown by `Callable.call()` or `Runnable.run()` and stores them as the future's abnormal completion state.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -106,27 +106,27 @@ try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
 }
 ```
 
-Trong ví dụ, `IllegalStateException` được giữ trong `Future`. Worker thread không nhìn thấy exception thoát khỏi `run()`, vì `FutureTask` đã bắt nó. Do đó, uncaught handler của worker không được gọi cho lỗi của task này. `future.get()` ném `ExecutionException`, và `getCause()` trả về exception gốc.
+In the example, `IllegalStateException` is captured in the `Future`. The worker thread never sees an exception escape `run()`, because `FutureTask` caught it. Consequently, the worker's uncaught handler is not called for this task's error. `future.get()` throws `ExecutionException`, and `getCause()` returns the original exception.
 
-`Future` lưu cả unchecked exception và `Error` phát sinh trong lúc thực thi task. Điều này không có nghĩa các lỗi đó được khắc phục; chúng chỉ được giữ lại để mã gọi quan sát.
+`Future` captures both unchecked exceptions and `Error` instances thrown during task execution. This does not mean those errors are recovered from; they are simply retained for the caller to observe.
 
-### Các trạng thái khi gọi Future.get()
+### Outcomes When Calling Future.get()
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| Trả về giá trị | Task hoàn tất bình thường |
-| `ExecutionException` | Task kết thúc bằng exception; xem `getCause()` |
-| `CancellationException` | Task đã bị hủy |
-| `InterruptedException` | Thread đang chờ `get()` bị interrupt |
-| `TimeoutException` | Hết thời gian chờ nếu dùng `get(timeout, unit)` |
+| Returns a value | Task completed normally |
+| `ExecutionException` | Task ended with an exception; see `getCause()` |
+| `CancellationException` | Task was cancelled |
+| `InterruptedException` | Thread waiting on `get()` was interrupted |
+| `TimeoutException` | Wait timeout expired when using `get(timeout, unit)` |
 
-`InterruptedException` không có nghĩa task đã thất bại. Nó báo rằng thread gọi `get()` bị interrupt trong khi chờ. Nếu không thể truyền exception lên trên, thông thường nên khôi phục interrupt status bằng `Thread.currentThread().interrupt()` sau khi xử lý.
+`InterruptedException` does not mean the task failed. It indicates that the thread calling `get()` was interrupted while waiting. If the exception cannot be propagated upward, it is standard practice to restore the interrupt status with `Thread.currentThread().interrupt()` after handling.
 
-## 5. Future không tự ghi log lỗi
+## 5. Future Does Not Automatically Log Errors
 
-Exception được lưu trong `Future` sẽ không tự động được in ra bởi uncaught handler. Nếu ứng dụng bỏ qua future và không kiểm tra trạng thái hoặc kết quả, lỗi có thể không được quan sát.
+Exceptions stored inside a `Future` will not be printed automatically by an uncaught handler. If the application discards the future and never inspects its state or result, failures can go unobserved.
 
-Ví dụ sau submit task nhưng bỏ future:
+The following example submits a task but discards the future:
 
 ```java
 executor.submit(() -> {
@@ -134,9 +134,9 @@ executor.submit(() -> {
 });
 ```
 
-Với `ThreadPoolExecutor`, lỗi được lưu trong `FutureTask`; worker thường tiếp tục xử lý task khác. Nếu không giữ future hoặc không có cơ chế quan sát khác, ứng dụng có thể không biết task đã thất bại.
+With `ThreadPoolExecutor`, the error is stored in the `FutureTask`; the worker typically proceeds to handle other tasks. Without keeping the future or having another observation mechanism, the application may remain unaware that the task failed.
 
-Nên giữ future và xử lý kết quả:
+Keep the future and process the outcome:
 
 ```java
 Future<?> future = executor.submit(this::performWork);
@@ -150,11 +150,11 @@ try {
 }
 ```
 
-Nếu không muốn thread gọi chờ đồng bộ, có thể dùng `CompletableFuture` và gắn callback xử lý lỗi. Điểm cốt lõi vẫn là phải quan sát completion; tạo một future mà không theo dõi nó không đảm bảo lỗi được ghi nhận.
+If you do not want the calling thread to wait synchronously, you can use `CompletableFuture` and attach an error-handling callback. The core principle remains the same: completion must be observed; creating a future without tracking it does not ensure errors are recorded.
 
-## 6. CompletableFuture cũng lưu exception trong completion stage
+## 6. CompletableFuture Also Stores Exceptions in the Completion Stage
 
-`CompletableFuture` lưu kết quả bình thường hoặc exceptional completion. Nếu supplier hoặc callback ném exception, stage tương ứng hoàn tất bất thường; exception không được chuyển thành uncaught exception của thread thực thi callback.
+`CompletableFuture` records either a normal result or an exceptional completion. If a supplier or callback throws an exception, the corresponding stage completes exceptionally; the exception is not turned into an uncaught exception on the thread executing the callback.
 
 ```java
 import java.util.concurrent.CompletableFuture;
@@ -174,17 +174,17 @@ future.whenComplete((value, error) -> {
 });
 ```
 
-`supplyAsync` mặc định thường dùng `ForkJoinPool.commonPool()` nếu không truyền executor. Dù supplier chạy trên thread nào, exception của supplier được ghi vào `CompletableFuture`; uncaught handler của thread đó không nhận exception như lỗi thoát khỏi `run()`.
+By default, `supplyAsync` typically uses `ForkJoinPool.commonPool()` if no executor is passed. Regardless of which thread runs the supplier, the supplier's exception is recorded on the `CompletableFuture`; that thread's uncaught handler does not receive the exception as an error escaping `run()`.
 
-Có thể quan sát exceptional completion theo nhiều cách:
+You can observe exceptional completion in several ways:
 
-- `whenComplete(...)`: thực hiện hành động khi stage hoàn tất, nhận cả kết quả và exception.
-- `handle(...)`: chuyển kết quả hoặc lỗi thành một kết quả mới.
-- `exceptionally(...)`: cung cấp giá trị thay thế khi stage thất bại.
-- `get()`: chờ và ném `ExecutionException` nếu stage thất bại.
-- `join()`: chờ và ném `CompletionException` nếu stage thất bại.
+- `whenComplete(...)`: executes an action when the stage completes, receiving both the result and the exception.
+- `handle(...)`: transforms either the result or the error into a new result.
+- `exceptionally(...)`: provides a fallback value when the stage fails.
+- `get()`: waits and throws `ExecutionException` if the stage fails.
+- `join()`: waits and throws `CompletionException` if the stage fails.
 
-Ví dụ xử lý lỗi bằng `exceptionally`:
+Example handling errors with `exceptionally`:
 
 ```java
 CompletableFuture<String> safeResult = CompletableFuture
@@ -195,19 +195,19 @@ CompletableFuture<String> safeResult = CompletableFuture
         });
 ```
 
-Sau `exceptionally`, stage mới có thể hoàn tất bình thường với giá trị dự phòng. Đây là xử lý lỗi ở tầng completion stage, không phải uncaught handler.
+After `exceptionally`, the new stage can complete normally with the fallback value. This is error handling at the completion-stage level, not an uncaught handler.
 
-## 7. Phân biệt ExecutionException và CompletionException
+## 7. Distinguishing ExecutionException and CompletionException
 
-Hai exception này đều có thể bọc nguyên nhân gây lỗi, nhưng xuất hiện ở API chờ khác nhau:
+Both exceptions can wrap the underlying failure cause, but they appear on different waiting APIs:
 
-| API | Exception khi task/stage thất bại | Lấy lỗi gốc |
+| API | Exception when task/stage fails | Retrieving root cause |
 |---|---|---|
 | `Future.get()` | `ExecutionException` | `getCause()` |
 | `CompletableFuture.get()` | `ExecutionException` | `getCause()` |
 | `CompletableFuture.join()` | `CompletionException` | `getCause()` |
 
-Ví dụ:
+Example:
 
 ```java
 try {
@@ -218,15 +218,15 @@ try {
 }
 ```
 
-Nếu không bắt `ExecutionException` hoặc `CompletionException`, exception wrapper có thể thoát khỏi thread đang gọi `get()` hoặc `join()`. Khi đó uncaught handler của **thread gọi** có thể được gọi với wrapper exception. Đây không phải là worker thread gửi trực tiếp exception gốc đến handler.
+If `ExecutionException` or `CompletionException` is not caught, the wrapper exception can escape the thread calling `get()` or `join()`. In that case, the **calling thread's** uncaught handler may be invoked with the wrapper exception. This is not the worker thread sending the original exception directly to the handler.
 
-Ví dụ, nếu main thread gọi `future.get()` và không bắt `ExecutionException`, uncaught handler của main thread (nếu có) sẽ quan sát `ExecutionException` thoát khỏi main thread. Task worker vẫn không phát sinh uncaught exception từ `FutureTask`.
+For example, if the main thread calls `future.get()` and does not catch `ExecutionException`, the main thread's uncaught handler (if configured) observes `ExecutionException` escaping the main thread. The task worker still did not trigger an uncaught exception from `FutureTask`.
 
-## 8. ScheduledExecutorService cũng lưu lỗi trong ScheduledFuture
+## 8. ScheduledExecutorService Also Stores Errors in ScheduledFuture
 
-Các phương thức `schedule(...)` trả về `ScheduledFuture`. Nếu task một lần ném exception, future hoàn tất bất thường; gọi `get()` sẽ ném `ExecutionException`.
+The `schedule(...)` methods return a `ScheduledFuture`. If a one-shot task throws an exception, the future completes abnormally; calling `get()` throws `ExecutionException`.
 
-Với task định kỳ (`scheduleAtFixedRate` hoặc `scheduleWithFixedDelay`), nếu một lần thực thi ném exception, các lần chạy tiếp theo của task đó sẽ bị ngăn. Future định kỳ hoàn tất bất thường và có thể quan sát lỗi qua `get()`.
+For periodic tasks (`scheduleAtFixedRate` or `scheduleWithFixedDelay`), if one execution throws an exception, subsequent executions of that task are suppressed. The periodic future completes abnormally, and the error can be observed via `get()`.
 
 ```java
 import java.util.concurrent.Executors;
@@ -251,13 +251,13 @@ try (ScheduledExecutorService scheduler =
 }
 ```
 
-Với `ScheduledThreadPoolExecutor`, task định kỳ được quản lý qua future; exception không được chuyển thành uncaught exception của worker theo cách task ném trực tiếp qua `execute()`.
+With `ScheduledThreadPoolExecutor`, periodic tasks are managed through futures; exceptions are not routed to the worker's uncaught handler the way an exception thrown directly via `execute()` would be.
 
-## 9. ThreadPoolExecutor.afterExecute(): quan sát cả execute và submit
+## 9. ThreadPoolExecutor.afterExecute(): Observing Both execute and submit
 
-`ThreadPoolExecutor` có hook `afterExecute(Runnable r, Throwable t)`. Khi task chạy qua `execute()` và exception thoát khỏi `run()`, tham số `t` thường chứa exception đó. Nhưng với task được gửi bằng `submit()`, `Runnable` thường là `FutureTask`; nó đã bắt exception và lưu vào future, nên `t` thường là `null`.
+`ThreadPoolExecutor` provides the `afterExecute(Runnable r, Throwable t)` hook. When a task runs via `execute()` and an exception escapes `run()`, the `t` parameter typically holds that exception. However, for tasks submitted via `submit()`, the `Runnable` is usually a `FutureTask`; it has already caught the exception and stored it in the future, so `t` is typically `null`.
 
-Nếu muốn dùng hook này để ghi nhận lỗi từ cả hai kiểu gửi task, cần kiểm tra `Future` khi `t == null`:
+If you want to use this hook to record errors from both submission styles, inspect the `Future` when `t == null`:
 
 ```java
 import java.util.concurrent.CancellationException;
@@ -283,7 +283,7 @@ class ObservingExecutor extends ThreadPoolExecutor {
             try {
                 future.get();
             } catch (CancellationException ex) {
-                // Task bị hủy, không phải task exception.
+                // Task was cancelled, not a task exception.
             } catch (ExecutionException ex) {
                 taskFailure = ex.getCause();
             } catch (InterruptedException ex) {
@@ -298,13 +298,13 @@ class ObservingExecutor extends ThreadPoolExecutor {
 }
 ```
 
-Ví dụ dùng một queue không giới hạn và hai worker để làm rõ hook; ứng dụng thực tế cần chọn queue, giới hạn pool và `ThreadFactory` theo tải công việc. `future.isDone()` được kiểm tra trước `get()` để hook không chờ task chưa hoàn tất. `get()` vẫn có thể ném `CancellationException` hoặc `InterruptedException`, nên cần phân biệt chúng với exception gốc của task.
+The example uses an unbounded queue and two workers to illustrate the hook; real applications should choose queues, pool bounds, and `ThreadFactory` according to workload. `future.isDone()` is checked before `get()` so the hook does not block on an incomplete task. `get()` can still throw `CancellationException` or `InterruptedException`, so distinguish them from the task's original exception.
 
-Không phải executor nào cũng có `afterExecute`; đây là hook riêng của `ThreadPoolExecutor`. Với executor khác, hãy dùng API quan sát kết quả mà implementation cung cấp.
+Not every executor has `afterExecute`; this is a hook specific to `ThreadPoolExecutor`. For other executors, use the result-observation APIs provided by that implementation.
 
-## 10. RejectedExecutionException khác với lỗi khi task đang chạy
+## 10. RejectedExecutionException Differs from In-Flight Task Errors
 
-Một lỗi có thể xảy ra ngay khi gửi task, trước khi task bắt đầu chạy. Ví dụ executor đã shutdown hoặc hàng đợi bị giới hạn và chính sách từ chối được kích hoạt. Khi đó `execute()` hoặc `submit()` có thể ném `RejectedExecutionException` ngay trên thread gọi.
+An error can occur immediately at task submission time, before the task starts running. For instance, the executor has already shut down, or a bounded queue is full and the rejection policy triggers. In that case, `execute()` or `submit()` can throw `RejectedExecutionException` directly on the calling thread.
 
 ```java
 executor.shutdown();
@@ -316,25 +316,25 @@ try {
 }
 ```
 
-Đây không phải exception được lưu trong `Future` vì task có thể chưa được nhận. Nếu không bắt, `RejectedExecutionException` sẽ thoát khỏi thread gọi và uncaught handler của thread gọi có thể được kích hoạt.
+This is not an exception stored in a `Future`, because the task may never have been accepted. If uncaught, `RejectedExecutionException` escapes the calling thread and may trigger the calling thread's uncaught handler.
 
-Vì vậy, khi chẩn đoán lỗi cần phân biệt:
+Therefore, when diagnosing failures, distinguish among:
 
-1. Lỗi xảy ra trong task đã chạy.
-2. Lỗi được lưu trong `Future` hoặc completion stage.
-3. Lỗi từ chối task xảy ra ngay tại thời điểm submit.
-4. Lỗi trong chính mã quản lý worker hoặc executor.
+1. Errors occurring inside a task that ran.
+2. Errors stored in a `Future` or completion stage.
+3. Task rejection errors occurring at submit time.
+4. Errors inside the worker or executor management code itself.
 
-## 11. UncaughtExceptionHandler vẫn cần thiết ở đâu?
+## 11. Where Is UncaughtExceptionHandler Still Necessary?
 
-Uncaught handler vẫn hữu ích để ghi nhận lỗi thoát khỏi thread không có future quản lý, ví dụ:
+An uncaught handler remains useful for recording errors that escape threads not managed by a future, for example:
 
-- Thread được tạo trực tiếp bằng `Thread.start()`.
-- Worker của `ThreadPoolExecutor` kết thúc bất thường do task chạy qua `execute()` ném exception.
-- Lỗi thoát khỏi vòng lặp điều phối hoặc mã nền không được bọc trong future.
-- Lỗi phát sinh ngoài phạm vi một task future, trong chính mã chạy của thread.
+- Threads created directly with `Thread.start()`.
+- `ThreadPoolExecutor` workers terminating abnormally because a task run via `execute()` threw an exception.
+- Errors escaping an orchestration loop or background code not wrapped in a future.
+- Errors occurring outside the scope of a future task, within the thread's own execution code.
 
-Có thể thiết lập handler cho thread factory của pool:
+You can configure a handler on a pool's thread factory:
 
 ```java
 Thread.UncaughtExceptionHandler handler = (thread, error) ->
@@ -346,43 +346,43 @@ var factory = Thread.ofPlatform()
         .factory();
 ```
 
-Handler nên ngắn gọn và an toàn khi nhiều thread gọi đồng thời. Nó là lớp giám sát cuối cùng, không thay thế việc quan sát `Future`, retry ở tầng nghiệp vụ hoặc quản lý kết quả của `CompletableFuture`.
+The handler should be brief and safe when invoked concurrently by multiple threads. It acts as a last-resort monitoring layer, not a replacement for observing `Future`, business-level retries, or `CompletableFuture` outcome management.
 
-## 12. Bảng chọn cách quan sát lỗi
+## 12. Error Observation Selection Table
 
-| Nhu cầu | Cơ chế nên dùng |
+| Need | Recommended mechanism |
 |---|---|
-| Theo dõi lỗi của thread tạo trực tiếp | `Thread.UncaughtExceptionHandler` |
-| Gửi task không cần lấy kết quả, dùng `ThreadPoolExecutor.execute` | `afterExecute` và/hoặc handler của worker |
-| Gửi task cần kết quả hoặc lỗi | Giữ `Future`, gọi `get()` |
-| Xử lý pipeline bất đồng bộ | `whenComplete`, `handle`, `exceptionally` |
-| Đợi kết quả `CompletableFuture` đồng bộ | `get()` hoặc `join()` và xử lý wrapper exception |
-| Theo dõi task định kỳ | Giữ `ScheduledFuture`, kiểm tra `get()` và trạng thái |
-| Phát hiện task bị từ chối | Bắt `RejectedExecutionException` tại nơi submit |
+| Track errors of directly created threads | `Thread.UncaughtExceptionHandler` |
+| Submit tasks without needing results, using `ThreadPoolExecutor.execute` | `afterExecute` and/or worker handler |
+| Submit tasks needing results or error reporting | Keep `Future`, call `get()` |
+| Handle asynchronous pipelines | `whenComplete`, `handle`, `exceptionally` |
+| Wait synchronously for a `CompletableFuture` result | `get()` or `join()`, handling wrapper exceptions |
+| Monitor periodic tasks | Keep `ScheduledFuture`, check `get()` and state |
+| Detect rejected tasks | Catch `RejectedExecutionException` at submission site |
 
-## 13. Nguyên tắc thiết kế
+## 13. Design Principles
 
-1. Dùng `submit()` khi cần theo dõi kết quả; luôn giữ và quan sát `Future`.
-2. Dùng `execute()` khi không cần future, nhưng thiết kế logging cho task failure theo implementation executor.
-3. Phân biệt `ExecutionException`, `CompletionException`, `CancellationException`, `InterruptedException` và `RejectedExecutionException`.
-4. Không kỳ vọng default uncaught handler ghi nhận exception đã được `FutureTask` hoặc `CompletableFuture` bắt lại.
-5. Nếu dùng `ThreadPoolExecutor.afterExecute`, kiểm tra `Future` đã hoàn tất để lấy exception bị lưu.
-6. Dùng uncaught handler cho lỗi thực sự thoát khỏi thread, không dùng nó làm cơ chế retry.
-7. Với task định kỳ, quan sát `ScheduledFuture`; một lần chạy thất bại có thể ngăn các lần chạy tiếp theo.
-8. Khi thread chờ `Future.get()` bị interrupt, xử lý interrupt riêng, không ghi nhầm thành lỗi của task.
+1. Use `submit()` when result tracking is needed; always retain and observe the `Future`.
+2. Use `execute()` when no future is needed, while designing task failure logging according to the executor implementation.
+3. Distinguish `ExecutionException`, `CompletionException`, `CancellationException`, `InterruptedException`, and `RejectedExecutionException`.
+4. Do not expect a default uncaught handler to capture exceptions already caught by `FutureTask` or `CompletableFuture`.
+5. If using `ThreadPoolExecutor.afterExecute`, inspect completed `Future` instances to extract stored exceptions.
+6. Use uncaught handlers for errors that genuinely escape a thread, not as a retry mechanism.
+7. For periodic tasks, observe `ScheduledFuture`; a single failed run can suppress all subsequent runs.
+8. When a thread waiting on `Future.get()` is interrupted, handle interruption separately and do not misreport it as a task failure.
 
-## 14. Tổng kết
+## 14. Summary
 
-Exception thoát khỏi `Thread.run()` hoặc khỏi task chạy trực tiếp qua worker của `ThreadPoolExecutor.execute()` có thể kích hoạt uncaught exception handler và làm worker kết thúc. Ngược lại, `ExecutorService.submit()` thường bọc task bằng `FutureTask`, bắt exception và lưu vào `Future`; lỗi chỉ được nhìn thấy khi mã gọi quan sát future. `CompletableFuture` và `ScheduledFuture` cũng lưu exceptional completion theo hợp đồng của chúng.
+Exceptions escaping `Thread.run()` or tasks run directly by a `ThreadPoolExecutor.execute()` worker can trigger an uncaught exception handler and terminate the worker. Conversely, `ExecutorService.submit()` typically wraps tasks in a `FutureTask`, catching exceptions and storing them in the `Future`; failures are only seen when calling code inspects the future. `CompletableFuture` and `ScheduledFuture` also store exceptional completions under their respective contracts.
 
-Do đó, `UncaughtExceptionHandler` không phải bộ thu thập mọi lỗi bất đồng bộ. Hãy chọn cơ chế quan sát đúng với cách task được gửi: handler cho lỗi thoát khỏi thread, `Future.get()` cho task submit, completion callbacks cho `CompletableFuture`, và kiểm tra `ScheduledFuture` cho task định kỳ. Đồng thời, bắt `RejectedExecutionException` ngay tại nơi gửi task và xử lý interrupt của thread chờ như một sự kiện riêng.
+Accordingly, `UncaughtExceptionHandler` is not a catch-all collector for every asynchronous error. Choose the observation mechanism matching how tasks are dispatched: handlers for thread-escaping exceptions, `Future.get()` for submitted tasks, completion callbacks for `CompletableFuture`, and `ScheduledFuture` inspection for periodic tasks. At the same time, catch `RejectedExecutionException` at the submission boundary and treat waiting-thread interruption as a distinct event.
 
-## Tài liệu tham khảo
+## References
 
-- [Java SE 21 API — ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html) — hợp đồng `execute`, `submit`, `invokeAll` và `invokeAny`.
-- [Java SE 21 API — Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html) — kết quả, exception và cancellation của tác vụ bất đồng bộ.
-- [Java SE 21 API — FutureTask](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/FutureTask.html) — task implementation lưu kết quả và exception.
-- [Java SE 21 API — Thread.UncaughtExceptionHandler](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.UncaughtExceptionHandler.html) — callback khi exception thoát khỏi thread.
-- [Java SE 21 API — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — `execute`, worker lifecycle và hook `afterExecute`.
-- [Java SE 21 API — CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — exceptional completion, `get`, `join`, `handle`, `whenComplete` và `exceptionally`.
-- [Java SE 21 API — ScheduledExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html) — kết quả của scheduled tasks.
+- [Java SE 21 API — ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html) — contracts of `execute`, `submit`, `invokeAll`, and `invokeAny`.
+- [Java SE 21 API — Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html) — results, exceptions, and cancellation of asynchronous tasks.
+- [Java SE 21 API — FutureTask](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/FutureTask.html) — task implementation storing results and exceptions.
+- [Java SE 21 API — Thread.UncaughtExceptionHandler](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Thread.UncaughtExceptionHandler.html) — callback when an exception escapes a thread.
+- [Java SE 21 API — ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html) — `execute`, worker lifecycle, and `afterExecute` hook.
+- [Java SE 21 API — CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html) — exceptional completion, `get`, `join`, `handle`, `whenComplete`, and `exceptionally`.
+- [Java SE 21 API — ScheduledExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ScheduledExecutorService.html) — outcomes of scheduled tasks.

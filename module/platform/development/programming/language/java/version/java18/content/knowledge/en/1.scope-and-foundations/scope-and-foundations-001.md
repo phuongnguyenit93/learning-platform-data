@@ -1,37 +1,37 @@
-# Các thay đổi bền vững từ Java 18: UTF-8, Simple Web Server, Javadoc snippet, resolver SPI và reflection
+# Durable Changes from Java 18: UTF-8, Simple Web Server, Javadoc Snippets, Resolver SPI, and Reflection
 
-> **Chương:** Phạm vi và nền tảng  
-> **Phạm vi:** Những thay đổi được đưa vào JDK 18 và vẫn có giá trị trên JDK hiện đại; kiểm chứng hành vi bằng hợp đồng API thay vì dựa vào chi tiết triển khai của một bản JDK.
+> **Chapter:** Scope and Foundations  
+> **Scope:** Changes introduced in JDK 18 that remain valuable on modern JDKs; verify behavior using the API contract rather than relying on implementation details of a single JDK release.
 
-## 1. Bối cảnh và kết quả học tập
+## 1. Context and Learning Outcomes
 
-Java 18 là bản phát hành không thuộc chu kỳ hỗ trợ dài hạn (non-LTS), nhưng một số thay đổi của nó đã trở thành một phần ổn định của hệ sinh thái Java. Khi học trên JDK hiện đại, cần phân biệt **phiên bản giới thiệu tính năng** với **phiên bản đang dùng**. Bài này tập trung vào năm thay đổi có ích dài hạn:
+Java 18 is a non-long-term-support (non-LTS) release, yet several of its changes have become a stable part of the Java ecosystem. When studying on a modern JDK, it is important to distinguish **the version that introduced a feature** from **the version currently in use**. This lesson focuses on five changes with lasting usefulness:
 
-| JEP trong Java 18 | Chủ đề | Điều tiếp tục có ích |
+| JEP in Java 18 | Topic | What remains useful |
 |---|---|---|
-| [JEP 400](https://openjdk.org/jeps/400) | UTF-8 by Default | Hành vi mặc định của nhiều API chuyển đổi ký tự và cách kiểm soát charset khi trao đổi dữ liệu |
-| [JEP 408](https://openjdk.org/jeps/408) | Simple Web Server | Dựng máy chủ HTTP tĩnh phục vụ phát triển, kiểm thử và tài liệu cục bộ |
-| [JEP 413](https://openjdk.org/jeps/413) | Code Snippets in Java API Documentation | Viết ví dụ trong Javadoc dễ đọc, có thể gắn với mã nguồn kiểm thử |
-| [JEP 418](https://openjdk.org/jeps/418) | Internet-Address Resolution SPI | Thay thế hoặc bọc bộ phân giải tên của `InetAddress` qua provider |
-| [JEP 416](https://openjdk.org/jeps/416) | Reimplement Core Reflection with Method Handles | Hiểu hợp đồng reflection khi JDK dùng MethodHandle bên trong và chọn đúng API cho nhu cầu |
+| [JEP 400](https://openjdk.org/jeps/400) | UTF-8 by Default | Default behavior of many character-conversion APIs and how to control charsets when exchanging data |
+| [JEP 408](https://openjdk.org/jeps/408) | Simple Web Server | Spinning up a static HTTP server for local development, testing, and documentation |
+| [JEP 413](https://openjdk.org/jeps/413) | Code Snippets in Java API Documentation | Writing readable Javadoc examples that can be backed by tested source code |
+| [JEP 418](https://openjdk.org/jeps/418) | Internet-Address Resolution SPI | Replacing or wrapping `InetAddress` name resolution through a provider |
+| [JEP 416](https://openjdk.org/jeps/416) | Reimplement Core Reflection with Method Handles | Understanding the reflection contract when the JDK uses `MethodHandle` internally and choosing the right API for the job |
 
-Đây là các thay đổi **đã được phát hành chính thức** trong Java 18, không phải cú pháp preview cần bật cờ. Nội dung dưới đây cố ý không đi sâu vào các thử nghiệm hoặc cơ chế đã hết giá trị thực tế. Những ví dụ đặt mục tiêu chạy trên JDK 18 trở lên, trừ khi ghi rõ điều kiện khác.
+These are changes **officially released** in Java 18, not preview syntax requiring flags. The content below intentionally does not go deep into experiments or mechanisms that no longer have practical value. The examples target JDK 18 or later unless stated otherwise.
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Dự đoán và kiểm chứng charset mặc định, đồng thời đọc/ghi dữ liệu với charset rõ ràng.
-2. Khởi chạy `jwebserver` để phục vụ thư mục tĩnh trên loopback và biết giới hạn sử dụng.
-3. Viết `{@snippet}` nội tuyến hoặc lấy từ tệp ngoài trong Javadoc.
-4. Giải thích luồng hoạt động của `InetAddressResolverProvider`, bao gồm fallback và phạm vi tác động.
-5. Phân biệt `Method.invoke` với `MethodHandle.invokeExact` về kiểu tham số, quyền truy cập và lỗi.
+1. Predict and verify the default charset, while reading/writing data with an explicit charset.
+2. Start `jwebserver` to serve a static directory on loopback and understand its usage limits.
+3. Write `{@snippet}` inline or pull it from an external file in Javadoc.
+4. Explain how `InetAddressResolverProvider` works, including fallback and scope of impact.
+5. Distinguish `Method.invoke` from `MethodHandle.invokeExact` regarding parameter types, access rights, and errors.
 
-## 2. UTF-8 mặc định: JEP 400
+## 2. UTF-8 by Default: JEP 400
 
-### 2.1. Tại sao thay đổi này cần thiết?
+### 2.1. Why Was This Change Needed?
 
-Trước Java 18, charset mặc định của JVM thường phụ thuộc hệ điều hành và cấu hình vùng. Cùng đoạn mã `new String(bytes)` có thể cho kết quả khác nhau khi chạy trên hai máy nếu không chỉ rõ charset. Từ JDK 18, **charset mặc định của các API Java SE sử dụng default charset thông thường là UTF-8**, trừ khi cấu hình JVM yêu cầu hành vi tương thích được hỗ trợ.
+Before Java 18, the JVM's default charset typically depended on the operating system and locale configuration. The same `new String(bytes)` snippet could produce different results across two machines if no charset was specified. Starting in JDK 18, **the default charset for Java SE APIs that use the default charset is normally UTF-8**, unless JVM configuration requests a supported compatibility behavior.
 
-Ví dụ kiểm tra trực tiếp:
+Direct verification example:
 
 ~~~java
 import java.nio.charset.Charset;
@@ -45,20 +45,20 @@ public class CharsetCheck {
 }
 ~~~
 
-Trong cấu hình JDK 18+ mặc định, `Charset.defaultCharset()` trả về `UTF-8`. `native.encoding` mô tả charset của môi trường bản địa mà JDK phát hiện; nó **có thể khác** UTF-8. Thuộc tính này dùng để quan sát môi trường, không phải nút chuyển đổi charset có hiệu lực khi gọi `System.setProperty`.
+In a default JDK 18+ configuration, `Charset.defaultCharset()` returns `UTF-8`. `native.encoding` describes the native environment's charset detected by the JDK; it **may differ** from UTF-8. This property is for observing the environment, not a toggle switch that takes effect when calling `System.setProperty`.
 
-Một số API chịu tác động vì **không truyền charset**:
+Some APIs are affected when **no charset is passed**:
 
 - `new String(byte[])`, `String.getBytes()`.
 - `new InputStreamReader(input)`, `new OutputStreamWriter(output)`.
-- `FileReader` và `FileWriter` khi dùng overload không chỉ định charset.
-- Các API đọc/ghi văn bản khác có hợp đồng sử dụng default charset.
+- `FileReader` and `FileWriter` when using overloads that do not specify a charset.
+- Other text-reading/writing APIs whose contract uses the default charset.
 
-Đọc hợp đồng của từng API trước khi suy luận: ví dụ `Files.readString(path)` và `Files.newBufferedReader(path)` đã quy định UTF-8 cho overload không truyền charset; JEP 400 không làm thay đổi quy định vốn có đó.
+Read each API's contract before assuming: for example, `Files.readString(path)` and `Files.newBufferedReader(path)` already specified UTF-8 for their no-charset overloads; JEP 400 does not alter that existing specification.
 
-### 2.2. Quy tắc bền vững: mã hóa phải là một phần của hợp đồng dữ liệu
+### 2.2. Durable Rule: Encoding Must Be Part of the Data Contract
 
-Một tệp CSV gửi cho hệ thống khác, một payload HTTP hoặc dữ liệu xuất nhập phải ghi rõ encoding. Không nên dựa vào việc máy chạy hiện đang dùng UTF-8, vì dữ liệu đầu vào có thể được tạo ở thời điểm hoặc hệ thống khác.
+A CSV file sent to another system, an HTTP payload, or I/O data must explicitly specify its encoding. You should not rely on the current machine using UTF-8, because input data may be produced at a different time or on a different system.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -74,53 +74,53 @@ public class Utf8File {
         String restored = Files.readString(file, StandardCharsets.UTF_8);
 
         if (!original.equals(restored)) {
-            throw new AssertionError("Dữ liệu bị thay đổi");
+            throw new AssertionError("Data was altered");
         }
         System.out.println(restored);
     }
 }
 ~~~
 
-Trong ví dụ này, encoding là một phần nhìn thấy được của giao diện đọc/ghi. Nếu bắt buộc đọc dữ liệu cũ theo charset khác, hãy dùng đúng charset ấy, ví dụ `Charset.forName("windows-1258")` **chỉ khi biết chắc định dạng đầu vào thực sự sử dụng encoding đó**; không tự đoán từ ngôn ngữ của nội dung.
+In this example, encoding is a visible part of the read/write interface. If you must read legacy data in a different charset, use that exact charset—for instance, `Charset.forName("windows-1258")` **only when you know for sure that the input format actually uses that encoding**; do not guess from the language of the content.
 
-Cần phân biệt:
+Distinguish carefully:
 
-| Trường hợp | Điều cần hiểu |
+| Case | What to understand |
 |---|---|
-| `Charset.defaultCharset()` | Bình thường là UTF-8 trên JDK 18+ |
-| `StandardCharsets.UTF_8` | Giá trị UTF-8 cố định, độc lập với default charset |
-| `System.out`, `System.err` và console | Encoding của thiết bị đầu cuối có thể có quy tắc riêng; không suy ra chắc chắn chỉ từ `Charset.defaultCharset()` |
-| `Properties.load(InputStream)` | Có hợp đồng ISO-8859-1 riêng; không đổi thành UTF-8 theo JEP 400 |
-| Dữ liệu từ mạng hoặc thư viện bên ngoài | Tuân theo giao thức hoặc hợp đồng của từng API, không tự động được “chuyển sang UTF-8” |
-| Đường dẫn tệp và tên tệp | Là chủ đề riêng của hệ điều hành/file system, không đồng nhất với charset mặc định để đọc nội dung tệp |
+| `Charset.defaultCharset()` | Normally UTF-8 on JDK 18+ |
+| `StandardCharsets.UTF_8` | Fixed UTF-8 value, independent of the default charset |
+| `System.out`, `System.err`, and the console | Terminal encoding may follow its own rules; do not infer it with certainty solely from `Charset.defaultCharset()` |
+| `Properties.load(InputStream)` | Has its own ISO-8859-1 contract; not changed to UTF-8 by JEP 400 |
+| Data from the network or external libraries | Follows the protocol or the specific API contract; not automatically "converted to UTF-8" |
+| File paths and file names | A separate OS/filesystem concern, not identical to the default charset for reading file contents |
 
-### 2.3. Kiểm chứng khi nâng cấp ứng dụng cũ
+### 2.3. Verifying When Upgrading Legacy Applications
 
-Trên JDK 18+, hai giá trị được tài liệu JDK hỗ trợ cho cờ khởi động `file.encoding` là `UTF-8` và `COMPAT`:
+On JDK 18+, the two values documented by the JDK for the startup flag `file.encoding` are `UTF-8` and `COMPAT`:
 
 ~~~shell
 java -Dfile.encoding=UTF-8 CharsetCheck
 java -Dfile.encoding=COMPAT CharsetCheck
 ~~~
 
-`COMPAT` nhằm tái hiện cách chọn default charset theo môi trường như ở JDK 17 trở về trước. Dùng nó để **điều tra và chuyển đổi hệ thống cũ**, không biến nó thành phụ thuộc mới trong ứng dụng. Thiết lập property lúc khởi động JVM; đừng kỳ vọng thay đổi `System.setProperty("file.encoding", ...)` khi chương trình đang chạy sẽ thay đổi nhất quán hành vi các API.
+`COMPAT` reproduces the environment-dependent default charset selection from JDK 17 and earlier. Use it to **investigate and migrate legacy systems**, not as a new dependency in your application. Set the property at JVM startup; do not expect calling `System.setProperty("file.encoding", ...)` at runtime to consistently change API behavior.
 
-Với mã nguồn Java được lưu bằng UTF-8, có thể khai báo encoding rõ ràng cho trình biên dịch:
+For Java source code saved in UTF-8, you can declare the encoding explicitly to the compiler:
 
 ~~~shell
 javac -encoding UTF-8 CharsetCheck.java
 java CharsetCheck
 ~~~
 
-**Ví dụ thực tế:** Một hệ thống nhập CSV cũ do công cụ Windows tạo ra. Sau nâng JDK, ký tự có dấu bị lỗi. Hãy xác định charset của tệp nguồn từ hệ thống xuất, viết phép thử với bộ dữ liệu có tiếng Việt, sau đó chọn charset rõ ràng tại điểm đọc. Không giải quyết bằng cách thay default charset toàn bộ JVM vì có thể ảnh hưởng các luồng dữ liệu khác.
+**Practical example:** A legacy CSV import system receives files generated by a Windows tool. After a JDK upgrade, accented characters become corrupted. Identify the source file's charset from the exporting system, write a test with Vietnamese data, and then specify the charset explicitly at the read boundary. Do not fix this by changing the JVM-wide default charset, as doing so can affect other data streams.
 
 ## 3. Simple Web Server: JEP 408
 
-### 3.1. Dựng máy chủ tĩnh trong vài giây
+### 3.1. Starting a Static Server in Seconds
 
-`jwebserver` là công cụ đi kèm JDK để phục vụ **tệp tĩnh** trong một thư mục. Công cụ thích hợp khi muốn mở nhanh bộ tài liệu HTML, kiểm tra tài nguyên CSS/JavaScript, hoặc tạo endpoint tĩnh cho thao tác thử nghiệm.
+`jwebserver` is a tool bundled with the JDK to serve **static files** in a directory. It is suitable when you want to quickly open HTML documentation, inspect CSS/JavaScript assets, or spin up a static endpoint for testing.
 
-Giả sử thư mục `public/` đã tồn tại và chứa `index.html`:
+Assume a `public/` directory already exists and contains `index.html`:
 
 ~~~text
 project/
@@ -129,43 +129,43 @@ project/
     └── style.css
 ~~~
 
-Tại thư mục `project/`, chạy:
+Inside `project/`, run:
 
 ~~~shell
 jwebserver -d public -p 8000 -b 127.0.0.1
 ~~~
 
-Sau đó truy cập `http://127.0.0.1:8000/` hoặc kiểm tra:
+Then visit `http://127.0.0.1:8000/` or check with:
 
 ~~~shell
 curl -i http://127.0.0.1:8000/index.html
 ~~~
 
-Mặc định, khi không chỉ định cờ, máy chủ phục vụ thư mục hiện hành, dùng cổng `8000` và bind trên loopback (`127.0.0.1` hoặc `::1` tùy môi trường). Dừng bằng `Ctrl+C`. Các cờ thông dụng:
+By default, when no flags are specified, the server serves the current directory, uses port `8000`, and binds to loopback (`127.0.0.1` or `::1` depending on the environment). Stop it with `Ctrl+C`. Common flags:
 
-| Cờ | Tác dụng |
+| Flag | Effect |
 |---|---|
-| `-d` / `--directory` | Chọn thư mục gốc để phục vụ |
-| `-p` / `--port` | Chọn cổng HTTP |
-| `-b` / `--bind-address` | Chọn địa chỉ lắng nghe |
-| `-o none\|info\|verbose` | Chọn mức ghi log |
-| `--help` | Hiển thị hướng dẫn của JDK đang dùng |
+| `-d` / `--directory` | Select the root directory to serve |
+| `-p` / `--port` | Select the HTTP port |
+| `-b` / `--bind-address` | Select the listening address |
+| `-o none\|info\|verbose` | Select the logging level |
+| `--help` | Display usage help for the JDK in use |
 
-### 3.2. Phạm vi đúng của máy chủ
+### 3.2. Proper Scope of the Server
 
-`jwebserver` chỉ phục vụ HTTP/1.1 (không hỗ trợ HTTPS hay HTTP/2 trong công cụ này), tập trung vào `GET` và `HEAD`. Nó trả nội dung tệp, ưu tiên tệp index cho thư mục nếu có, hoặc có thể hiển thị danh sách thư mục. Tệp ẩn và symlink không được liệt kê/phục vụ theo hợp đồng công cụ.
+`jwebserver` only serves HTTP/1.1 (HTTPS and HTTP/2 are not supported in this tool) and focuses on `GET` and `HEAD`. It returns file contents, prioritizing an index file for a directory if present, or otherwise displaying a directory listing. Hidden files and symlinks are not listed/served per the tool's contract.
 
-Điều này dẫn tới một số quyết định thực tế:
+This leads to several practical decisions:
 
-- Để demo giao diện tĩnh hoặc kiểm tra tài liệu API tại máy cá nhân: **phù hợp**.
-- Để triển khai ứng dụng web có xác thực, TLS, routing nghiệp vụ, giới hạn tải và vận hành production: **không phù hợp**; cần máy chủ và kiến trúc được thiết kế cho mục đích đó.
-- Khi truyền `-b 0.0.0.0`, máy chủ có thể nhận truy cập từ mạng ngoài máy: cần biết chính xác nội dung thư mục được chia sẻ. Với thử nghiệm cục bộ, dùng loopback.
+- Demoing a static UI or checking API docs on a personal machine: **appropriate**.
+- Deploying a web application requiring authentication, TLS, business routing, load limits, and production operations: **inappropriate**; use a server and architecture designed for that purpose.
+- When passing `-b 0.0.0.0`, the server can accept connections from outside the machine: be certain of what is in the shared directory. For local testing, use loopback.
 
-Không nên đặt khóa bí mật, tệp cấu hình nhạy cảm hoặc dữ liệu khách hàng trong thư mục được phục vụ.
+Do not place secrets, sensitive configuration files, or customer data inside the served directory.
 
-### 3.3. Dùng API Java để tạo máy chủ
+### 3.3. Using the Java API to Create a Server
 
-Trong module `jdk.httpserver` có lớp `com.sun.net.httpserver.SimpleFileServer`. Đây là API dùng được trên JDK hiện đại khi cần điều khiển máy chủ từ chương trình:
+In the `jdk.httpserver` module, there is the class `com.sun.net.httpserver.SimpleFileServer`. This is the API available on modern JDKs when you need programmatic control over the server:
 
 ~~~java
 import com.sun.net.httpserver.SimpleFileServer;
@@ -187,23 +187,23 @@ public class StaticPreview {
 }
 ~~~
 
-Thư mục `public` phải tồn tại, đọc được, và đường dẫn truyền cho API phải là **đường dẫn tuyệt đối**. Nếu chạy trong dự án Java có `module-info.java`, thêm `requires jdk.httpserver;`. Trong ví dụ này, tiến trình giữ máy chủ hoạt động cho đến khi dừng; khi tích hợp trong ứng dụng có vòng đời riêng, cần quản lý `server.stop(delay)` phù hợp.
+The `public` directory must exist and be readable, and the path passed to the API must be an **absolute path**. If running in a Java project with `module-info.java`, add `requires jdk.httpserver;`. In this example, the process keeps the server running until stopped; when integrating into an application with its own lifecycle, manage `server.stop(delay)` appropriately.
 
-`SimpleFileServer` cũng có các factory cho `HttpHandler` và `Filter`; khi muốn xây HTTP endpoint thực sự, có thể dùng các thành phần `com.sun.net.httpserver` phù hợp với yêu cầu. Không suy ra rằng `jwebserver` tự trở thành framework web chỉ vì có thể mở rộng ở cấp API.
+`SimpleFileServer` also provides factories for `HttpHandler` and `Filter`; when you want to build real HTTP endpoints, you can use the `com.sun.net.httpserver` components suited to your needs. Do not infer that `jwebserver` itself becomes a web framework merely because it is extensible at the API level.
 
-## 4. Code snippet trong Javadoc: JEP 413
+## 4. Code Snippets in Javadoc: JEP 413
 
-### 4.1. Viết ví dụ dễ bảo trì bằng `{@snippet}`
+### 4.1. Writing Maintainable Examples with `{@snippet}`
 
-Trước đây ví dụ nhiều dòng trong Javadoc thường phải kết hợp `<pre>` và `{@code}`. Từ Java 18, standard doclet hiểu tag `{@snippet}`, cho phép trình bày mã có định dạng và tùy chọn nhấn mạnh, liên kết hoặc tái sử dụng mã ở tệp ngoài.
+Previously, multi-line examples in Javadoc often required combining `<pre>` and `{@code}`. Starting in Java 18, the standard doclet understands the `{@snippet}` tag, enabling formatted code presentation and options to highlight, link, or reuse code from external files.
 
-Ví dụ snippet nội tuyến:
+Inline snippet example:
 
 ~~~java
 /**
- * Chuẩn hóa nhãn hiển thị.
+ * Normalizes a display label.
  *
- * Ví dụ:
+ * Example:
  * {@snippet lang="java" :
  *     String label = "  Java 18  ".strip();
  *     System.out.println(label); // Java 18
@@ -218,15 +218,15 @@ public final class Labels {
 }
 ~~~
 
-Khi chạy `javadoc` bằng JDK 18+, standard doclet trình bày ví dụ như một đoạn mã. Phần sau dấu `:` là thân snippet; chú ý cách viết thụt lề để kết quả rõ ràng.
+When running `javadoc` with JDK 18+, the standard doclet renders the example as a code block. Everything after `:` is the snippet body; pay attention to indentation so the output is clear.
 
-**Quan trọng:** `javadoc` hiển thị và phân tích cấu trúc snippet, nhưng **không tự biên dịch hoặc chạy kiểm thử đoạn mã**. Một ví dụ hiển thị đẹp vẫn có thể sai về kiểu, import hoặc đầu ra nếu người viết không kiểm thử.
+**Important:** `javadoc` renders and parses the snippet structure, but **does not automatically compile or test the code**. A nicely rendered example can still have type errors, missing imports, or wrong output if the author does not test it.
 
-### 4.2. Dùng mã từ tệp ngoài
+### 4.2. Using Code from External Files
 
-Với ví dụ dài hoặc cần biên dịch trong bộ test, đặt mã trong thư mục `snippet-files` của package hoặc trỏ đến thư mục ngoài bằng `--snippet-path`.
+For long examples or examples that must compile in a test suite, place the code in a `snippet-files` directory inside the package or point to an external directory with `--snippet-path`.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 src/
@@ -236,16 +236,16 @@ src/
         └── LabelExamples.java
 ~~~
 
-Trong Javadoc của `Labels.java`:
+In the Javadoc of `Labels.java`:
 
 ~~~java
 /**
- * Ví dụ rút gọn từ mã nguồn:
+ * Example excerpted from source code:
  * {@snippet class="LabelExamples" region="strip-label"}
  */
 ~~~
 
-Trong `snippet-files/LabelExamples.java`:
+In `snippet-files/LabelExamples.java`:
 
 ~~~java
 public class LabelExamples {
@@ -258,52 +258,52 @@ public class LabelExamples {
 }
 ~~~
 
-Vùng `strip-label` là phần xuất hiện trong Javadoc. Mã nguồn ngoài có thể được biên dịch và kiểm thử riêng để giảm tình trạng tài liệu mô tả khác hành vi thực tế. Với tệp ngoài không phải Java, dùng `file="name.ext"` thay vì `class="..."`. `--snippet-path` chỉ đường dẫn cho công cụ Javadoc tìm các snippet ngoài khi chúng không ở `snippet-files` cùng package.
+The `strip-label` region is the part that appears in Javadoc. The external source file can be compiled and tested independently to reduce documentation drifting from actual behavior. For non-Java external files, use `file="name.ext"` instead of `class="..."`. `--snippet-path` tells the Javadoc tool where to look for external snippets when they are not in the package's `snippet-files` directory.
 
-Ngoài việc chọn `region`, markup comment hỗ trợ `@highlight`, `@replace`, `@link` để làm rõ ý định minh họa. Chỉ dùng khi giúp người đọc hiểu API, và nên xem lại HTML Javadoc sau khi tạo.
+Besides selecting a `region`, markup comments support `@highlight`, `@replace`, and `@link` to clarify illustrative intent. Use them only when they help readers understand the API, and inspect the generated HTML Javadoc afterward.
 
-### 4.3. Hợp đồng tài liệu và kiểm chứng
+### 4.3. Documentation Contract and Verification
 
-Một ví dụ Javadoc tốt nên có:
+A good Javadoc example should have:
 
-1. Đầu vào đủ cụ thể, nhất là trường hợp Unicode, `null` hoặc ngoại lệ.
-2. Đầu ra đúng với phiên bản JDK mục tiêu.
-3. Import, điều kiện khởi tạo và quyền truy cập rõ ràng.
-4. Kiểm thử riêng nếu snippet thể hiện quy tắc nghiệp vụ hoặc xử lý dữ liệu quan trọng.
+1. Concrete inputs, especially for Unicode, `null`, or exception cases.
+2. Output accurate for the target JDK version.
+3. Clear imports, initialization preconditions, and access permissions.
+4. Separate tests if the snippet demonstrates business rules or critical data processing.
 
-**Ví dụ thực tế:** Thư viện cung cấp hàm chuẩn hóa chuỗi. Snippet nên lấy từ ví dụ có test so sánh kết quả, để một lần sửa API không làm tài liệu lỗi thời.
+**Practical example:** A library provides a string normalization method. The snippet should be drawn from an example covered by tests comparing results so that an API change does not leave the documentation outdated.
 
-## 5. SPI phân giải tên Internet: JEP 418
+## 5. Internet-Address Resolution SPI: JEP 418
 
-### 5.1. Resolver là gì?
+### 5.1. What Is a Resolver?
 
-`InetAddress` hỗ trợ tra cứu tên máy thành địa chỉ IP và tra cứu ngược. Với JEP 418, Java cung cấp `java.net.spi.InetAddressResolver` và `InetAddressResolverProvider` để chương trình có thể đăng ký bộ phân giải tùy biến.
+`InetAddress` supports resolving hostnames to IP addresses and reverse lookups. With JEP 418, Java provides `java.net.spi.InetAddressResolver` and `InetAddressResolverProvider` so programs can register a custom resolver.
 
-Luồng ý tưởng:
+Conceptual flow:
 
 ~~~text
-Ứng dụng gọi InetAddress.getByName("demo.test")
+Application calls InetAddress.getByName("demo.test")
              |
              v
-       Resolver chung của JVM
+       JVM-wide Resolver
              |
       +------+------+
       |             |
-  Có provider?      Không
+  Provider?        None
       |             |
- Resolver do        Resolver
- provider tạo       mặc định
+ Resolver created  Built-in
+ by provider       resolver
       |
-  IP hoặc UnknownHostException
+  IP or UnknownHostException
 ~~~
 
-Một tiến trình JVM dùng **một resolver cấp hệ thống** do cơ chế provider chọn. Provider được tìm qua `ServiceLoader` dùng system class loader khi lần phân giải đầu tiên xảy ra sau khi VM khởi tạo đầy đủ. Nếu có nhiều provider, **thứ tự tìm thấy là chi tiết triển khai**; không dựa vào “provider A luôn thắng”. Nếu không có provider, Java dùng resolver tích hợp của JDK. Nếu khởi tạo provider thất bại, lỗi có thể được truyền tới lời gọi phân giải đã kích hoạt việc khởi tạo.
+A JVM process uses **one system-wide resolver** selected by the provider mechanism. Providers are located via `ServiceLoader` using the system class loader when the first resolution occurs after the VM has fully initialized. If multiple providers are present, **the order in which they are found is implementation-specific**; do not rely on "provider A always wins." If no provider is found, Java uses the JDK's built-in resolver. If instantiating a provider fails, the error may propagate to the lookup call that triggered initialization.
 
-Đây là SPI cho **hành vi tra cứu thông qua `InetAddress` trong JVM**, không phải cơ chế cấu hình lại DNS trên toàn hệ điều hành.
+This is an SPI for **lookup behavior through `InetAddress` within the JVM**, not a mechanism to reconfigure DNS across the entire operating system.
 
-### 5.2. Một provider tối thiểu để minh họa
+### 5.2. A Minimal Illustrative Provider
 
-Provider sau trả loopback cho tên `demo.test` và ủy quyền các tên khác cho resolver tích hợp. Nó chỉ nhằm làm rõ hợp đồng SPI trong kiểm thử.
+The following provider returns loopback for `demo.test` and delegates other names to the built-in resolver. It is intended solely to clarify the SPI contract in tests.
 
 ~~~java
 package example.resolver;
@@ -345,7 +345,7 @@ public final class DemoResolverProvider extends InetAddressResolverProvider {
 }
 ~~~
 
-Để công bố provider trong **module có tên**, `module-info.java` có thể khai báo:
+To publish the provider in a **named module**, `module-info.java` can declare:
 
 ~~~java
 module example.resolver {
@@ -354,9 +354,9 @@ module example.resolver {
 }
 ~~~
 
-Nếu đóng gói theo **classpath**, đăng ký với tệp `META-INF/services/java.net.spi.InetAddressResolverProvider`, nội dung là tên đầy đủ của lớp provider, ví dụ `example.resolver.DemoResolverProvider`. Chỉ khai báo cách đăng ký tương ứng với cách đóng gói ứng dụng; không cần đồng thời cả hai.
+If packaged on the **classpath**, register it with a `META-INF/services/java.net.spi.InetAddressResolverProvider` file containing the fully qualified provider class name, e.g., `example.resolver.DemoResolverProvider`. Declare only the registration mechanism matching how the application is packaged; both are not needed simultaneously.
 
-Mã phía ứng dụng không cần biết tên provider:
+Application code does not need to know the provider's name:
 
 ~~~java
 import java.net.InetAddress;
@@ -369,25 +369,25 @@ public class ResolverDemo {
 }
 ~~~
 
-Kết quả như chú thích chỉ đúng **khi provider đã được đóng gói và tìm thấy**, và khi tên chưa bị chi phối bởi trạng thái cache/khởi tạo trước đó. Nếu chạy ví dụ đơn độc không cài provider, `demo.test` có thể dẫn tới `UnknownHostException`. Cần chạy kiểm thử trong một JVM mới để kiểm soát lần khởi tạo resolver và tránh cache từ phép thử trước.
+The result shown in the comment holds **only when the provider has been packaged and located**, and when the name is not already governed by prior cache or initialization state. If you run the example standalone without installing the provider, `demo.test` may result in `UnknownHostException`. Tests must run in a fresh JVM to control resolver initialization and avoid caching from earlier tests.
 
-### 5.3. Những giới hạn phải hiểu trước khi dùng trong hệ thống thật
+### 5.3. Limits to Understand Before Production Use
 
-- `lookupByName` nhận `LookupPolicy` mô tả yêu cầu IPv4/IPv6 và thứ tự ưu tiên; resolver tùy biến nghiêm túc phải tôn trọng policy đó. Ví dụ loopback ở trên cố ý giản lược cho một địa chỉ IPv4.
-- `lookupByAddress` dùng cho tra cứu ngược; không thể chỉ triển khai chiều tên → IP rồi bỏ quên chiều IP → tên.
-- `InetAddress` có cơ chế cache kết quả thành công và thất bại; sửa mapping không bảo đảm mọi lần gọi sau sẽ thấy kết quả mới ngay lập tức.
-- Khi cần fallback, nên dùng `configuration.builtinResolver()`. Không gọi ngược `InetAddress.getByName` trong `lookupByName` để fallback, vì có thể gọi lại chính resolver tùy biến và gây đệ quy.
-- Provider ảnh hưởng chung trong JVM, vì vậy phải cân nhắc kiểm thử, giới hạn trách nhiệm và việc quản lý cấu hình trước khi dùng.
+- `lookupByName` receives a `LookupPolicy` describing IPv4/IPv6 requirements and preference order; a serious custom resolver must honor that policy. The loopback example above intentionally simplifies to a single IPv4 address.
+- `lookupByAddress` handles reverse lookups; you cannot implement only name → IP and neglect IP → name.
+- `InetAddress` caches both successful and failed lookups; changing a mapping does not guarantee subsequent calls will immediately see the new result.
+- When fallback is needed, use `configuration.builtinResolver()`. Do not call `InetAddress.getByName` inside `lookupByName` as a fallback, because it may invoke the custom resolver again and cause recursion.
+- The provider affects the entire JVM, so testing, scoping responsibilities, and configuration management must be considered before use.
 
-**Ví dụ thực tế:** Một môi trường kiểm thử tích hợp muốn ánh xạ `test.internal` đến IP cố định mà không phụ thuộc DNS bên ngoài. SPI có thể thực hiện việc ánh xạ đó; nhưng nếu mục tiêu chỉ là thay một vài hostname trong môi trường test, hãy đánh giá phương án cấu hình resolver/hosts file của JDK hoặc tầng mạng hiện có để tránh tác động toàn JVM.
+**Practical example:** An integration test environment wants to map `test.internal` to a fixed IP without depending on external DNS. The SPI can perform that mapping; however, if the goal is merely to override a few hostnames in a test environment, evaluate the JDK's hosts file/resolver configuration options or existing network layer to avoid JVM-wide impact.
 
-## 6. Core reflection dùng MethodHandle bên trong: JEP 416
+## 6. Core Reflection Uses MethodHandle Internally: JEP 416
 
-### 6.1. Thay đổi ở lớp thực thi, không phải cú pháp reflection mới
+### 6.1. Execution-Layer Change, Not New Reflection Syntax
 
-JEP 416 tái triển khai cơ chế **core reflection** (`java.lang.reflect.Method`, `Constructor` và `Field`) dựa trên hạ tầng method handles của `java.lang.invoke`. Mục tiêu chính là giảm việc phải duy trì nhiều con đường thực thi và tăng tính nhất quán trong nội bộ JDK.
+JEP 416 reimplements **core reflection** (`java.lang.reflect.Method`, `Constructor`, and `Field`) on top of `java.lang.invoke` method handles. The primary goal is to reduce maintaining multiple execution paths and improve internal consistency within the JDK.
 
-Từ góc nhìn ứng dụng, các API reflection quen thuộc vẫn được dùng:
+From the application's perspective, familiar reflection APIs remain in use:
 
 ~~~java
 import java.lang.reflect.Method;
@@ -417,100 +417,100 @@ public class InvokeComparison {
 }
 ~~~
 
-Cả hai đường gọi trong ví dụ đều in ra `Xin chào, An`, nhưng hợp đồng lập trình không giống hệt nhau:
+Both invocation paths in the example print `Xin chào, An`, yet their programming contracts are not identical:
 
-| Tiêu chí | Core reflection | MethodHandle |
+| Criterion | Core reflection | MethodHandle |
 |---|---|---|
-| Tạo đối tượng gọi | `Class.getMethod`, `getDeclaredMethod` và các API phản chiếu | `MethodHandles.Lookup.findStatic`, `findVirtual`, `unreflect` ... |
-| Kiểu đối số khi gọi | `Method.invoke(Object, Object...)`, truyền mảng đối tượng, xử lý chuyển đổi hợp lệ | `MethodHandle` có `MethodType`; `invokeExact` yêu cầu signature trùng khớp |
-| Kiểm tra quyền | Core reflection áp dụng kiểm tra truy cập khi sử dụng member (trừ trường hợp được cho phép bỏ qua) | `Lookup` thực hiện kiểm tra quyền khi tạo handle |
-| Lỗi điển hình | Ngoại lệ từ phương thức đích được bọc trong `InvocationTargetException` | Lời gọi handle có thể truyền trực tiếp ngoại lệ từ đích; lỗi chữ ký có thể thành `WrongMethodTypeException` |
-| Trường hợp dùng | Framework cần khám phá annotation/member, gọi linh hoạt | Bộ gọi có cấu trúc kiểu xác định, liên kết hoặc biến đổi hành vi gọi động |
+| Creating the callable object | `Class.getMethod`, `getDeclaredMethod`, and reflective APIs | `MethodHandles.Lookup.findStatic`, `findVirtual`, `unreflect`, ... |
+| Argument types on call | `Method.invoke(Object, Object...)`, passes an object array, handles valid conversions | `MethodHandle` has a `MethodType`; `invokeExact` requires an exact signature match |
+| Access checks | Core reflection applies access checks when using a member (unless bypassing is permitted) | `Lookup` performs access checks when creating the handle |
+| Typical errors | Exceptions from the target method are wrapped in `InvocationTargetException` | Handle calls can propagate target exceptions directly; signature mismatches can cause `WrongMethodTypeException` |
+| Use cases | Frameworks needing annotation/member discovery and flexible invocation | Callers with known type structure, binding, or transforming dynamic invocation behavior |
 
-### 6.2. Quy tắc truy cập vẫn tuân theo module và Java language access
+### 6.2. Access Rules Still Obey Modules and Java Language Access
 
-Việc JDK đổi phần lõi reflection **không biến mọi trường private thành truy cập được**. Ví dụ, trong hệ thống sử dụng Java Platform Module System (JPMS):
+Changing the JDK's internal reflection core **does not make every private field accessible**. For example, under the Java Platform Module System (JPMS):
 
-- `getDeclaredMethod` có thể tìm thấy phương thức khai báo, nhưng việc gọi vẫn chịu kiểm tra quyền.
-- `setAccessible(true)` hoặc `trySetAccessible()` chỉ có thể mở quyền trong điều kiện API và cấu hình module cho phép.
-- Muốn deep reflection từ module khác, package mục tiêu thường cần được `opens` phù hợp; `exports` đơn thuần không có nghĩa là mở quyền truy cập private.
-- `MethodHandles.privateLookupIn` cũng kiểm tra điều kiện module và quyền của `Lookup` đầu vào.
+- `getDeclaredMethod` can find a declared method, but invoking it is still subject to access checks.
+- `setAccessible(true)` or `trySetAccessible()` can only bypass access checks under conditions allowed by the API and module configuration.
+- For deep reflection from another module, the target package generally needs to be appropriately `opens`; plain `exports` does not grant private access.
+- `MethodHandles.privateLookupIn` also checks module conditions and the privileges of the input `Lookup`.
 
-Khi nhận `IllegalAccessException` hoặc `InaccessibleObjectException`, kiểm tra quyền thực tế của class/package/module. Không kết luận rằng JEP 416 phá vỡ logic hoặc rằng MethodHandle tự động bỏ qua cơ chế đóng gói.
+When receiving `IllegalAccessException` or `InaccessibleObjectException`, check the actual permissions of the class/package/module. Do not conclude that JEP 416 broke logic or that `MethodHandle` automatically bypasses encapsulation.
 
-### 6.3. Tránh suy luận hiệu năng bằng tên API
+### 6.3. Avoid Inferring Performance From API Names
 
-Không có bảo đảm hợp đồng rằng “reflection sau Java 18 luôn nhanh hơn MethodHandle” hay ngược lại. Hiệu năng chịu ảnh hưởng của loại member, cách lưu đối tượng `Method`/`Field`, mức độ ổn định của call site và tối ưu hóa JIT. Kết quả microbenchmark không thay thế được đo đạc trên tải thực tế.
+There is no contractual guarantee that "reflection after Java 18 is always faster than MethodHandle" or vice versa. Performance depends on member kind, how `Method`/`Field` objects are stored, call-site stability, and JIT optimization. Microbenchmark results do not replace measuring under real workloads.
 
-Chọn API theo nhu cầu:
+Choose the API based on need:
 
-- Cần liệt kê phương thức, đọc annotation, xử lý kiểu động trong framework: `java.lang.reflect` vẫn phù hợp.
-- Cần thiết lập một thao tác gọi được kiểm tra kiểu và tái sử dụng nhiều lần, nhất là khi phải thích nghi chữ ký: xem xét `MethodHandle` cùng `MethodType` và các phép biến đổi handle.
-- Khi dùng `invokeExact`, xem cả **kiểu trả về tại call site**. Trong ví dụ, phép ép kiểu `(String)` là một phần giúp JVM xác định descriptor chính xác.
-- Không dùng `setAccessible(true)` như cách mặc định để vượt giới hạn module.
+- Need to list methods, read annotations, and handle dynamic types in a framework: `java.lang.reflect` remains appropriate.
+- Need to establish a type-checked call operation reused many times, especially when adapting signatures: consider `MethodHandle` with `MethodType` and handle transformations.
+- When using `invokeExact`, pay attention to the **return type at the call site** as well. In the example, the `(String)` cast is part of what lets the JVM determine the exact descriptor.
+- Do not use `setAccessible(true)` as a default way to bypass module boundaries.
 
-**Ví dụ thực tế:** Một thư viện ánh xạ DTO cần đọc metadata và gọi getter. Nó có thể tiếp tục dùng reflection để khám phá member, sau đó cân nhắc cache `MethodHandle` đã được kiểm tra quyền nếu số lần gọi cao và benchmark cho thấy phù hợp. JEP 416 không bắt buộc thư viện phải viết lại.
+**Practical example:** A DTO mapping library needs to read metadata and invoke getters. It can continue using reflection to discover members, then consider caching access-checked `MethodHandle`s if call volume is high and benchmarks show it helps. JEP 416 does not force libraries to rewrite.
 
-## 7. Kết hợp các thay đổi trong một tình huống thực tế
+## 7. Combining the Changes in a Practical Scenario
 
-Giả sử đội phát triển một thư viện xử lý dữ liệu, có website tài liệu và bộ kiểm thử tích hợp:
+Suppose a team develops a data-processing library with a documentation website and an integration test suite:
 
-| Nhu cầu | Công cụ / hợp đồng áp dụng | Cách kiểm chứng |
+| Need | Applicable tool / contract | How to verify |
 |---|---|---|
-| Đọc/ghi dữ liệu khách hàng có dấu tiếng Việt | `StandardCharsets.UTF_8`, JEP 400 | Test round-trip và dữ liệu có ký tự đa byte |
-| Xem nhanh HTML Javadoc hoặc một trang ví dụ | `jwebserver`, JEP 408 | Truy cập trên `127.0.0.1`, kiểm tra `GET`/`HEAD` |
-| Trình bày cách gọi API trong tài liệu | `{@snippet}`, JEP 413 | Biên dịch/test ví dụ ngoài, chạy `javadoc` và xem HTML |
-| Kiểm thử tên miền nội bộ giả lập | Resolver SPI, JEP 418 | Đăng ký provider, chạy JVM mới, xác nhận tra cứu hai chiều và fallback |
-| Tạo cơ chế gọi getter động | Reflection / MethodHandle, JEP 416 | Test quyền truy cập, chữ ký, ngoại lệ; benchmark nếu tối ưu hiệu năng |
+| Read/write customer data with Vietnamese accents | `StandardCharsets.UTF_8`, JEP 400 | Round-trip tests and multi-byte character data |
+| Quickly preview HTML Javadoc or a sample page | `jwebserver`, JEP 408 | Access on `127.0.0.1`, verify `GET`/`HEAD` |
+| Present API usage in documentation | `{@snippet}`, JEP 413 | Compile/test external examples, run `javadoc` and inspect HTML |
+| Test a mocked internal domain name | Resolver SPI, JEP 418 | Register provider, run a fresh JVM, verify bidirectional lookups and fallback |
+| Build a dynamic getter invocation mechanism | Reflection / MethodHandle, JEP 416 | Test access rights, signatures, exceptions; benchmark if optimizing performance |
 
-Các công cụ giải quyết **những vấn đề khác nhau**. Một thư viện ổn định thường dùng UTF-8 minh bạch khi lưu dữ liệu, Javadoc có ví dụ kiểm thử được, `jwebserver` phục vụ quá trình phát triển, và chỉ dùng resolver SPI hoặc MethodHandle trực tiếp khi yêu cầu kiến trúc thực sự đòi hỏi.
+These tools solve **different problems**. A stable library typically uses explicit UTF-8 when persisting data, Javadoc with testable examples, `jwebserver` during development, and uses the resolver SPI or `MethodHandle` directly only when architectural requirements truly demand it.
 
-## 8. Thực hành tự kiểm chứng
+## 8. Self-Verification Exercises
 
-### Bài 1 — Charset ở ranh giới dữ liệu
+### Exercise 1 — Charset at Data Boundaries
 
-Tạo `CharsetCheck` trên JDK đang dùng. So sánh `Charset.defaultCharset()`, `file.encoding` và `native.encoding`. Sau đó đọc/ghi một chuỗi gồm “Tiếng Việt”, “日本語” và emoji bằng `StandardCharsets.UTF_8`. Giải thích vì sao kết quả vẫn đúng ngay cả khi `native.encoding` khác UTF-8.
+Create `CharsetCheck` on the JDK in use. Compare `Charset.defaultCharset()`, `file.encoding`, and `native.encoding`. Then read/write a string containing "Tiếng Việt", "日本語", and an emoji using `StandardCharsets.UTF_8`. Explain why the result remains correct even when `native.encoding` is not UTF-8.
 
-**Tiêu chí đạt:** Nêu được rằng default charset là quy tắc cho API có sử dụng mặc định, còn charset tường minh là hợp đồng độc lập với máy chạy.
+**Passing criteria:** State that the default charset is the rule for APIs using the default, whereas an explicit charset is a machine-independent contract.
 
-### Bài 2 — Preview tệp tĩnh
+### Exercise 2 — Static File Preview
 
-Tạo `public/index.html`, chạy `jwebserver -d public -b 127.0.0.1 -p 8000`. So sánh `curl -I` (HEAD) với `curl -i` (GET), rồi thử một yêu cầu POST.
+Create `public/index.html`, run `jwebserver -d public -b 127.0.0.1 -p 8000`. Compare `curl -I` (HEAD) with `curl -i` (GET), then try a POST request.
 
-**Tiêu chí đạt:** Phân biệt yêu cầu được hỗ trợ và yêu cầu không được hỗ trợ; giải thích tại sao thử nghiệm trên loopback là lựa chọn thích hợp.
+**Passing criteria:** Distinguish supported requests from unsupported ones; explain why testing on loopback is the appropriate choice.
 
-### Bài 3 — Javadoc có ví dụ
+### Exercise 3 — Javadoc with Examples
 
-Viết một API nhỏ với `{@snippet}` inline. Chuyển ví dụ sang `snippet-files`, tách vùng bằng `@start region` / `@end region`, biên dịch mã ví dụ và tạo lại Javadoc.
+Write a small API with an inline `{@snippet}`. Move the example to `snippet-files`, delimit the region with `@start region` / `@end region`, compile the example code, and regenerate Javadoc.
 
-**Tiêu chí đạt:** Javadoc hiển thị đúng đoạn mong muốn, còn mã ví dụ được kiểm chứng độc lập.
+**Passing criteria:** Javadoc displays the intended excerpt while the example code is verified independently.
 
-### Bài 4 — Resolver và quyền truy cập
+### Exercise 4 — Resolver and Access Rights
 
-Giải thích tại sao provider từ ví dụ có thể trả `127.0.0.1` cho `demo.test` nhưng các tên khác vẫn có thể phân giải thông thường. Sau đó sửa một lời gọi `invokeExact` với sai kiểu tham số và dự đoán lỗi. Thử tìm một member private của module khác, xác định quyền `opens` cần thiết.
+Explain why the example provider can return `127.0.0.1` for `demo.test` while other names still resolve normally. Then modify an `invokeExact` call with a mismatched parameter type and predict the error. Try finding a private member in another module and identify the required `opens` permission.
 
-**Tiêu chí đạt:** Phân biệt provider selection/cache với DNS hệ điều hành; phân biệt lỗi kiểu MethodHandle và lỗi truy cập do JPMS.
+**Passing criteria:** Distinguish provider selection/caching from OS DNS; distinguish `MethodHandle` type errors from JPMS access errors.
 
-## 9. Các hiểu lầm thường gặp
+## 9. Common Misconceptions
 
-| Hiểu lầm | Hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Java 18 mặc định UTF-8 nên mọi file cũ đều đọc đúng.” | Tệp cũ có thể theo charset khác; phải xác định encoding thực. |
-| “Đổi `file.encoding` lúc runtime là đủ.” | Hành vi charset mặc định được xác lập theo triển khai/JVM; dùng cấu hình khởi động hoặc truyền charset trực tiếp. |
-| “`jwebserver` là HTTP server cho production.” | Công cụ được thiết kế cho thử nghiệm, phát triển và debug tệp tĩnh. |
-| “Snippet trong Javadoc tự được chạy test.” | Standard doclet không tự biên dịch/chạy snippet; cần kiểm chứng bên ngoài. |
-| “Resolver SPI chỉ ảnh hưởng một lời gọi `getByName`.” | Provider đã chọn có phạm vi system-wide của JVM, chịu ảnh hưởng của cache và vòng đời khởi tạo. |
-| “JEP 416 cho phép reflection truy cập mọi trường private.” | Kiểm tra quyền theo Java và JPMS vẫn có hiệu lực. |
-| “MethodHandle luôn nhanh hơn reflection.” | Hợp đồng API không cam kết điều đó; chỉ số đo trong ngữ cảnh ứng dụng mới có ý nghĩa. |
+| "Java 18 defaults to UTF-8, so all legacy files will be read properly." | Legacy files may use another charset; you must determine the actual encoding. |
+| "Changing `file.encoding` at runtime is enough." | Default charset behavior is established by the JVM/implementation; use startup configuration or pass the charset directly. |
+| "`jwebserver` is an HTTP server for production." | The tool is designed for testing, development, and debugging static files. |
+| "Snippets in Javadoc are automatically tested." | The standard doclet does not compile/run snippets; external verification is required. |
+| "The Resolver SPI only affects one `getByName` call." | The selected provider has JVM system-wide scope and is affected by caching and initialization lifecycle. |
+| "JEP 416 lets reflection access every private field." | Java and JPMS access checks remain in effect. |
+| "MethodHandle is always faster than reflection." | The API contract makes no such guarantee; only measurements in application context are meaningful. |
 
-## 10. Tài liệu chuẩn để tra cứu trên JDK đang dùng
+## 10. Authoritative References for Your Current JDK
 
-Ưu tiên đọc API specification của **đúng phiên bản JDK đang chạy** khi một chi tiết hành vi quan trọng với sản phẩm. Các tài liệu sau minh họa rằng những cơ chế của Java 18 vẫn hiện diện trên JDK hiện đại:
+Prefer reading the API specification of **the exact JDK version you are running** when a behavioral detail matters to production. The following references show that Java 18's mechanisms remain present on modern JDKs:
 
-1. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400) và [Charset (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html).
-2. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408), [hướng dẫn lệnh jwebserver (JDK 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html), [SimpleFileServer API (JDK 27)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html).
+1. [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400) and [Charset (Java SE 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/nio/charset/Charset.html).
+2. [JEP 408 — Simple Web Server](https://openjdk.org/jeps/408), [jwebserver command guide (JDK 27)](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html), [SimpleFileServer API (JDK 27)](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/com/sun/net/httpserver/SimpleFileServer.html).
 3. [JEP 413 — Code Snippets](https://openjdk.org/jeps/413), [Javadoc Snippets Guide (JDK 26)](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
 4. [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418), [InetAddressResolverProvider (JDK 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.html), [InetAddressResolver (JDK 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolver.html).
 5. [JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416), [MethodHandles.Lookup (JDK 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html), [AccessibleObject (JDK 27)](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/reflect/AccessibleObject.html).
 
-Bài học tập trung vào **hợp đồng công khai và cách kiểm thử** vì đây là phần bền vững khi nâng cấp JDK. Với những quy tắc phụ thuộc phiên bản hoặc nhà cung cấp, hãy kiểm tra lại đặc tả API và thử nghiệm có kiểm soát trên môi trường thực tế.
+This lesson focuses on **public contracts and how to test them** because those remain durable across JDK upgrades. For version- or vendor-dependent rules, check the API specification again and run controlled tests in your real environment.

@@ -1,115 +1,115 @@
-# Phân biệt ngày, giờ cục bộ, thời điểm và múi giờ trong Java
+# Distinguishing Date, Local Time, Instant, and Time Zone in Java
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong **mô hình ngày giờ** của Java, cùng một chuỗi "2024-06-01 09:00" có thể biểu diễn lịch họp theo đồng hồ Hà Nội, lịch họp theo đồng hồ Paris hoặc một giá trị chưa xác định được thời điểm tuyệt đối. Đó là ba ý nghĩa khác nhau, không thể dùng bừa một kiểu dữ liệu.
+In Java's **date-time model**, the same string `"2024-06-01 09:00"` can represent a meeting scheduled by a Hanoi clock, a meeting scheduled by a Paris clock, or a value whose absolute point in time is not yet determined. Those are three distinct meanings, and you cannot arbitrarily use a single data type for all of them.
 
-Bài này tập trung vào các class trong java.time:
+This lesson focuses on classes in `java.time`:
 
-- **LocalDate**: ngày lịch, không có giờ hoặc múi giờ.
-- **LocalTime**: giờ trên đồng hồ, không có ngày hoặc múi giờ.
-- **LocalDateTime**: ngày và giờ cục bộ, chưa có zone/offset.
-- **Instant**: một điểm tuyệt đối trên dòng thời gian.
-- **ZoneId**: tên vùng và bộ quy tắc múi giờ.
-- **ZoneOffset**: độ lệch cố định so với UTC.
-- **ZonedDateTime**: local date-time gắn với ZoneId và offset hợp lệ.
-- **OffsetDateTime**: local date-time gắn với offset, nhưng không lưu tên vùng địa lý.
+- **LocalDate**: calendar date, without time or time zone.
+- **LocalTime**: wall-clock time, without date or time zone.
+- **LocalDateTime**: local date and time, without zone/offset.
+- **Instant**: an absolute point on the timeline.
+- **ZoneId**: region name and set of time zone rules.
+- **ZoneOffset**: fixed offset from UTC.
+- **ZonedDateTime**: local date-time paired with a `ZoneId` and valid offset.
+- **OffsetDateTime**: local date-time paired with an offset, without storing a geographic region name.
 
-Bạn sẽ biết cách chuyển đổi đúng, nhận diện DST gap/overlap, so sánh calendar time với elapsed time, dùng Clock để test và thiết kế thời gian cho lịch hẹn, log, API, cơ sở dữ liệu.
+You will learn how to convert properly, recognize DST gaps/overlaps, compare calendar time with elapsed time, use `Clock` for testing, and design time handling for appointments, logs, APIs, and databases.
 
-**Ghi chú phiên bản:** Các khái niệm cốt lõi được bổ sung từ Java 8, **vẫn còn áp dụng** trong những JDK hiện hành. Tất cả ví dụ độc lập biên dịch bằng Java 17+, dùng API được duy trì thay vì cách làm đã legacy.
+**Version note:** The core concepts were added in Java 8 and **remain applicable** in current JDKs. All standalone examples compile with Java 17+, using maintained APIs rather than legacy approaches.
 
-## 2. Cùng một con số không đồng nghĩa cùng một thời điểm
+## 2. Same Digits Do Not Mean the Same Point in Time
 
-Câu hỏi “09:00 ngày 1/6/2024” mới chỉ có **ngày giờ theo đồng hồ**, chưa nói đồng hồ ở đâu. Muốn chuyển thành một mốc trên timeline, cần biết ZoneId hoặc offset phù hợp:
+"09:00 on June 1, 2024" gives only **wall-clock date and time**, without stating where the clock is located. To turn it into a point on the timeline, you need an appropriate `ZoneId` or offset:
 
 ~~~text
-LocalDate 2024-06-01            -> chỉ ngày lịch
-LocalTime 09:00                 -> chỉ giờ theo đồng hồ
-LocalDateTime 2024-06-01T09:00  -> ngày + giờ, chưa có múi giờ
+LocalDate 2024-06-01            -> calendar date only
+LocalTime 09:00                 -> wall-clock time only
+LocalDateTime 2024-06-01T09:00  -> date + time, no time zone yet
 
     + ZoneId Asia/Ho_Chi_Minh   -> Instant 2024-06-01T02:00:00Z
     + ZoneOffset UTC            -> Instant 2024-06-01T09:00:00Z
 ~~~
 
-Nếu hai sự kiện thực sự xảy ra **cùng một Instant**, người ở các vùng khác nhau sẽ đọc giờ trên đồng hồ khác nhau. Nếu hai người cùng hẹn “09:00 địa phương” tại hai vùng, họ **không nhất thiết** hẹn cùng một Instant.
+If two events genuinely occur at **the same Instant**, people in different regions will read different times on their clocks. If two people schedule "09:00 local time" in two regions, they have **not necessarily** scheduled the same Instant.
 
-| Nhu cầu nghiệp vụ | Kiểu thông tin cần |
+| Business requirement | Type of information needed |
 |---|---|
-| Ngày sinh của người dùng | LocalDate |
-| Giờ cửa hàng mở cửa mỗi ngày | LocalTime + ZoneId/chính sách lịch |
-| Ngày giờ lịch họp chưa chốt zone | LocalDateTime |
-| Sự kiện log được ghi nhận khi nào | Instant |
-| Hẹn một lần tại Paris | LocalDateTime + ZoneId, sau đó chọn một Instant |
-| Hiển thị một event theo giờ Việt Nam | Instant.atZone(ZoneId) |
-| Timestamp đến từ API có +07:00 | OffsetDateTime hoặc Instant |
-| Lịch hằng tuần tại Paris | Giờ/ngày theo lịch + ZoneId + quy tắc DST |
+| User's birth date | LocalDate |
+| Daily store opening time | LocalTime + ZoneId/calendar policy |
+| Meeting date-time before zone is finalized | LocalDateTime |
+| When a log event was recorded | Instant |
+| One-time appointment in Paris | LocalDateTime + ZoneId, then resolve an Instant |
+| Displaying an event in Vietnam time | Instant.atZone(ZoneId) |
+| Timestamp arriving from an API with +07:00 | OffsetDateTime or Instant |
+| Weekly schedule in Paris | Calendar time/day + ZoneId + DST rules |
 
-### Không dùng offset của “hiện tại” cho ngày khác
+### Do Not Use the "Current" Offset for Other Dates
 
-Một ZoneId địa lý có thể dùng offset khác nhau tùy mùa, thời kỳ lịch sử và quy định pháp luật. Vì vậy khi xử lý một ngày cụ thể, phải áp dụng **quy tắc múi giờ của chính ngày đó**, không lấy offset đang có rồi gắn vào mọi bản ghi.
+A geographic `ZoneId` may use different offsets depending on season, historical era, and legal regulations. Therefore, when processing a specific date, apply the **time zone rules of that exact date**, rather than taking today's offset and attaching it to every record.
 
-## 3. LocalDate — ngày theo lịch, không phải timestamp
+## 3. LocalDate — Calendar Date, Not a Timestamp
 
-LocalDate chứa năm, tháng, ngày theo lịch ISO-8601, ví dụ 2024-02-29. Nó không chứa giờ, offset, hay ZoneId.
+`LocalDate` holds year, month, and day in the ISO-8601 calendar, such as `2024-02-29`. It holds no time, offset, or `ZoneId`.
 
 ~~~java
-// Mảnh mã, cần import java.time.LocalDate.
+// Snippet; requires import java.time.LocalDate.
 LocalDate birthday = LocalDate.of(2000, 2, 29);
 LocalDate invoiceDate = LocalDate.parse("2024-11-06");
 ~~~
 
-Phù hợp với ngày sinh, ngày hết hạn theo lịch, ngày nghỉ, ngày bắt đầu chương trình, thời điểm theo khái niệm “cả ngày”. Không nên đổi một ngày sinh thành 00:00 UTC nếu nghiệp vụ **không có khái niệm giờ sinh**: điều này có thể hiển thị thành ngày trước/sau ở vùng khác.
+Suitable for birth dates, calendar expiration dates, holidays, program start dates, and "all-day" concepts. Do not convert a birth date to `00:00 UTC` if the business domain **has no concept of birth time**: doing so can display the previous or next day in another region.
 
-Khi cần biết “hôm nay ở Việt Nam”:
+When you need "today in Vietnam":
 
 ~~~java
-// Mảnh mã; lấy giờ hiện tại thật nên đầu ra thay đổi.
+// Snippet; reads the real current time so output varies.
 LocalDate today = LocalDate.now(
         ZoneId.of("Asia/Ho_Chi_Minh"));
 ~~~
 
-Phương thức LocalDate.now() không tham số dùng default timezone của hệ thống, có thể khác ở laptop và máy chủ. Dùng ZoneId hoặc Clock cụ thể cho quy tắc nghiệp vụ.
+The no-argument `LocalDate.now()` uses the system's default time zone, which can differ between a laptop and a server. Use a specific `ZoneId` or `Clock` for business rules.
 
-Nếu cần bắt đầu một ngày tại một khu vực:
+If you need the start of a day in a region:
 
 ~~~java
-// Mảnh mã: date là LocalDate; zone là ZoneId.
+// Snippet: date is LocalDate; zone is ZoneId.
 Instant start = date.atStartOfDay(zone).toInstant();
 ~~~
 
-Hợp đồng atStartOfDay(zone) chọn **thời điểm sớm nhất hợp lệ của ngày đó** theo quy tắc vùng. Không phải mọi vùng lịch sử đều có đúng 00:00 làm thời điểm bắt đầu ngày.
+The `atStartOfDay(zone)` contract selects **the earliest valid instant on that date** according to region rules. Not every region historically has `00:00` as the start of day.
 
-## 4. LocalTime — giờ trên đồng hồ, chưa có ngày
+## 4. LocalTime — Wall-Clock Time Without a Date
 
-LocalTime biểu diễn giờ trong ngày với độ chính xác tối đa tới nanosecond:
+`LocalTime` represents time of day up to nanosecond precision:
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 LocalTime opening = LocalTime.of(9, 30);
 LocalTime closing = LocalTime.parse("18:00");
 ~~~
 
-Dùng cho giờ mở cửa, giờ trực, báo thức theo đồng hồ địa phương. Nó không thể tự trở thành Instant vì chưa có **ngày** và **zone/offset**. “09:00 hôm nay” khác “09:00 ngày mai”; và 09:00 tại Paris khác 09:00 tại Hà Nội.
+Use for opening hours, shift start times, or local wall-clock alarms. It cannot become an `Instant` on its own because it lacks a **date** and a **zone/offset**. "09:00 today" differs from "09:00 tomorrow"; and 09:00 in Paris differs from 09:00 in Hanoi.
 
-Khi hệ thống có lịch lặp mỗi ngày lúc 09:00, không lưu duy nhất một Instant rồi cộng 24 giờ mãi mãi nếu quy tắc yêu cầu **09:00 theo đồng hồ địa phương**. Khi vùng áp dụng DST, khoảng cách thực giữa hai lần 09:00 có thể khác 24 giờ.
+When a system has a recurring daily schedule at 09:00, do not store a single `Instant` and repeatedly add 24 hours if the rule requires **09:00 by the local clock**. When a region observes DST, the actual interval between two 09:00 occurrences may differ from 24 hours.
 
-## 5. LocalDateTime — ngày và giờ cục bộ vẫn chưa đủ
+## 5. LocalDateTime — Local Date and Time Are Still Not Enough
 
-LocalDateTime kết hợp LocalDate và LocalTime:
+`LocalDateTime` combines `LocalDate` and `LocalTime`:
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 LocalDateTime local =
         LocalDateTime.of(2024, 6, 1, 9, 0);
 ~~~
 
-Giá trị 2024-06-01T09:00 không biết đây là giờ UTC, Việt Nam, Paris hay Tokyo. Nó chưa định nghĩa một Instant duy nhất.
+The value `2024-06-01T09:00` does not state whether it is UTC, Vietnam, Paris, or Tokyo time. It does not yet define a unique `Instant`.
 
-Bạn có thể gắn zone rồi chuyển:
+You can attach a zone and convert:
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 Instant vietnam = local
         .atZone(ZoneId.of("Asia/Ho_Chi_Minh"))
         .toInstant();
@@ -118,51 +118,51 @@ Instant utc = local
         .toInstant();
 ~~~
 
-vietnam là 2024-06-01T02:00:00Z, còn utc là 2024-06-01T09:00:00Z. Hai sự kiện chênh bảy giờ dù có cùng LocalDateTime.
+`vietnam` is `2024-06-01T02:00:00Z`, while `utc` is `2024-06-01T09:00:00Z`. The two events are seven hours apart despite having the same `LocalDateTime`.
 
-**Không nhầm LocalDateTime với “UTC timestamp thiếu chữ Z”.** Nếu API nhận LocalDateTime nhưng các bên hiểu khác timezone, dữ liệu có thể sai ngay từ lúc parse hoặc lưu DB.
+**Do not confuse `LocalDateTime` with a "UTC timestamp missing the Z".** If an API accepts `LocalDateTime` while parties assume different time zones, data can become corrupted immediately during parsing or database storage.
 
-### Khi nào LocalDateTime vẫn hữu ích?
+### When Is LocalDateTime Still Useful?
 
-- Người dùng đang chọn ngày và giờ địa phương **trước khi** chọn múi giờ.
-- Một lịch có ý nghĩa theo “đồng hồ trên tường”, còn ZoneId lưu ở field riêng.
-- Dữ liệu địa phương thuần túy không có mục đích so sánh toàn cầu.
-- Lịch lặp cần giữ giờ địa phương cố định dù UTC offset thay đổi.
+- A user is selecting a local date and time **before** choosing a time zone.
+- A schedule is defined by the "wall clock", while `ZoneId` is stored in a separate field.
+- Purely local data not intended for global comparison.
+- Recurring schedules that must keep a fixed local time even when the UTC offset changes.
 
-Trong mọi trường hợp biến thành timestamp, cần thêm thông tin vùng và chính sách xử lý DST nếu mốc local không hợp lệ hoặc mơ hồ.
+Whenever converting to a timestamp, region information and a DST handling policy are needed in case the local point is invalid or ambiguous.
 
-## 6. Instant — một điểm trên timeline
+## 6. Instant — A Point on the Timeline
 
-Instant biểu diễn một mốc thời gian độc lập với khu vực địa lý. Nó được liên hệ với epoch tại 1970-01-01T00:00:00Z và có độ chính xác tới nanosecond theo mô hình Java Time-Scale.
+`Instant` represents a point in time independent of geographic region. It is referenced to the epoch `1970-01-01T00:00:00Z` and has nanosecond precision under the Java Time-Scale model.
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 Instant event = Instant.parse("2024-06-01T02:00:00Z");
 Instant epoch = Instant.EPOCH;
 ~~~
 
-Dấu Z thể hiện offset 0 trong chuỗi ISO-8601. Instant không chứa ZoneId hay “giờ tại Paris”, chỉ là thời điểm có thể **hiển thị** bằng nhiều đồng hồ địa phương.
+The `Z` denotes zero offset in ISO-8601 strings. `Instant` contains no `ZoneId` or "time in Paris"; it is simply a point in time that can be **displayed** using various local clocks.
 
-Instant phù hợp cho:
+`Instant` is suitable for:
 
-- Log, createdAt/updatedAt của event.
-- Deadline tuyệt đối, như token hết hạn đúng 30 phút sau khi phát hành.
-- So sánh sự kiện xảy ra trước/sau giữa các vùng.
-- Thời điểm xử lý trong hệ thống phân tán.
-- Mốc truyền qua API khi muốn nhất quán về timeline.
+- Logs, `createdAt`/`updatedAt` of events.
+- Absolute deadlines, such as a token expiring exactly 30 minutes after issuance.
+- Comparing which event occurred earlier/later across regions.
+- Processing timestamps in distributed systems.
+- Points passed across APIs when timeline consistency is required.
 
-### Cẩn thận với epoch seconds và milliseconds
+### Be Careful with Epoch Seconds and Milliseconds
 
-- Instant.ofEpochSecond nhận **giây**.
-- Instant.ofEpochMilli nhận **mili giây**.
-- Instant.toEpochMilli có thể mất phần độ chính xác dưới mili giây.
-- Đừng suy đoán unit của số nguyên từ độ dài chuỗi; ghi rõ trong contract.
+- `Instant.ofEpochSecond` takes **seconds**.
+- `Instant.ofEpochMilli` takes **milliseconds**.
+- `Instant.toEpochMilli` can lose sub-millisecond precision.
+- Do not guess the unit of an integer from string length; state it explicitly in the contract.
 
-Instant chỉ giải quyết bài toán “thời điểm nào”; nó **không thay thế** LocalDate/LocalTime/ZoneId cho lịch lặp theo giờ địa phương.
+`Instant` only solves "when"; it **does not replace** `LocalDate`/`LocalTime`/`ZoneId` for recurring local wall-clock schedules.
 
-## 7. Ví dụ chạy được 1 — giá trị local và hai Instant
+## 7. Runnable Example 1 — Local Values and Two Instants
 
-Tạo file **LocalTemporalTypesDemo.java**:
+Create the file **LocalTemporalTypesDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -193,7 +193,7 @@ public class LocalTemporalTypesDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 LocalTemporalTypesDemo.java
@@ -211,41 +211,41 @@ utcInstant=2024-06-01T09:00:00Z
 sameInstant=false
 ~~~
 
-2024 là năm nhuận nên LocalDate 29/2 hợp lệ. Cùng LocalDateTime 09:00 nhưng theo hai zone khác nhau tạo ra hai Instant khác nhau. Trong ứng dụng thật, **nguồn cung cấp zone** phải được quy định rõ.
+2024 is a leap year so `LocalDate` Feb 29 is valid. The same `LocalDateTime` 09:00 interpreted under two different zones produces two different `Instant`s. In real applications, the **source of the zone** must be explicitly specified.
 
-## 8. ZoneId và ZoneOffset khác nhau ở đâu?
+## 8. How Do ZoneId and ZoneOffset Differ?
 
-### ZoneId — tên vùng và bộ quy tắc múi giờ
+### ZoneId — Region Name and Set of Time Zone Rules
 
-ZoneId.of("Europe/Paris"), ZoneId.of("Asia/Ho_Chi_Minh") hoặc ZoneId.of("America/New_York") mô tả một vùng có quy tắc đổi offset qua các giai đoạn lịch sử và, nếu có, theo mùa.
+`ZoneId.of("Europe/Paris")`, `ZoneId.of("Asia/Ho_Chi_Minh")`, or `ZoneId.of("America/New_York")` describes a region with offset-change rules across historical periods and, where applicable, seasons.
 
-ZoneId cung cấp ZoneRules để tra offset ứng với **ngày/Instant cụ thể**. Quy tắc phụ thuộc dữ liệu múi giờ tzdb được JDK duy trì và có thể được cập nhật khi luật của một quốc gia thay đổi.
+`ZoneId` provides `ZoneRules` to look up the offset for a **specific date/Instant**. Rules depend on the tzdb time zone data maintained by the JDK, which may be updated when a country's laws change.
 
-### ZoneOffset — độ lệch cố định
+### ZoneOffset — Fixed Offset
 
-ZoneOffset.of("+07:00"), ZoneOffset.of("+01:00"), ZoneOffset.UTC mô tả chênh lệch giờ so với UTC, **không** chứa đầy đủ lịch đổi giờ của một vùng.
+`ZoneOffset.of("+07:00")`, `ZoneOffset.of("+01:00")`, and `ZoneOffset.UTC` describe an hour offset from UTC, **without** carrying a region's full schedule of clock changes.
 
-| Vùng/ngữ cảnh | Ví dụ offset |
+| Region/context | Example offset |
 |---|---|
 | UTC | Z / +00:00 |
-| Việt Nam ở thời điểm hiện đại thường dùng | +07:00 |
-| Paris mùa đông 2024 | +01:00 |
-| Paris mùa hè 2024 | +02:00 |
+| Vietnam in modern usage | +07:00 |
+| Paris winter 2024 | +01:00 |
+| Paris summer 2024 | +02:00 |
 
-Nếu chỉ lưu offset +01:00 cho lịch gặp mặt tại Paris, đến mùa hè bạn có thể tính lệch một giờ. Muốn giữ lịch “09:00 Paris”, hãy lưu ZoneId vùng.
+If you store only offset `+01:00` for a meeting in Paris, by summer you could be off by an hour. To maintain a "09:00 Paris" schedule, store the region `ZoneId`.
 
-**Không dựa vào chữ viết tắt mơ hồ** như CST/IST vì chúng có thể được dùng cho nhiều nơi hoặc quy ước. Dùng tên khu vực theo định dạng Area/Location hoặc một offset theo contract rõ ràng.
+**Do not rely on ambiguous abbreviations** such as CST/IST because they can apply to multiple places or conventions. Use Area/Location region names or an offset defined by a clear contract.
 
 ### ZoneId.systemDefault
 
-ZoneId.systemDefault() truy vấn timezone mặc định của JVM tại thời điểm gọi. Nó có thể khác nhau giữa máy dev, container, CI và production. Nếu dữ liệu thuộc người dùng, cửa hàng hoặc thị trường cụ thể, hãy dùng **zone của nghiệp vụ**, không âm thầm lấy zone của máy chạy server.
+`ZoneId.systemDefault()` queries the JVM's default time zone at invocation time. It may differ across dev machines, containers, CI, and production. If data belongs to a specific user, store, or market, use the **business zone** instead of silently picking up the server's zone.
 
-## 9. ZonedDateTime — local date-time với quy tắc vùng
+## 9. ZonedDateTime — Local Date-Time with Region Rules
 
-ZonedDateTime kết hợp LocalDateTime, ZoneId và một offset được xác định theo luật zone. Nhờ đó, nó gắn với một Instant cụ thể.
+`ZonedDateTime` combines `LocalDateTime`, `ZoneId`, and an offset determined by the zone rules. As a result, it maps to a specific `Instant`.
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 Instant event = Instant.parse("2024-06-01T00:00:00Z");
 ZonedDateTime inVietnam =
         event.atZone(ZoneId.of("Asia/Ho_Chi_Minh"));
@@ -253,51 +253,51 @@ ZonedDateTime inParis =
         event.atZone(ZoneId.of("Europe/Paris"));
 ~~~
 
-Cùng Instant có thể hiển thị:
+The same `Instant` can be displayed as:
 
 ~~~text
 2024-06-01T07:00+07:00[Asia/Ho_Chi_Minh]
 2024-06-01T02:00+02:00[Europe/Paris]
 ~~~
 
-Không có mâu thuẫn: đây là **hai đồng hồ cho cùng một thời điểm**.
+There is no contradiction: these are **two clocks showing the same point in time**.
 
-### withZoneSameInstant và withZoneSameLocal
+### withZoneSameInstant and withZoneSameLocal
 
-Hai phương thức trông giống nhau nhưng ngữ nghĩa khác:
+Two methods look similar but have different semantics:
 
-- withZoneSameInstant(newZone) **giữ nguyên Instant**, chuyển local fields để hiển thị theo vùng khác.
-- withZoneSameLocal(newZone) cố **giữ nguyên ngày giờ địa phương**, rồi áp dụng quy tắc vùng mới. Instant có thể thay đổi; trong DST gap local time thậm chí có thể được điều chỉnh.
+- `withZoneSameInstant(newZone)` **keeps the Instant**, adjusting the local fields for display in the other region.
+- `withZoneSameLocal(newZone)` attempts to **keep the local date and time**, then applies the new region's rules. The `Instant` may change; during a DST gap the local time may even be adjusted.
 
-Khi hiển thị log, lịch hẹn đã xác nhận hoặc event cho người ở vùng khác, phần lớn trường hợp phải giữ **same instant**. Giữ same local chỉ khi bạn thực sự muốn “cùng số trên đồng hồ ở vùng mới”.
+When displaying logs, confirmed appointments, or events to someone in another region, most cases require preserving **same instant**. Keep same local only when you genuinely want "the same digits on the clock in the new region".
 
-## 10. OffsetDateTime — ngày giờ và offset, nhưng không biết vùng địa lý
+## 10. OffsetDateTime — Date-Time and Offset, Without Knowing the Geographic Region
 
-OffsetDateTime gồm LocalDateTime + ZoneOffset. Ví dụ:
+`OffsetDateTime` consists of `LocalDateTime` + `ZoneOffset`. For example:
 
 ~~~java
-// Mảnh mã:
+// Snippet:
 OffsetDateTime received =
         OffsetDateTime.parse("2024-06-01T09:30+07:00");
 Instant actual = received.toInstant();
 ~~~
 
-actual là 2024-06-01T02:30:00Z. Timestamp API có offset là đủ xác định Instant, nhưng +07:00 **không chứng minh** dữ liệu gốc ở vùng Asia/Ho_Chi_Minh.
+`actual` is `2024-06-01T02:30:00Z`. An API timestamp with an offset is sufficient to determine the `Instant`, but `+07:00` **does not prove** the source data originated in `Asia/Ho_Chi_Minh`.
 
-| Kiểu | Ngày/giờ cục bộ | ZoneOffset | ZoneId vùng | Có thể xác định Instant? |
+| Type | Local date/time | ZoneOffset | Region ZoneId | Can determine Instant? |
 |---|---|---|---|---|
-| LocalDate | Chỉ ngày | Không | Không | Chưa |
-| LocalTime | Chỉ giờ | Không | Không | Chưa |
-| LocalDateTime | Có | Không | Không | Chưa |
-| Instant | Không lưu local fields | Không cần | Không cần | Chính nó |
-| OffsetDateTime | Có | Có | Không có tên vùng | Có |
-| ZonedDateTime | Có | Có | Có | Có |
+| LocalDate | Date only | No | No | Not yet |
+| LocalTime | Time only | No | No | Not yet |
+| LocalDateTime | Yes | No | No | Not yet |
+| Instant | Does not store local fields | Not needed | Not needed | Itself |
+| OffsetDateTime | Yes | Yes | No region name | Yes |
+| ZonedDateTime | Yes | Yes | Yes | Yes |
 
-Dùng OffsetDateTime khi API cần giữ offset được gửi kèm. Dùng ZonedDateTime khi việc tính lịch phụ thuộc **quy tắc của khu vực**. Dùng Instant khi điều quan trọng là một điểm trên timeline.
+Use `OffsetDateTime` when an API needs to preserve the offset sent with it. Use `ZonedDateTime` when schedule computation depends on **regional rules**. Use `Instant` when what matters is a point on the timeline.
 
-## 11. Ví dụ chạy được 2 — chuyển vùng và giữ gì?
+## 11. Runnable Example 2 — Changing Zones and What Is Preserved?
 
-Tạo file **SameInstantDifferentZonesDemo.java**:
+Create the file **SameInstantDifferentZonesDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -330,7 +330,7 @@ public class SameInstantDifferentZonesDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 SameInstantDifferentZonesDemo.java
@@ -349,69 +349,69 @@ sameClock=2024-06-01T07:00+02:00[Europe/Paris]
 sameClockInstant=2024-06-01T05:00:00Z
 ~~~
 
-Hàm withZoneSameInstant đổi 07:00 Việt Nam thành 02:00 Paris **vẫn cùng 00:00Z**. Hàm withZoneSameLocal giữ 07:00 trên đồng hồ Paris, biến thành 05:00Z. Đây là lỗi chuyển timezone khá phổ biến.
+`withZoneSameInstant` converts 07:00 Vietnam to 02:00 Paris **still at 00:00Z**. `withZoneSameLocal` preserves 07:00 on the Paris clock, turning it into `05:00Z`. This is a fairly common time zone conversion bug.
 
-## 12. DST: có những giờ địa phương không tồn tại hoặc xuất hiện hai lần
+## 12. DST: Some Local Times Do Not Exist or Occur Twice
 
-DST (*Daylight Saving Time*) là chính sách đổi offset của một số vùng theo mùa. Không phải nơi nào cũng áp dụng và luật có thể đổi theo năm.
+DST (*Daylight Saving Time*) is a policy of changing offsets seasonally in some regions. Not every place uses it, and rules can change from year to year.
 
-### Gap: đồng hồ nhảy tới trước
+### Gap: The Clock Jumps Forward
 
-Ở Europe/Paris, ngày 31/03/2024:
+In `Europe/Paris`, on 31/03/2024:
 
 ~~~text
 01:59:59 +01:00
   -> 03:00:00 +02:00
 
-LocalDateTime 2024-03-31T02:30 không tồn tại tại Paris.
+LocalDateTime 2024-03-31T02:30 does not exist in Paris.
 ~~~
 
-LocalDateTime.of(2024,3,31,2,30) **tự nó hợp lệ** vì ngày và các trường đồng hồ hợp lệ. Nhưng khi gắn với ZoneId Europe/Paris, **không có offset hợp lệ** cho 02:30.
+`LocalDateTime.of(2024,3,31,2,30)` is **valid on its own** because the date and clock fields are valid. However, when combined with `ZoneId` `Europe/Paris`, there is **no valid offset** for 02:30.
 
-### Overlap: đồng hồ quay lại
+### Overlap: The Clock Falls Back
 
-Ở Europe/Paris, ngày 27/10/2024:
+In `Europe/Paris`, on 27/10/2024:
 
 ~~~text
 02:59:59 +02:00
   -> 02:00:00 +01:00
 
-LocalDateTime 2024-10-27T02:30 xảy ra hai lần:
+LocalDateTime 2024-10-27T02:30 occurs twice:
 02:30 +02:00 -> Instant 2024-10-27T00:30:00Z
 02:30 +01:00 -> Instant 2024-10-27T01:30:00Z
 ~~~
 
-Với overlap, chỉ có local date-time + ZoneId vẫn chưa đủ để xác định **lần thứ nhất hay thứ hai** nếu ứng dụng cần chọn chính xác.
+During an overlap, local date-time + `ZoneId` alone is still not enough to determine **the first or second occurrence** if the application must pick precisely.
 
-### Quy tắc mặc định của atZone
+### Default Rules of atZone
 
-Java ZonedDateTime có cách giải quyết thuận tiện:
+Java's `ZonedDateTime` provides convenient default resolution:
 
-- Bình thường: local date-time có một offset hợp lệ.
-- Gap: atZone tự đưa local time tiến lên theo độ dài gap; ví dụ 02:30 thành 03:30 tại Paris.
-- Overlap: khi tạo một ZonedDateTime từ LocalDateTime, thường chọn offset sớm hơn (mùa hè +02:00 trong ví dụ), trừ khi có offset hợp lệ được ưu tiên trong các thao tác phù hợp.
+- Normal: the local date-time has one valid offset.
+- Gap: `atZone` automatically advances the local time by the gap length; e.g., 02:30 becomes 03:30 in Paris.
+- Overlap: when creating a `ZonedDateTime` from a `LocalDateTime`, it normally selects the earlier offset (summer `+02:00` in the example), unless a preferred valid offset is specified in appropriate operations.
 
-**Đừng coi hành vi tự điều chỉnh là quyết định nghiệp vụ đã được người dùng đồng ý.** Với ứng dụng đặt lịch, cần biết có dời cuộc hẹn trong gap hay từ chối và có cần người dùng chọn lần thứ mấy trong overlap.
+**Do not treat automatic adjustment behavior as a user-approved business decision.** For scheduling apps, you must decide whether to move an appointment in a gap or reject it, and whether to ask the user which occurrence to pick during an overlap.
 
-## 13. ZoneRules và việc kiểm tra hợp lệ
+## 13. ZoneRules and Validity Checking
 
-ZoneId.getRules().getValidOffsets(localDateTime) cho biết số offset hợp lệ:
+`ZoneId.getRules().getValidOffsets(localDateTime)` reports the valid offsets:
 
-| Số offset | Ý nghĩa | Hành động gợi ý |
+| Number of offsets | Meaning | Suggested action |
 |---:|---|---|
-| 0 | Gap, giờ địa phương không tồn tại | Chặn hoặc giải quyết theo chính sách |
-| 1 | Một giờ hợp lệ bình thường | Có thể lấy offset đó |
-| 2 | Overlap, giờ được lặp lại | Chọn offset trước/sau rõ ràng |
+| 0 | Gap, local time does not exist | Block or resolve per policy |
+| 1 | Normal valid time | Can use that offset |
+| 2 | Overlap, time is repeated | Explicitly choose earlier/later offset |
 
-Có thể dùng ZoneRules.getTransition(localDateTime) để phân tích trường hợp gap/overlap và ZoneRules.isValidOffset để kiểm tra offset do API nhận vào.
+You can use `ZoneRules.getTransition(localDateTime)` to inspect gap/overlap cases and `ZoneRules.isValidOffset` to validate an offset received from an API.
 
-**ZonedDateTime.ofStrict(local,offset,zone)** chỉ chấp nhận offset hợp lệ với local time trong zone; ném DateTimeException nếu không hợp lệ. Với overlap, dùng withEarlierOffsetAtOverlap hoặc withLaterOffsetAtOverlap để chọn lần mong muốn.
+**`ZonedDateTime.ofStrict(local,offset,zone)`** accepts only an offset that is valid for the local time in that zone; it throws `DateTimeException` if invalid. For overlaps, use `withEarlierOffsetAtOverlap` or `withLaterOffsetAtOverlap` to choose the desired occurrence.
 
-Với dữ liệu lịch đã xác nhận, có thể lưu cả Instant được chọn và ZoneId để phân biệt **mốc thực tế đã chốt** với **cách người dùng đặt lịch**.
+For confirmed calendar entries, you can store both the selected `Instant` and `ZoneId` to distinguish **the finalized actual moment** from **how the user booked the schedule**.
 
-## 14. Ví dụ chạy được 3 — gap và overlap tại Paris
+## 14. Runnable Example 3 — Gap and Overlap in Paris
 
-Tạo file **DstGapOverlapDemo.java**:
+Create the file **DstGapOverlapDemo.java**:
 
 ~~~java
 import java.time.DateTimeException;
@@ -460,7 +460,7 @@ public class DstGapOverlapDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 DstGapOverlapDemo.java
@@ -481,46 +481,46 @@ later.instant=2024-10-27T01:30:00Z
 between.minutes=60
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-1. Gap không có offset hợp lệ; atZone tự điều chỉnh đến 03:30+02:00, trong khi ofStrict từ chối.
-2. Overlap có đúng hai offset; hai cách hiểu 02:30 cách nhau 60 phút trên timeline.
-3. withLaterOffsetAtOverlap chuyển từ lần đầu +02:00 sang lần sau +01:00, **không sửa giờ địa phương 02:30**.
-4. Các ngày 2024 được chọn vì có quy tắc lịch sử đã biết; đừng mặc định DST tương lai luôn theo đúng mẫu này.
+1. A gap has no valid offset; `atZone` automatically adjusts to `03:30+02:00`, whereas `ofStrict` rejects it.
+2. An overlap has exactly two offsets; the two interpretations of 02:30 are 60 minutes apart on the timeline.
+3. `withLaterOffsetAtOverlap` switches from the first occurrence `+02:00` to the second `+01:00`, **without changing the local time `02:30`**.
+4. The 2024 dates were chosen because their historical rules are known; do not assume future DST transitions will always follow the same pattern.
 
-## 15. Period và Duration: một ngày lịch không nhất thiết dài 24 giờ
+## 15. Period and Duration: A Calendar Day Is Not Necessarily 24 Hours Long
 
-Trong java.time có hai ý nghĩa khác nhau:
+In `java.time`, there are two distinct concepts:
 
-- **Period**: khoảng cách theo **năm, tháng, ngày của lịch**, phù hợp với “cộng một ngày lịch”, ngày kỷ niệm, chu kỳ theo calendar.
-- **Duration**: khoảng thời gian thực tính theo **giây/nanosecond**, phù hợp “90 phút nữa”, deadline, elapsed time.
+- **Period**: distance in **calendar years, months, days**, suitable for "add a calendar day", anniversaries, and calendar-based cycles.
+- **Duration**: physical duration measured in **seconds/nanoseconds**, suitable for "in 90 minutes", deadlines, and elapsed time.
 
-Xét Paris ngày trước đợt đổi giờ mùa xuân:
+Consider Paris on the day before the spring clock change:
 
 ~~~text
 2024-03-30T12:00+01:00[Europe/Paris] = 11:00Z
 
 plusDays(1):
 2024-03-31T12:00+02:00[Europe/Paris] = 10:00Z
-=> elapsed time 23 giờ.
+=> elapsed time 23 hours.
 
 plusHours(24):
 2024-03-31T13:00+02:00[Europe/Paris] = 11:00Z
-=> elapsed time đúng 24 giờ.
+=> elapsed time exactly 24 hours.
 ~~~
 
-Vì đổi offset, cộng một ngày lịch và cộng 24 giờ không luôn ra cùng local time. Ở mùa thu, một ngày theo đồng hồ địa phương có thể dài 25 giờ.
+Because of the offset change, adding one calendar day and adding 24 hours do not always yield the same local time. In autumn, a local wall-clock day can be 25 hours long.
 
-**Quy tắc nghiệp vụ:**
+**Business rules:**
 
-- “Họp đúng 09:00 mỗi ngày” cần calendar scheduling + ZoneId + giải quyết DST.
-- “Token hết hạn sau đúng 24 giờ” nên cộng Duration lên Instant.
-- “Đến hết ngày 31/3 tại Paris” cần diễn giải LocalDate theo zone và xác định ranh giới ngày theo chính sách.
-- Duration.between(LocalDateTimeA, LocalDateTimeB) không đủ để đo elapsed time **qua DST** vì không có ZoneId.
+- "Meet at 09:00 every day" needs calendar scheduling + `ZoneId` + DST resolution.
+- "Token expires after exactly 24 hours" should add a `Duration` to an `Instant`.
+- "Until the end of March 31 in Paris" requires interpreting `LocalDate` in the zone and defining day boundaries by policy.
+- `Duration.between(LocalDateTimeA, LocalDateTimeB)` is insufficient to measure elapsed time **across DST** because it lacks a `ZoneId`.
 
-## 16. Ví dụ chạy được 4 — cộng ngày và cộng giờ qua DST
+## 16. Runnable Example 4 — Adding Days vs Adding Hours Across DST
 
-Tạo file **CalendarVsTimelineDemo.java**:
+Create the file **CalendarVsTimelineDemo.java**:
 
 ~~~java
 import java.time.Duration;
@@ -562,7 +562,7 @@ public class CalendarVsTimelineDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 CalendarVsTimelineDemo.java
@@ -581,14 +581,14 @@ period=P1D
 fall.elapsedHours=25
 ~~~
 
-Period.between của hai LocalDate là P1D, bất kể thời gian thực giữa hai ngày theo vùng là 23, 24 hay 25 giờ. Hãy chọn Period và Duration theo **ý nghĩa** chứ không chỉ theo kiểu dữ liệu đầu vào.
+`Period.between` for two `LocalDate`s is `P1D`, regardless of whether the actual elapsed time between those two days in a region is 23, 24, or 25 hours. Choose `Period` and `Duration` based on **meaning**, not just the input data type.
 
-## 17. Clock — thay thế phụ thuộc thời gian thật trong test
+## 17. Clock — Replacing Real-Time Dependencies in Tests
 
-Instant.now() và ZonedDateTime.now() lấy thời điểm hiện tại nên chạy lại có thể cho kết quả khác. **Clock** giúp đưa nguồn thời gian vào API và tạo test deterministic.
+`Instant.now()` and `ZonedDateTime.now()` read the current time, so rerunning can produce different results. **`Clock`** lets you inject a time source into APIs and write deterministic tests.
 
 ~~~java
-// Mảnh mã, cần import java.time.*.
+// Snippet; requires import java.time.*.
 Clock clock = Clock.fixed(
         Instant.parse("2024-12-01T00:00:00Z"),
         ZoneId.of("Asia/Ho_Chi_Minh")
@@ -597,17 +597,17 @@ Instant now = Instant.now(clock);
 LocalDate today = LocalDate.now(clock);
 ~~~
 
-- Clock.fixed giữ nguyên Instant trong mọi lần truy vấn, phù hợp unit test.
-- LocalDate.now(clock) dùng ZoneId của Clock để quyết định ngày địa phương.
-- Instant.now(clock) dùng Instant của Clock, không cần ZoneId để biểu diễn timeline.
-- Clock.systemUTC() vẫn là đồng hồ thời gian thực; **không giống Clock.fixed**.
-- Trong service, nhận Clock/ZoneId qua constructor hoặc dependency injection giúp test được logic mà không đổi đồng hồ của máy.
+- `Clock.fixed` keeps the `Instant` constant across all queries, suitable for unit tests.
+- `LocalDate.now(clock)` uses the `Clock`'s `ZoneId` to determine the local date.
+- `Instant.now(clock)` uses the `Clock`'s `Instant` and needs no `ZoneId` to represent the timeline.
+- `Clock.systemUTC()` is still a real-time clock; **not the same as `Clock.fixed`**.
+- In services, accepting `Clock`/`ZoneId` via constructor or dependency injection lets you test logic without changing the machine's clock.
 
-Với deadline, lưu Instant, tính qua Duration rồi đối chiếu Instant.now(clock). Với lịch định kỳ, dùng local time + zone và một bộ lập lịch hiểu DST.
+For deadlines, store an `Instant`, compute using `Duration`, and compare against `Instant.now(clock)`. For recurring schedules, use local time + zone and a DST-aware scheduler.
 
-## 18. Ví dụ chạy được 5 — sự kiện hết hạn và lịch hẹn
+## 18. Runnable Example 5 — Expiration Events and Appointments
 
-Tạo file **SchedulingWithClockDemo.java**:
+Create the file **SchedulingWithClockDemo.java**:
 
 ~~~java
 import java.time.Clock;
@@ -647,7 +647,7 @@ public class SchedulingWithClockDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 SchedulingWithClockDemo.java
@@ -665,34 +665,34 @@ booking.instant=2024-12-02T02:00:00Z
 booking.paris=2024-12-02T03:00+01:00[Europe/Paris]
 ~~~
 
-Bài toán có **hai loại thời gian**. Hết hạn sau 90 phút là Duration tính từ Instant. Lịch hẹn 09:00 ngày 02/12 theo đồng hồ Việt Nam cần ZoneId trước khi trở thành Instant. Khi hiển thị cho người ở Paris, chuyển **cùng Instant** và nhận 03:00 theo giờ Paris mùa đông.
+The scenario involves **two kinds of time**. Expiration after 90 minutes is a `Duration` added to an `Instant`. The appointment at 09:00 on 02/12 on Vietnam's clock needs a `ZoneId` before becoming an `Instant`. When displaying for someone in Paris, convert preserving **same instant** and obtain 03:00 winter Paris time.
 
-## 19. Parse ISO-8601: chuỗi có đủ thông tin chưa?
+## 19. Parsing ISO-8601: Does the String Contain Enough Information?
 
-| Chuỗi | Kiểu parse phù hợp | Có đủ để biết Instant? |
+| String | Appropriate parse type | Enough to know Instant? |
 |---|---|---|
-| 2024-06-01 | LocalDate.parse | Không |
-| 09:30 | LocalTime.parse | Không |
-| 2024-06-01T09:30 | LocalDateTime.parse | Không |
-| 2024-06-01T09:30+07:00 | OffsetDateTime.parse | Có |
-| 2024-06-01T02:30:00Z | Instant.parse | Có |
-| 2024-06-01T09:30+07:00[Asia/Ho_Chi_Minh] | ZonedDateTime.parse | Có |
+| 2024-06-01 | LocalDate.parse | No |
+| 09:30 | LocalTime.parse | No |
+| 2024-06-01T09:30 | LocalDateTime.parse | No |
+| 2024-06-01T09:30+07:00 | OffsetDateTime.parse | Yes |
+| 2024-06-01T02:30:00Z | Instant.parse | Yes |
+| 2024-06-01T09:30+07:00[Asia/Ho_Chi_Minh] | ZonedDateTime.parse | Yes |
 
-**Đừng mặc định chuỗi thiếu offset/zone là UTC.** Nó có thể là dữ liệu đồng hồ người dùng theo một vùng do API quy định, nhưng một chuỗi đơn thuần không tự nói điều đó.
+**Do not assume a string lacking offset/zone is UTC.** It may be user wall-clock data in a region defined by the API, though a bare string does not state that on its own.
 
 ### DateTimeFormatter
 
-DateTimeFormatter có các formatter ISO tiêu chuẩn và pattern tùy biến. Formatter immutable và thread-safe, thường có thể tái sử dụng.
+`DateTimeFormatter` provides standard ISO formatters and custom patterns. Formatters are immutable and thread-safe, and can usually be reused.
 
-Nếu format chỉ in uuuu-MM-dd HH:mm mà không có offset/zone, dữ liệu được truyền **mất thông tin về Instant**. Nên phân biệt pattern cho offset và zone trong hệ thống. Parsing thành một LocalDateTime hợp lệ chưa xác nhận mốc đó hợp lệ tại ZoneId trong kỳ DST: kiểm tra rules sau khi biết zone.
+If a format prints only `uuuu-MM-dd HH:mm` without offset/zone, the transmitted data **loses Instant information**. Distinguish patterns for offsets and zones across the system. Parsing into a valid `LocalDateTime` does not confirm that point is valid in a `ZoneId` during DST: check the rules once the zone is known.
 
-### OffsetDateTime so với ZonedDateTime trong API
+### OffsetDateTime vs ZonedDateTime in APIs
 
-OffsetDateTime lưu offset +07:00 nhận từ client; điều đó đủ quy về Instant, nhưng **không biết thành phố/vùng**. ZonedDateTime có ZoneId và offset; dùng khi cần giữ ngữ cảnh múi giờ địa lý. Đừng tự suy luận rằng +07:00 là Asia/Ho_Chi_Minh nếu contract không nói như vậy.
+`OffsetDateTime` stores an offset `+07:00` received from a client; that suffices to resolve to an `Instant`, yet **does not identify a city/region**. `ZonedDateTime` has both `ZoneId` and offset; use it when geographic time zone context must be retained. Do not infer that `+07:00` means `Asia/Ho_Chi_Minh` unless the contract explicitly says so.
 
-## 20. Ví dụ chạy được 6 — parse đúng loại thông tin
+## 20. Runnable Example 6 — Parsing the Right Kind of Information
 
-Tạo file **TimeParsingDemo.java**:
+Create the file **TimeParsingDemo.java**:
 
 ~~~java
 import java.time.Instant;
@@ -732,7 +732,7 @@ public class TimeParsingDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~text
 javac --release 17 TimeParsingDemo.java
@@ -752,158 +752,158 @@ zone=Asia/Ho_Chi_Minh
 explicit.instant=2024-06-01T02:30:00Z
 ~~~
 
-Hai đối tượng OffsetDateTime và ZonedDateTime quy về cùng Instant trong ví dụ này. Nhưng chỉ ZonedDateTime còn biết tên vùng địa lý để áp dụng quy tắc múi giờ với **những local date-time khác**.
+Both `OffsetDateTime` and `ZonedDateTime` resolve to the same `Instant` in this example. However, only `ZonedDateTime` still knows the geographic region name to apply time zone rules for **other local date-times**.
 
-## 21. Thiết kế dữ liệu thời gian trong ứng dụng
+## 21. Designing Time Data in Applications
 
-| Nghiệp vụ | Biểu diễn gợi ý | Lý do |
+| Business case | Recommended representation | Reason |
 |---|---|---|
-| Ngày sinh, ngày kỷ niệm | LocalDate | Không ép ngày lịch thành timestamp |
-| Giờ cửa hàng mở mỗi ngày | LocalTime + ZoneId + lịch | Không phải một mốc UTC cố định |
-| Cuộc hẹn một lần, đã chọn thời điểm | Instant; có thể giữ ZoneId gốc | Khôi phục mốc thực tế và ngữ cảnh |
-| Người dùng đang chọn 02:30 vào ngày DST overlap | LocalDateTime + ZoneId + lựa chọn offset | Cần phân biệt hai lần đồng hồ |
-| Lịch họp hằng tuần tại Paris | DayOfWeek + LocalTime + ZoneId + DST policy | UTC offset thay đổi theo thời gian |
-| Timestamp event/log | Instant | So sánh độc lập khu vực |
-| Hết hạn sau 90 phút | Instant + Duration | Đo thời lượng thực |
-| Đến hết ngày thị trường | LocalDate + ZoneId + cutoff policy | Phụ thuộc ngày địa phương |
-| Báo cáo theo ngày tại cửa hàng | Group các Instant sang LocalDate trong ZoneId của cửa hàng | UTC day khác business day |
-| Payload API có offset cụ thể | OffsetDateTime hoặc Instant | Có mốc timeline, chưa chắc có tên vùng |
+| Birth date, anniversary | LocalDate | Do not force a calendar date into a timestamp |
+| Daily store opening hours | LocalTime + ZoneId + schedule | Not a fixed UTC point |
+| One-time appointment, chosen moment | Instant; may also keep original ZoneId | Recovers the actual instant and context |
+| User selecting 02:30 on a DST overlap day | LocalDateTime + ZoneId + offset choice | Must distinguish the two clock occurrences |
+| Weekly meeting in Paris | DayOfWeek + LocalTime + ZoneId + DST policy | UTC offset changes over time |
+| Event/log timestamp | Instant | Region-independent comparison |
+| Expires after 90 minutes | Instant + Duration | Measures actual elapsed duration |
+| Until end of market day | LocalDate + ZoneId + cutoff policy | Depends on local date |
+| Daily store report | Group Instants to LocalDate in the store's ZoneId | UTC day differs from business day |
+| API payload with explicit offset | OffsetDateTime or Instant | Has timeline moment, may lack region name |
 
-**Có thể cần lưu đồng thời nhiều trường:** Instant dùng xác nhận sự kiện đã chọn, LocalDateTime/ZoneId dùng tái hiện đúng cách người dùng đặt lịch. Nếu lưu nhiều biểu diễn, hệ thống cần quy tắc cập nhật để chúng không mâu thuẫn.
+**Multiple fields may need to be stored together:** `Instant` confirms the selected event, while `LocalDateTime`/`ZoneId` reconstructs exactly how the user scheduled it. If storing multiple representations, the system needs update rules so they stay consistent.
 
-### JSON, SQL và driver
+### JSON, SQL, and Drivers
 
-- Khi gửi Instant, dùng chuỗi ISO với Z hoặc epoch với đơn vị rõ.
-- Khi gửi lịch hẹn địa phương, truyền local date-time và ZoneId riêng nếu muốn bảo toàn quy tắc vùng.
-- SQL TIMESTAMP và TIMESTAMP WITH TIME ZONE không nhất thiết lưu cùng dữ liệu ở mọi DB; nhiều hệ chuẩn hóa mốc và không lưu tên ZoneId gốc. Kiểm tra database/driver thực tế.
-- JSON serializer có thể giữ Instant nhưng bỏ ZoneId; cần round-trip test nếu cần vùng lịch để chạy lịch tương lai.
-- Không coi một số epoch đơn vị mili giây là giây, hoặc lưu nanosecond rồi giả định DB giữ đủ độ chính xác.
+- When sending an `Instant`, use an ISO string with `Z` or an epoch with an explicit unit.
+- When sending a local appointment, pass the local date-time and `ZoneId` separately if you want to preserve region rules.
+- SQL `TIMESTAMP` and `TIMESTAMP WITH TIME ZONE` do not necessarily store the same data across all DBs; many normalize the instant and drop the original `ZoneId` name. Check your actual database and driver.
+- A JSON serializer might keep the `Instant` while dropping `ZoneId`; write round-trip tests if the region is needed for future scheduling.
+- Do not treat an epoch millisecond number as seconds, or store nanoseconds while assuming the DB keeps full precision.
 
-## 22. Những lỗi phổ biến
+## 22. Common Mistakes
 
-### 22.1. Lưu LocalDateTime.now() như UTC timestamp
+### 22.1. Storing LocalDateTime.now() as a UTC Timestamp
 
-LocalDateTime.now() lấy ngày giờ theo zone mặc định của runtime, nhưng giá trị trả **không mang zone**. Nếu server chạy ở Việt Nam và DB/app khác ngầm hiểu UTC, timestamp có thể bị dịch bảy giờ. Với event timestamp, dùng Instant hoặc kiểu DB có contract rõ ràng.
+`LocalDateTime.now()` reads date and time in the runtime's default zone, yet the returned value **carries no zone**. If the server runs in Vietnam and another DB/app implicitly assumes UTC, timestamps can shift by seven hours. For event timestamps, use `Instant` or a DB type with an explicit contract.
 
-### 22.2. Đổi từ Việt Nam sang Paris bằng cộng/trừ số giờ cố định
+### 22.2. Converting Vietnam to Paris by Adding/Subtracting a Fixed Number of Hours
 
-Paris có thể ở UTC+1 mùa đông và UTC+2 mùa hè. Không viết vietnam.plusHours(-6) để đổi cho mọi ngày. Hãy chuyển cùng Instant sang ZoneId khác.
+Paris can be UTC+1 in winter and UTC+2 in summer. Do not write `vietnam.plusHours(-6)` to convert every date. Convert preserving the same `Instant` to the other `ZoneId`.
 
-### 22.3. Coi ZoneOffset như ZoneId địa lý
+### 22.3. Treating ZoneOffset Like a Geographic ZoneId
 
-+01:00 là chênh lệch; Europe/Paris có lịch đổi offset. Không lưu +01:00 thay cho Europe/Paris nếu muốn lịch cố định theo giờ vùng.
+`+01:00` is an offset; `Europe/Paris` has an offset-change schedule. Do not store `+01:00` instead of `Europe/Paris` if you want a schedule fixed to regional time.
 
-### 22.4. Giả định local time luôn hợp lệ và duy nhất
+### 22.4. Assuming Local Time Is Always Valid and Unique
 
-Khi DST gap, không có Instant đúng với một local time; khi overlap có hai Instant. Cần chính sách, kiểm tra ZoneRules và lưu lựa chọn.
+During a DST gap, no `Instant` matches a local time; during an overlap, two `Instant`s match. You need a policy, `ZoneRules` checks, and persistence of the chosen option.
 
-### 22.5. Cộng 24 giờ cho một ngày lịch
+### 22.5. Adding 24 Hours for One Calendar Day
 
-Qua DST, plusDays(1) và plusHours(24) có thể khác nhau. Chọn calendar arithmetic nếu nghiệp vụ cần cùng giờ địa phương, chọn elapsed Duration nếu cần đủ số giây.
+Across DST, `plusDays(1)` and `plusHours(24)` can differ. Choose calendar arithmetic if the business domain requires the same local time, or elapsed `Duration` if it requires an exact number of seconds.
 
-### 22.6. So sánh LocalDateTime của hai vùng như một timeline
+### 22.6. Comparing LocalDateTime Values from Two Regions as a Timeline
 
-Nếu a và b là local date-time ở các vùng khác nhau, a.isBefore(b) chỉ so các trường lịch, không quyết định event thật nào xảy ra trước. Khi đã biết ZoneId/offset, chuyển sang Instant trước khi so.
+If `a` and `b` are local date-times in different regions, `a.isBefore(b)` compares only calendar fields and does not determine which real event occurred first. Once `ZoneId`/offset is known, convert to `Instant` before comparing.
 
-### 22.7. Dùng systemDefault cho người dùng
+### 22.7. Using systemDefault for Users
 
-ZoneId.systemDefault() trả zone của JVM, không nhất thiết zone của khách hàng. Service, container và CI có thể cấu hình khác nhau. Truyền ZoneId/Clock tường minh.
+`ZoneId.systemDefault()` returns the JVM's zone, not necessarily the customer's zone. Services, containers, and CI may be configured differently. Pass `ZoneId`/`Clock` explicitly.
 
-### 22.8. Không lưu zone của lịch lặp
+### 22.8. Omitting the Zone of a Recurring Schedule
 
-Một Instant cho lịch họp đầu tiên không đủ diễn đạt quy tắc “09:00 mỗi thứ Hai Paris”. Lưu giờ địa phương, quy tắc lịch, ZoneId và chính sách DST; tính các Instant cho từng lần.
+A single `Instant` for the first meeting cannot express "09:00 every Monday in Paris". Store local time, recurrence rules, `ZoneId`, and DST policy; compute the `Instant` for each occurrence.
 
-### 22.9. Coi tzdb tương lai bất biến
+### 22.9. Assuming Future tzdb Rules Are Immutable
 
-Chính quyền có thể thay đổi quy định timezone. Các bản JDK/tzdb mới có thể thay đổi offset dự đoán cho lịch tương lai. Với lịch đặt trước lâu dài, cần chính sách tính lại/đối chiếu mốc đã chốt.
+Governments can change time zone regulations. Newer JDK/tzdb releases can alter predicted offsets for future schedules. For long-term advance bookings, establish a policy to recompute or reconcile confirmed moments.
 
-### 22.10. Dùng Instant để giải thích mọi loại ngày giờ
+### 22.10. Using Instant to Explain Every Kind of Date and Time
 
-Instant mô tả timeline, không thay được LocalDate ngày sinh hoặc LocalTime giờ mở cửa. Bản thân Instant không giữ ngữ cảnh địa phương. Ngược lại, LocalDateTime không đủ để làm event timestamp toàn cầu.
+`Instant` describes the timeline and cannot replace `LocalDate` for a birth date or `LocalTime` for opening hours. `Instant` itself retains no local context. Conversely, `LocalDateTime` is insufficient as a global event timestamp.
 
-### 22.11. Đo Duration từ hai LocalDateTime qua DST
+### 22.11. Measuring Duration Between Two LocalDateTimes Across DST
 
-LocalDateTime không chứa luật múi giờ; phép đo local không phải elapsed time trên timeline khi đổi offset. Dùng Instant hoặc zoned date-time đã resolve.
+`LocalDateTime` carries no time zone rules; local measurement is not timeline elapsed time across an offset change. Use `Instant` or resolved zoned date-times.
 
-### 22.12. Dùng clock thật trong test logic thời gian
+### 22.12. Using the Real Clock in Time-Logic Tests
 
-Gọi Instant.now() nhiều lần có thể gây test phụ thuộc thời gian thực, đổi ngày hoặc deadline. Dùng Clock.fixed và zone được chọn rõ cho unit test.
+Calling `Instant.now()` repeatedly can make tests depend on execution time, date rollovers, or deadlines. Use `Clock.fixed` and an explicitly chosen zone for unit tests.
 
-### 22.13. Coi múi giờ là chuyện format
+### 22.13. Treating Time Zones as Purely a Formatting Issue
 
-Chuyển từ LocalDateTime sang Instant đòi quyết định **đúng zone/offset và DST**; chỉ chỉnh pattern hiển thị không tạo được thông tin thiếu.
+Converting from `LocalDateTime` to `Instant` requires deciding **the exact zone/offset and DST handling**; merely tweaking a display pattern cannot supply missing information.
 
-### 22.14. Hiểu nhầm chi tiết leap second và độ chính xác
+### 22.14. Misunderstanding Leap-Second Details and Precision
 
-Instant dựa trên Java Time-Scale, có các chi tiết mô hình UTC-SLS và leap seconds; đừng đồng nhất mọi tính toán vật lý với một “đồng hồ UTC lý tưởng”. Với ứng dụng thông thường ISO Instant có Z là đủ, nhưng các hệ thống đo đạc/đồng bộ clock cần thêm chính sách và kiến thức nguồn thời gian.
+`Instant` is based on the Java Time-Scale, which involves UTC-SLS and leap-second modeling details; do not equate every physical calculation with an "ideal UTC clock". For typical applications an ISO `Instant` with `Z` is sufficient, whereas metrology/clock-synchronization systems require additional policies and time-source knowledge.
 
-## 23. Checklist kiểm thử
+## 23. Testing Checklist
 
-1. Dùng Clock.fixed để có mốc hiện tại cố định và deterministic.
-2. Chọn ZoneId.of(...) tường minh, không phụ thuộc timezone của máy chạy.
-3. Kiểm tra một Instant hiển thị ở nhiều zone mà vẫn toInstant() bằng nhau.
-4. Kiểm tra một LocalDateTime khi gắn hai zone cho Instant khác nhau.
-5. Test gap bằng ZoneRules.getValidOffsets trả rỗng và áp dụng chính sách nghiệp vụ.
-6. Test overlap bằng hai offset hợp lệ và hai Instant khác nhau.
-7. Test plusDays và plusHours qua 23/25 giờ DST.
-8. Test parse payload có offset/ZoneId và payload thiếu zone theo contract API.
-9. Test lưu/đọc DB/JSON về unit epoch, độ chính xác mili/nanosecond và ZoneId.
-10. Test lịch tương lai khi tzdb được cập nhật và kỳ vọng DST policy không đổi.
+1. Use `Clock.fixed` for a constant, deterministic current time.
+2. Specify `ZoneId.of(...)` explicitly rather than depending on the host machine's time zone.
+3. Verify an `Instant` displayed in multiple zones still has equal `toInstant()`.
+4. Verify a `LocalDateTime` yields different `Instant`s when attached to two zones.
+5. Test gaps where `ZoneRules.getValidOffsets` returns empty and apply the business policy.
+6. Test overlaps with two valid offsets and two distinct `Instant`s.
+7. Test `plusDays` and `plusHours` across 23-hour and 25-hour DST days.
+8. Test parsing payloads with offset/`ZoneId` and payloads missing a zone according to the API contract.
+9. Test DB/JSON persistence and retrieval for epoch units, millisecond/nanosecond precision, and `ZoneId`.
+10. Test future schedules when tzdb is updated and verify that DST policy expectations still hold.
 
-## 24. Bài tập và đáp án
+## 24. Exercises and Answers
 
-**Bài 1:** Hệ thống lưu ngày sinh 2001-05-03. Nên dùng Instant hay LocalDate?
+**Exercise 1:** A system stores birth date `2001-05-03`. Should it use `Instant` or `LocalDate`?
 
-*Đáp án:* LocalDate. Ngày sinh là ngày theo lịch, không nhất thiết có thời điểm tuyệt đối.
+*Answer:* `LocalDate`. A birth date is a calendar date, without necessarily having an absolute point in time.
 
-**Bài 2:** Cùng Instant 2024-06-01T00:00Z, Việt Nam và Paris hiển thị mấy giờ?
+**Exercise 2:** For the same `Instant` `2024-06-01T00:00Z`, what times do Vietnam and Paris display?
 
-*Đáp án:* 07:00+07:00 ở Việt Nam và 02:00+02:00 tại Paris (mùa hè 2024).
+*Answer:* `07:00+07:00` in Vietnam and `02:00+02:00` in Paris (summer 2024).
 
-**Bài 3:** Có thể coi ZoneOffset.of("+01:00") tương đương Europe/Paris không?
+**Exercise 3:** Can `ZoneOffset.of("+01:00")` be treated as equivalent to `Europe/Paris`?
 
-*Đáp án:* Không cho mọi ngày. Offset cố định không biết quy tắc DST của vùng.
+*Answer:* Not for all dates. A fixed offset knows nothing about the region's DST rules.
 
-**Bài 4:** LocalDateTime 2024-03-31T02:30 ở Paris có hợp lệ không?
+**Exercise 4:** Is `LocalDateTime` `2024-03-31T02:30` valid in Paris?
 
-*Đáp án:* Bản thân LocalDateTime hợp lệ, nhưng không có offset hợp lệ theo zone Europe/Paris lúc đó (gap). atZone mặc định chuyển thành 03:30; một hệ thống đặt lịch cần quyết định chính sách chấp nhận hay từ chối.
+*Answer:* `LocalDateTime` itself is valid, but it has no valid offset in the `Europe/Paris` zone at that time (a gap). `atZone` defaults to `03:30`; a booking system must decide a policy to accept or reject it.
 
-**Bài 5:** LocalDateTime 2024-10-27T02:30 ở Paris tương ứng mấy Instant?
+**Exercise 5:** How many `Instant`s does `LocalDateTime` `2024-10-27T02:30` in Paris correspond to?
 
-*Đáp án:* Hai: 00:30Z với +02:00, và 01:30Z với +01:00.
+*Answer:* Two: `00:30Z` with `+02:00`, and `01:30Z` with `+01:00`.
 
-**Bài 6:** Tại sao cộng 1 ngày có thể khác cộng 24 giờ?
+**Exercise 6:** Why can adding 1 day differ from adding 24 hours?
 
-*Đáp án:* Một ngày theo calendar có thể dài 23/25 giờ thực ở vùng đổi DST, trong khi 24 giờ timeline luôn là 24 giờ.
+*Answer:* A calendar day can be 23 or 25 actual hours long in a DST transition region, whereas 24 timeline hours are always 24 hours.
 
-**Bài 7:** Khi client gửi "2024-06-01T09:30" mà không có offset, server có thể tự hiểu UTC không?
+**Exercise 7:** When a client sends `"2024-06-01T09:30"` without an offset, can the server assume UTC?
 
-*Đáp án:* Không, trừ khi contract API quy định rõ. Nó chỉ là LocalDateTime; cần zone/offset trước khi quy về Instant.
+*Answer:* No, unless explicitly defined by the API contract. It is only a `LocalDateTime`; a zone/offset is required before resolving to an `Instant`.
 
-**Bài 8:** Khi xác thực token hết hạn sau 90 phút, nên dùng LocalDateTime.now hay Instant.now(clock)?
+**Exercise 8:** When validating a token that expires after 90 minutes, should you use `LocalDateTime.now` or `Instant.now(clock)`?
 
-*Đáp án:* Instant.now(clock) và cộng Duration.ofMinutes(90) diễn đạt deadline tuyệt đối rõ hơn.
+*Answer:* `Instant.now(clock)` plus `Duration.ofMinutes(90)` expresses an absolute deadline much more clearly.
 
-**Bài 9:** Khi đổi múi giờ để hiển thị một event, nên dùng withZoneSameInstant hay withZoneSameLocal?
+**Exercise 9:** When changing time zones to display an event, should you use `withZoneSameInstant` or `withZoneSameLocal`?
 
-*Đáp án:* withZoneSameInstant để giữ mốc timeline đã xảy ra.
+*Answer:* `withZoneSameInstant` to preserve the timeline instant at which the event occurred.
 
-**Bài 10:** Tại sao phải test giờ mùa thu hai lần?
+**Exercise 10:** Why must autumn hours be tested twice?
 
-*Đáp án:* Vì local time trong overlap có thể diễn ra hai lần, có hai offset hợp lệ và hai Instant khác nhau; nếu bỏ chọn offset, lịch có thể chạy sai lần.
+*Answer:* Because a local time in an overlap can occur twice, with two valid offsets and two distinct `Instant`s; failing to choose the offset can make schedules run at the wrong occurrence.
 
-## Tài liệu chính thức còn được duy trì
+## Official Documentation Still Maintained
 
 - Oracle Java SE 25 — LocalDate: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDate.html
 - Oracle Java SE 25 — LocalTime: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalTime.html
 - Oracle Java SE 25 — LocalDateTime: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/LocalDateTime.html
 - Oracle Java SE 25 — Instant: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Instant.html
-- Oracle Java SE 25 — ZoneId, ZoneOffset: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html và https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneOffset.html
+- Oracle Java SE 25 — ZoneId, ZoneOffset: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneId.html and https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZoneOffset.html
 - Oracle Java SE 25 — ZonedDateTime: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/ZonedDateTime.html
 - Oracle Java SE 25 — OffsetDateTime: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/OffsetDateTime.html
 - Oracle Java SE 25 — ZoneRules: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/zone/ZoneRules.html
 - Oracle Java SE 25 — Clock: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Clock.html
-- Oracle Java SE 25 — Duration và Period: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html và https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Period.html
+- Oracle Java SE 25 — Duration and Period: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Duration.html and https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/Period.html
 - Oracle Java SE 25 — DateTimeFormatter: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/time/format/DateTimeFormatter.html
 
-**Kết luận:** LocalDate và LocalTime biểu diễn các giá trị lịch/đồng hồ; LocalDateTime gom cả hai nhưng chưa chỉ ra một thời điểm tuyệt đối. Instant là mốc timeline; ZoneId mang luật khu vực, ZoneOffset là chênh lệch cụ thể; ZonedDateTime kết hợp các thông tin để quy về Instant. Chọn kiểu dữ liệu từ **ngữ nghĩa nghiệp vụ**, kiểm tra DST ở điểm gắn zone và test với Clock cố định để hạn chế lỗi thời gian giữa các môi trường.
+**Conclusion:** `LocalDate` and `LocalTime` represent calendar/clock values; `LocalDateTime` combines both without yet identifying an absolute point in time. `Instant` is a timeline point; `ZoneId` carries regional rules, `ZoneOffset` is a specific offset; `ZonedDateTime` combines them to resolve to an `Instant`. Choose data types from **business semantics**, check DST when attaching a zone, and test with a fixed `Clock` to reduce time-related bugs across environments.

@@ -1,18 +1,18 @@
-# Đường đi của lời gọi từ dynamic proxy đến InvocationHandler
+# Call path from dynamic proxy to InvocationHandler
 
-Java dynamic proxy cho phép tạo một đối tượng triển khai các interface tại thời điểm chạy. Khi chương trình gọi một phương thức instance trên đối tượng proxy, lời gọi được chuyển đến `InvocationHandler.invoke`. Handler nhận thông tin về proxy, phương thức và đối số, sau đó quyết định cách xử lý và trả kết quả cho bên gọi.
+Java dynamic proxies allow creating an object that implements interfaces at runtime. When a program invokes an instance method on a proxy object, the call is dispatched to `InvocationHandler.invoke`. The handler receives information about the proxy, the method, and the arguments, then decides how to handle it and returns a result to the caller.
 
-Hiểu rõ luồng này giúp xây dựng proxy để ghi log, kiểm tra quyền, đo thời gian, bổ sung cache hoặc ủy quyền lời gọi đến một đối tượng thật. Cơ chế dynamic proxy vẫn được hỗ trợ trên các JDK hiện đại; từ Java 16, handler còn có API chuẩn `InvocationHandler.invokeDefault` để gọi phần thân default method của interface.
+Understanding this flow helps in building proxies for logging, permission checks, timing, caching, or delegating calls to a real object. The dynamic proxy mechanism remains supported on modern JDKs; starting with Java 16, the handler also has the standard `InvocationHandler.invokeDefault` API to invoke an interface's default method body.
 
-## 1. Các thành phần tham gia
+## 1. Participating components
 
-Một dynamic proxy thường có ba thành phần:
+A dynamic proxy typically has three components:
 
-- **Interface:** khai báo các phương thức mà mã gọi có thể sử dụng.
-- **Proxy instance:** đối tượng được tạo bởi `Proxy.newProxyInstance`, có thể được ép kiểu về interface đã đăng ký.
-- **InvocationHandler:** bộ xử lý nhận mọi lời gọi phương thức instance mà proxy ủy quyền.
+- **Interface:** declares the methods that calling code can use.
+- **Proxy instance:** the object created by `Proxy.newProxyInstance`, which can be cast to any registered interface.
+- **InvocationHandler:** the handler that receives all instance method calls delegated by the proxy.
 
-Handler được cung cấp khi tạo proxy. JDK tạo hoặc sử dụng lớp proxy phù hợp với class loader và các interface đã truyền vào. Các phương thức được gọi trên proxy sẽ chuyển thông tin đến handler.
+The handler is supplied when creating the proxy. The JDK generates or reuses a proxy class matching the class loader and interfaces passed in. Methods invoked on the proxy forward their call information to the handler.
 
 ```java
 OrderService proxy = (OrderService) Proxy.newProxyInstance(
@@ -21,54 +21,54 @@ OrderService proxy = (OrderService) Proxy.newProxyInstance(
         handler);
 ```
 
-Đối tượng `proxy` là đối tượng mà ứng dụng sử dụng. Handler không tự động có một đối tượng nghiệp vụ đích; nếu muốn ủy quyền đến implementation thật, ứng dụng phải giữ đối tượng đó trong handler hoặc trong một đối tượng được handler tham chiếu.
+The `proxy` object is what the application uses. The handler does not automatically hold a target business object; if you want to delegate to a real implementation, the application must hold that object inside the handler or in an object referenced by the handler.
 
-## 2. Luồng xử lý từ lúc gọi đến lúc trả kết quả
+## 2. Processing flow from call to return
 
-Luồng tổng quát có thể hình dung như sau:
+The general flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Client gọi phương thức trên interface] --> B[Proxy instance nhận lời gọi]
-    B --> C[Phương thức của lớp proxy chuyển tiếp]
+    A[Client calls method on interface] --> B[Proxy instance receives call]
+    B --> C[Proxy class method forwards call]
     C --> D[InvocationHandler.invoke proxy method args]
-    D --> E{Handler chọn cách xử lý}
-    E -->|Phương thức Object| F[Áp dụng chính sách equals hashCode toString]
-    E -->|Default method| G[Gọi phần thân default method]
-    E -->|Phương thức nghiệp vụ| H[Ủy quyền hoặc xử lý tùy chỉnh]
-    F --> I[Trả kết quả hoặc ném ngoại lệ]
+    D --> E{Handler chooses how to handle}
+    E -->|Object method| F[Apply equals hashCode toString policy]
+    E -->|Default method| G[Invoke default method body]
+    E -->|Business method| H[Delegate or apply custom handling]
+    F --> I[Return result or throw exception]
     G --> I
     H --> I
 ```
 
-Các bước diễn ra theo thứ tự:
+The steps occur in order:
 
-1. Client gọi phương thức thông qua biến có kiểu interface, ví dụ `proxy.findOrder("A-17")`.
-2. Đối tượng thực tế là proxy. Phương thức tương ứng trên lớp proxy chuyển lời gọi đến handler đã đăng ký.
-3. JDK gọi `InvocationHandler.invoke(proxy, method, args)`.
-4. Handler kiểm tra `method` và `args`, rồi chọn chính sách: xử lý trực tiếp, gọi default method hoặc ủy quyền đến đối tượng đích.
-5. Handler trả về một giá trị tương thích với kiểu trả về của phương thức, hoặc ném ngoại lệ.
-6. Proxy chuyển kết quả về client. Nếu kiểu trả về là kiểu nguyên thủy, mã proxy sẽ chuyển đổi giá trị wrapper phù hợp về kiểu nguyên thủy.
+1. The client invokes a method through an interface-typed variable, such as `proxy.findOrder("A-17")`.
+2. The actual object is the proxy. The corresponding method on the proxy class dispatches the call to the registered handler.
+3. The JDK calls `InvocationHandler.invoke(proxy, method, args)`.
+4. The handler inspects `method` and `args`, then chooses a policy: handle directly, invoke a default method, or delegate to a target object.
+5. The handler returns a value compatible with the method's return type, or throws an exception.
+6. The proxy returns the result to the client. If the return type is primitive, the proxy code unboxes the corresponding wrapper value to the primitive type.
 
-Chữ ký của handler là:
+The handler signature is:
 
 ```java
 Object invoke(Object proxy, Method method, Object[] args) throws Throwable;
 ```
 
-Ba tham số có ý nghĩa riêng:
+Each of the three parameters has a specific meaning:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `proxy` | Chính đối tượng proxy đang nhận lời gọi. |
-| `method` | Đối tượng reflection mô tả phương thức được chuyển đến handler. |
-| `args` | Các đối số truyền vào phương thức; có thể là `null` nếu phương thức không có tham số. |
+| `proxy` | The proxy instance itself that is receiving the call. |
+| `method` | The reflection object describing the method dispatched to the handler. |
+| `args` | The arguments passed to the method; may be `null` if the method takes no parameters. |
 
-`method` là metadata về phương thức, không phải đối tượng chứa implementation để handler tự động thực thi. Handler phải chủ động gọi đối tượng đích, gọi default method hoặc tạo kết quả theo chính sách của ứng dụng.
+`method` is metadata about the method, not an object containing an implementation that the handler executes automatically. The handler must explicitly invoke a target object, invoke a default method, or compute a result according to the application's policy.
 
-## 3. Ví dụ theo dõi lời gọi và ủy quyền đến đối tượng thật
+## 3. Example tracing calls and delegating to a real object
 
-Ví dụ sau tạo proxy cho `OrderService`. Handler ghi tên phương thức, gọi default method bằng API Java 16, và chuyển phương thức nghiệp vụ đến đối tượng `OrderServiceImpl`.
+The following example creates a proxy for `OrderService`. The handler logs the method name, invokes default methods using the Java 16 API, and forwards business methods to an `OrderServiceImpl` instance.
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -96,7 +96,7 @@ public class ProxyCallFlowDemo {
         OrderService target = new OrderServiceImpl();
 
         InvocationHandler handler = (proxy, method, arguments) -> {
-            // equals, hashCode và toString cũng được chuyển đến handler.
+            // equals, hashCode, and toString are also dispatched to the handler.
             if (method.getDeclaringClass() == Object.class) {
                 return switch (method.getName()) {
                     case "toString" -> "OrderService proxy";
@@ -109,7 +109,7 @@ public class ProxyCallFlowDemo {
 
             System.out.println("[proxy] " + method.getName());
 
-            // Chạy default method với proxy làm đối tượng nhận lời gọi.
+            // Run default method with the proxy as the receiver object.
             if (method.isDefault()) {
                 Object[] actualArguments = arguments == null
                         ? new Object[0]
@@ -118,11 +118,11 @@ public class ProxyCallFlowDemo {
                         proxy, method, actualArguments);
             }
 
-            // Ủy quyền phương thức nghiệp vụ đến implementation thật.
+            // Delegate business method to the real implementation.
             try {
                 return method.invoke(target, arguments);
             } catch (InvocationTargetException exception) {
-                // Chuyển tiếp nguyên nhân gốc của phương thức đích.
+                // Propagate the underlying cause from the target method.
                 throw exception.getCause();
             }
         };
@@ -137,7 +137,7 @@ public class ProxyCallFlowDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 [proxy] describe
@@ -145,27 +145,27 @@ Kết quả:
 Order A-17 - READY
 ```
 
-Lời gọi `describe` đi vào handler trước. Vì `describe` là default method, handler gọi `InvocationHandler.invokeDefault`. Phần thân `describe` chạy với proxy làm `this`; do đó lời gọi `findOrder` bên trong nó tiếp tục đi qua proxy và vào handler lần thứ hai. Lần này `findOrder` là phương thức nghiệp vụ nên handler gọi `method.invoke(target, arguments)` để thực thi trên đối tượng thật.
+The `describe` call enters the handler first. Because `describe` is a default method, the handler calls `InvocationHandler.invokeDefault`. The `describe` body runs with the proxy as `this`; therefore, the `findOrder` call inside it goes through the proxy and enters the handler a second time. This time `findOrder` is a business method, so the handler calls `method.invoke(target, arguments)` to execute it on the real object.
 
-Đây là điểm quan trọng của luồng gọi: một phương thức có thể tạo ra lời gọi lồng nhau quay lại handler. Vì thế log hoặc kiểm tra quyền có thể xuất hiện nhiều lần trong cùng một thao tác.
+This is an important detail of the call flow: one method can trigger nested calls back into the handler. Consequently, logging or permission checks may occur multiple times within a single operation.
 
-## 4. Những phương thức nào đi qua handler?
+## 4. Which methods pass through the handler?
 
-Các phương thức instance được proxy triển khai từ những interface đã đăng ký sẽ được chuyển đến handler, bao gồm cả default method. Một số điểm cần phân biệt:
+Instance methods implemented by the proxy from its registered interfaces are dispatched to the handler, including default methods. A few cases should be distinguished:
 
-- **Phương thức trừu tượng của interface:** handler phải tự xử lý hoặc ủy quyền đến đối tượng đích.
-- **Default method:** vẫn đi qua handler. Trên Java 16 trở lên, có thể gọi phần thân mặc định bằng `InvocationHandler.invokeDefault(proxy, method, args)`.
-- **`equals`, `hashCode`, `toString`:** các phương thức này được proxy chuyển đến handler; đối tượng `Method` tương ứng được khai báo bởi `Object`.
-- **Phương thức `static` của interface:** được gọi trên interface, không phải lời gọi instance trên proxy nên không đi qua handler.
-- **Phương thức `final` của `Object`:** chẳng hạn `getClass`, `wait`, `notify` và `notifyAll`, không thể bị lớp proxy ghi đè nên không được chuyển đến handler.
+- **Interface abstract methods:** the handler must handle them itself or delegate to a target object.
+- **Default methods:** still pass through the handler. On Java 16 and later, the default body can be invoked using `InvocationHandler.invokeDefault(proxy, method, args)`.
+- **`equals`, `hashCode`, `toString`:** these methods are dispatched by the proxy to the handler; the corresponding `Method` object is declared by `Object`.
+- **Interface `static` methods:** invoked on the interface itself, not as instance calls on the proxy, so they do not pass through the handler.
+- **`final` methods of `Object`:** such as `getClass`, `wait`, `notify`, and `notifyAll`, cannot be overridden by the proxy class and therefore are not dispatched to the handler.
 
-Handler nên xử lý rõ `equals`, `hashCode` và `toString` nếu ứng dụng sử dụng chúng. Ví dụ trên chọn quy tắc định danh: proxy chỉ bằng chính nó và hash code dựa trên identity. Nếu proxy đại diện cho một đối tượng đích và cần ngữ nghĩa bằng nhau theo đối tượng đích, hãy thiết kế cả `equals` lẫn `hashCode` theo cùng một chính sách.
+The handler should handle `equals`, `hashCode`, and `toString` explicitly if the application uses them. The example above chooses identity semantics: a proxy equals only itself, and its hash code is based on identity. If a proxy fronts a target object and needs equality semantics based on the target, design both `equals` and `hashCode` under the same policy.
 
-## 5. Method và thứ tự interface
+## 5. Method and interface order
 
-Tham số `method` cho biết phương thức mà lớp proxy chuyển đến handler. Tuy nhiên, khi nhiều interface khai báo phương thức có cùng tên và cùng danh sách kiểu tham số, handler không thể luôn suy ra biến client đã gọi thông qua kiểu interface nào.
+The `method` parameter identifies the method that the proxy class dispatches to the handler. However, when multiple interfaces declare a method with the same name and parameter type list, the handler cannot always infer which interface type the client variable used to make the call.
 
-Ví dụ:
+For example:
 
 ```java
 public interface Readable {
@@ -177,58 +177,58 @@ public interface Describable {
 }
 ```
 
-Nếu tạo proxy theo thứ tự:
+If a proxy is created in this order:
 
 ```java
 new Class<?>[]{Readable.class, Describable.class}
 ```
 
-và client gọi `value()` thông qua biến kiểu `Describable`, `Method` được chuyển đến handler là phương thức được khai báo bởi `Readable`, interface xuất hiện trước trong danh sách. Đây là quy tắc của dynamic proxy đối với các phương thức trùng chữ ký; không nên dựa vào kiểu tham chiếu phía client để phân biệt nhánh xử lý.
+and the client calls `value()` through a variable of type `Describable`, the `Method` passed to the handler is the one declared by `Readable`, the interface that appears earlier in the list. This is the dynamic proxy rule for methods with duplicate signatures; do not rely on the client's reference type to branch handling logic.
 
-Nếu hai interface có cùng chữ ký nhưng khai báo các kiểu ngoại lệ checked khác nhau, handler cũng cần tuân theo quy tắc ngoại lệ của proxy: ngoại lệ checked được ném ra phải tương thích với khai báo `throws` áp dụng cho phương thức proxy. Nếu không, proxy có thể bọc ngoại lệ đó trong `UndeclaredThrowableException`.
+If two interfaces have the same signature but declare different checked exception types, the handler must also follow proxy exception rules: any checked exception thrown must be compatible with the `throws` declarations applicable to the proxy method. Otherwise, the proxy may wrap that exception in `UndeclaredThrowableException`.
 
-## 6. Đường đi của kết quả và ngoại lệ
+## 6. Path of results and exceptions
 
-Handler phải trả về giá trị phù hợp với kiểu trả về của phương thức interface. Nếu phương thức trả về kiểu nguyên thủy, handler phải cung cấp wrapper tương ứng, ví dụ `Integer` cho `int`. Trả về `null` cho kiểu nguyên thủy hoặc trả về đối tượng sai kiểu có thể khiến lời gọi thất bại khi proxy chuyển kết quả về client.
+The handler must return a value compatible with the interface method's return type. If the method returns a primitive type, the handler must provide the corresponding wrapper, such as `Integer` for `int`. Returning `null` for a primitive return type or returning an object of the wrong type can cause the call to fail when the proxy converts the result for the client.
 
-Ngoại lệ được xử lý theo các quy tắc sau:
+Exceptions are handled according to the following rules:
 
-- `RuntimeException` và `Error` có thể được truyền về client.
-- Ngoại lệ checked được khai báo trong `throws` của phương thức interface có thể được truyền về client.
-- Ngoại lệ checked không được khai báo phù hợp có thể bị proxy bọc trong `UndeclaredThrowableException`.
-- Khi dùng `Method.invoke` để gọi đối tượng đích, ngoại lệ do chính phương thức đích ném ra được bọc trong `InvocationTargetException`. Handler thường nên ném tiếp `getCause()` để giữ nguyên nguyên nhân gốc.
+- `RuntimeException` and `Error` can be propagated to the client.
+- Checked exceptions declared in the `throws` clause of the interface method can be propagated to the client.
+- Checked exceptions not suitably declared may be wrapped by the proxy in `UndeclaredThrowableException`.
+- When using `Method.invoke` to call a target object, exceptions thrown by the target method itself are wrapped in `InvocationTargetException`. The handler should usually rethrow `getCause()` to preserve the original cause.
 
-Vì `InvocationHandler.invoke` khai báo `throws Throwable`, handler có thể chuyển tiếp ngoại lệ gốc. Dù vậy, proxy vẫn áp dụng các quy tắc ngoại lệ của phương thức interface trước khi trả lỗi về client.
+Because `InvocationHandler.invoke` declares `throws Throwable`, the handler can propagate the original exception. Even so, the proxy still enforces the interface method's exception rules before returning the error to the client.
 
-## 7. Ranh giới của proxy và đối tượng đích
+## 7. Boundary between proxy and target object
 
-Dynamic proxy chỉ kiểm soát lời gọi đi qua đối tượng proxy. Khi handler gọi `method.invoke(target, args)`, phương thức được thực thi trên `target`. Nếu phương thức của target gọi một phương thức khác bằng `this`, lời gọi nội bộ đó diễn ra trực tiếp trên target và không tự quay lại proxy.
+A dynamic proxy only intercepts calls going through the proxy object. When the handler calls `method.invoke(target, args)`, the method executes on `target`. If the target method calls another method using `this`, that internal call happens directly on `target` and does not route back through the proxy.
 
-Điều này khác với default method được gọi bằng `InvocationHandler.invokeDefault(proxy, method, args)`: phần thân default method chạy trên proxy, nên các lời gọi instance tiếp theo trên `this` có thể quay lại handler.
+This differs from a default method invoked via `InvocationHandler.invokeDefault(proxy, method, args)`: the default method body runs on the proxy, so subsequent instance calls on `this` can route back to the handler.
 
-Vì vậy, khi thiết kế proxy, cần xác định rõ lời gọi nào chạy trên proxy và lời gọi nào chạy trên đối tượng đích. Dynamic proxy không tự động chặn mọi lời gọi nội bộ của đối tượng nghiệp vụ; nó chỉ xử lý các lời gọi đi qua tham chiếu proxy.
+Therefore, when designing a proxy, clarify which calls run on the proxy and which calls run on the target object. A dynamic proxy does not automatically intercept all internal calls of a business object; it only handles calls passing through the proxy reference.
 
-## 8. Điều kiện tạo proxy và công cụ kiểm tra
+## 8. Proxy creation requirements and inspection utilities
 
-`Proxy.newProxyInstance` nhận class loader, danh sách interface và handler. Các interface phải được class loader chỉ định nhìn thấy và phải là interface hợp lệ. Nếu danh sách có kiểu không phải interface, chứa interface trùng lặp hoặc vi phạm các ràng buộc về khả năng truy cập và kiểu phương thức, thao tác tạo proxy có thể thất bại bằng `IllegalArgumentException` hoặc ngoại lệ liên quan đến class loading.
+`Proxy.newProxyInstance` takes a class loader, an array of interfaces, and a handler. The interfaces must be visible to the specified class loader and must be valid interfaces. If the array contains non-interface types, duplicate interfaces, or violates accessibility and method-type constraints, proxy creation may fail with `IllegalArgumentException` or a class loading exception.
 
-Hai API hữu ích khi kiểm tra ở runtime:
+Two useful APIs for runtime inspection:
 
 ```java
 boolean isProxy = Proxy.isProxyClass(proxy.getClass());
 InvocationHandler currentHandler = Proxy.getInvocationHandler(proxy);
 ```
 
-`Proxy.isProxyClass` kiểm tra một lớp có phải lớp proxy do JDK tạo hay không. `Proxy.getInvocationHandler` lấy handler gắn với một proxy; nếu đối tượng truyền vào không phải proxy hợp lệ, API sẽ ném `IllegalArgumentException`.
+`Proxy.isProxyClass` checks whether a class is a JDK-generated proxy class. `Proxy.getInvocationHandler` retrieves the handler attached to a proxy; if the passed object is not a valid proxy, the API throws `IllegalArgumentException`.
 
-Không nên phụ thuộc vào tên lớp proxy do JDK sinh ra hoặc giả định chi tiết bytecode nội bộ. Hãy dùng các API `Proxy` và `InvocationHandler` công khai để tạo và kiểm tra proxy.
+Do not rely on JDK-generated proxy class names or assume internal bytecode details. Use the public `Proxy` and `InvocationHandler` APIs to create and inspect proxies.
 
-## 9. Lưu ý khi triển khai trong ứng dụng
+## 9. Application implementation notes
 
-- Handler thường được nhiều luồng cùng sử dụng nếu proxy được chia sẻ. Trạng thái mutable bên trong handler cần có cơ chế đồng bộ phù hợp.
-- Tránh gọi lại cùng một phương thức proxy theo cách không có điều kiện dừng, vì handler có thể bị gọi đệ quy vô hạn.
-- Không dùng riêng `method.getName()` để phân biệt các overload. Khi cần chọn nhánh cụ thể, kiểm tra thêm `method.getParameterTypes()`, kiểu trả về hoặc interface khai báo.
-- Nếu handler ủy quyền đến đối tượng đích, cần xử lý `InvocationTargetException` để giữ nguyên nguyên nhân lỗi.
-- Nếu cần chạy default method trên proxy, dùng API chuẩn `InvocationHandler.invokeDefault` có từ Java 16; không gọi `method.invoke(proxy, args)` vì cách đó quay lại chính proxy và có thể lặp handler vô hạn.
+- A handler is often shared by multiple threads if the proxy is shared. Mutable state inside the handler requires appropriate synchronization.
+- Avoid re-invoking the same proxy method without a termination condition, as the handler could enter infinite recursion.
+- Do not use `method.getName()` alone to distinguish overloads. When selecting a specific branch, also check `method.getParameterTypes()`, return type, or declaring interface.
+- If the handler delegates to a target object, handle `InvocationTargetException` to preserve the original error cause.
+- If you need to run a default method on the proxy, use the standard `InvocationHandler.invokeDefault` API available since Java 16; do not call `method.invoke(proxy, args)`, as that calls back into the proxy itself and can cause infinite handler recursion.
 
-Luồng xử lý của dynamic proxy luôn tập trung tại `InvocationHandler.invoke`. Nắm được ý nghĩa của `proxy`, `method`, `args`, cách kết quả và ngoại lệ quay về client, cùng ranh giới giữa proxy và đối tượng đích, sẽ giúp triển khai các chính sách cross-cutting rõ ràng và dễ kiểm soát trên Java hiện đại.
+Dynamic proxy call processing always centers on `InvocationHandler.invoke`. Understanding the meaning of `proxy`, `method`, and `args`, how results and exceptions return to the client, and the boundary between proxy and target object helps you implement cross-cutting policies cleanly and predictably in modern Java.

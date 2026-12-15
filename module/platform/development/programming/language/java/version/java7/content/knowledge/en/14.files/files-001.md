@@ -1,111 +1,111 @@
-# Java 7 — Files: Tạo tệp, thư mục và các thư mục cha
+# Java 7 — Files: Creating Files, Directories, and Parent Directories
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Khi làm việc với Java NIO.2, bạn có thể có một `Path` biểu diễn `reports/2026/summary.txt` nhưng điều đó **không có nghĩa** tệp đã tồn tại. Muốn tạo một **tệp trống**, một **thư mục đơn** hoặc **toàn bộ cây thư mục cha còn thiếu**, cần gọi đúng các phương thức của `java.nio.file.Files`.
+When working with Java NIO.2, you may have a `Path` representing `reports/2026/summary.txt`, but that **does not mean** the file already exists. To create an **empty file**, a **single directory**, or **an entire missing parent directory tree**, you need to call the appropriate methods on `java.nio.file.Files`.
 
-Ba phương thức trung tâm, đã có từ Java 7 và **vẫn đang được sử dụng trên Java 17+**, là:
+The three central methods, available since Java 7 and **still used on Java 17+**, are:
 
-- `Files.createFile(Path file)` — tạo **một tệp mới, ban đầu rỗng**. Nếu mục đích đã tồn tại thì báo lỗi; phương thức **không tự tạo thư mục cha**.
-- `Files.createDirectory(Path dir)` — tạo **một thư mục mới ở một cấp**. Thư mục cha cần tồn tại và mục đích chưa được chiếm bởi một mục khác.
-- `Files.createDirectories(Path dir)` — tạo **thư mục đích và các thư mục cha còn thiếu**. Nếu thư mục đích đã tồn tại đúng nghĩa là thư mục, phương thức có thể hoàn tất bình thường.
+- `Files.createFile(Path file)` — creates **a new, initially empty file**. If the target already exists, an error is thrown; the method **does not automatically create parent directories**.
+- `Files.createDirectory(Path dir)` — creates **a new single-level directory**. The parent directory must already exist, and the target must not be occupied by another entry.
+- `Files.createDirectories(Path dir)` — creates **the target directory and any missing parent directories**. If the target directory already exists as an actual directory, the method can complete normally.
 
-Cú pháp gần giống nhau, nhưng **hợp đồng khi đối tượng đã tồn tại, khi thiếu thư mục cha và khi một bước tạo thất bại rất khác nhau**. Ngoài ra, việc tạo tệp trống không đồng nghĩa việc ghi dữ liệu vào tệp; nhiều ứng dụng muốn viết nội dung ngay khi tạo sẽ chọn `Files.write`, `Files.newBufferedWriter` hoặc `Files.writeString` với lựa chọn mở phù hợp.
+Their syntax looks similar, but **their contracts when the target already exists, when parent directories are missing, and when a creation step fails are very different**. In addition, creating an empty file is not the same as writing data to a file; many applications that want to write content immediately upon creation will choose `Files.write`, `Files.newBufferedWriter`, or `Files.writeString` with appropriate open options.
 
-Sau bài này, bạn sẽ biết:
+After this lesson, you will know how to:
 
-1. Phân biệt `Path` (đường dẫn) với file/directory thật.
-2. Chọn đúng `createFile`, `createDirectory` hay `createDirectories` theo mục tiêu.
-3. Xử lý `FileAlreadyExistsException`, thư mục cha thiếu, thiếu quyền và xung đột file/directory.
-4. Giải thích vì sao `createFile` là thao tác **check-and-create nguyên tử** theo hợp đồng, còn `createDirectories` không là một transaction nguyên tử cho toàn bộ cây.
-5. Tạo thư mục cha trước khi ghi file, tránh việc mở file làm mất nội dung hiện có.
-6. Dùng `CREATE_NEW`, `CREATE` và `TRUNCATE_EXISTING` đúng mục đích.
-7. Tạo tài nguyên tạm bằng `Files.createTempFile` và `Files.createTempDirectory` rồi dọn dẹp đúng phạm vi.
-8. Hiểu quan hệ giữa relative path, working directory, tính di động và quyền truy cập filesystem.
-9. Đánh giá rủi ro path traversal, symlink, TOCTOU và việc cấp quyền tạo file khi input đến từ bên ngoài.
-10. Kiểm thử đường thành công và các đường lỗi với thư mục tạm thay vì sửa tệp thật của dự án.
+1. Distinguish a `Path` (path representation) from an actual file/directory.
+2. Choose the right method among `createFile`, `createDirectory`, and `createDirectories` based on your goal.
+3. Handle `FileAlreadyExistsException`, missing parent directories, missing permissions, and file/directory conflicts.
+4. Explain why `createFile` is an **atomic check-and-create** operation by contract, whereas `createDirectories` is not an atomic transaction for the entire tree.
+5. Create parent directories before writing a file, avoiding opening a file in a way that erases existing content.
+6. Use `CREATE_NEW`, `CREATE`, and `TRUNCATE_EXISTING` for their intended purposes.
+7. Create temporary resources using `Files.createTempFile` and `Files.createTempDirectory` and clean them up within the proper scope.
+8. Understand the relationship between relative paths, working directory, portability, and filesystem access permissions.
+9. Assess risks of path traversal, symlinks, TOCTOU, and granting file-creation permissions when input comes from external sources.
+10. Test both success and failure paths using temporary directories instead of modifying real project files.
 
-Các chương trình hoàn chỉnh trong bài đều biên dịch với **`javac --release 17 -encoding UTF-8`** và đã chạy thử trên một hệ thống Windows/JDK hiện đại. Những tiện ích xuất hiện sau Java 7 được **ghi rõ phiên bản**, không được mô tả sai là đã có ở Java 7.
+All complete programs in this lesson compile with **`javac --release 17 -encoding UTF-8`** and have been tested on a modern Windows/JDK system. Utilities introduced after Java 7 have their **version explicitly noted** and are not misrepresented as already existing in Java 7.
 
-## 1. Một Path không phải thao tác tạo tài nguyên
+## 1. A Path Is Not a Resource Creation Operation
 
-`Path` được đưa vào NIO.2 để biểu diễn địa chỉ trong một file system. Ví dụ:
+`Path` was introduced in NIO.2 to represent an address in a file system. For example:
 
 ```java
 Path file = Paths.get("reports", "2026", "summary.txt");
 Path dir = file.getParent();
 ```
 
-Đây là **đoạn mã minh họa**, cần import `java.nio.file.Path` và `java.nio.file.Paths`. Nó chỉ tạo hai đối tượng biểu diễn đường dẫn, **chưa tạo file hay directory trên đĩa**.
+This is an **illustrative snippet** requiring imports for `java.nio.file.Path` and `java.nio.file.Paths`. It only creates two objects representing paths and **does not yet create a file or directory on disk**.
 
-- `Paths.get(...)` xây dựng `Path` theo filesystem mặc định.
-- `Path.getParent()` trả về đường dẫn thư mục cha **về mặt cú pháp**; không kiểm tra thư mục có tồn tại.
-- `Files.createFile(file)` thực sự yêu cầu hệ thống tệp tạo một tệp mới.
-- `Files.createDirectory(dir)` thực sự yêu cầu tạo một thư mục.
-- `Files.createDirectories(dir)` có thể tạo nhiều thư mục theo chuỗi cha → con.
+- `Paths.get(...)` constructs a `Path` using the default filesystem.
+- `Path.getParent()` returns the parent directory path **syntactically**; it does not check whether the directory exists.
+- `Files.createFile(file)` actually requests the file system to create a new file.
+- `Files.createDirectory(dir)` actually requests creating a directory.
+- `Files.createDirectories(dir)` can create multiple directories along the parent → child chain.
 
-`Path.of(...)` là một factory tiện dụng cũng được dùng rộng rãi trên Java hiện đại, nhưng nó được bổ sung từ **Java 11**. Nếu học đúng phần NIO.2 từ Java 7, `Paths.get(...)` là lựa chọn phản ánh cú pháp gốc. Cả hai hoạt động tốt khi biên dịch với `--release 17`.
+`Path.of(...)` is a convenient factory method also widely used in modern Java, but it was added in **Java 11**. When studying the NIO.2 features specifically from Java 7, `Paths.get(...)` is the choice that reflects the original syntax. Both work properly when compiling with `--release 17`.
 
-### 1.1. Tệp và thư mục đều là filesystem entries
+### 1.1. Files and Directories Are Both Filesystem Entries
 
-Một tên như `"report.txt"` **không buộc** đối tượng được tạo là regular file chỉ vì đuôi `.txt`. Chính phương thức tạo quyết định loại mục:
+A name such as `"report.txt"` **does not force** the created entry to be a regular file just because of the `.txt` extension. The creation method itself determines the entry type:
 
-- `Files.createFile(path)` yêu cầu tạo regular file.
-- `Files.createDirectory(path)` yêu cầu tạo directory.
-- `Files.createDirectories(path)` yêu cầu tạo directory và các directory cha còn thiếu.
+- `Files.createFile(path)` requests creating a regular file.
+- `Files.createDirectory(path)` requests creating a directory.
+- `Files.createDirectories(path)` requests creating a directory and any missing parent directories.
 
-Mặc dù có thể chọn tên đuôi `.txt` cho directory, điều đó không biến nó thành regular file. Ngược lại, `createFile` không thể tạo được một regular file mới tại path đã có directory cùng tên.
+Although you can choose a `.txt` extension for a directory name, that does not turn it into a regular file. Conversely, `createFile` cannot create a new regular file at a path where a directory with the same name already exists.
 
-### 1.2. Java cung cấp IOException, không phải boolean thành/bại kiểu cũ
+### 1.2. Java Uses IOException, Not Legacy Success/Failure Booleans
 
-Các phương thức tạo của `Files` trả về `Path` đại diện mục vừa tạo/được yêu cầu tạo, và sử dụng **checked `IOException`** hoặc các ngoại lệ liên quan khi không thể hoàn thành. Đừng diễn giải chúng như API trả `true`/`false`; ví dụ:
+The creation methods on `Files` return the `Path` representing the created/requested entry, and use **checked `IOException`** or related exceptions when the operation cannot be completed. Do not interpret them like APIs returning `true`/`false`; for example:
 
 ```java
 try {
     Files.createFile(path);
 } catch (FileAlreadyExistsException e) {
-    // Một mục đích đã tồn tại; xử lý theo contract ứng dụng.
+    // A target entry already exists; handle according to the application contract.
 }
 ```
 
-Đây là **mảnh minh họa**: cần định nghĩa `path`, import `Files`/`FileAlreadyExistsException`, và xử lý các `IOException` khác tại nơi phù hợp. `FileAlreadyExistsException` là một loại con của `IOException`, không phải tên trạng thái boolean.
+This is an **illustrative snippet**: `path` must be defined, `Files`/`FileAlreadyExistsException` imported, and other `IOException` instances handled at an appropriate layer. `FileAlreadyExistsException` is a subtype of `IOException`, not a boolean status name.
 
-## 2. Bảng quyết định nhanh
+## 2. Quick Decision Table
 
-| Nhu cầu | API phù hợp | Thiếu thư mục cha? | Đích đã tồn tại? |
+| Need | Suitable API | Missing parent directory? | Target already exists? |
 | --- | --- | --- | --- |
-| Tạo một regular file **rỗng**, phải mới | `Files.createFile(file)` | Lỗi, không tạo cha | Lỗi, thường `FileAlreadyExistsException` |
-| Tạo một directory **duy nhất**, phải mới | `Files.createDirectory(dir)` | Lỗi, không tạo cha | Lỗi nếu mục đã tồn tại |
-| Đảm bảo có cây directory cha và directory đích | `Files.createDirectories(dir)` | Tự tạo các cha còn thiếu | Không lỗi chỉ vì directory đích đã tồn tại |
-| Tạo file **mới và ghi text**, không ghi đè | `Files.writeString(file, text, UTF_8, CREATE_NEW, WRITE)` | Lỗi nếu cha chưa có | Lỗi khi đã tồn tại |
-| Tạo/mở file để ghi, chấp nhận cập nhật theo contract | `Files.write` / `newBufferedWriter` và option phù hợp | Cần cha đã tồn tại | Phụ thuộc `CREATE`, `TRUNCATE_EXISTING`, `APPEND`... |
-| Tạo tên tệp tạm mới do hệ thống chọn | `Files.createTempFile(...)` | Thư mục chứa phải hợp lệ | API chọn tên mới, tránh trùng theo contract |
-| Tạo thư mục tạm mới do hệ thống chọn | `Files.createTempDirectory(...)` | Thư mục chứa phải hợp lệ | API chọn tên mới |
+| Create an **empty** regular file, must be new | `Files.createFile(file)` | Error, does not create parents | Error, typically `FileAlreadyExistsException` |
+| Create a **single** directory, must be new | `Files.createDirectory(dir)` | Error, does not create parents | Error if an entry already exists |
+| Ensure parent directory tree and target directory exist | `Files.createDirectories(dir)` | Automatically creates missing parents | No error just because target directory already exists |
+| Create a **new file and write text**, no overwrite | `Files.writeString(file, text, UTF_8, CREATE_NEW, WRITE)` | Error if parent does not exist | Error if it already exists |
+| Create/open a file for writing, allowing updates per contract | `Files.write` / `newBufferedWriter` with appropriate options | Requires parent to already exist | Depends on `CREATE`, `TRUNCATE_EXISTING`, `APPEND`, etc. |
+| Create a new temporary file name chosen by the system | `Files.createTempFile(...)` | Containing directory must be valid | API chooses a new name, avoiding collisions per contract |
+| Create a new temporary directory chosen by the system | `Files.createTempDirectory(...)` | Containing directory must be valid | API chooses a new name |
 
-**Điểm nhấn:** `createDirectories` **không** tạo file cuối. Nếu `target` là `data/reports/summary.txt`, đừng truyền cả `target` cho `createDirectories` rồi mong có file; nó sẽ cố tạo **một directory tên `summary.txt`**.
+**Key takeaway:** `createDirectories` does **not** create the final file. If `target` is `data/reports/summary.txt`, do not pass all of `target` to `createDirectories` expecting a file; it will attempt to create **a directory named `summary.txt`**.
 
-## 3. `Files.createFile` — tạo tệp trống, không ghi đè
+## 3. `Files.createFile` — Creating an Empty File Without Overwriting
 
-Dạng API:
+API form:
 
 ```java
 Path created = Files.createFile(file);
 ```
 
-Đây là đoạn minh họa cần `Path file` đã được tạo và import `Files`.
+This is an illustrative snippet requiring `Path file` to be already created and `Files` imported.
 
-Những bảo đảm thiết yếu của `createFile`:
+Essential guarantees of `createFile`:
 
-- Khi thành công, tạo **regular file mới ban đầu rỗng**.
-- Nếu một mục cùng tên đã tồn tại, thao tác thất bại thay vì xóa hoặc ghi đè nội dung cũ.
-- **Kiểm tra sự tồn tại và tạo mục mới là một thao tác nguyên tử** đối với các hoạt động filesystem liên quan, theo hợp đồng Java và khả năng provider.
-- Nó **không** tìm và tạo mọi directory cha.
-- Có overload `FileAttribute<?>... attrs` cho phép yêu cầu thiết lập thuộc tính ban đầu trong lúc tạo; hỗ trợ thuộc tính phụ thuộc provider.
-- Không tự ghi dòng văn bản nào; dung lượng ban đầu của regular file trong ví dụ là 0 byte.
+- On success, creates a **new, initially empty regular file**.
+- If an entry with the same name already exists, the operation fails rather than deleting or overwriting the old content.
+- **Checking existence and creating the new entry is an atomic operation** with respect to other filesystem activities, according to the Java contract and provider capability.
+- It does **not** find and create any parent directories.
+- Has an overload with `FileAttribute<?>... attrs` allowing initial attributes to be requested upon creation; attribute support depends on the provider.
+- Does not write any line of text automatically; the initial size of the regular file in the example is 0 bytes.
 
-### 3.1. Vì sao “kiểm tra trước rồi mới tạo” không tương đương?
+### 3.1. Why Isn't "Check First, Then Create" Equivalent?
 
-Đoạn sau có race:
+The following snippet has a race condition:
 
 ```java
 if (Files.notExists(file)) {
@@ -113,11 +113,11 @@ if (Files.notExists(file)) {
 }
 ```
 
-Đây là **mảnh minh họa không nên dùng làm giao thức tránh trùng**. Giữa `notExists` và `createFile`, một luồng/process khác vẫn có thể tạo mục cùng tên. `Files.createFile` đã thực hiện check-and-create có tính nguyên tử, nên khi cần “chỉ tạo nếu chưa tồn tại”, thường **thử tạo thẳng rồi xử lý ngoại lệ** tốt hơn việc coi một phép hỏi trước là bảo đảm chắc chắn.
+This is an **illustrative snippet that should not be used as a collision-prevention protocol**. Between `notExists` and `createFile`, another thread/process can still create an entry with the same name. `Files.createFile` already performs an atomic check-and-create, so when you need "create only if absent", it is usually better to **attempt creation directly and handle the exception** rather than treating a prior check as a solid guarantee.
 
-Đây cũng không phải phép khóa file tổng quát. Tạo một file đánh dấu rồi dùng tên ấy như giao thức khóa có thể dẫn đến file còn sót khi ứng dụng crash hoặc xử lý race phức tạp. Nếu cần locking, nghiên cứu cơ chế khóa chuyên dụng như `FileChannel.lock` theo yêu cầu cụ thể.
+Nor is this a general-purpose file locking mechanism. Creating a marker file and using that name as a locking protocol can leave stale files when the application crashes or create complex race handling. If locking is needed, examine dedicated locking mechanisms such as `FileChannel.lock` based on your specific requirements.
 
-### 3.2. Chương trình A: `CreateFileDemo.java`
+### 3.2. Program A: `CreateFileDemo.java`
 
 ```java
 import java.io.IOException;
@@ -164,14 +164,14 @@ public final class CreateFileDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CreateFileDemo.java
 java CreateFileDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 created=true
@@ -181,39 +181,39 @@ missingParentRejected=true
 nestedCreated=true
 ```
 
-### 3.3. Giải thích kết quả
+### 3.3. Explaining the Output
 
-1. `Files.createTempDirectory` tạo một **directory thật** với tên tạm duy nhất theo API; chương trình chỉ thao tác bên trong đó.
-2. `Files.createFile(file)` tạo `note.txt` và `Files.isRegularFile(file)` trả true.
-3. `Files.size(file)==0` cho biết tệp ban đầu rỗng.
-4. Lần gọi `createFile(file)` thứ hai bị từ chối với `FileAlreadyExistsException` trong filesystem kiểm thử.
-5. `nested` có cha `missing` chưa tồn tại. `createFile(nested)` không tạo cha; chương trình bắt `IOException` và in kết quả chung để tránh phụ thuộc tên subtype của provider.
-6. Sau khi `Files.createDirectories(parent)`, lời gọi `createFile(nested)` thành công.
-7. `finally` dọn đúng những mục mà ví dụ đã tạo theo thứ tự con trước, cha sau.
+1. `Files.createTempDirectory` creates a **real directory** with a unique temporary name per the API; the program only operates inside it.
+2. `Files.createFile(file)` creates `note.txt` and `Files.isRegularFile(file)` returns `true`.
+3. `Files.size(file)==0` shows the file is initially empty.
+4. The second `createFile(file)` call is rejected with `FileAlreadyExistsException` on the tested filesystem.
+5. `nested` has a parent `missing` that does not exist yet. `createFile(nested)` does not create the parent; the program catches `IOException` and prints a generic result to avoid depending on provider-specific subtype names.
+6. After `Files.createDirectories(parent)`, calling `createFile(nested)` succeeds.
+7. `finally` cleans up exactly the entries the example created, in child-first, parent-last order.
 
-**Ghi nhớ:** `catch (IOException)` ở chỗ thử mục không có cha là dùng để làm ví dụ dễ chuyển giữa filesystem providers. Trong code sản phẩm, đừng bắt mọi `IOException` rồi bỏ qua vì một lỗi permission, quota hoặc I/O khác cần xử lý theo contract.
+**Remember:** `catch (IOException)` where the missing-parent test is performed is used to keep the example portable across filesystem providers. In production code, do not catch every `IOException` and ignore it, because a permission, quota, or other I/O error must be handled according to contract.
 
-## 4. `Files.createDirectory` — chỉ tạo một directory cấp hiện tại
+## 4. `Files.createDirectory` — Creating Only a Single Current-Level Directory
 
-Nếu bạn cần **một thư mục mới** và biết chắc directory cha đã có, dùng:
+If you need **one new directory** and are certain the parent directory already exists, use:
 
 ```java
 Files.createDirectory(path);
 ```
 
-Lời gọi không đi lên tạo toàn bộ các cha chưa có. Nó cũng không trở thành no-op khi chính directory đích đã tồn tại: đó là điểm khác với `Files.createDirectories`.
+This call does not walk up to create missing parents. Nor does it become a no-op when the target directory itself already exists: that is what distinguishes it from `Files.createDirectories`.
 
-Những câu hỏi cần xác định:
+Questions to determine:
 
-- Directory cha đã tồn tại chưa?
-- Path đích đã bị file, directory hoặc mục khác chiếm chưa?
-- Có quyền tạo directory dưới cha không?
-- Có cần đặt file attributes khi tạo không?
-- Ứng dụng có muốn **báo lỗi nếu directory đã tồn tại**, hay chỉ muốn **đảm bảo directory hiện hữu**?
+- Does the parent directory already exist?
+- Is the target path already occupied by a file, directory, or another entry?
+- Do you have permission to create a directory under the parent?
+- Do you need to set file attributes upon creation?
+- Does the application want to **fail if the directory already exists**, or just **ensure the directory exists**?
 
-Nếu yêu cầu là “tạo mới, fail nếu tồn tại”, `createDirectory` phù hợp. Nếu là “đảm bảo cấu trúc thư mục được thiết lập”, thường `createDirectories` phù hợp hơn.
+If the requirement is "create new, fail if it exists", `createDirectory` fits. If it is "ensure the directory structure is set up", `createDirectories` is usually more suitable.
 
-### 4.1. Chương trình B: `CreateDirectoryDemo.java`
+### 4.1. Program B: `CreateDirectoryDemo.java`
 
 ```java
 import java.io.IOException;
@@ -261,14 +261,14 @@ public final class CreateDirectoryDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CreateDirectoryDemo.java
 java CreateDirectoryDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 singleCreated=true
@@ -278,41 +278,41 @@ parentAutoCreated=false
 manualHierarchyCreated=true
 ```
 
-### 4.2. Phân tích
+### 4.2. Analysis
 
-- `singleCreated=true` cho thấy `Files.createDirectory(single)` đã tạo directory.
-- Gọi lại với cùng path nhận `FileAlreadyExistsException` trên provider thử.
-- `nested` có parent `new-parent` chưa có, nên lần `createDirectory(nested)` đầu thất bại.
-- `parentAutoCreated=false` xác nhận method một cấp **không tạo thư mục cha**.
-- Sau khi tạo `new-parent` trước, tạo `child` thành công.
+- `singleCreated=true` shows that `Files.createDirectory(single)` created the directory.
+- Calling it again with the same path receives `FileAlreadyExistsException` on the tested provider.
+- `nested` has a parent `new-parent` that does not exist yet, so the first `createDirectory(nested)` fails.
+- `parentAutoCreated=false` confirms the single-level method **does not create parent directories**.
+- After creating `new-parent` first, creating `child` succeeds.
 
-### 4.3. Khi nào không cần gọi một cấp?
+### 4.3. When Should You Avoid Calling Single-Level Creation?
 
-Với một cấu trúc nhiều cấp, tự viết vòng lặp lần lượt tạo `a`, `b`, `c` vừa dài vừa phải xử lý tình trạng directory đã tồn tại từng cấp. `Files.createDirectories` được thiết kế cho yêu cầu đó. Tuy nhiên, nó có semantics **không fail khi đích đã là directory**, vì vậy nếu contract phải bảo đảm directory là *hoàn toàn mới*, đừng thay `createDirectory` bằng `createDirectories` mà không xét thay đổi hành vi.
+For a multi-level structure, manually writing a loop to create `a`, `b`, `c` in sequence is both verbose and requires handling already-existing directories at each level. `Files.createDirectories` is designed for that requirement. However, it has semantics that **do not fail when the target is already a directory**, so if the contract must guarantee the directory is *brand new*, do not replace `createDirectory` with `createDirectories` without accounting for the behavioral difference.
 
-## 5. `Files.createDirectories` — tạo các thư mục cha còn thiếu
+## 5. `Files.createDirectories` — Creating Missing Parent Directories
 
-Ví dụ:
+Example:
 
 ```java
 Path folder = Paths.get("data", "reports", "2026");
 Files.createDirectories(folder);
 ```
 
-Đây là mảnh minh họa, cần import `Path`, `Paths` và `Files` cùng xử lý `IOException`.
+This is an illustrative snippet requiring `Path`, `Paths`, and `Files` imports along with `IOException` handling.
 
-Nếu cần tạo lần lượt `data`, `data/reports` rồi `data/reports/2026`, `Files.createDirectories(folder)` yêu cầu tạo các directory còn thiếu. Các directory cha đã tồn tại **không cần tạo lại**.
+If `data`, `data/reports`, and then `data/reports/2026` need to be created sequentially, `Files.createDirectories(folder)` requests creating the missing directories. Existing parent directories **do not need to be re-created**.
 
-Khác biệt chủ chốt:
+Key differences:
 
-- **Idempotent về mục tiêu tạo cây directory:** gọi lặp khi directory đã có không bị lỗi chỉ vì nó đã có.
-- Nếu một thành phần cần đi qua **regular file** thay vì directory, việc tạo con bên dưới đó sẽ thất bại.
-- Nếu bị lỗi giữa chừng, **có thể đã tạo được một vài directory cha** rồi mới thất bại. Đây **không** phải transaction “tất cả hoặc không gì cả”.
-- Mục đích phải là directory; method này không sinh regular file.
-- `FileAttribute<?>... attrs` áp dụng cho các directory được tạo mới theo hợp đồng, không phải công cụ tự động thay quyền mọi directory cũ đã có.
-- Không bảo đảm cuối cùng bạn có toàn quyền đọc/ghi file trong directory; permission, ACL, mount và trạng thái filesystem còn quyết định.
+- **Idempotent regarding the goal of creating the directory tree:** repeated calls when the directory already exists do not fail solely because it already exists.
+- If a component to traverse through is a **regular file** instead of a directory, creating children beneath it will fail.
+- If an error occurs midway, **some parent directories may already have been created** before failure. This is **not** an "all or nothing" transaction.
+- The target must be a directory; this method does not produce a regular file.
+- `FileAttribute<?>... attrs` applies to newly created directories per contract, and is not a tool to automatically change permissions on all pre-existing directories.
+- Does not guarantee you ultimately have full read/write permissions for files inside the directory; permissions, ACLs, mounts, and filesystem state still determine that.
 
-### 5.1. Chương trình C: `CreateDirectoriesDemo.java`
+### 5.1. Program C: `CreateDirectoriesDemo.java`
 
 ```java
 import java.io.IOException;
@@ -359,7 +359,7 @@ public final class CreateDirectoriesDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 CreateDirectoriesDemo.java
@@ -375,28 +375,28 @@ fileAsParentRejected=true
 blockerStillFile=true
 ```
 
-### 5.2. Giải thích
+### 5.2. Explanation
 
-1. `third` biểu diễn `root/a/b/c`. `Files.createDirectories(third)` tạo đủ ba directory con còn thiếu.
-2. Lần gọi thứ hai không lỗi chỉ vì `c` đã tồn tại.
-3. `blocker` được tạo dưới dạng **regular file**.
-4. `blocker.resolve("child")` là một `Path` hợp lệ về mặt mô tả, nhưng filesystem không thể tạo directory bên dưới một regular file đang tồn tại.
-5. Chương trình bắt `IOException` và in `fileAsParentRejected=true`. Subtype thông báo có thể khác theo provider; không dựa vào một loại exception cụ thể cho mọi môi trường.
-6. `blockerStillFile=true`: thao tác lỗi không tự biến regular file thành directory.
+1. `third` represents `root/a/b/c`. `Files.createDirectories(third)` creates all three missing subdirectories.
+2. The second call does not fail merely because `c` already exists.
+3. `blocker` is created as a **regular file**.
+4. `blocker.resolve("child")` is a syntactically valid `Path`, but the filesystem cannot create a directory beneath an existing regular file.
+5. The program catches `IOException` and prints `fileAsParentRejected=true`. The reported subtype may vary by provider; do not rely on a single specific exception class across all environments.
+6. `blockerStillFile=true`: the failed operation does not automatically turn the regular file into a directory.
 
-### 5.3. Idempotent không đồng nghĩa an toàn trước mọi input
+### 5.3. Idempotent Does Not Mean Safe Against Every Input
 
-Nếu path `data/reports/2026` thực sự là **directory** đã tồn tại, `createDirectories` có thể hoàn tất bình thường. Nhưng:
+If the path `data/reports/2026` actually is an existing **directory**, `createDirectories` can complete normally. However:
 
-- Nếu `data` là một **file** bình thường, việc tạo `data/reports` thất bại.
-- Nếu không có quyền tạo mục dưới `data`, thất bại dù path được viết đúng.
-- Nếu `2026` đã là regular file, không phải directory, thao tác không thể coi “tồn tại rồi” là thành công.
-- Nếu một phần được tạo rồi gặp lỗi, application cần quyết định có giữ phần đã tạo hay cleanup phần **mình thực sự sở hữu**.
-- Nếu nhiều luồng/process cùng làm việc, những directory khác có thể xuất hiện giữa các bước; xử lý lỗi filesystem đúng thay vì giả định snapshot cố định.
+- If `data` is a regular **file**, creating `data/reports` fails.
+- If you lack permission to create entries under `data`, it fails even if the path is written properly.
+- If `2026` is already a regular file rather than a directory, the operation cannot treat "already exists" as a success.
+- If part of the tree was created and then an error occurred, the application must decide whether to keep the created parts or clean up only what **it actually owns**.
+- If multiple threads/processes work concurrently, other directories may appear between steps; handle filesystem errors properly instead of assuming a static snapshot.
 
-### 5.4. Cẩn thận với `getParent()`
+### 5.4. Be Careful with `getParent()`
 
-Mẫu tạo file cùng thư mục cha:
+Pattern for creating a file along with its parent directory:
 
 ```java
 Path target = Paths.get("data", "reports", "summary.txt");
@@ -407,42 +407,42 @@ if (parent != null) {
 Files.createFile(target);
 ```
 
-Đây là **mảnh minh họa**, không phải chương trình hoàn chỉnh. `getParent()` có thể là `null` nếu path chỉ là một tên như `"note.txt"`. Với mục tiêu tạo file trong working directory hiện tại, không có lý do bắt buộc tạo “parent null”. Đừng gọi `Files.createDirectories(target)` vì điều đó sẽ tạo **directory tên `summary.txt`** thay vì regular file.
+This is an **illustrative snippet**, not a complete program. `getParent()` can be `null` if the path is just a single name like `"note.txt"`. When aiming to create a file in the current working directory, there is no reason to force creating a "null parent". Do not call `Files.createDirectories(target)` because that would create a **directory named `summary.txt`** instead of a regular file.
 
-**Lưu ý concurrency:** Mẫu trên đảm bảo cha hiện hữu ở thời điểm tạo nhưng không chống mọi thay đổi filesystem giữa hai thao tác, đặc biệt khi thư mục do bên thứ ba kiểm soát. Với input không tin cậy, xét thêm biện pháp filesystem-level security.
+**Concurrency note:** The pattern above ensures the parent exists at creation time, but does not prevent filesystem changes between the two operations, especially when the directory is controlled by a third party. For untrusted input, consider additional filesystem-level security measures.
 
-## 6. Tạo tệp rỗng khác với tạo và ghi nội dung
+## 6. Creating an Empty File vs. Creating and Writing Content
 
-Một sự nhầm lẫn thường gặp:
+A common source of confusion:
 
 ```java
 Files.createFile(file);
 ```
 
-Lời gọi tạo **file rỗng**. Nó **không** viết `"Hello"`, không tự mở text writer. Nếu muốn ghi nội dung, cần một thao tác khác. Với Java hiện đại, ví dụ:
+This call creates an **empty file**. It does **not** write `"Hello"` and does not automatically open a text writer. If you want to write content, a separate operation is needed. In modern Java, for example:
 
 ```java
 Files.writeString(file, "Hello", StandardCharsets.UTF_8);
 ```
 
-Đây là **mảnh minh họa**, cần `file`, import `Files`/`StandardCharsets` và xử lý `IOException`. `Files.writeString` xuất hiện từ **Java 11**, chứ **không phải** Java 7. Với Java 7, có thể dùng `Files.write(Path, byte[], OpenOption...)` hoặc `Files.newBufferedWriter(...)`; các API đó vẫn dùng tốt trên Java 17+.
+This is an **illustrative snippet**, requiring `file`, `Files`/`StandardCharsets` imports, and `IOException` handling. `Files.writeString` was introduced in **Java 11**, **not** Java 7. In Java 7, you can use `Files.write(Path, byte[], OpenOption...)` or `Files.newBufferedWriter(...)`; those APIs still work well on Java 17+.
 
-Không phải tình huống nào cũng cần `createFile` rồi `write` ngay sau. Nếu contract là **“tạo mới và ghi dữ liệu, không đụng tệp cũ”**, có thể mở file bằng `CREATE_NEW` trực tiếp, tránh một bước thừa giữa create và write.
+Not every scenario requires `createFile` followed immediately by `write`. If the contract is **"create new and write data, do not touch an existing file"**, you can open the file directly with `CREATE_NEW`, avoiding a redundant step between creation and writing.
 
-### 6.1. Các lựa chọn `StandardOpenOption` quan trọng
+### 6.1. Important `StandardOpenOption` Choices
 
-| Option | Ý nghĩa | Điều phải cẩn thận |
+| Option | Meaning | What to watch out for |
 | --- | --- | --- |
-| `CREATE_NEW` | Tạo file mới; thất bại nếu mục đích đã tồn tại; check-and-create nguyên tử | Dùng cho tạo mới **không ghi đè** |
-| `CREATE` | Tạo file nếu chưa có; nếu đã có thì mở theo các option khác | **Không** bảo đảm file đã tồn tại được giữ nguyên |
-| `WRITE` | Mở để ghi | Cần phối hợp với cách tạo/truncate/append |
-| `TRUNCATE_EXISTING` | Nếu mở file hiện hữu để ghi, đưa độ dài về 0 | Có thể **mất dữ liệu cũ** nếu dùng nhầm |
-| `APPEND` | Ghi thêm vào cuối file theo khả năng provider | Không tự thiết kế thành cơ chế logging nhiều process an toàn |
-| `READ` | Mở để đọc | Không phải option tạo file |
+| `CREATE_NEW` | Create a new file; fail if target already exists; atomic check-and-create | Use for creating new files **without overwriting** |
+| `CREATE` | Create file if absent; if present, open according to other options | Does **not** guarantee an existing file is preserved |
+| `WRITE` | Open for writing | Must be coordinated with create/truncate/append behavior |
+| `TRUNCATE_EXISTING` | If opening an existing file for writing, set length to 0 | Can **lose old data** if misused |
+| `APPEND` | Append to the end of the file per provider capability | Do not treat as a safe multi-process logging mechanism on its own |
+| `READ` | Open for reading | Not a file-creation option |
 
-`Files.writeString(path, text, charset)` khi **không chỉ rõ option** có semantics tạo hoặc truncate file theo hợp đồng hiện hành. Vì vậy, với dữ liệu quan trọng, đừng mặc định rằng gọi `writeString` sẽ “chỉ tạo nếu chưa có”. Hãy đặt option **có chủ đích**.
+`Files.writeString(path, text, charset)` when **no options are specified** has create-or-truncate semantics under its contract. Therefore, for important data, never assume calling `writeString` will "only create if absent". Specify options **intentionally**.
 
-### 6.2. Chương trình D: `WriteNewFileDemo.java`
+### 6.2. Program D: `WriteNewFileDemo.java`
 
 ```java
 import java.io.IOException;
@@ -494,14 +494,14 @@ public final class WriteNewFileDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 WriteNewFileDemo.java
 java WriteNewFileDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 initialContent=first
@@ -511,19 +511,19 @@ emptyFileSize=0
 updatedEmpty=ready
 ```
 
-### 6.3. Những gì đã được chứng minh
+### 6.3. What Was Demonstrated
 
-- `Files.createDirectories(folder)` tạo hai cấp cha còn thiếu.
-- `writeString(..., CREATE_NEW, WRITE)` tạo file mới và ghi `"first"`, không cần gọi `createFile` trước.
-- Lặp lại với `CREATE_NEW` khi file đã có bị từ chối; nội dung cũ vẫn là `"first"`.
-- `Files.createFile(empty)` tạo file rỗng; `Files.size(empty)==0`.
-- `Files.writeString(empty,"ready",UTF_8)` sau đó ghi nội dung theo semantics mặc định của overload này.
+- `Files.createDirectories(folder)` creates the two missing parent levels.
+- `writeString(..., CREATE_NEW, WRITE)` creates a new file and writes `"first"`, without needing to call `createFile` beforehand.
+- Repeating with `CREATE_NEW` when the file already exists is rejected; the old content remains `"first"`.
+- `Files.createFile(empty)` creates an empty file; `Files.size(empty)==0`.
+- `Files.writeString(empty,"ready",UTF_8)` then writes the content according to this overload's default semantics.
 
-**Không biến một lần test successful thành bảo đảm mọi I/O hoàn tất toàn vẹn trong mọi lỗi.** Khi ghi dữ liệu lớn hoặc gặp lỗi giữa chừng, file được tạo bằng `CREATE_NEW` có thể đã tồn tại nhưng chỉ có **một phần** nội dung. Nếu cần publish file all-or-nothing, cân nhắc viết hoàn chỉnh vào một file tạm phù hợp rồi move sang đích với contract và tùy chọn cần thiết; atomic move còn phụ thuộc provider và filesystem.
+**Do not turn one successful test into a guarantee that all I/O completes intact under every failure.** When writing large data or encountering a mid-write error, a file created with `CREATE_NEW` may already exist with only **partial** content. If you need all-or-nothing file publishing, consider writing completely to an appropriate temporary file and then moving it to the target with the required contract and options; atomic move also depends on the provider and filesystem.
 
-### 6.4. Nếu dự án vẫn nhắm Java 7
+### 6.4. If the Project Still Targets Java 7
 
-Có thể viết bằng API `Files.newBufferedWriter`, đã tồn tại trong NIO.2:
+You can write this using the `Files.newBufferedWriter` API, which has existed in NIO.2 from the beginning:
 
 ```java
 try (BufferedWriter writer = Files.newBufferedWriter(
@@ -535,22 +535,22 @@ try (BufferedWriter writer = Files.newBufferedWriter(
 }
 ```
 
-Đây là **mảnh minh họa** cần định nghĩa `file`, import `java.io.BufferedWriter`, `Files`, `StandardCharsets`, `StandardOpenOption` và xử lý `IOException`. Với Java 17+, cả cách dùng `newBufferedWriter` và `writeString` đều là kiến thức đang còn áp dụng.
+This is an **illustrative snippet** requiring `file` to be defined, imports for `java.io.BufferedWriter`, `Files`, `StandardCharsets`, `StandardOpenOption`, and `IOException` handling. For Java 17+, both `newBufferedWriter` and `writeString` remain applicable knowledge.
 
-## 7. Tạo tài nguyên tạm: không tự nghĩ ra tên cố định trong thư mục chia sẻ
+## 7. Creating Temporary Resources: Do Not Invent Fixed Names in Shared Directories
 
-Ứng dụng thường cần tệp tạm để xử lý dữ liệu trung gian, đệm export hoặc tạo artifact trước khi chuyển vào vị trí chính thức. Đừng dùng một tên cố định như `"/tmp/report.tmp"` rồi giả định nó chưa tồn tại. Nhiều tiến trình có thể va chạm; thư mục chung có thể chứa tệp do người dùng khác sở hữu.
+Applications often need temporary files to process intermediate data, buffer exports, or build artifacts before moving them to their final location. Do not use a fixed name like `"/tmp/report.tmp"` and assume it does not exist yet. Multiple processes can collide; a shared directory may contain files owned by other users.
 
-`Files` có các factory chuyên dụng:
+`Files` provides dedicated factory methods:
 
-- `Files.createTempFile(prefix, suffix)` — tạo một regular file rỗng mới trong khu vực tạm mặc định.
-- `Files.createTempFile(dir, prefix, suffix)` — tạo trong **thư mục được chỉ định**.
-- `Files.createTempDirectory(prefix)` — tạo một directory tạm mới trong khu vực mặc định.
-- `Files.createTempDirectory(dir, prefix)` — tạo directory tạm mới bên trong directory được chỉ định.
+- `Files.createTempFile(prefix, suffix)` — creates a new empty regular file in the default temporary area.
+- `Files.createTempFile(dir, prefix, suffix)` — creates it **inside the specified directory**.
+- `Files.createTempDirectory(prefix)` — creates a new temporary directory in the default area.
+- `Files.createTempDirectory(dir, prefix)` — creates a new temporary directory inside the specified directory.
 
-Các overload có `FileAttribute<?>... attrs` cũng cho phép yêu cầu thuộc tính ban đầu khi provider hỗ trợ. **Không giả định thư mục tạm luôn có cùng đường dẫn trên mọi hệ điều hành**; hãy sử dụng `Path` trả về từ API.
+Overloads accepting `FileAttribute<?>... attrs` also allow requesting initial attributes when supported by the provider. **Do not assume the temporary directory always has the same path on every OS**; use the `Path` returned by the API.
 
-### 7.1. Chương trình E: `TempResourcesDemo.java`
+### 7.1. Program E: `TempResourcesDemo.java`
 
 ```java
 import java.io.IOException;
@@ -588,7 +588,7 @@ public final class TempResourcesDemo {
 }
 ```
 
-Lệnh:
+Command:
 
 ```bash
 javac --release 17 -encoding UTF-8 TempResourcesDemo.java
@@ -606,27 +606,27 @@ emptyFile=true
 underRoot=true
 ```
 
-### 7.2. Phân tích vòng đời
+### 7.2. Lifecycle Analysis
 
-- `createTempDirectory` cấp một directory mới; tên thật được API sinh, nhưng chương trình không in nó để output độc lập môi trường.
-- Hai `createTempFile` với cùng prefix/suffix cho hai file riêng biệt trong phép thử.
-- Các file tạm ban đầu rỗng.
-- Tất cả đối tượng được tạo trong thư mục tạm riêng của ví dụ.
-- `finally` xóa những file/directory đã được tạo và chỉ xóa root sau khi các mục con đã hết.
+- `createTempDirectory` allocates a new directory; the actual name is generated by the API, and the program avoids printing it so the output stays environment-independent.
+- Two `createTempFile` calls with the same prefix/suffix yield two distinct files in the test.
+- Temporary files are initially empty.
+- All entries are created inside the example's own temporary directory.
+- `finally` deletes the created files/directories and deletes `root` only after all child entries are removed.
 
-**Lưu ý:** `Files.createTempFile` không tự xóa file khi chương trình kết thúc. Nếu cần cleanup, hãy có lifecycle rõ. `deleteOnExit` là một cơ chế khác nhưng không nên được coi là giải pháp duy nhất cho process sống lâu, nhiều tệp tạm hoặc crash bất thường.
+**Note:** `Files.createTempFile` does not automatically delete the file when the program exits. If cleanup is required, establish a clear lifecycle. `deleteOnExit` is another mechanism, but it should not be relied upon as the sole solution for long-running processes, numerous temporary files, or abnormal crashes.
 
-### 7.3. Không dùng tệp tạm trong directory thiếu tin cậy mà bỏ qua quyền
+### 7.3. Do Not Use Temp Files in Untrusted Directories Without Considering Permissions
 
-Với dữ liệu nhạy cảm, chọn directory tạm có bảo vệ thích hợp và xem xét quyền truy cập/thuộc tính ban đầu. Temp file không tự đồng nghĩa “chỉ chủ sở hữu đọc được” trên mọi provider. Nếu ghi dữ liệu nhạy cảm, thiết kế permission/ACL và cleanup đúng ngay từ lúc tạo, thay vì chỉ đặt phần mở rộng `.tmp`.
+For sensitive data, choose a temporary directory with appropriate protection and review initial permissions/attributes. A temp file does not automatically mean "readable only by owner" on every provider. If writing sensitive data, design permissions/ACLs and cleanup properly from creation time, rather than just using a `.tmp` extension.
 
-## 8. Race condition: vì sao `createFile` là một API có giá trị riêng
+## 8. Race Conditions: Why `createFile` Has Its Own Distinct Value
 
-Hai luồng chạy đồng thời đều có thể quan sát `Files.notExists(target) == true` rồi cùng quyết định tạo tệp. Vì vậy, mẫu check-then-create không bảo đảm chỉ một luồng thắng. `Files.createFile(target)` thực hiện check-and-create nguyên tử theo contract, nghĩa là **tại cùng một path**, chỉ một lời gọi tạo mới thành công; những lời gọi khác quan sát việc path đã bị chiếm và phải xử lý thất bại.
+Two concurrently running threads can both observe `Files.notExists(target) == true` and then both decide to create the file. Thus, the check-then-create pattern does not guarantee only one thread wins. `Files.createFile(target)` performs an atomic check-and-create by contract, meaning that **at the same path**, only one creation call succeeds; the other calls observe that the path is already occupied and must handle the failure.
 
-Để quan sát mà không phụ thuộc lịch scheduling, thử nhiều luồng cùng tạo **một tên file** trong directory tạm.
+To observe this without depending on scheduling luck, test multiple threads simultaneously creating **the same filename** in a temporary directory.
 
-### 8.1. Chương trình F: `AtomicCreateDemo.java`
+### 8.1. Program F: `AtomicCreateDemo.java`
 
 ```java
 import java.io.IOException;
@@ -681,14 +681,14 @@ public final class AtomicCreateDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 AtomicCreateDemo.java
 java AtomicCreateDemo
 ```
 
-**Stdout trên filesystem kiểm thử:**
+**Stdout on the tested filesystem:**
 
 ```text
 successfulCreates=1
@@ -696,66 +696,66 @@ alreadyExisted=7
 finalFilePresent=true
 ```
 
-### 8.2. Bài học từ thử nghiệm cạnh tranh
+### 8.2. Lessons from the Contention Experiment
 
-- Tám tác vụ đợi `CountDownLatch` trước khi gọi `createFile(target)`.
-- Một tác vụ tạo thành công tệp.
-- Các tác vụ còn lại nhận `FileAlreadyExistsException` trên provider kiểm thử và trả false.
-- `main` thu kết quả qua `Future`; nếu có lỗi khác không được bắt, exception từ task có thể xuất hiện qua `ExecutionException` thay vì bị biến thành “thất bại hợp lệ”.
-- `finally` kết thúc executor và dọn tệp trong directory tạm.
-- Kết quả này phản ánh hợp đồng atomic check-and-create của `createFile` trên filesystem đã thử, **không chứng minh** ứng dụng đã có một hệ thống khóa phân tán, timeout hoặc giao dịch publish file toàn vẹn.
+- Eight tasks wait on a `CountDownLatch` before calling `createFile(target)`.
+- One task successfully creates the file.
+- The remaining tasks receive `FileAlreadyExistsException` on the tested provider and return `false`.
+- `main` collects results via `Future`; if any other uncaught error occurs, the exception from the task surfaces via `ExecutionException` instead of being silently treated as a "valid failure".
+- `finally` shuts down the executor and cleans up the file in the temporary directory.
+- This result reflects the atomic check-and-create contract of `createFile` on the tested filesystem; it **does not prove** the application has a distributed locking system, timeout mechanism, or atomic full-file publishing transaction.
 
-**Khuyến nghị:** Khi nghiệp vụ là “create exactly once if absent”, dùng cơ chế tạo mới nguyên tử thay vì tổ hợp `exists` + `create`. Nhưng với mục tiêu **ghi đầy đủ nội dung** rồi công bố, cần giải quyết thêm partial writes, recovery, retry và visibility.
+**Recommendation:** When the business rule is "create exactly once if absent", use an atomic creation mechanism instead of combining `exists` + `create`. However, when the goal is to **write full content** and then publish it, you also need to address partial writes, recovery, retries, and visibility.
 
-## 9. Mọi thao tác tạo có thể ném IOException: xử lý lỗi có chủ đích
+## 9. Every Creation Operation Can Throw IOException: Handle Errors Intentionally
 
-Các phương thức tạo có thể thất bại vì nhiều lý do hơn việc tên đã tồn tại:
+Creation methods can fail for many reasons beyond a name already existing:
 
-- Directory cha không có.
-- Không đủ quyền truy cập hoặc quyền ghi.
-- Một thành phần đường dẫn là regular file thay vì directory.
-- File/directory đích đã tồn tại.
-- Hệ thống tệp đầy hoặc hết quota.
-- Tên path không hợp lệ theo provider.
-- Tệp bị khóa hoặc policy riêng của hệ điều hành cản trở.
-- Mục tiêu trên network filesystem bị lỗi I/O hoặc trạng thái thay đổi giữa các tác vụ.
-- Một mục/symlink khác xuất hiện trong khi đang thao tác.
+- The parent directory does not exist.
+- Insufficient access or write permissions.
+- A path component is a regular file instead of a directory.
+- The target file/directory already exists.
+- The file system is full or quota is exceeded.
+- The path name is invalid according to the provider.
+- The file is locked or blocked by an OS-specific policy.
+- A target on a network filesystem suffers an I/O error or state change between operations.
+- Another entry/symlink appears during the operation.
 
-### 9.1. Bảng các exception thường gặp
+### 9.1. Table of Common Exceptions
 
-| Ngoại lệ | Ý nghĩa thường gặp | Hướng xử lý |
+| Exception | Common Meaning | Handling Approach |
 | --- | --- | --- |
-| `FileAlreadyExistsException` | Một mục đã chiếm tên cần tạo | Nếu `CREATE_NEW` là chủ ý thì báo xung đột; không tự ghi đè |
-| `NoSuchFileException` | Một thành phần/tệp cần thiết không tồn tại | Kiểm tra parent, path và logic tạo directory |
-| `AccessDeniedException` | Truy cập bị từ chối | Kiểm tra permission, ACL và account chạy |
-| `NotDirectoryException` | Một thành phần mong đợi là directory nhưng không phải | Kiểm tra path và loại mục |
-| `DirectoryNotEmptyException` | Xóa directory chưa rỗng | Dọn đúng các mục con do ứng dụng sở hữu |
-| `IOException` khác | Lỗi I/O chung hoặc điều kiện provider không map sang subtype cụ thể | Log/propagate theo hợp đồng, không đoán trước |
+| `FileAlreadyExistsException` | An entry already occupies the name to be created | If `CREATE_NEW` was intentional, report conflict; do not overwrite automatically |
+| `NoSuchFileException` | A required component/file does not exist | Check parent, path, and directory creation logic |
+| `AccessDeniedException` | Access was denied | Check permissions, ACLs, and running account |
+| `NotDirectoryException` | A component expected to be a directory is not | Check path and entry type |
+| `DirectoryNotEmptyException` | Deleting a non-empty directory | Clean up only child entries owned by the application |
+| Other `IOException` | General I/O error or provider condition not mapped to a specific subtype | Log/propagate per contract, do not guess |
 
-Những subtype cụ thể là **tùy chọn theo filesystem provider trong nhiều tình huống**. Đừng viết business logic dựa trên giả định mọi OS đều ném cùng subtype cho “parent missing” hoặc “file nằm giữa path”. Với test cross-platform, có thể xác minh **hành vi bị từ chối**, đồng thời kiểm tra exception cụ thể trên các provider bạn hỗ trợ.
+These specific subtypes are **optional depending on the filesystem provider in many cases**. Do not write business logic assuming every OS throws the exact same subtype for "parent missing" or "file in the middle of the path". For cross-platform tests, you can verify **rejection behavior** while checking specific exceptions on the providers you support.
 
-### 9.2. Không nuốt lỗi chỉ để chương trình “chạy tiếp”
+### 9.2. Do Not Swallow Errors Just to Keep the Program "Running"
 
 ```java
 try {
     Files.createDirectories(dir);
 } catch (IOException ignored) {
-    // Không khuyến nghị: không biết thư mục đã có hay chưa.
+    // Not recommended: unknown whether the directory exists or not.
 }
 ```
 
-Đây là **mảnh anti-pattern**. Nếu lỗi thật sự là thiếu quyền hoặc disk full, bước ghi file phía sau có thể lỗi khó hiểu. Thay vì bỏ qua:
+This is an **anti-pattern snippet**. If the actual failure is missing permissions or disk full, subsequent file-write steps may fail in confusing ways. Instead of ignoring it:
 
-- Chỉ xử lý lỗi mà caller có thể khắc phục.
-- Nếu mục tiêu là “directory đã có vẫn OK”, dùng semantics của `createDirectories`; không cần catch-all để làm giả idempotency.
-- Với lỗi không thể xử lý, propagate hoặc translate exception cùng nguyên nhân `cause` theo boundary của ứng dụng.
-- Không tự động retry vô hạn mọi `IOException`; với lỗi permission hoặc path sai, retry không làm vấn đề biến mất.
+- Handle only errors the caller can actually recover from.
+- If the goal is "existing directory is fine", rely on `createDirectories` semantics; do not use a catch-all to fake idempotency.
+- For unrecoverable errors, propagate or translate the exception along with its `cause` at the application boundary.
+- Do not automatically retry every `IOException` infinitely; for permission errors or invalid paths, retrying will not make the problem go away.
 
-## 10. Không cố dùng `Files.exists` làm một giao thức đồng bộ hóa
+## 10. Do Not Try to Use `Files.exists` as a Synchronization Protocol
 
-`Files.exists(path)` giúp kiểm tra trạng thái tại **thời điểm kiểm tra**, nhưng không loại bỏ race với các tác vụ khác. Thậm chí `Files.exists(path)==false` không luôn chứng minh “chắc chắn không có tệp”; khi thiếu quyền hoặc trạng thái không xác định, cả `exists` và `notExists` có thể không khẳng định được điều bạn cần.
+`Files.exists(path)` checks state at **the moment of inspection**, but does not eliminate races with other operations. Even `Files.exists(path)==false` does not always prove "the file definitely does not exist"; when permissions are lacking or state is indeterminate, both `exists` and `notExists` may fail to confirm what you need.
 
-Ví dụ không nên dựa vào:
+Example not to rely on:
 
 ```java
 if (!Files.exists(target)) {
@@ -763,22 +763,22 @@ if (!Files.exists(target)) {
 }
 ```
 
-Đây là **mảnh minh họa sai đối với yêu cầu “không bao giờ ghi đè”**, vì một tiến trình khác có thể tạo file sau `exists`. Hơn nữa, overload `writeString` không chỉ định option có semantics tạo/truncate, nên có nguy cơ ghi đè khi xảy ra race.
+This is an **incorrect illustrative snippet for a "never overwrite" requirement**, because another process may create the file after `exists`. Moreover, the `writeString` overload without explicit options has create/truncate semantics, creating an overwrite risk under a race.
 
-Nếu mục tiêu là chỉ ghi khi chưa có:
+If the goal is to write only when absent:
 
 ```java
 Files.writeString(target, "data", StandardCharsets.UTF_8,
         StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
 ```
 
-Đây là mảnh minh họa cần import `Files`, `StandardCharsets`, `StandardOpenOption` và xử lý `IOException`. Với Java 7, dùng `newBufferedWriter` hoặc `Files.write` với option `CREATE_NEW`, không dùng `writeString` vì nó xuất hiện từ Java 11.
+This is an illustrative snippet requiring imports for `Files`, `StandardCharsets`, `StandardOpenOption`, and `IOException` handling. For Java 7, use `newBufferedWriter` or `Files.write` with the `CREATE_NEW` option instead of `writeString`, which was added in Java 11.
 
-## 11. An toàn đường dẫn: tạo tài nguyên trong đúng thư mục được phép
+## 11. Path Safety: Creating Resources in the Allowed Directory
 
-Khi đường dẫn đến từ request/API của người dùng, điều nguy hiểm không chỉ là đã tồn tại hay chưa. Nếu một service dự kiến chỉ tạo file trong directory `base` mà cho phép `../secret.txt` hoặc một **absolute path** chưa tin cậy, nó có thể ghi file ngoài phạm vi.
+When a path comes from a user request/API, the danger is not only whether it already exists. If a service expects to create files only inside directory `base`, but allows `../secret.txt` or an untrusted **absolute path**, it could write a file outside its intended scope.
 
-Một kiểm tra từ vựng cơ bản:
+A basic lexical check:
 
 ```java
 Path base = Paths.get("storage").toAbsolutePath().normalize();
@@ -795,9 +795,9 @@ Files.createDirectories(target.getParent());
 Files.createFile(target);
 ```
 
-Đây là **mảnh minh họa**, chưa phải security boundary hoàn chỉnh. Nó có thể ngăn một số trường hợp `..` thuần từ vựng, nhưng **không đủ** để chống symlink/reparse point, mount, race và các quyền filesystem.
+This is an **illustrative snippet**, not a complete security boundary. It can block some purely lexical `..` cases, but it is **not sufficient** against symlinks/reparse points, mounts, races, and filesystem permissions.
 
-### 11.1. Chương trình G: `SafeBaseDemo.java`
+### 11.1. Program G: `SafeBaseDemo.java`
 
 ```java
 import java.io.IOException;
@@ -839,7 +839,7 @@ public final class SafeBaseDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 17 -encoding UTF-8 SafeBaseDemo.java
@@ -857,22 +857,22 @@ absoluteInputRejected=true
 stringPrefixIsDangerous=true
 ```
 
-### 11.2. Vì sao test này có ích và giới hạn của nó
+### 11.2. Why This Test Is Useful and Its Limitations
 
-- `Path.of(...)` từ **Java 11**, vẫn phù hợp trong Java 17+; nếu cần code Java 7, dùng `Paths.get(...)`.
-- `goodWithinBase=true`: Path được ghép bằng `resolve` và `normalize` còn nằm dưới base về mặt thành phần path.
-- `escapeAllowed=false`: đường dẫn `../outside.txt` bị nhận diện là ra ngoài base về mặt từ vựng.
-- `absoluteInputRejected=true` cho thấy absolute input cần một chính sách rõ thay vì tin `resolve` sẽ buộc nó nằm trong base.
-- `"sandbox_evil".startsWith("sandbox")` trả true trên **String**, chứng minh không thể dùng phép so tiền tố text thay cho `Path.startsWith`.
-- Việc tạo file trong temp base thành công **không chứng minh** một sandbox thực sự an toàn trước symlink và race.
+- `Path.of(...)` is from **Java 11**, still suitable in Java 17+; if targeting Java 7 code, use `Paths.get(...)`.
+- `goodWithinBase=true`: A path combined via `resolve` and `normalize` remains beneath `base` in terms of path components.
+- `escapeAllowed=false`: The path `../outside.txt` is lexically detected as escaping `base`.
+- `absoluteInputRejected=true` shows that absolute input requires an explicit policy instead of trusting `resolve` to force it inside `base`.
+- `"sandbox_evil".startsWith("sandbox")` returns `true` on **`String`**, proving that text prefix comparison cannot replace `Path.startsWith`.
+- Successfully creating a file in a temp `base` **does not prove** a sandbox is genuinely safe against symlinks and race conditions.
 
-Nếu ứng dụng xử lý input không tin cậy, cân nhắc một thiết kế directory-relative có bảo vệ symlink/TOCTOU phù hợp provider, quyền hệ điều hành đúng, directory base không cho attacker sửa, và các API như `SecureDirectoryStream` khi được filesystem hỗ trợ. Không quảng cáo `normalize()+startsWith()` là giải pháp toàn diện.
+If the application processes untrusted input, consider a directory-relative design with provider-appropriate symlink/TOCTOU protection, proper OS permissions, a `base` directory attackers cannot modify, and APIs such as `SecureDirectoryStream` when supported by the filesystem. Do not advertise `normalize()+startsWith()` as a comprehensive solution.
 
-## 12. Quyền truy cập và các thuộc tính ban đầu
+## 12. Permissions and Initial Attributes
 
-`Files.createFile`, `createDirectory`, `createDirectories` và một số factory temp có overload nhận `FileAttribute<?>... attrs`. Những thuộc tính này được thiết lập khi tạo **mục mới** theo khả năng provider, cho phép tránh một số cửa sổ thời gian do “tạo rồi mới `setPermissions`”.
+`Files.createFile`, `createDirectory`, `createDirectories`, and certain temp factories have overloads accepting `FileAttribute<?>... attrs`. These attributes are set when creating the **new entry** according to provider capability, avoiding certain time windows caused by "create first, then `setPermissions`".
 
-Ví dụ định hướng trên filesystem hỗ trợ **POSIX file permissions**:
+Illustrative example on a filesystem supporting **POSIX file permissions**:
 
 ```java
 FileAttribute<Set<PosixFilePermission>> ownerOnly =
@@ -881,65 +881,65 @@ FileAttribute<Set<PosixFilePermission>> ownerOnly =
 Files.createDirectory(directory, ownerOnly);
 ```
 
-Đây là **mảnh minh họa**, cần import `java.nio.file.attribute.FileAttribute`, `PosixFilePermission`, `PosixFilePermissions` và `java.util.Set`, cùng `Files` và định nghĩa `directory`. **Không phải code portable cho mọi filesystem**: ví dụ Windows default provider thường không hỗ trợ kiểu POSIX attributes này; có thể bị từ chối. Cần kiểm tra provider, policy và hợp đồng permission thực tế, hoặc sử dụng ACL/biện pháp bảo mật tương ứng.
+This is an **illustrative snippet**, requiring imports for `java.nio.file.attribute.FileAttribute`, `PosixFilePermission`, `PosixFilePermissions`, and `java.util.Set`, along with `Files` and a `directory` definition. **This is not portable across all filesystems**: for instance, the Windows default provider typically does not support this style of POSIX attributes and may reject it. You must verify the actual provider, policy, and permission contract, or use ACLs/appropriate security measures.
 
-### 12.1. Quyền của cha quan trọng
+### 12.1. Parent Permissions Matter
 
-Muốn tạo `base/child/file.txt`, quyền tạo mục dưới `base/child` ảnh hưởng kết quả. `createDirectories` không phải một công cụ “nâng quyền” hay vượt qua ACL. Trong môi trường container, service account có thể chỉ ghi được vào các directory được mount hoặc cấp quyền; source code đúng chưa đủ.
+To create `base/child/file.txt`, permission to create entries under `base/child` affects the outcome. `createDirectories` is not a tool to "elevate privileges" or bypass ACLs. In containerized environments, a service account may only be able to write to mounted or explicitly granted directories; correct source code alone is not enough.
 
-### 12.2. Những thuộc tính của directory cũ không được áp lại tự động
+### 12.2. Attributes of Existing Directories Are Not Reapplied Automatically
 
-Nếu `Files.createDirectories(dir, attrs)` gặp một directory cha đã tồn tại, đừng coi lời gọi ấy như lệnh “sửa mọi directory thành quyền attrs”. Thuộc tính áp dụng khi tạo những mục mới theo provider; việc thay quyền một mục đã có là thao tác khác và cần ủy quyền rõ.
+If `Files.createDirectories(dir, attrs)` encounters an already existing parent directory, do not treat that call as a command to "update every directory to `attrs` permissions". Attributes apply when creating new entries according to the provider; changing permissions on an existing entry is a separate operation requiring explicit authorization.
 
-## 13. Cleanup và partial failure: luôn biết mình sở hữu mục nào
+## 13. Cleanup and Partial Failure: Always Know Which Entries You Own
 
-Không ít lỗi trong môi trường thực tế xảy ra lúc rollback:
+Many real-world bugs occur during rollback:
 
-- `createDirectories` tạo được `a` và `a/b` rồi lỗi ở `a/b/c`.
-- Ứng dụng catch exception rồi xóa `a` một cách đệ quy dù `a` có thể đã tồn tại và chứa dữ liệu do bên khác sở hữu.
-- Một tác vụ khác vừa tạo file trong directory mà ứng dụng định xóa.
-- Cleanup chỉ bắt đầu sau khi ghi file thất bại nhưng ứng dụng không phân biệt file đã tồn tại trước với file do chính nó vừa tạo.
+- `createDirectories` creates `a` and `a/b`, then fails at `a/b/c`.
+- The application catches the exception and recursively deletes `a`, even though `a` may already have existed and contained data owned by someone else.
+- Another task just created a file inside the directory the application intends to delete.
+- Cleanup begins after a file write fails, but the application fails to distinguish a pre-existing file from one it just created.
 
-**Không xóa một directory chỉ vì bạn từng gọi `createDirectories` vào path đó.** Method này có thể không hề tạo directory đích (vì nó đã có), và có thể chỉ tạo một số parent trên đường đi.
+**Do not delete a directory merely because you called `createDirectories` on that path.** This method might not have created the target directory at all (because it already existed), and might have created only some intermediate parents along the way.
 
-### 13.1. Cách kiểm thử an toàn
+### 13.1. How to Test Safely
 
-Trong các chương trình trên:
+In the programs above:
 
-1. Tạo một directory tạm riêng với `Files.createTempDirectory`.
-2. Chỉ thao tác bên trong directory đó.
-3. Theo dõi rõ từng file/directory sẽ được tạo.
-4. Dùng `try/finally`.
-5. Xóa file trước, rồi directory con, cuối cùng mới đến root.
-6. Không chạm vào đường dẫn hiện hữu ngoài phạm vi test.
+1. Create a dedicated temporary directory with `Files.createTempDirectory`.
+2. Operate strictly inside that directory.
+3. Track every file/directory that will be created.
+4. Use `try/finally`.
+5. Delete files first, then subdirectories, and finally the root.
+6. Never touch pre-existing paths outside the test scope.
 
-`Files.deleteIfExists(path)` chỉ xóa mục được chỉ định nếu phù hợp; nó không tự xóa đệ quy toàn bộ directory. Nếu directory không rỗng, thao tác có thể ném `DirectoryNotEmptyException`. Điều đó giúp tránh tình trạng một lời gọi vô tình xóa cả cây dữ liệu.
+`Files.deleteIfExists(path)` deletes only the specified entry if applicable; it does not recursively delete an entire directory. If the directory is non-empty, the operation may throw `DirectoryNotEmptyException`. That helps prevent a single call from accidentally wiping an entire data tree.
 
-### 13.2. Cleanup tự động bằng tree walk cần ràng buộc rõ
+### 13.2. Automated Cleanup via Tree Walk Requires Clear Constraints
 
-Với cây tạm **hoàn toàn do test sở hữu**, có thể duyệt theo thứ tự sâu trước và xóa từng mục. Nhưng không biến một routine recursive delete thành phương pháp mặc định cho directory đến từ user input. Với symlink, race hoặc directory được dùng chung, một hàm delete đệ quy thiếu kiểm soát có thể gây hậu quả nghiêm trọng.
+For a temporary tree **completely owned by the test**, you can walk depth-first and delete each entry. However, do not turn a recursive delete routine into the default method for directories coming from user input. With symlinks, races, or shared directories, an uncontrolled recursive delete function can cause severe damage.
 
-Giải pháp an toàn nhất cho các ví dụ học tập là **tạo root temp riêng** và dọn đúng những mục được ví dụ tạo. Trong ứng dụng thật, xác định rõ ownership, retention và cách xử lý khi cleanup thất bại.
+The safest approach for learning examples is to **create a dedicated temp root** and clean up strictly the entries created by the example. In real applications, clearly define ownership, retention, and how to handle cleanup failures.
 
-## 14. Relative paths và working directory khi tạo tài nguyên
+## 14. Relative Paths and Working Directory When Creating Resources
 
-Ví dụ:
+Example:
 
 ```java
 Files.createDirectories(Paths.get("logs", "2026"));
 ```
 
-Đây là **mảnh minh họa** cần import `Paths`/`Files` và xử lý `IOException`. Nếu path là relative, location thật phụ thuộc vào **working directory** và provider của process.
+This is an **illustrative snippet** requiring `Paths`/`Files` imports and `IOException` handling. If the path is relative, the actual location depends on the process's **working directory** and provider.
 
-Không tự giả định:
+Do not assume:
 
-- Relative path luôn bắt đầu từ source directory.
-- Relative path luôn bắt đầu từ project root.
-- Relative path luôn bắt đầu từ thư mục chứa JAR.
-- IDE và container đang dùng working directory giống nhau.
-- Windows và Linux nhận cùng một cách viết đường dẫn chứa dấu `\`.
+- Relative paths always start from the source directory.
+- Relative paths always start from the project root.
+- Relative paths always start from the directory containing the JAR.
+- The IDE and container use the same working directory.
+- Windows and Linux accept the same path syntax containing `\` characters.
 
-Khi các thư mục cần tồn tại ở một vị trí cụ thể, truyền base một cách rõ ràng:
+When directories must exist at a specific location, pass the base explicitly:
 
 ```java
 Path base = Paths.get("application-data").toAbsolutePath().normalize();
@@ -947,201 +947,201 @@ Path reports = base.resolve("reports").resolve("2026");
 Files.createDirectories(reports);
 ```
 
-Đây là **mảnh minh họa**. Với hệ thống triển khai, tốt hơn là lấy base từ cấu hình, tham số CLI, directory do hệ điều hành cấp hoặc một dependency được xác định, chứ không buộc mọi nơi ngầm phụ thuộc working directory.
+This is an **illustrative snippet**. In deployed systems, it is better to obtain the base from configuration, CLI arguments, an OS-provided directory, or a well-defined dependency, rather than implicitly forcing everything to depend on the working directory.
 
-### 14.1. Không nhầm resource trong JAR với tệp trên filesystem
+### 14.1. Do Not Confuse Resources Inside a JAR with Files on the Filesystem
 
-`src/main/resources/config.json` là một đường dẫn trong source tree khi phát triển. Khi đóng gói thành JAR, file resource có thể không còn là **regular file** có thể tạo/xóa bằng `Files.createFile` trên default filesystem. Nếu muốn **đọc tài nguyên được đóng gói**, dùng API classpath resource phù hợp, ví dụ `getResourceAsStream`.
+`src/main/resources/config.json` is a path in the source tree during development. Once packaged into a JAR, a resource file may no longer be a **regular file** that can be created/deleted with `Files.createFile` on the default filesystem. If you want to **read packaged resources**, use the appropriate classpath resource API, such as `getResourceAsStream`.
 
-Nếu cần **tạo và sửa file cấu hình khi runtime**, hãy chọn một directory ngoài JAR và có quyền ghi, không cố tạo bên trong archive hoặc source tree.
+If you need to **create and modify configuration files at runtime**, choose a writable directory outside the JAR, rather than attempting to create files inside the archive or source tree.
 
-## 15. Các hiểu lầm phổ biến
+## 15. Common Misconceptions
 
-### 15.1. “createFile tự tạo các thư mục cha”
+### 15.1. "createFile automatically creates parent directories"
 
-Không. `Files.createFile(root.resolve("a/b/file.txt"))` có thể thất bại nếu `a` hoặc `b` chưa tồn tại. Muốn đảm bảo cha, dùng `createDirectories(file.getParent())` trước, với kiểm tra `null` và ràng buộc input phù hợp.
+No. `Files.createFile(root.resolve("a/b/file.txt"))` can fail if `a` or `b` does not exist yet. To ensure parents exist, call `createDirectories(file.getParent())` first, with a `null` check and proper input validation.
 
-### 15.2. “createDirectories tạo cả file cuối nếu tên có đuôi .txt”
+### 15.2. "createDirectories also creates the final file if the name has a .txt extension"
 
-Không. `createDirectories` chỉ tạo **directory**, dù tên cuối là `file.txt`. Nếu cần file, tạo cha trước rồi tạo file.
+No. `createDirectories` only creates **directories**, even if the last segment is `file.txt`. If you need a file, create its parent first, then create the file.
 
-### 15.3. “createDirectory và createDirectories khác nhau chỉ một chữ s”
+### 15.3. "createDirectory and createDirectories differ by just one letter s"
 
-Sai. `createDirectory` tạo **một cấp** và thất bại nếu đích đã tồn tại. `createDirectories` tạo **các cha cần thiết** và không lỗi chỉ vì directory đích đã tồn tại.
+Wrong. `createDirectory` creates **one level** and fails if the target already exists. `createDirectories` creates **necessary parents** and does not error solely because the target directory already exists.
 
-### 15.4. “Nếu directory đã tồn tại, createDirectories luôn thành công”
+### 15.4. "If the directory already exists, createDirectories always succeeds"
 
-Nếu directory đích tồn tại đúng nghĩa và không có vấn đề filesystem khác, lời gọi có thể hoàn tất. Nhưng nếu một thành phần cần đi qua **regular file**, quyền bị từ chối hoặc có lỗi I/O, vẫn thất bại. Idempotent không có nghĩa bỏ qua mọi lỗi.
+If the target directory truly exists and there are no other filesystem issues, the call can complete. But if a component to traverse is a **regular file**, permissions are denied, or an I/O error occurs, it still fails. Idempotent does not mean ignoring all errors.
 
-### 15.5. “createFile có thể ghi đè file cũ để tạo file rỗng”
+### 15.5. "createFile can overwrite an old file to produce an empty file"
 
-Không. `createFile` dùng semantics tạo mới, không replace nội dung file hiện có. Nếu có file cũ cùng tên, xử lý xung đột đúng contract thay vì tự xóa file cũ.
+No. `createFile` uses create-new semantics, not replace-existing-content semantics. If an old file with the same name exists, handle the conflict according to contract rather than automatically deleting the old file.
 
-### 15.6. “Files.writeString mặc định không bao giờ ghi đè”
+### 15.6. "Files.writeString never overwrites by default"
 
-Không đúng. Overload mặc định có semantics tạo hoặc truncate tệp theo contract. Khi cần tạo mới mà không ghi đè, chọn `CREATE_NEW` và xử lý ngoại lệ.
+False. The default overload has create-or-truncate semantics per contract. When you need to create a new file without overwriting, choose `CREATE_NEW` and handle the exception.
 
-### 15.7. “Kiểm tra exists trước sẽ làm tạo mới an toàn dưới concurrency”
+### 15.7. "Checking exists first makes creating new files safe under concurrency"
 
-Không. Check-then-act có race. `CREATE_NEW` hoặc `createFile` là công cụ đúng khi cần atomic create-if-absent theo contract filesystem.
+No. Check-then-act has a race condition. `CREATE_NEW` or `createFile` is the right tool when you need atomic create-if-absent per the filesystem contract.
 
-### 15.8. “createDirectories tạo tất cả hoặc không tạo gì”
+### 15.8. "createDirectories creates everything or creates nothing"
 
-Không. Một lỗi có thể xảy ra sau khi đã tạo một số directory cha. Đừng rollback bằng cách xóa toàn bộ cây nếu một phần đã thuộc người khác từ trước.
+No. An error can occur after some parent directories have already been created. Do not roll back by deleting the entire tree if part of it already belonged to someone else beforehand.
 
-### 15.9. “Files.exists false chứng minh không có mục”
+### 15.9. "Files.exists returning false proves no entry exists"
 
-Không phải mọi lúc. Nếu filesystem không xác minh được trạng thái, phép hỏi có thể không cho bằng chứng chắc chắn. Nếu cần thao tác, thử thao tác và xử lý `IOException`.
+Not always. If the filesystem cannot verify the state, the query may not give definitive proof. If you need to perform an operation, attempt the operation and handle `IOException`.
 
-### 15.10. “Files.createTempFile sẽ tự xóa sau khi chương trình kết thúc”
+### 15.10. "Files.createTempFile automatically deletes itself after the program finishes"
 
-Không có bảo đảm như vậy. File tạm được tạo là một file thật; cần quản lý retention/cleanup. Với process crash hoặc quyền bị thay đổi, cleanup có thể không thành công.
+There is no such guarantee. A created temp file is a real file; retention/cleanup must be managed. In case of process crash or changed permissions, cleanup may not succeed.
 
-### 15.11. “normalize + startsWith là sandbox bảo mật hoàn chỉnh”
+### 15.11. "normalize + startsWith is a complete security sandbox"
 
-Không. Kiểm tra lexical bỏ qua ý nghĩa của symlink và một số race filesystem. Nếu dùng đường dẫn chưa tin cậy, cần thiết kế access control và thao tác filesystem thích hợp.
+No. Lexical checks ignore the semantics of symlinks and certain filesystem races. If untrusted paths are used, appropriate access control and filesystem operations must be designed.
 
-### 15.12. “Đã có quyền tạo file thì cũng có quyền tạo mọi directory cha”
+### 15.12. "Having permission to create a file means having permission to create all parent directories"
 
-Không. Quyền tạo một mục phụ thuộc directory cha, ACL và chính sách của provider. `createDirectories` không nâng quyền.
+No. Permission to create an entry depends on the parent directory, ACLs, and provider policies. `createDirectories` does not elevate privileges.
 
-### 15.13. “Tạo file thành công tức là dữ liệu đã được ghi bền vững”
+### 15.13. "Creating a file successfully means the data has been durably written"
 
-`createFile` chỉ tạo file rỗng. `Files.write`/`writeString` còn có khả năng partial write hoặc lỗi I/O; durability/publish semantics là vấn đề riêng. Đừng dùng một boolean `Files.exists` để khẳng định nội dung đã được ghi và đồng bộ tới storage an toàn.
+`createFile` only creates an empty file. `Files.write`/`writeString` still carry possibilities of partial writes or I/O errors; durability/publish semantics are a separate concern. Do not use a boolean `Files.exists` to claim content has been safely written and synced to storage.
 
-### 15.14. “Cứ xóa directory sau khi lỗi là rollback đúng”
+### 15.14. "Simply deleting the directory after an error is proper rollback"
 
-Nếu directory đã tồn tại trước, hoặc chứa dữ liệu do bên khác tạo, xóa có thể phá dữ liệu. Theo dõi ownership của từng mục, không xóa bừa cả cây.
+If the directory existed previously, or contains data created by another party, deleting it can destroy data. Track ownership of each entry instead of blindly deleting the whole tree.
 
-## 16. Ma trận kiểm thử
+## 16. Testing Matrix
 
-| Tình huống | API | Kỳ vọng |
+| Scenario | API | Expectation |
 | --- | --- | --- |
-| Tạo regular file mới | `Files.createFile(file)` | File tồn tại và ban đầu rỗng |
-| Tạo lại cùng tên | `Files.createFile(file)` | Thất bại, thường `FileAlreadyExistsException` |
-| Cha của file chưa có | `Files.createFile(nested)` | Thất bại, không tạo cha tự động |
-| Tạo directory một cấp | `Files.createDirectory(dir)` | Tạo thành công nếu cha có và đích chưa có |
-| Tạo lại directory một cấp | `Files.createDirectory(dir)` | Thất bại vì đã tồn tại |
-| Cha directory chưa có | `Files.createDirectory(nested)` | Thất bại, không tự tạo cha |
-| Directory cha nhiều cấp chưa có | `Files.createDirectories(deep)` | Tạo các cấp còn thiếu |
-| Gọi `createDirectories` lần hai | Cùng `deep` | Hoàn tất bình thường nếu là directory |
-| Một thành phần cha là file | `createDirectories(file.resolve("child"))` | Thất bại |
-| Tạo mới và ghi text | `writeString(..., CREATE_NEW, WRITE)` | Tạo file rồi ghi nội dung |
-| Tạo mới trên file đã có | `writeString(..., CREATE_NEW, WRITE)` | Thất bại, không ghi đè |
-| Tạo file tạm hai lần | `createTempFile` | Tên khác nhau; file được tạo riêng |
-| Thư mục tạm | `createTempDirectory` | Directory được tạo thực sự |
-| Tám luồng tạo cùng một file | `createFile` | Chỉ một lời gọi tạo thành công trên test FS |
-| Input có `..` | `base.resolve(input).normalize()` | Có thể thoát base; cần kiểm tra |
-| Input là absolute | `base.resolve(input)` | Có thể không nằm trong base |
-| Symlink ngoài base | Kiểm tra lexical riêng | Không đủ; cần kiểm tra ở mức filesystem |
+| Create a new regular file | `Files.createFile(file)` | File exists and is initially empty |
+| Create again with the same name | `Files.createFile(file)` | Fails, typically `FileAlreadyExistsException` |
+| File's parent does not exist | `Files.createFile(nested)` | Fails, does not create parent automatically |
+| Create a single-level directory | `Files.createDirectory(dir)` | Succeeds if parent exists and target does not |
+| Create the single-level directory again | `Files.createDirectory(dir)` | Fails because it already exists |
+| Parent directory does not exist | `Files.createDirectory(nested)` | Fails, does not create parent automatically |
+| Multi-level parent directories missing | `Files.createDirectories(deep)` | Creates missing levels |
+| Call `createDirectories` a second time | Same `deep` | Completes normally if it is a directory |
+| A parent component is a file | `createDirectories(file.resolve("child"))` | Fails |
+| Create new and write text | `writeString(..., CREATE_NEW, WRITE)` | Creates file and writes content |
+| Create new on an existing file | `writeString(..., CREATE_NEW, WRITE)` | Fails, does not overwrite |
+| Create temp file twice | `createTempFile` | Different names; separate files created |
+| Temp directory | `createTempDirectory` | Directory is actually created |
+| Eight threads creating the same file | `createFile` | Only one call succeeds on the test FS |
+| Input contains `..` | `base.resolve(input).normalize()` | May escape base; must be checked |
+| Input is absolute | `base.resolve(input)` | May lie outside base |
+| Symlink pointing outside base | Lexical check alone | Insufficient; must check at filesystem level |
 
-### 16.1. Test nên dùng directory tạm
+### 16.1. Tests Should Use Temporary Directories
 
-Không kiểm thử bằng cách chạy `Files.createFile("README.md")` hay `Files.createDirectories("src/main/resources")` trong repository thật. Thay vào đó, tạo root bằng `Files.createTempDirectory`, chỉ tạo mục phía dưới root đó, in các thuộc tính boolean/kích thước thay vì tên tuyệt đối phụ thuộc máy, và dọn dẹp sau test.
+Do not test by running `Files.createFile("README.md")` or `Files.createDirectories("src/main/resources")` inside a real repository. Instead, create a root with `Files.createTempDirectory`, create entries only under that root, print boolean/size properties rather than machine-dependent absolute names, and clean up after the test.
 
-### 16.2. Test failure paths không chỉ kiểm tra catch
+### 16.2. Testing Failure Paths Beyond Just Checking Catch
 
-Với một trường hợp duplicate file, nên xác nhận **nội dung cũ không bị thay đổi**. Với trường hợp file đứng ở giữa cây directory, xác nhận **file blocker vẫn còn**. Với trường hợp parent thiếu, xác nhận method không âm thầm tạo parent. Với `createDirectories`, xác nhận gọi lại không lỗi khi directory đã tồn tại đúng loại.
+For a duplicate file case, verify **the old content was not altered**. For a file sitting in the middle of a directory tree, verify **the blocker file still remains**. For a missing parent case, verify the method did not silently create the parent. For `createDirectories`, verify repeated calls do not fail when the directory already exists with the right type.
 
-### 16.3. Test không được thay thế kiểm tra bảo mật
+### 16.3. Tests Do Not Replace Security Audits
 
-Test lexical traversal chỉ là một lớp. Với path do user nhập trong ứng dụng xử lý dữ liệu thật, cần kiểm thử cả symlink/reparse points, permission, mount points và concurrency nếu chúng nằm trong threat model.
+Testing lexical traversal is just one layer. For user-supplied paths in applications handling real data, test symlinks/reparse points, permissions, mount points, and concurrency if they fall within your threat model.
 
-## 17. Quy trình sử dụng trong ứng dụng
+## 17. Application Usage Workflow
 
-Khi cần tạo `data/reports/summary.txt`:
+When you need to create `data/reports/summary.txt`:
 
-1. **Xác định root/base** được phép ghi và rõ ràng theo cấu hình.
-2. **Xác định file hay directory** là mục tiêu cuối cùng.
-3. **Xác định chính sách đã tồn tại**: fail-if-exists, reuse directory, append, overwrite hay versioned filename.
-4. **Kiểm tra đầu vào**: relative/absolute, thành phần `..`, tên file hợp lệ, giới hạn ký tự và giới hạn đường dẫn.
-5. **Tạo directory cha** bằng `Files.createDirectories(parent)` nếu contract cho phép các directory đã có.
-6. **Tạo file** bằng `Files.createFile` hoặc mở writer `CREATE_NEW` nếu không được ghi đè.
-7. **Ghi nội dung** bằng API và charset tường minh khi cần, không nhầm tạo file rỗng với ghi file.
-8. **Xử lý lỗi có chọn lọc**: duplicate, thiếu quyền, cha không hợp lệ, quota/I/O, symlink.
-9. **Đóng stream/writer** với try-with-resources; không để resource mở sau khi hoàn thành.
-10. **Quản lý rollback/cleanup** chỉ trên mục thật sự thuộc quyền sở hữu ứng dụng.
-11. **Đối với input chưa tin cậy**, bổ sung access control filesystem, chính sách symlink và chống race ở boundary thích hợp.
-12. **Kiểm thử đa nền tảng** với test root tạm và hai trạng thái: chưa có mục và đã có mục.
+1. **Determine the writable root/base** explicitly via configuration.
+2. **Determine whether a file or directory** is the final target.
+3. **Define the already-exists policy**: fail-if-exists, reuse directory, append, overwrite, or versioned filename.
+4. **Validate input**: relative/absolute, `..` components, valid filename, character limits, and path limits.
+5. **Create parent directories** using `Files.createDirectories(parent)` if the contract allows existing directories.
+6. **Create the file** via `Files.createFile` or open a writer with `CREATE_NEW` if overwriting is forbidden.
+7. **Write content** using explicit APIs and charset when needed, without confusing empty file creation with file writing.
+8. **Handle errors selectively**: duplicate, missing permissions, invalid parent, quota/I/O, symlinks.
+9. **Close streams/writers** with try-with-resources; do not leave resources open after completion.
+10. **Manage rollback/cleanup** strictly on entries actually owned by the application.
+11. **For untrusted input**, add filesystem access controls, symlink policies, and race mitigation at the appropriate boundary.
+12. **Test cross-platform** using a temporary test root and both initial states: entry absent and entry already present.
 
-### Checklist trước khi merge
+### Pre-merge Checklist
 
-- [ ] Chọn đúng `createFile`, `createDirectory`, `createDirectories` theo hành vi mong muốn.
-- [ ] Không dùng `createDirectories` trên đường dẫn kết thúc bằng **file**.
-- [ ] Không giả định `createFile` hay `createDirectory` tự tạo thư mục cha.
-- [ ] Kiểm tra `getParent() == null` khi path có thể là một tên đơn.
-- [ ] Không dựa vào `exists` + `create` để bảo đảm không ghi đè dưới concurrency.
-- [ ] Nếu cần tạo file mới có nội dung, dùng `CREATE_NEW` với writer/Files phù hợp.
-- [ ] Không dùng `TRUNCATE_EXISTING` nếu dữ liệu cũ cần được bảo toàn.
-- [ ] Xử lý checked `IOException` và subtype hữu ích, không nuốt lỗi.
-- [ ] Có test cho existing file, existing directory, missing parent và file-as-parent.
-- [ ] Không giả định `createDirectories` là transaction nguyên tử toàn cây.
-- [ ] Không xóa một directory có thể đã tồn tại hoặc do bên khác sử dụng.
-- [ ] Không hardcode filesystem path của developer; ưu tiên base cấu hình.
-- [ ] Không nhầm resource classpath/JAR với regular file có thể ghi trực tiếp.
-- [ ] Có ràng buộc permission và threat model nếu input đến từ người dùng.
-- [ ] Nếu dùng `Files.writeString`/`Path.of`, đã xác định chúng được thêm từ Java 11 và runtime đang hỗ trợ.
-- [ ] Tệp tạm được quản lý vòng đời và cleanup đúng phạm vi.
+- [ ] Chosen the right method among `createFile`, `createDirectory`, `createDirectories` for the desired behavior.
+- [ ] Did not call `createDirectories` on a path ending in a **file**.
+- [ ] Did not assume `createFile` or `createDirectory` automatically creates parent directories.
+- [ ] Checked `getParent() == null` when the path could be a single name.
+- [ ] Did not rely on `exists` + `create` to guarantee no overwrite under concurrency.
+- [ ] When creating a new file with content, used `CREATE_NEW` with the appropriate writer/`Files` call.
+- [ ] Did not use `TRUNCATE_EXISTING` if old data must be preserved.
+- [ ] Handled checked `IOException` and useful subtypes without swallowing errors.
+- [ ] Included tests for existing file, existing directory, missing parent, and file-as-parent.
+- [ ] Did not assume `createDirectories` is a full-tree atomic transaction.
+- [ ] Did not delete a directory that may have pre-existed or be in use by another party.
+- [ ] Did not hardcode a developer's filesystem path; preferred a configured base.
+- [ ] Did not confuse classpath/JAR resources with directly writable regular files.
+- [ ] Applied permission constraints and threat modeling if input comes from users.
+- [ ] If using `Files.writeString`/`Path.of`, verified they were added in Java 11 and are supported by the runtime.
+- [ ] Managed temporary file lifecycles and scoped cleanup properly.
 
-## 18. Bài tập và đáp án định hướng
+## 18. Exercises and Guided Answers
 
-**Bài 1 — Phân biệt API.** Bạn có một `Path` tới `reports/2026/result.csv`, chưa có directory `reports`. Trong ba phương thức `createFile`, `createDirectory`, `createDirectories`, hãy xác định thứ tự lời gọi để tạo **file rỗng** đúng chỗ.
+**Exercise 1 — Distinguishing APIs.** You have a `Path` to `reports/2026/result.csv`, and the `reports` directory does not exist yet. Among the three methods `createFile`, `createDirectory`, and `createDirectories`, determine the call order to create an **empty file** in the right place.
 
-**Bài 2 — Duplicate.** Tạo `notes.txt` bằng `Files.createFile`, gọi lần hai, quan sát exception. Điều gì xảy ra với nội dung đã có trong file?
+**Exercise 2 — Duplicate.** Create `notes.txt` with `Files.createFile`, call it a second time, and observe the exception. What happens to the content already in the file?
 
-**Bài 3 — Một cấp và nhiều cấp.** Viết chương trình tạo `a/b/c` trong root tạm: thử `createDirectory(c)` trước rồi dùng `createDirectories(c)`. Hai kết quả khác nhau thế nào?
+**Exercise 3 — Single-Level vs. Multi-Level.** Write a program to create `a/b/c` in a temporary root: try `createDirectory(c)` first, then use `createDirectories(c)`. How do the two outcomes differ?
 
-**Bài 4 — Idempotency.** Tạo `a/b/c` bằng `createDirectories`, sau đó gọi lại cùng path. Vì sao lần gọi thứ hai là một hành vi mong muốn trong phần khởi tạo cấu trúc ứng dụng?
+**Exercise 4 — Idempotency.** Create `a/b/c` with `createDirectories`, then call it again on the same path. Why is the second call's behavior desirable during application structure initialization?
 
-**Bài 5 — Xung đột loại mục.** Tạo một regular file tên `blocker`; thử tạo directory `blocker/child`. Bắt lỗi, xác minh `blocker` vẫn là file.
+**Exercise 5 — Entry Type Conflict.** Create a regular file named `blocker`; try to create a directory `blocker/child`. Catch the error and verify `blocker` is still a file.
 
-**Bài 6 — CREATE_NEW.** Ghi `"first"` vào một file mới bằng `Files.writeString(..., CREATE_NEW, WRITE)`. Gọi lại với `"second"`. Kiểm tra nội dung file vẫn giữ `"first"`.
+**Exercise 6 — CREATE_NEW.** Write `"first"` into a new file using `Files.writeString(..., CREATE_NEW, WRITE)`. Call again with `"second"`. Verify the file still holds `"first"`.
 
-**Bài 7 — File tạm.** Tạo một temp directory và hai temp files với cùng prefix/suffix. In boolean so sánh tên, loại file/directory và dọn dẹp toàn bộ trong `finally`.
+**Exercise 7 — Temporary Files.** Create a temp directory and two temp files with the same prefix/suffix. Print booleans comparing names, file/directory types, and clean up everything in `finally`.
 
-**Bài 8 — Race.** Cho tám luồng cùng tạo một file. Tại sao `Files.createFile` giúp chỉ có một lời gọi thành công hơn so với check-then-create? Vì sao kết quả đó chưa chứng minh tính nguyên tử của một lần **ghi file nhiều byte**?
+**Exercise 8 — Race.** Have eight threads create the same file concurrently. Why does `Files.createFile` ensure only one call succeeds better than check-then-create? Why does that result not prove the atomicity of a **multi-byte file write**?
 
-**Bài 9 — Missing parent.** Viết hàm nhận `Path target`, tạo directory cha nếu cần rồi tạo file. Với path chỉ có tên `"note.txt"`, `getParent()` có thể trả gì?
+**Exercise 9 — Missing Parent.** Write a method taking `Path target`, creating parent directories if needed, then creating the file. For a single-name path `"note.txt"`, what can `getParent()` return?
 
-**Bài 10 — Rollback.** `createDirectories` thất bại sau khi đã tạo một số parent. Giải thích vì sao không được tự động xóa mọi directory dọc đường tạo mà không biết directory nào đã tồn tại từ trước.
+**Exercise 10 — Rollback.** `createDirectories` fails after creating several parents. Explain why you must not automatically delete every directory along the creation path without knowing which directories existed beforehand.
 
-**Bài 11 — Path traversal.** Một API nhận `"../outside.txt"` và một absolute path. Hãy đề xuất bước kiểm tra lexical, sau đó nêu ít nhất hai hạn chế liên quan symlink/race.
+**Exercise 11 — Path Traversal.** An API receives `"../outside.txt"` and an absolute path. Propose a lexical check step, then list at least two limitations regarding symlinks/races.
 
-**Bài 12 — Quyền truy cập.** Nếu ứng dụng có quyền tạo file trong `/app/data` nhưng không có quyền tạo `/app/system`, `createDirectories` có tự vượt permission để thành công không? Cần thay đổi ở deployment hay tại hệ thống tệp?
+**Exercise 12 — Permissions.** If the application has permission to create files in `/app/data` but lacks permission to create `/app/system`, will `createDirectories` automatically bypass permissions to succeed? Should the fix be in deployment or on the filesystem?
 
-**Bài 13 — Java 7 so với Java hiện đại.** Vì sao `Files.createDirectories` là một API Java 7 còn `Files.writeString` là Java 11+? Nếu phải biên dịch `--release 7`, bạn sẽ dùng `Files.write` hoặc `newBufferedWriter` như thế nào?
+**Exercise 13 — Java 7 vs. Modern Java.** Why is `Files.createDirectories` a Java 7 API while `Files.writeString` is Java 11+? If you must compile with `--release 7`, how would you use `Files.write` or `newBufferedWriter`?
 
-**Bài 14 — Resources.** Vì sao `Paths.get("src/main/resources/config.json")` không đảm bảo đọc được resource sau khi đóng gói JAR? Nếu muốn tạo file cấu hình runtime, nên đặt ở đâu?
+**Exercise 14 — Resources.** Why does `Paths.get("src/main/resources/config.json")` not guarantee reading the resource after JAR packaging? If you need to create a runtime config file, where should it be placed?
 
-**Bài 15 — Test khả chuyển.** Chuyển một test đang ghi vào `C:\\Users\\developer\\Desktop` sang test tạo thư mục tạm. So sánh độ ổn định khi chạy trong IDE, CI, Windows và Linux.
+**Exercise 15 — Portable Tests.** Convert a test currently writing to `C:\Users\developer\Desktop` to a test creating a temporary directory. Compare stability across IDE, CI, Windows, and Linux runs.
 
-### Đáp án ngắn
+### Short Answers
 
-- **Bài 1:** Lấy `target.getParent()`, dùng `Files.createDirectories` với parent nếu hợp lệ; sau đó dùng `Files.createFile(target)`.
-- **Bài 2:** Lần hai bị từ chối; `createFile` không có semantics ghi đè file cũ.
-- **Bài 3:** `createDirectory` không tự tạo parent; `createDirectories` tạo các cấp còn thiếu.
-- **Bài 4:** Setup directory tree có thể chạy lại mà không lỗi chỉ vì đã có directory.
-- **Bài 5:** File không thể làm directory chứa con; giữ nguyên blocker.
-- **Bài 6:** `CREATE_NEW` thất bại khi tên đã có; nội dung trước đó được giữ.
-- **Bài 7:** Temp APIs tạo các mục mới; việc dọn file/directory vẫn thuộc trách nhiệm chương trình.
-- **Bài 8:** Atomic check-and-create của file khác với atomic publish toàn bộ nội dung.
-- **Bài 9:** `getParent()` có thể là null; không gọi createDirectories với null.
-- **Bài 10:** Không thể suy directory nào do mình tạo từ kết quả chung; cleanup phải dựa trên ownership.
-- **Bài 11:** Xác minh relative và lexical containment; vẫn cần biện pháp filesystem chống symlink/TOCTOU.
-- **Bài 12:** Không; thiếu quyền phải xử lý ở permission/deployment hoặc chọn path có quyền phù hợp.
-- **Bài 13:** `writeString` là tiện ích hiện đại; Java 7 đã có `newBufferedWriter` và `Files.write`.
-- **Bài 14:** Classpath resource có thể nằm trong JAR; cấu hình có thể sửa cần external directory.
-- **Bài 15:** Directory tạm riêng giảm phụ thuộc môi trường và tránh thay đổi file của người dùng.
+- **Exercise 1:** Obtain `target.getParent()`, call `Files.createDirectories` on the parent if valid; then call `Files.createFile(target)`.
+- **Exercise 2:** The second call is rejected; `createFile` does not have overwrite semantics for existing files.
+- **Exercise 3:** `createDirectory` does not create parents automatically; `createDirectories` creates missing levels.
+- **Exercise 4:** Directory tree setup can re-run without failing merely because directories already exist.
+- **Exercise 5:** A file cannot serve as a parent directory for children; `blocker` remains intact.
+- **Exercise 6:** `CREATE_NEW` fails when the name already exists; previous content is preserved.
+- **Exercise 7:** Temp APIs create new entries; cleaning up files/directories remains the program's responsibility.
+- **Exercise 8:** Atomic check-and-create of a file differs from atomic publishing of full file contents.
+- **Exercise 9:** `getParent()` can be `null`; do not pass `null` to `createDirectories`.
+- **Exercise 10:** You cannot infer which directories you created from the overall result; cleanup must be based on ownership.
+- **Exercise 11:** Verify relative path and lexical containment; filesystem-level protections against symlinks/TOCTOU are still needed.
+- **Exercise 12:** No; missing permissions must be resolved via permissions/deployment or choosing an appropriately permitted path.
+- **Exercise 13:** `writeString` is a modern convenience; Java 7 already had `newBufferedWriter` and `Files.write`.
+- **Exercise 14:** Classpath resources may reside inside a JAR; modifiable configuration requires an external directory.
+- **Exercise 15:** A dedicated temp directory reduces environment coupling and avoids altering user files.
 
-## 19. Tài liệu chính thức còn áp dụng
+## 19. Official Documentation Still Applicable
 
-- [Java SE 17 — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): hợp đồng `createFile`, `createDirectory`, `createDirectories`, `createTempFile`, `createTempDirectory`, `write`, `writeString`, `deleteIfExists` và ngoại lệ.
-- [Java SE 17 — `java.nio.file.Path`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `getParent`, `resolve`, `normalize`, `startsWith` và semantics của filesystem provider.
+- [Java SE 17 — `java.nio.file.Files`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html): contracts for `createFile`, `createDirectory`, `createDirectories`, `createTempFile`, `createTempDirectory`, `write`, `writeString`, `deleteIfExists`, and exceptions.
+- [Java SE 17 — `java.nio.file.Path`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Path.html): `getParent`, `resolve`, `normalize`, `startsWith`, and filesystem provider semantics.
 - [Java SE 17 — `java.nio.file.StandardOpenOption`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/StandardOpenOption.html): `CREATE_NEW`, `CREATE`, `WRITE`, `TRUNCATE_EXISTING`, `APPEND`.
-- [Java SE 17 — `java.nio.file.FileAlreadyExistsException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileAlreadyExistsException.html): checked exception thường gặp khi tạo mục đã tồn tại.
-- [Java SE 17 — `java.nio.file.NoSuchFileException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/NoSuchFileException.html): thiếu mục cần thiết.
-- [Java SE 17 — `java.nio.file.attribute.PosixFilePermissions`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/PosixFilePermissions.html): thuộc tính quyền POSIX khi provider hỗ trợ.
-- [Java SE 17 — `java.nio.file.SecureDirectoryStream`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): mô hình thao tác directory-relative nhằm giảm một số race trên provider hỗ trợ.
-- [Java SE 17 — `java.nio.charset.StandardCharsets`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): UTF-8 tường minh khi ghi text.
+- [Java SE 17 — `java.nio.file.FileAlreadyExistsException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/FileAlreadyExistsException.html): common checked exception when creating an entry that already exists.
+- [Java SE 17 — `java.nio.file.NoSuchFileException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/NoSuchFileException.html): missing required entry.
+- [Java SE 17 — `java.nio.file.attribute.PosixFilePermissions`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/attribute/PosixFilePermissions.html): POSIX permission attributes when supported by the provider.
+- [Java SE 17 — `java.nio.file.SecureDirectoryStream`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/SecureDirectoryStream.html): directory-relative operation model reducing certain races on supporting providers.
+- [Java SE 17 — `java.nio.charset.StandardCharsets`](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/charset/StandardCharsets.html): explicit UTF-8 when writing text.
 
-**Kết luận:** `Files.createFile` tạo **tệp mới rỗng** và không ghi đè; `Files.createDirectory` tạo **một cấp directory mới**; `Files.createDirectories` tạo **cây directory cha còn thiếu** và chấp nhận directory đã tồn tại. Khi muốn tạo mới rồi ghi dữ liệu, dùng `CREATE_NEW` với API ghi tương ứng. Luôn xác định base path, quyền truy cập, chính sách khi đã tồn tại, rủi ro concurrent access và trách nhiệm cleanup. Thao tác tạo đúng là bước đầu; tính toàn vẹn nội dung và security boundary cần được thiết kế riêng.
+**Conclusion:** `Files.createFile` creates a **new empty file** without overwriting; `Files.createDirectory` creates **a single new directory level**; `Files.createDirectories` creates **missing parent directory trees** and accepts already-existing directories. When you want to create a new file and write data, use `CREATE_NEW` with the corresponding write API. Always determine the base path, access permissions, already-exists policy, concurrent access risks, and cleanup responsibility. Creating correctly is only the first step; content integrity and security boundaries must be designed separately.

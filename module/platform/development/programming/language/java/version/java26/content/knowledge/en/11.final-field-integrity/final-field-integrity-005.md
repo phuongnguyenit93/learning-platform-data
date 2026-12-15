@@ -1,20 +1,20 @@
-# Giới hạn với static final, record và hidden class
+# Restrictions on `static final`, Records, and Hidden Classes
 
-`final` là cam kết rằng một field chỉ được gán trong quá trình khởi tạo hợp lệ. Tuy nhiên, deep reflection từng cho phép một số thư viện thay đổi `final` instance field sau khi constructor đã chạy. Điều này làm suy yếu tính toàn vẹn của object: code có thể tin rằng giá trị không đổi trong khi một thư viện khác âm thầm ghi đè nó.
+`final` is a commitment that a field is assigned only during valid initialization. However, deep reflection previously allowed some libraries to modify `final` instance fields after the constructor had run. This undermines object integrity: code may rely on the value remaining constant while another library silently overwrites it.
 
-**JEP 500 — Prepare to Make Final Mean Final** bắt đầu siết việc này từ JDK 26. JDK 26 và JDK 27 cảnh báo khi code dùng deep reflection để sửa các final instance field còn có thể sửa. Một số loại field vốn đã là *non-modifiable* và không thể ghi bằng reflection: `static final` trong mọi class/interface, final field của record và final field của hidden class. Những giới hạn này không thể được bỏ qua bằng `setAccessible`, `--add-opens` hay `--enable-final-field-mutation`.
+**JEP 500 — Prepare to Make Final Mean Final** begins tightening this starting in JDK 26. JDK 26 and JDK 27 emit warnings when code uses deep reflection to mutate modifiable `final` instance fields. Certain kinds of fields are already *non-modifiable* and cannot be written via reflection: `static final` in any class/interface, `final` fields of records, and `final` fields of hidden classes. These restrictions cannot be bypassed with `setAccessible`, `--add-opens`, or `--enable-final-field-mutation`.
 
-## 1. Deep reflection và final-field integrity
+## 1. Deep reflection and `final`-field integrity
 
-Reflection thông thường cho phép xem metadata và truy cập thành viên theo quy tắc access control. *Deep reflection* là việc bỏ qua một phần encapsulation để truy cập thành viên private, thường qua `AccessibleObject.setAccessible(true)` hoặc `trySetAccessible()`.
+Ordinary reflection allows inspecting metadata and accessing members according to access-control rules. *Deep reflection* means bypassing part of encapsulation to access `private` members, typically via `AccessibleObject.setAccessible(true)` or `trySetAccessible()`.
 
-Với một field `final`, cần phân biệt ba hành động:
+For a `final` field, three actions must be distinguished:
 
-- **Đọc field:** có thể được cho phép nếu quyền truy cập phù hợp.
-- **Bật accessible:** bỏ qua một số kiểm tra truy cập Java; việc này không tự cấp quyền ghi final field.
-- **Ghi field:** phải thỏa điều kiện riêng của API Reflection và chính sách final-field mutation của JVM. Một số nhóm field luôn không thể ghi.
+- **Reading the field:** may be permitted if appropriate access rights hold.
+- **Enabling accessible:** bypasses certain Java access checks; this does not by itself grant permission to write a `final` field.
+- **Writing the field:** must satisfy separate Reflection API conditions and the JVM's `final`-field mutation policy. Certain categories of fields are always unwritable.
 
-Ví dụ một class thông thường:
+Example of an ordinary class:
 
 ```java
 final class ServiceConfig {
@@ -30,23 +30,23 @@ final class ServiceConfig {
 }
 ```
 
-Một thư viện có thể tìm field `endpoint`, gọi `trySetAccessible()` rồi gọi `Field.set(...)`. Trước JDK 26, hành vi này có thể thành công nếu các điều kiện truy cập được đáp ứng. Từ JDK 26, lần mutation đầu tiên trong một module sẽ phát cảnh báo theo mặc định. JDK 27 tiếp tục hành vi cảnh báo này.
+A library might look up the `endpoint` field, call `trySetAccessible()`, and then call `Field.set(...)`. Prior to JDK 26, this could succeed if access conditions were satisfied. Starting in JDK 26, the first mutation in a module emits a warning by default. JDK 27 continues this warning behavior.
 
-Mục tiêu của JEP 500 là khôi phục ý nghĩa đáng tin cậy của `final`. Khi JVM có thể tin rằng field không bị thay đổi ngoài quá trình khởi tạo, nó có thêm cơ sở để tối ưu truy cập, đồng thời chương trình dễ suy luận hơn về trạng thái object và tính đúng đắn khi chạy đồng thời.
+JEP 500's goal is to restore the trustworthy meaning of `final`. When the JVM can trust that a field is not modified outside initialization, it has stronger grounds to optimize reads, and programs become easier to reason about regarding object state and concurrency correctness.
 
-## 2. Ba nhóm field không thể sửa bằng reflection
+## 2. Three field categories that cannot be mutated via reflection
 
-Java SE xác định các nhóm sau là *non-modifiable final fields*. Khi `setAccessible(true)` thành công, nó chỉ cho phép đọc field; `Field.set(...)` và các mutation method tương ứng vẫn không được ghi.
+Java SE defines the following categories as *non-modifiable final fields*. When `setAccessible(true)` succeeds, it only permits reading the field; `Field.set(...)` and corresponding mutation methods still cannot write to it.
 
-| Nhóm field | Ví dụ | Có thể ghi bằng deep reflection? | Vì sao |
+| Field category | Example | Writable via deep reflection? | Why |
 | --- | --- | --- | --- |
-| `static final` khai báo trong bất kỳ class hoặc interface nào | hằng primitive, `String`, object reference | Không | Giá trị static final được xem là bất biến sau khởi tạo; constant variable còn có thể được compiler inline |
-| Field `final` khai báo trong record class | Các field tương ứng với record component | Không | Giá trị record được xác lập qua constructor/canonical constructor; record được thiết kế như aggregate dữ liệu có trạng thái ổn định |
-| Field `final` khai báo trong hidden class | Field của class được tạo bằng `Lookup.defineHiddenClass(...)` | Không | Hidden class có thể được runtime/framework tạo và tối ưu với giả định field final không đổi |
+| `static final` declared in any class or interface | primitive constants, `String`, object references | No | `static final` values are treated as immutable after initialization; constant variables may also be inlined by the compiler |
+| `final` field declared in a record class | Fields corresponding to record components | No | Record values are established via the constructor/canonical constructor; records are designed as data aggregates with stable state |
+| `final` field declared in a hidden class | Fields of classes created via `Lookup.defineHiddenClass(...)` | No | Hidden classes may be dynamically created and optimized by the runtime/framework assuming `final` fields do not change |
 
-`--enable-final-field-mutation` chỉ cấp khả năng sửa một số final instance field của class thông thường. Tùy chọn này không mở quyền ghi cho ba nhóm trên.
+`--enable-final-field-mutation` only grants the capability to mutate eligible `final` instance fields of ordinary classes. This option does not unlock write access for the three categories above.
 
-### `static final`: cả primitive, String và object reference
+### `static final`: primitives, `String`, and object references
 
 ```java
 final class GlobalSettings {
@@ -56,11 +56,11 @@ final class GlobalSettings {
 }
 ```
 
-Cả ba field đều không thể được ghi bằng `Field.set(...)`, dù `TOKEN` là object reference chứ không phải constant variable theo JLS. `static final` object reference không thể bị thay bằng một object khác thông qua reflection. Tuy nhiên, nếu object được tham chiếu là mutable, các trạng thái bên trong object vẫn có thể thay đổi qua API của chính object; `final` bảo vệ reference, không tự biến object thành immutable sâu.
+None of the three fields can be written via `Field.set(...)`, even though `TOKEN` is an object reference rather than a constant variable per the JLS. A `static final` object reference cannot be swapped for another object via reflection. However, if the referenced object is mutable, internal state within that object can still change via its own API; `final` protects the reference, not making the object deeply immutable.
 
-Với primitive hoặc `String` được khởi tạo bằng constant expression, compiler có thể inline giá trị tại nơi sử dụng. Do đó, việc cố sửa một static final constant bằng reflection vừa không được phép, vừa không phải cách thay đổi cấu hình hợp lệ.
+For primitives or `String` initialized with constant expressions, the compiler can inline the value at call sites. Attempting to mutate a `static final` constant via reflection is therefore both disallowed and not a valid way to change configuration.
 
-### Record: tạo instance mới qua constructor
+### Record: create a new instance via constructor
 
 ```java
 record UserProfile(String id, String displayName) {}
@@ -69,19 +69,19 @@ UserProfile original = new UserProfile("u-01", "An");
 UserProfile renamed = new UserProfile(original.id(), "Bình");
 ```
 
-Các field thành phần của record là final và không thể sửa bằng reflection. `setAccessible(true)` không thay đổi điều đó. Nếu cần một giá trị khác, hãy tạo record instance mới qua canonical constructor hoặc một factory/copy method do ứng dụng định nghĩa.
+Record component fields are `final` and cannot be mutated via reflection. `setAccessible(true)` does not change that. If a different value is needed, create a new record instance via the canonical constructor or an application-defined factory/copy method.
 
-Record không đồng nghĩa với deep immutability: một component có thể trỏ tới collection mutable. Dù vậy, reference component của record vẫn không được thay bằng reflection.
+Record does not imply deep immutability: a component can point to a mutable collection. Even so, the record's component reference itself still cannot be replaced via reflection.
 
-### Hidden class: không dùng reflection để sửa trạng thái final
+### Hidden class: do not use reflection to mutate `final` state
 
-Hidden class thường được tạo động bởi framework hoặc runtime thông qua `MethodHandles.Lookup.defineHiddenClass(...)`. Hidden class không được tra cứu như class thông thường bằng tên nhị phân; nó hữu ích cho mã được sinh động và implementation nội bộ.
+Hidden classes are typically generated dynamically by frameworks or the runtime via `MethodHandles.Lookup.defineHiddenClass(...)`. Hidden classes are not looked up like ordinary classes by binary name; they are useful for dynamically generated code and internal implementations.
 
-Final field khai báo trong hidden class luôn non-modifiable. Nếu framework cần dữ liệu khởi tạo, hãy truyền dữ liệu vào constructor hoặc factory của hidden class khi tạo instance. Không thiết kế vòng đời object theo giả định có thể tạo instance trước rồi sửa final field bằng reflection.
+`final` fields declared in a hidden class are always non-modifiable. If a framework needs initialization data, pass that data to the hidden class's constructor or factory when creating the instance. Do not design an object lifecycle assuming an instance can be created first and its `final` fields mutated via reflection afterward.
 
-## 3. `setAccessible(true)` không có nghĩa là được quyền ghi
+## 3. `setAccessible(true)` does not mean write permission
 
-Ví dụ sau có thể đọc một static final field nếu access control cho phép, nhưng thao tác ghi sẽ thất bại:
+The following example can read a `static final` field if access control allows it, but the write operation will fail:
 
 ```java
 import java.lang.reflect.Field;
@@ -89,13 +89,13 @@ import java.lang.reflect.Field;
 Field field = GlobalSettings.class.getDeclaredField("DEFAULT_PORT");
 field.setAccessible(true);
 
-int current = field.getInt(null); // Đọc được nếu accessible đã bật
+int current = field.getInt(null); // Readable if accessible succeeded
 System.out.println(current);
 
-field.setInt(null, 8443); // IllegalAccessException: static final không modifiable
+field.setInt(null, 8443); // IllegalAccessException: static final is non-modifiable
 ```
 
-Với record:
+For a record:
 
 ```java
 record UserProfile(String id) {}
@@ -105,26 +105,26 @@ Field field = UserProfile.class.getDeclaredField("id");
 field.setAccessible(true);
 
 System.out.println(field.get(user));
-field.set(user, "u-02"); // IllegalAccessException: record final field không modifiable
+field.set(user, "u-02"); // IllegalAccessException: record final field is non-modifiable
 ```
 
-`setAccessible(true)` có thể tự ném `InaccessibleObjectException` nếu module/package không cho phép mở quyền truy cập. Nếu nó thành công với non-modifiable final field, quyền đó chỉ đủ để đọc; `Field.set` vẫn ném `IllegalAccessException`.
+`setAccessible(true)` can itself throw `InaccessibleObjectException` if the module/package does not permit opening access. If it succeeds on a non-modifiable `final` field, that access is sufficient only for reading; `Field.set` still throws `IllegalAccessException`.
 
-`--add-opens` cũng chỉ mở package để deep reflection có thể truy cập thành viên. Nó không biến `static final`, record field hoặc hidden-class final field thành field có thể ghi.
+`--add-opens` likewise only opens packages so deep reflection can access members. It does not turn `static final`, record fields, or hidden-class `final` fields into writable fields.
 
-## 4. So sánh với final instance field của class thông thường
+## 4. Comparison with `final` instance fields of ordinary classes
 
-JDK 26 không cấm mọi final field mutation trong mọi trường hợp. Một final instance field của class thường vẫn có thể được ghi bằng deep reflection nếu thỏa tất cả điều kiện sau:
+JDK 26 does not prohibit every `final`-field mutation in all circumstances. A `final` instance field of an ordinary class can still be written via deep reflection if all of the following conditions are satisfied:
 
-1. `setAccessible(true)` thành công cho `Field`.
-2. Mutation được bật cho module của code thực hiện việc ghi.
-3. Có cơ sở truy cập phù hợp: class đích và code gọi ở cùng module; hoặc field/class public trong package được export phù hợp; hoặc package khai báo field được open cho module gọi.
-4. Field là instance field, không phải `static`.
-5. Class khai báo field không phải record class và không phải hidden class.
+1. `setAccessible(true)` succeeds for the `Field`.
+2. Mutation is enabled for the module of the code performing the write.
+3. An appropriate access basis holds: the target class and calling code are in the same module; or the field/class is `public` in an appropriately exported package; or the package declaring the field is open to the calling module.
+4. The field is an instance field, not `static`.
+5. The class declaring the field is neither a record class nor a hidden class.
 
-Nếu một điều kiện không thỏa, `Field.set(...)` ném `IllegalAccessException`. Việc mở package bằng `--add-opens` giải quyết điều kiện encapsulation, còn `--enable-final-field-mutation` cấp khả năng mutation cho module gọi. Hai tùy chọn có mục đích khác nhau.
+If any condition fails, `Field.set(...)` throws `IllegalAccessException`. Opening a package via `--add-opens` resolves encapsulation, whereas `--enable-final-field-mutation` grants mutation capability to the calling module. The two options serve different purposes.
 
-Ví dụ dưới đây minh họa final instance field trong class thường:
+The example below illustrates a `final` instance field in an ordinary class:
 
 ```java
 import java.lang.reflect.Field;
@@ -156,115 +156,115 @@ public class FinalFieldMutationDemo {
 }
 ```
 
-Trên JDK 26/27, nếu mutation chưa được bật cho module gọi, JVM mặc định vẫn cho phép thao tác nhưng phát cảnh báo ở lần đầu tiên trong module đó. Có thể bật có chủ đích cho code trên classpath bằng:
+On JDK 26/27, if mutation has not been enabled for the calling module, the JVM still permits the operation by default while emitting a warning on the first occurrence in that module. It can be intentionally enabled for classpath code with:
 
 ```bash
 java --enable-final-field-mutation=ALL-UNNAMED -cp out FinalFieldMutationDemo
 ```
 
-Với ứng dụng module-path, chỉ định tên module chứa code thực hiện mutation:
+For module-path applications, specify the name of the module containing the code performing the mutation:
 
 ```bash
 java --module-path mods --enable-final-field-mutation=com.example.migrator -m com.example.app/com.example.Main
 ```
 
-Nếu field nằm trong package của một module khác, package đó còn phải mở cho module gọi, ví dụ:
+If the field resides in a package of another module, that package must also be open to the calling module, for example:
 
 ```bash
 java --module-path mods --enable-final-field-mutation=com.example.migrator --add-opens=com.example.model/com.example.config=com.example.migrator -m com.example.app/com.example.Main
 ```
 
-Đây là lối tương thích tạm thời cho class thông thường; không áp dụng được cho `static final`, record final field hoặc hidden-class final field. Tài liệu Reflection cũng khuyến nghị chỉ ghi final instance field trong giai đoạn deserialization/tái tạo object có blank final field, trước khi object được công bố cho phần còn lại của chương trình. Sửa field sau khi object đã được sử dụng có thể dẫn tới hành vi khó dự đoán.
+This is a temporary compatibility path for ordinary classes; it does not apply to `static final`, record `final` fields, or hidden-class `final` fields. Reflection documentation also recommends writing `final` instance fields only during deserialization/reconstruction of objects with blank `final` fields, before the object is published to the rest of the program. Mutating a field after the object is in use can lead to unpredictable behavior.
 
-## 5. Hai tùy chọn JDK 26/27 có vai trò khác nhau
+## 5. Two JDK 26/27 options with distinct roles
 
-JDK cung cấp hai tùy chọn liên quan đến final-field mutation:
+The JDK provides two options related to `final`-field mutation:
 
-| Tùy chọn | Phạm vi | Mục đích |
+| Option | Scope | Purpose |
 | --- | --- | --- |
-| `--enable-final-field-mutation=...` | Cấp khả năng cho module được chỉ định | Cho phép module đó sửa các final instance field đủ điều kiện bằng deep reflection |
-| `--illegal-final-field-mutation=...` | Chính sách xử lý mutation không được bật | Cảnh báo, ghi stack trace, cho phép tạm thời hoặc từ chối mutation không được cấp quyền |
+| `--enable-final-field-mutation=...` | Grants capability to specified modules | Allows those modules to mutate eligible `final` instance fields via deep reflection |
+| `--illegal-final-field-mutation=...` | Policy for unenabled mutations | Warns, prints stack traces, temporarily allows, or denies unpermitted mutations |
 
-Các mode của `--illegal-final-field-mutation`:
+Modes of `--illegal-final-field-mutation`:
 
-| Mode | Hành vi trên JDK 26/27 |
+| Mode | Behavior on JDK 26/27 |
 | --- | --- |
-| `allow` | Cho phép illegal final field mutation không có cảnh báo |
-| `warn` | Cho phép mutation và phát cảnh báo ở lần đầu tiên trong mỗi module; đây là mặc định hiện tại |
-| `debug` | Cho phép mutation, phát cảnh báo và stack trace cho từng mutation |
-| `deny` | Từ chối mutation không được bật và ném `IllegalAccessException` |
+| `allow` | Allows illegal `final`-field mutation without warning |
+| `warn` | Allows mutation and emits a warning on the first occurrence per module; this is the current default |
+| `debug` | Allows mutation; emits a warning and stack trace for each mutation |
+| `deny` | Denies unenabled mutation and throws `IllegalAccessException` |
 
-Các mode này không bỏ qua những nhóm field vốn non-modifiable. Ví dụ, chạy với `--illegal-final-field-mutation=allow` cũng không làm `static final`, record field hay hidden-class final field có thể ghi.
+These modes do not bypass categories of fields that are inherently non-modifiable. For instance, running with `--illegal-final-field-mutation=allow` still does not make `static final`, record fields, or hidden-class `final` fields writable.
 
-JDK 27 tiếp tục mặc định `warn`. Tài liệu launcher cho biết `deny` sẽ trở thành mặc định trong một bản JDK tương lai; tùy chọn `--illegal-final-field-mutation` cũng được dự kiến loại bỏ khi quá trình chuyển đổi hoàn tất. Vì vậy, không nên dùng `allow` như cấu hình production dài hạn.
+JDK 27 continues defaulting to `warn`. Launcher documentation notes that `deny` will become the default in a future JDK release; `--illegal-final-field-mutation` is also expected to be removed once the transition completes. Accordingly, `allow` should not be used as a long-term production configuration.
 
-## 6. Tìm thư viện nào đang sửa final field
+## 6. Finding which library is mutating `final` fields
 
-Mutation thường đến từ thư viện serialization, dependency injection, ORM, mocking hoặc framework ánh xạ object. Thay vì đoán thư viện nào gây ra, hãy chạy ứng dụng với chế độ `debug`:
+Mutations typically come from serialization libraries, dependency injection, ORMs, mocking libraries, or object-mapping frameworks. Rather than guessing which library is responsible, run the application in `debug` mode:
 
 ```bash
 java --illegal-final-field-mutation=debug -jar application.jar
 ```
 
-JVM phát cảnh báo kèm stack trace cho từng mutation không được bật. Stack trace cho biết thư viện gọi `Field.set(...)` hoặc tạo setter handle từ reflected final field.
+The JVM emits a warning with a stack trace for each unenabled mutation. The stack trace shows which library calls `Field.set(...)` or creates a setter handle from a reflected `final` field.
 
-Có thể ghi nhận bằng Java Flight Recorder (JFR):
+You can also record with Java Flight Recorder (JFR):
 
 ```bash
 java -XX:StartFlightRecording:filename=final-field-audit.jfr -jar application.jar
 jfr print --events jdk.FinalFieldMutation final-field-audit.jfr
 ```
 
-Event `jdk.FinalFieldMutation` ghi nhận mutation của final instance field thông qua deep reflection hoặc `Lookup.unreflectSetter(...)` có write access. Event cung cấp class khai báo field, tên field, thread và stack trace để lần về dependency gây mutation.
+The `jdk.FinalFieldMutation` event records mutations of `final` instance fields via deep reflection or `Lookup.unreflectSetter(...)` with write access. The event provides the declaring class, field name, thread, and stack trace to trace back to the mutating dependency.
 
-JFR không biến mutation thành hợp lệ và cũng không ghi nhận một thao tác ghi đã bị từ chối như thể nó thành công. Dùng event để tìm các mutation thực sự diễn ra trong workload đã chạy; chạy đủ các luồng nghiệp vụ, test và đường khởi tạo để tăng độ bao phủ.
+JFR neither makes a mutation valid nor records a denied write as if it succeeded. Use events to discover mutations that actually occurred during the exercised workload; run sufficient business flows, tests, and initialization paths to increase coverage.
 
-## 7. Kiểm tra khả năng tương thích với chế độ deny
+## 7. Testing compatibility with `deny` mode
 
-Sau khi cập nhật thư viện, chạy test và ứng dụng với:
+After updating libraries, run tests and the application with:
 
 ```bash
 java --illegal-final-field-mutation=deny -jar application.jar
 ```
 
-Nếu ứng dụng vẫn chạy qua các luồng khởi tạo, deserialize và xử lý request, đó là bằng chứng tốt hơn rằng code không còn phụ thuộc vào mutation chưa được cấp quyền. Nếu một module thực sự cần mutation trong giai đoạn chuyển đổi, có thể bật có chọn lọc cho module đó:
+If the application still runs through initialization, deserialization, and request-handling flows, that provides stronger evidence that the code no longer depends on unpermitted mutations. If a module genuinely requires mutation during a transition period, it can be selectively enabled for that module:
 
 ```bash
 java --module-path mods --enable-final-field-mutation=com.example.legacyserializer --illegal-final-field-mutation=deny -m com.example.app/com.example.Main
 ```
 
-Kết hợp hai tùy chọn giúp các module đã được phê duyệt tiếp tục hoạt động, trong khi mutation từ module khác bị từ chối. Chỉ dùng opt-in khi không thể cập nhật hoặc thay thế thư viện ngay; ghi lại module, package, field và kế hoạch loại bỏ ngoại lệ.
+Combining the two options keeps approved modules working while mutations from other modules are denied. Use opt-in only when a library cannot be upgraded or replaced immediately; document the module, package, field, and plan to remove the exception.
 
-## 8. Cách thiết kế thay thế
+## 8. Alternative designs
 
-| Nhu cầu cũ | Cách làm phù hợp |
+| Legacy need | Appropriate approach |
 | --- | --- |
-| Sửa `static final` để đổi cấu hình sau khi class load | Đưa cấu hình vào object cấu hình được tạo lúc khởi động; dùng dependency injection hoặc immutable configuration snapshot |
-| Sửa component của record | Tạo record mới qua canonical constructor hoặc factory/copy method |
-| Sửa final field của hidden class | Truyền dữ liệu vào constructor/factory khi tạo hidden-class instance |
-| Framework gán final instance field sau constructor | Cập nhật framework để dùng constructor binding, factory hoặc cơ chế deserialization được hỗ trợ |
-| Thay đổi trạng thái thường xuyên sau khi object được tạo | Dùng field mutable có encapsulation và đồng bộ phù hợp thay vì khai báo `final` rồi sửa qua reflection |
+| Mutating `static final` to change configuration after class loading | Move configuration into a configuration object created at startup; use dependency injection or immutable configuration snapshots |
+| Mutating a record component | Create a new record via the canonical constructor or a factory/copy method |
+| Mutating a `final` field of a hidden class | Pass data into the constructor/factory when creating the hidden-class instance |
+| Framework assigning `final` instance fields after the constructor | Update the framework to use constructor binding, factory, or supported deserialization mechanisms |
+| Frequently changing state after object creation | Use a mutable field with proper encapsulation and synchronization instead of declaring `final` and mutating via reflection |
 
-Không dùng `Unsafe`, native code hoặc MethodHandle khác để lách các giới hạn này. `MethodHandles.Lookup.unreflectSetter(Field)` là một trong các mutation method được tài liệu JDK nêu rõ và cũng chịu chính sách final-field mutation. Chuyển từ `Field.set` sang `unreflectSetter` không giải quyết được vấn đề tương thích.
+Do not use `Unsafe`, native code, or other `MethodHandle` workarounds to bypass these restrictions. `MethodHandles.Lookup.unreflectSetter(Field)` is explicitly listed among the mutation methods in JDK documentation and is also subject to the `final`-field mutation policy. Switching from `Field.set` to `unreflectSetter` does not solve compatibility.
 
-## Ghi nhớ
+## Takeaways
 
-- JEP 500 bắt đầu cảnh báo deep-reflective mutation của final instance field từ JDK 26; JDK 27 vẫn mặc định cảnh báo.
-- `static final` của mọi class/interface, final field của record và final field của hidden class là non-modifiable; `setAccessible(true)` chỉ cho phép đọc.
-- `--enable-final-field-mutation` không mở khóa ba nhóm non-modifiable này.
-- Final instance field của class thông thường chỉ có thể ghi khi package/access hợp lệ và module gọi được cấp capability.
-- `--add-opens` giải quyết encapsulation; nó không tự cấp quyền sửa final field.
-- Dùng `--illegal-final-field-mutation=debug` hoặc JFR event `jdk.FinalFieldMutation` để tìm thư viện gây mutation.
-- Chạy với `--illegal-final-field-mutation=deny` để kiểm tra khả năng tương thích với hướng mặc định tương lai.
-- Ưu tiên constructor, factory, record copy và immutable configuration thay cho việc sửa final field sau khởi tạo.
+- JEP 500 begins warning on deep-reflective mutation of `final` instance fields in JDK 26; JDK 27 still warns by default.
+- `static final` in any class/interface, record `final` fields, and hidden-class `final` fields are non-modifiable; `setAccessible(true)` only enables reading.
+- `--enable-final-field-mutation` does not unlock these three non-modifiable categories.
+- `final` instance fields of ordinary classes can be written only when package/access conditions are valid and the calling module is granted the capability.
+- `--add-opens` resolves encapsulation; it does not by itself grant permission to mutate `final` fields.
+- Use `--illegal-final-field-mutation=debug` or JFR event `jdk.FinalFieldMutation` to locate mutating libraries.
+- Run with `--illegal-final-field-mutation=deny` to verify compatibility with the future default direction.
+- Prefer constructors, factories, record copies, and immutable configuration instead of mutating `final` fields after initialization.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 500 — Prepare to Make Final Mean Final](https://openjdk.org/jeps/500) — lộ trình tăng cường tính toàn vẹn của final field.
-- [Preparing for final Field Mutation Restrictions, Java SE 26](https://docs.oracle.com/en/java/javase/26/migrate/preparing-final-field-mutation-restrictions.html) — cảnh báo, hai tùy chọn launcher, JFR và hướng dẫn migration.
-- [Field, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Field.html) — điều kiện write access và danh sách non-modifiable final fields.
-- [Mutation Methods, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/doc-files/MutationMethods.html) — `Field.set*` và `Lookup.unreflectSetter`.
-- [The `java` Command, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — `--enable-final-field-mutation` và `--illegal-final-field-mutation`.
-- [Significant Changes in JDK 27 Release](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — xác nhận cảnh báo final-field mutation vẫn áp dụng trong JDK 27.
-- [The `java` Command, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — mode `warn`/`debug`/`allow`/`deny` và lộ trình chuyển sang deny.
-- [JLS 26 §8.10 — Record Classes](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10) — ngữ nghĩa record class và component fields.
+- [JEP 500 — Prepare to Make Final Mean Final](https://openjdk.org/jeps/500) — roadmap for strengthening `final`-field integrity.
+- [Preparing for final Field Mutation Restrictions, Java SE 26](https://docs.oracle.com/en/java/javase/26/migrate/preparing-final-field-mutation-restrictions.html) — warnings, the two launcher options, JFR, and migration guidance.
+- [Field, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/Field.html) — write access conditions and list of non-modifiable `final` fields.
+- [Mutation Methods, Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/reflect/doc-files/MutationMethods.html) — `Field.set*` and `Lookup.unreflectSetter`.
+- [The `java` Command, Java SE 26](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html) — `--enable-final-field-mutation` and `--illegal-final-field-mutation`.
+- [Significant Changes in JDK 27 Release](https://docs.oracle.com/en/java/javase/27/migrate/significant-changes-jdk-27-release.html) — confirms `final`-field mutation warnings continue to apply in JDK 27.
+- [The `java` Command, Java SE 27](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html) — `warn`/`debug`/`allow`/`deny` modes and roadmap toward `deny`.
+- [JLS 26 §8.10 — Record Classes](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-8.html#jls-8.10) — semantics of record classes and component fields.

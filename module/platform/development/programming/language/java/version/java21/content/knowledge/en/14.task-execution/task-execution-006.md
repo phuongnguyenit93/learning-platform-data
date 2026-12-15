@@ -1,12 +1,12 @@
-# Chờ kết quả có timeout và xử lý ExecutionException
+# Waiting for Results with Timeouts and Handling ExecutionException
 
-Khi gửi một tác vụ qua `ExecutorService.submit(...)`, chương trình nhận về một `Future<V>` đại diện cho kết quả sẽ có trong tương lai. Có thể gọi `get()` để chờ kết quả, hoặc `get(timeout, unit)` để chỉ chờ trong một khoảng thời gian giới hạn.
+When submitting a task via `ExecutorService.submit(...)`, the program receives a `Future<V>` representing a result that will become available in the future. You can call `get()` to wait for the result, or `get(timeout, unit)` to wait only for a bounded duration.
 
-Hai tình huống cần xử lý riêng là **timeout** và **tác vụ thất bại**. `TimeoutException` cho biết kết quả chưa sẵn sàng trong thời hạn chờ; nó không tự dừng tác vụ. `ExecutionException` cho biết tác vụ đã kết thúc bằng lỗi; nguyên nhân thực tế nằm trong `getCause()`. Ngoài ra, luồng đang chờ có thể bị interrupt, vì vậy cần xử lý `InterruptedException` đúng cách.
+Two situations requiring separate handling are **timeouts** and **task failures**. `TimeoutException` indicates the result was not ready within the wait limit; it does not stop the task itself. `ExecutionException` indicates the task ended with an error; the actual cause lies in `getCause()`. In addition, the waiting thread can be interrupted, so `InterruptedException` must be handled properly.
 
-## 1. Future và cách chờ kết quả
+## 1. Future and Waiting for Results
 
-`Future<V>` biểu diễn kết quả của một tác vụ bất đồng bộ. Sau khi submit, executor có thể chạy tác vụ trên một thread khác trong khi luồng gọi tiếp tục làm công việc khác.
+`Future<V>` represents the outcome of an asynchronous task. After submission, the executor can run the task on another thread while the calling thread continues doing other work.
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -28,20 +28,20 @@ public class FutureGetDemo {
 }
 ```
 
-`future.get()` chờ vô thời hạn cho đến khi tác vụ hoàn tất, bị hủy hoặc luồng chờ bị interrupt. Nếu tác vụ chạy lâu hơn dự kiến, luồng gọi có thể phải chờ lâu mà không có giới hạn.
+`future.get()` waits indefinitely until the task completes, is cancelled, or the waiting thread is interrupted. If the task runs longer than expected, the calling thread may end up waiting without bound.
 
-Java 21 cho phép dùng `ExecutorService` trong try-with-resources vì interface này là `AutoCloseable`. Khi thoát khối, `close()` thực hiện shutdown có trật tự và chờ các tác vụ đã submit kết thúc. Điều này thuận tiện cho quản lý vòng đời executor, nhưng cần nhớ rằng việc đóng executor cũng có thể chờ tác vụ còn chạy.
+Java 21 allows using `ExecutorService` in `try-with-resources` because the interface extends `AutoCloseable`. Upon exiting the block, `close()` performs an orderly shutdown and waits for submitted tasks to terminate. This is convenient for managing the executor lifecycle, though keep in mind that closing the executor can also wait on still-running tasks.
 
-## 2. Dùng get(timeout, unit) để giới hạn thời gian chờ
+## 2. Using get(timeout, unit) to Bound Wait Time
 
-`Future` cung cấp overload:
+`Future` provides the overload:
 
 ```java
 V get(long timeout, TimeUnit unit)
         throws InterruptedException, ExecutionException, TimeoutException;
 ```
 
-Phương thức chờ tối đa khoảng thời gian được chỉ định. Nếu kết quả có trước khi hết thời gian, nó trả về kết quả. Nếu hết thời gian mà tác vụ chưa hoàn tất, nó ném `TimeoutException`.
+The method waits at most for the specified duration. If the result becomes available before the timeout expires, it returns the result. If time expires before the task completes, it throws `TimeoutException`.
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -64,26 +64,26 @@ public class FutureTimeoutDemo {
                 System.out.println(result);
             } catch (TimeoutException e) {
                 future.cancel(true);
-                System.out.println("Chưa có kết quả sau 500 ms");
+                System.out.println("No result after 500 ms");
             } catch (InterruptedException e) {
                 future.cancel(true);
                 Thread.currentThread().interrupt();
-                System.out.println("Luồng chờ đã bị interrupt");
+                System.out.println("Waiting thread was interrupted");
             } catch (ExecutionException e) {
-                System.out.println("Tác vụ thất bại: " + e.getCause());
+                System.out.println("Task failed: " + e.getCause());
             }
         }
     }
 }
 ```
 
-Nếu tác vụ cần khoảng hai giây nhưng chương trình chỉ chờ 500 ms, `get` ném `TimeoutException`. Timeout ở đây chỉ giới hạn thời gian luồng gọi chờ kết quả; tác vụ có thể vẫn đang chạy ở executor.
+If the task takes around two seconds but the program only waits 500 ms, `get` throws `TimeoutException`. The timeout here only limits how long the calling thread waits for the result; the task may still be running inside the executor.
 
-Thời hạn truyền vào là thời lượng tương đối, không phải thời điểm đồng hồ. Chọn đơn vị bằng `TimeUnit` để code dễ đọc và tránh tự quy đổi sai giữa milliseconds, seconds hoặc nanoseconds.
+The timeout passed is a relative duration, not a wall-clock timestamp. Specify the unit with `TimeUnit` to keep code readable and avoid manual conversion errors across milliseconds, seconds, or nanoseconds.
 
-## 3. Timeout không tự hủy tác vụ
+## 3. A Timeout Does Not Automatically Cancel the Task
 
-Một lỗi thường gặp là cho rằng khi `get(timeout, unit)` ném `TimeoutException`, tác vụ tự động bị dừng. Thực tế, `Future` vẫn có thể đang chạy. Nếu không còn cần kết quả, chương trình phải chủ động yêu cầu hủy:
+A common mistake is assuming that when `get(timeout, unit)` throws `TimeoutException`, the task is automatically stopped. In reality, the `Future` may still be running. If the result is no longer needed, the program must explicitly request cancellation:
 
 ```java
 try {
@@ -91,37 +91,37 @@ try {
     System.out.println(result);
 } catch (TimeoutException e) {
     boolean cancellationRequested = future.cancel(true);
-    System.out.println("Đã yêu cầu hủy: " + cancellationRequested);
+    System.out.println("Cancellation requested: " + cancellationRequested);
 }
 ```
 
-`cancel(true)` yêu cầu hủy tác vụ và cho phép interrupt thread đang chạy tác vụ nếu có. Giá trị trả về cho biết yêu cầu hủy có được chấp nhận hay không; nó không chứng minh mọi công việc bên trong đã dừng ngay lập tức.
+`cancel(true)` requests task cancellation and permits interrupting the thread running the task, if any. The return value indicates whether the cancellation request was accepted; it does not prove that all internal work stopped immediately.
 
-Để phản hồi interrupt, tác vụ cần sử dụng thao tác interruptible hoặc chủ động kiểm tra trạng thái interrupt. Ví dụ:
+To respond to interrupts, a task must use interruptible operations or actively check the interrupt status. For example:
 
 ```java
 Future<String> future = executor.submit(() -> {
     try {
         while (!Thread.currentThread().isInterrupted()) {
-            // Thực hiện một đơn vị công việc hữu hạn.
-            Thread.sleep(100); // Điểm chờ có thể phản hồi interrupt.
+            // Execute a bounded unit of work.
+            Thread.sleep(100); // Wait point capable of responding to interrupt.
         }
         return "Task stopped";
     } catch (InterruptedException e) {
-        // Tác vụ kết thúc theo yêu cầu hủy.
+        // Task exits upon cancellation request.
         Thread.currentThread().interrupt();
         return "Interrupted";
     }
 });
 ```
 
-Ví dụ trên minh họa cách hợp tác với interrupt; trong ứng dụng thực tế, vòng lặp cần có điều kiện kết thúc nghiệp vụ và tài nguyên cần được đóng trong `finally` hoặc try-with-resources. Không được nuốt `InterruptedException` rồi tiếp tục chạy như chưa có gì xảy ra.
+The example above illustrates cooperating with interrupts; in production code, the loop should have a business termination condition and resources should be closed in `finally` or `try-with-resources`. Never swallow `InterruptedException` and keep running as if nothing happened.
 
-Nếu tác vụ đang thực hiện một lời gọi native hoặc thư viện không phản hồi interrupt, `cancel(true)` không thể bảo đảm dừng công việc tức thì. Vì vậy, timeout của `Future.get` không đồng nghĩa với giới hạn cứng cho thời gian sống của tác vụ hoặc thời gian đóng executor.
+If the task is executing a native call or a library that ignores interrupts, `cancel(true)` cannot guarantee stopping the work immediately. Consequently, a `Future.get` timeout does not equate to a hard bound on the task's lifetime or executor closing time.
 
-## 4. Xử lý ExecutionException và lấy nguyên nhân gốc
+## 4. Handling ExecutionException and Extracting the Root Cause
 
-Khi tác vụ được submit kết thúc bằng exception, lời gọi `get()` hoặc `get(timeout, unit)` ném `ExecutionException`. Exception này là wrapper; lỗi thực tế do tác vụ ném được lấy bằng `getCause()`.
+When a submitted task terminates with an exception, calling `get()` or `get(timeout, unit)` throws `ExecutionException`. This exception is a wrapper; the actual error thrown by the task is obtained via `getCause()`.
 
 ```java
 import java.io.IOException;
@@ -135,7 +135,7 @@ public class ExecutionExceptionDemo {
     public static void main(String[] args) {
         try (ExecutorService executor = Executors.newSingleThreadExecutor()) {
             Callable<String> failingTask = () -> {
-                throw new IOException("Không đọc được dữ liệu");
+                throw new IOException("Unable to read data");
             };
             Future<String> future = executor.submit(failingTask);
 
@@ -143,58 +143,58 @@ public class ExecutionExceptionDemo {
                 System.out.println(future.get());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                System.out.println("Luồng chờ bị interrupt");
+                System.out.println("Waiting thread was interrupted");
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause();
-                System.out.println("Loại lỗi gốc: " + cause.getClass().getSimpleName());
-                System.out.println("Thông điệp: " + cause.getMessage());
+                System.out.println("Root error type: " + cause.getClass().getSimpleName());
+                System.out.println("Message: " + cause.getMessage());
             }
         }
     }
 }
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```text
-Loại lỗi gốc: IOException
-Thông điệp: Không đọc được dữ liệu
+Root error type: IOException
+Message: Unable to read data
 ```
 
-Không nên chỉ ghi log `ExecutionException` rồi bỏ qua `getCause()`, vì khi đó thông tin nguyên nhân có thể khó nhận biết. Tùy hợp đồng của phương thức gọi, có thể:
+Do not just log `ExecutionException` while ignoring `getCause()`, as the underlying cause can become harder to identify. Depending on the calling method's contract, you can:
 
-- Xử lý nguyên nhân đã biết, ví dụ retry khi lỗi tạm thời và thao tác an toàn để retry.
-- Ném lại nguyên nhân nếu API hiện tại cho phép khai báo kiểu exception đó.
-- Bọc nguyên nhân trong exception nghiệp vụ hoặc `IllegalStateException`, giữ nguyên cause để không mất stack trace.
+- Handle known causes, such as retrying transient failures when the operation is safe to retry.
+- Rethrow the cause if the current API permits declaring that exception type.
+- Wrap the cause in a business exception or `IllegalStateException`, preserving the cause so the stack trace is not lost.
 
-Ví dụ bọc lỗi:
+Example wrapping the error:
 
 ```java
 try {
     return future.get();
 } catch (ExecutionException e) {
-    throw new IllegalStateException("Không thể hoàn tất tác vụ", e.getCause());
+    throw new IllegalStateException("Unable to complete task", e.getCause());
 }
 ```
 
-Không tự động retry mọi `ExecutionException`. Lỗi có thể là lỗi dữ liệu, lỗi lập trình hoặc lỗi không thể khắc phục bằng retry. Cần xem nguyên nhân gốc và tính idempotent của tác vụ trước khi chạy lại.
+Do not blindly retry every `ExecutionException`. The failure may be a data error, programming bug, or non-recoverable condition. Inspect the root cause and verify task idempotency before retrying.
 
-## 5. Phân biệt các exception khi gọi Future.get
+## 5. Distinguishing Exceptions Thrown by Future.get
 
-Các exception thường gặp có ý nghĩa khác nhau:
+Common exceptions have distinct meanings:
 
-| Exception | Ý nghĩa | Cách xử lý thường dùng |
+| Exception | Meaning | Common handling |
 |---|---|---|
-| `TimeoutException` | Chưa có kết quả trong thời gian chờ đã đặt | Quyết định tiếp tục chờ, fallback hoặc gọi `cancel(...)` |
-| `ExecutionException` | Tác vụ hoàn tất nhưng ném lỗi | Kiểm tra `getCause()` và xử lý theo loại lỗi gốc |
-| `InterruptedException` | Luồng đang chờ bị interrupt | Hủy/thu dọn công việc cần thiết, khôi phục interrupt nếu không ném tiếp exception này |
-| `CancellationException` | Future đã bị hủy trước khi lấy kết quả | Xử lý như một trạng thái hủy riêng, không coi là task thành công |
+| `TimeoutException` | No result available within the configured wait time | Decide whether to keep waiting, fall back, or call `cancel(...)` |
+| `ExecutionException` | Task completed by throwing an error | Inspect `getCause()` and handle according to the root error type |
+| `InterruptedException` | Waiting thread was interrupted | Perform necessary cancellation/cleanup; restore interrupt status if not rethrowing this exception |
+| `CancellationException` | `Future` was cancelled before retrieving the result | Handle as a distinct cancelled state, not as a successful task |
 
-`TimeoutException`, `ExecutionException` và `InterruptedException` là checked exceptions trong chữ ký của `get(timeout, unit)`. `CancellationException` là unchecked exception. Không gom tất cả vào một `catch (Exception)` nếu chương trình cần phản ứng khác nhau với timeout, lỗi tác vụ và hủy.
+`TimeoutException`, `ExecutionException`, and `InterruptedException` are checked exceptions in the signature of `get(timeout, unit)`. `CancellationException` is an unchecked exception. Do not lump all of them into a single `catch (Exception)` if the program must react differently to timeouts, task failures, and cancellation.
 
-## 6. Xử lý InterruptedException đúng cách
+## 6. Handling InterruptedException Properly
 
-`InterruptedException` được ném khi thread đang chờ bị interrupt. Khi exception này được ném, trạng thái interrupt của thread thường đã bị xóa. Nếu phương thức không thể truyền `InterruptedException` lên caller và quyết định chuyển thành một exception khác, cần khôi phục trạng thái interrupt:
+`InterruptedException` is thrown when the waiting thread is interrupted. When this exception is thrown, the thread's interrupt status has usually been cleared. If the method cannot propagate `InterruptedException` to the caller and decides to convert it into another exception, restore the interrupt status:
 
 ```java
 try {
@@ -202,27 +202,27 @@ try {
 } catch (InterruptedException e) {
     future.cancel(true);
     Thread.currentThread().interrupt();
-    throw new IllegalStateException("Bị ngắt khi chờ tác vụ", e);
+    throw new IllegalStateException("Interrupted while waiting for task", e);
 }
 ```
 
-Nếu chữ ký phương thức cho phép khai báo `throws InterruptedException`, có thể dọn dẹp cần thiết rồi ném tiếp exception đó. Khi ném tiếp chính `InterruptedException`, không cần gọi `Thread.currentThread().interrupt()` trước khi ném, vì caller nhận được tín hiệu interrupt qua exception.
+If the method signature allows declaring `throws InterruptedException`, you can perform necessary cleanup and rethrow the exception. When propagating `InterruptedException` itself, there is no need to call `Thread.currentThread().interrupt()` beforehand, because the caller receives the interrupt signal through the exception.
 
-Không viết catch rỗng:
+Do not write an empty catch block:
 
 ```java
 try {
     future.get();
 } catch (InterruptedException ignored) {
-    // Sai: nuốt tín hiệu interrupt.
+    // Wrong: swallows the interrupt signal.
 }
 ```
 
-Nuốt interrupt có thể làm luồng cấp trên không còn biết yêu cầu dừng đã xảy ra, khiến shutdown hoặc cancellation hoạt động sai.
+Swallowing interrupts prevents higher-level code from seeing that a stop request occurred, causing shutdown or cancellation to malfunction.
 
-## 7. Chờ nhiều Future với một deadline chung
+## 7. Waiting on Multiple Futures with a Shared Deadline
 
-Nếu gọi `get(1, SECONDS)` riêng cho từng Future trong một vòng lặp, tổng thời gian chờ có thể gần bằng số Future nhân với một giây. Nếu yêu cầu là toàn bộ nhóm tác vụ phải hoàn tất trong một deadline chung, hãy tính thời điểm hết hạn một lần bằng `System.nanoTime()` rồi truyền thời gian còn lại cho từng `get`.
+If you pass a fresh `get(1, SECONDS)` timeout for each `Future` in a loop, total wait time can approach the number of Futures multiplied by one second. If the requirement is for the entire group of tasks to finish within a single shared deadline, compute the expiration instant once using `System.nanoTime()` and pass the remaining time to each `get`.
 
 ```java
 import java.util.ArrayList;
@@ -244,7 +244,7 @@ static <T> List<T> collectBeforeDeadline(List<Future<T>> futures,
         for (Future<T> future : futures) {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) {
-                throw new TimeoutException("Đã hết thời gian cho cả nhóm tác vụ");
+                throw new TimeoutException("Timeout expired for the entire task group");
             }
 
             results.add(future.get(remaining, TimeUnit.NANOSECONDS));
@@ -261,26 +261,26 @@ static <T> List<T> collectBeforeDeadline(List<Future<T>> futures,
 }
 ```
 
-Deadline chung tránh việc mỗi Future được cấp lại toàn bộ timeout. `System.nanoTime()` phù hợp để đo thời lượng vì không phụ thuộc thay đổi giờ hệ thống. Đoạn code hủy các tác vụ chưa hoàn tất khi timeout hoặc thread chờ bị interrupt; các tác vụ vẫn cần hợp tác với interrupt để dừng.
+A shared deadline prevents granting the full timeout anew to each `Future`. `System.nanoTime()` is suitable for elapsed-time measurement because it is unaffected by system wall-clock adjustments. The snippet cancels incomplete tasks when a timeout occurs or the waiting thread is interrupted; tasks still need to cooperate with interrupts to stop.
 
-Nếu một Future hoàn tất bằng lỗi, `ExecutionException` được truyền lên caller. Tùy yêu cầu, caller có thể hủy các Future còn lại trong nhánh xử lý `ExecutionException` nữa. Đoạn ví dụ không tự quyết định chính sách đó vì có hệ thống muốn giữ các kết quả khác để chẩn đoán.
+If a `Future` completes with an error, `ExecutionException` is propagated to the caller. Depending on requirements, the caller may also cancel remaining Futures in the `ExecutionException` handling branch. This example does not hardcode that policy because some systems prefer retaining other results for diagnostics.
 
-## 8. Timeout của Future khác timeout của toàn bộ request
+## 8. Future Timeout Differs from End-to-End Request Timeout
 
-`future.get(timeout, unit)` chỉ giới hạn thời gian luồng hiện tại chờ một Future. Nó không tự giới hạn:
+`future.get(timeout, unit)` only bounds how long the current thread waits on a single `Future`. It does not automatically bound:
 
-- Thời gian tác vụ tiếp tục chạy sau khi `get` timeout.
-- Thời gian chờ khi đóng executor nếu tác vụ không kết thúc.
-- Thời gian của lời gọi mạng hoặc database bên trong tác vụ, trừ khi API I/O đó cũng có timeout.
-- Tổng thời gian của nhiều thao tác nếu mỗi thao tác được cấp timeout mới thay vì dùng deadline chung.
+- How long the task continues running after `get` times out.
+- How long closing the executor waits if the task fails to terminate.
+- How long network or database calls inside the task take, unless those I/O APIs also configure timeouts.
+- Total duration across multiple operations if each operation gets a fresh timeout instead of sharing a deadline.
 
-Với ứng dụng server, nên truyền deadline hoặc thời gian còn lại đến từng tầng phụ thuộc. Ví dụ, request còn 800 ms thì lời gọi database và HTTP cần dùng timeout phù hợp với ngân sách còn lại, thay vì mỗi tầng tự chờ 5 giây.
+In server applications, propagate the deadline or remaining time budget to each downstream layer. For example, if a request has 800 ms left, database and HTTP calls should use timeouts fitting that remaining budget rather than each layer waiting 5 seconds on its own.
 
-Đặt timeout cho Future không thay thế timeout của socket, HTTP client, JDBC driver hoặc connection pool. Mỗi API I/O cần được cấu hình theo hợp đồng timeout riêng; cancellation chỉ là yêu cầu phối hợp dừng công việc.
+Setting a timeout on a `Future` does not replace socket, HTTP client, JDBC driver, or connection pool timeouts. Every I/O API must be configured according to its own timeout contract; cancellation is only a cooperative request to stop work.
 
-## 9. Kết hợp timeout với ExecutorService và virtual threads
+## 9. Combining Timeouts with ExecutorService and Virtual Threads
 
-Java 21 có thể dùng virtual thread-per-task executor nếu mỗi tác vụ chủ yếu thực hiện blocking I/O. Cách chờ Future vẫn tương tự:
+Java 21 lets you use a virtual-thread-per-task executor when each task performs primarily blocking I/O. Waiting on the `Future` works the same way:
 
 ```java
 import java.util.concurrent.ExecutionException;
@@ -295,7 +295,7 @@ public class VirtualThreadTimeoutDemo {
             throws InterruptedException, ExecutionException {
         try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
             Future<String> future = executor.submit(() -> {
-                Thread.sleep(2_000); // Mô phỏng I/O blocking.
+                Thread.sleep(2_000); // Simulates blocking I/O.
                 return "response";
             });
 
@@ -304,41 +304,41 @@ public class VirtualThreadTimeoutDemo {
                 System.out.println(response);
             } catch (TimeoutException e) {
                 future.cancel(true);
-                System.out.println("Request hết thời gian chờ");
+                System.out.println("Request timed out");
             }
         }
     }
 }
 ```
 
-`newVirtualThreadPerTaskExecutor()` tạo một virtual thread cho mỗi task được submit. Nó không tự giới hạn số request đang chờ hoặc quota của dịch vụ bên ngoài. Nếu downstream chỉ cho phép một số lượng lời gọi đồng thời, vẫn cần connection pool, semaphore hoặc cơ chế giới hạn phù hợp.
+`newVirtualThreadPerTaskExecutor()` creates a virtual thread for each submitted task. It does not automatically limit waiting requests or external service quotas. If downstream only permits a bounded number of concurrent calls, a connection pool, semaphore, or suitable throttling mechanism is still needed.
 
-Khi thoát try-with-resources, `ExecutorService.close()` chờ executor hoàn tất shutdown. Nếu task không phản hồi interrupt, việc đóng executor có thể chờ lâu hơn timeout của `Future.get`. Vì vậy, task và API I/O bên trong cần có chính sách timeout/cancellation rõ ràng.
+Upon exiting `try-with-resources`, `ExecutorService.close()` waits for the executor to finish shutting down. If a task ignores interrupts, closing the executor can take longer than the `Future.get` timeout. Therefore, tasks and underlying I/O APIs must have clear timeout/cancellation policies.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Remedies
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remedy |
 |---|---|---|
-| Chờ mãi không có kết quả | Dùng `get()` không timeout cho tác vụ có thể chờ lâu | Dùng `get(timeout, unit)` hoặc deadline phù hợp |
-| Bắt `TimeoutException` nhưng task vẫn chạy | Timeout chỉ kết thúc việc chờ kết quả | Gọi `cancel(true)` nếu không còn cần task và bảo đảm task phản hồi interrupt |
-| Chỉ log `ExecutionException` | Bỏ qua exception gốc do task ném | Lấy `e.getCause()`, phân loại và giữ nguyên nguyên nhân khi bọc lỗi |
-| Retry liên tục sau `ExecutionException` | Không phân biệt lỗi tạm thời với lỗi vĩnh viễn | Chỉ retry lỗi có thể khắc phục và thao tác có thể retry an toàn |
-| Ứng dụng không dừng sau interrupt | Catch rồi nuốt `InterruptedException` | Dọn dẹp, ném tiếp hoặc khôi phục cờ interrupt |
-| Tổng thời gian chờ vượt ngân sách | Cấp timeout mới cho từng Future | Dùng một deadline chung và tính thời gian còn lại |
-| Executor đóng lâu dù Future đã timeout | Task không dừng hoặc I/O bên trong không có timeout | Thiết kế cancellation hợp tác và timeout ở API I/O |
-| `get()` ném `CancellationException` | Future đã bị hủy | Xử lý trạng thái cancelled riêng với lỗi thực thi |
+| Waiting forever with no result | Calling `get()` without timeout on a task that may hang | Use `get(timeout, unit)` or an appropriate deadline |
+| `TimeoutException` caught, yet task keeps running | Timeout only ends waiting for the result | Call `cancel(true)` if the task is no longer needed and ensure it responds to interrupts |
+| Logging only `ExecutionException` | Ignoring the underlying exception thrown by the task | Extract `e.getCause()`, classify it, and preserve cause when wrapping |
+| Retrying endlessly after `ExecutionException` | Failing to distinguish transient vs permanent errors | Retry only recoverable errors on operations safe to retry |
+| Application fails to stop after interrupt | Catching and swallowing `InterruptedException` | Clean up, rethrow, or restore the interrupt flag |
+| Total wait time exceeds budget | Granting a fresh timeout to each `Future` | Use a single shared deadline and compute remaining time |
+| Executor takes long to close even though `Future` timed out | Task does not stop or internal I/O lacks timeouts | Design cooperative cancellation and I/O-level timeouts |
+| `get()` throws `CancellationException` | `Future` was cancelled | Handle cancelled state separately from execution failures |
 
-## 11. Checklist khi chờ Future
+## 11. Checklist When Waiting on Future
 
-- Dùng `get(timeout, unit)` khi không thể chờ vô thời hạn.
-- Xem `TimeoutException` là timeout của thao tác chờ; tự quyết định có hủy task hay không.
-- Dùng `cancel(true)` khi cần yêu cầu interrupt và task có thể phản hồi interrupt.
-- Lấy nguyên nhân gốc từ `ExecutionException.getCause()`.
-- Không retry mọi lỗi một cách tự động; kiểm tra loại lỗi và tính idempotent.
-- Xử lý `InterruptedException` bằng cách ném tiếp hoặc khôi phục trạng thái interrupt.
-- Xử lý `CancellationException` như trạng thái hủy riêng.
-- Dùng deadline chung nếu nhiều Future phải hoàn tất trong cùng ngân sách thời gian.
-- Cấu hình timeout cho database/network riêng; timeout Future không tự giới hạn I/O.
-- Hiểu rằng `ExecutorService.close()` chờ tác vụ kết thúc và cancellation không cưỡng bức dừng code không hợp tác.
+- Use `get(timeout, unit)` when indefinite waiting is unacceptable.
+- Treat `TimeoutException` as a timeout on the wait operation; explicitly decide whether to cancel the task.
+- Use `cancel(true)` when requesting an interrupt and ensure the task can respond to interrupts.
+- Extract the root cause via `ExecutionException.getCause()`.
+- Do not automatically retry all errors; check error type and idempotency.
+- Handle `InterruptedException` by rethrowing or restoring the interrupt status.
+- Handle `CancellationException` as a distinct cancellation state.
+- Use a shared deadline when multiple Futures must finish within one time budget.
+- Configure database/network timeouts separately; a `Future` timeout does not automatically bound I/O.
+- Remember that `ExecutorService.close()` waits for tasks to finish and cancellation does not forcibly kill non-cooperative code.
 
-`Future.get(timeout, unit)` giúp giới hạn thời gian chờ kết quả, còn `ExecutionException.getCause()` cho biết lỗi thực sự của tác vụ. Kết hợp hai cơ chế với xử lý interrupt, cancellation và deadline rõ ràng giúp ứng dụng Java 21 kiểm soát tác vụ bất đồng bộ tốt hơn, đồng thời tránh nhầm timeout chờ kết quả với việc tác vụ đã dừng.
+`Future.get(timeout, unit)` bounds how long you wait for a result, while `ExecutionException.getCause()` reveals the actual failure inside the task. Combining both mechanisms with explicit interrupt handling, cancellation, and deadlines gives Java 21 applications stronger control over asynchronous tasks while avoiding confusing a wait timeout with task termination.

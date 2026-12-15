@@ -1,43 +1,43 @@
-# Giới hạn dữ liệu nhạy cảm và quyền truy cập đối với khóa ngữ cảnh
+# Restricting Sensitive Data and Access to Context Keys
 
-**Scoped Values** là API chính thức từ Java 25 (JEP 506), cho phép một giá trị được gắn với **phạm vi thực thi động** (*dynamic scope*) để các phương thức được gọi bên trong phạm vi đó có thể đọc mà không phải truyền tham số qua mọi tầng. Cơ chế này hữu ích cho request context, tenant context, correlation metadata và một số thông tin chỉ đọc trong suốt một lần xử lý.
+**Scoped Values** are an official API as of Java 25 (JEP 506), allowing a value to be bound to a **dynamic execution scope** so that methods called within that scope can read it without passing parameters through every layer. This mechanism is useful for request context, tenant context, correlation metadata, and read-only information during a single processing cycle.
 
-Tuy nhiên, một khóa `ScopedValue<T>` không phải là kho bí mật, hệ thống xác thực hay ranh giới sandbox. Quyền đọc/thiết lập binding phụ thuộc vào **ai nắm tham chiếu tới khóa**, cách ứng dụng công bố API truy cập và mã nào được thực thi trong scope. Giá trị được bind cũng có thể chứa dữ liệu nhạy cảm, được giữ lại ngoài dự kiến hoặc bị ghi vào log. Bài học này thuộc chương **Ứng dụng ScopedValue** của **Java 25** và tập trung vào đề bài **“Giới hạn dữ liệu nhạy cảm và quyền truy cập đối với khóa ngữ cảnh”**.
+However, a `ScopedValue<T>` key is not a secret vault, authentication system, or sandbox boundary. Permission to read or establish a binding depends on **who holds a reference to the key**, how the application exposes access APIs, and what code runs within the scope. A bound value may also contain sensitive data, be retained longer than expected, or be written to logs. This lesson belongs to the **ScopedValue Applications** chapter of **Java 25** and focuses on **“Restricting Sensitive Data and Access to Context Keys.”**
 
-Phạm vi bài chỉ dùng API Scoped Values đã final trong Java 25; không dựa vào Structured Concurrency preview hay các cách truyền context đã lỗi thời. Mục tiêu là thiết kế khóa hẹp, giá trị tối thiểu, scope ngắn và kiểm soát truy cập rõ ràng.
+The lesson uses only the finalized Scoped Values API in Java 25; it does not rely on preview Structured Concurrency or outdated context-passing techniques. The goal is to design narrow keys, minimal values, short scopes, and explicit access controls.
 
-## 1. Mô hình bảo mật: khóa là capability, binding là phạm vi
+## 1. Security Model: The Key Is a Capability, the Binding Is a Scope
 
-Một khóa Scoped Value được tạo bằng:
+A Scoped Value key is created via:
 
 ```java
 private static final ScopedValue<RequestContext> CURRENT =
         ScopedValue.newInstance();
 ```
 
-Đoạn code có hai thành phần khác nhau:
+This snippet involves two distinct elements:
 
-- **Key** (`CURRENT`) là đối tượng định danh binding. Code cần có tham chiếu đến key mới có thể gọi `get()`, `isBound()` hoặc tạo binding bằng `ScopedValue.where(key, value)`.
-- **Value** (`RequestContext`) là dữ liệu gắn với key trong một dynamic scope. Các lời gọi nằm trong scope có thể đọc binding hiện hành.
+- **Key** (`CURRENT`) is the object that identifies the binding. Code must hold a reference to the key to call `get()`, `isBound()`, or create a binding with `ScopedValue.where(key, value)`.
+- **Value** (`RequestContext`) is the data associated with the key inside a dynamic scope. Calls executing within that scope can read the active binding.
 
-Vì vậy, tham chiếu tới key hoạt động như một **capability trong thiết kế API của ứng dụng**: ai có key có khả năng đọc binding và tạo scope binding cho key đó. Khả năng này chịu các quy tắc truy cập Java thông thường (private, package-private, public, module boundaries), không phải một cơ chế sandbox để chống mã độc đã chạy trong cùng JVM.
+Consequently, a reference to the key acts as a **capability in the application's API design**: whoever possesses the key can read bindings and create scope bindings for that key. This capability is governed by ordinary Java access rules (`private`, package-private, `public`, module boundaries)—it is not a sandbox mechanism against malicious code already running in the same JVM.
 
 ```mermaid
 flowchart TD
-    A["Trusted boundary: xác thực request"] --> B["Tạo RequestContext đã kiểm tra"]
+    A["Trusted boundary: authenticate request"] --> B["Create validated RequestContext"]
     B --> C["ScopedValue.where(KEY, context).run(...)"]
-    C --> D["Các lời gọi trong dynamic scope"]
-    D --> E["Đọc qua accessor được công bố"]
-    C --> F["Kết thúc hoặc exception"]
-    F --> G["Binding trước đó được phục hồi"]
-    H["Code không có tham chiếu KEY"] -.->|Không thể bind trực tiếp key| C
+    C --> D["Calls inside dynamic scope"]
+    D --> E["Read via exposed accessor"]
+    C --> F["Completion or exception"]
+    F --> G["Previous binding is restored"]
+    H["Code without KEY reference"] -.->|Cannot bind key directly| C
 ```
 
-**Không nên công khai key chỉ vì muốn tiện gọi.** Nếu một field `public static final ScopedValue<RequestContext>` được chia sẻ rộng, mọi code có thể truy cập field đó đều có thể tạo scope binding cho key và đọc binding trong scope của mình. Điều này có thể làm giả ngữ cảnh trong một nhánh gọi do code đó kiểm soát.
+**Do not make the key public merely for calling convenience.** If a `public static final ScopedValue<RequestContext>` field is widely shared, any code able to access that field can create scope bindings for the key and read bindings within its own scope. This allows context spoofing inside any call branch controlled by that code.
 
-## 2. Tạo khóa riêng và chỉ công bố API đọc hẹp
+## 2. Keeping Keys Private and Exposing Only Narrow Read APIs
 
-Một thiết kế cơ bản giữ key ở trạng thái `private static final`, chỉ cung cấp phương thức đọc giá trị:
+A foundational design keeps the key `private static final` and provides only read methods:
 
 ```java
 package com.acme.context.api;
@@ -62,7 +62,7 @@ public record RequestContext(
     private static String requireIdentifier(String value, String field) {
         Objects.requireNonNull(value, field);
         if (!SAFE_ID.matcher(value).matches()) {
-            throw new IllegalArgumentException(field + " không hợp lệ");
+            throw new IllegalArgumentException(field + " is invalid");
         }
         return value;
     }
@@ -85,7 +85,7 @@ public final class RequestScope {
 
     public static RequestContext current() {
         if (!CURRENT.isBound()) {
-            throw new IllegalStateException("Không có RequestContext trong scope");
+            throw new IllegalStateException("No RequestContext in scope");
         }
         return CURRENT.get();
     }
@@ -96,7 +96,7 @@ public final class RequestScope {
                 : Optional.empty();
     }
 
-    // Chỉ code trong package com.acme.context.internal có thể thiết lập binding.
+    // Only code in package com.acme.context.internal can establish bindings.
     static void runWith(RequestContext context, Runnable action) {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(action, "action");
@@ -105,56 +105,56 @@ public final class RequestScope {
 }
 ```
 
-Thiết kế trên thể hiện:
+This design demonstrates that:
 
-1. Key `CURRENT` không thể được truy cập trực tiếp từ package khác.
-2. Code ở package nội bộ có thể gọi `RequestScope.current()`; module tiêu thụ chỉ thấy các accessor hẹp như `RequestContextAccess.tenantId()`.
-3. Việc thiết lập binding được giới hạn qua `runWith(...)` có package access; trusted boundary trong cùng package `com.acme.context.internal` chịu trách nhiệm gọi.
-4. `RequestContext` là record chứa `String` bất biến, tránh việc một module thay đổi field của context sau khi bind.
+1. Key `CURRENT` cannot be accessed directly from other packages.
+2. Code in the internal package can call `RequestScope.current()`; consuming modules see only narrow accessors such as `RequestContextAccess.tenantId()`.
+3. Establishing bindings is restricted via package-private `runWith(...)`; the trusted boundary in `com.acme.context.internal` is responsible for calling it.
+4. `RequestContext` is a record containing immutable `String`s, preventing a module from mutating context fields after binding.
 
-`RequestContext` là kiểu public ở ví dụ để các module có thể nhận kết quả từ accessor; **điều đó không làm key trở thành public**. Ở dự án JPMS, có thể export package API đọc context và giữ implementation/binder trong package hoặc module nội bộ. Nếu public API trả về object nhạy cảm, mọi caller được cấp quyền gọi API đó vẫn có thể đọc các trường của object; hãy thiết kế mức chi tiết phù hợp.
+`RequestContext` is `public` in the example so modules can receive results from accessors; **that does not make the key public**. In a JPMS project, you can export the context-reading API package while keeping the implementation/binder in an internal package or module. If a public API returns a sensitive object, any caller permitted to call that API can still read the object's fields; design the granularity appropriately.
 
-**Lưu ý về API mẫu:** `runWith` là package-private, nên boundary gọi nó phải thuộc package `com.acme.context.internal`. Dự án thật có thể đặt adapter xác thực trong cùng package hoặc thiết kế một facade hẹp được review; không đổi key thành public chỉ để giải quyết vấn đề wiring.
+**Note on the sample API:** `runWith` is package-private, so the boundary calling it must reside in package `com.acme.context.internal`. A real project can place the authentication adapter in that same package or design a reviewed narrow facade; never make the key public just to solve wiring.
 
-## 3. Phạm vi truy cập của key và các kiểu công bố API
+## 3. Key Access Scope and API Exposure Patterns
 
-| Cách khai báo key | Ai có thể tham chiếu key? | Rủi ro thiết kế |
+| Key Declaration | Who Can Reference the Key? | Design Risk |
 | --- | --- | --- |
-| `private static final` trong class | Chỉ code bên trong class (và các ngữ cảnh được Java cho phép) | Phù hợp khi muốn ẩn cả thao tác bind lẫn read |
-| `static final` package-private | Code trong package | Package trở thành miền tin cậy; tránh đặt plugin không tin cậy cùng package |
-| `public static final` | Mọi code đọc được class và field | Bất kỳ caller nào cũng có thể tạo binding riêng cho key |
-| Trả key qua getter public | Mọi caller nhận được tham chiếu | Tương đương công bố capability, dù field gốc là private |
-| Giữ key private, chỉ công bố accessor | Caller chỉ được đọc những dữ liệu accessor trả về | Phù hợp để giảm quyền, nhưng accessor vẫn cần kiểm soát dữ liệu |
+| `private static final` in a class | Only code inside the class (and Java-permitted nestmates) | Suitable for hiding both bind and read operations |
+| Package-private `static final` | Code within the package | The package becomes a trust domain; avoid placing untrusted plugins in the same package |
+| `public static final` | Any code able to see the class and field | Any caller can create its own bindings for the key |
+| Returning the key via a public getter | Any caller receiving the reference | Equivalent to exposing the capability, even if the backing field is private |
+| Keeping the key private, exposing only accessors | Callers can read only the data returned by accessors | Suitable for least privilege, though accessors still need data controls |
 
-**Tên key không phải bí mật.** Đổi tên biến, mã hóa tên hay đặt key trong class khó tìm không tạo ra bảo mật. Điều quan trọng là **không trao tham chiếu key cho code không cần quyền bind/đọc**, và không công bố accessor trả ra nhiều dữ liệu hơn nhu cầu.
+**The key name is not a secret.** Renaming variables, obfuscating names, or hiding the key in an obscure class does not create security. What matters is **not handing out the key reference to code that does not need bind/read rights**, and not exposing accessors that return more data than necessary.
 
-Một accessor public như `RequestScope.current()` có nghĩa là mọi module có thể đọc toàn bộ `RequestContext` trong scope. Nếu module chỉ cần tenant, nên cân nhắc API trả đúng tenant identifier hoặc một interface chỉ cung cấp thao tác cần thiết. Đừng trao một object chứa nhiều dữ liệu nhạy cảm chỉ để lấy một trường.
+A public accessor like `RequestScope.current()` means every module can read the entire `RequestContext` in scope. If a module only needs the tenant, consider an API that returns only the tenant identifier or an interface exposing just the needed operations. Do not hand out an object packed with sensitive data just to extract a single field.
 
-### Phân biệt quyền đọc và quyền thiết lập binding
+### Distinguishing Read Permission from Binding Permission
 
-Scoped Value không có setter trên binding hiện hành; tuy vậy, code có key có thể **tạo một scope mới** bằng `ScopedValue.where(...)`. Trong scope mới đó, binding của key được thiết lập theo giá trị được cung cấp và khi thoát scope, binding bên ngoài được phục hồi.
+`ScopedValue` has no setter on an active binding; however, code holding the key can **create a new scope** with `ScopedValue.where(...)`. Inside that new scope, the key's binding is set to the supplied value, and upon leaving the scope, the outer binding is restored.
 
-Do đó:
+Therefore:
 
-- Chỉ công bố **getter/accessor** nếu caller cần đọc.
-- Giữ API bind ở trusted boundary, không nhận một `RequestContext` tùy ý từ request bên ngoài.
-- Không cho module nghiệp vụ tự bind tenant/subject tùy chọn để vượt qua kiểm tra ở lớp bảo mật.
-- Không xem việc một key là `private` như bằng chứng rằng toàn bộ code trong JVM không thể truy cập dữ liệu.
+- Expose only **getters/accessors** if callers only need to read.
+- Keep binding APIs at the trusted boundary, never accepting an arbitrary `RequestContext` from an external request.
+- Do not let business modules arbitrarily bind tenant/subject values to bypass security-layer checks.
+- Do not treat a `private` key as proof that no code in the JVM can ever access the data.
 
-## 4. Bind dữ liệu sau khi xác thực, không lấy quyền từ header
+## 4. Bind Data After Authentication, Never Derive Authority from Headers
 
-Một lỗi thiết kế phổ biến là đọc trực tiếp `X-Tenant-ID` từ HTTP header rồi bind thành tenant context. Header do client gửi **không chứng minh** người dùng có quyền truy cập tenant đó.
+A common design flaw is reading `X-Tenant-ID` directly from an HTTP header and binding it as the tenant context. A client-sent header **does not prove** the user is authorized to access that tenant.
 
-Luồng đúng nên là:
+The proper flow should be:
 
-1. Xác thực danh tính từ session/token bằng security framework.
-2. Kiểm tra principal được phép thao tác trong tenant mà request yêu cầu.
-3. Lấy tenant và subject reference từ nguồn tin cậy (principal/authorization service).
-4. Kiểm tra correlation ID theo format/độ dài; nếu không đáng tin, tạo ID nội bộ.
-5. Tạo `RequestContext` tối thiểu.
-6. Bind context chỉ quanh phần xử lý cần nó.
+1. Authenticate the identity from the session/token using the security framework.
+2. Verify that the principal is allowed to operate in the tenant requested.
+3. Obtain the tenant and subject reference from a trusted source (principal/authorization service).
+4. Validate the correlation ID against format/length rules; if untrusted, generate an internal ID.
+5. Build a minimal `RequestContext`.
+6. Bind the context only around the processing that needs it.
 
-Ví dụ boundary trong package nội bộ `com.acme.context.internal`:
+Boundary example in the internal package `com.acme.context.internal`:
 
 ```java
 package com.acme.context.internal;
@@ -173,8 +173,8 @@ public final class AuthenticatedContextBoundary {
         Objects.requireNonNull(identity, "identity");
         Objects.requireNonNull(action, "action");
 
-        // VerifiedIdentity được tạo bởi lớp xác thực tin cậy,
-        // không được dựng trực tiếp từ các header tùy ý.
+        // VerifiedIdentity is created by a trusted authentication layer,
+        // never constructed directly from arbitrary headers.
         RequestContext context = new RequestContext(
                 identity.authorizedTenantId(),
                 identity.subjectReference(),
@@ -185,41 +185,41 @@ public final class AuthenticatedContextBoundary {
 }
 ```
 
-`VerifiedIdentity` là kiểu minh họa của security layer; dự án phải thay bằng principal đã xác thực và đã được kiểm tra quyền thực tế. Phương thức `runAs` chỉ nên được gọi từ boundary tin cậy. Nếu mọi module đều có thể gọi với một đối tượng do họ tự tạo, tên `runAs` không tạo ra bảo đảm bảo mật.
+`VerifiedIdentity` is an illustrative security-layer type; projects must substitute an actual authenticated and permission-checked principal. `runAs` should only be callable from the trusted boundary. If any module can invoke it with a self-constructed object, the name `runAs` provides no security guarantee.
 
-**ScopedValue không thay thế authorization.** Ở mỗi thao tác truy cập tài nguyên, ứng dụng vẫn phải kiểm tra người dùng được phép thực hiện hành động đó trên tenant/tài nguyên cụ thể. Context chỉ giúp cung cấp dữ liệu đã được xác thực cho các tầng xử lý; nó không tự chặn truy vấn sai tenant.
+**`ScopedValue` does not replace authorization.** On every resource access operation, the application must still verify that the user is permitted to perform that action on the specific tenant/resource. The context merely delivers verified data to downstream layers; it does not block cross-tenant queries on its own.
 
-## 5. Chọn dữ liệu tối thiểu: không đưa bí mật vào context
+## 5. Choosing Minimal Data: Do Not Put Secrets into the Context
 
-Scoped Value chỉ nên chứa dữ liệu **cần thiết cho các method trong scope**. Cùng một dữ liệu có thể bị đọc bởi mọi code có quyền truy cập key và chạy trong dynamic scope.
+`ScopedValue` should contain only data **needed by methods inside the scope**. That same data can be read by any code with access to the key running inside the dynamic scope.
 
-| Dữ liệu | Có nên bind trực tiếp? | Khuyến nghị |
+| Data | Should It Be Bound Directly? | Recommendation |
 | --- | --- | --- |
-| Tenant ID đã được xác thực | Có thể, nếu nhiều tầng cần tenant | Xác thực tại boundary, dùng identifier tối thiểu |
-| Subject reference/pseudonymous ID | Có thể khi cần audit/authorization | Giới hạn người đọc, tránh lộ PII |
-| Correlation ID đã chuẩn hóa | Thường phù hợp | Không dùng làm chứng thực hoặc metric label |
-| Locale/time zone | Thường phù hợp | Giá trị nhỏ, không nhạy cảm |
-| Danh sách quyền/role đầy đủ | Cân nhắc | Chỉ bind phần cần thiết; kiểm tra freshness và nguồn |
-| Toàn bộ security principal | Thường không nên | Dùng một view/interface hẹp chỉ chứa dữ liệu cần thiết |
-| HTTP request/session object | Không nên | Có vòng đời dài/khó đoán, giữ nhiều dữ liệu và tài nguyên |
-| Password, raw bearer token, refresh token | Không | Không đưa credential vào context ngầm |
-| Private key, secret key, key material mật mã | Không | Dùng key-management/cryptographic API chuyên dụng |
-| JPA EntityManager, transaction/session object | Không nên | Dùng transaction/resource management phù hợp |
-| Event payload lớn hoặc toàn bộ request body | Không | Truyền dữ liệu nghiệp vụ qua contract riêng có kiểm soát |
+| Verified Tenant ID | Yes, if multiple layers need the tenant | Verify at boundary, use minimal identifier |
+| Subject reference / pseudonymous ID | Yes, when needed for audit/authorization | Limit readers, avoid exposing PII |
+| Normalized Correlation ID | Usually appropriate | Do not use as authentication proof or metric label |
+| Locale / time zone | Usually appropriate | Small, non-sensitive values |
+| Full list of roles/permissions | Consider carefully | Bind only what is needed; verify freshness and source |
+| Entire security principal | Usually avoid | Use a narrow view/interface containing only required data |
+| HTTP request/session object | Avoid | Long/unpredictable lifecycle, retains excessive data and resources |
+| Password, raw bearer token, refresh token | No | Never place credentials in ambient context |
+| Private key, secret key, cryptographic key material | No | Use dedicated key-management/cryptographic APIs |
+| JPA `EntityManager`, transaction/session object | Avoid | Use appropriate transaction/resource management |
+| Large event payload or entire request body | No | Pass business data via an explicit, controlled contract |
 
-### Vì sao không nên lưu token hoặc secret?
+### Why You Should Not Store Tokens or Secrets
 
-- Mọi code được cấp quyền đọc key có thể lấy giá trị.
-- Giá trị có thể xuất hiện trong heap dump, debugger, crash dump hoặc công cụ chẩn đoán.
-- `toString()`, log exception hoặc debug statement có thể vô tình in object chứa dữ liệu.
-- Một lambda/task có thể giữ reference lâu hơn scope dự kiến.
-- Scoped Value **không xóa/zeroize bộ nhớ** khi scope kết thúc.
+- Any code granted key access can retrieve the value.
+- The value may appear in heap dumps, debuggers, crash dumps, or diagnostic tools.
+- `toString()`, exception logs, or debug statements can accidentally print objects containing the data.
+- A lambda/task might retain a reference longer than the intended scope.
+- `ScopedValue` **does not zeroize memory** when a scope ends.
 
-Nếu một tác vụ cần dùng credential, nên lấy credential đúng lúc từ secret manager/credential provider qua API có quyền hạn hẹp; không đặt raw secret vào một context chung chỉ vì muốn tránh truyền tham số.
+If a task needs a credential, fetch it just-in-time from a secret manager or credential provider through a narrowly scoped API; never place raw secrets into a shared context simply to avoid passing parameters.
 
-## 6. Binding bất biến không có nghĩa object bên trong bất biến
+## 6. An Immutable Binding Does Not Mean the Referenced Object Is Immutable
 
-Scoped Value cung cấp một **binding không thể thay đổi trong phạm vi đã bind**. Điều đó không tự làm object được tham chiếu trở thành immutable:
+`ScopedValue` provides a **binding that cannot be altered within the bound scope**. That does not automatically make the referenced object immutable:
 
 ```java
 import java.util.ArrayList;
@@ -230,9 +230,9 @@ final class MutableContext {
 }
 ```
 
-Nếu bind một `MutableContext`, code giữ reference vẫn có thể gọi `roles.add(...)` trong scope. Những thread/task cùng nhìn thấy object đó có thể quan sát trạng thái bị thay đổi hoặc gặp race nếu dùng sai.
+If a `MutableContext` is bound, code holding a reference can still call `roles.add(...)` inside the scope. Threads or tasks seeing that same object can observe mutated state or hit races if misused.
 
-Ưu tiên record với thành phần bất biến:
+Prefer records with immutable components:
 
 ```java
 import java.util.Set;
@@ -248,13 +248,13 @@ public record AccessContext(
 }
 ```
 
-`Set.copyOf(...)` tạo snapshot không sửa được của tập quyền đầu vào. Tuy nhiên, nếu kiểu phần tử mutable, chỉ sao chép collection là **shallow copy**; cần dùng phần tử bất biến hoặc tạo snapshot sâu phù hợp.
+`Set.copyOf(...)` creates an unmodifiable snapshot of the input authority set. However, if element types are mutable, copying only the collection is a **shallow copy**; use immutable elements or create an appropriate deep snapshot.
 
-Không nên cập nhật role/tenant/permission giữa lúc request đang chạy bằng cách sửa object đã bind. Khi authorization thay đổi, tạo một context mới ở ranh giới xử lý mới hoặc truy vấn trạng thái quyền theo chính sách của ứng dụng.
+Do not update roles/tenant/permissions mid-request by mutating the bound object. When authorization changes, create a new context at a new processing boundary or query permission state according to application policy.
 
-## 7. Scope lồng nhau, phục hồi binding và exception cleanup
+## 7. Nested Scopes, Binding Restoration, and Exception Cleanup
 
-Một điểm bảo vệ quan trọng của Scoped Values là binding được giới hạn theo dynamic scope. Khi scope kết thúc bình thường hoặc bằng exception, binding trước đó được phục hồi tự động.
+A key safeguard of Scoped Values is that bindings are bounded by the dynamic scope. When a scope exits normally or via an exception, the prior binding is restored automatically.
 
 ```java
 import java.lang.ScopedValue;
@@ -283,7 +283,7 @@ public class NestedScopeDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 outer: tenant-A
@@ -292,14 +292,14 @@ outer-restored: tenant-A
 bound after scope: false
 ```
 
-Ví dụ cho thấy:
+The example shows:
 
-- Trong scope ngoài, `TENANT.get()` trả về `tenant-A`.
-- Scope trong có thể bind lại **cùng key** thành `tenant-B`.
-- Khi scope trong kết thúc, binding ngoài được phục hồi.
-- Sau khi scope ngoài kết thúc, `isBound()` trả về `false` trên thread hiện tại.
+- In the outer scope, `TENANT.get()` returns `tenant-A`.
+- The inner scope can rebind the **same key** to `tenant-B`.
+- When the inner scope ends, the outer binding is restored.
+- After the outer scope finishes, `isBound()` returns `false` on the current thread.
 
-### Exception không để binding rò qua scope tiếp theo
+### Exceptions Do Not Leak Bindings to Subsequent Scopes
 
 ```java
 private static final ScopedValue<String> REQUEST =
@@ -308,7 +308,7 @@ private static final ScopedValue<String> REQUEST =
 static void process(String id) {
     ScopedValue.where(REQUEST, id).run(() -> {
         if (id.equals("bad")) {
-            throw new IllegalStateException("Lỗi xử lý");
+            throw new IllegalStateException("Processing error");
         }
         System.out.println(REQUEST.get());
     });
@@ -318,38 +318,38 @@ public static void main(String[] args) {
     try {
         process("bad");
     } catch (IllegalStateException expected) {
-        System.out.println("Đã bắt lỗi");
+        System.out.println("Error caught");
     }
-    System.out.println(REQUEST.isBound()); // false ở scope ngoài
+    System.out.println(REQUEST.isBound()); // false in outer scope
 }
 ```
 
-**Cleanup binding không phải zeroization.** Sau khi scope kết thúc, thread không còn binding hiện hành của key, nhưng object có thể vẫn được tham chiếu bởi biến cục bộ, task queue, log event, cache hoặc heap cho tới khi GC thu hồi. Không lưu context nhạy cảm vào một collection sống lâu rồi cho rằng dynamic scope đã xóa nó.
+**Binding cleanup is not zeroization.** After the scope ends, the thread no longer holds an active binding for the key, yet the object may still be referenced by local variables, task queues, log events, caches, or the heap until collected by GC. Never store sensitive context in a long-lived collection and assume the dynamic scope erased it.
 
-## 8. Kiểm soát accessor và phân quyền theo module
+## 8. Accessor Control and Module-Level Isolation
 
-Trong ứng dụng nhiều module, không nên để mỗi module có một key public riêng chứa cùng một context đầy đủ. Làm vậy tạo nhiều nguồn sự thật, nhiều cách bind và khó xác định module nào chịu trách nhiệm xác thực.
+In a multi-module application, avoid giving every module its own public key containing the same full context. Doing so creates multiple sources of truth, multiple binding paths, and ambiguity over which module owns authentication.
 
-Một thiết kế có thể tổ chức:
+One possible layout:
 
-| Thành phần | Trách nhiệm | Quyền |
+| Component | Responsibility | Permissions |
 | --- | --- | --- |
-| `security-boundary` | Xác thực principal, kiểm tra tenant access | Được tạo context và bind scope |
-| `context-api` | Công bố kiểu context tối thiểu và accessor đọc | Được đọc các trường được công bố |
-| `orders` | Dùng tenant/subject cần thiết cho xử lý đơn | Không tự tạo binding tenant tùy ý |
-| `inventory` | Kiểm tra quyền truy cập kho theo tenant | Không đọc token hoặc principal đầy đủ |
-| `notifications` | Dùng correlation metadata cần cho log/audit | Không nhận credential chỉ để gửi log |
+| `security-boundary` | Authenticates principal, checks tenant access | Allowed to create context and bind scopes |
+| `context-api` | Exposes minimal context types and read accessors | Allowed to read exposed fields |
+| `orders` | Uses tenant/subject needed for order processing | Cannot arbitrarily create tenant bindings |
+| `inventory` | Checks warehouse access per tenant | Cannot read tokens or full principal |
+| `notifications` | Uses correlation metadata needed for logs/audit | Does not receive credentials just to emit logs |
 
-Trong JPMS, có thể dùng:
+In JPMS, you can use:
 
 ```java
-// module-info.java của module cung cấp API context
+// module-info.java of the module providing the context API
 module com.acme.context {
     exports com.acme.context.api;
 }
 ```
 
-Phần implementation giữ key ở package không export:
+The implementation keeps the key in an unexported package:
 
 ```text
 com.acme.context
@@ -363,9 +363,9 @@ com.acme.context
         └── AuthenticatedContextBoundary.java
 ```
 
-Đây là **mô hình minh họa**, cần điều chỉnh package và module descriptor theo project. Nếu một module khác cần gọi binder, cung cấp một API boundary cụ thể và kiểm tra identity/authorization bên trong; không export package `internal` chỉ để tiện wiring.
+This is an **illustrative layout**; adjust packages and module descriptors to fit your project. If another module needs to invoke the binder, provide a dedicated boundary API and perform identity/authorization validation inside it; do not export the `internal` package merely for wiring convenience.
 
-Ví dụ facade đọc hẹp được đặt trong package export:
+Example of a narrow read facade placed in the exported package:
 
 ```java
 package com.acme.context.api;
@@ -385,13 +385,13 @@ public final class RequestContextAccess {
 }
 ```
 
-Module khác chỉ thấy hai thao tác đọc đã công bố. Nó không thể lấy tham chiếu key hoặc gọi package-private binder. Không thêm accessor cho subject/authorities nếu module tiêu thụ không cần những dữ liệu đó.
+Other modules see only the two exposed read operations. They cannot obtain a key reference or call the package-private binder. Do not add accessors for subject/authorities if consuming modules do not need them.
 
-Access modifier và module exports giảm bề mặt truy cập ở mức source/module. Chúng **không bảo vệ khỏi mã đã có quyền chạy trong cùng process**, agent được cấp quyền, debugger, heap dump hoặc lỗ hổng trong trusted code. Đối với plugin không tin cậy, cần isolation ở process/container/security boundary riêng.
+Access modifiers and module exports reduce the attack surface at the source/module level. They **do not protect against code already permitted to run in the same process**, privileged agents, debuggers, heap dumps, or vulnerabilities in trusted code. For untrusted plugins, separate process/container/security-boundary isolation is required.
 
-## 9. Không biến context thành cơ chế phân quyền ngầm
+## 9. Do Not Turn Context into an Implicit Authorization Mechanism
 
-Giả sử một service đọc tenant hiện hành:
+Suppose a service reads the current tenant:
 
 ```java
 public Order findOrder(String orderId) {
@@ -402,40 +402,40 @@ public Order findOrder(String orderId) {
 }
 ```
 
-Điều này giúp tenant filter nhất quán, nhưng vẫn cần xác minh:
+This keeps tenant filtering consistent, yet you must still verify that:
 
-1. `context.tenantId()` được tạo từ danh tính đã xác thực, không từ header tùy ý.
-2. Principal được phép truy cập tenant đó theo policy hiện hành.
-3. Repository thực sự áp dụng tenant condition ở mọi đường truy vấn; không có method “find by ID” bỏ qua tenant.
-4. Các tác vụ nền, scheduled job và message consumer không tự động có request context của người dùng.
-5. Những hành động quản trị/cross-tenant có policy riêng, audit riêng và quyền rõ ràng.
+1. `context.tenantId()` was constructed from an authenticated identity, not an arbitrary header.
+2. The principal is permitted to access that tenant under current policy.
+3. The repository actually enforces the tenant predicate on all query paths; no "find by ID" method bypasses the tenant.
+4. Background tasks, scheduled jobs, and message consumers do not automatically carry a user's request context.
+5. Administrative/cross-tenant actions have separate policies, separate audits, and explicit permissions.
 
-Không nên viết:
+Never write:
 
 ```java
-// SAI VỀ THIẾT KẾ BẢO MẬT:
+// SECURITY DESIGN FLAW:
 if (RequestScope.current().tenantId() != null) {
-    // Cho phép mọi thao tác vì context đang tồn tại.
+    // Allow every operation simply because a context exists.
 }
 ```
 
-Việc context có mặt chỉ chứng minh có một binding trong scope; nó không chứng minh principal được phép thực hiện hành động. **Authentication, authorization và context propagation là ba vấn đề khác nhau.**
+The presence of a context only proves a binding exists in scope; it does not prove the principal is authorized to perform the action. **Authentication, authorization, and context propagation are three distinct concerns.**
 
-## 10. Scoped Values và xử lý bất đồng bộ
+## 10. Scoped Values and Asynchronous Processing
 
-Scoped Value được thiết kế cho dữ liệu có **vòng đời gắn với luồng thực thi**. Nó không phải cơ chế truyền dữ liệu tự động qua mọi loại async boundary.
+`ScopedValue` is designed for data whose **lifetime is tied to an execution flow**. It is not an automatic data-transfer mechanism across every kind of async boundary.
 
-| Ranh giới | Có nên kỳ vọng binding hiện tại tự xuất hiện? | Cách thiết kế |
+| Boundary | Should Current Binding Automatically Appear? | Design Approach |
 | --- | --- | --- |
-| Lời gọi method đồng bộ bên trong scope | Có | Đọc qua accessor/key |
-| Scope lồng nhau trên cùng thread | Có, theo binding hiện hành | Khi scope con kết thúc, scope ngoài được phục hồi |
-| Child thread qua cơ chế hỗ trợ kế thừa context | Theo semantics của API tạo thread và phiên bản | Chỉ dùng khi đã kiểm chứng vòng đời/ownership |
-| Thread pool executor có worker tồn tại từ trước | **Không nên kỳ vọng** | Đưa context tối thiểu vào task, bind lại quanh handler |
-| `CompletableFuture` callback chạy trên executor khác | Không mặc định | Truyền task context rõ ràng và thiết lập scope trong callback |
-| Message broker hoặc process khác | Không | Truyền metadata an toàn trong message/header, xác thực lại ở consumer |
-| Replay sau restart | Không | Lưu event/correlation ID bền trong event/publication metadata |
+| Synchronous method call within scope | Yes | Read via accessor/key |
+| Nested scope on same thread | Yes, per active binding | When child scope ends, outer scope is restored |
+| Child thread via a mechanism supporting context inheritance | Per semantics of thread-creation API and JDK version | Use only after verifying lifecycle/ownership |
+| Thread pool executor with pre-existing workers | **Do not expect it** | Pass minimal context into task, rebind around handler |
+| `CompletableFuture` callback running on another executor | Not by default | Pass explicit task context and establish scope in callback |
+| Message broker or different process | No | Pass safe metadata in message/headers, re-verify at consumer |
+| Replay after restart | No | Persist durable event/correlation ID in event/publication metadata |
 
-Ví dụ cho executor: capture một context **đã được kiểm tra** vào task payload, rồi mở scope mới khi task thực thi:
+Example for an executor: capture a **validated** context into the task payload, then open a new scope when the task executes:
 
 ```java
 package com.acme.context.internal;
@@ -462,40 +462,40 @@ final class NotificationDispatcher {
 
     private void handle(String eventId) {
         RequestContext context = RequestScope.current();
-        // Chỉ dùng các trường đã được boundary xác nhận.
+        // Use only fields verified by the boundary.
         System.out.println(
                 context.correlationId() + " -> " + eventId);
     }
 }
 ```
 
-Ví dụ giả định `NotificationDispatcher` thuộc package `com.acme.context.internal`, nên có thể gọi package-private `RequestScope.runWith`. Trong dự án thật, chỉ trusted adapter được phép tạo scope. `NotificationTask` chỉ nên chứa dữ liệu cần thiết; không đóng gói raw request, access token hoặc principal đầy đủ để chuyển vào queue.
+This example assumes `NotificationDispatcher` resides in `com.acme.context.internal` and can therefore call package-private `RequestScope.runWith`. In a real project, only trusted adapters should be permitted to create scopes. `NotificationTask` should hold only required fields; do not package raw requests, access tokens, or full principals to send over a queue.
 
-Với framework có cơ chế context propagation riêng (ví dụ Micrometer Context Propagation), phải cấu hình và kiểm thử chính executor đang dùng. Cơ chế đó không tự thay thế việc truyền dữ liệu bền qua message broker hoặc restart.
+With frameworks offering dedicated context propagation (such as Micrometer Context Propagation), you must configure and test the exact executor being used. That mechanism does not replace durable metadata propagation across a message broker or restart.
 
-### Structured concurrency không phải điều kiện để dùng ScopedValue
+### Structured Concurrency Is Not a Prerequisite for ScopedValue
 
-Scoped Values là API final trong Java 25. **Structured Concurrency trong JDK 25 vẫn là preview**, vì vậy không dùng API preview đó làm nền tảng bắt buộc của ví dụ production trong bài này. Khi ứng dụng chọn preview có chủ đích, phải bật/cố định toolchain và kiểm tra lại API theo JDK đích; còn thiết kế cơ bản của Scoped Values không cần dựa vào preview để bind/read trong một scope đồng bộ.
+Scoped Values are a finalized API in Java 25. **Structured Concurrency in JDK 25 is still preview**, so this lesson does not use that preview API as a mandatory foundation for production examples. When an application deliberately adopts preview features, it must enable/pin the toolchain and re-verify the API against the target JDK; basic `ScopedValue` design does not need preview features to bind and read within a synchronous scope.
 
-## 11. Logging, metrics và tracing không được làm lộ context
+## 11. Logging, Metrics, and Tracing Must Not Leak Context
 
-Một context an toàn có thể bị lộ ở lớp observability nếu ứng dụng ghi nguyên object hoặc gắn mọi ID vào metric tags.
+A secure context can still leak at the observability layer if the application logs entire objects or attaches arbitrary IDs to metric tags.
 
-| Kênh | Nên ghi | Tránh ghi |
+| Channel | Should Record | Avoid Recording |
 | --- | --- | --- |
-| Structured logs | Module, action, outcome, correlation ID đã chuẩn hóa nếu được phép | Password, bearer token, full principal, raw request |
-| Trace attributes | Operation, module, event type; ID tra cứu có kiểm soát nếu policy cho phép | Secret, access token, toàn bộ context object |
-| Metric tags | Module, event type, outcome có tập giá trị hữu hạn | User ID, order ID, token, correlation ID có cardinality cao |
-| Error message | Error category và thông tin đã làm sạch | Serialize toàn bộ context hoặc exception có chứa secret |
-| Audit record | Principal reference, tenant, action, decision và timestamp theo policy | Credential thô và dữ liệu không cần cho audit |
+| Structured logs | Module, action, outcome, validated correlation ID if permitted | Passwords, bearer tokens, full principals, raw requests |
+| Trace attributes | Operation, module, event type; controlled lookup ID if policy allows | Secrets, access tokens, entire context objects |
+| Metric tags | Module, event type, outcome with bounded value sets | User IDs, order IDs, tokens, high-cardinality correlation IDs |
+| Error messages | Error category and sanitized info | Serialized full context or exceptions containing secrets |
+| Audit records | Principal reference, tenant, action, decision, and timestamp per policy | Raw credentials and data unnecessary for auditing |
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ```java
 logger.info("request context={}", RequestScope.current());
 ```
 
-dùng một allowlist field:
+use an allowlist of fields:
 
 ```java
 RequestContext context = RequestScope.current();
@@ -503,30 +503,30 @@ logger.info("request accepted: tenantRef={}, correlationId={}",
         context.tenantId(), context.correlationId());
 ```
 
-Chỉ ghi các trường này khi chính sách log cho phép và chúng đã được giảm thiểu/pseudonymize phù hợp. Tenant ID cũng có thể là dữ liệu nhạy cảm hoặc tạo cardinality cao ở hệ thống lớn. Với metrics, ưu tiên **nhóm tenant tier/region** có số giá trị nhỏ thay vì tenant ID riêng lẻ.
+Log these fields only when log policy permits and they are properly minimized/pseudonymized. A tenant ID can also be sensitive data or cause high cardinality in large systems. For metrics, prefer **tenant tier/region buckets** with small value sets rather than individual tenant IDs.
 
-Nếu sử dụng MDC để bổ sung correlation ID vào log, chỉ đưa vào trường đã validate, đặt/clear trong scope tương ứng và kiểm tra không rò sang task kế tiếp của thread pool. Scoped Value và MDC là hai cơ chế khác nhau; binding Scoped Value không tự động đồng nghĩa MDC được cập nhật.
+If using MDC to include the correlation ID in logs, insert only validated fields, set/clear them within the matching scope, and verify nothing leaks to the next thread-pool task. `ScopedValue` and MDC are separate mechanisms; a `ScopedValue` binding does not automatically update MDC.
 
-## 12. Các rủi ro bảo mật và biện pháp kiểm soát
+## 12. Security Risks and Controls
 
-| Rủi ro | Ví dụ | Biện pháp |
+| Risk | Example | Control |
 | --- | --- | --- |
-| Caller giả mạo binding | Code tùy ý tạo scope tenant B rồi gọi service | Ẩn key, giữ binder ở trusted boundary, kiểm tra authorization |
-| Lộ dữ liệu do accessor quá rộng | Mọi module đọc được toàn principal | Trả view/interface tối thiểu, giới hạn module/package |
-| Credential bị giữ quá lâu | Bind raw JWT hoặc private key trong request context | Không bind secret; lấy từ secret manager khi cần |
-| Context mutable | Module A sửa authorities mà module B đang dùng | Immutable record, defensive copy, không mutate sau bind |
-| Rò dữ liệu qua async | Task closure giữ toàn context hoặc MDC | Truyền metadata tối thiểu, bind/cleanup tại worker |
-| Cross-tenant access | Tin tenant ID từ header | Xác thực principal, authorize tenant và áp dụng tenant filter tại repository |
-| Log/trace leakage | In cả context/exception/payload | Allowlist field, redaction, access control, retention |
-| Cardinality bùng nổ | Gắn user/correlation ID vào metric | Dùng tag hữu hạn; định danh chi tiết ở log/trace có kiểm soát |
-| Giả định scope xóa secret | Nghĩ kết thúc run là bộ nhớ đã zeroize | Không lưu secret; quản lý lifecycle bằng API mật mã chuyên dụng |
-| Mã cùng JVM đọc dữ liệu | Plugin được cấp quyền gọi accessor | Không dùng ScopedValue làm sandbox; cô lập process nếu cần |
+| Caller spoofs binding | Arbitrary code opens scope for tenant B and calls service | Hide key, keep binder at trusted boundary, check authorization |
+| Overly broad accessor leaks data | Every module reads the full principal | Return minimal views/interfaces, restrict module/package visibility |
+| Credentials retained too long | Binding raw JWT or private key in request context | Never bind secrets; retrieve from secret manager when needed |
+| Mutable context | Module A edits authorities while Module B uses them | Immutable records, defensive copies, no post-bind mutation |
+| Async data leak | Task closure retains full context or MDC | Pass minimal metadata, bind/cleanup in worker |
+| Cross-tenant access | Trusting tenant ID from header | Authenticate principal, authorize tenant, apply tenant filter in repository |
+| Log/trace leakage | Printing full context/exceptions/payloads | Field allowlists, redaction, access control, retention |
+| Cardinality explosion | Attaching user/correlation IDs to metrics | Use bounded tags; keep detailed IDs in access-controlled logs/traces |
+| Assuming scope erases secrets | Thinking `run` exit zeroizes memory | Never store secrets; manage lifecycle with dedicated crypto APIs |
+| Same-JVM code reads data | Authorized plugin invokes accessors | Do not use `ScopedValue` as a sandbox; isolate processes if needed |
 
-### Mô hình threat boundary tối thiểu
+### Minimal Threat Boundary Model
 
 ```mermaid
 flowchart TD
-    U["HTTP / Message input không tin cậy"] --> V["Validate format"]
+    U["Untrusted HTTP / Message input"] --> V["Validate format"]
     V --> A["Authenticate principal"]
     A --> Z["Authorize tenant/action"]
     Z --> C["Build minimal immutable context"]
@@ -534,33 +534,33 @@ flowchart TD
     S --> M["Business modules read narrow accessor"]
     M --> R["Repository applies tenant constraint"]
     M --> L["Redacted logs / low-cardinality metrics"]
-    U -.->|Không bind trực tiếp header/token| S
+    U -.->|Never bind headers/tokens directly| S
 ```
 
-Nếu bước xác thực hoặc authorize thất bại, không mở scope chứa identity/tenant như thể request đã được chấp nhận. Ghi audit rejection theo schema an toàn và không dùng correlation ID từ client như bằng chứng danh tính.
+If authentication or authorization fails, never open a scope carrying an identity or tenant as if the request were accepted. Emit rejection audits using a safe schema and never treat client-supplied correlation IDs as identity proof.
 
-## 13. Kiểm thử quyền truy cập và lifecycle của context
+## 13. Testing Access Control and Context Lifecycle
 
-Một test chỉ xác nhận `CURRENT.get()` trả đúng chuỗi là chưa đủ. Cần kiểm tra **ai được bind, ai được đọc, dữ liệu nào được lưu và khi nào binding kết thúc**.
+A test that merely confirms `CURRENT.get()` returns the expected string is insufficient. You must verify **who may bind, who may read, what data is stored, and when the binding ends**.
 
-| ID | Ca kiểm thử | Kết quả mong đợi |
+| ID | Test Case | Expected Result |
 | --- | --- | --- |
-| S01 | Gọi accessor khi chưa bind | Trả trạng thái unbound hoặc ném exception đã định nghĩa; không tạo context giả |
-| S02 | Bind context hợp lệ | Code trong scope đọc đúng các trường được cấp |
-| S03 | Scope lồng cùng key | Giá trị trong scope con thay thế tạm thời; scope ngoài phục hồi |
-| S04 | Scope kết thúc bằng exception | Binding được phục hồi; không còn giá trị ở scope ngoài |
-| S05 | Caller gửi tenant header giả | Không thể thay tenant được suy ra từ principal đã xác thực |
-| S06 | Subject không có quyền trên tenant | Authorization từ chối dù context có tenant ID |
-| S07 | Module không có quyền bind | Không truy cập trực tiếp private/package-private key hoặc binder |
-| S08 | Context chứa collection đầu vào mutable | Snapshot không bị thay đổi từ collection gốc sau khi bind |
-| S09 | Task pool xử lý hai request liên tiếp | Context của task trước không rò sang task sau |
-| S10 | Message/replay sau restart | Metadata bền được xác thực và bind lại; không trông chờ scope cũ |
-| S11 | Log/trace/error output | Không có token, password, secret hay full context ngoài allowlist |
-| S12 | Metrics export | Không có subject/event/correlation ID trong tag có cardinality cao |
-| S13 | Heap dump/debug review theo quy trình được phép | Không thấy credential thô được lưu trong context |
-| S14 | Context hết hạn hoặc quyền bị thu hồi | Tác vụ mới kiểm tra lại policy; không dùng snapshot quyền cũ vô hạn |
+| S01 | Call accessor when unbound | Returns unbound state or throws defined exception; never fabricates a dummy context |
+| S02 | Bind valid context | Code in scope reads only granted fields |
+| S03 | Nested scope with same key | Inner scope value temporarily overrides; outer scope restores |
+| S04 | Scope ends via exception | Binding restored; no value remains in outer scope |
+| S05 | Caller sends spoofed tenant header | Cannot alter tenant derived from verified principal |
+| S06 | Subject lacks rights on tenant | Authorization rejects even if context holds a tenant ID |
+| S07 | Module without bind rights | Cannot access private/package-private key or binder directly |
+| S08 | Context constructed from mutable input collection | Snapshot cannot be mutated via the original collection after binding |
+| S09 | Thread pool handles two consecutive requests | Context from prior task does not leak to next task |
+| S10 | Message/replay after restart | Durable metadata re-verified and rebound; does not rely on old scope |
+| S11 | Log/trace/error output | No tokens, passwords, secrets, or full context outside allowlist |
+| S12 | Metrics export | No subject/event/correlation IDs in high-cardinality tags |
+| S13 | Authorized heap dump/debug review | No raw credentials stored inside context |
+| S14 | Expired context or revoked permissions | New tasks re-evaluate policy; do not reuse stale permission snapshots indefinitely |
 
-### Ví dụ test cho nested scope và cleanup
+### Example Test for Nested Scopes and Cleanup
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -602,85 +602,85 @@ class RequestScopeTest {
 }
 ```
 
-Test dùng `RequestScope` ở mục 2 và package test có quyền gọi `runWith`. Nếu binder được giữ trong package nội bộ riêng, hãy kiểm tra qua **public trusted boundary** hoặc đặt test trong package được phép theo cấu trúc project; đừng mở key công khai chỉ để test dễ hơn.
+The test uses `RequestScope` from Section 2, where the test package has access to `runWith`. If the binder is kept in a separate internal package, test through the **public trusted boundary** or place the test in the permitted package according to project conventions; never make a key public just to make testing easier.
 
-## 14. Checklist thiết kế trước khi đưa vào production
+## 14. Pre-Production Design Checklist
 
-Trước khi bind một dữ liệu vào Scoped Value, hãy trả lời:
+Before binding data into a Scoped Value, answer:
 
-**Về key và API**
+**Regarding the key and API**
 
-- Key được tạo một lần ở phạm vi nào? Có thực sự cần `static final` không?
-- Ai giữ tham chiếu key? Có thể ẩn key và chỉ công bố accessor không?
-- API bind có giới hạn ở trusted boundary không, hay mọi module đều có thể đặt context tùy ý?
-- Module nào được đọc từng trường? Có thể trả một view hẹp hơn không?
+- Where is the key created once? Does it genuinely need to be `static final`?
+- Who holds references to the key? Can the key be hidden so only accessors are exposed?
+- Is the bind API restricted to the trusted boundary, or can arbitrary modules set any context?
+- Which modules are allowed to read each field? Can a narrower view be returned?
 
-**Về dữ liệu**
+**Regarding the data**
 
-- Giá trị có thực sự cần cho toàn dynamic scope không?
-- Có chứa password, token, key material, full principal, request/session hoặc object mutable không?
-- Có thể dùng subject reference pseudonymous thay PII không?
-- Dữ liệu có bị log, serialize, đưa vào trace/metric tags hoặc lưu cache không?
-- Khi scope kết thúc, có reference nào vẫn giữ object lại không?
+- Is the value truly needed across the entire dynamic scope?
+- Does it contain passwords, tokens, key material, full principals, request/session objects, or mutable objects?
+- Can a pseudonymous subject reference replace PII?
+- Might the data be logged, serialized, placed in trace/metric tags, or cached?
+- When the scope ends, do any references still retain the object?
 
-**Về authorization và async**
+**Regarding authorization and asynchrony**
 
-- Context được tạo từ principal đã xác thực và tenant đã được authorize chưa?
-- Repository/service có enforce quyền ở nơi thực thi không?
-- Task executor, callback hoặc message consumer có nhận metadata rõ ràng và mở scope mới không?
-- Retry/replay có event ID/correlation ID bền mà không cần giữ trace context cũ không?
-- Chính sách quyền có thể thay đổi giữa các attempt không, và khi đó có kiểm tra lại không?
+- Is the context built from an authenticated principal and an authorized tenant?
+- Do repositories/services enforce permissions at execution time?
+- Do task executors, callbacks, or message consumers receive explicit metadata and open a new scope?
+- Do retries/replays carry durable event IDs / correlation IDs without retaining old trace contexts?
+- Can authorization policies change between attempts, and are they re-checked when that happens?
 
-**Về vận hành**
+**Regarding operations**
 
-- Log chỉ dùng allowlist field và có cleanup MDC không?
-- Metrics tags có tập giá trị hữu hạn không?
-- Có test nested scope, exception cleanup, tenant spoofing và context leak không?
-- Quy trình heap dump, debugger, incident access có giới hạn quyền và retention không?
+- Do logs use an allowlist of fields and clean up MDC?
+- Do metric tags have bounded value sets?
+- Are there tests for nested scopes, exception cleanup, tenant spoofing, and context leaks?
+- Are heap dump, debugger, and incident access governed by access controls and retention limits?
 
-Nếu chưa trả lời được câu hỏi “ai có quyền bind giá trị này và tại sao?”, chưa nên đưa key vào API công khai.
+If you cannot answer "who is permitted to bind this value and why?", do not expose the key in a public API yet.
 
-## 15. Bài thực hành tổng hợp
+## 15. Capstone Practice Exercise
 
-### Bối cảnh
+### Scenario
 
-Một ứng dụng Java 25 có module `orders`, `inventory` và `notifications`. Mỗi HTTP request thuộc một tenant. Dịch vụ cần tenant ID để lọc đơn hàng, subject reference để audit và correlation ID để nối log. Đội phát triển đang định đưa cả JWT, principal và request object vào một `ScopedValue` public để các module dùng thuận tiện.
+A Java 25 application has modules `orders`, `inventory`, and `notifications`. Each HTTP request belongs to a tenant. Services need the tenant ID to filter orders, the subject reference for auditing, and the correlation ID to correlate logs. The development team is considering placing the JWT, full principal, and request object into a public `ScopedValue` for convenience across modules.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Phân loại dữ liệu:** tách tenant ID, subject reference, correlation ID, JWT, refresh token, request object và quyền truy cập thành nhóm “được phép cân nhắc”, “không bind” hoặc “chỉ lưu qua provider chuyên dụng”.
-2. **Thiết kế key:** tạo private static final `ScopedValue<RequestContext>`, giữ key trong package nội bộ và công bố accessor chỉ đọc.
-3. **Thiết kế boundary:** lấy tenant/subject từ principal đã xác thực, kiểm tra user có quyền vào tenant, kiểm tra correlation ID rồi tạo record immutable.
-4. **Bind và đọc:** mở scope trong trusted boundary, đọc context trong service `orders`/`inventory`; bảo đảm code không thể tự chọn tenant qua request header.
-5. **Kiểm thử nested scope:** bind tenant A, mở scope tenant B, kết thúc scope B và chứng minh tenant A được phục hồi.
-6. **Kiểm thử lỗi:** ném exception giữa xử lý và xác minh không còn binding ở scope ngoài.
-7. **Kiểm thử async:** chuyển một task qua thread pool, truyền context tối thiểu vào task và bind lại trong worker; xác nhận task sau không nhìn thấy ID của task trước.
-8. **Kiểm thử retry/replay:** lưu event ID/correlation ID trong metadata được phép; sau mô phỏng restart, xác thực lại consumer và mở scope mới.
-9. **Rà soát observability:** log allowlist, metric low-cardinality, trace không chứa token hoặc object context đầy đủ.
-10. **Viết threat model:** nêu rõ trusted code, untrusted input, capability key, authorization checks, data retention và giới hạn của cùng-JVM access.
+1. **Classify the data:** separate tenant ID, subject reference, correlation ID, JWT, refresh token, request object, and permissions into "may consider binding," "do not bind," or "retrieve only via a dedicated provider."
+2. **Design the key:** create a `private static final ScopedValue<RequestContext>`, keep the key in an internal package, and expose read-only accessors.
+3. **Design the boundary:** extract tenant/subject from the authenticated principal, verify the user has access to the tenant, validate the correlation ID, and construct an immutable record.
+4. **Bind and read:** open the scope at the trusted boundary and read the context in `orders`/`inventory` services; ensure code cannot select a tenant directly from request headers.
+5. **Test nested scopes:** bind tenant A, open a scope for tenant B, exit scope B, and prove tenant A is restored.
+6. **Test errors:** throw an exception mid-processing and verify no binding remains in the outer scope.
+7. **Test async:** dispatch a task through a thread pool, pass minimal context into the task, and rebind inside the worker; verify a subsequent task does not see the prior task's ID.
+8. **Test retry/replay:** persist event ID / correlation ID in allowed metadata; after simulating a restart, re-authenticate the consumer and open a fresh scope.
+9. **Observability review:** allowlist logging, low-cardinality metrics, traces free of tokens or full context objects.
+10. **Write a threat model:** document trusted code, untrusted inputs, capability keys, authorization checks, data retention, and same-JVM access boundaries.
 
-### Mẫu bàn giao
+### Deliverable Template
 
-| Sản phẩm | Bằng chứng cần nộp | Trạng thái |
+| Deliverable | Required Evidence | Status |
 | --- | --- | --- |
-| Context schema | Record immutable, trường tối thiểu, validation | Chưa thực hiện |
-| Key/accessor design | Key private, binder giới hạn, accessor hẹp | Chưa thực hiện |
-| Authentication boundary | Tenant/subject từ principal tin cậy và đã authorize | Chưa thực hiện |
-| Lifecycle tests | Nested scope, exception cleanup, unbound access | Chưa thực hiện |
-| Async/replay tests | Context truyền rõ, scope mới, event ID bền | Chưa thực hiện |
-| Security review | Không credential/PII dư, không log full context | Chưa thực hiện |
-| Metrics/log review | Không ID động trong tags, MDC được cleanup | Chưa thực hiện |
-| Threat model | Ai bind/đọc, quyền nào, giới hạn nào | Chưa thực hiện |
+| Context schema | Immutable record, minimal fields, validation | Not started |
+| Key/accessor design | Private key, restricted binder, narrow accessors | Not started |
+| Authentication boundary | Tenant/subject from trusted, authorized principal | Not started |
+| Lifecycle tests | Nested scope, exception cleanup, unbound access | Not started |
+| Async/replay tests | Explicit context passing, new scope, durable event ID | Not started |
+| Security review | No extra credentials/PII, no full-context logging | Not started |
+| Metrics/log review | No dynamic IDs in tags, MDC cleaned up | Not started |
+| Threat model | Who binds/reads, which permissions, what boundaries | Not started |
 
-**Tiêu chí hoàn thành:** người học giải thích được tại sao key là một capability, chứng minh chỉ trusted boundary có quyền thiết lập binding, chứng minh mọi module chỉ nhận đúng dữ liệu cần thiết, và kiểm tra tenant authorization ở nơi truy cập tài nguyên. Sau khi scope kết thúc hoặc exception xảy ra, binding phải được phục hồi; khi chuyển qua executor/replay, context phải được truyền bằng dữ liệu tối thiểu và thiết lập scope mới. Không có token/secret trong context chung, logs, traces hoặc metric tags.
+**Completion criteria:** the learner can explain why a key is a capability, demonstrate that only the trusted boundary can establish bindings, prove each module receives only the data it needs, and enforce tenant authorization where resources are accessed. After a scope finishes or throws an exception, bindings must be restored; across executors or restarts, context must be passed via minimal metadata and bound in a new scope. No tokens or secrets appear in shared context, logs, traces, or metric tags.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): API chính thức trong Java 25, mục tiêu và phạm vi dynamic binding.
-- [Java SE 25 API — ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): `newInstance`, `where`, `get`, `isBound` và `Carrier`.
-- [Java 25 Language and API Documentation](https://docs.oracle.com/en/java/javase/25/docs/api/): đối chiếu API đúng JDK đích.
-- [Java Platform Module System — JEP 261](https://openjdk.org/jeps/261): module encapsulation và ranh giới truy cập source/API.
-- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): dữ liệu không nên ghi log, kiểm soát nội dung và bảo vệ log.
-- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): quản lý vòng đời, quyền truy cập và lưu trữ secret.
+- [JEP 506 — Scoped Values](https://openjdk.org/jeps/506): official API status in Java 25, goals, and dynamic binding scope.
+- [Java SE 25 API — ScopedValue](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ScopedValue.html): `newInstance`, `where`, `get`, `isBound`, and `Carrier`.
+- [Java 25 Language and API Documentation](https://docs.oracle.com/en/java/javase/25/docs/api/): cross-checking APIs for the target JDK.
+- [Java Platform Module System — JEP 261](https://openjdk.org/jeps/261): module encapsulation and source/API access boundaries.
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): data not to log, content controls, and log protection.
+- [OWASP Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html): lifecycle management, access control, and secret storage.
 
-**Kết luận:** Scoped Values giúp truyền dữ liệu theo một phạm vi thực thi có giới hạn, nhưng mức an toàn phụ thuộc vào **quyền nắm key, API bind/read, nguồn tạo context và dữ liệu được lưu**. Giữ key riêng, công bố accessor tối thiểu, tạo context từ danh tính đã xác thực, ưu tiên giá trị immutable và tránh credential/PII không cần thiết. Khi scope kết thúc, binding được phục hồi nhưng bộ nhớ không được zeroize; khi đi qua executor hoặc restart, phải truyền metadata cần thiết và mở scope mới. Cách thiết kế này giữ được sự tiện lợi của Java 25 mà không biến ScopedValue thành một kênh chia sẻ bí mật hoặc cơ chế phân quyền ngầm.
+**Conclusion:** Scoped Values allow passing data within a bounded execution scope, but security depends on **who holds the key, the bind/read APIs, the context's source, and what data is stored**. Keep keys private, expose minimal accessors, construct contexts from authenticated identities, prefer immutable values, and avoid unnecessary credentials or PII. When a scope ends, the binding is restored but memory is not zeroized; across executors or restarts, pass only required metadata and open a new scope. This design preserves the convenience of Java 25 without turning `ScopedValue` into a secret-sharing channel or an implicit authorization mechanism.

@@ -1,52 +1,52 @@
-# Độ dài hiển thị khác String.length() trong Java
+# Why Visual Display Length Differs from String.length() in Java
 
-Trong Java, `String.length()` **không trả về số ký tự mà người đọc nhìn thấy trên màn hình**. Nó trả về **số đơn vị mã UTF-16 (*UTF-16 code units*)** của chuỗi. Với nhiều ký tự ASCII thông thường, mỗi ký tự chiếm một đơn vị mã nên hai con số thường trùng nhau. Nhưng với emoji, dấu kết hợp, chữ ghép và cách hiển thị phụ thuộc font, hai cách đo có thể khác xa nhau.
+In Java, `String.length()` **does not return the number of characters a reader sees on screen**. It returns the **number of UTF-16 code units** in the string. For many ordinary ASCII characters, each character takes one code unit, so the two numbers often match. However, with emoji, combining marks, ligatures, and font-dependent rendering, the two measurements can diverge significantly.
 
-Đây là kiến thức vẫn áp dụng cho **Java 15 và các phiên bản Java hiện đại**, bất kể chương trình sử dụng string literal, text block, `String.format(...)` hay `String.formatted(...)`. Muốn đếm hoặc cắt văn bản chính xác, trước tiên phải xác định **“độ dài” có nghĩa gì đối với yêu cầu của ứng dụng**.
+This knowledge still applies to **Java 15 and modern Java versions**, whether the program uses string literals, text blocks, `String.format(...)`, or `String.formatted(...)`. To count or truncate text accurately, you must first define what **"length" means for your application's requirements**.
 
-## 1. Có ít nhất bốn khái niệm độ dài khác nhau
+## 1. There Are at Least Four Different Length Concepts
 
-| Khái niệm | Đo thứ gì? | Cách tiếp cận trong Java |
+| Concept | What does it measure? | Approach in Java |
 | --- | --- | --- |
-| **UTF-16 code units** | Số đơn vị 16 bit của biểu diễn logic `String` | `text.length()` |
-| **Unicode code points** | Số giá trị mã Unicode trong chuỗi | `text.codePointCount(0, text.length())` hoặc `text.codePoints().count()` |
-| **Grapheme clusters** | Các cụm ký tự người dùng thường nhận thức như một ký tự | Regex Unicode `\\X`, hoặc thư viện/thuật toán phân đoạn Unicode phù hợp |
-| **Độ rộng hiển thị** | Số pixel trên giao diện đồ họa hoặc số cột trong terminal | Đo bằng hệ thống render và font/terminal tương ứng; **không suy ra trực tiếp từ `length()`** |
+| **UTF-16 code units** | Number of 16-bit units in the `String`'s logical representation | `text.length()` |
+| **Unicode code points** | Number of Unicode code point values in the string | `text.codePointCount(0, text.length())` or `text.codePoints().count()` |
+| **Grapheme clusters** | Character clusters a user typically perceives as one character | Unicode regex `\\X`, or a suitable Unicode segmentation library/algorithm |
+| **Display width** | Number of pixels in a GUI or number of columns in a terminal | Measure using the rendering system and corresponding font/terminal; **never infer directly from `length()`** |
 
-Ba hàng đầu là những kiểu **đếm đơn vị**. Hàng cuối là một phép đo **trình bày**, phụ thuộc môi trường. Ngay cả khi số grapheme cluster bằng 1, ký tự đó vẫn có thể chiếm 1, 2 hoặc một số lượng pixel/cột khác nhau.
+The first three rows are **unit counts**. The last row is a **presentation measurement**, which depends on the environment. Even when the grapheme cluster count is 1, that character can still occupy 1, 2, or a varying number of pixels/columns.
 
-Cần phân biệt thêm **độ dài byte khi mã hóa**: `text.getBytes(StandardCharsets.UTF_8).length` đếm byte UTF-8, khác với mọi khái niệm trên. Không dùng số byte để suy luận số chữ hiển thị.
+You must also distinguish **encoded byte length**: `text.getBytes(StandardCharsets.UTF_8).length` counts UTF-8 bytes, distinct from all the concepts above. Never use byte count to infer the number of visible characters.
 
-## 2. Vì sao String.length() dùng UTF-16?
+## 2. Why Does String.length() Use UTF-16?
 
-API `java.lang.String.length()` trả về số *code unit*. Trong UTF-16:
+The `java.lang.String.length()` API returns the number of *code units*. In UTF-16:
 
-- Một code point thuộc **Basic Multilingual Plane (BMP)** thường được biểu diễn bằng **một** đơn vị UTF-16. Ví dụ `A`, `é` (dạng dựng sẵn) hoặc chữ Hán `界` đều có `length() == 1`.
-- Một code point **bổ sung** (ngoài BMP), như emoji `😀`, dùng **hai** đơn vị UTF-16 gọi là một *surrogate pair*. Vì thế `"😀".length() == 2` dù mắt thường thấy một emoji.
-- Một chữ có dấu có thể được tạo từ **nhiều code point**: `e` + ký tự dấu sắc kết hợp `U+0301` thường hiển thị thành một chữ `é`, nhưng chuỗi `"e\u0301"` có **hai** code unit và **hai** code point.
-- Một emoji tổ hợp có thể chứa nhiều code point và các ký tự nối như **zero-width joiner (ZWJ)** `U+200D`, nhưng người dùng nhìn thấy một hình biểu tượng duy nhất.
+- A code point in the **Basic Multilingual Plane (BMP)** is typically represented by **one** UTF-16 unit. For example, `A`, `é` (precomposed), or the Han character `界` all have `length() == 1`.
+- A **supplementary** code point (outside the BMP), such as the emoji `😀`, uses **two** UTF-16 units called a *surrogate pair*. Thus `"😀".length() == 2`, even though the eye sees one emoji.
+- An accented letter can be formed from **multiple code points**: `e` + the combining acute accent `U+0301` usually renders as one `é`, yet the string `"e\u0301"` has **two** code units and **two** code points.
+- A composite emoji can contain multiple code points and joining characters such as **zero-width joiner (ZWJ)** `U+200D`, while the user sees a single icon.
 
-**Lưu ý kỹ thuật:** Java có thể tối ưu cách *lưu trữ vật lý* một số chuỗi trong bộ nhớ, nhưng hợp đồng của `String.length()`, `charAt(...)` và chỉ số `substring(...)` vẫn dựa trên các vị trí code unit UTF-16. Không nhầm số code unit với số byte bộ nhớ thực tế.
+**Technical note:** Java may optimize how certain strings are *physically stored* in memory, yet the contract of `String.length()`, `charAt(...)`, and `substring(...)` indices remains based on UTF-16 code unit positions. Do not confuse code unit count with actual memory bytes.
 
-### Một bảng ví dụ
+### An Example Table
 
-| Chuỗi | `String.length()` | Code points | Grapheme clusters (theo Unicode) |
+| String | `String.length()` | Code points | Grapheme clusters (per Unicode) |
 | --- | ---: | ---: | ---: |
 | `A` | 1 | 1 | 1 |
-| `é` dạng dựng sẵn (U+00E9) | 1 | 1 | 1 |
-| `e` + dấu sắc kết hợp (U+0301) | 2 | 2 | 1 |
+| Precomposed `é` (U+00E9) | 1 | 1 | 1 |
+| `e` + combining acute (U+0301) | 2 | 2 | 1 |
 | `😀` | 2 | 1 | 1 |
-| `🇻🇳` (hai *regional indicators*) | 4 | 2 | 1 |
-| `👨‍👩‍👧‍👦` (chuỗi emoji có ZWJ) | 11 | 7 | 1 |
+| `🇻🇳` (two *regional indicators*) | 4 | 2 | 1 |
+| `👨‍👩‍👧‍👦` (ZWJ emoji sequence) | 11 | 7 | 1 |
 | `界` | 1 | 1 | 1 |
 
-Ví dụ emoji gia đình có bốn emoji thành phần (mỗi thành phần dùng hai code unit) và ba ký tự ZWJ (mỗi ký tự một code unit): `4 × 2 + 3 = 11`. Bảy code point ấy tạo thành một **extended grapheme cluster** theo quy tắc Unicode được áp dụng cho chuỗi đó.
+For example, the family emoji has four component emoji (each taking two code units) and three ZWJ characters (each taking one code unit): `4 × 2 + 3 = 11`. Those seven code points form one **extended grapheme cluster** under the Unicode rules applied to that sequence.
 
-Các con số ở cột cuối là **số cụm văn tự**, không phải độ rộng pixel hay terminal columns. Tùy font, thiết bị và khả năng hỗ trợ emoji ZWJ, hình hiển thị có thể khác nhau.
+The numbers in the last column are **grapheme cluster counts**, not pixel widths or terminal columns. Depending on the font, device, and ZWJ emoji support, the rendered image may vary.
 
-## 3. Đếm code point bằng API chuẩn
+## 3. Counting Code Points with Standard APIs
 
-Khi cần xử lý từng mã Unicode, dùng `codePointCount` thay vì `length`:
+When you need to process individual Unicode code points, use `codePointCount` instead of `length`:
 
 ```java
 String emoji = "😀";
@@ -56,9 +56,9 @@ System.out.println(emoji.codePointCount(0, emoji.length()));   // 1
 System.out.println(emoji.codePoints().count());                // 1
 ```
 
-`codePointCount(int beginIndex, int endIndex)` nhận **vị trí code unit UTF-16**, trong đó `endIndex` là vị trí sau phần tử cuối. Với toàn bộ chuỗi, dùng `0` và `text.length()`.
+`codePointCount(int beginIndex, int endIndex)` accepts **UTF-16 code unit positions**, where `endIndex` is the position past the last element. For the whole string, pass `0` and `text.length()`.
 
-Có thể duyệt code point mà không tách nhầm surrogate pair:
+You can iterate over code points without splitting surrogate pairs:
 
 ```java
 String emoji = "😀";
@@ -67,24 +67,24 @@ emoji.codePoints().forEach(cp ->
 // U+1F600
 ```
 
-Để biến một code point thành một chuỗi, dùng `Character.toChars(codePoint)` khi thích hợp. Để di chuyển qua `n` code point, dùng `String.offsetByCodePoints(...)`, nhưng nhớ rằng **ranh giới code point chưa chắc là ranh giới grapheme cluster**: nó vẫn có thể tách chữ ra khỏi dấu kết hợp hoặc tách một emoji ZWJ.
+To convert a code point into a string, use `Character.toChars(codePoint)` as appropriate. To advance by `n` code points, use `String.offsetByCodePoints(...)`, keeping in mind that **a code point boundary is not necessarily a grapheme cluster boundary**: it can still separate a base letter from a combining mark or split a ZWJ emoji.
 
-Lưu ý `codePointCount` tính cả một surrogate không ghép cặp như một code point theo hợp đồng API. Nếu dữ liệu có khả năng bị hỏng hoặc chứa surrogate lẻ, cần kiểm tra tính hợp lệ Unicode riêng; phép đếm không phải bộ xác thực encoding.
+Note that `codePointCount` counts an unpaired surrogate as one code point per the API contract. If data might be malformed or contain lone surrogates, validate Unicode well-formedness separately; counting is not an encoding validator.
 
-## 4. Grapheme cluster: đơn vị gần với “một ký tự nhìn thấy”
+## 4. Grapheme Clusters: The Unit Closest to "One Visible Character"
 
-**Extended grapheme cluster** là khái niệm phân đoạn văn bản do Unicode Standard Annex #29 định nghĩa. Nó thường gần với thao tác mà người dùng mong đợi khi di chuyển con trỏ, xóa một ký tự hoặc chọn một biểu tượng.
+**Extended grapheme cluster** is a text segmentation concept defined by Unicode Standard Annex #29. It usually aligns with what a user expects when moving a cursor, deleting one character, or selecting an icon.
 
-Một grapheme cluster có thể gồm:
+A grapheme cluster can consist of:
 
-- Một chữ ASCII đơn như `A`.
-- Một ký tự có dấu đã dựng sẵn như `é`.
-- Một chữ cơ sở và một hoặc nhiều dấu kết hợp như `e\u0301`.
-- Một emoji ngoài BMP như `😀`.
-- Một cặp ký hiệu vùng tạo cờ, như `🇻🇳`.
-- Một chuỗi emoji nối bằng ZWJ, như `👨‍👩‍👧‍👦`.
+- A single ASCII letter such as `A`.
+- A precomposed accented character such as `é`.
+- A base letter plus one or more combining marks such as `e\u0301`.
+- A supplementary emoji outside the BMP such as `😀`.
+- A pair of regional indicator symbols forming a flag, such as `🇻🇳`.
+- A ZWJ-joined emoji sequence, such as `👨‍👩‍👧‍👦`.
 
-Java cung cấp **regex `\\X`**, khớp một Unicode extended grapheme cluster. Trong **chuỗi Java chứa regex**, phải viết **`"\\\\X"`** (hai ký tự gạch chéo ngược trong mã nguồn Java) để `Pattern` nhận biểu thức `\\X`.
+Java provides the **regex `\\X`**, which matches one Unicode extended grapheme cluster. Inside a **Java string containing the regex**, you must write **`"\\\\X"`** (two backslash characters in Java source, or `"\\X"` in a Java string literal) so `Pattern` receives the `\X` expression.
 
 ```java
 import java.util.regex.Matcher;
@@ -100,28 +100,28 @@ while (matcher.find()) {
 System.out.println(count); // 1
 ```
 
-**Đừng nhầm grapheme cluster count với chiều rộng hiển thị.** Chữ Hán `界` thường chiếm hai cột trong nhiều terminal dùng monospace, dù chỉ có một grapheme cluster. Một tab có thể đưa con trỏ đến điểm dừng tab tiếp theo, nên độ rộng của nó tùy vị trí xuất hiện trên dòng.
+**Do not confuse grapheme cluster count with display width.** The Han character `界` typically occupies two columns in many monospace terminals, even though it is only one grapheme cluster. A tab can advance the cursor to the next tab stop, so its width depends on where it appears on the line.
 
-### Ghi chú về BreakIterator ở các phiên bản Java
+### Note on BreakIterator Across Java Versions
 
-`java.text.BreakIterator.getCharacterInstance(...)` là API tìm ranh giới trong văn bản. Từ **JDK 20**, implementation mặc định cho ranh giới ký tự đã được nâng cấp để tuân theo **Unicode Extended Grapheme Cluster breaks**. Khi chạy trên **JDK 17**, không nên mặc định rằng kết quả `BreakIterator` với mọi chuỗi emoji ZWJ/cờ sẽ giống các JDK mới. Vì vậy, để có một ví dụ **Java 17+** cụ thể về grapheme cluster trong bài này, ta dùng regex `\\X`; khi cần độ chính xác đặc biệt cho emoji mới, luôn xét phiên bản dữ liệu Unicode và thư viện dùng thực tế.
+`java.text.BreakIterator.getCharacterInstance(...)` is an API for locating boundaries in text. Starting in **JDK 20**, the default implementation for character boundaries was upgraded to follow **Unicode Extended Grapheme Cluster breaks**. When running on **JDK 17**, do not assume `BreakIterator` results for all ZWJ/flag emoji match newer JDKs. Therefore, for a concrete **Java 17+** example of grapheme clusters in this lesson, we use regex `\\X`; when strict accuracy for newer emoji is required, always verify the Unicode data version and library in actual use.
 
-API `BreakIterator` vẫn hữu ích cho các loại phân đoạn như word, line hoặc sentence; hãy chọn loại iterator và môi trường phù hợp yêu cầu.
+The `BreakIterator` API remains useful for word, line, or sentence segmentation; choose the iterator type and environment suited to your requirements.
 
-## 5. Độ rộng hiển thị thực tế còn phụ thuộc trình kết xuất
+## 5. Actual Display Width Also Depends on the Renderer
 
-Ngay cả một phép đếm grapheme cluster chính xác cũng **không đo được chiều rộng trên màn hình**. Các yếu tố ảnh hưởng gồm:
+Even an accurate grapheme cluster count **does not measure width on screen**. Contributing factors include:
 
-1. **Font và cỡ chữ:** `W` và `i` mỗi chữ có `length() == 1`, nhưng có độ rộng pixel khác nhau trong font tỷ lệ.
-2. **Ký tự East Asian Width:** nhiều ký tự CJK chiếm khoảng **hai cột** trong terminal monospace, dù vẫn là một code point và một grapheme cluster.
-3. **Emoji và biến thể trình bày:** có emoji được render bằng glyph màu, có sequence dùng ZWJ; chiều rộng và font fallback có thể khác nhau.
-4. **Dấu kết hợp:** một dấu đi với chữ cơ sở thường không thêm một ô hiển thị; nhưng `length()` vẫn đếm code unit của dấu đó.
-5. **Tab, xuống dòng và ký tự điều khiển:** tab dựa vào điểm dừng tab; xuống dòng tách hàng chứ không tạo độ rộng ngang; escape ANSI trong terminal có thể chiếm nhiều code unit mà không hiện thành chữ.
-6. **Chữ ghép và quy tắc shaping:** một chuỗi code point có thể tạo ligature hoặc tổ hợp glyph; độ rộng còn do script, font và hệ thống dựng chữ quyết định.
+1. **Font and font size:** `W` and `i` each have `length() == 1`, yet have different pixel widths in a proportional font.
+2. **East Asian Width characters:** many CJK characters occupy roughly **two columns** in a monospace terminal, even though they remain one code point and one grapheme cluster.
+3. **Emoji and presentation variants:** some emoji render as color glyphs, and some sequences use ZWJ; widths and font fallbacks can vary.
+4. **Combining marks:** a mark attached to a base letter usually does not add a display cell, yet `length()` still counts that mark's code unit.
+5. **Tabs, newlines, and control characters:** tabs depend on tab stops; newlines start new rows rather than adding horizontal width; ANSI terminal escapes can consume many code units without rendering visible characters.
+6. **Ligatures and shaping rules:** a sequence of code points can form a ligature or glyph cluster; width depends on the script, font, and text shaping engine.
 
-Do đó, **không thể tính độ rộng terminal một cách đáng tin cậy bằng công thức `length()`, `codePointCount(...)` hoặc chỉ bằng số `\\X`**. Đối với cột terminal, dùng thư viện đo **display columns** phù hợp terminal, Unicode width rules và cách xử lý ANSI; đối với GUI, dùng phép đo của engine render.
+Consequently, **you cannot reliably compute terminal width using `length()`, `codePointCount(...)`, or `\\X` count alone**. For terminal columns, use a library that measures **display columns** accounting for the terminal, Unicode width rules, and ANSI sequences; for GUIs, use the rendering engine's measurement APIs.
 
-Ví dụ với Java Swing, đoạn mã minh họa (cần một component và font thực tế, nên không có stdout cố định):
+For Java Swing, an illustrative snippet (requires a live component and font, so there is no fixed stdout):
 
 ```java
 import java.awt.FontMetrics;
@@ -133,13 +133,13 @@ static int textWidthPixels(JComponent component, String text) {
 }
 ```
 
-Phương thức nhận `JComponent` đang có trong giao diện, đo chiều rộng gần với pixel của font ấy. Với văn bản phức tạp và yêu cầu layout chính xác, dùng engine bố cục thích hợp như `java.awt.font.TextLayout`, thay vì ép mọi glyph thành một độ rộng cố định. Trên web, trình duyệt có API đo layout thực tế riêng; phép đo phía server có thể không giống font phía client.
+This method takes a `JComponent` in the UI and measures the approximate pixel width for its font. For complex text and precise layout requirements, use an appropriate layout engine such as `java.awt.font.TextLayout`, rather than forcing every glyph into a fixed width. On the web, browsers provide their own layout measurement APIs; server-side estimates may not match client fonts.
 
-## 6. Chương trình Java 17+ hoàn chỉnh, có thể chạy
+## 6. Complete, Runnable Java 17+ Program
 
-Chương trình sau kiểm tra **ba số đếm ổn định về ý nghĩa**: UTF-16 code units, Unicode code points và số extended grapheme clusters theo regex `\\X`. Nó **không tuyên bố** in được độ rộng pixel hoặc số cột terminal.
+The following program checks **three semantically stable counts**: UTF-16 code units, Unicode code points, and extended grapheme clusters via regex `\\X`. It **does not claim** to print pixel width or terminal columns.
 
-Lưu thành file `UnicodeLengthDemo.java` theo UTF-8:
+Save as UTF-8 file `UnicodeLengthDemo.java`:
 
 ```java
 import java.text.Normalizer;
@@ -180,8 +180,8 @@ public class UnicodeLengthDemo {
 
     public static void main(String[] args) {
         String ascii = "A";
-        String composed = "\u00E9";       // é (một code point)
-        String decomposed = "e\u0301";    // e + dấu sắc kết hợp
+        String composed = "\u00E9";       // é (one code point)
+        String decomposed = "e\u0301";    // e + combining acute accent
         String emoji = "\uD83D\uDE00";    // 😀
         String flag = "\uD83C\uDDFB\uD83C\uDDF3"; // 🇻🇳
         String family = "\uD83D\uDC68\u200D\uD83D\uDC69"
@@ -208,14 +208,14 @@ public class UnicodeLengthDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 UnicodeLengthDemo.java
 java UnicodeLengthDemo
 ```
 
-Đầu ra dự kiến trên JDK hiện đại với các chuỗi mẫu đã nêu:
+Expected output on a modern JDK for the sample strings above:
 
 ```text
 ASCII: units=1, points=1, graphemes=1
@@ -229,27 +229,27 @@ emoji_half_surrogate=true
 first_cluster_units=2
 ```
 
-Các số đếm của ví dụ được kiểm tra trên JDK 24; `\\X` được hỗ trợ từ những JDK trước Java 17. Sự thay đổi dữ liệu Unicode/thuật toán giữa các JDK có thể ảnh hưởng những sequence mới ngoài các ví dụ này. Chuỗi `family` có 11 code unit nhưng regex coi toàn bộ sequence là một grapheme cluster. Trong khi đó, `first_cluster_units=2` chứng tỏ cắt theo **một grapheme cluster** đã giữ cả chữ `e` và dấu kết hợp, thay vì giữ đúng một code unit.
+These example counts were verified on JDK 24; `\\X` has been supported in JDKs prior to Java 17. Unicode data/algorithm updates between JDKs may affect newer sequences beyond these examples. The `family` string has 11 code units, yet the regex treats the entire sequence as one grapheme cluster. Meanwhile, `first_cluster_units=2` confirms that slicing by **one grapheme cluster** preserved both `e` and the combining mark instead of taking just one code unit.
 
-Dùng `firstGraphemes` để cắt theo ranh giới người dùng thường nhận biết; đây vẫn là **giới hạn số cụm**, không phải giới hạn số pixel/cột terminal.
+Use `firstGraphemes` to truncate at boundaries users typically perceive; this is still a **cluster count limit**, not a pixel or terminal-column limit.
 
-## 7. Vì sao substring và charAt dễ gây lỗi khi xử lý Unicode?
+## 7. Why Are `substring` and `charAt` Error-Prone with Unicode?
 
-Các chỉ số của `String.charAt(int)`, `substring(int, int)`, `indexOf(...)` và nhiều API thao tác `String` được diễn giải theo **vị trí UTF-16 code unit**.
+The indices of `String.charAt(int)`, `substring(int, int)`, `indexOf(...)`, and many `String` APIs are interpreted as **UTF-16 code unit positions**.
 
-Ví dụ sau là thao tác **không nên dùng để cắt một ký tự hiển thị**:
+The following operation **should not be used to slice one visible character**:
 
 ```java
 String emoji = "😀";
 String broken = emoji.substring(0, 1);
 ```
 
-Kết quả `broken` chỉ chứa một **high surrogate** không ghép cặp, không còn là emoji hoàn chỉnh. Tương tự, `"e\u0301".substring(0, 1)` chỉ giữ chữ `e` và loại mất dấu sắc. Hai ví dụ thể hiện hai loại đứt đoạn khác nhau:
+The result `broken` contains only an unpaired **high surrogate**, no longer a complete emoji. Similarly, `"e\u0301".substring(0, 1)` keeps only `e` and drops the acute accent. These two examples show two distinct kinds of breakage:
 
-- **Cắt đôi surrogate pair**: thậm chí không giữ được một code point hoàn chỉnh.
-- **Cắt giữa grapheme cluster**: giữ code point hợp lệ nhưng không giữ trọn ký tự người dùng mong đợi.
+- **Splitting a surrogate pair**: fails to preserve even a single complete code point.
+- **Splitting a grapheme cluster**: keeps valid code points yet fails to preserve the complete character expected by the user.
 
-Nếu cần di chuyển qua **code point**, có thể dùng `offsetByCodePoints`:
+If you need to advance by **code points**, you can use `offsetByCodePoints`:
 
 ```java
 String emoji = "😀X";
@@ -258,20 +258,20 @@ String firstCodePoint = emoji.substring(0, boundary);
 // firstCodePoint = "😀"; boundary = 2
 ```
 
-Nhưng với `"e\u0301"`, lấy một code point vẫn chỉ cho chữ `e`. Để giới hạn theo **grapheme cluster**, dùng `\\X` hoặc bộ phân đoạn Unicode đúng mục tiêu; ví dụ `firstGraphemes(...)` trong chương trình hoàn chỉnh.
+However, for `"e\u0301"`, taking one code point still yields only `e`. To limit by **grapheme cluster**, use `\\X` or a target-appropriate Unicode segmenter, such as `firstGraphemes(...)` in the complete program.
 
-Không nên cắt chuỗi bằng `substring(0, max)` khi `max` được diễn giải là **số ký tự hiển thị**. Nếu hệ thống giới hạn byte UTF-8, việc cắt còn cần xử lý encoding và ranh giới Unicode tương ứng.
+Do not slice strings using `substring(0, max)` when `max` is interpreted as **number of visible characters**. If a system enforces a UTF-8 byte limit, slicing must also respect encoding and Unicode boundaries.
 
-## 8. Hai chuỗi nhìn giống nhau vẫn có thể có độ dài khác nhau
+## 8. Two Visually Identical Strings Can Still Have Different Lengths
 
-Một chữ có dấu tiếng Việt hoặc châu Âu có thể có nhiều biểu diễn Unicode:
+A Vietnamese or European accented letter can have multiple Unicode representations:
 
-- Dạng dựng sẵn (*composed*): `é`, code point `U+00E9`.
-- Dạng tách rời (*decomposed*): `e` (`U+0065`) + dấu sắc kết hợp (`U+0301`).
+- Precomposed form (*composed*): `é`, code point `U+00E9`.
+- Decomposed form (*decomposed*): `e` (`U+0065`) + combining acute accent (`U+0301`).
 
-Chúng thường hiển thị giống nhau nhưng có `length()` khác nhau: **1 so với 2**. `String.equals(...)` so sánh nội dung code unit, nên hai chuỗi chưa chuẩn hóa **không bằng nhau**.
+They usually render identically yet have different `length()` values: **1 vs. 2**. `String.equals(...)` compares code unit contents, so two unnormalized strings **are not equal**.
 
-Khi nghiệp vụ yêu cầu so sánh hai biểu diễn Unicode tương đương về mặt chuẩn tắc, có thể chuẩn hóa:
+When business rules require comparing two canonically equivalent Unicode representations, you can normalize:
 
 ```java
 import java.text.Normalizer;
@@ -284,40 +284,40 @@ System.out.println(composed.equals(
         Normalizer.normalize(decomposed, Normalizer.Form.NFC))); // true
 ```
 
-`Normalizer.Form.NFC` là một dạng chuẩn hóa Unicode còn được sử dụng. **Không chuẩn hóa bừa mọi dữ liệu**: so sánh tên, định danh, mật khẩu, chữ ký số, tên file và dữ liệu cần bảo toàn byte có chính sách riêng. Normalization giải quyết tính tương đương văn bản theo quy tắc Unicode, **không đo độ rộng hiển thị**, không thay thế locale-aware collation và không tự biến văn bản thành một giá trị có cùng số byte.
+`Normalizer.Form.NFC` is a Unicode normalization form still in use. **Do not normalize all data indiscriminately**: comparing names, identifiers, passwords, digital signatures, filenames, and byte-exact data each carry their own policies. Normalization addresses textual equivalence under Unicode rules; it **does not measure display width**, does not replace locale-aware collation, and does not automatically make text have the same byte length.
 
-## 9. Chọn phép đo theo nhu cầu sản phẩm
+## 9. Choosing the Measurement Based on Product Needs
 
-| Mục tiêu | Chọn cơ chế | Cảnh báo |
+| Goal | Mechanism to choose | Caveat |
 | --- | --- | --- |
-| Làm việc với chỉ số `String`, tạo `char[]`, giới hạn code unit | `length()` | Có thể cắt giữa surrogate pair hoặc grapheme cluster |
-| Đếm mã Unicode để xử lý ký tự ở mức code point | `codePointCount(...)`, `codePoints()` | Nhiều code point có thể tạo một cụm nhìn thấy |
-| Cho phép người dùng xóa/di chuyển theo “ký tự” | Phân đoạn Unicode grapheme clusters | Không đo độ rộng; phiên bản Unicode ảnh hưởng sequence mới |
-| Giới hạn số ký tự trong một trường văn bản dành cho người dùng | Định nghĩa cụ thể giới hạn theo **grapheme cluster**, code point, byte hay yêu cầu hệ thống | Kiểm tra cùng quy tắc ở client và server |
-| Cắt nhãn giao diện mà không làm hỏng emoji/dấu | Cắt theo grapheme boundary; sau đó đo theo renderer | Giới hạn số grapheme không bảo đảm vừa chiều rộng |
-| Căn cột trong terminal | Dùng phép đo *terminal display width* phù hợp và xử lý tab/ANSI/emoji | CJK/emoji có thể chiếm 2 cột hoặc tùy terminal |
-| Đo độ rộng text cho Swing/AWT | `FontMetrics` hoặc hệ thống layout như `TextLayout` | Chiều rộng tính bằng pixel, phụ thuộc font và bối cảnh |
-| Giới hạn dung lượng UTF-8 hoặc API tính theo byte | `getBytes(StandardCharsets.UTF_8).length` | Byte khác code unit, code point, grapheme và pixel |
+| Working with `String` indices, building `char[]`, code unit limits | `length()` | Can split surrogate pairs or grapheme clusters |
+| Counting Unicode codes for code-point-level processing | `codePointCount(...)`, `codePoints()` | Multiple code points can form one visible cluster |
+| Letting users delete/navigate by "character" | Unicode grapheme cluster segmentation | Does not measure width; Unicode version affects newer sequences |
+| Limiting character count in a user-facing text field | Explicitly define the limit in **grapheme clusters**, code points, bytes, or system constraints | Enforce the same rule on both client and server |
+| Truncating UI labels without breaking emoji/diacritics | Slice at grapheme boundaries; then measure via renderer | Limiting grapheme count does not guarantee width fits |
+| Aligning columns in a terminal | Use proper *terminal display width* measurement handling tabs/ANSI/emoji | CJK/emoji may take 2 columns or vary by terminal |
+| Measuring text width for Swing/AWT | `FontMetrics` or layout systems like `TextLayout` | Width is in pixels and depends on font and context |
+| UTF-8 payload limits or byte-based APIs | `getBytes(StandardCharsets.UTF_8).length` | Bytes differ from code units, code points, graphemes, and pixels |
 
-Với yêu cầu hiển thị, hãy đo ở **đúng lớp giao diện** và font mà người dùng thấy; số đếm từ backend thường không đủ. Với yêu cầu lưu trữ, hãy xem cơ sở dữ liệu hoặc giao thức giới hạn thứ gì. Không dùng từ “ký tự” trong đặc tả mà không nêu đơn vị đo.
+For display requirements, measure at the **exact UI layer** and font the user sees; backend counts are usually insufficient. For storage requirements, check what the database or protocol actually limits. Never use the word "character" in a specification without naming the unit of measurement.
 
-## 10. Những lỗi phổ biến
+## 10. Common Mistakes
 
-| Nhầm lẫn | Giải thích đúng |
+| Misconception | Correct explanation |
 | --- | --- |
-| `String.length()` là số chữ người đọc nhìn thấy | Nó đếm **UTF-16 code units** |
-| `"😀".length()` phải bằng 1 | Emoji này dùng **surrogate pair**, nên bằng 2 |
-| `codePointCount` luôn bằng số ký tự người dùng thấy | Một grapheme cluster có thể có nhiều code point |
-| Một grapheme cluster luôn rộng một cột | CJK, emoji, font tỷ lệ và môi trường render làm độ rộng thay đổi |
-| `substring(0, n)` luôn cắt an toàn sau n “ký tự” | `n` tính bằng code unit và có thể chia đôi surrogate hoặc mất dấu kết hợp |
-| Chuẩn hóa NFC khiến chuỗi luôn có cùng độ rộng hiển thị | Normalization không thay thế layout/rendering |
-| Dùng `BreakIterator` trên mọi bản Java cho cùng ranh giới emoji ZWJ | JDK 20 đã cải thiện implementation; cần kiểm tra phiên bản chạy và phiên bản Unicode |
-| Dùng `length()` để căn cột terminal | Cần chiều rộng hiển thị theo terminal, không phải số code unit |
-| Code point và byte UTF-8 là một | UTF-8 là mã hóa byte, thường dùng số byte khác biệt |
+| `String.length()` is the number of characters a reader sees | It counts **UTF-16 code units** |
+| `"😀".length()` must be 1 | This emoji uses a **surrogate pair**, so it equals 2 |
+| `codePointCount` always equals user-visible character count | One grapheme cluster can contain multiple code points |
+| One grapheme cluster is always one column wide | CJK, emoji, proportional fonts, and renderers vary width |
+| `substring(0, n)` always safely truncates after n "characters" | `n` is measured in code units and may split a surrogate or drop combining marks |
+| NFC normalization ensures strings always have the same display width | Normalization does not replace layout/rendering |
+| `BreakIterator` gives identical ZWJ emoji boundaries across all Java versions | JDK 20 improved the implementation; check runtime and Unicode versions |
+| Using `length()` to align terminal columns | Terminal display width is needed, not code unit count |
+| Code points and UTF-8 bytes are the same | UTF-8 is a byte encoding and often uses different byte counts |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-Xét bốn giá trị dưới đây (đoạn mã minh họa, có thể đặt trong một phương thức):
+Consider the four values below (illustrative snippet, can be placed in a method):
 
 ```java
 String a = "A";
@@ -326,19 +326,19 @@ String c = "e\u0301";            // e + combining acute
 String d = "\uD83C\uDDFB\uD83C\uDDF3"; // 🇻🇳
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Giá trị `length()` và `codePointCount(0, length())` của từng chuỗi là bao nhiêu?
-2. Chuỗi nào có hơn một code point nhưng vẫn tạo một extended grapheme cluster?
-3. Có thể lấy `b.substring(0, 1)` để hiển thị nguyên vẹn emoji không?
-4. Nếu người dùng muốn căn một bảng bằng độ rộng cột terminal, `codePointCount(...)` đã đủ chưa?
+1. What are `length()` and `codePointCount(0, length())` for each string?
+2. Which strings have more than one code point yet still form a single extended grapheme cluster?
+3. Can `b.substring(0, 1)` be used to display the emoji intact?
+4. If a user wants to align a table by terminal column width, is `codePointCount(...)` sufficient?
 
-**Đáp án:** (1) `a` có 1/1; `b` có 2/1; `c` có 2/2; `d` có 4/2 (trước/sau dấu `/` lần lượt là code units/code points). (2) `c` và `d`. (3) Không; phép cắt sẽ để lại một high surrogate lẻ. (4) Chưa; cần đo chiều rộng hiển thị theo terminal, kể cả độ rộng của emoji, CJK, tab và các quy tắc rendering.
+**Answers:** (1) `a` has 1/1; `b` has 2/1; `c` has 2/2; `d` has 4/2 (before/after `/` are code units/code points, respectively). (2) `c` and `d`. (3) No; that slice leaves behind an unpaired high surrogate. (4) No; terminal display width measurement is required, accounting for emoji width, CJK width, tabs, and rendering rules.
 
-## Tài liệu còn áp dụng
+## Still-Applicable References
 
 - [Oracle Java SE 26 API — String](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html): `length()`, `codePointCount(...)`, `offsetByCodePoints(...)`, `codePoints()`.
 - [Oracle Java SE 26 API — Pattern](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/regex/Pattern.html): Unicode extended grapheme matcher `\\X`.
-- [Oracle Java SE 26 API — BreakIterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/BreakIterator.html): phân đoạn ranh giới ký tự/ngôn ngữ.
-- [Oracle JDK 20 Release Notes — Grapheme Support in BreakIterator](https://www.oracle.com/java/technologies/javase/20-relnote-issues.html): hành vi mới so với các JDK trước.
-- [Unicode Standard Annex #29 — Unicode Text Segmentation](https://www.unicode.org/reports/tr29/): định nghĩa extended grapheme clusters.
+- [Oracle Java SE 26 API — BreakIterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/BreakIterator.html): character/linguistic boundary segmentation.
+- [Oracle JDK 20 Release Notes — Grapheme Support in BreakIterator](https://www.oracle.com/java/technologies/javase/20-relnote-issues.html): new behavior compared to earlier JDKs.
+- [Unicode Standard Annex #29 — Unicode Text Segmentation](https://www.unicode.org/reports/tr29/): definition of extended grapheme clusters.

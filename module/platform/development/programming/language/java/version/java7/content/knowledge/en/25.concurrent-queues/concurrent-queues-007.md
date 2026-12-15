@@ -1,10 +1,10 @@
-# ConcurrentLinkedDeque cho thao tác hai đầu — Java Concurrent
+# ConcurrentLinkedDeque for Double-Ended Operations — Java Concurrent
 
-## 1. Vì sao cần một deque đồng thời hai đầu?
+## 1. Why Do We Need a Concurrent Double-Ended Queue?
 
-Trong một chương trình nhiều luồng, đôi khi nhiệm vụ mới phải được thêm vào **đầu** hoặc **cuối** hàng đợi, và nhiều workers có thể lấy công việc từ **cả hai đầu**. Ví dụ: một hàng đợi công việc ưu tiên đơn giản (đầu là việc được xử lý sớm hơn), lịch sử thao tác có thể lấy mới nhất/cũ nhất, hoặc một pipeline mà nhiều producer và consumer chia sẻ một cấu trúc nhận–phát dữ liệu.
+In a multithreaded program, new tasks must sometimes be added to the **head** or **tail** of a queue, and multiple workers may pull work from **both ends**. Examples include a simple priority work queue (head holds earlier work), an operation history retrieving newest/oldest entries, or a pipeline where multiple producers and consumers share a single data-exchange structure.
 
-`java.util.concurrent.ConcurrentLinkedDeque<E>` là **deque không giới hạn dung lượng cố định** (*unbounded*), dựa trên các nút liên kết và được thiết kế cho truy cập **concurrent** từ nhiều threads. Cấu trúc này có từ **Java 7**, vẫn được hỗ trợ trong Java hiện hành. Các thao tác thêm/lấy ở mỗi đầu không đòi caller bọc toàn bộ deque bằng một `synchronized` lock chung.
+`java.util.concurrent.ConcurrentLinkedDeque<E>` is an **unbounded double-ended queue** (*deque*) without a fixed capacity limit, backed by linked nodes and designed for **concurrent** access across multiple threads. Introduced in **Java 7**, this structure remains supported in current Java releases. Insertion and removal at either end do not require callers to wrap the entire deque in a single global `synchronized` lock.
 
 ~~~text
                     ConcurrentLinkedDeque
@@ -16,78 +16,78 @@ Trong một chương trình nhiều luồng, đôi khi nhiệm vụ mới phải
   addFirst / pollFirst                     addLast / pollLast
   offerFirst / peekFirst                   offerLast / peekLast
 
-Thao tác tại đầu và cuối có thể được gọi từ những threads khác nhau.
+Operations at head and tail can be invoked from different threads.
 ~~~
 
-**Điểm cần phân biệt ngay:**
+**Key points to distinguish immediately:**
 
-- **Thread-safe:** các hoạt động chèn/lấy/truy cập deque được thư viện phối hợp an toàn khi nhiều threads cùng dùng.
-- **Non-blocking deque:** `pollFirst()` / `pollLast()` **không đợi** phần tử xuất hiện. Nếu rỗng tại thời điểm thao tác, chúng trả `null`.
-- **Unbounded:** không có tham số capacity trong `ConcurrentLinkedDeque`; việc chèn không cung cấp backpressure mặc định. *Unbounded không phải RAM vô hạn.*
-- **Two-ended:** `addFirst` và `addLast`, `pollFirst` và `pollLast` đều có, không chỉ FIFO một chiều.
-- **Không phải transaction:** một chuỗi `peek() → xử lý → poll()` **không nguyên tử**. Các threads khác có thể xen vào.
-- **Không có snapshot iterator:** iterator và spliterator *weakly consistent* khi có sửa đổi đồng thời.
-- **Không nên dùng `size()` làm điều kiện đồng bộ:** tính kích thước phải duyệt các nút, có thể sai khi deque đang thay đổi.
+- **Thread-safe:** insertion, removal, and traversal operations are coordinated safely by the library when used concurrently by multiple threads.
+- **Non-blocking deque:** `pollFirst()` / `pollLast()` **do not wait** for an element to appear. If empty at operation time, they return `null`.
+- **Unbounded:** `ConcurrentLinkedDeque` takes no capacity parameter; insertions provide no built-in backpressure. *Unbounded does not mean infinite RAM.*
+- **Two-ended:** `addFirst` and `addLast`, `pollFirst` and `pollLast` are all available, not solely one-way FIFO.
+- **Not a transaction:** a `peek() → process → poll()` sequence is **not atomic**. Other threads can interleave.
+- **No snapshot iterator:** iterators and spliterators are *weakly consistent* under concurrent modifications.
+- **Do not use `size()` as a synchronization condition:** computing size traverses nodes and can become inaccurate while the deque is changing.
 
-**Tương thích:** Các ví dụ độc lập trong bài đã được biên dịch với `javac -encoding UTF-8 --release 17` và chạy trên JDK 17. Nội dung đối chiếu API Oracle Java SE 26 (hiện hành) và SE 17. Dùng đúng những kiến thức Java còn áp dụng; không dựa vào API legacy.
+**Compatibility:** All standalone examples in this lesson were compiled with `javac -encoding UTF-8 --release 17` and executed on JDK 17. Content aligns with Oracle Java SE 26 (current) and SE 17 APIs. Only currently applicable Java knowledge is used; no legacy APIs are relied upon.
 
-## 2. Deque, Queue và Stack: cùng một cấu trúc, nhiều cách sử dụng
+## 2. Deque, Queue, and Stack: One Structure, Multiple Ways to Use It
 
-`Deque` viết tắt của **double-ended queue** — hàng đợi hai đầu. Một `ConcurrentLinkedDeque<E>` triển khai `Deque<E>` và có thể được dùng như:
+`Deque` stands for **double-ended queue**. A `ConcurrentLinkedDeque<E>` implements `Deque<E>` and can be used as:
 
-- **Queue (FIFO):** producer thêm vào cuối với `offerLast`; consumer lấy ở đầu với `pollFirst`.
-- **Stack (LIFO):** thêm vào đầu với `push` / `addFirst` và lấy ở đầu với `pop` / `pollFirst`.
-- **Two-ended queue:** producer hoặc consumer thao tác ở cả hai phía theo giao thức ứng dụng.
+- **Queue (FIFO):** producers append at the tail via `offerLast`; consumers remove from the head via `pollFirst`.
+- **Stack (LIFO):** push onto the head via `push` / `addFirst` and pop from the head via `pop` / `pollFirst`.
+- **Two-ended queue:** producers or consumers operate on both ends according to an application protocol.
 
-Không phải cứ dùng `pollLast` ở một thread là đã có “work stealing” giống bộ lập lịch của `ForkJoinPool`. Một deque chia sẻ có thể là thành phần của lịch công việc; **work-stealing scheduler** còn có chính sách ownership, lấy trộm công việc, task scheduling và quản lý hiệu năng riêng.
+Simply calling `pollLast` from another thread does not give you "work stealing" like `ForkJoinPool`'s scheduler. A shared deque can serve as a component in a work schedule; a **work-stealing scheduler** also adds ownership policies, task stealing, task scheduling, and dedicated performance management.
 
-### 2.1. API hai đầu và hành vi khi rỗng
+### 2.1. Double-Ended API and Empty Behavior
 
-| Mục đích | Đầu (first) | Cuối (last) | Khi rỗng |
+| Purpose | Head (first) | Tail (last) | When empty |
 | --- | --- | --- | --- |
-| Thêm | `addFirst(e)` | `addLast(e)` | Không áp dụng |
-| Thêm trả boolean | `offerFirst(e)` | `offerLast(e)` | `true` nếu chèn thành công; không có capacity quota nội bộ |
-| Xem nhưng không lấy | `peekFirst()` | `peekLast()` | Trả `null` |
-| Xem, yêu cầu có phần tử | `getFirst()` | `getLast()` | Ném `NoSuchElementException` |
-| Lấy và xóa | `pollFirst()` | `pollLast()` | Trả `null` |
-| Lấy và xóa, yêu cầu có | `removeFirst()` | `removeLast()` | Ném `NoSuchElementException` |
-| Xóa theo giá trị | `removeFirstOccurrence(o)` | `removeLastOccurrence(o)` | Trả `false` nếu không có giá trị |
-| Duyệt | `iterator()` | `descendingIterator()` | Iterator rỗng |
+| Insert | `addFirst(e)` | `addLast(e)` | Not applicable |
+| Insert returning boolean | `offerFirst(e)` | `offerLast(e)` | `true` if inserted; no internal capacity quota |
+| Inspect without removing | `peekFirst()` | `peekLast()` | Returns `null` |
+| Inspect, require element | `getFirst()` | `getLast()` | Throws `NoSuchElementException` |
+| Retrieve and remove | `pollFirst()` | `pollLast()` | Returns `null` |
+| Retrieve and remove, require element | `removeFirst()` | `removeLast()` | Throws `NoSuchElementException` |
+| Remove by value | `removeFirstOccurrence(o)` | `removeLastOccurrence(o)` | Returns `false` if value not found |
+| Traverse | `iterator()` | `descendingIterator()` | Empty iterator |
 
-**Quy tắc chọn:** Với consumer concurrent, thường ưu tiên `pollFirst()` / `pollLast()` vì một consumer khác có thể lấy phần tử cuối cùng trước bạn. Một `getFirst()` hoặc `removeFirst()` có thể ném exception khi rỗng; chỉ dùng kiểu này khi bạn thực sự muốn **rỗng được coi là lỗi**.
+**Selection rule:** for concurrent consumers, usually prefer `pollFirst()` / `pollLast()` because another consumer might take the last element right before you. `getFirst()` or `removeFirst()` throws an exception when empty; use those only when **emptiness is genuinely an error**.
 
-### 2.2. Những phương thức tương đương theo Queue/Stack
+### 2.2. Queue/Stack Equivalent Methods
 
-| Phương thức | Ý nghĩa tại ConcurrentLinkedDeque |
+| Method | Meaning on `ConcurrentLinkedDeque` |
 | --- | --- |
-| `add(e)` / `offer(e)` | Thêm cuối — tương đương `addLast(e)` / `offerLast(e)` |
-| `poll()` / `remove()` | Lấy và xóa đầu — tương đương `pollFirst()` / `removeFirst()` |
-| `peek()` / `element()` | Xem đầu — tương đương `peekFirst()` / `getFirst()` |
-| `push(e)` | Thêm đầu — tương đương `addFirst(e)` |
-| `pop()` | Lấy và xóa đầu — tương đương `removeFirst()` |
-| `remove(o)` | Xóa occurrence đầu tiên bằng `equals` |
-| `iterator()` | Thường duyệt theo thứ tự first → last |
-| `descendingIterator()` | Thường duyệt theo last → first |
+| `add(e)` / `offer(e)` | Insert at tail — equivalent to `addLast(e)` / `offerLast(e)` |
+| `poll()` / `remove()` | Retrieve and remove head — equivalent to `pollFirst()` / `removeFirst()` |
+| `peek()` / `element()` | Inspect head — equivalent to `peekFirst()` / `getFirst()` |
+| `push(e)` | Insert at head — equivalent to `addFirst(e)` |
+| `pop()` | Retrieve and remove head — equivalent to `removeFirst()` |
+| `remove(o)` | Remove first occurrence via `equals` |
+| `iterator()` | Typically traverses in first → last order |
+| `descendingIterator()` | Typically traverses in last → first order |
 
-**Lưu ý về lời gọi `remove`:** `remove()` **không đối số** là lấy phần tử đầu (ném lỗi nếu rỗng); `remove(Object o)` là xóa một phần tử **bằng giá trị**. Hai overload này có ý nghĩa khác nhau.
+**Note on `remove` calls:** zero-arg `remove()` removes the head element (throwing if empty); `remove(Object o)` removes an element **by value**. These two overloads have completely different meanings.
 
-### 2.3. Không hỗ trợ null
+### 2.3. Nulls Are Not Supported
 
-`ConcurrentLinkedDeque` cấm giá trị `null`. Gọi `addFirst(null)`, `offerLast(null)` hoặc `push(null)` sẽ ném `NullPointerException`. Nhờ thế `pollFirst() == null` / `pollLast() == null` có ý nghĩa rõ là **không lấy được phần tử**.
+`ConcurrentLinkedDeque` forbids `null` values. Calling `addFirst(null)`, `offerLast(null)`, or `push(null)` throws `NullPointerException`. Because of this, `pollFirst() == null` / `pollLast() == null` unambiguously means **no element was retrieved**.
 
-Nếu domain thực sự có dữ liệu “vắng giá trị”, hãy biểu diễn nó bằng object chuyên biệt, `Optional` trong payload thích hợp, hoặc một dạng message có type rõ ràng, không dùng `null` làm item trong deque.
+If your domain legitimately has "absent values," represent them with a dedicated object, `Optional` inside an appropriate payload, or an explicitly typed message—never insert `null` into the deque.
 
-## 3. Cơ chế concurrent không đồng nghĩa mọi chuỗi lệnh đều nguyên tử
+## 3. Concurrency Does Not Mean Every Sequence of Statements Is Atomic
 
-Một lần gọi `offerFirst` hoặc `pollLast` hoạt động theo hợp đồng concurrent collection. Nhưng **kết hợp nhiều method calls là câu chuyện khác**:
+A single call to `offerFirst` or `pollLast` executes per the concurrent collection contract. However, **combining multiple method calls is another story**:
 
 ~~~java
 if (!deque.isEmpty()) {
-    E item = deque.pollFirst(); // Có thể là null!
+    E item = deque.pollFirst(); // Can still be null!
 }
 ~~~
 
-Đây là đoạn **minh họa chưa độc lập** trong một method có `Deque<E> deque`. Thread khác có thể lấy phần tử cuối giữa `isEmpty()` và `pollFirst()`. Đúng hơn:
+This is a **non-standalone illustrative snippet** inside a method holding `Deque<E> deque`. Another thread can remove the last element between `isEmpty()` and `pollFirst()`. Better:
 
 ~~~java
 E item = deque.pollFirst();
@@ -96,30 +96,30 @@ if (item != null) {
 }
 ~~~
 
-Đây cũng là mã minh họa; `process` phải do ứng dụng định nghĩa. **Một lần `pollFirst` là thao tác quyết định** xem consumer nào nhận phần tử. Không dùng `peekFirst` để “đặt trước” phần tử vì peek không giữ khóa hay quyền sở hữu.
+This is also illustrative code; `process` must be defined by the application. **A single `pollFirst` call is the decisive operation** determining which consumer claims the element. Never use `peekFirst` to "reserve" an element, because `peek` holds no lock or ownership.
 
-### 3.1. Không cần thêm synchronized vô cớ quanh từng offer/poll
+### 3.1. Do Not Add Gratuitous `synchronized` Around Individual `offer`/`poll` Calls
 
-Nếu mục tiêu chỉ là thread-safe insertion/removal, `ConcurrentLinkedDeque` đã hỗ trợ. Thêm một `synchronized(deque)` cho **tất cả** operations có thể làm mất lợi ích concurrent access và gây lock contention không cần thiết. Nhưng nếu domain yêu cầu một **transaction nhiều bước** (ví dụ kiểm tra điều kiện trên nhiều phần tử, di chuyển atomically giữa hai collections), chỉ dùng deque không cung cấp transaction đó; cần thiết kế synchronization khác.
+If the goal is merely thread-safe insertion/removal, `ConcurrentLinkedDeque` already provides it. Wrapping **every** operation in `synchronized(deque)` negates concurrent access benefits and creates needless lock contention. Conversely, if the domain needs a **multi-step transaction** (such as checking conditions across multiple elements or atomically moving items between two collections), the deque alone does not provide that transaction; design separate synchronization.
 
-### 3.2. Ordering và scheduling
+### 3.2. Ordering and Scheduling
 
-- Trong trạng thái không có thay đổi đồng thời, `addFirst`/`addLast` và `pollFirst`/`pollLast` theo thứ tự hai đầu mong đợi.
-- Khi nhiều producers cùng offer, thứ tự toàn cục phụ thuộc thứ tự các operations thực sự được thực hiện, **không** phụ thuộc id thread hay thứ tự bạn gọi `submit`.
-- Dùng `pollLast` trong lúc một producer `addFirst` liên tục có thể tạo hành vi ưu tiên khác FIFO; cần kiểm soát starvation/fairness ở tầng ứng dụng.
-- Deque không tự đặt priority number, deadline, fairness guarantee hay retry policy cho từng phần tử.
+- Without concurrent modifications, `addFirst`/`addLast` and `pollFirst`/`pollLast` follow expected double-ended ordering.
+- When multiple producers concurrently offer, global ordering depends on when operations actually execute, **not** thread IDs or the order you called `submit`.
+- Calling `pollLast` while a producer continuously calls `addFirst` can yield non-FIFO prioritization; manage starvation/fairness at the application layer.
+- The deque does not automatically attach priority numbers, deadlines, fairness guarantees, or retry policies to elements.
 
-## 4. Bộ ví dụ Java 17+ có thể chạy độc lập
+## 4. Standalone Runnable Java 17+ Examples
 
-Các chương trình dưới đây đều có tên file trùng với `public class`. Với mỗi ví dụ, lưu nguyên đoạn `java` vào file tương ứng, rồi chạy đúng hai lệnh `javac` và `java`. Output đã kiểm tra trực tiếp trên JDK 17; phần thứ tự thread không được dùng làm output cố định.
+All programs below match their filenames to their `public class`. For each example, save the `java` snippet verbatim to its corresponding file and run the two `javac` and `java` commands. Outputs were verified directly on JDK 17; non-deterministic thread ordering is never treated as fixed output.
 
-Các ví dụ mô phỏng concurrency dùng `ExecutorService`, `Future.get(timeout)` và cleanup trong `finally`. Những lớp tạo dữ liệu lớn chỉ là **test chức năng**, không phải benchmark tốc độ.
+Examples simulating concurrency use `ExecutorService`, `Future.get(timeout)`, and cleanup in `finally`. Classes generating larger item counts are **functional tests**, not speed benchmarks.
 
-## 5. Ví dụ 1 — Thêm, xem và lấy phần tử ở hai đầu
+## 5. Example 1 — Inserting, Inspecting, and Removing at Both Ends
 
-Ví dụ cơ bản nhất: tạo thứ tự `[START, A, B, C, D]` bằng các operations hai đầu, sau đó lấy một phần tử ở mỗi đầu. Các thao tác trong demo là tuần tự để dễ kiểm tra nghĩa của API.
+The most basic example: construct `[START, A, B, C, D]` using double-ended operations, then remove one element from each end. Operations in this demo are sequential so API semantics are easy to inspect.
 
-Tạo file `TwoEndsDemo.java`:
+Create `TwoEndsDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -140,14 +140,14 @@ public class TwoEndsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 TwoEndsDemo.java
 java TwoEndsDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 offerLast=true
@@ -160,13 +160,13 @@ removedLast=D
 remaining=[A, B, C]
 ~~~
 
-**Giải thích:** `addFirst(B)` rồi `addFirst(A)` đưa A lên trước B. `offerLast(D)` và `offerFirst(START)` thêm ở phía tương ứng. `peekFirst/peekLast` **không xóa**, còn `pollFirst/pollLast` lấy và xóa. `new ArrayList<>(q)` ở đây chỉ để hiển thị khi không có writer concurrent; nếu có modifications đồng thời, không coi bản sao là snapshot nguyên tử.
+**Explanation:** `addFirst(B)` then `addFirst(A)` places `A` ahead of `B`. `offerLast(D)` and `offerFirst(START)` insert at their respective ends. `peekFirst`/`peekLast` **do not remove**, whereas `pollFirst`/`pollLast` retrieve and remove. `new ArrayList<>(q)` is used here solely for display with no concurrent writers; under concurrent modifications, never treat a copy as an atomic snapshot.
 
-## 6. Ví dụ 2 — Phân biệt null khi rỗng với exception
+## 6. Example 2 — Distinguishing `null` When Empty From Exceptions
 
-Học cách chọn `poll/peek` so với `remove/get`. Đồng thời xác nhận `null` không hợp lệ làm item: gọi `push(null)` / `offerLast(null)` phải ném `NullPointerException`.
+Learn how `poll`/`peek` contrast with `remove`/`get`, while confirming `null` is invalid as an item: calling `push(null)` / `offerLast(null)` must throw `NullPointerException`.
 
-Tạo file `EmptyContractsDemo.java`:
+Create `EmptyContractsDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -192,14 +192,14 @@ public class EmptyContractsDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 EmptyContractsDemo.java
 java EmptyContractsDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 pollFirstEmpty=null
@@ -213,13 +213,13 @@ offerNullThrows=true
 isEmpty=true
 ~~~
 
-**Giải thích:** Khi không có item, các lệnh `peek/poll` trả `null` mà không phải ngoại lệ; các lệnh `get/remove` tương ứng ném `NoSuchElementException`. Đừng gán ý nghĩa `null` là một payload hợp lệ, vì cấu trúc không chứa null.
+**Explanation:** When empty, `peek`/`poll` return `null` without throwing; the corresponding `get`/`remove` methods throw `NoSuchElementException`. Never treat `null` as a valid payload because the structure cannot store nulls.
 
-## 7. Ví dụ 3 — Một deque hỗ trợ FIFO và LIFO
+## 7. Example 3 — One Deque Supporting FIFO and LIFO
 
-So sánh aliases của `Queue` (thêm cuối, lấy đầu) với aliases của `Stack` (push/pop ở đầu).
+Compare `Queue` aliases (insert at tail, remove from head) with `Stack` aliases (`push`/`pop` at head).
 
-Tạo file `QueueStackAliasesDemo.java`:
+Create `QueueStackAliasesDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -241,14 +241,14 @@ public class QueueStackAliasesDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 QueueStackAliasesDemo.java
 java QueueStackAliasesDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 queueView=[first, second, third]
@@ -261,13 +261,13 @@ peekQueue=third
 remaining=[third]
 ~~~
 
-**Giải thích:** `offer/add` thêm vào tail, `poll/remove` lấy head, `push` thêm head, `pop` xóa head. `element` chỉ xem head và ném nếu rỗng; `peek` xem head nhưng trả null nếu rỗng. Khi dùng trên nhiều threads, đừng suy từ thứ tự các println trong một demo tuần tự ra thứ tự thực thi toàn cục.
+**Explanation:** `offer`/`add` append to the tail, `poll`/`remove` remove from the head, `push` inserts at the head, and `pop` removes from the head. `element` inspects the head and throws if empty; `peek` inspects the head and returns `null` if empty. Across multiple threads, never extrapolate global execution order from sequential `println` calls.
 
-## 8. Ví dụ 4 — Xóa occurrence đầu và cuối, duyệt ngược
+## 8. Example 4 — Removing First and Last Occurrences, Reverse Traversal
 
-Khi deque có giá trị trùng lặp, `removeFirstOccurrence(x)` và `removeLastOccurrence(x)` xóa những occurrence khác nhau. `descendingIterator` duyệt từ last về first.
+When a deque holds duplicates, `removeFirstOccurrence(x)` and `removeLastOccurrence(x)` remove different occurrences. `descendingIterator` traverses from last to first.
 
-Tạo file `OccurrencesDemo.java`:
+Create `OccurrencesDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -288,14 +288,14 @@ public class OccurrencesDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 OccurrencesDemo.java
 java OccurrencesDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 start=[a, b, a, c, b]
@@ -307,13 +307,13 @@ reverse=[c, a, b]
 removedMissing=false
 ~~~
 
-**Giải thích:** Cả hai occurrence methods trả boolean báo có phần tử bị xóa. Chúng không phải lệnh `poll` theo FIFO/LIFO mà phải **tìm kiếm bằng equality**; với nhiều phần tử có thể chi phí đáng kể. Nếu nhiều threads sửa đồng thời, không dùng kết quả một lần tìm/xóa để suy ra trạng thái toàn bộ deque bất biến.
+**Explanation:** Both occurrence methods return a boolean indicating whether an element was removed. Unlike FIFO/LIFO `poll`, they **search by equality**, which can be costly on large deques. When multiple threads modify concurrently, never use one search/remove result to assume the entire deque remains unchanged.
 
-## 9. Ví dụ 5 — Iterator của ConcurrentLinkedDeque hỗ trợ remove
+## 9. Example 5 — `ConcurrentLinkedDeque` Iterator Supports `remove`
 
-Javadoc của class và iterator triển khai các optional methods của `Deque`/`Iterator`, kể cả `Iterator.remove()`. Ví dụ kiểm tra cả iterator xuôi và ngược khi không có sửa đổi đồng thời.
+The Javadoc of the class and iterator implements the optional methods of `Deque`/`Iterator`, including `Iterator.remove()`. This example verifies both forward and descending iterators without concurrent mutations.
 
-Tạo file `IteratorRemoveDemo.java`:
+Create `IteratorRemoveDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -333,14 +333,14 @@ public class IteratorRemoveDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 IteratorRemoveDemo.java
 java IteratorRemoveDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 firstByIterator=a
@@ -349,13 +349,13 @@ lastByDescendingIterator=c
 afterDescendingRemove=[b]
 ~~~
 
-**Giải thích:** `Iterator.remove()` loại phần tử cuối cùng mà iterator đã trả; không gọi `remove` trước `next()` hoặc hai lần liên tiếp nếu không có `next()` mới. Đây là test trên deque đứng yên, không khẳng định iterator có snapshot nguyên tử khi đồng thời bị thay đổi.
+**Explanation:** `Iterator.remove()` removes the last element returned by the iterator; never call `remove` before `next()` or twice in a row without another `next()`. This tests a quiescent deque and does not imply an atomic snapshot under concurrent modifications.
 
-## 10. Ví dụ 6 — Weakly consistent iterator khi có thread sửa deque
+## 10. Example 6 — Weakly Consistent Iterator While Another Thread Mutates the Deque
 
-Tạo iterator trước khi một worker khác thêm 100 mục và xóa 50 mục. Không in nội dung mà iterator duyệt, bởi nó **có thể thấy hoặc không thấy** các thay đổi đồng thời; chỉ kiểm tra kết thúc không ném ConcurrentModificationException và trạng thái khi mọi thread đã xong.
+Create an iterator before another worker adds 100 items and removes 50 items. Do not print the elements visited by the iterator, because it **may or may not observe** concurrent updates; verify only that traversal finishes without throwing `ConcurrentModificationException` and check the final state once all threads finish.
 
-Tạo file `WeakIteratorConcurrentDemo.java`:
+Create `WeakIteratorConcurrentDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -384,14 +384,14 @@ public class WeakIteratorConcurrentDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 WeakIteratorConcurrentDemo.java
 java WeakIteratorConcurrentDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 iteratorCompletedWithoutCME=true
@@ -399,13 +399,13 @@ mutatorCompleted=true
 quiescentRemaining=150
 ~~~
 
-**Giải thích:** Iterator weakly consistent **không fail-fast** khi có modifications đồng thời. Nó không khóa deque và không hứa là ảnh chụp trạng thái tại thời điểm tạo. Sau khi mutation future hoàn tất, deque có 100 ban đầu +100 thêm -50 lấy =150 phần tử; lúc đó `size()` được gọi khi không có writer để có số đếm ổn định.
+**Explanation:** A weakly consistent iterator **does not fail-fast** under concurrent modifications. It neither locks the deque nor promises a snapshot at creation time. After the mutation future finishes, the deque holds 100 initial + 100 added − 50 polled = 150 elements; `size()` is called then with no writers active to get a stable count.
 
-## 11. Ví dụ 7 — Spliterator báo CONCURRENT, ORDERED và NONNULL
+## 11. Example 7 — Spliterator Reports `CONCURRENT`, `ORDERED`, and `NONNULL`
 
-Xem các characteristics chính thức của `ConcurrentLinkedDeque.spliterator()` trên JDK 17. `ORDERED` phản ánh thứ tự duyệt; `CONCURRENT` cho phép duyệt đồng thời với thay đổi; `NONNULL` vì phần tử null bị cấm. Không báo `SIZED`.
+Inspect the official characteristics of `ConcurrentLinkedDeque.spliterator()` on JDK 17. `ORDERED` reflects traversal order; `CONCURRENT` allows traversal alongside modifications; `NONNULL` holds because null elements are forbidden. It does not report `SIZED`.
 
-Tạo file `SpliteratorFlagsDemo.java`:
+Create `SpliteratorFlagsDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -422,14 +422,14 @@ public class SpliteratorFlagsDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 SpliteratorFlagsDemo.java
 java SpliteratorFlagsDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 CONCURRENT=true
@@ -438,13 +438,13 @@ NONNULL=true
 SIZED=false
 ~~~
 
-**Giải thích:** Không suy ra parallel streams tự động nhanh từ các flags này. Javadoc `trySplit` của implementation cung cấp **limited parallelism**; hiệu năng stream phụ thuộc workload và mức thay đổi concurrent. Không nhầm ORDERED với snapshot hoặc global fairness của producers.
+**Explanation:** Do not assume parallel streams automatically run faster from these flags. The Javadoc notes `trySplit` provides **limited parallelism**; stream performance depends on workload and concurrent churn. Never confuse `ORDERED` with a snapshot or global producer fairness.
 
-## 12. Ví dụ 8 — Ba producers, bốn consumers lấy ở hai đầu, 1.200 item
+## 12. Example 8 — Three Producers, Four Consumers Pulling From Both Ends, 1,200 Items
 
-Bài concurrency thật dùng hai consumer lấy đầu và hai consumer lấy cuối. Mỗi producer tạo 400 id duy nhất; `ConcurrentHashMap.newKeySet()` xác minh không mất và không trùng, `CountDownLatch` đánh dấu khi tất cả producers đã hoàn tất, `Future.get(timeout)` giám sát tasks.
+A real concurrency test with two consumers pulling from the head and two pulling from the tail. Each producer generates 400 unique IDs; `ConcurrentHashMap.newKeySet()` verifies zero loss and zero duplicates, `CountDownLatch` marks when all producers finish, and `Future.get(timeout)` supervises the tasks.
 
-Tạo file `ProducerConsumerDemo.java`:
+Create `ProducerConsumerDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -493,14 +493,14 @@ public class ProducerConsumerDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 ProducerConsumerDemo.java
 java ProducerConsumerDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 expected=1200
@@ -511,13 +511,13 @@ allPresent=true
 empty=true
 ~~~
 
-**Giải thích:** Không dùng `queue.isEmpty()` một mình để xác nhận toàn bộ job đã xong, vì producer có thể offer thêm ngay sau khi consumer thấy rỗng. Chỉ dừng khi **producersDone==0 và deque rỗng**, trong điều kiện **không còn nguồn offer khác**. Thời gian `parkNanos` giúp tránh loop quay 100% CPU trong demo nhưng vẫn là polling; production cần cơ chế chờ/backpressure phù hợp khi không muốn poll.
+**Explanation:** Never rely on `queue.isEmpty()` alone to assume all work is finished, since a producer can offer right after a consumer sees empty. Consumers exit only when **`producersDone == 0` and the deque is empty**, under the precondition that **no other offer source exists**. `parkNanos` prevents 100% CPU spinning in the demo, though it is still polling; production systems should use blocking/backpressure mechanisms when polling is undesirable.
 
-## 13. Ví dụ 9 — peekFirst rồi pollFirst không phải một transaction
+## 13. Example 9 — `peekFirst` Followed by `pollFirst` Is Not a Transaction
 
-Hai threads cùng xem item duy nhất bằng `peekFirst()` trước một barrier nhân tạo; sau khi cả hai đã xem, cả hai mới gọi `pollFirst()`. Chỉ một thread lấy được, thread còn lại nhận null. Output có thể cố định dù thứ tự thread không xác định.
+Two threads inspect the single item via `peekFirst()` before an artificial barrier; once both have peeked, both call `pollFirst()`. Only one retrieves it, and the other receives `null`. Output is deterministic despite non-deterministic thread scheduling.
 
-Tạo file `PeekPollRaceDemo.java`:
+Create `PeekPollRaceDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -547,14 +547,14 @@ public class PeekPollRaceDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 PeekPollRaceDemo.java
 java PeekPollRaceDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 bothPeekedNonNull=true
@@ -563,13 +563,13 @@ pollMisses=1
 empty=true
 ~~~
 
-**Giải thích:** Cả hai threads đều có thể xem 42 vì peek không xóa. Khi cùng poll, đúng một lần lấy thành công. Do vậy `if(peekFirst()!=null) { return pollFirst(); }` vẫn phải xử lý `null`; API không khóa/đặt chỗ phần tử giữa hai lời gọi. Phương án tiêu thụ an toàn là **một lần poll**, sau đó kiểm tra kết quả.
+**Explanation:** Both threads can observe `42` because `peek` does not remove. When both poll, exactly one succeeds. Thus `if (peekFirst() != null) { return pollFirst(); }` must still handle `null`; the API does not lock or reserve the element across two calls. The safe consumption pattern is a **single `poll`**, followed by checking the returned value.
 
-## 14. Ví dụ 10 — Happens-before khi truyền object qua deque
+## 14. Example 10 — Happens-Before When Passing Objects Through the Deque
 
-Producer ghi các field của object rồi mới offer; consumer ở thread khác poll và đọc các field. Javadoc concurrent collection đảm bảo actions trước đưa object vào deque *happen-before* actions sau truy cập/lấy object đó ở thread khác.
+The producer populates object fields before calling `offer`; a consumer on another thread polls and reads those fields. The concurrent collection Javadoc guarantees actions prior to placing an object into the deque *happen-before* actions subsequent to accessing or removing that object in another thread.
 
-Tạo file `MemoryPublicationDemo.java`:
+Create `MemoryPublicationDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -600,27 +600,27 @@ public class MemoryPublicationDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 MemoryPublicationDemo.java
 java MemoryPublicationDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 payload=42:ready
 empty=true
 ~~~
 
-**Giải thích:** `Job` có field không `volatile` nhưng được khởi tạo **trước** khi offer, sau đó consumer lấy và đọc. Đây là **safe publication** qua concurrent collection. Không đồng nghĩa Job trở nên thread-safe nếu producer tiếp tục thay đổi fields **sau** offer mà không đồng bộ.
+**Explanation:** `Job`'s fields are non-`volatile`, yet initialized **before** `offer` and read by the consumer after retrieval. This is **safe publication** via a concurrent collection. It does not make `Job` thread-safe if the producer keeps mutating fields **after** `offer` without synchronization.
 
-## 15. Ví dụ 11 — Bulk operations hợp lệ nhưng không nguyên tử với concurrent writers
+## 15. Example 11 — Bulk Operations Are Valid but Non-Atomic With Concurrent Writers
 
-`addAll` và `removeIf` trong demo được chạy **khi không có writer khác**, nên có kết quả rõ. Khi có operations concurrent, Javadoc không bảo đảm toàn bộ batch được nhìn thấy/xóa như một transaction.
+`addAll` and `removeIf` in the demo run **with no other writers**, yielding deterministic results. Under concurrent operations, the Javadoc does not guarantee an entire batch is seen or removed atomically like a transaction.
 
-Tạo file `BulkOpsDemo.java`:
+Create `BulkOpsDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -640,14 +640,14 @@ public class BulkOpsDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 BulkOpsDemo.java
 java BulkOpsDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 addAllChanged=true
@@ -658,13 +658,13 @@ sumWhenQuiescent=9
 emptyAfterClear=true
 ~~~
 
-**Giải thích:** `addAll`, `removeIf`, `forEach` và các phép duyệt/xóa nhiều phần tử có thể xen kẽ với writer khác; không bảo đảm atomic batch. `clear()` cũng không phải transactional deletion chặn producer mới; sau clear, threads khác vẫn có thể offer. Nếu cần snapshot/transaction nhiều phần tử, phải thêm giao thức đồng bộ ở tầng ứng dụng.
+**Explanation:** `addAll`, `removeIf`, `forEach`, and multi-element traversals/removals can interleave with other writers without atomic batch guarantees. `clear()` is likewise not a transactional deletion blocking new producers; after `clear`, other threads can continue offering. If multi-element snapshots/transactions are required, add application-level synchronization.
 
-## 16. Ví dụ 12 — size() là O(n), toArray không tự bảo đảm snapshot nguyên tử concurrent
+## 16. Example 12 — `size()` Is O(n), and `toArray` Does Not Guarantee a Concurrent Atomic Snapshot
 
-Khi không có writer, số phần tử ổn định và `toArray` trả một mảng độc lập. Nếu đang có concurrent updates, `size()` phải duyệt và có thể trả số đã lỗi thời; `toArray` không được xem là ảnh chụp nguyên tử tại một thời điểm.
+With no concurrent writers, element count is stable and `toArray` returns an independent array. Under concurrent updates, `size()` must traverse nodes and can return a stale count; `toArray` must not be assumed to be an atomic point-in-time snapshot.
 
-Tạo file `SnapshotAndSizeDemo.java`:
+Create `SnapshotAndSizeDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -683,14 +683,14 @@ public class SnapshotAndSizeDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 SnapshotAndSizeDemo.java
 java SnapshotAndSizeDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 sizeWhenQuiescent=3
@@ -700,13 +700,13 @@ sizeAfterAddWhenQuiescent=4
 snapshotUnchanged=true
 ~~~
 
-**Giải thích:** Mảng `copy` không tự thay đổi theo deque sau đó. Nhưng demo hoàn toàn tuần tự; không được suy ra `toArray()` có bảo đảm atomic snapshot trong môi trường concurrent. Đừng gọi `size()` liên tục trong hot path để làm capacity/backpressure, bởi nó duyệt nodes và kết quả có thể thay đổi ngay.
+**Explanation:** The array `copy` does not change when the deque is later modified. However, this demo is strictly sequential; never infer that `toArray()` provides an atomic snapshot under concurrency. Avoid calling `size()` repeatedly on hot paths for capacity/backpressure because it traverses nodes and can become stale immediately.
 
-## 17. Ví dụ 13 — LinkedBlockingDeque khi cần capacity và đợi dữ liệu
+## 17. Example 13 — `LinkedBlockingDeque` When Capacity and Waiting Are Needed
 
-Khác `ConcurrentLinkedDeque` unbounded/non-blocking poll, `LinkedBlockingDeque<>(2)` có capacity 2. `offerLast` trả false khi đầy; timed `pollFirst(timeout)` có thể chờ rồi trả null. Đây là một API lựa chọn khác cho producer–consumer có backpressure.
+Unlike unbounded/non-blocking-poll `ConcurrentLinkedDeque`, `LinkedBlockingDeque<>(2)` has capacity 2. `offerLast` returns `false` when full, and timed `pollFirst(timeout)` waits before returning `null`. This is an alternative API for producer–consumer workflows needing backpressure.
 
-Tạo file `BlockingContrastDemo.java`:
+Create `BlockingContrastDemo.java`:
 
 ~~~java
 import java.util.concurrent.*;
@@ -725,14 +725,14 @@ public class BlockingContrastDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 BlockingContrastDemo.java
 java BlockingContrastDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 offerFirstA=true
@@ -745,13 +745,13 @@ timedPollEmpty=null
 empty=true
 ~~~
 
-**Giải thích:** `LinkedBlockingDeque` cho `putFirst/putLast` chờ khi đầy và `takeFirst/takeLast` chờ khi rỗng, hoặc timed `offer/poll`. `ConcurrentLinkedDeque` **không** có những lệnh BlockingDeque đó. Nếu phải giới hạn memory và tránh tự polling, chọn bounded BlockingDeque thay vì giả định linked deque tự áp backpressure.
+**Explanation:** `LinkedBlockingDeque` offers `putFirst`/`putLast` to wait when full and `takeFirst`/`takeLast` to wait when empty, plus timed `offer`/`poll`. `ConcurrentLinkedDeque` **lacks** these `BlockingDeque` operations. If you need to cap memory and avoid manual polling, pick a bounded `BlockingDeque` instead of assuming a linked deque applies backpressure automatically.
 
-## 18. Ví dụ 14 — Giới hạn công việc chờ bằng Semaphore bên ngoài
+## 18. Example 14 — Limiting Pending Work With an External `Semaphore`
 
-Dù ConcurrentLinkedDeque không có capacity tích hợp, ứng dụng có thể tự đặt **admission budget**. Demo dùng hai permits: chỉ offer khi lấy được permit, release khi item được dequeue. Nếu offer thất bại vì exception, phải trả lại permit.
+Even though `ConcurrentLinkedDeque` has no built-in capacity, an application can enforce its own **admission budget**. This demo uses two permits: only offering after acquiring a permit, releasing upon dequeue. If offering fails with an exception, the permit must be returned.
 
-Tạo file `SemaphoreBudgetDemo.java`:
+Create `SemaphoreBudgetDemo.java`:
 
 ~~~java
 import java.util.*;
@@ -784,14 +784,14 @@ public class SemaphoreBudgetDemo{
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 SemaphoreBudgetDemo.java
 java SemaphoreBudgetDemo
 ~~~
 
-Stdout đã được kiểm chứng:
+Verified stdout:
 
 ~~~text
 offerA=true
@@ -804,42 +804,41 @@ remaining=[B, C]
 permitsAvailable=0
 ~~~
 
-**Giải thích:** Semaphore giúp chính sách ứng dụng có tối đa hai **items đang nằm trong deque** nếu **mọi producer/consumer đều đi qua wrapper**. Nó không biến bản thân ConcurrentLinkedDeque thành bounded, không điều phối các lệnh offer trực tiếp từ code khác. Release khi **dequeue**, không phải sau khi **xử lý xong**; nếu muốn giới hạn số jobs cả đang chờ và đang xử lý, phải chuyển thời điểm release tới lúc processing hoàn tất.
+**Explanation:** The `Semaphore` enforces an application policy of at most two **items currently in the deque** provided **every producer/consumer goes through the wrapper**. It does not make `ConcurrentLinkedDeque` itself bounded or govern direct `offer` calls from bypassing code. It releases on **dequeue**, not after **processing finishes**; to cap both queued and in-flight jobs, move the release to processing completion.
 
+## 19. Deep Dive Into Performance and Concurrency Characteristics
 
-## 19. Phân tích sâu về hiệu năng và đặc tính concurrent
+### 19.1. Non-Blocking Does Not Mean Zero CPU Cost
 
-### 19.1. Không chặn không có nghĩa là không tốn CPU
+`ConcurrentLinkedDeque` uses a linked-node concurrent algorithm with JDK atomic operations, avoiding a single coarse lock around every `offer`/`poll`. Even so:
 
-`ConcurrentLinkedDeque` dùng thuật toán concurrent dựa trên linked nodes và các thao tác nguyên tử của JDK; không cần một lock lớn chung quanh từng offer/poll. Tuy vậy:
+- Every insertion can allocate or link a node, adding allocation/GC pressure.
+- Many threads contending on the same end can cause state-update attempts to collide and retry.
+- Not every execution path using the deque is **wait-free**; never interpret "non-blocking collection" as a hard latency SLA for every call.
+- When empty, `pollFirst()` returns `null` immediately; it **never sleeps/waits** for a producer.
+- When producers outpace consumers over time, the deque can grow until the machine runs out of memory.
+- Using both ends does not guarantee fairness among workers or job types.
 
-- Mỗi chèn có thể cấp phát hoặc liên kết node, gây allocation/GC pressure.
-- Nhiều threads tranh cùng đầu có thể khiến các lần thử cập nhật trạng thái cạnh tranh và retry.
-- Không phải mọi đường thực thi của một chương trình dùng deque đều **wait-free**; đừng diễn giải từ “non-blocking collection” thành SLA thời gian tuyệt đối cho mọi lời gọi.
-- Khi queue rỗng, `pollFirst()` trả `null` ngay; nó **không tự ngủ/chờ** producer.
-- Khi producer nhanh hơn consumer trong thời gian dài, deque có thể phát triển cho tới khi máy thiếu bộ nhớ.
-- Dùng hai đầu không bảo đảm fairness giữa workers hay giữa các loại job.
+### 19.2. Measuring Workloads Properly
 
-### 19.2. Đo đúng workload
+When benchmarking producer/consumer performance:
 
-Nếu đo hiệu năng cho producer/consumer:
+1. Use realistic producer/consumer counts and identical workloads across implementations.
+2. Measure empty-poll latency, backlog depth, item throughput/s, GC, CPU, and memory.
+3. Distinguish fast `poll` calls returning `null` from workers *actually waiting for real work*; a tight loop spinning quickly can burn CPU without doing useful throughput.
+4. Prepare inputs, threads, and startup outside the timed region when measuring steady-state throughput.
+5. Warm up the JVM, run multiple iterations, and measure variance.
+6. Test producer bursts, consumer bursts, single-end contention, and split two-ended access.
+7. Never log inside hot loops; `System.out.println` creates contention and blocking I/O.
+8. For reliable JVM microbenchmarks, use **OpenJDK JMH** and design worker groups that cannot self-deadlock.
+9. Never claim the lock-free version is **always** faster than `LinkedBlockingDeque`; for workloads requiring blocking/backpressure, match semantics first.
+10. For complex work-stealing queues, compare against dedicated schedulers/executors before hand-rolling one around a shared deque without clear justification.
 
-1. Dùng số producers/consumers phù hợp và cùng workload cho các implementation.
-2. Đo cả latency khi rỗng, lượng backlog, throughput items/s, GC, CPU và memory.
-3. Phân biệt poll nhanh trả null với thời gian worker *thực sự chờ được công việc*; một vòng lặp quay rất nhanh có thể tiêu CPU mà không tạo ra throughput.
-4. Tạo input, threads và startup ngoài timed region nếu mục tiêu là steady-state throughput.
-5. Có warmup JVM, nhiều lượt và đo độ biến thiên.
-6. Thử cả producer burst, consumer burst, nhiều threads cạnh tranh một đầu và chia hai đầu.
-7. Không in log trong hot loop; `System.out.println` tạo contention và chặn I/O.
-8. Khi cần microbenchmark JVM đáng tin, dùng **OpenJDK JMH** và thiết kế nhóm worker benchmark không tự gây deadlock.
-9. Không khẳng định phiên bản lock-free **luôn** nhanh hơn `LinkedBlockingDeque`; với workload cần blocking/backpressure, so semantics trước.
-10. Với hàng đợi dùng work-stealing phức tạp, so với scheduler/executor chuyên dụng thay vì tự xây lại bằng deque chia sẻ nếu không có lý do rõ.
+See [OpenJDK JMH](https://github.com/openjdk/jmh). All outputs in this lesson are **functional verification**, not standardized benchmarks.
 
-Tham khảo [OpenJDK JMH](https://github.com/openjdk/jmh). Các output trong bài là **kết quả chức năng**, không phải benchmark được chuẩn hóa.
+### 19.3. Why Is `size()` Unsuitable as a Quota?
 
-### 19.3. Tại sao size() không phù hợp làm quota?
-
-Javadoc ghi `size()` **không phải O(1)**: phải duyệt các phần tử, khoảng **O(n)** và có thể không chính xác nếu deque thay đổi trong lúc duyệt. Ví dụ:
+The Javadoc states `size()` is **not O(1)**: it traverses elements (~**O(n)**) and can be inaccurate if the deque changes during traversal. For example:
 
 ~~~java
 if (deque.size() < 1000) {
@@ -847,48 +846,48 @@ if (deque.size() < 1000) {
 }
 ~~~
 
-Đây là **mã minh họa sai về concurrency** nếu dùng để áp quota: giữa `size()` và `offerLast()`, thread khác có thể offer khiến kích thước vượt 1000. Ngay cả bản thân kết quả size có thể là con số tạm thời khi có concurrent changes.
+This is **concurrency-broken code** if used to enforce a quota: between `size()` and `offerLast()`, other threads can offer and push size past 1,000. Even the returned `size` itself can be a transient figure under concurrent updates.
 
-Nếu cần limit chính xác số queued items, dùng `LinkedBlockingDeque(capacity)` hoặc một admission-control protocol độc lập (như Semaphore), đảm bảo **mọi đường thêm/bớt** đều tuân thủ.
+If you need an exact limit on queued items, use `LinkedBlockingDeque(capacity)` or an independent admission-control protocol (like `Semaphore`), ensuring **every add/remove path** obeys it.
 
-## 20. Phân biệt tính nhất quán của iteration, snapshot và transaction
+## 20. Distinguishing Iteration Consistency, Snapshots, and Transactions
 
-### 20.1. Weakly consistent iterator là gì?
+### 20.1. What Is a Weakly Consistent Iterator?
 
-Khi deque bị sửa đồng thời:
+When the deque is concurrently modified:
 
-- `iterator()` và `descendingIterator()` có thể tiếp tục duyệt mà **không fail-fast bằng ConcurrentModificationException**.
-- Chúng **không khóa** deque và không tạo snapshot nguyên tử ngay khi iterator được tạo.
-- Có thể thấy hoặc không thấy những phần tử được thêm/xóa đồng thời, tùy thời điểm.
-- Đừng lấy kết quả traversal làm chứng cứ mọi element tồn tại tại đúng **một thời điểm duy nhất**.
-- `Iterator.remove()` được hỗ trợ; tuy vậy cần đúng protocol của iterator, không gọi trước `next()`.
-- `spliterator()` weakly consistent, có flags `CONCURRENT`, `ORDERED`, `NONNULL`, **không** có `SIZED`.
-- Parallel stream trên deque không có nghĩa toàn bộ iterations sẽ là snapshot, cũng không đảm bảo speedup cho workload nhỏ.
+- `iterator()` and `descendingIterator()` continue traversing **without failing fast via `ConcurrentModificationException`**.
+- They **do not lock** the deque and do not take an atomic snapshot at iterator creation time.
+- They may or may not see elements added or removed concurrently, depending on timing.
+- Never treat traversal results as proof that all observed elements existed simultaneously at **one exact instant**.
+- `Iterator.remove()` is supported, subject to iterator protocol rules (never call before `next()`).
+- `spliterator()` is weakly consistent, reporting `CONCURRENT`, `ORDERED`, and `NONNULL`, **not** `SIZED`.
+- Parallel streams on the deque do not turn iterations into snapshots, nor guarantee speedups on small workloads.
 
-### 20.2. Bulk methods không atomic
+### 20.2. Bulk Methods Are Non-Atomic
 
-Các thao tác `addAll`, `removeIf`, `forEach` và các bulk-style traversal/removals **không được đảm bảo nguyên tử**. Ví dụ một thread đang `forEach` trong khi thread khác `addAll` thì có thể thấy **một phần** của batch mới; không coi `addAll` là giao dịch publish toàn bộ danh sách.
+`addAll`, `removeIf`, `forEach`, and bulk-style traversals/removals **are not guaranteed to be atomic**. For instance, a thread running `forEach` while another runs `addAll` can observe **only part** of the newly added batch; never treat `addAll` as a transactional batch publish.
 
-Nếu cần xử lý batch nhất quán, có thể:
+When consistent batch handling is required:
 
-- Đưa batch vào một **message object duy nhất** thay vì nhiều items rồi publish một lần.
-- Quy định writer pause/quiescence trước khi chụp dữ liệu.
-- Dùng lock/protocol riêng ở mức ứng dụng nếu cần đa bước nguyên tử.
-- Dùng queue/executor trong đó ownership mỗi item được chuyển giao một lần, thay vì iterating live data như một snapshot.
+- Wrap the batch in a **single message object** rather than publishing multiple items individually.
+- Enforce writer pause/quiescence before taking a snapshot.
+- Use an application-level lock/protocol when multi-step atomicity is required.
+- Use a queue/executor where ownership of each item transfers once, instead of iterating live data as a snapshot.
 
-### 20.3. toArray() không giải quyết được tính atomic under concurrency
+### 20.3. `toArray()` Does Not Provide Atomicity Under Concurrency
 
-Trong lúc không có mutations, `toArray` trả một mảng nội dung hiện có. Nhưng nếu các threads thêm/xóa đồng thời, kết quả có thể phản ánh các thời điểm khác nhau theo traversal semantics. Hãy xác định nhu cầu:
+With no mutations, `toArray` returns an array of current elements. When threads add/remove concurrently, results can reflect different moments during traversal. Identify your requirement:
 
-- Nếu chỉ muốn snapshot để hiển thị **xấp xỉ**, có thể phù hợp.
-- Nếu cần kết quả tài chính, kiểm toán hoặc bất biến nhất quán một thời điểm, phải có phase/quiescence hoặc synchronization contract rõ.
-- Nếu cần đảm bảo đã drain hết tất cả items và producers sẽ không thêm nữa, hãy có completion signal riêng như `CountDownLatch`/Futures.
+- If you only need an **approximate** display snapshot, it may suffice.
+- If you need financial accuracy, auditing, or a single-instant invariant, enforce a phase/quiescence or explicit synchronization contract.
+- If you need confirmation that all items are drained and producers are finished, use a dedicated completion signal like `CountDownLatch`/Futures.
 
-## 21. Hướng xử lý Producer–Consumer đúng
+## 21. Proper Producer–Consumer Handling
 
-### 21.1. Quy tắc kết thúc không được chỉ dựa vào isEmpty()
+### 21.1. Termination Must Not Rely Solely on `isEmpty()`
 
-Sai:
+Wrong:
 
 ~~~java
 while (!deque.isEmpty()) {
@@ -899,64 +898,64 @@ while (!deque.isEmpty()) {
 }
 ~~~
 
-Đây là **mã minh họa chưa độc lập**. Nếu deque đang trống tạm thời nhưng producer sẽ bổ sung item, consumer có thể thoát quá sớm. Cần biết **sẽ không còn producer mới** hoặc có một cơ chế báo kết thúc.
+This is a **non-standalone snippet**. If the deque is briefly empty before a producer adds more items, the consumer exits prematurely. You must know **no more producers will submit** or have an explicit termination signal.
 
-Trong demo 1.200 items:
+In the 1,200-item demo:
 
 ~~~text
-Producer 1,2,3: đăng ký hoàn tất bằng CountDownLatch(3)
-Consumer 1,2: pollFirst()
-Consumer 3,4: pollLast()
+Producers 1, 2, 3: signal completion via CountDownLatch(3)
+Consumers 1, 2: pollFirst()
+Consumers 3, 4: pollLast()
 
-Dừng consumer khi:
-  không lấy được item
+Consumer stops when:
+  no item retrieved
   AND producersDone.getCount() == 0
   AND deque.isEmpty()
 
-Sau khi toàn bộ Future tasks đã hoàn tất:
+After all Future tasks complete:
   count == 1200
   unique IDs == 1200
   duplicates == 0
   deque empty
 ~~~
 
-Kết hợp `producersDone==0` là cần thiết vì tất cả producers chỉ countDown **sau khi đã hoàn thành offers**; không còn producer đang bổ sung. Tuy nhiên đây là giao thức phù hợp **chính xác trong test đó**: nếu ứng dụng còn nguồn offers khác, nó không đủ để chứng minh đã hết việc.
+Checking `producersDone == 0` works because every producer counts down **only after finishing all offers**, with no other offer sources remaining. Keep in mind that this protocol fits **that exact test structure**: if an app has other offer sources, it does not suffice to prove all work is done.
 
-### 21.2. Polling và khả năng blocking
+### 21.2. Polling vs. Blocking Capability
 
-Nếu consumer muốn chờ dữ liệu nhưng deque rỗng:
+If a consumer needs to wait when the deque is empty:
 
-- `ConcurrentLinkedDeque.pollFirst()` trả `null` ngay.
-- Consumer có thể retry theo backoff/yield/park nhưng cần giới hạn CPU usage và shutdown signal.
-- Nếu nghiệp vụ yêu cầu *chờ có việc*, lựa chọn tự nhiên là `BlockingDeque.takeFirst()/takeLast()` hoặc timed `pollFirst(timeout)`.
-- Nếu cần giới hạn backlog, dùng `LinkedBlockingDeque<>(capacity)`.
-- Nếu cần chỉ một đầu FIFO nhưng không chờ, cân nhắc `ConcurrentLinkedQueue` để code đơn giản hơn.
-- Nếu tất cả thao tác nằm trong một thread, `ArrayDeque` thường đơn giản hơn và tránh overhead concurrent structure.
+- `ConcurrentLinkedDeque.pollFirst()` returns `null` immediately.
+- Consumers can retry with backoff/yield/park, provided CPU usage and shutdown signals are managed.
+- If business logic calls for *waiting for work*, `BlockingDeque.takeFirst()/takeLast()` or timed `pollFirst(timeout)` is the natural choice.
+- If backlog needs capping, use `LinkedBlockingDeque<>(capacity)`.
+- If only single-ended FIFO without blocking is needed, consider `ConcurrentLinkedQueue` for simpler code.
+- If all operations occur on a single thread, `ArrayDeque` is simpler and avoids concurrent overhead.
 
-## 22. So sánh các lựa chọn tương tự
+## 22. Comparing Similar Choices
 
-| Cấu trúc | Hai đầu? | Thread-safe? | Chờ khi rỗng? | Bounded? | Khi nên chọn |
+| Structure | Double-ended? | Thread-safe? | Waits when empty? | Bounded? | When to choose |
 | --- | --- | --- | --- | --- | --- |
-| `ConcurrentLinkedDeque<E>` | Có | Có | Không | Không có capacity tự đặt | Nhiều threads, thao tác hai đầu, không cần blocking |
-| `ConcurrentLinkedQueue<E>` | Không cung cấp hai đầu | Có | Không | Unbounded | Nhiều threads chỉ cần FIFO |
-| `LinkedBlockingDeque<E>` | Có | Có | Có với `take/put` hoặc timed APIs | Có constructor capacity | Cần backpressure, bounded buffer, chờ dữ liệu |
-| `ArrayDeque<E>` | Có | Không | Không | Tự tăng theo nhu cầu | Một thread hoặc đã có synchronization riêng |
+| `ConcurrentLinkedDeque<E>` | Yes | Yes | No | No fixed capacity | Multiple threads, two-ended ops, nonblocking |
+| `ConcurrentLinkedQueue<E>` | Single-ended | Yes | No | Unbounded | Multiple threads needing FIFO only |
+| `LinkedBlockingDeque<E>` | Yes | Yes | Yes via `take/put` or timed APIs | Optional capacity constructor | Need backpressure, bounded buffer, waiting |
+| `ArrayDeque<E>` | Yes | No | No | Resizes as needed | Single thread or external synchronization |
 
-**Chú ý:** `LinkedBlockingDeque()` không truyền capacity cũng được tạo với capacity mặc định rất lớn, nhưng trong production khi cần backpressure hãy dùng `new LinkedBlockingDeque<>(limit)` rõ ràng. `ConcurrentLinkedDeque` không có method `takeFirst()`, `putLast()` hoặc `remainingCapacity()`.
+**Note:** `LinkedBlockingDeque()` without a capacity argument also defaults to a huge capacity, so in production when backpressure is needed, explicitly use `new LinkedBlockingDeque<>(limit)`. `ConcurrentLinkedDeque` has no `takeFirst()`, `putLast()`, or `remainingCapacity()`.
 
-### 22.1. Các tình huống phù hợp
+### 22.1. Appropriate Use Cases
 
-- **Task pool đơn giản:** producers có thể `offerLast`; consumers `pollFirst`. Dùng một completion flag/latch riêng.
-- **Ưu tiên thô:** một số nhiệm vụ được `offerFirst` để được lấy trước nếu consumer pollFirst. Không có strict priority guarantee khi nhiều producers/consumers; nếu cần priority chuẩn, cân nhắc `PriorityBlockingQueue` hoặc scheduler riêng.
-- **LIFO:** `push`/`pop` khi muốn xử lý items mới trước.
-- **Two-ended scavenging:** workers có thể `pollFirst` hoặc `pollLast` theo policy; cần kiểm tra fairness và tính đúng; đừng nhầm với hoàn chỉnh một hệ work-stealing.
-- **Window/history:** lưu các phần tử mới ở đầu và loại cũ ở cuối; khi cần giới hạn số lượng chính xác dưới concurrency, phải có synchronization hoặc admission-control protocol.
+- **Simple task pool:** producers `offerLast`; consumers `pollFirst`. Use a separate completion flag/latch.
+- **Coarse priority:** certain tasks use `offerFirst` to be taken earlier by `pollFirst` consumers. No strict priority guarantee under multi-producer/consumer contention; for true priority, use `PriorityBlockingQueue` or a custom scheduler.
+- **LIFO:** `push`/`pop` when newest items should be processed first.
+- **Two-ended scavenging:** workers call `pollFirst` or `pollLast` per policy; verify fairness and correctness, and avoid confusing this with a complete work-stealing scheduler.
+- **Window/history:** append new entries at one end and trim old ones at the other; if exact size limits under concurrency are required, add synchronization or an admission-control protocol.
 
-## 23. Memory consistency: object được publish an toàn
+## 23. Memory Consistency: Objects Are Safely Published
 
-Javadoc ghi: **những actions trong một thread trước khi đưa object vào ConcurrentLinkedDeque happen-before các actions sau khi thread khác truy cập hoặc lấy object đó từ deque.**
+The Javadoc states: **actions in a thread prior to placing an object into a `ConcurrentLinkedDeque` happen-before actions subsequent to the access or removal of that element from the deque in another thread.**
 
-Ví dụ:
+Example:
 
 ~~~text
 Producer thread:
@@ -966,171 +965,171 @@ Producer thread:
 
 Consumer thread:
   Job j = deque.pollFirst()
-  nếu j != null: đọc j.state
+  if j != null: read j.state
 ~~~
 
-Nhờ cơ chế publication của concurrent collection, các writes **trước khi offer** được nhìn thấy theo happens-before ở consumer đã lấy object. Nhưng nếu sau offer producer vẫn thay đổi `j.state` và consumer cũng đọc/ghi field đó, đó là concurrency mới cần giao thức khác; deque không tự đồng bộ **mọi field mutation về sau**.
+Through concurrent-collection publication, writes **before `offer`** are visible via happens-before to the consumer that retrieved the object. However, if after `offer` the producer keeps mutating `j.state` while the consumer reads/writes it, that requires another synchronization protocol; the deque does not synchronize **subsequent field mutations**.
 
-Thiết kế payload immutable/record khi phù hợp có thể giúp giảm rủi ro. Cũng đừng dùng mutable references được nhiều workers cùng share mà không xác định ownership.
+Designing immutable/record payloads where possible reduces risk. Likewise, avoid sharing mutable references across workers without clear ownership.
 
-## 24. Kiểm thử concurrency có độ tin cậy
+## 24. Reliable Concurrency Testing
 
-Nên kiểm tra nhiều loại failure:
+Test multiple failure scenarios:
 
-1. Dữ liệu rỗng, một phần tử, giá trị trùng.
-2. `null` rejection, exception trên get/remove khi rỗng.
-3. Concurrent producer/consumer nhiều lần, ids duy nhất.
-4. So `count == unique.size() == expected`, `duplicates == 0`.
-5. Hai consumers tranh phần tử cuối, một `poll` phải trả `null`.
-6. Iterator đồng thời với writer không fail-fast; không assert danh sách snapshot cố định.
-7. `size()` sau khi writers/consumers hoàn tất, **không** đọc kích thước đang thay đổi rồi coi là invariant.
-8. Từ các seed/ids cố định để dễ tái lập.
-9. Timeouts và exception propagation qua `Future.get()`.
-10. Xác nhận producer completion trước khi consumer cho phép thoát.
-11. Giới hạn memory khi producers đột ngột nhanh hơn consumers.
-12. Đo queue throughput/latency trên workload thật thay vì suy diễn từ một test đúng.
+1. Empty deque, single element, duplicate values.
+2. `null` rejection, exceptions on `get`/`remove` when empty.
+3. Repeated concurrent producer/consumer runs with unique IDs.
+4. Verify `count == unique.size() == expected` and `duplicates == 0`.
+5. Two consumers racing for the final element: one `poll` must return `null`.
+6. Concurrent iterator alongside writer does not fail-fast; never assert a fixed snapshot list.
+7. Check `size()` after writers/consumers finish, **never** reading a changing size as an invariant.
+8. Use deterministic seeds/IDs for reproducibility.
+9. Timeouts and exception propagation via `Future.get()`.
+10. Confirm producer completion before allowing consumers to exit.
+11. Bound memory when producers temporarily outrun consumers.
+12. Measure throughput/latency under realistic workloads instead of extrapolating from one functional test.
 
-**Nếu thấy test thi thoảng fail:** điều tra ownership, producerDone signal, double-consume logic, shared mutable payload, error handling và quiescence. Không “chữa race” bằng một `Thread.sleep` có thời gian ngẫu nhiên.
+**If a test fails intermittently:** investigate ownership, `producerDone` signaling, double-consume logic, shared mutable payloads, error handling, and quiescence. Never "fix a race" by adding an arbitrary `Thread.sleep`.
 
-## 25. Các lỗi thường gặp
+## 25. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `offerLast(null)` | Ném NullPointerException | Dùng payload object hợp lệ |
-| Dùng `removeFirst()` trong consumer mà không xử lý rỗng | Ném NoSuchElementException | Dùng `pollFirst()` và check null |
-| Kiểm tra `isEmpty` rồi mới poll | Check-then-act race | Dựa trên kết quả **một lần poll** |
-| Kiểm tra `peek` rồi nghĩ item được giữ | Thread khác vẫn có thể lấy | `poll` mới giành quyền sở hữu |
-| Dừng workers khi deque tạm thời rỗng | Bỏ công việc mà producer sẽ thêm sau | Completion signal riêng |
-| Dùng `size()` để giới hạn capacity | O(n), sai dưới concurrent updates | BlockingDeque(capacity)/Semaphore protocol |
-| Coi `addAll` là transaction | Reader thấy một phần batch | Đóng gói batch thành một item hoặc có synchronization |
-| Dùng iterator như snapshot | Đếm sai hoặc bỏ/thấy thêm concurrent changes | Quiescence hoặc định nghĩa semantics snapshot rõ |
-| Coi `toArray` là snapshot nguyên tử | Có thể không tương ứng một thời điểm | Barrier/lock/protocol theo nghiệp vụ |
-| Quên `Future.get()` | Lỗi worker có thể không được báo tới coordinator | Thu và kiểm tra Futures |
-| Dùng polling loop không nghỉ | Ăn CPU dù không có item | BlockingDeque hoặc backoff |
-| Không có giới hạn backlog | Tăng RAM/GC; nguy cơ OOME | Bounded queue/admission budget |
-| Dùng `ArrayDeque` chia sẻ không đồng bộ | Data race/corruption | ConcurrentLinkedDeque hoặc synchronization |
-| Gọi ConcurrentLinkedDeque là fairness queue | Không có strict scheduling fairness | Policy ở application/scheduler |
-| Coi 2 ends là work-stealing scheduler đầy đủ | Thiếu policy/ownership/task control | Dùng executor/scheduler thích hợp |
-| Dùng shared mutable payload sau offer | Publication chưa bảo đảm updates về sau | Immutable payload hoặc đồng bộ bổ sung |
-| Benchmark bằng println trong hot loop | Timing sai nghiêm trọng | JMH/đo riêng |
-| Nghĩ unbounded là vô hạn RAM | Không có backpressure, có thể OOME | Kiểm soát backlog |
-| Release permit trước khi thực sự dequeue | Vượt queue budget | Nhất quán admission + removal protocol |
-| Quên release permit khi offer lỗi | Rò rỉ permit khiến producers ngừng | try/finally như ví dụ |
+| Calling `offerLast(null)` | Throws `NullPointerException` | Use valid payload objects |
+| Using `removeFirst()` in consumers without empty handling | Throws `NoSuchElementException` | Use `pollFirst()` and check `null` |
+| Checking `isEmpty` then polling | Check-then-act race | Act on the result of **one `poll`** |
+| Checking `peek` assuming item is reserved | Another thread can still take it | Only `poll` claims ownership |
+| Stopping workers when deque is briefly empty | Drops work producers add next | Separate completion signal |
+| Using `size()` to cap capacity | O(n), inaccurate under concurrency | `BlockingDeque(capacity)` / `Semaphore` protocol |
+| Treating `addAll` as a transaction | Readers see partial batch | Wrap batch as one item or add synchronization |
+| Treating iterator as a snapshot | Miscounts or misses/sees concurrent updates | Quiescence or clear snapshot semantics |
+| Treating `toArray` as an atomic snapshot | May span multiple points in time | Barrier/lock/protocol per business needs |
+| Skipping `Future.get()` | Worker errors go unreported to coordinator | Collect and inspect Futures |
+| Unthrottled empty-polling loop | Burns CPU with zero items | `BlockingDeque` or backoff |
+| No backlog limit | Heap/GC growth; OOME risk | Bounded queue / admission budget |
+| Sharing unsynchronized `ArrayDeque` | Data race/corruption | `ConcurrentLinkedDeque` or synchronization |
+| Calling `ConcurrentLinkedDeque` a fair queue | No strict scheduling fairness | Application/scheduler policy |
+| Treating 2 ends as a full work-stealing scheduler | Lacks policy/ownership/task control | Use an appropriate executor/scheduler |
+| Mutating shared payload after `offer` | Publication does not cover later writes | Immutable payload or extra sync |
+| Benchmarking with `println` in hot loop | Severely distorts timing | JMH / isolated timing |
+| Confusing unbounded with infinite RAM | No backpressure; OOME possible | Enforce backlog limits |
+| Releasing permit before actual dequeue | Exceeds queue budget | Align admission + removal protocol |
+| Forgetting permit release when `offer` throws | Permit leak stalling producers | `try/finally` as shown |
 
-## 26. Checklist khi review code production
+## 26. Production Code Review Checklist
 
-**API và semantics**
+**API and semantics**
 
-- [ ] Đã chọn đúng đầu nhận/lấy: first hay last?
-- [ ] FIFO/LIFO có phù hợp với nghiệp vụ?
-- [ ] Dùng `poll/peek` hay `remove/get` theo hợp đồng rỗng?
-- [ ] Không đưa null vào deque?
-- [ ] Không nhầm `remove()` và `remove(Object)`?
-- [ ] Không nhầm `push/pop` với `offerLast/pollFirst`?
+- [ ] Are the right ends chosen (`first` vs. `last`)?
+- [ ] Does FIFO/LIFO match business requirements?
+- [ ] Are `poll/peek` vs. `remove/get` chosen properly for empty behavior?
+- [ ] Are nulls prevented from entering the deque?
+- [ ] Are `remove()` and `remove(Object)` clearly distinguished?
+- [ ] Are `push/pop` not confused with `offerLast/pollFirst`?
 
 **Concurrency**
 
-- [ ] Mỗi job chỉ được một consumer xử lý sau khi poll thành công?
-- [ ] Không có check-then-act trước poll?
-- [ ] ProducersFinished/Shutdown signal rõ, không chỉ isEmpty?
-- [ ] Bản thân payload có owner và memory-visibility contract?
-- [ ] Không lấy size/toArray/iterator làm snapshot transaction?
-- [ ] Bulk operations có được đánh giá non-atomic không?
-- [ ] Iterator weakly consistent được giải thích đúng?
-- [ ] Có xử lý exceptions và timeouts từ concurrent workers?
+- [ ] Is each job processed by only one consumer after a successful `poll`?
+- [ ] Is check-then-act avoided before `poll`?
+- [ ] Are `ProducersFinished`/shutdown signals explicit rather than relying solely on `isEmpty`?
+- [ ] Does the payload itself have clear ownership and a memory-visibility contract?
+- [ ] Are `size`/`toArray`/iterators avoided as transactional snapshots?
+- [ ] Are bulk operations recognized as non-atomic?
+- [ ] Are weakly consistent iterators interpreted accurately?
+- [ ] Are exceptions and timeouts from concurrent workers handled?
 
-**Hiệu năng và vòng đời**
+**Performance and lifecycle**
 
-- [ ] Backlog tối đa và memory budget rõ ràng?
-- [ ] Nếu cần blocking/bounded, đã xem LinkedBlockingDeque?
-- [ ] Không spin mãi khi rỗng?
-- [ ] Executor được shutdown/cleanup có thời hạn?
-- [ ] Benchmark lấy đúng workload và có đo variance?
-- [ ] Không tạo thêm thread pool mỗi item?
-- [ ] Không dùng size() làm hot-path counter?
-- [ ] Chỉ chọn hai đầu khi thật sự cần hai đầu?
+- [ ] Are max backlog and memory budgets explicitly defined?
+- [ ] If blocking/bounded semantics are needed, was `LinkedBlockingDeque` considered?
+- [ ] Are tight spin loops avoided when empty?
+- [ ] Are executors shut down/cleaned up with deadlines?
+- [ ] Do benchmarks test realistic workloads and measure variance?
+- [ ] Is spawning a new thread pool per item avoided?
+- [ ] Is `size()` avoided as a hot-path counter?
+- [ ] Is double-ended access chosen only when both ends are truly needed?
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-**1. ConcurrentLinkedDeque thuộc API nào?** `java.util.concurrent`, từ Java 7 và vẫn hiện hành.
+**1. Which package/API does `ConcurrentLinkedDeque` belong to?** `java.util.concurrent`, introduced in Java 7 and still current.
 
-**2. Có hai đầu không?** Có, first/head và last/tail.
+**2. Is it double-ended?** Yes, first/head and last/tail.
 
-**3. `pollLast()` khi rỗng trả gì?** `null`.
+**3. What does `pollLast()` return when empty?** `null`.
 
-**4. `removeLast()` khi rỗng trả gì?** Ném `NoSuchElementException`.
+**4. What does `removeLast()` do when empty?** Throws `NoSuchElementException`.
 
-**5. Có lưu null được không?** Không, ném `NullPointerException`.
+**5. Can it store `null`?** No, throws `NullPointerException`.
 
-**6. FIFO bằng những method nào?** `offerLast` và `pollFirst`.
+**6. Which methods implement FIFO?** `offerLast` and `pollFirst`.
 
-**7. LIFO bằng những method nào?** `push` và `pop` ở đầu.
+**7. Which methods implement LIFO?** `push` and `pop` at the head.
 
-**8. `peekFirst` có giữ chỗ phần tử không?** Không.
+**8. Does `peekFirst` reserve the element?** No.
 
-**9. `peekFirst` rồi `pollFirst` là transaction không?** Không.
+**9. Is `peekFirst` followed by `pollFirst` a transaction?** No.
 
-**10. Vì sao `size()` có thể tốn chi phí?** Nó duyệt các nodes, không phải O(1).
+**10. Why can `size()` be expensive?** It traverses nodes, not O(1).
 
-**11. Khi concurrent updates, size có phải kết quả snapshot chính xác?** Không được bảo đảm.
+**11. Under concurrent updates, is `size()` guaranteed to be an exact snapshot?** Not guaranteed.
 
-**12. Iterator có fail-fast bằng ConcurrentModificationException không?** Không; nó weakly consistent.
+**12. Is the iterator fail-fast via `ConcurrentModificationException`?** No; it is weakly consistent.
 
-**13. Iterator có thể xóa phần tử vừa next không?** Có, method `Iterator.remove` được hỗ trợ.
+**13. Can the iterator remove the element just returned by `next`?** Yes, `Iterator.remove` is supported.
 
-**14. Spliterator báo những flags nào?** CONCURRENT, ORDERED và NONNULL; không báo SIZED.
+**14. Which flags does `spliterator` report?** `CONCURRENT`, `ORDERED`, and `NONNULL`; it does not report `SIZED`.
 
-**15. `addAll` có atomic đối với thread duyệt không?** Không được bảo đảm.
+**15. Is `addAll` atomic with respect to a traversing thread?** Not guaranteed.
 
-**16. `forEach` có thấy toàn bộ batch mới khi đồng thời addAll không?** Không chắc.
+**16. Will `forEach` necessarily see the entire new batch during a concurrent `addAll`?** Not necessarily.
 
-**17. `toArray` khi concurrent updates có phải snapshot nguyên tử không?** Không có bảo đảm đó.
+**17. Is `toArray` under concurrent updates an atomic snapshot?** No such guarantee.
 
-**18. ConcurrentLinkedDeque có method takeFirst không?** Không.
+**18. Does `ConcurrentLinkedDeque` have `takeFirst`?** No.
 
-**19. Muốn chờ khi rỗng và giới hạn capacity thì dùng gì?** `LinkedBlockingDeque<>(capacity)`.
+**19. What should you use to block when empty and bound capacity?** `LinkedBlockingDeque<>(capacity)`.
 
-**20. Nếu chỉ cần FIFO concurrent, có thể dùng gì?** `ConcurrentLinkedQueue`.
+**20. If only concurrent FIFO is needed, what can you use?** `ConcurrentLinkedQueue`.
 
-**21. Nếu một thread thao tác hai đầu, có thể dùng gì đơn giản hơn?** `ArrayDeque`.
+**21. If a single thread operates on both ends, what is simpler?** `ArrayDeque`.
 
-**22. Để đánh dấu không còn producer, dùng gì?** Ví dụ CountDownLatch/Future completion hoặc protocol tương ứng.
+**22. How do you signal no producers remain?** E.g., `CountDownLatch`/Future completion or an equivalent protocol.
 
-**23. Cần kiểm tra gì trong test nhiều consumers?** Count, uniqueness, duplicates, no missing, final empty.
+**23. What should a multi-consumer test verify?** Count, uniqueness, zero duplicates, zero missing items, final emptiness.
 
-**24. Có đảm bảo data field được ghi trước khi offer hiển thị ở consumer poll?** Có quan hệ happens-before khi consumer truy cập/lấy object từ deque.
+**24. Are data fields written before `offer` guaranteed visible after consumer `poll`?** Yes, via happens-before upon accessing/removing the object from the deque.
 
-**25. Nếu producer tiếp tục sửa payload sau offer, tự động thread-safe không?** Không.
+**25. If a producer keeps mutating the payload after `offer`, is it automatically thread-safe?** No.
 
-**26. SemaphoreBudgetDemo giới hạn cái gì?** Số phần tử đã được đưa vào deque nhưng chưa dequeue theo protocol của ví dụ.
+**26. What does `SemaphoreBudgetDemo` limit?** The number of elements inserted into the deque and not yet dequeued under that example's protocol.
 
-**27. Unbounded có nghĩa JVM không hết memory?** Không.
+**27. Does unbounded mean the JVM cannot run out of memory?** No.
 
-**28. Có thể khẳng định hai đầu luôn nhanh hơn một đầu?** Không; cần benchmark workload.
+**28. Can we claim two-ended access is always faster than single-ended?** No; benchmark your workload.
 
-**29. Vì sao poll trả null dù một producer sẽ sớm offer?** Poll không chờ và chỉ phản ánh thao tác ở thời điểm đó.
+**29. Why does `poll` return `null` even when a producer is about to `offer`?** `poll` does not wait and reflects only that moment.
 
-**30. Ba nguyên tắc cần nhớ nhất?** **Chọn đúng first/last, xử lý null từ poll, và có completion/backpressure protocol ngoài deque khi cần.**
+**30. Three principles to remember most?** **Choose first/last properly, handle `null` from `poll`, and use completion/backpressure protocols outside the deque when needed.**
 
-## 28. Tài liệu chính thức và đọc thêm
+## 28. Official Documentation and Further Reading
 
-- [Oracle Java SE 26 — ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html): tài liệu chuẩn về unbounded deque, two-ended operations, weakly consistent iterator, size, bulk atomicity và memory consistency.
-- [Oracle Java SE 17 — ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html): API tương ứng các ví dụ chạy bằng JDK 17.
-- [Oracle Java SE 7 — ConcurrentLinkedDeque](https://docs.oracle.com/javase/7/docs/api/java/util/concurrent/ConcurrentLinkedDeque.html): nguồn gốc API từ Java 7, không thay thế Javadoc hiện hành.
-- [Oracle Java SE 26 — Deque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Deque.html): bảng các method first/last, queue/stack equivalences.
-- [Oracle Java SE 26 — Queue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Queue.html): offer/poll/peek so với add/remove/element.
-- [Oracle Java SE 26 — Iterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Iterator.html): giao thức next/remove.
-- [Oracle Java SE 26 — Spliterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.html): characteristics CONCURRENT/ORDERED/NONNULL/SIZED.
-- [Oracle Java SE 26 — LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html): bounded capacity và blocking methods.
-- [Oracle Java SE 26 — BlockingDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/BlockingDeque.html): take/put/timed offer/poll.
-- [Oracle Java SE 26 — ConcurrentLinkedQueue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentLinkedQueue.html): concurrent FIFO một đầu.
-- [Oracle Java SE 26 — ArrayDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayDeque.html): deque không thread-safe cho môi trường đơn luồng.
-- [Oracle Java SE 26 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): `newKeySet()` để kiểm thử id uniqueness.
-- [Oracle Java SE 26 — CountDownLatch](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html): completion signal cho producer.
-- [Oracle Java SE 26 — Semaphore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Semaphore.html): admission permits khi muốn giới hạn pending items.
-- [Oracle Java SE 26 — ExecutorService](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): submit/shutdown và quản lý tác vụ.
-- [Oracle Java SE 26 — Future](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): get(timeout) và failure propagation.
-- [Oracle Java SE 26 — LockSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/LockSupport.html): parkNanos trong test polling.
-- [OpenJDK JMH](https://github.com/openjdk/jmh): microbenchmark có warm-up và đo lặp trong JVM.
+- [Oracle Java SE 26 — ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html): official specification on unbounded deque, two-ended operations, weakly consistent iterators, `size`, bulk atomicity, and memory consistency.
+- [Oracle Java SE 17 — ConcurrentLinkedDeque](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ConcurrentLinkedDeque.html): API matching the JDK 17 examples.
+- [Oracle Java SE 7 — ConcurrentLinkedDeque](https://docs.oracle.com/javase/7/docs/api/java/util/concurrent/ConcurrentLinkedDeque.html): Java 7 API origin, not a substitute for current Javadocs.
+- [Oracle Java SE 26 — Deque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Deque.html): first/last method table and queue/stack equivalences.
+- [Oracle Java SE 26 — Queue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Queue.html): `offer`/`poll`/`peek` vs. `add`/`remove`/`element`.
+- [Oracle Java SE 26 — Iterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Iterator.html): `next`/`remove` protocol.
+- [Oracle Java SE 26 — Spliterator](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Spliterator.html): `CONCURRENT`/`ORDERED`/`NONNULL`/`SIZED` characteristics.
+- [Oracle Java SE 26 — LinkedBlockingDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/LinkedBlockingDeque.html): bounded capacity and blocking methods.
+- [Oracle Java SE 26 — BlockingDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/BlockingDeque.html): `take`/`put`/timed `offer`/`poll`.
+- [Oracle Java SE 26 — ConcurrentLinkedQueue](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentLinkedQueue.html): single-ended concurrent FIFO.
+- [Oracle Java SE 26 — ArrayDeque](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/ArrayDeque.html): non-thread-safe deque for single-threaded use.
+- [Oracle Java SE 26 — ConcurrentHashMap](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html): `newKeySet()` for testing ID uniqueness.
+- [Oracle Java SE 26 — CountDownLatch](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CountDownLatch.html): producer completion signal.
+- [Oracle Java SE 26 — Semaphore](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Semaphore.html): admission permits when capping pending items.
+- [Oracle Java SE 26 — ExecutorService](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): submit/shutdown and task management.
+- [Oracle Java SE 26 — Future](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Future.html): `get(timeout)` and failure propagation.
+- [Oracle Java SE 26 — LockSupport](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/locks/LockSupport.html): `parkNanos` in test polling.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): microbenchmarking with JVM warmup and repeated iterations.
 
-**Tóm tắt:** `ConcurrentLinkedDeque` là lựa chọn hiện hành khi **nhiều threads cần thêm/lấy ở hai đầu** mà không phải chờ dữ liệu theo BlockingDeque semantics. `offerFirst/offerLast` chèn, `pollFirst/pollLast` lấy hoặc trả null nếu rỗng. Dù các operations concurrent an toàn, **peek→poll không atomic**, `size` là O(n) và có thể lệch khi đang sửa, iterator weakly consistent, và bulk operations không tạo transaction. Để triển khai sản phẩm thực, phải có **completion signaling, backpressure/memory budget, payload ownership và kiểm thử concurrency**; khi cần blocking hoặc bounded capacity, chọn `LinkedBlockingDeque` hoặc protocol khác phù hợp.
+**Summary:** `ConcurrentLinkedDeque` is the modern choice when **multiple threads need to insert/remove at both ends** without waiting under `BlockingDeque` semantics. `offerFirst`/`offerLast` insert, and `pollFirst`/`pollLast` retrieve or return `null` when empty. Although individual operations are concurrency-safe, **`peek → poll` is not atomic**, `size()` is O(n) and can drift during updates, iterators are weakly consistent, and bulk operations do not form transactions. Production deployments require **completion signaling, backpressure/memory budgets, payload ownership, and concurrency testing**; when blocking or bounded capacity is needed, choose `LinkedBlockingDeque` or another suitable protocol.

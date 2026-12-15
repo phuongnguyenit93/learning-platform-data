@@ -1,25 +1,25 @@
-# Nạp và chạy kết quả trong môi trường kiểm thử
+# Loading and Running Transformed Results in a Test Environment
 
-Sau khi biến đổi class file, bước tiếp theo là kiểm tra byte array đầu ra, nạp lớp vào JVM và gọi hành vi cần kiểm thử. Với Class-File API ổn định từ Java 24, kết quả của `ClassFile.transformClass(...)` là `byte[]`; ta có thể xác minh bytecode trước, sau đó dùng một `ClassLoader` riêng để định nghĩa lớp và chạy thử mà không ghi đè file `.class` đang được ứng dụng sử dụng.
+After transforming a class file, the next step is to inspect the output byte array, load the class into the JVM, and invoke the behavior under test. With the Class-File API stabilized in Java 24, the output of `ClassFile.transformClass(...)` is a `byte[]`; you can verify the bytecode first, then use a separate `ClassLoader` to define the class and test it without overwriting `.class` files currently used by the application.
 
-Class-File API được preview trong Java 22 (JEP 457), preview lần thứ hai trong Java 23 (JEP 466) và hoàn tất trong Java 24 (JEP 484). Ví dụ dưới đây dùng API chính thức Java 24 trở lên, không cần `--enable-preview`. Cơ chế nạp lớp bằng `ClassLoader` và `MethodHandles.Lookup` là API Java ổn định, không phải preview.
+The Class-File API was previewed in Java 22 (JEP 457), previewed a second time in Java 23 (JEP 466), and finalized in Java 24 (JEP 484). The examples below use the official Java 24+ API without `--enable-preview`. Class-loading mechanisms via `ClassLoader` and `MethodHandles.Lookup` are stable Java APIs, not preview features.
 
-## 1. Luồng kiểm thử sau khi biến đổi
+## 1. Testing Workflow After Transformation
 
-Một quy trình kiểm thử hợp lý có các bước:
+A sound testing workflow consists of these steps:
 
-1. Đọc class file đầu vào và áp dụng `ClassTransform` để nhận `byte[]` mới.
-2. Gọi `ClassFile.verify(byte[])` để phát hiện lỗi cấu trúc và bytecode mà Class-File API có thể kiểm tra.
-3. Nạp byte array bằng class loader thử nghiệm hoặc `MethodHandles.Lookup` phù hợp với yêu cầu package.
-4. Khởi tạo đối tượng hoặc gọi phương thức để kích hoạt liên kết và khởi tạo lớp khi cần.
-5. Kiểm tra kết quả, exception và side effect theo hợp đồng của ứng dụng.
-6. Chạy lại trên đúng phiên bản JDK, class path/module path và dependency dự kiến triển khai.
+1. Read the input class file and apply a `ClassTransform` to obtain a new `byte[]`.
+2. Call `ClassFile.verify(byte[])` to catch structural and bytecode errors detectable by the Class-File API.
+3. Load the byte array using a test class loader or `MethodHandles.Lookup` matching package requirements.
+4. Instantiate objects or invoke methods to trigger class linking and initialization when needed.
+5. Verify outputs, exceptions, and side effects against the application's contract.
+6. Re-run on the exact JDK version, classpath/module path, and dependencies targeted for deployment.
 
-`verify()` là bước kiểm tra sớm, không thay thế việc nạp và chạy lớp thật. JVM vẫn thực hiện kiểm tra, liên kết và phân giải dependency khi lớp được sử dụng. Một class file có thể qua bước verify nhưng vẫn thất bại lúc chạy do thiếu dependency, sai quyền truy cập module, thiếu method ở runtime hoặc lỗi trong static initializer.
+`verify()` is an early check and does not replace actually loading and running the class. The JVM still performs verification, linking, and dependency resolution when the class is used. A class file may pass verification yet fail at runtime due to missing dependencies, module access violations, missing runtime methods, or errors in static initializers.
 
-## 2. Chuẩn bị một class để thử nghiệm
+## 2. Preparing a Sample Class for Testing
 
-Tạo `src/demo/Greeter.java`:
+Create `src/demo/Greeter.java`:
 
 ```java
 package demo;
@@ -37,17 +37,17 @@ public class Greeter {
 }
 ```
 
-Biên dịch class mẫu và chương trình kiểm thử ở phần tiếp theo bằng JDK 24 trở lên:
+Compile the sample class and the test driver in the next section using JDK 24 or later:
 
 ```bash
 javac -d out src/demo/Greeter.java src/RunTransformedClass.java
 ```
 
-Class mẫu chỉ phụ thuộc vào `java.lang.String`, vì vậy có thể nạp trong class loader thử nghiệm mà không cần chia sẻ các class nội bộ của package `demo` với class loader của ứng dụng.
+The sample class depends only on `java.lang.String`, so it can be loaded inside a test class loader without sharing internal classes of the `demo` package with the application's class loader.
 
-## 3. Dùng class loader riêng để định nghĩa bytecode mới
+## 3. Using a Dedicated Class Loader to Define New Bytecode
 
-`ClassLoader#defineClass(String, byte[], int, int)` biến byte array thành một `Class<?>`. Phương thức này là `protected`, nên ứng dụng thường tạo một lớp con để cung cấp hàm định nghĩa lớp cho mã kiểm thử:
+`ClassLoader#defineClass(String, byte[], int, int)` turns a byte array into a `Class<?>`. Because this method is `protected`, applications typically create a subclass to expose a class-defining helper for test code:
 
 ```java
 final class ByteArrayClassLoader extends ClassLoader {
@@ -64,15 +64,15 @@ final class ByteArrayClassLoader extends ClassLoader {
 }
 ```
 
-`binaryName` là tên nhị phân đầy đủ, ví dụ `demo.Greeter`; tên này phải khớp với `this_class` trong class file. Dùng overload có tên lớp giúp JVM kiểm tra rằng chương trình đang định nghĩa đúng lớp dự kiến. Không dùng overload `defineClass(byte[], int, int)`: overload này đã deprecated từ lâu và được thay bằng dạng nhận tên nhị phân.
+`binaryName` is the fully qualified binary name, such as `demo.Greeter`; this name must match `this_class` in the class file. Using the overload that accepts the class name lets the JVM verify that the program is defining the intended class. Do not use the `defineClass(byte[], int, int)` overload: it has long been deprecated and replaced by the form taking a binary name.
 
-Class loader mới có thể định nghĩa một lớp cùng tên nhị phân với lớp đã được loader khác định nghĩa. Hai lớp đó vẫn là hai kiểu khác nhau vì danh tính lớp được xác định bởi cả tên nhị phân lẫn defining class loader. Ví dụ, `demo.Greeter` do application loader nạp không thể ép kiểu trực tiếp sang `demo.Greeter` do `ByteArrayClassLoader` nạp.
+A new class loader can define a class with the same binary name as a class already defined by another loader. Those two classes remain two distinct types because class identity is determined by both the binary name and the defining class loader. For instance, `demo.Greeter` loaded by the application loader cannot be cast directly to `demo.Greeter` loaded by `ByteArrayClassLoader`.
 
-Trong ví dụ, ta gọi trực tiếp `define(...)` để định nghĩa đúng byte array thử nghiệm. Nếu chỉ gọi `loadClass(name)` theo cơ chế mặc định, class loader thường hỏi parent trước; parent có thể trả về lớp cũ cùng tên và khiến bài kiểm thử vô tình chạy bytecode chưa biến đổi.
+In the example, we call `define(...)` directly to define the test byte array. If you merely called `loadClass(name)` under default delegation, the class loader would query its parent first; the parent could return the old class of the same name and cause the test to accidentally execute untransformed bytecode.
 
-## 4. Chương trình hoàn chỉnh: biến đổi, verify, nạp và gọi method
+## 4. Complete Program: Transform, Verify, Load, and Invoke a Method
 
-Tạo `src/RunTransformedClass.java`. Để tập trung vào bước nạp và chạy, ví dụ dùng `ClassTransform.ACCEPT_ALL` làm phép round-trip giữ nguyên các phần tử class file. Trong dự án thực tế, thay biến `transform` bằng phép biến đổi đang cần kiểm thử từ bài trước; phần verify, nạp và assertion vẫn giữ nguyên.
+Create `src/RunTransformedClass.java`. To focus on loading and running, the example uses `ClassTransform.ACCEPT_ALL` as a round-trip transform preserving the class file elements. In a real project, replace the `transform` variable with the transformation under test from the previous lesson; the verify, load, and assertion parts stay the same.
 
 ```java
 import java.lang.classfile.ClassFile;
@@ -93,29 +93,29 @@ public class RunTransformedClass {
         Path input = Path.of(args[0]);
         ClassFile classFile = ClassFile.of();
 
-        // 1. Parse class file gốc.
+        // 1. Parse the original class file.
         ClassModel original = classFile.parse(input);
         String binaryName = original.thisClass()
                 .asInternalName()
                 .replace('/', '.');
 
-        // 2. Áp dụng transform cần kiểm thử.
+        // 2. Apply the transform under test.
         ClassTransform transform = ClassTransform.ACCEPT_ALL;
         byte[] transformedBytes = classFile.transformClass(original, transform);
 
-        // 3. Verify bytecode mới trước khi nạp.
+        // 3. Verify the new bytecode before loading.
         List<VerifyError> errors = classFile.verify(transformedBytes);
         if (!errors.isEmpty()) {
             throw new IllegalStateException(
                     "Transformed class failed verification: " + errors);
         }
 
-        // 4. Nạp vào class loader mới để tách khỏi lớp cùng tên ở parent.
+        // 4. Load in a new class loader to isolate from same-named class in parent.
         ByteArrayClassLoader loader = new ByteArrayClassLoader(
                 RunTransformedClass.class.getClassLoader());
         Class<?> transformedClass = loader.define(binaryName, transformedBytes);
 
-        // 5. Tạo instance và gọi method bằng reflection.
+        // 5. Instantiate and invoke the method via reflection.
         Constructor<?> constructor =
                 transformedClass.getConstructor(String.class);
         Object instance = constructor.newInstance("Hello");
@@ -124,7 +124,7 @@ public class RunTransformedClass {
                 "greet", String.class, int.class);
         Object actual = greet.invoke(instance, "Lan", 2);
 
-        // 6. Assertion kiểm tra hành vi.
+        // 6. Assertion checking behavior.
         String expected = "Hello, Lan x2";
         if (!expected.equals(actual)) {
             throw new AssertionError(
@@ -153,13 +153,13 @@ public class RunTransformedClass {
 }
 ```
 
-Chạy với class file vừa biên dịch:
+Run with the compiled class file:
 
 ```bash
 java -cp out RunTransformedClass out/demo/Greeter.class
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 Class: demo.Greeter
@@ -168,11 +168,11 @@ Result: Hello, Lan x2
 Transformed class test passed.
 ```
 
-Phần địa chỉ sau dấu `@` của class loader thay đổi theo lần chạy. Constructor `newInstance()` là lần sử dụng chủ động đầu tiên trong ví dụ và sẽ kích hoạt khởi tạo lớp nếu lớp có static initializer. Việc gọi `defineClass()` hoặc `resolveClass()` tự nó không chạy `<clinit>`.
+The address portion after `@` for the class loader varies per run. The `newInstance()` constructor call is the first active use in this example and triggers class initialization if the class has a static initializer. Calling `defineClass()` or `resolveClass()` by itself does not execute `<clinit>`.
 
-## 5. Tích hợp vào JUnit hoặc test framework
+## 5. Integrating into JUnit or a Test Framework
 
-Trong JUnit, có thể đặt bước biến đổi và nạp trong từng test method, tạo class loader mới cho mỗi lần chạy:
+In JUnit, you can place the transform and load steps inside each test method, creating a fresh class loader for each run:
 
 ```java
 @Test
@@ -194,112 +194,112 @@ void transformedGreeterReturnsExpectedText() throws Exception {
 }
 ```
 
-`transformGreeter()` và `ByteArrayClassLoader` là các helper của test fixture. Ví dụ minh họa cách tổ chức test; cần bổ sung import JUnit và helper thực tế theo framework mà dự án đang dùng.
+`transformGreeter()` and `ByteArrayClassLoader` are test fixture helpers. The example illustrates how to structure tests; add JUnit imports and actual helpers according to the framework your project uses.
 
-Một số nguyên tắc khi đưa vào test suite:
+Some principles when adding to a test suite:
 
-- Tạo loader mới cho mỗi lần định nghĩa cùng tên lớp. Một loader không thể định nghĩa lại cùng binary name lần thứ hai; làm vậy gây `LinkageError`.
-- Không giữ `Class`, instance, `Method` hoặc loader trong biến static nếu muốn JVM có thể thu hồi lớp sau khi test hoàn tất. Việc class unloading phụ thuộc GC, không xảy ra ngay khi test kết thúc.
-- Kiểm tra cả kết quả đúng, exception dự kiến và các trường hợp đầu vào biên. Nếu phép biến đổi thêm instrumentation, kiểm tra số lần instrumentation được gọi và thứ tự side effect.
-- Nếu lớp được biến đổi triển khai interface do test harness cung cấp, interface phải được nạp bởi loader cha chung để hai phía chia sẻ cùng một kiểu. Ưu tiên API interface `public` làm ranh giới giao tiếp.
+- Create a new loader for every redefinition of the same class name. A single loader cannot define the same binary name a second time; doing so throws `LinkageError`.
+- Do not store `Class`, instances, `Method`, or the loader in static fields if you want the JVM to be able to reclaim the class after the test finishes. Class unloading depends on GC and does not happen immediately when a test ends.
+- Test expected return values, expected exceptions, and edge-case inputs. If the transform adds instrumentation, verify how many times instrumentation is called and the ordering of side effects.
+- If the transformed class implements an interface provided by the test harness, that interface must be loaded by a shared parent loader so both sides share the exact same type. Prefer `public` interface APIs as the communication boundary.
 
-## 6. Khi nào dùng `MethodHandles.Lookup.defineClass`?
+## 6. When to Use `MethodHandles.Lookup.defineClass`?
 
-Class loader riêng tạo runtime package riêng. Vì thế, dù hai lớp có cùng tên package, lớp do loader con định nghĩa không có package-private access với lớp cùng package do loader cha định nghĩa. Nếu class được biến đổi cần truy cập package-private member hoặc cần nằm trong cùng runtime package với một lớp có sẵn, cân nhắc `MethodHandles.Lookup#defineClass(byte[])`.
+A separate class loader creates a separate runtime package. Therefore, even if two classes share the same package name, a class defined by a child loader does not have package-private access to a class in the same package defined by the parent loader. If the transformed class needs access to package-private members or must reside in the same runtime package as an existing class, consider `MethodHandles.Lookup#defineClass(byte[])`.
 
 ```java
 import java.lang.invoke.MethodHandles;
 
-// Phải gọi từ mã trong package mục tiêu hoặc dùng lookup có quyền phù hợp.
+// Must be called from code in the target package or using a lookup with appropriate access.
 MethodHandles.Lookup lookup = MethodHandles.lookup();
 Class<?> generated = lookup.defineClass(transformedBytes);
 ```
 
-`Lookup#defineClass` có các điều kiện:
+`Lookup#defineClass` has the following conditions:
 
-- Lookup phải có quyền `PACKAGE`.
-- Tên package trong class file phải trùng package của lookup class.
-- Lớp mới dùng cùng class loader, runtime package và protection domain với lookup class.
-- Phương thức không chạy class initializer; `<clinit>` chạy khi lớp được khởi tạo sau đó.
+- The lookup must have `PACKAGE` access.
+- The package name in the class file must match the package of the lookup class.
+- The new class shares the same class loader, runtime package, and protection domain as the lookup class.
+- The method does not run the class initializer; `<clinit>` runs later when the class is initialized.
 
-Nếu cần lookup cho một lớp mốc khác, `MethodHandles.privateLookupIn(anchorClass, MethodHandles.lookup())` có thể tạo lookup phù hợp khi quy tắc module cho phép. Module chứa package mục tiêu phải mở package theo yêu cầu truy cập; không nên thêm `opens` rộng nếu không cần thiết.
+If you need a lookup for another anchor class, `MethodHandles.privateLookupIn(anchorClass, MethodHandles.lookup())` can obtain a suitable lookup when module rules permit. The module containing the target package must open the package as required for access; avoid adding broad `opens` directives unless necessary.
 
-Chọn cách nạp theo mục tiêu:
+Choosing a loading mechanism by goal:
 
-| Cách nạp | Khi phù hợp | Giới hạn chính |
+| Loading Approach | When Suitable | Key Limitations |
 | --- | --- | --- |
-| Custom `ClassLoader#defineClass` | Muốn cô lập class identity của bản thử nghiệm, định nghĩa nhiều phiên bản cùng tên trong các loader khác nhau | Runtime package tách biệt; không chia sẻ package-private access với parent loader |
-| `MethodHandles.Lookup#defineClass` | Lớp mới cần cùng loader/package với lớp mốc và có thể cần package-private access | Cần lookup có quyền `PACKAGE`; class file phải cùng package với lookup class |
-| `MethodHandles.Lookup#defineHiddenClass` | Framework tạo implementation phụ trợ không cần được tra cứu bằng binary name thông thường | Cần full-privilege lookup, cùng package; trả về `Lookup` cho hidden class thay vì nạp một lớp thông thường |
+| Custom `ClassLoader#defineClass` | Wanting to isolate class identity of test variants, defining multiple versions with the same name in different loaders | Separate runtime package; does not share package-private access with the parent loader |
+| `MethodHandles.Lookup#defineClass` | New class needs the same loader/package as an anchor class and may require package-private access | Requires a lookup with `PACKAGE` access; class file must be in the same package as the lookup class |
+| `MethodHandles.Lookup#defineHiddenClass` | Frameworks generating auxiliary implementations that do not need to be looked up by ordinary binary name | Requires full-privilege lookup, same package; returns a `Lookup` for the hidden class rather than loading a normal named class |
 
-Hidden class phù hợp hơn cho runtime-generated implementation như proxy hoặc adapter nội bộ của framework. Với kiểm thử ứng dụng thông thường, custom class loader hoặc một JVM tiến trình riêng thường dễ quan sát và quản lý hơn.
+Hidden classes are better suited for runtime-generated implementations such as framework-internal proxies or adapters. For ordinary application testing, a custom class loader or a separate JVM process is usually easier to observe and manage.
 
-## 7. Chạy trong JVM tiến trình riêng khi cần gần môi trường triển khai
+## 7. Running in a Separate JVM Process When Closer to Deployment
 
-Class loader riêng hữu ích để kiểm tra nhiều biến thể lớp trong cùng JVM. Tuy nhiên, nếu cần xác minh startup, class path/module path, cấu hình hệ thống, native library hoặc tương thích giữa các JDK, hãy ghi byte array vào thư mục đầu ra riêng và chạy test harness bằng một tiến trình JVM khác.
+A custom class loader is handy for testing multiple class variants inside the same JVM. However, if you need to verify startup, classpath/module path, system configuration, native libraries, or cross-JDK compatibility, write the byte array to a separate output directory and run a test harness in another JVM process.
 
-Một cách tổ chức thư mục:
+One way to organize directories:
 
 ```text
 build/
-├── classes/              # class file gốc của test harness
-└── transformed-test/     # bytecode sau biến đổi
+├── classes/              # original classes of the test harness
+└── transformed-test/     # transformed bytecode
     └── demo/
         └── Greeter.class
 ```
 
-Ghi byte array bằng `Files.createDirectories(...)` và `Files.write(...)`, sau đó chạy test harness bằng `ProcessBuilder` với JDK và class path/module path cần kiểm tra. Không ghi đè class file trong thư mục build hoặc thư mục triển khai đang được dùng bởi tiến trình khác.
+Write the byte array using `Files.createDirectories(...)` and `Files.write(...)`, then run the test harness via `ProcessBuilder` with the JDK and classpath/module path to test. Do not overwrite class files in a build directory or deployment directory currently used by another process.
 
-Tiến trình riêng phù hợp khi:
+A separate process is appropriate when:
 
-- Cần chạy đúng JDK đích thay vì JDK đang chạy test suite.
-- Cần xác minh module descriptor, `exports`, `opens`, service binding hoặc thứ tự class path.
-- Muốn cô lập static state, system properties, shutdown hook và native state giữa các lần thử.
-- Muốn kiểm tra hành vi khi JVM khởi động, nạp class và thoát tiến trình.
+- You need to run the exact target JDK instead of the JDK executing the test suite.
+- You need to verify module descriptors, `exports`, `opens`, service bindings, or classpath ordering.
+- You want to isolate static state, system properties, shutdown hooks, and native state between runs.
+- You want to test behavior across JVM startup, class loading, and process exit.
 
-Với class file cần chạy trên JDK thấp hơn, hãy biên dịch và kiểm thử trên đúng JDK đó. Một JDK mới có thể parse được class file mới mà runtime cũ không thể nạp; việc parse thành công trên máy phát triển không chứng minh khả năng tương thích khi triển khai.
+For class files intended to run on a lower JDK, compile and test on that exact JDK. A newer JDK can parse newer class files that an older runtime cannot load; parsing successfully on a developer machine does not prove compatibility at deployment time.
 
-## 8. Phân biệt lỗi verify, lỗi load, lỗi link và lỗi chạy
+## 8. Distinguishing Verify, Load, Link, and Runtime Errors
 
-Các lỗi thường xuất hiện ở các giai đoạn khác nhau:
+Errors typically surface at different stages:
 
-| Giai đoạn | Ví dụ lỗi | Nguyên nhân thường gặp |
+| Stage | Error Examples | Common Causes |
 | --- | --- | --- |
-| Parse/verify | `IllegalArgumentException`, danh sách `VerifyError` | Class file sai định dạng, bytecode hoặc metadata không hợp lệ |
-| Define/load | `ClassFormatError`, `UnsupportedClassVersionError`, `NoClassDefFoundError` | Byte array không phải class file hợp lệ, major version quá mới, tên truyền vào không khớp hoặc thiếu dependency |
-| Link/access | `VerifyError`, `LinkageError`, `IllegalAccessError`, `NoSuchMethodError` | Stack map, class hierarchy, API hoặc quyền truy cập không tương thích |
-| Initialize | `ExceptionInInitializerError` | Static initializer ném exception |
-| Invoke | `InvocationTargetException` khi gọi reflection | Method đích ném exception; xem `getCause()` để biết lỗi gốc |
+| Parse/verify | `IllegalArgumentException`, list of `VerifyError` | Malformed class file, invalid bytecode or metadata |
+| Define/load | `ClassFormatError`, `UnsupportedClassVersionError`, `NoClassDefFoundError` | Byte array is not a valid class file, major version is too new, supplied name mismatches, or missing dependency |
+| Link/access | `VerifyError`, `LinkageError`, `IllegalAccessError`, `NoSuchMethodError` | Incompatible stack maps, class hierarchy, APIs, or access permissions |
+| Initialize | `ExceptionInInitializerError` | Static initializer throws an exception |
+| Invoke | `InvocationTargetException` via reflection | Target method throws an exception; inspect `getCause()` for the root error |
 
-Không gom mọi lỗi thành một thông báo "class file không hợp lệ". Hãy ghi lại tên lớp, JDK, class loader, giai đoạn thất bại và nguyên nhân gốc để khoanh vùng chính xác.
+Do not lump every error into a single "invalid class file" message. Log the class name, JDK, class loader, failing stage, and root cause to isolate the problem accurately.
 
-## 9. Những giới hạn và lưu ý bảo mật
+## 9. Limitations and Security Considerations
 
-- **Class loader không phải sandbox bảo mật.** Class được nạp bằng loader riêng vẫn chạy với quyền của tiến trình JVM và có thể truy cập tài nguyên mà tiến trình có quyền sử dụng. Không chạy bytecode không tin cậy trong cùng JVM chỉ vì đã dùng custom class loader.
-- Với bytecode do người dùng hoặc hệ thống bên ngoài cung cấp, hãy chạy trong tiến trình/container riêng với quyền hệ điều hành tối thiểu, giới hạn CPU/bộ nhớ/thời gian, giới hạn filesystem và network phù hợp.
-- `ClassFile.verify()` không chứng minh logic an toàn, không kiểm tra mọi side effect và không thay thế kiểm thử chức năng.
-- Class loader mới làm thay đổi class identity. Tránh ép kiểu trực tiếp giữa hai phiên bản cùng tên nhưng do loader khác nhau định nghĩa; trao đổi qua interface hoặc DTO được nạp từ loader cha chung.
-- Không định nghĩa lớp trong package `java.*`. Với `defineClass`, tên nhị phân truyền vào phải khớp với tên trong class file.
-- Nếu lớp cần package-private access với lớp khác, phải đặt chúng trong cùng runtime package (cùng package và defining loader), hoặc dùng `Lookup#defineClass` với quyền thích hợp.
-- Đừng nhầm linking với initialization: `resolveClass()` liên kết lớp; constructor hoặc lần sử dụng chủ động đầu tiên mới kích hoạt khởi tạo theo quy tắc JVM.
+- **A class loader is not a security sandbox.** A class loaded by a custom loader still executes with the privileges of the JVM process and can access resources the process is permitted to use. Do not run untrusted bytecode inside the same JVM merely because you used a custom class loader.
+- For bytecode supplied by users or external systems, execute it inside a separate process or container with minimal OS privileges, CPU/memory/time limits, and appropriate filesystem and network restrictions.
+- `ClassFile.verify()` does not prove logic is safe, does not check all side effects, and does not replace functional testing.
+- A new class loader changes class identity. Avoid direct casts between two versions with the same name defined by different loaders; communicate through interfaces or DTOs loaded by a shared parent loader.
+- Do not define classes in the `java.*` package. With `defineClass`, the supplied binary name must match the name inside the class file.
+- If a class requires package-private access to another class, place them in the same runtime package (same package and defining loader), or use `Lookup#defineClass` with appropriate privileges.
+- Do not confuse linking with initialization: `resolveClass()` links the class; constructor invocation or the first active use triggers initialization under JVM rules.
 
-## 10. Checklist kiểm thử kết quả biến đổi
+## 10. Checklist for Testing Transformation Results
 
-- [ ] Byte array được tạo bởi transform mong muốn và có kích thước hợp lý.
-- [ ] `ClassFile.verify(bytes)` không trả lỗi.
-- [ ] Tên nhị phân truyền cho `defineClass` khớp `this_class`.
-- [ ] JDK đích hỗ trợ major/minor version của class file.
-- [ ] Tất cả dependency có thể được tìm thấy bởi class loader và module layer.
-- [ ] Lớp được định nghĩa trong loader phù hợp với yêu cầu về class identity và package access.
-- [ ] Constructor/static initializer chạy đúng và không gây side effect ngoài ý muốn.
-- [ ] Các method đã biến đổi trả kết quả mong đợi và xử lý exception đúng hợp đồng.
-- [ ] Có test cho đường chạy thành công, đầu vào biên, dependency thiếu và lỗi runtime.
-- [ ] Bytecode không tin cậy được thực thi trong môi trường tiến trình/container cách ly.
+- [ ] The byte array is produced by the intended transform and has a reasonable size.
+- [ ] `ClassFile.verify(bytes)` returns no errors.
+- [ ] The binary name passed to `defineClass` matches `this_class`.
+- [ ] The target JDK supports the class file's major/minor version.
+- [ ] All dependencies can be located by the class loader and module layer.
+- [ ] The class is defined in a loader matching class-identity and package-access requirements.
+- [ ] Constructors and static initializers run properly without unintended side effects.
+- [ ] Transformed methods return expected results and handle exceptions according to contract.
+- [ ] Tests cover happy paths, boundary inputs, missing dependencies, and runtime failures.
+- [ ] Untrusted bytecode is executed in an isolated process/container environment.
 
-## Tài liệu tham khảo
+## References
 
-- [ClassFile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html): `transformClass`, `verify` và các tùy chọn xử lý class file.
-- [ClassTransform — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassTransform.html): `ACCEPT_ALL` và các phép biến đổi class.
-- [ClassLoader — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ClassLoader.html): `defineClass`, `loadClass`, `resolveClass` và mô hình delegation.
-- [MethodHandles.Lookup — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineClass`, `defineHiddenClass` và điều kiện lookup access.
-- [JEP 484: Class-File API](https://openjdk.org/jeps/484): API chính thức từ Java 24 để parse, generate và transform class file.
+- [ClassFile — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassFile.html): `transformClass`, `verify`, and class file processing options.
+- [ClassTransform — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/classfile/ClassTransform.html): `ACCEPT_ALL` and class transformations.
+- [ClassLoader — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/ClassLoader.html): `defineClass`, `loadClass`, `resolveClass`, and the delegation model.
+- [MethodHandles.Lookup — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineClass`, `defineHiddenClass`, and lookup access conditions.
+- [JEP 484: Class-File API](https://openjdk.org/jeps/484): official API since Java 24 to parse, generate, and transform class files.

@@ -1,43 +1,43 @@
-# Mở SocketChannel UNIX và kết nối tới endpoint cục bộ
+# Opening a UNIX SocketChannel and Connecting to a Local Endpoint
 
-Java 16 bổ sung hỗ trợ Unix-domain socket vào **SocketChannel** và **ServerSocketChannel** thông qua JEP 380. Ở phía client, **SocketChannel** mở kết nối tới một endpoint cục bộ được định danh bằng **UnixDomainSocketAddress**. Sau khi kết nối, ứng dụng dùng các thao tác NIO quen thuộc như **read(ByteBuffer)**, **write(ByteBuffer)** và **close()** để trao đổi byte.
+Java 16 added Unix-domain socket support to **SocketChannel** and **ServerSocketChannel** through JEP 380. On the client side, **SocketChannel** opens a connection to a local endpoint identified by a **UnixDomainSocketAddress**. Once connected, the application uses familiar NIO operations such as **read(ByteBuffer)**, **write(ByteBuffer)**, and **close()** to exchange bytes.
 
-Có hai cách mở client channel thường dùng: gọi **SocketChannel.open(address)** để mở và kết nối trong một bước, hoặc gọi **SocketChannel.open(StandardProtocolFamily.UNIX)** rồi chủ động gọi **connect(address)**. Cách thứ hai cần thiết khi muốn điều khiển non-blocking connect bằng **Selector**. Bài học này tập trung vào client-side flow, dữ liệu dạng stream, xử lý partial read/write, trạng thái kết nối và các khác biệt của Unix-domain socket so với TCP socket.
+There are two common ways to open a client channel: calling **SocketChannel.open(address)** to open and connect in one step, or calling **SocketChannel.open(StandardProtocolFamily.UNIX)** and then explicitly calling **connect(address)**. The second approach is required when you want to drive a non-blocking connect using a **Selector**. This lesson focuses on the client-side flow, stream-oriented data, partial read/write handling, connection states, and differences between Unix-domain sockets and TCP sockets.
 
-## 1. SocketChannel UNIX dùng để làm gì?
+## 1. What Is a UNIX SocketChannel Used For?
 
-**SocketChannel** là selectable channel cho socket hướng stream. Với Unix-domain socket, channel giao tiếp với một tiến trình khác trên cùng host thông qua pathname trong filesystem.
+**SocketChannel** is a selectable channel for stream-oriented sockets. With Unix-domain sockets, the channel communicates with another process on the same host via a pathname in the filesystem.
 
-Ví dụ server đang lắng nghe tại:
+For example, a server is listening at:
 
 ~~~text
 /run/order-service/orders.sock
 ~~~
 
-Client tạo **UnixDomainSocketAddress** từ pathname đó và kết nối tới server. Không có IP address hay TCP port trong địa chỉ này.
+The client creates a **UnixDomainSocketAddress** from that pathname and connects to the server. There is no IP address or TCP port in this address.
 
-Unix-domain socket phù hợp khi hai tiến trình cần trao đổi dữ liệu cục bộ, chẳng hạn:
+Unix-domain sockets are suitable when two processes need to exchange data locally, such as:
 
-- Ứng dụng Java giao tiếp với một service agent trên cùng máy.
-- Web server giao tiếp với application server trong cùng host.
-- Các tiến trình trong những container chia sẻ một volume chứa socket file.
-- Client nội bộ gọi một daemon mà không cần mở endpoint TCP ra mạng.
+- A Java application communicating with a service agent on the same machine.
+- A web server communicating with an application server on the same host.
+- Processes in containers sharing a volume that contains the socket file.
+- An internal client calling a daemon without exposing a TCP endpoint on the network.
 
-Unix-domain socket là IPC trên cùng host. Nếu client và server ở hai máy khác nhau, cần một transport qua mạng như TCP.
+Unix-domain sockets are same-host IPC. If the client and server reside on two different machines, a network transport such as TCP is required.
 
-## 2. Chọn đúng cách mở SocketChannel
+## 2. Choosing the Right Way to Open SocketChannel
 
-Có ba cách mở channel cần phân biệt:
+Three ways of opening a channel must be distinguished:
 
-| Cách gọi | Protocol family | Trạng thái sau khi mở |
+| Call | Protocol family | State after opening |
 | --- | --- | --- |
-| **SocketChannel.open()** | Internet protocol socket mặc định | Open, chưa kết nối |
-| **SocketChannel.open(StandardProtocolFamily.UNIX)** | Unix-domain socket | Open, chưa kết nối |
-| **SocketChannel.open(SocketAddress)** với UnixDomainSocketAddress | JVM suy ra UNIX | Đã kết nối nếu lời gọi thành công |
+| **SocketChannel.open()** | Default Internet protocol socket | Open, not connected |
+| **SocketChannel.open(StandardProtocolFamily.UNIX)** | Unix-domain socket | Open, not connected |
+| **SocketChannel.open(SocketAddress)** with UnixDomainSocketAddress | JVM infers UNIX | Connected if the call succeeds |
 
-Không dùng **SocketChannel.open()** rồi truyền Unix-domain address vào **connect()**. No-argument factory mở Internet protocol socket. Muốn mở channel UNIX, hãy chỉ rõ family hoặc dùng convenience factory nhận trực tiếp địa chỉ Unix.
+Do not call **SocketChannel.open()** and then pass a Unix-domain address to **connect()**. The no-argument factory opens an Internet protocol socket. To open a UNIX channel, specify the family explicitly or use the convenience factory that accepts a Unix address directly.
 
-### Cách ngắn: mở và kết nối trong một bước
+### Short form: open and connect in one step
 
 ~~~java
 import java.io.IOException;
@@ -54,11 +54,11 @@ try (SocketChannel client = SocketChannel.open(address)) {
 }
 ~~~
 
-Khi tham số là **UnixDomainSocketAddress**, **SocketChannel.open(address)** hoạt động như mở channel với **StandardProtocolFamily.UNIX**, sau đó gọi **connect(address)**. Nếu lời gọi trả về thành công, channel đã kết nối.
+When the argument is a **UnixDomainSocketAddress**, **SocketChannel.open(address)** behaves as opening a channel with **StandardProtocolFamily.UNIX** followed by calling **connect(address)**. If the call returns successfully, the channel is connected.
 
-Đây là cách gọn và phù hợp với client blocking đơn giản.
+This is a concise approach suitable for simple blocking clients.
 
-### Cách tường minh: mở family rồi connect
+### Explicit form: open family then connect
 
 ~~~java
 SocketChannel client =
@@ -67,19 +67,19 @@ SocketChannel client =
 client.connect(address);
 ~~~
 
-Cách này hữu ích khi cần:
+This approach is useful when you need to:
 
-- Bind local address trước khi connect.
-- Chọn blocking hoặc non-blocking mode.
-- Điều khiển connect qua Selector.
-- Kiểm tra trạng thái pending bằng **isConnectionPending()**.
-- Hoàn tất kết nối bằng **finishConnect()**.
+- Bind a local address before connecting.
+- Choose blocking or non-blocking mode.
+- Drive connect via a Selector.
+- Check pending status with **isConnectionPending()**.
+- Complete the connection with **finishConnect()**.
 
-Với channel mới, mặc định là blocking mode. Nếu giữ chế độ này, **connect(address)** chờ đến khi kết nối thành công hoặc thất bại.
+A new channel defaults to blocking mode. If kept in this mode, **connect(address)** waits until the connection succeeds or fails.
 
-## 3. Tạo địa chỉ và kết nối tới server
+## 3. Creating an Address and Connecting to the Server
 
-Địa chỉ remote được tạo bằng **UnixDomainSocketAddress.of(Path)** hoặc **of(String)**:
+The remote address is created via **UnixDomainSocketAddress.of(Path)** or **of(String)**:
 
 ~~~java
 Path socketPath = Path.of("/run/order-service/orders.sock");
@@ -92,9 +92,9 @@ try (SocketChannel client = SocketChannel.open(remote)) {
 }
 ~~~
 
-**getRemoteAddress()** trả về địa chỉ Unix-domain của server khi channel đã kết nối. Nếu channel chưa kết nối, kết quả là **null**.
+**getRemoteAddress()** returns the server's Unix-domain address once the channel is connected. If the channel is not connected, the result is **null**.
 
-Có thể xác nhận trạng thái bằng:
+You can confirm status with:
 
 ~~~java
 if (client.isConnected()) {
@@ -102,25 +102,25 @@ if (client.isConnected()) {
 }
 ~~~
 
-Việc tạo address chỉ chuyển pathname thành đối tượng địa chỉ. Nó không kiểm tra server đang chạy, socket file có tồn tại hay quyền truy cập có phù hợp. Các điều kiện đó được kiểm tra khi thực hiện connect.
+Creating an address merely converts a pathname into an address object. It does not check whether a server is running, whether the socket file exists, or whether permissions are valid. Those conditions are checked when performing `connect`.
 
-Nếu endpoint không tồn tại, server chưa bind hoặc hệ điều hành từ chối kết nối, **connect()** có thể ném **IOException**. Chi tiết exception cụ thể phụ thuộc nền tảng và tình huống hệ điều hành trả về.
+If the endpoint does not exist, the server has not bound, or the OS denies the connection, **connect()** may throw **IOException**. The exact exception details depend on the platform and the condition returned by the operating system.
 
-## 4. Client có cần bind local address không?
+## 4. Does a Client Need to Bind a Local Address?
 
-Thông thường, client Unix-domain socket không cần tự bind một pathname local trước khi connect:
+Typically, a Unix-domain socket client does not need to bind a local pathname itself before connecting:
 
 ~~~java
 try (SocketChannel client = SocketChannel.open(remote)) {
-    // Client đã kết nối; local endpoint có thể là unnamed.
+    // Client is connected; the local endpoint can be unnamed.
 }
 ~~~
 
-Nếu channel UNIX được connect mà chưa gọi **bind()**, socket local được bind ngầm dưới dạng **unnamed socket**. Nó không có socket file tương ứng trong filesystem, nên không cần xóa local socket pathname sau khi đóng channel.
+If a UNIX channel connects without calling **bind()**, the local socket is implicitly bound as an **unnamed socket**. It has no corresponding socket file in the filesystem, so there is no local socket pathname to delete after closing the channel.
 
-Gọi **bind(null)** cho client cũng tạo một unnamed socket. Đây không phải cách để yêu cầu hệ điều hành tạo một pathname có thể công bố cho peer.
+Calling **bind(null)** on a client also creates an unnamed socket. This is not a way to ask the OS to create a pathname that can be advertised to a peer.
 
-Chỉ bind client vào một pathname riêng khi giao thức hoặc ứng dụng thật sự cần một local endpoint có tên:
+Bind the client to a specific pathname only when the protocol or application genuinely requires a named local endpoint:
 
 ~~~java
 Path localPath = Path.of("/run/order-client/client-01.sock");
@@ -131,19 +131,19 @@ try (SocketChannel client =
     client.bind(UnixDomainSocketAddress.of(localPath));
     client.connect(remote);
 
-    // Giao tiếp qua channel.
+    // Communicate over the channel.
 }
 ~~~
 
-Khi client bind vào pathname cụ thể, hệ điều hành tạo socket file. File này có thể tồn tại sau khi channel đóng và phải được cleanup theo ownership. Không xóa file chỉ dựa trên việc nó đang tồn tại; xác minh instance sở hữu đã dừng trước.
+When a client binds to a specific pathname, the OS creates a socket file. That file can persist after the channel closes and must be cleaned up according to ownership. Do not delete the file solely because it exists; verify the owning instance has stopped first.
 
-Trong đa số ứng dụng client, unnamed local socket là đủ và giảm công việc quản lý file.
+In most client applications, an unnamed local socket is sufficient and avoids extra file management.
 
-## 5. Đọc và ghi dữ liệu bằng ByteBuffer
+## 5. Reading and Writing Data with ByteBuffer
 
-Sau khi kết nối, dùng **write(ByteBuffer)** để gửi byte và **read(ByteBuffer)** để nhận byte.
+Once connected, use **write(ByteBuffer)** to send bytes and **read(ByteBuffer)** to receive bytes.
 
-Ví dụ gửi một thông điệp UTF-8:
+Example sending a UTF-8 message:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -157,11 +157,11 @@ while (outgoing.hasRemaining()) {
 }
 ~~~
 
-**ByteBuffer.wrap()** tạo buffer bao quanh mảng byte. Sau khi write, position của buffer tăng theo số byte đã được ghi.
+**ByteBuffer.wrap()** creates a buffer backed by the byte array. After a write, the buffer's position advances by the number of bytes written.
 
-Không giả định một lần **write()** luôn ghi hết toàn bộ buffer. Socket channel có thể chỉ ghi được một phần dữ liệu. Vòng lặp tiếp tục cho đến khi buffer không còn byte chưa gửi.
+Do not assume a single **write()** always writes the entire buffer. A socket channel may write only part of the data. The loop continues until the buffer has no unsent bytes remaining.
 
-Đọc dữ liệu:
+Reading data:
 
 ~~~java
 ByteBuffer incoming = ByteBuffer.allocate(4096);
@@ -171,57 +171,57 @@ int bytesRead = client.read(incoming);
 if (bytesRead > 0) {
     incoming.flip();
 
-    // Xử lý các byte từ position đến limit.
+    // Process bytes from position to limit.
 }
 ~~~
 
-Sau khi đọc, buffer ở chế độ ghi. Gọi **flip()** để chuyển sang chế độ đọc phần byte vừa nhận. Khi xử lý xong và muốn dùng lại buffer, gọi **clear()**.
+After reading, the buffer is in write mode. Call **flip()** to switch to reading the bytes just received. When done processing and wanting to reuse the buffer, call **clear()**.
 
-## 6. Hiểu đúng kết quả của read() và write()
+## 6. Understanding the Return Values of read() and write()
 
-Các phương thức channel làm việc với byte stream, vì vậy kết quả có ý nghĩa cụ thể:
+Channel methods operate on a byte stream, so their return values have specific meanings:
 
-| Kết quả | **read(ByteBuffer)** | **write(ByteBuffer)** |
+| Return value | **read(ByteBuffer)** | **write(ByteBuffer)** |
 | --- | --- | --- |
-| Số dương | Đã đọc số byte tương ứng | Đã ghi số byte tương ứng |
-| **0** | Không đọc được byte ở lần gọi đó, hoặc buffer đích không còn chỗ | Không ghi được byte ở lần gọi đó, hoặc buffer nguồn rỗng |
-| **-1** | Peer đã đóng output stream, báo end-of-stream | Không dùng -1 cho write |
+| Positive number | Read that many bytes | Wrote that many bytes |
+| **0** | No bytes read on that call, or destination buffer has no remaining space | No bytes written on that call, or source buffer is empty |
+| **-1** | Peer closed its output stream, indicating end-of-stream | -1 is not used for write |
 
-Trong blocking mode, read thường chờ khi chưa có dữ liệu. Trong non-blocking mode, read có thể trả về 0 nếu hiện chưa có byte để đọc.
+In blocking mode, `read` normally waits when no data is available. In non-blocking mode, `read` can return 0 if no bytes are currently available to read.
 
-Một lần read không tương ứng với một message. Nếu client gửi 100 byte, server có thể đọc thành nhiều lần; ngược lại, nhiều lần write có thể được nhận trong một lần read. Ứng dụng phải tự định nghĩa framing cho giao thức.
+One read does not correspond to one message. If a client sends 100 bytes, the server might read them across multiple calls; conversely, multiple writes might be received in a single read. The application must define framing for the protocol.
 
-## 7. Stream không giữ ranh giới message
+## 7. Streams Do Not Preserve Message Boundaries
 
-Unix-domain socket channel là stream-oriented. Nó truyền chuỗi byte liên tục, không tự thêm ranh giới message.
+Unix-domain socket channels are stream-oriented. They transmit a continuous stream of bytes without automatically adding message boundaries.
 
-Ví dụ client gọi:
+For example, the client calls:
 
 ~~~java
 client.write(ByteBuffer.wrap("ABC".getBytes(StandardCharsets.UTF_8)));
 client.write(ByteBuffer.wrap("DEF".getBytes(StandardCharsets.UTF_8)));
 ~~~
 
-Server có thể đọc thành:
+The server may read:
 
-- Một lần đọc nhận **ABCDEF**.
-- Hai lần đọc lần lượt nhận **ABC** và **DEF**.
-- Nhiều lần đọc nhỏ hơn, tùy buffer, scheduler và implementation.
+- One read receiving **ABCDEF**.
+- Two reads receiving **ABC** and **DEF** respectively.
+- Several smaller reads, depending on buffers, the scheduler, and the implementation.
 
-Không dựa vào số lần gọi write để xác định message boundary. Chọn một framing strategy, ví dụ:
+Do not rely on the number of `write` calls to determine message boundaries. Pick a framing strategy, such as:
 
-| Cách framing | Cách hoạt động | Phù hợp khi |
+| Framing approach | How it works | Suitable when |
 | --- | --- | --- |
-| Fixed-length | Mỗi message có độ dài cố định | Bản tin có cấu trúc kích thước cố định |
-| Delimiter | Kết thúc message bằng ký tự phân cách đã quy ước | Text protocol, line-based command |
-| Length-prefix | Gửi độ dài trước payload | Binary protocol hoặc payload có kích thước thay đổi |
-| EOF | Đóng output để báo hết dữ liệu | Trao đổi một chiều đơn giản, một request trên connection |
+| Fixed-length | Every message has a fixed length | Fixed-size structured records |
+| Delimiter | Ends messages with an agreed delimiter character | Text protocols, line-based commands |
+| Length-prefix | Sends length before the payload | Binary protocols or variable-sized payloads |
+| EOF | Closes output to signal end of data | Simple one-way exchange, one request per connection |
 
-Với giao thức request/response lâu dài, length-prefix hoặc delimiter thường rõ ràng hơn việc dùng EOF làm ranh giới duy nhất.
+For long-lived request/response protocols, length-prefix or delimiters are usually clearer than using EOF as the sole boundary.
 
-## 8. Ví dụ client gửi request và đọc response đến EOF
+## 8. Example Client Sending a Request and Reading Response Until EOF
 
-Ví dụ sau tương thích Java 16 và giả định server echo ở bài học trước: server nhận byte, gửi lại byte tương ứng và đóng output khi client kết thúc output.
+The example below is Java 16 compatible and assumes the echo server from the previous lesson: the server receives bytes, echoes back the corresponding bytes, and closes output when the client closes its output.
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -247,7 +247,7 @@ public class UnixEchoClient {
                 client.write(outgoing);
             }
 
-            // Báo server rằng client không gửi thêm byte nào.
+            // Signal to the server that the client will send no more bytes.
             client.shutdownOutput();
 
             ByteArrayOutputStream response = new ByteArrayOutputStream();
@@ -271,48 +271,48 @@ public class UnixEchoClient {
 }
 ~~~
 
-Các bước chính:
+Main steps:
 
-1. Tạo Unix-domain address từ socket path của server.
-2. Mở channel và kết nối bằng **SocketChannel.open(address)**.
-3. Chuyển request thành byte UTF-8.
-4. Ghi hết buffer; không giả định một lần write ghi hết.
-5. Gọi **shutdownOutput()** để báo server rằng client đã gửi xong.
-6. Đọc response cho tới khi nhận **-1**.
-7. Chuyển byte response về String UTF-8.
-8. Đóng channel bằng try-with-resources.
+1. Create a Unix-domain address from the server's socket path.
+2. Open the channel and connect via **SocketChannel.open(address)**.
+3. Convert the request into UTF-8 bytes.
+4. Write the entire buffer; do not assume one write sends everything.
+5. Call **shutdownOutput()** to signal to the server that the client has finished sending.
+6. Read the response until **-1** is received.
+7. Convert the response bytes back to a UTF-8 String.
+8. Close the channel via try-with-resources.
 
-Ví dụ này dùng EOF làm tín hiệu kết thúc request và response. Không dùng nguyên mẫu này cho giao thức nhiều request trên một connection nếu server không có framing riêng.
+This example uses EOF as the signal for the end of both request and response. Do not use this exact pattern for multi-request protocols over a single connection unless the server has separate framing.
 
-## 9. Half-close với shutdownOutput() và shutdownInput()
+## 9. Half-Close with shutdownOutput() and shutdownInput()
 
-**SocketChannel** hỗ trợ đóng riêng một chiều của kết nối:
+**SocketChannel** supports closing a single direction of the connection:
 
-- **shutdownOutput()** ngừng gửi dữ liệu. Những lần write sau đó sẽ ném **ClosedChannelException**.
-- **shutdownInput()** ngừng nhận dữ liệu; những lần read sau đó trả về **-1**.
-- **close()** đóng toàn bộ channel và giải phóng tài nguyên.
+- **shutdownOutput()** stops sending data. Subsequent write calls throw **ClosedChannelException**.
+- **shutdownInput()** stops receiving data; subsequent read calls return **-1**.
+- **close()** closes the entire channel and releases resources.
 
-Half-close hữu ích khi client muốn báo rằng request đã gửi xong nhưng vẫn cần đọc response. Đây là cách làm trong ví dụ echo client ở trên.
+Half-close is useful when a client wants to signal that it has finished sending the request while still needing to read the response. That is how the echo client example above works.
 
-Không gọi **shutdownOutput()** trước khi gửi hết request. Khi đã shutdown output, channel không thể gửi thêm byte qua chiều đó.
+Do not call **shutdownOutput()** before finishing writing the request. Once output is shut down, the channel cannot send any more bytes in that direction.
 
-Nếu giao thức có nhiều request/response trên cùng connection, thường không dùng EOF để phân định từng message; hãy dùng length-prefix, delimiter hoặc protocol framing riêng.
+If a protocol carries multiple requests/responses on the same connection, EOF is typically not used to delimit individual messages; use length-prefix, delimiter, or dedicated protocol framing.
 
-## 10. Kết nối non-blocking với Selector
+## 10. Non-Blocking Connect with Selector
 
-Với client cần xử lý nhiều kết nối hoặc không muốn thread bị chặn trong lúc connect, có thể dùng non-blocking mode.
+For clients that handle multiple connections or must not block a thread while connecting, non-blocking mode can be used.
 
-Quy trình:
+Procedure:
 
-1. Mở channel với **StandardProtocolFamily.UNIX**.
-2. Gọi **configureBlocking(false)**.
-3. Gọi **connect(remote)**.
-4. Nếu connect trả về true, kết nối đã hoàn tất ngay.
-5. Nếu trả về false, đăng ký **SelectionKey.OP_CONNECT**.
-6. Khi Selector báo connectable, gọi **finishConnect()**.
-7. Khi finishConnect trả về true, chuyển interest sang **OP_READ** hoặc xử lý dữ liệu theo giao thức.
+1. Open the channel with **StandardProtocolFamily.UNIX**.
+2. Call **configureBlocking(false)**.
+3. Call **connect(remote)**.
+4. If connect returns true, the connection completed immediately.
+5. If it returns false, register **SelectionKey.OP_CONNECT**.
+6. When Selector reports connectable, call **finishConnect()**.
+7. When finishConnect returns true, switch interest to **OP_READ** or handle data per protocol.
 
-Ví dụ khởi tạo:
+Initialization example:
 
 ~~~java
 import java.io.IOException;
@@ -342,7 +342,7 @@ if (client.connect(remote)) {
 }
 ~~~
 
-Trong vòng lặp Selector:
+Inside the Selector loop:
 
 ~~~java
 while (true) {
@@ -363,39 +363,39 @@ while (true) {
         }
 
         if (key.isReadable()) {
-            // Đọc dữ liệu không blocking vào ByteBuffer.
+            // Read data non-blockingly into a ByteBuffer.
         }
     }
 }
 ~~~
 
-Đây là khung minh họa connect và chuyển sang trạng thái đọc. Ứng dụng hoàn chỉnh cần xử lý lỗi connect, đóng channel và key, quản lý buffer cũng như ghi dữ liệu khi có output pending.
+This skeleton illustrates connecting and transitioning to the readable state. A complete application must handle connect errors, close channels and keys, manage buffers, and write data when outbound data is pending.
 
-Không giả định non-blocking connect luôn trả về false. Với kết nối local, nó có thể hoàn tất ngay và trả về true. Nếu đã kết nối ngay, không cần chờ **OP_CONNECT**.
+Do not assume non-blocking connect always returns false. For local connections, it may complete immediately and return true. If already connected immediately, there is no need to wait for **OP_CONNECT**.
 
-### Tránh đăng ký OP_WRITE liên tục
+### Avoid Keeping OP_WRITE Registered Continuously
 
-Socket thường sẵn sàng ghi trong phần lớn thời gian. Nếu đăng ký **OP_WRITE** liên tục, Selector có thể đánh thức vòng lặp thường xuyên dù ứng dụng không có dữ liệu cần gửi.
+A socket is normally writable most of the time. If **OP_WRITE** is registered continuously, the Selector can wake up the loop repeatedly even when the application has no data to send.
 
-Chỉ thêm **OP_WRITE** khi còn dữ liệu pending trong outbound buffer. Khi ghi hết buffer, bỏ **OP_WRITE** khỏi interest set. Đây là nguyên tắc quan trọng để tránh busy loop trong NIO server/client.
+Add **OP_WRITE** only while pending data remains in the outbound buffer. Once the buffer is drained, remove **OP_WRITE** from the interest set. This is an essential rule for avoiding busy loops in NIO servers/clients.
 
-## 11. Các trạng thái kết nối cần theo dõi
+## 11. Connection States to Monitor
 
-SocketChannel cung cấp các phương thức kiểm tra trạng thái:
+SocketChannel provides state-inspection methods:
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| **isOpen()** | Channel còn mở hay đã đóng |
-| **isConnected()** | Socket đang mở và đã kết nối |
-| **isConnectionPending()** | Đã bắt đầu non-blocking connect nhưng chưa hoàn tất |
-| **getLocalAddress()** | Địa chỉ local nếu channel đã bind |
-| **getRemoteAddress()** | Địa chỉ remote nếu channel đã kết nối |
+| **isOpen()** | Whether the channel is still open or closed |
+| **isConnected()** | Socket is open and connected |
+| **isConnectionPending()** | Non-blocking connect has started and not yet finished |
+| **getLocalAddress()** | Local address if the channel is bound |
+| **getRemoteAddress()** | Remote address if the channel is connected |
 
-Ví dụ:
+Example:
 
 ~~~java
 if (client.isConnectionPending()) {
-    // Connect đang chờ hoàn tất.
+    // Connect is waiting to complete.
 }
 
 if (client.isConnected()) {
@@ -403,22 +403,22 @@ if (client.isConnected()) {
 }
 ~~~
 
-Không dùng **isConnected()** như một bảo đảm rằng peer sẽ còn sống trong lần read/write tiếp theo. Peer có thể đóng kết nối ngay sau khi trạng thái được kiểm tra. Cần xử lý EOF và IOException trong thao tác I/O thật.
+Do not use **isConnected()** as a guarantee that the peer will still be alive on the next read/write. The peer can close the connection right after the state is checked. Handle EOF and IOException during actual I/O operations.
 
-## 12. Socket options hỗ trợ cho UNIX SocketChannel
+## 12. Supported Socket Options for UNIX SocketChannel
 
-Socket option được cấu hình bằng **setOption()**. Danh sách chuẩn cho Unix-domain SocketChannel khác với Internet SocketChannel.
+Socket options are configured via **setOption()**. The standard list for Unix-domain SocketChannel differs from Internet SocketChannel.
 
-| Option | UNIX SocketChannel | Ý nghĩa |
+| Option | UNIX SocketChannel | Meaning |
 | --- | --- | --- |
-| **SO_SNDBUF** | Có | Kích thước send buffer |
-| **SO_RCVBUF** | Có | Kích thước receive buffer |
-| **SO_LINGER** | Có, khi channel ở blocking mode | Cách close xử lý dữ liệu chưa gửi |
-| **TCP_NODELAY** | Không được liệt kê | Thuộc TCP |
-| **SO_KEEPALIVE** | Không được liệt kê | Thuộc Internet socket |
-| **SO_REUSEADDR** | Không được liệt kê | Không giả định có semantics như TCP |
+| **SO_SNDBUF** | Yes | Send buffer size |
+| **SO_RCVBUF** | Yes | Receive buffer size |
+| **SO_LINGER** | Yes, when channel is in blocking mode | How close handles unsent data |
+| **TCP_NODELAY** | Not listed | Belongs to TCP |
+| **SO_KEEPALIVE** | Not listed | Belongs to Internet sockets |
+| **SO_REUSEADDR** | Not listed | Do not assume TCP-like semantics |
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.net.StandardSocketOptions;
@@ -427,82 +427,82 @@ client.setOption(StandardSocketOptions.SO_SNDBUF, 64 * 1024);
 client.setOption(StandardSocketOptions.SO_RCVBUF, 64 * 1024);
 ~~~
 
-Giá trị được hệ điều hành áp dụng có thể khác giá trị yêu cầu. Một số implementation có thể hỗ trợ option riêng; hãy kiểm tra **supportedOptions()** trên channel thực tế trước khi cấu hình.
+The value applied by the OS may differ from the requested value. Some implementations may support extra options; check **supportedOptions()** on the actual channel before configuring.
 
-Không dùng **TCP_NODELAY** cho Unix-domain socket. UDS không chạy trên TCP nên không có thuật toán Nagle để tắt.
+Do not use **TCP_NODELAY** for Unix-domain sockets. UDS does not run over TCP, so there is no Nagle's algorithm to disable.
 
-## 13. SocketChannel UNIX không có Socket adapter
+## 13. UNIX SocketChannel Has No Socket Adapter
 
-Với Internet protocol socket, **SocketChannel.socket()** có thể trả về đối tượng **java.net.Socket** tương ứng. Với Unix-domain socket, phương thức này ném **UnsupportedOperationException** vì **Socket** gắn với mô hình địa chỉ Internet.
+For Internet protocol sockets, **SocketChannel.socket()** can return a corresponding **java.net.Socket** object. For Unix-domain sockets, this method throws **UnsupportedOperationException** because **Socket** is tied to the Internet addressing model.
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ~~~java
 SocketChannel client =
     SocketChannel.open(StandardProtocolFamily.UNIX);
 
-// Không dùng client.socket() cho Unix-domain socket.
+// Do not use client.socket() for Unix-domain sockets.
 ~~~
 
-Hãy dùng trực tiếp API NIO:
+Use the NIO API directly:
 
 - **connect(SocketAddress)**.
 - **read(ByteBuffer)**.
 - **write(ByteBuffer)**.
-- **shutdownInput()** và **shutdownOutput()**.
-- **getLocalAddress()** và **getRemoteAddress()**.
+- **shutdownInput()** and **shutdownOutput()**.
+- **getLocalAddress()** and **getRemoteAddress()**.
 - **close()**.
 
-Cũng không dùng **java.net.Socket** để thay thế SocketChannel UNIX. Java 16 chuẩn hóa hỗ trợ Unix-domain socket trong NIO channels; các lớp Socket/ServerSocket truyền thống không phải adapter cho loại socket này.
+Also do not try to use **java.net.Socket** in place of a UNIX SocketChannel. Java 16 standardized Unix-domain socket support in NIO channels; legacy Socket/ServerSocket classes are not adapters for this socket type.
 
-## 14. Thread safety và cách chia sẻ channel
+## 14. Thread Safety and Sharing Channels
 
-SocketChannel an toàn khi được sử dụng bởi nhiều thread đồng thời. Tuy nhiên, chỉ cho phép tối đa một thread đọc tại một thời điểm và tối đa một thread ghi tại một thời điểm.
+SocketChannel is safe for concurrent use by multiple threads. However, at most one thread may read at a time and at most one thread may write at a time.
 
-Có thể tổ chức một reader và một writer riêng trên cùng channel nếu giao thức cho phép. Không nên để nhiều thread cùng đọc một channel vì chúng sẽ cạnh tranh lấy byte từ cùng stream; ranh giới dữ liệu có thể bị chia giữa các thread ngoài ý muốn.
+You can structure one dedicated reader and one dedicated writer on the same channel if the protocol permits. Do not have multiple threads reading the same channel concurrently, as they will compete for bytes from the same stream; data boundaries could be split across threads unpredictably.
 
-Các lời gọi **connect()** và **finishConnect()** được đồng bộ với nhau. Nếu thread khác bắt đầu read/write trong lúc connect hoặc finishConnect đang chạy, thao tác đó sẽ chờ cho đến khi lời gọi kết nối hoàn tất.
+Calls to **connect()** and **finishConnect()** are synchronized with each other. If another thread starts read/write while connect or finishConnect is running, that operation blocks until the connection call completes.
 
-Trong ứng dụng nhiều request, thường nên có một owner cho trạng thái kết nối và outbound buffer. Nếu nhiều producer gửi dữ liệu, đưa message vào queue rồi để một writer tuần tự hóa và ghi ra channel.
+In multi-request applications, it is usually best to have a single owner for connection state and the outbound buffer. If multiple producers send data, enqueue messages and let one writer serialize and write them to the channel.
 
-## 15. Lỗi thường gặp khi mở và connect
+## 15. Common Errors When Opening and Connecting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| **UnsupportedOperationException** khi mở UNIX | Runtime hoặc provider không hỗ trợ protocol family | Kiểm tra runtime/nền tảng và chuẩn bị fallback |
-| **UnsupportedAddressTypeException** | Channel không phải UNIX hoặc address không tương thích | Dùng open(UNIX) hoặc open(UnixDomainSocketAddress) |
-| **NotYetConnectedException** khi read/write | Channel chưa kết nối | Hoàn tất connect trước I/O |
-| **ConnectionPendingException** | Đã có non-blocking connect đang chờ | Chờ OP_CONNECT và gọi finishConnect |
-| **NoConnectionPendingException** | Gọi finishConnect khi không có connect đang pending | Kiểm tra isConnectionPending và trình tự trạng thái |
-| **AlreadyConnectedException** | Gọi connect lần nữa trên channel đã kết nối | Tạo channel mới cho kết nối mới |
-| **IOException** khi connect | Server chưa chạy, pathname sai, quyền hoặc lỗi hệ điều hành | Kiểm tra endpoint và log lỗi gốc |
-| **read() trả -1** | Peer đã shutdown output hoặc đóng kết nối | Xử lý EOF theo protocol |
-| **write() chưa gửi hết buffer** | Socket buffer hoặc non-blocking mode chỉ chấp nhận một phần byte | Tiếp tục write phần buffer còn lại |
-| **read() trả 0** | Non-blocking channel hiện chưa có byte hoặc buffer đích đầy | Chờ OP_READ hoặc xử lý buffer |
-| **socket() ném UnsupportedOperationException** | Unix-domain channel không có Socket adapter | Dùng trực tiếp SocketChannel API |
+| **UnsupportedOperationException** when opening UNIX | Runtime or provider does not support the protocol family | Check runtime/platform and prepare fallback |
+| **UnsupportedAddressTypeException** | Channel is not UNIX or address is incompatible | Use open(UNIX) or open(UnixDomainSocketAddress) |
+| **NotYetConnectedException** on read/write | Channel is not connected | Complete connect before I/O |
+| **ConnectionPendingException** | A non-blocking connect is already pending | Wait for OP_CONNECT and call finishConnect |
+| **NoConnectionPendingException** | Calling finishConnect when no connect is pending | Check isConnectionPending and state sequence |
+| **AlreadyConnectedException** | Calling connect again on an already-connected channel | Create a new channel for a new connection |
+| **IOException** on connect | Server not running, wrong pathname, permissions, or OS error | Check endpoint and log original error |
+| **read() returns -1** | Peer shut down output or closed connection | Handle EOF per protocol |
+| **write() did not send entire buffer** | Socket buffer or non-blocking mode accepted only part of bytes | Continue writing remaining buffer bytes |
+| **read() returns 0** | Non-blocking channel has no bytes yet or destination buffer is full | Wait for OP_READ or process buffer |
+| **socket() throws UnsupportedOperationException** | Unix-domain channel has no Socket adapter | Use the SocketChannel API directly |
 
-## 16. Quy trình xây dựng client UNIX thực tế
+## 16. Practical Workflow for Building a UNIX Client
 
-1. Lấy socket pathname từ cấu hình của ứng dụng.
-2. Tạo **UnixDomainSocketAddress** bằng **of(Path)** hoặc **of(String)**.
-3. Dùng **SocketChannel.open(address)** nếu muốn connect blocking trong một bước.
-4. Dùng **open(StandardProtocolFamily.UNIX)** nếu cần bind local hoặc non-blocking connect.
-5. Kiểm tra **isConnected()** và **getRemoteAddress()** sau khi kết nối.
-6. Gửi byte qua ByteBuffer và xử lý partial write.
-7. Đọc byte cho tới khi nhận đủ frame theo protocol, không giả định một read là một message.
-8. Dùng **shutdownOutput()** nếu protocol dùng EOF để kết thúc request.
-9. Dùng Selector với **OP_CONNECT**, **OP_READ** và **OP_WRITE** khi xây dựng client non-blocking.
-10. Xử lý EOF, IOException, close và trạng thái reconnect rõ ràng.
-11. Chỉ bind local pathname khi có yêu cầu; nếu đã bind tên, cleanup socket file theo ownership.
-12. Kiểm thử trên đúng hệ điều hành và JDK triển khai.
+1. Obtain the socket pathname from application configuration.
+2. Create **UnixDomainSocketAddress** using **of(Path)** or **of(String)**.
+3. Use **SocketChannel.open(address)** if you want a blocking connect in one step.
+4. Use **open(StandardProtocolFamily.UNIX)** if you need local binding or non-blocking connect.
+5. Check **isConnected()** and **getRemoteAddress()** after connecting.
+6. Send bytes via ByteBuffer and handle partial writes.
+7. Read bytes until a full frame is received per protocol, never assuming one read is one message.
+8. Use **shutdownOutput()** if the protocol uses EOF to terminate requests.
+9. Use Selector with **OP_CONNECT**, **OP_READ**, and **OP_WRITE** when building a non-blocking client.
+10. Handle EOF, IOException, close, and reconnect states explicitly.
+11. Bind a local pathname only when required; if a named path was bound, clean up the socket file by ownership.
+12. Test on the exact deployment OS and JDK.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Để kết nối Unix-domain endpoint trong Java 16 trở lên, có thể dùng **SocketChannel.open(UnixDomainSocketAddress)** cho client blocking đơn giản. Nếu cần điều khiển trạng thái, hãy mở bằng **SocketChannel.open(StandardProtocolFamily.UNIX)** rồi gọi **connect()**. Non-blocking client cần theo dõi **OP_CONNECT** và gọi **finishConnect()** trước khi đọc hoặc ghi.
+To connect to a Unix-domain endpoint in Java 16 or later, you can use **SocketChannel.open(UnixDomainSocketAddress)** for a simple blocking client. If state control is needed, open with **SocketChannel.open(StandardProtocolFamily.UNIX)** and call **connect()**. Non-blocking clients must monitor **OP_CONNECT** and call **finishConnect()** before reading or writing.
 
-Sau khi kết nối, dữ liệu được trao đổi dưới dạng byte stream qua ByteBuffer. Một lần read/write không tương ứng một message; cần framing rõ ràng và phải xử lý partial write, EOF cùng trạng thái buffer. Client thường không cần bind local pathname vì kết nối ngầm dùng unnamed socket. Hãy dùng đúng socket options được hỗ trợ cho UNIX, không gọi Socket adapter và quản lý channel theo một owner rõ ràng trong ứng dụng đồng thời.
+Once connected, data is exchanged as a byte stream via ByteBuffer. A single read/write does not correspond to a single message; explicit framing is required, along with handling partial writes, EOF, and buffer states. Clients typically do not need to bind a local pathname because connecting implicitly uses an unnamed socket. Use only socket options supported for UNIX, avoid the Socket adapter, and manage channel ownership clearly in concurrent applications.
 
-## Tài liệu tham khảo
+## References
 
 - [SocketChannel — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/SocketChannel.html)
 - [SocketChannel — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/nio/channels/SocketChannel.html)
@@ -511,4 +511,3 @@ Sau khi kết nối, dữ liệu được trao đổi dưới dạng byte stream
 - [ByteChannel — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/ByteChannel.html)
 - [StandardSocketOptions — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/net/StandardSocketOptions.html)
 - [Selector — Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/nio/channels/Selector.html)
-

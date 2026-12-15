@@ -1,12 +1,12 @@
-# Kiểm thử thất bại một phần, hủy và rò rỉ tác vụ
+# Testing Partial Failure, Cancellation, and Task Leaks
 
-Khi một công việc được chia thành nhiều tác vụ chạy đồng thời, lỗi ở một tác vụ có thể khiến kết quả của cả nhóm không còn hợp lệ. Nếu những tác vụ còn lại tiếp tục chạy sau khi caller đã trả lỗi hoặc trả kết quả, chúng có thể giữ tài nguyên, ghi dữ liệu muộn hoặc tiếp tục sử dụng context đã hết vòng đời.
+When a unit of work is split into multiple concurrently running tasks, a failure in one task can render the entire group's result invalid. If the remaining tasks keep running after the caller has returned an error or a result, they can hold onto resources, perform late writes, or continue using a context whose lifetime has already ended.
 
-Structured Concurrency giải quyết nhóm vấn đề này bằng cách coi các tác vụ con là một đơn vị công việc có chủ sở hữu và vòng đời rõ ràng. Tuy nhiên, cần phân biệt trạng thái API theo JDK: **JDK 27 là bản GA mới nhất và StructuredTaskScope vẫn là preview lần thứ bảy theo JEP 533**. JEP 543 đã được tích hợp vào nhánh JDK 28 để chuẩn hóa API, nhưng JDK 28 hiện vẫn là Early Access, chưa phải bản GA. JDK 25 vẫn là bản LTS mới nhất.
+Structured Concurrency solves this class of problems by treating subtasks as a single unit of work with an explicit owner and lifecycle. However, it is important to distinguish API status by JDK version: **JDK 27 is the latest GA release and `StructuredTaskScope` is still in its seventh preview under JEP 533**. JEP 543 has been integrated into the JDK 28 branch to standardize the API, but JDK 28 is currently still Early Access, not yet a GA release. JDK 25 remains the latest LTS release.
 
-Bài này dùng API của JDK 27 để minh họa các chính sách lỗi, kết quả một phần, hủy và timeout; các ví dụ đó cần bật preview trên JDK 27. Phần cuối có lựa chọn ổn định cho JDK GA hiện tại bằng ExecutorService và virtual threads.
+This article uses the JDK 27 API to illustrate failure policies, partial results, cancellation, and timeouts; those examples require enabling preview on JDK 27. The final section provides a stable option for current GA JDKs using `ExecutorService` and virtual threads.
 
-Các đoạn mã là ví dụ độc lập để đặt trong một lớp Java; những kiểu như User, Order, Permissions và các hàm fetch... là thành phần do ứng dụng định nghĩa. Các import dùng chung cho những ví dụ dưới đây:
+Code snippets are standalone examples meant to be placed in a Java class; types such as `User`, `Order`, `Permissions`, and `fetch...` methods are application-defined components. Shared imports for the examples below:
 
     import java.io.IOException;
     import java.time.Duration;
@@ -26,54 +26,54 @@ Các đoạn mã là ví dụ độc lập để đặt trong một lớp Java; 
     import java.util.concurrent.atomic.AtomicBoolean;
     import static java.util.concurrent.StructuredTaskScope.Subtask.State;
 
-Các import StructuredTaskScope và Subtask ở trên chỉ dành cho những ví dụ preview trên JDK 27. Khi chỉ biên dịch ví dụ ExecutorService ở mục 10 trên JDK GA, hãy bỏ các import preview này; phần còn lại của danh sách import là API ổn định.
+The `StructuredTaskScope` and `Subtask` imports above are only for the preview examples on JDK 27. When compiling only the `ExecutorService` example in section 10 on a GA JDK, remove these preview imports; the rest of the import list consists of stable APIs.
 
-## 1. Vì sao lỗi một tác vụ có thể làm rò rỉ các tác vụ còn lại?
+## 1. Why Can One Task's Failure Leak the Remaining Tasks?
 
-Giả sử một request cần gọi ba dịch vụ độc lập:
+Suppose a request needs to call three independent services:
 
     Request
        |
-       +---- Task A: lấy thông tin người dùng
+       +---- Task A: fetch user information
        |
-       +---- Task B: lấy danh sách đơn hàng
+       +---- Task B: fetch order list
        |
-       +---- Task C: lấy quyền truy cập
+       +---- Task C: fetch permissions
        |
        v
-    Ghép kết quả thành Profile
+    Combine results into Profile
 
-Nếu Task A thất bại, kết quả tổng hợp có thể không còn dùng được. Nhưng Task B và Task C có thể vẫn đang:
+If Task A fails, the combined result may no longer be usable. Yet Task B and Task C may still be:
 
-- Chờ phản hồi mạng hoặc chờ connection pool.
-- Giữ socket, file handle, buffer hoặc transaction.
-- Tính toán trên dữ liệu mà caller đã bỏ.
-- Ghi log, cập nhật cache hoặc ghi database sau khi request đã kết thúc.
-- Giữ tham chiếu tới request context, dữ liệu lớn hoặc tài nguyên đã được đóng.
+- Waiting on network responses or waiting on a connection pool.
+- Holding sockets, file handles, buffers, or transactions.
+- Computing over data the caller has already discarded.
+- Writing logs, updating caches, or writing to a database after the request has ended.
+- Retaining references to the request context, large data structures, or already-closed resources.
 
-Đây là dạng **orphan task**: tác vụ được khởi chạy bởi một công việc nhưng tiếp tục tồn tại sau khi công việc cha đã kết thúc hoặc đã quyết định bỏ kết quả của nó.
+This is a form of **orphan task**: a task launched by an operation that continues existing after the parent operation has finished or decided to discard its result.
 
-Một cách triển khai dùng thread hoặc executor không quản lý vòng đời có thể trông như sau:
+An implementation using threads or an executor without lifecycle management might look like this:
 
     void handleRequest() {
         executor.submit(this::fetchUser);
         executor.submit(this::fetchOrders);
         executor.submit(this::fetchPermissions);
 
-        // Phương thức có thể trả về khi các tác vụ vẫn đang chạy.
+        // The method may return while tasks are still running.
     }
 
-Đoạn mã trên không giữ Future, không có điểm chờ chung và không có quy tắc hủy khi một tác vụ thất bại. Caller cũng không biết khi nào các tác vụ con thực sự dừng.
+The snippet above keeps no `Future` handles, has no shared wait point, and has no cancellation rule when a task fails. The caller also has no way to know when the subtasks actually stop.
 
-## 2. Vòng đời của một StructuredTaskScope
+## 2. Lifecycle of a StructuredTaskScope
 
-StructuredTaskScope gom các tác vụ liên quan vào một phạm vi:
+`StructuredTaskScope` groups related tasks into a scope:
 
-1. Thread chủ sở hữu mở scope.
-2. Chủ sở hữu gọi fork(...) để bắt đầu các tác vụ con.
-3. Các tác vụ chạy đồng thời, mặc định trên virtual thread.
-4. Chủ sở hữu gọi join() để nhận kết quả hoặc lỗi theo chính sách Joiner.
-5. Scope bị đóng; các tác vụ còn chạy được hủy và thread chủ sở hữu chờ chúng kết thúc.
+1. The owning thread opens the scope.
+2. The owner calls `fork(...)` to start subtasks.
+3. Subtasks run concurrently, by default on virtual threads.
+4. The owner calls `join()` to receive results or errors according to the `Joiner` policy.
+5. The scope is closed; still-running tasks are cancelled and the owning thread waits for them to finish.
 
     Owner thread
         |
@@ -90,57 +90,57 @@ StructuredTaskScope gom các tác vụ liên quan vào một phạm vi:
         v
        join()
         |
-        +---- tất cả thành công -> xử lý kết quả
+        +---- all succeed -> process results
         |
-        +---- lỗi/điều kiện hủy -> hủy tác vụ còn chạy
+        +---- failure/cancel condition -> cancel running tasks
         |
         v
        close()
         |
-        +---- chờ mọi thread con thực sự kết thúc
+        +---- wait for every child thread to actually terminate
         v
-    Owner tiếp tục bên ngoài scope
+    Owner continues outside the scope
 
-Ranh giới quan trọng là **close() không chỉ gửi tín hiệu hủy rồi trả về ngay**. Nó chờ các thread do scope tạo ra kết thúc. Vì vậy, tác vụ con phải phản hồi interruption; nếu tác vụ bị kẹt trong lời gọi không thể ngắt hoặc bỏ qua interruption, close() có thể chờ vô hạn.
+The crucial boundary is that **`close()` does not merely send a cancellation signal and return immediately**. It waits for threads created by the scope to terminate. Therefore, subtasks must respond to interruption; if a task is stuck in an uninterruptible call or ignores interruption, `close()` can wait indefinitely.
 
-Các thao tác quản lý scope tuân theo cấu trúc và owner:
+Scope management operations follow structural and ownership rules:
 
-- Chỉ thread đã mở scope mới được gọi fork(), join() và close().
-- Không gọi fork() sau khi đã gọi join().
-- Sau khi fork ít nhất một tác vụ, owner phải gọi join() để lấy outcome. Nếu join() bị interrupt, có thể gọi lại; nếu rời khối try mà chưa từng gọi join(), scope sẽ bị hủy và close() chờ các tác vụ dừng trước khi báo lỗi sử dụng sai cấu trúc.
-- Scope lồng nhau phải được đóng theo thứ tự ngược với thứ tự mở; tác vụ con không được giữ scope sau khi phạm vi cha kết thúc.
+- Only the thread that opened the scope may call `fork()`, `join()`, and `close()`.
+- Do not call `fork()` after calling `join()`.
+- After forking at least one task, the owner must call `join()` to obtain the outcome. If `join()` is interrupted, it can be called again; if exiting the `try` block without ever calling `join()`, the scope will be cancelled and `close()` will wait for tasks to stop before reporting a structural misuse error.
+- Nested scopes must be closed in the reverse order in which they were opened; a subtask must not retain a scope after the parent scope has ended.
 
-Đặt scope trong try-with-resources giúp bảo đảm close() luôn được gọi khi có exception hoặc return sớm.
+Placing the scope inside `try-with-resources` ensures `close()` is always called on exceptions or early returns.
 
-## 3. Trạng thái API: JDK 27 preview và JDK 28 đang hoàn thiện
+## 3. API Status: JDK 27 Preview and JDK 28 Finalization
 
-| JDK | JEP | Trạng thái |
+| JDK | JEP | Status |
 |---|---|---|
-| Java 19 | JEP 428 | Incubator lần đầu |
-| Java 20 | JEP 437 | Incubator lần hai |
-| Java 21 | JEP 453 | Preview lần đầu |
-| Java 22 | JEP 462 | Preview lần hai |
-| Java 23 | JEP 480 | Preview lần ba |
-| Java 24 | JEP 499 | Preview lần bốn |
-| Java 25 | JEP 505 | Preview lần năm |
-| Java 26 | JEP 525 | Preview lần sáu |
-| Java 27 | JEP 533 | Preview lần bảy, bản GA mới nhất |
-| Java 28 | JEP 543 | API đã được tích hợp để chuẩn hóa; JDK 28 vẫn là Early Access tại thời điểm viết bài |
+| Java 19 | JEP 428 | First Incubator |
+| Java 20 | JEP 437 | Second Incubator |
+| Java 21 | JEP 453 | First Preview |
+| Java 22 | JEP 462 | Second Preview |
+| Java 23 | JEP 480 | Third Preview |
+| Java 24 | JEP 499 | Fourth Preview |
+| Java 25 | JEP 505 | Fifth Preview |
+| Java 26 | JEP 525 | Sixth Preview |
+| Java 27 | JEP 533 | Seventh Preview, latest GA release |
+| Java 28 | JEP 543 | API integrated for standardization; JDK 28 is still Early Access at the time of writing |
 
-JEP 543 hoàn thiện API dựa trên preview thứ bảy mà không thay đổi hợp đồng API. JDK 28 được lên lịch GA vào tháng 3/2027; khi bản GA phát hành, mã tương ứng sẽ không cần preview flag. Không nên xem JDK 28 Early Access là bản phát hành GA hoặc dùng nó làm chuẩn triển khai production trước khi quy trình phát hành của tổ chức chấp thuận.
+JEP 543 finalizes the API based on the seventh preview without changing the API contract. JDK 28 is scheduled for GA in March 2027; when the GA release ships, corresponding code will no longer need preview flags. Do not treat JDK 28 Early Access as a GA release or use it as a production deployment standard before your organization's release process approves it.
 
-JDK 27 yêu cầu bật preview khi biên dịch và chạy:
+JDK 27 requires enabling preview when compiling and running:
 
     javac --enable-preview --release 27 -d out src/Main.java
     java --enable-preview -cp out Main
 
-Với JDK 28 Early Access đã tích hợp JEP 543, API được chuẩn hóa và không cần --enable-preview. Với ứng dụng chỉ dùng JDK GA hiện tại, hãy dùng API đồng thời ổn định như ExecutorService cho đến khi phiên bản JDK mục tiêu phát hành StructuredTaskScope chính thức.
+With JDK 28 Early Access integrating JEP 543, the API is standardized and does not need `--enable-preview`. For applications using only current GA JDKs, use stable concurrency APIs like `ExecutorService` until the target JDK version ships `StructuredTaskScope` officially.
 
-## 4. Chính sách mặc định: một tác vụ lỗi thì hủy các tác vụ còn lại
+## 4. Default Policy: When One Task Fails, Cancel the Remaining Tasks
 
-Trong JDK 27, mở scope bằng **StructuredTaskScope.open()** sẽ dùng chính sách mặc định: chờ các tác vụ thành công hoặc dừng khi có tác vụ thất bại. Khi một tác vụ lỗi, scope bị hủy và join() ném **ExecutionException** với lỗi của tác vụ thất bại làm cause.
+In JDK 27, opening a scope with **`StructuredTaskScope.open()`** uses the default policy: wait for tasks to succeed or stop when a task fails. When one task errors, the scope is cancelled and `join()` throws **`ExecutionException`** with the failed task's error as its cause.
 
-Ví dụ:
+Example:
 
     record Profile(User user, List<Order> orders, Permissions permissions) {}
 
@@ -160,18 +160,18 @@ Ví dụ:
         }
     }
 
-Nếu một tác vụ thất bại:
+If one task fails:
 
-- Scope chuyển sang trạng thái hủy.
-- Những tác vụ chưa hoàn thành bị interrupt.
-- join() kết thúc bằng ExecutionException.
-- close() chờ các thread con thực sự kết thúc trước khi caller rời khối try.
+- The scope transitions to the cancelled state.
+- Incomplete tasks are interrupted.
+- `join()` terminates with `ExecutionException`.
+- `close()` waits for child threads to actually terminate before the caller leaves the `try` block.
 
-Không gọi get() để đọc kết quả trước khi join() hoàn tất. Sau join(), get() chỉ hợp lệ cho subtask ở trạng thái SUCCESS. Với subtask FAILED, đọc exception(); với UNAVAILABLE, không đọc kết quả hoặc exception.
+Do not call `get()` to read results before `join()` completes. After `join()`, `get()` is only valid for subtasks in the `SUCCESS` state. For `FAILED` subtasks, read `exception()`; for `UNAVAILABLE`, do not read results or exceptions.
 
-### Xử lý exception ở ranh giới request
+### Handling Exceptions at Request Boundaries
 
-Lỗi từ join() được bọc trong ExecutionException. Ứng dụng thường nên phân loại cause tại ranh giới nghiệp vụ:
+Errors from `join()` are wrapped in `ExecutionException`. Applications should usually classify the cause at business boundaries:
 
     try {
         return loadProfile(userId);
@@ -183,15 +183,15 @@ Lỗi từ join() được bọc trong ExecutionException. Ứng dụng thườn
         throw new RequestCancelledException(e);
     }
 
-Khi thread chủ sở hữu bị interrupt trong lúc join(), hãy giữ nguyên ý nghĩa hủy bằng cách khôi phục interrupt flag nếu exception không được truyền tiếp. Không bắt InterruptedException rồi tiếp tục xử lý như thể request vẫn bình thường.
+When the owning thread is interrupted during `join()`, preserve the cancellation intent by restoring the interrupt flag if the exception is not propagated. Do not catch `InterruptedException` and continue processing as if the request were still normal.
 
-JDK 27 dùng ExecutionException cho các Joiner dựng sẵn. Đừng sao chép ví dụ từ preview cũ đang bắt FailedException; kiểu exception và chữ ký Joiner đã thay đổi trong các vòng preview sau.
+JDK 27 uses `ExecutionException` for built-in Joiners. Do not copy examples from older previews that catch `FailedException`; exception types and Joiner signatures changed in later preview rounds.
 
-## 5. Giữ kết quả thành công một phần khi một tác vụ thất bại
+## 5. Retaining Partial Successful Results When One Task Fails
 
-Không phải công việc nào cũng yêu cầu tất cả tác vụ thành công. Ví dụ, màn hình tổng quan có thể hiển thị dữ liệu từ hai dịch vụ đã phản hồi, đồng thời đánh dấu dịch vụ thứ ba bị lỗi.
+Not every operation requires all tasks to succeed. For example, a dashboard screen might display data from two services that responded while marking the third service as failed.
 
-JDK 27 có **Joiner.allUntil(predicate)**. Joiner này trả về danh sách Subtask khi tất cả tác vụ hoàn thành hoặc khi predicate đúng với một subtask đã hoàn thành. Nếu predicate phát hiện lỗi, scope bị hủy; các tác vụ chưa kịp hoàn thành có thể có trạng thái UNAVAILABLE.
+JDK 27 provides **`Joiner.allUntil(predicate)`**. This Joiner returns the list of `Subtask` handles when all tasks finish or when the predicate evaluates to true for a completed subtask. If the predicate detects an error, the scope is cancelled; tasks that did not finish in time may be in the `UNAVAILABLE` state.
 
     static List<Subtask<String>> fetchPartialResults()
             throws InterruptedException {
@@ -207,7 +207,7 @@ JDK 27 có **Joiner.allUntil(predicate)**. Joiner này trả về danh sách Sub
         }
     }
 
-Sau khi join(), xử lý từng trạng thái:
+After `join()`, handle each state:
 
     for (var subtask : subtasks) {
         if (subtask.state() == State.SUCCESS) {
@@ -219,47 +219,47 @@ Sau khi join(), xử lý từng trạng thái:
         }
     }
 
-| Trạng thái | Ý nghĩa | Cách xử lý |
+| State | Meaning | Handling |
 |---|---|---|
-| SUCCESS | Tác vụ hoàn tất và có kết quả | Đọc bằng get() |
-| FAILED | Tác vụ kết thúc bằng exception hoặc error | Đọc bằng exception() |
-| UNAVAILABLE | Kết quả chưa có, hoặc tác vụ hoàn tất sau khi scope đã hủy | Không gọi get() hoặc exception() |
+| SUCCESS | Task completed and has a result | Read via `get()` |
+| FAILED | Task terminated with an exception or error | Read via `exception()` |
+| UNAVAILABLE | Result not yet available, or task completed after scope was cancelled | Do not call `get()` or `exception()` |
 
-UNAVAILABLE không có nghĩa là tác vụ đã thất bại. Nó có thể chưa hoàn tất khi Joiner quyết định hủy scope, hoặc hoàn tất sau thời điểm hủy. Scope vẫn chờ thread con dừng trong close().
+`UNAVAILABLE` does not mean the task failed. It may not have finished when the Joiner decided to cancel the scope, or it may have finished after the cancellation point. The scope still waits for child threads to stop inside `close()`.
 
-Nếu cần thu thập mọi kết quả thành công và thất bại mà không hủy khi có lỗi, có thể dùng:
+If you need to collect all successes and failures without cancelling on error, you can use:
 
     var joiner = StructuredTaskScope.Joiner.<String>allUntil(
             subtask -> false);
 
-Predicate luôn trả false nên Joiner đợi các tác vụ hoàn tất; nếu có timeout được cấu hình, các tác vụ còn lại có thể ở trạng thái UNAVAILABLE. Đây là lựa chọn phù hợp khi các nguồn dữ liệu độc lập và lỗi của một nguồn không cần hủy các nguồn còn lại.
+The predicate always returns `false`, so the Joiner waits for tasks to finish; if a timeout is configured, remaining tasks may end up in the `UNAVAILABLE` state. This is suitable when data sources are independent and one source's failure does not require cancelling the others.
 
-### Chọn Joiner theo yêu cầu nghiệp vụ
+### Choosing a Joiner by Business Requirement
 
-| Nhu cầu | Joiner |
+| Requirement | Joiner |
 |---|---|
-| Mọi tác vụ phải thành công; một lỗi thì hủy phần còn lại và ném exception | allSuccessfulOrThrow() |
-| Chỉ cần một kết quả thành công đầu tiên; hủy các tác vụ còn lại | anySuccessfulOrThrow() |
-| Chờ mọi tác vụ thành công nhưng không cần danh sách kết quả từ join() | awaitAllSuccessfulOrThrow() |
-| Tự định nghĩa điều kiện hủy và nhận trạng thái các subtask | allUntil(predicate) |
+| All tasks must succeed; one error cancels the rest and throws an exception | `allSuccessfulOrThrow()` |
+| Only the first successful result is needed; cancel the remaining tasks | `anySuccessfulOrThrow()` |
+| Wait for all tasks to succeed without needing a result list from `join()` | `awaitAllSuccessfulOrThrow()` |
+| Define a custom cancellation condition and receive subtask states | `allUntil(predicate)` |
 
-Joiner là preview API trên JDK 27. Một Joiner tùy biến có thể nhận callback từ nhiều thread khi các subtask hoàn thành, vì vậy các phương thức callback phải thread-safe. Hãy giữ policy đơn giản; xử lý nghiệp vụ và trình bày lỗi ở code gọi join().
+`Joiner` is a preview API on JDK 27. A custom `Joiner` can receive callbacks from multiple threads as subtasks complete, so callback methods must be thread-safe. Keep policies simple; put business handling and error presentation in the code calling `join()`.
 
-Predicate truyền cho allUntil cũng được gọi từ thread hoàn tất subtask và có thể được gọi đồng thời. Nếu điều kiện hủy cần bộ đếm hoặc trạng thái dùng chung, hãy dùng AtomicInteger, cấu trúc concurrent hoặc cơ chế đồng bộ thích hợp; không cập nhật biến mutable thông thường từ predicate.
+The predicate passed to `allUntil` is also invoked from the thread completing a subtask and can be invoked concurrently. If the cancellation condition needs a counter or shared state, use `AtomicInteger`, concurrent structures, or proper synchronization; do not mutate plain mutable variables from the predicate.
 
-## 6. Hủy các tác vụ còn lại và phản hồi interruption
+## 6. Cancelling Remaining Tasks and Responding to Interruption
 
-Hủy một StructuredTaskScope sẽ interrupt thread đang thực hiện các subtask chưa hoàn thành. Interruption là một tín hiệu yêu cầu tác vụ dừng; JVM không cưỡng bức kết thúc thread.
+Cancelling a `StructuredTaskScope` interrupts threads executing incomplete subtasks. Interruption is a signal requesting that a task stop; the JVM does not forcibly terminate threads.
 
-Một tác vụ hợp tác với hủy nên:
+A task cooperating with cancellation should:
 
-- Dùng API blocking có thể interrupt khi chờ.
-- Đưa timeout vào lời gọi I/O hoặc client mạng.
-- Dừng vòng lặp khi nhận interrupt.
-- Đóng tài nguyên trong finally hoặc try-with-resources.
-- Không tiếp tục ghi dữ liệu sau khi biết công việc đã bị hủy.
+- Use interruptible blocking APIs when waiting.
+- Include timeouts on I/O calls or network clients.
+- Exit loops when interrupted.
+- Close resources in `finally` or `try-with-resources`.
+- Avoid continuing to write data once it knows the work has been cancelled.
 
-Ví dụ với thao tác chờ có thể interrupt:
+Example with an interruptible waiting operation:
 
     static String waitForResult(CountDownLatch release)
             throws InterruptedException {
@@ -272,11 +272,11 @@ Ví dụ với thao tác chờ có thể interrupt:
         }
     }
 
-Để truyền interruption đúng cách, tác vụ ném lại InterruptedException. Nếu một API buộc phải bắt exception này, hãy khôi phục trạng thái interrupt bằng Thread.currentThread().interrupt() rồi thoát khỏi công việc. Không nên nuốt interruption và tiếp tục vòng lặp.
+To propagate interruption properly, the task rethrows `InterruptedException`. If an API forces catching this exception, restore the interrupt status with `Thread.currentThread().interrupt()` and then exit the work. Do not swallow interruption and continue looping.
 
-### Kiểm thử một lỗi làm hủy sibling task
+### Testing That a Failure Cancels a Sibling Task
 
-Có thể dùng CountDownLatch để bảo đảm tác vụ chờ đã bắt đầu trước khi tác vụ gây lỗi được fork:
+You can use `CountDownLatch` to guarantee that the waiting task has started before the failing task is forked:
 
     static void testFailureCancelsSibling()
             throws InterruptedException {
@@ -309,15 +309,15 @@ Có thể dùng CountDownLatch để bảo đảm tác vụ chờ đã bắt đ�
             }
         }
 
-        // close() đã chờ sibling kết thúc.
+        // close() has waited for the sibling to finish.
         assert siblingInterrupted.get();
     }
 
-Bài kiểm thử không phụ thuộc vào thời gian ngủ cố định. Latch điều phối thứ tự; tác vụ sibling chỉ kết thúc khi nhận interruption từ scope. Sau khối try, close() đã chờ thread con kết thúc nên có thể kiểm tra cờ siblingInterrupted.
+The test does not rely on fixed sleep durations. The latch coordinates ordering; the sibling task only terminates when it receives interruption from the scope. After the `try` block, `close()` has already waited for child threads to finish, so `siblingInterrupted` can be asserted safely.
 
-## 7. Timeout và giới hạn của việc hủy
+## 7. Timeouts and Limits of Cancellation
 
-JDK 27 preview cho phép cấu hình timeout khi mở scope:
+JDK 27 preview allows configuring a timeout when opening the scope:
 
     Duration timeout = Duration.ofSeconds(2);
 
@@ -338,40 +338,40 @@ JDK 27 preview cho phép cấu hình timeout khi mở scope:
         throw new ProfileLoadException(e.getCause());
     }
 
-Timeout bắt đầu khi scope được mở, không phải chỉ khi join() bắt đầu. Khi timeout hết hạn, scope bị hủy và join() với chính sách mặc định ném ExecutionException có cause là CancelledByTimeoutException.
+The timeout starts when the scope opens, not just when `join()` starts. When the timeout expires, the scope is cancelled and `join()` under the default policy throws `ExecutionException` with `CancelledByTimeoutException` as its cause.
 
-Timeout không phải lệnh kill thread. close() vẫn chờ các thread đã fork kết thúc. Nếu một tác vụ đang gọi thư viện native, I/O không hỗ trợ interrupt hoặc đang kẹt trong vòng lặp không kiểm tra trạng thái hủy, thời gian đóng scope có thể dài hơn timeout rất nhiều.
+A timeout is not a thread-kill command. `close()` still waits for forked threads to terminate. If a task is calling a native library, uninterruptible I/O, or stuck in a loop that never checks cancellation status, closing the scope can take much longer than the timeout.
 
-Do đó, cần kết hợp:
+Therefore, combine:
 
-- Timeout ở cấp scope để giới hạn thời gian chờ tổng thể.
-- Timeout riêng ở HTTP client, JDBC driver, socket hoặc API bên ngoài.
-- Interruption hợp tác trong mã xử lý nội bộ.
-- Cleanup có thể chạy nhiều lần an toàn và không tạo thêm tác vụ detached.
+- Scope-level timeout to bound overall wait time.
+- Individual timeouts on the HTTP client, JDBC driver, socket, or external API.
+- Cooperative interruption in internal processing code.
+- Cleanup that is idempotent and does not spawn additional detached tasks.
 
-## 8. Vì sao vẫn có thể rò rỉ công việc dù dùng StructuredTaskScope?
+## 8. Why Can Work Still Leak Even When Using StructuredTaskScope?
 
-StructuredTaskScope chỉ quản lý các thread mà chính scope tạo ra bằng fork(). Nó không tự động quản lý mọi công việc được khởi chạy gián tiếp.
+`StructuredTaskScope` only manages threads that the scope itself creates via `fork()`. It does not automatically manage every unit of work launched indirectly.
 
-| Nguyên nhân | Hệ quả | Cách khắc phục |
+| Cause | Consequence | Fix |
 |---|---|---|
-| Subtask tạo raw Thread hoặc virtual thread rồi trả về ngay | Thread đó không thuộc scope và có thể sống lâu hơn parent | Fork công việc vào scope hoặc mở scope lồng nhau |
-| Subtask submit tác vụ vào executor dùng chung rồi không giữ Future | Tác vụ có thể tiếp tục sau khi scope đóng | Quản lý Future và cancellation rõ ràng; tránh fire-and-forget |
-| Bắt InterruptedException rồi bỏ qua | Tác vụ không phản hồi hủy | Ném lại exception hoặc khôi phục interrupt rồi thoát |
-| Gọi API I/O không có timeout và không thể interrupt | close() có thể chờ vô hạn | Đặt timeout tại client/driver và dùng API có cơ chế hủy |
-| Không gọi join() sau khi fork | Scope bị đóng trong trạng thái sai quy trình | Luôn join sau khi fork; xử lý InterruptedException có chủ đích |
-| Dùng scope từ thread khác thread sở hữu | Vi phạm cấu trúc và có thể ném StructureViolationException | Chỉ owner thread gọi fork, join, close |
-| Task đã ghi side effect trước khi nhận hủy | Hủy không thể tự rollback dữ liệu đã ghi | Dùng transaction, idempotency key hoặc cơ chế bù trừ |
+| Subtask creates a raw `Thread` or virtual thread and returns immediately | That thread does not belong to the scope and can outlive the parent | Fork the work into the scope or open a nested scope |
+| Subtask submits work to a shared executor and discards the `Future` | The task may continue after the scope closes | Manage `Future` and cancellation explicitly; avoid fire-and-forget |
+| Catching `InterruptedException` and ignoring it | The task does not respond to cancellation | Rethrow the exception or restore interrupt and exit |
+| Calling an I/O API with no timeout and no interruption support | `close()` may wait indefinitely | Set timeouts on client/driver and use cancellable APIs |
+| Not calling `join()` after forking | Scope closes in an invalid protocol state | Always join after forking; handle `InterruptedException` intentionally |
+| Using the scope from a thread other than the owning thread | Structural violation and may throw `StructureViolationException` | Only the owner thread calls `fork`, `join`, `close` |
+| Task already wrote side effects before receiving cancellation | Cancellation cannot automatically roll back written data | Use transactions, idempotency keys, or compensating actions |
 
-StructuredTaskScope chỉ bảo đảm vòng đời cho các thread do scope trực tiếp tạo ra. Nó không tự động quản lý thread hoặc executor được tạo bên trong một subtask. Nếu subtask cần tạo công việc con, hãy dùng scope lồng nhau để vòng đời được lồng theo thứ tự; scope con phải đóng trước khi subtask cha kết thúc.
+`StructuredTaskScope` only guarantees lifetimes for threads directly created by the scope. It does not automatically manage threads or executors created inside a subtask. If a subtask needs to spawn child work, use a nested scope so lifetimes nest properly; the child scope must close before the parent subtask finishes.
 
-Không được hiểu bảo đảm của scope là mọi side effect sẽ tự biến mất khi cancellation xảy ra. Một tác vụ có thể hoàn tất ghi database ngay trước khi nhận interrupt; kết quả của nó có thể không còn được dùng nhưng dữ liệu bên ngoài đã thay đổi.
+Do not interpret the scope's guarantee as meaning all side effects vanish when cancellation occurs. A task may finish writing to a database right before receiving an interrupt; its return value may go unused, but external data has already changed.
 
-## 9. ScopedValue và context của tác vụ con
+## 9. ScopedValue and Subtask Context
 
-StructuredTaskScope có thể truyền binding ScopedValue từ owner sang các subtask được fork trong scope. Scope chụp các binding khi được mở; việc fork kiểm tra rằng binding hiện tại vẫn khớp với binding đã chụp. Cơ chế này ngăn parent khôi phục context trong khi subtask còn sử dụng nó.
+`StructuredTaskScope` can propagate `ScopedValue` bindings from the owner to subtasks forked inside the scope. The scope captures bindings when opened; forking checks that the current bindings still match the captured bindings. This mechanism prevents the parent from restoring context while a subtask is still using it.
 
-Điều này hữu ích cho request ID, tenant hoặc principal bất biến:
+This is useful for request IDs, tenants, or immutable principals:
 
     static Profile loadProfileWithContext(String requestId) throws Exception {
         return ScopedValue.where(REQUEST_ID, requestId).call(() -> {
@@ -384,13 +384,13 @@ StructuredTaskScope có thể truyền binding ScopedValue từ owner sang các 
         });
     }
 
-Nếu value được chia sẻ giữa các thread, object đó phải immutable hoặc mọi truy cập mutable phải được đồng bộ. ScopedValue bảo vệ vòng đời binding, không biến object mutable bên trong thành thread-safe.
+If a value is shared across threads, that object must be immutable or all mutable access must be synchronized. `ScopedValue` protects binding lifetimes; it does not make mutable objects inside them thread-safe.
 
-## 10. Lựa chọn ổn định khi chưa dùng được StructuredTaskScope
+## 10. Stable Alternative When StructuredTaskScope Cannot Be Used Yet
 
-Trên các JDK GA hiện tại trước khi JDK 28 phát hành, có thể dùng **ExecutorService** cùng **Future**. Virtual threads đã ổn định từ Java 21; ExecutorService hỗ trợ try-with-resources từ Java 19.
+On current GA JDKs prior to JDK 28's release, you can use **`ExecutorService`** together with **`Future`**. Virtual threads have been stable since Java 21; `ExecutorService` has supported `try-with-resources` since Java 19.
 
-Ví dụ sau phát hiện lỗi theo thứ tự hoàn thành, hủy các Future còn lại rồi đóng executor:
+The following example detects errors in completion order, cancels remaining `Future` instances, and then closes the executor:
 
     record IndexedResult<T>(int index, T value) {}
 
@@ -425,53 +425,53 @@ Ví dụ sau phát hiện lỗi theo thứ tự hoàn thành, hủy các Future 
         }
     }
 
-CompletionService giúp nhận kết quả theo thứ tự tác vụ hoàn thành, thay vì chờ Future đầu tiên trong danh sách. Khi một Future thất bại hoặc caller bị interrupt, mã gọi cancel(true) cho các Future còn lại.
+`CompletionService` lets you receive results in task completion order rather than waiting on the first `Future` in the list. When a `Future` fails or the caller is interrupted, the code calls `cancel(true)` on the remaining futures.
 
-ExecutorService.close() chờ các tác vụ kết thúc. cancel(true) gửi interruption đến tác vụ đang chạy nhưng không buộc chúng dừng. Nếu một Callable bỏ qua interrupt, close() vẫn có thể chờ lâu. Đây là phần trách nhiệm mà StructuredTaskScope cũng không thể loại bỏ: tác vụ phải hợp tác với cancellation.
+`ExecutorService.close()` waits for tasks to finish. `cancel(true)` sends interruption to running tasks but does not force them to stop. If a `Callable` ignores interrupts, `close()` can still wait for a long time. This is a responsibility that `StructuredTaskScope` also cannot eliminate: tasks must cooperate with cancellation.
 
-Ví dụ này dùng virtual-thread-per-task executor đã ổn định, nhưng caller vẫn phải tự quản lý danh sách Future, chính sách hủy và kết quả một phần. StructuredTaskScope gom các trách nhiệm đó vào một phạm vi có owner và Joiner.
+This example uses the stable virtual-thread-per-task executor, but the caller still has to manage the `Future` list, cancellation policy, and partial results manually. `StructuredTaskScope` consolidates those responsibilities into a scope with an owner and a `Joiner`.
 
-## 11. Kiểm thử để phát hiện tác vụ sót
+## 11. Testing to Detect Leaked Tasks
 
-Không chỉ kiểm tra kết quả trả về. Hãy kiểm tra cả trạng thái và vòng đời:
+Do not verify only return values. Verify states and lifecycles as well:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Tất cả tác vụ thành công | Kết quả đầy đủ và đúng thứ tự theo logic nghiệp vụ |
-| Một tác vụ thất bại | join() hoặc Joiner trả đúng outcome; sibling nhận tín hiệu hủy |
-| Hai tác vụ thất bại gần đồng thời | Không giả định thứ tự exception; ghi nhận lỗi theo chính sách |
-| Lỗi một phần được chấp nhận | SUCCESS được dùng; FAILED được ghi nhận; UNAVAILABLE không bị đọc như kết quả |
-| Timeout | Scope bị hủy, các tác vụ phản hồi interruption và không còn thread chạy sót |
-| Owner bị interrupt | Scope được đóng, caller giữ đúng interrupt semantics |
-| Task tạo công việc con | Công việc con nằm trong scope lồng nhau hoặc được quản lý riêng |
-| Task bị lỗi sau khi tạo side effect | Transaction hoặc cơ chế bù trừ giữ dữ liệu nhất quán |
+| All tasks succeed | Results are complete and ordered according to business logic |
+| One task fails | `join()` or `Joiner` returns the proper outcome; siblings receive cancellation signal |
+| Two tasks fail nearly simultaneously | Do not assume exception order; record failures according to policy |
+| Partial failures tolerated | `SUCCESS` is used; `FAILED` is recorded; `UNAVAILABLE` is not read as a result |
+| Timeout | Scope is cancelled, tasks respond to interruption, and no stray threads remain running |
+| Owner is interrupted | Scope is closed, caller preserves proper interrupt semantics |
+| Task spawns child work | Child work is inside a nested scope or managed separately |
+| Task fails after producing side effects | Transactions or compensating mechanisms keep data consistent |
 
-Ưu tiên CountDownLatch, Phaser hoặc các điểm đồng bộ rõ ràng để điều khiển thứ tự trong test. Tránh dùng Thread.sleep để phỏng đoán tác vụ nào đã chạy trước. Đặt timeout cho bài kiểm thử để phát hiện trường hợp close() chờ quá lâu, nhưng không dùng timeout test làm cách che giấu một task không hợp tác.
+Prefer `CountDownLatch`, `Phaser`, or explicit synchronization points to control ordering in tests. Avoid using `Thread.sleep` to guess which task ran first. Put timeouts on tests to catch cases where `close()` waits too long, without using test timeouts to mask an uncooperative task.
 
-Khi cần điều tra trong môi trường chạy, có thể đặt tên scope bằng cấu hình JDK 27 preview và quan sát thread dump. Scope hierarchy giúp xác định tác vụ nào thuộc request nào; nếu thread tiếp tục chạy sau khi owner đã thoát, hãy kiểm tra thread hoặc executor được tạo ngoài scope.
+When investigating in a runtime environment, you can name scopes using the JDK 27 preview configuration and inspect thread dumps. The scope hierarchy helps identify which task belongs to which request; if a thread keeps running after the owner has exited, inspect threads or executors created outside the scope.
 
-## 12. Quy tắc thiết kế
+## 12. Design Rules
 
-- Mở scope bằng try-with-resources và chỉ để owner thread gọi fork, join, close.
-- Fork các tác vụ có cùng vòng đời nghiệp vụ vào một scope.
-- Chọn Joiner theo chính sách thực tế: tất cả thành công, một kết quả thành công, hay giữ kết quả một phần.
-- Sau join(), chỉ đọc get() với SUCCESS và exception() với FAILED.
-- Xem UNAVAILABLE là kết quả không sẵn sàng, không phải exception.
-- Đặt timeout tổng thể và timeout ở từng I/O boundary.
-- Cho tác vụ phản hồi interruption; cleanup rồi thoát nhanh.
-- Không tạo thread hoặc executor detached bên trong subtask.
-- Không dựa vào cancellation để rollback side effect đã xảy ra.
-- Kiểm thử cả kết quả lẫn việc các tác vụ thực sự kết thúc.
+- Open scopes with `try-with-resources` and let only the owner thread call `fork`, `join`, and `close`.
+- Fork tasks sharing the same business lifecycle into one scope.
+- Choose a `Joiner` matching the real policy: all succeed, one successful result, or keep partial results.
+- After `join()`, only read `get()` for `SUCCESS` and `exception()` for `FAILED`.
+- Treat `UNAVAILABLE` as an unavailable outcome, not an exception.
+- Set an overall timeout and timeouts at each I/O boundary.
+- Have tasks respond to interruption; clean up and exit quickly.
+- Do not spawn detached threads or executors inside subtasks.
+- Do not rely on cancellation to roll back side effects that have already occurred.
+- Test both results and that tasks actually terminate.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-1. [JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533) — API preview mới nhất trong JDK 27.
-2. [JEP 543: Structured Concurrency](https://openjdk.org/jeps/543) — chuẩn hóa Structured Concurrency trong JDK 28.
-3. [OpenJDK review: Implement JEP 543](https://www.mail-archive.com/core-libs-dev%40openjdk.org/msg75715.html) — bỏ preview annotation và cập nhật since cho JDK 28.
-4. [Oracle Java SE 27 — StructuredTaskScope API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — open, fork, join, close, Joiner, timeout và cancellation.
-5. [Oracle Java SE 27 — StructuredTaskScope.Joiner](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html) — allSuccessfulOrThrow, anySuccessfulOrThrow, allUntil và custom policy.
-6. [Oracle Java SE 27 — StructuredTaskScope.Subtask](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html) — trạng thái SUCCESS, FAILED, UNAVAILABLE, get và exception.
-7. [Oracle JDK 27 — Structured Concurrency Guide](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html) — vòng đời scope, Joiner và cấu trúc tác vụ lồng nhau.
-8. [JEP 428](https://openjdk.org/jeps/428), [JEP 437](https://openjdk.org/jeps/437), [JEP 453](https://openjdk.org/jeps/453), [JEP 462](https://openjdk.org/jeps/462), [JEP 480](https://openjdk.org/jeps/480), [JEP 499](https://openjdk.org/jeps/499), [JEP 505](https://openjdk.org/jeps/505), [JEP 525](https://openjdk.org/jeps/525) — lịch sử incubator và preview.
-9. [Oracle Java SE 27 — ExecutorService API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html) — lifecycle và AutoCloseable của executor.
-10. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — mốc GA dự kiến của JDK 28 và trạng thái LTS.
+1. [JEP 533: Structured Concurrency (Seventh Preview)](https://openjdk.org/jeps/533) — latest preview API in JDK 27.
+2. [JEP 543: Structured Concurrency](https://openjdk.org/jeps/543) — standardizes Structured Concurrency in JDK 28.
+3. [OpenJDK review: Implement JEP 543](https://www.mail-archive.com/core-libs-dev%40openjdk.org/msg75715.html) — removes preview annotations and updates `@since` for JDK 28.
+4. [Oracle Java SE 27 — StructuredTaskScope API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.html) — `open`, `fork`, `join`, `close`, `Joiner`, timeouts, and cancellation.
+5. [Oracle Java SE 27 — StructuredTaskScope.Joiner](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Joiner.html) — `allSuccessfulOrThrow`, `anySuccessfulOrThrow`, `allUntil`, and custom policies.
+6. [Oracle Java SE 27 — StructuredTaskScope.Subtask](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/StructuredTaskScope.Subtask.html) — `SUCCESS`, `FAILED`, `UNAVAILABLE` states, `get`, and `exception`.
+7. [Oracle JDK 27 — Structured Concurrency Guide](https://docs.oracle.com/en/java/javase/27/core/structured-concurrency.html) — scope lifecycle, `Joiner`, and nested task structures.
+8. [JEP 428](https://openjdk.org/jeps/428), [JEP 437](https://openjdk.org/jeps/437), [JEP 453](https://openjdk.org/jeps/453), [JEP 462](https://openjdk.org/jeps/462), [JEP 480](https://openjdk.org/jeps/480), [JEP 499](https://openjdk.org/jeps/499), [JEP 505](https://openjdk.org/jeps/505), [JEP 525](https://openjdk.org/jeps/525) — incubator and preview history.
+9. [Oracle Java SE 27 — ExecutorService API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ExecutorService.html) — lifecycle and `AutoCloseable` of executors.
+10. [Oracle Java SE Support Roadmap](https://www.oracle.com/java/technologies/java-se-support-roadmap.html) — expected JDK 28 GA milestone and LTS status.

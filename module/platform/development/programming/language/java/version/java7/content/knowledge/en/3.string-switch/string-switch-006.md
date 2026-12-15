@@ -1,50 +1,50 @@
-# Java 7 — Nhóm nhãn, `break` và kiểm soát rơi qua nhánh trong `switch` với `String`
+# Java 7 — Label Grouping, `break`, and Controlling Fall-Through in `switch` with `String`
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Từ Java 7, `switch` có thể phân nhánh theo `String`. Cú pháp `switch` dạng dấu hai chấm (`case ...:`) **vẫn hợp lệ trên Java hiện đại**, nhưng có một đặc điểm rất quan trọng: sau khi khớp một nhãn `case`, luồng thực thi tiếp tục chạy những câu lệnh ở phía dưới **cho đến khi gặp `break`, `return`, `throw` hoặc kết thúc `switch`**, kể cả khi đi qua nhãn của `case` khác. Hiện tượng này gọi là **fall-through** (rơi qua nhánh).
+Since Java 7, `switch` can branch on `String`. Colon-style `switch` syntax (`case ...:`) **remains valid in modern Java**, yet has a crucial characteristic: after matching a `case` label, execution continues running the statements below **until hitting `break`, `return`, `throw`, or the end of the `switch`**, even as it passes other `case` labels. This behavior is called **fall-through**.
 
-Bài học tập trung vào ba kỹ năng đi cùng nhau:
+This lesson focuses on three skills that go together:
 
-1. **Nhóm nhãn:** cho nhiều giá trị `String` cùng chạy một khối lệnh mà không lặp code.
-2. **Đặt `break` đúng chỗ:** kết thúc nhánh sau khi đã xử lý, tránh vô tình chạy thêm nhánh bên dưới.
-3. **Kiểm soát fall-through:** nhận diện khi nào rơi qua nhánh là lỗi, khi nào được chủ ý và cách chọn cú pháp hiện đại an toàn hơn.
+1. **Label grouping:** having multiple `String` values execute the same block without duplicating code.
+2. **Placing `break` properly:** ending a branch after handling it, avoiding accidentally running subsequent branches.
+3. **Controlling fall-through:** recognizing when falling through is a bug, when it is intentional, and how to choose safer modern syntax.
 
-Các ví dụ được kiểm chứng với cú pháp Java 17+, gồm cả dạng `switch` truyền thống đã có từ Java 7 và dạng mũi tên (`->`) được hỗ trợ ổn định trên JDK hiện đại. Các kiến thức đều đang được áp dụng; không cần dùng JDK cũ hoặc API đã lỗi thời.
+Examples are verified with Java 17+ syntax, covering both the traditional `switch` available since Java 7 and the arrow (`->`) form stably supported on modern JDKs. All concepts remain applicable; no legacy JDK or deprecated API is required.
 
-## 1. `switch` với `String` hoạt động như thế nào?
+## 1. How does `switch` with `String` work?
 
-Xét cú pháp cơ bản:
+Consider the basic syntax:
 
 ```java
 switch (command) {
     case "START":
-        // Thực hiện khi command là "START".
+        // Execute when command is "START".
         break;
     case "STOP":
-        // Thực hiện khi command là "STOP".
+        // Execute when command is "STOP".
         break;
     default:
-        // Thực hiện nếu không nhãn nào khớp.
+        // Execute if no label matches.
 }
 ```
 
-Đây là **đoạn cú pháp minh họa**, không phải một lớp chạy độc lập. Khi `command` là một chuỗi khác `null`, `switch` so sánh chuỗi đó với các giá trị nhãn; nhãn khớp xác định **vị trí bắt đầu thực thi**.
+This is an **illustrative syntax snippet**, not a standalone runnable class. When `command` is a non-`null` string, `switch` compares that string against the label values; the matching label determines the **starting execution point**.
 
-Các quy tắc cần nắm:
+Rules to master:
 
-- Các nhãn `case "START":`, `case "STOP":` là các **giá trị `String` hằng tại thời điểm biên dịch**. Không dùng một biến thay đổi ở runtime làm nhãn `case`; các nhãn trùng nhau cũng không hợp lệ.
-- So khớp có phân biệt chữ hoa/chữ thường: `"START"` khác `"start"`, khoảng trắng cũng là một phần dữ liệu.
-- Với cú pháp `switch` dùng `String` như trong bài, cần xử lý đầu vào `null` **trước `switch`**; nếu không, chương trình có thể ném `NullPointerException` và không tự chạy vào `default`.
-- `default` chỉ chọn nhánh khi không có `case` nào khớp. `default` **không phải** cơ chế xử lý `null` cho các ví dụ dạng truyền thống ở đây.
-- Trong cú pháp dấu hai chấm, nhãn `case` **không tự ngắt** luồng thực thi. Sau khi vào một nhánh, cần chủ động kiểm soát điểm dừng.
-- `break;` kết thúc `switch` gần nhất mà nó thuộc về (khi không có nhãn `break` chỉ định đích); những câu lệnh **sau toàn bộ `switch`** vẫn có thể tiếp tục chạy.
+- Labels `case "START":`, `case "STOP":` are **compile-time constant `String` values**. You cannot use a runtime-varying variable as a `case` label; duplicate labels are also invalid.
+- Matching is case-sensitive: `"START"` differs from `"start"`, and whitespace is part of the data.
+- With the `String` `switch` syntax shown here, handle `null` input **before `switch`**; otherwise, the program can throw `NullPointerException` and will not enter `default` automatically.
+- `default` selects a branch only when no `case` matches. `default` is **not** a `null`-handling mechanism for the traditional examples here.
+- In colon syntax, a `case` label **does not stop** execution flow by itself. After entering a branch, you must explicitly control where it ends.
+- `break;` terminates the nearest enclosing `switch` (when no target label is specified on `break`); statements **after the entire `switch`** still continue running.
 
-Một cách đọc đúng là: **giá trị chuỗi chọn điểm bắt đầu; `break`/`return`/`throw` quyết định điểm kết thúc**, chứ mỗi nhãn `case` không tự tạo một khối độc lập.
+A sound mental model is: **the string value picks the entry point; `break`/`return`/`throw` determines the exit point**, rather than each `case` label forming an isolated block on its own.
 
-## 2. Nhóm nhiều nhãn bằng các `case` liên tiếp
+## 2. Grouping multiple labels with consecutive `case` statements
 
-Giả sử một công cụ nhỏ chia các HTTP method dạng chuỗi thành nhóm. Cả `GET` và `HEAD` thuộc nhóm đọc; `POST` và `PUT` thuộc nhóm ghi. Ở cú pháp `switch` dấu hai chấm, cách nhóm đơn giản là **để các nhãn đứng liên tiếp và không có câu lệnh thực thi giữa chúng**:
+Suppose a small tool classifies string HTTP methods into groups. Both `GET` and `HEAD` belong to the read group; `POST` and `PUT` belong to the write group. In colon-style `switch` syntax, the straightforward way to group is **placing labels consecutively with no executable statements between them**:
 
 ```java
 case "GET":
@@ -53,9 +53,9 @@ case "HEAD":
     break;
 ```
 
-Đoạn trên là **một nhánh bên trong `switch`**, không phải chương trình độc lập. Nếu `method` là `"GET"`, luồng chạy từ nhãn `GET` xuống `HEAD` rồi thực hiện `result = "READ";`. Nếu là `"HEAD"`, nó bắt đầu tại nhãn `HEAD` và thực hiện cùng lệnh. Trong cả hai trường hợp, `break` đưa luồng ra khỏi `switch`. Không có lệnh nào bị chạy thừa giữa hai nhãn.
+The snippet above is **one branch inside a `switch`**, not a standalone program. If `method` is `"GET"`, control flows from the `GET` label down to `HEAD` and executes `result = "READ";`. If it is `"HEAD"`, it starts at `HEAD` and runs the same statement. In both cases, `break` exits the `switch`. No extra statements execute between the two labels.
 
-### Chương trình đầy đủ: `GroupingBreakDemo.java`
+### Complete program: `GroupingBreakDemo.java`
 
 ```java
 public final class GroupingBreakDemo {
@@ -98,7 +98,7 @@ public final class GroupingBreakDemo {
 }
 ```
 
-Tại thư mục chứa file, dùng JDK 17 trở lên:
+From the directory containing the file, use JDK 17 or later:
 
 ```bash
 javac --release 17 -encoding UTF-8 GroupingBreakDemo.java
@@ -117,22 +117,22 @@ get -> UNKNOWN
 null -> INVALID
 ```
 
-**Giải thích:** `GET` và `HEAD` chọn cùng phần gán `READ`; `POST` và `PUT` cùng gán `WRITE`; `DELETE` có nhánh riêng. `PATCH` không khớp nhãn nào nên vào `default`. `get` không khớp `GET` do phân biệt chữ hoa/chữ thường. Với `null`, điều kiện đầu hàm trả về `INVALID` trước khi thực hiện `switch`.
+**Explanation:** `GET` and `HEAD` share the `READ` assignment; `POST` and `PUT` share `WRITE`; `DELETE` has its own branch. `PATCH` matches no label and goes to `default`. `get` does not match `GET` due to case sensitivity. For `null`, the guard at the top of the method returns `INVALID` before `switch` runs.
 
-`default` ở vị trí cuối không bắt buộc có `break` vì phía dưới không còn nhánh nào; tuy nhiên việc có hay không có `break` phải được quyết định theo **vị trí và luồng chạy thực tế**, không phải vì tên `default`.
+`default` in the last position does not strictly require `break` because no branches follow below it; however, whether to include `break` should be decided based on **actual position and execution flow**, not simply the name `default`.
 
-### Nhóm nhãn khác gì fall-through có hành động?
+### How does label grouping differ from fall-through with actions?
 
-Xem hai trường hợp:
+Compare two cases:
 
 ```java
-// A. Nhóm nhãn: không có lệnh nào giữa hai case.
+// A. Label grouping: no statements between the two cases.
 case "GET":
 case "HEAD":
     result = "READ";
     break;
 
-// B. Rơi qua nhánh SAU KHI đã thực hiện lệnh.
+// B. Fall-through AFTER executing a statement.
 case "critical":
     actions.append("PAGE");
 case "warning":
@@ -140,21 +140,21 @@ case "warning":
     break;
 ```
 
-Đây là **hai đoạn minh họa đặt ở hai `switch` khác nhau**; không đặt chúng liên tiếp ngoài ngữ cảnh. Trường hợp A gộp nhiều nhãn cho **một hành động chung**. Trường hợp B, khi đầu vào `critical`, chương trình thực hiện **hai hành động liên tiếp** vì không gặp `break` sau `PAGE`. Đó là fall-through có câu lệnh thực thi, thường cần xem xét kỹ hơn.
+These are **two illustrative snippets in separate `switch` blocks**; do not place them consecutively out of context. Case A combines multiple labels for **one shared action**. In Case B, when input is `critical`, the program runs **two consecutive actions** because there is no `break` after `PAGE`. That is fall-through with executable statements, which usually warrants closer review.
 
-## 3. `break` kiểm soát điểm kết thúc nhánh
+## 3. `break` controls where a branch ends
 
-Trong `switch` truyền thống, `break;` làm kết thúc cấu trúc `switch` hiện tại. Nó không có nghĩa là kết thúc phương thức và không tự kết thúc vòng lặp bên ngoài.
+In a traditional `switch`, `break;` exits the current `switch` construct. It does not mean exiting the method and does not automatically exit an enclosing loop.
 
-| Cấu trúc | Tác dụng | Khi nào dùng |
+| Construct | Effect | When to Use |
 | --- | --- | --- |
-| `break;` trong `switch` | Rời `switch` gần nhất; tiếp tục sau khối `switch` | Khi nhánh đã hoàn tất, các nhánh dưới không được chạy |
-| `return value;` | Trả kết quả và rời phương thức hiện tại | Khi nhánh đã có đầy đủ kết quả để trả |
-| `throw new ...;` | Ném ngoại lệ, chuyển điều khiển theo cơ chế exception | Khi đầu vào hoặc trạng thái không hợp lệ |
-| Không có lệnh kết thúc, còn lệnh bên dưới | Chạy tiếp vào phần phía dưới cho đến khi gặp điểm dừng | Chỉ khi fall-through thực sự đúng với yêu cầu |
-| `case "A", "B" -> ...` trên JDK mới | Một switch rule độc lập; **không rơi qua rule tiếp theo** | Ưu tiên cho code mới nếu muốn tách nhánh rõ ràng |
+| `break;` inside `switch` | Leaves nearest `switch`; continues after the `switch` block | When the branch is complete and lower branches must not run |
+| `return value;` | Returns result and leaves the current method | When the branch already has the full result to return |
+| `throw new ...;` | Throws an exception, transferring control via exception handling | When input or state is invalid |
+| No terminator, statements remain below | Continues executing downward until hitting a stopping point | Only when fall-through genuinely matches requirements |
+| `case "A", "B" -> ...` on newer JDKs | An independent switch rule; **does not fall through to the next rule** | Preferred for new code to keep branches cleanly separated |
 
-Ví dụ `return` có thể thay `break` trong hàm chỉ trả kết quả:
+Example showing `return` replacing `break` in a method that only returns a result:
 
 ```java
 private static String operation(String value) {
@@ -171,19 +171,19 @@ private static String operation(String value) {
 }
 ```
 
-Đây là **một phương thức minh họa để đặt trong một lớp**, không có `main` độc lập. Mỗi nhánh kết thúc bằng `return` nên không cần thêm `break` ngay sau nó. Trong ví dụ đầu tiên, ta dùng biến `result` và `break` để làm rõ phạm vi của `break`.
+This is an **illustrative method to place inside a class**, without a standalone `main`. Each branch ends with `return`, so no `break` is needed right after it. In the first example, we used a `result` variable and `break` to make the scope of `break` clear.
 
-### Đặt `break` sai vị trí gây gì?
+### What happens if `break` is placed wrongly?
 
-Nếu xóa `break` sau `result = "READ";` trong `GroupingBreakDemo`, đầu vào `GET` sẽ gán `READ` rồi **chạy tiếp** đến phần gán `WRITE` trước khi gặp `break` kế tiếp. Khi đó hàm trả `WRITE` dù yêu cầu là `READ`. Đây là lỗi logic nguy hiểm vì chương trình **vẫn biên dịch và vẫn chạy**, chỉ trả kết quả sai.
+If you remove `break` after `result = "READ";` in `GroupingBreakDemo`, input `GET` will assign `READ` and then **continue running** into the `WRITE` assignment before hitting the next `break`. The method would then return `WRITE` even though `READ` was required. This is a dangerous logic bug because the program **still compiles and runs**, yet returns the wrong result.
 
-Với các nhánh có side effect (gửi thông báo, ghi log, thay đổi trạng thái), lỗi còn có thể gây **thực hiện hành động thừa**. `break` vì vậy là một phần của ngữ nghĩa chương trình, không phải dấu trang trí.
+For branches with side effects (sending notifications, writing logs, mutating state), the bug can also cause **unwanted extra actions**. `break` is therefore part of program semantics, not mere punctuation.
 
-## 4. Fall-through vô tình và fall-through có chủ ý
+## 4. Accidental fall-through vs. intentional fall-through
 
-Thí nghiệm sau có hai phần: một đoạn **thiếu `break` không mong muốn**, và một đoạn **cố tình thực hiện thêm bước chung** cho mức độ nghiêm trọng cao.
+The following experiment has two parts: one snippet **unintentionally missing `break`**, and one snippet **intentionally performing an extra shared step** for high severity.
 
-### Chương trình đầy đủ: `FallThroughDemo.java`
+### Complete program: `FallThroughDemo.java`
 
 ```java
 public final class FallThroughDemo {
@@ -232,7 +232,7 @@ public final class FallThroughDemo {
 }
 ```
 
-Lệnh chạy:
+Run commands:
 
 ```bash
 javac --release 17 -encoding UTF-8 FallThroughDemo.java
@@ -249,13 +249,13 @@ warning=LOG
 info=IGNORE
 ```
 
-**Phân tích phần `accidental`:**
+**Analysis of `accidental`:**
 
-- Với `audit`, chạy `trace.append("AUDIT")`; thiếu `break` nên chạy tiếp nhánh `notify` và thêm `NOTIFY`. Kết quả là `AUDIT -> NOTIFY`, dù giả sử yêu cầu chỉ muốn ghi nhận audit.
-- Với `notify`, chỉ chạy phần tạo `NOTIFY`, vì điểm bắt đầu là nhãn `notify`.
-- Đây là lỗi nghiệp vụ **nếu yêu cầu không cho phép thông báo sau audit**. Compiler không thể biết ý định của người viết code.
+- For `audit`, it runs `trace.append("AUDIT")`; lacking `break`, it falls into the `notify` branch and appends `NOTIFY`. The result is `AUDIT -> NOTIFY`, even assuming the requirement was only to record an audit.
+- For `notify`, only the `NOTIFY` portion runs, because the entry point is the `notify` label.
+- This is a business bug **if requirements disallow sending a notification after audit**. The compiler cannot know the author's intent.
 
-Cách sửa cho yêu cầu “`audit` chỉ làm audit” là thêm `break;` ngay sau `trace.append("AUDIT");`:
+The fix for the requirement "`audit` only performs audit" is adding `break;` right after `trace.append("AUDIT");`:
 
 ```java
 case "audit":
@@ -266,31 +266,31 @@ case "notify":
     break;
 ```
 
-Đây là đoạn sửa **nằm trong `switch`**, không phải một lớp độc lập. Khi chạy phiên bản đã sửa với `audit`, kết quả chỉ còn `AUDIT`.
+This is a fix **inside `switch`**, not a standalone class. When running the fixed version with `audit`, the result becomes just `AUDIT`.
 
-**Phân tích phần `intentional`:**
+**Analysis of `intentional`:**
 
-- `critical` cần vừa gọi trực (`PAGE`) vừa ghi log (`LOG`); fall-through thực hiện cả hai theo đúng thứ tự.
-- `warning` chỉ cần `LOG`; nó bắt đầu ngay ở nhánh `warning`, bỏ qua `PAGE`.
-- Nhận xét “có chủ ý” phải đi từ **yêu cầu nghiệp vụ**, không chỉ từ việc đã có comment. Comment như `// Fall through intentionally` giúp người đọc nhận biết ý định nhưng **không thay đổi hành vi Java**.
-- Nếu hai nhánh chỉ cần **cùng một** hành động, dùng **nhóm nhãn không lệnh ở giữa** sẽ dễ đọc hơn.
-- Trong code mới, nếu cần nhiều hành động có điều kiện, cân nhắc tách thành lời gọi hàm rõ ràng thay vì phụ thuộc vào thứ tự của các `case`.
+- `critical` requires both paging (`PAGE`) and logging (`LOG`); fall-through executes both in the exact required order.
+- `warning` needs only `LOG`; it starts directly at the `warning` branch, skipping `PAGE`.
+- Calling something "intentional" must come from **business requirements**, not merely from having a comment. A comment like `// Fall through intentionally` helps readers see intent, yet **does not change Java behavior**.
+- If two branches merely need the **exact same** action, using **label grouping with no statements between** is more readable.
+- In new code, if multiple conditional actions are needed, consider extracting explicit method calls rather than relying on the ordering of `case` branches.
 
-### Bảng vết thực thi
+### Execution trace table
 
-| Giá trị `severity` | Điểm bắt đầu | Các câu lệnh chạy | Kết quả |
+| Value of `severity` | Entry Point | Statements Executed | Result |
 | --- | --- | --- | --- |
-| `critical` | `case "critical"` | `PAGE`, sau đó `LOG` | `PAGE -> LOG` |
+| `critical` | `case "critical"` | `PAGE`, then `LOG` | `PAGE -> LOG` |
 | `warning` | `case "warning"` | `LOG` | `LOG` |
 | `info` | `default` | `IGNORE` | `IGNORE` |
 
-Mô tả vết chạy giúp kiểm tra được **thứ tự side effect**. Một nhánh có fall-through có thể vẫn sinh output trông đúng ở một số input, nên cần thử nhiều giá trị chứ không chỉ happy path.
+Writing an execution trace verifies **side-effect ordering**. A branch with fall-through can still produce seemingly right output on some inputs, so you need to test multiple values rather than only the happy path.
 
-## 5. `break` trong `switch` nằm bên trong vòng lặp
+## 5. `break` inside a `switch` nested in a loop
 
-Một hiểu nhầm thường gặp: “`break` trong `switch` sẽ dừng vòng lặp bao quanh”. Thực tế, `break` không nhãn chỉ thoát **cấu trúc breakable gần nhất**. Nếu một `switch` nằm trong `for`, `break` tại nhánh `switch` thoát `switch`, rồi `for` vẫn tiếp tục.
+A common misconception: "`break` inside `switch` stops the enclosing loop." In reality, an unlabeled `break` exits only the **nearest breakable construct**. If a `switch` is inside a `for`, `break` in a `switch` branch exits the `switch`, and then the `for` continues.
 
-### Chương trình đầy đủ: `LoopSwitchDemo.java`
+### Complete program: `LoopSwitchDemo.java`
 
 ```java
 public final class LoopSwitchDemo {
@@ -309,7 +309,7 @@ public final class LoopSwitchDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 LoopSwitchDemo.java
@@ -327,15 +327,15 @@ inside POST
 after POST
 ```
 
-Điểm quan sát quan trọng là vẫn có dòng `after STOP` và hai dòng dành cho `POST`. Nếu nghiệp vụ thực sự yêu cầu **dừng xử lý mọi lệnh sau STOP**, hãy thiết kế rõ điểm dừng của vòng lặp (chẳng hạn điều kiện thoát vòng lặp, một cờ dừng, hoặc `return` nếu muốn rời hẳn phương thức). Không thể coi `break;` ở trong `switch` là cách dừng cả vòng lặp.
+The key observation is that `after STOP` and both lines for `POST` still appear. If business logic genuinely requires **stopping processing all commands after STOP**, design the loop exit explicitly (such as a loop termination condition, a stop flag, or `return` to leave the method altogether). You cannot treat `break;` inside `switch` as a way to stop the entire loop.
 
-Đừng nhầm `continue` với `break`: `continue` chỉ có nghĩa hợp lệ khi nằm trong ngữ cảnh vòng lặp; trong ví dụ lồng nhau, nó chuyển sang vòng lặp kế tiếp theo quy tắc của `continue`, chứ không đơn thuần “thoát switch và chạy lệnh sau switch”.
+Do not confuse `continue` with `break`: `continue` is valid only inside a loop context; in the nested example, it advances to the next loop iteration per `continue` rules, rather than merely "exiting switch and running statements after switch".
 
-## 6. Cách viết hiện đại trên JDK 17+: nhóm nhãn mà không có fall-through
+## 6. Modern style on JDK 17+: grouping labels without fall-through
 
-Cú pháp `switch` dạng mũi tên (switch rule) hiện đã ổn định trên các JDK hiện đại. Nó phù hợp khi **mỗi nhóm nhãn là một quyết định độc lập**: không muốn người sửa code quên `break` và vô tình chạy sang nhánh khác.
+Arrow-form `switch` syntax (switch rules) is now stable on modern JDKs. It fits well when **each group of labels represents an independent decision**: you do not want future edits to forget `break` and accidentally run into another branch.
 
-### Chương trình đầy đủ: `ModernSwitchDemo.java`
+### Complete program: `ModernSwitchDemo.java`
 
 ```java
 public final class ModernSwitchDemo {
@@ -360,7 +360,7 @@ public final class ModernSwitchDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac --release 17 -encoding UTF-8 ModernSwitchDemo.java
@@ -376,39 +376,39 @@ PUT -> WRITE
 PATCH -> UNKNOWN
 ```
 
-Với cú pháp này:
+With this syntax:
 
-- `case "GET", "HEAD" -> "READ"` nhóm nhiều nhãn trong **một rule**.
-- Khi chọn rule `GET/HEAD`, chương trình tạo giá trị `READ`; nó **không rơi qua** rule `POST/PUT`.
-- Ví dụ là **switch expression**, trả về một giá trị để dùng ngay trong `return`. Trong switch expression, một rule có block nhiều lệnh có thể dùng `yield` để cung cấp kết quả; không dùng `break` kiểu cổ điển để trả giá trị.
-- `break` cũng không cần để ngăn fall-through trong switch rule dạng mũi tên của một **switch statement**.
-- Trên JDK 17, nếu dùng mũi tên, các nhãn được phân tách bằng dấu phẩy. Cú pháp này **khác** kiểu nhiều dòng `case "GET": case "HEAD":` của switch truyền thống.
+- `case "GET", "HEAD" -> "READ"` groups multiple labels in **one rule**.
+- When the `GET/HEAD` rule is selected, the program yields `READ`; it **does not fall through** to the `POST/PUT` rule.
+- The example is a **switch expression**, returning a value for immediate use in `return`. In a switch expression, a rule with a multi-statement block can use `yield` to supply its result; do not use classic `break` to return a value.
+- `break` is also unnecessary to prevent fall-through in arrow-form switch rules of a **switch statement**.
+- On JDK 17, when using arrows, labels are separated by commas. This syntax **differs** from the multi-line `case "GET": case "HEAD":` style of traditional switches.
 
-### Nên chọn cách nào?
+### Which style should you choose?
 
-| Nhu cầu | Cách diễn đạt | Lý do |
+| Need | How to Express It | Reason |
 | --- | --- | --- |
-| Đọc, duy trì code Java 7 dùng `switch(String)` dạng dấu hai chấm | Nhóm `case` liên tiếp và có `break` hoặc `return` rõ ràng | Hiểu đúng luồng chạy, tránh sửa nhầm |
-| Viết code mới có nhiều nhãn chung một kết quả | `case "A", "B" -> value` | Diễn đạt trực tiếp ý định, không fall-through |
-| Có nhiều nhánh có hành động độc lập | Mỗi rule mũi tên là một hành động; block `{ ... }` khi cần | Loại bỏ phụ thuộc vào vị trí nhãn bên dưới |
-| Thực sự cần xử lý hai bước có quan hệ điều kiện | Hai hành động được gọi tường minh, hoặc fall-through có tài liệu/test rõ | Giữ thứ tự hiệu ứng dễ kiểm chứng |
-| Giá trị có thể `null` | Kiểm tra `null` theo hợp đồng trước `switch` như các ví dụ | Không để đầu vào không hợp lệ vô tình gây NPE |
+| Reading/maintaining Java 7 code using colon-style `switch(String)` | Consecutive `case` grouping and explicit `break` or `return` | Understand flow accurately, avoid breaking edits |
+| Writing new code with multiple labels sharing one result | `case "A", "B" -> value` | Expresses intent directly, no fall-through |
+| Multiple branches with independent actions | Each arrow rule is one action; block `{ ... }` when needed | Eliminates dependence on subsequent label ordering |
+| Truly needing two conditionally related steps | Two actions invoked explicitly, or fall-through with clear docs/tests | Keeps effect ordering easy to verify |
+| Value may be `null` | Check `null` per contract before `switch` as shown in examples | Prevents invalid input from accidentally causing NPE |
 
-**Ranh giới phiên bản:** `switch` trên `String` xuất hiện từ Java 7; switch rule dùng `->` và switch expression là tính năng **được hoàn thiện ở các phiên bản Java mới hơn** và có sẵn trong Java 17+. Nếu dự án cần biên dịch với `--release 7`, không sao chép cú pháp `->` vào mã nguồn đó. Nếu dự án chạy Java 17+, có thể chọn cú pháp phù hợp với mục tiêu diễn đạt và quy ước dự án.
+**Version boundary:** `switch` on `String` arrived in Java 7; switch rules using `->` and switch expressions are features **finalized in newer Java versions** and available in Java 17+. If a project must compile with `--release 7`, do not copy `->` syntax into that codebase. If the project runs on Java 17+, choose the syntax suited to your expressive goal and project conventions.
 
-## 7. Những lỗi thường gặp khi nhóm nhãn và đặt `break`
+## 7. Common mistakes when grouping labels and placing `break`
 
-### 7.1. Dùng fall-through để diễn đạt hai nhãn cùng hành động
+### 7.1. Using fall-through to express two labels with the same action
 
 ```java
 case "GET":
-    result = "READ"; // Không cần thực thi lệnh ở đây nếu muốn nhóm nhãn.
+    result = "READ"; // No need to run a statement here if grouping labels.
 case "HEAD":
     result = "READ";
     break;
 ```
 
-Đoạn này chạy ra `READ` cho cả hai nhãn, nhưng khi đầu vào `GET` thì phần gán bị thực hiện **hai lần**. Nếu sau này phần gán thay thành thao tác có side effect, cấu trúc này có thể tạo bug. Khi ý định chỉ là một hành động chung, viết:
+This outputs `READ` for both labels, but for input `GET` the assignment runs **twice**. If that assignment is later replaced with a side-effecting call, this structure can introduce a bug. When the intent is simply one shared action, write:
 
 ```java
 case "GET":
@@ -417,75 +417,75 @@ case "HEAD":
     break;
 ```
 
-Hai đoạn là ví dụ **để đặt bên trong một `switch`**, không phải chương trình chạy độc lập.
+Both snippets are examples **to place inside a `switch`**, not standalone runnable programs.
 
-### 7.2. Quên `break` sau một nhánh đã có hành động
+### 7.2. Forgetting `break` after a branch that already performed an action
 
-Nếu một nhánh bắt đầu ghi log, gọi API hoặc thay đổi dữ liệu mà thiếu `break`, nó có thể tiếp tục thực hiện hành động của nhánh dưới. Vấn đề không nằm ở việc compiler sai: đó là hành vi đúng theo ngôn ngữ nhưng **sai theo yêu cầu**. Lập test cho input khớp nhãn **ngay trước** nhãn kế tiếp; đây là cách hiệu quả để phát hiện rơi qua nhánh.
+If a branch logs, calls an API, or mutates data and lacks `break`, it can proceed to execute the action of the branch below. The issue is not that the compiler is wrong: it is valid behavior per the language specification, yet **wrong per requirements**. Write tests for inputs matching the label **immediately before** the next label; this is an effective way to catch fall-through bugs.
 
-### 7.3. Nghĩ `default` luôn ở cuối hoặc tự ngăn fall-through
+### 7.3. Assuming `default` is always last or prevents fall-through automatically
 
-Trong switch dạng dấu hai chấm, `default` cũng là một nhãn. Nó có thể xuất hiện ở vị trí khác cuối khối; nếu sau nó còn các nhãn/câu lệnh và không có điểm dừng thì luồng vẫn có thể chạy tiếp. Đặt `default` ở cuối là một lựa chọn giúp dễ đọc nhưng không được dùng vị trí làm thay thế cho việc hiểu luồng điều khiển.
+In a colon-style switch, `default` is also a label. It can appear in positions other than the end of the block; if labels or statements follow it without a terminator, control can still continue running. Placing `default` at the end is a readability choice, not a substitute for understanding control flow.
 
-### 7.4. Bỏ quên giá trị `null` và khác biệt chữ hoa/thường
+### 7.4. Overlooking `null` values and case differences
 
-`switch` truyền thống với `String` không tự chuẩn hóa `"get"` thành `"GET"`. Nếu có nhu cầu hỗ trợ input không phân biệt hoa/thường, phải **xác định quy tắc chuẩn hóa đầu vào**. Nếu `null` là đầu vào có thể xảy ra, hãy quyết định rõ trả lỗi, trả giá trị đặc biệt hay ném exception **trước** `switch`. `default` không xử lý thay phần đó trong các ví dụ trên.
+Traditional `switch` with `String` does not automatically normalize `"get"` into `"GET"`. If case-insensitive input must be supported, **define input normalization rules**. If `null` is a possible input, explicitly decide whether to return an error, a special value, or throw an exception **before** `switch`. `default` does not handle that on your behalf in the examples above.
 
-### 7.5. Coi `break` và `return` là một
+### 7.5. Treating `break` and `return` as identical
 
-`break` trong switch lồng trong loop vẫn cho chạy phần sau switch và các vòng lặp tiếp theo; `return` rời phương thức. Việc thay `break` bằng `return` để “sửa bug rơi qua nhánh” có thể gây **bỏ qua công việc sau `switch`**. Chọn theo luồng chạy cần thiết.
+`break` inside a loop-nested switch still runs code after the switch and subsequent loop iterations; `return` exits the method. Replacing `break` with `return` to "fix a fall-through bug" can **skip work after `switch`**. Choose according to the required control flow.
 
-### 7.6. Trùng nhãn hoặc dùng giá trị không phải hằng
+### 7.6. Duplicate labels or non-constant values
 
-Các `case` trong cùng một `switch` phải không trùng giá trị; các nhãn chuỗi phải là hằng thích hợp khi biên dịch. Ví dụ `case "GET":` xuất hiện hai lần trong cùng `switch` sẽ gây lỗi biên dịch. Một biến được gán ở runtime không tự trở thành nhãn `case` hợp lệ.
+`case` labels in the same `switch` must have distinct values; string labels must be proper compile-time constants. For instance, `case "GET":` appearing twice in the same `switch` causes a compile-time error. A variable assigned at runtime does not become a valid `case` label.
 
-## 8. Kiểm chứng bằng test có đầu vào và output dự kiến
+## 8. Verifying with tests having expected inputs and outputs
 
-Đối với một nhóm `switch(String)`, nên lập ma trận test **trước khi kết luận cách nhóm nhãn đúng**:
+For a `switch(String)` block, build a test matrix **before concluding the label grouping is right**:
 
-| Thí nghiệm | Đầu vào | Kết quả mong đợi | Điều cần chứng minh |
+| Experiment | Input | Expected Result | What Needs Proving |
 | --- | --- | --- | --- |
-| `GroupingBreakDemo` | `GET`, `HEAD` | `READ` cho cả hai | Hai nhãn được nhóm đúng |
-| `GroupingBreakDemo` | `POST`, `PUT` | `WRITE` cho cả hai | Nhóm thứ hai không đè nhóm đầu |
-| `GroupingBreakDemo` | `DELETE` | `DELETE` | Nhánh riêng dừng đúng |
-| `GroupingBreakDemo` | `PATCH` | `UNKNOWN` | `default` xử lý trường hợp không khớp |
-| `GroupingBreakDemo` | `get` | `UNKNOWN` | Nhãn String phân biệt hoa/thường |
-| `GroupingBreakDemo` | `null` | `INVALID` | Guard trước switch ngăn NPE |
-| `FallThroughDemo` / `accidental` | `audit` | `AUDIT -> NOTIFY` **ở phiên bản lỗi** | Bằng chứng thiếu `break` gây hành động thừa |
-| `FallThroughDemo` / `intentional` | `critical` | `PAGE -> LOG` | Fall-through có chủ ý được kiểm chứng |
-| `FallThroughDemo` / `intentional` | `warning` | `LOG` | Không chạy `PAGE` cho mức thấp |
-| `ModernSwitchDemo` | `GET`, `HEAD`, `PUT` | `READ`, `READ`, `WRITE` | Rule mũi tên không fall-through |
-| `LoopSwitchDemo` | Chuỗi lệnh chứa `STOP` rồi `POST` | Vẫn có `after STOP` và phần `POST` | `break` thoát switch, không thoát vòng lặp |
+| `GroupingBreakDemo` | `GET`, `HEAD` | `READ` for both | Two labels are grouped properly |
+| `GroupingBreakDemo` | `POST`, `PUT` | `WRITE` for both | Second group does not overwrite first |
+| `GroupingBreakDemo` | `DELETE` | `DELETE` | Single branch stops properly |
+| `GroupingBreakDemo` | `PATCH` | `UNKNOWN` | `default` handles unmatched cases |
+| `GroupingBreakDemo` | `get` | `UNKNOWN` | String labels are case-sensitive |
+| `GroupingBreakDemo` | `null` | `INVALID` | Guard before switch prevents NPE |
+| `FallThroughDemo` / `accidental` | `audit` | `AUDIT -> NOTIFY` **in buggy version** | Evidence that missing `break` causes extra action |
+| `FallThroughDemo` / `intentional` | `critical` | `PAGE -> LOG` | Intentional fall-through is verified |
+| `FallThroughDemo` / `intentional` | `warning` | `LOG` | Does not run `PAGE` for lower severity |
+| `ModernSwitchDemo` | `GET`, `HEAD`, `PUT` | `READ`, `READ`, `WRITE` | Arrow rules do not fall through |
+| `LoopSwitchDemo` | Command sequence containing `STOP` then `POST` | Still shows `after STOP` and `POST` output | `break` exits switch, not the loop |
 
-Với code có side effect thật, test nên quan sát **số lần gọi**, **thứ tự gọi** và **trạng thái cuối**, không chỉ xem một chuỗi kết quả. Ví dụ, nếu yêu cầu “`audit` không gửi thông báo”, kết quả `AUDIT -> NOTIFY` phải được đánh dấu **FAIL về nghiệp vụ**, dù chương trình chạy không báo exception.
+For code with real side effects, tests should observe **invocation counts**, **call ordering**, and **final state**, not just a single output string. For instance, if the requirement is "`audit` sends no notification", the result `AUDIT -> NOTIFY` must be marked a **business FAIL**, even though the program runs without throwing an exception.
 
-### Bài tập thực hành
+### Practice exercises
 
-**Bài 1.** Trong `GroupingBreakDemo`, hãy cố ý bỏ `break` sau `READ` rồi chạy với `GET` và `HEAD`. Giải thích vì sao cả hai thành `WRITE`. Đặt lại `break`, chạy lại và đối chiếu.
+**Exercise 1.** In `GroupingBreakDemo`, intentionally remove `break` after `READ` and run with `GET` and `HEAD`. Explain why both become `WRITE`. Put `break` back, rerun, and compare.
 
-**Bài 2.** Thêm nhãn `"PATCH"` vào nhóm `POST/PUT` nếu hợp đồng của ứng dụng quy định đây là nhóm ghi. Test lại `PATCH` và `GET` để chắc chắn nhóm đọc không đổi.
+**Exercise 2.** Add the `"PATCH"` label to the `POST/PUT` group if the application's contract classifies it as a write group. Retest `PATCH` and `GET` to confirm the read group is unchanged.
 
-**Bài 3.** Sửa `FallThroughDemo.accidental` để `audit` chỉ trả `AUDIT`. Vì sao thêm `break` đúng chỗ giải quyết lỗi, trong khi thêm `break` ở cuối `notify` không đủ?
+**Exercise 3.** Fix `FallThroughDemo.accidental` so `audit` returns only `AUDIT`. Why does adding `break` in the right place resolve the bug, whereas adding `break` at the end of `notify` is not enough?
 
-**Bài 4.** Di chuyển phần xử lý `"GET", "HEAD"` sang dạng mũi tên trong `ModernSwitchDemo`, thay đổi vài input, so sánh cách kiểm soát fall-through giữa hai dạng.
+**Exercise 4.** Move `"GET", "HEAD"` handling to arrow form in `ModernSwitchDemo`, vary several inputs, and compare how fall-through is controlled between the two forms.
 
-**Bài 5.** Trong `LoopSwitchDemo`, yêu cầu mới là dừng *toàn bộ vòng lặp* khi gặp `STOP`. Hãy sửa điều khiển luồng một cách tường minh và dự đoán output trước khi chạy.
+**Exercise 5.** In `LoopSwitchDemo`, a new requirement is to stop the *entire loop* upon encountering `STOP`. Revise the control flow explicitly and predict the output before running.
 
-### Checklist khi review code
+### Code review checklist
 
-- [ ] Các `case` liền kề được nhóm vì có **chung hành động**, không phải vì vô tình thiếu `break`.
-- [ ] Mỗi nhánh trong switch dạng dấu hai chấm có điểm kết thúc rõ: `break`, `return`, `throw`, hoặc fall-through **được giải thích và test**.
-- [ ] Các nhánh làm thay đổi trạng thái hoặc gọi dịch vụ không bị chạy thêm ngoài ý muốn.
-- [ ] Đã xử lý `null`, sự phân biệt chữ hoa/thường và giá trị không khớp nhãn.
-- [ ] Đã kiểm tra vị trí `default` và các câu lệnh phía sau nó.
-- [ ] Không nhầm `break` trong `switch` với việc dừng vòng lặp/phương thức bên ngoài.
-- [ ] Với code Java 17+ mới, đã cân nhắc rule `->` khi không cần fall-through.
-- [ ] Có ca test cho **nhãn đầu nhóm, nhãn cuối nhóm, nhãn ngay trước `break`, `default` và case có chủ ý rơi qua nhánh**.
+- [ ] Adjacent `case` labels are grouped because they **share an action**, not from accidentally missing `break`.
+- [ ] Each branch in a colon-style switch has a clear endpoint: `break`, `return`, `throw`, or fall-through **explained and tested**.
+- [ ] Branches that mutate state or call services are not executed additionally by accident.
+- [ ] `null`, case sensitivity, and unmatched values are handled.
+- [ ] The placement of `default` and statements following it have been checked.
+- [ ] `break` in `switch` is not confused with exiting an enclosing loop or method.
+- [ ] For new Java 17+ code, `->` rules have been considered when fall-through is not needed.
+- [ ] Test cases exist for **first label in a group, last label in a group, label right before `break`, `default`, and intentional fall-through cases**.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Java Language Specification 17 — `14.11 switch Statements](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.11): quy tắc nhãn, luồng điều khiển và phân biệt các dạng switch statement.
-- [Java Language Specification 17 — `15.28 switch Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.28): cách switch expression trả về giá trị.
-- [Oracle Java SE 7 Language Enhancements](https://docs.oracle.com/javase/7/docs/technotes/guides/language/enhancements.html): mốc bổ sung khả năng dùng `String` trong `switch`.
+- [Java Language Specification 17 — §14.11 switch Statements](https://docs.oracle.com/javase/specs/jls/se17/html/jls-14.html#jls-14.11): label rules, control flow, and distinctions among switch statement forms.
+- [Java Language Specification 17 — §15.28 switch Expressions](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.28): how switch expressions return values.
+- [Oracle Java SE 7 Language Enhancements](https://docs.oracle.com/javase/7/docs/technotes/guides/language/enhancements.html): milestone introducing `String` support in `switch`.
 
-**Ghi nhớ:** Trong `switch` dấu hai chấm, **nhãn chọn nơi bắt đầu, `break` chọn nơi dừng**. Nhóm các nhãn khi chúng chia sẻ hành động; chỉ cho fall-through chạy qua các **câu lệnh thực thi** khi điều đó đúng yêu cầu và đã được test. Với Java hiện đại, switch rule dạng mũi tên giúp diễn đạt các nhánh độc lập mà không có fall-through ngoài ý muốn.
+**Takeaway:** In a colon-style `switch`, **the label chooses where to start, and `break` chooses where to stop**. Group labels when they share an action; allow fall-through across **executable statements** only when required and verified by tests. In modern Java, arrow-form switch rules express independent branches without accidental fall-through.

@@ -1,14 +1,14 @@
-# Chi phí giữ dữ liệu sau khi giá trị đã được tính
+# Cost of retaining data after values have been computed
 
-Lazy collection trì hoãn việc tính phần tử cho đến khi phần tử đó được truy cập. Khi đã tính thành công, giá trị được ghi nhớ để những lần đọc sau không phải tính lại. Vì vậy, **lazy không có nghĩa là dữ liệu sẽ tự biến mất sau khi dùng**: giá trị đã tính vẫn được collection giữ lại bằng tham chiếu mạnh trong suốt vòng đời của collection.
+A lazy collection defers computing an element until that element is accessed. Once computed successfully, the value is memoized so subsequent reads do not have to recompute it. Therefore, **lazy does not mean data disappears automatically after use**: computed values remain held by the collection via strong references throughout the collection's lifetime.
 
-Java 26 giới thiệu hai factory preview là `List.ofLazy(size, function)` và `Map.ofLazy(keys, function)`. JDK 27 tiếp tục giữ hai API này ở trạng thái preview và bổ sung `Set.ofLazy(candidates, predicate)`. Các API này hữu ích khi chỉ một phần nhỏ của một tập hữu hạn được truy cập, nhưng cần tính cả chi phí giữ những giá trị đã materialize, cấu trúc trạng thái cho các phần tử chưa tính và thời gian sống của hàm tính.
+Java 26 introduced two preview factories, `List.ofLazy(size, function)` and `Map.ofLazy(keys, function)`. JDK 27 keeps both APIs in preview and adds `Set.ofLazy(candidates, predicate)`. These APIs are useful when only a small fraction of a finite set is accessed, yet you must account for the cost of retaining materialized values, tracking state for uncomputed elements, and the lifetime of the computing function.
 
-## 1. Lazy collection ghi nhớ kết quả
+## 1. Lazy collections memoize results
 
-`List.ofLazy` tạo một danh sách có kích thước cố định. Hàm `IntFunction` nhận chỉ số và được gọi khi phần tử ở chỉ số đó được truy cập lần đầu, thường qua `get(index)`. `Map.ofLazy` tạo một map có tập khóa đã biết từ đầu; hàm `Function` nhận khóa và chỉ tính giá trị khi giá trị của khóa đó được truy cập.
+`List.ofLazy` creates a fixed-size list. Its `IntFunction` receives an index and is called when the element at that index is accessed for the first time, typically via `get(index)`. `Map.ofLazy` creates a map with a key set known from the start; its `Function` receives a key and computes the value only when that key's value is accessed.
 
-Ví dụ:
+Example:
 
 ```java
 private static final int CHUNK_COUNT = 12;
@@ -21,9 +21,9 @@ static byte[] chunk(int index) {
 }
 ```
 
-Lần đầu gọi `chunk(3)`, `Archive.loadChunk(3)` tạo mảng byte và danh sách ghi nhớ kết quả tại vị trí 3. Những lần gọi tiếp theo trả lại cùng giá trị đã tính. Truy cập vị trí 8 sẽ tính một giá trị khác; những vị trí chưa truy cập vẫn chưa cần tạo mảng byte.
+The first call to `chunk(3)` invokes `Archive.loadChunk(3)` to create the byte array, and the list remembers the result at position 3. Subsequent calls return that same computed value. Accessing position 8 computes a different value; unaccessed positions still do not need to create byte arrays.
 
-Với map:
+For a map:
 
 ```java
 private static final Set<String> LANGUAGES =
@@ -37,164 +37,164 @@ static MessageBundle bundle(String language) {
 }
 ```
 
-`MessageBundle.load` chỉ được gọi khi giá trị của khóa tương ứng được yêu cầu. Tập khóa được xác định lúc tạo map; thêm hoặc xóa phần tử trong tập đầu vào sau đó không làm thay đổi map lazy. Truy vấn một khóa không có trong tập khóa trả về `null` theo hợp đồng của `Map.get`.
+`MessageBundle.load` is called only when the corresponding key's value is requested. The key set is fixed when creating the map; adding or removing elements in the input set afterward does not modify the lazy map. Querying a key absent from the key set returns `null` per the `Map.get` contract.
 
-Các factory trả về collection không sửa đổi được. Điều đó ngăn thêm, xóa hoặc thay thế phần tử qua collection, nhưng không làm cho đối tượng phần tử trở nên bất biến sâu. Ví dụ, một phần tử là `byte[]` hoặc `ArrayList` vẫn có thể bị sửa nội dung sau khi lấy ra.
+The factories return unmodifiable collections. That prevents adding, removing, or replacing elements through the collection, yet does not make element objects deeply immutable. For instance, an element that is a `byte[]` or `ArrayList` can still have its contents mutated after retrieval.
 
-## 2. Giá trị đã tính vẫn được giữ trong bộ nhớ
+## 2. Computed values remain retained in memory
 
-Lazy collection tối ưu thời điểm tạo đối tượng. Khi một phần tử được tính thành công, nó trở thành giá trị đã ghi nhớ và tiếp tục được giữ bởi collection. Collection không có thao tác reset, TTL, eviction hay giới hạn dung lượng tự động.
+Lazy collections optimize *when* objects are created. Once an element is computed successfully, it becomes a memoized value and continues to be held by the collection. The collection has no reset, TTL, eviction, or automatic capacity limit.
 
-Với ví dụ `CHUNKS`:
+In the `CHUNKS` example:
 
-- Chưa truy cập phần tử nào: chưa có mảng chunk nào được tạo, nhưng danh sách vẫn có kích thước 12 và phải theo dõi trạng thái từng vị trí.
-- Chỉ truy cập vị trí 3: mảng của chunk 3 được tạo và giữ lại; các vị trí khác chưa được tính.
-- Truy cập thêm nhiều vị trí: mỗi mảng mới được tạo sẽ được giữ lại sau khi tính.
-- Truy cập toàn bộ danh sách: cuối cùng mọi chunk đều được tạo và giữ lại. Mức tiêu thụ bộ nhớ khi đó có thể gần với việc tạo eager toàn bộ dữ liệu, cộng thêm chi phí cấu trúc và trạng thái của lazy collection.
+- No elements accessed: no chunk arrays have been created, yet the list still has size 12 and must track the state of each position.
+- Only position 3 accessed: chunk 3's array is created and retained; other positions remain uncomputed.
+- More positions accessed: each newly created array is retained after computation.
+- Entire list accessed: eventually every chunk is created and retained. Memory consumption then approaches eager creation of all data, plus the structural and state overhead of the lazy collection.
 
-Không nên nhầm việc trì hoãn khởi tạo với việc chỉ giữ một phần dữ liệu trong bộ nhớ mãi mãi. Nếu ứng dụng cuối cùng duyệt toàn bộ danh sách, lazy collection chỉ dời thời điểm cấp phát; nó không giảm tổng số đối tượng phải tồn tại sau khi duyệt.
+Do not confuse deferred initialization with keeping only a subset of data in memory forever. If the application eventually traverses the entire list, a lazy collection merely postpones allocation; it does not reduce the total number of objects that must exist once traversed.
 
 ```mermaid
 flowchart TD
-    A["Tạo lazy collection"] --> B["Chỉ có cấu trúc và trạng thái chưa tính"]
-    B --> C["Truy cập một index hoặc key"]
-    C --> D["Tính giá trị lần đầu"]
-    D --> E["Ghi nhớ và giữ tham chiếu mạnh"]
-    E --> F["Đọc lại: dùng giá trị đã lưu"]
-    E --> G["Truy cập thêm index/key khác"]
+    A["Create lazy collection"] --> B["Only structure and uncomputed states exist"]
+    B --> C["Access an index or key"]
+    C --> D["Compute value for the first time"]
+    D --> E["Memoize and hold strong reference"]
+    E --> F["Subsequent read: use stored value"]
+    E --> G["Access another index/key"]
     G --> D
 ```
 
-Về mặt khái niệm, tài liệu API mô tả lazy list như một danh sách các `LazyConstant` theo index và lazy map như map các `LazyConstant` theo key. Implementation thực tế có thể tối ưu bộ nhớ và hiệu năng tốt hơn mô hình minh họa đó; không nên lấy số lượng object của mô hình khái niệm để tính chính xác byte heap. Dù vậy, vẫn phải dự trù bộ nhớ cho trạng thái các phần tử và cho những giá trị đã được materialize.
+Conceptually, the API documentation describes a lazy list as a list of `LazyConstant` slots by index and a lazy map as a map of `LazyConstant` slots by key. The actual implementation may optimize memory and performance better than that conceptual model; do not use the conceptual object count to calculate exact heap bytes. Even so, you must still budget memory for element states and for values already materialized.
 
-## 3. Có nhiều loại chi phí vòng đời
+## 3. Multiple kinds of lifecycle costs
 
-| Giai đoạn | Chi phí có thể phát sinh | Điều cần kiểm soát |
+| Phase | Potential costs | What to control |
 |---|---|---|
-| Tạo collection | Cấu trúc lưu index/key, trạng thái khởi tạo và tham chiếu đến hàm tính | Không tạo collection với kích thước hoặc tập khóa lớn hơn nhu cầu |
-| Trước khi truy cập | Hàm tính và những đối tượng mà lambda capture có thể còn reachable | Tránh capture service, session hoặc object graph lớn |
-| Lần truy cập đầu | CPU, I/O, cấp phát object graph và độ trễ của hàm tính | Đo latency lần đầu; tránh công việc không giới hạn trong supplier |
-| Sau khi tính thành công | Giá trị và toàn bộ object graph reachable từ giá trị được giữ lại | Ước lượng retained heap khi nhiều phần tử đã được truy cập |
-| Khi tất cả phần tử đã xử lý | Hàm tính có thể được giải phóng; các giá trị đã tính vẫn được giữ | Phân biệt việc giải phóng supplier với việc giải phóng cached values |
+| Collection creation | Structure storing indexes/keys, initialization states, and reference to computing function | Do not create collections with a size or key set larger than needed |
+| Before access | Computing function and objects captured by the lambda may remain reachable | Avoid capturing services, sessions, or large object graphs |
+| First access | CPU, I/O, object graph allocation, and computing function latency | Measure first-access latency; avoid unbounded work in suppliers |
+| After successful computation | Values and entire object graphs reachable from those values are retained | Estimate retained heap when many elements have been accessed |
+| Once all elements are processed | Computing function may be released; computed values remain held | Distinguish releasing the supplier from releasing cached values |
 
-Nếu hàm tính capture một đối tượng lớn, collection có thể giữ đối tượng capture đó trong khi vẫn còn phần tử chưa tính. Ví dụ lambda truy cập một field của service có thể kéo theo service, cấu hình, client hoặc registry. Tài liệu API ghi rõ computing function được giữ mạnh ít nhất trong thời gian còn phần tử chưa khởi tạo. Theo implementation note của JDK 26, hàm tính có thể được giải phóng sau khi mọi phần tử đã khởi tạo thành công; JDK 27 cũng cho phép giải phóng khi mọi phần tử đã khởi tạo thành công hoặc chuyển sang trạng thái lỗi.
+If the computing function captures a large object, the collection can retain that captured object as long as uncomputed elements remain. For example, a lambda accessing a service field can pull along the service, configuration, clients, or registries. The API documentation explicitly notes that the computing function is strongly retained at least while uninitialized elements remain. Per JDK 26 implementation notes, the computing function can be released after all elements initialize successfully; JDK 27 also allows releasing it once all elements have either initialized successfully or entered an error state.
 
-Vì vậy, một danh sách có một phần tử chưa truy cập có thể tiếp tục giữ computing function và các đối tượng capture, ngay cả khi gần như mọi phần tử khác đã được tính. Hãy dùng method reference hoặc supplier nhỏ khi có thể; chỉ capture những dữ liệu nhỏ, bất biến và thực sự cần cho phép tính.
+Consequently, a list with a single unaccessed element can continue holding the computing function and captured objects, even when nearly every other element has been computed. Use method references or small suppliers where possible; capture only small, immutable data truly needed for the computation.
 
-## 4. Những thao tác tưởng như chỉ đọc có thể tính toàn bộ dữ liệu
+## 4. Seemingly read-only operations can materialize all data
 
-Không phải chỉ gọi `get(index)` hoặc `Map.get(key)` mới kích hoạt phép tính. Những thao tác duyệt hoặc cần so sánh nội dung có thể truy cập nhiều phần tử:
+Calling `get(index)` or `Map.get(key)` is not the only way to trigger computation. Operations that iterate or compare contents can access many elements:
 
-- Duyệt toàn bộ list bằng vòng lặp, iterator hoặc stream sẽ truy cập từng phần tử; nếu duyệt hết thì cuối cùng có thể materialize toàn bộ list.
-- `toArray()` cần tạo mảng kết quả chứa các phần tử, do đó sẽ truy cập các phần tử được chuyển vào mảng.
-- `toString()` và `hashCode()` có thể kích hoạt khởi tạo một hoặc nhiều phần tử; `equals()` cũng có thể cần truy cập các phần tử để so sánh.
-- Duyệt `Map.values()` hoặc `Map.entrySet()` sẽ truy cập các giá trị tương ứng. Các view này vẫn lazy khi truy cập từng phần tử, nhưng duyệt hết view có thể tính hết giá trị.
+- Iterating the entire list via a loop, iterator, or stream accesses each element; iterating to completion can eventually materialize the entire list.
+- `toArray()` needs to build a result array containing elements, so it accesses the elements transferred into the array.
+- `toString()` and `hashCode()` may trigger initialization of one or more elements; `equals()` may also need to access elements for comparison.
+- Iterating `Map.values()` or `Map.entrySet()` accesses the corresponding values. These views remain lazy per element accessed, yet iterating the entire view can compute all values.
 
-Ví dụ, log toàn bộ danh sách để debug:
+For example, logging the entire list for debugging:
 
 ```java
 System.out.println(CHUNKS);
 ```
 
-có thể khiến nhiều hoặc tất cả chunk được tính chỉ để tạo chuỗi log. Tương tự, gọi `hashCode()` để dùng list làm khóa hoặc so sánh hai list có thể kích hoạt việc đọc các phần tử mà nghiệp vụ trước đó chưa cần.
+can cause many or all chunks to be computed merely to build the log string. Similarly, calling `hashCode()` to use a list as a key or comparing two lists can trigger reading elements the business logic had not previously needed.
 
-Hãy tránh log, so sánh hoặc chuyển đổi toàn bộ collection trong đường chạy nóng nếu mục tiêu là chỉ khởi tạo phần được sử dụng. Khi cần kiểm tra, log kích thước, số phần tử đã truy cập do ứng dụng tự theo dõi, hoặc một số phần tử đại diện thay vì in cả collection.
+Avoid logging, comparing, or converting entire collections on hot paths if the goal is to initialize only the used subset. When inspection is needed, log the size, an application-tracked count of accessed elements, or a few representative elements instead of printing the whole collection.
 
-## 5. View có thể giữ collection gốc
+## 5. Views can retain the backing collection
 
-`List.subList(...)` và `List.reversed()` trên lazy list vẫn giữ hành vi tính lười. Chúng là view của danh sách gốc, không phải bản sao độc lập của các phần tử. Do đó, giữ một view nhỏ có thể tiếp tục giữ danh sách gốc và toàn bộ cấu trúc trạng thái của danh sách đó.
+`List.subList(...)` and `List.reversed()` on a lazy list preserve lazy evaluation behavior. They are views over the backing list, not independent copies of elements. Therefore, retaining a small view can continue retaining the backing list and its entire state structure.
 
-Ví dụ:
+Example:
 
 ```java
 List<byte[]> firstTwoChunks = CHUNKS.subList(0, 2);
 ```
 
-`firstTwoChunks` chỉ biểu diễn hai vị trí đầu, nhưng view vẫn dựa trên `CHUNKS`. Nếu danh sách gốc có hàng triệu vị trí, việc chỉ giữ view nhỏ không có nghĩa cấu trúc gốc được giải phóng. Nếu cần tách riêng một tập con có vòng đời độc lập, hãy tạo bản sao tường minh của phần tử thực sự cần dùng; thao tác sao chép sẽ kích hoạt tính các phần tử được sao chép và tạo thêm vùng lưu trữ.
+`firstTwoChunks` represents only the first two positions, yet the view still rests on `CHUNKS`. If the backing list has millions of positions, holding only a small view does not mean the backing structure gets freed. If you need to detach a subset with an independent lifecycle, make an explicit copy of the elements actually needed; copying triggers computation of the copied elements and allocates separate storage.
 
-## 6. Chi phí đồng thời và lỗi tính toán
+## 6. Concurrency and computation failure costs
 
-`List.ofLazy` bảo đảm hàm tính cho một index được gọi tối đa một lần khi khởi tạo thành công; `Map.ofLazy` có bảo đảm tương tự theo key. Khi nhiều thread cùng truy cập một index hoặc key đang được tính, các thread cạnh tranh phải chờ kết quả hoặc chờ quá trình tính toán kết thúc bất thường.
+`List.ofLazy` guarantees that the computing function for an index is invoked at most once upon successful initialization; `Map.ofLazy` offers the same guarantee per key. When multiple threads concurrently access an index or key currently being computed, competing threads wait for the result or for the computation to terminate abnormally.
 
-Điều này tránh tạo nhiều bản sao của cùng một giá trị, nhưng có thể khiến nhiều thread cùng chờ nếu phép tính đầu tiên chậm. Không nên đặt công việc chờ I/O vô hạn hoặc một tác vụ phụ thuộc ngược vào chính phần tử đang khởi tạo trong computing function. Nếu hàm tính gọi lại chính collection để lấy cùng index/key, quá trình khởi tạo đệ quy sẽ thất bại.
+This avoids creating duplicate copies of the same value, yet can make multiple threads wait if the first computation is slow. Avoid placing unbounded I/O waits or tasks that call back into the element currently initializing inside the computing function. If the computing function calls back into the same collection to retrieve the same index/key, recursive initialization fails.
 
-Hành vi lỗi thay đổi giữa các bản JDK:
+Failure behavior changes across JDK versions:
 
-- **JDK 26:** nếu computing function ném ngoại lệ, ngoại lệ được chuyển cho caller và phần tử không được ghi nhận là đã khởi tạo. Lần truy cập tiếp theo có thể chạy hàm tính lại. Nếu function trả về `null`, `NullPointerException` được ném.
-- **JDK 27:** lỗi unchecked chuyển phần tử sang trạng thái lỗi. Lần truy cập đầu nhận `NoSuchElementException` với nguyên nhân gốc; các lần truy cập sau tiếp tục nhận `NoSuchElementException` và không gọi lại computing function. Giá trị `null` cũng dẫn đến trạng thái lỗi, với `NullPointerException` là nguyên nhân.
+- **JDK 26:** if the computing function throws an exception, the exception is passed to the caller and the element is not recorded as initialized. A subsequent access can run the computing function again. If the function returns `null`, `NullPointerException` is thrown.
+- **JDK 27:** unchecked errors transition the element to an error state. The first access receives `NoSuchElementException` with the original cause; subsequent accesses continue receiving `NoSuchElementException` without re-invoking the computing function. A `null` return also leads to an error state, with `NullPointerException` as the cause.
 
-Sự khác biệt này ảnh hưởng đến cả độ trễ lẫn khả năng phục hồi. Với JDK 26, một phép tính lỗi có thể được thử lại ở lần đọc sau và tiếp tục giữ supplier. Với JDK 27, phần tử lỗi không tự retry; cần thiết kế cách báo lỗi và tạo collection mới nếu muốn thử lại. Không dựa vào retry ngầm của JDK 26 khi nâng cấp.
+This difference affects both latency and recovery. On JDK 26, a failed computation can be retried on a subsequent read and continues retaining the supplier. On JDK 27, a failed element does not auto-retry; you must design error reporting and create a new collection if retries are needed. Do not rely on JDK 26's implicit retry when upgrading.
 
-## 7. Lazy list, lazy map và lazy set giữ những gì?
+## 7. What do lazy list, lazy map, and lazy set retain?
 
-| API | Được xác định từ lúc tạo | Được tính khi truy cập | Trạng thái được giữ lại |
+| API | Fixed at creation | Computed on access | Retained state |
 |---|---|---|---|
-| `List.ofLazy(size, function)` — JDK 26 | Kích thước và các vị trí index | Giá trị ứng với index qua `get(index)` | Giá trị đã tính theo từng index |
-| `Map.ofLazy(keys, function)` — JDK 26 | Tập khóa | Giá trị ứng với key qua `get(key)` | Tập khóa và giá trị đã tính theo từng key |
-| `Set.ofLazy(candidates, predicate)` — JDK 27 | Tập candidate | Trạng thái thuộc/không thuộc set qua `contains(candidate)` | Candidate và trạng thái membership đã tính |
+| `List.ofLazy(size, function)` — JDK 26 | Size and index positions | Value for index via `get(index)` | Computed values per index |
+| `Map.ofLazy(keys, function)` — JDK 26 | Key set | Value for key via `get(key)` | Key set and computed values per key |
+| `Set.ofLazy(candidates, predicate)` — JDK 27 | Candidate set | Set membership status via `contains(candidate)` | Candidates and computed membership states |
 
-`Set.ofLazy` là bổ sung từ JDK 27, không có trong JDK 26. Nó phù hợp khi danh sách candidate hữu hạn đã biết nhưng việc xác định membership tốn chi phí. Cả trạng thái `true` lẫn `false` đều được ghi nhớ. Vì vậy, set lazy không phải một danh sách tự động thêm/xóa phần tử và cũng không phải cache có eviction.
+`Set.ofLazy` is an addition in JDK 27 and does not exist in JDK 26. It fits when a finite candidate list is known yet determining membership is costly. Both `true` and `false` states are memoized. Thus, a lazy set is neither an automatically growing/shrinking list nor an evicting cache.
 
-Các lazy collections không cho phép giá trị `null`; nếu cần biểu diễn kết quả có thể vắng mặt, có thể dùng `Optional<T>` làm giá trị không-null. Các collection này không hỗ trợ serialization theo hợp đồng API. Hãy kiểm tra yêu cầu lưu trữ/truyền dữ liệu trước khi chọn chúng.
+Lazy collections do not allow `null` values; to represent a potentially absent result, you can use `Optional<T>` as a non-null value. These collections do not support serialization under the API contract. Check persistence/transmission requirements before choosing them.
 
-## 8. Khi nào nên dùng lazy collection?
+## 8. When should you use lazy collections?
 
-Lazy collection phù hợp khi tập index/key/candidate hữu hạn và ổn định, phép tính một phần tử tương đối đắt, nhưng mỗi lần chạy thường chỉ truy cập một phần nhỏ. Ví dụ là một pool nhỏ các controller được khởi tạo theo nhu cầu, một tập bundle ngôn ngữ mà mỗi tiến trình chỉ dùng một vài ngôn ngữ, hoặc trạng thái của một số tùy chọn cấu hình.
+Lazy collections fit when the index/key/candidate set is finite and stable, computing one element is relatively expensive, and each run typically accesses only a small fraction. Examples include a small pool of controllers initialized on demand, a set of language bundles where each process uses only a few languages, or the states of certain configuration options.
 
-Nên cân nhắc cách khác khi:
+Consider alternatives when:
 
-- Phần lớn phần tử luôn được duyệt: tạo eager bằng `List.of(...)`, `List.copyOf(...)` hoặc collection phù hợp có thể đơn giản và dễ dự đoán hơn.
-- Chỉ cần xử lý tuần tự một lần và không cần truy cập lại theo index/key: dùng `Stream` hoặc iterator để xử lý từng phần tử mà không giữ toàn bộ kết quả trong collection.
-- Dữ liệu có số lượng lớn, không biết trước hoặc cần thay đổi liên tục: dùng paging, truy vấn theo trang hoặc cache có giới hạn dung lượng.
-- Kết quả cần hết hạn, làm mới, xóa hoặc giải phóng theo thời gian: dùng cache có TTL/eviction và lifecycle rõ ràng.
-- Giá trị được truy cập rất ít nhưng object graph quá lớn để giữ lâu: tính lại theo yêu cầu hoặc giữ trong cache yếu/có giới hạn, tùy yêu cầu về tính nhất quán.
+- Most elements are always traversed: eager creation with `List.of(...)`, `List.copyOf(...)`, or an appropriate collection can be simpler and more predictable.
+- Only single-pass sequential processing is needed without random re-access by index/key: use a `Stream` or iterator to process element by element without holding all results in a collection.
+- Data volume is large, unknown in advance, or constantly changing: use paging, paginated queries, or capacity-bounded caches.
+- Results must expire, refresh, be removed, or be released over time: use a cache with TTL/eviction and an explicit lifecycle.
+- Values are rarely accessed yet their object graphs are too large to retain long-term: recompute on demand or store in a weak/bounded cache, depending on consistency needs.
 
-Lazy collection không tự giới hạn số giá trị đã tính. Nếu một map có 100.000 khóa và ứng dụng cuối cùng truy cập cả 100.000 khóa, map sẽ giữ các giá trị đã tính cho toàn bộ tập khóa. Trong trường hợp này, lazy map không thay thế được cache có giới hạn dung lượng.
+A lazy collection does not automatically cap the number of computed values. If a map has 100,000 keys and the application eventually accesses all 100,000 keys, the map retains computed values for the entire key set. In that case, a lazy map cannot replace a capacity-bounded cache.
 
-## 9. Preview và cách bật theo phiên bản
+## 9. Preview status and how to enable it by version
 
-`List.ofLazy` và `Map.ofLazy` được thêm trong JDK 26 dưới dạng preview và vẫn là preview trong JDK 27. `Set.ofLazy` được thêm từ JDK 27 dưới dạng preview. Vì vậy, đây chưa phải API ổn định để đưa vào hợp đồng công khai của thư viện cần tương thích lâu dài.
+`List.ofLazy` and `Map.ofLazy` were added in JDK 26 as preview APIs and remain preview in JDK 27. `Set.ofLazy` was added starting in JDK 27 as a preview API. Therefore, they are not yet stable APIs to expose in public contracts of libraries needing long-term compatibility.
 
-Thử nghiệm `List.ofLazy` hoặc `Map.ofLazy` trên JDK 26 cần bật preview ở cả lúc biên dịch và chạy:
+Experimenting with `List.ofLazy` or `Map.ofLazy` on JDK 26 requires enabling preview at both compile and run time:
 
 ```bash
 javac --release 26 --enable-preview -d out src/LazyCollectionExample.java
 java --enable-preview -cp out LazyCollectionExample
 ```
 
-Trên JDK 27, dùng đúng JDK 27 cho cả hai bước:
+On JDK 27, use JDK 27 consistently for both steps:
 
 ```bash
 javac --release 27 --enable-preview -d out src/LazyCollectionExample.java
 java --enable-preview -cp out LazyCollectionExample
 ```
 
-Không dùng class file được biên dịch với preview JDK 26 như một artifact tương thích với preview JDK 27. Khi nâng JDK, cần biên dịch lại và kiểm tra hành vi lỗi của từng phần tử. Nếu hệ thống production cần API ổn định, dùng collection eager hoặc cơ chế lazy/cache do ứng dụng quản lý cho đến khi các API này được chuẩn hóa.
+Do not treat class files compiled with JDK 26 preview as artifacts compatible with JDK 27 preview. When upgrading the JDK, recompile and verify per-element failure behavior. If a production system needs stable APIs, use eager collections or application-managed lazy/cache mechanisms until these APIs are finalized.
 
-## 10. Đo và kiểm soát retained heap
+## 10. Measuring and controlling retained heap
 
-Khi đánh giá lazy collection, đừng chỉ đo thời gian tạo collection hoặc thời gian truy cập lần đầu. Hãy đo ít nhất ba trạng thái:
+When evaluating lazy collections, do not measure only collection creation time or first-access latency. Measure at least three states:
 
-1. Sau khi tạo collection nhưng chưa truy cập phần tử nào.
-2. Sau khi truy cập một tỷ lệ nhỏ phần tử, chẳng hạn 1%, 10%.
-3. Sau khi duyệt toàn bộ collection hoặc sau một chu kỳ tải thực tế.
+1. After creating the collection but before accessing any element.
+2. After accessing a small percentage of elements, such as 1% or 10%.
+3. After iterating the entire collection or after a realistic load cycle.
 
-Theo dõi heap sau GC, số lượng phần tử đã materialize do ứng dụng ghi nhận, retained size của giá trị lớn và object graph mà supplier capture. Heap dump cùng dominator tree giúp tìm đường tham chiếu từ collection đến các giá trị đã tính. Nếu collection nằm trong static field, kiểm tra cả vòng đời class loader; nếu collection là instance field, kiểm tra owner và các registry/callback vẫn giữ owner.
+Monitor live heap after GC, the application-recorded count of materialized elements, retained size of large values, and object graphs captured by suppliers. A heap dump with a dominator tree helps trace reference paths from the collection to computed values. If the collection lives in a static field, check class loader lifetime as well; if it is an instance field, check its owner and any registries/callbacks still holding the owner.
 
-Hãy đưa cả lần tính đầu tiên và các lần đọc cache vào benchmark. Khi collection được giữ trong trường phù hợp như `static final`, JVM có thể tối ưu việc truy cập giá trị đã tính, chẳng hạn constant folding; đây là khả năng tối ưu, không phải cam kết cho mọi đường chạy. Tối ưu truy cập không giải phóng bộ nhớ: lazy collection có thể giảm chi phí khởi tạo khi ít phần tử được dùng, nhưng các lần đọc đầu tiên vẫn trả chi phí tính toán và cấp phát; khi phần tử đã được tính, giá trị vẫn chiếm heap cho đến khi collection và các tham chiếu liên quan không còn reachable.
+Include both first computations and cached reads in benchmarks. When the collection is stored in a suitable field such as `static final`, the JVM can optimize access to computed values, such as via constant folding; this is an optimization opportunity, not a guarantee for every execution path. Access optimization does not free memory: lazy collections can reduce startup cost when few elements are used, yet first reads still pay computation and allocation costs; once computed, values occupy heap until the collection and associated references are no longer reachable.
 
-## 11. Những điểm cần nhớ
+## 11. Key takeaways
 
-- Lazy collection trì hoãn khởi tạo và ghi nhớ kết quả; giá trị đã tính không tự bị xóa hoặc thu gom khi không còn được đọc.
-- `List.ofLazy` giữ giá trị đã tính theo index; `Map.ofLazy` giữ tập khóa cố định và giá trị đã tính theo key.
-- JDK 27 bổ sung `Set.ofLazy`, ghi nhớ trạng thái membership cho từng candidate.
-- Computing function được giữ khi còn phần tử chưa xử lý; JDK 26 giải phóng sau khi mọi phần tử đã tính thành công, còn JDK 27 cũng giải phóng khi tất cả phần tử đã chuyển sang trạng thái lỗi. Các giá trị đã tính vẫn được collection giữ lại.
-- Duyệt hết collection, chuyển sang array, so sánh, tính hash hoặc tạo chuỗi có thể kích hoạt nhiều phép tính ngoài dự kiến.
-- View như `subList` hoặc `reversed` vẫn dựa trên list gốc và có thể kéo dài vòng đời của cấu trúc gốc.
-- JDK 26 có thể thử lại sau lỗi tính; JDK 27 chuyển lỗi unchecked thành trạng thái lỗi không tự retry.
-- Các lazy collection trong JDK 26/27 vẫn là preview. Dùng cache có TTL/eviction, paging hoặc stream nếu cần giới hạn bộ nhớ hay vòng đời dữ liệu.
+- Lazy collections defer initialization and memoize results; computed values are not automatically evicted or collected when no longer read.
+- `List.ofLazy` retains computed values by index; `Map.ofLazy` retains a fixed key set and computed values by key.
+- JDK 27 adds `Set.ofLazy`, which memoizes membership status per candidate.
+- The computing function is retained while unprocessed elements remain; JDK 26 releases it after all elements succeed, while JDK 27 also releases it once all elements have transitioned to an error state. Computed values remain retained by the collection.
+- Traversing the entire collection, converting to an array, comparing, hashing, or stringifying can trigger unexpected computations.
+- Views such as `subList` or `reversed` remain backed by the original list and can extend the lifetime of the backing structure.
+- JDK 26 can retry after computation failures; JDK 27 turns unchecked errors into a non-retrying error state.
+- Lazy collections in JDK 26/27 remain preview features. Use a cache with TTL/eviction, paging, or streams if memory bounds or data lifecycles are needed.
 
-## Tài liệu tham khảo
+## References
 
 - [Java SE 26 API: `List.ofLazy`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/List.html)
 - [Java SE 26 API: `Map.ofLazy`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Map.html)

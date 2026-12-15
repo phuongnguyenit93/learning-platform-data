@@ -1,76 +1,76 @@
-# JDK Flight Recorder — jcmd JFR.start, JFR.check, JFR.dump, JFR.stop (Java 11+)
+# JDK Flight Recorder — `jcmd` `JFR.start`, `JFR.check`, `JFR.dump`, `JFR.stop` (Java 11+)
 
-## Mục tiêu
+## Objectives
 
-**JDK Flight Recorder (JFR)** là cơ chế thu thập sự kiện (event) nằm trong JVM, phục vụ quan sát CPU, allocation, GC, thread, I/O, exception, class loading và các sự kiện do ứng dụng tự định nghĩa. Với ứng dụng **Java 11+**, JFR là công cụ chuẩn hiện hành để chẩn đoán một JVM đang chạy mà không cần khởi động lại chỉ để bật một recording thông thường. JFR được đưa vào OpenJDK qua **JEP 328**, có API thuộc module `jdk.jfr` và công cụ dòng lệnh `jcmd`.
+**JDK Flight Recorder (JFR)** is an event collection mechanism built into the JVM for observing CPU, allocation, GC, threads, I/O, exceptions, class loading, and application-defined events. For **Java 11+** applications, JFR is the standard modern tool for diagnosing a running JVM without restarting it just to enable a normal recording. JFR was contributed to OpenJDK via **JEP 328**, providing APIs in module `jdk.jfr` and the `jcmd` command-line tool.
 
-Bài học này tập trung trực tiếp vào **bốn diagnostic commands**:
+This lesson focuses directly on **four diagnostic commands**:
 
-- `JFR.start` — bắt đầu một *recording* với tên/cấu hình cụ thể.
-- `JFR.check` — kiểm tra những recording đang tồn tại và trạng thái của chúng.
-- `JFR.dump` — xuất dữ liệu hiện đã được ghi thành tệp `.jfr` **mà không dừng recording**.
-- `JFR.stop` — **dừng** recording được chỉ định; có thể ghi ra file khi cấu hình thích hợp.
+- `JFR.start` — starts a *recording* with a specific name/configuration.
+- `JFR.check` — inspects existing recordings and their states.
+- `JFR.dump` — exports already-recorded data to a `.jfr` file **without stopping the recording**.
+- `JFR.stop` — **stops** a specified recording; can write to a file when configured appropriately.
 
-Sau bài học, bạn có thể tìm đúng JVM, chạy một luồng start → check → dump → stop, kiểm tra tệp kết quả, phân biệt snapshot và dừng thu thập, chọn `settings=default`/`profile`, giới hạn tài nguyên bằng `maxage`/`maxsize`, tránh làm lộ dữ liệu khi dùng JFR trong production và khắc phục các lỗi thường gặp.
+After this lesson, you will be able to locate the right JVM, run a start → check → dump → stop workflow, inspect the resulting file, distinguish taking a snapshot from stopping collection, choose between `settings=default` and `profile`, cap resources with `maxage`/`maxsize`, avoid leaking data when using JFR in production, and troubleshoot common errors.
 
-**Special Note:** Chỉ sử dụng kiến thức còn áp dụng ở JDK hiện đại. Từ Java 11, JFR đã được open-source; **không dùng các hướng dẫn cũ** yêu cầu `-XX:+UnlockCommercialFeatures` hoặc coi JFR là công cụ thương mại chỉ được bật bằng giấy phép lịch sử. Một số tùy chọn/tính năng `jfr` và `jcmd` thay đổi theo bản JDK; hãy tra cứu bằng `jcmd <PID> help JFR.start` trên **JVM thực tế**.
+**Special Note:** Use only knowledge that applies to modern JDKs. Since Java 11, JFR has been open-source; **do not use old guides** requiring `-XX:+UnlockCommercialFeatures` or treating JFR as a commercial feature unlocked via historical licensing flags. Certain `jfr` and `jcmd` options/features evolve across JDK versions; look them up with `jcmd <PID> help JFR.start` on the **actual JVM**.
 
-## 1. Phân biệt JVM, recording, event và tệp JFR
+## 1. Distinguishing JVM, Recording, Event, and JFR File
 
-Một JVM Java có thể có **nhiều recording** với tên, thời điểm bắt đầu, bộ event và chính sách lưu trữ khác nhau.
+A Java JVM can have **multiple recordings** with different names, start times, event sets, and retention policies.
 
 ```text
-Máy đang chạy
+Running host
   |
   +-- JVM A (PID 12345)
   |     |
   |     +-- Recording name=OpsBaseline (default.jfc)
-  |     |      +-- event: CPU, GC, thread, I/O ...
+  |     |      +-- events: CPU, GC, threads, I/O ...
   |     |
   |     +-- Recording name=IncidentProfile (profile.jfc)
-  |            +-- event chi tiết hơn, sampling ...
+  |            +-- more detailed events, sampling ...
   |            |
   |            +-- JFR.dump --> snapshot.jfr
-  |            |                (recording vẫn RUNNING)
+  |            |                (recording stays RUNNING)
   |            |
   |            +-- JFR.stop --> recording STOPPED
   |
-  +-- JVM B (PID 23456) -- recording riêng, không bị thao tác ở trên
+  +-- JVM B (PID 23456) -- separate recording, untouched by above commands
 ```
 
-Các thuật ngữ:
+Key terms:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **JVM/PID** | Tiến trình Java đích mà jcmd gắn vào | PID `12345` |
-| **JFR recording** | Một lần thu thập event có tên/ID và settings | `IncidentProfile` |
-| **Event** | Bản ghi có timestamp, duration/metadata và payload | `jdk.CPULoad`, `jdk.GarbageCollection` |
-| **Settings file** | Cấu hình loại event, threshold, sampling | `default.jfc`, `profile.jfc` |
-| **Repository/buffer** | Nơi JFR tạm lưu dữ liệu trước khi xuất | Memory buffers / disk chunks |
-| **Dump/snapshot** | Tệp `.jfr` được tạo từ dữ liệu đã thu | `snapshot.jfr` |
-| **JFR analysis** | Đọc/summarize/visualize dữ liệu trong tệp | `jfr summary`, JDK Mission Control |
+| **JVM/PID** | Target Java process that `jcmd` attaches to | PID `12345` |
+| **JFR recording** | A collection session with name/ID and settings | `IncidentProfile` |
+| **Event** | A record with timestamp, duration/metadata, and payload | `jdk.CPULoad`, `jdk.GarbageCollection` |
+| **Settings file** | Configuration of event types, thresholds, sampling | `default.jfc`, `profile.jfc` |
+| **Repository/buffer** | Temporary storage where JFR holds data prior to export | Memory buffers / disk chunks |
+| **Dump/snapshot** | `.jfr` file created from collected data | `snapshot.jfr` |
+| **JFR analysis** | Reading/summarizing/visualizing data inside the file | `jfr summary`, JDK Mission Control |
 
-**JFR.dump không phải Java heap dump.** Dù có event về allocation/GC, tệp `.jfr` không phải HPROF chứa toàn bộ object graph. Để điều tra heap dump thật có các diagnostic commands khác với mức chi phí và rủi ro riêng. Không coi JFR như bản sao đầy đủ của heap hoặc trace mọi method invocation.
+**`JFR.dump` is not a Java heap dump.** Even though it can include allocation/GC events, a `.jfr` file is not an HPROF containing the full object graph. Investigating real heap retention uses separate diagnostic commands with their own costs and risks. Do not treat JFR as a complete heap copy or a trace of every method call.
 
-### Những giới hạn cần hiểu
+### Limitations to Understand
 
-- Một recording mới không chứa toàn bộ lịch sử JVM **trước khi start**; các sự kiện được ghi từ lúc thu thập theo cấu hình.
-- Ring-buffer/retention có thể làm mất dữ liệu cũ khi vượt `maxage` hoặc `maxsize`.
-- `settings=default` cố gắng thu thập thông tin chi phí thấp; `profile` thường ghi nhiều chi tiết hơn và có thể tăng overhead.
-- Một số event cần threshold/sampling; không có event trong output **không chứng minh** ứng dụng không có vấn đề.
-- JFR events có thể chứa stack traces, tên file, host, class/method, thread name hoặc payload do bạn tự thêm; **coi file JFR là dữ liệu vận hành có thể nhạy cảm**.
+- A newly started recording does not contain JVM history **from before it started**; events are recorded from collection start according to configuration.
+- Ring-buffers/retention may discard older data once `maxage` or `maxsize` is exceeded.
+- `settings=default` aims for low-overhead collection; `profile` records more detail and can raise overhead.
+- Some events depend on thresholds/sampling; absence of an event in output **does not prove** the application has no issue.
+- JFR events can contain stack traces, file names, hosts, classes/methods, thread names, or payloads you added; **treat JFR files as potentially sensitive operational data**.
 
-## 2. Chuẩn bị: phiên bản JDK, quyền attach và PID đúng
+## 2. Preparation: JDK Version, Attach Permissions, and the Right PID
 
-`jcmd` là công cụ nằm trong **JDK**, dùng để gửi diagnostic commands tới JVM đang chạy. Thường cần:
+`jcmd` is a tool inside the **JDK** used to send diagnostic commands to a running JVM. Typically you need:
 
-1. Công cụ `jcmd` từ JDK có thể tương tác với target JVM (ưu tiên cùng distribution/major version hoặc version được xác nhận tương thích).
-2. Target phải là JVM hỗ trợ lệnh JFR; trong bài là HotSpot/OpenJDK có module `jdk.jfr`.
-3. Lệnh phải được chạy trên **cùng host/không gian attach phù hợp** và có quyền OS phù hợp (thường cùng user/effective UID/GID), không mặc định có thể attach vào mọi container/JVM.
-4. JVM không bị cấu hình chặn attach hoặc môi trường bảo mật hạn chế công cụ chẩn đoán.
-5. Có đủ dung lượng/permission để ghi tệp `.jfr` vào đường dẫn thuộc JVM target.
+1. A `jcmd` executable from a JDK able to interact with the target JVM (prefer the same distribution/major version or a verified compatible version).
+2. A target JVM supporting JFR commands; here, HotSpot/OpenJDK with the `jdk.jfr` module.
+3. Execution on **the same host/appropriate attach namespace** with matching OS permissions (usually the same user / effective UID/GID); do not assume you can attach to every container/JVM by default.
+4. A JVM not configured to block attach, and a security environment permitting diagnostic tools.
+5. Sufficient disk space and permissions to write `.jfr` files at paths accessible to the target JVM.
 
-**Kiểm tra công cụ:**
+**Check tools:**
 
 ```bash
 java -version
@@ -78,18 +78,18 @@ javac -version
 jcmd -l
 ```
 
-Từ `jcmd -l`, tìm đúng tiến trình Java đang chạy bằng PID và main class/command line. Không tự động dùng PID 0 khi bạn chỉ muốn thao tác một service — tùy diagnostic command, PID 0 có thể gửi đến **nhiều JVM** và gây tác động ngoài ý muốn.
+From `jcmd -l`, locate the right running Java process by PID and main class/command line. Do not casually pass PID `0` when you only mean to target one service—depending on the diagnostic command, PID `0` can broadcast to **all JVMs** and cause unintended impact.
 
-Ví dụ output **minh họa**, PID thay đổi mỗi lần chạy:
+**Illustrative** example output (PIDs change on every run):
 
 ```text
 12345 JfrTargetDemo
 23456 com.example.application.Main
 ```
 
-Trong các lệnh bên dưới, **`12345` là PID mẫu**. Khi thực hành phải thay bằng PID thật vừa lấy từ `jcmd -l`; không copy một PID có thể đã thuộc tiến trình khác.
+In the commands below, **`12345` is a sample PID**. When practicing, substitute the real PID just obtained from `jcmd -l`; never copy an arbitrary PID that might belong to another process.
 
-Kiểm tra lệnh được JVM cụ thể hỗ trợ:
+Inspect commands supported by the specific JVM:
 
 ```bash
 jcmd 12345 help
@@ -99,145 +99,145 @@ jcmd 12345 help JFR.dump
 jcmd 12345 help JFR.stop
 ```
 
-**Nên ưu tiên `jcmd PID help <command>`** thay cho việc đoán option từ tutorial viết cho một JDK khác. Command names trong bài được hỗ trợ rộng rãi từ Java 11 tới JDK hiện đại, nhưng một số option mở rộng hoặc cách mô tả argument có thể thay đổi qua phiên bản.
+**Prefer `jcmd PID help <command>`** over guessing options from a tutorial written for another JDK. The command names in this lesson are widely supported from Java 11 through modern JDKs, but extended options or argument descriptions can vary across versions.
 
-### Lệnh jcmd được gửi tới JVM nào?
+### Which JVM Receives the `jcmd` Command?
 
-`jcmd 12345 JFR.start ...` gửi yêu cầu tới **JVM có PID 12345**, không phải tới process `jcmd`. Khi chạy `JFR.dump filename=...`, đường dẫn **thường được hiểu theo môi trường/working directory của target JVM**, không phải mặc định thư mục mà terminal hiện tại đang đứng. Đường dẫn tuyệt đối hoặc file path có dấu cách cần xử lý quotation theo shell/JDK thực tế.
+`jcmd 12345 JFR.start ...` sends a request to the **JVM with PID 12345**, not to the `jcmd` process itself. When running `JFR.dump filename=...`, the path **is normally resolved against the target JVM's environment/working directory**, not necessarily the directory your terminal happens to be in. Absolute paths or file paths with spaces require proper quoting for your shell and JDK.
 
-Khi target chạy trong container, PID bên ngoài có thể khác PID bên trong namespace. Đừng suy từ PID do monitoring server hiển thị là chắc chắn `jcmd` nhìn thấy được; kiểm tra user namespace, filesystem visibility và permission attach.
+When the target runs inside a container, the PID outside on the host can differ from the PID inside the container namespace. Do not assume a PID shown by a monitoring server is automatically reachable by `jcmd`; verify user namespaces, filesystem visibility, and attach permissions.
 
-## 3. Bốn lệnh JFR: ý nghĩa, cú pháp và vòng đời
+## 3. Four JFR Commands: Meaning, Syntax, and Lifecycle
 
-| Lệnh | Tác dụng | Thay đổi recording? | Sinh file? |
+| Command | Effect | Changes Recording? | Produces File? |
 | --- | --- | --- | --- |
-| `JFR.start` | Tạo recording mới, áp dụng settings, đặt tên và retention | **Có**, bắt đầu/schedule | Có thể sinh file về sau theo `filename/duration/stop` |
-| `JFR.check` | Liệt kê recording và trạng thái | **Không**, chỉ xem | Không |
-| `JFR.dump` | Tạo một bản chụp dữ liệu thành `.jfr` | **Không dừng**, tiếp tục thu thập | **Có** |
-| `JFR.stop` | Kết thúc một recording cụ thể | **Có**, dừng | Có thể ghi file nếu được chỉ định; nếu không, dữ liệu chưa dump có thể bị bỏ |
+| `JFR.start` | Creates a new recording, applies settings, sets name and retention | **Yes**, starts/schedules | May produce a file later per `filename/duration/stop` |
+| `JFR.check` | Lists recordings and their states | **No**, read-only | No |
+| `JFR.dump` | Creates a data snapshot as `.jfr` | **Does not stop**, continues collecting | **Yes** |
+| `JFR.stop` | Ends a specific recording | **Yes**, stops | Can write a file if specified; otherwise un-dumped data may be discarded |
 
-**Quy tắc nhớ nhanh:** `dump = snapshot`, `stop = kết thúc`. Có thể dump nhiều lần cùng một recording đang chạy, nhưng không thể mong nhận thêm sự kiện sau khi recording đã bị stop.
+**Quick rule of thumb:** `dump = snapshot`, `stop = end`. You can dump multiple times from the same running recording, but you cannot expect new events after the recording has stopped.
 
-### 3.1. JFR.start
+### 3.1. `JFR.start`
 
-Cú pháp tổng quát:
+General syntax:
 
 ```bash
 jcmd 12345 JFR.start name=IncidentProfile settings=profile disk=true maxage=10m maxsize=64m
 ```
 
-Giải thích:
+Explanation:
 
-- `name=IncidentProfile`: tên để xác định recording trong các lệnh sau. Chọn tên **không trùng hoặc gây nhầm** với recording đang chạy.
-- `settings=profile`: bộ sự kiện phục vụ phân tích chi tiết ngắn hạn.
-- `disk=true`: JFR có thể dùng disk repository; cùng `maxage` và `maxsize` để kiểm soát giữ dữ liệu.
-- `maxage=10m`: giới hạn thời gian các chunk dữ liệu được giữ trong repository.
-- `maxsize=64m`: giới hạn dung lượng dữ liệu được giữ theo recording. Với JDK hiện đại, giới hạn phải phù hợp kích thước chunk; nếu quá nhỏ, lệnh có thể bị từ chối.
-- Không đặt `duration` thì recording có thể tiếp tục tới khi stop/JVM thoát hoặc chính sách khác áp dụng.
+- `name=IncidentProfile`: name identifying the recording in subsequent commands. Pick a name **that does not collide with or confuse** running recordings.
+- `settings=profile`: event set for short-term detailed analysis.
+- `disk=true`: allows JFR to use the disk repository; paired with `maxage` and `maxsize` to bound retained data.
+- `maxage=10m`: limits how long data chunks are retained in the repository.
+- `maxsize=64m`: limits total retained data size for the recording. On modern JDKs, this limit must satisfy chunk size constraints; if too small, the command may be rejected.
+- Omitting `duration` lets the recording run until stopped, JVM exit, or another policy takes effect.
 
-Các option thông dụng hiện vẫn có giá trị:
+Commonly used options that remain valid:
 
-| Option | Dùng để làm gì | Ví dụ |
+| Option | Purpose | Example |
 | --- | --- | --- |
-| `name` | Nhận diện recording | `name=IncidentProfile` |
-| `settings` | Chọn `default`, `profile` hoặc file `.jfc` | `settings=default` |
-| `delay` | Chờ một khoảng rồi mới bắt đầu | `delay=5s` |
-| `duration` | Tự giới hạn thời gian recording | `duration=2m` |
-| `filename` | Đường dẫn tệp kết quả khi recording được dừng/hoàn tất | `filename=incident.jfr` |
-| `disk` | Dùng disk repository | `disk=true` |
-| `maxage` | Giữ tối đa bao lâu dữ liệu trong repository | `maxage=10m` |
-| `maxsize` | Dữ liệu tối đa được giữ | `maxsize=64m` |
-| `dumponexit` | Dump dữ liệu khi JVM thoát nếu phù hợp cấu hình | `dumponexit=true` |
-| `path-to-gc-roots` | Thêm thông tin đường đi tới GC roots khi dump/kết thúc ở môi trường hỗ trợ | Chi phí có thể cao, **không bật tùy tiện** |
+| `name` | Identifies the recording | `name=IncidentProfile` |
+| `settings` | Selects `default`, `profile`, or a `.jfc` file | `settings=default` |
+| `delay` | Waits an interval before starting | `delay=5s` |
+| `duration` | Automatically limits recording duration | `duration=2m` |
+| `filename` | Output file path when the recording stops/completes | `filename=incident.jfr` |
+| `disk` | Uses the disk repository | `disk=true` |
+| `maxage` | Maximum age of data retained in repository | `maxage=10m` |
+| `maxsize` | Maximum data volume retained | `maxsize=64m` |
+| `dumponexit` | Dumps data on JVM exit where supported | `dumponexit=true` |
+| `path-to-gc-roots` | Collects paths to GC roots on dump/stop where supported | Can be very expensive; **do not enable casually** |
 
-**Không hứa tác động luôn bằng 0.** Default JFR thường có overhead thấp, nhưng không cố định cho mọi workload/JDK. `profile` và event settings tùy chỉnh, đặc biệt stack traces hoặc các sự kiện rất thường xuyên, có thể làm chi phí cao hơn.
+**Never promise zero impact.** Default JFR usually has low overhead, but it is not fixed across every workload/JDK. `profile` and custom event settings—especially stack traces or high-frequency events—can raise cost significantly.
 
-**Phân biệt `settings=default` và `settings=profile`:**
+**Distinguishing `settings=default` and `settings=profile`:**
 
-- `default` phù hợp quan sát liên tục hoặc tạo baseline với chi phí thấp hơn.
-- `profile` thu thập chi tiết hơn, phù hợp phiên đo **ngắn** khi điều tra CPU, allocation và hotspot, cần kiểm soát thời gian/dung lượng.
-- Bộ settings là file JFC có thể được tùy chỉnh; không khẳng định tất cả event được bật trong mọi bản JDK. Các event enabled/threshold/period cần xem trong file profile/runtime.
+- `default` suits continuous observation or establishing a baseline with lower cost.
+- `profile` captures richer detail, suited for **short** sessions investigating CPU, allocations, and hotspots, with time/size bounds.
+- Settings presets are `.jfc` files that can be customized; do not assume every event is enabled in every JDK build. Check enabled/threshold/period settings in the actual profile/runtime.
 
-### 3.2. JFR.check
+### 3.2. `JFR.check`
 
 ```bash
 jcmd 12345 JFR.check
 ```
 
-Ví dụ output **minh họa**, không phụ thuộc cụ thể PID hoặc thời điểm:
+**Illustrative** example output, independent of specific PID or timestamp:
 
 ```text
 12345:
 Recording 1: name=IncidentProfile maxsize=64.0MB maxage=10m (running)
 ```
 
-Thông tin có thể gồm recording ID, name, state, duration và retention. Một JVM có thể có **nhiều recordings**, nên `JFR.check` giúp bạn tránh dump/stop nhầm recording.
+Output may include recording ID, name, state, duration, and retention. A JVM can have **multiple recordings**, so `JFR.check` helps prevent dumping or stopping the wrong one.
 
-**Đừng nhầm `JFR.check` với việc xác thực tệp kết quả.** Check chỉ thấy trạng thái recording trong JVM. Muốn biết file `.jfr` đọc được và chứa event nào, cần `JFR.dump`, sau đó kiểm tra bằng `jfr summary`/`jfr print` hoặc JDK Mission Control.
+**Do not confuse `JFR.check` with validating the output file.** Check only shows recording state inside the JVM. To verify that a `.jfr` file is readable and contains expected events, run `JFR.dump` and inspect with `jfr summary`/`jfr print` or JDK Mission Control.
 
-### 3.3. JFR.dump
+### 3.3. `JFR.dump`
 
 ```bash
 jcmd 12345 JFR.dump name=IncidentProfile filename=snapshot.jfr
 ```
 
-Tác dụng:
+Effects:
 
-1. Chọn đúng recording bằng tên, không phải tất cả nếu môi trường có nhiều recording.
-2. Xuất dữ liệu đã ghi thành file `snapshot.jfr`.
-3. **Không dừng** recording: event tiếp theo vẫn có thể được thu thập theo settings.
-4. Cho phép điều tra hiện trạng mà vẫn giữ một recording baseline đang hoạt động.
+1. Selects the exact recording by name, rather than all recordings if multiple exist.
+2. Exports recorded data to `snapshot.jfr`.
+3. **Does not stop** the recording: subsequent events continue being collected per settings.
+4. Lets you investigate the current state while keeping a baseline recording active.
 
-**Chú ý output location:** nếu `filename=snapshot.jfr` là tên tương đối, file được tạo theo working directory của **JVM đích** ở môi trường đã thử. Với production, ưu tiên một path tuyệt đối nằm trong thư mục có quyền ghi và quản lý retention rõ ràng; nhớ escape/quote path chứa dấu cách, nhất là trên Windows.
+**Watch the output location:** if `filename=snapshot.jfr` is relative, the file is created relative to the **target JVM's** working directory in tested environments. In production, prefer an absolute path inside a directory with write permissions and clear retention rules; remember to escape/quote paths containing spaces, especially on Windows.
 
-Trong JDK có hỗ trợ, `JFR.dump` còn có thể nhận `maxage`/`maxsize` để giới hạn phạm vi dữ liệu xuất, hoặc `begin/end` cho thời gian. Những option này được áp dụng **lúc dump**, không đồng nghĩa thay `maxage/maxsize` của recording đang chạy. Kiểm tra `jcmd PID help JFR.dump` để xác minh sự hỗ trợ và cú pháp trên runtime thật.
+On supporting JDKs, `JFR.dump` can also accept `maxage`/`maxsize` to limit the exported range, or `begin/end` for time bounds. Those options apply **at dump time** and do not modify the running recording's `maxage/maxsize`. Check `jcmd PID help JFR.dump` to verify support and syntax on your actual runtime.
 
-**Không dump vô hạn** hoặc quá thường xuyên vì mỗi file có chi phí I/O và cần bảo mật; lên lịch và xóa/luân chuyển files theo chính sách vận hành.
+**Do not dump indefinitely** or too frequently because every dump incurs I/O and security handling; schedule and rotate/delete files per operational policy.
 
-### 3.4. JFR.stop
+### 3.4. `JFR.stop`
 
 ```bash
 jcmd 12345 JFR.stop name=IncidentProfile
 ```
 
-Lệnh này dừng recording tên `IncidentProfile`. Nếu đã `JFR.dump` trước đó, file snapshot vẫn tồn tại và có thể phân tích độc lập.
+This stops the recording named `IncidentProfile`. Any snapshot already created with `JFR.dump` beforehand remains intact and can be analyzed independently.
 
-Khi muốn **dừng và lưu dữ liệu ra một file mới**, có thể dùng:
+To **stop and save data to a new file**, you can run:
 
 ```bash
 jcmd 12345 JFR.stop name=IncidentProfile filename=final.jfr
 ```
 
-**Quan trọng:** hành vi của `JFR.stop` không có `filename` có thể khiến dữ liệu chưa ghi ra file **bị bỏ**. Đừng dựa vào suy nghĩ “stop luôn tự tạo .jfr”. Trong ví dụ chính, ta **dump trước, stop sau**, nên đã có `snapshot.jfr` để lưu.
+**Important:** invoking `JFR.stop` without `filename` can **discard** un-dumped data. Do not assume "stop always creates a `.jfr` automatically." In our main workflow, we **dump first, stop second**, so `snapshot.jfr` is already saved.
 
-Nếu recording được bắt đầu bằng `duration=2m filename=...`, JVM có thể tự hoàn thành và ghi file; lúc đó một lệnh stop thủ công gửi sau khi recording đã kết thúc không còn tên recording chạy để dừng. Đừng coi đó là lỗi nghiêm trọng nếu lifecycle dự kiến là auto-stop.
+If a recording was started with `duration=2m filename=...`, the JVM may finish and write the file automatically; a manual stop sent after it already finished will find no running recording with that name. Do not treat that as a serious error if auto-stop was intended.
 
-## 4. Quy trình tiêu chuẩn trên một JVM đang chạy
+## 4. Standard Workflow on a Running JVM
 
-**Cửa sổ terminal A:** ứng dụng Java vẫn chạy.
+**Terminal window A:** Java application stays running.
 
-**Cửa sổ terminal B:** gắn vào đúng PID. Các con số và đường dẫn sau đây là **ví dụ**, thay PID bằng lệnh `jcmd -l` thực tế.
+**Terminal window B:** attaches to the right PID. Numbers and paths below are **examples**; replace the PID using `jcmd -l`.
 
 ```bash
-# Bước 0: xác định đúng Java process
+# Step 0: identify the right Java process
 jcmd -l
 
-# Bước 1: bắt đầu recording
+# Step 1: start a recording
 jcmd 12345 JFR.start name=OpsSnapshot settings=default disk=true maxage=10m maxsize=64m
 
-# Bước 2: kiểm tra recording đang chạy
+# Step 2: check the running recording
 jcmd 12345 JFR.check
 
-# Bước 3: tạo snapshot nhưng không dừng recording
+# Step 3: create a snapshot without stopping the recording
 jcmd 12345 JFR.dump name=OpsSnapshot filename=ops-snapshot.jfr
 
-# Bước 4: dừng recording
+# Step 4: stop the recording
 jcmd 12345 JFR.stop name=OpsSnapshot
 ```
 
-Nếu mục tiêu là ghi thêm dữ liệu sau snapshot, **đừng gọi stop ngay**: hãy tiếp tục theo dõi, rồi dump lần tiếp theo hoặc stop khi kết thúc ca điều tra.
+If your goal is to keep collecting data after taking a snapshot, **do not call stop right away**: continue monitoring, dump again later, or stop when the investigation finishes.
 
-### Sơ đồ vòng đời
+### Lifecycle Diagram
 
 ```text
 NOT_STARTED
@@ -246,31 +246,31 @@ NOT_STARTED
     v
 RUNNING <-------------------------+
     |                              |
-    | JFR.check (chỉ xem)          |
-    | JFR.dump (xuất snapshot) ----+
+    | JFR.check (read-only)        |
+    | JFR.dump (export snapshot) --+
     |
     | JFR.stop
     v
 STOPPED
 
-Snapshot .jfr: file độc lập, có thể đem phân tích
+Snapshot .jfr: standalone file ready for analysis
 ```
 
-Nếu một recording đã dừng, muốn tiếp tục thu thập bạn phải start một recording mới; không có khái niệm dump tiếp những sự kiện mới từ recording đã ngừng.
+Once a recording is stopped, continuing collection requires starting a new recording; you cannot dump newly arriving events from a stopped recording.
 
-## 5. Ví dụ Java 11 hoàn chỉnh: tạo event để thử bốn lệnh
+## 5. Complete Java 11 Example: Generating Events to Test All Four Commands
 
-Để bài thực hành có dữ liệu **xác minh được** thay vì chỉ hy vọng có event CPU/GC ngẫu nhiên, ứng dụng sẽ tự phát sự kiện JFR tên `demo.LessonPulse` đều đặn.
+So that the exercise has **verifiable** data instead of hoping for random CPU/GC events, the application regularly emits a custom JFR event named `demo.LessonPulse`.
 
-Mã chỉ sử dụng API **Java 11** của module `jdk.jfr`:
+The code uses only **Java 11** APIs from module `jdk.jfr`:
 
-- `@Name`: tên sự kiện có cấu trúc dễ lọc.
-- `@Label`: nhãn hiển thị.
-- `@Category`: nhóm sự kiện.
-- `Event.commit()`: gửi sự kiện vào recorder nếu được enable.
-- Một vòng lặp chờ 45 giây để bạn kịp chạy `jcmd` trong cửa sổ khác.
+- `@Name`: structured event name for easy filtering.
+- `@Label`: display label.
+- `@Category`: event category.
+- `Event.commit()`: sends the event to the recorder if enabled.
+- A 45-second loop giving you time to run `jcmd` in another window.
 
-**Tệp `JfrTargetDemo.java`:**
+**File `JfrTargetDemo.java`:**
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -305,32 +305,32 @@ public final class JfrTargetDemo {
 }
 ```
 
-Ở ví dụ này, event không chứa dữ liệu cá nhân hoặc secret; chỉ có bộ đếm `sequence`. Trong ứng dụng thật, custom event có thể chứa thông tin nhạy cảm nên phải thiết kế schema event và retention theo chính sách.
+In this example, the event holds no personal data or secrets—only a `sequence` counter. In real applications, custom events may carry sensitive info, so design event schemas and retention per policy.
 
-### Biên dịch và khởi động
+### Compile and Start
 
-Trong thư mục trống, lưu đúng file `JfrTargetDemo.java`:
+In an empty directory, save `JfrTargetDemo.java`:
 
 ```bash
 javac --release 11 -encoding UTF-8 JfrTargetDemo.java
 java JfrTargetDemo
 ```
 
-**Stdout của chương trình Java** ở thời điểm khởi động:
+**Stdout of the Java program** at startup:
 
 ```text
 jfr-target-ready
 ```
 
-Chương trình giữ JVM sống khoảng **45 giây**, rồi tự thoát; bạn cần chạy lệnh JFR khi JVM còn sống. Khi thực hành thủ công chậm hơn, có thể đổi `45` thành `180` trong `TimeUnit.SECONDS.toNanos(...)`, biên dịch lại và chạy lại để có thêm thời gian. **Bản kiểm thử được mô tả bên dưới dùng đúng 45 giây.**
+The program keeps the JVM alive for roughly **45 seconds**, then exits; run the JFR commands while the JVM is alive. When practicing manually at a slower pace, you can change `45` to `180` in `TimeUnit.SECONDS.toNanos(...)`, recompile, and re-run for extra time. **The verification test described below used 45 seconds.**
 
-### Chạy jcmd ở terminal thứ hai
+### Run `jcmd` in a Second Terminal
 
 ```bash
 jcmd -l
 ```
 
-Giả sử PID thực đang thấy là `12345`:
+Suppose the real PID observed is `12345`:
 
 ```bash
 jcmd 12345 JFR.start name=Lesson274 settings=profile disk=true maxage=5m maxsize=32m
@@ -339,28 +339,28 @@ jcmd 12345 JFR.dump name=Lesson274 filename=snapshot.jfr
 jcmd 12345 JFR.stop name=Lesson274
 ```
 
-**Tệp `snapshot.jfr` nằm trong working directory của JVM demo** khi dùng tên tương đối. Terminal B có thể đang đứng ở thư mục khác; hãy xác định working directory/đường dẫn trong thông báo của `JFR.dump`.
+**`snapshot.jfr` is placed in the demo JVM's working directory** when using a relative filename. Terminal B may be in a different directory; check the working directory/path printed by `JFR.dump`.
 
-Kiểm tra tệp (từ đúng thư mục chứa file):
+Inspect the file (from the directory containing it):
 
 ```bash
 jfr summary snapshot.jfr
 jfr print --events demo.LessonPulse snapshot.jfr
 ```
 
-`jfr summary` trả về thống kê loại sự kiện và số lượng trong recording. Trong `jfr print`, bạn có thể nhìn thấy các sự kiện với trường `sequence`; **số lượng và timestamp thay đổi** theo thời điểm bắt đầu, dump và scheduler.
+`jfr summary` returns statistics of event types and counts in the recording. In `jfr print`, you can see events with the `sequence` field; **exact counts and timestamps vary** with start timing, dump timing, and the OS scheduler.
 
-### Kết quả kiểm thử thực tế
+### Actual Test Results
 
-Chương trình đã được:
+The program was:
 
-1. Biên dịch với `javac --release 11 -encoding UTF-8`.
-2. Chạy trong một JVM cục bộ bằng JDK Zulu 24.0.2 (runtime hiện đại hỗ trợ classfile 11).
-3. Điều khiển bằng đúng các lệnh `JFR.start`, `JFR.check`, `JFR.dump`, `JFR.stop`.
-4. Tạo thành công `snapshot.jfr`, kích thước **253.759 byte** trong lần đo.
-5. Xác minh bằng `jfr summary` rằng có **24 event `demo.LessonPulse`** trong file.
+1. Compiled with `javac --release 11 -encoding UTF-8`.
+2. Run in a local JVM on JDK Zulu 24.0.2 (a modern runtime supporting classfile 11).
+3. Controlled with the exact commands `JFR.start`, `JFR.check`, `JFR.dump`, `JFR.stop`.
+4. Successfully produced `snapshot.jfr`, measuring **253,759 bytes** in that run.
+5. Verified with `jfr summary` showing **24 `demo.LessonPulse` events** in the file.
 
-Các dòng kiểm tra ở cấp harness:
+Harness-level check lines:
 
 ```text
 compile=PASS javac --release 11
@@ -371,172 +371,172 @@ jfrBytes=253759
 JFR_COMMAND_FLOW=PASS
 ```
 
-Đây là tóm tắt từ bài kiểm thử thực tế, **không phải stdout cố định của công cụ jcmd/JFR**. Kích thước file, số event và PID chắc chắn có thể khác khi tự chạy. `JFR.dump` cũng đã báo tạo thành công snapshot. Lần chạy đầu trên Windows có đường dẫn chứa khoảng trắng nên lệnh dump với path tuyệt đối không được quote chính xác; sau khi cấu hình **working directory của JVM target** và dùng `filename=snapshot.jfr`, toàn bộ quy trình thành công. Điều này minh họa tầm quan trọng của quoting/path trong môi trường thật.
+This is a summary from an actual test run, **not fixed stdout from `jcmd`/JFR tools**. File size, event count, and PID will certainly differ when you run it yourself. `JFR.dump` also reported snapshot creation successfully. On the first Windows run, an absolute path containing spaces failed because it was not quoted properly; after configuring the **target JVM's working directory** and using `filename=snapshot.jfr`, the entire workflow succeeded. This highlights the importance of quoting/paths in real environments.
 
-### Vì sao không in chính xác output của jcmd?
+### Why Not Print Exact `jcmd` Output?
 
-`jcmd` thường in PID, recording ID, tên, trạng thái, size/age và file path phụ thuộc môi trường. Chúng **không phải contract cố định** để bạn copy thành snapshot assertion. Một test tự động nên kiểm tra **tín hiệu có ý nghĩa**: recording xuất hiện sau start, file được tạo sau dump, file đọc được và có expected event, recording biến mất/đã stop sau stop.
+`jcmd` output typically includes PIDs, recording IDs, names, states, size/age, and environment-dependent file paths. They are **not a fixed contract** to copy into snapshot assertions. Automated tests should verify **meaningful signals**: the recording appears after start, the file is created after dump, the file is readable and contains the expected event, and the recording disappears/stops after stop.
 
-**Không dùng số lượng `demo.LessonPulse=24` làm assertion tổng quát.** Đếm event phụ thuộc khoảng thời gian giữa start và dump; với vòng lặp 100ms và thời gian 2–3s, con số có thể dao động.
+**Do not use `demo.LessonPulse=24` as a universal assertion.** Event counts depend on the elapsed time between start and dump; with a 100 ms loop over 2–3 seconds, the number fluctuates.
 
-## 6. Dùng `settings=default`, `profile` và file .jfc đúng nhu cầu
+## 6. Using `settings=default`, `profile`, and `.jfc` Files Appropriately
 
-Hai cấu hình có sẵn thường nằm tại `JAVA_HOME/lib/jfr/`:
+The two built-in configurations typically live at `JAVA_HOME/lib/jfr/`:
 
-- `default.jfc`: tập sự kiện thông dụng với mức chi phí thấp, phù hợp baseline/quan sát lâu hơn.
-- `profile.jfc`: tăng chi tiết một số event, có thể tăng CPU, allocation và lượng file; thích hợp đo ngắn hạn có giám sát.
+- `default.jfc`: common events with low overhead, suitable for baseline/longer observation.
+- `profile.jfc`: increased detail on certain events, which may increase CPU, allocations, and file size; suitable for monitored short-term capture.
 
-Ví dụ:
+Examples:
 
 ```bash
 jcmd 12345 JFR.start name=Baseline settings=default disk=true maxage=30m maxsize=128m
 ```
 
-hoặc:
+or:
 
 ```bash
 jcmd 12345 JFR.start name=CpuInvestigation settings=profile duration=2m filename=cpu-profile.jfr
 ```
 
-**Hai lệnh trên là hai tình huống độc lập**, không yêu cầu chạy cả hai cùng lúc. Với recording có `duration=2m`, JVM tự kết thúc sau khoảng thời gian đó; file kết quả được ghi theo policy `filename` đã cấu hình.
+**These two commands are independent scenarios**, not meant to be run together unconditionally. For a recording with `duration=2m`, the JVM stops it after that interval and writes the output file per the configured `filename` policy.
 
-File `.jfc` cho phép tùy chỉnh event types, thresholds, periods và stack trace collection. Đừng cho rằng bật `profile` sẽ thu **mọi allocation** theo từng đối tượng; một số event dùng sampling/threshold, và số lượng trường dữ liệu tùy JDK.
+`.jfc` files let you customize event types, thresholds, periods, and stack trace collection. Do not assume enabling `profile` records **every single object allocation**; several events rely on sampling/thresholds, and field availability varies by JDK.
 
-### Sử dụng recording trong production
+### Using Recordings in Production
 
-Một runbook an toàn có thể gồm:
+A safe runbook might include:
 
-1. Bắt đầu với `settings=default` và retention/disk limit phù hợp.
-2. Nếu cần drill-down, tạo **một profile recording có thời hạn** thay vì bật cấu hình chi phí cao vô hạn.
-3. Tạo snapshot `JFR.dump` khi có biểu hiện CPU spike, GC pause hoặc latency.
-4. Kiểm tra file JFR bằng công cụ phân tích, gắn mốc incident thời gian phù hợp.
-5. Dừng profile recording sau điều tra, giữ baseline nếu chính sách yêu cầu.
-6. Giới hạn quyền truy cập/tải file, encryption-at-rest và retention theo chính sách.
-7. Đo overhead thay vì giả định một con số phần trăm cố định cho mọi service.
+1. Start with `settings=default` and appropriate retention/disk limits.
+2. If drill-down is needed, start **a time-bounded `profile` recording** instead of leaving high-overhead settings running indefinitely.
+3. Capture a `JFR.dump` snapshot upon CPU spikes, GC pauses, or latency alerts.
+4. Inspect the JFR file with analysis tools, correlating against incident timestamps.
+5. Stop the `profile` recording once investigation wraps up, keeping the baseline if policy calls for it.
+6. Restrict file access/downloads, enforce encryption-at-rest, and expire files per retention policy.
+7. Measure overhead rather than assuming a fixed percentage for every service.
 
-**Không dùng `path-to-gc-roots=true` tùy tiện.** Việc tìm reference paths đến GC roots có thể tốn kém, gây pause đáng kể tùy heap/workload. Chỉ bật khi thật sự điều tra memory leak và đã dự liệu tác động.
+**Do not enable `path-to-gc-roots=true` casually.** Tracing reference paths to GC roots can be expensive and cause notable pauses depending on heap/workload. Enable it only during deliberate memory leak investigations after assessing impact.
 
-## 7. File path, disk repository và cơ chế giới hạn dữ liệu
+## 7. File Paths, Disk Repository, and Data Limit Mechanisms
 
-### `filename` của JFR.start không giống việc dump ngay
+### `filename` on `JFR.start` Is Not an Immediate Dump
 
-Khi gọi:
+When running:
 
 ```bash
 jcmd 12345 JFR.start name=Capture settings=default filename=capture.jfr duration=60s
 ```
 
-đây là khai báo nơi ghi file khi recording **kết thúc** theo policy. Nó **không có nghĩa** ngay lúc start đã xuất ra file đầy đủ với dữ liệu mới nhất. Nếu cần bản chụp khi đang ghi, dùng `JFR.dump`.
+this declares where to write the file when the recording **finishes** per policy. It **does not mean** a complete file with the latest data already exists right at start. If you need a snapshot while recording is active, use `JFR.dump`.
 
-### Relative path cần chú ý
+### Pay Attention to Relative Paths
 
-- `filename=snapshot.jfr`: tên tương đối, thường được JVM target diễn giải theo working directory của chính nó.
-- `filename=/var/diagnostics/snapshot.jfr`: ví dụ absolute path trên Unix; path phải có quyền ghi và đủ disk.
-- Trên Windows: path có khoảng trắng có thể bị shell/JVM chia thành nhiều tokens nếu quote sai. Kiểm thử lệnh trên shell thật, hoặc dùng working directory không cần path tuyệt đối.
-- Nếu target chạy trong container, path thuộc **filesystem mà JVM nhìn thấy**. File có thể tồn tại bên trong container nhưng không hiển thị ngay trên host bên ngoài.
+- `filename=snapshot.jfr`: relative name, typically resolved by the target JVM against its own working directory.
+- `filename=/var/diagnostics/snapshot.jfr`: Unix absolute path example; path must be writable with sufficient disk space.
+- On Windows: paths containing spaces can be split into multiple tokens by shell/JVM parsing if improperly quoted. Test the command on a real shell, or control the target JVM working directory so an absolute path isn't needed.
+- If the target runs in a container, the path refers to the **filesystem visible to the JVM**. The file may exist inside the container without appearing directly on the host outside.
 
-**Không khẳng định file nằm ở thư mục terminal B** chỉ vì lệnh `jcmd` được gõ ở đó.
+**Do not assume the file lands in Terminal B's directory** merely because `jcmd` was invoked there.
 
-### Cách hiểu `maxage` và `maxsize`
+### How to Understand `maxage` and `maxsize`
 
-Khi `disk=true`, JFR dùng repository để chứa các dữ liệu/chunk. Với giới hạn như `maxage=5m maxsize=32m`, các phần cũ có thể được loại bỏ theo retention, giúp recording chạy dài nhưng không giữ vô hạn lịch sử. Khi dump sau nhiều giờ, file snapshot có thể chỉ chứa **phần còn được giữ**, không phải toàn bộ từ lúc recording bắt đầu.
+When `disk=true`, JFR uses a repository to store data/chunks. With limits like `maxage=5m maxsize=32m`, older portions can be evicted by retention, allowing long-running recordings without unbounded history. When dumping after several hours, the snapshot file may contain only **the retained portion**, not everything since the recording started.
 
-Đừng dùng `maxsize` quá nhỏ so với chunk size/giới hạn của JFR runtime, vì có thể gặp lỗi tham số. Đừng dùng file output path nằm trên ổ đĩa sắp đầy; writing .jfr có thể thêm I/O và thất bại khi thiếu chỗ. Với môi trường production, cần policy tự động dọn file đã dump thay vì chỉ giới hạn repository.
+Do not set `maxsize` smaller than the JFR runtime's chunk size/minimum constraints, or you may hit parameter errors. Never put an output file path on a nearly full disk; writing `.jfr` adds I/O and fails if space runs out. In production, implement automated cleanup for dumped files rather than limiting only the repository.
 
-## 8. Nhiều recording đồng thời: chọn đúng tên để tránh lẫn dữ liệu
+## 8. Multiple Concurrent Recordings: Choose the Right Name to Avoid Mixing Data
 
-Một JVM có thể có hai recording:
+A JVM can have two recordings:
 
 ```text
 Recording 1: name=Baseline     (running)
 Recording 2: name=IncidentCpu  (running)
 ```
 
-Nếu thao tác:
+If you run:
 
 ```bash
 jcmd 12345 JFR.dump filename=all.jfr
 ```
 
-trên nhiều JDK, việc bỏ `name` có thể khiến dump dữ liệu từ **tất cả recording**; đây không phải luôn là điều bạn mong muốn. Khi biết recording mục tiêu, hãy chỉ định rõ:
+on many JDKs, omitting `name` can dump data from **all recordings**, which is not always what you want. When targeting a specific recording, specify it explicitly:
 
 ```bash
 jcmd 12345 JFR.dump name=IncidentCpu filename=cpu-snapshot.jfr
 jcmd 12345 JFR.stop name=IncidentCpu
 ```
 
-Sau đó `Baseline` vẫn có thể tiếp tục chạy. Không dùng `JFR.stop` không có name rồi mong nó chọn “recording gần nhất”. Trong JDK hiện đại, không đưa name thì không recording nào bị stop, hoặc báo lỗi/cần tham số theo runtime. **An toàn nhất là luôn chỉ định tên đã xác nhận bằng JFR.check.**
+Then `Baseline` can keep running. Do not run `JFR.stop` without a name expecting it to pick the "most recent recording." On modern JDKs, omitting the name stops nothing or returns an error/missing-parameter message depending on runtime. **The safest practice is to always pass a name confirmed via `JFR.check`.**
 
-### Recording ID so với name
+### Recording ID vs. Name
 
-`JFR.check` có thể hiển thị cả số ID và name. Tên dễ dùng trong runbook, nhưng nếu có nhiều người/operator cùng start recording, cần chính sách đặt tên đủ duy nhất và lưu lại thông tin PID/start time. Không dùng name mà không kiểm tra để tránh stop nhầm recording của nhóm khác.
+`JFR.check` can display both a numeric ID and a name. Names are convenient in runbooks, though if multiple people/operators start recordings concurrently, enforce unique naming conventions and record PID/start time. Never stop by name without checking first, lest you stop another team's recording.
 
-## 9. Trình tự dump–stop so với stop–dump
+## 9. Sequence: Dump–Stop vs. Stop–Dump
 
-**Đúng nếu cần snapshot trước khi dừng:**
+**Correct if you want a snapshot before stopping:**
 
 ```bash
 jcmd 12345 JFR.dump name=IncidentProfile filename=incident.jfr
 jcmd 12345 JFR.stop name=IncidentProfile
 ```
 
-**Đúng nếu muốn một bước dừng và lưu:**
+**Correct if you want a single step to stop and save:**
 
 ```bash
 jcmd 12345 JFR.stop name=IncidentProfile filename=incident-final.jfr
 ```
 
-**Sai kỳ vọng:**
+**Wrong expectation:**
 
 ```bash
 jcmd 12345 JFR.stop name=IncidentProfile
 jcmd 12345 JFR.dump name=IncidentProfile filename=too-late.jfr
 ```
 
-Lúc này recording đã dừng, nên không thể dump như thể nó vẫn đang chạy. Nếu dữ liệu không được lưu tại thời điểm stop, bạn có thể đã mất phần dữ liệu chưa xuất file.
+At this point the recording is already stopped, so you cannot dump from it as if it were still running. If data was not saved during stop, un-exported data may already be lost.
 
-### Khi cần ghi tiếp sau dump
+### When Continuing to Record After a Dump
 
 ```bash
 jcmd 12345 JFR.dump name=IncidentProfile filename=first.jfr
-# Điều tra thêm trong khi recording vẫn chạy.
+# Continue investigating while the recording is still running.
 jcmd 12345 JFR.dump name=IncidentProfile filename=second.jfr
 jcmd 12345 JFR.stop name=IncidentProfile filename=final.jfr
 ```
 
-Các tệp snapshot có thể chứa **vùng thời gian chồng lặp**, không phải mỗi file là một phần dữ liệu độc lập không trùng nhau. Khi hợp nhất báo cáo, cần tránh đếm đôi event nếu phân tích nhiều snapshot cùng recording.
+Snapshot files can contain **overlapping time ranges** rather than strictly disjoint slices. When merging reports, avoid double-counting events across multiple snapshots from the same recording.
 
-## 10. Phân tích tệp JFR sau dump
+## 10. Analyzing the JFR File After Dumping
 
-Công cụ dòng lệnh `jfr` có trong JDK và dùng để đọc/kiểm tra các file `.jfr`.
+The `jfr` CLI tool ships with the JDK for reading/inspecting `.jfr` files.
 
 ```bash
 jfr summary snapshot.jfr
 jfr print --events demo.LessonPulse snapshot.jfr
 ```
 
-- `jfr summary`: thống kê loại event, count và thông tin cơ bản về recording.
-- `jfr print`: hiển thị các event được lọc để kiểm tra trường dữ liệu.
-- Một số JDK hiện đại có các chế độ phân tích bổ sung; **không lấy những tùy chọn mới làm yêu cầu của Java 11**.
-- JDK Mission Control (JMC) là giao diện phù hợp cho phân tích CPU, memory, GC, thread và thời gian; cách mở file có thể thay đổi theo bản JMC.
+- `jfr summary`: summarizes event types, counts, and basic recording info.
+- `jfr print`: prints filtered events to inspect data fields.
+- Newer JDKs include additional analysis modes; **do not treat those new options as Java 11 requirements**.
+- JDK Mission Control (JMC) provides a GUI suited for CPU, memory, GC, thread, and timeline analysis; how files are opened may vary by JMC version.
 
-### Các câu hỏi có thể trả lời từ JFR
+### Questions Answerable From JFR
 
-| Vấn đề | Loại event/tín hiệu nên xem | Lưu ý |
+| Issue | Events/Signals to Inspect | Notes |
 | --- | --- | --- |
-| CPU spike | Execution sampling, CPU load, thread states | Sampling không phải 100% lời gọi method |
-| GC pause | GC events, heap summary, allocation data | Phân biệt pause time và object allocation |
-| Thread blocking | Java monitor, thread park, lock-related events | Event có threshold và có thể không đầy đủ |
-| I/O chậm | File read/write, socket read/write events | Kiểm tra threshold, host/path nhạy cảm |
-| Exception tăng | Exception throw/error events nếu bật | Tăng overhead nếu bật nhiều |
-| Class loading bất thường | Class load/unload events | Cần xem cấu hình JFR và startup |
-| Business latency | Custom JFR event với duration | Không ghi token, PII hoặc request payload nhạy cảm |
+| CPU spike | Execution sampling, CPU load, thread states | Sampling is not 100% of method invocations |
+| GC pause | GC events, heap summary, allocation data | Distinguish pause time from object allocation |
+| Thread blocking | Java monitor, thread park, lock-related events | Events have thresholds and may be incomplete |
+| Slow I/O | File read/write, socket read/write events | Check thresholds and sensitive host/path info |
+| Rising exceptions | Exception throw/error events if enabled | Increases overhead if enabled heavily |
+| Abnormal class loading | Class load/unload events | Inspect JFR configuration and startup |
+| Business latency | Custom JFR events with duration | Never record tokens, PII, or sensitive request payloads |
 
-Không suy từ “JFR không thấy event X” thành “X không xảy ra”: event có thể bị tắt, threshold lớn, sampling bỏ qua hoặc retention đã loại dữ liệu.
+Do not jump from "JFR shows no event X" to "X never happened": the event could be disabled, above threshold, missed by sampling, or evicted by retention.
 
-## 11. Lệnh hỗ trợ và hướng dẫn tra cứu trong JVM thật
+## 11. Help Commands and Discovering Capabilities on a Real JVM
 
-### Những lệnh nên biết
+### Commands Worth Knowing
 
 ```bash
 jcmd -l
@@ -547,121 +547,121 @@ jcmd 12345 help JFR.dump
 jcmd 12345 help JFR.stop
 ```
 
-**Không sử dụng các tùy chọn không có trong output help của JVM đích.** JDK 11 khác JDK 25 ở một số tính năng bổ sung. Ngay cả khi tài liệu web hiển thị một option mới, runtime cụ thể mới quyết định khả năng thực thi.
+**Do not use options absent from the target JVM's help output.** JDK 11 differs from JDK 25 in several added features. Even if web docs show a newer option, the target runtime ultimately determines what works.
 
-### Tài liệu hiện hành và tài liệu Java 11
+### Current Documentation vs. Java 11 Documentation
 
-Một số tài liệu online cũ về Java Flight Recorder đề cập commercial licensing, flags mở khóa hoặc bộ công cụ recorder lịch sử. Những hướng dẫn đó **không còn là lộ trình thông thường của OpenJDK 11+** và không nên làm theo.
+Some older online tutorials on Java Flight Recorder mention commercial licensing, unlock flags, or historical recorder tools. Those instructions **are no longer the standard path for modern OpenJDK 11+** and should not be followed.
 
-Các API từ Java 11:
+Java 11 APIs:
 
-- `jdk.jfr.Event`, `@Name`, `@Label`, `@Category` và `Recording`.
-- `jdk.jfr.consumer.RecordingFile` để đọc các recording files bằng code khi cần.
-- `jcmd PID JFR.start/check/dump/stop`, cùng `jfr summary/print`.
+- `jdk.jfr.Event`, `@Name`, `@Label`, `@Category`, and `Recording`.
+- `jdk.jfr.consumer.RecordingFile` to read recording files programmatically when needed.
+- `jcmd PID JFR.start/check/dump/stop`, along with `jfr summary/print`.
 
-Bạn không bắt buộc viết mã Java API để làm những thao tác vận hành cơ bản này; `jcmd` đủ để bật, xem, xuất và dừng một recording trên JVM đã chạy.
+You are not required to write Java API code for these basic operational tasks; `jcmd` suffices to start, check, dump, and stop a recording on a running JVM.
 
-## 12. Tối ưu overhead và mức chi tiết của sự kiện
+## 12. Optimizing Overhead and Event Granularity
 
-Không có một cấu hình JFR tốt nhất cho tất cả workload. Cần quyết định theo **mục tiêu điều tra**:
+There is no single best JFR configuration for every workload. Decide based on the **investigation goal**:
 
-| Mục tiêu | Gợi ý recording | Rủi ro cần kiểm soát |
+| Goal | Recording Suggestion | Risks to Control |
 | --- | --- | --- |
-| Baseline toàn ngày | `settings=default`, maxage/maxsize phù hợp | Dung lượng repository, retention và thông tin nhạy cảm |
-| CPU hotspot 2 phút | `settings=profile duration=2m` | Sampling/stack traces làm tăng overhead |
-| GC spike bất chợt | Baseline rolling + `JFR.dump` khi có sự kiện | Dump cần I/O, có thể thiếu khoảng thời gian đã bị evict |
-| Memory leak | Profile ngắn và event phù hợp, cân nhắc GC roots | GC root path rất tốn tài nguyên trên heap lớn |
-| Custom business metric | JFR Event API với schema hạn chế | Payload nhạy cảm và event tần suất cao |
-| Tải file debug cho nhóm hỗ trợ | Snapshot có quyền truy cập có kiểm soát | Dữ liệu JFR không tự ẩn PII/credentials |
+| All-day baseline | `settings=default`, appropriate maxage/maxsize | Repository size, retention, and sensitive data |
+| 2-minute CPU hotspot | `settings=profile duration=2m` | Sampling/stack traces raise overhead |
+| Sudden GC spike | Rolling baseline + `JFR.dump` on alert | Dump uses I/O; older windows may already be evicted |
+| Memory leak | Short profile and relevant events; consider GC roots | GC root paths are very expensive on large heaps |
+| Custom business metric | JFR Event API with restricted schema | Sensitive payloads and high-frequency events |
+| Shipping debug file to support | Snapshot with controlled access | JFR data does not auto-redact PII/credentials |
 
-**Mức overhead phụ thuộc cấu hình**, tần suất event, số thread, workload, JDK và phân tích đang bật. Không lấy một con số cố định từ bài viết khác làm đảm bảo SLA production.
+**Overhead depends on configuration**, event rate, thread count, workload, JDK, and enabled analyses. Do not treat a fixed percentage from another article as a production SLA guarantee.
 
-### Vì sao `duration` và retention khác nhau?
+### Why `duration` and Retention Differ
 
-- `duration=2m`: recording tự kết thúc sau khoảng thời gian đó.
-- `maxage=10m`: giới hạn **thời gian giữ dữ liệu** trong repository khi recording đang thu thập.
-- `maxsize=64m`: giới hạn **dung lượng giữ dữ liệu**.
-- `dumponexit=true`: cố gắng xuất khi JVM thoát theo khả năng và cấu hình, không thay thế file dump có kiểm chứng khi ứng dụng crash hoặc bị kill cứng.
+- `duration=2m`: recording auto-stops after that span.
+- `maxage=10m`: limits **how long data is kept** in the repository while recording.
+- `maxsize=64m`: limits **retained data volume**.
+- `dumponexit=true`: attempts to dump on JVM exit where supported/configured; not a substitute for verified dumps if the app crashes or is hard-killed.
 
-Đừng nghĩ `maxage=10m` sẽ tự **stop** recording sau 10 phút. Đây là giới hạn retention, không phải timeout của recording.
+Do not think `maxage=10m` will automatically **stop** the recording after 10 minutes. It is a retention limit, not a recording timeout.
 
-## 13. Bảo mật và vận hành production
+## 13. Security and Production Operations
 
-File JFR có thể chứa:
+A JFR file can contain:
 
-- Tên class/method, thread names, stack traces và đường dẫn file.
-- Hostnames, sockets/ports và metadata I/O.
-- Event payload do ứng dụng tự định nghĩa.
-- Thông tin tương quan với workload, transaction hoặc một người dùng cụ thể nếu bạn đã thiết kế sự kiện như vậy.
+- Class/method names, thread names, stack traces, and file paths.
+- Hostnames, sockets/ports, and I/O metadata.
+- Application-defined custom event payloads.
+- Information correlating to workloads, transactions, or specific users if your custom events include them.
 
-**Không mặc định JFR tự redact các thông tin đó.** Đối với production:
+**Do not assume JFR redacts any of that automatically.** For production:
 
-1. Phân quyền attach `jcmd` cho đúng operator/service account.
-2. Không dùng PID 0 để thao tác mọi JVM nếu không có chủ đích.
-3. Ghi file vào thư mục giới hạn truy cập, tránh `/tmp` chung không kiểm soát nếu nội dung nhạy cảm.
-4. Dùng mã hóa lưu trữ/truyền tải, giới hạn người được mở hoặc tải file.
-5. Định nghĩa retention và quy trình xóa file khi kết thúc incident.
-6. Thiết kế custom JFR Event **không chứa credential, request body, PII** không cần thiết.
-7. Kiểm soát overhead, memory/disk repository và số recording đồng thời.
-8. Với container, kiểm tra mount, disk pressure, user namespace và chính sách attach.
-9. Ghi lại PID, hostname/node, thời gian bắt đầu/kết thúc và JDK version khi lưu artifact.
-10. Khi gửi file cho bên thứ ba, thực hiện kiểm tra nội dung và quyền chia sẻ trước.
+1. Grant `jcmd` attach permissions only to authorized operators/service accounts.
+2. Never use PID `0` to affect all JVMs unintentionally.
+3. Write files to access-restricted directories, avoiding uncontrolled shared `/tmp` when contents are sensitive.
+4. Use encryption at rest and in transit, restricting who can open or download files.
+5. Define retention and deletion workflows once an incident ends.
+6. Design custom JFR events **without credentials, request bodies, or unnecessary PII**.
+7. Monitor overhead, memory/disk repository usage, and concurrent recording count.
+8. In containers, verify mounts, disk pressure, user namespaces, and attach policies.
+9. Record PID, hostname/node, start/end timestamps, and JDK version alongside stored artifacts.
+10. Before sending files to third parties, review contents and sharing approvals first.
 
-Một recording không nên được duy trì vô hạn mà không có ownership, retention và giám sát dung lượng. **Bật recording là thao tác chẩn đoán trên JVM thật**, cần quản trị như thay đổi vận hành khác.
+A recording should never run indefinitely without ownership, retention, and disk monitoring. **Starting a recording is an operational diagnostic action on a live JVM** and must be governed like any other operational change.
 
-## 14. Các lỗi thường gặp và cách xử lý
+## 14. Common Errors and How to Handle Them
 
-| Hiện tượng | Nguyên nhân khả dĩ | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| `jcmd -l` không thấy JVM | Khác user, namespace/container hoặc process không hỗ trợ attach | Kiểm tra PID/OS user, container PID namespace và attach policy |
-| `Could not attach` / permission denied | Quyền OS hoặc JVM chặn attach | Chạy đúng account/host, xem chính sách bảo mật |
-| `Unknown diagnostic command` | JVM/provider không hỗ trợ lệnh hoặc sai tên | `jcmd PID help`, đúng JDK |
-| `JFR.start` báo name trùng hoặc thông số không hợp lệ | Recording name/options xung đột | `JFR.check` và đổi name/settings |
-| `JFR.start maxsize=...` lỗi | Giá trị nhỏ hơn giới hạn chunk hoặc sai suffix | Xem `help JFR.start` và tăng size phù hợp |
-| `JFR.check` không thấy recording | JVM sai PID, recording đã stop/auto-finish hoặc start chưa thành công | Kiểm tra đúng target/tiến trình và `duration` |
-| `JFR.dump` không tạo file | Path sai, quyền ghi thiếu, ổ đĩa đầy, quoting shell bị tách | Dùng path phù hợp, kiểm tra thông báo của jcmd |
-| File xuất hiện ở thư mục khác | Relative filename được JVM target diễn giải | Xem file path trả về; dùng absolute path đúng |
-| `JFR.dump` thành công nhưng ít event | Event tắt, sampling/threshold, start quá muộn hoặc retention | Xem settings, thời điểm start và JFR summary |
-| `JFR.stop` xong không thấy file | Không cấu hình filename và chưa dump | Dump trước hoặc stop với filename |
-| Dump sau stop thất bại | Recording không còn chạy | Dump trước stop hoặc lưu file trong bước stop |
-| `jfr summary` không đọc được | File rỗng/cắt/không hợp lệ, JDK tool khác/không tương thích | Kiểm tra size, format, dùng tool JDK phù hợp |
-| Custom event không xuất hiện | Recording chưa start, event không enable hoặc dump quá sớm | Kiểm tra settings và thời gian ghi |
-| Overhead cao | `profile`, events quá nhiều, stack trace/GC roots | Giảm scope, threshold, duration và đo thực tế |
-| JFR ghi nhiều file làm đầy disk | Repository/exports không được quản lý | maxage/maxsize + xóa export theo retention |
-| Operator stop nhầm recording | Nhiều recordings, name không rõ | `JFR.check` rồi stop đúng name |
-| Trường hợp Windows path có dấu cách | Shell tách argument của filename | Quote/escape hợp lệ hoặc dùng relative path ở JVM target |
-| JFR không ghi đủ các sự kiện trước incident | Không record lúc đó hoặc dữ liệu cũ đã bị evict | Baseline rolling, retention và trigger dump phù hợp |
+| `jcmd -l` does not list the JVM | Different user, namespace/container, or attach disabled | Check PID/OS user, container PID namespace, and attach policy |
+| `Could not attach` / permission denied | OS permissions or JVM blocking attach | Run under matching account/host, review security policy |
+| `Unknown diagnostic command` | JVM/provider lacks command or typo | `jcmd PID help`, verify JDK |
+| `JFR.start` reports duplicate name or invalid parameters | Recording name/options conflict | `JFR.check` and adjust name/settings |
+| `JFR.start maxsize=...` error | Value smaller than chunk limit or invalid suffix | Check `help JFR.start` and raise size accordingly |
+| `JFR.check` shows no recording | Wrong PID, recording stopped/auto-finished, or start failed | Verify target process and `duration` |
+| `JFR.dump` produces no file | Wrong path, missing write permissions, disk full, broken shell quoting | Use proper path and inspect `jcmd` output |
+| File appears in another directory | Relative filename resolved by target JVM | Check returned path; use exact absolute path |
+| `JFR.dump` succeeds with few events | Events disabled, sampling/threshold, started too late, or evicted | Check settings, start time, and `jfr summary` |
+| `JFR.stop` produces no file | `filename` omitted and no prior dump | Dump beforehand or stop with `filename` |
+| Dump after stop fails | Recording is no longer running | Dump before stop or save during stop |
+| `jfr summary` cannot read file | Empty/truncated/corrupt file, or incompatible JDK tool | Check size, format, and matching JDK tools |
+| Custom event missing | Recording not started, event disabled, or dumped too early | Check settings and capture window |
+| High overhead | `profile`, excessive events, stack traces/GC roots | Narrow scope, raise thresholds, shorten duration, measure |
+| JFR writes many files and fills disk | Unmanaged repository/exports | Set `maxage/maxsize` + expire exports per retention |
+| Operator stops wrong recording | Multiple recordings, unclear names | `JFR.check` first, then stop by exact name |
+| Windows path with spaces fails | Shell splits `filename` argument | Quote/escape properly or use a relative path in target JVM |
+| JFR lacks events from before incident | Wasn't recording then or old data evicted | Rolling baseline, proper retention, and timely dump triggers |
 
-**Không dùng workaround lỗi thời** như yêu cầu commercial unlock flag trên Java 11+; hãy kiểm tra JDK/provider và command help thực tế.
+**Do not use outdated workarounds** like commercial unlock flags on modern Java 11+; check the actual JDK/provider and command help.
 
-## 15. Kịch bản vận hành thực tế
+## 15. Real-World Operational Scenarios
 
-### Kịch bản A — baseline rolling, dump khi incident
+### Scenario A — Rolling Baseline, Dump on Incident
 
-Bạn có một Java service chạy dài và muốn giữ vài phút dữ liệu:
+You have a long-running Java service and want to keep recent minutes of data:
 
 ```bash
 jcmd 12345 JFR.start name=Baseline settings=default disk=true maxage=15m maxsize=128m
 ```
 
-Khi incident xảy ra:
+When an incident occurs:
 
 ```bash
 jcmd 12345 JFR.check
 jcmd 12345 JFR.dump name=Baseline filename=incident-snapshot.jfr
 ```
 
-Sau snapshot, Baseline vẫn tiếp tục nếu bạn chưa stop. Đây là cách thu thập bối cảnh gần sự cố mà không cần restart chỉ để chẩn đoán.
+After the snapshot, `Baseline` keeps running unless stopped. This captures context around the incident without restarting the service for diagnostics.
 
-### Kịch bản B — profile CPU ngắn hạn
+### Scenario B — Short-Term CPU Profile
 
 ```bash
 jcmd 12345 JFR.start name=CpuSpike settings=profile duration=2m filename=cpu-spike.jfr
 ```
 
-Kết thúc duration, recording tự dừng; bạn có thể đọc file. Nếu muốn dump sớm trước khi hết hạn, dùng `JFR.dump name=CpuSpike filename=partial-cpu.jfr` khi recording vẫn còn chạy.
+At the end of `duration`, the recording stops automatically and you can inspect the file. If you need an early dump before expiry, run `JFR.dump name=CpuSpike filename=partial-cpu.jfr` while the recording is still running.
 
-### Kịch bản C — một snapshot rồi dừng và lưu
+### Scenario C — Snapshot First, Then Stop and Save
 
 ```bash
 jcmd 12345 JFR.start name=Investigate settings=profile disk=true maxage=5m maxsize=64m
@@ -670,59 +670,59 @@ jcmd 12345 JFR.dump name=Investigate filename=before-stop.jfr
 jcmd 12345 JFR.stop name=Investigate filename=final.jfr
 ```
 
-Hai tệp có thể có những khoảng sự kiện trùng nhau. Không cộng tổng số event của chúng như hai thời kỳ độc lập nếu không đối chiếu timestamps.
+The two files can contain overlapping event ranges. Do not sum their event counts as two independent intervals without reconciling timestamps.
 
-## 16. Bài tập và đáp án
+## 16. Exercises and Answers
 
-**Bài 1.** Lệnh nào khởi tạo một recording mới trên JVM đang chạy? **`jcmd PID JFR.start`**, kết hợp settings/name nếu cần.
+**Exercise 1.** Which command starts a new recording on a running JVM? **`jcmd PID JFR.start`**, with settings/name as needed.
 
-**Bài 2.** `JFR.check` có dừng hoặc xuất file không? **Không**. Nó xem trạng thái recording.
+**Exercise 2.** Does `JFR.check` stop or export a file? **No.** It inspects recording state.
 
-**Bài 3.** `JFR.dump` có dừng recording không? **Không**; chỉ tạo snapshot. Recording vẫn tiếp tục nếu không stop.
+**Exercise 3.** Does `JFR.dump` stop a recording? **No**; it only creates a snapshot. The recording continues unless stopped.
 
-**Bài 4.** Muốn dừng và lưu dữ liệu trong một lệnh thì làm gì? Dùng **`JFR.stop name=... filename=...`** nếu runtime hỗ trợ cú pháp đó.
+**Exercise 4.** How do you stop and save data in a single command? Use **`JFR.stop name=... filename=...`** if the runtime supports that syntax.
 
-**Bài 5.** Vì sao `JFR.stop name=Demo` có thể không tạo file? Nếu không chỉ định filename hoặc chưa dump trước đó, dữ liệu có thể bị bỏ.
+**Exercise 5.** Why might `JFR.stop name=Demo` produce no file? If `filename` was omitted and no prior dump occurred, data may be discarded.
 
-**Bài 6.** `settings=default` hay `settings=profile` thường phù hợp với baseline dài hạn hơn? **default**, vì hướng tới overhead thấp; vẫn phải đo trên workload.
+**Exercise 6.** Is `settings=default` or `settings=profile` generally better for a long-term baseline? **`default`**, because it targets lower overhead; still measure under your workload.
 
-**Bài 7.** `maxage=10m` có tự stop recording sau 10 phút không? **Không**; đó là retention window, không phải duration.
+**Exercise 7.** Does `maxage=10m` automatically stop a recording after 10 minutes? **No**; it is a retention window, not a duration.
 
-**Bài 8.** Một JVM có recording Baseline và Incident. Muốn dump chỉ Incident, bạn nên viết gì? **`JFR.dump name=Incident filename=incident.jfr`**.
+**Exercise 8.** A JVM has `Baseline` and `Incident` recordings. To dump only `Incident`, what should you write? **`JFR.dump name=Incident filename=incident.jfr`**.
 
-**Bài 9.** Bạn chạy `jcmd` từ thư mục khác JVM và không thấy `snapshot.jfr` ở terminal của mình. Vì sao? Relative path có thể được target JVM xử lý theo **working directory của target**, xem output jcmd.
+**Exercise 9.** You run `jcmd` from a different directory than the JVM and don't see `snapshot.jfr` in your terminal directory. Why? A relative path may be resolved by the target JVM against the **target's working directory**; check `jcmd` output.
 
-**Bài 10.** `JFR.dump` tạo file hợp lệ nhưng custom event không xuất hiện. Có khẳng định ứng dụng chưa phát event không? **Không**; có thể event chưa được bật, nằm ngoài recording interval hoặc bị retention lọc mất.
+**Exercise 10.** `JFR.dump` creates a valid file, yet your custom event is missing. Can you conclude the app never emitted it? **No**; the event might not have been enabled, might have occurred outside the recording window, or might have been evicted by retention.
 
-**Bài 11.** Có nên dùng `-XX:+UnlockCommercialFeatures` để bật JFR trên JDK 11+ hiện đại không? **Không**; đó là hướng dẫn lịch sử đã lỗi thời.
+**Exercise 11.** Should you pass `-XX:+UnlockCommercialFeatures` to enable JFR on modern JDK 11+? **No**; that is obsolete historical guidance.
 
-**Bài 12.** Một file `.jfr` có được coi là dữ liệu hoàn toàn không nhạy cảm để đăng lên ticket công khai không? **Không**; phải kiểm tra nội dung, quyền truy cập, retention và bảo vệ thông tin.
+**Exercise 12.** Can a `.jfr` file be treated as completely non-sensitive data and posted on a public ticket? **No**; inspect contents, enforce access controls, set retention, and protect sensitive info.
 
-### Checklist trước khi thao tác trên production
+### Pre-Production Operation Checklist
 
-1. Đã xác minh **đúng host, user, JVM và PID** chưa?
-2. Có đọc `jcmd PID help JFR.start/check/dump/stop` trên runtime thật?
-3. Có đặt **name duy nhất** và ghi lại recording ID/time?
-4. `settings=default` hay `profile` đã phù hợp mục tiêu?
-5. Có giới hạn `duration/maxage/maxsize` và đo overhead?
-6. Có biết rõ `JFR.dump` **không dừng**, còn `JFR.stop` **dừng**?
-7. Đã lên kế hoạch **đường dẫn file** và quyền ghi của JVM target?
-8. Sau dump đã kiểm tra file bằng `jfr summary`/JMC?
-9. Có tránh các event quá chi tiết, GC root path và overhead không cần thiết?
-10. File JFR được bảo vệ, mã hóa, phân quyền và xóa theo retention?
-11. Có chạy kiểm tra với **JDK 11** nếu cần cam kết runtime 11, ngoài kiểm tra `javac --release 11`?
-12. Không dùng hướng dẫn/flag thương mại đã lỗi thời?
+1. Verified the **exact host, user, JVM, and PID**?
+2. Read `jcmd PID help JFR.start/check/dump/stop` on the live runtime?
+3. Assigned a **unique name** and logged recording ID/time?
+4. Is `settings=default` vs `profile` appropriate for the goal?
+5. Set `duration/maxage/maxsize` limits and measured overhead?
+6. Clearly understood `JFR.dump` **does not stop**, whereas `JFR.stop` **stops**?
+7. Planned the **file path** and verified write permissions of the target JVM?
+8. Verified the dumped file using `jfr summary`/JMC?
+9. Avoided overly verbose events, GC root paths, and unnecessary overhead?
+10. Protected, encrypted, access-controlled, and scheduled deletion for the JFR file?
+11. Tested against **JDK 11** if committing to runtime 11, beyond `javac --release 11`?
+12. Avoided obsolete commercial instructions/flags?
 
-## Tài liệu chính thức và nguồn nên tra cứu
+## Official Documentation and Reference Sources
 
-- [Oracle Java SE 11 — jcmd Tool](https://docs.oracle.com/en/java/javase/11/tools/jcmd.html): các diagnostic commands JFR và cú pháp Java 11.
-- [Oracle Java SE 25 — jcmd Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): JFR.start/check/dump/stop và các option hiện hành.
-- [Oracle Java SE 25 — jfr Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): đọc và phân tích file recording.
-- [Oracle Java SE 11 — jdk.jfr Package](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): API Event/Recording cho JFR.
-- [Oracle Java SE 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): custom event, `commit()`, metadata.
-- [Oracle Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): điều khiển recording bằng Java API.
-- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): tích hợp JFR vào OpenJDK 11.
-- [dev.java — Introduction to JDK Flight Recorder](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/intro/): cách dùng JFR, model dữ liệu event và đặc điểm vận hành.
-- [JDK Mission Control](https://openjdk.org/projects/jmc/): công cụ đồ họa để phân tích recording.
+- [Oracle Java SE 11 — jcmd Tool](https://docs.oracle.com/en/java/javase/11/tools/jcmd.html): JFR diagnostic commands and Java 11 syntax.
+- [Oracle Java SE 25 — jcmd Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html): `JFR.start/check/dump/stop` and current options.
+- [Oracle Java SE 25 — jfr Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jfr.html): reading and analyzing recording files.
+- [Oracle Java SE 11 — jdk.jfr Package](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/package-summary.html): Event/Recording APIs for JFR.
+- [Oracle Java SE 11 — Event](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Event.html): custom events, `commit()`, metadata.
+- [Oracle Java SE 11 — Recording](https://docs.oracle.com/en/java/javase/11/docs/api/jdk.jfr/jdk/jfr/Recording.html): controlling recordings via Java API.
+- [OpenJDK JEP 328 — Flight Recorder](https://openjdk.org/jeps/328): integrating JFR into OpenJDK 11.
+- [dev.java — Introduction to JDK Flight Recorder](https://dev.java/learn/jvm/monitoring-troubleshooting/jfr/intro/): how to use JFR, event data model, and operational characteristics.
+- [JDK Mission Control](https://openjdk.org/projects/jmc/): GUI tool for analyzing recordings.
 
-**Kết luận:** `JFR.start` bắt đầu thu sự kiện; `JFR.check` xem các recording đang có; `JFR.dump` tạo bản chụp **mà không dừng**; `JFR.stop` kết thúc recording và nên được dùng cùng chiến lược lưu dữ liệu rõ ràng. Trên Java 11+, đây vẫn là quy trình JFR chuẩn hiện hành. Quan trọng nhất là **đúng PID, đúng recording name, chọn settings phù hợp, kiểm soát thời gian/dung lượng và bảo vệ file .jfr**.
+**Conclusion:** `JFR.start` begins collecting events; `JFR.check` lists active recordings; `JFR.dump` exports a snapshot **without stopping**; `JFR.stop` ends a recording and should be paired with a clear data-saving strategy. On Java 11+, this remains the standard current JFR workflow. Above all: **right PID, right recording name, appropriate settings, bounded time/size, and protected `.jfr` files**.

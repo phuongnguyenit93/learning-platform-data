@@ -1,21 +1,21 @@
-# Truy cập có kiểu tới trường và phần tử mảng bằng VarHandle
+# Typed Access to Fields and Array Elements with VarHandle
 
-Java 9 giới thiệu `java.lang.invoke.VarHandle` để truy cập một biến theo kiểu đã biết tại thời điểm tạo handle. Một VarHandle có thể đại diện cho field instance, field static hoặc phần tử của array. Qua cùng một đối tượng handle, chương trình có thể đọc, ghi, dùng memory ordering hoặc thực hiện thao tác cập nhật nguyên tử như compare-and-set.
+Java 9 introduces `java.lang.invoke.VarHandle` to access a variable with a type known at handle creation time. A VarHandle can represent an instance field, a static field, or an array element. Through the same handle object, a program can read, write, apply memory ordering, or perform atomic update operations such as compare-and-set.
 
-VarHandle được thiết kế cho các thao tác truy cập biến có kiểm soát kiểu và ngữ nghĩa bộ nhớ rõ ràng. Nó cung cấp một API cấp thấp hơn các lớp tiện ích như `AtomicInteger`, đồng thời tránh phải tự dùng các cơ chế nội bộ như `sun.misc.Unsafe`.
+VarHandle is designed for variable access operations with type checking and explicit memory semantics. It provides a lower-level API than utility classes like `AtomicInteger`, while avoiding reliance on internal mechanisms such as `sun.misc.Unsafe`.
 
-## 1. VarHandle là gì?
+## 1. What is VarHandle?
 
-`VarHandle` là một tham chiếu có kiểu tới một biến. Biến được truy cập có thể là:
+`VarHandle` is a typed reference to a variable. The accessed variable can be:
 
-- Field không static của một đối tượng.
-- Field static của một lớp.
-- Phần tử trong array.
-- Một số dạng biến được hỗ trợ bởi các API nền tảng khác.
+- A non-static field of an object.
+- A static field of a class.
+- An element in an array.
+- Certain forms of variables supported by other platform APIs.
 
-Một handle không phải là bản sao của giá trị. Nó đại diện cho vị trí lưu trữ và cho phép thao tác trực tiếp trên biến đó.
+A handle is not a copy of a value. It represents the storage location and allows direct operations on that variable.
 
-Ví dụ:
+Example:
 
 ~~~java
 VarHandle valueHandle =
@@ -24,15 +24,15 @@ VarHandle valueHandle =
     );
 ~~~
 
-Handle trên đại diện cho field `value` kiểu `int` của một đối tượng `Counter`. Có thể dùng cùng handle với nhiều instance của lớp đó; mỗi lần truy cập truyền instance cần thao tác làm tọa độ.
+The handle above represents the `value` field of type `int` on a `Counter` object. The same handle can be used with multiple instances of that class; each access passes the target instance as a coordinate.
 
-VarHandle là immutable và thread-safe, nên có thể lưu trong field static final và dùng chung giữa nhiều thread. Tính thread-safe của handle không tự làm mọi dữ liệu được truy cập trở nên thread-safe; ứng dụng vẫn phải chọn access mode và thiết kế đồng bộ phù hợp.
+VarHandle is immutable and thread-safe, so it can be stored in a `static final` field and shared across multiple threads. The thread safety of the handle itself does not automatically make all accessed data thread-safe; the application must still choose appropriate access modes and synchronization design.
 
-## 2. Tạo VarHandle bằng MethodHandles.Lookup
+## 2. Creating a VarHandle with MethodHandles.Lookup
 
-VarHandle thường được tạo qua `MethodHandles.Lookup`. Lookup kiểm tra quyền truy cập tại thời điểm tạo handle theo lớp gọi và quy tắc truy cập của Java.
+A VarHandle is typically created via `MethodHandles.Lookup`. The Lookup checks access permissions at handle creation time according to the calling class and Java's access rules.
 
-### Field instance: findVarHandle
+### Instance field: findVarHandle
 
 ~~~java
 VarHandle field = MethodHandles.lookup().findVarHandle(
@@ -42,17 +42,17 @@ VarHandle field = MethodHandles.lookup().findVarHandle(
 );
 ~~~
 
-Tham số gồm:
+The parameters are:
 
-1. Lớp khai báo field.
-2. Tên field.
-3. Kiểu chính xác của field dưới dạng `Class`.
+1. The class declaring the field.
+2. The field name.
+3. The exact type of the field as a `Class`.
 
-Handle cho field instance cần một tọa độ receiver khi truy cập. Ví dụ, nếu field thuộc `Counter`, lời gọi sẽ có dạng `field.get(counter)` hoặc `field.set(counter, 10)`.
+A handle for an instance field requires a receiver coordinate upon access. For example, if the field belongs to `Counter`, the call takes the form `field.get(counter)` or `field.set(counter, 10)`.
 
-Nếu tên field không tồn tại hoặc kiểu khai báo không khớp, quá trình tạo handle thất bại với `NoSuchFieldException`. Nếu Lookup không có quyền truy cập, có thể nhận `IllegalAccessException`.
+If the field name does not exist or the declared type does not match, handle creation fails with `NoSuchFieldException`. If the Lookup lacks access permissions, an `IllegalAccessException` may be thrown.
 
-### Field static: findStaticVarHandle
+### Static field: findStaticVarHandle
 
 ~~~java
 VarHandle total = MethodHandles.lookup().findStaticVarHandle(
@@ -62,16 +62,16 @@ VarHandle total = MethodHandles.lookup().findStaticVarHandle(
 );
 ~~~
 
-Field static không cần receiver. Vì vậy, các access mode của handle này không có tọa độ đối tượng:
+Static fields do not require a receiver. Therefore, the access modes of this handle take no object coordinate:
 
 ~~~java
 total.set(10);
 int current = (int) total.get();
 ~~~
 
-### Truy cập field private
+### Accessing private fields
 
-Nếu lớp gọi không có quyền truy cập trực tiếp vào field private, Java 9 cung cấp `MethodHandles.privateLookupIn`:
+If the calling class does not have direct access to a private field, Java 9 provides `MethodHandles.privateLookupIn`:
 
 ~~~java
 MethodHandles.Lookup privateLookup =
@@ -87,23 +87,23 @@ VarHandle balance = privateLookup.findVarHandle(
 );
 ~~~
 
-`privateLookupIn` tạo Lookup có quyền private đối với lớp đích nếu thỏa điều kiện truy cập module. Module của bên gọi phải đọc module đích và package chứa lớp đích phải được mở cho module bên gọi. Nếu package không được mở, thao tác có thể thất bại với `IllegalAccessException`.
+`privateLookupIn` creates a Lookup with private access to the target class if module access conditions are met. The caller's module must read the target module, and the package containing the target class must be open to the caller's module. If the package is not open, the operation may fail with `IllegalAccessException`.
 
-Trong ứng dụng modular, có thể khai báo `opens` cho package cần truy cập hoặc thiết kế API công khai để tránh mở quyền truy cập private rộng hơn mức cần thiết. Không nên xem `privateLookupIn` là cách bỏ qua mọi ranh giới module.
+In modular applications, you can declare `opens` for the package requiring access or design a public API to avoid opening private access more broadly than necessary. `privateLookupIn` should not be viewed as a way to bypass all module boundaries.
 
-## 3. Truy cập phần tử array
+## 3. Accessing array elements
 
-Dùng `MethodHandles.arrayElementVarHandle(arrayClass)` để tạo handle cho phần tử của array:
+Use `MethodHandles.arrayElementVarHandle(arrayClass)` to create a handle for elements of an array:
 
 ~~~java
 VarHandle element =
     MethodHandles.arrayElementVarHandle(int[].class);
 ~~~
 
-Đối với `int[]`, handle có hai tọa độ:
+For `int[]`, the handle takes two coordinates:
 
-1. Array cần truy cập.
-2. Index của phần tử.
+1. The array to access.
+2. The index of the element.
 
 ~~~java
 int[] values = {10, 20, 30};
@@ -114,7 +114,7 @@ int second = (int) element.get(values, 1);
 System.out.println(second); // 99
 ~~~
 
-Cách này cũng áp dụng cho reference array:
+This approach also applies to reference arrays:
 
 ~~~java
 VarHandle names =
@@ -125,55 +125,55 @@ names.set(data, 0, "VarHandle");
 String first = (String) names.get(data, 0);
 ~~~
 
-Kiểu phần tử của array là kiểu biến mà handle truy cập. Array phải khác null và index phải nằm trong giới hạn hợp lệ. Index không hợp lệ gây lỗi truy cập mảng; kiểu array không phải array class sẽ khiến `arrayElementVarHandle` ném `IllegalArgumentException`.
+The component type of the array is the variable type accessed by the handle. The array must be non-null and the index must be within valid bounds. An invalid index causes an array access error; passing a class that is not an array class causes `arrayElementVarHandle` to throw `IllegalArgumentException`.
 
-VarHandle của array không thay đổi kích thước array và không tạo array mới. Nó chỉ truy cập một phần tử đã tồn tại.
+An array VarHandle does not resize the array or create a new array. It only accesses an existing element.
 
-## 4. Kiểu biến và tọa độ truy cập
+## 4. Variable type and access coordinates
 
-Hai phương thức giúp kiểm tra cấu trúc của handle:
+Two methods help inspect the structure of a handle:
 
 ~~~java
 Class<?> variableType = handle.varType();
 List<Class<?>> coordinates = handle.coordinateTypes();
 ~~~
 
-- `varType()` trả về kiểu của biến được truy cập.
-- `coordinateTypes()` trả về các kiểu tọa độ cần truyền vào access mode.
+- `varType()` returns the type of the accessed variable.
+- `coordinateTypes()` returns the coordinate types that must be passed to an access mode.
 
-Số tọa độ thường gặp:
+Common coordinate counts:
 
-| Loại handle | Tọa độ |
+| Handle kind | Coordinates |
 |---|---|
-| Field instance | Receiver object |
-| Field static | Không có |
-| Array element | Array và index kiểu int |
+| Instance field | Receiver object |
+| Static field | None |
+| Array element | Array and `int` index |
 
-Ví dụ, handle tới field `int value` của `Counter` có kiểu biến là `int` và một tọa độ `Counter`. Handle tới `int[]` có kiểu biến là `int` và hai tọa độ là `int[]`, `int`.
+For example, a handle to the `int value` field of `Counter` has a variable type of `int` and one coordinate `Counter`. A handle to `int[]` has a variable type of `int` and two coordinates: `int[]` and `int`.
 
-Có thể xem kiểu lời gọi của một access mode bằng:
+You can inspect the invocation type of an access mode using:
 
 ~~~java
 MethodType getType =
     handle.accessModeType(VarHandle.AccessMode.GET);
 ~~~
 
-Thông tin này hữu ích khi xây dựng thư viện tổng quát, kiểm tra handle lúc khởi tạo hoặc chuyển access mode thành MethodHandle.
+This information is useful when building generic libraries, validating handles at initialization time, or converting an access mode into a `MethodHandle`.
 
-## 5. Các access mode đọc và ghi
+## 5. Read and write access modes
 
-VarHandle cung cấp nhiều access mode. Chọn mode dựa trên ngữ nghĩa bộ nhớ cần thiết, không chỉ dựa vào tên phương thức.
+VarHandle provides multiple access modes. Choose a mode based on the required memory semantics, not just the method name.
 
-| Access mode | Phương thức | Ngữ nghĩa |
+| Access mode | Method | Semantics |
 |---|---|---|
-| Plain read | `get` | Đọc thông thường |
-| Plain write | `set` | Ghi thông thường |
-| Opaque read | `getOpaque` | Bảo đảm tính nhất quán thứ tự truy cập trên cùng biến |
-| Opaque write | `setOpaque` | Ghi với ngữ nghĩa opaque |
-| Acquire read | `getAcquire` | Đọc có acquire ordering |
-| Release write | `setRelease` | Ghi có release ordering |
-| Volatile read | `getVolatile` | Ngữ nghĩa đọc volatile |
-| Volatile write | `setVolatile` | Ngữ nghĩa ghi volatile |
+| Plain read | `get` | Normal read |
+| Plain write | `set` | Normal write |
+| Opaque read | `getOpaque` | Guarantees access order consistency on the same variable |
+| Opaque write | `setOpaque` | Write with opaque semantics |
+| Acquire read | `getAcquire` | Read with acquire ordering |
+| Release write | `setRelease` | Write with release ordering |
+| Volatile read | `getVolatile` | Volatile read semantics |
+| Volatile write | `setVolatile` | Volatile write semantics |
 
 ### Plain
 
@@ -182,7 +182,7 @@ handle.set(receiver, 10);
 int value = (int) handle.get(receiver);
 ~~~
 
-Plain mode tương ứng truy cập biến thông thường, không thêm memory ordering mạnh như volatile hoặc acquire/release. Dùng khi ứng dụng đã có cơ chế đồng bộ khác hoặc không cần ordering liên thread.
+Plain mode corresponds to normal variable access, adding no strong memory ordering such as volatile or acquire/release. Use it when the application already has another synchronization mechanism or does not need cross-thread ordering.
 
 ### Opaque
 
@@ -191,18 +191,18 @@ handle.setOpaque(receiver, 10);
 int value = (int) handle.getOpaque(receiver);
 ~~~
 
-Opaque bảo đảm tính nhất quán về thứ tự truy cập đối với cùng biến, nhưng không cung cấp ordering liên biến như acquire/release. Đây là mức ordering yếu hơn volatile.
+Opaque guarantees access order consistency for the same variable, but does not provide cross-variable ordering like acquire/release. This is a weaker ordering level than volatile.
 
-### Acquire và release
+### Acquire and release
 
 ~~~java
 handle.setRelease(receiver, 10);
 int value = (int) handle.getAcquire(receiver);
 ~~~
 
-Release bảo đảm các thao tác bộ nhớ trước lần ghi được công bố theo thứ tự phù hợp; acquire bảo đảm các thao tác sau lần đọc không bị đưa lên trước lần đọc đó. Khi acquire đọc được giá trị được ghi bởi release tương ứng, dữ liệu được ghi trước release có thể được nhìn thấy sau acquire.
+Release ensures that memory operations prior to the write are published in the proper order; acquire ensures that operations following the read are not reordered before that read. When an acquire read observes a value written by a corresponding release write, data written before the release becomes visible after the acquire.
 
-Một ví dụ công bố dữ liệu:
+A data publication example:
 
 ~~~java
 final class Message {
@@ -214,17 +214,17 @@ VarHandle READY = MethodHandles.lookup().findVarHandle(
     Message.class, "ready", int.class
 );
 
-// Thread producer
+// Producer thread
 message.payload = 42;
 READY.setRelease(message, 1);
 
-// Thread consumer
+// Consumer thread
 if ((int) READY.getAcquire(message) == 1) {
-    System.out.println(message.payload); // nhìn thấy 42
+    System.out.println(message.payload); // sees 42
 }
 ~~~
 
-Đoạn mã là minh họa cho quan hệ release/acquire; hai thread phải chia sẻ cùng đối tượng Message và consumer chỉ đọc payload sau khi acquire quan sát trạng thái đã công bố.
+This snippet illustrates the release/acquire relationship; both threads must share the same `Message` object and the consumer must only read `payload` after the acquire read observes the published state.
 
 ### Volatile
 
@@ -233,13 +233,13 @@ handle.setVolatile(receiver, 10);
 int value = (int) handle.getVolatile(receiver);
 ~~~
 
-Volatile read/write có ngữ nghĩa tương ứng với thao tác đọc/ghi volatile trong Java Memory Model. Đây là lựa chọn khi cần thứ tự và khả năng hiển thị liên thread mạnh hơn plain hoặc opaque.
+Volatile read/write has semantics corresponding to `volatile` read/write operations in the Java Memory Model. This is the right choice when stronger cross-thread ordering and visibility than plain or opaque are needed.
 
-Các mode trên không yêu cầu field phải được khai báo bằng từ khóa `volatile`. VarHandle xác định ngữ nghĩa của từng lần truy cập. Tuy nhiên, mọi thread truy cập cùng biến phải phối hợp bằng một chiến lược nhất quán; trộn plain và volatile tùy tiện có thể làm logic khó hiểu.
+These modes do not require the field to be declared with the `volatile` keyword. VarHandle determines the semantics of each individual access. However, all threads accessing the same variable must coordinate using a consistent strategy; mixing plain and volatile arbitrarily can make logic hard to reason about.
 
-## 6. Cập nhật nguyên tử: compare-and-set và get-and-add
+## 6. Atomic updates: compare-and-set and get-and-add
 
-Ngoài đọc/ghi, VarHandle cung cấp các thao tác read-modify-write nguyên tử.
+Beyond reading and writing, VarHandle provides atomic read-modify-write operations.
 
 ### compareAndSet
 
@@ -251,23 +251,23 @@ boolean changed = handle.compareAndSet(
 );
 ~~~
 
-Thao tác so sánh giá trị hiện tại với expectedValue và chỉ ghi newValue nếu giá trị hiện tại khớp. Toàn bộ kiểm tra và cập nhật là một thao tác nguyên tử:
+The operation compares the current value with `expectedValue` and writes `newValue` only if the current value matches. The entire check and update is a single atomic operation:
 
-- Trả true nếu cập nhật thành công.
-- Trả false nếu giá trị hiện tại không còn bằng expectedValue.
+- Returns `true` if the update succeeds.
+- Returns `false` if the current value is no longer equal to `expectedValue`.
 
-Ví dụ:
+Example:
 
 ~~~java
 int value = (int) handle.get(receiver);
 boolean updated = handle.compareAndSet(receiver, value, value + 1);
 ~~~
 
-Không nên tách thao tác đọc và ghi thành hai bước khi cần cập nhật nguyên tử. Hai thread có thể đọc cùng giá trị rồi cùng ghi kết quả, làm mất một lần cập nhật. CAS kết hợp kiểm tra và thay đổi trong một thao tác.
+Do not split a read and write into two separate steps when an atomic update is required. Two threads could read the same value and both write back the result, losing an update. CAS combines the check and modification in a single operation.
 
 ### compareAndExchange
 
-`compareAndExchange` cũng so sánh và cập nhật nguyên tử, nhưng trả về giá trị quan sát được tại thời điểm thao tác:
+`compareAndExchange` also compares and updates atomically, but returns the value observed at the time of the operation:
 
 ~~~java
 int witness = (int) handle.compareAndExchange(
@@ -277,7 +277,7 @@ int witness = (int) handle.compareAndExchange(
 );
 ~~~
 
-Nếu witness bằng expectedValue, cập nhật đã thành công. Nếu khác, giá trị trả về cho biết giá trị hiện tại mà thao tác quan sát được. Các biến thể `compareAndExchangeAcquire` và `compareAndExchangeRelease` cung cấp memory ordering tương ứng.
+If `witness` equals `expectedValue`, the update succeeded. Otherwise, the returned value indicates the current value observed by the operation. The `compareAndExchangeAcquire` and `compareAndExchangeRelease` variants provide the corresponding memory ordering.
 
 ### getAndAdd
 
@@ -285,15 +285,15 @@ Nếu witness bằng expectedValue, cập nhật đã thành công. Nếu khác,
 int previous = (int) handle.getAndAdd(receiver, 1);
 ~~~
 
-`getAndAdd` cộng một giá trị vào biến một cách nguyên tử và trả về giá trị trước khi cập nhật. Các thao tác tương tự gồm `getAndSet`, `getAndBitwiseOr`, `getAndBitwiseAnd` và `getAndBitwiseXor`, cùng các biến thể ordering được API hỗ trợ.
+`getAndAdd` atomically adds a value to the variable and returns the value prior to the update. Similar operations include `getAndSet`, `getAndBitwiseOr`, `getAndBitwiseAnd`, and `getAndBitwiseXor`, along with the ordering variants supported by the API.
 
-Các thao tác nguyên tử chỉ bảo đảm tính nguyên tử đối với biến được truy cập. Chúng không tự tạo transaction trên nhiều field. Nếu invariant nghiệp vụ phụ thuộc nhiều biến cùng thay đổi, hãy dùng lock hoặc một cấu trúc dữ liệu nguyên tử phù hợp.
+Atomic operations only guarantee atomicity for the accessed variable. They do not automatically create transactions across multiple fields. If a business invariant depends on multiple variables changing together, use a lock or an appropriate atomic data structure.
 
-## 7. Weak compare-and-set và vòng lặp cập nhật
+## 7. Weak compare-and-set and update loops
 
-VarHandle có các access mode weak compare-and-set như `weakCompareAndSetPlain`, `weakCompareAndSetAcquire` và `weakCompareAndSetRelease`.
+VarHandle includes weak compare-and-set access modes such as `weakCompareAndSetPlain`, `weakCompareAndSetAcquire`, and `weakCompareAndSetRelease`.
 
-Weak CAS có thể thất bại giả (spurious failure), kể cả khi giá trị hiện tại vẫn bằng expected value. Vì vậy, nếu thuật toán cần thử cho tới khi cập nhật thành công, phải dùng vòng lặp:
+Weak CAS can suffer spurious failures, even when the current value still equals the expected value. Therefore, if an algorithm needs to retry until the update succeeds, a loop must be used:
 
 ~~~java
 int current;
@@ -302,13 +302,13 @@ do {
 } while (!handle.weakCompareAndSet(receiver, current, current + 1));
 ~~~
 
-Khi không cần tối ưu đặc biệt và muốn logic đơn giản, `compareAndSet` thường dễ sử dụng hơn vì không có spurious failure theo hợp đồng strong CAS.
+When special optimization is not needed and simpler logic is preferred, `compareAndSet` is usually easier to use because it has no spurious failure under the strong CAS contract.
 
-Không nên dùng weak CAS một lần rồi xem false chắc chắn có nghĩa một thread khác đã thay đổi giá trị. Kết quả false có thể do thất bại giả.
+Do not call weak CAS once and assume `false` definitely means another thread modified the value. A `false` result may be caused by a spurious failure.
 
-## 8. Kiểm tra access mode có được hỗ trợ không
+## 8. Checking whether an access mode is supported
 
-Không phải mọi VarHandle đều hỗ trợ mọi access mode. Khả năng hỗ trợ phụ thuộc kiểu biến và cách handle được tạo.
+Not every VarHandle supports every access mode. Support depends on the variable type and how the handle was created.
 
 ~~~java
 boolean supportsAdd = handle.isAccessModeSupported(
@@ -316,17 +316,17 @@ boolean supportsAdd = handle.isAccessModeSupported(
 );
 ~~~
 
-Nếu gọi access mode không được hỗ trợ, thao tác ném `UnsupportedOperationException`.
+If an unsupported access mode is called, the operation throws `UnsupportedOperationException`.
 
-Ví dụ, get/set thông thường có thể được hỗ trợ trong khi một thao tác cập nhật nguyên tử cụ thể không được hỗ trợ cho kiểu biến đó. Với field final, handle chỉ hỗ trợ các mode đọc; các mode ghi và cập nhật không được hỗ trợ.
+For example, regular get/set may be supported while a specific atomic update operation is not supported for that variable type. For a `final` field, the handle only supports read modes; write and update modes are unsupported.
 
-Khi viết thư viện tổng quát, hãy kiểm tra `isAccessModeSupported` trước khi chọn chiến lược. Không nên giả định mọi handle đều có thể dùng CAS hoặc getAndAdd.
+When writing a generic library, check `isAccessModeSupported` before selecting a strategy. Do not assume every handle can use CAS or `getAndAdd`.
 
-## 9. Signature-polymorphic và kiểm tra kiểu
+## 9. Signature-polymorphic methods and type checking
 
-Các phương thức truy cập như `get`, `set`, `compareAndSet` là signature-polymorphic. Dù khai báo Java hiển thị dạng varargs, compiler tạo kiểu lời gọi theo kiểu thực tế tại call site.
+Access methods such as `get`, `set`, and `compareAndSet` are signature-polymorphic. Although the Java declaration displays a varargs signature, the compiler generates the invocation type according to the actual types at the call site.
 
-Ví dụ với field kiểu int:
+Example with an `int` field:
 
 ~~~java
 int value = (int) handle.get(receiver);
@@ -334,49 +334,49 @@ handle.set(receiver, 20);
 boolean changed = handle.compareAndSet(receiver, 20, 21);
 ~~~
 
-Kiểu receiver, index và giá trị phải phù hợp với kiểu mà handle yêu cầu. Gọi sai kiểu có thể gây `WrongMethodTypeException` hoặc `ClassCastException`. Với primitive, nên dùng đúng primitive type; không truyền nhầm wrapper hoặc kiểu số khác rồi trông chờ tự chuyển đổi.
+The receiver, index, and value types must match the types expected by the handle. Calling with mismatched types can cause `WrongMethodTypeException` or `ClassCastException`. For primitives, pass the exact primitive type; do not mistakenly pass a wrapper or a different numeric type expecting automatic conversion.
 
-Các access mode cũng có thể được chuyển thành MethodHandle:
+Access modes can also be converted to a `MethodHandle`:
 
 ~~~java
 MethodHandle getter =
     handle.toMethodHandle(VarHandle.AccessMode.GET);
 ~~~
 
-Điều này hữu ích khi tích hợp với API dựa trên MethodHandle hoặc xây dựng pipeline thao tác động. Với mã ứng dụng thông thường, gọi trực tiếp access mode thường dễ đọc hơn.
+This is useful when integrating with `MethodHandle`-based APIs or building dynamic operation pipelines. For ordinary application code, calling the access mode directly is usually more readable.
 
-## 10. Quyền truy cập, final field và lỗi thường gặp
+## 10. Access permissions, final fields, and common mistakes
 
-### Quyền truy cập được kiểm tra khi tạo handle
+### Access permissions are checked at handle creation
 
-Lookup phải có quyền truy cập field hoặc array. Không thể dùng một Lookup thông thường để truy cập private field tùy ý ở module khác nếu package không được mở theo quy tắc module.
+The Lookup must have permission to access the field or array. You cannot use an ordinary Lookup to access arbitrary private fields in another module unless the package is opened according to module rules.
 
-Hãy tạo handle tại nơi có quyền phù hợp rồi chia sẻ handle nếu thiết kế ứng dụng cho phép. Không mở package toàn cục chỉ để né lỗi truy cập.
+Create the handle where appropriate permissions exist and share the handle if the application design allows. Do not open packages globally just to work around access errors.
 
-### Final field
+### Final fields
 
-Field final không thể được thay đổi bằng các write/update access mode thông thường của VarHandle. Handle có thể cung cấp các mode đọc phù hợp, còn mode ghi không được hỗ trợ.
+A `final` field cannot be modified using VarHandle's standard write/update access modes. The handle can provide appropriate read modes, while write modes are unsupported.
 
-Nếu cần trạng thái thay đổi, hãy dùng field có thể thay đổi được và thiết kế đồng bộ rõ ràng; không cố ghi vào final field bằng reflection hoặc cơ chế nội bộ.
+If mutable state is needed, use a mutable field and a clear synchronization design; do not attempt to write to a `final` field using reflection or internal mechanisms.
 
-### Các lỗi phổ biến
+### Common mistakes
 
-- **Nhầm VarHandle là giá trị của field:** handle đại diện cho vị trí truy cập, không lưu bản sao giá trị.
-- **Bỏ qua receiver của field instance:** instance field cần truyền đúng đối tượng làm tọa độ.
-- **Truyền receiver cho static field:** static field không có tọa độ receiver.
-- **Nhầm array handle chỉ cần index:** phải truyền cả array và index.
-- **Truyền sai kiểu field:** kiểu Class lúc tạo handle phải khớp chính xác kiểu field.
-- **Dùng plain mode khi cần ordering liên thread:** plain get/set không thay thế volatile hoặc acquire/release.
-- **Cho rằng CAS cập nhật nhiều field cùng lúc:** CAS chỉ nguyên tử trên biến mục tiêu của handle.
-- **Dùng weak CAS như strong CAS:** weak CAS có thể thất bại giả và thường cần vòng lặp retry.
-- **Giả định mọi access mode đều được hỗ trợ:** kiểm tra `isAccessModeSupported` khi kiểu biến có thể thay đổi.
-- **Cố ghi field final:** các mode ghi/cập nhật không được hỗ trợ cho final field.
-- **Bỏ qua quyền module:** privateLookupIn cần quyền đọc module và package mở thích hợp.
-- **Trộn nhiều memory mode tùy tiện:** chọn một hợp đồng đồng bộ rõ ràng cho mọi thread truy cập biến.
+- **Confusing a VarHandle with the field's value:** a handle represents the access location, not a stored copy of the value.
+- **Omitting the receiver for an instance field:** an instance field requires passing the target object as a coordinate.
+- **Passing a receiver to a static field:** a static field has no receiver coordinate.
+- **Assuming an array handle only takes an index:** both the array and the index must be passed.
+- **Passing the wrong field type:** the `Class` type at handle creation must match the field type exactly.
+- **Using plain mode when cross-thread ordering is needed:** plain get/set does not replace volatile or acquire/release.
+- **Assuming CAS updates multiple fields at once:** CAS is only atomic on the handle's target variable.
+- **Using weak CAS as strong CAS:** weak CAS can fail spuriously and generally requires a retry loop.
+- **Assuming every access mode is supported:** check `isAccessModeSupported` when the variable type can vary.
+- **Attempting to write to a final field:** write/update modes are not supported for `final` fields.
+- **Ignoring module permissions:** `privateLookupIn` requires module readability and an appropriately opened package.
+- **Mixing memory modes arbitrarily:** choose a clear synchronization contract for all threads accessing the variable.
 
-## 11. Ví dụ Java chạy được
+## 11. Runnable Java example
 
-Ví dụ sau tạo VarHandle cho field instance, field static và phần tử `int[]`. Chương trình dùng plain access, release/acquire, CAS và get-and-add để minh họa các kiểu thao tác.
+The following example creates VarHandles for an instance field, a static field, and an `int[]` element. The program uses plain access, release/acquire, CAS, and get-and-add to demonstrate the operation types.
 
 ~~~java
 import java.lang.invoke.MethodHandles;
@@ -450,14 +450,14 @@ public class VarHandleExample {
 }
 ~~~
 
-Lưu trong tệp `VarHandleExample.java`, biên dịch và chạy với Java 9 trở lên:
+Save in `VarHandleExample.java`, compile, and run with Java 9 or later:
 
 ~~~shell
 javac --release 9 -Xlint:all VarHandleExample.java
 java VarHandleExample
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 field get=10
@@ -477,19 +477,19 @@ array varType=int
 getAndAdd supported=true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `VALUE` truy cập field instance `Counter.value`; mọi thao tác truyền đối tượng `counter` làm receiver.
-2. `setRelease` và `getAcquire` minh họa hai access mode có ordering.
-3. `compareAndSet` chỉ cập nhật từ 12 sang 13 nếu giá trị hiện tại vẫn là 12.
-4. `getAndAdd` cộng 2 nguyên tử và trả về giá trị trước khi cộng là 13.
-5. `TOTAL` truy cập field static, vì vậy không truyền receiver.
-6. `ELEMENT` truy cập phần tử thứ hai của array bằng hai tọa độ: array và index.
-7. `coordinateTypes` cho biết số tọa độ khác nhau giữa instance field, static field và array element.
+1. `VALUE` accesses the instance field `Counter.value`; every operation passes the `counter` object as the receiver.
+2. `setRelease` and `getAcquire` demonstrate two access modes with memory ordering.
+3. `compareAndSet` updates from 12 to 13 only if the current value is still 12.
+4. `getAndAdd` atomically adds 2 and returns the pre-addition value of 13.
+5. `TOTAL` accesses a static field, so no receiver is passed.
+6. `ELEMENT` accesses the second element of the array using two coordinates: the array and the index.
+7. `coordinateTypes` shows the different coordinate counts across instance fields, static fields, and array elements.
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official references
 
-- [VarHandle — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VarHandle.html): access mode, kiểu biến, tọa độ, memory ordering và thao tác nguyên tử.
-- [MethodHandles — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): tạo array element handle và các tiện ích Lookup.
-- [MethodHandles.Lookup — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): findVarHandle, findStaticVarHandle và privateLookupIn.
-- [JEP 193: Variable Handles](https://openjdk.org/jeps/193): mục tiêu thiết kế và các access mode được giới thiệu trong Java 9.
+- [VarHandle — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/VarHandle.html): access modes, variable type, coordinates, memory ordering, and atomic operations.
+- [MethodHandles — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.html): creating array element handles and Lookup utilities.
+- [MethodHandles.Lookup — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `findVarHandle`, `findStaticVarHandle`, and `privateLookupIn`.
+- [JEP 193: Variable Handles](https://openjdk.org/jeps/193): design goals and access modes introduced in Java 9.

@@ -1,45 +1,45 @@
-# Kết hợp kết quả số và các phép chuyển kiểu trong `switch` expression
+# Combining Numeric Results and Type Conversions in `switch` Expressions
 
-## 1. Mục tiêu: biết kiểu kết quả được xác định như thế nào
+## 1. Objective: know how the result type is determined
 
-Từ Java 14, `switch` expression là cú pháp ổn định: mỗi nhánh được chọn phải tạo **một giá trị** (dùng `case ... -> biểuThức` hoặc `yield biểuThức` trong khối). Kết quả có thể thuộc kiểu `int`, `long`, `double`, `Integer`, `Number` hoặc một kiểu tham chiếu phù hợp. **Kiểu selector** trong `switch (selector)` và **kiểu kết quả** của `switch` là hai vấn đề khác nhau.
+Since Java 14, `switch` expressions are stable syntax: every selected branch must produce **a value** (using `case ... -> expression` or `yield expression` inside a block). The result can have type `int`, `long`, `double`, `Integer`, `Number`, or an appropriate reference type. **The selector type** in `switch (selector)` and **the result type** of `switch` are two separate concerns.
 
-Ví dụ: selector ở đây là `int`, nhưng kết quả được yêu cầu là `double`:
+For example, the selector here is `int`, but the required result is `double`:
 
 ~~~java
 double price = switch (choice) {
-    case 0 -> 10;     // int được mở rộng thành double
+    case 0 -> 10;     // int is widened to double
     case 1 -> 12.5;   // double
     default -> 0.0;   // double
 };
 ~~~
 
-Đây là đoạn mã minh họa đặt trong phương thức có biến `int choice`, không phải chương trình độc lập. Java xét **mọi biểu thức kết quả** để kiểm tra kiểu ngay lúc biên dịch; tại thời gian chạy, Java **chỉ đánh giá nhánh được chọn**. Cần phân biệt hai cơ chế:
+This is an illustrative snippet placed inside a method with variable `int choice`, not a standalone program. Java checks **all result expressions** for type compatibility at compile time; at runtime, Java **evaluates only the selected branch**. Two mechanisms must be distinguished:
 
-- **Poly expression (biểu thức chịu ảnh hưởng của kiểu đích):** `switch` xuất hiện trong ngữ cảnh gán hoặc truyền đối số có kiểu đích, ví dụ `double total = switch (...) { ... };` hay `acceptNumber(switch (...) { ... });`. Kiểu đích được truyền vào từng biểu thức kết quả; từng nhánh phải tương thích với kiểu đó.
-- **Standalone expression (biểu thức tự suy ra kiểu):** không có ngữ cảnh đích phù hợp, điển hình là `var total = switch (...) { ... };`. Java suy ra **một kiểu chung** từ các nhánh theo quy tắc ngôn ngữ. `var` không phải một kiểu đích đã biết để ép các nhánh.
+- **Poly expression (target-typed expression):** `switch` appears in an assignment or invocation context with a target type, such as `double total = switch (...) { ... };` or `acceptNumber(switch (...) { ... });`. The target type is passed into each result expression; each branch must be compatible with that type.
+- **Standalone expression (self-inferred type):** there is no suitable target context, typically `var total = switch (...) { ... };`. Java infers **a single common type** from the branches according to language rules. `var` is not a known target type that forces the branches.
 
-Vì vậy, cùng một dãy nhánh có thể dẫn đến kiểu và hành vi boxing/unboxing **khác nhau** tùy chỗ sử dụng `switch`. Những quy tắc này được quy định trong Java Language Specification hiện hành (§15.28 và §5.6), không phải cơ chế cũ đã ngừng hỗ trợ.
+Consequently, the exact same set of branches can lead to **different** types and boxing/unboxing behavior depending on where `switch` is used. These rules are defined in the current Java Language Specification (§15.28 and §5.6), not a deprecated legacy mechanism.
 
-## 2. Trường hợp có kiểu đích: kiểm tra chuyển đổi riêng từng nhánh
+## 2. Target-typed case: checking conversions per branch
 
-Khi viết `T result = switch (...) { ... };` với `T` là kiểu cụ thể, `switch` là poly expression có kiểu đích `T`. Mỗi biểu thức `case ->` và mỗi biểu thức `yield` được xét trong ngữ cảnh tương thích với `T`.
+When writing `T result = switch (...) { ... };` with a concrete type `T`, `switch` is a poly expression with target type `T`. Every `case ->` expression and every `yield` expression is checked for compatibility with `T`.
 
-Các nhóm chuyển đổi quan trọng:
+Key conversion categories:
 
-| Kiểu đích và nhánh | Kết luận | Cơ chế |
+| Target type and branch | Outcome | Mechanism |
 | --- | --- | --- |
-| `double` ← nhánh `int` | Hợp lệ | Widening primitive `int -> double` |
-| `long` ← nhánh `int` | Hợp lệ | Widening primitive `int -> long` |
-| `byte` ← nhánh hằng `int 100` | Hợp lệ | Narrowing *hằng số nguyên nằm trong miền biểu diễn* |
-| `byte` ← nhánh hằng `int 128` | Lỗi biên dịch | `128` vượt khoảng `byte` (−128…127) |
-| `int` ← nhánh `double 2.5` | Lỗi biên dịch | Không tự động narrowing `double -> int` |
-| `Number` ← nhánh `int 7` | Hợp lệ | Boxing `int -> Integer`, rồi widening reference đến `Number` |
-| `Number` ← nhánh `double 2.5` | Hợp lệ | Boxing `double -> Double`, rồi widening reference đến `Number` |
-| `Long` ← nhánh `int 1` | Lỗi biên dịch | Không có chuyển đổi gán ngầm `int -> long -> Long` |
-| `Long` ← nhánh `long 1L` | Hợp lệ | Boxing `long -> Long` |
+| `double` ← `int` branch | Valid | Widening primitive `int -> double` |
+| `long` ← `int` branch | Valid | Widening primitive `int -> long` |
+| `byte` ← `int` constant branch `100` | Valid | Narrowing of *an integer constant within representable range* |
+| `byte` ← `int` constant branch `128` | Compile error | `128` exceeds `byte` range (−128…127) |
+| `int` ← `double` branch `2.5` | Compile error | No automatic narrowing `double -> int` |
+| `Number` ← `int` branch `7` | Valid | Boxing `int -> Integer`, then reference widening to `Number` |
+| `Number` ← `double` branch `2.5` | Valid | Boxing `double -> Double`, then reference widening to `Number` |
+| `Long` ← `int` branch `1` | Compile error | No implicit assignment conversion `int -> long -> Long` |
+| `Long` ← `long` branch `1L` | Valid | Boxing `long -> Long` |
 
-**Hằng số nguyên cần nằm trong khoảng:** đây là ưu đãi cho *biểu thức hằng kiểu nguyên* phù hợp với kiểu đích `byte`, `short` hoặc `char`; không phải Java luôn cho phép thu hẹp kiểu. Ví dụ:
+**Integer constants must be in range:** this special allowance applies to *integer constant expressions* fitting into `byte`, `short`, or `char`; Java does not permit arbitrary narrowing. For example:
 
 ~~~java
 byte level = switch (choice) {
@@ -48,58 +48,58 @@ byte level = switch (choice) {
 };
 ~~~
 
-Hợp lệ vì cả hai biểu thức kết quả `10` và `100` đều là hằng `int` nằm trong khoảng `byte`. Nhưng thay `100` bằng `128` sẽ lỗi biên dịch. Nếu nhánh trả **biến `int`** (dù tại thời gian chạy biến đang chứa `10`), không có quy tắc tự thu hẹp đặc biệt cho biến đó; dùng kiểu đích lớn hơn hoặc ép kiểu tường minh có kiểm tra phạm vi.
+This is valid because both result expressions `10` and `100` are `int` constants within the `byte` range. Changing `100` to `128`, however, fails to compile. If a branch returns an **`int` variable** (even if at runtime it holds `10`), there is no special narrowing rule for that variable; use a wider target type or an explicit cast with range validation.
 
-Với nhánh `yield` trong một khối, quy tắc tương thích kiểu đích **giống hệt** nhánh mũi tên trực tiếp:
+For a `yield` branch inside a block, target-type compatibility rules are **identical** to direct arrow branches:
 
 ~~~java
 long count = switch (choice) {
     case 0 -> {
         int initial = 12;
-        yield initial; // int -> long theo kiểu đích long
+        yield initial; // int -> long under target type long
     }
     default -> 100L;
 };
 ~~~
 
-Hai đoạn này là ví dụ trong phương thức có `int choice`. Việc dùng `yield` không tạo ra “một kiểu riêng” và không bỏ qua kiểm tra kiểu.
+These two snippets are examples inside a method with `int choice`. Using `yield` does not create a "separate type" and does not bypass type checking.
 
-## 3. Trường hợp `var` / standalone: Java tìm kiểu chung từ các kết quả
+## 3. `var` / standalone case: Java finds a common type from the results
 
-Với `var value = switch (choice) { ... };`, `switch` là standalone expression. Đặc tả xét theo thứ tự:
+With `var value = switch (choice) { ... };`, `switch` is a standalone expression. The specification evaluates in order:
 
-1. Nếu **tất cả biểu thức kết quả cùng kiểu**, dùng chính kiểu đó. Ví dụ hai nhánh đều `Integer` thì kiểu là `Integer`, **không tự unbox**.
-2. Nếu các kết quả khác kiểu nhưng đều thuộc `boolean`/`Boolean`, kết quả là `boolean` (unbox nhánh `Boolean` khi được chọn). Đây là một trường hợp riêng, **không phải phép nâng kiểu số**.
-3. Nếu các kết quả khác kiểu và đều có thể chuyển về kiểu số (bao gồm wrapper số), áp dụng **general numeric promotion** (§5.6). Nhánh wrapper có thể cần unboxing; kiểu chung có thể là `double`, `float`, `long`, `int`, hoặc trong một số trường hợp hằng số là `byte`, `short`, `char`.
-4. Nếu không thuộc các trường hợp trên, các nhánh kiểu nguyên thủy được boxing khi cần, sau đó Java tìm kiểu tham chiếu chung theo *least upper bound* (LUB). Ví dụ trộn chuỗi với một số không được suy ra thành `double` chỉ vì có nhánh số.
+1. If **all result expressions have the same type**, use that exact type. For example, if both branches are `Integer`, the type is `Integer`, **without automatic unboxing**.
+2. If the results have different types but all are `boolean`/`Boolean`, the result is `boolean` (unboxing the `Boolean` branch when selected). This is a dedicated rule, **not numeric promotion**.
+3. If the results have different types and all are convertible to a numeric type (including numeric wrappers), apply **general numeric promotion** (§5.6). Wrapper branches may require unboxing; the common type can be `double`, `float`, `long`, `int`, or in certain constant cases `byte`, `short`, `char`.
+4. If none of the above apply, primitive branches are boxed as needed, and Java finds a common reference type via the *least upper bound* (LUB). For instance, mixing a string with a number does not infer `double` merely because a numeric branch exists.
 
-**Quy tắc nâng kiểu số tổng quát** cho standalone `switch` có các kết quả số:
+**General numeric promotion rules** for a standalone `switch` with numeric results:
 
-- Có `double` ⇒ kiểu chung `double`.
-- Nếu không có `double` nhưng có `float` ⇒ `float`.
-- Nếu không có hai kiểu trên nhưng có `long` ⇒ `long`.
-- Với những kiểu số nhỏ còn lại, thông thường là `int`, **nhưng có ngoại lệ bảo toàn `byte`/`short`/`char`** theo quy tắc numeric choice: chẳng hạn một nhánh `byte` và nhánh kia là hằng `int` nằm vừa trong `byte` thì kiểu chung có thể vẫn là `byte`; `byte` kết hợp `short` có thể thành `short`. Nếu có `int` **không phải biểu thức hằng** thì quy tắc cho các kiểu nhỏ này thường dẫn đến `int`.
+- `double` present ⇒ common type `double`.
+- No `double`, but `float` present ⇒ `float`.
+- Neither present, but `long` present ⇒ `long`.
+- For the remaining smaller numeric types, usually `int`, **with exceptions preserving `byte`/`short`/`char`** under the numeric choice rules: for example, one `byte` branch and one `int` constant fitting in `byte` can keep the common type as `byte`; combining `byte` and `short` can yield `short`. If a **non-constant `int`** expression is present, the rule for these small types typically yields `int`.
 
-Các ví dụ sau đều là biểu thức standalone khi khai báo bằng `var`:
+All examples below are standalone expressions when declared with `var`:
 
-| Biểu thức kết quả ở các nhánh | Kiểu suy ra | Lý do |
+| Branch result expressions | Inferred type | Reason |
 | --- | --- | --- |
-| `int 7` và `double 2.5` | `double` | Có nhánh `double` |
-| `short 2` và `long 3L` | `long` | Có nhánh `long` |
-| `byte 5` và hằng `int 6` | `byte` | `6` nằm trong miền `byte` |
-| `byte 5` và hằng `int 200` | `int` | `200` không nằm trong miền `byte` |
-| `byte 5` và `short 6` | `short` | Numeric choice giữ `short` khi phù hợp |
-| `Integer` và `Long` | `long` | Wrapper khác kiểu; unboxing rồi nâng kiểu số |
-| `Integer` và `int` | `int` | Khác kiểu; nhánh `Integer` cần unboxing |
-| `Integer` và `Integer` | `Integer` | Các nhánh **cùng kiểu**; không áp dụng quy tắc nâng kiểu số |
+| `int 7` and `double 2.5` | `double` | `double` branch present |
+| `short 2` and `long 3L` | `long` | `long` branch present |
+| `byte 5` and `int` constant `6` | `byte` | `6` fits within `byte` range |
+| `byte 5` and `int` constant `200` | `int` | `200` does not fit within `byte` range |
+| `byte 5` and `short 6` | `short` | Numeric choice preserves `short` when applicable |
+| `Integer` and `Long` | `long` | Different wrappers; unboxed then numerically promoted |
+| `Integer` and `int` | `int` | Different types; `Integer` branch must unbox |
+| `Integer` and `Integer` | `Integer` | Branches have the **same type**; numeric promotion not applied |
 
-Các số ghi trong bảng như `byte 5` nghĩa là **biểu thức có kiểu `byte`**, chẳng hạn `(byte) 5`; một literal nguyên `5` không có hậu tố mặc định là `int`. Với `short 6`, dùng `(short) 6`. Đây là khác biệt quan trọng khi tự kiểm tra kiểu.
+Entries in the table like `byte 5` denote **an expression of type `byte`**, such as `(byte) 5`; an unsuffixed integer literal `5` defaults to `int`. For `short 6`, use `(short) 6`. This is an important distinction when checking types by hand.
 
-Không nên thuộc lòng quy tắc sai “`byte` và `short` lúc nào cũng thành `int`”: phép toán số học như `byte + short` có quy tắc khác một số tình huống **numeric choice** giữa các nhánh `switch`.
+Do not memorize the wrong rule that "`byte` and `short` always become `int`": arithmetic operations like `byte + short` follow different rules from certain **numeric choice** situations across `switch` branches.
 
-## 4. Chương trình Java 14+: kiểu đích, `var`, boxing và unboxing
+## 4. Java 14+ program: target types, `var`, boxing, and unboxing
 
-Tạo tệp `SwitchNumericTypes.java`:
+Create the file `SwitchNumericTypes.java`:
 
 ~~~java
 public class SwitchNumericTypes {
@@ -197,14 +197,14 @@ public class SwitchNumericTypes {
 }
 ~~~
 
-Biên dịch và chạy với JDK hỗ trợ Java 14 trở lên; `--release 14` kiểm tra chính xác rằng mã không đòi hỏi tính năng mới hơn:
+Compile and run with a JDK supporting Java 14 or newer; `--release 14` verifies accurately that the code requires no newer features:
 
 ~~~bash
 javac --release 14 -encoding UTF-8 SwitchNumericTypes.java
 java SwitchNumericTypes
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 byte=5,5;short=6;long=2;double=7.0;byteTarget=10
@@ -216,52 +216,52 @@ standaloneUnboxing=NPE
 explicitCast=2
 ~~~
 
-Giải thích những điểm không hiển nhiên:
+Explanation of non-obvious points:
 
-- `sameByte` là `byte` vì cả hai nhánh cùng kiểu `byte`; `byteAndConstant` cũng là `byte` vì hằng `6` nằm trong miền `byte`. `byteAndShort` có kiểu `short`, còn `toLong` thành `long` và `toDouble` thành `double`.
-- `directNarrowing` nhận hai hằng phù hợp với kiểu đích `byte`. Điều đó **không biến mọi biểu thức `int` thành `byte`**.
-- `asNumber(1)` là một `switch` poly vì phương thức khai báo kết quả `Number`. Nhánh `double 2.5` được boxing thành `Double`; `asNumber(0)` tương tự trả `Integer`. Kiểu tĩnh mà bên gọi nhìn thấy là `Number`.
-- Đối số trong `acceptNumber(switch ...)` cũng có kiểu đích `Number` từ tham số phương thức, nên nhánh `2.5` trở thành đối tượng `Double`.
-- `Integer nullableResult = switch (...)` dùng đích `Integer`: nhánh `5` được boxing, còn nhánh `nullable` có thể trả nguyên `null`. Phép gán này **không cần unbox**, nên in `null`.
-- `var allInteger = switch (...)` có hai nhánh cùng kiểu `Integer`, nên kết quả suy ra là `Integer` và có thể `null`.
-- Nhưng `var mixed = switch (...)` kết hợp `int 5` với `Integer nullable` ⇒ standalone có kiểu `int`. Khi chọn nhánh `nullable` mang `null`, Java phải unbox và ném NPE. Như vậy, **thay `Integer` bằng `var` có thể làm thay đổi hành vi runtime**.
-- `(int) 2.9` là một cast tường minh và cho kết quả `2` (cắt phần lẻ theo hướng về 0), không phải làm tròn `3`.
+- `sameByte` is `byte` because both branches have type `byte`; `byteAndConstant` is also `byte` because the constant `6` fits in `byte`. `byteAndShort` has type `short`, while `toLong` becomes `long` and `toDouble` becomes `double`.
+- `directNarrowing` accepts two constants matching target type `byte`. That **does not turn every `int` expression into `byte`**.
+- `asNumber(1)` is a poly `switch` because the method declares return type `Number`. The `double 2.5` branch is boxed to `Double`; `asNumber(0)` similarly returns `Integer`. The static type seen by the caller is `Number`.
+- The argument in `acceptNumber(switch ...)` also gets target type `Number` from the method parameter, so the `2.5` branch becomes a `Double` object.
+- `Integer nullableResult = switch (...)` uses target `Integer`: branch `5` is boxed, while branch `nullable` can return `null` as-is. This assignment **does not require unboxing**, so it prints `null`.
+- `var allInteger = switch (...)` has two branches of the same type `Integer`, so the inferred result is `Integer` and can be `null`.
+- However, `var mixed = switch (...)` combines `int 5` with `Integer nullable` ⇒ standalone has type `int`. When the `nullable` branch holding `null` is chosen, Java must unbox it and throws NPE. Thus, **replacing `Integer` with `var` can alter runtime behavior**.
+- `(int) 2.9` is an explicit cast and yields `2` (truncating toward zero), not rounding to `3`.
 
-Chỉ một nhánh được chọn có mã chạy, nhưng mọi nhánh vẫn phải **vượt qua kiểm tra kiểu tại thời gian biên dịch**.
+Only one chosen branch executes its code, yet every branch must **pass type checking at compile time**.
 
-## 5. Ba lỗi biên dịch do chuyển kiểu không hợp lệ
+## 5. Three compile errors caused by invalid conversions
 
-Các dòng sau là **minh họa lỗi biên dịch**; không ghép chúng vào chương trình chạy thành công ở trên:
+The lines below **illustrate compile errors**; do not add them to the working program above:
 
 ~~~java
-// 1. Hằng số vượt miền byte:
+// 1. Constant out of byte range:
 byte a = switch (choice) {
-    case 0 -> 128;   // compile error: int -> byte có thể mất dữ liệu
+    case 0 -> 128;   // compile error: possible lossy conversion from int to byte
     default -> 1;
 };
 
-// 2. Không tự động đổi double thành int:
+// 2. No automatic conversion from double to int:
 int b = switch (choice) {
     case 0 -> 1;
     default -> 2.5;  // compile error: double -> int
 };
 
-// 3. Không tự động widen rồi box thành Long:
+// 3. No automatic widening followed by boxing to Long:
 Long c = switch (choice) {
-    case 0 -> 1;     // compile error: int không chuyển ngầm thành Long
+    case 0 -> 1;     // compile error: int does not implicitly convert to Long
     default -> 2L;
 };
 ~~~
 
-Trong đoạn minh họa, `choice` là biến `int` đã khai báo bên ngoài. Cả ba trường hợp đều bị `javac --release 14` từ chối. Hướng xử lý đúng:
+In these illustrative snippets, `choice` is an `int` variable declared outside. All three cases are rejected by `javac --release 14`. Proper fixes:
 
-- Nếu kết quả phải chứa `128`, chọn `short`/`int` thay vì `byte`; chỉ cast `(byte) 128` khi **thật sự** muốn hành vi tràn giá trị sang `-128`.
-- Nếu cần giữ phần thập phân, chọn `double`; nếu cần số nguyên, làm rõ quy tắc chuyển đổi (ví dụ `(int) 2.5` → `2`) và chấp nhận khả năng mất thông tin.
-- Nếu đích là `Long`, đổi `1` thành `1L` để nhánh có kiểu `long` rồi boxing thành `Long`. Không suy diễn rằng mọi chuỗi “widening rồi boxing” đều được phép trong assignment context. Nếu đích chỉ cần số nguyên, `long` primitive có thể nhận cả `1` và `2L` qua widening.
+- If the result must hold `128`, choose `short`/`int` instead of `byte`; only cast `(byte) 128` when you **truly** want wrap-around overflow to `-128`.
+- If fractional digits must be kept, choose `double`; if an integer is needed, make the conversion rule explicit (e.g., `(int) 2.5` → `2`) and accept potential information loss.
+- If the target is `Long`, change `1` to `1L` so the branch has type `long` and boxes to `Long`. Do not assume any arbitrary chain of "widening then boxing" is allowed in an assignment context. If only an integer number is needed, primitive `long` can accept both `1` and `2L` via widening.
 
-## 6. Chuyển kiểu đúng nhưng vẫn có thể mất dữ liệu
+## 6. Valid conversions can still lose data
 
-Biên dịch thành công không bảo đảm giá trị số luôn được bảo toàn. Đặc biệt, **kiểu đích không thay đổi cách biểu thức bên trong nhánh đã tính ra kết quả**. Ví dụ độc lập sau dùng class `SwitchNumericEdges.java`:
+Successful compilation does not guarantee numeric values are preserved. In particular, **the target type does not change how the expression inside a branch computes its value**. The standalone example below uses class `SwitchNumericEdges.java`:
 
 ~~~java
 public class SwitchNumericEdges {
@@ -313,7 +313,7 @@ javac --release 14 -encoding UTF-8 SwitchNumericEdges.java
 java SwitchNumericEdges
 ~~~
 
-Stdout chính xác:
+Exact stdout:
 
 ~~~text
 large=3;boxesLong=9
@@ -322,29 +322,29 @@ overflow=-2147483648;correct=2147483648
 float=1.6777216E7
 ~~~
 
-Diễn giải:
+Interpretation:
 
-1. `biggerThanByte` là `int` dù chọn nhánh `(byte) 3`: nhánh còn lại `200` không thể nằm trong `byte`. Quy tắc chọn kiểu xét **tất cả nhánh ở compile time**, không chỉ nhánh chạy.
-2. `mixedBoxes` trộn `Integer` và `Long` nên standalone dùng unboxing và numeric promotion để thành `long`. Ở lượt này chỉ `Integer.valueOf(9)` được đánh giá và chuyển thành `9L`.
-3. Với `wrong`, `Integer.MAX_VALUE + 1` đã thực hiện phép cộng theo `int` và tràn thành `-2147483648` **trước khi chuyển sang `long`**. Với `correct`, cast toán hạng đầu thành `long` trước phép cộng nên kết quả là `2147483648`. Kiểu `long` của biến không sửa được phép cộng `int` đã tràn.
-4. `16_777_217` không thể biểu diễn chính xác bằng `float` (24 bit độ chính xác ở phần định trị). Kết quả gần nhất hiển thị `1.6777216E7`, tức `16_777_216`. Mở rộng từ một kiểu nguyên sang số thực có thể hợp lệ nhưng vẫn mất độ chính xác; điều này cũng đáng chú ý với `long -> double` ở giá trị rất lớn.
+1. `biggerThanByte` is `int` even though the `(byte) 3` branch is taken: the other branch `200` cannot fit in `byte`. Typing rules inspect **all branches at compile time**, not just the executed branch.
+2. `mixedBoxes` mixes `Integer` and `Long`, so standalone typing uses unboxing and numeric promotion to produce `long`. On this run only `Integer.valueOf(9)` is evaluated and converted to `9L`.
+3. In `wrong`, `Integer.MAX_VALUE + 1` already performed `int` addition and overflowed to `-2147483648` **before converting to `long`**. In `correct`, casting the first operand to `long` before the addition yields `2147483648`. The variable's `long` type cannot repair an `int` addition that already overflowed.
+4. `16_777_217` cannot be represented exactly in `float` (24 bits of significand precision). The closest result displays `1.6777216E7`, i.e., `16_777_216`. Widening from an integer type to floating-point can be valid yet still lose precision; this also warrants attention for `long -> double` at very large values.
 
-## 7. Quy trình phân tích và thiết kế
+## 7. Analysis and design workflow
 
-Khi đọc hoặc viết một `switch` có kết quả số, hãy trả lời lần lượt:
+When reading or writing a `switch` with numeric results, answer these in order:
 
-1. **Biểu thức kết quả nào tồn tại?** Liệt kê tất cả nhánh `case -> ...` và `yield ...` (kể cả `default`); ghi kiểu thật của từng biểu thức, phân biệt `5` là `int`, `5L` là `long`, `5.0` là `double` và `5.0f` là `float`.
-2. **Có kiểu đích không?** `Number n = switch ...` khác `var n = switch ...`. Khi có kiểu đích, kiểm tra chuyển đổi **từng nhánh** đến kiểu đích. Khi standalone, áp dụng thứ tự cùng kiểu → boolean → general numeric promotion → LUB tham chiếu.
-3. **Có wrapper không?** Chú ý `Integer`, `Long` có thể `null`. Hai nhánh `Integer` giữ kiểu `Integer`, còn trộn `Integer` và `int` khi standalone có thể buộc unboxing ở nhánh được chọn.
-4. **Có narrowing hoặc boxing không hợp lệ không?** Kiểm tra giá trị hằng nằm trong miền `byte`/`short`/`char`, tránh tự động `double -> int` hay `int -> Long`.
-5. **Phép tính trong nhánh dùng kiểu nào?** Đổi kiểu **toán hạng trước phép toán** khi cần chống tràn, ví dụ `(long) a + b`; không chờ đến lúc gán kết quả `switch` vào `long`.
-6. **Mất độ chính xác có chấp nhận được không?** Tránh dùng số thực dấu phẩy động cho phép tính yêu cầu số thập phân chính xác (ví dụ số tiền). Khi nghiệp vụ cần độ chính xác thập phân, dùng `BigDecimal` với quy tắc khởi tạo/làm tròn rõ ràng; nếu chỉ cần độ lớn hoặc đo lường, `double` có thể phù hợp.
+1. **What result expressions exist?** List all `case -> ...` and `yield ...` branches (including `default`); note the exact type of each expression, distinguishing `5` as `int`, `5L` as `long`, `5.0` as `double`, and `5.0f` as `float`.
+2. **Is there a target type?** `Number n = switch ...` differs from `var n = switch ...`. When a target type exists, check **each branch's** conversion to the target type. When standalone, apply same-type → boolean → general numeric promotion → reference LUB in order.
+3. **Are wrappers involved?** Watch out for `Integer` or `Long` potentially being `null`. Two `Integer` branches stay `Integer`, whereas mixing `Integer` and `int` in standalone mode can force unboxing on the selected branch.
+4. **Is there any invalid narrowing or boxing?** Check whether constants fit within `byte`/`short`/`char`, and avoid expecting automatic `double -> int` or `int -> Long`.
+5. **What type do operations inside branches use?** Convert **operands before the operation** when preventing overflow, such as `(long) a + b`; do not wait until assigning the `switch` result to `long`.
+6. **Is precision loss acceptable?** Avoid floating-point numbers for calculations requiring exact decimal representation (such as monetary amounts). When the domain requires decimal exactness, use `BigDecimal` with clear construction/rounding rules; if only magnitude or measurement is needed, `double` may be suitable.
 
-Tách **kiểu mong muốn của kết quả** khỏi **cách từng nhánh tính ra giá trị** giúp tránh ba lớp lỗi khác nhau: không biên dịch được, NPE do unboxing, và kết quả sai âm thầm vì tràn số/mất độ chính xác.
+Separating **the desired result type** from **how each branch computes its value** helps prevent three distinct classes of bugs: compilation failures, unboxing NPEs, and silent wrong values from overflow or precision loss.
 
-## Đối chiếu đặc tả Java hiện hành
+## Current Java specification references
 
-- Java Language Specification 26, §15.28 *switch Expressions* (poly/standalone và quy tắc kết quả): https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.28
-- Java Language Specification 26, §5.6 *Numeric Contexts* (general numeric promotion, numeric choice và ngoại lệ cho hằng số): https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.6
-- Java Language Specification 26, §5.2 *Assignment Contexts* (widening, boxing/unboxing, narrowing hằng số): https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.2
-- Java Language Specification 26, §5.1.2–§5.1.3 (widening/narrowing số): https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html
+- Java Language Specification 26, §15.28 *switch Expressions* (poly/standalone and result rules): https://docs.oracle.com/javase/specs/jls/se26/html/jls-15.html#jls-15.28
+- Java Language Specification 26, §5.6 *Numeric Contexts* (general numeric promotion, numeric choice, and constant exceptions): https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.6
+- Java Language Specification 26, §5.2 *Assignment Contexts* (widening, boxing/unboxing, constant narrowing): https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html#jls-5.2
+- Java Language Specification 26, §5.1.2–§5.1.3 (numeric widening/narrowing): https://docs.oracle.com/javase/specs/jls/se26/html/jls-5.html

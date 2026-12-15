@@ -1,27 +1,27 @@
-# Thiết kế record lồng nhau cho dữ liệu có cấu trúc
+# Designing Nested Records for Structured Data
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Ứng dụng record. Record được chuẩn hóa từ Java 16 và tiếp tục là công cụ phù hợp trong Java hiện đại. Bài học này hướng dẫn cách tổ chức dữ liệu nhiều tầng bằng record lồng nhau, từ DTO và phản hồi API đến cây dữ liệu và projection, đồng thời giữ rõ ranh giới giữa cấu trúc dữ liệu, bất biến và hợp đồng công khai.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Applications. Records were standardized in Java 16 and remain a fitting tool in modern Java. This lesson explains how to organize multi-layered data using nested records, from DTOs and API responses to data trees and projections, while keeping clear boundaries between data structure, immutability, and public contracts.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **record lồng nhau** (nested record declaration) với **record chứa một record khác** (composition).
-- Chọn vị trí khai báo kiểu con: record lồng trong record, kiểu top-level hay local record trong phương thức.
-- Xây dựng cấu trúc dữ liệu nhiều tầng mà mỗi tầng tự bảo vệ bất biến của nó.
-- Thiết kế danh sách và cây record, xử lý collection mutable và tránh cấu trúc quá sâu.
-- Hiểu cách cấu trúc record ảnh hưởng đến JSON/API, khả năng tái sử dụng và tương thích khi thay đổi hợp đồng.
+- Distinguish **nested record declarations** from **a record containing another record** (composition).
+- Choose where to declare child types: nested inside a record, top-level, or as a local record inside a method.
+- Build multi-layered data structures where each layer enforces its own invariants.
+- Design record lists and trees, handle mutable collections, and avoid overly deep nesting.
+- Understand how record structure affects JSON/API contracts, reusability, and compatibility when contracts evolve.
 
-## 1. Hai khái niệm cần phân biệt
+## 1. Two Concepts to Distinguish
 
-Cụm từ “record lồng nhau” có thể chỉ hai điều khác nhau:
+The phrase "nested record" can refer to two different things:
 
-1. **Lồng khai báo kiểu:** khai báo một record bên trong thân của class hoặc record khác để đặt tên kiểu trong phạm vi của kiểu bao ngoài.
-2. **Lồng dữ liệu:** một component của record có kiểu là record khác, hoặc là collection chứa các record đó. Đây là quan hệ thành phần (*composition*).
+1. **Nested type declaration:** declaring a record inside the body of another class or record to scope the type name under the enclosing type.
+2. **Nested data:** a record component whose type is another record, or a collection containing such records. This is *composition*.
 
-Hai cách này thường được dùng cùng nhau, nhưng không bắt buộc.
+These two techniques are often used together, though neither requires the other.
 
-Ví dụ:
+Example:
 
 ```java
 record Address(String city, String postalCode) {}
@@ -29,9 +29,9 @@ record Address(String city, String postalCode) {}
 record Customer(String id, Address address) {}
 ```
 
-`Address` và `Customer` là hai record top-level riêng biệt; dữ liệu của `Customer` vẫn được lồng theo cấu trúc vì component `address` có kiểu `Address`.
+`Address` and `Customer` are two separate top-level records; `Customer`'s data is still structurally nested because its `address` component has type `Address`.
 
-Nếu `Address` chỉ thuộc về `Customer` và không có ý nghĩa độc lập ở nơi khác, ta có thể khai báo nó bên trong:
+If `Address` belongs strictly to `Customer` and has no standalone meaning elsewhere, we can declare it inside:
 
 ```java
 public record Customer(String id, Customer.Address address) {
@@ -39,21 +39,21 @@ public record Customer(String id, Customer.Address address) {
 }
 ```
 
-Lúc này tên kiểu đầy đủ là `Customer.Address`. Cả hai ví dụ đều dùng composition; chỉ ví dụ thứ hai mới có nested record declaration.
+The full type name is now `Customer.Address`. Both examples use composition; only the second has a nested record declaration.
 
-**Quyết định đầu tiên:** kiểu con có phải khái niệm dùng chung trong nhiều phần của ứng dụng không? Nếu có, record top-level thường dễ tái sử dụng. Nếu kiểu con chỉ là một phần của hợp đồng kiểu bao ngoài, nested record giúp gom nhóm và tránh làm rộng namespace.
+**First decision:** is the child type a shared concept across many parts of the application? If yes, a top-level record is usually easier to reuse. If the child type is simply part of the enclosing type's contract, a nested record groups them cleanly and avoids polluting the namespace.
 
-## 2. Quy tắc của nested record trong Java
+## 2. Rules for Nested Records in Java
 
-Một member record khai báo trong class hoặc record khác **được ngầm định là static**. Không cần ghi từ khóa `static` trong khai báo. Điều đó có một số hệ quả quan trọng:
+A member record declared inside another class or record **is implicitly static**. You do not need to write the `static` keyword in the declaration. This has several important consequences:
 
-- Có thể tạo instance bằng tên kiểu bao ngoài, ví dụ `new Customer.Address(...)`; không cần tạo instance `Customer` trước.
-- Nested record không giữ tham chiếu ngầm tới instance của kiểu bao ngoài.
-- Nested record không thể truy cập trực tiếp các trường instance của đối tượng bao ngoài; nó chỉ dùng dữ liệu được truyền qua component hoặc tham số.
-- Nested record có thể truy cập thành viên `static` của kiểu bao ngoài theo quy tắc truy cập Java, kể cả thành viên `private` khi được phép.
-- Nested record có thể có component, constructor, phương thức và nested type riêng như một record thông thường.
+- You can instantiate it via the enclosing type name, such as `new Customer.Address(...)`; no `Customer` instance is needed first.
+- A nested record does not hold an implicit reference to an enclosing instance.
+- A nested record cannot directly access instance fields of the enclosing object; it only uses data passed through components or parameters.
+- A nested record can access `static` members of the enclosing type according to Java access rules, including `private` members when permitted.
+- A nested record can have its own components, constructors, methods, and nested types just like a regular record.
 
-Ví dụ:
+Example:
 
 ```java
 public record CustomerProfile(String customerId, CustomerProfile.Address address) {
@@ -73,7 +73,7 @@ public record CustomerProfile(String customerId, CustomerProfile.Address address
 }
 ```
 
-Cách khởi tạo:
+Instantiation:
 
 ```java
 CustomerProfile.Address address =
@@ -83,20 +83,20 @@ CustomerProfile profile =
         new CustomerProfile("CUS-100", address);
 ```
 
-`Address` không cần một `CustomerProfile` để tồn tại. Đây là đặc điểm của nested record ngầm định static, khác với một inner class thông thường có thể gắn với instance bên ngoài.
+`Address` does not need a `CustomerProfile` instance to exist. This is a property of nested records being implicitly static, unlike a regular inner class that can be bound to an enclosing instance.
 
-### 2.1. Nested record trong generic class
+### 2.1. Nested Records Inside Generic Classes
 
-Vì nested record là static, nó không thể tự sử dụng tham số kiểu của instance bao ngoài. Ví dụ sau **không hợp lệ**:
+Because a nested record is static, it cannot use type parameters of an enclosing instance. The following example is **invalid**:
 
 ```java
 class Box<T> {
-    // Không hợp lệ: nested record là static và không thể dùng T của Box<T>.
+    // Invalid: nested records are static and cannot use Box<T>'s type parameter T.
     // record Snapshot(T value) {}
 }
 ```
 
-Nếu kiểu con cần generic, hãy khai báo tham số kiểu riêng cho record:
+If the child type needs generics, declare its own type parameter on the record:
 
 ```java
 class Box<T> {
@@ -108,13 +108,13 @@ class Box<T> {
 }
 ```
 
-`Snapshot` có tham số kiểu `U` của chính nó. Phương thức instance của `Box<T>` có thể dùng `T` để tạo `Snapshot<T>`, nhưng bản thân nested record không phụ thuộc vào instance của `Box`.
+`Snapshot` has its own type parameter `U`. Instance methods of `Box<T>` can use `T` to construct `Snapshot<T>`, while the nested record itself does not depend on any `Box` instance.
 
-### 2.2. Local record trong phương thức
+### 2.2. Local Records Inside Methods
 
-Java cũng cho phép khai báo record trong một block hoặc phương thức. Local record có phạm vi sử dụng cục bộ, hữu ích cho kiểu dữ liệu trung gian chỉ phục vụ một phép xử lý.
+Java also allows declaring a record inside a block or method. A local record has local scope, making it useful for intermediate data types serving a single processing step.
 
-Ví dụ sau giả sử `CustomerProfile` đã được khai báo như ở phần tiếp theo:
+The following example assumes `CustomerProfile` is declared as shown in the next section:
 
 ```java
 import java.util.List;
@@ -136,17 +136,17 @@ public class CustomerReports {
 }
 ```
 
-`RegionKey` chỉ tồn tại trong phạm vi phương thức. Local record cũng được ngầm định static, nên không thể capture biến local hoặc truy cập instance bao ngoài như một local inner class. Dữ liệu cần thiết phải được truyền qua constructor. Trong ví dụ, `distinct()` dùng equality theo cả thành phố và mã bưu chính để giữ lại các cặp khu vực không trùng nhau.
+`RegionKey` exists only within the scope of the method. Local records are also implicitly static, so they cannot capture local variables or access the enclosing instance like a local inner class. Required data must be passed through the constructor. In this example, `distinct()` uses equality across both city and postal code to retain unique region pairs.
 
-Dùng local record khi kiểu trung gian có nhiều thành phần và cần equality theo giá trị. Nếu chỉ cần một biến hoặc một phép ánh xạ đơn giản, không cần tạo thêm kiểu.
+Use a local record when intermediate data has multiple components and requires value equality. If only a single variable or simple mapping is needed, there is no need to declare an extra type.
 
-## 3. Thiết kế DTO nhiều tầng
+## 3. Designing Multi-Layered DTOs
 
-Một API thường trả về một đối tượng tổng hợp gồm thông tin chính, thông tin liên quan và danh sách phần tử. Thay vì dồn tất cả thành phần vào một record phẳng với tên trường dài, hãy mô hình hóa các nhóm dữ liệu có ý nghĩa.
+An API often returns a composite object containing primary information, related details, and a list of items. Instead of packing every field into a flat record with long field names, model meaningful groups of data.
 
-Ví dụ một phản hồi hồ sơ khách hàng:
+Example customer profile response:
 
-Đây là phiên bản đầy đủ hơn của `CustomerProfile`, thay thế khai báo ngắn ở phần 2 khi thực hành trong một file riêng:
+This is a fuller version of `CustomerProfile`, replacing the shorter declaration in section 2 when practicing in a separate file:
 
 ```java
 import java.util.List;
@@ -194,7 +194,7 @@ public record CustomerProfile(
 }
 ```
 
-Các kiểu con có thể được tái sử dụng trong phạm vi tên `CustomerProfile`:
+Child types can be reused under the `CustomerProfile` namespace:
 
 ```java
 CustomerProfile profile = new CustomerProfile(
@@ -213,7 +213,7 @@ System.out.println(profile.address().city());
 System.out.println(profile.contacts().get(0).value());
 ```
 
-Cấu trúc JSON tương ứng có dạng:
+The corresponding JSON structure looks like:
 
 ```json
 {
@@ -236,38 +236,38 @@ Cấu trúc JSON tương ứng có dạng:
 }
 ```
 
-Mỗi tầng diễn tả một nhóm dữ liệu có tên và trách nhiệm rõ ràng. Người dùng API có thể đọc cấu trúc lồng nhau mà không cần ghi nhớ những tên phẳng như `addressCity`, `addressPostalCode` hay `contact1Value`.
+Each layer expresses a group of data with a clear name and responsibility. API consumers can read the nested structure without memorizing flat names such as `addressCity`, `addressPostalCode`, or `contact1Value`.
 
-### 3.1. Tách validation theo đúng tầng
+### 3.1. Separating Validation by Layer
 
-Trong ví dụ trên:
+In the example above:
 
-- `CustomerProfile` xác thực mã khách hàng, yêu cầu địa chỉ và sao chép danh sách contacts.
-- `Address` xác thực các thành phần địa chỉ.
-- `Contact` xác thực loại liên hệ và giá trị.
+- `CustomerProfile` validates the customer ID, requires an address, and copies the contacts list.
+- `Address` validates the address components.
+- `Contact` validates the contact type and value.
 
-Khi tạo `CustomerProfile`, các constructor của `Address` và `Contact` đã bảo vệ bất biến riêng của chúng. Constructor bên ngoài vẫn phải kiểm tra component bắt buộc và collection. Không nên gom toàn bộ kiểm tra của các record con vào constructor cha, vì cách đó làm kiểu cha hiểu chi tiết nội bộ của từng kiểu con.
+When `CustomerProfile` is constructed, the constructors of `Address` and `Contact` have already enforced their own invariants. The outer constructor still checks required components and collections. Avoid pulling all validation of child records into the parent constructor, as doing so couples the parent type to the internal details of each child type.
 
-`List.copyOf` tạo danh sách không thể thêm/xóa qua tham chiếu được trả ra và không giữ thay đổi từ danh sách nguồn. Tuy nhiên, đây là **bản sao nông**: nếu phần tử là đối tượng mutable, trạng thái bên trong phần tử vẫn có thể đổi. Ví dụ này an toàn hơn vì `Contact` và `Address` chỉ chứa `String` bất biến.
+`List.copyOf` creates a list that cannot be modified via the returned reference and ignores subsequent changes to the source list. However, it is a **shallow copy**: if elements are mutable objects, their internal state can still change. This example is safer because `Contact` and `Address` contain only immutable `String`s.
 
-### 3.2. Đừng nhầm dữ liệu lồng nhau với một component tùy ý
+### 3.2. Do Not Confuse Nested Data with an Arbitrary Wrapper Component
 
-Tên component nên phản ánh một khái niệm có ý nghĩa. Ví dụ:
+Component names should reflect a meaningful concept. For example:
 
-- `address` là một nhóm dữ liệu địa chỉ.
-- `contacts` là một tập các phương thức liên hệ.
-- `pagination` là thông tin phân trang.
-- `items` là danh sách phần tử của kết quả.
+- `address` is a group of address fields.
+- `contacts` is a set of contact methods.
+- `pagination` holds pagination metadata.
+- `items` is the list of result elements.
 
-Nếu record ngoài chỉ chứa một danh sách các record con và không có thêm ý nghĩa, hãy cân nhắc liệu kiểu bao ngoài có thật sự cần thiết hay có thể trả về collection trực tiếp. Tạo thêm lớp bao chỉ có ích khi nó mang metadata, quy tắc hoặc hợp đồng riêng.
+If an outer record merely wraps a single list of child records and adds no extra meaning, consider whether the wrapper type is genuinely necessary or if the collection can be returned directly. Adding an outer wrapper is only helpful when it carries metadata, rules, or a distinct contract.
 
-## 4. Mô hình hóa danh sách và cây record
+## 4. Modeling Record Lists and Trees
 
-Record có thể lồng nhiều tầng thông qua component là record hoặc collection của record. Điều này phù hợp với cấu trúc phân cấp như danh mục, menu, cây tổ chức, cây phân loại và nội dung tài liệu.
+Records can be nested across multiple levels via components that are records or collections of records. This works well for hierarchical structures such as catalogs, menus, org charts, taxonomies, and document outlines.
 
-### 4.1. Record đệ quy cho cây dữ liệu
+### 4.1. Recursive Records for Data Trees
 
-Ví dụ cây danh mục:
+Category tree example:
 
 ```java
 import java.util.List;
@@ -300,7 +300,7 @@ public record CategoryNode(
 }
 ```
 
-Tạo cây:
+Building the tree:
 
 ```java
 CategoryNode root = new CategoryNode(
@@ -324,9 +324,9 @@ CategoryNode root = new CategoryNode(
 );
 ```
 
-Mỗi node có cùng cấu trúc: mã, tên và danh sách node con. Phương thức `isLeaf()` chỉ dựa vào component nên record vẫn phù hợp; không cần class mutable chỉ vì dữ liệu có đệ quy.
+Each node shares the same structure: code, name, and a list of child nodes. The `isLeaf()` method depends solely on components, so a record remains a good fit; there is no need for a mutable class just because the data is recursive.
 
-### 4.2. Đọc cây bằng đệ quy
+### 4.2. Traversing the Tree Recursively
 
 ```java
 public static void printTree(CategoryNode node, int depth) {
@@ -338,23 +338,23 @@ public static void printTree(CategoryNode node, int depth) {
 }
 ```
 
-Gọi `printTree(root, 0)` sẽ duyệt từ node gốc xuống các node con. Cấu trúc immutable giúp cây không bị thay đổi bất ngờ trong lúc duyệt. Với cây rất sâu do dữ liệu đầu vào không tin cậy, nên cân nhắc giới hạn độ sâu hoặc dùng thuật toán duyệt lặp để tránh tràn stack.
+Calling `printTree(root, 0)` traverses from the root down through child nodes. The immutable structure ensures the tree cannot mutate unexpectedly during traversal. For very deep trees coming from untrusted input, consider enforcing a depth limit or using an iterative traversal algorithm to avoid stack overflow.
 
-### 4.3. Những quy tắc bổ sung cho cây
+### 4.3. Additional Rules for Trees
 
-`List.copyOf` ngăn sửa danh sách con sau khi tạo node, nhưng chưa tự kiểm tra mọi bất biến của toàn cây. Tùy miền dữ liệu, có thể cần kiểm tra thêm:
+`List.copyOf` prevents modifying child lists after node creation, but does not automatically enforce whole-tree invariants. Depending on the domain, additional checks may be needed:
 
-- Mã node có duy nhất trong toàn cây hay chỉ trong từng cấp?
-- Một node có được xuất hiện ở nhiều nhánh không?
-- Có giới hạn số node hoặc độ sâu không?
-- Cấu trúc phải là cây thực sự hay là đồ thị có liên kết dùng chung?
-- Có cần thứ tự ổn định cho các node con không?
+- Must node codes be unique across the entire tree or only within each level?
+- Can a node appear in multiple branches?
+- Is there a maximum node count or depth limit?
+- Must the structure be a strict tree or a graph with shared links?
+- Do child nodes require a stable ordering?
 
-Nếu cần tham chiếu cha, cập nhật node, hoặc liên kết vòng giữa các node, mô hình record đệ quy thuần túy có thể không còn phù hợp. Khi đó hãy cân nhắc class/entity quản lý danh tính và vòng đời, hoặc mô hình đồ thị bằng ID và bảng tra cứu. Đừng cố nhét mọi quan hệ vào một cây JSON lồng sâu.
+If you need parent references, in-place node updates, or cyclic links between nodes, a pure recursive record model may no longer fit. In those cases, consider classes/entities managing identity and lifecycle, or modeling the graph using IDs and lookup tables. Avoid cramming every relationship into a deeply nested JSON tree.
 
-## 5. Kết hợp record generic và metadata
+## 5. Combining Generic Records and Metadata
 
-Nhiều phản hồi API có cùng một cấu trúc bao ngoài nhưng payload khác nhau. Generic record giúp tái sử dụng cấu trúc mà vẫn giữ kiểu dữ liệu cụ thể.
+Many API responses share the same outer envelope while carrying different payloads. Generic records let you reuse the envelope structure while preserving concrete element types.
 
 ```java
 import java.util.List;
@@ -383,7 +383,7 @@ public record Page<T>(
 }
 ```
 
-Sử dụng cùng nhiều kiểu payload:
+Using it with multiple payload types:
 
 ```java
 Page<CustomerProfile> customerPage = new Page<>(
@@ -397,34 +397,34 @@ Page<CategoryNode> categoryPage = new Page<>(
 );
 ```
 
-`Page<T>` giữ cấu trúc danh sách và phân trang chung. `Page.Pagination` là nested record vì nó là metadata đi cùng kiểu bao trang và không cần một instance `Page` để tồn tại.
+`Page<T>` keeps the common list and pagination layout. `Page.Pagination` is a nested record because it is metadata belonging to the page envelope and does not need a `Page` instance to exist.
 
-Một lưu ý: component `items` chỉ được sao chép danh sách ở mức nông. Nếu `T` là kiểu mutable, người gọi vẫn có thể quan sát thay đổi bên trong phần tử. Khi muốn page là snapshot bất biến, hãy dùng payload bất biến hoặc chuyển đổi từng phần tử thành kiểu snapshot.
+One caveat: the `items` component only copies the list shallowly. If `T` is a mutable type, callers can still observe mutations inside the elements. When a page must act as an immutable snapshot, use immutable payloads or convert each element into a snapshot type.
 
-## 6. Chọn nơi khai báo kiểu con
+## 6. Choosing Where to Declare Child Types
 
-Không phải mọi record con đều nên đặt bên trong record cha. Hãy chọn theo phạm vi sử dụng và ý nghĩa API.
+Not every child record should be placed inside a parent record. Choose based on usage scope and API meaning.
 
-| Cách khai báo | Nên dùng khi | Ví dụ |
+| Declaration style | When to use | Example |
 |---|---|---|
-| Nested record công khai | Kiểu con là phần của hợp đồng kiểu cha và ít được dùng độc lập | `CustomerProfile.Address` |
-| Record top-level | Kiểu con được chia sẻ giữa nhiều API, module hoặc miền nghiệp vụ | `Address` dùng trong hồ sơ, đơn hàng, giao hàng |
-| Nested record package-private | Kiểu con chỉ phục vụ nội bộ package và không cần public API | Kiểu projection nội bộ |
-| Local record | Kiểu trung gian chỉ có ý nghĩa trong một phương thức/block | `RegionKey` dùng khi nhóm dữ liệu |
+| Public nested record | The child type is part of the parent's contract and rarely used standalone | `CustomerProfile.Address` |
+| Top-level record | The child type is shared across multiple APIs, modules, or domain areas | `Address` used in profiles, orders, and shipping |
+| Package-private nested record | The child type serves internal package needs and does not need to be public API | Internal projection types |
+| Local record | Intermediate type meaningful only within a single method or block | `RegionKey` used when grouping data |
 
-### 6.1. Khi nested record làm API rõ hơn
+### 6.1. When Nested Records Clarify the API
 
-Dùng `CustomerProfile.Address` khi đọc tên kiểu đã thấy quan hệ sở hữu. Việc gom nhóm cũng tránh tạo nhiều tên top-level chung chung như `Address`, `Metadata` hoặc `Item` trong toàn package.
+Use `CustomerProfile.Address` when reading the type name immediately conveys ownership. Grouping also avoids cluttering the package with generic top-level names such as `Address`, `Metadata`, or `Item`.
 
-### 6.2. Khi nên tách thành top-level record
+### 6.2. When to Extract to a Top-Level Record
 
-Nếu `Address` được dùng trong `CustomerProfile`, `ShippingRequest` và `InvoiceResponse` với cùng ngữ nghĩa, hãy cân nhắc một record top-level dùng chung. Nếu mỗi nơi có ý nghĩa hoặc quy tắc khác nhau, đừng ép chúng dùng chung chỉ vì có cùng vài trường.
+If `Address` is used in `CustomerProfile`, `ShippingRequest`, and `InvoiceResponse` with identical semantics, consider a shared top-level record. If each context has different meanings or rules, do not force them to share one type just because they happen to share a few fields.
 
-Tái sử dụng kiểu dữ liệu có thể làm các API phụ thuộc vào nhau. Một thay đổi ở record dùng chung có thể ảnh hưởng nhiều nơi; đôi khi tạo hai record có cấu trúc tương tự nhưng hợp đồng riêng sẽ dễ bảo trì hơn.
+Type reuse can couple APIs together. Changing a shared record affects multiple places; sometimes creating two structurally similar records with independent contracts is easier to maintain.
 
-### 6.3. Giữ cấu trúc nông vừa đủ
+### 6.3. Keeping Structure Reasonably Shallow
 
-Ví dụ cấu trúc dễ hiểu:
+Example of a clear structure:
 
 ```text
 CustomerProfile
@@ -434,7 +434,7 @@ CustomerProfile
     └── Contact
 ```
 
-Nếu dữ liệu trở thành nhiều tầng không có ý nghĩa tên gọi:
+If the data turns into multiple layers with meaningless wrapper names:
 
 ```text
 Response
@@ -444,81 +444,81 @@ Response
             └── Items
 ```
 
-hãy xem lại các lớp bao. Mỗi tầng nên đại diện cho một khái niệm có ý nghĩa với người dùng API hoặc miền nghiệp vụ. Độ sâu không tự làm cấu trúc tốt hơn; nó có thể khiến truy cập dữ liệu và thay đổi hợp đồng khó khăn.
+re-evaluate the wrapper layers. Each layer should represent a concept meaningful to API consumers or the business domain. Depth alone does not make a structure better; it can make data access and contract evolution harder.
 
-## 7. Tích hợp JSON, API và tầng lưu trữ
+## 7. Integrating JSON, APIs, and Persistence Layers
 
-### 7.1. Ánh xạ JSON đệ quy
+### 7.1. Recursive JSON Mapping
 
-Các thư viện JSON hiện đại có hỗ trợ record có thể ánh xạ cấu trúc lồng nhau bằng cách tạo record ngoài và record con thông qua constructor tương ứng. Tuy nhiên, mức hỗ trợ phụ thuộc phiên bản thư viện, cấu hình, quy tắc tên thuộc tính và kiểu dữ liệu cụ thể.
+Modern JSON libraries with record support can map nested structures by instantiating outer and inner records through their constructors. However, the level of support depends on library version, configuration, property naming rules, and specific data types.
 
-Khi tích hợp:
+When integrating:
 
-- Chọn phiên bản thư viện có hỗ trợ record rõ ràng.
-- Kiểm thử cả deserialize và serialize cho record ngoài, record con và collection.
-- Đảm bảo tên JSON tương ứng với component hoặc khai báo mapping tường minh khi tên khác nhau.
-- Kiểm tra cách xử lý trường bị thiếu, giá trị `null`, enum, thời gian và kiểu số.
-- Đặt validation trong constructor để dữ liệu sai không tạo được object hợp lệ, đồng thời chuyển lỗi thành phản hồi API thích hợp.
+- Choose a library version with explicit record support.
+- Test both deserialization and serialization for outer records, child records, and collections.
+- Ensure JSON property names match component names, or declare explicit mappings where names differ.
+- Verify handling of missing fields, `null` values, enums, date/time types, and numeric types.
+- Place validation in constructors so invalid data cannot construct valid objects, while translating errors into appropriate API responses.
 
-Không nên mặc định rằng mọi framework cũ đều hỗ trợ record chỉ vì code Java biên dịch thành công.
+Do not assume every legacy framework supports records merely because the Java code compiles cleanly.
 
-### 7.2. Nested record không tự động là schema cơ sở dữ liệu
+### 7.2. Nested Records Are Not Automatically Database Schemas
 
-Một DTO record có nested record không có nghĩa ORM sẽ tự động lưu toàn bộ cấu trúc đó thành các bảng hoặc embedded columns. Entity, embeddable, projection và DTO là những khái niệm persistence khác nhau. Hãy kiểm tra khả năng của phiên bản ORM đang dùng và xác định rõ ranh giới mapping.
+A DTO record containing nested records does not mean an ORM will automatically persist the entire structure into tables or embedded columns. Entities, embeddables, projections, and DTOs are distinct persistence concepts. Check the capabilities of your ORM version and define clear mapping boundaries.
 
-Thông thường, có thể dùng record để nhận kết quả truy vấn hoặc tạo response; việc quản lý entity có danh tính và vòng đời vẫn do mô hình persistence phù hợp đảm nhiệm.
+Typically, records can be used to receive query results or construct responses, while managing entities with identity and lifecycle remains the responsibility of an appropriate persistence model.
 
-### 7.3. Thay đổi cấu trúc là thay đổi hợp đồng
+### 7.3. Structural Changes Are Contract Changes
 
-Thêm, xóa, đổi tên hoặc đổi kiểu một component có thể ảnh hưởng:
+Adding, removing, renaming, or changing the type of a component can affect:
 
-- Nơi gọi canonical constructor.
-- Code truy cập accessor.
-- Mapping JSON và client API.
-- Serialization/deserialization và dữ liệu đã lưu.
-- Projection hoặc mapping trong repository.
+- Canonical constructor call sites.
+- Code calling accessors.
+- JSON mappings and API clients.
+- Serialization/deserialization and stored data.
+- Projections or repository mappings.
 
-Với API công khai, hãy đánh giá tương thích ngược trước khi thay đổi. Nếu một nhóm trường thay đổi theo nhịp riêng, cân nhắc một kiểu con hoặc endpoint/version riêng thay vì liên tục sửa record bao ngoài. Tránh thêm component chỉ để đáp ứng một client riêng lẻ nếu nó làm hợp đồng chung trở nên khó hiểu.
+For public APIs, evaluate backward compatibility before making changes. If a group of fields changes on a different cadence, consider a separate child type or a new endpoint/version instead of repeatedly modifying the outer record. Avoid adding components solely to satisfy a single client if doing so makes the shared contract harder to understand.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nested record giữ collection mutable trực tiếp | Dữ liệu có thể thay đổi qua tham chiếu bên ngoài | Dùng bản sao phòng vệ; cân nhắc phần tử bất biến |
-| Chỉ validate record ngoài | Record con có thể tồn tại với dữ liệu sai | Đặt invariant trong constructor của từng record |
-| Lồng record quá sâu | Khó đọc, khó truy cập và khó version API | Đặt tên tầng theo khái niệm; tách kiểu dùng chung |
-| Dùng nested record cho kiểu được nhiều miền chia sẻ | Các miền phụ thuộc vào một API bao ngoài | Chuyển kiểu dùng chung thành top-level khi hợp lý |
-| Nghĩ nested record cần outer instance | Khởi tạo sai cú pháp và hiểu nhầm vòng đời | Dùng `Outer.Inner` vì nested record ngầm định static |
-| Cho rằng record lồng nhau là entity ORM | Sai kỳ vọng về mapping và lifecycle | Phân biệt DTO/projection với entity/embeddable |
-| Cho rằng `List.copyOf` sao chép sâu | Phần tử mutable vẫn thay đổi được | Dùng kiểu phần tử bất biến hoặc chuyển đổi từng phần tử |
-| Công khai component nội bộ không cần thiết | Khó thay đổi cấu trúc mà không phá API | Chỉ công khai các component thuộc hợp đồng |
+| Nested record directly holds a mutable collection | Data can be mutated via external references | Use defensive copies; consider immutable elements |
+| Validating only the outer record | Child records can exist with invalid data | Enforce invariants in each record's constructor |
+| Nesting records too deeply | Hard to read, access, and version APIs | Name layers after domain concepts; extract shared types |
+| Using a nested record for a cross-domain shared type | Domains become coupled to an enclosing API | Promote shared types to top-level when appropriate |
+| Assuming a nested record needs an outer instance | Wrong instantiation syntax and lifecycle confusion | Use `Outer.Inner` because nested records are implicitly static |
+| Treating nested records as ORM entities | Wrong expectations around mapping and lifecycle | Distinguish DTOs/projections from entities/embeddables |
+| Assuming `List.copyOf` performs a deep copy | Mutable elements can still change | Use immutable element types or transform each element |
+| Exposing unnecessary internal components | Hard to refactor structure without breaking API | Expose only components belonging to the contract |
 
-## 9. Checklist thiết kế
+## 9. Design Checklist
 
-Trước khi đưa cấu trúc nested record vào ứng dụng, hãy kiểm tra:
+Before introducing a nested record structure into an application, check:
 
-1. Mỗi tầng có đại diện cho một khái niệm dữ liệu có tên rõ ràng không?
-2. Kiểu con chỉ thuộc về kiểu bao ngoài hay cần dùng lại ở nơi khác?
-3. Nested record có được dùng như kiểu static độc lập, không phụ thuộc instance bên ngoài?
-4. Mỗi record có tự xác thực các invariant của mình không?
-5. Collection đã được sao chép phòng vệ chưa? Các phần tử có bất biến không?
-6. Nếu là cây, đã xác định quy tắc duy nhất, độ sâu, số node và quan hệ cha/con chưa?
-7. Framework JSON/persistence thực tế có hỗ trợ cấu trúc record đang dùng không?
-8. Thay đổi component có làm thay đổi public API hoặc phá tương thích client không?
-9. Có thể bỏ bớt một tầng bao mà vẫn giữ ngữ nghĩa rõ ràng không?
+1. Does each layer represent a clearly named data concept?
+2. Does the child type belong solely to the enclosing type, or does it need to be reused elsewhere?
+3. Is the nested record used as an independent static type, without depending on an outer instance?
+4. Does every record validate its own invariants?
+5. Are collections defensively copied? Are their elements immutable?
+6. If modeling a tree, have uniqueness, depth, node count, and parent/child rules been defined?
+7. Do your actual JSON/persistence frameworks support the record structure being used?
+8. Will changing a component alter the public API or break client compatibility?
+9. Can an unnecessary wrapper layer be removed while preserving clear semantics?
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercises
 
-**Bài 1 — DTO hồ sơ:** Thiết kế `EmployeeProfile` gồm mã nhân viên, `PersonalInfo`, `DepartmentInfo` và danh sách `EmergencyContact`. Chọn kiểu nào là nested record, kiểu nào là top-level. Viết compact constructor kiểm tra dữ liệu bắt buộc và sao chép danh sách.
+**Exercise 1 — Profile DTO:** Design `EmployeeProfile` containing an employee ID, `PersonalInfo`, `DepartmentInfo`, and a list of `EmergencyContact`. Decide which types should be nested records and which should be top-level. Write compact constructors that validate required data and copy the list.
 
-**Bài 2 — Cây danh mục:** Tạo `CategoryNode` có mã, tên và danh sách node con. Viết hàm đệ quy đếm tổng số node, tính độ sâu lớn nhất và in cây theo cấp. Thử dữ liệu rỗng, node lá và cây nhiều tầng.
+**Exercise 2 — Category tree:** Create `CategoryNode` with code, name, and a list of child nodes. Write recursive functions to count total nodes, compute maximum depth, and print the tree by level. Test with empty data, leaf nodes, and multi-level trees.
 
-**Bài 3 — Phân trang generic:** Tạo `Page<T>` với danh sách items và nested `Pagination`. Kiểm tra trường hợp page size bằng 0, số trang âm và danh sách đầu vào bị thay đổi sau khi tạo Page.
+**Exercise 3 — Generic pagination:** Create `Page<T>` with an items list and nested `Pagination`. Test edge cases where page size is 0, page number is negative, and the input list is mutated after creating the `Page`.
 
-**Bài 4 — Local record:** Trong một phương thức thống kê, khai báo local record làm khóa nhóm theo thành phố và mã bưu chính. Dùng `distinct()` hoặc `groupingBy()` để loại trùng và giải thích vì sao equality theo component hữu ích.
+**Exercise 4 — Local record:** Inside a reporting method, declare a local record as a grouping key by city and postal code. Use `distinct()` or `groupingBy()` to deduplicate and explain why component-based equality is helpful.
 
-**Bài 5 — Hợp đồng JSON:** Chuyển `CustomerProfile` thành JSON và deserialize trở lại. Thử trường bị thiếu, `null` ở address, contacts có phần tử `null` và tên thuộc tính không khớp. Ghi lại cách thư viện đang dùng báo lỗi.
+**Exercise 5 — JSON contract:** Serialize `CustomerProfile` to JSON and deserialize it back. Test missing fields, `null` for `address`, `contacts` containing a `null` element, and mismatched property names. Document how your chosen library reports errors.
 
 ---
 
-**Ghi nhớ:** Nested record giúp đặt kiểu con đúng phạm vi và mô tả dữ liệu nhiều tầng bằng composition. Java 16 đã chuẩn hóa nested và local record; chúng vẫn hữu ích trong Java hiện đại khi mỗi tầng có tên, invariant và vai trò rõ ràng. Hãy giữ collection và phần tử an toàn, tránh lồng sâu vô nghĩa, và xem component công khai là một phần của hợp đồng dữ liệu.
+**Remember:** Nested records help scope child types appropriately and describe multi-layered data via composition. Java 16 standardized nested and local records; they remain valuable in modern Java whenever each layer has a clear name, invariant, and role. Keep collections and elements safe, avoid meaningless deep nesting, and treat exposed components as part of your data contract.

@@ -1,14 +1,14 @@
-# InheritableThreadLocal và rủi ro sao chép context ngoài ý muốn
+# InheritableThreadLocal and the Risk of Unintended Context Copying
 
-`InheritableThreadLocal<T>` cho phép một thread con nhận giá trị context từ thread cha tại thời điểm thread con được tạo. Cơ chế này hữu ích khi muốn truyền một ít thông tin theo quan hệ cha–con, nhưng có thể tạo ra lỗi khó thấy nếu giá trị là object mutable, thread sống lâu hoặc executor tái sử dụng worker.
+`InheritableThreadLocal<T>` allows a child thread to receive a context value from its parent thread at the time the child thread is created. This mechanism is useful when passing a small piece of information along a parent–child relationship, but it can introduce subtle bugs if the value is a mutable object, threads are long-lived, or an executor reuses workers.
 
-Trong Java 21, virtual thread cũng kế thừa `InheritableThreadLocal` theo mặc định khi được tạo. Vì vậy, việc chuyển sang virtual thread không tự động loại bỏ context inheritance. Cần quyết định rõ context nào được phép truyền sang thread mới, giá trị đó có bất biến hay không và ai chịu trách nhiệm dọn dẹp.
+In Java 21, virtual threads also inherit `InheritableThreadLocal` by default upon creation. Consequently, switching to virtual threads does not automatically eliminate context inheritance. You must explicitly decide which context is allowed to pass to new threads, whether that value is immutable, and who is responsible for cleanup.
 
-## 1. ThreadLocal và InheritableThreadLocal
+## 1. ThreadLocal and InheritableThreadLocal
 
-`ThreadLocal<T>` lưu một giá trị riêng cho từng thread. Thread con tạo mới không tự nhận giá trị `ThreadLocal` của thread cha.
+`ThreadLocal<T>` stores a separate value for each thread. A newly created child thread does not automatically receive its parent thread's `ThreadLocal` values.
 
-`InheritableThreadLocal<T>` là một biến thể của `ThreadLocal<T>`. Khi một thread mới được tạo, Java có thể khởi tạo entry tương ứng trong thread con từ giá trị của thread cha.
+`InheritableThreadLocal<T>` is a subclass of `ThreadLocal<T>`. When a new thread is created, Java can initialize the corresponding entry in the child thread from the parent thread's value.
 
 ```java
 private static final ThreadLocal<String> LOCAL = new ThreadLocal<>();
@@ -30,13 +30,13 @@ static void compareInheritance() throws InterruptedException {
 }
 ```
 
-Thread con nhận giá trị `INHERITED` khi được tạo. `ThreadLocal` thông thường không truyền giá trị của thread cha sang thread con.
+The child thread receives the `INHERITED` value when created. Regular `ThreadLocal` does not propagate the parent thread's value to the child thread.
 
-## 2. Giá trị được kế thừa tại thời điểm tạo thread
+## 2. Values Are Inherited at Thread Creation Time
 
-Việc kế thừa xảy ra khi thread con được tạo, không phải mỗi lần thread con bắt đầu một tác vụ. `InheritableThreadLocal.childValue(parentValue)` được gọi trong thread cha để xác định giá trị ban đầu của thread con.
+Inheritance occurs when the child thread is created, not each time the child thread starts a task. `InheritableThreadLocal.childValue(parentValue)` is called on the parent thread to determine the child thread's initial value.
 
-Mặc định, `childValue()` trả lại chính `parentValue`. Điều đó có nghĩa là giá trị được kế thừa theo reference, không phải tự động sao chép object.
+By default, `childValue()` returns `parentValue` itself. This means the value is inherited by reference, not by automatically copying the object.
 
 ```java
 private static final InheritableThreadLocal<String> REQUEST_ID =
@@ -55,13 +55,13 @@ static void showCreationTimeInheritance() throws InterruptedException {
 }
 ```
 
-Thread con được tạo khi giá trị cha là `request-A`, nên giá trị ban đầu của nó là `request-A`. Việc thread cha đổi giá trị thành `request-B` sau đó không cập nhật entry riêng của thread con.
+The child thread was created when the parent's value was `request-A`, so its initial value is `request-A`. Changing the parent thread's value to `request-B` afterward does not update the child thread's own entry.
 
-Với object mutable, cả hai thread có thể cùng giữ reference đến một object. Khi một bên thay đổi object đó, bên còn lại có thể nhìn thấy thay đổi.
+For mutable objects, both threads can end up holding a reference to the same object. When one side mutates that object, the other side can observe the change.
 
-## 3. Rủi ro shallow copy: hai thread cùng dùng một object mutable
+## 3. Shallow Copy Risk: Two Threads Sharing One Mutable Object
 
-Ví dụ sau dùng `Map` làm request context. Vì `childValue()` mặc định trả lại cùng reference, thay đổi nội dung map trong thread con cũng làm thay đổi map mà thread cha đang giữ:
+The following example uses a `Map` as a request context. Because the default `childValue()` returns the same reference, modifying the map's contents in the child thread also mutates the map held by the parent thread:
 
 ```java
 import java.util.HashMap;
@@ -87,13 +87,13 @@ static void demonstrateSharedReference() throws InterruptedException {
 }
 ```
 
-Đây là chia sẻ object, không phải bản sao độc lập. Nếu nhiều thread cùng đọc và ghi map, ứng dụng còn phải xử lý an toàn luồng cho chính map đó. `InheritableThreadLocal` không tự thêm khóa hoặc bảo đảm thread-safety cho object được lưu.
+This is object sharing, not an independent copy. If multiple threads read and write the map concurrently, the application must also ensure thread safety for the map itself. `InheritableThreadLocal` does not automatically add locks or guarantee thread-safety for the stored object.
 
-Rủi ro tương tự xuất hiện với `Map`, `List`, mutable DTO, đối tượng chứa session hoặc một context có các trường lồng nhau. Ngay cả khi sao chép container bên ngoài, các object mutable bên trong vẫn có thể dùng chung reference.
+The same risk appears with `Map`, `List`, mutable DTOs, objects holding a session, or a context with nested fields. Even when copying the outer container, inner mutable objects can still share references.
 
-## 4. Tùy chỉnh childValue để tạo bản sao
+## 4. Customizing childValue to Create a Copy
 
-Có thể override `childValue()` để tạo giá trị riêng cho thread con:
+You can override `childValue()` to produce a separate value for the child thread:
 
 ```java
 import java.util.HashMap;
@@ -111,42 +111,42 @@ private static final InheritableThreadLocal<Map<String, String>> CONTEXT =
         };
 ```
 
-`new HashMap<>(parentValue)` tạo map mới cho thread con. Thay đổi cấu trúc map ở thread con không làm thay đổi map của thread cha.
+`new HashMap<>(parentValue)` creates a new map for the child thread. Structural changes to the map in the child thread do not alter the parent thread's map.
 
-Đây chỉ là shallow copy. Nếu value của map là object mutable, các value đó vẫn được chia sẻ. Khi cần cách ly sâu hơn, hãy tạo bản sao phù hợp với mô hình dữ liệu hoặc dùng một context object bất biến. Không nên viết deep-copy tổng quát nếu không hiểu đầy đủ vòng đời và quan hệ giữa các object.
+This is only a shallow copy. If the map's values are mutable objects, those values are still shared. When deeper isolation is needed, create a copy suited to the data model or use an immutable context object. Avoid writing generic deep-copy logic without fully understanding object lifecycles and relationships.
 
-## 5. Rủi ro với thread pool: context gắn với worker, không gắn với từng task
+## 5. Thread Pool Risk: Context Binds to the Worker, Not Each Task
 
-Thread pool tái sử dụng worker thread cho nhiều tác vụ. Khi executor tạo một worker, worker kế thừa `InheritableThreadLocal` từ thread thực hiện việc tạo worker. Giá trị đó gắn với worker; nó không tự được thay bằng context của từng thread gửi task sau này.
+A thread pool reuses worker threads across many tasks. When an executor creates a worker, the worker inherits `InheritableThreadLocal` from whichever thread triggers worker creation. That value stays bound to the worker; it is not automatically replaced with the context of each thread that submits subsequent tasks.
 
-Ví dụ tình huống:
+Example scenario:
 
-1. Request A gửi task đầu tiên và khiến executor tạo worker W1.
-2. W1 được tạo trong lúc thread xử lý Request A có `InheritableThreadLocal` chứa `request-A`.
-3. Sau khi task A kết thúc, executor giữ W1 để tái sử dụng.
-4. Request B gửi task lên W1; nếu context chưa được dọn hoặc thay thế, task B có thể nhìn thấy `request-A`.
+1. Request A submits the first task and causes the executor to create worker W1.
+2. W1 is created while Request A's handling thread has `InheritableThreadLocal` containing `request-A`.
+3. After task A completes, the executor keeps W1 for reuse.
+4. Request B submits a task to W1; if the context was not cleared or replaced, task B can see `request-A`.
 
-Vì vậy, `InheritableThreadLocal` không phải cơ chế truyền context đáng tin cậy cho từng task trong executor dùng lại worker. Việc kế thừa chỉ xảy ra lúc worker được tạo, còn việc gửi task không tạo một thread con mới.
+Thus, `InheritableThreadLocal` is not a reliable per-task context-propagation mechanism in an executor that reuses workers. Inheritance happens only when the worker is created, whereas submitting a task does not create a new child thread.
 
-Khi task chạy trên virtual thread-per-task executor, mỗi task thường có virtual thread mới. Virtual thread đó kế thừa context từ thread gửi task tại thời điểm tạo theo mặc định. Điều này có thể hữu ích, nhưng cũng có thể truyền nhầm thông tin nhạy cảm hoặc context không cần thiết sang task mới.
+When tasks run on a virtual-thread-per-task executor, each task typically gets a new virtual thread. That virtual thread inherits context from the submitting thread at creation time by default. While this can be useful, it can also unintentionally pass sensitive information or unnecessary context into new tasks.
 
-## 6. Tắt kế thừa khi tạo thread
+## 6. Disabling Inheritance When Creating Threads
 
-Java 21 cho phép tắt kế thừa `InheritableThreadLocal` bằng `Thread.Builder.inheritInheritableThreadLocals(false)`. Có thể dùng với virtual thread hoặc platform thread:
+Java 21 lets you disable `InheritableThreadLocal` inheritance via `Thread.Builder.inheritInheritableThreadLocals(false)`. This works with either virtual threads or platform threads:
 
 ```java
 Thread worker = Thread.ofVirtual()
         .inheritInheritableThreadLocals(false)
         .name("isolated-worker")
         .start(() -> {
-            // Không nhận các giá trị InheritableThreadLocal từ thread tạo nó.
+            // Does not receive InheritableThreadLocal values from the creating thread.
             processJob();
         });
 
 worker.join();
 ```
 
-Để tạo executor chạy mỗi task bằng virtual thread nhưng không kế thừa context:
+To create an executor that runs each task on a virtual thread without inheriting context:
 
 ```java
 import java.util.concurrent.ExecutorService;
@@ -162,13 +162,13 @@ try (ExecutorService executor = Executors.newThreadPerTaskExecutor(factory)) {
 }
 ```
 
-Khi tắt inheritance, task không tự nhận các giá trị từ thread gửi task. Nếu task cần một phần context, hãy truyền rõ dữ liệu cần thiết qua tham số hoặc wrapper của task.
+When inheritance is disabled, tasks do not automatically receive values from the submitting thread. If a task needs part of the context, pass the required data explicitly via parameters or a task wrapper.
 
-Phương thức tiện ích `Thread.startVirtualThread(task)` dùng cấu hình mặc định và không cung cấp tham số để tắt inheritance. Khi cần kiểm soát việc kế thừa, dùng `Thread.ofVirtual()` builder.
+The convenience method `Thread.startVirtualThread(task)` uses default settings and provides no option to disable inheritance. When you need control over inheritance, use the `Thread.ofVirtual()` builder.
 
-## 7. Truyền context tường minh cho từng task
+## 7. Passing Context Explicitly per Task
 
-Với executor tái sử dụng worker, cách dễ kiểm soát là chụp context cần thiết tại nơi gửi task, đặt context đó trong lúc task chạy và dọn dẹp trong `finally`.
+With executors that reuse workers, a controllable approach is to capture the needed context at task submission, install it while the task runs, and clean it up in `finally`.
 
 ```java
 record RequestContext(String requestId, String tenantId) {}
@@ -187,61 +187,61 @@ static Runnable withContext(Runnable task, RequestContext snapshot) {
     };
 }
 
-// Tại nơi gửi task:
+// At the task submission site:
 RequestContext snapshot = new RequestContext("req-42", "tenant-a");
 executor.submit(withContext(() -> processJob(), snapshot));
 ```
 
-Wrapper này làm rõ context nào được truyền vào task và bảo đảm worker được dọn context sau khi task kết thúc, kể cả khi task ném exception. Với hệ thống có context lồng nhau, wrapper cần lưu và khôi phục giá trị trước đó thay vì luôn remove; chọn chính sách nhất quán với cách executor và framework quản lý task.
+This wrapper makes clear which context is passed to the task and guarantees the worker's context is cleaned up after the task finishes, even if the task throws an exception. In systems with nested contexts, the wrapper should save and restore the previous value rather than always removing; pick a policy consistent with how executors and frameworks manage tasks.
 
-Context record ở ví dụ chỉ bất biến ở mức nông. Hãy dùng component bất biến như `String`, primitive hoặc value object bất biến; nếu record chứa `Map` hay object mutable, cần sao chép hoặc bảo vệ chúng riêng.
+The context record in the example is only shallowly immutable. Use immutable components such as `String`, primitives, or immutable value objects; if a record holds a `Map` or mutable object, copy or protect it separately.
 
-## 8. Dọn dẹp context và tránh rò rỉ dữ liệu
+## 8. Cleaning Up Context and Avoiding Data Leaks
 
-`remove()` chỉ xóa entry trên thread đang gọi. Gọi `CONTEXT.remove()` ở thread cha không xóa entry đã được kế thừa trong thread con. Mỗi thread cần tự dọn giá trị của mình khi vòng đời công việc kết thúc.
+`remove()` deletes the entry only on the calling thread. Calling `CONTEXT.remove()` on the parent thread does not delete the entry inherited by a child thread. Each thread must clean up its own value when its work lifecycle ends.
 
-Với worker được tái sử dụng, nên đặt và xóa context quanh từng task trong `try/finally`. Nếu không, dữ liệu của task trước có thể tồn tại và bị task sau đọc nhầm.
+With reused workers, set and remove context around each task in `try/finally`. Otherwise, data from an earlier task can persist and be mistakenly read by a subsequent task.
 
-Không truyền tự động các giá trị nhạy cảm như access token, thông tin xác thực, session object hoặc quyền người dùng sang mọi thread con. Chỉ truyền các trường thực sự cần cho tác vụ và cân nhắc thời gian sống của thread so với request đã tạo ra nó.
+Do not automatically propagate sensitive values such as access tokens, credentials, session objects, or user permissions to every child thread. Pass only the fields genuinely required by the task and consider the thread's lifetime relative to the request that created it.
 
-## 9. Khi nào nên dùng InheritableThreadLocal?
+## 9. When Should You Use InheritableThreadLocal?
 
-| Tình huống | Khuyến nghị |
+| Situation | Recommendation |
 |---|---|
-| Thread con được tạo trực tiếp và cần nhận context nhỏ, bất biến | `InheritableThreadLocal` có thể phù hợp |
-| Context chứa object mutable | Dùng `childValue()` để sao chép phù hợp hoặc truyền immutable context |
-| Task chạy trên executor dùng lại worker | Truyền context theo từng task bằng wrapper/task decorator; không dựa vào inheritance lúc tạo worker |
-| Task chạy trên virtual thread-per-task | Xác định rõ có cần inheritance; tắt bằng builder nếu không cần |
-| Context có dữ liệu nhạy cảm hoặc quyền truy cập | Truyền tối thiểu dữ liệu cần thiết và kiểm soát vòng đời/cleanup |
-| Không cần context trong thread con | Tắt inheritance bằng `inheritInheritableThreadLocals(false)` |
+| Child thread is created directly and needs a small, immutable context | `InheritableThreadLocal` can be suitable |
+| Context contains mutable objects | Use `childValue()` to copy appropriately or pass an immutable context |
+| Tasks run on an executor that reuses workers | Pass context per task via a wrapper/task decorator; do not rely on worker-creation inheritance |
+| Tasks run on virtual thread-per-task | Decide explicitly whether inheritance is needed; disable via builder if not |
+| Context contains sensitive data or access permissions | Pass minimal required data and control lifecycle/cleanup |
+| Child threads do not need context | Disable inheritance via `inheritInheritableThreadLocals(false)` |
 
-Không dùng `InheritableThreadLocal` như một kho lưu trạng thái toàn cục hoặc cơ chế tự động đồng bộ dữ liệu giữa các thread. Nó chỉ xác định giá trị ban đầu cho thread mới; nó không quản lý vòng đời request, không truyền context cho mỗi task và không làm object trở nên thread-safe.
+Do not use `InheritableThreadLocal` as a global state store or an automatic cross-thread data synchronization mechanism. It only determines the initial value for a new thread; it does not manage request lifecycles, propagate context per task, or make objects thread-safe.
 
-## 10. API Java 21 cần nhớ
+## 10. Java 21 APIs to Remember
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `InheritableThreadLocal<T>` | Lưu giá trị có thể được kế thừa khi tạo thread con |
-| `childValue(T parentValue)` | Xác định giá trị ban đầu của thread con; mặc định trả cùng reference |
-| `ThreadLocal.remove()` | Xóa entry của thread hiện tại |
-| `Thread.ofVirtual()` | Tạo virtual thread builder |
-| `Thread.ofPlatform()` | Tạo platform thread builder |
-| `Thread.Builder.inheritInheritableThreadLocals(false)` | Tắt kế thừa inheritable thread-local khi tạo thread |
-| `Thread.Builder.factory()` | Tạo `ThreadFactory` với cấu hình builder |
-| `Executors.newThreadPerTaskExecutor(ThreadFactory)` | Tạo executor tạo một thread cho mỗi task bằng factory đã cấu hình |
+| `InheritableThreadLocal<T>` | Stores a value that can be inherited when creating child threads |
+| `childValue(T parentValue)` | Determines the child thread's initial value; defaults to returning the same reference |
+| `ThreadLocal.remove()` | Removes the current thread's entry |
+| `Thread.ofVirtual()` | Creates a virtual thread builder |
+| `Thread.ofPlatform()` | Creates a platform thread builder |
+| `Thread.Builder.inheritInheritableThreadLocals(false)` | Disables inheritable thread-local inheritance on thread creation |
+| `Thread.Builder.factory()` | Creates a `ThreadFactory` with the builder's configuration |
+| `Executors.newThreadPerTaskExecutor(ThreadFactory)` | Creates an executor that starts one thread per task using the configured factory |
 
-## 11. Biên dịch với Java 21
+## 11. Compiling with Java 21
 
-`InheritableThreadLocal`, `Thread.Builder` và các API executor trong bài đều có thể sử dụng với Java 21 mà không cần bật Preview.
+`InheritableThreadLocal`, `Thread.Builder`, and the executor APIs in this lesson can all be used with Java 21 without enabling Preview.
 
 ```bash
 javac --release 21 -d out src/InheritableContextDemo.java
 java -cp out InheritableContextDemo
 ```
 
-Đặt compiler release hoặc toolchain về 21 để kiểm tra cú pháp và API theo đúng phiên bản mục tiêu. Không thêm `--enable-preview` cho các ví dụ trong bài.
+Set the compiler release or toolchain to 21 to verify syntax and APIs against the target version. Do not add `--enable-preview` for the examples in this lesson.
 
-## 12. Tài liệu tham khảo
+## 12. References
 
 - [Java SE 21 API — InheritableThreadLocal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/InheritableThreadLocal.html)
 - [Java SE 21 API — ThreadLocal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ThreadLocal.html)

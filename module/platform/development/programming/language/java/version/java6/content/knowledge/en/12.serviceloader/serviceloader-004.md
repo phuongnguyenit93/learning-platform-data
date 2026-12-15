@@ -1,20 +1,20 @@
-# ServiceLoader.load và ClassLoader dùng để khám phá provider trong Java
+# ServiceLoader.load and the ClassLoader Used for Provider Discovery in Java
 
-## 1. Bản chất của ServiceLoader và bài toán khám phá
+## 1. The nature of ServiceLoader and the discovery problem
 
-`java.util.ServiceLoader<S>` là cơ chế chuẩn của Java để **khám phá và nạp các triển khai** (service provider) của một kiểu service `S`, thường là interface hoặc abstract class. Code sử dụng chỉ phụ thuộc vào hợp đồng service; các implementation được đóng gói và đăng ký riêng. Một service có thể không có provider, có một provider hoặc có nhiều provider.
+`java.util.ServiceLoader<S>` is Java's standard mechanism for **discovering and loading implementations** (service providers) of a service type `S`, typically an interface or abstract class. Caller code depends only on the service contract; implementations are packaged and registered separately. A service may have zero, one, or multiple providers.
 
-Ba thành phần cần phân biệt:
+Three components to distinguish:
 
-- **Service contract:** kiểu công khai mà ứng dụng muốn sử dụng, ví dụ `Greeting`.
-- **Provider:** class triển khai service, ví dụ `HelloGreeting`.
-- **Thông tin đăng ký và phạm vi nhìn thấy:** file `META-INF/services/<tên-service>` khi chạy trên classpath; hoặc khai báo `provides ... with ...` trong named module. `ClassLoader` và module layer quyết định provider nào được nhìn thấy.
+- **Service contract:** the public type the application wants to use, such as `Greeting`.
+- **Provider:** the class implementing the service, such as `HelloGreeting`.
+- **Registration and visibility scope:** the `META-INF/services/<service-name>` file when running on the classpath, or a `provides ... with ...` declaration in a named module. The `ClassLoader` and module layer determine which providers are visible.
 
-`ServiceLoader.load(...)` **tạo đối tượng loader để thực hiện khám phá**, không nhất thiết lập tức tạo mọi provider. Việc tìm kiếm/khởi tạo thường diễn ra **theo nhu cầu** khi duyệt `iterator()`, gọi `findFirst()` hoặc xử lý `stream()`.
+`ServiceLoader.load(...)` **creates a loader object to perform discovery**; it does not necessarily instantiate every provider immediately. Lookup/instantiation generally happens **on demand** when iterating via `iterator()`, calling `findFirst()`, or processing `stream()`.
 
-`ServiceLoader` không quét mọi class rồi đoán class nào implement interface. Nó dựa trên đăng ký provider hợp lệ và ngữ cảnh nạp lớp. Vì vậy, có class triển khai nằm trong JAR vẫn chưa đủ: provider phải được đăng ký và có thể được nhìn thấy từ loader/module layer được dùng.
+`ServiceLoader` does not scan all classes and guess which ones implement an interface. It relies on valid provider registration and the class-loading context. Therefore, having an implementation class in a JAR is not enough: the provider must be registered and visible from the loader/module layer being used.
 
-Mục tiêu bài học là nắm rõ hai overload quan trọng:
+The goal of this lesson is to understand two key overloads:
 
 ```java
 ServiceLoader<MyService> defaults =
@@ -24,17 +24,17 @@ ServiceLoader<MyService> explicit =
         ServiceLoader.load(MyService.class, someClassLoader);
 ```
 
-Đây là đoạn minh họa API; `MyService` và `someClassLoader` cần được định nghĩa trong chương trình của bạn.
+This is an API illustration; `MyService` and `someClassLoader` must be defined in your own program.
 
-## 2. ServiceLoader.load(Service.class) lấy ClassLoader nào?
+## 2. Which ClassLoader does ServiceLoader.load(Service.class) use?
 
-Overload:
+The overload:
 
 ```java
 ServiceLoader<S> loader = ServiceLoader.load(ServiceType.class);
 ```
 
-tương đương về việc chọn class loader với:
+is equivalent in class loader selection to:
 
 ```java
 ClassLoader contextLoader =
@@ -43,60 +43,60 @@ ServiceLoader<S> loader =
         ServiceLoader.load(ServiceType.class, contextLoader);
 ```
 
-`S` và `ServiceType` ở đây chỉ là ký hiệu minh họa, không phải các class có sẵn. Điểm mấu chốt là **`load(Class<S>)` sử dụng context class loader của thread hiện tại**, hay *Thread Context ClassLoader* (TCCL), tại thời điểm tạo `ServiceLoader`.
+Here `S` and `ServiceType` are merely placeholder notation, not built-in classes. The key point is that **`load(Class<S>)` uses the current thread's context class loader**, or *Thread Context ClassLoader* (TCCL), at the time the `ServiceLoader` is created.
 
-TCCL là class loader được gán cho thread thông qua `Thread.getContextClassLoader()`/`setContextClassLoader(...)`. Nó có ích khi một thư viện hoặc framework đang chạy bằng một class loader nhưng cần khám phá provider được nạp bởi class loader của ứng dụng/plugin bên ngoài.
+The TCCL is the class loader associated with a thread via `Thread.getContextClassLoader()`/`setContextClassLoader(...)`. It is useful when a library or framework executes under one class loader but needs to discover providers loaded by an external application or plugin class loader.
 
-**Không nhầm các loader sau:**
+**Do not confuse these loaders:**
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `Thread.currentThread().getContextClassLoader()` | Class loader ngữ cảnh gắn với thread hiện tại; `ServiceLoader.load(Service.class)` dùng loader này. |
-| `MyService.class.getClassLoader()` | Loader đã định nghĩa kiểu service; có thể khác TCCL. |
-| `ClassLoader.getSystemClassLoader()` | Loader hệ thống/application của JVM; không phải lúc nào cũng nhìn thấy plugin nằm trong class loader riêng. |
-| `ServiceLoader.load(MyService.class, pluginLoader)` | Sử dụng class loader `pluginLoader` được chỉ định làm điểm bắt đầu khám phá provider. |
+| `Thread.currentThread().getContextClassLoader()` | Context class loader attached to the current thread; `ServiceLoader.load(Service.class)` uses this loader. |
+| `MyService.class.getClassLoader()` | The loader that defined the service type; may differ from TCCL. |
+| `ClassLoader.getSystemClassLoader()` | The JVM's system/application class loader; does not always see plugins in isolated class loaders. |
+| `ServiceLoader.load(MyService.class, pluginLoader)` | Uses the explicitly specified `pluginLoader` as the starting point for provider discovery. |
 
-TCCL **không mặc nhiên bằng** loader định nghĩa interface, đặc biệt trong ứng dụng có container, plugin hoặc nhiều class loader. Nếu muốn sử dụng đúng loader của một plugin, thường nên truyền nó tường minh khi phạm vi plugin đã được quản lý rõ ràng.
+TCCL is **not automatically identical** to the loader that defined the interface, especially in applications with containers, plugins, or multiple class loaders. If you want to use a specific plugin's loader, it is usually best to pass it explicitly when plugin boundaries are clearly managed.
 
-Một lưu ý thực tiễn: không lưu một `ServiceLoader` tạo từ overload mặc định vào singleton dùng chung cho nhiều ứng dụng/plugin có TCCL khác nhau; instance này giữ ngữ cảnh khám phá của lần tạo và có thể gây chọn sai provider hoặc giữ tham chiếu khiến class loader không được giải phóng.
+A practical note: do not store a `ServiceLoader` created with the default overload in a singleton shared across multiple applications/plugins that have different TCCLs; that instance retains the discovery context from creation time and can select the wrong provider or hold references preventing class loaders from being garbage-collected.
 
-## 3. ServiceLoader.load(Service.class, ClassLoader loader) làm gì?
+## 3. What does ServiceLoader.load(Service.class, ClassLoader loader) do?
 
-Overload:
+The overload:
 
 ```java
 ServiceLoader<MyService> services =
         ServiceLoader.load(MyService.class, pluginLoader);
 ```
 
-sử dụng `pluginLoader` làm **điểm bắt đầu** để tìm provider. Với provider trên classpath (unnamed module), Java tìm các resource đăng ký `META-INF/services/<fully-qualified-service-name>` qua khả năng truy cập resource của loader, rồi nạp lớp provider có thể nhìn thấy từ loader đó.
+uses `pluginLoader` as the **starting point** for finding providers. For providers on the classpath (unnamed modules), Java searches for `META-INF/services/<fully-qualified-service-name>` registration resources via the loader's resource lookup and loads provider classes visible to that loader.
 
-Với provider trong **named modules**, thuật toán Java hiện đại cũng xem xét provider được khai báo trong các module phù hợp với class loader và module layer liên quan; vì vậy không thể mô tả cơ chế này đơn giản là quét một thư mục JAR.
+For providers in **named modules**, modern Java's algorithm also considers providers declared in modules associated with the class loader and relevant module layers; therefore, this mechanism cannot be described simply as scanning a JAR directory.
 
-Một số hệ quả:
+Several consequences follow:
 
-1. Loader chỉ có thể tìm provider nằm trong phạm vi mà nó có thể truy cập. `ClassLoader.getSystemClassLoader()` không tự phát hiện mọi JAR do child class loader riêng nạp.
-2. Provider phải tương thích đúng **định danh runtime** của service. Trong Java, cùng tên đầy đủ nhưng bị định nghĩa bởi hai class loader khác nhau có thể là **hai kiểu không tương đương**. Tạo trùng interface `Greeting` trong cả host lẫn plugin dễ gây lỗi `not a subtype`.
-3. Với `load(service, null)`, API dùng **system class loader** (hoặc bootstrap loader nếu không có system loader); `null` không có nghĩa là quét toàn bộ mọi class loader.
-4. Khám phá provider khác với `Class.forName("...")`: lệnh sau nạp class theo tên do bạn cung cấp, còn `ServiceLoader` phát hiện các class thông qua hợp đồng service và dữ liệu đăng ký.
+1. A loader can only find providers within its accessible scope. `ClassLoader.getSystemClassLoader()` does not automatically discover every JAR loaded by a separate child class loader.
+2. Providers must match the **runtime identity** of the service. In Java, two types with the same fully qualified name defined by two different class loaders are **two incompatible types**. Packaging duplicate copies of the `Greeting` interface in both host and plugin easily causes a `not a subtype` error.
+3. With `load(service, null)`, the API uses the **system class loader** (or bootstrap loader if there is no system loader); `null` does not mean scanning every class loader.
+4. Provider discovery differs from `Class.forName("...")`: the latter loads a class by a name you supply, whereas `ServiceLoader` discovers classes via a service contract and registration metadata.
 
-Có thể hình dung:
+You can picture it as:
 
 ```text
-Ứng dụng gọi ServiceLoader.load(Greeting.class, pluginLoader)
+Application calls ServiceLoader.load(Greeting.class, pluginLoader)
        |
-       +-- phạm vi class loader / named modules liên quan
+       +-- class loader scope / associated named modules
        |
-       +-- provider đăng ký trong META-INF/services (classpath)
+       +-- providers registered in META-INF/services (classpath)
        |
-       +-- kiểm tra provider triển khai đúng Greeting
+       +-- verify provider properly implements Greeting
        |
-       +-- iterator(), findFirst(), stream() -> tải/khởi tạo theo nhu cầu
+       +-- iterator(), findFirst(), stream() -> load/instantiate on demand
 ```
 
-## 4. Đăng ký provider trên classpath
+## 4. Registering providers on the classpath
 
-Giả sử service là:
+Suppose the service is:
 
 ```java
 package demo.spi;
@@ -106,7 +106,7 @@ public interface Greeting {
 }
 ```
 
-Một implementation là:
+One implementation is:
 
 ```java
 package demo.impl;
@@ -121,34 +121,34 @@ public class HelloGreeting implements Greeting {
 }
 ```
 
-Khi dùng classpath, provider được đăng ký bằng **file resource**, tên file phải đúng tên đầy đủ của service:
+When using the classpath, the provider is registered with a **resource file** whose name matches the fully qualified service name:
 
 ```text
 META-INF/services/demo.spi.Greeting
 ```
 
-Nội dung file UTF-8 (một provider trên mỗi dòng):
+UTF-8 file contents (one provider per line):
 
 ```text
 demo.impl.HelloGreeting
 ```
 
-Quy tắc cần nhớ:
-- Tên resource là **tên đầy đủ của service**, không phải tên provider; tên provider nằm **bên trong** file.
-- File chứa tên class provider đầy đủ, từng dòng; hỗ trợ dòng trắng và chú thích bằng `#`.
-- Nếu có nhiều provider, liệt kê từng provider trên một dòng; trùng tên provider được bỏ qua.
-- Với provider trên classpath, implementation phải là class public, triển khai service và có constructor public không tham số (constructor mặc định của một class public không khai báo constructor cũng đáp ứng).
-- File resource phải nằm trên **classpath của class loader được dùng**. Khi đóng gói thành JAR, nó nằm ở đường dẫn `META-INF/services/...` bên trong JAR, không chỉ tồn tại ở thư mục source.
+Rules to remember:
+- The resource name is the **fully qualified name of the service**, not the provider name; provider names go **inside** the file.
+- The file contains fully qualified provider class names, one per line; blank lines and `#` comments are supported.
+- If there are multiple providers, list each on its own line; duplicate provider names are ignored.
+- For classpath providers, the implementation must be a public class implementing the service with a public no-argument constructor (the default constructor of a public class without explicit constructors also qualifies).
+- The resource file must be on the **classpath of the class loader being used**. When packaged in a JAR, it resides at `META-INF/services/...` inside the JAR, not only in the source directory.
 
-Nếu provider có code đúng nhưng thiếu file này, `ServiceLoader` thường **trả về tập kết quả rỗng**, không tự báo rằng một implementation “đáng lẽ phải tồn tại”.
+If a provider has valid code but lacks this file, `ServiceLoader` normally **returns an empty result set**, without automatically reporting that an implementation "should have existed."
 
-## 5. Ví dụ chạy được: plugin ClassLoader, overload mặc định và overload tường minh
+## 5. Runnable example: plugin ClassLoader, default overload, and explicit overload
 
-Ví dụ sau chạy bằng **JDK 17+**, không yêu cầu thư viện bên ngoài. Chúng ta biên dịch service và ứng dụng host vào `out/host`, còn implementation vào `out/plugin`. Khi chạy host, plugin **không nằm trong application classpath**, nên overload mặc định ban đầu không thể nhìn thấy provider; một `URLClassLoader` riêng sẽ nhìn thấy nó.
+The following example runs on **JDK 17+** and requires no external libraries. We compile the service and host application into `out/host`, and the implementation into `out/plugin`. When running the host, the plugin is **not on the application classpath**, so the default overload initially cannot see the provider; a separate `URLClassLoader` will see it.
 
-### 5.1. Cấu trúc file
+### 5.1. File layout
 
-Tạo chính xác các file/thư mục sau:
+Create these exact files/directories:
 
 ```text
 src/
@@ -167,7 +167,7 @@ out/
         demo.spi.Greeting
 ```
 
-`out/host` được để trống trước khi biên dịch. File `out/plugin/META-INF/services/demo.spi.Greeting` chứa đúng một dòng `demo.impl.HelloGreeting`.
+`out/host` is left empty before compilation. The file `out/plugin/META-INF/services/demo.spi.Greeting` contains exactly one line: `demo.impl.HelloGreeting`.
 
 ### 5.2. Service contract
 
@@ -198,9 +198,9 @@ public class HelloGreeting implements Greeting {
 }
 ```
 
-Class không khai báo constructor, nên Java cung cấp constructor mặc định public vì class là public. Nó phù hợp yêu cầu classpath provider của `ServiceLoader`.
+The class declares no constructor, so Java provides a public default constructor because the class is public. It satisfies `ServiceLoader`'s classpath provider requirement.
 
-### 5.4. Ứng dụng host và quản lý Thread Context ClassLoader
+### 5.4. Host application and managing Thread Context ClassLoader
 
 `src/demo/app/Main.java`:
 
@@ -215,14 +215,14 @@ import java.util.ServiceLoader;
 
 public class Main {
     public static void main(String[] args) throws Exception {
-        // Chỉ out/host nằm trên classpath khi khởi động ứng dụng.
+        // Only out/host is on the classpath when the application starts.
         boolean defaultFound =
                 ServiceLoader.load(Greeting.class).findFirst().isPresent();
         System.out.println("defaultFound=" + defaultFound);
 
         URL pluginUrl = Path.of("out/plugin").toAbsolutePath().toUri().toURL();
 
-        // Parent thấy service contract trong out/host.
+        // Parent sees the service contract in out/host.
         try (URLClassLoader pluginLoader = new URLClassLoader(
                 new URL[] { pluginUrl }, Greeting.class.getClassLoader())) {
 
@@ -236,7 +236,7 @@ public class Main {
             Thread thread = Thread.currentThread();
             ClassLoader previous = thread.getContextClassLoader();
             try {
-                // load(Greeting.class) sẽ sử dụng TCCL mới.
+                // load(Greeting.class) will use the new TCCL.
                 thread.setContextClassLoader(pluginLoader);
 
                 Greeting viaContext =
@@ -246,7 +246,7 @@ public class Main {
 
                 System.out.println("context=" + viaContext.greet("Lan"));
             } finally {
-                // TCCL là trạng thái của thread: luôn khôi phục.
+                // TCCL is thread state: always restore it.
                 thread.setContextClassLoader(previous);
             }
         }
@@ -254,11 +254,11 @@ public class Main {
 }
 ```
 
-`URLClassLoader` ở đây được dùng có chủ đích để tạo phạm vi plugin riêng trên classpath. Constructor được truyền parent là loader của `Greeting`, bảo đảm host và provider dùng **cùng một service type**. `try-with-resources` đóng `URLClassLoader` sau khi xong; `finally` khôi phục TCCL, kể cả khi có lỗi.
+`URLClassLoader` is intentionally used here to create an isolated plugin scope on the classpath. Its constructor receives `Greeting`'s loader as parent, ensuring the host and provider share **the exact same service type**. `try-with-resources` closes the `URLClassLoader` when done; `finally` restores TCCL even if an error occurs.
 
-### 5.5. Biên dịch, chạy và kiểm tra output
+### 5.5. Compiling, running, and verifying output
 
-Từ thư mục gốc chứa `src` và `out`:
+From the root directory containing `src` and `out`:
 
 ```bash
 javac -d out/host src/demo/spi/Greeting.java src/demo/app/Main.java
@@ -266,9 +266,9 @@ javac -cp out/host -d out/plugin src/demo/impl/HelloGreeting.java
 java -cp out/host demo.app.Main
 ```
 
-Các thư mục `out/host` và `out/plugin` phải được tạo trước, cùng file đăng ký `out/plugin/META-INF/services/demo.spi.Greeting` như ở trên. Ở cả Windows, Linux và macOS, ba lệnh trên dùng đúng **một đường dẫn** cho mỗi `-cp`, nên không có sự khác nhau về dấu phân cách classpath.
+The directories `out/host` and `out/plugin` must exist beforehand, along with the registration file `out/plugin/META-INF/services/demo.spi.Greeting` shown above. On Windows, Linux, and macOS, these three commands each pass a **single path** to `-cp`, so there is no classpath separator difference.
 
-Output chính xác:
+Exact output:
 
 ```text
 defaultFound=false
@@ -276,20 +276,20 @@ explicit=Xin chào, Lan!
 context=Xin chào, Lan!
 ```
 
-**Vì sao?**
+**Why?**
 
-1. Khi chạy `java -cp out/host`, TCCL mặc định của thread chính chỉ nhìn thấy classpath của host; nó không thấy resource đăng ký và class provider trong `out/plugin`. Vì vậy `defaultFound=false`.
-2. `new URLClassLoader(..., Greeting.class.getClassLoader())` biết thêm URL của `out/plugin`. `ServiceLoader.load(Greeting.class, pluginLoader)` đọc file đăng ký, tải provider và tạo instance: in dòng `explicit=...`.
-3. Khi tạm đặt TCCL là `pluginLoader`, overload ngắn `ServiceLoader.load(Greeting.class)` cũng phát hiện provider đó: in dòng `context=...`.
-4. Cuối cùng TCCL được khôi phục, và plugin loader được đóng. Điều này tránh rò rỉ ngữ cảnh sang xử lý khác.
+1. When running `java -cp out/host`, the main thread's default TCCL only sees the host classpath; it does not see the registration resource or provider class in `out/plugin`. Thus `defaultFound=false`.
+2. `new URLClassLoader(..., Greeting.class.getClassLoader())` additionally knows the `out/plugin` URL. `ServiceLoader.load(Greeting.class, pluginLoader)` reads the registration file, loads the provider, and creates an instance: printing `explicit=...`.
+3. After temporarily setting TCCL to `pluginLoader`, the short overload `ServiceLoader.load(Greeting.class)` also discovers that provider: printing `context=...`.
+4. Finally, TCCL is restored and the plugin loader is closed. This prevents context leaks into subsequent processing.
 
-**Không nhầm:** `setContextClassLoader` chỉ thay cách tra cứu context loader của thread. Nó không biến provider thành một phần của `out/host` và không nạp lại các class đã định nghĩa.
+**Do not confuse:** `setContextClassLoader` only changes how thread context lookups resolve. It does not make the provider part of `out/host` or reload already-defined classes.
 
-## 6. ServiceLoader trong Java module system (JPMS, Java 9+)
+## 6. ServiceLoader in the Java module system (JPMS, Java 9+)
 
-Java hiện đại hỗ trợ khám phá provider trong **named modules**. Với đường này, việc đăng ký thường nằm trong `module-info.java` thay vì file `META-INF/services`.
+Modern Java supports discovering providers in **named modules**. With this path, registration typically lives in `module-info.java` instead of `META-INF/services` files.
 
-Ví dụ giả định ba named module:
+Hypothetical example with three named modules:
 
 `demo.spi/module-info.java`:
 
@@ -317,34 +317,34 @@ module demo.app {
 }
 ```
 
-Ba đoạn `module-info.java` trên **minh họa khai báo của các module khác nhau**, không phải ba file đặt chung trong một source folder. Các source Java `Greeting`, `HelloGreeting`, `Main` cần được biên dịch/đóng gói theo đúng module path khi chuyển ví dụ classpath ở trên sang ứng dụng module hóa.
+The three `module-info.java` snippets above **illustrate declarations of different modules**, not three files placed together in a single source folder. The Java sources `Greeting`, `HelloGreeting`, and `Main` must be compiled/packaged along a proper module path when migrating the classpath example above into a modular application.
 
-Ý nghĩa:
-- `exports` công khai package chứa service contract cho consumer/provider.
-- `requires` khai báo dependency đến module chứa service.
-- `provides ... with ...` đăng ký provider ở cấp module; package implementation thường **không cần export**.
-- `uses ...` là khai báo bắt buộc trong module tiêu thụ nếu gọi `ServiceLoader.load` cho service đó; thiếu `uses` có thể gây `ServiceConfigurationError`.
-- Runtime phải **resolve** provider module vào module layer thích hợp. Đừng chỉ đặt JAR ở một thư mục tùy ý rồi kỳ vọng sẽ được phát hiện.
+Meaning:
+- `exports` exposes the package containing the service contract to consumers/providers.
+- `requires` declares a dependency on the module containing the service.
+- `provides ... with ...` registers a provider at the module level; the implementation package usually **does not need to be exported**.
+- `uses ...` is a required declaration in the consumer module if it calls `ServiceLoader.load` for that service; omitting `uses` can cause `ServiceConfigurationError`.
+- The runtime must **resolve** the provider module into the appropriate module layer. Do not just drop a JAR into an arbitrary directory and expect it to be discovered.
 
-`ServiceLoader.load(service, loader)` có thể khám phá cả provider trong named modules theo thuật toán module/class loader của JDK, không chỉ dựa vào `META-INF/services`. Nếu ứng dụng xây dựng **ModuleLayer** riêng và muốn tìm provider trong layer đó cùng các layer cha, API phù hợp là:
+`ServiceLoader.load(service, loader)` can also discover providers in named modules following the JDK's module/class loader rules, not only `META-INF/services`. If an application builds a custom **ModuleLayer** and wants to find providers in that layer and its parent layers, the appropriate API is:
 
 ```java
 ServiceLoader<Greeting> loader =
         ServiceLoader.load(pluginLayer, Greeting.class);
 ```
 
-Đây là snippet minh họa khi biến `pluginLayer` đã là một `ModuleLayer` hợp lệ. Overload này chỉ tìm provider trong **named modules** của layer được truyền và các layer tổ tiên; nó không quét provider trong unnamed modules trên classpath. Đây là lý do phải phân biệt *ClassLoader-based discovery* với *ModuleLayer-based discovery* trong ứng dụng plugin có JPMS.
+This is an illustrative snippet assuming `pluginLayer` is already a valid `ModuleLayer`. This overload only searches for providers in **named modules** of the given layer and its ancestor layers; it does not scan providers in unnamed modules on the classpath. That is why *ClassLoader-based discovery* must be distinguished from *ModuleLayer-based discovery* in JPMS-enabled plugin applications.
 
-## 7. Khởi tạo lười, cache, stream và reload
+## 7. Lazy instantiation, caching, stream, and reload
 
-`ServiceLoader` thực hiện khám phá/khởi tạo **lazily**:
-- `ServiceLoader.load(...)` tạo loader cho service. Đừng hiểu nó là thao tác quét và khởi tạo tất cả provider ngay.
-- Vòng `for (Greeting g : serviceLoader)` hoặc `iterator()` đưa ra instance provider theo nhu cầu. Các instance đã tạo được cache trong **chính ServiceLoader đó**.
-- `findFirst()` lấy provider đầu tiên hoặc `Optional.empty()` nếu không có. Với nhiều provider, không nên xem provider “đầu tiên” là một ưu tiên nghiệp vụ bền vững nếu bạn không kiểm soát đầy đủ quy tắc thứ tự.
-- `stream()` trả các đối tượng `ServiceLoader.Provider<S>`; `Provider.type()` đọc kiểu provider, `Provider.get()` lấy một instance. Có thể lọc theo metadata trước khi khởi tạo provider.
-- `reload()` xóa cache provider của ServiceLoader. Những lần duyệt sau sẽ khám phá lại; nó **không tự thêm JAR vào class loader, không làm thay đổi module layer và không thay thế class đã được JVM tải**.
+`ServiceLoader` performs discovery/instantiation **lazily**:
+- `ServiceLoader.load(...)` creates a loader for the service. Do not mistake it for scanning and instantiating all providers right away.
+- A `for (Greeting g : serviceLoader)` loop or `iterator()` yields provider instances on demand. Created instances are cached inside **that ServiceLoader instance**.
+- `findFirst()` returns the first provider or `Optional.empty()` if none exist. With multiple providers, do not treat the "first" provider as a durable business priority unless you fully control ordering rules.
+- `stream()` returns `ServiceLoader.Provider<S>` objects; `Provider.type()` reads the provider type, and `Provider.get()` obtains an instance. You can filter by metadata before instantiating providers.
+- `reload()` clears the ServiceLoader's provider cache. Subsequent iterations rediscover providers; it **does not automatically add JARs to a class loader, alter module layers, or replace classes already loaded by the JVM**.
 
-Minh họa chọn provider theo kiểu Java 9+:
+Illustrating Java 9+ style provider selection:
 
 ```java
 ServiceLoader<Greeting> loader = ServiceLoader.load(Greeting.class);
@@ -353,23 +353,23 @@ loader.stream()
         .forEach(greeting -> System.out.println(greeting.greet("Lan")));
 ```
 
-Đoạn trên là snippet trong một phương thức có thể truy cập `Greeting`, sử dụng context loader có provider đã đăng ký. Nếu có nhiều provider, số dòng và thứ tự phụ thuộc vào môi trường. Với bài toán lựa chọn provider theo nghiệp vụ, hãy định nghĩa tiêu chí cụ thể (tên, capability, cấu hình), kiểm tra trường hợp không có provider, và tránh phụ thuộc thứ tự không được bảo đảm.
+The snippet above belongs inside a method with access to `Greeting`, using a context loader that has registered providers. With multiple providers, the number of lines and order depend on the environment. For business-driven provider selection, define explicit criteria (name, capability, config), handle the zero-provider case, and avoid relying on unguaranteed ordering.
 
-`ServiceLoader` **không bảo đảm thread safety**. Không dùng chung instance loader rồi vừa `reload()` vừa duyệt từ các thread khác. Khi gọi `reload()`, những iterator/stream cũ có thể bị vô hiệu; tạo iterator/stream mới sau `reload()`.
+`ServiceLoader` **does not guarantee thread safety**. Do not share one loader instance while calling `reload()` and iterating from different threads. When calling `reload()`, older iterators/streams may be invalidated; create a new iterator/stream after `reload()`.
 
-## 8. Debug khi provider không được khám phá
+## 8. Debugging when a provider is not discovered
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Resolution |
 | --- | --- | --- |
-| Không có provider (`findFirst().isEmpty()`) | Chưa đăng ký, resource sai tên/vị trí, provider ngoài phạm vi loader, module chưa được resolve | Xác minh `META-INF/services/<FQCN>` hoặc `uses/provides`, classpath/module path, TCCL/explicit loader. |
-| Có file service nhưng không tìm thấy provider | Resource nằm trong source chứ không nằm trong output JAR/classpath, hoặc loader không nhìn thấy nó | Mở JAR/output để xác minh đường dẫn; xem `loader.getResources(...)` cho trường hợp classpath. |
-| `ServiceConfigurationError: Provider ... not found` | Sai FQCN, thiếu class/dependency của provider | Kiểm tra tên package/class, runtime classpath, các dependency của provider. |
-| `ServiceConfigurationError: ... not a subtype` | Provider không triển khai đúng service runtime, hoặc có hai bản sao service class do hai loader định nghĩa | Cho plugin dùng chung service contract qua parent/shared loader, không đóng gói trùng bản interface. |
-| Lỗi constructor/provider | Provider classpath không public hoặc thiếu constructor public không tham số; hoặc provider khởi tạo thất bại | Sửa provider, xem nguyên nhân gốc của `ServiceConfigurationError`. |
-| Named module gọi `load` bị lỗi | Module caller thiếu `uses` hoặc không có quyền truy cập kiểu service | Khai báo `uses` và `requires` phù hợp trong `module-info.java`. |
-| Provider được thấy trong môi trường này nhưng không thấy ở môi trường khác | TCCL, classpath/module path hoặc module layer khác nhau | So sánh loader hiện tại và artifact runtime thực tế. |
+| No provider (`findFirst().isEmpty()`) | Not registered, wrong resource name/location, provider outside loader scope, module unresolved | Verify `META-INF/services/<FQCN>` or `uses/provides`, classpath/module path, TCCL/explicit loader. |
+| Service file exists but provider not found | Resource is in source folder but missing from output JAR/classpath, or loader cannot see it | Inspect JAR/output to verify path; check `loader.getResources(...)` for classpath cases. |
+| `ServiceConfigurationError: Provider ... not found` | Wrong FQCN, missing provider class/dependency | Check package/class name, runtime classpath, and provider dependencies. |
+| `ServiceConfigurationError: ... not a subtype` | Provider does not implement runtime service, or two copies of service class defined by two loaders | Have plugins share the service contract via a parent/shared loader; do not package duplicate interface copies. |
+| Constructor/provider error | Classpath provider not public or lacks public no-arg constructor; or provider instantiation fails | Fix provider, inspect root cause of `ServiceConfigurationError`. |
+| Named module calling `load` fails | Caller module lacks `uses` or lacks access to service type | Declare appropriate `uses` and `requires` in `module-info.java`. |
+| Provider visible in one environment but not another | Different TCCL, classpath/module path, or module layer | Compare active loader and actual runtime artifacts. |
 
-Đối với provider đăng ký theo classpath, một cách chẩn đoán resource là:
+For classpath-registered providers, one way to diagnose resources is:
 
 ```java
 ClassLoader cl = Thread.currentThread().getContextClassLoader();
@@ -379,43 +379,43 @@ while (urls.hasMoreElements()) {
 }
 ```
 
-Đây là **snippet chẩn đoán**, nên đặt trong phương thức có `throws IOException` hoặc xử lý exception thích hợp. Danh sách URL được in phụ thuộc runtime. Nó chỉ giúp xác minh **service file dạng classpath** mà loader truy cập được, không liệt kê đầy đủ provider đăng ký qua `provides` trong named modules.
+This is a **diagnostic snippet** and should be placed in a method with `throws IOException` or proper exception handling. The printed URLs depend on the runtime. It only verifies **classpath-style service files** accessible to that loader, and does not enumerate providers registered via `provides` in named modules.
 
-Khi gặp `ServiceConfigurationError`, nhớ rằng lỗi có thể chỉ xuất hiện khi bắt đầu duyệt `iterator`, gọi `findFirst` hoặc xử lý `stream`, dù lệnh `ServiceLoader.load` trước đó đã trả về một object. Ngoại lệ do `uses` trong named module có thể được phát hiện sớm ngay khi gọi `load`.
+When encountering `ServiceConfigurationError`, remember that the error may surface only when starting to iterate `iterator`, calling `findFirst`, or processing `stream`, even though the earlier `ServiceLoader.load` call returned an object. Exceptions due to missing `uses` in a named module can be caught eagerly when calling `load`.
 
-Đừng xử lý lỗi cấu hình provider bằng cách bắt `ServiceConfigurationError` rồi âm thầm bỏ qua tất cả. Nó có thể phản ánh lỗi triển khai nghiêm trọng. Cần ghi nhận service, loader, artifact và nguyên nhân để sửa đúng chỗ.
+Do not handle provider configuration errors by catching `ServiceConfigurationError` and silently ignoring everything. It may reflect a serious deployment error. Record the service, loader, artifact, and cause to fix the root issue.
 
-## 9. Thiết kế an toàn và tránh lỗi thường gặp
+## 9. Safe design and avoiding common mistakes
 
-1. **Giữ service contract tại một nơi dùng chung.** Parent loader cần thấy interface; plugin không nên mang một bản copy class service có cùng tên nhưng khác loader.
-2. **Không sử dụng TCCL như trạng thái toàn cục bất biến.** Nó thuộc thread. Khi tạm thay trong framework hoặc executor, luôn khôi phục trong `finally`. Nếu xử lý bất đồng bộ, đừng giả định thread tiếp theo tự kế thừa chính xác ngữ cảnh mong muốn.
-3. **Không phụ thuộc provider đầu tiên nếu nhiều implementation.** Thứ tự còn tùy module, loader và file service; chọn provider theo policy nghiệp vụ rõ ràng.
-4. **Đừng coi `reload` là hot reload class.** Muốn nạp plugin artifact mới có thể cần cập nhật cấu trúc class loader/module layer riêng, quản lý tài nguyên và vòng đời plugin.
-5. **Coi provider là code thực thi.** Constructor/factory của provider có thể chạy logic bất kỳ. Chỉ nạp plugin đáng tin, kiểm soát artifact và dependency; `ServiceLoader` không phải sandbox bảo mật.
-6. **Chú ý vòng đời loader.** Giữ cache/static references đến class loader cũ, service loader hoặc provider có thể ngăn GC sau khi plugin đã bị gỡ. Với `URLClassLoader` do mình tạo, quản lý đóng tài nguyên khi thích hợp.
-7. **Không cấu hình classpath và module path lẫn lộn mà thiếu kiểm tra.** Provider classpath đăng ký theo `META-INF/services`; provider trong named modules khai báo `provides`. Phạm vi khám phá tương ứng có thể khác nhau.
-8. **Không mặc định số kết quả là một.** Service contract có thể có 0, 1 hoặc nhiều provider. Ứng dụng phải xác định cách xử lý khi thiếu provider hoặc có nhiều lựa chọn.
+1. **Keep the service contract in one shared place.** The parent loader needs to see the interface; plugins should not carry a duplicate copy of the service class under a different loader.
+2. **Do not treat TCCL as immutable global state.** It belongs to a thread. When temporarily changing it in a framework or executor, always restore it in `finally`. For asynchronous execution, do not assume the next thread inherits the desired context.
+3. **Do not rely on the first provider when multiple implementations exist.** Order depends on modules, loaders, and service files; select providers by explicit business policy.
+4. **Do not treat `reload` as class hot-reloading.** Loading new plugin artifacts may require updating a separate class loader/module layer structure and managing plugin resources and lifecycles.
+5. **Treat providers as executable code.** A provider's constructor/factory can run arbitrary logic. Only load trusted plugins, control artifacts and dependencies; `ServiceLoader` is not a security sandbox.
+6. **Watch loader lifetimes.** Retaining caches/static references to old class loaders, service loaders, or providers can prevent GC after a plugin is unloaded. For `URLClassLoader`s you create, manage closing resources appropriately.
+7. **Do not mix classpath and module path configurations without checking.** Classpath providers register via `META-INF/services`; providers in named modules declare `provides`. Their discovery scopes can differ.
+8. **Do not assume the result count is one.** A service contract can have 0, 1, or many providers. The application must define how to handle missing providers or multiple choices.
 
-## 10. Tự kiểm tra
+## 10. Self-check
 
-**Câu 1.** Gọi `ServiceLoader.load(Greeting.class)` trong thread mà TCCL là `pluginLoader`. Class loader nào được dùng để bắt đầu khám phá?
+**Question 1.** `ServiceLoader.load(Greeting.class)` is called on a thread whose TCCL is `pluginLoader`. Which class loader is used to start discovery?
 
-**Đáp án:** `pluginLoader`, vì overload một đối số sử dụng `Thread.currentThread().getContextClassLoader()`.
+**Answer:** `pluginLoader`, because the single-argument overload uses `Thread.currentThread().getContextClassLoader()`.
 
-**Câu 2.** JAR chứa `demo.impl.HelloGreeting` nhưng không có `META-INF/services/demo.spi.Greeting` và provider không được khai báo trong named module. Chỉ gọi `ServiceLoader.load(Greeting.class)` có tìm thấy nó không?
+**Question 2.** A JAR contains `demo.impl.HelloGreeting`, but has no `META-INF/services/demo.spi.Greeting` and the provider is not declared in a named module. Will calling `ServiceLoader.load(Greeting.class)` alone find it?
 
-**Đáp án:** Không. Sự tồn tại của class triển khai không đồng nghĩa nó đã được đăng ký làm provider.
+**Answer:** No. The mere existence of an implementation class does not mean it has been registered as a provider.
 
-**Câu 3.** `Greeting` do host loader nạp, nhưng plugin đóng gói thêm một bản `demo.spi.Greeting` và dùng loader định nghĩa lại bản copy đó. Rủi ro gì?
+**Question 3.** `Greeting` is loaded by the host loader, while a plugin bundles an extra copy of `demo.spi.Greeting` and uses its loader to redefine that copy. What is the risk?
 
-**Đáp án:** Hai class có thể khác định danh runtime dù cùng tên; provider có nguy cơ bị xem là không phải subtype của `Greeting` mà host yêu cầu.
+**Answer:** The two classes can have distinct runtime identities despite having the same name; the provider risks being treated as not a subtype of the `Greeting` required by the host.
 
-**Câu 4.** Gọi `serviceLoader.reload()` có khiến một JAR chưa được thêm vào classloader trở thành provider khả dụng không?
+**Question 4.** Does calling `serviceLoader.reload()` make a JAR not yet added to the class loader become an available provider?
 
-**Đáp án:** Không. `reload()` chỉ xóa cache của `ServiceLoader`; khả năng nhìn thấy artifact vẫn do class loader/module layer quyết định.
+**Answer:** No. `reload()` only clears `ServiceLoader`'s cache; artifact visibility is still determined by the class loader/module layer.
 
-## 11. Tài liệu chính thức
+## 11. Official documentation
 
-- [Oracle Java SE 17 — ServiceLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html): quy tắc tìm provider trong classpath/named modules, overload `load`, TCCL, `iterator`, `stream`, `reload` và các lỗi cấu hình.
-- [Oracle Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): nạp class và resources, system loader, quan hệ phân cấp class loader.
-- [Oracle Java SE 17 — ModuleLayer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ModuleLayer.html): module layer khi phát triển kiến trúc plugin dựa trên JPMS.
+- [Oracle Java SE 17 — ServiceLoader](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/ServiceLoader.html): provider lookup rules for classpath/named modules, `load` overloads, TCCL, `iterator`, `stream`, `reload`, and configuration errors.
+- [Oracle Java SE 25 — ClassLoader](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/ClassLoader.html): class and resource loading, system loader, class loader delegation hierarchy.
+- [Oracle Java SE 17 — ModuleLayer](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/ModuleLayer.html): module layers when building JPMS-based plugin architectures.

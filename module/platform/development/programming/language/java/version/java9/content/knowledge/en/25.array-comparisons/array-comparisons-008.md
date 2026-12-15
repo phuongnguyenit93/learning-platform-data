@@ -1,63 +1,63 @@
-# Kết hợp equals, compare và mismatch đúng mục đích
+# Combining equals, compare, and mismatch for the Right Purpose
 
-Ba nhóm phương thức `Arrays.equals`, `Arrays.compare` và `Arrays.mismatch` cùng làm việc với nội dung mảng, nhưng trả lời ba câu hỏi khác nhau. Chọn đúng phương thức giúp mã rõ ý định, dễ chẩn đoán dữ liệu và tránh nhầm lẫn giữa “bằng nhau theo equals” với “bằng nhau theo thứ tự so sánh”.
+The three method groups `Arrays.equals`, `Arrays.compare`, and `Arrays.mismatch` all operate on array contents, but they answer three different questions. Choosing the right method makes code intent clear, simplifies data diagnostics, and avoids confusing "equal by equals" with "equal by comparison order".
 
-- `equals` trả về boolean: hai mảng có cùng nội dung theo quy tắc equality đang dùng hay không?
-- `compare` trả về số âm, 0 hoặc số dương: mảng nào đứng trước theo thứ tự từ điển?
-- `mismatch` trả về vị trí khác đầu tiên hoặc -1: dữ liệu bắt đầu khác nhau ở đâu?
+- `equals` returns a boolean: do two arrays have the same contents under the equality rules being used?
+- `compare` returns a negative number, 0, or a positive number: which array comes first in lexicographical order?
+- `mismatch` returns the first differing position or -1: where does the data start differing?
 
-Từ Java 9, cả ba nhóm API có overload nhận phạm vi của hai mảng. Có thể kết hợp chúng để kiểm tra một vùng, xác định thứ tự của vùng đó và báo chính xác vị trí khác nhau mà không phải sao chép mảng con.
+Since Java 9, all three API groups have overloads accepting ranges of two arrays. You can combine them to inspect a region, determine that region's order, and report the exact differing position without copying subarrays.
 
-## 1. Bắt đầu từ câu hỏi cần trả lời
+## 1. Start from the Question You Need to Answer
 
-Nếu chỉ cần kiểm tra hai mảng có bằng nhau hay không, dùng `Arrays.equals`:
+If you only need to check whether two arrays are equal, use `Arrays.equals`:
 
 ~~~java
 boolean same = Arrays.equals(expected, actual);
 ~~~
 
-Nếu cần sắp xếp mảng hoặc xác định mảng nào có thứ tự từ điển nhỏ hơn, dùng `Arrays.compare`:
+If you need to sort arrays or determine which array is lexicographically smaller, use `Arrays.compare`:
 
 ~~~java
 int order = Arrays.compare(first, second);
 
 if (order < 0) {
-    System.out.println("first đứng trước second");
+    System.out.println("first comes before second");
 } else if (order > 0) {
-    System.out.println("first đứng sau second");
+    System.out.println("first comes after second");
 } else {
-    System.out.println("hai mảng bằng nhau theo thứ tự so sánh");
+    System.out.println("both arrays are equal according to comparison order");
 }
 ~~~
 
-Nếu cần tìm điểm dữ liệu khác đầu tiên để hiển thị lỗi hoặc ghi log, dùng `Arrays.mismatch`:
+If you need to find the first differing data point for displaying an error or logging, use `Arrays.mismatch`:
 
 ~~~java
 int index = Arrays.mismatch(expected, actual);
 
 if (index == -1) {
-    System.out.println("Không có khác biệt");
+    System.out.println("No difference");
 } else {
-    System.out.println("Khác nhau tại index " + index);
+    System.out.println("Differ at index " + index);
 }
 ~~~
 
-Không nên kiểm tra `order == -1` hoặc `order == 1`. Hợp đồng của compare chỉ bảo đảm dấu âm, 0 hoặc dấu dương; giá trị khác 0 có thể có độ lớn bất kỳ.
+Do not check `order == -1` or `order == 1`. The contract of `compare` only guarantees a negative sign, 0, or a positive sign; a non-zero return value can have any magnitude.
 
-## 2. Mối quan hệ giữa equals, compare và mismatch
+## 2. Relationship Among equals, compare, and mismatch
 
-Với mảng primitive, ba phương thức sử dụng quy tắc so sánh tương ứng cho từng kiểu. Với mảng đối tượng, cần chú ý cách xác định hai phần tử có tương đương hay không:
+For primitive arrays, the three methods use the corresponding comparison rules for each type. For object arrays, pay attention to how two elements are determined to be equivalent:
 
-- `Arrays.equals(Object[], Object[])` so sánh từng cặp phần tử bằng quy tắc `Objects.equals`, tức gọi `equals` của phần tử khác null.
-- `Arrays.compare(T[], T[])` dùng thứ tự tự nhiên `Comparable.compareTo`.
-- `Arrays.mismatch(Object[], Object[])` tìm phần tử đầu tiên khác nhau theo equality của phần tử.
-- Các overload nhận Comparator dùng Comparator để quyết định thứ tự hoặc tính tương đương của các phần tử.
+- `Arrays.equals(Object[], Object[])` compares each pair of elements using `Objects.equals` rules, meaning it calls `equals` on non-null elements.
+- `Arrays.compare(T[], T[])` uses natural ordering `Comparable.compareTo`.
+- `Arrays.mismatch(Object[], Object[])` finds the first differing element according to element equality.
+- Overloads taking a `Comparator` use the `Comparator` to decide ordering or equivalence of elements.
 
-Vì `equals` và `compareTo` của một lớp không bắt buộc phải nhất quán với nhau, `Arrays.compare(a, b) == 0` không phải lúc nào cũng có nghĩa là `Arrays.equals(a, b)` trả về true.
+Because a class's `equals` and `compareTo` are not required to be consistent with each other, `Arrays.compare(a, b) == 0` does not always mean `Arrays.equals(a, b)` returns true.
 
-### Ví dụ quan trọng với BigDecimal
+### Important Example with BigDecimal
 
-`BigDecimal.equals` xét cả giá trị và scale. `BigDecimal.compareTo` so sánh giá trị số và bỏ qua khác biệt scale:
+`BigDecimal.equals` considers both value and scale. `BigDecimal.compareTo` compares numeric value and ignores scale differences:
 
 ~~~java
 BigDecimal[] a = {new BigDecimal("1.0")};
@@ -68,9 +68,9 @@ System.out.println(Arrays.compare(a, b));  // 0
 System.out.println(Arrays.mismatch(a, b)); // 0
 ~~~
 
-Hai phần tử có cùng giá trị số, nên compare trả 0. Tuy nhiên, scale khác nhau khiến equals trả false và mismatch chỉ ra khác biệt ở chỉ số 0.
+Both elements have the same numeric value, so `compare` returns 0. However, the differing scale causes `equals` to return false and `mismatch` to report a difference at index 0.
 
-Đây không phải lỗi của Arrays. Hai API đang áp dụng hai định nghĩa tương đương khác nhau. Khi dữ liệu cần được so sánh theo giá trị số, hãy truyền cùng một Comparator cho các overload hỗ trợ Comparator:
+This is not a bug in `Arrays`. The two APIs are applying two different definitions of equivalence. When data needs to be compared by numeric value, pass the same `Comparator` to the overloads that support `Comparator`:
 
 ~~~java
 Comparator<BigDecimal> numericOrder = BigDecimal::compareTo;
@@ -80,13 +80,13 @@ int numericComparison = Arrays.compare(a, b, numericOrder);
 int numericMismatch = Arrays.mismatch(a, b, numericOrder);
 ~~~
 
-Với Comparator này, hai mảng được xem là tương đương theo giá trị số: equals trả true, compare trả 0 và mismatch trả -1.
+With this `Comparator`, the two arrays are considered equivalent by numeric value: `equals` returns true, `compare` returns 0, and `mismatch` returns -1.
 
-Comparator cần có quy tắc nhất quán, ổn định và phù hợp với ý nghĩa nghiệp vụ. Nếu Comparator không tạo được một thứ tự hợp lệ hoặc có tác dụng phụ, kết quả sắp xếp và so sánh có thể khó dự đoán.
+A `Comparator` must have consistent, stable rules that match business semantics. If the `Comparator` does not establish a valid ordering or has side effects, sorting and comparison results can become unpredictable.
 
-## 3. Dùng cùng Comparator để kiểm tra, sắp xếp và tìm khác biệt
+## 3. Using the Same Comparator to Check, Sort, and Find Differences
 
-Với mảng đối tượng, nếu nghiệp vụ có một thứ tự riêng, nên dùng cùng Comparator trong các thao tác liên quan:
+For object arrays, if business logic uses a custom ordering, use the same `Comparator` across related operations:
 
 ~~~java
 Comparator<String> ignoreCase = String.CASE_INSENSITIVE_ORDER;
@@ -96,19 +96,19 @@ int order = Arrays.compare(first, second, ignoreCase);
 int mismatch = Arrays.mismatch(first, second, ignoreCase);
 ~~~
 
-Khi Comparator trả 0 cho hai phần tử tương ứng:
+When the `Comparator` returns 0 for two corresponding elements:
 
-- `equals(..., comparator)` xem cặp phần tử đó là tương đương.
-- `compare(..., comparator)` xem cặp phần tử đó không tạo ra khác biệt về thứ tự.
-- `mismatch(..., comparator)` tiếp tục sang phần tử kế tiếp.
+- `equals(..., comparator)` considers that pair of elements equivalent.
+- `compare(..., comparator)` considers that pair of elements to produce no ordering difference.
+- `mismatch(..., comparator)` moves on to the next element.
 
-Nếu Comparator bỏ qua chữ hoa/chữ thường, hai mảng `["Java"]` và `["java"]` được xem là bằng nhau theo Comparator, dù `String.equals` trả false.
+If the `Comparator` ignores letter case, the two arrays `["Java"]` and `["java"]` are considered equal under the `Comparator`, even though `String.equals` returns false.
 
-Đừng trộn lẫn các quy tắc trong cùng một luồng xử lý. Ví dụ, kiểm tra bằng Comparator không phân biệt hoa thường rồi lại tìm mismatch bằng overload không Comparator có thể báo khác biệt mà bước kiểm tra trước đó đã coi là không đáng kể.
+Do not mix rules within the same processing flow. For example, checking with a case-insensitive `Comparator` and then searching for mismatches with a non-`Comparator` overload may report a difference that the earlier check deemed insignificant.
 
-## 4. Kết hợp range overload để kiểm tra và chẩn đoán một vùng
+## 4. Combining Range Overloads to Inspect and Diagnose a Region
 
-Java 9 bổ sung các overload nhận hai đoạn theo quy ước khoảng nửa mở `[fromIndex, toIndex)`:
+Java 9 added overloads taking two slices using the half-open interval convention `[fromIndex, toIndex)`:
 
 ~~~java
 Arrays.equals(a, fromA, toA, b, fromB, toB);
@@ -116,7 +116,7 @@ Arrays.compare(a, fromA, toA, b, fromB, toB);
 Arrays.mismatch(a, fromA, toA, b, fromB, toB);
 ~~~
 
-Một quy trình so sánh vùng dữ liệu có thể viết như sau. Ví dụ này xử lý được cả trường hợp hai đoạn có độ dài khác nhau:
+A data-region comparison workflow can be written as follows. This example also handles the case where the two slices have different lengths:
 
 ~~~java
 int fromA = 2;
@@ -129,7 +129,7 @@ int lengthB = toB - fromB;
 boolean same = Arrays.equals(a, fromA, toA, b, fromB, toB);
 
 if (same) {
-    System.out.println("Hai đoạn bằng nhau");
+    System.out.println("The two slices are equal");
 } else {
     int mismatch = Arrays.mismatch(a, fromA, toA, b, fromB, toB);
     int commonLength = Math.min(lengthA, lengthB);
@@ -138,49 +138,49 @@ if (same) {
         int absoluteA = fromA + mismatch;
         int absoluteB = fromB + mismatch;
         System.out.println(
-            "Khác tại a[" + absoluteA + "] và b[" + absoluteB + "]"
+            "Differ at a[" + absoluteA + "] and b[" + absoluteB + "]"
         );
     } else if (lengthA > lengthB) {
         System.out.println(
-            "Đoạn A còn phần tử tại a[" + (fromA + mismatch) + "]"
+            "Slice A has remaining element at a[" + (fromA + mismatch) + "]"
         );
     } else {
         System.out.println(
-            "Đoạn B còn phần tử tại b[" + (fromB + mismatch) + "]"
+            "Slice B has remaining element at b[" + (fromB + mismatch) + "]"
         );
     }
 }
 ~~~
 
-Khi dùng range overload, mismatch trả về chỉ số tương đối tính từ đầu đoạn. Muốn tìm chỉ số trong mảng gốc, cộng kết quả với `fromIndex` tương ứng.
+When using range overloads, `mismatch` returns a relative index counted from the start of the slice. To find the index in the original array, add the result to the corresponding `fromIndex`.
 
-Nếu hai đoạn có phần chung giống nhau nhưng độ dài khác nhau, mismatch trả về độ dài của đoạn ngắn hơn. Giá trị đó không chỉ ra một phần tử khác ở cả hai phía; nó cho biết điểm mà một đoạn kết thúc sớm hơn. Vì vậy, cần so sánh độ dài hai đoạn khi diễn giải mismatch.
+If the two slices share an identical common part but have different lengths, `mismatch` returns the length of the shorter slice. That value does not point to a differing element on both sides; it indicates the point where one slice ended earlier. Therefore, compare the lengths of both slices when interpreting `mismatch`.
 
-### Dùng compare sau mismatch
+### Using compare After mismatch
 
-Khi hai vùng khác nhau, compare cho biết vùng nào đứng trước theo thứ tự từ điển. Mismatch cho biết điểm khác đầu tiên:
+When two regions differ, `compare` tells you which region comes first in lexicographical order. `mismatch` tells you the first differing point:
 
 ~~~java
 int order = Arrays.compare(a, fromA, toA, b, fromB, toB);
 int mismatch = Arrays.mismatch(a, fromA, toA, b, fromB, toB);
 
 if (order == 0) {
-    System.out.println("Hai vùng tương đương theo thứ tự so sánh");
+    System.out.println("The two regions are equivalent in comparison order");
 } else {
     System.out.println(
-        "Vùng A " + (order < 0 ? "đứng trước" : "đứng sau")
-        + " vùng B; điểm khác tương đối=" + mismatch
+        "Region A " + (order < 0 ? "comes before" : "comes after")
+        + " region B; relative differing index=" + mismatch
     );
 }
 ~~~
 
-Nếu chỉ cần xác định có bằng nhau hay không, không cần gọi cả ba API. Chỉ gọi thêm mismatch hoặc compare khi kết quả đó thực sự cần cho chẩn đoán hay quyết định tiếp theo.
+If you only need to determine whether they are equal, there is no need to call all three APIs. Call `mismatch` or `compare` additionally only when that result is actually needed for diagnostics or subsequent decisions.
 
-## 5. So sánh dữ liệu byte: equality, vị trí khác và thứ tự unsigned
+## 5. Comparing Byte Data: Equality, Differing Position, and Unsigned Order
 
-Trong dữ liệu nhị phân, một byte Java có dấu nhưng nội dung thường được hiểu theo miền unsigned 0 đến 255. Khi cần so sánh thứ tự byte theo cách đó, dùng `Arrays.compareUnsigned`.
+In binary data, a Java `byte` is signed, yet its content is often interpreted in the unsigned range 0 to 255. When you need to compare byte ordering that way, use `Arrays.compareUnsigned`.
 
-Equality của byte không thay đổi theo cách diễn giải signed hay unsigned: cùng một mẫu bit vẫn là cùng một byte. Vì vậy có thể dùng `Arrays.equals` hoặc `Arrays.mismatch` để kiểm tra và tìm vị trí khác; dùng `compareUnsigned` khi cần thứ tự unsigned.
+Byte equality does not change under signed or unsigned interpretation: the same bit pattern is still the same byte. Therefore, you can use `Arrays.equals` or `Arrays.mismatch` to check equality and find the differing position; use `compareUnsigned` when unsigned ordering is needed.
 
 ~~~java
 byte[] expected = {(byte) 0x10, (byte) 0xFF, 0x20};
@@ -195,13 +195,13 @@ System.out.println(mismatch);         // 1
 System.out.println(unsignedOrder > 0); // true
 ~~~
 
-Ở vị trí 1, byte `0xFF` có giá trị unsigned 255, lớn hơn `0x01`. `compareUnsigned` phản ánh thứ tự đó, còn mismatch vẫn chỉ ra vị trí đầu tiên có mẫu byte khác nhau.
+At index 1, byte `0xFF` has an unsigned value of 255, which is greater than `0x01`. `compareUnsigned` reflects that order, while `mismatch` still points to the first position with a differing byte pattern.
 
-Với mảng primitive khác, dùng `compare` nếu ý nghĩa dữ liệu là số có dấu thông thường. Chỉ chọn `compareUnsigned` khi định dạng dữ liệu quy định cách diễn giải không dấu.
+For other primitive arrays, use `compare` if the data semantics are ordinary signed numbers. Choose `compareUnsigned` only when the data format specifies an unsigned interpretation.
 
-## 6. Dùng compare để sắp xếp các mảng
+## 6. Using compare to Sort Arrays
 
-`Arrays.compare` có thể làm Comparator cho các mảng cùng kiểu phần tử. Khi sắp xếp một danh sách các mảng, thứ tự từ điển so sánh phần tử đầu tiên, sau đó lần lượt các phần tử tiếp theo nếu phần đầu bằng nhau:
+`Arrays.compare` can serve as a `Comparator` for arrays of the same element type. When sorting a list of arrays, lexicographical ordering compares the first element, then subsequent elements sequentially if the beginnings match:
 
 ~~~java
 List<int[]> rows = new ArrayList<>();
@@ -213,16 +213,16 @@ rows.add(new int[] {1, 3, 0});
 rows.sort(Arrays::compare);
 ~~~
 
-Sau khi sắp xếp, thứ tự là:
+After sorting, the order is:
 
 1. `[1, 3]`
 2. `[1, 3, 0]`
 3. `[1, 9]`
 4. `[2, 5]`
 
-Hai mảng có cùng phần đầu sẽ được so sánh ở phần tử khác đầu tiên. Nếu một mảng là tiền tố của mảng kia, mảng ngắn hơn đứng trước.
+Two arrays sharing a common prefix are compared at their first differing element. If one array is a prefix of the other, the shorter array comes first.
 
-Với mảng đối tượng cần quy tắc riêng, truyền Comparator rõ ràng:
+For object arrays requiring custom rules, pass an explicit `Comparator`:
 
 ~~~java
 Comparator<String[]> byCaseInsensitiveOrder =
@@ -235,24 +235,24 @@ Comparator<String[]> byCaseInsensitiveOrder =
 rowsOfNames.sort(byCaseInsensitiveOrder);
 ~~~
 
-Không dùng thứ tự tự nhiên khi lớp phần tử không triển khai Comparable. Nếu kiểu dữ liệu không có thứ tự tự nhiên phù hợp, hãy cung cấp Comparator.
+Do not use natural ordering when the element class does not implement `Comparable`. If the data type lacks a suitable natural ordering, provide a `Comparator`.
 
-## 7. Null và biên phạm vi
+## 7. Null and Range Bounds
 
-Các API không có cùng hợp đồng xử lý null:
+The APIs do not share the same null-handling contract:
 
-- `Arrays.equals(null, null)` trả về true.
-- `Arrays.equals(null, nonNullArray)` trả về false.
-- `Arrays.compare` và `Arrays.mismatch` yêu cầu mảng khác null; truyền null gây NullPointerException.
-- Các overload theo đoạn cũng yêu cầu mảng hợp lệ và phạm vi nằm trong độ dài mảng.
+- `Arrays.equals(null, null)` returns true.
+- `Arrays.equals(null, nonNullArray)` returns false.
+- `Arrays.compare` and `Arrays.mismatch` require non-null arrays; passing null throws `NullPointerException`.
+- Range overloads also require valid arrays and ranges within array lengths.
 
-Với hai đoạn, `fromIndex` được tính vào, `toIndex` không được tính vào. Nếu `fromIndex > toIndex`, API ném IllegalArgumentException. Nếu chỉ số âm hoặc vượt quá độ dài mảng, API ném lỗi chỉ số ngoài phạm vi.
+For two slices, `fromIndex` is inclusive and `toIndex` is exclusive. If `fromIndex > toIndex`, the API throws `IllegalArgumentException`. If an index is negative or exceeds array length, the API throws an out-of-bounds index error.
 
-Nếu dữ liệu đầu vào có thể null, hãy quyết định rõ null có ý nghĩa là “không có mảng”, “mảng rỗng” hay dữ liệu không hợp lệ. Không tự thay null bằng mảng rỗng nếu nghiệp vụ cần phân biệt hai trạng thái.
+If input data can be null, decide clearly whether null means "no array", "empty array", or invalid data. Do not automatically replace null with an empty array if business logic needs to distinguish the two states.
 
-## 8. Ví dụ Java chạy được
+## 8. Runnable Java Example
 
-Ví dụ dưới đây thể hiện khác biệt giữa equality và thứ tự tự nhiên của BigDecimal, sau đó dùng Comparator thống nhất, chẩn đoán đoạn dữ liệu và so sánh byte unsigned.
+The example below demonstrates the difference between equality and natural ordering of `BigDecimal`, then uses a unified `Comparator`, diagnoses a data slice, and compares unsigned bytes.
 
 ~~~java
 import java.math.BigDecimal;
@@ -302,14 +302,14 @@ public class ArrayComparisonWorkflow {
 }
 ~~~
 
-Biên dịch và chạy với Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ~~~shell
 javac --release 17 -Xlint:all ArrayComparisonWorkflow.java
 java ArrayComparisonWorkflow
 ~~~
 
-Kết quả stdout chính xác:
+Exact stdout output:
 
 ~~~text
 natural equals=false
@@ -325,42 +325,42 @@ unsigned mismatch=0
 unsigned first greater=true
 ~~~
 
-Giải thích:
+Explanation:
 
-1. BigDecimal có scale khác nhau nên equals trả false. Thứ tự tự nhiên dùng compareTo, xem hai giá trị số là tương đương nên compare trả 0.
-2. mismatch không dùng compareTo tự nhiên ở overload không Comparator; nó phát hiện khác biệt theo equals tại vị trí 0.
-3. Khi truyền Comparator dùng compareTo, equals theo Comparator trả true và mismatch trả -1.
-4. Hai đoạn số nguyên bắt đầu ở chỉ số 1. Phần tử khác đầu nằm ở vị trí tương đối 2, tương ứng chỉ số tuyệt đối 3.
-5. Với byte, mẫu bit khác nhau tại chỉ số 0. compareUnsigned cho biết 255 lớn hơn 1.
+1. `BigDecimal` values have different scales, so `equals` returns false. Natural ordering uses `compareTo`, which treats the two numeric values as equivalent, so `compare` returns 0.
+2. `mismatch` does not use natural `compareTo` in the non-`Comparator` overload; it detects a difference by `equals` at index 0.
+3. When passing a `Comparator` that uses `compareTo`, `equals` with the `Comparator` returns true and `mismatch` returns -1.
+4. Both integer slices start at index 1. The first differing element is at relative index 2, corresponding to absolute index 3.
+5. With bytes, the bit patterns differ at index 0. `compareUnsigned` indicates 255 is greater than 1.
 
-## 9. Chọn quy trình phù hợp
+## 9. Choosing the Right Workflow
 
-| Yêu cầu | Quy trình |
+| Requirement | Workflow |
 |---|---|
-| Chỉ kiểm tra hai mảng bằng nhau | `Arrays.equals(a, b)` |
-| Kiểm tra rồi báo vị trí khác | `equals`, sau đó `mismatch` nếu cần |
-| Cần cả vị trí khác và thứ tự | `mismatch` và `compare` với cùng quy tắc phần tử |
-| So sánh hai vùng không tạo mảng con | Dùng range overload của cả ba API |
-| Mảng đối tượng có quy tắc equality riêng | Truyền cùng Comparator cho overload hỗ trợ Comparator |
-| Sắp xếp các mảng theo thứ tự từ điển | Dùng `Arrays.compare` làm Comparator |
-| So sánh byte theo miền unsigned | `Arrays.compareUnsigned`; dùng equals/mismatch cho mẫu bit |
-| Cần so sánh nội dung mảng lồng nhau | `Arrays.deepEquals` và `Arrays.deepHashCode` |
+| Only check whether two arrays are equal | `Arrays.equals(a, b)` |
+| Check and report differing position | `equals`, then `mismatch` if needed |
+| Need both differing position and order | `mismatch` and `compare` with the same element rules |
+| Compare two regions without creating subarrays | Use range overloads of all three APIs |
+| Object arrays with custom equality rules | Pass the same `Comparator` to overloads supporting `Comparator` |
+| Sort arrays in lexicographical order | Use `Arrays.compare` as a `Comparator` |
+| Compare bytes in unsigned range | `Arrays.compareUnsigned`; use `equals`/`mismatch` for bit patterns |
+| Need to compare nested array contents | `Arrays.deepEquals` and `Arrays.deepHashCode` |
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-- **Cho rằng compare bằng 0 luôn đồng nghĩa với equals true:** điều này có thể sai khi compareTo không nhất quán với equals, ví dụ BigDecimal khác scale.
-- **Dùng mismatch không Comparator sau khi equals dùng Comparator:** hai bước có thể áp dụng quy tắc tương đương khác nhau và báo kết quả không nhất quán với mục đích nghiệp vụ.
-- **Coi mismatch của range overload là chỉ số tuyệt đối:** kết quả là offset tương đối; cộng với fromIndex để lấy vị trí trong mảng gốc.
-- **Coi mismatch bằng độ dài đoạn ngắn hơn là phần tử khác:** trường hợp đó thường có nghĩa một đoạn kết thúc trước, trong khi phần chung giống nhau.
-- **Dựa vào giá trị chính xác -1 hoặc 1 của compare:** chỉ kiểm tra dấu âm, 0 hoặc dương.
-- **Dùng compare có dấu cho dữ liệu byte unsigned:** dùng compareUnsigned khi cần thứ tự 0 đến 255.
-- **Gọi cả equals, compare và mismatch trong mọi trường hợp:** chỉ gọi những phép tính cần cho kết quả hoặc thông báo lỗi.
-- **Tạo mảng con để so sánh một vùng:** range overload có thể xử lý trực tiếp hai đoạn và tránh cấp phát bản sao.
-- **Bỏ qua hợp đồng null và chỉ số:** xác thực dữ liệu và phạm vi trước khi gọi API nếu chúng đến từ nguồn không tin cậy.
+- **Assuming compare returning 0 always means equals is true:** this can be wrong when `compareTo` is inconsistent with `equals`, such as `BigDecimal` with different scales.
+- **Using mismatch without a Comparator after equals with a Comparator:** the two steps may apply different equivalence rules and report results inconsistent with business intent.
+- **Treating mismatch from a range overload as an absolute index:** the result is a relative offset; add `fromIndex` to get the position in the original array.
+- **Treating mismatch equal to the shorter slice length as a differing element:** that case typically means one slice ended earlier while the common part was identical.
+- **Relying on exact -1 or 1 values from compare:** check only whether the sign is negative, 0, or positive.
+- **Using signed compare for unsigned byte data:** use `compareUnsigned` when ordering from 0 to 255 is required.
+- **Calling equals, compare, and mismatch in every situation:** compute only what is needed for the result or error message.
+- **Creating subarrays to compare a region:** range overloads can process two slices directly and avoid allocating copies.
+- **Ignoring null and index contracts:** validate data and bounds before calling the API if they come from untrusted sources.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official References
 
-- [Arrays — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html): hợp đồng của equals, compare, mismatch, compareUnsigned và các overload nhận Comparator/phạm vi.
-- [Comparator — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html): quy tắc xây dựng thứ tự tùy chỉnh.
-- [BigDecimal — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html): khác biệt giữa equals và compareTo.
-- [Comparable — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Comparable.html): hợp đồng của thứ tự tự nhiên và yêu cầu nhất quán với equals.
+- [Arrays — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html): contracts of `equals`, `compare`, `mismatch`, `compareUnsigned`, and overloads taking `Comparator`/ranges.
+- [Comparator — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html): rules for building custom orderings.
+- [BigDecimal — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html): differences between `equals` and `compareTo`.
+- [Comparable — Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Comparable.html): contract of natural ordering and requirement for consistency with `equals`.

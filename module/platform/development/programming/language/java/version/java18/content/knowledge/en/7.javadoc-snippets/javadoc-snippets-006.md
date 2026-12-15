@@ -1,26 +1,26 @@
-# Xử lý thụt lề và khoảng trắng ngẫu nhiên để đoạn mã hiển thị đúng
+# Handling Indentation and Incidental Whitespace for Clean Code Display
 
-## 1. Mục tiêu
+## 1. Objectives
 
-JEP 413 bổ sung thẻ `{@snippet ...}` cho Javadoc từ **JDK 18**. Tính năng này vẫn được hỗ trợ trên JDK hiện đại, giúp trình bày ví dụ mã có cấu trúc trong tài liệu API. Khi dùng inline snippet, đoạn mã có thể bị thụt vào quá sâu, mất lề cần thiết hoặc xuất hiện khác với cách nhìn trong file nguồn.
+JEP 413 added the `{@snippet ...}` tag to Javadoc starting in **JDK 18**. This feature remains supported in modern JDKs, helping present structured code examples in API documentation. When using an inline snippet, code can end up indented too deeply, lose necessary indentation, or look different from how it appears in the source file.
 
-Javadoc xử lý phần thân inline snippet theo quy tắc tương tự `String.stripIndent()`. Hiểu quy tắc này giúp giữ cấu trúc block Java, điều khiển mức thụt lề hiển thị và tránh dựa vào những dấu cách vô hình ở cuối dòng.
+Javadoc processes an inline snippet body using rules equivalent to `String.stripIndent()`. Understanding this rule helps preserve Java block structure, control displayed indentation, and avoid relying on invisible trailing spaces.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định chính xác phần nội dung được lấy từ inline snippet.
-- Giải thích cách tính mức thụt lề tối thiểu.
-- Điều khiển lề hiển thị bằng vị trí dấu `}` cuối cùng.
-- Nhận biết ảnh hưởng của dòng trống, trailing whitespace, tab và dấu sao đầu dòng.
-- Chọn cách trình bày rõ ràng khi khoảng trắng là một phần có ý nghĩa của dữ liệu.
+- Identify the exact content extracted from an inline snippet.
+- Explain how minimum indentation is calculated.
+- Control displayed left margin using the position of the final `}`.
+- Recognize the impact of blank lines, trailing whitespace, tabs, and leading asterisks.
+- Choose clear ways to present whitespace when whitespace is a meaningful part of data.
 
-## 2. Phần nào được tính là nội dung snippet?
+## 2. What Counts as Snippet Content?
 
-Với inline snippet, nội dung được lấy từ **dòng mới đầu tiên sau dấu hai chấm** đến dấu ngoặc nhọn phải đóng thẻ.
+For an inline snippet, content is taken from the **first newline after the colon** up to the right curly brace closing the tag.
 
 ~~~java
 /**
- * Ví dụ:
+ * Example:
  *
  * {@snippet :
  *     int quantity = 3;
@@ -30,22 +30,22 @@ Với inline snippet, nội dung được lấy từ **dòng mới đầu tiên 
  */
 ~~~
 
-Javadoc loại bỏ phần thụt lề ngẫu nhiên trong nội dung theo quy tắc của `String.stripIndent()`. Phần thụt lề của dòng mở thẻ không tự động quyết định lề của mã hiển thị.
+Javadoc strips incidental indentation from the content according to the rules of `String.stripIndent()`. The indentation of the tag-opening line does not automatically dictate the margin of the displayed code.
 
-Dấu `}` cuối cùng cũng có **vị trí thụt lề**. Khoảng trắng đứng trước dấu này tạo thành dòng cuối của phần nội dung và có thể tham gia xác định mức thụt lề bị loại bỏ. Vì vậy, di chuyển dấu đóng thẻ có thể làm thay đổi cách mã xuất hiện trên trang tài liệu.
+The final `}` also has an **indentation position**. Whitespace preceding this brace forms the last line of the content and can participate in determining how much indentation is stripped. Therefore, moving the tag's closing brace can change how the code looks on the documentation page.
 
-## 3. Quy tắc stripIndent
+## 3. The stripIndent Rule
 
-`String.stripIndent()` loại bỏ phần thụt lề chung của một khối văn bản nhiều dòng. Javadoc áp dụng cùng cách xử lý cho nội dung inline snippet.
+`String.stripIndent()` removes common indentation from a multi-line block of text. Javadoc applies the same processing to inline snippet content.
 
-Có thể hiểu quy trình qua bốn bước:
+You can understand the process in four steps:
 
-1. Với mỗi dòng không trống, đếm số ký tự khoảng trắng ở đầu dòng.
-2. Tìm số nhỏ nhất trong các mức thụt lề đó. Dòng cuối cùng cũng được tính nếu nó là dòng trống chỉ chứa khoảng trắng.
-3. Loại bỏ số ký tự khoảng trắng tối thiểu khỏi đầu mỗi dòng không trống; đồng thời loại bỏ khoảng trắng ở cuối các dòng không trống.
-4. Dòng trống được chuyển thành dòng rỗng; các dòng được nối lại bằng ký tự xuống dòng LF.
+1. For each non-blank line, count the number of leading whitespace characters.
+2. Find the smallest count among those indentation levels. The last line is also counted even if it is a blank line containing only whitespace.
+3. Strip that minimum number of whitespace characters from the start of every non-blank line; also strip trailing whitespace from non-blank lines.
+4. Blank lines become empty lines; lines are joined with LF newline characters.
 
-Ký hiệu `·` dưới đây đại diện cho một dấu cách. Các dấu chấm chỉ dùng để minh họa, không phải ký tự trong mã nguồn.
+The symbol `·` below represents a single space. The dots are only for illustration, not characters in source code.
 
 ~~~text
 ····int count = 2;
@@ -55,7 +55,7 @@ Ký hiệu `·` dưới đây đại diện cho một dấu cách. Các dấu ch
 ····
 ~~~
 
-Mức thụt lề nhỏ nhất của các dòng có nội dung là bốn dấu cách. Dòng cuối cũng có bốn dấu cách, nên mức chung được loại bỏ là bốn. Kết quả:
+The minimum indentation of the content lines is four spaces. The last line also has four spaces, so the common indentation stripped is four. Result:
 
 ~~~text
 int count = 2;
@@ -64,17 +64,17 @@ if (count > 0) {
 }
 ~~~
 
-Thụt lề tương đối bên trong block vẫn được giữ lại. Javadoc bỏ phần lề chung, không làm phẳng cấu trúc mã.
+Relative indentation inside the block is preserved. Javadoc removes the shared margin, without flattening code structure.
 
-### Dòng trống
+### Blank Lines
 
-Dòng trống ở giữa snippet trở thành dòng rỗng sau xử lý. Tuy nhiên, **dòng cuối trống** có vai trò đặc biệt: số khoảng trắng trước dấu đóng thẻ có thể tham gia xác định mức thụt lề tối thiểu.
+Blank lines in the middle of a snippet become empty lines after processing. However, a **blank final line** plays a special role: the amount of whitespace before the tag's closing brace can affect the minimum indentation calculated.
 
-Do đó, dòng trống ở giữa không giữ các dấu cách căn lề, còn vị trí của dấu `}` cuối cùng có thể làm thay đổi mức lề bị loại bỏ.
+Thus, intermediate blank lines do not preserve alignment spaces, while the position of the final `}` can change how much margin is stripped.
 
-## 4. Điều khiển lề bằng dấu đóng cuối
+## 4. Controlling Margin with the Final Closing Brace
 
-Giả sử các dòng mã được thụt vào ba dấu cách so với dấu mở thẻ. Nếu dấu đóng thẻ ở cột đầu tiên:
+Suppose code lines are indented three spaces relative to the tag opener. If the tag closing brace is in the first column:
 
 ~~~java
 {@snippet :
@@ -84,9 +84,9 @@ Giả sử các dòng mã được thụt vào ba dấu cách so với dấu m�
 }
 ~~~
 
-Dòng cuối cùng có mức thụt lề bằng không. Mức thụt lề chung có thể bị giữ ở 0, vì vậy phần mã hiển thị vẫn còn ba dấu cách ở đầu mỗi dòng.
+The last line has zero indentation. The common indentation may stay at 0, so the displayed code still retains three leading spaces on every line.
 
-Nếu di chuyển dấu `}` cuối vào cùng mức lề với các dòng mã:
+If you move the final `}` to align with the code lines:
 
 ~~~java
 {@snippet :
@@ -96,7 +96,7 @@ Nếu di chuyển dấu `}` cuối vào cùng mức lề với các dòng mã:
    }
 ~~~
 
-Dòng cuối trống có ba dấu cách. Mức thụt lề chung lúc này là ba, nên Javadoc loại bỏ ba dấu cách đầu của các dòng mã. Kết quả bắt đầu sát lề trái:
+The blank final line now has three spaces. The common indentation is three, so Javadoc strips three leading spaces from the code lines. The result starts flush left:
 
 ~~~text
 int value = 10;
@@ -104,21 +104,21 @@ int doubled = value * 2;
 System.out.println(doubled);
 ~~~
 
-| Vị trí dấu đóng cuối | Kết quả thường thấy |
+| Position of Final Closing Brace | Typical Result |
 | --- | --- |
-| Ở cột đầu tiên | Giữ lại phần lề đang có của mã snippet. |
-| Cùng mức lề với dòng mã ít thụt nhất | Loại bỏ phần lề chung, mã bắt đầu sát lề trái. |
-| Thụt vào sâu hơn mức lề tối thiểu của mã | Không loại bỏ nhiều hơn mức lề tối thiểu của các dòng có nội dung. |
+| In the first column | Retains the existing indentation of the snippet code. |
+| Aligned with the least-indented code line | Strips the common margin; code starts flush left. |
+| Indented deeper than the code's minimum margin | Strips no more than the minimum indentation of the non-blank lines. |
 
-Hãy căn dấu đóng theo kết quả mong muốn rồi kiểm tra HTML sinh ra. Formatter hoặc người chỉnh sửa thay đổi lề của dấu `}` có thể làm thay đổi cách hiển thị dù câu lệnh Java không đổi.
+Align the closing brace according to your desired output and inspect the generated HTML. Formatters or editors changing the indentation of `}` can alter how the snippet displays even though the Java statements remain unchanged.
 
-## 5. Khoảng trắng sau dấu sao của Javadoc comment
+## 5. Whitespace After the Asterisk of a Javadoc Comment
 
-Trong traditional documentation comment, các dòng thường có dạng:
+In traditional documentation comments, lines typically look like:
 
 ~~~java
 /**
- * Mô tả API.
+ * API description.
  *
  * {@snippet :
  *     int value = 10;
@@ -127,22 +127,22 @@ Trong traditional documentation comment, các dòng thường có dạng:
  */
 ~~~
 
-Javadoc loại bỏ phần trang trí đầu dòng gồm khoảng trắng đứng trước dấu sao và dấu `*` đầu dòng. **Khoảng trắng sau dấu sao không tự động bị xóa**; chúng được giữ lại trong văn bản đã xử lý của comment. Sau đó, nội dung inline snippet tiếp tục được xử lý theo quy tắc `stripIndent()`.
+Javadoc strips the leading line decoration consisting of whitespace before the asterisk and the leading `*` itself. **Whitespace after the asterisk is not automatically deleted**; it remains in the processed comment text. Then, inline snippet content undergoes `stripIndent()` processing.
 
-Ví dụ, dòng có dạng ` *     int value = 10;` có một dấu cách sau dấu sao comment, rồi mới đến phần thụt lề mà tác giả chủ động đặt cho mã. Khoảng trắng chung này có thể được loại bỏ khi Javadoc tính mức thụt lề tối thiểu.
+For instance, a line like ` *     int value = 10;` has one space after the comment asterisk, followed by the indentation the author intentionally added for the code. This shared whitespace can be stripped when Javadoc computes the minimum indentation.
 
-Để tránh nhầm lẫn:
+To avoid confusion:
 
-- Giữ một dấu cách chuẩn sau dấu sao comment để source dễ đọc.
-- Dùng các dấu cách bổ sung nhất quán để căn lề mã.
-- Đặt dấu đóng thẻ ở vị trí phản ánh mức lề muốn giữ.
-- Xem mã thực tế trong trang HTML, không chỉ nhìn source editor.
+- Keep one standard space after the comment asterisk so the source stays readable.
+- Use consistent additional spaces to indent the code.
+- Place the tag closing brace at the position reflecting the margin you want to keep.
+- Inspect the actual code on the HTML page, not only in the source editor.
 
-## 6. Tab và dấu cách
+## 6. Tabs and Spaces
 
-`stripIndent()` đếm khoảng trắng theo **số ký tự**, không theo độ rộng hiển thị trong editor. Một dấu tab được tính là một ký tự khoảng trắng, tương tự một dấu cách. Nó không tự động mở rộng tab thành bốn hoặc tám dấu cách trước khi tính.
+`stripIndent()` counts whitespace by **character count**, not by visual display width in an editor. A tab character counts as one whitespace character, just like a single space. It does not automatically expand tabs into four or eight spaces before counting.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 ····String first = "A";
@@ -150,17 +150,17 @@ Ví dụ minh họa:
 ········System.out.println(first + second);
 ~~~
 
-Trong đó `·` biểu thị một dấu cách và `⇥` biểu thị một ký tự tab duy nhất.
+Where `·` denotes a space and `⇥` denotes a single tab character.
 
-Editor có thể hiển thị tab rộng bằng nhiều dấu cách, nhưng thuật toán không tính theo số cột nhìn thấy. Khi trộn tab với space, mức thụt lề tối thiểu có thể khác điều mắt người dự đoán và tạo kết quả lệch giữa các dòng.
+An editor may display a tab as wide as several spaces, but the algorithm does not count visual columns. When mixing tabs and spaces, the minimum indentation can differ from what the human eye expects, producing misaligned lines.
 
-**Khuyến nghị:** dùng dấu cách nhất quán trong nội dung snippet, đặc biệt với các block Java lồng nhau. Nếu dự án dùng tab cho mã nguồn, hãy kiểm tra HTML sau khi Javadoc sinh tài liệu.
+**Recommendation:** use spaces consistently inside snippet content, especially with nested Java blocks. If a project uses tabs in source files, inspect the HTML after Javadoc generates the documentation.
 
-## 7. Khoảng trắng cuối dòng
+## 7. Trailing Whitespace
 
-`stripIndent()` loại bỏ khoảng trắng cuối các dòng không trống. Dòng trống được thay bằng chuỗi rỗng. Vì vậy, trailing whitespace trong inline snippet không phải cách đáng tin cậy để biểu diễn dữ liệu có ý nghĩa.
+`stripIndent()` removes trailing whitespace from non-blank lines. Blank lines are replaced with empty strings. Therefore, trailing whitespace in an inline snippet is not a reliable way to represent meaningful data.
 
-Ký hiệu `·` đại diện dấu cách:
+`·` represents a space:
 
 ~~~text
 String label = "ready";··
@@ -169,31 +169,31 @@ String state = "open";
 System.out.println(label);
 ~~~
 
-Sau khi xử lý, khoảng trắng cuối dòng thứ nhất và dòng trống chỉ chứa khoảng trắng không còn được giữ như dữ liệu hiển thị. Nếu ví dụ cần thể hiện giá trị có khoảng trắng cuối, hãy biểu diễn rõ ràng bằng mã:
+After processing, the trailing spaces on the first line and the whitespace-only blank line are no longer preserved as visible data. If an example needs to show a value with trailing whitespace, express it explicitly in code:
 
 ~~~java
 String label = "ready ";
 System.out.println("[" + label + "]");
 ~~~
 
-Đối với cấu hình hoặc dữ liệu văn bản mà khoảng trắng cuối dòng có ý nghĩa, nên đặt nội dung trong tệp external phù hợp và xem HTML kết quả. Nếu mục đích là dạy về khoảng trắng, dùng ký hiệu hiển thị như `·` hoặc `<space>` sẽ rõ ràng hơn dấu cách vô hình ở cuối dòng.
+For configuration or text data where trailing whitespace on a line is significant, place the content in a suitable external file and verify the resulting HTML. If the goal is to teach about whitespace, visible markers like `·` or `<space>` are clearer than invisible spaces at the end of a line.
 
-## 8. Ví dụ tổng hợp
+## 8. Complete Example
 
-Giả sử API chuẩn hóa tên trạng thái và trả về chuỗi chữ hoa. Tài liệu muốn hiển thị một ví dụ có block kiểm tra:
+Suppose an API normalizes status names and returns an uppercase string. The documentation wants to show an example with a check block:
 
 ~~~java
 package example;
 
-/** Chuẩn hóa tên trạng thái. */
+/** Normalizes status names. */
 public final class StatusNames {
     private StatusNames() {
     }
 
     /**
-     * Chuyển tên trạng thái thành chữ hoa.
+     * Converts a status name to uppercase.
      *
-     * <p>Ví dụ:
+     * <p>Example:
      *
      * {@snippet id="normalize-status" lang="java" :
      * String result = StatusNames.normalize(" ready ");
@@ -202,9 +202,9 @@ public final class StatusNames {
      * }
      *     }
      *
-     * @param value tên trạng thái không null hoặc chỉ chứa khoảng trắng
-     * @return tên đã loại khoảng trắng hai đầu và chuyển thành chữ hoa
-     * @throws IllegalArgumentException nếu value null hoặc chỉ chứa khoảng trắng
+     * @param value status name; must not be null or blank
+     * @return trimmed status name converted to uppercase
+     * @throws IllegalArgumentException if value is null or blank
      */
     public static String normalize(String value) {
         if (value == null || value.isBlank()) {
@@ -215,52 +215,52 @@ public final class StatusNames {
 }
 ~~~
 
-Dấu đóng snippet được đặt sâu hơn phần lề của các câu lệnh để dòng cuối trống có thể loại bỏ phần thụt lề chung. Phần lề bên trong block `if` vẫn được giữ tương đối.
+The snippet closing brace is placed deeper than the margin of the statements so that the blank final line allows stripping the common indentation. Relative indentation inside the `if` block is preserved.
 
-Lời mô tả và các thẻ `@param`, `@return`, `@throws` vẫn xác định hợp đồng API. Snippet chỉ minh họa cách gọi và kiểm tra kết quả. Javadoc **không biên dịch hoặc chạy inline snippet**; nếu ví dụ có kết quả kỳ vọng, hãy kiểm thử riêng trên JDK dự án sử dụng.
+The prose description and `@param`, `@return`, and `@throws` tags still define the API contract. The snippet merely illustrates how to call and check the result. Javadoc **does not compile or run inline snippets**; if an example shows an expected result, test it separately on the project's JDK.
 
-Có thể tạo tài liệu bằng JDK 18 trở lên:
+Documentation can be generated with JDK 18 or later:
 
 ~~~sh
 javadoc -encoding UTF-8 -d build/docs src/main/java/example/StatusNames.java
 ~~~
 
-Sau khi chạy, mở trang tài liệu của `StatusNames` và quan sát:
+After running, open the `StatusNames` documentation page and check:
 
-- Mã có bắt đầu ở lề trái như mong muốn không?
-- Các câu lệnh bên trong block `if` có còn thụt vào không?
-- Có dòng trống thừa hoặc khoảng trắng cuối dòng không?
-- Nút sao chép snippet có sao chép đúng đoạn mã mong đợi không?
+- Does the code start at the left margin as intended?
+- Are the statements inside the `if` block still indented?
+- Are there any unwanted blank lines or trailing spaces?
+- Does the snippet copy button copy the exact expected code?
 
-Nếu kết quả chưa đúng, điều chỉnh dấu `}` cuối cùng hoặc chuẩn hóa space/tab rồi chạy lại Javadoc.
+If the output is not right, adjust the final `}` or standardize spaces/tabs and re-run Javadoc.
 
-## 9. Quy trình xử lý khoảng trắng
+## 9. Whitespace Handling Workflow
 
-1. **Xác định ranh giới snippet:** tìm dấu hai chấm mở đầu và dấu `}` đóng thẻ.
-2. **Kiểm tra comment bao ngoài:** xác định dấu sao đầu dòng và khoảng trắng còn lại sau chúng.
-3. **Dùng space nhất quán:** tránh trộn tab và dấu cách trong cùng một khối.
-4. **Tìm dòng ít thụt lề nhất:** đây là cơ sở tính phần lề chung bị loại bỏ.
-5. **Kiểm tra dòng cuối:** khoảng trắng trước dấu `}` cuối cùng có thể ảnh hưởng mức thụt lề tối thiểu.
-6. **Loại bỏ trailing whitespace không cần thiết:** đừng dùng dấu cách cuối dòng để truyền đạt dữ liệu.
-7. **Sinh Javadoc:** xem HTML thực tế và kiểm tra cả bố cục lẫn nội dung khi sao chép.
-8. **Kiểm thử ví dụ:** biên dịch/chạy mã hoặc chuyển external snippet vào unit test nếu cần kiểm chứng hành vi.
+1. **Identify snippet boundaries:** find the opening colon and the closing `}` brace.
+2. **Check the enclosing comment:** identify leading asterisks and any whitespace remaining after them.
+3. **Use spaces consistently:** avoid mixing tabs and spaces within the same block.
+4. **Find the least-indented line:** this determines the base common margin stripped.
+5. **Check the last line:** whitespace before the final `}` can affect the minimum indentation.
+6. **Remove unnecessary trailing whitespace:** do not use end-of-line spaces to convey data.
+7. **Generate Javadoc:** inspect the actual HTML and check both layout and copied text.
+8. **Test the example:** compile/run the code or put an external snippet under unit tests if behavior needs verification.
 
-### Các lỗi thường gặp
+### Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Mã vẫn thụt vào dù đã căn lề. | Dấu `}` cuối ở cột đầu tiên, khiến mức lề chung là 0. | Di chuyển dấu đóng vào mức lề muốn loại bỏ. |
-| Mã bị dồn sát lề trái. | Dòng cuối hoặc các dòng ít thụt lề làm mức loại bỏ lớn hơn dự định. | Kiểm tra toàn bộ các dòng, đặc biệt dấu đóng cuối. |
-| Block lồng nhau bị lệch. | Các dòng dùng tab và space không đồng nhất. | Chuẩn hóa thành space và sinh lại Javadoc. |
-| Dòng trống mất khoảng trắng. | Dòng trống được stripIndent chuyển thành rỗng. | Dùng ký hiệu hiển thị nếu khoảng trắng là dữ liệu cần giải thích. |
-| Khoảng trắng cuối dòng biến mất. | stripIndent loại bỏ trailing whitespace của dòng không trống. | Biểu diễn khoảng trắng bằng literal/escape rõ ràng. |
-| Chỉnh sửa dấu sao comment làm lề snippet đổi. | Khoảng trắng sau dấu sao vẫn là một phần nội dung trước bước stripIndent. | Giữ cách viết comment nhất quán và kiểm tra HTML. |
+| Code stays indented despite alignment. | Final `}` is in the first column, making common indentation 0. | Move the closing brace to the indentation level you want stripped. |
+| Code is pushed all the way to the left margin. | The last line or least-indented lines caused more stripping than intended. | Inspect all lines, especially the final closing brace. |
+| Nested blocks are misaligned. | Lines mix tabs and spaces inconsistently. | Normalize to spaces and regenerate Javadoc. |
+| Blank lines lose whitespace. | Blank lines are turned into empty lines by `stripIndent`. | Use visible markers if whitespace is data to explain. |
+| Trailing whitespace disappears. | `stripIndent` strips trailing whitespace from non-blank lines. | Express whitespace explicitly with literals or escapes. |
+| Editing comment asterisks shifts snippet indentation. | Whitespace after the asterisk remains part of content before `stripIndent`. | Keep comment formatting consistent and inspect HTML. |
 
-## 10. Bài tập thực hành
+## 10. Hands-On Practice
 
-### Bài tập 1: Dự đoán kết quả
+### Exercise 1: Predict the Output
 
-Cho snippet:
+Given the snippet:
 
 ~~~text
 {@snippet :
@@ -271,33 +271,32 @@ Cho snippet:
 }
 ~~~
 
-Trong đó `·` là dấu cách. Hãy dự đoán số dấu cách còn lại ở đầu dòng sau khi xử lý. Giải thích vai trò của dòng cuối cùng có mức lề 0.
+Where `·` is a space. Predict how many leading spaces remain on each line after processing. Explain the role of the last line having indentation 0.
 
-### Bài tập 2: Điều chỉnh dấu đóng
+### Exercise 2: Adjust the Closing Brace
 
-Chuyển dấu `}` cuối cùng vào cùng mức lề bốn dấu cách của dòng mã đầu tiên. Dự đoán kết quả sau khi stripIndent rồi mở HTML Javadoc để xác nhận.
+Move the final `}` to align at four spaces matching the first code line. Predict the output after `stripIndent`, then open the Javadoc HTML to confirm.
 
-### Bài tập 3: Nhận diện tab và space
+### Exercise 3: Spot Tabs vs. Spaces
 
-Dòng thứ nhất có bốn dấu cách, dòng thứ hai có một tab. Vì thuật toán đếm mỗi ký tự khoảng trắng là một, mức thụt lề tối thiểu của hai dòng là bao nhiêu? Vì sao editor có thể khiến bạn nghĩ kết quả phải khác?
+Line one has four spaces; line two has one tab. Since the algorithm counts every whitespace character as one, what is the minimum indentation of the two lines? Why might an editor lead you to expect a different result?
 
-### Bài tập 4: Khoảng trắng cuối dòng
+### Exercise 4: Trailing Whitespace
 
-Viết snippet hiển thị chuỗi có một dấu cách cuối bằng literal `"ready "`. So sánh với việc đặt một dấu cách vật lý ở cuối dòng mã nguồn. Giải thích vì sao cách thứ nhất rõ ràng và ổn định hơn.
+Write a snippet displaying a string with one trailing space using the literal `"ready "`. Compare that with placing a physical space at the end of a source line. Explain why the first approach is clearer and more reliable.
 
-**Tự kiểm:** giải thích được stripIndent; xác định vai trò của dấu đóng cuối; phân biệt khoảng trắng sau dấu sao comment với dấu sao trang trí; không trộn tab/space; không dựa vào trailing whitespace để biểu diễn dữ liệu; đã kiểm tra HTML Javadoc.
+**Self-check:** can explain `stripIndent`; identify the role of the final closing brace; distinguish whitespace after comment asterisks from decorative asterisks; avoid mixing tabs/spaces; avoid relying on trailing whitespace to convey data; verified Javadoc HTML.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **Inline snippet dùng quy tắc tương tự `String.stripIndent()`.** Phần thụt lề chung bị loại bỏ, khoảng trắng cuối dòng bị xóa và dòng trống trở thành rỗng.
-- **Dấu ngoặc đóng cuối cùng tham gia điều khiển lề.** Khoảng trắng trước nó có thể quyết định mức thụt lề tối thiểu bị loại bỏ.
-- **Tab được tính là một ký tự khoảng trắng**, không tự mở rộng theo số cột của editor; trộn tab và space dễ tạo kết quả bất ngờ.
-- **Khoảng trắng sau dấu sao của traditional comment vẫn được giữ** trước khi áp dụng quy tắc stripIndent cho snippet.
-- **Kiểm tra HTML sinh ra là bước cần thiết.** Cách nhìn trong source editor không luôn giống nội dung snippet sau xử lý.
+- **Inline snippets follow rules equivalent to `String.stripIndent()`.** Common indentation is stripped, trailing whitespace is removed, and blank lines become empty.
+- **The final closing brace participates in controlling margins.** Whitespace before it can determine the minimum indentation removed.
+- **A tab counts as one whitespace character**, not expanded by editor column width; mixing tabs and spaces easily produces unexpected alignment.
+- **Whitespace after the asterisk of a traditional comment is preserved** before applying `stripIndent` rules to the snippet.
+- **Inspecting generated HTML is essential.** How code looks in a source editor does not always match the processed snippet content.
 
-## Tài liệu chính thống
+## Official References
 
-- [Oracle – JDK 26 Javadoc Snippets Guide, mục Indentation](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
+- [Oracle – JDK 26 Javadoc Snippets Guide, Indentation section](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
 - [Oracle – Java SE 26 String.stripIndent() API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html#stripIndent()).
-- [Oracle – JDK 26 Documentation Comment Specification, Traditional Documentation Comments và snippet](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).
-
+- [Oracle – JDK 26 Documentation Comment Specification, Traditional Documentation Comments and snippet](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).

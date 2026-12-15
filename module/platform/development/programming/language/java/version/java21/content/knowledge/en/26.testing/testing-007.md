@@ -1,29 +1,29 @@
-# Kiểm thử timeout, cancellation, interruption và cleanup
+# Testing Timeouts, Cancellation, Interruption, and Cleanup
 
-Các tác vụ bất đồng bộ và xử lý đồng thời cần có hành vi xác định khi hết thời gian chờ, khi caller hủy công việc hoặc khi thread nhận interrupt. Một bài test tốt phải xác minh cả kết quả quan sát được lẫn việc tài nguyên được giải phóng: task có dừng hay không, executor có kết thúc không, khóa hoặc kết nối có được nhả không và trạng thái interrupt có được giữ đúng không.
+Asynchronous tasks and concurrent operations must behave deterministically when timeouts expire, when callers cancel work, or when threads receive interrupts. A solid test must verify both observable outcomes and resource release: whether the task stops, whether the executor terminates, whether locks or connections are released, and whether the interrupt status is preserved properly.
 
-Trong Java 21, có thể kiểm thử những hành vi này bằng JUnit Jupiter, `Future`, `ExecutorService`, `CountDownLatch`, `Thread`, `CompletableFuture` và các API timeout của thư viện I/O. Nguyên tắc quan trọng là tạo đồng bộ xác định bằng latch hoặc barrier, đặt giới hạn chờ cho chính bài test và luôn có cleanup ngay cả khi assertion thất bại.
+In Java 21, you can test these behaviors using JUnit Jupiter, `Future`, `ExecutorService`, `CountDownLatch`, `Thread`, `CompletableFuture`, and timeout APIs from I/O libraries. The key principle is establishing deterministic synchronization with latches or barriers, bounding waits for the test itself, and always running cleanup even when assertions fail.
 
-## 1. Phân biệt timeout, cancellation và interruption
+## 1. Distinguishing Timeout, Cancellation, and Interruption
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Điều cần kiểm thử |
+| Concept | Meaning | What to test |
 |---|---|---|
-| Timeout | Một thao tác hoặc caller đã chờ quá thời gian cho phép | API trả hoặc ném kết quả timeout đúng thời điểm |
-| Cancellation | Có yêu cầu hủy một task hoặc computation | Task nhận yêu cầu hủy và kết thúc nếu có thể |
-| Interruption | Một thread được yêu cầu dừng chờ hoặc phản hồi việc hủy qua interrupt flag | Code phản hồi interrupt đúng hợp đồng |
-| Cleanup | Giải phóng tài nguyên và trạng thái sau khi thành công, lỗi, timeout hoặc cancel | Tài nguyên được đóng/nhả đúng một lần và không để task mồ côi |
+| Timeout | An operation or caller waited beyond the allowed duration | API returns or throws a timeout result on time |
+| Cancellation | A request was made to cancel a task or computation | The task receives the cancel request and terminates if possible |
+| Interruption | A thread is asked to stop waiting or respond to cancellation via the interrupt flag | Code responds to interruption per contract |
+| Cleanup | Releasing resources and state after success, error, timeout, or cancel | Resources are closed/released exactly once with no orphaned tasks |
 
-Ví dụ, `Future.get(timeout, unit)` ném `TimeoutException` khi caller chờ quá thời hạn. Việc đó không tự động hủy task. Nếu muốn yêu cầu task dừng, caller phải gọi `future.cancel(true)` hoặc sử dụng cơ chế cancellation riêng của tác vụ.
+For example, `Future.get(timeout, unit)` throws `TimeoutException` when the caller waits past the deadline. That does not automatically cancel the task. To request that the task stop, the caller must call `future.cancel(true)` or use the operation's dedicated cancellation mechanism.
 
-Tương tự, `cancel(true)` yêu cầu interrupt thread đang chạy task nếu implementation có thể làm điều đó. Interrupt không phải lệnh cưỡng chế kết thúc thread; task phải hợp tác và phản hồi.
+Similarly, `cancel(true)` requests interrupting the thread running the task if the implementation supports doing so. An interrupt is not a forced thread kill; the task must cooperate and respond.
 
-## 2. Kiểm thử timeout bằng Future.get
+## 2. Testing Timeout with Future.get
 
-`Future.get(timeout, unit)` cho phép giới hạn thời gian caller chờ kết quả. Khi hết thời gian, nó ném `TimeoutException`, nhưng task có thể vẫn đang chạy.
+`Future.get(timeout, unit)` lets the caller bound how long it waits for a result. When time expires, it throws `TimeoutException`, though the task may continue running.
 
-Ví dụ JUnit Jupiter kiểm tra timeout mà không giả định task tự dừng:
+JUnit Jupiter example testing timeout without assuming the task stops automatically:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -54,7 +54,7 @@ class FutureTimeoutTest {
                     () -> future.get(50, TimeUnit.MILLISECONDS)
             );
 
-            // Timeout của get không tự hủy task.
+            // A get timeout does not cancel the task automatically.
             assertFalse(future.isDone());
 
             release.countDown();
@@ -69,13 +69,13 @@ class FutureTimeoutTest {
 }
 ```
 
-Hai latch giúp test điều khiển thời điểm task bắt đầu và thời điểm task được phép hoàn tất. Test không cần dùng `Thread.sleep()` để phỏng đoán task đã chạy đến đâu.
+Two latches let the test control when the task starts and when it is permitted to finish. The test does not need `Thread.sleep()` to guess how far the task has progressed.
 
-Trong test thực tế, timeout 50 ms ở đây chỉ minh họa một khoảng chờ ngắn. Trên CI hoặc máy tải cao, nên chọn khoảng chờ đủ rộng để giảm flaky test, đồng thời luôn giữ một giới hạn tổng thể để test không treo vô hạn.
+In real tests, the 50 ms timeout here merely illustrates a short wait. On CI or heavily loaded machines, choose a wait long enough to reduce flaky tests while keeping an overall bound so tests never hang forever.
 
-## 3. Kiểm thử cancel(true) và task phản hồi interrupt
+## 3. Testing cancel(true) and Interrupt-Responsive Tasks
 
-Khi gọi `future.cancel(true)`, Future yêu cầu hủy task và gửi interrupt tới thread đang thực thi nếu task đã bắt đầu. Task phải phản hồi interrupt bằng cách thoát, ném lại `InterruptedException` hoặc chuyển tiếp tín hiệu hủy theo hợp đồng.
+Calling `future.cancel(true)` requests cancellation and sends an interrupt to the executing thread if the task has started. The task must respond to the interrupt by exiting, rethrowing `InterruptedException`, or propagating the cancellation signal according to contract.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -121,28 +121,28 @@ class FutureCancellationTest {
 }
 ```
 
-Test xác minh ba điều riêng biệt:
+The test verifies three separate facts:
 
-- Yêu cầu cancel được chấp nhận.
-- Task đi qua khối `finally`, nghĩa là cleanup của task đã chạy.
-- Future chuyển sang trạng thái cancelled và `get()` ném `CancellationException`.
+- The cancel request was accepted.
+- The task entered the `finally` block, meaning task cleanup ran.
+- The Future transitioned to cancelled state and `get()` throws `CancellationException`.
 
-Không nên chỉ kiểm tra `future.isCancelled()` rồi kết luận thread đã dừng. Trạng thái Future phản ánh trạng thái của Future; để kiểm tra tác vụ đã cleanup, cần một tín hiệu độc lập như latch hoặc trạng thái tài nguyên.
+Do not check only `future.isCancelled()` and conclude the thread stopped. Future state reflects the Future itself; to verify the task cleaned up, use an independent signal such as a latch or resource state.
 
-### 3.1. cancel(false) khác cancel(true)
+### 3.1. cancel(false) vs. cancel(true)
 
-- `cancel(false)` không yêu cầu interrupt thread đang chạy. Nếu task chưa bắt đầu, nó có thể bị ngăn không cho chạy; nếu đã chạy, task thường tiếp tục.
-- `cancel(true)` yêu cầu interrupt thread đang chạy nếu có thể.
-- Nếu task đã hoàn thành, `cancel` thường trả về `false` vì không còn gì để hủy.
-- Khi Future đã bị hủy, gọi `get()` ném `CancellationException`.
+- `cancel(false)` does not attempt to interrupt a running thread. If the task has not started, it may be prevented from running; if already running, it typically continues.
+- `cancel(true)` attempts to interrupt a running thread if possible.
+- If the task has already completed, `cancel` usually returns `false` because there is nothing left to cancel.
+- Once a Future is cancelled, calling `get()` throws `CancellationException`.
 
-Kết quả `cancel(true)` trả về `true` cho biết Future đã chuyển sang trạng thái cancelled; không phải bằng chứng rằng mọi side effect của task đã được thu hồi hoặc thread đã kết thúc ngay lập tức.
+A `true` return from `cancel(true)` indicates the Future transitioned to cancelled state; it is not proof that all task side effects were rolled back or that the thread stopped immediately.
 
-## 4. Kiểm thử code phản hồi InterruptedException
+## 4. Testing Code That Handles InterruptedException
 
-Các thao tác như `Thread.sleep`, `Object.wait`, `Thread.join` và nhiều API chờ trong `java.util.concurrent` có thể ném `InterruptedException`. Khi exception này được ném, interrupt status của thread thường đã bị xóa.
+Operations such as `Thread.sleep`, `Object.wait`, `Thread.join`, and many waiting APIs in `java.util.concurrent` can throw `InterruptedException`. When this exception is thrown, the thread's interrupt status is usually cleared.
 
-Nếu phương thức có thể truyền `InterruptedException` lên caller, nên khai báo và truyền tiếp:
+If a method can propagate `InterruptedException` to its caller, declare and propagate it:
 
 ```java
 void awaitWork() throws InterruptedException {
@@ -150,7 +150,7 @@ void awaitWork() throws InterruptedException {
 }
 ```
 
-Nếu không thể truyền exception lên, cần khôi phục interrupt status trước khi kết thúc hoặc chuyển tiếp lỗi:
+If it cannot propagate the exception, restore the interrupt status before returning or translating the error:
 
 ```java
 void process() {
@@ -163,7 +163,7 @@ void process() {
 }
 ```
 
-Test nên kiểm tra hành vi ở ranh giới phù hợp. Ví dụ sau xác minh một worker nhận interrupt, đi qua cleanup và khôi phục interrupt status khi nó xử lý exception tại chỗ:
+Tests should verify behavior at the right boundary. The example below confirms a worker receives an interrupt, runs cleanup, and restores the interrupt status when handling the exception locally:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -212,32 +212,32 @@ class InterruptionTest {
 }
 ```
 
-Test dùng `isInterrupted()` để đọc trạng thái mà không xóa nó. Ngược lại, `Thread.interrupted()` là phương thức static kiểm tra và xóa interrupt status của thread hiện tại; gọi nó trong code production hoặc test có thể làm thay đổi hành vi cần kiểm tra.
+The test uses `isInterrupted()` to read the flag without clearing it. Conversely, `Thread.interrupted()` is a static method that checks and clears the current thread's interrupt status; calling it in production or test code can alter the behavior under test.
 
-Nếu phương thức đang test khai báo `throws InterruptedException`, test có thể kiểm tra rằng exception được truyền lên mà không yêu cầu phương thức tự khôi phục cờ interrupt. Việc khôi phục thường thuộc về tầng bắt exception nếu tầng đó quyết định không truyền tiếp.
+If the method under test declares `throws InterruptedException`, the test can verify the exception propagates upward without requiring the method to restore the interrupt flag itself. Restoring the flag typically belongs to the layer that catches the exception and decides not to propagate it further.
 
-## 5. Không nuốt interrupt
+## 5. Do Not Swallow Interrupts
 
-Một lỗi phổ biến là bắt `InterruptedException` rồi bỏ qua:
+A common mistake is catching `InterruptedException` and ignoring it:
 
 ```java
 try {
     blockingOperation();
 } catch (InterruptedException ignored) {
-    // Sai: tín hiệu hủy bị bỏ qua.
+    // Wrong: cancellation signal is discarded.
 }
 ```
 
-Khi đó task có thể tiếp tục làm việc dù caller đã yêu cầu dừng. Nếu phương thức không thể truyền exception, hãy khôi phục cờ interrupt hoặc chuyển thành exception phù hợp nhưng giữ nguyên trạng thái interrupt.
+In that case, the task may keep working even though the caller requested a stop. If the method cannot propagate the exception, restore the interrupt flag or translate it into an appropriate exception while preserving the interrupt status.
 
-Vòng lặp xử lý task cũng nên kiểm tra interruption:
+Task processing loops should also check for interruption:
 
 ```java
 void processItems(Iterable<Item> items)
         throws InterruptedException {
     for (Item item : items) {
         if (Thread.currentThread().isInterrupted()) {
-            throw new InterruptedException("Task bị yêu cầu dừng");
+            throw new InterruptedException("Task was requested to stop");
         }
 
         process(item);
@@ -245,18 +245,18 @@ void processItems(Iterable<Item> items)
 }
 ```
 
-Không phải mọi thao tác đều tự động dừng khi interrupt. Một đoạn tính toán CPU dài cần chủ động kiểm tra cờ interrupt định kỳ; một thư viện hoặc native call có thể có quy tắc hủy riêng. Test cần mô phỏng đúng loại công việc mà ứng dụng thực sự sử dụng.
+Not every operation stops automatically upon interrupt. A long CPU-bound computation must poll the interrupt flag periodically; a library or native call may have its own cancellation rules. Tests should simulate the real type of work the application performs.
 
-## 6. Phân biệt assertTimeout và assertTimeoutPreemptively
+## 6. Distinguishing assertTimeout and assertTimeoutPreemptively
 
-JUnit Jupiter cung cấp hai cách kiểm tra thời gian thực thi:
+JUnit Jupiter offers two ways to check execution duration:
 
-| API | Cách hoạt động | Hệ quả |
+| API | How it works | Consequence |
 |---|---|---|
-| `assertTimeout(duration, executable)` | Chạy executable trên thread gọi test và kiểm tra thời gian sau khi nó kết thúc | Không cưỡng chế dừng executable khi quá hạn |
-| `assertTimeoutPreemptively(duration, executable)` | Chạy executable trên thread khác và ngắt khi hết thời gian | Có thể interrupt tác vụ, nhưng tác vụ phải phản hồi |
+| `assertTimeout(duration, executable)` | Runs the executable on the test-calling thread and checks elapsed time after it finishes | Does not forcibly stop the executable on timeout |
+| `assertTimeoutPreemptively(duration, executable)` | Runs the executable on a different thread and aborts/interrupts on timeout | Can interrupt the task, provided the task responds |
 
-Ví dụ với `assertTimeout`:
+Example with `assertTimeout`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -273,9 +273,9 @@ class TimeoutAssertionTest {
 }
 ```
 
-Cách này phù hợp khi thao tác dự kiến kết thúc và muốn kiểm tra tổng thời gian. Nếu thao tác bị treo, assertion chỉ có thể báo vượt thời gian sau khi executable trả về; nó không phải watchdog có thể dừng code.
+This fits operations expected to complete when you want to verify total duration. If the operation hangs, the assertion only reports the overrun after the executable returns; it is not a watchdog capable of stopping code.
 
-Ví dụ với `assertTimeoutPreemptively`:
+Example with `assertTimeoutPreemptively`:
 
 ```java
 @Test
@@ -287,15 +287,15 @@ void interruptibleOperationHasAnUpperBound() {
 }
 ```
 
-Cách này hữu ích khi cần giới hạn thời gian test, nhưng chỉ nên dùng với code có thể chịu được việc chạy trên thread khác và phản hồi interruption. Nó có thể gây vấn đề nếu code dựa vào `ThreadLocal`, transaction gắn với thread, security context hoặc các cơ chế lưu trạng thái theo thread. Nếu executable bỏ qua interrupt, thread thực thi có thể tiếp tục chạy sau khi assertion đã thất bại.
+This is useful when bounding test duration, but use it only with code that tolerates running on another thread and responds to interruption. It can cause problems if code depends on `ThreadLocal`, thread-bound transactions, security contexts, or thread-scoped state. If the executable ignores interrupts, the execution thread may continue running after the assertion has already failed.
 
-Với test concurrency phức tạp, thường tốt hơn khi điều khiển worker bằng latch, giới hạn thời gian chờ ở từng bước và cleanup rõ ràng, thay vì dựa hoàn toàn vào preemptive timeout.
+For complex concurrency tests, it is usually better to coordinate workers with latches, bound waits at each step, and perform explicit cleanup rather than relying solely on preemptive timeouts.
 
-## 7. Kiểm thử CompletableFuture timeout
+## 7. Testing CompletableFuture Timeouts
 
-`CompletableFuture.orTimeout(timeout, unit)` làm cho future hoàn tất exceptionally bằng `TimeoutException` nếu nó chưa hoàn thành trước thời hạn. `completeOnTimeout(value, timeout, unit)` hoàn tất future bình thường bằng giá trị fallback khi hết thời gian.
+`CompletableFuture.orTimeout(timeout, unit)` completes the future exceptionally with `TimeoutException` if it has not completed before the deadline. `completeOnTimeout(value, timeout, unit)` completes the future normally with a fallback value when time expires.
 
-Hai phương thức này không tự động bảo đảm computation hoặc I/O nguồn đã dừng. Nếu future được nối với một task đang chạy, cần thiết kế cancellation cho task nguồn riêng.
+Neither method automatically guarantees that the underlying computation or I/O has stopped. If the future is wired to a running task, design cancellation for the source task separately.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -332,11 +332,11 @@ class CompletableFutureTimeoutTest {
 }
 ```
 
-Các test này xác minh trạng thái của CompletableFuture. Nếu future đại diện cho một hoạt động I/O thực, cần thêm test xác minh hoạt động nền được hủy hoặc đóng theo đúng API mà ứng dụng sử dụng.
+These tests verify the `CompletableFuture`'s state. If the future represents a real I/O operation, add tests confirming the underlying operation is cancelled or closed through the API the application uses.
 
-## 8. Kiểm thử cleanup khi thành công, lỗi và timeout
+## 8. Testing Cleanup on Success, Error, and Timeout
 
-Tài nguyên như stream, socket, file handle, lock hoặc connection cần được giải phóng trong mọi đường đi. Với tài nguyên triển khai `AutoCloseable`, ưu tiên try-with-resources:
+Resources such as streams, sockets, file handles, locks, or connections must be released along every path. For resources implementing `AutoCloseable`, prefer try-with-resources:
 
 ```java
 String readConfig() throws IOException {
@@ -346,7 +346,7 @@ String readConfig() throws IOException {
 }
 ```
 
-Test có thể dùng fake resource để xác minh `close()` được gọi kể cả khi thao tác ném exception:
+Tests can use a fake resource to verify `close()` is called even when the operation throws:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -384,15 +384,15 @@ class ResourceCleanupTest {
 }
 ```
 
-Với resource được truyền vào try-with-resources như ví dụ, biến phải là final hoặc effectively final. Nếu test cần dùng lại resource sau khối try để kiểm tra trạng thái, cách viết trên phù hợp.
+When passing an existing resource into try-with-resources as shown, the variable must be final or effectively final. This style works well when a test needs to inspect the resource's state after the try block.
 
-Đối với tài nguyên không triển khai `AutoCloseable`, đặt thao tác release trong `finally`. Tránh chỉ cleanup ở cuối đường chạy thành công vì timeout hoặc exception sẽ bỏ qua phần giải phóng.
+For resources not implementing `AutoCloseable`, place release calls in `finally`. Avoid cleaning up only at the end of the happy path, because timeouts or exceptions bypass that release logic.
 
-## 9. Cleanup ExecutorService trong test
+## 9. Cleaning Up ExecutorService in Tests
 
-Executor cần được shutdown sau khi test kết thúc để không để worker hoặc task chờ tồn tại ngoài phạm vi test.
+Executors must be shut down after a test finishes so workers or queued tasks do not outlive the test's scope.
 
-Một cách cleanup tường minh:
+Explicit cleanup helper:
 
 ```java
 static void stopExecutor(ExecutorService executor)
@@ -404,26 +404,26 @@ static void stopExecutor(ExecutorService executor)
 
         if (!executor.awaitTermination(1, TimeUnit.SECONDS)) {
             throw new IllegalStateException(
-                    "Executor không kết thúc sau shutdownNow");
+                    "Executor did not terminate after shutdownNow");
         }
     }
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `shutdown()` ngừng nhận task mới nhưng cho phép task đã submit hoàn tất.
-- `awaitTermination` chờ executor kết thúc trong thời hạn cho phép.
-- `shutdownNow()` yêu cầu dừng các task đang chạy bằng interrupt và trả về các task đang chờ chưa được chạy; nó không bảo đảm task đang chạy sẽ dừng.
-- Nếu executor không kết thúc, test nên báo lỗi thay vì âm thầm để worker tồn tại.
+- `shutdown()` stops accepting new tasks while allowing already-submitted tasks to finish.
+- `awaitTermination` waits for the executor to terminate within the allowed deadline.
+- `shutdownNow()` attempts to stop running tasks via interruption and returns waiting tasks that had not started; it does not guarantee running tasks will stop.
+- If the executor fails to terminate, the test should fail loudly rather than silently leaving workers alive.
 
-Java 21 cho phép dùng `ExecutorService` trong try-with-resources vì interface này triển khai `AutoCloseable`. `close()` thực hiện orderly shutdown và chờ task hoàn tất. Đây là lựa chọn tiện lợi cho task hữu hạn và hợp tác; nếu task có thể treo, cần thiết kế cancellation và giới hạn chờ trước khi đóng executor.
+Java 21 allows using `ExecutorService` in try-with-resources because the interface implements `AutoCloseable`. `close()` initiates an orderly shutdown and waits for tasks to finish. This is convenient for finite, cooperative tasks; if tasks might hang, design cancellation and bounded waits before closing the executor.
 
-Trong test timeout, nên dùng `finally` để release latch và yêu cầu shutdown ngay cả khi assertion thất bại. Không dựa vào thứ tự chạy test hoặc việc JVM tự kết thúc để che giấu thread leak.
+In timeout tests, use `finally` to release latches and trigger shutdown even when assertions fail. Do not rely on test execution order or JVM exit to hide thread leaks.
 
-## 10. Kiểm thử cleanup của lock và trạng thái dùng chung
+## 10. Testing Cleanup of Locks and Shared State
 
-Khi code dùng `ReentrantLock`, phải bảo đảm unlock trong `finally`. Test có thể kiểm tra thread khác lấy được lock sau khi thao tác đầu tiên thất bại.
+When code uses `ReentrantLock`, ensure unlocking happens in `finally`. Tests can verify another thread can acquire the lock after the first operation fails.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -452,13 +452,13 @@ class LockCleanupTest {
 }
 ```
 
-Test này xác minh lock đã được nhả sau exception. Với intrinsic monitor từ `synchronized`, JVM tự nhả monitor khi thoát block, kể cả khi có exception; vẫn cần kiểm thử rằng trạng thái nghiệp vụ không bị cập nhật dở dang.
+This test confirms the lock is released after an exception. With intrinsic monitors from `synchronized`, the JVM releases the monitor when exiting the block even on exception; you still need to test that business state was not left partially updated.
 
-Không nên chỉ kiểm tra `isLocked()` trong lúc thread khác có thể đồng thời thay đổi lock. Dùng `tryLock` với timeout hoặc một giao thức đồng bộ xác định sẽ cho assertion đáng tin cậy hơn.
+Do not rely solely on checking `isLocked()` while another thread might concurrently modify the lock. Using `tryLock` with a timeout or a deterministic synchronization protocol yields more reliable assertions.
 
-## 11. Kiểm thử với virtual thread trong Java 21
+## 11. Testing with Virtual Threads in Java 21
 
-Virtual thread vẫn tuân theo interruption và cancellation của Java. Có thể dùng `Executors.newVirtualThreadPerTaskExecutor()` để chạy task test:
+Virtual threads still obey Java's interruption and cancellation semantics. You can use `Executors.newVirtualThreadPerTaskExecutor()` to run test tasks:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -498,29 +498,29 @@ class VirtualThreadCancellationTest {
 }
 ```
 
-Ví dụ dùng try-with-resources để đóng executor sau test. Task đang chờ latch sẽ thoát khi nhận interrupt và chạy khối finally.
+The example uses try-with-resources to close the executor after the test. A task waiting on a latch exits upon receiving an interrupt and executes its `finally` block.
 
-Không nên giả định mọi thư viện I/O hoặc native call đều phản hồi interrupt giống `CountDownLatch.await()`. Hãy kiểm tra hợp đồng cancellation của API thực tế và bổ sung test tích hợp cho driver, client hoặc resource liên quan.
+Do not assume every I/O library or native call responds to interruption the same way `CountDownLatch.await()` does. Check the cancellation contract of the real API and add integration tests for relevant drivers, clients, or resources.
 
-## 12. Tránh flaky test do thời gian và scheduling
+## 12. Avoiding Flaky Tests Caused by Timing and Scheduling
 
-Test đồng thời dễ không ổn định nếu phụ thuộc vào thời gian scheduling của máy. Những nguyên tắc sau giúp giảm flaky test:
+Concurrent tests easily become unstable when they depend on machine scheduling timing. These practices reduce flakiness:
 
-- Dùng `CountDownLatch`, `CyclicBarrier` hoặc `Phaser` để xác định thời điểm thread đã đến một điểm cụ thể.
-- Dùng timeout ở mọi thao tác chờ trong test, kể cả `await`, `get`, `join` và `awaitTermination`.
-- Tránh dùng `Thread.sleep()` để giả định một task đã bắt đầu hoặc đã bị interrupt.
-- Không kiểm tra thời gian thực thi bằng ngưỡng quá sát với thời gian lý thuyết.
-- Đảm bảo mọi latch có đường release trong `finally`.
-- Không dùng chung executor hoặc mutable state giữa các test nếu không có cơ chế cô lập.
-- Khi kiểm tra deadline, dùng đồng hồ đơn điệu như `System.nanoTime()` để đo elapsed time.
+- Use `CountDownLatch`, `CyclicBarrier`, or `Phaser` to establish when threads have reached specific checkpoints.
+- Put timeouts on every waiting call in tests, including `await`, `get`, `join`, and `awaitTermination`.
+- Avoid using `Thread.sleep()` to assume a task has started or been interrupted.
+- Do not assert execution durations against thresholds too close to theoretical minimums.
+- Ensure every latch has a release path in `finally`.
+- Do not share executors or mutable state across tests without isolation.
+- When testing deadlines, use a monotonic clock such as `System.nanoTime()` to measure elapsed time.
 
-Một test timeout nên có hai mức bảo vệ: timeout của thao tác đang kiểm tra và timeout tổng thể của test suite. Nếu thao tác bị lỗi và không phản hồi cancellation, giới hạn ngoài giúp phát hiện test bị treo thay vì chiếm worker vô hạn.
+A timeout test should have two layers of protection: the timeout of the operation under test and an overall test-suite timeout. If a buggy operation fails to respond to cancellation, the outer bound surfaces the hung test instead of occupying a worker indefinitely.
 
-## 13. Kiểm tra interruption của chính test thread
+## 13. Handling Interruption of the Test Thread Itself
 
-Test framework hoặc môi trường chạy có thể interrupt thread thực thi test khi dừng hoặc hết thời gian. Không nên xóa interrupt status một cách vô tình.
+A test framework or runtime environment may interrupt the test-executing thread during shutdown or timeout. Do not clear the interrupt status accidentally.
 
-Nếu test bắt `InterruptedException` chỉ để cleanup rồi tiếp tục truyền lỗi, hãy khôi phục interrupt status khi phù hợp:
+If a test catches `InterruptedException` solely to clean up before propagating the error, restore the interrupt status when appropriate:
 
 ```java
 try {
@@ -532,40 +532,40 @@ try {
 }
 ```
 
-Trong test thực tế, nếu phương thức test khai báo `throws InterruptedException`, có thể để exception truyền lên sau khi cleanup cần thiết đã được thực hiện. Không nên bắt rồi bỏ qua exception chỉ để test tiếp tục.
+In practice, if a test method declares `throws InterruptedException`, you can let the exception propagate after performing necessary cleanup. Never catch and ignore the exception just to keep the test running.
 
-Phân biệt thread đang test với thread worker: interrupt thread test không tự động interrupt worker. Nếu test bị gián đoạn, hãy chủ động hủy Future hoặc gọi `worker.interrupt()` trong cleanup.
+Distinguish the test thread from worker threads: interrupting the test thread does not automatically interrupt workers. If a test is interrupted, explicitly cancel Futures or call `worker.interrupt()` during cleanup.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Nghĩ `Future.get(timeout)` tự hủy task | Task có thể tiếp tục chạy sau timeout | Gọi `cancel(true)` khi chính sách yêu cầu hủy |
-| Nghĩ `cancel(true)` cưỡng chế dừng thread | Task có thể bỏ qua interrupt | Viết task hợp tác và kiểm tra cleanup |
-| Bắt rồi bỏ qua `InterruptedException` | Mất tín hiệu cancellation | Truyền tiếp hoặc khôi phục interrupt status |
-| Dùng `Thread.sleep` để đồng bộ test | Phụ thuộc scheduler, dễ flaky | Dùng latch/barrier và bounded wait |
-| Chỉ kiểm tra Future đã cancelled | Không chứng minh task đã cleanup | Kiểm tra latch, resource state hoặc executor termination |
-| Dùng `assertTimeout` cho code có thể treo | Assertion không dừng code khi quá hạn | Dùng preemptive timeout có cân nhắc hoặc tự điều khiển task/cancellation |
-| Dùng `assertTimeoutPreemptively` với transaction/thread-local | Code chạy trên thread khác, ngữ cảnh có thể mất | Dùng timeout không preemptive hoặc thiết kế test phù hợp |
-| Không shutdown executor | Thread và task rò rỉ sang test khác | Cleanup trong finally hoặc try-with-resources |
-| Nghĩ `shutdownNow()` bảo đảm executor kết thúc | Task có thể không phản hồi interrupt | Chờ termination có giới hạn và báo lỗi nếu không kết thúc |
+| Thinking `Future.get(timeout)` cancels the task | The task may keep running after timeout | Call `cancel(true)` when policy requires cancellation |
+| Thinking `cancel(true)` forcibly kills the thread | The task may ignore interrupts | Write cooperative tasks and verify cleanup |
+| Catching and ignoring `InterruptedException` | Cancellation signal is lost | Propagate or restore the interrupt status |
+| Using `Thread.sleep` to synchronize tests | Depends on scheduler, prone to flakiness | Use latches/barriers and bounded waits |
+| Checking only that the Future is cancelled | Does not prove task cleanup ran | Check a latch, resource state, or executor termination |
+| Using `assertTimeout` for code that can hang | Assertion will not stop hanging code | Use preemptive timeout carefully or manage task/cancellation directly |
+| Using `assertTimeoutPreemptively` with transactions/thread-locals | Code runs on another thread; context can be lost | Use non-preemptive timeouts or design the test appropriately |
+| Not shutting down executors | Threads and tasks leak into other tests | Clean up in `finally` or try-with-resources |
+| Thinking `shutdownNow()` guarantees executor termination | Tasks may not respond to interrupts | Await termination with a bound and fail if not terminated |
 
-## 15. Quy trình thiết kế test cho timeout và cancellation
+## 15. Test Design Process for Timeouts and Cancellation
 
-Khi kiểm thử một thao tác có thể timeout hoặc bị hủy, hãy đi theo trình tự:
+When testing an operation that may time out or be cancelled, follow this sequence:
 
-1. Xác định hợp đồng: timeout trả exception, fallback hay kết quả một phần.
-2. Xác định timeout chỉ giới hạn caller chờ hay phải yêu cầu hủy task nền.
-3. Tạo tín hiệu xác định để biết task đã bắt đầu, chẳng hạn latch.
-4. Chờ bằng API có timeout để test không bị treo vô hạn.
-5. Gửi cancellation hoặc interrupt theo đúng API production sử dụng.
-6. Xác minh task phản hồi, cleanup chạy và trạng thái Future/thread đúng mong đợi.
-7. Đóng resource và executor trong `finally` hoặc try-with-resources.
-8. Chạy test nhiều lần trên môi trường CI đại diện để phát hiện phụ thuộc scheduling.
+1. Identify the contract: does timeout return an exception, a fallback, or a partial result?
+2. Determine whether timeout limits only caller waiting or must request cancellation of the background task.
+3. Add a deterministic signal indicating the task has started, such as a latch.
+4. Wait using bounded APIs so the test cannot hang indefinitely.
+5. Send cancellation or interrupt via the exact API used in production.
+6. Verify the task responds, cleanup runs, and Future/thread states match expectations.
+7. Close resources and executors in `finally` or try-with-resources.
+8. Run the test repeatedly in a representative CI environment to catch scheduling dependencies.
 
-Một bài test đáng tin cậy kiểm tra cả hành vi trước và sau khi hủy: caller nhận đúng timeout/cancellation, worker phản hồi theo hợp đồng, và tài nguyên không bị giữ lại. Chỉ kiểm tra exception mà bỏ qua cleanup có thể để lọt lỗi nghiêm trọng trong ứng dụng.
+A reliable test verifies behavior both before and after cancellation: the caller receives the expected timeout/cancellation, the worker responds per contract, and resources are not retained. Checking only exceptions while skipping cleanup can let severe application bugs slip through.
 
-## Tài liệu tham khảo
+## References
 
 - [JUnit 5 User Guide — Assertions and Timeout Assertions](https://junit.org/junit5/docs/current/user-guide/)
 - [Oracle Java SE 21 API — Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html)

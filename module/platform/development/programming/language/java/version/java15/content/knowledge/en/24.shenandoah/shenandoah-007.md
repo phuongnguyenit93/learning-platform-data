@@ -1,153 +1,153 @@
-# Shenandoah: Region, vùng dự phòng và tốc độ cấp phát trong Java 15+
+# Shenandoah: Regions, Reserve Space, and Allocation Rate in Java 15+
 
-## 1. Vấn đề cốt lõi: GC chạy đồng thời nhưng ứng dụng vẫn tiếp tục cấp phát
+## 1. Core problem: GC runs concurrently while the application keeps allocating
 
-**Shenandoah GC** là bộ thu gom rác độ trễ thấp của HotSpot, dùng **các region** và thực hiện nhiều giai đoạn GC **đồng thời** với application threads (còn gọi là *mutator threads*). Shenandoah đã trở thành tính năng production từ **JDK 15** (JEP 379) và tiếp tục được phát triển trong các JDK hiện hành.
+**Shenandoah GC** is HotSpot's low-pause garbage collector, using **regions** and performing many GC phases **concurrently** with application threads (also called *mutator threads*). Shenandoah became a production feature in **JDK 15** (JEP 379) and continues evolving in modern JDKs.
 
-Ba khái niệm phải xem cùng nhau:
+Three concepts must be examined together:
 
-1. **Region:** đơn vị chia nhỏ heap và quản lý thu hồi/di chuyển object. Kích thước region do HotSpot lựa chọn theo heap, chế độ và implementation; nó **không phải kích thước từng object**.
-2. **Vùng dự phòng (*reserve/headroom*):** khoảng không gian mà collector cần để **di chuyển object còn sống (evacuation)** và để mutator tiếp tục cấp phát khi GC đang chạy. Không phải toàn bộ free heap đều được tiêu theo một mục đích.
-3. **Tốc độ cấp phát (*allocation rate*):** số byte mà application threads tạo ra mỗi đơn vị thời gian, kể cả các object rất nhanh chết. Nếu cấp phát quá nhanh so với khả năng reclaim của GC và không còn headroom, Shenandoah có thể phải **pacing**, hoặc rơi vào cơ chế recovery có pause dài hơn.
+1. **Region:** the unit that divides the heap and manages object reclamation/relocation. Region size is chosen by HotSpot based on heap, mode, and implementation; it is **not the size of each individual object**.
+2. **Reserve space (*reserve/headroom*):** space the collector needs to **relocate live objects (evacuation)** and allow mutators to keep allocating while GC runs. Not all free heap is dedicated to a single consumer.
+3. **Allocation rate:** bytes per unit of time that application threads create, including very short-lived objects. If allocation outpaces GC reclamation and headroom runs out, Shenandoah may have to apply **pacing** or enter recovery mechanisms with longer pauses.
 
 ```text
 Java application (mutators)
       |
-      +---- cấp phát object mới (allocation) ----+
-      |                                         |
-      v                                         v
-  Heap regions ---------------------------> vùng còn trống
-      |                                         |
-      +--- GC marking/evacuation/update --------+
-                (nhiều bước concurrent)
+      +---- allocate new objects (allocation) ----+
+      |                                           |
+      v                                           v
+  Heap regions ----------------------------> free regions
+      |                                           |
+      +--- GC marking/evacuation/update ----------+
+                (many concurrent steps)
                        |
-                       +--> reclaim object chết
-                       +--> cần chỗ nhận object sống khi di chuyển
-                       +--> cần headroom cho allocation đang tiếp diễn
+                       +--> reclaim dead objects
+                       +--> need space to receive evacuated live objects
+                       +--> need headroom for ongoing allocations
 ```
 
-**Điểm phải nhớ:** một service chỉ có live set 1 GiB không có nghĩa `-Xmx1g` là đủ để Shenandoah chạy ổn định. Trong khi collector đang làm việc, application vẫn có thể tạo thêm hàng trăm MiB/giây, còn evacuation cần thêm nơi chứa các object còn sống. Ngược lại, **tổng byte đã từng cấp phát trong nhiều phút** có thể lớn gấp nhiều lần heap mà ứng dụng vẫn chạy tốt vì phần lớn object đã chết và được thu hồi kịp.
+**Key takeaway:** a service with a 1 GiB live set does not mean `-Xmx1g` suffices for stable Shenandoah execution. While the collector works, the application can still allocate hundreds of MiB/s, and evacuation needs space for live objects. Conversely, **total bytes allocated over several minutes** can be many times the heap size while the app runs smoothly because most objects die young and are reclaimed in time.
 
-Mục tiêu bài học là hiểu và **đo lường** quan hệ này bằng log và ví dụ Java 17+, không áp dụng tùy tiện những công thức cố định hoặc các JVM flag cũ không được xác nhận ở bản JDK đích.
+This lesson's goal is to understand and **measure** this relationship using logs and Java 17+ examples, without blindly applying fixed formulas or legacy JVM flags unverified on the target JDK.
 
-## 2. Region trong Shenandoah là gì?
+## 2. What is a region in Shenandoah?
 
-Shenandoah chia Java heap thành các **vùng nhớ liên tiếp có kích thước xác định cho một lần chạy JVM**. Các region là đơn vị quan trọng khi collector đánh dấu, lựa chọn vùng có nhiều rác, di chuyển object sống, thu hồi không gian và quản lý vùng trống.
+Shenandoah divides the Java heap into **contiguous memory regions of a fixed size for a given JVM run**. Regions are the primary unit when the collector marks, selects garbage-dense areas, relocates live objects, reclaims space, and manages free space.
 
-Các trạng thái/thuộc tính có ích khi đọc GC log hoặc tìm hiểu nội bộ Shenandoah:
+Useful states/attributes when reading GC logs or studying Shenandoah internals:
 
-| Khái niệm | Vai trò | Không nên hiểu nhầm |
+| Concept | Role | Common misunderstanding to avoid |
 |---|---|---|
-| **Empty/free region** | Region chưa dùng, có thể cấp phát cho một mục đích mới | Không chắc mọi region trống đều được cấp phát ngay cho mutator vì có reserve |
-| **Regular region** | Nơi chứa các object thông thường | Một region có thể chứa **nhiều object**, không phải “mỗi object một region” |
-| **Humongous object/region** | Object quá lớn so với ngưỡng của region, có thể chiếm nhiều region liên tiếp | Không đồng nghĩa “large object = 1 region”; phần dư ở region cuối có thể gây fragmentation |
-| **Collection set (CSet)** | Tập region GC chọn xử lý/evacuate trong một chu kỳ | GC không phải lúc nào cũng di chuyển mọi object trong heap |
-| **Evacuation** | Chuyển các **object còn sống** từ các vùng được chọn sang nơi mới | Di chuyển cần thêm không gian; region có nhiều rác không đồng nghĩa toàn bộ bytes lập tức có thể dùng |
-| **Reclaimed/free space** | Không gian được giải phóng sau khi region đủ điều kiện tái sử dụng | Không cộng trực tiếp mọi số “Free” trong log thành heap trống cho mutator |
-| **Young/old affiliation** | Trong **generational Shenandoah**, region có liên hệ với thế hệ young/old | Không áp dụng cách phân young/old như thế cho `satb` single-generation |
+| **Empty/free region** | Unused region available for a new allocation purpose | Not every empty region is immediately allocatable by mutators due to reserves |
+| **Regular region** | Holds ordinary objects | One region can hold **many objects**, not “one object per region” |
+| **Humongous object/region** | Object too large for regular threshold, occupying multiple contiguous regions | Does not mean “large object = 1 region”; leftover tail in the last region causes fragmentation |
+| **Collection set (CSet)** | Set of regions GC selects to process/evacuate in a cycle | GC does not always relocate every object in the heap |
+| **Evacuation** | Copies **live objects** out of selected regions to new locations | Relocation needs extra space; a garbage-heavy region does not mean all its bytes are instantly usable |
+| **Reclaimed/free space** | Space freed once regions qualify for reuse | Do not directly add every “Free” number in logs as free heap for mutators |
+| **Young/old affiliation** | In **generational Shenandoah**, regions relate to young/old generations | Do not apply this young/old split to `satb` single-generation |
 
-Trong Shenandoah, một region có thể bị chọn vào **collection set** khi dự kiến thu hồi đủ rác để đáng chi phí di chuyển các object sống. Region có **ít garbage nhưng nhiều live bytes** có thể mang lại ít lợi ích do lượng evacuation lớn.
+In Shenandoah, a region can be selected into the **collection set** when it is expected to reclaim enough garbage to justify the cost of moving its live objects. A region with **little garbage and many live bytes** yields low return due to high evacuation cost.
 
-### 2.1. Region không được cấp riêng vĩnh viễn cho một Java thread
+### 2.1. Regions are not permanently assigned to a single Java thread
 
-Có thể ứng dụng sử dụng TLAB (thread-local allocation buffer) để tăng hiệu quả cấp phát, nhưng TLAB là cơ chế cấp phát **bên trong heap**, khác với ý nghĩa của **region**. Đừng mô tả rằng “mỗi region được gán cho một application thread” hay “đổi số luồng sẽ tự đổi số region” như một quy tắc của Shenandoah.
+An application uses TLABs (thread-local allocation buffers) to accelerate allocation, yet TLAB is an allocation mechanism **inside the heap**, distinct from the meaning of a **region**. Never describe Shenandoah as “each region belongs to one application thread” or “changing thread count automatically changes region count” as a rule.
 
-### 2.2. Region size tùy heap và JVM
+### 2.2. Region size depends on heap and JVM
 
-**Không hard-code** một kích thước region chung như 1 MiB hoặc 4 MiB cho mọi Shenandoah deployment. Trên môi trường thử **OpenJDK Zulu 24.0.2, Windows, HotSpot**, với:
+**Never hard-code** a universal region size like 1 MiB or 4 MiB for all Shenandoah deployments. In a test on **OpenJDK Zulu 24.0.2, Windows, HotSpot**, with:
 
 ```bash
 java -XX:+UseShenandoahGC -Xms64m -Xmx256m -Xlog:gc*=info -version
 ```
 
-GC log khi chạy chương trình đầy đủ đã ghi:
+The GC log from running the full program printed:
 
 ```text
 Heap Region Count: 1024
 Heap Region Size: 256K
 ```
 
-Trong ví dụ đó, `1024 × 256 KiB = 256 MiB`, phù hợp với heap maximum 256 MiB. Đây là **quan sát của một phiên bản/build và cặp giới hạn heap cụ thể**, không phải hằng số trong Java specification. Một service có `-Xmx8g`, một bản JDK khác hoặc cấu hình khác có thể dùng region size khác.
+In that example, `1024 × 256 KiB = 256 MiB`, matching the 256 MiB maximum heap. This is an **observation of one specific version/build and heap bounds**, not a constant in the Java specification. A service with `-Xmx8g`, a different JDK, or a different configuration may choose a different region size.
 
-Cần phân biệt:
+Distinguish:
 
-- **Reserved address space**: vùng địa chỉ ảo đã dự trữ cho heap.
-- **Committed memory**: phần đã commit từ OS, dùng để chứa dữ liệu trong quy trình JVM.
-- **Used/live bytes**: lượng heap đang chứa object, với live set là phần thực sự vẫn reachable.
-- **Free space/region**: không gian có thể được collector phân phối nhưng có thể bị chia theo **quyền sử dụng** cho mutator và collector.
+- **Reserved address space**: virtual address space reserved for the heap.
+- **Committed memory**: memory committed from the OS to back JVM data.
+- **Used/live bytes**: heap currently holding objects, with the live set being the portion still reachable.
+- **Free space/regions**: space the collector can distribute, possibly split by **usage rights** between mutator and collector.
 
-**Đừng lấy `Heap Region Count` nhân `Heap Region Size` để suy ra toàn bộ RAM vật lý đang bị tiêu thụ.** `-Xmx`, reserved space, committed heap, RSS và memory limit của container là các đại lượng khác nhau.
+**Do not multiply `Heap Region Count` by `Heap Region Size` to infer total physical RAM consumed.** `-Xmx`, reserved space, committed heap, RSS, and container memory limits are distinct quantities.
 
-## 3. Humongous allocation và fragmentation
+## 3. Humongous allocations and fragmentation
 
-Một object lớn, chẳng hạn một `byte[]` dài nhiều MiB, có thể vượt ngưỡng cấp phát **regular** và được Shenandoah xem là **humongous**. Cách phân loại phụ thuộc region size, object header/alignment và quy tắc của collector. Trong Shenandoah, các object đủ lớn so với region có thể cần **nhiều region liên tiếp**.
+A large object, such as a multi-MiB `byte[]`, can exceed the **regular** allocation threshold and be treated by Shenandoah as **humongous**. Classification depends on region size, object headers/alignment, and collector rules. In Shenandoah, objects large relative to region size can require **multiple contiguous regions**.
 
-Điều này dẫn tới những hiện tượng:
+This causes several phenomena:
 
-- Object có thể chiếm các region nhưng **không dùng hết region cuối**, tạo *internal fragmentation*.
-- Có tổng free bytes lớn nhưng **không đủ chuỗi region trống liên tiếp** cho một humongous object.
-- Cấu hình thay đổi heap/region size có thể làm cùng một kích thước mảng đi qua đường cấp phát khác.
-- Rất nhiều array lớn và sống lâu có thể gây áp lực cho free-set, evacuation reserve và các đợt GC.
+- An object can span regions without **filling the final region**, creating *internal fragmentation*.
+- Total free bytes may be high yet **lack a sufficiently long contiguous chain of empty regions** for a humongous object.
+- Changing heap/region size can route the exact same array size through a different allocation path.
+- Many large, long-lived arrays can pressure the free-set, evacuation reserve, and GC cycles.
 
-**Không khuyến nghị “tăng region size” chỉ vì thấy humongous allocations.** Trước hết đo size distribution của object, retention, GC log/heap profile và xem liệu có thể **stream, chunk hoặc tái sử dụng buffer đúng cách** không.
+**Do not recommend “increasing region size” solely upon seeing humongous allocations.** First measure object-size distribution, retention, GC logs/heap profiles, and check whether buffers can be **streamed, chunked, or properly reused**.
 
-Ví dụ minh họa về vùng và fragmentation:
+Illustrative example of regions and fragmentation:
 
 ```text
-Region size giả định: 256 KiB (một ví dụ)
-Object size giả định: 600 KiB
-→ có thể cần 3 region liên tiếp: 768 KiB không gian region
-→ phần không dùng ở cuối region cuối là overhead phân mảnh
+Hypothetical region size: 256 KiB (an example)
+Hypothetical object size: 600 KiB
+→ may need 3 contiguous regions: 768 KiB of region space
+→ unused remainder in the last region is fragmentation overhead
 
-Đây là mô hình để hiểu vấn đề, KHÔNG phải contract
-cho mọi heap/layout/version của Shenandoah.
+This is a model to understand the issue, NOT a contract
+for every Shenandoah heap/layout/version.
 ```
 
-Đừng biến phép tính ví dụ này thành quy tắc rằng mọi object 600 KiB đều chiếm đúng ba region ở mọi JDK.
+Do not turn this example calculation into a rule that every 600 KiB object occupies exactly three regions on every JDK.
 
-## 4. Tại sao collector phải có vùng dự phòng?
+## 4. Why must the collector maintain reserve space?
 
-Shenandoah thực hiện **concurrent evacuation** ở những chế độ phù hợp, nghĩa là nhiều object còn sống được di chuyển trong lúc application vẫn chạy. Việc di chuyển **không phải chỉ đánh dấu một vùng đã trống**: cần nơi để đặt bản sao của object sống trước khi vùng nguồn có thể được thu hồi an toàn.
+Shenandoah performs **concurrent evacuation** in applicable modes, meaning live objects are relocated while the application continues running. Relocation **is not merely marking a region empty**: there must be space to place copies of live objects before source regions can be safely reclaimed.
 
-Trong khi đó, **mutators tiếp tục cấp phát** object mới.
+Meanwhile, **mutators keep allocating** new objects.
 
 ```text
-Free heap / free-set (mô hình khái niệm)
+Free heap / free-set (conceptual model)
 |
-+-- Headroom cho MUTATOR
-|     Java code tiếp tục new object khi GC đang chạy
++-- Headroom for MUTATOR
+|     Java code continues allocating new objects while GC runs
 |
 +-- Headroom / COLLECTOR RESERVE
-|     nơi chứa object còn sống cần được evacuate
+|     space to hold live objects needing evacuation
 |
-+-- Phần có thể không phân phối ngay do
++-- Portion not immediately allocatable due to
       fragmentation / region state / GC phase
 ```
 
-Vì vậy, **free bytes toàn heap** và **free bytes dùng ngay cho mutator** có thể không trùng nhau. Việc collector giữ một reserve **không phải “lãng phí bộ nhớ”**; nó giúp tránh tình huống mutator sử dụng hết chỗ trống trước khi GC kịp di chuyển object sống.
+Thus, **total free heap bytes** and **free bytes immediately available to mutators** may differ. Holding a collector reserve is **not “wasting memory”**; it prevents mutators from consuming all space before GC finishes relocating live objects.
 
-### 4.1. Ví dụ quan sát `Collector Reserve`
+### 4.1. Observing `Collector Reserve` in practice
 
-Với ví dụ Java 17 ở phần 10 và `-Xmx256m`, trên **OpenJDK Zulu 24.0.2** log từng có các trường như:
+Using the Java 17 example in section 10 with `-Xmx256m` on **OpenJDK Zulu 24.0.2**, logs included fields like:
 
 ```text
 Free: 243M, ... Mutator Free: 972 Collector Reserve: 13312K, ...
 ```
 
-**Diễn giải:**
+**Interpretation:**
 
-- `Free: 243M`: thông tin free-space được log ở thời điểm đó.
-- `Mutator Free: 972`: trong cách ghi của bản Shenandoah thử, đây là **số lượng region free dành cho mutator**, **không phải 972 MiB**.
-- `Collector Reserve: 13312K`: mức reserve được trình bày theo **KiB** tại thời điểm đó, **không phải 13.312% heap**, cũng không phải một giá trị mặc định áp dụng cho mọi JVM.
-- `Max: 256K regular`: giới hạn kích thước contiguous regular allocation theo trạng thái free-set/log đang ghi, không phải `-Xmx`.
+- `Free: 243M`: free-space info logged at that instant.
+- `Mutator Free: 972`: in this tested Shenandoah build's log format, this is the **count of free regions reserved for mutators**, **not 972 MiB**.
+- `Collector Reserve: 13312K`: reserve reported in **KiB** at that moment, **not 13.312% of heap**, nor a fixed default across all JVMs.
+- `Max: 256K regular`: contiguous regular allocation limit per current free-set/log state, not `-Xmx`.
 
-Nội dung, tên trường và đơn vị log có thể thay đổi giữa **SATB** và **generational Shenandoah**, phiên bản JDK và distribution. Đừng viết một parser cố định ghép cột theo khoảng trắng rồi coi thứ tự/nhãn log là API công khai bất biến.
+Log contents, field names, and units can vary across **SATB** and **generational Shenandoah**, JDK versions, and distributions. Never write a brittle whitespace-column parser and treat log label order as an immutable public API.
 
-**Đặc biệt:** reserve là một phần trong **quy hoạch GC**, không phải lời cam kết rằng một lệnh `new byte[13_312 * 1024]` chắc chắn thành công hoặc có thể chiếm toàn bộ collector reserve.
+**Specifically:** the reserve is part of **GC planning**, not a promise that `new byte[13_312 * 1024]` will succeed or can consume the entire collector reserve.
 
-### 4.2. Collection set cần được định cỡ theo không gian evacuation
+### 4.2. Collection set must be sized against evacuation space
 
-Giả sử một GC cycle chọn một collection set chứa:
+Suppose a GC cycle picks a collection set containing:
 
 ```text
 CSet total bytes = 100 MiB
@@ -155,216 +155,216 @@ CSet total bytes = 100 MiB
    └── garbage bytes = 70 MiB
 ```
 
-GC có thể thu hồi khoảng 70 MiB **sau khi xử lý đúng quy tắc**, nhưng cần đủ không gian để chuyển phần **30 MiB live** (cùng với metadata/overhead, fragmentation và safety margin). Nếu headroom rất thấp, việc chọn CSet quá tham vọng có thể khiến **evacuation failure**.
+GC can reclaim roughly 70 MiB **after completing the required steps**, yet needs enough space to copy the **30 MiB live** portion (plus metadata/overhead, fragmentation, and safety margin). With very low headroom, picking an overly ambitious CSet can cause **evacuation failure**.
 
-Số này chỉ là ví dụ **khái niệm**, không phải phép tính chính xác của mọi cycle. Collector chọn CSet dựa vào heuristic, ước lượng live data, free-set và các ràng buộc khác.
+These numbers are strictly **conceptual**, not exact calculations for every cycle. The collector chooses the CSet via heuristics, live-data estimates, free-set state, and other constraints.
 
-### 4.3. Reserve không phải `-Xms` hay `-Xmx`
+### 4.3. Reserve is neither `-Xms` nor `-Xmx`
 
-- `-Xmx`: giới hạn Java heap tối đa.
-- `-Xms`: kích thước heap khởi tạo/tối thiểu theo chính sách JVM.
-- **Evacuation/collector reserve**: phần headroom nội bộ Shenandoah duy trì để GC tiếp tục hoạt động.
-- **Native memory headroom**: RAM ngoài Java heap như metaspace, thread stacks, direct buffers, JIT/code cache, GC metadata.
+- `-Xmx`: maximum Java heap cap.
+- `-Xms`: initial/minimum heap size per JVM policy.
+- **Evacuation/collector reserve**: internal headroom Shenandoah maintains to keep GC operating.
+- **Native memory headroom**: RAM outside Java heap such as metaspace, thread stacks, direct buffers, JIT/code cache, and GC metadata.
 
-Đặt `-Xmx` sát container memory limit có thể khiến cả process bị **OOMKilled** vì native memory, dù Shenandoah có đủ collector reserve trong heap. Ngược lại, container còn nhiều RAM không tự cứu một JVM đang chạm `-Xmx` và thiếu region trống.
+Setting `-Xmx` right up to the container memory limit can get the process **OOMKilled** due to native memory even when Shenandoah has plenty of collector reserve inside the heap. Conversely, ample host RAM will not rescue a JVM hitting `-Xmx` with no free regions left.
 
-## 5. Tốc độ cấp phát (*allocation rate*) là gì?
+## 5. What is allocation rate?
 
-**Allocation rate** là lượng object memory do ứng dụng yêu cầu cấp phát trên một khoảng thời gian:
+**Allocation rate** is the amount of object memory requested by the application over a time interval:
 
 ```text
 allocation_rate = total_allocated_bytes / elapsed_seconds
 ```
 
-Ví dụ ứng dụng tạo tổng cộng **300 MiB** object mới trong **3 giây**:
+For example, an application allocates **300 MiB** of new objects over **3 seconds**:
 
 ```text
 allocation_rate ≈ 100 MiB/s
 ```
 
-Đây **không** phải live-set growth rate. Nếu những object đó chết ngay, GC vẫn phải quản lý tốc độ allocation, nhưng live-set có thể gần như không tăng. Nếu cùng 300 MiB vẫn reachable, heap occupancy có thể tăng gần tương ứng (tùy overhead/alignment và những object khác).
+This is **not** the live-set growth rate. If those objects die immediately, GC still has to handle the allocation velocity, yet the live set barely grows. If the same 300 MiB stays reachable, heap occupancy increases roughly proportionally (subject to overhead/alignment and other objects).
 
-| Đại lượng | Ý nghĩa | Dùng để làm gì? |
+| Quantity | Meaning | What is it used for? |
 |---|---|---|
-| **Allocation rate (MiB/s)** | Tổng byte object được tạo mỗi giây | Dự báo áp lực cấp phát trong một GC cycle |
-| **Allocation burst/spike** | Tốc độ tăng cao trong khoảng ngắn | Cần headroom để hấp thụ đỉnh tải |
-| **Live-set size** | Tổng dữ liệu còn reachable | Xác định bộ nhớ không thể thu hồi trong cycle hiện tại |
-| **Reclaim rate** | Tốc độ GC giải phóng không gian tái sử dụng | So với áp lực cấp phát cùng kỳ |
-| **Evacuation demand** | Số byte object sống cần được dời | Dự trù collector reserve và CPU/memory bandwidth |
-| **Mutator utilization** | Thời gian CPU/tiến độ công việc của ứng dụng | Đánh giá trade-off GC concurrent/pacing |
-| **GC cycle duration** | Thời gian từ bắt đầu đến hoàn tất cycle | Tính thời gian ứng dụng tiếp tục cấp phát trước khi có thêm free space |
-| **Allocation stall/pacing time** | Thời gian application chờ khi cấp phát | Đo tác động latency dù pause GC ngắn |
+| **Allocation rate (MiB/s)** | Total object bytes created per second | Forecast allocation pressure during a GC cycle |
+| **Allocation burst/spike** | Surge in rate over a brief window | Ensure headroom to absorb traffic peaks |
+| **Live-set size** | Total still-reachable data | Determine memory un-reclaimable in the current cycle |
+| **Reclaim rate** | Rate at which GC frees reusable space | Compare against concurrent allocation pressure |
+| **Evacuation demand** | Live object bytes needing relocation | Plan collector reserve and CPU/memory bandwidth |
+| **Mutator utilization** | CPU time / forward progress of app work | Evaluate concurrent GC / pacing trade-offs |
+| **GC cycle duration** | Time from cycle start to completion | Estimate how long the app keeps allocating before new free space returns |
+| **Allocation stall/pacing time** | Time app threads wait while allocating | Measure latency impact even when GC pauses are short |
 
-**Đừng dùng `Runtime.totalMemory() - freeMemory()` chia cho thời gian** làm allocation rate. Biểu thức đó đo *heap used quan sát được*, bị ảnh hưởng GC/commit, không cộng các object đã cấp phát rồi chết giữa hai mẫu.
+**Do not use `Runtime.totalMemory() - freeMemory()` divided by time** as the allocation rate. That expression measures *observed heap used*, skewed by GC/commits and missing short-lived objects allocated and collected between samples.
 
-Trong production, có thể quan sát **thread allocation metrics**, JFR Allocation events, GC logs/telemetry và heap profiling phù hợp. Phần 10 có một phép thử **đếm byte[] đã yêu cầu tạo trong code** để minh họa rate; số đó **không đại diện toàn bộ allocations của JVM**.
+In production, monitor **thread allocation metrics**, JFR Allocation events, GC logs/telemetry, and heap profiling. Section 10 includes a test that **counts `byte[]` allocations requested in code** to illustrate rate; that figure **does not represent all JVM allocations**.
 
-## 6. Quan hệ giữa allocation rate, thời gian cycle và vùng dự phòng
+## 6. Relationship between allocation rate, cycle duration, and reserve space
 
-Shenandoah cố hoàn tất concurrent GC trước khi mutators dùng hết vùng trống dành cho họ. Một mô hình suy nghĩ đơn giản:
+Shenandoah tries to finish concurrent GC before mutators exhaust the free space allotted to them. A simple mental model:
 
 ```text
-bytes cấp phát thêm trong chu kỳ
+additional bytes allocated during a cycle
     ≈ allocation_rate × gc_cycle_duration
 
-headroom cần thiết (xấp xỉ để lập kế hoạch)
-    ≥ bytes ứng dụng có thể cấp phát khi GC chạy
-      + evacuation/rebuild reserve cần thiết
-      + safety margin cho bursts và fragmentation
+required headroom (rough planning estimate)
+    ≥ bytes app may allocate while GC runs
+      + required evacuation/rebuild reserve
+      + safety margin for bursts and fragmentation
 ```
 
-**Đây là công thức trực giác, không phải thuật toán sizing chính xác của HotSpot.** Trong thực tế GC có thể reclaim được không gian ngay trong chu kỳ, allocation rate thay đổi, live-set biến động, promotion/humongous object có yêu cầu riêng và heuristic học từ lịch sử GC.
+**This is an intuitive formula, not HotSpot's exact sizing algorithm.** In reality, GC may reclaim some space mid-cycle, allocation rates fluctuate, live sets shift, promotion/humongous objects have special needs, and heuristics learn from GC history.
 
-### 6.1. Ví dụ số có điều kiện
+### 6.1. Conditional numerical example
 
-Giả sử trong một cửa sổ tải cao:
+Suppose during a high-load window:
 
 - Allocation rate: **120 MiB/s**.
-- Một cycle cần **0,5 giây** để hoàn tất.
-- Trong thời gian đó mutators có thể tạo khoảng **60 MiB** object.
-- GC cần thêm khoảng **20 MiB** để evacuate object còn sống.
-- Safety margin giả định **30 MiB**.
+- One cycle takes **0.5 seconds** to complete.
+- During that window, mutators may allocate roughly **60 MiB** of objects.
+- GC needs roughly **20 MiB** more to evacuate live objects.
+- Assumed safety margin: **30 MiB**.
 
 ```text
-Ví dụ nhu cầu headroom ≈ 60 + 20 + 30 = 110 MiB
+Example headroom need ≈ 60 + 20 + 30 = 110 MiB
 ```
 
-Nếu chỉ còn 45 MiB headroom khả dụng khi bắt đầu cycle, workload **có nguy cơ** gặp pacing/stall/recovery, dù heap “đang mới dùng có vẻ chưa hết”. Nếu hệ thống tăng allocation lên **240 MiB/s** mà cycle duration không thay đổi, chỉ riêng lượng allocation trong cycle đã lên khoảng **120 MiB**.
+If only 45 MiB of headroom is available when the cycle starts, the workload **risks** pacing/stalls/recovery, even though the heap “looks not quite full yet.” If allocation jumps to **240 MiB/s** without cycle duration shrinking, allocations during the cycle alone reach about **120 MiB**.
 
-**Không lấy 110 MiB làm giá trị cố định để cấu hình JVM**. Các con số evacuation và safety ở đây là giả định để giải thích; phải đo ứng dụng thật và quy mô tải đỉnh.
+**Do not treat 110 MiB as a fixed JVM tuning constant.** The evacuation and safety figures here are hypothetical for explanation; measure your real application and peak traffic.
 
-### 6.2. Tại sao tốc độ *đỉnh* quan trọng hơn trung bình?
+### 6.2. Why does *peak* rate matter more than average?
 
-Một service có average allocation rate 40 MiB/s nhưng spike 400 MiB/s trong 100 ms sẽ tạo khoảng **40 MiB** trong một đợt rất ngắn. Heuristic dựa vào lịch sử có thể cần **spike tolerance/headroom** để không bị bất ngờ.
+A service averaging 40 MiB/s yet spiking to 400 MiB/s for 100 ms creates around **40 MiB** in a very short burst. History-based heuristics may need **spike tolerance/headroom** to avoid being caught off guard.
 
-Vì vậy khi benchmark, quan sát:
+Therefore, when benchmarking, observe:
 
-- **MiB/s trung bình theo phút** và theo cửa sổ ngắn.
-- Cấp phát theo request, theo batch, theo thread và theo traffic burst.
-- Thời gian concurrent mark/evac/update, số GC cycles.
-- Pacing stalls và đợt GC bị chuyển sang recovery.
-- Tương quan với p99/p99.9 latency và throughput.
+- **MiB/s averaged per minute** and over short windows.
+- Allocations per request, per batch, per thread, and across traffic bursts.
+- Concurrent mark/evac/update durations and GC cycle counts.
+- Pacing stalls and cycles forced into recovery.
+- Correlation with p99/p99.9 latency and throughput.
 
-Nếu chỉ tính average trong 10 phút, một spike gây GC failure có thể bị che hoàn toàn.
+If you average over 10 minutes alone, a spike causing a GC failure can be completely hidden.
 
-## 7. Shenandoah quyết định khi nào GC bắt đầu?
+## 7. How does Shenandoah decide when GC starts?
 
-Collector dùng **heuristics** để cân bằng làm việc sớm hay muộn, kích thước collection set và việc giữ free heap/headroom. Theo tài liệu Java SE 26, có:
+The collector uses **heuristics** to balance starting early vs late, collection set size, and preserving free heap/headroom. Per Java SE 26 documentation, there are:
 
-- **`-XX:ShenandoahGCHeuristics=adaptive`**: mặc định trong Shenandoah; ước tính từ lịch sử GC và lượng free để duy trì headroom cả khi GC đang chạy.
-- **`static`**: khởi động cycle dựa vào free-space threshold cố định theo logic của heuristic đó.
-- **`compact`**: thu gom thường xuyên hơn để reclaim kịp thời, có thể tốn CPU/throughput hơn.
+- **`-XX:ShenandoahGCHeuristics=adaptive`**: default in Shenandoah; estimates from GC history and free space to maintain headroom while GC runs.
+- **`static`**: starts cycles based on fixed free-space thresholds per that heuristic's logic.
+- **`compact`**: collects more frequently to reclaim promptly, potentially costing more CPU/throughput.
 
-**Quan trọng với bản mới:** trong **generational Shenandoah**, tài liệu JDK 26 ghi **chỉ hỗ trợ `adaptive`**. Không copy flag `static`/`compact` từ hướng dẫn cũ vào cấu hình generational rồi coi là chắc chắn hợp lệ.
+**Important for newer releases:** in **generational Shenandoah**, JDK 26 documentation states **only `adaptive` is supported**. Do not copy `static`/`compact` flags from older guides into a generational configuration expecting them to be valid.
 
-Lệnh lựa chọn thông thường:
+Typical selection command:
 
 ```bash
 java -XX:+UseShenandoahGC -Xmx256m -cp . ShenandoahAllocationDemo
 ```
 
-Với JDK 26, nếu chỉ bật `UseShenandoahGC` mà không chọn mode, theo `java` manual **mặc định `ShenandoahGCMode=satb`** (single-generation). Muốn dùng generational trên một **JDK 25+ HotSpot build hỗ trợ**, có thể yêu cầu:
+On JDK 26, if only `UseShenandoahGC` is passed without a mode, the `java` manual notes **`ShenandoahGCMode=satb` (single-generation) is the default**. To use generational on a **supporting JDK 25+ HotSpot build**, explicitly request:
 
 ```bash
 java -XX:+UseShenandoahGC -XX:ShenandoahGCMode=generational -Xmx256m -cp . ShenandoahAllocationDemo
 ```
 
-Không giả định generational là mặc định của **JDK 26**; không suy diễn từ sự phát triển của **ZGC** sang Shenandoah. Cần kiểm tra đúng `java -version`, `VM.flags`, `-Xlog:gc+init` và tài liệu vendor.
+Do not assume generational is the default in **JDK 26**, and do not extrapolate **ZGC**'s evolution onto Shenandoah. Always check exact `java -version`, `VM.flags`, `-Xlog:gc+init`, and vendor docs.
 
-## 8. Pacing, allocation failure và recovery
+## 8. Pacing, allocation failure, and recovery
 
-Khi allocation tăng quá nhanh, concurrent collector có thể **không kịp giải phóng đủ region**. Shenandoah có cơ chế phản ứng theo tình huống/mode; điều quan trọng là hiểu mức độ nghiêm trọng tăng dần.
+When allocation accelerates too quickly, the concurrent collector may **fail to free enough regions in time**. Shenandoah responds based on situation/mode; the key is recognizing escalating severity.
 
-### 8.1. Pacing: làm chậm cấp phát có kiểm soát
+### 8.1. Pacing: controlled throttling of allocations
 
-**Shenandoah pacing** có thể làm một application thread **đợi ngắn tại đường cấp phát** để GC có thêm thời gian hoàn tất, thay vì để mutator vét hết headroom.
+**Shenandoah pacing** can make an application thread **wait briefly on the allocation path** to give GC extra time to complete, instead of letting mutators drain all headroom.
 
 ```text
-Allocation rate tăng / free headroom giảm
+Allocation rate rises / free headroom shrinks
          |
-         +--> Pacer điều tiết tiến độ mutator allocation
+         +--> Pacer throttles mutator allocation pace
                    |
-                   +--> GC tiếp tục làm việc concurrent
-                   +--> nếu đủ headroom: tiếp tục bình thường
-                   +--> nếu không đủ: nguy cơ allocation failure
+                   +--> GC continues concurrent work
+                   +--> if headroom suffices: resume normally
+                   +--> if insufficient: risk of allocation failure
 ```
 
-Cơ chế này giảm rủi ro nghiêm trọng hơn, nhưng **pacing chính là một dạng độ trễ ở application thread**. Một dịch vụ có **GC pause rất thấp** vẫn có thể có latency spike do pacing.
+This mechanism reduces the risk of worse failures, yet **pacing is itself latency experienced on the application thread**. A service with **very low GC pauses** can still suffer latency spikes from pacing.
 
-Trong log OpenJDK 24 đã kiểm tra có dòng:
+In tested OpenJDK 24 logs, lines appeared like:
 
 ```text
 Pacer for Idle. Initial: 5242K, Alloc Tax Rate: 1.0x
 ```
 
-Cũng có các phase `Pacer for Mark`. Dòng này cho thấy cơ chế pacer được ghi log; **`Alloc Tax Rate` không phải đơn vị MiB/s của Java allocations**, nên không dùng con số `1.0x` để nói ứng dụng đang tạo 1 MiB/s.
+Phases like `Pacer for Mark` also exist. This line shows the pacer being logged; **`Alloc Tax Rate` is not a Java allocation unit in MiB/s**, so do not interpret `1.0x` as the app allocating 1 MiB/s.
 
-### 8.2. Allocation failure và thu gom recovery
+### 8.2. Allocation failure and recovery collections
 
-Khi free-set không còn đáp ứng được một yêu cầu cấp phát/evacuation, Shenandoah có thể phải chuyển sang **degenerated GC** (một bước recovery *stop-the-world* dùng lại tiến độ cycle đang có) và nếu không khôi phục được thì đến **Full GC**. Hành vi và thứ tự chính xác phụ thuộc mode/JDK/build, nên cần quan sát log của deployment thực.
+When the free-set can no longer satisfy an allocation/evacuation request, Shenandoah may transition to **degenerated GC** (a *stop-the-world* recovery step reusing progress from the ongoing cycle) and, if still unable to recover, to **Full GC**. Exact behavior and sequence depend on mode/JDK/build, so inspect logs from the real deployment.
 
-Đây là tình trạng đáng điều tra:
+This is a condition worth investigating:
 
-- `-Xmx` thiếu headroom so với live-set và spikes.
-- Concurrent GC không theo kịp do CPU quota hoặc allocation quá nhanh.
-- Có nhiều object dài sống, collection set không thu hồi được nhiều.
-- Humongous allocations/fragmentation và yêu cầu vùng liên tiếp.
-- Unbounded queues, caches, retention hoặc memory leaks.
+- `-Xmx` lacks headroom for live set and spikes.
+- Concurrent GC falls behind due to CPU quota or excessive allocation speed.
+- Many long-lived objects prevent collection sets from reclaiming much space.
+- Humongous allocations/fragmentation and contiguous region demands.
+- Unbounded queues, caches, retention, or memory leaks.
 
-**Đừng xem Full GC là hoạt động Shenandoah bình thường cần xảy ra đều đặn.** Nếu degenerated/full xảy ra thường xuyên, kiểm tra workload và cấu hình thay vì chỉ tăng số GC threads hoặc giảm một threshold bất kỳ.
+**Do not treat Full GC as normal Shenandoah operation expected regularly.** If degenerated/full cycles occur frequently, examine workload and configuration rather than blindly raising GC thread counts or tweaking random thresholds.
 
-### 8.3. Pacing không đồng nghĩa GC pause
+### 8.3. Pacing is not the same as a GC pause
 
-| Hiện tượng | Bản chất | Tín hiệu đo |
+| Phenomenon | Nature | Measurement signal |
 |---|---|---|
-| **GC safepoint/pause** | JVM có giai đoạn dừng application threads | GC pause event/log, safepoint metrics |
-| **Pacing delay** | Một luồng ứng dụng bị điều tiết khi allocation | Pacer/ergo log, latency và thread behavior |
-| **Allocation failure** | Không có đủ vùng cấp phát phù hợp theo thời điểm | GC log với failure/recovery |
-| **Degenerated GC** | Recovery stop-the-world | Event Degenerated, pause tăng |
-| **Full GC** | Thu gom rộng hơn với pause lớn | Full GC logs và latency spike |
-| **OOM / OOMKilled** | JVM heap hoặc tổng memory process/container cạn | Exception và OS/container event |
+| **GC safepoint/pause** | JVM pauses application threads for a phase | GC pause event/log, safepoint metrics |
+| **Pacing delay** | An application thread is throttled during allocation | Pacer/ergo logs, latency and thread behavior |
+| **Allocation failure** | Insufficient suitable regions available at that instant | GC logs with failure/recovery |
+| **Degenerated GC** | Stop-the-world recovery | Degenerated event, pause increase |
+| **Full GC** | Broader collection with large pauses | Full GC logs and latency spike |
+| **OOM / OOMKilled** | JVM heap or total process/container memory exhausted | Exceptions and OS/container events |
 
-Thống kê **chỉ một cột GC pause time** không phản ánh đầy đủ chi phí pacing và thời gian ứng dụng không tiến triển.
+Measuring **only a single GC pause time column** fails to capture pacing delays and time when the application stalls without advancing.
 
-## 9. Chọn JDK và mode hiện hành, không dùng tài liệu quá cũ
+## 9. Choose current JDKs and modes rather than relying on outdated docs
 
-ZGC và Shenandoah là **hai collector khác nhau**. Việc ZGC generational trở thành mode duy nhất trên JDK 24 **không** có nghĩa Shenandoah cũng đã bỏ mode `satb`.
+ZGC and Shenandoah are **two different collectors**. ZGC making generational its sole mode in JDK 24 **does not** mean Shenandoah removed `satb` mode.
 
-| Phiên bản/loại JVM | Diễn giải có thể áp dụng |
+| JVM version/type | Applicable interpretation |
 |---|---|
-| **Java 15 HotSpot** | Shenandoah trở thành production (JEP 379); đây là bối cảnh lịch sử, không khuyến nghị deploy mới trên bản đã hết vòng đời |
-| **JDK 17 LTS** | Shenandoah đang được sử dụng; tập mode/GC flags có thể khác JDK mới. Kiểm tra build/vendor |
-| **JDK 21 LTS** | Hỗ trợ Shenandoah theo distribution; không tự áp dụng mọi tính năng generational đời mới |
-| **JDK 24** | Bản Zulu/HotSpot đã thử chạy `UseShenandoahGC`, mặc định `ShenandoahGCMode=satb`; log quan sát region 256K khi `-Xmx256m` |
-| **JDK 25/26 HotSpot hỗ trợ** | Generational Shenandoah là một mode production từ JDK 25 (JEP 521), có thể lựa chọn tường minh; **JDK 26 manual vẫn mặc định `satb`** |
-| **JVM khác HotSpot** | Không được coi `-XX:+UseShenandoahGC` là JVM option portable |
+| **Java 15 HotSpot** | Shenandoah became production (JEP 379); historical milestone, not recommended for new deployments on EOL releases |
+| **JDK 17 LTS** | Shenandoah is used; mode/GC flags may differ from newer JDKs. Check build/vendor |
+| **JDK 21 LTS** | Shenandoah supported per distribution; do not assume modern generational features apply automatically |
+| **JDK 24** | Tested Zulu/HotSpot build ran `UseShenandoahGC`, defaulting to `ShenandoahGCMode=satb`; log showed 256K regions at `-Xmx256m` |
+| **Supporting JDK 25/26 HotSpot** | Generational Shenandoah is a production mode since JDK 25 (JEP 521), selectable explicitly; **JDK 26 manual still defaults to `satb`** |
+| **Non-HotSpot JVMs** | Do not assume `-XX:+UseShenandoahGC` is a portable JVM option |
 
-Ví dụ kiểm tra mode thực:
+Example checking actual mode:
 
 ```bash
 java -XX:+UseShenandoahGC -XX:+PrintFlagsFinal -version
 ```
 
-Tìm `ShenandoahGCMode`, `ShenandoahGCHeuristics`, `UseShenandoahGC` trong output. Có thể dùng:
+Look for `ShenandoahGCMode`, `ShenandoahGCHeuristics`, and `UseShenandoahGC` in the output. You can also run:
 
 ```bash
 java -XX:+UseShenandoahGC -Xlog:gc+init=info -version
 ```
 
-Thông tin init log có thể ghi rõ mode/region size. Không cố ép **experimental generational flags của những bản preview cũ** vào các JDK đã có mode production, và không mặc định mọi distribution cùng hỗ trợ một mode chỉ dựa vào số phiên bản ngôn ngữ.
+The init log can show mode and region size. Never force **old preview experimental generational flags** onto JDKs that already have the production mode, and do not assume every distribution shares identical mode support based purely on language version.
 
-## 10. Ví dụ Java 17+ chạy được: tổng cấp phát, live set và rate
+## 10. Runnable Java 17+ example: total allocation, live set, and rate
 
-Ví dụ này được thiết kế để:
+This example is designed to:
 
-- Tạo một lượng **object ngắn sống có kiểm soát**: 3.072 mảng `byte[64 KiB]`, tổng **192 MiB** cấp phát qua thời gian.
-- Giữ lại **192 mảng `byte[64 KiB]`** trong một `ArrayList`, tổng **12 MiB** dữ liệu payload vẫn reachable đến cuối main.
-- Tổng **204 MiB** payload được cấp phát, nhưng **không** có nghĩa cùng lúc toàn bộ 204 MiB nằm trong heap.
-- Tính **observed allocation rate** của riêng loop demo theo `System.nanoTime()`; phần đo có thể bật thêm bằng `-DshowRate=true`.
-- Kiểm tra **tên GarbageCollectorMXBean có chứa “Shenandoah”** trên HotSpot build thử nghiệm.
-- In **6 dòng output ổn định** khi không bật `showRate`.
+- Allocate a controlled volume of **short-lived objects**: 3,072 arrays of `byte[64 KiB]`, totaling **192 MiB** allocated over time.
+- Retain **192 arrays of `byte[64 KiB]`** in an `ArrayList`, keeping **12 MiB** of payload reachable until the end of `main`.
+- Allocate **204 MiB** of payload total, which **does not** mean all 204 MiB reside in the heap simultaneously.
+- Compute the **observed allocation rate** of the demo loop via `System.nanoTime()`; printing the rate can be toggled with `-DshowRate=true`.
+- Verify **whether a `GarbageCollectorMXBean` name contains “Shenandoah”** on the tested HotSpot build.
+- Print **6 deterministic output lines** when `showRate` is disabled.
 
-Các mảng `64 KiB` đủ nhỏ so với **region 256K quan sát được ở môi trường thử** để không chủ động minh họa humongous allocations. Với JDK/heap khác, ngưỡng object lớn vẫn có thể khác. `lastTemporary` là field `volatile`, khiến mảng cấp phát được publish ra ngoài vòng xử lý nhằm giảm khả năng JIT loại bỏ toàn bộ cấp phát như một biến local không quan sát được.
+The `64 KiB` arrays are small relative to the **256K region observed in the test environment**, so they do not intentionally trigger humongous allocations. On other JDKs/heaps, large-object thresholds may differ. `lastTemporary` is a `volatile` field, publishing allocated arrays outside the loop so the JIT is less likely to eliminate the allocations as unobservable local variables.
 
 ### 10.1. Source file `ShenandoahAllocationDemo.java`
 
@@ -428,18 +428,18 @@ public final class ShenandoahAllocationDemo {
 }
 ```
 
-Các API đều có trong **Java 17**. Chương trình **không gọi `System.gc()`** vì API đó không buộc một GC cycle nhất định phải bắt đầu/kết thúc và không cần thiết để kiểm thử phương thức cấp phát.
+All APIs are available in **Java 17**. The program **does not call `System.gc()`** because that API does not force a specific GC cycle to start or finish and is unnecessary for testing allocation behavior.
 
-### 10.2. Compile và chạy
+### 10.2. Compile and run
 
-Tại thư mục chứa file (lưu UTF-8):
+In the directory containing the file (saved as UTF-8):
 
 ```bash
 javac --release 17 -encoding UTF-8 ShenandoahAllocationDemo.java
 java -XX:+UseShenandoahGC -Xms64m -Xmx256m -cp . ShenandoahAllocationDemo
 ```
 
-**Stdout chính xác đã kiểm chứng** trên **OpenJDK Zulu 24.0.2 Windows, HotSpot**:
+**Exact verified stdout** on **OpenJDK Zulu 24.0.2 Windows, HotSpot**:
 
 ```text
 collectorIsShenandoah=true
@@ -450,71 +450,71 @@ allocationRatePositive=true
 checksum=391680
 ```
 
-Giải thích:
+Explanation:
 
-- `collectorIsShenandoah=true`: tên của một GC MXBean chứa `Shenandoah`. Đây là phép kiểm tra **phù hợp với HotSpot đã thử**, không phải API bảo đảm mọi JVM dùng tên bean giống nhau.
-- `shortLivedMiB=192`: `3072 × 64 KiB = 192 MiB`. Các mảng ngắn sống được thay trong `lastTemporary` và đủ điều kiện thu hồi khi không còn reachable.
-- `retainedMiB=12`: `192 × 64 KiB = 12 MiB`; `List` còn giữ references đến các mảng. `Reference.reachabilityFence(retained)` đảm bảo list còn reachable tới thời điểm đó.
-- `totalAllocatedMiB=204`: tổng **payload byte-array** do chính hai vòng lặp tạo. Không tính object headers, `ArrayList` internals, class/JIT overhead hay allocations từ thư viện/JVM.
-- `allocationRatePositive=true`: phép đo trên khoảng thời gian dương trả một rate dương; không phải số benchmark chuẩn.
-- `checksum=391680`: 3.072 vòng gồm 12 chu kỳ đủ 256 giá trị byte; `12 × (0 + 1 + ... + 255) = 391680`. Không thay đổi giữa hai lần chạy có cùng source code.
+- `collectorIsShenandoah=true`: a GC MXBean name contains `Shenandoah`. This check **fits the tested HotSpot**, not an API guarantee that every JVM uses identical bean names.
+- `shortLivedMiB=192`: `3072 × 64 KiB = 192 MiB`. Short-lived arrays are replaced in `lastTemporary` and become reclaimable once unreachable.
+- `retainedMiB=12`: `192 × 64 KiB = 12 MiB`; the `List` still references these arrays. `Reference.reachabilityFence(retained)` ensures the list remains reachable until that point.
+- `totalAllocatedMiB=204`: total **byte-array payload** explicitly created by both loops. Excludes object headers, `ArrayList` internals, class/JIT overhead, or library/JVM allocations.
+- `allocationRatePositive=true`: dividing by a positive elapsed interval yields a positive rate; not a formal benchmark number.
+- `checksum=391680`: 3,072 iterations equal 12 full cycles of 256 byte values; `12 × (0 + 1 + ... + 255) = 391680`. Remains constant across runs of the same source.
 
-**Đừng hiểu 204 MiB là heap used ở cuối chương trình**. Nhiều mảng ngắn sống không còn reachable; heap occupancy còn phụ thuộc GC đã chạy đến phase nào và những object khác.
+**Do not interpret 204 MiB as heap used at program exit.** Many short-lived arrays are no longer reachable; actual heap occupancy depends on which GC phases ran and other objects.
 
-### 10.3. In tốc độ thực đo trong lần chạy
+### 10.3. Printing the measured rate for the run
 
-Chạy thêm property do demo định nghĩa:
+Run with the property defined by the demo:
 
 ```bash
 java -XX:+UseShenandoahGC -Xms64m -Xmx256m -DshowRate=true -cp . ShenandoahAllocationDemo
 ```
 
-Output có **6 dòng trên**, cộng thêm dòng dạng:
+Output includes the **6 lines above**, plus a line such as:
 
 ```text
 observedAllocationRateMiBps=2739.9
 ```
 
-**Giá trị 2739.9 chỉ là kết quả của một lần chạy thực trên máy thử**, không phải output cần khớp, không phải throughput của Shenandoah hoặc một bảo đảm về tốc độ tối đa. Chạy lại có thể cao/thấp hơn do JIT warm-up, CPU, OS scheduling, nền tảng và số GC cycles. Đây cũng là **allocation rate đo từ số bytes do code chủ động cấp phát**, khác metrics allocation toàn tiến trình.
+**`2739.9` is merely the outcome of one specific run on the test machine**, not an expected constant, not Shenandoah throughput, and not a maximum speed guarantee. Re-running can produce higher or lower values due to JIT warm-up, CPU, OS scheduling, platform, and GC cycle count. It is also an **allocation rate computed from bytes explicitly allocated in code**, differing from whole-process allocation metrics.
 
-Cách tính nằm trong code:
+The calculation in code is:
 
 ```java
 double elapsedSeconds = Math.max(elapsedNanos / 1_000_000_000.0, 0.000_000_001);
 double observedRateMiBps = (totalBytes / (double) MIB) / elapsedSeconds;
 ```
 
-Đoạn này là **trích đoạn minh họa** từ class, không có ý nghĩa độc lập nếu chưa khai báo biến. Đừng lấy một con số từ benchmark ngắn để sizing toàn bộ cluster. Cần chạy lâu hơn, warm-up, concurrency, payload thực tế và phân tích percentiles.
+This is an **illustrative excerpt** from the class and cannot compile standalone without variable declarations. Never take a single number from a brief micro-run to size a whole cluster. Longer runs, warm-up, concurrency, real payloads, and percentile analysis are required.
 
-### 10.4. So với collector không phải Shenandoah
+### 10.4. Comparing with a non-Shenandoah collector
 
 ```bash
 java -Xms64m -Xmx256m -cp . ShenandoahAllocationDemo
 ```
 
-Trên JVM Zulu 24 đã thử, `collectorIsShenandoah=false`; các dòng số byte/checksum vẫn như trên. **Kết quả false không tự nói collector khác là G1 hay Serial**, chỉ nói demo không tìm thấy tên bean chứa Shenandoah.
+On the tested Zulu 24 JVM, `collectorIsShenandoah=false`; the byte counts and checksum remained identical. **A `false` result does not identify whether the other collector is G1 or Serial**; it only means the demo found no bean name containing Shenandoah.
 
-GC được chọn khi **JVM khởi động**, không thể chuyển Shenandoah↔G1 giữa chừng bằng `System.setProperty`. Muốn so sánh, khởi động **hai tiến trình riêng** với cấu hình rõ, và đo latency/throughput với workload công bằng.
+GC is selected at **JVM startup**; you cannot switch Shenandoah↔G1 mid-run via `System.setProperty`. To compare, start **two separate processes** with explicit settings and measure latency/throughput under a fair workload.
 
-## 11. Đọc GC log: region, free-set, reserve và pacer
+## 11. Reading GC logs: regions, free-set, reserve, and pacer
 
-Với chương trình đã biên dịch, chạy và ghi log riêng:
+With the compiled program, run and write logs to a file:
 
 ```bash
 java -XX:+UseShenandoahGC -Xms64m -Xmx256m -Xlog:gc*=info:file=shenandoah-gc.log:uptime,level,tags -cp . ShenandoahAllocationDemo
 ```
 
-Trong **PowerShell**:
+In **PowerShell**:
 
 ```powershell
 java '-XX:+UseShenandoahGC' '-Xms64m' '-Xmx256m' '-Xlog:gc*=info:file=shenandoah-gc.log:uptime,level,tags' -cp . ShenandoahAllocationDemo
 ```
 
-GC log nằm trong file `shenandoah-gc.log` ở working directory; stdout của ứng dụng vẫn là 6 dòng như trên. Nếu JVM không có quyền ghi file log, phải cấp quyền/chọn đường dẫn phù hợp, **không tự coi GC không chạy**.
+The GC log is written to `shenandoah-gc.log` in the working directory; application stdout remains the 6 lines above. If the JVM lacks write permissions for the log file, grant access or pick an appropriate path—**do not assume GC did not run**.
 
-### 11.1. Các tín hiệu thực đã quan sát
+### 11.1. Real signals observed
 
-Ở một lượt chạy trên **OpenJDK Zulu 24.0.2** log có các dòng (lược bớt timestamp và vài trường phụ):
+In a run on **OpenJDK Zulu 24.0.2**, the log contained lines such as (timestamps and minor fields omitted):
 
 ```text
 Using Shenandoah
@@ -524,218 +524,218 @@ Free: 243M, ... Mutator Free: 972 Collector Reserve: 13312K, ...
 Pacer for Idle. Initial: 5242K, Alloc Tax Rate: 1.0x
 ```
 
-Đây là **trích đoạn quan sát**, không phải một block liên tiếp nguyên văn của mọi lần chạy. Mỗi dòng thuộc **phase/level/tag khác nhau** trong GC log. Vui lòng phân biệt:
+This is an **observed excerpt**, not a verbatim contiguous block guaranteed on every run. Each line belongs to a **different phase/level/tag** in the GC log. Distinguish:
 
-- `Heap Region Size: 256K`: đặc tính region của lần chạy đó.
-- `Mutator Free: 972`: số region mutator free ở snapshot đó theo format HotSpot build thử nghiệm.
-- `Collector Reserve: 13312K`: reserve cho collector ở thời điểm đó.
-- `Pacer for Idle...`: thông tin pacing, không phải rate MiB/s của ứng dụng.
-- `Using Shenandoah`: xác nhận runtime đã chọn collector.
+- `Heap Region Size: 256K`: region sizing for that specific run.
+- `Mutator Free: 972`: count of mutator-free regions in that snapshot per the tested HotSpot build's format.
+- `Collector Reserve: 13312K`: collector reserve at that point in time.
+- `Pacer for Idle...`: pacing information, not the app's MiB/s rate.
+- `Using Shenandoah`: confirms the runtime selected the collector.
 
-Nếu tăng `-Xmx`, chạy một workload khác, đổi `ShenandoahGCMode` hoặc JDK, các số này **có thể thay đổi hoàn toàn**. Đừng đưa `Collector Reserve=13312K` thành mặc định production cho một heap 256 MiB ở bất kỳ bản JDK nào.
+Changing `-Xmx`, running another workload, switching `ShenandoahGCMode`, or upgrading JDK can **completely change these numbers**. Never turn `Collector Reserve=13312K` into a universal production rule for any 256 MiB heap on any JDK.
 
-### 11.2. Những dòng cần tìm khi ứng dụng chậm
+### 11.2. What lines to look for when the application slows down
 
-Trong log nhiều phiên bản Shenandoah, tìm các ý:
+Across many Shenandoah versions, look for indicators of:
 
-- **GC trigger / heuristics**: vì sao cycle bắt đầu (free threshold, learning, allocation pressure).
-- **Concurrent marking**: collector đang đánh dấu reachable objects.
-- **Collection set / evacuation**: vùng được chọn và lượng live cần di chuyển.
-- **Free regions / reserve**: headroom cho mutator so với collector.
-- **Pacing**: mutators có thể bị điều tiết khi allocation quá nhanh.
-- **Allocation Failure / Degenerated / Full GC**: dấu hiệu collector không hoàn tất kịp với free space hiện có.
-- **Humongous**: large objects, contiguous region demand và fragmentation.
-- **Pause time / safepoint**: đo stop-the-world phases, tách khỏi thời gian chờ do pacing.
+- **GC trigger / heuristics**: why cycles started (free threshold, learning, allocation pressure).
+- **Concurrent marking**: collector tracing reachable objects.
+- **Collection set / evacuation**: chosen regions and live bytes needing relocation.
+- **Free regions / reserve**: mutator headroom vs collector reserve.
+- **Pacing**: mutators being throttled when allocation runs too fast.
+- **Allocation Failure / Degenerated / Full GC**: signs the collector could not finish in time within available free space.
+- **Humongous**: large objects, contiguous region demand, and fragmentation.
+- **Pause time / safepoint**: measuring stop-the-world phases separately from pacing delays.
 
-Bạn có thể dùng `-Xlog:help` để xem tag/level mà **JDK đang chạy thực sự hỗ trợ**:
+Use `-Xlog:help` to see which tags/levels your **actual running JDK supports**:
 
 ```bash
 java -Xlog:help
 ```
 
-Không hard-code một tập tag từ JDK 15 rồi kết luận JDK 26 có format log giống hệt. Các ví dụ dùng **unified logging** hiện hành, không dùng các cờ `-XX:+PrintGCDetails` đời cũ.
+Do not hard-code a tag set from JDK 15 assuming JDK 26 shares the exact log format. Modern examples use **unified logging**, not legacy `-XX:+PrintGCDetails` flags.
 
-### 11.3. Mức log và chi phí
+### 11.3. Log levels and cost
 
-`-Xlog:gc=info` thường gọn; `-Xlog:gc*=info` có thể tạo **nhiều thông tin** về init, free-set và ergonomics. Các mức `debug/trace` cần được dùng có chủ đích vì có thể tăng overhead, file size và thời gian xử lý log.
+`-Xlog:gc=info` is fairly compact; `-Xlog:gc*=info` can produce **considerable output** on init, free-set, and ergonomics. `debug/trace` levels should be used deliberately because they add overhead, file size, and log-processing load.
 
-Trong production, cấu hình **log rotation/retention, disk quota, quyền đọc** và bảo vệ thông tin gián tiếp. Nếu chỉ cần chứng minh đang chạy Shenandoah, `-Xlog:gc=info` kết hợp `jcmd` thường đủ, không cần ghi file debug hàng gigabyte.
+In production, configure **log rotation/retention, disk quotas, read permissions**, and protect indirect sensitive info. If you only need proof that Shenandoah is running, `-Xlog:gc=info` combined with `jcmd` usually suffices without writing gigabytes of debug logs.
 
-## 12. Đừng nhầm “free heap” với “free memory của OS”
+## 12. Do not confuse “free heap” with “OS free memory”
 
-Bộ nhớ nhìn từ Java có nhiều lớp:
+Memory seen from Java has multiple layers:
 
 ```text
-Cgroup / RAM của tiến trình
+Cgroup / process RAM
       |
       +-- Java heap (<= -Xmx)
       |       +-- used/live data
       |       +-- free regions/space
-      |       +-- collector/mutator reserves bên trong heap
+      |       +-- collector/mutator reserves inside heap
       |
       +-- native memory
               +-- metaspace/class metadata
               +-- code cache/JIT
               +-- thread stacks
               +-- direct buffers/JNI
-              +-- GC native structures và các phần khác
+              +-- GC native structures and other components
 ```
 
-`Runtime.getRuntime().maxMemory()` báo một giá trị **heap maximum**; `MemoryMXBean` và `MemoryPoolMXBean` giúp quan sát used/committed/max của các memory pool do JVM công bố. **Không có một standard Java Management API** bắt buộc mọi Shenandoah provider công bố riêng **Region Size** hoặc **Collector Reserve** theo một property bất biến. Những số đó thường phải lấy từ **GC init/free logs** hoặc tooling đặc thù VM.
+`Runtime.getRuntime().maxMemory()` reports a **heap maximum**; `MemoryMXBean` and `MemoryPoolMXBean` expose used/committed/max of JVM-published memory pools. **No standard Java Management API** requires every Shenandoah provider to publish **Region Size** or **Collector Reserve** as immutable properties. Those numbers generally come from **GC init/free logs** or VM-specific tooling.
 
-Một container còn 200 MiB free memory không nói rằng Shenandoah có 200 MiB free heap: phần memory đó nằm **ngoài JVM**. Một `OutOfMemoryError: Java heap space` cũng không đồng nghĩa toàn bộ RAM máy đã hết.
+A container having 200 MiB of free memory does not mean Shenandoah has 200 MiB of free heap: that memory is **outside the JVM**. Conversely, `OutOfMemoryError: Java heap space` does not mean the machine ran out of physical RAM.
 
-Nếu `-Xmx` đặt quá gần memory limit của container, tổng RSS và native buffers có thể kích hoạt **OOMKilled** ngay cả khi collector đang có free regions. Cần để **native headroom** bên ngoài Java heap.
+If `-Xmx` is set too close to the container memory limit, total RSS plus native buffers can trigger an **OOMKilled** event even while the collector still has free heap regions. Leave **native headroom** outside the Java heap.
 
-## 13. Ba tình huống cần đọc đúng
+## 13. Three scenarios to interpret correctly
 
-### Tình huống A — Allocation cao, live set thấp
+### Scenario A — High allocation, low live set
 
-Một HTTP endpoint tạo nhiều DTO, JSON trees hoặc buffer ngắn sống nhưng trả response nhanh:
+An HTTP endpoint creates many short-lived DTOs, JSON trees, or buffers yet responds rapidly:
 
-- **Allocation rate** có thể rất cao (hàng trăm MiB/s).
-- **Live set** lại có thể thấp.
-- Shenandoah vẫn phải reclaim liên tục và có thể cần GC CPU đáng kể.
-- Nếu rate có những spikes cao và headroom thiếu, vẫn có thể gặp pacing dù không có memory leak.
+- **Allocation rate** can be very high (hundreds of MiB/s).
+- **Live set** can remain small.
+- Shenandoah must still reclaim continuously and may consume substantial GC CPU.
+- If high spikes occur without enough headroom, pacing can still strike despite having no memory leak.
 
-Hướng ưu tiên: đo phân bổ allocations, tránh tạo object không cần thiết, cân nhắc tái sử dụng buffer **nếu an toàn và đáng chi phí**, batch/stream payload và giữ headroom đủ.
+Priority actions: profile allocation hotspots, avoid unnecessary object creation, consider buffer reuse **where safe and worthwhile**, batch/stream payloads, and keep sufficient headroom.
 
-### Tình huống B — Allocation vừa phải, live set tăng liên tục
+### Scenario B — Moderate allocation, steadily growing live set
 
-Một cache không giới hạn hoặc queue giữ references lâu hơn dự kiến:
+An unbounded cache or queue holds references longer than expected:
 
-- Allocation rate có thể chỉ trung bình.
-- Nhưng live set cứ tăng, free regions giảm.
-- Evacuation/cset khó thu hồi nhiều byte vì nhiều object còn sống.
-- Thêm GC workers không sửa được một memory leak hoặc cache chưa giới hạn.
+- Allocation rate may be only moderate.
+- Yet the live set keeps rising and free regions shrink.
+- Evacuation/cset struggles to reclaim bytes because too many objects remain live.
+- Adding GC workers cannot fix a memory leak or unbounded cache.
 
-Hướng ưu tiên: profile retention (JFR/heap dump có kiểm soát), đặt giới hạn cache/queue, chính sách eviction, giải phóng references, kiểm soát backpressure. Nếu **live set gần `-Xmx`**, mọi collector đều sẽ gặp khó khăn.
+Priority actions: profile retention (controlled JFR/heap dumps), cap caches/queues, add eviction policies, drop stale references, and apply backpressure. If **live set approaches `-Xmx`**, every collector will struggle.
 
-### Tình huống C — Humongous objects và fragmentation
+### Scenario C — Humongous objects and fragmentation
 
-Ứng dụng thường xuyên tạo các array lớn, ảnh/video buffers hoặc batch payload:
+An application frequently allocates large arrays, media buffers, or batch payloads:
 
-- Một allocation có thể cần nhiều region liên tiếp.
-- Nội bộ region cuối có thể bị waste.
-- Free-set có nhiều bytes nhưng không có vùng đủ liên tiếp hoặc dành đúng mục đích.
+- Single allocations may require multiple contiguous regions.
+- Space inside the final region can be wasted.
+- The free-set may show plenty of total bytes yet lack contiguous regions or eligible regions for that purpose.
 
-Hướng ưu tiên: đo object-size histogram, giảm object lớn đột biến, stream/chunk nếu nghiệp vụ phù hợp, đo `humongous`/fragmentation log. Không mặc định tăng `ShenandoahRegionSize` hoặc thay một option không có trong JDK hiện tại.
+Priority actions: inspect object-size histograms, eliminate sudden oversized objects, stream/chunk where business logic permits, and check `humongous`/fragmentation logs. Do not blindly raise `ShenandoahRegionSize` or set options absent in the current JDK.
 
-## 14. Cách xử lý khi gặp pacing hoặc allocation failure
+## 14. How to handle pacing or allocation failures
 
-**Trình tự điều tra ưu tiên** trước khi đụng tới flags chuyên sâu:
+**Prioritized investigation sequence** before touching advanced flags:
 
-1. **Chốt đúng JVM đang chạy**: `java -version`, `-XX:+UseShenandoahGC`, mode `satb`/generational và `ShenandoahGCHeuristics`.
-2. **Đọc GC log có cùng timestamp với latency spike**: có pacing, allocation failure, degenerated hoặc full GC không?
-3. **Đo live set và allocation rate** bằng workload production-like; phân biệt peak và average.
-4. **Xem heap headroom**: `-Xmx` có dư vùng cho cả concurrent allocations và collector evacuation không?
-5. **Kiểm tra CPU quota/saturation**: collector concurrent cần CPU thực; hệ thống ép CPU có thể khiến cycle kéo dài.
-6. **Đánh giá fragmentation/humongous allocations**: có large object bị giữ lâu hoặc gây allocation failure không?
-7. **Kiểm tra native/container memory**: `-Xmx` cộng các vùng memory khác có vượt container limit không?
-8. **Giảm allocation/retention trong code** nếu có thể, rồi mới cân nhắc tăng heap phù hợp ngân sách.
-9. **Benchmark với một thay đổi mỗi lượt**; ghi lại config, GC logs, p95/p99/p99.9, throughput và memory footprint.
-10. **Triển khai rollback có kiểm soát** nếu việc thay đổi collector/heap làm tình trạng tệ hơn.
+1. **Confirm the exact running JVM**: `java -version`, `-XX:+UseShenandoahGC`, `satb`/generational mode, and `ShenandoahGCHeuristics`.
+2. **Inspect GC logs timestamp-aligned with latency spikes**: are there pacing, allocation failures, degenerated, or full GCs?
+3. **Measure live set and allocation rate** under production-like load; separate peak from average.
+4. **Assess heap headroom**: does `-Xmx` leave space for both concurrent allocations and collector evacuation?
+5. **Check CPU quota/saturation**: concurrent collectors need real CPU; CPU throttling stretches GC cycles.
+6. **Check fragmentation/humongous allocations**: are large objects retained long or causing allocation failures?
+7. **Inspect native/container memory**: does `-Xmx` plus non-heap exceed the container limit?
+8. **Reduce allocation/retention in code** where feasible, before raising heap within budget.
+9. **Benchmark changing one variable per trial**; record configs, GC logs, p95/p99/p99.9, throughput, and memory footprint.
+10. **Keep controlled rollback ready** if heap or collector changes worsen outcomes.
 
-Một **khoảng heap dự phòng cần thiết không thể xác định bằng phần trăm cố định** cho mọi ứng dụng. Nó phụ thuộc tốc độ cấp phát theo thời điểm, live set, thời gian GC cycle, spike rate, region utilization, fragmentation và concurrency.
+The **required heap reserve cannot be stated as a universal percentage** for all applications. It depends on instantaneous allocation rate, live set, GC cycle duration, spike rate, region utilization, fragmentation, and concurrency.
 
-### Một số flags có thể thấy trong tài liệu Shenandoah
+### Flags you may encounter in Shenandoah documentation
 
-`ShenandoahAllocSpikeFactor`, các free-space thresholds, `ShenandoahPacing`, `ShenandoahEvacReserve` là những tên đã xuất hiện trong tài liệu/đời implementation Shenandoah. **Không khuyến nghị chép nguyên dãy flags này vào startup**: chúng có thể khác phạm vi hỗ trợ, giá trị mặc định, trạng thái experimental/diagnostic, thậm chí không còn tồn tại ở một version/mode.
+`ShenandoahAllocSpikeFactor`, free-space thresholds, `ShenandoahPacing`, and `ShenandoahEvacReserve` are names seen in Shenandoah documentation or implementation generations. **Copying a list of such flags into startup commands is not recommended**: they can vary in support scope, defaults, experimental/diagnostic status, or even cease to exist in a given version/mode.
 
-Bài tập vận hành phù hợp hiện tại là để **adaptive heuristics** tự điều phối trước, rồi kiểm tra flags **được JVM đích công bố**:
+Current operational practice is to let **adaptive heuristics** manage coordination first, then inspect flags **published by your target JVM**:
 
 ```bash
 java -XX:+UseShenandoahGC -XX:+PrintFlagsFinal -version
 ```
 
-Nếu cần một tuning knob chuyên sâu, đọc tài liệu/nguồn đúng **JDK build và mode** và xác minh bằng `-Xlog:gc*=info`. **Không** dùng `-XX:+UnlockExperimentalVMOptions` như một bước thông thường chỉ để chạy Shenandoah production; các đời thử nghiệm generational cũ không phải mặc định hiện nay.
+If an advanced tuning knob is genuinely required, consult documentation/source for that exact **JDK build and mode** and verify with `-Xlog:gc*=info`. **Never** pass `-XX:+UnlockExperimentalVMOptions` routinely just to run production Shenandoah; older experimental generational setups are not modern defaults.
 
-## 15. Thí nghiệm nhỏ để thấy tác dụng của heap headroom
+## 15. Small experiment to observe the effect of heap headroom
 
-Vẫn dùng chương trình `ShenandoahAllocationDemo.java`, chạy từng **process riêng**:
+Using `ShenandoahAllocationDemo.java`, run **each in a separate process**:
 
 ```bash
-# Baseline heap đủ rộng cho bài demo
+# Baseline heap sufficiently wide for the demo
 java -XX:+UseShenandoahGC -Xms64m -Xmx256m -cp . ShenandoahAllocationDemo
 
-# Cấu hình heap nhỏ hơn, tăng áp lực reclaim (chỉ dùng lab)
+# Smaller heap configuration increasing reclaim pressure (lab use only)
 java -XX:+UseShenandoahGC -Xms32m -Xmx128m -Xlog:gc=info -cp . ShenandoahAllocationDemo
 
-# Cấu hình heap lớn hơn, cùng payload demo
+# Larger heap configuration with the same demo payload
 java -XX:+UseShenandoahGC -Xms128m -Xmx512m -Xlog:gc=info -cp . ShenandoahAllocationDemo
 ```
 
-**Các command không hứa output/GC cycles giống nhau.** Chúng chỉ thay đổi **headroom của heap** cho cùng workload; hãy so GC log/cycle counts/pacing và response time. Không cố tình đặt `-Xmx` đến mức gây memory pressure ngoài container lab, không dùng trên production.
+**These commands do not promise identical outputs/GC cycles.** They vary **heap headroom** for the same workload; compare GC logs, cycle counts, pacing, and run time. Do not deliberately shrink `-Xmx` to induce severe memory pressure outside an isolated lab, and never in production.
 
-Một số yếu tố gây nhiễu:
+Confounding factors:
 
-- JIT warm-up/class loading khiến chương trình ngắn không phải benchmark production.
-- CPU load, NUMA/OS scheduling và page commit khác nhau.
-- GC ergonomics có thể tự thay đổi region size/thời điểm GC khi `-Xmx` đổi.
-- Quá nhiều stdout/GC log có thể làm thay đổi throughput.
-- Object allocation trong `ArrayList`, JVM và thư viện không nằm trong số 204 MiB tự đếm.
+- JIT warm-up/class loading keeps a short program from representing a production benchmark.
+- CPU load, NUMA/OS scheduling, and page commits vary.
+- GC ergonomics may automatically adjust region sizes/GC timing when `-Xmx` changes.
+- Excessive stdout/GC logging can alter throughput.
+- Object allocations inside `ArrayList`, the JVM, and libraries are not included in the 204 MiB self-counted payload.
 
-Do đó **không diễn giải 2–3 lần chạy ngắn thành bằng chứng ZGC, Shenandoah hay G1 tốt hơn**. Nếu phải đưa ra quyết định sản xuất, dùng workload đo lường lặp lại với p99 latency, throughput, CPU, RSS, heap pressure và thống kê GC có ý nghĩa.
+Hence **do not interpret 2–3 short runs as proof that ZGC, Shenandoah, or G1 is better**. Production decisions require repeatable workload benchmarks reporting p99 latency, throughput, CPU, RSS, heap pressure, and meaningful GC statistics.
 
-## 16. Lỗi phổ biến và hướng xử lý
+## 16. Common pitfalls and how to handle them
 
-| Hiện tượng | Cách hiểu có thể sai | Điều cần làm |
+| Symptom | Potential misinterpretation | What to do |
 |---|---|---|
-| `-XX:+UseShenandoahGC` không khởi động | “Java 17/21/25 nào cũng có” | Kiểm tra HotSpot/JDK vendor, OS/architecture và build thực |
-| Log nói `Heap Region Size: 256K` | “Mọi Shenandoah region đều 256 KiB” | Kiểm tra heap size/JDK/mode của đúng process |
-| `Mutator Free: 972` | “Còn 972 MiB free” | Đọc đơn vị; ở build thử đó là **số region** |
-| `Collector Reserve: 13312K` | “Application được phép chiếm cả reserve” | Reserve dành cho GC/evacuation; không phải bộ đệm app |
-| Heap used thấp nhưng pacing xảy ra | “Collector chắc chắn bị lỗi” | Đo allocation spikes, free-set, GC cycle time và CPU |
-| GC pause thấp nhưng p99 request cao | “Không thể do GC” | Kiểm tra pacing/allocation stalls và các bottlenecks ngoài GC |
-| Nhiều Full GC/Degenerated GC | “Shenandoah bình thường như vậy” | Điều tra headroom, retention, humongous, CPU quota và spikes |
-| Nhiều object 64 KiB | “Mọi object luôn chiếm đúng 64 KiB trong heap” | Tính object header/alignment; JFR/GC log đo footprint thật |
-| Tổng cấp phát 204 MiB, heap tối đa 256 MiB | “Cuối bài phải dùng 204 MiB heap” | Tổng cấp phát ≠ live set ≠ used cuối bài |
-| `rateMiBps` ở hai lần khác nhau | “Code sai do số không cố định” | Rate là phép đo thời gian, phụ thuộc máy/JIT/GC/tải |
-| `ShenandoahGCMode=generational` không chạy ở JDK cũ | “Bộ thu gom biến mất” | Dùng mode phù hợp JDK, kiểm tra JEP521/JDK25+ |
-| Nghĩ JDK 26 chọn generational mặc định | Nhầm với ZGC hoặc đề xuất JDK mới | Java SE 26 manual ghi default `satb` |
-| Parser không tìm ra field free/reserve | Log schema/tag thay đổi | Tìm version-specific log/metrics, không parse cố định |
-| `-Xmx` bằng container memory limit | “Reserve nằm trong heap nên tổng RAM luôn an toàn” | Chừa native headroom ngoài heap và đo RSS |
-| `System.gc()` không in event mong đợi | “Shenandoah không hoạt động” | Dùng GC startup log, `VM.flags`, MXBeans; không ép `System.gc()` |
+| `-XX:+UseShenandoahGC` fails to start | “Every Java 17/21/25 has it” | Check HotSpot/JDK vendor, OS/architecture, and actual build |
+| Log says `Heap Region Size: 256K` | “Every Shenandoah region is 256 KiB” | Check heap size/JDK/mode of the exact process |
+| `Mutator Free: 972` | “972 MiB free remaining” | Check units; in the tested build that is **region count** |
+| `Collector Reserve: 13312K` | “The app is allowed to use the reserve too” | Reserve is for GC/evacuation; not an app buffer |
+| Heap used is low yet pacing occurs | “Collector is definitely broken” | Measure allocation spikes, free-set, GC cycle time, and CPU |
+| GC pauses are low yet request p99 is high | “Cannot be GC” | Check pacing/allocation stalls and non-GC bottlenecks |
+| Many Full GC/Degenerated GCs | “This is normal for Shenandoah” | Investigate headroom, retention, humongous, CPU quota, and spikes |
+| Many 64 KiB objects | “Each object occupies exactly 64 KiB in heap” | Account for object headers/alignment; use JFR/GC logs for real footprint |
+| Total allocated 204 MiB, max heap 256 MiB | “End of program must use 204 MiB heap” | Total allocated ≠ live set ≠ final used heap |
+| `rateMiBps` differs across two runs | “Code is buggy because number isn't fixed” | Rate is time-based, varying with machine/JIT/GC/load |
+| `ShenandoahGCMode=generational` fails on old JDK | “The collector disappeared” | Use modes supported by that JDK; check JEP 521 / JDK 25+ |
+| Thinking JDK 26 defaults to generational | Confused with ZGC or newer proposals | Java SE 26 manual documents default `satb` |
+| Parser cannot find free/reserve fields | Log schema/tags changed | Inspect version-specific logs/metrics; avoid brittle parsing |
+| `-Xmx` equals container memory limit | “Reserve is inside heap so total RAM is safe” | Leave native headroom outside heap and measure RSS |
+| `System.gc()` doesn't print expected events | “Shenandoah isn't working” | Check GC startup logs, `VM.flags`, and MXBeans; don't force `System.gc()` |
 
-**Một điều kiện lỗi không phải bằng chứng một nguyên nhân duy nhất**. Allocation failure có thể do retention, tốc độ cấp phát, fragmentation, CPU quota, policy/mode hoặc sự kết hợp nhiều yếu tố.
+**One failure symptom is rarely proof of a single root cause.** Allocation failures can stem from retention, allocation speed, fragmentation, CPU quota, policy/mode, or a combination of factors.
 
-## 17. Kiểm thử và QA trước khi triển khai thực
+## 17. Testing and QA before production deployment
 
-- [ ] Kiểm tra JDK/vendor/VM **trong container/host thực**, đảm bảo `-XX:+UseShenandoahGC` được hỗ trợ.
-- [ ] Chọn rõ mode; đối với JDK 26 **mặc định `satb`**, generational là lựa chọn tường minh trên build phù hợp.
-- [ ] Kiểm tra `-XX:ShenandoahGCHeuristics=adaptive` và các flags đúng version; không copy experimental flags cũ.
-- [ ] Ghi lại region size/count từ **GC init log**, không hard-code một con số.
-- [ ] Đo **heap occupancy/live set**, tổng allocations và **allocation rate** ở tải cao.
-- [ ] Đo **mutator free**, **collector reserve** và điều kiện free-set theo log mà JVM cung cấp.
-- [ ] Tìm pacing, allocation failures, Degenerated/Full GC và gắn timestamp với p99 spikes.
-- [ ] Kiểm tra humongous objects/fragmentation khi có nhiều mảng/buffer lớn.
-- [ ] Đánh giá `-Xmx` headroom cho collector và cả **native/container memory**.
-- [ ] Benchmark với nhiều concurrency levels và **bursty allocations**, không chỉ steady throughput.
-- [ ] Theo dõi các percentiles của **latency ứng dụng**, CPU, throughput, lỗi và RSS.
-- [ ] Có log rotation/retention phù hợp, không bật debug/trace GC vô hạn.
-- [ ] Trong unit test, không đòi số GC cycles hoặc pause time **cố định**; kiểm tra invariants thay vì snapshot log.
-- [ ] Test tính reproducible của chương trình bằng Java 17+`javac --release 17`, so 6 stdout lines xác định.
-- [ ] Có rollback plan nếu mức tiêu thụ CPU/RAM hoặc latency không đạt mục tiêu.
+- [ ] Verify JDK/vendor/VM **inside the real container/host**, ensuring `-XX:+UseShenandoahGC` is supported.
+- [ ] Explicitly choose the mode; on JDK 26 **`satb` is default**, and generational is an explicit choice on supporting builds.
+- [ ] Verify `-XX:ShenandoahGCHeuristics=adaptive` and version-appropriate flags; never copy old experimental flags.
+- [ ] Record region size/count from the **GC init log** rather than hard-coding a number.
+- [ ] Measure **heap occupancy/live set**, total allocations, and **allocation rate** under peak load.
+- [ ] Measure **mutator free**, **collector reserve**, and free-set conditions from the JVM's logs.
+- [ ] Search for pacing, allocation failures, and Degenerated/Full GC, correlating timestamps with p99 spikes.
+- [ ] Inspect humongous objects/fragmentation when handling many large arrays/buffers.
+- [ ] Size `-Xmx` headroom for the collector plus **native/container memory**.
+- [ ] Benchmark across multiple concurrency levels and **bursty allocations**, not just steady throughput.
+- [ ] Monitor **application latency** percentiles, CPU, throughput, errors, and RSS.
+- [ ] Configure proper log rotation/retention without leaving debug/trace GC logging on indefinitely.
+- [ ] In unit tests, never assert **fixed** GC cycle counts or pause durations; verify invariants instead of log snapshots.
+- [ ] Verify reproducibility of the demo with Java 17+ `javac --release 17`, matching the 6 deterministic stdout lines.
+- [ ] Have a rollback plan ready if CPU/RAM usage or latency misses targets.
 
-## 18. Tóm tắt: Region + reserve + rate phải được nhìn cùng một bức tranh
+## 18. Summary: Region + reserve + rate must be viewed together
 
-**Region** là đơn vị quản lý heap của Shenandoah. Các region được chọn vào **collection set**, object sống có thể được **evacuate**, sau đó không gian vùng nguồn có thể được thu hồi. Vì GC concurrent làm việc **song song với mutator allocations**, Shenandoah cần có **headroom** cho cả application và collector reserve.
+A **region** is Shenandoah's heap management unit. Regions are selected into a **collection set**, live objects can be **evacuated**, and source region space can then be reclaimed. Because concurrent GC works **in parallel with mutator allocations**, Shenandoah needs **headroom** for both the application and collector reserve.
 
-**Allocation rate** thể hiện bao nhiêu byte object mới được tạo mỗi giây, **không phải** live set tăng bao nhiêu. Khi rate hoặc spike quá lớn so với thời gian collector cần để reclaim/evacuate, ứng dụng có thể gặp **pacing**, và nghiêm trọng hơn là **allocation failures / degenerated / full GC**. Muốn khắc phục, đo đúng live set, rate, region utilization, reserve và CPU headroom trước khi chỉnh flags.
+**Allocation rate** measures how many new object bytes are created per second, **not** how fast the live set grows. When the rate or spikes outrun the time the collector needs to reclaim/evacuate, the application can hit **pacing** and, more severely, **allocation failures / degenerated / full GC**. To resolve this, accurately measure live set, rate, region utilization, reserve, and CPU headroom before tuning flags.
 
-Với **JDK 26**, các lệnh cốt lõi hiện hành là:
+For **JDK 26**, current core commands are:
 
 ```bash
 java -XX:+UseShenandoahGC -Xms64m -Xmx256m -Xlog:gc*=info:file=shenandoah-gc.log:uptime,level,tags -cp . ShenandoahAllocationDemo
 ```
 
-Trên **OpenJDK Zulu 24.0.2**, ví dụ trong bài đã biên dịch thành công bằng `javac --release 17` và chạy thành công với Shenandoah. Các dòng `Region Size=256K`, `Collector Reserve=13312K` và `Pacer` là **quan sát hữu ích của môi trường thử nghiệm**, không phải tham số cố định trong Java. Khi đổi JDK, heap, mode hoặc OS, phải kiểm tra lại **GC logs và runtime flags**.
+On **OpenJDK Zulu 24.0.2**, the lesson's example compiled cleanly with `javac --release 17` and ran successfully with Shenandoah. Lines like `Region Size=256K`, `Collector Reserve=13312K`, and `Pacer` are **helpful observations from the test environment**, not fixed Java parameters. Whenever changing JDK, heap, mode, or OS, re-inspect **GC logs and runtime flags**.
 
-### Tài liệu chính thức và nguồn hiện hành
+### Official documentation and current sources
 
-- [Oracle Java SE 26 — `java` command: ShenandoahGCMode/Heuristics, UseShenandoahGC, Xlog](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): source ưu tiên để xác nhận mode `satb`, generational và heuristic `adaptive` ở JDK 26.
-- [OpenJDK JEP 379 — Shenandoah: A Low-Pause-Time Garbage Collector (Production)](https://openjdk.org/jeps/379): dấu mốc production từ JDK 15.
-- [OpenJDK JEP 521 — Generational Shenandoah](https://openjdk.org/jeps/521): tính năng generational chuyển sang production ở JDK 25.
-- [OpenJDK Shenandoah — GC project wiki](https://wiki.openjdk.org/display/shenandoah/Main): giải thích region, heuristics, pacing, evacuation reserve và failure modes; **nhiều phần của wiki thuộc đời implementation cũ**, cần đối chiếu với manual JDK đích trước khi sao chép flags.
-- [OpenJDK HotSpot — Shenandoah source code (FreeSet)](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/gc/shenandoah/shenandoahFreeSet.cpp): cơ chế phân vùng free-set cho mutator/collector trong implementation mới.
-- [Oracle Java SE 26 — `GarbageCollectorMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html), [`ManagementFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html): API quan sát GC trong Java.
+- [Oracle Java SE 26 — `java` command: ShenandoahGCMode/Heuristics, UseShenandoahGC, Xlog](https://docs.oracle.com/en/java/javase/26/docs/specs/man/java.html): primary reference confirming `satb`, generational mode, and `adaptive` heuristic in JDK 26.
+- [OpenJDK JEP 379 — Shenandoah: A Low-Pause-Time Garbage Collector (Production)](https://openjdk.org/jeps/379): production milestone in JDK 15.
+- [OpenJDK JEP 521 — Generational Shenandoah](https://openjdk.org/jeps/521): generational feature promoted to production in JDK 25.
+- [OpenJDK Shenandoah — GC project wiki](https://wiki.openjdk.org/display/shenandoah/Main): explains regions, heuristics, pacing, evacuation reserve, and failure modes; **parts of the wiki reflect older implementations**, so verify against the target JDK manual before copying flags.
+- [OpenJDK HotSpot — Shenandoah source code (FreeSet)](https://github.com/openjdk/jdk/blob/master/src/hotspot/share/gc/shenandoah/shenandoahFreeSet.cpp): mutator/collector free-set partitioning in modern implementations.
+- [Oracle Java SE 26 — `GarbageCollectorMXBean`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html), [`ManagementFactory`](https://docs.oracle.com/en/java/javase/26/docs/api/java.management/java/lang/management/ManagementFactory.html): APIs for observing GC in Java.

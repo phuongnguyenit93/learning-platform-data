@@ -1,10 +1,10 @@
-# Tham số `initialize` và thời điểm khởi tạo lớp ẩn (Java 15+)
+# The `initialize` Parameter and Initialization Timing of Hidden Classes (Java 15+)
 
-## 1. Câu hỏi trọng tâm: lớp ẩn được khởi tạo lúc nào?
+## 1. Core Question: When Is a Hidden Class Initialized?
 
-Từ **Java 15**, `MethodHandles.Lookup.defineHiddenClass` cho phép tạo một **hidden class** (lớp ẩn) từ bytecode `.class`. Cách này phù hợp với những thư viện hoặc runtime cần sinh lớp phụ trợ ở thời gian chạy mà không yêu cầu các lớp khác tìm lớp ấy theo tên nhị phân thông thường.
+Since **Java 15**, `MethodHandles.Lookup.defineHiddenClass` allows creating a **hidden class** from `.class` bytecode. This approach suits libraries or runtimes needing to generate helper classes at runtime without requiring other classes to look them up by ordinary binary name.
 
-Phương thức trọng tâm:
+Core method:
 
 ```java
 MethodHandles.Lookup hiddenLookup =
@@ -15,35 +15,35 @@ MethodHandles.Lookup hiddenLookup =
         );
 ```
 
-Trong đó:
+Where:
 
-- `classBytes`: mảng `byte[]` chứa một class file hợp lệ, có tên lớp trong **cùng package** với lớp của `lookup`.
-- `initialize`: giá trị `boolean` điều khiển việc **có khởi tạo ngay lớp ẩn trong lần gọi phương thức này hay không**.
-- `options`: các tùy chọn `MethodHandles.Lookup.ClassOption...`, ví dụ `NESTMATE` hoặc `STRONG`; chúng có mục đích khác với `initialize`.
-- Giá trị trả về là một **`MethodHandles.Lookup` mới**, có lookup class chính là lớp ẩn vừa tạo. Lấy đối tượng `Class<?>` qua `hiddenLookup.lookupClass()`.
+- `classBytes`: a `byte[]` containing a valid class file whose class name is in the **same package** as `lookup`'s class.
+- `initialize`: a `boolean` value controlling **whether to initialize the hidden class immediately during this method call**.
+- `options`: `MethodHandles.Lookup.ClassOption...` options, such as `NESTMATE` or `STRONG`; they serve different purposes from `initialize`.
+- The return value is a **new `MethodHandles.Lookup`**, whose lookup class is the newly created hidden class. Obtain the `Class<?>` object via `hiddenLookup.lookupClass()`.
 
-**Hai trường hợp cần thuộc:**
+**Two cases to master:**
 
-- **`initialize=true`:** JVM liên kết (*link*) rồi **khởi tạo lớp ẩn trước khi `defineHiddenClass` trả về thành công**. Mã khởi tạo biến `static` và khối `static { ... }` (nếu có) được thực thi trong giai đoạn này.
-- **`initialize=false`:** JVM vẫn **định nghĩa và liên kết lớp ẩn** nhưng **không chủ động khởi tạo lớp ẩn chỉ vì lần gọi `defineHiddenClass` đó**. Việc khởi tạo có thể xảy ra **sau này**, khi một thao tác thực sự yêu cầu lớp được khởi tạo.
+- **`initialize=true`:** the JVM links and **initializes the hidden class before `defineHiddenClass` returns normally**. `static` field initializers and `static { ... }` blocks (if any) execute during this phase.
+- **`initialize=false`:** the JVM still **defines and links the hidden class**, yet **does not proactively initialize the hidden class merely due to that `defineHiddenClass` call**. Initialization may occur **later**, when an operation actually requires the class to be initialized.
 
-`false` **không** có nghĩa “cấm khởi tạo mãi mãi”, “chỉ tải bytecode mà không kiểm tra” hay “không bao giờ chạy `static`”. Nó chỉ trì hoãn bước khởi tạo do `defineHiddenClass` thực hiện.
+`false` does **not** mean "forbid initialization forever", "load bytecode without checking", or "never run `static`". It only defers the initialization step performed by `defineHiddenClass`.
 
-API này được chuẩn hóa từ **Java 15** và tiếp tục được hỗ trợ trong JDK hiện đại. Không cần bật chế độ preview.
+This API was standardized in **Java 15** and continues to be supported in modern JDKs. Enabling preview mode is not required.
 
-## 2. Phân biệt `define`, `link` và `initialize`
+## 2. Distinguishing `define`, `link`, and `initialize`
 
-Đây là ba giai đoạn có vai trò khác nhau trong JVM:
+These are three stages with distinct roles in the JVM:
 
-| Giai đoạn | Điều xảy ra | Khối `static { ... }` có chạy không? |
+| Stage | What happens | Does `static { ... }` run? |
 | --- | --- | --- |
-| **Định nghĩa (definition)** | JVM tạo định danh lớp từ cấu trúc bytecode; với hidden class, JVM tạo danh tính lớp riêng không thể tra theo tên nhị phân bình thường. | Chưa phải lý do tự chạy `<clinit>`. |
-| **Liên kết (linking)** | JVM xác minh, chuẩn bị các thành phần cần thiết, có thể giải quyết tham chiếu ký hiệu theo quy định JVM. | Việc chuẩn bị `static` không đồng nghĩa chạy biểu thức khởi tạo `static`. |
-| **Khởi tạo (initialization)** | JVM thực thi phương thức khởi tạo lớp `<clinit>` được biên dịch từ khối `static` và các khởi tạo trường `static`. | **Có**, nếu lớp có mã cần thực thi. |
+| **Definition** | The JVM creates a class identity from bytecode structure; for hidden classes, the JVM creates a distinct class identity not lookupable by normal binary name. | Not by itself a reason to run `<clinit>`. |
+| **Linking** | The JVM verifies, prepares required structures, and may resolve symbolic references according to JVM rules. | Preparing `static` fields does not mean running `static` initializer expressions. |
+| **Initialization** | The JVM executes the class initialization method `<clinit>` compiled from `static` blocks and `static` field initializers. | **Yes**, if the class has code to execute. |
 
-**`defineHiddenClass` thực hiện định nghĩa và liên kết lớp ẩn trong cả hai trường hợp `initialize`.** Tham số này chỉ quyết định có yêu cầu **bước khởi tạo** ngay trong lời gọi hay không.
+**`defineHiddenClass` performs definition and linking of the hidden class for both values of `initialize`.** This parameter only decides whether to request the **initialization step** right within the call.
 
-Ví dụ:
+Example:
 
 ```java
 class Demo {
@@ -60,13 +60,13 @@ class Demo {
 }
 ```
 
-Mã `createCounter()` và `static block` thuộc hoạt động khởi tạo lớp. Trong Java, khởi tạo trường `static` và khối `static` chạy **theo thứ tự khai báo trong mã nguồn** khi khởi tạo lớp xảy ra. **Preparation** có thể cấp giá trị mặc định cho trường `static` nhưng không đồng nghĩa đã thực thi `createCounter()`.
+The `createCounter()` code and `static block` belong to class initialization. In Java, `static` field initializers and `static` blocks run **in source declaration order** when class initialization happens. **Preparation** may assign default values to `static` fields, but does not mean `createCounter()` has executed.
 
-Nếu lớp không có mã khởi tạo có hiệu ứng quan sát được, bạn có thể không thấy khác biệt trên console giữa `true` và `false`. Vì vậy, ví dụ kiểm chứng thời điểm khởi tạo nên đặt thông điệp rõ trong `<clinit>`.
+If a class has no initialization code with observable effects, you might see no console difference between `true` and `false`. Therefore, examples verifying initialization timing should put clear messages inside `<clinit>`.
 
-## 3. Ví dụ chạy được: quan sát ba cách khởi tạo
+## 3. Runnable Example: Observing Three Ways of Initializing
 
-Ví dụ dùng **hai file Java trong cùng thư mục, cùng package mặc định**. File `InitTarget.java` chỉ cung cấp bytecode của lớp làm mẫu; chương trình chính đọc file `InitTarget.class` bằng `Files.readAllBytes`, **không chủ động tạo đối tượng hoặc gọi phương thức của lớp `InitTarget` thông thường**.
+The example uses **two Java files in the same directory and same default package**. `InitTarget.java` only supplies template class bytecode; the main program reads `InitTarget.class` via `Files.readAllBytes`, **without proactively instantiating or calling methods on the ordinary `InitTarget` class**.
 
 ### File 1: `InitTarget.java`
 
@@ -85,7 +85,7 @@ class InitTarget {
 }
 ```
 
-Lời gọi `compute()` được đặt trong biểu thức khởi tạo `static`. Khi JVM khởi tạo **một bản lớp ẩn** từ bytecode này, thông điệp `<clinit> executes` sẽ xuất hiện đúng một lần nếu khởi tạo thành công.
+The `compute()` call is placed in a `static` initializer expression. When the JVM initializes **a hidden class instance** from this bytecode, the `<clinit> executes` message appears once if initialization succeeds.
 
 ### File 2: `HiddenInitializationDemo.java`
 
@@ -145,16 +145,16 @@ public class HiddenInitializationDemo {
 }
 ```
 
-**Cách chạy:** lưu đúng hai file với tên như trên, mở terminal tại **thư mục chứa file**, biên dịch và chạy:
+**How to run:** save the two files with exact names as above, open a terminal in the **directory containing the files**, compile and run:
 
 ```bash
 javac --release 15 -encoding UTF-8 InitTarget.java HiddenInitializationDemo.java
 java HiddenInitializationDemo
 ```
 
-`--release 15` yêu cầu bộ biên dịch JDK tương thích tạo mã và kiểm tra API theo Java 15. Có thể dùng JDK 17+ để thực hiện, hoặc dùng JDK 15 phù hợp. Khi đã chọn JDK đích, cần bảo đảm môi trường chạy hỗ trợ class file được sinh ra.
+`--release 15` tells the compatible JDK compiler to generate code and check APIs against Java 15. You can use JDK 17+ to do this, or an appropriate JDK 15. Once a target JDK is chosen, ensure the runtime environment supports the generated class files.
 
-**Đầu ra đã kiểm tra thực tế trên JDK 24 sau khi biên dịch với `--release 15`:**
+**Output verified in practice on JDK 24 after compiling with `--release 15`:**
 
 ```text
 === initialize=false ===
@@ -173,36 +173,36 @@ after ensureInitialized
 after second ensureInitialized
 ```
 
-Đây là đầu ra của ba **lớp ẩn khác nhau** tạo từ cùng mảng bytecode. Mỗi lần `defineHiddenClass` tạo **danh tính lớp ẩn mới**; vì vậy mỗi lớp ẩn có trạng thái khởi tạo riêng và có thể in thông điệp `<clinit>` một lần.
+This is the output of three **different hidden classes** created from the same bytecode array. Each `defineHiddenClass` call creates a **new hidden class identity**; therefore each hidden class has its own initialization state and can print the `<clinit>` message once.
 
-### 3.1. Trường hợp `initialize=false`: khởi tạo khi dùng
+### 3.1. Case `initialize=false`: Initialization on Use
 
-Trong phần đầu:
+In the first part:
 
-1. `host.defineHiddenClass(classBytes, false)` đã định nghĩa và liên kết một lớp ẩn, rồi trả `Lookup`; **chưa chạy `<clinit>` của lớp đó**.
-2. `lazy.lookupClass()` lấy `Class<?>` đại diện cho lớp ẩn; `isHidden()` chỉ trả thông tin lớp, không làm mã khởi tạo lớp chạy.
-3. `lazy.findStatic(...)` tìm và tạo `MethodHandle` trỏ đến phương thức `static value()`. **Việc tạo handle chưa gọi phương thức**, nên trong ví dụ này `<clinit>` vẫn chưa chạy.
-4. **Lời gọi `getter.invokeExact()` lần đầu** thực thi phương thức `static`. JVM phải khởi tạo lớp trước khi chạy phương thức; do đó console in `<clinit> executes` **trước** `first invoke=42`.
-5. **Lời gọi `getter.invokeExact()` lần thứ hai** không chạy `<clinit>` thêm lần nữa, vì lớp đã khởi tạo thành công.
+1. `host.defineHiddenClass(classBytes, false)` defined and linked a hidden class, then returned `Lookup`; **it did not yet run `<clinit>` of that class**.
+2. `lazy.lookupClass()` obtains the `Class<?>` representing the hidden class; `isHidden()` only queries class metadata without running class initialization code.
+3. `lazy.findStatic(...)` finds and creates a `MethodHandle` pointing to the `static value()` method. **Creating the handle has not invoked the method**, so in this example `<clinit>` still has not run.
+4. **The first `getter.invokeExact()` call** executes the `static` method. The JVM must initialize the class before running the method; consequently the console prints `<clinit> executes` **before** `first invoke=42`.
+5. **The second `getter.invokeExact()` call** does not run `<clinit>` again, because the class has already initialized successfully.
 
-Không nên suy ra rằng **mọi** lời gọi API phản chiếu hay mọi loại `MethodHandle` đều không khởi tạo. Hành vi phụ thuộc API và thao tác cuối cùng; ví dụ này kiểm chứng riêng `lookupClass`, `findStatic` và **lần gọi** handle tới phương thức `static`.
+Do not conclude that **every** reflective API call or every kind of `MethodHandle` skips initialization. Behavior depends on the API and final operation; this example specifically verifies `lookupClass`, `findStatic`, and **invoking** a handle to a `static` method.
 
-### 3.2. Trường hợp `initialize=true`: khởi tạo trước khi trả kết quả
+### 3.2. Case `initialize=true`: Initialization Before Returning
 
-Trong phần thứ hai:
+In the second part:
 
 ```java
 MethodHandles.Lookup eager =
         host.defineHiddenClass(classBytes, true);
 ```
 
-Thông điệp `<clinit> executes` xuất hiện **trước** `after define: hidden=true`. Lý do: JVM đã khởi tạo bản lớp ẩn này trong lời gọi `defineHiddenClass`. Khi phương thức trả về bình thường, lớp ẩn đã được khởi tạo.
+The `<clinit> executes` message appears **before** `after define: hidden=true`. Reason: the JVM initialized this hidden class instance inside the `defineHiddenClass` call. By the time the method returns normally, the hidden class is already initialized.
 
-Về hiệu năng và ngữ nghĩa, `initialize=true` có thể khiến **công việc trong khối `static` được thực hiện ngay**: tải cấu hình, tạo bảng dữ liệu, đăng ký callback hoặc chạy bất cứ hiệu ứng nào được viết trong class initializer. Không thể coi `defineHiddenClass(..., true)` chỉ là thao tác “chuẩn bị metadata”.
+In terms of performance and semantics, `initialize=true` can cause **work in `static` blocks to execute immediately**: loading configuration, building lookup tables, registering callbacks, or running any side effects written in the class initializer. `defineHiddenClass(..., true)` cannot be treated as merely "preparing metadata".
 
-### 3.3. Trường hợp `false` + `ensureInitialized`: chủ động khởi tạo sau
+### 3.3. Case `false` + `ensureInitialized`: Proactively Initializing Later
 
-Trường hợp thứ ba định nghĩa với `false` nhưng **chủ động yêu cầu** khởi tạo lúc đã sẵn sàng:
+The third case defines with `false` yet **proactively requests** initialization once ready:
 
 ```java
 MethodHandles.Lookup explicit =
@@ -210,34 +210,34 @@ MethodHandles.Lookup explicit =
 
 Class<?> hiddenType = explicit.lookupClass();
 
-// Thuc thi <clinit> neu lop chua khoi tao.
+// Execute <clinit> if the class has not been initialized yet.
 explicit.ensureInitialized(hiddenType);
 ```
 
-`Lookup.ensureInitialized(Class<T>)` là API chuẩn từ Java 15. Nó bảo đảm lớp đã khởi tạo khi phương thức trả bình thường, **trừ trường hợp đặc biệt khi chính thread hiện tại đang khởi tạo lớp đó theo quy định JVM**. Nó yêu cầu lớp phải **accessible** từ `Lookup` đang dùng. Trong ví dụ, `explicit` là `Lookup` được trả về cho chính lớp ẩn nên có quyền phù hợp.
+`Lookup.ensureInitialized(Class<T>)` is a standard API since Java 15. It ensures the class is initialized when the method returns normally, **except for the special case where the current thread is already initializing that class under JVM rules**. It requires the class to be **accessible** from the `Lookup` being used. In the example, `explicit` is the `Lookup` returned for the hidden class itself, so it has appropriate access.
 
-Lần `ensureInitialized` đầu thực thi `<clinit>`; lần thứ hai không chạy lại khởi tạo. Cách này hữu ích khi framework muốn **định nghĩa trước** một lớp ẩn, thiết lập dữ liệu hoặc đường gọi ở phía ngoài, rồi **kiểm soát thời điểm khởi tạo** trước khi đưa lớp vào sử dụng thực tế.
+The first `ensureInitialized` executes `<clinit>`; the second does not run initialization again. This approach is useful when a framework wants to **pre-define** a hidden class, configure external data or call paths, and then **control when initialization happens** before putting the class into actual use.
 
-## 4. Những thao tác nào có thể kích hoạt khởi tạo?
+## 4. Which Operations Can Trigger Initialization?
 
-Các lớp ẩn vẫn tuân theo quy tắc JVM cho thời điểm khởi tạo lớp. Những thao tác thường yêu cầu khởi tạo **một lớp cụ thể** gồm:
+Hidden classes still obey JVM rules for class initialization timing. Operations that commonly require initializing **a specific class** include:
 
-- **Tạo instance** của lớp (`new` hoặc gọi constructor tương ứng qua method handle/reflective API).
-- **Gọi phương thức `static` do lớp đó khai báo**, như `getter.invokeExact()` trong ví dụ.
-- **Gán hoặc đọc trường `static` không phải constant variable** do lớp đó khai báo (tùy thao tác và quy tắc JVM).
-- **Gọi `Lookup.ensureInitialized(hiddenClass)`** từ `Lookup` có quyền truy cập phù hợp.
-- Một số thao tác của reflection hoặc JVM có quy tắc riêng yêu cầu khởi tạo.
+- **Creating an instance** of the class (`new` or invoking a corresponding constructor via a method handle/reflective API).
+- **Invoking a `static` method declared by that class**, such as `getter.invokeExact()` in the example.
+- **Assigning or reading a non-constant `static` field** declared by that class (depending on the operation and JVM rules).
+- **Calling `Lookup.ensureInitialized(hiddenClass)`** from a `Lookup` with appropriate access privileges.
+- Certain reflection or JVM operations with their own rules requiring initialization.
 
-Các thao tác **không đủ để kết luận lớp đã khởi tạo** gồm:
+Operations that are **insufficient to conclude the class has initialized** include:
 
-- Chỉ **đọc bytecode** từ file bằng `Files.readAllBytes`.
-- `defineHiddenClass(bytes, false)` trả về bình thường.
-- Chỉ giữ đối tượng `Class<?>` hoặc gọi `Class.isHidden()` để xem metadata.
-- Chỉ tạo `MethodHandle` bằng `findStatic` **trong ví dụ đã kiểm thử**, chưa `invoke`.
+- Merely **reading bytecode** from a file with `Files.readAllBytes`.
+- `defineHiddenClass(bytes, false)` returning normally.
+- Merely holding the `Class<?>` object or calling `Class.isHidden()` to inspect metadata.
+- Merely creating a `MethodHandle` via `findStatic` **in the tested example**, without calling `invoke`.
 
-### 4.1. `static final` compile-time constant là ngoại lệ đáng chú ý
+### 4.1. `static final` Compile-Time Constants Are a Notable Exception
 
-Không dùng một trường constant như dưới đây làm dấu hiệu khởi tạo lớp:
+Do not use a constant field like the one below as a signal of class initialization:
 
 ```java
 class ConstantExample {
@@ -249,35 +249,35 @@ class ConstantExample {
 }
 ```
 
-Trong mã Java thông thường, **truy cập một compile-time constant** như `LIMIT` có thể được biên dịch thành giá trị trực tiếp và **không kích hoạt khởi tạo lớp**. `static final` không tự động đồng nghĩa compile-time constant: một trường có giá trị tính ở runtime, ví dụ `static final int VALUE = calculate()`, có ngữ nghĩa khác.
+In ordinary Java code, **accessing a compile-time constant** such as `LIMIT` can be compiled inline as a direct value and **does not trigger class initialization**. `static final` does not automatically mean a compile-time constant: a field whose value is computed at runtime, such as `static final int VALUE = calculate()`, has different semantics.
 
-Với hidden class không thể được lớp khác tham chiếu bằng tên nhị phân thông thường, nên việc dùng `MethodHandle` tới phương thức `static` hoặc `ensureInitialized` là cách kiểm chứng thời điểm khởi tạo rõ ràng hơn việc suy diễn từ truy cập trường hằng.
+Because hidden classes cannot be referenced by ordinary binary name from other classes, using a `MethodHandle` to a `static` method or `ensureInitialized` is a clearer way to verify initialization timing than inferring from constant field access.
 
-### 4.2. Lớp cha và thread khác cũng ảnh hưởng thứ tự
+### 4.2. Superclasses and Other Threads Also Affect Ordering
 
-Khi một class được khởi tạo, JVM cần xử lý việc khởi tạo **superclass** theo quy tắc khởi tạo lớp. Vì vậy, trên thực tế có thể nhìn thấy hiệu ứng khởi tạo từ lớp cha trước khi chạy `<clinit>` của lớp ẩn.
+When a class is initialized, the JVM must handle initialization of its **superclass** according to class initialization rules. In practice, therefore, you may observe superclass initialization effects before the hidden class's `<clinit>` runs.
 
-Initialization cũng được JVM **đồng bộ hóa theo lớp**: nếu hai thread đồng thời yêu cầu khởi tạo cùng một danh tính lớp ẩn, JVM đảm bảo quá trình khởi tạo được điều phối theo quy tắc JVM; các thread khác có thể phải chờ. Không tự viết khóa để mô phỏng khởi tạo `static` một lần.
+Initialization is also **synchronized per class** by the JVM: if two threads concurrently require initialization of the same hidden class identity, the JVM ensures initialization is coordinated under JVM rules; other threads may have to wait. Do not write custom locks to simulate one-time `static` initialization.
 
-Sự phân biệt **mỗi lớp có một danh tính** rất quan trọng: ba lần `defineHiddenClass` từ cùng bytecode tạo ra **ba lớp khác nhau**, nên JVM có thể khởi tạo chúng độc lập. Duy nhất một lần khởi tạo thành công áp dụng cho **mỗi danh tính lớp**, không phải một lần cho cả tệp bytecode.
+Distinguishing **one identity per class** is critical: calling `defineHiddenClass` three times from the same bytecode creates **three distinct classes**, so the JVM can initialize them independently. One-time successful initialization applies **per class identity**, not once for the entire bytecode array.
 
-## 5. Hiểu đúng bản chất hidden class trước khi điều khiển `initialize`
+## 5. Understanding Hidden Class Fundamentals Before Controlling `initialize`
 
-### 5.1. Vì sao `Lookup` quan trọng?
+### 5.1. Why Does `Lookup` Matter?
 
-`MethodHandles.lookup()` tạo `Lookup` gắn với lớp gọi nó và các quyền truy cập tương ứng. `defineHiddenClass` đòi hỏi `Lookup` có **full privilege access**, và class file được cung cấp phải mô tả lớp nằm trong **cùng package** với lookup class.
+`MethodHandles.lookup()` creates a `Lookup` bound to its calling class and corresponding access privileges. `defineHiddenClass` requires a `Lookup` with **full privilege access**, and the supplied class file must describe a class in the **same package** as the lookup class.
 
-Trong ví dụ cả `InitTarget` và `HiddenInitializationDemo` đều ở **package mặc định**, nên yêu cầu package được đáp ứng. Với ứng dụng tổ chức theo package, đặt hai lớp mẫu và lớp gọi `defineHiddenClass` cùng package tương ứng.
+In the example, both `InitTarget` and `HiddenInitializationDemo` are in the **default package**, so the package requirement is met. In applications organized into packages, place the template class and the class calling `defineHiddenClass` in the same package accordingly.
 
-`defineHiddenClass` trả một `Lookup` **mới dành cho lớp ẩn**. Ta dùng `lazy.lookupClass()` để lấy đối tượng `Class<?>` và `lazy.findStatic(...)` để lấy method handle đủ quyền truy cập thành viên đã định nghĩa.
+`defineHiddenClass` returns a **new `Lookup` for the hidden class**. We use `lazy.lookupClass()` to obtain the `Class<?>` object and `lazy.findStatic(...)` to get a method handle with sufficient privileges to access defined members.
 
-`initialize` không quyết định quyền truy cập của `Lookup` và cũng không biến lớp ẩn thành lớp có thể tìm qua tên thông thường.
+`initialize` does not determine `Lookup` access rights, nor does it turn the hidden class into a class searchable by ordinary name.
 
-### 5.2. Lớp ẩn không được tra cứu qua tên nhị phân bình thường
+### 5.2. Hidden Classes Are Not Looked Up by Ordinary Binary Name
 
-Hidden class có **danh tính riêng**, cho phép truy cập qua `Class<?>`, `Lookup`, method handle hay reflection phù hợp. Nó **không được tìm bằng `Class.forName(hiddenClass.getName())`** như lớp bình thường vì tên báo cáo của hidden class không phải một tên nhị phân có thể nạp theo cơ chế đó.
+A hidden class has its **own identity**, allowing access via `Class<?>`, `Lookup`, method handles, or appropriate reflection. It **cannot be found via `Class.forName(hiddenClass.getName())`** like an ordinary class because the name reported by a hidden class is not a binary name loadable through that mechanism.
 
-Có thể kiểm tra:
+You can verify:
 
 ```java
 System.out.println(
@@ -285,18 +285,18 @@ System.out.println(
 ); // true
 ```
 
-**Không nhầm** tên gốc của bytecode `InitTarget` với danh tính lớp ẩn vừa định nghĩa. JVM tạo một danh tính hidden class riêng ngay cả khi mảng `classBytes` giữ nguyên. Một `InitTarget` thông thường đã được class loader tải và một hidden class tạo từ bytecode tương tự là **hai class khác nhau**.
+**Do not confuse** the original name in `InitTarget`'s bytecode with the identity of the newly defined hidden class. The JVM creates a distinct hidden class identity even when `classBytes` stays the same. A normally class-loader-loaded `InitTarget` and a hidden class created from similar bytecode are **two different classes**.
 
-### 5.3. `NESTMATE` và `STRONG` không thay thế tham số `initialize`
+### 5.3. `NESTMATE` and `STRONG` Do Not Replace the `initialize` Parameter
 
-Hai tùy chọn lớp ẩn thường được nhắc tới:
+Two commonly mentioned hidden-class options:
 
-- `MethodHandles.Lookup.ClassOption.NESTMATE`: xác định quan hệ **nestmate** với nest của lookup class theo API, có ảnh hưởng đến quyền truy cập thành viên riêng tư.
-- `MethodHandles.Lookup.ClassOption.STRONG`: xác định quan hệ giữ class và class loader theo hướng **strong**, ảnh hưởng đến khả năng hidden class được unload.
+- `MethodHandles.Lookup.ClassOption.NESTMATE`: establishes a **nestmate** relationship with the lookup class's nest per the API, affecting private member access permissions.
+- `MethodHandles.Lookup.ClassOption.STRONG`: sets a **strong** retention relationship between the class and class loader, affecting whether the hidden class can be unloaded.
 
-Đây là các quyết định về **quan hệ truy cập và vòng đời class**, không quyết định trực tiếp `<clinit>` chạy ngay hay chạy sau. Bạn vẫn chọn `initialize=true` hoặc `false` độc lập với chúng.
+These are decisions about **access relationships and class lifecycle**, not directly about whether `<clinit>` runs immediately or later. You still choose `initialize=true` or `false` independently of them.
 
-Ví dụ cú pháp:
+Syntax example:
 
 ```java
 MethodHandles.Lookup hiddenLookup = host.defineHiddenClass(
@@ -306,88 +306,88 @@ MethodHandles.Lookup hiddenLookup = host.defineHiddenClass(
 );
 ```
 
-Đoạn trên là **minh họa API trong một ngữ cảnh đã có `host` và `classBytes`**, không phải chương trình độc lập. Trong trường hợp này, `initialize=false` vẫn có nghĩa không chủ động khởi tạo lớp ẩn ngay ở lời gọi định nghĩa.
+The snippet above is an **API illustration in a context that already has `host` and `classBytes`**, not a standalone program. In this case, `initialize=false` still means not proactively initializing the hidden class at the definition call.
 
-## 6. Chọn `true` hay `false` trong ứng dụng thực tế
+## 6. Choosing `true` or `false` in Real Applications
 
-| Nhu cầu | Lựa chọn phù hợp | Hệ quả |
+| Requirement | Appropriate choice | Consequence |
 | --- | --- | --- |
-| Cần lớp sẵn sàng với giá trị `static` đã khởi tạo ngay khi hàm định nghĩa trả về | `initialize=true` | `<clinit>` chạy trong `defineHiddenClass`; lỗi khởi tạo có thể phát sinh tại đây. |
-| Chỉ cần định nghĩa/lấy `Lookup` trước, chưa muốn thực thi mã `static` | `initialize=false` | `<clinit>` chờ đến khi có thao tác kích hoạt khởi tạo. |
-| Muốn định nghĩa trước, sau đó chọn một thời điểm chủ động khởi tạo | `false`, sau đó `lookup.ensureInitialized(hiddenClass)` | Tách rõ thời điểm định nghĩa và thời điểm thực thi `<clinit>`. |
-| Định nghĩa xong rồi lập tức invoke phương thức `static` | Cả hai có thể hợp lệ | Với `false`, lần invoke đầu sẽ khởi tạo; với `true`, lớp đã khởi tạo trước đó. |
-| Khối `static` có nhiều hiệu ứng phụ hoặc thao tác tốn tài nguyên | Xem lại thiết kế, chọn thời điểm phù hợp | Tham số `initialize` chỉ chọn **thời điểm**, không loại bỏ các hiệu ứng phụ đó. |
+| Need the class ready with `static` values initialized as soon as definition returns | `initialize=true` | `<clinit>` runs inside `defineHiddenClass`; initialization errors may surface here. |
+| Only need to define/get `Lookup` first, without running `static` code yet | `initialize=false` | `<clinit>` waits until an operation triggers initialization. |
+| Want to define upfront, then pick a deliberate moment to initialize | `false`, then `lookup.ensureInitialized(hiddenClass)` | Clearly separates definition time from `<clinit>` execution time. |
+| Define and immediately invoke a `static` method | Either can be valid | With `false`, the first invoke initializes; with `true`, the class was already initialized earlier. |
+| `static` block has many side effects or expensive operations | Review design, pick appropriate timing | `initialize` only picks **when**, without eliminating those side effects. |
 
-Không có một giá trị luôn đúng cho mọi framework. Hãy dựa vào **hợp đồng sử dụng lớp**: liệu caller cần lớp đã sẵn sàng ngay khi nhận `Lookup` hay runtime muốn kiểm soát lúc chạy mã khởi tạo?
+There is no single always-right value for every framework. Base the choice on the **class usage contract**: does the caller need the class ready immediately upon receiving `Lookup`, or does the runtime want control over when initialization code runs?
 
-**Đặc biệt:** `initialize=false` không giúp “bỏ qua” một lỗi trong `<clinit>`. Nó chỉ khiến lỗi có khả năng lộ ra **muộn hơn**, vào lúc lớp thực sự được khởi tạo. Do đó, khi dùng `false` để trì hoãn, hãy có điểm khởi tạo/kiểm thử có kiểm soát để lỗi xuất hiện ở nơi dễ quan sát.
+**Especially:** `initialize=false` does not help "skip" an error in `<clinit>`. It only makes the error likely to surface **later**, when the class is actually initialized. Thus, when using `false` to defer, have a controlled initialization/testing point so errors surface where they are easy to observe.
 
-## 7. Nếu `<clinit>` thất bại thì sao?
+## 7. What If `<clinit>` Fails?
 
-Initialization của lớp là quy trình do JVM quản lý và có thể thất bại nếu mã `static` ném exception hoặc xảy ra lỗi khác. Những trường hợp đáng nhớ:
+Class initialization is a JVM-managed process and can fail if `static` code throws an exception or another error occurs. Notable cases:
 
-1. Khi `initialize=true`, lỗi từ `<clinit>` có thể bộc lộ **ngay trong `defineHiddenClass`**.
-2. Khi `initialize=false`, `defineHiddenClass` có thể trả bình thường, rồi lỗi chỉ xuất hiện ở **lần đầu invoke `static`** hoặc `ensureInitialized`.
-3. Một exception không phải `Error` phát sinh trong khởi tạo thường được JVM bọc trong `ExceptionInInitializerError`. Các trường hợp JVM ném `Error` sẵn có có thể được truyền đi theo quy định.
-4. Một class đã rơi vào **trạng thái khởi tạo lỗi** không được khởi tạo lại bình thường bằng cách chỉ gọi `ensureInitialized` lần nữa; các lần sử dụng sau có thể nhận `NoClassDefFoundError`.
-5. Nếu tạo **lớp ẩn mới** từ cùng mảng bytecode, đó là **danh tính lớp mới** có quy trình khởi tạo độc lập, nhưng đừng xem việc định nghĩa lại là cơ chế phục hồi mặc định cho lỗi nghiệp vụ.
+1. When `initialize=true`, errors from `<clinit>` can surface **immediately inside `defineHiddenClass`**.
+2. When `initialize=false`, `defineHiddenClass` can return normally, and the error appears only on the **first `static` invoke** or `ensureInitialized`.
+3. A non-`Error` exception thrown during initialization is normally wrapped by the JVM in `ExceptionInInitializerError`. Cases where the JVM throws an existing `Error` may propagate per specification.
+4. A class that has entered an **erroneous initialization state** cannot be re-initialized normally just by calling `ensureInitialized` again; subsequent uses may receive `NoClassDefFoundError`.
+5. If you create a **new hidden class** from the same byte array, that is a **new class identity** with an independent initialization lifecycle, though redefining should not be treated as a default recovery mechanism for business logic errors.
 
-Hãy phân biệt **lỗi định nghĩa/liên kết** (ví dụ bytecode không hợp lệ, phiên bản class file không hỗ trợ, thiếu full privilege, tên package không phù hợp) với **lỗi khởi tạo** (mã `static` chạy rồi thất bại). `initialize=false` **không** cho phép bỏ qua kiểm tra và liên kết bytecode mà `defineHiddenClass` phải thực hiện.
+Distinguish **definition/linking errors** (e.g., invalid bytecode, unsupported class file version, missing full privilege, mismatched package name) from **initialization errors** (`static` code running and failing). `initialize=false` does **not** allow skipping the bytecode verification and linking that `defineHiddenClass` must perform.
 
-Nếu mục tiêu là hệ thống nạp mã động an toàn, không nên tùy ý chạy mã `<clinit>` có hiệu ứng không kiểm soát. Chỉ tạo hidden class từ bytecode tin cậy và kiểm soát quyền, đầu vào, lỗi và thời điểm gọi.
+If the goal is a safe dynamic code-loading system, do not arbitrarily run `<clinit>` code with uncontrolled effects. Only create hidden classes from trusted bytecode and control permissions, inputs, errors, and invocation timing.
 
-## 8. Kiểm tra và gỡ lỗi thời điểm khởi tạo
+## 8. Testing and Debugging Initialization Timing
 
-Để xác định tại sao lớp ẩn chạy khối `static` sớm hoặc muộn hơn kỳ vọng:
+To diagnose why a hidden class runs its `static` block earlier or later than expected:
 
-1. **Đặt log trong một khởi tạo `static` thực sự** như `static int value = compute()`; không chỉ log trong constructor vì constructor thuộc giai đoạn tạo **đối tượng**, khác với khởi tạo **lớp**.
-2. **Đặt log trước và sau `defineHiddenClass`.** Nếu `true`, log của `<clinit>` nằm trước log sau lời gọi. Nếu `false`, log của lớp ẩn chưa phải xuất hiện ở thời điểm này.
-3. **Đặt log trước và sau `findStatic`, `invokeExact`, `ensureInitialized`.** Quan sát vị trí xuất hiện của `<clinit>` để tách bước tạo handle và bước gọi handle.
-4. **Kiểm tra số lần tạo lớp ẩn.** Mỗi lời gọi `defineHiddenClass` có thể tạo class riêng; nếu nhận thấy log khởi tạo lặp nhiều lần, kiểm tra có đang tạo nhiều lớp từ cùng bytecode hay không.
-5. **Kiểm tra lỗi và stack trace**: `ExceptionInInitializerError` hoặc `NoClassDefFoundError` có thể chỉ ra sự cố trước đó. Không nuốt exception rồi xem như lớp đã sẵn sàng.
-6. **Dùng cấu hình runtime phù hợp**: thử với JDK thực tế dùng ở production và bật các cơ chế logging/tracing của JVM phù hợp khi cần. Không suy ra tính năng đang ở preview chỉ vì đây là lớp ẩn; API `defineHiddenClass` đã là chuẩn từ Java 15.
+1. **Place logs inside an actual `static` initializer** such as `static int value = compute()`; do not log only in a constructor because constructors belong to **instance** creation, distinct from **class** initialization.
+2. **Place logs before and after `defineHiddenClass`.** If `true`, `<clinit>` logs appear before the post-call log. If `false`, the hidden class's log should not yet appear at this point.
+3. **Place logs before and after `findStatic`, `invokeExact`, `ensureInitialized`.** Observe where `<clinit>` appears to separate handle creation from handle invocation.
+4. **Check how many times the hidden class is created.** Each `defineHiddenClass` call can create a separate class; if initialization logs repeat multiple times, check whether multiple classes are being created from the same bytecode.
+5. **Inspect errors and stack traces:** `ExceptionInInitializerError` or `NoClassDefFoundError` may indicate an earlier failure. Do not swallow exceptions and assume the class is ready.
+6. **Use the right runtime configuration:** test with the actual JDK used in production and enable appropriate JVM logging/tracing flags when needed. Do not assume the feature is in preview merely because it involves hidden classes; the `defineHiddenClass` API has been standard since Java 15.
 
-### Hai nhầm lẫn dễ mắc
+### Two Easy Mistakes to Make
 
-**Nhầm 1: “`initialize=false` chỉ tạo đối tượng `Class` nên bytecode chưa được link.”** Sai. `defineHiddenClass` định nghĩa và liên kết hidden class trong cả hai trường hợp; `false` chỉ không yêu cầu khởi tạo.
+**Mistake 1: "`initialize=false` only creates a `Class` object, so bytecode is not linked yet."** Wrong. `defineHiddenClass` defines and links the hidden class in both cases; `false` only refrains from requesting initialization.
 
-**Nhầm 2: “Lấy `MethodHandle` là chạy `static` ngay.”** Không đúng với `findStatic` trong ví dụ. `findStatic` tạo handle, nhưng **gọi** handle tới phương thức `static` mới yêu cầu JVM khởi tạo class đó nếu chưa khởi tạo.
+**Mistake 2: "Getting a `MethodHandle` runs `static` right away."** Not true for `findStatic` in the example. `findStatic` creates the handle, whereas **invoking** the handle to a `static` method is what requires the JVM to initialize that class if not yet initialized.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** Một hidden class được tạo bằng `defineHiddenClass(bytes, false)`. Chỉ gọi `lookupClass()` và `isHidden()` thì có bắt buộc `<clinit>` chạy không?
+**Question 1.** A hidden class is created with `defineHiddenClass(bytes, false)`. Does merely calling `lookupClass()` and `isHidden()` force `<clinit>` to run?
 
-**Đáp án:** Không. Đây là các thao tác lấy/kiểm tra metadata class. Tham số `false` chưa yêu cầu khởi tạo; một thao tác thực sự cần khởi tạo sẽ kích hoạt sau.
+**Answer:** No. Those are operations retrieving/inspecting class metadata. `false` has not yet requested initialization; an operation that actually requires initialization will trigger it later.
 
-**Câu 2.** Cùng bytecode, gọi `defineHiddenClass(bytes, true)` ba lần. `<clinit>` chạy tối đa mấy lần?
+**Question 2.** With the same bytecode, `defineHiddenClass(bytes, true)` is called three times. At most how many times does `<clinit>` run?
 
-**Đáp án:** Nếu cả ba lớp được khởi tạo thành công và có mã `<clinit>`, mỗi lời gọi tạo **một class ẩn khác nhau**, nên `<clinit>` chạy **một lần cho mỗi class**: ba lần. Không có cơ chế “một lần duy nhất cho cả mảng bytecode”.
+**Answer:** If all three classes initialize successfully and have `<clinit>` code, each call creates **a different hidden class**, so `<clinit>` runs **once per class**: three times. There is no "once across the entire byte array" rule.
 
-**Câu 3.** `initialize=false` rồi `findStatic(...)` nhưng chưa invoke. Có thể kết luận `static` đã chạy?
+**Question 3.** `initialize=false` followed by `findStatic(...)` without invoking. Can we conclude `static` has run?
 
-**Đáp án:** Không. Việc tạo handle không đồng nghĩa thực thi method. Trong ví dụ thực nghiệm, `<clinit>` chỉ chạy trước lần `getter.invokeExact()` đầu tiên.
+**Answer:** No. Creating a handle is not equivalent to executing the method. In the tested example, `<clinit>` ran only before the first `getter.invokeExact()`.
 
-**Câu 4.** Muốn định nghĩa trước và chủ động khởi tạo sau mà không gọi phương thức nghiệp vụ, API chuẩn nào?
+**Question 4.** To pre-define and proactively initialize later without calling a business method, which standard API is used?
 
-**Đáp án:** `Lookup.ensureInitialized(hiddenClass)` từ `Lookup` có quyền phù hợp.
+**Answer:** `Lookup.ensureInitialized(hiddenClass)` from a `Lookup` with appropriate privileges.
 
-**Câu 5.** Nếu `initialize=false`, mã `static` lỗi có biến mất không?
+**Question 5.** If `initialize=false`, does buggy `static` code disappear?
 
-**Đáp án:** Không. Lỗi bị **trì hoãn** tới lúc JVM thực hiện khởi tạo. Nếu khởi tạo thất bại, class có thể ở trạng thái lỗi theo quy tắc JVM.
+**Answer:** No. The error is **deferred** until the JVM performs initialization. If initialization fails, the class can enter an erroneous state per JVM rules.
 
-## Ghi nhớ
+## Takeaways
 
-- **`defineHiddenClass(bytes, true)`:** định nghĩa, liên kết **và khởi tạo** lớp ẩn trước khi trả kết quả bình thường.
-- **`defineHiddenClass(bytes, false)`:** định nghĩa và liên kết trước; **không chủ động chạy `<clinit>` ngay**, để các thao tác sau kích hoạt.
-- **`findStatic` tạo handle; `invokeExact` của handle tới phương thức `static` kích hoạt khởi tạo** nếu lớp chưa được khởi tạo.
-- **`ensureInitialized` cho phép chủ động kiểm soát thời điểm khởi tạo** sau khi đã định nghĩa.
-- **Một lần khởi tạo thành công cho mỗi danh tính class**; tạo nhiều lớp ẩn từ cùng bytecode không dùng chung trạng thái `static`.
-- Tham số `initialize` chỉ điều khiển **thời điểm khởi tạo**, không thay đổi quyền `Lookup`, cơ chế linking, điều kiện bytecode hợp lệ hay chính sách unload.
+- **`defineHiddenClass(bytes, true)`:** defines, links, **and initializes** the hidden class before returning normally.
+- **`defineHiddenClass(bytes, false)`:** defines and links upfront; **does not proactively run `<clinit>` immediately**, letting later operations trigger it.
+- **`findStatic` creates a handle; `invokeExact` on a handle to a `static` method triggers initialization** if the class is not yet initialized.
+- **`ensureInitialized` enables proactive control of initialization timing** after definition.
+- **One successful initialization per class identity**; creating multiple hidden classes from the same bytecode does not share `static` state.
+- The `initialize` parameter only controls **initialization timing**; it does not alter `Lookup` privileges, linking mechanics, valid-bytecode conditions, or unloading policies.
 
-### Tài liệu tham khảo còn áp dụng
+### Official References Still Applicable
 
-- [Oracle Java 25 – MethodHandles.Lookup, defineHiddenClass](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)): định nghĩa, liên kết, initialize và hidden class identity.
-- [Oracle Java 25 – Lookup.ensureInitialized](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#ensureInitialized(java.lang.Class)): ép khởi tạo có kiểm soát.
-- [Java Language Specification `12.4 – Initialization](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.4): điều kiện kích hoạt và quy trình khởi tạo class.
-- [Java Virtual Machine Specification `5.5 – Initialization](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html#jvms-5.5): quy tắc khởi tạo ở mức JVM.
-- [OpenJDK JEP 371 – Hidden Classes](https://openjdk.org/jeps/371): mục đích và thiết kế hidden classes đưa vào Java 15.
+- [Oracle Java 25 – MethodHandles.Lookup, defineHiddenClass](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#defineHiddenClass(byte%5B%5D,boolean,java.lang.invoke.MethodHandles.Lookup.ClassOption...)): definition, linking, initialize, and hidden class identity.
+- [Oracle Java 25 – Lookup.ensureInitialized](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html#ensureInitialized(java.lang.Class)): controlled forced initialization.
+- [Java Language Specification `12.4 – Initialization](https://docs.oracle.com/javase/specs/jls/se25/html/jls-12.html#jls-12.4): triggers and procedure for class initialization.
+- [Java Virtual Machine Specification `5.5 – Initialization](https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-5.html#jvms-5.5): JVM-level initialization rules.
+- [OpenJDK JEP 371 – Hidden Classes](https://openjdk.org/jeps/371): purpose and design of hidden classes introduced in Java 15.

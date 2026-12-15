@@ -1,10 +1,10 @@
-# `NestHost` và `NestMembers` trong class file — nest-based access control từ Java 11
+# `NestHost` and `NestMembers` in class files — nest-based access control since Java 11
 
-## 1. Vấn đề mà Java 11 giải quyết
+## 1. The problem Java 11 solves
 
-Trong Java source, một class bên trong (`nested class`), class bao ngoài (`enclosing class`) và các class lồng cùng một class có thể tham chiếu đến thành viên `private` của nhau khi luật truy cập của ngôn ngữ cho phép.
+In Java source, a nested class (`nested class`), an enclosing class (`enclosing class`), and other classes nested inside the same class can reference each other's `private` members when the language's access rules permit.
 
-Ví dụ:
+Example:
 
 ```java
 public class Example {
@@ -12,28 +12,28 @@ public class Example {
 
     static class Reader {
         static int read() {
-            return secret;  // Hợp lệ trong Java source.
+            return secret;  // Valid in Java source.
         }
     }
 }
 ```
 
-Mỗi class được biên dịch thành **một class file riêng**, chẳng hạn `Example.class` và `Example$Reader.class`. Ở các target cũ hơn Java 11, JVM không hiểu quan hệ truy cập `private` giữa hai class file khác nhau theo nghĩa này; `javac` thường phải tạo **synthetic accessor methods** để thực hiện lời gọi qua một trung gian có mức truy cập phù hợp.
+Each class is compiled into **a separate class file**, such as `Example.class` and `Example$Reader.class`. On targets older than Java 11, the JVM did not understand `private` access between two different class files in this sense; `javac` typically had to generate **synthetic accessor methods** to carry out the call through an intermediary with appropriate access level.
 
-Từ **Java 11, JEP 181 — Nest-Based Access Control**, JVM hiểu khái niệm **nest**: một tập các class/interface cho phép truy cập trực tiếp vào `private` members của nhau. Quan hệ ấy được khai báo bằng **hai thuộc tính ở cấp `ClassFile`**:
+Since **Java 11, JEP 181 — Nest-Based Access Control**, the JVM understands the concept of a **nest**: a set of classes/interfaces permitted to directly access each other's `private` members. That relationship is declared using **two attributes at the `ClassFile` level**:
 
-- **`NestHost`:** class thành viên khai báo **ai là host của nest mà nó thuộc về**.
-- **`NestMembers`:** class host công bố **những class/interface nào được phép làm thành viên nest của nó**.
+- **`NestHost`:** a member class declares **who is the host of the nest to which it belongs**.
+- **`NestMembers`:** the host class publishes **which classes/interfaces are permitted to be members of its nest**.
 
-Điểm quyết định: **khai báo hai chiều và JVM xác thực quan hệ**, không phải một class tùy tiện tự nhận mình thuộc nest của class khác. Cả hai thuộc tính bắt đầu từ **class-file major version 55.0**, tương ứng Java 11, và tiếp tục có hiệu lực trong JVM hiện hành.
+The decisive point: **bidirectional declaration and JVM validation of the relationship**, rather than an arbitrary class unilaterally claiming to belong to another class's nest. Both attributes start from **class-file major version 55.0**, corresponding to Java 11, and remain in effect in current JVMs.
 
-**Trọng tâm bài:** định dạng hai attributes, quan hệ host–members, điều kiện xác thực membership, liên hệ với quyền `private`, cách dùng `javap -v` và `Class.getNestHost/getNestMembers/isNestmateOf`, binary compatibility khi build/mix class files, và cách phân biệt nest metadata với metadata lồng nhau truyền thống.
+**Lesson focus:** the format of the two attributes, the host–members relationship, membership validation conditions, connection to `private` access, how to use `javap -v` and `Class.getNestHost/getNestMembers/isNestmateOf`, binary compatibility when building/mixing class files, and how to distinguish nest metadata from traditional nesting metadata.
 
-> **Bản chất:** `NestHost` và `NestMembers` là **binary metadata được JVM sử dụng cho access control**, không phải Java annotations hay một API cho phép mọi class trong cùng package đọc `private` của nhau.
+> **Essence:** `NestHost` and `NestMembers` are **binary metadata used by the JVM for access control**, not Java annotations or an API allowing every class in the same package to read each other's `private` members.
 
-## 2. Hình dung một nest
+## 2. Visualizing a nest
 
-Giả sử source:
+Suppose the source:
 
 ```java
 public class Vault {
@@ -49,7 +49,7 @@ public class Vault {
 }
 ```
 
-Thông thường `javac --release 11 Vault.java` sinh:
+Normally `javac --release 11 Vault.java` generates:
 
 ```text
 Vault.java
@@ -59,7 +59,7 @@ Vault.java
    +-- Vault$Writer.class    (nest member)
 ```
 
-Metadata về mặt ý nghĩa:
+Metadata conceptually:
 
 ```text
 Vault.class
@@ -74,26 +74,26 @@ Vault$Writer.class
   NestHost: class Vault
 ```
 
-JVM cho phép `Vault`, `Vault$Reader` và `Vault$Writer` là **nestmates**, nên `private` có thể được truy cập từ bytecode của những class ấy theo luật truy cập khác liên quan. Với Java source, bộ biên dịch vẫn kiểm tra chính sách của ngôn ngữ; việc JVM hỗ trợ private nestmate access không biến các biểu thức Java source vốn bị cấm thành hợp lệ.
+The JVM allows `Vault`, `Vault$Reader`, and `Vault$Writer` to be **nestmates**, so `private` members can be accessed from the bytecode of those classes subject to other relevant access rules. For Java source, the compiler still enforces language policy; JVM support for private nestmate access does not turn Java source expressions that are otherwise forbidden into valid ones.
 
-**Host cũng là một thành viên** của nest do nó host, nhưng `NestMembers` trên host thường **chỉ liệt kê các class/interface còn lại**, không cần lặp chính host. Một class **không có** `NestHost` được coi là nest host của chính nó. Nếu cũng không liệt kê `NestMembers`, nó là một **singleton nest**.
+**The host is also a member** of the nest it hosts, yet `NestMembers` on the host usually **only lists the remaining classes/interfaces**, without needing to repeat the host itself. A class **without** `NestHost` is considered its own nest host. If it also does not list `NestMembers`, it is a **singleton nest**.
 
-### Quan hệ một chiều không đủ
+### One-way relationship is not enough
 
 ```text
 Reader  --NestHost--> Vault
 Vault   --NestMembers--> Reader, Writer
 Writer  --NestHost--> Vault
 
-=> Reader, Vault, Writer có thể cùng một nest nếu điều kiện
-   run-time package và xác thực metadata được thỏa mãn.
+=> Reader, Vault, Writer can share a nest if the
+   run-time package and metadata validation conditions are met.
 ```
 
-Nếu chỉ có `Reader.NestHost=Vault` nhưng `Vault` **không** liệt kê `Reader`, quan hệ **không được chấp nhận**. Đây là ràng buộc bảo mật quan trọng: người tạo một class file không thể chỉ ghi `NestHost` trỏ tới class có dữ liệu riêng tư rồi nhận quyền đọc `private`.
+If there is only `Reader.NestHost=Vault` while `Vault` does **not** list `Reader`, the relationship **is not accepted**. This is an important security constraint: the creator of a class file cannot simply write `NestHost` pointing to a class with private data and obtain `private` read access.
 
-## 3. `ClassFile` chứa attributes ở đâu?
+## 3. Where does `ClassFile` store attributes?
 
-Cấu trúc `ClassFile` theo JVMS `4.1`:
+The `ClassFile` structure per JVMS §4.1:
 
 ```text
 ClassFile {
@@ -116,9 +116,9 @@ ClassFile {
 }
 ```
 
-`NestHost` và `NestMembers` nằm trong **`attributes[]` của toàn `ClassFile`**, không nằm trong một `field_info` hoặc `method_info` cụ thể.
+`NestHost` and `NestMembers` reside in **`attributes[]` of the entire `ClassFile`**, not inside a specific `field_info` or `method_info`.
 
-Một attribute nói chung:
+An attribute in general:
 
 ```text
 attribute_info {
@@ -128,23 +128,23 @@ attribute_info {
 }
 ```
 
-`attribute_name_index` trỏ tới `CONSTANT_Utf8_info` trong constant pool, chứa tên literal `"NestHost"` hoặc `"NestMembers"`. Các field còn lại của hai loại attribute được trình bày ở phần 4 và 5.
+`attribute_name_index` points to a `CONSTANT_Utf8_info` in the constant pool, containing the literal name `"NestHost"` or `"NestMembers"`. The remaining fields of the two attribute types are presented in sections 4 and 5.
 
-| Thành phần | Ý nghĩa | Không nên nhầm |
+| Component | Meaning | Do not confuse with |
 | --- | --- | --- |
-| `major_version=55` | Bytecode format Java 11 | Không đồng nghĩa Java source phải có cú pháp mới |
-| `constant_pool` | Chứa symbolic references, class names, attribute-name UTF8... | Không phải danh sách permission tự nó |
-| `ClassFile.attributes[]` | Metadata của toàn class/interface | Không phải runtime annotation |
-| `NestHost` | Thành viên tuyên bố host | Không phải superclass |
-| `NestMembers` | Host công bố authorized members | Không phải danh sách mọi subclass |
-| `InnerClasses` | Metadata phản ánh một quan hệ class/member trong source/binary | Không thay thế nest authorization |
-| `EnclosingMethod` | Metadata của local/anonymous class với lexical enclosing method nếu có | Không định nghĩa nest host |
+| `major_version=55` | Java 11 bytecode format | Does not mean Java source must use new syntax |
+| `constant_pool` | Holds symbolic references, class names, attribute-name UTF8, etc. | Not a permission list on its own |
+| `ClassFile.attributes[]` | Metadata of the entire class/interface | Not a runtime annotation |
+| `NestHost` | Member declares its host | Not a superclass |
+| `NestMembers` | Host publishes authorized members | Not a list of all subclasses |
+| `InnerClasses` | Metadata reflecting a class/member relationship in source/binary | Does not replace nest authorization |
+| `EnclosingMethod` | Metadata of a local/anonymous class with its lexical enclosing method if present | Does not define the nest host |
 
-Class-file format sử dụng **big-endian** cho các giá trị nhiều byte `u2`, `u4`. Với `u2`, giá trị là unsigned 16-bit; `u4` là unsigned 32-bit. Tính các offset phải theo **cấu trúc đang parse**, vì constant pool chứa các entry với độ dài khác nhau.
+The class-file format uses **big-endian** for multi-byte values `u2`, `u4`. For `u2`, the value is unsigned 16-bit; `u4` is unsigned 32-bit. Calculating offsets must follow the **structure being parsed**, because the constant pool contains entries of varying lengths.
 
-## 4. Định dạng nhị phân `NestHost_attribute`
+## 4. Binary format of `NestHost_attribute`
 
-Theo JVMS `4.7.28`:
+Per JVMS §4.7.28:
 
 ```text
 NestHost_attribute {
@@ -154,37 +154,37 @@ NestHost_attribute {
 }
 ```
 
-Diễn giải:
+Interpretation:
 
-| Field | Kích thước | Ràng buộc / ý nghĩa |
+| Field | Size | Constraint / meaning |
 | --- | --- | --- |
-| `attribute_name_index` | 2 byte | Index hợp lệ vào constant pool; entry phải là `CONSTANT_Utf8_info("NestHost")` |
-| `attribute_length` | 4 byte | **Bằng 2**, vì payload chỉ có một `u2` |
-| `host_class_index` | 2 byte | Index hợp lệ vào constant pool, entry kiểu `CONSTANT_Class_info` chỉ tới host được khai báo |
+| `attribute_name_index` | 2 bytes | Valid index into constant pool; entry must be `CONSTANT_Utf8_info("NestHost")` |
+| `attribute_length` | 4 bytes | **Equals 2**, since the payload is only one `u2` |
+| `host_class_index` | 2 bytes | Valid index into constant pool, entry of type `CONSTANT_Class_info` pointing to the declared host |
 
-**Tổng kích thước cấu trúc `NestHost_attribute`:** 2 + 4 + 2 = **8 byte** trong vùng attributes (chưa tính constant pool entries). Trường `attribute_length` mang giá trị **2**, vì nó **không** tính 6 byte header của attribute.
+**Total size of the `NestHost_attribute` structure:** 2 + 4 + 2 = **8 bytes** in the attributes area (excluding constant pool entries). The `attribute_length` field has value **2**, because it does **not** count the 6-byte attribute header.
 
-### Ví dụ đọc qua `javap -v`
+### Example reading via `javap -v`
 
-Giả sử file `NestAttributesDemo$A.class` được biên dịch Java 11:
+Suppose `NestAttributesDemo$A.class` is compiled for Java 11:
 
 ```text
 NestHost: class NestAttributesDemo
 ```
 
-Dòng này là cách `javap` hiển thị tham chiếu từ `host_class_index` đến class host. Một số bản `javap` có thể có khác biệt cách trình bày chi tiết constant-pool index, nhưng ý nghĩa attribute không đổi.
+This line is how `javap` displays the reference from `host_class_index` to the host class. Some `javap` versions may differ in how they display constant-pool index details, but the meaning of the attribute does not change.
 
-### Điều `NestHost` không làm
+### What `NestHost` does not do
 
-- Không chứa public/private key hay dữ liệu xác thực của một người dùng.
-- Không đổi Java superclass hoặc inheritance graph.
-- Không đồng nghĩa class có tên `$Inner`; nest host được quyết định qua metadata, không suy luận từ ký tự `$`.
-- Không biến các class **cùng package** thành nestmates nếu host chưa cho phép.
-- Không bảo đảm JVM đã tải hoặc xác minh host ngay khi class file được đọc; điều kiện có thể được xử lý khi cần access control/reflection.
+- Does not store public/private keys or a user's authentication credentials.
+- Does not change the Java superclass or inheritance graph.
+- Does not mean a class named `$Inner`; the nest host is determined via metadata, not inferred from the `$` character.
+- Does not turn classes in the **same package** into nestmates if the host has not authorized them.
+- Does not guarantee the JVM has already loaded or verified the host as soon as the class file is read; checks may be performed when access control/reflection is needed.
 
-## 5. Định dạng nhị phân `NestMembers_attribute`
+## 5. Binary format of `NestMembers_attribute`
 
-Theo JVMS `4.7.29`:
+Per JVMS §4.7.29:
 
 ```text
 NestMembers_attribute {
@@ -195,93 +195,93 @@ NestMembers_attribute {
 }
 ```
 
-Diễn giải:
+Interpretation:
 
-| Field | Kích thước | Ràng buộc / ý nghĩa |
+| Field | Size | Constraint / meaning |
 | --- | --- | --- |
-| `attribute_name_index` | 2 byte | Chỉ tới `CONSTANT_Utf8_info("NestMembers")` |
-| `attribute_length` | 4 byte | **2 + 2 × number_of_classes** |
-| `number_of_classes` | 2 byte | Số entries nằm trong mảng `classes[]` |
-| `classes[]` | 2 byte mỗi entry | Mỗi giá trị là index vào `CONSTANT_Class_info` của một member được host cho phép |
+| `attribute_name_index` | 2 bytes | Points to `CONSTANT_Utf8_info("NestMembers")` |
+| `attribute_length` | 4 bytes | **2 + 2 × number_of_classes** |
+| `number_of_classes` | 2 bytes | Number of entries in the `classes[]` array |
+| `classes[]` | 2 bytes per entry | Each value is an index to a `CONSTANT_Class_info` of a host-authorized member |
 
-Nếu host liệt kê **hai thành viên**, `number_of_classes=2`, `attribute_length=2+2×2=6`. Tổng số byte cấu trúc attribute là **2+4+6=12**, không bao gồm constant pool.
+If a host lists **two members**, `number_of_classes=2`, `attribute_length=2+2×2=6`. The total byte count of the attribute structure is **2+4+6=12**, excluding the constant pool.
 
-Nếu có n members, phần payload không phải một array chứa trực tiếp các chuỗi binary name; nó chứa **n constant-pool indexes**, mỗi index dẫn tới `CONSTANT_Class_info` và sau đó tới tên class/interface.
+If there are n members, the payload is not an array directly holding binary name strings; it contains **n constant-pool indices**, each leading to `CONSTANT_Class_info` and then to the class/interface name.
 
-### Vì sao `NestMembers` thường không liệt kê chính host?
+### Why does `NestMembers` usually not list the host itself?
 
-Host vốn đã thuộc nest của chính nó theo định nghĩa. `NestMembers` dùng để **authorize các class/interface khác** tuyên bố mình thuộc host. Khi bạn gọi `getNestMembers()` ở Java reflection, **host lại xuất hiện** trong mảng kết quả, vì API trả **toàn bộ thành viên của nest** chứ không sao chép nguyên văn mảng indices trong attribute.
+The host already belongs to its own nest by definition. `NestMembers` is used to **authorize other classes/interfaces** to claim they belong to the host. When you call `getNestMembers()` in Java reflection, **the host appears** in the resulting array, because the API returns **all members of the nest** rather than copying the raw array of indices from the attribute verbatim.
 
-### Các điều kiện cấu trúc
+### Structural constraints
 
-JVMS quy định:
+The JVMS specifies:
 
-- Trong một `ClassFile`, mỗi attribute **`NestHost`** có **tối đa một** instance.
-- Tương tự, `NestMembers` có **tối đa một** instance.
-- **Không được có cả `NestHost` và `NestMembers` trong cùng một `ClassFile`**. Host không đồng thời khai rằng nó là member của một host khác.
-- Hai attributes là những thuộc tính được định nghĩa **từ class-file version 55.0 (Java 11)**.
-- `NestMembers` liệt kê những class/interface mà host **cho phép yêu cầu membership**; **điều kiện ngược lại vẫn phải thỏa**: mỗi member thực sự cần có `NestHost` trỏ tới đúng host và phải cùng run-time package.
-- Các entries không đáp ứng điều kiện của JVMS bị bỏ qua khi kiểm tra access tương ứng; không có chuyện host liệt kê một tên bất kỳ là đủ để cấp private access.
-- Một host có `NestMembers` không cần biến danh sách thành quan hệ source-level inner classes; metadata có ý nghĩa security trực tiếp với VM.
+- In a `ClassFile`, there is **at most one** instance of the **`NestHost`** attribute.
+- Similarly, there is **at most one** instance of `NestMembers`.
+- **Both `NestHost` and `NestMembers` must not appear in the same `ClassFile`**. A host cannot simultaneously claim to be a member of another host.
+- Both attributes are defined **starting from class-file version 55.0 (Java 11)**.
+- `NestMembers` lists the classes/interfaces that the host **permits to claim membership**; **the reverse condition must still hold**: each actual member must have `NestHost` pointing to the exact host and must be in the same run-time package.
+- Entries that do not satisfy JVMS conditions are ignored during corresponding access checks; simply having a host list an arbitrary name is not enough to grant private access.
+- A host having `NestMembers` does not need to turn the list into source-level inner class relationships; the metadata has direct security meaning to the VM.
 
-**Không dùng một tool sửa file class để chèn/sửa `NestMembers` mà thiếu kiểm tra bảo toàn quan hệ hai chiều.** Lỗi có thể xuất hiện ở runtime khi resolving các lời truy cập `private`, dù việc đóng gói JAR hoặc biên dịch phía caller trước đó có vẻ thành công.
+**Do not use a class-file editing tool to insert/modify `NestMembers` without verifying preservation of the bidirectional relationship.** Errors may surface at runtime when resolving `private` accesses, even if JAR packaging or compiling the caller side earlier appeared to succeed.
 
-## 6. Quy trình JVM xác nhận nestmate access
+## 6. JVM procedure for validating nestmate access
 
-JVMS `5.4.4 — Access Control` mô tả một **nestmate test** khi bytecode của class D tham chiếu một `private` field/method được khai báo bởi class C.
+JVMS §5.4.4 — Access Control describes a **nestmate test** when bytecode in class D references a `private` field/method declared by class C.
 
-Về mặt khái niệm:
+Conceptually:
 
 ```text
 isNestmate(D, C):
 
-  Nếu D == C:
-      thành công
+  If D == C:
+      succeed
 
   Host_D = resolveNestHost(D)
   Host_C = resolveNestHost(C)
 
-  Nếu Host_D và Host_C là CÙNG một run-time class/interface:
-      thành công
-  Ngược lại:
-      từ chối private access
+  If Host_D and Host_C are the SAME run-time class/interface:
+      succeed
+  Otherwise:
+      deny private access
 ```
 
-Trong bước `resolveNestHost(M)`:
+In the `resolveNestHost(M)` step:
 
-1. Nếu `M` **không có** `NestHost`, thì host của `M` là chính `M`.
-2. Nếu có `NestHost`, JVM resolve `host_class_index` thành một class/interface `H`.
-3. Kiểm tra `H` và `M` nằm trong **cùng run-time package**.
-4. Kiểm tra `H` có attribute `NestMembers`.
-5. Kiểm tra attribute `NestMembers` của `H` **liệt kê đúng tên class/interface M**.
-6. Nếu mọi điều kiện thỏa, `H` là host hợp lệ. Nếu không, membership không hợp lệ; quá trình access sẽ thất bại theo cơ chế JVMS.
+1. If `M` **does not have** `NestHost`, then `M`'s host is `M` itself.
+2. If it has `NestHost`, the JVM resolves `host_class_index` to a class/interface `H`.
+3. Checks that `H` and `M` are in the **same run-time package**.
+4. Checks that `H` has a `NestMembers` attribute.
+5. Checks that `H`'s `NestMembers` attribute **lists the exact class/interface name M**.
+6. If all conditions hold, `H` is a valid host. Otherwise, membership is invalid; the access process fails according to the JVMS mechanism.
 
-### "Cùng run-time package" không đơn giản là cùng chuỗi package
+### "Same run-time package" is not simply the same package string
 
-Trong JVMS, một run-time package phụ thuộc **tên package và defining class loader**. Hai class cùng `package demo;` nhưng do **hai defining class loaders khác nhau** tạo ra là thuộc **hai run-time packages khác nhau**. Các constraints của module layer có thể liên quan vì mỗi run-time package thuộc một run-time module tương ứng.
+In the JVMS, a run-time package depends on **the package name and the defining class loader**. Two classes with the same `package demo;` created by **two different defining class loaders** belong to **two different run-time packages**. Module layer constraints may also be involved because each run-time package belongs to a corresponding run-time module.
 
-Vì vậy, không thể qua mặt private access bằng cách:
+Therefore, private access cannot be bypassed by:
 
 ```text
-Tạo một class tên "demo.Vault$Injected"
-Đặt package là "demo"
-Viết NestHost trỏ tới "demo.Vault"
-Load qua class loader khác
+Creating a class named "demo.Vault$Injected"
+Setting package to "demo"
+Writing NestHost pointing to "demo.Vault"
+Loading via a different class loader
 ```
 
-Một cái tên giống nhau không có nghĩa là cùng runtime identity. Ngoài class loader, host phải **authorize membership** qua `NestMembers`; đây là rào cản chính của cơ chế này.
+Having the same name does not mean having the same runtime identity. In addition to the class loader, the host must **authorize membership** via `NestMembers`; this is the primary barrier of the mechanism.
 
-### Khi metadata không nhất quán sẽ ra lỗi gì?
+### What errors occur when metadata is inconsistent?
 
-Theo JVMS Java 11, khi resolve nest host có attribute `NestHost` mà host không cùng run-time package, hoặc không có `NestMembers`, hoặc không liệt kê member, kiểm tra có thể dẫn tới **`IncompatibleClassChangeError`**. Khi một truy cập `private` thực tế bị từ chối, bạn cũng có thể quan sát **`IllegalAccessError`**; class này là một **subclass của `IncompatibleClassChangeError`**.
+Per JVMS Java 11, when resolving a nest host for a class with a `NestHost` attribute where the host is not in the same run-time package, lacks `NestMembers`, or does not list the member, the check can result in **`IncompatibleClassChangeError`**. When an actual `private` access is denied, you may also observe **`IllegalAccessError`**; this class is a **subclass of `IncompatibleClassChangeError`**.
 
-Các lỗi loading/linking khác như `NoClassDefFoundError` hoặc `ClassFormatError` có thể xảy ra tùy loại metadata sai/missing class file và thời điểm JVM phát hiện. Không nên ghi cứng mọi lỗi nest phải đúng một exception duy nhất.
+Other loading/linking errors such as `NoClassDefFoundError` or `ClassFormatError` can occur depending on the type of malformed metadata/missing class file and when the JVM detects it. Do not hardcode the expectation that every nest error must produce a single specific exception.
 
-**Quan trọng:** điều kiện được đánh giá khi cần resolution/access control; không bắt buộc JVM từ chối mọi class file có thông tin không khớp **ngay lúc class được load**, vì có nhiều thời điểm liên kết hợp lệ. Một chương trình có thể chạy đến đoạn sử dụng private reference rồi mới phát sinh lỗi.
+**Important:** conditions are evaluated when resolution/access control is needed; the JVM is not required to reject every class file with mismatched information **at the exact moment the class is loaded**, because there are multiple valid linking points. A program may run up to the point where the private reference is used before throwing an error.
 
-## 7. Ví dụ Java 11 hoàn chỉnh: host, member, sibling và class cùng package
+## 7. Complete Java 11 example: host, member, sibling, and same-package class
 
-Tạo file **`NestAttributesDemo.java`**:
+Create the file **`NestAttributesDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -344,14 +344,14 @@ public final class NestAttributesDemo {
 class Nearby { }
 ```
 
-**Chạy với JDK 11+**:
+**Run with JDK 11+**:
 
 ```bash
 javac --release 11 NestAttributesDemo.java
 java NestAttributesDemo
 ```
 
-**Stdout đã kiểm chứng bằng biên dịch `--release 11` và chạy:**
+**Verified stdout from compiling with `--release 11` and running:**
 
 ```text
 crossPrivate=A,HOST,B
@@ -363,19 +363,19 @@ members=NestAttributesDemo,NestAttributesDemo$A,NestAttributesDemo$B
 nearbyHost=Nearby
 ```
 
-### Giải thích
+### Explanation
 
-- `readA()` là private method ở host, đọc `A.hidden()` là private method ở member. `A.readB()` đọc private method ở **sibling** `B`. `A.readHost()` truy cập private field của host. Ba hướng đều hợp lệ vì chung nest và Java source cho phép.
-- `A.class.getNestHost()` trả `NestAttributesDemo.class` vì `A` ghi `NestHost` trỏ đến host.
-- Host tự là nest host của chính nó: `getNestHost()` trên `NestAttributesDemo.class` trả chính class đó.
-- `A.class.isNestmateOf(B.class)` là `true` do hai class có cùng host hợp lệ.
-- `Nearby` có cùng **unnamed package** trong ví dụ nhưng **không** được liệt kê trong `NestMembers` và không khai `NestHost`. Nó là singleton nest của chính nó; `A.class.isNestmateOf(Nearby.class)` là `false`.
-- `getNestMembers()` có host và hai members; ví dụ **sắp xếp theo tên** để stdout ổn định. Javadoc không bảo đảm thứ tự của các phần tử sau host.
-- Không dùng `getNestMembers().length == 3` làm phép xác thực mọi chương trình lồng nhau; số class trong nest có thể bao gồm local/anonymous/interface khác nhau tùy source/bytecode.
+- `readA()` is a private method on the host that calls `A.hidden()`, a private method on a member. `A.readB()` calls a private method on **sibling** `B`. `A.readHost()` accesses a private field of the host. All three directions are valid because they share a nest and Java source permits it.
+- `A.class.getNestHost()` returns `NestAttributesDemo.class` because `A` records `NestHost` pointing to the host.
+- The host is its own nest host: `getNestHost()` on `NestAttributesDemo.class` returns that same class.
+- `A.class.isNestmateOf(B.class)` is `true` because the two classes share a valid host.
+- `Nearby` is in the same **unnamed package** in the example, yet is **not** listed in `NestMembers` and does not declare `NestHost`. It is its own singleton nest; `A.class.isNestmateOf(Nearby.class)` is `false`.
+- `getNestMembers()` contains the host and the two members; the example **sorts by name** so stdout is stable. The Javadoc does not guarantee the order of elements after the host.
+- Do not use `getNestMembers().length == 3` as a universal validation check across all nested programs; the number of classes in a nest can include various local/anonymous/interface types depending on source/bytecode.
 
-## 8. Xem trực tiếp `NestHost` và `NestMembers` bằng `javap -v`
+## 8. Viewing `NestHost` and `NestMembers` directly with `javap -v`
 
-Sau `javac --release 11 NestAttributesDemo.java`, trong thư mục chứa các `.class`:
+After `javac --release 11 NestAttributesDemo.java`, in the directory containing the `.class` files:
 
 ```bash
 javap -v NestAttributesDemo
@@ -384,7 +384,7 @@ javap -v 'NestAttributesDemo$B'
 javap -p NestAttributesDemo
 ```
 
-Với PowerShell cũng dùng chuỗi được quote bằng dấu nháy đơn để dấu `$` của binary name không bị diễn giải như biến:
+With PowerShell, also use single-quoted strings so the `$` in the binary name is not interpreted as a variable:
 
 ```powershell
 javap -v NestAttributesDemo
@@ -393,7 +393,7 @@ javap -v 'NestAttributesDemo$B'
 javap -p NestAttributesDemo
 ```
 
-Phần trích quan trọng từ output đã kiểm tra:
+Important excerpts from the verified output:
 
 ```text
 # javap -v NestAttributesDemo
@@ -409,43 +409,43 @@ major version: 55
 NestHost: class NestAttributesDemo
 ```
 
-Vị trí và thứ tự hiển thị `NestMembers` phụ thuộc phiên bản compiler và thứ tự nội bộ, **không phải thứ tự bắt buộc của JVMS**. Không cần bytecode inspector phải in A trước B. Để test set membership, so sánh tên như một tập hợp hoặc sắp xếp rõ ràng.
+The position and display order of `NestMembers` depend on compiler version and internal order, **not a mandatory JVMS ordering**. There is no requirement for a bytecode inspector to print A before B. To test set membership, compare names as a set or sort explicitly.
 
-### Kiểm tra hướng truy cập trực tiếp
+### Verifying direct access direction
 
-Trong `javap -c -p NestAttributesDemo`, method `readA()` có thể hiển thị lời gọi trực tiếp kiểu:
+In `javap -c -p NestAttributesDemo`, the `readA()` method can display a direct call like:
 
 ```text
 invokestatic  #... // Method NestAttributesDemo$A.hidden:()Ljava/lang/String;
 ```
 
-Với class `NestAttributesDemo$A`, code đọc `SECRET` và gọi `B.hidden()` có symbolic references liên quan. `javac --release 11` **không cần sinh synthetic accessor chỉ để vượt `private` qua nest** trong trường hợp này.
+In class `NestAttributesDemo$A`, code reading `SECRET` and calling `B.hidden()` has the corresponding symbolic references. `javac --release 11` **does not need to generate synthetic accessors just to cross `private` across the nest** in this case.
 
-Để xem methods và modifiers (bao gồm compiler-generated ones):
+To view methods and modifiers (including compiler-generated ones):
 
 ```bash
 javap -p NestAttributesDemo
 javap -p 'NestAttributesDemo$A'
 ```
 
-**Không dùng sự vắng mặt của mọi method có `ACC_SYNTHETIC` để kết luận build lỗi hay đúng:** compiler vẫn có thể tạo synthetic members cho **những mục đích khác**. Điều được chứng minh ở ví dụ là direct private nestmate access có thể thực hiện **mà không cần accessor nhân tạo kiểu `access$000` cho chính việc truy cập này**.
+**Do not use the absence of all `ACC_SYNTHETIC` methods to conclude a build is broken or valid:** the compiler can still generate synthetic members for **other purposes**. What this example demonstrates is that direct private nestmate access can occur **without synthetic accessors like `access$000` for this access itself**.
 
-### Lưu ý khi lọc log
+### Note when filtering logs
 
-`javap -v` có thể hiển thị tên `NestHost`/`NestMembers` trong **constant pool** và trong **attribute section**. Đừng xem một dòng literal `Utf8 NestHost` trong constant pool là bằng chứng attribute đã được gắn đúng vị trí; xem cả phần attributes thực tế.
+`javap -v` can display the names `NestHost`/`NestMembers` both in the **constant pool** and in the **attribute section**. Do not treat a literal line `Utf8 NestHost` in the constant pool as proof that the attribute is attached in the right place; check the actual attributes section too.
 
-## 9. Đọc `major_version`: Java 11 khác Java 8 ở chỗ nào?
+## 9. Reading `major_version`: how does Java 11 differ from Java 8?
 
-| Java target | Major version | Nest attributes do compiler có thể phát ra? | Cơ chế private cross-class thường gặp |
+| Java target | Major version | Can compiler emit nest attributes? | Common cross-class private mechanism |
 | --- | --- | --- | --- |
-| `--release 8` | **52** | **Không có `NestHost/NestMembers`** | Synthetic accessors ở một số pattern lồng nhau |
-| `--release 10` | **54** | Chưa có hai attributes mới | Synthetic accessors khi cần |
-| `--release 11` | **55** | **Có** | JVM hiểu nestmates và cho direct private access |
-| JDK hiện hành với target mới hơn | Lớn hơn 55 | Cơ chế nest tiếp tục có hiệu lực | Các compiler/runtime hiện đại sử dụng nest metadata theo nhu cầu |
+| `--release 8` | **52** | **No `NestHost/NestMembers`** | Synthetic accessors in some nested patterns |
+| `--release 10` | **54** | Does not yet have the two new attributes | Synthetic accessors when needed |
+| `--release 11` | **55** | **Yes** | JVM understands nestmates and grants direct private access |
+| Current JDK with newer targets | Greater than 55 | Nest mechanism remains in effect | Modern compilers/runtimes use nest metadata as needed |
 
-**Đây không phải lời khuyên tiếp tục nhắm Java 8:** chỉ là đối chiếu lịch sử để hiểu vì sao metadata `NestHost/NestMembers` tồn tại trong class file hiện đại và vì sao bytecode cùng một source có thể khác nhau giữa build targets.
+**This is not advice to continue targeting Java 8:** it is merely a historical comparison to understand why `NestHost/NestMembers` metadata exists in modern class files and why bytecode from the same source can differ across build targets.
 
-Ví dụ Java 8 nhỏ, chỉ để khảo sát:
+Small Java 8 example, purely for inspection:
 
 ```java
 public final class LegacyAccessDemo {
@@ -463,7 +463,7 @@ public final class LegacyAccessDemo {
 }
 ```
 
-Biên dịch riêng vào thư mục `legacy` để không lẫn class files:
+Compile separately into a `legacy` directory to avoid mixing class files:
 
 ```bash
 javac --release 8 -d legacy LegacyAccessDemo.java
@@ -471,7 +471,7 @@ javap -p -classpath legacy LegacyAccessDemo
 javap -v -classpath legacy LegacyAccessDemo
 ```
 
-Trên compiler thử nghiệm, `javap -p` hiện:
+On the tested compiler, `javap -p` showed:
 
 ```text
 public final class LegacyAccessDemo {
@@ -483,35 +483,35 @@ public final class LegacyAccessDemo {
 }
 ```
 
-Và `javap -v` có:
+And `javap -v` had:
 
 ```text
 major version: 52
 ```
 
-Không có `NestMembers` vì target 8 không thể mang thuộc tính định nghĩa từ version 55. Compiler tạo `access$000()` làm trung gian đọc private field của host. Java 11 trực tiếp hóa quyền truy cập tương ứng ở VM level bằng metadata mới.
+There is no `NestMembers` because target 8 cannot carry attributes defined starting at version 55. The compiler generated `access$000()` as an intermediary to read the host's private field. Java 11 makes the corresponding access direct at the VM level via the new metadata.
 
-**Không trộn compile output từ hai target tùy tiện**: một số class file mang nest attributes, một số không, dù có cùng package và tên host. Nếu cần tương thích với Java 8 runtime, phải dùng build target hỗ trợ Java 8 và chấp nhận cơ chế codegen tương ứng. Một `class` có major 55 **không chạy được trên JVM chỉ hỗ trợ tối đa major 52**.
+**Do not arbitrarily mix compile outputs from two targets**: some class files carry nest attributes while others do not, even with the same package and host name. If compatibility with a Java 8 runtime is required, you must use a Java 8-compatible build target and accept the corresponding code generation mechanism. A `class` with major 55 **cannot run on a JVM supporting at most major 52**.
 
-## 10. `InnerClasses`, `EnclosingMethod` và Nest attributes không phải một thứ
+## 10. `InnerClasses`, `EnclosingMethod`, and Nest attributes are not the same thing
 
-Trước Java 11, class file đã có `InnerClasses` và `EnclosingMethod`. Nhưng đây **không phải bằng chứng một class được cấp private nestmate access** theo JVMS mới.
+Before Java 11, class files already had `InnerClasses` and `EnclosingMethod`. Yet these are **not proof that a class is granted private nestmate access** under the new JVMS.
 
-| Attribute/API | Ý nghĩa | Có được dùng để authorize `private` nest access? |
+| Attribute / API | Meaning | Used to authorize `private` nest access? |
 | --- | --- | --- |
-| `InnerClasses` | Thông tin về nested/member class declarations, outer/inner name/access flags | **Không trực tiếp** |
-| `EnclosingMethod` | Thông tin lexical enclosing method/constructor của local/anonymous class | **Không** |
-| `NestHost` | Member chỉ định nest host | **Có, kết hợp host authorization** |
-| `NestMembers` | Host công bố authorized members | **Có, kết hợp member declaration** |
-| `Class.getDeclaringClass()` | Liên hệ declaration của member class theo reflection | **Không đồng nghĩa nest host** |
-| `Class.getEnclosingClass()/getEnclosingMethod()` | Liên hệ lexical enclosing context | **Không đồng nghĩa nest authorization** |
-| `Class.getNestHost()/getNestMembers()/isNestmateOf()` | Quan sát nest runtime đã được JVMS/API xác định | Phù hợp kiểm tra nest, subject to loading/validation |
+| `InnerClasses` | Information about nested/member class declarations, outer/inner names/access flags | **Not directly** |
+| `EnclosingMethod` | Information about lexical enclosing method/constructor of local/anonymous classes | **No** |
+| `NestHost` | Member specifies its nest host | **Yes, combined with host authorization** |
+| `NestMembers` | Host publishes authorized members | **Yes, combined with member declaration** |
+| `Class.getDeclaringClass()` | Member class declaration link via reflection | **Not synonymous with nest host** |
+| `Class.getEnclosingClass()/getEnclosingMethod()` | Lexical enclosing context link | **Not synonymous with nest authorization** |
+| `Class.getNestHost()/getNestMembers()/isNestmateOf()` | Observes the runtime nest determined by JVMS/API | Suitable for checking nests, subject to loading/validation |
 
-**Điểm quan trọng:** một class local hoặc anonymous có thể **nằm trong nest** dù không được `getDeclaredClasses()` của outer class liệt kê. Ngược lại, tên chứa `$`, quan hệ superclass hay nằm cùng package không tự tạo membership.
+**Important point:** a local or anonymous class can **reside in a nest** even if it is not listed by `getDeclaredClasses()` on the outer class. Conversely, a name containing `$`, a superclass relationship, or being in the same package does not automatically create membership.
 
-### Ví dụ Java 11: member, local và anonymous
+### Java 11 example: member, local, and anonymous
 
-Lưu **`NestLocalDemo.java`**:
+Save **`NestLocalDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -561,14 +561,14 @@ public class NestLocalDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac --release 11 NestLocalDemo.java
 java NestLocalDemo
 ```
 
-**Stdout đã kiểm chứng:**
+**Verified stdout:**
 
 ```text
 local=7
@@ -577,41 +577,41 @@ declared=NestLocalDemo$Member,NestLocalDemo$Named
 nestMembers=NestLocalDemo,NestLocalDemo$1,NestLocalDemo$1Local,NestLocalDemo$Member,NestLocalDemo$Named
 ```
 
-Giải thích:
+Explanation:
 
-- `getDeclaredClasses()` chỉ trả **member classes/interfaces đã khai báo** theo contract reflection (ở đây `Member` và `Named`); nó không trả local class `Local` hay anonymous class.
-- `getNestMembers()` bao gồm host và những nestmates mà compiler đã ghi metadata, ở đây có `NestLocalDemo$1` (anonymous) và `NestLocalDemo$1Local` (local).
-- Tên synthetic/numeric của local/anonymous classes là chi tiết compiler; không hard-code vào logic ứng dụng.
-- `javap -v NestLocalDemo` có thể hiện cả local/anonymous trong `NestMembers`.
-- **Số thành viên và tên binary** có thể thay đổi nếu bạn chỉnh source hoặc compiler phát ra các class khác; ngữ nghĩa chính là quan hệ nest chứ không phải literal tên.
+- `getDeclaredClasses()` only returns **declared member classes/interfaces** per the reflection contract (here `Member` and `Named`); it does not return the local class `Local` or the anonymous class.
+- `getNestMembers()` includes the host and the nestmates for which the compiler wrote metadata—here `NestLocalDemo$1` (anonymous) and `NestLocalDemo$1Local` (local).
+- Synthetic/numeric names of local/anonymous classes are a compiler detail; do not hardcode them in application logic.
+- `javap -v NestLocalDemo` can show both local and anonymous classes in `NestMembers`.
+- **Member counts and binary names** may change if you edit source code or if a compiler emits different classes; the core semantics are the nest relationship rather than literal names.
 
-## 11. Reflection API của `java.lang.Class`: ba phương thức từ Java 11
+## 11. Reflection API on `java.lang.Class`: three methods since Java 11
 
 ### `Class<?> getNestHost()`
 
-Trả class/interface được coi là **host** của nest chứa receiver. Nếu một class không có `NestHost`, host là chính nó; đối với array classes, primitive types và `void`, kết quả là chính `Class` được hỏi.
+Returns the class/interface considered the **host** of the nest containing the receiver. If a class has no `NestHost`, the host is itself; for array classes, primitive types, and `void`, the result is the queried `Class` itself.
 
 ```java
 Class<?> host = NestAttributesDemo.A.class.getNestHost();
 System.out.println(host == NestAttributesDemo.class); // true
 ```
 
-**Edge case:** theo Javadoc Java 11, nếu có linkage error khi truy xuất host hoặc host không liệt kê receiver là member, `getNestHost()` có thể coi receiver là một **singleton nest** và trả `this`. Đừng xem kết quả fallback ấy là “class file chắc chắn hợp lệ cho mọi private access”.
+**Edge case:** per the Java 11 Javadoc, if a linkage error occurs while retrieving the host or the host does not list the receiver as a member, `getNestHost()` may treat the receiver as a **singleton nest** and return `this`. Do not treat that fallback result as "the class file is definitely valid for all private access."
 
 ### `Class<?>[] getNestMembers()`
 
-Trả các class/interface nằm trong nest. Phần tử **đầu tiên** của mảng là nest host, còn thứ tự các phần tử còn lại **không được quy định**; có thể có duplicates theo API. Với class đơn lẻ, array, primitive, `void`, kết quả có thể chỉ chứa `this`.
+Returns the classes/interfaces in the nest. The **first** element of the array is the nest host, while the order of the remaining elements is **unspecified**; duplicates are permitted by the API. For a standalone class, array, primitive, or `void`, the result may contain only `this`.
 
 ```java
 Class<?>[] members = NestAttributesDemo.class.getNestMembers();
 System.out.println(members[0] == NestAttributesDemo.class); // true
 ```
 
-Method có thể ném `LinkageError` nếu gặp vấn đề khi loading/validating nest member hoặc host, theo Javadoc. Dùng nó trong công cụ inspection nên bắt/report lỗi rõ ràng, không nuốt rồi tự khẳng định metadata hợp lệ.
+The method may throw `LinkageError` if a problem occurs when loading/validating a nest member or host, per the Javadoc. When using it in inspection tools, catch/report errors clearly rather than swallowing them and claiming metadata is valid.
 
 ### `boolean isNestmateOf(Class<?> other)`
 
-Trả `true` khi hai class/interface thuộc **cùng nest** và `false` nếu không. Trong ví dụ:
+Returns `true` when two classes/interfaces belong to the **same nest** and `false` otherwise. In the example:
 
 ```java
 boolean sameNest = NestAttributesDemo.A.class
@@ -623,34 +623,34 @@ System.out.println(sameNest);      // true
 System.out.println(differentNest); // false
 ```
 
-Đừng hiểu `isNestmateOf` là “class có cùng package”, “class là superclass/subclass” hoặc “class có cùng dấu `$` trong tên”. Nó dựa trên identity của nest host theo JVM.
+Do not interpret `isNestmateOf` as "classes in the same package," "superclass/subclass classes," or "classes sharing `$` in their names." It is based on the identity of the nest host according to the JVM.
 
-### Reflection không phải bytecode parser
+### Reflection is not a bytecode parser
 
-`Class.getNestMembers()` không trả các `u2` constant-pool indexes hoặc giá trị thô `attribute_length`. Nó trả **runtime Class objects sau resolution/validation**. Muốn xem định dạng thô, dùng `javap -v` hoặc công cụ bytecode/class-file parser hiểu major version và JVMS tương ứng.
+`Class.getNestMembers()` does not return `u2` constant-pool indices or raw `attribute_length` values. It returns **runtime Class objects after resolution/validation**. To view the raw format, use `javap -v` or a bytecode/class-file parser that understands the corresponding major version and JVMS.
 
-Trong JDK mới hơn, có API `java.lang.classfile` (ra đời sau Java 11) hỗ trợ thao tác class files; **đừng đưa nó vào chương trình phải chạy bằng `--release 11`**. Đối với mục tiêu bài này, `javap -v` và `Class` APIs của Java 11 là đủ.
+In newer JDKs, there is a `java.lang.classfile` API (introduced after Java 11) for manipulating class files; **do not put it in a program that must run with `--release 11`**. For the goals of this lesson, `javap -v` and the Java 11 `Class` APIs are sufficient.
 
-## 12. Class-file metadata không tương ứng 1:1 với cú pháp Java
+## 12. Class-file metadata does not map 1:1 to Java syntax
 
-Trong source, lập trình viên tạo nested/member/local/anonymous classes theo những quy tắc ngôn ngữ. Trong class file, JVM vận hành trên **classes và interfaces** độc lập, được liên kết bằng metadata.
+In source, developers create nested/member/local/anonymous classes according to language rules. In class files, the JVM operates on independent **classes and interfaces** linked together via metadata.
 
-Do đó có một vài ranh giới cần biết:
+Hence there are several boundaries to know:
 
-- Compiler Java thường chọn outermost enclosing class làm host cho các nested/local/anonymous classes liên quan, nhưng **khái niệm nest là thuộc JVM metadata**, không thể chỉ phân tích dấu `$` trong binary name để suy ra chắc chắn.
-- `NestMembers` host có thể liệt kê các classes không xuất hiện trong `Class.getDeclaredClasses()` vì local/anonymous không phải member classes theo ngữ nghĩa reflection.
-- Một subclass của `Vault` nằm ở class file khác **không tự trở thành nestmate** chỉ vì inheritance. `protected`/`public` accessibility là cơ chế khác.
-- Một top-level class `Nearby` trong cùng package **không tự gia nhập nest** do cùng package.
-- Chỉ sửa `InnerClasses` để nói `Nearby` là nested class **không cấp private access**; JVM dựa vào `NestHost`/`NestMembers` và run-time package.
-- Với class-loader transformer hoặc bytecode weaving, phải bảo đảm metadata host/member nhất quán khi rename/move/repackage các classes. Không còn đủ để sửa mỗi `InnerClasses`.
+- The Java compiler normally picks the outermost enclosing class as the host for related nested/local/anonymous classes, yet **the nest concept belongs to JVM metadata** and cannot be reliably deduced merely by parsing `$` in binary names.
+- A host's `NestMembers` can list classes that do not appear in `Class.getDeclaredClasses()` because local/anonymous classes are not member classes in reflection semantics.
+- A subclass of `Vault` in another class file **does not automatically become a nestmate** merely due to inheritance. `protected`/`public` accessibility is a separate mechanism.
+- A top-level class `Nearby` in the same package **does not automatically join the nest** by sharing a package.
+- Editing only `InnerClasses` to claim `Nearby` is a nested class **does not grant private access**; the JVM relies on `NestHost`/`NestMembers` and the run-time package.
+- With class-loader transformers or bytecode weaving, host/member metadata must be kept consistent when renaming/moving/repackaging classes. Modifying only `InnerClasses` is no longer sufficient.
 
-**Bảo mật:** việc một class có thể đọc `private` của class khác theo metadata không có nghĩa tất cả mã nguồn cùng module có quyền đó. Nest membership là một phần của JVM access control, còn JPMS module boundaries, reflection access, `MethodHandles.Lookup` privileges và class-loader identity có quy tắc liên quan nhưng không thể xem là được “tự động mở”.
+**Security:** the fact that one class can read another's `private` members via metadata does not mean all source code in the same module has that permission. Nest membership is one part of JVM access control, while JPMS module boundaries, reflection access, `MethodHandles.Lookup` privileges, and class-loader identity have related rules that cannot be assumed "automatically open."
 
-## 13. Tại sao metadata hai chiều cần thiết cho an toàn?
+## 13. Why is bidirectional metadata necessary for safety?
 
-Giả định một kẻ nào đó có thể cung cấp bytecode `Attacker.class` và muốn đọc `private` của `Vault.class`. Nếu JVM chỉ kiểm tra `Attacker.NestHost=Vault`, kẻ đó có thể tự khai mình là member.
+Suppose someone can supply `Attacker.class` bytecode and wants to read `private` members of `Vault.class`. If the JVM only checked `Attacker.NestHost=Vault`, that party could unilaterally declare itself a member.
 
-Java 11 yêu cầu thêm sự đồng ý của host qua `Vault.NestMembers`:
+Java 11 additionally requires the host's consent via `Vault.NestMembers`:
 
 ```text
 Attacker.class:
@@ -659,38 +659,38 @@ Attacker.class:
 Vault.class:
   NestMembers: [Vault$Reader, Vault$Writer]
 
-Kiểm tra:
-  Attacker có mặt trong Vault.NestMembers?  NO
-  => Không thể chứng minh Attacker thuộc nest của Vault
-  => Không có quyền private nestmate access
+Check:
+  Is Attacker present in Vault.NestMembers?  NO
+  => Cannot prove Attacker belongs to Vault's nest
+  => No private nestmate access permission
 ```
 
-Kể cả nếu đổi tên `Attacker` thành `Vault$Attacker`, **tên binary không cấp quyền**. Nếu host không liệt kê nó thì vẫn bị từ chối.
+Even if `Attacker` is renamed to `Vault$Attacker`, **the binary name does not grant permission**. If the host does not list it, it is still denied.
 
-Nếu hai class được nạp qua **different defining class loaders**, dù package string giống nhau, điều kiện **same run-time package** cũng không thỏa. Đây là một lý do cần quan tâm class-loader identity khi chạy plugin architectures, application servers và instrumentation agents.
+If two classes are loaded through **different defining class loaders**, even with the same package string, the **same run-time package** condition is also not satisfied. This is one reason to pay attention to class-loader identity when running plugin architectures, application servers, and instrumentation agents.
 
-### Cẩn thận: host có thể cho phép member tùy ý trong cùng run-time package
+### Caution: a host can authorize arbitrary members in the same run-time package
 
-Metadata về nest là **binary contract**. Khi một hệ thống có quyền xây dựng cả host lẫn member class files, nó có thể chủ động tổ chức nest khác với hình dạng source thông thường nếu đáp ứng JVMS. Vì vậy không nên dựa vào một giả định “chỉ class có tên `Outer$Inner` mới được nestmate”.
+Nest metadata is a **binary contract**. When a system has control over building both host and member class files, it can deliberately organize nests differently from typical source shapes as long as it satisfies the JVMS. Therefore, you should not rely on an assumption that "only classes named `Outer$Inner` can be nestmates."
 
-Ở mức bảo vệ thư viện, không tin một artifact bytecode không được kiểm chứng, và đừng chạy một agent/plugin không tin cậy có quyền thay toàn bộ class files của hệ thống. Nest verification không thay thế code signing, artifact integrity, supply-chain controls hoặc sandbox/isolation.
+At the library-protection level, do not trust unverified bytecode artifacts, and do not run an untrusted agent/plugin with permission to replace system class files. Nest verification does not replace code signing, artifact integrity, supply-chain controls, or sandboxing/isolation.
 
-## 14. Chẩn đoán `IllegalAccessError`/`IncompatibleClassChangeError` sau khi build
+## 14. Diagnosing `IllegalAccessError`/`IncompatibleClassChangeError` after builds
 
-Một tình huống thường gặp với code generation hoặc incremental build:
+A common scenario with code generation or incremental builds:
 
-1. Biên dịch `Host` cùng `Host$Member` trên Java 11; host có `NestMembers`, member có `NestHost`.
-2. Sau đó deploy một bản `Host.class` cũ hoặc khác nhưng vẫn dùng `Host$Member.class` từ build mới.
-3. Member gọi trực tiếp một `private` method/field của host.
-4. Khi JVM kiểm tra quyền, metadata thiếu/không nhất quán, nên member không có quyền truy cập đó và có thể gặp linkage/access error.
+1. Compile `Host` together with `Host$Member` on Java 11; the host has `NestMembers`, and the member has `NestHost`.
+2. Later deploy an older or different `Host.class` while still using `Host$Member.class` from the new build.
+3. The member directly calls a `private` method/field of the host.
+4. When the JVM checks permissions, metadata is missing/inconsistent, so the member lacks that access permission and may hit a linkage/access error.
 
-Trong một phép thử có chủ đích: giữ lại `BrokenNest$Inner.class` đã biên dịch Java 11 nhưng thay `BrokenNest.class` bằng một file cùng tên không liệt kê nest member. Bản gốc cho:
+In an intentional test: keeping `BrokenNest$Inner.class` compiled for Java 11 while replacing `BrokenNest.class` with a file of the same name that does not list the nest member. The original produced:
 
 ```text
 value=42
 ```
 
-Sau khi trộn artifacts, bản thử phát sinh lỗi dạng:
+After mixing artifacts, the test threw an error like:
 
 ```text
 java.lang.IllegalAccessError:
@@ -699,170 +699,170 @@ java.lang.IllegalAccessError:
   ... current type is not listed as a nest member
 ```
 
-Đây là kết quả của một **fixture trộn class files không tương thích**, không phải một cách thiết kế ứng dụng. `IllegalAccessError` kế thừa từ `IncompatibleClassChangeError`; message chính xác là implementation-dependent và không nên viết test phụ thuộc toàn bộ chuỗi message.
+This is the result of a **fixture mixing incompatible class files**, not an application design pattern. `IllegalAccessError` inherits from `IncompatibleClassChangeError`; the exact message is implementation-dependent and tests should not depend on the full message string.
 
-### Cách điều tra thực tế
+### Practical investigation steps
 
-1. Xem class nào trực tiếp gây lỗi trong stack trace, class nào là target field/method `private`.
-2. Với **đúng JAR/build đang chạy**, trích xuất/inspection `javap -v -classpath your.jar 'package.Host'` và `'package.Host$Inner'`.
-3. Kiểm tra `major version`: class file target 11 hay 8, compiler version, multi-release JAR variant nếu có.
-4. Kiểm tra member có `NestHost` trỏ tới host; host có `NestMembers` liệt kê đúng member; cả hai ở cùng run-time package/defining loader.
-5. Kiểm tra classpath/module path có duplicate classes/JARs, shaded packages, incremental build stale output hoặc code transformers chưa xử lý attributes.
-6. Clean-build **toàn bộ** module/JAR liên quan với một target phù hợp; tránh chỉ rebuild riêng member mà vẫn giữ host cũ.
-7. Chạy lại unit/integration tests trong class-loader/module environment đúng deployment; không chỉ chạy một nguồn `.java` độc lập.
-8. Không sửa lỗi bằng cách biến tất cả fields thành `public`, bỏ access checks hoặc vô hiệu hóa module integrity. Đó là workaround làm yếu encapsulation và che nguyên nhân.
+1. Check which class directly caused the error in the stack trace, and which class is the target of the `private` field/method.
+2. On the **actual running JAR/build**, extract/inspect `javap -v -classpath your.jar 'package.Host'` and `'package.Host$Inner'`.
+3. Check `major version`: whether the class file targets 11 or 8, compiler version, and multi-release JAR variant if applicable.
+4. Verify the member has `NestHost` pointing to the host; the host has `NestMembers` listing the exact member; and both are in the same run-time package/defining loader.
+5. Check the classpath/module path for duplicate classes/JARs, shaded packages, stale incremental build outputs, or code transformers that do not handle the attributes.
+6. Clean-build **all** related modules/JARs with a consistent target; avoid rebuilding only the member while keeping an old host.
+7. Re-run unit/integration tests in a class-loader/module environment matching deployment; do not run only a standalone `.java` source file.
+8. Do not fix the error by making all fields `public`, disabling access checks, or bypassing module integrity. Those are workarounds that weaken encapsulation and mask the root cause.
 
-**Lưu ý công cụ:** một số bytecode tools cũ không hiểu class-file version 55 hoặc không bảo toàn `NestHost/NestMembers` khi rewrite. Chỉ dùng phiên bản thư viện bytecode hỗ trợ target runtime và giữ nguyên/điều chỉnh đầy đủ metadata có ý nghĩa bảo mật.
+**Tooling note:** some older bytecode tools do not understand class-file version 55 or do not preserve `NestHost/NestMembers` when rewriting. Only use bytecode library versions that support the target runtime and preserve/adjust security-relevant metadata completely.
 
-## 15. Hướng dẫn kiểm tra bằng `javap` trong JAR/package
+## 15. Guide to inspecting with `javap` in JARs/packages
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
-# Class-path chứa đúng artifact đã deploy
+# Class-path containing the exact deployed artifact
 javap -v -classpath app.jar 'com.example.Outer'
 
 javap -v -classpath app.jar 'com.example.Outer$Inner'
 
-# Chỉ xem declarations, kể cả private/synthetic members
+# View declarations only, including private/synthetic members
 javap -p -classpath app.jar 'com.example.Outer'
 
-# Xem bytecode của các method
+# View method bytecode
 javap -c -p -classpath app.jar 'com.example.Outer$Inner'
 ```
 
-Với class có **module** hoặc runtime image, cần chỉ rõ module path phù hợp cho `javap`. Không đoán JAR phiên bản nào đang được nạp nếu có nhiều class loaders: hãy lấy bằng chứng đường dẫn class resource/module/class loader từ deployment diagnostics, rồi inspection đúng binary.
+For classes with **modules** or a runtime image, specify the appropriate module path for `javap`. Do not guess which JAR version is being loaded if multiple class loaders exist: obtain evidence of the class resource path/module/class loader from deployment diagnostics, then inspect that exact binary.
 
-### Những gì cần ghi nhận trong bug report
+### What to record in a bug report
 
-- JDK/runtime và compiler version; `javac --release` đã dùng.
-- `major version` của host và members.
-- `NestMembers` trên host, `NestHost` trên các members.
-- Binary names và defining class loaders (đặc biệt khi plugin/container).
-- JPMS module names nếu module boundaries liên quan.
-- Stack trace đầy đủ và private access đang được resolving.
-- Quy trình build/shading/instrumentation và thời điểm artifacts có thể bị trộn.
-- Nếu binary được build cho Java 8: đây là **khác target**, đừng đòi có nest attributes trong class-file major 52.
+- JDK/runtime and compiler version; the `javac --release` used.
+- `major version` of the host and members.
+- `NestMembers` on the host, `NestHost` on the members.
+- Binary names and defining class loaders (especially with plugins/containers).
+- JPMS module names if module boundaries are involved.
+- Full stack trace and the private access being resolved.
+- Build/shading/instrumentation steps and where artifacts could have been mixed.
+- If binaries were built for Java 8: that is a **different target**—do not expect nest attributes in class-file major 52.
 
-Không đính kèm binary chưa kiểm duyệt hoặc dữ liệu nhạy cảm trong bug report công khai.
+Do not attach unvetted binaries or sensitive data in public bug reports.
 
-## 16. Những vấn đề thường bị nhầm
+## 16. Frequently confused points
 
-| Nhận định | Kết luận đúng |
+| Statement | Correct conclusion |
 | --- | --- |
-| `NestHost` là superclass | **Sai**; đó là host của nest, không phải inheritance |
-| `NestMembers` liệt kê mọi subclass | **Sai**; liệt kê authorized nest members |
-| Một class có `NestHost` là tự được truy cập `private` | **Sai**; host phải liệt kê nó và điều kiện runtime package phải hợp lệ |
-| Cùng tên package là đủ | **Sai**; cần cùng run-time package (package name + defining loader) và reciprocity |
-| Mỗi class trong package đều là nestmate | **Sai**; `Nearby` cùng package vẫn độc lập |
-| `InnerClasses` xác nhận nest membership | **Sai**; nó là metadata về nesting, không phải hai chiều permission |
-| `EnclosingMethod` có thể thay `NestHost` | **Sai** |
-| `getDeclaredClasses()` và `getNestMembers()` giống nhau | **Sai**; local/anonymous có thể thuộc nest nhưng không phải declared members |
-| Host có `NestMembers` thì cũng phải có `NestHost` | **Sai**; JVMS cấm cả hai attribute trên cùng class |
-| Host phải được liệt kê trong `NestMembers` | **Không**; host tự là member của nest mình |
-| `NestMembers` trên host quyết định thứ tự reflection array | **Không**; JVM API chỉ bảo đảm host ở vị trí đầu, thứ tự phần sau không định nghĩa |
-| Class file Java 8 có thể ghi `NestHost` hợp lệ | **Không**, attribute được định nghĩa từ major 55 |
-| Tạo `Outer$Injected.class` cùng package sẽ có private access | **Không**; tên và package không đủ |
-| `getNestHost()` luôn throw với metadata sai | **Không hẳn**; Java 11 reflection có hành vi fallback về singleton trong một số trường hợp |
-| `javap -v` có chữ NestHost trong constant pool là đủ | **Không**; phải thấy attribute thực ở class-level |
-| Nestmates cho phép mọi reflective access | **Không**; reflection và JPMS có luật accessibility riêng |
-| Java 11 không cần compiler-generated methods nào | **Không**; chỉ loại bỏ nhu cầu accessors cho một số private nest accesses |
-| Compile `--release 11` thì JDK 8 runtime chạy được | **Không**; major 55 vượt quá mức hỗ trợ của Java 8 |
-| Thay đổi `NestHost` bằng binary patch luôn được chấp nhận | **Không**; JVM kiểm tra reciprocity/run-time package và các constraint |
-| Một member của nest có thể làm host của nest thứ hai bằng cách ghi cả hai attributes | **Không**; cùng ClassFile không được có cả hai |
+| `NestHost` is the superclass | **False**; it is the nest host, not inheritance |
+| `NestMembers` lists all subclasses | **False**; it lists authorized nest members |
+| A class with `NestHost` automatically gets `private` access | **False**; the host must list it and runtime package conditions must hold |
+| Same package name is enough | **False**; same run-time package (package name + defining loader) and reciprocity are required |
+| Every class in a package is a nestmate | **False**; `Nearby` in the same package remains independent |
+| `InnerClasses` confirms nest membership | **False**; it is metadata about nesting, not bidirectional permission |
+| `EnclosingMethod` can replace `NestHost` | **False** |
+| `getDeclaredClasses()` and `getNestMembers()` are the same | **False**; local/anonymous classes can belong to the nest without being declared members |
+| A host with `NestMembers` must also have `NestHost` | **False**; the JVMS forbids both attributes on the same class |
+| The host must be listed in `NestMembers` | **No**; the host is automatically a member of its own nest |
+| `NestMembers` on the host determines reflection array order | **No**; the JVM API only guarantees the host is first, remaining order is undefined |
+| Java 8 class files can validly carry `NestHost` | **No**; the attribute is defined starting at major 55 |
+| Creating `Outer$Injected.class` in the same package grants private access | **No**; name and package are not enough |
+| `getNestHost()` always throws on bad metadata | **Not necessarily**; Java 11 reflection has singleton fallback behavior in some cases |
+| Having the word `NestHost` in `javap -v`'s constant pool is enough | **No**; the actual attribute must appear at class level |
+| Nestmates permit all reflective access | **No**; reflection and JPMS have separate accessibility rules |
+| Java 11 needs no compiler-generated methods at all | **No**; it only eliminates the need for accessors for certain private nest accesses |
+| Compiling with `--release 11` runs on a JDK 8 runtime | **No**; major 55 exceeds Java 8's supported level |
+| Changing `NestHost` via a binary patch is always accepted | **No**; the JVM checks reciprocity/run-time package and other constraints |
+| A member of one nest can host a second nest by recording both attributes | **No**; the same `ClassFile` cannot have both |
 
-## 17. Câu hỏi tự kiểm tra — có đáp án
+## 17. Self-check questions — with answers
 
-**1.** `NestHost` và `NestMembers` xuất hiện từ class-file major version nào?
+**1.** From which class-file major version do `NestHost` and `NestMembers` appear?
 
-**Đáp án:** **55.0**, Java 11. Cả hai là attributes trong `ClassFile.attributes[]`.
+**Answer:** **55.0**, Java 11. Both are attributes in `ClassFile.attributes[]`.
 
-**2.** `NestHost_attribute.attribute_length` có giá trị bao nhiêu và vì sao?
+**2.** What is the value of `NestHost_attribute.attribute_length` and why?
 
-**Đáp án:** **2**, vì payload chỉ gồm một `u2 host_class_index`; sáu byte header không được tính vào `attribute_length`.
+**Answer:** **2**, because the payload consists only of a single `u2 host_class_index`; the six header bytes are not counted in `attribute_length`.
 
-**3.** Nếu `NestMembers` có 3 entries, `attribute_length` bao nhiêu?
+**3.** If `NestMembers` has 3 entries, what is `attribute_length`?
 
-**Đáp án:** `2+2×3=8` byte (gồm `u2 number_of_classes` và 3 `u2` indices). Tổng cả header của attribute là 14 byte.
+**Answer:** `2+2×3=8` bytes (consisting of `u2 number_of_classes` and 3 `u2` indices). Total including the attribute header is 14 bytes.
 
-**4.** Class `A` ghi `NestHost=B` nhưng `B.NestMembers` không có `A`. `A` có thể đọc `private` của `B` nhờ `NestHost` không?
+**4.** Class `A` records `NestHost=B`, yet `B.NestMembers` does not contain `A`. Can `A` read `B`'s `private` members thanks to `NestHost`?
 
-**Đáp án:** Không. JVM đòi hỏi xác thực hai chiều và cùng run-time package; thiếu host authorization dẫn tới access/linkage failure.
+**Answer:** No. The JVM requires bidirectional verification and the same run-time package; missing host authorization results in an access/linkage failure.
 
-**5.** Một class có `NestMembers` nhưng không có `NestHost` thì host là ai?
+**5.** A class has `NestMembers` but no `NestHost`. Who is the host?
 
-**Đáp án:** Chính class ấy. Nó là host của nest chứa các authorized members trong `NestMembers`.
+**Answer:** That class itself. It is the host of the nest containing the authorized members in `NestMembers`.
 
-**6.** Một class không có cả hai attributes là nestmate với ai?
+**6.** A class has neither attribute. Who is it a nestmate with?
 
-**Đáp án:** Nó là một singleton nest của chính mình (không tự có nestmate class khác). JVM vẫn coi class ấy có nest host là chính nó.
+**Answer:** It is a singleton nest of itself (with no other nestmate classes automatically). The JVM still considers that class to have itself as its nest host.
 
-**7.** `getNestMembers()` có bắt buộc trả theo thứ tự ghi trong attribute không?
+**7.** Must `getNestMembers()` return members in the order recorded in the attribute?
 
-**Đáp án:** Không. Javadoc bảo đảm phần tử 0 là host; các phần tử khác có thứ tự không xác định và duplicates được phép.
+**Answer:** No. The Javadoc guarantees element 0 is the host; other elements have an unspecified order and duplicates are allowed.
 
-**8.** `getDeclaredClasses()` có liệt kê anonymous/local classes trong nest không?
+**8.** Does `getDeclaredClasses()` list anonymous/local classes in the nest?
 
-**Đáp án:** Không theo ý nghĩa declared member class. Ví dụ `NestLocalDemo` cho thấy `getNestMembers()` có anonymous/local, còn `getDeclaredClasses()` không có chúng.
+**Answer:** Not in the sense of declared member classes. The `NestLocalDemo` example shows `getNestMembers()` includes anonymous/local classes, whereas `getDeclaredClasses()` does not.
 
-**9.** Có thể xem `NestHost` bằng lệnh nào?
+**9.** What command can be used to view `NestHost`?
 
-**Đáp án:** `javap -v 'NestAttributesDemo$A'` (hoặc tên binary fully-qualified). Với PowerShell/POSIX shell, quote tên để tránh `$` expansion.
+**Answer:** `javap -v 'NestAttributesDemo$A'` (or the fully qualified binary name). In PowerShell/POSIX shells, quote the name to avoid `$` expansion.
 
-**10.** Vì sao `Class.getNestHost()` trên member có thể trả chính nó dù class file khai host khác?
+**10.** Why might `Class.getNestHost()` on a member return itself even though the class file declares a different host?
 
-**Đáp án:** Theo Java 11 API, trong một số lỗi linkage hoặc host không công nhận membership, reflection coi class đó là singleton nest và trả `this`; đây không phải bằng chứng metadata gốc đã hợp lệ.
+**Answer:** Per the Java 11 API, under certain linkage errors or when the host does not recognize membership, reflection treats the class as a singleton nest and returns `this`; this is not proof that the original metadata was valid.
 
-**11.** Java 11 cho phép `A` đọc `B.privateMethod()` dù không có quan hệ subclass, khi nào?
+**11.** When does Java 11 allow `A` to read `B.privateMethod()` even without a subclass relationship?
 
-**Đáp án:** Khi `A` và `B` thực sự thuộc cùng nest được JVM công nhận và quy tắc Java source/runtime liên quan cho phép. Quan hệ này không yêu cầu inheritance.
+**Answer:** When `A` and `B` actually belong to the same JVM-recognized nest and the relevant Java source/runtime rules permit it. This relationship does not require inheritance.
 
-**12.** `Nearby` cùng package với `NestAttributesDemo` nhưng `isNestmateOf` là `false` vì sao?
+**12.** `Nearby` is in the same package as `NestAttributesDemo`, yet `isNestmateOf` is `false` — why?
 
-**Đáp án:** Cùng package chỉ là một điều kiện cần cho membership; `Nearby` không có `NestHost` hợp lệ tới host và không được host authorize.
+**Answer:** Same package is only a necessary condition for membership; `Nearby` does not have a valid `NestHost` pointing to the host and is not authorized by the host.
 
-**13.** Hai class cùng package name nhưng defining class loaders khác nhau có được coi là cùng run-time package không?
+**13.** Are two classes with the same package name but different defining class loaders considered to be in the same run-time package?
 
-**Đáp án:** Không. Run-time package được quyết định bởi **tên package và defining loader**.
+**Answer:** No. A run-time package is determined by **package name and defining loader**.
 
-**14.** `InnerClasses` và `NestMembers` khác nhau thế nào?
+**14.** How do `InnerClasses` and `NestMembers` differ?
 
-**Đáp án:** `InnerClasses` mô tả quan hệ declaration/nesting; `NestMembers` là danh sách authorized nest members để JVM sử dụng trong private access control, kết hợp `NestHost`.
+**Answer:** `InnerClasses` describes declaration/nesting relationships; `NestMembers` is the list of authorized nest members used by the JVM for private access control, together with `NestHost`.
 
-**15.** Tại sao `javac --release 8` có thể sinh `access$000` cho class lồng?
+**15.** Why might `javac --release 8` generate `access$000` for a nested class?
 
-**Đáp án:** Class-file 52 không có nest attributes; compiler target cũ phải tạo synthetic accessor trong một số trường hợp để vượt private access giữa hai class files.
+**Answer:** Class-file 52 lacks nest attributes; the older target compiler had to generate synthetic accessors in certain cases to cross private access between two class files.
 
-**16.** Một lỗi `IllegalAccessError` báo “not listed as a nest member” sau deploy gợi ý điều gì?
+**16.** What does an `IllegalAccessError` saying "not listed as a nest member" after deployment suggest?
 
-**Đáp án:** Host/member class files bị build/shade/đóng gói không đồng bộ hoặc class loader/runtime package thay đổi. Inspection hai đầu `NestHost/NestMembers` trên đúng runtime artifacts và clean rebuild.
+**Answer:** Host/member class files were built/shaded/packaged out of sync, or the class loader/runtime package changed. Inspect both `NestHost/NestMembers` ends on the actual runtime artifacts and clean-rebuild.
 
-**17.** Một class file có đồng thời `NestHost` và `NestMembers` có hợp lệ không?
+**17.** Is a class file containing both `NestHost` and `NestMembers` valid?
 
-**Đáp án:** Không. JVMS `4.7.29` không cho phép cùng tồn tại trong một `ClassFile`.
+**Answer:** No. JVMS §4.7.29 forbids both existing together in a single `ClassFile`.
 
-**18.** Có thể thay đổi `private` member thành `public` để né mọi lỗi metadata không?
+**18.** Can you change `private` members to `public` to dodge all metadata errors?
 
-**Đáp án:** Đó là một cách phá encapsulation, không phải hướng sửa được khuyến nghị. Cần bảo toàn class-file metadata đúng và build/repackage một cách nhất quán.
+**Answer:** That breaks encapsulation and is not a recommended fix. Proper class-file metadata must be preserved and builds/repackaging must be done consistently.
 
-**19.** Tại sao `NestMembers` attribute không cần liệt kê host nhưng `Class.getNestMembers()` lại trả cả host?
+**19.** Why does the `NestMembers` attribute not need to list the host, while `Class.getNestMembers()` returns the host too?
 
-**Đáp án:** Attribute cấp danh sách **các thành viên khác được host công nhận**, còn API phản ánh **toàn bộ nest**, nơi host mặc nhiên là một thành viên.
+**Answer:** The attribute provides the list of **other members authorized by the host**, whereas the API reflects the **entire nest**, of which the host is implicitly a member.
 
-**20.** Nếu compiler sinh một local class `Host$1Local` và một anonymous class `Host$1`, những class này có thể nằm trong `NestMembers` không?
+**20.** If the compiler generates a local class `Host$1Local` and an anonymous class `Host$1`, can those classes appear in `NestMembers`?
 
-**Đáp án:** Có. Ví dụ kiểm chứng Java 11 đã cho thấy cả hai; đừng giới hạn membership ở những tên có `$Inner` được khai báo trực tiếp trong class body.
+**Answer:** Yes. The verified Java 11 example demonstrated both; do not restrict membership to names containing `$Inner` declared directly in the class body.
 
-## 18. Tài liệu chính thức và vẫn còn hiệu lực
+## 18. Official and still-valid documentation
 
-- [JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181): mục tiêu, thay đổi JVM/class file và mô hình nest-based private access được đưa vào Java 11.
-- [Java SE 11 JVMS `4.1 — ClassFile Structure](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.1): định dạng header, constant pool, class-level attributes và major 55.
-- [Java SE 11 JVMS `4.7.28 — NestHost](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.28): định dạng binary, `attribute_length=2`, `host_class_index`.
-- [Java SE 11 JVMS `4.7.29 — NestMembers](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.29): danh sách members, `attribute_length=2+2*n`, quy tắc tối đa một attribute và không kết hợp với `NestHost` trên cùng class.
-- [Java SE 11 JVMS `5.4.4 — Access Control](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html#jvms-5.4.4): nestmate test, xác thực run-time package, điều kiện host authorization và lỗi access/linkage.
-- [Oracle Java SE 11 — `java.lang.Class`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html): `getNestHost()`, `getNestMembers()`, `isNestmateOf()` (có từ Java 11), đặc điểm reflection và xử lý lỗi.
-- [Java SE 26 JVMS `4.7.28–29](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html): các nest attributes vẫn là thành phần của class-file specification hiện hành; không phải API lỗi thời.
-- [Java SE 26 JVMS `5.4.4](https://docs.oracle.com/en/java/javase/26/docs/specs/jvms/jvms-5.html#jvms-5.4.4): quy tắc nestmate access tiếp tục áp dụng.
-- [Oracle Java SE 11 — `javap`](https://docs.oracle.com/en/java/javase/11/tools/javap.html): dùng `-v` để xem class-file attributes, `-p` để xem private members và `-c` để xem bytecode.
+- [JEP 181 — Nest-Based Access Control](https://openjdk.org/jeps/181): goals, JVM/class-file changes, and the nest-based private access model introduced in Java 11.
+- [Java SE 11 JVMS §4.1 — ClassFile Structure](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.1): header format, constant pool, class-level attributes, and major 55.
+- [Java SE 11 JVMS §4.7.28 — NestHost](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.28): binary format, `attribute_length=2`, `host_class_index`.
+- [Java SE 11 JVMS §4.7.29 — NestMembers](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-4.html#jvms-4.7.29): member list, `attribute_length=2+2*n`, at-most-one rule, and incompatibility with `NestHost` on the same class.
+- [Java SE 11 JVMS §5.4.4 — Access Control](https://docs.oracle.com/javase/specs/jvms/se11/html/jvms-5.html#jvms-5.4.4): nestmate test, run-time package validation, host authorization condition, and access/linkage errors.
+- [Oracle Java SE 11 — `java.lang.Class`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/Class.html): `getNestHost()`, `getNestMembers()`, `isNestmateOf()` (available since Java 11), reflection characteristics, and error handling.
+- [Java SE 26 JVMS §4.7.28–29](https://docs.oracle.com/javase/specs/jvms/se26/html/jvms-4.html): nest attributes remain part of the current class-file specification; not deprecated APIs.
+- [Java SE 26 JVMS §5.4.4](https://docs.oracle.com/javase/26/docs/specs/jvms/jvms-5.html#jvms-5.4.4): nestmate access rules continue to apply.
+- [Oracle Java SE 11 — `javap`](https://docs.oracle.com/en/java/javase/11/tools/javap.html): use `-v` to view class-file attributes, `-p` to view private members, and `-c` to view bytecode.
 
-**Ghi nhớ:** `NestHost` trả lời **“tôi thuộc nest do ai host?”**; `NestMembers` trả lời **“host công nhận những class/interface nào là thành viên?”**. JVM chỉ cấp `private` nestmate access khi **cả hai phía nhất quán và cùng run-time package**. Để kiểm tra thực tế, biên dịch Java 11 bằng `javac --release 11`, dùng `javap -v` xem hai attributes và các reflection APIs từ Java 11; không đồng nhất nest với inheritance, package hoặc `InnerClasses`.
+**Remember:** `NestHost` answers **"whose nest do I belong to?"**; `NestMembers` answers **"which classes/interfaces does the host recognize as members?"**. The JVM grants `private` nestmate access only when **both sides are consistent and in the same run-time package**. To verify in practice, compile Java 11 with `javac --release 11`, use `javap -v` to inspect the two attributes and the Java 11 reflection APIs; do not equate a nest with inheritance, packages, or `InnerClasses`.

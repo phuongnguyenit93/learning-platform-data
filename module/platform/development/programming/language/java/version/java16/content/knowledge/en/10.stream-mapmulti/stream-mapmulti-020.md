@@ -1,12 +1,12 @@
-# Tương tác với `limit()` và `findFirst()` khi mapper phát nhiều phần tử
+# Interaction with `limit()` and `findFirst()` When the Mapper Emits Multiple Elements
 
-`Stream.mapMulti()` cho phép một phần tử đầu vào tạo ra không, một hoặc nhiều phần tử đầu ra thông qua `Consumer`. Khi kết hợp với `limit()` hoặc `findFirst()`, cần phân biệt số phần tử mà pipeline giữ lại với lượng công việc mapper đã thực hiện.
+`Stream.mapMulti()` allows one input element to produce zero, one, or many output elements via a `Consumer`. When combined with `limit()` or `findFirst()`, it is important to distinguish the number of elements the pipeline keeps from the amount of work the mapper actually performs.
 
-`limit()` và `findFirst()` có thể yêu cầu pipeline dừng việc lấy thêm phần tử từ nguồn khi đã đủ kết quả. Tuy nhiên, callback của `mapMulti()` không nhận tín hiệu hủy hay số lượng phần tử downstream còn cần. Nếu mapper đang chạy một vòng lặp để phát nhiều phần tử cho cùng một input, vòng lặp đó vẫn có thể chạy đến hết dù downstream đã nhận đủ kết quả. Vì vậy, hãy giữ lượng công việc trong mỗi lần gọi mapper có giới hạn rõ ràng.
+`limit()` and `findFirst()` can tell the pipeline to stop pulling more elements from the source once enough results are obtained. However, the `mapMulti()` callback receives neither a cancellation signal nor the number of elements downstream still needs. If the mapper is running a loop to emit multiple elements for the same input, that loop can still run to completion even though downstream has already received enough results. Therefore, keep the amount of work in each mapper invocation clearly bounded.
 
-## 1. `mapMulti()` phát không hoặc nhiều phần tử cho mỗi input
+## 1. `mapMulti()` Emits Zero or Many Elements per Input
 
-Chữ ký generic của phương thức:
+The generic signature of the method:
 
 ```java
 <R> Stream<R> mapMulti(
@@ -14,14 +14,14 @@ Chữ ký generic của phương thức:
 )
 ```
 
-Với mỗi phần tử kiểu `T` của stream nguồn, mapper được gọi một lần và nhận:
+For each element of type `T` in the source stream, the mapper is invoked once and receives:
 
-- Phần tử đầu vào hiện tại.
-- Một `Consumer<R>` để phát các phần tử đầu ra.
+- The current input element.
+- A `Consumer<R>` to emit output elements.
 
-Mapper có thể gọi `accept()` không lần nào, một lần hoặc nhiều lần. Các giá trị được phát sẽ trở thành phần tử của stream kiểu `R`.
+The mapper can call `accept()` zero times, once, or multiple times. Emitted values become elements of the stream of type `R`.
 
-Ví dụ tách mỗi chuỗi thành các token:
+Example splitting each string into tokens:
 
 ```java
 import java.util.List;
@@ -42,13 +42,13 @@ class TokenExample {
 }
 ```
 
-Kết quả là `[red, blue, green]`. Input thứ nhất phát hai phần tử, input thứ hai phát một phần tử. `mapMulti()` phù hợp khi số phần tử phát ra từ mỗi input nhỏ và có giới hạn tự nhiên.
+The result is `[red, blue, green]`. The first input emits two elements, and the second input emits one element. `mapMulti()` fits when the number of elements emitted per input is small and naturally bounded.
 
-## 2. Vị trí của `limit()` quyết định giới hạn input hay output
+## 2. Placement of `limit()` Determines Whether Inputs or Outputs Are Limited
 
-`limit(n)` chỉ giới hạn số phần tử đi qua vị trí mà nó xuất hiện trong pipeline.
+`limit(n)` limits only the number of elements passing through the position where it appears in the pipeline.
 
-**Đặt `limit()` sau `mapMulti()`:** giới hạn số phần tử đầu ra của mapper.
+**Placing `limit()` after `mapMulti()`:** limits the number of output elements from the mapper.
 
 ```java
 import java.util.List;
@@ -67,9 +67,9 @@ class LimitAfterMapMulti {
 }
 ```
 
-Kết quả là `[11, 12, 21, 22]`: pipeline giữ tối đa bốn phần tử sau khi mapper phát ra.
+The result is `[11, 12, 21, 22]`: the pipeline keeps at most four elements after the mapper emits them.
 
-**Đặt `limit()` trước `mapMulti()`:** giới hạn số input được đưa vào mapper. Mỗi input vẫn có thể phát nhiều output.
+**Placing `limit()` before `mapMulti()`:** limits the number of inputs fed into the mapper. Each input can still emit multiple outputs.
 
 ```java
 import java.util.List;
@@ -88,18 +88,18 @@ class LimitBeforeMapMulti {
 }
 ```
 
-Kết quả là `[11, 12, 21, 22]`. Chỉ hai input đầu được xử lý, nhưng chúng phát tổng cộng bốn output. Do đó, `limit(2)` trước `mapMulti()` không có nghĩa danh sách kết quả tối đa hai phần tử.
+The result is `[11, 12, 21, 22]`. Only the first two inputs are processed, yet they emit four outputs in total. Thus, `limit(2)` before `mapMulti()` does not mean the result list has at most two elements.
 
-| Pipeline | `limit(n)` giới hạn | Kết quả có thể có |
+| Pipeline | What `limit(n)` bounds | Possible result |
 | --- | --- | --- |
-| `source.mapMulti(mapper).limit(n)` | Số output sau mapper | Tối đa `n` phần tử đầu ra |
-| `source.limit(n).mapMulti(mapper)` | Số input đi vào mapper | Có thể nhiều hơn `n` output |
+| `source.mapMulti(mapper).limit(n)` | Number of outputs after the mapper | At most `n` output elements |
+| `source.limit(n).mapMulti(mapper)` | Number of inputs entering the mapper | Possibly more than `n` outputs |
 
-## 3. `limit()` dừng nhận output nhưng không ngắt callback đang chạy
+## 3. `limit()` Stops Accepting Outputs but Does Not Interrupt an Active Callback
 
-`limit()` là short-circuiting intermediate operation. Khi đã nhận đủ số phần tử yêu cầu, pipeline có thể ngừng yêu cầu input tiếp theo. Nhưng callback `mapMulti()` hiện tại vẫn có thể tiếp tục gọi `Consumer.accept()` cho đến khi mapper trả về.
+`limit()` is a short-circuiting intermediate operation. Once it has received the requested number of elements, the pipeline can stop requesting further inputs. However, the currently executing `mapMulti()` callback can still keep calling `Consumer.accept()` until the mapper returns.
 
-Ví dụ sau dùng bộ đếm để quan sát số lần mapper cố phát output:
+The following example uses a counter to observe how many times the mapper attempts to emit outputs:
 
 ```java
 import java.util.List;
@@ -126,23 +126,23 @@ class LimitWorkExample {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. Với input `1`, mapper gọi `accept()` hai lần: phát `11` và `12`.
-2. Với input `2`, mapper gọi `accept()` thêm hai lần: phát `21` và thử phát `22`.
-3. `limit(3)` chỉ chuyển ba output đầu xuống terminal operation; `22` không được đưa vào danh sách.
-4. Dù downstream đã đủ ba phần tử sau `21`, callback của input `2` vẫn chạy hết vòng lặp và thực hiện lần gọi `accept()` thứ tư.
-5. Sau khi callback trả về, pipeline không cần yêu cầu input `3` nữa.
+1. For input `1`, the mapper calls `accept()` twice: emitting `11` and `12`.
+2. For input `2`, the mapper calls `accept()` two more times: emitting `21` and attempting to emit `22`.
+3. `limit(3)` forwards only the first three outputs to the terminal operation; `22` is not included in the list.
+4. Even though downstream already had three elements after `21`, the callback for input `2` still finishes its loop and performs the fourth `accept()` call.
+5. After the callback returns, the pipeline no longer needs to request input `3`.
 
-Bộ đếm trong ví dụ chỉ dùng để quan sát hành vi. Không nên dựa vào side effect như vậy trong mapper nghiệp vụ; mapper nên không can thiệp trạng thái dùng chung và cho kết quả xác định từ input.
+The counter in the example is solely for observing behavior. Do not rely on such side effects in business mappers; mappers should not interfere with shared state and should produce deterministic results from inputs.
 
-Điểm cần nhớ: `limit(3)` giới hạn kích thước danh sách đầu ra, nhưng không nhất thiết giới hạn số lần mapper gọi `accept()` hoặc lượng công việc trong callback cuối cùng.
+Key point to remember: `limit(3)` bounds the size of the output list, but does not necessarily bound how many times the mapper calls `accept()` or the amount of work in the last callback.
 
-## 4. `findFirst()` lấy output đầu tiên, không cắt ngang mapper
+## 4. `findFirst()` Takes the First Output Without Interrupting the Mapper
 
-`findFirst()` là short-circuiting terminal operation và trả về `Optional<T>`. Trên stream có encounter order, nó tìm phần tử đầu tiên theo thứ tự đó. Khi phần tử đầu tiên được phát xuống downstream, pipeline có thể dừng yêu cầu input tiếp theo.
+`findFirst()` is a short-circuiting terminal operation and returns `Optional<T>`. On a stream with encounter order, it finds the first element in that order. Once the first element is emitted downstream, the pipeline can stop requesting further inputs.
 
-Tuy vậy, nếu mapper của input hiện tại đang phát nhiều output trong một vòng lặp, callback đó vẫn có thể hoàn tất trước khi quyền điều khiển quay lại pipeline:
+However, if the mapper for the current input is emitting multiple outputs in a loop, that callback can still finish before control returns to the pipeline:
 
 ```java
 import java.util.Optional;
@@ -172,13 +172,13 @@ class FindFirstWorkExample {
 }
 ```
 
-`findFirst()` chỉ cần `11`, nên không yêu cầu mapper xử lý input `2` và `3`. Nhưng callback cho input `1` đã chạy đủ ba lần gọi `accept()` trước khi trả về. Hai output `12` và `13` không được dùng làm kết quả.
+`findFirst()` needs only `11`, so it does not ask the mapper to process inputs `2` and `3`. Yet the callback for input `1` still made all three `accept()` calls before returning. The two outputs `12` and `13` are not used as results.
 
-Nếu input đầu tiên phát ra zero phần tử, `findFirst()` tiếp tục yêu cầu input kế tiếp cho đến khi tìm được output đầu tiên hoặc nguồn kết thúc.
+If the first input emits zero elements, `findFirst()` keeps requesting subsequent inputs until the first output is found or the source ends.
 
-## 5. Tránh mapper phát vô hạn trong một lần gọi
+## 5. Avoid Unbounded Emission in a Single Mapper Call
 
-Không dùng `limit()` hoặc `findFirst()` để hy vọng ngắt một vòng lặp vô hạn bên trong mapper:
+Do not use `limit()` or `findFirst()` hoping to interrupt an infinite loop inside the mapper:
 
 ```java
 import java.util.stream.Stream;
@@ -192,18 +192,18 @@ class UnboundedMapMultiExample {
                     output.accept(value++);
                 }
             })
-            .findFirst(); // Không thể kết thúc vì callback mapMulti không trả về.
+            .findFirst(); // Cannot terminate because the mapMulti callback never returns.
     }
 }
 ```
 
-`Consumer.accept()` không trả về trạng thái cho biết downstream còn cần output hay không. Callback cũng không nhận một cancellation token. Vì vậy, mapper không có cách trực tiếp biết `findFirst()` hoặc `limit()` đã đủ kết quả.
+`Consumer.accept()` returns no status indicating whether downstream still needs output. The callback also receives no cancellation token. Thus, the mapper has no direct way to know that `findFirst()` or `limit()` already has enough results.
 
-Đây là lý do mỗi lần gọi mapper cần có công việc hữu hạn. Nếu nguồn dữ liệu con có thể vô hạn hoặc rất lớn, hãy thiết kế lại cách duyệt để có thể giới hạn ngay tại nơi sinh dữ liệu, phân trang hoặc xử lý từng phần.
+This is why each mapper invocation must perform finite work. If child data sources can be infinite or very large, redesign traversal so it can be bounded right where data is generated, paginated, or processed in chunks.
 
-## 6. Giới hạn ngay trong mapper khi có quy tắc nghiệp vụ rõ ràng
+## 6. Enforce Limits Inside the Mapper When There Is a Clear Business Rule
 
-Nếu nghiệp vụ quy định mỗi input chỉ được phát tối đa một số lượng phần tử, hãy thể hiện giới hạn đó trong mapper. Ví dụ mỗi đơn hàng chỉ cần tối đa hai dòng đầu tiên đủ điều kiện:
+If business logic specifies that each input should emit at most a certain number of elements, express that limit inside the mapper. For example, each order only needs at most the first two qualifying lines:
 
 ```java
 import java.util.List;
@@ -232,13 +232,13 @@ class OrderLineExample {
 }
 ```
 
-Ở đây vòng lặp có giới hạn tối đa hai output cho mỗi đơn hàng. Đây là giới hạn theo nghiệp vụ, độc lập với downstream `limit()`.
+Here the loop caps outputs at two per order. This is a business-level limit, independent of downstream `limit()`.
 
-Nếu yêu cầu là lấy tối đa hai dòng trên toàn bộ danh sách đơn hàng, không phải hai dòng mỗi đơn, hãy đặt giới hạn ở pipeline sau khi đã làm phẳng dữ liệu hoặc dùng một chiến lược phân trang phù hợp. Không sao chép một giới hạn toàn cục vào từng mapper, vì điều đó có thể tạo ra số output lớn hơn mong muốn.
+If the requirement is to take at most two lines across the entire list of orders—not two lines per order—place the limit on the pipeline after flattening the data or use an appropriate pagination strategy. Do not copy a global limit into each mapper, as that can produce more outputs than intended.
 
-## 7. Kết hợp `mapMulti()`, `limit()` và `findFirst()` trong parallel stream
+## 7. Combining `mapMulti()`, `limit()`, and `findFirst()` in a Parallel Stream
 
-Với ordered parallel stream, các operation vẫn phải tôn trọng encounter order khi hợp đồng yêu cầu. `limit(n)` phải chọn prefix đầu tiên theo encounter order; `findFirst()` phải tìm phần tử đầu tiên theo encounter order. Việc phối hợp thứ tự có thể làm giảm lợi ích song song so với trường hợp không cần thứ tự.
+With an ordered parallel stream, operations must still respect encounter order when the contract requires it. `limit(n)` must select the first prefix in encounter order; `findFirst()` must find the first element in encounter order. Coordinating ordering can reduce parallel speedup compared to when order is not needed.
 
 ```java
 import java.util.List;
@@ -266,49 +266,49 @@ class ParallelExpansion {
 }
 ```
 
-Với nguồn có thứ tự, danh sách từ `firstFive()` giữ năm output đầu theo thứ tự gặp; `firstOutput()` trả output đầu tiên theo thứ tự gặp. Không suy ra thứ tự thực thi mapper từ thứ tự danh sách: các callback có thể được thực hiện đồng thời và trên các thread khác nhau.
+With an ordered source, the list from `firstFive()` keeps the first five outputs in encounter order; `firstOutput()` returns the first output in encounter order. Do not infer mapper execution order from the list order: callbacks can run concurrently on different threads.
 
-Không dùng side effect hoặc biến đếm không đồng bộ trong mapper của parallel stream. Nếu không cần encounter order và nghiệp vụ chấp nhận bất kỳ phần tử nào, có thể cân nhắc `unordered()` hoặc `findAny()`, nhưng hai lựa chọn đó thay đổi hợp đồng kết quả và cần được quyết định theo nghiệp vụ.
+Do not use side effects or unsynchronized counters in parallel stream mappers. If encounter order is not needed and business rules accept any element, you may consider `unordered()` or `findAny()`, though those two choices change the result contract and must be decided based on business needs.
 
-## 8. Chọn `mapMulti()` hay một cách biến đổi khác
+## 8. Choosing `mapMulti()` or Another Transformation
 
-`mapMulti()` phù hợp khi mapper có thể phát một số lượng nhỏ, hữu hạn phần tử bằng logic imperative. Nếu mapper thường phát ra rất nhiều phần tử, cần duyệt nguồn con lớn hoặc cần giới hạn việc đọc nguồn con theo nhu cầu downstream, hãy cân nhắc cấu trúc pipeline khác.
+`mapMulti()` fits when the mapper can emit a small, bounded number of elements using imperative logic. If the mapper typically emits very many elements, needs to traverse a large child source, or needs to bound reading the child source according to downstream demand, consider a different pipeline structure.
 
-| Nhu cầu | Hướng xử lý |
+| Need | Approach |
 | --- | --- |
-| Mỗi input phát 0–vài output có giới hạn | Dùng `mapMulti()`. |
-| Mỗi input chuyển thành đúng một giá trị | Dùng `map()`. |
-| Cần giới hạn tổng output | Đặt `limit(n)` sau `mapMulti()`, đồng thời giữ callback hữu hạn. |
-| Chỉ cần output đầu tiên | Dùng `findFirst()`; không để callback đầu tiên làm việc vô hạn. |
-| Cần giới hạn số input được xử lý | Đặt `limit(n)` trước `mapMulti()`. |
-| Nguồn con rất lớn hoặc cần duyệt theo nhu cầu | Thiết kế pipeline có thể duyệt từng phần, phân trang hoặc dùng stream con phù hợp. |
+| Each input emits 0 to a few bounded outputs | Use `mapMulti()`. |
+| Each input maps to exactly one value | Use `map()`. |
+| Need to cap total outputs | Place `limit(n)` after `mapMulti()`, while keeping callbacks finite. |
+| Only need the first output | Use `findFirst()`; do not let the first callback do unbounded work. |
+| Need to cap how many inputs are processed | Place `limit(n)` before `mapMulti()`. |
+| Very large child source or demand-driven traversal | Design a pipeline that can traverse in chunks, paginate, or use a suitable nested stream. |
 
-`mapMulti()` không thay thế mọi trường hợp của `flatMap()`. Khi phép biến đổi tự nhiên tạo ra một stream con, `flatMap()` thường diễn đạt đúng mô hình hơn. Khi phép biến đổi phát vài giá trị trực tiếp bằng vòng lặp ngắn, `mapMulti()` có thể gọn và tránh tạo stream con cho từng input. Chọn theo mô hình dữ liệu và đo hiệu năng với workload thực tế.
+`mapMulti()` does not replace every use of `flatMap()`. When a transformation naturally creates a nested stream, `flatMap()` usually models it better. When a transformation emits a few values directly with a short loop, `mapMulti()` can be concise and avoid creating a nested stream per input. Choose according to the data model and measure performance with realistic workloads.
 
-## 9. Các lưu ý khi viết mapper
+## 9. Notes When Writing Mappers
 
-- Mapper nên stateless và non-interfering; không sửa nguồn stream trong lúc xử lý.
-- Mỗi callback nên kết thúc trong thời gian hữu hạn và có giới hạn số output rõ ràng.
-- Không lưu `Consumer` nhận được vào field hoặc dùng sau khi callback kết thúc; consumer chỉ dành cho lần gọi mapper hiện tại.
-- Không giả định downstream `limit()` sẽ ngắt vòng lặp đang chạy trong mapper.
-- `findFirst()` trả `Optional<T>`; nếu phần tử đầu tiên được phát là `null`, terminal operation ném `NullPointerException`. Nếu null không hợp lệ, lọc hoặc xác thực trước `findFirst()`.
-- Trên parallel stream, không dựa vào thứ tự callback hoặc side effect; chỉ dựa vào encounter order được API bảo đảm cho kết quả.
+- The mapper should be stateless and non-interfering; do not modify the stream source while processing.
+- Each callback should finish in finite time with a clear bound on output count.
+- Do not store the received `Consumer` in a field or use it after the callback finishes; the consumer is only for the current mapper invocation.
+- Do not assume a downstream `limit()` will interrupt a loop running inside the mapper.
+- `findFirst()` returns `Optional<T>`; if the first emitted element is `null`, the terminal operation throws `NullPointerException`. If null is invalid, filter or validate before `findFirst()`.
+- On a parallel stream, do not rely on callback execution order or side effects; rely only on the encounter order guaranteed by the API for results.
 
-## 10. Những điểm cần nhớ
+## 10. Key Takeaways
 
-- `mapMulti()` có thể phát zero, one hoặc many output cho mỗi input.
-- `limit()` sau `mapMulti()` giới hạn output; `limit()` trước `mapMulti()` giới hạn input.
-- `limit()` và `findFirst()` có thể ngừng yêu cầu input tiếp theo sau khi đủ kết quả.
-- Callback hiện tại của `mapMulti()` vẫn có thể chạy hết vòng lặp vì `Consumer` không cung cấp tín hiệu cancellation.
-- Không phát vô hạn hoặc thực hiện công việc không giới hạn trong một callback.
-- Dùng giới hạn bên trong mapper khi đó là quy tắc nghiệp vụ cụ thể; dùng phân trang hoặc pipeline khác khi cần kiểm soát việc duyệt nguồn con.
-- Với ordered parallel stream, kết quả vẫn tuân theo encounter order, dù callback có thể chạy đồng thời.
+- `mapMulti()` can emit zero, one, or many outputs per input.
+- `limit()` after `mapMulti()` limits outputs; `limit()` before `mapMulti()` limits inputs.
+- `limit()` and `findFirst()` can stop requesting further inputs once enough results are obtained.
+- The active `mapMulti()` callback can still finish its loop because `Consumer` provides no cancellation signal.
+- Do not emit infinitely or perform unbounded work inside a single callback.
+- Apply limits inside the mapper when that is a specific business rule; use pagination or another pipeline when you need to control child-source traversal.
+- With an ordered parallel stream, results still follow encounter order, even though callbacks may run concurrently.
 
-Hãy xem `limit()` và `findFirst()` là cơ chế giới hạn những gì pipeline cần nhận, không phải cơ chế ngắt tùy ý code đang chạy bên trong mapper. Khi `mapMulti()` phát nhiều phần tử, hãy bảo đảm mỗi lần gọi mapper có khối lượng công việc hữu hạn và có thể dự đoán.
+Treat `limit()` and `findFirst()` as mechanisms that cap what the pipeline needs to receive, not as mechanisms to arbitrarily interrupt code running inside the mapper. When `mapMulti()` emits multiple elements, make sure each mapper invocation has a finite and predictable amount of work.
 
-## Tài liệu tham khảo
+## References
 
 - [Stream.mapMulti() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html#mapMulti(java.util.function.BiConsumer))
-- [Stream.limit() và Stream.findFirst() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html)
+- [Stream.limit() and Stream.findFirst() – Java SE 16 API](https://docs.oracle.com/en/java/javase/16/docs/api/java.base/java/util/stream/Stream.html)
 - [Stream – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/Stream.html)
 - [java.util.stream package – Java SE 26 API](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/stream/package-summary.html)

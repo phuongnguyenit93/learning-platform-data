@@ -1,63 +1,63 @@
-# Kiểm tra JDK cùng công cụ đóng gói theo hệ điều hành trước khi chạy jpackage
+# Verifying the JDK and OS Packaging Tools Before Running jpackage
 
-> **Bối cảnh:** Java 14 → *Đóng gói ứng dụng* → **Kiểm tra JDK cùng công cụ đóng gói theo hệ điều hành**. Công cụ `jpackage` xuất hiện dưới dạng **incubating** trong JDK 14–15 và **chính thức từ JDK 16 (JEP 392)**. Bài học này dùng quy trình hiện hành của JDK 17+; không áp dụng tên module incubator hay cách chạy của các bản Java 14–15 đã lỗi thời.
+> **Context:** Java 14 → *Application Packaging* → **Verifying the JDK and OS packaging tools**. The `jpackage` tool appeared as **incubating** in JDK 14–15 and became **official starting in JDK 16 (JEP 392)**. This lesson uses the current JDK 17+ workflow; do not use the outdated incubator module name or commands from Java 14–15.
 
-## 1. Hiểu rõ loại đầu ra để kiểm tra đúng công cụ
+## 1. Understand Output Types to Verify the Right Tools
 
-`jpackage` nhận JAR hoặc modules của ứng dụng Java và tạo **application image** chứa launcher cùng Java runtime, hoặc gói cài đặt native cho hệ điều hành. Có hai cấp kiểm tra khác nhau:
+`jpackage` takes a Java application's JAR or modules and creates an **application image** containing a launcher and Java runtime, or a native installer package for the operating system. There are two different verification levels:
 
-- **`--type app-image`:** kiểm tra JDK, cấu hình application/JAR, khả năng tạo runtime và launcher. Trên Windows có launcher `.exe`, macOS có bundle `.app`, Linux có thư mục chứa launcher. **Đây không phải gói installer.**
-- **Native installer:** dùng `--type exe`/`msi` (Windows), `dmg`/`pkg` (macOS), `deb`/`rpm` (Linux). Cần công cụ đóng gói của **chính hệ điều hành** và đôi khi cả công cụ ký số.
+- **`--type app-image`:** verifies the JDK, application/JAR configuration, and ability to create the runtime and launcher. On Windows it produces an `.exe` launcher, on macOS an `.app` bundle, and on Linux a directory containing the launcher. **This is not an installer package.**
+- **Native installer:** uses `--type exe`/`msi` (Windows), `dmg`/`pkg` (macOS), or `deb`/`rpm` (Linux). Requires packaging tools of **that exact operating system** and sometimes code-signing tools as well.
 
-Theo Oracle, **mỗi định dạng platform-specific phải được build trên chính nền tảng đó**. `jpackage` không phải cross-compiler. Muốn phát hành Windows, Linux và macOS, hãy chạy các job build riêng trên từng hệ điều hành, đồng thời kiểm tra CPU architecture (x86-64, ARM64...) và phiên bản OS đích.
+According to Oracle, **each platform-specific format must be built on that platform itself**. `jpackage` is not a cross-compiler. To release for Windows, Linux, and macOS, run separate build jobs on each OS while also checking the CPU architecture (x86-64, ARM64, etc.) and target OS version.
 
-| Hệ điều hành nơi chạy `jpackage` | `app-image` | Installer hỗ trợ | Native prerequisites quan trọng |
+| OS where `jpackage` runs | `app-image` | Supported Installers | Key Native Prerequisites |
 | --- | --- | --- | --- |
-| Windows | Launcher EXE trong application image | `exe`, `msi` | **WiX Toolset** cho installer |
-| macOS | Bundle `.app` | `dmg`, `pkg` | Công cụ packaging macOS; Xcode Command Line Tools trong các trường hợp ký gói/tùy chỉnh icon |
-| Linux | Thư mục launcher và runtime | `deb`, `rpm` | Công cụ xây dựng Debian/RPM phù hợp với distro, ví dụ `fakeroot`, `dpkg-deb`, `rpm-build` |
+| Windows | EXE launcher inside application image | `exe`, `msi` | **WiX Toolset** for installers |
+| macOS | `.app` bundle | `dmg`, `pkg` | macOS packaging tools; Xcode Command Line Tools when signing or customizing icons |
+| Linux | Launcher and runtime directory | `deb`, `rpm` | Distro-appropriate Debian/RPM build tools, e.g., `fakeroot`, `dpkg-deb`, `rpm-build` |
 
-**Nguyên tắc chẩn đoán:** có lệnh `java` chạy được không đồng nghĩa có JDK đầy đủ; có lệnh `jpackage` chạy được không đồng nghĩa đã cài WiX, rpm-build, fakeroot hoặc signing tools; tạo được app-image cũng **không bảo đảm** installer sẽ được tạo hoặc cài đặt thành công.
+**Diagnostic principle:** having a working `java` command does not mean a full JDK is installed; having a working `jpackage` command does not mean WiX, `rpm-build`, `fakeroot`, or signing tools are installed; and successfully building an `app-image` **does not guarantee** an installer will build or install properly.
 
-## 2. Preflight chung: xác nhận đúng JDK đang được dùng
+## 2. General Preflight: Confirm the Exact JDK Being Used
 
-Trước khi build, kiểm tra năm nhóm:
+Before building, check five areas:
 
-1. **Host:** tên hệ điều hành, bản OS, kiến trúc CPU và nơi CI job thực sự chạy (không chỉ tên máy chủ vật lý).
-2. **JDK:** phiên bản và vị trí thực tế của `java`, `javac`, `jar`, `jlink`, `jpackage`. Các tool nên đến từ **cùng installation JDK** đã chọn.
-3. **Input:** JAR/modules đã build, main class hoặc main module, tài nguyên và dependency bên ngoài. Đường dẫn `--input` và `--main-jar` phải đúng.
-4. **Native tools:** định dạng EXE/MSI, DMG/PKG, DEB/RPM yêu cầu những công cụ khác nhau; kiểm tra chính xác theo type.
-5. **Thử nghiệm:** tạo `app-image` rồi **chạy launcher trong image**. Sau đó mới thử installer, ký gói và chạy trên máy sạch.
+1. **Host:** OS name, OS version, CPU architecture, and where the CI job actually executes (not just the physical host name).
+2. **JDK:** version and actual locations of `java`, `javac`, `jar`, `jlink`, and `jpackage`. All tools should come from the **same selected JDK installation**.
+3. **Input:** built JARs/modules, main class or main module, resources, and external dependencies. `--input` and `--main-jar` paths must be valid.
+4. **Native tools:** EXE/MSI, DMG/PKG, and DEB/RPM formats require different tools; verify accurately per type.
+5. **Testing:** create an `app-image` and **run the launcher inside the image**. Only then try the installer, sign the package, and test on a clean machine.
 
-### Công dụng của các lệnh JDK
+### Purposes of the JDK Commands
 
-| Lệnh | Kiểm tra |
+| Command | Checks |
 | --- | --- |
-| `java --version` | Java runtime mà shell sẽ dùng |
-| `javac --version` | Java compiler, giúp phát hiện môi trường chỉ có JRE/runtime rút gọn |
-| `jar --version` | Tool tạo JAR |
-| `jlink --version` | Tool tạo runtime image |
-| `jpackage --version` | `jpackage` tồn tại và chạy được; phiên bản builder |
-| `jpackage --help` | Cú pháp/tùy chọn mà **chính phiên bản hiện tại** hỗ trợ |
-| `java --list-modules` | Các JDK modules hiện có, bao gồm `jdk.jpackage` trong JDK builder thích hợp |
-| `jpackage --verbose ...` | Log chi tiết khi chạy build thực tế để tìm lỗi |
+| `java --version` | Which Java runtime the shell will use |
+| `javac --version` | Java compiler, helping detect environments with only a JRE or trimmed runtime |
+| `jar --version` | JAR creation tool |
+| `jlink --version` | Runtime image creation tool |
+| `jpackage --version` | That `jpackage` exists and runs; the builder version |
+| `jpackage --help` | Syntax/options supported by **this exact current version** |
+| `java --list-modules` | Available JDK modules, including `jdk.jpackage` in a proper builder JDK |
+| `jpackage --verbose ...` | Detailed logs during actual build runs to locate errors |
 
-Không cần gọi `jlink` thủ công trong mọi dự án: `jpackage` thường dùng `jlink` tạo runtime nếu không chỉ định `--runtime-image`. Tuy nhiên runtime cuối cùng vẫn cần đủ modules và native dependencies của ứng dụng.
+You do not need to call `jlink` manually in every project: `jpackage` typically uses `jlink` to create the runtime if `--runtime-image` is omitted. However, the final runtime still needs all modules and native dependencies required by the application.
 
-### Phân biệt phiên bản compile với phiên bản runtime bundled
+### Distinguishing Compile Version from Bundled Runtime Version
 
 ~~~bash
 javac --release 17 PackCheck.java
 ~~~
 
-`--release 17` yêu cầu trình biên dịch dùng ngữ nghĩa/API/class-file target của Java 17. Nếu tiếp theo bạn gọi `jpackage` từ **JDK 24**, runtime image tự tạo có thể mang JDK 24, **không phải JDK 17**. Quyết định rõ phiên bản **chạy ứng dụng** và phiên bản **công cụ đóng gói**. Đừng trộn `javac` của JDK A, `java` của JDK B và `jpackage` của JDK C mà không chủ đích.
+`--release 17` tells the compiler to use Java 17 semantics/APIs/class-file target. If you subsequently invoke `jpackage` from **JDK 24**, the auto-generated runtime image may contain JDK 24, **not JDK 17**. Explicitly decide both the **application runtime version** and the **packaging tool version**. Do not mix `javac` from JDK A, `java` from JDK B, and `jpackage` from JDK C unintentionally.
 
-## 3. Windows: PowerShell kiểm tra JDK, PATH, JAVA_HOME
+## 3. Windows: PowerShell Checks for JDK, PATH, and JAVA_HOME
 
-Mở PowerShell và chạy:
+Open PowerShell and run:
 
 ~~~powershell
-# Các lệnh JDK đang được chọn trên PATH:
+# JDK commands currently resolved on PATH:
 java --version
 javac --version
 jar --version
@@ -65,25 +65,25 @@ jlink --version
 jpackage --version
 jpackage --help
 
-# Đường dẫn executable được PowerShell phân giải:
+# Executable paths resolved by PowerShell:
 Get-Command java, javac, jar, jlink, jpackage | Select-Object Name, Source
 
-# Nếu có nhiều installation, xem tất cả kết quả trên PATH:
+# If multiple installations exist, list all matches on PATH:
 where.exe java
 where.exe jpackage
 
-# Kiểm tra JAVA_HOME riêng biệt:
+# Check JAVA_HOME separately:
 $env:JAVA_HOME
 ~~~
 
-**Cách diễn giải:**
+**How to interpret:**
 
-- Lệnh `jpackage --version` thành công cho thấy công cụ có thể chạy từ môi trường hiện tại. Không có nghĩa WiX đã sẵn sàng.
-- `java` thành công nhưng `javac`/`jpackage` không tìm thấy: có thể đang chọn JRE/custom runtime image hoặc JDK thiếu tool, hoặc PATH sai.
-- Nếu `Get-Command jpackage` dẫn tới một JDK khác `JAVA_HOME`, hãy làm rõ toolchain và sửa PATH hoặc gọi bằng đường dẫn tuyệt đối.
-- PowerShell `Get-Command` và `where.exe` giúp phân tích PATH; không thay thế việc chạy thực tế lệnh.
+- `jpackage --version` succeeding shows the tool can run in the current environment. It does not mean WiX is ready.
+- `java` succeeds while `javac`/`jpackage` are not found: you may be pointing at a JRE/custom runtime image or a JDK missing tools, or PATH is misconfigured.
+- If `Get-Command jpackage` resolves to a different JDK than `JAVA_HOME`, clarify the toolchain and fix PATH or invoke via absolute paths.
+- PowerShell `Get-Command` and `where.exe` help inspect PATH; they do not replace actually running the commands.
 
-Khi `JAVA_HOME` đã trỏ đến một thư mục **JDK đầy đủ**:
+When `JAVA_HOME` points to a **full JDK** directory:
 
 ~~~powershell
 Test-Path (Join-Path $env:JAVA_HOME 'bin\java.exe')
@@ -93,35 +93,35 @@ Test-Path (Join-Path $env:JAVA_HOME 'bin\jpackage.exe')
 & (Join-Path $env:JAVA_HOME 'bin\jpackage.exe') --version
 ~~~
 
-Đây là cú pháp PowerShell; `&` là call operator cần thiết khi thực thi một path được đặt trong biểu thức hoặc có khoảng trắng. Nếu `JAVA_HOME` rỗng, `Join-Path` có thể báo lỗi; **thiết lập biến trước khi chạy đoạn này**.
+This is PowerShell syntax; `&` is the call operator needed when executing a path constructed from an expression or containing spaces. If `JAVA_HOME` is empty, `Join-Path` can error; **set the variable before running this snippet**.
 
-### 3.1. Windows installer cần WiX
+### 3.1. Windows Installers Require WiX
 
-Cả `--type exe` lẫn `--type msi` phụ thuộc **WiX Toolset**. Kiểm tra công cụ có thể được shell tìm thấy:
+Both `--type exe` and `--type msi` depend on **WiX Toolset**. Check whether the tools can be found by the shell:
 
 ~~~powershell
 Get-Command wix, candle, light -ErrorAction SilentlyContinue |
     Select-Object Name, Source
 
-# Với WiX v4/v5, khi có wix CLI:
+# For WiX v4/v5, when the wix CLI is installed:
 wix --version
 
-# Với WiX v3, kiểm tra candle/light nếu có:
+# For WiX v3, check candle/light if present:
 # candle.exe -?
 # light.exe -?
 ~~~
 
-- **WiX v3** thường cung cấp `candle.exe` và `light.exe`.
-- **WiX v4/v5** cung cấp `wix` CLI.
-- Nếu `Get-Command` không thấy gì, có thể WiX chưa cài **hoặc không có trong PATH**. Cần xác nhận cách cài đặt thực tế, không kết luận quá sớm.
+- **WiX v3** typically provides `candle.exe` and `light.exe`.
+- **WiX v4/v5** provides the `wix` CLI.
+- If `Get-Command` returns nothing, WiX may not be installed **or may not be on PATH**. Verify the actual installation rather than jumping to conclusions.
 
-**Lưu ý phiên bản hiện đại:** trước JDK 24, `jpackage` trên Windows chủ yếu phụ thuộc WiX **v3**; **từ JDK 24**, Oracle cho biết hỗ trợ **WiX v3, v4 và v5**. Nếu dùng toolchain Java 17/21 với WiX v5, không thể mặc định chúng tương thích. Chọn JDK/WiX có hỗ trợ lẫn nhau hoặc điều chỉnh toolchain theo chính sách dự án.
+**Modern version note:** before JDK 24, `jpackage` on Windows relied primarily on WiX **v3**; **starting in JDK 24**, Oracle notes support for **WiX v3, v4, and v5**. If using a Java 17/21 toolchain with WiX v5, do not assume compatibility. Choose mutually supported JDK/WiX versions or align the toolchain with project policy.
 
-**Quan trọng:** Windows `--type app-image` **không yêu cầu WiX**, nhưng `--type exe`/`msi` có. Dùng app-image để phân biệt lỗi JAR/runtime/launcher với lỗi tạo installer.
+**Important:** Windows `--type app-image` **does not require WiX**, whereas `--type exe`/`msi` do. Use `app-image` to separate JAR/runtime/launcher errors from installer-creation errors.
 
-## 4. Linux: kiểm tra phân phối và tools cho DEB/RPM
+## 4. Linux: Checking Distribution and Tools for DEB/RPM
 
-Bắt đầu bằng thông tin host và toolchain:
+Start with host and toolchain information:
 
 ~~~bash
 uname -s
@@ -140,47 +140,47 @@ jpackage --version
 jpackage --help
 ~~~
 
-`uname -s` cho biết loại hệ điều hành, `uname -m` cho CPU architecture; `/etc/os-release` giúp xác định distribution để chọn package manager đúng. `command -v jpackage` cho biết vị trí executable trên PATH, **không xác nhận đã cài native packaging tools**.
+`uname -s` shows the OS type, `uname -m` shows the CPU architecture, and `/etc/os-release` identifies the distribution to pick the right package manager. `command -v jpackage` locates the executable on PATH; it **does not confirm native packaging tools are installed**.
 
-Kiểm tra theo định dạng đầu ra:
+Check according to output format:
 
 ~~~bash
-# Khi dự định tạo DEB:
+# When planning to build DEB:
 command -v dpkg-deb
 command -v fakeroot
 
-# Khi dự định tạo RPM:
+# When planning to build RPM:
 command -v rpmbuild
 command -v rpm
 ~~~
 
-Oracle nêu **`rpm-build`** cần cho Red Hat family khi tạo RPM và **`fakeroot`** cần trên Ubuntu khi tạo DEB; hãy kiểm tra `dpkg-deb`/`rpmbuild` ở môi trường cụ thể. Các tên gói cài đặt có thể thay đổi theo distro. Không dùng lệnh `apt` cứng cho mọi Linux.
+Oracle notes **`rpm-build`** is required on the Red Hat family when building RPMs and **`fakeroot`** is required on Ubuntu when building DEBs; check `dpkg-deb`/`rpmbuild` in your specific environment. Package installation names can vary by distro. Do not hardcode `apt` commands for all Linux systems.
 
-**Ví dụ sau khi đã có JAR:**
+**Example after the JAR is built:**
 
 ~~~bash
-# Chạy trên Linux phù hợp với định dạng Debian:
+# Run on a Linux host suited for Debian packaging:
 jpackage --type deb --name PackCheck \
   --input build/input --main-jar packcheck.jar \
   --main-class PackCheck --dest build/dist
 
-# Khi cần RPM, chạy một lệnh jpackage riêng với --type rpm.
+# When an RPM is needed, run a separate jpackage command with --type rpm.
 ~~~
 
-Không dùng `jpackage` Linux để build Windows EXE/MSI. Linux **container** chạy trên máy chủ Windows vẫn là môi trường Linux đối với công cụ jpackage trong container.
+Do not use Linux `jpackage` to build Windows EXE/MSI installers. A Linux **container** running on a Windows host is still a Linux environment to `jpackage` inside the container.
 
-### Điều cần kiểm tra sau khi tạo DEB/RPM
+### What to Verify After Building DEB/RPM
 
-- Có đúng **architecture** và OS/distro mục tiêu không?
-- Runtime bundled có phụ thuộc hệ thống native nào chưa sẵn trên máy cài đặt?
-- Cài/gỡ qua package manager có hoạt động với quyền dự kiến không?
-- Launcher khi chạy từ đường dẫn cài đặt có tải được Java modules, JAR, resources và JNI/native libraries không?
+- Does it match the target **architecture** and OS/distro?
+- Does the bundled runtime have any native system dependencies not already available on the target machine?
+- Do install/uninstall operations through the package manager work with the expected permissions?
+- When running the launcher from the installed path, does it load Java modules, JARs, resources, and JNI/native libraries?
 
-`--type app-image` tạo được một cây thư mục Linux **không tự bảo đảm** chạy trên mọi distro, bản glibc hay architecture.
+A Linux directory tree generated by `--type app-image` **does not guarantee** it runs across all distros, glibc versions, or architectures.
 
-## 5. macOS: kiểm tra JDK, công cụ DMG/PKG và ký gói
+## 5. macOS: Checking JDK, DMG/PKG Tools, and Code Signing
 
-Trong Terminal (Bash hoặc Zsh):
+In Terminal (Bash or Zsh):
 
 ~~~bash
 uname -s
@@ -197,13 +197,13 @@ javac --version
 jpackage --version
 jpackage --help
 
-# Các công cụ macOS liên quan:
+# Related macOS tools:
 command -v pkgbuild
 command -v hdiutil
 command -v codesign
 ~~~
 
-Nếu máy có nhiều JDK, có thể kiểm tra:
+If multiple JDKs are installed, you can check:
 
 ~~~bash
 /usr/libexec/java_home -V
@@ -211,24 +211,24 @@ echo "$JAVA_HOME"
 "$JAVA_HOME/bin/jpackage" --version
 ~~~
 
-Dòng cuối chỉ dùng sau khi `JAVA_HOME` đã được cấu hình đúng. Không mặc định IDE, terminal và CI đều dùng chung JDK.
+Run the last line only after `JAVA_HOME` is properly configured. Do not assume the IDE, terminal, and CI all use the same JDK.
 
-| Mục tiêu | Các điểm cần xác nhận |
+| Target | Items to Verify |
 | --- | --- |
-| `--type app-image` | JDK và bundle `.app` chạy được trên macOS mục tiêu |
-| `--type dmg` | Tools tạo DMG, application bundle và tùy chọn icon nếu dùng |
-| `--type pkg` | Native package tooling, nơi cài đặt và quyền truy cập |
-| Ký số/notarization | Developer identity, certificates, Xcode Command Line Tools và quy trình ký/notarize |
+| `--type app-image` | JDK and `.app` bundle runnable on the target macOS |
+| `--type dmg` | Tools to create DMG, application bundle, and custom icon options if used |
+| `--type pkg` | Native package tooling, install location, and permissions |
+| Code signing/notarization | Developer identity, certificates, Xcode Command Line Tools, and signing/notarization workflow |
 
-Theo Oracle, **Xcode Command Line Tools** là điều kiện khi chỉ định `--mac-sign` và khi dùng `--icon` tùy chỉnh ảnh DMG. Kiểm tra:
+Per Oracle, **Xcode Command Line Tools** are required when specifying `--mac-sign` and when using `--icon` to customize the DMG image. Check with:
 
 ~~~bash
 xcode-select -p
 ~~~
 
-Kết quả thành công chỉ là dấu hiệu CLT đã cấu hình, **không chứng minh** có certificate, profile, entitlement hoặc quyền notarize. Đừng coi file `.dmg` vừa được tạo đã tự được ký số.
+A successful result only indicates CLT is configured; it **does not prove** you have certificates, profiles, entitlements, or notarization permissions. Never treat a newly created `.dmg` as automatically code-signed.
 
-Ví dụ sau khi có JAR và toolchain phù hợp:
+Example once the JAR and appropriate toolchain are ready:
 
 ~~~bash
 jpackage --type dmg --name PackCheck \
@@ -236,13 +236,13 @@ jpackage --type dmg --name PackCheck \
   --main-class PackCheck --dest build/dist
 ~~~
 
-Các option macOS khác như `--mac-sign` chỉ dùng khi dự án đã có quy trình quản lý danh tính ký số và khóa hợp lệ.
+Other macOS options such as `--mac-sign` should only be used when the project already has a valid signing identity and key management process.
 
-## 6. Ví dụ Java 17+ hoàn chỉnh: build JAR rồi thử app-image
+## 6. Complete Java 17+ Example: Build a JAR and Test `app-image`
 
-Để kiểm tra JDK đủ công cụ, ta tạo một ứng dụng console không có dependency bên ngoài. **Chạy trên từng nền tảng bằng cú pháp shell tương ứng**. Việc tạo app-image giúp loại trừ lỗi cơ bản trước khi thử native installer.
+To verify the JDK has all required tools, we create a console app with no external dependencies. **Run on each platform using its corresponding shell syntax**. Building an `app-image` helps rule out basic mistakes before attempting a native installer.
 
-Tạo file **`PackCheck.java`**:
+Create **`PackCheck.java`**:
 
 ~~~java
 public class PackCheck {
@@ -254,7 +254,7 @@ public class PackCheck {
 
 ### 6.1. Windows PowerShell
 
-Đứng tại thư mục có `PackCheck.java`:
+From the directory containing `PackCheck.java`:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path .\build\classes, .\build\input, .\build\dist | Out-Null
@@ -295,161 +295,161 @@ jpackage --type app-image --name PackCheck \
 ./build/dist/PackCheck.app/Contents/MacOS/PackCheck
 ~~~
 
-**Stdout của launcher ứng dụng khi thành công:**
+**Application launcher stdout on success:**
 
 ~~~text
 PACKAGE_OK
 ~~~
 
-- `javac --release 17` kiểm tra compiler và khả năng biên dịch mã cho Java 17.
-- `jar --create` tạo file `packcheck.jar`. `--main-jar` trong `jpackage` là tên JAR **nằm trong `--input`**. `--main-class PackCheck` xác định entry point; JAR này không cần Main-Class manifest vì tùy chọn được cung cấp tường minh.
-- `jpackage --type app-image` kết hợp JAR với launcher và runtime đi kèm. `--win-console` **chỉ dành cho Windows** để ứng dụng console có thể hiển thị stdout.
-- Đường dẫn chạy launcher **khác nhau theo OS**: Windows `PackCheck.exe`, Linux `bin/PackCheck`, macOS `PackCheck.app/Contents/MacOS/PackCheck`.
-- Nếu thư mục output của lần build trước đã tồn tại, công cụ có thể từ chối tạo app-image. Dùng thư mục build mới/sạch **một cách có chủ đích** và không ghi đè artifacts khác.
-- Lệnh sẽ không hoạt động trên máy chưa có JDK 17+ phù hợp. Không thể bảo đảm cùng một installer hay runtime image dùng được cho mọi OS.
+- `javac --release 17` verifies the compiler and compiles code targeting Java 17.
+- `jar --create` creates `packcheck.jar`. `--main-jar` in `jpackage` is the JAR name **inside `--input`**. `--main-class PackCheck` sets the entry point; this JAR does not need a `Main-Class` manifest entry because the option is passed explicitly.
+- `jpackage --type app-image` combines the JAR with the launcher and bundled runtime. `--win-console` is **Windows-only** so a console application can display stdout.
+- The launcher execution path **differs by OS**: Windows `PackCheck.exe`, Linux `bin/PackCheck`, macOS `PackCheck.app/Contents/MacOS/PackCheck`.
+- If the output directory from a previous build already exists, the tool may refuse to create the app image. Use a new/clean build directory **intentionally** without overwriting other artifacts.
+- These commands will not work on a machine lacking a suitable JDK 17+. There is no guarantee a single installer or runtime image works across all OSes.
 
-**Kết quả kiểm chứng thực tế:** trên môi trường Windows với JDK 24, chuỗi `javac --release 17` → `jar` → `jpackage --type app-image --win-console` tạo được launcher; chạy launcher in đúng `PACKAGE_OK` và trả exit code 0. Đây là kiểm tra trên một môi trường, **không phải cam kết** installer Windows, Linux hoặc macOS nào cũng chạy nếu thiếu tools.
+**Actual verification result:** on Windows with JDK 24, the sequence `javac --release 17` → `jar` → `jpackage --type app-image --win-console` created the launcher; running the launcher printed `PACKAGE_OK` and exited with code 0. This is a check in one environment, **not a guarantee** that any Windows, Linux, or macOS installer will work if tools are missing.
 
-## 7. Sau app-image: tạo native installer khi prerequisites đã sẵn
+## 7. After `app-image`: Building Native Installers Once Prerequisites Are Ready
 
-### Windows, WiX phù hợp
+### Windows with Compatible WiX
 
 ~~~powershell
 jpackage --type msi --name PackCheck --input .\build\input --main-jar packcheck.jar --main-class PackCheck --dest .\build\dist --win-console
 
-# Hoặc chạy một lần riêng với --type exe nếu cần EXE installer.
+# Or run separately with --type exe if an EXE installer is needed.
 ~~~
 
-Chỉ chạy khi WiX đã được kiểm tra. Không cần `--win-console` với GUI không sử dụng console. Cần test installer và uninstaller trên máy sạch; không chỉ kiểm tra file `.msi`/`.exe` xuất hiện.
+Run only after verifying WiX. Do not add `--win-console` for GUI apps that do not use a console. Test both the installer and uninstaller on a clean machine; do not merely check that an `.msi`/`.exe` file appeared.
 
-### Linux DEB hoặc RPM
+### Linux DEB or RPM
 
 ~~~bash
 jpackage --type deb --name PackCheck \
   --input build/input --main-jar packcheck.jar \
   --main-class PackCheck --dest build/dist
 
-# Trên distro/toolchain RPM thích hợp, dùng --type rpm thay deb.
+# On an appropriate RPM distro/toolchain, use --type rpm instead of deb.
 ~~~
 
-Thực thi `deb` cần môi trường Linux và công cụ DEB, `rpm` cần toolchain RPM. Không nhầm `--type deb` với việc đưa nguyên JAR vào `.deb` mà không có runtime.
+Building `deb` requires a Linux environment and DEB tools; `rpm` requires an RPM toolchain. Do not confuse `--type deb` with placing a bare JAR into a `.deb` without a runtime.
 
-### macOS DMG hoặc PKG
+### macOS DMG or PKG
 
 ~~~bash
 jpackage --type dmg --name PackCheck \
   --input build/input --main-jar packcheck.jar \
   --main-class PackCheck --dest build/dist
 
-# Chạy riêng với --type pkg nếu muốn .pkg installer.
+# Run separately with --type pkg if a .pkg installer is desired.
 ~~~
 
-Đóng gói chưa đồng nghĩa ký số hoặc notarization. Khi phát hành rộng, thực hiện các bước bảo mật tương ứng kênh phân phối và chính sách macOS.
+Packaging does not equate to code signing or notarization. For broad distribution, perform the security steps required by your distribution channel and macOS policies.
 
-## 8. Dùng `jlink` và kiểm tra runtime thật bên trong package
+## 8. Using `jlink` and Verifying the Real Runtime Inside the Package
 
-Nếu `--runtime-image` không được chỉ định, `jpackage` tạo runtime bằng `jlink`. Điều này thường giúp người dùng cuối không cần tự cài một JVM riêng, nhưng **runtime image chỉ đúng khi các Java modules và native libraries cần thiết đã được bao gồm**.
+If `--runtime-image` is omitted, `jpackage` builds the runtime via `jlink`. This generally spares end users from installing a separate JVM, but **the runtime image is only correct when all required Java modules and native libraries are included**.
 
-Một ứng dụng có thể build thành công nhưng launcher sau đóng gói lại thiếu provider/mô-đun được tải gián tiếp bằng `ServiceLoader`, JNI hoặc reflection.
+An application can build successfully yet its packaged launcher may miss a provider/module loaded indirectly via `ServiceLoader`, JNI, or reflection.
 
-Khi muốn cung cấp runtime tạo sẵn:
+When supplying a pre-built runtime:
 
 ~~~bash
-# Chỉ minh họa cú pháp; path/to/runtime phải là runtime image thực.
+# Syntax illustration only; path/to/runtime must be a real runtime image.
 jpackage --type app-image --name PackCheck \
   --input build/input --main-jar packcheck.jar \
   --main-class PackCheck --dest build/dist \
   --runtime-image path/to/runtime
 ~~~
 
-Không coi đây là lệnh chạy được nếu chưa tạo `path/to/runtime` tương thích OS/architecture. Muốn tùy biến modules, xem các option `--add-modules`, `--module-path`, `--jlink-options` hoặc dùng `jlink` có chủ đích.
+Do not treat this as a runnable command without first creating an OS/architecture-matching `path/to/runtime`. To customize modules, review `--add-modules`, `--module-path`, `--jlink-options`, or use `jlink` deliberately.
 
-**Chi tiết còn áp dụng từ JDK 25:** Oracle ghi rõ `jpackage` **không còn tự thêm service bindings** trong runtime image như các phiên bản trước; nếu ứng dụng thực sự phụ thuộc các provider dịch vụ đó, hãy kiểm tra và dùng `--jlink-options` với `--bind-services` khi phù hợp, đồng thời bảo toàn những option mặc định cần thiết được hướng dẫn trong JDK đang chạy. Đây là lý do cần test **launcher bên trong output** thay vì chỉ kiểm tra tool `jpackage` tồn tại.
+**Detail applicable starting in JDK 25:** Oracle states that `jpackage` **no longer automatically includes service bindings** in the runtime image as in earlier releases; if the application actually depends on such service providers, check and use `--jlink-options` with `--bind-services` where appropriate, while preserving any required default options documented for the active JDK. This is why testing the **launcher inside the output** is necessary instead of merely checking that `jpackage` exists.
 
-## 9. Thiết kế CI/CD cho nhiều hệ điều hành
+## 9. Designing CI/CD for Multiple Operating Systems
 
-Một pipeline phát hành đa nền tảng nên có các job riêng:
+A cross-platform release pipeline should have separate jobs:
 
-| Job | Runner | Kiểm tra |
+| Job | Runner | Checks |
 | --- | --- | --- |
-| `win-x64` | Windows x64 + JDK + WiX | JDK PATH, WiX version, app-image, EXE/MSI, cài/gỡ |
-| `macos-arm64` | macOS ARM64 + JDK, CLT khi cần | App bundle, DMG/PKG, ký/notarize nếu yêu cầu |
-| `linux-deb` | Linux distro có `dpkg-deb`/`fakeroot` | App-image, DEB, cài/gỡ và runtime |
-| `linux-rpm` | Linux distro có `rpmbuild` | App-image, RPM, cài/gỡ và runtime |
+| `win-x64` | Windows x64 + JDK + WiX | JDK PATH, WiX version, app-image, EXE/MSI, install/uninstall |
+| `macos-arm64` | macOS ARM64 + JDK, CLT if needed | App bundle, DMG/PKG, sign/notarize if required |
+| `linux-deb` | Linux distro with `dpkg-deb`/`fakeroot` | App-image, DEB, install/uninstall, and runtime |
+| `linux-rpm` | Linux distro with `rpmbuild` | App-image, RPM, install/uninstall, and runtime |
 
-Mỗi job nên ghi log **OS, architecture, java/javac/jpackage versions, package type, tool native version, mã thoát và đường dẫn output**. Không đưa khóa ký số, tokens hoặc passwords vào log. Gói từ một runner không thể được coi là hợp lệ trên nền tảng khác nếu chưa có test tương ứng.
+Each job should log **OS, architecture, java/javac/jpackage versions, package type, native tool versions, exit codes, and output paths**. Never expose signing keys, tokens, or passwords in logs. A package built on one runner cannot be considered valid on another platform without corresponding tests.
 
-**Không giả định cross-packaging:** dùng Linux container trên Windows host vẫn là `jpackage` chạy trong Linux. Nếu cần installer Windows, cần một job thực sự chạy công cụ trên Windows.
+**Do not assume cross-packaging:** a Linux container running on a Windows host is still `jpackage` running inside Linux. If you need a Windows installer, you need a job actually running the tools on Windows.
 
-## 10. Bảng lỗi thường gặp và cách khoanh vùng
+## 10. Common Failure Table and Isolation Guide
 
-| Dấu hiệu | Kiểm tra trước | Xử lý |
+| Symptom | Check First | Resolution |
 | --- | --- | --- |
-| `java --version` chạy, `jpackage` báo không tìm thấy | PATH, JDK đầy đủ, custom runtime, `JAVA_HOME` | Chọn JDK 17+ có tools, gọi đúng executable |
-| `javac` và `jpackage` khác JDK | `Get-Command`/`command -v`, IDE/CI toolchains | Khóa nhất quán JDK cho build |
-| Windows MSI/EXE báo lỗi tool phụ trợ | WiX được cài chưa, CLI có trên PATH chưa, version | Dùng WiX/JDK tương thích; JDK 24+ hỗ trợ WiX 4/5 |
-| Windows app-image chạy, MSI không tạo | Installer prerequisites/metadata | Giữ kết quả app-image; xem log `--verbose` của installer |
-| Linux DEB không tạo | `dpkg-deb`, `fakeroot`, distro | Cài dependencies theo distro/format |
-| Linux RPM không tạo | `rpm-build`/`rpmbuild` | Chuẩn bị RPM toolchain |
-| macOS DMG/PKG hoặc ký gói lỗi | `pkgbuild`, `hdiutil`, `xcode-select`, identity | Kiểm tra tools và signing policy |
-| Muốn tạo EXE từ Linux | OS builder không đúng | Chạy job trên Windows |
-| `--win-console` không hợp lệ | Đang chạy Linux/macOS | Chỉ dùng option theo `--help` của platform |
-| JAR không tìm thấy | `--input`, `--main-jar`, tên file | Sửa đường dẫn/đầu vào |
-| Launcher xuất hiện nhưng không chạy | Runtime thiếu module/provider/native library; sai architecture | Chạy launcher; kiểm tra `--runtime-image`, JAR và dependencies |
-| Không nhận GUI hoặc stdout | Cấu hình launcher, platform, quyền và màn hình | Đối chiếu `--win-console`, GUI libs và môi trường chạy |
-| Gói chỉ cài được trên máy developer | OS/CPU/dependency/signing khác máy đích | Test máy sạch theo support matrix |
-| `--type app-image` báo output đã tồn tại | Dùng lại output từ lần trước | Dùng output sạch, quản lý artifacts có chủ đích |
+| `java --version` works, `jpackage` not found | PATH, full JDK, custom runtime, `JAVA_HOME` | Choose a JDK 17+ with tools, invoke the right executable |
+| `javac` and `jpackage` from different JDKs | `Get-Command`/`command -v`, IDE/CI toolchains | Pin a consistent JDK for the build |
+| Windows MSI/EXE reports auxiliary tool error | Is WiX installed, CLI on PATH, compatible version | Use compatible WiX/JDK; JDK 24+ supports WiX 4/5 |
+| Windows `app-image` runs, MSI fails to build | Installer prerequisites/metadata | Keep `app-image` verification; inspect `--verbose` installer log |
+| Linux DEB fails to build | `dpkg-deb`, `fakeroot`, distro | Install dependencies per distro/format |
+| Linux RPM fails to build | `rpm-build`/`rpmbuild` | Prepare the RPM toolchain |
+| macOS DMG/PKG or signing fails | `pkgbuild`, `hdiutil`, `xcode-select`, identity | Check tools and signing policy |
+| Trying to build EXE from Linux | Wrong builder OS | Run the job on Windows |
+| `--win-console` invalid | Running on Linux/macOS | Use only options from the platform's `--help` |
+| JAR not found | `--input`, `--main-jar`, filename | Fix paths/inputs |
+| Launcher appears but fails to start | Runtime missing module/provider/native library; wrong architecture | Run launcher; inspect `--runtime-image`, JAR, and dependencies |
+| No GUI or stdout visible | Launcher config, platform, permissions, display | Check `--win-console`, GUI libs, and runtime environment |
+| Package installs only on developer machine | OS/CPU/dependency/signing differences on target | Test on clean machines matching the support matrix |
+| `--type app-image` says output already exists | Reusing output from a previous run | Use clean output directories and manage artifacts deliberately |
 
-**Trình tự kiểm tra tiết kiệm thời gian:**
+**Time-saving verification sequence:**
 
 ~~~text
-1. Xác minh OS, architecture
-2. java + javac + jar + jlink + jpackage hoạt động/cùng JDK?
-   - Không -> sửa JDK, JAVA_HOME, PATH
-3. Build JAR và tạo --type app-image, chạy launcher?
-   - Không -> xem main-class, modules, runtime, libraries, output
-4. Tạo installer đúng OS, đủ WiX / DEB / RPM / mac tools?
-   - Không -> xem --verbose và lỗi native toolchain
-5. Cài/chạy/gỡ trên máy sạch tương ứng với OS/architecture
+1. Verify OS and architecture
+2. Are java + javac + jar + jlink + jpackage working and from the same JDK?
+   - No -> fix JDK, JAVA_HOME, PATH
+3. Build JAR and create --type app-image, run launcher?
+   - No -> inspect main-class, modules, runtime, libraries, output
+4. Build installer on target OS with WiX / DEB / RPM / mac tools ready?
+   - No -> inspect --verbose and native toolchain errors
+5. Install/run/uninstall on a clean machine matching OS/architecture
 ~~~
 
-Công cụ `--help` xác nhận syntax, **không xác nhận native dependencies đã sẵn**; `--verbose` và lệnh tạo package thực tế mới giúp chẩn đoán đúng nguyên nhân.
+`--help` confirms syntax, **not that native dependencies are ready**; `--verbose` and actual package-creation runs pinpoint the root cause.
 
-## 11. Checklist cuối và bài tập
+## 11. Final Checklist and Exercises
 
-**Checklist trước phát hành:**
+**Pre-release checklist:**
 
-- [ ] Đã biết chính xác hệ điều hành và architecture của build host và target.
-- [ ] Đã xác nhận `java`, `javac`, `jar`, `jlink`, `jpackage` ở đúng toolchain.
-- [ ] Đã kiểm tra `JAVA_HOME`/`PATH`, phiên bản JDK không bị lệch giữa IDE và CI.
-- [ ] Đã chọn `--type` hợp lệ cho **nền tảng đang chạy**.
-- [ ] Đã kiểm tra WiX cho Windows EXE/MSI, DEB/RPM builder trên Linux, công cụ pkg/dmg và CLT/signing khi cần trên macOS.
-- [ ] Đã chuẩn bị JAR/modules, main class/module, resources, native libraries và license/metadata.
-- [ ] Đã chạy thành công `--type app-image` và launcher thực.
-- [ ] Đã thử định dạng installer cần phát hành, cài/gỡ/cập nhật theo chính sách sản phẩm.
-- [ ] Đã kiểm tra runtime bundled, Java modules/service providers và dependencies thực tế.
-- [ ] Đã test package trên máy sạch, OS/version và CPU đúng target.
-- [ ] Đã ghi tool versions, logs, artifact hashes; secrets ký số không nằm trong log.
+- [ ] Exact OS and architecture of both build host and target are known.
+- [ ] `java`, `javac`, `jar`, `jlink`, and `jpackage` are verified on the right toolchain.
+- [ ] `JAVA_HOME`/`PATH` are checked; JDK versions do not drift between IDE and CI.
+- [ ] Valid `--type` selected for the **running platform**.
+- [ ] WiX checked for Windows EXE/MSI, DEB/RPM builders on Linux, pkg/dmg tools and CLT/signing as needed on macOS.
+- [ ] JARs/modules, main class/module, resources, native libraries, and license/metadata prepared.
+- [ ] `--type app-image` and the real launcher executed successfully.
+- [ ] Target installer format tested for install/uninstall/upgrade per product policy.
+- [ ] Bundled runtime, Java modules/service providers, and real dependencies verified.
+- [ ] Package tested on a clean machine with the target OS/version and CPU.
+- [ ] Tool versions, logs, and artifact hashes recorded; signing secrets kept out of logs.
 
-**Bài tập thực hành:**
+**Practice exercises:**
 
-1. Chạy `java --version`, `javac --version` và `jpackage --version` trên máy bạn. Nếu phiên bản khác nhau, giải thích nguồn PATH/JAVA_HOME.
-2. Tạo `PackCheck.java`, build JAR, tạo app-image và chạy launcher phù hợp OS. Ghi lại output `PACKAGE_OK`.
-3. Trên Windows, kiểm tra `Get-Command wix,candle,light`. Giải thích vì sao chỉ có WiX 5 có thể không đáp ứng toolchain JDK 17/21.
-4. Trên Linux, giải thích khác nhau giữa tạo DEB và RPM, và vì sao `jpackage` không tạo Windows EXE trực tiếp trên Linux.
-5. Trên macOS, kiểm tra `xcode-select -p` và nêu vì sao có CLT vẫn chưa đủ để ký/notarize.
-6. Tạo app-image thành công nhưng installer báo thiếu native tool. Hãy đề xuất hướng sửa **không đổi mã Java vô ích**.
-7. So sánh `javac --release 17` với `jpackage` chạy từ JDK 24: runtime bundled dùng JDK nào?
-8. Thiết kế CI matrix cho Windows, Linux và macOS; mỗi job cần ghi những thông tin phiên bản và test gì?
-9. Ứng dụng dùng `ServiceLoader` chạy bình thường trong IDE nhưng thiếu provider từ JDK 25 app-image; bạn sẽ kiểm tra runtime và `--bind-services` như thế nào?
+1. Run `java --version`, `javac --version`, and `jpackage --version` on your machine. If the versions differ, explain their `PATH`/`JAVA_HOME` sources.
+2. Create `PackCheck.java`, build the JAR, create an `app-image`, and run the launcher for your OS. Record the `PACKAGE_OK` output.
+3. On Windows, inspect `Get-Command wix,candle,light`. Explain why having only WiX 5 may not satisfy a JDK 17/21 toolchain.
+4. On Linux, explain the difference between building DEB and RPM, and why `jpackage` cannot build a Windows EXE directly on Linux.
+5. On macOS, run `xcode-select -p` and explain why having CLT alone is not enough to sign/notarize.
+6. An `app-image` builds successfully, but the installer reports a missing native tool. Propose a fix **without needlessly changing Java code**.
+7. Compare `javac --release 17` with `jpackage` invoked from JDK 24: which JDK does the bundled runtime use?
+8. Design a CI matrix for Windows, Linux, and macOS; what version details and tests should each job record?
+9. An application using `ServiceLoader` runs normally in the IDE but misses a provider in a JDK 25 `app-image`; how will you inspect the runtime and `--bind-services`?
 
-## 12. Nguồn chính thống
+## 12. Authoritative References
 
-- [Oracle JDK 25 – Packaging Overview và Packaging Pre-Reqs](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): yêu cầu mỗi OS, app-image, runtime bundled và service-binding change JDK 25.
-- [Oracle JDK 25 – jpackage command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): các tùy chọn `--type`, `--input`, `--main-jar`, `--runtime-image` và loại package.
-- [Oracle JDK 17 – jpackage command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html): cách dùng trên JDK 17.
-- [OpenJDK JEP 392 – Packaging Tool](https://openjdk.org/jeps/392): công cụ `jpackage` ổn định từ JDK 16.
-- [Oracle JDK 24 Release Notes – WiX Toolset v4/v5](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): từ JDK 24 hỗ trợ WiX 3, 4, 5.
-- [Oracle JDK 25 – jlink command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html): tạo runtime image.
+- [Oracle JDK 25 – Packaging Overview and Packaging Pre-Reqs](https://docs.oracle.com/en/java/javase/25/jpackage/packaging-overview.html): per-OS requirements, app-image, bundled runtime, and the JDK 25 service-binding change.
+- [Oracle JDK 25 – jpackage command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jpackage.html): `--type`, `--input`, `--main-jar`, `--runtime-image`, and package types.
+- [Oracle JDK 17 – jpackage command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jpackage.html): usage on JDK 17.
+- [OpenJDK JEP 392 – Packaging Tool](https://openjdk.org/jeps/392): `jpackage` stabilized since JDK 16.
+- [Oracle JDK 24 Release Notes – WiX Toolset v4/v5](https://www.oracle.com/java/technologies/javase/24-relnote-issues.html): support for WiX 3, 4, and 5 starting in JDK 24.
+- [Oracle JDK 25 – jlink command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jlink.html): creating runtime images.
 
-**Ghi nhớ:** **JDK đầy đủ + toolchain nhất quán**, **native packaging tools của đúng OS/format** và **launcher kiểm thử từ app-image** là ba lớp xác minh tách biệt. `jpackage` hiện đại đóng gói được ứng dụng trên Windows, macOS, Linux, nhưng **không hỗ trợ tạo native installer của một OS khác trên cùng build host**.
+**Key takeaway:** **A full JDK + consistent toolchain**, **native packaging tools for the exact OS/format**, and **a tested launcher from `app-image`** are three separate verification layers. Modern `jpackage` packages applications on Windows, macOS, and Linux, but **does not support creating a native installer for a different OS on the same build host**.

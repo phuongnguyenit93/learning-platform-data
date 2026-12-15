@@ -1,29 +1,29 @@
-# Ứng dụng tiện ích dòng lệnh và thử nghiệm nhỏ bằng chương trình một tệp Java (Java 11+)
+# Building CLI Utilities and Quick Experiments with Single-File Java Programs (Java 11+)
 
-## Bạn sẽ làm được gì?
+## What Will You Be Able to Do?
 
-Sau bài này, bạn có thể viết một tiện ích Java nhỏ, chạy trực tiếp từ tệp `.java`, đọc tham số dòng lệnh, xử lý lỗi, thử nhanh API Java và xác định khi nào nên chuyển thành dự án có cấu trúc. Ví dụ chính sử dụng cú pháp và API **Java 11 trở lên**; không cần Gradle, Maven hoặc thư viện ngoài.
+After this lesson, you can write a small Java utility, run it directly from a `.java` file, read command-line arguments, handle errors, quickly test Java APIs, and decide when to transition to a structured project. The main examples use **Java 11 or later** syntax and APIs; no Gradle, Maven, or external libraries are needed.
 
-Bài tập trung vào hai tình huống thực dụng:
-- **Tiện ích dòng lệnh:** đọc một tệp văn bản UTF-8 và hiển thị các dòng có số thứ tự, tùy chọn bỏ dòng trống.
-- **Thử nghiệm nhỏ:** kiểm tra một giả định về hành vi API Java bằng chương trình tối giản, có kết quả rõ ràng.
+The lesson focuses on two practical scenarios:
+- **Command-line utility:** read a UTF-8 text file and display numbered lines, optionally skipping blank lines.
+- **Quick experiment:** verify a hypothesis about Java API behavior using a minimal program with clear output.
 
-## 1. Chương trình nguồn một tệp hoạt động như thế nào?
+## 1. How Does a Single-File Source Program Work?
 
-Từ Java 11 (JEP 330), trình khởi chạy `java` có thể **biên dịch và chạy trực tiếp mã nguồn**:
+Since Java 11 (JEP 330), the `java` launcher can **compile and run source code directly**:
 
 ```bash
 java LineViewer.java notes.txt --nonblank
 ```
 
-Khi tên đối số là tệp mã nguồn tồn tại với đuôi `.java`, lệnh `java` chọn *source-file mode*: sử dụng trình biên dịch để biên dịch mã nguồn vào bộ nhớ, rồi chạy lớp chứa điểm vào `main`. Vì vậy:
+When the argument is an existing source file with a `.java` extension, `java` enters *source-file mode*: it uses the compiler to compile the source code into memory, then runs the class containing the `main` entry point. Accordingly:
 
-- Mã vẫn là **Java biên dịch và kiểm tra kiểu**, không phải một ngôn ngữ script diễn giải.
-- Bạn không cần gọi `javac` riêng cho lần chạy nhỏ này; launcher thông thường không tạo tệp `.class` của chương trình nguồn ra thư mục hiện tại.
-- Mỗi lần khởi chạy lại thực hiện bước biên dịch phù hợp; dùng build thông thường khi cần xây dựng, đóng gói hoặc chạy lặp đi lặp lại ở quy mô lớn.
-- Các đối số **đứng sau tên tệp mã nguồn** được chuyển vào `String[] args` của chương trình.
+- The code is still **compiled, statically type-checked Java**, not an interpreted scripting language.
+- You do not need a separate `javac` command for this small run; the launcher normally does not emit `.class` files of the source program into the current directory.
+- Every launch still performs the appropriate compilation step; use a normal build when compiling, packaging, or running repeatedly at scale.
+- Arguments **after the source file name** are passed into the program's `String[] args`.
 
-Có thể viết điểm vào thông dụng, tương thích Java 11:
+You can write the standard entry point compatible with Java 11:
 
 ```java
 public class HelloTool {
@@ -33,34 +33,34 @@ public class HelloTool {
 }
 ```
 
-Lưu trong `HelloTool.java`, sau đó:
+Save it in `HelloTool.java`, then run:
 
 ```bash
 java HelloTool.java
 ```
 
-Kết quả:
+Output:
 
 ```text
 Hello from Java
 ```
 
-Để chạy được, hãy cài **JDK 11 hoặc mới hơn**, mở terminal tại thư mục chứa tệp và kiểm tra `java -version`. Trong bài này, chúng ta giữ dạng `public static void main(String[] args)` để tương thích Java 11 và dễ nâng cấp thành chương trình biên dịch thông thường.
+To run it, install **JDK 11 or newer**, open a terminal in the folder containing the file, and check `java -version`. In this lesson, we keep `public static void main(String[] args)` for Java 11 compatibility and easy progression into a conventionally compiled program.
 
-### So sánh hai cách chạy
+### Comparing the Two Ways to Run
 
-| Chạy mã nguồn trực tiếp | Biên dịch riêng rồi chạy |
+| Direct Source Execution | Separate Compile and Run |
 | --- | --- |
-| `java HelloTool.java` | `javac HelloTool.java`, sau đó `java HelloTool` |
-| Phù hợp thử ý tưởng hoặc tiện ích nhỏ | Phù hợp khi cần sản phẩm biên dịch, kiểm thử và phân phối |
-| Launcher biên dịch trước khi chạy | Bước biên dịch và chạy tách biệt |
-| Không cần quản lý tệp `.class` cho lần chạy này | `javac` mặc định tạo `.class` trên đĩa |
+| `java HelloTool.java` | `javac HelloTool.java`, then `java HelloTool` |
+| Ideal for testing ideas or small utilities | Ideal when compiled artifacts, testing, and distribution are needed |
+| Launcher compiles before running | Compilation and execution steps are separate |
+| No need to manage `.class` files for this run | `javac` writes `.class` files to disk by default |
 
-## 2. Ví dụ hoàn chỉnh: xem nhanh tệp log hoặc ghi chú theo số dòng
+## 2. Complete Example: Quickly Viewing a Log or Notes File with Line Numbers
 
-Giả sử bạn cần kiểm tra tệp log, bỏ những dòng chỉ chứa khoảng trắng và vẫn biết dòng gốc nằm ở vị trí nào. Một tiện ích nhỏ có thể giúp hơn việc viết ngay cả một ứng dụng lớn.
+Suppose you need to inspect a log file, skip whitespace-only lines, and still know each original line's position. A small utility can be more practical than spinning up a whole application.
 
-**Tệp: `LineViewer.java`** — chạy trên Java 11+
+**File: `LineViewer.java`** — runs on Java 11+
 
 ```java
 import java.io.BufferedReader;
@@ -119,7 +119,7 @@ public class LineViewer {
 }
 ```
 
-**Chuẩn bị dữ liệu:** tạo tệp `notes.txt` trong cùng thư mục, mã hóa UTF-8, với đúng ba dòng nội dung (dòng 2 rỗng):
+**Prepare test data:** create `notes.txt` in the same directory, UTF-8 encoded, with these exact three lines (line 2 blank):
 
 ```text
 alpha
@@ -127,13 +127,13 @@ alpha
 beta
 ```
 
-Chạy từ terminal:
+Run from terminal:
 
 ```bash
 java LineViewer.java notes.txt --nonblank
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 1: alpha
@@ -141,15 +141,15 @@ java LineViewer.java notes.txt --nonblank
 Shown: 2
 ```
 
-Cơ chế:
-1. `args[0]` là đường dẫn `notes.txt`; `args[1]` là tùy chọn `--nonblank`.
-2. `Path.of(...)` chuyển chuỗi đường dẫn thành `Path`; `Files.newBufferedReader(...)` mở tệp theo UTF-8.
-3. `readLine()` đọc lần lượt từng dòng mà không tải toàn bộ tệp thành một danh sách; `lineNumber` tăng cả với dòng rỗng để giữ số dòng gốc.
-4. `String.isBlank()` (Java 11) nhận biết chuỗi rỗng hoặc chỉ gồm ký tự khoảng trắng theo quy tắc của Java.
-5. `try-with-resources` đóng bộ đọc cả khi hoàn thành lẫn khi xảy ra lỗi.
-6. `IOException`, `InvalidPathException` và `SecurityException` được xử lý bằng thông báo trên stderr và mã kết thúc khác 0.
+How it works:
+1. `args[0]` is the path `notes.txt`; `args[1]` is the `--nonblank` option.
+2. `Path.of(...)` converts the path string to a `Path`; `Files.newBufferedReader(...)` opens the file as UTF-8.
+3. `readLine()` reads sequentially line by line without loading the entire file into a list; `lineNumber` increments even for blank lines to preserve original line numbers.
+4. `String.isBlank()` (Java 11) identifies empty or whitespace-only strings according to Java's rules.
+5. `try-with-resources` closes the reader both on normal completion and on errors.
+6. `IOException`, `InvalidPathException`, and `SecurityException` are handled by printing to stderr and exiting with a non-zero status code.
 
-Không truyền tùy chọn `--nonblank` thì chương trình vẫn hiển thị dòng rỗng, với kết quả tương ứng:
+Without `--nonblank`, the program also displays blank lines, with the corresponding output:
 
 ```bash
 java LineViewer.java notes.txt
@@ -162,9 +162,9 @@ java LineViewer.java notes.txt
 Shown: 3
 ```
 
-Kết quả trên giả định tệp `notes.txt` đúng như mẫu. Khi tệp thực tế khác, nội dung stdout cũng khác.
+The output above assumes `notes.txt` matches the sample. When the actual file differs, stdout changes accordingly.
 
-### Kiểm tra các nhánh đầu vào
+### Testing Input Branches
 
 ```bash
 java LineViewer.java --help
@@ -176,42 +176,42 @@ Stdout:
 Usage: java LineViewer.java <file> [--nonblank]
 ```
 
-Lệnh không đủ hoặc sai tham số (ví dụ `java LineViewer.java` hoặc `java LineViewer.java notes.txt --unknown`) in hướng dẫn ra **stderr** và kết thúc với mã **2**. Đường dẫn không đọc được, không tồn tại hoặc tệp không có nội dung UTF-8 hợp lệ sẽ đi vào nhánh lỗi đọc, in thông báo `Read failed: ...` ra **stderr** và kết thúc với mã **1**; phần mô tả lỗi sau dấu hai chấm phụ thuộc hệ điều hành/tình huống. Kết thúc bình thường có mã **0**. Các mã 1/2 là quy ước mà ví dụ tự chọn, không phải một ánh xạ bắt buộc của ngôn ngữ Java.
+Commands with missing or invalid arguments (such as `java LineViewer.java` or `java LineViewer.java notes.txt --unknown`) print usage to **stderr** and exit with code **2**. Unreadable paths, nonexistent paths, or files without valid UTF-8 content enter the read-error branch, print `Read failed: ...` to **stderr**, and exit with code **1**; the error details after the colon depend on the OS/situation. Normal termination exits with code **0**. Codes 1 and 2 are conventions chosen by this example, not a mandatory mapping of the Java language.
 
-**Đường dẫn có dấu cách:** đặt đường dẫn trong dấu nháy kép để shell chuyển nó thành một đối số duy nhất:
+**Paths with spaces:** wrap the path in double quotes so the shell passes it as a single argument:
 
 ```bash
 java LineViewer.java "data/my notes.txt" --nonblank
 ```
 
-Ví dụ này **chỉ đọc**, không thay đổi tệp nguồn. Khi xây dựng tiện ích xử lý dữ liệu thật, nên ưu tiên thiết kế có `--help`, thông báo lỗi rõ ràng, không ghi đè đầu vào và kiểm thử với tệp trống, tệp lớn, ký tự Unicode và đường dẫn có dấu cách.
+This example is **read-only** and does not modify the input file. When building real data-processing utilities, prefer designs with `--help`, clear error messages, non-destructive input handling, and testing against empty files, large files, Unicode text, and paths with spaces.
 
-## 3. Tổ chức một tiện ích nhỏ sao cho dễ duy trì
+## 3. Organizing a Small Utility for Maintainability
 
-Ngay cả với một tệp, bạn vẫn nên tách ba trách nhiệm:
+Even in a single file, separate three responsibilities:
 
-1. **Xác thực đầu vào:** số lượng và ý nghĩa các đối số; hiển thị cách dùng nếu sai.
-2. **Thực thi công việc:** thao tác tệp, gọi API, biến đổi dữ liệu.
-3. **Thông báo kết quả/lỗi:** stdout cho kết quả máy hoặc người có thể đọc; stderr cho lỗi; mã thoát cho shell nhận biết thành công hay thất bại.
+1. **Input validation:** argument count and meaning; show usage if invalid.
+2. **Task execution:** file operations, API calls, data transformations.
+3. **Result/error reporting:** stdout for machine- or human-readable output; stderr for errors; exit codes so the shell knows whether it succeeded or failed.
 
-Trong `LineViewer`, các phần này vẫn nằm chung lớp vì quy mô nhỏ. Khi logic lớn hơn, có thể tách phương thức như `parseArgs(...)` và `printMatchingLines(...)`, hoặc bổ sung kiểm thử. Không cần tạo nhiều lớp chỉ để đạt hình thức “enterprise”; nhưng cũng không để `main` tăng lên hàng trăm dòng khó kiểm tra.
+In `LineViewer`, these parts stay in the same class because the scope is small. As logic grows, you can extract methods such as `parseArgs(...)` and `printMatchingLines(...)`, or add tests. Avoid creating lots of classes just for "enterprise" ceremony; equally, do not let `main` grow to hundreds of hard-to-test lines.
 
-### Tiêu chuẩn I/O và dữ liệu lớn
+### Standard I/O and Large Files
 
-- `System.out`: dữ liệu/kết quả bình thường; có thể được chuyển hướng sang tệp bằng shell.
-- `System.err`: lỗi và hướng dẫn sử dụng khi tham số sai.
-- `StandardCharsets.UTF_8`: mã hóa cố định cho nội dung tệp, tránh kết quả khác nhau do charset mặc định của máy.
-- `BufferedReader`: phù hợp đọc tuần tự; cách này tiết kiệm bộ nhớ hơn `Files.readAllLines(...)` cho tệp rất lớn.
-- `Path.of(...)`: API đường dẫn có từ Java 11; xử lý lỗi đường dẫn không hợp lệ trước khi cố đọc.
-- Không in dữ liệu nhạy cảm từ log, mã truy cập hoặc thông tin cá nhân ra stdout trong công cụ dùng chung.
+- `System.out`: normal data/output; can be redirected to a file by the shell.
+- `System.err`: errors and usage instructions when arguments are invalid.
+- `StandardCharsets.UTF_8`: explicit encoding for file contents, preventing varying results due to a machine's default charset.
+- `BufferedReader`: suited for sequential reading; far more memory-efficient than `Files.readAllLines(...)` for very large files.
+- `Path.of(...)`: path API introduced in Java 11; catches invalid path errors before attempting to read.
+- Do not print sensitive log data, access tokens, or personal information to stdout in shared utilities.
 
-Khi tiện ích cần parse nhiều tùy chọn, có định dạng đầu ra cố định cho hệ thống khác, cần kiểm thử tự động liên tục, thư viện ngoài phức tạp, phân phối cho người dùng khác hoặc nhiều thành phần phụ thuộc nhau, hãy cân nhắc một dự án có cấu trúc cùng Gradle/Maven, test và quy trình đóng gói.
+When a utility needs to parse many options, provide a stable output format for downstream systems, run continuous automated tests, manage complex external libraries, distribute to other users, or coordinate multiple components, consider a structured project with Gradle/Maven, tests, and packaging.
 
-## 4. Thử nhanh API bằng một tệp Java riêng
+## 4. Quick API Experiments with a Standalone Java File
 
-Nhiều câu hỏi nhỏ không cần khởi tạo nguyên dự án: “`strip()` loại khoảng trắng ở biên ra sao?”, “`isBlank()` có trả về `true` với tab không?”, “hành vi này đúng trong phiên bản JDK mình đang dùng chứ?”.
+Many small questions do not warrant creating a full project: "How does `strip()` trim whitespace at the edges?", "Does `isBlank()` return `true` for a tab?", "Does this behavior hold on the JDK version I am using?".
 
-**Tệp: `ApiProbe.java`** (Java 11+)
+**File: `ApiProbe.java`** (Java 11+)
 
 ```java
 public class ApiProbe {
@@ -233,111 +233,111 @@ public class ApiProbe {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 java ApiProbe.java
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 API checks passed
 ```
 
-Tại sao đây là một thử nghiệm có ích?
+Why is this a useful experiment?
 
-- `String.strip()` và `String.isBlank()` là API Java 11; ví dụ không cần dependency.
-- Thay vì chỉ in giá trị và tự đoán, hai điều kiện ném `AssertionError` nếu giả định sai. Nếu chạy đến thông báo cuối cùng, hai điều kiện đã đúng với input kiểm tra.
-- Thử nghiệm này **không thay thế bộ kiểm thử chính thức**: nó chỉ kiểm tra hai trường hợp cụ thể. Muốn kiểm chứng hành vi tổng quát, nên thử nhiều dữ liệu đầu vào và viết kiểm thử tự động phù hợp.
-- Khác với câu lệnh `assert` của Java, cách `if (...) throw new AssertionError(...)` ở đây **không phụ thuộc** tùy chọn JVM `-ea` để thực hiện kiểm tra.
+- `String.strip()` and `String.isBlank()` are Java 11 APIs; the example needs no dependencies.
+- Instead of merely printing values and guessing, the two conditions throw `AssertionError` if an assumption fails. Reaching the final message confirms both assertions held for the tested inputs.
+- This experiment **does not replace a formal test suite**: it checks only two specific cases. To verify general behavior, test multiple inputs and write proper automated tests.
+- Unlike Java's `assert` statement, `if (...) throw new AssertionError(...)` here **does not depend** on the `-ea` JVM flag to perform checks.
 
-Bạn có thể thay nội dung bằng một thí nghiệm khác về `HttpClient`, `Path`, collection hoặc stream; ưu tiên input có thể tái tạo và tránh dùng mạng, dữ liệu bên ngoài hay thời gian thực nếu chúng không cần thiết cho giả định đang thử.
+You can swap the body for another experiment on `HttpClient`, `Path`, collections, or streams; prefer reproducible inputs and avoid network calls, external data, or wall-clock time unless required by the hypothesis under test.
 
-## 5. Hiểu thứ tự đối số của launcher
+## 5. Understanding Launcher Argument Order
 
-Cú pháp chung:
+General syntax:
 
 ```text
 java [JVM/launcher options] SourceFile.java [program arguments]
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 java -Xmx256m LineViewer.java notes.txt --nonblank
 ```
 
-- `-Xmx256m` nằm **trước tên tệp**, nên được launcher/JVM xử lý.
-- `notes.txt` và `--nonblank` nằm **sau tên tệp**, nên được chuyển vào `main(String[] args)`.
-- Nếu đưa một tùy chọn JVM như `-Xmx256m` sau tên tệp, nó trở thành đối số ứng dụng; chương trình không tự coi nó là cấu hình JVM.
+- `-Xmx256m` precedes **the file name**, so it is handled by the launcher/JVM.
+- `notes.txt` and `--nonblank` follow **the file name**, so they are passed to `main(String[] args)`.
+- If you put a JVM option like `-Xmx256m` after the file name, it becomes an application argument; the program does not treat it as JVM configuration.
 
-Khi cần kiểm tra khả năng biên dịch theo nguồn/API Java 11 trên một JDK mới hơn có hỗ trợ mức 11, có thể dùng:
+When you need to check compilation against Java 11 source/APIs on a newer JDK that still supports level 11, run:
 
 ```bash
 java --source 11 ApiProbe.java
 ```
 
-`--source 11` đặt mức ngôn ngữ và API được phép dùng khi biên dịch trong source-file mode. Các phiên bản JDK tương lai có thể thay đổi tập mức `--source` được hỗ trợ; kiểm tra trợ giúp `java --help` hoặc `javac --help` trên JDK đang cài. Với chương trình của bài này, `java ApiProbe.java` đủ khi đã chạy trên JDK 11+ phù hợp.
+`--source 11` sets the allowed language and API level during compilation in source-file mode. Future JDK releases may change the supported `--source` set; inspect `java --help` or `javac --help` on the installed JDK. For the programs in this lesson, `java ApiProbe.java` suffices on an appropriate JDK 11+.
 
-### Thư viện ngoài và classpath
+### External Libraries and Classpath
 
-Việc chạy trực tiếp từ nguồn **không cấm** sử dụng lớp từ thư viện đã có. Nếu nguồn phụ thuộc JAR đã chuẩn bị sẵn, có thể đặt `--class-path`/`-cp` trước tên tệp nguồn, chẳng hạn:
+Running directly from source **does not forbid** using classes from existing libraries. If your source depends on prepared JARs, pass `--class-path`/`-cp` before the source file name, for example:
 
 ```bash
 java --class-path "lib/*" MyTool.java
 ```
 
-Dòng này chỉ minh họa cách truyền classpath; `MyTool.java` và các JAR trong `lib/` phải thực sự tồn tại thì mới chạy được. Source-file mode không tự tải và quản lý các dependency như công cụ build. Khi phụ thuộc phức tạp, nên dùng công cụ build để đảm bảo phiên bản và cách chạy có thể tái tạo.
+This line only illustrates how to pass a classpath; `MyTool.java` and the JARs in `lib/` must actually exist for it to run. Source-file mode does not automatically download and manage dependencies like a build tool. When dependencies become complex, use a build tool to guarantee reproducible versions and execution.
 
-## 6. Cập nhật kiến thức cho các Java hiện đại
+## 6. Knowledge Updates for Modern Java
 
-Tính năng nền tảng **chạy thẳng `java File.java` từ Java 11 vẫn đang được hỗ trợ**. Hai điểm phát triển về sau giúp tránh hiểu sai giới hạn cũ:
+The foundational feature—**running `java File.java` directly since Java 11—remains supported**. Two later developments help prevent misconceptions about old limits:
 
-- **Java 22 — JEP 458 (chính thức):** launcher có thể tìm và biên dịch thêm những tệp nguồn liên quan trong cây thư mục nguồn khi chạy một tệp đầu vào. Vì vậy nhận định “launcher hiện nay tuyệt đối chỉ chạy được một tệp Java” là không chính xác. Dù vậy, bài này dùng **một tệp** để giữ quá trình học và tiện ích đơn giản, tương thích Java 11.
-- **Java 25 — JEP 512 (chính thức):** hỗ trợ compact source files và instance main methods, cho phép các chương trình rất nhỏ có cú pháp điểm vào gọn hơn. Đây là khả năng bổ sung của JDK hiện đại. Cú pháp lớp thường và `public static void main(String[] args)` trong hai ví dụ vẫn hợp lệ và không cần chuyển đổi.
+- **Java 22 — JEP 458 (finalized):** the launcher can locate and compile related source files in a source directory tree when running an entry file. Therefore, claiming "modern Java launchers can strictly run only a single Java file" is inaccurate. Even so, this lesson uses **one file** to keep learning and utilities simple and Java 11-compatible.
+- **Java 25 — JEP 512 (finalized):** supports compact source files and instance main methods, allowing very small programs to use a shorter entry-point syntax. This is an additional capability of modern JDKs. The regular class syntax and `public static void main(String[] args)` in both examples remain valid and need no conversion.
 
-Các mở rộng của Java 22/25 không khiến cách dùng từ Java 11 trở thành “legacy” cần bỏ. Khi triển khai đa phiên bản, chọn cú pháp và API theo JDK **thấp nhất cần hỗ trợ**; tránh vô tình sao chép ví dụ chỉ chạy trên Java 25 vào dự án phải chạy Java 11.
+The extensions in Java 22/25 do not render the Java 11 style obsolete. When targeting multiple versions, choose syntax and APIs for the **lowest JDK you must support**; avoid accidentally copying Java 25-only examples into projects that must run on Java 11.
 
-## 7. Phân biệt các công cụ khi học và làm việc
+## 7. Choosing the Right Tool for Learning and Work
 
-| Nhu cầu | Công cụ hợp lý | Vì sao |
+| Need | Appropriate Tool | Why |
 | --- | --- | --- |
-| Thử một biểu thức hay vài câu lệnh tương tác | `jshell` | Có REPL, không cần tạo tệp nguồn đầy đủ |
-| Chạy nhanh tiện ích nhỏ có `main`, tham số và file I/O | `java Tool.java ...` | Một lệnh để biên dịch và chạy từ nguồn |
-| Muốn kiểm soát biên dịch và lấy `.class`/artifact | `javac` rồi `java` | Các giai đoạn rõ ràng |
-| Ứng dụng có kiểm thử, dependencies, đóng gói hoặc CI | Gradle/Maven + JDK | Tổ chức và tái tạo build dễ hơn |
+| Try an expression or a few interactive statements | `jshell` | Interactive REPL without creating a full source file |
+| Quickly run a small utility with `main`, arguments, and file I/O | `java Tool.java ...` | Single command to compile and run from source |
+| Control compilation and emit `.class`/artifacts | `javac` then `java` | Distinct compilation and execution stages |
+| Applications with tests, dependencies, packaging, or CI | Gradle/Maven + JDK | Easier organization and reproducible builds |
 
-Không có một công cụ nào luôn tốt hơn: hãy chọn theo quy mô và nhu cầu có thể tái lập.
+No single tool is always better: choose based on scale and reproducibility needs.
 
-## 8. Lỗi thường gặp và cách sửa
+## 8. Common Errors and Fixes
 
-1. **Gõ `java LineViewer` khi chưa biên dịch.** Đây là cách chạy một lớp đã biên dịch; để chạy nguồn hãy dùng `java LineViewer.java`.
-2. **Chạy trên môi trường không có JDK phù hợp.** Kiểm tra `java -version` và JDK của terminal/IDE. Source-file mode cần công cụ biên dịch của JDK.
-3. **Đặt tùy chọn JVM sau tên tệp.** Launcher chuyển phần sau `LineViewer.java` cho ứng dụng; hãy đưa tùy chọn JVM lên trước.
-4. **Quên kiểm tra `args`.** Truy cập `args[0]` khi không truyền gì sẽ gây `ArrayIndexOutOfBoundsException`; ví dụ đã kiểm tra đầu vào trước.
-5. **Bỏ qua việc đóng stream/reader.** Dùng `try-with-resources` để tránh giữ file handle sau khi hoàn thành hoặc gặp lỗi.
-6. **Cho rằng mọi tệp văn bản đều UTF-8.** Tiện ích này **quy định UTF-8**. Nếu nguồn dùng charset khác, cần chọn và công bố charset thích hợp; không lặng lẽ giả định dữ liệu đầu vào luôn giống nhau.
-7. **Dùng source-file mode để thay build cho chương trình lớn.** Launcher tiện cho việc nhỏ, nhưng không tự quản lý test, version dependency, packaging hay quy trình release.
-8. **Nhầm Java 11 với giới hạn của Java 22/25.** Tính năng đã được mở rộng; khi viết tài liệu, nêu rõ phiên bản phát hành tính năng thay vì khẳng định các giới hạn cũ còn đúng với mọi JDK.
-9. **Tin tuyệt đối vào một lần chạy thử.** Một input thành công chỉ chứng minh trường hợp đã thử; thêm input lỗi, biên, file rỗng, file dài và kiểm thử tự động khi mã quan trọng.
+1. **Typing `java LineViewer` without compiling.** That runs a compiled class; to run source directly, use `java LineViewer.java`.
+2. **Running in an environment without an appropriate JDK.** Check `java -version` and the terminal/IDE JDK. Source-file mode requires the JDK compiler tools.
+3. **Placing JVM options after the file name.** The launcher passes everything after `LineViewer.java` to the application; move JVM options before it.
+4. **Forgetting to check `args`.** Accessing `args[0]` when nothing is passed causes `ArrayIndexOutOfBoundsException`; the example validates inputs first.
+5. **Omitting stream/reader closing.** Use `try-with-resources` to avoid leaking file handles on completion or error.
+6. **Assuming every text file is UTF-8.** This utility **mandates UTF-8**. If inputs use another charset, choose and document the right charset; do not silently assume all inputs match.
+7. **Using source-file mode as a build substitute for large programs.** The launcher is convenient for small tasks, but does not manage tests, dependency versions, packaging, or release pipelines.
+8. **Confusing Java 11 limits with Java 22/25.** The feature has been extended; when writing documentation, state the release version of each capability rather than claiming old constraints apply to all JDKs.
+9. **Trusting a single test run unconditionally.** One passing input only proves that single case; add invalid inputs, boundary cases, empty files, long files, and automated tests when code matters.
 
-## 9. Bài thực hành để tự xác minh
+## 9. Practice Exercises for Self-Verification
 
-Sau khi chạy được hai chương trình mẫu:
+After running both sample programs:
 
-1. Tạo `empty.txt` rỗng và dự đoán kết quả `java LineViewer.java empty.txt --nonblank`. Kết quả mong đợi: chỉ có `Shown: 0`.
-2. Thêm một dòng chỉ có dấu cách vào `notes.txt`, chạy có/không có `--nonblank` và quan sát số dòng gốc được giữ ra sao.
-3. Đổi đường dẫn đầu vào thành tệp không tồn tại; kiểm tra stderr và mã kết thúc bằng lệnh phù hợp với shell (PowerShell: `$LASTEXITCODE`; bash/zsh: `echo $?`).
-4. Thay giả định trong `ApiProbe` bằng một điều kiện cố ý sai để thấy `AssertionError`, rồi sửa lại.
-5. Tách phần xử lý dòng ra một phương thức riêng trong cùng `LineViewer.java` mà không cần tạo dự án build.
+1. Create an empty `empty.txt` and predict the output of `java LineViewer.java empty.txt --nonblank`. Expected output: only `Shown: 0`.
+2. Add a line containing only spaces to `notes.txt`, run with and without `--nonblank`, and observe how original line numbers are preserved.
+3. Change the input path to a nonexistent file; check stderr and the exit code using your shell's command (PowerShell: `$LASTEXITCODE`; bash/zsh: `echo $?`).
+4. Replace an assumption in `ApiProbe` with an intentionally false condition to observe `AssertionError`, then fix it back.
+5. Extract the line-processing logic into a separate method inside the same `LineViewer.java` without creating a build project.
 
-**Tiêu chí hoàn thành:** bạn có thể giải thích nguồn nào được biên dịch, đối số nào đi vào `args`, vì sao tài nguyên được đóng, stdout/stderr khác nhau ở đâu và khi nào công cụ nhỏ cần nâng cấp thành dự án.
+**Completion criteria:** you can explain which source is compiled, which arguments go into `args`, why resources are closed, how stdout and stderr differ, and when a small tool should graduate into a structured project.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [OpenJDK JEP 330 — Launch Single-File Source-Code Programs](https://openjdk.org/jeps/330): cơ sở tính năng Java 11.
-- [Dev.java — Launching Simple Source-Code Programs](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/): chạy chương trình nguồn, tham số, thư viện và mở rộng nhiều tệp.
-- [Oracle Java 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): cú pháp launcher và source-file mode hiện đại.
-- [OpenJDK JEP 458 — Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458): mở rộng trong Java 22.
-- [OpenJDK JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): điểm vào và kiểu tệp nguồn rút gọn trong Java 25.
+- [OpenJDK JEP 330 — Launch Single-File Source-Code Programs](https://openjdk.org/jeps/330): foundation of the Java 11 feature.
+- [Dev.java — Launching Simple Source-Code Programs](https://dev.java/learn/first-steps/first-java-code/launch-simple-source-code-programs/): running source programs, arguments, libraries, and multi-file extensions.
+- [Oracle Java 25 — The java Command](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html): launcher syntax and modern source-file mode.
+- [OpenJDK JEP 458 — Launch Multi-File Source-Code Programs](https://openjdk.org/jeps/458): extension introduced in Java 22.
+- [OpenJDK JEP 512 — Compact Source Files and Instance Main Methods](https://openjdk.org/jeps/512): simplified source files and entry points in Java 25.

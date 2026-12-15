@@ -1,125 +1,125 @@
-# Java 11+ — Ứng dụng Byte Stream trong kiểm thử, adapter và xử lý dữ liệu tùy chọn
+# Java 11+ — Applying Byte Streams in Testing, Adapters, and Optional Data Handling
 
-## 1. Bối cảnh: byte stream và tình huống cần “nguồn rỗng” hoặc “đích bỏ qua”
+## 1. Context: Byte Streams and Cases Requiring an "Empty Source" or "Discard Sink"
 
-Java dùng `InputStream` để đọc **byte** từ một nguồn, và `OutputStream` để ghi **byte** đến một đích. API làm việc với byte, không tự biết dữ liệu đó là văn bản UTF-8, ảnh, tệp nén hay dữ liệu nhị phân.
+Java uses `InputStream` to read **bytes** from a source, and `OutputStream` to write **bytes** to a destination. The APIs operate on bytes without inherently knowing whether the data is UTF-8 text, images, compressed archives, or binary payloads.
 
-Trong ứng dụng thực tế có ba tình huống phổ biến:
+In real-world applications, three situations are common:
 
-- **Kiểm thử:** cần cấp dữ liệu vào một hàm hoặc quan sát byte mà hàm tạo ra, không phụ thuộc tệp, mạng hay dịch vụ ngoài.
-- **Adapter:** thành phần xử lý cần một `InputStream`/`OutputStream` không `null`, nhưng một số cấu hình có thể không cung cấp nguồn hoặc không cần lưu đầu ra.
-- **Dữ liệu tùy chọn:** vắng dữ liệu **được đặc tả là hợp lệ** và có thể được diễn giải thành luồng 0 byte; hoặc đầu ra được chủ ý vô hiệu hóa và có thể bỏ qua.
+- **Testing:** supplying data into a function or observing the bytes it produces without relying on files, networks, or external services.
+- **Adapters:** a processing component expects a non-`null` `InputStream`/`OutputStream`, yet some configurations may provide no source or need no output saved.
+- **Optional data:** missing data **is specified as valid** and can be interpreted as a 0-byte stream; or output is intentionally disabled and can be discarded.
 
-Từ **Java 11**, hai phương thức trong JDK giải quyết trực tiếp hai trường hợp sau:
+Since **Java 11**, two methods in the JDK directly address the latter two cases:
 
 ```java
 InputStream empty = InputStream.nullInputStream();
 OutputStream discard = OutputStream.nullOutputStream();
 ```
 
-Tên chứa từ “null” nhưng cả hai lệnh đều trả về **đối tượng stream thật**, không phải tham chiếu Java `null`. Chúng vẫn có hợp đồng về đọc/ghi, trạng thái mở/đóng và ngoại lệ. Các phương thức này tiếp tục có trong Java hiện đại.
+Their names contain "null", yet both calls return **real stream objects**, not Java `null` references. They still have contracts for reading/writing, open/closed state, and exceptions. These methods continue to exist in modern Java.
 
-## 2. Phân biệt hai loại no-op stream
+## 2. Distinguishing the Two No-Op Stream Types
 
-| API | Hành vi khi đang mở | Ứng dụng đúng |
+| API | Behavior while open | Proper use case |
 | --- | --- | --- |
-| `InputStream.nullInputStream()` | Nguồn không có byte; `read()` trả `-1` (EOF), `readAllBytes()` trả mảng byte rỗng, `transferTo(out)` trả `0`. | Nguồn mặc định cho trường hợp “không có dữ liệu đầu vào”. |
-| `OutputStream.nullOutputStream()` | Các lệnh `write(...)` nhận byte nhưng **bỏ toàn bộ**, không lưu vào đĩa hoặc bộ nhớ đích; `flush()` không làm gì. | Đích mặc định khi tác vụ được chủ ý chạy ở chế độ bỏ kết quả. |
+| `InputStream.nullInputStream()` | Source with no bytes; `read()` returns `-1` (EOF), `readAllBytes()` returns empty byte array, `transferTo(out)` returns `0`. | Default source for "no input data". |
+| `OutputStream.nullOutputStream()` | `write(...)` calls accept bytes and **discard all of them**, saving nothing to disk or destination memory; `flush()` does nothing. | Default sink when a task intentionally runs in discard-output mode. |
 
-Mỗi lần gọi phương thức factory tạo **stream mới** và ban đầu đang mở. `close()` có thể được gọi nhiều lần; với null input, các thao tác đọc sau khi đóng ném `IOException`; với null output, các thao tác ghi sau khi đóng cũng ném `IOException`. Không dùng lại một stream đã đóng như thể nó là nguồn/đích bất biến.
+Each call to the factory method creates a **new stream** that is initially open. `close()` can be called multiple times; for null input, read operations after closing throw `IOException`; for null output, write operations after closing also throw `IOException`. Never reuse a closed stream as if it were an immutable source/sink.
 
-Ví dụ nhỏ (cần `java.io.*` và xử lý `IOException`):
+Small example (requires `java.io.*` and `IOException` handling):
 
 ```java
 try (InputStream input = InputStream.nullInputStream()) {
-    System.out.println(input.read());           // -1: không còn byte
+    System.out.println(input.read());           // -1: no bytes remaining
     System.out.println(input.readAllBytes().length); // 0
 }
 
 try (OutputStream output = OutputStream.nullOutputStream()) {
-    output.write(new byte[] {10, 20, 30});  // ghi thành công, 3 byte bị bỏ
+    output.write(new byte[] {10, 20, 30});  // write succeeds, 3 bytes discarded
 }
 ```
 
-Chú ý: `read(new byte[0])` trả `0` vì bộ đệm yêu cầu độ dài 0; đừng diễn giải mệnh đề “đọc trên luồng rỗng trả EOF” thành “mọi lệnh `read` đều phải trả `-1`” khi yêu cầu đọc 0 byte.
+Note: `read(new byte[0])` returns `0` because the requested buffer length is 0; do not interpret "reading on an empty stream returns EOF" as "every `read` call must return `-1`" when requesting 0 bytes.
 
-**Không dùng `available() == 0` làm dấu hiệu chắc chắn hết dữ liệu** đối với một `InputStream` bất kỳ: nhiều nguồn có thể chưa có byte sẵn để đọc ngay nhưng vẫn còn dữ liệu về sau. `InputStream.nullInputStream()` thì thực sự EOF ngay từ đầu theo hợp đồng của chính factory đó.
+**Never use `available() == 0` as guaranteed proof that data is exhausted** for an arbitrary `InputStream`: many sources may have no bytes immediately ready to read yet still produce data later. `InputStream.nullInputStream()` is genuinely at EOF from the start per that factory's own contract.
 
-## 3. Kiểm thử byte stream: rỗng, ghi nhận byte và bỏ qua byte
+## 3. Testing Byte Streams: Empty, Capturing Bytes, and Discarding Bytes
 
-Trong test, nên chọn stream theo thứ cần khẳng định:
+In tests, choose the stream based on what you need to assert:
 
-| Câu hỏi kiểm thử | Công cụ phù hợp | Điều có thể xác minh |
+| Test question | Appropriate tool | What can be verified |
 | --- | --- | --- |
-| Hàm hoạt động ra sao khi **không có byte đầu vào**? | `InputStream.nullInputStream()` | Kết thúc ở EOF, không phát sinh bản ghi/byte đầu ra. |
-| Hàm xử lý **đúng nội dung đầu vào xác định trước**? | `ByteArrayInputStream(expectedBytes)` | Truyền các byte có thể lặp lại, không cần tệp hay mạng. |
-| Hàm tạo ra **đúng byte theo đúng thứ tự**? | `ByteArrayOutputStream` | Đọc `toByteArray()` và so sánh byte thực tế với byte mong đợi. |
-| Muốn chạy nhánh xử lý byte nhưng **không giữ kết quả**? | `OutputStream.nullOutputStream()` | Đảm bảo code xử lý và gửi dữ liệu đến sink có thể chạy; không thể kiểm tra dữ liệu sink đã lưu. |
+| How does the function behave with **no input bytes**? | `InputStream.nullInputStream()` | Terminates at EOF, produces no output records/bytes. |
+| Does the function handle **predetermined input content**? | `ByteArrayInputStream(expectedBytes)` | Feeds repeatable bytes without needing files or networks. |
+| Does the function produce the **right bytes in the right order**? | `ByteArrayOutputStream` | Read `toByteArray()` and compare actual bytes against expected bytes. |
+| Want to run byte-processing branch **without retaining output**? | `OutputStream.nullOutputStream()` | Verifies processing and sink-writing code runs; cannot inspect saved sink data. |
 
-`ByteArrayInputStream` và `ByteArrayOutputStream` là những công cụ vẫn phù hợp cho kiểm thử hiện nay: chạy trong bộ nhớ, dễ tái tạo dữ liệu và không cần thiết lập hệ thống bên ngoài. `nullOutputStream()` **không thay thế** `ByteArrayOutputStream` trong test cần kiểm chứng nội dung: toàn bộ byte được gửi đến null output đã bị bỏ.
+`ByteArrayInputStream` and `ByteArrayOutputStream` remain suitable tools for testing today: they run in memory, are easy to reproduce, and require no external system setup. `nullOutputStream()` **does not replace** `ByteArrayOutputStream` in tests needing content verification: all bytes sent to null output are dropped.
 
-Với API `InputStream.transferTo(OutputStream)`, giá trị trả về là **số byte được chuyển từ nguồn sang đích**, kể cả khi đích là `nullOutputStream()`. Ví dụ:
+With `InputStream.transferTo(OutputStream)`, the return value is the **number of bytes transferred from source to destination**, even when the destination is `nullOutputStream()`. For example:
 
 ```java
 byte[] data = "HELLO".getBytes(StandardCharsets.UTF_8);
 
 try (InputStream src = new ByteArrayInputStream(data);
      OutputStream dst = OutputStream.nullOutputStream()) {
-    long count = src.transferTo(dst); // 5 byte đã được chuyển cho sink
-    // Không có tệp hoặc buffer đầu ra nào chứa "HELLO" ở đây.
+    long count = src.transferTo(dst); // 5 bytes transferred to sink
+    // No file or output buffer contains "HELLO" here.
 }
 ```
 
-Vì vậy `count == 5` **không chứng minh dữ liệu đã được lưu** hoặc truyền đến hệ thống bên ngoài. Trong test khẳng định nội dung, hãy so sánh `ByteArrayOutputStream.toByteArray()`. Trong test hiệu năng, null output chỉ loại trừ chi phí lưu đầu ra, không mô phỏng trung thực độ trễ tệp hay mạng.
+Therefore `count == 5` **does not prove data was saved** or transmitted to an external system. In tests asserting content, compare `ByteArrayOutputStream.toByteArray()`. In performance tests, null output only eliminates output storage cost without faithfully simulating file or network latency.
 
-## 4. Adapter: thay thế luồng tùy chọn bằng một stream hợp lệ
+## 4. Adapters: Replacing an Optional Stream with a Valid Stream
 
-Giả sử tầng xử lý có hợp đồng:
+Suppose the processing layer has the contract:
 
 ```java
 long process(InputStream source, OutputStream destination) throws IOException
 ```
 
-Tầng đó luôn yêu cầu hai tham số **không null**. Trong khi đó, tầng tích hợp có thể tìm được hoặc không tìm được một nguồn byte.
+That layer always requires two **non-null** arguments. Meanwhile, the integration layer may or may not find a byte source.
 
-Khi hợp đồng nghiệp vụ quy định **“không có nguồn” tương đương “nguồn rỗng”**, adapter có thể chọn:
+When business rules specify **"no source" is equivalent to "empty source"**, the adapter can choose:
 
 ```java
-// Giả sử mayHaveInput là Optional<InputStream>.
+// Suppose mayHaveInput is Optional<InputStream>.
 InputStream source = mayHaveInput.orElseGet(InputStream::nullInputStream);
 ```
 
-Sử dụng `orElseGet` cho phép tạo stream dự phòng **chỉ khi Optional rỗng**. `orElse(InputStream.nullInputStream())` cũng cho kết quả đúng trong ví dụ đơn giản nhưng sẽ gọi factory tạo stream không dùng đến ngay cả khi đã có dữ liệu. Với tài nguyên thực tế, việc tạo dự phòng sớm có thể gây tác dụng phụ không cần thiết.
+Using `orElseGet` creates the fallback stream **only when the Optional is empty**. `orElse(InputStream.nullInputStream())` yields the same result in simple cases yet invokes the factory to create an unused stream even when data is present. With real resources, eager fallback creation can cause unnecessary side effects.
 
-Không nên biến mọi dữ liệu vắng mặt thành chuỗi byte rỗng. Các trạng thái sau có ý nghĩa khác nhau:
+Not every absence of data should become a 0-byte sequence. These states have different meanings:
 
-- **Nguồn tùy chọn vắng mặt:** là kết quả hợp lệ nếu API quy định vậy; có thể dùng `nullInputStream()`.
-- **Nguồn được cung cấp nhưng tệp thực tế có 0 byte:** cũng có thể trả EOF ngay, nhưng trạng thái *có nguồn* vẫn khác *vắng nguồn* về nghiệp vụ.
-- **Nguồn bắt buộc bị thiếu, lỗi mở tệp, lỗi mạng hoặc lỗi quyền truy cập:** phải báo lỗi tương ứng; không được âm thầm thay bằng `nullInputStream()` vì sẽ che giấu lỗi.
-- **Không có đầu ra vì tính năng được chủ ý vô hiệu hóa:** có thể chọn `nullOutputStream()`, nhưng không được dùng để nuốt lỗi từ đầu ra bắt buộc.
+- **Absent optional source:** a valid state if the API specifies it; `nullInputStream()` can be used.
+- **Provided source where the actual file has 0 bytes:** also hits EOF immediately, yet *source present* still differs from *source absent* in business semantics.
+- **Missing required source, file-open failure, network error, or permission error:** must report the corresponding error; never silently replace with `nullInputStream()`, which hides failures.
+- **No output because a feature is intentionally disabled:** `nullOutputStream()` may be chosen, yet must never be used to swallow errors from mandatory output.
 
-Nếu cần phân biệt “không được gửi dữ liệu” với “đã gửi một payload rỗng”, hãy **giữ riêng thông tin presence** (ví dụ `Optional` hoặc cờ nghiệp vụ). Sau khi cả hai đã biến thành cùng một stream 0 byte, code xử lý thuần byte không thể tự khôi phục ý nghĩa đó.
+If you need to distinguish "no data sent" from "an empty payload was sent", **keep presence info separate** (e.g., `Optional` or a business flag). Once both collapse into the same 0-byte stream, pure byte-processing code cannot recover that distinction.
 
-## 5. Quyền sở hữu stream và tác dụng của `transferTo`
+## 5. Stream Ownership and the Effect of `transferTo`
 
-Các stream là tài nguyên có vòng đời, nhất là khi bọc tệp, socket hay kết nối từ nơi khác. `InputStream.transferTo(out)` **không tự đóng** nguồn hay đích; chính người thiết kế API phải định rõ ai đóng.
+Streams are lifecycle resources, especially when wrapping files, sockets, or external connections. `InputStream.transferTo(out)` **closes neither source nor destination**; the API designer must specify who closes them.
 
-Có hai hợp đồng hợp lệ, tùy ứng dụng:
+There are two valid contracts, depending on the application:
 
-1. **Adapter nhận quyền sở hữu nguồn:** adapter có thể dùng `try (InputStream in = ...)`, đóng nguồn sau khi chuyển dữ liệu, kể cả khi có lỗi. Đích vẫn do caller quản lý.
-2. **Caller giữ quyền sở hữu nguồn:** adapter chỉ sử dụng stream và **không đóng nó**; caller đóng ở ranh giới ngoài. Không nên áp dụng `try-with-resources` bên trong adapter nếu caller còn cần dùng stream đó.
+1. **Adapter takes ownership of the source:** the adapter may use `try (InputStream in = ...)`, closing the source after transferring data, even on failure. The destination remains caller-managed.
+2. **Caller retains ownership of the source:** the adapter merely uses the stream and **does not close it**; the caller closes it at an outer boundary. Do not use `try-with-resources` inside the adapter if the caller still needs that stream.
 
-Ví dụ ở mục 7 chọn hợp đồng thứ nhất và đặt tên `forwardOwned` để thể hiện rõ. Dù dùng `nullInputStream()` thì nên đối xử với stream như tài nguyên có vòng đời. Đừng giữ một singleton `nullInputStream()` đã bị đóng để chia sẻ cho nhiều lời gọi.
+The example in section 7 picks the first contract and names it `forwardOwned` to make it explicit. Even when using `nullInputStream()`, treat streams as lifecycle resources. Never store a closed `nullInputStream()` singleton to share across multiple calls.
 
-Nếu xảy ra `IOException` giữa chừng khi chuyển dữ liệu, một phần byte có thể đã tới đích. Việc bắt ngoại lệ rồi chuyển sang null stream giữa tác vụ sẽ làm kết quả không nhất quán. Hãy báo lỗi và đóng tài nguyên theo hợp đồng của ứng dụng.
+If an `IOException` occurs mid-transfer, partial bytes may have reached the destination. Catching the exception and switching to a null stream mid-task leaves inconsistent results. Report the error and close resources according to the application's contract.
 
-## 6. Tùy chọn đầu ra: khi nào dùng `nullOutputStream()`
+## 6. Optional Output: When to Use `nullOutputStream()`
 
-Khi một luồng xử lý luôn ghi byte nhưng việc **lưu đầu ra** là tùy chọn (ví dụ xuất bản debug được bật/tắt), tầng cấu hình có thể cấp một đích thực hoặc đích bỏ dữ liệu:
+When a processing pipeline always writes bytes while **saving the output** is optional (e.g., toggled debug export), the configuration layer can supply either a real destination or a discard sink:
 
 ```java
-// Minh họa trong phương thức có throws IOException.
-// enabled và targetPath được xác định từ cấu hình ứng dụng.
+// Illustrative snippet in a method with throws IOException.
+// enabled and targetPath are determined from application configuration.
 try (OutputStream destination = enabled
         ? Files.newOutputStream(targetPath)
         : OutputStream.nullOutputStream()) {
@@ -127,15 +127,15 @@ try (OutputStream destination = enabled
 }
 ```
 
-Đoạn trên yêu cầu import `java.io.InputStream`, `java.io.OutputStream`, `java.io.IOException` và `java.nio.file.Files`. `input` là nguồn được quản lý riêng, không bị đóng bởi `transferTo`. Khi `enabled == false`, không mở `targetPath` và byte đầu ra sẽ bị bỏ theo chủ ý; khi `enabled == true`, lỗi mở/ghi tệp vẫn được báo.
+This snippet requires importing `java.io.InputStream`, `java.io.OutputStream`, `java.io.IOException`, and `java.nio.file.Files`. `input` is a separately managed source, not closed by `transferTo`. When `enabled == false`, `targetPath` is not opened and output bytes are intentionally discarded; when `enabled == true`, file-open/write errors are still reported.
 
-Hãy đặt tên cấu hình và phương thức rõ ý định (ví dụ `discardOutput` hoặc `outputEnabled`) thay vì đặt mặc định “ghi đi đâu đó” rồi âm thầm bỏ dữ liệu. `nullOutputStream()` phù hợp với debug tùy chọn, đo đường đi của xử lý hoặc chạy dry run mà đặc tả cho phép không lưu; không phù hợp với lưu bản ghi giao dịch, ghi audit bắt buộc hay kết quả cần bảo toàn.
+Choose config and method names that state intent clearly (e.g., `discardOutput` or `outputEnabled`) rather than defaulting to "write somewhere" and silently dropping data. `nullOutputStream()` fits optional debugging, exercising processing paths, or dry runs where specs allow not saving; it is unsuitable for saving transaction records, mandatory audit logs, or results that must be preserved.
 
-**Không phụ thuộc vào `flush()` để biết dữ liệu đã lưu:** đối với `nullOutputStream()`, `flush()` đơn giản là no-op. Chỉ kiểm chứng việc xuất dữ liệu thực bằng một đích có thể quan sát và bằng điều kiện thành công do API đích cung cấp.
+**Do not rely on `flush()` to verify data was saved:** for `nullOutputStream()`, `flush()` is simply a no-op. Verify actual data export only with an observable destination and success conditions provided by the destination API.
 
-## 7. Ví dụ Java 11+ hoàn chỉnh: kiểm thử, adapter, nguồn vắng và đích bỏ dữ liệu
+## 7. Complete Java 11+ Example: Testing, Adapter, Absent Source, and Discard Sink
 
-Lưu chính xác vào tệp **`ByteStreamOptionalDemo.java`**. Ví dụ không mở tệp/mạng, dùng dữ liệu xác định trước và in stdout ổn định:
+Save as the exact file **`ByteStreamOptionalDemo.java`**. The example opens no files or network connections, uses deterministic data, and prints stable stdout:
 
 ```java
 import java.io.ByteArrayInputStream;
@@ -208,14 +208,14 @@ public final class ByteStreamOptionalDemo {
 }
 ```
 
-Biên dịch và chạy trên **JDK 11 trở lên**:
+Compile and run on **JDK 11 or later**:
 
 ```bash
 javac -encoding UTF-8 --release 11 ByteStreamOptionalDemo.java
 java ByteStreamOptionalDemo
 ```
 
-Kết quả chuẩn:
+Standard output:
 
 ```text
 present-count=5
@@ -229,23 +229,23 @@ closed-input=IOException
 closed-output=IOException
 ```
 
-Giải thích từng nhóm:
+Explanation of each group:
 
-- `present-count=5` và `present-data=HELLO`: dữ liệu có mặt đi qua adapter; `ByteArrayOutputStream` giữ lại chính xác năm byte để kiểm tra.
-- `absent-count=0` và `absent-size=0`: `Optional.empty()` được chuyển thành stream rỗng; không ghi byte nào, không cần kiểm tra `null` trong bộ xử lý byte.
-- `discard-count=5`: nguồn có năm byte, `transferTo` vẫn đếm năm byte đã chuyển cho null sink, dù đích **không lưu** chúng.
-- `empty-first-read=-1` và `empty-all-bytes=0`: stream rỗng phát EOF và mảng byte rỗng.
-- `closed-input=IOException` và `closed-output=IOException`: stream kiểu no-op vẫn tuân thủ vòng đời; đọc/ghi sau khi đóng là lỗi.
+- `present-count=5` and `present-data=HELLO`: present data flows through the adapter; `ByteArrayOutputStream` retains the exact five bytes for verification.
+- `absent-count=0` and `absent-size=0`: `Optional.empty()` converts to an empty stream; zero bytes are written, with no `null` checks needed inside the byte processor.
+- `discard-count=5`: source has five bytes, `transferTo` still counts five bytes transferred to the null sink, even though the destination **stores none of them**.
+- `empty-first-read=-1` and `empty-all-bytes=0`: empty stream yields EOF and an empty byte array.
+- `closed-input=IOException` and `closed-output=IOException`: no-op streams still obey lifecycle rules; reading/writing after closing is an error.
 
-Ví dụ chỉ chuyển **byte**. Việc dùng `StandardCharsets.UTF_8` nhằm tạo dữ liệu byte từ `"HELLO"` và giải mã byte đã ghi để in kết quả kiểm thử; bản thân `InputStream`/`OutputStream` không tự gắn encoding.
+The example transfers only **bytes**. `StandardCharsets.UTF_8` is used solely to build byte data from `"HELLO"` and decode written bytes for test printing; `InputStream`/`OutputStream` themselves attach no encoding.
 
-## 8. Bổ sung phép khẳng định thực tế cho unit test
+## 8. Adding Practical Assertions for Unit Tests
 
-Khi viết bài kiểm thử tự động, so sánh **dữ liệu thực**, không chỉ nhìn stdout:
+When writing automated tests, compare **actual data**, not just stdout:
 
 ```java
-// Đoạn kiểm tra nằm trong phương thức test có throws IOException;
-// class ByteStreamOptionalDemo phải truy cập được từ test cùng package.
+// Test snippet inside a test method with throws IOException;
+// ByteStreamOptionalDemo class must be accessible from the test in the same package.
 byte[] expected = {1, 2, 3, (byte) 255};
 
 ByteArrayOutputStream result = new ByteArrayOutputStream();
@@ -266,58 +266,58 @@ if (emptyCount != 0 || emptyResult.size() != 0) {
 }
 ```
 
-Đây là đoạn minh họa nằm trong method test, nên cần import `java.io.*` và `java.util.Optional` theo ngữ cảnh. Nếu dùng JUnit, có thể thay `if/throw AssertionError` bằng assertion tương đương; cách kiểm tra dữ liệu không phụ thuộc framework. Sử dụng cả **số byte** và **nội dung byte** vì đếm đúng byte chưa chắc đã giữ đúng thứ tự hoặc giá trị.
+This is an illustrative snippet inside a test method, so import `java.io.*` and `java.util.Optional` as needed. When using JUnit, replace `if/throw AssertionError` with equivalent assertions; data verification is framework-independent. Check both **byte count** and **byte content** because a matching count alone does not guarantee order or values.
 
-Với adapter có quản lý tài nguyên, cũng nên kiểm thử phương thức có đóng stream đầu vào khi thành công hoặc thất bại hay không, bằng một stream test ghi nhận việc `close()` được gọi. Khi kiểm thử lỗi đọc/ghi, dùng fake stream ném `IOException` và xác nhận lỗi **được truyền ra**, thay vì bị thay bằng EOF hoặc null sink.
+For adapters managing resources, also test whether the method closes the input stream on both success and failure, using a test stream that records whether `close()` was invoked. When testing read/write errors, use a fake stream throwing `IOException` and assert the error **propagates**, rather than being replaced by EOF or a null sink.
 
-## 9. Dữ liệu tùy chọn: tránh lẫn “vắng”, “rỗng” và “lỗi”
+## 9. Optional Data: Avoid Confusing "Absent", "Empty", and "Error"
 
-Ví dụ một tích hợp có thể trả `Optional<InputStream>` nếu nguồn không bắt buộc:
+For example, an integration layer may return `Optional<InputStream>` when a source is optional:
 
 ```java
-// Đoạn minh họa nằm trong phương thức có throws IOException.
-// path là Path đã được xác định, enabled là cấu hình rõ ràng.
+// Illustrative snippet inside a method with throws IOException.
+// path is a resolved Path, enabled is an explicit configuration flag.
 Optional<InputStream> maybeSource = enabled
         ? Optional.of(Files.newInputStream(path))
         : Optional.empty();
 ```
 
-Nếu `enabled` là `true` mà tệp không mở được, `Files.newInputStream(path)` sẽ báo `IOException`. Đây là điều đúng: một nguồn **được yêu cầu** nhưng không truy cập được là **lỗi**, không phải “vắng theo thiết kế”. Khi `enabled` là `false` thì không mở tệp và có thể truyền `Optional.empty()` cho adapter áp dụng chính sách rỗng. Stream được mở khi `enabled` là `true` cần được đóng một lần bởi bên sở hữu.
+If `enabled` is `true` and the file cannot be opened, `Files.newInputStream(path)` throws `IOException`. That is right: a **requested** source that is inaccessible is an **error**, not "absent by design". When `enabled` is `false`, the file is not opened and `Optional.empty()` can be passed to an adapter applying the empty-stream policy. A stream opened when `enabled` is `true` must be closed once by its owner.
 
-Trong thiết kế API mới, không phải lúc nào cũng cần truyền `Optional<InputStream>` làm tham số. Nếu caller có thể chọn trực tiếp nguồn rỗng và API chỉ làm việc với `InputStream`, bạn có thể để adapter xử lý `Optional` ở **ranh giới**, rồi truyền một stream không null vào phần lõi. Điều này giữ phần xử lý byte đơn giản. Nếu cần mở nguồn lại nhiều lần, hãy biểu diễn **nhà cung cấp tạo stream mới** (ví dụ `Supplier<InputStream>` hoặc interface factory có `throws IOException`) thay vì tái sử dụng một `InputStream` đã đọc hết/đã đóng.
+In new API designs, you do not always have to pass `Optional<InputStream>` as a parameter. If the caller can select an empty source directly and the API works strictly with `InputStream`, let the adapter handle `Optional` at the **boundary** and pass a non-null stream into the core. That keeps byte processing simple. If a source must be opened multiple times, model a **provider creating new streams** (such as `Supplier<InputStream>` or a factory interface with `throws IOException`) instead of reusing a drained/closed `InputStream`.
 
-**Trường hợp không nên biến thành stream rỗng:** đầu vào thiết yếu cho xác thực, dữ liệu cần kiểm toán, request body bắt buộc, tài liệu có mặt nhưng giải mã bị lỗi, hoặc bất kỳ lỗi I/O nào cần báo về caller. Chỉ áp dụng no-op stream khi hợp đồng xác định rõ vắng dữ liệu là kết quả bình thường.
+**Cases that must never be turned into an empty stream:** essential inputs for authentication, auditable data, mandatory request bodies, documents present yet failing to decode, or any I/O error that should be reported to the caller. Apply no-op streams only when the contract explicitly defines missing data as a normal outcome.
 
-## 10. Lỗi thường gặp và cách sửa
+## 10. Common Errors and Fixes
 
-| Lỗi / ngộ nhận | Cách làm đúng |
+| Error / misconception | Right approach |
 | --- | --- |
-| “`nullInputStream()` trả `null`.” | Nó trả đối tượng `InputStream` hợp lệ, có EOF ngay khi mở. |
-| “`nullOutputStream()` lưu dữ liệu nhưng không có tên tệp.” | Nó **bỏ** dữ liệu, không có bộ đệm/tệp đầu ra để truy xuất. |
-| “`transferTo` trả 5 nghĩa là 5 byte đã nằm trong file.” | Số byte đã **chuyển cho output stream**; output có thể cố ý loại bỏ tất cả. |
-| “Dùng null sink để test nội dung mong đợi.” | Dùng `ByteArrayOutputStream`, so sánh `toByteArray()` với byte kỳ vọng. |
-| “`Optional.empty()` và lỗi mở tệp đều là không có dữ liệu.” | Trạng thái tùy chọn vắng hợp lệ phải phân biệt với `IOException`. |
-| “`available() == 0` là EOF với mọi `InputStream`.” | Sai; số byte đọc ngay không chặn không phản ánh chắc chắn EOF. |
-| “`transferTo` tự đóng hai stream.” | Không; bên sở hữu đóng bằng try-with-resources hoặc cơ chế thích hợp. |
-| “No-op stream đã đóng vẫn dùng được vì không có tài nguyên thật.” | Đọc/ghi sau `close()` vẫn ném `IOException` theo hợp đồng. |
-| “`InputStream` tự giải mã UTF-8.” | Byte stream không mang charset; khi chuyển byte sang `String` phải chỉ định charset. |
-| “Dùng `orElse(...)` không có tác dụng phụ.” | Đối số `orElse(...)` được tạo/đánh giá ngay; dùng `orElseGet` khi fallback được tạo theo nhu cầu. |
-| “Tắt output bằng null sink luôn an toàn.” | Chỉ khi bỏ kết quả là hành vi **được cho phép và có chủ đích**. |
-| “Giữ một no-op stream toàn cục cho mọi lần gọi.” | Dùng factory mới để tránh tái sử dụng đối tượng đã đóng; mỗi lời gọi có vòng đời rõ ràng. |
+| "`nullInputStream()` returns `null`." | It returns a valid `InputStream` object, immediately at EOF when open. |
+| "`nullOutputStream()` saves data without a filename." | It **discards** data, with no output buffer or file to retrieve. |
+| "`transferTo` returning 5 means 5 bytes are in the file." | Number of bytes **transferred to the output stream**; the output may intentionally drop all of them. |
+| "Use a null sink to test expected output content." | Use `ByteArrayOutputStream`, comparing `toByteArray()` to expected bytes. |
+| "`Optional.empty()` and file-open error both mean no data." | Valid absent optional state must stay distinct from `IOException`. |
+| "`available() == 0` means EOF for every `InputStream`." | False; non-blocking readable byte count does not reliably indicate EOF. |
+| "`transferTo` closes both streams automatically." | No; the owner closes them with try-with-resources or an appropriate mechanism. |
+| "Closed no-op streams stay usable because they hold no real resource." | Reading/writing after `close()` still throws `IOException` per contract. |
+| "`InputStream` decodes UTF-8 automatically." | Byte streams carry no charset; specify a charset when converting bytes to `String`. |
+| "Using `orElse(...)` has no side effects." | The `orElse(...)` argument is evaluated eagerly; use `orElseGet` when fallback is created on demand. |
+| "Disabling output with a null sink is always safe." | Only when discarding results is **permitted and intentional**. |
+| "Keep one global no-op stream for all calls." | Use the factory anew to avoid reusing a closed object; each call gets a clear lifecycle. |
 
-## 11. Checklist chọn stream trong ba tình huống
+## 11. Stream Selection Checklist Across the Three Scenarios
 
-1. **Kiểm thử dữ liệu có thật:** `ByteArrayInputStream` cấp byte và `ByteArrayOutputStream` nhận byte; so sánh mảng byte cùng số lượng.
-2. **Kiểm thử nhánh thiếu đầu vào hợp lệ:** `InputStream.nullInputStream()` mô phỏng nguồn EOF; xác nhận phần lõi không tạo dữ liệu sai.
-3. **Chạy pipeline nhưng chủ ý bỏ đầu ra:** `OutputStream.nullOutputStream()`; đo/kiểm tra điều khiển, không dùng nó để khẳng định byte đã được lưu.
-4. **Adapter có đầu vào tùy chọn:** chọn nguồn thay thế ở ranh giới với `Optional.orElseGet(InputStream::nullInputStream)`, giữ nguyên lỗi I/O khi input bắt buộc.
-5. **Tài nguyên:** quy định ai đóng nguồn, ai đóng đích; nhớ `transferTo` không tự đóng.
-6. **Ngữ nghĩa nghiệp vụ:** quyết định khi nào “vắng” đồng nghĩa “rỗng” và khi nào cần giữ riêng cờ presence; tuyệt đối tránh nuốt lỗi bằng stream rỗng/đích bỏ qua.
-7. **Đúng dữ liệu byte:** xác định charset nếu cần chuyển sang `String`; các API no-op byte stream không xử lý Unicode thay cho ứng dụng.
+1. **Testing real data:** `ByteArrayInputStream` supplies bytes and `ByteArrayOutputStream` receives bytes; compare byte arrays as well as counts.
+2. **Testing valid missing-input branches:** `InputStream.nullInputStream()` simulates an EOF source; assert the core emits no bogus data.
+3. **Running a pipeline while intentionally discarding output:** `OutputStream.nullOutputStream()`; test/measure control flow, never use it to assert bytes were saved.
+4. **Adapter with optional input:** choose the fallback at the boundary with `Optional.orElseGet(InputStream::nullInputStream)`, preserving `IOException` when input is required.
+5. **Resources:** define who closes source and who closes destination; remember `transferTo` closes neither.
+6. **Business semantics:** decide when "absent" means "empty" and when a separate presence flag is needed; strictly avoid swallowing errors with empty streams/discard sinks.
+7. **Proper byte handling:** specify charset when converting to `String`; no-op byte stream APIs do not handle Unicode on your behalf.
 
-### Tài liệu chính thức
+### Official Documentation
 
-- [Java SE 11 — `InputStream.nullInputStream()` và `InputStream.transferTo`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html)
+- [Java SE 11 — `InputStream.nullInputStream()` and `InputStream.transferTo`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/InputStream.html)
 - [Java SE 11 — `OutputStream.nullOutputStream()`](https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/io/OutputStream.html)
-- [Java SE 26 — `InputStream` (hợp đồng hiện hành)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStream.html)
-- [Java SE 26 — `OutputStream` (hợp đồng hiện hành)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/OutputStream.html)
+- [Java SE 26 — `InputStream` (current contract)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/InputStream.html)
+- [Java SE 26 — `OutputStream` (current contract)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/io/OutputStream.html)

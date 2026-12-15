@@ -1,115 +1,115 @@
-# Thời điểm đánh giá receiver và lỗi khi receiver null trong Java Method Reference
+# Receiver Evaluation Timing and Null-Receiver Errors in Java Method References
 
-## 1. Trọng tâm: tạo method reference không giống gọi phương thức
+## 1. Core Focus: Creating a Method Reference Is Not Calling a Method
 
-Java method reference (`::`) cho phép cung cấp một cách gọi phương thức hoặc constructor làm hành vi phù hợp với **functional interface**. Ví dụ, `Supplier<String>` có một phương thức chức năng `String get()`, nên có thể nhận một method reference đến phương thức instance không có đối số và trả `String`.
+A Java method reference (`::`) lets you supply a method or constructor invocation as behavior matching a **functional interface**. For example, `Supplier<String>` has a single functional method `String get()`, so it can accept a method reference to a zero-argument instance method returning `String`.
 
-Điểm rất quan trọng khi chuyển lambda sang method reference là **thời điểm đánh giá receiver** — đối tượng sẽ nhận lời gọi phương thức instance.
+A critical point when converting a lambda to a method reference is **when the receiver is evaluated** — the object that will receive the instance method invocation.
 
 ~~~java
 Service service = new Service();
 java.util.function.Supplier<String> action = service::read;
 ~~~
 
-Ở đây `service` đứng **bên trái `::` dưới dạng một biểu thức chỉ đến đối tượng cụ thể**. Java đánh giá biểu thức `service` **ngay lúc tạo method reference**, kiểm tra kết quả có `null` hay không, rồi giữ đối tượng nhận được để gọi `read` sau này. Nó **chưa chạy phương thức `read()`** tại thời điểm tạo reference.
+Here `service` appears **to the left of `::` as an expression referring to a concrete object**. Java evaluates the `service` expression **immediately when creating the method reference**, checks whether the result is `null`, and retains the obtained object to call `read` later. It **does not execute `read()` yet** at reference creation time.
 
-Nếu receiver là `null`, **`NullPointerException` được ném ngay khi đánh giá biểu thức method reference**, kể cả khi callback chưa được gọi lần nào.
+If the receiver is `null`, **`NullPointerException` is thrown immediately upon evaluating the method reference expression**, even if the callback is never invoked.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 java.util.function.Supplier<String> action =
         () -> service.read();
 ~~~
 
-Với lambda trên, thân `service.read()` thường chỉ chạy lúc `action.get()` được gọi. Nếu `service` là `null`, lỗi xảy ra **khi gọi callback**, không phải lúc tạo lambda. Nếu `service` là biến local được lambda tham chiếu, nó còn phải thỏa quy tắc `final` hoặc *effectively final*.
+With the lambda above, the body `service.read()` generally runs only when `action.get()` is called. If `service` is `null`, the failure occurs **when calling the callback**, not when creating the lambda. If `service` is a local variable referenced by the lambda, it must also satisfy the `final` or *effectively final* rule.
 
-> Quy tắc ghi nhớ: `objectExpression::instanceMethod` **đánh giá receiver trước**; `() -> objectExpression.instanceMethod()` **để việc đánh giá trong thân lambda đến lúc gọi**. Đừng đánh đồng hai biểu thức chỉ vì chúng có thể trả cùng kết quả với receiver ổn định, không null.
+> Rule to remember: `objectExpression::instanceMethod` **evaluates the receiver upfront**; `() -> objectExpression.instanceMethod()` **defers evaluation inside the lambda body until invocation**. Do not equate the two expressions just because they return the same result for a stable, non-null receiver.
 
-Các quy tắc này đã có từ Java 8 và tiếp tục áp dụng trên Java hiện đại.
+These rules have existed since Java 8 and continue to apply in modern Java.
 
-## 2. Phân biệt các dạng method reference
+## 2. Distinguishing the Forms of Method References
 
-Không phải mọi biểu thức dùng `::` đều có receiver được đánh giá trước. Cần phân biệt **bound instance reference**, **unbound instance reference**, **static method reference** và **constructor reference**.
+Not every expression using `::` evaluates a receiver upfront. Distinguish **bound instance references**, **unbound instance references**, **static method references**, and **constructor references**.
 
-| Dạng | Ví dụ | Receiver ở đâu? | Thời điểm receiver được xác định |
+| Form | Example | Where is the receiver? | When is the receiver determined? |
 | --- | --- | --- | --- |
-| Bound instance | `service::read` | Biểu thức `service` bên trái `::` | Ngay khi tạo reference |
-| Bound instance có biểu thức | `holder.current::read` | Kết quả đánh giá `holder.current` | Ngay khi tạo reference; đánh giá một lần |
-| Unbound instance | `Service::read` | Đối số đầu tiên của functional method | Khi callback được gọi |
-| Static method | `Integer::parseInt` | Không có receiver instance | Không có bước null-check receiver instance |
-| Constructor | `Service::new` | Chưa có đối tượng; sẽ tạo đối tượng mới | Khi callback được gọi |
+| Bound instance | `service::read` | Expression `service` to the left of `::` | Immediately upon creating the reference |
+| Bound instance with expression | `holder.current::read` | Result of evaluating `holder.current` | Immediately upon creating the reference; evaluated once |
+| Unbound instance | `Service::read` | First argument of the functional method | When the callback is invoked |
+| Static method | `Integer::parseInt` | No receiver instance | No instance receiver null-check step |
+| Constructor | `Service::new` | No object yet; a new object will be created | When the callback is invoked |
 
-**Bound instance reference** thường phù hợp với `Supplier<R>`, `Runnable` hoặc `Consumer<A>` khi receiver đã cố định.
+**Bound instance references** typically fit `Supplier<R>`, `Runnable`, or `Consumer<A>` when the receiver is already fixed.
 
-**Unbound instance reference** ví dụ `String::length` thường phù hợp với `Function<String,Integer>` hoặc `ToIntFunction<String>`, vì đối số của functional method chính là đối tượng `String` để gọi `length()`.
+**Unbound instance references** such as `String::length` typically fit `Function<String,Integer>` or `ToIntFunction<String>`, because the functional method's argument itself is the `String` object on which `length()` is called.
 
-**Static reference** ví dụ `Integer::parseInt` không capture đối tượng nhận; nó chỉ gọi static method với các đối số được cung cấp khi thực thi hành vi. **Constructor reference** ví dụ `ArrayList::new` tạo object khi được gọi, không phải khi khai báo tham chiếu.
+**Static references** such as `Integer::parseInt` capture no receiving object; they merely call a static method with arguments supplied when executing the behavior. **Constructor references** such as `ArrayList::new` create an object when invoked, not when declaring the reference.
 
-### Cùng tên phương thức, thời điểm khác nhau
+### Same Method Name, Different Timing
 
 ~~~java
-// Các mảnh mã minh họa, giả định đã có Service.read() -> String:
+// Illustrative snippets, assuming Service.read() -> String exists:
 Supplier<String> a = service::read;
 Supplier<String> b = () -> service.read();
 Function<Service, String> c = Service::read;
 ~~~
 
-- `a` đánh giá `service` ngay khi khởi tạo `a`. Nếu null, lỗi xuất hiện ngay.
-- `b` chưa đánh giá lời gọi trong thân lambda. Việc tham chiếu biến local `service` đòi hỏi nó effectively final.
-- `c` không cần một đối tượng `Service` khi tạo. Khi gọi `c.apply(someService)`, `someService` trở thành receiver; nếu truyền null, lỗi xảy ra lúc gọi.
+- `a` evaluates `service` immediately when initializing `a`. If null, the error occurs right away.
+- `b` has not evaluated the call in the lambda body yet. Referencing local variable `service` requires it to be effectively final.
+- `c` does not need a `Service` object at creation. When `c.apply(someService)` is called, `someService` becomes the receiver; if null is passed, the error occurs at invocation time.
 
-Các dòng trên không phải chương trình chạy độc lập; hai chương trình hoàn chỉnh ở phần sau minh họa với kết quả xác định.
+These lines are not a standalone runnable program; the two complete programs later illustrate them with deterministic results.
 
-## 3. Khi tạo bound reference: điều gì được đánh giá ngay?
+## 3. When Creating a Bound Reference: What Is Evaluated Immediately?
 
-Xét:
+Consider:
 
 ~~~java
 Supplier<String> supplier = findService()::read;
 ~~~
 
-Đây là mảnh mã minh họa, cần có `findService()`, `read()` và `Supplier` phù hợp.
+This is an illustrative snippet requiring `findService()`, `read()`, and `Supplier`.
 
-Thứ tự có ý nghĩa:
+The sequence matters:
 
-1. Java **đánh giá biểu thức `findService()`**, nghĩa là `findService` có thể được gọi ngay tại dòng này.
-2. Nếu biểu thức trả `null`, việc đánh giá bound method reference ném `NullPointerException` ngay. Callback không được tạo thành công và chưa có lần gọi `supplier.get()` nào.
-3. Nếu trả một đối tượng không null, method reference giữ **receiver được đánh giá ở bước 1**.
-4. Phần thân `read()` chưa chạy. Nó chỉ được gọi khi một nơi gọi phương thức chức năng, ví dụ `supplier.get()`.
-5. Trong những lần gọi sau, chính đối tượng đã được giữ ở bước 3 là receiver. Không tự động chạy lại `findService()` để lấy receiver mới.
+1. Java **evaluates the expression `findService()`**, meaning `findService` can execute right on this line.
+2. If the expression returns `null`, evaluating the bound method reference throws `NullPointerException` immediately. The callback is never successfully created, and `supplier.get()` is never reached.
+3. If it returns a non-null object, the method reference retains **the receiver evaluated in step 1**.
+4. The body of `read()` has not run yet. It only runs when something invokes the functional method, such as `supplier.get()`.
+5. On subsequent calls, the exact object retained in step 3 is the receiver. `findService()` is not automatically re-run to fetch a new receiver.
 
-Điều đó khác rõ rệt với:
+This differs markedly from:
 
 ~~~java
 Supplier<String> supplier = () -> findService().read();
 ~~~
 
-Khi tạo lambda, `findService()` trong thân chưa chạy. Mỗi lần `supplier.get()` gọi thân lambda, `findService()` mới được đánh giá. Vì vậy nếu kết quả `findService()` thay đổi theo thời gian, callback có thể dùng những receiver khác nhau ở mỗi lần gọi.
+When creating the lambda, `findService()` in the body has not run yet. Each time `supplier.get()` runs the lambda body, `findService()` is evaluated anew. Thus, if `findService()`'s return value changes over time, the callback can use different receivers on each call.
 
-**Không suy rộng sai:** tạo bound reference không gọi `read()`; nó chỉ đánh giá **biểu thức receiver**. Nếu biểu thức receiver chứa method call như `findService()`, method call đó chạy ngay vì nó được dùng để **tìm receiver**, không phải vì method reference đã gọi phương thức đích.
+**Do not overgeneralize:** creating a bound reference does not call `read()`; it only evaluates **the receiver expression**. If the receiver expression contains a method call like `findService()`, that call runs immediately because it is used to **obtain the receiver**, not because the method reference already invoked the target method.
 
-### Những side effect của biểu thức receiver
+### Side Effects of the Receiver Expression
 
-Nếu `findService()` có log, tăng bộ đếm hoặc truy vấn tài nguyên, những hành động đó có thể xảy ra ngay khi tạo `findService()::read`. Với lambda `() -> findService().read()`, chúng xảy ra lúc gọi callback. Đó là sự khác biệt hành vi quan sát được, không chỉ khác hiệu năng.
+If `findService()` logs, increments a counter, or queries a resource, those actions occur immediately when creating `findService()::read`. With the lambda `() -> findService().read()`, they occur when calling the callback. That is an observable behavioral difference, not merely a performance difference.
 
-Vì vậy không nên thay thế máy móc:
+Therefore, do not mechanically replace:
 
 ~~~java
 () -> loadReceiver().execute()
 ~~~
 
-bằng:
+with:
 
 ~~~java
 loadReceiver()::execute
 ~~~
 
-khi `loadReceiver()` có side effect, có thể trả null, hoặc trả các đối tượng khác nhau qua thời gian.
+when `loadReceiver()` has side effects, might return null, or might return different objects over time.
 
-## 4. Ví dụ chạy đầy đủ 1: receiver được lấy một lần hay mỗi lần gọi?
+## 4. Full Runnable Example 1: Is the Receiver Fetched Once or Per Call?
 
-Tạo tệp **ReceiverTimingDemo.java**:
+Create **`ReceiverTimingDemo.java`**:
 
 ~~~java
 import java.util.function.Supplier;
@@ -158,14 +158,14 @@ public class ReceiverTimingDemo {
 }
 ~~~
 
-Biên dịch/chạy bằng JDK 17+; ví dụ chỉ dùng cú pháp/API đã có từ Java 8:
+Compile and run with JDK 17+; the example uses only syntax/APIs available since Java 8:
 
 ~~~bash
 javac ReceiverTimingDemo.java
 java ReceiverTimingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 find
@@ -178,52 +178,52 @@ find
 deferred2=B
 ~~~
 
-Giải thích:
+Explanation:
 
-- `find(holder)::read` gọi `find(holder)` ngay **một lần** lúc tạo bound reference. Vì vậy `find` được in trước `created`; `bound` giữ receiver `Service("A")`.
-- `() -> find(holder).read()` chưa gọi `find` lúc tạo. Mỗi lần `deferred.get()`, phương thức `find` chạy và in ra một dòng `find`.
-- Sau khi `holder.current = new Service("B")`, bound reference vẫn giữ đối tượng `A` cũ, nên `bound2=A`; lambda đọc lại `holder.current` và trả `B`.
-- Thân phương thức `read()` không tạo dòng log; chỉ `find` in log. Vì thế số dòng `find` chứng minh **thời điểm đánh giá receiver**, không phải số lần gọi `read`.
+- `find(holder)::read` invokes `find(holder)` immediately **once** when creating the bound reference. Thus `find` is printed before `created`; `bound` retains receiver `Service("A")`.
+- `() -> find(holder).read()` does not invoke `find` upon creation. Each time `deferred.get()` runs, `find` executes and prints a `find` line.
+- After `holder.current = new Service("B")`, the bound reference still retains the old `A` object, so `bound2=A`; the lambda re-reads `holder.current` and returns `B`.
+- The body of `read()` produces no log lines; only `find` logs. Therefore the number of `find` lines proves **receiver evaluation timing**, not the number of `read` calls.
 
-Trong chương trình này, biến local `holder` không bị gán lại nên lambda có thể capture nó. Việc thay đổi **field `holder.current`** không phá vỡ tính effectively final của biến local `holder`.
+In this program, the local variable `holder` is never reassigned, so the lambda can capture it. Mutating **the `holder.current` field** does not violate the effectively-final property of the local variable `holder`.
 
-## 5. Trường hợp receiver `null`: lỗi xảy ra ở đâu?
+## 5. Null Receiver Case: Where Does the Error Occur?
 
-Với bound reference:
+With a bound reference:
 
 ~~~java
 Service service = null;
 Supplier<String> task = service::read;
-// Ném NullPointerException tại dòng khởi tạo task.
+// Throws NullPointerException on the task initialization line.
 ~~~
 
-Đây là mảnh mã minh họa. Receiver null bị phát hiện **ngay khi đánh giá `service::read`**, không phải khi gọi `task.get()`.
+This is an illustrative snippet. A null receiver is detected **immediately when evaluating `service::read`**, not when calling `task.get()`.
 
-Với lambda:
+With a lambda:
 
 ~~~java
 Service service = null;
 Supplier<String> task = () -> service.read();
-// Đến đây chưa gọi read() và chưa ném NPE từ lời gọi read.
-task.get(); // Ném NullPointerException khi thân lambda chạy.
+// Up to here, read() has not been called and no NPE from read has been thrown.
+task.get(); // Throws NullPointerException when the lambda body runs.
 ~~~
 
-Nếu service là local không bị gán lại, hai dòng trên hợp lệ về ràng buộc capture. Nếu đặt `service = ...` ở phía sau, lambda sẽ **không biên dịch** vì biến local không còn effectively final — hoàn toàn khác với việc một **field của holder** đổi đối tượng.
+If `service` is a local variable that is never reassigned, both lines above satisfy capture constraints. Adding `service = ...` later makes the lambda **fail to compile** because the captured local is no longer effectively final — completely different from a **holder field** switching objects.
 
-Với unbound reference:
+With an unbound reference:
 
 ~~~java
 Function<Service, String> task = Service::read;
-task.apply(null); // NPE khi callback được gọi với receiver null.
+task.apply(null); // NPE when the callback is invoked with a null receiver.
 ~~~
 
-`Service::read` không đánh giá một đối tượng `Service` cụ thể khi khởi tạo. Đối tượng đến từ tham số đầu tiên khi gọi `Function.apply`, nên null-check liên quan receiver diễn ra ở **thời điểm gọi**.
+`Service::read` does not evaluate a concrete `Service` object at initialization. The object arrives via the first parameter when `Function.apply` is called, so receiver-related null checking occurs at **invocation time**.
 
-**Chú ý:** lỗi NPE không nhất thiết xảy ra “ngay ở `test` hay `apply`” nếu một callback không bao giờ được gọi. Với bound reference, ngược lại, NPE có thể xảy ra dù callback sẽ không bao giờ được sử dụng.
+**Note:** an NPE error does not happen at `test` or `apply` if a callback is never invoked. With a bound reference, by contrast, NPE can occur even if the callback would never be used.
 
-## 6. Ví dụ chạy đầy đủ 2: cùng receiver null, ba thời điểm khác nhau
+## 6. Full Runnable Example 2: Same Null Receiver, Three Different Timings
 
-Tạo tệp **ReceiverNullDemo.java**:
+Create **`ReceiverNullDemo.java`**:
 
 ~~~java
 import java.util.function.Function;
@@ -271,14 +271,14 @@ public class ReceiverNullDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac ReceiverNullDemo.java
 java ReceiverNullDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 receiver expression
@@ -290,24 +290,24 @@ unbound created
 unbound invocation: NPE
 ~~~
 
-Diễn giải theo thứ tự thực thi:
+Step-by-step execution trace:
 
-1. `getMissingService()::read` phải đánh giá `getMissingService()` ngay. Hàm in `receiver expression`, trả null, sau đó method reference ném NPE. Vì vậy không có dòng `unreachable`.
-2. `() -> getMissingService().read()` chỉ tạo lambda, nên in `lambda created` được thực hiện trước khi hàm `getMissingService()` trong thân lambda chạy.
-3. Đến `deferred.get()`, thân lambda đánh giá `getMissingService()`, in `receiver expression`, trả null và ném NPE; khối catch in `lambda invocation: NPE`.
-4. `Service::read` được tạo mà không cần receiver instance. Chỉ khi gọi `unbound.apply(null)` mới có receiver null và NPE được bắt.
-5. Những dòng `try/catch` ở đây chỉ để chứng minh thời điểm phát sinh lỗi. Trong sản phẩm thật nên chủ động xác định chính sách cho receiver thiếu, thay vì dùng NPE làm nhánh nghiệp vụ thông thường.
+1. `getMissingService()::read` must evaluate `getMissingService()` immediately. The method prints `receiver expression`, returns null, and then the method reference throws NPE. Hence `unreachable` is never printed.
+2. `() -> getMissingService().read()` only constructs the lambda, so `lambda created` is printed before `getMissingService()` inside the lambda body runs.
+3. At `deferred.get()`, the lambda body evaluates `getMissingService()`, prints `receiver expression`, returns null, and throws NPE; the catch block prints `lambda invocation: NPE`.
+4. `Service::read` is created without needing a receiver instance. Only when `unbound.apply(null)` is called is there a null receiver and NPE is caught.
+5. The `try/catch` blocks here exist solely to demonstrate error timing. In real production code, deliberately define a policy for missing receivers rather than using NPE as normal control flow.
 
-Ví dụ không dựa vào nội dung thông báo NPE cụ thể (thông báo có thể khác nhau giữa môi trường); nó bắt đúng **loại ngoại lệ** và in thông điệp ổn định do ứng dụng tự định nghĩa.
+The example does not rely on specific NPE message wording (messages can differ across environments); it catches the exact **exception type** and prints stable application-defined messages.
 
-## 7. `object::method` giữ object reference, không chụp kết quả phương thức
+## 7. `object::method` Retains an Object Reference, Not a Snapshot of the Method Result
 
-Một hiểu lầm phổ biến: khi tạo `service::read`, Java đã “chụp sẵn” kết quả của `read()`. Điều này **không đúng**. Java giữ receiver; **mỗi lần thực thi SAM**, method reference mới gọi method trên receiver đó.
+A common misconception: when `service::read` is created, Java has already "snapshotted" the result of `read()`. That is **false**. Java retains the receiver; **on each execution of the SAM**, the method reference invokes the method on that receiver.
 
-Nếu chính đối tượng đó có trạng thái mutable, method reference sẽ nhìn thấy trạng thái của đối tượng theo quy tắc truy cập bộ nhớ thông thường:
+If that object itself has mutable state, the method reference observes the object's state under standard memory-access rules:
 
 ~~~java
-// Mảnh mã minh họa trong một phương thức:
+// Illustrative snippet inside a method:
 StringBuilder builder = new StringBuilder("A");
 Supplier<String> read = builder::toString;
 
@@ -318,22 +318,22 @@ builder.append("C");
 System.out.println(read.get()); // ABC
 ~~~
 
-`read` giữ cùng một đối tượng `StringBuilder`; không giữ một bản sao bất biến của chuỗi. `toString()` được gọi lại ở mỗi `get()`, nên kết quả phản ánh nội dung cập nhật.
+`read` retains the same `StringBuilder` object; it does not keep an immutable copy of the string. `toString()` is invoked anew on each `get()`, so the output reflects the updated content.
 
-Từ đây phân biệt ba thời điểm:
+This distinguishes three points in time:
 
-1. **Đánh giá biểu thức receiver** khi tạo bound reference.
-2. **Gọi phương thức đích** khi SAM được gọi.
-3. **Đọc trạng thái bên trong đối tượng** khi phương thức đích thực sự thực thi.
+1. **Evaluating the receiver expression** when creating the bound reference.
+2. **Invoking the target method** when the SAM is called.
+3. **Reading internal object state** when the target method actually executes.
 
-Một đối tượng có thể cố định ở bước 1 nhưng trạng thái được dùng ở bước 3 vẫn thay đổi.
+An object can be fixed in step 1 while the state read in step 3 continues changing.
 
-### Khi local receiver được gán lại
+### When a Local Receiver Variable Is Reassigned
 
-Bound reference giữ **giá trị object reference đã đánh giá**, không cần tham chiếu lại biến local mỗi lần chạy:
+A bound reference retains **the evaluated object reference value**, without re-reading the local variable on each run:
 
 ~~~java
-// Mảnh mã minh họa bên trong phương thức:
+// Illustrative snippet inside a method:
 StringBuilder builder = new StringBuilder("Old");
 Supplier<String> original = builder::toString;
 
@@ -341,61 +341,61 @@ builder = new StringBuilder("New");
 System.out.println(original.get()); // Old
 ~~~
 
-Đoạn trên hợp lệ: việc gán lại biến local `builder` **không làm thay đổi receiver đã bound** vào `original`. Ngược lại, nếu viết `Supplier<String> original = () -> builder.toString();` rồi gán lại `builder`, trình biên dịch sẽ từ chối lambda vì biến local bị capture không effectively final.
+The snippet above is valid: reassigning local variable `builder` **does not alter the receiver already bound** into `original`. Conversely, if you wrote `Supplier<String> original = () -> builder.toString();` and then reassigned `builder`, the compiler would reject the lambda because the captured local variable is not effectively final.
 
-Điều này không có nghĩa method reference cho phép phá ràng buộc effectively final của bất kỳ biến nào. Nó chỉ minh họa rằng receiver expression của bound reference được **đánh giá ở thời điểm tạo**. Nếu bạn viết một lambda khác bên trong quá trình dựng receiver, các quy tắc capture biến local vẫn áp dụng cho lambda đó.
+This does not mean a method reference lets you violate effectively-final constraints on arbitrary variables. It merely shows that the bound reference's receiver expression is **evaluated at creation time**. If you write another lambda inside the receiver construction expression, local-variable capture rules still apply to that lambda.
 
-## 8. Biểu thức field, đối tượng thay thế và null thay đổi theo thời gian
+## 8. Field Expressions, Replaced Objects, and Nulls Changing Over Time
 
-Giả sử một `Holder` có field `current` trỏ đến một dịch vụ:
+Suppose a `Holder` has a `current` field pointing to a service:
 
 ~~~java
-// Mảnh mã minh họa, giả định Holder.current và Service.read đã tồn tại:
+// Illustrative snippet, assuming Holder.current and Service.read exist:
 Supplier<String> fixed = holder.current::read;
 Supplier<String> dynamic = () -> holder.current.read();
 ~~~
 
-Hai cách này có hợp đồng trả `String` giống nhau, nhưng:
+Both have the same `String`-returning contract, yet:
 
-- Với `fixed`, **biểu thức `holder.current` được đánh giá ngay**. Nếu null ở thời điểm này, NPE xuất hiện lập tức. Nếu không null, reference giữ đối tượng được đọc ra lúc đó.
-- Với `dynamic`, **lần đọc field `holder.current` xảy ra trong thân lambda**. Nó có thể là một đối tượng khác hoặc null ở lần thực thi tiếp theo.
-- Nếu `holder.current` bị thay sang đối tượng mới, `fixed` vẫn dùng receiver cũ. Nếu bản thân receiver cũ bị thay đổi trạng thái, `fixed` có thể phản ánh trạng thái mới của chính đối tượng cũ.
-- Nếu nhiều luồng đọc/ghi `holder.current`, việc thấy bản cập nhật mới nhất còn phụ thuộc **Java Memory Model**, đồng bộ hoặc `volatile`; không được dựa vào lambda để tự tạo bảo đảm visibility.
+- With `fixed`, **the expression `holder.current` is evaluated immediately**. If null at this moment, NPE occurs right away. If non-null, the reference retains the object read at that moment.
+- With `dynamic`, **the field read `holder.current` happens inside the lambda body**. It could point to a different object or null on subsequent executions.
+- If `holder.current` is swapped to a new object, `fixed` keeps using the old receiver. If the old receiver itself has its internal state mutated, `fixed` can reflect the new state of that same old object.
+- If multiple threads read/write `holder.current`, seeing the latest update also depends on the **Java Memory Model**, synchronization, or `volatile`; do not rely on a lambda to create visibility guarantees automatically.
 
-### Một rủi ro về vòng đời
+### A Lifecycle Risk
 
-Khi một callback được lưu trong listener, executor hoặc scheduler, bound reference như `service::read` có thể giữ cho `service` tiếp tục được tham chiếu khi callback còn được giữ. Nếu dịch vụ có tài nguyên cần đóng, việc giữ reference **không đồng nghĩa tài nguyên còn dùng được**. Cần quản lý vòng đời callback và tài nguyên riêng, không dựa vào garbage collector để hoàn tất nghiệp vụ.
+When a callback is stored in a listener, executor, or scheduler, a bound reference like `service::read` can keep `service` reachable as long as the callback is retained. If the service holds resources that require closing, holding the reference **does not mean the resource remains usable**. Manage callback and resource lifecycles explicitly rather than relying on the garbage collector to finalize business cleanup.
 
-Nếu API thực sự cần đọc dịch vụ mới nhất khi thực thi, lambda truy cập `holder.current` có thể diễn đạt điều đó rõ hơn. Nếu API cần làm việc với đúng phiên bản dịch vụ tại lúc tạo callback, bound reference phù hợp hơn — với điều kiện receiver được xác nhận không null và vòng đời hợp lệ.
+If an API genuinely needs to read the latest service at execution time, a lambda accessing `holder.current` expresses that clearly. If an API needs to operate on the exact service instance present at callback creation time, a bound reference fits better — provided the receiver is confirmed non-null and its lifecycle is valid.
 
-## 9. `TypeName::instanceMethod`: receiver là tham số đầu tiên
+## 9. `TypeName::instanceMethod`: The Receiver Is the First Parameter
 
-Ví dụ kinh điển:
+Classic example:
 
 ~~~java
 java.util.function.ToIntFunction<String> length = String::length;
 System.out.println(length.applyAsInt("Java")); // 4
 ~~~
 
-Dạng `String::length` không có biểu thức `String` instance bên trái `::`. Nó nói rằng “khi callback được gọi, lấy đối số `String` làm receiver và gọi `length()`”.
+`String::length` has no `String` instance expression on the left of `::`. It says: "when the callback is called, take the `String` argument as the receiver and call `length()`."
 
-Có thể hình dung tương đương khi receiver không null:
+You can picture it as equivalent when the receiver is non-null:
 
 ~~~java
 java.util.function.ToIntFunction<String> length =
         text -> text.length();
 ~~~
 
-Nhưng:
+However:
 
 ~~~java
 java.util.function.ToIntFunction<String> length = String::length;
-length.applyAsInt(null); // NPE tại thời điểm gọi SAM
+length.applyAsInt(null); // NPE when the SAM is called
 ~~~
 
-Không có receiver null ở thời điểm *khởi tạo* `String::length`; nó chỉ xuất hiện khi truyền null vào `applyAsInt`.
+There is no null receiver at the time `String::length` is *initialized*; it occurs only when `null` is passed to `applyAsInt`.
 
-Dạng unbound còn áp dụng cho phương thức có tham số. Chẳng hạn:
+The unbound form also applies to methods with parameters. For instance:
 
 ~~~java
 java.util.function.BiPredicate<String, String> startsWith =
@@ -404,29 +404,29 @@ java.util.function.BiPredicate<String, String> startsWith =
 System.out.println(startsWith.test("Java", "Ja")); // true
 ~~~
 
-Trong lời gọi này, **tham số thứ nhất** của `BiPredicate.test` là receiver `"Java"`; **tham số thứ hai** là đối số `"Ja"` đưa vào `String.startsWith`. Nếu tham số thứ nhất null, lời gọi bị NPE; nếu tham số thứ hai null, `String.startsWith` có thể ném NPE theo hợp đồng của chính phương thức. Dạng method reference không tự thêm null validation.
+In this call, **the first parameter** of `BiPredicate.test` is the receiver `"Java"`; **the second parameter** is the argument `"Ja"` passed to `String.startsWith`. If the first parameter is null, the call throws NPE; if the second parameter is null, `String.startsWith` may throw NPE per the method's own contract. Method reference syntax adds no automatic null validation.
 
-### Static method reference không có receiver instance
+### Static Method References Have No Instance Receiver
 
 ~~~java
 java.util.function.Function<String, Integer> parse =
         Integer::parseInt;
 ~~~
 
-`Integer::parseInt` gọi một **static method**. Không có receiver instance cần kiểm tra tại thời điểm tạo; lỗi như `NumberFormatException` khi chuỗi không hợp lệ chỉ xảy ra lúc `parse.apply(text)` thực thi.
+`Integer::parseInt` calls a **static method**. There is no instance receiver to check at creation time; errors like `NumberFormatException` on invalid strings occur only when `parse.apply(text)` executes.
 
-**Cẩn thận**: không phải cứ `TypeName::methodName` là unbound instance reference. Khi phương thức được chọn là `static`, nó là static method reference. Kiểu đích và quy tắc phân giải overload quyết định phương thức được tham chiếu.
+**Caution:** not every `TypeName::methodName` is an unbound instance reference. When the selected method is `static`, it is a static method reference. Target type and overload resolution rules determine which method is referenced.
 
-## 10. Constructor reference cũng không tạo đối tượng ngay
+## 10. Constructor References Do Not Create Objects Immediately Either
 
-Một constructor reference:
+A constructor reference:
 
 ~~~java
 java.util.function.Supplier<java.util.ArrayList<String>> factory =
         java.util.ArrayList<String>::new;
 ~~~
 
-Mới tạo một hành vi **sẽ tạo danh sách** khi `factory.get()` được gọi:
+Only creates behavior that **will construct a list** when `factory.get()` is invoked:
 
 ~~~java
 java.util.ArrayList<String> first = factory.get();
@@ -435,22 +435,22 @@ java.util.ArrayList<String> second = factory.get();
 System.out.println(first == second); // false
 ~~~
 
-Hai lần gọi tạo hai instance khác nhau. Không có receiver instance ở bên trái `::new` để null-check tại thời điểm tạo. Điều này khác với `someList::size`, vốn bound vào một danh sách đã tồn tại.
+Two calls produce two distinct instances. There is no receiver instance to the left of `::new` to null-check at creation time. This differs from `someList::size`, which binds to an existing list.
 
-Tương tự, `String[]::new` phù hợp với `IntFunction<String[]>`: tham số số nguyên cho biết độ dài mảng cần tạo **khi callback được gọi**. Kích thước âm sẽ gây lỗi lúc gọi, không phải lúc khởi tạo reference.
+Similarly, `String[]::new` matches `IntFunction<String[]>`: the integer parameter specifies the array length to allocate **when the callback is called**. A negative size fails at invocation time, not when initializing the reference.
 
-Các trường hợp constructor/static được nêu ở đây để **phân biệt đúng loại method reference**; trọng tâm của bài vẫn là receiver của instance method.
+Constructor and static cases are noted here to **distinguish method reference kinds accurately**; the focus of this lesson remains instance method receivers.
 
-## 11. Xử lý null có chủ đích ở đúng ranh giới
+## 11. Deliberate Null Handling at the Right Boundary
 
-Một API nhận callback cần quyết định: receiver bắt buộc tồn tại ngay bây giờ, hay có thể chưa tồn tại và sẽ được cung cấp lúc chạy?
+An API accepting a callback must decide: must the receiver exist right now, or may it be absent and supplied at runtime?
 
-### 11.1. Receiver bắt buộc có mặt tại lúc đăng ký callback
+### 11.1. Receiver Must Be Present at Callback Registration Time
 
-Nếu `service` phải hợp lệ khi dựng callback, hãy kiểm tra rõ ở ranh giới:
+If `service` must be valid when constructing the callback, validate explicitly at the boundary:
 
 ~~~java
-// Mảnh mã minh họa, cần có biến service và kiểu Service:
+// Illustrative snippet requiring variable service and type Service:
 Service validated = java.util.Objects.requireNonNull(
         service, "service must exist at registration"
 );
@@ -458,106 +458,106 @@ Service validated = java.util.Objects.requireNonNull(
 Supplier<String> callback = validated::read;
 ~~~
 
-`requireNonNull` báo lỗi có chủ đích và thông điệp rõ. Dù `validated::read` cũng sẽ ném NPE nếu receiver null, kiểm tra ranh giới riêng giúp xác định **hợp đồng**: tại thời điểm đăng ký, dịch vụ phải hiện diện. Trong môi trường thực tế, có thể thêm xác thực vòng đời hoặc trạng thái trước khi đăng ký.
+`requireNonNull` fails intentionally with a clear message. Even though `validated::read` would also throw NPE if the receiver were null, a separate boundary check establishes the **contract**: at registration time, the service must be present. In real environments, lifecycle or state checks can also be added prior to registration.
 
-### 11.2. Receiver có thể chưa tồn tại: định nghĩa chính sách khi gọi
+### 11.2. Receiver May Not Exist Yet: Define an Invocation-Time Policy
 
-Nếu việc có dịch vụ là tùy chọn và có thể thay đổi, không dùng một bound reference từ field hiện tại với kỳ vọng nó sẽ tự cập nhật về sau. Hãy quyết định fallback:
+If service availability is optional and changeable, do not bind a reference from the current field expecting it to update later. Decide on a fallback:
 
 ~~~java
-// Mảnh mã minh họa, giả định Holder.current có thể null:
+// Illustrative snippet assuming Holder.current may be null:
 Supplier<String> callback = () -> {
     Service current = holder.current;
     return current == null ? "UNAVAILABLE" : current.read();
 };
 ~~~
 
-Ở mỗi lần `callback.get()`, lambda đọc `holder.current` và kiểm tra null. Điều này **không** tự giải quyết thread safety của field; nếu nhiều luồng cập nhật/đọc, phải dùng cơ chế đồng bộ hoặc thiết kế xuất bản trạng thái phù hợp.
+On each `callback.get()`, the lambda reads `holder.current` and checks for null. This **does not** automatically solve thread safety for the field; if multiple threads update/read it, use proper synchronization or state-publication design.
 
-### 11.3. Receiver có thể null ngay bây giờ, muốn fallback cố định
+### 11.3. Receiver May Be Null Now, Wanting a Fixed Fallback
 
-Nếu chính sách là chốt trạng thái tại thời điểm tạo, có thể chọn callback lúc đăng ký:
+If the policy is to lock the state at creation time, choose the callback during registration:
 
 ~~~java
-// Mảnh mã minh họa:
+// Illustrative snippet:
 Service snapshot = holder.current;
 Supplier<String> callback =
         snapshot == null ? () -> "UNAVAILABLE" : snapshot::read;
 ~~~
 
-Nếu `snapshot` null, nhánh `snapshot::read` không được đánh giá. Nếu khác null, reference cố định receiver `snapshot`. Đây là **lựa chọn snapshot về đối tượng**, không phải snapshot về dữ liệu mà `read()` trả về.
+If `snapshot` is null, the `snapshot::read` branch is not evaluated. If non-null, the reference fixes receiver `snapshot`. This is an **object-level snapshot choice**, not a snapshot of the data `read()` returns.
 
-### 11.4. Không dùng exception để thay thế thiết kế trạng thái
+### 11.4. Do Not Use Exceptions to Replace State Design
 
-Không nên dùng cách sau làm luồng nghiệp vụ chính:
+Avoid using the following pattern as primary business flow:
 
 ~~~java
-// Mảnh mã minh họa về anti-pattern:
+// Illustrative snippet of an anti-pattern:
 try {
     Supplier<String> action = holder.current::read;
-    // đăng ký action
+    // register action
 } catch (NullPointerException ignored) {
-    // tự động bỏ qua việc đăng ký
+    // silently skip registration
 }
 ~~~
 
-Bắt NPE quá rộng dễ che lỗi lập trình hoặc trạng thái sai không liên quan đến “dịch vụ chưa tồn tại”. Hãy kiểm tra null có chủ đích và quyết định rõ **bỏ qua**, **trả fallback**, **báo lỗi nghiệp vụ**, hay **đợi dịch vụ có mặt**.
+Catching NPE too broadly easily hides programming bugs or invalid state unrelated to "service not yet present." Check for null intentionally and explicitly decide whether to **skip**, **return a fallback**, **report a business error**, or **wait for the service to become available**.
 
-## 12. Lưu ý về thời điểm thực thi callback và thread
+## 12. Notes on Callback Execution Timing and Threads
 
-Các API như executor, event handler, listener và stream đều có thể nhận method reference, nhưng không có nghĩa chúng thực thi ngay:
+APIs like executors, event handlers, listeners, and streams can accept method references, yet that does not mean they execute immediately:
 
 ~~~java
-// Mảnh mã minh họa:
-Runnable r = service::refresh; // bound receiver được đánh giá ngay
-executor.execute(r);           // executor quyết định lúc chạy refresh()
+// Illustrative snippet:
+Runnable r = service::refresh; // bound receiver is evaluated immediately
+executor.execute(r);           // executor decides when to run refresh()
 ~~~
 
-Nếu `service` là null, NPE xảy ra **trước khi gọi `executor.execute(r)`**. Nếu khác null, method reference giữ service, nhưng phương thức `refresh` chỉ chạy khi executor thực thi `Runnable.run()`.
+If `service` is null, NPE occurs **before calling `executor.execute(r)`**. If non-null, the method reference retains `service`, while `refresh` only runs when the executor runs `Runnable.run()`.
 
-So với:
+Compare with:
 
 ~~~java
 Runnable r = () -> holder.current.refresh();
 executor.execute(r);
 ~~~
 
-Trong trường hợp này, field `holder.current` được đọc khi task chạy; nếu thành null giữa lúc đăng ký và lúc chạy, NPE có thể xuất hiện **trên luồng thực thi task** thay vì luồng đăng ký. Điều đó ảnh hưởng nơi ghi nhận lỗi, cách truyền exception và thiết kế retry.
+Here, the field `holder.current` is read when the task runs; if it becomes null between registration and execution, NPE can occur **on the task execution thread** instead of the registration thread. That affects where errors are logged, how exceptions propagate, and retry design.
 
-**Thêm hai giới hạn quan trọng:**
+**Two additional important constraints:**
 
-- *Có receiver ổn định không có nghĩa là object thread-safe.* Một bound reference dùng cùng đối tượng trong nhiều luồng có thể gây data race nếu phương thức hoặc trạng thái object không an toàn đồng thời.
-- *Có reference không có nghĩa tài nguyên luôn sống.* Dịch vụ có thể đã đóng kết nối hoặc hết phiên dù object vẫn được tham chiếu. Cần kiểm tra/điều phối vòng đời, không chỉ null.
+- *Having a stable receiver does not mean the object is thread-safe.* A bound reference using the same object across multiple threads can cause data races if the method or object state is not concurrency-safe.
+- *Holding a reference does not mean the resource stays alive.* A service may have closed its connection or expired its session even while the object remains referenced. Validate and coordinate lifecycles, not just nullness.
 
-## 13. Bảng so sánh thời điểm và lỗi
+## 13. Timing and Error Comparison Table
 
-| Biểu thức | Khi tạo | Khi gọi SAM | Receiver thay đổi sau lúc tạo? |
+| Expression | At creation time | At SAM invocation time | Can the receiver change after creation? |
 | --- | --- | --- | --- |
-| `service::read` | Đánh giá `service` một lần, NPE nếu null | Gọi `read` trên object đã bound | Không đổi object được bound |
-| `getService()::read` | Gọi `getService()` một lần, NPE nếu trả null | Gọi `read` trên object đã lấy | Không chạy lại `getService()` |
-| `() -> getService().read()` | Chỉ tạo lambda | Gọi `getService()`, rồi `read`; có thể NPE | Có thể đổi qua từng lần gọi |
-| `Service::read` | Không cần instance receiver | Đối số thứ nhất là receiver, có thể NPE nếu null | Tùy đối số mỗi lần gọi |
-| `Integer::parseInt` | Không có receiver instance | Gọi static method, có thể báo lỗi parse | Không áp dụng |
-| `Service::new` | Không tạo instance | Tạo object khi callback được gọi | Mỗi lần gọi có thể tạo object mới |
+| `service::read` | Evaluates `service` once, NPE if null | Calls `read` on the bound object | Does not change bound object |
+| `getService()::read` | Calls `getService()` once, NPE if it returns null | Calls `read` on the retrieved object | Does not re-run `getService()` |
+| `() -> getService().read()` | Only creates the lambda | Calls `getService()`, then `read`; may throw NPE | Can change across invocations |
+| `Service::read` | Needs no receiver instance | First argument is receiver; may throw NPE if null | Depends on argument per invocation |
+| `Integer::parseInt` | No instance receiver | Calls static method; may fail parsing | Not applicable |
+| `Service::new` | Does not create an instance | Creates object when callback is called | Each call can create a new object |
 
-Đọc bảng theo đúng chữ “receiver”: đối tượng nhận lời gọi instance method. **Một biểu thức bên trái `::` là tên kiểu (`Service`) không tự tương đương với một receiver instance.**
+Read the table literally by the term "receiver": the object receiving an instance method invocation. **A type name on the left of `::` (`Service`) does not equate to a receiver instance.**
 
-## 14. Các lỗi và ngộ nhận thường gặp
+## 14. Common Mistakes and Misconceptions
 
-1. **“Method reference chỉ là lambda ngắn nên luôn thay thế được.”** Sai khi khác thời điểm đánh giá receiver, null-check hoặc side effect của biểu thức receiver.
-2. **“`service::read` gọi `read()` ngay.”** Sai: nó đánh giá và kiểm tra receiver ngay; phương thức đích chỉ chạy khi callback được gọi.
-3. **“Null receiver chỉ gây lỗi lúc gọi `get()`.”** Sai đối với bound reference: lỗi xảy ra lúc tạo expression.
-4. **“`Service::read` có cùng receiver với `service::read`.”** Sai: dạng `Service::read` là unbound instance method reference khi `read` là instance method, receiver được truyền khi gọi SAM.
-5. **“Thay `holder.current` thì bound reference sẽ trỏ đến object mới.”** Sai: reference giữ object đã đánh giá tại lúc tạo.
-6. **“Bound reference chụp sẵn kết quả `read()`.”** Sai: nó giữ object, rồi gọi method khi SAM thực thi. State nội bộ vẫn có thể đổi.
-7. **“Đã bound object thì luôn an toàn luồng.”** Sai: chỉ cố định identity của receiver; không đảm bảo atomicity, visibility hoặc thread safety.
-8. **“Lambda truy cập biến local có thể gán lại biến đó thoải mái.”** Sai: captured local trong lambda phải final hoặc effectively final.
-9. **“Mọi dạng `Type::method` đều đánh giá receiver lúc tạo.”** Sai: static/unbound method references khác bound receiver expression.
-10. **“Bắt `NullPointerException` ở mọi nơi là cách xử lý receiver thiếu.”** Sai về thiết kế: nên xác định chính sách null ở ranh giới thích hợp và phân biệt lỗi nghiệp vụ với bug.
+1. **"Method references are just short lambdas so they are always interchangeable."** False when receiver evaluation timing, null-checking, or receiver expression side effects differ.
+2. **"`service::read` calls `read()` immediately."** False: it evaluates and checks the receiver immediately; the target method only runs when the callback is invoked.
+3. **"A null receiver only fails when `get()` is called."** False for bound references: the error occurs when evaluating the creation expression.
+4. **"`Service::read` has the same receiver as `service::read`."** False: `Service::read` is an unbound instance method reference when `read` is an instance method, with the receiver passed when calling the SAM.
+5. **"Changing `holder.current` makes the bound reference point to the new object."** False: the reference retains the object evaluated at creation time.
+6. **"A bound reference snapshots the result of `read()`."** False: it retains the object, then invokes the method when the SAM executes. Internal state can still change.
+7. **"Once an object is bound, it is always thread-safe."** False: it only fixes receiver identity; it does not guarantee atomicity, visibility, or thread safety.
+8. **"A lambda accessing a local variable can freely reassign it."** False: captured local variables in lambdas must be final or effectively final.
+9. **"Every `Type::method` evaluates a receiver at creation."** False: static and unbound method references differ from bound receiver expressions.
+10. **"Catching `NullPointerException` everywhere is how to handle missing receivers."** Poor design: define explicit null policies at appropriate boundaries and separate business errors from bugs.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-**Bài 1 — Dự đoán lỗi.** Với `Service service = null;`, biểu thức nào ném NPE khi khởi tạo, biểu thức nào chỉ ném khi gọi?
+**Exercise 1 — Predict the error.** Given `Service service = null;`, which expression throws NPE at initialization, and which throws only when invoked?
 
 ~~~java
 Supplier<String> a = service::read;
@@ -565,43 +565,43 @@ Supplier<String> b = () -> service.read();
 Function<Service, String> c = Service::read;
 ~~~
 
-Đây là ba mảnh mã **cần đặt độc lập** để lần tạo `a` không ngăn những phép gán sau được chạy. Đáp án: `a` ném lúc tạo; `b` tạo được nhưng `b.get()` ném; `c` tạo được nhưng `c.apply(null)` ném.
+These three snippets **must be placed independently** so creating `a` does not prevent subsequent assignments from running. Answer: `a` throws at creation; `b` is created yet `b.get()` throws; `c` is created yet `c.apply(null)` throws.
 
-**Bài 2 — Đếm số lần lấy receiver.** Với `Supplier<String> bound = find(holder)::read;` và `Supplier<String> delayed = () -> find(holder).read();`, giả sử gọi `bound.get()` ba lần và `delayed.get()` hai lần. Khi `find` không được gọi ở nơi nào khác, `find` chạy bao nhiêu lần cho mỗi biểu thức? Đáp án: **1 lần** lúc tạo bound; **2 lần** lúc gọi delayed.
+**Exercise 2 — Count receiver evaluations.** Given `Supplier<String> bound = find(holder)::read;` and `Supplier<String> delayed = () -> find(holder).read();`, suppose `bound.get()` is called three times and `delayed.get()` is called twice. Assuming `find` is not called anywhere else, how many times does `find` run for each expression? Answer: **1 time** when creating `bound`; **2 times** when calling `delayed`.
 
-**Bài 3 — Thay field.** Một `Holder` có `current = Service("A")`. Tạo `fixed = holder.current::read` và `dynamic = () -> holder.current.read()`, rồi thay `current = Service("B")`. Hãy giải thích tại sao `fixed.get()` vẫn trả `A` còn `dynamic.get()` trả `B`, với giả định mỗi service có `read()` trả tên cố định.
+**Exercise 3 — Changing a field.** A `Holder` has `current = Service("A")`. Create `fixed = holder.current::read` and `dynamic = () -> holder.current.read()`, then change `current = Service("B")`. Explain why `fixed.get()` still returns `A` while `dynamic.get()` returns `B`, assuming each service's `read()` returns a fixed name.
 
-**Bài 4 — Chuyển lambda sang method reference có an toàn không?** Phân tích:
+**Exercise 4 — Is converting a lambda to a method reference safe?** Analyze:
 
 ~~~java
 Supplier<String> lambda = () -> provider.resolve().read();
 Supplier<String> methodRef = provider.resolve()::read;
 ~~~
 
-Hãy liệt kê các khác biệt nếu `resolve()` có thể trả null, có log, hoặc lần đầu trả object A rồi lần sau trả B. Không chỉ trả lời “ngắn hơn/dài hơn”.
+List the differences if `resolve()` can return null, logs output, or returns object A the first time and object B the next time. Do not just answer "shorter/longer."
 
-**Bài 5 — Giữ object, không giữ output.** Tạo một `StringBuilder("A")`; lập `Supplier<String> s = builder::toString`; gọi `builder.append("B")`, rồi `s.get()`. Kết quả gì? Thử gán lại biến `builder` sang một đối tượng mới; `s` có thay receiver không? So sánh với lambda capture biến local có bị gán lại.
+**Exercise 5 — Retaining the object, not the output.** Create a `StringBuilder("A")`; set `Supplier<String> s = builder::toString`; call `builder.append("B")`, then `s.get()`. What is the result? Try reassigning `builder` to a new object; does `s` change its receiver? Compare with a lambda capturing a reassigned local variable.
 
-**Bài 6 — Thiết kế với callback chạy sau.** Một tác vụ sẽ chạy trong executor sau khi người dùng đổi tài khoản hoặc sau khi kết nối có thể đóng. Quyết định tác vụ nên dùng receiver cố định hay đọc receiver mới ở thời điểm chạy; nêu chính sách null, vòng đời, an toàn luồng và nơi cần ghi nhận lỗi.
+**Exercise 6 — Designing callbacks that run later.** A task will execute in an executor after the user switches accounts or after a connection might close. Decide whether the task should use a fixed receiver or read a fresh receiver at runtime; specify null policy, lifecycle, thread safety, and where errors should be recorded.
 
-## 16. Checklist cho code review
+## 16. Code Review Checklist
 
-Trước khi thay lambda thành method reference, hãy hỏi:
+Before replacing a lambda with a method reference, ask:
 
-- Bên trái `::` là **biểu thức đối tượng** hay **tên kiểu**?
-- Nếu là biểu thức đối tượng, nó được đánh giá **bao nhiêu lần** và **lúc nào**?
-- Nó có thể trả `null` hoặc gây side effect không?
-- Có yêu cầu giữ **cùng receiver** hay phải tìm receiver **mới khi gọi**?
-- Tạo callback và gọi callback có diễn ra trên các luồng khác nhau không?
-- Đối tượng được giữ có mutable state, vòng đời hoặc tài nguyên cần đóng không?
-- Chữ ký SAM có đúng với kiểu tham số/kiểu trả về và method reference được chọn không?
-- Test đã bao phủ **receiver null lúc tạo**, **receiver null lúc gọi**, **receiver bị thay thế**, **state bị thay đổi**, và **callback gọi nhiều lần** chưa?
+- Is the left side of `::` an **object expression** or a **type name**?
+- If it is an object expression, **how many times** and **when** is it evaluated?
+- Can it return `null` or cause side effects?
+- Is the requirement to keep **the same receiver** or to fetch a **fresh receiver at invocation time**?
+- Do callback creation and callback invocation happen on different threads?
+- Does the retained object have mutable state, a lifecycle, or resources requiring closure?
+- Does the SAM signature match the chosen parameter/return types and method reference?
+- Do tests cover **null receiver at creation**, **null receiver at invocation**, **replaced receiver**, **mutated state**, and **multiple callback invocations**?
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- Với `objectExpression::instanceMethod`, Java **đánh giá receiver expression ngay khi tạo method reference**, ném `NullPointerException` ngay nếu kết quả null, và giữ receiver thu được.
-- Với `() -> objectExpression.instanceMethod()`, phần thân chỉ đánh giá biểu thức receiver khi callback chạy; nếu tham chiếu biến local, biến đó phải effectively final.
-- Với `TypeName::instanceMethod`, receiver đến từ **đối số thứ nhất khi gọi SAM**; null ở đối số này gây lỗi lúc gọi, không phải lúc tạo.
-- Bound reference **không gọi phương thức đích ngay** và **không chụp sẵn kết quả**. Nó cố định object reference; phương thức vẫn có thể đọc trạng thái mutable của object ở từng lần chạy.
-- Static reference và constructor reference không có receiver instance để kiểm tra lúc tạo theo cách của bound instance reference.
-- Thiết kế callback đúng cần quyết định rõ **thời điểm chọn receiver, chính sách null, side effect, vòng đời và đồng bộ hóa**. Đây là kiến thức tiếp tục quan trọng trong Java hiện đại.
+- With `objectExpression::instanceMethod`, Java **evaluates the receiver expression immediately upon creating the method reference**, throws `NullPointerException` right away if the result is null, and retains the obtained receiver.
+- With `() -> objectExpression.instanceMethod()`, the body evaluates the receiver expression only when the callback runs; if referencing a local variable, that variable must be effectively final.
+- With `TypeName::instanceMethod`, the receiver comes from **the first argument when calling the SAM**; null in that argument fails at invocation time, not creation time.
+- A bound reference **does not call the target method immediately** and **does not snapshot its output**. It fixes the object reference; the method can still read the object's mutable state on each run.
+- Static references and constructor references have no instance receiver to check at creation time the way bound instance references do.
+- Proper callback design requires explicitly deciding **receiver selection timing, null policy, side effects, lifecycle, and synchronization**. This remains vital knowledge in modern Java.

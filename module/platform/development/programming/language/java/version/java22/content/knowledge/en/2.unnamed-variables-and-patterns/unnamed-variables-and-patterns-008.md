@@ -1,14 +1,14 @@
-# Dùng mẫu không tên để bỏ qua thành phần của record pattern lồng nhau
+# Using Unnamed Patterns to Ignore Components of Nested Record Patterns
 
-Java 22 hoàn thiện Unnamed Variables & Patterns theo JEP 456. Với record pattern, ký tự `_` có thể thay cho một thành phần mà chương trình không cần kiểm tra hoặc sử dụng. Khi record pattern được lồng nhiều cấp, ta có thể chỉ lấy dữ liệu cần thiết ở sâu bên trong và bỏ qua các thành phần còn lại ngay tại vị trí của chúng.
+Java 22 finalized Unnamed Variables & Patterns under JEP 456. With a record pattern, the `_` character can stand in for a component that the program does not need to check or use. When record patterns are nested multiple levels deep, we can extract only the needed data deep inside and ignore the remaining components right in place.
 
-Kỹ thuật này giúp pattern ngắn gọn hơn, tránh tạo biến chỉ để không dùng đến và làm nổi bật dữ liệu mà nhánh xử lý thực sự cần. Đây là tính năng chính thức từ Java 22; mã nguồn sử dụng nó không cần bật preview và vẫn dùng được trong các JDK hiện đại.
+This technique makes patterns more concise, avoids creating variables only to leave them unused, and highlights the data that the handling branch actually needs. This is an official feature since Java 22; source code using it does not need to enable preview and continues to work in modern JDKs.
 
-## 1. Ôn lại record pattern lồng nhau
+## 1. Reviewing Nested Record Patterns
 
-Record pattern kiểm tra một giá trị có thuộc kiểu record được chỉ định hay không, sau đó tiếp tục kiểm tra các thành phần của record theo thứ tự khai báo. Nếu một thành phần cũng là record, ta có thể đặt một record pattern khác tại vị trí đó. Quá trình này được gọi là deconstruction đệ quy.
+A record pattern checks whether a value belongs to the specified record type, then proceeds to check the record's components in declaration order. If a component is also a record, we can place another record pattern at that position. This process is called recursive deconstruction.
 
-Ví dụ, xét ba record:
+For example, consider three records:
 
 ```java
 record Point(int x, int y) {}
@@ -16,7 +16,7 @@ record ColoredPoint(Point point, String color) {}
 record CanvasItem(ColoredPoint center, String id, String description) {}
 ```
 
-`CanvasItem` chứa một `ColoredPoint`; `ColoredPoint` lại chứa một `Point`. Nếu muốn lấy tọa độ `x` ở bên trong, có thể viết pattern:
+`CanvasItem` contains a `ColoredPoint`; `ColoredPoint` in turn contains a `Point`. To extract the inner `x` coordinate, you could write the pattern:
 
 ```java
 if (value instanceof CanvasItem(
@@ -28,11 +28,11 @@ if (value instanceof CanvasItem(
 }
 ```
 
-Pattern trên kiểm tra cấu trúc của cả ba record và tạo biến cho tất cả thành phần. Nhưng nếu chương trình chỉ cần `x`, các biến `y`, `color`, `id` và `description` là không cần thiết. Mẫu không tên cho phép bỏ qua trực tiếp những vị trí đó.
+The pattern above checks the structure of all three records and creates variables for all components. Yet if the program only needs `x`, the variables `y`, `color`, `id`, and `description` are unnecessary. Unnamed patterns allow ignoring those positions directly.
 
-## 2. Dùng `_` để bỏ qua thành phần ở từng cấp
+## 2. Using `_` to Ignore Components at Each Level
 
-Thay các pattern không cần thiết bằng `_`:
+Replace the unneeded patterns with `_`:
 
 ```java
 if (value instanceof CanvasItem(
@@ -44,23 +44,23 @@ if (value instanceof CanvasItem(
 }
 ```
 
-Đọc pattern từ ngoài vào trong:
+Reading the pattern from outside in:
 
-| Vị trí | Pattern | Ý nghĩa |
+| Position | Pattern | Meaning |
 | --- | --- | --- |
-| `CanvasItem(...)` | Record pattern ngoài cùng | Giá trị phải là một `CanvasItem` không null. |
-| `ColoredPoint(...)` | Record pattern lồng thứ nhất | Thành phần `center` phải là một `ColoredPoint` không null. |
-| `Point(int x, _)` | Record pattern lồng thứ hai | Thành phần `point` phải là một `Point` không null; lấy `x` và bỏ qua `y`. |
-| `_` sau `Point(...)` | Mẫu không tên | Bỏ qua `color` của `ColoredPoint`. |
-| Hai `_` cuối | Mẫu không tên | Bỏ qua `id` và `description` của `CanvasItem`. |
+| `CanvasItem(...)` | Outermost record pattern | Value must be a non-null `CanvasItem`. |
+| `ColoredPoint(...)` | First nested record pattern | The `center` component must be a non-null `ColoredPoint`. |
+| `Point(int x, _)` | Second nested record pattern | The `point` component must be a non-null `Point`; extract `x` and ignore `y`. |
+| `_` after `Point(...)` | Unnamed pattern | Ignores `color` of `ColoredPoint`. |
+| Last two `_` | Unnamed patterns | Ignore `id` and `description` of `CanvasItem`. |
 
-Mỗi `_` chiếm đúng vị trí của một thành phần trong khai báo record. Nó không tạo biến, không cần tên riêng và có thể được lặp lại nhiều lần trong cùng một pattern. Số lượng thành phần trong pattern vẫn phải bằng số record component của record tương ứng.
+Each `_` occupies the exact position of a component in the record declaration. It creates no variable, needs no distinct name, and can be repeated multiple times in the same pattern. The number of components in the pattern must still equal the number of record components of the corresponding record.
 
-Mẫu không tên cũng không yêu cầu giá trị phải khác null. Vì vậy, các thành phần `color`, `id` hoặc `description` trong ví dụ có thể là `null` mà pattern vẫn khớp. Ta đang bỏ qua các giá trị đó hoàn toàn.
+An unnamed pattern also does not require the value to be non-null. Thus, the `color`, `id`, or `description` components in the example can be `null` and the pattern will still match. We are ignoring those values completely.
 
-## 3. Ví dụ hoàn chỉnh với instanceof
+## 3. Complete Example with instanceof
 
-Tạo file `NestedRecordPatternDemo.java`:
+Create the file `NestedRecordPatternDemo.java`:
 
 ```java
 record Point(int x, int y) {}
@@ -74,7 +74,7 @@ public class NestedRecordPatternDemo {
                 _,
                 _
         )) {
-            System.out.println("Tọa độ x ở tâm: " + x);
+            System.out.println("Center x coordinate: " + x);
         }
     }
 
@@ -82,7 +82,7 @@ public class NestedRecordPatternDemo {
         CanvasItem item = new CanvasItem(
                 new ColoredPoint(new Point(12, 8), null),
                 null,
-                "Điểm đánh dấu"
+                "Marker point"
         );
 
         printCenterX(item);
@@ -90,76 +90,76 @@ public class NestedRecordPatternDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
-Tọa độ x ở tâm: 12
+Center x coordinate: 12
 ```
 
-Trong ví dụ này, chương trình chỉ cần tọa độ `x`. Giá trị `y`, màu sắc, mã định danh và mô tả không tham gia xử lý. Các thành phần bị bỏ qua vẫn được đọc theo cấu trúc record khi pattern được khớp, nhưng không có biến nào được tạo ra để tham chiếu chúng.
+In this example, the program only needs the `x` coordinate. The `y` value, color, identifier, and description do not participate in processing. The ignored components are still read according to the record structure when the pattern matches, yet no variables are created to reference them.
 
-## 4. Phân biệt thành phần bị bỏ qua với record lồng bị null
+## 4. Distinguishing Ignored Components from a Null Nested Record
 
-Có một điểm quan trọng khi kết hợp mẫu không tên và record pattern: `_` luôn khớp với giá trị của thành phần, kể cả `null`, còn một record pattern không khớp với giá trị `null`.
+There is an important detail when combining unnamed patterns and record patterns: `_` always matches the component's value, including `null`, whereas a record pattern does not match a `null` value.
 
-Ví dụ sau vẫn khớp vì `color`, `id` và `description` được bỏ qua bằng `_`:
+The following example still matches because `color`, `id`, and `description` are ignored with `_`:
 
 ```java
 CanvasItem item = new CanvasItem(
         new ColoredPoint(new Point(12, 8), null),
         null,
-        "Điểm đánh dấu"
+        "Marker point"
 );
 
-printCenterX(item); // In ra tọa độ x
+printCenterX(item); // Prints the x coordinate
 ```
 
-Nhưng nếu `center` là `null`, pattern lồng `ColoredPoint(...)` không khớp:
+However, if `center` is `null`, the nested pattern `ColoredPoint(...)` does not match:
 
 ```java
 CanvasItem itemWithoutCenter = new CanvasItem(
         null,
         "shape-02",
-        "Không có tâm"
+        "No center"
 );
 
-printCenterX(itemWithoutCenter); // Không in gì
+printCenterX(itemWithoutCenter); // Prints nothing
 ```
 
-Tương tự, nếu `center` khác null nhưng thành phần `point` là null, pattern `Point(int x, _)` cũng không khớp. Các record pattern lồng nhau đang yêu cầu cấu trúc đó thực sự tồn tại để tiếp tục tách thành phần.
+Similarly, if `center` is non-null but its `point` component is null, the `Point(int x, _)` pattern also does not match. Nested record patterns require that structure to actually exist in order to continue decomposing components.
 
-Nếu không cần kiểm tra hoặc tách `center`, có thể thay toàn bộ pattern lồng bằng `_`:
+If you do not need to check or decompose `center`, you can replace the entire nested pattern with `_`:
 
 ```java
 if (value instanceof CanvasItem(_, _, _)) {
-    System.out.println("Đây là CanvasItem");
+    System.out.println("This is a CanvasItem");
 }
 ```
 
-Pattern này khớp với một `CanvasItem` có `center` null hoặc không null, vì cả ba thành phần đều được bỏ qua. Bản thân giá trị `value` vẫn phải là một đối tượng `CanvasItem` không null.
+This pattern matches a `CanvasItem` with a null or non-null `center`, because all three components are ignored. The `value` itself must still be a non-null `CanvasItem` object.
 
-## 5. Dùng mẫu không tên trong switch
+## 5. Using Unnamed Patterns in switch
 
-Mẫu không tên cũng có thể xuất hiện trong record pattern của nhãn `case`. Điều này hữu ích khi phân loại nhiều dạng dữ liệu mà mỗi nhánh chỉ quan tâm đến một vài thành phần.
+Unnamed patterns can also appear in record patterns of `case` labels. This is useful when classifying multiple data shapes where each branch only cares about a few components.
 
 ```java
 static String describe(Object value) {
     return switch (value) {
-        case null -> "Giá trị null";
+        case null -> "Null value";
         case CanvasItem(ColoredPoint(Point(int x, _), _), _, _) ->
-                "Tọa độ x ở tâm: " + x;
+                "Center x coordinate: " + x;
         case CanvasItem(_, _, _) ->
-                "CanvasItem không có tâm Point phù hợp";
-        default -> "Kiểu dữ liệu khác";
+                "CanvasItem without a matching Point center";
+        default -> "Other data type";
     };
 }
 ```
 
-Nhánh đầu tiên chỉ khớp khi có đủ cấu trúc `CanvasItem`, `ColoredPoint` và `Point`. Nhánh thứ hai bắt các `CanvasItem` còn lại, kể cả trường hợp thành phần `center` là null. `case null` được viết riêng vì `default` không khớp với giá trị null trong switch.
+The first branch only matches when the full `CanvasItem`, `ColoredPoint`, and `Point` structure is present. The second branch catches the remaining `CanvasItem` instances, including cases where the `center` component is null. `case null` is written explicitly because `default` does not match null values in switch.
 
-## 6. Khi nào dùng `_` và khi nào cần giữ kiểm tra kiểu?
+## 6. When to Use `_` and When to Keep a Type Check?
 
-Trong danh sách thành phần của record pattern, có thể dùng `_` để bỏ qua hoàn toàn một giá trị. Nếu vẫn cần kiểm tra kiểu của thành phần nhưng không cần sử dụng giá trị, có thể dùng type pattern với biến không tên.
+In a record pattern's component list, `_` can be used to ignore a value completely. If you still need to check the component's type without using its value, you can use a type pattern with an unnamed variable.
 
 ```java
 record Envelope(Object payload) {}
@@ -169,39 +169,39 @@ static boolean containsString(Object value) {
 }
 ```
 
-`Envelope(_)` chấp nhận mọi giá trị `payload`, bao gồm null. Trong khi đó, `Envelope(String _)` yêu cầu `payload` khớp với type pattern `String`; nó không tạo biến `String` để dùng trong thân nhánh. Vì component có kiểu khai báo `Object`, giá trị null không khớp với type pattern `String` này.
+`Envelope(_)` accepts any `payload` value, including null. Meanwhile, `Envelope(String _)` requires `payload` to match the type pattern `String`; it creates no `String` variable for use inside the branch body. Because the component's declared type is `Object`, a null value does not match this `String` type pattern.
 
-Hãy chọn theo mục đích:
+Choose according to your intent:
 
-| Cách viết | Ý nghĩa |
+| Form | Meaning |
 | --- | --- |
-| `Envelope(_)` | Không quan tâm kiểu hoặc giá trị của `payload`; null cũng được chấp nhận. |
-| `Envelope(String _)` | Chỉ khớp khi `payload` thỏa mãn type pattern `String`, nhưng không giữ lại giá trị trong biến. |
-| `Envelope(String payload)` | Kiểm tra kiểu và tạo biến `payload` để sử dụng tiếp. |
+| `Envelope(_)` | Unconcerned with the type or value of `payload`; null is also accepted. |
+| `Envelope(String _)` | Matches only when `payload` satisfies the `String` type pattern, without retaining the value in a variable. |
+| `Envelope(String payload)` | Checks the type and creates the `payload` variable for further use. |
 
-## 7. Các lỗi thường gặp
+## 7. Common Mistakes
 
-- **Dùng `_` như pattern ở cấp cao nhất:** `value instanceof _` không hợp lệ. Unnamed pattern chỉ được dùng làm thành phần trong danh sách component của record pattern.
-- **Tham chiếu đến `_`:** `_` không phải tên biến có thể đọc. Không thể in, trả về hoặc truyền `_` như một giá trị.
-- **Thiếu hoặc thừa thành phần:** Record pattern phải có đúng số pattern tương ứng với số record component. Thành phần bị bỏ qua vẫn cần một vị trí `_`.
-- **Nhầm `_` với record pattern:** `Point(_, _)` vẫn yêu cầu đối tượng là một `Point` không null. Hai `_` chỉ bỏ qua `x` và `y`; chúng không bỏ qua việc kiểm tra record `Point`.
-- **Bỏ qua kiểm tra null ở cấp lồng:** Nếu cần record pattern như `Point(...)`, thành phần tương ứng không được null. Chỉ `_` mới luôn khớp với null.
-- **Tạo biến không cần thiết:** Nếu giá trị không được sử dụng, ưu tiên `_` thay vì đặt tên biến rồi để biến không được tham chiếu.
+- **Using `_` as a top-level pattern:** `value instanceof _` is invalid. Unnamed patterns can only be used as elements in a record pattern's component list.
+- **Referencing `_`:** `_` is not a readable variable name. You cannot print, return, or pass `_` as a value.
+- **Missing or extra components:** A record pattern must have the exact number of patterns corresponding to the number of record components. An ignored component still requires a `_` placeholder.
+- **Confusing `_` with a record pattern:** `Point(_, _)` still requires the object to be a non-null `Point`. The two `_` only ignore `x` and `y`; they do not skip checking the `Point` record.
+- **Overlooking null checks at nested levels:** If a record pattern like `Point(...)` is needed, the corresponding component cannot be null. Only `_` always matches null.
+- **Creating unnecessary variables:** If a value is unused, prefer `_` instead of naming a variable and leaving it unreferenced.
 
-## 8. Biên dịch và chạy
+## 8. Compiling and Running
 
-Unnamed Variables & Patterns là tính năng chính thức từ Java 22 theo JEP 456. Với JDK 22 trở lên, biên dịch và chạy ví dụ mà không cần `--enable-preview`:
+Unnamed Variables & Patterns has been an official feature since Java 22 under JEP 456. With JDK 22 or later, compile and run the example without `--enable-preview`:
 
 ```bash
 javac --release 22 NestedRecordPatternDemo.java
 java NestedRecordPatternDemo
 ```
 
-Khi dùng JDK mới hơn, có thể biên dịch theo phiên bản JDK mục tiêu của dự án. Không cần giữ cờ preview chỉ vì tính năng này từng xuất hiện dưới dạng preview trong Java 21.
+When using a newer JDK, you can compile for the project's target JDK version. There is no need to keep preview flags just because this feature previously appeared as a preview in Java 21.
 
-## 9. Tài liệu tham khảo
+## 9. References
 
-- [JEP 456: Unnamed Variables & Patterns](https://openjdk.org/jeps/456) — mục tiêu và thiết kế của tính năng được hoàn thiện trong Java 22.
-- [Java SE 22 — Unnamed Variables and Patterns](https://docs.oracle.com/en/java/javase/22/language/unnamed-variables-and-patterns.html) — cú pháp và cách sử dụng mẫu không tên.
-- [Java SE 22 — Record Patterns](https://docs.oracle.com/en/java/javase/22/language/record-patterns.html) — cách tách record và sử dụng record pattern lồng nhau.
-- [Java Language Specification, Java SE 22, mục 14.30](https://docs.oracle.com/en/java/javase/22/docs/specs/unnamed-jls.html) — quy tắc chính thức về unnamed pattern, việc khớp null và pattern matching.
+- [JEP 456: Unnamed Variables & Patterns](https://openjdk.org/jeps/456) — goals and design of the feature finalized in Java 22.
+- [Java SE 22 — Unnamed Variables and Patterns](https://docs.oracle.com/en/java/javase/22/language/unnamed-variables-and-patterns.html) — syntax and usage of unnamed patterns.
+- [Java SE 22 — Record Patterns](https://docs.oracle.com/en/java/javase/22/language/record-patterns.html) — decomposing records and using nested record patterns.
+- [Java Language Specification, Java SE 22, section 14.30](https://docs.oracle.com/en/java/javase/22/docs/specs/unnamed-jls.html) — official rules on unnamed patterns, null matching, and pattern matching.

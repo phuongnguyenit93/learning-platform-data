@@ -1,15 +1,15 @@
-# Math.getExponent và số mũ không thiên lệch
+# Math.getExponent and the Unbiased Exponent
 
-## 1. Số mũ nhị phân cho biết bậc độ lớn
+## 1. The Binary Exponent Indicates the Order of Magnitude
 
-Một số dấu phẩy động nhị phân chuẩn có thể được mô tả bằng dấu, phần định trị và lũy thừa của 2:
+A normal binary floating-point number can be described by a sign, a significand, and a power of 2:
 
 ```text
-x = dấu × m × 2^e
-với 1 <= m < 2
+x = sign × m × 2^e
+where 1 <= m < 2
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 6.5  = 1.625 × 2^2
@@ -17,156 +17,156 @@ Ví dụ:
 8.0  = 1.0   × 2^3
 ```
 
-`Math.getExponent` giúp lấy số mũ nhị phân trong biểu diễn `float` hoặc `double`, với quy tắc riêng cho số dưới chuẩn, zero, vô cực và NaN.
+`Math.getExponent` retrieves the binary exponent in a `float` or `double` representation, with special rules for subnormal numbers, zero, infinity, and NaN.
 
-Phương thức có từ Java 6 và vẫn dùng được trên Java hiện đại. Nó hữu ích khi cần khảo sát bậc độ lớn nhị phân, chuẩn hóa dữ liệu số hoặc lựa chọn nhánh tính toán theo miền số. Nó không làm số dấu phẩy động trở thành số thập phân chính xác.
+The method has existed since Java 6 and is still usable in modern Java. It is useful when inspecting binary order of magnitude, normalizing numeric data, or selecting calculation branches by numeric range. It does not turn floating-point numbers into exact decimal numbers.
 
-## 2. Hai overload, cùng trả về int
+## 2. Two Overloads, Both Returning `int`
 
 ```java
 public static int getExponent(float value)
 public static int getExponent(double value)
 ```
 
-Đây là chữ ký để đối chiếu, không phải chương trình độc lập.
+These are signatures for reference, not a standalone program.
 
-Ví dụ với số chuẩn:
+Examples with normal numbers:
 
 ```java
-Math.getExponent(6.5);    // 2, overload double
+Math.getExponent(6.5);    // 2, double overload
 Math.getExponent(-6.5);   // 2
 Math.getExponent(0.75);   // -1
-Math.getExponent(8.0f);   // 3, overload float
+Math.getExponent(8.0f);   // 3, float overload
 ```
 
-Dấu của một số hữu hạn không làm đổi số mũ của độ lớn: `6.5` và `-6.5` có cùng kết quả `2`.
+The sign of a finite number does not change the exponent of its magnitude: `6.5` and `-6.5` have the same result `2`.
 
-Số mũ âm không có nghĩa số đầu vào âm. Chẳng hạn `0.75` là số dương nhỏ hơn 1, nên ở dạng chuẩn hóa nhị phân nó có số mũ `-1`.
+A negative exponent does not mean the input number is negative. For instance, `0.75` is a positive number less than 1, so in binary normalized form its exponent is `-1`.
 
-Kết quả là số nguyên nhị phân liên quan biểu diễn của **giá trị đang được lưu**, không phải số chữ số thập phân và không phải phần số mũ trong một chuỗi định dạng khoa học thập phân. Hợp đồng xem [Math.getExponent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#getExponent(double)).
+The result is a binary integer related to the representation of **the stored value**, not the number of decimal digits and not the exponent part in a decimal scientific-notation string. For the contract, see [Math.getExponent](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html#getExponent(double)).
 
-## 3. “Không thiên lệch” nghĩa là gì?
+## 3. What Does "Unbiased" Mean?
 
-Trường số mũ trong định dạng IEEE 754 không lưu trực tiếp một số nguyên âm/dương như `-1` hoặc `2`. Với số chuẩn, nó lưu một giá trị đã cộng **độ lệch (bias)**.
+The exponent field in the IEEE 754 format does not directly store a signed integer like `-1` or `2`. For normal numbers, it stores a value with an added **bias**.
 
-| Kiểu | Số bit trường mũ | Bias | Dải số mũ của số chuẩn hữu hạn |
+| Type | Exponent field bits | Bias | Exponent range of finite normal numbers |
 | --- | --- | --- | --- |
-| `float` | 8 | 127 | -126 đến 127 |
-| `double` | 11 | 1023 | -1022 đến 1023 |
+| `float` | 8 | 127 | -126 to 127 |
+| `double` | 11 | 1023 | -1022 to 1023 |
 
-Với số chuẩn:
+For normal numbers:
 
 ```text
 e = E - bias
-E: giá trị nguyên không dấu của trường mũ
-e: số mũ sau khi bỏ độ lệch
+E: unsigned integer value of the exponent field
+e: exponent after removing the bias
 ```
 
-Ví dụ với `double`:
+Examples with `double`:
 
-- `6.5` có trường mũ `E = 1025`, nên `e = 1025 - 1023 = 2`.
-- `0.75` có `E = 1022`, nên `e = -1`.
-- `8.0` có `E = 1026`, nên `e = 3`.
+- `6.5` has exponent field `E = 1025`, so `e = 1025 - 1023 = 2`.
+- `0.75` has `E = 1022`, so `e = -1`.
+- `8.0` has `E = 1026`, so `e = 3`.
 
-Tên “không thiên lệch” ở đây nói về bỏ bias của biểu diễn số, không nói về sai số thống kê hay làm tròn không thiên lệch.
+The term "unbiased" here refers to removing the bias of the numeric representation, not to statistical error or unbiased rounding.
 
-Với `double` chuẩn, nếu phần bit phân số được xem là số nguyên `F`, biểu thức giá trị là:
+For a normal `double`, if the fraction bit field is treated as an integer `F`, the value expression is:
 
 ```text
 (-1)^s × (1 + F / 2^52) × 2^(E - 1023)
 ```
 
-Không cần tự tách bit cho mỗi lần dùng: `Math.getExponent` diễn đạt trực tiếp ý định và xử lý các loại giá trị theo hợp đồng.
+There is no need to extract bits manually each time: `Math.getExponent` expresses intent directly and handles all value categories according to its contract.
 
-## 4. Zero, số dưới chuẩn, NaN và vô cực
+## 4. Zero, Subnormal Numbers, NaN, and Infinity
 
-Không được dùng công thức của số chuẩn cho mọi mẫu bit. Các giá trị trường mũ ở hai đầu được dành cho những loại đặc biệt.
+Do not apply the normal-number formula to every bit pattern. The exponent field values at both ends are reserved for special categories.
 
-| Loại đầu vào | Kết quả với double | Kết quả với float |
+| Input category | Result for `double` | Result for `float` |
 | --- | --- | --- |
-| Số chuẩn hữu hạn | -1022 đến 1023 | -126 đến 127 |
+| Finite normal number | -1022 to 1023 | -126 to 127 |
 | `+0.0`, `-0.0` | -1023 | -127 |
-| Số dưới chuẩn khác 0 | -1023 | -127 |
+| Nonzero subnormal number | -1023 | -127 |
 | NaN | 1024 | 128 |
-| Vô cực dương/âm | 1024 | 128 |
+| Positive/negative infinity | 1024 | 128 |
 
-Có thể ghi theo các hằng:
+This can be written in terms of constants:
 
 ```text
-zero hoặc subnormal -> MIN_EXPONENT - 1
-NaN hoặc infinity   -> MAX_EXPONENT + 1
+zero or subnormal -> MIN_EXPONENT - 1
+NaN or infinity   -> MAX_EXPONENT + 1
 ```
 
-Các giá trị như `-1023` và `1024` là kết quả được API quy định; chúng không biến zero hay NaN thành số chuẩn có lũy thừa tương ứng.
+Values like `-1023` and `1024` are API-specified return values; they do not turn zero or NaN into normal numbers with the corresponding power of two.
 
-Đặc biệt:
+Specifically:
 
-- `getExponent(x) == 1024` không phân biệt NaN với vô cực đối với `double`.
-- `getExponent(x) == -1023` không phân biệt zero với số dưới chuẩn.
-- Kết quả không giữ thông tin dấu của zero hoặc vô cực.
+- `getExponent(x) == 1024` does not distinguish NaN from infinity for `double`.
+- `getExponent(x) == -1023` does not distinguish zero from a subnormal number.
+- The result does not retain sign information for zero or infinity.
 
-Muốn phân loại, kết hợp `Double.isFinite`, `Double.isNaN`, `Double.isInfinite` và phép kiểm tra zero theo câu hỏi cụ thể. Quy tắc biểu diễn và các loại giá trị theo [JLS về số dấu phẩy động](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.3).
+To classify values, combine `Double.isFinite`, `Double.isNaN`, `Double.isInfinite`, and a zero check depending on the specific question. Representation rules and value categories follow the [JLS on floating-point types](https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html#jls-4.2.3).
 
-## 5. Điểm quan trọng: số dưới chuẩn không trả số mũ chuẩn hóa thực sự
+## 5. Key Point: Subnormal Numbers Do Not Return Their True Normalized Exponent
 
-Một số dưới chuẩn (subnormal) cho phép biểu diễn các giá trị rất nhỏ bên dưới miền chuẩn, bằng cách không dùng bit `1` đầu ngầm định của phần định trị.
+A subnormal number allows representing very small values below the normal range by omitting the implicit leading `1` bit of the significand.
 
-Ví dụ:
+Examples:
 
 ```text
 Double.MIN_NORMAL = 2^-1022
 Double.MIN_VALUE  = 2^-1074
 ```
 
-Nhưng:
+However:
 
 ```java
 Math.getExponent(Double.MIN_NORMAL);  // -1022
-Math.getExponent(Double.MIN_VALUE);   // -1023, không phải -1074
+Math.getExponent(Double.MIN_VALUE);   // -1023, not -1074
 ```
 
-Tất cả số dưới chuẩn `double` đều trả `-1023`, dù độ lớn của chúng khác nhau.
+All `double` subnormal numbers return `-1023`, regardless of how their magnitudes differ.
 
-Trong biểu diễn số dưới chuẩn, giá trị có thể mô tả là:
+In subnormal representation, the value can be described as:
 
 ```text
 (-1)^s × (F / 2^52) × 2^-1022
 ```
 
-Không có phần `1 +` như số chuẩn. Vì vậy, cách hiểu đơn giản “lấy trường mũ rồi có ngay dạng 1.x × 2^e” không còn đúng.
+There is no `1 +` term as in normal numbers. Therefore, the naive mental model "read the exponent field and immediately get the form `1.x × 2^e`" no longer holds.
 
-`Double.MIN_VALUE` là số dương khác zero nhỏ nhất, không phải số âm có giá trị nhỏ nhất. Tương tự, cần phân biệt `Float.MIN_VALUE` với `Float.MIN_NORMAL`. Xem [các hằng Double](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html) và [các hằng Float](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Float.html).
+`Double.MIN_VALUE` is the smallest nonzero positive number, not the smallest (most negative) negative number. Similarly, distinguish `Float.MIN_VALUE` from `Float.MIN_NORMAL`. See [Double constants](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html) and [Float constants](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Float.html).
 
-## 6. Quan hệ với logarit cơ số 2
+## 6. Relationship with Base-2 Logarithm
 
-Với **số chuẩn hữu hạn khác zero**:
+For **nonzero finite normal numbers**:
 
 ```text
 2^e <= |x| < 2^(e+1)
-e = floor(log2(|x|)) theo toán học
+e = floor(log2(|x|)) mathematically
 ```
 
-Ví dụ, `6.5` thuộc khoảng `[4, 8)` nên có số mũ `2`; `8.0` thuộc khoảng `[8, 16)` nên có số mũ `3`.
+For example, `6.5` falls in `[4, 8)`, so its exponent is `2`; `8.0` falls in `[8, 16)`, so its exponent is `3`.
 
-Điều này không có nghĩa nên thay `getExponent` bằng:
+This does not mean `getExponent` should be replaced with:
 
 ```java
 (int) (Math.log(Math.abs(x)) / Math.log(2.0))
 ```
 
-Đó là đoạn mã minh họa một cách suy luận không tương đương:
+That snippet illustrates a non-equivalent line of reasoning:
 
-- Ép `double` sang `int` cắt về phía zero, khác `floor` đối với giá trị âm.
-- Các phép logarit có làm tròn, có thể gây vấn đề khi phân loại sát ranh giới lũy thừa.
-- Zero, số dưới chuẩn, NaN và vô cực có hợp đồng khác với `getExponent`.
+- Casting `double` to `int` truncates toward zero, which differs from `floor` for negative values.
+- Logarithm operations involve rounding, which can cause issues when classifying near power-of-two boundaries.
+- Zero, subnormal numbers, NaN, and infinity have contracts different from `getExponent`.
 
-Ngay cả khi bổ sung `Math.floor`, vẫn chưa biến cách tính logarit thành một phương thức tương đương trên toàn miền.
+Even adding `Math.floor` does not turn the logarithm calculation into an equivalent method across the entire domain.
 
-Nếu mục tiêu là đọc số mũ của biểu diễn, dùng API đúng mục tiêu. Nếu muốn số mũ chuẩn hóa theo độ lớn cho mọi số hữu hạn khác zero, phải xử lý riêng miền dưới chuẩn và nêu rõ hợp đồng của hàm tự viết.
+If the goal is to read the representation's exponent, use the purpose-built API. If you want the magnitude-normalized exponent for every nonzero finite number, you must handle the subnormal range separately and document the contract of your custom helper.
 
-## 7. Ví dụ Java 17+: các miền số và ranh giới
+## 7. Java 17+ Example: Numeric Ranges and Boundaries
 
-Tệp `ExponentDemo.java`:
+File `ExponentDemo.java`:
 
 ```java
 public final class ExponentDemo {
@@ -211,7 +211,7 @@ public final class ExponentDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```shell
 javac --release 17 ExponentDemo.java
@@ -239,61 +239,61 @@ normalized 6.5=1.625
 magnitudeExponent(MIN_VALUE)=-1074
 ```
 
-`Math.nextDown(8.0)` tạo giá trị `double` biểu diễn được ngay bên dưới 8. Nó vẫn thuộc khoảng `[4, 8)`, nên kết quả là `2`, còn đúng `8.0` cho `3`.
+`Math.nextDown(8.0)` produces the representable `double` value immediately below 8. It still belongs to `[4, 8)`, so the result is `2`, whereas exact `8.0` yields `3`.
 
-Ví dụ chỉ in nhãn và kết quả liên quan để tập trung vào hợp đồng số mũ, không phụ thuộc định dạng toàn bộ chữ số thập phân của các giá trị cực nhỏ.
+The example prints only labels and relevant results to focus on the exponent contract, without depending on formatting all decimal digits of extremely small values.
 
-### Vì sao chuyển float sang double có thể đổi kết quả?
+### Why Can Converting `float` to `double` Change the Result?
 
-`Float.MIN_VALUE` có giá trị `2^-149`. Nó là số dưới chuẩn khi biểu diễn bằng `float`, nên overload `float` trả `-127`.
+`Float.MIN_VALUE` has the value `2^-149`. It is a subnormal number when represented as a `float`, so the `float` overload returns `-127`.
 
-Khi chuyển chính xác sang `double`, giá trị số vẫn là `2^-149`, nhưng nó nằm trong miền chuẩn của `double`. Vì vậy overload `double` trả `-149`.
+When converted exactly to `double`, the numeric value is still `2^-149`, but it lies within the normal range of `double`. Thus the `double` overload returns `-149`.
 
-Đây là khác biệt do định dạng đầu vào của API, không phải chuyển kiểu làm thay đổi giá trị của `Float.MIN_VALUE` trong trường hợp này. Chú ý kiểu biến và hậu tố `f` của literal khi kiểm chứng overload.
+This is a difference due to the API's input format, not a type conversion changing the numeric value of `Float.MIN_VALUE` in this case. Pay attention to variable types and the `f` literal suffix when verifying overloads.
 
-## 8. Chuẩn hóa và hàm bổ sung trong ví dụ
+## 8. Normalization and the Helper Method in the Example
 
-Với số chuẩn như `6.5`, có thể dùng số mũ để đổi tỷ lệ theo lũy thừa 2:
+For a normal number like `6.5`, the exponent can be used to scale by a power of 2:
 
 ```java
 int exponent = Math.getExponent(6.5);
 double significand = Math.scalb(6.5, -exponent);  // 1.625
 ```
 
-`Math.scalb(x, n)` thực hiện đổi tỷ lệ theo `2^n` theo hợp đồng riêng. Trong trường hợp này kết quả nằm trong `[1, 2)`.
+`Math.scalb(x, n)` performs scaling by `2^n` according to its own contract. In this case the result lies in `[1, 2)`.
 
-Không áp dụng đoạn chuẩn hóa đó một cách máy móc cho zero, NaN, vô cực hoặc số dưới chuẩn: kết quả `getExponent` của các miền này có ý nghĩa đặc biệt.
+Do not apply that normalization snippet mechanically to zero, NaN, infinity, or subnormal numbers: `getExponent` results in those domains have special meanings.
 
-Hàm `magnitudeExponent` trong chương trình có hợp đồng **khác** `Math.getExponent`: nó trả số mũ `e` sao cho `2^e <= |x| < 2^(e+1)` với mọi `double` hữu hạn khác zero, kể cả số dưới chuẩn.
+The `magnitudeExponent` method in the program has a **different** contract from `Math.getExponent`: it returns the exponent `e` such that `2^e <= |x| < 2^(e+1)` for every nonzero finite `double`, including subnormal numbers.
 
-Cách xử lý miền dưới chuẩn:
+How the subnormal range is handled:
 
-1. Loại zero và giá trị không hữu hạn.
-2. Với số dưới chuẩn, dùng `Math.scalb(value, 52)` để đưa giá trị vào miền chuẩn.
-3. Lấy số mũ của giá trị đã đổi tỷ lệ rồi trừ `52`.
+1. Reject zero and non-finite values.
+2. For subnormal numbers, use `Math.scalb(value, 52)` to bring the value into the normal range.
+3. Read the exponent of the scaled value and subtract `52`.
 
-Vì số dưới chuẩn dương nhỏ nhất là `2^-1074`, nhân với `2^52` đưa nó tới `2^-1022`, là số chuẩn nhỏ nhất. Các số dưới chuẩn khác cũng đi vào miền chuẩn mà không cần tính trực tiếp một `double` bằng `2^1074`.
+Because the smallest positive subnormal number is `2^-1074`, multiplying by `2^52` brings it to `2^-1022`, the smallest normal number. Other subnormal numbers also enter the normal range without needing to compute a `double` equal to `2^1074` directly.
 
-Đây là một ứng dụng có chủ đích, không phải “sửa lỗi” cho API: `Math.getExponent` đã trả đúng hợp đồng của nó. Khi đưa hàm bổ sung vào thư viện số học, cần giữ và kiểm thử hợp đồng riêng, gồm chính sách cho zero/NaN/vô cực.
+This is an intentional application, not a "bug fix" for the API: `Math.getExponent` already fulfills its contract. When adding a helper like this to a numerical library, preserve and test its own contract, including the policy for zero/NaN/infinity.
 
-## 9. Cách sử dụng và lỗi thường gặp
+## 9. Usage and Common Mistakes
 
-| Tình huống | Cách hiểu đúng |
+| Situation | Correct understanding |
 | --- | --- |
-| Cần bậc độ lớn của số chuẩn | Số mũ cho biết khoảng lũy thừa 2 chứa độ lớn |
-| Hai số âm/dương có cùng độ lớn | Chúng có cùng kết quả getExponent |
-| Cần số mũ theo cơ số 10 | getExponent không giải quyết trực tiếp câu hỏi này |
-| Gặp kết quả MIN_EXPONENT - 1 | Phân loại zero hoặc subnormal trước khi chuẩn hóa |
-| Gặp MAX_EXPONENT + 1 | Kiểm tra NaN/vô cực, không coi là số chuẩn lớn hơn |
-| Cần phát hiện mọi mất độ chính xác | Số mũ không đủ; còn phụ thuộc định trị và các phép toán |
-| Thấy kết quả khác sau chuyển kiểu | Kiểm tra giá trị có đổi miền chuẩn/dưới chuẩn và overload có đổi không |
+| Need the order of magnitude of a normal number | The exponent tells which power-of-2 interval contains the magnitude |
+| Two negative/positive numbers with the same magnitude | They have the same `getExponent` result |
+| Need a base-10 exponent | `getExponent` does not answer this directly |
+| Encountering `MIN_EXPONENT - 1` | Classify zero or subnormal before normalizing |
+| Encountering `MAX_EXPONENT + 1` | Check for NaN/infinity; do not treat as a larger normal number |
+| Need to detect all precision loss | The exponent alone is insufficient; it also depends on the significand and operations |
+| Seeing a different result after a type conversion | Check whether the value changed normal/subnormal domain and whether the overload changed |
 
-Không dùng riêng `getExponent` để khẳng định hai số gần bằng nhau: rất nhiều giá trị có chung một số mũ. Cũng không dùng nó để chứng minh một phép tính sắp tới không tràn hoặc không hụt nếu chưa phân tích đầy đủ các toán hạng và thao tác.
+Do not use `getExponent` alone to assert that two numbers are nearly equal: many values share the same exponent. Also do not use it to prove that an upcoming calculation will not overflow or underflow without fully analyzing the operands and operations.
 
-## 10. Tự thực hành
+## 10. Self-Practice
 
-1. Dự đoán kết quả cho `1.0`, `2.0`, `4.0` và các số nằm ngay dưới chúng bằng `Math.nextDown`.
-2. So sánh `Double.MIN_NORMAL` với `Math.nextDown(Double.MIN_NORMAL)`; chỉ ra ranh giới chuẩn/dưới chuẩn.
-3. Giải thích vì sao `Math.getExponent(0.0)` không thể được diễn giải như logarit toán học của zero.
-4. Kiểm tra `Float.MIN_VALUE` trước và sau khi chuyển thành `double`; phân biệt giá trị số với dạng biểu diễn.
-5. Nêu hợp đồng khác nhau giữa `Math.getExponent` và `magnitudeExponent` trong ví dụ.
+1. Predict the results for `1.0`, `2.0`, `4.0`, and the numbers immediately below them using `Math.nextDown`.
+2. Compare `Double.MIN_NORMAL` with `Math.nextDown(Double.MIN_NORMAL)`; point out the normal/subnormal boundary.
+3. Explain why `Math.getExponent(0.0)` cannot be interpreted as the mathematical logarithm of zero.
+4. Check `Float.MIN_VALUE` before and after converting to `double`; distinguish numeric value from representation format.
+5. State the difference in contract between `Math.getExponent` and `magnitudeExponent` in the example.

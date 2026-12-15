@@ -1,10 +1,10 @@
-# guardWithTest(): chọn nhánh thực thi và kiểm tra tương thích kiểu giữa test và các nhánh
+# `guardWithTest()`: Selecting an Execution Branch and Verifying Type Compatibility Between Test and Branches
 
-> **Phạm vi bài học:** Chương **Lookup và adapter** thuộc module `JAVA_VERSION_JAVA18`. Java 18 có JEP 416 tái triển khai core reflection trên nền method handles; riêng `java.lang.invoke.MethodHandles.guardWithTest` là API công khai vẫn áp dụng trên các JDK hiện đại. Bài giải thích cách kết hợp một phép kiểm tra kiểu `boolean` với hai nhánh thực thi, quy tắc bắt buộc của `MethodType` và cách dùng adapter để nối các handle có chữ ký khác nhau. Ví dụ chỉ sử dụng API Java SE được hỗ trợ, không phụ thuộc lớp nội bộ hoặc hành vi legacy.
+> **Lesson Scope:** Chapter **Lookup and Adapters** in module `JAVA_VERSION_JAVA18`. Java 18 introduced JEP 416 reimplementing core reflection on top of method handles; `java.lang.invoke.MethodHandles.guardWithTest` itself is a public API that remains applicable on modern JDKs. This lesson explains how to combine a `boolean` check with two execution branches, mandatory `MethodType` rules, and using adapters to connect handles with different signatures. Examples use only supported Java SE APIs, with no internal classes or legacy behavior.
 
-## 1. `guardWithTest` giải quyết vấn đề gì?
+## 1. What Problem Does `guardWithTest` Solve?
 
-Trong Java thông thường, ta có thể chọn một trong hai nhánh:
+In ordinary Java, you can select one of two branches:
 
 ~~~java
 String output;
@@ -15,27 +15,27 @@ if (amount >= 0) {
 }
 ~~~
 
-Nếu hệ thống dùng `MethodHandle` để dựng một pipeline động (chẳng hạn một bộ chuyển đổi dữ liệu hoặc bộ định tuyến lời gọi), ta có thể mô tả **cả điều kiện lẫn hai nhánh bằng handle**:
+When a system uses `MethodHandle` to build a dynamic pipeline (such as a data converter or a call router), you can express **both the condition and the two branches as handles**:
 
 ~~~java
 MethodHandle guarded =
         MethodHandles.guardWithTest(test, target, fallback);
 ~~~
 
-Khi `guarded` được gọi:
+When `guarded` is invoked:
 
-1. Nó truyền các đối số cần thiết cho `test`.
-2. `test` trả `true` thì `target` được gọi; trả `false` thì `fallback` được gọi.
-3. Nhánh được chọn nhận bộ đối số thích hợp của lời gọi `guarded` và cung cấp kết quả.
-4. Kết quả được trả về theo kiểu trả về chung của hai nhánh.
+1. It passes the required arguments to `test`.
+2. If `test` returns `true`, `target` is invoked; if `false`, `fallback` is invoked.
+3. The chosen branch receives the appropriate arguments from the `guarded` invocation and produces the result.
+4. The result is returned under the shared return type of the two branches.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 guarded(args...)
        |
        v
-   test(args-prefix) -- trả boolean
+   test(args-prefix) -- returns boolean
        |
   +----+----+
   |         |
@@ -47,23 +47,23 @@ target    fallback
   +----+----+
        |
        v
-   giá trị trả về
+   return value
 ~~~
 
-**Chỉ một nhánh được chọn và thực thi cho mỗi lần gọi thành công qua test.** Nếu test ném ngoại lệ, hai nhánh không được gọi. Điều kiện ở đây là một **method handle có type trả về `boolean`**, không phải một object kiểu `Predicate` tự động được nhận vào `guardWithTest`.
+**Only one branch is chosen and executed per invocation that passes the test.** If `test` throws an exception, neither branch is invoked. Here the condition is a **method handle whose return type is `boolean`**, not a `Predicate` object automatically accepted by `guardWithTest`.
 
-### Khi nào nên dùng?
+### When Should You Use It?
 
-- Xây dựng dispatch giữa một fast path và fallback theo trạng thái hoặc dạng dữ liệu.
-- Chọn bộ xử lý dựa trên một điều kiện có thể diễn đạt bằng method handle.
-- Kết hợp các adapter của `java.lang.invoke` thành một handle có chữ ký cố định để cache và tái sử dụng.
-- Tách việc chọn đường thực thi khỏi phần code gọi, khi các bước đã được biểu diễn bằng handle.
+- Building dispatch between a fast path and a fallback based on state or data shape.
+- Selecting a handler based on a condition expressible as a method handle.
+- Composing `java.lang.invoke` adapters into a single handle with a fixed signature for caching and reuse.
+- Separating execution-path selection from call-site code when steps are already represented as handles.
 
-Đối với điều kiện nghiệp vụ đơn giản và tĩnh, `if/else` thông thường thường rõ ràng hơn. `guardWithTest` đặc biệt hữu ích khi đang **kết hợp các handle động** và muốn có một handle duy nhất để gọi tiếp.
+For simple, static business conditions, ordinary `if/else` is usually clearer. `guardWithTest` is especially useful when **combining dynamic handles** and wanting a single resulting handle to invoke downstream.
 
-## 2. Hợp đồng kiểu của ba handle
+## 2. Type Contract of the Three Handles
 
-Khai báo API:
+API declaration:
 
 ~~~java
 public static MethodHandle guardWithTest(
@@ -72,42 +72,42 @@ public static MethodHandle guardWithTest(
         MethodHandle fallback)
 ~~~
 
-Trước khi tạo một handle mới, phải xác minh:
+Before creating a new handle, verify:
 
-| Thành phần | Quy tắc cần thỏa |
+| Component | Required Rule |
 |---|---|
-| `test` | Có kiểu trả về **primitive `boolean`** |
-| Tham số của `test` | Là một **phần đầu (prefix)** của danh sách kiểu tham số trên `target` và `fallback`; được phép ít tham số hơn |
-| `target` và `fallback` | Có **MethodType bằng nhau**, gồm **toàn bộ tham số và kiểu trả về** |
-| Handle được tạo | Có **cùng MethodType** với `target` và `fallback` |
+| `test` | Has return type **primitive `boolean`** |
+| `test`'s parameters | Are a **prefix** of the parameter type list of `target` and `fallback`; fewer parameters are allowed |
+| `target` and `fallback` | Have **equal `MethodType`s**, including **all parameters and return type** |
+| Created handle | Has the **same `MethodType`** as `target` and `fallback` |
 
-Với hai nhánh có chữ ký:
+Given two branches with signatures:
 
 ~~~text
 target.type()   = (int, String)String
 fallback.type() = (int, String)String
 ~~~
 
-Các test sau là hợp lệ:
+The following tests are valid:
 
 ~~~text
-test A: (int, String)boolean  // dùng đủ hai đối số
-test B: (int)boolean          // dùng tham số đầu
-test C: ()boolean             // không cần đối số
+test A: (int, String)boolean  // uses both arguments
+test B: (int)boolean          // uses only the first parameter
+test C: ()boolean             // needs no arguments
 ~~~
 
-Nhưng các test sau không phù hợp:
+Yet the following tests are incompatible:
 
 ~~~text
-test X: (String)boolean       // không trùng prefix: đối số đầu phải là int
-test Y: (int, long)boolean    // vị trí thứ hai sai kiểu
-test Z: (int, String)Boolean  // wrapper Boolean không phải primitive boolean
-test W: (int, String, int)boolean // có nhiều tham số hơn hai nhánh
+test X: (String)boolean           // not a prefix: first argument must be int
+test Y: (int, long)boolean        // second position has wrong type
+test Z: (int, String)Boolean      // Boolean wrapper is not primitive boolean
+test W: (int, String, int)boolean // has more parameters than the two branches
 ~~~
 
-**Không có overload resolution hay tự sắp xếp đối số.** Quy tắc prefix dựa vào **đúng vị trí và đúng kiểu khai báo** của `MethodType`. Ví dụ nếu test chỉ cần đối số thứ hai kiểu `String`, nó **không thể** dùng chữ ký `(String)boolean` trực tiếp để kiểm tra đối số thứ hai của nhánh `(int, String)String`. Ta phải dùng adapter thích hợp, như `dropArguments`, để biến test thành `(int, String)boolean`.
+**No overload resolution or automatic argument reordering occurs.** The prefix rule relies on **exact positions and exact declared types** in `MethodType`. For example, if `test` needs only the second `String` argument, it **cannot** use signature `(String)boolean` directly to inspect the second argument of a `(int, String)String` branch. You must use an appropriate adapter, such as `dropArguments`, to adapt `test` into `(int, String)boolean`.
 
-### Kiểm tra bằng `MethodType`
+### Checking With `MethodType`
 
 ~~~java
 MethodType targetType = target.type();
@@ -131,11 +131,11 @@ for (int i = 0; i < testType.parameterCount(); i++) {
 }
 ~~~
 
-Đoạn minh họa giả định đã khai báo `test`, `target` và `fallback`. So sánh đối tượng `Class<?>` bằng `!=` ở đây phù hợp vì ta đối chiếu chính các kiểu được lưu trong `MethodType`. Kiểm tra thủ công giúp báo lỗi cấu hình dễ hiểu; chính `guardWithTest` cũng kiểm tra hợp đồng và từ chối tổ hợp không phù hợp.
+This snippet assumes `test`, `target`, and `fallback` are already declared. Comparing `Class<?>` objects with `!=` is appropriate here because we are comparing the exact types stored in `MethodType`. Manual validation produces clear configuration errors; `guardWithTest` itself also checks the contract and rejects incompatible combinations.
 
-## 3. Ví dụ đầy đủ: chọn nhánh theo dấu của số nguyên
+## 3. Complete Example: Branching on the Sign of an Integer
 
-Tạo file `GuardWithTestDemo.java`:
+Create file `GuardWithTestDemo.java`:
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -144,12 +144,12 @@ import java.lang.invoke.MethodType;
 
 public class GuardWithTestDemo {
 
-    // Test chỉ cần tham số đầu: (int)boolean
+    // Test needs only the first parameter: (int)boolean
     public static boolean nonNegative(int amount) {
         return amount >= 0;
     }
 
-    // Hai nhánh có cùng chữ ký: (int, String)String
+    // Both branches share the same signature: (int, String)String
     public static String accept(int amount, String source) {
         return source + ":accepted:" + amount;
     }
@@ -195,14 +195,14 @@ public class GuardWithTestDemo {
 }
 ~~~
 
-Biên dịch và chạy với một JDK hiện đại (JDK 18 trở lên):
+Compile and run with a modern JDK (JDK 18 or later):
 
 ~~~shell
 javac -encoding UTF-8 GuardWithTestDemo.java
 java GuardWithTestDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 test:     (int)boolean
@@ -213,21 +213,21 @@ API:accepted:8
 CLI:rejected:-3
 ~~~
 
-### Đọc kết quả
+### Reading the Output
 
-- `findStatic` tạo handle cho các phương thức static; không có receiver ngầm trong `MethodType`.
-- `test.type()` là `(int)boolean`, tức test chỉ nhận đối số `amount`.
-- Cả hai nhánh có `(int,String)String`. Khi test nhận một đối số, `source` **không được truyền cho test**, nhưng vẫn truyền cho nhánh được chọn.
-- `guarded.type()` bằng type của nhánh, không phải type của test.
-- `invokeExact` yêu cầu kiểu call site trùng chữ ký: đối số thứ nhất là `int`, đối số thứ hai là `String` và kiểu kết quả là `String`.
+- `findStatic` creates handles for static methods; there is no implicit receiver in `MethodType`.
+- `test.type()` is `(int)boolean`, meaning `test` receives only the `amount` argument.
+- Both branches have `(int,String)String`. When `test` accepts one argument, `source` **is not passed to `test`**, yet is still passed to the selected branch.
+- `guarded.type()` equals the branches' type, not `test`'s type.
+- `invokeExact` requires the call-site type to match the signature: first argument `int`, second argument `String`, and return type `String`.
 
-**Tại sao cần cast `(String)` trước `invokeExact`?** Kiểu trả về là một phần của chữ ký call site trong lời gọi signature-polymorphic. Không nên để ngữ cảnh vô tình yêu cầu kiểu trả về `Object` hoặc `void` nếu handle có type trả về `String`.
+**Why cast `(String)` before `invokeExact`?** The return type is part of the call-site signature in a signature-polymorphic call. Avoid letting the surrounding context accidentally ask for return type `Object` or `void` when the handle returns `String`.
 
-## 4. Test được phép nhận ít tham số hơn hai nhánh
+## 4. Test Is Allowed to Take Fewer Parameters Than the Branches
 
-Khả năng dùng **prefix** giúp tránh việc tạo adapter khi test chỉ cần vài tham số đầu.
+Supporting a **prefix** avoids creating adapters when `test` only inspects leading parameters.
 
-Ví dụ:
+For example:
 
 ~~~text
 test.type()      = (int)boolean
@@ -237,19 +237,19 @@ fallback.type()  = (int,String)String
 guarded.type()   = (int,String)String
 ~~~
 
-Khi gọi `guarded.invokeExact(8, "API")`:
+When calling `guarded.invokeExact(8, "API")`:
 
-1. Test chỉ nhận `8`.
-2. Vì `8 >= 0`, nhánh `target` nhận **cả** `8` và `"API"`.
-3. Nhánh fallback không được gọi.
+1. `test` receives only `8`.
+2. Since `8 >= 0`, the `target` branch receives **both** `8` and `"API"`.
+3. The `fallback` branch is not invoked.
 
-Trường hợp test **không cần đối số nào** cũng hợp lệ, ví dụ một handle `()boolean` đọc trạng thái runtime. Khi đó kết quả test vẫn quyết định nhánh cho từng invocation, còn các đối số ban đầu được chuyển đến nhánh tương ứng.
+A `test` taking **no arguments at all** is also valid, such as a `()boolean` handle reading runtime state. In that case, the test result still picks the branch per invocation, while all incoming arguments are forwarded to the chosen branch.
 
-**Lưu ý:** Test thiếu tham số **ở cuối** danh sách, không được tự chọn bỏ qua một tham số ở giữa rồi coi phần còn lại là prefix. Nếu muốn kiểm tra tham số nằm sau, hãy biến đổi type của test bằng adapter.
+**Note:** `test` omits parameters **from the end** of the list; it cannot skip a middle parameter and treat the remaining ones as a prefix. To inspect a later parameter, adapt `test`'s type first.
 
-## 5. Dùng adapter để test kiểm tra tham số ở vị trí khác
+## 5. Using an Adapter So Test Inspects a Parameter at Another Position
 
-Giả sử test thực sự quan tâm đến `source` (tham số thứ hai của hai nhánh), thay vì `amount` (tham số đầu). Ta có phương thức:
+Suppose `test` actually cares about `source` (the second parameter of both branches) instead of `amount` (the first parameter). We have:
 
 ~~~java
 public static boolean fromApi(String source) {
@@ -257,7 +257,7 @@ public static boolean fromApi(String source) {
 }
 ~~~
 
-Handle gốc `fromApi` có type `(String)boolean`. Nó không khớp phần đầu của `(int,String)String`. Có thể dùng:
+The original `fromApi` handle has type `(String)boolean`. It does not match the prefix of `(int,String)String`. We can use:
 
 ~~~java
 MethodHandle sourceTest = lookup.findStatic(
@@ -278,13 +278,13 @@ MethodHandle choose =
         MethodHandles.guardWithTest(alignedTest, target, fallback);
 ~~~
 
-Đoạn minh họa giả định `lookup`, `target` và `fallback` như ở ví dụ trước, và đã thêm phương thức `fromApi` vào lớp `GuardWithTestDemo`. `dropArguments(sourceTest, 0, int.class)` **thêm một tham số đầu kiểu `int` vào chữ ký adapter và bỏ qua giá trị này** khi gọi test gốc.
+This snippet assumes `lookup`, `target`, and `fallback` from the full example above, and that `fromApi` was added to `GuardWithTestDemo`. `dropArguments(sourceTest, 0, int.class)` **inserts an initial `int` parameter into the adapter signature and discards its value** when calling the original test.
 
-Lúc này `alignedTest` nhận cùng hai tham số với nhánh, nhưng chỉ truyền `source` cho `fromApi`. Đây là cách thích nghi đúng ý nghĩa, thay vì cố đưa `(String)boolean` trực tiếp vào `guardWithTest`.
+Now `alignedTest` accepts the same two parameters as the branches, passing only `source` to `fromApi`. This is the semantically right adaptation, rather than trying to pass `(String)boolean` directly into `guardWithTest`.
 
-Có thể dùng các adapter khác để sắp xếp tham số khi cần, chẳng hạn `permuteArguments`, nhưng phải ghi rõ mapping các vị trí và kiểm tra `type()` của handle sau khi biến đổi.
+Other adapters can be used to rearrange parameters when needed, such as `permuteArguments`, provided you map positions explicitly and verify `type()` after transformation.
 
-### Dùng test không đối số
+### Using a Zero-Argument Test
 
 ~~~java
 MethodHandle alwaysTrue =
@@ -295,15 +295,15 @@ MethodHandle choose =
         MethodHandles.guardWithTest(alwaysTrue, target, fallback);
 ~~~
 
-Cấu hình này hợp lệ vì danh sách tham số rỗng là prefix của mọi danh sách. Nó sẽ chọn `target` trong mọi lần gọi. Ví dụ chỉ minh họa luật prefix; trong ứng dụng thật, test thường phụ thuộc dữ liệu hoặc trạng thái cần đánh giá.
+This configuration is valid because an empty parameter list is a prefix of every parameter list. It will select `target` on every invocation. This is solely to illustrate the prefix rule; in real applications, tests normally depend on data or state under evaluation.
 
-## 6. Chuẩn hóa hai nhánh có chữ ký khác nhau
+## 6. Normalizing Two Branches With Different Signatures
 
-Hai nhánh **phải có `MethodType` giống nhau** trước khi đưa vào `guardWithTest`. Không thể nhờ hàm tổ hợp tự padding hoặc chuyển đổi kiểu khi dựng guard.
+Both branches **must have identical `MethodType`s** before being passed to `guardWithTest`. You cannot rely on the combinator to auto-pad or convert types when building the guard.
 
-### 6.1. Nhánh thiếu một tham số: `dropArguments`
+### 6.1. Branch Missing a Parameter: `dropArguments`
 
-Giả sử fallback chỉ cần một số nguyên:
+Suppose the fallback only needs an integer:
 
 ~~~java
 public static String rejectWithoutSource(int amount) {
@@ -311,7 +311,7 @@ public static String rejectWithoutSource(int amount) {
 }
 ~~~
 
-Handle của phương thức này có type `(int)String`, trong khi nhánh `target` có `(int,String)String`. Thích nghi:
+This method's handle has type `(int)String`, whereas `target` has `(int,String)String`. Adapt it:
 
 ~~~java
 MethodHandle shortFallback = lookup.findStatic(
@@ -331,11 +331,11 @@ MethodHandle guarded =
         MethodHandles.guardWithTest(test, target, fullFallback);
 ~~~
 
-`dropArguments` thêm tham số `String` ở vị trí 1 của handle mới. Đối số đó bị bỏ qua khi gọi fallback gốc; vì vậy cả hai nhánh có thể nhận cùng signature mà vẫn giữ logic cũ.
+`dropArguments` adds a `String` parameter at position 1 of the new handle. That argument is discarded when calling the original fallback, so both branches share the same signature while preserving existing logic.
 
-### 6.2. Nhánh khác kiểu tham số: `asType` nếu hợp đồng chuyển đổi cho phép
+### 6.2. Branch With Different Parameter Type: `asType` When Allowed by Conversion Contract
 
-Giả sử có nhánh fallback nhận wrapper:
+Suppose a fallback branch accepts a wrapper:
 
 ~~~java
 public static String rejectBoxed(Integer amount, String source) {
@@ -343,7 +343,7 @@ public static String rejectBoxed(Integer amount, String source) {
 }
 ~~~
 
-Handle gốc có type `(Integer,String)String`. Ta có thể chủ động chọn việc boxing `int` thành `Integer` bằng `asType`:
+The original handle has type `(Integer,String)String`. We can explicitly choose to box `int` into `Integer` via `asType`:
 
 ~~~java
 MethodHandle boxedFallback = lookup.findStatic(
@@ -361,25 +361,25 @@ MethodHandle guarded =
         MethodHandles.guardWithTest(test, target, adaptedFallback);
 ~~~
 
-Vì `asType` có thể tạo adapter từ đối số `int` sang `Integer`, lúc này hai nhánh cùng có type `(int,String)String`. Đây là **chuyển đổi có chủ đích** và làm thay đổi đường truyền giá trị; nó có thể tạo thêm boxing. Không khẳng định adapter luôn rẻ hay miễn phí; với đường nóng, hãy đo trên workload thực.
+Because `asType` can create an adapter converting `int` arguments to `Integer`, both branches now share type `(int,String)String`. This is an **intentional conversion** that alters value passing; it can introduce boxing. Never claim adapters are always free or zero-cost; on hot paths, measure under your real workload.
 
-**Không phải mọi tổ hợp kiểu đều có adapter hợp lệ.** Chẳng hạn chuyển kết quả primitive `int` thành `boolean` không thuộc các chuyển đổi mà `asType` hỗ trợ. Nếu không thể thích nghi, việc tạo adapter có thể ném `WrongMethodTypeException`. Cần sửa thiết kế chữ ký hoặc cung cấp bước chuyển đổi được định nghĩa rõ ràng.
+**Not every type combination has a valid adapter.** For instance, converting a primitive `int` result into `boolean` is not among the conversions `asType` supports. When adaptation is impossible, creating the adapter can throw `WrongMethodTypeException`. Fix the signature design or provide an explicitly defined conversion step.
 
-### 6.3. Khác kiểu trả về
+### 6.3. Differing Return Types
 
-Nếu `target` trả `String` còn `fallback` trả `Object`, `guardWithTest` sẽ **không tự quy về kiểu chung**. Cần quyết định một chữ ký trả về chung và dùng adapter thích hợp trước khi tổ hợp, nếu quy tắc chuyển đổi của `asType` cho phép. Ví dụ, một nhánh trả `String` có thể thích nghi để trả `Object` bằng reference widening; tuy nhiên sau đó cả hai nhánh phải có cùng toàn bộ type.
+If `target` returns `String` while `fallback` returns `Object`, `guardWithTest` **will not unify them to a common supertype**. You must decide on a shared return signature and apply appropriate adapters before combining, if `asType` conversion rules permit. For example, a branch returning `String` can be adapted to return `Object` via reference widening; even then, both branches must end up with the exact same complete type.
 
-Đừng tự suy đoán rằng `guardWithTest` biết chọn kiểu theo quan hệ kế thừa giữa các lớp. Nó chỉ nhận các handle đã thỏa hợp đồng chữ ký.
+Never assume `guardWithTest` picks a common type by traversing class inheritance. It only accepts handles already matching the signature contract.
 
-## 7. Phân biệt lỗi lúc tạo guard và lỗi lúc gọi guard
+## 7. Separating Guard-Creation Errors From Guard-Invocation Errors
 
-Đây là phần quan trọng để chẩn đoán đúng tầng.
+This is critical for diagnosing the right layer.
 
-### 7.1. Khi `guardWithTest` nhận ba handle không tương thích
+### 7.1. When `guardWithTest` Receives Three Incompatible Handles
 
-Nếu `test` trả sai kiểu, không có prefix phù hợp, hoặc hai nhánh khác `MethodType`, lỗi xuất hiện **ngay khi tạo guard**.
+If `test` has the wrong return type, lacks a matching prefix, or the two branches have different `MethodType`s, failure occurs **immediately when creating the guard**.
 
-Ví dụ test trả `int` thay cho primitive `boolean`:
+Example of a test returning `int` instead of primitive `boolean`:
 
 ~~~java
 MethodHandle wrongTest = MethodHandles.identity(int.class);
@@ -393,7 +393,7 @@ try {
 }
 ~~~
 
-Ví dụ fallback có kiểu trả về `int`, khác kiểu trả về `String` của target:
+Example of a fallback returning `int`, differing from `target`'s `String` return type:
 
 ~~~java
 MethodHandle intConstant = MethodHandles.constant(int.class, 0);
@@ -413,11 +413,11 @@ try {
 }
 ~~~
 
-Các đoạn này dùng `test`, `target` và `fallback` trong ví dụ đầy đủ ở mục 3. Với các tổ hợp sai nêu trên, `guardWithTest` ném **`IllegalArgumentException` do quy tắc cấu trúc**, không phải lỗi do nhánh được chọn chạy.
+These snippets use `test`, `target`, and `fallback` from the full example in section 3. For these invalid combinations, `guardWithTest` throws **`IllegalArgumentException` due to structural rules**, not an error from running a selected branch.
 
-### 7.2. Guard hợp lệ, nhưng gọi với call site sai kiểu
+### 7.2. Valid Guard, Yet Invoked With a Wrong Call-Site Type
 
-Giả sử `guarded.type()` là `(int,String)String`. Vì `MethodHandle.invokeExact` yêu cầu chữ ký call site khớp hoàn toàn:
+Suppose `guarded.type()` is `(int,String)String`. Since `MethodHandle.invokeExact` requires an exact call-site signature match:
 
 ~~~java
 String valid = (String) guarded.invokeExact(1, "API");
@@ -425,27 +425,27 @@ String valid = (String) guarded.invokeExact(1, "API");
 long wrongNumber = 1L;
 String invalid = (String) guarded.invokeExact(wrongNumber, "API");
 // WrongMethodTypeException: call site (long,String)String
-// khác guarded.type() (int,String)String.
+// differs from guarded.type() (int,String)String.
 ~~~
 
-`WrongMethodTypeException` trong ví dụ thứ hai phát sinh **lúc invocation** vì gọi `invokeExact` với signature không khớp. Nó khác với `IllegalArgumentException` khi **xây dựng guard** từ ba handle sai type.
+The `WrongMethodTypeException` in the second call occurs **at invocation time** because `invokeExact` was called with a mismatched signature. That differs from `IllegalArgumentException` when **constructing the guard** from three mismatched handles.
 
-Khi dùng `invoke` thay vì `invokeExact`, một số thích nghi kiểu có thể được thực hiện theo quy tắc `asType`; khi không thể chuyển đổi, `invoke` cũng có thể ném `WrongMethodTypeException`. Với một adapter hợp lệ, lỗi `ClassCastException` hoặc `NullPointerException` vẫn có thể xảy ra vì giá trị runtime không phù hợp.
+When using `invoke` instead of `invokeExact`, some type adaptations can occur per `asType` rules; when conversion is impossible, `invoke` can also throw `WrongMethodTypeException`. Even with a valid adapter, `ClassCastException` or `NullPointerException` can still occur due to unsuitable runtime values.
 
-### 7.3. Guard và các nhánh có thể tự ném ngoại lệ
+### 7.3. The Guard and Branches Can Throw Exceptions Themselves
 
-- Nếu **test** ném exception, hai nhánh không được chọn.
-- Nếu **target** được chọn và ném exception, fallback **không phải** cơ chế catch tự động. Exception của target được truyền cho caller.
-- Nếu **fallback** được chọn và ném exception, target cũng không được chạy để “thử lại”.
-- Khi cần cơ chế bắt và xử lý ngoại lệ thực sự bằng method handles, đó là một hợp đồng khác như `MethodHandles.catchException`; `guardWithTest` chỉ **chọn nhánh theo boolean**.
+- If **`test`** throws an exception, neither branch is selected.
+- If **`target`** is selected and throws an exception, `fallback` is **not** an automatic catch handler. `target`'s exception propagates to the caller.
+- If **`fallback`** is selected and throws an exception, `target` is not run as a "retry" either.
+- When you genuinely need exception catching/handling with method handles, that is a separate contract such as `MethodHandles.catchException`; `guardWithTest` solely **selects a branch based on a boolean**.
 
-Method handles không tự bọc mọi exception của phương thức đích vào `InvocationTargetException` như `java.lang.reflect.Method.invoke`. Nếu ngoại lệ đến từ code nhánh, hãy phân tích source và stack trace của nhánh.
+Method handles do not automatically wrap target method exceptions in `InvocationTargetException` like `java.lang.reflect.Method.invoke`. If an exception comes from branch code, inspect that branch's source and stack trace.
 
-## 8. Test và nhánh phải thống nhất ngữ nghĩa, không chỉ kiểu
+## 8. Test and Branches Must Agree Semantically, Not Only by Type
 
-`guardWithTest` chỉ kiểm tra chữ ký, không biết test có thật sự đại diện cho lựa chọn nghiệp vụ hay không.
+`guardWithTest` checks only signatures; it has no idea whether `test` truly reflects the business condition.
 
-Chẳng hạn:
+For instance:
 
 ~~~java
 static boolean validAmount(int amount) {
@@ -461,11 +461,11 @@ static String fallback(int amount, String source) {
 }
 ~~~
 
-Cả ba có thể tổ hợp hợp lệ, nhưng doanh nghiệp có thể yêu cầu `amount > 0` hoặc một logic phân quyền phức tạp hơn. Việc chữ ký khớp không đảm bảo **logic lựa chọn đúng**, cũng như không đảm bảo hai nhánh có cùng side effect.
+All three compose validly, yet business rules might require `amount > 0` or a more complex authorization check. Matching signatures does not guarantee **correct selection logic**, nor does it guarantee both branches have equivalent side effects.
 
-### 8.1. Đầu vào được tính trước khi test chạy
+### 8.1. Inputs Are Evaluated Before `test` Runs
 
-Một hiểu lầm thường gặp: guard tránh tính cả các tham số vốn không được test sử dụng. Trong Java, biểu thức dùng làm đối số tại call site được đánh giá **trước khi** lời gọi handle bắt đầu:
+A common misconception is that a guard avoids evaluating arguments that `test` does not use. In Java, argument expressions at the call site are evaluated **before** the handle invocation begins:
 
 ~~~java
 String result = (String) guarded.invokeExact(
@@ -474,23 +474,23 @@ String result = (String) guarded.invokeExact(
 );
 ~~~
 
-Ở đây `expensiveSource()` vẫn được thực thi để tạo `source`, dù `test` chỉ đọc `amount`. Guard quyết định **nhánh thực thi sau khi có đối số**, chứ không trì hoãn tự động việc đánh giá biểu thức đối số ở Java call site.
+Here `expensiveSource()` still runs to produce `source`, even though `test` reads only `amount`. The guard decides **which branch executes once arguments are ready**, rather than lazily deferring Java call-site argument evaluation.
 
-Nếu thực sự muốn trì hoãn một công việc tốn kém, cần thiết kế riêng dữ liệu đầu vào (ví dụ supplier) hoặc di chuyển phần việc đó vào nhánh được chọn.
+If you genuinely need to defer expensive work, design the inputs accordingly (such as a supplier) or move that work inside the chosen branch.
 
-### 8.2. Test có side effect
+### 8.2. Tests With Side Effects
 
-Một test handle có thể ghi state hoặc ném exception vì nó là một lời gọi thực thi. Nếu test thay đổi dữ liệu mà target/fallback phụ thuộc, phải định nghĩa rõ thứ tự và tính nhất quán. Không mặc định test là hàm thuần chỉ vì trả `boolean`.
+A `test` handle can mutate state or throw exceptions because it is a real invocation. If `test` alters data that `target` or `fallback` depends on, define ordering and consistency explicitly. Never assume a test is pure solely because it returns `boolean`.
 
-### 8.3. Nhánh nào được gọi?
+### 8.3. Which Branch Runs?
 
-Trong một invocation bình thường, kết quả `boolean` của test chọn một trong hai nhánh. Vì cả hai nhánh có cùng type, chúng nhận các đối số theo cùng thứ tự và caller luôn quan sát cùng kiểu trả về ở lớp `MethodType`, dù giá trị và side effect có thể khác.
+In a normal invocation, `test`'s `boolean` result selects one of the two branches. Because both branches share the same type, they receive arguments in the exact same order and callers always observe the same return type at the `MethodType` level, even though values and side effects may differ.
 
-Điều này hữu ích khi xây pipeline nhưng không thay thế validation về nghiệp vụ, an toàn dữ liệu hay quyền truy cập vào thành viên mà `Lookup` tìm được.
+This is helpful when building pipelines, yet does not replace business validation, data safety, or access permissions on members looked up by `Lookup`.
 
-## 9. `Lookup` và `guardWithTest` có trách nhiệm khác nhau
+## 9. `Lookup` and `guardWithTest` Have Distinct Responsibilities
 
-Một pipeline có thể tìm các handle bằng:
+A pipeline can look up handles using:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -502,91 +502,90 @@ MethodHandle target = lookup.findStatic(
 );
 ~~~
 
-`Lookup` kiểm tra quyền truy cập khi tìm thành viên; với `findVirtual` còn cần nhớ receiver xuất hiện ở vị trí đầu trong type của handle tìm được. `guardWithTest` **không nâng quyền** để tạo các handle mà caller không được phép lookup. Nó chỉ tổ hợp các handle **đã lấy được** theo hợp đồng type.
+`Lookup` checks access permissions when finding members; with `findVirtual`, also remember the receiver appears first in the resulting handle's type. `guardWithTest` **does not elevate privileges** to construct handles the caller was not allowed to look up. It only combines handles **already obtained** under the type contract.
 
-Ví dụ, một method handle cho instance method có type `(SomeClass,int)String`, còn một static fallback có type `(int)String` thì hai nhánh chưa tương thích. Có thể `bindTo` receiver để thu hẹp chữ ký hoặc `dropArguments` để thích nghi fallback nếu phù hợp ý nghĩa, rồi mới gọi `guardWithTest`.
+For example, an instance method handle has type `(SomeClass,int)String`, whereas a static fallback has `(int)String`—the two branches are not yet compatible. You can `bindTo` the receiver to narrow the signature or `dropArguments` to adapt the fallback if semantically appropriate, and only then call `guardWithTest`.
 
-Một trình tự đáng tin cậy:
+A reliable sequence:
 
-1. Tìm handle bằng `Lookup` có quyền thích hợp.
-2. In/kiểm tra `type()` của từng handle, gồm receiver và return type.
-3. Chủ động dùng adapter khi chữ ký khác nhau.
-4. Tạo guard từ test/target/fallback đã được kiểm tra.
-5. Cache guard nếu tái sử dụng nhiều lần và không cần đổi cấu trúc pipeline.
-6. Gọi qua `invokeExact` khi call site đã khớp chính xác; dùng `invoke` khi chủ đích cần adaptation được hỗ trợ.
+1. Find handles using a `Lookup` with appropriate privileges.
+2. Print/inspect `type()` of each handle, including receiver and return type.
+3. Explicitly apply adapters when signatures differ.
+4. Build the guard from validated test/target/fallback handles.
+5. Cache the guard if reused often without needing pipeline structure changes.
+6. Invoke via `invokeExact` when the call site matches exactly; use `invoke` when supported adaptation is intentionally desired.
 
-Không dựa vào `setAccessible` hoặc API `jdk.internal.*` để ép quyền truy cập cho một handle không hợp lệ.
+Do not rely on `setAccessible` or `jdk.internal.*` APIs to force access for an unauthorized handle.
 
-## 10. Bảng chẩn đoán thường gặp
+## 10. Common Diagnostic Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và sửa |
+| Symptom | Likely Cause | How to Check and Fix |
 |---|---|---|
-| `IllegalArgumentException` ngay tại `guardWithTest` | Test không trả primitive `boolean` | Xem `test.type().returnType()` |
-| `IllegalArgumentException` khi tạo guard | Target và fallback khác type | So sánh `target.type().equals(fallback.type())` |
-| `IllegalArgumentException` khi tạo guard | Tham số test không phải prefix của nhánh | So từng `parameterType(i)` với nhánh |
-| `WrongMethodTypeException` tại `invokeExact` | Call site khác type của guard | Đối chiếu đối số **và kiểu trả về** |
-| `WrongMethodTypeException` lúc `asType` | Chuyển đổi chữ ký không được hỗ trợ | Chọn adapter khác hoặc sửa chữ ký |
-| `ClassCastException` khi đi qua adapter | Reference runtime không thuộc lớp yêu cầu | Kiểm tra giá trị runtime và type adapter |
-| `NullPointerException` khi adapter/nhánh chạy | Unbox null, receiver null hoặc code đích dereference null | Phân tích đối số và stack trace |
-| `NoSuchMethodException` tại `findStatic` hoặc `findVirtual` | Sai tên, tham số, return type hoặc nhầm static/instance | Kiểm tra chữ ký phương thức đích |
-| `IllegalAccessException` ở `Lookup` | Caller không có quyền tạo handle | Kiểm tra quyền truy cập Java và module |
-| Nhánh fallback không chạy khi target lỗi | Test đã trả `true`; guard không tự catch exception | Dùng error handling riêng nếu cần |
-| Test chỉ có một tham số nhưng muốn đọc đối số thứ hai | Không khớp prefix | Dùng `dropArguments` hoặc adapter phù hợp |
+| `IllegalArgumentException` right at `guardWithTest` | Test does not return primitive `boolean` | Check `test.type().returnType()` |
+| `IllegalArgumentException` when creating guard | Target and fallback have different types | Compare `target.type().equals(fallback.type())` |
+| `IllegalArgumentException` when creating guard | Test parameters are not a prefix of the branches | Compare each `parameterType(i)` against branches |
+| `WrongMethodTypeException` at `invokeExact` | Call site differs from guard's type | Compare arguments **and return type** |
+| `WrongMethodTypeException` during `asType` | Unsupported signature conversion | Pick another adapter or fix signature |
+| `ClassCastException` flowing through adapter | Runtime reference is not an instance of required class | Check runtime values and adapter types |
+| `NullPointerException` when adapter/branch runs | Unboxing null, null receiver, or target dereferencing null | Inspect arguments and stack trace |
+| `NoSuchMethodException` at `findStatic` or `findVirtual` | Wrong name, parameters, return type, or mixing up static/instance | Verify target method signature |
+| `IllegalAccessException` at `Lookup` | Caller lacks permission to create handle | Check Java and module access permissions |
+| Fallback branch does not run when target fails | Test returned `true`; guard does not auto-catch exceptions | Use dedicated error handling if needed |
+| Test has one parameter yet needs to inspect second argument | Prefix mismatch | Use `dropArguments` or suitable adapter |
 
-### Cách lập một bảng type trước khi ghép
+### Building a Type Table Before Composing
 
-Trong các pipeline phức tạp, nên viết thành bảng nhỏ:
+In complex pipelines, write out a small table:
 
-| Handle | Type ban đầu | Type muốn có | Adapter |
+| Handle | Initial Type | Desired Type | Adapter |
 |---|---|---|---|
-| Test kiểm tra source | `(String)boolean` | `(int,String)boolean` | `dropArguments(test, 0, int.class)` |
-| Nhánh target | `(int,String)String` | `(int,String)String` | Không cần |
-| Fallback bỏ qua source | `(int)String` | `(int,String)String` | `dropArguments(fallback, 1, String.class)` |
-| Guard kết quả | — | `(int,String)String` | `guardWithTest(alignedTest,target,fullFallback)` |
+| Test inspecting `source` | `(String)boolean` | `(int,String)boolean` | `dropArguments(test, 0, int.class)` |
+| Target branch | `(int,String)String` | `(int,String)String` | None needed |
+| Fallback ignoring `source` | `(int)String` | `(int,String)String` | `dropArguments(fallback, 1, String.class)` |
+| Resulting guard | — | `(int,String)String` | `guardWithTest(alignedTest,target,fullFallback)` |
 
-Đặt type của từng handle trong log khi phát triển giúp phát hiện lỗi sớm hơn so với chỉ quan sát exception sau khi pipeline đã chạy.
+Logging each handle's type during development catches mistakes much earlier than debugging exceptions after the pipeline runs.
 
-## 11. Checklist triển khai
+## 11. Implementation Checklist
 
-| Bước | Điều kiện xác nhận |
+| Step | Verification Condition |
 |---|---|
-| 1. Xác định hai nhánh | Target và fallback biểu diễn đúng hai lựa chọn nghiệp vụ |
-| 2. Kiểm tra return type test | `boolean.class`, không phải `Boolean.class` |
-| 3. Kiểm tra tham số test | Trùng một **prefix** của tham số hai nhánh |
-| 4. Kiểm tra type nhánh | `target.type().equals(fallback.type())` |
-| 5. Thích nghi khi cần | Dùng `dropArguments`, `asType` hoặc adapter đúng ngữ nghĩa |
-| 6. Kiểm tra type kết quả | `guarded.type()` trùng type của nhánh |
-| 7. Gọi với đúng call site | `invokeExact` phải đúng tham số và kiểu trả về |
-| 8. Phân biệt nơi lỗi | Tạo guard, tạo adapter, lookup, invocation, code test hay code nhánh |
-| 9. Kiểm thử cả hai nhánh | Test trả `true` và `false` đều cho kết quả dự kiến |
-| 10. Kiểm thử ngoại lệ | Test ném exception và từng nhánh ném exception được chuyển ra đúng |
-| 11. Không nhầm short-circuit | Đối số Java được đánh giá trước khi gọi guard |
-| 12. Đảm bảo phạm vi API | Dùng `java.lang.invoke` công khai trên JDK được hỗ trợ |
+| 1. Identify both branches | Target and fallback represent the two business choices |
+| 2. Check test return type | `boolean.class`, not `Boolean.class` |
+| 3. Check test parameters | Matches a **prefix** of the two branches' parameters |
+| 4. Check branch types | `target.type().equals(fallback.type())` |
+| 5. Adapt when needed | Use `dropArguments`, `asType`, or semantically right adapters |
+| 6. Check resulting type | `guarded.type()` matches the branches' type |
+| 7. Call with matching call site | `invokeExact` must match parameters and return type |
+| 8. Separate error sources | Guard creation, adapter creation, lookup, invocation, test code, or branch code |
+| 9. Test both branches | Test returning `true` and `false` both yield expected results |
+| 10. Test exceptions | Exceptions thrown by test and by each branch propagate properly |
+| 11. No false short-circuiting | Java arguments are evaluated before calling the guard |
+| 12. Ensure API scope | Use public `java.lang.invoke` APIs on a supported JDK |
 
-## 12. Câu hỏi tự đánh giá và bài thực hành
+## 12. Self-Assessment Questions and Practice Exercises
 
-1. Với `target.type() = (int,String)String`, vì sao test `(int)boolean` hợp lệ nhưng test `(String)boolean` không hợp lệ?
-2. Vì sao `test.type() = (int,String)Boolean` không thể đưa trực tiếp vào `guardWithTest`?
-3. Target trả `String` còn fallback trả `Object`. Hai nhánh có được tự hợp nhất kiểu trả về không? Nếu cần, nên xử lý ở đâu?
-4. Handle mới do `guardWithTest` trả về có kiểu giống `test` hay giống hai nhánh?
-5. Khi test trả `false`, target có được thử chạy trước rồi fallback khi thất bại không? Giải thích.
-6. `dropArguments(sourceTest, 0, int.class)` làm gì với test có type `(String)boolean`? Vì sao adapter đó giúp kiểm tra đối số thứ hai?
-7. Dùng `dropArguments` như thế nào để một fallback `(int)String` khớp nhánh `(int,String)String`?
-8. Nếu `guarded.type()` là `(int,String)String` nhưng lời gọi `invokeExact` cung cấp `long` ở đối số đầu, ngoại lệ thuộc bước tạo guard hay bước gọi?
-9. Khi `guardWithTest` ném `IllegalArgumentException` ngay lúc tổ hợp, thông tin nào từ `MethodType` cần xem trước tiên?
-10. Điều gì xảy ra nếu test ném exception trước khi trả `boolean`? Có nhánh nào được gọi không?
-11. Nếu gọi `guarded.invokeExact(1, expensiveSource())` và test chỉ dùng `1`, `expensiveSource()` có được bỏ qua không? Vì sao?
-12. Mở rộng ví dụ đầy đủ: thêm phương thức `fromApi(String)`, thích nghi test để kiểm tra tham số `source`, rồi thử gọi với `"API"` và `"CLI"`.
-13. Thêm fallback chỉ nhận `int` và dùng `dropArguments` để tạo lại handle `(int,String)String`. In `type()` trước và sau khi chuyển đổi.
-14. Thử tạo guard với test trả `int` và hai nhánh trả kiểu khác nhau. Ghi lại tại thời điểm nào xuất hiện lỗi, phân biệt với `WrongMethodTypeException` tại `invokeExact`.
+1. For `target.type() = (int,String)String`, why is test `(int)boolean` valid while test `(String)boolean` is invalid?
+2. Why cannot `test.type() = (int,String)Boolean` be passed directly to `guardWithTest`?
+3. Target returns `String` while fallback returns `Object`. Do the two branches automatically unify their return types? If needed, where should this be handled?
+4. Does the new handle returned by `guardWithTest` match `test`'s type or the two branches' type?
+5. When `test` returns `false`, is `target` tried first and `fallback` run upon failure? Explain.
+6. What does `dropArguments(sourceTest, 0, int.class)` do to a test of type `(String)boolean`? Why does that adapter allow checking the second argument?
+7. How do you use `dropArguments` so a `(int)String` fallback matches a `(int,String)String` branch?
+8. If `guarded.type()` is `(int,String)String` yet an `invokeExact` call passes a `long` as the first argument, does the exception belong to guard creation or invocation?
+9. When `guardWithTest` throws `IllegalArgumentException` right at composition time, what information from `MethodType` should you inspect first?
+10. What happens if `test` throws an exception before returning `boolean`? Does either branch execute?
+11. If you call `guarded.invokeExact(1, expensiveSource())` and `test` uses only `1`, is `expensiveSource()` skipped? Why or why not?
+12. Extend the full example: add `fromApi(String)`, adapt the test to inspect the `source` parameter, and test calling with `"API"` and `"CLI"`.
+13. Add a fallback taking only `int` and use `dropArguments` to recreate a `(int,String)String` handle. Print `type()` before and after adaptation.
+14. Try creating a guard with a test returning `int` and two branches returning different types. Record when errors occur, contrasting with `WrongMethodTypeException` at `invokeExact`.
 
-**Ghi nhớ:** `MethodHandles.guardWithTest(test,target,fallback)` tạo một handle chọn nhánh dựa vào **test trả primitive `boolean`**. Hai nhánh phải có **`MethodType` giống hệt nhau**; danh sách tham số của test phải là **prefix** của danh sách tham số hai nhánh và có thể ngắn hơn. Nếu type không phù hợp, hãy thích nghi có chủ đích trước khi ghép. Lỗi cấu trúc khi tạo guard khác lỗi gọi sai chữ ký ở `invokeExact`, và guard **không tự bắt ngoại lệ** từ nhánh được chọn. Những hợp đồng này vẫn hữu ích trên JDK hiện đại.
+**Key Takeaways:** `MethodHandles.guardWithTest(test,target,fallback)` creates a handle that selects a branch based on a **primitive `boolean`-returning test**. Both branches must have **identical `MethodType`s**; the test's parameter list must be a **prefix** of the branches' parameter list and may be shorter. If types do not match, adapt deliberately before composing. Structural errors when creating a guard differ from call-site signature errors at `invokeExact`, and the guard **does not catch exceptions** from the selected branch. These contracts remain useful on modern JDKs.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Materials
 
-- [Java SE 25: `MethodHandles` — `guardWithTest`, `dropArguments` và các adapter](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html).
-- [Java SE 25: `MethodHandle` — `type`, `invoke`, `invokeExact` và `asType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html).
-- [Java SE 25: `MethodType` — biểu diễn chữ ký handle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html).
+- [Java SE 25: `MethodHandles` — `guardWithTest`, `dropArguments`, and adapters](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandles.html).
+- [Java SE 25: `MethodHandle` — `type`, `invoke`, `invokeExact`, and `asType`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodHandle.html).
+- [Java SE 25: `MethodType` — representing handle signatures](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/MethodType.html).
 - [Java SE 25: `WrongMethodTypeException`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/invoke/WrongMethodTypeException.html).
 - [OpenJDK JEP 416 — Reimplement Core Reflection with Method Handles](https://openjdk.org/jeps/416).
-

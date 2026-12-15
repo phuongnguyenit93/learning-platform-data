@@ -1,22 +1,22 @@
-# Thành phần record, accessor và constructor ảnh hưởng đến deconstruction
+# How record components, accessors, and constructors affect deconstruction
 
-Trong Java 21, record pattern cho phép tách một đối tượng `record` thành các giá trị thành phần ngay trong biểu thức kiểm tra kiểu hoặc `switch`. Quá trình này thường được gọi là *deconstruction* (phân rã dữ liệu). Kết quả phân rã phụ thuộc trực tiếp vào cấu trúc record và các accessor của nó. Constructor quyết định dữ liệu được xác thực, chuẩn hóa và lưu vào đối tượng khi tạo; accessor quyết định giá trị mà record pattern đọc ra khi phân rã.
+In Java 21, a record pattern lets you split a `record` object into its component values directly within a type-checking expression or a `switch`. This process is commonly called *deconstruction*. The deconstruction result depends directly on the record's structure and its accessors. Constructors determine what data is validated, normalized, and stored in the object upon creation; accessors determine the values that a record pattern reads during deconstruction.
 
-Record pattern đã là tính năng chính thức từ Java 21, không cần bật preview. Bài viết tập trung vào ngữ nghĩa hiện hành của Java 21, đặc biệt là mối quan hệ giữa record component, canonical constructor, accessor và record pattern.
+Record patterns have been a standard feature since Java 21, without needing to enable preview. This article focuses on current Java 21 semantics, especially the relationship between record components, canonical constructors, accessors, and record patterns.
 
-## 1. Record component xác định cấu trúc dữ liệu
+## 1. Record components define the data structure
 
-Khai báo record đặt các thành phần dữ liệu trong phần header:
+A record declaration places its data components in the header:
 
 ```java
 record Point(int x, int y) {}
 ```
 
-Với mỗi component, Java tạo một component field `private final` và một accessor method `public` không có tham số, cùng tên và kiểu trả về với component. Record cũng có canonical constructor với danh sách tham số tương ứng header, cùng các triển khai mặc định cho `equals`, `hashCode` và `toString` nếu lập trình viên không tự khai báo các phương thức đó.
+For each component, Java generates a `private final` component field and a parameterless `public` accessor method with the same name and return type as the component. A record also has a canonical constructor with a parameter list matching the header, along with default implementations for `equals`, `hashCode`, and `toString` if the developer does not declare them explicitly.
 
-Ví dụ trên tương đương về cấu trúc với một record có hai component `x` và `y`. Có thể đọc giá trị bằng `point.x()` và `point.y()`. Không thể truy cập trực tiếp các component field từ bên ngoài vì chúng là `private`.
+The example above is structurally equivalent to a record with two components `x` and `y`. Values can be read via `point.x()` and `point.y()`. Component fields cannot be accessed directly from outside because they are `private`.
 
-Một record pattern sử dụng chính thứ tự và số lượng component trong header:
+A record pattern uses the exact order and number of components in the header:
 
 ```java
 record Point(int x, int y) {}
@@ -28,9 +28,9 @@ static void printPoint(Object value) {
 }
 ```
 
-`Point(int x, int y)` kiểm tra giá trị có thể được xem là `Point` hay không, sau đó lấy hai component để khởi tạo biến mẫu `x` và `y`. Số lượng component trong record pattern phải bằng số lượng component của record; sai số lượng là lỗi biên dịch. Thứ tự các pattern component cũng tương ứng thứ tự khai báo trong record header.
+`Point(int x, int y)` checks whether the value can be treated as a `Point`, then extracts the two components to initialize the pattern variables `x` and `y`. The number of components in a record pattern must equal the number of components of the record; a mismatched count is a compile-time error. The order of pattern components also corresponds to the declaration order in the record header.
 
-Có thể dùng `var` để trình biên dịch suy luận kiểu component:
+You can use `var` so the compiler infers the component types:
 
 ```java
 if (value instanceof Point(var x, var y)) {
@@ -38,7 +38,7 @@ if (value instanceof Point(var x, var y)) {
 }
 ```
 
-Record pattern có thể lồng nhau để phân rã cấu trúc nhiều tầng:
+Record patterns can be nested to deconstruct multi-level structures:
 
 ```java
 record Address(String city, String country) {}
@@ -53,11 +53,11 @@ static void printCustomer(Object value) {
 }
 ```
 
-Trong ví dụ, pattern ngoài đọc hai component của `Customer`; pattern lồng tiếp tục phân rã `Address`. Nếu giá trị được kiểm tra là `null`, record pattern không khớp. Tương tự, nếu component `address` là `null`, record pattern `Address(...)` lồng bên trong cũng không khớp.
+In the example, the outer pattern reads the two components of `Customer`; the nested pattern continues deconstructing `Address`. If the value being tested is `null`, the record pattern does not match. Similarly, if the `address` component is `null`, the nested `Address(...)` record pattern does not match either.
 
-## 2. Accessor là điểm đọc dữ liệu khi deconstruction
+## 2. Accessors are the data-reading point during deconstruction
 
-Khi khớp một record pattern, Java gọi accessor tương ứng với từng component để lấy giá trị. Việc phân rã không đọc trực tiếp component field. Nếu accessor được trình biên dịch tạo ngầm định, accessor trả về giá trị của component field tương ứng.
+When matching a record pattern, Java invokes the accessor corresponding to each component to obtain its value. Deconstruction does not read the component field directly. If an accessor is implicitly generated by the compiler, it returns the value of the corresponding component field.
 
 ```java
 record Product(String code, int quantity) {}
@@ -70,11 +70,11 @@ if (product instanceof Product(String code, int quantity)) {
 }
 ```
 
-Ở đây, `Product::code()` và `Product::quantity()` là các accessor ngầm định. Record pattern gọi chúng để lấy `code` và `quantity`.
+Here, `Product::code()` and `Product::quantity()` are implicit accessors. The record pattern invokes them to retrieve `code` and `quantity`.
 
-Record cho phép khai báo accessor tường minh. Accessor tường minh phải là phương thức instance `public`, không có tham số, không có mệnh đề `throws`, không generic và có kiểu trả về đúng bằng kiểu component. Trình biên dịch kiểm tra các ràng buộc về chữ ký, nhưng không thể bảo đảm thân phương thức trả về đúng giá trị component field.
+Records allow declaring explicit accessors. An explicit accessor must be a `public` instance method with no parameters, no `throws` clause, non-generic, and a return type identical to the component type. The compiler enforces these signature constraints, but cannot guarantee that the method body returns the exact value of the component field.
 
-Ví dụ sau hợp lệ về mặt cú pháp nhưng làm thay đổi dữ liệu mà deconstruction quan sát được:
+The following example is syntactically valid but changes the data observed by deconstruction:
 
 ```java
 record Score(int value) {
@@ -90,25 +90,25 @@ if (score instanceof Score(int value)) {
 }
 ```
 
-Component field của `score` vẫn chứa `-5`, nhưng accessor trả về `0`; record pattern nhận được `0`. Đây là khác biệt quan trọng: record pattern lấy dữ liệu thông qua accessor, không lấy trực tiếp giá trị được lưu trong field.
+The component field of `score` still holds `-5`, but the accessor returns `0`; the record pattern receives `0`. This is an important distinction: a record pattern obtains data through the accessor, not by directly reading the value stored in the field.
 
-### Accessor phải giữ invariant của record
+### Accessors must preserve the record's copy invariant
 
-Java quy định record nên bảo đảm invariant sao chép: nếu `r` là một record không `null`, tạo bản sao bằng cách truyền các giá trị accessor vào canonical constructor:
+Java specifies that a record should uphold the copy invariant: if `r` is a non-`null` record, creating a copy by passing the accessor values to the canonical constructor:
 
 ```java
 R copy = new R(r.c1(), r.c2(), ..., r.cn());
 ```
 
-thì `r.equals(copy)` phải là `true`. Accessor và `equals` được khai báo tường minh cần tôn trọng invariant này. Trình biên dịch không thể kiểm tra đầy đủ điều đó.
+then `r.equals(copy)` must be `true`. Explicitly declared accessors and `equals` must respect this invariant. The compiler cannot fully verify it.
 
-Trong ví dụ `Score` ở trên, `new Score(-5)` có component field `value = -5`, còn accessor trả về `0`. Khi tạo bản sao bằng `new Score(score.value())`, đối tượng mới lưu `0`; hai record không còn bằng nhau. Một accessor làm biến đổi giá trị theo cách này khiến kết quả deconstruction không phản ánh dữ liệu component theo cách nhất quán và có thể gây lỗi cho mã sử dụng record.
+In the `Score` example above, `new Score(-5)` has component field `value = -5`, while the accessor returns `0`. When creating a copy via `new Score(score.value())`, the new object stores `0`; the two records are no longer equal. An accessor that transforms values in this way causes deconstruction results not to reflect component data consistently and can introduce bugs in code that uses the record.
 
-Vì vậy, accessor thông thường nên trả về đúng component field, không thay đổi trạng thái, không phụ thuộc thời điểm gọi và không thực hiện tác dụng phụ. Nếu cần chuẩn hóa dữ liệu, hãy thực hiện tại constructor để giá trị lưu trong component field đã là giá trị chuẩn.
+Therefore, a normal accessor should return the exact component field, avoid mutating state, not depend on call timing, and perform no side effects. If data normalization is needed, perform it in the constructor so the value stored in the component field is already normalized.
 
-### Accessor có thể làm pattern matching kết thúc bất thường
+### Accessors can cause pattern matching to complete abruptly
 
-Accessor tường minh có thể ném unchecked exception hoặc error trong lúc thực thi. Theo quy tắc pattern matching của Java 21, nếu lời gọi accessor kết thúc bất thường vì một nguyên nhân `S`, quá trình khớp pattern kết thúc bất thường bằng cách ném `MatchException` có `S` làm nguyên nhân (`cause`). Đây không phải trường hợp đơn giản là pattern không khớp.
+An explicit accessor can throw an unchecked exception or error at runtime. Under Java 21 pattern matching rules, if an accessor invocation completes abruptly due to a cause `S`, pattern matching completes abruptly by throwing `MatchException` with `S` as its `cause`. This is not simply a case where the pattern fails to match.
 
 ```java
 record Reading(int value) {
@@ -127,17 +127,17 @@ if (input instanceof Reading(int value)) {
 }
 ```
 
-Khi kiểm tra đối tượng trên, accessor ném `IllegalStateException`; thao tác khớp record pattern kết thúc bằng `MatchException` có exception đó làm cause. Do đó, không nên đặt kiểm tra nghiệp vụ có thể thất bại hoặc logic phụ thuộc môi trường trong accessor. Hãy bảo đảm invariant khi tạo record và để accessor có hành vi đọc đơn giản, ổn định.
+When testing the object above, the accessor throws `IllegalStateException`; the record pattern match terminates with `MatchException` having that exception as its cause. Consequently, you should not put failable business checks or environment-dependent logic inside an accessor. Enforce invariants when creating the record and keep accessors simple, stable read operations.
 
-## 3. Canonical constructor xác thực và chuẩn hóa dữ liệu trước khi phân rã
+## 3. Canonical constructors validate and normalize data before deconstruction
 
-Mỗi record có canonical constructor. Nếu không khai báo constructor này, trình biên dịch tạo một constructor có danh sách tham số cùng thứ tự, tên và kiểu với các component trong header. Constructor ngầm định gán từng tham số vào component field tương ứng.
+Every record has a canonical constructor. If you do not declare one, the compiler generates a constructor with a parameter list matching the order, names, and types of the components in the header. The implicit constructor assigns each parameter to its corresponding component field.
 
-Khi cần xác thực hoặc chuẩn hóa dữ liệu, có thể khai báo canonical constructor tường minh. Java hỗ trợ hai cách: canonical constructor thông thường và compact canonical constructor.
+When data validation or normalization is needed, you can declare an explicit canonical constructor. Java supports two forms: a normal canonical constructor and a compact canonical constructor.
 
-### Canonical constructor thông thường
+### Normal canonical constructor
 
-Constructor thông thường khai báo đầy đủ danh sách tham số tương ứng với record header và tự gán giá trị vào component field:
+A normal constructor explicitly declares the full parameter list matching the record header and assigns values to the component fields manually:
 
 ```java
 record User(String name, int age) {
@@ -151,13 +151,13 @@ record User(String name, int age) {
 }
 ```
 
-Khi tạo `new User("  An  ", 20)`, component field `name` lưu giá trị đã bỏ khoảng trắng ở hai đầu. Khi record pattern phân rã đối tượng này, accessor `name()` trả về `"An"`. Constructor đã thiết lập dữ liệu chuẩn trước khi đối tượng được sử dụng.
+When creating `new User("  An  ", 20)`, the `name` component field stores the trimmed value without leading or trailing whitespace. When a record pattern deconstructs this object, the `name()` accessor returns `"An"`. The constructor established normalized data before the object was used.
 
-Canonical constructor tường minh phải có quyền truy cập ít nhất bằng quyền truy cập của record. Danh sách tham số và kiểu của chúng phải tương ứng với các component theo đúng thứ tự. Constructor này không được khai báo generic, không có mệnh đề `throws` và không chứa lời gọi constructor tường minh `this(...)` hoặc `super(...)`.
+An explicit canonical constructor must have access privileges at least as accessible as the record itself. Its parameter list and types must match the components in the exact order. This constructor cannot declare type parameters (generics), cannot have a `throws` clause, and cannot contain an explicit `this(...)` or `super(...)` constructor invocation.
 
 ### Compact canonical constructor
 
-Compact constructor là cách viết ngắn hơn, không cần lặp lại danh sách tham số. Các tham số được khai báo ngầm định theo record header. Trong thân constructor, có thể kiểm tra hoặc gán lại tham số để chuẩn hóa dữ liệu. Sau khi thân constructor kết thúc bình thường, trình biên dịch tự gán các tham số vào component field tương ứng.
+A compact constructor is a shorter syntax that avoids repeating the parameter list. Parameters are declared implicitly according to the record header. Inside the constructor body, you can validate or reassign parameters to normalize data. After the constructor body completes normally, the compiler automatically assigns the parameters to the corresponding component fields.
 
 ```java
 record User(String name, int age) {
@@ -170,13 +170,13 @@ record User(String name, int age) {
 }
 ```
 
-Trong compact constructor, tên `name` và `age` chỉ các tham số ngầm định. Gán `name = ...` cập nhật giá trị tham số trước khi compiler tự gán vào field. Không được gán trực tiếp `this.name = ...` hoặc `this.age = ...` trong compact constructor. Cũng không được dùng `return` để thoát khỏi thân compact constructor.
+In a compact constructor, the names `name` and `age` refer to the implicit parameters. Assigning `name = ...` updates the parameter value before the compiler assigns it to the field. You must not directly assign `this.name = ...` or `this.age = ...` in a compact constructor. You also cannot use `return` to exit a compact constructor body.
 
-Nếu validation thất bại và constructor ném exception, đối tượng record không được tạo thành công; vì thế không có instance không hợp lệ để deconstruction tiếp tục sử dụng.
+If validation fails and the constructor throws an exception, the record object is not constructed successfully; thus there is no invalid instance left for deconstruction to consume.
 
-### Constructor bổ sung
+### Additional constructors
 
-Record có thể khai báo constructor khác canonical constructor, chẳng hạn constructor nhận ít tham số hơn để cung cấp giá trị mặc định. Constructor bổ sung phải bắt đầu bằng lời gọi một constructor khác của cùng record thông qua `this(...)`; cuối cùng, việc khởi tạo vẫn đi qua canonical constructor.
+A record may declare constructors other than the canonical constructor, such as a constructor accepting fewer parameters to provide default values. An additional constructor must start by invoking another constructor of the same record via `this(...)`; ultimately, initialization still goes through the canonical constructor.
 
 ```java
 record User(String name, int age) {
@@ -193,20 +193,20 @@ record User(String name, int age) {
 }
 ```
 
-Nhờ vậy, quy tắc xác thực và chuẩn hóa tập trung trong canonical constructor, bất kể đối tượng được tạo qua constructor nào.
+As a result, validation and normalization rules remain centralized in the canonical constructor, regardless of which constructor is used to create the object.
 
-## 4. Constructor và accessor phối hợp để giữ dữ liệu nhất quán
+## 4. Constructors and accessors work together to keep data consistent
 
-Hai thành phần có vai trò khác nhau:
+The two parts play different roles:
 
-| Thành phần | Thời điểm hoạt động | Vai trò với deconstruction |
+| Element | When it runs | Role in deconstruction |
 |---|---|---|
-| Record header | Khi khai báo kiểu | Xác định tên, kiểu, số lượng và thứ tự component |
-| Canonical constructor | Khi tạo instance | Xác thực, chuẩn hóa và lưu giá trị vào component field |
-| Accessor | Khi đọc component hoặc khớp record pattern | Cung cấp giá trị được đọc cho mỗi component |
-| Record pattern | Khi kiểm tra một giá trị | Gọi accessor và kiểm tra đệ quy các component pattern |
+| Record header | At type declaration | Defines component names, types, count, and order |
+| Canonical constructor | At instance creation | Validates, normalizes, and stores values into component fields |
+| Accessor | When reading a component or matching a record pattern | Supplies the value read for each component |
+| Record pattern | When testing a value | Calls accessors and recursively checks component patterns |
 
-Có thể hình dung luồng xử lý như sau:
+The processing flow can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -220,9 +220,9 @@ flowchart TD
     H --> I[Initialize pattern variables]
 ```
 
-Constructor không được gọi lại khi record pattern phân rã một instance đã tồn tại. Pattern matching đọc các component thông qua accessor. Vì vậy, việc constructor chuẩn hóa dữ liệu chỉ bảo đảm kết quả phân rã đúng với giá trị đã lưu khi accessor cũng giữ invariant.
+The constructor is not called again when a record pattern deconstructs an existing instance. Pattern matching reads components through accessors. Therefore, normalization in the constructor guarantees that deconstruction reflects the stored value only when accessors also preserve the invariant.
 
-### Ví dụ chuẩn hóa và phân rã
+### Normalization and deconstruction example
 
 ```java
 record Money(String currency, long minorUnits) {
@@ -249,13 +249,13 @@ Money money = new Money(" usd ", 1250);
 printMoney(money); // USD 1250
 ```
 
-Constructor lưu mã tiền tệ đã chuẩn hóa thành `USD`. Accessor ngầm định trả lại giá trị đã lưu và record pattern nhận cùng giá trị đó. Nếu mã tiền tệ không hợp lệ hoặc số tiền âm, constructor từ chối tạo đối tượng.
+The constructor stores the normalized currency code as `USD`. The implicit accessor returns the stored value and the record pattern receives that same value. If the currency code is invalid or the amount is negative, the constructor rejects object creation.
 
-## 5. Component mutable và defensive copy
+## 5. Mutable components and defensive copies
 
-Record có component field `final`, nhưng điều đó chỉ ngăn gán lại tham chiếu trong field. Nó không tự làm cho đối tượng được tham chiếu trở nên bất biến. Ví dụ, nếu component là `List`, một danh sách có thể bị thay đổi sau khi record được tạo; khi đó dữ liệu mà accessor và record pattern đọc có thể thay đổi theo.
+A record has `final` component fields, but that only prevents reassigning the reference in the field. It does not automatically make the referenced object immutable. For example, if a component is a `List`, a list might be modified after the record is created; in that case, the data read by the accessor and record pattern can change accordingly.
 
-Có thể dùng canonical constructor để tạo bản sao bất biến:
+You can use the canonical constructor to create an unmodifiable copy:
 
 ```java
 import java.util.List;
@@ -278,13 +278,13 @@ if (order instanceof Order(var items)) {
 }
 ```
 
-`List.copyOf` tạo danh sách không thể sửa đổi từ nội dung đầu vào. Thay đổi danh sách `source` sau khi tạo `Order` không làm thay đổi component đã lưu. Accessor mặc định trả về tham chiếu tới danh sách bất biến đó, nên deconstruction quan sát cùng dữ liệu ổn định.
+`List.copyOf` creates an unmodifiable list from the input contents. Modifying `source` after creating `Order` does not alter the stored component. The default accessor returns a reference to that unmodifiable list, so deconstruction observes the same stable data.
 
-Nếu component chứa mảng hoặc đối tượng mutable khác, cần cân nhắc defensive copy cả khi nhận dữ liệu lẫn khi trả dữ liệu qua accessor. Nếu accessor trả ra tham chiếu mutable nội bộ, mã bên ngoài có thể sửa nội dung sau khi deconstruction hoặc qua lời gọi accessor thông thường. Khi thiết kế accessor trả bản sao, cần đồng thời xem xét invariant sao chép của record và ngữ nghĩa `equals`/`hashCode` mặc định.
+If a component contains an array or another mutable object, consider defensive copying both when receiving data and when returning data via the accessor. If an accessor exposes an internal mutable reference, external code can modify its contents after deconstruction or through a regular accessor call. When designing an accessor that returns a copy, also consider the record's copy invariant and the default `equals`/`hashCode` semantics.
 
-## 6. equals, hashCode và toString không đọc qua accessor
+## 6. equals, hashCode, and toString do not read through accessors
 
-Một điểm dễ gây nhầm lẫn là record pattern gọi accessor, trong khi các triển khai mặc định của `equals`, `hashCode` và `toString` dựa trực tiếp trên component field. Vì vậy, nếu accessor tường minh trả về giá trị khác field, kết quả pattern matching có thể không giống những gì lập trình viên suy ra từ `equals` hoặc `toString`.
+A common source of confusion is that record patterns call accessors, whereas the default implementations of `equals`, `hashCode`, and `toString` operate directly on the component fields. Therefore, if an explicit accessor returns a value different from the field, pattern matching results may differ from what a developer infers from `equals` or `toString`.
 
 ```java
 record LimitedValue(int value) {
@@ -305,27 +305,27 @@ LimitedValue copy = new LimitedValue(original.value());
 System.out.println(original.equals(copy)); // false
 ```
 
-`toString()` mặc định hiển thị field `150`, còn accessor và record pattern trả về `100`. Bản sao tạo từ accessor lưu `100`, do đó không bằng đối tượng gốc lưu `150`. Đây là lý do nên tránh accessor làm biến đổi giá trị component.
+The default `toString()` displays the field value `150`, whereas the accessor and record pattern return `100`. A copy created from the accessor stores `100`, and thus is not equal to the original storing `150`. This is why you should avoid accessors that transform component values.
 
-## 7. Các điểm cần kiểm tra khi thiết kế record cho deconstruction
+## 7. Checklist when designing records for deconstruction
 
-Khi tạo hoặc sửa record được sử dụng trong record pattern, hãy kiểm tra các điểm sau:
+When creating or modifying a record used in record patterns, verify the following points:
 
-1. **Header ổn định:** tên, kiểu, số lượng và thứ tự component thể hiện đúng cấu trúc dữ liệu mà bên gọi cần phân rã.
-2. **Constructor bảo vệ invariant:** xác thực giá trị bắt buộc và chuẩn hóa dữ liệu ngay trong canonical constructor; dùng compact constructor khi chỉ cần kiểm tra hoặc điều chỉnh tham số.
-3. **Mọi constructor đi qua canonical constructor:** constructor bổ sung phải ủy quyền bằng `this(...)` để không bỏ qua quy tắc khởi tạo chung.
-4. **Accessor có tính quan sát ổn định:** ưu tiên accessor ngầm định hoặc accessor tường minh trả về component field; tránh tác dụng phụ, kết quả phụ thuộc thời điểm và exception không cần thiết.
-5. **Dữ liệu mutable được bảo vệ:** dùng defensive copy phù hợp cho collection, mảng hoặc đối tượng có thể thay đổi từ bên ngoài.
-6. **Kiểm tra pattern lồng nhau và null:** record pattern không khớp với `null`; các component lồng nhau cũng cần được kiểm tra theo kiểu pattern tương ứng.
-7. **Kiểm tra hành vi sao chép:** bảo đảm `r.equals(new R(r.c1(), ..., r.cn()))` vẫn đúng với accessor và `equals` được khai báo tường minh.
+1. **Stable header:** component names, types, count, and order accurately represent the data structure callers need to deconstruct.
+2. **Constructors protect invariants:** validate required values and normalize data directly in the canonical constructor; use a compact constructor when only checking or adjusting parameters.
+3. **All constructors route through the canonical constructor:** additional constructors must delegate via `this(...)` so shared initialization rules are not bypassed.
+4. **Accessors have stable observable behavior:** prefer implicit accessors or explicit accessors that return the component field; avoid side effects, timing-dependent results, and unnecessary exceptions.
+5. **Mutable data is protected:** apply appropriate defensive copies for collections, arrays, or externally mutable objects.
+6. **Check nested patterns and null:** record patterns do not match `null`; nested components must also be checked against their corresponding pattern types.
+7. **Verify copy behavior:** ensure `r.equals(new R(r.c1(), ..., r.cn()))` remains true with any explicitly declared accessors and `equals`.
 
-Nếu accessor ném exception, hãy kiểm tra cách ứng dụng xử lý `MatchException` và nguyên nhân gốc. Trong thiết kế thông thường, dữ liệu không hợp lệ nên bị từ chối lúc tạo record thay vì đợi đến khi một nơi khác phân rã record mới phát hiện.
+If an accessor throws an exception, check how the application handles `MatchException` and its root cause. In normal design, invalid data should be rejected when creating the record rather than waiting until another part of the code deconstructs the record to discover it.
 
-## Kết luận
+## Conclusion
 
-Trong Java 21, record pattern phân rã record bằng cách gọi accessor của từng component. Canonical constructor quyết định dữ liệu được xác thực và lưu trữ; accessor quyết định giá trị được đọc ra khi matching. Muốn deconstruction có kết quả dự đoán được, hãy đặt invariant và chuẩn hóa trong constructor, bảo vệ component mutable, và giữ accessor nhất quán với component field cùng invariant sao chép của record.
+In Java 21, record patterns deconstruct a record by invoking the accessor for each component. The canonical constructor determines what data is validated and stored; the accessor determines what value is read during matching. To make deconstruction predictable, place invariants and normalization in the constructor, protect mutable components, and keep accessors consistent with the component fields and the record's copy invariant.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Language Specification, Java SE 21 — Record Classes (§8.10)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-8.html)
 - [Java Language Specification, Java SE 21 — Patterns (§14.30)](https://docs.oracle.com/javase/specs/jls/se21/html/jls-14.html)

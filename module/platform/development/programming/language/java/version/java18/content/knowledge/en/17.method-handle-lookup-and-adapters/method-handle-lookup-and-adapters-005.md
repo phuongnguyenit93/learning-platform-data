@@ -1,73 +1,73 @@
-# unreflect() và unreflectConstructor(): chuyển metadata reflection thành handle có quyền phù hợp
+# unreflect() and unreflectConstructor(): Converting Reflection Metadata Into Properly Privileged Handles
 
-## 1. Mục tiêu: từ metadata sang lời gọi có kiểu
+## 1. Goal: From Metadata to Typed Invocation
 
-Trong Java, API reflection cho phép khám phá thành viên của một lớp:
+In Java, the reflection API allows discovering class members:
 
-- `java.lang.reflect.Method` mô tả một phương thức.
-- `java.lang.reflect.Constructor` mô tả một constructor.
-- `java.lang.invoke.MethodHandle` biểu diễn một khả năng gọi có kiểu được xác định bằng `MethodType`.
+- `java.lang.reflect.Method` describes a method.
+- `java.lang.reflect.Constructor` describes a constructor.
+- `java.lang.invoke.MethodHandle` represents a typed invocation capability defined by a `MethodType`.
 
-Hai phương thức của `MethodHandles.Lookup` kết nối các API đó:
+Two methods on `MethodHandles.Lookup` bridge these APIs:
 
 ```java
 MethodHandle methodHandle = lookup.unreflect(method);
 MethodHandle constructorHandle = lookup.unreflectConstructor(constructor);
 ```
 
-Đây là chủ đề **Lookup và adapter** của module `JAVA_VERSION_JAVA18`: học cách kiểm chứng hợp đồng Reflection và MethodHandle bằng API vẫn được hỗ trợ trên JDK hiện đại. Java 18 đưa Core Reflection sang cách triển khai dựa trên method handles (JEP 416), nhưng hợp đồng về **quyền của caller**, **kiểu handle**, và **ngoại lệ khi gọi** là điều ứng dụng cần hiểu độc lập với chi tiết triển khai JVM.
+This is a **Lookup and Adapters** topic in module `JAVA_VERSION_JAVA18`: learning how to verify the Reflection and MethodHandle contract using APIs still supported on modern JDKs. Java 18 moved Core Reflection onto a method-handle-based implementation (JEP 416), yet the contracts around **caller privileges**, **handle types**, and **invocation exceptions** are things an application must understand independently of JVM implementation details.
 
-Hãy phân biệt ba câu hỏi:
+Distinguish three questions:
 
-1. **Tìm được metadata chưa?** `Class.getDeclaredMethod(...)` có thể trả về `Method` cho một phương thức `private`.
-2. **Được phép tạo handle chưa?** `Lookup.unreflect(...)` xét quyền truy cập dựa trên lookup và trạng thái bỏ qua kiểm tra truy cập của đối tượng `Method`.
-3. **Có gọi đúng kiểu và đúng đối tượng không?** `invokeExact(...)` yêu cầu chữ ký tại điểm gọi trùng với `handle.type()`.
+1. **Was the metadata found?** `Class.getDeclaredMethod(...)` can return a `Method` for a `private` method.
+2. **Is creating a handle permitted?** `Lookup.unreflect(...)` evaluates access permissions based on the lookup and the access-check-suppression state of the `Method` object.
+3. **Is it invoked with the right types and target object?** `invokeExact(...)` requires the call-site signature to match `handle.type()`.
 
-**Điểm quan trọng:** `unreflect(...)` không tự cấp đặc quyền cho metadata. Nếu chưa có quyền truy cập, việc chuyển metadata thành handle có thể thất bại ngay ở bước tạo handle bằng `IllegalAccessException`.
+**Important point:** `unreflect(...)` does not automatically grant privileges to metadata. If access permissions are not yet met, converting metadata into a handle can fail right at handle creation with `IllegalAccessException`.
 
-## 2. Hai API và kiểu handle được tạo
+## 2. The Two APIs and the Handle Types They Produce
 
-| API | Đầu vào | Kiểu handle đầu ra | Ví dụ |
+| API | Input | Output Handle Type | Example |
 |---|---|---|---|
-| `lookup.unreflect(method)` | Một `Method` đã tìm thấy | Phương thức static: giữ nguyên danh sách tham số; phương thức instance: thêm receiver đầu tiên | `Greeter.hello(int):String` → `(Greeter,int)String` |
-| `lookup.unreflectConstructor(constructor)` | Một `Constructor<?>` đã tìm thấy | Giữ danh sách tham số constructor, trả về đối tượng lớp khai báo | `new Greeter(String)` → `(String)Greeter` |
+| `lookup.unreflect(method)` | An already-obtained `Method` | Static method: keeps parameter list; instance method: prepends receiver as first parameter | `Greeter.hello(int):String` → `(Greeter,int)String` |
+| `lookup.unreflectConstructor(constructor)` | An already-obtained `Constructor<?>` | Keeps constructor parameter list, returns an instance of the declaring class | `new Greeter(String)` → `(String)Greeter` |
 
-Với phương thức `static`:
+For a `static` method:
 
 ```java
-// Ví dụ Method mô tả: public static long twice(long n)
+// Example Method describing: public static long twice(long n)
 MethodHandle mh = lookup.unreflect(method);
 System.out.println(mh.type()); // (long)long
 ```
 
-Không có receiver, vì đây là phương thức static.
+There is no receiver, because this is a static method.
 
-Với phương thức instance:
+For an instance method:
 
 ```java
-// Ví dụ Method mô tả: public String hello(int count)
+// Example Method describing: public String hello(int count)
 MethodHandle mh = lookup.unreflect(method);
 System.out.println(mh.type()); // (Greeter,int)String
 ```
 
-Handle có tham số đầu là `Greeter`, đóng vai trò receiver. Trong khi đó, Reflection API nhận receiver thành đối số riêng của `Method.invoke(receiver, args...)`.
+The handle's first parameter is `Greeter`, serving as the receiver. By contrast, the Reflection API accepts the receiver as a separate argument to `Method.invoke(receiver, args...)`.
 
-Với constructor:
+For a constructor:
 
 ```java
-// Ví dụ Constructor mô tả: public Greeter(String greeting)
+// Example Constructor describing: public Greeter(String greeting)
 MethodHandle ctor = lookup.unreflectConstructor(constructor);
 System.out.println(ctor.type()); // (String)Greeter
 ```
 
-Handle constructor **không nhận receiver có sẵn**; nó cấp phát và khởi tạo một đối tượng mới mỗi lần được gọi. Trong `Constructor`, constructor không có kiểu trả về như phương thức thông thường; `MethodHandle` trả về lại **có** return type là lớp được tạo.
+A constructor handle **does not take an existing receiver**; it allocates and initializes a new object on each invocation. In `Constructor`, a constructor has no declared return type like an ordinary method; the returned `MethodHandle`, however, **does** have the constructed class as its return type.
 
-### Khác biệt với `findVirtual()` và `findConstructor()`
+### Differences From `findVirtual()` and `findConstructor()`
 
-Có hai con đường tạo handle:
+There are two paths to create a handle:
 
 ```text
-Con đường A: có Method / Constructor trước
+Path A: Already have Method / Constructor
 Class.getMethod(...) / Class.getConstructor(...)
                    |
                    v
@@ -77,7 +77,7 @@ Class.getMethod(...) / Class.getConstructor(...)
                    v
              MethodHandle
 
-Con đường B: biết lớp, tên và MethodType ngay từ đầu
+Path B: Know class, name, and MethodType upfront
 Lookup.findVirtual(refc, name, methodType)
 Lookup.findConstructor(refc, methodType)
                    |
@@ -85,15 +85,15 @@ Lookup.findConstructor(refc, methodType)
              MethodHandle
 ```
 
-- `unreflect(Method)` nhận một đối tượng `Method` đã chọn; không cần lặp lại tên phương thức hay danh sách kiểu tham số trong một `MethodType` mới.
-- `unreflectConstructor(Constructor<?>)` nhận `Constructor` đã chọn; không cần yêu cầu `MethodType` trả về `void` như `findConstructor(...)`.
-- `findConstructor(...)` **yêu cầu** return type của `MethodType` đầu vào là `void`; handle trả về vẫn có return type là lớp cần tạo. Với `unreflectConstructor(...)`, `Constructor<?>` cung cấp trực tiếp chữ ký đã tìm.
+- `unreflect(Method)` takes an already-selected `Method` object; there is no need to repeat the method name or parameter type list in a new `MethodType`.
+- `unreflectConstructor(Constructor<?>)` takes an already-selected `Constructor`; there is no need to pass a `MethodType` returning `void` as with `findConstructor(...)`.
+- `findConstructor(...)` **requires** the input `MethodType`'s return type to be `void`; the returned handle still has the target class as its return type. With `unreflectConstructor(...)`, `Constructor<?>` directly supplies the already-resolved signature.
 
-Khi một framework đã quét annotation và có sẵn các đối tượng reflection, `unreflect` và `unreflectConstructor` là cách tự nhiên để chuyển sang mô hình lời gọi có kiểu. Nếu chưa có metadata và biết chắc tên/chữ ký, các phương thức `find...` có thể giảm một bước chuẩn bị ở cấp ứng dụng; cần đo thực tế nếu hiệu năng là lý do lựa chọn.
+When a framework has scanned annotations and already holds reflection objects, `unreflect` and `unreflectConstructor` are the natural way to transition to a typed invocation model. If you do not yet have metadata and already know the exact name and signature, `find...` methods can eliminate a preparation step at the application level; measure on your actual workload if performance is the deciding factor.
 
-## 3. Ví dụ chạy được: phương thức và constructor public
+## 3. Runnable Example: Public Methods and Constructors
 
-Lưu mã sau trong tệp `UnreflectDemo.java`. Đoạn mã dùng JDK hiện đại, không cần dependency ngoài:
+Save the following code in `UnreflectDemo.java`. It runs on modern JDKs with no external dependencies:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -122,7 +122,7 @@ public final class UnreflectDemo {
     public static void main(String[] args) throws Throwable {
         MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-        // Bước 1: tìm metadata của các thành viên public.
+        // Step 1: look up metadata for public members.
         Constructor<Greeter> reflectionCtor =
                 Greeter.class.getConstructor(String.class);
         Method reflectionHello =
@@ -130,7 +130,7 @@ public final class UnreflectDemo {
         Method reflectionTwice =
                 Greeter.class.getMethod("twice", int.class);
 
-        // Bước 2: dùng Lookup có quyền để tạo handle.
+        // Step 2: use a privileged Lookup to create handles.
         MethodHandle ctor = lookup.unreflectConstructor(reflectionCtor);
         MethodHandle hello = lookup.unreflect(reflectionHello);
         MethodHandle twice = lookup.unreflect(reflectionTwice);
@@ -139,7 +139,7 @@ public final class UnreflectDemo {
         System.out.println(hello.type());  // (Greeter,int)String
         System.out.println(twice.type());  // (int)int
 
-        // Bước 3: gọi theo chữ ký chính xác của handle.
+        // Step 3: invoke matching each handle's exact signature.
         Greeter greeter = (Greeter) ctor.invokeExact("Hi ");
         String message = (String) hello.invokeExact(greeter, 2);
         int doubled = (int) twice.invokeExact(21);
@@ -147,7 +147,7 @@ public final class UnreflectDemo {
         System.out.println(message);
         System.out.println(doubled);
 
-        // Bước 4: một adapter có kiểu tổng quát hơn.
+        // Step 4: an adapter with a more generic type.
         MethodType genericType = MethodType.methodType(
                 Object.class, Object.class, Object.class);
 
@@ -161,7 +161,7 @@ public final class UnreflectDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 (String)Greeter
@@ -173,19 +173,19 @@ Hi Hi
 Hi Hi 
 ```
 
-Phần `asType(...)` minh họa một **adapter**, không thay đổi phương thức đích. Vì handle gốc nhận `(Greeter,int)` và trả `String`, adapter `(Object,Object)Object` phải kiểm tra/cast receiver sang `Greeter`, chuyển `Integer` sang `int`, rồi trả `String` dưới kiểu tham chiếu `Object`. Một adapter có thể phát sinh chi phí chuyển đổi kiểu; nên tạo và cache nếu được dùng nhiều lần.
+The `asType(...)` section illustrates an **adapter**, without altering the target method. Because the original handle takes `(Greeter,int)` and returns `String`, the `(Object,Object)Object` adapter must check/cast the receiver to `Greeter`, unbox `Integer` to `int`, and return `String` under reference type `Object`. An adapter can introduce type-conversion overhead; create and cache it if it is reused many times.
 
-Các dòng `(Greeter) ctor.invokeExact(...)`, `(String) hello.invokeExact(...)` và `(int) twice.invokeExact(...)` cũng quan trọng: `invokeExact` kiểm tra **kiểu trả về tại điểm gọi**, không chỉ đối số truyền vào.
+The lines `(Greeter) ctor.invokeExact(...)`, `(String) hello.invokeExact(...)`, and `(int) twice.invokeExact(...)` also matter: `invokeExact` checks the **return type at the call site**, not only the passed-in arguments.
 
-## 4. Metadata tồn tại chưa chắc có quyền tạo handle
+## 4. Having Metadata Does Not Guarantee Permission to Create a Handle
 
-Cách hiểu sai phổ biến là: “`getDeclaredMethod(...)` lấy được `Method` của `private`, vậy `unreflect(...)` chắc chắn tạo được handle.” Trên thực tế, **khám phá** và **truy cập** là hai bước riêng.
+A common misconception is: "`getDeclaredMethod(...)` retrieved a `private` `Method`, so `unreflect(...)` will definitely create a handle." In reality, **discovery** and **access** are separate steps.
 
 ```text
 getDeclaredMethod / getDeclaredConstructor
              │
              ▼
-        Có metadata
+       Metadata found
              │
              ▼
         unreflect / unreflectConstructor
@@ -193,36 +193,36 @@ getDeclaredMethod / getDeclaredConstructor
       ┌──────┴─────────┐
       │                │
       ▼                ▼
- Quyền hợp lệ       Chưa đủ quyền
+Valid privileges  Insufficient privileges
       │                │
       ▼                ▼
   MethodHandle     IllegalAccessException
 ```
 
-### `Lookup` có thể làm gì?
+### What Can `Lookup` Do?
 
-`MethodHandles.lookup()` tạo `Lookup` gắn với **lớp gọi**, mang các khả năng truy cập tương ứng. Nó không tự động có quyền đối với mọi thành viên `private` của mọi lớp.
+`MethodHandles.lookup()` creates a `Lookup` bound to the **calling class**, carrying its corresponding access capabilities. It does not automatically hold privileges over every `private` member of every class.
 
-`MethodHandles.publicLookup()` có phạm vi hạn chế hơn, thích hợp với các kiểu và thành viên public được phép truy cập trong điều kiện module thích hợp.
+`MethodHandles.publicLookup()` has a more limited scope, suitable for public types and members accessible under appropriate module conditions.
 
-Có thể dùng `MethodHandles.privateLookupIn(targetClass, callerLookup)` để xin một lookup có quyền truy cập sâu cho một lớp đích, **nếu** caller lookup có đủ khả năng và các điều kiện truy cập/module cho phép. Với named module khác nhau, package đích thường phải `opens` cho module của caller. Đây là cơ chế kiểm soát có chủ đích, không phải cách tự động vượt qua JPMS.
+You can use `MethodHandles.privateLookupIn(targetClass, callerLookup)` to request a lookup with deep access rights for a target class, **if** the caller lookup has sufficient capabilities and access/module conditions allow it. Across different named modules, the target package must normally be `opens` to the caller's module. This is a deliberate control mechanism, not an automatic way to bypass JPMS.
 
-### Cờ bỏ qua kiểm tra truy cập của metadata
+### The Metadata Access-Override Flag
 
-`Method` và `Constructor` kế thừa `AccessibleObject`. Trạng thái **access override** có thể được yêu cầu bằng `trySetAccessible()` hoặc `setAccessible(true)`. Với `unreflect(...)` và `unreflectConstructor(...)`, khi access override đã được bật hợp lệ trên chính metadata đó, việc kiểm tra quyền truy cập của member qua `Lookup` có thể được bỏ qua theo hợp đồng API.
+`Method` and `Constructor` extend `AccessibleObject`. An **access override** state can be requested via `trySetAccessible()` or `setAccessible(true)`. For `unreflect(...)` and `unreflectConstructor(...)`, once access override has been validly enabled on that specific metadata object, the member's access check via `Lookup` can be bypassed according to the API contract.
 
-Tuy nhiên:
+However:
 
-- `trySetAccessible()` **có thể trả `false`**; việc bật cờ phải thỏa ranh giới package/module.
-- `setAccessible(true)` **có thể ném `InaccessibleObjectException`** nếu không được phép bật truy cập sâu.
-- Lấy được metadata **không** ngầm bật cờ này.
-- Bật access override thành công không có nghĩa bỏ qua các yêu cầu đúng kiểu khi gọi handle, hoặc bỏ qua ngoại lệ từ mã đích.
+- `trySetAccessible()` **can return `false`**; enabling the flag must satisfy package/module boundaries.
+- `setAccessible(true)` **can throw `InaccessibleObjectException`** if enabling deep access is not allowed.
+- Obtaining the metadata **does not** implicitly enable this flag.
+- Successfully enabling access override does not bypass type requirements when invoking the handle, nor does it suppress exceptions thrown by the target code.
 
-Do đó, hai con đường hợp lệ thường là **Lookup có quyền phù hợp ngay từ đầu** hoặc **metadata đã được phép bật access override**. Không nên thiết kế ứng dụng dựa vào việc mọi private member luôn có thể được mở bằng reflection.
+Accordingly, the two valid paths are normally **a `Lookup` with sufficient privileges from the outset** or **metadata permitted to enable access override**. Do not design applications assuming every private member can always be opened via reflection.
 
-## 5. Ví dụ phân biệt quyền: hai lớp top-level độc lập
+## 5. Permission Example: Two Independent Top-Level Classes
 
-Để thử trường hợp `private` một cách rõ ràng, dùng hai lớp **top-level** trong cùng tệp `AccessToHandleDemo.java`. Không đặt `SecretBox` là lớp lồng của `AccessToHandleDemo`, vì các **nestmate** trong Java hiện đại có thể truy cập private member của nhau theo quy tắc riêng.
+To test the `private` case cleanly, use two **top-level** classes in the same file `AccessToHandleDemo.java`. Do not declare `SecretBox` as a nested class inside `AccessToHandleDemo`, because **nestmates** in modern Java can access each other's private members under special rules.
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -234,7 +234,7 @@ public final class AccessToHandleDemo {
     public static void main(String[] args) throws Throwable {
         MethodHandles.Lookup lookup = MethodHandles.lookup();
 
-        // Tra cứu metadata thành công, dù thành viên là private.
+        // Metadata lookup succeeds, even though the members are private.
         Method secret = SecretBox.class.getDeclaredMethod("message");
         Constructor<SecretBox> hiddenCtor =
                 SecretBox.class.getDeclaredConstructor(String.class);
@@ -253,8 +253,8 @@ public final class AccessToHandleDemo {
             System.out.println("Constructor: access denied");
         }
 
-        // Trong ví dụ classpath / unnamed module này,
-        // cùng module cho phép thử bật quyền truy cập sâu.
+        // In this classpath / unnamed module example,
+        // same module allows attempting to enable deep access.
         boolean methodOpened = secret.trySetAccessible();
         boolean ctorOpened = hiddenCtor.trySetAccessible();
 
@@ -276,7 +276,7 @@ public final class AccessToHandleDemo {
     }
 }
 
-// Lớp top-level khác, không phải nestmate của AccessToHandleDemo.
+// Separate top-level class, not a nestmate of AccessToHandleDemo.
 class SecretBox {
     private final String value;
 
@@ -290,7 +290,7 @@ class SecretBox {
 }
 ```
 
-Kết quả dự kiến trong môi trường classpath thông thường:
+Expected output in a standard classpath environment:
 
 ```text
 Method: access denied
@@ -302,15 +302,15 @@ true
 value=safe
 ```
 
-Ở bước đầu, `Method` và `Constructor` đã có metadata, nhưng `Lookup` thuộc lớp top-level `AccessToHandleDemo` chưa có quyền truy cập private của `SecretBox`, nên việc chuyển thành handle bị từ chối.
+At the initial step, metadata for `Method` and `Constructor` was obtained, yet the `Lookup` belonging to top-level class `AccessToHandleDemo` lacked private access to `SecretBox`, so converting them to handles was denied.
 
-Sau khi gọi `trySetAccessible()` thành công trong môi trường ví dụ, `Lookup.unreflect(...)` và `Lookup.unreflectConstructor(...)` có thể tạo handle. Đó là **kết quả của quyền truy cập được cấp hợp lệ**, không phải hành vi vượt qua bảo vệ của Java.
+After `trySetAccessible()` succeeds in the example environment, `Lookup.unreflect(...)` and `Lookup.unreflectConstructor(...)` can create the handles. That is the **result of validly granted access**, not a bypass of Java's protection.
 
-**Không đem nguyên giả định này sang named modules.** Nếu lớp đích thuộc một named module khác mà package không được mở cho caller, `trySetAccessible()` có thể trả `false` và việc tạo handle vẫn phải được xử lý như một trường hợp không đủ quyền.
+**Do not carry this assumption verbatim into named modules.** If the target class belongs to another named module whose package is not opened to the caller, `trySetAccessible()` can return `false` and handle creation must still be handled as insufficient privilege.
 
-### Dùng `privateLookupIn(...)` khi thiết kế quyền chủ đích
+### Using `privateLookupIn(...)` When Designing Intentional Privileges
 
-Để làm việc với private member bằng MethodHandle API ngay từ đầu, có thể tạo lookup phù hợp:
+To work with private members purely through the MethodHandle API from the start, you can obtain an appropriate lookup:
 
 ```java
 MethodHandles.Lookup caller = MethodHandles.lookup();
@@ -322,33 +322,33 @@ MethodHandle create = privateLookup.findConstructor(
         java.lang.invoke.MethodType.methodType(void.class, String.class));
 ```
 
-Đoạn minh họa giả định caller có đủ quyền tạo `privateLookup` (như trường hợp hai lớp trong cùng unnamed module của ví dụ). Khi tra `findConstructor`, request dùng return type `void`, trong khi handle trả về có kiểu `(String)SecretBox`.
+This snippet assumes the caller has privileges to create `privateLookup` (as when both classes are in the same unnamed module in the example). When looking up with `findConstructor`, the request uses return type `void`, while the returned handle has type `(String)SecretBox`.
 
-Nếu đã có `Constructor<SecretBox>`, cũng có thể gọi:
+If you already hold `Constructor<SecretBox>`, you can also call:
 
 ```java
 MethodHandle create = privateLookup.unreflectConstructor(hiddenCtor);
 ```
 
-Với named module khác nhau, cần kiểm chứng điều kiện `opens` và khả năng của lookup; `privateLookupIn(...)` có thể ném `IllegalAccessException`. Trong sản phẩm, nếu không cần truy cập sâu, public factory hoặc constructor public thường có hợp đồng rõ ràng hơn.
+Across distinct named modules, you must verify `opens` conditions and lookup capabilities; `privateLookupIn(...)` can throw `IllegalAccessException`. In production code, when deep access is unnecessary, a public factory or public constructor usually provides a clearer contract.
 
-## 6. `exports` và `opens` của named module
+## 6. `exports` and `opens` in Named Modules
 
-Ranh giới Java Platform Module System (JPMS) ảnh hưởng cả Reflection và MethodHandle. Với một member `public` trong kiểu `public`:
+Java Platform Module System (JPMS) boundaries affect both Reflection and MethodHandle. For a `public` member on a `public` type:
 
-- `exports some.package` cho phép module được đọc truy cập public API của package theo quy tắc Java.
-- `opens some.package` cho phép **deep reflection** vào package theo quy tắc truy cập sâu, nhưng không tương đương việc public API được export để import khi biên dịch.
+- `exports some.package` allows modules reading this module to access the package's public API under Java rules.
+- `opens some.package` permits **deep reflection** into the package under deep-access rules, yet is not equivalent to exporting the public API for compile-time imports.
 
-Giả sử module `example.model` chứa lớp public `example.model.api.Account` có phương thức `public String id()` và constructor `private Account(String)`. Module `example.bridge` là caller.
+Suppose module `example.model` contains public class `example.model.api.Account` with `public String id()` and `private Account(String)`. Module `example.bridge` is the caller.
 
-| Khai báo package trong `example.model` | `unreflect` phương thức public bằng lookup hợp lệ ở module khác | Private constructor từ module khác |
+| Package Declaration in `example.model` | `unreflect` Public Method With Valid Lookup in Another Module | Private Constructor From Another Module |
 |---|---|---|
-| `exports example.model.api;` | Có thể tạo handle nếu đủ điều kiện truy cập public | `getDeclaredConstructor` có thể lấy metadata; deep access không mặc định được phép |
-| `opens example.model.api to example.bridge;` | Phụ thuộc quyền và cách caller tiếp cận kiểu; `opens` không phải `exports` để import | Có thể thử `trySetAccessible` / `privateLookupIn` nếu đủ điều kiện |
-| Cả `exports` lẫn `opens` cho caller | Public API truy cập được | Có thể sử dụng deep reflection hợp lệ |
-| Không `exports` và không `opens` cho caller | Không có quyền truy cập thông thường từ bên ngoài | Không được tự bật truy cập sâu |
+| `exports example.model.api;` | Can create handle if public access conditions are met | `getDeclaredConstructor` can fetch metadata; deep access is not granted by default |
+| `opens example.model.api to example.bridge;` | Depends on privileges and how caller accesses the type; `opens` is not `exports` for imports | Can try `trySetAccessible` / `privateLookupIn` if conditions hold |
+| Both `exports` and `opens` to caller | Public API is accessible | Valid deep reflection can be used |
+| Neither `exports` nor `opens` to caller | No normal access from outside | Cannot enable deep access on its own |
 
-Ví dụ module đích cho phép một framework truy cập công khai lẫn private một cách có kiểm soát:
+Example of a target module granting controlled public and private access to a framework:
 
 ```java
 module example.model {
@@ -357,7 +357,7 @@ module example.model {
 }
 ```
 
-Module gọi:
+Calling module:
 
 ```java
 module example.bridge {
@@ -365,23 +365,23 @@ module example.bridge {
 }
 ```
 
-Các điều kiện khác (đọc module, lớp đích, quyền của lookup gốc và trạng thái access override) vẫn cần thỏa mãn. Không nên chỉ nhìn thấy `public` hoặc `getDeclared...` thành công rồi suy ra `unreflect` luôn được phép.
+Other conditions (module reads, target class, original lookup privileges, and access-override state) must still be satisfied. Do not simply see `public` or a successful `getDeclared...` call and assume `unreflect` is always allowed.
 
-**Gợi ý thiết kế:** mở đúng package cho đúng module cần reflection (`opens ... to ...`) nếu ứng dụng thực sự cần truy cập sâu. Tránh dựa vào package nội bộ JDK hoặc yêu cầu mở toàn bộ module như một điều kiện vận hành bình thường.
+**Design tip:** open only the specific package to the specific module needing reflection (`opens ... to ...`) when the application genuinely requires deep access. Avoid depending on JDK-internal packages or requiring entire modules to be opened as a normal operating condition.
 
-## 7. `MethodHandle` vẫn mang ngữ nghĩa thực thi của phương thức
+## 7. `MethodHandle` Retains Method Execution Semantics
 
-Sau khi tạo handle hợp lệ, hành vi khi gọi còn phụ thuộc loại member:
+Once a valid handle is created, invocation behavior also depends on the member kind:
 
-| Member phản chiếu | Kiểu handle | Cách thực thi |
+| Reflected Member | Handle Type | Execution Behavior |
 |---|---|---|
-| Phương thức instance bình thường có thể override | `(DeclaringClass,args...)Result` | Receiver ở tham số đầu; có virtual dispatch theo kiểu đối tượng thực tế |
-| Phương thức instance `final` | `(DeclaringClass,args...)Result` | Không có override để lựa chọn |
-| Phương thức `static` | `(args...)Result` | Không có receiver |
-| Constructor | `(args...)DeclaringClass` | Tạo đối tượng mới |
-| Phương thức private được truy cập hợp lệ | `(DeclaringClass,args...)Result` | Private method không tham gia override thông thường |
+| Normal overridable instance method | `(DeclaringClass,args...)Result` | Receiver as first parameter; virtual dispatch according to runtime object type |
+| `final` instance method | `(DeclaringClass,args...)Result` | No overrides to dispatch among |
+| `static` method | `(args...)Result` | No receiver |
+| Constructor | `(args...)DeclaringClass` | Allocates and initializes a new object |
+| Validly accessed private method | `(DeclaringClass,args...)Result` | Private methods do not participate in ordinary overriding |
 
-### Kiểm chứng virtual dispatch
+### Verifying Virtual Dispatch
 
 ```java
 public static class Parent {
@@ -394,7 +394,7 @@ public static class Child extends Parent {
 }
 ```
 
-Giả sử hai lớp nằm trong một lớp thử nghiệm hợp lệ, có import cần thiết. Phần gọi:
+Assume both classes reside in a valid test class with necessary imports. Invocation code:
 
 ```java
 Method m = Parent.class.getMethod("kind");
@@ -405,41 +405,41 @@ String result = (String) mh.invokeExact(receiver);
 System.out.println(result); // child
 ```
 
-`m.getDeclaringClass()` vẫn là `Parent.class`, nhưng handle của phương thức instance có thể override sẽ chọn triển khai `Child.kind()` theo receiver thực tế. `unreflect` không phải cách mặc định để ép gọi thân hàm lớp cha như `super.kind()`; trường hợp cần ngữ nghĩa special invocation phải nghiên cứu `Lookup.unreflectSpecial(...)` và điều kiện quyền riêng.
+`m.getDeclaringClass()` is still `Parent.class`, yet the handle of an overridable instance method selects `Child.kind()` based on the actual receiver. `unreflect` is not the default way to force-call the superclass body like `super.kind()`; when special invocation semantics are required, you must study `Lookup.unreflectSpecial(...)` and its specific privilege rules.
 
-### Lưu ý về đối số và kiểu của `invokeExact`
+### Notes on Arguments and Types for `invokeExact`
 
-`invokeExact(...)` đòi **kiểu tại điểm gọi** trùng `handle.type()`. Với handle `(Greeter,int)String`, hai cách sau khác nhau:
+`invokeExact(...)` demands that **call-site types** match `handle.type()`. For a handle `(Greeter,int)String`, these two differ:
 
 ```java
 String ok = (String) hello.invokeExact(greeter, 2);
 
-// Sai nếu biểu thức bắt buộc return type Object ở điểm gọi.
+// Wrong if the expression forces return type Object at the call site.
 Object wrong = (Object) hello.invokeExact(greeter, 2);
 ```
 
-Cách nhận vào `Object` mà vẫn đúng kiểu gốc:
+How to receive it into an `Object` while preserving the original call-site type:
 
 ```java
 Object okAsObject = (Object) (String) hello.invokeExact(greeter, 2);
 ```
 
-Hoặc chủ động tạo adapter bằng `asType(...)` như phần 3. Dùng `invoke(...)` cũng có thể áp dụng các chuyển đổi hợp lệ theo quy tắc MethodHandle. Không nên nghĩ rằng `MethodHandle` sẽ tự động đổi mọi kiểu đầu vào như `Method.invoke(Object,Object...)`.
+Or explicitly build an adapter with `asType(...)` as in section 3. Using `invoke(...)` can also apply valid conversions under MethodHandle rules. Do not assume `MethodHandle` automatically converts arbitrary input types the way `Method.invoke(Object,Object...)` does.
 
-## 8. Ngoại lệ: thất bại khi tra cứu khác với thất bại khi gọi
+## 8. Exceptions: Lookup Failures vs. Invocation Failures
 
-| Thời điểm | Lỗi | Giải thích |
+| Timing | Exception / Result | Explanation |
 |---|---|---|
-| Tìm metadata | `NoSuchMethodException` | Không có phương thức/constructor với tên và kiểu tham số phù hợp |
-| `unreflect(...)` / `unreflectConstructor(...)` | `IllegalAccessException` | Lookup hoặc trạng thái access override không cho phép truy cập member |
-| `privateLookupIn(...)` | `IllegalAccessException` | Không thỏa điều kiện truy cập sâu, trong đó có ranh giới module |
-| `trySetAccessible()` | `false` | Không thể bật bỏ qua kiểm tra truy cập theo điều kiện hiện tại |
-| `setAccessible(true)` | `InaccessibleObjectException` | Bật access override bị từ chối |
-| `invokeExact(...)` | `WrongMethodTypeException` | Chữ ký tại điểm gọi không khớp kiểu handle |
-| `invoke(...)` / adapter | `WrongMethodTypeException`, `ClassCastException` hoặc lỗi chuyển kiểu phù hợp | Kiểu yêu cầu không chuyển được hoặc giá trị thực tế không hợp lệ |
-| Khi chạy mã đích | Ngoại lệ do method/constructor ném | MethodHandle thường truyền ngoại lệ gốc trực tiếp |
+| Finding metadata | `NoSuchMethodException` | No method/constructor with matching name and parameter types |
+| `unreflect(...)` / `unreflectConstructor(...)` | `IllegalAccessException` | Lookup or access-override state does not allow accessing the member |
+| `privateLookupIn(...)` | `IllegalAccessException` | Deep access conditions—including module boundaries—are not satisfied |
+| `trySetAccessible()` | `false` | Unable to enable access-check suppression under current conditions |
+| `setAccessible(true)` | `InaccessibleObjectException` | Enabling access override was denied |
+| `invokeExact(...)` | `WrongMethodTypeException` | Call-site signature does not match the handle's type |
+| `invoke(...)` / adapter | `WrongMethodTypeException`, `ClassCastException`, or appropriate conversion error | Requested type cannot be converted or actual runtime value is invalid |
+| Running target code | Exception thrown by method/constructor | MethodHandle typically propagates the original exception directly |
 
-Phân biệt cách xử lý ngoại lệ do mã đích ném:
+Distinguishing how target-thrown exceptions are handled:
 
 ```java
 public static class Task {
@@ -449,33 +449,33 @@ public static class Task {
 }
 ```
 
-Với reflection, `Method.invoke(...)` **bọc** ngoại lệ của target trong `InvocationTargetException`. Với `MethodHandle.invokeExact(...)`, ngoại lệ `IllegalStateException` do target ném thường được truyền trực tiếp:
+With reflection, `Method.invoke(...)` **wraps** the target's exception in `InvocationTargetException`. With `MethodHandle.invokeExact(...)`, the `IllegalStateException` thrown by the target is typically propagated directly:
 
 ```java
 Method m = Task.class.getMethod("execute");
 MethodHandle mh = MethodHandles.lookup().unreflect(m);
 
 try {
-    mh.invokeExact(new Task()); // handle có kiểu (Task)void
+    mh.invokeExact(new Task()); // handle has type (Task)void
 } catch (IllegalStateException expected) {
     System.out.println(expected.getMessage()); // failed
 }
 ```
 
-Ví dụ đặt trong ngữ cảnh xử lý `Throwable` phù hợp và class `Task` truy cập được. Khác biệt này quan trọng khi chuyển framework từ `Method.invoke(...)` sang MethodHandle: hãy kiểm tra lại nhánh phân loại và bọc ngoại lệ cho tương thích với API ứng dụng.
+This snippet is placed in an appropriate `Throwable`-handling context with an accessible `Task` class. This difference matters when migrating a framework from `Method.invoke(...)` to MethodHandles: review exception classification and wrapping branches to stay compatible with application APIs.
 
-## 9. Cache handle và adapter mà không phá vỡ hợp đồng quyền
+## 9. Caching Handles and Adapters Without Breaking the Permission Contract
 
-Sau khi chuyển một `Method` hoặc `Constructor` thành handle hợp lệ, framework thường cache handle theo mapping để dùng nhiều lần. Một quy trình hợp lý:
+After converting a `Method` or `Constructor` into a valid handle, frameworks often cache the handle in a mapping for reuse. A sound workflow:
 
-1. Khám phá metadata theo tên, chữ ký hoặc annotation.
-2. Xác định cơ chế truy cập: member public, lookup đủ quyền, hoặc access override được cấp hợp lệ.
-3. Tạo `MethodHandle` bằng `unreflect` / `unreflectConstructor`.
-4. Nếu cần kiểu tổng quát cho framework, tạo `asType(...)` một lần và lưu cùng mapping.
-5. Kiểm tra `handle.type()` và các nhánh lỗi trước khi triển khai.
-6. Gọi lại handle trong hot path, thay vì lặp metadata lookup và adapter setup mỗi request.
+1. Discover metadata by name, signature, or annotation.
+2. Determine the access mechanism: public member, sufficiently privileged lookup, or validly granted access override.
+3. Create the `MethodHandle` via `unreflect` / `unreflectConstructor`.
+4. If the framework needs a generic type, create `asType(...)` once and store it in the same mapping.
+5. Verify `handle.type()` and error branches before deploying.
+6. Reuse the handle on the hot path instead of repeating metadata lookup and adapter setup per request.
 
-Ví dụ một lớp giữ handle public:
+Example of a class holding a public handle:
 
 ```java
 import java.lang.invoke.MethodHandle;
@@ -491,46 +491,46 @@ public final class Invoker {
     }
 
     public Object invoke(Object service, String input) throws Throwable {
-        // invoke(...) cho phép chuyển receiver kiểu Object sang
-        // lớp khai báo khi tương thích runtime.
+        // invoke(...) allows converting an Object receiver to
+        // the declaring class when compatible at runtime.
         return call.invoke(service, input);
     }
 }
 ```
 
-Ví dụ yêu cầu `serviceType` là kiểu public có `run(String)` public và truy cập được từ `publicLookup()`; không phải lớp/package nào cũng thỏa điều kiện đó. Trường hợp `invoke(...)` có target trả kiểu `void` cần định nghĩa chính sách xử lý kết quả ở API framework, thay vì tùy ý coi mọi method đều trả object.
+This example requires `serviceType` to be a public type with a `public` `run(String)` method accessible from `publicLookup()`; not every class or package meets those conditions. When `invoke(...)` targets a `void`-returning method, the framework API must define a policy for handling the result rather than assuming every method returns an object.
 
-Về mặt quyền, handle đã được tạo thành công thể hiện một **năng lực có thể gọi**. Không nên công bố tràn lan handle truy cập private member cho những phần mềm không đáng tin; việc giữ `MethodHandle` là một phần của thiết kế ranh giới tin cậy.
+With respect to privileges, a successfully created handle represents an **invocable capability**. Do not expose handles accessing private members freely to untrusted software; safeguarding `MethodHandle` instances is part of trust-boundary design.
 
-Về hiệu năng, JEP 416 không bảo đảm `MethodHandle` luôn nhanh hơn Reflection trên mọi JDK và mọi tình huống. Nếu cần so sánh, hãy tách chi phí tìm metadata, quyền truy cập, tạo adapter và thực thi đích; dùng benchmark phù hợp trên JDK đang chạy. Tránh kết luận theo thời gian một lần gọi riêng lẻ.
+Regarding performance, JEP 416 does not guarantee that `MethodHandle` is always faster than Reflection on every JDK and in every scenario. When comparing, separate the costs of metadata lookup, access checks, adapter creation, and target execution, and run proper benchmarks on the target JDK. Avoid drawing conclusions from a single isolated call's timing.
 
-## 10. Bài kiểm chứng hợp đồng
+## 10. Contract Verification Cases
 
-Kiểm tra ít nhất các ca sau:
+Verify at least the following cases:
 
-| Ca kiểm tra | Hành động | Kết quả cần quan sát |
+| Test Case | Action | Expected Result |
 |---|---|---|
-| Instance method public | `unreflect(Greeter.hello(int))` | `handle.type()` bằng `(Greeter,int)String` |
-| Static method public | `unreflect(Greeter.twice(int))` | `handle.type()` bằng `(int)int`, không có receiver |
-| Constructor public | `unreflectConstructor(Greeter(String))` | `handle.type()` bằng `(String)Greeter` |
-| Lời gọi chính xác | `hello.invokeExact(greeter, 2)` với cast trả `String` | Trả chuỗi mong đợi |
-| Adapter tổng quát | `hello.asType((Object,Object)Object)` | Truyền `Object` hợp lệ được chuyển đổi đúng |
-| Metadata private | `getDeclaredMethod(...)` | Vẫn trả `Method` nếu member có thật |
-| Lookup thiếu quyền | `unreflect(privateMethod)` khi chưa có access override | `IllegalAccessException` |
-| Access override hợp lệ | `trySetAccessible()` rồi `unreflect(...)` | Có thể tạo handle trong môi trường được phép |
-| Module không mở | Thử deep reflection vào private member thuộc module khác không `opens` | Không thể tự cấp quyền qua reflection |
-| Kiểu điểm gọi sai | `invokeExact(...)` với return type không khớp | `WrongMethodTypeException` |
-| Target ném lỗi | Gọi method handle có target ném `IllegalStateException` | Ngoại lệ gốc truyền tới caller |
+| Public instance method | `unreflect(Greeter.hello(int))` | `handle.type()` equals `(Greeter,int)String` |
+| Public static method | `unreflect(Greeter.twice(int))` | `handle.type()` equals `(int)int`, no receiver |
+| Public constructor | `unreflectConstructor(Greeter(String))` | `handle.type()` equals `(String)Greeter` |
+| Exact invocation | `hello.invokeExact(greeter, 2)` with `String` return cast | Returns expected string |
+| Generic adapter | `hello.asType((Object,Object)Object)` | Valid `Object` inputs are converted properly |
+| Private metadata | `getDeclaredMethod(...)` | Still returns `Method` if the member exists |
+| Under-privileged lookup | `unreflect(privateMethod)` without access override | `IllegalAccessException` |
+| Valid access override | `trySetAccessible()` then `unreflect(...)` | Can create handle in permitted environments |
+| Unopened module | Attempt deep reflection into private member of another module without `opens` | Cannot self-grant privilege via reflection |
+| Wrong call-site type | `invokeExact(...)` with mismatched return type | `WrongMethodTypeException` |
+| Target throws error | Invoke handle whose target throws `IllegalStateException` | Original exception propagates to caller |
 
-Khi kiểm thử named modules, ghi rõ tên module caller/target, package có `exports` hoặc `opens`, lookup dùng loại nào và trạng thái access override của metadata. Kết quả ở classpath không phải bằng chứng cho mọi cấu hình JPMS.
+When testing named modules, document the caller/target module names, whether packages have `exports` or `opens`, which lookup is used, and the metadata's access-override state. Classpath results are not proof for all JPMS configurations.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `getDeclaredMethod("secret")` có thể thành công nhưng `lookup.unreflect(method)` vẫn ném `IllegalAccessException`?
-2. Kiểu `MethodHandle` tạo từ instance method khác gì với kiểu của static method? Receiver nằm ở đâu?
-3. Vì sao `unreflectConstructor(constructor)` trả handle có return type là lớp được tạo dù bản thân constructor không khai báo giá trị trả về?
-4. `trySetAccessible()` và `privateLookupIn(...)` giải quyết vấn đề quyền ra sao, và named module có thể ngăn hai cơ chế này bằng cách nào?
-5. Khi chuyển từ `Method.invoke(...)` sang `MethodHandle.invokeExact(...)`, các loại ngoại lệ của target thay đổi thế nào?
-6. Khi nào nên cache `MethodHandle` và adapter thay vì tạo lại ở mỗi request?
+1. Why can `getDeclaredMethod("secret")` succeed while `lookup.unreflect(method)` still throws `IllegalAccessException`?
+2. How does a `MethodHandle` type created from an instance method differ from that of a static method? Where does the receiver sit?
+3. Why does `unreflectConstructor(constructor)` return a handle whose return type is the created class even though constructors declare no return type?
+4. How do `trySetAccessible()` and `privateLookupIn(...)` address permission issues, and how can named modules block both mechanisms?
+5. When migrating from `Method.invoke(...)` to `MethodHandle.invokeExact(...)`, how do exceptions thrown by the target change?
+6. When should you cache a `MethodHandle` and adapter instead of recreating them on every request?
 
-**Ghi nhớ:** `Lookup.unreflect(Method)` và `Lookup.unreflectConstructor(Constructor)` giúp chuyển metadata Reflection thành `MethodHandle` có kiểu gọi rõ ràng. **Việc tìm được metadata không tự cấp quyền truy cập.** Hãy xác nhận quyền của `Lookup` hoặc access override hợp lệ, kiểm tra `handle.type()`, rồi mới gọi hoặc tạo adapter. Đây là hợp đồng cần duy trì khi dùng JDK hiện đại.
+**Key Takeaways:** `Lookup.unreflect(Method)` and `Lookup.unreflectConstructor(Constructor)` convert Reflection metadata into strongly typed `MethodHandle` instances. **Finding metadata does not automatically grant access privileges.** Verify `Lookup` privileges or valid access override, check `handle.type()`, and only then invoke or build adapters. This is the contract to maintain on modern JDKs.

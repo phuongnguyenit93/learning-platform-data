@@ -1,60 +1,60 @@
-# getLocalHost() và getLoopbackAddress(): phân biệt cấu hình hostname với địa chỉ loopback
+# getLocalHost() and getLoopbackAddress(): Distinguishing Hostname Configuration from Loopback Addresses
 
-> **Chương:** Hợp đồng `InetAddress` — **mô-đun:** `JAVA_VERSION_JAVA18`. Bài học phân biệt địa chỉ mà JVM tìm được cho hostname của máy với địa chỉ loopback luôn trỏ về chính máy cục bộ. Hai API này vẫn được hỗ trợ trên JDK hiện đại; phần liên hệ resolver provider sử dụng SPI có từ Java 18.
+> **Chapter:** `InetAddress` Contracts — **Module:** `JAVA_VERSION_JAVA18`. This lesson distinguishes the address the JVM resolves for the machine's hostname from the loopback address that always points back to the local machine itself. Both APIs remain supported on modern JDKs; the resolver provider connection uses the SPI introduced in Java 18.
 
-`InetAddress.getLocalHost()` và `InetAddress.getLoopbackAddress()` đều trả về một `InetAddress`, nhưng chúng trả lời hai câu hỏi khác nhau:
+`InetAddress.getLocalHost()` and `InetAddress.getLoopbackAddress()` both return an `InetAddress`, yet they answer two different questions:
 
-- **`getLocalHost()`:** hostname hệ thống của máy này phân giải thành địa chỉ IP nào?
-- **`getLoopbackAddress()`:** địa chỉ loopback nào có thể dùng để nói chuyện với chính máy này?
+- **`getLocalHost()`:** Which IP address does this machine's system hostname resolve to?
+- **`getLoopbackAddress()`:** Which loopback address can be used to talk to this same machine?
 
-Nếu dùng nhầm, ứng dụng có thể bind server vào loopback trong khi mong muốn nhận kết nối từ máy khác, hoặc dùng địa chỉ của hostname hệ thống như thể đó là địa chỉ mạng duy nhất của máy.
+If misused, an application may bind a server to loopback when it intended to accept connections from other machines, or treat the address of the system hostname as if it were the machine's sole network address.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `getLocalHost()` lấy hostname hệ thống rồi phân giải thành địa chỉ.
-2. Phân biệt hostname hệ thống, `localhost`, loopback và địa chỉ của từng network interface.
-3. Dùng `getLoopbackAddress()` khi ứng dụng chỉ cần giao tiếp nội bộ trên cùng máy.
-4. Dùng `NetworkInterface` để liệt kê địa chỉ IPv4/IPv6 thực sự gắn với interface.
-5. Hiểu cache, resolver provider và lý do `getLocalHost()` có thể trả kết quả khác giữa máy host, VM và container.
-6. Chọn đúng địa chỉ khi bind server: loopback, một interface cụ thể hoặc wildcard.
+1. Explain that `getLocalHost()` retrieves the system hostname and resolves it to an address.
+2. Distinguish system hostname, `localhost`, loopback, and individual network interface addresses.
+3. Use `getLoopbackAddress()` when an application only needs internal communication on the same machine.
+4. Use `NetworkInterface` to enumerate IPv4/IPv6 addresses actually assigned to interfaces.
+5. Understand caching, resolver providers, and why `getLocalHost()` can return different results across hosts, VMs, and containers.
+6. Choose the right address when binding a server: loopback, a specific interface, or wildcard.
 
-## 2. Hợp đồng hai API
+## 2. Contract of the Two APIs
 
-| API | Hợp đồng | Có cần hostname lookup? | Kết quả |
+| API | Contract | Needs hostname lookup? | Result |
 |---|---|---|---|
-| `InetAddress.getLocalHost()` | Lấy tên host từ cấu hình hệ thống, rồi phân giải tên đó thành `InetAddress` | Có thể cần; kết quả phân giải có thể được cache trong thời gian ngắn | Một địa chỉ của local host |
-| `InetAddress.getLoopbackAddress()` | Trả về địa chỉ loopback | Không cần phân giải hostname `localhost` | Một địa chỉ loopback IPv4 hoặc IPv6 |
+| `InetAddress.getLocalHost()` | Gets the hostname from system configuration, then resolves that name to an `InetAddress` | May require it; resolution result may be cached briefly | One address of the local host |
+| `InetAddress.getLoopbackAddress()` | Returns a loopback address | Does not need to resolve hostname `localhost` | An IPv4 or IPv6 loopback address |
 
-`getLocalHost()` ném `UnknownHostException` nếu tên host của hệ thống không phân giải được thành địa chỉ. Đừng giả định phương thức luôn tự chuyển sang loopback khi cấu hình hostname sai.
+`getLocalHost()` throws `UnknownHostException` if the system's hostname cannot be resolved to an address. Do not assume the method always falls back to loopback when hostname configuration is broken.
 
-`getLoopbackAddress()` trả địa chỉ thuộc loopback: thường là `127.0.0.1` (IPv4) hoặc `::1` (IPv6). Đây là địa chỉ của interface loopback, không phải địa chỉ IP của card mạng Ethernet/Wi-Fi.
+`getLoopbackAddress()` returns an address belonging to loopback: typically `127.0.0.1` (IPv4) or `::1` (IPv6). This is the address of the loopback interface, not the IP address of an Ethernet/Wi-Fi card.
 
-## 3. `getLocalHost()`: hostname hệ thống được phân giải
+## 3. `getLocalHost()`: Resolved System Hostname
 
-### 3.1. Đường đi của lời gọi
+### 3.1. Call Path
 
-Về mặt hợp đồng, `getLocalHost()` thực hiện hai việc:
+By contract, `getLocalHost()` does two things:
 
-1. Lấy hostname của máy từ cấu hình hệ thống.
-2. Dùng cơ chế resolver của JVM để phân giải hostname đó thành địa chỉ IP.
+1. Retrieves the machine's hostname from system configuration.
+2. Uses the JVM's resolver mechanism to resolve that hostname into an IP address.
 
 ```mermaid
 flowchart TD
-    A["InetAddress.getLocalHost()"] --> B["Đọc hostname từ cấu hình hệ thống"]
-    B --> C["Resolver của JVM"]
+    A["InetAddress.getLocalHost()"] --> B["Read hostname from system configuration"]
+    B --> C["JVM's resolver"]
     C --> D["hosts / DNS / naming service / provider"]
-    D --> E["Một InetAddress"]
-    D --> F["UnknownHostException nếu không phân giải được"]
-    E --> G["Kết quả có thể được cache ngắn hạn"]
+    D --> E["One InetAddress"]
+    D --> F["UnknownHostException if unresolvable"]
+    E --> G["Result may be cached short-term"]
 ```
 
-Vì vậy, kết quả phụ thuộc cấu hình tên máy của môi trường chạy. Tên hệ thống có thể được ánh xạ trong tệp `hosts`, DNS nội bộ hoặc resolver tùy biến; không có cam kết rằng nó luôn là địa chỉ public, địa chỉ interface đang gửi request hoặc địa chỉ mà máy khác có thể truy cập.
+Therefore, the result depends on the runtime environment's machine-name configuration. The system name may be mapped in the `hosts` file, internal DNS, or a custom resolver; there is no guarantee that it is always a public address, the address of the interface sending outbound requests, or an address reachable by other machines.
 
-### 3.2. Ví dụ quan sát địa chỉ local host
+### 3.2. Example Observing the Local Host Address
 
-Tạo `LocalHostExample.java`:
+Create `LocalHostExample.java`:
 
 ```java
 import java.net.InetAddress;
@@ -74,43 +74,43 @@ public class LocalHostExample {
             System.out.println("Loopback:  " + local.isLoopbackAddress());
         } catch (UnknownHostException e) {
             System.err.println(
-                    "Không phân giải được hostname của máy: " + e.getMessage());
+                    "Could not resolve machine hostname: " + e.getMessage());
         }
     }
 }
 ```
 
-Chạy trên JDK 18 trở lên:
+Run on JDK 18 or later:
 
 ```text
 java LocalHostExample.java
 ```
 
-Không có một output cố định cho mọi máy. Kết quả có thể khác khi chạy trên laptop, máy chủ, VM, container hoặc khi thay đổi VPN và cấu hình hosts/DNS.
+There is no fixed output across all machines. Results can vary across laptops, servers, VMs, containers, or when VPN and hosts/DNS configuration change.
 
-### 3.3. Những điều `getLocalHost()` không đảm bảo
+### 3.3. What `getLocalHost()` Does Not Guarantee
 
-- Không liệt kê tất cả địa chỉ của tất cả network interface.
-- Không đảm bảo trả địa chỉ public có thể quảng bá cho client bên ngoài.
-- Không đảm bảo trả địa chỉ mà socket outbound sẽ dùng khi kết nối tới một đích cụ thể.
-- Không đảm bảo địa chỉ là IPv4 hay IPv6.
-- Không kiểm tra dịch vụ đang lắng nghe trên địa chỉ đó.
-- Không kiểm tra firewall, route, cổng TCP hoặc TLS.
+- Does not list all addresses of all network interfaces.
+- Does not guarantee returning a public address that can be advertised to external clients.
+- Does not guarantee returning the address an outbound socket will use when connecting to a specific destination.
+- Does not guarantee whether the address is IPv4 or IPv6.
+- Does not check whether a service is listening on that address.
+- Does not check firewalls, routes, TCP ports, or TLS.
 
-Một máy nhiều card mạng (multi-homed host) có thể có nhiều địa chỉ. `getLocalHost()` chỉ trả một `InetAddress`; nếu cần danh sách địa chỉ interface, dùng `NetworkInterface.getNetworkInterfaces()`.
+A multi-homed host with multiple network interfaces can have many addresses. `getLocalHost()` returns only one `InetAddress`; if you need a list of interface addresses, use `NetworkInterface.getNetworkInterfaces()`.
 
-## 4. `getLoopbackAddress()`: địa chỉ dành cho giao tiếp trên cùng máy
+## 4. `getLoopbackAddress()`: Address for Same-Machine Communication
 
-Loopback là đường mạng quay trở lại chính network stack của máy hiện tại. Hai dạng thường gặp:
+Loopback is the network path that loops back to the current machine's own network stack. Two common forms:
 
-| Họ | Địa chỉ loopback | Ý nghĩa |
+| Family | Loopback address | Meaning |
 |---|---|---|
-| IPv4 | `127.0.0.1` (thuộc toàn dải `127.0.0.0/8`) | Kết nối quay về máy cục bộ qua IPv4 |
-| IPv6 | `::1` | Kết nối quay về máy cục bộ qua IPv6 |
+| IPv4 | `127.0.0.1` (within the `127.0.0.0/8` range) | Connection returning to the local machine over IPv4 |
+| IPv6 | `::1` | Connection returning to the local machine over IPv6 |
 
-`getLoopbackAddress()` trả một địa chỉ loopback mà JVM chọn. Họ địa chỉ cụ thể có thể khác theo môi trường và cấu hình; đừng viết test yêu cầu luôn là `127.0.0.1`.
+`getLoopbackAddress()` returns a loopback address chosen by the JVM. The specific address family can vary by environment and configuration; do not write tests expecting it to always be `127.0.0.1`.
 
-### 4.1. Ví dụ
+### 4.1. Example
 
 ```java
 import java.net.InetAddress;
@@ -125,11 +125,11 @@ public class LoopbackExample {
 }
 ```
 
-Kết quả quan trọng cần kiểm chứng là `isLoopbackAddress()` trả `true`. Không cần gọi `InetAddress.getByName("localhost")` để lấy loopback nếu ý định của chương trình chỉ là chọn interface loopback.
+The key check to verify is that `isLoopbackAddress()` returns `true`. There is no need to call `InetAddress.getByName("localhost")` to obtain loopback if the program's intent is simply to pick the loopback interface.
 
-### 4.2. So sánh với `localhost`
+### 4.2. Comparison with `localhost`
 
-`localhost` là hostname. Khi gọi:
+`localhost` is a hostname. When calling:
 
 ```java
 InetAddress byName = InetAddress.getByName("localhost");
@@ -139,18 +139,18 @@ System.out.println(byName.getHostAddress());
 System.out.println(loopback.getHostAddress());
 ```
 
-hai kết quả thường là địa chỉ loopback, nhưng đường đi của API khác nhau:
+both results are usually loopback addresses, yet the API paths differ:
 
-- `getByName("localhost")` yêu cầu resolver phân giải hostname; kết quả chịu ảnh hưởng hosts, resolver, cache và provider.
-- `getLoopbackAddress()` trả loopback trực tiếp, không cần tra cứu hostname.
+- `getByName("localhost")` asks the resolver to resolve the hostname; results are affected by hosts, resolver, caching, and providers.
+- `getLoopbackAddress()` returns loopback directly without needing a hostname lookup.
 
-`localhost` có thể có nhiều mapping (IPv4 và IPv6), còn `getLoopbackAddress()` chỉ trả một địa chỉ. Nếu cần quan sát toàn bộ mapping của hostname, dùng `getAllByName("localhost")`.
+`localhost` may have multiple mappings (IPv4 and IPv6), whereas `getLoopbackAddress()` returns only one address. If you need to inspect all mappings for a hostname, use `getAllByName("localhost")`.
 
-## 5. Liệt kê địa chỉ trên network interface
+## 5. Enumerating Addresses on Network Interfaces
 
-Khi câu hỏi là “máy này có những địa chỉ IP nào?”, `getLocalHost()` không đủ. Dùng `NetworkInterface` để liệt kê interface và các địa chỉ gắn với từng interface.
+When the question is "which IP addresses does this machine have?", `getLocalHost()` is not enough. Use `NetworkInterface` to list interfaces and the addresses bound to each interface.
 
-Tạo `ListInterfaceAddresses.java`:
+Create `ListInterfaceAddresses.java`:
 
 ```java
 import java.net.InetAddress;
@@ -164,7 +164,7 @@ public class ListInterfaceAddresses {
                 NetworkInterface.getNetworkInterfaces();
 
         if (interfaces == null) {
-            System.out.println("Không có network interface để liệt kê.");
+            System.out.println("No network interfaces to list.");
             return;
         }
 
@@ -195,48 +195,48 @@ public class ListInterfaceAddresses {
 }
 ```
 
-Chạy:
+Run:
 
 ```text
 java ListInterfaceAddresses.java
 ```
 
-Một máy có thể có interface Ethernet, Wi-Fi, VPN, bridge/container, loopback và interface ảo. Danh sách này phản ánh trạng thái của môi trường tại thời điểm gọi; interface có thể down, địa chỉ có thể thay đổi và quyền truy cập hệ thống có thể ảnh hưởng kết quả.
+A machine can have Ethernet, Wi-Fi, VPN, bridge/container, loopback, and virtual interfaces. This list reflects the environment's state at the time of the call; interfaces can be down, addresses can change, and system permissions can affect the output.
 
-Không phải mọi địa chỉ liệt kê được đều có thể truy cập từ bên ngoài. Địa chỉ private, link-local, loopback và địa chỉ trong network namespace có phạm vi sử dụng khác nhau. Đặc biệt, địa chỉ loopback của container trỏ về chính container đó, không tự động trỏ về host.
+Not every listed address is reachable from outside. Private, link-local, loopback, and network-namespace addresses have different scopes of applicability. In particular, a container's loopback address points to that container itself, not automatically to the host.
 
-## 6. Liên hệ resolver provider từ Java 18
+## 6. Relation to the Java 18+ Resolver Provider
 
-JEP 418 bổ sung `InetAddressResolverProvider` và `InetAddressResolver` từ Java 18. `getLocalHost()` cần tên host hệ thống rồi phân giải tên đó; do đó đường phân giải hostname có thể đi qua resolver được cài cho JVM, tùy trạng thái cache và cách triển khai resolver.
+JEP 418 added `InetAddressResolverProvider` and `InetAddressResolver` in Java 18. `getLocalHost()` obtains the system hostname and then resolves that name; thus the hostname resolution path can go through the resolver installed for the JVM, depending on cache state and resolver implementation.
 
-Trong `InetAddressResolverProvider.Configuration` có phương thức:
+In `InetAddressResolverProvider.Configuration`, there are methods:
 
-- `lookupLocalHostName()` đọc hostname local từ cấu hình hệ thống.
-- `builtinResolver()` trả về resolver tích hợp của JDK để provider có thể ủy quyền.
+- `lookupLocalHostName()` reads the local hostname from system configuration.
+- `builtinResolver()` returns the JDK's built-in resolver so a provider can delegate.
 
-Hai thao tác có vai trò khác nhau:
+The two operations have different roles:
 
-| API | Mục đích | Tra cứu hostname? |
+| API | Purpose | Resolves hostname? |
 |---|---|---|
-| `Configuration.lookupLocalHostName()` | Lấy tên local từ cấu hình hệ thống khi xây dựng resolver tùy biến | Không tự phân giải tên thành IP |
-| `InetAddress.getLocalHost()` | Lấy tên local rồi phân giải thành địa chỉ | Có thể gọi resolver |
-| `InetAddress.getLoopbackAddress()` | Lấy địa chỉ loopback | Không cần resolver hostname |
+| `Configuration.lookupLocalHostName()` | Gets the local name from system configuration when building a custom resolver | Does not itself resolve the name into an IP |
+| `InetAddress.getLocalHost()` | Gets the local name and resolves it to an address | May invoke the resolver |
+| `InetAddress.getLoopbackAddress()` | Gets a loopback address | Does not need the hostname resolver |
 
-Nếu viết resolver provider, hãy dùng `Configuration.lookupLocalHostName()` khi cần biết hostname hệ thống. Tránh gọi `InetAddress.getLocalHost()` từ quá trình khởi tạo provider nếu điều đó có thể kích hoạt lại resolver đang được cài đặt và tạo vòng phụ thuộc.
+If writing a resolver provider, use `Configuration.lookupLocalHostName()` when you need to know the system hostname. Avoid calling `InetAddress.getLocalHost()` during provider initialization if doing so could re-trigger the resolver being installed and create a dependency cycle.
 
-Cache của `InetAddress` và cache ngắn hạn cho kết quả local host có thể làm cho các lần gọi liên tiếp không kích hoạt lookup mới. Không lấy số lần log trong provider làm số lần chính xác mà ứng dụng gọi `getLocalHost()`.
+`InetAddress` caching and short-term caching for the local host result can cause consecutive calls not to trigger new lookups. Do not treat log counts inside a provider as the exact number of times the application called `getLocalHost()`.
 
-## 7. Chọn địa chỉ khi bind server
+## 7. Choosing an Address When Binding a Server
 
-Chọn địa chỉ bind dựa trên **ai được phép kết nối tới server**:
+Choose the bind address based on **who is allowed to connect to the server**:
 
-| Ý định | Cách bind | Kết quả mong muốn |
+| Intent | How to bind | Desired outcome |
 |---|---|---|
-| Chỉ cho tiến trình trên cùng máy truy cập | Bind vào `InetAddress.getLoopbackAddress()` | Chỉ truy cập qua loopback của máy/namespace hiện tại |
-| Chỉ nhận kết nối qua một interface cụ thể | Bind vào địa chỉ IP đã chọn từ `NetworkInterface` | Giới hạn vào địa chỉ interface đó |
-| Nhận kết nối qua các interface phù hợp | Bind wildcard bằng `new InetSocketAddress(port)` | Bind vào địa chỉ wildcard; hành vi dual-stack phụ thuộc nền tảng/cấu hình socket |
+| Allow only processes on the same machine to connect | Bind to `InetAddress.getLoopbackAddress()` | Accessible only via loopback of the current machine/namespace |
+| Accept connections only via one specific interface | Bind to an IP address selected from `NetworkInterface` | Restricted to that interface's address |
+| Accept connections across appropriate interfaces | Wildcard bind using `new InetSocketAddress(port)` | Binds to wildcard address; dual-stack behavior depends on platform/socket config |
 
-Ví dụ bind local-only:
+Local-only bind example:
 
 ```java
 import java.net.InetAddress;
@@ -262,54 +262,54 @@ public class LocalOnlyServer {
 }
 ```
 
-Bind vào loopback có nghĩa là client từ máy khác không thể kết nối trực tiếp tới socket đó qua interface mạng thông thường. Đây thường là lựa chọn đúng cho dịch vụ chỉ dành cho local development hoặc local agent.
+Binding to loopback means clients on other machines cannot connect directly to that socket over normal network interfaces. This is usually the right choice for services meant only for local development or a local agent.
 
-Nếu dùng `getLocalHost()` để bind, socket có thể chỉ lắng nghe trên một địa chỉ được phân giải từ hostname hệ thống. Nó không tự động lắng nghe trên tất cả địa chỉ của máy. Nếu cần wildcard, dùng `new InetSocketAddress(port)`; nếu cần một interface cụ thể, chọn địa chỉ của interface đó.
+If you use `getLocalHost()` to bind, the socket may listen on only one address resolved from the system hostname. It does not automatically listen on all addresses of the machine. If wildcard is needed, use `new InetSocketAddress(port)`; if a specific interface is needed, choose an address from that interface.
 
-Wildcard bind và dual-stack có chi tiết phụ thuộc hệ điều hành/socket configuration. Kiểm tra thực tế bằng `ServerSocket.getLocalSocketAddress()` và thử kết nối từ các họ địa chỉ mà ứng dụng cần hỗ trợ.
+Wildcard binding and dual-stack behavior have OS/socket-configuration-dependent details. Verify empirically using `ServerSocket.getLocalSocketAddress()` and test connecting from the address families your application must support.
 
-## 8. Những tình huống dễ gây nhầm
+## 8. Commonly Misunderstood Scenarios
 
-| Hiện tượng | Cách hiểu đúng |
+| Symptom | Proper understanding |
 |---|---|
-| `getLocalHost()` trả `127.0.1.1` hoặc loopback trên một Linux host | Hostname hệ thống có thể được ánh xạ vào loopback trong cấu hình hosts; đây không nhất thiết là lỗi API. |
-| `getLocalHost()` trả IP khác IP public | Resolver trả địa chỉ theo cấu hình local; IP public/NAT có thể không được gán trực tiếp lên interface. |
-| `getLocalHost()` ném `UnknownHostException` | Tên host hệ thống không phân giải được; kiểm tra hostname, hosts, DNS/VPN và resolver. |
-| `getLoopbackAddress()` trả IPv6 | JVM chọn loopback IPv6; ứng dụng không nên giả định luôn là IPv4. |
-| `localhost` và `getLoopbackAddress()` khác họ địa chỉ | `localhost` được resolver phân giải, còn API loopback trả một địa chỉ trực tiếp; hai đường đi có thể khác. |
-| Container trả hostname hoặc IP khác host | Container có hostname, interfaces và network namespace riêng; địa chỉ local trong container không nhất thiết là địa chỉ host. |
-| Bind vào địa chỉ từ `getLocalHost()` nhưng client ngoài không truy cập được | Địa chỉ có thể chỉ thuộc một interface nội bộ, private hoặc loopback; kiểm tra bind address, route, firewall và NAT. |
+| `getLocalHost()` returns `127.0.1.1` or loopback on a Linux host | The system hostname may be mapped to loopback in hosts configuration; this is not necessarily an API bug. |
+| `getLocalHost()` returns an IP different from the public IP | The resolver returns an address per local configuration; public/NAT IPs might not be assigned directly to an interface. |
+| `getLocalHost()` throws `UnknownHostException` | The system hostname cannot be resolved; check hostname, hosts, DNS/VPN, and resolver. |
+| `getLoopbackAddress()` returns IPv6 | The JVM picked IPv6 loopback; applications should not assume it is always IPv4. |
+| `localhost` and `getLoopbackAddress()` have different address families | `localhost` is resolved by the resolver, while the loopback API returns one address directly; the two paths can differ. |
+| A container returns a different hostname or IP than the host | A container has its own hostname, interfaces, and network namespace; local addresses in the container are not necessarily host addresses. |
+| Bound to `getLocalHost()` address, but external clients cannot reach it | The address may belong only to an internal, private, or loopback interface; check bind address, routes, firewall, and NAT. |
 
-## 9. Checklist chẩn đoán ngắn
+## 9. Short Diagnostic Checklist
 
-Khi ứng dụng báo “không tìm được địa chỉ máy local” hoặc “server chỉ truy cập được từ máy chạy”:
+When an application reports "cannot find local machine address" or "server is only reachable from the local machine":
 
-1. In `getLocalHost().getHostName()` và `getHostAddress()`, xử lý `UnknownHostException`.
-2. In `getLoopbackAddress().getHostAddress()` và xác nhận `isLoopbackAddress()` là `true`.
-3. Liệt kê `NetworkInterface`, kiểm tra tên, trạng thái up và các địa chỉ IPv4/IPv6.
-4. Đối chiếu hostname hệ thống với hosts/DNS/VPN/container configuration.
-5. Kiểm tra địa chỉ bind: loopback, interface cụ thể hay wildcard.
-6. Kiểm tra cổng đang lắng nghe và đường kết nối từ đúng vị trí client.
+1. Print `getLocalHost().getHostName()` and `getHostAddress()`, handling `UnknownHostException`.
+2. Print `getLoopbackAddress().getHostAddress()` and confirm `isLoopbackAddress()` is `true`.
+3. Enumerate `NetworkInterface`, checking name, up status, and IPv4/IPv6 addresses.
+4. Cross-check the system hostname with hosts/DNS/VPN/container configuration.
+5. Check the bind address: loopback, specific interface, or wildcard.
+6. Check the listening port and connectivity path from the actual client location.
 
-Đừng dùng `InetAddress.isReachable()` như phép thử thay thế cho việc mở TCP tới cổng ứng dụng. Khả năng reachability ở tầng mạng và khả năng kết nối tới một socket cụ thể là hai việc khác nhau.
+Do not use `InetAddress.isReachable()` as a substitute check for opening TCP to the application port. Network-layer reachability and ability to connect to a specific socket are two different things.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-1. `getLocalHost()` lấy dữ liệu từ đâu và vì sao nó có thể cần resolver?
-2. `getLoopbackAddress()` khác `getByName("localhost")` ở điểm nào?
-3. Vì sao `getLocalHost()` không phải cách liệt kê tất cả IP của máy?
-4. Một ứng dụng chỉ cần nhận request từ chính máy chạy nó. Nên bind vào địa chỉ nào?
-5. Một ứng dụng cần nhận request qua mọi interface. Vì sao bind vào kết quả `getLocalHost()` có thể không đáp ứng yêu cầu?
-6. Vì sao hostname và địa chỉ local trong container có thể khác host vật lý?
-7. `InetAddressResolverProvider.Configuration.lookupLocalHostName()` hữu ích thế nào khi viết resolver provider Java 18+?
-8. Nếu `getLocalHost()` ném `UnknownHostException`, cần kiểm tra những cấu hình nào trước?
+1. Where does `getLocalHost()` obtain its input and why might it need the resolver?
+2. How does `getLoopbackAddress()` differ from `getByName("localhost")`?
+3. Why is `getLocalHost()` not a way to list all IPs of a machine?
+4. An application only needs to accept requests from the same machine running it. Which address should it bind to?
+5. An application needs to accept requests across all interfaces. Why might binding to the result of `getLocalHost()` fail to meet this requirement?
+6. Why might the hostname and local address inside a container differ from the physical host?
+7. How is `InetAddressResolverProvider.Configuration.lookupLocalHostName()` useful when writing a Java 18+ resolver provider?
+8. If `getLocalHost()` throws `UnknownHostException`, which configurations should you inspect first?
 
-**Tiêu chí hoàn thành:** Bạn có thể giải thích hostname hệ thống được phân giải thành một địa chỉ như thế nào, phân biệt loopback với địa chỉ interface, liệt kê được địa chỉ máy bằng `NetworkInterface` và chọn bind address phù hợp với phạm vi client.
+**Completion criteria:** You can explain how the system hostname is resolved into an address, distinguish loopback from interface addresses, list machine addresses with `NetworkInterface`, and pick a bind address matching the intended client scope.
 
-## 11. Tài liệu chuẩn
+## 11. Authoritative References
 
-- [InetAddress — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): hợp đồng `getLocalHost()`, `getLoopbackAddress()` và `isLoopbackAddress()`.
-- [InetAddress — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/InetAddress.html): đối chiếu các API có trong baseline Java 18.
-- [NetworkInterface — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/NetworkInterface.html): liệt kê interface và địa chỉ được gắn.
-- [InetAddressResolverProvider.Configuration — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): `lookupLocalHostName()` và `builtinResolver()`, có từ Java 18.
-- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): resolver provider được bổ sung từ Java 18.
+- [InetAddress — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): contracts for `getLocalHost()`, `getLoopbackAddress()`, and `isLoopbackAddress()`.
+- [InetAddress — Java SE 18 API](https://docs.oracle.com/en/java/javase/18/docs/api/java.base/java/net/InetAddress.html): verify APIs available in the Java 18 baseline.
+- [NetworkInterface — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/NetworkInterface.html): enumerating interfaces and bound addresses.
+- [InetAddressResolverProvider.Configuration — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/spi/InetAddressResolverProvider.Configuration.html): `lookupLocalHostName()` and `builtinResolver()`, available since Java 18.
+- [JEP 418 — Internet-Address Resolution SPI](https://openjdk.org/jeps/418): resolver provider added in Java 18.

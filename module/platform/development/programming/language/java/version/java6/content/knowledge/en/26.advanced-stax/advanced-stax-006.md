@@ -1,18 +1,18 @@
-# StAXSource, StAXResult và tích hợp JAXP
+# StAXSource, StAXResult, and JAXP Integration
 
-## 1. Bài toán tích hợp giữa hai thế giới xử lý XML
+## 1. The Integration Problem Between Two XML Processing Worlds
 
-StAX (*Streaming API for XML*) là API **pull parsing**: chương trình Java chủ động gọi `next()` hoặc `nextEvent()` để lấy từng sự kiện XML. Trong khi đó, các phần khác của JAXP (*Java API for XML Processing*) nhận hai abstraction chung:
+StAX (*Streaming API for XML*) is a **pull-parsing** API: the Java program actively calls `next()` or `nextEvent()` to fetch each XML event. Meanwhile, other parts of JAXP (*Java API for XML Processing*) accept two common abstractions:
 
-- `javax.xml.transform.Source`: nguồn XML dùng cho transformation hoặc validation.
-- `javax.xml.transform.Result`: nơi nhận kết quả XML đã xử lý.
+- `javax.xml.transform.Source`: an XML input source for transformation or validation.
+- `javax.xml.transform.Result`: a destination receiving processed XML output.
 
-Khi một ứng dụng đã đọc XML bằng StAX, không cần chuyển toàn bộ input thành `String` hay dựng cây DOM chỉ để gọi JAXP. Java có hai adapter:
+When an application already reads XML with StAX, there is no need to convert the entire input into a `String` or build a DOM tree just to invoke JAXP. Java provides two adapters:
 
-- **`StAXSource`** bọc `XMLStreamReader` hoặc `XMLEventReader` để cung cấp một `Source` cho `Transformer` và `Validator`.
-- **`StAXResult`** bọc `XMLStreamWriter` hoặc `XMLEventWriter` để cung cấp một `Result` cho `Transformer` và các APIs tương thích.
+- **`StAXSource`** wraps an `XMLStreamReader` or `XMLEventReader` to supply a `Source` to `Transformer` and `Validator`.
+- **`StAXResult`** wraps an `XMLStreamWriter` or `XMLEventWriter` to supply a `Result` to `Transformer` and compatible APIs.
 
-Hai lớp nằm ở **`javax.xml.transform.stax`**, thuộc **module `java.xml`**, có từ **Java 6 (Since: 1.6)** và **vẫn được hỗ trợ trong Java SE 26**.
+Both classes reside in **`javax.xml.transform.stax`**, inside the **`java.xml` module**, since **Java 6 (Since: 1.6)** and **remain supported in Java SE 26**.
 
 ~~~text
 XML input bytes/Reader
@@ -24,7 +24,7 @@ XML input bytes/Reader
  XMLStreamReader / XMLEventReader
           |
           v
-      StAXSource  ---------------------> Transformer hoặc Validator
+      StAXSource  ---------------------> Transformer or Validator
                                               |
                                               v
                                          StAXResult
@@ -36,112 +36,112 @@ XML input bytes/Reader
                                          XML output
 ~~~
 
-**Cần phân biệt:** StAX adapters không tự bảo đảm toàn bộ pipeline dùng bộ nhớ cố định. `Transformer` áp dụng XSLT có thể dựng cây nội bộ, `Validator` có thể giữ state schema, còn `StringWriter` sẽ giữ toàn bộ XML output. Lợi ích thực tế phụ thuộc **provider + stylesheet/schema + source/sink + thiết kế application**.
+**Important distinction:** StAX adapters do not automatically guarantee constant-memory execution across the entire pipeline. A `Transformer` applying XSLT may build an internal tree, a `Validator` may retain schema state, and a `StringWriter` holds the entire XML output. Practical memory benefits depend on the **provider + stylesheet/schema + source/sink + application design**.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài này bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `StAXSource`, `StAXResult`, `StreamSource`, `StreamResult` và `DOMSource/DOMResult`.
-2. Dùng cả hai constructor `StAXSource(XMLStreamReader)` và `StAXSource(XMLEventReader)`.
-3. Dùng cả hai constructor `StAXResult(XMLStreamWriter)` và `StAXResult(XMLEventWriter)`.
-4. Tuân thủ điều kiện **`START_DOCUMENT` hoặc `START_ELEMENT`** của StAXSource và hiểu Source **chỉ được tiêu thụ một lần**.
-5. Tạo identity transformer, XSLT transformer, kiểm tra `StAXSource.FEATURE` và `StAXResult.FEATURE`.
-6. Validate XSD bằng `Validator.validate(StAXSource)` hoặc `Validator.validate(StAXSource, StAXResult)`, không ghép Source/Result sai họ.
-7. Cấu hình bảo mật XXE/DTD/external references ở **XMLInputFactory, TransformerFactory, SchemaFactory, Validator**.
-8. Đóng đúng StAX reader/writer **và** Java InputStream/Reader/OutputStream/Writer.
-9. Chạy hai ví dụ độc lập Java 17+ (transformation và schema validation), kiểm tra stdout, lỗi schema và cặp API không hợp lệ.
+1. Distinguish `StAXSource`, `StAXResult`, `StreamSource`, `StreamResult`, and `DOMSource`/`DOMResult`.
+2. Use both constructors `StAXSource(XMLStreamReader)` and `StAXSource(XMLEventReader)`.
+3. Use both constructors `StAXResult(XMLStreamWriter)` and `StAXResult(XMLEventWriter)`.
+4. Respect the **`START_DOCUMENT` or `START_ELEMENT`** precondition of `StAXSource` and understand that a `Source` **can only be consumed once**.
+5. Create an identity transformer and XSLT transformer, and check `StAXSource.FEATURE` and `StAXResult.FEATURE`.
+6. Validate XSD using `Validator.validate(StAXSource)` or `Validator.validate(StAXSource, StAXResult)` without pairing incompatible `Source`/`Result` families.
+7. Configure XXE/DTD/external-reference security on **`XMLInputFactory`, `TransformerFactory`, `SchemaFactory`, and `Validator`**.
+8. Properly close StAX readers/writers **and** Java `InputStream`/`Reader`/`OutputStream`/`Writer`.
+9. Run two standalone Java 17+ examples (transformation and schema validation), checking stdout, schema errors, and invalid API pairings.
 
-## 2. Bản đồ API còn áp dụng
+## 2. Map of Current Applicable APIs
 
-| API | Package | Vai trò |
+| API | Package | Role |
 | --- | --- | --- |
-| `XMLInputFactory` | `javax.xml.stream` | Tạo StAX readers, cấu hình parser |
-| `XMLStreamReader` | `javax.xml.stream` | Cursor event, đọc sự kiện tại vị trí hiện tại |
-| `XMLEventReader` | `javax.xml.stream` | Iterator trả `XMLEvent` objects |
-| `StAXSource` | `javax.xml.transform.stax` | StAX reader thành JAXP `Source` |
-| `TransformerFactory` | `javax.xml.transform` | Tạo identity hoặc XSLT transformer |
+| `XMLInputFactory` | `javax.xml.stream` | Creates StAX readers, configures parser |
+| `XMLStreamReader` | `javax.xml.stream` | Cursor reader, inspects event at current position |
+| `XMLEventReader` | `javax.xml.stream` | Iterator returning `XMLEvent` objects |
+| `StAXSource` | `javax.xml.transform.stax` | Adapts a StAX reader into a JAXP `Source` |
+| `TransformerFactory` | `javax.xml.transform` | Creates identity or XSLT transformers |
 | `Transformer` | `javax.xml.transform` | `transform(Source, Result)` |
-| `XMLOutputFactory` | `javax.xml.stream` | Tạo StAX output writers |
-| `XMLStreamWriter` | `javax.xml.stream` | Writer dạng cursor |
-| `XMLEventWriter` | `javax.xml.stream` | Writer nhận event objects |
-| `StAXResult` | `javax.xml.transform.stax` | StAX writer thành JAXP `Result` |
-| `SchemaFactory` / `Schema` | `javax.xml.validation` | Biên dịch schema XSD |
-| `Validator` | `javax.xml.validation` | Kiểm tra tài liệu XML theo schema |
-| `XMLConstants` | `javax.xml` | Các constants bảo mật và schema |
-| `StreamSource/StreamResult` | `javax.xml.transform.stream` | Source/Result trực tiếp từ streams |
-| `DOMSource/DOMResult` | `javax.xml.transform.dom` | Source/Result dựa trên DOM tree |
+| `XMLOutputFactory` | `javax.xml.stream` | Creates StAX output writers |
+| `XMLStreamWriter` | `javax.xml.stream` | Cursor-style writer |
+| `XMLEventWriter` | `javax.xml.stream` | Writer accepting event objects |
+| `StAXResult` | `javax.xml.transform.stax` | Adapts a StAX writer into a JAXP `Result` |
+| `SchemaFactory` / `Schema` | `javax.xml.validation` | Compiles XSD schemas |
+| `Validator` | `javax.xml.validation` | Validates XML documents against a schema |
+| `XMLConstants` | `javax.xml` | Security and schema constants |
+| `StreamSource`/`StreamResult` | `javax.xml.transform.stream` | `Source`/`Result` directly over streams |
+| `DOMSource`/`DOMResult` | `javax.xml.transform.dom` | `Source`/`Result` backed by a DOM tree |
 
-Đây là những API Java SE đang được hỗ trợ. Package `javax.xml.stream` vẫn là tên tiêu chuẩn trong JDK hiện đại, **không** tự thay thành `jakarta.xml.stream`.
+These are supported Java SE APIs. The `javax.xml.stream` package remains the standard name in modern JDKs—**do not** change it to `jakarta.xml.stream`.
 
-### 2.1. Không phải lúc nào cũng cần StAX adapter
+### 2.1. StAX Adapters Are Not Always Necessary
 
-Nếu chỉ cần `Transformer` đọc trực tiếp một file và ghi ra file khác, `new StreamSource(InputStream)` và `new StreamResult(OutputStream)` thường đủ, vẫn có thể xử lý stream mà không phải gọi `Files.readString`. `StAXSource` có ý nghĩa đặc biệt khi bạn **đã có StAX reader** (hoặc cần cấu hình/quản lý parser đó) trước khi đưa dữ liệu cho JAXP.
+If a `Transformer` simply needs to read directly from a file and write to another file, `new StreamSource(InputStream)` and `new StreamResult(OutputStream)` are usually enough and can still stream without calling `Files.readString`. `StAXSource` is particularly useful when you **already have a StAX reader** (or need to configure/control that parser) before handing data to JAXP.
 
-Nếu cần sửa/cập nhật nhiều nodes tùy ý, DOM phù hợp với document nhỏ/giới hạn, dù sử dụng nhiều heap hơn. Không ép StAX vào mọi tình huống.
+If you need to modify/update many arbitrary nodes, DOM fits small/bounded documents even though it uses more heap. Do not force StAX into every scenario.
 
-## 3. StAXSource: chuyển reader thành Source, không phải copy XML
+## 3. StAXSource: Adapting a Reader into a Source, Not Copying XML
 
-Hai constructor:
+Two constructors:
 
 ~~~java
 StAXSource fromCursor = new StAXSource(xmlStreamReader);
 StAXSource fromEvents = new StAXSource(xmlEventReader);
 ~~~
 
-**Đoạn trích**, không phải file runnable; bạn cần `import javax.xml.transform.stax.StAXSource`, và các reader đã được tạo từ `XMLInputFactory`.
+**Snippet**, not a runnable file; you need `import javax.xml.transform.stax.StAXSource`, and readers created from `XMLInputFactory`.
 
-### 3.1. Precondition của trạng thái
+### 3.1. State Preconditions
 
-Theo Oracle Javadoc, reader phải:
+Per the Oracle Javadoc, the reader must be:
 
-- Khác `null`.
-- Đang ở **`XMLStreamConstants.START_DOCUMENT` hoặc `START_ELEMENT`**.
+- Non-`null`.
+- Positioned at **`XMLStreamConstants.START_DOCUMENT` or `START_ELEMENT`**.
 
-Reader tại `CHARACTERS`, `END_ELEMENT` hay `END_DOCUMENT` có thể làm constructor ném `IllegalStateException`. Nếu reader null thì `IllegalArgumentException`. Ví dụ từ factory cho XML document thường ở `START_DOCUMENT`, thuận tiện bọc ngay. Nếu cần transform từ một subtree, đặt reader ở `START_ELEMENT` tương ứng và xem xét namespace/context.
+A reader at `CHARACTERS`, `END_ELEMENT`, or `END_DOCUMENT` may cause the constructor to throw `IllegalStateException`. A `null` reader throws `IllegalArgumentException`. A reader freshly created from a factory for an XML document normally starts at `START_DOCUMENT`, making it ready to wrap immediately. To transform a subtree, position the reader at the corresponding `START_ELEMENT` and mind namespace/context.
 
 ~~~java
-// Phản ví dụ: reader có thể bị đẩy tới event không hợp lệ.
+// Anti-example: the reader may advance to an invalid event.
 XMLStreamReader reader = factory.createXMLStreamReader(input);
 reader.next();
 reader.next();
-StAXSource source = new StAXSource(reader); // Có thể IllegalStateException.
+StAXSource source = new StAXSource(reader); // May throw IllegalStateException.
 ~~~
 
-Đây là **đoạn trích cố ý mô tả lỗi**. Việc hai `next()` đưa reader tới đâu phụ thuộc input; không coi đoạn này là test có stdout cố định.
+This is an **intentionally erroneous snippet**. Where two `next()` calls land depends on the input; do not treat this snippet as a test with fixed stdout.
 
-### 3.2. StAXSource là single-use
+### 3.2. StAXSource Is Single-Use
 
-Javadoc ghi `StAXSource` **bị tiêu thụ khi xử lý và không reusable**. Việc gọi `Transformer.transform` hoặc `Validator.validate` tiến reader về trước, có thể tới `END_DOCUMENT`.
+The Javadoc notes that `StAXSource` **is consumed during processing and is not reusable**. Calling `Transformer.transform` or `Validator.validate` advances the underlying reader, typically to `END_DOCUMENT`.
 
 ~~~java
-// Sai: Source đã tiêu thụ không tự rewind.
+// Wrong: a consumed Source does not rewind automatically.
 transformer.transform(source, firstResult);
 transformer.transform(source, secondResult);
 ~~~
 
-**Phản ví dụ:** cần mở lại nguồn rồi tạo **reader + StAXSource mới** cho lần transform thứ hai. Không kỳ vọng một InputStream bất kỳ hỗ trợ mark/reset; việc cố chạy lại từ cursor `END_DOCUMENT` không đúng.
+**Anti-example:** reopen the source and create a **new reader + `StAXSource`** for the second transformation. Do not expect an arbitrary `InputStream` to support `mark`/`reset`; attempting to re-run from a cursor at `END_DOCUMENT` is invalid.
 
-Đối với workflow **validate rồi transform**, có thể cần hai lượt đọc file an toàn, hoặc một pipeline validation/transform theo kiến trúc chuyên biệt, không phải dùng lại StAXSource vừa bị Validator tiêu thụ.
+For a **validate-then-transform** workflow, you may need two safe file-read passes or a specialized combined validation/transformation pipeline, rather than reusing the `StAXSource` already consumed by `Validator`.
 
-### 3.3. Getter và system ID
+### 3.3. Getters and System ID
 
-`getXMLStreamReader()` hoặc `getXMLEventReader()` cho phép truy lại reader đúng loại được bọc; accessor còn lại có thể `null`. `getSystemId()` có thể dựa trên location của reader, nhưng `StAXSource.setSystemId(...)` **không phải cách hợp lệ** để tự tùy chỉnh system ID như một StreamSource thông thường.
+`getXMLStreamReader()` or `getXMLEventReader()` retrieves the wrapped reader of the matching kind; the other accessor may return `null`. `getSystemId()` may derive from the reader's location, whereas `StAXSource.setSystemId(...)` **is not a valid way** to customize a system ID like an ordinary `StreamSource`.
 
-Nếu XML có reference tương đối, base/system ID có thể ảnh hưởng resolution. Với input không tin cậy, kiểm soát **external-access properties và resolver** mới là cách bảo vệ chính.
+If the XML contains relative references, base/system IDs can affect resolution. For untrusted input, controlling **external-access properties and resolvers** is the primary safeguard.
 
-## 4. StAXResult: đưa JAXP output tới StAX writer
+## 4. StAXResult: Routing JAXP Output to a StAX Writer
 
-Có hai constructor:
+Two constructors:
 
 ~~~java
 StAXResult cursorOutput = new StAXResult(xmlStreamWriter);
 StAXResult eventOutput = new StAXResult(xmlEventWriter);
 ~~~
 
-**Đoạn trích:** `StAXResult` không tự tạo writer hoặc quản lý file. Writer được tạo bằng `XMLOutputFactory`, thường gắn với `OutputStream` hoặc `Writer` do application sở hữu.
+**Snippet:** `StAXResult` does not create a writer or manage files itself. The writer is created via `XMLOutputFactory`, typically attached to an application-owned `OutputStream` or `Writer`.
 
-Ví dụ:
+Example:
 
 ~~~text
 Transformer / Validator
@@ -156,38 +156,38 @@ XMLStreamWriter / XMLEventWriter
 BufferedWriter, OutputStream, network sink, ...
 ~~~
 
-Chính caller phải **`flush()`/`close()` writer** và **đóng stream đích** theo lifecycle; không giả định đóng StAX writer cũng đóng underlying stream.
+The caller itself must **`flush()`/`close()` the writer** and **close the destination stream** per lifecycle rules; never assume closing a StAX writer closes its underlying stream.
 
-### 4.1. XMLStreamWriter và XMLEventWriter
+### 4.1. XMLStreamWriter and XMLEventWriter
 
-- `XMLStreamWriter` hoạt động qua các lời gọi như `writeStartElement`, `writeCharacters`, `writeEndElement` và `writeEndDocument`.
-- `XMLEventWriter` nhận những `XMLEvent` objects, thuận tiện nếu pipeline dùng event API.
-- Cả hai đều có thể dùng trong `StAXResult`. Không có quy tắc mọi `XMLStreamWriter` nhanh hơn mọi `XMLEventWriter`: benchmark theo provider/data.
+- `XMLStreamWriter` works via calls like `writeStartElement`, `writeCharacters`, `writeEndElement`, and `writeEndDocument`.
+- `XMLEventWriter` receives `XMLEvent` objects, convenient if the pipeline uses the event API.
+- Both work inside `StAXResult`. There is no universal rule that every `XMLStreamWriter` is faster than every `XMLEventWriter`: benchmark on your actual provider and data.
 
-### 4.2. Khi dùng StreamResult thay vì StAXResult
+### 4.2. When to Use StreamResult Instead of StAXResult
 
-Nếu không cần StAX writer, `new StreamResult(outputStream)` đơn giản hơn. Nếu cần xử lý XML events theo lớp riêng, kiểm soát writer hoặc đã có writer trong ứng dụng, `StAXResult` là adapter đúng.
+If you do not need a StAX writer, `new StreamResult(outputStream)` is simpler. If you need custom event-layer processing, writer control, or already have a writer in the application, `StAXResult` is the right adapter.
 
-**Lưu ý compatibility:** `Validator.validate(StAXSource, StreamResult)` **không hợp lệ** dù cả hai đều là các interface `Source/Result`. Mục 6 giải thích bảng hỗ trợ.
+**Compatibility note:** `Validator.validate(StAXSource, StreamResult)` **is invalid** even though both implement `Source`/`Result`. Section 6 explains the support table.
 
-## 5. Tích hợp Transformer: identity và XSLT
+## 5. Transformer Integration: Identity and XSLT
 
-### 5.1. Identity transform
+### 5.1. Identity Transform
 
-`TransformerFactory.newTransformer()` (không stylesheet) tạo identity transformer:
+`TransformerFactory.newTransformer()` (without a stylesheet) creates an identity transformer:
 
 ~~~java
 Transformer transformer = transformerFactory.newTransformer();
 transformer.transform(new StAXSource(reader), new StAXResult(writer));
 ~~~
 
-**Đoạn trích**: `transformerFactory` phải đã cấu hình bảo mật, `reader` và `writer` đang mở. Transformer đọc qua StAXSource và ghi output vào StAXResult.
+**Snippet:** `transformerFactory` must already have security configured, and `reader` and `writer` must be open. The transformer reads through `StAXSource` and writes output into `StAXResult`.
 
-Identity transform bảo tồn **cấu trúc/nội dung XML theo semantics của parser**, nhưng không bảo đảm XML output giống byte-for-byte input. Serializer có thể khác dấu nháy, XML declaration, namespace prefix, whitespace hoặc cách viết empty elements. Với chữ ký số XML, cần canonicalization đúng chuẩn, không thay bằng một identity transform.
+An identity transform preserves **XML structure and content per parser semantics**, yet does not guarantee byte-for-byte identical XML output. The serializer may alter quotes, XML declarations, namespace prefixes, whitespace, or empty-element syntax. For XML digital signatures, use proper canonicalization rather than an identity transform.
 
-### 5.2. XSLT transform
+### 5.2. XSLT Transform
 
-Khi có một XSLT stylesheet, dùng `TransformerFactory.newTransformer(Source stylesheet)`, ví dụ stylesheet nội bộ từ `StreamSource`, rồi truyền StAXSource và StAXResult cho `transform`:
+When an XSLT stylesheet is used, call `TransformerFactory.newTransformer(Source stylesheet)`, for instance an internal stylesheet from `StreamSource`, then pass `StAXSource` and `StAXResult` to `transform`:
 
 ~~~java
 Transformer xslt = transformerFactory.newTransformer(
@@ -195,11 +195,11 @@ Transformer xslt = transformerFactory.newTransformer(
 xslt.transform(new StAXSource(reader), new StAXResult(writer));
 ~~~
 
-**Đoạn trích**, các biến do caller cung cấp và phải quản lý resources. Dùng XSLT 1.0 trong ví dụ Java 17+, không mặc định JDK provider hỗ trợ XSLT 2.0/3.0.
+**Snippet**; variables are caller-provided and resources must be managed. Use XSLT 1.0 in Java 17+ examples rather than assuming the JDK provider supports XSLT 2.0/3.0.
 
-### 5.3. Kiểm tra feature của provider
+### 5.3. Checking Provider Features
 
-Các constant `StAXSource.FEATURE`, `StAXResult.FEATURE` dùng được với:
+The constants `StAXSource.FEATURE` and `StAXResult.FEATURE` work with:
 
 ~~~java
 if (!transformerFactory.getFeature(StAXSource.FEATURE)
@@ -208,45 +208,45 @@ if (!transformerFactory.getFeature(StAXSource.FEATURE)
 }
 ~~~
 
-Đây là đoạn trích; XML transformation provider có thể được lựa chọn qua JAXP service discovery, dependencies hoặc cấu hình hệ thống. `getFeature(true)` là dấu hiệu **hỗ trợ API input/output type**, không chứng minh XSLT cụ thể sẽ chạy đúng hoặc đạt SLA memory.
+This is a snippet; XML transformation providers may be chosen via JAXP service discovery, dependencies, or system configuration. `getFeature(...)` returning `true` indicates **support for the input/output API types**, not a guarantee that a given XSLT will execute properly or meet memory SLAs.
 
-### 5.4. Bảo mật XSLT: không chỉ secure processing
+### 5.4. XSLT Security: Beyond Secure Processing
 
-XSLT có thể tham chiếu stylesheet ngoài (`xsl:include`/`xsl:import`) hoặc tài liệu ngoài (hàm `document()`), thậm chí vendor extensions. Với XML/XSLT không tin cậy cần:
+XSLT can reference external stylesheets (`xsl:include`/`xsl:import`) or external documents (the `document()` function), or even vendor extensions. For untrusted XML/XSLT, configure:
 
 - `transformerFactory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)`.
-- `setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")` để chặn external DTD.
-- `setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "")` để chặn import/include/document access.
-- `setURIResolver(...)` không cho tải đường dẫn/URL bất ngờ.
-- Cấu hình bảo mật **XMLInputFactory** trước khi tạo StAX reader; không chờ tới Transformer mới chặn XXE.
-- Giới hạn tổng bytes, thời gian, recursion/template complexity và output; `FEATURE_SECURE_PROCESSING` không phải bảo đảm heap hoặc thời gian.
-- Nếu provider từ chối security property bắt buộc, **fail-closed**, không catch rồi bỏ qua.
+- `setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")` to block external DTDs.
+- `setAttribute(XMLConstants.ACCESS_EXTERNAL_STYLESHEET, "")` to block import/include/document access.
+- `setURIResolver(...)` denying unexpected paths/URLs.
+- Configure **`XMLInputFactory`** security before creating the StAX reader; do not wait until `Transformer` to block XXE.
+- Cap total bytes, time, recursion/template complexity, and output; `FEATURE_SECURE_PROCESSING` does not guarantee heap or time bounds.
+- If the provider rejects a required security property, **fail closed** rather than catching and ignoring it.
 
-## 6. Tích hợp Validator và cặp Source/Result hợp lệ
+## 6. Validator Integration and Valid Source/Result Pairs
 
-`javax.xml.validation.SchemaFactory` tạo `Schema` từ XSD, sau đó `Schema.newValidator()` tạo `Validator`. StAXSource có thể được sử dụng làm input:
+`javax.xml.validation.SchemaFactory` compiles a `Schema` from XSD, and `Schema.newValidator()` creates a `Validator`. `StAXSource` can serve as input:
 
 ~~~java
-validator.validate(new StAXSource(reader)); // Chỉ validate.
+validator.validate(new StAXSource(reader)); // Validate only.
 validator.validate(new StAXSource(reader), new StAXResult(writer));
 ~~~
 
-Đây là **hai cách thay thế**; không dùng lại cùng một reader sau khi nó đã bị tiêu thụ. Kết quả thứ hai có thể chứa XML đã được **augmented** theo schema/implementation, không đảm bảo byte-for-byte giữ nguyên serialized input.
+These are **two alternatives**; never reuse the same reader after it has been consumed. The second form may contain XML **augmented** per schema/implementation and does not guarantee byte-for-byte preservation of serialized input.
 
-### 6.1. Bảng compatibility do JAXP Validator quy định
+### 6.1. Compatibility Matrix Defined by JAXP Validator
 
-| Source | Result có thể đi cùng |
+| Source | Compatible Result |
 | --- | --- |
-| `StreamSource` | `null` hoặc `StreamResult` |
-| `SAXSource` | `null` hoặc `SAXResult` |
-| `DOMSource` | `null` hoặc `DOMResult` |
-| **`StAXSource`** | **`null` hoặc `StAXResult`** |
+| `StreamSource` | `null` or `StreamResult` |
+| `SAXSource` | `null` or `SAXResult` |
+| `DOMSource` | `null` or `DOMResult` |
+| **`StAXSource`** | **`null` or `StAXResult`** |
 
-Điểm quan trọng: `Validator.validate(StAXSource, StreamResult)` phải ném `IllegalArgumentException`, không phải tự chuyển kiểu output. Khi muốn đổi từ StAXSource sang StreamResult, một **identity Transformer** là lựa chọn thích hợp, không phải Validator với cặp Result bị cấm.
+Key point: `Validator.validate(StAXSource, StreamResult)` must throw `IllegalArgumentException` rather than silently converting the output type. To convert from `StAXSource` to `StreamResult`, an **identity `Transformer`** is appropriate, not a `Validator` with a forbidden `Result` pair.
 
-### 6.2. SchemaFactory không tự kiểm soát mọi external references
+### 6.2. SchemaFactory Does Not Automatically Restrict All External References
 
-Trước khi biên dịch XSD, dùng:
+Before compiling an XSD, configure:
 
 ~~~java
 schemaFactory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
@@ -254,24 +254,24 @@ schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
 schemaFactory.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
 ~~~
 
-**Đoạn trích:** `schemaFactory` là `SchemaFactory`. Validator mới tạo cũng nên đặt external access properties phù hợp. Nếu schema cần các imports nội bộ đã được kiểm duyệt, dùng `LSResourceResolver`/local catalog hoặc allowlist chặt, không cấp quyền `"all"` cho upload từ ngoài.
+**Snippet:** `schemaFactory` is a `SchemaFactory`. Newly created `Validator` instances should also set appropriate external-access properties. If a schema requires vetted internal imports, use an `LSResourceResolver`/local catalog or strict allowlist, never `"all"` for external uploads.
 
-### 6.3. Thread safety
+### 6.3. Thread Safety
 
-`Validator` **không thread-safe/reentrant**; `SchemaFactory` cũng không thread-safe. `Transformer`, readers và writers mang mutable state nên không share đồng thời mà không có provider-specific guarantee. Thường tạo reader/writer/validator/transformer theo request; các compiled artifacts như `Schema` hoặc `Templates` có thể được quản lý/cache theo hợp đồng thread-safety và provider.
+`Validator` is **not thread-safe or reentrant**; `SchemaFactory` is also not thread-safe. `Transformer`, readers, and writers carry mutable state and must not be shared concurrently without provider-specific guarantees. Typically create reader/writer/validator/transformer per request; compiled artifacts such as `Schema` or `Templates` may be managed/cached according to thread-safety and provider contracts.
 
-### 6.4. Validation khác transformation
+### 6.4. Validation vs. Transformation
 
-- Validation kiểm tra XML theo XSD (ví dụ số tiền phải dương).
-- Transformation theo XSLT có thể đổi tên element, bỏ/thêm fields và thứ tự.
-- Input hợp XSD **không bảo đảm** output sau XSLT hợp XSD, và ngược lại.
-- Nếu workflow cần **validate rồi transform**, tạo nguồn mới ở lượt sau hoặc một pipeline kết hợp được kiểm thử; StAXSource đã consumed không rewind.
+- Validation checks XML against an XSD (e.g., amounts must be positive).
+- Transformation via XSLT can rename elements, drop/add fields, and reorder elements.
+- XSD-valid input **does not guarantee** XSD-valid output after XSLT, and vice versa.
+- If a workflow must **validate then transform**, open a fresh source on the second pass or use a tested combined pipeline; a consumed `StAXSource` does not rewind.
 
-## 7. Bảo mật nhiều tầng và quản lý tài nguyên
+## 7. Layered Security and Resource Management
 
-### 7.1. Bảo mật input StAX
+### 7.1. Securing StAX Input
 
-Một cấu hình phổ biến cho untrusted XML:
+A standard configuration for untrusted XML:
 
 ~~~java
 XMLInputFactory factory = XMLInputFactory.newFactory();
@@ -283,46 +283,46 @@ factory.setXMLResolver((publicId, systemId, baseUri, namespace) -> {
 });
 ~~~
 
-**Đoạn trích:** imports từ `javax.xml.stream.*` và `javax.xml.XMLConstants`. Những properties phải được thiết lập **trước khi tạo reader**. `SUPPORT_DTD=false` và `IS_SUPPORTING_EXTERNAL_ENTITIES=false` ngăn DTD/entity processing theo contract/provider; external access property cấm protocols; resolver deny adds another safeguard.
+**Snippet:** imports from `javax.xml.stream.*` and `javax.xml.XMLConstants`. These properties must be set **before creating readers**. `SUPPORT_DTD=false` and `IS_SUPPORTING_EXTERNAL_ENTITIES=false` disable DTD/entity processing per contract/provider; external access properties block protocols; the denying resolver adds another safeguard.
 
-`setProperty` có thể ném `IllegalArgumentException` nếu provider không chấp nhận security property. Nếu cần chặn XXE, **không tiếp tục parse khi cấu hình bảo mật thất bại**.
+`setProperty` can throw `IllegalArgumentException` if a provider rejects a security property. When XXE protection is needed, **do not continue parsing if security configuration fails**.
 
-### 7.2. Đường cursor từ chối DTD rõ ràng
+### 7.2. Explicit DTD Rejection on the Cursor Path
 
-Ví dụ runnable phần 8 dùng `StreamReaderDelegate`: mỗi lần `next()` nếu event là `DTD` hoặc `ENTITY_REFERENCE` thì ném `XMLStreamException`. Dùng cùng việc tắt external access để từ chối DOCTYPE theo policy, không chỉ dựa vào việc provider lờ DTD.
+The runnable example in Section 8 uses `StreamReaderDelegate`: on each `next()`, if the event is `DTD` or `ENTITY_REFERENCE`, it throws `XMLStreamException`. Use this alongside disabling external access to enforce a `DOCTYPE` denial policy rather than relying solely on the provider ignoring DTDs.
 
-**Không suy rộng sang mọi provider:** demo XMLEventReader trong XSLT đã chặn external entities/DTD nhưng không cài event-filter chủ động cho mọi DTD event. Khi cần quy tắc “mọi DOCTYPE bị cấm” trên event path, viết filter tương đương và test trên provider thực tế.
+**Do not extrapolate to every provider:** the `XMLEventReader` XSLT demo blocks external entities/DTDs without installing an active event filter for every `DTD` event. When a "forbid every `DOCTYPE`" rule is needed on the event path, write an equivalent filter and test on the actual provider.
 
-### 7.3. Resource ownership
+### 7.3. Resource Ownership
 
-| Đối tượng | Đóng thế nào? |
+| Object | How to Close |
 | --- | --- |
-| `InputStream` hoặc `Reader` nguồn | Caller dùng try-with-resources |
-| `XMLStreamReader` hoặc `XMLEventReader` | Caller gọi `close()` trong finally |
-| `StAXSource` | Adapter không có lifecycle đóng source hộ caller |
-| `Transformer`/`Validator` | Không làm StAXSource reusable |
-| `XMLStreamWriter` hoặc `XMLEventWriter` | Caller `flush()` rồi `close()` |
-| `StAXResult` | Adapter không tự đóng writer |
-| `OutputStream` hoặc `Writer` đích | Caller đóng riêng |
+| Source `InputStream` or `Reader` | Caller uses try-with-resources |
+| `XMLStreamReader` or `XMLEventReader` | Caller calls `close()` in `finally` |
+| `StAXSource` | Adapter has no lifecycle closing the source for the caller |
+| `Transformer`/`Validator` | Does not make `StAXSource` reusable |
+| `XMLStreamWriter` or `XMLEventWriter` | Caller calls `flush()` then `close()` |
+| `StAXResult` | Adapter does not close the writer |
+| Destination `OutputStream` or `Writer` | Caller closes separately |
 
-**Không giả định** `XMLStreamReader.close()` đóng InputStream hoặc `XMLStreamWriter.close()` đóng OutputStream. Trong demo, source và sink dùng try-with-resources; StAX reader/writer dùng `finally`. Ở production nên xử lý cả primary/suppressed exceptions nếu `transform` và cleanup cùng ném lỗi.
+**Never assume** `XMLStreamReader.close()` closes the `InputStream` or `XMLStreamWriter.close()` closes the `OutputStream`. In the demo, sources and sinks use try-with-resources, while StAX readers/writers use `finally`. Production code should preserve primary and suppressed exceptions if both `transform` and cleanup throw.
 
-### 7.4. Giới hạn đầu vào/đầu ra
+### 7.4. Input/Output Limits
 
-Các lớp StAX/JAXP **không tự đặt quota nghiệp vụ**. XML upload cần max total bytes, max depth, number of attributes/events, entity expansion restrictions, field lengths, CPU/time deadline, concurrency và bounded output. XSLT có thể tạo output lớn hơn nhiều input. Nếu destination là file, cần temp file, size-check và publish an toàn để không để lại file XML nửa chừng sau exception.
+StAX/JAXP classes **do not enforce business quotas automatically**. XML uploads need max total bytes, max depth, attribute/event limits, entity-expansion limits, field lengths, CPU/time deadlines, concurrency caps, and bounded output. XSLT can generate output far larger than its input. When the destination is a file, use temp files, size checks, and safe atomic publishing so partial XML files are not left behind on exceptions.
 
-## 8. Ví dụ Java 17+: identity + XSLT, dùng cả hai loại StAX adapter
+## 8. Java 17+ Example: Identity + XSLT Using Both StAX Adapters
 
-`StaxJaxpTransformDemo.java` là một chương trình độc lập:
+`StaxJaxpTransformDemo.java` is a standalone program:
 
 - Identity: `XMLStreamReader → StAXSource → Transformer → StAXResult(XMLStreamWriter)`.
 - XSLT 1.0: `XMLEventReader → StAXSource → Transformer → StAXResult(XMLEventWriter)`.
-- Input parser và TransformerFactory có security settings chặn DTD/external references.
-- `StAXSource.FEATURE`/`StAXResult.FEATURE` được kiểm tra.
-- Output XML được parse lại để so sánh dữ liệu có ý nghĩa, không hardcode serialization byte-for-byte.
-- Test DOCTYPE trên **đường identity cursor** bảo đảm error, không hứa cho mọi vendor/provider.
+- Input parser and `TransformerFactory` enable security settings blocking DTDs/external references.
+- `StAXSource.FEATURE`/`StAXResult.FEATURE` are verified.
+- Output XML is re-parsed to compare meaningful data rather than hardcoding byte-for-byte serialization.
+- The `DOCTYPE` test on the **identity cursor path** verifies an error without claiming identical behavior across every vendor/provider.
 
-**Lưu ý:** `StringWriter`, `List<String>` và `getElementText()` xuất hiện vì fixture có **hai record nhỏ**. Đây **không** phải pattern giữ bộ nhớ giới hạn cho file lớn; phần 10 giải thích.
+**Note:** `StringWriter`, `List<String>`, and `getElementText()` appear because the fixture has **two tiny records**. That **is not** a bounded-memory pattern for large files; Section 10 explains why.
 
 ### 8.1. File StaxJaxpTransformDemo.java
 
@@ -492,14 +492,14 @@ public final class StaxJaxpTransformDemo {
 }
 ~~~
 
-### 8.2. Lệnh chạy và stdout chính xác
+### 8.2. Run Command and Exact Stdout
 
 ~~~bash
 javac -encoding UTF-8 --release 17 StaxJaxpTransformDemo.java
 java StaxJaxpTransformDemo
 ~~~
 
-Đã biên dịch và chạy thành công trên **OpenJDK 24, target Java 17**, stdout:
+Compiled and executed successfully on **OpenJDK 24, target Java 17**, stdout:
 
 ~~~text
 identity-titles=2
@@ -510,21 +510,21 @@ doctype-blocked=true
 tests=PASS
 ~~~
 
-Giải thích: identity giữ đúng hai `title`; `&amp;` trong XML được giải mã thành ký tự `&` khi kiểm tra text. XSLT 1.0 đổi `catalog/book/title` thành `summary/item`; event writer tạo output mà parser đọc lại thành công. DTD/XXE payload của fixture bị từ chối trên JDK provider đã thử. **Không coi kết quả này là bằng chứng mọi XSLT provider đều stream bộ nhớ O(1)**.
+Explanation: identity preserves both `title`s; `&amp;` in XML is decoded back to `&` when checking text. XSLT 1.0 converts `catalog/book/title` into `summary/item`; the event writer produces output that the parser reads back cleanly. The fixture's DTD/XXE payload is rejected on the tested JDK provider. **Do not treat this result as proof that every XSLT provider streams in O(1) memory.**
 
-### 8.3. Vì sao không in raw XML output?
+### 8.3. Why Not Print Raw XML Output?
 
-Serialization XML có thể khác XML declaration, attribute quotes hoặc prefix nhưng cùng ý nghĩa. Demo so sánh dữ liệu parse lại, tránh hứa output **byte-for-byte** mà identity transformation không bảo đảm.
+XML serialization can differ in XML declarations, attribute quotes, or prefixes while having identical meaning. The demo compares re-parsed data, avoiding promising **byte-for-byte** output that identity transformations do not guarantee.
 
-## 9. Ví dụ Java 17+: XSD validation từ StAXSource ra StAXResult
+## 9. Java 17+ Example: XSD Validation from StAXSource to StAXResult
 
-`StaxJaxpValidationDemo.java` chứng minh việc **validator nhận StAX input**, XSD validation và kết quả output đúng cặp:
+`StaxJaxpValidationDemo.java` demonstrates **`Validator` accepting StAX input**, XSD validation, and compatible output pairs:
 
-- Dùng `SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)`.
-- Bật `FEATURE_SECURE_PROCESSING`, chặn `ACCESS_EXTERNAL_DTD` và `ACCESS_EXTERNAL_SCHEMA`.
-- `Validator.validate(StAXSource, StAXResult)` cho XML hợp lệ.
-- `Validator.validate(StAXSource)` (Result null) từ chối `amount=-3` vì `xs:positiveInteger`.
-- `Validator.validate(StAXSource, StreamResult)` bị từ chối vì cặp Source/Result không tương thích.
+- Uses `SchemaFactory.newInstance(XMLConstants.W3C_XML_SCHEMA_NS_URI)`.
+- Enables `FEATURE_SECURE_PROCESSING` and blocks `ACCESS_EXTERNAL_DTD` and `ACCESS_EXTERNAL_SCHEMA`.
+- `Validator.validate(StAXSource, StAXResult)` for valid XML.
+- `Validator.validate(StAXSource)` (`null` `Result`) rejects `amount=-3` because of `xs:positiveInteger`.
+- `Validator.validate(StAXSource, StreamResult)` is rejected due to an incompatible `Source`/`Result` pair.
 
 ### 9.1. File StaxJaxpValidationDemo.java
 
@@ -550,7 +550,7 @@ public final class StaxJaxpValidationDemo {
                       <xs:attribute name="id" type="xs:string" use="required"/>
                     </xs:complexType>
                   </xs:element>
-                </xs:complexType>
+                </xs:sequence></xs:complexType>
               </xs:element>
             </xs:schema>
             """;
@@ -676,14 +676,14 @@ public final class StaxJaxpValidationDemo {
 }
 ~~~
 
-### 9.2. Lệnh chạy và stdout chính xác
+### 9.2. Run Command and Exact Stdout
 
 ~~~bash
 javac -encoding UTF-8 --release 17 StaxJaxpValidationDemo.java
 java StaxJaxpValidationDemo
 ~~~
 
-Đã compile/run trên OpenJDK 24 với Java 17 target, stdout:
+Compiled and run on OpenJDK 24 with Java 17 target, stdout:
 
 ~~~text
 validated-orders=2
@@ -692,198 +692,198 @@ cross-result-rejected=true
 tests=PASS
 ~~~
 
-Ý nghĩa:
-- `validated-orders=2`: XML input hai `order` hợp XSD và validated output qua StAXResult có thể parse lại.
-- `invalid-amount-rejected=true`: `xs:positiveInteger` từ chối giá trị âm.
-- `cross-result-rejected=true`: `StAXSource + StreamResult` bị JAXP Validator từ chối đúng contract.
-- `tests=PASS`: các assertions chạy thành công trên JDK provider đã thử; không chứng minh các provider khác hoặc mọi schema sẽ cho cùng performance.
+Meaning:
+- `validated-orders=2`: the two-`order` XML input is XSD-valid and the validated output via `StAXResult` parses back cleanly.
+- `invalid-amount-rejected=true`: `xs:positiveInteger` rejects negative values.
+- `cross-result-rejected=true`: `StAXSource + StreamResult` is rejected by JAXP `Validator` per contract.
+- `tests=PASS`: assertions passed on the tested JDK provider; this does not prove other providers or every schema yield identical performance.
 
-**Chú ý:** ứng dụng nên validate output sau XSLT nếu hợp đồng đòi kết quả cũng tuân XSD. Input valid không có nghĩa stylesheet không làm thay đổi cấu trúc sang một output không hợp schema.
+**Note:** applications should validate output after XSLT if contracts require output to conform to an XSD as well. Valid input does not guarantee a stylesheet will not reshape it into schema-invalid output.
 
-## 10. Giới hạn bộ nhớ và lifecycle: điều adapter không giải quyết hộ
+## 10. Memory Limits and Lifecycle: What Adapters Do Not Solve for You
 
-### 10.1. XSLT có thể materialize tree
+### 10.1. XSLT Can Materialize a Tree
 
-Dù input là StAXSource và output StAXResult, transformer cần truy cập XPath qua nhiều nodes, sorting/grouping, ancestor/descendant relations hoặc cross-document references có thể dùng cây nội bộ/buffers. **StAXSource không hứa XSLT sẽ dùng O(1) heap**.
+Even when the input is `StAXSource` and the output is `StAXResult`, a transformer needing XPath across multiple nodes, sorting/grouping, ancestor/descendant navigation, or cross-document references may build internal trees/buffers. **`StAXSource` does not promise O(1) heap for XSLT.**
 
-Với yêu cầu streaming nghiêm ngặt, cân nhắc xử lý record bằng **XMLStreamReader → XMLStreamWriter** trực tiếp hoặc provider XSLT có streaming contract đã được kiểm chứng. So sánh peak heap, GC allocations, CPU, throughput trên cùng XML và stylesheet thực.
+For strict streaming requirements, consider processing records directly with **`XMLStreamReader` → `XMLStreamWriter`** or an XSLT provider with a verified streaming contract. Compare peak heap, GC allocations, CPU, and throughput on the same real XML and stylesheet.
 
-### 10.2. Output cũng phải bounded
+### 10.2. Output Must Also Be Bounded
 
-`StringWriter` và `ByteArrayOutputStream` giữ **toàn bộ output** trong RAM; `DOMResult` giữ DOM tree. Demo sử dụng StringWriter vì XML nhỏ và cần assert. Với dữ liệu lớn, ghi vào file/OutputStream/queue **có giới hạn**, áp dụng backpressure. Tuy nhiên ngay cả output streaming không loại bỏ buffering của transformer.
+`StringWriter` and `ByteArrayOutputStream` retain **all output** in RAM; `DOMResult` retains a DOM tree. The demo uses `StringWriter` because the XML is small and needs assertions. For large data, write to a **bounded** file/`OutputStream`/queue with backpressure. Even streaming output does not eliminate internal buffering inside the transformer.
 
-### 10.3. Input StreamSource không mặc định đọc toàn bộ
+### 10.3. StreamSource Input Does Not Necessarily Read Everything Upfront
 
-Một `StreamSource(InputStream)` có thể được đọc tuần tự bởi JAXP provider, nhưng không đảm bảo internal algorithm memory. Nếu bạn **không cần** StAX reader do application quản lý, StreamSource/StreamResult có thể đủ đơn giản. Đừng tự `Files.readString` tạo một String lớn rồi kết luận “JAXP không thể stream”.
+A `StreamSource(InputStream)` can be read sequentially by JAXP providers, though internal algorithm memory is not guaranteed. If you **do not need** an application-managed StAX reader, `StreamSource`/`StreamResult` can be simple enough. Never call `Files.readString` to build a massive `String` and then conclude "JAXP cannot stream."
 
-### 10.4. Close đúng
+### 10.4. Closing Properly
 
-- Caller sở hữu `InputStream`/`Reader`, phải đóng riêng.
-- `XMLStreamReader.close()`/`XMLEventReader.close()` không bắt buộc đóng source đã truyền.
-- `XMLStreamWriter.close()`/`XMLEventWriter.close()` không bắt buộc đóng underlying Writer/OutputStream.
-- StAXSource/StAXResult không cung cấp ownership wrapper kiểu try-with-resources.
-- Nên dùng `finally` cho StAX reader/writer và try-with-resources cho source/sink.
-- Nếu transform/validate và cleanup cùng lỗi, bảo toàn primary và suppressed errors.
-- Một writer có thể cần `flush()` trước khi đọc output/đóng sink.
+- The caller owns `InputStream`/`Reader` and must close them separately.
+- `XMLStreamReader.close()`/`XMLEventReader.close()` are not required to close the supplied source.
+- `XMLStreamWriter.close()`/`XMLEventWriter.close()` are not required to close the underlying `Writer`/`OutputStream`.
+- `StAXSource`/`StAXResult` do not provide a try-with-resources ownership wrapper.
+- Use `finally` for StAX readers/writers and try-with-resources for sources/sinks.
+- If both transform/validate and cleanup throw, preserve primary and suppressed errors.
+- A writer may need `flush()` before reading output or closing the sink.
 
-### 10.5. XML file output có thể bị ghi một phần
+### 10.5. XML File Output Can Be Partially Written
 
-Nếu Transformer lỗi khi ghi file, file đích có thể chỉ chứa nửa XML. Với dữ liệu quan trọng, ghi vào temp file, verify hoàn chỉnh/XSD/size/checksum rồi publish atomically nếu filesystem hỗ trợ. Kiểm tra path traversal, quyền ghi, symlink, disk quotas và cancellation.
+If `Transformer` fails mid-write to a file, the destination file may hold half-written XML. For important data, write to a temp file, verify completeness/XSD/size/checksum, and publish atomically if supported by the filesystem. Check path traversal, write permissions, symlinks, disk quotas, and cancellation.
 
-## 11. Những lỗi tích hợp thường gặp
+## 11. Common Integration Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | How to Handle |
 | --- | --- | --- |
-| `StAXSource` ném `IllegalStateException` | Reader ở event sai | Đặt START_DOCUMENT/START_ELEMENT |
-| StAXSource được transform hai lần | Reader đã consumed | Tạo reader/source mới |
-| Validator nhận `StAXSource+StreamResult` | Cặp Result không hợp lệ | Dùng StAXResult hoặc identity Transformer |
-| Quên cấu hình XMLInputFactory | XXE/DTD còn khả năng hoạt động | DTD/external access off, deny resolver |
-| Cấu hình Transformer nhưng không cấu hình XSD | Schema import có thể tải URL | ACCESS_EXTERNAL_SCHEMA ở SchemaFactory/Validator |
-| Chỉ bật FEATURE_SECURE_PROCESSING | Chưa kiểm soát mọi refs/quotas | Đặt ACCESS_EXTERNAL_* rõ và bounds |
-| Catch rồi bỏ qua unsupported security property | Provider parse không an toàn | Fail closed hoặc thay provider |
-| XSLT gọi document() tới URL | Có nguy cơ SSRF/file access | ACCESS_EXTERNAL_STYLESHEET="", deny resolver |
-| XML có DTD được event parser xử lý | Thiếu event-specific rejection | Filter/từ chối DTD, test provider |
-| Đóng StAX reader mà không đóng InputStream | Leak file/socket resources | Source try-with-resources |
-| Đóng StAX writer nhưng không đóng OutputStream | Leak/partial output | Sink try-with-resources, flush |
-| Identity output khác dấu nháy/whitespace | Serialization không byte-identical | So XML semantics, canonicalize đúng chuẩn nếu cần |
-| XSLT tốn heap mặc dù dùng StAXSource | Transformer materialize tree | Benchmark; dùng direct StAX khi phù hợp |
-| Output dùng StringWriter quá lớn | Giữ cả output trong RAM | Stream to bounded sink |
-| Validate input rồi reuse Source để transform | StAXSource single-use | Reopen input/new reader |
-| Share một Validator giữa nhiều threads | Validator not thread-safe | Tạo mỗi request hoặc quản lý pool chuẩn |
-| XML đúng XSD nhưng sai business rule | XSD chưa bao phủ nghiệp vụ | Business validation bổ sung |
-| Parser/provider thay sau deploy | Features/behavior khác | Integration tests với provider/version |
+| `StAXSource` throws `IllegalStateException` | Reader at wrong event | Position at `START_DOCUMENT`/`START_ELEMENT` |
+| `StAXSource` transformed twice | Reader already consumed | Create a new reader/source |
+| `Validator` receives `StAXSource+StreamResult` | Incompatible `Result` pairing | Use `StAXResult` or an identity `Transformer` |
+| Forgot to configure `XMLInputFactory` | XXE/DTD still active | Disable DTD/external access, deny resolver |
+| Configured `Transformer` but not XSD | Schema imports may load URLs | Set `ACCESS_EXTERNAL_SCHEMA` on `SchemaFactory`/`Validator` |
+| Enabled only `FEATURE_SECURE_PROCESSING` | Does not restrict all refs/quotas | Set explicit `ACCESS_EXTERNAL_*` and bounds |
+| Caught and ignored unsupported security property | Provider parses unsafely | Fail closed or swap provider |
+| XSLT calls `document()` on a URL | SSRF/file access risk | `ACCESS_EXTERNAL_STYLESHEET=""`, deny resolver |
+| XML with DTD processed by event parser | Missing event-specific rejection | Filter/reject DTD, test provider |
+| Closed StAX reader without closing `InputStream` | Leaks file/socket resources | Source try-with-resources |
+| Closed StAX writer without closing `OutputStream` | Leaks/partial output | Sink try-with-resources, flush |
+| Identity output differs in quotes/whitespace | Serialization not byte-identical | Compare XML semantics; canonicalize properly if needed |
+| XSLT consumes high heap despite `StAXSource` | Transformer materializes tree | Benchmark; use direct StAX when appropriate |
+| Output uses oversized `StringWriter` | Holds entire output in RAM | Stream to bounded sink |
+| Validated input then reused `Source` to transform | `StAXSource` is single-use | Reopen input/create new reader |
+| Shared one `Validator` across threads | `Validator` is not thread-safe | Create per request or pool properly |
+| XML passes XSD but violates business rules | XSD does not cover domain logic | Additional business validation |
+| Parser/provider changes after deploy | Different features/behavior | Integration tests per provider/version |
 
-## 12. Kiểm thử thực tế và các tình huống cần QA
+## 12. Practical Testing and QA Scenarios
 
-| Test | Đầu ra mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| StAXSource cursor START_DOCUMENT | Transformer xử lý đúng |
-| StAXSource event reader START_DOCUMENT | XSLT xử lý đúng |
-| StAXSource cursor START_ELEMENT subtree | Tên/namespace/context hợp lệ |
-| Reader tại CHARACTERS hoặc END_DOCUMENT | Bị từ chối precondition |
-| StAXSource bị tiêu thụ rồi reuse | Không chạy lại; dùng reader mới |
-| StAXResult XMLStreamWriter | XML parse lại hợp lệ |
-| StAXResult XMLEventWriter | XML parse lại hợp lệ |
-| Identity transform | Bảo toàn dữ liệu có ý nghĩa |
-| XSLT transform | Cấu trúc output đúng |
-| getFeature SOURCE/RESULT | Provider báo hỗ trợ |
-| XSLT import/include/document() | External access bị chặn |
-| XML DOCTYPE/entities | Không đọc file/network bất hợp pháp |
-| XSD import/include | ACCESS_EXTERNAL_SCHEMA hoạt động |
-| Validator StAXSource + null | Valid/invalid phát hiện |
-| Validator StAXSource + StAXResult | Validated output đúng |
-| Validator StAXSource + StreamResult | IllegalArgumentException |
-| Malformed XML | Exception chứa diagnostics phù hợp |
-| Unicode/emoji/namespaces | Không mất ký tự hoặc nhầm prefixes |
-| Rất nhiều elements/text dài | Heap/GC/timeouts nằm trong budget |
-| Sink failure giữa transform | No partial publish, resources closed |
-| Provider đổi version | Compatibility/security không suy từ demo JDK |
-| Concurrent requests | Không share readers/validators mutable state |
+| `StAXSource` cursor `START_DOCUMENT` | `Transformer` processes properly |
+| `StAXSource` event reader `START_DOCUMENT` | XSLT processes properly |
+| `StAXSource` cursor `START_ELEMENT` subtree | Valid name/namespace/context |
+| Reader at `CHARACTERS` or `END_DOCUMENT` | Precondition rejected |
+| Consumed `StAXSource` reused | Fails; fresh reader required |
+| `StAXResult` `XMLStreamWriter` | Re-parses as valid XML |
+| `StAXResult` `XMLEventWriter` | Re-parses as valid XML |
+| Identity transform | Preserves meaningful data |
+| XSLT transform | Output structure matches |
+| `getFeature` `SOURCE`/`RESULT` | Provider reports support |
+| XSLT `import`/`include`/`document()` | External access blocked |
+| XML `DOCTYPE`/entities | No unauthorized file/network reads |
+| XSD `import`/`include` | `ACCESS_EXTERNAL_SCHEMA` enforced |
+| `Validator` `StAXSource` + `null` | Valid/invalid detected |
+| `Validator` `StAXSource` + `StAXResult` | Validated output correct |
+| `Validator` `StAXSource` + `StreamResult` | `IllegalArgumentException` |
+| Malformed XML | Exception with useful diagnostics |
+| Unicode/emoji/namespaces | No character corruption or prefix confusion |
+| Many elements / long text | Heap/GC/timeouts within budget |
+| Sink failure mid-transform | No partial publish, resources closed |
+| Provider version change | Compatibility/security not extrapolated from JDK demo |
+| Concurrent requests | No shared mutable readers/validators |
 
-### 12.1. So sánh performance một cách công bằng
+### 12.1. Fair Performance Comparison
 
-Sử dụng cùng JDK/provider, XML/XSD/XSLT/output semantics, đo warmup, peak heap, allocations, GC pauses, time/record và native/temp disk. Với XSLT sort/group rất lớn có thể không đạt memory bound dù StAX adapter có mặt; benchmark chính pipeline chứ không chỉ số lần gọi `reader.next()`.
+Use the same JDK/provider, XML/XSD/XSLT/output semantics, and measure warmup, peak heap, allocations, GC pauses, time/record, and native/temp disk. Large XSLT sorting/grouping may not achieve bounded memory even with StAX adapters; benchmark the pipeline itself rather than just counting `reader.next()` calls.
 
-### 12.2. Không có “XML streaming = luôn an toàn”
+### 12.2. There Is No "XML Streaming = Always Safe"
 
-StAX chỉ cung cấp cách kéo dữ liệu. XXE, entity expansion, XML quá sâu, input vô hạn, output amplification, XSLT recursion và path access vẫn cần kiểm soát. Thực thi security policy ở **mọi tầng** và **fail closed** nếu provider không hỗ trợ thuộc tính bắt buộc.
+StAX only provides a way to pull data. XXE, entity expansion, overly deep XML, unbounded input, output amplification, XSLT recursion, and path access still need controls. Enforce security policies at **every layer** and **fail closed** if a provider does not support a required property.
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-**1.** StAXSource bọc gì?
+**1.** What does `StAXSource` wrap?
 
-**Đáp án:** XMLStreamReader hoặc XMLEventReader thành JAXP Source.
+**Answer:** An `XMLStreamReader` or `XMLEventReader` as a JAXP `Source`.
 
-**2.** StAXResult bọc gì?
+**2.** What does `StAXResult` wrap?
 
-**Đáp án:** XMLStreamWriter hoặc XMLEventWriter thành JAXP Result.
+**Answer:** An `XMLStreamWriter` or `XMLEventWriter` as a JAXP `Result`.
 
-**3.** Các adapter nằm ở đâu, có lỗi thời không?
+**3.** Where do these adapters live, and are they obsolete?
 
-**Đáp án:** `javax.xml.transform.stax`, module `java.xml`, từ Java 6 và còn hỗ trợ ở Java SE 26.
+**Answer:** `javax.xml.transform.stax`, module `java.xml`, since Java 6 and still supported in Java SE 26.
 
-**4.** Reader phải ở event nào lúc tạo StAXSource?
+**4.** Which event must the reader be at when creating `StAXSource`?
 
-**Đáp án:** `START_DOCUMENT` hoặc `START_ELEMENT`, và reader không null.
+**Answer:** `START_DOCUMENT` or `START_ELEMENT`, with a non-null reader.
 
-**5.** Có thể dùng cùng StAXSource cho validate rồi transform?
+**5.** Can the same `StAXSource` be used to validate and then transform?
 
-**Đáp án:** Không. Nguồn bị tiêu thụ; cần reader/source mới hoặc pipeline khác.
+**Answer:** No. The source is consumed; a new reader/source or a different pipeline is needed.
 
-**6.** Identity Transformer có bảo đảm cùng bytes với XML đầu vào?
+**6.** Does an identity `Transformer` guarantee identical bytes to the input XML?
 
-**Đáp án:** Không. XML serializer có thể khác XML declaration, whitespace/quotes/prefixes dù cấu trúc đúng.
+**Answer:** No. The XML serializer may vary XML declarations, whitespace, quotes, or prefixes even with valid structure.
 
-**7.** Validator có chấp nhận StAXSource cùng StreamResult?
+**7.** Does `Validator` accept `StAXSource` paired with `StreamResult`?
 
-**Đáp án:** Không. Dùng null/StAXResult, hoặc dùng identity Transformer nếu muốn chuyển kiểu.
+**Answer:** No. Use `null`/`StAXResult`, or use an identity `Transformer` to convert types.
 
-**8.** Có thể dùng `StAXResult` để ghi file không?
+**8.** Can `StAXResult` write to a file?
 
-**Đáp án:** Có nếu underlying XMLStreamWriter/XMLEventWriter được tạo trên file/stream sink, nhưng adapter không tự quản lý file.
+**Answer:** Yes, if the underlying `XMLStreamWriter`/`XMLEventWriter` was created over a file/stream sink, though the adapter does not manage files itself.
 
-**9.** StAXSource có bảo đảm XSLT O(1) memory?
+**9.** Does `StAXSource` guarantee O(1) memory for XSLT?
 
-**Đáp án:** Không. Transformer có thể giữ cây/buffer nội bộ; cần benchmark.
+**Answer:** No. The `Transformer` may maintain internal trees/buffers; benchmarking is required.
 
-**10.** Vì sao dùng ACCESS_EXTERNAL_STYLESHEET với XSLT?
+**10.** Why set `ACCESS_EXTERNAL_STYLESHEET` with XSLT?
 
-**Đáp án:** Chặn stylesheet imports/includes và external document() access, tránh file/network exposure.
+**Answer:** To block stylesheet imports/includes and external `document()` access, preventing file/network exposure.
 
-**11.** Vì sao dùng ACCESS_EXTERNAL_SCHEMA với XSD?
+**11.** Why set `ACCESS_EXTERNAL_SCHEMA` with XSD?
 
-**Đáp án:** Chặn external schema references, không nhầm với stylesheet property.
+**Answer:** To block external schema references; do not confuse it with the stylesheet property.
 
-**12.** Vì sao close StAX reader chưa đủ?
+**12.** Why is closing the StAX reader alone insufficient?
 
-**Đáp án:** Caller vẫn phải close InputStream/Reader nguồn.
+**Answer:** The caller must still close the source `InputStream`/`Reader`.
 
-**13.** Vì sao demo dùng StringWriter nhưng production nên cẩn thận?
+**13.** Why does the demo use `StringWriter`, while production should be careful?
 
-**Đáp án:** StringWriter giữ toàn bộ XML output trên heap; chỉ hợp lý cho output nhỏ/giới hạn.
+**Answer:** `StringWriter` keeps the entire XML output on the heap; it is only suitable for small, bounded outputs.
 
-**14.** `Validator` có thread-safe không?
+**14.** Is `Validator` thread-safe?
 
-**Đáp án:** Không. Tạo validator phù hợp mỗi request/operation.
+**Answer:** No. Create a dedicated validator per request/operation.
 
-### Bài tập thực hành
+### Practical Exercises
 
-1. Chạy `StaxJaxpTransformDemo`, thêm title có tiếng Việt/emoji, kiểm tra dữ liệu parse lại.
-2. Thay identity `XMLStreamReader` bằng `XMLEventReader`, so sánh constructor.
-3. Viết identity Transformer output qua StreamResult thay cho StAXResult, xác nhận cả hai cách hợp lệ với Transformer provider.
-4. Di chuyển reader tới CHARACTERS trước khi tạo StAXSource, quan sát exception.
-5. Thử dùng một StAXSource hai lần, rồi sửa bằng cách mở nguồn mới.
-6. Đổi XSLT 1.0 để lọc book theo attribute, xác nhận kết quả.
-7. Viết test XSLT dùng `document()` và bảo đảm bị deny.
-8. Chạy `StaxJaxpValidationDemo`, sửa amount thành -3 để xác nhận SAXException.
-9. Thử cặp StAXSource/StreamResult trong Validator và ghi nhận IllegalArgumentException.
-10. Thêm XSD import từ URL trong môi trường test và xác nhận external access bị chặn.
-11. Thiết kế đoạn code đọc XML từ file lớn và ghi XML ra temp file, không dùng StringWriter.
-12. Benchmark StAXSource + XSLT so với direct StAX reader→writer trên dữ liệu lớn.
-13. Kiểm tra behavior và security khi thay JAXP provider/version khác.
-14. Viết workflow validate → transform → validate output, mỗi lượt có reader riêng.
-15. Dùng checksum + atomic publish để tránh file XML nửa chừng khi output sink thất bại.
+1. Run `StaxJaxpTransformDemo`, add a title with Vietnamese/emoji, and verify re-parsed data.
+2. Replace the identity `XMLStreamReader` with `XMLEventReader` and compare constructors.
+3. Write identity `Transformer` output through `StreamResult` instead of `StAXResult`, confirming both work with the `Transformer` provider.
+4. Advance the reader to `CHARACTERS` before creating `StAXSource` and observe the exception.
+5. Try using one `StAXSource` twice, then fix it by opening a fresh source.
+6. Modify the XSLT 1.0 to filter books by attribute and verify the output.
+7. Write a test where XSLT uses `document()` and ensure it is denied.
+8. Run `StaxJaxpValidationDemo`, set amount to `-3` to confirm `SAXException`.
+9. Test the `StAXSource`/`StreamResult` pair in `Validator` and observe `IllegalArgumentException`.
+10. Add an XSD import from a URL in a test environment and confirm external access is blocked.
+11. Design code reading XML from a large file and writing XML to a temp file without `StringWriter`.
+12. Benchmark `StAXSource` + XSLT against a direct StAX reader→writer on large data.
+13. Verify behavior and security when switching to another JAXP provider/version.
+14. Write a validate → transform → validate-output workflow, each pass with its own reader.
+15. Use checksums + atomic publishing to avoid half-written XML files when the output sink fails.
 
-## 14. Tài liệu chính thức và nguồn tham khảo
+## 14. Official Documentation and References
 
-- [Oracle Java SE 26 — StAXSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/stax/StAXSource.html): single-use, constructor preconditions, FEATURE.
-- [Oracle Java SE 26 — StAXResult](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/stax/StAXResult.html): XMLStreamWriter/XMLEventWriter adapter.
-- [Oracle Java SE 26 — package javax.xml.transform.stax](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/stax/package-summary.html): Source/Result mapping.
+- [Oracle Java SE 26 — StAXSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/stax/StAXSource.html): single-use, constructor preconditions, `FEATURE`.
+- [Oracle Java SE 26 — StAXResult](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/stax/StAXResult.html): `XMLStreamWriter`/`XMLEventWriter` adapter.
+- [Oracle Java SE 26 — package javax.xml.transform.stax](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/stax/package-summary.html): `Source`/`Result` mapping.
 - [Oracle Java SE 26 — TransformerFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/TransformerFactory.html): identity/XSLT, features, external access.
-- [Oracle Java SE 26 — Transformer](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/Transformer.html): transform(Source, Result).
-- [Oracle Java SE 26 — Source](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/Source.html): abstraction đầu vào.
-- [Oracle Java SE 26 — Result](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/Result.html): abstraction đầu ra.
+- [Oracle Java SE 26 — Transformer](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/Transformer.html): `transform(Source, Result)`.
+- [Oracle Java SE 26 — Source](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/Source.html): input abstraction.
+- [Oracle Java SE 26 — Result](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/transform/Result.html): output abstraction.
 - [Oracle Java SE 26 — XMLInputFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLInputFactory.html): StAX parser security properties.
-- [Oracle Java SE 26 — XMLStreamReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): cursor and close.
+- [Oracle Java SE 26 — XMLStreamReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamReader.html): cursor and `close`.
 - [Oracle Java SE 26 — XMLEventReader](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLEventReader.html): event reader.
-- [Oracle Java SE 26 — XMLOutputFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html): tạo XML writers.
+- [Oracle Java SE 26 — XMLOutputFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLOutputFactory.html): creating XML writers.
 - [Oracle Java SE 26 — XMLStreamWriter](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLStreamWriter.html): writer contract.
 - [Oracle Java SE 26 — XMLEventWriter](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/stream/XMLEventWriter.html): event writer.
-- [Oracle Java SE 26 — Validator](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/validation/Validator.html): cặp Source/Result hợp lệ.
+- [Oracle Java SE 26 — Validator](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/validation/Validator.html): valid `Source`/`Result` pairings.
 - [Oracle Java SE 26 — SchemaFactory](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/validation/SchemaFactory.html): XSD compilation.
-- [Oracle Java SE 26 — XMLConstants](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/XMLConstants.html): FEATURE_SECURE_PROCESSING, ACCESS_EXTERNAL_*.
-- [Oracle Java SE 26 — java.xml module](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/module-summary.html): API hiện hành.
-- [Oracle Java SE 17 — StAXSource](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/transform/stax/StAXSource.html): tham chiếu cho `javac --release 17`.
-- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): chống XML XXE/SSRF.
+- [Oracle Java SE 26 — XMLConstants](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/javax/xml/XMLConstants.html): `FEATURE_SECURE_PROCESSING`, `ACCESS_EXTERNAL_*`.
+- [Oracle Java SE 26 — java.xml module](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/module-summary.html): current APIs.
+- [Oracle Java SE 17 — StAXSource](https://docs.oracle.com/en/java/javase/17/docs/api/java.xml/javax/xml/transform/stax/StAXSource.html): reference for `javac --release 17`.
+- [OWASP — XML External Entity Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html): preventing XML XXE/SSRF.
 
-**Ghi nhớ:** `StAXSource` đưa **StAX reader** vào JAXP `Source`, `StAXResult` đưa JAXP `Result` ra **StAX writer**. Đây là các API Java 6 còn áp dụng, giúp tích hợp identity/XSLT transformation và XSD validation mà không buộc application tự tạo DOM. Nhưng `StAXSource` bị **tiêu thụ sau một lần dùng**, `Validator` chỉ cho cặp `StAXSource+StAXResult` hoặc Result null, và **adapter không bảo đảm XSLT dùng bộ nhớ O(1)**. Luôn cấu hình DTD/external access ở mọi tầng, giới hạn input/output và đóng cả reader/writer lẫn source/sink.
+**Key takeaway:** `StAXSource` adapts a **StAX reader** into a JAXP `Source`, and `StAXResult` adapts a JAXP `Result` into a **StAX writer**. These Java 6 APIs remain applicable, integrating identity/XSLT transformation and XSD validation without forcing applications to build a DOM. However, `StAXSource` is **consumed after one use**, `Validator` permits only `StAXSource+StAXResult` or a `null` `Result`, and **adapters do not guarantee O(1) memory for XSLT**. Always configure DTD/external access at every layer, bound input/output, and close both readers/writers and sources/sinks.

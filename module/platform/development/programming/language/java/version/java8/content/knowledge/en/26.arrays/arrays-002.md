@@ -1,50 +1,50 @@
-# Sắp xếp toàn mảng hoặc một khoảng trong Java
+# Sorting a Whole Array or a Range in Java
 
-`java.util.Arrays.sort(...)` là API chuẩn để sắp xếp phần tử **ngay trong mảng ban đầu**, có từ lâu và vẫn được hỗ trợ trong Java hiện hành. Với mảng `int[]`, `double[]`, `String[]` hay một mảng object, ta có thể yêu cầu:
+`java.util.Arrays.sort(...)` is the standard API for sorting elements **directly in the original array**, available for a long time and still supported in current Java. For an `int[]`, `double[]`, `String[]`, or an object array, you can request:
 
-- **Sắp xếp toàn bộ mảng:** `Arrays.sort(a)`.
-- **Sắp xếp một khoảng liên tiếp:** `Arrays.sort(a, fromIndex, toIndex)`.
-- **Định nghĩa thứ tự cho object:** `Arrays.sort(objects, comparator)` hoặc `Arrays.sort(objects, fromIndex, toIndex, comparator)`.
-- **Cân nhắc xử lý song song:** `Arrays.parallelSort(...)`, cũng có overload toàn mảng hoặc theo khoảng.
+- **Sort the whole array:** `Arrays.sort(a)`.
+- **Sort a contiguous range:** `Arrays.sort(a, fromIndex, toIndex)`.
+- **Define an order for objects:** `Arrays.sort(objects, comparator)` or `Arrays.sort(objects, fromIndex, toIndex, comparator)`.
+- **Consider parallel processing:** `Arrays.parallelSort(...)`, which also has whole-array and range overloads.
 
-Hai điều cốt lõi là: **khoảng sắp xếp dạng nửa mở `[fromIndex, toIndex)`** và **sort làm thay đổi chính mảng đã truyền vào**. Bài này giải thích rõ cú pháp, hợp đồng, độ ổn định, comparator, xử lý null, số thực đặc biệt, biên chỉ số, việc không thay đổi dữ liệu gốc và cách kiểm thử.
+Two core points are: **the sorting range is half-open `[fromIndex, toIndex)`** and **sort mutates the passed-in array itself**. This lesson clearly explains the syntax, contract, stability, comparators, null handling, special floating-point values, index bounds, preserving original data, and testing.
 
-## 1. Lựa chọn đúng overload
+## 1. Choosing the Right Overload
 
-Những dạng lời gọi phổ biến:
+Common call forms:
 
 ~~~java
-Arrays.sort(numbers);                     // Toàn mảng primitive.
-Arrays.sort(numbers, fromIndex, toIndex); // Một khoảng primitive.
+Arrays.sort(numbers);                     // Whole primitive array.
+Arrays.sort(numbers, fromIndex, toIndex); // A primitive range.
 
-Arrays.sort(words);                       // Toàn mảng object, natural order.
-Arrays.sort(words, fromIndex, toIndex);   // Khoảng object, natural order.
+Arrays.sort(words);                       // Whole object array, natural order.
+Arrays.sort(words, fromIndex, toIndex);   // Object range, natural order.
 
-Arrays.sort(tasks, byPriority);           // Toàn mảng object, comparator.
-Arrays.sort(tasks, fromIndex, toIndex, byPriority); // Khoảng object.
+Arrays.sort(tasks, byPriority);           // Whole object array, comparator.
+Arrays.sort(tasks, fromIndex, toIndex, byPriority); // Object range.
 
-Arrays.parallelSort(numbers);             // Tùy triển khai, có thể dùng song song.
+Arrays.parallelSort(numbers);             // Depending on implementation, may use parallelism.
 Arrays.parallelSort(numbers, fromIndex, toIndex);
 ~~~
 
-Đây là **mẫu cú pháp**, cần import `java.util.Arrays`, có sẵn các mảng/biến `numbers`, `words`, `tasks`, `byPriority` và chỉ số hợp lệ.
+These are **syntax templates**; they require `import java.util.Arrays`, existing arrays/variables `numbers`, `words`, `tasks`, `byPriority`, and valid indices.
 
-| Dữ liệu và mục tiêu | Phương thức phù hợp | Thứ tự sử dụng |
+| Data and goal | Appropriate method | Order used |
 |---|---|---|
-| `int[]`, `long[]`, `double[]`, v.v., toàn bộ | `Arrays.sort(a)` | Thứ tự tăng dần tự nhiên của kiểu primitive |
-| `int[]` hoặc kiểu primitive khác, chỉ một đoạn | `Arrays.sort(a, from, to)` | Tăng dần trong đoạn |
-| `String[]` hoặc object `Comparable` | `Arrays.sort(a)` | Thứ tự tự nhiên do `compareTo` xác định |
-| `T[]` theo thứ tự nghiệp vụ | `Arrays.sort(a, comparator)` | Thứ tự từ `Comparator` |
-| `T[]`, chỉ một đoạn, theo comparator | `Arrays.sort(a, from, to, comparator)` | Chỉ thay đổi đoạn đã chỉ định |
-| Mảng lớn, cần đo hiệu năng thực | `Arrays.parallelSort(...)` | Có thể thực hiện một phần công việc song song |
+| `int[]`, `long[]`, `double[]`, etc., whole array | `Arrays.sort(a)` | Natural ascending order of the primitive type |
+| `int[]` or other primitive type, only a segment | `Arrays.sort(a, from, to)` | Ascending within the segment |
+| `String[]` or `Comparable` objects | `Arrays.sort(a)` | Natural order determined by `compareTo` |
+| `T[]` in business order | `Arrays.sort(a, comparator)` | Order from `Comparator` |
+| `T[]`, only a segment, with comparator | `Arrays.sort(a, from, to, comparator)` | Modifies only the specified segment |
+| Large arrays, requiring actual performance measurement | `Arrays.parallelSort(...)` | May execute part of the work in parallel |
 
-`Arrays.sort` hỗ trợ những mảng primitive có thứ tự số như `byte[]`, `short[]`, `char[]`, `int[]`, `long[]`, `float[]`, `double[]`, và mảng object. **Không có overload `Arrays.sort(boolean[])`**, vì `boolean` không có thứ tự số học tự nhiên như các kiểu trên.
+`Arrays.sort` supports primitive arrays with numeric ordering such as `byte[]`, `short[]`, `char[]`, `int[]`, `long[]`, `float[]`, `double[]`, and object arrays. **There is no `Arrays.sort(boolean[])` overload**, because `boolean` does not have a natural arithmetic order like the types above.
 
-Trong phần còn lại, mọi code cần `import java.util.Arrays;` (và `java.util.Comparator` khi dùng comparator), trừ khi được ghi rõ là ví dụ độc lập.
+In the remainder of the lesson, all code requires `import java.util.Arrays;` (and `java.util.Comparator` when using a comparator), unless explicitly noted as a standalone example.
 
-## 2. Sắp xếp toàn bộ mảng primitive
+## 2. Sorting a Whole Primitive Array
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 int[] scores = {9, 1, 5, 3};
@@ -54,36 +54,36 @@ System.out.println(Arrays.toString(scores));
 // [1, 3, 5, 9]
 ~~~
 
-Mảnh code này đặt trong một phương thức. `Arrays.sort(scores)` sắp lại **chính các phần tử của `scores`**, chứ không trả về một mảng khác. Đây là phép thay đổi (*mutating*) và giá trị trả về của `sort` là `void`.
+This snippet is placed inside a method. `Arrays.sort(scores)` rearranges **the elements of `scores` itself**, rather than returning a different array. This is a *mutating* operation and the return type of `sort` is `void`.
 
-Với mảng `int[]` thông thường, kết quả là thứ tự tăng dần: phần tử nhỏ đứng trước phần tử lớn. Những giá trị bằng nhau vẫn được giữ đủ số lần xuất hiện; `sort` không khử trùng lặp và không chuyển mảng thành Set.
+For an ordinary `int[]` array, the result is ascending order: smaller elements precede larger ones. Equal values are preserved with their full occurrence count; `sort` does not deduplicate and does not convert the array into a `Set`.
 
 ~~~java
 int[] numbers = {4, -2, 4, 0};
 Arrays.sort(numbers); // [-2, 0, 4, 4]
 ~~~
 
-Lưu ý: `Arrays.toString(a)` chỉ dùng để **in trực quan một mảng một chiều**; in trực tiếp một mảng bằng `System.out.println(a)` không cho danh sách phần tử dễ đọc.
+Note: `Arrays.toString(a)` is used to **visibly print a one-dimensional array**; printing an array directly with `System.out.println(a)` does not produce a readable element list.
 
-### 2.1. Primitive khác: char, long, double
+### 2.1. Other Primitives: char, long, double
 
-- `long[]` được sắp theo giá trị `long` có dấu, tăng dần.
-- `char[]` được sắp theo giá trị `char` (đơn vị mã UTF-16), **không phải sắp từ tiếng Việt theo quy tắc ngôn ngữ**; nếu cần thứ tự chữ, phải chọn giải pháp so sánh chuỗi/ngôn ngữ phù hợp.
-- `float[]` và `double[]` có quy tắc thứ tự tổng đặc biệt để xử lý `NaN` và hai loại zero, không chỉ dựa vào toán tử `<`.
-- `boolean[]` không có lời gọi `Arrays.sort` hợp lệ.
+- `long[]` is sorted by signed `long` value, ascending.
+- `char[]` is sorted by `char` value (UTF-16 code unit), **not Vietnamese alphabetical sorting according to linguistic rules**; if alphabetic text order is needed, choose an appropriate string/locale comparison solution.
+- `float[]` and `double[]` have a special total-order rule to handle `NaN` and the two zeros, rather than relying solely on the `<` operator.
+- `boolean[]` has no valid `Arrays.sort` call.
 
-Với mảng primitive, `Arrays.sort(a, comparator)` **không tồn tại**. Nếu muốn một thứ tự tùy biến bằng comparator, thường phải dùng mảng object, ví dụ `Integer[]`, hoặc dùng một thuật toán chuyên biệt trên `int[]`. Cần cân nhắc boxing và chi phí bộ nhớ nếu dữ liệu rất lớn.
+For primitive arrays, `Arrays.sort(a, comparator)` **does not exist**. If a custom order via comparator is wanted, you typically have to use an object array such as `Integer[]`, or use a specialized algorithm on `int[]`. Weigh boxing and memory overhead if the dataset is very large.
 
-## 3. Sắp xếp một khoảng: [fromIndex, toIndex)
+## 3. Sorting a Range: [fromIndex, toIndex)
 
-Ký hiệu `[fromIndex, toIndex)` nghĩa là:
+The `[fromIndex, toIndex)` notation means:
 
-- `fromIndex` được tính **bao gồm**.
-- `toIndex` được tính **loại trừ**.
-- Chỉ những vị trí có `fromIndex <= i < toIndex` mới được sắp lại.
-- Các vị trí **bên ngoài khoảng** được giữ nguyên.
+- `fromIndex` is **inclusive**.
+- `toIndex` is **exclusive**.
+- Only positions where `fromIndex <= i < toIndex` are rearranged.
+- Positions **outside the range** remain unchanged.
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] data = {9, 7, 4, 1, 8, 2};
@@ -93,47 +93,47 @@ System.out.println(Arrays.toString(data));
 // [9, 1, 4, 7, 8, 2]
 ~~~
 
-Ở đây, mảng có chỉ số 0 đến 5; chỉ sắp đoạn có chỉ số **1, 2, 3, 4**.
+Here, the array has indices 0 through 5; only the segment at indices **1, 2, 3, 4** is sorted.
 
 ~~~text
-Chỉ số:   0  1  2  3  4  5
-Trước:    9  7  4  1  8  2
+Index:    0  1  2  3  4  5
+Before:   9  7  4  1  8  2
              |--------|
-Sắp:         [7, 4, 1, 8]  ->  [1, 4, 7, 8]
-Sau:      9  1  4  7  8  2
-           ^              ^
-        giữ nguyên     giữ nguyên
+Sort:        [7, 4, 1, 8]  ->  [1, 4, 7, 8]
+After:    9  1  4  7  8  2
+          ^              ^
+      unchanged      unchanged
 ~~~
 
-Dấu `[from, to)` thường dùng cho nhiều API Java khác như `Arrays.copyOfRange` hoặc `List.subList`, nhưng cần đọc hợp đồng từng API; không dựa vào việc tên phương thức “có vẻ giống nhau”.
+The `[from, to)` convention is commonly used by many other Java APIs like `Arrays.copyOfRange` or `List.subList`, but read each API's contract; do not rely on method names "looking similar".
 
-### 3.1. Các khoảng thường gặp
+### 3.1. Common Ranges
 
-Giả sử `n = array.length`:
+Suppose `n = array.length`:
 
-| Khoảng | Ý nghĩa | Kết quả |
+| Range | Meaning | Result |
 |---|---|---|
-| `[0, n)` | Toàn bộ mảng | Tương đương về vùng sắp xếp với `Arrays.sort(array)` |
-| `[1, n - 1)` | Bỏ phần tử đầu và phần tử cuối | Chỉ phần giữa thay đổi |
-| `[k, k)` | Khoảng rỗng | Không phần tử nào thay đổi |
-| `[k, k + 1)` | Một phần tử | Kết quả không đổi |
-| `[0, 0)` | Khoảng rỗng tại đầu | Không thay đổi |
-| `[n, n)` | Khoảng rỗng hợp lệ tại cuối | Không thay đổi |
-| `[2, 1)` | from lớn hơn to | `IllegalArgumentException` |
-| `[-1, 2)` | Chỉ số bắt đầu âm | `ArrayIndexOutOfBoundsException` |
-| `[0, n + 1)` | Chỉ số kết thúc vượt giới hạn | `ArrayIndexOutOfBoundsException` |
+| `[0, n)` | Whole array | Equivalent in sorted region to `Arrays.sort(array)` |
+| `[1, n - 1)` | Exclude first and last element | Only the middle part changes |
+| `[k, k)` | Empty range | No elements change |
+| `[k, k + 1)` | Single element | Result unchanged |
+| `[0, 0)` | Empty range at start | Unchanged |
+| `[n, n)` | Valid empty range at end | Unchanged |
+| `[2, 1)` | `from` greater than `to` | `IllegalArgumentException` |
+| `[-1, 2)` | Negative start index | `ArrayIndexOutOfBoundsException` |
+| `[0, n + 1)` | End index out of bounds | `ArrayIndexOutOfBoundsException` |
 
-Không dùng `array.length - 1` làm `toIndex` khi muốn bao gồm phần tử cuối: vì chỉ số kết thúc là **exclusive**, muốn sắp cả mảng thì `toIndex = array.length`.
+Do not use `array.length - 1` as `toIndex` when you want to include the last element: because the end index is **exclusive**, to sort the whole array, `toIndex = array.length`.
 
-### 3.2. Tính đúng số lượng phần tử của khoảng
+### 3.2. Computing the Exact Element Count of a Range
 
-Số phần tử trong khoảng hợp lệ là:
+The number of elements in a valid range is:
 
 \[
 \text{length of range} = \text{toIndex} - \text{fromIndex}
 \]
 
-Ví dụ từ chỉ số 2 đến trước chỉ số 6 có **4 phần tử**, không phải 5. Đổi từ chỉ số bắt đầu và số lượng phần tử:
+For example, from index 2 to before index 6 there are **4 elements**, not 5. Converting from a start index and element count:
 
 ~~~java
 int from = 2;
@@ -142,19 +142,19 @@ int to = from + count;
 Arrays.sort(data, from, to);
 ~~~
 
-Đây là đoạn có thể chạy khi đã có `data` với ít nhất 5 phần tử. Trước khi tính `from + count` từ dữ liệu không tin cậy, cần tránh tràn `int` và xác minh các giới hạn; quy tắc an toàn là `0 <= from <= data.length` và `0 <= count <= data.length - from`, sau đó mới tính `to`.
+This snippet runs when `data` has at least 5 elements. Before computing `from + count` from untrusted data, avoid `int` overflow and verify bounds; the safe rule is `0 <= from <= data.length` and `0 <= count <= data.length - from`, and only then compute `to`.
 
-### 3.3. Sắp xếp khoảng có thay đổi các phần tử khác không?
+### 3.3. Does Range Sorting Modify Other Elements?
 
-Không. Nếu chỉ định khoảng hợp lệ, những vị trí ngoài `[from, to)` **không bị hoán vị hoặc ghi đè bởi phép sắp xếp khoảng**.
+No. When a valid range is specified, positions outside `[from, to)` **are not permuted or overwritten by the range sort**.
 
-Điều này phù hợp khi mảng có header, sentinel, phần tử cố định hoặc nhiều phần cần giữ thứ tự riêng. Tuy nhiên, **toàn bộ mảng sau đó không nhất thiết được sắp tăng dần**; chỉ đoạn được chỉ định có thứ tự theo comparator.
+This is suitable when the array has a header, sentinel, fixed elements, or multiple sections requiring separate ordering. However, **the entire array afterward is not necessarily sorted ascending**; only the specified segment is ordered according to the comparator.
 
-Ví dụ: sau `Arrays.sort(data, 1, 5)`, giá trị `9` ở đầu vẫn lớn hơn giá trị `1` ngay sau nó. Không gọi `Arrays.binarySearch(data, target)` trên **toàn bộ** mảng rồi kỳ vọng kết quả đúng khi chỉ một đoạn được sắp. Nếu tìm kiếm trong đoạn đã sắp, dùng overload `Arrays.binarySearch(data, from, to, target)`.
+For example, after `Arrays.sort(data, 1, 5)`, the value `9` at the start is still greater than `1` right after it. Do not call `Arrays.binarySearch(data, target)` on the **whole** array expecting correct results when only a segment was sorted. To search within the sorted segment, use the `Arrays.binarySearch(data, from, to, target)` overload.
 
-## 4. Mảng object: thứ tự tự nhiên và Comparable
+## 4. Object Arrays: Natural Ordering and Comparable
 
-Mảng `String[]` có thể dùng overload không có comparator:
+A `String[]` array can use the overload without a comparator:
 
 ~~~java
 String[] fruits = {"pear", "apple", "kiwi"};
@@ -164,40 +164,40 @@ System.out.println(Arrays.toString(fruits));
 // [apple, kiwi, pear]
 ~~~
 
-Mảng object sắp theo thứ tự **tự nhiên** của phần tử, dựa vào `Comparable.compareTo`. Với `String`, thứ tự không tự nhiên là thứ tự từ điển tiếng Việt theo văn hóa địa phương; `String.compareTo` so theo đơn vị mã UTF-16. Nếu muốn thứ tự ngôn ngữ, phải chọn comparator thích hợp, có thể dùng `java.text.Collator` theo `Locale`.
+Object arrays are sorted according to the **natural ordering** of their elements, relying on `Comparable.compareTo`. For `String`, natural ordering is not localized Vietnamese dictionary order; `String.compareTo` compares by UTF-16 code units. If linguistic ordering is desired, choose an appropriate comparator, possibly using `java.text.Collator` with a `Locale`.
 
-Nếu class nghiệp vụ có thứ tự tự nhiên hợp lý, nó có thể triển khai `Comparable<T>`. Khi không có thứ tự tự nhiên phù hợp cho mọi ngữ cảnh, **đừng ép class triển khai Comparable chỉ để sắp xếp một màn hình**; dùng comparator tường minh sẽ dễ mở rộng hơn.
+If a business class has a sensible natural order, it can implement `Comparable<T>`. When there is no single natural order fitting every context, **do not force the class to implement Comparable just to sort one screen**; using an explicit comparator is easier to extend.
 
-Ví dụ chữ ký:
+Signature examples:
 
 ~~~java
-Arrays.sort(items);            // Các phần tử phải mutually comparable.
-Arrays.sort(items, from, to);   // Cũng theo natural ordering.
+Arrays.sort(items);            // Elements must be mutually comparable.
+Arrays.sort(items, from, to);   // Also uses natural ordering.
 ~~~
 
-Hai lời gọi là mẫu minh họa, không phải code độc lập.
+These two calls are illustrative templates, not standalone code.
 
-### 4.1. Comparator chọn thứ tự nghiệp vụ
+### 4.1. Choosing Business Order with a Comparator
 
-Ví dụ cần sắp task theo `priority`:
+For example, sorting tasks by `priority`:
 
 ~~~java
 Arrays.sort(tasks, Comparator.comparingInt(
         task -> task.priority));
 ~~~
 
-Đây là mảnh mã với `tasks` là `Task[]` và class `Task` có field `priority`. `Comparator.comparingInt` tránh boxing giá trị `int` khi so sánh và dễ đọc.
+This is a code snippet with `tasks` as `Task[]` and class `Task` having field `priority`. `Comparator.comparingInt` avoids boxing `int` values during comparison and is easy to read.
 
-Muốn giảm dần:
+For descending order:
 
 ~~~java
 Arrays.sort(tasks, Comparator.comparingInt(
         (Task task) -> task.priority).reversed());
 ~~~
 
-Ở chương trình hoàn chỉnh phía dưới, `Task` có `id` và `priority`. Việc chỉ đảo comparator của priority **không tự nhiên tạo ra thứ tự phụ** giữa các task có cùng priority.
+In the complete program below, `Task` has `id` and `priority`. Simply reversing the priority comparator **does not naturally create a secondary ordering** among tasks with the same priority.
 
-Nếu muốn thứ tự xác định giữa các phần tử có giá trị khóa giống nhau:
+If you want a deterministic order among elements with the same key value:
 
 ~~~java
 Comparator<Task> byPriorityThenId =
@@ -207,9 +207,9 @@ Comparator<Task> byPriorityThenId =
 Arrays.sort(tasks, byPriorityThenId);
 ~~~
 
-`thenComparing` dùng thêm khóa phụ khi kết quả so sánh ưu tiên bằng 0; phù hợp khi business logic cần danh sách ổn định **theo khóa phụ**, khác với việc chỉ dựa vào stability của sort.
+`thenComparing` applies a secondary key when the primary comparison returns 0; this fits when business logic needs a list ordered **by a secondary key**, rather than relying solely on sort stability.
 
-### 4.2. Sắp xếp khoảng object với comparator
+### 4.2. Sorting an Object Range with a Comparator
 
 Overload:
 
@@ -217,7 +217,7 @@ Overload:
 Arrays.sort(tasks, fromIndex, toIndex, comparator);
 ~~~
 
-Ví dụ `tasks` ban đầu là `[A:2, B:1, C:2, D:1]`, sắp **[1, 4)** theo priority **giảm dần**:
+For example, if `tasks` initially is `[A:2, B:1, C:2, D:1]`, sorting **[1, 4)** by **descending** priority:
 
 ~~~java
 Arrays.sort(tasks, 1, 4,
@@ -225,64 +225,64 @@ Arrays.sort(tasks, 1, 4,
                 (Task t) -> t.priority).reversed());
 ~~~
 
-Kết quả là `[A:2, C:2, B:1, D:1]`. Phần tử ở index 0 vẫn là `A:2`. Trong đoạn được sắp, `C:2` đứng trước hai task priority 1. `B` và `D` có cùng priority, giữ thứ tự tương đối ban đầu do sắp object ổn định.
+The result is `[A:2, C:2, B:1, D:1]`. The element at index 0 remains `A:2`. Within the sorted range, `C:2` precedes the two priority-1 tasks. `B` and `D` have the same priority and keep their original relative order because object sorting is stable.
 
-## 5. Stable sort và ý nghĩa với mảng object
+## 5. Stable Sort and Its Meaning for Object Arrays
 
-`Arrays.sort(Object[])` và các overload dành cho object là **stable sort** theo hợp đồng Java: nếu comparator coi hai phần tử bằng nhau (`compare(a,b) == 0`), thứ tự tương đối của chúng không bị đảo chỉ do phép sort.
+`Arrays.sort(Object[])` and the object overloads are **stable sorts** by the Java contract: if the comparator considers two elements equal (`compare(a,b) == 0`), their relative order is not reversed simply by sorting.
 
-Ví dụ task nhập theo thứ tự:
+Example tasks entered in order:
 
 ~~~text
 [A:2, B:1, C:2, D:1]
 ~~~
 
-Sắp tăng dần theo priority:
+Sorted ascending by priority:
 
 ~~~text
 [B:1, D:1, A:2, C:2]
 ~~~
 
-Nhóm priority 1 vẫn `B` trước `D`; nhóm priority 2 vẫn `A` trước `C`. Đây là lợi ích quan trọng khi dữ liệu có **khóa sort bằng nhau** nhưng vẫn muốn bảo toàn thứ tự xuất hiện.
+The priority-1 group still has `B` before `D`; the priority-2 group still has `A` before `C`. This is an important benefit when data has **equal sort keys** and you want to preserve arrival order.
 
-Cần phân biệt:
+Distinguish carefully:
 
-- **Stable:** với các phần tử comparator xem bằng nhau, giữ đúng thứ tự tương đối ban đầu.
-- **Deterministic theo khóa phụ:** định nghĩa thêm `thenComparing(...)` để áp dụng một thứ tự rõ ràng ngay cả khi đầu vào có thứ tự khác.
-- **Distinct:** loại phần tử trùng. `Arrays.sort` không thực hiện điều này.
-- **Không thay đổi mảng:** không. Stable sort vẫn có thể hoán đổi vị trí các phần tử khác khóa; chỉ bảo toàn thứ tự tương đối trong nhóm bằng nhau.
+- **Stable:** for elements the comparator considers equal, preserves their original relative order.
+- **Deterministic by secondary key:** define `thenComparing(...)` to enforce an explicit order even when the input has a different order.
+- **Distinct:** removes duplicates. `Arrays.sort` does not do this.
+- **Does not mutate the array:** false. A stable sort can still swap elements with different keys; it only preserves relative order within equal-key groups.
 
-Với mảng primitive, **không có object identity** để quan sát hai giá trị giống nhau theo cách tương tự. Không viết logic dựa vào stability của thuật toán sắp primitive; API bảo đảm kết quả thứ tự giá trị, còn thuật toán triển khai có thể khác theo JDK.
+For primitive arrays, **there is no object identity** to observe two identical values in the same way. Do not write logic that relies on the stability of a primitive sorting algorithm; the API guarantees value ordering, while implementation algorithms can vary across JDKs.
 
-## 6. Comparator đúng hợp đồng để tránh kết quả sai
+## 6. Writing a Contract-Compliant Comparator to Avoid Wrong Results
 
-`Comparator` phải có thứ tự nhất quán. Với một comparator chuẩn, dấu của kết quả so sánh cho biết phần tử thứ nhất nhỏ hơn, bằng hay lớn hơn phần tử thứ hai; quan hệ này phải có tính đối xứng dấu và bắc cầu phù hợp.
+A `Comparator` must have a consistent ordering. For a standard comparator, the sign of the comparison result indicates whether the first element is less than, equal to, or greater than the second; this relation must satisfy proper sign symmetry and transitivity.
 
-### 6.1. Không trừ số nguyên để so sánh
+### 6.1. Do Not Subtract Integers to Compare
 
-Phản ví dụ:
+Counter-example:
 
 ~~~java
 Comparator<Task> wrong = (a, b) ->
         a.priority - b.priority;
 ~~~
 
-Đây là mảnh mã minh họa, dễ gây **tràn `int`** nếu hai giá trị rất lớn và rất nhỏ, khiến comparator trả dấu không đúng.
+This is an illustrative snippet prone to **`int` overflow** if two values are very large and very small, causing the comparator to return the wrong sign.
 
-Ưu tiên:
+Prefer:
 
 ~~~java
 Comparator<Task> correct = Comparator.comparingInt(
         task -> task.priority);
 ~~~
 
-Hoặc `Integer.compare(a.priority, b.priority)` khi viết lambda thủ công. Với `long` dùng `Long.compare` hoặc `Comparator.comparingLong`; với `double` dùng `Double.compare` hoặc `comparingDouble` để xử lý NaN/zero đúng theo API.
+Or `Integer.compare(a.priority, b.priority)` when writing a manual lambda. For `long`, use `Long.compare` or `Comparator.comparingLong`; for `double`, use `Double.compare` or `comparingDouble` to handle `NaN`/zero per the API.
 
-### 6.2. Null của object array phải có chính sách
+### 6.2. Object Array Nulls Need an Explicit Policy
 
-`Arrays.sort(objects)` theo natural order thông thường **không tự chấp nhận null** như một phần tử có thứ tự. Nếu phần tử null xuất hiện mà comparator không xử lý, phép so sánh có thể ném `NullPointerException`.
+`Arrays.sort(objects)` under ordinary natural order **does not automatically accept `null`** as an ordered element. If a `null` element appears and the comparator does not handle it, comparison may throw `NullPointerException`.
 
-Muốn đưa null lên đầu hoặc xuống cuối bằng comparator:
+To place nulls first or last using a comparator:
 
 ~~~java
 Integer[] boxed = {null, 3, 1, null, 2};
@@ -293,26 +293,26 @@ Arrays.sort(boxed,
 // [1, 2, 3, null, null]
 ~~~
 
-Đây là đoạn trong một phương thức với import `java.util.*;`. `nullsFirst` và `nullsLast` là API Comparator từ Java 8, vẫn hợp lệ.
+This snippet is inside a method with `import java.util.*;`. `nullsFirst` and `nullsLast` are `Comparator` APIs from Java 8 and remain valid.
 
-Với một mảng object có thể chứa null, nên **quyết định rõ null là giá trị hợp lệ hay lỗi**. Nếu null nghĩa dữ liệu không hoàn chỉnh, đôi khi phải reject trước khi sort thay vì âm thầm đẩy null về cuối.
+For an object array that might contain `null`, **explicitly decide whether `null` is a valid value or an error**. If `null` means incomplete data, sometimes it must be rejected before sorting rather than silently pushed to the end.
 
-### 6.3. Comparator vi phạm hợp đồng
+### 6.3. Comparators That Violate the Contract
 
-Comparator không bắc cầu, phụ thuộc vào trạng thái đang thay đổi hoặc cho kết quả khác giữa các lần gọi có thể gây sắp xếp không ổn định, kết quả khó hiểu hoặc có thể gây `IllegalArgumentException` tùy implementation. Đừng bắt exception này rồi xem như một lỗi ngẫu nhiên của Arrays; cần sửa comparator hoặc xác định lại quy tắc nghiệp vụ.
+A comparator that is non-transitive, depends on changing state, or returns different results across calls can cause unstable sorting, confusing output, or `IllegalArgumentException` depending on the implementation. Do not catch that exception and treat it as a random `Arrays` bug; fix the comparator or redefine the business rule.
 
-Tránh comparator có side effect như đọc đồng hồ, tăng counter dùng làm thứ tự, gọi random hoặc mutate chính dữ liệu đang sort. Lambda comparator nên là hàm nhất quán trong một lần sort.
+Avoid comparators with side effects such as reading the clock, incrementing a counter used for ordering, calling random generators, or mutating the data being sorted. A comparator lambda should be a consistent function during a sort.
 
-## 7. Giá trị float/double đặc biệt
+## 7. Special float/double Values
 
-`Arrays.sort(float[])` và `Arrays.sort(double[])` có quy tắc thứ tự tổng tương đương với `Float.compareTo`/`Double.compareTo`, thay vì chỉ dùng toán tử `<`:
+`Arrays.sort(float[])` and `Arrays.sort(double[])` follow a total ordering rule equivalent to `Float.compareTo`/`Double.compareTo`, rather than relying solely on the `<` operator:
 
-- `-Infinity` đứng trước mọi giá trị hữu hạn.
-- `-0.0` được coi là **nhỏ hơn `+0.0`** dù phép `==` cho true.
-- `+Infinity` đứng sau mọi giá trị hữu hạn.
-- `NaN` đứng **sau +Infinity**. Các NaN được coi bằng nhau cho mục đích thứ tự của phép sort.
+- `-Infinity` precedes all finite values.
+- `-0.0` is considered **less than `+0.0`** even though `==` evaluates to true.
+- `+Infinity` follows all finite values.
+- `NaN` comes **after +Infinity**. `NaN` values are considered equal for sorting order purposes.
 
-Ví dụ:
+Example:
 
 ~~~java
 double[] values = {
@@ -327,20 +327,20 @@ System.out.println(Arrays.toString(values));
 // [-Infinity, -0.0, 0.0, 1.0, Infinity, NaN, NaN]
 ~~~
 
-Đoạn mã đặt trong phương thức. **NaN không phải null** và `Double.NaN == Double.NaN` là false, nhưng hợp đồng thứ tự của `Arrays.sort(double[])` xử lý NaN nhất quán. Không tự viết comparator dựa vào `a < b ? -1 : (a > b ? 1 : 0)` cho double, vì nó không phân biệt đúng NaN và zero có dấu.
+This snippet is inside a method. **NaN is not null** and `Double.NaN == Double.NaN` is false, yet the ordering contract of `Arrays.sort(double[])` handles `NaN` consistently. Do not write a custom comparator using `a < b ? -1 : (a > b ? 1 : 0)` for `double`, because it does not properly distinguish `NaN` and signed zero.
 
-Nếu lĩnh vực nghiệp vụ yêu cầu tất cả số phải hữu hạn, nên kiểm dữ liệu và từ chối NaN/Infinity trước khi sort; Arrays.sort không tự biết quy tắc chất lượng dữ liệu của ứng dụng.
+If the business domain requires all numbers to be finite, validate the data and reject `NaN`/`Infinity` before sorting; `Arrays.sort` does not know the application's data quality rules.
 
-## 8. Sort là in-place: muốn giữ dữ liệu gốc thì sao?
+## 8. Sort Is In-Place: How to Preserve Original Data?
 
-`Arrays.sort` sắp xếp **mảng đang truyền vào**. Nó không trả mảng mới và không yêu cầu người dùng gán lại:
+`Arrays.sort` sorts **the array passed in**. It does not return a new array and does not require the caller to reassign:
 
 ~~~java
 int[] source = {4, 1, 3};
-Arrays.sort(source); // source giờ thành [1, 3, 4].
+Arrays.sort(source); // source is now [1, 3, 4].
 ~~~
 
-Nếu mã khác cũng tham chiếu cùng mảng, nó thấy dữ liệu đã đổi. Khi cần giữ nguyên:
+If other code also references the same array, it sees the changed data. When you need to preserve the original:
 
 ~~~java
 int[] original = {4, 1, 3};
@@ -351,11 +351,11 @@ System.out.println(Arrays.toString(original)); // [4, 1, 3]
 System.out.println(Arrays.toString(sorted));   // [1, 3, 4]
 ~~~
 
-Đây là mảnh mã chạy được khi import Arrays. Có thể dùng `original.clone()` để tạo bản sao mảng một chiều.
+This snippet is runnable when `Arrays` is imported. You can also use `original.clone()` to create a copy of a one-dimensional array.
 
-**Sao chép mảng object là shallow copy:** `Task[] copied = tasks.clone()` tạo một mảng chứa các tham chiếu mới về mặt mảng, nhưng **không clone từng object Task**. Sort trên `copied` không thay vị trí trong `tasks`, nhưng sửa nội dung của một Task dùng chung vẫn ảnh hưởng cả hai mảng. Cần deep copy nếu nghiệp vụ yêu cầu object độc lập.
+**Copying an object array is a shallow copy:** `Task[] copied = tasks.clone()` creates a new array holding references, **without cloning each `Task` object**. Sorting `copied` does not change positions in `tasks`, but mutating the contents of a shared `Task` still affects both arrays. A deep copy is needed if the business logic requires independent objects.
 
-### 8.1. Muốn chỉ lấy đoạn đã sắp thành mảng mới
+### 8.1. Getting Only the Sorted Segment as a New Array
 
 ~~~java
 int[] original = {9, 7, 4, 1, 8, 2};
@@ -366,13 +366,13 @@ Arrays.sort(section);
 // section:  [1, 4, 7, 8]
 ~~~
 
-`Arrays.copyOfRange` có khoảng `[from, to)`, nhưng **khác `sort` ở xử lý cận vượt cuối**: với `to` lớn hơn chiều dài mảng, `copyOfRange` có thể tạo đoạn dài hơn và **điền giá trị mặc định** cho phần vượt (tùy loại mảng), còn `Arrays.sort(a, from, to)` từ chối `toIndex > a.length`. Đừng coi hai API này là có cùng hợp đồng kiểm tra cận.
+`Arrays.copyOfRange` uses `[from, to)`, yet **differs from `sort` in handling bounds beyond the end**: when `to` exceeds the array length, `copyOfRange` can create a longer segment and **pad default values** for the excess (depending on array type), whereas `Arrays.sort(a, from, to)` rejects `toIndex > a.length`. Do not assume these two APIs share the same bounds-checking contract.
 
-## 9. Khi nào dùng Arrays.parallelSort?
+## 9. When to Use Arrays.parallelSort?
 
-`Arrays.parallelSort(...)` có từ Java 8 và vẫn được hỗ trợ. Có cả các overload toàn mảng, một khoảng và object Comparator tương ứng. Nó dùng thuật toán song song thích hợp với phần tử primitive/object và có thể tận dụng các tác vụ trên `ForkJoinPool.commonPool()` tùy kích thước dữ liệu và môi trường.
+`Arrays.parallelSort(...)` has been available since Java 8 and remains supported. It includes the corresponding whole-array, range, and object `Comparator` overloads. It uses a parallel algorithm suitable for primitive/object elements and can utilize tasks on `ForkJoinPool.commonPool()` depending on data size and environment.
 
-Ví dụ:
+Example:
 
 ~~~java
 int[] data = {6, 3, 5, 1, 4, 2};
@@ -382,21 +382,21 @@ System.out.println(Arrays.toString(data));
 // [6, 1, 3, 4, 5, 2]
 ~~~
 
-Đây là đoạn trong một phương thức. Vẫn là **khoảng nửa mở**, vẫn sửa **mảng ban đầu**, vẫn chỉ sắp vùng [1,5).
+This snippet is inside a method. It still uses a **half-open range**, still modifies **the original array**, and still sorts only the `[1,5)` region.
 
-Khi chọn `sort` hoặc `parallelSort`:
+When choosing between `sort` and `parallelSort`:
 
-- Với mảng nhỏ, `Arrays.sort` thường đủ đơn giản và overhead thấp. Không giả định parallel luôn nhanh.
-- Với mảng lớn, workload và CPU phù hợp, `parallelSort` có thể có lợi, nhưng cần benchmark bằng công cụ như JMH, không dùng một lần chạy thủ công.
-- Cả hai đều cho kết quả đúng theo hợp đồng thứ tự. Các overload sort cho **mảng object** có bảo đảm **stable**; không phụ thuộc vào việc cùng một thuật toán nội bộ được dùng qua mọi JDK.
-- `parallelSort` có thể dùng bộ nhớ đệm và các task bên ngoài; nên cân nhắc áp lực bộ nhớ và sự cạnh tranh với công việc khác trong common pool.
-- Đừng để thread khác mutate mảng đang sort rồi mong có kết quả đáng tin; sort song song **không tạo đồng bộ nghiệp vụ** cho một mảng mutable được nhiều luồng chia sẻ.
+- For small arrays, `Arrays.sort` is usually simple enough with low overhead. Do not assume parallel is always faster.
+- For large arrays with suitable workloads and CPUs, `parallelSort` may be beneficial, but benchmark with a tool like JMH rather than a single manual run.
+- Both produce correct results according to the ordering contract. Sort overloads for **object arrays** guarantee **stability**; do not depend on the exact same internal algorithm being used across all JDKs.
+- `parallelSort` may use buffer memory and external tasks; consider memory pressure and contention with other work in the common pool.
+- Do not let another thread mutate the array during sorting and expect reliable results; parallel sorting **does not provide business synchronization** for a mutable array shared across threads.
 
-Đối với một mảng object có Comparator không nhất quán hoặc có side effect, chạy parallel có thể làm vấn đề càng khó chẩn đoán. Comparator nên thuần và có thứ tự ổn định.
+For an object array with an inconsistent comparator or side effects, running in parallel can make issues even harder to diagnose. Comparators should be pure and have a stable ordering.
 
-## 10. Sắp xếp rồi tìm kiếm hoặc xử lý tiếp
+## 10. Sort Then Search or Process Further
 
-Một use case phổ biến là sort để chuẩn bị cho `Arrays.binarySearch`:
+A common use case is sorting to prepare for `Arrays.binarySearch`:
 
 ~~~java
 int[] sorted = {9, 1, 5, 3};
@@ -404,7 +404,7 @@ Arrays.sort(sorted);
 int index = Arrays.binarySearch(sorted, 5); // 2
 ~~~
 
-Chỉ nên gọi overload `binarySearch(array, key)` trên **toàn bộ mảng đã được sắp** theo đúng thứ tự và comparator phù hợp. Nếu chỉ sắp một đoạn:
+Only call the `binarySearch(array, key)` overload on an **entire array already sorted** in the matching order and comparator. If only a segment was sorted:
 
 ~~~java
 int[] partial = {9, 7, 4, 1, 8, 2};
@@ -412,9 +412,9 @@ Arrays.sort(partial, 1, 5);            // [9, 1, 4, 7, 8, 2]
 int index = Arrays.binarySearch(partial, 1, 5, 4); // 2
 ~~~
 
-Đoạn `binarySearch` cũng dùng khoảng `[from, to)`. Không tìm trên toàn mảng `partial` đã sắp một đoạn mà đòi kết quả đúng, vì phần tử ngoài đoạn có thể phá thứ tự toàn cục.
+The `binarySearch` range also uses `[from, to)`. Do not search the whole `partial` array when only a segment was sorted and expect valid results, because elements outside the segment can break global order.
 
-Với object comparator, hãy dùng đúng comparator cho cả sort và search:
+With object comparators, pass the exact same comparator to both sort and search:
 
 ~~~java
 Comparator<Task> comparator =
@@ -424,9 +424,9 @@ Arrays.sort(tasks, comparator);
 // Arrays.binarySearch(tasks, desiredTask, comparator);
 ~~~
 
-Mảnh mã minh họa: `desiredTask` là đối tượng có khóa tương thích, và kết quả nếu có **nhiều phần tử so sánh bằng nhau** có thể là một vị trí trong nhóm bằng nhau, không phải nhất thiết phần tử đầu tiên. Nếu cần đầu tiên/cuối cùng của nhóm, áp dụng thuật toán tìm biên theo comparator.
+Illustrative snippet: `desiredTask` is an object with a compatible key, and if **multiple elements compare equal**, the result may be any index within that equal group, not necessarily the first element. If the first or last element of the group is needed, apply a boundary-search algorithm using the comparator.
 
-### 10.1. Arrays.sort và Stream.sorted khác thế nào?
+### 10.1. How Do Arrays.sort and Stream.sorted Differ?
 
 ~~~java
 int[] source = {3, 1, 2};
@@ -434,27 +434,27 @@ int[] source = {3, 1, 2};
 int[] copiedSorted = Arrays.stream(source)
         .sorted()
         .toArray();
-// source chưa đổi; copiedSorted là [1, 2, 3].
+// source is unchanged; copiedSorted is [1, 2, 3].
 ~~~
 
-`Arrays.stream(source).sorted().toArray()` tạo một mảng kết quả cho Stream pipeline mà không sort `source` tại chỗ. Nhưng nó có overhead khác với `Arrays.sort` và tùy bài toán cần truyền thêm dữ liệu. Không nên chọn Stream chỉ vì nghĩ rằng `Arrays.sort` đã lỗi thời; cả hai là API hiện hành, phục vụ mục tiêu khác nhau.
+`Arrays.stream(source).sorted().toArray()` creates a result array for the Stream pipeline without sorting `source` in place. However, it has different overhead than `Arrays.sort` and may require passing extra data depending on the problem. Do not pick Stream just because you think `Arrays.sort` is outdated; both are current APIs serving different goals.
 
-## 11. Chương trình Java độc lập, có stdout kiểm chứng
+## 11. Standalone Java Program with Verified Stdout
 
-Tạo file **`ArraySortDemo.java`** dưới đây. Chương trình minh họa:
+Create the file **`ArraySortDemo.java`** below. The program demonstrates:
 
-1. Sắp toàn mảng primitive.
-2. Sắp một khoảng và khoảng rỗng.
-3. Sắp mảng `String[]`.
-4. Stability khi sort object cùng priority.
-5. Comparator giảm dần trên **một khoảng object**.
-6. Null của mảng `Integer[]`.
-7. NaN, hai zero có dấu và infinity của `double[]`.
-8. Sort bản sao, giữ nguyên mảng nguồn.
-9. `parallelSort` trên một khoảng.
-10. `binarySearch` và hai kiểu lỗi chỉ số.
+1. Sorting a whole primitive array.
+2. Sorting a range and an empty range.
+3. Sorting a `String[]` array.
+4. Stability when sorting objects with equal priority.
+5. Descending comparator on **an object range**.
+6. Nulls in an `Integer[]` array.
+7. `NaN`, signed zeros, and infinities in `double[]`.
+8. Sorting a copy while preserving the source array.
+9. `parallelSort` on a range.
+10. `binarySearch` and two types of index errors.
 
-Chương trình sử dụng cú pháp và API chạy được trên **JDK 17+**, không cần thư viện ngoài JDK; riêng các phương thức `Arrays.sort`, `parallelSort`, `Comparator` được dùng cũng phù hợp với những hệ thống Java hiện hành.
+The program uses syntax and APIs runnable on **JDK 17+** without libraries outside the JDK; specifically, the `Arrays.sort`, `parallelSort`, and `Comparator` methods used also apply to current Java systems.
 
 ~~~java
 import java.util.Arrays;
@@ -554,14 +554,14 @@ public class ArraySortDemo {
 }
 ~~~
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ~~~bash
 javac -encoding UTF-8 ArraySortDemo.java
 java ArraySortDemo
 ~~~
 
-Stdout đã xác minh:
+Verified stdout:
 
 ~~~text
 Whole: [1, 3, 5, 9]
@@ -580,36 +580,36 @@ Reversed range rejected
 Negative index rejected
 ~~~
 
-Kết quả `Range [1,5)` giữ `9` và `2` ở hai đầu; kết quả `Objects range` giữ `A:2` tại index 0 và sắp đoạn còn lại theo priority giảm dần. Dòng `Stable` thể hiện `B` đứng trước `D` trong nhóm priority 1 và `A` trước `C` trong nhóm priority 2. Dòng `Nulls last` là kết quả của **Comparator rõ ràng**, không phải do Arrays.sort tự biết nên đặt null cuối.
+The `Range [1,5)` result keeps `9` and `2` at the ends; the `Objects range` result keeps `A:2` at index 0 and sorts the remaining range by descending priority. The `Stable` line shows `B` before `D` in the priority-1 group and `A` before `C` in the priority-2 group. The `Nulls last` line is the result of an **explicit Comparator**, not because `Arrays.sort` automatically knows to put nulls last.
 
-Khi chạy code, hai lời gọi cuối cố tình truyền chỉ số sai và bắt đúng loại exception để giải thích hợp đồng. Không dùng việc bắt mọi `RuntimeException` để che lỗi range từ người dùng; thông thường cần validate chỉ số trước khi gọi.
+When running the code, the last two calls intentionally pass invalid indices and catch the exact exception types to illustrate the contract. Do not catch broad `RuntimeException` to hide range errors from users; usually indices should be validated before calling.
 
-## 12. Kiểm tra tính đúng và các tình huống biên
+## 12. Testing Correctness and Edge Cases
 
-Một bộ kiểm thử hữu ích cần kiểm cả **nội dung sau sắp** lẫn **dữ liệu nằm ngoài khoảng**:
+A useful test suite needs to check both **contents after sorting** and **data outside the range**:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to confirm |
 |---|---|
-| Mảng rỗng | Sort thành công, vẫn rỗng |
-| Mảng một phần tử | Không thay đổi |
-| Mảng đã có thứ tự | Kết quả giữ thứ tự |
-| Mảng ngược thứ tự | Thành thứ tự tăng/giảm đúng theo comparator |
-| Có giá trị trùng | Giữ đúng số lần xuất hiện |
-| Có số âm hoặc min/max primitive | Không dùng comparator trừ có thể tràn |
-| Sort khoảng `[from,to)` | Bên ngoài đoạn không đổi, trong đoạn có thứ tự |
-| `from == to` | Khoảng rỗng hợp lệ, mảng không đổi |
+| Empty array | Sort succeeds, remains empty |
+| Single-element array | Unchanged |
+| Already-ordered array | Result keeps order |
+| Reversed array | Becomes ascending/descending according to comparator |
+| Duplicate values | Exact occurrence counts preserved |
+| Negative or min/max primitives | No subtracting comparator that could overflow |
+| Range sort `[from,to)` | Outside segment unchanged, inside segment ordered |
+| `from == to` | Valid empty range, array unchanged |
 | `from > to` | `IllegalArgumentException` |
-| `from < 0` hoặc `to > length` | `ArrayIndexOutOfBoundsException` |
-| Object có nhiều phần tử cùng khóa | Giữ thứ tự tương đối khi dùng stable sort |
-| Object có phần tử null | Xử lý qua `nullsFirst`/`nullsLast` hoặc từ chối theo hợp đồng |
-| Double gồm NaN, zero có dấu, infinity | Thứ tự tổng của `Arrays.sort(double[])` đúng |
-| Sắp bản sao | Mảng ban đầu không đổi |
-| Chỉ một đoạn được sắp rồi binarySearch | Tìm trong **đúng đoạn đã sắp** |
-| Dùng parallelSort thay sort | Kết quả thứ tự đúng; không phụ thuộc tốc độ hoặc scheduling |
+| `from < 0` or `to > length` | `ArrayIndexOutOfBoundsException` |
+| Objects with multiple equal-key elements | Relative order preserved when using stable sort |
+| Objects with `null` elements | Handled via `nullsFirst`/`nullsLast` or rejected per contract |
+| `double` with `NaN`, signed zero, infinity | Total order of `Arrays.sort(double[])` is correct |
+| Sorting a copy | Original array unchanged |
+| Only a segment sorted then `binarySearch` | Search within **the exact sorted segment** |
+| Using `parallelSort` instead of `sort` | Order result is correct; does not depend on speed or scheduling |
 
-### 12.1. Bất biến để kiểm thử tự động
+### 12.1. Invariants for Automated Testing
 
-Với `int[]` sau sắp tăng dần, có thể kiểm mọi cặp liền kề:
+For `int[]` after ascending sort, you can check every adjacent pair:
 
 ~~~java
 for (int i = 1; i < numbers.length; i++) {
@@ -619,9 +619,9 @@ for (int i = 1; i < numbers.length; i++) {
 }
 ~~~
 
-Đây là đoạn mã giả sử có `numbers` kiểu `int[]`. Với một đoạn `[from, to)`, bắt đầu vòng lặp ở `from + 1` và dừng trước `to`. Ngoài ra phải kiểm **tập đa giá trị** (multiset) phần tử không thay đổi: sort được quyền hoán vị nhưng không được tự đánh mất hoặc tạo phần tử.
+This snippet assumes `numbers` of type `int[]`. For a `[from, to)` segment, start the loop at `from + 1` and stop before `to`. Additionally, check that the **multiset** of elements is unchanged: sorting is allowed to permute elements, not drop or invent elements.
 
-Với object, kiểm dấu của comparator:
+For objects, check the comparator sign:
 
 ~~~java
 for (int i = from + 1; i < to; i++) {
@@ -631,78 +631,78 @@ for (int i = from + 1; i < to; i++) {
 }
 ~~~
 
-Đoạn này cần `items` là `T[]`, `comparator` hợp lệ và `from/to` là cận đúng. Nếu test stability, ngoài việc kiểm có thứ tự phải gắn một ID/thứ tự ban đầu cho các phần tử có khóa bằng nhau và xác minh không bị đảo thứ tự tương đối.
+This snippet needs `items` as `T[]`, a valid `comparator`, and valid `from/to` bounds. If testing stability, besides checking order, attach an ID/initial sequence number to elements with equal keys and verify their relative order is not reversed.
 
-### 12.2. Các phép kiểm nên tránh
+### 12.2. Checks to Avoid
 
-- So sánh array trực tiếp bằng `arrayA == arrayB` để kiểm nội dung. Với mảng, `==` kiểm **tham chiếu**, không kiểm từng phần tử. Dùng `Arrays.equals(a,b)` cho mảng một chiều hoặc `Arrays.deepEquals` cho mảng object lồng nhau khi phù hợp.
-- Test rằng sort primitive luôn dùng đúng một thuật toán nội bộ cụ thể. Chi tiết thực thi có thể thay đổi; API chỉ cần đáp ứng hợp đồng.
-- Test rằng `parallelSort` chắc chắn nhanh hơn. Hiệu năng phải đo trên dữ liệu và môi trường thật.
-- Test rằng mọi object sau sort đều có ID tăng nếu comparator **chỉ so priority**. Comparator không biết ID nếu bạn không chỉ định `thenComparing`.
-- Test thứ tự văn bản theo chuẩn tiếng Việt bằng `String.compareTo` nếu yêu cầu thực tế là collation theo locale.
+- Comparing arrays directly with `arrayA == arrayB` to check contents. For arrays, `==` compares **references**, not elements. Use `Arrays.equals(a,b)` for 1D arrays or `Arrays.deepEquals` for nested object arrays when appropriate.
+- Testing that primitive sort always uses one specific internal algorithm. Implementation details can change; the API only needs to satisfy its contract.
+- Testing that `parallelSort` is guaranteed to be faster. Performance must be measured on real data and environments.
+- Testing that all objects after sorting have ascending IDs if the comparator **only compares priority**. The comparator does not know about IDs unless you specify `thenComparing`.
+- Testing Vietnamese text ordering using `String.compareTo` if the actual requirement is locale-based collation.
 
-## 13. Lỗi phổ biến và cách sửa
+## 13. Common Mistakes and Fixes
 
-**Lỗi 1 — Hiểu toIndex là inclusive.** `Arrays.sort(a, 2, 5)` chỉ sắp các vị trí 2,3,4. Muốn bao gồm vị trí 5 phải dùng `toIndex=6` nếu mảng đủ dài.
+**Mistake 1 — Treating `toIndex` as inclusive.** `Arrays.sort(a, 2, 5)` only sorts indices 2, 3, and 4. To include index 5, use `toIndex=6` if the array is long enough.
 
-**Lỗi 2 — Dùng `array.length - 1` làm cận cuối để sort toàn mảng.** Phần tử cuối sẽ nằm ngoài khoảng. Dùng `array.length`.
+**Mistake 2 — Using `array.length - 1` as the end bound to sort the whole array.** The last element will be left outside the range. Use `array.length`.
 
-**Lỗi 3 — Nhầm sort trả mảng mới.** `Arrays.sort(a)` trả `void` và sửa `a`. Khi cần dữ liệu gốc, sao chép trước.
+**Mistake 3 — Confusing `sort` as returning a new array.** `Arrays.sort(a)` returns `void` and mutates `a`. When original data is needed, copy first.
 
-**Lỗi 4 — Sắp cả mảng trong khi chỉ được sửa một đoạn.** Dùng overload nhận `fromIndex/toIndex` và kiểm phần tử ở ngoài khoảng.
+**Mistake 4 — Sorting the entire array when only a segment may be modified.** Use the overload taking `fromIndex/toIndex` and verify elements outside the range.
 
-**Lỗi 5 — Gọi `Arrays.sort(intArray, comparator)`.** Overload Comparator dành cho object array, không dành cho mảng primitive.
+**Mistake 5 — Calling `Arrays.sort(intArray, comparator)`.** Comparator overloads are for object arrays, not primitive arrays.
 
-**Lỗi 6 — Cho rằng object sort không stable.** Các overload `Arrays.sort(Object[])` cam kết stable; phần tử comparator xem bằng nhau giữ thứ tự tương đối ban đầu. Nhưng không nhầm ổn định với khái niệm một khóa phụ có thứ tự.
+**Mistake 6 — Assuming object sort is not stable.** `Arrays.sort(Object[])` overloads guarantee stability; elements considered equal by the comparator retain their original relative order. However, do not confuse stability with a sorted secondary key.
 
-**Lỗi 7 — Dùng `(a,b) -> a - b` trên các số nguyên lớn.** Có thể overflow, làm dấu so sánh sai. Dùng `Integer.compare`, `Long.compare` hoặc `Comparator.comparingInt`.
+**Mistake 7 — Using `(a,b) -> a - b` on large integers.** This can overflow and flip the comparison sign. Use `Integer.compare`, `Long.compare`, or `Comparator.comparingInt`.
 
-**Lỗi 8 — Không xử lý null trong object array.** Natural ordering/comparator không xử lý null có thể ném lỗi. Chọn `Comparator.nullsFirst/Last` hoặc reject đầu vào.
+**Mistake 8 — Not handling `null` in object arrays.** Natural ordering or comparators not handling `null` can throw errors. Choose `Comparator.nullsFirst/Last` or reject the input.
 
-**Lỗi 9 — Giả định `Double.NaN` tuân theo toán tử so sánh thông thường.** Sort double có total order đặc biệt; test cả NaN/Infinity và zero có dấu.
+**Mistake 9 — Assuming `Double.NaN` follows standard comparison operators.** Double sorting has a special total order; test `NaN`/`Infinity` and signed zeros.
 
-**Lỗi 10 — Chỉ sắp một đoạn nhưng binarySearch trên toàn mảng.** Yêu cầu tiền điều kiện đã sắp của binarySearch bị vi phạm. Dùng overload tìm theo khoảng.
+**Mistake 10 — Sorting only a segment but running `binarySearch` on the whole array.** The sorted precondition of `binarySearch` is violated. Use the range overload.
 
-**Lỗi 11 — Cho rằng `parallelSort` luôn có lợi.** Parallel có overhead và dùng chung tài nguyên; cần benchmark bằng workload phù hợp.
+**Mistake 11 — Assuming `parallelSort` is always beneficial.** Parallelism has overhead and shares resources; benchmark with suitable workloads.
 
-**Lỗi 12 — Viết code mutate mảng trong thread khác khi đang sort.** Không có hợp đồng bảo đảm kết quả khi có can thiệp bất hợp lệ; cần chủ động đồng bộ, snapshot hoặc giao quyền sở hữu mảng rõ ràng.
+**Mistake 12 — Writing code that mutates the array from another thread during sorting.** There is no result guarantee under invalid concurrent interference; actively synchronize, snapshot, or assign clear array ownership.
 
-## 14. Bài tập tự luyện
+## 14. Self-Practice Exercises
 
-1. Cho `int[] a = {8, 5, 3, 9, 2, 1}`. Hãy dự đoán kết quả của `Arrays.sort(a, 1, 5)`. Những vị trí nào chắc chắn không đổi?
-2. Với mảng dài 6, `Arrays.sort(a, 0, 6)` và `Arrays.sort(a, 0, 5)` khác nhau thế nào?
-3. Cho `String[] names = {"Mai", "An", "Binh"}`. Viết hai cách sắp toàn mảng: thứ tự tự nhiên và theo độ dài chuỗi (nếu bằng độ dài thì theo chuỗi). 
-4. Cho task có priority bằng nhau nhưng ID khác nhau. Tại sao sort stable không tự khiến ID tăng dần? Khi nào dùng `thenComparing`?
-5. Viết một phép kiểm rằng sau `Arrays.sort(a, from, to)`, các vị trí ngoài khoảng giữ nguyên và phần bên trong không giảm.
-6. Với `Integer[] values = {null, 5, 1}`, cách nào đặt null ở cuối một cách có chủ đích?
-7. Cho `double[] d = {Double.NaN, -0.0, +0.0, 1.0}`, thứ tự sau sort là gì?
-8. Khi cần trả cho caller một bản đã sắp nhưng không thay đổi `original`, dùng API nào và có giới hạn gì khi phần tử là object mutable?
+1. Given `int[] a = {8, 5, 3, 9, 2, 1}`, predict the result of `Arrays.sort(a, 1, 5)`. Which positions are guaranteed unchanged?
+2. For an array of length 6, how do `Arrays.sort(a, 0, 6)` and `Arrays.sort(a, 0, 5)` differ?
+3. Given `String[] names = {"Mai", "An", "Binh"}`, write two ways to sort the whole array: natural order, and by string length (breaking ties by string order).
+4. Given tasks with equal priority but different IDs, why does stable sort not automatically sort IDs ascending? When should `thenComparing` be used?
+5. Write a check verifying that after `Arrays.sort(a, from, to)`, positions outside the range are unchanged and the inside portion is non-decreasing.
+6. Given `Integer[] values = {null, 5, 1}`, how do you intentionally place `null` at the end?
+7. Given `double[] d = {Double.NaN, -0.0, +0.0, 1.0}`, what is the order after sorting?
+8. When you need to return a sorted copy to the caller without mutating `original`, which API should you use and what limitation exists if elements are mutable objects?
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-1. Đoạn chỉ số 1 đến 4 là `[5,3,9,2]`, thành `[2,3,5,9]`; kết quả `[8,2,3,5,9,1]`, index 0 và 5 không đổi.
-2. Khoảng `[0,6)` bao gồm toàn mảng; `[0,5)` bỏ index 5.
-3. `Arrays.sort(names)` và `Arrays.sort(names, Comparator.comparingInt(String::length).thenComparing(Comparator.naturalOrder()))`.
-4. Stability chỉ giữ thứ tự gốc của các phần tử có cùng priority; muốn theo ID cần quy tắc thứ tự phụ rõ ràng.
-5. Sao chép bản trước, so sánh từng index ngoài khoảng và duyệt cặp liền kề trong khoảng.
+1. The segment from index 1 to 4 is `[5,3,9,2]`, becoming `[2,3,5,9]`; result `[8,2,3,5,9,1]`, indices 0 and 5 are unchanged.
+2. Range `[0,6)` covers the whole array; `[0,5)` omits index 5.
+3. `Arrays.sort(names)` and `Arrays.sort(names, Comparator.comparingInt(String::length).thenComparing(Comparator.naturalOrder()))`.
+4. Stability only preserves the original order of elements with equal priority; ordering by ID requires an explicit secondary ordering rule.
+5. Copy the array beforehand, compare each index outside the range, and iterate adjacent pairs within the range.
 6. `Arrays.sort(values, Comparator.nullsLast(Comparator.naturalOrder()))`.
 7. `[-0.0, 0.0, 1.0, NaN]`.
-8. Dùng `clone()`/`Arrays.copyOf` rồi sort bản mới; với mảng object, bản sao là shallow copy, các object bên trong vẫn được dùng chung.
+8. Use `clone()`/`Arrays.copyOf` and sort the new copy; for object arrays, the copy is shallow, so inner objects are still shared.
 
-## Ghi nhớ
+## Takeaways
 
-- **Toàn mảng:** `Arrays.sort(a)`.
-- **Một khoảng:** `Arrays.sort(a, fromIndex, toIndex)` sắp **`fromIndex` inclusive đến `toIndex` exclusive** và giữ các phần tử ngoài khoảng.
-- **Object tùy thứ tự:** `Arrays.sort(a, comparator)` và overload có cận; các phép sort object **stable**.
-- **Thay đổi tại chỗ:** `sort` trả `void`, mảng gốc được hoán vị; sao chép nếu cần giữ nguyên.
-- **Đúng comparator:** dùng `comparingInt`/`Integer.compare`, xử lý null có chủ đích, không viết comparator trừ có thể tràn.
-- **Kiểm biên và dữ liệu:** từ lớn hơn đến, chỉ số âm, vượt chiều dài, NaN, zero có dấu và mảng trống đều cần test.
-- **Parallel không phải luôn nhanh:** `Arrays.parallelSort` vẫn có toàn mảng/khoảng nhưng phải đo hiệu năng trước khi chọn.
+- **Whole array:** `Arrays.sort(a)`.
+- **A range:** `Arrays.sort(a, fromIndex, toIndex)` sorts **`fromIndex` inclusive to `toIndex` exclusive** and preserves elements outside the range.
+- **Custom object order:** `Arrays.sort(a, comparator)` and bounded overloads; object sorts are **stable**.
+- **In-place mutation:** `sort` returns `void` and permutes the original array; copy if preservation is required.
+- **Proper comparator:** use `comparingInt`/`Integer.compare`, handle `null` deliberately, and avoid subtracting comparators that can overflow.
+- **Check bounds and data:** `from > to`, negative indices, exceeding length, `NaN`, signed zero, and empty arrays all need testing.
+- **Parallel is not always fast:** `Arrays.parallelSort` still supports whole-array/range variants, but measure performance before choosing it.
 
-### Nguồn tham khảo chính thức, API hiện hành
+### Official References, Current APIs
 
-- [Oracle Java SE 26 — Arrays.sort, Arrays.parallelSort, Arrays.binarySearch và Arrays.copyOfRange](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html)
+- [Oracle Java SE 26 — Arrays.sort, Arrays.parallelSort, Arrays.binarySearch, and Arrays.copyOfRange](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Arrays.html)
 - [Oracle Java SE 26 — Comparator, nullsFirst/nullsLast, comparingInt, thenComparing](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Comparator.html)
 - [Oracle Java SE 26 — Comparable](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Comparable.html)
 - [Oracle Java SE 26 — String.compareTo](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/String.html)
-- [Oracle Java SE 26 — Collator (so sánh văn bản theo Locale)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Collator.html)
+- [Oracle Java SE 26 — Collator (Locale-based text comparison)](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/text/Collator.html)

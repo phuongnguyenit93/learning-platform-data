@@ -1,65 +1,65 @@
-# Ảnh hưởng của dữ liệu tzdb cập nhật trong Java Time
+# Impact of Updated tzdb Data in Java Time
 
-Một giá trị như `2024-06-01T19:00+07:00` biểu diễn một **thời điểm thực** khi có offset `+07:00`. Nhưng với một lịch hẹn trong tương lai, câu “09:00 tại `Europe/Paris`” chưa thể được diễn giải chỉ bằng một offset cố định: ngày đó vùng Paris sẽ dùng offset nào phụ thuộc **quy tắc múi giờ** có hiệu lực trong dữ liệu hệ thống. Những quy tắc này có thể thay đổi khi chính phủ điều chỉnh giờ chuẩn, giờ mùa hè (*daylight saving time*, DST), lịch chuyển giờ hoặc khi cơ sở dữ liệu sửa sai lịch sử.
+A value such as `2024-06-01T19:00+07:00` represents a **real point in time** because it carries the offset `+07:00`. However, for a future appointment, "09:00 in `Europe/Paris`" cannot yet be interpreted using a single fixed offset: which offset Paris will use on that day depends on the **time-zone rules** effective in the system's data. Those rules can change when governments adjust standard time, daylight saving time (*DST*), transition dates, or when the database corrects historical errors.
 
-**tzdb** (IANA Time Zone Database) là cơ sở dữ liệu được duy trì và cập nhật định kỳ về quy tắc giờ địa phương của nhiều khu vực trên thế giới. JDK có **`ZoneRulesProvider` mặc định** cung cấp các quy tắc được xây dựng từ IANA tzdb. Khi tzdb đi kèm runtime được cập nhật, **cùng một `ZoneId` và cùng một ngày/giờ địa phương có thể được ánh xạ sang offset hoặc `Instant` khác trước**, nếu bộ quy tắc của vùng/định kỳ đó đã thay đổi.
+**tzdb** (IANA Time Zone Database) is the database maintained and periodically updated with local time rules for regions around the world. The JDK includes a **default `ZoneRulesProvider`** supplying rules built from IANA tzdb. When the runtime's bundled tzdb is updated, **the same `ZoneId` and the same local date/time may map to a different offset or `Instant` than before**, if the rules for that region or period changed.
 
-Đây là chủ đề quan trọng của phần **Múi giờ** trong Java 8, và kiến thức **vẫn áp dụng trong các JDK hiện đại**. Bài giải thích sự khác nhau giữa mã vùng và quy tắc, các ảnh hưởng đến lịch tương lai, timestamp đã xảy ra, parse/format, DST gap/overlap, kiểm tra phiên bản tzdb, chiến lược cập nhật nhiều môi trường và kiểm thử hồi quy. Ví dụ chính chỉ dùng các API có từ **Java 8**, chạy với **JDK 17+**.
+This is a core topic of the **Time Zones** section in Java 8, and the knowledge **remains applicable in modern JDKs**. This lesson explains the difference between zone IDs and rules, impacts on future schedules, past timestamps, parsing/formatting, DST gaps/overlaps, checking tzdb versions, multi-environment update strategies, and regression testing. The main examples use only APIs available since **Java 8**, running on **JDK 17+**.
 
-## 1. Phân biệt bốn thành phần của một mốc thời gian
+## 1. Distinguishing the four components of a point in time
 
-| Thành phần | Kiểu Java tiêu biểu | Ý nghĩa | Thay đổi do tzdb? |
+| Component | Typical Java Type | Meaning | Changed by tzdb? |
 | --- | --- | --- | --- |
-| **Giờ theo lịch địa phương** | `LocalDateTime` | Ngày-tháng-năm, giờ-phút-giây mà đồng hồ địa phương hiển thị; chưa có vùng | Bản thân các trường không đổi; **cách quy đổi sang instant** có thể đổi |
-| **Định danh vùng** | `ZoneId`, ví dụ `Europe/Paris` | Tên một vùng có tập quy tắc xác định offset theo thời điểm | ID có thể giữ nguyên trong khi **nội dung quy tắc** thay đổi |
-| **Offset tại một mốc** | `ZoneOffset`, ví dụ `+01:00`/`+02:00` | Độ lệch với UTC tại một instant | Giá trị `ZoneOffset` đã chỉ rõ thì cố định; tzdb có thể quyết định **chọn offset khác** cho region ở ngày đó |
-| **Thời điểm tuyệt đối** | `Instant` | Vị trí trên dòng thời gian, không phụ thuộc cách hiển thị địa phương | `Instant` cụ thể không tự thay đổi; **hiển thị của nó trong một region** có thể thay đổi nếu quy tắc vùng thay đổi |
-| **Ngày giờ đã gắn vùng/offset** | `ZonedDateTime` | Local date-time, ZoneId và offset đã giải quyết thành một instant | Giá trị đã tạo immutable; việc **tính lại từ local+zone** ở môi trường có rules khác có thể cho kết quả khác |
+| **Local calendar time** | `LocalDateTime` | Year-month-day, hour-minute-second shown on local clocks; no zone yet | Its own fields do not change; **how it converts to an instant** may change |
+| **Region identifier** | `ZoneId`, e.g., `Europe/Paris` | Name of a region with a rule set determining offset over time | The ID may stay the same while **rule contents** change |
+| **Offset at a point** | `ZoneOffset`, e.g., `+01:00`/`+02:00` | Difference from UTC at an instant | An explicit `ZoneOffset` value is fixed; tzdb may **pick a different offset** for a region on that day |
+| **Absolute point in time** | `Instant` | Position on the timeline, independent of local display | A concrete `Instant` does not change itself; **its display in a region** may change if region rules change |
+| **Zoned/offset date-time** | `ZonedDateTime` | Local date-time, ZoneId, and offset resolved to an instant | Created values are immutable; **recomputing from local+zone** in an environment with different rules may yield a different result |
 
-Công thức trực giác, với một local date-time đã được gắn **offset hợp lệ**:
-
-~~~text
-instant UTC = local date-time - offset
-~~~
-
-Ví dụ `2024-06-01T14:00+02:00` có instant `2024-06-01T12:00:00Z`. Khi offset thay đổi từ `+02:00` sang `+03:00` nhưng **giữ đồng hồ địa phương 14:00**, instant sẽ thành `11:00Z`. Công thức đơn giản này cho thấy tại sao cập nhật tzdb có thể làm thay đổi kết quả quy đổi.
-
-**Đừng gộp `ZoneId` và `ZoneOffset` thành một:** `ZoneId.of("Europe/Paris")` mô tả vùng địa lý với nhiều offset theo thời gian. `ZoneOffset.ofHours(2)` chỉ mô tả độ lệch UTC cố định, không tự biết mùa đông/mùa hè hoặc luật mới.
-
-## 2. Cập nhật tzdb thay đổi những gì?
-
-Cơ sở dữ liệu tzdb chứa các dữ liệu và quy tắc để xác định lịch sử và dự đoán giờ địa phương cho từng vùng. Thay đổi có thể thuộc ba nhóm:
-
-1. **Luật giờ tương lai:** một quốc gia quyết định bỏ DST, đổi ngày bắt đầu/kết thúc DST, hoặc đổi offset chính thức. Bản tzdb mới điều chỉnh phép đổi giữa local date-time và instant ở những ngày bị ảnh hưởng.
-2. **Sửa thông tin quá khứ:** sau khi đối chiếu nguồn lịch sử, một bản phát hành tzdb có thể sửa dữ liệu về offset hoặc chuyển giờ của những năm đã qua. Khi chạy một phép quy đổi lại, cùng instant lịch sử có thể hiển thị một giá trị địa phương khác.
-3. **Mã vùng, alias và phạm vi hỗ trợ:** cơ sở dữ liệu có thể bổ sung tên vùng mới hoặc điều chỉnh mapping/alias. Một JDK cũ và mới có thể có tập vùng được nhận diện khác nhau.
-
-Các thay đổi này được đưa vào một bản tzdb mới, nhưng **không có nghĩa mọi JVM trên thế giới tự nhận quy tắc mới ngay tại thời điểm IANA phát hành**. Mỗi runtime, container image, hệ điều hành, thư viện và database có vòng đời cập nhật khác nhau.
-
-### 2.1. Ví dụ giả định để hiểu nguyên lý
-
-Giả sử một địa phương đang được dự kiến dùng offset `+02:00` cho lịch hẹn **01/07/2030 lúc 09:00**, nhưng một thay đổi chính sách làm offset của ngày đó trở thành `+03:00`. Đây chỉ là **tình huống giả định**, **không phải dự báo chính sách thật** của một quốc gia:
+Intuitive formula, for a local date-time paired with a **valid offset**:
 
 ~~~text
-Giờ theo lịch của cuộc hẹn: 2030-07-01T09:00
-Theo giả định cũ +02:00: 2030-07-01T07:00:00Z
-Theo giả định mới +03:00: 2030-07-01T06:00:00Z
-Chênh lệch instant: -60 phút
+UTC instant = local date-time - offset
 ~~~
 
-Nếu yêu cầu nghiệp vụ là **“cuộc hẹn vẫn diễn ra 09:00 theo đồng hồ địa phương”**, hệ thống phải xem xét **tính lại instant dự kiến** theo luật mới. Nếu hợp đồng là **“sự kiện xảy ra chính xác tại 07:00Z”**, instant vẫn giữ nguyên và **giờ hiển thị địa phương** có thể đổi thành 10:00 khi áp dụng offset mới.
+For example, `2024-06-01T14:00+02:00` has instant `2024-06-01T12:00:00Z`. When the offset changes from `+02:00` to `+03:00` while **keeping local wall-clock 14:00**, the instant becomes `11:00Z`. This simple formula shows why updating tzdb can alter conversion results.
 
-Hai chính sách đều có thể đúng tùy nghiệp vụ, nhưng **không thể tự động coi một trong hai là đúng cho mọi dữ liệu**.
+**Do not conflate `ZoneId` and `ZoneOffset`:** `ZoneId.of("Europe/Paris")` describes a geographical region with varying offsets over time. `ZoneOffset.ofHours(2)` only describes a fixed UTC difference and knows nothing of winter/summer or new laws.
 
-### 2.2. Thay đổi trong quá khứ cũng đáng chú ý
+## 2. What does a tzdb update change?
 
-Ngay cả một timestamp của năm đã qua khi lưu bằng `Instant` vẫn giữ nguyên vị trí trên dòng thời gian. Nhưng ứng dụng mới khi gọi `instant.atZone(zone)` có thể hiển thị giờ địa phương khác ứng dụng cũ nếu dữ liệu lịch sử về region đó được sửa. Khi đối soát báo cáo lịch sử theo **ngày địa phương**, các nhóm bản ghi tại ranh giới ngày có thể thay đổi.
+The tzdb database holds data and rules to determine history and project local time for each region. Changes fall into three categories:
 
-Vì vậy với dữ liệu kiểm toán quan trọng, cần cân nhắc lưu **instant gốc**, **zone ID**, phiên bản quy tắc và/hoặc **local representation/offset được ghi nhận vào thời điểm phát sinh** theo yêu cầu audit. Không khẳng định một dạng lưu trữ duy nhất phù hợp mọi hệ thống.
+1. **Future time laws:** a country decides to abolish DST, move DST start/end dates, or change its official offset. A new tzdb adjusts conversions between local date-time and instant on affected dates.
+2. **Historical corrections:** after reviewing historical sources, a tzdb release may fix offset or transition data for past years. Re-running conversions on the same historical instant may then display a different local value.
+3. **Zone IDs, aliases, and support scope:** the database may add new zone names or adjust mappings/aliases. Older and newer JDKs may recognize different sets of zones.
 
-## 3. `ZoneId` chỉ tên vùng; `ZoneRules` xác định luật chuyển đổi
+These changes ship in a new tzdb release, but **not every JVM in the world automatically receives new rules the moment IANA publishes them**. Each runtime, container image, operating system, library, and database has its own update lifecycle.
 
-Trong Java 8:
+### 2.1. Hypothetical example to understand the principle
+
+Suppose a location was projected to use offset `+02:00` for an appointment on **2030-07-01 at 09:00**, but a policy change sets that day's offset to `+03:00`. This is strictly a **hypothetical scenario**, **not a forecast of real policy** for any country:
+
+~~~text
+Scheduled time of the appointment: 2030-07-01T09:00
+Under old +02:00 assumption:       2030-07-01T07:00:00Z
+Under new +03:00 assumption:       2030-07-01T06:00:00Z
+Instant shift:                     -60 minutes
+~~~
+
+If the business requirement is **"the appointment still takes place at 09:00 on the local clock"**, the system must consider **recomputing the projected instant** under the new law. If the contract is **"the event happens at exactly 07:00Z"**, the instant stays fixed and the **displayed local time** may become 10:00 when applying the new offset.
+
+Both policies can be right depending on the business logic, yet **neither can automatically be assumed right for all data**.
+
+### 2.2. Past changes also matter
+
+Even a past-year timestamp stored as an `Instant` keeps its exact position on the timeline. Yet a newer application calling `instant.atZone(zone)` may display a different local time than an older application if historical data for that region was corrected. When reconciling historical reports grouped by **local date**, record groupings near day boundaries can shift.
+
+Therefore, for critical audit data, consider storing the **original instant**, **zone ID**, rule version, and/or **recorded local representation/offset at the time of occurrence** per audit requirements. Never claim a single storage shape fits all systems.
+
+## 3. `ZoneId` names the region; `ZoneRules` defines conversion laws
+
+In Java 8:
 
 ~~~java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -72,11 +72,11 @@ System.out.println(rules.getOffset(winter)); // +01:00
 System.out.println(rules.getOffset(summer)); // +02:00
 ~~~
 
-Đây là đoạn minh họa; cần imports từ `java.time` và `java.time.zone.ZoneRules`. Các kết quả áp dụng với quy tắc lịch sử Paris năm 2024 trong tzdb được hỗ trợ thông dụng. **Không diễn giải** chúng thành offset cố định cho mọi ngày trong tương lai.
+This is an illustrative snippet; imports from `java.time` and `java.time.zone.ZoneRules` are required. Results apply under 2024 historical Paris rules in commonly supported tzdb versions. **Do not interpret** them as fixed offsets for every future day.
 
-### 3.1. Một `Instant` có đúng một offset theo một bộ rules
+### 3.1. One `Instant` has exactly one offset under a rule set
 
-Khi biết `Instant` và bộ `ZoneRules`, lời gọi `rules.getOffset(instant)` xác định offset của region tại thời điểm ấy. Đây là phép chuyển **instant → local time**, không có sự mơ hồ “hai offset cho cùng instant” trong một ruleset.
+Given an `Instant` and a `ZoneRules` set, calling `rules.getOffset(instant)` determines the region's offset at that time. This is an **instant → local time** conversion, with no ambiguity of "two offsets for the same instant" within a single ruleset.
 
 ~~~java
 Instant moment = Instant.parse("2024-06-01T12:00:00Z");
@@ -86,17 +86,17 @@ ZonedDateTime display =
 // 2024-06-01T14:00+02:00[Europe/Paris]
 ~~~
 
-Nếu tzdb được cập nhật và thay đổi quy tắc áp dụng cho **instant đó**, phép tính chuyển đổi ở môi trường mới có thể cho **local display khác**, dù chính `moment` không đổi.
+If tzdb is updated and changes the rule applicable to **that instant**, performing the conversion in the new environment can produce a **different local display**, even though `moment` itself did not change.
 
-### 3.2. Một `LocalDateTime` có thể có 0, 1 hoặc 2 offset hợp lệ
+### 3.2. One `LocalDateTime` can have 0, 1, or 2 valid offsets
 
-Đổi ngược **local time → instant** phức tạp hơn vì chuyển giờ DST:
+The reverse **local time → instant** conversion is trickier due to DST clock shifts:
 
-- **Normal:** một local date-time có **1 offset hợp lệ**.
-- **Gap:** đồng hồ nhảy tiến, một số local date-time **không tồn tại**, nên có **0 offset hợp lệ**.
-- **Overlap:** đồng hồ lùi, một local date-time xảy ra **hai lần**, thường có **2 offset hợp lệ**.
+- **Normal:** a local date-time has **1 valid offset**.
+- **Gap:** clocks jump forward; some local date-times **do not exist**, hence **0 valid offsets**.
+- **Overlap:** clocks fall back; a local date-time occurs **twice**, typically having **2 valid offsets**.
 
-API chuyên dụng:
+Dedicated API:
 
 ~~~java
 ZoneRules rules = ZoneId.of("Europe/Paris").getRules();
@@ -105,17 +105,17 @@ List<ZoneOffset> offsets =
     rules.getValidOffsets(LocalDateTime.of(2024, 10, 27, 2, 30));
 ~~~
 
-Đây là đoạn minh họa; với dữ liệu Paris 2024, `offsets` chứa hai lựa chọn. `getValidOffsets` giúp ứng dụng **nhận biết ambiguity**, thay vì âm thầm tin rằng `LocalDateTime.atZone` luôn một-một.
+This is an illustrative snippet; with 2024 Paris data, `offsets` holds two choices. `getValidOffsets` lets the application **detect ambiguity**, instead of silently trusting that `LocalDateTime.atZone` is always one-to-one.
 
-`rules.getTransition(local)` trả một `ZoneOffsetTransition` nếu local time nằm trong gap/overlap. `rules.getOffset(local)` chỉ chọn một offset phù hợp để tham khảo ở trường hợp mơ hồ, **không thay thế** việc kiểm tra danh sách offset hợp lệ khi chính sách nghiệp vụ yêu cầu rõ ràng.
+`rules.getTransition(local)` returns a `ZoneOffsetTransition` if the local time falls in a gap/overlap. `rules.getOffset(local)` only picks a reference best offset in ambiguous cases, **and does not replace** checking the valid-offset list when business policy requires clarity.
 
-## 4. Gap và overlap: ví dụ thực tế với Paris năm 2024
+## 4. Gap and overlap: real example with Paris in 2024
 
-Các ví dụ dưới đây dùng **lịch sử DST năm 2024** của `Europe/Paris`, không dùng một ngày tương lai để tránh phụ thuộc vào giả định chính trị mới. Tuy vậy, về nguyên tắc tzdb vẫn có thể sửa dữ liệu lịch sử ở bản phát hành mới; khi làm test tích hợp cần lưu/ghi phiên bản rules đang chạy.
+The examples below use **2024 DST history** of `Europe/Paris`, avoiding future dates that would depend on new political assumptions. Even so, in principle tzdb can still revise historical data in newer releases; for integration tests, log/record the running rules version.
 
-### 4.1. Gap — 31/03/2024 lúc 02:30 không tồn tại
+### 4.1. Gap — 2024-03-31 at 02:30 does not exist
 
-Ở Paris, khi bắt đầu giờ mùa hè ngày 31/03/2024, đồng hồ nhảy từ `01:59:59+01:00` sang `03:00:00+02:00`. Vì thế:
+In Paris, at the start of summer time on 2024-03-31, clocks jumped from `01:59:59+01:00` to `03:00:00+02:00`. Thus:
 
 ~~~java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -131,13 +131,13 @@ System.out.println(adjusted);
 // 2024-03-31T03:30+02:00[Europe/Paris]
 ~~~
 
-**`LocalDateTime.atZone`** dùng cách giải quyết mặc định: khi local time nằm trong gap, nó **dịch tiến qua độ dài gap** để tạo một giá trị hợp lệ. Việc chuyển `02:30` sang `03:30` có thể phù hợp cho một số ứng dụng, nhưng nếu lịch hẹn bắt buộc phải giữ đúng giờ do người dùng nhập thì **không được âm thầm chấp nhận** mà không có policy.
+**`LocalDateTime.atZone`** uses default resolution: when a local time falls in a gap, it **shifts forward by the gap duration** to form a valid value. Turning `02:30` into `03:30` may suit some apps, but if an appointment must keep the exact user-entered hour, **do not silently accept it** without a policy.
 
-Khi cần từ chối giờ không tồn tại, dùng `getValidOffsets` để phát hiện, báo lỗi/đề nghị người dùng chọn thời gian khác; hoặc dùng `ZonedDateTime.ofStrict(local, offset, zone)` với offset đã được kiểm tra — phương thức này sẽ báo lỗi khi bộ local/offset/zone không hợp lệ.
+When needing to reject non-existent times, use `getValidOffsets` to detect and report an error/ask the user to choose another time; or use `ZonedDateTime.ofStrict(local, offset, zone)` with a checked offset — this method throws an error when `(local, offset, zone)` is invalid.
 
-### 4.2. Overlap — 27/10/2024 lúc 02:30 xảy ra hai lần
+### 4.2. Overlap — 2024-10-27 at 02:30 occurs twice
 
-Khi kết thúc DST tại Paris ngày 27/10/2024, đồng hồ lùi từ `03:00+02:00` về `02:00+01:00`. Local time `02:30` có hai lần xuất hiện:
+At the end of DST in Paris on 2024-10-27, clocks fell back from `03:00+02:00` to `02:00+01:00`. Local time `02:30` has two occurrences:
 
 ~~~text
 2024-10-27T02:30+02:00[Europe/Paris]
@@ -147,7 +147,7 @@ Khi kết thúc DST tại Paris ngày 27/10/2024, đồng hồ lùi từ `03:00+
     -> 2024-10-27T01:30:00Z
 ~~~
 
-Hai nhãn local time giống nhau nhưng **khác instant đúng 60 phút**.
+Same local time labels, yet **instants differ by exactly 60 minutes**.
 
 ~~~java
 LocalDateTime overlap =
@@ -163,22 +163,22 @@ ZonedDateTime late = ZonedDateTime.ofLocal(
     overlap, paris, ZoneOffset.ofHours(1));
 ~~~
 
-`ZonedDateTime.ofLocal` nhận **preferredOffset** để chọn một trong hai offset hợp lệ khi overlap. Mặc định `local.atZone(paris)` thường chọn offset sớm hơn trong overlap khi chưa có ưu tiên khác. Nếu hệ thống đặt lịch ở giờ trùng, nên ghi lại **offset được chọn** hoặc chính sách chọn lần đầu/lần hai để tránh mơ hồ khi khôi phục.
+`ZonedDateTime.ofLocal` accepts a **preferredOffset** to pick one of the two valid offsets in an overlap. By default `local.atZone(paris)` typically chooses the earlier offset in an overlap when no other preference is given. If scheduling during a repeated hour, record the **chosen offset** or the first/second-pass policy to avoid ambiguity on reconstruction.
 
-### 4.3. Vì sao cập nhật tzdb làm thay đổi xử lý gap/overlap?
+### 4.3. Why do tzdb updates alter gap/overlap handling?
 
-Nếu một luật tương lai dời hoặc hủy ngày chuyển giờ, một local date-time trước đây được xem là gap hoặc overlap **có thể trở thành bình thường** trong quy tắc mới; hoặc một ngày trước đây bình thường có thể trở thành gap/overlap. Do đó:
+If a future law moves or cancels a clock-change date, a local date-time previously considered a gap or overlap **can become normal** under new rules; or a previously normal day can become a gap/overlap. Consequently:
 
-- Validation đặt lịch dựa trên bản tzdb **cũ** có thể không còn đúng.
-- Kết quả `getValidOffsets(local)` và `getTransition(local)` của các ruleset khác nhau có thể khác.
-- Các lời gọi `atZone`/`ofLocal` có thể quy đổi sang instant hoặc local time được điều chỉnh khác.
-- Công việc đặt lịch tương lai cần một **chính sách đánh giá lại** sau khi dữ liệu quy tắc thay đổi.
+- Booking validation performed under an **old** tzdb may no longer be accurate.
+- `getValidOffsets(local)` and `getTransition(local)` results can differ across rulesets.
+- `atZone`/`ofLocal` calls may resolve to different instants or adjusted local times.
+- Future scheduling jobs need a **re-evaluation policy** after rule data changes.
 
-Không nên hardcode vào ứng dụng rằng một vùng “luôn đổi giờ vào Chủ nhật cuối tháng X” khi ý định nghiệp vụ thực sự là tuân thủ luật địa phương **hiện hành**.
+Do not hardcode into an application that a region "always switches clocks on the last Sunday of month X" when the true business intent is following **current** local laws.
 
-## 5. `plusDays(1)` khác `plusHours(24)` qua DST
+## 5. `plusDays(1)` differs from `plusHours(24)` across DST
 
-Cùng một `ZonedDateTime` có thể được thay đổi theo **lịch địa phương** hoặc **thời lượng thực**:
+The same `ZonedDateTime` can be advanced by **local calendar** or **elapsed duration**:
 
 ~~~java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -189,7 +189,7 @@ ZonedDateTime nextCalendarDay = start.plusDays(1);
 ZonedDateTime after24Hours = start.plusHours(24);
 ~~~
 
-Với Paris năm 2024:
+For Paris in 2024:
 
 ~~~text
 start:           2024-03-30T12:00+01:00[Europe/Paris]
@@ -197,27 +197,27 @@ plusDays(1):     2024-03-31T12:00+02:00[Europe/Paris]
 plusHours(24):   2024-03-31T13:00+02:00[Europe/Paris]
 ~~~
 
-Do ngày 31/03 nhảy qua một giờ DST:
+Because March 31 skips one DST hour:
 
 - `Duration.between(start.toInstant(), nextCalendarDay.toInstant()).toHours()` → **23**.
 - `Duration.between(start.toInstant(), after24Hours.toInstant()).toHours()` → **24**.
 
-**Ý nghĩa nghiệp vụ:** nếu nhắc hằng ngày lúc 12:00 theo giờ địa phương, dùng tính ngày lịch và ZoneId có thể đúng. Nếu “sau chính xác 24 giờ” thì dùng thời lượng trên dòng thời gian. Cập nhật tzdb có thể tác động tới những phép cộng phụ thuộc quy tắc vùng; đừng đoán mọi “một ngày” là 86.400 giây ở mọi nơi.
+**Business implication:** for a daily reminder at 12:00 local time, using calendar date math and ZoneId can be right. For "exactly 24 hours later", use elapsed duration on the timeline. Tzdb updates can affect additions that rely on zone rules; do not assume every "one day" is 86,400 seconds everywhere.
 
-## 6. Giá trị nào ổn định khi tzdb thay đổi, giá trị nào cần tính lại?
+## 6. Which values stay stable when tzdb changes, and which need recalculation?
 
-### 6.1. `Instant` đã ghi nhận không tự thay đổi
+### 6.1. A recorded `Instant` does not change by itself
 
 ~~~java
 Instant happenedAt =
     Instant.parse("2024-06-01T12:00:00Z");
 ~~~
 
-Đây là một thời điểm đã xác định. Cập nhật tzdb **không thay đổi giá trị của chính `Instant`**. Tuy nhiên nếu hiển thị qua `happenedAt.atZone(ZoneId.of("..."))` trong môi trường có rules khác, **giờ địa phương hiển thị có thể thay đổi** đối với những ngày/vùng bị sửa luật.
+This is an already-determined point in time. A tzdb update **does not change the value of `Instant` itself**. However, displaying it via `happenedAt.atZone(ZoneId.of("..."))` in an environment with different rules can change the **displayed local time** for dates/regions whose laws were amended.
 
-**Thực hành:** với các sự kiện đã xảy ra (log, thanh toán, audit), lưu `Instant` hoặc dạng UTC có precision phù hợp làm mốc thời gian, và lưu thêm ngữ cảnh local/zone khi nghiệp vụ cần tái tạo đúng cách trình bày ban đầu.
+**Practice:** for past events (logs, payments, audits), store `Instant` or UTC with suitable precision as the timestamp anchor, and additionally store local/zone context when business needs require faithfully reproducing the original presentation.
 
-### 6.2. `ZoneOffset` đã chọn là fixed
+### 6.2. A chosen `ZoneOffset` is fixed
 
 ~~~java
 ZoneOffset fixed = ZoneOffset.ofHours(2);
@@ -225,11 +225,11 @@ boolean unchanging = fixed.getRules().isFixedOffset();
 // true
 ~~~
 
-Một offset `+02:00` **không tự biến thành +03:00** chỉ vì luật ở Paris hoặc nơi khác thay đổi. Nếu chỉ lưu `OffsetDateTime` với `+02:00`, bạn đã lưu offset cụ thể của bản ghi đó, **không lưu một tập quy tắc vùng** cho các kỳ trong tương lai.
+A `+02:00` offset **does not automatically turn into +03:00** just because laws in Paris or elsewhere change. If you only store `OffsetDateTime` with `+02:00`, you saved that specific record's offset, **not a regional rule set** for future periods.
 
-Đây là lý do `OffsetDateTime` thường phù hợp để bảo toàn **ngày giờ + offset đã biết**, nhưng không đủ để tự điều chỉnh lịch lặp “09:00 tại Europe/Paris” khi luật vùng đổi.
+This is why `OffsetDateTime` is generally suitable for preserving **date-time + known offset**, yet insufficient for automatically adjusting a recurring "09:00 in Europe/Paris" schedule when region laws change.
 
-### 6.3. `LocalDateTime` + `ZoneId` của lịch tương lai có thể cần ánh xạ lại
+### 6.3. `LocalDateTime` + `ZoneId` of future schedules may need re-mapping
 
 ~~~java
 LocalDateTime appointmentLocal =
@@ -242,29 +242,29 @@ ZonedDateTime resolved =
     appointmentLocal.atZone(businessZone);
 ~~~
 
-Cú pháp trên đúng, nhưng kết quả instant là **dự kiến theo bộ rules hiện tại của môi trường**. Nếu chính quyền sau này sửa luật áp dụng cho ngày đó và JVM nhận dữ liệu mới, tính lại có thể cho kết quả khác. Không được dự đoán trước đây chắc chắn là một instant mãi mãi nếu yêu cầu vẫn phải giữ “09:00 theo giờ Paris”.
+The syntax above is valid, but the resulting instant is **projected under the environment's current rule set**. If authorities later amend the law for that date and the JVM receives new data, recomputing can give a different result. Do not predict upfront that this is guaranteed to be a fixed instant forever if the requirement remains "09:00 Paris time."
 
-### 6.4. `ZonedDateTime` đã tạo là immutable; tái giải quyết mới tạo ra khác biệt
+### 6.4. An existing `ZonedDateTime` is immutable; re-resolution creates the difference
 
-Một đối tượng `ZonedDateTime` đang tồn tại chứa local date-time, zone và offset đã được giải quyết; nó **không bị sửa ngầm thành một object khác** khi nơi khác cập nhật dữ liệu vùng. Nhưng nếu từ dữ liệu nghiệp vụ gốc (`LocalDateTime + ZoneId`) bạn **tạo lại một ZonedDateTime** trong một JVM dùng phiên bản quy tắc mới, instant/offset của kết quả có thể khác.
+An existing `ZonedDateTime` object holds local date-time, zone, and resolved offset; it **is not silently mutated into another object** when zone data updates elsewhere. However, if from your source business data (`LocalDateTime + ZoneId`) you **reconstruct a ZonedDateTime** in a JVM using a new rules version, the resulting instant/offset can differ.
 
-Đừng lưu mơ hồ một chuỗi và tự giả định rằng mọi lần parse, deserialize, tính toán hoặc format qua những phiên bản tzdb khác nhau luôn tương đương. Hợp đồng lưu trữ cần rõ **đang bảo toàn instant đã khóa, biểu diễn cũ hay ý định lịch theo giờ địa phương**.
+Do not store an ambiguous string and assume every parse, deserialize, calculation, or format across different tzdb versions is always equivalent. The storage contract must state clearly whether it **preserves a locked instant, an old representation, or a local-time schedule intent**.
 
-### 6.5. Bảng tác động
+### 6.5. Impact table
 
-| Giá trị được lưu | Tồn tại ổn định về giá trị? | Điều có thể thay đổi khi rules được cập nhật |
+| Stored value | Stable in value? | What can change when rules update |
 | --- | --- | --- |
-| `Instant` | Có | Cách hiển thị trong region khi chuyển đổi lại |
-| `LocalDateTime` | Có | Instant suy ra khi ghép với region |
-| `ZoneId` (region) | ID thường giữ nguyên | Quy tắc offset/DST mà ID dẫn tới |
-| `ZoneOffset` | Có | Không tự đổi, vì là offset cố định |
-| `OffsetDateTime` | Giá trị local + offset cụ thể ổn định | Nếu cố tình đổi sang region mới và tính lại schedule có thể ra biểu diễn khác |
-| `ZonedDateTime` đã tạo | Immutable | Lời gọi tính lại từ local + zone với ruleset khác có thể tạo giá trị mới khác |
-| Chuỗi lịch lặp “09:00 mỗi thứ Hai tại vùng X” | Ý định lịch giữ nguyên nếu business chọn như vậy | UTC instant của các lần chạy trong tương lai có thể cần được tính lại |
+| `Instant` | Yes | Display in a region when converted again |
+| `LocalDateTime` | Yes | Inferred instant when paired with a region |
+| `ZoneId` (region) | ID usually stays the same | Offset/DST rules the ID points to |
+| `ZoneOffset` | Yes | Does not auto-change, as it is a fixed offset |
+| `OffsetDateTime` | Local + specific offset stays stable | Switching to a region and recomputing schedules can produce a different view |
+| Created `ZonedDateTime` | Immutable | Recomputing from local + zone with another ruleset can yield a different value |
+| Recurring rule "09:00 every Monday in zone X" | Schedule intent stays if business chooses so | UTC instants of future runs may need recalculation |
 
-## 7. Kiểm tra phiên bản rules đang cung cấp bằng `ZoneRulesProvider`
+## 7. Inspecting provided rules versions with `ZoneRulesProvider`
 
-Java 8 có `ZoneRulesProvider` trong package `java.time.zone`. API hữu ích:
+Java 8 includes `ZoneRulesProvider` in `java.time.zone`. Useful API:
 
 ~~~java
 String zone = "Europe/Paris";
@@ -276,19 +276,19 @@ String latestKnownVersionKey = versions.lastKey();
 ZoneRules newestAvailableRules = versions.lastEntry().getValue();
 ~~~
 
-Đây là đoạn minh họa; cần import `NavigableMap`, `ZoneRules` và `ZoneRulesProvider`. `getVersions` trả bản đồ version → rules theo thứ tự key của **nhà cung cấp**. Nó có **ít nhất một version** với zone được hỗ trợ, nhưng **không bảo đảm giữ toàn bộ lịch sử tzdb**. Phiên bản có thể theo kiểu `2026x` hoặc định dạng riêng tùy provider; không nên parse một vị trí ký tự cụ thể để suy kết quả.
+This is an illustrative snippet; imports for `NavigableMap`, `ZoneRules`, and `ZoneRulesProvider` are needed. `getVersions` returns a map of version → rules ordered by the **provider's** keys. It contains **at least one version** for a supported zone, yet **does not guarantee retaining the entire tzdb history**. Versions may look like `2026x` or a custom format depending on the provider; do not parse specific character positions to infer outcomes.
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-1. **Version mới nhất do IANA công bố**: phát hành trên trang IANA.
-2. **Version mới nhất mà một JVM đang cung cấp**: đọc qua `ZoneRulesProvider.getVersions(zone).lastKey()` hoặc thông tin runtime/vendor phù hợp.
-3. **Version được ứng dụng đang thực sự sử dụng ở từng phép tính**: cần xét provider, vòng đời cache, khởi tạo object và thời điểm tính; không chỉ dựa vào dòng log một version.
+1. **Latest version published by IANA**: released on the IANA site.
+2. **Latest version provided by a JVM**: read via `ZoneRulesProvider.getVersions(zone).lastKey()` or appropriate runtime/vendor metadata.
+3. **Version actually used by the application in each computation**: must account for providers, cache lifetimes, object initialization, and evaluation timing; do not rely solely on a single logged version line.
 
-Do đó, **không suy ra JVM chắc chắn có release tzdb mới nhất của IANA** chỉ vì `getVersions` trả một khóa trông hợp lệ. Và `getVersions` không phải API để tải bản tzdb từ internet hoặc tự cập nhật JDK.
+Therefore, **do not conclude a JVM definitely has the latest IANA tzdb release** just because `getVersions` returns a valid-looking key. Nor is `getVersions` an API to download tzdb from the internet or auto-update the JDK.
 
-### 7.1. In version trong log vận hành
+### 7.1. Logging versions in operations
 
-Trong một dịch vụ nhiều pod/instance, có thể log:
+In a multi-pod/multi-instance service, you can log:
 
 ~~~java
 String javaVersion = System.getProperty("java.version");
@@ -296,11 +296,11 @@ String tzdbVersion =
     ZoneRulesProvider.getVersions("Europe/Paris").lastKey();
 ~~~
 
-Đoạn này là mã minh họa; không gán một con số/version cố định vào bài học vì nó **thay đổi theo JDK/container/image thực tế**. Log phiên bản JDK, vendor, image/build ID, ruleset/zone được thử nghiệm và timezone mặc định giúp điều tra khi hai server tạo lịch hẹn khác UTC instant.
+This is illustrative code; do not hardcode a fixed version number in the lesson because it **varies by actual JDK/container/image**. Logging JDK version, vendor, image/build ID, tested ruleset/zone, and default timezone helps investigate when two servers compute different UTC instants for an appointment.
 
-**Lưu ý:** một provider tùy chỉnh có thể dùng version key khác cách đặt tên của IANA, nên log cả tên provider/cấu hình nếu ứng dụng có thay provider.
+**Note:** a custom provider may use version keys differing from IANA naming, so log the provider/configuration name as well if the application swaps providers.
 
-### 7.2. `getAvailableZoneIds()` và vùng thiếu trong runtime cũ
+### 7.2. `getAvailableZoneIds()` and missing regions in older runtimes
 
 ~~~java
 boolean supported =
@@ -308,60 +308,60 @@ boolean supported =
         .contains("Europe/Paris");
 ~~~
 
-Trước khi nhận một region ID hiếm/mới được tạo ở phiên bản tzdb mới, có thể kiểm tra xem JDK thực thi có hỗ trợ hay không. `ZoneId.of(id)` với ID chưa nhận diện hoặc `getRules()` trong ngữ cảnh rules thiếu có thể gây `ZoneRulesException`/`DateTimeException` theo trường hợp.
+Before accepting a rare/newly created region ID from a newer tzdb version, you can check whether the running JDK supports it. `ZoneId.of(id)` with an unrecognized ID or `getRules()` when rules are missing can throw `ZoneRulesException`/`DateTimeException` depending on the case.
 
-Khi triển khai nhiều service với phiên bản runtime khác nhau, **một zone mới có thể được nhận ở service A nhưng chưa được nhận ở B**. Đừng giả định mọi JVM có cùng tập ID và rules chỉ vì cùng mã nguồn ứng dụng.
+When deploying multiple services across different runtime versions, **a new zone may be recognized in service A while not yet recognized in service B**. Do not assume every JVM shares the exact same ID set and rules solely because they run the same application source code.
 
-## 8. `ZoneRulesProvider.refresh()` không phải nút cập nhật tzdb thần kỳ
+## 8. `ZoneRulesProvider.refresh()` is not a magic tzdb update button
 
-Java có:
+Java has:
 
 ~~~java
 boolean changed = ZoneRulesProvider.refresh();
 ~~~
 
-Theo hợp đồng, lời gọi cho phép **provider hỗ trợ cập nhật động** kiểm tra nguồn dữ liệu của nó, và trả true nếu có quy tắc được cập nhật. Nhưng **hỗ trợ dynamic refresh là tùy chọn**; tài liệu Java SE nêu rõ **provider mặc định không thực hiện cập nhật động**. Vì vậy:
+Per its contract, this call lets **providers that support dynamic updates** check their data source and return true if rules were updated. However, **dynamic refresh support is optional**; the Java SE documentation explicitly states that **the default provider does not perform dynamic updates**. Therefore:
 
-- Không coi `ZoneRulesProvider.refresh()` là cách đảm bảo **tải bản IANA mới từ mạng**.
-- Không giả định gọi nó sau khi OS cập nhật tzdata là JVM mặc nhiên chuyển sang tzdb mới.
-- Không dựa vào một hệ thống cache `ZoneId`/`ZoneRules` đã tồn tại để tự làm mới đúng cách trong mọi provider. Quy tắc cache và dynamic update là phần cần xem trong tài liệu provider/triển khai cụ thể.
-- Không viết nghiệp vụ phụ thuộc vào việc provider nào cũng có thể thay rules **không cần restart**.
+- Do not treat `ZoneRulesProvider.refresh()` as a way to guarantee **downloading a new IANA release over the network**.
+- Do not assume calling it after updating OS tzdata makes the JVM switch to the new tzdb by default.
+- Do not rely on existing `ZoneId`/`ZoneRules` caches refreshing properly across all providers. Caching and dynamic updates must be checked in the specific provider/implementation documentation.
+- Do not write business logic depending on every provider being able to swap rules **without restarting**.
 
-**Quy trình mặc định đáng tin hơn** là dùng bản JDK/runtime được nhà cung cấp cập nhật và hỗ trợ, build/redeploy container hoặc khởi động tiến trình mới theo quy trình vận hành, sau đó kiểm tra version/rules thật trong chính môi trường triển khai.
+**A more reliable default workflow** is using vendor-updated and supported JDK/runtime builds, rebuilding/redeploying containers or starting fresh processes per operational procedures, and then verifying the real version/rules inside the deployed environment itself.
 
-Đối với yêu cầu chuyên biệt cập nhật rules động, cần kiểm soát `ZoneRulesProvider` tùy chỉnh, cơ chế versioning và đánh giá lại dữ liệu có phụ thuộc rules; đây là một thiết kế vận hành riêng, không phải hành vi sẵn có của mọi JVM.
+For specialized dynamic rule-update requirements, you must manage a custom `ZoneRulesProvider`, versioning, and re-evaluation of rule-dependent data; that is a dedicated operational architecture, not built-in behavior of every JVM.
 
-## 9. Khi nhiều môi trường có tzdb khác phiên bản
+## 9. When multiple environments have different tzdb versions
 
-Một ứng dụng có thể gồm:
+An application may consist of:
 
-- JVM backend A chạy JDK cập nhật gần đây.
-- JVM backend B chạy image cũ.
-- Database chuyển timestamp sang local time bằng dữ liệu timezone riêng.
-- Trình duyệt/ứng dụng mobile dùng runtime và ICU/OS tzdata riêng.
-- Queue/scheduler tính thời gian chạy kế tiếp theo timezone của một môi trường nữa.
+- Backend JVM A running a recently updated JDK.
+- Backend JVM B running an older image.
+- A database converting timestamps to local time using its own timezone data.
+- Browsers/mobile apps using their own runtime and ICU/OS tzdata.
+- A queue/scheduler computing the next run time using yet another environment's timezone.
 
-Giả sử cùng đọc:
+Suppose all read:
 
 ~~~text
 local = 2030-07-01T09:00
 zone  = Some/Region
 ~~~
 
-Nếu rules áp dụng cho ngày đó khác nhau giữa hai môi trường, chúng **có thể** tính ra UTC instant khác nhau. Kết quả là các lỗi thường gặp:
+If the rules applying to that date differ between two environments, they **can** compute different UTC instants. Common resulting failures include:
 
-1. Client hiển thị “09:00” nhưng server lưu một instant lệch giờ so với chính sách mới.
-2. Một service gửi notification sớm/muộn so với lịch người dùng.
-3. Cron job hoặc scheduler chạy theo phiên bản quy tắc cũ sau khi một số node được triển khai mới.
-4. Hai báo cáo nhóm theo ngày địa phương có khác biệt gần ranh giới 00:00.
-5. Phép so sánh dữ liệu kiểm toán giữa những lần xử lý lại khác kết quả về **ngày địa phương** dù instant lưu gốc không đổi.
-6. Test trên máy developer pass, nhưng test production fail vì tzdb/JDK version khác.
+1. Client shows "09:00" while the server stores an instant shifted from the new policy.
+2. One service sends notifications earlier/later than the user's schedule.
+3. A cron job or scheduler runs on an old rule version after some nodes deploy newer versions.
+4. Two reports grouped by local date diverge near the 00:00 boundary.
+5. Audit comparisons across re-processing runs yield different **local dates** even though the stored source instant did not change.
+6. Tests pass on a developer machine, yet production tests fail due to different tzdb/JDK versions.
 
-**Không dùng quy tắc “OS đã update tzdata thì Java chắc chắn updated”** nếu chưa kiểm chứng. Runtime JDK thông thường có zone rules provider và dữ liệu riêng; hệ điều hành, database và client có các nguồn dữ liệu riêng.
+**Do not follow a rule of "if the OS updated tzdata, Java is definitely updated"** without verification. Standard JDK runtimes carry their own zone rules provider and data; OS, databases, and clients have separate data sources.
 
-### 9.1. Cách quan sát sự khác biệt thay vì đoán
+### 9.1. Observing differences instead of guessing
 
-Trong từng môi trường, với cùng `ZoneId` và tập ngày/instant mục tiêu, log:
+In each environment, using the same `ZoneId` and target dates/instants, log:
 
 ~~~java
 ZoneId zone = ZoneId.of("Europe/Paris");
@@ -371,60 +371,60 @@ ZoneOffset offset = zone.getRules().getOffset(target);
 String local = target.atZone(zone).toString();
 ~~~
 
-Đoạn minh họa này có kết quả cụ thể cho Paris 2024, nhưng phương pháp áp dụng cả với **các mốc tương lai bị ảnh hưởng bởi thông báo thay đổi luật**. So offset và instant do các môi trường tính **trên cùng bộ test vector**, không chỉ so tên JDK hoặc tzdb version.
+This illustrative snippet has concrete results for Paris 2024, yet the approach applies equally to **future points affected by announced law changes**. Compare the offsets and instants computed by environments **across the same test vectors**, not merely comparing JDK names or tzdb version strings.
 
-Nếu hai môi trường dùng quy tắc khác nhau, phải quyết định chính sách triển khai và đánh giá lại lịch tương lai **trước khi** cho phép xử lý sự kiện theo hai kết quả trái ngược.
+If two environments use different rules, decide the rollout policy and future-schedule re-evaluation **before** allowing events to be processed with conflicting outcomes.
 
-## 10. Chiến lược lưu trữ: giữ instant hay giữ giờ địa phương?
+## 10. Storage strategy: preserve instant or preserve local time?
 
-### 10.1. Sự kiện đã xảy ra: ưu tiên instant làm mốc
+### 10.1. Past events: prefer instant as the anchor
 
-Ví dụ log thanh toán đã diễn ra:
+Example log of a completed payment:
 
 ~~~text
-eventId  = payment-123
-occurred = 2024-06-01T12:00:00Z  (Instant)
-zoneId   = Asia/Ho_Chi_Minh    (nếu cần audit cách hiển thị)
-originalLocal = 2024-06-01T19:00 (nếu cần giữ input ban đầu)
-originalOffset = +07:00        (nếu cần tái hiện đúng biểu diễn cũ)
+eventId        = payment-123
+occurred       = 2024-06-01T12:00:00Z  (Instant)
+zoneId         = Asia/Ho_Chi_Minh      (if display auditing is needed)
+originalLocal  = 2024-06-01T19:00      (if original input must be kept)
+originalOffset = +07:00                (if reproducing exact old presentation)
 ~~~
 
-Instant xác định **thời điểm sự kiện**. Offset/local/zone bổ sung bối cảnh hiển thị và bằng chứng đầu vào. Không phải hệ thống nào cũng cần lưu cả bốn, nhưng nếu audit bắt buộc tái hiện chính xác thông tin mà người dùng đã thấy, đừng đánh mất các trường đó.
+Instant pinpoints **when the event occurred**. Offset/local/zone add display context and input evidence. Not every system needs all four, but if auditing requires accurately reproducing what the user saw, do not discard those fields.
 
-Cập nhật tzdb không được âm thầm **thay đổi `occurred` của một sự kiện đã xác nhận** chỉ để giữ cùng nhãn local time với quy tắc mới.
+A tzdb update must never silently **alter `occurred` of a confirmed event** just to keep the same local time label under new rules.
 
-### 10.2. Lịch hẹn tương lai: giữ ý định lịch
+### 10.2. Future appointments: preserve schedule intent
 
-Ví dụ người dùng đặt “09:00 ngày 1/7/2030 tại vùng X”. Nếu mục tiêu là người dùng gặp nhau **09:00 theo giờ địa phương thực tế**, hãy lưu:
+Suppose a user books "09:00 on July 1, 2030 in region X." If the goal is for users to meet at **09:00 in real local time**, store:
 
 ~~~text
 appointmentLocalDateTime = 2030-07-01T09:00
 zoneId = Region/City
 dstResolutionPolicy = REJECT_GAP_CHOOSE_EARLIER_OVERLAP
-plannedInstant = <kết quả đã giải theo bộ rules tại lúc đặt>
-rulesVersion = <version/provider đã dùng, nếu yêu cầu audit>
+plannedInstant = <result resolved under rules at booking time>
+rulesVersion = <version/provider used, if auditing is required>
 ~~~
 
-**Đây là sơ đồ minh họa, không phải bản ghi với zone ID hợp lệ để chạy Java.** Các giá trị `Region/City` và placeholders dùng để giải thích schema, không phải output của chương trình. Khi hệ thống nhận tzdb mới, tính **plannedInstant mới** từ `appointmentLocalDateTime + zoneId + policy` rồi quyết định cập nhật tác vụ scheduled theo business rule.
+**This is an illustrative diagram, not a record with a valid zone ID for running Java.** Values like `Region/City` and placeholders explain the schema, not program output. When the system receives a new tzdb, compute a **new plannedInstant** from `appointmentLocalDateTime + zoneId + policy` and decide whether to update scheduled tasks per business rules.
 
-Một ứng dụng có thể cố định instant ngay khi khách thanh toán/đặt vé; ứng dụng khác phải điều chỉnh để giữ đúng giờ địa phương. Không thực hiện migration “cộng/trừ một giờ cho tất cả lịch” khi chưa xác định **ngày, vùng, rule mới và policy**.
+One application may lock the instant as soon as a customer pays/books tickets; another must adjust to keep exact local time. Never run a migration to "add/subtract one hour for all schedules" without checking **date, region, new rule, and policy**.
 
-### 10.3. Lịch lặp: không chốt một offset vĩnh viễn
+### 10.3. Recurring schedules: never pin one offset forever
 
-Ví dụ “mỗi thứ Hai 09:00 tại Paris”. Nếu lưu duy nhất `+01:00` hoặc `+02:00`, những lần trong mùa khác sẽ sai. Tốt hơn lưu:
+Example "every Monday at 09:00 in Paris." Storing only `+01:00` or `+02:00` causes occurrences in the other season to be wrong. Better to store:
 
-- **Giờ/định kỳ theo lịch địa phương**, ví dụ thứ Hai 09:00.
-- **`ZoneId` vùng**, ví dụ `Europe/Paris`.
-- **Chính sách gap/overlap** nếu lịch có thể rơi vào giờ chuyển DST.
-- **Instant của lần thực thi sắp tới** đã tính ra theo rules hiện tại và có cơ chế đánh giá lại khi quy tắc đổi.
+- **Local calendar time/recurrence**, e.g., Monday 09:00.
+- **Region `ZoneId`**, e.g., `Europe/Paris`.
+- **Gap/overlap policy** if the schedule can land on DST transition hours.
+- **Instant of the upcoming run** computed under current rules, with a re-evaluation mechanism when rules change.
 
-Khi tzdb đổi, hệ thống có thể tính lại các lần tương lai và phát thông báo nếu thời điểm thực thay đổi. Với lần đã xảy ra, giữ instant thực tế và audit log.
+When tzdb changes, the system can recompute future occurrences and send notifications if the real point in time shifts. For past occurrences, retain the actual instant and audit log.
 
-## 11. Ví dụ Java hoàn chỉnh: rules, gap/overlap, plusDays/plusHours và version
+## 11. Complete Java example: rules, gap/overlap, plusDays/plusHours, and version
 
-Chương trình sau dùng API từ Java 8. Nó **không giả vờ rằng máy đang có một version IANA nhất định**: nó chỉ in một boolean cho biết provider có trả ít nhất một version. Những ví dụ Paris năm 2024 dùng dữ liệu DST lịch sử được hỗ trợ rộng rãi. Tình huống offset thay đổi năm 2030 được **mô phỏng bằng hai `ZoneOffset`**, không dự báo chính sách thật.
+The following program uses APIs from Java 8. It **does not pretend the machine has a specific IANA version**: it only prints a boolean indicating whether the provider returns at least one version. The 2024 Paris examples use widely supported historical DST data. The 2030 offset-change scenario is **simulated with two `ZoneOffset` values**, not predicting real policy.
 
-Lưu thành **`TzdbUpdateImpactDemo.java`**:
+Save as **`TzdbUpdateImpactDemo.java`**:
 
 ~~~java
 import java.time.Duration;
@@ -535,8 +535,8 @@ public class TzdbUpdateImpactDemo {
                 + inParis.toInstant().equals(
                     inHcm.toInstant()));
 
-        // GIẢ ĐỊNH: một nơi đổi từ UTC+02 sang UTC+03
-        // nhưng cuộc hẹn phải tiếp tục lúc 09:00 địa phương.
+        // HYPOTHETICAL: a place switches from UTC+02 to UTC+03
+        // while the appointment must continue at 09:00 local.
         LocalDateTime future =
                 LocalDateTime.of(2030, 7, 1, 9, 0);
         Instant accordingToOldOffset =
@@ -559,14 +559,14 @@ public class TzdbUpdateImpactDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 TzdbUpdateImpactDemo.java
 java TzdbUpdateImpactDemo
 ~~~
 
-**Đầu ra kỳ vọng khi runtime có dữ liệu Paris 2024 và `Asia/Ho_Chi_Minh` như hiện hành:**
+**Expected output when the runtime has current Paris 2024 and `Asia/Ho_Chi_Minh` data:**
 
 ~~~text
 versionAvailable=true
@@ -597,163 +597,163 @@ hypotheticalShiftMinutes=-60
 fixedOffsetRules=true
 ~~~
 
-### Phân tích đầu ra
+### Output analysis
 
-1. **`versionAvailable`** chỉ chứng minh provider có quy tắc phiên bản cho vùng Paris. Chương trình **không in một mã version cố định** vì version thực tế tùy runtime.
-2. **`winterOffset`/`summerOffset`**: cùng `Europe/Paris` nhưng offset tháng 1/2024 và tháng 7/2024 khác nhau. Một ZoneId không đồng nghĩa một offset.
-3. **`gapOffsets=0`**: 02:30 ngày 31/3/2024 không tồn tại tại Paris; `atZone` mặc định điều chỉnh đến 03:30.
-4. **`overlapOffsets=2`**: 02:30 ngày 27/10/2024 có hai offset, dẫn đến hai instant cách nhau 60 phút.
-5. **`nextDayElapsedHours=23`** và **`after24HoursElapsed=24`**: phép toán ngày lịch và giờ trôi qua khác nhau khi có DST.
-6. **`sameMoment=true`**: Paris hiển thị 14:00 và TP.HCM hiển thị 19:00 nhưng cùng một instant.
-7. **`hypotheticalShiftMinutes=-60`** chỉ là minh họa logic khi offset **giả định** thay từ +02 sang +03. Không suy diễn đây là luật sẽ áp dụng tại một vùng thật năm 2030.
-8. **`fixedOffsetRules=true`** xác nhận một `ZoneOffset` cố định khác với region có quy tắc.
+1. **`versionAvailable`** only proves the provider has versioned rules for Paris. The program **does not print a fixed version code** because the actual version depends on the runtime.
+2. **`winterOffset`/`summerOffset`**: same `Europe/Paris`, yet January 2024 and July 2024 offsets differ. One ZoneId does not mean one offset.
+3. **`gapOffsets=0`**: 02:30 on 2024-03-31 does not exist in Paris; default `atZone` adjusts to 03:30.
+4. **`overlapOffsets=2`**: 02:30 on 2024-10-27 has two offsets, yielding two instants 60 minutes apart.
+5. **`nextDayElapsedHours=23`** and **`after24HoursElapsed=24`**: calendar date math and elapsed hours differ across DST.
+6. **`sameMoment=true`**: Paris displays 14:00 and HCMC displays 19:00, yet both represent the same instant.
+7. **`hypotheticalShiftMinutes=-60`** merely illustrates logic when a **hypothetical** offset changes from +02 to +03. Do not infer this as an actual law that will take effect in any real region in 2030.
+8. **`fixedOffsetRules=true`** confirms a fixed `ZoneOffset` differs from a rule-governed region.
 
-Ví dụ này kiểm tra việc dùng API và tính nhất quán của kết quả. Nó **không thể một mình chứng minh rằng mọi tzdb/JDK trong tương lai sẽ giữ nguyên quy tắc lịch sử Paris** hoặc rằng bản tzdb mới đã được triển khai. Khi hệ thống cần audit mạnh, lưu **version và test vectors** của môi trường sản xuất đã phê duyệt.
+This example verifies API usage and result consistency. It **cannot prove on its own that every future tzdb/JDK will keep historical Paris rules unchanged** or that a new tzdb has already been deployed. When a system needs strong auditing, record the **version and test vectors** of the approved production environment.
 
-## 12. Quy trình cập nhật JDK/tzdb trong production
+## 12. Production JDK/tzdb update process
 
-Cập nhật dữ liệu múi giờ là một thay đổi **ngữ nghĩa nghiệp vụ**, không chỉ là cài bản vá kỹ thuật. Quy trình khuyến nghị:
+Updating time-zone data is a **business-semantics** change, not merely installing a technical patch. Recommended workflow:
 
-### Bước 1 — Xác định nơi đang dùng rules
+### Step 1 — Identify where rules are used
 
-Lập danh sách dịch vụ, batch jobs, scheduling systems, database, client/mobile, JS frontend và runtime khác có thực hiện chuyển đổi **LocalDateTime + Region → Instant** hoặc ngược lại. Mỗi hệ thống có thể có tzdb/version riêng.
+Inventory services, batch jobs, scheduling systems, databases, clients/mobile, JS frontends, and other runtimes performing **LocalDateTime + Region → Instant** conversions or the reverse. Each system may have its own tzdb/version.
 
-Kiểm tra chính xác **JDK distribution, runtime version, container image và dữ liệu time zone** đang triển khai; đừng dùng bản tzdb mới nhất công bố trên trang IANA làm bằng chứng mọi instance đã có nó.
+Check the exact **JDK distribution, runtime version, container image, and time-zone data** deployed; never take the latest tzdb posted on IANA's website as proof that every instance already has it.
 
-### Bước 2 — Xác định bộ vùng và ngày có ý nghĩa
+### Step 2 — Identify relevant regions and dates
 
-Không phải mọi vùng và mọi ngày đều bị tác động bởi một release. Lấy những vùng doanh nghiệp thực sự dùng, các mốc tương lai đã đặt lịch, ngày chuyển giờ và những mốc lịch sử cần audit. Kiểm tra:
+Not every region and every date is affected by a release. Gather the regions the business actually uses, scheduled future points, transition dates, and historical points needing audit. Check:
 
-- Offset ở các instant mục tiêu bằng `ZoneRules.getOffset(instant)`.
-- Tập offset hợp lệ cho local time bằng `getValidOffsets(local)`.
-- Gap/overlap bằng `getTransition(local)`.
-- Kết quả `local.atZone(zone).toInstant()` theo chính sách của ứng dụng.
-- Các lịch định kỳ qua ngày chuyển DST và ranh giới năm.
+- Offset at target instants via `ZoneRules.getOffset(instant)`.
+- Valid offset set for local times via `getValidOffsets(local)`.
+- Gap/overlap via `getTransition(local)`.
+- `local.atZone(zone).toInstant()` outcomes under application policy.
+- Recurring schedules crossing DST dates and year boundaries.
 
-### Bước 3 — Chạy regression trên môi trường cũ và mới
+### Step 3 — Run regression across old and new environments
 
-Dùng cùng tập test vectors trong hai môi trường. So sánh **offset, instant, local display, xử lý gap/overlap, ngày thực thi cron** và kết quả dưới database/frontend. Đặc biệt kiểm thử một vùng được thông báo thay đổi luật và vài vùng không thay đổi để phát hiện tác động không mong muốn.
+Run the same set of test vectors in both environments. Compare **offset, instant, local display, gap/overlap handling, cron execution dates**, and database/frontend outputs. Test both a region with an announced rule change and a few unchanged regions to catch unintended side effects.
 
-Đừng chỉ khẳng định “test pass” khi test sử dụng `ZoneId.systemDefault()` và `now()` không cố định: kết quả có thể phụ thuộc môi trường. Tạo dữ liệu test với zone ID và thời điểm cụ thể.
+Do not claim "tests pass" when tests use `ZoneId.systemDefault()` and unfixed `now()`: results can depend on the environment. Build test data with explicit zone IDs and fixed points in time.
 
-### Bước 4 — Xác định chính sách lịch tương lai
+### Step 4 — Define policy for future schedules
 
-Với lịch hẹn chưa diễn ra, phân loại:
+For appointments that have not happened yet, classify:
 
-- **Fixed instant:** giữ instant đã xác nhận; chỉ update cách hiển thị.
-- **Fixed local schedule:** giữ ngày/giờ địa phương, tính lại instant theo quy tắc mới.
-- **Cần người dùng xác nhận:** thay đổi offset làm giờ thực khác; thông báo và ghi nhận lựa chọn.
-- **Lịch lặp:** phải đánh giá lại các lần tương lai, không đổi dữ liệu quá khứ.
+- **Fixed instant:** keep the confirmed instant; update only the display.
+- **Fixed local schedule:** keep local date/time, recompute instant under new rules.
+- **User confirmation needed:** offset change alters the real time; notify and record choice.
+- **Recurring schedules:** must re-evaluate future occurrences without altering past records.
 
-Lưu audit: thời điểm đánh giá lại, rules version cũ/mới, instant trước/sau, policy sử dụng, và thông báo đã phát cho người dùng nếu cần.
+Record audit metadata: re-evaluation timestamp, old/new rules version, before/after instants, policy used, and notifications sent to users if needed.
 
-### Bước 5 — Triển khai nhất quán và theo dõi
+### Step 5 — Roll out consistently and monitor
 
-Nâng cấp runtime/image theo cơ chế đã được vendor hỗ trợ; ưu tiên triển khai đồng bộ những service cùng chịu trách nhiệm tính instant của một lịch. Với rolling deployment, cần tránh để node cũ/ mới **đồng thời** quyết định các mốc tương lai theo luật khác nhau mà không có một nguồn chuẩn hoặc cơ chế version pinning phù hợp.
+Upgrade runtimes/images using vendor-supported mechanisms; prefer rolling out synchronously for services jointly responsible for computing a schedule's instant. During rolling deployments, avoid having old and new nodes **simultaneously** decide future points under conflicting laws without a single source of truth or appropriate version pinning.
 
-Sau triển khai, đo lại vùng quan trọng qua API, log version từ runtime thực tế, kiểm tra số lịch được đánh giá lại và cảnh báo các sai lệch ở mốc chuyển DST. Có thể rollback code/image theo quy trình, nhưng **dữ liệu lịch đã được migration** vẫn cần kế hoạch rollback/forward riêng để tránh double-booking hoặc gửi notification hai lần.
+Post-deployment, probe key regions via API, log versions from the live runtime, check counts of re-evaluated schedules, and alert on discrepancies at DST transitions. Code/images can be rolled back per procedure, yet **migrated schedule data** still needs its own rollback/forward plan to avoid double-booking or sending duplicate notifications.
 
-## 13. Các lỗi thường gặp và cách tránh
+## 13. Common mistakes and how to avoid them
 
-### Lỗi 1 — Lưu mỗi `+02:00` thay cho `Europe/Paris`
+### Mistake 1 — Storing only `+02:00` instead of `Europe/Paris`
 
-`+02:00` là fixed offset, không biết mùa đông Paris chuyển sang `+01:00` và không tự theo các thay đổi luật sau này. Với lịch tương lai theo địa phương, lưu **region ZoneId**.
+`+02:00` is a fixed offset; it does not know Paris switches to `+01:00` in winter and does not follow later law changes. For future local schedules, store the **region ZoneId**.
 
-### Lỗi 2 — Nghĩ `ZoneId` là một snapshot rules vĩnh viễn
+### Mistake 2 — Thinking `ZoneId` is a permanent rules snapshot
 
-`ZoneId` là định danh; rules có thể thay giữa các runtime. Cùng code `ZoneId.of("Region")` trên hai phiên bản tzdb có thể cho offset khác khi chính sách vùng thay đổi. Nếu yêu cầu reproducibility, ghi lại version/test vectors thay vì chỉ ghi tên ID.
+`ZoneId` is an identifier; rules can change across runtimes. The same code `ZoneId.of("Region")` on two tzdb versions can yield different offsets when regional policy changes. If reproducibility is required, record version/test vectors rather than only the ID string.
 
-### Lỗi 3 — Nghĩ update OS tzdata đồng nghĩa JVM đã update
+### Mistake 3 — Thinking updating OS tzdata means the JVM is updated
 
-JDK chuẩn có provider/default tzdb riêng, OS và các thư viện khác có nguồn dữ liệu riêng. Kiểm tra trực tiếp `ZoneRulesProvider.getVersions` và kết quả rules trên JVM thực thi; cập nhật runtime theo cách vendor hỗ trợ.
+Standard JDKs have their own provider/default tzdb, while the OS and other libraries have separate data sources. Check `ZoneRulesProvider.getVersions` and rule results directly on the running JVM; update the runtime in vendor-supported ways.
 
-### Lỗi 4 — Gọi `ZoneRulesProvider.refresh()` và giả định đã tải phiên bản mới
+### Mistake 4 — Calling `ZoneRulesProvider.refresh()` and assuming a new release was fetched
 
-Dynamic refresh là tính năng **tùy chọn**; provider mặc định không thực hiện nó. Không viết mã tự “khắc phục” timezone mismatch bằng cách gọi refresh trong request path và hy vọng mọi cache được làm mới.
+Dynamic refresh is an **optional** feature; the default provider does not implement it. Never write code trying to "fix" timezone mismatches by calling refresh on the request path and hoping all caches refresh.
 
-### Lỗi 5 — Đọc một `LocalDateTime` và coi đó là một instant duy nhất
+### Mistake 5 — Reading a `LocalDateTime` and treating it as a unique instant
 
-Local time có thể rơi vào gap hoặc overlap. Khi cập nhật tzdb, tập offset hợp lệ còn có thể đổi. Dùng `getValidOffsets` và chính sách rõ ràng khi cần tính chính xác nghiệp vụ.
+A local time can fall in a gap or overlap. After a tzdb update, the set of valid offsets can even change. Use `getValidOffsets` and an explicit policy when business accuracy is required.
 
-### Lỗi 6 — Chọn offset mặc định trong overlap mà không lưu quyết định
+### Mistake 6 — Picking the default offset in an overlap without saving the decision
 
-Hai instant có cùng giờ địa phương trong một overlap. Nếu lịch/booking cần chỉ đúng lần thứ nhất hay thứ hai, lưu offset được chọn hoặc policy, và tái xác minh sau khi thay rules.
+Two instants share the same local time during an overlap. If a schedule/booking must pinpoint the first or second occurrence, store the chosen offset or policy, and re-verify after rule changes.
 
-### Lỗi 7 — Cộng một ngày như 24 giờ thực
+### Mistake 7 — Adding one day as 24 elapsed hours
 
-Ở Paris ngày chuyển DST, một ngày theo lịch có thể dài 23 hoặc 25 giờ thực. Chọn `plusDays` hay `plusHours(24)` dựa theo yêu cầu. Đừng sửa bằng phép cộng milliseconds cố định nếu mục tiêu là lịch địa phương.
+In Paris on a DST transition day, a calendar day can be 23 or 25 real hours. Choose `plusDays` or `plusHours(24)` based on requirements. Never fix it by adding constant milliseconds if the goal is a local calendar.
 
-### Lỗi 8 — Tính UTC instant của tất cả lịch tương lai một lần rồi không xem lại
+### Mistake 8 — Computing UTC instants of all future schedules once and never revisiting them
 
-Một thay đổi chính sách múi giờ có thể làm instant đã tính sai ý định “09:00 địa phương”. Lưu local intent/zone/policy và có cơ chế đánh giá lại khi version đổi; hoặc quyết định rõ fixed instant là điều hợp đồng yêu cầu.
+A timezone policy change can make a precomputed instant violate the "09:00 local" intent. Store local intent/zone/policy and have a re-evaluation mechanism when versions change; or explicitly decide that fixed instant is what the contract demands.
 
-### Lỗi 9 — Tự thay đổi instant của sự kiện lịch sử
+### Mistake 9 — Changing the instant of a historical event
 
-Một thanh toán đã diễn ra tại một `Instant` không được dịch thời điểm thực để giữ giờ hiển thị mới. Muốn tái hiện đúng giao diện cũ, lưu thêm local representation/offset hoặc bản ghi audit, không viết lại timestamp gốc.
+A payment that already happened at an `Instant` must not have its real point in time shifted just to match a new display time. To reproduce the exact old UI, additionally store the local representation/offset or an audit record, rather than rewriting the original timestamp.
 
-### Lỗi 10 — So chuỗi ngày giờ hoặc thứ tự local từ nhiều vùng
+### Mistake 10 — Comparing date-time strings or local ordering across multiple regions
 
-`2024-06-01T09:00` tại hai vùng có thể là hai instant khác. Parse thông tin đầy đủ, chọn so `Instant` cho sự kiện thực và so local fields cho quy tắc đồng hồ, không đánh đồng hai điều đó.
+`2024-06-01T09:00` in two zones can be two different instants. Parse complete information, compare `Instant` for real events and local fields for clock rules, and never equate the two.
 
-### Lỗi 11 — Đồng bộ phiên bản Java source nhưng bỏ qua version runtime
+### Mistake 11 — Aligning Java source versions while ignoring runtime versions
 
-Hai service compile cùng một mã Java 8 vẫn có thể chạy trên JDK chứa tzdb khác nhau, tạo kết quả quy đổi khác. Cần kiểm soát runtime version/image/rules của **môi trường thực thi**, không chỉ build source.
+Two services compiled from identical Java 8 source can still run on JDKs containing different tzdb versions, producing different conversion results. Control the runtime version/image/rules of the **execution environment**, not just the source build.
 
-### Lỗi 12 — Test chỉ ở mùa hè hoặc dùng zone mặc định
+### Mistake 12 — Testing only in summer or using the default zone
 
-Test một ngày ngẫu nhiên thường không phát hiện gap/overlap hoặc thay đổi luật. Tạo test vectors ở trước/trong/sau transition, vùng không DST và vùng có DST; cố định `ZoneId` và thời điểm cụ thể.
+Testing a single random day often misses gaps/overlaps or rule changes. Create test vectors before/during/after transitions, in non-DST zones and DST zones; pin explicit `ZoneId`s and fixed points in time.
 
-### Lỗi 13 — Tin rằng mọi vùng luôn có khoảng chuyển DST đúng một giờ
+### Mistake 13 — Believing every region always has exactly one-hour DST transitions
 
-Có nhiều kiểu thay đổi offset lịch sử/chính sách. `ZoneOffsetTransition.getDuration()` giúp biết **độ dài gap/overlap thực tế** thay vì hardcode 60 phút cho mọi vùng/năm.
+There are many types of historical/policy offset shifts. `ZoneOffsetTransition.getDuration()` gives the **actual gap/overlap length** instead of hardcoding 60 minutes for every zone and year.
 
-### Lỗi 14 — Ngầm thay đổi chính sách lịch trên production
+### Mistake 14 — Silently changing scheduling policy in production
 
-Tzdb mới là cơ sở dữ liệu chính xác hơn theo thông tin hiện có, nhưng **không tự quyết định** nên giữ local schedule, fixed instant hay yêu cầu người dùng xác nhận. Các quy tắc nghiệp vụ cần được chốt trước khi mass-recompute lịch.
+A newer tzdb is more accurate data per current knowledge, yet **it does not decide for you** whether to preserve local schedules, keep fixed instants, or ask users to confirm. Business rules must be locked down before mass-recomputing schedules.
 
-## 14. Bộ test tối thiểu nên có
+## 14. Minimum test suite to include
 
-| Nhóm kiểm thử | Input | Kết quả cần xác minh |
+| Test group | Input | Expected verification |
 | --- | --- | --- |
-| Normal local time | Một ngày không có transition trong vùng | Đúng một offset hợp lệ |
-| Gap | `Europe/Paris`, `2024-03-31T02:30` | `getValidOffsets` rỗng; policy reject/shift được thực hiện |
-| Overlap | `Europe/Paris`, `2024-10-27T02:30` | Hai offset; chọn early/late cho hai instant riêng |
-| Calendar vs duration | `2024-03-30T12:00` Paris +1 ngày/+24 giờ | Chênh 23h/24h qua DST |
-| Fixed instant | Một `Instant` cố định, hiển thị ở hai region | Hai local displays có thể khác nhưng instant không đổi |
-| Hypothetical rule change | Cùng local + offset cũ/mới | Quan sát instant lệch theo chênh offset |
-| Runtime version | `ZoneRulesProvider.getVersions` trên từng JVM | Biết rules version được JVM cung cấp, không đoán |
-| Unknown zone | ID chưa được runtime hỗ trợ | Có chính sách xử lý `ZoneRulesException`/lỗi đầu vào |
-| Deployment drift | Hai runtime/database/client | Cùng input cần thống nhất theo policy hoặc phát hiện drift |
-| Audit | Timestamp đã xảy ra và cách hiển thị đã ghi nhận | Không sửa instant của sự kiện chỉ để phù hợp local display mới |
-| Future schedule | Local + ZoneId + recurrence | Quy tắc recompute/notify khi tzdb đổi đã kiểm tra |
-| Precision | Instant giây/millis/nano | Không vô tình mất precision khi lưu/chuyển đổi |
+| Normal local time | A day without transitions in the zone | Exactly one valid offset |
+| Gap | `Europe/Paris`, `2024-03-31T02:30` | `getValidOffsets` empty; reject/shift policy enforced |
+| Overlap | `Europe/Paris`, `2024-10-27T02:30` | Two offsets; early/late yields two distinct instants |
+| Calendar vs duration | `2024-03-30T12:00` Paris +1 day/+24 hours | 23h/24h difference across DST |
+| Fixed instant | A fixed `Instant`, shown in two regions | Two local displays can differ while instant stays unchanged |
+| Hypothetical rule change | Same local + old/new offset | Observe instant shifting by offset difference |
+| Runtime version | `ZoneRulesProvider.getVersions` on each JVM | Know which rules version the JVM provides instead of guessing |
+| Unknown zone | ID not yet supported by runtime | Policy for handling `ZoneRulesException`/input error |
+| Deployment drift | Two runtimes/databases/clients | Same input aligns per policy or drift is detected |
+| Audit | Past timestamp and recorded display | Never alter event instant just to fit a new local display |
+| Future schedule | Local + ZoneId + recurrence | Recompute/notify rules on tzdb change verified |
+| Precision | Instant seconds/millis/nanos | No accidental precision loss when storing/converting |
 
-Một test chỉ chạy cùng một JVM trên cùng phiên bản tzdb **không chứng minh ứng dụng tương thích với bản rules mới**. Kiểm tra tương thích tốt hơn cần chạy **cùng test vectors trên hai cấu hình đã biết**, đối chiếu những thay đổi có chủ đích và xác nhận cách migration dữ liệu.
+A test running only on one JVM with one tzdb version **does not prove the application is compatible with a new rules release**. Better compatibility testing runs **the same test vectors on two known configurations**, compares intentional changes, and verifies data migration.
 
-## 15. Checklist trước khi đưa vào production
+## 15. Pre-production checklist
 
-1. **Loại dữ liệu:** đây là sự kiện đã xảy ra (`Instant`) hay một quy tắc/lịch tương lai (`LocalDateTime + ZoneId`)?
-2. **Vùng đúng:** lưu region ID như `Europe/Paris` khi nghiệp vụ gắn với luật vùng; không thay bằng offset mùa hè hiện tại.
-3. **Quy tắc từ đâu:** runtime JDK, database, OS và client có sử dụng cùng tzdb/version hay không?
-4. **Phép chuyển đổi nào nhạy rules:** `atZone`, `getOffset`, tạo `ZonedDateTime` từ local, cộng ngày theo zone, định lịch lặp?
-5. **Có gap/overlap không:** đã dùng `getValidOffsets` và áp dụng policy rõ ràng?
-6. **Kết quả cần giữ:** instant của một event, nhãn local/offset đã nhập, hay giờ địa phương tương lai?
-7. **Version quan sát được:** đã log JDK vendor/version, image và `ZoneRulesProvider.getVersions`/test vectors chưa?
-8. **Refresh:** có vô tình giả định `ZoneRulesProvider.refresh` tự tải tzdb mới trong JVM không?
-9. **Cập nhật dự kiến:** đã thử ruleset mới trên môi trường staging, bao gồm các ngày/vùng thực tế đang dùng?
-10. **Dịch vụ phân tán:** đã kiểm tra sự đồng nhất giữa scheduler, backend, database và frontend?
-11. **Migration:** lịch tương lai cần tính lại, giữ nguyên hay hỏi người dùng? Có audit/rollback rõ ràng?
-12. **Kiểm thử:** có normal/gap/overlap, năm nhuận, qua nửa đêm, DST và các thời điểm lịch sử liên quan?
-13. **Tính đúng của dữ liệu:** có giữ nguyên instant của sự kiện đã xảy ra khi chỉ thay quy tắc hiển thị?
-14. **Theo dõi dài hạn:** có cơ chế tiếp nhận cập nhật tzdb/JDK, kiểm tra lịch tương lai và cảnh báo drift không?
+1. **Data type:** is this a past event (`Instant`) or a future rule/schedule (`LocalDateTime + ZoneId`)?
+2. **Right zone:** store region IDs like `Europe/Paris` when business logic ties to regional laws; do not substitute current summer offset.
+3. **Rule source:** do runtime JDK, database, OS, and client use the same tzdb/version?
+4. **Which conversions are rule-sensitive:** `atZone`, `getOffset`, creating `ZonedDateTime` from local, zoned date addition, recurring scheduling?
+5. **Are gaps/overlaps possible:** did you use `getValidOffsets` and apply an explicit policy?
+6. **What must be preserved:** an event's instant, the entered local/offset label, or a future local time?
+7. **Observable version:** are JDK vendor/version, image, and `ZoneRulesProvider.getVersions`/test vectors logged?
+8. **Refresh:** did anyone accidentally assume `ZoneRulesProvider.refresh` automatically fetches new tzdb into the JVM?
+9. **Planned updates:** was the new ruleset tested in staging, including real production dates and zones?
+10. **Distributed services:** was consistency checked across scheduler, backend, database, and frontend?
+11. **Migration:** should future schedules be recalculated, kept as-is, or confirmed by users? Is there clear audit/rollback?
+12. **Testing:** are normal/gap/overlap, leap years, midnight crossings, DST, and relevant historical points covered?
+13. **Data integrity:** are past event instants preserved when only display rules change?
+14. **Long-term monitoring:** is there a process to adopt tzdb/JDK updates, inspect future schedules, and alert on drift?
 
-**Kết luận:** **`ZoneId` là tên vùng; `ZoneRules` do tzdb cung cấp mới quyết định offset theo thời gian.** Cập nhật tzdb có thể đổi cách hiển thị một instant hoặc thay đổi instant được tính từ lịch tương lai theo local date-time, nhưng **không biến một `Instant` hay `ZoneOffset` đã có thành giá trị khác**. Kiểm soát phiên bản runtime, phân biệt lịch địa phương với timestamp tuyệt đối, xử lý gap/overlap và định nghĩa chính sách đánh giá lại lịch là những thực hành **vẫn cần thiết trong Java hiện đại**.
+**Conclusion:** **`ZoneId` is the zone name; `ZoneRules` provided by tzdb is what determines offsets over time.** Updating tzdb can change how an instant is displayed or change the instant computed from a local-date-time future schedule, yet **it does not turn an existing `Instant` or `ZoneOffset` into a different value**. Controlling runtime versions, separating local schedules from absolute timestamps, handling gaps/overlaps, and defining a schedule re-evaluation policy remain **essential practices in modern Java**.
 
-## Tài liệu chính thức và nguồn tham khảo
+## Official documentation and references
 
-- [Oracle Java SE 26 — ZoneRulesProvider: getVersions, refresh và giới hạn dynamic updates](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRulesProvider.html)
-- [Oracle Java SE 26 — ZoneId: region IDs, offsets và dữ liệu rules](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html)
-- [Oracle Java SE 26 — ZoneRules: getOffset, getValidOffsets và getTransition](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRules.html)
-- [Oracle Java SE 26 — ZonedDateTime: gap/overlap và phép toán ngày/giờ](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
-- [IANA Time Zone Database — trang phát hành và mục đích cập nhật tzdb](https://www.iana.org/time-zones)
-- [IANA — Theory and pragmatics: vì sao dự đoán giờ tương lai có thể đổi khi chính phủ đổi luật](https://www.iana.org/time-zones/theory)
+- [Oracle Java SE 26 — ZoneRulesProvider: getVersions, refresh, and dynamic update limits](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRulesProvider.html)
+- [Oracle Java SE 26 — ZoneId: region IDs, offsets, and rules data](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZoneId.html)
+- [Oracle Java SE 26 — ZoneRules: getOffset, getValidOffsets, and getTransition](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/zone/ZoneRules.html)
+- [Oracle Java SE 26 — ZonedDateTime: gap/overlap and date/time arithmetic](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/ZonedDateTime.html)
+- [IANA Time Zone Database — release page and purpose of tzdb updates](https://www.iana.org/time-zones)
+- [IANA — Theory and pragmatics: why future time predictions can change when governments amend laws](https://www.iana.org/time-zones/theory)

@@ -1,18 +1,18 @@
-# Suy luận kiểu với var trong các record pattern lồng nhau
+# Type inference with var in nested record patterns
 
-Trong Java 21, từ khóa var có thể xuất hiện ở vị trí component pattern để trình biên dịch suy luận kiểu của biến được tạo ra. Khi record có tham số kiểu generic hoặc chứa record generic khác, trình biên dịch còn có thể suy luận các tham số kiểu của record pattern từ kiểu tĩnh của biểu thức đang được kiểm tra.
+In Java 21, the `var` keyword can appear in a component pattern position so the compiler infers the type of the declared variable. When a record has generic type parameters or contains another generic record, the compiler can also infer the record pattern's type arguments from the static type of the tested expression.
 
-Nhờ đó, một pattern lồng nhiều cấp có thể ngắn gọn mà vẫn giữ kiểu cụ thể cho từng biến component. Ví dụ, nếu biểu thức có kiểu Box<Box<String>>, pattern Box(Box(var text)) cho biến text kiểu String.
+As a result, a multi-level nested pattern can stay concise while keeping concrete types for every component variable. For example, if an expression has type Box<Box<String>>, the pattern Box(Box(var text)) gives the variable text the type String.
 
-## 1. var trong component pattern
+## 1. var in component patterns
 
-Xét record không generic:
+Consider a non-generic record:
 
 ~~~java
 record Point(double x, double y) {}
 ~~~
 
-Khi dùng kiểu tường minh, pattern có thể viết:
+When using explicit types, the pattern can be written as:
 
 ~~~java
 if (value instanceof Point(double x, double y)) {
@@ -20,39 +20,39 @@ if (value instanceof Point(double x, double y)) {
 }
 ~~~
 
-Vì kiểu của hai component đã được khai báo là double, có thể để trình biên dịch suy luận:
+Because the types of both components are already declared as double, you can let the compiler infer them:
 
 ~~~java
 if (value instanceof Point(var x, var y)) {
-    // x và y đều có kiểu double
+    // x and y both have type double
     double distance = Math.hypot(x, y);
 }
 ~~~
 
-var ở đây là kiểu component pattern được suy luận tại thời điểm biên dịch. Nó không biến biến pattern thành một biến có kiểu động và cũng không lấy kiểu từ giá trị runtime bằng reflection. Kiểu được suy luận từ kiểu component tương ứng của record sau khi kiểu record pattern đã được xác định.
+`var` here is a component pattern type inferred at compile time. It does not turn the pattern variable into a dynamically typed variable, nor does it read the type from the runtime value via reflection. The type is inferred from the corresponding record component type once the record pattern's type has been determined.
 
-## 2. Suy luận tham số kiểu của generic record
+## 2. Inferring generic record type parameters
 
-Khai báo một record generic đơn giản:
+Declare a simple generic record:
 
 ~~~java
 record Box<T>(T value) {}
 ~~~
 
-Giả sử phương thức nhận một Box<String>:
+Suppose a method receives a Box<String>:
 
 ~~~java
 static void printBox(Box<String> box) {
     if (box instanceof Box(var text)) {
-        // text có kiểu String
+        // text has type String
         System.out.println(text.toUpperCase());
     }
 }
 ~~~
 
-Trình biên dịch suy luận pattern Box(var text) thành Box<String>(String text). Kiểu tĩnh Box<String> của biểu thức box cung cấp thông tin để suy luận tham số kiểu T là String; từ đó kiểu component T và kiểu của text cũng là String.
+The compiler infers the pattern Box(var text) as Box<String>(String text). The static type Box<String> of the expression box provides the information to infer the type parameter T as String; from there, the component type T and the type of text are also String.
 
-Có thể viết kiểu tường minh nếu muốn thể hiện rõ ràng hơn:
+You can write explicit types if you want to express them more clearly:
 
 ~~~java
 if (box instanceof Box<String>(String text)) {
@@ -60,36 +60,36 @@ if (box instanceof Box<String>(String text)) {
 }
 ~~~
 
-Hai cách viết diễn đạt cùng một phép khớp trong ví dụ này. Dạng dùng var giảm phần lặp lại khi kiểu component đã rõ từ khai báo record và kiểu của biểu thức đang được kiểm tra.
+Both forms express the same match in this example. The form using var reduces repetition when the component type is already clear from the record declaration and the type of the expression under test.
 
-## 3. Suy luận đệ quy trong record pattern lồng nhau
+## 3. Recursive inference in nested record patterns
 
-Khả năng suy luận vẫn tiếp tục qua nhiều cấp record generic. Với cùng khai báo Box<T>, xét phương thức nhận một Box<Box<String>>:
+Inference continues across multiple levels of generic records. With the same Box<T> declaration, consider a method receiving a Box<Box<String>>:
 
 ~~~java
 static void printNestedBox(Box<Box<String>> box) {
     if (box instanceof Box(Box(var text))) {
-        // text có kiểu String
+        // text has type String
         System.out.println(text.toUpperCase());
     }
 }
 ~~~
 
-Trình biên dịch suy luận cấu trúc pattern theo từng cấp:
+The compiler infers the pattern structure level by level:
 
-| Vị trí | Kiểu được suy luận |
+| Position | Inferred type |
 |---|---|
-| Record pattern ngoài cùng | Box<Box<String>> |
-| Component của record ngoài | Box<String> |
-| Record pattern bên trong | Box<String> |
-| Component của record bên trong | String |
-| Biến pattern text | String |
+| Outermost record pattern | Box<Box<String>> |
+| Outer record component | Box<String> |
+| Inner record pattern | Box<String> |
+| Inner record component | String |
+| Pattern variable text | String |
 
-Có thể đọc pattern từ ngoài vào trong: record ngoài chứa một Box<String>, record bên trong chứa một String. Vì vậy, var text nhận kiểu String mà không cần ghi lại các tham số kiểu ở từng cấp.
+You can read the pattern from outside in: the outer record holds a Box<String>, and the inner record holds a String. Therefore, var text receives the type String without needing to repeat type parameters at each level.
 
-## 4. Suy luận kiểu qua các component có cấu trúc khác nhau
+## 4. Type inference across components with different structures
 
-Ví dụ sau kết hợp một component chuỗi với một component là record generic:
+The following example combines a string component with a component that is a generic record:
 
 ~~~java
 record Pair<A, B>(A first, B second) {}
@@ -99,29 +99,29 @@ static void handle(Response<Pair<String, Integer>> response) {
     if (response instanceof Response(
             var requestId,
             Pair(var label, var quantity))) {
-        // requestId có kiểu String
-        // label có kiểu String
-        // quantity có kiểu Integer
+        // requestId has type String
+        // label has type String
+        // quantity has type Integer
         String message = requestId + ": " + label + " x " + quantity;
         System.out.println(message);
     }
 }
 ~~~
 
-Quá trình suy luận diễn ra từ kiểu tĩnh Response<Pair<String, Integer>>:
+Inference proceeds from the static type Response<Pair<String, Integer>>:
 
-1. Record pattern ngoài được suy luận là Response<Pair<String, Integer>>.
-2. Component thứ nhất có kiểu String, nên requestId có kiểu String.
-3. Component thứ hai có kiểu Pair<String, Integer>, nên pattern lồng nhau được suy luận theo kiểu đó.
-4. Hai component của Pair lần lượt có kiểu String và Integer, nên label và quantity nhận các kiểu tương ứng.
+1. The outer record pattern is inferred as Response<Pair<String, Integer>>.
+2. The first component has type String, so requestId has type String.
+3. The second component has type Pair<String, Integer>, so the nested pattern is inferred accordingly.
+4. The two components of Pair have types String and Integer respectively, so label and quantity receive those corresponding types.
 
-Ví dụ cho thấy var hữu ích khi cấu trúc dữ liệu có nhiều lớp generic: kiểu của từng biến vẫn chính xác theo khai báo component, dù pattern không lặp lại các tham số kiểu.
+The example shows how var is helpful when data structures have multiple generic layers: each variable's type remains accurate according to the component declarations, even though the pattern does not repeat the type parameters.
 
-## 5. Sử dụng trong instanceof và switch
+## 5. Using in instanceof and switch
 
-Java 21 hỗ trợ suy luận tham số kiểu cho generic record pattern trong các ngữ cảnh nhận pattern, bao gồm biểu thức instanceof, câu lệnh switch và biểu thức switch.
+Java 21 supports type argument inference for generic record patterns in contexts that accept patterns, including instanceof expressions, switch statements, and switch expressions.
 
-Với instanceof, kiểu của biến được suy luận từ kiểu tĩnh của biểu thức đang được kiểm tra:
+With instanceof, the variable type is inferred from the static type of the expression being tested:
 
 ~~~java
 static void inspect(Box<String> box) {
@@ -132,7 +132,7 @@ static void inspect(Box<String> box) {
 }
 ~~~
 
-Trong biểu thức switch, kiểu selector cũng cung cấp thông tin để suy luận:
+In a switch expression, the selector type also provides the information for inference:
 
 ~~~java
 static String uppercase(Box<String> box) {
@@ -143,30 +143,30 @@ static String uppercase(Box<String> box) {
 }
 ~~~
 
-Ở nhánh case Box(var value), pattern được suy luận theo Box<String>, do đó value có kiểu String. Nhánh case null xử lý riêng giá trị null; record pattern không khớp với null.
+In the `case Box(var value)` branch, the pattern is inferred as Box<String>, so value has type String. The `case null` branch handles null values explicitly; record patterns do not match null.
 
-## 6. Kiểu được suy luận đến từ đâu?
+## 6. Where do inferred types come from?
 
-Khi đọc một generic record pattern, cần phân biệt hai bước:
+When reading a generic record pattern, distinguish two steps:
 
-1. **Xác định kiểu của record pattern:** trình biên dịch suy luận hoặc kiểm tra tham số kiểu của record dựa trên kiểu tĩnh của biểu thức được khớp và các ràng buộc kiểu liên quan.
-2. **Xác định kiểu của component pattern:** sau khi kiểu record đã được xác định, kiểu component được lấy từ khai báo record đã thay thế tham số generic tương ứng. var nhận kiểu component đó.
+1. **Determining the record pattern type:** the compiler infers or verifies the record's type parameters based on the static type of the matched expression and the relevant type constraints.
+2. **Determining the component pattern types:** once the record type is determined, the component types are taken from the record declaration with the corresponding generic parameters substituted. `var` receives that component type.
 
-Ví dụ với Box<String>, tham số T được xác định là String, vì vậy component value cũng có kiểu String. Với Box<Box<String>>, quá trình này tiếp tục đệ quy để component bên trong cùng có kiểu String.
+For example, with Box<String>, the parameter T is determined to be String, so the value component also has type String. With Box<Box<String>>, this process continues recursively so the innermost component has type String.
 
-Đây là suy luận kiểu tại thời điểm biên dịch. Java không đọc được tham số generic thực tế của một đối tượng từ runtime để quyết định kiểu biến pattern; thông tin generic bị xóa theo cơ chế type erasure. Vì vậy, kiểu tĩnh và khả năng kiểm tra an toàn của phép khớp vẫn có ý nghĩa quyết định.
+This is compile-time type inference. Java cannot read an object's actual generic arguments at runtime to decide pattern variable types; generic information is erased via type erasure. Therefore, static types and the safety checks of the match remain decisive.
 
-Nếu kiểu tĩnh của biểu thức không cung cấp đủ thông tin cho người đọc mã, có thể ghi tường minh tham số kiểu trong record pattern để làm rõ ý định. Dùng var giúp giảm lặp, nhưng không nên làm cho cấu trúc generic khó hiểu hơn.
+If the static type of an expression does not provide enough clarity for code readers, you can explicitly write the type arguments in the record pattern to make intent clear. Using var reduces repetition, but it should not make generic structures harder to understand.
 
-## 7. Giới hạn và lỗi thường gặp
+## 7. Limitations and common mistakes
 
-### Không nhầm var với kiểu của đối tượng tại runtime
+### Do not confuse var with the runtime type of the object
 
-var trong Box(var value) không yêu cầu JVM xác định kiểu generic của đối tượng tại runtime. Kiểu của value được suy luận trong quá trình biên dịch từ kiểu record pattern và kiểu component.
+`var` in Box(var value) does not ask the JVM to determine the object's generic type at runtime. The type of value is inferred during compilation from the record pattern type and the component type.
 
-### Không thể yêu cầu một phép chuyển đổi generic không an toàn
+### Cannot demand an unsafe generic conversion
 
-Một record pattern tham số hóa chỉ hợp lệ khi phép kiểm tra kiểu tương ứng không đòi hỏi unchecked conversion. Ví dụ, không thể kiểm tra trực tiếp một biến có kiểu Object bằng pattern Box<String>(var value), vì JVM không thể xác nhận tham số kiểu String sau type erasure. Nếu đầu vào chỉ có kiểu Object, có thể kiểm tra record trước rồi kiểm tra component:
+A parameterized record pattern is valid only when the corresponding type check does not require an unchecked conversion. For example, you cannot directly test a variable of type Object with the pattern Box<String>(var value), because the JVM cannot verify the String type argument after type erasure. If the input only has type Object, you can test for the record first and then test the component:
 
 ~~~java
 static void inspect(Object value) {
@@ -177,32 +177,32 @@ static void inspect(Object value) {
 }
 ~~~
 
-Khi API đã biết dữ liệu là Box<String>, hãy giữ kiểu generic đó trong khai báo và chữ ký phương thức để trình biên dịch có đủ thông tin suy luận.
+When an API already knows the data is Box<String>, preserve that generic type in declarations and method signatures so the compiler has enough information for inference.
 
-### Kiểm tra đúng thứ tự component
+### Check component order carefully
 
-Các component pattern khớp theo thứ tự khai báo trong record. Với Pair<A, B>(A first, B second), pattern Pair(var first, var second) suy luận hai kiểu theo đúng thứ tự A, rồi B. Đổi vị trí hai pattern sẽ đổi component mà biến nhận được.
+Component patterns match in the order declared in the record. With Pair<A, B>(A first, B second), the pattern Pair(var first, var second) infers the two types in the order A, then B. Swapping the two patterns swaps which component each variable receives.
 
-### Record pattern lồng nhau phải khớp cấu trúc thực tế
+### Nested record patterns must match the actual structure
 
-Với Box<Box<String>>, pattern Box(Box(var text)) yêu cầu component ngoài là một Box và component bên trong cũng phải khớp record pattern. Nếu component lồng nhau là null, pattern lồng nhau không khớp và phần thân tương ứng không chạy.
+With Box<Box<String>>, the pattern Box(Box(var text)) requires the outer component to be a Box and the inner component to also match the record pattern. If the nested component is null, the nested pattern does not match and the corresponding body does not execute.
 
-### Không dùng pattern để thay thế kiểm tra null tổng quát
+### Do not use patterns as a replacement for general null checks
 
-instanceof với record pattern không khớp null. Trong switch, nếu selector có thể là null, cần xử lý trường hợp đó rõ ràng khi logic của chương trình yêu cầu.
+`instanceof` with a record pattern does not match null. In `switch`, if the selector can be null, handle that case explicitly when application logic requires it.
 
-## 8. Cấu hình biên dịch và thực hành
+## 8. Compiler configuration and practice
 
-Record patterns và suy luận kiểu cho generic record patterns là tính năng ngôn ngữ chuẩn trong Java 21, không cần bật preview flag. Có thể biên dịch mã ví dụ bằng JDK 21 với:
+Record patterns and type inference for generic record patterns are standard language features in Java 21, requiring no preview flags. You can compile the example code with JDK 21 using:
 
 ~~~shell
 javac --release 21 Example.java
 java Example
 ~~~
 
-Khi thực hành, hãy thử thay kiểu khai báo của biến đầu vào từ Box<String> thành Box<Box<String>>, rồi quan sát cách pattern lồng nhau suy luận kiểu của biến component. Cũng có thể viết một phiên bản với tham số kiểu tường minh để so sánh tính dễ đọc và xác nhận kiểu mà trình biên dịch suy luận.
+When practicing, try changing the declared type of the input variable from Box<String> to Box<Box<String>>, then observe how nested patterns infer the component variable types. You can also write a version with explicit type arguments to compare readability and confirm the types inferred by the compiler.
 
-Tài liệu tham khảo:
+References:
 
 - [Oracle Java 21 — Record Patterns](https://docs.oracle.com/en/java/javase/21/language/record-patterns.html)
 - [JEP 440 — Record Patterns](https://openjdk.org/jeps/440)

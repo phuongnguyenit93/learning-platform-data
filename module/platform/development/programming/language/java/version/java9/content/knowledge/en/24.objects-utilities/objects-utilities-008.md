@@ -1,14 +1,14 @@
-# Áp dụng các overload `int` của Java 9 trong hợp đồng phương thức
+# Applying Java 9 `int` Overloads in Method Contracts
 
-Từ Java 9, `java.util.Objects` cung cấp ba phương thức kiểm tra chỉ số và phạm vi với kiểu `int`: `checkIndex`, `checkFromToIndex` và `checkFromIndexSize`. Chúng giúp phương thức xác thực đối số chỉ số ngay tại ranh giới API, diễn đạt rõ điều kiện hợp lệ và tránh tự viết các phép so sánh dễ sai.
+Starting in Java 9, `java.util.Objects` provides three index- and range-checking methods for `int`: `checkIndex`, `checkFromToIndex`, and `checkFromIndexSize`. They help methods validate index arguments right at the API boundary, clearly express validity conditions, and avoid writing error-prone comparisons manually.
 
-Ba phương thức đều trả về chỉ số bắt đầu đã kiểm tra nếu hợp lệ; nếu điều kiện không thỏa, chúng ném `IndexOutOfBoundsException`. Chúng chỉ kiểm tra quan hệ giữa các số nguyên, không truy cập mảng hay collection và không thay thế việc kiểm tra tham chiếu null.
+All three methods return the validated starting index if valid; if the condition is not satisfied, they throw `IndexOutOfBoundsException`. They only check relationships among integers, do not access arrays or collections, and do not replace null reference checks.
 
-## 1. Vì sao nên kiểm tra chỉ số trong hợp đồng phương thức?
+## 1. Why Should Indices Be Checked in Method Contracts?
 
-Khi một phương thức nhận `index`, `fromIndex`, `toIndex` hoặc `size`, người gọi cần biết miền giá trị được chấp nhận. Ví dụ, một phương thức đọc phần tử có hợp đồng `0 <= index < length`; một phương thức sao chép đoạn có hợp đồng `0 <= from <= to <= length`.
+When a method receives `index`, `fromIndex`, `toIndex`, or `size`, callers need to know the accepted value domain. For example, an element-reading method has the contract `0 <= index < length`; a range-copying method has the contract `0 <= from <= to <= length`.
 
-Nếu mỗi phương thức tự viết điều kiện, rất dễ nhầm dấu `<` với `<=`, quên trường hợp đoạn rỗng, hoặc tính `from + size` rồi gặp tràn số nguyên. Các helper trong `Objects` tập trung hóa những quy tắc phổ biến này.
+If every method writes its own condition, it is very easy to confuse `<` with `<=`, forget empty range cases, or compute `from + size` and hit integer overflow. The helpers in `Objects` centralize these common rules.
 
 ```java
 public int elementAt(int index) {
@@ -17,26 +17,26 @@ public int elementAt(int index) {
 }
 ```
 
-Lệnh kiểm tra làm rõ điều kiện đầu vào của phương thức. Nếu `index` không hợp lệ, lỗi được báo ngay trước khi truy cập phần tử.
+The check makes the method's input precondition explicit. If `index` is invalid, the error is reported immediately before accessing the element.
 
 ## 2. `Objects.checkIndex(int index, int length)`
 
-Phương thức này kiểm tra một chỉ số đơn lẻ:
+This method checks a single index:
 
 ```java
 int checkedIndex = Objects.checkIndex(index, length);
 ```
 
-Điều kiện hợp lệ:
+Validity condition:
 
 \[0 \leq index < length\]
 
-- `index` phải lớn hơn hoặc bằng `0`.
-- `index` phải nhỏ hơn `length`.
-- Nếu hợp lệ, phương thức trả về chính `index`.
-- Nếu không hợp lệ, phương thức ném `IndexOutOfBoundsException`.
+- `index` must be greater than or equal to `0`.
+- `index` must be strictly less than `length`.
+- If valid, the method returns `index` itself.
+- If invalid, the method throws `IndexOutOfBoundsException`.
 
-Ví dụ:
+Example:
 
 ```java
 int[] scores = {70, 80, 90};
@@ -44,15 +44,15 @@ int index = Objects.checkIndex(1, scores.length);
 System.out.println(scores[index]);
 ```
 
-Kết quả:
+Output:
 
 ```text
 80
 ```
 
-Với mảng có độ dài `3`, chỉ số hợp lệ là `0`, `1`, `2`. Chỉ số `3` đã nằm ngoài phạm vi vì chỉ số cuối cùng luôn là `length - 1`. Khi `length` bằng `0`, không có chỉ số phần tử nào hợp lệ.
+For an array of length `3`, valid indices are `0`, `1`, `2`. Index `3` is already out of range because the last index is always `length - 1`. When `length` is `0`, no element index is valid.
 
-Do phương thức trả lại chỉ số đã kiểm tra, có thể dùng trực tiếp trong biểu thức:
+Because the method returns the validated index, it can be used directly inside an expression:
 
 ```java
 return values[Objects.checkIndex(index, values.length)];
@@ -60,33 +60,33 @@ return values[Objects.checkIndex(index, values.length)];
 
 ## 3. `Objects.checkFromToIndex(int fromIndex, int toIndex, int length)`
 
-Phương thức này kiểm tra một đoạn được mô tả bằng vị trí bắt đầu và vị trí kết thúc:
+This method checks a range described by a start position and an end position:
 
 ```java
 int checkedFrom = Objects.checkFromToIndex(fromIndex, toIndex, length);
 ```
 
-Điều kiện hợp lệ:
+Validity condition:
 
 \[0 \leq fromIndex \leq toIndex \leq length\]
 
-Đoạn được biểu diễn theo quy ước **đầu bao gồm, cuối không bao gồm**: `[fromIndex, toIndex)`. Phương thức trả về `fromIndex` nếu hợp lệ; nếu không, nó ném `IndexOutOfBoundsException`.
+The range is represented by the **start-inclusive, end-exclusive** convention: `[fromIndex, toIndex)`. The method returns `fromIndex` if valid; otherwise, it throws `IndexOutOfBoundsException`.
 
-Ví dụ với mảng có độ dài `5`:
+Example with an array of length `5`:
 
-| Đoạn | Hợp lệ? | Số phần tử |
+| Range | Valid? | Element count |
 | --- | --- | ---: |
-| `[0, 3)` | Có | 3 |
-| `[2, 5)` | Có | 3 |
-| `[2, 2)` | Có | 0 |
-| `[5, 5)` | Có | 0 |
-| `[3, 2)` | Không | — |
-| `[-1, 2)` | Không | — |
-| `[1, 6)` | Không | — |
+| `[0, 3)` | Yes | 3 |
+| `[2, 5)` | Yes | 3 |
+| `[2, 2)` | Yes | 0 |
+| `[5, 5)` | Yes | 0 |
+| `[3, 2)` | No | — |
+| `[-1, 2)` | No | — |
+| `[1, 6)` | No | — |
 
-Cho phép `fromIndex == toIndex` rất hữu ích: đó là một đoạn rỗng hợp lệ. Khi cả hai bằng `length`, đoạn rỗng nằm ngay sau phần tử cuối cùng và vẫn hợp lệ.
+Allowing `fromIndex == toIndex` is very useful: it is a valid empty range. When both equal `length`, the empty range sits immediately after the last element and is still valid.
 
-Ví dụ sử dụng trong phương thức lấy bản sao một đoạn:
+Example usage in a method returning a copy of a range:
 
 ```java
 static int[] copyRange(int[] values, int fromIndex, int toIndex) {
@@ -96,38 +96,38 @@ static int[] copyRange(int[] values, int fromIndex, int toIndex) {
 }
 ```
 
-Phương thức kiểm tra cả thứ tự hai đầu mút lẫn giới hạn trên của mảng. Nó không tự sao chép dữ liệu; thao tác sao chép vẫn do `Arrays.copyOfRange` thực hiện.
+The method validates both the ordering of the endpoints and the upper bound of the array. It does not copy data itself; the copy operation is still performed by `Arrays.copyOfRange`.
 
 ## 4. `Objects.checkFromIndexSize(int fromIndex, int size, int length)`
 
-Phương thức này kiểm tra một đoạn bằng vị trí bắt đầu và số lượng phần tử:
+This method checks a range by start position and element count:
 
 ```java
 int checkedFrom = Objects.checkFromIndexSize(fromIndex, size, length);
 ```
 
-Điều kiện hợp lệ tương đương:
+Equivalent validity conditions:
 
 \[0 \leq fromIndex \leq length\]
 
 \[0 \leq size \leq length - fromIndex\]
 
-Đoạn được kiểm tra tương ứng với `[fromIndex, fromIndex + size)`. Nếu hợp lệ, phương thức trả về `fromIndex`; nếu không, nó ném `IndexOutOfBoundsException`.
+The checked range corresponds to `[fromIndex, fromIndex + size)`. If valid, the method returns `fromIndex`; otherwise, it throws `IndexOutOfBoundsException`.
 
-Ví dụ với `length = 5`:
+Example with `length = 5`:
 
-| `fromIndex` | `size` | Đoạn tương ứng | Hợp lệ? |
+| `fromIndex` | `size` | Corresponding range | Valid? |
 | ---: | ---: | --- | --- |
-| 0 | 3 | `[0, 3)` | Có |
-| 2 | 3 | `[2, 5)` | Có |
-| 5 | 0 | `[5, 5)` | Có |
-| 4 | 2 | `[4, 6)` | Không |
-| -1 | 1 | `[-1, 0)` | Không |
-| 2 | -1 | `[2, 1)` | Không |
+| 0 | 3 | `[0, 3)` | Yes |
+| 2 | 3 | `[2, 5)` | Yes |
+| 5 | 0 | `[5, 5)` | Yes |
+| 4 | 2 | `[4, 6)` | No |
+| -1 | 1 | `[-1, 0)` | No |
+| 2 | -1 | `[2, 1)` | No |
 
-### Vì sao biến thể `fromIndex + size` hữu ích?
+### Why Is the `fromIndex + size` Variant Useful?
 
-Nhiều API nhận vị trí bắt đầu và độ dài thay vì hai đầu mút. Nếu tự kiểm tra bằng:
+Many APIs accept a start position and a length instead of two endpoints. If you check manually using:
 
 ```java
 if (fromIndex < 0 || size < 0 || fromIndex + size > length) {
@@ -135,11 +135,11 @@ if (fromIndex < 0 || size < 0 || fromIndex + size > length) {
 }
 ```
 
-phép cộng `fromIndex + size` có thể tràn `int`. Khi tràn, kết quả có thể thành số âm hoặc một số nhỏ hơn giá trị toán học thực tế, khiến phép so sánh bỏ lọt đầu vào sai.
+the addition `fromIndex + size` can overflow `int`. Upon overflow, the result can become negative or smaller than the true mathematical value, causing the comparison to let invalid input pass.
 
-`checkFromIndexSize` kiểm tra theo quan hệ `size <= length - fromIndex` sau khi xác thực các biên. Cách kiểm tra này tránh phải dựa vào phép cộng có thể tràn.
+`checkFromIndexSize` checks according to the relation `size <= length - fromIndex` after validating the bounds. This approach avoids relying on addition that can overflow.
 
-Ví dụ:
+Example:
 
 ```java
 Objects.checkFromIndexSize(
@@ -149,27 +149,27 @@ Objects.checkFromIndexSize(
 );
 ```
 
-Phạm vi trên không hợp lệ và phương thức ném `IndexOutOfBoundsException`, dù phép cộng hai đối số đầu nếu thực hiện bằng `int` sẽ bị tràn.
+The range above is invalid and the method throws `IndexOutOfBoundsException`, even though adding the first two arguments using `int` would overflow.
 
-## 5. So sánh ba overload `int`
+## 5. Comparing the Three `int` Overloads
 
-| Phương thức | Dữ liệu đầu vào | Điều kiện chính | Giá trị trả về |
+| Method | Input data | Primary condition | Return value |
 | --- | --- | --- | --- |
-| `checkIndex(index, length)` | Một chỉ số | `0 <= index < length` | `index` |
-| `checkFromToIndex(from, to, length)` | Hai đầu mút | `0 <= from <= to <= length` | `from` |
-| `checkFromIndexSize(from, size, length)` | Điểm bắt đầu và số lượng | `0 <= from <= length` và `0 <= size <= length - from` | `from` |
+| `checkIndex(index, length)` | A single index | `0 <= index < length` | `index` |
+| `checkFromToIndex(from, to, length)` | Two endpoints | `0 <= from <= to <= length` | `from` |
+| `checkFromIndexSize(from, size, length)` | Start position and count | `0 <= from <= length` and `0 <= size <= length - from` | `from` |
 
-Cách chọn:
+How to choose:
 
-- Chỉ truy cập một phần tử: `checkIndex`.
-- API nhận điểm bắt đầu và điểm kết thúc loại trừ: `checkFromToIndex`.
-- API nhận điểm bắt đầu và số phần tử: `checkFromIndexSize`.
+- Accessing a single element only: `checkIndex`.
+- API receives an inclusive start and exclusive end: `checkFromToIndex`.
+- API receives a start position and an element count: `checkFromIndexSize`.
 
-Không chuyển đổi tham số tùy tiện chỉ để dùng một helper khác. Hãy chọn overload khớp trực tiếp với cách hợp đồng phương thức mô tả phạm vi.
+Do not convert parameters arbitrarily just to use a different helper. Pick the overload that directly matches how the method contract describes the range.
 
-## 6. Dùng trong hợp đồng của API
+## 6. Using in API Contracts
 
-### Kiểm tra chỉ số trước khi đọc hoặc ghi
+### Checking Indices Before Reading or Writing
 
 ```java
 public int get(int index) {
@@ -181,9 +181,9 @@ public void set(int index, int value) {
 }
 ```
 
-Việc kiểm tra ở đầu phương thức giúp hợp đồng của `get` và `set` rõ ràng: chỉ số phải trỏ đến một phần tử hiện có.
+Checking at the beginning of the method makes the contract of `get` and `set` clear: the index must point to an existing element.
 
-### Kiểm tra đoạn theo hai đầu mút
+### Checking a Range by Two Endpoints
 
 ```java
 public int[] slice(int fromIndex, int toIndex) {
@@ -192,9 +192,9 @@ public int[] slice(int fromIndex, int toIndex) {
 }
 ```
 
-Hợp đồng chấp nhận đoạn rỗng và không cho phép `toIndex` vượt quá độ dài nguồn.
+The contract accepts empty ranges and forbids `toIndex` from exceeding the source length.
 
-### Kiểm tra đoạn theo kích thước
+### Checking a Range by Size
 
 ```java
 public void readInto(
@@ -209,39 +209,39 @@ public void readInto(
 }
 ```
 
-Phương thức kiểm tra độc lập đoạn nguồn và đoạn đích trước khi sao chép. Cả hai đoạn đều phải đủ chỗ cho cùng `size` phần tử.
+The method independently checks the source range and the destination range before copying. Both ranges must have enough space for the same `size` elements.
 
-### Kiểm tra và trả lại chỉ số đã xác thực
+### Checking and Returning the Validated Index
 
-Do các helper trả lại `index` hoặc `fromIndex`, có thể đưa chúng vào biểu thức trả về hoặc lời gọi tiếp theo. Tuy nhiên, trong phương thức phức tạp, gọi kiểm tra thành câu lệnh riêng thường giúp người đọc dễ nhận ra điều kiện hợp đồng hơn.
+Because the helpers return `index` or `fromIndex`, they can be embedded in a return expression or subsequent call. However, in complex methods, calling the check as a separate statement often makes it easier for readers to see the contract condition.
 
-## 7. Xử lý null và loại ngoại lệ
+## 7. Null Handling and Exception Types
 
-Các phương thức `check...` chỉ nhận các giá trị số nguyên. Chúng không kiểm tra tham chiếu mảng hoặc collection mà bạn định truy cập.
+The `check...` methods only take integer values. They do not check the array or collection reference you intend to access.
 
-Ví dụ:
+Example:
 
 ```java
 Objects.checkIndex(index, values.length);
 ```
 
-Nếu `values` là `null`, biểu thức `values.length` gây `NullPointerException` trước khi `checkIndex` được gọi. Khi hợp đồng cần thông báo null rõ ràng, kiểm tra riêng:
+If `values` is `null`, the expression `values.length` causes `NullPointerException` before `checkIndex` is called. When the contract needs a clear null message, check separately:
 
 ```java
 Objects.requireNonNull(values, "values");
 Objects.checkIndex(index, values.length);
 ```
 
-Phân biệt hai loại lỗi:
+Distinguish the two error types:
 
-- `NullPointerException`: tham chiếu đầu vào bắt buộc khác null nhưng lại là null.
-- `IndexOutOfBoundsException`: chỉ số hoặc đoạn số nguyên nằm ngoài miền hợp lệ.
+- `NullPointerException`: an input reference required to be non-null is null.
+- `IndexOutOfBoundsException`: an integer index or range lies outside the valid domain.
 
-Không nên bắt `IndexOutOfBoundsException` rồi tiếp tục truy cập bằng chỉ số ban đầu. Nếu đầu vào vi phạm hợp đồng, hãy để lỗi truyền ra hoặc chuyển đổi sang ngoại lệ miền nghiệp vụ ở ranh giới API khi hợp đồng công khai yêu cầu điều đó.
+Do not catch `IndexOutOfBoundsException` and proceed to access using the original index. If the input violates the contract, let the error propagate or translate it to a domain exception at the API boundary when the public contract requires it.
 
-## 8. Ví dụ hoàn chỉnh chạy với Java 9 trở lên
+## 8. Complete Example Running with Java 9 or Later
 
-Chương trình sau minh họa cả ba helper, đoạn rỗng, việc kiểm tra vùng nguồn/đích và trường hợp phép cộng có thể tràn `int`.
+The following program illustrates all three helpers, empty ranges, checking source/destination regions, and a case where addition could overflow `int`.
 
 ```java
 import java.util.Arrays;
@@ -310,14 +310,14 @@ public class Main {
 }
 ```
 
-Lưu thành `Main.java`, biên dịch và chạy bằng JDK 9 trở lên:
+Save as `Main.java`, compile and run with JDK 9 or later:
 
 ```bash
 javac --release 9 Main.java
 java Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 30
@@ -329,42 +329,42 @@ size rejected
 overflow-safe rejection
 ```
 
-Giải thích:
+Explanation:
 
-1. `getAt(values, 2)` đọc phần tử thứ ba, có giá trị `30`.
-2. `copyRange(values, 1, 3)` lấy đoạn `[1, 3)`, tức hai phần tử `20` và `30`.
-3. `copyInto` kiểm tra cả đoạn nguồn và đích trước khi sao chép; mảng đích trở thành `[0, 20, 30, 0]`.
-4. Chỉ số `4` không hợp lệ với mảng có độ dài `4`.
-5. Đoạn có `fromIndex = 3`, `toIndex = 2` sai thứ tự.
-6. Đoạn bắt đầu ở `3` với kích thước `2` vượt quá mảng có độ dài `4`.
-7. Trường hợp số nguyên lớn bị từ chối an toàn mà không cần cấp phát một mảng rất lớn.
+1. `getAt(values, 2)` reads the third element, which has value `30`.
+2. `copyRange(values, 1, 3)` extracts the range `[1, 3)`, namely the two elements `20` and `30`.
+3. `copyInto` checks both source and destination ranges before copying; the destination array becomes `[0, 20, 30, 0]`.
+4. Index `4` is invalid for an array of length `4`.
+5. The range with `fromIndex = 3`, `toIndex = 2` is out of order.
+6. The range starting at `3` with size `2` exceeds an array of length `4`.
+7. The large integer case is safely rejected without needing to allocate a huge array.
 
-## 9. Những giới hạn cần hiểu đúng
+## 9. Limitations to Understand Properly
 
-- Các helper xác thực giới hạn số nguyên; chúng không thực hiện thao tác đọc, ghi, cắt hoặc sao chép dữ liệu.
-- Chúng không thay thế `Objects.requireNonNull` cho tham chiếu đầu vào.
-- Việc kiểm tra chỉ số không bảo đảm đối tượng có thể truy cập vẫn giữ nguyên kích thước sau đó. Với cấu trúc dữ liệu mutable được chia sẻ giữa nhiều luồng, cần cơ chế đồng bộ hoặc thiết kế an toàn luồng riêng.
-- Đối với API dùng `int` để biểu diễn chỉ số và độ dài, hãy dùng các overload `int` tương ứng để hợp đồng khớp với kiểu tham số.
-- Không phụ thuộc vào nội dung thông báo lỗi cụ thể của `IndexOutOfBoundsException`; hãy kiểm tra loại ngoại lệ và điều kiện hợp lệ trong hợp đồng.
-- Đừng tự tính `fromIndex + size` trước khi xác thực. Dùng `checkFromIndexSize` để tránh lỗi tràn số trong bước kiểm tra.
+- The helpers validate integer bounds; they do not perform read, write, slice, or copy operations on data.
+- They do not replace `Objects.requireNonNull` for input references.
+- Checking an index does not guarantee the accessible object keeps the same size afterward. For mutable data structures shared across multiple threads, separate synchronization or thread-safe design is required.
+- For APIs using `int` to represent indices and lengths, use the corresponding `int` overloads so the contract matches parameter types.
+- Do not depend on the specific error message text of `IndexOutOfBoundsException`; check the exception type and validity conditions in the contract.
+- Do not compute `fromIndex + size` manually before validation. Use `checkFromIndexSize` to avoid overflow bugs during the check step.
 
-## 10. Lỗi thường gặp
+## 10. Common Mistakes
 
-1. **Dùng `index <= length`.** Chỉ số phần tử cuối cùng là `length - 1`; dùng `checkIndex` để kiểm tra đúng biên.
-2. **Cho rằng `toIndex` là vị trí cuối được lấy.** `checkFromToIndex` dùng đoạn cuối loại trừ, vì vậy độ dài đoạn là `toIndex - fromIndex`.
-3. **Từ chối đoạn rỗng.** `fromIndex == toIndex` hợp lệ nếu nằm trong giới hạn; đây là cách biểu diễn một đoạn không có phần tử.
-4. **Dùng `fromIndex + size` để kiểm tra.** Phép cộng có thể tràn `int`; chọn `checkFromIndexSize`.
-5. **Chỉ kiểm tra đoạn nguồn khi sao chép.** Đoạn đích cũng cần đủ chỗ; kiểm tra cả hai chiều trước khi thao tác.
-6. **Quên kiểm tra null.** `values.length` trên tham chiếu null gây `NullPointerException` trước khi helper chạy; dùng `requireNonNull` khi cần hợp đồng rõ ràng.
-7. **Nhầm loại ngoại lệ.** Vi phạm biên chỉ số gây `IndexOutOfBoundsException`; đầu vào null gây `NullPointerException`.
-8. **Nghĩ helper bảo đảm an toàn khi có luồng khác thay đổi dữ liệu.** Helper chỉ kiểm tra giá trị tại thời điểm gọi; nó không khóa collection hoặc tạo giao dịch nguyên tử.
+1. **Using `index <= length`.** The last element index is `length - 1`; use `checkIndex` to check the boundary accurately.
+2. **Assuming `toIndex` is the last included position.** `checkFromToIndex` uses an exclusive end range, so the range length is `toIndex - fromIndex`.
+3. **Rejecting empty ranges.** `fromIndex == toIndex` is valid if within bounds; it represents a range with zero elements.
+4. **Using `fromIndex + size` to check.** The addition can overflow `int`; choose `checkFromIndexSize`.
+5. **Checking only the source range when copying.** The destination range also needs enough space; check both sides before operating.
+6. **Forgetting null checks.** `values.length` on a null reference causes `NullPointerException` before the helper runs; use `requireNonNull` when a clear contract is needed.
+7. **Confusing exception types.** Index boundary violations cause `IndexOutOfBoundsException`; null inputs cause `NullPointerException`.
+8. **Thinking helpers guarantee safety when another thread modifies data.** The helper only checks values at the time of the call; it does not lock the collection or create an atomic transaction.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-1. Java 9 bổ sung ba helper kiểm tra chỉ số/phạm vi kiểu `int` trong `java.util.Objects`.
-2. `checkIndex(index, length)` xác thực một phần tử với điều kiện `0 <= index < length`.
-3. `checkFromToIndex(from, to, length)` xác thực đoạn nửa mở `[from, to)` với điều kiện `0 <= from <= to <= length`.
-4. `checkFromIndexSize(from, size, length)` xác thực đoạn theo kích thước và tránh phép cộng có thể tràn.
-5. Cả ba trả lại `index` hoặc `fromIndex` khi hợp lệ và ném `IndexOutOfBoundsException` khi sai.
-6. Kiểm tra null riêng bằng `Objects.requireNonNull`.
-7. Đặt kiểm tra tại ranh giới phương thức để hợp đồng đầu vào rõ ràng và dễ bảo trì.
+1. Java 9 adds three `int` index/range checking helpers in `java.util.Objects`.
+2. `checkIndex(index, length)` validates a single element with condition `0 <= index < length`.
+3. `checkFromToIndex(from, to, length)` validates a half-open range `[from, to)` with condition `0 <= from <= to <= length`.
+4. `checkFromIndexSize(from, size, length)` validates a range by size and avoids potentially overflowing addition.
+5. All three return `index` or `fromIndex` when valid and throw `IndexOutOfBoundsException` when invalid.
+6. Check null separately with `Objects.requireNonNull`.
+7. Place checks at method boundaries so input contracts are clear and maintainable.

@@ -1,254 +1,254 @@
-# Mục tiêu của cấp phát nhận biết NUMA trong G1 từ Java 14
+# Goals of NUMA-Aware Allocation in G1 Since Java 14
 
-## 1. Tóm tắt đúng trọng tâm
+## 1. Focused Summary
 
-**JEP 345 — NUMA-Aware Memory Allocation for G1**, được tích hợp từ **JDK 14**, bổ sung khả năng phân bổ bộ nhớ Java heap của **Garbage-First Garbage Collector (G1 GC)** theo cấu trúc phần cứng **NUMA — Non-Uniform Memory Access**. Mục tiêu chính của JEP là **cải thiện hiệu năng G1 trên máy lớn có nhiều NUMA node**, thông qua **ưu tiên cấp phát và giữ đối tượng ở bộ nhớ gần nơi luồng Java hoặc luồng GC đang thực thi**, qua đó giảm truy cập bộ nhớ từ xa với độ trễ cao.
+**JEP 345 — NUMA-Aware Memory Allocation for G1**, integrated in **JDK 14**, adds the ability to allocate Java heap memory in the **Garbage-First Garbage Collector (G1 GC)** according to **NUMA — Non-Uniform Memory Access** hardware structure. The primary goal of this JEP is to **improve G1 performance on large machines with multiple NUMA nodes**, by **preferring to allocate and retain objects in memory close to where the Java thread or GC thread is executing**, thereby reducing high-latency remote memory accesses.
 
-Nói ngắn gọn:
+In brief:
 
-- **Đầu vào:** nhiều CPU hoặc nhóm CPU có mức độ gần bộ nhớ vật lý khác nhau.
-- **Vấn đề:** một luồng thực thi trên node A nhưng thường xuyên đọc/ghi trang nhớ ở node B sẽ chịu chi phí kết nối giữa các node.
-- **Cải tiến của G1:** tổ chức cấp phát ở vùng **young generation**, đặc biệt **Eden** (đối tượng mới) và **Survivor** (đối tượng sống qua GC), có xét tới NUMA node.
-- **Kết quả kỳ vọng:** nhiều truy cập **local memory** hơn, ít truy cập **remote memory** hơn, có khả năng cải thiện throughput và độ trễ thực tế.
-- **Giới hạn:** tối ưu này là **best effort**, không bảo đảm mỗi object luôn nằm ở node của thread, không làm toàn bộ G1 tự động trở thành bộ lập lịch NUMA, và **không bảo đảm phần trăm tăng tốc cố định**.
+- **Input:** multiple CPUs or CPU groups with different proximity to physical memory.
+- **Problem:** a thread executing on node A that frequently reads/writes memory pages on node B pays the inter-node interconnect cost.
+- **G1 enhancement:** organizes allocation in the **young generation**, especially **Eden** (new objects) and **Survivor** (objects surviving GC), with NUMA node awareness.
+- **Expected outcome:** more **local memory** accesses, fewer **remote memory** accesses, potentially improving real-world throughput and latency.
+- **Limitation:** this optimization is **best effort**; it does not guarantee every object always resides on the thread's node, does not automatically turn all of G1 into a NUMA scheduler, and **does not guarantee a fixed speedup percentage**.
 
-Trong HotSpot hiện đại, cấu hình quan trọng để thử nghiệm G1 NUMA là:
+In modern HotSpot, the key configuration for testing G1 NUMA is:
 
 ```bash
 java -XX:+UseG1GC -XX:+UseNUMA -jar your-app.jar
 ```
 
-Đây là **lệnh minh họa**, không phải lệnh luôn có hiệu quả trên mọi máy. `-XX:+UseG1GC` chọn G1, còn `-XX:+UseNUMA` **yêu cầu** dùng tối ưu NUMA. JVM/OS vẫn phải có **NUMA topology khả dụng** và hỗ trợ thực tế. Kiểm tra flag đang **có hiệu lực**, topology và log trước khi kết luận.
+This is an **illustrative command**, not a command guaranteed to be effective on every machine. `-XX:+UseG1GC` selects G1, while `-XX:+UseNUMA` **requests** NUMA optimization. The JVM/OS must still have an **available NUMA topology** and actual support. Check the **effective** flag, topology, and logs before drawing conclusions.
 
-**Điều vẫn đúng trong Java hiện nay:** G1 NUMA awareness từ Java 14 là một cải tiến runtime/HotSpot có giá trị tiếp tục được dùng trong JDK hiện đại, không phải cú pháp ngôn ngữ Java mới, không phải API lập trình bắt buộc gọi trong mã ứng dụng. Oracle JDK 25/27 vẫn ghi nhận `-XX:+UseNUMA` trong tài liệu lệnh `java`.
+**What remains true in modern Java:** G1 NUMA awareness from Java 14 is a runtime/HotSpot enhancement that continues to be useful in modern JDKs; it is neither new Java language syntax nor a programming API that application code must call. Oracle JDK 25/27 still documents `-XX:+UseNUMA` in the `java` command reference.
 
-Bài học chỉ dùng phương thức Java 17+ và tùy chọn HotSpot còn được tài liệu JDK hiện hành công bố; không đưa các cờ GC lỗi thời hoặc hướng dẫn khởi chạy Java 14 không còn được hỗ trợ làm mặc định sản xuất.
+This lesson uses only Java 17+ patterns and HotSpot options currently documented in active JDK releases; it does not present obsolete GC flags or recommend running unsupported Java 14 as a production default.
 
-## 2. NUMA là gì và vì sao ảnh hưởng đến G1?
+## 2. What Is NUMA and Why Does It Affect G1?
 
-### 2.1. Bộ nhớ không đồng đều
+### 2.1. Non-Uniform Memory
 
-Trên kiến trúc **UMA (Uniform Memory Access)** đơn giản, thời gian truy cập RAM được giả định tương đối đồng đều giữa các CPU. Trên hệ thống **NUMA**, CPU được tổ chức thành các **node**; mỗi node gắn với một phần bộ nhớ hoặc một nhóm bộ điều khiển bộ nhớ.
+In a simple **UMA (Uniform Memory Access)** architecture, RAM access time is assumed to be relatively uniform across CPUs. On a **NUMA** system, CPUs are organized into **nodes**, each attached to a portion of memory or a group of memory controllers.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 NUMA node 0                          NUMA node 1
 +-------------------+                +-------------------+
-| CPU cores nhóm 0  |                | CPU cores nhóm 1  |
-| RAM local node 0  |                | RAM local node 1  |
+| CPU cores group 0 |                | CPU cores group 1 |
+| local RAM node 0  |                | local RAM node 1  |
 +---------+---------+                +---------+---------+
           |                                    |
           +----------- interconnect ---------+
                     remote access
 ```
 
-Khi luồng trên CPU của node 0 đọc trang nhớ nằm trên node 0, nó thường có **độ trễ truy cập thấp hơn** so với truy cập trang nằm trên node 1. Chi phí thực tế phụ thuộc CPU, interconnect, tải hệ thống, bộ nhớ đệm và việc thread có bị chuyển CPU hay không.
+When a thread on a node 0 CPU reads a memory page on node 0, it typically experiences **lower access latency** than accessing a page on node 1. Actual cost depends on the CPU, interconnect, system load, caches, and whether the thread migrates CPUs.
 
-Các con số thường thấy trong sơ đồ minh họa, chẳng hạn “local 80 ns, remote 140 ns”, **không phải bảo đảm phần cứng hay số liệu benchmark của Java**. Đo trên máy thật và xem đặc tả phần cứng nếu cần so sánh định lượng.
+Numbers often seen in illustrative diagrams, such as "local 80 ns, remote 140 ns," are **not hardware guarantees or Java benchmark figures**. Measure on a real machine and consult hardware specifications if quantitative comparison is needed.
 
-**Một socket không nhất thiết bằng một NUMA node**; số node và cấu trúc phụ thuộc thiết kế CPU/BIOS và cấu hình hệ điều hành. Ở máy có một NUMA node hoặc một container chỉ được dùng một node, khái niệm **remote memory giữa nhiều node không còn cơ hội tối ưu theo cách JEP 345 nhắm tới**.
+**One socket does not necessarily equal one NUMA node**; the node count and structure depend on CPU/BIOS design and OS configuration. On a machine with one NUMA node or a container restricted to one node, **multi-node remote memory has no optimization opportunity of the kind JEP 345 targets**.
 
-### 2.2. Tác động tới ứng dụng cấp phát nhiều đối tượng
+### 2.2. Impact on Allocation-Heavy Applications
 
-Một ứng dụng Java xử lý request trên nhiều luồng có thể liên tục tạo đối tượng ngắn hạn: request DTO, collections, buffers, đối tượng trung gian của parser, serialization, tính toán, v.v. G1 cấp phát phần lớn đối tượng mới trong **Eden regions**. Nếu vùng RAM đằng sau Eden mà luồng dùng lại nằm xa node CPU thực thi, nhiều lượt cấp phát và truy cập tiếp theo có thể chịu **remote-memory latency**.
+A Java application handling requests across many threads may continuously create short-lived objects: request DTOs, collections, buffers, parser intermediates, serialization objects, computations, and so on. G1 allocates most new objects in **Eden regions**. If the RAM backing the Eden used by a thread lies far from the executing CPU node, many subsequent allocations and accesses may incur **remote-memory latency**.
 
-Trong GC, object còn sống có thể được **evacuate/copy** sang Survivor hoặc Old regions. Nếu bố trí vùng đích không xét NUMA, vị trí vật lý của object sau GC có thể làm mất locality trước đó.
+During GC, live objects may be **evacuated/copied** to Survivor or Old regions. If destination region placement ignores NUMA, an object's physical location after GC can lose its prior locality.
 
-JEP 345 tập trung giải quyết đúng hai cơ hội quan trọng của **young generation** này: **cấp phát Eden theo node** và **cấp phát Survivor theo node khi GC copy object**.
+JEP 345 targets exactly these two key opportunities in the **young generation**: **node-aware Eden allocation** and **node-aware Survivor allocation when GC copies objects**.
 
-### 2.3. Phân biệt NUMA locality với cache locality
+### 2.3. Distinguishing NUMA Locality from Cache Locality
 
-- **CPU cache locality:** dữ liệu thường dùng được giữ trong L1/L2/L3 cache hoặc truy cập theo pattern tốt.
-- **NUMA memory locality:** trang RAM ở node gần CPU hơn, hạn chế đi qua interconnect để tới node xa.
-- **G1 object placement:** JVM chọn vùng heap/region thích hợp để cấp phát object; hệ điều hành còn quyết định backing physical pages.
-- **CPU affinity/scheduling:** OS quyết định thread chạy trên CPU nào theo thời gian.
+- **CPU cache locality:** frequently used data is kept in L1/L2/L3 caches or accessed with favorable patterns.
+- **NUMA memory locality:** RAM pages reside on a node closer to the CPU, avoiding interconnect traversal to a remote node.
+- **G1 object placement:** the JVM chooses a suitable heap/region area to allocate objects; the operating system still determines backing physical pages.
+- **CPU affinity/scheduling:** the OS decides which CPU a thread runs on over time.
 
-Chúng liên quan nhau nhưng **không đồng nhất**. Bật NUMA-aware allocation không tự giải quyết cache misses, CPU migrations, false sharing, contention hoặc thuật toán ứng dụng có locality kém.
+These are related but **not identical**. Enabling NUMA-aware allocation does not automatically solve cache misses, CPU migrations, false sharing, contention, or application algorithms with poor locality.
 
-## 3. G1 quản lý heap theo region
+## 3. G1 Manages the Heap in Regions
 
-G1 chia Java heap thành nhiều **regions có kích thước tương đương**. Đây là đơn vị quản lý cấp phát/thu hồi và được gán vai trò theo thời gian:
+G1 divides the Java heap into many **equal-sized regions**. This is the management unit for allocation/reclamation, assigned roles over time:
 
-| Loại region | Chức năng chính | Quan hệ với mục tiêu JEP 345 |
+| Region Type | Primary Role | Relation to JEP 345 Goals |
 | --- | --- | --- |
-| **Eden** | Nhận phần lớn object mới do application threads tạo | Cấp phát ưu tiên NUMA node của mutator đang chạy |
-| **Survivor** | Chứa object đã sống sót qua young GC và được copy | Ưu tiên destination region/buffer theo NUMA node của GC worker |
-| **Old** | Chứa object có vòng đời dài hoặc được thăng cấp | **Không** có cùng cam kết giữ locality theo per-thread như Eden/Survivor |
-| **Humongous** | Object rất lớn, cần nhiều region hoặc được bố trí trong old generation | Phân bố theo chiến lược cân bằng/interleave, không phải per-thread Eden placement |
+| **Eden** | Receives most new objects created by application threads | Prefers allocation on the NUMA node of the running mutator |
+| **Survivor** | Holds objects that survived young GC and were copied | Prefers destination region/buffer on the GC worker's NUMA node |
+| **Old** | Holds long-lived or promoted objects | Does **not** carry the same per-thread locality commitment as Eden/Survivor |
+| **Humongous** | Very large objects, needing multiple regions or placed in old generation | Distributed via a balancing/interleave strategy, not per-thread Eden placement |
 
-G1 có thể đổi vai trò của region theo nhu cầu bộ nhớ; không được coi các dải Eden, Survivor và Old là ba khu vực vật lý bất biến trong heap. JDK hiện đại vẫn mô tả G1 theo cơ chế regionalized, generational.
+G1 can reassign a region's role as memory demand changes; Eden, Survivor, and Old must not be viewed as three immutable physical areas in the heap. Modern JDKs continue to describe G1 as a regionalized, generational collector.
 
-**Quan trọng:** một G1 region là khái niệm của JVM, trong khi **NUMA node được xác định ở mức CPU/RAM vật lý**; mỗi region được backing bởi một hoặc nhiều trang nhớ của OS. JVM có thể đề xuất NUMA policy; OS quyết định liệu các trang có thật sự được cấp ở node mong muốn, tùy quyền hạn và lượng RAM còn trống.
+**Important:** a G1 region is a JVM concept, whereas a **NUMA node is defined at the physical CPU/RAM level**; each region is backed by one or more OS memory pages. The JVM can suggest a NUMA policy; the OS decides whether pages are actually allocated on the desired node, depending on permissions and available RAM.
 
-### 3.1. TLAB không phải NUMA node
+### 3.1. A TLAB Is Not a NUMA Node
 
-HotSpot thường cấp phát object nhanh trong **Thread-Local Allocation Buffer (TLAB)**, tức một khối cấp phát cho mỗi thread, giảm tranh chấp khi nhiều luồng tạo object. JEP 345 **không thay TLAB bằng node**; cải tiến là cách G1 tổ chức các **allocation regions phía sau** để TLAB và cấp phát khác có khả năng nhận bộ nhớ phù hợp NUMA locality.
+HotSpot usually allocates objects quickly in a **Thread-Local Allocation Buffer (TLAB)**, a per-thread allocation block that reduces contention when multiple threads create objects. JEP 345 **does not replace TLABs with nodes**; the enhancement is how G1 organizes the **backing allocation regions** so that TLABs and other allocations are more likely to receive NUMA-local memory.
 
-Ví dụ có bốn thread Java cùng chạy trên node 0: mỗi thread có thể dùng TLAB riêng nhưng các region cung cấp bộ nhớ được **ưu tiên** đặt tại node 0. Nếu thread bị OS chuyển sang node 1, placement của object đã tồn tại **không tự dịch chuyển tức khắc** theo thread.
+For example, if four Java threads run on node 0: each thread can use its own TLAB, while the regions supplying memory are **preferred** to be on node 0. If the OS migrates a thread to node 1, existing objects' placement **does not automatically move instantaneously** with the thread.
 
-### 3.2. G1 region khác OS page
+### 3.2. G1 Regions Differ from OS Pages
 
-Hãy phân biệt:
+Distinguish:
 
-- **Object:** ví dụ `new byte[2048]`.
-- **TLAB / PLAB:** vùng cấp phát tối ưu cho thread/GC worker.
-- **G1 heap region:** đơn vị quản lý heap thuộc JVM.
-- **OS memory page:** đơn vị ánh xạ virtual memory sang physical memory.
-- **NUMA node:** nhóm CPU và vùng physical memory.
+- **Object:** e.g., `new byte[2048]`.
+- **TLAB / PLAB:** optimized allocation buffer for threads/GC workers.
+- **G1 heap region:** JVM heap management unit.
+- **OS memory page:** mapping unit from virtual memory to physical memory.
+- **NUMA node:** group of CPUs and physical memory region.
 
-Một heap region có thể gồm nhiều OS pages; với huge pages thì quan hệ có thể khác. Vì thế, yêu cầu placement theo NUMA node ở mức G1 region **không phải lời hứa mỗi byte/page của region luôn được đặt chuẩn tuyệt đối**. Page size, huge pages, policies của Linux và tình trạng thiếu RAM đều có thể ảnh hưởng placement.
+A heap region can consist of many OS pages; with huge pages, the relationship can differ. Therefore, requesting NUMA-node placement at the G1 region level **is not a promise that every byte/page of the region is always placed strictly as desired**. Page size, huge pages, Linux policies, and RAM exhaustion can all affect placement.
 
-## 4. Những mục tiêu kỹ thuật cốt lõi của JEP 345
+## 4. Core Technical Goals of JEP 345
 
-### 4.1. Mục tiêu tổng quát: tăng hiệu năng trên máy NUMA lớn
+### 4.1. Overall Goal: Improving Performance on Large NUMA Machines
 
-JEP 345 nhắm tới các server nhiều CPU/NUMA nodes, đặc biệt ứng dụng có **độ lớn heap và tốc độ cấp phát đáng kể**. Khi tăng locality, kỳ vọng giảm chi phí truy cập bộ nhớ từ xa, tăng hiệu quả sử dụng CPU và throughput, và trong một số workload có thể cải thiện độ trễ.
+JEP 345 targets servers with multiple CPUs/NUMA nodes, especially applications with **significant heap sizes and allocation rates**. Increasing locality is expected to reduce remote memory access costs, improve CPU utilization and throughput, and in some workloads improve latency.
 
-**Không có nghĩa:** mọi ứng dụng Java 14+ sẽ chạy nhanh hơn sau khi thêm `-XX:+UseNUMA`. Nếu heap và ứng dụng thực tế chủ yếu chạy/được cấp phát trên một node, hoặc workload bị giới hạn bởi disk, network, khóa, GC pause khác, lợi ích có thể bằng 0 hoặc thay đổi theo cấu hình.
+**This does not mean:** every Java 14+ application will run faster after adding `-XX:+UseNUMA`. If the heap and actual application mostly run/allocate on one node, or the workload is bottlenecked by disk, network, locks, or other GC pauses, the benefit may be zero or vary by configuration.
 
-### 4.2. Cấp phát đối tượng mới ưu tiên node của Java thread
+### 4.2. New Object Allocation Prefers the Java Thread's Node
 
-Trước cải tiến, G1 không dùng NUMA-local region theo mutator thread với độ chi tiết mới mà JEP 345 bổ sung. Sau cải tiến, G1 có thể duy trì **mutator allocation regions theo NUMA node**. Khi một Java thread yêu cầu bộ nhớ và JVM biết node CPU nơi nó đang chạy, G1 **ưu tiên** lấy một Eden allocation region tương ứng node đó.
+Before this enhancement, G1 did not use NUMA-local regions per mutator thread at the granularity introduced by JEP 345. Afterward, G1 can maintain **mutator allocation regions per NUMA node**. When a Java thread requests memory and the JVM knows the CPU node it is running on, G1 **prefers** selecting an Eden allocation region corresponding to that node.
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
-Java thread T0 chạy CPU node 0
+Java thread T0 running on CPU node 0
     |
     v
-G1 chọn mutator allocation region ưu tiên node 0
+G1 selects mutator allocation region preferring node 0
     |
     v
-TLAB / object mới trong Eden region liên quan node 0
+TLAB / new object in Eden region associated with node 0
     |
     v
-Truy cập object có cơ hội dùng RAM local node 0
+Object access has a chance to use node 0 local RAM
 ```
 
-Đây là **ưu tiên placement**, không pin một Java thread cố định vào node và không yêu cầu lập trình viên gọi một API `allocateOnNode(0)`.
+This is a **placement preference**; it does not pin a Java thread to a node and does not require developers to call an API such as `allocateOnNode(0)`.
 
-### 4.3. Giữ locality cho object sống qua young GC
+### 4.3. Preserving Locality for Objects Surviving Young GC
 
-Trong một **young GC**, G1 sao chép object còn sống từ Eden/Survivor cũ sang Survivor mới hoặc thăng cấp sang Old.
+During a **young GC**, G1 copies surviving objects from Eden/old Survivor to a new Survivor or promotes them to Old.
 
-JEP 345 mở rộng locality vào quá trình **Survivor evacuation**: các GC worker có thể sử dụng vùng cấp phát Survivor theo NUMA node. **Promotion-Local Allocation Buffer (PLAB)** hỗ trợ các worker copy nhiều object mà giảm tranh chấp.
+JEP 345 extends locality into **Survivor evacuation**: GC workers can use per-NUMA-node Survivor allocation regions. A **Promotion-Local Allocation Buffer (PLAB)** helps workers copy multiple objects while reducing contention.
 
-Sơ đồ:
+Diagram:
 
 ```text
 Young GC / parallel GC workers
         |
-        +--> worker trên node 0
+        +--> worker on node 0
         |        |
         |        v
-        |   PLAB / Survivor region ưu tiên node 0
+        |   PLAB / Survivor region preferring node 0
         |
-        +--> worker trên node 1
+        +--> worker on node 1
                  |
                  v
-            PLAB / Survivor region ưu tiên node 1
+            PLAB / Survivor region preferring node 1
 ```
 
-Như vậy, G1 cố gắng **không đánh mất hoàn toàn lợi ích NUMA-locality sau mỗi young collection**. Tuy nhiên, nơi object được copy còn phụ thuộc worker thực hiện, region có sẵn và OS; **không có cam kết object luôn ở đúng node nơi thread tạo nó** sau mọi GC.
+In this way, G1 tries **not to completely lose NUMA-locality benefits after every young collection**. However, where an object is copied still depends on the executing worker, available regions, and the OS; **there is no guarantee an object stays on the exact node where its creating thread ran** after every GC.
 
-### 4.4. Phân bố và cân bằng các vùng heap
+### 4.4. Distributing and Balancing Heap Regions
 
-JDK 14 release notes nêu rõ: với **Old và Humongous regions**, G1 cố gắng **phân bố tương đối đều giữa các NUMA nodes bằng strict interleave**; placement của object copy từ young sang old có tính ngẫu nhiên theo chiến lược thời điểm đó.
+JDK 14 release notes explicitly state: for **Old and Humongous regions**, G1 attempts to **distribute them fairly evenly across NUMA nodes using strict interleaving**; placement of objects copied from young to old is effectively randomized under that strategy.
 
-Từ đó có hai kết luận:
+Two conclusions follow:
 
-1. **Young Eden/Survivor** là trọng tâm NUMA-aware placement theo thread/worker của JEP 345.
-2. **Old/Humongous** không nên được mô tả là luôn giữ cùng locality theo mutator như young. Cần cân bằng vùng nhớ, tránh dồn toàn bộ heap vào một node.
+1. **Young Eden/Survivor** is the focus of per-thread/worker NUMA-aware placement in JEP 345.
+2. **Old/Humongous** should not be described as always maintaining the same mutator locality as young. Memory regions must be balanced to avoid cramming the entire heap onto a single node.
 
-Một số heuristic chi tiết trong HotSpot đã tiếp tục phát triển qua các bản JDK. Tài liệu JDK 14 là mốc **giải thích thiết kế được giới thiệu**, không phải cam kết mọi cấu trúc nội bộ G1 trong JDK 25+ bất biến. Chỉ xây vận hành production dựa vào **các tùy chọn được hỗ trợ và kết quả đo trên JVM thực tế**.
+Some detailed heuristics in HotSpot have continued to evolve across JDK releases. JDK 14 documentation serves as a milestone **explaining the design as introduced**, not a promise that all internal G1 structures in JDK 25+ remain unchanged. Base production operations only on **supported options and measurement results on the actual JVM**.
 
-### 4.5. Những mục tiêu *không* thuộc JEP này
+### 4.5. Goals *Not* Belonging to This JEP
 
-JEP 345 **không hứa hẹn**:
+JEP 345 **does not promise**:
 
-- Thay đổi bytecode, cú pháp Java, `new` hoặc API collection thông thường.
-- Làm **mọi garbage collector** hỗ trợ NUMA giống G1; `-XX:+UseNUMA` còn có hành vi tùy collector.
-- Tự pin thread vào node hoặc điều chỉnh affinity của toàn bộ ứng dụng.
-- Làm old generation luôn giữ object trên node nơi nó ra đời.
-- Biến NUMA thành một cơ chế isolation/bảo mật bộ nhớ giữa tenant.
-- Bảo đảm throughput tăng một phần trăm cố định hoặc mọi GC pause giảm.
-- Thay thế cách thiết kế thuật toán, buffer, phân vùng dữ liệu và kiểm soát tranh chấp trong ứng dụng.
+- Changes to bytecode, Java syntax, `new`, or standard collection APIs.
+- Making **every garbage collector** support NUMA the same way as G1; `-XX:+UseNUMA` behaves differently per collector.
+- Automatically pinning threads to nodes or tuning affinity for the whole application.
+- Ensuring the old generation always keeps objects on their birth node.
+- Turning NUMA into a memory isolation/security boundary between tenants.
+- Guaranteeing a fixed percentage increase in throughput or that every GC pause decreases.
+- Replacing algorithm design, buffer sizing, data partitioning, and contention control in applications.
 
-**Câu trả lời ngắn cho đề bài:** cải tiến nhằm tăng **NUMA-local memory allocation cho G1 trên máy nhiều node**, nhất là ở Eden và Survivor, để **giảm remote-memory access và tăng hiệu năng thực tế khi workload phù hợp**.
+**Short answer to the topic:** the enhancement aims to improve **NUMA-local memory allocation for G1 on multi-node machines**, especially in Eden and Survivor, to **reduce remote-memory accesses and improve real-world performance when the workload fits**.
 
-## 5. Điều kiện để tối ưu G1 NUMA thực sự có hiệu lực
+## 5. Conditions Required for G1 NUMA Optimization to Actually Take Effect
 
-### 5.1. Có topology NUMA nhìn thấy từ JVM
+### 5.1. A NUMA Topology Visible to the JVM
 
-Một máy phải có **nhiều NUMA memory nodes khả dụng** và OS/JVM phải hỗ trợ. Với HotSpot hiện đại, **Linux** là môi trường thực hành phù hợp để kiểm chứng NUMA node, memory policy và placement.
+A machine must have **multiple usable NUMA memory nodes**, and the OS/JVM must support it. For modern HotSpot, **Linux** is the appropriate hands-on environment to verify NUMA nodes, memory policies, and placement.
 
-Kiểm tra trên Linux:
+Check on Linux:
 
 ```bash
 lscpu
 numactl --hardware
 ```
 
-Các lệnh này cần công cụ hệ thống tương ứng (gói `numactl` có thể chưa được cài). `lscpu` cho biết tổng quan CPU/node; `numactl --hardware` liệt kê các node và bộ nhớ nhìn thấy.
+These commands require the corresponding system tools (the `numactl` package may not be pre-installed). `lscpu` shows a CPU/node overview; `numactl --hardware` lists visible nodes and memory.
 
-Không chạy thử trên laptop một node rồi kết luận JEP 345 không hoạt động, bởi **không có tài nguyên NUMA khác nhau để so sánh**. Ngược lại, server vật lý có nhiều socket **chưa chắc JVM/container được phép dùng tất cả node**.
+Do not test on a single-node laptop and conclude JEP 345 does not work, because **there are no distinct NUMA resources to compare**. Conversely, a multi-socket physical server **does not guarantee the JVM/container is permitted to use all nodes**.
 
-### 5.2. Bật G1 và yêu cầu tối ưu NUMA
+### 5.2. Enabling G1 and Requesting NUMA Optimization
 
-Cú pháp chuẩn HotSpot vẫn được tài liệu JDK 25/27 công bố:
+Standard HotSpot syntax still documented in JDK 25/27:
 
 ```bash
 java -XX:+UseG1GC -XX:+UseNUMA -Xms4g -Xmx4g -jar your-app.jar
 ```
 
-`-XX:+UseG1GC` chọn G1; `-XX:+UseNUMA` yêu cầu chính sách NUMA; `-Xms4g` và `-Xmx4g` ở đây chỉ là **con số ví dụ cho máy đủ RAM**, không phải một kích cỡ heap bắt buộc. Trong production, ưu tiên chính sách heap phù hợp load và memory limits.
+`-XX:+UseG1GC` selects G1; `-XX:+UseNUMA` requests the NUMA policy; `-Xms4g` and `-Xmx4g` here are only **example values for a machine with enough RAM**, not a mandatory heap size. In production, choose heap settings suited to load and memory limits.
 
-Để đối chứng:
+For a baseline:
 
 ```bash
 java -XX:+UseG1GC -XX:-UseNUMA -Xms4g -Xmx4g -jar your-app.jar
 ```
 
-**Không mặc định rằng NUMA được bật sẵn.** Tài liệu hiện đại nói giá trị mặc định của `UseNUMA` **phụ thuộc garbage collector**. Dù đã truyền `-XX:+UseNUMA`, JVM còn có thể vô hiệu hóa tối ưu nếu OS, topology hoặc bindings không thích hợp.
+**Do not assume NUMA is enabled by default.** Modern documentation states that the default value of `UseNUMA` **depends on the garbage collector**. Even when `-XX:+UseNUMA` is passed, the JVM may still disable the optimization if the OS, topology, or bindings are unsuitable.
 
-### 5.3. Kiểm tra giá trị có hiệu lực, không chỉ kiểm tra command line
+### 5.3. Checking the Effective Value, Not Just the Command Line
 
-Trên Linux:
+On Linux:
 
 ```bash
 java -XX:+UseG1GC -XX:+UseNUMA -XX:+PrintFlagsFinal -version 2>&1 \
   | grep -E 'UseG1GC|UseNUMA'
 ```
 
-Kiểm tra các dòng flag được JVM in ra, nhưng đừng xem riêng việc command line có `+UseNUMA` là bằng chứng đã đặt physical pages đúng node. Kiểm tra thêm **OS/JVM logging**, CPU/memory node bindings và NUMA page placement.
+Inspect the flag lines printed by the JVM, but do not treat the mere presence of `+UseNUMA` on the command line as proof that physical pages are placed on the right node. Check **OS/JVM logging**, CPU/memory node bindings, and NUMA page placement as well.
 
-Để xem log liên quan NUMA trong một phiên bản HotSpot hỗ trợ tag này:
+To view NUMA-related logs in a HotSpot version supporting this tag:
 
 ```bash
 java -XX:+UseG1GC -XX:+UseNUMA -Xlog:numa*=debug \
   -jar your-app.jar
 ```
 
-Có thể bổ sung `-Xlog:gc*=info` để thấy hoạt động GC. Tag `numa` được xác nhận có mặt trong các HotSpot hiện đại đã thử; nội dung log cụ thể phụ thuộc JDK, mức log và topology. **Không có dòng NUMA đặc biệt trong log không tự chứng minh heap đã tối ưu hoặc chưa tối ưu**: xem flag, log hệ điều hành và phân bố thực.
+You can add `-Xlog:gc*=info` to observe GC activity. The `numa` tag was confirmed present in tested modern HotSpot builds; specific log contents depend on JDK, log level, and topology. **The absence of special NUMA lines in logs does not by itself prove whether the heap is optimized or not**: inspect flags, OS logs, and actual distribution.
 
-### 5.4. Linux / container constraints có thể vô hiệu hóa lợi ích
+### 5.4. Linux / Container Constraints That Can Nullify Benefits
 
-- **cpuset CPU / mems:** process hoặc container chỉ được dùng các CPU/memory nodes đã cấp. Nếu chỉ có một memory node khả dụng, JVM không thể khai thác hai node.
-- **CPU/memory node mismatch:** CPU bị giới hạn một node nhưng memory được cấp trên node khác có thể khiến chính sách local allocation không phù hợp hoặc bị JVM tắt.
-- **OS scheduling:** Java threads có thể bị dời CPU/node khi tải đổi; object đã cấp phát không tự dịch chuyển cùng thread.
-- **Linux memory policy:** `numactl --membind`, `--interleave`, `--cpunodebind` có thể thay đổi chính sách trang nhớ nhìn từ JVM. Không thử kết hợp ngẫu nhiên nhiều policy trên production mà chưa có A/B.
-- **RAM pressure:** node local thiếu bộ nhớ có thể khiến OS dùng node khác, hoặc phát sinh chi phí giữ trang/GC khác.
-- **Virtualization:** guest NUMA topology phụ thuộc hypervisor và cấu hình virtual CPUs, không nhất thiết giống host vật lý.
-- **Huge pages:** thay đổi độ lớn trang vật lý và cách OS bố trí, có thể ảnh hưởng mức độ chính xác của region affinity.
+- **cpuset CPU / mems:** a process or container can only use allocated CPUs/memory nodes. If only one memory node is available, the JVM cannot exploit two nodes.
+- **CPU/memory node mismatch:** CPUs restricted to one node while memory is granted on another can make local allocation policies unsuitable or cause the JVM to disable them.
+- **OS scheduling:** Java threads can be moved across CPUs/nodes as load shifts; already-allocated objects do not automatically migrate with the thread.
+- **Linux memory policy:** `numactl --membind`, `--interleave`, `--cpunodebind` can alter the memory page policy seen by the JVM. Do not mix arbitrary policies in production without A/B testing.
+- **RAM pressure:** a local node running low on memory can force the OS to use another node, or incur other page-retention/GC costs.
+- **Virtualization:** guest NUMA topology depends on the hypervisor and virtual CPU layout, and need not match the physical host.
+- **Huge pages:** change physical page size and OS placement behavior, potentially affecting region affinity accuracy.
 
-**Kết luận:** NUMA awareness là phối hợp giữa **hardware → Linux scheduler/memory policy → HotSpot GC**, không phải một boolean độc lập với môi trường.
+**Conclusion:** NUMA awareness is coordination across **hardware → Linux scheduler/memory policy → HotSpot GC**, not an environment-independent boolean.
 
-## 6. Java 17+ runnable: kiểm tra chương trình cấp phát và chọn G1
+## 6. Runnable Java 17+: Checking an Allocation Program and G1 Selection
 
-Không có Java SE API chuẩn nào trong `new` để bảo đảm một object cụ thể được đặt trên NUMA node nào. Ta có thể viết **workload tạo đối tượng** và xác minh G1 đang dùng; để đo **locality thật**, phải chạy trên Linux multi-NUMA-node với công cụ OS, chứ không dựa vào stdout Java.
+No standard Java SE API in `new` guarantees a specific object is placed on a specific NUMA node. We can write an **object-creation workload** and verify G1 is active; to measure **real locality**, you must run on multi-NUMA-node Linux with OS tools rather than relying on Java stdout.
 
-**Tệp `G1NumaAllocationDemo.java`:**
+**File `G1NumaAllocationDemo.java`:**
 
 ```java
 import java.lang.management.GarbageCollectorMXBean;
@@ -300,32 +300,32 @@ public class G1NumaAllocationDemo {
 }
 ```
 
-Biên dịch bằng JDK hiện đại nhưng nhắm API/bytecode Java 17:
+Compile with a modern JDK targeting Java 17 APIs/bytecode:
 
 ```bash
 javac --release 17 -encoding UTF-8 G1NumaAllocationDemo.java
 ```
 
-Chạy baseline với G1:
+Baseline run with G1:
 
 ```bash
 java -Xms128m -Xmx128m -XX:+UseG1GC G1NumaAllocationDemo
 ```
 
-Chạy yêu cầu NUMA:
+Run requesting NUMA:
 
 ```bash
 java -Xms128m -Xmx128m -XX:+UseG1GC -XX:+UseNUMA \
   -Xlog:numa*=debug G1NumaAllocationDemo
 ```
 
-Chạy tắt NUMA tường minh:
+Run explicitly disabling NUMA:
 
 ```bash
 java -Xms128m -Xmx128m -XX:+UseG1GC -XX:-UseNUMA G1NumaAllocationDemo
 ```
 
-**Stdout chính xác được xác minh trên Windows, HotSpot/OpenJDK 24.0.2:**
+**Exact stdout verified on Windows, HotSpot/OpenJDK 24.0.2:**
 
 ```text
 g1CollectorPresent=true
@@ -333,252 +333,252 @@ workers=2
 checksum=376998
 ```
 
-Trong lần thử đó, **cả ba chế độ đều in ba dòng trên**, bên cạnh log nếu có. Đây **không phải** số liệu tốc độ, NUMA hit rate hoặc bằng chứng local allocation. Chương trình chỉ xác nhận G1 được chọn, hai tác vụ cấp phát hoàn thành và checksum đúng.
+In that test, **all three modes printed the three lines above**, alongside any logs. This is **not** a speed metric, NUMA hit rate, or proof of local allocation. The program only confirms G1 is selected, two allocation tasks completed, and the checksum is correct.
 
-### 6.1. Giải thích các phần mã
+### 6.1. Explaining the Code Parts
 
-- `GarbageCollectorMXBean` là API chuẩn Java quản lý GC; trong HotSpot với G1, tên collector thường bắt đầu bằng `"G1 "`. Đây là cách kiểm tra loại GC trên môi trường thử, **không phải API xác nhận NUMA locality**.
-- `ExecutorService` tạo hai worker Java threads để minh họa ứng dụng đa luồng. **Không** có câu lệnh pin hai threads vào các NUMA nodes cố định.
-- Mỗi worker tạo 3.000 mảng byte 2 KiB, có chạm dữ liệu trong `block[0]`; một phần nhỏ được giữ tạm trong `survivors`. Tổng checksum là giá trị **toán học tất định**.
-- `Byte.toUnsignedInt` chuyển byte sang số 0–255; nhờ đó checksum không phụ thuộc dấu của byte.
-- `Future.get()` chờ hai worker hoàn tất; `shutdown()` giải phóng executor. Không có race trên `checksum` vì mỗi task có biến local riêng.
-- Ví dụ có **heap 128 MiB** và chạy rất ngắn, nên **không phù hợp làm benchmark JEP 345**. Để đánh giá locality, cần workload lớn và dài hơn, theo dõi GC, CPU scheduling, memory pages và kết quả nhiều lần.
+- `GarbageCollectorMXBean` is the standard Java GC management API; in HotSpot with G1, collector names usually start with `"G1 "`. This checks the GC type in the test environment, **not an API for verifying NUMA locality**.
+- `ExecutorService` creates two worker Java threads to illustrate a multi-threaded application. There is **no** statement pinning the two threads to fixed NUMA nodes.
+- Each worker creates 3,000 2 KiB byte arrays, touching `block[0]`; a small portion is temporarily retained in `survivors`. The total checksum is a **mathematically deterministic** value.
+- `Byte.toUnsignedInt` converts a byte to 0–255; thus the checksum does not depend on byte sign.
+- `Future.get()` waits for both workers to finish; `shutdown()` releases the executor. There is no race on `checksum` because each task uses its own local variable.
+- The example uses a **128 MiB heap** and runs very briefly, so it is **unsuitable as a JEP 345 benchmark**. Evaluating locality requires a larger, longer workload tracking GC, CPU scheduling, memory pages, and repeated trials.
 
-### 6.2. Kết quả thực tế của cờ NUMA trên máy kiểm chứng
+### 6.2. Actual Flag Outcome on the Verification Machine
 
-Trên máy Windows JDK 24.0.2 đã thử, lệnh yêu cầu `-XX:+UseNUMA` **được JVM chấp nhận**, nhưng truy vấn flags cuối cùng cho thấy **`UseNUMA = false`** trong khi **`UseG1GC = true`**. Vì vậy không được kết luận tính năng NUMA của G1 đã hoạt động chỉ từ việc chương trình vẫn chạy.
+On the tested Windows JDK 24.0.2 machine, the `-XX:+UseNUMA` request **was accepted by the JVM**, yet querying final flags showed **`UseNUMA = false`** while **`UseG1GC = true`**. Therefore, do not conclude G1's NUMA feature is active merely because the program runs.
 
-Đây là trường hợp dạy rất tốt về sự khác biệt giữa:
+This is a very instructive case of the difference between:
 
-1. **Requested option** — tham số người vận hành đưa vào command line.
-2. **Effective VM state** — JVM có thực sự bật cơ chế đó sau kiểm tra OS/topology.
-3. **Observed memory locality** — OS thực sự đặt trang nhớ ở node nào và workload có nhận lợi ích không.
+1. **Requested option** — the parameter the operator passes on the command line.
+2. **Effective VM state** — whether the JVM actually enables the mechanism after checking OS/topology.
+3. **Observed memory locality** — which node the OS actually places memory pages on and whether the workload benefits.
 
-**Không bịa stdout về NUMA placement** từ chương trình Java trên máy không có topology Linux thích hợp. Những phần sau trình bày cách đo thực tế.
+**Do not fabricate stdout about NUMA placement** from a Java program on a machine lacking a suitable Linux topology. The following sections outline how to measure in practice.
 
-## 7. Quy trình thử nghiệm đúng trên Linux nhiều NUMA nodes
+## 7. Proper Testing Procedure on Multi-NUMA-Node Linux
 
-### Bước 1 — Xác nhận topology và quyền sử dụng
+### Step 1 — Verify Topology and Usage Permissions
 
 ```bash
 lscpu
 numactl --hardware
 ```
 
-Đọc số NUMA nodes, CPU thuộc từng node, dung lượng RAM node và khoảng cách truy cập nếu công cụ có hiển thị. Nếu trong container, kiểm tra các ràng buộc CPU/memory được cấp cho process. Đừng thử trên máy chỉ được sử dụng một node rồi coi kết quả là benchmark cho G1 NUMA.
+Read the NUMA node count, CPUs per node, node RAM capacity, and access distances if displayed. In a container, check the CPU/memory limits granted to the process. Do not test on a machine permitted to use only one node and treat the results as a G1 NUMA benchmark.
 
-### Bước 2 — Đối chứng hai cấu hình chỉ khác một cờ
+### Step 2 — Compare Two Configurations Differing by a Single Flag
 
-Dùng **cùng JDK vendor/build, cùng app, cùng input/tải, cùng heap và cùng giới hạn CPU/RAM**. Ví dụ giả định service cần 4 GiB heap và máy có đủ RAM:
+Use the **same JDK vendor/build, same app, same input/load, same heap, and same CPU/RAM limits**. For example, assuming a service needs a 4 GiB heap and the machine has sufficient RAM:
 
 ```bash
-# Baseline: G1, tắt NUMA optimization
+# Baseline: G1, NUMA optimization disabled
 java -Xms4g -Xmx4g -XX:+UseG1GC -XX:-UseNUMA \
   -Xlog:gc*=info -jar your-service.jar
 
-# Experiment: G1, yêu cầu NUMA optimization
+# Experiment: G1, NUMA optimization requested
 java -Xms4g -Xmx4g -XX:+UseG1GC -XX:+UseNUMA \
   -Xlog:gc*=info -Xlog:numa*=debug -jar your-service.jar
 ```
 
-`your-service.jar` là **artifact của ứng dụng thật**, không phải file được tạo ở chương trình demo ở trên. Nếu không có service test, dùng workload/benchmark định lượng được lặp lại nhiều lần. Không dùng `-Xms4g` trên máy thiếu tài nguyên hoặc vượt memory limit của container.
+`your-service.jar` is a **real application artifact**, not the file created in the demo above. If no test service is available, use a repeatable quantitative workload/benchmark. Do not use `-Xms4g` on a machine lacking resources or exceeding a container's memory limit.
 
-Quan trọng hơn việc “bật một cờ”, hãy xác nhận JVM chạy được **với cờ đó thực sự có hiệu lực** và workload đủ lớn để dùng nhiều node. Nếu GC/OS quyết định bỏ qua NUMA do ràng buộc phần cứng, so sánh hai cấu hình sẽ không đo được cải tiến.
+More important than "turning on a flag," confirm the JVM runs **with that flag actually effective** and the workload is large enough to span multiple nodes. If GC/OS chooses to ignore NUMA due to hardware constraints, comparing the two configurations will measure no improvement.
 
-### Bước 3 — Thu thập mức độ locality thật
+### Step 3 — Collect Real Locality Metrics
 
-Trên Linux, khi process vẫn đang chạy, dùng công cụ của OS:
+On Linux, while the process is still running, use OS tools:
 
 ```bash
-# PID là process ID thật của ứng dụng đang thử.
+# PID is the actual process ID of the application under test.
 numastat -p PID
 
-# Cần quyền phù hợp; xem các virtual memory mappings và NUMA pages:
+# Requires appropriate permissions; inspect virtual memory mappings and NUMA pages:
 cat /proc/PID/numa_maps
 ```
 
-`numastat -p` và `/proc/PID/numa_maps` giúp quan sát **phân bố trang nhớ ở các node**. Chúng không tự tách hết “heap của G1” khỏi code cache, metaspace, thư viện native, stack và phần ánh xạ khác; cần kết hợp thông tin memory mapping/JVM khi phân tích.
+`numastat -p` and `/proc/PID/numa_maps` help observe **memory page distribution across nodes**. They do not automatically separate "G1 heap" from code cache, metaspace, native libraries, stacks, and other mappings; combine them with memory-mapping/JVM info when analyzing.
 
-Kiểm tra thêm:
+Also inspect:
 
-- **GC logs** từ `-Xlog:gc*=info` hoặc mức debug có chủ đích: các loại pause, thời gian dừng, memory occupancy, allocation pressure.
-- **Linux NUMA metrics:** tỷ lệ truy cập local/remote hoặc memory placement/counters mà hệ điều hành/phần cứng cung cấp; tên counter tùy CPU.
-- **CPU usage và thread migrations:** vị trí chạy của các Java/GC threads có ổn định không.
-- **Throughput:** request/s hoặc transaction/s ở **cùng tải**.
-- **Latency:** p50, p95, p99 end-to-end và GC pause distribution.
-- **Disk/network/lock contention:** bảo đảm yếu tố khác không trở thành nút thắt che lợi ích NUMA.
+- **GC logs** from `-Xlog:gc*=info` or targeted debug levels: pause types, durations, memory occupancy, allocation pressure.
+- **Linux NUMA metrics:** local/remote access ratios or memory placement/counters provided by the OS/hardware; counter names depend on CPU.
+- **CPU usage and thread migrations:** whether Java/GC thread execution locations are stable.
+- **Throughput:** requests/s or transactions/s under **the same load**.
+- **Latency:** end-to-end p50, p95, p99 and GC pause distribution.
+- **Disk/network/lock contention:** ensure other factors are not bottlenecks masking NUMA effects.
 
-Đừng chỉ đọc một dòng `UseNUMA=true` rồi kết luận “đã tối ưu thành công”. Cũng đừng chỉ nhìn `numastat` tổng của cả process rồi tuyên bố mọi object Java đều local.
+Do not read a single `UseNUMA=true` line and declare "optimization succeeded." Nor should you look only at process-wide `numastat` totals and declare all Java objects local.
 
-### Bước 4 — Tổ chức A/B benchmark có kiểm soát
+### Step 4 — Conduct a Controlled A/B Benchmark
 
-- Làm **warmup** để JIT, class loading và GC đạt trạng thái đại diện.
-- Chạy nhiều lần, cân bằng thứ tự cấu hình để giảm hiệu ứng nhiệt độ/cache/tải nền.
-- Giữ cùng số cores được cấp, heap size, GC options, input, process affinity/cpuset.
-- Theo dõi số node, node capacity, kernel/BIOS và lịch sử nền tảng.
-- Dùng dữ liệu đủ lớn để trải qua nhiều chu kỳ GC; test vài nghìn mảng trong vài mili giây không đại diện.
-- Lưu log, commit, build JDK, VM flags, loại workload và kết quả median/percentile.
-- Đánh giá **chi phí** CPU/memory/GC cùng với hiệu quả; không đánh đổi tính ổn định hệ thống chỉ để lấy một benchmark đẹp.
+- Perform **warmup** so JIT, class loading, and GC reach a representative state.
+- Run multiple trials, balancing configuration order to reduce thermal/cache/background-load bias.
+- Keep allocated cores, heap size, GC options, input, and process affinity/cpuset identical.
+- Track node count, node capacity, kernel/BIOS, and platform history.
+- Use datasets large enough to go through multiple GC cycles; testing a few thousand arrays over a few milliseconds is not representative.
+- Archive logs, commit, JDK build, VM flags, workload type, and median/percentile results.
+- Weigh CPU/memory/GC **cost** alongside gains; do not sacrifice system stability just for a good-looking benchmark.
 
-**Tiêu chí kết luận:** một cải thiện đáng tin phải thể hiện ở **metrics mục tiêu của ứng dụng**, gắn với sự thay đổi locality có bằng chứng, và lặp lại được. Nếu không có lợi ích hoặc gây hồi quy, có thể giữ cấu hình G1 mặc định/NUMA off và tập trung tối ưu bottleneck khác.
+**Conclusion criteria:** a credible improvement must appear in the **application's target metrics**, correlate with evidence of changed locality, and be repeatable. If there is no benefit or it causes a regression, you can stick with default G1/NUMA off and focus on optimizing other bottlenecks.
 
-## 8. Tình huống mang lại lợi ích và tình huống không đáng bật
+## 8. Scenarios Yielding Benefits vs. Scenarios Not Worth Enabling
 
-| Điều kiện | Kỳ vọng thực tế | Cách xử lý |
+| Condition | Realistic Expectation | How to Handle |
 | --- | --- | --- |
-| Máy nhiều NUMA nodes, heap lớn, allocation-heavy | Có cơ hội tăng local-memory access | Benchmark `-XX:+UseNUMA` cùng cấu hình đối chứng |
-| GC nhiều young evacuations, object có vòng đời ngắn/vừa | Eden/Survivor locality có thể quan trọng | Xem GC phases, throughput, page placement |
-| Heap vừa trong một node, thread ít di chuyển | Lợi ích có thể rất nhỏ | Đo trước, tránh bật theo thói quen |
-| Một NUMA node khả dụng | Không có tối ưu cross-node đáng kể | Không khẳng định cờ sẽ tăng tốc |
-| Container giới hạn mems/cpus vào một node | JVM có thể vô hiệu hóa tính năng | Kiểm tra cpuset, JVM flag/log |
-| Old generation chiếm phần lớn hiệu năng | JEP 345 không bảo đảm local placement cho old | Phân tích layout, dữ liệu lâu sống, GC, application access |
-| Network/DB là bottleneck | Tối ưu RAM locality khó cải thiện throughput tổng | Đo end-to-end, xử lý nút thắt chính |
-| Thread liên tục chuyển node | Lợi ích locality có thể bị giảm | Kiểm tra scheduling/affinity trước khi kết luận |
-| Node local thiếu RAM | OS fallback/remote allocations có thể tăng | Giám sát capacity và NUMA counters |
-| Máy phát triển Windows không có topology phù hợp | Flag có thể bị vô hiệu hóa | Chỉ dùng để kiểm tra cú pháp/GC, benchmark trên Linux multi-node |
+| Multi-NUMA-node machine, large heap, allocation-heavy | Opportunity to increase local-memory access | Benchmark `-XX:+UseNUMA` alongside a control configuration |
+| Frequent young evacuations, short/medium-lived objects | Eden/Survivor locality can matter | Inspect GC phases, throughput, page placement |
+| Heap fits comfortably in one node, threads rarely migrate | Benefit may be minimal | Measure first; avoid enabling out of habit |
+| One usable NUMA node | No significant cross-node optimization | Do not claim the flag will speed things up |
+| Container restricts mems/cpus to one node | JVM may disable the feature | Check cpuset, JVM flags/logs |
+| Old generation dominates performance | JEP 345 does not guarantee local placement for old | Analyze layout, long-lived data, GC, application access |
+| Network/DB is the bottleneck | RAM locality optimization unlikely to boost total throughput | Measure end-to-end; address the primary bottleneck |
+| Threads continuously migrate across nodes | Locality gains may be eroded | Inspect scheduling/affinity before concluding |
+| Local node runs short on RAM | OS fallback/remote allocations may increase | Monitor capacity and NUMA counters |
+| Windows dev machine lacking suitable topology | Flag may be disabled | Use only to check syntax/GC; benchmark on multi-node Linux |
 
-**Không có cấu hình “luôn bật NUMA cho mọi JVM”.** G1 đã được thiết kế cân bằng giữa throughput, pause time và mức sử dụng bộ nhớ. Oracle G1 tuning guide còn khuyên **bắt đầu bằng mặc định hợp lý** (có thể đặt `-Xmx`, pause goal nếu cần) và chỉ tuning khi có số liệu.
+**There is no "always enable NUMA for every JVM" configuration.** G1 is already designed to balance throughput, pause time, and memory footprint. The Oracle G1 tuning guide recommends **starting with reasonable defaults** (setting `-Xmx` and a pause goal if needed) and tuning only when data warrants it.
 
-## 9. Phân biệt đúng các tối ưu JVM khác
+## 9. Properly Distinguishing Other JVM Optimizations
 
-| Tùy chọn/khái niệm | Vai trò | Không nên hiểu sai thành |
+| Option/Concept | Role | Do Not Misunderstand As |
 | --- | --- | --- |
-| `-XX:+UseG1GC` | Chọn G1 GC | Tự bật NUMA ở mọi hệ thống |
-| `-XX:+UseNUMA` | Yêu cầu GC/VM tối ưu theo NUMA nếu hỗ trợ | Pin mọi thread và object |
-| `-XX:-UseNUMA` | Tắt NUMA optimization cụ thể của VM | Tắt G1 hoặc tắt GC |
-| `-Xms` / `-Xmx` | Heap ban đầu/tối đa | Quy định object được cấp ở node nào |
-| `-XX:G1HeapRegionSize` | Điều chỉnh cỡ G1 region (khi thật sự cần) | NUMA node size hoặc OS page size |
-| `-XX:+AlwaysPreTouch` | Pre-touch các trang heap lúc khởi động, tăng chi phí startup nhưng có thể ổn định runtime | Tự đảm bảo memory placement đúng node |
-| `numactl --cpunodebind` | Hạn chế CPU nodes cho process Linux | Hoàn toàn tương đương `UseNUMA` |
-| `numactl --membind` | Chính sách memory nodes của Linux | Bảo đảm mọi object Java ở thread-local node |
-| TLAB | Khối cấp phát nhanh cho mỗi Java thread | Một NUMA node hay G1 region |
-| PLAB | Khối cấp phát để GC worker copy object | Bảo đảm promotion sang Old vẫn local |
-| `-Xlog:gc*=info` | Ghi thông tin GC hiện đại | Đo trực tiếp tỉ lệ remote RAM accesses |
-| `-Xlog:numa*=debug` | Log về xử lý NUMA khi JVM hỗ trợ | Thay được đo page placement/latency thật |
+| `-XX:+UseG1GC` | Selects G1 GC | Automatically enabling NUMA on all systems |
+| `-XX:+UseNUMA` | Requests NUMA optimization from GC/VM if supported | Pinning all threads and objects |
+| `-XX:-UseNUMA` | Disables VM-specific NUMA optimization | Disabling G1 or disabling GC |
+| `-Xms` / `-Xmx` | Initial/maximum heap | Determining which node objects are allocated on |
+| `-XX:G1HeapRegionSize` | Adjusts G1 region size (when genuinely needed) | NUMA node size or OS page size |
+| `-XX:+AlwaysPreTouch` | Pre-touches heap pages at startup, increasing startup cost but potentially stabilizing runtime | Automatically guaranteeing per-node memory placement |
+| `numactl --cpunodebind` | Restricts CPU nodes for a Linux process | Fully equivalent to `UseNUMA` |
+| `numactl --membind` | Linux memory node policy | Guaranteeing every Java object is on a thread-local node |
+| TLAB | Fast allocation block per Java thread | A NUMA node or G1 region |
+| PLAB | Allocation block for GC workers copying objects | Guaranteeing Old promotions remain local |
+| `-Xlog:gc*=info` | Modern GC logging | Directly measuring remote RAM access ratio |
+| `-Xlog:numa*=debug` | Logs NUMA handling when JVM supports it | Replacing real page placement/latency measurement |
 
-**Đừng dùng cờ log GC cũ từ các bài viết trước unified logging.** Với Java 17+, `-Xlog` là cách ghi log được hỗ trợ để quan sát GC/NUMA. Không tự đặt `-Xmn` hoặc cố định kích thước young generation tùy tiện vì có thể phá khả năng G1 điều chỉnh pause-time mục tiêu.
+**Do not use legacy GC logging flags from articles predating unified logging.** With Java 17+, `-Xlog` is the supported way to observe GC/NUMA. Do not arbitrarily set `-Xmn` or fix young-generation size, as doing so can interfere with G1's ability to target pause times.
 
-### 9.1. Cân nhắc `AlwaysPreTouch` và kích thước heap
+### 9.1. Considering `AlwaysPreTouch` and Heap Sizing
 
-`-XX:+AlwaysPreTouch` khiến JVM chạm các trang heap khi khởi động, có thể chuyển chi phí page fault từ runtime sang startup. Trong hệ thống NUMA, thời điểm và chính sách cấp trang có thể ảnh hưởng nơi backing pages xuất hiện.
+`-XX:+AlwaysPreTouch` makes the JVM touch heap pages at startup, which can shift page-fault costs from runtime to startup. On NUMA systems, when and how pages are allocated can affect where backing pages appear.
 
-Nhưng **pre-touch không phải bảo đảmNUMA-locality**. Khi đánh giá, so sánh A/B trong cùng điều kiện `AlwaysPreTouch`, `Xms/Xmx`, transparent huge pages, scheduler và OS policy. Tương tự, `-Xms = -Xmx` có thể làm heap resize ổn định hơn trong một số workload, nhưng đổi hai cờ đó đồng thời với `UseNUMA` sẽ làm khó xác định nguyên nhân chênh lệch.
+However, **pre-touch is not a NUMA-locality guarantee**. When evaluating, run A/B comparisons under identical `AlwaysPreTouch`, `Xms/Xmx`, transparent huge pages, scheduler, and OS policy settings. Similarly, `-Xms = -Xmx` can make heap resizing more stable in some workloads, but changing those two flags at the same time as `UseNUMA` makes it hard to isolate the cause of differences.
 
-### 9.2. JFR/JMX giúp gì?
+### 9.2. What Do JFR/JMX Help With?
 
-**JMX GarbageCollectorMXBean** giúp đọc tên collector và số lần/thời gian GC, **không trả node vật lý của từng Java object**. **JFR** hữu ích để theo dõi allocations, GC events, thread behavior và tải ứng dụng, nhưng **không phải API tra cứu vị trí NUMA chính xác của mọi object**. Dùng chúng cùng công cụ OS/hardware thay vì gán trách nhiệm không có trong Java SE.
+**JMX `GarbageCollectorMXBean`** reads collector names and collection counts/times; it **does not return the physical node of individual Java objects**. **JFR** is useful for tracking allocations, GC events, thread behavior, and application load, but it **is not an API to look up exact NUMA locations of every object**. Use them alongside OS/hardware tools rather than attributing capabilities that do not exist in Java SE.
 
-## 10. Những ngộ nhận phổ biến về JEP 345
+## 10. Common Misconceptions About JEP 345
 
-### Lỗi 1 — “Java 14 tạo API để chỉ định node khi new object”
+### Mistake 1 — "Java 14 created an API to specify the node when creating an object"
 
-Sai. JEP 345 cải tiến **HotSpot G1 runtime allocation**, không thêm câu lệnh Java nào tương tự `newOnNode(0)`. Ứng dụng vẫn dùng `new`, GC/OS đưa ra quyết định placement.
+False. JEP 345 enhanced **HotSpot G1 runtime allocation**; it did not add any Java construct like `newOnNode(0)`. Applications still use `new`, and GC/OS make placement decisions.
 
-### Lỗi 2 — “Bật `UseNUMA` nghĩa là chắc chắn hoạt động”
+### Mistake 2 — "Enabling `UseNUMA` means it definitely works"
 
-Sai. Runtime có thể từ chối hoặc vô hiệu hóa dựa trên OS/topology/cpuset. **Sửa:** kiểm tra effective flags, log và page-placement metrics trên Linux.
+False. The runtime may reject or disable it based on OS/topology/cpuset. **Fix:** check effective flags, logs, and page-placement metrics on Linux.
 
-### Lỗi 3 — “G1 đặt tất cả objects lên node của thread đầu tiên tạo nó”
+### Mistake 3 — "G1 places all objects on the node of the first thread that created them"
 
-Sai. Cơ chế ưu tiên local regions là best effort, thread có thể di chuyển, GC worker có thể copy object và old/humongous regions dùng chính sách khác. **Sửa:** phân biệt Eden/Survivor với Old/Humongous.
+False. Preferring local regions is best effort; threads can migrate, GC workers can copy objects, and old/humongous regions use different policies. **Fix:** distinguish Eden/Survivor from Old/Humongous.
 
-### Lỗi 4 — “NUMA chỉ là tên mới của TLAB”
+### Mistake 4 — "NUMA is just a new name for TLAB"
 
-Sai. TLAB giảm contention cấp phát theo thread; NUMA locality liên quan vị trí memory pages so với CPU. Hai kỹ thuật bổ sung nhau.
+False. TLAB reduces per-thread allocation contention; NUMA locality concerns memory page location relative to the CPU. The two techniques complement each other.
 
-### Lỗi 5 — “Nếu các CPUs có nhiều cores thì chắc chắn là nhiều NUMA node”
+### Mistake 5 — "If CPUs have many cores, there must be multiple NUMA nodes"
 
-Sai. NUMA topology không được suy ra chỉ từ số core/socket. **Sửa:** xem `lscpu` và `numactl --hardware`.
+False. NUMA topology cannot be inferred solely from core/socket count. **Fix:** inspect `lscpu` and `numactl --hardware`.
 
-### Lỗi 6 — “NUMA always boosts throughput by 20%”
+### Mistake 6 — "NUMA always boosts throughput by 20%"
 
-Sai. Số liệu benchmark từng được báo cáo cho một hệ thống workload cụ thể, không phải cam kết. **Sửa:** dùng A/B với workload, OS, JDK và dung lượng heap thật.
+False. Benchmark figures reported in the past were for a specific system and workload, not a guarantee. **Fix:** run A/B tests with your real workload, OS, JDK, and heap size.
 
-### Lỗi 7 — “Kích thước heap nhỏ vẫn được lợi như heap lớn”
+### Mistake 7 — "Small heap sizes benefit just as much as large heaps"
 
-Không nhất thiết. Nếu mọi dữ liệu quan trọng nằm trong một node, remote access vốn đã ít. **Sửa:** xem locality và hot set trước khi tuning.
+Not necessarily. If all critical data fits within one node, remote accesses are already low. **Fix:** inspect locality and hot set before tuning.
 
-### Lỗi 8 — “Một lần xem `java -XX:+PrintFlagsFinal` đủ chứng minh locality”
+### Mistake 8 — "Checking `java -XX:+PrintFlagsFinal` once is enough to prove locality"
 
-Không đủ. Flag cho biết cấu hình JVM, không đo latency và không biết page placement thật. **Sửa:** OS NUMA statistics + GC/performance metrics.
+Insufficient. Flags show JVM configuration; they do not measure latency or actual page placement. **Fix:** OS NUMA statistics + GC/performance metrics.
 
-### Lỗi 9 — “Có thể dùng Windows local để xác nhận NUMA của Linux”
+### Mistake 9 — "Local Windows can be used to validate Linux NUMA"
 
-Không hợp lệ. G1/UseNUMA có điều kiện hỗ trợ platform và topology; ví dụ chạy trên Windows JDK24 đã kiểm chứng cho thấy `UseNUMA=false` dù yêu cầu bật. **Sửa:** chạy kiểm thử locality trên Linux multi-node có quyền truy cập các node.
+Invalid. G1/UseNUMA has platform and topology requirements; for instance, verified runs on Windows JDK 24 showed `UseNUMA=false` even when requested. **Fix:** run locality tests on multi-node Linux with access to the nodes.
 
-### Lỗi 10 — “Bật cờ thì Old generation cũng luôn local”
+### Mistake 10 — "Enabling the flag keeps the Old generation always local too"
 
-Sai. Cải tiến JEP 345 tập trung young generation; Old/Humongous bố trí có mục tiêu cân bằng, không local-by-thread như Eden. **Sửa:** đọc đúng phạm vi JEP và kiểm tra dữ liệu dài sống thực.
+False. JEP 345 focuses on the young generation; Old/Humongous placement aims for balance rather than per-thread locality like Eden. **Fix:** read the JEP scope accurately and inspect actual long-lived data.
 
-### Lỗi 11 — “CPU/node binding lúc nào cũng cải thiện NUMA”
+### Mistake 11 — "CPU/node binding always improves NUMA"
 
-Không hẳn. Gắn process vào một node có thể giảm remote access nhưng làm mất cores/RAM và tăng contention hoặc khiến JVM tắt NUMA heuristics. **Sửa:** so sánh chính sách OS và JVM có kiểm soát.
+Not necessarily. Binding a process to one node can cut remote accesses yet lose cores/RAM and raise contention or cause the JVM to disable NUMA heuristics. **Fix:** compare OS and JVM policies under controlled conditions.
 
-### Lỗi 12 — “Có NUMA-aware GC thì không cần tối ưu code”
+### Mistake 12 — "With NUMA-aware GC, code optimization is unnecessary"
 
-Sai. Lock contention, allocation pressure, cache misses, cấu trúc dữ liệu và thuật toán có thể chi phối hiệu năng. **Sửa:** profile bottleneck ứng dụng trước.
+False. Lock contention, allocation pressure, cache misses, data structures, and algorithms can dominate performance. **Fix:** profile application bottlenecks first.
 
-### Lỗi 13 — “Chỉ cần chạy thử vài nghìn allocations để đo sự cải thiện”
+### Mistake 13 — "Just running a few thousand allocations measures the improvement"
 
-Sai. Ví dụ `G1NumaAllocationDemo` là smoke test, không đủ bộ nhớ/thời gian để đánh giá locality. **Sửa:** benchmark đủ tải và thời gian, lặp lại đo lường.
+False. Examples like `G1NumaAllocationDemo` are smoke tests, lacking the memory/duration to evaluate locality. **Fix:** benchmark with sufficient load and duration, and repeat measurements.
 
-### Lỗi 14 — “Tắt `UseNUMA` đồng nghĩa tắt G1”
+### Mistake 14 — "Disabling `UseNUMA` disables G1"
 
-Sai. `-XX:-UseNUMA` chỉ tắt tối ưu NUMA; `-XX:+UseG1GC` vẫn chọn G1. Hai cờ phục vụ hai trách nhiệm riêng.
+False. `-XX:-UseNUMA` only disables NUMA optimization; `-XX:+UseG1GC` still selects G1. The two flags serve separate responsibilities.
 
-### Lỗi 15 — “G1 NUMA chỉ có trong Java 14 và không dùng được nữa”
+### Mistake 15 — "G1 NUMA was only in Java 14 and can no longer be used"
 
-Sai. JEP 345 là mốc **cải tiến được đưa vào từ Java 14**, không phải một tính năng preview phải gỡ bỏ. Các cờ liên quan vẫn được tài liệu lệnh `java` trong JDK hiện đại công bố; khi triển khai vẫn phải kiểm tra implementation/platform.
+False. JEP 345 is the **milestone enhancement introduced in Java 14**, not a preview feature that was removed. Relevant flags remain documented in the `java` command of modern JDKs; when deploying, still verify implementation/platform behavior.
 
-## 11. Checklist triển khai trên hệ thống thật
+## 11. Real-System Deployment Checklist
 
-- [ ] Chỉ kích hoạt có chủ đích khi hardware/VM có nhiều NUMA nodes khả dụng.
-- [ ] Đã xác minh JVM dùng **G1** và biết `UseNUMA` effective state.
-- [ ] Kiểm tra CPU/node topology, cpuset và memory node policy của process/container.
-- [ ] Dùng JDK vendor/build đang được hỗ trợ, không cố giữ runtime Java 14 lỗi thời.
-- [ ] Thử baseline `-XX:-UseNUMA` và experiment `-XX:+UseNUMA` với cùng workload.
-- [ ] Cấu hình `-Xms`/`-Xmx` hợp lý, không làm A/B bị nhiễu do heap khác.
-- [ ] Có đủ RAM tại các nodes, đã đánh giá memory pressure và fallback.
-- [ ] Theo dõi allocations/GC pauses/throughput/p95/p99 theo workload thật.
-- [ ] Đo NUMA memory page placement/local-vs-remote bằng công cụ Linux/OS.
-- [ ] Nếu dùng `AlwaysPreTouch` hoặc huge pages, giữ cùng policy giữa hai lần thử.
-- [ ] Không đọc log rồi suy ra mọi object đều local; quan sát toàn bộ dữ liệu.
-- [ ] Không nhầm Eden/Survivor awareness với guarantee cho Old/Humongous.
-- [ ] Cân nhắc ảnh hưởng của CPU migrations, locks, I/O và các bottlenecks khác.
-- [ ] Với production, rollout theo nhóm máy phù hợp và có phương án vô hiệu hóa nếu hồi quy.
-- [ ] Ghi JDK build, GC flags, NUMA topology, dataset, metric và kết luận benchmark.
-- [ ] Không copy số phần trăm tăng tốc của một benchmark lịch sử thành cam kết ứng dụng.
+- [ ] Enable intentionally only when hardware/VM has multiple usable NUMA nodes.
+- [ ] Verified the JVM uses **G1** and checked `UseNUMA` effective state.
+- [ ] Checked CPU/node topology, cpuset, and memory node policy of the process/container.
+- [ ] Use a supported JDK vendor/build rather than keeping an outdated Java 14 runtime.
+- [ ] Tested baseline `-XX:-UseNUMA` and experiment `-XX:+UseNUMA` under the same workload.
+- [ ] Configured `-Xms`/`-Xmx` appropriately so differing heaps do not skew A/B comparisons.
+- [ ] Confirmed sufficient RAM on nodes and evaluated memory pressure and fallback.
+- [ ] Tracked allocations/GC pauses/throughput/p95/p99 on a real workload.
+- [ ] Measured NUMA memory page placement/local-vs-remote using Linux/OS tools.
+- [ ] If using `AlwaysPreTouch` or huge pages, kept the same policy across both trials.
+- [ ] Did not read logs and infer all objects are local; examined complete data.
+- [ ] Did not confuse Eden/Survivor awareness with guarantees for Old/Humongous.
+- [ ] Considered effects of CPU migrations, locks, I/O, and other bottlenecks.
+- [ ] For production, rolled out to an appropriate group of machines with a plan to disable upon regression.
+- [ ] Recorded JDK build, GC flags, NUMA topology, dataset, metrics, and benchmark conclusions.
+- [ ] Did not copy a historical benchmark speedup percentage as an application promise.
 
-## 12. Bài tập có hướng dẫn
+## 12. Guided Exercises
 
-1. **Định nghĩa:** giải thích “local memory” và “remote memory” trong máy NUMA, tại sao độ trễ khác nhau.
-2. **Mục tiêu:** nêu mục tiêu chính của JEP 345 và lý do các ứng dụng allocation-heavy trên server NUMA lớn có thể được lợi.
-3. **Phạm vi:** phân biệt Eden/Survivor placement với Old/Humongous và vì sao không được khẳng định mọi object local.
-4. **Mechanism:** vẽ đường đi khi Java thread trên node 0 yêu cầu bộ nhớ: CPU → region/TLAB → pages/OS.
-5. **Young GC:** giải thích tại sao GC worker và PLAB/Survivor regions có liên quan tới giữ NUMA locality sau GC.
-6. **Flags:** viết lệnh bật G1 và yêu cầu NUMA, rồi viết lệnh đối chứng tắt NUMA nhưng vẫn dùng G1.
-7. **Effective state:** nếu command line chứa `+UseNUMA` mà JVM report `UseNUMA=false`, có thể kết luận NUMA đang bật không?
-8. **Hardware:** trong container có `cpuset.mems` chỉ cho một node, tại sao thêm `UseNUMA` chưa chắc thay đổi gì?
-9. **Code:** biên dịch `G1NumaAllocationDemo` bằng `--release 17`, chạy ba chế độ và kiểm tra checksum; tại sao ba stdout có thể giống nhau?
-10. **Monitoring:** thiết kế A/B đo throughput, p95/p99, GC pauses, NUMA locality và CPU migrations.
-11. **Performance:** nếu database/network mới là nút thắt, việc bật NUMA-aware allocation có chắc giải quyết latency không?
-12. **Affinity:** nêu một trường hợp pin CPU một node giúp locality và một trường hợp nó gây thiếu tài nguyên.
-13. **Heap sizing:** tại sao thay cả `Xmx` lẫn `UseNUMA` trong cùng benchmark khiến khó tìm nguyên nhân?
-14. **Runtime:** G1 được chọn bằng `UseG1GC` có đồng nghĩa đã có nhiều NUMA nodes không?
-15. **Production:** đề xuất một quy trình bật dần tùy chọn NUMA trên các máy Linux đủ node, với ngưỡng rollback.
+1. **Definition:** explain "local memory" and "remote memory" in a NUMA machine and why latencies differ.
+2. **Goal:** state the main goal of JEP 345 and why allocation-heavy applications on large NUMA servers may benefit.
+3. **Scope:** distinguish Eden/Survivor placement from Old/Humongous and explain why you cannot claim every object is local.
+4. **Mechanism:** draw the path when a Java thread on node 0 requests memory: CPU → region/TLAB → pages/OS.
+5. **Young GC:** explain why GC workers and PLAB/Survivor regions relate to preserving NUMA locality after GC.
+6. **Flags:** write the command to enable G1 and request NUMA, then write the control command disabling NUMA while keeping G1.
+7. **Effective state:** if the command line contains `+UseNUMA` yet the JVM reports `UseNUMA=false`, can you conclude NUMA is active?
+8. **Hardware:** in a container whose `cpuset.mems` allows only one node, why might adding `UseNUMA` change nothing?
+9. **Code:** compile `G1NumaAllocationDemo` with `--release 17`, run all three modes, and check the checksum; why can all three stdouts be identical?
+10. **Monitoring:** design an A/B test measuring throughput, p95/p99, GC pauses, NUMA locality, and CPU migrations.
+11. **Performance:** if the database/network is the real bottleneck, will enabling NUMA-aware allocation definitely cut latency?
+12. **Affinity:** give one case where pinning CPUs to one node helps locality and one case where it causes resource starvation.
+13. **Heap sizing:** why does changing both `Xmx` and `UseNUMA` in the same benchmark make root cause hard to determine?
+14. **Runtime:** does selecting G1 with `UseG1GC` imply multiple NUMA nodes are present?
+15. **Production:** propose a gradual rollout process for the NUMA option on Linux machines with enough nodes, including rollback thresholds.
 
-**Gợi ý trả lời:** (1) memory node gần CPU thường nhanh hơn; (2) tăng cơ hội local access/giảm remote access để cải thiện hiệu năng G1; (3) young locality là trọng tâm, old không có per-thread guarantee; (4) HotSpot và OS cùng quyết định placement; (5) evacuation/copy sang Survivor cũng cần affinity; (6) `-XX:+UseG1GC -XX:+UseNUMA` và `-XX:+UseG1GC -XX:-UseNUMA`; (7) không; (8) chỉ một node khả dụng; (9) đây là tối ưu cấp phát, không đổi kết quả tính toán; (10) có workload, warmup, metric, lặp lại; (11) không; (12) đo cẩn thận giới hạn tài nguyên; (13) cần chỉ thay một biến khi A/B; (14) không; (15) canary, theo dõi, tắt nếu hồi quy.
+**Answer hints:** (1) memory on the node close to the CPU is usually faster; (2) increase local access chances / reduce remote accesses to improve G1 performance; (3) young locality is the focus, old has no per-thread guarantee; (4) HotSpot and the OS jointly determine placement; (5) evacuation/copying to Survivor also needs affinity; (6) `-XX:+UseG1GC -XX:+UseNUMA` and `-XX:+UseG1GC -XX:-UseNUMA`; (7) no; (8) only one node is usable; (9) it is an allocation optimization and does not change computation results; (10) include workload, warmup, metrics, repeats; (11) no; (12) carefully measure resource limits; (13) change only one variable in A/B; (14) no; (15) canary, monitor, disable on regression.
 
-## 13. Nguồn tài liệu đáng tin và còn liên quan
+## 13. Reliable and Currently Relevant References
 
-- **OpenJDK JEP 345 — NUMA-Aware Memory Allocation for G1:** mục tiêu tối ưu hiệu năng trên máy NUMA lớn: https://openjdk.org/jeps/345
-- **Oracle JDK 14 Release Notes, JEP 345:** Eden/young allocations, Old/Humongous interleave và cờ `UseNUMA`: https://www.oracle.com/java/technologies/javase/14-relnote-issues.html
-- **Oracle Java SE 25 `java` command reference:** `-XX:+UseG1GC`, `-XX:+UseNUMA` và cách đọc các JVM options hiện hành: https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
-- **Oracle Java SE 27 `java` command reference:** xác nhận `UseNUMA` tiếp tục được công bố trong tài liệu JDK mới: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
-- **Oracle Java SE 25 G1 GC overview:** mô hình regions, young/old, evacuation và hiện trạng G1 hiện đại: https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html
-- **Oracle Java SE 25 G1 GC tuning:** bắt đầu với defaults, chọn heap/pause goal và thu thập unified GC logs: https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html
-- **Sangheon Kim (OpenJDK engineer) — NUMA-Aware Memory Allocation for G1 GC:** giải thích kỹ thuật mutator allocation regions, Survivor PLAB và benchmark có bối cảnh: https://sangheon.github.io/2020/11/03/g1-numa.html
-- **Linux kernel NUMA Memory Policy documentation:** tác động của policies tới việc OS chọn node đặt trang nhớ: https://www.kernel.org/doc/html/latest/admin-guide/mm/numa_memory_policy.html
-- **Oracle Java SE 17 API — `GarbageCollectorMXBean`:** nhận biết collector/metrics chứ không phải physical memory page location: https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html
+- **OpenJDK JEP 345 — NUMA-Aware Memory Allocation for G1:** goal of optimizing performance on large NUMA machines: https://openjdk.org/jeps/345
+- **Oracle JDK 14 Release Notes, JEP 345:** Eden/young allocations, Old/Humongous interleave, and `UseNUMA` flag: https://www.oracle.com/java/technologies/javase/14-relnote-issues.html
+- **Oracle Java SE 25 `java` command reference:** `-XX:+UseG1GC`, `-XX:+UseNUMA`, and how to read current JVM options: https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html
+- **Oracle Java SE 27 `java` command reference:** confirms `UseNUMA` continues to be documented in recent JDK docs: https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html
+- **Oracle Java SE 25 G1 GC overview:** region model, young/old, evacuation, and modern G1 status: https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html
+- **Oracle Java SE 25 G1 GC tuning:** starting with defaults, choosing heap/pause goals, and collecting unified GC logs: https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-garbage-collector-tuning.html
+- **Sangheon Kim (OpenJDK engineer) — NUMA-Aware Memory Allocation for G1 GC:** technical explanation of mutator allocation regions, Survivor PLAB, and contextual benchmarks: https://sangheon.github.io/2020/11/03/g1-numa.html
+- **Linux kernel NUMA Memory Policy documentation:** impact of policies on how the OS selects nodes for memory pages: https://www.kernel.org/doc/html/latest/admin-guide/mm/numa_memory_policy.html
+- **Oracle Java SE 17 API — `GarbageCollectorMXBean`:** identifying collectors/metrics rather than physical memory page location: https://docs.oracle.com/en/java/javase/17/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html
 
-**Ghi nhớ:** NUMA-aware allocation của G1 được bổ sung từ **Java 14** nhằm cải thiện **local memory access cho Young Generation**, đặc biệt lúc cấp phát ở Eden và copy object sống sang Survivor. Tác dụng trên máy NUMA nhiều node có thể đáng kể, nhưng **chỉ là tối ưu runtime best effort**, không thay đổi semantics Java, không bảo đảm tất cả object local và không tự động tăng tốc mọi workload. Bật `UseNUMA` là bước cấu hình; **kiểm chứng effective flags, topology và performance mới là cơ sở ra quyết định triển khai**.
+**Key takeaway:** G1's NUMA-aware allocation was added in **Java 14** to improve **local memory access for the Young Generation**, especially when allocating in Eden and copying live objects to Survivor. The effect on multi-node NUMA machines can be substantial, yet it **is only a best-effort runtime optimization**—it does not change Java semantics, does not guarantee all objects are local, and does not automatically speed up every workload. Enabling `UseNUMA` is a configuration step; **verifying effective flags, topology, and performance is the basis for deployment decisions**.

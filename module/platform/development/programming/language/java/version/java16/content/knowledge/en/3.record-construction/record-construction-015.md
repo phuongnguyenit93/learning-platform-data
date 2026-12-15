@@ -1,25 +1,25 @@
-# Kiểm thử giá trị biên, dữ liệu không hợp lệ và dữ liệu đã chuẩn hóa
+# Testing Boundary Values, Invalid Data, and Normalized Data
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá các cải tiến từ Java 16 vẫn hữu ích trong Java hiện đại, đặc biệt là `record`. Bài này trình bày cách kiểm thử canonical constructor qua các giá trị biên, đầu vào sai hợp đồng và kết quả chuẩn hóa, để xác nhận record chỉ được tạo với trạng thái hợp lệ.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements still useful in modern Java, especially `record`. This lesson demonstrates how to test canonical constructors across boundary values, contract-violating inputs, and normalized outputs to confirm that records are constructed only with valid state.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chia miền đầu vào thành các nhóm tương đương và chọn giá trị đại diện để kiểm thử.
-- Kiểm tra giá trị tại biên dưới, biên trên và ngay bên ngoài miền hợp lệ.
-- Kiểm thử riêng null, giá trị sai định dạng và quan hệ không hợp lệ giữa các component.
-- Xác nhận accessor trả về dữ liệu đã được chuẩn hóa trong compact constructor.
-- Nhận diện lỗi tràn số, NaN, vô cực và sai lệch khi so sánh số thập phân.
-- Dùng JUnit Jupiter parameterized tests để kiểm thử nhiều trường hợp rõ ràng.
-- Viết test tập trung vào hợp đồng quan sát được của record thay vì chi tiết implementation.
+- Partition the input domain into equivalence classes and choose representative values for testing.
+- Test values at the lower bound, upper bound, and immediately outside the valid range.
+- Test null, malformed values, and invalid inter-component relationships separately.
+- Verify that accessors return data normalized inside a compact constructor.
+- Identify overflow, NaN, infinity, and decimal comparison pitfalls.
+- Use JUnit Jupiter parameterized tests to test many cases clearly.
+- Write tests focused on the record's observable contract rather than implementation details.
 
-## 1. Vì sao cần kiểm thử constructor của record?
+## 1. Why Test Record Constructors?
 
-Record được dùng để biểu diễn dữ liệu có cấu trúc. Canonical constructor là điểm kiểm soát việc tạo đối tượng: nó có thể kiểm tra đầu vào, chuẩn hóa giá trị và từ chối trạng thái không hợp lệ.
+Records are used to represent structured data. The canonical constructor is the gatekeeper of object creation: it can validate inputs, normalize values, and reject invalid states.
 
-Ví dụ:
+Example:
 
 ```java
 public record Percentage(int value) {
@@ -33,57 +33,57 @@ public record Percentage(int value) {
 }
 ```
 
-Chỉ kiểm tra trường hợp `50` chưa đủ để chứng minh hợp đồng. Cần xác nhận cả:
+Testing only `50` is not enough to prove the contract. You must also verify:
 
-- Biên hợp lệ nhỏ nhất: `0`.
-- Biên hợp lệ lớn nhất: `100`.
-- Giá trị ngay dưới biên: `-1`.
-- Giá trị ngay trên biên: `101`.
-- Một vài giá trị đại diện ở giữa miền.
-- Giá trị hợp lệ được lưu đúng trong record.
+- Minimum valid boundary: `0`.
+- Maximum valid boundary: `100`.
+- Value immediately below the boundary: `-1`.
+- Value immediately above the boundary: `101`.
+- A few representative values inside the range.
+- That valid values are stored properly in the record.
 
-Một bộ test tốt giúp phát hiện lỗi ở điều kiện so sánh, thứ tự validation, chuẩn hóa dữ liệu và xử lý các trường hợp đặc biệt.
+A solid test suite catches bugs in comparison operators, validation order, data normalization, and edge-case handling.
 
-## 2. Chia đầu vào thành các nhóm tương đương
+## 2. Partitioning Inputs into Equivalence Classes
 
-Trước khi viết test, hãy xác định các nhóm đầu vào có cùng kết quả theo hợp đồng. Đây là kỹ thuật *equivalence partitioning* (phân hoạch tương đương).
+Before writing tests, identify input groups that share the same expected outcome under the contract. This is *equivalence partitioning*.
 
-Với `Percentage` có miền hợp lệ từ 0 đến 100:
+For `Percentage` with valid range 0 through 100:
 
-| Nhóm | Ví dụ | Kết quả mong đợi |
+| Group | Examples | Expected outcome |
 | --- | --- | --- |
-| Dưới biên dưới | `-1`, `-20` | Từ chối |
-| Đúng biên dưới | `0` | Chấp nhận |
-| Bên trong miền | `1`, `50`, `99` | Chấp nhận |
-| Đúng biên trên | `100` | Chấp nhận |
-| Trên biên trên | `101`, `150` | Từ chối |
+| Below lower bound | `-1`, `-20` | Reject |
+| At lower bound | `0` | Accept |
+| Inside range | `1`, `50`, `99` | Accept |
+| At upper bound | `100` | Accept |
+| Above upper bound | `101`, `150` | Reject |
 
-Không cần thử mọi số nguyên trong từng nhóm. Chọn các giá trị đại diện đủ để kiểm tra quy tắc và những điểm dễ sai.
+There is no need to test every integer in each group. Pick representative values sufficient to verify the rule and error-prone points.
 
-Với component kiểu tham chiếu, các nhóm có thể gồm:
+For reference-typed components, groups may include:
 
-- Null nếu component bắt buộc.
-- Chuỗi rỗng hoặc chỉ có khoảng trắng.
-- Giá trị có định dạng sai.
-- Giá trị hợp lệ nhưng cần chuẩn hóa.
-- Giá trị hợp lệ đã ở dạng chuẩn.
+- Null if the component is required.
+- Empty or whitespace-only strings.
+- Values in an invalid format.
+- Valid values needing normalization.
+- Valid values already in normalized form.
 
-Với nhiều component, cần thêm nhóm cho từng quan hệ: hai ngày đảo ngược, khoảng bằng nhau, danh sách vượt kích thước tối đa hoặc hai giá trị mâu thuẫn.
+With multiple components, add groups for each relationship: reversed dates, equal bounds, lists exceeding maximum size, or conflicting pairs of values.
 
-## 3. Kiểm thử đúng biên và ngay ngoài biên
+## 3. Testing Exact Boundaries and Just Outside Boundaries
 
-Kỹ thuật *boundary value analysis* tập trung vào các điểm sát giới hạn, nơi lỗi dấu so sánh thường xuất hiện.
+*Boundary value analysis* focuses on points right around limits, where comparison-sign mistakes frequently occur.
 
-Với miền `0 <= value <= 100`, các điểm quan trọng là:
+For the range `0 <= value <= 100`, the key points are:
 
-- `-1`: ngay dưới biên.
-- `0`: biên dưới hợp lệ.
-- `1`: ngay phía trong biên dưới.
-- `99`: ngay phía trong biên trên.
-- `100`: biên trên hợp lệ.
-- `101`: ngay trên biên.
+- `-1`: immediately below the lower bound.
+- `0`: valid lower bound.
+- `1`: immediately inside the lower bound.
+- `99`: immediately inside the upper bound.
+- `100`: valid upper bound.
+- `101`: immediately above the upper bound.
 
-JUnit Jupiter có thể dùng `@ParameterizedTest` và `@ValueSource` để kiểm thử các trường hợp hợp lệ:
+JUnit Jupiter can use `@ParameterizedTest` and `@ValueSource` to test valid cases:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -103,7 +103,7 @@ class PercentageTest {
 }
 ```
 
-Kiểm thử các trường hợp không hợp lệ riêng:
+Test invalid cases separately:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -124,13 +124,13 @@ class PercentageInvalidTest {
 }
 ```
 
-Các test xác nhận cả hai phía của mỗi biên. Nếu điều kiện vô tình đổi từ `value < 0` thành `value <= 0`, test tại `0` sẽ phát hiện lỗi. Nếu đổi điều kiện trên thành `value >= 100`, test tại `100` sẽ phát hiện lỗi.
+The tests verify both sides of every boundary. If `value < 0` were accidentally changed to `value <= 0`, the test at `0` catches the bug. If the upper condition were changed to `value >= 100`, the test at `100` catches it.
 
-## 4. Kiểm thử miền có cả giới hạn kiểu dữ liệu
+## 4. Testing Ranges Alongside Data Type Limits
 
-Khi component là `int` hoặc `long`, cần quan tâm cả giới hạn của kiểu nguyên thủy. Một biểu thức kiểm tra có thể tràn số trước khi kết quả được so sánh.
+When a component is `int` or `long`, also watch out for primitive type limits. A validation expression can overflow before the result is compared.
 
-Ví dụ sai khi muốn giới hạn giá trị tuyệt đối:
+Buggy example intending to bound the absolute value:
 
 ```java
 public record BoundedOffset(int value) {
@@ -144,9 +144,9 @@ public record BoundedOffset(int value) {
 }
 ```
 
-`Math.abs(Integer.MIN_VALUE)` vẫn bằng một số âm do giá trị dương tương ứng không biểu diễn được trong kiểu `int`. Vì vậy điều kiện có thể không phát hiện `Integer.MIN_VALUE`.
+`Math.abs(Integer.MIN_VALUE)` stays negative because the corresponding positive value cannot be represented in `int`. Consequently, the check can fail to catch `Integer.MIN_VALUE`.
 
-Một cách viết an toàn hơn với giới hạn đối xứng 100:
+A safer way to write a symmetric bound of 100:
 
 ```java
 public record BoundedOffset(int value) {
@@ -160,7 +160,7 @@ public record BoundedOffset(int value) {
 }
 ```
 
-Test nên bao gồm các biên miền và giá trị cực trị của kiểu:
+Tests should cover both domain bounds and type extremes:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -184,13 +184,13 @@ class BoundedOffsetTest {
 }
 ```
 
-Nếu phép tính nghiệp vụ có thể vượt giới hạn kiểu, hãy kiểm tra khả năng tràn hoặc dùng API số học có kiểm tra như `Math.addExact`, `Math.subtractExact` và `Math.multiplyExact` khi phù hợp. Không nên dựa vào kết quả đã tràn để xác thực dữ liệu.
+If business arithmetic can exceed type bounds, check for overflow or use checked arithmetic APIs like `Math.addExact`, `Math.subtractExact`, and `Math.multiplyExact` when appropriate. Never rely on an overflowed result to validate data.
 
-## 5. Kiểm thử số thực: NaN, vô cực và biên kế cận
+## 5. Testing Floating-Point Numbers: NaN, Infinity, and Adjacent Bounds
 
-Với `float` và `double`, chỉ kiểm tra điều kiện nhỏ hơn và lớn hơn có thể bỏ sót `NaN`. Các phép so sánh với `NaN` đều trả về false.
+With `float` and `double`, checking only less-than and greater-than can miss `NaN`. All comparisons with `NaN` return false.
 
-Ví dụ:
+Example:
 
 ```java
 public record Ratio(double value) {
@@ -204,7 +204,7 @@ public record Ratio(double value) {
 }
 ```
 
-Đoạn mã trên không từ chối `Double.NaN`. Hợp đồng cần kiểm tra tính hữu hạn trước:
+The code above fails to reject `Double.NaN`. The contract must check finiteness first:
 
 ```java
 public record Ratio(double value) {
@@ -218,7 +218,7 @@ public record Ratio(double value) {
 }
 ```
 
-Bộ test nên bao gồm:
+The test suite should include:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -265,13 +265,13 @@ class RatioTest {
 }
 ```
 
-`Math.nextDown` và `Math.nextUp` hữu ích khi cần tạo giá trị biểu diễn gần nhất ở dưới hoặc trên một số thực. Với bài toán tiền tệ hoặc số thập phân chính xác, nên cân nhắc `BigDecimal` thay vì dùng `double`.
+`Math.nextDown` and `Math.nextUp` are handy when you need the closest representable floating-point value just below or above a number. For currency or exact decimal arithmetic, prefer `BigDecimal` over `double`.
 
-## 6. Kiểm thử BigDecimal và so sánh theo giá trị
+## 6. Testing `BigDecimal` and Value-Based Comparison
 
-`BigDecimal` có thể biểu diễn cùng giá trị số với scale khác nhau. Ví dụ `1.0` và `1.00` có giá trị so sánh bằng nhau bằng `compareTo`, nhưng `equals` trả false vì scale khác nhau.
+`BigDecimal` can represent the same numeric value with different scales. For instance, `1.0` and `1.00` compare equal via `compareTo`, yet `equals` returns false due to differing scales.
 
-Ví dụ record chấp nhận số tiền không âm và chuẩn hóa bỏ các số 0 dư ở cuối:
+Example record accepting non-negative amounts and normalizing away trailing zeros:
 
 ```java
 import java.math.BigDecimal;
@@ -297,7 +297,7 @@ public record Amount(BigDecimal value) {
 }
 ```
 
-Test cần xác nhận biên 0, giá trị dương và giá trị âm bị từ chối:
+Tests should verify the zero boundary, positive values, and rejection of negative values:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -328,13 +328,13 @@ class AmountTest {
 }
 ```
 
-Không dùng `BigDecimal.equals` để kiểm tra hai giá trị có cùng trị số khi scale có thể khác nhau. Dùng `compareTo` nếu hợp đồng nói về giá trị số. Nếu scale là một phần của hợp đồng, hãy kiểm thử scale riêng và chuẩn hóa theo chính sách nghiệp vụ.
+Do not use `BigDecimal.equals` to check whether two values are numerically equal when scale may vary. Use `compareTo` when the contract is about numeric value. If scale is part of the contract, test scale separately and normalize per business policy.
 
-## 7. Kiểm thử dữ liệu đã chuẩn hóa trong compact constructor
+## 7. Testing Normalized Data in a Compact Constructor
 
-Một compact constructor có thể gán lại tham số ngầm trước khi compiler lưu chúng vào component field. Test nên kiểm tra giá trị quan sát được qua accessor sau khi tạo record.
+A compact constructor can reassign implicit parameters before the compiler saves them to component fields. Tests should inspect the value observed through the accessor after constructing the record.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Locale;
@@ -356,7 +356,7 @@ public record CountryCode(String value) {
 }
 ```
 
-Test xác nhận đầu vào được chuẩn hóa và đầu vào sai bị từ chối:
+Tests confirming normalized storage and rejection of bad input:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -391,15 +391,15 @@ class CountryCodeTest {
 }
 ```
 
-Test `storesNormalizedValue` quan trọng vì chỉ kiểm tra constructor không ném ngoại lệ chưa chứng minh rằng component được lưu ở dạng chuẩn. Hãy kiểm tra accessor để xác nhận kết quả thực tế.
+The `storesNormalizedValue` test matters because merely checking that the constructor does not throw fails to prove the component was saved in normalized form. Assert on the accessor to verify the actual result.
 
-Dùng `Locale.ROOT` cho phép chuyển đổi chữ hoa ổn định, không phụ thuộc locale mặc định của máy. Quy tắc regex trong ví dụ cố ý chỉ chấp nhận hai chữ cái ASCII; nếu miền nghiệp vụ cần Unicode, hãy định nghĩa rõ quy tắc khác và kiểm thử tương ứng.
+Using `Locale.ROOT` provides consistent uppercasing independent of the host machine's default locale. The regex rule in this example intentionally accepts only two ASCII letters; if the domain requires Unicode, define a different rule explicitly and test accordingly.
 
-## 8. Kiểm thử thứ tự chuẩn hóa và validation
+## 8. Testing the Order of Normalization and Validation
 
-Thứ tự xử lý có thể thay đổi kết quả. Nếu yêu cầu là chấp nhận chuỗi có khoảng trắng hai đầu nhưng sau khi bỏ khoảng trắng phải còn nội dung, hãy chuẩn hóa trước rồi mới kiểm tra rỗng.
+Processing order can change outcomes. If the requirement is to accept strings with surrounding whitespace while requiring non-empty content after trimming, normalize first and check emptiness afterward.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -418,17 +418,17 @@ public record UserName(String value) {
 }
 ```
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-| Đầu vào | Sau chuẩn hóa | Kết quả |
+| Input | After normalization | Outcome |
 | --- | --- | --- |
-| `"  linh  "` | `"linh"` | Chấp nhận, lưu `"linh"` |
-| `"linh"` | `"linh"` | Chấp nhận |
-| `"   "` | `""` | Từ chối |
-| `""` | `""` | Từ chối |
-| `null` | Không có giá trị | Ném `NullPointerException` |
+| `"  linh  "` | `"linh"` | Accept, store `"linh"` |
+| `"linh"` | `"linh"` | Accept |
+| `"   "` | `""` | Reject |
+| `""` | `""` | Reject |
+| `null` | No value | Throw `NullPointerException` |
 
-JUnit test:
+JUnit tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -461,13 +461,13 @@ class UserNameTest {
 }
 ```
 
-Không chỉ kiểm tra đầu vào thô. Hợp đồng của record thường nói về giá trị cuối cùng được lưu, vì vậy cần xác nhận component sau chuẩn hóa.
+Do not test only raw inputs. A record's contract usually describes the final stored value, so verify the component post-normalization.
 
-## 9. Kiểm thử giới hạn độ dài chuỗi
+## 9. Testing String Length Boundaries
 
-Nếu component có giới hạn độ dài, hãy kiểm tra ngay dưới giới hạn, đúng giới hạn và ngay trên giới hạn.
+If a component has a length limit, test immediately below the limit, at the limit, and immediately above the limit.
 
-Ví dụ record giới hạn mã tối đa 12 ký tự UTF-16 code unit:
+Example record capping codes at 12 UTF-16 code units:
 
 ```java
 import java.util.Objects;
@@ -486,7 +486,7 @@ public record ProductCode(String value) {
 }
 ```
 
-Bộ test:
+Test suite:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -520,19 +520,19 @@ class ProductCodeTest {
 }
 ```
 
-Lưu ý `String.length()` đếm UTF-16 code unit, không phải số Unicode code point hay số ký tự người dùng nhìn thấy. Nếu yêu cầu nghiệp vụ giới hạn code point, dùng `codePointCount`; nếu giới hạn ký tự hiển thị (grapheme cluster), cần định nghĩa rõ và dùng công cụ Unicode phù hợp. Tên đơn vị đo trong hợp đồng giúp tránh hiểu nhầm.
+Note that `String.length()` counts UTF-16 code units, not Unicode code points or user-perceived characters. If business rules limit code points, use `codePointCount`; if limiting perceived characters (grapheme clusters), define that clearly and use appropriate Unicode utilities. Naming the unit of measure in the contract avoids confusion.
 
-## 10. Kiểm thử collection theo số lượng biên
+## 10. Testing Collections at Size Boundaries
 
-Với component collection, cần kiểm thử:
+For collection components, test:
 
-- Rỗng nếu được phép.
-- Một phần tử nếu đó là giá trị nhỏ nhất hợp lệ.
-- Đúng số lượng tối đa.
-- Nhiều hơn tối đa một phần tử.
-- Null collection và null element theo chính sách.
+- Empty if allowed.
+- One element if that is the minimum valid count.
+- Exact maximum count.
+- One element above the maximum.
+- Null collection and null elements per policy.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.List;
@@ -554,7 +554,7 @@ public record Tags(List<String> values) {
 }
 ```
 
-Test các biên số lượng:
+Testing size boundaries:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -594,13 +594,13 @@ class TagsTest {
 }
 ```
 
-Trong ví dụ, `List.copyOf` chạy trước kiểm tra số lượng, nên null collection hoặc null element sẽ bị từ chối bằng `NullPointerException`. Nếu thứ tự lỗi là một phần hợp đồng, hãy viết test riêng cho từng trường hợp. Nếu collection có thể thay đổi đồng thời từ thread khác, cần kiểm soát việc snapshot trước khi kiểm tra kích thước.
+In this example, `List.copyOf` runs before the size check, so a null collection or null element is rejected with `NullPointerException`. If failure ordering is part of the contract, write dedicated tests for each case. If the collection can be mutated concurrently from another thread, control snapshotting before checking size.
 
-## 11. Kiểm thử quan hệ giữa các component
+## 11. Testing Inter-Component Relationships
 
-Mỗi component có thể hợp lệ riêng nhưng kết hợp lại vi phạm quy tắc nghiệp vụ.
+Each component may be valid individually yet violate domain rules in combination.
 
-Ví dụ khoảng ngày yêu cầu `start` không sau `end`:
+Example of a date range requiring `start` not to be after `end`:
 
 ```java
 import java.time.LocalDate;
@@ -621,14 +621,14 @@ public record DateRange(LocalDate start, LocalDate end) {
 }
 ```
 
-Các trường hợp biên:
+Boundary cases:
 
-- `start` bằng `end`: hợp lệ nếu khoảng một ngày được cho phép.
-- `start` ngay trước `end`: hợp lệ.
-- `start` ngay sau `end`: không hợp lệ.
-- `start` hoặc `end` null: không hợp lệ theo hợp đồng bắt buộc.
+- `start` equals `end`: valid if a single-day range is allowed.
+- `start` immediately before `end`: valid.
+- `start` immediately after `end`: invalid.
+- null `start` or `end`: invalid under the required contract.
 
-Test:
+Tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -674,13 +674,13 @@ class DateRangeTest {
 }
 ```
 
-Đừng chỉ kiểm thử hai component riêng lẻ. Hãy kiểm thử chính quan hệ giữa chúng ở cả biên hợp lệ và không hợp lệ.
+Do not test the two components only in isolation. Test the relationship itself at both valid and invalid boundaries.
 
-## 12. Kiểm thử dữ liệu null và dữ liệu sai định dạng
+## 12. Testing Null Data and Malformed Data
 
-Với component tham chiếu bắt buộc, cần kiểm tra null tách biệt với chuỗi rỗng hoặc định dạng sai.
+For required reference components, test null separately from blank strings or invalid formats.
 
-Ví dụ `EmailAddress`:
+Example `EmailAddress`:
 
 ```java
 import java.util.Objects;
@@ -699,7 +699,7 @@ public record EmailAddress(String value) {
 }
 ```
 
-Test:
+Tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -734,13 +734,13 @@ class EmailAddressTest {
 }
 ```
 
-Ví dụ này chỉ minh họa kiểm thử hợp đồng đơn giản, không phải bộ xác thực email đầy đủ theo chuẩn email Internet. Không nên suy ra rằng một phép kiểm tra chứa ký tự `@` là đủ để xác nhận mọi địa chỉ email thực tế.
+This example only illustrates simple contract testing, not a complete Internet-standard email validator. Do not infer that checking for `@` is sufficient for validating real-world email addresses.
 
-## 13. Kiểm thử constructor bổ sung và static factory
+## 13. Testing Secondary Constructors and Static Factories
 
-Constructor bổ sung và factory thường ủy quyền đến canonical constructor. Test cần xác nhận chúng tạo ra cùng trạng thái chuẩn và không bỏ qua validation.
+Secondary constructors and factories typically delegate to the canonical constructor. Tests must confirm they produce the same normalized state and do not bypass validation.
 
-Ví dụ:
+Example:
 
 ```java
 public record PageSize(int value) {
@@ -763,7 +763,7 @@ public record PageSize(int value) {
 }
 ```
 
-Test:
+Tests:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -789,22 +789,22 @@ class PageSizeTest {
 }
 ```
 
-Với factory nhận đầu vào khác dạng, kiểm thử cả lỗi chuyển đổi riêng của factory và validation cuối cùng của canonical constructor. Đừng lặp lại toàn bộ test của canonical constructor cho mọi overload nếu các overload chỉ chuyển tiếp một cách đơn giản; hãy kiểm tra hành vi đặc thù mà từng đường tạo bổ sung mang lại.
+For factories accepting different input forms, test both the factory's own conversion errors and the canonical constructor's final validation. Do not repeat the entire canonical constructor test suite for every overload if the overloads simply forward; test the distinct behavior each extra creation path introduces.
 
-## 14. Dùng parameterized tests cho các nhóm trường hợp
+## 14. Using Parameterized Tests for Case Groups
 
-JUnit Jupiter hỗ trợ nhiều nguồn dữ liệu cho `@ParameterizedTest`. Một số annotation thường dùng:
+JUnit Jupiter supports multiple data sources for `@ParameterizedTest`. Common annotations:
 
-| Annotation | Dùng khi |
+| Annotation | When to use |
 | --- | --- |
-| `@ValueSource` | Danh sách giá trị đơn giản cùng kiểu |
-| `@NullSource` | Kiểm tra đầu vào null |
-| `@EmptySource` | Kiểm tra chuỗi hoặc collection rỗng |
-| `@NullAndEmptySource` | Kiểm tra cả null và rỗng |
-| `@MethodSource` | Cần tạo dữ liệu nhiều tham số hoặc đối tượng phức tạp |
-| `@CsvSource` | Dữ liệu dạng bảng với một vài cột đơn giản |
+| `@ValueSource` | Simple list of values of the same type |
+| `@NullSource` | Testing null input |
+| `@EmptySource` | Testing empty strings or collections |
+| `@NullAndEmptySource` | Testing both null and empty |
+| `@MethodSource` | Needing multiple parameters or complex objects |
+| `@CsvSource` | Tabular data with a few simple columns |
 
-Ví dụ dùng `@MethodSource` để kiểm thử các trường hợp có tên:
+Example using `@MethodSource` to test named cases:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -831,7 +831,7 @@ class PercentageCasesTest {
 }
 ```
 
-Nếu muốn thể hiện cả giá trị và kết quả mong đợi, dùng `Arguments`:
+If you want to express both input and expected outcome, use `Arguments`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -860,11 +860,11 @@ class CountryCodeCasesTest {
 }
 ```
 
-Parameterized test giảm lặp lại nhưng vẫn nên giữ tên test mô tả rõ nhóm hành vi. Nếu mỗi trường hợp có ý nghĩa khác nhau hoặc cần setup riêng, các test độc lập có thể dễ đọc hơn.
+Parameterized tests reduce duplication while keeping test names descriptive of the behavior group. If each case has a distinct meaning or needs custom setup, separate tests may be easier to read.
 
-## 15. Kiểm thử kết quả chuẩn hóa, không kiểm tra field nội bộ
+## 15. Test Normalized Outputs, Not Internal Fields
 
-Component field của record là private. Test nên xác nhận dữ liệu thông qua accessor công khai:
+Record component fields are private. Tests should verify data through public accessors:
 
 ```java
 CountryCode code = new CountryCode(" vn ");
@@ -872,20 +872,20 @@ CountryCode code = new CountryCode(" vn ");
 assertEquals("VN", code.value());
 ```
 
-Không cần reflection để đọc field. Kiểm thử qua API công khai xác nhận đúng điều người dùng record quan sát được và không phụ thuộc cách compiler sinh field.
+There is no need to use reflection to read fields. Testing through the public API verifies exactly what record users observe and avoids coupling to how the compiler stores fields.
 
-Với collection hoặc array có defensive copy, test cả hai chiều:
+For defensively copied collections or arrays, test both directions:
 
-- Sửa nguồn sau khi tạo record không làm thay đổi accessor.
-- Sửa bản sao lấy từ accessor không làm thay đổi lần đọc tiếp theo.
+- Mutating the source after record creation does not alter the accessor output.
+- Mutating the copy returned by the accessor does not alter subsequent reads.
 
-Với object mutable lồng bên trong, cần kiểm tra sâu hơn theo hợp đồng copy đã chọn. Một phép so sánh tham chiếu hoặc chỉ kiểm tra kích thước collection chưa chứng minh dữ liệu đã được bảo vệ.
+With nested mutable objects, test deeper per the chosen copy contract. A simple reference comparison or checking only collection size does not prove the data is protected.
 
-## 16. Tránh test phụ thuộc thông báo mặc định của JDK
+## 16. Avoid Tests Coupled to JDK Default Messages
 
-Nếu constructor tự đặt thông báo ổn định và API cam kết nó, có thể kiểm tra `getMessage()`. Nhưng không nên phụ thuộc câu chữ mặc định do JDK tự tạo ra.
+If a constructor defines a stable message and the API commits to it, checking `getMessage()` is fine. However, do not depend on default wording automatically generated by the JDK.
 
-Ví dụ, test nên ưu tiên:
+For instance, tests should prefer:
 
 ```java
 assertThrows(
@@ -894,15 +894,15 @@ assertThrows(
 );
 ```
 
-Thay vì kiểm tra thông điệp mặc định của một `NullPointerException` phát sinh từ dereference. Câu chữ mặc định có thể thay đổi giữa phiên bản hoặc cách phát sinh ngoại lệ.
+over checking the default message of a `NullPointerException` thrown from dereferencing. Default wording can change across versions or failure mechanisms.
 
-Tương tự, với API parse của JDK, hãy kiểm tra loại ngoại lệ và kết quả theo hợp đồng. Chỉ kiểm tra chính xác message nếu chính code của ứng dụng chủ động đặt và cam kết giữ ổn định.
+Similarly, with JDK parsing APIs, check the exception type and contract outcomes. Assert exact messages only if your own application code explicitly supplies and commits to keeping them stable.
 
-## 17. Kiểm thử thời gian và dữ liệu phụ thuộc môi trường
+## 17. Testing Time and Environment-Dependent Data
 
-Không nên để test biên phụ thuộc ngày giờ hiện tại, múi giờ mặc định hoặc locale mặc định của máy.
+Do not let boundary tests depend on the current date/time, default time zone, or host machine's default locale.
 
-Ví dụ record có factory tạo ngày hiện tại nên nhận `Clock` để test kiểm soát thời gian:
+For example, a record with a factory for the current date should accept a `Clock` so tests can control time:
 
 ```java
 import java.time.Clock;
@@ -922,7 +922,7 @@ public record ReportDay(LocalDate value) {
 }
 ```
 
-Test dùng clock cố định:
+Test using a fixed clock:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -950,45 +950,45 @@ class ReportDayTest {
 }
 ```
 
-Test không phụ thuộc ngày chạy thật. Tương tự, dùng `Locale.ROOT` cho chuẩn hóa kỹ thuật khi hợp đồng không phụ thuộc ngôn ngữ hệ thống.
+The test does not depend on the actual run date. Similarly, use `Locale.ROOT` for technical normalization when the contract does not depend on system language.
 
-## 18. Các lỗi thường gặp khi kiểm thử constructor
+## 18. Common Mistakes When Testing Constructors
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ kiểm thử một giá trị hợp lệ ở giữa miền | Không phát hiện sai dấu tại biên. | Kiểm tra min, max và giá trị ngay ngoài biên. |
-| Chỉ kiểm thử biên dưới | Bỏ sót lỗi ở biên trên. | Kiểm tra cả hai đầu miền. |
-| Không kiểm thử null riêng | Không xác nhận hợp đồng tham chiếu bắt buộc. | Thêm test null cho component tham chiếu. |
-| Chỉ kiểm tra constructor không ném lỗi | Không biết giá trị đã chuẩn hóa được lưu hay chưa. | Kiểm tra accessor sau khởi tạo. |
-| So sánh BigDecimal bằng equals khi scale không quan trọng | Test có thể thất bại với cùng trị số khác scale. | Dùng compareTo hoặc kiểm tra scale theo hợp đồng. |
-| Bỏ qua NaN và vô cực | Validation số thực có thể chấp nhận dữ liệu không hữu hạn. | Kiểm tra Double.isFinite hoặc Float.isFinite. |
-| Dùng Math.abs để kiểm tra giới hạn int | Integer.MIN_VALUE có thể làm điều kiện sai do tràn. | So sánh trực tiếp với biên âm và dương. |
-| Chỉ kiểm thử component riêng lẻ | Không phát hiện quan hệ giữa component sai. | Tạo test cho các tổ hợp hợp lệ và không hợp lệ. |
-| Test phụ thuộc ngày hoặc locale hiện tại | Kết quả khác nhau giữa máy và CI. | Inject Clock và dùng Locale.ROOT khi phù hợp. |
-| Test mọi chi tiết implementation | Test giòn, cản trở refactor. | Kiểm thử hợp đồng quan sát được qua accessor và exception. |
+| Testing only one valid value in the middle of the range | Misses off-by-one comparison signs at boundaries. | Test min, max, and values just outside bounds. |
+| Testing only the lower boundary | Misses bugs at the upper boundary. | Test both ends of the range. |
+| Not testing null separately | Fails to confirm the required-reference contract. | Add null tests for reference components. |
+| Only asserting the constructor does not throw | Unknown whether the normalized value was stored. | Assert accessor output after creation. |
+| Comparing BigDecimal with `equals` when scale does not matter | Tests may fail on numerically equal values with different scales. | Use `compareTo` or test scale per contract. |
+| Ignoring NaN and infinity | Floating-point validation can admit non-finite data. | Check `Double.isFinite` or `Float.isFinite`. |
+| Using `Math.abs` to validate int bounds | `Integer.MIN_VALUE` can bypass checks due to overflow. | Compare directly against negative and positive bounds. |
+| Testing components only individually | Misses invalid inter-component relationships. | Add tests for valid and invalid combinations. |
+| Tests depending on current date or locale | Outcomes differ across developer machines and CI. | Inject `Clock` and use `Locale.ROOT` where appropriate. |
+| Testing every implementation detail | Brittle tests that hinder refactoring. | Test observable contract via accessors and exceptions. |
 
-## 19. Bài tập tự luyện
+## 19. Practice Exercises
 
-### Bài 1: Giá trị biên của Percentage
+### Exercise 1: Boundary values for `Percentage`
 
-Record `Percentage(int value)` chấp nhận từ 0 đến 100. Hãy liệt kê ít nhất sáu giá trị nên kiểm thử và kết quả mong đợi.
+Record `Percentage(int value)` accepts 0 through 100. List at least six values to test along with expected outcomes.
 
-**Đáp án:**
+**Answer:**
 
-| Giá trị | Kết quả |
+| Value | Outcome |
 | --- | --- |
-| `-1` | Từ chối |
-| `0` | Chấp nhận |
-| `1` | Chấp nhận |
-| `99` | Chấp nhận |
-| `100` | Chấp nhận |
-| `101` | Từ chối |
+| `-1` | Reject |
+| `0` | Accept |
+| `1` | Accept |
+| `99` | Accept |
+| `100` | Accept |
+| `101` | Reject |
 
-### Bài 2: Kiểm thử chuẩn hóa
+### Exercise 2: Testing normalization
 
-Record `UserName(String value)` gọi `strip()` rồi từ chối chuỗi rỗng. Viết test chứng minh `"  linh  "` được lưu thành `"linh"` và `"   "` bị từ chối.
+Record `UserName(String value)` calls `strip()` and rejects empty strings. Write tests proving `"  linh  "` is stored as `"linh"` and `"   "` is rejected.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 assertEquals("linh", new UserName("  linh  ").value());
@@ -999,33 +999,33 @@ assertThrows(
 );
 ```
 
-### Bài 3: Phát hiện lỗi NaN
+### Exercise 3: Spotting a NaN bug
 
-Một record `Ratio(double value)` chỉ kiểm tra `value < 0 || value > 1`. Trường hợp nào có thể lọt qua và test thế nào?
+A record `Ratio(double value)` only checks `value < 0 || value > 1`. What case can slip through, and how should it be tested?
 
-**Đáp án:** `Double.NaN` vì các phép so sánh nhỏ hơn/lớn hơn với NaN đều false. Thêm kiểm tra `Double.isFinite(value)` và test NaN cùng hai giá trị vô cực.
+**Answer:** `Double.NaN`, because less-than and greater-than comparisons with NaN both return false. Add a `Double.isFinite(value)` check and test NaN alongside both infinities.
 
-### Bài 4: Kiểm thử collection tối đa
+### Exercise 4: Testing maximum collection size
 
-Record `Tags(List<String> values)` cho phép tối đa ba phần tử và cho phép danh sách rỗng. Nêu các kích thước cần kiểm tra.
+Record `Tags(List<String> values)` allows up to three elements and permits an empty list. List the sizes to test.
 
-**Đáp án:** 0, 1, 3 và 4 phần tử. Kích thước 0, 1 và 3 được chấp nhận; 4 bị từ chối. Kiểm tra thêm null collection và null element theo chính sách của `List.copyOf`.
+**Answer:** 0, 1, 3, and 4 elements. Sizes 0, 1, and 3 are accepted; 4 is rejected. Also test a null collection and null elements per `List.copyOf` policy.
 
-### Bài 5: Quan hệ giữa hai ngày
+### Exercise 5: Relationship between two dates
 
-Record `DateRange(start, end)` yêu cầu start không sau end. Hãy chọn ba trường hợp biên và kết quả.
+Record `DateRange(start, end)` requires `start` not to be after `end`. Choose three boundary cases and their outcomes.
 
-**Đáp án:**
+**Answer:**
 
-- start bằng end: chấp nhận nếu khoảng rỗng được cho phép.
-- start ngay trước end: chấp nhận.
-- start ngay sau end: ném `IllegalArgumentException`.
+- `start` equals `end`: accepted if a single-day/empty range is allowed.
+- `start` immediately before `end`: accepted.
+- `start` immediately after `end`: throws `IllegalArgumentException`.
 
-## Ghi nhớ
+## Key Takeaways
 
-Kiểm thử constructor record nên bao phủ các nhóm đầu vào, hai biên và giá trị ngay bên ngoài miền hợp lệ. Với dữ liệu tham chiếu, kiểm tra riêng null, chuỗi rỗng và định dạng sai. Với compact constructor có chuẩn hóa, luôn xác nhận giá trị cuối cùng qua accessor. Chú ý NaN, vô cực, tràn số, scale của BigDecimal và quan hệ giữa nhiều component. Dùng parameterized tests khi nhiều trường hợp cùng một quy tắc, đồng thời giữ test tập trung vào hợp đồng công khai của record.
+Record constructor tests should cover equivalence groups, both boundaries, and values immediately outside the valid range. For reference data, test null, blank strings, and malformed formats separately. For compact constructors with normalization, always verify the final stored value through the accessor. Watch out for NaN, infinity, integer overflow, BigDecimal scale, and relationships across multiple components. Use parameterized tests when multiple cases share one rule while keeping tests focused on the record's public contract.
 
-## Tài liệu tham khảo
+## References
 
 - [JUnit Jupiter User Guide — Parameterized Tests](https://junit.org/junit5/docs/current/user-guide/#writing-tests-parameterized-tests).
 - [JUnit Jupiter User Guide — Assertions](https://junit.org/junit5/docs/current/user-guide/#writing-tests-assertions).
@@ -1034,4 +1034,4 @@ Kiểm thử constructor record nên bao phủ các nhóm đầu vào, hai biên
 - [Java API — BigDecimal.compareTo](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/math/BigDecimal.html#compareTo(java.math.BigDecimal)).
 - [Java API — Math exact arithmetic methods](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/Math.html).
 - [Java Language Specification — Java SE 26, `8.10` Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records (hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).

@@ -1,33 +1,33 @@
-# comparingInt, comparingLong, comparingDouble trong Java Comparator
+# comparingInt, comparingLong, and comparingDouble in Java Comparator
 
-`Comparator.comparingInt`, `Comparator.comparingLong` và `Comparator.comparingDouble` là ba phương thức factory tạo `Comparator<T>` theo **khóa số kiểu primitive** được trích từ mỗi đối tượng. Chúng có từ **Java 8**, vẫn có mặt trong Java hiện hành và rất hữu ích khi sắp xếp danh sách đối tượng theo tuổi, số lượng, số lượt xem, mốc thời gian, điểm số hoặc các tiêu chí số khác.
+`Comparator.comparingInt`, `Comparator.comparingLong`, and `Comparator.comparingDouble` are three factory methods that create a `Comparator<T>` based on a **primitive numeric key** extracted from each object. Introduced in **Java 8**, they remain present in current Java and are very useful when sorting lists of objects by age, quantity, view count, timestamp, score, or other numeric criteria.
 
-Một lỗi quen thuộc là tự viết phép so sánh bằng phép trừ:
+A familiar mistake is writing a comparison manually using subtraction:
 
 ```java
-(a, b) -> a.age() - b.age() // Có thể overflow!
+(a, b) -> a.age() - b.age() // Can overflow!
 ```
 
-Thay vào đó:
+Instead:
 
 ```java
 Comparator<Person> byAge = Comparator.comparingInt(Person::age);
 ```
 
-`comparingInt` dùng quy tắc so sánh `int` đúng, không tự gây lỗi tràn số do lấy hiệu hai giá trị. Hai phương thức còn lại có mục đích tương ứng với `long` và `double`. Tuy nhiên, **kiểu khóa quyết định ngữ nghĩa so sánh**: `long` giữ độ chính xác nguyên 64 bit, còn `double` có các quy tắc đặc biệt cho `NaN`, vô cực và `-0.0`.
+`comparingInt` uses proper `int` comparison rules without introducing integer overflow bugs from subtracting two values. The other two methods serve the corresponding roles for `long` and `double`. However, **the key type determines comparison semantics**: `long` preserves 64-bit integer precision, while `double` has special rules for `NaN`, infinities, and `-0.0`.
 
-Bài học tập trung vào cách chọn đúng phương thức, nối nhiều tiêu chí và tránh lỗi với giá trị biên, null, số thực và cấu trúc dữ liệu có thứ tự. Ví dụ hoàn chỉnh dùng **JDK 17+** để tiện viết `record` và `Stream.toList()`; ba factory Comparator và các phương thức `thenComparingInt/Long/Double` đã dùng được từ **Java 8**.
+This lesson focuses on choosing the right method, chaining multiple criteria, and avoiding pitfalls with boundary values, null, floating-point numbers, and ordered data structures. Complete examples use **JDK 17+** for concise `record` and `Stream.toList()` syntax; the three Comparator factories and `thenComparingInt/Long/Double` methods have been available since **Java 8**.
 
-## 1. Khái niệm: so sánh đối tượng dựa trên khóa số
+## 1. Concept: comparing objects by a numeric key
 
-`Comparator<T>` định nghĩa cách so sánh hai đối tượng kiểu `T`. Một phép so sánh trả số:
-- **Âm**: đối tượng bên trái đứng trước đối tượng bên phải.
-- **0**: hai đối tượng được xem là tương đương **theo tiêu chí của comparator**.
-- **Dương**: đối tượng bên trái đứng sau đối tượng bên phải.
+`Comparator<T>` defines how to compare two objects of type `T`. A comparison returns a number:
+- **Negative**: the left object precedes the right object.
+- **0**: the two objects are considered equivalent **under the comparator's criteria**.
+- **Positive**: the left object follows the right object.
 
-Không cần trả đúng `-1`, `0`, `1`; dấu của giá trị mới quyết định thứ tự. Comparator phải tuân thủ các yêu cầu về dấu ngược, tính bắc cầu và hành vi nhất quán trên các phần tử.
+It does not need to return exactly `-1`, `0`, or `1`; the sign of the value determines the order. A Comparator must obey requirements for antisymmetry of sign, transitivity, and consistent behavior across elements.
 
-Ví dụ một `Product` có các thuộc tính `stock`, `views` và `rating`. Ta có thể tạo ba thứ tự khác nhau:
+For example, a `Product` with `stock`, `views`, and `rating` properties. We can create three different orderings:
 
 ```java
 Comparator<Product> byStock =
@@ -40,13 +40,13 @@ Comparator<Product> byRating =
         Comparator.comparingDouble(Product::rating);
 ```
 
-Đây là **đoạn mã minh họa trong phạm vi đã định nghĩa `Product`**; ví dụ đầy đủ nằm ở mục 3.
+These are **illustrative snippets assuming `Product` is defined**; the complete example is in Section 3.
 
-Mặc định, cả ba factory tạo thứ tự **tăng dần** theo khóa trích xuất. Một comparator không tự thay đổi collection; nó được đưa vào `List.sort`, `Stream.sorted`, `TreeSet`, `TreeMap` hoặc API khác cần quan hệ thứ tự.
+By default, all three factories produce **ascending** order by the extracted key. A comparator does not mutate a collection on its own; it is passed to `List.sort`, `Stream.sorted`, `TreeSet`, `TreeMap`, or another API requiring an ordering relation.
 
-## 2. Chữ ký API và cách chọn kiểu extractor
+## 2. API signatures and choosing the extractor type
 
-Các chữ ký rút gọn từ `java.util.Comparator`:
+Simplified signatures from `java.util.Comparator`:
 
 ```java
 static <T> Comparator<T> comparingInt(
@@ -59,36 +59,36 @@ static <T> Comparator<T> comparingDouble(
         ToDoubleFunction<? super T> keyExtractor);
 ```
 
-`ToIntFunction<T>` trả `int`, `ToLongFunction<T>` trả `long`, `ToDoubleFunction<T>` trả `double`. Đây là các functional interface cho khóa **primitive**, không phải `Function<T, Integer>`, `Function<T, Long>` hay `Function<T, Double>`.
+`ToIntFunction<T>` returns `int`, `ToLongFunction<T>` returns `long`, and `ToDoubleFunction<T>` returns `double`. These are functional interfaces for **primitive** keys, not `Function<T, Integer>`, `Function<T, Long>`, or `Function<T, Double>`.
 
-| Tiêu chí dữ liệu | Factory | Kiểu khóa | Cơ chế so sánh ý nghĩa |
+| Data criterion | Factory | Key type | Comparison semantics |
 | --- | --- | --- | --- |
-| Tuổi, số lượng, điểm nguyên trong miền `int` | `comparingInt` | `int` | Thứ tự số nguyên `int`, như `Integer.compare` |
-| Số lượt xem lớn, mili-giây, định danh số nguyên `long` | `comparingLong` | `long` | Thứ tự số nguyên `long`, như `Long.compare` |
-| Điểm thập phân, số đo khoa học | `comparingDouble` | `double` | Thứ tự theo `Double.compare`, có quy tắc cho `NaN`/signed zero |
-| Khóa `String`, `BigDecimal`, `LocalDate` hoặc `enum` | `comparing` generic | Khóa đối tượng | So sánh theo `Comparable` hoặc comparator truyền vào |
-| Khóa `Integer` có thể `null` | `comparing(..., nullsFirst/Last(...))` | Khóa đối tượng nullable | Quyết định vị trí của null rõ ràng |
+| Age, quantity, integer score within `int` range | `comparingInt` | `int` | `int` integer order, as in `Integer.compare` |
+| Large view counts, milliseconds, `long` integer IDs | `comparingLong` | `long` | `long` integer order, as in `Long.compare` |
+| Decimal scores, scientific measurements | `comparingDouble` | `double` | Order per `Double.compare`, with rules for `NaN`/signed zero |
+| `String`, `BigDecimal`, `LocalDate`, or `enum` keys | Generic `comparing` | Object key | Compare via `Comparable` or provided comparator |
+| Nullable `Integer` key | `comparing(..., nullsFirst/Last(...))` | Nullable object key | Explicitly specifies null placement |
 
-### Vì sao dùng primitive specialization?
+### Why use primitive specializations?
 
-`Comparator.comparing(Product::stock)` cũng có thể hợp lệ khi `stock()` trả `int`: Java boxing khóa thành `Integer` để đáp ứng `Function<Product, Integer>`. Nhưng `comparingInt(Product::stock)` biểu đạt rõ extractor trả **primitive `int`**, tránh yêu cầu boxing khóa cho phép so sánh trong factory.
+`Comparator.comparing(Product::stock)` can also be valid when `stock()` returns `int`: Java boxes the key into `Integer` to satisfy `Function<Product, Integer>`. However, `comparingInt(Product::stock)` explicitly conveys that the extractor returns **primitive `int`**, avoiding the requirement to box the key for comparison in the factory.
 
-Tương tự, `comparingLong` và `comparingDouble` giúp chọn ngữ nghĩa theo đúng kiểu số. Không nên hứa chúng **luôn nhanh hơn một mức cố định**; hiệu năng còn phụ thuộc JIT, dữ liệu, số lần so sánh, cache, allocation và phần việc của extractor. Lợi ích chắc chắn nhất là **đúng kiểu dữ liệu và diễn đạt ý định rõ**.
+Similarly, `comparingLong` and `comparingDouble` select semantics appropriate to the exact numeric type. Do not promise that they are **always faster by a fixed margin**; performance also depends on JIT, data, comparison count, cache, allocation, and the work inside the extractor. The most certain benefits are **using the right data type and expressing intent clearly**.
 
-### Chọn kiểu trước khi chuyển đổi
+### Choose the type before converting
 
-Nếu khóa vốn là `long`, đừng tùy tiện viết:
+If the key is inherently `long`, do not casually write:
 
 ```java
 Comparator<Event> risky =
         Comparator.comparingDouble(e -> e.id());
 ```
 
-Nếu `Event.id()` trả `long` lớn, chuyển `long → double` có thể mất các đơn vị nguyên. Nếu thứ tự cần chính xác, viết `Comparator.comparingLong(Event::id)`. Một comparator rất nhanh nhưng **xếp nhầm hai ID gần nhau** vẫn là lỗi nghiệp vụ.
+If `Event.id()` returns a large `long`, converting `long → double` can lose integer units. If exact ordering is required, write `Comparator.comparingLong(Event::id)`. A very fast comparator that **misorders two adjacent IDs** is still a business bug.
 
-## 3. Ví dụ đầy đủ: sắp xếp theo int, long, double
+## 3. Complete example: sorting by int, long, double
 
-Tạo tệp `PrimitiveComparatorDemo.java`:
+Create file `PrimitiveComparatorDemo.java`:
 
 ```java
 import java.util.Comparator;
@@ -144,7 +144,7 @@ javac -encoding UTF-8 PrimitiveComparatorDemo.java
 java PrimitiveComparatorDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 stock = [E, B, D, A, C, F]
@@ -154,99 +154,99 @@ rating reversed = [D, C, A, B, F, E]
 stock original unchanged = [A, B, C, D, E, F]
 ```
 
-**Giải thích kết quả:**
+**Explanation of output:**
 
-- `stock` tăng từ `Integer.MIN_VALUE` (E), qua `-2` (B), `0` (D), hai giá trị `12` (A/C), rồi `Integer.MAX_VALUE` (F).
-- `views` tăng từ `Long.MIN_VALUE` (F) tới `Long.MAX_VALUE` (E). Hai phần tử B và D cùng có `views = 20`, nên thứ tự tương đối giữ như nguồn khi sort ổn định.
-- `rating`: `-0.0` (E) đứng **trước** `+0.0` (F), rồi `3.7`, `4.5`, `5.0`, cuối cùng `NaN` (D), đúng theo `Double.compare`.
-- `reversed()` đảo toàn bộ thứ tự đánh giá của comparator: ở đây NaN đứng đầu.
-- `stream().sorted(...)` tạo pipeline/result mới, **không sửa `products`**. Bản thân `List.of` cũng trả danh sách unmodifiable, nên không gọi `products.sort(...)` trên nó.
+- `stock` increases from `Integer.MIN_VALUE` (E), through `-2` (B), `0` (D), two `12` values (A/C), to `Integer.MAX_VALUE` (F).
+- `views` increases from `Long.MIN_VALUE` (F) to `Long.MAX_VALUE` (E). Elements B and D both have `views = 20`, so their relative source order is preserved under a stable sort.
+- `rating`: `-0.0` (E) comes **before** `+0.0` (F), then `3.7`, `4.5`, `5.0`, and finally `NaN` (D), matching `Double.compare`.
+- `reversed()` reverses the entire evaluation order of the comparator: here NaN comes first.
+- `stream().sorted(...)` creates a new pipeline/result and **does not modify `products`**. `List.of` also returns an unmodifiable list, so `products.sort(...)` cannot be called on it.
 
-`Stream.sorted` là sort ổn định đối với **ordered stream**; `List.sort` cũng ổn định. Tuy nhiên, nguồn `unordered` không có bảo đảm giữ thứ tự tương đối của các phần tử có khóa bằng nhau. Để thứ tự của kết quả đồng hạng không phụ thuộc đầu vào, hãy thêm tie-breaker như `thenComparing(Product::sku)`.
+`Stream.sorted` is a stable sort for **ordered streams**; `List.sort` is also stable. However, an `unordered` source has no guarantee of preserving relative order for elements with equal keys. To make tied results independent of input order, add a tie-breaker such as `thenComparing(Product::sku)`.
 
-## 4. Vì sao không viết comparator bằng phép trừ?
+## 4. Why not write comparators using subtraction?
 
-Phản ví dụ:
+Counter-example:
 
 ```java
 Comparator<Item> bad = (a, b) ->
         a.count() - b.count();
 ```
 
-Khi `count` là `int`, hiệu của hai số trong miền `int` **có thể vượt miền `int`**, tạo overflow. Kết quả có thể mang dấu **ngược với quan hệ lớn/nhỏ thực tế**, khiến sắp xếp sai và vi phạm hợp đồng comparator.
+When `count` is `int`, the difference between two `int`-range numbers **can exceed `int` range**, causing overflow. The result can have the **opposite sign of the actual greater/less-than relation**, corrupting the sort and violating the comparator contract.
 
-Giả sử:
+Suppose:
 - `a.count() = Integer.MIN_VALUE`.
 - `b.count() = Integer.MAX_VALUE`.
 
-Trong số học nguyên có giới hạn của Java, `MIN_VALUE - MAX_VALUE` trả `1` do overflow. Comparator sai kết luận `a > b` dù về toán học `a < b`.
+In Java's bounded integer arithmetic, `MIN_VALUE - MAX_VALUE` returns `1` due to overflow. The comparator wrongly concludes `a > b` even though mathematically `a < b`.
 
-Đúng hơn:
+Better:
 
 ```java
 Comparator<Item> safe =
         Comparator.comparingInt(Item::count);
 
-// Nếu chỉ so sánh hai int rời:
+// If only comparing two standalone ints:
 int result = Integer.compare(aCount, bCount);
 ```
 
-Đối với `long` cũng không dùng `(int) (a.longValue() - b.longValue())` hoặc phép trừ `long` để quyết định dấu. Hãy dùng `Comparator.comparingLong`/`Long.compare`. Hai hàm này so sánh đúng cả các giá trị biên `Long.MIN_VALUE` và `Long.MAX_VALUE`.
+For `long`, likewise do not use `(int) (a.longValue() - b.longValue())` or `long` subtraction to determine sign. Use `Comparator.comparingLong`/`Long.compare`. Both handle boundary values `Long.MIN_VALUE` and `Long.MAX_VALUE` accurately.
 
-Nếu chỉ cần đảo thứ tự, `Comparator.comparingInt(Item::count).reversed()` rõ và an toàn hơn `(a, b) -> b.count() - a.count()`.
+If you just want descending order, `Comparator.comparingInt(Item::count).reversed()` is clearer and safer than `(a, b) -> b.count() - a.count()`.
 
-## 5. Phép chuyển long sang double có thể phá thứ tự cần chính xác
+## 5. Converting long to double can break exact ordering
 
-Kiểu `double` có khoảng **53 bit độ chính xác phần trị**, trong khi `long` là số nguyên có dấu 64 bit. Mọi số nguyên `long` **không nhất thiết** biểu diễn chính xác bằng `double`.
+The `double` type has roughly **53 bits of significand precision**, whereas `long` is a 64-bit signed integer. Not every `long` integer can be **represented exactly as a `double`**.
 
-Hai giá trị:
+Two values:
 
 ```text
 2^53     = 9007199254740992
 2^53 + 1 = 9007199254740993
 ```
 
-là hai số `long` khác nhau, nhưng khi chuyển thành `double`, `2^53 + 1` được làm tròn thành giá trị `2^53`. Nếu dùng `comparingDouble(x -> x.longId())`, hai khóa có thể được comparator xem là **tương đương**, dù về `long` chúng khác nhau.
+are two distinct `long` numbers, but when converted to `double`, `2^53 + 1` rounds to the value `2^53`. If you use `comparingDouble(x -> x.longId())`, two keys can be treated as **equivalent** by the comparator even though they differ as `long` values.
 
-Hậu quả:
-- Sắp xếp ID/timestamp/counter `long` có thể không đúng thứ tự chi tiết.
-- `TreeSet` với comparator sai kiểu có thể xem hai phần tử khác nhau thành “trùng” khóa.
-- `Stream.sorted` ổn định có thể giữ thứ tự đầu vào của hai phần tử bị làm tròn bằng nhau, tạo cảm giác sắp xếp không tác dụng.
-- Phép so sánh chính xác số nguyên phải giữ kiểu `long` với `comparingLong`, không dùng kiểu `double` chỉ vì nó có miền số thực lớn.
+Consequences:
+- Sorting `long` IDs/timestamps/counters may produce inaccurate fine-grained order.
+- A `TreeSet` with the wrong-typed comparator may treat two distinct elements as "duplicate" keys.
+- A stable `Stream.sorted` may retain input order for two elements rounded to the same value, making sorting appear ineffective.
+- Exact integer comparison must preserve `long` via `comparingLong`, rather than using `double` merely because of its wide floating-point range.
 
-**Widening primitive conversion `long → double` là hợp lệ nhưng có thể mất chính xác.** Widening về miền biểu diễn không đồng nghĩa bảo toàn mọi chữ số nguyên. Với tiền cần chính xác, cân nhắc `long` theo đơn vị nhỏ nhất (khi miền đủ) hoặc `BigDecimal` cùng comparator generic.
+**The widening primitive conversion `long → double` is legal but can lose precision.** Widening in representation range does not mean preserving every integer digit. For money requiring exactness, consider `long` in smallest units (when range suffices) or `BigDecimal` with a generic comparator.
 
-## 6. Trường hợp double: NaN, ±Infinity và signed zero
+## 6. Special double cases: NaN, ±Infinity, and signed zero
 
-`Comparator.comparingDouble` sử dụng thứ tự như `Double.compare`, **khác việc dùng toán tử `<`/`>` hoặc lấy hiệu**. Điều này đặc biệt quan trọng với:
+`Comparator.comparingDouble` uses the same ordering as `Double.compare`, which **differs from using `<`/`>` operators or subtraction**. This is especially important for:
 
-| Giá trị double | Vị trí theo thứ tự tăng dần |
+| double value | Position in ascending order |
 | --- | --- |
-| `Double.NEGATIVE_INFINITY` | Nhỏ nhất |
-| Số hữu hạn âm | Sau âm vô cực |
-| `-0.0` | Sau các số âm, **trước `+0.0`** |
-| `+0.0` | Trước các số dương |
-| Số hữu hạn dương | Sau `+0.0` |
-| `Double.POSITIVE_INFINITY` | Sau mọi số hữu hạn |
-| `Double.NaN` | **Lớn hơn mọi giá trị double khác, kể cả +Infinity** theo `Double.compare` |
+| `Double.NEGATIVE_INFINITY` | Smallest |
+| Negative finite numbers | After negative infinity |
+| `-0.0` | After negative numbers, **before `+0.0`** |
+| `+0.0` | Before positive numbers |
+| Positive finite numbers | After `+0.0` |
+| `Double.POSITIVE_INFINITY` | After all finite numbers |
+| `Double.NaN` | **Greater than all other double values, including +Infinity** under `Double.compare` |
 
-Theo toán tử primitive, `-0.0 == +0.0` là `true`. Nhưng `Double.compare(-0.0, +0.0) < 0`; comparator **phân biệt hai dạng zero**. Các giá trị NaN được `Double.compare` sắp xếp ở phía sau, các NaN được coi tương đương với nhau trong thứ tự so sánh này.
+Under primitive operators, `-0.0 == +0.0` is `true`. Yet `Double.compare(-0.0, +0.0) < 0`; the comparator **distinguishes the two zero forms**. `NaN` values are sorted to the end by `Double.compare`, and NaNs are considered equivalent to each other in this comparison order.
 
-### Lưu ý nghiệp vụ
+### Business considerations
 
-NaN không phải “điểm số cao nhất” theo ý nghĩa thực tế. `Double.compare` chọn một **total ordering** phù hợp cho sắp xếp, chứ không quyết định quy tắc xếp hạng điểm hay số liệu kinh doanh. Nếu dữ liệu không cho phép NaN/Infinity, nên **kiểm tra bằng `Double.isFinite` hoặc chính sách rõ ràng** trước khi xếp hạng. Nếu domain xem `-0.0` và `+0.0` là tương đương, cân nhắc chuẩn hóa khóa trước khi so sánh.
+NaN is not "the highest score" in any real-world sense. `Double.compare` defines a **total ordering** suitable for sorting, rather than deciding business ranking rules for scores or metrics. If the data should not contain NaN/Infinity, **validate with `Double.isFinite` or apply an explicit policy** before ranking. If the domain treats `-0.0` and `+0.0` as equivalent, consider normalizing the key before comparing.
 
-Đừng dùng:
+Do not use:
 
 ```java
 (a, b) -> (int) (a.score() - b.score())
 ```
 
-Hiệu nhỏ hơn 1 có thể ép về 0, vô cực hoặc NaN cũng dẫn đến hành vi không đúng. Hãy dùng `comparingDouble` hoặc `Double.compare` theo ngữ nghĩa mong muốn.
+Differences smaller than 1 can truncate to 0, and infinities or NaN also cause incorrect behavior. Use `comparingDouble` or `Double.compare` according to the intended semantics.
 
-## 7. Ví dụ đầy đủ: so sánh các giá trị double đặc biệt và phần tử null
+## 7. Complete example: comparing special double values and null elements
 
-Tạo tệp `FloatingComparatorDemo.java`:
+Create file `FloatingComparatorDemo.java`:
 
 ```java
 import java.util.Arrays;
@@ -306,11 +306,11 @@ NaN after infinity = true
 null elements last = [ONE, TWO, NULL]
 ```
 
-`Comparator.nullsLast(Comparator.comparingDouble(...))` xử lý trường hợp **đối tượng `Measure` là null**: đặt nó sau đối tượng không null và không gọi extractor trên null. Điều này **khác** trường hợp đối tượng không null nhưng trường số của nó là wrapper `Double` có giá trị null; xem mục 10.
+`Comparator.nullsLast(Comparator.comparingDouble(...))` handles the case where **the `Measure` object itself is null**: it places it after non-null objects without calling the extractor on null. This is **different** from when the object is non-null but its numeric field is a nullable `Double` wrapper; see Section 12.
 
-## 8. Nối nhiều tiêu chí bằng `thenComparingInt`, `thenComparingLong`, `thenComparingDouble`
+## 8. Chaining multiple criteria with `thenComparingInt`, `thenComparingLong`, `thenComparingDouble`
 
-Một khóa duy nhất có thể trùng nhau. Thay vì viết nhiều `if/else` trong comparator, dùng các phương thức chain:
+A single key can have ties. Instead of writing nested `if/else` logic inside a comparator, use the chaining methods:
 
 ```java
 Comparator<Player> byCriteria =
@@ -319,22 +319,22 @@ Comparator<Player> byCriteria =
                 .thenComparingDouble(Player::accuracy);
 ```
 
-Đây là thứ tự **từ điển (lexicographic)**:
-1. So `wins` bằng `int`. Nếu khác, dừng và dùng kết quả đó.
-2. Nếu `wins` bằng nhau, so `points` bằng `long`.
-3. Nếu cả hai bằng nhau, so `accuracy` bằng `double`.
-4. Nếu tất cả tiêu chí bằng nhau, comparator trả 0. Muốn thứ tự tổng quát có điểm phân biệt, nối thêm `thenComparing(Player::id)` khi ID có thể so sánh và duy nhất.
+This is **lexicographic** ordering:
+1. Compare `wins` as `int`. If different, stop and use that result.
+2. If `wins` are equal, compare `points` as `long`.
+3. If both are equal, compare `accuracy` as `double`.
+4. If all criteria are equal, the comparator returns 0. If a total order that breaks all ties is desired, append `thenComparing(Player::id)` when ID is comparable and unique.
 
-Extractor ở các tiêu chí sau **chỉ cần được gọi để phân xử hòa** ở các tiêu chí trước; không nên dựa vào số lần hoặc thứ tự callback làm side effect. Comparator được phép gọi extractor nhiều lần trong quá trình sắp xếp.
+Extractors for later criteria **only need to be evaluated to break ties** on earlier criteria; do not rely on callback counts or invocation order for side effects. A comparator is permitted to call extractors multiple times during sorting.
 
-Ví dụ chiều:
-- **Thứ tự tăng dần toàn bộ:** `comparingInt(...).thenComparingLong(...).thenComparingDouble(...)`.
-- **Thắng nhiều đứng trước, điểm nhiều đứng trước, độ chính xác cao đứng trước:** mỗi tiêu chí cần được đảo **riêng** nếu thứ tự giảm dần.
-- **Thắng nhiều đứng trước nhưng điểm ít đứng trước:** đảo `wins` rồi dùng `thenComparingLong` tăng dần cho `points`.
+Direction examples:
+- **All ascending:** `comparingInt(...).thenComparingLong(...).thenComparingDouble(...)`.
+- **More wins first, more points first, higher accuracy first:** each criterion must be reversed **individually** if descending order is wanted.
+- **More wins first, but fewer points first:** reverse `wins` and then use ascending `thenComparingLong` for `points`.
 
-## 9. Bẫy quan trọng: `reversed()` đảo đúng phần nào?
+## 9. Important trap: which part does `reversed()` actually reverse?
 
-Xét hai comparator:
+Consider two comparators:
 
 ```java
 Comparator<Player> mixed =
@@ -347,9 +347,9 @@ Comparator<Player> bothDescending =
                 .reversed();
 ```
 
-`mixed` sắp `wins` **giảm dần**, khi hòa dùng `points` **tăng dần**. `bothDescending` đảo **toàn bộ comparator đã tạo trước đó**, nên `wins` và `points` đều **giảm dần**. Việc đặt `reversed()` sau `thenComparingLong` không chỉ đảo tiêu chí cuối.
+`mixed` sorts `wins` **descending**, breaking ties with `points` **ascending**. `bothDescending` reverses the **entire comparator constructed up to that point**, so both `wins` and `points` are **descending**. Placing `reversed()` after `thenComparingLong` does not reverse only the final criterion.
 
-Nếu muốn chiều giảm dần theo từng khóa và nối tiếp, truyền comparator đã đảo vào `thenComparing(Comparator)`:
+If you want descending order per key and want to chain further, pass the reversed comparator into `thenComparing(Comparator)`:
 
 ```java
 Comparator<Player> ranking =
@@ -361,11 +361,11 @@ Comparator<Player> ranking =
                 .thenComparing(Player::id);
 ```
 
-Cách này diễn đạt rõ: nhiều trận thắng hơn đứng trước; nếu bằng nhau, nhiều điểm hơn đứng trước; tiếp tục dùng độ chính xác cao hơn; cuối cùng ID tăng dần để giải quyết đồng hạng.
+This clearly expresses: more wins first; on ties, more points first; then higher accuracy; finally ascending ID to resolve ties.
 
-## 10. Ví dụ đầy đủ: chain, thứ tự tăng/giảm và tie-breaker
+## 10. Complete example: chaining, ascending/descending order, and tie-breakers
 
-Tạo tệp `ComparatorChainDemo.java`:
+Create file `ComparatorChainDemo.java`:
 
 ```java
 import java.util.Comparator;
@@ -428,20 +428,20 @@ wins desc points asc = [A, B, D, C]
 reversed whole chain = [B, D, A, C]
 ```
 
-`ranking` xếp D trước B vì cùng `wins=10` và `points=150` nhưng `accuracy` của D là `0.95`, cao hơn `0.75` của B. C xếp cuối vì chỉ có `wins=8`. `mixed` xếp A trước vì `points=100` thấp nhất trong nhóm có 10 trận thắng; `allReversed` xếp B/D trước A vì `points=150` lớn hơn 100 trong cùng nhóm, và giữ thứ tự gặp B rồi D khi tất cả tiêu chí xếp hạng đã xét bằng nhau.
+`ranking` puts D before B because both have `wins=10` and `points=150`, but D's `accuracy` is `0.95`, higher than B's `0.75`. C is last because it has only `wins=8`. `mixed` puts A first because `points=100` is the lowest in the 10-win group; `allReversed` puts B/D before A because `points=150` is greater than 100 in the same group, and preserves the encounter order B then D when all evaluated ranking criteria tie.
 
-`reversed()` không tự bỏ tie. Khi comparator trả 0, ordered Stream sort giữ encounter order của các phần tử đó. Nếu muốn đầu ra ổn định **bất kể thứ tự nhập**, thêm tie-breaker ở cuối.
+`reversed()` does not break ties on its own. When a comparator returns 0, an ordered Stream sort preserves the encounter order of those elements. If you want deterministic output **regardless of input order**, add a tie-breaker at the end.
 
-## 11. Kiểu số nguyên cực trị: `comparingInt` và `comparingLong` không overflow vì lấy hiệu
+## 11. Extreme integer values: `comparingInt` and `comparingLong` do not overflow due to subtraction
 
-Khi sắp xếp khóa nguyên, so sánh tốt phải hoạt động đúng tại `MIN_VALUE`/`MAX_VALUE`. `Comparator.comparingInt` sử dụng cách so sánh số nguyên, không viết `a-b`; `comparingLong` tương tự cho `long`.
+When sorting integer keys, a good comparison must work properly at `MIN_VALUE`/`MAX_VALUE`. `Comparator.comparingInt` uses integer comparison rather than writing `a-b`; `comparingLong` does the same for `long`.
 
-Ta cũng cần phân biệt:
-- **Tràn phép tính trước khi extract:** nếu `keyExtractor` chứa `x -> x.a() * x.b()` trên `int` và nhân bị overflow, comparator không thể khôi phục khóa đúng. Phải tính biểu thức ở miền đủ rộng, ví dụ `comparingLong(x -> (long) x.a() * x.b())` nếu tích nằm trong `long`.
-- **Mất chính xác do ép kiểu extractor:** nếu `long` bị ép sang `int` hoặc `double` trước khi so, thứ tự có thể không còn chính xác.
-- **Comparator trả 0 cho khóa bằng nhau:** mặc định chỉ so khóa đó, không so các trường khác trừ khi có `thenComparing`.
+We also need to distinguish:
+- **Arithmetic overflow prior to extraction:** if `keyExtractor` computes `x -> x.a() * x.b()` on `int` and multiplication overflows, the comparator cannot recover the true key. Compute the expression in a sufficiently wide domain, such as `comparingLong(x -> (long) x.a() * x.b())` when the product fits in `long`.
+- **Precision loss from casting in the extractor:** if a `long` is cast to `int` or `double` before comparison, the order can become inaccurate.
+- **Comparator returns 0 for equal keys:** by default it compares only that key, not other fields unless `thenComparing` is chained.
 
-Đoạn phản ví dụ sau minh họa tràn do lấy hiệu:
+The following counter-example illustrates subtraction overflow:
 
 ```java
 Comparator<Item> bad =
@@ -451,13 +451,13 @@ Comparator<Item> good =
         Comparator.comparingInt(Item::count);
 ```
 
-Với hai Item có `count` lần lượt là `Integer.MIN_VALUE` và `Integer.MAX_VALUE`, `bad.compare(min, max)` cho dấu dương **sai**, còn `good.compare(min, max)` cho dấu âm đúng.
+For two Items whose `count` values are `Integer.MIN_VALUE` and `Integer.MAX_VALUE` respectively, `bad.compare(min, max)` yields a **wrong** positive sign, while `good.compare(min, max)` yields the correct negative sign.
 
-## 12. Null: phân biệt đối tượng null và khóa số wrapper null
+## 12. Null: distinguishing null objects from null wrapper numeric keys
 
-Ba factory primitive có extractor trả `int`, `long`, `double`, vì vậy chúng **không mang theo trạng thái null ở kiểu kết quả**. Nhưng vẫn có hai nơi phát sinh null:
+The three primitive factories take extractors returning `int`, `long`, and `double`, so they **cannot carry null state in their result type**. Still, nulls arise in two places:
 
-**Trường hợp A — phần tử toàn bộ là null.** Ví dụ danh sách `[null, product1, product2]`. Nếu dùng `Comparator.comparingInt(Product::stock)` đơn lẻ, việc truy cập `stock()` trên null sẽ ném `NullPointerException`. Nếu domain cho phép đối tượng null:
+**Case A — the entire element is null.** For example, the list `[null, product1, product2]`. With `Comparator.comparingInt(Product::stock)` alone, calling `stock()` on null throws `NullPointerException`. If the domain allows null objects:
 
 ```java
 Comparator<Product> byStockNullLast =
@@ -465,17 +465,17 @@ Comparator<Product> byStockNullLast =
                 Comparator.comparingInt(Product::stock));
 ```
 
-`nullsLast` đặt **đối tượng null** sau đối tượng không null; `nullsFirst` là chiều ngược lại. Nếu không cho phép null, tốt hơn là validate dữ liệu thay vì “xếp chỗ” cho các phần tử sai.
+`nullsLast` places **null objects** after non-null objects; `nullsFirst` does the opposite. If null is not allowed, validating the data is better than "making room" for invalid elements.
 
-**Trường hợp B — đối tượng tồn tại nhưng trường số là `Integer`/`Long`/`Double` nullable.** Ví dụ `Item.nullableCount()` trả `Integer` và có thể null:
+**Case B — the object exists, but its numeric field is a nullable `Integer`/`Long`/`Double`.** For example, `Item.nullableCount()` returns `Integer` and can be null:
 
 ```java
 Comparator<Item> unsafe =
         Comparator.comparingInt(item -> item.nullableCount());
-// Tự unbox Integer null thành int -> NullPointerException.
+// Auto-unboxing null Integer to int -> NullPointerException.
 ```
 
-`Comparator.nullsLast(unsafe)` **không giải quyết trường hợp B**, vì phần tử Item không null, chỉ khóa bên trong null. Để quyết định vị trí của khóa nullable, dùng generic `Comparator.comparing`:
+`Comparator.nullsLast(unsafe)` **does not solve Case B**, because the Item element is non-null and only the inner key is null. To define the position of nullable keys, use generic `Comparator.comparing`:
 
 ```java
 Comparator<Item> byNullableCount =
@@ -484,11 +484,11 @@ Comparator<Item> byNullableCount =
                 Comparator.nullsFirst(Integer::compare));
 ```
 
-Hoặc `Comparator.nullsLast(Comparator.naturalOrder())` để đặt khóa null ở cuối. Lúc này comparator so sánh giá trị wrapper có thể null theo policy rõ ràng. Nếu null có nghĩa dữ liệu không hợp lệ, có thể validate và báo lỗi sớm thay vì sắp xếp nó.
+Or `Comparator.nullsLast(Comparator.naturalOrder())` to put null keys at the end. Now the comparator compares nullable wrapper values under an explicit policy. If null signifies invalid data, validate and fail early instead of sorting it.
 
-## 13. Ví dụ đầy đủ: overflow và hai loại null
+## 13. Complete example: overflow and the two kinds of null
 
-Tạo tệp `ComparatorPitfallDemo.java`:
+Create file `ComparatorPitfallDemo.java`:
 
 ```java
 import java.util.Comparator;
@@ -554,11 +554,11 @@ nullable first = [MIN, MAX]
 null unboxing = NullPointerException
 ```
 
-`Integer.signum` ở đây được dùng để **in dấu của kết quả** cho dễ đọc, không phải để thay Comparator. `bad` đã cho dấu sai. `comparingInt`/`comparingLong` đúng tại các giá trị biên. `nullable first` xếp Item có `nullableCount=null` trước nhờ `Comparator.nullsFirst` dùng trên **khóa**, còn `comparingInt` sẽ ném NPE khi Java tự unbox null wrapper.
+`Integer.signum` is used here to **print the sign of the result** clearly, not to replace Comparator. `bad` produced the wrong sign. `comparingInt`/`comparingLong` behave properly at the boundary values. `nullable first` places the Item with `nullableCount=null` first thanks to `Comparator.nullsFirst` applied to the **key**, whereas `comparingInt` throws NPE when Java auto-unboxes the null wrapper.
 
-## 14. Comparator cho TreeSet/TreeMap: vì sao tie-breaker có thể là yêu cầu dữ liệu?
+## 14. Comparator for TreeSet/TreeMap: why a tie-breaker can be a data requirement
 
-Comparator không chỉ dùng để in danh sách đã sắp xếp. `TreeSet` và `TreeMap` dựa vào quan hệ `compare(a,b) == 0` để quyết định **hai khóa/phần tử tương đương theo thứ tự**, kể cả khi `equals` của đối tượng nói chúng khác nhau. Vì vậy, nếu chỉ so `age`, hai `Person` khác tên cùng tuổi có thể bị xem là một phần tử trong `TreeSet`.
+Comparators are not only for printing sorted lists. `TreeSet` and `TreeMap` rely on `compare(a,b) == 0` to decide whether **two keys/elements are equivalent under the ordering**, even when the objects' `equals` says they differ. Thus, comparing only `age` causes two `Person` objects with different names and the same age to be treated as a single element in a `TreeSet`.
 
 ```java
 record Person(String name, int age) {}
@@ -567,10 +567,10 @@ Set<Person> byAge = new TreeSet<>(
         Comparator.comparingInt(Person::age));
 byAge.add(new Person("An", 30));
 byAge.add(new Person("Binh", 30));
-// byAge.size() == 1, không phải 2.
+// byAge.size() == 1, not 2.
 ```
 
-Ví dụ minh họa trong phương thức đã import `Set`/`TreeSet`/`Comparator`. Nếu domain muốn phân biệt hai người, thêm tie-breaker mang tính định danh:
+This illustrative snippet inside a method requires importing `Set`/`TreeSet`/`Comparator`. If the domain needs to distinguish the two people, add an identifying tie-breaker:
 
 ```java
 Set<Person> byAgeThenName = new TreeSet<>(
@@ -578,17 +578,17 @@ Set<Person> byAgeThenName = new TreeSet<>(
                   .thenComparing(Person::name));
 ```
 
-Điều này không có nghĩa phải luôn thêm `id`; comparator phải phản ánh **ngữ nghĩa equality của bộ sưu tập có thứ tự**. Nếu hai người có thể trùng tuổi và tên, cần khóa định danh khác. Với `List.sort`, comparator trả 0 thường chỉ nghĩa là hai phần tử có cùng vị trí xếp hạng theo khóa, **không làm List tự mất phần tử**.
+This does not mean you must always add `id`; the comparator must reflect the **equality semantics of the ordered collection**. If two people can share both age and name, another identifying key is needed. With `List.sort`, a comparator returning 0 usually only means two elements share the same rank position by that key, and **does not cause the List to drop elements**.
 
-Các collection có thứ tự theo comparator có thể hoạt động khác với quy tắc `equals` nếu comparator không nhất quán với equals. Hãy cân nhắc hợp đồng của `SortedSet`/`SortedMap` khi dùng các factory Comparator làm tiêu chí khóa.
+Collections ordered by a comparator can behave differently from `equals` rules if the comparator is inconsistent with equals. Consider the `SortedSet`/`SortedMap` contract when using Comparator factories as key criteria.
 
-### Khóa mutable cũng là rủi ro
+### Mutable keys are also risky
 
-Không nên thay đổi `age`/`views` hay trường dùng cho comparator **sau khi đã thêm đối tượng vào `TreeSet`/`TreeMap`**, vì vị trí sắp xếp đã được xác lập theo giá trị cũ và thao tác tìm kiếm có thể sai. Ưu tiên khóa bất biến, hoặc xóa rồi thêm lại với khóa mới theo cơ chế phù hợp.
+Do not change `age`/`views` or any comparator-used field **after adding an object to a `TreeSet`/`TreeMap`**, because its sorted position was established using the old value and lookups may fail. Prefer immutable keys, or remove and re-insert with the new key through an appropriate mechanism.
 
-## 15. Ví dụ đầy đủ: long chính xác, double làm tròn và TreeSet
+## 15. Complete example: exact long, rounded double, and TreeSet
 
-Tạo tệp `ComparatorMoreCases.java`:
+Create file `ComparatorMoreCases.java`:
 
 ```java
 import java.util.Comparator;
@@ -677,13 +677,13 @@ age only set size = 1
 age plus name set size = 2
 ```
 
-**Tại sao `double rounded order` vẫn in BIG trước SMALL?** Dữ liệu đầu vào có BIG trước SMALL. Khi `long` được chuyển thành `double`, hai giá trị khác nhau đều tròn về `2^53`, nên comparator thấy **hai khóa bằng nhau**; `Stream.sorted` giữ thứ tự nguồn vì Stream ordered. Đó **không** phải thứ tự số nguyên đúng. `thenComparing(Point::id)` có thể tạo thứ tự ổn định theo ID, nhưng **không sửa được sự mất chính xác của khóa long đầu tiên**. Nếu ý định là sắp tăng theo `n`, hãy dùng `comparingLong(Point::n)`.
+**Why does `double rounded order` still print BIG before SMALL?** The input has BIG before SMALL. When `long` is converted to `double`, the two distinct values both round to `2^53`, so the comparator sees **two equal keys**; `Stream.sorted` preserves the source order because the Stream is ordered. That is **not** the correct integer order. `thenComparing(Point::id)` can establish a deterministic order by ID, yet it **cannot fix the precision loss of the first long key**. If the intent is to sort ascending by `n`, use `comparingLong(Point::n)`.
 
-`all ascending` minh họa trực tiếp các phương thức `thenComparingLong` và `thenComparingDouble`. Ví dụ TreeSet cho thấy comparator chỉ theo tuổi xem hai Person bằng tuổi là tương đương, còn thêm tên phân biệt được hai phần tử.
+`all ascending` directly demonstrates `thenComparingLong` and `thenComparingDouble`. The TreeSet example shows that an age-only comparator treats two Persons of the same age as equivalent, while adding name distinguishes the two elements.
 
-## 16. Sắp xếp List, Stream và các collection có thứ tự
+## 16. Sorting Lists, Streams, and ordered collections
 
-### `List.sort`: sửa danh sách có thể sửa
+### `List.sort`: mutating a modifiable list
 
 ```java
 List<Product> copy = new ArrayList<>(products);
@@ -692,9 +692,9 @@ copy.sort(Comparator.comparingInt(Product::stock)
         .thenComparing(Product::sku));
 ```
 
-Đoạn minh họa giả định `Product` và `products` từ mục 3, đã import `ArrayList`/`List`/`Comparator`. `List.sort` sắp ngay trên `copy`, không trả một List mới. `List.of(...)` là unmodifiable nên phải tạo bản sao trước khi sort.
+This illustrative snippet assumes `Product` and `products` from Section 3 with `ArrayList`/`List`/`Comparator` imported. `List.sort` sorts `copy` in place without returning a new List. `List.of(...)` is unmodifiable, so a copy must be created before sorting.
 
-### `Stream.sorted`: trả Stream đã được sắp xếp
+### `Stream.sorted`: returning a sorted Stream
 
 ```java
 List<Product> sorted = products.stream()
@@ -703,9 +703,9 @@ List<Product> sorted = products.stream()
         .toList();
 ```
 
-`Stream.sorted` là intermediate operation, chỉ chạy khi có terminal như `toList`. Danh sách nguồn `products` không bị thay đổi. `Stream.toList` có từ Java 16; nếu dùng Java 8, có thể thay bằng `collect(Collectors.toList())` (với hợp đồng loại danh sách khác).
+`Stream.sorted` is an intermediate operation that executes only when a terminal operation like `toList` runs. The source list `products` is untouched. `Stream.toList` was added in Java 16; on Java 8, replace it with `collect(Collectors.toList())` (with a different list mutability contract).
 
-### `TreeSet`/`TreeMap`: comparator quyết định logic khóa
+### `TreeSet`/`TreeMap`: comparator governs key logic
 
 ```java
 Set<Person> people = new TreeSet<>(
@@ -713,90 +713,90 @@ Set<Person> people = new TreeSet<>(
                 .thenComparing(Person::name));
 ```
 
-Comparator còn quyết định việc một phần tử được xem là trùng trong SortedSet. `TreeMap` tương tự ở **khóa**. Nếu comparator quá ít tiêu chí, nhiều đối tượng khác nhau có thể được đối xử như một khóa.
+The comparator also determines whether an element is considered a duplicate in a SortedSet. `TreeMap` behaves similarly for **keys**. If the comparator has too few criteria, multiple distinct objects may be treated as a single key.
 
-### Sắp xếp ổn định và dữ liệu song song
+### Stable sorting and parallel data
 
-`Stream.sorted` ổn định cho ordered streams; không có cam kết ổn định với unordered streams. Một parallel ordered stream vẫn có thể tạo kết quả đúng thứ tự so sánh, nhưng hiệu quả của sort song song phụ thuộc dữ liệu và runtime. Đừng tạo side effect trong extractor để “ghi nhận thứ tự so sánh”: sorter được quyền gọi comparator theo lịch khác nhau, nhiều lần trên mỗi phần tử.
+`Stream.sorted` is stable for ordered streams; stability is not guaranteed for unordered streams. A parallel ordered stream can still produce results conforming to the comparison order, though the efficiency of parallel sorting depends on data and runtime. Do not introduce side effects into an extractor to "record comparison order": the sorter is permitted to invoke the comparator in any schedule, multiple times per element.
 
-## 17. Nguyên tắc viết extractor và comparator đúng
+## 17. Principles for writing correct extractors and comparators
 
-1. **Pure/stateless:** extractor nên chỉ đọc khóa cần so, không thay dữ liệu hay ghi log/đếm làm nhiệm vụ nghiệp vụ. Sort có thể gọi comparator nhiều lần và không cố định thứ tự gọi.
-2. **Consistent:** với cùng object không đổi, extractor trả cùng khóa. Trường dùng để so nên ổn định trong suốt thời gian sort hoặc tồn tại trong cấu trúc cây.
-3. **Không làm tính toán tràn số trước khi so:** `comparingInt(x -> x.amount() * x.quantity())` vẫn có thể sai nếu tích overflow; `comparingLong(x -> (long) x.amount() * x.quantity())` tránh overflow `int` khi tích còn nằm trong `long`.
-4. **Không ép kiểu nguy hiểm:** đổi `long` sang `double` có thể mất chính xác; đổi `long` sang `int` cắt miền giá trị.
-5. **Xử lý null rõ:** `nullsFirst/nullsLast` bên ngoài chỉ xử lý **phần tử null**; nullable field cần comparator cho **khóa nullable**, không gọi primitive extractor rồi chờ nó tự xử lý.
-6. **Chọn chiều theo từng tiêu chí:** `reversed` ở cuối đảo cả chain; nếu chỉ đảo khóa đầu, gọi `reversed` trước `thenComparing`; để đảo khóa sau, truyền comparator con đã đảo.
-7. **Thêm tie-breaker khi cần:** khóa numeric trùng nhau có thể phù hợp cho ranking; nhưng SortedSet/SortedMap hoặc kết quả ổn định giữa các nguồn có thể đòi khóa phân biệt như `id`.
-8. **Tránh so số tiền bằng double khi cần chính xác:** so `long` đơn vị nhỏ nhất hoặc dùng `Comparator.comparing(Invoice::amount)` nếu `amount` là `BigDecimal`.
-9. **Không đặt truy vấn database trong extractor:** comparator có thể gọi extractor lặp lại; nên nạp/chuẩn hóa khóa trước, không đưa I/O hay việc nặng vào mỗi lần so.
-10. **Kiểm thử dữ liệu biên:** MIN/MAX, số âm, 0, duplicate keys, missing/null fields, NaN, ±Infinity, -0.0, long quanh `2^53`.
+1. **Pure/stateless:** an extractor should only read the key being compared, without mutating data or logging/counting for business purposes. Sorting may invoke the comparator multiple times in an unspecified order.
+2. **Consistent:** for an unchanged object, the extractor returns the same key. Fields used for comparison should remain stable while sorting or residing in a tree structure.
+3. **Avoid overflowing calculations before comparison:** `comparingInt(x -> x.amount() * x.quantity())` can still fail if the product overflows; `comparingLong(x -> (long) x.amount() * x.quantity())` avoids `int` overflow when the product fits in `long`.
+4. **Avoid dangerous casts:** converting `long` to `double` can lose precision; casting `long` to `int` truncates the range.
+5. **Handle null explicitly:** outer `nullsFirst/nullsLast` only handles **null elements**; nullable fields need a comparator for **nullable keys**, rather than calling a primitive extractor and expecting it to handle null.
+6. **Choose direction per criterion:** `reversed` at the end reverses the whole chain; to reverse only the first key, call `reversed` before `thenComparing`; to reverse a later key, pass a reversed sub-comparator.
+7. **Add tie-breakers when needed:** duplicate numeric keys may be fine for rankings, whereas SortedSet/SortedMap or source-independent deterministic results may require a distinguishing key like `id`.
+8. **Avoid comparing monetary amounts as double when exactness is required:** compare `long` minor units or use `Comparator.comparing(Invoice::amount)` when `amount` is `BigDecimal`.
+9. **Never run database queries inside an extractor:** a comparator can invoke the extractor repeatedly; load/normalize keys beforehand instead of putting I/O or heavy work inside every comparison.
+10. **Test boundary data:** MIN/MAX, negative numbers, 0, duplicate keys, missing/null fields, NaN, ±Infinity, -0.0, and longs near `2^53`.
 
-## 18. Các lỗi phổ biến
+## 18. Common mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `(a,b) -> a.age() - b.age()` | Overflow làm sai dấu | `comparingInt` hoặc `Integer.compare` |
-| `(a,b) -> (int)(a.id()-b.id())` với khóa long | Mất phần high bits/overflow | `comparingLong` hoặc `Long.compare` |
-| `comparingDouble(x -> x.longId())` | Hai ID lớn có thể bị làm tròn thành cùng khóa | `comparingLong` |
-| `(int)(a.score()-b.score())` | Hai score khác nhau có thể bị xem bằng nhau, NaN/∞ không đúng | `comparingDouble`/`Double.compare` |
-| `comparingInt(x -> x.nullableAge())` | Unboxing nullable Integer gây NPE | `comparing` generic + null policy |
-| `nullsLast(comparingInt(...))` khi khóa nullable | Chỉ xử lý object null, không xử lý field null | `comparing(extractor, nullsLast(...))` |
-| `thenComparing(...).reversed()` khi chỉ muốn đảo khóa phụ | Đảo cả comparator đã nối | Đảo comparator con trước khi nối |
-| Comparator chỉ so tuổi trong `TreeSet` | Hai người cùng tuổi bị coi trùng | Thêm khóa định danh khi cần |
-| Extractor thay đổi state khi sort | Kết quả không nhất quán, khó debug | Extractor thuần, dữ liệu ổn định |
-| `List.of(...).sort(...)` | `UnsupportedOperationException` | Copy sang mutable List hoặc dùng Stream.sorted |
-| Dùng `NaN` như “điểm cao nhất” mặc định | Xếp hạng sai nghiệp vụ | Validate/chuẩn hóa/sắp theo policy domain |
-| Mong `sorted` gọi extractor đúng một lần mỗi item | Side effect hoặc I/O bị gọi nhiều lần | Cache khóa khi cần, tránh side effect |
+| `(a,b) -> a.age() - b.age()` | Overflow produces wrong sign | `comparingInt` or `Integer.compare` |
+| `(a,b) -> (int)(a.id()-b.id())` on long keys | High-bit loss/overflow | `comparingLong` or `Long.compare` |
+| `comparingDouble(x -> x.longId())` | Two large IDs may round to the same key | `comparingLong` |
+| `(int)(a.score()-b.score())` | Distinct scores treated as equal, NaN/∞ mishandled | `comparingDouble`/`Double.compare` |
+| `comparingInt(x -> x.nullableAge())` | Unboxing nullable Integer throws NPE | Generic `comparing` + null policy |
+| `nullsLast(comparingInt(...))` for nullable key | Handles only null objects, not null fields | `comparing(extractor, nullsLast(...))` |
+| `thenComparing(...).reversed()` when intending to reverse only the secondary key | Reverses the whole chained comparator | Reverse the sub-comparator before chaining |
+| Age-only comparator in `TreeSet` | Two people of the same age are treated as duplicates | Add an identifying key when needed |
+| Extractor mutates state during sort | Inconsistent results, hard to debug | Pure extractor, stable data |
+| `List.of(...).sort(...)` | `UnsupportedOperationException` | Copy to a mutable List or use `Stream.sorted` |
+| Treating `NaN` as default "top score" | Incorrect business ranking | Validate/normalize/sort per domain policy |
+| Assuming `sorted` calls the extractor once per item | Side effects or I/O invoked repeatedly | Cache keys if needed, avoid side effects |
 
-Không có một comparator “đúng” cho mọi hệ thống; nó phải nhất quán với **kiểu dữ liệu và ý nghĩa nghiệp vụ của thứ tự**.
+There is no single "correct" comparator for every system; it must align with the **data types and the business semantics of the ordering**.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-check exercises
 
-**Câu 1.** `age()` trả `int`, nên dùng factory nào?  
-**Đáp án:** `Comparator.comparingInt(Person::age)`. Nó đọc khóa int và so sánh theo thứ tự nguyên đúng.
+**Q1.** `age()` returns `int`; which factory should be used?  
+**Answer:** `Comparator.comparingInt(Person::age)`. It reads the int key and compares using proper integer ordering.
 
-**Câu 2.** `eventId()` trả `long` và có thể vượt `2^53`. Dùng `comparingDouble` được không?  
-**Đáp án:** Không nếu cần thứ tự nguyên chính xác. `long → double` có thể làm tròn; dùng `comparingLong(Event::eventId)`.
+**Q2.** `eventId()` returns `long` and can exceed `2^53`. Can `comparingDouble` be used?  
+**Answer:** No, if exact integer ordering is required. `long → double` can round; use `comparingLong(Event::eventId)`.
 
-**Câu 3.** `rating()` trả `double`. `NaN` đứng ở đâu khi dùng `comparingDouble` tăng dần?  
-**Đáp án:** Sau mọi giá trị double khác, kể cả `+Infinity`, theo `Double.compare`. Nên có chính sách xử lý NaN nếu domain không coi nó là điểm hợp lệ.
+**Q3.** `rating()` returns `double`. Where does `NaN` appear under ascending `comparingDouble`?  
+**Answer:** After all other double values, including `+Infinity`, per `Double.compare`. Have a NaN handling policy if the domain does not treat it as a valid score.
 
-**Câu 4.** `-0.0` và `+0.0` có đồng hạng trong `comparingDouble` không?  
-**Đáp án:** Không; `Double.compare(-0.0, +0.0) < 0` dù toán tử `-0.0 == +0.0` trả true.
+**Q4.** Are `-0.0` and `+0.0` tied under `comparingDouble`?  
+**Answer:** No; `Double.compare(-0.0, +0.0) < 0` even though `-0.0 == +0.0` evaluates to true.
 
-**Câu 5.** Muốn `wins` giảm dần nhưng `points` tăng dần thì viết thế nào?  
-**Đáp án:** `Comparator.comparingInt(Player::wins).reversed().thenComparingLong(Player::points)`.
+**Q5.** How do you write `wins` descending but `points` ascending?  
+**Answer:** `Comparator.comparingInt(Player::wins).reversed().thenComparingLong(Player::points)`.
 
-**Câu 6.** Nếu gọi `comparingInt(...).thenComparingLong(...).reversed()` thì điều gì bị đảo?  
-**Đáp án:** Cả chuỗi so sánh đã nối, không chỉ khóa `long`.
+**Q6.** If you call `comparingInt(...).thenComparingLong(...).reversed()`, what gets reversed?  
+**Answer:** The entire chained comparison, not just the `long` key.
 
-**Câu 7.** `Integer age` có thể null; dùng `comparingInt(Person::age)` được không?  
-**Đáp án:** Có thể biên dịch nhờ unboxing nhưng sẽ ném NPE khi so một phần tử có age null. Dùng `Comparator.comparing(Person::age, Comparator.nullsLast(Integer::compare))` hoặc validate dữ liệu.
+**Q7.** `Integer age` can be null; can you use `comparingInt(Person::age)`?  
+**Answer:** It may compile via unboxing, but it will throw NPE when comparing an element with a null age. Use `Comparator.comparing(Person::age, Comparator.nullsLast(Integer::compare))` or validate the data.
 
-**Câu 8.** Vì sao `TreeSet<>(comparingInt(Person::age))` có thể giữ một người dù thêm hai người khác nhau cùng tuổi?  
-**Đáp án:** Vì TreeSet coi `compare(a,b)==0` là tương đương theo thứ tự. Thêm tie-breaker định danh để phân biệt nếu cần.
+**Q8.** Why might `TreeSet<>(comparingInt(Person::age))` retain only one person even after adding two different people of the same age?  
+**Answer:** Because TreeSet treats `compare(a,b)==0` as equivalent in ordering. Add an identifying tie-breaker to distinguish them if needed.
 
-**Câu 9.** `stream.sorted(comparator)` có sửa List gốc không?  
-**Đáp án:** Không. Đây là pipeline tạo kết quả sắp xếp; `List.sort(comparator)` mới sắp trên danh sách được gọi, nếu danh sách sửa được.
+**Q9.** Does `stream.sorted(comparator)` modify the original List?  
+**Answer:** No. It is a pipeline that yields a sorted result; `List.sort(comparator)` sorts the target list in place, if the list is modifiable.
 
-**Câu 10.** Comparator có nên gọi HTTP hoặc thay dữ liệu mỗi lần extract khóa?  
-**Đáp án:** Không nên. Sort có thể gọi extractor nhiều lần theo lịch không dự đoán trước; nên dùng khóa ổn định, thuần và không gây side effect.
+**Q10.** Should a comparator make HTTP calls or mutate data each time a key is extracted?  
+**Answer:** No. Sorting may invoke the extractor many times in an unpredictable schedule; use stable, pure, side-effect-free keys.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-- **`comparingInt` / `comparingLong` / `comparingDouble`** tạo comparator theo khóa primitive `int` / `long` / `double`, mặc định tăng dần.
-- Chúng **tránh lỗi comparator dùng phép trừ** khi so số nguyên cực trị; nhưng phép tính **bên trong extractor** vẫn phải đúng miền giá trị.
-- `comparingLong` giữ thứ tự nguyên chính xác. `comparingDouble` có semantics của `Double.compare`, bao gồm NaN, vô cực, signed zero.
-- `thenComparingInt`, `thenComparingLong`, `thenComparingDouble` nối các tiêu chí để phân xử hòa. **Vị trí `reversed()` quyết định phần nào của chain bị đảo**.
-- `nullsFirst/nullsLast` phải được đặt đúng lớp: bọc comparator cho **object null**; dùng comparator generic cho **key wrapper null**.
-- Comparator trả 0 có ý nghĩa đặc biệt trong `TreeSet`/`TreeMap`: có thể coi hai đối tượng khác nhau là cùng một key.
-- Chọn API theo **kiểu số, ngữ nghĩa thứ tự, dữ liệu biên và hợp đồng của collection**, không chọn chỉ vì mã ngắn.
+- **`comparingInt` / `comparingLong` / `comparingDouble`** create comparators for primitive `int` / `long` / `double` keys, ascending by default.
+- They **avoid subtraction-based comparator bugs** on extreme integers; however, calculations **inside the extractor** must still stay within valid numeric bounds.
+- `comparingLong` preserves exact integer ordering. `comparingDouble` follows `Double.compare` semantics, including NaN, infinities, and signed zero.
+- `thenComparingInt`, `thenComparingLong`, and `thenComparingDouble` chain criteria to break ties. **The placement of `reversed()` determines which part of the chain is reversed**.
+- `nullsFirst/nullsLast` must be placed at the proper layer: wrap the comparator for **null objects**; use a generic comparator for **null wrapper keys**.
+- A comparator returning 0 has special significance in `TreeSet`/`TreeMap`: two distinct objects may be treated as the same key.
+- Choose APIs based on **numeric types, ordering semantics, boundary data, and collection contracts**, not merely for shorter code.
 
-### Tài liệu Java API chính thức còn áp dụng
+### Current official Java API references
 
 - [`Comparator` — `comparingInt`, `comparingLong`, `comparingDouble`, `thenComparingInt/Long/Double`, `reversed`, `nullsFirst/Last`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Comparator.html)
-- [`ToIntFunction`, `ToLongFunction` và `ToDoubleFunction`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html) — primitive key extractor interfaces.
-- [`Double` — `compare`, NaN và signed zero](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html)
-- [`Stream` — `sorted(Comparator)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html) và [`List` — `sort(Comparator)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html)
-- [`TreeSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html) và [`TreeMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html) — ngữ nghĩa tương đương khóa theo comparator.
+- [`ToIntFunction`, `ToLongFunction`, and `ToDoubleFunction`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html) — primitive key extractor interfaces.
+- [`Double` — `compare`, NaN, and signed zero](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Double.html)
+- [`Stream` — `sorted(Comparator)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/stream/Stream.html) and [`List` — `sort(Comparator)`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/List.html)
+- [`TreeSet`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeSet.html) and [`TreeMap`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/TreeMap.html) — comparator-based key equivalence semantics.

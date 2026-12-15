@@ -1,28 +1,28 @@
-# External snippet với class: tham chiếu tệp nguồn Java theo tên lớp
+# External Snippets with class: Referencing Java Source Files by Class Name
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-JEP 413 đưa thẻ `{@snippet ...}` vào Javadoc từ **JDK 18**. Tính năng này tiếp tục được hỗ trợ trên JDK hiện đại, giúp tài liệu API trình bày ví dụ mã có thể tái sử dụng, chọn vùng và kiểm chứng riêng. Với external snippet, nội dung được đặt trong tệp nguồn Java bên ngoài comment tài liệu. Thuộc tính `class` cho phép tham chiếu tệp đó bằng tên lớp.
+JEP 413 added the `{@snippet ...}` tag to Javadoc starting in **JDK 18**. This feature continues to be supported on modern JDKs, helping API documentation present code examples that can be reused, region-selected, and verified separately. With external snippets, content resides in a Java source file outside the documentation comment. The `class` attribute lets you reference that file by class name.
 
-Bài học tập trung vào cách dùng `class` để Standard Doclet tìm đúng tệp Java, cách tổ chức thư mục, cách chọn vùng `region` và cách kiểm tra ví dụ. Sau bài này, bạn có thể:
+This lesson focuses on how to use `class` so the Standard Doclet locates the right Java file, how to organize directories, how to select `region`s, and how to test examples. After this lesson, you will be able to:
 
-- Giải thích `class` trỏ đến nguồn Java bên ngoài như thế nào.
-- Viết thẻ `{@snippet class=HelloWorld}` và xác định tệp tương ứng.
-- Tổ chức nguồn trong `snippet-files` cùng package với lớp có comment Javadoc.
-- Dùng `--snippet-path` khi lưu nguồn snippet ở cây thư mục riêng.
-- Kết hợp `class` với `region` và markup comment.
-- Phân biệt tham chiếu theo tên lớp với tham chiếu theo đường dẫn bằng `file`.
-- Biên dịch/chạy ví dụ độc lập và kiểm tra HTML do Javadoc tạo ra.
+- Explain how `class` points to an external Java source.
+- Write `{@snippet class=HelloWorld}` and identify the corresponding file.
+- Organize sources in `snippet-files` in the same package as the class holding the Javadoc comment.
+- Use `--snippet-path` when storing snippet sources in a separate directory tree.
+- Combine `class` with `region` and markup comments.
+- Distinguish referencing by class name from referencing by path with `file`.
+- Compile/run examples independently and inspect Javadoc-generated HTML.
 
-Bài này thuộc chương **Javadoc snippet** của module `JAVA_VERSION_JAVA18`. Module tập trung vào các thay đổi từ Java 18 vẫn hữu ích trên JDK hiện đại; `{@snippet}` là tính năng tài liệu API được giới thiệu ở JDK 18, không phải API runtime dùng trong ứng dụng.
+This lesson belongs to the **Javadoc snippet** chapter of module `JAVA_VERSION_JAVA18`. The module covers Java 18 changes that remain valuable on modern JDKs; `{@snippet}` is an API documentation feature introduced in JDK 18, not a runtime API used in applications.
 
-## 2. class tham chiếu đến tệp nguồn Java
+## 2. class References a Java Source File
 
-Một external snippet có thể tham chiếu đến nguồn bằng tên lớp:
+An external snippet can reference its source by class name:
 
 ~~~java
 /**
- * Chương trình minh họa:
+ * Illustrative program:
  *
  * {@snippet class=HelloWorld}
  */
@@ -30,16 +30,16 @@ public class Main {
 }
 ~~~
 
-Standard Doclet dùng giá trị `class` để tìm tệp Java có tên tương ứng. Với ví dụ trên, tệp nguồn là `HelloWorld.java` trong vị trí snippet được cấu hình.
+The Standard Doclet uses the `class` value to locate the Java file with the matching name. In the example above, the source file is `HelloWorld.java` inside the configured snippet location.
 
-Đây là cơ chế **tìm tệp nguồn để trích nội dung**, không phải tra cứu một lớp đã biên dịch trong classpath. Javadoc không nạp lớp, không dùng reflection và không chạy phương thức `main` khi xử lý `class=HelloWorld`. Tệp `.java` có thể được biên dịch riêng nếu muốn kiểm tra ví dụ.
+This is a mechanism for **finding a source file to extract text**, not looking up a compiled class on the classpath. Javadoc does not load the class, use reflection, or execute `main` when processing `class=HelloWorld`. The `.java` file can be compiled separately if you want to verify the example.
 
-Ví dụ nội dung tệp:
+Example file contents:
 
 ~~~java
 public class HelloWorld {
     /**
-     * Chương trình Hello World.
+     * Hello World program.
      */
     public static void main(String... args) {
         System.out.println("Hello, World!");
@@ -47,33 +47,33 @@ public class HelloWorld {
 }
 ~~~
 
-Thẻ external snippet không cần dấu hai chấm, dòng mới và phần thân inline. Standard Doclet đọc tệp nguồn, xử lý markup nếu có và trình bày nội dung trong HTML.
+An external snippet tag needs no colon, newline, or inline body. The Standard Doclet reads the source file, processes any markup, and renders the content in HTML.
 
-### Quy tắc đặt tên cơ bản
+### Basic Naming Rules
 
-Trong cách dùng thông dụng được tài liệu Javadoc minh họa:
+In standard usage illustrated by Javadoc documentation:
 
-- `class` nhận tên lớp Java, ví dụ `HelloWorld`.
-- Tệp nguồn tương ứng có tên `HelloWorld.java`.
-- Không ghi phần mở rộng `.java` trong giá trị `class`.
-- Không đặt đường dẫn thư mục vào `class`; vị trí tệp được xác định qua cấu trúc thư mục snippet.
-- Tên lớp nên là tên lớp cấp cao nhất rõ ràng, phù hợp với tên tệp.
+- `class` takes a Java class name, such as `HelloWorld`.
+- The corresponding source file is named `HelloWorld.java`.
+- Do not include the `.java` extension in the `class` value.
+- Do not put directory paths inside `class`; file location is resolved via the snippet directory structure.
+- The class name should be a clear top-level class name matching the filename.
 
-Ví dụ:
+Examples:
 
-| Thuộc tính | Tệp nguồn tương ứng |
+| Attribute | Corresponding Source File |
 | --- | --- |
 | `class=HelloWorld` | `HelloWorld.java` |
 | `class=ExternalSnippets` | `ExternalSnippets.java` |
 | `class=OrderExamples` | `OrderExamples.java` |
 
-Dùng tên lớp đơn giản như trong hướng dẫn Standard Doclet. Nếu cần chỉ định trực tiếp đường dẫn hoặc tệp không phải Java, dùng `file`.
+Use simple class names as shown in the Standard Doclet guide. If you need to specify a path directly or reference a non-Java file, use `file`.
 
-## 3. Đặt tệp trong snippet-files cùng package
+## 3. Placing Files in package-local snippet-files
 
-Cách mặc định là tạo thư mục `snippet-files` bên trong thư mục package chứa tệp nguồn có comment `{@snippet}`.
+The default convention creates a `snippet-files` directory inside the package directory containing the source file with the `{@snippet}` comment.
 
-Ví dụ, lớp tài liệu là `p.Main`:
+For example, the documented class is `p.Main`:
 
 ~~~text
 src/
@@ -83,13 +83,13 @@ src/
         └── HelloWorld.java
 ~~~
 
-Trong `src/p/Main.java`:
+In `src/p/Main.java`:
 
 ~~~java
 package p;
 
 /**
- * Ví dụ chương trình:
+ * Example program:
  *
  * {@snippet class=HelloWorld}
  */
@@ -97,7 +97,7 @@ public class Main {
 }
 ~~~
 
-Trong `src/p/snippet-files/HelloWorld.java`:
+In `src/p/snippet-files/HelloWorld.java`:
 
 ~~~java
 public class HelloWorld {
@@ -107,18 +107,18 @@ public class HelloWorld {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `Main.java` là source file có comment Javadoc.
-- `snippet-files` là thư mục dành cho các tệp snippet của package `p`.
-- `HelloWorld.java` là tệp Java mà `class=HelloWorld` tham chiếu.
-- Tên thư mục `snippet-files` là quy ước của Standard Doclet, không phải tên package Java.
+- `Main.java` is the source file holding the Javadoc comment.
+- `snippet-files` is the directory dedicated to snippet files for package `p`.
+- `HelloWorld.java` is the Java file referenced by `class=HelloWorld`.
+- The directory name `snippet-files` is a Standard Doclet convention, not a Java package name.
 
-Standard Doclet tự tìm nguồn theo cấu trúc này. Với cách tổ chức mặc định, không cần thêm tùy chọn tìm kiếm riêng cho snippet.
+The Standard Doclet finds the source automatically under this layout. With the default structure, no extra snippet search option is needed.
 
-### Package khác nhau có snippet-files riêng
+### Different Packages Have Their Own snippet-files
 
-Nếu tài liệu có nhiều package, mỗi package có thể có thư mục snippet riêng nằm cạnh source của package đó:
+If documentation spans multiple packages, each package can have its own snippet directory next to that package's sources:
 
 ~~~text
 src/
@@ -132,13 +132,13 @@ src/
         └── OrderExamples.java
 ~~~
 
-Comment trong `p.Main` có thể tham chiếu `class=HelloWorld`; comment trong `q.OrderService` có thể tham chiếu `class=OrderExamples`. Đặt tệp đúng package giúp nguồn ví dụ đi cùng phần tài liệu sử dụng nó và dễ bảo trì.
+Comments in `p.Main` can reference `class=HelloWorld`; comments in `q.OrderService` can reference `class=OrderExamples`. Keeping files per package stores example sources right next to the docs that use them and eases maintenance.
 
-## 4. Dùng --snippet-path khi không thể đặt thư mục cục bộ
+## 4. Using --snippet-path When Local Folders Cannot Be Used
 
-Một số hệ thống build không xử lý tốt thư mục `snippet-files` nằm bên trong cây package source. Chúng có thể quét nhầm thư mục này như một phần của package hierarchy. Khi đó, chuyển các tệp snippet sang cây thư mục riêng và truyền gốc tìm kiếm qua `--snippet-path`.
+Some build systems do not handle `snippet-files` directories inside package source trees well. They may mistakenly scan the folder as part of the package hierarchy. In that case, move snippet files into a separate directory tree and pass the search root via `--snippet-path`.
 
-Ví dụ:
+Example:
 
 ~~~text
 project/
@@ -149,13 +149,13 @@ project/
     └── HelloWorld.java
 ~~~
 
-Thẻ trong `Main.java` vẫn tham chiếu theo tên lớp:
+The tag in `Main.java` still references by class name:
 
 ~~~java
 package p;
 
 /**
- * Ví dụ:
+ * Example:
  *
  * {@snippet class=HelloWorld}
  */
@@ -163,79 +163,79 @@ public class Main {
 }
 ~~~
 
-Tạo tài liệu từ thư mục gốc dự án:
+Generate documentation from the project root directory:
 
 ~~~sh
 javadoc --snippet-path snippet-files -d build/docs -sourcepath src p
 ~~~
 
-Trong lệnh này:
+In this command:
 
-- `-sourcepath src` giúp Javadoc tìm source của package `p`.
-- `--snippet-path snippet-files` bổ sung thư mục tìm kiếm cho external snippet.
-- `class=HelloWorld` vẫn là tên lớp nguồn; nó không biến thành đường dẫn `snippet-files/HelloWorld.java`.
+- `-sourcepath src` helps Javadoc find sources of package `p`.
+- `--snippet-path snippet-files` adds the search directory for external snippets.
+- `class=HelloWorld` remains the source class name; it does not turn into a path `snippet-files/HelloWorld.java`.
 
-Giá trị `--snippet-path` là thư mục gốc tìm kiếm snippet. Khi dùng đường dẫn này, hãy tổ chức nguồn theo layout được Standard Doclet mong đợi và kiểm tra bằng lệnh Javadoc thực tế của dự án.
+The `--snippet-path` value is the snippet search root directory. When using this option, organize sources according to the layout expected by the Standard Doclet and verify with your project's actual Javadoc command.
 
-### Không dùng đường dẫn máy cá nhân
+### Do Not Use Personal Machine Paths
 
-Tránh gắn đường dẫn tuyệt đối như `C:\Users\...\HelloWorld.java` vào tài liệu. `class` không phải tham số nhận đường dẫn. Hãy đưa tệp vào repository trong `snippet-files` hoặc thư mục tìm kiếm được cấu hình, để máy phát triển và CI cùng tìm được nguồn.
+Avoid embedding absolute paths like `C:\Users\...\HelloWorld.java` in documentation. `class` does not take a path parameter. Store files in the repository inside `snippet-files` or a configured search directory so both developer machines and CI find the sources.
 
-## 5. class và file giải quyết hai nhu cầu khác nhau
+## 5. class and file Solve Two Different Needs
 
-Standard Doclet cung cấp hai cách xác định nguồn external:
+The Standard Doclet offers two ways to identify an external source:
 
-| Thuộc tính | Cách tham chiếu | Phạm vi |
+| Attribute | Reference Style | Scope |
 | --- | --- | --- |
-| `class` | Tên lớp Java, ví dụ `class=HelloWorld` | Tệp nguồn Java có tên tương ứng. |
-| `file` | Đường dẫn tương đối, ví dụ `file="samples/response.json"` | Java source và các dạng văn bản có cấu trúc khác như Properties, JSON, XML, HTML hoặc text. |
+| `class` | Java class name, e.g., `class=HelloWorld` | Java source file with the matching name. |
+| `file` | Relative path, e.g., `file="samples/response.json"` | Java sources and other structured text such as Properties, JSON, XML, HTML, or plain text. |
 
-Dùng `class` khi:
+Use `class` when:
 
-- Ví dụ được tổ chức thành một tệp Java có tên lớp rõ ràng.
-- Muốn tham chiếu nguồn bằng tên lớp thay vì ghi đường dẫn.
-- Tệp có thể biên dịch/chạy độc lập hoặc được dùng trong quy trình kiểm thử Java.
-- Tên lớp và tên tệp đã được thống nhất trong dự án.
+- The example is organized as a Java file with a clear class name.
+- You want to reference the source by class name rather than file path.
+- The file can be compiled/run standalone or used in a Java test suite.
+- Class names and file names follow consistent project conventions.
 
-Dùng `file` khi:
+Use `file` when:
 
-- Nội dung không phải Java, chẳng hạn `application.properties` hoặc `response.json`.
-- Muốn chọn một đường dẫn tương đối cụ thể.
-- Tên tệp không phù hợp với cách tham chiếu bằng tên lớp.
-- Cần tham chiếu tài nguyên dạng text mà không có khai báo lớp.
+- Content is not Java, such as `application.properties` or `response.json`.
+- You want to specify an explicit relative path.
+- The filename does not fit referencing by class name.
+- You need to reference a text resource without a class declaration.
 
-Ví dụ:
+Example:
 
 ~~~java
 /**
- * Nguồn Java:
+ * Java source:
  * {@snippet class=HelloWorld}
  *
- * Dữ liệu cấu hình:
+ * Configuration data:
  * {@snippet file="application.properties"}
  *
- * Phản hồi JSON:
+ * JSON response:
  * {@snippet file="samples/response.json"}
  */
 ~~~
 
-Không dùng `class` như một cách thay thế cho `file` khi nội dung không phải tệp Java. Ngược lại, `file` vẫn có thể tham chiếu Java source nếu muốn dùng đường dẫn cụ thể.
+Do not use `class` as a substitute for `file` when content is not a Java file. Conversely, `file` can still reference Java sources whenever you prefer an explicit path.
 
-## 6. Trích vùng mã bằng class và region
+## 6. Extracting Regions Using class and region
 
-Một tệp Java có thể chứa nhiều ví dụ. Nếu chỉ muốn hiển thị một phần, dùng thuộc tính `region` cùng với `class`.
+A Java file can contain multiple examples. If you only want to show part of it, combine `region` with `class`.
 
-Thẻ trong Javadoc:
+Tag in Javadoc:
 
 ~~~java
 /**
- * Phần xử lý yêu cầu:
+ * Request handling:
  *
  * {@snippet class=OrderExamples region=validate-order}
  */
 ~~~
 
-Tệp `snippet-files/OrderExamples.java`:
+File `snippet-files/OrderExamples.java`:
 
 ~~~java
 public class OrderExamples {
@@ -250,9 +250,9 @@ public class OrderExamples {
 }
 ~~~
 
-Standard Doclet chỉ đưa nội dung nằm trong vùng `validate-order` vào snippet. Các dòng `@start` và `@end` là markup comment nên không xuất hiện trong mã hiển thị.
+The Standard Doclet puts only the content inside `validate-order` into the snippet. The `@start` and `@end` lines are markup comments and do not appear in the displayed code.
 
-Một tệp có thể chứa nhiều vùng để tái sử dụng:
+One file can define multiple regions for reuse:
 
 ~~~java
 public class OrderExamples {
@@ -271,31 +271,31 @@ public class OrderExamples {
 }
 ~~~
 
-Các thẻ tương ứng:
+Corresponding tags:
 
 ~~~java
 /**
- * Kiểm tra dữ liệu:
+ * Data validation:
  * {@snippet class=OrderExamples region=validate-order}
  *
- * Tạo đơn hàng:
+ * Order creation:
  * {@snippet class=OrderExamples region=create-order}
  */
 ~~~
 
-Nên dùng tên region mô tả mục đích như `validate-order`, `create-order` hoặc `serialize-response`. Tên vùng phải khớp giữa thuộc tính `region` và markup `@start`/`@end`.
+Use descriptive region names like `validate-order`, `create-order`, or `serialize-response`. Region names must match between the `region` attribute and the `@start`/`@end` markup.
 
-### Region lồng nhau và region chồng lấp
+### Nested and Overlapping Regions
 
-Standard Doclet hỗ trợ region lồng nhau. Các vùng chồng lấp nhưng không lồng nhau cần được đặt tên để xác định đúng cặp bắt đầu/kết thúc. Khi nhiều snippet dùng cùng một tệp, tên region rõ nghĩa giúp tránh chọn nhầm đoạn mã.
+The Standard Doclet supports nested regions. Overlapping but non-nested regions must be named to pair the right start and end markers. When multiple snippets share one file, clear region names prevent picking the wrong code block.
 
-Không đặt cùng một tên region cho những vùng không liên quan nếu điều đó khiến người đọc không biết thẻ đang trích phần nào. Khi thay đổi tên region trong tệp nguồn, cần cập nhật mọi thuộc tính `region` tham chiếu đến tên cũ.
+Do not reuse the same region name for unrelated blocks if doing so makes it unclear which section a tag extracts. Whenever you rename a region in the source file, update every `region` attribute referencing the old name.
 
-## 7. Markup comment trong tệp nguồn được tham chiếu bằng class
+## 7. Markup Comments in Source Files Referenced by class
 
-Markup comment là comment cuối dòng trong ngôn ngữ của snippet, chứa chỉ thị như `@highlight`, `@link`, `@replace`, `@start` và `@end`. Với Java, chúng thường được viết bằng comment `//`.
+Markup comments are single-line comments in the snippet's language containing directives such as `@highlight`, `@link`, `@replace`, `@start`, and `@end`. For Java, they are typically written using `//` comments.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class HelloWorld {
@@ -305,30 +305,30 @@ public class HelloWorld {
 }
 ~~~
 
-Thẻ:
+Tag:
 
 ~~~java
 {@snippet class=HelloWorld}
 ~~~
 
-Markup comment được Standard Doclet xử lý và loại khỏi nội dung hiển thị. Dòng lệnh vẫn được giữ, phần `Hello` được đánh dấu.
+Markup comments are processed by the Standard Doclet and removed from the displayed content. The statement remains, with `Hello` highlighted.
 
-Có thể đặt markup comment trên dòng riêng và kết thúc bằng dấu hai chấm để chỉ thị áp dụng cho dòng kế tiếp:
+A markup comment can also be placed on its own line ending with a colon so the directive applies to the next line:
 
 ~~~java
 // @highlight substring="println" :
 System.out.println("Hello, World!");
 ~~~
 
-### Markup không thay thế kiểm thử Java
+### Markup Does Not Replace Java Testing
 
-Markup chỉ điều khiển cách trình bày. `@highlight` không xác nhận phương thức có tồn tại; `@link` tạo liên kết tài liệu; `@replace` thay nội dung hiển thị. Chúng không biên dịch, không chạy và không kiểm tra hợp đồng của mã.
+Markup only controls presentation. `@highlight` does not verify that a method exists; `@link` creates a doc link; `@replace` changes displayed text. They do not compile, run, or verify the code's contract.
 
-Nếu ví dụ dùng một API cụ thể, hãy bảo đảm import, tên lớp, chữ ký phương thức và kết quả mong đợi phù hợp với phiên bản JDK hoặc thư viện mà dự án sử dụng.
+If an example uses a specific API, ensure imports, class names, method signatures, and expected outputs match the JDK or library version used by your project.
 
-## 8. Ví dụ hoàn chỉnh: tham chiếu HelloWorld bằng class
+## 8. Complete Example: Referencing HelloWorld with class
 
-Cấu trúc dự án:
+Project structure:
 
 ~~~text
 project/
@@ -339,13 +339,13 @@ project/
             └── HelloWorld.java
 ~~~
 
-Tệp `src/p/Main.java`:
+File `src/p/Main.java`:
 
 ~~~java
 package p;
 
 /**
- * Chương trình mẫu.
+ * Sample program.
  *
  * {@snippet class=HelloWorld}
  */
@@ -353,12 +353,12 @@ public class Main {
 }
 ~~~
 
-Tệp `src/p/snippet-files/HelloWorld.java`:
+File `src/p/snippet-files/HelloWorld.java`:
 
 ~~~java
 public class HelloWorld {
     /**
-     * In lời chào ra đầu ra chuẩn.
+     * Prints a greeting to standard output.
      */
     public static void main(String... args) {
         System.out.println("Hello, World!");
@@ -366,98 +366,97 @@ public class HelloWorld {
 }
 ~~~
 
-Sinh Javadoc từ thư mục gốc dự án:
+Generate Javadoc from the project root directory:
 
 ~~~sh
 javadoc -d build/docs -sourcepath src p
 ~~~
 
-Standard Doclet tìm tệp `HelloWorld.java` trong thư mục `snippet-files` tương ứng và đưa nội dung vào trang tài liệu của `p.Main`.
+The Standard Doclet locates `HelloWorld.java` in the corresponding `snippet-files` folder and embeds its content in `p.Main`'s documentation page.
 
-Có thể biên dịch tệp snippet riêng:
+You can compile the snippet file separately:
 
 ~~~sh
 javac -d build/classes src/p/snippet-files/HelloWorld.java
 ~~~
 
-Vì ví dụ `HelloWorld` ở đây không khai báo package, có thể chạy:
+Because `HelloWorld` here declares no package, you can run:
 
 ~~~sh
 java -cp build/classes HelloWorld
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Hello, World!
 ~~~
 
-Ví dụ trên minh họa một source file độc lập. Trong dự án thực tế, nếu snippet phụ thuộc vào lớp/package của ứng dụng, hãy tổ chức package, import và classpath phù hợp rồi biên dịch bằng cấu hình build tương ứng.
+This example illustrates a standalone source file. In real projects, if a snippet depends on application classes or packages, configure appropriate packages, imports, and classpaths and compile through your build setup.
 
-## 9. Quy trình kiểm tra class reference
+## 9. Checklist for Verifying class References
 
-Khi một snippet không được tìm thấy hoặc hiển thị sai, kiểm tra theo thứ tự:
+When a snippet cannot be found or displays incorrectly, check in order:
 
-1. **Xác định lớp có comment Javadoc:** ví dụ `p.Main`.
-2. **Xác định thư mục snippet root:** mặc định là `snippet-files` dưới thư mục package chứa source có thẻ.
-3. **Kiểm tra tên lớp:** `class=HelloWorld` phải tương ứng với tệp `HelloWorld.java`.
-4. **Kiểm tra phạm vi tìm kiếm:** nếu tệp ở cây riêng, truyền đúng `--snippet-path`.
-5. **Kiểm tra region:** nếu dùng `region`, tên phải khớp với `@start region=...` và `@end region=...`.
-6. **Sinh lại Javadoc:** dùng cùng source path và snippet path như build thực tế.
-7. **Kiểm tra HTML:** xác nhận khối mã đúng nội dung, đúng vùng và markup comment đã được xử lý.
-8. **Biên dịch/chạy riêng:** dùng `javac` và `java` để kiểm tra ví dụ Java nếu mục tiêu là mã có thể thực thi.
+1. **Identify the class holding the Javadoc comment:** e.g., `p.Main`.
+2. **Identify the snippet root directory:** defaults to `snippet-files` under the package directory of the source containing the tag.
+3. **Check the class name:** `class=HelloWorld` must correspond to `HelloWorld.java`.
+4. **Check search scope:** if the file lives in a separate tree, pass `--snippet-path` properly.
+5. **Check the region:** if using `region`, the name must match `@start region=...` and `@end region=...`.
+6. **Regenerate Javadoc:** use the same sourcepath and snippet path as the real build.
+7. **Inspect HTML:** confirm the code block has the right content, region, and processed markup comments.
+8. **Compile/run separately:** use `javac` and `java` to verify the Java example if it is meant to be executable.
 
-### Những lỗi thường gặp
+### Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Javadoc không tìm thấy class snippet. | Tệp không ở `snippet-files` đúng package hoặc ngoài `--snippet-path`. | Kiểm tra vị trí nguồn và cấu hình gốc tìm kiếm. |
-| `class=HelloWorld` không tìm được tệp. | Tên lớp và tên tệp không khớp. | Dùng tên lớp cấp cao nhất tương ứng với tên tệp Java. |
-| Ghi `class=HelloWorld.java` nhưng lỗi. | Thuộc tính `class` nhận tên lớp, không nhận tên tệp có phần mở rộng. | Dùng `class=HelloWorld`. |
-| Ghi đường dẫn trong `class` nhưng không được tìm thấy. | `class` không phải thuộc tính đường dẫn. | Dùng `file` nếu cần chỉ định đường dẫn tương đối. |
-| Tệp JSON/Properties không được tham chiếu bằng class. | Nội dung không phải nguồn Java có tên lớp. | Dùng `file`. |
-| Chỉ hiển thị một phần không đúng. | Tên `region` không khớp hoặc cặp markup sai. | Kiểm tra `@start`, `@end` và thuộc tính region. |
-| Snippet hiển thị nhưng không biên dịch. | Javadoc chỉ đọc và trình bày source. | Biên dịch/chạy tệp riêng với dependency và classpath phù hợp. |
-| Build tool quét nhầm thư mục snippet. | Công cụ xử lý `snippet-files` như package source. | Dùng cây riêng và `--snippet-path`. |
+| Javadoc cannot find the class snippet. | File is not in the right package's `snippet-files` or is outside `--snippet-path`. | Check source location and search root configuration. |
+| `class=HelloWorld` cannot find the file. | Class name and filename do not match. | Use the top-level class name matching the Java filename. |
+| `class=HelloWorld.java` fails. | The `class` attribute expects a class name, not a filename with extension. | Use `class=HelloWorld`. |
+| Path written inside `class` is not found. | `class` is not a path attribute. | Use `file` when specifying a relative path. |
+| JSON/Properties file fails when referenced with `class`. | Content is not Java source with a class name. | Use `file`. |
+| Wrong code slice displayed. | `region` name mismatch or invalid markup pair. | Check `@start`, `@end`, and the `region` attribute. |
+| Snippet renders but fails to compile. | Javadoc only reads and displays source. | Compile/run the file separately with proper dependencies and classpath. |
+| Build tool scans the snippet directory by mistake. | Tool treats `snippet-files` as a package source. | Use a separate directory tree and `--snippet-path`. |
 
-## 10. Bài tập thực hành
+## 10. Hands-On Practice
 
-### Bài tập 1: Tạo tham chiếu class cơ bản
+### Exercise 1: Create a Basic class Reference
 
-Tạo lớp tài liệu `p.Main` và tệp `snippet-files/HelloWorld.java`. Thêm `{@snippet class=HelloWorld}` vào Javadoc. Sinh tài liệu và xác nhận toàn bộ source class được hiển thị.
+Create documented class `p.Main` and `snippet-files/HelloWorld.java`. Add `{@snippet class=HelloWorld}` to the Javadoc. Generate documentation and confirm the entire source class is displayed.
 
-### Bài tập 2: Trích vùng main
+### Exercise 2: Extract the main Region
 
-Trong `HelloWorld.java`, đánh dấu vùng `main` quanh phương thức `main` bằng `@start region=main` và `@end region=main`. Thay thẻ bằng `{@snippet class=HelloWorld region=main}`. Kiểm tra kết quả chỉ còn nội dung trong vùng.
+In `HelloWorld.java`, mark a `main` region around the `main` method with `@start region=main` and `@end region=main`. Replace the tag with `{@snippet class=HelloWorld region=main}`. Verify only the region content remains.
 
-### Bài tập 3: Chuyển sang --snippet-path
+### Exercise 3: Switch to --snippet-path
 
-Di chuyển tệp nguồn snippet ra ngoài package tree. Cấu hình thư mục gốc bằng `--snippet-path` rồi tạo lại Javadoc. Giữ tham chiếu theo tên lớp và xác nhận Standard Doclet tìm được tệp.
+Move the snippet source file outside the package tree. Configure the search root with `--snippet-path` and regenerate Javadoc. Keep the class-name reference and confirm the Standard Doclet still finds the file.
 
-### Bài tập 4: So sánh class và file
+### Exercise 4: Compare class and file
 
-Với tệp Java `HelloWorld.java`, thử `class=HelloWorld` và `file="HelloWorld.java"`. Ghi lại khác biệt về cách chỉ định nguồn. Sau đó tạo `response.json` và tham chiếu bằng `file`; giải thích vì sao không dùng `class` cho JSON.
+For `HelloWorld.java`, try both `class=HelloWorld` and `file="HelloWorld.java"`. Note the difference in how the source is specified. Then create `response.json` and reference it with `file`; explain why `class` is not used for JSON.
 
-### Bài tập 5: Kiểm chứng hành vi
+### Exercise 5: Verify Behavior
 
-Thêm một phép kiểm tra kết quả vào vùng `main`, ví dụ so sánh đầu ra hoặc ném `AssertionError` nếu giá trị không đúng. Biên dịch và chạy tệp bằng `javac`/`java`. Thay đổi giá trị kỳ vọng để quan sát lỗi kiểm thử, rồi giải thích vì sao bước tạo Javadoc không phát hiện sai lệch đó.
+Add a result check inside the `main` region, such as comparing output or throwing `AssertionError` if the value is wrong. Compile and run the file with `javac`/`java`. Change the expected value to observe the test failure, and explain why the Javadoc build step did not detect that mismatch.
 
-**Tự kiểm:** class value là tên lớp; tên tệp tương ứng có phần mở rộng `.java`; vị trí snippet đúng; region khớp; Javadoc sinh HTML thành công; ví dụ được biên dịch/chạy riêng khi cần.
+**Self-check:** `class` value is a class name; corresponding file has `.java` extension; snippet location is valid; regions match; Javadoc generates HTML cleanly; examples are compiled/run separately when needed.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- **`class` tham chiếu nguồn Java bằng tên lớp.** Ví dụ `class=HelloWorld` tìm tệp `HelloWorld.java` trong vị trí snippet được cấu hình.
-- **`snippet-files` là vị trí mặc định theo package.** Đặt thư mục này bên cạnh source có comment Javadoc.
-- **`--snippet-path` bổ sung gốc tìm kiếm.** Dùng khi hệ thống build không thể dùng thư mục snippet-files cục bộ.
-- **`region` chọn một phần của tệp Java.** Dùng `@start` và `@end` để đánh dấu vùng có tên.
-- **`class` khác `file`.** Class dành cho nguồn Java theo tên lớp; file dùng đường dẫn tương đối và hỗ trợ nội dung không phải Java.
-- **Javadoc không biên dịch hay chạy snippet.** Kiểm tra riêng bằng compiler, runtime và test phù hợp.
-- **Giữ nguồn ví dụ trong repository và dùng đường dẫn tương đối.** Cấu trúc ổn định giúp tài liệu được sinh lại trên máy khác và trong CI.
+- **`class` references Java source by class name.** For example, `class=HelloWorld` looks up `HelloWorld.java` in the configured snippet location.
+- **`snippet-files` is the default package-local location.** Place this folder next to the source containing the Javadoc comment.
+- **`--snippet-path` adds search roots.** Use it when your build system cannot use local `snippet-files` folders.
+- **`region` selects part of a Java file.** Use `@start` and `@end` to mark named regions.
+- **`class` differs from `file`.** `class` is for Java sources by class name; `file` takes relative paths and supports non-Java content.
+- **Javadoc does not compile or run snippets.** Verify separately with the appropriate compiler, runtime, and tests.
+- **Keep example sources in the repository and use relative paths.** A stable layout ensures docs build reliably on other machines and in CI.
 
-## Tài liệu chính thống
+## Official References
 
 - [OpenJDK – JEP 413: Code Snippets in Java API Documentation](https://openjdk.org/jeps/413).
-- [Oracle – JDK 26 Javadoc Snippets Guide, mục External Snippets và Basic External Snippet](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
+- [Oracle – JDK 26 Javadoc Snippets Guide, External Snippets and Basic External Snippet](https://docs.oracle.com/en/java/javase/26/javadoc/snippets.html).
 - [Oracle – JDK 26 Documentation Comment Specification, External snippets](https://docs.oracle.com/en/java/javase/26/docs/specs/javadoc/doc-comment-spec.html).
-- [Oracle – JDK 26 The javadoc Command, tùy chọn --snippet-path](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html).
-
+- [Oracle – JDK 26 The javadoc Command, --snippet-path option](https://docs.oracle.com/en/java/javase/26/docs/specs/man/javadoc.html).

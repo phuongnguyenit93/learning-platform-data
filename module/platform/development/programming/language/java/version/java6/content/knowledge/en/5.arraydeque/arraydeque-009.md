@@ -1,64 +1,64 @@
-# Kiểm thử rỗng, nhiều lần mở rộng và thứ tự phần tử của ArrayDeque
+# Testing ArrayDeque Emptiness, Multiple Resizes, and Element Order
 
-## 1. Kiểm thử điều gì khi dùng ArrayDeque?
+## 1. What should be tested when using ArrayDeque?
 
-Một deque cho phép thêm và lấy phần tử ở cả hai đầu. Khi dùng `ArrayDeque` làm hàng đợi hoặc ngăn xếp, lỗi dễ xuất hiện ở chỗ chuyển từ rỗng sang một phần tử, lấy hết dữ liệu, hoặc trộn các thao tác ở hai đầu. Kiểm thử cần xác nhận **giá trị, thứ tự và trạng thái sau thao tác**, thay vì chỉ thấy chương trình không ném ngoại lệ.
+A deque allows adding and removing elements at both ends. When using `ArrayDeque` as a queue or stack, bugs easily show up when transitioning from empty to one element, draining all data, or mixing operations at both ends. Tests should verify **values, order, and post-operation state**, rather than merely seeing that the program throws no exception.
 
-Ba nhóm mục tiêu của bài này là:
+The three target areas of this lesson are:
 
-- **Rỗng:** các phương thức báo rỗng đúng hợp đồng; deque có thể dùng lại sau khi lấy hết hoặc xóa hết.
-- **Nhiều đợt tăng dữ liệu:** bắt đầu nhỏ rồi thêm lượng dữ liệu lớn, tiếp tục thêm sau khi đã lấy bớt; các giá trị cũ vẫn nguyên vẹn.
-- **Thứ tự:** hàng đợi tuân thủ FIFO, ngăn xếp tuân thủ LIFO, và thao tác hai đầu cho ra đúng chuỗi dự kiến.
+- **Emptiness:** empty-reporting methods follow contract; the deque can be reused after draining or clearing.
+- **Multiple growth rounds:** start small, add large amounts of data, and continue adding after partial removal; existing values remain intact.
+- **Order:** queues follow FIFO, stacks follow LIFO, and two-ended operations produce the expected sequence.
 
-`ArrayDeque` tự tăng sức chứa khi cần và không cho phép phần tử `null`. Số truyền vào `new ArrayDeque<>(1)` là yêu cầu sức chứa ban đầu, không phải giới hạn chỉ được chứa một phần tử. Xem [ArrayDeque trong Java hiện hành](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayDeque.html).
+`ArrayDeque` grows capacity automatically as needed and prohibits `null` elements. The number passed to `new ArrayDeque<>(1)` is an initial capacity request, not a limit allowing only one element. See [ArrayDeque in modern Java](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ArrayDeque.html).
 
-Bài sử dụng chương trình kiểm thử độc lập trên Java 17+, không yêu cầu thư viện kiểm thử ngoài. Các nguyên tắc vẫn áp dụng khi chuyển từng phương thức kiểm thử thành một ca JUnit.
+This lesson uses a standalone test program on Java 17+, requiring no external test library. The same principles apply when converting each test method into a JUnit test case.
 
-## 2. Xác định kết quả mong đợi trước khi viết mã
+## 2. Define expected outcomes before writing code
 
-### Trạng thái rỗng có nhiều cách quan sát
+### Emptiness has multiple ways to be observed
 
-| Thao tác | Kết quả khi deque rỗng |
+| Operation | Result when deque is empty |
 | --- | --- |
 | `size()` / `isEmpty()` | `0` / `true` |
-| `peekFirst()`, `peekLast()` | `null`, không xóa |
+| `peekFirst()`, `peekLast()` | `null`, without removing |
 | `pollFirst()`, `pollLast()` | `null` |
 | `getFirst()`, `getLast()` | `NoSuchElementException` |
 | `removeFirst()`, `removeLast()`, `pop()` | `NoSuchElementException` |
 
-Không gom mọi phương thức vào một giả định “rỗng thì trả null”. Nhóm trả giá trị đặc biệt và nhóm ném ngoại lệ là hai hợp đồng khác nhau. `push` thêm vào đầu, `pop` lấy ở đầu; hàng đợi FIFO thường thêm cuối và lấy đầu. Xem [hợp đồng Deque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Deque.html).
+Do not lump all methods into one assumption that "empty returns null." The special-value family and the exception-throwing family are two different contracts. `push` adds at the head, `pop` removes at the head; a FIFO queue normally adds at the tail and removes at the head. See the [Deque contract](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Deque.html).
 
-Cần kiểm tra rỗng sau nhiều đường đi: vừa tạo mới, lấy phần tử duy nhất, lấy hết một tập lớn và gọi `clear()`. Những trạng thái có cùng kết quả công khai có thể được đi tới từ những lịch sử thao tác rất khác nhau.
+Test emptiness after multiple paths: freshly created, removing the sole element, draining a large set, and calling `clear()`. States with identical public results can be reached via very different operation histories.
 
-### Giá trị và số lượng không thay thế được thứ tự
+### Values and count cannot replace order
 
-Giả sử thêm lần lượt `1, 2, 3`:
+Suppose we add `1, 2, 3` in order:
 
-- Với `addLast` rồi `removeFirst`, phải nhận `1, 2, 3`.
-- Với `push` rồi `pop`, phải nhận `3, 2, 1`.
+- With `addLast` then `removeFirst`, we must receive `1, 2, 3`.
+- With `push` then `pop`, we must receive `3, 2, 1`.
 
-Chỉ kiểm tra `size() == 3` không phân biệt hai chuỗi. Kiểm tra tổng bằng 6 cũng không phân biệt được. Muốn phát hiện đảo thứ tự, mất phần tử rồi lặp phần tử khác, hoặc lỗi ở giữa chuỗi, cần đối chiếu từng vị trí hoặc toàn bộ dãy.
+Checking `size() == 3` alone does not distinguish the two sequences. Checking a sum equal to 6 does not distinguish them either. To catch reversed order, missing one element while duplicating another, or mid-sequence bugs, verify every position or the entire sequence.
 
-## 3. Kiểm thử mở rộng nhưng không phụ thuộc chi tiết nội bộ
+## 3. Testing growth without depending on internal details
 
-Một kịch bản hữu ích bắt đầu bằng sức chứa nhỏ, thêm hàng chục nghìn giá trị tăng dần, lấy bớt ở đầu, rồi thêm nhiều giá trị mới vào cuối. Cách này tạo áp lực lên việc duy trì thứ tự sau những lịch sử thêm–lấy khác nhau.
+A useful scenario starts with small capacity, adds tens of thousands of increasing values, removes some from the front, and then adds many new values at the back. This puts pressure on order preservation across varying add-remove histories.
 
-Trong các triển khai JDK thông dụng, lượng tăng lớn từ một deque nhỏ sẽ đi qua nhiều lần cấp thêm vùng lưu trữ. Tuy nhiên, API công khai không có phương thức trả về sức chứa hiện tại hoặc số lần mở rộng. Vì vậy:
+In common JDK implementations, large growth from a small deque passes through multiple storage reallocations. However, the public API provides no method returning current capacity or resize count. Therefore:
 
-- Đừng cố định rằng lần thêm thứ 17 luôn gây mở rộng.
-- Đừng yêu cầu sức chứa luôn nhân đôi hay luôn là lũy thừa của hai.
-- Đừng đọc trường riêng bằng reflection để kiểm tra mã sử dụng deque.
-- Đừng kết luận `clear()` đã thu nhỏ bộ nhớ chỉ vì `size()` bằng 0.
+- Do not hardcode that the 17th insertion always triggers a resize.
+- Do not require capacity to always double or always be a power of two.
+- Do not read private fields via reflection to test code using a deque.
+- Do not conclude `clear()` shrank memory solely because `size()` equals 0.
 
-Bộ kiểm thử này xác nhận **hành vi quan sát được khi dữ liệu tăng lớn**, không tuyên bố đã đo chính xác số lần cấp phát. Nếu đang bảo trì chính mã triển khai một deque, kiểm thử nội bộ cho thuật toán mở rộng là một lớp kiểm thử riêng.
+This test suite verifies **observable behavior as data grows large**, without claiming to measure exact allocation counts. If maintaining the implementation code of a deque itself, internal tests for the growth algorithm belong in a separate test class.
 
-Cùng một chương trình có thể kiểm tra nhiều quy mô như 1, 2, 32, 1.024 và 50.000 phần tử. Quy mô nhỏ giúp tìm lỗi biên; quy mô lớn giúp phát hiện việc dữ liệu bị hỏng sau lịch sử thao tác dài. Không dùng quy mô quá lớn tới mức kết quả chủ yếu phụ thuộc bộ nhớ của máy.
+The same program can test multiple scales such as 1, 2, 32, 1,024, and 50,000 elements. Small scales catch boundary bugs; large scales uncover data corruption after long operation histories. Do not pick a scale so huge that results mainly depend on machine memory.
 
-## 4. Bộ kiểm thử đầy đủ, chạy được
+## 4. Complete, runnable test suite
 
-Lưu toàn bộ mã dưới đây vào `ArrayDequeChecks.java`.
+Save all the code below into `ArrayDequeChecks.java`.
 
-Hàm `equal` ném `AssertionError` nếu sai. Vì không dùng câu lệnh `assert`, việc kiểm tra luôn hoạt động mà không cần cờ `-ea`.
+The `equal` helper throws `AssertionError` on mismatch. Because it does not use the `assert` statement, checks always run without needing the `-ea` flag.
 
 ```java
 import java.util.ArrayDeque;
@@ -245,14 +245,14 @@ public class ArrayDequeChecks {
 }
 ```
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or newer:
 
 ```shell
 javac -encoding UTF-8 ArrayDequeChecks.java
 java ArrayDequeChecks
 ```
 
-Kết quả chính xác khi tất cả ca kiểm thử thành công:
+Exact output when all test cases pass:
 
 ```text
 PASS empty and single
@@ -262,61 +262,61 @@ PASS mixed ends and reuse
 PASS deterministic model
 ```
 
-Nếu một điều kiện sai, chương trình dừng ở `AssertionError` và không in các dòng PASS của những ca phía sau. Thông báo có ngữ cảnh như `FIFO drain 25000` hoặc `model order 713` để giúp tìm thao tác gây sai.
+If any check fails, the program stops with an `AssertionError` and does not print PASS lines for subsequent cases. The message includes context such as `FIFO drain 25000` or `model order 713` to help locate the failing operation.
 
-## 5. Mỗi ca kiểm thử chứng minh điều gì?
+## 5. What does each test case prove?
 
-### emptyAndSingle: rỗng → một phần tử → rỗng
+### emptyAndSingle: empty → single element → empty
 
-Ca này kiểm tra cả cách báo rỗng bằng `null` lẫn bằng ngoại lệ. Sau khi thêm một phần tử, nó kiểm tra hai đầu cùng nhìn thấy phần tử đó; đọc bằng `peek` không làm giảm số lượng.
+This case tests both empty-reporting mechanisms: `null` and exceptions. After adding one element, it checks that both ends observe that element; reading with `peek` does not reduce count.
 
-Hai cách thêm–lấy được thử riêng: thêm cuối rồi lấy đầu, và thêm đầu rồi lấy cuối. Nếu chỉ thử một phía, chương trình có thể bỏ sót lỗi trong mã bao quanh deque ở phía còn lại.
+Both add-remove pairings are tested separately: add at tail then remove at head, and add at head then remove at tail. Testing only one side could miss bugs in wrapper code around the opposite end.
 
-Hàm `noElement` chỉ bắt đúng `NoSuchElementException`. Nó không dùng `catch (Exception)` rồi coi mọi lỗi là đạt: một ngoại lệ sai loại cũng phải khiến kiểm thử thất bại.
+The `noElement` helper catches `NoSuchElementException` specifically. It does not use `catch (Exception)` and treat any error as passing: the wrong exception type must also fail the test.
 
-### fifoGrowth: thêm nhiều, lấy bớt, tiếp tục thêm
+### fifoGrowth: add many, remove some, continue adding
 
-Giai đoạn đầu thêm `0..49.999`, sau đó lấy `0..24.999`. Giai đoạn tiếp theo thêm `50.000..149.999`.
+The first phase adds `0..49,999`, then removes `0..24,999`. The next phase adds `50,000..149,999`.
 
-Dãy còn lại phải là `25.000..149.999`, có 125.000 phần tử. Kiểm thử đối chiếu:
+The remaining sequence must be `25,000..149,999`, totaling 125,000 elements. The test checks:
 
-1. Kích thước sau từng đợt.
-2. Từng giá trị khi lấy ở giai đoạn đầu.
-3. Toàn bộ thứ tự khi duyệt mà chưa xóa.
-4. Từng giá trị khi lấy hết ở giai đoạn cuối.
-5. Trạng thái rỗng sau cùng.
+1. Size after each batch.
+2. Each value removed in the first phase.
+3. Complete order when iterating without removing.
+4. Each value when draining in the final phase.
+5. Final empty state.
 
-Số đếm của vòng duyệt cũng được kiểm tra để tránh một iterator kết thúc sớm mà các giá trị đã duyệt vẫn có vẻ đúng. Đây là kiểm tra tính đúng đắn, không phải đo hiệu năng.
+The iteration count is also verified so an iterator ending prematurely while yielding valid prefix values cannot appear to pass. This is a correctness check, not a performance benchmark.
 
-### lifoGrowth: giữ đúng đỉnh ngăn xếp khi dữ liệu tăng
+### lifoGrowth: maintain stack top as data grows
 
-`push(0)` đến `push(49_999)` khiến 49.999 trở thành đỉnh. Đọc đỉnh bằng `peek()` phải giữ nguyên kích thước; lần lượt `pop()` phải cho chuỗi giảm dần về 0.
+`push(0)` through `push(49_999)` makes 49,999 the top. Reading the top with `peek()` must keep size unchanged; successive `pop()` calls must yield a descending sequence back to 0.
 
-Dùng cùng dữ liệu đầu vào nhưng kỳ vọng FIFO cho trường hợp này sẽ là kiểm thử sai. Trước khi đánh giá kết quả, cần xác định rõ chương trình đang dùng deque theo quy ước hàng đợi hay ngăn xếp.
+Using the same input data while expecting FIFO order here would be a buggy test. Before evaluating results, determine clearly whether the program uses the deque under queue or stack conventions.
 
-### mixedEndsAndReuse: hai đầu, phần tử trùng và dùng lại
+### mixedEndsAndReuse: both ends, duplicates, and reuse
 
-Chuỗi ngắn được viết tay để người đọc có thể tự tính:
+The short sequence is hand-crafted so readers can trace it themselves:
 
 ```text
 [] -> [1] -> [0, 1] -> [0, 1, 2] -> [-1, 0, 1, 2]
 ```
 
-Ca kiểm thử duyệt thuận và nghịch, lấy ở cả hai đầu, rồi tạo dãy `[0, 0, 1, 1]`. Phần tử trùng giúp phát hiện các kiểm thử sai vô tình coi deque như tập hợp.
+The test iterates forward and backward, removes at both ends, and then builds `[0, 0, 1, 1]`. Duplicate elements help catch buggy tests that accidentally treat a deque like a set.
 
-Sau `clear()`, tiếp tục thêm rồi lấy một phần tử mới để xác nhận deque vẫn dùng được. Không suy diễn gì về dung lượng mảng bên trong từ kết quả này.
+After `clear()`, it adds and removes a new element to confirm the deque remains usable. Do not infer anything about internal array capacity from this result.
 
-### modelSequence: nhiều thao tác có kết quả đối chiếu
+### modelSequence: many operations against a reference model
 
-Ca cuối tạo 12.000 thao tác với hạt giống ngẫu nhiên cố định `2026L`. Một `LinkedList` được dùng qua giao diện `Deque` làm mô hình đối chiếu; chương trình gửi cùng thao tác tới hai cấu trúc và so sánh kết quả, kích thước, toàn bộ dãy sau mỗi bước.
+The last case generates 12,000 operations using a fixed random seed `2026L`. A `LinkedList` accessed through the `Deque` interface serves as a reference model; the program sends identical operations to both structures and compares return values, sizes, and full sequences after each step.
 
-Cách làm này mở rộng phạm vi lịch sử thao tác: thêm đầu, thêm cuối, lấy đầu, lấy cuối, nhìn đầu, nhìn cuối; định kỳ xóa rồi dùng tiếp. Hạt giống cố định giúp tái hiện lỗi. Các giá trị nằm trong khoảng nhỏ `-5..5` cố ý tạo nhiều phần tử trùng.
+This expands operation-history coverage: add head, add tail, poll head, poll tail, peek head, peek tail; periodically clearing and reusing. The fixed seed makes failures reproducible. Values in the small range `-5..5` intentionally generate many duplicate elements.
 
-Mô hình đối chiếu không thay thế các ví dụ tính tay: nếu cả hai phía bị gọi sai cùng một cách, chúng có thể cùng cho một kết quả mà không phản ánh mục tiêu nghiệp vụ. Vì vậy bộ kiểm thử giữ cả các ca xác định ngắn và ca thao tác dài.
+A reference model does not replace hand-computed examples: if both sides are called wrongly in the same way, they could yield identical results without reflecting business goals. Thus the suite retains both short deterministic cases and long operation histories.
 
-## 6. So sánh thứ tự cho đúng
+## 6. Comparing order properly
 
-Không viết kiểm thử như sau và kỳ vọng so sánh nội dung:
+Do not write a test like the following expecting content comparison:
 
 ```java
 // Khong dung de so sanh day phan tu cua ArrayDeque:
@@ -324,23 +324,23 @@ boolean same = new ArrayDeque<>(List.of(1, 2))
         .equals(new ArrayDeque<>(List.of(1, 2)));
 ```
 
-`ArrayDeque` không định nghĩa `equals` theo dãy phần tử như `List`. Hai đối tượng chứa cùng dãy vẫn là hai đối tượng khác nhau khi so sánh theo danh tính. Đặc điểm chung này cũng được lưu ý trong [tài liệu Deque](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Deque.html).
+`ArrayDeque` does not define `equals` by element sequence like `List`. Two instances containing the same sequence remain two distinct objects under identity equality. This general characteristic is also noted in the [Deque documentation](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Deque.html).
 
-Trong chương trình, `new ArrayList<>(q)` lấy dãy theo thứ tự duyệt để so sánh bằng hợp đồng của danh sách. Với duyệt nghịch, chương trình thu kết quả của `descendingIterator()` vào danh sách riêng. Cách này diễn đạt trực tiếp điều cần kiểm thử.
+In the program, `new ArrayList<>(q)` extracts the sequence in traversal order for comparison using list contract semantics. For reverse traversal, the program collects `descendingIterator()` output into a separate list. This directly expresses what needs to be tested.
 
-Không dùng `containsAll` để xác nhận thứ tự hoặc số lần xuất hiện; không chuyển sang `Set` rồi so sánh vì sẽ làm mất thông tin phần tử trùng.
+Do not use `containsAll` to verify order or multiplicity; do not convert to a `Set` for comparison because duplicate information would be lost.
 
-## 7. Những giới hạn cần hiểu khi đọc kết quả
+## 7. Limitations to keep in mind when reading results
 
-- Bộ kiểm thử chạy trong một luồng. Nó không chứng minh `ArrayDeque` an toàn khi nhiều luồng cùng sửa.
-- Không có đo thời gian; chạy nhanh hoặc chậm không quyết định ca kiểm thử tính đúng đắn đạt hay không.
-- Số lần mở rộng, dung lượng thực tế và cách bố trí mảng không được suy ra từ stdout.
-- Một hạt giống cố định tạo một lịch sử dài có thể tái hiện, không bao phủ mọi lịch sử có thể có.
-- Chỉ in deque ra màn hình không tự tạo ra kiểm thử: cần có kỳ vọng rõ và điều kiện khiến chương trình thất bại khi sai.
+- The test suite runs on a single thread. It does not prove `ArrayDeque` is safe when multiple threads modify it concurrently.
+- There is no timing measurement; running fast or slow does not determine whether correctness tests pass.
+- Resize counts, actual capacity, and array layout are not inferred from stdout.
+- A single fixed seed creates one reproducible long history, not coverage of every possible history.
+- Merely printing a deque to the screen does not constitute a test: clear expectations and failure conditions when wrong are required.
 
-## 8. Thực hành
+## 8. Practice
 
-1. Đổi quy mô lớn từ 50.000 xuống 1, rồi lên 100.000. Giải thích vì sao phần tính kích thước và ranh giới vòng lặp trong `fifoGrowth` vẫn đúng kể cả khi `n` lẻ.
-2. Trong bản sao của ca FIFO, cố ý đổi `removeFirst()` thành `removeLast()`. Xác định kiểm tra nào phát hiện sai đầu tiên và vì sao chỉ so sánh kích thước không phát hiện được.
-3. Viết thêm ca chỉ dùng `addFirst` và `removeLast` như một hàng đợi theo hướng ngược. Tự viết dãy mong đợi ngắn trước, rồi mới mở rộng dữ liệu.
-4. Khi chuyển sang JUnit, giữ từng kịch bản độc lập và thông báo lỗi rõ. Không biến mọi lỗi ném ra thành “đạt”; kết quả mong đợi phải được xác định trước mỗi thao tác.
+1. Change the large scale from 50,000 down to 1, then up to 100,000. Explain why the size calculation and loop bounds in `fifoGrowth` remain correct even when `n` is odd.
+2. In a copy of the FIFO case, intentionally change `removeFirst()` to `removeLast()`. Identify which check catches the error first and why comparing size alone cannot catch it.
+3. Add a case using only `addFirst` and `removeLast` as a queue in the reverse direction. Write the short expected sequence by hand first before scaling up the data.
+4. When migrating to JUnit, keep each scenario independent with clear failure messages. Do not treat any thrown error as "pass"; expected outcomes must be defined prior to each operation.

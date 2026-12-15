@@ -1,30 +1,30 @@
-# Tài nguyên văn bản, charset và line ending trong build Java 15+
+# Text Resources, Charsets, and Line Endings in Java 15+ Builds
 
-## 1. Vấn đề và mục tiêu
+## 1. Problem and goals
 
-Một chương trình Java có thể biên dịch đúng trên máy lập trình nhưng sau khi chạy trong CI hoặc đóng JAR lại gặp những lỗi khó hiểu:
+A Java program can compile cleanly on a developer's machine yet run into puzzling failures in CI or when packaged into a JAR:
 
-- `messages.properties` chứa tiếng Việt nhưng khi đọc xuất hiện `ChÃ o` hoặc ký tự thay thế.
-- Test so file thất bại trên Windows vì `CRLF` thay cho `LF`.
-- Resource tìm thấy trong IDE nhưng `getResourceAsStream(...)` trả `null` khi chạy file JAR.
-- Một file JSON/template thay đổi sau khi Maven hoặc Gradle xử lý resources.
-- Hai bản build từ cùng source tạo bytes resource khác nhau, dù nội dung nhìn bằng mắt vẫn giống nhau.
-- Java 15 và JDK mới có cách dùng **default charset** khác nhau ở những API không chỉ định encoding.
+- `messages.properties` contains Vietnamese text, but reading it produces `ChÃ o` or replacement characters.
+- A file-comparison test fails on Windows because of `CRLF` instead of `LF`.
+- A resource is found in the IDE, yet `getResourceAsStream(...)` returns `null` when running from the JAR file.
+- A JSON/template file changes after Maven or Gradle processes resources.
+- Two builds from the same source produce different resource bytes, even though the content looks identical to the eye.
+- Java 15 and newer JDKs behave differently regarding **default charset** in APIs that do not specify an encoding.
 
-**Chủ đề trực tiếp:** cách phối hợp **tài nguyên văn bản, charset và line ending trong build**, đảm bảo source code, resources, classpath JAR và runtime sử dụng cùng hợp đồng dữ liệu.
+**Direct topic:** how to coordinate **text resources, charsets, and line endings in a build**, ensuring source code, resources, classpath JARs, and runtime share the same data contract.
 
-Sau bài, bạn có thể xác định:
-1. Encoding nào áp dụng cho **mã nguồn**, encoding nào áp dụng cho **file resource**, encoding nào được chọn **khi đọc runtime**.
-2. Cách điều khiển `javac -encoding UTF-8 --release 15`, Maven và Gradle mà không lẫn compile với resource filtering.
-3. Sự khác nhau giữa LF, CRLF, CR, BOM, final newline và Unicode normalization.
-4. Cách kiểm soát line endings bằng `.gitattributes`, bảo vệ fixture **byte-exact**.
-5. Cách đọc resources trong JAR bằng classpath, phân biệt các dạng đường dẫn.
-6. Vì sao `Properties.load(InputStream)` không giống `Properties.load(Reader UTF-8)` hoặc `ResourceBundle`.
-7. Cách kiểm thử bằng một chương trình Java 15 thực sự biên dịch, đóng JAR và chạy được.
+After this lesson, you will be able to determine:
+1. Which encoding applies to **source code**, which applies to **resource files**, and which is chosen **at runtime when reading**.
+2. How to control `javac -encoding UTF-8 --release 15`, Maven, and Gradle without conflating compilation with resource filtering.
+3. The differences among LF, CRLF, CR, BOM, final newline, and Unicode normalization.
+4. How to control line endings with `.gitattributes`, protecting **byte-exact** fixtures.
+5. How to read resources inside a JAR via the classpath, distinguishing the path forms.
+6. Why `Properties.load(InputStream)` is not the same as `Properties.load(Reader UTF-8)` or `ResourceBundle`.
+7. How to verify with a real Java 15 program that actually compiles, packages into a JAR, and runs.
 
-**Special Note áp dụng:** Chỉ dùng những nguyên tắc/API còn phù hợp với Java và build tools hiện nay. Khi có thay đổi giữa Java 15 và JDK mới, bài chỉ rõ thay vì khuyên dùng cách xử lý đã lỗi thời.
+**Applicable Special Note:** Use only principles and APIs still appropriate for modern Java and build tools. Where behavior differs between Java 15 and newer JDKs, this lesson points it out rather than recommending obsolete workarounds.
 
-## 2. Bốn tầng encoding/EOL của một project
+## 2. Four encoding/EOL layers of a project
 
 ```text
 src/main/java/demo/App.java       --[javac -encoding]---> App.class
@@ -42,51 +42,51 @@ src/main/resources/demo/a.txt     --[copy/filter]--------> demo/a.txt
                        Java String
 ```
 
-| Tầng | Điều cần quy định | Sự cố phổ biến |
+| Layer | What must be specified | Common failure |
 | --- | --- | --- |
-| Source Java | Encoding của `.java` khi compiler đọc | Ký tự trong string literal biến dạng hoặc compile fail |
-| Resource source | Bytes, charset, EOL và BOM của `.txt/.properties/.json` | File đã sai trước khi build |
-| Build processing | Copy raw hay filter/expand, charset, include/exclude | Placeholder bị thay ngoài ý muốn; bytes thay đổi |
-| Runtime | Classpath path và charset decoder/Properties API | Không tìm thấy resource hoặc mojibake |
+| Java source | Encoding of `.java` when read by the compiler | Characters in string literals corrupted or compilation fails |
+| Resource source | Bytes, charset, EOL, and BOM of `.txt/.properties/.json` | File is already wrong before the build |
+| Build processing | Raw copy vs. filter/expand, charset, include/exclude | Placeholders replaced unintentionally; bytes altered |
+| Runtime | Classpath path and charset decoder/`Properties` API | Resource not found or mojibake |
 
-**Không có một flag duy nhất làm đúng cả bốn tầng.** `javac -encoding UTF-8` chỉ quyết định cách compiler đọc mã nguồn; nó **không chuyển toàn bộ `src/main/resources` sang UTF-8**. Còn một file là UTF-8 không nói nó đang dùng LF hay CRLF.
+**No single flag fixes all four layers.** `javac -encoding UTF-8` only governs how the compiler reads source code; it **does not convert everything in `src/main/resources` to UTF-8**. And knowing a file is UTF-8 does not tell you whether it uses LF or CRLF.
 
-Một pipeline có thể hoàn toàn đúng khi dùng resource CRLF (giao thức yêu cầu CRLF) hoặc resource binary, miễn hợp đồng được xác định và kiểm thử. Mục tiêu không phải ép mọi bytes về một dạng bất kể ngữ cảnh.
+A pipeline can be completely valid using CRLF resources (for protocols requiring CRLF) or binary resources, provided the contract is defined and tested. The goal is not to force all bytes into one form regardless of context.
 
-## 3. Charset của Java source: Java 15 và các JDK hiện đại
+## 3. Java source charset: Java 15 and modern JDKs
 
-### 3.1. Compile source rõ ràng
+### 3.1. Compile sources explicitly
 
 ```bash
 javac --release 15 -encoding UTF-8 -d out src/main/java/demo/BuildTextResourcesDemo.java
 ```
 
-- `--release 15` yêu cầu cú pháp, public API và bytecode target tương ứng Java 15. Nó không chỉ là cờ version hiển thị.
-- `-encoding UTF-8` quy định compiler đọc file `.java` dưới dạng UTF-8.
-- `-d out` ghi class files tới thư mục output.
+- `--release 15` requires syntax, public APIs, and bytecode target matching Java 15. It is not merely a display version flag.
+- `-encoding UTF-8` instructs the compiler to read `.java` files as UTF-8.
+- `-d out` writes class files to the output directory.
 
-Nếu editor lưu source theo một bảng mã khác với compiler, mã nguồn có dấu có thể lỗi ngay khi compile hoặc tạo literal không đúng. Đảm bảo editor/repo đặt UTF-8; trên CI luôn compile với một hợp đồng rõ.
+If an editor saves source code in a different encoding than the compiler uses, accented source code may fail to compile or produce incorrect string literals. Ensure editors/repos use UTF-8; on CI, always compile with an explicit contract.
 
-### 3.2. Default charset thay đổi từ JDK 18 (JEP 400)
+### 3.2. Default charset changed in JDK 18 (JEP 400)
 
-- **Java 15/JDK 17 trở xuống:** default charset ở nhiều APIs có thể phụ thuộc OS/locale/code page.
-- **JDK 18+ (JEP 400):** UTF-8 là default charset của Java SE APIs sử dụng default, với các cơ chế tương thích được mô tả riêng.
-- **Khuyến nghị không lỗi thời:** với file/protocol bắt buộc UTF-8, truyền `StandardCharsets.UTF_8` trực tiếp, đặc biệt khi phần mềm còn hỗ trợ nhiều JDK/OS.
+- **Java 15 / JDK 17 and earlier:** the default charset in many APIs can depend on OS/locale/code page.
+- **JDK 18+ (JEP 400):** UTF-8 is the default charset for Java SE APIs that use the default, with separately documented compatibility mechanisms.
+- **Future-proof recommendation:** for files/protocols requiring UTF-8, pass `StandardCharsets.UTF_8` explicitly, especially when software supports multiple JDKs/OSes.
 
-Ví dụ:
+Example:
 
 ```java
 try (InputStream in = ...;
      Reader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
-    // Reader biến UTF-8 bytes thành Java characters.
+    // Reader turns UTF-8 bytes into Java characters.
 }
 ```
 
-Đây là **mã minh họa trong một phương thức**, cần stream hợp lệ và các import `java.io.*`, `java.nio.charset.StandardCharsets`.
+This is **illustrative code inside a method**, requiring a valid stream and `java.io.*`, `java.nio.charset.StandardCharsets` imports.
 
-**Ngoại lệ quan trọng:** `Files.readString(path)` và `Files.writeString(path,text)` đã mặc định **UTF-8 theo API từ Java 11**, không dùng default charset tùy OS. Vì vậy không thể nói “mọi method không có tham số Charset đều phụ thuộc default”. Tốt nhất vẫn ghi rõ `Files.readString(path, StandardCharsets.UTF_8)` khi yêu cầu readability.
+**Important exception:** `Files.readString(path)` and `Files.writeString(path, text)` have defaulted to **UTF-8 by API specification since Java 11**, not the OS-dependent default charset. Thus you cannot say "every method without a `Charset` parameter depends on the default." It is still good practice to write `Files.readString(path, StandardCharsets.UTF_8)` explicitly when readability demands it.
 
-### 3.3. Số ký tự không bằng số bytes
+### 3.3. Character count does not equal byte count
 
 ```java
 String message = "Cà phê ☕";
@@ -95,37 +95,37 @@ int utf16Units = message.length();
 int utf8Bytes = encoded.length;
 ```
 
-Đoạn này nằm trong một phương thức; `String.length()` trả số đơn vị UTF-16, trong khi `encoded.length` trả số byte UTF-8. Khi giới hạn payload/file/protocol, dùng **bytes thực** chứ không lấy length của String rồi suy thành byte count.
+This snippet runs inside a method; `String.length()` returns the number of UTF-16 code units, whereas `encoded.length` returns the number of UTF-8 bytes. When enforcing payload/file/protocol limits, use the **actual byte count**, never `String.length()` as a stand-in.
 
-## 4. Ranh giới dòng: LF, CRLF và CR
+## 4. Line boundaries: LF, CRLF, and CR
 
-| Kết thúc dòng | Java escape | Hex bytes của UTF-8 | Ví dụ |
+| Line ending | Java escape | UTF-8 hex bytes | Example |
 | --- | --- | --- | --- |
-| LF | `\n` | `0A` | Phổ biến trong repository và Unix |
-| CRLF | `\r\n` | `0D 0A` | Phổ biến ở nhiều file Windows và giao thức cụ thể |
-| CR | `\r` | `0D` | Một số dữ liệu/fixture hoặc legacy format |
+| LF | `\n` | `0A` | Common in repositories and Unix |
+| CRLF | `\r\n` | `0D 0A` | Common in many Windows files and specific protocols |
+| CR | `\r` | `0D` | Certain data/fixtures or legacy formats |
 
-Một file UTF-8 vẫn có thể chứa cả ba dạng. Hai file:
+A UTF-8 file can even contain all three forms. Two files:
 
 ```text
 A\nB\n
 A\r\nB\r\n
 ```
 
-có thể trông giống nhau trong editor, nhưng raw bytes khác, SHA-256 khác và độ dài bytes khác. Đặc biệt khi dữ liệu được **ký số/hash**, đổi newline khiến chữ ký/hash sai.
+may look identical in an editor, yet have different raw bytes, different SHA-256 hashes, and different byte lengths. Especially when data is **digitally signed/hashed**, changing newlines breaks signatures/hashes.
 
-### 4.1. Java nhận biết line endings nhưng không nhất thiết bảo toàn chúng
+### 4.1. Java recognizes line endings but does not necessarily preserve them
 
-`String.lines()` từ Java 11 phân tách dòng dựa vào **LF, CRLF và CR** và trả phần nội dung **không chứa terminator**. Ví dụ:
+`String.lines()` (since Java 11) splits lines by **LF, CRLF, and CR** and returns line contents **without terminators**. Example:
 
 ```java
 String mixed = "A\r\nB\nC\r";
 System.out.println(mixed.lines().count()); // 3
 ```
 
-`BufferedReader.readLine()` cũng đọc nội dung dòng thay vì giữ nguyên terminator. Vì vậy, hai file khác EOL có thể cho cùng danh sách dòng. Nếu cần xác minh EOL cụ thể, phải kiểm tra raw bytes hoặc String trước khi tách dòng.
+`BufferedReader.readLine()` also reads line content without preserving the terminator. Consequently, two files with different EOLs can yield the exact same list of lines. If you need to verify specific EOLs, inspect the raw bytes or the String before splitting lines.
 
-### 4.2. Normalize đúng thứ tự và chỉ khi được phép
+### 4.2. Normalize in the right order and only when permitted
 
 ```java
 String canonical = original
@@ -134,19 +134,19 @@ String canonical = original
 byte[] canonicalBytes = canonical.getBytes(StandardCharsets.UTF_8);
 ```
 
-Đây là snippet với `String original`. **Thay CRLF trước CR** để tránh vô tình biến `\r\n` thành hai `\n`. Có thể lựa chọn LF làm canonical EOL cho README/config/JSON của một dự án nếu format cho phép.
+This snippet uses a `String original`. **Replace CRLF before CR** to avoid accidentally turning `\r\n` into two `\n` characters. You can choose LF as the canonical EOL for a project's README/config/JSON if the format allows it.
 
-**Không được tự normalize**:
-- Test fixture muốn chứng minh CRLF được xử lý đúng.
-- Wire protocol thực sự yêu cầu CRLF.
-- Files đang được so raw hash/signature.
-- Dữ liệu cần bảo toàn nguyên văn hoặc có ràng buộc pháp lý/byte-for-byte.
+**Do not auto-normalize**:
+- Test fixtures meant to prove CRLF is handled correctly.
+- Wire protocols that genuinely require CRLF.
+- Files being compared by raw hash/signature.
+- Data requiring verbatim preservation or byte-for-byte legal/contractual constraints.
 
-Nếu muốn tạo file theo chuẩn OS, `System.lineSeparator()` có ý nghĩa; nhưng đối với artifact reproducible hoặc format quy định LF, hãy ghi LF trực tiếp. Cũng cần quyết định **file có newline cuối hay không**: `"A"` và `"A\n"` là hai byte sequences khác nhau.
+If generating files matching OS conventions, `System.lineSeparator()` makes sense; for reproducible artifacts or formats mandating LF, write LF explicitly. You must also decide **whether a file ends with a final newline**: `"A"` and `"A\n"` are two different byte sequences.
 
-## 5. Git .gitattributes: chính sách EOL không phải chính sách charset
+## 5. Git `.gitattributes`: EOL policy, not charset policy
 
-Ví dụ một repository đa hệ điều hành:
+Example cross-OS repository configuration:
 
 ```gitattributes
 * text=auto
@@ -166,13 +166,13 @@ Ví dụ một repository đa hệ điều hành:
 test-fixtures/required-crlf.dat -text
 ```
 
-- `text eol=lf` điều khiển **end-of-line conversion** của tracked text khi đi giữa Git index và working tree.
-- `-text` bảo Git **không chuyển đổi** EOL của file; dùng cho binary và những fixtures cần bytes chính xác.
-- `text=auto` cho Git nhận diện text/binary, không đủ bảo đảm mọi file đặc biệt được giữ nguyên.
-- `core.autocrlf`/`core.eol` của người dùng vẫn có tác động khi không có rule cụ thể.
-- **`.gitattributes` không tự transcode file sang UTF-8**. Charset là hợp đồng khác.
+- `text eol=lf` controls **end-of-line conversion** of tracked text between the Git index and working tree.
+- `-text` tells Git **not to convert** EOLs in the file; use it for binaries and fixtures requiring exact bytes.
+- `text=auto` lets Git auto-detect text/binary, which is insufficient to guarantee special files remain untouched.
+- A user's `core.autocrlf`/`core.eol` still has an effect when no specific rule matches.
+- **`.gitattributes` does not transcode files to UTF-8.** Charset is a separate contract.
 
-Kiểm tra:
+Inspection commands:
 
 ```bash
 git check-attr text eol -- src/main/resources/demo/message.txt
@@ -180,13 +180,13 @@ git ls-files --eol
 git diff --check
 ```
 
-**Điểm dễ mắc:** Nếu test cần file CRLF nhưng bạn đặt `*.txt text eol=lf`, Git có thể chuẩn hóa file đó theo LF khi checkout. Đặt ngoại lệ cụ thể `-text` cho fixture, hoặc lưu test dưới dạng bytes được dựng bởi chương trình.
+**Common pitfall:** If a test needs a CRLF file while you set `*.txt text eol=lf`, Git can normalize that file to LF on checkout. Add a specific `-text` exception for the fixture, or construct the test bytes programmatically.
 
-Thay đổi .gitattributes cho repository đã có lịch sử cần được review riêng; `git add --renormalize .` có thể được dùng sau khi kiểm tra chính sách, nhưng không chạy mù vì có thể sửa rất nhiều file hoặc fixtures không nên bị đổi.
+Modifying `.gitattributes` in a repository with existing history needs separate review; `git add --renormalize .` can be used after checking policies, but never run it blindly because it can alter many files or fixtures that must not change.
 
-## 6. Resource và classpath: IDE đúng chưa chắc JAR đúng
+## 6. Resources and classpath: working in the IDE does not guarantee the JAR works
 
-### 6.1. Layout project thông dụng
+### 6.1. Common project layout
 
 ```text
 project/
@@ -195,7 +195,7 @@ project/
   src/main/resources/demo/labels.properties
 ```
 
-Sau build, JAR cần chứa các entry:
+After building, the JAR must contain the entries:
 
 ```text
 demo/BuildTextResourcesDemo.class
@@ -203,9 +203,9 @@ demo/message.txt
 demo/labels.properties
 ```
 
-Đừng dùng `Path.of("src/main/resources/demo/message.txt")` trong production để đọc resource. Đường dẫn đó chỉ có thể tồn tại khi current working directory là project root. Sau triển khai JAR, file nguồn không nhất thiết còn nằm trên máy.
+Do not use `Path.of("src/main/resources/demo/message.txt")` in production to read a resource. That path only happens to exist when the current working directory is the project root. After deploying a JAR, source files are not necessarily present on the machine.
 
-### 6.2. Class.getResourceAsStream và ClassLoader.getResourceAsStream
+### 6.2. `Class.getResourceAsStream` and `ClassLoader.getResourceAsStream`
 
 ```java
 try (InputStream in = BuildTextResourcesDemo.class
@@ -217,32 +217,32 @@ try (InputStream in = BuildTextResourcesDemo.class
 }
 ```
 
-Đoạn code nằm trong method của class ở package `demo` và cần imports `java.io.*`. Quy tắc:
+This snippet sits in a method of a class in package `demo` and requires `java.io.*` imports. Rules:
 
-| API | Path | Chỉ tới |
+| API | Path | Resolves to |
 | --- | --- | --- |
-| `Demo.class.getResourceAsStream("message.txt")` | Không có slash đầu | `demo/message.txt` vì relative to package |
-| `Demo.class.getResourceAsStream("/demo/message.txt")` | Slash đầu | `demo/message.txt` từ classpath root |
-| `Demo.class.getClassLoader().getResourceAsStream("demo/message.txt")` | Không có slash đầu | `demo/message.txt` từ classloader root |
+| `Demo.class.getResourceAsStream("message.txt")` | No leading slash | `demo/message.txt` (relative to package) |
+| `Demo.class.getResourceAsStream("/demo/message.txt")` | Leading slash | `demo/message.txt` from classpath root |
+| `Demo.class.getClassLoader().getResourceAsStream("demo/message.txt")` | No leading slash | `demo/message.txt` from classloader root |
 
-**Luôn kiểm tra `null`** nếu resource thiếu. Không biến một resource bị bỏ khỏi build thành `NullPointerException` khó hiểu trong logic nghiệp vụ.
+**Always check for `null`** in case a resource is missing. Never let a resource dropped from the build turn into a confusing `NullPointerException` inside business logic.
 
-Trong JAR, resource có URL dạng `jar:file:...!/demo/message.txt` hoặc tương đương. Đừng mặc định `Paths.get(resourceUrl.toURI())` hoạt động như file thường; `getResourceAsStream` thích hợp để đọc nội dung mà không quan tâm resource nằm trong thư mục hay archive.
+Inside a JAR, a resource has a URL such as `jar:file:...!/demo/message.txt` or equivalent. Do not assume `Paths.get(resourceUrl.toURI())` works like an ordinary file; `getResourceAsStream` is suited for reading content regardless of whether the resource lives in a directory or an archive.
 
-### 6.3. Kiểm tra file JAR thật
+### 6.3. Inspecting the real JAR
 
 ```bash
 jar --list --file demo.jar
 java -cp demo.jar demo.BuildTextResourcesDemo
 ```
 
-Bước đầu kiểm tra tên entry; bước sau kiểm tra classloader thực sự đọc được file. Nếu dùng Maven/Gradle, cần test final JAR thay vì chỉ chạy code trong IDE.
+The first step checks entry names; the second verifies the classloader actually reads the file. When using Maven/Gradle, test the final JAR rather than only running code from the IDE.
 
-## 7. UTF-8 BOM, strict decoding và Unicode normalization
+## 7. UTF-8 BOM, strict decoding, and Unicode normalization
 
-### 7.1. UTF-8 BOM không bắt buộc
+### 7.1. UTF-8 BOM is optional
 
-Ba byte đầu `EF BB BF` biểu diễn UTF-8 BOM. Nhiều format UTF-8 **không yêu cầu** BOM, nhưng một số editor/tool có thể thêm nó. Khi decode, U+FEFF có thể xuất hiện ở đầu String và làm khóa config không khớp.
+The leading three bytes `EF BB BF` represent a UTF-8 BOM. Many UTF-8 formats **do not require** a BOM, yet some editors/tools add it. Upon decoding, `U+FEFF` can appear at the start of the String and break config key matching.
 
 ```java
 boolean bom = data.length >= 3
@@ -251,9 +251,9 @@ boolean bom = data.length >= 3
         && (data[2] & 0xFF) == 0xBF;
 ```
 
-Đây là snippet với `byte[] data`. Nếu format cấm BOM, hãy kiểm tra ở **raw bytes**, fail fast hoặc strip chính xác prefix theo hợp đồng; không dùng `trim()` hoặc `strip()` để tự động “sửa” dữ liệu.
+This is a snippet using `byte[] data`. If a format forbids BOM, check the **raw bytes**, fail fast, or strip the exact prefix per contract; do not use `trim()` or `strip()` to silently "fix" data.
 
-### 7.2. Decode strict thay vì thay lỗi bằng `�`
+### 7.2. Strict decoding instead of replacing errors with ``
 
 ```java
 String text = StandardCharsets.UTF_8.newDecoder()
@@ -263,36 +263,36 @@ String text = StandardCharsets.UTF_8.newDecoder()
         .toString();
 ```
 
-Code nằm trong method có imports `java.nio.*` và `java.nio.charset.*`, biến `raw` hợp lệ và xử lý `CharacterCodingException`. Đây là lựa chọn tốt cho text config, fixture và dữ liệu protocol cần tính đúng đắn. `new String(bytes, UTF_8)` có thể thay bytes lỗi bằng replacement character nên không luôn phù hợp cho kiểm tra.
+This code sits in a method with `java.nio.*` and `java.nio.charset.*` imports, a valid `raw` array, and handling for `CharacterCodingException`. It is a good choice for text configs, fixtures, and protocol data requiring correctness. `new String(bytes, UTF_8)` can replace invalid bytes with the replacement character and is therefore not always suitable for validation.
 
-### 7.3. Unicode NFC/NFD khác EOL
+### 7.3. Unicode NFC/NFD differs from EOL
 
-Hai chuỗi tiếng Việt có thể trông giống nhưng dùng precomposed/combining Unicode code points khác nhau, kéo theo UTF-8 bytes khác. Nếu business contract yêu cầu canonical Unicode, chọn chính sách và dùng:
+Two Vietnamese strings can look identical while using different precomposed vs. combining Unicode code points, resulting in different UTF-8 bytes. If a business contract requires canonical Unicode, pick a policy and apply:
 
 ```java
 String canonical = java.text.Normalizer.normalize(
         value, java.text.Normalizer.Form.NFC);
 ```
 
-Đây là phép biến đổi **khác** chuẩn hóa LF/CRLF. Đối với nội dung cần signature/hash, hai phía phải áp dụng quy tắc normalization **trước** khi ký; không tự sửa một phía sau đó.
+This transformation is **distinct from** LF/CRLF normalization. For content requiring signatures/hashes, both parties must apply normalization rules **before** signing; do not alter one side afterward.
 
-## 8. .properties: cùng tên file, ba cách đọc khác nhau
+## 8. `.properties`: same file extension, three different reading behaviors
 
-Đây là nguồn gốc phổ biến của lỗi tiếng Việt sau build.
+This is a classic source of post-build Vietnamese text bugs.
 
-### 8.1. Properties.load(InputStream): ISO-8859-1
+### 8.1. `Properties.load(InputStream)`: ISO-8859-1
 
-`java.util.Properties.load(InputStream)` giải mã bytes bằng **ISO-8859-1 theo hợp đồng Javadoc**, kể cả khi JVM default charset là UTF-8. Những ký tự Unicode ngoài Latin-1 cần escape theo syntax properties nếu chọn overload này.
+`java.util.Properties.load(InputStream)` decodes bytes using **ISO-8859-1 per its Javadoc contract**, even when the JVM default charset is UTF-8. Unicode characters outside Latin-1 require escapes per properties syntax when choosing this overload.
 
-Với UTF-8 thô:
+With raw UTF-8:
 
 ```properties
 message=Chào Việt Nam
 ```
 
-đọc bằng `load(InputStream)` có thể tạo mojibake. Đây không phải bug Java hoặc vấn đề LF.
+reading via `load(InputStream)` can produce mojibake. This is neither a Java bug nor an LF issue.
 
-### 8.2. Properties.load(Reader): charset của Reader
+### 8.2. `Properties.load(Reader)`: uses the Reader's charset
 
 ```java
 Properties props = new Properties();
@@ -307,27 +307,27 @@ try (InputStream in = MyClass.class
 }
 ```
 
-Đây là snippet trong method thích hợp (cần imports `java.io.*`, `java.util.*`, `java.nio.charset.StandardCharsets`). `Reader` đã decode UTF-8 nên `Properties` nhận Unicode text đúng. Dĩ nhiên vẫn phải tôn trọng grammar của properties (backslash, separator, comment, continuation).
+This is a snippet inside an appropriate method (requiring `java.io.*`, `java.util.*`, `java.nio.charset.StandardCharsets`). The `Reader` decodes UTF-8 so `Properties` receives accurate Unicode text. Of course, you must still respect properties grammar (backslashes, separators, comments, line continuations).
 
-### 8.3. ResourceBundle / PropertyResourceBundle từ Java 9+
+### 8.3. `ResourceBundle` / `PropertyResourceBundle` since Java 9+
 
-Với `ResourceBundle.getBundle("demo.labels", Locale.ROOT)`, file `demo/labels.properties` được đọc **UTF-8 theo mặc định** từ Java 9 và có **fallback ISO-8859-1** khi gặp malformed/unmappable UTF-8 theo Javadoc.
+With `ResourceBundle.getBundle("demo.labels", Locale.ROOT)`, `demo/labels.properties` is read as **UTF-8 by default** since Java 9, with an **ISO-8859-1 fallback** upon encountering malformed/unmappable UTF-8 per Javadoc.
 
-Nếu cần strict UTF-8 không fallback, `java.util.PropertyResourceBundle.encoding=UTF-8` là một system property được hỗ trợ, cần được thiết lập **trước khi class được khởi tạo**; không kỳ vọng thay đổi property lúc runtime sẽ đổi behavior đã init.
+If strict UTF-8 without fallback is required, `java.util.PropertyResourceBundle.encoding=UTF-8` is a supported system property that must be set **before the class is initialized**; do not expect changing the property at runtime to alter already-initialized behavior.
 
-| API | Charset đọc .properties | UTF-8 có dấu |
+| API | `.properties` read charset | Accented UTF-8 |
 | --- | --- | --- |
-| `Properties.load(InputStream)` | ISO-8859-1 | Không trực tiếp phù hợp |
-| `Properties.load(Reader UTF-8)` | UTF-8 | Phù hợp |
-| `ResourceBundle/PropertyResourceBundle` | UTF-8 mặc định Java 9+, có fallback | Phù hợp với UTF-8 hợp lệ |
+| `Properties.load(InputStream)` | ISO-8859-1 | Not directly suitable |
+| `Properties.load(Reader UTF-8)` | UTF-8 | Suitable |
+| `ResourceBundle`/`PropertyResourceBundle` | UTF-8 default since Java 9+, with fallback | Suitable for valid UTF-8 |
 
-**Không nên nói** “mọi .properties của Java bắt buộc Latin-1” hoặc “mọi .properties của Java giờ tự UTF-8”. Phải phân biệt API và overload.
+**Do not say** "all Java `.properties` must be Latin-1" or "all Java `.properties` are now automatically UTF-8." Distinguish the API and overload.
 
-## 9. Maven: sourceEncoding, release và filtering resources
+## 9. Maven: `sourceEncoding`, `release`, and resource filtering
 
-### 9.1. Mẫu POM liên quan Java 15
+### 9.1. POM snippet for Java 15
 
-Đoạn bên trong `<project>` của `pom.xml`:
+Section inside `<project>` of `pom.xml`:
 
 ```xml
 <properties>
@@ -345,14 +345,14 @@ Nếu cần strict UTF-8 không fallback, `java.util.PropertyResourceBundle.enco
 </build>
 ```
 
-- `project.build.sourceEncoding` là cấu hình phổ biến cho compiler/resources plugins.
-- `maven.compiler.release=15` giới hạn cú pháp, API, bytecode theo Java 15 (khi plugin/JDK hỗ trợ).
-- `filtering=false` yêu cầu **không làm text token expansion** trên vùng resources này.
-- **Copy không filtering không đồng nghĩa tự normalize CRLF thành LF**: resource source có bytes nào còn phụ thuộc Git checkout/editor. Cần policy EOL và test.
+- `project.build.sourceEncoding` is the standard property for compiler/resources plugins.
+- `maven.compiler.release=15` restricts syntax, APIs, and bytecode to Java 15 (when supported by the plugin/JDK).
+- `filtering=false` instructs Maven **not to perform text token expansion** on this resource directory.
+- **Copying without filtering does not automatically normalize CRLF to LF:** which bytes the source resource has still depends on Git checkout/editor. You need an EOL policy and tests.
 
-### 9.2. Filtering chỉ những file template có chủ đích
+### 9.2. Filter only intentional template files
 
-Nếu cần file build-info được nội suy:
+If an interpolated `build-info` file is needed:
 
 ```xml
 <build>
@@ -370,26 +370,26 @@ Nếu cần file build-info được nội suy:
 </build>
 ```
 
-Đây là **mẫu thay thế cho block build ở trên**, không phải hai block `<build>` cùng tồn tại trong một POM. File có placeholder nên ở folder riêng; các fixtures, ảnh, JSON/template dùng syntax tương tự và files đòi hash byte-exact không được filter bừa.
+This is a **replacement for the `<build>` block above**, not a second `<build>` block in the same POM. Files with placeholders should live in a separate folder; fixtures, images, JSON/templates using similar syntax, and files requiring byte-exact hashes must not be filtered indiscriminately.
 
-Maven Resources Plugin hỗ trợ `encoding` cho filtered text và với các phiên bản có tính năng đó còn có `propertiesEncoding` (từ 3.2.0) dành cho filtered .properties. Chọn phiên bản plugin phù hợp JDK/Maven đang dùng, đặt encoding UTF-8 rõ ràng, không suy rằng `-encoding` của javac sẽ điều khiển plugin resources.
+The Maven Resources Plugin supports `encoding` for filtered text and, on versions offering it, `propertiesEncoding` (since 3.2.0) for filtered `.properties`. Choose plugin versions compatible with your JDK/Maven, set UTF-8 explicitly, and do not assume `javac`'s `-encoding` controls the resources plugin.
 
-Nếu dùng template `${project.version}` hoặc `@project.version@`, filtering có thể thay nó; nếu cú pháp đó là **literal của ứng dụng** chứ không phải build variable, cần escape/tách khỏi vùng filter.
+If using templates like `${project.version}` or `@project.version@`, filtering can substitute them; if that syntax is an **application literal** rather than a build variable, escape it or isolate it outside filtered directories.
 
-### 9.3. Kiểm chứng output Maven
+### 9.3. Verifying Maven output
 
 ```bash
 mvn process-resources
-# Đọc target/classes/demo/message.txt rồi so bytes với expected.
+# Read target/classes/demo/message.txt and compare bytes with expected.
 mvn package
 jar --list --file target/your-artifact.jar
 ```
 
-Tên `your-artifact.jar` ở đây là **ví dụ đường dẫn cần thay bằng tên artifact thực tế**, không phải file demo có sẵn. Không đưa binary vào filtering. Nếu resource không thay đổi theo contract, so SHA-256 của **source file, copied file và JAR entry**.
+`your-artifact.jar` here is an **example path to replace with your real artifact name**, not a pre-existing demo file. Never pass binaries through filtering. If a resource must stay byte-unchanged per contract, compare SHA-256 across **the source file, copied file, and JAR entry**.
 
-## 10. Gradle: JavaCompile và ProcessResources
+## 10. Gradle: `JavaCompile` and `ProcessResources`
 
-Với Gradle Kotlin DSL `build.gradle.kts` dùng Java plugin, có thể cấu hình rõ:
+In a Gradle Kotlin DSL `build.gradle.kts` using the Java plugin, configure explicitly:
 
 ```kotlin
 plugins {
@@ -417,20 +417,20 @@ tasks.processResources {
 }
 ```
 
-Đây là **cấu hình minh họa**, cần Gradle version hỗ trợ và toolchain đã cài. Nó cho thấy:
-- `options.encoding` áp dụng cho source Java.
-- `options.release.set(15)` target Java SE 15, dù toolchain đang dùng JDK 21.
-- `filteringCharset` áp dụng cho **text filtering** trong `CopySpec/ProcessResources`.
-- `filesMatching` hạn chế expand vào đúng `build-info.properties`; không biến tất cả resources thành template.
-- `expand` có thể xử lý placeholder kiểu Groovy `${buildVersion}`, nên không chạy trên resource chưa tin cậy hoặc file cần giữ nguyên literal syntax.
+This is an **illustrative configuration**, requiring a supporting Gradle version and installed toolchain. It shows:
+- `options.encoding` applies to Java sources.
+- `options.release.set(15)` targets Java SE 15, even though the toolchain uses JDK 21.
+- `filteringCharset` applies to **text filtering** in `CopySpec/ProcessResources`.
+- `filesMatching` restricts expansion solely to `build-info.properties` rather than treating all resources as templates.
+- `expand` evaluates Groovy-style placeholders such as `${buildVersion}`, so never run it on untrusted resources or files requiring verbatim literal syntax.
 
-Theo Gradle docs hiện hành, khi không khai báo `filteringCharset`, filter dùng JVM default charset của môi trường build. Vì thế Java 15/JDK 17 có thể khác JDK 18+; khai báo rõ giúp nhất quán.
+According to current Gradle documentation, when `filteringCharset` is omitted, filtering uses the build environment's JVM default charset. Consequently, Java 15/JDK 17 can differ from JDK 18+; setting it explicitly ensures consistency.
 
-**Không nhầm:** việc `processResources` copy resource không có nghĩa nó được phép đổi line endings khi bạn chỉ muốn copy bytes. Nếu cần transform EOL, hãy thêm một bước **có chủ đích**, không lạm dụng filter cả thư mục.
+**Do not confuse:** `processResources` copying resources does not mean it is supposed to alter line endings when you only want a byte copy. If EOL transformation is needed, add an **intentional** step rather than misusing filtering across an entire directory.
 
-## 11. Chương trình Java 15 hoàn chỉnh: EOL, UTF-8 và Properties
+## 11. Complete Java 15 program: EOL, UTF-8, and Properties
 
-### 11.1. Các file đầu vào
+### 11.1. Input files
 
 ```text
 src/main/java/demo/BuildTextResourcesDemo.java
@@ -438,15 +438,15 @@ src/main/resources/demo/message.txt
 src/main/resources/demo/labels.properties
 ```
 
-Fixture `message.txt` được **cố ý** tạo ở UTF-8 no BOM với nội dung:
+The `message.txt` fixture is **intentionally** created as UTF-8 without BOM with contents:
 
 ```text
 "Cà phê ☕" + CRLF + "Dòng 2" + LF + "Dòng 3" + CR
 ```
 
-Tức là ba dạng EOL ở ba vị trí khác nhau. File `labels.properties` là UTF-8 no BOM chứa `message=Chào Việt Nam` và LF cuối file.
+That is, three different EOL forms at three positions. `labels.properties` is UTF-8 without BOM containing `message=Chào Việt Nam` and a trailing LF.
 
-Để không phụ thuộc vào editor, trên PowerShell 5.1+ có thể tạo fixture như sau (chạy ở project root):
+To avoid editor differences, on PowerShell 5.1+ you can create the fixtures as follows (run at project root):
 
 ```powershell
 New-Item -ItemType Directory -Force "src/main/resources/demo" | Out-Null
@@ -456,11 +456,11 @@ $text = "Cà phê ☕" + [char]13 + [char]10 + "Dòng 2" + [char]10 + "Dòng 3" 
 [System.IO.File]::WriteAllText("src/main/resources/demo/labels.properties", "message=Chào Việt Nam" + [char]10, $utf8)
 ```
 
-Nếu fixture này được commit vào Git, cần thêm rule riêng `-text` để giữ nguyên bytes; nếu `*.txt text eol=lf` ghi đè nó, test không còn kiểm tra CRLF nữa.
+If these fixtures are committed to Git, add a dedicated `-text` rule to preserve bytes; if `*.txt text eol=lf` overrides it, the test will no longer verify CRLF.
 
-### 11.2. Source chạy độc lập
+### 11.2. Standalone source
 
-Lưu đúng tên `src/main/java/demo/BuildTextResourcesDemo.java`:
+Save strictly as `src/main/java/demo/BuildTextResourcesDemo.java`:
 
 ```java
 package demo;
@@ -561,11 +561,11 @@ public final class BuildTextResourcesDemo {
 }
 ```
 
-Trong chương trình, helper `resource("message.txt")` đã kiểm tra `null`. Hai stream đọc labels giả định file được đóng gói theo bài thử. **Trong production phải kiểm tra null cho cả labels**, thay vì để `InputStreamReader`/`Properties.load` ném NPE khi resource thiếu.
+In this program, the `resource("message.txt")` helper checks for `null`. The two streams reading `labels` assume the file was packaged per the exercise. **In production, check `null` for `labels` as well**, rather than letting `InputStreamReader`/`Properties.load` throw an NPE when a resource is missing.
 
-### 11.3. Compile, copy và chạy từ JAR
+### 11.3. Compile, copy, and run from JAR
 
-Trên Linux/macOS shell:
+On Linux/macOS shell:
 
 ```bash
 mkdir -p out
@@ -579,7 +579,7 @@ jar --list --file demo.jar
 java -cp demo.jar demo.BuildTextResourcesDemo
 ```
 
-Trên PowerShell, sau khi chuẩn bị fixture:
+On PowerShell, after preparing the fixtures:
 
 ```powershell
 New-Item -ItemType Directory -Force "out" | Out-Null
@@ -590,7 +590,7 @@ jar --list --file demo.jar
 java -cp demo.jar demo.BuildTextResourcesDemo
 ```
 
-**Đã kiểm thử thực tế** với `javac --release 15 -encoding UTF-8`, tạo JAR và chạy bằng **OpenJDK 24.0.2**. Cả run từ classes directory và từ JAR cho cùng **10 dòng stdout chính xác**:
+**Actually tested** with `javac --release 15 -encoding UTF-8`, packaged into a JAR, and run on **OpenJDK 24.0.2**. Both running from the classes directory and from the JAR produced the exact same **10 lines of stdout**:
 
 ```text
 resource decoded exactly: true
@@ -605,19 +605,19 @@ Properties InputStream UTF-8 correct: false
 ResourceBundle value correct: true
 ```
 
-Các dòng trên chứng minh:
-- UTF-8 resource được đọc đúng, không có BOM.
-- CRLF, LF và CR được đếm riêng; `String.lines()` vẫn thấy 3 dòng.
-- Chuẩn hóa EOL đổi hash của raw bytes.
-- `Properties.load(Reader UTF-8)` đọc đúng tiếng Việt; `Properties.load(InputStream)` không đọc UTF-8 thô theo cùng cách.
-- `ResourceBundle` Java 9+ đọc bundle UTF-8 hợp lệ.
-- Classpath resources tồn tại và hoạt động khi chạy từ JAR.
+These lines prove:
+- The UTF-8 resource decoded cleanly without a BOM.
+- CRLF, LF, and CR were counted individually; `String.lines()` still saw 3 lines.
+- EOL normalization changed the hash of the raw bytes.
+- `Properties.load(Reader UTF-8)` read Vietnamese text properly; `Properties.load(InputStream)` did not decode raw UTF-8 the same way.
+- Java 9+ `ResourceBundle` read the valid UTF-8 bundle.
+- Classpath resources exist and work when executed from the JAR.
 
-**Giới hạn thử nghiệm:** Mã Java và JAR đã chạy; các đoạn Maven/Gradle là **mẫu cấu hình cần kiểm tra với build tool/version thật của dự án**, không được coi đã thử mọi plugin/OS. Console hiển thị Unicode cũng phụ thuộc terminal encoding, khác với bytes trong resource.
+**Testing limitation:** The Java code and JAR were executed; the Maven/Gradle snippets are **sample configurations to verify against your project's real build tool/version**, not claimed to have been tested across every plugin/OS. Console Unicode display also depends on terminal encoding, which differs from the bytes inside the resource.
 
-## 12. Text blocks Java 15 không thay thế resource files
+## 12. Java 15 text blocks do not replace resource files
 
-Text blocks (ba dấu nháy kép) là tính năng Java chính thức từ **Java 15**:
+Text blocks (triple double quotes) are a standard Java feature since **Java 15**:
 
 ```java
 String query = """
@@ -627,19 +627,19 @@ String query = """
         """;
 ```
 
-Compiler có quy tắc riêng về incidental indentation và line terminators của text blocks. **Những quy tắc đó không tự áp dụng cho resource file** được copy từ `src/main/resources`: resource vẫn là bytes do Git và build tool xử lý.
+The compiler enforces specific rules for incidental indentation and line terminators in text blocks. **Those rules do not automatically apply to resource files** copied from `src/main/resources`: resources remain bytes handled by Git and build tools.
 
-Chọn text blocks nếu literal nhỏ, cố định và gắn với code. Chọn classpath resources nếu cần file config, localized messages, fixtures, hoặc muốn kiểm soát raw bytes độc lập. Đừng dùng text block như một mẹo “tự động sửa encoding” của cả dự án.
+Choose text blocks for small, fixed literals tied to code. Choose classpath resources for config files, localized messages, fixtures, or when raw bytes must be controlled independently. Do not treat text blocks as an "auto-fix encoding" trick for an entire project.
 
-## 13. Reproducible build: kiểm tra resource entry chứ không chỉ JAR hash
+## 13. Reproducible builds: verify resource entries, not just the JAR hash
 
-Cùng source có thể cho JAR khác vì **timestamps, thứ tự entries, zip metadata, generated version/time, plugin/JDK version** hoặc resource transformation. Ngoài ra, một Git checkout Windows có CRLF và một checkout Linux có LF sẽ khiến cùng file text hiển thị tương tự nhưng bytes khác.
+Identical sources can yield different JARs due to **timestamps, entry ordering, zip metadata, generated version/time, plugin/JDK versions**, or resource transformations. Moreover, a Windows Git checkout with CRLF and a Linux checkout with LF make the same text file look similar while having different bytes.
 
-Hai cấp kiểm thử:
-1. **Bytes của từng resource**: nếu file không được filter, so SHA-256 source → build output → JAR entry; nếu được filter có chủ đích, so với **expected generated bytes**.
-2. **Reproducible toàn artifact**: cần thêm cấu hình archive metadata/timestamp và toolchain ổn định. Hash của một JAR không giải thích riêng resource nào bị đổi.
+Two levels of verification:
+1. **Per-resource bytes**: if a file is unfiltered, compare SHA-256 across source → build output → JAR entry; if intentionally filtered, compare against **expected generated bytes**.
+2. **Whole-artifact reproducibility**: requires configuring archive metadata/timestamps and a stable toolchain. A whole-JAR hash alone cannot explain which individual resource changed.
 
-Có thể đọc một entry bằng Java:
+You can read an entry in Java:
 
 ```java
 try (java.util.jar.JarFile jar =
@@ -651,130 +651,130 @@ try (java.util.jar.JarFile jar =
     }
     try (InputStream in = jar.getInputStream(entry)) {
         byte[] packagedBytes = in.readAllBytes();
-        // Hash packagedBytes và so với expected bytes.
+        // Hash packagedBytes and compare with expected bytes.
     }
 }
 ```
 
-Đoạn này là **snippet trong method** có imports `java.io.*`; không phải phần của chương trình mục 11. Đừng coi hash của **toàn file JAR** là bằng chứng entry text giữ nguyên bytes. Nếu build cố tình expand version, thay đổi bytes là đúng **khi và chỉ khi expected output đã được định nghĩa**.
+This is a **method-level snippet** requiring `java.io.*` imports; it is not part of the section 11 program. Do not treat a **whole-JAR** hash as proof that a text entry kept its bytes unchanged. If the build intentionally expands a version, byte changes are valid **if and only if expected output is defined**.
 
-## 14. Ma trận sự cố và cách tìm đúng tầng
+## 14. Troubleshooting matrix and finding the right layer
 
-| Triệu chứng | Nghi vấn | Cách kiểm chứng |
+| Symptom | Suspect | How to verify |
 | --- | --- | --- |
-| Source compile lỗi với chữ Việt | Editor/`javac -encoding` không khớp | Inspect source bytes, compile rõ UTF-8 |
-| Tiếng Việt thành `ChÃ o` | UTF-8 bytes bị đọc Latin-1; filter charset sai | Kiểm tra API `Properties` hoặc Maven/Gradle filtering |
-| IDE chạy được, JAR resource missing | Resource path/copy/packaging sai | `jar --list`, classpath absolute vs package-relative |
-| Windows fail, Linux pass | CRLF/LF, BOM, default charset, path | `git ls-files --eol`, hash, strict decoder, JDK version |
-| SHA resource sau package đổi | Maven/Gradle filter, Git checkout, generated file | So raw bytes source/output/JAR entry |
-| Shell script chạy lỗi trên Linux | Shebang line có CRLF | `*.sh text eol=lf`, kiểm tra bytes |
-| JSON/template biến đổi ngoài ý muốn | Filter/expand chạy sai vùng | Giới hạn filesMatching/include, escape template |
-| Test dùng `String.lines()` vẫn pass nhưng hash fail | API bỏ terminators nên EOL khác bị che | Kiểm tra raw bytes/sha256 |
-| U+FEFF nằm đầu cấu hình | UTF-8 BOM | Kiểm tra `EF BB BF` và fail theo policy |
-| Unicode text giống mắt nhưng compare fail | NFC/NFD hoặc EOL | Kiểm tra code points, normalize theo hợp đồng |
-| Nâng Java 15 lên JDK 24 rồi decode khác | JEP 400 đổi default charset | Dùng overload có `Charset` rõ |
-| Test fixture CRLF bị chuyển LF | Git attributes rule bao trùm fixture | `-text` cụ thể, byte-level test |
+| Source compilation fails on Vietnamese text | Editor/`javac -encoding` mismatch | Inspect source bytes, compile explicitly as UTF-8 |
+| Vietnamese text becomes `ChÃ o` | UTF-8 bytes decoded as Latin-1; wrong filter charset | Check `Properties` API or Maven/Gradle filtering |
+| Works in IDE, JAR resource missing | Wrong resource path/copy/packaging | `jar --list`, absolute vs. package-relative classpath |
+| Windows fails, Linux passes | CRLF/LF, BOM, default charset, paths | `git ls-files --eol`, hashes, strict decoder, JDK version |
+| Resource SHA changes after packaging | Maven/Gradle filter, Git checkout, generated file | Compare raw bytes across source/output/JAR entry |
+| Shell script fails on Linux | Shebang line has CRLF | `*.sh text eol=lf`, inspect bytes |
+| JSON/template mutated unexpectedly | Filter/expand ran on wrong scope | Restrict `filesMatching`/includes, escape templates |
+| Test using `String.lines()` passes yet hash fails | API strips terminators, hiding different EOLs | Check raw bytes/SHA-256 |
+| `U+FEFF` appears at start of config | UTF-8 BOM | Check for `EF BB BF` and fail per policy |
+| Visually identical Unicode fails comparison | NFC/NFD or EOL | Inspect code points, normalize per contract |
+| Upgrading Java 15 to JDK 24 changes decoding | JEP 400 changed default charset | Use overloads with explicit `Charset` |
+| CRLF test fixture converted to LF | Git attributes rule matched fixture | Specific `-text` rule, byte-level test |
 
-**Quy trình tìm lỗi hiệu quả:** bắt đầu từ **source bytes**, xem Git working tree, kiểm tra **copied/filtered resource**, rồi **JAR entry**, sau cùng mới nhìn **runtime decoding**. Đừng chỉ sửa một string bị mojibake ở tầng UI khi bytes đã bị đọc sai trước đó.
+**Effective debugging order:** start from **source bytes**, check the Git working tree, inspect **copied/filtered resources**, then the **JAR entry**, and finally **runtime decoding**. Never patch a mojibake string in the UI layer when the bytes were already misread earlier.
 
-## 15. Bảo mật và hạn chế tự động chuẩn hóa
+## 15. Security and limits on automatic normalization
 
-- **Không filter binary**: PNG, ZIP, JAR, fonts hoặc các bytes có chữ ký.
-- **Không đưa secrets vào filtered JAR**: Build artifact có thể bị tải về/giải nén; secret phải quản lý qua cơ chế phù hợp tại runtime.
-- **Không tự normalize text đã ký/hash** hoặc data giao thức cần giữ CRLF.
-- **Không sử dụng `String.length()` làm byte length** cho UTF-8.
-- **Không bỏ qua malformed UTF-8** bằng replacement khi protocol yêu cầu strict.
-- **Không đọc classpath resource như đường dẫn filesystem tương đối**.
-- **Không mặc định mọi .properties đều Latin-1 hoặc đều UTF-8**; phân biệt API.
-- **Không đổi `file.encoding` tùy tiện** thay cho việc xác định charset của từng file/protocol.
-- **Không normalize hàng loạt Git repo** nếu chưa audit những fixtures byte-exact.
-- **Không dùng current directory/IDE behavior làm kiểm chứng packaging**; chạy JAR thật và so bytes output.
-- **Không dùng build-time expansion trên template chưa tin cậy**: Gradle `expand` có khả năng xử lý biểu thức template; chỉ cho phép template/code do dự án kiểm soát.
+- **Do not filter binaries**: PNGs, ZIPs, JARs, fonts, or signed bytes.
+- **Do not bake secrets into filtered JARs**: build artifacts can be downloaded/extracted; manage secrets through proper runtime mechanisms.
+- **Do not auto-normalize signed/hashed text** or protocol data requiring CRLF.
+- **Do not use `String.length()` as UTF-8 byte length**.
+- **Do not ignore malformed UTF-8** with replacement characters when the protocol requires strictness.
+- **Do not read classpath resources as relative filesystem paths**.
+- **Do not assume all `.properties` are Latin-1 or all are UTF-8**; distinguish the APIs.
+- **Do not tweak `file.encoding` casually** instead of specifying the charset per file/protocol.
+- **Do not bulk-normalize a Git repo** without auditing byte-exact fixtures first.
+- **Do not use current directory/IDE behavior as proof of packaging**; run the real JAR and compare output bytes.
+- **Do not run build-time expansion on untrusted templates**: Gradle `expand` can evaluate template expressions; allow only project-controlled templates/code.
 
-## 16. Checklist QA/CI nên áp dụng
+## 16. Recommended QA/CI checklist
 
-- [ ] Java source lưu UTF-8, compile `-encoding UTF-8 --release 15` hoặc tương đương Maven/Gradle.
-- [ ] Resources có charset/EOL/BOM/final newline policy riêng.
-- [ ] `.gitattributes` định nghĩa LF/CRLF và các ngoại lệ `-text`.
-- [ ] Text config UTF-8 kiểm tra bằng strict decoder; BOM xử lý theo contract.
-- [ ] File .properties được đọc bằng đúng API/charset như production.
-- [ ] Maven/Gradle filtering chỉ áp dụng cho files chủ đích; filtered encoding UTF-8.
-- [ ] Build output có đúng đường dẫn resource; không bị bỏ do include/exclude hoặc duplicate.
-- [ ] Smoke test chạy từ **final JAR** (không chỉ IDE).
-- [ ] Kiểm tra hash bytes của fixtures và JAR entries khi cần giữ nguyên.
-- [ ] Test CRLF, LF, CR, mixed EOL, final newline và empty file.
-- [ ] Test Unicode NFC/NFD, emoji, malformed UTF-8 khi domain cần.
-- [ ] CI trên Windows/Linux và runtime Java 15/17/18+ phù hợp support matrix.
-- [ ] Không log secrets, không đóng gói token vào generated resources.
-- [ ] Mọi thay đổi build tooling/version phải chạy lại artifact-level tests.
+- [ ] Java sources saved as UTF-8, compiled with `-encoding UTF-8 --release 15` or Maven/Gradle equivalent.
+- [ ] Resources have explicit charset/EOL/BOM/final-newline policies.
+- [ ] `.gitattributes` defines LF/CRLF and `-text` exceptions.
+- [ ] UTF-8 text configs verified with a strict decoder; BOM handled per contract.
+- [ ] `.properties` files read using the same API/charset as production.
+- [ ] Maven/Gradle filtering applies only to intentional files; filtered encoding is UTF-8.
+- [ ] Build output has exact resource paths; nothing dropped by include/exclude or duplicates.
+- [ ] Smoke tests run from the **final JAR** (not only the IDE).
+- [ ] Byte hashes checked for fixtures and JAR entries that must remain unchanged.
+- [ ] Tested CRLF, LF, CR, mixed EOL, final newline, and empty files.
+- [ ] Tested Unicode NFC/NFD, emoji, and malformed UTF-8 where domain requires.
+- [ ] CI runs on Windows/Linux and Java 15/17/18+ runtimes matching the support matrix.
+- [ ] No secrets logged, no tokens packaged into generated resources.
+- [ ] Every build tooling/version change re-runs artifact-level tests.
 
-## 17. Câu hỏi luyện tập và đáp án
+## 17. Practice questions and answers
 
-**Câu 1.** `javac -encoding UTF-8 --release 15` có tự làm `message.txt` UTF-8/LF không?
+**Question 1.** Does `javac -encoding UTF-8 --release 15` automatically make `message.txt` UTF-8/LF?
 
-**Đáp án:** **Không.** Cờ tác động tới compiler và target API/bytecode, không tự chuyển resources.
+**Answer:** **No.** Those flags govern the compiler and target API/bytecode; they do not convert resources.
 
-**Câu 2.** File LF và CRLF có thể có cùng nội dung khi dùng `String.lines()` nhưng SHA-256 khác không?
+**Question 2.** Can an LF file and a CRLF file have identical lines under `String.lines()` yet different SHA-256 hashes?
 
-**Đáp án:** **Có.** `lines()` bỏ separators; hash tính trên bytes nhận `0A` khác `0D 0A`.
+**Answer:** **Yes.** `lines()` strips separators; hashing raw bytes sees `0A` vs. `0D 0A`.
 
-**Câu 3.** Vì sao `Properties.load(InputStream)` với UTF-8 raw tiếng Việt có thể sai, dù đang chạy JDK 24?
+**Question 3.** Why can `Properties.load(InputStream)` fail on raw UTF-8 Vietnamese text even on JDK 24?
 
-**Đáp án:** Overload này theo **ISO-8859-1**. Dùng `Properties.load(Reader UTF-8)` hoặc ResourceBundle phù hợp.
+**Answer:** That overload uses **ISO-8859-1**. Use `Properties.load(Reader UTF-8)` or an appropriate `ResourceBundle`.
 
-**Câu 4.** `ResourceBundle` đọc .properties bằng encoding nào từ Java 9?
+**Question 4.** Which encoding does `ResourceBundle` use to read `.properties` since Java 9?
 
-**Đáp án:** UTF-8 mặc định, có fallback Latin-1 khi UTF-8 không hợp lệ theo Javadoc; strict policy cần config tương ứng.
+**Answer:** UTF-8 by default, with a Latin-1 fallback on invalid UTF-8 per Javadoc; a strict policy requires corresponding configuration.
 
-**Câu 5.** Vì sao đọc `src/main/resources/foo.txt` bằng File API trong production là không đáng tin?
+**Question 5.** Why is reading `src/main/resources/foo.txt` with the File API unreliable in production?
 
-**Đáp án:** Máy chạy JAR không nhất thiết có thư mục source. Dùng classpath resource.
+**Answer:** The machine running the JAR does not necessarily have the source directory. Use classpath resources.
 
-**Câu 6.** Làm sao bảo toàn fixture yêu cầu CRLF khi repo dùng `*.txt text eol=lf`?
+**Question 6.** How do you preserve a fixture requiring CRLF when the repo uses `*.txt text eol=lf`?
 
-**Đáp án:** Đặt ngoại lệ `-text` cho fixture hoặc sinh bytes trong test, kiểm tra bằng hash/raw bytes.
+**Answer:** Add a `-text` exception for the fixture or construct the bytes in tests, verifying via hash/raw bytes.
 
-**Câu 7.** Maven/Gradle filtering có thể đổi line ending hoặc token trong file không?
+**Question 7.** Can Maven/Gradle filtering change line endings or tokens in a file?
 
-**Đáp án:** Có, khi file được xử lý như text. Chỉ filter file template chọn lọc, đặt UTF-8 cho filter và test generated bytes.
+**Answer:** Yes, when the file is processed as text. Filter only selected template files, set UTF-8 for filtering, and test generated bytes.
 
-**Câu 8.** Chữ “Cà phê” hiển thị giống nhau mà equals/hash khác, nguyên nhân có thể là gì?
+**Question 8.** The string "Cà phê" looks identical visually yet fails equals/hash comparisons. What could cause this?
 
-**Đáp án:** Khác Unicode normalization NFC/NFD, EOL hoặc các ký tự ẩn như BOM; kiểm tra code points và bytes trước.
+**Answer:** Different Unicode normalization (NFC/NFD), EOLs, or hidden characters like BOM; inspect code points and bytes first.
 
-**Câu 9.** `Files.readString(path)` trên Java 15 dùng OS default charset hay UTF-8?
+**Question 9.** Does `Files.readString(path)` on Java 15 use the OS default charset or UTF-8?
 
-**Đáp án:** Theo API, overload này dùng **UTF-8** từ Java 11.
+**Answer:** Per the API, that overload uses **UTF-8** since Java 11.
 
-**Câu 10.** `System.lineSeparator()` nên dùng để tạo golden fixtures reproducible không?
+**Question 10.** Should `System.lineSeparator()` be used to generate reproducible golden fixtures?
 
-**Đáp án:** Thường không, trừ khi fixture cần EOL native. Nếu contract là LF, dùng `"\n"`.
+**Answer:** Usually no, unless the fixture needs native EOLs. If the contract is LF, use `"\n"`.
 
-**Câu 11.** Kiểm tra hash toàn JAR có đủ để biết một .properties entry giữ nguyên không?
+**Question 11.** Is checking the hash of the whole JAR enough to know a `.properties` entry stayed unchanged?
 
-**Đáp án:** Không. Archive còn metadata/entries khác; hash bytes **riêng entry** với expected content.
+**Answer:** No. The archive also contains metadata and other entries; hash **the entry's bytes individually** against expected content.
 
-**Câu 12.** Java text block từ Java 15 có khiến resources trong JAR tự normalize newline không?
+**Question 12.** Do Java 15 text blocks cause resources in a JAR to automatically normalize newlines?
 
-**Đáp án:** **Không.** Compiler xử lý text block literal, còn resources được Git/build tool copy/filter theo pipeline riêng.
+**Answer:** **No.** The compiler processes text block literals, whereas resources are copied/filtered by Git and build tools in a separate pipeline.
 
-**Tiêu chí đạt:** Bạn có thể mô tả đường đi bytes từ repository tới JAR, cấu hình charset đúng ở từng tầng, đọc/kiểm thử classpath resource và chọn rõ khi nào normalize LF, khi nào cần giữ raw bytes.
+**Completion criterion:** You can trace the path of bytes from repository to JAR, configure charsets accurately at each layer, read/test classpath resources, and decide clearly when to normalize to LF versus preserve raw bytes.
 
-## 18. Tài liệu chuẩn còn áp dụng
+## 18. Applicable standard references
 
-- [Java SE 15 – InputStreamReader](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/io/InputStreamReader.html): chọn charset cho reader.
-- [Java SE 15 – Files](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/file/Files.html): `readString`/`writeString` UTF-8 mặc định.
+- [Java SE 15 – InputStreamReader](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/io/InputStreamReader.html): specifying charset for a reader.
+- [Java SE 15 – Files](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/nio/file/Files.html): `readString`/`writeString` UTF-8 default.
 - [Java SE 15 – String.lines](https://docs.oracle.com/en/java/javase/15/docs/api/java.base/java/lang/String.html#lines()): LF/CR/CRLF.
-- [Java SE 25 – Properties](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Properties.html): overload InputStream ISO-8859-1 và Reader.
+- [Java SE 25 – Properties](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Properties.html): ISO-8859-1 InputStream and Reader overloads.
 - [Java SE 25 – PropertyResourceBundle](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/PropertyResourceBundle.html): UTF-8 default/fallback.
 - [Java SE 25 – Class.getResourceAsStream](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Class.html#getResourceAsStream(java.lang.String)): classpath relative/absolute paths.
-- [OpenJDK JEP 400](https://openjdk.org/jeps/400): UTF-8 by Default từ JDK 18.
-- [OpenJDK JEP 378](https://openjdk.org/jeps/378): Text Blocks chính thức trong Java 15.
+- [OpenJDK JEP 400](https://openjdk.org/jeps/400): UTF-8 by Default since JDK 18.
+- [OpenJDK JEP 378](https://openjdk.org/jeps/378): Text Blocks finalized in Java 15.
 - [Maven Compiler Plugin – Set --release](https://maven.apache.org/plugins/maven-compiler-plugin/examples/set-compiler-release.html): API target.
-- [Maven Resources Plugin – Encoding](https://maven.apache.org/plugins/maven-resources-plugin/examples/encoding.html): charset khi filtering.
-- [Maven – Filtering Resources](https://maven.apache.org/guides/mini/guide-filtering-resources.html): placeholders và `propertiesEncoding`.
+- [Maven Resources Plugin – Encoding](https://maven.apache.org/plugins/maven-resources-plugin/examples/encoding.html): charset when filtering.
+- [Maven – Filtering Resources](https://maven.apache.org/guides/mini/guide-filtering-resources.html): placeholders and `propertiesEncoding`.
 - [Gradle – Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): `CopySpec`, `expand`, `filteringCharset`.
 - [Gradle – CopySpec API](https://docs.gradle.org/current/javadoc/org/gradle/api/file/CopySpec.html): filtering charset.
-- [Git – gitattributes](https://git-scm.com/docs/gitattributes): `text`/`eol`/`-text` và normalization.
+- [Git – gitattributes](https://git-scm.com/docs/gitattributes): `text`/`eol`/`-text` and normalization.
 
-**Ghi nhớ:** Một build đáng tin cần đồng thời xác định **Java source encoding, resource bytes, Git EOL, Maven/Gradle filtering, classpath JAR và charset lúc runtime**. Nếu bytes cần được giữ nguyên, hãy kiểm chứng chính xác bytes; nếu cần chuẩn hóa text, hãy chuẩn hóa **có chủ đích và theo hợp đồng** trước khi ký/hash hoặc đóng gói.
+**Key takeaway:** A reliable build simultaneously specifies **Java source encoding, resource bytes, Git EOLs, Maven/Gradle filtering, JAR classpath layout, and runtime charsets**. If bytes must stay intact, verify exact bytes; if text must be normalized, normalize **intentionally and per contract** before signing/hashing or packaging.

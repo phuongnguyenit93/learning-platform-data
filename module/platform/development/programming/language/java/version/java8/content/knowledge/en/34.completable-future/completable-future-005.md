@@ -1,14 +1,14 @@
-# CompletableFuture: Biến thể Async và lựa chọn Executor trong Java
+# CompletableFuture: Async Variants and Executor Selection in Java
 
-**`CompletableFuture`** là một trong các API trọng tâm của Java 8 để mô tả **kết quả sẽ hoàn thành trong tương lai**, ghép các bước xử lý, hợp nhất nhiều tác vụ và xử lý lỗi mà không nhất thiết chặn luồng ngay ở mỗi bước. Trong các phương thức như `thenApply`, `thenApplyAsync` và `thenApplyAsync(fn, executor)`, **hậu tố `Async` và đối số `Executor` ảnh hưởng trực tiếp đến việc callback được lập lịch ở đâu**.
+**`CompletableFuture`** is one of Java 8's core APIs for representing **a result that will complete in the future**, composing processing steps, merging multiple tasks, and handling errors without necessarily blocking a thread at every step. Across methods like `thenApply`, `thenApplyAsync`, and `thenApplyAsync(fn, executor)`, **the `Async` suffix and the `Executor` argument directly affect where the callback is scheduled**.
 
-Đây không chỉ là vấn đề viết ít hay nhiều ký tự. Chọn sai biến thể có thể làm một thread đang hoàn thành I/O phải chạy thêm phép tính nặng, khiến nhóm thread chung bị tranh chấp, tạo tình huống chờ lẫn nhau hoặc vô tình làm ứng dụng khó đóng tài nguyên. Chọn đúng giúp phân tách công việc, giới hạn tài nguyên, giữ độ trễ dự đoán được hơn và kiểm thử dễ hơn.
+This is not merely a matter of typing fewer or more characters. Choosing the wrong variant can force a thread finishing I/O to run heavy computations, cause contention on the shared thread pool, create mutual waiting scenarios, or inadvertently make resources hard to shut down. Choosing right helps isolate work, bound resources, keep latency more predictable, and simplify testing.
 
-Bài Knowledge này giải thích chính xác **các biến thể Async**, **quy tắc Executor mặc định**, **khi nào truyền Executor riêng**, **các nhóm thenApply / thenCompose / thenCombine / handle / whenComplete**, **thread starvation**, **backpressure**, **shutdown**, **context propagation**, các tính năng Java 9+/21+ vẫn áp dụng và nhiều ví dụ Java 17+ độc lập. Phần API cốt lõi tương thích Java 8; không sử dụng giải pháp đã lỗi thời làm hướng triển khai chính.
+This Knowledge article explains **`Async` variants**, **default Executor rules**, **when to pass a dedicated Executor**, **the `thenApply` / `thenCompose` / `thenCombine` / `handle` / `whenComplete` families**, **thread starvation**, **backpressure**, **shutdown**, **context propagation**, still-current Java 9+/21+ features, and multiple standalone Java 17+ examples. The core APIs are Java 8 compatible; deprecated approaches are not used as primary implementation paths.
 
-## 1. Mô hình: stage phụ thuộc và nơi chạy callback
+## 1. Model: Dependent Stages and Where Callbacks Run
 
-Một `CompletableFuture<T>` vừa là một `Future<T>` có thể hoàn thành, vừa triển khai `CompletionStage<T>` cho phép khai báo bước xử lý tiếp theo:
+A `CompletableFuture<T>` is both a completable `Future<T>` and implements `CompletionStage<T>` to declare follow-up processing steps:
 
 ```java
 CompletableFuture<Integer> result =
@@ -19,26 +19,26 @@ CompletableFuture<Integer> result =
 // result.join() == 36
 ```
 
-Đoạn trên nằm trong một phương thức có import `java.util.concurrent.CompletableFuture`. Mỗi `thenApply` tạo một **stage mới** có kết quả riêng; việc sử dụng `thenApply` **không có nghĩa tự khởi tạo thread mới**.
+The snippet above sits inside a method with `import java.util.concurrent.CompletableFuture`. Each `thenApply` creates a **new stage** with its own result; using `thenApply` **does not mean automatically spawning a new thread**.
 
-Ba câu hỏi độc lập:
-1. **Callback làm gì?** Ánh xạ một giá trị (`thenApply`), tiêu thụ không trả giá trị (`thenAccept`), chạy Runnable không nhận giá trị (`thenRun`), ghép future (`thenCompose`) hay kết hợp hai future (`thenCombine`)?
-2. **Khi nào callback được phép chạy?** Sau khi stage trước **hoàn thành bình thường**, hoặc sau bất kỳ trạng thái hoàn thành nào trong nhóm xử lý lỗi.
-3. **Callback được gửi tới đâu?** Biến thể không Async, Async dùng executor mặc định, hay Async dùng executor được cung cấp.
+Three independent questions:
+1. **What does the callback do?** Maps a value (`thenApply`), consumes without returning a value (`thenAccept`), runs a Runnable without receiving a value (`thenRun`), composes a future (`thenCompose`), or combines two futures (`thenCombine`)?
+2. **When is the callback allowed to run?** After the preceding stage **completes normally**, or after any completion state in the error-handling family.
+3. **Where is the callback dispatched?** Non-Async variant, Async using the default executor, or Async using a supplied executor.
 
-**Async không đổi phép tính toán học của callback; nó đổi cơ chế thực thi/lập lịch callback.** Còn `thenCompose` và `thenCombine` thay đổi cách kết hợp stage; phải chọn theo phụ thuộc dữ liệu chứ không chỉ theo thread.
+**Async does not change the mathematical computation of the callback; it changes the callback's execution/scheduling mechanism.** Meanwhile, `thenCompose` and `thenCombine` change how stages are combined; choose them based on data dependencies, not just threading.
 
-## 2. Ba biến thể cần phân biệt
+## 2. Three Variants to Distinguish
 
-Giả sử `source` có kiểu `CompletableFuture<Integer>`:
+Suppose `source` has type `CompletableFuture<Integer>`:
 
-| Cách viết | Nơi thực thi callback | Ý nghĩa |
+| Form | Where callback executes | Meaning |
 | --- | --- | --- |
-| `source.thenApply(fn)` | Có thể chạy trên thread hoàn thành `source`, thread gọi completion, hoặc caller đang đăng ký nếu nguồn đã xong | **Non-Async**, không bảo đảm chuyển sang pool riêng |
-| `source.thenApplyAsync(fn)` | **Default asynchronous execution facility** của stage, với `CompletableFuture` chuẩn thường là `ForkJoinPool.commonPool()` | Có lập lịch bất đồng bộ, nhưng **không nêu pool riêng** |
-| `source.thenApplyAsync(fn, executor)` | Gửi callback cho `executor` do caller cung cấp | Kiểm soát chính sách lập lịch theo Executor |
+| `source.thenApply(fn)` | May run on the thread completing `source`, a thread calling completion, or the registering caller if source is already done | **Non-Async**, no guarantee of switching to a separate pool |
+| `source.thenApplyAsync(fn)` | The stage's **default asynchronous execution facility**, which for standard `CompletableFuture` is typically `ForkJoinPool.commonPool()` | Scheduled asynchronously, but **does not specify a dedicated pool** |
+| `source.thenApplyAsync(fn, executor)` | Submits callback to caller-supplied `executor` | Controls scheduling policy via the Executor |
 
-Dạng mẫu:
+Sample forms:
 
 ```java
 CompletableFuture<Integer> source =
@@ -54,13 +54,13 @@ CompletableFuture<Integer> explicitAsync =
         source.thenApplyAsync(x -> x + 1, executor);
 ```
 
-Đoạn minh họa giả định `executor` đã được khai báo và đang hoạt động. Không nên suy rằng `direct` luôn chạy trên đúng thread tạo `source`; luật của non-Async **không bảo đảm một thread duy nhất**. Cũng không suy `Async` tạo **một thread mới cho mỗi stage**: tùy Executor, task có thể chạy trên worker đã có, thread ảo, hoặc thậm chí ngay trên caller nếu dùng một Executor trực tiếp `Runnable::run`.
+The illustrative snippet assumes `executor` is declared and active. Do not deduce that `direct` always runs on the exact thread that created `source`; non-Async rules **do not guarantee a single thread**. Also do not deduce that `Async` creates **a new thread per stage**: depending on the Executor, the task may run on an existing worker, a virtual thread, or even immediately on the caller if a direct `Runnable::run` Executor is used.
 
-**Hậu tố Async chỉ có ý nghĩa cùng với Executor mà phương thức chọn.** Nó không tự bảo đảm chạy song song, tách biệt tuyệt đối, tốc độ nhanh hơn hay có thứ tự completion giống thứ tự đăng ký.
+**The Async suffix only has meaning together with the Executor chosen by the method.** By itself, it does not guarantee parallel execution, strict isolation, faster speed, or completion order matching registration order.
 
-## 3. Hai dạng nguồn: `supplyAsync` và `runAsync`
+## 3. Two Source Forms: `supplyAsync` and `runAsync`
 
-`CompletableFuture` tạo tác vụ nguồn bằng hai factory phổ biến:
+`CompletableFuture` creates source tasks with two common factories:
 
 ```java
 CompletableFuture<Integer> value =
@@ -68,22 +68,22 @@ CompletableFuture<Integer> value =
 
 CompletableFuture<Void> sideEffect =
         CompletableFuture.runAsync(() -> {
-            // Một Runnable không trả dữ liệu.
+            // A Runnable returning no data.
         });
 ```
 
-- `supplyAsync(Supplier<T>)` nhận một hàm **trả giá trị** và trả `CompletableFuture<T>`.
-- `runAsync(Runnable)` nhận công việc không trả giá trị và trả `CompletableFuture<Void>`.
-- Mỗi phương thức có overload nhận `Executor`, ví dụ `supplyAsync(supplier, ioExecutor)` hoặc `runAsync(action, executor)`.
-- Hai factory gửi công việc tới một Executor; chúng khác `completedFuture(value)`, vốn tạo future **đã hoàn thành** và không tự gửi task.
+- `supplyAsync(Supplier<T>)` takes a function **returning a value** and returns `CompletableFuture<T>`.
+- `runAsync(Runnable)` takes work returning no value and returns `CompletableFuture<Void>`.
+- Each method has an overload taking an `Executor`, such as `supplyAsync(supplier, ioExecutor)` or `runAsync(action, executor)`.
+- Both factories submit work to an Executor; they differ from `completedFuture(value)`, which creates an **already completed** future and does not submit a task.
 
-**Không có lý do mặc định phải tạo `CompletableFuture` chỉ để thay một lời gọi đồng bộ cực ngắn.** Nếu một phép nhân đơn giản cần kết quả ngay, `supplyAsync(() -> a*b).join()` có thể chậm hơn gọi trực tiếp vì thêm scheduling rồi chờ.
+**There is no default reason to create a `CompletableFuture` just to replace a tiny synchronous call.** If a simple multiplication needs an immediate result, `supplyAsync(() -> a*b).join()` can be slower than calling it directly due to scheduling plus waiting overhead.
 
-`CompletableFuture` mang lại giá trị khi có thể **ghép pipeline không blocking**, chạy nhiều công việc độc lập hoặc giữ được một API bất đồng bộ qua các tầng.
+`CompletableFuture` delivers value when it can **compose non-blocking pipelines**, run multiple independent tasks, or preserve an asynchronous API across layers.
 
-## 4. Biến thể non-Async: callback có thể chạy trên thread nào?
+## 4. Non-Async Variant: Which Thread Can Run the Callback?
 
-Tài liệu `CompletableFuture` quy định callback của các dependent stage **non-Async** có thể được thực hiện bởi thread làm stage trước hoàn thành hoặc một caller của completion method. Nếu stage trước **đã hoàn thành**, callback rất thường chạy ngay trong thread đang đăng ký.
+`CompletableFuture` documentation specifies that callbacks of **non-Async** dependent stages may be executed by the thread completing the previous stage or a caller of a completion method. If the previous stage **is already completed**, the callback very often runs immediately on the registering thread.
 
 ```java
 String caller = Thread.currentThread().getName();
@@ -96,21 +96,21 @@ boolean observedInline =
                 .join();
 ```
 
-Đoạn minh họa dùng để **quan sát** tình huống `completedFuture` trong thực thi cụ thể; không tạo hợp đồng “thenApply luôn chạy cùng thread main” cho mọi thời điểm/race.
+This illustrative snippet is for **observing** a `completedFuture` case in a concrete execution; it does not establish a contract that “`thenApply` always runs on the main thread” across all timings/races.
 
-Điều này quan trọng khi:
-- Callback **nhẹ**, thuần tính toán, không blocking: `thenApply` thường phù hợp, tránh chi phí gửi task mới.
-- Callback **nặng hoặc blocking**: non-Async có thể làm nghẽn thread đang hoàn thành stage trước (event loop, thread xử lý request, thread callback I/O). Cân nhắc `thenApplyAsync(..., executor)`.
-- Cần thread-affinity (UI thread hoặc thread quản lý tài nguyên): đừng trông cậy non-Async; phải sử dụng executor/dispatcher đúng contract ứng dụng.
-- Stage đã hoàn thành trước khi bạn đăng ký: callback có thể xảy ra **ngay trong lời gọi `thenApply`**, không phải “lúc nào đó sau này”.
+This matters when:
+- Callback is **lightweight**, purely computational, non-blocking: `thenApply` is usually suitable, avoiding new task submission overhead.
+- Callback is **heavy or blocking**: non-Async can stall the thread completing the previous stage (event loop, request-handling thread, I/O callback thread). Consider `thenApplyAsync(..., executor)`.
+- Thread-affinity is needed (UI thread or resource-owning thread): do not count on non-Async; use an executor/dispatcher matching the application's contract.
+- Stage already completed before registration: the callback may execute **immediately inside the `thenApply` call**, not “sometime later.”
 
-Không nói “non-Async chắc chắn chạy trên worker của source”: ngay cả khi source tạo bằng `supplyAsync(..., pool)`, thread thực thi dependent non-Async có thể khác tùy race và thời điểm callback được gắn.
+Never claim “non-Async definitely runs on the source's worker”: even if the source was created via `supplyAsync(..., pool)`, the thread executing a non-Async dependent can vary depending on races and when the callback was attached.
 
-## 5. Biến thể Async không truyền Executor: mặc định ở đâu?
+## 5. Async Variant Without Executor: Where Is the Default?
 
-Với `CompletableFuture` thông thường, các phương thức async không truyền Executor sử dụng **default asynchronous execution facility**. Trong tài liệu JDK, đó là `ForkJoinPool.commonPool()` khi common pool có mức parallelism thích hợp. Với cấu hình mà common pool không hỗ trợ ít nhất hai thread song song, implementation có thể dùng thread riêng cho từng task async thay thế; vì vậy **không hardcode tên thread trong test**.
+With standard `CompletableFuture`, async methods without an Executor use the **default asynchronous execution facility**. In JDK documentation, that is `ForkJoinPool.commonPool()` when the common pool has adequate parallelism. In configurations where the common pool does not support at least two parallel threads, the implementation may use a separate thread per async task instead; therefore, **never hardcode thread names in tests**.
 
-Điểm chính:
+Key points:
 
 ```java
 CompletableFuture<Integer> stage =
@@ -118,20 +118,20 @@ CompletableFuture<Integer> stage =
                 .thenApplyAsync(x -> x + 2);
 ```
 
-- Java có thể **lập lịch trên shared common pool**, không thuộc quyền sở hữu của riêng pipeline này.
-- Một tác vụ blocking lâu có thể tranh tài nguyên với tác vụ khác cũng dùng common pool.
-- Các thư viện khác hoặc phần khác của chương trình cũng có thể dùng common pool.
-- Không có gì bảo đảm tác vụ chạy trước theo thứ tự đăng ký callback.
-- Thời điểm hoàn thành và thời điểm chạy phụ thuộc scheduler, queue và tải hệ thống.
-- Dùng biến thể này hợp lý cho công việc ngắn, không blocking đáng kể, khi chia sẻ common pool là chấp nhận được.
+- Java may **schedule on the shared common pool**, which does not belong exclusively to this pipeline.
+- A long-blocking task can contend for resources with other tasks also using the common pool.
+- Other libraries or parts of the program may also use the common pool.
+- Nothing guarantees tasks run in callback registration order.
+- Completion time and execution time depend on the scheduler, queues, and system load.
+- Using this variant makes sense for short, non-significantly-blocking work when sharing the common pool is acceptable.
 
-Từ **Java 9**, `CompletableFuture.defaultExecutor()` có thể được override ở subclass để thay default facility cho các method instance async. Đây là khả năng mở rộng nâng cao, **không phải điều xảy ra chỉ vì root được tạo bằng custom Executor**.
+Since **Java 9**, `CompletableFuture.defaultExecutor()` can be overridden in subclasses to change the default facility for instance async methods. That is an advanced extensibility hook, **not something that happens merely because the root was created with a custom Executor**.
 
-**Không tùy tiện gọi `ForkJoinPool.commonPool().shutdown()`** để kết thúc một pipeline. Common pool là tài nguyên dùng chung; executor riêng mới là thứ bạn chủ động quản lý vòng đời.
+**Never arbitrarily call `ForkJoinPool.commonPool().shutdown()`** to terminate a pipeline. The common pool is a shared resource; dedicated executors are what you actively manage the lifecycle of.
 
-## 6. Biến thể Async truyền Executor: kiểm soát ranh giới thực thi
+## 6. Async Variant with Executor: Controlling Execution Boundaries
 
-Nếu bạn biết tác vụ có tính chất I/O, CPU-intensive, cần isolation, giới hạn song song hoặc thread naming, hãy chủ động truyền Executor:
+If you know a task involves I/O, is CPU-intensive, needs isolation, concurrency bounds, or thread naming, explicitly pass an Executor:
 
 ```java
 ExecutorService ioPool =
@@ -146,26 +146,26 @@ CompletableFuture<Integer> size =
                 String::length, cpuPool);
 ```
 
-Đây là **đoạn minh họa bên trong một phương thức**, với `fetchFromService()`, `cpuPool` và quản lý vòng đời pool do ứng dụng cung cấp. Số 8 chỉ là ví dụ, **không phải quy tắc sizing cho mọi hệ thống**.
+This is an **illustrative snippet inside a method**, with `fetchFromService()`, `cpuPool`, and pool lifecycle management supplied by the application. The number 8 is only an example, **not a universal sizing rule**.
 
-Một `Executor` là giao diện **cách gửi Runnable để được thực thi** (`execute(Runnable)`). `ExecutorService` mở rộng khả năng quản lý shutdown, submit, chờ hoàn thành... `Executors` có nhiều factory; `ThreadPoolExecutor` cho cấu hình queue/capacity/rejection chi tiết hơn.
+An `Executor` is an interface for **how a Runnable is submitted for execution** (`execute(Runnable)`). `ExecutorService` extends it with shutdown management, submission, awaiting completion, etc. `Executors` provides several factories; `ThreadPoolExecutor` offers more granular queue/capacity/rejection configuration.
 
-Khi truyền executor vào `thenApplyAsync(fn, executor)`, bạn chỉ chỉ định **executor của callback đó**, **không chuyển tự động toàn bộ pipeline** hoặc mọi stage con sang executor này. Nếu callback trả một `CompletableFuture` được tạo trên pool khác, phần công việc bên trong vẫn chạy theo executor của nó.
+When passing an executor to `thenApplyAsync(fn, executor)`, you only specify **that callback's executor**; you **do not automatically move the entire pipeline** or all child stages onto that executor. If the callback returns a `CompletableFuture` created on a different pool, the work inside it still runs on its own executor.
 
-### Executor phù hợp không đồng nghĩa chắc chắn có thread mới
+### A suitable Executor does not automatically mean a new thread
 
-Một Executor có thể:
-- Đẩy vào `ThreadPoolExecutor`.
-- Dùng `ForkJoinPool`.
-- Dùng một thread điều phối sự kiện.
-- Tạo virtual thread theo task (Java 21+).
-- Chạy ngay trong caller, ví dụ `Runnable::run`.
+An Executor may:
+- Dispatch into a `ThreadPoolExecutor`.
+- Use a `ForkJoinPool`.
+- Use an event-dispatching thread.
+- Create a virtual thread per task (Java 21+).
+- Run inline on the caller, such as `Runnable::run`.
 
-Do đó, **Async = có chính sách gửi qua Executor**, không phải cam kết callback được chạy ở một thread OS mới hay chắc chắn chạy song song với source. Nếu yêu cầu chạy ngoài caller, phải dùng executor có contract đáp ứng yêu cầu đó.
+Therefore, **Async = has an Executor submission policy**, not a promise that the callback runs on a fresh OS thread or definitely runs in parallel with the source. If running off the caller thread is required, use an executor whose contract satisfies that requirement.
 
-## 7. Chương trình Java: non-Async, thenApplyAsync, thenAcceptAsync và thenRunAsync
+## 7. Java Program: non-Async, thenApplyAsync, thenAcceptAsync, and thenRunAsync
 
-Tạo tệp `VariantBasicsDemo.java`:
+Create the file `VariantBasicsDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -231,14 +231,14 @@ public class VariantBasicsDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 17+:
+Compile/run with JDK 17+:
 
 ```bash
 javac -encoding UTF-8 VariantBasicsDemo.java
 java VariantBasicsDemo
 ```
 
-Đầu ra đã kiểm thử:
+Tested output:
 
 ```text
 inline on caller = true
@@ -248,34 +248,34 @@ thenAcceptAsync value = 12
 thenRunAsync worker = demo-worker
 ```
 
-`inline on caller = true` là kết quả quan sát **khi nguồn completedFuture đã hoàn thành**. Nó không biến non-Async thành contract thread-affinity. Các callback được gắn `worker` thì chạy trên executor tạo thread tên `demo-worker`, nên stdout có thể kiểm chứng không dựa vào common-pool thread name.
+`inline on caller = true` is the observed result **when the `completedFuture` source is already completed**. It does not turn non-Async into a thread-affinity contract. Callbacks passed `worker` run on the executor creating threads named `demo-worker`, so stdout can be verified without depending on common-pool thread names.
 
-- `thenApplyAsync`: nhận `T` → trả `U`.
-- `thenAcceptAsync`: nhận `T` → không trả giá trị; kết quả `CompletableFuture<Void>`.
-- `thenRunAsync`: không nhận result và không trả result; chỉ chạy khi stage trước hoàn thành bình thường.
-- Chúng đều có biến thể không Async và biến thể Async không truyền executor.
+- `thenApplyAsync`: receives `T` → returns `U`.
+- `thenAcceptAsync`: receives `T` → returns no value; result is `CompletableFuture<Void>`.
+- `thenRunAsync`: receives no result and returns no result; runs only when the previous stage completes normally.
+- All of them have non-Async variants and Async variants without an executor.
 
-## 8. Chọn Executor theo đặc tính công việc
+## 8. Choosing an Executor Based on Workload Characteristics
 
-Một tiêu chí thực tiễn:
+Practical criteria:
 
-| Kiểu công việc | Lựa chọn nên cân nhắc | Vì sao? |
+| Workload type | Option to consider | Why? |
 | --- | --- | --- |
-| Phép biến đổi nhỏ không blocking | `thenApply` / non-Async | Tránh scheduling thừa |
-| Công việc CPU-bound đáng kể | Executor giới hạn theo tài nguyên CPU | Tách khỏi thread I/O; kiểm soát độ tranh chấp |
-| Chờ I/O blocking (JDBC/HTTP blocking) | I/O executor riêng, bounded concurrency, hoặc virtual threads Java 21+ | Tránh chiếm common pool bởi wait |
-| Async I/O thật sự không chặn thread | Tiếp tục bằng CompletionStage/callback phù hợp | Không cần bọc trong `supplyAsync(...).join()` |
-| Nhiều tenant / nghiệp vụ có SLA khác | Executor/queue/bulkhead có cách ly | Một tenant không làm nghẽn tất cả |
-| UI hoặc framework event loop | Executor/dispatcher do framework cung cấp | Callback về đúng thread/loop theo contract |
-| Công việc có deadline và backpressure | Executor quản lý queue/rejection/timeout | Tránh queue dài vô hạn và độ trễ ẩn |
+| Small non-blocking transformations | `thenApply` / non-Async | Avoid unnecessary scheduling overhead |
+| Significant CPU-bound work | Executor bounded by CPU resources | Separate from I/O threads; control contention |
+| Blocking I/O waits (blocking JDBC/HTTP) | Dedicated I/O executor, bounded concurrency, or Java 21+ virtual threads | Avoid tying up common pool with waits |
+| Truly non-blocking async I/O | Continue with appropriate CompletionStage/callbacks | No need to wrap in `supplyAsync(...).join()` |
+| Multiple tenants / workflows with different SLAs | Isolated executors/queues/bulkheads | One tenant does not stall everyone |
+| UI or framework event loops | Framework-supplied executor/dispatcher | Callbacks return to the right thread/loop per contract |
+| Work with deadlines and backpressure | Executor managing queues/rejection/timeouts | Prevent unbounded queue growth and hidden latency |
 
-**Không có một con số “pool size tốt nhất” cho mọi ứng dụng.** Với CPU-bound, có thể bắt đầu từ khả năng CPU có sẵn rồi đo thực tế; với I/O blocking cần xét số kết nối, khoảng chờ, tài nguyên upstream và mức đồng thời được phép. Số thread cao không tự làm database có nhiều connection hơn.
+**There is no single “best pool size” for every application.** For CPU-bound work, start from available CPU capacity and measure in practice; for blocking I/O, consider connection counts, wait times, upstream resources, and allowed concurrency. More threads do not magically give a database more connections.
 
-Nếu có hai nhóm việc khác nhau, một thiết kế thường hợp lý là **ioPool** cho tác vụ chờ I/O và **cpuPool** cho biến đổi CPU, đồng thời cấu hình queue, giới hạn tác vụ pending, timeout, monitoring và vòng đời.
+When there are two distinct categories of work, a sensible design is often **`ioPool`** for I/O-waiting tasks and **`cpuPool`** for CPU transformations, configured with queues, pending task limits, timeouts, monitoring, and lifecycle management.
 
-## 9. Chương trình Java: hai executor riêng cho nguồn và kết hợp
+## 9. Java Program: Two Separate Executors for Sources and Combining
 
-Tạo `SupplyAndCombineDemo.java`:
+Create `SupplyAndCombineDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -344,13 +344,13 @@ combine result = true JAVA-4
 runAsync completed = true
 ```
 
-Hai tác vụ nguồn có thể hoàn thành theo **bất kỳ thứ tự nào**; `thenCombineAsync` chỉ chạy callback ghép **sau khi cả hai nguồn hoàn thành bình thường** và gửi callback vào `cpu`. Ta in giá trị cuối, không giả định thread `io-1` luôn chạy task nào trước.
+The two source tasks may complete in **any order**; `thenCombineAsync` only runs the combining callback **after both sources complete normally** and submits it to `cpu`. We print the final value without assuming which task `io-1` always ran first.
 
-`thenCombineAsync(other, fn, cpu)` còn minh họa việc **Executor của stage kết hợp** không cần giống executor của hai nguồn. Nếu cả hai nguồn đã thất bại, stage kết hợp có thể hoàn thành exceptionally; exception propagation cần được xử lý ở tầng thích hợp.
+`thenCombineAsync(other, fn, cpu)` also illustrates that **the combined stage's Executor** need not match the executor of the two sources. If either source failed, the combined stage can complete exceptionally; exception propagation must be handled at the appropriate layer.
 
-## 10. Một hiểu lầm quan trọng: Executor nguồn không tự “di truyền” cho Async tiếp theo
+## 10. A Crucial Misconception: The Source Executor Does Not Automatically “Inherit” to Subsequent Async Stages
 
-Đoạn code:
+Code snippet:
 
 ```java
 CompletableFuture<String> root =
@@ -361,22 +361,22 @@ CompletableFuture<String> later =
         root.thenApplyAsync(String::trim);
 ```
 
-Đây là đoạn minh họa có `fetch()` và `customExecutor` được quản lý bởi ứng dụng. **`later` không tự kế thừa `customExecutor` chỉ vì `root` được tạo bằng `supplyAsync(..., customExecutor)`.**
+This illustrative snippet has `fetch()` and `customExecutor` managed by the application. **`later` does not automatically inherit `customExecutor` merely because `root` was created with `supplyAsync(..., customExecutor)`.**
 
-Với `CompletableFuture` chuẩn, `thenApplyAsync(fn)` hỏi **default async executor của stage**, thường là common pool, không phải “executor đã thực thi source trước đó”. Muốn dùng chính custom executor cho callback:
+With standard `CompletableFuture`, `thenApplyAsync(fn)` queries **the stage's default async executor**, typically the common pool, not “the executor that ran the previous source.” To use the same custom executor for the callback:
 
 ```java
 CompletableFuture<String> later =
         root.thenApplyAsync(String::trim, customExecutor);
 ```
 
-Đây cũng là lý do việc đặt tên thread và log giai đoạn **không đủ để suy ra** toàn bộ chuỗi đang ở pool nào. Hãy truyền executor có chủ đích tại **mỗi ranh giới cần kiểm soát**.
+This is also why thread naming and stage logging **are insufficient to deduce** which pool an entire chain resides on. Pass the executor intentionally at **every boundary requiring control**.
 
-Có trường hợp mở rộng class `CompletableFuture` (Java 9+) bằng `defaultExecutor()` và `newIncompleteFuture()`, nhưng đấy là cơ chế override riêng của subclass, **không phải hành vi mặc định của CompletableFuture**. Trong code ứng dụng thường nên minh bạch ở các overload có tham số Executor thay vì phụ thuộc subclass tinh vi.
+There is an option to subclass `CompletableFuture` (Java 9+) overriding `defaultExecutor()` and `newIncompleteFuture()`, but that is a specialized subclass override mechanism, **not CompletableFuture's default behavior**. In application code, it is usually clearer to be explicit with Executor-parameterized overloads rather than relying on subtle subclassing.
 
-## 11. Chương trình Java: nguồn custom nhưng Async tiếp theo dùng default
+## 11. Java Program: Custom Source, Yet Following Async Uses Default
 
-Tạo `DefaultExecutorDemo.java`:
+Create `DefaultExecutorDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -426,46 +426,46 @@ default continuation on custom-root = false
 explicit continuation thread = custom-root
 ```
 
-Chúng ta **không in tên thread mặc định** (tên thread common pool thay đổi theo cấu hình/JDK). Chỉ kiểm tra rằng nó **không phải worker mang tên `custom-root`**, trong khi overload có truyền executor chạy trên worker custom.
+We **do not print the default thread name** (common pool thread names vary by configuration/JDK). We only verify that it **is not the worker named `custom-root`**, whereas the overload passed the executor runs on the custom worker.
 
-**Đây là hành vi được quan sát với CompletableFuture chuẩn và common pool của môi trường kiểm thử.** Khi dùng custom subclass override `defaultExecutor()`, hoặc một Executor rất đặc biệt, phải xét contract tương ứng; không dựa vào phép đo này để suy “mọi hệ thống có đúng cùng thread name”.
+**This is observed behavior with standard CompletableFuture and the test environment's common pool.** When using a custom subclass overriding `defaultExecutor()`, or a very specialized Executor, evaluate its corresponding contract; do not extrapolate from this measurement that “every system has the exact same thread name.”
 
-## 12. `thenApply` so với `thenCompose`: ánh xạ hay làm phẳng future?
+## 12. `thenApply` vs. `thenCompose`: Mapping vs. Flattening Futures
 
-Không nên chọn `thenComposeAsync` chỉ vì nghe có vẻ “song song hơn”. Cốt lõi là **kiểu kết quả của callback**.
+Do not choose `thenComposeAsync` just because it sounds “more parallel.” The core distinction is **the callback's return type**.
 
-Giả sử `lookupAsync(id)` trả `CompletableFuture<User>`. Khi từ `id` sang một future khác:
+Suppose `lookupAsync(id)` returns `CompletableFuture<User>`. Going from `id` to another future:
 
 ```java
 CompletableFuture<CompletableFuture<User>> nested =
         idFuture.thenApply(id -> lookupAsync(id));
 ```
 
-Vì callback trả `CompletableFuture<User>`, `thenApply` tạo **future lồng future**.
+Because the callback returns `CompletableFuture<User>`, `thenApply` creates a **future nested inside a future**.
 
-Nếu muốn pipeline cuối trả `CompletableFuture<User>` trực tiếp:
+If you want the final pipeline to return `CompletableFuture<User>` directly:
 
 ```java
 CompletableFuture<User> flat =
         idFuture.thenCompose(id -> lookupAsync(id));
 ```
 
-`thenCompose` **làm phẳng** stage trả về, tương đương ý tưởng `flatMap`; không chặn bằng `join()` bên trong callback.
+`thenCompose` **flattens** the returned stage, conceptually analogous to `flatMap`; do not block with `join()` inside the callback.
 
-Có hai biến thể khi cần điều phối vị trí chạy hàm tạo stage:
+There are two variants when controlling where the stage-creating function runs:
 
 ```java
 idFuture.thenComposeAsync(id -> lookupAsync(id));
 idFuture.thenComposeAsync(id -> lookupAsync(id), executor);
 ```
 
-Hàm `id -> lookupAsync(id)` được lập lịch theo async facility hoặc executor chỉ định. Nhưng **công việc bên trong future do `lookupAsync` trả về vẫn chạy theo executor/cơ chế của chính nó**; `thenComposeAsync(..., cpuPool)` không tự chuyển toàn bộ I/O của `lookupAsync` sang cpuPool.
+The function `id -> lookupAsync(id)` is scheduled according to the async facility or specified executor. However, **work inside the future returned by `lookupAsync` still executes on its own executor/mechanism**; `thenComposeAsync(..., cpuPool)` does not automatically move all of `lookupAsync`'s I/O onto `cpuPool`.
 
-Đây là những đoạn minh họa trong service có `User`, `idFuture`, `lookupAsync` và `executor` đã tồn tại. Ví dụ runnable ngay sau dùng số nguyên để chứng minh kiểu/kết quả.
+These are illustrative snippets inside a service where `User`, `idFuture`, `lookupAsync`, and `executor` already exist. The runnable example immediately following uses integers to demonstrate the types/results.
 
-## 13. Chương trình Java: nested future vs flattened future
+## 13. Java Program: Nested Future vs. Flattened Future
 
-Tạo `ComposeVsApplyDemo.java`:
+Create `ComposeVsApplyDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -516,49 +516,49 @@ nested value = 30
 flattened value = 30
 ```
 
-`nested.join().join()` chỉ xuất hiện ở **main để minh họa kiểu lồng nhau**, không nằm trong worker callback; nó chờ outer rồi inner. Trong ứng dụng thật, dùng `thenCompose` sẽ tránh phải lồng xử lý future.
+`nested.join().join()` appears only in **main to illustrate the nested type**, not inside a worker callback; it waits for outer then inner. In real applications, using `thenCompose` avoids nested future handling.
 
-Ví dụ `flat` không deadlock trên single-thread executor vì callback `thenComposeAsync` **tạo và trả inner future ngay**, không `join()` nó trong cùng worker. Inner task được chạy sau khi callback ngoài trả lại worker.
+The `flat` example does not deadlock on the single-thread executor because the `thenComposeAsync` callback **creates and returns the inner future immediately** without calling `join()` on it on the same worker. The inner task runs after the outer callback yields the worker back.
 
-**Phản ví dụ nguy hiểm:** gọi `CompletableFuture.supplyAsync(..., sameSingleThreadExecutor).join()` **bên trong** một task cũng đang chiếm thread duy nhất của executor đó. Inner task không có worker rảnh để chạy, outer task vẫn chờ, gây **thread starvation deadlock**.
+**Dangerous counter-example:** calling `CompletableFuture.supplyAsync(..., sameSingleThreadExecutor).join()` **inside** a task currently occupying that executor's sole thread. The inner task has no free worker to run, the outer task keeps waiting, causing **thread starvation deadlock**.
 
-## 14. Các nhóm combinator khác và biến thể Async
+## 14. Other Combinator Families and Async Variants
 
-Từ `CompletionStage` có các họ phương thức:
+From `CompletionStage` there are these method families:
 
-| Mục đích | Non-Async | Async default | Async explicit |
+| Purpose | Non-Async | Async default | Async explicit |
 | --- | --- | --- | --- |
-| Biến đổi `T → U` | `thenApply(fn)` | `thenApplyAsync(fn)` | `thenApplyAsync(fn, ex)` |
-| Tiêu thụ `T → void` | `thenAccept(action)` | `thenAcceptAsync(action)` | `thenAcceptAsync(action, ex)` |
-| Chạy Runnable sau success | `thenRun(action)` | `thenRunAsync(action)` | `thenRunAsync(action, ex)` |
-| Ghép future phụ thuộc | `thenCompose(fn)` | `thenComposeAsync(fn)` | `thenComposeAsync(fn, ex)` |
-| Ghép **hai** kết quả normal | `thenCombine(other, fn)` | `thenCombineAsync(other, fn)` | `thenCombineAsync(other, fn, ex)` |
-| Tiêu thụ hai kết quả | `thenAcceptBoth(other, action)` | `thenAcceptBothAsync(other, action)` | `thenAcceptBothAsync(other, action, ex)` |
-| Khi cả hai normal, chạy Runnable | `runAfterBoth(other, action)` | `runAfterBothAsync(other, action)` | `runAfterBothAsync(other, action, ex)` |
-| Chọn kết quả **bình thường** xuất hiện trước | `applyToEither(other, fn)` | `applyToEitherAsync(other, fn)` | `applyToEitherAsync(other, fn, ex)` |
-| Một trong hai normal → tiêu thụ | `acceptEither(other, action)` | `acceptEitherAsync(other, action)` | `acceptEitherAsync(other, action, ex)` |
-| Một trong hai hoàn thành normal → chạy Runnable | `runAfterEither(other, action)` | `runAfterEitherAsync(other, action)` | `runAfterEitherAsync(other, action, ex)` |
-| Quan sát normal/error | `whenComplete(action)` | `whenCompleteAsync(action)` | `whenCompleteAsync(action, ex)` |
-| Chuyển cả result/error thành value | `handle(fn)` | `handleAsync(fn)` | `handleAsync(fn, ex)` |
+| Transform `T → U` | `thenApply(fn)` | `thenApplyAsync(fn)` | `thenApplyAsync(fn, ex)` |
+| Consume `T → void` | `thenAccept(action)` | `thenAcceptAsync(action)` | `thenAcceptAsync(action, ex)` |
+| Run Runnable after success | `thenRun(action)` | `thenRunAsync(action)` | `thenRunAsync(action, ex)` |
+| Compose dependent future | `thenCompose(fn)` | `thenComposeAsync(fn)` | `thenComposeAsync(fn, ex)` |
+| Combine **two** normal results | `thenCombine(other, fn)` | `thenCombineAsync(other, fn)` | `thenCombineAsync(other, fn, ex)` |
+| Consume two results | `thenAcceptBoth(other, action)` | `thenAcceptBothAsync(other, action)` | `thenAcceptBothAsync(other, action, ex)` |
+| When both normal, run Runnable | `runAfterBoth(other, action)` | `runAfterBothAsync(other, action)` | `runAfterBothAsync(other, action, ex)` |
+| Pick first **normal** result | `applyToEither(other, fn)` | `applyToEitherAsync(other, fn)` | `applyToEitherAsync(other, fn, ex)` |
+| Either normal → consume | `acceptEither(other, action)` | `acceptEitherAsync(other, action)` | `acceptEitherAsync(other, action, ex)` |
+| Either completes normal → run Runnable | `runAfterEither(other, action)` | `runAfterEitherAsync(other, action)` | `runAfterEitherAsync(other, action, ex)` |
+| Observe normal/error | `whenComplete(action)` | `whenCompleteAsync(action)` | `whenCompleteAsync(action, ex)` |
+| Map both result/error to value | `handle(fn)` | `handleAsync(fn)` | `handleAsync(fn, ex)` |
 
-Phân biệt:
-- `thenCombine` cần **hai nguồn đều hoàn thành bình thường** để dùng cả hai giá trị.
-- `applyToEither` phục vụ **một kết quả bình thường** đầu tiên; cách giải quyết exceptional completion phải theo quy tắc `CompletionStage`, không coi là "cứ future nào xong trước dù lỗi" mà luôn thắng.
-- `CompletableFuture.anyOf(...)` trả future hoàn thành theo **một nguồn bất kỳ**, kể cả exceptional completion, và thường trả `CompletableFuture<Object>`; khác kiểu/ý nghĩa với `applyToEither`.
-- `CompletableFuture.allOf(...)` tạo `CompletableFuture<Void>` hoàn thành khi **tất cả** future tham gia hoàn thành; muốn lấy giá trị phải truy cập riêng các future nguồn hoặc có cách ghép kiểu.
-- `thenRun` không nhận result; nếu cần giá trị, chọn `thenAccept`/`thenApply` phù hợp.
+Distinctions:
+- `thenCombine` requires **both sources to complete normally** in order to use both values.
+- `applyToEither` serves the first **normal result**; handling of exceptional completion follows `CompletionStage` rules, so do not assume “whichever future finishes first even with an error” always wins.
+- `CompletableFuture.anyOf(...)` returns a future completing with **any first source**, including exceptional completion, and typically returns `CompletableFuture<Object>`; different in type and meaning from `applyToEither`.
+- `CompletableFuture.allOf(...)` creates a `CompletableFuture<Void>` completing when **all** participating futures complete; to retrieve values, access the individual source futures or use a typed combiner.
+- `thenRun` receives no result; if the value is needed, choose `thenAccept`/`thenApply` accordingly.
 
-**Không có một overload `Async` riêng cho mọi factory hoặc mọi helper**. `allOf` và `anyOf` bản thân là các phương thức tổng hợp completion, không nhận `Executor`; muốn xử lý kết quả trên pool riêng, gắn tiếp `thenRunAsync`/`thenApplyAsync` với executor khi cần.
+**Not every factory or helper has its own `Async` overload**. `allOf` and `anyOf` are themselves completion aggregators and do not accept an `Executor`; to process results on a specific pool, chain `thenRunAsync`/`thenApplyAsync` with an executor afterward as needed.
 
-## 15. Lựa chọn hợp lý giữa đồng bộ, non-Async và async
+## 15. Choosing Sensibly Between Synchronous, Non-Async, and Async
 
-Ví dụ pipeline:
-1. Gọi dịch vụ lấy bản ghi (blocking I/O).
-2. Chuẩn hóa dữ liệu trả về bằng thao tác rất nhẹ.
-3. Tính toán CPU đáng kể.
-4. Ghi kết quả vào một hệ thống ngoài.
+Example pipeline:
+1. Call service to fetch record (blocking I/O).
+2. Normalize returned data with a very lightweight operation.
+3. Perform significant CPU computation.
+4. Persist result to an external system.
 
-Một thiết kế hợp lý là:
+A sensible design is:
 
 ```java
 CompletableFuture<Result> pipeline =
@@ -569,25 +569,25 @@ CompletableFuture<Result> pipeline =
                 .thenCompose(data -> persistAsync(data));
 ```
 
-Đây là **mã thiết kế minh họa** trong class có `Result`, `fetchBlocking`, `normalize`, `compute`, `persistAsync`, `ioExecutor` và `cpuExecutor` thuộc ứng dụng. Điều quan trọng:
-- `fetchBlocking` nằm ở I/O executor riêng, không mặc định dùng common pool.
-- `normalize` nhẹ dùng non-Async để tránh hop thừa.
-- `compute` tốn CPU được gửi vào cpuExecutor có giới hạn.
-- `persistAsync` **đã trả CompletionStage** nên dùng `thenCompose` và không join bên trong worker.
-- Callback tạo `persistAsync` có thể chạy trên thread completion của `compute`; nếu bản thân việc **khởi tạo** I/O cũng blocking đáng kể thì cần thiết kế lại ranh giới executor.
+This is **illustrative design code** inside a class with application-owned `Result`, `fetchBlocking`, `normalize`, `compute`, `persistAsync`, `ioExecutor`, and `cpuExecutor`. Key points:
+- `fetchBlocking` sits on a dedicated I/O executor rather than defaulting to the common pool.
+- Lightweight `normalize` uses non-Async to avoid an unnecessary hop.
+- CPU-heavy `compute` is dispatched to a bounded `cpuExecutor`.
+- `persistAsync` **already returns a CompletionStage**, so `thenCompose` is used without calling `join` inside a worker.
+- The callback invoking `persistAsync` may run on `compute`'s completion thread; if **initiating** the I/O itself blocks significantly, redesign the executor boundary.
 
-Nếu `persistAsync` thực sự asynchronous nonblocking, không cần bọc thêm bằng `supplyAsync(() -> persistAsync(...).join())`. Điều đó biến một công việc có thể không blocking thành **chiếm thread để chờ**, có thể phá mục tiêu của pipeline.
+If `persistAsync` is genuinely asynchronous non-blocking, there is no need to wrap it in `supplyAsync(() -> persistAsync(...).join())`. That turns potentially non-blocking work into **occupying a thread just to wait**, defeating the pipeline's goal.
 
-## 16. Kết quả lỗi: callback nào chạy, callback nào bị bỏ qua?
+## 16. Failed Outcomes: Which Callbacks Run, Which Are Skipped?
 
-`CompletableFuture` có **normal completion** (thành công) và **exceptional completion** (thất bại hoặc cancellation). Tác động:
+`CompletableFuture` has **normal completion** (success) and **exceptional completion** (failure or cancellation). Effects:
 
-- `thenApply` / `thenApplyAsync` / `thenAcceptAsync` / `thenComposeAsync` chạy phần hành động chính **chỉ khi stage upstream thành công**. Nếu upstream thất bại, stage dependent thường hoàn thành exceptionally, không chạy function thành công.
-- `whenComplete` / `whenCompleteAsync` nhận `(value, throwable)` để **quan sát** cả thành công lẫn lỗi; không phải API chính để đổi lỗi thành fallback.
-- `handle` / `handleAsync` nhận `(value, throwable)`, **chuyển cả success/error thành một giá trị mới** có thể khác kiểu.
-- `exceptionally(fn)` chỉ chạy khi thất bại và có thể tạo fallback cùng kiểu.
-- `exceptionallyAsync(fn)` và `exceptionallyComposeAsync(fn)` được thêm ở các JDK mới hơn Java 8 (Java 12+): vẫn là API hiện hành, nhưng **không biên dịch trên Java 8**.
-- `join()` có thể ném `CompletionException` (hoặc `CancellationException` đối với cancellation); `get()` dùng checked exceptions như `ExecutionException` / `InterruptedException`.
+- `thenApply` / `thenApplyAsync` / `thenAcceptAsync` / `thenComposeAsync` run their primary action **only when the upstream stage succeeds**. If upstream fails, the dependent stage normally completes exceptionally without running the success function.
+- `whenComplete` / `whenCompleteAsync` receive `(value, throwable)` to **observe** both success and error; not the primary API to replace errors with fallbacks.
+- `handle` / `handleAsync` receive `(value, throwable)`, **transforming either success or error into a new value** that may have a different type.
+- `exceptionally(fn)` runs only on failure and can produce a fallback of the same type.
+- `exceptionallyAsync(fn)` and `exceptionallyComposeAsync(fn)` were added in JDKs newer than Java 8 (Java 12+): still current APIs, though they **do not compile on Java 8**.
+- `join()` may throw `CompletionException` (or `CancellationException` for cancellation); `get()` uses checked exceptions like `ExecutionException` / `InterruptedException`.
 
 ```java
 CompletableFuture<Integer> failed =
@@ -602,13 +602,13 @@ CompletableFuture<String> recovered =
                 executor);
 ```
 
-Đây là đoạn minh họa trong một phương thức có `executor` quản lý ở ngoài.
+This is an illustrative snippet inside a method with an externally managed `executor`.
 
-**Async biến đổi nơi chạy callback xử lý lỗi, không tự biến lỗi thành success.** Nếu dùng `whenCompleteAsync` để log error, stage đó thông thường vẫn giữ exceptional completion; `handleAsync` hoặc `exceptionally` mới tạo fallback phù hợp.
+**Async changes where the error-handling callback runs, not automatically turning an error into success.** If `whenCompleteAsync` is used to log an error, that stage normally retains its exceptional completion; `handleAsync` or `exceptionally` is what produces a proper fallback.
 
-## 17. Chương trình Java: `handleAsync`, `whenCompleteAsync` và callback bị bỏ qua
+## 17. Java Program: `handleAsync`, `whenCompleteAsync`, and Skipped Callbacks
 
-Tạo `ErrorsAndCallbacksDemo.java`:
+Create `ErrorsAndCallbacksDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -662,7 +662,7 @@ public class ErrorsAndCallbacksDemo {
             try {
                 skipped.join();
             } catch (CompletionException ignored) {
-                // Đang minh họa việc callback success bị bỏ qua.
+                // Demonstrating that the success callback was skipped.
             }
 
             System.out.println(
@@ -692,30 +692,30 @@ observer count = 1
 thenApplyAsync ran = false
 ```
 
-Giải thích:
-- `failed` ném `IllegalStateException` ở trong Supplier, vì vậy future hoàn thành exceptionally.
-- `handleAsync` được gửi vào `worker` và tạo fallback `"fallback"`.
-- `whenCompleteAsync` vẫn chạy để ghi một lượt quan sát, nhưng **không nuốt lỗi nguồn**; `watched.join()` vẫn ném `CompletionException` có cause `IllegalStateException`.
-- `thenApplyAsync` không chạy lambda vì upstream thất bại, nên `mapped` vẫn false.
+Explanation:
+- `failed` throws `IllegalStateException` inside the Supplier, so the future completes exceptionally.
+- `handleAsync` is submitted to `worker` and produces the fallback `"fallback"`.
+- `whenCompleteAsync` still runs to record one observation, yet **does not swallow the source error**; `watched.join()` still throws `CompletionException` with cause `IllegalStateException`.
+- `thenApplyAsync` does not run its lambda because upstream failed, so `mapped` remains false.
 
-Ví dụ catch có chủ đích trong chương trình nhỏ để in kết quả. Trong code production, không nên catch `CompletionException` rồi im lặng nếu không có một chính sách lỗi phù hợp.
+The example catches intentionally in a small program to print results. In production code, never catch `CompletionException` and stay silent without an appropriate error policy.
 
-## 18. Executor cho CPU-bound và blocking I/O: chọn theo đặc tính, không theo tên
+## 18. Executors for CPU-Bound and Blocking I/O: Choose by Workload Characteristics, Not by Name
 
-**CPU-bound**: tác vụ tính toán sử dụng CPU liên tục. Tạo hàng nghìn platform threads thường không làm phép tính nhanh hơn; cần giới hạn cạnh tranh theo số lõi thực tế, quota container và loại workload. `ForkJoinPool`/`Executors.newFixedThreadPool`/pool ứng dụng tùy nhu cầu; benchmark bằng tải đại diện.
+**CPU-bound**: computation tasks using the CPU continuously. Creating thousands of platform threads usually does not make calculations faster; bound contention based on real cores, container quotas, and workload profile. `ForkJoinPool`/`Executors.newFixedThreadPool`/application pools depending on needs; benchmark with representative loads.
 
-**Blocking I/O**: task dành nhiều thời gian chờ socket, database, file hoặc dịch vụ ngoài. Nếu dùng common pool cho rất nhiều task chặn lâu, các stage khác có thể bị đói worker. Có thể dùng:
-- **Executor riêng** cho nhóm I/O, kèm giới hạn số task đang chạy/chờ.
-- API **asynchronous thật** nếu thư viện đã trả stage/publisher nonblocking, không chặn worker để gọi `join()`.
-- **Virtual threads (Java 21+)** cho nhiều blocking operations phù hợp, kèm semaphore/connection limits để không vượt năng lực dịch vụ ngoài.
+**Blocking I/O**: tasks spending most time waiting on sockets, databases, files, or external services. Using the common pool for many long-blocking tasks can starve other stages of workers. Options include:
+- A **dedicated Executor** for I/O work, with bounded running/queued task limits.
+- **Truly asynchronous** APIs if the library already returns a non-blocking stage/publisher, without blocking a worker to call `join()`.
+- **Virtual threads (Java 21+)** for many suitable blocking operations, paired with semaphores/connection limits so external services are not overwhelmed.
 
-Đừng nhầm `Executors.newCachedThreadPool()` với một pool có giới hạn cứng: nó có thể tăng số thread theo tải. `newFixedThreadPool(n)` giới hạn worker nhưng mặc định dùng **queue không giới hạn dung lượng** theo kiểu factory này, vì vậy backlog có thể tăng quá mức nếu upstream gửi việc nhanh hơn khả năng xử lý.
+Do not mistake `Executors.newCachedThreadPool()` for a hard-bounded pool: it can grow thread counts with load. `newFixedThreadPool(n)` bounds workers but defaults to an **unbounded capacity queue** in that factory, so backlogs can grow excessively if upstream submits work faster than it can be processed.
 
-Một giải pháp production phải xét **capacity**, **queue**, **rejection**, **rate limiting**, **bulkhead**, **timeouts** và cả downstream service constraints. Số thread không đồng nghĩa số kết nối hay throughput vô hạn.
+A production solution must evaluate **capacity**, **queues**, **rejection**, **rate limiting**, **bulkheads**, **timeouts**, as well as downstream service constraints. Thread count does not equate to connection count or infinite throughput.
 
-## 19. Thread starvation deadlock: gọi `join()` ở sai nơi
+## 19. Thread Starvation Deadlock: Calling `join()` in the Wrong Place
 
-Một phản ví dụ quan trọng với executor chỉ có một thread:
+An important counter-example with a single-thread executor:
 
 ```java
 ExecutorService single =
@@ -726,15 +726,15 @@ CompletableFuture<Integer> outer =
             CompletableFuture<Integer> inner =
                     CompletableFuture.supplyAsync(
                             () -> 7, single);
-            return inner.join(); // NGUY HIỂM!
+            return inner.join(); // DANGEROUS!
         }, single);
 
-// outer.join() có thể chờ mãi.
+// outer.join() may wait forever.
 ```
 
-**Không chạy đoạn này** như một bài kiểm thử tự động: nó minh họa deadlock. Worker duy nhất của `single` đang chạy `outer`, trong khi `inner` nằm trong hàng đợi của cùng executor. `outer` đợi `inner`, `inner` không có worker để chạy.
+**Do not run this snippet** as an automated test: it illustrates deadlock. `single`'s lone worker is running `outer`, while `inner` sits in the same executor's queue. `outer` waits for `inner`, and `inner` has no worker to run.
 
-Cách tốt hơn:
+A better way:
 
 ```java
 CompletableFuture<Integer> safe =
@@ -744,13 +744,13 @@ CompletableFuture<Integer> safe =
                                 () -> 7, single));
 ```
 
-Ở đây `thenCompose` **trả inner future** thay vì `join` nó trong task đang chiếm worker. `safe.join()` có thể được gọi ở boundary có chủ đích (ví dụ main/test), nhưng không nên chặn thread điều phối cùng một pool có thể bị đói.
+Here `thenCompose` **returns the inner future** instead of calling `join` on it inside the task holding the worker. `safe.join()` can be called at an intentional boundary (e.g., main/test), rather than blocking a thread dispatching onto the same starvable pool.
 
-Trên fixed pool nhiều thread vẫn có thể có **thread starvation** nếu toàn bộ worker đang chờ tác vụ phụ thuộc cũng xếp trong queue đó. Không nên “chữa” bằng cách tăng pool size tùy tiện mà vẫn giữ mô hình blocking dependencies kém an toàn.
+Even on multi-thread fixed pools, **thread starvation** can still occur if all workers wait on dependent tasks queued in the same pool. Do not “fix” this by arbitrarily increasing pool size while keeping unsafe blocking dependency patterns.
 
-## 20. Rejection, queue và backpressure
+## 20. Rejection, Queues, and Backpressure
 
-Một Executor có thể **từ chối task** khi đang đóng hoặc đạt giới hạn; `ThreadPoolExecutor` có thể dùng `RejectedExecutionHandler` để quyết định chính sách. Dạng mẫu sản xuất (**đoạn cấu hình minh họa, cần quản lý lifecycle và giám sát**):
+An Executor can **reject tasks** when shutting down or at capacity; `ThreadPoolExecutor` can use `RejectedExecutionHandler` to decide policy. Production-style pattern (**illustrative configuration snippet requiring lifecycle management and monitoring**):
 
 ```java
 ThreadPoolExecutor executor = new ThreadPoolExecutor(
@@ -761,22 +761,22 @@ ThreadPoolExecutor executor = new ThreadPoolExecutor(
         new ThreadPoolExecutor.AbortPolicy());
 ```
 
-Đoạn mã trong phương thức với `import java.util.concurrent.*;`. Ý nghĩa:
-- Ít nhất 2 core threads, tối đa 4 workers.
-- Queue có sức chứa 100 task.
-- Khi đã hết khả năng tiếp nhận, policy `AbortPolicy` có thể ném `RejectedExecutionException`.
-- `keepAliveTime` có ý nghĩa cho workers vượt core size theo quy tắc pool.
-- Đây **không phải cấu hình tối ưu sẵn**; cần benchmark và monitoring theo tải/độ dài công việc.
+Snippet inside a method with `import java.util.concurrent.*;`. Meaning:
+- At least 2 core threads, at most 4 workers.
+- Queue with capacity for 100 tasks.
+- Once capacity is exhausted, `AbortPolicy` can throw `RejectedExecutionException`.
+- `keepAliveTime` applies to workers exceeding core size per pool rules.
+- This is **not a universally optimal configuration**; benchmark and monitor according to load and task duration.
 
-Đừng dựa vào việc `CompletableFuture` luôn **nuốt `RejectedExecutionException` thành future bị lỗi**: lỗi khi `Executor.execute` bị từ chối có thể xuất hiện ở thời điểm đăng ký/chuyển callback hoặc qua exceptional completion tùy luồng thực thi. Hãy test thư viện/runtime và có chiến lược kiểm soát capacity.
+Do not rely on `CompletableFuture` always **absorbing `RejectedExecutionException` into a failed future**: errors when `Executor.execute` rejects a task may surface at registration/callback-handoff time or via exceptional completion depending on execution path. Test your library/runtime and enforce capacity controls.
 
-Các rejection policies khác như `CallerRunsPolicy` có thể thực thi task trên caller để làm chậm producer, nhưng đổi thread chạy và độ trễ của caller. **Không chọn policy mà không đánh giá ý nghĩa đối với request thread/event loop**.
+Other rejection policies like `CallerRunsPolicy` can execute tasks on the caller to slow down producers, yet shift execution thread and caller latency. **Never pick a policy without evaluating its impact on request threads/event loops**.
 
-Giới hạn **tác vụ pending** cũng quan trọng: một queue lớn có thể làm application chờ lâu dù số threads cố định. Đôi khi nên trả lỗi quá tải hoặc giảm tốc producer sớm hơn thay vì chất hàng ngàn tác vụ để rồi hết timeout.
+Bounding **pending tasks** also matters: a huge queue can make the application wait a long time despite fixed thread counts. Often it is better to return an overload error or throttle producers earlier rather than piling up thousands of tasks only to time out.
 
-## 21. Executor lifecycle: ai tạo thì ai đóng?
+## 21. Executor Lifecycle: Who Creates It Closes It?
 
-Một `ExecutorService` tự tạo từ `Executors` giữ tài nguyên thread/queue. Trong ví dụ nhỏ:
+An `ExecutorService` created via `Executors` holds thread/queue resources. In small examples:
 
 ```java
 ExecutorService executor =
@@ -791,37 +791,37 @@ try {
 }
 ```
 
-Đây là đoạn code đặt trong method có import `java.util.concurrent.*`. `shutdown()` yêu cầu **ngừng nhận task mới** và cho phép task đã được gửi tiếp tục, **không tự chờ mọi task kết thúc**. Với service cần lifecycle hoàn chỉnh, dùng `awaitTermination`/cancellation theo chính sách và bảo đảm không còn người gửi task.
+Snippet inside a method with `import java.util.concurrent.*`. `shutdown()` requests **stopping acceptance of new tasks** while letting already-submitted tasks continue; it **does not automatically wait for all tasks to finish**. For services needing full lifecycle control, use `awaitTermination`/cancellation per policy and ensure no callers are still submitting tasks.
 
-Các nguyên tắc quan trọng:
-- Nếu **tự tạo executor** trong thành phần, thành phần ấy cần chính sách đóng.
-- Nếu **được inject một executor dùng chung**, không tự ý shutdown nó khi một future hoàn thành.
-- Đừng đóng executor ngay sau `supplyAsync` nếu pipeline còn các `thenApplyAsync(..., sameExecutor)` chưa được lập lịch; stage sau có thể bị từ chối.
-- Không tự gọi shutdown cho common pool.
-- Trong ứng dụng web/server, executor thường do container/framework quản lý; hãy dùng lifecycle hooks của framework.
-- Cân nhắc giữ executor **tái sử dụng**, không tạo một pool mới cho mỗi request; tạo pool liên tục gây chi phí và khó kiểm soát.
+Key principles:
+- If a component **creates its own executor**, that component needs a shutdown policy.
+- If **injected with a shared executor**, never unilaterally shut it down when a single future finishes.
+- Do not close an executor immediately after `supplyAsync` if the pipeline still has unscheduled `thenApplyAsync(..., sameExecutor)` stages; subsequent stages may be rejected.
+- Never call shutdown on the common pool.
+- In web/server applications, executors are usually managed by the container/framework; use the framework's lifecycle hooks.
+- Consider keeping executors **reusable** instead of creating a new pool per request; constant pool creation adds overhead and is hard to control.
 
-JDK hiện đại còn hỗ trợ `ExecutorService.close()` / try-with-resources trong các phiên bản hỗ trợ; các chương trình đầy đủ ở đây dùng **`try/finally + shutdown()`** để tương thích và minh bạch trên JDK 17+. `close()` có semantics chờ completion khác `shutdown()`, nên khi nâng cấp JDK cần đọc contract cụ thể thay vì coi chúng là tên gọi thay thế đơn giản.
+Modern JDKs also support `ExecutorService.close()` / try-with-resources in supported versions; the complete programs here use **`try/finally + shutdown()`** for compatibility and transparency on JDK 17+. `close()` has completion-waiting semantics different from `shutdown()`, so when upgrading JDKs, read the specific contract rather than treating them as simple synonyms.
 
-## 22. Timeout không tự dừng công việc nguồn
+## 22. Timeouts Do Not Automatically Stop Underlying Work
 
-`CompletableFuture.orTimeout(timeout, unit)` (Java 9+) giúp **hoàn thành future theo lỗi TimeoutException nếu chưa xong đúng hạn**. `completeOnTimeout(value, timeout, unit)` (Java 9+) cung cấp giá trị fallback nếu chưa xong.
+`CompletableFuture.orTimeout(timeout, unit)` (Java 9+) **completes the future with a TimeoutException if unfinished by the deadline**. `completeOnTimeout(value, timeout, unit)` (Java 9+) supplies a fallback value if unfinished.
 
-Cần nhớ:
-- Hai method này **thay đổi chính CompletableFuture receiver** và trả nó, không giống `thenApply` tạo stage mới độc lập.
-- Timeout của future **không tự hủy mọi I/O underlying** hoặc bảo đảm ngắt thread.
-- `cancel(true)` trên `CompletableFuture` có semantics **exceptional completion**; tham số `mayInterruptIfRunning` **không có tác dụng điều khiển interruption** đối với tác vụ underlying như một số `FutureTask`.
-- Với I/O thật, phải kết hợp timeout của HTTP client/driver, cancellation thực sự, deadline end-to-end và xử lý tài nguyên.
+Remember:
+- Both methods **mutate the receiver CompletableFuture itself** and return it, unlike `thenApply` which creates an independent new stage.
+- Future-level timeouts **do not automatically cancel underlying I/O** or guarantee thread interruption.
+- `cancel(true)` on `CompletableFuture` has **exceptional completion** semantics; the `mayInterruptIfRunning` parameter **does not control interruption** of underlying work like some `FutureTask` implementations.
+- With real I/O, combine HTTP client/driver timeouts, genuine cancellation, end-to-end deadlines, and resource handling.
 
-`CompletableFuture.delayedExecutor(delay, unit, executor)` (Java 9+) trả về một **Executor wrapper trì hoãn việc gửi task** đến executor đích, không yêu cầu `Thread.sleep` trong một worker. Thành phần dùng để trigger delay không có nghĩa Supplier được chạy trên thread timer đó; Supplier được gửi tới base executor theo hợp đồng.
+`CompletableFuture.delayedExecutor(delay, unit, executor)` (Java 9+) returns an **Executor wrapper that delays task submission** to the target executor, without requiring `Thread.sleep` inside a worker. The component triggering the delay does not mean the Supplier runs on that timer thread; the Supplier is submitted to the base executor per contract.
 
-Đối với chỉ một lần delay không cần executor riêng, có overload `delayedExecutor(delay, unit)` dùng default async facility.
+For a one-off delay needing no dedicated executor, the `delayedExecutor(delay, unit)` overload uses the default async facility.
 
-**Không dùng timeout như một cơ chế backpressure thay cho giới hạn đồng thời.** Task nguồn có thể còn chạy sau khi result future đã timeout, tiếp tục chiếm kết nối hoặc tài nguyên.
+**Never use timeouts as a backpressure mechanism in place of concurrency limits.** Source tasks can keep running after the result future times out, continuing to hold connections or resources.
 
-## 23. Chương trình Java: delayedExecutor với executor riêng và shutdown
+## 23. Java Program: delayedExecutor with Dedicated Executor and Shutdown
 
-Tạo `DelayedAndShutdownDemo.java`:
+Create `DelayedAndShutdownDemo.java`:
 
 ```java
 import java.util.concurrent.*;
@@ -870,13 +870,13 @@ delayed value = 42
 executor shutdown = true
 ```
 
-Delay đặt bằng **0** để mẫu chạy nhanh và không phụ thuộc scheduler. Nếu đặt delay > 0, thời điểm bắt đầu có thể trễ hơn giá trị định sẵn vì scheduler và tải; không dùng nó để cam kết thực thi chính xác tới nanosecond.
+Delay is set to **0** so the sample runs fast and independently of scheduler timing. With delays > 0, start time can be later than the configured value due to scheduling and load; never use it to promise nanosecond-accurate execution.
 
-Executor `ex` thuộc phạm vi `main` và đã dùng xong trước khi shutdown. **Không lấy pattern đóng executor ngay sau supplyAsync mà không chờ dependent stage** trong ứng dụng production; tất cả continuation cần executor phải có cơ hội được lập lịch trước khi pool đóng.
+Executor `ex` is scoped to `main` and finished before shutdown. **Do not adopt the pattern of shutting down an executor right after supplyAsync without awaiting dependent stages** in production applications; every continuation needing the executor must have a chance to be scheduled before the pool closes.
 
-## 24. ThreadLocal, MDC, security context và tracing
+## 24. ThreadLocal, MDC, Security Context, and Tracing
 
-Các framework thường lưu context ở `ThreadLocal` hoặc các cơ chế gắn với execution context:
+Frameworks often store context in `ThreadLocal` or execution-context-bound mechanisms:
 - Request ID/correlation ID.
 - Logging MDC.
 - Security principal.
@@ -884,9 +884,9 @@ Các framework thường lưu context ở `ThreadLocal` hoặc các cơ chế g�
 - Locale/tenant.
 - OpenTelemetry tracing span.
 
-Khi chuyển từ thread caller sang thread của Executor bằng `thenApplyAsync`, **không được giả định context trong ThreadLocal sẽ tự truyền theo**. Một worker có thể được tái sử dụng cho nhiều request và chứa giá trị khác của request trước nếu code không reset đúng.
+When hopping from the caller thread to an Executor thread via `thenApplyAsync`, **never assume ThreadLocal context travels along automatically**. A worker may be reused across requests and retain stale values from a prior request if code does not reset it properly.
 
-Ví dụ **mẫu wrapper minh họa**:
+**Illustrative wrapper pattern** example:
 
 ```java
 String requestId = RequestContext.currentId();
@@ -903,16 +903,16 @@ CompletableFuture<String> stage =
         }, executor);
 ```
 
-Đây là **đoạn minh họa không độc lập**: `RequestContext`, `upstream` và `service` là API giả định của ứng dụng. Ý nghĩa là **capture context trước khi đổi thread**, đặt context trong worker rồi khôi phục trạng thái cũ trong `finally`. Với framework thực, ưu tiên integration/context-propagation library tương ứng thay vì tự xây wrapper tràn lan.
+This is a **non-standalone illustrative snippet**: `RequestContext`, `upstream`, and `service` are hypothetical application APIs. The idea is to **capture context before switching threads**, set it inside the worker, and restore the prior state in `finally`. In real frameworks, prefer dedicated integration/context-propagation libraries rather than scattering hand-rolled wrappers everywhere.
 
-**Không truyền transaction JDBC thread-bound sang worker khác** rồi giả định nó vẫn hợp lệ. Hợp đồng resource/transaction của framework mới quyết định có thể di chuyển xử lý giữa các thread không.
+**Never pass a thread-bound JDBC transaction onto another worker** and assume it remains valid. Only the framework's resource/transaction contract determines whether processing can move across threads.
 
-## 25. Virtual threads (Java 21+) là lựa chọn hiện đại, không phải thay thế mọi pool
+## 25. Virtual Threads (Java 21+) Are a Modern Option, Not a Replacement for Every Pool
 
-Từ Java 21, virtual threads là tính năng ổn định. `Executors.newVirtualThreadPerTaskExecutor()` tạo một executor sử dụng **virtual thread mới cho mỗi task**:
+Since Java 21, virtual threads are a stable feature. `Executors.newVirtualThreadPerTaskExecutor()` creates an executor using a **new virtual thread for each task**:
 
 ```java
-// Chỉ chạy trên JDK 21+; KHÔNG biên dịch trên Java 17.
+// Runs only on JDK 21+; DOES NOT compile on Java 17.
 try (ExecutorService io =
         Executors.newVirtualThreadPerTaskExecutor()) {
 
@@ -924,34 +924,34 @@ try (ExecutorService io =
 }
 ```
 
-Đây là **đoạn thiết kế JDK 21+**, giả định `blockingRead()` của ứng dụng và `import java.util.concurrent.*;`, không phải chương trình Java 17 độc lập. Thích hợp cho nhiều tác vụ kiểu blocking I/O có khả năng scale tốt khi được dùng đúng.
+This is a **JDK 21+ design snippet** assuming application-defined `blockingRead()` and `import java.util.concurrent.*;`, not a standalone Java 17 program. Well-suited for many blocking I/O tasks that scale well when used properly.
 
-Cần hiểu:
-- Virtual threads **không làm phép tính CPU tự nhiên nhanh hơn**.
-- Executor theo task **không giới hạn số task** chỉ vì là virtual threads; vẫn cần hạn chế số request tới database/upstream theo capacity.
-- Không dùng `ThreadLocal` như một cơ chế cache tài nguyên lớn gắn cố định với mỗi request mà không cân nhắc số lượng task/threads.
-- Các tình huống pinning hoặc native blocking tùy JDK/framework có thể ảnh hưởng lợi ích; phải đo và cập nhật runtime hiện hành.
-- `CompletableFuture` vẫn có thể ghép pipeline; việc dùng virtual threads có khi cho phép viết code blocking đơn giản hơn, nhưng không buộc phải bọc tất cả bằng `supplyAsync`.
+Understand:
+- Virtual threads **do not make CPU computations inherently faster**.
+- A task-per-thread executor **does not bound task counts** just because they are virtual threads; you still need to limit requests to databases/upstreams based on capacity.
+- Do not use `ThreadLocal` as a per-request heavy resource cache without considering task/thread counts.
+- Pinning scenarios or native blocking depending on JDK/framework can affect benefits; measure and keep runtimes updated.
+- `CompletableFuture` can still compose pipelines; virtual threads sometimes allow simpler blocking code without needing to wrap everything in `supplyAsync`.
 
-Đặc biệt, **có từ Java 21** chứ không thuộc Java 8; tách biệt version để người học Java 8 không nghĩ phương thức tồn tại ở compiler cũ. Đây là hướng triển khai còn dùng ngày nay, không phải API legacy.
+Specifically, this **exists since Java 21**, not Java 8; keep versions clearly separated so Java 8 learners do not think the method exists on older compilers. This is a current implementation option today, not a legacy API.
 
-## 26. Kiểm thử CompletableFuture Async mà không phụ thuộc timing may rủi
+## 26. Testing Async CompletableFutures Without Lucky Timing
 
-Test dùng `Thread.sleep(100)` rồi suy “callback chắc chắn đã chạy” thường flaky khi scheduler hoặc máy CI chậm.
+Tests using `Thread.sleep(100)` and assuming “the callback definitely ran” often turn flaky on slower schedulers or CI machines.
 
-Thay vào đó:
-1. Tạo executor riêng với tên thread xác định nếu cần kiểm tra **executor lựa chọn**.
-2. Dùng `CompletableFuture.completedFuture(value)` khi chỉ muốn test callback trên một stage có kết quả đã sẵn.
-3. Dùng `new CompletableFuture<>()` để điều khiển lúc hoàn thành trong test.
-4. Dùng `CountDownLatch` hoặc `Phaser` khi phải kiểm soát thứ tự giữa các thread, nhưng **không chặn worker đang chờ chính công việc nằm ở executor đó**.
-5. Dùng `join()` ở **test boundary** để biết các kết quả cần thiết đã có trước khi assert.
-6. Không assert common-pool thread name cụ thể hay thứ tự scheduling độc lập.
-7. Dùng `try/finally` để shutdown executor sau khi mọi stage cần nó đã hoàn tất.
-8. Xác thực cả **normal completion** lẫn **exceptional completion**, callback được chạy hoặc không được chạy.
-9. Với timeout, dùng timeout test đủ rõ và điều khiển completion nhân tạo thay vì sleep chính xác từng millisecond.
-10. Chạy tải tích hợp để phát hiện queue buildup, rejection và thread starvation, vì unit test giá trị đúng không chứng minh production không nghẽn.
+Instead:
+1. Create a dedicated executor with deterministic thread names if verifying **executor selection**.
+2. Use `CompletableFuture.completedFuture(value)` when only testing a callback on an already-ready stage.
+3. Use `new CompletableFuture<>()` to control completion timing in tests.
+4. Use `CountDownLatch` or `Phaser` when coordinating ordering between threads, but **never block a worker waiting for work residing on that same executor**.
+5. Use `join()` at the **test boundary** to ensure required results are ready before asserting.
+6. Never assert specific common-pool thread names or independent scheduling order.
+7. Use `try/finally` to shut down executors once all stages needing them have completed.
+8. Verify both **normal completion** and **exceptional completion**, confirming callbacks ran or were skipped.
+9. For timeouts, use clear test timeouts and artificially controlled completion instead of exact millisecond sleeps.
+10. Run load/integration tests to catch queue buildup, rejections, and thread starvation, since unit tests for correct values do not prove production won't bottleneck.
 
-Ví dụ trong một phương thức test:
+Example inside a test method:
 
 ```java
 CompletableFuture<Integer> source =
@@ -964,20 +964,20 @@ int result = stage.join();
 // result == 42
 ```
 
-**Đây là snippet minh họa** cần `executor` đang hoạt động. Kết quả là 42, không có yêu cầu phụ thuộc vào số milliseconds mà callback chạy. Nếu cần assert thread nơi chạy, nên dùng tên thread do ThreadFactory của executor test tạo ra và không dựa vào scheduling của common pool.
+**This is an illustrative snippet** needing an active `executor`. The result is 42, with no requirement depending on how many milliseconds the callback took. If asserting the execution thread, use the thread name produced by the test executor's `ThreadFactory` rather than relying on common-pool scheduling.
 
-## 27. Thực hành thiết kế API giữa các tầng
+## 27. API Design Practices Across Layers
 
-Một API trả `CompletableFuture<T>` thường không nên quyết định một cách bí mật mọi thread trong hệ thống. Có thể chọn một trong các chiến lược:
-- **Inject Executor** vào service, dùng explicit overload ở những bước do service sở hữu.
-- Cho phép caller truyền Executor trong một API đặc biệt nếu use case thực sự cần thread policy từ caller.
-- Giữ phần transformation non-blocking ở pipeline; chỉ chuyển executor tại các **ranh giới tốn tài nguyên**.
-- Nếu dùng framework (web/reactive/event loop), tuân thủ scheduler/dispatch policy của framework thay vì tự tạo pool cho mỗi lời gọi.
-- Ghi tài liệu về việc API có thể hoàn thành **synchronously/inline**, khả năng blocking, exception propagation, cancellation và ai quản lý executor.
-- Đặt các timeout/capacity limits ở biên I/O thay vì chỉ timeout stage cuối.
-- Tránh đánh đồng “API trả CompletableFuture” với “đã thật sự asynchronous và non-blocking”: một phương thức có thể hoàn thành future ngay, hoặc làm blocking trước khi trả future.
+An API returning `CompletableFuture<T>` generally should not secretly dictate every thread in the system. Choose among these strategies:
+- **Inject an Executor** into the service, using explicit overloads on steps owned by the service.
+- Allow callers to pass an Executor in specialized APIs if the use case genuinely needs caller-driven thread policy.
+- Keep transformations non-blocking in the pipeline; switch executors only at **resource-intensive boundaries**.
+- If using a framework (web/reactive/event loop), adhere to the framework's scheduler/dispatch policy instead of creating pools per call.
+- Document whether an API may complete **synchronously/inline**, blocking potential, exception propagation, cancellation, and who owns the executor.
+- Place timeouts/capacity limits at I/O edges rather than timing out only the final stage.
+- Avoid equating “an API returns CompletableFuture” with “genuinely asynchronous and non-blocking”: a method might complete the future immediately, or block before returning the future.
 
-Ví dụ pattern:
+Pattern example:
 
 ```java
 class ProfileService {
@@ -1000,140 +1000,140 @@ class ProfileService {
                         cpuExecutor);
     }
 
-    // fetchBlocking(...) và transform(...) là method nghiệp vụ
-    // do ứng dụng cần hiện thực theo yêu cầu.
+    // fetchBlocking(...) and transform(...) are business methods
+    // to be implemented by the application as required.
 }
 ```
 
-Đây là **mã kiến trúc minh họa, không phải class chạy độc lập** vì còn hai method nghiệp vụ. Service **không shutdown** executor được inject vì quyền sở hữu thuộc caller/container. Lifecycle và xử lý lỗi được cấu hình ở tầng có thẩm quyền.
+This is **illustrative architectural code, not a standalone runnable class** because two business methods remain unimplemented. The service **does not shut down** injected executors because ownership belongs to the caller/container. Lifecycle and error handling are configured at the authoritative layer.
 
-## 28. Các lỗi phổ biến và cách sửa
+## 28. Common Mistakes and Fixes
 
-| Sai lầm | Hệ quả | Cách đúng hơn |
+| Mistake | Consequence | Better approach |
 | --- | --- | --- |
-| Cho rằng `thenApply` luôn chạy trên thread main | Callback có thể chạy trên completion thread | Không dựa vào thread-affinity |
-| Cho rằng `thenApplyAsync` chắc chắn tạo thread mới | Executor có thể tái sử dụng worker/chạy inline | Hiểu contract của Executor |
-| Cho rằng custom executor ở `supplyAsync` tự kế thừa | Stage `thenApplyAsync` không truyền executor có thể dùng common pool | Truyền explicit executor tại chỗ cần |
-| Đưa blocking I/O nặng lên common pool | Tranh worker với các tác vụ khác | I/O executor riêng/nonblocking API/virtual threads phù hợp |
-| Gọi `join()` bên trong callback của cùng single-thread pool | Thread starvation deadlock | `thenCompose` và không chặn worker |
-| Dùng `thenApply` khi lambda trả future | `CompletableFuture<CompletableFuture<T>>` | `thenCompose`/`thenComposeAsync` |
-| Dùng `thenCombineAsync` cho dữ liệu phụ thuộc | Tạo việc song song không cần thiết | `thenCompose` nếu task 2 phụ thuộc task 1 |
-| Dùng `thenRunAsync` khi cần result upstream | Runnable không nhận giá trị | `thenAcceptAsync`/`thenApplyAsync` |
-| Cho rằng `whenCompleteAsync` biến lỗi thành fallback | Stage quan sát lỗi vẫn exceptional | `handleAsync`/`exceptionally` |
-| Không kiểm tra error path | Callback success có thể bị bỏ qua | Test exceptional completion |
-| `allOf` rồi nghĩ có danh sách giá trị đã gom | `allOf` có kiểu `Void` | Truy xuất future con sau completion |
-| `anyOf` rồi nghĩ chỉ chọn normal completion | Có thể hoàn thành exceptional từ nguồn đầu tiên | Chọn đúng combinator |
-| Không shutdown executor tự tạo | Thread/resource leak | Lifecycle `shutdown/awaitTermination` |
-| Shutdown executor được inject dùng chung | Làm hỏng thành phần khác | Owner đóng executor |
-| Shutdown trước khi dependent async được gửi | RejectedExecutionException / pipeline lỗi | Đợi pipeline hoàn tất hoặc có lifecycle orchestration |
-| Dùng newFixedThreadPool(n) nhưng tin queue bounded | Queue của factory có thể không giới hạn | Cấu hình bounded queue/backpressure |
-| Không xét rejection policy | Mất task hoặc dội latency lên caller | Xử lý backpressure/rejection rõ |
-| Dùng sleep làm đồng bộ test async | Flaky, chậm | Completion, latch, join tại boundary |
-| Không capture/restore tracing context | Mất request ID hoặc rò context | Context propagation |
-| `orTimeout` rồi nghĩ I/O dừng | Future timeout không bảo đảm cancel underlying task | Timeout/cancellation ở thư viện nguồn |
-| Dùng virtual threads cho CPU-bound để “tăng tốc CPU” | Không thêm CPU capacity | Đo tải và giới hạn tác vụ đúng |
+| Assuming `thenApply` always runs on main thread | Callback may run on completion thread | Do not rely on thread-affinity |
+| Assuming `thenApplyAsync` definitely spawns a new thread | Executor may reuse workers or run inline | Understand the Executor contract |
+| Assuming custom executor in `supplyAsync` auto-inherits | `thenApplyAsync` without executor may use common pool | Pass explicit executor where needed |
+| Pushing heavy blocking I/O onto common pool | Starves workers needed by other tasks | Dedicated I/O executor / non-blocking API / suitable virtual threads |
+| Calling `join()` inside a callback on the same single-thread pool | Thread starvation deadlock | `thenCompose` and never block workers |
+| Using `thenApply` when lambda returns a future | `CompletableFuture<CompletableFuture<T>>` | `thenCompose`/`thenComposeAsync` |
+| Using `thenCombineAsync` for dependent data | Unnecessary parallelization attempt | `thenCompose` if task 2 depends on task 1 |
+| Using `thenRunAsync` when upstream result is needed | Runnable receives no value | `thenAcceptAsync`/`thenApplyAsync` |
+| Assuming `whenCompleteAsync` turns error into fallback | Observer stage remains exceptional | `handleAsync`/`exceptionally` |
+| Not testing error paths | Success callbacks can be silently skipped | Test exceptional completion |
+| `allOf` expecting a collected list of values | `allOf` has type `Void` | Read child futures after completion |
+| `anyOf` expecting only normal completion | May complete exceptionally from first source | Pick the right combinator |
+| Failing to shut down self-created executor | Thread/resource leak | `shutdown/awaitTermination` lifecycle |
+| Shutting down a shared injected executor | Breaks other components | Only the owner shuts down the executor |
+| Shutting down before dependent async stages submit | `RejectedExecutionException` / failed pipeline | Await pipeline completion or orchestrate lifecycle |
+| Using `newFixedThreadPool(n)` believing queue is bounded | Factory queue can be unbounded | Configure bounded queues and backpressure |
+| Ignoring rejection policy | Dropped tasks or pushed-back latency on callers | Handle backpressure/rejection explicitly |
+| Using sleep to synchronize async tests | Flaky and slow | Completion, latches, join at boundary |
+| Not capturing/restoring tracing context | Lost request IDs or leaked context | Context propagation |
+| `orTimeout` assuming I/O stops | Future timeout does not guarantee cancelling underlying task | Timeout/cancellation in the source library |
+| Using virtual threads for CPU-bound work to “speed up CPU” | Adds no CPU capacity | Benchmark load and bound tasks properly |
 
-Các vấn đề trên không được giải quyết chỉ bằng đổi tên `thenApply` thành `thenApplyAsync`. Cần hiểu **kiến trúc stage**, **đường đi của task**, **sự sở hữu executor** và **giới hạn tài nguyên**.
+These issues are not solved merely by renaming `thenApply` to `thenApplyAsync`. You need to understand **stage architecture**, **task flow**, **executor ownership**, and **resource bounds**.
 
-## 29. Quy trình quyết định Executor cho một stage
+## 29. Decision Checklist for Choosing a Stage's Executor
 
-Trước một callback `fn`, hỏi:
+Before writing a callback `fn`, ask:
 
-1. **Nó có cần kết quả stage trước không?** Nếu có, chọn `thenApply` hoặc `thenCompose` tùy có trả future hay không.
-2. **fn có quá nhẹ để đáng gửi sang pool khác?** Nếu nhẹ, không blocking và không có yêu cầu thread-affinity, non-Async thường là điểm bắt đầu hợp lý.
-3. **fn có blocking I/O không?** Nếu có, tìm API async thật hoặc executor I/O có giới hạn; không mặc định dùng common pool.
-4. **fn có CPU-bound nặng không?** Cân nhắc CPU executor với giới hạn song song phù hợp máy/quota.
-5. **fn có phải chạy ở một thread/dispatcher đặc biệt không?** Truyền đúng Executor do framework cung cấp.
-6. **Có nguy cơ callback chờ future cũng xếp trên chính pool đó?** Tránh `join`/`get` trong worker nếu có thể; dùng compose.
-7. **Điều gì xảy ra khi executor full/shutdown?** Xác định rejection, backpressure và error propagation.
-8. **Ai đóng ExecutorService?** Chỉ owner thực hiện shutdown; caller khác chỉ sử dụng.
-9. **Context/logging/security có cần được truyền không?** Không giả định ThreadLocal tự đi theo.
-10. **Tác vụ lỗi hoặc timeout thì sao?** Dùng `handle`/`whenComplete` đúng vai trò và timeout ở lớp I/O underlying.
-11. **Có cần Java 8 runtime không?** Chỉ dùng API có ở Java 8, tránh `delayedExecutor`/`orTimeout` (Java 9+) hoặc virtual threads (Java 21+) nếu runtime chưa hỗ trợ.
-12. **Đã đo tải thật chưa?** Theo dõi thread count, queue length, rejected tasks, latency, p95/p99 và CPU.
+1. **Does it need the previous stage's result?** If yes, choose `thenApply` or `thenCompose` depending on whether it returns a future.
+2. **Is `fn` too lightweight to warrant dispatching to another pool?** If lightweight, non-blocking, and without thread-affinity requirements, non-Async is usually a sensible starting point.
+3. **Does `fn` perform blocking I/O?** If yes, look for a real async API or a bounded I/O executor; never default to the common pool.
+4. **Is `fn` heavily CPU-bound?** Consider a CPU executor with parallelism bounded appropriately to hardware/quotas.
+5. **Must `fn` run on a special thread/dispatcher?** Pass the exact Executor provided by the framework.
+6. **Is there any risk the callback waits on a future queued on the same pool?** Avoid `join`/`get` inside workers whenever possible; use compose.
+7. **What happens when the executor is full/shutting down?** Define rejection, backpressure, and error propagation.
+8. **Who closes the `ExecutorService`?** Only the owner shuts it down; other callers just use it.
+9. **Must context/logging/security be propagated?** Never assume `ThreadLocal` follows automatically.
+10. **What if the task fails or times out?** Use `handle`/`whenComplete` in their proper roles and timeouts at the underlying I/O layer.
+11. **Is a Java 8 runtime required?** Only use Java 8 APIs, avoiding `delayedExecutor`/`orTimeout` (Java 9+) or virtual threads (Java 21+) if unsupported by the runtime.
+12. **Has real load been measured?** Monitor thread counts, queue length, rejected tasks, latency, p95/p99, and CPU.
 
-Nếu sau những câu hỏi này **không có yêu cầu tách thread rõ**, non-Async transformation đơn giản thường là lựa chọn đủ tốt. Nếu có yêu cầu tài nguyên, **explicit Executor** làm phụ thuộc dễ kiểm soát và kiểm thử hơn.
+If after these questions **there is no clear requirement to switch threads**, a simple non-Async transformation is usually sufficient. If there are resource requirements, an **explicit Executor** makes dependencies easier to control and test.
 
-## 30. Bài tập tự kiểm tra
+## 30. Self-Check Exercises
 
-**Câu 1.** `thenApply` khác `thenApplyAsync` thế nào?  
-**Đáp án:** Cùng biến đổi kết quả thành stage mới, nhưng non-Async không chỉ định executor mới và có thể chạy trong thread completion/caller; Async dùng default async execution facility.
+**Q1.** How does `thenApply` differ from `thenApplyAsync`?  
+**Answer:** Both transform a result into a new stage, but non-Async specifies no new executor and may run on the completion/caller thread; Async uses the default async execution facility.
 
-**Câu 2.** `thenApplyAsync(fn, executor)` bảo đảm chạy trên thread mới không?  
-**Đáp án:** Không. Nó gửi task vào executor được cung cấp; executor có thể tái sử dụng thread hoặc chạy trực tiếp tùy contract.
+**Q2.** Does `thenApplyAsync(fn, executor)` guarantee running on a new thread?  
+**Answer:** No. It submits the task to the supplied executor; the executor may reuse threads or run directly depending on its contract.
 
-**Câu 3.** `supplyAsync(supplier, ioPool).thenApplyAsync(fn)` có nhất thiết dùng ioPool cho `fn`?  
-**Đáp án:** Không. Với CompletableFuture chuẩn, method Async không truyền executor dùng default async executor, thường là common pool.
+**Q3.** Does `supplyAsync(supplier, ioPool).thenApplyAsync(fn)` necessarily use `ioPool` for `fn`?  
+**Answer:** No. With standard `CompletableFuture`, Async methods without an executor use the default async executor, usually the common pool.
 
-**Câu 4.** Khi `fn` là phép chuẩn hóa chuỗi cực nhỏ, không blocking, nên thử phương thức nào?  
-**Đáp án:** `thenApply(fn)` thường đủ; tránh scheduling thừa trừ khi phải điều phối thread.
+**Q4.** When `fn` is a tiny, non-blocking string normalization, which method should be tried?  
+**Answer:** `thenApply(fn)` is usually enough; avoid extra scheduling unless thread coordination is required.
 
-**Câu 5.** Khi `fn` gọi JDBC blocking lâu, nên mặc định dùng common pool?  
-**Đáp án:** Không. Cân nhắc I/O executor có giới hạn, API nonblocking thực hoặc virtual threads JDK21+; xét pool connection và backpressure.
+**Q5.** When `fn` makes long blocking JDBC calls, should it default to the common pool?  
+**Answer:** No. Consider a bounded I/O executor, a truly non-blocking API, or JDK 21+ virtual threads; account for connection pools and backpressure.
 
-**Câu 6.** `thenApply(x -> loadAsync(x))` tạo kiểu gì?  
-**Đáp án:** Future lồng future. `thenCompose(x -> loadAsync(x))` làm phẳng thành future kết quả.
+**Q6.** What type does `thenApply(x -> loadAsync(x))` produce?  
+**Answer:** A future nested inside a future. `thenCompose(x -> loadAsync(x))` flattens it into the result future.
 
-**Câu 7.** `thenComposeAsync(fn, cpuPool)` có bắt inner future của `fn` chạy CPU pool không?  
-**Đáp án:** Không. Chỉ callback tạo stage dùng cpuPool; inner future chạy theo executor/cơ chế riêng của nó.
+**Q7.** Does `thenComposeAsync(fn, cpuPool)` force the inner future returned by `fn` to run on `cpuPool`?  
+**Answer:** No. Only the stage-creating callback uses `cpuPool`; the inner future runs under its own executor/mechanism.
 
-**Câu 8.** Vì sao `join` bên trong single-thread executor khi task con cũng ở đó có thể deadlock?  
-**Đáp án:** Worker duy nhất bị chiếm để đợi; task con đang chờ worker rảnh trong cùng queue.
+**Q8.** Why can `join` inside a single-thread executor deadlock when the child task also targets that pool?  
+**Answer:** The sole worker is occupied waiting; the child task sits waiting for a free worker in the same queue.
 
-**Câu 9.** `thenCombineAsync` dùng khi nào?  
-**Đáp án:** Khi cần cả hai kết quả bình thường của hai stage; callback kết hợp có thể được chạy trên executor chỉ định.
+**Q9.** When is `thenCombineAsync` used?  
+**Answer:** When both normal results from two stages are needed; the combining callback can be run on a specified executor.
 
-**Câu 10.** `whenCompleteAsync` có tự phục hồi lỗi thành thành công không?  
-**Đáp án:** Không. Nó dùng để quan sát success/error; `handleAsync` có thể map thành fallback.
+**Q10.** Does `whenCompleteAsync` automatically recover an error into success?  
+**Answer:** No. It is for observing success/error; `handleAsync` can map to a fallback.
 
-**Câu 11.** `CompletableFuture.allOf` trả danh sách giá trị từ nguồn chứ?  
-**Đáp án:** Không; trả `CompletableFuture<Void>` hoàn thành khi các future nguồn hoàn tất.
+**Q11.** Does `CompletableFuture.allOf` return a list of values from the sources?  
+**Answer:** No; it returns `CompletableFuture<Void>` completing when all source futures complete.
 
-**Câu 12.** `cancel(true)` trên CompletableFuture có luôn interrupt task đang chạy không?  
-**Đáp án:** Không. CompletableFuture cancellation là exceptional completion; tham số mayInterruptIfRunning không điều khiển underlying computation theo contract.
+**Q12.** Does `cancel(true)` on a `CompletableFuture` always interrupt a running task?  
+**Answer:** No. `CompletableFuture` cancellation is exceptional completion; the `mayInterruptIfRunning` parameter does not control the underlying computation per contract.
 
-**Câu 13.** Tại sao không tạo `Executors.newFixedThreadPool` mới cho mỗi request?  
-**Đáp án:** Tốn chi phí tạo/đóng thread, khó quản lý lifecycle và tài nguyên. Nên dùng pool được quản lý/tái sử dụng.
+**Q13.** Why not create a new `Executors.newFixedThreadPool` for every request?  
+**Answer:** It incurs thread creation/teardown overhead and complicates lifecycle and resource management. Use managed/reused pools.
 
-**Câu 14.** `newFixedThreadPool(n)` có giới hạn số task pending không?  
-**Đáp án:** Factory dùng queue không giới hạn dung lượng theo contract; nếu cần bounded queue hãy chọn cấu hình rõ.
+**Q14.** Does `newFixedThreadPool(n)` bound the number of pending tasks?  
+**Answer:** That factory uses an unbounded queue by contract; if a bounded queue is needed, configure one explicitly.
 
-**Câu 15.** `CompletableFuture.delayedExecutor` có trong Java 8 không?  
-**Đáp án:** Không, đây là API Java 9+. Nó vẫn hiện hành và có overload truyền base executor.
+**Q15.** Is `CompletableFuture.delayedExecutor` in Java 8?  
+**Answer:** No, it is a Java 9+ API. It remains current and has an overload taking a base executor.
 
-**Câu 16.** `Executors.newVirtualThreadPerTaskExecutor()` có trong Java 17 không?  
-**Đáp án:** Không, có từ Java 21; hữu ích cho nhiều blocking I/O phù hợp nhưng không tự giới hạn concurrency.
+**Q16.** Is `Executors.newVirtualThreadPerTaskExecutor()` in Java 17?  
+**Answer:** No, it arrived in Java 21; useful for many suitable blocking I/O workloads, though it does not limit concurrency automatically.
 
-**Câu 17.** Vì sao test không nên assert tên common-pool thread?  
-**Đáp án:** Tên và số thread phụ thuộc môi trường, runtime, cấu hình pool; test nên assert giá trị và dùng executor test riêng nếu cần.
+**Q17.** Why should tests avoid asserting common-pool thread names?  
+**Answer:** Thread names and counts depend on environment, runtime, and pool configuration; tests should assert values and use dedicated test executors if needed.
 
-**Câu 18.** Nếu `supplyAsync` thất bại, `thenApplyAsync` kế tiếp có gọi lambda không?  
-**Đáp án:** Không, lambda biến đổi bình thường không được gọi; stage dependent hoàn thành exceptionally trừ khi đã có bước recovery.
+**Q18.** If `supplyAsync` fails, does a subsequent `thenApplyAsync` invoke its lambda?  
+**Answer:** No, the normal transformation lambda is not invoked; the dependent stage completes exceptionally unless a recovery step precedes it.
 
-**Câu 19.** Có nên shutdown executor do framework inject vào service trong `whenComplete`?  
-**Đáp án:** Không nếu service không sở hữu executor; lifecycle thuộc framework hoặc composition root.
+**Q19.** Should a framework-injected executor in a service be shut down inside `whenComplete`?  
+**Answer:** No, if the service does not own the executor; lifecycle belongs to the framework or composition root.
 
-**Câu 20.** Cần tách số thread ở CPU executor và I/O executor theo công thức cố định nào?  
-**Đáp án:** Không có một công thức đúng mọi workload. Bắt đầu từ CPU quota, độ chờ I/O, giới hạn downstream và đo tải/queue/rejection thực tế.
+**Q20.** Is there a fixed formula for sizing CPU executor threads vs. I/O executor threads?  
+**Answer:** There is no single formula for all workloads. Start from CPU quotas, I/O wait times, and downstream limits, and measure real load, queues, and rejections.
 
-## 31. Ghi nhớ
+## 31. Key Takeaways
 
-- **Non-Async** (`thenApply`, `thenCompose`, `thenCombine`...) không bảo đảm dùng thread riêng; callback có thể chạy trên thread hoàn thành stage trước hoặc caller.
-- **Async không truyền Executor** dùng default async execution facility, thường là `ForkJoinPool.commonPool()` trên CompletableFuture chuẩn; **custom Executor ở root không tự kế thừa**.
-- **Async có Executor** (`thenApplyAsync(fn, executor)`, `thenComposeAsync(fn, executor)`...) cho phép chọn rõ nơi gửi callback. **Không đồng nghĩa luôn tạo thread mới**.
-- **`supplyAsync`** tạo future có giá trị; **`runAsync`** tạo future kiểu Void. `thenApply` ánh xạ, `thenCompose` làm phẳng nested future, `thenCombine` ghép hai kết quả.
-- **`handleAsync` phục hồi bằng mapping success/error; `whenCompleteAsync` quan sát nhưng không tự nuốt lỗi**. Success-only dependent callback bị bỏ qua khi upstream thất bại.
-- Chọn executor dựa trên **CPU-bound, blocking I/O, isolation, queue, rejection và lifecycle**; tránh blocking `join()` trên cùng pool đang cần chạy tác vụ con.
-- **Không tắt common pool, không tự tắt pool được inject, không tạo pool mới mỗi request.** Quản lý shutdown/backpressure/timeout và context propagation.
-- **Java 9+/21+ có thêm delayedExecutor, timeout helpers và virtual threads**, nhưng phân biệt version rõ để code Java 8 không sử dụng nhầm.
-- Kiểm thử bằng completion điều khiển được và executor riêng; đừng phụ thuộc vào sleep hoặc tên common-pool thread.
+- **Non-Async** (`thenApply`, `thenCompose`, `thenCombine`...) does not guarantee a separate thread; callbacks may run on the previous stage's completion thread or the caller.
+- **Async without an Executor** uses the default async execution facility, usually `ForkJoinPool.commonPool()` on standard CompletableFuture; **a custom Executor at the root is not inherited automatically**.
+- **Async with an Executor** (`thenApplyAsync(fn, executor)`, `thenComposeAsync(fn, executor)`...) lets you explicitly choose where to dispatch callbacks. **It does not equate to always creating a new thread**.
+- **`supplyAsync`** creates a future with a value; **`runAsync`** creates a `Void` future. `thenApply` maps, `thenCompose` flattens nested futures, `thenCombine` combines two results.
+- **`handleAsync` recovers by mapping success/error; `whenCompleteAsync` observes without swallowing errors**. Success-only dependent callbacks are skipped when upstream fails.
+- Choose executors based on **CPU-bound work, blocking I/O, isolation, queues, rejection, and lifecycle**; avoid blocking `join()` on the same pool needed to run child tasks.
+- **Never shut down the common pool, never shut down an injected pool, and never create a new pool per request.** Manage shutdown, backpressure, timeouts, and context propagation.
+- **Java 9+/21+ add `delayedExecutor`, timeout helpers, and virtual threads**, but keep versions distinct so Java 8 code does not misuse them.
+- Test using controllable completions and dedicated executors; never depend on sleeps or common-pool thread names.
 
-### Tài liệu chính thức đang áp dụng
+### Applicable Official Documentation
 
-- [Oracle Java SE 26 — `CompletableFuture`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): chính sách non-Async, default executor, supply/run/thenApply/thenCompose, cancellation và timeout.
-- [Oracle Java SE 27 — `CompletionStage`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletionStage.html): các biến thể Async, kết hợp và exceptional completion.
-- [Oracle Java SE 26 — `Executor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executor.html) và [`ExecutorService`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): hợp đồng thực thi và quản lý vòng đời.
-- [Oracle Java SE 26 — `Executors`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executors.html): single/fixed thread pool, virtual thread executor (JDK21+).
-- [Oracle Java SE 27 — `ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): bounded queue, sizing, rejection policy.
-- [Oracle Java SE 26 — `ForkJoinPool`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): common pool và mô hình work-stealing.
+- [Oracle Java SE 26 — `CompletableFuture`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletableFuture.html): non-Async policy, default executor, supply/run/thenApply/thenCompose, cancellation, and timeouts.
+- [Oracle Java SE 27 — `CompletionStage`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/CompletionStage.html): Async variants, combining, and exceptional completion.
+- [Oracle Java SE 26 — `Executor`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executor.html) and [`ExecutorService`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ExecutorService.html): execution contracts and lifecycle management.
+- [Oracle Java SE 26 — `Executors`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/Executors.html): single/fixed thread pools, virtual thread executor (JDK 21+).
+- [Oracle Java SE 27 — `ThreadPoolExecutor`](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html): bounded queues, sizing, rejection policies.
+- [Oracle Java SE 26 — `ForkJoinPool`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/ForkJoinPool.html): common pool and work-stealing model.
 - [Oracle Java SE 26 — `CompletionException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/CompletionException.html), [`RejectedExecutionException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/RejectedExecutionException.html), [`TimeoutException`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/concurrent/TimeoutException.html).

@@ -1,22 +1,22 @@
-# Type inference, diamond operator và chọn kiểu tham số trong Java 27
+# Type Inference, the Diamond Operator, and Choosing Type Parameters in Java 27
 
-Trong chương **Generics và hệ thống kiểu** của Java 27, một kỹ năng quan trọng là viết mã generic **đủ an toàn về kiểu nhưng không lặp lại những thông tin mà compiler đã biết**. Java có thể suy luận kiểu khi gọi phương thức generic, khởi tạo lớp generic bằng toán tử **diamond** (`<>`), và khai báo biến cục bộ bằng `var`. Cả ba đều là cơ chế **xác định kiểu tại thời điểm biên dịch**, không phải kiểu động.
+In the **Generics and Type System** chapter of Java 27, an important skill is writing generic code that is **type-safe without repeating information the compiler already knows**. Java can infer types when calling generic methods, instantiating generic classes with the **diamond** operator (`<>`), and declaring local variables with `var`. All three are mechanisms for **determining types at compile time**, not dynamic typing.
 
-Tuy nhiên, khả năng suy luận có giới hạn: kết quả còn phụ thuộc vị trí biểu thức, các đối số, kiểu đích (*target type*), ràng buộc generic và overload. Một `var` hoặc diamond đặt sai chỗ có thể làm kiểu bị suy luận rộng thành `Object`; còn một tham số kiểu `<T>` được thêm vào API không đúng mục đích có thể khiến người dùng khó hiểu hơn.
+However, inference has limits: the result also depends on expression position, arguments, the *target type*, generic bounds, and overloads. A misplaced `var` or diamond can cause the type to be inferred as broadly as `Object`; conversely, adding a type parameter `<T>` to an API for the wrong reason can make it harder for users to understand.
 
-Bài này áp dụng các quy tắc hiện hành của **Java SE 27**, sử dụng các API hiện đại như `List.of`, `List.copyOf`, record, stream, method reference và tránh raw type/unchecked cast nếu không thực sự cần thiết.
+This article applies current **Java SE 27** rules, uses modern APIs such as `List.of`, `List.copyOf`, records, streams, and method references, and avoids raw types/unchecked casts unless genuinely necessary.
 
-## 1. Phân biệt type parameter, type argument và type inference
+## 1. Distinguishing Type Parameter, Type Argument, and Type Inference
 
-Ba thuật ngữ có liên quan nhưng không đồng nghĩa:
+These three terms are related but not synonymous:
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **Type parameter** | Biến kiểu do lớp, interface hoặc phương thức khai báo | `<T>` trong `class Box<T>` |
-| **Type argument** | Kiểu cụ thể truyền vào chỗ type parameter | `<String>` trong `Box<String>` |
-| **Type inference** | Compiler suy ra type argument/kiểu biểu thức từ ràng buộc và ngữ cảnh | `new Box<>("Hi")`, `List.of(1, 2)` |
+| **Type parameter** | Type variable declared by a class, interface, or method | `<T>` in `class Box<T>` |
+| **Type argument** | Concrete type passed in place of a type parameter | `<String>` in `Box<String>` |
+| **Type inference** | The compiler deduces the type argument/expression type from constraints and context | `new Box<>("Hi")`, `List.of(1, 2)` |
 
-Ví dụ:
+Example:
 
 ```java
 final class Box<T> {
@@ -35,33 +35,33 @@ Box<String> greeting = new Box<>("Hello");
 String text = greeting.get();
 ```
 
-`T` được khai báo tại `Box<T>`. Trong `Box<String>`, type argument là `String`. Cú pháp `new Box<>("Hello")` để compiler suy ra type argument của **lời gọi constructor** thay vì viết lại `new Box<String>(...)`.
+`T` is declared on `Box<T>`. In `Box<String>`, the type argument is `String`. The syntax `new Box<>("Hello")` lets the compiler infer the type argument of the **constructor invocation** instead of rewriting `new Box<String>(...)`.
 
-**Quan trọng:** Sau khi suy luận, `greeting` vẫn có kiểu tĩnh `Box<String>`; việc dùng diamond không khiến Java kiểm tra kiểu lúc chạy như một ngôn ngữ dynamic. Compiler vẫn từ chối `greeting = new Box<>(42)` vì kiểu không tương thích.
+**Important:** After inference, `greeting` still has static type `Box<String>`; using the diamond operator does not make Java check types at runtime like a dynamic language. The compiler still rejects `greeting = new Box<>(42)` because the types are incompatible.
 
-### 1.1. Sơ đồ tư duy
+### 1.1. Mental Diagram
 
 ```text
-Khai báo kiểu / phương thức generic
+Generic type / method declaration
           │
-          ├── T, K, V, E, R: các type parameter
-          │
-          v
-Lời gọi hoặc biểu thức tạo đối tượng
-          │
-          ├── Type argument được ghi rõ: <String>
-          └── Type argument được suy luận: <>, lời gọi generic method
+          ├── T, K, V, E, R: type parameters
           │
           v
-Compiler tính ràng buộc + xem ngữ cảnh cần thiết
+Call or object creation expression
+          │
+          ├── Type argument written explicitly: <String>
+          └── Type argument inferred: <>, generic method call
           │
           v
-Kiểu tĩnh của biểu thức được xác định
+Compiler solves constraints + inspects necessary context
+          │
+          v
+Static type of the expression is determined
 ```
 
-## 2. Type inference khi gọi phương thức generic
+## 2. Type Inference When Calling Generic Methods
 
-Một phương thức generic tự khai báo các type parameter, ngay trước kiểu trả về:
+A generic method declares its own type parameters immediately before the return type:
 
 ```java
 import java.util.List;
@@ -84,30 +84,30 @@ public class GenericMethodExample {
 }
 ```
 
-Compiler suy ra `T = String` trong lời gọi thứ nhất và `T = Integer` trong lời gọi thứ hai. Không cần viết `GenericMethodExample.<String>first(...)` hay `GenericMethodExample.<Integer>first(...)`.
+The compiler infers `T = String` in the first call and `T = Integer` in the second call. There is no need to write `GenericMethodExample.<String>first(...)` or `GenericMethodExample.<Integer>first(...)`.
 
-Một generic method có thể được khai báo bên trong lớp không generic; ngược lại, một lớp generic vẫn có thể khai báo generic method với **type parameter riêng**.
+A generic method can be declared inside a non-generic class; conversely, a generic class can still declare generic methods with **their own type parameters**.
 
-### 2.1. Những thông tin compiler dùng để suy luận
+### 2.1. Information the Compiler Uses for Inference
 
-Type inference khi gọi phương thức có thể dựa vào:
+Type inference during a method call can rely on:
 
-1. **Kiểu đối số** được truyền vào, bao gồm ràng buộc từ generic argument khác.
-2. **Khai báo phương thức**, giới hạn trên của type parameter (`extends`) và quan hệ giữa các tham số.
-3. **Ngữ cảnh đích** trong những trường hợp lời gọi là *poly expression*, ví dụ vế phải của phép gán, `return`, hoặc một đối số của lời gọi khác.
-4. **Quy tắc overload**, boxing/unboxing, lambda và method reference nếu có.
+1. **Argument types** passed in, including constraints from other generic arguments.
+2. **Method declaration**, type parameter upper bounds (`extends`), and relationships among parameters.
+3. **Target context** in cases where the call is a *poly expression*, such as the right-hand side of an assignment, `return`, or an argument to another call.
+4. **Overload rules**, boxing/unboxing, lambdas, and method references if present.
 
-Không phải biểu thức Java nào cũng được target-typed; compiler chỉ dùng kiểu đích tại những vị trí và loại biểu thức được đặc tả cho phép.
+Not every Java expression is target-typed; the compiler only uses the target type at positions and expression kinds permitted by the specification.
 
-### 2.2. Target typing: kết quả ảnh hưởng đến kiểu suy luận
+### 2.2. Target Typing: How the Expected Result Affects Inference
 
-`Collections.emptyList()` là một phương thức generic khai báo gần như sau:
+`Collections.emptyList()` is a generic method declared roughly as:
 
 ```java
 public static <T> List<T> emptyList();
 ```
 
-Trong hai lời gọi dưới đây, compiler có thể dùng kiểu đích để chọn type argument:
+In the two calls below, the compiler can use the target type to choose the type argument:
 
 ```java
 import java.util.Collections;
@@ -117,26 +117,26 @@ List<String> names = Collections.emptyList();
 List<Integer> ids = Collections.emptyList();
 ```
 
-Lời gọi thứ nhất được suy luận thành `List<String>`, còn lời gọi thứ hai tương thích với `List<Integer>`. Từ Java 9, khi không cần một factory đặc biệt, có thể dùng `List.of()` để tạo list rỗng không thể sửa:
+The first call is inferred as `List<String>`, while the second is compatible with `List<Integer>`. Since Java 9, when a special factory is not required, you can use `List.of()` to create an empty unmodifiable list:
 
 ```java
 List<String> tags = List.of();
 ```
 
-Type inference không phải một phép ép kiểu tùy ý. Ví dụ `List<String>` không thể được chuyển thành `List<Integer>` chỉ vì ta muốn kết quả mang kiểu đó.
+Type inference is not an arbitrary cast. For instance, `List<String>` cannot be converted into `List<Integer>` simply because you want the result to have that type.
 
-### 2.3. Explicit type witness khi cần giải quyết mơ hồ
+### 2.3. Explicit Type Witness When Resolving Ambiguity
 
-Thông thường nên để compiler suy luận. Nhưng Java cho phép cung cấp type argument tường minh trước tên phương thức:
+Usually you should let the compiler infer types. However, Java allows supplying an explicit type argument before the method name:
 
 ```java
 List<String> a = Collections.<String>emptyList();
 List<Long> b = Collections.<Long>emptyList();
 ```
 
-Cú pháp `<String>` này gọi là **explicit type witness**. Hữu ích khi lời gọi nằm ở vị trí không cung cấp đủ ràng buộc, hoặc khi cần thể hiện chủ đích một cách rõ ràng. Nếu không cần, viết `Collections.emptyList()` ngắn hơn và vẫn type-safe.
+This `<String>` syntax is called an **explicit type witness**. It is useful when a call sits in a position that does not provide enough constraints, or when you want to express intent explicitly. When unnecessary, writing `Collections.emptyList()` is shorter and still type-safe.
 
-Ví dụ với factory do ta tự viết:
+Example with a custom factory we write:
 
 ```java
 import java.util.ArrayList;
@@ -155,11 +155,11 @@ class GenericFactories {
 }
 ```
 
-`labels` và `strings` đều là `List<String>`. Ở lời gọi đầu, target từ biến `labels` giúp inference; ở lời gọi thứ hai, `<String>` chỉ định kiểu tường minh nên `var` suy ra `List<String>` dù không có target kiểu khai báo bên trái.
+`labels` and `strings` are both `List<String>`. In the first call, the target from variable `labels` assists inference; in the second call, `<String>` specifies the type explicitly so `var` infers `List<String>` even without a declared target type on the left.
 
-## 3. Diamond operator `<>` khi tạo đối tượng generic
+## 3. The Diamond Operator `<>` When Creating Generic Objects
 
-Diamond được dùng tại vị trí **type arguments của class instance creation expression**: compiler suy luận các đối số kiểu của lớp đang khởi tạo. Đây không phải cú pháp để khai báo một lớp hoặc phương thức generic.
+The diamond operator is used in the **type arguments position of a class instance creation expression**: the compiler infers the type arguments of the class being instantiated. It is not syntax for declaring a generic class or method.
 
 ```java
 import java.util.ArrayList;
@@ -171,9 +171,9 @@ List<String> names = new ArrayList<>();
 Map<String, List<Integer>> index = new HashMap<>();
 ```
 
-Trong `new ArrayList<>()`, compiler dùng target type `List<String>` để suy ra `ArrayList<String>`. Trong `new HashMap<>()`, compiler dùng target type `Map<String, List<Integer>>` để xác định `HashMap<String, List<Integer>>`.
+In `new ArrayList<>()`, the compiler uses the target type `List<String>` to infer `ArrayList<String>`. In `new HashMap<>()`, the compiler uses the target type `Map<String, List<Integer>>` to determine `HashMap<String, List<Integer>>`.
 
-Cách viết tương đương nhưng dài hơn:
+The equivalent but more verbose form:
 
 ```java
 List<String> names = new ArrayList<String>();
@@ -181,19 +181,19 @@ Map<String, List<Integer>> index =
     new HashMap<String, List<Integer>>();
 ```
 
-### 3.1. Diamond hoàn toàn khác raw type
+### 3.1. Diamond Is Completely Different from a Raw Type
 
 ```java
-List<String> safe = new ArrayList<>();     // Generic với diamond
+List<String> safe = new ArrayList<>();     // Generic with diamond
 
 // List<String> raw = new ArrayList();    // Raw type: unchecked conversion
 ```
 
-`new ArrayList<>()` có `<>` rỗng nhưng compiler vẫn suy luận một type argument cụ thể. `new ArrayList()` bỏ hoàn toàn type argument nên là **raw type** và có thể dẫn đến unchecked warning, mất an toàn kiểu ở những chỗ khác.
+`new ArrayList<>()` has an empty `<>`, yet the compiler still infers a concrete type argument. `new ArrayList()` omits the type argument completely and is therefore a **raw type**, which can lead to unchecked warnings and loss of type safety elsewhere.
 
-Tránh raw type trong mã Java 27 mới. Nếu bắt buộc tương tác với API raw cũ, đặt ranh giới kiểm tra và chuyển đổi rõ ràng thay vì để unchecked cast lan khắp codebase.
+Avoid raw types in new Java 27 code. If you must interact with legacy raw APIs, establish clear validation and conversion boundaries rather than letting unchecked casts spread across the codebase.
 
-### 3.2. Diamond với nhiều type parameter
+### 3.2. Diamond with Multiple Type Parameters
 
 ```java
 record Pair<A, B>(A first, B second) { }
@@ -203,11 +203,11 @@ System.out.println(pair.first());  // Java
 System.out.println(pair.second()); // 27
 ```
 
-Compiler suy luận **cả hai** type argument. Diamond có thể xuất hiện trong constructor invocation của generic record hoặc generic class; không phải chỉ dành cho `ArrayList`.
+The compiler infers **both** type arguments. Diamond can appear in constructor invocations of generic records or generic classes; it is not just for `ArrayList`.
 
-### 3.3. Diamond với anonymous class hiện đại
+### 3.3. Diamond with Modern Anonymous Classes
 
-Từ Java 9, diamond có thể được sử dụng với một anonymous class khi kiểu suy luận thỏa điều kiện của ngôn ngữ:
+Since Java 9, diamond can be used with an anonymous class when the inferred type satisfies the language requirements:
 
 ```java
 import java.util.Comparator;
@@ -220,17 +220,17 @@ Comparator<String> byLength = new Comparator<>() {
 };
 ```
 
-Không cần viết lại `new Comparator<String>() { ... }`. Tuy nhiên, khi dùng diamond trong anonymous class, các phương thức **không `private`** do class body khai báo phải tuân thủ quy tắc như thể được gắn `@Override`, và type argument suy luận phải thuộc loại có thể biểu diễn hợp lệ (*denotable*). Vì vậy, không nên thêm một phương thức package-private tùy ý vào anonymous class dùng diamond và mong nó luôn biên dịch.
+There is no need to repeat `new Comparator<String>() { ... }`. However, when using diamond in an anonymous class, non-`private` methods declared by the class body must obey rules as if annotated with `@Override`, and the inferred type argument must be *denotable*. Therefore, do not add an arbitrary package-private method to an anonymous class using diamond and expect it to always compile.
 
-Với một `Comparator` đơn giản, cách Java hiện đại thường rõ hơn là:
+For a simple `Comparator`, a clearer modern Java idiom is:
 
 ```java
 Comparator<String> byLength = Comparator.comparingInt(String::length);
 ```
 
-## 4. `var`: suy luận kiểu biến cục bộ, không phải kiểu động
+## 4. `var`: Local Variable Type Inference, Not Dynamic Typing
 
-`var` cho phép compiler suy ra kiểu của **biến cục bộ từ biểu thức khởi tạo**. Nó không khai báo một kiểu generic mới và không làm Java trở thành ngôn ngữ dynamic.
+`var` lets the compiler infer the type of a **local variable from its initializer expression**. It does not declare a new generic type and does not turn Java into a dynamic language.
 
 ```java
 var count = 42;                    // int
@@ -238,12 +238,12 @@ var title = "Java 27";            // String
 var ids = List.of(10, 20, 30);    // List<Integer>
 var text = new StringBuilder();    // StringBuilder
 
-// count = "forty two";           // Sai kiểu: count đã là int
+// count = "forty two";           // Type error: count is already int
 ```
 
-`var` xác định kiểu tĩnh ngay khi biên dịch; việc gán lại về sau phải tuân thủ kiểu đó. Nó không phải `Object` và không phải cơ chế suy luận lại sau mỗi phép gán.
+`var` determines the static type at compile time; subsequent reassignments must respect that type. It is not `Object` and is not re-inferred upon each assignment.
 
-### 4.1. `var` và diamond suy luận từ hai phía khác nhau
+### 4.1. `var` and Diamond Infer from Opposite Sides
 
 ```java
 List<String> explicit = new ArrayList<>();
@@ -252,55 +252,55 @@ var precise = new ArrayList<String>();
 
 var tooBroad = new ArrayList<>();
 tooBroad.add("A");
-tooBroad.add(123); // Hợp lệ: đã suy luận ArrayList<Object>
+tooBroad.add(123); // Valid: inferred as ArrayList<Object>
 ```
 
-- Dòng `explicit`: target type của biến là `List<String>`; diamond suy ra `String`.
-- Dòng `precise`: type argument `String` được viết rõ ở biểu thức `new`; `var` suy ra biến là `ArrayList<String>`.
-- Dòng `tooBroad`: cả hai phía đều không có `String` làm ràng buộc, nên suy luận ra `ArrayList<Object>`.
+- `explicit` line: the variable's target type is `List<String>`; diamond infers `String`.
+- `precise` line: the type argument `String` is written explicitly in the `new` expression; `var` infers the variable as `ArrayList<String>`.
+- `tooBroad` line: neither side provides `String` as a constraint, so it infers `ArrayList<Object>`.
 
-Đây là lỗi thiết kế khó phát hiện nếu chỉ nhìn việc code biên dịch. Danh sách có thể chấp nhận nhiều loại object ngoài ý định. Khi `var` đi cùng constructor generic không có dữ liệu gợi kiểu, hãy **ghi rõ type argument ở phía `new`**:
+This is a subtle design bug if you only check whether the code compiles. The list can end up accepting unintended object types. When pairing `var` with a generic constructor that lacks type-hinting arguments, **write the type argument explicitly on the `new` side**:
 
 ```java
 var users = new ArrayList<String>();
 var counters = new HashMap<String, Long>();
 ```
 
-Nếu mục tiêu của API là expose interface thay vì implementation, khai báo tường minh cũng thường dễ đọc hơn:
+If the API's goal is to expose an interface rather than an implementation, an explicit declaration is also often easier to read:
 
 ```java
 List<String> users = new ArrayList<>();
 Map<String, Long> counters = new HashMap<>();
 ```
 
-### 4.2. Những trường hợp `var` không hợp lệ
+### 4.2. Cases Where `var` Is Invalid
 
 ```java
-// var missing;             // Sai: phải có initializer
-// var absent = null;       // Sai: không có kiểu suy luận được từ null
-// var a = 1, b = 2;        // Sai: nhiều declarator trong một khai báo var
-// var numbers = {1, 2};   // Sai: array initializer trực tiếp
-// var handler = s -> s;    // Sai: lambda không có target functional interface
+// var missing;             // Invalid: must have an initializer
+// var absent = null;       // Invalid: no type can be inferred from null
+// var a = 1, b = 2;        // Invalid: multiple declarators in a single var declaration
+// var numbers = {1, 2};   // Invalid: direct array initializer
+// var handler = s -> s;    // Invalid: lambda without a target functional interface
 
-var numbers = new int[] {1, 2}; // Hợp lệ: int[]
+var numbers = new int[] {1, 2}; // Valid: int[]
 ```
 
-`var` chủ yếu dùng cho local variable, biến vòng lặp và resource trong try-with-resources. Không dùng `var` làm kiểu field, kiểu trả về của method hoặc tham số method thông thường. Một trường hợp riêng được hỗ trợ từ Java 11 là viết `var` cho tham số lambda (xem phần 6).
+`var` is primarily used for local variables, loop variables, and resources in try-with-resources. Do not use `var` as a field type, method return type, or regular method parameter. A separate case supported since Java 11 is writing `var` for lambda parameters (see Section 6).
 
-### 4.3. So sánh ba cách khai báo
+### 4.3. Comparing Three Declaration Styles
 
-| Code | Kiểu tĩnh được chọn | Nhận xét |
+| Code | Chosen Static Type | Notes |
 | --- | --- | --- |
-| `List<String> a = new ArrayList<>();` | `List<String>` | Đọc rõ contract theo interface; diamond có target |
-| `var a = new ArrayList<String>();` | `ArrayList<String>` | Kiểu implementation lộ ra ở biến local |
-| `var a = new ArrayList<>();` | `ArrayList<Object>` | Dễ rộng hơn ý định nếu list ban đầu rỗng |
-| `List<String> a = List.of();` | `List<String>` | Empty list có target type |
-| `var a = List.of();` | `List<Object>` | Không có dữ kiện về phần tử |
-| `var a = List.of("A", "B");` | `List<String>` | Phần tử giúp suy luận kiểu |
+| `List<String> a = new ArrayList<>();` | `List<String>` | Clearly reads contract via interface; diamond has target |
+| `var a = new ArrayList<String>();` | `ArrayList<String>` | Implementation type is exposed on local variable |
+| `var a = new ArrayList<>();` | `ArrayList<Object>` | Easily broader than intended if list starts empty |
+| `List<String> a = List.of();` | `List<String>` | Empty list has target type |
+| `var a = List.of();` | `List<Object>` | No element type evidence |
+| `var a = List.of("A", "B");` | `List<String>` | Elements aid type inference |
 
-## 5. Target typing và việc suy luận kiểu quá rộng
+## 5. Target Typing and Overly Broad Type Inference
 
-Java suy luận **type argument phù hợp với các ràng buộc**, không nhất thiết là kiểu người viết nghĩ đến nếu không có thông tin rõ ràng.
+Java infers a **type argument that satisfies the constraints**, not necessarily the type the author had in mind if explicit information is absent.
 
 ```java
 List<Number> numbers = List.of(1, 2.5);
@@ -308,9 +308,9 @@ List<Number> numbers = List.of(1, 2.5);
 var mixed = List.of(1, 2.5);
 ```
 
-Dòng đầu có target `List<Number>` nên `List.of` có thể được suy luận sao cho tương thích với `List<Number>`. Dòng thứ hai **không có target `List<Number>`**. Khi nhiều loại đối số có quan hệ kế thừa phức tạp, compiler có thể suy ra một kiểu giao (*intersection type*) hoặc một least upper bound phức tạp hơn `Number`; không nên đoán chính xác kiểu khai báo của `mixed` chỉ qua hình dạng biến.
+The first line has target `List<Number>`, so `List.of` can be inferred compatibly with `List<Number>`. The second line **has no `List<Number>` target**. When multiple argument types have complex inheritance relationships, the compiler may infer an intersection type or a least upper bound more complex than `Number`; you should not guess the exact declared type of `mixed` merely from the shape of the variable.
 
-Nếu downstream API mong muốn `List<Number>`, viết rõ điều đó ở ranh giới dữ liệu:
+If a downstream API expects `List<Number>`, write that explicitly at the data boundary:
 
 ```java
 List<Number> values = List.of(1, 2.5);
@@ -318,40 +318,40 @@ List<Number> values = List.of(1, 2.5);
 var explicitValues = List.<Number>of(1, 2.5);
 ```
 
-### 5.1. Inference trong phép gán, return và lời gọi lồng nhau
+### 5.1. Inference in Assignments, Return Statements, and Nested Calls
 
 ```java
 static List<String> defaultNames() {
-    return List.of();           // Target từ kiểu trả về
+    return List.of();           // Target from return type
 }
 
 static void printNames(List<String> names) {
     names.forEach(System.out::println);
 }
 
-printNames(List.of("An", "Bình")); // Target từ tham số phương thức
+printNames(List.of("An", "Bình")); // Target from method parameter
 ```
 
-Lời gọi generic method có thể là *poly expression*, nhận thông tin kiểu từ ngữ cảnh chứa nó. Nhưng trong một số biểu thức trung gian, target type không còn truyền ngược đến nơi ta nghĩ. Khi gặp lỗi suy luận, hãy tách lời gọi thành biến local được khai báo kiểu rõ ràng hoặc dùng explicit type witness thay vì ép kiểu một cách mù quáng.
+A generic method call can be a *poly expression*, receiving type information from its enclosing context. However, in certain intermediate expressions, the target type no longer propagates back to where you might expect. When encountering inference errors, extract the call into an explicitly typed local variable or use an explicit type witness rather than casting blindly.
 
-### 5.2. Type inference không làm generic trở thành covariant
+### 5.2. Type Inference Does Not Make Generics Covariant
 
-`Integer` là subtype của `Number`, nhưng `List<Integer>` **không** là subtype của `List<Number>`:
+`Integer` is a subtype of `Number`, yet `List<Integer>` is **not** a subtype of `List<Number>`:
 
 ```java
 List<Integer> integers = List.of(1, 2, 3);
 
-// List<Number> invalid = integers; // Không biên dịch
+// List<Number> invalid = integers; // Does not compile
 
-List<? extends Number> readable = integers; // Hợp lệ
+List<? extends Number> readable = integers; // Valid
 Number first = readable.get(0);
 ```
 
-Việc compiler có thể suy ra `List<Number>` cho **một lời gọi mới** như `List.of(1, 2.5)` không có nghĩa mọi `List<Integer>` đang tồn tại đều được phép gán thành `List<Number>`. Generic type trong Java thông thường **invariant** theo type argument.
+Just because the compiler can infer `List<Number>` for **a new call** like `List.of(1, 2.5)` does not mean any existing `List<Integer>` may be assigned to `List<Number>`. Generic types in Java are generally **invariant** in their type arguments.
 
-## 6. Lambda, method reference và inference theo functional interface
+## 6. Lambdas, Method References, and Functional Interface Inference
 
-Lambda và method reference thường cần một **target functional interface** để xác định kiểu tham số và kết quả.
+Lambdas and method references generally require a **target functional interface** to determine parameter and result types.
 
 ```java
 import java.util.Comparator;
@@ -370,19 +370,19 @@ List<String> cleaned = names.stream()
 System.out.println(cleaned); // [An, Bình]
 ```
 
-Trong `filter`, target type là `Predicate<? super String>` thích hợp; compiler biết `value` là `String`. Trong `map(String::strip)`, compiler suy luận kiểu phần tử đầu ra là `String`. `Stream.toList()` trả một list không thể sửa; nó không giống một lời hứa rằng kết quả là `ArrayList` mutable.
+In `filter`, the target type is the appropriate `Predicate<? super String>`; the compiler knows `value` is `String`. In `map(String::strip)`, the compiler infers the output element type as `String`. `Stream.toList()` returns an unmodifiable list; it is not a promise that the result is a mutable `ArrayList`.
 
-`var` không thể được dùng trực tiếp để khai báo một lambda khi không có target:
+`var` cannot be used directly to declare a lambda without a target:
 
 ```java
-// var predicate = value -> !value.isBlank(); // Không biên dịch
+// var predicate = value -> !value.isBlank(); // Does not compile
 
 Predicate<String> predicate = value -> !value.isBlank();
 ```
 
-### 6.1. `var` trong danh sách tham số lambda
+### 6.1. `var` in Lambda Parameter Lists
 
-Java hỗ trợ `var` ở **tham số lambda** để viết đồng nhất với những modifier hoặc annotation được phép áp dụng:
+Java supports `var` on **lambda parameters** to allow writing modifiers or annotations consistently:
 
 ```java
 import java.util.function.BiFunction;
@@ -393,17 +393,17 @@ BiFunction<String, String, Integer> totalLength =
 System.out.println(totalLength.apply("Java", "27")); // 6
 ```
 
-Kiểu của `left` và `right` vẫn được suy luận **từ target `BiFunction<String, String, Integer>`**, không phải `Object`. Nếu chọn cú pháp `var`, tất cả tham số trong cùng một lambda phải dùng nhất quán kiểu đó; không trộn `(var a, String b)` hoặc `(var a, b)`.
+The types of `left` and `right` are still inferred **from the target `BiFunction<String, String, Integer>`**, not `Object`. If choosing `var` syntax, all parameters in the same lambda must use it consistently; you cannot mix `(var a, String b)` or `(var a, b)`.
 
-Khi không cần annotation hay modifier ở lambda parameters, cú pháp `(a, b) -> ...` thường đủ rõ và ngắn hơn.
+When annotations or modifiers are not needed on lambda parameters, the `(a, b) -> ...` syntax is usually clear enough and more concise.
 
-## 7. Chọn kiểu tham số cho lớp và phương thức
+## 7. Choosing Type Parameters for Classes and Methods
 
-Điểm xuất phát của thiết kế generic không phải là “càng nhiều `<T>` càng tổng quát”, mà là câu hỏi **những giá trị nào phải có quan hệ kiểu với nhau?**
+The starting point of generic design is not "the more `<T>` the more general", but asking **which values must share a type relationship with one another?**
 
-### 7.1. Khi type parameter thuộc về cả đối tượng
+### 7.1. When the Type Parameter Belongs to the Entire Object
 
-Nếu một instance lưu trữ và xử lý **cùng một loại dữ liệu** qua nhiều phương thức, type parameter nên nằm ở cấp lớp/interface:
+If an instance stores and processes **the same kind of data** across multiple methods, the type parameter should live at the class/interface level:
 
 ```java
 final class Box<T> {
@@ -426,11 +426,11 @@ Box<String> message = Box.of("Java 27");
 var number = Box.of(27); // Box<Integer>
 ```
 
-`T` là type parameter của **instance `Box<T>`**. Phương thức `static` không thể dùng trực tiếp `T` của class làm type parameter cho riêng nó, nên factory `of` khai báo `<U>` riêng. Trong `Box.of("Java 27")`, compiler suy luận `U = String`, và bên trong `new Box<>(value)` dùng diamond để suy luận đối số kiểu của `Box`.
+`T` is the type parameter of the **`Box<T>` instance**. A `static` method cannot directly use the class's `T` as its own type parameter, so the `of` factory declares its own `<U>`. In `Box.of("Java 27")`, the compiler infers `U = String`, and inside `new Box<>(value)` uses diamond to infer `Box`'s type argument.
 
-### 7.2. Khi quan hệ kiểu chỉ có trong một lời gọi
+### 7.2. When the Type Relationship Exists Only Within a Single Call
 
-Nếu kiểu chỉ liên kết **đầu vào và đầu ra** của một phương thức, hãy khai báo type parameter ở cấp phương thức:
+If the type only links the **input and output** of a single method, declare the type parameter at the method level:
 
 ```java
 import java.util.List;
@@ -446,11 +446,11 @@ String lastName = last(List.of("An", "Bình"));
 Integer lastId = last(List.of(10, 20));
 ```
 
-`T` biểu diễn lời hứa rằng giá trị trả về có cùng loại phần tử với danh sách được truyền vào. Việc thay `T` bằng `Object` làm yếu hợp đồng và buộc người gọi cast.
+`T` expresses the promise that the return value has the same element type as the passed list. Replacing `T` with `Object` weakens the contract and forces callers to cast.
 
-### 7.3. Khi không cần `<T>`
+### 7.3. When `<T>` Is Not Needed
 
-Nếu phương thức chỉ đọc/sử dụng phần tử mà không cần thể hiện quan hệ giữa nhiều vị trí kiểu, wildcard thường là lựa chọn rõ ràng hơn:
+If a method only reads/uses elements without needing to express a relationship across multiple type positions, a wildcard is usually the clearer choice:
 
 ```java
 static void printAll(List<?> values) {
@@ -458,13 +458,13 @@ static void printAll(List<?> values) {
 }
 ```
 
-Không cần viết `static <T> void printAll(List<T> values)` chỉ vì có một tham số là `List`. Nếu `T` không giúp liên kết đầu vào với đầu ra, không gắn ràng buộc hoặc không mang ý nghĩa của thuật toán, wildcard làm API ngắn hơn mà vẫn cho phép nhận `List<String>`, `List<Integer>` và nhiều kiểu khác.
+There is no need to write `static <T> void printAll(List<T> values)` simply because one parameter is a `List`. If `T` does not link input to output, attach a bound, or carry algorithmic meaning, a wildcard makes the API shorter while still accepting `List<String>`, `List<Integer>`, and many other types.
 
-**Quy tắc thực hành:** Dùng **một type parameter khi cần giữ một quan hệ kiểu**, dùng **wildcard khi chỉ cần mô tả vị trí đọc/ghi**, dùng **kiểu cụ thể khi nghiệp vụ thật sự chỉ chấp nhận kiểu đó**.
+**Rule of thumb:** Use **a type parameter when a type relationship must be preserved**, use **a wildcard when you only need to describe a read/write position**, and use **a concrete type when the domain truly accepts only that type**.
 
-## 8. Bounded type parameters: giới hạn những kiểu hợp lệ
+## 8. Bounded Type Parameters: Restricting Valid Types
 
-`<T>` không có bound tường minh có upper bound mặc định là `Object`. Nếu một thuật toán cần khả năng cụ thể như so sánh, không nên dùng `<T>` rồi ép kiểu bên trong. Hãy biểu diễn yêu cầu trong khai báo type parameter.
+An unbounded `<T>` defaults to an upper bound of `Object`. If an algorithm requires a specific capability such as comparison, do not use `<T>` and cast internally. Express the requirement in the type parameter declaration.
 
 ```java
 static <T extends Comparable<? super T>> T largest(List<? extends T> values) {
@@ -485,9 +485,9 @@ String greatestName = largest(List.of("An", "Bình", "Chi"));
 Integer greatestId = largest(List.of(7, 12, 3));
 ```
 
-`Comparable<? super T>` biểu diễn rằng `T` có thể được so sánh với một giá trị kiểu `T` thông qua hợp đồng `Comparable`. Đây là bound linh hoạt hơn `Comparable<T>` trong một số hệ phân cấp kiểu, vì một lớp con có thể kế thừa khả năng so sánh với lớp cha.
+`Comparable<? super T>` expresses that `T` can be compared to a value of type `T` via the `Comparable` contract. This is a more flexible bound than `Comparable<T>` in some type hierarchies, because a subclass can inherit comparability against a superclass.
 
-### 8.1. Bound theo class hoặc interface
+### 8.1. Bounds by Class or Interface
 
 ```java
 static <T extends Number> double doubled(T value) {
@@ -498,11 +498,11 @@ double a = doubled(12);   // Integer -> Number
 double b = doubled(2.5);  // Double -> Number
 ```
 
-Method này minh họa bound nhưng **không nhất thiết cần generic**: nếu API chỉ đọc `doubleValue()` và trả về `double`, chữ ký `static double doubled(Number value)` có thể đơn giản hơn. Dùng `<T extends Number>` khi cần giữ quan hệ kiểu giữa tham số và kết quả hoặc giữa nhiều tham số, không chỉ vì muốn nhận nhiều subtype.
+This method illustrates a bound but **does not strictly need to be generic**: if the API only reads `doubleValue()` and returns `double`, the signature `static double doubled(Number value)` may be simpler. Use `<T extends Number>` when you need to preserve a type relationship between parameter and result or across multiple parameters, not merely to accept multiple subtypes.
 
-### 8.2. Nhiều bound
+### 8.2. Multiple Bounds
 
-Java cho phép dùng một class bound (nếu có, phải đặt đầu tiên) và các interface bound theo sau:
+Java allows one class bound (which, if present, must come first) followed by interface bounds:
 
 ```java
 static <T extends Number & Comparable<T>> T larger(T left, T right) {
@@ -512,11 +512,11 @@ static <T extends Number & Comparable<T>> T larger(T left, T right) {
 Integer winner = larger(15, 27); // 27
 ```
 
-Ví dụ yêu cầu `T` vừa là `Number`, vừa là `Comparable<T>`. `Integer` đáp ứng cả hai. Đừng thêm các bound chỉ để chứng minh API tổng quát; mỗi bound làm hẹp tập kiểu được phép truyền vào và cần phản ánh yêu cầu thực sự.
+The example requires `T` to be both `Number` and `Comparable<T>`. `Integer` satisfies both. Do not add bounds just to make an API look general; every bound narrows the set of allowed argument types and should reflect a genuine requirement.
 
-### 8.3. Type parameter cho khóa và giá trị
+### 8.3. Type Parameters for Keys and Values
 
-Hai type parameter độc lập nên có tên và ý nghĩa rõ ràng:
+Two independent type parameters should have clear names and meanings:
 
 ```java
 import java.util.Map;
@@ -529,18 +529,18 @@ Map<String, Integer> counts = oneEntry("java", 27);
 Map<Integer, String> labels = oneEntry(27, "java");
 ```
 
-`K` và `V` có quan hệ với từng vị trí nhưng không cần cùng kiểu. Nếu dùng một `<T>` cho cả key và value, API có thể ép caller vào kiểu chung rộng hơn ngoài mong muốn.
+`K` and `V` relate to their respective positions without needing to share the same type. Using a single `<T>` for both key and value could force the caller into an unintended broader common type.
 
-## 9. Wildcard và nguyên tắc PECS khi thiết kế tham số
+## 9. Wildcards and the PECS Principle When Designing Parameters
 
-Type parameter và wildcard phục vụ những mục đích khác nhau:
+Type parameters and wildcards serve different purposes:
 
-- **`List<T>`**: danh sách phần tử có kiểu `T` được liên kết với các vị trí `T` khác trong cùng API.
-- **`List<? extends T>`**: danh sách có phần tử thuộc một subtype chưa biết của `T`, thường dùng làm **nguồn đọc**.
-- **`List<? super T>`**: danh sách có phần tử thuộc một supertype chưa biết của `T`, thường dùng làm **đích ghi**.
-- **`List<?>`**: không cần biết cụ thể type argument, có thể đọc phần tử như `Object`.
+- **`List<T>`**: a list whose element type `T` is linked to other `T` positions in the same API.
+- **`List<? extends T>`**: a list whose elements belong to an unknown subtype of `T`, typically used as a **read source**.
+- **`List<? super T>`**: a list whose elements belong to an unknown supertype of `T`, typically used as a **write destination**.
+- **`List<?>`**: no need to know the concrete type argument; elements can be read as `Object`.
 
-Nguyên tắc ghi nhớ **PECS: Producer Extends, Consumer Super**. Nó giúp chọn kiểu tham số dựa trên hướng dữ liệu.
+The mnemonic **PECS: Producer Extends, Consumer Super** helps choose parameter types based on data direction.
 
 ```java
 import java.util.ArrayList;
@@ -549,19 +549,19 @@ import java.util.List;
 List<Integer> integers = List.of(1, 2, 3);
 
 List<? extends Number> source = integers;
-Number value = source.get(0); // Đọc thành Number
-// source.add(4);             // Không biên dịch: subtype cụ thể chưa biết
+Number value = source.get(0); // Read as Number
+// source.add(4);             // Does not compile: concrete subtype unknown
 
 List<? super Integer> destination = new ArrayList<Number>();
-destination.add(4);           // Có thể ghi Integer
-Object item = destination.get(0); // Đọc an toàn chỉ dưới dạng Object
+destination.add(4);           // Can write Integer
+Object item = destination.get(0); // Safe read only as Object
 ```
 
-`? extends` **không đồng nghĩa collection bất biến**: nó chỉ giới hạn những thao tác có thể được compiler chứng minh là type-safe từ tham chiếu wildcard đó. Đối tượng nguồn vẫn có thể mutable thông qua tham chiếu khác.
+`? extends` **does not mean an immutable collection**: it only restricts which operations the compiler can prove type-safe through that wildcard reference. The underlying object may still be mutable through another reference.
 
-### 9.1. Khi cần dùng `<T>` để nối hai wildcard
+### 9.1. When `<T>` Is Needed to Connect Two Wildcards
 
-Một hàm sao chép nhiều loại dữ liệu cần quan hệ giữa kiểu phần tử đầu vào và kiểu của destination:
+A copy function for multiple data types needs a relationship between the input element type and the destination type:
 
 ```java
 static <T> void appendAll(
@@ -579,26 +579,26 @@ appendAll(numbers, ints);
 System.out.println(numbers); // [10, 20, 30]
 ```
 
-Ở đây `<T>` thực sự có ích: nó diễn đạt rằng kiểu từ `source` phải được phép ghi vào `destination`. Compiler có thể chọn `T = Integer` để chấp nhận `List<Integer>` ở nguồn và `List<Number>` ở đích.
+Here `<T>` is genuinely useful: it expresses that the type from `source` must be writable into `destination`. The compiler can pick `T = Integer` to accept `List<Integer>` at the source and `List<Number>` at the destination.
 
-Nếu phương thức chỉ nhận một danh sách để in/log, `List<?>` đã đủ. Nếu chỉ nhận một danh sách các `Number` để tính tổng, `List<? extends Number>` thường thích hợp hơn `<T extends Number>` khi không cần trả lại chính kiểu `T`.
+If a method only receives a list to print/log, `List<?>` is enough. If it only receives a list of `Number` values to sum, `List<? extends Number>` is generally preferable to `<T extends Number>` when returning `T` itself is unnecessary.
 
-### 9.2. Quyết định qua bảng lựa chọn
+### 9.2. Deciding via Selection Table
 
-| Mục tiêu của API | Chữ ký gợi ý | Vì sao |
+| API Goal | Suggested Signature | Why |
 | --- | --- | --- |
-| In tất cả phần tử, không sửa | `void log(List<?> items)` | Không cần type parameter có tên |
-| Cộng các số có subtype khác nhau | `double sum(List<? extends Number> xs)` | Đọc `Number` từ nhiều loại list |
-| Lấy phần tử và giữ kiểu đầu ra | `<T> T first(List<T> xs)` | Ràng buộc kiểu trả về với phần tử |
-| Ghi `Integer` vào container rộng hơn | `void addOne(List<? super Integer> out)` | Đích chấp nhận `Integer` |
-| Sao chép generic giữa source và target | `<T> void copy(List<? super T> out, List<? extends T> in)` | Nối quan hệ kiểu hai tham số |
-| Xử lý riêng danh sách `String` | `void validate(List<String> names)` | Domain yêu cầu đúng kiểu `String` |
+| Print all elements without modifying | `void log(List<?> items)` | No named type parameter needed |
+| Sum numbers of different subtypes | `double sum(List<? extends Number> xs)` | Read `Number` from various list types |
+| Get an element and preserve output type | `<T> T first(List<T> xs)` | Tie return type to element type |
+| Write `Integer` into a broader container | `void addOne(List<? super Integer> out)` | Destination accepts `Integer` |
+| Generic copy between source and target | `<T> void copy(List<? super T> out, List<? extends T> in)` | Link type relationship of two parameters |
+| Handle only `String` lists | `void validate(List<String> names)` | Domain requires exact `String` type |
 
-Wildcard không phải lựa chọn duy nhất. Nếu API thật sự cho caller thao tác hai chiều trên cùng một tập kiểu, một type parameter có tên có thể truyền tải ý nghĩa tốt hơn.
+Wildcards are not the only option. If an API truly lets callers operate bidirectionally on the exact same type, a named type parameter may convey the intent better.
 
-## 10. Inference khi dùng stream và API theo chuỗi
+## 10. Inference with Streams and Chained APIs
 
-Suy luận kiểu rất hữu ích trong pipeline: kiểu phần tử của một bước ràng buộc kiểu đầu vào của bước tiếp theo.
+Type inference is very helpful in pipelines: the element type of one step constrains the input type of the next step.
 
 ```java
 import java.util.Comparator;
@@ -621,7 +621,7 @@ List<String> excellentNames = users.stream()
 System.out.println(excellentNames); // [An, Chi]
 ```
 
-`users.stream()` tạo `Stream<User>`; `filter` giữ nguyên kiểu phần tử; `sorted` dùng `Comparator<User>`; `map(User::name)` chuyển sang `Stream<String>`; `toList()` trả `List<String>`. Kết quả có thể được suy luận bằng `var`:
+`users.stream()` produces `Stream<User>`; `filter` keeps the element type; `sorted` uses `Comparator<User>`; `map(User::name)` transforms to `Stream<String>`; `toList()` returns `List<String>`. The result can be inferred with `var`:
 
 ```java
 var excellentNames = users.stream()
@@ -630,11 +630,11 @@ var excellentNames = users.stream()
     .toList();
 ```
 
-Trong ví dụ thay thế này, biến local được suy luận thành `List<String>`. Tuy nhiên, với API public hoặc nơi cần thể hiện kiểu contract, `List<String>` tường minh có thể dễ bảo trì hơn `var`.
+In this alternative example, the local variable is inferred as `List<String>`. However, for public APIs or where the contract type should be visible, explicit `List<String>` may be easier to maintain than `var`.
 
-### 10.1. Khi lambda quá dài hoặc inference khó đọc
+### 10.1. When Lambdas Are Too Long or Inference Is Hard to Read
 
-Ví dụ có nhiều cấp generic và method reference, việc tách pipeline có thể giúp người đọc thấy luồng kiểu:
+In cases with multiple levels of generics and method references, splitting the pipeline can help readers see the type flow:
 
 ```java
 List<User> topUsers = users.stream()
@@ -646,13 +646,13 @@ List<String> topNames = topUsers.stream()
     .toList();
 ```
 
-Không có quy tắc phải thay mọi kiểu local bằng `var`. Ưu tiên khả năng hiểu được domain và kiểu tại mỗi ranh giới, nhất là khi pipeline phức tạp hoặc thông báo lỗi compiler khó phân tích.
+There is no rule requiring every local type to be replaced with `var`. Prioritize domain clarity and type visibility at each boundary, especially when pipelines are complex or compiler error messages are difficult to analyze.
 
-## 11. Type erasure: suy luận kiểu không giữ mọi thông tin lúc runtime
+## 11. Type Erasure: Type Inference Does Not Preserve All Information at Runtime
 
-Java generics phần lớn được thực thi theo cơ chế **type erasure**. Type inference xác định thông tin cho kiểm tra kiểu lúc biên dịch, nhưng không có nghĩa mọi type argument còn nguyên tại runtime.
+Java generics are largely implemented via **type erasure**. Type inference resolves information for compile-time type checking, which does not mean every type argument remains intact at runtime.
 
-Ví dụ:
+Example:
 
 ```java
 List<String> strings = new ArrayList<>();
@@ -661,19 +661,19 @@ List<Integer> numbers = new ArrayList<>();
 System.out.println(strings.getClass() == numbers.getClass()); // true
 ```
 
-Trong ví dụ, cả hai là instance của `ArrayList`. Lớp runtime không biến thành hai lớp riêng `ArrayList<String>` và `ArrayList<Integer>` chỉ vì type argument khác nhau.
+In this example, both are instances of `ArrayList`. The runtime class does not become two separate classes `ArrayList<String>` and `ArrayList<Integer>` simply because their type arguments differ.
 
-Các thao tác sau **không hợp lệ** hoặc cần thiết kế khác:
+The following operations are **invalid** or require a different design:
 
 ```java
-// if (obj instanceof List<String>) { ... } // Không hợp lệ
-// T object = new T();                       // Không hợp lệ với type variable T
-// T[] values = new T[10];                   // Không thể tạo generic array như vậy
+// if (obj instanceof List<String>) { ... } // Invalid
+// T object = new T();                       // Invalid for type variable T
+// T[] values = new T[10];                   // Cannot create a generic array this way
 // void process(List<String> x) { }
-// void process(List<Integer> x) { }         // Không thể overload chỉ bằng type argument
+// void process(List<Integer> x) { }         // Cannot overload solely by type argument
 ```
 
-Có thể kiểm tra tham chiếu có phải `List<?>` hay không:
+You can check whether a reference is a `List<?>`:
 
 ```java
 if (obj instanceof List<?> list) {
@@ -681,13 +681,13 @@ if (obj instanceof List<?> list) {
 }
 ```
 
-Nhưng từ `List<?>` không thể suy ra rằng **mọi phần tử** là `String` nếu chưa kiểm tra từng phần tử. Không được thay thế kiểm tra bằng unchecked cast tùy tiện:
+However, from `List<?>` you cannot deduce that **every element** is a `String` without checking each element. Do not substitute arbitrary unchecked casts for validation:
 
 ```java
-// List<String> unsafe = (List<String>) obj; // Có thể gây unchecked warning
+// List<String> unsafe = (List<String>) obj; // May produce an unchecked warning
 ```
 
-Nếu cần khởi tạo một giá trị của kiểu `T`, hãy nhận factory như `Supplier<? extends T>` hoặc `Class<T>` khi phù hợp, thay vì tưởng compiler có thể tự tạo `new T()` sau khi suy luận.
+If you need to instantiate a value of type `T`, accept a factory like `Supplier<? extends T>` or `Class<T>` when appropriate, rather than assuming the compiler can generate `new T()` after inference.
 
 ```java
 import java.util.function.Supplier;
@@ -699,49 +699,49 @@ static <T> T create(Supplier<? extends T> factory) {
 StringBuilder builder = create(StringBuilder::new);
 ```
 
-### 11.1. Kiểu nguyên thủy với generics
+### 11.1. Primitive Types with Generics
 
-Trong cú pháp generic Java 27 thông thường, type argument phải là kiểu tham chiếu, không phải primitive:
+In standard Java 27 generic syntax, type arguments must be reference types, not primitives:
 
 ```java
-List<Integer> counts = List.of(1, 2, 3); // Hợp lệ
-// List<int> counts = ...;                 // Không hợp lệ
+List<Integer> counts = List.of(1, 2, 3); // Valid
+// List<int> counts = ...;                 // Invalid
 ```
 
-Compiler thực hiện boxing/unboxing khi tương tác với `Integer` nếu phù hợp. Với xử lý số lượng lớn mà hiệu năng và boxing là vấn đề, cân nhắc `int[]`, `IntStream` và các API primitive phù hợp. Không nhầm tính năng preview **primitive types trong patterns, `instanceof`, `switch`** của Java 27 với việc hỗ trợ primitive type argument cho mọi generic class.
+The compiler performs boxing/unboxing when interacting with `Integer` where appropriate. For high-volume numeric processing where performance and boxing matter, consider `int[]`, `IntStream`, and appropriate primitive APIs. Do not confuse Java 27's preview feature **primitive types in patterns, `instanceof`, and `switch`** with support for primitive type arguments across all generic classes.
 
-## 12. Lỗi suy luận kiểu thường gặp
+## 12. Common Type Inference Errors
 
-Thông báo như *cannot infer type arguments*, *incompatible types* hoặc *inference variable has incompatible bounds* thường cho biết compiler không thể tìm một phép gán kiểu thỏa mọi ràng buộc.
+Messages such as *cannot infer type arguments*, *incompatible types*, or *inference variable has incompatible bounds* usually indicate that the compiler cannot find a type assignment satisfying all constraints.
 
-| Trường hợp | Nguyên nhân | Cách xử lý |
+| Case | Cause | Solution |
 | --- | --- | --- |
-| `var list = new ArrayList<>()` rồi nhận cả `String` lẫn `Integer` | Inference chọn `Object` khi không có target | Viết `List<String> list = new ArrayList<>()` hoặc `var list = new ArrayList<String>()` |
-| `var list = List.of()` | Không có kiểu phần tử để suy ra cụ thể | Khai báo `List<String> list = List.of()` hoặc `List.<String>of()` |
-| `var fn = x -> x` | Lambda không có target functional interface | Khai báo `Function<String, String> fn = x -> x` |
-| `List<Number> xs = List.<Integer>of(1, 2)` | Explicit witness khóa kết quả thành `List<Integer>`, vốn không phải `List<Number>` | Bỏ witness nếu muốn compiler dùng target `List<Number>`; hoặc chọn wildcard nếu chỉ cần đọc |
-| `List<Number> xs = integerList` | Generics invariant | Dùng wildcard hoặc tạo danh sách mới với kiểu đích |
-| `new ArrayList()` | Raw type, unchecked conversion | Dùng `new ArrayList<>()` |
-| `new T()` trong phương thức generic | Không có khả năng tạo instance từ type variable đã bị erasure | Truyền `Supplier<T>` hoặc factory |
-| Overload hai method chỉ khác `List<String>`/`List<Integer>` | Hai chữ ký có cùng erasure | Đổi tên, thêm tham số phân biệt hoặc thiết kế API khác |
-| `List<String> xs = new ArrayList<Integer>()` | Hai type arguments xung đột | Đồng nhất kiểu hoặc thay model dữ liệu |
+| `var list = new ArrayList<>()` then adding both `String` and `Integer` | Inference picks `Object` when there is no target | Write `List<String> list = new ArrayList<>()` or `var list = new ArrayList<String>()` |
+| `var list = List.of()` | No element type to infer concretely | Declare `List<String> list = List.of()` or `List.<String>of()` |
+| `var fn = x -> x` | Lambda has no target functional interface | Declare `Function<String, String> fn = x -> x` |
+| `List<Number> xs = List.<Integer>of(1, 2)` | Explicit witness locks result to `List<Integer>`, which is not `List<Number>` | Remove witness if you want the compiler to use target `List<Number>`; or choose a wildcard if only reading |
+| `List<Number> xs = integerList` | Generics are invariant | Use a wildcard or create a new list of the target type |
+| `new ArrayList()` | Raw type, unchecked conversion | Use `new ArrayList<>()` |
+| `new T()` in a generic method | Cannot instantiate an erased type variable | Pass a `Supplier<T>` or factory |
+| Overloading two methods differing only by `List<String>`/`List<Integer>` | Both signatures have the same erasure | Rename, add a distinguishing parameter, or redesign the API |
+| `List<String> xs = new ArrayList<Integer>()` | Conflicting type arguments | Align types or revise the data model |
 
-### 12.1. Đọc lỗi theo chuỗi ràng buộc
+### 12.1. Reading Errors Along the Constraint Chain
 
-Khi compiler báo không suy luận được kiểu, hãy lần lượt kiểm tra:
+When the compiler reports that it cannot infer types, check sequentially:
 
-1. Type parameter nào cần tìm (`T`, `U`, `K`, `V`)?
-2. Các đối số thật có kiểu nào? Có `null`, lambda, method reference hoặc raw type không?
-3. Vị trí biểu thức có target type không? Nếu dùng `var`, target type ban đầu thường không có.
-4. Bound nào (`extends`, wildcard, `Comparable`) đang loại trừ kiểu được mong đợi?
-5. Có overload cạnh tranh khiến compiler chọn hoặc không chọn được một phương thức thích hợp không?
-6. Có thể tách biểu thức ra một biến kiểu tường minh để làm ràng buộc rõ hơn không?
+1. Which type parameter needs to be solved (`T`, `U`, `K`, `V`)?
+2. What types do the actual arguments have? Are there `null`, lambdas, method references, or raw types?
+3. Does the expression position have a target type? When using `var`, an initial target type is usually absent.
+4. Which bound (`extends`, wildcard, `Comparable`) is excluding the expected type?
+5. Are there competing overloads causing the compiler to select or fail to select a suitable method?
+6. Can the expression be extracted into an explicitly typed variable to clarify constraints?
 
-Phương án tốt thường là **thêm đúng thông tin kiểu ở ranh giới** hoặc điều chỉnh chữ ký API, không phải dùng cast hay `@SuppressWarnings("unchecked")` để che lỗi suy luận.
+The right fix is usually to **supply the right type information at the boundary** or adjust the API signature, not to use casts or `@SuppressWarnings("unchecked")` to mask inference errors.
 
-### 12.2. Kiểu tĩnh và overload
+### 12.2. Static Types and Overloading
 
-Java chọn overload tại thời điểm biên dịch theo kiểu tĩnh của biểu thức và quy tắc phân giải overload. `var` không khiến Java tự tìm overload theo kiểu runtime của object:
+Java selects overloads at compile time based on the static type of expressions and overload resolution rules. `var` does not make Java pick overloads based on an object's runtime type:
 
 ```java
 static String describe(Number value) {
@@ -759,30 +759,30 @@ System.out.println(describe(explicit)); // number
 System.out.println(describe(inferred)); // integer
 ```
 
-`explicit` có kiểu tĩnh `Number`, còn `inferred` có kiểu tĩnh `Integer`. Cả hai cùng chứa một đối tượng `Integer`, nhưng compiler chọn overload khác nhau. Đây là lý do việc chọn `var` hay khai báo kiểu tường minh đôi khi ảnh hưởng đến API được gọi, dù bản thân object không thay đổi.
+`explicit` has static type `Number`, whereas `inferred` has static type `Integer`. Both hold an `Integer` object, yet the compiler picks different overloads. This is why choosing `var` vs. an explicit type declaration can sometimes change which API is called, even though the object itself has not changed.
 
-## 13. Nguyên tắc chọn kiểu tham số và mức suy luận trong API
+## 13. Principles for Choosing Type Parameters and Inference Levels in APIs
 
-Khi thiết kế một generic API mới, nên ưu tiên **ý nghĩa của quan hệ kiểu** trước khi nghĩ đến việc viết ngắn. Một type parameter được đặt tên nên phục vụ mục tiêu cụ thể, không chỉ xuất hiện để phương thức trông tổng quát.
+When designing a new generic API, prioritize **the meaning of type relationships** before trying to write concise code. A named type parameter should serve a concrete purpose, not appear merely to make a method look general.
 
-### 13.1. Cấp độ lựa chọn
+### 13.1. Selection Levels
 
-| Bài toán | Lựa chọn đầu tiên nên cân nhắc | Tránh |
+| Problem | First Option to Consider | Avoid |
 | --- | --- | --- |
-| Trả về một giá trị cùng kiểu với đầu vào | `<T> T transform(T item)` | Trả về `Object` rồi cast |
-| Một instance giữ một kiểu dữ liệu xuyên suốt vòng đời | `Repository<T>`, `Box<T>` | Để mọi API nhận `Object` |
-| Chỉ đọc một collection bất kỳ | `Collection<?>` | Khai báo `<T>` không cần thiết |
-| Đọc các subtype của một kiểu nền | `Collection<? extends Number>` | Ép caller về đúng `Collection<Number>` |
-| Ghi phần tử có kiểu `T` vào đích | `Collection<? super T>` | Dùng `Collection<T>` làm API hẹp vô cớ |
-| Đồng bộ quan hệ kiểu nguồn và đích | `<T> copy(Collection<? super T>, Collection<? extends T>)` | Hai wildcard không có quan hệ |
-| Cần hỗ trợ hành vi như so sánh | `<T extends Comparable<? super T>>` | Cast về `Comparable` ở runtime |
-| Domain chỉ chấp nhận `String` | `String`, `List<String>` | `<T>` khiến input không liên quan cũng hợp lệ |
+| Return a value of the same type as input | `<T> T transform(T item)` | Returning `Object` and casting |
+| An instance holds one data type across its lifetime | `Repository<T>`, `Box<T>` | Having every API accept `Object` |
+| Only read an arbitrary collection | `Collection<?>` | Declaring an unnecessary `<T>` |
+| Read subtypes of a base type | `Collection<? extends Number>` | Forcing callers into exact `Collection<Number>` |
+| Write elements of type `T` to a destination | `Collection<? super T>` | Using `Collection<T>`, making the API needlessly narrow |
+| Align source and destination type relationship | `<T> copy(Collection<? super T>, Collection<? extends T>)` | Two unrelated wildcards |
+| Need support for behavior like comparison | `<T extends Comparable<? super T>>` | Casting to `Comparable` at runtime |
+| Domain only accepts `String` | `String`, `List<String>` | `<T>` allowing unrelated inputs |
 
-### 13.2. Đặt tên type parameter
+### 13.2. Naming Type Parameters
 
-Các chữ thường dùng trong Java là `T` (một kiểu dữ liệu), `E` (element), `K` (key), `V` (value), `R` (result), `U` (một type parameter khác). Chúng là quy ước, không phải từ khóa đặc biệt.
+Common letters in Java are `T` (a data type), `E` (element), `K` (key), `V` (value), `R` (result), `U` (another type parameter). These are conventions, not special keywords.
 
-Nếu phương thức có nhiều type parameter, hãy chọn tên phù hợp với vai trò:
+If a method has multiple type parameters, choose names matching their roles:
 
 ```java
 import java.util.function.Function;
@@ -794,26 +794,26 @@ static <T, R> R mapValue(T input, Function<? super T, ? extends R> mapper) {
 Integer length = mapValue("Java 27", String::length);
 ```
 
-`T` diễn đạt kiểu input, `R` diễn đạt kiểu result. Chữ ký sử dụng variance của `Function` để chấp nhận hàm nhận supertypes của `T` và trả subtypes của `R` khi an toàn.
+`T` expresses the input type, and `R` expresses the result type. The signature uses `Function`'s variance to accept functions taking supertypes of `T` and returning subtypes of `R` safely.
 
-### 13.3. Để inference làm việc, nhưng đừng ẩn contract
+### 13.3. Let Inference Work, Without Hiding the Contract
 
 ```java
-// Thường tốt: kiểu contract của biến dễ đọc
+// Usually good: the variable's contract type is easy to read
 List<String> tags = new ArrayList<>();
 
-// Cũng tốt ở code local, initializer cho biết rõ kiểu
+// Also good in local code where the initializer clearly shows the type
 var tagsCopy = new ArrayList<String>();
 
-// Cần cân nhắc: compiler suy ra Object thay vì String
+// Needs caution: the compiler infers Object instead of String
 var tagsUnknown = new ArrayList<>();
 ```
 
-`var` hữu ích khi kiểu đã hiển nhiên hoặc quá dài ở một scope nhỏ. Ngược lại, ở nơi tên biến `data`, `value`, `result` chưa giúp hiểu domain, việc khai báo tường minh có thể giảm chi phí đọc code. Không nên biến nguyên tắc “ít gõ” thành mục tiêu cao hơn type safety và API clarity.
+`var` is useful when the type is already obvious or overly verbose in a small scope. Conversely, where variable names like `data`, `value`, `result` do not convey the domain, explicit declarations can reduce reading effort. Do not place "fewer keystrokes" above type safety and API clarity.
 
-## 14. Ví dụ tổng hợp: type inference, diamond, `var` và PECS
+## 14. Comprehensive Example: Type Inference, Diamond, `var`, and PECS
 
-Đoạn chương trình sau có thể đặt trong file `GenericsInferenceDemo.java` và chạy với Java 27. Nó minh họa một generic record, factory suy luận kiểu, diamond, `var`, generic copy với PECS và generic method có bound.
+The following program can be placed in `GenericsInferenceDemo.java` and run with Java 27. It illustrates a generic record, a type-inferred factory, diamond, `var`, generic copying with PECS, and a bounded generic method.
 
 ```java
 import java.util.ArrayList;
@@ -858,15 +858,15 @@ public class GenericsInferenceDemo {
     public static void main(String[] args) {
         List<Integer> scores = List.of(10, 20, 30);
 
-        // T được suy luận từ đối số List<Integer>.
-        // Diamond ở new Result<>(...) nhận kiểu từ constructor context.
+        // T is inferred from the List<Integer> argument.
+        // Diamond in new Result<>(...) gets its type from the constructor context.
         var result = success(scores); // Result<List<Integer>>
 
-        // Không dùng var new ArrayList<>(): thiếu thông tin Integer.
+        // Avoid var new ArrayList<>(): lacks Integer type info.
         var work = new ArrayList<Integer>();
         appendAll(work, result.value());
 
-        // Có thể ghi Integer vào một List<Number>.
+        // Can write Integer into a List<Number>.
         List<Number> numbers = new ArrayList<>();
         appendAll(numbers, work);
 
@@ -883,7 +883,7 @@ public class GenericsInferenceDemo {
 }
 ```
 
-Kết quả:
+Output:
 
 ```text
 scores=[10, 20, 30]
@@ -892,71 +892,71 @@ maximum=30
 labels=[score:10, score:20, score:30]
 ```
 
-Những điểm quan trọng trong chương trình:
+Key takeaways in the program:
 
-1. `success(scores)` suy luận `T = List<Integer>` nên có kiểu trả về `Result<List<Integer>>`.
-2. Trong `success`, `new Result<>(value, List.of())` sử dụng diamond và ràng buộc từ đối số/kiểu trả về để khởi tạo `Result<T>`.
-3. `var work = new ArrayList<Integer>()` giữ kiểu phần tử `Integer`; đây là lựa chọn rõ ràng khi muốn dùng `var` với constructor collection rỗng.
-4. `appendAll(numbers, work)` được chấp nhận dù `numbers` là `List<Number>` và `work` là `List<Integer>`, vì chữ ký dùng **PECS** và liên kết hai vị trí bằng `<T>`.
-5. `greatest(work)` giữ kiểu trả về `Integer` vì `T` được ràng buộc bởi danh sách đầu vào và `Comparable`.
-6. `.map(score -> "score:" + score).toList()` suy luận `List<String>` cho `labels`.
+1. `success(scores)` infers `T = List<Integer>`, yielding return type `Result<List<Integer>>`.
+2. Inside `success`, `new Result<>(value, List.of())` uses diamond and constraints from arguments/return type to instantiate `Result<T>`.
+3. `var work = new ArrayList<Integer>()` preserves the `Integer` element type; this is a clear choice when wanting to use `var` with an empty collection constructor.
+4. `appendAll(numbers, work)` is accepted even though `numbers` is `List<Number>` and `work` is `List<Integer>`, because the signature uses **PECS** and links both positions with `<T>`.
+5. `greatest(work)` preserves the `Integer` return type because `T` is constrained by the input list and `Comparable`.
+6. `.map(score -> "score:" + score).toList()` infers `List<String>` for `labels`.
 
-Ví dụ không cần preview feature của Java 27 và không dựa vào raw type. Khi triển khai trong project, thêm kiểm thử với dữ liệu rỗng, `null` và các kiểu đầu vào khác để xác thực hợp đồng từng phương thức.
+The example does not require Java 27 preview features and does not rely on raw types. When implementing in a project, add tests for empty data, `null`, and other input types to verify each method's contract.
 
-## 15. Checklist khi dùng type inference trong Java 27
+## 15. Checklist When Using Type Inference in Java 27
 
-- [ ] Type parameter có biểu diễn một **quan hệ kiểu thực sự** giữa tham số, kết quả hoặc trạng thái đối tượng không?
-- [ ] Nếu phương thức chỉ đọc `Collection`, có thể dùng `Collection<?>` hoặc `Collection<? extends X>` thay vì `<T>` không cần thiết không?
-- [ ] Nếu dữ liệu được ghi vào một collection, chữ ký có dùng `? super T` hợp lý không?
-- [ ] Với diamond `<>`, compiler có đủ dữ kiện về type argument từ target hoặc constructor arguments không?
-- [ ] Nếu dùng `var` cho collection rỗng, kiểu có vô tình thành `Object` không?
-- [ ] Có raw type nào (`new ArrayList()`, `List` không tham số hóa) cần loại bỏ không?
-- [ ] Khi dùng lambda hoặc method reference, target functional interface có rõ ràng không?
-- [ ] Có overload nào mà sự khác biệt giữa kiểu tĩnh và kiểu runtime dẫn đến kết quả bất ngờ không?
-- [ ] Bound của `T` đã phản ánh đúng khả năng thuật toán cần dùng chưa?
-- [ ] Có unsafe cast nào đang che lỗi suy luận kiểu thay vì sửa chữ ký API không?
-- [ ] Nếu dùng `var` trong public-facing logic, người đọc có dễ nhận ra kiểu và contract không?
+- [ ] Does the type parameter represent a **genuine type relationship** among parameters, results, or object state?
+- [ ] If the method only reads a `Collection`, can `Collection<?>` or `Collection<? extends X>` be used instead of an unnecessary `<T>`?
+- [ ] If data is written into a collection, does the signature sensibly use `? super T`?
+- [ ] With diamond `<>`, does the compiler have sufficient type argument information from the target or constructor arguments?
+- [ ] When using `var` for an empty collection, has the type accidentally become `Object`?
+- [ ] Are there any raw types (`new ArrayList()`, unparameterized `List`) that need to be removed?
+- [ ] When using lambdas or method references, is the target functional interface clear?
+- [ ] Are there any overloads where differences between static and runtime types cause unexpected results?
+- [ ] Do the bounds of `T` accurately reflect the capabilities the algorithm needs?
+- [ ] Are there any unsafe casts masking type-inference errors instead of fixing the API signature?
+- [ ] When using `var` in public-facing logic, can readers easily recognize the type and contract?
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Hai dòng dưới đây có được compiler suy ra cùng một kiểu không? Vì sao?
+**Question 1.** Does the compiler infer the same type for the two lines below? Why?
 
 ```java
 List<String> first = new ArrayList<>();
 var second = new ArrayList<>();
 ```
 
-*Gợi ý:* `first` cung cấp target `List<String>` cho diamond. `second` không cung cấp target; kiểu phần tử được suy luận rộng thành `Object`.
+*Hint:* `first` provides target `List<String>` for diamond. `second` provides no target; the element type is inferred broadly as `Object`.
 
-**Câu 2.** Vì sao `List<Integer>` không thể gán trực tiếp cho `List<Number>` dù `Integer extends Number`?
+**Question 2.** Why cannot `List<Integer>` be assigned directly to `List<Number>` even though `Integer extends Number`?
 
-*Gợi ý:* Generic class `List<E>` thông thường invariant theo `E`. Nếu phép gán hợp lệ, `List<Number>` có thể cho phép thêm `Double` vào một list thực tế chỉ được khai báo chứa `Integer`.
+*Hint:* Ordinary generic class `List<E>` is invariant in `E`. If the assignment were valid, `List<Number>` would allow adding a `Double` to a list actually declared to hold only `Integer`.
 
-**Câu 3.** Khi nào nên viết `static void logAll(List<?> xs)` và khi nào cần `static <T> T first(List<T> xs)`?
+**Question 3.** When should you write `static void logAll(List<?> xs)` and when do you need `static <T> T first(List<T> xs)`?
 
-*Gợi ý:* `logAll` không cần liên kết kiểu với kết quả. `first` phải giữ kiểu kết quả theo kiểu phần tử đầu vào.
+*Hint:* `logAll` does not need to link the type to a result. `first` must preserve the result type matching the input element type.
 
-**Câu 4.** `var task = x -> x.toString()` có hợp lệ không? Làm thế nào để sửa?
+**Question 4.** Is `var task = x -> x.toString()` valid? How do you fix it?
 
-*Gợi ý:* Lambda cần target functional interface, ví dụ `Function<String, String> task = x -> x.toString();`.
+*Hint:* A lambda needs a target functional interface, such as `Function<String, String> task = x -> x.toString();`.
 
-**Câu 5.** Với một phương thức sao chép từ `List<Integer>` sang `List<Number>`, vì sao `List<? extends T>` ở nguồn và `List<? super T>` ở đích thường hữu ích hơn hai `List<T>`?
+**Question 5.** For a method copying from `List<Integer>` to `List<Number>`, why are `List<? extends T>` for the source and `List<? super T>` for the destination usually more useful than two `List<T>` parameters?
 
-*Gợi ý:* Nguồn cung cấp `T` hoặc subtype; đích phải chấp nhận `T`. Hai list không cần có cùng type argument.
+*Hint:* The source supplies `T` or a subtype; the destination must accept `T`. The two lists do not need to have the same type argument.
 
-**Câu 6.** Một method generic có tham số `<T extends Comparable<? super T>>` giải quyết vấn đề gì?
+**Question 6.** What problem does a generic method with `<T extends Comparable<? super T>>` solve?
 
-*Gợi ý:* Compiler chỉ chấp nhận những loại `T` có khả năng so sánh tương thích với `T`, nên không cần cast nguy hiểm trong thân phương thức.
+*Hint:* The compiler only accepts types `T` with comparison capability compatible with `T`, eliminating the need for dangerous casts inside the method body.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Java Language Specification 27 — Chapter 18: Type Inference](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-18.html): ràng buộc và các bước suy luận kiểu cho generic methods.
-- [Java Language Specification 27 — §15.9: Class Instance Creation Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.9): diamond, target typing và anonymous classes.
-- [Java Language Specification 27 — §15.12: Method Invocation Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.12): chọn overload và kiểu lời gọi phương thức.
-- [Java Language Specification 27 — §14.4: Local Variable Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.4): suy luận kiểu với `var` và các trường hợp bị cấm.
-- [Java Language Specification 27 — §4.5: Parameterized Types](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.5): type arguments, wildcards và type containment.
-- [Java Language Specification 27 — §8.4.4: Generic Methods](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.4): khai báo type parameters cho method.
-- [Java SE 27 API — List](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): generic collections và factory methods.
-- [Java SE 27 API — Comparator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html): so sánh và factory với method reference.
-- [Java SE 27 API — Stream.toList](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html#toList()): danh sách trả về từ stream.
-- [Java SE 27 Language Updates](https://docs.oracle.com/en/java/javase/27/language/index.html): bối cảnh những tính năng ngôn ngữ đã ổn định và preview.
+- [Java Language Specification 27 — Chapter 18: Type Inference](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-18.html): constraints and type inference steps for generic methods.
+- [Java Language Specification 27 — §15.9: Class Instance Creation Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.9): diamond, target typing, and anonymous classes.
+- [Java Language Specification 27 — §15.12: Method Invocation Expressions](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-15.html#jls-15.12): overload selection and method invocation typing.
+- [Java Language Specification 27 — §14.4: Local Variable Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-14.html#jls-14.4): type inference with `var` and prohibited cases.
+- [Java Language Specification 27 — §4.5: Parameterized Types](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-4.html#jls-4.5): type arguments, wildcards, and type containment.
+- [Java Language Specification 27 — §8.4.4: Generic Methods](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-8.html#jls-8.4.4): method type parameter declarations.
+- [Java SE 27 API — List](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): generic collections and factory methods.
+- [Java SE 27 API — Comparator](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/Comparator.html): comparison and factories with method references.
+- [Java SE 27 API — Stream.toList](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html#toList()): lists returned from streams.
+- [Java SE 27 Language Updates](https://docs.oracle.com/en/java/javase/27/language/index.html): context on stable and preview language features.

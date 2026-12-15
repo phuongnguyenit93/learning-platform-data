@@ -1,14 +1,14 @@
-# Dùng biến cục bộ cùng phép tính dùng chung để chuẩn bị đối số constructor
+# Using Local Variables and Shared Computations to Prepare Constructor Arguments
 
-Flexible Constructor Bodies cho phép viết các câu lệnh trước lời gọi constructor tường minh `super(...)` hoặc `this(...)`. Nhờ đó, constructor có thể chuẩn hóa dữ liệu, phân tích chuỗi, tính toán giá trị trung gian và kiểm tra điều kiện trước khi chuyển các đối số đã chuẩn bị cho constructor lớp cha hoặc constructor khác trong cùng lớp.
+Flexible Constructor Bodies allow writing statements before an explicit `super(...)` or `this(...)` constructor invocation. As a result, a constructor can normalize data, parse strings, compute intermediate values, and check conditions before passing the prepared arguments to a superclass constructor or another constructor in the same class.
 
-Khi có nhiều bước xử lý, nên đưa phép tính có thể tái sử dụng vào các phương thức `static` và lưu kết quả vào biến cục bộ. Cách này giúp mỗi đối số được tính một lần, làm rõ thứ tự kiểm tra và tránh gọi phương thức instance khi đối tượng hiện tại chưa được khởi tạo xong.
+When multiple processing steps are needed, reusable computations should be placed into `static` methods and their results stored in local variables. This ensures each argument is computed once, clarifies the validation order, and avoids calling instance methods when the current object is not yet fully initialized.
 
-Flexible Constructor Bodies được preview lần đầu ở Java 22 (JEP 447), preview lần hai ở Java 23 (JEP 482), preview lần ba ở Java 24 (JEP 492), và trở thành tính năng ngôn ngữ chính thức trong Java 25 qua JEP 513. Trên JDK 25 và JDK 27, cú pháp này đã stable, không cần bật `--enable-preview`. JDK 27 là feature release mới nhất tại ngày 25-11-2026; JDK 25 là LTS mới nhất.
+Flexible Constructor Bodies were first previewed in Java 22 (JEP 447), previewed a second time in Java 23 (JEP 482), previewed a third time in Java 24 (JEP 492), and became an official language feature in Java 25 via JEP 513. On JDK 25 and JDK 27, this syntax is stable and does not require `--enable-preview`. JDK 27 is the latest feature release as of 25-11-2026; JDK 25 is the latest LTS.
 
-## 1. Prologue và early construction context
+## 1. Prologue and Early Construction Context
 
-Phần câu lệnh nằm trước lời gọi constructor tường minh được gọi là **prologue**. Phần nằm sau lời gọi đó là **epilogue**.
+The statements located before an explicit constructor invocation are called the **prologue**. The part located after that invocation is the **epilogue**.
 
 ```java
 class Child extends Parent {
@@ -25,29 +25,29 @@ class Child extends Parent {
 }
 ```
 
-Prologue và các biểu thức đối số của `super(...)` hoặc `this(...)` tạo thành **early construction context** (ngữ cảnh khởi tạo sớm). Tại thời điểm đó, constructor của lớp cha chưa hoàn tất. Vì vậy, Java cho phép xử lý dữ liệu độc lập với instance đang được tạo, nhưng giới hạn truy cập vào chính instance đó.
+The prologue and the argument expressions of `super(...)` or `this(...)` form the **early construction context**. At that point, the superclass constructor has not yet completed. Therefore, Java allows processing data that is independent of the instance being created, while restricting access to that instance itself.
 
-Các việc thường phù hợp với prologue:
+Tasks well-suited to the prologue:
 
-- Khai báo và gán biến cục bộ.
-- Tính toán trên tham số constructor và các biến cục bộ.
-- Gọi phương thức `static` để chuẩn hóa, phân tích hoặc xác thực dữ liệu.
-- Tạo đối tượng phụ trợ độc lập, chẳng hạn `BigInteger`, `Path` hoặc một mảng kết quả phân tích.
-- Ném ngoại lệ nếu dữ liệu không hợp lệ; khi đó lời gọi `super(...)` hoặc `this(...)` không diễn ra.
+- Declaring and assigning local variables.
+- Performing computations on constructor parameters and local variables.
+- Calling `static` methods to normalize, parse, or validate data.
+- Creating independent helper objects, such as `BigInteger`, `Path`, or an array of parsed results.
+- Throwing an exception if data is invalid; in that case, the `super(...)` or `this(...)` call does not occur.
 
-## 2. Quy tắc truy cập trong prologue
+## 2. Access Rules in the Prologue
 
-Early construction context không cho phép sử dụng instance đang được tạo như một đối tượng đã sẵn sàng.
+The early construction context does not allow using the instance being created as a ready object.
 
-| Có thể thực hiện | Không thể thực hiện |
+| Allowed | Disallowed |
 |---|---|
-| Đọc tham số constructor. | Đọc trường instance của `this` hoặc của lớp cha. |
-| Đọc/ghi biến cục bộ. | Gọi phương thức instance của đối tượng đang xây dựng. |
-| Gọi phương thức `static`. | Dùng `this` như một biểu thức hoặc truyền `this` làm đối số. |
-| Gọi phương thức trên một tham số hoặc đối tượng độc lập. | Truy cập thành viên của `super` hoặc dùng `super` làm biểu thức. |
-| Dùng biểu thức, điều kiện và ném ngoại lệ. | Gọi phương thức instance không ghi `this` tường minh nhưng ngầm truy cập đối tượng hiện tại. |
+| Reading constructor parameters. | Reading instance fields of `this` or of a superclass. |
+| Reading/writing local variables. | Calling instance methods on the object being constructed. |
+| Calling `static` methods. | Using `this` as an expression or passing `this` as an argument. |
+| Calling methods on a parameter or an independent object. | Accessing members of `super` or using `super` as an expression. |
+| Using expressions, conditionals, and throwing exceptions. | Calling instance methods without an explicit `this` that implicitly access the current object. |
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```java
 class Account extends BaseAccount {
@@ -56,12 +56,12 @@ class Account extends BaseAccount {
     Account(String rawCode) {
         String normalized = rawCode.strip();
 
-        // Không hợp lệ: đang đọc/ghi instance trước super(...).
+        // Invalid: reading/writing instance state before super(...).
         if (code != null) {
             throw new IllegalStateException();
         }
 
-        // Không hợp lệ: instance method của đối tượng chưa được khởi tạo.
+        // Invalid: instance method on an uninitialized object.
         validateCode(normalized);
 
         super(normalized);
@@ -71,7 +71,7 @@ class Account extends BaseAccount {
 }
 ```
 
-Hãy chuyển logic xác thực độc lập với instance sang phương thức `static`:
+Move instance-independent validation logic into a `static` method:
 
 ```java
 class Account extends BaseAccount {
@@ -90,13 +90,13 @@ class Account extends BaseAccount {
 }
 ```
 
-Phương thức `static` không có receiver `this`. Vì vậy, nó có thể xử lý tham số và trả về kết quả để prologue dùng làm đối số constructor. Phương thức này không được dựa vào instance đang xây dựng thông qua một đường gọi gián tiếp.
+A `static` method has no `this` receiver. Therefore, it can process parameters and return results for the prologue to use as constructor arguments. This method must not rely on the instance being constructed via an indirect call path.
 
-### Ngoại lệ có chủ đích: gán trường của lớp đang xây dựng
+### Intentional Exception: Assigning Fields of the Class Being Constructed
 
-JEP 482 bổ sung khả năng gán trường được khai báo trong chính lớp đang xây dựng trước khi gọi constructor lớp cha. Đây là phép gán đơn giản để khởi tạo trường; prologue vẫn không được đọc giá trị trường đó. Quy tắc này hữu ích khi constructor lớp cha gọi một phương thức có thể bị override và phương thức override đọc trường của lớp con.
+JEP 482 added the ability to assign fields declared in the class currently being constructed before calling the superclass constructor. This is a simple assignment to initialize the field; the prologue still cannot read that field's value. This rule is useful when the superclass constructor calls an overridable method and the overridden method reads a subclass field.
 
-Ví dụ:
+Example:
 
 ```java
 class Parent {
@@ -124,11 +124,11 @@ class Child extends Parent {
 }
 ```
 
-Trường `value` được gán trước `super()`, nên lời gọi override từ constructor `Parent` nhìn thấy giá trị đã gán. Đây là ngoại lệ phục vụ khởi tạo trường; nó không cho phép prologue đọc trường hoặc gọi phương thức instance.
+The `value` field is assigned before `super()`, so the overridden call from the `Parent` constructor sees the assigned value. This exception exists to support field initialization; it does not allow the prologue to read fields or call instance methods.
 
-## 3. Chuẩn bị đối số `super(...)` bằng biến cục bộ và phương thức static dùng chung
+## 3. Preparing `super(...)` Arguments with Local Variables and Shared Static Methods
 
-Giả sử cần tạo một số nguyên lớn dương từ đầu vào dạng chuỗi hoặc `long`. Cả hai constructor cần dùng chung phép phân tích và kiểm tra giá trị.
+Suppose we need to construct a positive large integer from either a string or a `long` input. Both constructors need to share the same parsing and validation logic.
 
 ```java
 import java.math.BigInteger;
@@ -160,21 +160,21 @@ public final class PositiveBigInteger extends BigInteger {
 }
 ```
 
-Hai constructor dùng chung `parsePositive(...)`. Constructor nhận chuỗi còn gọi `normalize(...)` để loại bỏ khoảng trắng đầu/cuối trước khi phân tích. Mỗi kết quả trung gian được lưu vào biến cục bộ, sau đó mới được chuyển cho `super(...)`.
+Both constructors share `parsePositive(...)`. The string constructor also calls `normalize(...)` to strip leading/trailing whitespace before parsing. Each intermediate result is stored in a local variable and then passed to `super(...)`.
 
-Trình tự của constructor nhận chuỗi:
+Execution order of the string constructor:
 
-1. `normalize(rawValue)` kiểm tra null và chuẩn hóa chuỗi.
-2. `parsePositive(normalized)` tạo `BigInteger` và xác nhận giá trị dương.
-3. `super(parsed.toString())` chuyển chuỗi thập phân chuẩn hóa cho constructor của `BigInteger`.
+1. `normalize(rawValue)` checks for null and normalizes the string.
+2. `parsePositive(normalized)` creates a `BigInteger` and verifies that the value is positive.
+3. `super(parsed.toString())` passes the normalized decimal string to the `BigInteger` constructor.
 
-Nếu đầu vào null, không phải số nguyên hợp lệ hoặc không dương, ngoại lệ được ném trong prologue và constructor `BigInteger` chưa chạy. Constructor nhận `long` cũng dùng chung `parsePositive`, nên quy tắc kiểm tra không bị sao chép ở nhiều nơi.
+If the input is null, not a valid integer, or not positive, an exception is thrown in the prologue and the `BigInteger` constructor has not run. The `long` constructor also shares `parsePositive`, so validation rules are not duplicated in multiple places.
 
-## 4. Chuẩn bị nhiều đối số và gọi `this(...)`
+## 4. Preparing Multiple Arguments and Invoking `this(...)`
 
-Flexible Constructor Bodies cũng cho phép thực hiện nhiều phép tính trước lời gọi `this(...)`. Điều này hữu ích khi một constructor nhận dữ liệu dạng gộp, phân tách thành các giá trị riêng, rồi ủy quyền cho constructor chính.
+Flexible Constructor Bodies also allow performing multiple computations before a `this(...)` invocation. This is useful when a constructor receives combined data, splits it into separate values, and delegates to the primary constructor.
 
-Ví dụ lớp `Dimensions` hỗ trợ ba cách khởi tạo: từ chuỗi `"12x8"`, từ hai chuỗi riêng, hoặc từ hai số nguyên.
+For example, the `Dimensions` class supports three ways of initialization: from a string `"12x8"`, from two separate strings, or from two integers.
 
 ```java
 import java.util.Objects;
@@ -234,9 +234,9 @@ public final class Dimensions {
 }
 ```
 
-Hai constructor đầu tiên dùng biến cục bộ để tính `parsedWidth` và `parsedHeight`, rồi gọi `this(parsedWidth, parsedHeight)`. Constructor thứ ba là nơi duy nhất gán các trường và bảo đảm bất biến của đối tượng. Các phương thức `static` dùng chung phép phân tích và xác thực cho cả hai đường khởi tạo.
+The first two constructors use local variables to compute `parsedWidth` and `parsedHeight`, then call `this(parsedWidth, parsedHeight)`. The third constructor is the single place that assigns fields and enforces the object's invariants. The `static` methods share parsing and validation across both initialization paths.
 
-Có thể sử dụng:
+Usage example:
 
 ```java
 Dimensions fromCombinedText = new Dimensions("12x8");
@@ -247,22 +247,22 @@ System.out.println(fromCombinedText.width()); // 12
 System.out.println(fromSeparateText.height()); // 8
 ```
 
-Constructor `this(...)` chuyển quyền khởi tạo cho constructor khác trong cùng lớp. Constructor được gọi tiếp tục chịu trách nhiệm gọi constructor lớp cha. Một constructor chỉ có tối đa một constructor invocation; không thể vừa gọi `this(...)` vừa gọi `super(...)` trong cùng thân constructor.
+A `this(...)` constructor delegates initialization to another constructor in the same class. The invoked constructor continues to be responsible for calling the superclass constructor. A constructor has at most one constructor invocation; you cannot call both `this(...)` and `super(...)` in the same constructor body.
 
-## 5. Cách tổ chức phép tính dùng chung
+## 5. How to Organize Shared Computations
 
-Khi chuẩn bị đối số, nên chia logic thành các bước có tên rõ ràng:
+When preparing arguments, break logic into clearly named steps:
 
-| Bước | Câu hỏi | Cách tổ chức |
+| Step | Question | How to Organize |
 |---|---|---|
-| Chuẩn hóa | Dữ liệu có khoảng trắng, định dạng hoặc biểu diễn thay thế không? | Phương thức `static normalize...(...)`. |
-| Phân tích | Cần chuyển chuỗi thành số, ngày, đường dẫn hoặc kiểu domain nào? | Phương thức `static parse...(...)`. |
-| Xác thực | Đối số có thỏa điều kiện để constructor tiếp tục không? | Phương thức `static require...(...)` hoặc `validate...(...)`. |
-| Kết hợp | Constructor đích cần những giá trị nào và theo thứ tự nào? | Gán từng kết quả vào biến cục bộ rồi truyền vào `super(...)`/`this(...)`. |
+| Normalization | Does the data have whitespace, formatting, or alternative representations? | `static normalize...(...)` method. |
+| Parsing | Does a string need to be converted into a number, date, path, or domain type? | `static parse...(...)` method. |
+| Validation | Do the arguments satisfy conditions for the constructor to proceed? | `static require...(...)` or `validate...(...)` method. |
+| Combination | What values does the target constructor need and in what order? | Assign each result to a local variable and pass them into `super(...)`/`this(...)`. |
 
-Một helper có thể trả về đối tượng nhỏ chứa nhiều giá trị đã chuẩn bị nếu logic phức tạp. Tuy nhiên, không nên tạo abstraction quá lớn cho một phép chuyển đổi đơn giản. Mục tiêu là để thứ tự xử lý và điều kiện hợp lệ dễ đọc.
+A helper can return a small object holding multiple prepared values if the logic is complex. However, do not create an overly heavy abstraction for a simple conversion. The goal is to make the processing order and validity conditions easy to read.
 
-Ví dụ, nếu cần tính cả tên chuẩn hóa và mã số:
+For example, if both a normalized name and a numeric code need to be computed:
 
 ```java
 private static PreparedInput prepare(String rawName, String rawCode) {
@@ -275,13 +275,13 @@ private static PreparedInput prepare(String rawName, String rawCode) {
 private record PreparedInput(String name, int code) { }
 ```
 
-Trong constructor, có thể nhận kết quả từ helper rồi truyền các thành phần của nó cho `super(...)` hoặc `this(...)`. Đối tượng phụ trợ được tạo từ tham số và dữ liệu độc lập; không được tạo hoặc truy cập thành viên của instance đang xây dựng trong prologue.
+In the constructor, you can receive the result from the helper and pass its components to `super(...)` or `this(...)`. Helper objects are created from parameters and independent data; you cannot create or access members of the instance being constructed in the prologue.
 
-## 6. Điều gì xảy ra nếu phép tính thất bại?
+## 6. What Happens If a Computation Fails?
 
-Prologue có thể kết thúc bất thường, chẳng hạn ném `IllegalArgumentException`, `NullPointerException` hoặc ngoại lệ phân tích. Trong trường hợp đó, constructor invocation chưa được thực hiện và constructor lớp cha không chạy.
+The prologue can complete abruptly, such as by throwing `IllegalArgumentException`, `NullPointerException`, or a parsing exception. In that case, the constructor invocation has not been executed and the superclass constructor does not run.
 
-Đây là đặc tính hữu ích khi cần từ chối dữ liệu sớm:
+This is a useful property when data must be rejected early:
 
 ```java
 class PortAddress extends BaseAddress {
@@ -309,63 +309,63 @@ class PortAddress extends BaseAddress {
 }
 ```
 
-Trong ví dụ, `BaseAddress` chỉ được gọi sau khi host và port đã được chuẩn hóa, phân tích và kiểm tra. Nếu một bước thất bại, constructor lớp cha không nhận dữ liệu chưa hợp lệ.
+In the example, `BaseAddress` is only invoked after both host and port have been normalized, parsed, and validated. If a step fails, the superclass constructor does not receive invalid data.
 
-## 7. Những lỗi thường gặp khi viết prologue
+## 7. Common Mistakes When Writing a Prologue
 
-| Lỗi | Vì sao sai hoặc khó bảo trì | Cách sửa |
+| Mistake | Why It Is Wrong or Hard to Maintain | Fix |
 |---|---|---|
-| Gọi instance method để chuẩn hóa dữ liệu | Phương thức instance cần đối tượng hiện tại, nhưng đối tượng chưa sẵn sàng. | Chuyển logic độc lập sang phương thức `static`. |
-| Đọc field để làm đối số `super(...)` | Field của instance chưa được phép đọc trong early construction context. | Tính từ tham số hoặc biến cục bộ. |
-| Tính cùng một giá trị nhiều lần trong danh sách đối số | Có thể lặp công việc hoặc tạo kết quả không nhất quán nếu hàm có tác dụng phụ. | Tính một lần vào biến cục bộ rồi truyền biến đó. |
-| Sao chép cùng quy tắc xác thực ở nhiều constructor | Các overload dễ lệch quy tắc theo thời gian. | Dùng helper `static` hoặc constructor đích chung qua `this(...)`. |
-| Gọi `this(...)` rồi gọi tiếp `super(...)` | Một constructor không thể có cả hai lời gọi tường minh. | Constructor hiện tại gọi `this(...)`; constructor được ủy quyền sẽ gọi `super(...)`. |
-| Dùng helper `static` nhưng dựa vào mutable static state | Kết quả có thể phụ thuộc trạng thái dùng chung và khó kiểm soát. | Truyền mọi dữ liệu cần thiết qua tham số, giữ helper thuần khi phù hợp. |
-| Cho rằng mọi câu lệnh trong prologue đều được phép | Early construction context vẫn có giới hạn truy cập instance và quy tắc definite assignment. | Chỉ thao tác với tham số, biến cục bộ, dữ liệu độc lập và các phép gán field được cho phép. |
+| Calling an instance method to normalize data | Instance methods require the current object, which is not ready yet. | Move independent logic to a `static` method. |
+| Reading a field to supply a `super(...)` argument | Instance fields cannot be read in an early construction context. | Compute from parameters or local variables. |
+| Computing the same value multiple times in the argument list | May duplicate work or produce inconsistent results if the function has side effects. | Compute once into a local variable and pass that variable. |
+| Duplicating the same validation rules across multiple constructors | Overloads can drift in rules over time. | Use a `static` helper or a shared target constructor via `this(...)`. |
+| Calling `this(...)` and then calling `super(...)` | A constructor cannot contain both explicit invocations. | The current constructor calls `this(...)`; the delegated constructor calls `super(...)`. |
+| Using a `static` helper that relies on mutable static state | Results may depend on shared state and be hard to control. | Pass all necessary data via parameters and keep helpers pure where appropriate. |
+| Assuming every statement is allowed in a prologue | Early construction context still enforces instance access restrictions and definite assignment rules. | Operate only on parameters, local variables, independent data, and permitted field assignments. |
 
-## 8. Biên dịch theo JDK hiện hành
+## 8. Compiling with Current JDKs
 
-Flexible Constructor Bodies là ngôn ngữ Java stable từ JDK 25. Có thể biên dịch ví dụ bằng JDK 25 hoặc JDK 27 mà không bật preview:
+Flexible Constructor Bodies are a stable Java language feature starting in JDK 25. You can compile the examples with JDK 25 or JDK 27 without enabling preview:
 
 ```bash
 javac --release 25 -d out src/PositiveBigInteger.java src/Dimensions.java
 ```
 
-Nếu dự án dùng JDK 27 làm compiler và runtime:
+If the project uses JDK 27 as both compiler and runtime:
 
 ```bash
 javac --release 27 -d out src/PositiveBigInteger.java src/Dimensions.java
 java -cp out demo.Main
 ```
 
-Không dùng `--enable-preview` cho Flexible Constructor Bodies. Trong JDK 27 có một preview language feature khác là **Primitive Types in Patterns, `instanceof`, and `switch` (JEP 532, Fifth Preview)**. Nếu một chương trình riêng có dùng feature đó, phải bật preview ở cả hai bước:
+Do not use `--enable-preview` for Flexible Constructor Bodies. JDK 27 has another preview language feature, **Primitive Types in Patterns, `instanceof`, and `switch` (JEP 532, Fifth Preview)**. If a separate program uses that feature, preview must be enabled in both steps:
 
 ```bash
 javac --enable-preview --release 27 -d out src/PreviewPatternDemo.java
 java --enable-preview -cp out demo.PreviewPatternDemo
 ```
 
-Các ví dụ trong bài không sử dụng JEP 532 nên không cần các cờ preview này. Không lấy mã preview của Java 22, 23 hoặc 24 làm cú pháp hiện hành: các giai đoạn đó chỉ là lịch sử trước khi JEP 513 trở thành final trong Java 25.
+The examples in this article do not use JEP 532 and therefore do not need these preview flags. Do not treat preview code from Java 22, 23, or 24 as current syntax: those stages are purely historical before JEP 513 became final in Java 25.
 
-## 9. Checklist khi chuẩn bị đối số constructor
+## 9. Checklist for Preparing Constructor Arguments
 
-- Xác định constructor sẽ gọi `super(...)` hay `this(...)`.
-- Tách chuẩn hóa, phân tích và xác thực thành các bước dễ đọc.
-- Dùng biến cục bộ để lưu kết quả sẽ truyền cho constructor đích.
-- Tái sử dụng phép tính qua helper `static` thay vì gọi instance method.
-- Bảo đảm helper không truy cập gián tiếp vào instance đang xây dựng.
-- Chỉ gán field của chính lớp đang xây dựng trong prologue khi có lý do rõ ràng; không đọc field đó trước constructor invocation.
-- Đặt lời gọi `super(...)` hoặc `this(...)` sau các bước chuẩn bị.
-- Giữ các thao tác cần `this` trong epilogue, sau constructor invocation.
-- Dùng JDK 25+ và không bật preview cho Flexible Constructor Bodies.
+- Decide whether the constructor will call `super(...)` or `this(...)`.
+- Separate normalization, parsing, and validation into readable steps.
+- Use local variables to store results that will be passed to the target constructor.
+- Reuse computations through `static` helpers instead of calling instance methods.
+- Ensure helpers do not indirectly access the instance being constructed.
+- Assign fields of the class being constructed in the prologue only when there is a clear reason; do not read those fields before the constructor invocation.
+- Place the `super(...)` or `this(...)` call after the preparation steps.
+- Keep operations requiring `this` in the epilogue, after the constructor invocation.
+- Use JDK 25+ and do not enable preview for Flexible Constructor Bodies.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Flexible Constructor Bodies giúp constructor chuẩn bị dữ liệu trước khi gọi constructor lớp cha hoặc constructor khác trong cùng lớp. Biến cục bộ giữ các kết quả trung gian; helper `static` gom các phép chuẩn hóa, phân tích và xác thực có thể dùng chung; cuối cùng, constructor chuyển các giá trị đã chuẩn bị qua `super(...)` hoặc `this(...)`.
+Flexible Constructor Bodies help constructors prepare data before invoking a superclass constructor or another constructor in the same class. Local variables hold intermediate results; `static` helpers consolidate reusable normalization, parsing, and validation steps; finally, the constructor passes the prepared values via `super(...)` or `this(...)`.
 
-Giới hạn cốt lõi vẫn là early construction context: chưa được đọc hoặc sử dụng instance đang xây dựng. Khi giữ prologue độc lập với `this`, đồng thời để một constructor đích chịu trách nhiệm khởi tạo trạng thái cuối cùng, mã constructor dễ đọc và ít lặp logic hơn. Cú pháp này đã stable từ Java 25 và tiếp tục áp dụng trên JDK 27.
+The core restriction remains the early construction context: the instance being constructed cannot yet be read or used. By keeping the prologue independent of `this` and letting a single target constructor take responsibility for final state initialization, constructor code becomes easier to read with less duplicated logic. This syntax has been stable since Java 25 and continues to apply on JDK 27.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 513 – Flexible Constructor Bodies (Java 25)](https://openjdk.org/jeps/513)
 - [JEP 492 – Flexible Constructor Bodies (Third Preview, Java 24)](https://openjdk.org/jeps/492)

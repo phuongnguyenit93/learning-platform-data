@@ -1,10 +1,10 @@
-# SQLFeatureNotSupportedException và giới hạn driver
+# SQLFeatureNotSupportedException and Driver Limitations
 
-## 1. Vấn đề: Java có API nhưng database driver không hỗ trợ
+## 1. The Problem: Java Has the API, Yet the Database Driver Does Not Support It
 
-`java.sql.SQLFeatureNotSupportedException` là một subclass của `SQLException` báo rằng **JDBC driver không hỗ trợ một tính năng tùy chọn, một overload hoặc một mode cụ thể**. Đây không nhất thiết là lỗi Java code thiếu phương thức: code có thể **biên dịch thành công**, nhưng lúc chạy driver/DBMS từ chối một capability.
+`java.sql.SQLFeatureNotSupportedException` is a subclass of `SQLException` signaling that **the JDBC driver does not support an optional feature, an overload, or a specific mode**. This is not necessarily a Java coding error of a missing method: code may **compile successfully**, yet at runtime the driver/DBMS rejects a capability.
 
-Trong nhóm **SQLXML**, những đường gọi sau có từ JDBC 4.0/Java 6 và vẫn có trong Java SE 26:
+Within the **SQLXML** family, the following call paths have existed since JDBC 4.0/Java 6 and remain in Java SE 26:
 
 ~~~java
 SQLXML xml = connection.createSQLXML();
@@ -12,39 +12,39 @@ xml.setString("<doc>Tiếng Việt</doc>");
 preparedStatement.setSQLXML(1, xml);
 ~~~
 
-Đây là **đoạn trích**, không phải file độc lập: `connection` là `Connection` đang mở, `preparedStatement` là `PreparedStatement` với tham số SQL XML phù hợp và phải thực thi/đóng tài nguyên ở phạm vi đầy đủ. `createSQLXML()` có thể ném `SQLFeatureNotSupportedException` khi driver không có SQL XML data type; `setSQLXML(...)` có thể ném ngay cả khi tạo SQLXML đã thành công.
+This is an **excerpt**, not a standalone file: `connection` is an open `Connection`, `preparedStatement` is a `PreparedStatement` with a matching SQL XML parameter, and resources must be executed/closed in full scope. `createSQLXML()` may throw `SQLFeatureNotSupportedException` when the driver lacks an SQL XML data type; `setSQLXML(...)` may throw even if creating SQLXML succeeded.
 
-**Nguyên tắc:** tồn tại method trong JDK **không đảm bảo** driver, database và SQL column thực sự thực thi được method ấy.
+**Principle:** a method existing in the JDK **does not guarantee** the driver, database, and SQL column actually execute that method.
 
-### Kết quả học tập
+### Learning Outcomes
 
-1. Hiểu vị trí của `SQLFeatureNotSupportedException` trong hệ phân cấp `SQLException` và SQLState class `0A`.
-2. Phân biệt lỗi **optional feature**, **optional overload** và **unsupported mode**, không nhầm với syntax/network/constraint error.
-3. Nhận biết giới hạn ở `Connection.createSQLXML`, `PreparedStatement.setSQLXML`, `ResultSet.getSQLXML`, `SQLXML.getSource`, conversion và cleanup.
-4. Xây cơ chế phát hiện capability đúng: metadata chỉ là dấu hiệu, integration test thật mới xác minh từng operation.
-5. **Fail rõ ràng** hoặc chọn storage path khác được chủ động thiết kế; không biến XML typed column thành text fallback tùy tiện.
-6. Chạy demo Java 17+ độc lập và biên dịch repository sử dụng `DataSource`/`SQLXML`.
-7. Hiểu `SQLXML.free()` trên Java 17, `AutoCloseable` mới ở Java 26/JDBC 4.5, và kiểm tra an toàn XML đầu vào.
+1. Understand `SQLFeatureNotSupportedException`'s place in the `SQLException` hierarchy and SQLState class `0A`.
+2. Distinguish **optional feature**, **optional overload**, and **unsupported mode** errors without confusing them with syntax/network/constraint errors.
+3. Recognize limitations in `Connection.createSQLXML`, `PreparedStatement.setSQLXML`, `ResultSet.getSQLXML`, `SQLXML.getSource`, conversion, and cleanup.
+4. Build proper capability detection: metadata is only an indicator; real integration tests verify each operation.
+5. **Fail explicitly** or choose another deliberately designed storage path; never turn an XML-typed column into an arbitrary text fallback.
+6. Run a standalone Java 17+ demo and compile a repository using `DataSource`/`SQLXML`.
+7. Understand `SQLXML.free()` on Java 17, the new `AutoCloseable` in Java 26/JDBC 4.5, and validating input XML security.
 
-## 2. Quan hệ với JDBC 4.0 và API còn áp dụng
+## 2. Relationship to JDBC 4.0 and Current APIs
 
-`SQLFeatureNotSupportedException` được giới thiệu từ **Java SE 6/JDBC 4.0**. Java hiện đại vẫn dùng exception này. `SQLXML` cũng xuất hiện trong JDBC 4.0 để biểu diễn SQL XML data type.
+`SQLFeatureNotSupportedException` was introduced in **Java SE 6/JDBC 4.0**. Modern Java still uses this exception. `SQLXML` also appeared in JDBC 4.0 to represent the SQL XML data type.
 
-| Thành phần | Vai trò | Điểm cần phân biệt |
+| Component | Role | Key distinction |
 | --- | --- | --- |
-| `SQLException` | Lỗi JDBC chung | Không đồng nghĩa thiếu capability |
-| `SQLNonTransientException` | Nhóm lỗi không tạm thời | Retry ngay thường không giúp |
-| `SQLFeatureNotSupportedException` | Unsupported optional JDBC capability | Class con của `SQLNonTransientException` |
-| `SQLXML` | Giá trị SQL XML theo JDBC | Type support vẫn phụ thuộc driver/DB |
-| `Connection.createSQLXML` | Tạo SQLXML object | Có thể không hỗ trợ SQL XML type |
-| `PreparedStatement.setSQLXML` | Bind SQLXML vào parameter | Có thể từ chối overload/column type |
-| `ResultSet.getSQLXML` | Đọc SQL XML cột kết quả | Có thể không hỗ trợ read mapping |
-| `SQLXML.free()` | Giải phóng tài nguyên SQLXML | Dùng rõ ràng trên Java17 |
-| `SQLXML.close()` / `AutoCloseable` | Tự đóng qua try-with-resources | **JDBC 4.5/Java 26**, không dùng ở `--release 17` |
+| `SQLException` | General JDBC error | Not synonymous with missing capability |
+| `SQLNonTransientException` | Non-transient error group | Immediate retry usually does not help |
+| `SQLFeatureNotSupportedException` | Unsupported optional JDBC capability | Subclass of `SQLNonTransientException` |
+| `SQLXML` | SQL XML value in JDBC | Type support still depends on driver/DB |
+| `Connection.createSQLXML` | Creates an SQLXML object | May not support SQL XML type |
+| `PreparedStatement.setSQLXML` | Binds SQLXML to parameter | May reject overload/column type |
+| `ResultSet.getSQLXML` | Reads SQL XML result column | May not support read mapping |
+| `SQLXML.free()` | Releases SQLXML resources | Explicitly used on Java 17 |
+| `SQLXML.close()` / `AutoCloseable` | Auto-close via try-with-resources | **JDBC 4.5/Java 26**; do not use under `--release 17` |
 
-**Không khôi phục các kỹ thuật đã lỗi thời:** không dựa vào driver cổ, không coi `Class.forName` bắt buộc trong mọi app JDBC hiện đại, không cố nuốt lỗi unsupported để ứng dụng tiếp tục như thể dữ liệu đã lưu. Ví dụ dùng Java 17+, các API có trong Java SE 26 hiện hành.
+**Do not revive obsolete techniques:** do not rely on ancient drivers, do not treat `Class.forName` as mandatory in every modern JDBC app, and never swallow unsupported errors so the app proceeds as if data were saved. Examples use Java 17+ and APIs present in current Java SE 26.
 
-## 3. Hệ phân cấp exception và SQLState class 0A
+## 3. Exception Hierarchy and SQLState Class 0A
 
 ~~~text
 java.lang.Exception
@@ -59,17 +59,17 @@ java.sql.SQLNonTransientException
 java.sql.SQLFeatureNotSupportedException
 ~~~
 
-Oracle Javadoc mô tả ba nhóm unsupported:
+Oracle Javadoc describes three unsupported categories:
 
-- **Optional feature không được triển khai**: chẳng hạn SQL XML type không có.
-- **Optional overloaded method không được triển khai**: driver chỉ hỗ trợ một số overload chứ không hỗ trợ một chữ ký cụ thể.
-- **Optional mode không được triển khai**: ví dụ result-set type/concurrency mode mà driver không có.
+- **Optional feature not implemented**: e.g., SQL XML type is absent.
+- **Optional overloaded method not implemented**: the driver supports some overloads but not a specific signature.
+- **Optional mode not implemented**: e.g., a result-set type/concurrency mode the driver lacks.
 
-### 3.1. SQLState lớp 0A
+### 3.1. SQLState class 0A
 
-Theo SQLState, class `0A` mô tả **feature not supported**; `0A000` là mã phổ biến. Đừng khẳng định **mọi** instance `SQLFeatureNotSupportedException` đều có `getSQLState() == "0A000"`: constructor và driver có thể cung cấp state khác hoặc null.
+Per SQLState, class `0A` describes **feature not supported**; `0A000` is a common code. Do not claim **every** `SQLFeatureNotSupportedException` instance has `getSQLState() == "0A000"`: constructors and drivers may supply another state or null.
 
-Ví dụ tạo error với state rõ:
+Example creating an error with an explicit state:
 
 ~~~java
 SQLFeatureNotSupportedException unsupported =
@@ -78,102 +78,102 @@ SQLFeatureNotSupportedException unsupported =
 System.out.println(unsupported.getSQLState()); // 0A000
 ~~~
 
-Đây là **đoạn trích**, cần import `java.sql.SQLFeatureNotSupportedException`. Trong chương trình test ở phần 6, fixture cố tình dùng `"0A000"`, do đó stdout có thể được assert chính xác. Trên driver thật, chỉ báo lại state do chính driver trả.
+This is an **excerpt**, requiring `import java.sql.SQLFeatureNotSupportedException`. In the test program in section 6, the fixture intentionally uses `"0A000"`, so stdout can be asserted exactly. On a real driver, only report the state returned by the driver itself.
 
-### 3.2. Vì sao non-transient rất quan trọng?
+### 3.2. Why is non-transient so important?
 
-Một feature không được driver triển khai **thường không trở nên hỗ trợ chỉ vì retry ngay**. Retry vòng lặp có thể làm treo request và tăng tải nhưng không giải quyết gốc.
+A feature not implemented by the driver **normally will not become supported simply via immediate retry**. A retry loop can hang requests and increase load without fixing the root cause.
 
 ~~~java
-// Sai: thử không giới hạn một feature đang thiếu.
+// Wrong: retrying a missing feature indefinitely.
 while (true) {
     try {
         connection.createSQLXML();
         break;
     } catch (SQLFeatureNotSupportedException ignored) {
-        // Không có chính sách thay driver/schema/configuration.
+        // No policy to change driver/schema/configuration.
     }
 }
 ~~~
 
-Đây là **phản ví dụ**, không phải chương trình đầy đủ. Với một exception mang tính không tạm thời, giải pháp thường là **thay đổi implementation/configuration hoặc chọn đường hoạt động khác theo yêu cầu nghiệp vụ**.
+This is a **counter-example**, not a complete program. For a non-transient exception, the solution is typically **changing implementation/configuration or taking an alternate path per business requirements**.
 
-### 3.3. Đừng coi mọi SQLException là unsupported
+### 3.3. Do not treat every SQLException as unsupported
 
-| Loại exception | Tình huống | Cách tiếp cận |
+| Exception type | Scenario | Approach |
 | --- | --- | --- |
-| `SQLFeatureNotSupportedException` | Feature/overload/mode không có | Không retry mù; feature gate/fail rõ |
-| `SQLSyntaxErrorException` | Sai syntax hoặc SQL object | Sửa SQL/schema |
-| `SQLIntegrityConstraintViolationException` | Lỗi PK/FK/unique constraint | Kiểm tra dữ liệu nghiệp vụ |
-| `SQLTimeoutException` | Statement/operation timeout | Xem timeout, trạng thái transaction, idempotency |
-| `SQLTransientConnectionException` | Vấn đề kết nối có thể phục hồi | Retry có giới hạn nếu operation an toàn |
-| `SQLRecoverableException` | Lỗi cần bước phục hồi, có thể phải thay connection | Kiểm tra driver/docs và transaction |
-| `SQLException` chung | Các lỗi khác, vendor-specific details | Phân loại SQLState, vendor code, cause |
+| `SQLFeatureNotSupportedException` | Feature/overload/mode absent | No blind retry; feature gate/fail explicitly |
+| `SQLSyntaxErrorException` | Syntax error or missing SQL object | Fix SQL/schema |
+| `SQLIntegrityConstraintViolationException` | PK/FK/unique constraint error | Check business data |
+| `SQLTimeoutException` | Statement/operation timeout | Check timeout, transaction state, idempotency |
+| `SQLTransientConnectionException` | Recoverable connection issue | Bounded retry if operation is safe |
+| `SQLRecoverableException` | Error needing recovery step, possibly new connection | Consult driver/docs and transaction |
+| General `SQLException` | Other errors, vendor-specific details | Classify by SQLState, vendor code, cause |
 
-Đoạn phản ví dụ:
+Counter-example snippet:
 
 ~~~java
 try {
     ps.setSQLXML(1, xml);
 } catch (SQLException e) {
-    ps.setString(1, xml.getString()); // Không có căn cứ schema.
+    ps.setString(1, xml.getString()); // No schema basis.
 }
 ~~~
 
-Đây không phải cách fallback portable. Nó **che mất lỗi xác thực/mạng/SQL**, tự thay đổi kiểu dữ liệu và giả định SQLXML object vẫn đọc được. Với SQLXML read/write state, việc gọi `getString` sau `setString` không phải một quyền được đảm bảo ở mọi implementation.
+This is not a portable fallback. It **masks validation/network/SQL errors**, unilaterally changes the data type, and assumes the SQLXML object is still readable. Under SQLXML's read/write state, calling `getString` after `setString` is not a guaranteed right in every implementation.
 
-## 4. SQLXML có nhiều điểm có thể không được driver hỗ trợ
+## 4. SQLXML Has Multiple Points That May Be Unsupported by Drivers
 
 ~~~text
 Connection
     |
-    | createSQLXML()           [có thể unsupported]
+    | createSQLXML()                [may be unsupported]
     v
 SQLXML object
     |
-    | setString / setResult    [có thể lỗi format, conversion]
+    | setString / setResult         [may fail format, conversion]
     v
-PreparedStatement.setSQLXML()   [có thể unsupported overload]
+PreparedStatement.setSQLXML()       [may be unsupported overload]
     |
-    | executeUpdate()          [có thể lỗi DB/column/schema/size]
+    | executeUpdate()               [may fail DB/column/schema/size]
     v
 SQL XML column
     |
-    | SELECT / ResultSet.getSQLXML()  [có thể unsupported read]
+    | SELECT / ResultSet.getSQLXML() [may be unsupported read]
     v
 SQLXML.getString/getSource/getCharacterStream
     |
-    | free() trước khi rời transaction/scope
+    | free() before leaving transaction/scope
     v
-Đóng ResultSet, Statement, Connection
+Close ResultSet, Statement, Connection
 ~~~
 
-Một driver có thể tạo SQLXML thành công nhưng không bind được trong một cột hoặc operation. Một driver khác có thể bind được nhưng không hỗ trợ một dạng XML Source/Result thuận tiện; hoặc DB có XML type vendor-specific không ánh xạ qua `Types.SQLXML`.
+One driver may create SQLXML successfully yet fail to bind it to a column or operation. Another driver may bind it yet not support a convenient XML Source/Result type; or the DB may have a vendor-specific XML type not mapped via `Types.SQLXML`.
 
-**SQLXML là hợp đồng API về SQL XML value**, không đồng nghĩa với một `VARCHAR` chứa đoạn text có dấu ngoặc XML. Chuyển cột XML typed sang text có thể làm thay đổi validation, indexing, XPath/XQuery support, storage layout, transaction semantics và security policy.
+**SQLXML is an API contract for SQL XML values**, not synonymous with a `VARCHAR` holding text containing XML angle brackets. Switching an XML-typed column to text can alter validation, indexing, XPath/XQuery support, storage layout, transaction semantics, and security policies.
 
-### 4.1. Các operations cụ thể
+### 4.1. Specific operations
 
-| API | Cần kiểm tra |
+| API | What to verify |
 | --- | --- |
-| `Connection.createSQLXML()` | Driver có tạo object XML không? |
-| `SQLXML.setString(String)` | Có chấp nhận value representation? Lỗi có thể tới lúc bind/execute |
+| `Connection.createSQLXML()` | Does the driver create an XML object? |
+| `SQLXML.setString(String)` | Does it accept the value representation? Errors may wait until bind/execute |
 | `SQLXML.setCharacterStream()/setBinaryStream()` | Source/encoding/Writer lifecycle |
-| `SQLXML.setResult(Class<T>)` | JAXP result format và driver conversion |
+| `SQLXML.setResult(Class<T>)` | JAXP result format and driver conversion |
 | `PreparedStatement.setSQLXML(int, SQLXML)` | Method + SQL column type support |
-| `ResultSet.getSQLXML(int/String)` | Reading XML type, row/NULL và cursor lifetime |
-| `SQLXML.getSource(Class<T>)` | XML parser Source support, bảo mật và memory |
-| `SQLXML.free()` | Giải phóng tài nguyên sau khi driver dùng xong |
+| `ResultSet.getSQLXML(int/String)` | Reading XML type, row/NULL, and cursor lifetime |
+| `SQLXML.getSource(Class<T>)` | XML parser Source support, security, and memory |
+| `SQLXML.free()` | Releasing resources after the driver finishes using it |
 
-**Lưu ý:** một số lỗi được phát hiện muộn ở `executeUpdate` thay vì `setSQLXML`. Vì vậy chỉ catch quanh setter chưa đủ để đảm bảo toàn bộ thao tác lưu đã thành công.
+**Note:** some errors are detected late at `executeUpdate` rather than at `setSQLXML`. Thus catching only around the setter is insufficient to guarantee the entire save operation succeeded.
 
-### 4.2. Khi nào cần SQLXML native?
+### 4.2. When is native SQLXML needed?
 
-Chỉ khi sản phẩm/DB thực sự cần SQL XML type (ví dụ query XML trong DB, indexed XML paths hoặc validation ở database), việc thiếu SQLXML API có thể là blocker. Nếu ứng dụng chỉ muốn lưu raw XML text, một **text/CLOB column được thiết kế chủ động** có thể phù hợp hơn; nhưng phải định nghĩa chính sách validation/encoding/size và **không coi hai loại lưu trữ là tương đương**.
+Only when the product/DB genuinely requires the SQL XML type (such as querying XML inside the DB, indexed XML paths, or database-side validation) is missing the SQLXML API a blocker. If the app merely needs to store raw XML text, a **deliberately designed text/CLOB column** may fit better; however, define validation/encoding/size policies and **do not treat the two storage types as equivalent**.
 
-## 5. DatabaseMetaData không phải cờ hỗ trợ SQLXML tuyệt đối
+## 5. DatabaseMetaData Is Not an Absolute SQLXML Support Flag
 
-`DatabaseMetaData.getTypeInfo()` trả metadata về các SQL data types mà database/driver công bố. Bạn có thể quan sát `DATA_TYPE` bằng `Types.SQLXML`:
+`DatabaseMetaData.getTypeInfo()` returns metadata about SQL data types advertised by the database/driver. You can inspect `DATA_TYPE` against `Types.SQLXML`:
 
 ~~~java
 try (ResultSet types = connection.getMetaData().getTypeInfo()) {
@@ -188,35 +188,35 @@ try (ResultSet types = connection.getMetaData().getTypeInfo()) {
 }
 ~~~
 
-Đây là đoạn trích, cần `import java.sql.*;` và `connection` hợp lệ. **Không có stdout cố định**: kết quả phụ thuộc DB/driver. Nếu `reported==true` thì vẫn **chưa chứng minh** `createSQLXML`, `setSQLXML`, `getSQLXML` hoặc `getSource` chạy trên mọi SQL statement/cột. Nếu false, DB vẫn có thể cung cấp XML qua **vendor-specific type** hoặc text schema nhưng không được công bố như `Types.SQLXML`.
+This is a snippet requiring `import java.sql.*;` and a valid `connection`. **There is no fixed stdout**: the result depends on the DB/driver. If `reported==true`, it still **does not prove** `createSQLXML`, `setSQLXML`, `getSQLXML`, or `getSource` work on every SQL statement/column. If false, the DB might still provide XML via a **vendor-specific type** or text schema without advertising `Types.SQLXML`.
 
-**Không có `DatabaseMetaData.supportsSQLXML()` để thay thế toàn bộ các bước test.**
+**There is no `DatabaseMetaData.supportsSQLXML()` to replace full testing steps.**
 
-### 5.1. Thang mức độ tin cậy
+### 5.1. Confidence ladder
 
-| Kiểm tra | Có ý nghĩa gì? | Giới hạn |
+| Check | What does it mean? | Limitations |
 | --- | --- | --- |
-| Compile source Java 17+ | Các API nằm trong JDK | Không có database |
-| Driver version + DB product | Xác định tổ hợp môi trường | Không đủ quyết định từng method |
-| `getTypeInfo()` có `Types.SQLXML` | Driver công bố SQL XML type | Chưa xác nhận operations |
-| Tạo object SQLXML | Test creation | Chưa xác nhận binding/read |
-| Bind và `executeUpdate` trên XML column | Test đường ghi | Chưa xác nhận đường đọc |
-| SELECT + `getSQLXML` + round-trip | Test được workload cụ thể | Chưa chứng minh mọi encoding/size/schema |
-| Large/XML security/integration tests | Đánh giá vận hành và rủi ro | Phụ thuộc dữ liệu, version, load |
+| Compile Java 17+ source | APIs exist in the JDK | No database involved |
+| Driver version + DB product | Identifies the environment combination | Insufficient to determine per-method support |
+| `getTypeInfo()` includes `Types.SQLXML` | Driver advertises SQL XML type | Operations not yet verified |
+| Create SQLXML object | Tests creation | Binding/reading not yet verified |
+| Bind and `executeUpdate` on XML column | Tests write path | Read path not yet verified |
+| SELECT + `getSQLXML` + round-trip | Tests specific workload | Does not prove all encodings/sizes/schemas |
+| Large/XML security/integration tests | Evaluates operations and risks | Depends on data, version, load |
 
-Nếu chức năng bắt buộc SQL XML, **đánh giá ở startup/CI với database sandbox** và feature gate rõ ràng. Không ghi test payload vào bảng production có triggers/audit chỉ để thăm dò.
+If SQL XML is required by a feature, **evaluate at startup/CI against a sandbox database** with clear feature gating. Never write test payloads into production tables with triggers/auditing just to probe.
 
-## 6. Ví dụ Java 17+ runnable: hỗ trợ, thiếu create và thiếu bind
+## 6. Runnable Java 17+ Example: Supported, Create-Unsupported, and Bind-Unsupported
 
-Chương trình độc lập sử dụng **Java dynamic proxies** cho `Connection`, `PreparedStatement` và `SQLXML` để test các nhánh mà **không cần database server**. Có ba modes:
+This standalone program uses **Java dynamic proxies** for `Connection`, `PreparedStatement`, and `SQLXML` to test branches **without needing a database server**. There are three modes:
 
-- `SUPPORTED`: mock hỗ trợ tạo/bind XML và lưu payload vào biến kiểm tra.
-- `CREATE_UNSUPPORTED`: mock ném `SQLFeatureNotSupportedException` từ `Connection.createSQLXML()`.
-- `BIND_UNSUPPORTED`: mock tạo XML được nhưng ném exception từ `PreparedStatement.setSQLXML(...)`.
+- `SUPPORTED`: mock supports creating/binding XML and saves the payload into a check variable.
+- `CREATE_UNSUPPORTED`: mock throws `SQLFeatureNotSupportedException` from `Connection.createSQLXML()`.
+- `BIND_UNSUPPORTED`: mock creates XML fine but throws the exception from `PreparedStatement.setSQLXML(...)`.
 
-Với `CREATE_UNSUPPORTED`, code xác nhận **không có silent fallback**; sau đó gọi riêng đường text column **được khai báo chủ động**. Với `BIND_UNSUPPORTED`, code xác nhận `SQLXML.free()` và JDBC close xảy ra dù lỗi.
+For `CREATE_UNSUPPORTED`, the code verifies **no silent fallback occurs**; afterward, it separately invokes a **deliberately declared** text-column path. For `BIND_UNSUPPORTED`, the code verifies `SQLXML.free()` and JDBC closes happen despite the error.
 
-**Không hiểu sai:** mock không chứa SQL parser, giao thức JDBC mạng hay XML type thật, và không phải bản mẫu để tự viết vendor JDBC driver. Kết quả chỉ kiểm thử **logic handling của ứng dụng**.
+**Do not misunderstand:** the mock contains no SQL parser, JDBC network protocol, or real XML type, and is not a template for writing a vendor JDBC driver. The result tests only **application error-handling logic**.
 
 ### 6.1. File UnsupportedSqlXmlDemo.java
 
@@ -434,16 +434,16 @@ public final class UnsupportedSqlXmlDemo {
 }
 ~~~
 
-### 6.2. Biên dịch và chạy
+### 6.2. Compiling and Running
 
-Ở thư mục chứa `UnsupportedSqlXmlDemo.java`:
+In the directory containing `UnsupportedSqlXmlDemo.java`:
 
 ~~~bash
 javac -encoding UTF-8 --release 17 UnsupportedSqlXmlDemo.java
 java UnsupportedSqlXmlDemo
 ~~~
 
-Stdout **chính xác** đã kiểm chứng trên OpenJDK 24 với `--release 17`:
+**Exact** stdout verified on OpenJDK 24 with `--release 17`:
 
 ~~~text
 typed-xml-insert=1
@@ -458,26 +458,26 @@ failed-bind-freed=true
 tests=PASS
 ~~~
 
-### 6.3. Giải thích kết quả
+### 6.3. Explaining the Results
 
-- `typed-xml-insert=1` và `typed-xml-value=...`: proxy giả lập successful typed XML binding; không có INSERT vào database.
-- `typed-xml-freed=true`: gọi `SQLXML.free()` sau đường thành công.
-- `create-unsupported-state=0A000`: proxy ném exception **có SQLState do mock định nghĩa** ở bước tạo.
-- `silent-fallback=false`: chương trình **không** tự chuyển typed XML operation sang text khi exception xuất hiện.
-- `explicit-text-insert=1`: **sau khi được quyết định rõ**, chương trình gọi đường lưu text khác, giả định schema text được thiết kế từ trước.
-- `bind-unsupported-state=0A000`: tạo SQLXML thành công nhưng bind bị từ chối; hai bước phải được kiểm tra riêng.
-- `failed-bind-freed=true`: `SQLXML.free()` được gọi trong `finally` dù statement bind thất bại.
-- `tests=PASS`: fixture assertions và cleanup checks hoàn tất. Đây là **mock contract test**, không phải vendor compatibility report.
+- `typed-xml-insert=1` and `typed-xml-value=...`: proxy simulates successful typed XML binding; there is no database INSERT.
+- `typed-xml-freed=true`: `SQLXML.free()` is called after the success path.
+- `create-unsupported-state=0A000`: proxy throws an exception **with a mock-defined SQLState** at the creation step.
+- `silent-fallback=false`: the program **does not** automatically switch a typed XML operation to text when an exception occurs.
+- `explicit-text-insert=1`: **after an explicit decision**, the program invokes a separate text storage path, assuming a pre-designed text schema.
+- `bind-unsupported-state=0A000`: creating SQLXML succeeds yet binding is rejected; both steps must be tested individually.
+- `failed-bind-freed=true`: `SQLXML.free()` is called inside `finally` even when statement binding fails.
+- `tests=PASS`: fixture assertions and cleanup checks completed. This is a **mock contract test**, not a vendor compatibility report.
 
-### 6.4. Không suy ra điều gì từ mock?
+### 6.4. What should NOT be inferred from the mock?
 
-Mock không xác minh XML type thật, XML validation tại DB, commit/rollback, SQL syntax của bất kỳ vendor, size limits, charset conversion, network timeout, parser XXE hay hiệu năng. Nó **chỉ xác minh code Java xử lý đúng exception và lifetime**. Muốn khẳng định production hỗ trợ SQLXML, phải chạy **integration test với DB thật**.
+The mock does not verify real XML types, DB-side XML validation, commit/rollback, any vendor's SQL syntax, size limits, charset conversions, network timeouts, parser XXE, or performance. It **only verifies that Java code handles exceptions and lifetimes properly**. To confirm production SQLXML support, run **integration tests against a real DB**.
 
-## 7. SQLXML lifecycle trên Java 17 và Java 26
+## 7. SQLXML Lifecycle on Java 17 and Java 26
 
-### 7.1. Tạo, set, bind, execute, free
+### 7.1. Create, set, bind, execute, free
 
-Mẫu tương thích Java17:
+Java 17-compatible pattern:
 
 ~~~java
 SQLXML xml = connection.createSQLXML();
@@ -493,29 +493,29 @@ try {
 }
 ~~~
 
-**Đoạn trích**: database phải hỗ trợ SQL XML column và caller quản lý Connection/transaction. `free()` ở `finally` là quan trọng để release cả khi setter/execution ném SQLException. Không gọi `free` trước lúc driver tiêu thụ XML xong; driver có thể trì hoãn đọc/conversion tới execute.
+**Snippet**: the database must support an SQL XML column and the caller manages Connection/transaction. `free()` in `finally` is important to release resources even when the setter/execution throws SQLException. Do not call `free` before the driver finishes consuming the XML; the driver may defer reading/conversion until execute.
 
-### 7.2. SQLXML chưa AutoCloseable ở Java 17
+### 7.2. SQLXML is not yet AutoCloseable in Java 17
 
-- **Java 17:** `SQLXML` **không extends `AutoCloseable`**; dùng `xml.free()`, không viết `try (SQLXML xml = ...)` với `--release 17`.
-- **Java 26/JDBC 4.5:** `SQLXML` và các SQL data objects như `Blob/Clob/NClob/Array` đã extends `AutoCloseable` với `close()`, cho phép dùng try-with-resources khi build/run theo JDK tương ứng.
-- `Connection`/`PreparedStatement`/`ResultSet` đã AutoCloseable từ **Java 7/JDBC 4.1**, nên ví dụ Java17 sử dụng try-with-resources cho chúng bình thường.
+- **Java 17:** `SQLXML` **does not extend `AutoCloseable`**; use `xml.free()`, do not write `try (SQLXML xml = ...)` with `--release 17`.
+- **Java 26/JDBC 4.5:** `SQLXML` and SQL data objects like `Blob/Clob/NClob/Array` now extend `AutoCloseable` with `close()`, allowing try-with-resources when building/running on the matching JDK.
+- `Connection`/`PreparedStatement`/`ResultSet` have been AutoCloseable since **Java 7/JDBC 4.1**, so the Java 17 example uses try-with-resources for them normally.
 
-Đừng dạy SQLXML AutoCloseable như tính năng Java 6; đây là thay đổi mới hơn. Nếu cần code **cùng chạy dưới Java17**, hãy dùng `free()`.
+Do not teach SQLXML AutoCloseable as a Java 6 feature; it is a newer change. If code needs to **run under Java 17**, use `free()`.
 
-### 7.3. SQLXML có read/write state và transaction lifetime
+### 7.3. SQLXML has read/write state and transaction lifetime
 
-SQLXML object có thể là **logical pointer** tới dữ liệu DB, thường hợp lệ trong transaction mà nó được tạo. Các đường `getString/getSource/getCharacterStream` và `setString/setResult/setCharacterStream` có quy tắc state; không tự do đọc/ghi lặp nhiều lần và dùng sau `free`. Một số driver có thể đánh dấu object không còn readable/writable sau một operation.
+An SQLXML object may be a **logical pointer** to DB data, typically valid within the transaction in which it was created. The `getString/getSource/getCharacterStream` and `setString/setResult/setCharacterStream` paths have state rules; do not freely read/write multiple times or use after `free`. Some drivers may mark the object no longer readable/writable after one operation.
 
-Nếu dùng `setCharacterStream()`, **đóng Writer** trước khi `setSQLXML` để bảo đảm XML hoàn chỉnh. Nếu dùng `getSource`, parser/XSLT phải được cấu hình an toàn; không tự tin rằng XML được bảo vệ XXE chỉ vì nó đi qua JDBC.
+If using `setCharacterStream()`, **close the Writer** before `setSQLXML` to ensure complete XML. If using `getSource`, the parser/XSLT must be configured safely; never assume XML is safe from XXE just because it passed through JDBC.
 
-### 7.4. Cleanup error và lỗi gốc
+### 7.4. Cleanup errors and the primary error
 
-`xml.free()` cũng khai báo `throws SQLException`. Nếu `setSQLXML` thất bại và `free` tiếp tục thất bại, một khối `finally` đơn giản có thể làm mất dấu lỗi ban đầu; trong framework nghiêm ngặt cần bảo tồn primary exception/suppressed cleanup error hoặc log cả hai theo policy. **Không bỏ qua cleanup errors** khi chúng báo khả năng rò rỉ tài nguyên DB.
+`xml.free()` also declares `throws SQLException`. If `setSQLXML` fails and `free` also fails, a bare `finally` block can lose track of the initial error; in strict frameworks, preserve the primary exception/suppressed cleanup error or log both per policy. **Do not ignore cleanup errors** when they signal potential DB resource leaks.
 
-## 8. Repository thật: DataSource, SQLXML và metadata
+## 8. Real Repository: DataSource, SQLXML, and Metadata
 
-Khi có `javax.sql.DataSource` đã cấu hình với driver/database, repository có thể ghi XML bằng `createSQLXML`/`setSQLXML`, đọc XML bằng `getSQLXML` và dùng `getTypeInfo()` như một tín hiệu hỗ trợ kiểu.
+Given a `javax.sql.DataSource` configured with a driver/database, a repository can write XML using `createSQLXML`/`setSQLXML`, read XML using `getSQLXML`, and check `getTypeInfo()` as a type-support signal.
 
 ### 8.1. File RealSqlXmlRepository.java
 
@@ -585,252 +585,252 @@ Compile:
 javac -encoding UTF-8 --release 17 RealSqlXmlRepository.java
 ~~~
 
-**Đã biên dịch thành công bằng OpenJDK 24 với `--release 17`.** Tệp không có `main()`; code **chưa được chạy với vendor DB**, vì cần driver, `DataSource`, DB credentials/permissions và bảng `xml_docs(id, body)` với kiểu cột XML tương thích. DDL/XML type khác nhau giữa DBMS nên không tự đưa ra SQL CREATE TABLE portable giả.
+**Compiled successfully on OpenJDK 24 with `--release 17`.** The file has no `main()`; the code **has not been executed against a vendor DB**, because it requires a driver, `DataSource`, DB credentials/permissions, and table `xml_docs(id, body)` with a compatible XML column type. DDL/XML types differ across DBMSs, so no fake portable SQL CREATE TABLE is supplied.
 
-### 8.2. Optional.empty trong findXml
+### 8.2. Optional.empty in findXml
 
-Code trả `Optional.empty()` khi **không có row** hoặc khi row có XML SQL NULL. Đây là **lựa chọn của repository mẫu**, không phải yêu cầu của JDBC. Nếu domain phải phân biệt “row không tồn tại” và “row có body NULL”, xây DTO/result type riêng.
+The code returns `Optional.empty()` when **no row exists** or when the row has SQL NULL XML. This is a **choice of the sample repository**, not a JDBC requirement. If the domain must distinguish "missing row" from "row with NULL body", build a dedicated DTO/result type.
 
-### 8.3. XML lớn không nên gọi getString vô điều kiện
+### 8.3. Large XML should not call getString unconditionally
 
-`SQLXML.getString()` có thể tạo String lớn; nếu XML tài liệu cỡ hàng trăm MB, nên xem `getCharacterStream/getBinaryStream/getSource`, parser streaming và giới hạn tài nguyên theo driver. Đừng trả SQLXML object/Reader phụ thuộc ResultSet sau khi đã đóng connection hoặc kết thúc transaction.
+`SQLXML.getString()` can allocate a large String; if XML documents are hundreds of MB, look at `getCharacterStream/getBinaryStream/getSource`, streaming parsers, and driver resource limits. Do not return SQLXML objects/Readers dependent on ResultSet after closing the connection or ending the transaction.
 
-### 8.4. Transactions và connection pool
+### 8.4. Transactions and connection pools
 
-Hai lời gọi `insertXml`/`findXml` trong code mỗi lần mở một Connection riêng, không đảm bảo thuộc **cùng một transaction**. Nếu workflow cần atomicity, quản lý ở tầng transaction manager hoặc truyền Connection đang trong transaction. Với DataSource có pool, `close` thường trả logical Connection vào pool; SQLXML không được giữ qua phạm vi ấy.
+The two calls `insertXml`/`findXml` in the code each open a separate Connection and are not guaranteed to belong to the **same transaction**. If a workflow requires atomicity, manage it at the transaction-manager tier or pass an active transactional Connection. With a pooled DataSource, `close` typically returns the logical Connection to the pool; SQLXML must not be held past that scope.
 
-## 9. Chính sách fallback an toàn
+## 9. Safe Fallback Policy
 
-### 9.1. Không có silent fallback cho SQL XML typed semantics
+### 9.1. No silent fallback for SQL XML typed semantics
 
-Khi sản phẩm bắt buộc có SQL XML type (validation trong DB, XML SQL operators, indexed XML paths), driver thiếu `createSQLXML` là **blocker**. Không chuyển ngay sang `setString` trên cột XML rồi coi như bảo đảm tính tương đương.
+When a product requires the SQL XML type (DB-side validation, XML SQL operators, indexed XML paths), a driver lacking `createSQLXML` is a **blocker**. Do not switch immediately to `setString` on an XML column assuming equivalence is preserved.
 
-### 9.2. Khi text storage là một thiết kế hợp lệ
+### 9.2. When text storage is a valid design
 
-Nếu sản phẩm **chỉ lưu một XML document như text**, bạn có thể chủ động thiết kế `VARCHAR/CLOB/TEXT` column (theo DBMS), dùng `PreparedStatement.setString/setCharacterStream` và tự chịu trách nhiệm XML validation/security. Nhưng đây là **một storage contract khác**:
+If the product **only stores an XML document as text**, you can intentionally design a `VARCHAR/CLOB/TEXT` column (per DBMS), use `PreparedStatement.setString/setCharacterStream`, and assume responsibility for XML validation/security yourself. However, that is a **different storage contract**:
 
-- DB có thể không tự kiểm tra XML well-formedness hoặc XSD.
-- XML-specific operators/indexes không được bảo đảm.
-- Charset, collation, size và truncation khác XML native.
-- Parser phía ứng dụng phải chống XXE/DTD resource abuse.
-- Việc đổi schema/đường query cần migration/test, không thể do catch block quyết định ngầm.
+- The DB may not automatically check XML well-formedness or XSD.
+- XML-specific operators/indexes are not guaranteed.
+- Charset, collation, size, and truncation differ from native XML.
+- Application-tier parsers must prevent XXE/DTD resource abuse.
+- Changing schemas/query paths requires migration/testing, not a silent decision inside a catch block.
 
-**Chỉ dùng fallback khi có quyết định rõ từ trước**, đã thiết kế schema và test round-trip. Nếu không, báo lỗi thiếu capability.
+**Use a fallback only when explicitly decided upfront**, with a designed schema and round-trip tests. Otherwise, report the missing capability.
 
-### 9.3. Phản ví dụ nguy hiểm
+### 9.3. Dangerous counter-example
 
 ~~~java
 try {
     xmlStmt.setSQLXML(1, xml);
 } catch (SQLException ignored) {
-    xmlStmt.setString(1, xml.getString()); // Sai: schema và XML state chưa rõ.
+    xmlStmt.setString(1, xml.getString()); // Wrong: schema and XML state unclear.
 }
-xmlStmt.executeUpdate();                  // Có thể ghi dữ liệu sai.
+xmlStmt.executeUpdate();                  // May write wrong data.
 ~~~
 
-Đây là đoạn phản ví dụ. Nó che mọi `SQLException`, dùng lại một SQLXML state có thể không đọc hợp lệ, tự thay data type và có nguy cơ ghi sai vào cột. Hướng đúng là không execute nếu bind thất bại, phân loại lỗi, rollback/cleanup và chọn policy phù hợp.
+This is a counter-example snippet. It swallows any `SQLException`, reuses an SQLXML state that may not even be validly readable, silently swaps data types, and risks writing invalid data into the column. The right approach is not executing if binding fails, classifying the error, rolling back/cleaning up, and applying an appropriate policy.
 
-## 10. Chẩn đoán thiếu driver capability
+## 10. Diagnosing Missing Driver Capabilities
 
-Không nên chỉ log một chuỗi “DB error”. Tập thông tin hữu ích (đã lọc secrets):
+Do not log merely a string like "DB error". Useful diagnostic details (with secrets stripped):
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Operation | `createSQLXML`, `setSQLXML`, `getSQLXML`, `getSource` hay execute |
-| Exception class | `SQLFeatureNotSupportedException` hay `SQLException` subclass khác |
-| SQLState | Có thể null; class `0A` nếu có |
+| Operation | `createSQLXML`, `setSQLXML`, `getSQLXML`, `getSource`, or execute |
+| Exception class | `SQLFeatureNotSupportedException` or another `SQLException` subclass |
+| SQLState | May be null; class `0A` if present |
 | Vendor error code | `SQLException.getErrorCode()` |
 | Cause / next exceptions | `getCause()`, `getNextException()`, chained SQLExceptions |
-| Driver/DB product version | Giúp lập capability matrix chính xác |
+| Driver/DB product version | Helps build an accurate capability matrix |
 | SQL column type | Native SQL XML, vendor-specific XML, text/CLOB? |
-| Environment | JDK version, driver artifact version, connection config (không log credentials) |
-| Payload limits | Kích thước lớn/encoding/schema validation có thể liên quan |
+| Environment | JDK version, driver artifact version, connection config (never log credentials) |
+| Payload limits | Large size/encoding/schema validation may be involved |
 
-### 10.1. Catch theo kiểu cụ thể
+### 10.1. Catching by specific type
 
 ~~~java
 try {
     writeXml();
 } catch (SQLFeatureNotSupportedException unsupported) {
-    // Dừng đường SQLXML typed; báo feature unsupported theo policy.
+    // Stop typed SQLXML path; report unsupported feature per policy.
     throw unsupported;
 } catch (SQLException databaseError) {
-    // Lỗi DB khác: syntax, constraint, timeout, connection...
+    // Other DB errors: syntax, constraint, timeout, connection...
     throw databaseError;
 }
 ~~~
 
-Đây là đoạn trích; `writeXml()` cần được định nghĩa và method chứa code phải cho phép `throws SQLException`. Nhánh **subclass** phải đặt trước `SQLException`. Trên driver không trả chính xác subclass, có thể cần đọc SQLState/vendor code để chẩn đoán, nhưng **không ép cast** hoặc assume mọi `SQLException` là unsupported.
+This is an excerpt; `writeXml()` must be defined and the enclosing method must allow `throws SQLException`. The **subclass** branch must precede `SQLException`. On drivers that do not return the exact subclass, reading SQLState/vendor code can aid diagnosis, though **do not force-cast** or assume every `SQLException` means unsupported.
 
-### 10.2. SQLState có thể null
+### 10.2. SQLState can be null
 
-Không viết `e.getSQLState().startsWith("0A")` nếu không kiểm tra null. Khi kiểm tra, nên dựa trên **exception class + SQLState + operation + version**, không chỉ một field. Một `SQLFeatureNotSupportedException` không có state vẫn mang ý nghĩa unsupported theo class, và ngược lại một SQLException với SQLState 0A có thể đến từ implementation vendor riêng.
+Do not write `e.getSQLState().startsWith("0A")` without checking for null. When inspecting, rely on **exception class + SQLState + operation + version**, not just a single field. An `SQLFeatureNotSupportedException` without a state still denotes unsupported by its class, and conversely an SQLException with SQLState 0A may originate from a vendor-specific implementation.
 
-### 10.3. Không log XML raw hoặc JDBC URL chứa secrets
+### 10.3. Do not log raw XML or JDBC URLs containing secrets
 
-XML có thể chứa PII/tài liệu kinh doanh; JDBC URL/SQLException có thể chứa host, username hoặc credentials. Log correlation ID, operation và metadata đã được loại bỏ bí mật. Trên UI, hiển thị thông báo khả năng không hỗ trợ thay vì raw stacktrace.
+XML can hold PII/business documents; JDBC URLs/SQLExceptions can contain hosts, usernames, or credentials. Log correlation IDs, operations, and metadata with secrets stripped. In UIs, show a capability-unsupported message instead of raw stack traces.
 
-## 11. Bảo mật XML: SQLXML không tự chặn XXE
+## 11. XML Security: SQLXML Does Not Automatically Block XXE
 
-`SQLXML` chỉ là API chuyển SQL XML data. Nếu ứng dụng parse XML từ user hoặc từ DB, còn phải lo:
+`SQLXML` is only an API for passing SQL XML data. Whenever the application parses XML from users or from the DB, it must also handle:
 
-- **XXE**: external entity có thể truy cập file/network không được phép.
+- **XXE**: external entities can access unauthorized files/networks.
 - **DTD/entity expansion**: CPU/memory/resource exhaustion.
-- **Payload quá lớn, XML depth quá sâu, số element/attribute quá nhiều**.
-- **XML schema validation**: app-level business rules vẫn cần.
-- **Encoding**: Byte stream XML và Java String/Reader khác nhau.
-- **Reader/Writer/Source/Result lifecycle**: dữ liệu phải hoàn tất trước bind/parse.
-- **SQL injection**: XML text phải bind qua `PreparedStatement`, không nối vào SQL.
+- **Oversized payloads, overly deep XML nesting, excessive element/attribute counts**.
+- **XML schema validation**: application-level business rules are still needed.
+- **Encoding**: XML byte streams and Java Strings/Readers differ.
+- **Reader/Writer/Source/Result lifecycle**: data must be completed before bind/parse.
+- **SQL injection**: XML text must be bound via `PreparedStatement`, never concatenated into SQL.
 
-Nếu ứng dụng dùng DOM/SAX/StAX/JAXP, cấu hình hạn chế external DTD/schema/network, dùng `XMLConstants.FEATURE_SECURE_PROCESSING` và parser-specific flags để chặn external entity, giới hạn kích thước/độ sâu và **fail-closed nếu parser không hỗ trợ security settings bắt buộc**.
+If the app uses DOM/SAX/StAX/JAXP, configure restrictions on external DTDs/schemas/network, use `XMLConstants.FEATURE_SECURE_PROCESSING` and parser-specific flags to block external entities, limit size/depth, and **fail closed if the parser lacks required security settings**.
 
-`xml.setString(...)` thành công **không chứng minh** XML đã được DB validate theo XSD, không chứng minh app không bị XXE và không chứng minh mọi XML operators hoạt động. Cần test đúng luồng parse/validation và DB vendor.
+`xml.setString(...)` succeeding **does not prove** the XML passed DB XSD validation, does not prove the app is safe from XXE, and does not prove all XML operators work. Test the real parsing/validation path and DB vendor.
 
-## 12. Ngoài SQLXML: những trường hợp driver unsupported còn gặp
+## 12. Beyond SQLXML: Other Unsupported Driver Cases You Will Encounter
 
-| Feature | Ví dụ | Cần kiểm tra |
+| Feature | Example | What to check |
 | --- | --- | --- |
-| National character types | `setNClob`, `setNCharacterStream` | Có SQL national type/overload không? |
-| Large objects | `createBlob/createClob/createNClob` | DB/driver hỗ trợ LOB type không? |
-| Row identifier | `ResultSet.getRowId` | DBMS có ROWID mapping không? |
-| Scrollable/updatable result sets | `TYPE_SCROLL_SENSITIVE`, `CONCUR_UPDATABLE` | Cặp type/concurrency có hỗ trợ, query có updatable không? |
-| Generated keys | `RETURN_GENERATED_KEYS` | Driver/schema/statement có trả key không? |
-| SQLType overloads | `setObject(..., SQLType)` | JDBC 4.2+, default method có thể throw |
-| Sharding | `setShardingKeyIfValid` | JDBC 4.3+, default có thể throw unsupported |
-| SQL XML | `createSQLXML/setSQLXML/getSQLXML` | Test từng operation + column type |
+| National character types | `setNClob`, `setNCharacterStream` | Is there an SQL national type/overload? |
+| Large objects | `createBlob/createClob/createNClob` | Does the DB/driver support LOB types? |
+| Row identifier | `ResultSet.getRowId` | Does the DBMS have a ROWID mapping? |
+| Scrollable/updatable result sets | `TYPE_SCROLL_SENSITIVE`, `CONCUR_UPDATABLE` | Are the type/concurrency pair supported and is the query updatable? |
+| Generated keys | `RETURN_GENERATED_KEYS` | Does driver/schema/statement return keys? |
+| SQLType overloads | `setObject(..., SQLType)` | JDBC 4.2+; default method may throw |
+| Sharding | `setShardingKeyIfValid` | JDBC 4.3+; default may throw unsupported |
+| SQL XML | `createSQLXML/setSQLXML/getSQLXML` | Test each operation + column type |
 
-**Lịch sử phải đúng:** `SQLXML` và `SQLFeatureNotSupportedException` ra đời JDBC4.0/Java6, nhưng `SQLType` và sharding được bổ sung sau này. Trình bày chúng ở đây vì cách xử lý exception vẫn hữu ích trong Java hiện đại, không phải để dạy API lỗi thời.
+**Keep history accurate:** `SQLXML` and `SQLFeatureNotSupportedException` originated in JDBC 4.0/Java 6, whereas `SQLType` and sharding were added later. They are presented here because the exception-handling pattern remains useful in modern Java, not to teach obsolete APIs.
 
-**Không nhầm với `UnsupportedOperationException`** của Java Collections hoặc các APIs khác. JDBC dùng `SQLFeatureNotSupportedException` cho những optional JDBC capabilities được mô tả bằng `SQLException` contract.
+**Do not confuse with `UnsupportedOperationException`** from Java Collections or other APIs. JDBC uses `SQLFeatureNotSupportedException` for optional JDBC capabilities covered by the `SQLException` contract.
 
-## 13. Kiểm thử trên driver/database thật
+## 13. Testing on a Real Driver/Database
 
-Mock trong mục 6 chỉ test xử lý exception, cần integration test với vendor và DB server cụ thể.
+The mock in section 6 only tests exception handling; integration tests against a specific vendor and DB server are needed.
 
-| Test case | Hành động | Kết quả cần xác minh |
+| Test case | Action | Result to verify |
 | --- | --- | --- |
-| Create | `Connection.createSQLXML()` | Tạo được hay unsupported rõ? |
-| Write object | `SQLXML.setString/setCharacterStream` | Dữ liệu đúng, errors được phân loại |
-| Bind | `PreparedStatement.setSQLXML` | Driver nhận XML |
-| Execute & commit | INSERT vào XML column thử nghiệm | Lưu đúng SQL XML semantics |
-| Read | SELECT và `ResultSet.getSQLXML` | Round-trip nội dung và SQL NULL |
-| Source | `SQLXML.getSource(...)` | Hỗ trợ parser/source class cần dùng |
-| Free | `SQLXML.free()` cả thành công/thất bại | Không leak resource |
-| Metadata | `getTypeInfo()` có/không `Types.SQLXML` | Hiểu đây chỉ là metadata |
-| Error class/state | SQLState class `0A`, vendor code, cause | Không đánh đồng mọi SQLException |
-| UTF-8/Unicode | Tiếng Việt, emoji, XML namespaces | Không mất ký tự |
-| Malformed XML | Invalid XML declaration/structure | DB/app validation xử lý hợp lệ |
-| Large XML | Nhiều MB, streaming | Memory/timeout/quota đáp ứng |
-| Security | XXE/DTD/large entity inputs | Parser an toàn, không external access |
-| Cross-version | Nâng JDK/driver/DBMS | Capability matrix được kiểm tra lại |
+| Create | `Connection.createSQLXML()` | Succeeds or reports unsupported clearly? |
+| Write object | `SQLXML.setString/setCharacterStream` | Accurate data; errors classified |
+| Bind | `PreparedStatement.setSQLXML` | Driver accepts XML |
+| Execute & commit | INSERT into test XML column | Persists with SQL XML semantics |
+| Read | SELECT and `ResultSet.getSQLXML` | Content round-trip and SQL NULL |
+| Source | `SQLXML.getSource(...)` | Supports required parser/source class |
+| Free | `SQLXML.free()` on both success and failure | No resource leaks |
+| Metadata | `getTypeInfo()` with/without `Types.SQLXML` | Understood as metadata only |
+| Error class/state | SQLState class `0A`, vendor code, cause | Not conflating every SQLException |
+| UTF-8/Unicode | Vietnamese, emoji, XML namespaces | No character loss |
+| Malformed XML | Invalid XML declaration/structure | DB/app validation handles properly |
+| Large XML | Multi-MB, streaming | Memory/timeout/quota satisfied |
+| Security | XXE/DTD/large entity inputs | Parser safe, no external access |
+| Cross-version | Upgrade JDK/driver/DBMS | Capability matrix re-verified |
 
-### 13.1. Không đưa probe vào dữ liệu production tùy tiện
+### 13.1. Do not arbitrarily run probes against production data
 
-INSERT thử có thể kích hoạt triggers/transaction commits/audit. Dùng schema riêng, dữ liệu không nhạy cảm, rollback/cleanup an toàn. Nếu dùng auto-commit, probe có thể để lại row; không tự gọi thử rồi mặc định mọi thử nghiệm đều vô tác động.
+Test INSERTs can fire triggers/transaction commits/auditing. Use a dedicated schema, non-sensitive data, and safe rollback/cleanup. When using auto-commit, probes can leave rows behind; never run probes blindly assuming tests are side-effect-free.
 
-### 13.2. Không xem một test PASS là chứng nhận vĩnh viễn
+### 13.2. Do not treat a single PASS test as permanent certification
 
-Một tính năng có thể hỗ trợ trên driver A + DB version X nhưng không hỗ trợ trên driver B hoặc khi đổi SQL column type. Ghi rõ:
+A feature may be supported on driver A + DB version X yet fail on driver B or when changing the SQL column type. Record:
 
 - JDK release.
 - Driver artifact/version, pool wrappers.
 - DB product/version/edition.
 - SQL column type/schema.
-- Operation đã test: create, bind, execute, read, stream.
-- XML size, namespaces, encoding và security.
-- Transaction behavior và permissions.
+- Operations tested: create, bind, execute, read, stream.
+- XML size, namespaces, encoding, and security.
+- Transaction behavior and permissions.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Java compile nhưng `createSQLXML` fail | Driver thiếu XML type | Fail rõ, kiểm tra vendor/schema |
-| `setSQLXML` fail sau create thành công | Support không đồng nhất giữa operations | Free object, không execute partial write |
-| Retry liên tục unsupported | Exception non-transient | Dừng và chọn feature policy |
-| `getSQLState()==null` gây NPE | Driver/constructor không có state | Kiểm tra null |
-| Coi mọi `SQLException` là unsupported | Lỗi network/syntax/constraint khác | Phân loại class/state/cause |
-| `getTypeInfo` có SQLXML là kết luận đủ | Metadata chưa xác minh runtime | Test round-trip |
-| Coi JDBC4.x driver hỗ trợ mọi XML | XML optional capability | Test per vendor/schema |
-| `setString` fallback tự động trên XML column | SQL type semantics không rõ | Explicit text design hoặc báo lỗi |
-| `free` trước execute | SQLXML object bị release quá sớm | Free trong finally sau execute |
-| Giữ SQLXML qua connection close | Object có thể là logical pointer | Dùng trong transaction/scope |
-| Dùng `try(SQLXML)` với `--release 17` | Java17 SQLXML không AutoCloseable | Dùng `free()` |
-| `getString` nhiều lần trên object đã tiêu thụ | SQLXML có read/write states | Chọn một đường đọc đúng |
-| Gọi setSQLXML khi Writer chưa đóng | XML content chưa hoàn tất | Đóng Writer trước bind |
-| XML lớn gây OOM | `getString`/DOM buffer toàn bộ | Stream khi supported và size limits |
-| XML chứa XXE | Parser không khóa external entities | Secure JAXP, fail-closed |
-| Mock PASS bị hiểu là DB support | Proxy không chạy SQL | Vendor integration tests |
+| Java compiles but `createSQLXML` fails | Driver lacks XML type | Fail explicitly; check vendor/schema |
+| `setSQLXML` fails after create succeeded | Uneven support across operations | Free object; do not execute partial write |
+| Retrying unsupported in a loop | Non-transient exception | Stop and choose a feature policy |
+| `getSQLState()==null` causes NPE | Driver/constructor omitted state | Check for null |
+| Treating every `SQLException` as unsupported | Other network/syntax/constraint errors | Classify by class/state/cause |
+| Concluding `getTypeInfo` having SQLXML is enough | Metadata doesn't verify runtime | Test round-trip |
+| Assuming JDBC 4.x drivers support all XML | XML is an optional capability | Test per vendor/schema |
+| Automatic `setString` fallback on XML column | SQL type semantics unclear | Explicit text design or report error |
+| `free` before execute | SQLXML object released too early | Free in finally after execute |
+| Keeping SQLXML past connection close | Object may be a logical pointer | Use within transaction/scope |
+| Using `try(SQLXML)` with `--release 17` | Java 17 SQLXML not AutoCloseable | Use `free()` |
+| Repeated `getString` on consumed object | SQLXML has read/write states | Pick one read path |
+| Calling setSQLXML while Writer is open | XML content incomplete | Close Writer before bind |
+| Large XML causes OOM | `getString`/DOM buffers everything | Stream when supported with size limits |
+| XML triggers XXE | Parser didn't lock external entities | Secure JAXP, fail-closed |
+| Mock PASS mistaken for DB support | Proxy does not run SQL | Vendor integration tests |
 
-## 15. Câu hỏi và bài tập
+## 15. Questions and Exercises
 
-**Câu 1.** `SQLFeatureNotSupportedException` thuộc nhóm transient hay non-transient?
+**Question 1.** Does `SQLFeatureNotSupportedException` belong to the transient or non-transient group?
 
-**Đáp án:** Nó kế thừa `SQLNonTransientException`; retry ngay cùng một unsupported feature thường không giúp.
+**Answer:** It extends `SQLNonTransientException`; immediately retrying the same unsupported feature usually does not help.
 
-**Câu 2.** SQLState `0A` nghĩa gì?
+**Question 2.** What does SQLState `0A` mean?
 
-**Đáp án:** Nhóm “feature not supported”. `0A000` là một mã thường gặp, nhưng SQLState thực có thể null hoặc khác theo driver.
+**Answer:** The "feature not supported" class. `0A000` is a common code, though actual SQLState may be null or differ by driver.
 
-**Câu 3.** Java có `Connection.createSQLXML()` thì có chắc driver hỗ trợ SQL XML không?
+**Question 3.** If Java has `Connection.createSQLXML()`, does that guarantee the driver supports SQL XML?
 
-**Đáp án:** Không. Có API compile-time không chứng minh runtime capabilities.
+**Answer:** No. Having the compile-time API does not prove runtime capabilities.
 
-**Câu 4.** Tạo được SQLXML nhưng `setSQLXML` ném lỗi thì sao?
+**Question 4.** What if creating SQLXML succeeds but `setSQLXML` throws an error?
 
-**Đáp án:** Dừng typed XML operation, cleanup `SQLXML.free()`, xử lý exception. Không tự convert sang text trên cùng column.
+**Answer:** Abort the typed XML operation, clean up with `SQLXML.free()`, and handle the exception. Do not automatically convert to text on the same column.
 
-**Câu 5.** Tại sao không dùng `getJDBCMajorVersion() >= 4` làm feature flag?
+**Question 5.** Why shouldn't `getJDBCMajorVersion() >= 4` be used as a feature flag?
 
-**Đáp án:** Version không bảo đảm các optional features/overloads/modes. Cần integration test theo operation và schema.
+**Answer:** The version does not guarantee optional features/overloads/modes. Integration tests per operation and schema are required.
 
-**Câu 6.** Java 17 có thể `try(SQLXML xml = ...)` không?
+**Question 6.** Can Java 17 use `try(SQLXML xml = ...)`?
 
-**Đáp án:** Không. `SQLXML` chưa AutoCloseable; gọi `free()` trong `finally`. Java26/JDBC4.5 có AutoCloseable/close.
+**Answer:** No. `SQLXML` is not yet AutoCloseable; call `free()` in `finally`. Java 26/JDBC 4.5 provides AutoCloseable/close.
 
-**Câu 7.** Text column có tương đương SQL XML native không?
+**Question 7.** Is a text column equivalent to native SQL XML?
 
-**Đáp án:** Không. XML validation, SQL operators, indexes, encoding/size policies khác; phải có thiết kế riêng.
+**Answer:** No. XML validation, SQL operators, indexes, and encoding/size policies differ; a dedicated design is needed.
 
-**Câu 8.** `SQLXML.setString` có chặn XXE tự động không?
+**Question 8.** Does `SQLXML.setString` automatically block XXE?
 
-**Đáp án:** Không. An toàn XML parser/XXE và business validation cần xử lý riêng.
+**Answer:** No. XML parser/XXE security and business validation must be handled separately.
 
-**Câu 9.** `getTypeInfo()` báo `Types.SQLXML` có đủ chứng minh `ResultSet.getSQLXML` không lỗi không?
+**Question 9.** Is `getTypeInfo()` reporting `Types.SQLXML` sufficient proof that `ResultSet.getSQLXML` won't fail?
 
-**Đáp án:** Không. Metadata chỉ là dấu hiệu, cần test đọc với dữ liệu/cột thật.
+**Answer:** No. Metadata is only a signal; reading must be tested with real data/columns.
 
-**Câu 10.** Mock ở phần 6 PASS nói gì?
+**Question 10.** What does PASS on the mock in section 6 demonstrate?
 
-**Đáp án:** Logic exception handling, SQLState fixture và resource cleanup đúng như đã lập trình; không chứng minh driver/DB thực hỗ trợ.
+**Answer:** That exception-handling logic, the fixture's SQLState, and resource cleanup behave as programmed; it does not prove real driver/DB support.
 
-### Bài tập thực hành
+### Practice exercises
 
-1. Đổi mode của fixture, assert cả lỗi create và bind trong hai test độc lập.
-2. Thêm counter kiểm tra `xml.free()` được gọi đúng một lần khi bind thất bại.
-3. Thay SQLState fixture bằng `"0A123"` và viết classifier theo **class 0A** chứ không hardcode `0A000`.
-4. Khởi tạo `new SQLFeatureNotSupportedException("unsupported")` không truyền state rồi xử lý null an toàn.
-5. Bổ sung mock `ResultSet.getSQLXML` unsupported để test đường đọc riêng.
-6. Dùng `RealSqlXmlRepository` trên database sandbox có XML type và so sánh INSERT/SELECT round-trip.
-7. Với database chỉ hỗ trợ text, định nghĩa **cột text riêng** và viết XML validation/parsing được khóa XXE.
-8. Thử `SQLXML` trên Java17 và Java26 theo đúng compilation target, kiểm chứng khác biệt AutoCloseable.
-9. Test XML Unicode có tiếng Việt/emoji, namespace và payload lớn với driver vendor.
-10. Lập capability matrix per driver version gồm creation, binding, reading, Source/Result, cleanup, limits.
+1. Change the fixture mode and assert both create and bind failures in two independent tests.
+2. Add a counter verifying `xml.free()` is called exactly once when binding fails.
+3. Change the fixture SQLState to `"0A123"` and write a classifier matching **class 0A** instead of hard-coding `0A000`.
+4. Instantiate `new SQLFeatureNotSupportedException("unsupported")` without passing a state and handle null safely.
+5. Add a mock for unsupported `ResultSet.getSQLXML` to test the read path separately.
+6. Use `RealSqlXmlRepository` against a sandbox database with an XML type and verify the INSERT/SELECT round-trip.
+7. For a database supporting only text, define a **separate text column** and write XXE-locked XML validation/parsing.
+8. Try `SQLXML` on Java 17 and Java 26 under the respective compilation targets and observe the AutoCloseable difference.
+9. Test Unicode XML with Vietnamese/emoji, namespaces, and large payloads on a vendor driver.
+10. Build a per-driver-version capability matrix covering creation, binding, reading, Source/Result, cleanup, and limits.
 
-## 16. Tài liệu chính thức hiện hành
+## 16. Current Official Documentation
 
-- [Java SE 26 — SQLFeatureNotSupportedException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): quan hệ `SQLNonTransientException` và SQLState class `0A`.
+- [Java SE 26 — SQLFeatureNotSupportedException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLFeatureNotSupportedException.html): `SQLNonTransientException` relationship and SQLState class `0A`.
 - [Java SE 26 — SQLNonTransientException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLNonTransientException.html): non-transient classification.
 - [Java SE 26 — SQLException](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLException.html): SQLState, vendor code, chained exceptions.
 - [Java SE 26 — SQLXML](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/SQLXML.html): read/write states, `free`/`close`, Source/Result.
-- [Java SE 17 — SQLXML](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLXML.html): `free()` và Java17 lifecycle.
-- [Java SE 26 — Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `createSQLXML` và exceptions.
+- [Java SE 17 — SQLXML](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/SQLXML.html): `free()` and Java 17 lifecycle.
+- [Java SE 26 — Connection](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Connection.html): `createSQLXML` and exceptions.
 - [Java SE 26 — PreparedStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/PreparedStatement.html): `setSQLXML`.
 - [Java SE 26 — ResultSet](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/ResultSet.html): `getSQLXML`.
 - [Java SE 26 — CallableStatement](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/CallableStatement.html): XML parameters.
 - [Java SE 26 — DatabaseMetaData](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/DatabaseMetaData.html): `getTypeInfo`.
 - [Java SE 26 — Types](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/Types.html): `Types.SQLXML`.
-- [Java SE 26 — DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): kết nối cho ứng dụng.
-- [Java SE 26 — java.sql package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): JDBC 4.0, JDBC 4.5 và SQLXML AutoCloseable.
-- [Java SE 26 — java.xml module](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/module-summary.html): XML/JAXP APIs và security configuration.
+- [Java SE 26 — DataSource](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/javax/sql/DataSource.html): connections for applications.
+- [Java SE 26 — java.sql package summary](https://docs.oracle.com/en/java/javase/26/docs/api/java.sql/java/sql/package-summary.html): JDBC 4.0, JDBC 4.5, and SQLXML AutoCloseable.
+- [Java SE 26 — java.xml module](https://docs.oracle.com/en/java/javase/26/docs/api/java.xml/module-summary.html): XML/JAXP APIs and security configuration.
 
-**Ghi nhớ:** `SQLFeatureNotSupportedException` biểu thị **một JDBC optional feature/overload/mode không được driver hỗ trợ**, thường không sửa được bằng retry mù quáng. Với SQLXML, khả năng **tạo, bind, execute, đọc và xử lý XML** phải được xác minh riêng trên driver/database/schema thật. Nếu thiếu capability, báo lỗi rõ ràng hoặc chọn một storage design khác **được chủ động thiết kế và kiểm thử**. Trên Java 17 dùng `SQLXML.free()` sau khi driver đã tiêu thụ giá trị, kể cả khi lỗi; quản lý XML security/XXE và resource limits ở application.
+**Takeaway:** `SQLFeatureNotSupportedException` indicates **an optional JDBC feature/overload/mode not supported by the driver**, usually unfixable by blind retries. For SQLXML, **creating, binding, executing, reading, and processing XML** must be verified individually on a real driver/database/schema. When a capability is absent, fail explicitly or pick a **deliberately designed and tested** alternative storage design. On Java 17, call `SQLXML.free()` after the driver has consumed the value, even on errors; manage XML/XXE security and resource limits in the application.

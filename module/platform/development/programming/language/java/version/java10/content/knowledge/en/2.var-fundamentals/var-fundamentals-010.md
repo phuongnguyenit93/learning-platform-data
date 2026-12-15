@@ -1,136 +1,136 @@
-# `var` trong hệ thống từ vựng của Java
+# `var` in Java's Lexical System
 
-## 1. `var` là gì, và vì sao phải hiểu theo ngữ cảnh?
+## 1. What is `var`, and why must it be understood in context?
 
-Java 10 đưa `var` vào cú pháp khai báo biến cục bộ để trình biên dịch suy luận kiểu từ biểu thức khởi tạo. Tuy nhiên, chủ đề **“`var` trong hệ thống từ vựng của Java”** không chỉ nói về cách rút ngắn câu lệnh khai báo. Quan trọng hơn là phân biệt **chữ `var` có vai trò gì khi mã nguồn được tách thành token**: lúc nào là từ khóa theo ngữ cảnh, lúc nào là một tên định danh hợp lệ, và khi nào không được dùng làm tên kiểu.
+Java 10 introduced `var` into local variable declaration syntax so the compiler can infer the type from the initializer expression. However, the topic **"`var` in Java's Lexical System"** is not just about shortening declaration statements. More importantly, it is about distinguishing **what role the word `var` plays when source code is tokenized**: when it acts as a contextual keyword, when it is a valid identifier, and when it cannot be used as a type name.
 
-Kết quả cần đạt:
+Desired outcomes:
 
-- Phân biệt identifier (định danh), reserved keyword (từ khóa dành riêng) và contextual keyword (từ khóa theo ngữ cảnh).
-- Nhận diện `var` ở vị trí khai báo kiểu biến cục bộ, trong tham số lambda và ở các cấu trúc Java hiện đại liên quan.
-- Giải thích vì sao `int var = 5;` hoặc phương thức tên `var()` hợp lệ nhưng `class var {}` không hợp lệ.
-- Phân biệt ý nghĩa từ vựng của `var` với cơ chế suy luận **kiểu tĩnh** lúc biên dịch.
-- Đọc, biên dịch và dự đoán kết quả ví dụ Java 17+, cùng các trường hợp cố ý gây lỗi.
+- Distinguish identifier, reserved keyword, and contextual keyword.
+- Recognize `var` in local-variable type declaration positions, lambda parameters, and related modern Java constructs.
+- Explain why `int var = 5;` or a method named `var()` is valid while `class var {}` is invalid.
+- Distinguish the lexical meaning of `var` from compile-time **static type** inference.
+- Read, compile, and predict the output of Java 17+ examples, along with intentionally invalid cases.
 
-Nội dung chỉ dùng **quy tắc còn áp dụng trong Java hiện đại**. Java Language Specification (JLS) phiên bản gần đây đã chuẩn hóa thuật ngữ *contextual keyword*; vì vậy cần cẩn thận khi đọc cách mô tả từ tài liệu ban đầu của Java 10.
+This content uses only **rules still applicable in modern Java**. Recent editions of the Java Language Specification (JLS) standardized the term *contextual keyword*; therefore, be careful when reading descriptions from early Java 10 documentation.
 
-## 2. Từ mã nguồn đến token
+## 2. From source code to tokens
 
-Trình biên dịch không hiểu trực tiếp ý nghĩa nghiệp vụ của chuỗi ký tự. Nó áp dụng các quy tắc từ vựng để nhận diện các phần tử như định danh, từ khóa, literal, toán tử và dấu phân cách; tiếp đó mới phân tích cú pháp và kiểm tra ngữ nghĩa.
+The compiler does not directly understand the business meaning of a character sequence. It applies lexical rules to recognize elements such as identifiers, keywords, literals, operators, and separators; only afterward does it parse syntax and check semantics.
 
 ~~~text
-Văn bản nguồn Java (Unicode)
-    ↓ xử lý Unicode escape / kết thúc dòng
-Luồng ký tự đầu vào
-    ↓ phân tích từ vựng, bỏ qua khoảng trắng/comment phù hợp
-Token: identifier / keyword / literal / operator / separator
-    ↓ phân tích ngữ pháp theo từng vị trí
-Khai báo, biểu thức, phương thức, kiểu, lambda, pattern...
-    ↓ phân tích ngữ nghĩa và kiểm tra kiểu
-Chương trình hợp lệ hoặc lỗi biên dịch
+Java source text (Unicode)
+    ↓ process Unicode escapes / line terminators
+Input character stream
+    ↓ lexical analysis, skipping whitespace/comments as appropriate
+Tokens: identifier / keyword / literal / operator / separator
+    ↓ syntactic parsing by position
+Declarations, expressions, methods, types, lambdas, patterns...
+    ↓ semantic analysis and type checking
+Valid program or compile error
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 var count = 10;
 ~~~
 
-| Phần nguồn | Vai trò |
+| Source part | Role |
 | --- | --- |
-| `var` | Từ khóa **theo ngữ cảnh**, được nhận diện ở vị trí `LocalVariableType`. |
-| `count` | `Identifier` đặt tên biến. |
-| `=` | Toán tử gán. |
-| `10` | Literal số nguyên, trong ví dụ này có kiểu `int`. |
-| `;` | Dấu phân cách kết thúc câu lệnh. |
+| `var` | **Contextual** keyword, recognized in the `LocalVariableType` position. |
+| `count` | `Identifier` naming the variable. |
+| `=` | Assignment operator. |
+| `10` | Integer literal, in this example of type `int`. |
+| `;` | Separator terminating the statement. |
 
-**Tách token và suy luận kiểu là hai bước khác nhau.** Việc thấy `var` ở đầu khai báo chưa tạo ra một kiểu dữ liệu mới. Trình biên dịch còn phải xác định kiểu của initializer `10`, rồi gán kiểu `int` cho biến `count` từ thời điểm biên dịch.
+**Tokenization and type inference are two separate steps.** Seeing `var` at the start of a declaration does not create a new data type. The compiler still has to determine the type of the initializer `10`, and then assign type `int` to `count` at compile time.
 
-## 3. Vị trí của `var` trong nhóm keyword và identifier
+## 3. Where `var` sits among keywords and identifiers
 
 ### 3.1. Reserved keyword, contextual keyword, identifier
 
-Trong JLS hiện đại, các khái niệm được phân biệt như sau:
+In the modern JLS, these concepts are distinguished as follows:
 
-| Nhóm | Ví dụ | Quy tắc cần nhớ |
+| Category | Examples | Key rule |
 | --- | --- | --- |
-| **Reserved keyword** | `class`, `int`, `return`, `final` | Không thể dùng nguyên chữ đó làm identifier thông thường. |
-| **Contextual keyword** | `var`, `record`, `yield` | Được xem như từ khóa ở một số vị trí cú pháp quy định; ở nơi khác có thể đóng vai trò identifier theo quy tắc tương ứng. |
-| **Identifier** | `total`, `username`, đôi khi chính `var` | Tên dùng cho biến, phương thức, package và những thực thể cho phép. |
+| **Reserved keyword** | `class`, `int`, `return`, `final` | Cannot be used with that spelling as a regular identifier. |
+| **Contextual keyword** | `var`, `record`, `yield` | Treated as a keyword in designated syntactic positions; elsewhere can act as an identifier according to applicable rules. |
+| **Identifier** | `total`, `username`, sometimes `var` itself | Name used for variables, methods, packages, and allowed entities. |
 
-Theo **JLS `3.9** của Java 25/26, `var` thuộc tập **ContextualKeyword**, không thuộc tập **ReservedKeyword**. Kết luận “`var` là từ khóa bị cấm ở mọi vị trí đặt tên” vì thế **không chính xác**.
+According to **JLS `3.9`** of Java 25/26, `var` belongs to **ContextualKeyword**, not **ReservedKeyword**. Concluding that "`var` is a keyword forbidden in every naming position" is therefore **incorrect**.
 
-Tài liệu giai đoạn Java 10 có thể gọi `var` là *restricted type name* / *reserved type name* hoặc diễn giải “không phải keyword”. Các cách diễn giải này nhằm nhấn mạnh `var` không dành riêng mọi ngữ cảnh. Khi mô tả **đặc tả Java hiện đại**, thuật ngữ chuẩn là **contextual keyword**; vẫn giữ ý nghĩa quan trọng rằng `var` bị hạn chế khi đặt tên kiểu.
+Documentation from the Java 10 era may call `var` a *restricted type name* / *reserved type name* or phrase it as "not a keyword." Those phrasings aimed to emphasize that `var` is not reserved in every context. When describing the **modern Java specification**, the standard term is **contextual keyword**; it still preserves the crucial point that `var` is restricted when naming types.
 
-### 3.2. `Identifier` khác `TypeIdentifier`
+### 3.2. `Identifier` vs. `TypeIdentifier`
 
-`Identifier` là tên được tạo từ các ký tự được Java cho phép dùng ở đầu và phần tiếp theo của định danh. Java phân biệt chữ hoa/chữ thường, hỗ trợ ký tự Unicode, và không cho identifier trùng chính tả với reserved keyword, literal boolean hoặc literal `null`.
+An `Identifier` is a name built from characters Java permits at the start and continuation of an identifier. Java is case-sensitive, supports Unicode characters, and forbids an identifier from having the same spelling as a reserved keyword, a boolean literal, or the `null` literal.
 
-JLS `3.8 có quy tắc riêng cho **TypeIdentifier**. Ở Java hiện đại:
+JLS `3.8 defines a separate rule for **TypeIdentifier**. In modern Java:
 
 ~~~text
 TypeIdentifier:
-    Identifier nhưng không được là:
+    Identifier but not:
     permits, record, sealed, var, yield
 ~~~
 
-Một **TypeIdentifier** được dùng làm tên lớp, interface, tham số kiểu generic, v.v. Vì chữ `var` bị loại khỏi `TypeIdentifier` nên:
+A **TypeIdentifier** is used as the name of a class, interface, generic type parameter, etc. Because `var` is excluded from `TypeIdentifier`:
 
-- `var` có thể hợp lệ là **tên biến** hoặc **tên phương thức**.
-- `var` **không hợp lệ làm tên class, interface, record, enum hoặc type parameter**.
-- Cú pháp `var name = expression;` không sử dụng một kiểu tên `var`; nó dùng quy tắc **LocalVariableType** của ngôn ngữ.
+- `var` can validly serve as a **variable name** or **method name**.
+- `var` **is invalid as the name of a class, interface, record, enum, or type parameter**.
+- The syntax `var name = expression;` does not use a type named `var`; it uses the language's **LocalVariableType** rule.
 
-Phân biệt hai điều kiện: một chuỗi ký tự có thể được xem là identifier trong một ngữ cảnh, nhưng **không đủ điều kiện để làm TypeIdentifier** ở ngữ cảnh khai báo kiểu.
+Distinguish two conditions: a character sequence may qualify as an identifier in one context, yet **fail to qualify as a TypeIdentifier** in a type-declaration context.
 
-### 3.3. Các ngữ cảnh mà `var` mang ý nghĩa cú pháp đặc biệt
+### 3.3. Contexts where `var` carries special syntactic meaning
 
-Ở Java hiện nay, ngữ pháp sử dụng `var` tại những vị trí cụ thể:
+In Java today, the grammar uses `var` at specific positions:
 
-1. **`LocalVariableType`**: khai báo biến cục bộ có kiểu suy luận, xuất hiện từ **Java 10**.
-2. **`LambdaParameterType`**: khai báo kiểu tham số lambda theo dạng `var`, được bổ sung từ **Java 11**.
-3. Một số mẫu khai báo biến suy luận kiểu trong **record pattern lồng nhau**, dựa trên ngữ pháp biến cục bộ ở Java mới hơn (Java 21+).
+1. **`LocalVariableType`**: local variable declarations with inferred types, introduced in **Java 10**.
+2. **`LambdaParameterType`**: lambda parameter type declarations using `var`, added in **Java 11**.
+3. Certain inferred-type variable patterns in **nested record patterns**, built on local-variable grammar in newer Java (Java 21+).
 
-Các phần sau minh họa từng trường hợp, nhưng trọng tâm xuyên suốt là **ý nghĩa từ vựng và sự phân biệt tên**.
+Later sections illustrate each case, while the central focus throughout remains **lexical meaning and name distinctions**.
 
-## 4. `var` ở những vị trí hợp lệ
+## 4. `var` in valid positions
 
-### 4.1. `var` đứng ở vị trí kiểu biến cục bộ
+### 4.1. `var` in a local variable type position
 
 ~~~java
-// Các câu lệnh trong thân phương thức:
+// Statements inside a method body:
 var title = "Java"; // String
 var count = 10;     // int
 final var limit = 3; // final int
 ~~~
 
-Ở đây token `var` bắt đầu một khai báo biến cục bộ. Nó báo trình biên dịch suy luận kiểu từ biểu thức khởi tạo. `final` vẫn mang ý nghĩa thông thường là cấm gán lại biến, không làm cho kiểu trở thành “`final var`” đặc biệt.
+Here the `var` token starts a local variable declaration. It tells the compiler to infer the type from the initializer expression. `final` retains its usual meaning of forbidding variable reassignment and does not create a special "`final var`" type.
 
-### 4.2. `var` làm tên biến
+### 4.2. `var` as a variable name
 
 ~~~java
-// Trong thân phương thức:
+// Inside a method body:
 int var = 5;
 System.out.println(var); // 5
 
-var total = 10; // chữ var là cú pháp suy luận kiểu, total là tên biến
+var total = 10; // var is type-inference syntax, total is the variable name
 ~~~
 
-`int var = 5;` hợp lệ vì `var` lúc này ở **vị trí tên biến** và được xử lý như identifier. Biến vẫn mang kiểu `int` đã khai báo.
+`int var = 5;` is valid because `var` here is in a **variable-name position** and is treated as an identifier. The variable still carries the declared `int` type.
 
-Đặc biệt, đoạn sau **hợp lệ** dù không nên dùng trong code sản phẩm vì khó đọc:
+Notably, the following snippet is **valid**, even though it should not be used in production code due to poor readability:
 
 ~~~java
 var var = 9;
 System.out.println(var); // 9
 ~~~
 
-Hai chữ `var` đảm nhiệm hai vai trò khác nhau trong cùng một khai báo:
+The two `var` tokens perform two different roles in the same declaration:
 
-- `var` thứ nhất: từ khóa theo ngữ cảnh tại `LocalVariableType`.
-- `var` thứ hai: tên biến (identifier).
-- `9`: initializer giúp biến có kiểu `int`.
+- First `var`: contextual keyword at `LocalVariableType`.
+- Second `var`: variable name (identifier).
+- `9`: initializer giving the variable type `int`.
 
-### 4.3. `var` làm tên phương thức
+### 4.3. `var` as a method name
 
 ~~~java
 class Calculations {
@@ -140,27 +140,27 @@ class Calculations {
 }
 ~~~
 
-Tên phương thức `var` là hợp lệ. Lời gọi `var()` được nhận diện bằng cú pháp lời gọi phương thức; nó khác với việc sử dụng biểu thức tên biến `var` không có dấu ngoặc.
+The method name `var` is valid. The call `var()` is recognized via method-invocation syntax; it differs from using a variable-name expression `var` without parentheses.
 
-Trong một phương thức khác, có thể tồn tại biến cục bộ tên `var` và lời gọi phương thức `var()` mà không gây nhầm ý nghĩa: Java phân biệt bằng vị trí ngữ pháp và dấu ngoặc.
+Inside another method, a local variable named `var` and a method call `var()` can coexist without ambiguity: Java distinguishes them by grammatical position and parentheses.
 
-### 4.4. `var` có thể xuất hiện trong tên package
+### 4.4. `var` can appear in package names
 
-Các thành phần tên package sử dụng quy tắc identifier thích hợp, nên việc có một thành phần tên trùng chữ `var` là có thể hợp lệ. Nhưng kiểu viết package như thế dễ gây khó hiểu và không nên chủ động chọn cho dự án mới. Điều này **không** thay đổi hạn chế `TypeIdentifier` đối với tên lớp/interface.
+Package name components follow appropriate identifier rules, so having a component spelled `var` can be valid. However, naming a package that way is confusing and should not be chosen intentionally in new projects. This **does not** alter the `TypeIdentifier` restriction on class/interface names.
 
-## 5. Vì sao `class var` không hợp lệ?
+## 5. Why is `class var` invalid?
 
-Các dòng sau **cố ý sai**; đây là ví dụ nhận diện lỗi, không phải chương trình để chạy:
+The lines below are **intentionally wrong**; they are error-identification examples, not a runnable program:
 
 ~~~java
-// class var {}            // SAI: class name yêu cầu TypeIdentifier
-// interface var {}        // SAI: interface name yêu cầu TypeIdentifier
-// enum var { ACTIVE }     // SAI: enum name yêu cầu TypeIdentifier
-// record var(int x) {}    // SAI: record name yêu cầu TypeIdentifier
-// class Box<var> {}       // SAI: generic type parameter name yêu cầu TypeIdentifier
+// class var {}            // INVALID: class name requires TypeIdentifier
+// interface var {}        // INVALID: interface name requires TypeIdentifier
+// enum var { ACTIVE }     // INVALID: enum name requires TypeIdentifier
+// record var(int x) {}    // INVALID: record name requires TypeIdentifier
+// class Box<var> {}       // INVALID: generic type parameter name requires TypeIdentifier
 ~~~
 
-Thay bằng tên kiểu hợp lệ, có ý nghĩa rõ ràng:
+Replace with valid, clearly meaningful type names:
 
 ~~~java
 class Box<T> {
@@ -176,78 +176,78 @@ class Box<T> {
 }
 ~~~
 
-Tên `Box` và `T` đều dùng được làm TypeIdentifier. Chữ `var` không thể được dùng để thay `T` với ý nghĩa “tham số kiểu tự suy luận”.
+The names `Box` and `T` both qualify as `TypeIdentifier`. The word `var` cannot be used in place of `T` to mean an "auto-inferred type parameter."
 
-Cũng không thể thay tên kiểu bằng `var` ở các vị trí **không hỗ trợ local-variable type inference**:
+Nor can you replace a type name with `var` in positions that **do not support local-variable type inference**:
 
 ~~~java
 class WrongPlaces {
-    // private var id = 1;               // SAI: field
-    // static var shared = 10;           // SAI: static field
-    // public var calculate() { return 1; } // SAI: return type
-    // void process(var input) {}        // SAI: regular method parameter
-    // WrongPlaces(var id) {}            // SAI: constructor parameter
+    // private var id = 1;               // INVALID: field
+    // static var shared = 10;           // INVALID: static field
+    // public var calculate() { return 1; } // INVALID: return type
+    // void process(var input) {}        // INVALID: regular method parameter
+    // WrongPlaces(var id) {}            // INVALID: constructor parameter
 }
 ~~~
 
-Các trường hợp này liên quan **cả vị trí cú pháp và quy tắc kiểu**, không có nghĩa `var` là reserved keyword như `class` hay `int`.
+These cases involve **both syntactic position and type rules**; they do not mean `var` is a reserved keyword like `class` or `int`.
 
-## 6. Phân tích chuỗi ký tự: khoảng trắng, ranh giới token và phân biệt hoa/thường
+## 6. Character sequence parsing: whitespace, token boundaries, and case sensitivity
 
-### 6.1. `varName` là một identifier duy nhất
+### 6.1. `varName` is a single identifier
 
 ~~~java
-var name = "An";  // hai token đầu: var, name
-int varName = 1;  // "varName" là một identifier
-int variable = 2; // "variable" là một identifier
+var name = "An";  // first two tokens: var, name
+int varName = 1;  // "varName" is a single identifier
+int variable = 2; // "variable" is a single identifier
 ~~~
 
-Trình phân tích từ vựng **không** tách `varName` thành `var` + `Name`. Java có quy tắc nhận dãy ký tự tạo token dài nhất phù hợp; đồng thời việc dùng contextual keyword cần ngữ cảnh và ranh giới token hợp lệ.
+The lexer **does not** split `varName` into `var` + `Name`. Java uses the longest matching token rule; meanwhile, recognizing a contextual keyword requires valid context and token boundaries.
 
-Nếu viết:
+If you write:
 
 ~~~java
 // varcount = 10;
 ~~~
 
-đây là phép gán cho một tên `varcount`, **không phải** khai báo `var count = 10;`. Nếu `varcount` chưa được khai báo, trình biên dịch báo lỗi tên biến chưa tồn tại.
+this is an assignment to a name `varcount`, **not** a declaration `var count = 10;`. If `varcount` has not been declared, the compiler reports an undeclared variable error.
 
-Khi khai báo bằng `var`, cách đơn giản, đúng và dễ đọc là viết một khoảng trắng giữa từ `var` và tên biến: `var count = 10;`.
+When declaring with `var`, the simple, correct, and readable way is to put a space between `var` and the variable name: `var count = 10;`.
 
-### 6.2. `var` khác `Var`
+### 6.2. `var` differs from `Var`
 
-Java phân biệt chữ hoa và chữ thường:
+Java is case-sensitive:
 
 ~~~java
 class Var {
-    // Tên lớp Var hợp lệ vì khác chuỗi var.
+    // The class name Var is valid because it differs from the lowercase string var.
 }
 ~~~
 
-Trong thân phương thức của lớp có thể viết:
+Inside a method body of the class, you can write:
 
 ~~~java
-Var first = new Var(); // Var là tên một lớp
-var second = new Var(); // var là cú pháp suy luận; second có kiểu Var
+Var first = new Var(); // Var is a class name
+var second = new Var(); // var is inference syntax; second has type Var
 ~~~
 
-Không có quy tắc tự động biến chữ `Var` viết hoa thành contextual keyword `var`.
+There is no rule that automatically turns capitalized `Var` into the contextual keyword `var`.
 
-### 6.3. Chữ `var` trong chuỗi và comment không phải token khai báo
+### 6.3. The letters `var` inside strings and comments are not declaration tokens
 
 ~~~java
-String label = "var"; // ba ký tự của một String literal
-// var trong comment chỉ là nội dung chú thích
+String label = "var"; // three characters of a String literal
+// var inside a comment is just comment text
 ~~~
 
-Không nên kiểm tra việc dùng từ khóa bằng cách tìm mọi chuỗi con “var” trong mã nguồn; một công cụ phân tích đúng cần biết token và ngữ cảnh.
+You should not check keyword usage by searching for every "var" substring in source code; an accurate analyzer must understand tokens and context.
 
-## 7. Cách dùng `var` còn hiệu lực trong Java hiện đại
+## 7. Uses of `var` still valid in modern Java
 
-### 7.1. Khai báo biến cục bộ, vòng lặp và tài nguyên
+### 7.1. Local variable declarations, loops, and resources
 
 ~~~java
-// Những câu lệnh minh họa đặt trong một phương thức:
+// Illustrative statements placed inside a method:
 var value = "Java"; // String
 
 for (var index = 0; index < 2; index++) {
@@ -263,9 +263,9 @@ try (var reader = new java.io.StringReader("OK")) {
 }
 ~~~
 
-Đoạn trên mô tả những vị trí cú pháp Java dùng được `var`. Với `for-each`, trình biên dịch biết kiểu phần tử từ kiểu iterable hoặc mảng; không cần initializer dạng `= ...` trong header vòng lặp. Với `try-with-resources`, tài nguyên phải thỏa các quy tắc của ngôn ngữ và phương thức I/O có thể yêu cầu xử lý ngoại lệ.
+The snippet above illustrates syntactic positions where Java allows `var`. With `for-each`, the compiler knows the element type from the iterable or array type; no `= ...` initializer is needed in the loop header. With `try-with-resources`, the resource must satisfy language rules and I/O methods may require exception handling.
 
-### 7.2. Lambda có kiểu tham số `var` (Java 11+)
+### 7.2. Lambdas with `var` parameter type (Java 11+)
 
 ~~~java
 java.util.function.Function<String, Integer> length =
@@ -273,7 +273,7 @@ java.util.function.Function<String, Integer> length =
 System.out.println(length.apply("Java")); // 4
 ~~~
 
-`var` trong `(var text)` là cú pháp khai báo kiểu tham số lambda, **không** phải khai báo một kiểu tên `var`. Lambda cần ngữ cảnh có kiểu hàm phù hợp. Nếu có nhiều tham số, hãy dùng dạng khai báo nhất quán:
+`var` in `(var text)` is lambda parameter type syntax, **not** declaring a type named `var`. The lambda needs a context with a suitable functional type. When there are multiple parameters, use a consistent declaration style:
 
 ~~~java
 java.util.function.BiFunction<Integer, Integer, Integer> add =
@@ -281,14 +281,14 @@ java.util.function.BiFunction<Integer, Integer, Integer> add =
 System.out.println(add.apply(2, 3)); // 5
 
 // (var left, int right) -> left + right
-// SAI: trộn var với kiểu tường minh trong cùng danh sách tham số lambda.
+// INVALID: mixing var with explicit types in the same lambda parameter list.
 ~~~
 
-Tính năng lambda `var` là của Java 11, không nên gán sai nguồn gốc cho Java 10.
+The `var` lambda parameter feature belongs to Java 11 and should not be misattributed to Java 10.
 
-### 7.3. `var` trong record pattern lồng nhau (Java 21+)
+### 7.3. `var` in nested record patterns (Java 21+)
 
-Java hiện đại còn hỗ trợ cú pháp suy luận kiểu ở các thành phần của record pattern:
+Modern Java also supports type-inference syntax for components of record patterns:
 
 ~~~java
 record Message(String text, int priority) {}
@@ -299,61 +299,61 @@ if (input instanceof Message(var text, var priority)) {
 }
 ~~~
 
-Đây là **đoạn minh họa cú pháp**: khai báo record phải đặt ở vị trí hợp lệ trong chương trình và các câu lệnh nằm trong phương thức/khối phù hợp. `var` suy luận kiểu của thành phần mẫu (nested pattern), không phải tên kiểu. Không được đồng nhất ví dụ này với việc dùng tùy ý `instanceof var value` ở vị trí top-level.
+This is a **syntax-illustration snippet**: the record declaration must be placed in a valid position in the program and the statements inside an appropriate method/block. `var` infers the type of the pattern component (nested pattern), not a type name. Do not conflate this example with arbitrary top-level `instanceof var value`.
 
-## 8. Vai trò từ vựng không thay thế quy tắc suy luận kiểu
+## 8. Lexical role does not override type-inference rules
 
-`var` được phép xuất hiện ở vị trí cú pháp phù hợp nhưng một khai báo vẫn có thể **không hợp lệ** vì initializer không cho phép xác định kiểu:
+Even when `var` is allowed at a syntactic position, a declaration can still be **invalid** because the initializer does not allow determining a type:
 
 ~~~java
-var count = 10;            // hợp lệ: count có kiểu int
-count = 20;                // hợp lệ
-// count = "twenty";       // SAI: String không gán được cho int
+var count = 10;            // valid: count has type int
+count = 20;                // valid
+// count = "twenty";       // INVALID: String cannot be assigned to int
 
-// var unknown;           // SAI: thiếu initializer
-// var absent = null;     // SAI: null đơn lẻ không có kiểu phù hợp
-// var values = {1, 2};   // SAI: array initializer trần
-// var fn = x -> x + 1;   // SAI: lambda thiếu target type
+// var unknown;           // INVALID: missing initializer
+// var absent = null;     // INVALID: standalone null has no suitable type
+// var values = {1, 2};   // INVALID: bare array initializer
+// var fn = x -> x + 1;   // INVALID: lambda lacks target type
 ~~~
 
-Một số lỗi thường gặp khác và cách sửa:
+Other common errors and fixes:
 
-| Đoạn cố ý sai | Nguyên nhân | Cách sửa |
+| Intentionally invalid snippet | Reason | Fix |
 | --- | --- | --- |
-| `var a = 1, b = 2;` | `var` không hỗ trợ khai báo nhiều biến trong một câu lệnh. | `var a = 1; var b = 2;` |
-| `var values[] = new int[2];` | Không được thêm `[]` sau tên biến khi dùng `var`. | `var values = new int[2];` |
-| `var result = null;` | Không suy luận được kiểu từ `null` đơn lẻ. | `String result = null;` nếu đúng ý định. |
-| `var fn = String::length;` | Method reference chưa có kiểu đích. | `Function<String, Integer> fn = String::length;` |
-| `var self = self + 1;` | Initializer tự tham chiếu chính biến đang khai báo. | Khởi tạo từ biểu thức đã có dữ liệu hoặc khai báo kiểu tường minh đúng cách. |
+| `var a = 1, b = 2;` | `var` does not support declaring multiple variables in one statement. | `var a = 1; var b = 2;` |
+| `var values[] = new int[2];` | `[]` cannot be appended after the variable name when using `var`. | `var values = new int[2];` |
+| `var result = null;` | Cannot infer a type from standalone `null`. | `String result = null;` if that is the intent. |
+| `var fn = String::length;` | Method reference has no target type. | `Function<String, Integer> fn = String::length;` |
+| `var self = self + 1;` | Initializer self-references the variable being declared. | Initialize from an expression with existing data or declare an explicit type properly. |
 
-Việc Java vẫn định kiểu tĩnh được thể hiện ngay ở ví dụ `var count = 10;`: `count` luôn có kiểu `int`, không tự biến thành `String` sau phép gán. Không tồn tại kiểu runtime đặc biệt tên `var` tương tự các ngôn ngữ định kiểu động.
+The fact that Java remains statically typed is evident right in `var count = 10;`: `count` always has type `int` and does not turn into `String` upon assignment. There is no special runtime type named `var` akin to dynamically typed languages.
 
-## 9. Chương trình minh họa hoàn chỉnh, chạy bằng Java 17+
+## 9. Complete demonstration program, runnable with Java 17+
 
-Tạo file **`VarLexicalDemo.java`**:
+Create a file named **`VarLexicalDemo.java`**:
 
 ~~~java
 import java.util.function.Function;
 
 public class VarLexicalDemo {
-    // var là tên phương thức hợp lệ.
+    // var is a valid method name.
     static int var() {
         return 7;
     }
 
     static int sameSpelling() {
-        // var thứ nhất: kiểu suy luận; var thứ hai: tên biến.
+        // first var: inferred type; second var: variable name.
         var var = 9;
         return var;
     }
 
     public static void main(String[] args) {
         var count = 2;
-        int var = 5; // var là tên biến
+        int var = 5; // var is a variable name
         var total = count + var;
         var prefix = "Java";
 
-        // Tham số lambda var cần Java 11+.
+        // Lambda var parameter requires Java 11+.
         Function<String, Integer> size = (var text) -> text.length();
 
         System.out.println("count=" + count);
@@ -366,14 +366,14 @@ public class VarLexicalDemo {
 }
 ~~~
 
-Trong thư mục chứa file, chạy:
+In the directory containing the file, run:
 
 ~~~bash
 javac VarLexicalDemo.java
 java VarLexicalDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 count=2
@@ -384,38 +384,38 @@ lambda length=4
 same spelling=9
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `var count = 2;` dùng `var` theo ngữ cảnh `LocalVariableType`; `count` có kiểu `int`.
-2. `int var = 5;` sử dụng chữ `var` làm tên biến hợp lệ.
-3. `var()` gọi phương thức tên `var` và trả về `7`.
-4. `total` nhận kiểu `int` từ biểu thức `count + var`.
-5. `(var text)` được dùng với functional interface `Function<String, Integer>` để suy luận `text` là `String`.
-6. `var var = 9;` trong `sameSpelling()` chứng minh hai token cùng chính tả có thể mang hai vai trò cú pháp khác nhau.
+1. `var count = 2;` uses `var` in the `LocalVariableType` context; `count` has type `int`.
+2. `int var = 5;` uses the word `var` as a valid variable name.
+3. `var()` invokes the method named `var` and returns `7`.
+4. `total` receives type `int` from the expression `count + var`.
+5. `(var text)` is used with the functional interface `Function<String, Integer>` to infer `text` as `String`.
+6. `var var = 9;` in `sameSpelling()` demonstrates that two identically spelled tokens can play two different syntactic roles.
 
-Chương trình có kết quả xác định, không phụ thuộc hệ điều hành hoặc thứ tự của collection. Đây là ví dụ Java 17+ độc lập, có thể sao chép và thực thi; các đoạn đánh dấu cố ý sai ở mục trước không được đưa vào file này.
+The program produces deterministic output, independent of operating system or collection ordering. This is a standalone Java 17+ example that can be copied and executed; the snippets marked intentionally wrong in earlier sections are excluded from this file.
 
-## 10. Tính tương thích và các ngộ nhận phổ biến
+## 10. Compatibility and common misconceptions
 
-Một lý do thiết kế `var` theo ngữ cảnh là hạn chế tác động lên mã có tên biến, phương thức hoặc package trùng chữ `var`. Các định danh này có thể tiếp tục hợp lệ khi nâng phiên bản Java; còn mã dùng `var` làm **tên kiểu** cần được đổi tên để tương thích với Java 10+.
+One design reason for making `var` contextual was to limit impact on existing code with variable, method, or package names matching `var`. Those identifiers can remain valid when upgrading Java versions; code using `var` as a **type name**, however, must be renamed for compatibility with Java 10+.
 
-| Ngộ nhận | Điều chính xác |
+| Misconception | Accurate fact |
 | --- | --- |
-| “`var` là reserved keyword giống `int`.” | Theo JLS hiện đại, `var` là **contextual keyword**. |
-| “Có thể viết `class var` vì `var` không dành riêng mọi ngữ cảnh.” | Sai: `var` bị loại khỏi `TypeIdentifier`. |
-| “`var` không thể làm tên biến/phương thức.” | Có thể, dù khó đọc và không nên dùng cho tên mới. |
-| “`varName` mở đầu bằng keyword `var`.” | `varName` là một identifier độc lập. |
-| “`Var` viết hoa có hiệu lực như `var`.” | Java phân biệt hoa/thường; `Var` có thể là tên lớp hợp lệ. |
-| “`var` tạo ra kiểu động.” | Biến vẫn nhận **kiểu tĩnh** ở thời điểm biên dịch. |
-| “Dùng `var` ở vị trí hợp lệ thì initializer nào cũng được.” | Không: thiếu initializer, `null` đơn lẻ, lambda không có target type... vẫn gây lỗi. |
-| “`var` trong lambda là tính năng Java 10.” | Cú pháp tham số lambda `var` được thêm từ **Java 11**. |
-| “IDE tô màu `var` giống keyword nghĩa là mọi cách dùng đều là keyword.” | Quyết định phụ thuộc cú pháp và ngữ cảnh, không phụ thuộc giao diện tô màu. |
+| "`var` is a reserved keyword like `int`." | Under the modern JLS, `var` is a **contextual keyword**. |
+| "You can write `class var` because `var` is not reserved in every context." | False: `var` is excluded from `TypeIdentifier`. |
+| "`var` cannot be a variable or method name." | It can, though it hurts readability and should not be used for new names. |
+| "`varName` starts with the `var` keyword." | `varName` is a single independent identifier. |
+| "Capitalized `Var` behaves like `var`." | Java is case-sensitive; `Var` can be a valid class name. |
+| "`var` creates dynamic typing." | Variables still receive a **static type** at compile time. |
+| "Using `var` in a valid position works with any initializer." | No: missing initializer, standalone `null`, lambdas without a target type, etc. still fail. |
+| "`var` in lambdas is a Java 10 feature." | `var` lambda parameter syntax was added in **Java 11**. |
+| "My IDE highlights `var` like a keyword, so every use is a keyword." | Behavior depends on syntax and context, not editor syntax highlighting. |
 
-Trong code thực tế, dù Java cho phép `int var = 5;`, hãy ưu tiên đặt tên biến có ý nghĩa như `count`, `retryLimit`, `sourcePath`. Dùng `var` ở vị trí suy luận kiểu khi initializer làm kiểu đủ rõ, chẳng hạn `var users = new ArrayList<String>();`. Khi muốn nhấn mạnh kiểu interface trong chữ ký biến, kiểu tường minh như `List<String> users = new ArrayList<>();` có thể dễ đọc hơn.
+In production code, even though Java permits `int var = 5;`, prefer meaningful variable names like `count`, `retryLimit`, and `sourcePath`. Use `var` in a type-inference position when the initializer makes the type obvious enough, such as `var users = new ArrayList<String>();`. When you want to emphasize an interface type in a variable's signature, an explicit type like `List<String> users = new ArrayList<>();` may be more readable.
 
-## 11. Bài tập và lời giải
+## 11. Exercises and solutions
 
-**Bài 1.** Cho các khai báo:
+**Exercise 1.** Given the declarations:
 
 ~~~java
 int var = 2;
@@ -423,43 +423,43 @@ var count = 3;
 var varName = count + var;
 ~~~
 
-Chữ `var` ở đâu mang nghĩa contextual keyword, ở đâu mang nghĩa identifier?
+Where does `var` act as a contextual keyword, and where as an identifier?
 
-**Lời giải:** `var` trong `int var` là tên biến; `var` ở đầu hai khai báo tiếp theo là cú pháp suy luận kiểu. `varName` là identifier độc lập, không bị tách thành `var` và `Name`.
+**Solution:** `var` in `int var` is a variable name; `var` at the start of the next two declarations is type-inference syntax. `varName` is a standalone identifier and is not split into `var` and `Name`.
 
-**Bài 2.** Phân loại:
+**Exercise 2.** Classify:
 
 ~~~java
 // class var {}        // (A)
 // class Var {}        // (B)
-// var var = 8;        // (C) bên trong phương thức
-// int var = 8;        // (D) bên trong phương thức
+// var var = 8;        // (C) inside a method
+// int var = 8;        // (D) inside a method
 ~~~
 
-**Lời giải:** (A) sai vì `var` không là `TypeIdentifier`; (B) hợp lệ; (C) và (D) hợp lệ nếu xét độc lập và không trùng khai báo trong cùng phạm vi.
+**Solution:** (A) is invalid because `var` is not a `TypeIdentifier`; (B) is valid; (C) and (D) are each valid when considered independently and without redeclaring in the same scope.
 
-**Bài 3.** Vì sao `var name = null;` sai nhưng `String name = null;` có thể hợp lệ?
+**Exercise 3.** Why is `var name = null;` invalid while `String name = null;` can be valid?
 
-**Lời giải:** Với `var`, trình biên dịch phải suy luận kiểu từ initializer, trong khi `null` đơn lẻ không đủ cho quy tắc đó. Với `String`, kiểu đã được khai báo tường minh.
+**Solution:** With `var`, the compiler must infer the type from the initializer, whereas standalone `null` does not suffice for that rule. With `String`, the type is explicitly declared.
 
-**Bài 4.** Có thể đổi tên tham số kiểu generic `T` thành `var` không?
+**Exercise 4.** Can a generic type parameter `T` be renamed to `var`?
 
-**Lời giải:** Không. Tên tham số kiểu yêu cầu `TypeIdentifier` và `var` bị loại khỏi tập tên đó.
+**Solution:** No. Type parameter names require a `TypeIdentifier`, and `var` is excluded from that set of names.
 
-**Bài 5.** Trong chương trình minh họa, vì sao có thể dùng đồng thời `var` và `var()`?
+**Exercise 5.** In the demonstration program, why can `var` and `var()` be used simultaneously?
 
-**Lời giải:** Tên biến và tên phương thức được diễn giải theo ngữ cảnh ngữ pháp khác nhau; lời gọi phương thức sử dụng dấu `()`.
+**Solution:** Variable names and method names are interpreted according to distinct grammatical contexts; method calls use parentheses `()`.
 
-**Bài 6.** Đâu là kiến thức có hiệu lực trong Java mới hơn Java 10?
+**Exercise 6.** Which points are valid in Java versions newer than Java 10?
 
-**Lời giải:** Khai báo `var x = 1;` vẫn hợp lệ; `var` là contextual keyword theo JLS hiện đại; `var` trong tham số lambda được hỗ trợ từ Java 11; cú pháp `var` ở record pattern lồng nhau dùng từ Java 21+.
+**Solution:** The declaration `var x = 1;` remains valid; `var` is a contextual keyword per the modern JLS; `var` in lambda parameters is supported since Java 11; `var` syntax in nested record patterns works in Java 21+.
 
-## 12. Nguồn kỹ thuật chính thống
+## 12. Official technical resources
 
-- [Java Language Specification 26 — Chapter 3, Lexical Structure (`3.8, `3.9)](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-3.html): identifier, contextual keyword, TypeIdentifier, quy tắc tách token.
-- [Java Language Specification 26 — `14.4 Local Variable Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html): vai trò `LocalVariableType`, initializer và các lỗi khi dùng `var`.
-- [Java Language Specification 26 — `15.27 Lambda Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.27): tham số lambda và kiểu đích.
-- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): cách áp dụng `var` trong mã Java.
-- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): thiết kế của tính năng từ Java 10.
+- [Java Language Specification 26 — Chapter 3, Lexical Structure (`3.8, `3.9)](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-3.html): identifiers, contextual keywords, `TypeIdentifier`, tokenization rules.
+- [Java Language Specification 26 — `14.4 Local Variable Declarations](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-14.html): role of `LocalVariableType`, initializers, and errors when using `var`.
+- [Java Language Specification 26 — `15.27 Lambda Expressions](https://docs.oracle.com/en/java/javase/26/docs/specs/jls/jls-15.html#jls-15.27): lambda parameters and target types.
+- [Oracle Java 17 — Local Variable Type Inference](https://docs.oracle.com/en/java/javase/17/language/local-variable-type-inference.html): how to apply `var` in Java code.
+- [OpenJDK JEP 286 — Local-Variable Type Inference](https://openjdk.org/jeps/286): design of the feature from Java 10.
 
-**Ghi nhớ:** `var` là **contextual keyword** trong Java hiện đại, được nhận diện với ý nghĩa đặc biệt ở vị trí cú pháp thích hợp. Tên biến hoặc phương thức có thể là `var`, nhưng **tên kiểu không được là `var`**. Dù dùng cú pháp nào, Java vẫn kiểm tra kiểu tĩnh khi biên dịch.
+**Takeaway:** `var` is a **contextual keyword** in modern Java, recognized with special meaning in designated syntactic positions. A variable or method name can be `var`, but **a type name cannot be `var`**. Regardless of syntax, Java still performs static type checking at compile time.

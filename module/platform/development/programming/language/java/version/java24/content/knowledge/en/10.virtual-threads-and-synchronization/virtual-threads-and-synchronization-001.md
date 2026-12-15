@@ -1,76 +1,76 @@
 # JEP 491: Synchronize Virtual Threads without Pinning
 
-> **Module:** `JAVA_VERSION_JAVA24` · **Chương:** Virtual thread và synchronized.
+> **Module:** `JAVA_VERSION_JAVA24` · **Chapter:** Virtual threads and synchronized.
 >
-> **Mục tiêu:** giải thích virtual thread và carrier thread, xác định chính xác loại *pinning* được JEP 491 xử lý, phân biệt tình trạng giữ monitor với việc giữ carrier, sử dụng `synchronized` an toàn trên JDK 24+, quan sát các trường hợp pinning còn lại bằng JFR và lập kế hoạch kiểm thử/nâng cấp.
+> **Objective:** explain virtual threads and carrier threads, identify the exact type of *pinning* addressed by JEP 491, distinguish holding a monitor from holding a carrier, use `synchronized` safely on JDK 24+, observe remaining pinning cases with JFR, and plan testing/upgrades.
 
-**Trạng thái phiên bản:** **JEP 491 — Synchronize Virtual Threads without Pinning** được tích hợp thành cải tiến runtime **chuẩn trong JDK 24**. Đây không phải API preview hay tính năng cần bật `--enable-preview`. Virtual threads đã là tính năng chuẩn từ **JDK 21 (JEP 444)**. Ở JDK 24 trở lên, `synchronized` thông thường không còn là nguyên nhân trực tiếp khiến một virtual thread bị *pin* vào carrier khi nó chờ monitor hoặc gặp blocking operation trong vùng đồng bộ. Điều này tiếp tục có ý nghĩa khi chạy các bản JDK hiện hành.
+**Release status:** **JEP 491 — Synchronize Virtual Threads without Pinning** was integrated as a **standard runtime improvement in JDK 24**. It is not a preview API or a feature requiring `--enable-preview`. Virtual threads have been a standard feature since **JDK 21 (JEP 444)**. From JDK 24 onward, ordinary `synchronized` is no longer a direct cause of a virtual thread being *pinned* to its carrier when waiting on a monitor or encountering a blocking operation inside a synchronized region. This continues to apply when running current JDK releases.
 
-**Giới hạn bắt buộc nhớ:** JEP 491 **không xóa mọi pinning**, không làm mọi câu lệnh blocking trở nên không tốn chi phí, không sửa race condition/deadlock, cũng không biến virtual threads thành giải pháp tăng tốc CPU. Những lời khuyên cũ kiểu “hễ có `synchronized` thì phải chuyển thành `ReentrantLock` để virtual threads không pin” áp dụng cho hành vi **JDK 21–23**, không nên sao chép nguyên vào code chạy **JDK 24+**.
+**Mandatory limitations to remember:** JEP 491 **does not eliminate all pinning**, does not make every blocking statement cost-free, does not fix race conditions/deadlocks, and does not turn virtual threads into a CPU acceleration solution. Old advice such as “whenever there is `synchronized`, you must convert it to `ReentrantLock` so virtual threads do not pin” applied to **JDK 21–23** behavior and should not be copied verbatim into code running on **JDK 24+**.
 
-## 1. Vì sao virtual threads cần không giữ carrier khi chờ?
+## 1. Why do virtual threads need not to hold the carrier while waiting?
 
-### 1.1. Hai loại thread và một bộ lập lịch
+### 1.1. Two kinds of threads and one scheduler
 
-Java phân biệt:
+Java distinguishes between:
 
-- **Platform thread**: `Thread` gắn với thread hệ điều hành (OS thread) trong suốt thời gian sống; việc có quá nhiều platform threads làm tiêu tốn bộ nhớ/tài nguyên hệ điều hành.
-- **Virtual thread**: cũng là `java.lang.Thread`, nhưng được JVM lập lịch; trong lúc thực thi Java code, nó được *mount* lên một platform thread gọi là **carrier**.
-- **Unmount**: khi virtual thread đi vào một thao tác chờ được hỗ trợ, JVM có thể tạm treo virtual thread và giải phóng carrier để chạy virtual thread khác. Khi sẵn sàng, nó được mount lại, có thể trên carrier khác.
-- **Pinning**: trong một số tình huống, virtual thread không thể unmount khi blocking, khiến carrier cũng bị giữ lại suốt thời gian chờ. Nếu xảy ra thường xuyên và kéo dài, throughput của hệ thống có thể giảm.
+- **Platform thread**: a `Thread` bound to an operating system (OS) thread for its entire lifetime; having too many platform threads consumes OS memory and resources.
+- **Virtual thread**: also a `java.lang.Thread`, but scheduled by the JVM; while executing Java code, it is *mounted* onto a platform thread called a **carrier**.
+- **Unmount**: when a virtual thread enters a supported waiting operation, the JVM can suspend the virtual thread and release the carrier to run another virtual thread. When ready, it is mounted again, potentially on a different carrier.
+- **Pinning**: in certain situations, a virtual thread cannot unmount while blocking, causing the carrier to remain held for the entire wait duration. If this occurs frequently and for long periods, system throughput may degrade.
 
 ```text
 Virtual thread A ── mount ──> Carrier #1 ──> CPU
        │
-       ├─ Chạy mã Java / xử lý request
+       ├─ Executes Java code / processes request
        │
-       ├─ Gặp blocking operation có thể unmount
-       │       └─ A tạm treo; Carrier #1 phục vụ Virtual thread B
+       ├─ Encounters a blocking operation that can unmount
+       │       └─ A suspends; Carrier #1 serves Virtual thread B
        │
-       └─ Khi sẵn sàng: A được mount lại (không cần cùng carrier)
+       └─ When ready: A is mounted again (does not need the same carrier)
 ```
 
-Vì virtual threads nhẹ, một ứng dụng nhiều request chờ I/O có thể sử dụng rất nhiều virtual threads nhưng không cần số carrier tương ứng bằng số request. **Virtual threads tăng khả năng mở rộng khi tác vụ chờ I/O**, không tự làm một phép tính CPU đơn lẻ nhanh hơn.
+Because virtual threads are lightweight, an application with many I/O-waiting requests can use a very large number of virtual threads without needing a corresponding number of carriers equal to the number of requests. **Virtual threads increase scalability for I/O-waiting tasks**; they do not inherently make a single CPU calculation faster.
 
-### 1.2. Khi nào giữ carrier thành vấn đề?
+### 1.2. When does holding a carrier become a problem?
 
-Giả sử một server có rất nhiều request, mỗi request chờ database hoặc mạng. Nếu các virtual threads có thể unmount trong khi chờ, những carrier hữu hạn sẽ tiếp tục xử lý request khác. Nếu nhiều virtual threads bị pin trong lúc chờ lâu, số carrier còn rảnh giảm; tác vụ sẵn sàng chạy có thể phải đợi.
+Suppose a server has very many requests, each waiting on a database or the network. If virtual threads can unmount while waiting, the finite number of carriers will continue processing other requests. If many virtual threads are pinned during long waits, the number of available carriers drops; tasks that are ready to run may have to wait.
 
-Tuy vậy, **pinning không đồng nghĩa bug về dữ liệu**. Nó là vấn đề tài nguyên và khả năng phục vụ đồng thời. Cần phân biệt ba tình trạng:
+However, **pinning is not synonymous with a data bug**. It is a resource and concurrency-serving issue. Three conditions must be distinguished:
 
-| Tình trạng | Bản chất | Câu hỏi chẩn đoán |
+| Condition | Nature | Diagnostic question |
 | --- | --- | --- |
-| **Chờ monitor** | Thread đợi lấy khóa từ `synchronized` | Ai đang giữ lock và trong bao lâu? |
-| **Pinning carrier** | Virtual thread đang blocking nhưng không thể unmount | Có native/foreign/VM frame hoặc nguyên nhân pinning khác không? |
-| **Deadlock** | Các thread chờ tài nguyên lẫn nhau và không thể tiến triển | Có chu trình khóa hoặc phụ thuộc vòng không? |
+| **Waiting on a monitor** | Thread is waiting to acquire the lock from `synchronized` | Who is holding the lock and for how long? |
+| **Carrier pinning** | Virtual thread is blocking but cannot unmount | Is there a native/foreign/VM frame or another pinning cause? |
+| **Deadlock** | Threads wait on each other's resources and cannot make progress | Is there a lock cycle or circular dependency? |
 
-Một thread **có thể chờ monitor mà không pin carrier** trên JDK 24+. Điều này làm giảm áp lực carrier, nhưng không làm biến mất thời gian chờ lock.
+A thread **can wait on a monitor without pinning its carrier** on JDK 24+. This reduces carrier pressure, though it does not eliminate lock waiting time.
 
-## 2. `synchronized` vốn bảo đảm điều gì?
+## 2. What does `synchronized` inherently guarantee?
 
-Java dùng **intrinsic monitor** cho một object. Cú pháp:
+Java uses an **intrinsic monitor** for an object. Syntax:
 
 ```java
 private final Object lock = new Object();
 
 void update() {
     synchronized (lock) {
-        // Chỉ một thread được giữ monitor này tại một thời điểm.
+        // Only one thread may hold this monitor at a time.
     }
 }
 ```
 
-Hoặc khóa implicit monitor của `this`:
+Or locking the implicit monitor of `this`:
 
 ```java
 synchronized void update() {
-    // Tương đương synchronized (this) quanh thân method.
+    // Equivalent to synchronized (this) around the method body.
 }
 ```
 
-Mỗi monitor cung cấp **mutual exclusion** và **happens-before** theo Java Memory Model khi một thread nhả monitor và thread khác lấy monitor đó sau này. `synchronized` giúp bảo vệ invariant của trạng thái chung; JEP 491 **không thay đổi** các bảo đảm cơ bản này.
+Each monitor provides **mutual exclusion** and a **happens-before** relationship according to the Java Memory Model when one thread releases the monitor and another thread acquires that monitor later. `synchronized` helps protect invariants of shared state; JEP 491 **does not change** these fundamental guarantees.
 
-Ví dụ dùng được trên **Java 21+**:
+An example usable on **Java 21+**:
 
 ```java
 public final class ThreadSafeCounter {
@@ -86,79 +86,79 @@ public final class ThreadSafeCounter {
 }
 ```
 
-Trong khi các thread cùng tăng `value`, `synchronized` bảo đảm không mất lượt tăng vì race condition và `get()` quan sát giá trị phù hợp với đồng bộ hóa. Thay vào đó dùng `volatile long value` **không đủ** để làm phép `value++` trở thành atomic. Lựa chọn khác có thể là `AtomicLong` nếu đáp ứng tốt hơn yêu cầu.
+While threads concurrently increment `value`, `synchronized` ensures no increments are lost due to a race condition and `get()` observes a value consistent with synchronization. Using `volatile long value` instead is **not sufficient** to make the `value++` operation atomic. Another option could be `AtomicLong` if it better meets the requirements.
 
-### 2.1. Pinning không phải đặc tính ngữ nghĩa của `synchronized`
+### 2.1. Pinning is not a semantic property of `synchronized`
 
-Quy tắc monitor trong ngôn ngữ Java và cách HotSpot quản lý việc **mount/unmount** virtual threads là hai tầng khác nhau:
+Monitor rules in the Java language and how HotSpot manages **mounting/unmounting** virtual threads are two separate layers:
 
 ```text
           Java language / memory model
-           synchronized và monitor
+           synchronized and monitors
                     │
       mutual exclusion + happens-before
                     │
-              HotSpot runtime
+               HotSpot runtime
      ┌──────────────┴───────────────┐
      │                              │
 JDK 21–23                        JDK 24+
-cơ chế monitor                    JEP 491
-có thể pin carrier                thay đổi quản lý monitor
-khi blocking                      để virtual thread unmount
+monitor mechanism                 JEP 491
+may pin carrier                   changes monitor management
+when blocking                     so virtual thread unmounts
 ```
 
-Do đó, đổi JDK có thể cải thiện khả năng mở rộng mà **không cần sửa lại mọi `synchronized`**. Vẫn phải giữ việc bảo vệ dữ liệu và xử lý khóa cẩn thận như trước.
+Therefore, upgrading the JDK can improve scalability **without needing to rewrite every `synchronized`**. Data protection and careful lock handling must still be maintained as before.
 
-## 3. Trước JDK 24, những tình huống monitor nào gây pinning?
+## 3. Before JDK 24, which monitor situations caused pinning?
 
-Trong các JDK **21–23**, virtual thread có thể bị pin khi:
+In **JDK 21–23**, a virtual thread could be pinned when:
 
-1. **Blocking khi đi vào `synchronized`** vì monitor đang do thread khác giữ.
-2. **Blocking bên trong `synchronized`**, ví dụ `Thread.sleep`, chờ I/O mạng hoặc park.
-3. **Gọi `Object.wait()`** trên monitor và chờ được đánh thức.
+1. **Blocking on entering `synchronized`** because the monitor was held by another thread.
+2. **Blocking inside `synchronized`**, such as `Thread.sleep`, network I/O waits, or parking.
+3. **Calling `Object.wait()`** on a monitor and waiting to be woken up.
 
-Ví dụ minh họa vấn đề cũ:
+Example illustrating the old issue:
 
 ```java
 private final Object lock = new Object();
 
 void slowOperation() throws InterruptedException {
     synchronized (lock) {
-        Thread.sleep(500); // JDK 21–23: sleep khi đang giữ monitor có thể pin.
+        Thread.sleep(500); // JDK 21–23: sleeping while holding a monitor may pin.
     }
 }
 ```
 
-Ở JDK 21–23, một virtual thread đang `sleep` **trong vùng monitor** có thể tiếp tục chiếm carrier. Cùng ví dụ trên ở **JDK 24+** không còn pin carrier chỉ vì giữ monitor. Từ đó suy ra: thay `synchronized` bằng `ReentrantLock` **chỉ vì lý do pinning do monitor** không còn là khuyến nghị chung cho JDK 24+.
+In JDK 21–23, a virtual thread calling `sleep` **inside a monitor region** could continue occupying its carrier. The exact same example on **JDK 24+** no longer pins the carrier solely for holding the monitor. It follows that replacing `synchronized` with `ReentrantLock` **solely because of monitor-related pinning** is no longer a general recommendation for JDK 24+.
 
-**Nhưng:** dù không pin carrier, `sleep` trong vùng khóa vẫn **giữ monitor**. Các thread khác muốn lấy cùng `lock` vẫn phải đợi 500 ms hoặc lâu hơn. JEP 491 thay đổi **cách JVM chờ**, không loại bỏ **cạnh tranh tài nguyên được bảo vệ bởi khóa**.
+**However:** even without pinning the carrier, `sleep` inside a synchronized block still **holds the monitor**. Other threads wanting to acquire the same `lock` still have to wait 500 ms or longer. JEP 491 changes **how the JVM waits**, not eliminating **contention over the resource protected by the lock**.
 
-## 4. JEP 491 đã thay đổi gì trong HotSpot?
+## 4. What did JEP 491 change in HotSpot?
 
-Mục tiêu của JEP 491 là cho phép virtual threads chờ các hoạt động monitor mà **không buộc giữ carrier đang mount**.
+The goal of JEP 491 is to allow virtual threads to wait on monitor operations without **forcing them to hold the mounted carrier**.
 
-### 4.1. Ba tình huống cải tiến chính
+### 4.1. Three main improved scenarios
 
-| Hoạt động | JDK 21–23 | JDK 24+ với JEP 491 |
+| Operation | JDK 21–23 | JDK 24+ with JEP 491 |
 | --- | --- | --- |
-| Chờ vào `synchronized` vì monitor đang bị giữ | Có thể pin carrier khi blocked | Có thể unmount, carrier phục vụ tác vụ khác |
-| Chờ I/O / `sleep` / `park` được hỗ trợ trong vùng `synchronized` | Giữ monitor khiến virtual thread bị pin | Có thể unmount mà vẫn duy trì đúng ownership của monitor |
-| `Object.wait()` trong vùng đồng bộ hợp lệ | Cơ chế cũ có thể pin | Có thể chờ và được đánh thức mà không pin **chỉ vì monitor**; quy tắc release/reacquire vẫn giữ nguyên |
+| Waiting to enter `synchronized` because the monitor is held | May pin carrier while blocked | Can unmount; carrier serves other tasks |
+| Supported I/O wait / `sleep` / `park` inside `synchronized` | Holding the monitor causes virtual thread pinning | Can unmount while maintaining proper monitor ownership |
+| `Object.wait()` in a valid synchronized region | Old mechanism could pin | Can wait and be woken up without pinning **solely due to the monitor**; release/reacquire rules remain unchanged |
 
-JEP 491 điều chỉnh thực thi monitor sao cho ownership gắn đúng với **virtual thread** và không làm pin nó với carrier. Khi virtual thread không chạy, carrier được sử dụng lại; khi virtual thread tiếp tục, JVM khôi phục bối cảnh và quan hệ monitor đúng quy tắc.
+JEP 491 adjusts monitor execution so that ownership is properly tied to the **virtual thread** and does not pin it to the carrier. When the virtual thread is not running, the carrier is reused; when the virtual thread resumes, the JVM restores the context and monitor relationships according to the rules.
 
-### 4.2. Điều không thay đổi
+### 4.2. What does not change
 
-- `synchronized` vẫn **loại trừ tương hỗ**: hai virtual threads không cùng sở hữu monitor theo cách làm mất tính chính xác của critical section.
-- `wait()` phải gọi khi **đang giữ monitor**; nó nhả monitor để chờ và lấy lại monitor trước khi trở về theo đúng hợp đồng.
-- `notify()`/`notifyAll()` chỉ gửi tín hiệu đến các thread đang chờ monitor; chúng **không tự nhả khóa ngay lập tức** cho tới khi thread thông báo rời vùng đồng bộ.
-- Java vẫn có deadlock, starvation và contention nếu lập trình viên thiết kế khóa chưa phù hợp.
-- Native/foreign calls và một số đường thực thi JVM vẫn có thể pin carrier.
-- Nếu thao tác blocking không hỗ trợ unmount hoặc bị pin vì nguyên nhân **khác monitor**, JEP 491 không bảo đảm carrier được giải phóng.
+- `synchronized` remains **mutually exclusive**: two virtual threads cannot concurrently own the monitor in a way that breaks critical section correctness.
+- `wait()` must be called while **holding the monitor**; it releases the monitor to wait and reacquires the monitor before returning per its contract.
+- `notify()`/`notifyAll()` only signal threads waiting on the monitor; they **do not immediately release the lock** until the notifying thread exits the synchronized region.
+- Java still has deadlocks, starvation, and contention if developers design locking poorly.
+- Native/foreign calls and certain JVM execution paths can still pin the carrier.
+- If a blocking operation does not support unmounting or pins for a reason **other than a monitor**, JEP 491 does not guarantee the carrier will be released.
 
-## 5. Ví dụ thực tế: monitor bảo vệ trạng thái và blocking I/O
+## 5. Practical example: monitor protecting state and blocking I/O
 
-Xét một dịch vụ cache nhỏ:
+Consider a small cache service:
 
 ```java
 import java.util.HashMap;
@@ -174,7 +174,7 @@ public final class LockedCache {
                 return result;
             }
 
-            // Giả lập I/O của nguồn dữ liệu: 100 ms.
+            // Simulate data source I/O: 100 ms.
             Thread.sleep(100);
             result = "value-" + key;
             cache.put(key, result);
@@ -184,22 +184,22 @@ public final class LockedCache {
 }
 ```
 
-Code này biên dịch trên Java 21+. Từ **JDK 24**, `Thread.sleep` trong vùng `synchronized` không còn là nguyên nhân trực tiếp pin carrier. Nhưng code **vẫn có vấn đề hiệu năng**: mọi request trùng hoặc khác `key` đều phải xếp hàng vì lock phủ cả quá trình tải dữ liệu.
+This code compiles on Java 21+. Starting in **JDK 24**, `Thread.sleep` inside `synchronized` is no longer a direct cause of carrier pinning. However, the code **still has a performance issue**: every request, whether for the same or different `key`, must queue up because the lock covers the entire data-loading process.
 
-**Không pin carrier** và **không giữ lock dài** là hai mục tiêu độc lập:
+**Not pinning the carrier** and **not holding a lock for a long time** are two independent goals:
 
-| Tiêu chí | Trong `synchronized` ở ví dụ | Nếu đưa công việc chờ ra ngoài lock |
+| Criterion | Inside `synchronized` in the example | If waiting work is moved outside the lock |
 | --- | --- | --- |
-| Pinning do monitor trên JDK 24+ | Không | Không |
-| Thời gian giữ monitor | Khoảng thời gian I/O cộng thao tác Map | Ngắn hơn |
-| Mức song song của các key độc lập | Bị hạn chế bởi một lock | Có thể cải thiện |
-| Rủi ro nạp trùng key | Thường tránh được khi chỉ một thread nạp | Phải xử lý riêng nếu không muốn tải trùng |
+| Monitor-related pinning on JDK 24+ | No | No |
+| Monitor hold time | I/O duration plus Map operations | Shorter |
+| Parallelism for independent keys | Restricted by a single lock | Can be improved |
+| Risk of duplicate key loading | Usually avoided when only one thread loads | Must be handled separately if duplicate loading is undesirable |
 
-Một cách thiết kế khác là dùng `ConcurrentHashMap`, cơ chế tải theo khóa hoặc future/promise có kiểm soát, tùy yêu cầu cache. **Đừng tùy tiện chuyển I/O ra ngoài khóa mà làm mất invariant hoặc sinh tải trùng ngoài ý muốn**; hãy xác định yêu cầu nhất quán trước.
+Another design approach is using `ConcurrentHashMap`, per-key loading mechanisms, or controlled futures/promises, depending on cache requirements. **Do not arbitrarily move I/O outside a lock in a way that breaks invariants or causes unintended duplicate loads**; determine consistency requirements first.
 
-### 5.1. Tách khối tính toán khỏi thời gian chờ khi có thể
+### 5.1. Separate computation blocks from waiting time when possible
 
-Với một tác vụ chờ dịch vụ ngoài, nếu lock chỉ bảo vệ bộ đếm thống kê, nên giữ lock trong phần cập nhật ngắn:
+For a task waiting on an external service, if a lock only protects a statistics counter, keep the lock around the short update:
 
 ```java
 import java.util.concurrent.atomic.AtomicLong;
@@ -208,7 +208,7 @@ public class RequestMetrics {
     private final AtomicLong completed = new AtomicLong();
 
     String request(String key) throws InterruptedException {
-        String response = simulateRemote(key); // Chờ ở ngoài critical section.
+        String response = simulateRemote(key); // Wait outside the critical section.
         completed.incrementAndGet();
         return response;
     }
@@ -225,11 +225,11 @@ public class RequestMetrics {
 }
 ```
 
-`AtomicLong` ở đây phù hợp vì yêu cầu chỉ là tăng đếm atomic. Nếu invariant gồm **nhiều field phải thay đổi cùng nhau**, cần dùng lock hoặc cách đồng bộ khác cho toàn bộ invariant; không thay bằng một atomic field rồi cho rằng hệ thống đã thread-safe.
+`AtomicLong` is appropriate here because the requirement is simply an atomic increment. If an invariant involves **multiple fields that must change together**, a lock or another synchronization mechanism is required for the entire invariant; do not replace it with a single atomic field and assume the system is thread-safe.
 
-## 6. Ví dụ chạy virtual threads qua một synchronized block
+## 6. Example running virtual threads through a synchronized block
 
-Chương trình sau dùng **API chuẩn từ Java 21** và được thiết kế để chạy cả trên JDK 21 lẫn JDK 24+:
+The following program uses **standard APIs from Java 21** and is designed to run on both JDK 21 and JDK 24+:
 
 ```java
 import java.util.ArrayList;
@@ -256,7 +256,7 @@ public class MonitorWithVirtualThreads {
                 ));
             }
             for (Future<?> task : tasks) {
-                task.get(); // Bảo đảm mọi tác vụ đã hoàn tất.
+                task.get(); // Ensure all tasks have completed.
             }
         }
 
@@ -268,15 +268,15 @@ public class MonitorWithVirtualThreads {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 counter=10000
 ```
 
-Ví dụ giúp kiểm tra **tính đúng đắn của monitor** và lifecycle executor. Nó **không chứng minh trực tiếp đã có hoặc không có pinning**, vì critical section chỉ làm một phép tăng rất nhanh. Muốn đánh giá tác động của JEP 491, phải thiết kế workload có chờ lâu, có contention hoặc I/O thích hợp, rồi thu thập chỉ số thay vì nhìn mỗi thời gian chạy một vòng nhỏ.
+This example helps verify **monitor correctness** and executor lifecycle. It **does not directly prove the presence or absence of pinning**, because the critical section only performs a very fast increment. To evaluate the impact of JEP 491, you must design a workload with long waits, appropriate contention, or I/O, and collect metrics rather than just looking at the runtime of a small loop.
 
-### 6.1. Thử nghiệm minh họa chờ trong monitor
+### 6.1. Experiment demonstrating waiting inside a monitor
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -310,17 +310,17 @@ public class BlockingInsideMonitor {
 }
 ```
 
-Bài thực hành:
+Practice exercise:
 
-1. Chạy chương trình với JDK 21 hoặc 23 và JDK 24+.
-2. Với môi trường kiểm thử riêng, có thể thêm `-Djdk.virtualThreadScheduler.parallelism=1` để giảm số carrier mục tiêu, khiến khác biệt về khả năng phục vụ tác vụ độc lập dễ quan sát hơn.
-3. Dùng JFR để đo nếu có pinning; đừng chỉ dựa vào một dòng `println` hoặc một lần đo thời gian.
+1. Run the program on JDK 21 or 23 and on JDK 24+.
+2. In an isolated test environment, you can add `-Djdk.virtualThreadScheduler.parallelism=1` to reduce the target number of carriers, making differences in serving the independent task easier to observe.
+3. Use JFR to measure whether pinning occurs; do not rely solely on a single `println` line or a single timing measurement.
 
-**Lưu ý kỹ thuật:** cờ `jdk.virtualThreadScheduler.parallelism` là tham số bộ lập lịch phục vụ kiểm thử, **không phải** cách khắc phục deadlock hay giải pháp tối ưu production mặc định. Một lần chạy cụ thể vẫn chịu tác động của JVM, OS, JIT và lịch thực thi; kết luận dựa vào nhiều lần đo và dữ liệu JFR.
+**Technical note:** the `jdk.virtualThreadScheduler.parallelism` flag is a scheduler parameter intended for testing, **not** a deadlock workaround or a default production optimization. Any single run is still affected by the JVM, OS, JIT, and execution schedule; base conclusions on multiple runs and JFR data.
 
-## 7. `Object.wait` và `notifyAll` vẫn tuân theo điều kiện vòng lặp
+## 7. `Object.wait` and `notifyAll` still follow loop conditions
 
-JEP 491 cũng xử lý trường hợp virtual threads cần dùng cơ chế chờ/tín hiệu dựa trên monitor. Mẫu mã an toàn vẫn dùng vòng `while`, không dùng `if`, vì có thể xảy ra **spurious wakeups** và nhiều thread có thể cạnh tranh điều kiện sau khi thức dậy.
+JEP 491 also handles cases where virtual threads need to use monitor-based wait/signal mechanisms. Safe code still uses a `while` loop, not an `if`, because **spurious wakeups** can occur and multiple threads may compete for the condition after waking up.
 
 ```java
 public final class Gate {
@@ -328,7 +328,7 @@ public final class Gate {
 
     public synchronized void awaitOpen() throws InterruptedException {
         while (!open) {
-            wait(); // Nhả monitor, chờ, rồi phải lấy lại monitor trước khi về.
+            wait(); // Releases monitor, waits, and must reacquire monitor before returning.
         }
     }
 
@@ -339,28 +339,28 @@ public final class Gate {
 }
 ```
 
-Ở JDK 24+, virtual thread có thể chờ `Object.wait()` mà không pin carrier **chỉ vì cơ chế monitor này**. Nhưng:
+On JDK 24+, a virtual thread can wait in `Object.wait()` without pinning its carrier **solely due to this monitor mechanism**. However:
 
-- `wait()` vẫn nhả monitor của đối tượng đang được đợi; `notifyAll()` không thay đổi quyền sở hữu monitor.
-- Lời gọi `wait()` ngoài synchronized tương ứng sẽ ném `IllegalMonitorStateException`.
-- Không được coi `notifyAll()` là cam kết mọi thread sẽ lập tức tiếp tục; chúng phải cạnh tranh lấy lại monitor.
-- Cancellation/interruption vẫn có thể báo `InterruptedException`, cần xử lý theo hợp đồng API.
-- Với yêu cầu `await` điều kiện phức tạp, timeout hoặc nhiều loại tín hiệu, `ReentrantLock` và `Condition` vẫn là các lựa chọn hữu ích **vì tính năng đồng bộ**, không phải vì cần tránh monitor pinning trên JDK 24+.
+- `wait()` still releases the monitor of the waited-upon object; `notifyAll()` does not change monitor ownership.
+- Calling `wait()` outside a corresponding synchronized block throws `IllegalMonitorStateException`.
+- Do not assume `notifyAll()` guarantees every thread will immediately resume; they must compete to reacquire the monitor.
+- Cancellation/interruption can still throw `InterruptedException`, which must be handled according to the API contract.
+- For complex condition `await` requirements, timeouts, or multiple signal types, `ReentrantLock` and `Condition` remain useful options **for their synchronization features**, not because monitor pinning must be avoided on JDK 24+.
 
-## 8. `ReentrantLock` có còn cần thiết không?
+## 8. Is `ReentrantLock` still needed?
 
-**Có**, nhưng lựa chọn nên dựa trên những đặc tính của khóa:
+**Yes**, but the choice should be based on lock characteristics:
 
-| Nhu cầu | `synchronized` | `ReentrantLock` |
+| Need | `synchronized` | `ReentrantLock` |
 | --- | --- | --- |
-| Khóa ngắn, bảo vệ invariant chung | Thường đủ và dễ đọc | Có thể dùng nhưng thêm quản lý thủ công |
-| `tryLock()` không chờ | Không có API tương đương trực tiếp | Có |
-| Khóa có timeout | Không có cú pháp acquire-timeout đơn giản | `tryLock(timeout, unit)` |
-| Chờ lấy khóa có thể interrupt | Không có API monitorenter interruptible trực tiếp | `lockInterruptibly()` |
-| Nhiều `Condition` trên cùng lock | `wait/notify` ít biểu đạt hơn | Hỗ trợ `newCondition()` |
-| Mục đích duy nhất là tránh monitor pinning **trên JDK 24+** | **Không cần thay** chỉ vì điều này | Không mang lợi ích đặc thù ấy |
+| Short lock protecting shared invariants | Usually sufficient and readable | Usable, but adds manual management |
+| Non-blocking `tryLock()` | No direct API equivalent | Yes |
+| Lock with timeout | No simple acquire-timeout syntax | `tryLock(timeout, unit)` |
+| Interruptible lock acquisition | No direct interruptible monitorenter API | `lockInterruptibly()` |
+| Multiple `Condition`s on the same lock | `wait/notify` is less expressive | Supports `newCondition()` |
+| Sole purpose is avoiding monitor pinning **on JDK 24+** | **No need to replace** for this reason alone | Provides no special advantage for that |
 
-Ví dụ khi yêu cầu timeout là có thật:
+Example when a timeout requirement is genuine:
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -384,83 +384,83 @@ public class TimedAccess {
 }
 ```
 
-`finally` bảo đảm nhả lock khi code bên trong ném ngoại lệ. Với `synchronized`, compiler/JVM giúp nhả monitor khi rời block do exception; không cần viết `unlock()` thủ công.
+`finally` ensures the lock is released if the inner code throws an exception. With `synchronized`, the compiler/JVM ensures the monitor is released when exiting the block due to an exception; there is no need to write `unlock()` manually.
 
-**Cẩn thận:** việc thay một cách cơ học `synchronized` → `ReentrantLock` có thể làm mất thiết kế `wait/notify` ban đầu, gây sai thứ tự khóa, quên `unlock()` hoặc phá khả năng tương thích. Trên JDK 24+ hãy kiểm tra hiệu năng thực tế và yêu cầu API trước khi refactor.
+**Caution:** mechanically replacing `synchronized` → `ReentrantLock` can break the original `wait/notify` design, introduce incorrect lock ordering, forget `unlock()`, or break compatibility. On JDK 24+, check actual performance and API requirements before refactoring.
 
-## 9. Pinning nào vẫn có thể xảy ra trên JDK 24 và mới hơn?
+## 9. Which pinning can still happen on JDK 24 and newer?
 
-JEP 491 xử lý **pinning liên quan monitor Java thông thường**. Pinning còn lại có thể do:
+JEP 491 addresses **pinning related to ordinary Java monitors**. Remaining pinning can be caused by:
 
-1. **Native methods/JNI và foreign functions**: virtual thread đi qua native/FFM code và chưa thể unmount an toàn ở những đường thực thi nhất định.
-2. **Callback từ native/foreign code trở về Java** rồi đi vào blocking operation khi stack còn native frame, làm carrier không được giải phóng.
-3. **Một số hoạt động JVM liên quan nạp/khởi tạo class**, chẳng hạn chờ hoàn tất khởi tạo một class do thread khác thực hiện.
-4. **Một số I/O hoặc thao tác hệ điều hành không hỗ trợ unmount tại điểm chờ**, tùy implementation, nền tảng và phiên bản runtime.
+1. **Native methods/JNI and foreign functions**: a virtual thread executes through native/FFM code and cannot yet unmount safely on certain execution paths.
+2. **Callbacks from native/foreign code back into Java** that then enter a blocking operation while native frames remain on the stack, preventing carrier release.
+3. **Certain JVM operations related to class loading/initialization**, such as waiting for another thread to finish initializing a class.
+4. **Certain I/O or OS operations that do not support unmounting at the wait point**, depending on implementation, platform, and runtime version.
 
-Các mục này là **khả năng cần quan sát**, không có nghĩa mọi lời gọi JNI, mọi class loading hoặc mọi thao tác file đều chắc chắn phát sinh JFR pinning event. Ngay cả trường hợp một OS thread bị blocking, không phải mọi biểu hiện chậm đều mang nguyên nhân pinning giống nhau. Phải nhìn vào stack trace, sự kiện JFR, loại thao tác và điều kiện tải cụ thể.
+These items are **possibilities to watch for**, not a guarantee that every JNI call, every class loading event, or every file operation will definitely emit a JFR pinning event. Even when an OS thread blocks, not every symptom of slowness shares the same pinning cause. You must inspect stack traces, JFR events, the type of operation, and specific load conditions.
 
-Đặc biệt khi ứng dụng dùng thư viện JDBC, TLS provider, driver native, JNI agent hoặc FFM, hãy xác định **phần nào thật sự đi qua native code** và kiểm thử trên đúng JDK/runtime triển khai. Chỉ nhìn vào mã ứng dụng không đủ để kết luận thư viện phía dưới luôn hỗ trợ unmount.
+Especially when an application uses JDBC libraries, TLS providers, native drivers, JNI agents, or FFM, identify **which parts actually go through native code** and test on the exact deployment JDK/runtime. Inspecting application code alone is not enough to conclude that underlying libraries always support unmounting.
 
-## 10. Quan sát bằng Java Flight Recorder (JFR) và thread dump
+## 10. Observing with Java Flight Recorder (JFR) and thread dumps
 
-### 10.1. `jdk.VirtualThreadPinned`: công cụ chẩn đoán đúng cho JDK 24+
+### 10.1. `jdk.VirtualThreadPinned`: the right diagnostic tool for JDK 24+
 
-**JFR** có event `jdk.VirtualThreadPinned` để ghi nhận virtual thread bị pin khi chờ. Trên JDK 24, event này mặc định được bật với **ngưỡng 20 ms**; vì vậy sự kiện không xuất hiện **không chứng minh pinning hoàn toàn không tồn tại**. Có thể không có tình huống pinning trong mẫu tải, hoặc những lần xảy ra ngắn hơn ngưỡng.
+**JFR** provides the `jdk.VirtualThreadPinned` event to record when a virtual thread is pinned while waiting. On JDK 24, this event is enabled by default with a **20 ms threshold**; therefore, the absence of events **does not prove pinning is completely absent**. There may have been no pinning in the sample workload, or occurrences may have been shorter than the threshold.
 
-Các event khác liên quan:
+Other related events:
 
-| Event | Ý nghĩa | Hướng sử dụng |
+| Event | Meaning | Usage guidance |
 | --- | --- | --- |
-| `jdk.VirtualThreadPinned` | Chờ trong khi giữ carrier lâu hơn threshold | Tìm vị trí, nguyên nhân, tần suất và thời gian pinning |
-| `jdk.VirtualThreadSubmitFailed` | Scheduler không submit/unpark virtual thread thành công | Theo dõi dấu hiệu vấn đề tài nguyên hoặc scheduler |
-| `jdk.VirtualThreadStart` / `jdk.VirtualThreadEnd` | Virtual thread bắt đầu/kết thúc (thường tắt mặc định) | Chỉ bật thêm khi cần phân tích vòng đời, tránh volume sự kiện lớn |
+| `jdk.VirtualThreadPinned` | Waiting while holding a carrier longer than the threshold | Find location, cause, frequency, and duration of pinning |
+| `jdk.VirtualThreadSubmitFailed` | Scheduler failed to submit/unpark a virtual thread | Monitor signs of resource or scheduler issues |
+| `jdk.VirtualThreadStart` / `jdk.VirtualThreadEnd` | Virtual thread start/end (usually disabled by default) | Enable only when lifecycle analysis is needed, avoiding large event volume |
 
-Bật recording khi khởi động ứng dụng:
+Enable recording at application startup:
 
 ```bash
 java -XX:StartFlightRecording=filename=pinning.jfr,dumponexit=true -jar app.jar
 ```
 
-Hoặc ghi nhận một ứng dụng đang chạy bằng `jcmd`:
+Or capture from a running application using `jcmd`:
 
 ```bash
 jcmd <PID> JFR.start name=pin-check settings=profile duration=60s filename=pinning.jfr
 ```
 
-Sau khi recording đã hoàn tất:
+After the recording completes:
 
 ```bash
 jfr print --events jdk.VirtualThreadPinned pinning.jfr
 jfr print --events jdk.VirtualThreadPinned,jdk.VirtualThreadSubmitFailed pinning.jfr
 ```
 
-`<PID>` là placeholder, thay bằng process ID ứng dụng thật. Thông tin sự kiện cụ thể (stack trace, operation, reason, carrier, threshold) có thể khác theo release và cấu hình JFR. Nếu cần ghi nhận những lần pin ngắn, điều chỉnh **threshold của event JFR** trong JDK Mission Control/cấu hình JFR thích hợp và cân nhắc chi phí thu thập dữ liệu.
+`<PID>` is a placeholder; replace it with the actual application process ID. Specific event details (stack trace, operation, reason, carrier, threshold) may vary by release and JFR configuration. If short pinning events need to be captured, adjust the **JFR event threshold** in JDK Mission Control/appropriate JFR configuration and consider data collection overhead.
 
-### 10.2. Đừng dựa vào cờ chẩn đoán đã lỗi thời
+### 10.2. Do not rely on obsolete diagnostic flags
 
-Hướng dẫn JDK 21–23 thường đề xuất:
+JDK 21–23 guides often suggested:
 
 ```bash
-# CÁCH CŨ: chỉ có ý nghĩa với những JDK cũ, không dùng để chẩn đoán JDK 24+.
+# OLD WAY: only meaningful for older JDKs, do not use to diagnose JDK 24+.
 java -Djdk.tracePinnedThreads=full -jar app.jar
 ```
 
-Từ **JDK 24**, `jdk.tracePinnedThreads` không còn cung cấp cơ chế chẩn đoán cũ và **không nên sử dụng để kiểm tra pinning**. Vì đây là một Java system property, truyền nó có thể không gây lỗi JVM, nhưng **không có stack trace cũng không đồng nghĩa đã hết pinning**. Cách tương ứng cho JDK 24+ là JFR với `jdk.VirtualThreadPinned`.
+Starting in **JDK 24**, `jdk.tracePinnedThreads` no longer provides the old diagnostic mechanism and **should not be used to check for pinning**. Because it is a Java system property, passing it may not cause a JVM error, but **having no stack traces does not mean pinning is gone**. The corresponding approach for JDK 24+ is JFR with `jdk.VirtualThreadPinned`.
 
-### 10.3. Thread dump dành cho virtual threads
+### 10.3. Thread dumps for virtual threads
 
 ```bash
 jcmd <PID> Thread.dump_to_file -format=text threads.txt
 jcmd <PID> Thread.dump_to_file -format=json threads.json
 ```
 
-Dùng thread dump để quan sát virtual threads đang chờ, điểm blocking và đường gọi; kết hợp với JFR để xác định **pinning lâu**, **contention** hoặc **deadlock**. Dạng JSON thuận lợi cho công cụ xử lý tự động. Thread dump này khác một số thread dump truyền thống: không nên giả định nó luôn có mọi địa chỉ object/monitor hay thống kê JNI.
+Use thread dumps to inspect waiting virtual threads, blocking points, and call paths; combine with JFR to identify **long pinning**, **contention**, or **deadlocks**. The JSON format is convenient for automated tooling. This thread dump differs from some traditional thread dumps: do not assume it always contains all object/monitor addresses or JNI statistics.
 
-Khi điều tra vấn đề scalability, thu thập cùng lúc **throughput**, **p95/p99 latency**, **tần suất và thời gian event pinning**, **CPU**, **GC**, và trạng thái kết nối/lock. Một event `jdk.VirtualThreadPinned` ngắn và hiếm không đủ để kết luận đó là nguyên nhân gây nghẽn hệ thống.
+When investigating scalability issues, collect **throughput**, **p95/p99 latency**, **pinning event frequency and duration**, **CPU**, **GC**, and connection/lock states together. A brief and rare `jdk.VirtualThreadPinned` event is not sufficient to conclude it is the cause of a system bottleneck.
 
-## 11. Giới hạn tài nguyên và chống nghẽn ngoài monitor
+## 11. Resource limits and preventing bottlenecks outside monitors
 
-Virtual threads rẻ hơn platform threads nhưng **không làm tài nguyên bên ngoài vô hạn**. Ví dụ database chỉ cho phép 20 kết nối thì tạo 10.000 virtual threads không tăng được giới hạn đó. Nên sử dụng pool kết nối đúng cách, rate limit hoặc `Semaphore` khi cần.
+Virtual threads are cheaper than platform threads, but **they do not make external resources infinite**. For example, if a database only allows 20 connections, creating 10,000 virtual threads does not raise that limit. Use connection pools properly, rate limiting, or `Semaphore` when needed.
 
 ```java
 import java.util.concurrent.Semaphore;
@@ -471,7 +471,7 @@ public final class ExternalServiceLimiter {
     public String fetch(String key) throws InterruptedException {
         permits.acquire();
         try {
-            // Thay bằng call thực có timeout khi tích hợp hệ thống.
+            // Replace with an actual call with timeout during system integration.
             Thread.sleep(50);
             return "data-" + key;
         } finally {
@@ -481,84 +481,84 @@ public final class ExternalServiceLimiter {
 }
 ```
 
-Mỗi virtual thread có thể chờ semaphore mà không cần một thread pool 20 worker chỉ để giới hạn truy cập. Trong production, thêm timeout, cancellation, metrics và cách xử lý lỗi theo hợp đồng của dịch vụ. Nếu pool kết nối đã làm nhiệm vụ giới hạn tương đương, không tự động thêm semaphore trùng chức năng.
+Each virtual thread can wait on the semaphore without needing a 20-worker thread pool just to limit access. In production, add timeouts, cancellation, metrics, and error handling per service contract. If a connection pool already enforces an equivalent limit, do not automatically add a redundant semaphore.
 
-**Không nên tạo pool virtual threads chỉ để tiết kiệm virtual thread**; `Executors.newVirtualThreadPerTaskExecutor()` khởi tạo một virtual thread cho mỗi task, còn giới hạn tài nguyên dùng công cụ đúng mục đích.
+**Do not pool virtual threads just to conserve virtual threads**; `Executors.newVirtualThreadPerTaskExecutor()` creates one virtual thread per task, while resource limits should use purpose-built tools.
 
-## 12. Quy trình đánh giá và nâng cấp JDK
+## 12. JDK evaluation and upgrade workflow
 
-### Bước 1 — Xác định JDK thật của ứng dụng
+### Step 1 — Verify the application's actual JDK
 
 ```bash
 java --version
 javac --version
 ```
 
-Xác nhận compiler, runtime, container image, vendor và framework. Với virtual threads, **JDK 21–23** và **JDK 24+** có hành vi pinning do `synchronized` khác nhau. Không lấy bài viết cũ dùng JDK 21 rồi áp dụng mọi kết luận vào JDK 24/25/26/27.
+Verify compiler, runtime, container image, vendor, and framework. For virtual threads, **JDK 21–23** and **JDK 24+** have different `synchronized` pinning behavior. Do not take old articles written for JDK 21 and apply all their conclusions to JDK 24/25/26/27.
 
-### Bước 2 — Định nghĩa workload có ý nghĩa
+### Step 2 — Define a meaningful workload
 
-Chọn request path thực sự có nhiều blocking I/O hoặc monitor contention; đo baseline trên JDK mục tiêu. Tránh benchmark giả như 100 task `System.out.println`, vì console I/O và serialization của logger có thể làm nhiễu đáng kể.
+Choose a real request path with heavy blocking I/O or monitor contention; measure a baseline on the target JDK. Avoid synthetic benchmarks like 100 `System.out.println` tasks, because console I/O and logger serialization can introduce significant noise.
 
-### Bước 3 — Thu thập JFR và đặc tính chờ
+### Step 3 — Collect JFR and waiting characteristics
 
-Tách bạch:
+Distinguish between:
 
-- Virtual thread chờ lock, nhưng carrier đã được giải phóng.
-- Virtual thread chờ do native/VM frame nên carrier bị giữ.
-- Virtual thread đang làm CPU-bound và không có lý do unmount.
-- Hệ thống bị giới hạn bởi database/network/connection pool.
+- Virtual thread waiting on a lock, with the carrier already released.
+- Virtual thread waiting inside a native/VM frame so the carrier is held.
+- Virtual thread doing CPU-bound work with no reason to unmount.
+- System limited by database/network/connection pool.
 
-Đừng quy mọi p99 latency cao thành pinning. Xác định bottleneck bằng dữ liệu để tránh refactor nhầm.
+Do not blame every high p99 latency on pinning. Identify the bottleneck with data to avoid misdirected refactoring.
 
-### Bước 4 — Kiểm chứng đúng đắn đồng thời
+### Step 4 — Verify concurrency correctness
 
-Việc JEP 491 sửa pinning **không chứng minh** hệ thống không có lost update, race, deadlock hoặc thread leak. Chạy test concurrent cùng dữ liệu biên, kiểm tra invariant và lifecycle task, đảm bảo interruption/cancellation được xử lý.
+JEP 491 fixing pinning **does not prove** the system is free of lost updates, races, deadlocks, or thread leaks. Run concurrency tests with boundary data, verify invariants and task lifecycles, and ensure interruption/cancellation is handled.
 
-### Bước 5 — So sánh kết quả và quyết định
+### Step 5 — Compare results and decide
 
-Nếu ứng dụng có nguồn lực nâng cấp, thử JDK 24+ hoặc JDK được tổ chức hỗ trợ cùng framework/driver thích hợp để hưởng cải tiến của JEP 491. Những cải tiến khác của JDK 24 (Stream Gatherers, Class-File API, AOT, mật mã hậu lượng tử) có thể có giá trị độc lập; **JEP 491 là thay đổi runtime và không yêu cầu chỉnh sửa source code chỉ để bật nó**.
+If the application has upgrade resources, test JDK 24+ or an organization-supported JDK along with appropriate frameworks/drivers to benefit from JEP 491 improvements. Other JDK 24 improvements (Stream Gatherers, Class-File API, AOT, post-quantum cryptography) may have independent value; **JEP 491 is a runtime change and requires no source code edits simply to enable it**.
 
-Cần đánh giá chính sách phát hành: **JDK 24 không phải bản LTS**; các môi trường production thường nên chọn bản JDK được nhà cung cấp duy trì và vá bảo mật phù hợp. Không sao chép giả định về nhà cung cấp hoặc cờ diagnostic từ một JDK cũ.
+Evaluate release policy: **JDK 24 is not an LTS release**; production environments should typically choose a JDK release maintained by a vendor with appropriate security patches. Do not copy assumptions about vendors or diagnostic flags from an older JDK.
 
-## 13. Các lỗi tư duy thường gặp
+## 13. Common misconceptions
 
-| Nhận định | Vấn đề | Cách hiểu đúng |
+| Claim | Issue | Correct understanding |
 | --- | --- | --- |
-| “Từ Java 24, mọi blocking operation không pin carrier.” | Vẫn có native/FFM và một số tình huống VM | JEP 491 giải quyết phần lớn **monitor-related pinning** |
-| “Không pin thì `synchronized` chạy song song cùng một khóa.” | Đánh đồng carrier với monitor ownership | Mutual exclusion vẫn bảo đảm, thread khác tiếp tục chờ lock |
-| “Phải đổi mọi `synchronized` sang `ReentrantLock`.” | Lặp lại lời khuyên trước JDK 24 | Chọn `ReentrantLock` vì `tryLock`, timeout, `Condition` hoặc yêu cầu riêng |
-| “`Thread.sleep` bên trong lock luôn vô hại từ Java 24.” | Vẫn giữ lock và chặn các tác vụ cần lock đó | Cân nhắc giảm critical section nếu phù hợp invariant |
-| “Không có JFR event là không có pinning.” | Event có threshold, có thể thiếu workload đại diện | Tăng độ bao phủ, xem ngưỡng và chỉ số hệ thống |
-| “Virtual thread là công cụ tăng tốc thuật toán CPU-bound.” | Nhầm throughput tác vụ I/O với tốc độ tính toán | Dùng concurrency theo bottleneck, không kỳ vọng CPU miễn phí |
-| “`-Djdk.tracePinnedThreads` vẫn là cách đo trên JDK 24+.” | Cơ chế cũ đã lỗi thời | Dùng JFR `jdk.VirtualThreadPinned` |
-| “JEP 491 sửa deadlock.” | Monitor semantics không đổi | Vẫn phải thống nhất thứ tự lock, giới hạn thời gian giữ và test deadlock |
+| “From Java 24, no blocking operation pins the carrier.” | Native/FFM and certain VM situations still exist | JEP 491 resolves most **monitor-related pinning** |
+| “Not pinning means `synchronized` runs in parallel on the same lock.” | Confuses carrier with monitor ownership | Mutual exclusion is still guaranteed; other threads continue waiting for the lock |
+| “Must convert all `synchronized` to `ReentrantLock`.” | Repeats pre-JDK 24 advice | Choose `ReentrantLock` for `tryLock`, timeouts, `Condition`, or specific requirements |
+| “`Thread.sleep` inside a lock is always harmless starting in Java 24.” | Still holds the lock and blocks tasks needing that lock | Consider shrinking the critical section if invariants allow |
+| “No JFR events means no pinning.” | Events have thresholds and a representative workload may be missing | Increase coverage, check thresholds, and inspect system metrics |
+| “Virtual threads are a tool to speed up CPU-bound algorithms.” | Confuses I/O task throughput with computation speed | Apply concurrency based on the bottleneck; do not expect free CPU |
+| “`-Djdk.tracePinnedThreads` is still the way to measure on JDK 24+.” | Old mechanism is obsolete | Use JFR `jdk.VirtualThreadPinned` |
+| “JEP 491 fixes deadlocks.” | Monitor semantics are unchanged | Still need consistent lock ordering, bounded hold times, and deadlock testing |
 
-## 14. Bài tập tự luyện
+## 14. Self-practice exercises
 
-**Bài 1 — Giải thích lời khuyên trước/sau JDK 24.** Một thư viện dùng `synchronized` quanh socket I/O. Trình bày khác biệt về carrier pinning trên JDK 21 so với JDK 24. Vì sao việc giữ lock quanh I/O có thể vẫn là một bottleneck?
+**Exercise 1 — Explain pre/post-JDK 24 advice.** A library uses `synchronized` around socket I/O. Describe the difference in carrier pinning on JDK 21 versus JDK 24. Why can holding a lock around I/O still be a bottleneck?
 
-**Bài 2 — Thử nghiệm pinning.** Chạy `BlockingInsideMonitor` trên hai JDK (nếu có) với các test tương tự, rồi thu thập JFR. Tách kết luận về **có carrier pinning hay không** và **có nhiều thread chờ cùng monitor hay không**.
+**Exercise 2 — Pinning experiment.** Run `BlockingInsideMonitor` on two JDKs (if available) with similar tests, then collect JFR. Separate conclusions about **whether carrier pinning occurs** and **whether multiple threads wait on the same monitor**.
 
-**Bài 3 — Quan sát và ngưỡng.** Ghi JFR ở một workload nhiều request, lọc `jdk.VirtualThreadPinned`. Nêu hai lý do hợp lệ khiến JFR không có event dù ứng dụng vẫn có thao tác blocking.
+**Exercise 3 — Observation and thresholds.** Record JFR on a high-request workload and filter `jdk.VirtualThreadPinned`. State two valid reasons why JFR has no events even though the application still has blocking operations.
 
-**Bài 4 — Kiểm soát tài nguyên.** Một service dùng 5.000 virtual threads để gọi backend có giới hạn 30 kết nối. Viết giải pháp với connection pool hoặc `Semaphore`; giải thích vì sao thread pool nhỏ không phải cách ưu tiên chỉ để limit virtual threads.
+**Exercise 4 — Resource control.** A service uses 5,000 virtual threads to call a backend limited to 30 connections. Write a solution using a connection pool or `Semaphore`; explain why a small thread pool is not the preferred way just to limit virtual threads.
 
-**Bài 5 — Tính đúng đắn của monitor.** Chạy `MonitorWithVirtualThreads` với 10.000 lượt tăng. Thay `increment()` thành không đồng bộ, xác định vì sao kết quả có thể sai; sau đó thay bằng `AtomicLong` và nêu khác biệt với nhiều-field invariant.
+**Exercise 5 — Monitor correctness.** Run `MonitorWithVirtualThreads` with 10,000 increments. Change `increment()` to be unsynchronized and identify why the result can be wrong; then replace it with `AtomicLong` and explain the difference regarding multi-field invariants.
 
-**Bài 6 — Tính năng `Object.wait`.** Viết hai virtual threads: một thread `awaitOpen()`, một thread gọi `open()` sau một sự kiện. Giải thích lý do phải dùng `while (!open)` và tác dụng của `notifyAll()` trên monitor.
+**Exercise 6 — `Object.wait` behavior.** Write two virtual threads: one calling `awaitOpen()`, one calling `open()` after an event. Explain why `while (!open)` must be used and the effect of `notifyAll()` on the monitor.
 
-**Bài 7 — Đọc code cũ.** Một hướng dẫn đề nghị thay hết `synchronized` bằng `ReentrantLock` và chạy `-Djdk.tracePinnedThreads=full`. Nêu lý do cách này sai thời điểm đối với JDK 24+, rồi đề xuất quy trình quan sát trên JDK hiện hành.
+**Exercise 7 — Reading legacy code.** A guide suggests replacing all `synchronized` with `ReentrantLock` and running `-Djdk.tracePinnedThreads=full`. Explain why this approach is outdated for JDK 24+, then propose an observation workflow on current JDKs.
 
-## 15. Nguồn tham khảo và kiểm chứng phiên bản
+## 15. References and version verification
 
-- [OpenJDK JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): mục tiêu, phạm vi và thay đổi ở JDK 24.
-- [Oracle JDK 24 — Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): xác nhận JEP 491 là cải tiến runtime không cần preview.
-- [Oracle JDK 24 — Virtual Threads](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html): carrier, pinning còn lại, hướng dẫn sử dụng `Semaphore`, `ExecutorService`, JFR và `jcmd`.
-- [OpenJDK JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual threads trở thành tính năng chuẩn từ JDK 21.
-- [Inside Java — Performance Improvements in JDK 24, 19/03/2025](https://inside.java/2025/03/19/performance-improvements-in-jdk24/): giải thích tác động JEP 491 và việc bỏ khuyến nghị thay mọi monitor bằng lock.
-- [Inside Java — New Loom Builds Improve Monitors, 22/06/2024](https://inside.java/2024/06/22/quality-heads-up/): quá trình xử lý monitorenter, blocking trong monitor, `Object.wait` và việc `jdk.tracePinnedThreads` không còn xuất stack trace trên thiết kế mới.
-- [Oracle JDK 26 — Virtual Threads](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html) và [Oracle JDK 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): tài liệu vận hành và JFR mới hơn.
-- [Dev.java — Virtual Threads](https://dev.java/learn/new-features/virtual-threads/): giải thích diễn tiến JDK 21–23 so với cải tiến JDK 24+.
+- [OpenJDK JEP 491 — Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491): goals, scope, and changes in JDK 24.
+- [Oracle JDK 24 — Significant Changes in JDK 24](https://docs.oracle.com/en/java/javase/24/migrate/significant-changes-jdk-24.html): confirms JEP 491 is a runtime improvement without preview.
+- [Oracle JDK 24 — Virtual Threads](https://docs.oracle.com/en/java/javase/24/core/virtual-threads.html): carriers, remaining pinning, guidance on `Semaphore`, `ExecutorService`, JFR, and `jcmd`.
+- [OpenJDK JEP 444 — Virtual Threads](https://openjdk.org/jeps/444): virtual threads became a standard feature in JDK 21.
+- [Inside Java — Performance Improvements in JDK 24, 19/03/2025](https://inside.java/2025/03/19/performance-improvements-in-jdk24/): explains the impact of JEP 491 and dropping the recommendation to replace all monitors with locks.
+- [Inside Java — New Loom Builds Improve Monitors, 22/06/2024](https://inside.java/2024/06/22/quality-heads-up/): handling monitorenter, blocking inside monitors, `Object.wait`, and how `jdk.tracePinnedThreads` no longer prints stack traces under the new design.
+- [Oracle JDK 26 — Virtual Threads](https://docs.oracle.com/en/java/javase/26/core/virtual-threads.html) and [Oracle JDK 27 — Virtual Threads](https://docs.oracle.com/en/java/javase/27/core/virtual-threads.html): newer operational and JFR documentation.
+- [Dev.java — Virtual Threads](https://dev.java/learn/new-features/virtual-threads/): explains the progression from JDK 21–23 to JDK 24+ improvements.
 
-**Ghi nhớ:** từ JDK 24, `synchronized` và các thao tác monitor thông thường **không còn buộc virtual thread giữ carrier khi blocking**. Đây là cải tiến về cách JVM lập lịch, **không phải thay đổi quy tắc loại trừ tương hỗ**. Hãy giữ cách đồng bộ đúng đắn, tránh critical section không cần thiết, quan sát pinning còn lại bằng JFR và chỉ tối ưu sau khi xác định bottleneck thật trên JDK đang triển khai.
+**Takeaway:** starting in JDK 24, `synchronized` and ordinary monitor operations **no longer force a virtual thread to hold its carrier when blocking**. This is an improvement in how the JVM schedules threads, **not a change to mutual exclusion rules**. Keep synchronization correct, avoid unnecessary critical sections, monitor remaining pinning with JFR, and optimize only after identifying real bottlenecks on the deployed JDK.

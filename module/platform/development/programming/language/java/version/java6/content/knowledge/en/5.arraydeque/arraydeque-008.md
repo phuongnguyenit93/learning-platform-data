@@ -1,25 +1,25 @@
-# Ứng dụng ArrayDeque: duyệt cây, xử lý biểu thức và lịch sử thao tác
+# ArrayDeque Applications: Tree Traversal, Expression Evaluation, and Action History
 
-## 1. Một cấu trúc, ba cách quản lý công việc
+## 1. One structure, three ways to manage work
 
-Khi duyệt cây, ta phải nhớ các nút sẽ xử lý tiếp. Khi tính biểu thức, ta phải giữ các kết quả trung gian. Khi hỗ trợ hoàn tác, ta phải lưu các trạng thái trước đó. Cả ba bài toán đều cần một vùng lưu tạm có **thứ tự lấy ra rõ ràng**.
+When traversing a tree, we must remember nodes to process next. When evaluating an expression, we must hold intermediate results. When supporting undo, we must store previous states. All three problems need a temporary store with **explicit retrieval order**.
 
-`ArrayDeque<E>` là một cách cài đặt hàng đợi hai đầu (`Deque<E>`). Điểm quyết định thuật toán không nằm ở tên lớp mà ở cách dùng hai đầu:
+`ArrayDeque<E>` is an implementation of a double-ended queue (`Deque<E>`). The algorithmic choice lies not in the class name, but in how both ends are used:
 
-| Bài toán | Quy tắc lấy phần tử | Thao tác chính |
+| Problem | Element retrieval rule | Main operations |
 | --- | --- | --- |
-| Duyệt cây theo chiều rộng, BFS | Vào trước, ra trước — FIFO | `addLast` và `removeFirst` |
-| Duyệt cây theo chiều sâu, DFS | Vào sau, ra trước — LIFO | `push` và `pop` |
-| Tính biểu thức hậu tố | Dùng kết quả gần nhất trước | `push` và `pop` |
-| Hoàn tác/làm lại | Thay đổi gần nhất được xử lý trước | Hai ngăn xếp với `push` và `pop` |
+| Breadth-first tree traversal, BFS | First in, first out — FIFO | `addLast` and `removeFirst` |
+| Depth-first tree traversal, DFS | Last in, first out — LIFO | `push` and `pop` |
+| Postfix expression evaluation | Most recent result used first | `push` and `pop` |
+| Undo/Redo | Most recent change handled first | Two stacks with `push` and `pop` |
 
-Trong bài này, **đầu** là phía `First`; `push` thêm vào đầu và `pop` lấy khỏi đầu. Khi dùng làm hàng đợi, thêm vào cuối và lấy ở đầu. Không trộn các quy ước giữa chừng.
+In this lesson, **head** is the `First` side; `push` adds to the head and `pop` removes from the head. When used as a queue, add at the tail and remove at the head. Do not mix conventions partway through.
 
-Các ví dụ dùng cú pháp Java 17 trở lên, áp dụng được trên JDK hiện đại. Chúng tập trung vào thuật toán trong một luồng, không phụ thuộc vào môi trường web hoặc framework.
+The examples use Java 17 or later syntax and work on modern JDKs. They focus on single-threaded algorithms with no dependency on web environments or frameworks.
 
-## 2. Duyệt cây: hàng đợi cho BFS, ngăn xếp cho DFS
+## 2. Tree traversal: queue for BFS, stack for DFS
 
-Xét cây có thứ tự các nút con từ trái sang phải:
+Consider a tree with children ordered left to right:
 
 ```text
         A
@@ -29,46 +29,46 @@ Xét cây có thứ tự các nút con từ trái sang phải:
    D   E     F
 ```
 
-### 2.1. BFS: xử lý theo từng tầng
+### 2.1. BFS: processing level by level
 
-BFS (breadth-first search) xử lý nút gốc, rồi các nút cách gốc một cạnh, rồi hai cạnh, v.v.
+BFS (breadth-first search) processes the root, then nodes one edge from the root, then two edges, and so on.
 
-Quy trình:
+Procedure:
 
-1. Đưa gốc vào cuối hàng đợi.
-2. Lấy một nút khỏi đầu hàng đợi và xử lý.
-3. Đưa lần lượt các con của nút đó vào cuối.
-4. Lặp đến khi hàng đợi rỗng.
+1. Enqueue the root at the tail.
+2. Remove a node from the head and process it.
+3. Enqueue that node's children in order at the tail.
+4. Repeat until the queue is empty.
 
-Bất biến cần giữ: **nút được phát hiện trước phải được xử lý trước**.
+Invariant to maintain: **a node discovered earlier must be processed earlier**.
 
-| Nút vừa xử lý | Hàng đợi sau khi thêm các con, đầu → cuối | Kết quả |
+| Node just processed | Queue after adding children, head → tail | Result |
 | --- | --- | --- |
-| Chưa xử lý | `[A]` | `[]` |
+| None yet | `[A]` | `[]` |
 | A | `[B, C]` | `[A]` |
 | B | `[C, D, E]` | `[A, B]` |
 | C | `[D, E, F]` | `[A, B, C]` |
-| D, rồi E, rồi F | Cuối cùng `[]` | `[A, B, C, D, E, F]` |
+| D, then E, then F | Finally `[]` | `[A, B, C, D, E, F]` |
 
-BFS phù hợp khi tìm đối tượng ở tầng gần gốc nhất, duyệt cây theo cấp hoặc tìm số bước ít nhất trên đồ thị mà mỗi cạnh có cùng chi phí. Nếu tìm đường trên đồ thị có trọng số khác nhau, thứ tự FIFO đơn thuần không bảo đảm đường đi có tổng chi phí nhỏ nhất.
+BFS is well suited for finding an item at the level closest to the root, level-order tree traversal, or finding the fewest steps on a graph where every edge has equal cost. If finding paths on a graph with varying weights, plain FIFO order does not guarantee the minimum total-cost path.
 
-Muốn xuất riêng từng tầng, chụp `int levelSize = pending.size()` trước vòng lặp xử lý tầng, rồi lấy đúng `levelSize` nút. Các con thêm trong vòng lặp thuộc tầng tiếp theo; không dùng kích thước đang thay đổi làm giới hạn của vòng lặp tầng hiện tại.
+To output each level separately, capture `int levelSize = pending.size()` before the level-processing loop, then dequeue exactly `levelSize` nodes. Children added during the loop belong to the next level; do not use the changing size as the bound for the current level's loop.
 
-### 2.2. DFS: đi sâu theo một nhánh trước
+### 2.2. DFS: going deep down one branch first
 
-DFS (depth-first search) dùng ngăn xếp để ghi nhớ các nhánh còn chờ. Ví dụ này là **tiền thứ tự**: xử lý nút hiện tại trước các cây con.
+DFS (depth-first search) uses a stack to remember pending branches. This example is **preorder**: process the current node before its subtrees.
 
-Quy trình:
+Procedure:
 
-1. Đẩy gốc lên ngăn xếp.
-2. Lấy nút trên đỉnh ra và xử lý.
-3. Đẩy các con vào ngăn xếp.
-4. Lặp đến khi ngăn xếp rỗng.
+1. Push the root onto the stack.
+2. Pop the top node and process it.
+3. Push its children onto the stack.
+4. Repeat until the stack is empty.
 
-Với quy ước muốn đi từ trái sang phải, phải **đẩy con từ phải sang trái**. Ở nút A, đẩy C trước rồi B; B nằm trên đỉnh và được lấy ra trước.
+Under the convention of traversing left to right, you must **push children from right to left**. At node A, push C first and then B; B sits on top and is popped first.
 
 ```text
-Đỉnh ở bên trái:
+Top on the left:
 [A]
 pop A, push C, push B  -> [B, C]
 pop B, push E, push D  -> [D, E, C]
@@ -76,129 +76,129 @@ pop D                 -> [E, C]
 pop E                 -> [C]
 pop C, push F         -> [F]
 pop F                 -> []
-Kết quả: A, B, D, E, C, F
+Result: A, B, D, E, C, F
 ```
 
-Nếu đẩy B rồi C, chương trình vẫn là DFS nhưng đi nhánh C trước. Đây là thay đổi thứ tự duyệt, không phải lỗi của `ArrayDeque`.
+If you push B and then C, the program is still DFS but explores branch C first. That is a change in traversal order, not a bug in `ArrayDeque`.
 
-Ngăn xếp tường minh giúp tránh việc mỗi nút của một cây rất sâu tạo thêm một lần gọi đệ quy. Tuy nhiên, nó vẫn dùng bộ nhớ và không tự giải quyết mọi vấn đề của cây lớn. Hậu thứ tự, chẳng hạn tính kích thước thư mục sau khi biết kích thước các con, cần lưu thêm trạng thái “đã quay lại nút” hoặc dùng một cách tổ chức khác; đổi tên hàm tiền thứ tự thành hậu thứ tự không làm thay đổi thuật toán.
+An explicit stack avoids creating a recursive call for every node of a very deep tree. However, it still consumes memory and does not automatically solve all large-tree issues. Postorder, such as computing directory sizes after knowing child sizes, requires storing extra "already revisited node" state or a different structure; renaming a preorder function to postorder does not change the algorithm.
 
-### 2.3. Điều kiện đầu vào và chi phí
+### 2.3. Input preconditions and cost
 
-Ví dụ bên dưới giả định đầu vào là **cây đúng nghĩa**: không có chu trình và mỗi nút ngoài gốc có đúng một cha. `Node` có danh sách con không chứa `null`; gốc `null` được xem là cây rỗng.
+The examples below assume the input is a **proper tree**: no cycles, and every node except the root has exactly one parent. `Node` has a child list containing no `null` elements; a `null` root represents an empty tree.
 
-Nếu dữ liệu là đồ thị, nút có thể được gặp lại từ nhiều đường. Phải bổ sung tập `visited` với khóa nhận diện ổn định. Với BFS, thường đánh dấu ngay khi đưa nút vào hàng đợi để không xếp cùng nút nhiều lần. Không dùng tên hiển thị làm khóa nếu tên có thể trùng. Không nên dùng so sánh cấu trúc đệ quy của một nút có chu trình làm cơ chế nhận diện đồ thị.
+If the data is a graph, a node can be encountered along multiple paths. You must add a `visited` set keyed by a stable identifier. For BFS, mark visited as soon as a node is enqueued so the same node is not queued multiple times. Do not use a display name as the key if names can collide. Do not use recursive structural equality of a cyclic node as a graph-identification mechanism.
 
-Với n nút cây, mỗi nút được thêm và lấy ra một lần, nên thời gian là O(n) theo chi phí khấu hao của thao tác hai đầu. BFS giữ phần biên đang chờ, có kích thước O(w) theo bậc lớn, với w là độ rộng lớn nhất của cây. DFS tiền thứ tự dưới đây đẩy toàn bộ các con nên có thể giữ O(n) nút chờ trong trường hợp xấu nhất của cây nhiều nhánh; không khẳng định bộ nhớ O(h) cho mọi cây. Riêng cây nhị phân, số nút chờ của cách DFS này là O(h), với h là chiều cao.
+For n tree nodes, each node is added and removed once, so time is O(n) given amortized constant-time two-ended operations. BFS holds the pending frontier, of size O(w) in big-O terms, where w is the maximum width of the tree. The preorder DFS below pushes all children, so it can hold O(n) pending nodes in the worst case for a high-branching tree; do not claim O(h) space for every tree. Specifically for binary trees, pending nodes in this DFS are O(h), where h is height.
 
-Cả hai hàm còn tạo danh sách kết quả O(n). Khi chỉ cần xử lý từng nút, có thể gọi một hàm xử lý tại chỗ và bỏ danh sách kết quả để giảm bộ nhớ đầu ra.
+Both methods also build an O(n) result list. When you only need to process each node, you can invoke an in-place callback and omit the result list to reduce output memory.
 
-## 3. Xử lý biểu thức: ngăn xếp giữ các kết quả trung gian
+## 3. Expression evaluation: stack holds intermediate results
 
-### 3.1. Vì sao chọn biểu thức hậu tố?
+### 3.1. Why choose postfix expressions?
 
-Biểu thức trung tố quen thuộc đặt toán tử ở giữa, ví dụ `20 - 3 * 2`. Biểu thức hậu tố (postfix) tương ứng là:
+Familiar infix expressions place operators in the middle, such as `20 - 3 * 2`. The corresponding postfix expression is:
 
 ```text
 20 3 2 * -
 ```
 
-Mỗi toán tử đứng sau hai toán hạng. Thứ tự tính đã được mã hóa trong thứ tự token, nên bộ tính hậu tố không cần tự xét ưu tiên nhân trước trừ hoặc đọc dấu ngoặc.
+Each operator follows its two operands. Evaluation order is already encoded in the token sequence, so a postfix evaluator does not need to check multiplication-before-subtraction precedence or parse parentheses.
 
-**Phạm vi bộ tính trong bài:** số nguyên `int`, token cách nhau bằng khoảng trắng, bốn toán tử nhị phân `+`, `-`, `*`, `/`. Số âm như `-7` là một token số; token `-` đứng riêng là phép trừ hai toán hạng. Đây không phải bộ phân tích trung tố: không nhận `20-3*2`, dấu ngoặc, biến, số thập phân hoặc toán tử một ngôi viết thành token riêng.
+**Scope of the evaluator in this lesson:** `int` integers, whitespace-separated tokens, four binary operators `+`, `-`, `*`, `/`. Negative numbers like `-7` are a single numeric token; a standalone `-` token is binary subtraction. This is not an infix parser: it does not accept `20-3*2`, parentheses, variables, decimals, or unary operators written as separate tokens.
 
-### 3.2. Quy tắc tính và thứ tự toán hạng
+### 3.2. Evaluation rules and operand order
 
-- Gặp số: đẩy số lên ngăn xếp.
-- Gặp toán tử: cần ít nhất hai giá trị; lấy **phải trước, trái sau**.
-- Tính `left operator right`, rồi đẩy kết quả trở lại.
-- Hết token: phải còn đúng một giá trị.
+- On a number: push the number onto the stack.
+- On an operator: requires at least two values; pop **right first, left second**.
+- Compute `left operator right`, then push the result back.
+- When tokens end: exactly one value must remain.
 
-Theo quy ước đỉnh ở bên trái:
+With top on the left:
 
-| Token | Hành động | Ngăn xếp |
+| Token | Action | Stack |
 | --- | --- | --- |
-| `20` | Đẩy 20 | `[20]` |
-| `3` | Đẩy 3 | `[3, 20]` |
-| `2` | Đẩy 2 | `[2, 3, 20]` |
-| `*` | `left=3`, `right=2`, đẩy 6 | `[6, 20]` |
-| `-` | `left=20`, `right=6`, đẩy 14 | `[14]` |
+| `20` | Push 20 | `[20]` |
+| `3` | Push 3 | `[3, 20]` |
+| `2` | Push 2 | `[2, 3, 20]` |
+| `*` | `left=3`, `right=2`, push 6 | `[6, 20]` |
+| `-` | `left=20`, `right=6`, push 14 | `[14]` |
 
-Đảo hai lần `pop` sẽ làm `20 - 6` thành `6 - 20`. Lỗi có thể bị che khuất nếu chỉ thử phép cộng và phép nhân; nên luôn có ví dụ phép trừ và phép chia.
+Swapping the two `pop` calls turns `20 - 6` into `6 - 20`. This bug can be masked if you only test addition and multiplication; always include subtraction and division test cases.
 
-Bất biến: ngăn xếp lưu kết quả của những biểu thức con đã hoàn thành nhưng chưa được toán tử tiếp theo sử dụng. Mỗi toán tử nhị phân làm số phần tử giảm một sau khi tính xong.
+Invariant: the stack stores results of completed subexpressions not yet consumed by a subsequent operator. Each binary operator decreases the element count by one after evaluation.
 
-### 3.3. Kiểm tra dữ liệu và số học
+### 3.3. Input validation and arithmetic
 
-Bộ tính phải phân biệt:
+The evaluator must distinguish:
 
-| Đầu vào | Vấn đề |
+| Input | Problem |
 | --- | --- |
-| Chuỗi rỗng | Không có biểu thức |
-| `2 +` | Thiếu toán hạng |
-| `1 2` | Dư toán hạng khi kết thúc |
-| `2 x +` | Token không thuộc ngữ pháp |
-| `4 0 /` | Chia cho 0 |
-| `2147483647 1 +` | Kết quả vượt miền `int` |
+| Empty string | No expression |
+| `2 +` | Missing operands |
+| `1 2` | Extra operands at end |
+| `2 x +` | Token outside the grammar |
+| `4 0 /` | Division by zero |
+| `2147483647 1 +` | Result overflows `int` range |
 
-Trong chương trình, `Math.addExact`, `subtractExact`, `multiplyExact` phát hiện tràn số bằng `ArithmeticException`. Phép chia kiểm tra riêng mẫu số 0 và trường hợp `Integer.MIN_VALUE / -1`. `Integer.parseInt` cũng từ chối token số nằm ngoài miền `int` bằng `NumberFormatException`, là một lớp con của `IllegalArgumentException`. Xem [tài liệu Math](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html) cho hợp đồng các phép toán có kiểm tra.
+In the program, `Math.addExact`, `subtractExact`, and `multiplyExact` detect overflow via `ArithmeticException`. Division checks separately for a zero divisor and `Integer.MIN_VALUE / -1`. `Integer.parseInt` also rejects numeric tokens outside `int` range with `NumberFormatException`, a subclass of `IllegalArgumentException`. See the [Math documentation](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Math.html) for exact arithmetic method contracts.
 
-Phép chia `int` bỏ phần thập phân theo hướng về 0: `-7 / 2` là `-3`. Khi nghiệp vụ cần số thập phân hoặc độ chính xác khác, phải chọn kiểu số và quy tắc làm tròn phù hợp; thay kiểu ngăn xếp đơn thuần chưa đủ.
+`int` division truncates toward zero: `-7 / 2` is `-3`. When business rules require decimals or different precision, you must choose appropriate numeric types and rounding rules; changing the stack implementation alone is not enough.
 
-Với t token, đánh giá hậu tố cần O(t) thao tác ngăn xếp và O(t) bộ nhớ trong trường hợp xấu nhất. Nếu tính cả việc tách và đọc chuỗi đầu vào, phải xét thêm tổng số ký tự. Chương trình dùng ngăn xếp cục bộ, nên biểu thức lỗi không để lại một ngăn xếp dùng chung ở trạng thái dở dang.
+With t tokens, postfix evaluation takes O(t) stack operations and O(t) space in the worst case. If counting splitting and scanning the input string, total character count must also be factored in. The program uses a local stack, so an invalid expression never leaves a shared stack in a partial state.
 
-Nếu muốn nhận trung tố, cần một bước phân tích riêng, chẳng hạn dùng ngăn xếp toán tử để chuyển thành hậu tố, xử lý ưu tiên, tính kết hợp và dấu ngoặc trước khi gọi bộ tính này.
+To accept infix expressions, you need a separate parsing step—for example, using an operator stack to convert to postfix while handling precedence, associativity, and parentheses before invoking this evaluator.
 
-## 4. Lịch sử thao tác: hai ngăn xếp cho Undo/Redo
+## 4. Action history: two stacks for Undo/Redo
 
-### 4.1. Mô hình trạng thái
+### 4.1. State model
 
-Ví dụ là một trình soạn thảo văn bản nhỏ, có:
+The example is a small text editor with:
 
-- `text`: nội dung hiện tại.
-- `undo`: các trạng thái trước đó; gần nhất ở đỉnh.
-- `redo`: các trạng thái có thể khôi phục sau khi hoàn tác; trạng thái sẽ làm lại tiếp theo ở đỉnh.
+- `text`: current content.
+- `undo`: prior states; most recent at the top.
+- `redo`: states restorable after undoing; the next state to redo at the top.
 
-Ta lưu **ảnh chụp trạng thái** bằng `String` bất biến. Đây là lựa chọn dễ kiểm chứng: phần tử đã lưu không bị chỉnh sửa thông qua một tham chiếu khác.
+We store **state snapshots** as immutable `String`s. This is easy to verify: stored elements cannot be mutated via another reference.
 
-Các phép chuyển:
+Transitions:
 
-| Thao tác | Chuyển trạng thái |
+| Action | State transition |
 | --- | --- |
-| Sửa văn bản | Đẩy hiện tại vào `undo`, đặt văn bản mới, xóa `redo` |
-| Undo | Nếu có `undo`: đẩy hiện tại vào `redo`, lấy đỉnh `undo` làm hiện tại |
-| Redo | Nếu có `redo`: đẩy hiện tại vào `undo`, lấy đỉnh `redo` làm hiện tại |
-| Undo/Redo khi rỗng | Trả `false`, giữ nguyên trạng thái |
+| Edit text | Push current onto `undo`, set new text, clear `redo` |
+| Undo | If `undo` non-empty: push current onto `redo`, pop top of `undo` as current |
+| Redo | If `redo` non-empty: push current onto `undo`, pop top of `redo` as current |
+| Undo/Redo when empty | Return `false`, leave state unchanged |
 
-Sửa thành đúng nội dung hiện tại được xem là không có thay đổi; ví dụ không thêm lịch sử và không xóa `redo`.
+Editing to the exact current content is treated as a no-op; the example neither adds history nor clears `redo`.
 
-### 4.2. Vì sao chỉnh sửa mới phải xóa Redo?
+### 4.2. Why must a new edit clear Redo?
 
-Giả sử đã đi qua:
+Suppose we progressed through:
 
 ```text
 "" -> "a" -> "ab" -> "abc"
 ```
 
-Undo đưa hiện tại về `"ab"`, còn `"abc"` nằm trên đỉnh `redo`. Nếu người dùng sửa thành `"abX"`, họ đã tạo một nhánh mới. Bản `"abc"` thuộc nhánh cũ, nên cơ chế lịch sử tuyến tính phải xóa `redo`.
+Undo brings current back to `"ab"`, while `"abc"` sits atop `redo`. If the user edits to `"abX"`, they have created a new branch. The `"abc"` version belongs to the old branch, so a linear history mechanism must clear `redo`.
 
-Nếu giữ `redo`, nút “làm lại” sẽ nhảy sang một trạng thái không còn nối tiếp thao tác vừa thực hiện. Hệ thống lịch sử dạng cây có thể giữ các nhánh, nhưng cần mô hình dữ liệu khác; hai ngăn xếp này mô tả lịch sử tuyến tính.
+Keeping `redo` would make the "redo" button jump to a state no longer continuing from the action just performed. A tree-structured history system can retain branches, but needs a different data model; these two stacks model linear history.
 
-### 4.3. Giới hạn bộ nhớ và tính đúng đắn
+### 4.3. Memory limits and correctness
 
-`History(3)` giữ tối đa ba bước lịch sử được lưu, không tính trạng thái hiện tại. Khi sửa mới làm `undo` vượt giới hạn, xóa phần tử ở **cuối** ngăn xếp — trạng thái cũ nhất.
+`History(3)` retains at most three saved history steps, not counting the current state. When a new edit pushes `undo` past the limit, remove the element at the **bottom** of the stack—the oldest state.
 
-Undo/Redo chỉ chuyển một trạng thái giữa hai phía, nên tổng số mục `undo.size() + redo.size()` không tăng. Sửa mới xóa `redo`, thêm một trạng thái vào `undo` và cắt phần cũ nếu cần; tổng số mục vẫn không vượt giới hạn.
+Undo/Redo only moves one state between the two sides, so the total count `undo.size() + redo.size()` does not grow. A new edit clears `redo`, pushes one state onto `undo`, and trims the oldest if needed; total entries still never exceed the limit.
 
-Giới hạn số bước không đồng nghĩa giới hạn số byte. Với tối đa k ảnh chụp và mỗi văn bản có độ dài tối đa s, bộ nhớ lịch sử có thể lên đến O(k × s), chưa tính trạng thái hiện tại và chi tiết lưu trữ chuỗi. `ArrayDeque` chỉ giữ tham chiếu; nó không nén văn bản hoặc tự sao chép đối tượng.
+Limiting step count does not mean limiting byte count. With at most k snapshots and each text up to length s, history memory can reach O(k × s), excluding the current state and string storage details. `ArrayDeque` only holds references; it does not compress text or automatically copy objects.
 
-Nếu trạng thái là đối tượng có thể thay đổi, phải sao chép đủ sâu hoặc dùng trạng thái bất biến. Đẩy cùng một đối tượng mutable nhiều lần thường làm toàn bộ lịch sử cùng trỏ tới trạng thái mới nhất.
+If states are mutable objects, you must deep-copy adequately or use immutable states. Pushing the same mutable object repeatedly usually causes the entire history to point to the latest state.
 
-Với tài liệu lớn, có thể lưu lệnh hoặc phần thay đổi thay vì toàn bộ văn bản. Khi đó cần thiết kế phép đảo, nhóm các thao tác nhỏ và xử lý trường hợp lệnh thất bại. Hoàn tác trong bộ nhớ cũng không tự đảo được việc đã gửi thư, gọi dịch vụ hoặc ghi ra hệ thống khác; những hành động ấy cần hợp đồng nghiệp vụ riêng.
+For large documents, you can store commands or diffs instead of the entire text. That requires designing inverse operations, grouping small edits, and handling command failures. Undoing in memory also does not reverse emails sent, services called, or writes to external systems; such actions require separate business contracts.
 
-## 5. Chương trình hoàn chỉnh
+## 5. Complete program
 
-Lưu đúng tên **ArrayDequeApplications.java**. Chương trình gom ba ví dụ độc lập về mặt thuật toán; `main` chỉ tạo dữ liệu và in kết quả để kiểm chứng.
+Save with the exact filename **ArrayDequeApplications.java**. The program combines three algorithmically independent examples; `main` simply constructs data and prints results for verification.
 
 ```java
 import java.util.ArrayDeque;
@@ -373,14 +373,14 @@ public class ArrayDequeApplications {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac -encoding UTF-8 ArrayDequeApplications.java
 java ArrayDequeApplications
 ```
 
-Kết quả chuẩn:
+Expected output:
 
 ```text
 BFS: [A, B, C, D, E, F]
@@ -398,33 +398,33 @@ New edit: abX
 Redo available: false
 ```
 
-`record Node` và `List.copyOf` giúp ví dụ cây có dữ liệu ổn định. Các hàm nhận gốc rỗng trước khi đưa vào deque. `History` giữ trạng thái và hai ngăn xếp ở bên trong, nên bên gọi không thể tự sửa một phía lịch sử rồi phá quan hệ giữa chúng.
+`record Node` and `List.copyOf` keep the tree example's data stable. The methods accept a null root before inserting into the deque. `History` encapsulates the state and both stacks internally, so callers cannot mutate one side of the history and break the relationship between them.
 
-## 6. Lỗi thường gặp và cách tự kiểm tra
+## 6. Common mistakes and self-checks
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| BFS dùng `push/pop` | Chuyển sang thứ tự LIFO | Chốt cặp `addLast/removeFirst` |
-| DFS đẩy con trái trước | Nhánh phải được duyệt trước | Đẩy con theo thứ tự ngược |
-| Thêm `null` để đánh dấu tầng | `NullPointerException` | Dùng `levelSize` hoặc đối tượng đánh dấu hợp lệ |
-| Dùng `pop` khi rỗng | `NoSuchElementException` | Kiểm tra bất biến hoặc kiểm tra rỗng trước |
-| Trừ/chia đảo toán hạng | Kết quả sai dù cộng/nhân đúng | Lấy phải trước, trái sau |
-| Không kiểm tra kích thước cuối biểu thức | Bỏ qua toán hạng thừa | Yêu cầu đúng một kết quả |
-| Undo chỉ đổi `text` | Không còn trạng thái để Redo | Chuyển hiện tại sang ngăn xếp đối diện |
-| Sửa mới nhưng giữ `redo` | Làm lại sang nhánh lịch sử cũ | Xóa `redo` sau một thay đổi mới |
-| Cho rằng constructor dung lượng là giới hạn | Lịch sử tăng ngoài dự tính | Tự áp dụng giới hạn nghiệp vụ |
-| Dùng chung deque giữa nhiều luồng không đồng bộ | Mất tính đúng đắn của thuật toán | Giữ một luồng sở hữu hoặc đồng bộ cả phép chuyển |
+| BFS uses `push/pop` | Switches to LIFO order | Lock in `addLast/removeFirst` pair |
+| DFS pushes left child first | Right branch is traversed first | Push children in reverse order |
+| Add `null` to mark a level | `NullPointerException` | Use `levelSize` or a valid marker object |
+| Call `pop` when empty | `NoSuchElementException` | Check invariants or check emptiness first |
+| Swap operands for subtraction/division | Wrong result even if add/multiply pass | Pop right first, left second |
+| Skip checking final size of expression | Ignores leftover operands | Require exactly one result |
+| Undo only changes `text` | No state left for Redo | Move current state onto the opposite stack |
+| New edit keeps `redo` | Redo jumps to old history branch | Clear `redo` upon a new change |
+| Assume capacity constructor is a limit | History grows past expectation | Enforce business cap explicitly |
+| Share deque across threads without sync | Breaks algorithmic correctness | Keep single-thread ownership or synchronize the full transition |
 
-`ArrayDeque` tự tăng dung lượng, cấm `null` và không an toàn khi nhiều luồng cùng truy cập mà thiếu đồng bộ. Thêm/lấy ở hai đầu có chi phí hằng số khấu hao; tìm phần tử hoặc xóa theo giá trị có chi phí tuyến tính. Không dựa vào iterator fail-fast để bảo đảm đồng bộ. Xem [ArrayDeque API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html) và [Deque API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html) cho các cặp thao tác đầu/cuối.
+`ArrayDeque` grows capacity automatically, prohibits `null`, and is not safe for concurrent access across multiple threads without synchronization. Adding/removing at both ends has amortized constant cost; searching or removing by value has linear cost. Do not rely on fail-fast iterators to guarantee synchronization. See [ArrayDeque API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/ArrayDeque.html) and [Deque API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Deque.html) for head/tail operation pairs.
 
-Thay deque bằng một cấu trúc đồng thời cũng không tự làm toàn bộ Undo/Redo nguyên tử: thao tác ấy còn chuyển trạng thái giữa hai deque và một biến `text`. Phải bảo vệ cả phép chuyển, hoặc để một luồng duy nhất sở hữu lịch sử.
+Replacing the deque with a concurrent structure does not make the entire Undo/Redo operation atomic either: that operation also transfers state between two deques and a `text` variable. You must protect the entire transition, or let a single thread own the history.
 
-## 7. Thực hành có tiêu chí kiểm chứng
+## 7. Practice with verification criteria
 
-1. **Thêm nút G làm con thứ hai của C.** BFS phải cho `[A, B, C, D, E, F, G]`; DFS tiền thứ tự trái sang phải phải cho `[A, B, D, E, C, F, G]`.
-2. **Tách kết quả BFS thành từng tầng.** Với cây ban đầu, kết quả phải là `[[A], [B, C], [D, E, F]]`. Kích thước tầng phải được lấy trước khi thêm các con.
-3. **Kiểm tra bộ tính hậu tố.** `8 3 -` cho 5, `3 8 -` cho -5, `8 3 /` cho 2; chuỗi trắng, `1 2 + +`, `1 2 3 +`, `2 x +` phải bị từ chối. `-2147483648 -1 /` phải báo tràn số.
-4. **Kiểm tra lịch sử có giới hạn.** Tạo `History(2)`, sửa lần lượt `"a"`, `"ab"`, `"abc"`. Hai lần Undo đưa về `"ab"` rồi `"a"`; lần thứ ba trả `false`, không về chuỗi rỗng vì ảnh chụp đó đã bị loại.
-5. **Kiểm tra nhánh mới và thao tác không đổi.** Sau Undo, gọi `setText` với đúng nội dung hiện tại thì Redo vẫn còn; gọi với nội dung mới thì Redo phải trả `false`.
+1. **Add node G as the second child of C.** BFS must yield `[A, B, C, D, E, F, G]`; left-to-right preorder DFS must yield `[A, B, D, E, C, F, G]`.
+2. **Split BFS output by level.** For the initial tree, the result must be `[[A], [B, C], [D, E, F]]`. Level size must be captured before adding children.
+3. **Test the postfix evaluator.** `8 3 -` gives 5, `3 8 -` gives -5, `8 3 /` gives 2; blank strings, `1 2 + +`, `1 2 3 +`, and `2 x +` must be rejected. `-2147483648 -1 /` must report overflow.
+4. **Test bounded history.** Create `History(2)` and edit successively to `"a"`, `"ab"`, `"abc"`. Two Undos return to `"ab"` and then `"a"`; a third returns `false`, not going back to the empty string because that snapshot was evicted.
+5. **Test branching and no-op edits.** After Undo, calling `setText` with the exact current content leaves Redo available; calling with new content must make Redo return `false`.
 
-Khi giải một bài toán mới, hãy viết rõ **phần tử nào được thêm vào, ở đầu nào, khi nào được lấy ra và bất biến nào phải giữ** trước khi chọn các phương thức deque. Đó là cơ sở để dùng cùng một `ArrayDeque` cho nhiều thuật toán mà vẫn kiểm soát được thứ tự và trạng thái.
+When solving a new problem, write down clearly **what element is added, at which end, when it is removed, and which invariants must hold** before choosing deque methods. That is the foundation for using the same `ArrayDeque` across many algorithms while staying in control of order and state.

@@ -1,25 +1,25 @@
-# Chọn IllegalArgumentException và NullPointerException cho hợp đồng đầu vào
+# Choosing `IllegalArgumentException` vs. `NullPointerException` for Input Contracts
 
-> **Chương:** Khởi tạo record  
-> **Học phần:** `JAVA_VERSION_JAVA16` — khám phá các cải tiến từ Java 16 vẫn hữu ích trong Java hiện đại, đặc biệt là `record`. Bài này hướng dẫn chọn loại ngoại lệ nhất quán khi xác thực component trong canonical constructor: từ chối tham chiếu null và từ chối giá trị không null nhưng vi phạm hợp đồng dữ liệu.
+> **Chapter:** Record Construction  
+> **Module:** `JAVA_VERSION_JAVA16` — explore Java 16 improvements still useful in modern Java, especially `record`. This lesson guides you in choosing exception types consistently when validating components in a canonical constructor: rejecting null references vs. rejecting non-null values that violate the data contract.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt đầu vào null với đầu vào có giá trị nhưng không hợp lệ.
-- Chọn `NullPointerException` cho component bắt buộc bị null và `IllegalArgumentException` cho giá trị không null vi phạm miền hoặc quan hệ.
-- Dùng `Objects.requireNonNull` để kiểm tra null trước khi xử lý dữ liệu.
-- Đặt validation trong canonical constructor để mọi đường khởi tạo đều được kiểm tra.
-- Xác định khi nào component được phép null và không nên từ chối nó.
-- Giữ lại ngoại lệ chuyên biệt của API parse hoặc chuyển đổi khi phù hợp.
-- Viết Javadoc và unit test thể hiện rõ hợp đồng ngoại lệ.
+- Distinguish null inputs from inputs that have a value yet are invalid.
+- Choose `NullPointerException` for required components that are null and `IllegalArgumentException` for non-null values violating ranges or relationships.
+- Use `Objects.requireNonNull` to check for null before processing data.
+- Place validation in the canonical constructor so every creation path is checked.
+- Determine when a component is permitted to be null and should not be rejected.
+- Preserve specialized exceptions from parsing or conversion APIs when appropriate.
+- Write Javadoc and unit tests that clearly express the exception contract.
 
-## 1. Ngoại lệ là một phần của hợp đồng constructor
+## 1. Exceptions Are Part of the Constructor Contract
 
-Một record không chỉ mô tả tên và kiểu của dữ liệu. Canonical constructor còn xác định dữ liệu nào được chấp nhận để tạo ra một đối tượng hợp lệ.
+A record does not merely describe data names and types. The canonical constructor also specifies which inputs are accepted to create a valid instance.
 
-Ví dụ:
+Example:
 
 ```java
 public record Percentage(int value) {
@@ -33,22 +33,22 @@ public record Percentage(int value) {
 }
 ```
 
-Đoạn mã xác định rõ miền giá trị hợp lệ của `Percentage`. Nếu người gọi truyền số ngoài khoảng, constructor từ chối tạo record và ném `IllegalArgumentException`.
+This code clearly defines the valid range of `Percentage`. If a caller passes an out-of-range number, the constructor refuses to create the record and throws `IllegalArgumentException`.
 
-Với component kiểu tham chiếu, cần quyết định thêm liệu null có được chấp nhận hay không. Nếu component bắt buộc phải có giá trị, hợp đồng nên nói rõ và ném một ngoại lệ phù hợp khi nhận null.
+For reference-typed components, also decide whether null is accepted. If a component is required to have a value, the contract should state this clearly and throw an appropriate exception when given null.
 
-Hai tình huống thường gặp:
+Two common situations:
 
-- **Tham chiếu null:** bên gọi không cung cấp đối tượng cần thiết, trong khi component bắt buộc phải có.
-- **Giá trị không null nhưng không hợp lệ:** đối tượng đã được cung cấp, nhưng nội dung nằm ngoài miền giá trị hoặc vi phạm quy tắc nghiệp vụ.
+- **Null reference:** the caller failed to supply a needed object for a required component.
+- **Non-null but invalid value:** an object was supplied, yet its contents fall outside the valid range or violate business rules.
 
-Phân biệt hai trường hợp giúp người dùng API hiểu nguyên nhân lỗi và xử lý đúng ở phía gọi.
+Separating these two cases helps API users understand the cause of the error and handle it properly on the caller side.
 
-## 2. Dùng NullPointerException khi component bắt buộc không được null
+## 2. Use `NullPointerException` When a Required Component Must Not Be Null
 
-Trong Java, `NullPointerException` là lựa chọn thông dụng khi một đối số tham chiếu bắt buộc nhưng bên gọi truyền null. `Objects.requireNonNull` cung cấp cách kiểm tra rõ ràng và trả lại chính tham chiếu nếu nó khác null.
+In Java, `NullPointerException` is the conventional choice when a required reference argument is passed as null. `Objects.requireNonNull` provides an explicit check and returns the reference itself when non-null.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -67,28 +67,28 @@ public record UserName(String value) {
 }
 ```
 
-Có hai điều kiện khác nhau trong constructor:
+There are two distinct checks in the constructor:
 
-1. `Objects.requireNonNull(value, "value")` ném `NullPointerException` nếu tham số `value` là null.
-2. Nếu `value` không null nhưng sau khi bỏ khoảng trắng trở thành chuỗi rỗng, constructor ném `IllegalArgumentException`.
+1. `Objects.requireNonNull(value, "value")` throws `NullPointerException` if parameter `value` is null.
+2. If `value` is non-null yet becomes empty after trimming whitespace, the constructor throws `IllegalArgumentException`.
 
-Việc gán lại tham số ngầm `value` là hợp lệ trong compact constructor. Compiler sẽ gán giá trị cuối cùng vào component field sau khi thân constructor kết thúc bình thường.
+Reassigning the implicit parameter `value` is valid in a compact constructor. The compiler assigns the final value to the component field after the constructor body completes normally.
 
-Kết quả:
+Result:
 
 ```java
-new UserName("  linh  "); // Hợp lệ, lưu "linh"
+new UserName("  linh  "); // Valid, stores "linh"
 new UserName("   ");      // IllegalArgumentException
 new UserName(null);       // NullPointerException
 ```
 
-Không cần tự viết kiểm tra null bằng một thông điệp chung nếu `Objects.requireNonNull` đã thể hiện rõ điều kiện. Nếu API chọn `IllegalArgumentException` cho null vì yêu cầu tương thích hoặc hợp đồng riêng, hãy ghi rõ chính sách và áp dụng nhất quán.
+There is no need to write a manual null check with a generic message if `Objects.requireNonNull` already expresses the condition clearly. If an API chooses `IllegalArgumentException` for null due to compatibility requirements or a custom contract, document that policy explicitly and apply it consistently.
 
-## 3. Dùng IllegalArgumentException khi giá trị không null vi phạm quy tắc
+## 3. Use `IllegalArgumentException` When a Non-Null Value Violates Rules
 
-`IllegalArgumentException` phù hợp khi giá trị đã được cung cấp nhưng không thỏa điều kiện mà constructor yêu cầu.
+`IllegalArgumentException` fits when a value is supplied yet fails to satisfy the conditions required by the constructor.
 
-Ví dụ với số cổng:
+Port number example:
 
 ```java
 public record ServerPort(int value) {
@@ -103,9 +103,9 @@ public record ServerPort(int value) {
 }
 ```
 
-Các giá trị `0`, `-1` và `70000` đều là số nguyên hợp lệ về mặt kiểu dữ liệu, nhưng không hợp lệ đối với miền giá trị của một cổng TCP/UDP.
+Values `0`, `-1`, and `70000` are all valid integers at the type level, but invalid for the value domain of a TCP/UDP port.
 
-Một ví dụ khác là kiểm tra quan hệ giữa nhiều component:
+Another example checks relationships across multiple components:
 
 ```java
 import java.time.LocalDate;
@@ -126,30 +126,30 @@ public record DateRange(LocalDate start, LocalDate end) {
 }
 ```
 
-Trong record `DateRange`:
+In `DateRange`:
 
-- `start == null`: ném `NullPointerException` vì ngày bắt đầu là bắt buộc.
-- `end == null`: ném `NullPointerException` vì ngày kết thúc là bắt buộc.
-- `start` và `end` đều có giá trị nhưng start sau end: ném `IllegalArgumentException` vì tổ hợp dữ liệu không hợp lệ.
+- `start == null`: throws `NullPointerException` because start date is required.
+- `end == null`: throws `NullPointerException` because end date is required.
+- Both `start` and `end` have values, but start is after end: throws `IllegalArgumentException` because the combination of data is invalid.
 
-Kiểm tra null trước khi gọi phương thức trên component. Sau đó mới thực hiện validation nghiệp vụ trên từng giá trị và quan hệ giữa chúng.
+Check for null before calling methods on components. Only then run domain validation on individual values and relationships between them.
 
-## 4. Bảng chọn ngoại lệ
+## 4. Exception Selection Table
 
-| Tình huống trong constructor | Ngoại lệ thường phù hợp | Lý do |
+| Situation in constructor | Typically appropriate exception | Reason |
 | --- | --- | --- |
-| Component bắt buộc nhận null | `NullPointerException` | Tham chiếu bắt buộc không được cung cấp. |
-| Chuỗi khác null nhưng rỗng hoặc chỉ có khoảng trắng | `IllegalArgumentException` | Có giá trị, nhưng không thỏa hợp đồng. |
-| Số khác null nhưng ngoài miền cho phép | `IllegalArgumentException` | Giá trị nằm ngoài giới hạn. |
-| Hai component đều khác null nhưng mâu thuẫn | `IllegalArgumentException` | Tổ hợp đầu vào không hợp lệ. |
-| Component được phép null theo mô hình dữ liệu | Không cần ném ngoại lệ vì null | Null là trạng thái được hợp đồng cho phép. |
-| Chuỗi có cú pháp sai trong API parse chuyên biệt | Ngoại lệ parse được API quy định, hoặc `IllegalArgumentException` nếu factory chuẩn hóa hợp đồng | Không nên làm mất thông tin lỗi chuyên biệt một cách tùy tiện. |
+| Required component receives null | `NullPointerException` | A required reference was not provided. |
+| Non-null string is empty or whitespace-only | `IllegalArgumentException` | A value is present, yet fails the contract. |
+| Non-null number is outside allowed range | `IllegalArgumentException` | The value is outside bounds. |
+| Two non-null components conflict | `IllegalArgumentException` | The input combination is invalid. |
+| Component is allowed to be null by data model | No exception needed for null | Null is a contract-permitted state. |
+| Malformed string in a specialized parsing API | API-defined parse exception, or `IllegalArgumentException` if a factory normalizes the contract | Do not discard specialized error details arbitrarily. |
 
-Đây là quy ước thiết kế phổ biến, không phải quy tắc ngôn ngữ bắt buộc rằng mọi null đều phải tạo `NullPointerException`. Điều quan trọng là chọn chính sách rõ ràng, phù hợp ý nghĩa đầu vào và được công bố cho người sử dụng API.
+These are common design conventions, not a mandatory language rule requiring every null to produce `NullPointerException`. What matters is choosing a clear policy matching the input semantics and publishing it to API consumers.
 
-## 5. Kiểm tra null trước khi gọi phương thức trên component
+## 5. Check Null Before Calling Methods on a Component
 
-Một lỗi thường gặp là gọi phương thức trên component trước khi kiểm tra null:
+A common mistake is calling a method on a component before checking for null:
 
 ```java
 public record UserName(String value) {
@@ -164,9 +164,9 @@ public record UserName(String value) {
 }
 ```
 
-Nếu `value` là null, lời gọi `isBlank()` tự phát sinh `NullPointerException`. Mã vẫn thất bại, nhưng ngoại lệ đến từ thao tác dereference và thông điệp có thể không nói rõ component nào bắt buộc.
+If `value` is null, calling `isBlank()` triggers `NullPointerException` on its own. The code still fails, yet the exception comes from dereferencing and the message may not identify which component was required.
 
-Nên kiểm tra rõ:
+Check explicitly instead:
 
 ```java
 import java.util.Objects;
@@ -187,21 +187,21 @@ public record UserName(String value) {
 }
 ```
 
-`Objects.requireNonNull` làm rõ hợp đồng và cho phép chỉ định tên tham số trong thông điệp. Sau dòng kiểm tra, constructor có thể xử lý `value` an toàn.
+`Objects.requireNonNull` clarifies the contract and lets you specify the parameter name in the message. After that check, the constructor can safely process `value`.
 
-Một cách viết kết hợp kiểm tra và chuẩn hóa cũng hợp lệ:
+Combining the check and normalization is also valid:
 
 ```java
 value = Objects.requireNonNull(value, "value").strip();
 ```
 
-Chọn cách tách dòng hoặc kết hợp theo độ dễ đọc. Với validation nhiều bước, tách dòng thường giúp người đọc nhận ra từng điều kiện rõ hơn.
+Choose separate lines or combined expressions based on readability. For multi-step validation, separate lines often help readers spot each condition more easily.
 
-## 6. Không mặc định mọi component đều bắt buộc khác null
+## 6. Do Not Assume Every Component Must Be Non-Null
 
-Null chỉ nên bị từ chối khi mô hình dữ liệu hoặc hợp đồng API quy định component đó là bắt buộc.
+Null should be rejected only when the data model or API contract specifies that the component is required.
 
-Ví dụ, một hồ sơ có thể cho phép thiếu tên hiển thị phụ:
+For example, a profile might allow omitting a secondary display name:
 
 ```java
 import java.util.Objects;
@@ -230,15 +230,15 @@ public record Profile(String username, String nickname) {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `username` là bắt buộc, nên null bị từ chối.
-- `nickname` là tùy chọn, nên null được chấp nhận.
-- Nếu nickname có giá trị nhưng chỉ gồm khoảng trắng, chính sách ví dụ chuẩn hóa nó thành null.
+- `username` is required, so null is rejected.
+- `nickname` is optional, so null is accepted.
+- If nickname has a value consisting only of whitespace, the example policy normalizes it to null.
 
-Quyết định chuyển chuỗi rỗng thành null là chính sách nghiệp vụ, không phải yêu cầu của Java. Nếu ứng dụng cần phân biệt "không được cung cấp", "đã cung cấp chuỗi rỗng" và "có nội dung", hãy giữ các trạng thái riêng thay vì tự động chuẩn hóa.
+Converting an empty string to null is a business policy, not a Java requirement. If the application needs to distinguish "not provided", "empty string provided", and "has content", keep those states separate rather than normalizing automatically.
 
-Nếu dùng `Optional` làm component, bản thân đối tượng `Optional` thường nên không null, còn `Optional.empty()` biểu diễn giá trị vắng mặt:
+If using `Optional` as a component, the `Optional` object itself should usually be non-null, with `Optional.empty()` representing an absent value:
 
 ```java
 import java.util.Objects;
@@ -253,13 +253,13 @@ public record Profile(String username, Optional<String> nickname) {
 }
 ```
 
-`new Profile("linh", Optional.empty())` hợp lệ. `new Profile("linh", null)` bị từ chối vì component Optional bắt buộc phải có đối tượng Optional.
+`new Profile("linh", Optional.empty())` is valid. `new Profile("linh", null)` is rejected because the `Optional` component requires an `Optional` instance.
 
-## 7. Đặt validation chung trong canonical constructor
+## 7. Place Shared Validation in the Canonical Constructor
 
-Record có thể có constructor bổ sung. Các constructor không phải canonical phải ủy quyền đến constructor khác của cùng record bằng `this(...)`. Vì vậy, canonical constructor là nơi thích hợp để bảo vệ bất biến chung của component.
+A record can have secondary constructors. Non-canonical constructors must delegate to another constructor of the same record via `this(...)`. Therefore, the canonical constructor is the right place to protect shared component invariants.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -292,19 +292,19 @@ public record RetryPolicy(int maxAttempts, String name) {
 }
 ```
 
-Dù người gọi sử dụng constructor nào, quá trình cuối cùng vẫn đi qua canonical constructor:
+Whichever constructor a caller uses, execution ultimately goes through the canonical constructor:
 
-- Constructor không tham số cung cấp mặc định.
-- Constructor một tham số bổ sung tên mặc định.
-- Canonical constructor kiểm tra null, chuẩn hóa tên và kiểm tra giới hạn số lần thử.
+- The no-arg constructor supplies defaults.
+- The one-arg constructor adds a default name.
+- The canonical constructor checks null, normalizes the name, and validates attempt limits.
 
-Không nên lặp cùng validation trong từng overload. Nếu các constructor bổ sung tự kiểm tra theo cách khác nhau, chính sách ngoại lệ có thể không nhất quán.
+Avoid repeating the same validation in each overload. If secondary constructors validate independently in different ways, the exception policy can become inconsistent.
 
-## 8. Factory method cũng cần hợp đồng ngoại lệ rõ ràng
+## 8. Factory Methods Also Need Clear Exception Contracts
 
-Static factory có thể kiểm tra điều kiện đặc thù của nguồn đầu vào, sau đó gọi canonical constructor để kiểm tra bất biến chung.
+A static factory can validate source-specific conditions and then invoke the canonical constructor to validate shared invariants.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Objects;
@@ -336,29 +336,29 @@ public record UserId(String value) {
 }
 ```
 
-Hợp đồng của factory:
+Factory contract:
 
-- `text == null`: `NullPointerException` vì văn bản đầu vào là bắt buộc.
-- Chuỗi không có tiền tố `user:`: `IllegalArgumentException` vì định dạng không hợp lệ.
-- Phần ID sau tiền tố rỗng: canonical constructor từ chối bằng `IllegalArgumentException`.
-- Phần ID hợp lệ: factory tạo `UserId` thông qua canonical constructor.
+- `text == null`: `NullPointerException` because input text is required.
+- String missing the `user:` prefix: `IllegalArgumentException` because the format is invalid.
+- Empty ID portion after the prefix: the canonical constructor rejects it with `IllegalArgumentException`.
+- Valid ID portion: the factory constructs `UserId` via the canonical constructor.
 
-Factory nên kiểm tra cú pháp hoặc quy tắc riêng của nguồn; canonical constructor bảo vệ trạng thái cuối cùng của record. Tránh sao chép toàn bộ validation chung ở từng factory.
+Factories should validate syntax or rules specific to the source; the canonical constructor protects the record's final state. Avoid duplicating all shared validation across every factory.
 
-## 9. Không ép mọi lỗi parse thành IllegalArgumentException
+## 9. Do Not Force Every Parse Error into `IllegalArgumentException`
 
-Các API chuyển đổi trong JDK có thể ném ngoại lệ chuyên biệt. Hãy hiểu hợp đồng của API được gọi trước khi quyết định có chuyển đổi ngoại lệ hay không.
+Conversion APIs in the JDK can throw specialized exceptions. Understand the contract of the API being called before deciding whether to translate an exception.
 
-Ví dụ:
+Example:
 
 ```java
 int value = Integer.parseInt("abc");
 // NumberFormatException
 ```
 
-`NumberFormatException` là lớp con của `IllegalArgumentException`. Do đó, nó đã phù hợp với nhóm lỗi đối số không hợp lệ, đồng thời giữ thêm thông tin rằng việc phân tích số thất bại.
+`NumberFormatException` is a subclass of `IllegalArgumentException`. Thus, it already fits the invalid-argument category while also preserving the detail that numeric parsing failed.
 
-Với ngày tháng:
+With dates:
 
 ```java
 import java.time.LocalDate;
@@ -367,9 +367,9 @@ LocalDate date = LocalDate.parse("2026-99-40");
 // DateTimeParseException
 ```
 
-`DateTimeParseException` là ngoại lệ chuyên biệt của API thời gian và không phải lớp con của `IllegalArgumentException`. Một factory có thể giữ nguyên ngoại lệ này để người gọi biết lỗi đến từ bộ phân tích ngày tháng.
+`DateTimeParseException` is a specialized exception of the date-time API and is not a subclass of `IllegalArgumentException`. A factory may let this exception propagate so callers know the failure came from the date parser.
 
-Nếu hợp đồng API muốn chuẩn hóa lỗi định dạng thành `IllegalArgumentException`, hãy chuyển đổi có chủ đích và giữ nguyên nguyên nhân:
+If the API contract chooses to standardize format errors as `IllegalArgumentException`, convert deliberately and preserve the cause:
 
 ```java
 public record Port(int value) {
@@ -400,30 +400,30 @@ public record Port(int value) {
 }
 ```
 
-Ở đây factory chuyển riêng lỗi cú pháp số thành `IllegalArgumentException` và giữ `NumberFormatException` làm cause. Canonical constructor tiếp tục kiểm tra miền cổng.
+Here the factory specifically translates the numeric syntax error into `IllegalArgumentException` and preserves `NumberFormatException` as the cause. The canonical constructor continues checking the port range.
 
-Không nên viết `catch (RuntimeException ex)` rồi chuyển mọi lỗi thành `IllegalArgumentException`. Cách đó có thể che khuất lỗi lập trình, lỗi trạng thái hoặc ngoại lệ có ý nghĩa chuyên biệt.
+Avoid writing `catch (RuntimeException ex)` and converting every error to `IllegalArgumentException`. Doing so can mask programming bugs, state errors, or meaningful specialized exceptions.
 
-## 10. Phân biệt lỗi đối số với lỗi trạng thái
+## 10. Distinguish Argument Errors from State Errors
 
-`IllegalArgumentException` và `NullPointerException` thường phù hợp khi dữ liệu truyền vào constructor không thỏa hợp đồng. Một số ngoại lệ khác có ý nghĩa riêng:
+`IllegalArgumentException` and `NullPointerException` are generally appropriate when arguments passed to a constructor violate the contract. Several other exceptions have distinct meanings:
 
-| Ngoại lệ | Ý nghĩa thường gặp | Ví dụ |
+| Exception | Common meaning | Example |
 | --- | --- | --- |
-| `NullPointerException` | Tham chiếu bắt buộc bị null | `Objects.requireNonNull(name, "name")` |
-| `IllegalArgumentException` | Giá trị hoặc tổ hợp giá trị không hợp lệ | Port ngoài khoảng 1–65535 |
-| `NumberFormatException` | Chuỗi không thể phân tích thành số theo cú pháp yêu cầu | `Integer.parseInt("abc")` |
-| `DateTimeParseException` | Văn bản ngày giờ không thể phân tích theo formatter | `LocalDate.parse("2026-99-40")` |
-| `IndexOutOfBoundsException` | Chỉ số nằm ngoài phạm vi của cấu trúc | Truy cập phần tử tại index không tồn tại |
-| `IllegalStateException` | Trạng thái hiện tại của đối tượng không cho phép thao tác | Gọi thao tác sau khi tài nguyên đã đóng |
+| `NullPointerException` | Required reference is null | `Objects.requireNonNull(name, "name")` |
+| `IllegalArgumentException` | Value or combination of values is invalid | Port outside 1–65535 |
+| `NumberFormatException` | String cannot be parsed as a number per syntax | `Integer.parseInt("abc")` |
+| `DateTimeParseException` | Date/time text cannot be parsed per formatter | `LocalDate.parse("2026-99-40")` |
+| `IndexOutOfBoundsException` | Index is outside structure bounds | Accessing element at nonexistent index |
+| `IllegalStateException` | Current object state forbids the operation | Invoking an operation after resource was closed |
 
-Không dùng `IllegalStateException` để thay cho lỗi đối số chỉ vì constructor đang chạy. Đối tượng chưa được tạo thành công; điều cần xác định là dữ liệu đầu vào có đáp ứng hợp đồng hay không.
+Do not use `IllegalStateException` in place of an argument error simply because a constructor is running. The object has not been constructed yet; what is being determined is whether the input data meets the contract.
 
-Cũng không dùng `AssertionError` hoặc câu lệnh `assert` để thay thế validation đầu vào công khai. Assertion có thể bị tắt khi chạy JVM và chủ yếu dành cho kiểm tra giả định nội bộ trong quá trình phát triển.
+Also do not use `AssertionError` or `assert` statements to replace public input validation. Assertions can be disabled in the JVM and are primarily meant for checking internal assumptions during development.
 
-## 11. Thông điệp ngoại lệ nên hữu ích và ổn định
+## 11. Exception Messages Should Be Helpful and Stable
 
-Thông điệp nên cho người gọi biết component hoặc điều kiện nào không hợp lệ:
+Messages should tell callers which component or condition failed:
 
 ```java
 throw new IllegalArgumentException(
@@ -431,27 +431,27 @@ throw new IllegalArgumentException(
 );
 ```
 
-Thông điệp tốt thường:
+Good messages generally:
 
-- Nêu tên component.
-- Nêu điều kiện mong đợi hoặc miền giá trị.
-- Không phụ thuộc vào chi tiết nội bộ của implementation.
-- Không chứa dữ liệu nhạy cảm như mật khẩu, token hoặc nội dung bí mật.
-- Không buộc test phải phụ thuộc vào thông điệp mặc định do JDK tạo ra.
+- Name the component.
+- State the expected condition or range.
+- Do not depend on internal implementation details.
+- Do not include sensitive data such as passwords, tokens, or secrets.
+- Do not force tests to rely on JDK-generated default messages.
 
-Với null, có thể dùng thông điệp cố định:
+For null, you can pass a fixed message:
 
 ```java
 Objects.requireNonNull(apiKey, "apiKey");
 ```
 
-Không nên đưa chính giá trị đầu vào vào thông điệp nếu nó có thể chứa dữ liệu nhạy cảm. Tên tham số thường đã đủ để xác định vị trí cần sửa.
+Avoid including the input value itself in the message if it may contain sensitive data. The parameter name is usually enough to locate what needs fixing.
 
-## 12. Ghi rõ ngoại lệ trong Javadoc
+## 12. Document Exceptions in Javadoc
 
-Constructor công khai nên mô tả điều kiện đầu vào và ngoại lệ mà bên gọi có thể gặp.
+Public constructors should describe input preconditions and exceptions that callers may encounter.
 
-Ví dụ:
+Example:
 
 ```java
 public record Percentage(int value) {
@@ -469,7 +469,7 @@ public record Percentage(int value) {
 }
 ```
 
-Với component tham chiếu bắt buộc, bổ sung `@throws NullPointerException`:
+For required reference components, add `@throws NullPointerException`:
 
 ```java
 public record UserName(String value) {
@@ -488,11 +488,11 @@ public record UserName(String value) {
 }
 ```
 
-Tài liệu nên mô tả điều kiện, không chỉ liệt kê tên ngoại lệ. Người gọi cần biết cách cung cấp dữ liệu đúng.
+Documentation should describe the conditions, not just list exception names. Callers need to know how to supply valid data.
 
-## 13. Kiểm thử loại ngoại lệ và điều kiện gây lỗi
+## 13. Testing Exception Types and Failure Conditions
 
-Unit test nên kiểm tra loại ngoại lệ cho từng trường hợp trong hợp đồng. Với JUnit Jupiter:
+Unit tests should verify the exception type for each case in the contract. With JUnit Jupiter:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -527,45 +527,45 @@ class UserNameTest {
 }
 ```
 
-Với `DateRange`, nên kiểm tra cả ba trường hợp:
+For `DateRange`, test all three cases:
 
-- start null hoặc end null: `NullPointerException`.
-- start sau end: `IllegalArgumentException`.
-- start bằng end hoặc start trước end: khởi tạo thành công.
+- null start or null end: `NullPointerException`.
+- start after end: `IllegalArgumentException`.
+- start equal to end or start before end: succeeds.
 
-Nên ưu tiên kiểm tra loại ngoại lệ và kết quả hợp đồng. Chỉ kiểm tra chính xác thông điệp khi thông điệp đó được xem là một phần API ổn định mà dự án cam kết duy trì. Tránh phụ thuộc vào thông điệp mặc định của JDK vì chúng có thể khác nhau giữa phiên bản hoặc cách phát sinh lỗi.
+Prefer testing exception types and contract outcomes. Assert exact messages only when those messages are treated as part of a stable API that the project commits to maintaining. Avoid depending on JDK default messages because they can vary across versions or failure mechanisms.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `IllegalArgumentException` cho mọi trường hợp null mà không có lý do | Hợp đồng không phân biệt rõ thiếu tham chiếu và giá trị sai. | Dùng `NullPointerException` cho component bắt buộc null theo quy ước API. |
-| Gọi phương thức trên tham số trước khi kiểm tra null | Phát sinh NPE từ dereference, thông điệp kém rõ. | Dùng `Objects.requireNonNull` trước. |
-| Dùng `NullPointerException` cho số ngoài miền | Nhầm giá trị sai miền với tham chiếu null. | Dùng `IllegalArgumentException`. |
-| Từ chối mọi component null | Không biểu diễn được trạng thái null hợp lệ của miền dữ liệu. | Xác định component nào thực sự bắt buộc. |
-| Lặp validation trong từng overload | Các đường tạo có thể trả về loại ngoại lệ khác nhau. | Đặt bất biến chung trong canonical constructor. |
-| Chuyển mọi `RuntimeException` thành `IllegalArgumentException` | Che khuất lỗi và mất loại ngoại lệ có ý nghĩa. | Chỉ chuyển đổi ngoại lệ cụ thể khi hợp đồng yêu cầu. |
-| Dùng `assert` để kiểm tra input công khai | Assertion có thể bị tắt. | Dùng validation tường minh và ngoại lệ phù hợp. |
-| Kiểm tra thông điệp mặc định của JDK trong test | Test dễ phụ thuộc phiên bản hoặc implementation. | Kiểm tra loại ngoại lệ và hợp đồng; dùng thông điệp do API tự định nghĩa nếu cần. |
-| Ghi dữ liệu nhạy cảm vào thông điệp lỗi | Có thể làm lộ thông tin qua log hoặc telemetry. | Nêu tên component và điều kiện, không in giá trị bí mật. |
+| Using `IllegalArgumentException` for every null without reason | Contract blurs missing references and invalid values. | Use `NullPointerException` for required null components per API convention. |
+| Calling methods on parameters before checking null | Triggers NPE from dereferencing with unclear message. | Use `Objects.requireNonNull` first. |
+| Using `NullPointerException` for out-of-range numbers | Confuses out-of-bounds values with null references. | Use `IllegalArgumentException`. |
+| Rejecting every null component | Cannot represent valid domain null states. | Identify which components are truly required. |
+| Duplicating validation in every overload | Creation paths may throw different exception types. | Put shared invariants in the canonical constructor. |
+| Converting every `RuntimeException` to `IllegalArgumentException` | Masks bugs and loses meaningful exception types. | Convert only specific exceptions when the contract requires it. |
+| Using `assert` to validate public input | Assertions can be disabled. | Use explicit validation and appropriate exceptions. |
+| Testing JDK default messages in unit tests | Tests become tied to JDK versions or implementations. | Test exception types and contract; use API-defined messages if needed. |
+| Writing sensitive data into error messages | Can leak secrets via logs or telemetry. | State component name and condition without printing secret values. |
 
-## 15. Bài tập tự luyện
+## 15. Practice Exercises
 
-### Bài 1: Chọn ngoại lệ cho tên người dùng
+### Exercise 1: Choose exceptions for a username
 
-Record `UserName(String value)` yêu cầu value khác null và không rỗng sau khi bỏ khoảng trắng. Nên dùng ngoại lệ nào cho từng trường hợp?
+Record `UserName(String value)` requires `value` to be non-null and non-empty after stripping whitespace. Which exception should be used for each case?
 
-**Đáp án:**
+**Answer:**
 
 - `value == null`: `NullPointerException`.
-- value chỉ chứa khoảng trắng: `IllegalArgumentException`.
-- value hợp lệ: lưu chuỗi đã chuẩn hóa.
+- `value` contains only whitespace: `IllegalArgumentException`.
+- valid `value`: store normalized string.
 
-### Bài 2: Kiểm tra miền giá trị
+### Exercise 2: Range validation
 
-Viết record `Temperature(double celsius)` từ chối giá trị không hữu hạn và giá trị thấp hơn `-273.15`.
+Write a record `Temperature(double celsius)` rejecting non-finite values and values below `-273.15`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```java
 public record Temperature(double celsius) {
@@ -579,35 +579,35 @@ public record Temperature(double celsius) {
 }
 ```
 
-Component primitive không thể null. Các giá trị NaN, vô cực hoặc thấp hơn giới hạn là giá trị không hợp lệ nên dùng `IllegalArgumentException`.
+Primitive components cannot be null. NaN, infinity, or below-limit values are invalid values, so `IllegalArgumentException` applies.
 
-### Bài 3: Xác thực quan hệ component
+### Exercise 3: Component relationship validation
 
-Record `DateRange(LocalDate start, LocalDate end)` yêu cầu cả hai ngày khác null và start không sau end. Hãy xác định ngoại lệ cho từng lỗi.
+Record `DateRange(LocalDate start, LocalDate end)` requires both dates non-null and `start` not after `end`. Identify the exception for each error.
 
-**Đáp án:**
+**Answer:**
 
-- start null hoặc end null: `NullPointerException`.
-- start sau end: `IllegalArgumentException`.
-- Các trường hợp còn lại: khởi tạo thành công.
+- null start or null end: `NullPointerException`.
+- start after end: `IllegalArgumentException`.
+- Remaining cases: construction succeeds.
 
-### Bài 4: Giữ ngoại lệ parse
+### Exercise 4: Preserving parse exceptions
 
-Một factory gọi `Integer.parseInt(text)`. Nếu text là `"abc"`, API JDK ném ngoại lệ gì? Có bắt buộc chuyển nó thành `IllegalArgumentException` không?
+A factory calls `Integer.parseInt(text)`. If `text` is `"abc"`, what exception does the JDK API throw? Is converting it to `IllegalArgumentException` mandatory?
 
-**Đáp án:** `NumberFormatException`, vốn là lớp con của `IllegalArgumentException`. Không bắt buộc chuyển đổi. Có thể giữ ngoại lệ gốc để bảo toàn thông tin; chỉ chuyển thành một ngoại lệ khác nếu hợp đồng API cần chuẩn hóa và phải giữ nguyên cause.
+**Answer:** `NumberFormatException`, which is already a subclass of `IllegalArgumentException`. Conversion is not mandatory. You can let the original exception propagate to preserve detail; only convert it to another exception if the API contract needs standardization, and preserve the cause.
 
-### Bài 5: Component null hợp lệ
+### Exercise 5: Valid nullable component
 
-Record `Profile(String username, String nickname)` cho phép nickname không được cung cấp. Có nên gọi `Objects.requireNonNull(nickname)` không?
+Record `Profile(String username, String nickname)` permits `nickname` to be omitted. Should `Objects.requireNonNull(nickname)` be called?
 
-**Đáp án:** Không, nếu null thực sự là trạng thái được hợp đồng cho phép. Chỉ kiểm tra username bắt buộc; xử lý nickname theo chính sách nullable đã công bố.
+**Answer:** No, if null is genuinely a state permitted by the contract. Check only the required `username`; handle `nickname` per the published nullable policy.
 
-## Ghi nhớ
+## Key Takeaways
 
-Dùng `NullPointerException` khi component tham chiếu bắt buộc nhưng nhận null; dùng `IllegalArgumentException` khi giá trị đã có nhưng nằm ngoài miền hoặc vi phạm quan hệ dữ liệu. `Objects.requireNonNull` giúp kiểm tra null rõ ràng trước khi xử lý. Đặt bất biến chung trong canonical constructor để mọi đường tạo record cùng tuân thủ hợp đồng. Không từ chối null nếu miền dữ liệu cho phép, không chuyển đổi bừa bãi ngoại lệ parse chuyên biệt và hãy ghi rõ điều kiện trong Javadoc cùng unit test.
+Use `NullPointerException` when a required reference component receives null; use `IllegalArgumentException` when a value is present yet falls outside its range or violates data relationships. `Objects.requireNonNull` checks for null clearly before processing. Place shared invariants in the canonical constructor so all record creation paths obey the same contract. Do not reject null if the domain allows it, do not blindly swallow specialized parse exceptions, and document conditions in Javadoc and unit tests.
 
-## Tài liệu tham khảo
+## References
 
 - [Java API — Objects.requireNonNull](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/util/Objects.html#requireNonNull(T,java.lang.String)).
 - [Java API — NullPointerException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/NullPointerException.html).
@@ -615,4 +615,4 @@ Dùng `NullPointerException` khi component tham chiếu bắt buộc nhưng nh�
 - [Java API — NumberFormatException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/NumberFormatException.html).
 - [Java API — DateTimeParseException](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/time/format/DateTimeParseException.html).
 - [Java Language Specification — Java SE 26, `8.10 Record Classes](https://docs.oracle.com/javase/specs/jls/se26/html/jls-8.html#jls-8.10).
-- [JEP 395 — Records (hoàn thiện trong Java 16)](https://openjdk.org/jeps/395).
+- [JEP 395 — Records (finalized in Java 16)](https://openjdk.org/jeps/395).

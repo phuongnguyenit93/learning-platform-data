@@ -1,35 +1,35 @@
-# Điều chỉnh quyền Lookup bằng dropLookupMode trong Java
+# Adjusting Lookup Privileges with dropLookupMode in Java
 
-## 1. Lookup là một capability
+## 1. Lookup is a capability
 
-MethodHandles.Lookup là đối tượng đại diện cho quyền mà một class có khi tìm kiếm field, method, constructor hoặc tạo MethodHandle. Quyền này được giới hạn bởi lookup class và tập lookup modes mà đối tượng đang giữ.
+MethodHandles.Lookup is an object representing the privileges a class holds when looking up fields, methods, constructors, or creating a MethodHandle. These privileges are bounded by the lookup class and the set of lookup modes held by the object.
 
-Tạo Lookup gắn với class hiện tại:
+Create a Lookup bound to the current class:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
 ~~~
 
-Lookup được tạo từ lookup() có quyền theo ngữ cảnh của class gọi phương thức, tuân theo quy tắc truy cập của Java và hệ thống module. Nó có thể tạo handle cho thành viên private của chính lookup class và những thành viên khác mà class đó được phép truy cập.
+A Lookup created from lookup() carries privileges in the context of the calling class, adhering to Java access rules and the module system. It can create handles for private members of the lookup class itself and other members that the class is permitted to access.
 
-Một Lookup có thể được truyền cho code khác. Người nhận có thể dùng nó để tạo MethodHandle trong phạm vi quyền mà Lookup cho phép. Vì vậy, hãy xem Lookup như một capability: ai giữ nó có thể sử dụng những quyền tra cứu mà nó mang theo.
+A Lookup can be passed to other code. The recipient can use it to create MethodHandles within the scope of privileges permitted by the Lookup. Therefore, treat a Lookup as a capability: whoever holds it can exercise the lookup privileges it carries.
 
-## 2. Các lookup mode trong Java 9
+## 2. Lookup modes in Java 9
 
-lookupModes() trả về một bit mask mô tả các quyền của Lookup. Các mode có từ Java 9 gồm:
+lookupModes() returns a bit mask describing the privileges of the Lookup. The modes available as of Java 9 include:
 
-| Mode | Bit mask | Quyền |
+| Mode | Bit mask | Privileges |
 |---|---:|---|
-| PUBLIC | 0x01 | Truy cập public member của kiểu có thể truy cập |
-| PRIVATE | 0x02 | Truy cập private member của lookup class |
-| PROTECTED | 0x04 | Truy cập protected member theo quy tắc package và inheritance |
-| PACKAGE | 0x08 | Truy cập member có package access trong runtime package |
-| MODULE | 0x10 | Truy cập public type trong module của lookup class và package được export phù hợp |
-| UNCONDITIONAL | 0x20 | Quyền public đặc biệt của publicLookup, giả định module readability |
+| PUBLIC | 0x01 | Access public members of accessible types |
+| PRIVATE | 0x02 | Access private members of the lookup class |
+| PROTECTED | 0x04 | Access protected members according to package and inheritance rules |
+| PACKAGE | 0x08 | Access package-access members within the runtime package |
+| MODULE | 0x10 | Access public types in the lookup class's module and appropriately exported packages |
+| UNCONDITIONAL | 0x20 | Special public privilege of publicLookup, assuming module readability |
 
-Các giá trị là bit mask và có thể kết hợp. Lookup đầy đủ được tạo trong class gọi lookup() thường có PUBLIC, PRIVATE, PROTECTED, PACKAGE và MODULE; nó không có UNCONDITIONAL.
+The values are bit masks and can be combined. A full Lookup created inside a class calling lookup() typically has PUBLIC, PRIVATE, PROTECTED, PACKAGE, and MODULE; it does not have UNCONDITIONAL.
 
-Ví dụ kiểm tra:
+Check example:
 
 ~~~java
 MethodHandles.Lookup lookup = MethodHandles.lookup();
@@ -41,58 +41,58 @@ boolean canPackage =
     (modes & MethodHandles.Lookup.PACKAGE) != 0;
 ~~~
 
-lookupModes() cho biết quyền của Lookup tại thời điểm kiểm tra. Đây không phải cam kết rằng mọi member đều truy cập được: visibility, lookup class, runtime package và module exports vẫn được kiểm tra khi tạo handle.
+lookupModes() indicates the Lookup's privileges at the time of inspection. It is not a guarantee that every member is accessible: visibility, lookup class, runtime package, and module exports are still checked when creating a handle.
 
-## 3. dropLookupMode làm gì?
+## 3. What does dropLookupMode do?
 
-dropLookupMode(modeToDrop) tạo một Lookup mới trên cùng lookup class nhưng đã loại bỏ mode được chỉ định:
+dropLookupMode(modeToDrop) creates a new Lookup on the same lookup class with the specified mode removed:
 
 ~~~java
 MethodHandles.Lookup reduced =
     lookup.dropLookupMode(MethodHandles.Lookup.PRIVATE);
 ~~~
 
-Các đặc điểm quan trọng:
+Key characteristics:
 
-- Lookup mới vẫn có cùng lookupClass().
-- Lookup mới có ít quyền hơn hoặc bằng Lookup ban đầu.
-- Lookup ban đầu không bị thay đổi.
-- Quyền đã loại bỏ không thể được khôi phục bằng cách tiếp tục biến đổi Lookup đã giảm quyền.
-- Nếu không có thay đổi nào cần thực hiện, API có thể trả về chính Lookup hiện tại.
+- The new Lookup retains the same lookupClass().
+- The new Lookup has fewer or equal privileges compared to the original Lookup.
+- The original Lookup is not modified.
+- Removed privileges cannot be restored by further transforming the reduced Lookup.
+- If no change is needed, the API may return the current Lookup instance itself.
 
-Mục tiêu của API là giới hạn khả năng tạo MethodHandle khi chia sẻ Lookup cho code khác. Ví dụ, một component có thể cần truy cập member trong package nhưng không được phép truy cập private member. Ta tạo Lookup đã bỏ PRIVATE rồi chỉ truyền bản đã giảm quyền đó.
+The goal of the API is to restrict the ability to create MethodHandles when sharing a Lookup with other code. For example, a component might need access to members within the package but must not be allowed to access private members. We create a Lookup with PRIVATE dropped and pass only that reduced version.
 
-## 4. Quy tắc phụ thuộc giữa các mode
+## 4. Dependency rules between modes
 
-Các mode có quan hệ phụ thuộc. dropLookupMode không chỉ xóa một bit độc lập trong mọi trường hợp.
+The modes have dependency relationships. dropLookupMode does not merely clear an independent bit in all cases.
 
-| Mode bị bỏ | Những quyền bị loại bỏ |
+| Dropped mode | Privileges removed |
 |---|---|
-| PRIVATE | PRIVATE; PROTECTED và UNCONDITIONAL cũng luôn bị loại bỏ |
-| PROTECTED | PROTECTED và UNCONDITIONAL |
-| PACKAGE | PACKAGE, PRIVATE, PROTECTED và UNCONDITIONAL |
-| MODULE | MODULE, PACKAGE, PRIVATE, PROTECTED và UNCONDITIONAL |
-| PUBLIC | Tất cả quyền truy cập |
-| UNCONDITIONAL | Với publicLookup, Lookup không còn quyền truy cập |
+| PRIVATE | PRIVATE; PROTECTED and UNCONDITIONAL are also always removed |
+| PROTECTED | PROTECTED and UNCONDITIONAL |
+| PACKAGE | PACKAGE, PRIVATE, PROTECTED, and UNCONDITIONAL |
+| MODULE | MODULE, PACKAGE, PRIVATE, PROTECTED, and UNCONDITIONAL |
+| PUBLIC | All access privileges |
+| UNCONDITIONAL | For publicLookup, the Lookup has no remaining access privileges |
 
-PROTECTED và UNCONDITIONAL luôn bị loại khỏi Lookup thông thường sau khi gọi dropLookupMode. Các quy tắc này ngăn Lookup giữ một quyền cao hơn khi quyền nền tảng cần thiết đã bị bỏ.
+PROTECTED and UNCONDITIONAL are always stripped from a normal Lookup after calling dropLookupMode. These rules prevent a Lookup from retaining a higher privilege when its foundational prerequisite privilege has been dropped.
 
-Bỏ PACKAGE cũng bỏ PRIVATE vì private access phụ thuộc vào package access. Bỏ MODULE làm mất PACKAGE và PRIVATE vì Lookup không còn quyền truy cập module cần thiết để hỗ trợ các quyền đó.
+Dropping PACKAGE also drops PRIVATE because private access depends on package access. Dropping MODULE removes PACKAGE and PRIVATE because the Lookup no longer has the module access required to support those privileges.
 
-## 5. Bỏ PRIVATE: giữ package access nhưng không còn private access
+## 5. Dropping PRIVATE: keeping package access without private access
 
-Khi cần chia sẻ Lookup cho code khác trong cùng package nhưng không muốn cấp quyền private:
+When sharing a Lookup with other code in the same package without granting private access:
 
 ~~~java
 MethodHandles.Lookup packageLookup =
     MethodHandles.lookup().dropLookupMode(MethodHandles.Lookup.PRIVATE);
 ~~~
 
-Với Lookup đầy đủ trong một class thông thường, bản giảm quyền này vẫn giữ PUBLIC, PACKAGE và MODULE. PRIVATE bị bỏ; PROTECTED và UNCONDITIONAL cũng bị loại theo quy tắc của API.
+For a full Lookup in a normal class, this reduced version still retains PUBLIC, PACKAGE, and MODULE. PRIVATE is dropped; PROTECTED and UNCONDITIONAL are also removed per the API rules.
 
-Delegate vẫn có thể tạo handle cho thành viên package-access trong phạm vi runtime package mà Lookup được phép, nhưng không thể tạo handle cho private member.
+The delegate can still create handles for package-access members within the permitted runtime package of the Lookup, but cannot create handles for private members.
 
-Ví dụ sau chỉ thành công nếu packageValue có package access và thực sự nằm trong runtime package được phép:
+The following example succeeds only if packageValue has package access and actually resides in an accessible runtime package:
 
 ~~~java
 MethodHandles.Lookup reduced =
@@ -105,58 +105,58 @@ MethodHandle getter = reduced.findGetter(
 );
 ~~~
 
-Việc bỏ PRIVATE không mở package khác và không vượt qua module boundary.
+Dropping PRIVATE does not open other packages and does not cross module boundaries.
 
-## 6. Bỏ PACKAGE: giữ quyền MODULE nhưng không còn package/private
+## 6. Dropping PACKAGE: keeping MODULE privilege without package/private
 
-Nếu chỉ muốn delegate quyền truy cập public type trong module, bỏ PACKAGE:
+If you only want to delegate access to public types within the module, drop PACKAGE:
 
 ~~~java
 MethodHandles.Lookup moduleLookup =
     MethodHandles.lookup().dropLookupMode(MethodHandles.Lookup.PACKAGE);
 ~~~
 
-Lookup này giữ PUBLIC và MODULE, nhưng mất PACKAGE và PRIVATE. Nó có thể tạo handle cho public member trong phạm vi module access cho phép, nhưng không thể truy cập package-private hoặc private member.
+This Lookup retains PUBLIC and MODULE, while losing PACKAGE and PRIVATE. It can create handles for public members within the scope permitted by module access, but cannot access package-private or private members.
 
-Đây là cách hữu ích khi một thành phần chỉ cần làm việc với API public của module. Quyền module không đồng nghĩa với quyền truy cập mọi package-private member trong module.
+This is useful when a component only needs to work with the module's public API. Module privilege does not equate to permission to access every package-private member in the module.
 
-## 7. Bỏ MODULE: chỉ còn public access
+## 7. Dropping MODULE: public access only
 
-Khi muốn giới hạn Lookup ở public access:
+When wanting to restrict a Lookup to public access:
 
 ~~~java
 MethodHandles.Lookup publicOnly =
     MethodHandles.lookup().dropLookupMode(MethodHandles.Lookup.MODULE);
 ~~~
 
-Bỏ MODULE cũng loại PACKAGE và PRIVATE. PROTECTED và UNCONDITIONAL luôn bị loại. PUBLIC vẫn còn.
+Dropping MODULE also removes PACKAGE and PRIVATE. PROTECTED and UNCONDITIONAL are always removed. PUBLIC remains.
 
-Lookup này chỉ tạo được handle cho public member của public type mà lookup class có thể truy cập theo quy tắc readability và exports của module.
+This Lookup can only create handles for public members of public types that the lookup class can access according to module readability and exports rules.
 
-Đây là cách giảm quyền phù hợp khi chia sẻ Lookup cho thành phần chỉ cần API public. Nó không hoàn toàn giống publicLookup(): publicLookup có UNCONDITIONAL mode đặc biệt, trong khi Lookup vừa bỏ MODULE vẫn giữ PUBLIC gắn với lookup class và các quy tắc module của nó.
+This is the right privilege reduction when sharing a Lookup with a component that only needs public APIs. It is not identical to publicLookup(): publicLookup has the special UNCONDITIONAL mode, whereas a Lookup that just dropped MODULE retains PUBLIC bound to the lookup class and its module rules.
 
-## 8. Bỏ PUBLIC: Lookup không còn quyền truy cập
+## 8. Dropping PUBLIC: Lookup loses all access privileges
 
-PUBLIC là nền tảng cho member access. Nếu bỏ PUBLIC, Lookup mới không còn quyền truy cập:
+PUBLIC is the foundation for member access. If PUBLIC is dropped, the new Lookup has no remaining access privileges:
 
 ~~~java
 MethodHandles.Lookup noAccess =
     MethodHandles.lookup().dropLookupMode(MethodHandles.Lookup.PUBLIC);
 ~~~
 
-noAccess.lookupModes() trả về 0 trong trường hợp Lookup thông thường. Những lần tìm kiếm member tiếp theo sẽ thất bại vì không còn quyền truy cập.
+noAccess.lookupModes() returns 0 in the case of a normal Lookup. Subsequent member lookups will fail because no access privileges remain.
 
-Thao tác này không xóa Lookup ban đầu và cũng không thu hồi các MethodHandle đã được tạo từ trước.
+This operation does not erase the original Lookup and does not revoke MethodHandles that were already created beforehand.
 
-## 9. publicLookup và UNCONDITIONAL
+## 9. publicLookup and UNCONDITIONAL
 
-MethodHandles.publicLookup() tạo một Lookup dành cho public access. Nó dùng UNCONDITIONAL mode đặc biệt, cho phép truy cập public type trong package được export vô điều kiện mà không cần dựa vào readability của module chứa lookup class.
+MethodHandles.publicLookup() creates a Lookup intended for public access. It uses the special UNCONDITIONAL mode, allowing access to public types in unconditionally exported packages without relying on the readability of the lookup class's module.
 
 ~~~java
 MethodHandles.Lookup publicLookup = MethodHandles.publicLookup();
 ~~~
 
-Nếu bỏ UNCONDITIONAL khỏi publicLookup, Lookup kết quả không còn quyền truy cập:
+If UNCONDITIONAL is dropped from publicLookup, the resulting Lookup has no remaining access privileges:
 
 ~~~java
 MethodHandles.Lookup noAccess =
@@ -165,41 +165,41 @@ MethodHandles.Lookup noAccess =
     );
 ~~~
 
-Không nhầm UNCONDITIONAL với PUBLIC của Lookup thông thường. Hai mode có quy tắc kiểm tra module khác nhau.
+Do not confuse UNCONDITIONAL with the PUBLIC mode of a normal Lookup. The two modes have different module-checking rules.
 
-UNCONDITIONAL là mode đã có trong Java 9. Bài này chỉ dùng các mode Java 9, không phụ thuộc những mode được bổ sung ở phiên bản Java mới hơn.
+UNCONDITIONAL is a mode available in Java 9. This article uses only Java 9 modes and does not depend on modes added in newer Java versions.
 
-## 10. dropLookupMode khác Lookup.in như thế nào?
+## 10. How does dropLookupMode differ from Lookup.in?
 
-Cả dropLookupMode và in đều có thể tạo Lookup với ít quyền hơn, nhưng mục đích khác nhau.
+Both dropLookupMode and in can produce a Lookup with fewer privileges, but their purposes differ.
 
-| API | Lookup class | Tác động chính |
+| API | Lookup class | Main effect |
 |---|---|---|
-| dropLookupMode(mode) | Giữ nguyên | Loại một mode và các quyền phụ thuộc |
-| in(newClass) | Đổi sang class mới | Giảm quyền theo quan hệ package, nest, module và khả năng truy cập class |
+| dropLookupMode(mode) | Preserved | Removes a mode and dependent privileges |
+| in(newClass) | Changes to new class | Reduces privileges based on package, nest, module relationships, and class accessibility |
 
-dropLookupMode phù hợp khi muốn giữ nguyên lookup class nhưng giảm capability được chia sẻ.
+dropLookupMode is suitable when keeping the same lookup class while reducing the shared capability.
 
-in phù hợp khi muốn chuyển ngữ cảnh tra cứu sang class khác. Khi class mới ở package, nest hoặc module khác, một số quyền có thể bị mất. in không cấp thêm quyền so với Lookup ban đầu.
+in is suitable when transferring the lookup context to another class. When the new class is in a different package, nest, or module, certain privileges may be lost. in does not grant more privileges than the original Lookup.
 
-Cả hai thao tác đều không thể nâng quyền vượt quá quyền mà Lookup ban đầu sở hữu.
+Neither operation can elevate privileges beyond those held by the original Lookup.
 
-## 11. dropLookupMode khác privateLookupIn như thế nào?
+## 11. How does dropLookupMode differ from privateLookupIn?
 
-privateLookupIn tạo Lookup cho một class đích với private access nếu các điều kiện truy cập được đáp ứng. dropLookupMode giảm quyền của Lookup hiện tại.
+privateLookupIn creates a Lookup for a target class with private access if access conditions are met. dropLookupMode reduces the privileges of an existing Lookup.
 
-- privateLookupIn chuyển ngữ cảnh tra cứu sang class đích và có thể tạo quyền private trong điều kiện module hợp lệ.
-- dropLookupMode chỉ giảm quyền trên cùng lookup class.
-- Lookup đã bị giảm quyền không thể dùng dropLookupMode để lấy lại quyền.
-- privateLookupIn yêu cầu Lookup ban đầu có quyền thích hợp và package đích phải mở khi đi qua module khác.
+- privateLookupIn switches the lookup context to the target class and can produce private privileges under valid module conditions.
+- dropLookupMode only reduces privileges on the same lookup class.
+- A reduced Lookup cannot use dropLookupMode to regain privileges.
+- privateLookupIn requires the original Lookup to have appropriate privileges and the target package to be open when crossing to another module.
 
-Không dùng privateLookupIn để thay thế dropLookupMode khi mục tiêu là giới hạn quyền trước khi delegate. Hai API giải quyết hai vấn đề khác nhau.
+Do not use privateLookupIn in place of dropLookupMode when the goal is to restrict privileges before delegating. The two APIs solve two different problems.
 
-## 12. Lookup là capability: giảm quyền trước khi chia sẻ
+## 12. Lookup is a capability: reduce privileges before sharing
 
-Một Lookup đầy đủ có thể tạo handle cho private member mà class gọi được phép truy cập. Nếu đưa Lookup đó cho plugin hoặc component không hoàn toàn tin cậy, component có thể tạo thêm handle trong phạm vi quyền đó.
+A full Lookup can create handles for private members that the calling class is allowed to access. If that Lookup is handed to an untrusted or semi-trusted plugin or component, the component can create additional handles within that privilege scope.
 
-Thay vì truyền Lookup đầy đủ, tạo một bản đã giảm quyền:
+Instead of passing the full Lookup, create a reduced version:
 
 ~~~java
 MethodHandles.Lookup trusted = MethodHandles.lookup();
@@ -210,20 +210,20 @@ MethodHandles.Lookup publicOnly =
 plugin.initialize(publicOnly);
 ~~~
 
-Đây là ví dụ minh họa nguyên tắc. Trong ứng dụng thực tế, hãy cấp đúng mức quyền plugin cần và kiểm tra thêm quyền truy cập class/member cùng module exports.
+This example illustrates the principle. In real applications, grant the exact privilege level the plugin needs and additionally verify class/member access rights and module exports.
 
-Có thể chọn mức quyền:
+Privilege levels can be selected:
 
-- PRIVATE bị bỏ: delegate không thể tra cứu private member.
-- PACKAGE bị bỏ: delegate không thể tra cứu package-private hoặc private member.
-- MODULE bị bỏ: delegate chỉ còn public access.
-- PUBLIC bị bỏ: delegate không còn khả năng tạo handle truy cập member.
+- PRIVATE dropped: delegate cannot look up private members.
+- PACKAGE dropped: delegate cannot look up package-private or private members.
+- MODULE dropped: delegate retains only public access.
+- PUBLIC dropped: delegate loses the ability to create member-access handles.
 
-Giảm quyền theo nguyên tắc least privilege giúp giới hạn khả năng của component đang giữ Lookup.
+Reducing privileges according to the principle of least privilege limits the capabilities of the component holding the Lookup.
 
-## 13. Giảm quyền không thu hồi MethodHandle đã tạo
+## 13. Reducing privileges does not revoke already created MethodHandles
 
-Một điểm bảo mật quan trọng: dropLookupMode chỉ ảnh hưởng Lookup mới. Nó không vô hiệu hóa các MethodHandle đã được tạo từ Lookup ban đầu.
+An important security point: dropLookupMode affects only the new Lookup. It does not invalidate MethodHandles already created from the original Lookup.
 
 ~~~java
 MethodHandles.Lookup full = MethodHandles.lookup();
@@ -235,18 +235,18 @@ MethodHandles.Lookup reduced =
     full.dropLookupMode(MethodHandles.Lookup.PRIVATE);
 ~~~
 
-Dù reduced không còn PRIVATE access, privateGetter vẫn là capability riêng đã được tạo trước đó. Nếu đã chuyển privateGetter cho code khác, việc giảm quyền trên full hoặc tạo reduced không thu hồi handle đó.
+Even though reduced no longer has PRIVATE access, privateGetter remains a separate capability created earlier. If privateGetter was already handed to other code, dropping privileges on full or creating reduced does not revoke that handle.
 
-Vì vậy:
+Therefore:
 
-- Giảm quyền trước khi chia sẻ Lookup.
-- Không tạo sẵn handle nhạy cảm rồi cho rằng dropLookupMode sẽ thu hồi nó.
-- Quản lý việc phát tán MethodHandle như quản lý một capability.
-- Không chia sẻ Lookup đầy đủ nếu component chỉ cần một vài thao tác cụ thể; có thể truyền đúng MethodHandle cần thiết.
+- Reduce privileges before sharing the Lookup.
+- Do not pre-create sensitive handles and assume dropLookupMode will revoke them.
+- Manage the distribution of MethodHandles just as you would manage a capability.
+- Do not share a full Lookup if a component only needs a few specific operations; pass the exact MethodHandles needed instead.
 
-## 14. Kiểm tra Lookup bằng lookupModes và toString
+## 14. Inspecting a Lookup with lookupModes and toString
 
-lookupModes() là cách kiểm tra bit mask chính xác:
+lookupModes() is the accurate way to check the bit mask:
 
 ~~~java
 int modes = lookup.lookupModes();
@@ -255,30 +255,30 @@ boolean hasPrivate =
     (modes & MethodHandles.Lookup.PRIVATE) != 0;
 ~~~
 
-toString() cung cấp biểu diễn dễ đọc hơn cho log và debug, ví dụ suffix thể hiện public, module, package, private hoặc noaccess.
+toString() provides a more readable representation for logging and debugging, such as suffixes indicating public, module, package, private, or noaccess.
 
-Không dùng toString() làm cơ chế authorization. Hãy kiểm tra lookupModes() hoặc thử tạo handle và xử lý IllegalAccessException theo hợp đồng API.
+Do not use toString() as an authorization mechanism. Check lookupModes() or attempt to create the handle and handle IllegalAccessException per the API contract.
 
-Khi log Lookup trong production, tránh đưa thông tin nội bộ nhạy cảm về class hoặc module ra log công khai.
+When logging a Lookup in production, avoid exposing sensitive internal information about classes or modules to public logs.
 
-## 15. Lỗi và ngoại lệ thường gặp
+## 15. Common errors and exceptions
 
-- IllegalArgumentException: mode truyền vào không nằm trong các mode hợp lệ của phiên bản Java đang chạy.
-- IllegalAccessException: Lookup đã bị giảm quyền hoặc member không thể truy cập theo lookup class, package hay module.
-- NoSuchFieldException hoặc NoSuchMethodException: member không tồn tại hoặc tên/kiểu/signature không khớp.
-- Nhầm rằng dropLookupMode sửa Lookup ban đầu: API trả về Lookup mới; object ban đầu vẫn giữ quyền cũ.
-- Nhầm rằng bỏ PRIVATE vẫn giữ PROTECTED: PROTECTED luôn bị loại khi gọi dropLookupMode trên Lookup thông thường.
-- Nhầm rằng bỏ PACKAGE chỉ xóa một bit: PRIVATE cũng bị loại.
-- Nhầm rằng bỏ MODULE chỉ xóa MODULE: PACKAGE và PRIVATE cũng bị loại.
-- Nhầm rằng dropLookupMode thu hồi handle cũ: MethodHandle đã tạo vẫn có thể được gọi.
-- Nhầm dropLookupMode với in: một API giữ lookup class, API kia chuyển lookup class.
-- Chia sẻ Lookup đầy đủ không cần thiết: delegate có thể tạo handle vượt quá nhu cầu của nó.
+- IllegalArgumentException: the passed mode is not among the valid modes of the running Java version.
+- IllegalAccessException: the Lookup has been reduced or the member is not accessible based on the lookup class, package, or module.
+- NoSuchFieldException or NoSuchMethodException: the member does not exist or the name/type/signature does not match.
+- Assuming dropLookupMode mutates the original Lookup: the API returns a new Lookup; the original object retains its old privileges.
+- Assuming dropping PRIVATE keeps PROTECTED: PROTECTED is always removed when calling dropLookupMode on a normal Lookup.
+- Assuming dropping PACKAGE clears only one bit: PRIVATE is also removed.
+- Assuming dropping MODULE removes only MODULE: PACKAGE and PRIVATE are also removed.
+- Assuming dropLookupMode revokes old handles: previously created MethodHandles can still be invoked.
+- Confusing dropLookupMode with in: one API preserves the lookup class, while the other switches the lookup class.
+- Unnecessarily sharing a full Lookup: the delegate can create handles beyond its needs.
 
-## 16. Ví dụ hoàn chỉnh: kiểm tra và giảm quyền Lookup
+## 16. Complete example: inspecting and dropping Lookup privileges
 
-Chương trình sau tạo Lookup đầy đủ, tạo một handle đọc private field, sau đó giảm quyền ở các mức PRIVATE, PACKAGE, MODULE và PUBLIC. Nó cũng chứng minh handle đã tạo trước đó vẫn hoạt động.
+The following program creates a full Lookup, creates a handle to read a private field, and then drops privileges at the PRIVATE, PACKAGE, MODULE, and PUBLIC levels. It also demonstrates that the previously created handle continues to work.
 
-**Tệp DropLookupModeDemo.java:**
+**File DropLookupModeDemo.java:**
 
 ~~~java
 import java.lang.invoke.MethodHandle;
@@ -336,7 +336,7 @@ public class DropLookupModeDemo {
 }
 ~~~
 
-Biên dịch với API Java 9 và chạy trên JDK 17 trở lên:
+Compile with the Java 9 API and run on JDK 17 or later:
 
 ~~~bash
 javac --release 9 -Xlint:all DropLookupModeDemo.java
@@ -355,27 +355,27 @@ reduced lookup cannot create private getter: true
 previously created handle still works: 42
 ~~~
 
-Ví dụ cho thấy Lookup ban đầu vẫn giữ toàn bộ quyền của nó sau khi các bản giảm quyền được tạo. Bản noPrivate không thể tạo handle cho private field. MethodHandle existingGetter đã được tạo trước đó vẫn đọc được value, chứng minh việc giảm quyền không thu hồi capability đã phát ra.
+The example shows that the original Lookup retains all its privileges after the reduced versions are created. The noPrivate version cannot create a handle for the private field. The previously created existingGetter MethodHandle still reads value, proving that dropping privileges does not revoke an already issued capability.
 
-## 17. Chọn mode theo nhu cầu
+## 17. Choosing a mode by requirement
 
-| Nhu cầu delegate | Cách tạo Lookup |
+| Delegation requirement | How to create the Lookup |
 |---|---|
-| Chỉ cần public access | drop MODULE |
-| Cần public và module access, không cần package/private | drop PACKAGE |
-| Cần package access nhưng không cần private | drop PRIVATE |
-| Không muốn cho truy cập member nào | drop PUBLIC |
-| Cần giữ nguyên quyền và lookup class | Không giảm quyền; chỉ chia sẻ cho code thực sự tin cậy |
-| Cần chuyển lookup class | Lookup.in(newClass) |
-| Cần private access cho class đích khi đủ điều kiện | MethodHandles.privateLookupIn |
+| Public access only | drop MODULE |
+| Public and module access, no package/private | drop PACKAGE |
+| Package access without private | drop PRIVATE |
+| No member access allowed | drop PUBLIC |
+| Keep original privileges and lookup class | Do not drop privileges; share only with genuinely trusted code |
+| Switch lookup class | Lookup.in(newClass) |
+| Need private access for a target class when conditions are met | MethodHandles.privateLookupIn |
 
-Chọn quyền tối thiểu mà component cần. Nếu component chỉ cần gọi một thao tác, truyền một MethodHandle cụ thể có thể dễ kiểm soát hơn truyền cả Lookup.
+Choose the minimum privilege the component needs. If the component only needs to invoke one operation, passing a specific MethodHandle can be easier to control than passing an entire Lookup.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-dropLookupMode là API Java 9 để giảm quyền của MethodHandles.Lookup trước khi delegate. Nó giữ nguyên lookup class, tạo một Lookup mới và không sửa object ban đầu. Bỏ PACKAGE cũng bỏ PRIVATE; bỏ MODULE cũng bỏ PACKAGE và PRIVATE; bỏ PUBLIC làm Lookup không còn quyền truy cập. PROTECTED và UNCONDITIONAL bị loại khỏi Lookup thông thường. Dùng lookupModes() để kiểm tra quyền. Quan trọng nhất, dropLookupMode không thu hồi MethodHandle đã tạo trước đó, vì vậy hãy giảm quyền trước khi chia sẻ Lookup hoặc phát hành handle nhạy cảm.
+dropLookupMode is a Java 9 API for reducing the privileges of a MethodHandles.Lookup before delegating. It preserves the lookup class, creates a new Lookup, and does not modify the original object. Dropping PACKAGE also drops PRIVATE; dropping MODULE also drops PACKAGE and PRIVATE; dropping PUBLIC leaves the Lookup with no access privileges. PROTECTED and UNCONDITIONAL are stripped from normal Lookups. Use lookupModes() to inspect privileges. Most importantly, dropLookupMode does not revoke previously created MethodHandles, so reduce privileges before sharing a Lookup or issuing sensitive handles.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - [MethodHandles.Lookup – Java SE 17 API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)
 - [MethodHandles.Lookup – Java SE 9 API](https://cr.openjdk.org/~jjg/java-javafx-jdk-docs/api/java/lang/invoke/MethodHandles.Lookup.html)

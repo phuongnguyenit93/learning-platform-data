@@ -1,15 +1,15 @@
-# Formatter nhận Charset cùng Locale trong Java 10: định dạng văn bản và mã hóa đầu ra
+# Formatter Accepting Charset with Locale in Java 10: Text Formatting and Output Encoding
 
-*Ngữ cảnh: Java 10 — Charset trong I/O. Bài học tập trung vào những constructor `java.util.Formatter` nhận đồng thời `Charset` và `Locale`, vẫn được hỗ trợ trong Java 17+ và các JDK hiện đại. Các ví dụ chạy được trên Java 17 trở lên.*
+*Context: Java 10 — Charsets in I/O. This lesson focuses on `java.util.Formatter` constructors accepting both `Charset` and `Locale`, still supported in Java 17+ and modern JDKs. The examples run on Java 17 and above.*
 
-## 1. Khái niệm cốt lõi
+## 1. Core Concept
 
-Khi viết dữ liệu ra tệp hoặc `OutputStream`, có **hai quyết định khác nhau**:
+When writing data to a file or an `OutputStream`, there are **two distinct decisions**:
 
-1. **Định dạng nội dung theo vùng/ngôn ngữ — `Locale`:** số `1234.5` sẽ hiển thị là `1,234.50` theo `Locale.US` hay `1.234,50` theo `Locale.GERMANY`? Dấu phân cách hàng nghìn, dấu thập phân, một số dạng chữ số, tên tháng/ngày và chuyển đổi chữ hoa trong một số format specifier phụ thuộc locale.
-2. **Mã hóa chuỗi đã định dạng thành byte — `Charset`:** ký tự `é` được ghi thành những byte nào? `UTF-8`, `UTF-16LE` và các bộ mã khác cho biểu diễn byte khác nhau.
+1. **Regional/linguistic content formatting — `Locale`:** should the number `1234.5` display as `1,234.50` under `Locale.US` or `1.234,50` under `Locale.GERMANY`? Thousands grouping separators, decimal points, certain digit shapes, month/day names, and case conversions in certain format specifiers depend on locale.
+2. **Encoding the formatted string into bytes — `Charset`:** which bytes represent the character `é`? `UTF-8`, `UTF-16LE`, and other encodings produce different byte representations.
 
-Java 10 bổ sung **ba constructor `Formatter`** giúp chỉ định trực tiếp cả hai quyết định:
+Java 10 adds **three `Formatter` constructors** allowing both decisions to be specified directly:
 
 ~~~java
 new Formatter(String fileName, Charset charset, Locale locale)
@@ -17,7 +17,7 @@ new Formatter(File file, Charset charset, Locale locale)
 new Formatter(OutputStream stream, Charset charset, Locale locale)
 ~~~
 
-Ví dụ ngắn (đặt trong một phương thức có xử lý tài nguyên):
+Short example (placed inside a method with resource handling):
 
 ~~~java
 try (var formatter = new Formatter(
@@ -28,57 +28,57 @@ try (var formatter = new Formatter(
 }
 ~~~
 
-Kết quả văn bản có nội dung `Betrag: 1.234,50` rồi được mã hóa theo **UTF-8** để ghi vào `outputStream`. Dấu `.` và `,` được chọn theo `Locale.GERMANY`; các byte được chọn theo `StandardCharsets.UTF_8`. Đây là hai tầng chức năng độc lập.
+The resulting text is `Betrag: 1.234,50`, which is then encoded as **UTF-8** and written to `outputStream`. `.` and `,` are chosen by `Locale.GERMANY`; the bytes are chosen by `StandardCharsets.UTF_8`. These are two independent functional layers.
 
-**Ghi nhớ:** `Locale` **không phải** charset, và `Charset` **không phải** locale. Đổi `Locale` có thể đổi **ký tự được sinh ra**; đổi `Charset` có thể đổi **byte biểu diễn cùng chuỗi ký tự**.
+**Key takeaway:** `Locale` is **not** a charset, and `Charset` is **not** a locale. Changing `Locale` can change **the characters produced**; changing `Charset` can change **the bytes representing the same character string**.
 
-## 2. `Formatter` là gì, và điều mới của Java 10 là gì?
+## 2. What Is `Formatter`, and What Is New in Java 10?
 
-`java.util.Formatter` là công cụ định dạng có cú pháp tương tự `printf` trong Java. Nó hỗ trợ các format specifier như:
+`java.util.Formatter` is a formatting utility using `printf`-style syntax in Java. It supports format specifiers such as:
 
-- `%s`: biểu diễn một giá trị dạng chuỗi.
-- `%d`: số nguyên dạng thập phân.
-- `%f`: số dấu phẩy động dạng thập phân.
-- `%,.2f`: số có dấu phân nhóm theo locale và hai chữ số thập phân.
-- `%1$s`, `%2$,.2f`: tham chiếu đối số theo chỉ số.
-- `%n`: dấu xuống dòng phụ thuộc nền tảng; không phải một chuỗi cố định `\n` trên mọi hệ điều hành.
+- `%s`: formats a value as a string.
+- `%d`: decimal integer.
+- `%f`: decimal floating-point number.
+- `%,.2f`: number with locale-specific grouping separators and two decimal digits.
+- `%1$s`, `%2$,.2f`: argument references by index.
+- `%n`: platform-dependent line separator; not a fixed `"\n"` string across all operating systems.
 
-Ví dụ nội dung định dạng:
+Example of formatted content:
 
 ~~~java
 formatter.format("%s | total=%,.2f | qty=%d",
                  "Café", 1234.5, 7);
 ~~~
 
-Điều **mới từ Java 10** không phải bản thân `Formatter`: lớp này đã tồn tại từ trước. Phần bổ sung là các constructor chấp nhận tham số **`java.nio.charset.Charset`** trực tiếp cùng với **`Locale`** khi chọn đích là tên tệp, `File` hoặc `OutputStream`.
+What is **new in Java 10** is not `Formatter` itself: this class already existed beforehand. The addition is the constructors taking a **`java.nio.charset.Charset`** parameter directly alongside **`Locale`** when targeting a file name, `File`, or `OutputStream`.
 
-Trước đó đã có các constructor dùng **tên charset dạng `String`** (ví dụ `"UTF-8"`). Những constructor đó vẫn tồn tại, nhưng cách truyền `StandardCharsets.UTF_8` cho compiler kiểm tra kiểu và tránh chuỗi charset bị gõ sai:
+Previously, constructors taking a **`String` charset name** (e.g., `"UTF-8"`) already existed. Those constructors remain, yet passing `StandardCharsets.UTF_8` lets the compiler check types and avoids misspelled charset strings:
 
 ~~~java
-// Tương thích với cách dùng cũ; csn là tên charset dạng String:
+// Compatible with legacy usage; csn is a String charset name:
 new Formatter(outputStream, "UTF-8", Locale.US);
 
-// Dạng Java 10+, rõ ràng dùng một Charset object:
+// Java 10+ form, explicitly passing a Charset object:
 new Formatter(outputStream, StandardCharsets.UTF_8, Locale.US);
 ~~~
 
-Ví dụ là biểu thức constructor minh họa; trong thực tế, hãy đóng `Formatter` đúng phạm vi sở hữu tài nguyên thay vì tạo rồi bỏ tham chiếu.
+This example is an illustrative constructor expression; in practice, close `Formatter` properly within the resource-ownership scope rather than discarding the reference.
 
-## 3. Ba overload nhận đồng thời `Charset` và `Locale`
+## 3. Three Overloads Accepting Both `Charset` and `Locale`
 
-| Constructor | Đích nhận dữ liệu | Điểm cần lưu ý |
+| Constructor | Output Destination | Key Notes |
 | --- | --- | --- |
-| `Formatter(String fileName, Charset charset, Locale locale)` | Tệp theo đường dẫn dạng `String` | Có thể tạo mới; **tệp đang tồn tại bị truncate** khi mở thành công; constructor khai báo `throws IOException` |
-| `Formatter(File file, Charset charset, Locale locale)` | Một đối tượng `java.io.File` | Tương tự; có thể tạo/tái mở tệp và ghi đè nội dung cũ; khai báo `throws IOException` |
-| `Formatter(OutputStream os, Charset charset, Locale locale)` | Luồng byte đã có | Chuyển ký tự thành byte bằng charset được truyền; không khai báo checked IOException ở constructor |
-| `Formatter(Appendable a, Locale locale)` | Đối tượng nhận **ký tự** (ví dụ `StringBuilder` hoặc `Writer`) | **Không có tham số Charset** ở constructor này; mã hóa chỉ có ý nghĩa nếu `Appendable` được nối tới byte |
-| `Formatter(Locale locale)` | Bộ đệm ký tự nội bộ | Chỉ định locale; không viết byte vào tệp/stream |
+| `Formatter(String fileName, Charset charset, Locale locale)` | File by `String` path | Can create a new file; **an existing file is truncated** upon opening; constructor declares `throws IOException` |
+| `Formatter(File file, Charset charset, Locale locale)` | A `java.io.File` object | Same; can create/reopen the file and overwrite old content; declares `throws IOException` |
+| `Formatter(OutputStream os, Charset charset, Locale locale)` | Existing byte stream | Converts characters to bytes using the passed charset; does not declare checked IOException on the constructor |
+| `Formatter(Appendable a, Locale locale)` | Target receiving **characters** (e.g., `StringBuilder` or `Writer`) | **No Charset parameter** on this constructor; encoding applies only if the `Appendable` leads to bytes |
+| `Formatter(Locale locale)` | Internal character buffer | Specifies locale; writes no bytes to a file/stream |
 
-**Không có constructor `Formatter(Writer, Charset, Locale)`** để chỉ định charset một lần nữa cho `Writer`. Một `Writer` đã là đích nhận ký tự; nếu nó là `OutputStreamWriter` thì charset đã được chọn khi xây dựng writer. Với `StringBuilder` hay `StringWriter`, kết quả còn là ký tự trong bộ nhớ, chưa có bước chuyển byte.
+**There is no `Formatter(Writer, Charset, Locale)` constructor** to specify a charset a second time for a `Writer`. A `Writer` is already a character destination; if it is an `OutputStreamWriter`, the charset was already chosen when constructing the writer. With `StringBuilder` or `StringWriter`, results stay as characters in memory, with no byte conversion step yet.
 
-Tài liệu Java hiện hành đánh dấu các overload `(String,Charset,Locale)`, `(File,Charset,Locale)` và `(OutputStream,Charset,Locale)` bằng `Since: 10`.
+Current Java documentation marks the `(String,Charset,Locale)`, `(File,Charset,Locale)`, and `(OutputStream,Charset,Locale)` overloads with `Since: 10`.
 
-### 3.1. Truyền `Locale` như thế nào?
+### 3.1. How to Pass `Locale`?
 
 ~~~java
 Locale.US
@@ -87,11 +87,11 @@ Locale.FRANCE
 Locale.forLanguageTag("vi-VN")
 ~~~
 
-Ví dụ `Locale.forLanguageTag("vi-VN")` tạo locale theo BCP 47 cho tiếng Việt tại Việt Nam. Khi dùng locale tùy biến, kết quả cụ thể của một số phép định dạng phụ thuộc các quy tắc/dữ liệu locale được hỗ trợ trên runtime. Đối với đầu ra cần bit-for-bit cố định giữa các môi trường, đừng tự dựa vào locale default hoặc bảng định dạng có thể thay đổi giữa các bản dữ liệu locale.
+For instance, `Locale.forLanguageTag("vi-VN")` constructs a BCP 47 locale for Vietnamese in Vietnam. When using custom locales, exact details of certain formatting operations depend on locale rules/data supported by the runtime. For output that must be bit-for-bit identical across environments, avoid relying on the default locale or formatting tables that can vary across locale data releases.
 
-Nếu `locale` là `null` trong các constructor tương ứng, hợp đồng `Formatter` cho phép **không áp dụng localization** thay vì mặc định mọi trường hợp phải ném `NullPointerException`. Ngược lại, `Charset` đối với ba overload Java 10 **không được null**; các đích file/stream liên quan cũng không được null.
+If `locale` is `null` in the corresponding constructors, `Formatter`'s contract permits **applying no localization** instead of always throwing `NullPointerException`. By contrast, `Charset` in the three Java 10 overloads **must not be null**; the associated file/stream targets must not be null either.
 
-### 3.2. `Locale` không dịch nội dung
+### 3.2. `Locale` Does Not Translate Text
 
 ~~~java
 try (var f = new Formatter(outputStream,
@@ -101,57 +101,57 @@ try (var f = new Formatter(outputStream,
 }
 ~~~
 
-Locale có thể tạo `Total: 1.234,50`, nhưng nó **không dịch** chữ `Total` thành tiếng Đức. Chuỗi văn bản thường như nhãn, tiêu đề hoặc mô tả phải được bản địa hóa riêng bằng resource bundle hoặc dữ liệu bản dịch phù hợp.
+Locale can produce `Total: 1.234,50`, yet it **does not translate** the word `Total` into German. Literal text such as labels, headings, or descriptions must be localized separately using resource bundles or appropriate translation data.
 
-Vì vậy, **i18n** thường gồm nhiều việc: dịch nhãn, quy tắc hiển thị số/ngày, múi giờ, tiền tệ, thứ tự câu, và mã hóa. Constructor này chỉ giải quyết phần **định dạng theo locale và charset tại đầu ra**.
+Thus, **i18n** typically involves several tasks: translating labels, number/date display rules, timezones, currencies, sentence order, and encoding. These constructors only solve **locale formatting and charset encoding at output**.
 
-## 4. Chuỗi xử lý bên trong — từ giá trị thành byte
+## 4. Internal Processing Chain — From Values to Bytes
 
-Một mô hình tư duy hữu ích:
+A helpful mental model:
 
 ~~~text
-Giá trị Java:
+Java values:
     amount = 1234.5, label = "Café"
            |
            v
 Formatter.format(...) + Locale.US
            |
            v
-Ký tự: "Café | amount=1,234.50"
+Characters: "Café | amount=1,234.50"
            |
            v
-Encoder sử dụng Charset UTF-8
+Encoder using Charset UTF-8
            |
            v
-Byte được ghi vào OutputStream
+Bytes written to OutputStream
 ~~~
 
-Đổi sang `Locale.GERMANY` với cùng `Charset.UTF_8` (thực tế hằng là `StandardCharsets.UTF_8`):
+Switch to `Locale.GERMANY` with the same `Charset.UTF_8` (actual constant is `StandardCharsets.UTF_8`):
 
 ~~~text
-Giá trị Java:
+Java values:
     amount = 1234.5, label = "Café"
            |
            v
 Formatter.format(...) + Locale.GERMANY
            |
            v
-Ký tự: "Café | amount=1.234,50"
+Characters: "Café | amount=1.234,50"
            |
            v
-Encoder sử dụng Charset UTF-8
+Encoder using Charset UTF-8
            |
            v
-Byte được ghi vào OutputStream
+Bytes written to OutputStream
 ~~~
 
-Ký tự của số khác nhau **trước** khi encode. Nếu giữ `Locale.US` nhưng thay `UTF-8` bằng `UTF-16LE`, văn bản sau khi **giải mã đúng charset** vẫn có thể là `Café | amount=1,234.50`, song **byte khác nhau**.
+The numeric characters differ **before** encoding. If `Locale.US` is kept while `UTF-8` is changed to `UTF-16LE`, the text after **decoding with the right charset** is still `Café | amount=1,234.50`, yet **the bytes differ**.
 
-Tư duy đúng là **giá trị → ký tự được format → byte được encode**. Không đảo hai công đoạn, không trông đợi charset quyết định dấu thập phân hoặc locale quyết định byte UTF-8.
+The right mental model is **values → formatted characters → encoded bytes**. Do not invert the two stages, and do not expect charset to pick the decimal mark or locale to pick UTF-8 bytes.
 
-## 5. Ví dụ: cùng UTF-8, hai locale
+## 5. Example: Same UTF-8, Two Locales
 
-### 5.1. Đầu ra theo US
+### 5.1. US Output
 
 ~~~java
 var bytes = new ByteArrayOutputStream();
@@ -161,10 +161,10 @@ try (var formatter = new Formatter(
 }
 
 var text = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
-// text là "Café | amount=1,234.50 | count=7"
+// text is "Café | amount=1,234.50 | count=7"
 ~~~
 
-### 5.2. Đầu ra theo Đức
+### 5.2. German Output
 
 ~~~java
 var bytes = new ByteArrayOutputStream();
@@ -174,37 +174,37 @@ try (var formatter = new Formatter(
 }
 
 var text = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
-// text là "Café | amount=1.234,50 | count=7"
+// text is "Café | amount=1.234,50 | count=7"
 ~~~
 
-Hai đoạn trên đều là code đặt trong một phương thức, cần import `ByteArrayOutputStream`, `Formatter`, `StandardCharsets` và `Locale`. Trong ví dụ, `ByteArrayOutputStream` chỉ là một output stream trong bộ nhớ. Nếu thay bằng file stream, nên quản lý việc đóng theo quyền sở hữu tài nguyên.
+Both snippets go inside a method, requiring imports for `ByteArrayOutputStream`, `Formatter`, `StandardCharsets`, and `Locale`. Here `ByteArrayOutputStream` is simply an in-memory output stream. If replaced with a file stream, manage closing according to resource ownership.
 
-Những thành phần không đổi:
+What stays unchanged:
 
-- `Charset` đều là `UTF-8`.
-- `label` chứa `é` trong cả hai kết quả.
-- `amount` vẫn là cùng một giá trị số Java `1234.5`.
-- `count` vẫn là `7`.
+- `Charset` is `UTF-8` in both.
+- `label` contains `é` in both outputs.
+- `amount` remains the same Java numeric value `1234.5`.
+- `count` remains `7`.
 
-Những thành phần thay đổi:
+What changes:
 
-- Dấu phân tách hàng nghìn và phần thập phân: `1,234.50` so với `1.234,50`.
-- Dãy byte tại các vị trí tương ứng với dấu câu của số thay đổi vì **ký tự đầu ra** thay đổi, không phải vì charset thay đổi.
+- Thousands and decimal separators: `1,234.50` vs. `1.234,50`.
+- Byte sequences at positions corresponding to numeric punctuation change because **the output characters** changed, not because the charset changed.
 
-**Không dùng `String.equals` giữa hai chuỗi để đánh giá các giá trị số khác nhau:** hai chuỗi hiển thị khác nhau có thể mô tả cùng một số. Nếu cần trao đổi dữ liệu máy-máy, thường nên dùng định dạng có quy ước cố định như JSON number hoặc một protocol được đặc tả rõ, không dùng số được format theo locale tùy ý.
+**Do not use `String.equals` between two strings to compare numeric values:** two differently formatted strings can represent the same number. For machine-to-machine data exchange, generally use a fixed convention like JSON numbers or a strictly specified protocol, rather than arbitrarily locale-formatted numbers.
 
-## 6. Ví dụ: cùng locale, hai charset
+## 6. Example: Same Locale, Two Charsets
 
-Giữ nguyên `Locale.US`, thay cách mã hóa đầu ra:
+Keep `Locale.US`, change how output is encoded:
 
 ~~~java
 byte[] utf8 = formatBytes(StandardCharsets.UTF_8, Locale.US);
 byte[] utf16le = formatBytes(StandardCharsets.UTF_16LE, Locale.US);
 ~~~
 
-Giả định `formatBytes` là hàm được định nghĩa trong chương trình đầy đủ ở mục 9.
+Assume `formatBytes` is the method defined in the full program in Section 9.
 
-Khi giải mã đúng charset:
+When decoded with the right charsets:
 
 ~~~java
 var fromUtf8 = new String(utf8, StandardCharsets.UTF_8);
@@ -213,24 +213,24 @@ var fromUtf16le = new String(utf16le, StandardCharsets.UTF_16LE);
 System.out.println(fromUtf8.equals(fromUtf16le)); // true
 ~~~
 
-Dù cả hai chuỗi văn bản giống nhau, mảng byte không giống nhau. Trong ví dụ hoàn chỉnh:
+Even though both text strings match, the byte arrays do not. In the complete example:
 
-- UTF-8: **33 byte**.
-- UTF-16LE: **64 byte**.
+- UTF-8: **33 bytes**.
+- UTF-16LE: **64 bytes**.
 
-Không suy ra `UTF-16LE` luôn có số byte gấp đôi `UTF-8`. Số byte phụ thuộc nội dung và encoding: ký tự ASCII thường dùng 1 byte trong UTF-8 nhưng 2 byte trong UTF-16LE, trong khi các ký tự khác có tỷ lệ khác. Bài kiểm thử chứa `é` và các dấu câu, nên tổng dung lượng byte mang tính cụ thể của chuỗi được format.
+Do not generalize that `UTF-16LE` always has twice as many bytes as `UTF-8`. Byte counts depend on content and encoding: ASCII characters normally take 1 byte in UTF-8 vs. 2 bytes in UTF-16LE, while other characters have different ratios. The test string includes `é` and punctuation, so total byte sizes are specific to the formatted string.
 
-**Đặc điểm định dạng:** `UTF-16LE` là UTF-16 theo little-endian. Không tự giả định mọi đầu ra UTF-16 đều có BOM; quy tắc BOM phụ thuộc charset cụ thể (`UTF-16` khác `UTF-16LE`) và hợp đồng định dạng file. Khi so sánh hai byte stream, phải dùng chính xác charset đã sử dụng để giải mã.
+**Format note:** `UTF-16LE` is little-endian UTF-16. Do not automatically assume every UTF-16 output has a BOM; BOM rules depend on the specific charset (`UTF-16` differs from `UTF-16LE`) and the file format contract. When comparing two byte streams, use the exact charset used to decode.
 
-## 7. `Locale` cấu hình lúc tạo và `format(Locale, ...)` lúc gọi
+## 7. Creation-Time `Locale` vs. Per-Call `format(Locale, ...)`
 
-Lớp `Formatter` còn hỗ trợ overload:
+`Formatter` also supports the overload:
 
 ~~~java
 formatter.format(Locale locale, String format, Object... args)
 ~~~
 
-Nhờ vậy, cùng một Formatter có thể định dạng một lần theo locale khác **mà không làm thay đổi locale đã lưu trong instance**.
+This lets a single Formatter format once using another locale **without mutating the locale stored in the instance**.
 
 ~~~java
 var sb = new StringBuilder();
@@ -242,31 +242,31 @@ try (var formatter = new Formatter(sb, Locale.US)) {
 }
 ~~~
 
-Ở đây `StringBuilder` là **ký tự trong bộ nhớ**, nên constructor `Formatter(sb, Locale.US)` không cần charset. Locale cho một lần gọi `format` thay thế locale mặc định của Formatter **trong lần format đó**, còn `formatter.locale()` vẫn trả `Locale.US` như khi khởi tạo.
+Here `StringBuilder` holds **characters in memory**, so `Formatter(sb, Locale.US)` needs no charset. The locale on a single `format` call overrides Formatter's default locale **for that formatting call**, while `formatter.locale()` still returns `Locale.US` as set at construction.
 
-Nếu Formatter đã được tạo với `OutputStream` và `Charset.UTF_8` (đúng tên Java là `StandardCharsets.UTF_8`), lời gọi `formatter.format(Locale.FRANCE, ...)` có thể thay locale định dạng cho lần đó; **charset ghi byte vẫn là charset đã chọn khi tạo Formatter**. Không có tham số Charset trong `format(Locale,...)`.
+If a Formatter was created with an `OutputStream` and `Charset.UTF_8` (actual Java constant `StandardCharsets.UTF_8`), calling `formatter.format(Locale.FRANCE, ...)` can change the formatting locale for that call; **the byte-writing charset remains the one chosen when constructing Formatter**. There is no Charset parameter on `format(Locale,...)`.
 
-### Một điểm cần phân biệt
+### A Distinction to Keep Clear
 
-- `Formatter.locale()`: locale được thiết lập khi tạo đối tượng.
-- `Formatter.format(Locale,...)`: locale áp dụng cho lần format cụ thể.
-- `Charset`: được chọn khi tạo đầu ra byte, không được thay bằng `format(Locale,...)`.
-- `String.format(Locale, ...)`: tạo một `String` đã format, **không trực tiếp ghi byte**. Nếu cần ghi ra file, bước encoding xảy ra sau đó.
+- `Formatter.locale()`: the locale configured when creating the object.
+- `Formatter.format(Locale,...)`: the locale applied for one specific format call.
+- `Charset`: selected when creating byte output; cannot be changed by `format(Locale,...)`.
+- `String.format(Locale, ...)`: produces a formatted `String`, **without directly writing bytes**. If writing to a file is needed, encoding happens afterwards.
 
-Ví dụ cách tách hai tầng khi chỉ cần chuỗi:
+Example of separating the two layers when only a string is needed first:
 
 ~~~java
 String line = String.format(Locale.GERMANY, "Total: %,.2f", 1234.5);
 Files.writeString(path, line, StandardCharsets.UTF_8);
 ~~~
 
-Đoạn này minh họa trong method có `path` và xử lý I/O phù hợp. Nó định dạng thành `String` trước, sau đó mã hóa khi gọi `Files.writeString`. Về thiết kế, đôi khi tách như vậy dễ test hơn việc để Formatter trực tiếp sở hữu output stream.
+This snippet illustrates code inside a method with `path` and appropriate I/O handling. It formats into a `String` first, then encodes when calling `Files.writeString`. From a design standpoint, separating them like this is sometimes easier to test than letting Formatter own the output stream directly.
 
-## 8. Khi nào nên dùng `Formatter`, khi nào dùng `String.format` hoặc `NumberFormat`?
+## 8. When to Use `Formatter`, `String.format`, or `NumberFormat`?
 
-### 8.1. `Formatter` cho nội dung nhiều thành phần
+### 8.1. `Formatter` for Multi-Component Content
 
-Khi tạo log được format thành dòng, báo cáo hoặc file text:
+When generating formatted log lines, reports, or text files:
 
 ~~~java
 try (var f = new Formatter(out, StandardCharsets.UTF_8, Locale.US)) {
@@ -274,35 +274,35 @@ try (var f = new Formatter(out, StandardCharsets.UTF_8, Locale.US)) {
 }
 ~~~
 
-Khi dùng `Formatter(OutputStream,Charset,Locale)`, bạn chủ động chỉ định encoding của byte ghi và locale số.
+Using `Formatter(OutputStream,Charset,Locale)` lets you explicitly specify both output byte encoding and numeric locale.
 
-### 8.2. `String.format` khi cần kết quả dạng chuỗi
+### 8.2. `String.format` When a String Result Is Needed
 
 ~~~java
 String formatted = String.format(
         Locale.GERMANY, "Total: %,.2f", 1234.5);
 ~~~
 
-Đây là một `String`. Bạn có thể kiểm thử hoặc biến đổi chuỗi trước khi gửi nó ra nơi khác. Không có charset trong lệnh này; charset chỉ xuất hiện khi có hoạt động mã hóa ra byte.
+This returns a `String`. You can test or transform the string before sending it elsewhere. No charset appears in this call; a charset only enters when encoding to bytes.
 
-### 8.3. `NumberFormat`/`DecimalFormat` khi cần chính sách số chuyên biệt
+### 8.3. `NumberFormat`/`DecimalFormat` When Specialized Number Policies Are Needed
 
-Nếu cần format số theo luật hiển thị phức tạp, tiền tệ, phân nhóm, số chữ số và các quy tắc rounding có chủ đích, `java.text.NumberFormat` và `DecimalFormat` có thể phù hợp hơn. Ví dụ:
+If you need complex number display rules, currencies, grouping, digit counts, and deliberate rounding rules, `java.text.NumberFormat` and `DecimalFormat` may be more suitable. Example:
 
 ~~~java
 var numberFormatter = NumberFormat.getNumberInstance(Locale.GERMANY);
 String result = numberFormatter.format(1234.5);
 ~~~
 
-Đây là đoạn mã minh họa với import `NumberFormat` và `Locale`. Nó không tạo byte; encoding sẽ được chọn ở bước ghi file/response.
+This is an illustrative snippet importing `NumberFormat` and `Locale`. It produces no bytes; encoding is selected at the file/response writing step.
 
-**Với tiền tệ và số tiền**, không tự cho rằng `%,.2f` giải quyết mọi bài toán độ chính xác và đơn vị tiền. `double` có giới hạn số dấu phẩy động nhị phân; các phép tính tiền thường cần `BigDecimal`, quy tắc làm tròn và cách hiển thị/currency code phù hợp. `Locale` quyết định cách trình bày, **không thay thế loại dữ liệu số chính xác**.
+**For currency and monetary amounts**, do not assume `%,.2f` solves all precision and currency-unit concerns. `double` has binary floating-point limitations; financial calculations usually need `BigDecimal`, rounding modes, and proper currency codes/presentation. `Locale` governs display, **not replacing accurate numeric types**.
 
-## 9. Chương trình Java 17+ hoàn chỉnh, có stdout đã kiểm thử
+## 9. Complete Java 17+ Program with Verified Stdout
 
-Chương trình này kiểm tra **cả ba constructor có `Charset` và `Locale` từ Java 10** (OutputStream, File, String fileName), sự khác biệt locale và charset, và khả năng override locale cho một lần gọi.
+This program exercises **all three Java 10 constructors taking `Charset` and `Locale`** (OutputStream, File, String fileName), the difference between locale and charset, and overriding locale for a single call.
 
-Nó dùng chuỗi chứa `é` để kiểm tra UTF-8 nhưng chỉ in số và boolean ASCII, tránh phụ thuộc khả năng hiển thị Unicode của terminal. Nó tạo file tạm an toàn bằng `Files.createTempFile` và xóa file trong `finally`; không sửa bất kỳ file cố định nào của người dùng.
+It uses a string containing `é` to test UTF-8 while printing only ASCII numbers and booleans, avoiding dependence on the terminal's Unicode rendering. It creates a temporary file safely with `Files.createTempFile` and deletes it in `finally`; no permanent user files are modified.
 
 ~~~java
 // File: FormatterCharsetLocaleDemo.java
@@ -381,14 +381,14 @@ public class FormatterCharsetLocaleDemo {
 }
 ~~~
 
-Lưu vào `FormatterCharsetLocaleDemo.java`, biên dịch/chạy:
+Save to `FormatterCharsetLocaleDemo.java`, compile/run:
 
 ~~~bash
 javac --release 17 FormatterCharsetLocaleDemo.java
 java FormatterCharsetLocaleDemo
 ~~~
 
-**Stdout chính xác**:
+**Exact stdout**:
 
 ~~~text
 US amount = 1,234.50
@@ -404,22 +404,22 @@ File constructor = true
 Filename constructor = true
 ~~~
 
-### 9.1. Phân tích kết quả
+### 9.1. Result Analysis
 
-1. `US amount` là `1,234.50`; `DE amount` là `1.234,50`. Chỉ locale khác nhau vì cả hai dùng `UTF-8`.
-2. Các phép `startsWith("Café ...")` chứng minh chuỗi có dấu đi qua encoding/decoding UTF-8 đúng trong trường hợp văn bản hợp lệ.
-3. `UTF-16LE` tạo 64 byte so với 33 byte UTF-8 cho **cùng chuỗi đã format theo US**. Sau khi giải mã đúng, nội dung Java `String` giống nhau.
-4. `Formatter.format(Locale.GERMANY,...)` cho một lần gọi định dạng kiểu Đức, trong khi `formatter.locale()` vẫn là `Locale.US`.
-5. `new Formatter(file.toFile(), StandardCharsets.UTF_8, Locale.GERMANY)` ghi tệp bằng constructor có `File`.
-6. `new Formatter(file.toString(), StandardCharsets.UTF_8, Locale.US)` dùng constructor có `String fileName`. File cũ được **truncate khi mở lại** rồi được ghi nội dung mới, nên kết quả kiểm tra file thứ hai vẫn đúng.
-7. `try-with-resources` đóng Formatter sau từng lần ghi; đọc file bằng `Files.readString(..., UTF_8)` sau đóng bảo đảm các byte còn trong đệm đã được gửi tới tệp theo trách nhiệm close của writer.
-8. `Files.deleteIfExists(file)` trong `finally` dọn file tạm ngay cả khi bước format hoặc đọc thất bại.
+1. `US amount` is `1,234.50`; `DE amount` is `1.234,50`. Only the locale differs because both use `UTF-8`.
+2. The `startsWith("Café ...")` checks confirm accented strings pass cleanly through UTF-8 encoding/decoding for valid text.
+3. `UTF-16LE` produces 64 bytes versus 33 bytes for UTF-8 for **the exact same US-formatted string**. Once decoded with the matching charset, the Java `String` content is identical.
+4. `Formatter.format(Locale.GERMANY,...)` formats one call in German style while `formatter.locale()` remains `Locale.US`.
+5. `new Formatter(file.toFile(), StandardCharsets.UTF_8, Locale.GERMANY)` writes the file using the `File` constructor.
+6. `new Formatter(file.toString(), StandardCharsets.UTF_8, Locale.US)` uses the `String fileName` constructor. The existing file is **truncated upon reopening** and overwritten with the new content, so the second file check also passes.
+7. `try-with-resources` closes Formatter after each write; reading with `Files.readString(..., UTF_8)` after closing ensures buffered bytes were flushed to the file per writer close responsibility.
+8. `Files.deleteIfExists(file)` in `finally` cleans up the temporary file even if formatting or reading fails.
 
-**Lưu ý:** Hàm `formatBytes` kiểm tra `ioException()` sau khi gọi `format()`, trước khi ra khỏi khối try-with-resources. Đây là ví dụ về kiểm tra lỗi ghi tại thời điểm format; với đích thực tế có thể phát sinh lỗi khi `flush`/`close`, cần thiết kế kiểm tra/truyền lỗi theo hợp đồng của đích I/O, không coi đoạn kiểm tra đơn lẻ là bảo đảm giao dịch.
+**Note:** `formatBytes` checks `ioException()` after calling `format()`, before exiting the try-with-resources block. This illustrates checking write errors at format time; for real destinations that can fail during `flush`/`close`, design error checking/propagation per the I/O destination's contract rather than treating a single check as a transactional guarantee.
 
-## 10. Xử lý tệp: rủi ro ghi đè, truncate và đường dẫn
+## 10. File Handling: Overwrite Risk, Truncation, and Paths
 
-Hai overload nhận `String fileName`/`File` có thể mở tệp đích để ghi; **nếu tệp đã tồn tại thì bị truncate về kích thước 0 khi mở thành công**.
+Both overloads taking `String fileName`/`File` open the target file for writing; **if the file already exists, it is truncated to size 0 upon opening successfully**.
 
 ~~~java
 Path path = Path.of("report.txt");
@@ -431,11 +431,11 @@ try (var formatter = new Formatter(
 }
 ~~~
 
-Đây là đoạn minh họa trong một phương thức khai báo `throws IOException` hoặc xử lý exception; import `Path`, `Formatter`, `StandardCharsets` và `Locale`. Không dùng với tệp có dữ liệu cần bảo toàn khi chưa quyết định overwrite.
+This is an illustrative snippet inside a method declaring `throws IOException` or handling the exception; import `Path`, `Formatter`, `StandardCharsets`, and `Locale`. Never run this against files containing data that must be preserved unless overwriting is intended.
 
-### 10.1. Nếu cần append
+### 10.1. If You Need to Append
 
-`Formatter(File,Charset,Locale)` **không phải một constructor append**. Muốn nối thêm vào cuối file, bạn có thể chủ động mở một `OutputStream` với mode append rồi truyền stream ấy vào constructor:
+`Formatter(File,Charset,Locale)` **is not an append constructor**. To append to the end of a file, explicitly open an `OutputStream` in append mode and pass that stream into the constructor:
 
 ~~~java
 Path target = Path.of("report.txt");
@@ -449,24 +449,24 @@ try (var out = Files.newOutputStream(
 }
 ~~~
 
-Đoạn này cần import `Files`, `Path`, `StandardOpenOption` và các lớp trên; nó phù hợp khi định dạng tệp text cho phép append. Cần cân nhắc **đường kết thúc dòng và encoding** để không trộn các định dạng khác nhau trong cùng một tệp.
+This snippet requires importing `Files`, `Path`, `StandardOpenOption`, and the classes above; it suits text file formats where appending is allowed. Pay attention to **line endings and encoding** so different encodings are not mixed in the same file.
 
-Với nhiều writers cùng append file, không tự suy ra rằng gọi `Formatter.format` trên hai stream độc lập sẽ tạo các dòng atomic. Khi cần log/report theo thứ tự, hãy dùng cơ chế đồng bộ hoặc hệ thống logging/batching phù hợp.
+With multiple writers appending to a file, do not assume calling `Formatter.format` on two independent streams yields atomic lines. For ordered logs/reports, use proper synchronization or a dedicated logging/batching system.
 
-### 10.2. Ghi tệp có tính toàn vẹn
+### 10.2. Writing Files with Integrity
 
-Nếu tệp báo cáo quan trọng và không được phép để lại nội dung dở dang, có thể:
+If a report file is critical and must never be left half-written, you can:
 
-1. Tạo file tạm trong vị trí phù hợp.
-2. Ghi hoàn chỉnh và đóng/flush.
-3. Kiểm tra `ioException()` và các lỗi được hệ thống báo ở bước tạo/đóng.
-4. Chuyển/đổi tên tệp tạm thành tệp đích sau khi hoàn tất, theo các lựa chọn của filesystem.
+1. Create a temporary file in an appropriate location.
+2. Write completely and close/flush.
+3. Check `ioException()` and any system-reported errors during create/close.
+4. Move/rename the temporary file to the target file once complete, using appropriate filesystem options.
 
-Không khẳng định mọi filesystem đều hỗ trợ đổi tên atomic hoặc việc `close` bảo đảm dữ liệu đã bền vững trên ổ đĩa. Các yêu cầu về atomicity/durability cần được thiết kế và kiểm chứng theo hệ thống lưu trữ cụ thể.
+Do not claim every filesystem supports atomic renames or that `close` guarantees data is durable on disk. Atomicity/durability requirements must be designed and verified for the specific storage system.
 
-## 11. Quản lý `OutputStream` và vòng đời `Formatter`
+## 11. Managing `OutputStream` and `Formatter` Lifecycle
 
-`Formatter` implements `Closeable`/`Flushable` nên dùng được với try-with-resources:
+`Formatter` implements `Closeable`/`Flushable` and therefore works with try-with-resources:
 
 ~~~java
 try (var formatter = new Formatter(
@@ -475,29 +475,29 @@ try (var formatter = new Formatter(
 }
 ~~~
 
-Khi gọi `formatter.close()`, formatter đóng đích nhận dữ liệu `Closeable` mà nó sở hữu/được gắn, từ đó có thể đóng cả underlying `OutputStream`. Nếu `out` là stream do framework quản lý và cần tiếp tục sử dụng, việc đóng Formatter có thể đóng stream **sớm ngoài ý muốn**.
+When `formatter.close()` is called, formatter closes its `Closeable` destination that it owns/is attached to, which can close the underlying `OutputStream`. If `out` is a framework-managed stream that must remain usable, closing Formatter can close the stream **prematurely by mistake**.
 
-Do đó:
+Therefore:
 
-- Xác định **ai sở hữu** stream và ai có trách nhiệm đóng.
-- Nếu method tạo/mở `OutputStream`, thường method hoặc scope đó chịu trách nhiệm đóng.
-- Nếu method chỉ được truyền stream còn phải dùng ở nơi khác, cần cẩn thận khi tạo/đóng wrapper sở hữu nó.
-- `Formatter.flush()` yêu cầu đẩy nội dung đệm tới đích nếu có thể; không đồng nghĩa byte chắc chắn đã được ghi bền vững xuống ổ đĩa.
-- Sau khi `close()`, gọi `format` hoặc một số method trên Formatter có thể ném `FormatterClosedException`. Không tái sử dụng Formatter đã đóng.
+- Determine **who owns** the stream and who is responsible for closing it.
+- If a method creates/opens the `OutputStream`, usually that method or scope owns closing it.
+- If a method is merely passed a stream still used elsewhere, be careful when wrapping/closing it with an owning wrapper.
+- `Formatter.flush()` requests pushing buffered content to the destination if applicable; it does not guarantee bytes are durably persisted to disk.
+- After `close()`, calling `format` or certain other methods on Formatter throws `FormatterClosedException`. Never reuse a closed Formatter.
 
-Nếu muốn định dạng ra `StringBuilder` rồi gửi xuống một stream khác có vòng đời riêng, có thể dùng `new Formatter(builder, locale)`, sau đó encode/ghi `String` ở bước rõ ràng. Đánh đổi là cần bộ nhớ cho chuỗi/buffer trung gian.
+If you prefer formatting to a `StringBuilder` and writing to another stream with its own lifecycle, use `new Formatter(builder, locale)`, then encode/write the `String` at an explicit step. The trade-off is memory for the intermediate string/buffer.
 
-## 12. Lỗi I/O và `Formatter.ioException()`
+## 12. I/O Errors and `Formatter.ioException()`
 
-Đây là bẫy khá đặc trưng của `Formatter`: theo tài liệu API, **I/O exception phát sinh khi Formatter ghi dữ liệu không nhất thiết được ném trực tiếp cho caller của `format`**. Thông tin lỗi có thể được giữ và truy xuất bằng:
+This is a classic `Formatter` pitfall: per the API documentation, **an I/O exception thrown while Formatter writes data is not necessarily thrown directly to the caller of `format`**. Error details may be retained and queried via:
 
 ~~~java
 IOException lastError = formatter.ioException();
 ~~~
 
-Trả `null` nếu chưa ghi nhận lỗi I/O; nếu có lỗi, trả ngoại lệ được ghi nhận gần nhất theo hợp đồng. Vì vậy, với output stream/tệp quan trọng, sau khi format và flush thích hợp, cần kiểm tra kết quả thay vì giả định “không thấy exception nghĩa là ghi thành công”.
+Returns `null` if no I/O error has been recorded; if an error occurred, returns the most recently recorded exception per contract. Hence, for critical output streams/files, check the status after formatting and flushing rather than assuming "no exception thrown means write succeeded".
 
-Ví dụ:
+Example:
 
 ~~~java
 try (var formatter = new Formatter(out, StandardCharsets.UTF_8, Locale.US)) {
@@ -511,20 +511,20 @@ try (var formatter = new Formatter(out, StandardCharsets.UTF_8, Locale.US)) {
 }
 ~~~
 
-Đây là đoạn code minh họa trong method có `out`, `orderId` và `total` thích hợp. Nếu có ngoại lệ khi **mở tệp** bằng constructor file mới từ Java 10, constructor có thể ném `IOException` trực tiếp. Cần tách lỗi mở tệp với lỗi xảy ra **trong quá trình ghi**.
+This illustrates code inside a method with appropriate `out`, `orderId`, and `total`. If an exception happens while **opening a file** via Java 10's file constructors, the constructor can throw `IOException` directly. Separate file-opening errors from errors occurring **during writing**.
 
-**Không nhầm lỗi định dạng với lỗi I/O:**
+**Do not confuse formatting errors with I/O errors:**
 
-- `IllegalFormatException` và các subtype (ví dụ `IllegalFormatConversionException`, `MissingFormatArgumentException`) là lỗi cú pháp/kiểu dữ liệu của format string; chúng là lỗi runtime format, không có nghĩa chỉ cần gọi `ioException()` sẽ phát hiện hết.
-- `IOException` liên quan đến đích I/O. Formatter có chính sách báo lỗi riêng cho việc format ghi dữ liệu.
-- `FormatterClosedException` xảy ra nếu dùng Formatter đã đóng.
-- Nếu charset không biểu diễn được một ký tự, chính sách của encoder quyết định thay thế hay báo lỗi; không coi mọi trường hợp mất ký tự là một `IllegalFormatException`.
+- `IllegalFormatException` and its subtypes (such as `IllegalFormatConversionException`, `MissingFormatArgumentException`) are format-string syntax/type errors; they are runtime formatting errors, not something only `ioException()` catches.
+- `IOException` relates to the I/O destination. Formatter has its own error-reporting policy when writing formatted output.
+- `FormatterClosedException` occurs when using a closed Formatter.
+- If a charset cannot represent a character, the encoder's policy decides whether to replace or report; do not treat every character-loss scenario as an `IllegalFormatException`.
 
-Kiểm tra thất bại và format data đã kiểm chứng là những trách nhiệm khác nhau.
+Checking write failures and validating formatted data are distinct responsibilities.
 
-## 13. `Charset`: chọn tường minh và tránh hiểu nhầm encoding mặc định
+## 13. `Charset`: Explicit Selection and Avoiding Default-Encoding Misconceptions
 
-Với file text hoặc protocol đã quy định encoding:
+For text files or protocols specifying an encoding:
 
 ~~~java
 StandardCharsets.UTF_8
@@ -533,147 +533,147 @@ StandardCharsets.ISO_8859_1
 StandardCharsets.US_ASCII
 ~~~
 
-Các hằng này biểu thị `Charset` chuẩn. Không cần truyền tên chuỗi `"utf8"`/`"UTF_8"` vào constructor mới; dùng `StandardCharsets.UTF_8` giúp tránh lỗi gõ tên.
+These constants represent standard `Charset` instances. There is no need to pass `"utf8"`/`"UTF_8"` string names into the new constructors; using `StandardCharsets.UTF_8` prevents typos.
 
-### 13.1. Nếu chỉ ghi ký tự ASCII, khác biệt charset có thể chưa lộ ra
+### 13.1. If Only ASCII Characters Are Written, Charset Differences Stay Hidden
 
-Chuỗi `"Total=100"` được UTF-8 mã hóa thành các byte ASCII quen thuộc. Nếu chỉ test với dữ liệu ASCII, khó phát hiện lỗi chọn charset. Hãy kiểm thử thêm một giá trị có dấu như `"Café"` hoặc tiếng Việt, CJK, emoji khi định dạng yêu cầu hỗ trợ.
+The string `"Total=100"` encodes to familiar ASCII bytes under UTF-8. Testing with ASCII-only data makes charset mistakes hard to spot. Include accented values like `"Café"` or Vietnamese, CJK, and emojis whenever the format requires supporting them.
 
-### 13.2. Nếu charset không biểu diễn được ký tự
+### 13.2. When a Charset Cannot Represent a Character
 
-Ví dụ `US_ASCII` không biểu diễn trực tiếp `é`. Nếu writer dùng encoder với chiến lược thay thế, kết quả có thể bị mất ký tự mà không phát sinh lỗi bạn mong đợi. Đối với đầu ra đòi bảo toàn ký tự:
+For instance, `US_ASCII` cannot directly represent `é`. If the underlying writer uses a replacement encoder policy, output can silently lose characters without throwing the error you expect. For outputs requiring character preservation:
 
-- Ưu tiên UTF-8 khi định dạng cho phép.
-- Nếu bắt buộc dùng charset hạn chế, kiểm tra trước chuỗi sẽ encode được hoặc cấu hình encoder để **REPORT** lỗi.
-- Không phụ thuộc vào việc gọi `Formatter` chỉ với `Charset` là đủ bảo đảm không mất mát nội dung ở tất cả encoding.
+- Prefer UTF-8 whenever the format permits.
+- If a restricted charset is mandatory, pre-validate that strings are encodable or configure an encoder to **REPORT** errors.
+- Do not assume merely calling `Formatter` with a `Charset` guarantees lossless output across all encodings.
 
-Khi cần chính sách encode rất cụ thể, có thể tự tạo `CharsetEncoder` cấu hình `CodingErrorAction.REPORT` rồi nối vào `OutputStreamWriter` thích hợp và đưa writer đó cho `Formatter(Appendable,Locale)`. Lúc này charset/encoder do **writer** kiểm soát, không phải một tham số Charset khác của Formatter.
+When a very specific encoding policy is needed, construct a `CharsetEncoder` configured with `CodingErrorAction.REPORT`, pass it to an appropriate `OutputStreamWriter`, and pass that writer to `Formatter(Appendable,Locale)`. In that case, charset/encoder policy is controlled by the **writer**, not an extra Formatter Charset parameter.
 
-### 13.3. Default charset và default locale
+### 13.3. Default Charset and Default Locale
 
-Nếu dùng constructor bỏ charset/locale:
+When using constructors omitting charset/locale:
 
 ~~~java
 new Formatter(outputStream);
 ~~~
 
-kết quả phụ thuộc các giá trị mặc định được áp dụng theo JDK và môi trường. Từ Java 18, JEP 400 đặt UTF-8 làm default charset trong đa số tình huống thông thường; tuy vậy, hệ thống có thể có cấu hình khác. Default FORMAT locale có thể thay đổi theo cấu hình máy/JVM.
+output depends on defaults applied by the JDK and environment. Since Java 18, JEP 400 sets UTF-8 as the default charset in most standard situations; still, systems can be configured differently. The default FORMAT locale can also vary by machine/JVM configuration.
 
-**Dữ liệu trao đổi, lưu trữ dài hạn hoặc output cần tái lập nên truyền tường minh cả `Charset` và `Locale`.** Như vậy, các môi trường CI, máy phát triển và server không tự chọn kiểu dấu thập phân/encoding khác nhau do default.
+**Data meant for interchange, long-term storage, or reproducible output should explicitly pass both `Charset` and `Locale`.** That way CI environments, developer laptops, and servers will not silently pick different decimal marks or encodings via defaults.
 
-## 14. `Locale`: định dạng theo người đọc, không phải quy tắc lưu trữ số
+## 14. `Locale`: Reader-Facing Formatting, Not Numeric Storage Rules
 
-Một số quyết định phải làm rõ:
+Clarify these decisions:
 
-| Yêu cầu | Lựa chọn |
+| Requirement | Choice |
 | --- | --- |
-| Báo cáo nội bộ dùng quy ước số kiểu US | `Locale.US` |
-| Nội dung cho người dùng Đức | `Locale.GERMANY` khi phù hợp với sản phẩm |
-| Nội dung tiếng Việt | Locale theo `vi-VN` và quy tắc hiển thị thực tế của sản phẩm |
-| File text cần được parser máy đọc với dấu chấm thập phân | Chọn format mang quy ước cố định, không tùy ý dùng locale người dùng |
-| Muốn số có chính xác tiền tệ | Dùng kiểu số/chính sách làm tròn thích hợp, thường `BigDecimal`; locale chỉ để trình bày |
-| Muốn hiển thị thời gian theo múi giờ cụ thể | Phải quyết định zone riêng; `Locale` không tự thay timezone của một timestamp |
+| Internal reports using US number conventions | `Locale.US` |
+| Content for German users | `Locale.GERMANY` when appropriate for the product |
+| Vietnamese content | Locale per `vi-VN` and the product's actual display rules |
+| Machine-readable text file expecting a decimal dot | Choose a fixed-convention format, not an arbitrary user locale |
+| Exact monetary numbers | Use an appropriate numeric type/rounding policy, usually `BigDecimal`; locale is only for presentation |
+| Displaying timestamps in a specific timezone | Determine the zone separately; `Locale` does not set a timestamp's timezone |
 
-Một lỗi phổ biến là dùng Formatter theo `Locale.getDefault()` để tạo một CSV/config file mà chương trình khác luôn kỳ vọng dấu thập phân `.`. Khi chạy trên máy có locale dùng dấu `,`, file có thể không parse được.
+A common mistake is using Formatter with `Locale.getDefault()` to write a CSV/config file where another program always expects a `.` decimal separator. When run on a machine whose locale uses `,`, the file can fail to parse.
 
-Nếu cần CSV, còn phải thiết kế **quoting**, dấu phân cách trường, xuống dòng và escaping. `Formatter` có thể tạo chuỗi, nhưng **không phải thư viện CSV hoàn chỉnh**. Không dùng `%,.2f` trong một trường CSV phân tách bằng dấu phẩy mà không có chiến lược quote phù hợp.
+For CSV, you also need to design **quoting**, field delimiters, line breaks, and escaping. `Formatter` can build strings, yet **is not a complete CSV library**. Never emit `%,.2f` inside a comma-delimited CSV field without an appropriate quoting strategy.
 
-Tương tự, nếu gửi JSON, hãy dùng serializer JSON đúng chuẩn và để nó tuân thủ format số của JSON. Không dùng một chuỗi số hiển thị theo locale làm JSON number.
+Similarly, when sending JSON, use a proper JSON serializer and let it enforce JSON numeric grammar. Never emit a locale-formatted display number as a JSON number.
 
-## 15. Format string, kiểu dữ liệu và tính hợp lệ của đầu ra
+## 15. Format Strings, Data Types, and Output Validity
 
-### 15.1. Chọn đúng conversion
+### 15.1. Choose the Right Conversion
 
 ~~~java
 formatter.format("%s | %d | %,.2f", "A", 7, 1234.5);
 ~~~
 
-`%d` cần một kiểu số nguyên phù hợp; `%f` hỗ trợ các kiểu số thích hợp như `double`/`BigDecimal`. Nếu chuyển một `String` thành `%d`, Formatter không tự parse thành số và có thể ném `IllegalFormatConversionException`.
+`%d` expects an integral numeric type; `%f` accepts suitable floating/decimal types such as `double`/`BigDecimal`. Passing a `String` to `%d` does not auto-parse it into an integer and can throw `IllegalFormatConversionException`.
 
-Không tạo format string tùy ý từ input không tin cậy rồi tự đưa các đối số nhạy cảm vào. Format string điều khiển **cách** diễn giải và sắp xếp đối số; hãy kiểm soát mẫu format và giới hạn dữ liệu trước khi ghi.
+Do not build arbitrary format strings from untrusted input and feed sensitive arguments into them. The format string controls **how** arguments are interpreted and ordered; validate patterns and constrain data before writing.
 
-### 15.2. Số chữ số sau dấu thập phân
+### 15.2. Decimal Places
 
 ~~~java
-formatter.format(Locale.US, "%.2f", 1.2345); // Biểu diễn làm tròn tới hai chữ số
+formatter.format(Locale.US, "%.2f", 1.2345); // Formatted display rounded to two decimal places
 ~~~
 
-`%.2f` yêu cầu định dạng có hai chữ số sau dấu thập phân. Đây là **định dạng hiển thị**, không làm thay đổi giá trị số nguyên thủy trong biến. Khi yêu cầu nghiệp vụ cần tính tiền chính xác, cần kiểm soát kiểu dữ liệu, rounding và đơn vị tiền độc lập với format.
+`%.2f` requests formatting with two fractional digits. This is **display formatting** and does not modify the original numeric value in the variable. When business logic needs exact monetary math, manage types, rounding, and currency units independently of formatting.
 
-### 15.3. Dấu xuống dòng `%n`
+### 15.3. Line Separator `%n`
 
 ~~~java
 formatter.format("Line one%nLine two%n");
 ~~~
 
-`%n` dùng dấu phân cách dòng được định nghĩa theo nền tảng. Nếu giao thức yêu cầu cụ thể `\n` hoặc `\r\n`, hãy tạo đúng sequence đó trong format string hoặc xử lý đầu ra theo protocol. Đừng suy luận “locale Đức → xuống dòng kiểu Đức”; line separator không được quyết định trực tiếp chỉ bằng `Locale`.
+`%n` emits the platform-defined line separator. If a protocol mandates `\n` or `\r\n` specifically, emit that exact sequence in the format string or handle output per protocol. Do not infer "German locale → German line ending"; line separators are not governed by `Locale`.
 
-### 15.4. Format cho một lần gọi có thể khác locale của Formatter
+### 15.4. Per-Call Formatting Can Differ from Formatter's Locale
 
 ~~~java
 var f = new Formatter(new StringBuilder(), Locale.US);
 f.format(Locale.GERMANY, "%,.2f", 1234.5);
-// Lời gọi này dùng cách format số kiểu Đức.
-// f.locale() vẫn là Locale.US.
+// This call uses German number formatting.
+// f.locale() remains Locale.US.
 f.close();
 ~~~
 
-Điều này hữu ích khi formatter có locale mặc định cho một báo cáo, nhưng một phần nội dung được chủ đích biểu diễn theo locale khác. Tuy nhiên, thay locale ở một lần gọi có thể khiến một file chứa các dòng số không đồng nhất; hãy giới hạn cách làm này khi format file yêu cầu quy ước cố định.
+This is useful when a formatter has a default locale for a report while one section intentionally uses another locale. However, switching locales per call can leave a file with inconsistent numeric conventions; avoid this when files require a fixed convention.
 
-## 16. So sánh với `PrintWriter`, `PrintStream` và `Files.writeString`
+## 16. Comparison with `PrintWriter`, `PrintStream`, and `Files.writeString`
 
-Không phải mọi tình huống đều cần gọi constructor Formatter trực tiếp:
+Not every scenario calls for invoking Formatter constructors directly:
 
-| Nhu cầu | Một lựa chọn phù hợp | Điều cần nhớ |
+| Need | Suitable Choice | What to Remember |
 | --- | --- | --- |
-| Muốn format nhiều giá trị rồi ghi bytes với locale + charset cụ thể | `new Formatter(OutputStream, Charset, Locale)` | Ba tham số tách rõ trách nhiệm |
-| Muốn kết quả là `String` có số theo locale | `String.format(Locale,...)` | Chưa encode byte |
-| Muốn ghi sẵn một chuỗi UTF-8 ra file | `Files.writeString(path, text, UTF_8)` | Không cần Formatter nếu đã format xong |
-| Muốn ghi các dòng text bằng writer đang được sở hữu | `BufferedWriter`/`PrintWriter` với encoding được chọn trước | Trách nhiệm close/flush thuộc owner |
-| Muốn ghi dữ liệu binary không phải văn bản | `OutputStream`/`Files.copy` | Không đưa byte bất kỳ qua Formatter/Writer |
+| Format multiple values and write bytes with specific locale + charset | `new Formatter(OutputStream, Charset, Locale)` | Three parameters clearly separate responsibilities |
+| Produce a `String` with locale-formatted numbers | `String.format(Locale,...)` | Does not encode bytes yet |
+| Write an already prepared UTF-8 string to a file | `Files.writeString(path, text, UTF_8)` | No need for Formatter once formatting is done |
+| Write text lines via an owned writer | `BufferedWriter`/`PrintWriter` with preselected encoding | Close/flush responsibility belongs to owner |
+| Write non-text binary data | `OutputStream`/`Files.copy` | Never pass arbitrary bytes through Formatter/Writer |
 
-### `PrintStream` và charset
+### `PrintStream` and Charset
 
-`new Formatter(PrintStream)` có thể định dạng ra một `PrintStream` đã tồn tại, nhưng mã hóa **do chính PrintStream quyết định**, không có constructor `Formatter(PrintStream, Charset, Locale)` để ghi đè charset của stream đó. Nếu cần rõ hai lựa chọn trong một constructor, dùng `Formatter(OutputStream,Charset,Locale)` hoặc thiết kế `PrintStream` có encoding được xác định từ lúc tạo.
+`new Formatter(PrintStream)` can format into an existing `PrintStream`, yet the encoding **is determined by that PrintStream itself**—there is no `Formatter(PrintStream, Charset, Locale)` constructor to override that stream's charset. To make both choices explicit in one constructor, use `Formatter(OutputStream,Charset,Locale)` or construct the `PrintStream` with the desired encoding upfront.
 
-### `Formatter(Appendable,Locale)` với `Writer`
+### `Formatter(Appendable,Locale)` with `Writer`
 
-`Writer` nhận ký tự. Nếu đó là `OutputStreamWriter`, charset được chọn tại constructor `OutputStreamWriter`:
+`Writer` accepts characters. If it is an `OutputStreamWriter`, the charset is selected in the `OutputStreamWriter` constructor:
 
 ~~~java
 var writer = new OutputStreamWriter(out, StandardCharsets.UTF_8);
 var formatter = new Formatter(writer, Locale.GERMANY);
 ~~~
 
-Đây là mã minh họa trong method có `out`. Đừng cố thêm một charset vào constructor `Formatter(writer, charset, locale)`: overload ấy **không tồn tại**.
+This illustrates code inside a method with `out`. Do not try passing a charset to `Formatter(writer, charset, locale)`: that overload **does not exist**.
 
-## 17. Những ngộ nhận cần tránh
+## 17. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “`Charset` và `Locale` là cùng một loại cài đặt.” | Charset quyết định encoding, Locale quyết định một số quy tắc định dạng. |
-| “`Formatter` chỉ có từ Java 10.” | Lớp có từ trước; ba constructor `Charset + Locale` được bổ sung trong Java 10. |
-| “`new Formatter(file, UTF_8, Locale.GERMANY)` làm số dùng dấu thập phân kiểu US vì UTF-8.” | Sai; cách format số phụ thuộc Locale.GERMANY. |
-| “Thay `UTF-8` bằng `UTF-16LE` sẽ đổi dấu chấm thành dấu phẩy.” | Sai; thay charset đổi byte, không tự chọn dấu câu. |
-| “`Locale.GERMANY` sẽ dịch chữ ‘Total’ trong format string.” | Sai; locale không dịch literal text. |
-| “`Formatter(Writer, Charset, Locale)` là overload Java 10.” | Sai; ba overload mới nhận String filename, File hoặc OutputStream. |
-| “`format(Locale,...)` đổi luôn charset của Formatter.” | Sai; nó chỉ override locale cho lần gọi. |
-| “`format(Locale,...)` sửa `formatter.locale()`.” | Sai; thuộc tính locale lúc tạo không đổi. |
-| “`Formatter(File,Charset,Locale)` sẽ append khi file tồn tại.” | Sai; file bị truncate khi mở thành công. |
-| “Không thấy IOException từ `format` nghĩa là output chắc chắn thành công.” | Cần kiểm tra `ioException()` và cơ chế ghi/flush/close. |
-| “Đóng Formatter không ảnh hưởng underlying OutputStream.” | Có thể đóng đích/underlying stream; phải kiểm soát ownership. |
-| “`String.format` đã xác định charset byte.” | Nó tạo chuỗi, charset chỉ xuất hiện lúc encode/ghi byte. |
-| “`%,.2f` là format luôn phù hợp để lưu dữ liệu JSON/CSV.” | Đây là format hiển thị theo locale, không phải một serializer định dạng dữ liệu chuẩn. |
-| “Chỉ đổi Locale là đủ để chọn timezone.” | Locale không thay thế chọn múi giờ/offset. |
-| “Default Charset luôn như nhau ở mọi JDK và deployment.” | Nên chỉ rõ charset cho giao thức và file; default có bối cảnh riêng. |
-| “Dùng UTF-8 bảo đảm mọi ký tự trong charset nguồn đều được giải mã đúng.” | Reader phải dùng **đúng charset của byte đầu vào**; chọn UTF-8 tùy tiện có thể đọc sai. |
-| “Formatter đảm bảo thread-safe.” | Javadoc nói thread-safety không được bảo đảm; dùng mỗi formatter trong scope được kiểm soát. |
+| "`Charset` and `Locale` are the same kind of setting." | Charset governs encoding; Locale governs regional formatting rules. |
+| "`Formatter` has only existed since Java 10." | The class existed earlier; the three `Charset + Locale` constructors were added in Java 10. |
+| "`new Formatter(file, UTF_8, Locale.GERMANY)` uses US decimal dots because of UTF-8." | False; number formatting follows Locale.GERMANY. |
+| "Switching `UTF-8` to `UTF-16LE` changes dots to commas." | False; changing charset changes bytes, not punctuation choices. |
+| "`Locale.GERMANY` translates the word 'Total' in the format string." | False; locale does not translate literal text. |
+| "`Formatter(Writer, Charset, Locale)` is a Java 10 overload." | False; the three new overloads accept String filename, File, or OutputStream. |
+| "`format(Locale,...)` changes Formatter's charset too." | False; it only overrides locale for that call. |
+| "`format(Locale,...)` mutates `formatter.locale()`." | False; the creation-time locale property stays unchanged. |
+| "`Formatter(File,Charset,Locale)` appends if the file exists." | False; the file is truncated upon opening successfully. |
+| "No IOException from `format` proves output succeeded." | Check `ioException()` and handle write/flush/close properly. |
+| "Closing Formatter does not affect the underlying OutputStream." | It may close the underlying destination/stream; manage ownership. |
+| "`String.format` already determines byte charset." | It returns a String; charset only applies when encoding/writing bytes. |
+| "`%,.2f` is always suitable for saving JSON/CSV data." | That is locale display formatting, not a standard data-format serializer. |
+| "Changing Locale is enough to set a timezone." | Locale does not replace choosing a timezone/offset. |
+| "Default Charset is identical across all JDKs and deployments." | Specify charset explicitly for protocols and files; defaults depend on context. |
+| "Using UTF-8 guarantees every source charset's characters decode cleanly." | Readers must use **the exact charset of input bytes**; forcing UTF-8 arbitrarily misreads other encodings. |
+| "Formatter guarantees thread safety." | Javadoc states thread safety is not guaranteed; confine each formatter to a controlled scope. |
 
-## 18. Tình huống ứng dụng
+## 18. Practical Usage Scenarios
 
-### 18.1. Xuất báo cáo số cho người đọc ở các thị trường
+### 18.1. Exporting Numeric Reports for Readers in Different Markets
 
-Bạn có cùng dữ liệu doanh số, nhưng xuất các file báo cáo văn bản riêng cho nhóm US và nhóm Đức:
+You have the same sales figures, yet export separate text report files for US and German teams:
 
 ~~~java
 try (var us = new Formatter(usOutput, StandardCharsets.UTF_8, Locale.US)) {
@@ -685,11 +685,11 @@ try (var de = new Formatter(deOutput, StandardCharsets.UTF_8, Locale.GERMANY)) {
 }
 ~~~
 
-`revenue`, `usOutput` và `deOutput` được cung cấp bởi method/lớp chứa đoạn này. Dữ liệu số giống nhau; phần ký tự hiển thị khác nhau, nhưng cả hai file dùng UTF-8. Nếu báo cáo có nhãn bằng ngôn ngữ địa phương, cần dùng bản dịch riêng cho label.
+`revenue`, `usOutput`, and `deOutput` are provided by the enclosing method/class. Numeric values are identical; displayed characters differ, yet both files use UTF-8. If reports include localized labels, translate those labels separately.
 
-### 18.2. Tạo file văn bản legacy có charset được đặc tả
+### 18.2. Generating Legacy Text Files with a Specified Charset
 
-Một hệ thống có thể yêu cầu tệp text trong một charset cụ thể. Nếu charset đó được hỗ trợ và thực sự phù hợp với tập ký tự cần ghi, chỉ định nó tường minh:
+A system may require text files in a specific charset. If that charset is supported and truly fits the characters to write, specify it explicitly:
 
 ~~~java
 try (var f = new Formatter(
@@ -698,11 +698,11 @@ try (var f = new Formatter(
 }
 ~~~
 
-Đây là ví dụ kỹ thuật về constructor, **không phải lời khuyên chọn Latin-1 cho một dự án mới**. Đối với đầu ra hiện đại không có ràng buộc khác, UTF-8 thường là lựa chọn tương tác thuận tiện. Khi nhận một charset bị hạn chế, xác minh khả năng biểu diễn các ký tự dự kiến và error policy của encoder.
+This is a technical example of the constructor, **not advice to choose Latin-1 for a new project**. For modern output without external constraints, UTF-8 is usually the convenient interoperable choice. When given a restricted charset, verify character representability and the encoder's error policy.
 
-### 18.3. Tạo tệp tiêu thụ bởi máy
+### 18.3. Generating Machine-Consumed Files
 
-Nếu một batch job cần file có số dùng dấu `.` thập phân và không có grouping, hãy chọn format và locale được đặc tả, ví dụ:
+If a batch job needs a file with `.` decimal numbers and no grouping, choose a specified format and locale, such as:
 
 ~~~java
 try (var f = new Formatter(output, StandardCharsets.UTF_8, Locale.US)) {
@@ -710,43 +710,43 @@ try (var f = new Formatter(output, StandardCharsets.UTF_8, Locale.US)) {
 }
 ~~~
 
-Nhưng khi format là CSV/JSON/XML chính thức, dùng serializer theo specification có thể đáng tin cậy hơn. Một file dùng làm API không nên bị thay đổi quy ước số chỉ vì default locale của server.
+However, when the format is formal CSV/JSON/XML, using a spec-compliant serializer is more reliable. An API-facing file must never change numeric conventions just because a server's default locale changes.
 
-### 18.4. Khi caller muốn giữ stream mở
+### 18.4. When the Caller Wants to Keep the Stream Open
 
-Nếu caller phải tiếp tục sử dụng `OutputStream`, không tùy tiện đóng một `Formatter` được tạo trên stream đó. Có thể thiết kế hàm format ra `StringBuilder` với `Locale`, sau đó caller ghi chuỗi bằng charset và quản lý close theo contract riêng. Đây là lựa chọn cấu trúc, không phải cách thay đổi một overload đang thiếu.
+If the caller must continue using `OutputStream`, do not casually close a `Formatter` wrapping that stream. You can design the function to format into a `StringBuilder` with `Locale`, letting the caller write the string with a charset and manage closing under its own contract. That is a structural choice, not a workaround for a missing overload.
 
-## 19. Bài tập tự kiểm tra kèm đáp án
+## 19. Self-Check Exercises with Answers
 
-### Bài 1 — Phân biệt hai tham số
+### Exercise 1 — Distinguishing Both Parameters
 
 ~~~java
 new Formatter(output, StandardCharsets.UTF_8, Locale.GERMANY);
 ~~~
 
-**Hỏi:** Tham số nào quyết định `1.234,50`, tham số nào quyết định byte của ký tự `é`?
+**Question:** Which parameter determines `1.234,50`, and which determines the bytes of the character `é`?
 
-**Đáp án:** `Locale.GERMANY` quyết định dấu phân nhóm và dấu thập phân khi format số phù hợp; `StandardCharsets.UTF_8` quyết định cách mã hóa `é` thành byte.
+**Answer:** `Locale.GERMANY` determines grouping and decimal separators when formatting matching numbers; `StandardCharsets.UTF_8` determines how `é` is encoded into bytes.
 
-### Bài 2 — Overload thực sự có từ Java 10
+### Exercise 2 — Overloads Actually Added in Java 10
 
-**Hỏi:** Ba kiểu đích có overload nhận `Charset` và `Locale` cùng lúc là gì?
+**Question:** What are the three destination types with overloads accepting both `Charset` and `Locale`?
 
-**Đáp án:** `String fileName`, `File file` và `OutputStream os`. Không có overload tương ứng nhận `Writer` cùng `Charset` và `Locale`.
+**Answer:** `String fileName`, `File file`, and `OutputStream os`. There is no corresponding overload accepting `Writer` together with `Charset` and `Locale`.
 
-### Bài 3 — Locale khác, charset giống
+### Exercise 3 — Different Locales, Same Charset
 
-Hai Formatter dùng UTF-8, một dùng `Locale.US` và một dùng `Locale.GERMANY`. Cả hai gọi `format("%,.2f", 1234.5)`.
+Two Formatters use UTF-8—one uses `Locale.US` and one uses `Locale.GERMANY`. Both call `format("%,.2f", 1234.5)`.
 
-**Đáp án:** Giá trị hiển thị lần lượt là `1,234.50` và `1.234,50`. Charset giống nhau không buộc văn bản giống nhau.
+**Answer:** Displayed values are `1,234.50` and `1.234,50`, respectively. Having the same charset does not force the text to be identical.
 
-### Bài 4 — Locale giống, charset khác
+### Exercise 4 — Same Locale, Different Charsets
 
-Hai Formatter đều `Locale.US`, format cùng chuỗi có `Café`. Một ghi UTF-8, một ghi UTF-16LE.
+Two Formatters both use `Locale.US` and format the same string containing `Café`. One writes UTF-8 and one writes UTF-16LE.
 
-**Đáp án:** Byte stream khác nhau; giải mã đúng charset sẽ cho chuỗi nội dung như nhau. Với chương trình mẫu, số byte lần lượt là 33 và 64.
+**Answer:** The byte streams differ; decoding each with its matching charset yields the exact same content string. In the sample program, byte counts are 33 and 64, respectively.
 
-### Bài 5 — Locale override theo lần gọi
+### Exercise 5 — Per-Call Locale Override
 
 ~~~java
 var builder = new StringBuilder();
@@ -754,83 +754,83 @@ var f = new Formatter(builder, Locale.US);
 f.format(Locale.GERMANY, "%,.2f", 1234.5);
 ~~~
 
-**Hỏi:** `f.locale()` trả gì?
+**Question:** What does `f.locale()` return?
 
-**Đáp án:** Vẫn là `Locale.US`. Chỉ lần format cụ thể dùng `Locale.GERMANY`. Code này cần đóng formatter theo scope phù hợp.
+**Answer:** Still `Locale.US`. Only that specific format call used `Locale.GERMANY`. This code should close the formatter in an appropriate scope.
 
-### Bài 6 — File tồn tại
+### Exercise 6 — Existing File
 
-Một tệp đã chứa dòng `OLD`. Code gọi `new Formatter(file, UTF_8, Locale.US)` và format dòng `NEW` rồi đóng.
+A file already contains the line `OLD`. Code calls `new Formatter(file, UTF_8, Locale.US)`, formats the line `NEW`, and closes.
 
-**Đáp án:** Constructor mở tệp để ghi và **truncate** nội dung cũ theo hợp đồng; không tự append sau `OLD`. `UTF_8` ở đây cần là `StandardCharsets.UTF_8` (hoặc biến Charset tương ứng).
+**Answer:** The constructor opens the file for writing and **truncates** existing content per contract; it does not append after `OLD`. `UTF_8` here must be `StandardCharsets.UTF_8` (or a matching Charset variable).
 
-### Bài 7 — Trách nhiệm đóng
+### Exercise 7 — Closing Responsibility
 
-Một framework truyền vào `OutputStream` response còn cần dùng tiếp. Code tạo Formatter trên stream này và đóng Formatter.
+A framework passes in a response `OutputStream` that must remain usable afterwards. Code creates a Formatter on that stream and closes the Formatter.
 
-**Đáp án:** Cần xem lại ownership; đóng Formatter có thể đóng cả underlying stream. Không áp dụng try-with-resources một cách máy móc nếu caller/framework phải tiếp tục sử dụng stream.
+**Answer:** Review ownership; closing Formatter may close the underlying stream too. Do not apply try-with-resources mechanically if the caller/framework must continue using the stream.
 
-### Bài 8 — Lỗi I/O không ném ngay
+### Exercise 8 — Non-Immediate I/O Errors
 
-`formatter.format(...)` không ném exception, nhưng dữ liệu không xuất hiện ở đích.
+`formatter.format(...)` throws no exception, yet data never arrives at the destination.
 
-**Đáp án:** Kiểm tra `formatter.ioException()`, flush/close, đích ghi và quy tắc sở hữu stream. Không chỉ dựa vào việc `format` đã return.
+**Answer:** Check `formatter.ioException()`, flush/close, destination health, and stream ownership rules. Do not rely solely on `format` returning normally.
 
-### Bài 9 — Mã hóa không thể biểu diễn
+### Exercise 9 — Unrepresentable Encoding
 
-Bạn cần xuất chữ `é` nhưng charset đầu ra là US-ASCII.
+You need to output `é`, yet the output charset is US-ASCII.
 
-**Đáp án:** US-ASCII không biểu diễn `é` trực tiếp; cần đổi sang UTF-8 khi cho phép hoặc chọn encoder với chính sách báo lỗi/thay thế có chủ đích. Locale không làm charset này biểu diễn được ký tự mới.
+**Answer:** US-ASCII cannot represent `é` directly; switch to UTF-8 if permitted, or pick an encoder with a deliberate error-reporting/replacement policy. Locale cannot make that charset represent new characters.
 
-### Bài 10 — `String.format` có ghi byte không?
+### Exercise 10 — Does `String.format` Write Bytes?
 
 ~~~java
 var text = String.format(Locale.GERMANY, "%,.2f", 1234.5);
 ~~~
 
-**Đáp án:** Chưa. Kết quả là `String`; để ghi ra byte, gọi `getBytes(charset)` hoặc API I/O nhận `Charset` rõ ràng.
+**Answer:** Not yet. The result is a `String`; to write bytes, call `getBytes(charset)` or an I/O API taking an explicit `Charset`.
 
-### Bài 11 — `%n` có phải thuộc charset?
+### Exercise 11 — Does `%n` Belong to Charset?
 
-**Đáp án:** `%n` đại diện dấu xuống dòng của nền tảng ở mức ký tự. Sau đó charset mã hóa các ký tự ấy thành byte. Locale không tự chọn `\r\n` hay `\n` cho giao thức.
+**Answer:** `%n` represents the platform line separator at the character level. Charset then encodes those characters into bytes. Locale does not choose `\r\n` vs. `\n` for a protocol.
 
-### Bài 12 — Format cho máy hay người đọc?
+### Exercise 12 — Formatting for Machines vs. Human Readers?
 
-Một endpoint xuất dữ liệu số mà parser luôn kỳ vọng dấu thập phân `.`. Có nên dùng `Locale.getDefault()` không?
+An endpoint outputs numeric data where parsers always expect a `.` decimal point. Should `Locale.getDefault()` be used?
 
-**Đáp án:** Không nếu giao thức yêu cầu dấu chấm. Chọn format số được đặc tả, ví dụ locale và pattern cố định, hoặc dùng serializer chính thức cho format đó. Locale người dùng phù hợp với **hiển thị**, không tự động phù hợp với **protocol**.
+**Answer:** No, if the protocol requires a dot. Choose a specified number format, such as a fixed locale and pattern, or use a formal serializer for that format. User locale fits **display**, not automatically **protocol** syntax.
 
-## 20. Checklist khi review một lời gọi `Formatter(...,Charset,Locale)`
+## 20. Checklist When Reviewing a `Formatter(...,Charset,Locale)` Call
 
-- [ ] Đích thực sự là `File`/`String fileName`/`OutputStream` hay chỉ `Appendable`?
-- [ ] Nếu muốn overload Java 10+, có đúng kiểu `Charset`, không nhầm với `String` csn hay `Writer` không?
-- [ ] Charset đã được xác định theo format/protocol chưa? Có chỉ rõ `StandardCharsets.UTF_8` khi phù hợp không?
-- [ ] Locale đã được xác định theo người đọc hoặc quy tắc file chưa? Có vô tình dùng default locale không?
-- [ ] Có tách **định dạng số** khỏi **mã hóa byte** trong lập luận/test chưa?
-- [ ] Có kiểm thử ký tự không phải ASCII, ví dụ tiếng Việt, `é` hay emoji không?
-- [ ] Có kiểm thử `Locale.US` và `Locale.GERMANY` khi format có dấu phân nhóm/decimal không?
-- [ ] Có thể có output không biểu diễn được bằng charset đích không? Chính sách lỗi/thay thế là gì?
-- [ ] Format string có được kiểm soát và conversion phù hợp kiểu tham số không?
-- [ ] Nếu là file, có biết constructor sẽ truncate file cũ không? Nếu cần append đã mở stream bằng chế độ append riêng chưa?
-- [ ] Ai sở hữu stream và ai đóng? Đóng Formatter có làm đóng một stream còn cần dùng không?
-- [ ] Có kiểm tra `ioException()` và các lỗi mở/flush/close theo mức độ quan trọng của dữ liệu không?
-- [ ] Nếu file yêu cầu toàn vẹn, đã có chính sách xử lý file ghi dở chưa?
-- [ ] Nếu dùng `format(Locale,...)`, có hiểu nó không đổi charset hoặc `Formatter.locale()` không?
-- [ ] Nếu dùng `%n`, có đúng quy tắc line ending của giao thức không?
-- [ ] Nếu đầu ra là CSV/JSON, có dùng serializer phù hợp thay vì chỉ ghép format string không?
-- [ ] Nếu định dạng tiền tệ, có kiểm soát độ chính xác và rounding của dữ liệu đầu vào không?
-- [ ] Có tránh dùng chung một Formatter cho nhiều luồng mà không có cơ chế quản lý đúng không?
+- [ ] Is the target genuinely `File`/`String fileName`/`OutputStream` rather than just `Appendable`?
+- [ ] If wanting the Java 10+ overload, is the type `Charset` rather than `String` csn or `Writer`?
+- [ ] Is Charset determined per format/protocol? Is `StandardCharsets.UTF_8` specified explicitly where appropriate?
+- [ ] Is Locale determined per reader or file rule? Are you accidentally using the default locale?
+- [ ] Are **number formatting** and **byte encoding** separated in both reasoning and tests?
+- [ ] Are non-ASCII characters tested, such as Vietnamese, `é`, or emojis?
+- [ ] Are both `Locale.US` and `Locale.GERMANY` tested when formatting includes grouping/decimal marks?
+- [ ] Could output contain characters unrepresentable in the target charset? What is the error/replacement policy?
+- [ ] Is the format string controlled and do conversions match argument types?
+- [ ] If targeting a file, are you aware the constructor truncates existing files? If appending is needed, was the stream opened separately in append mode?
+- [ ] Who owns the stream and who closes it? Does closing Formatter close a stream still needed elsewhere?
+- [ ] Are `ioException()` and open/flush/close errors checked according to data criticality?
+- [ ] If file integrity is required, is there a policy for partially written files?
+- [ ] If using `format(Locale,...)`, is it clear it changes neither charset nor `Formatter.locale()`?
+- [ ] If using `%n`, does it match the protocol's line-ending rules?
+- [ ] If output is CSV/JSON, is a proper serializer used instead of stitching format strings?
+- [ ] If formatting currency, are input precision and rounding controlled properly?
+- [ ] Are you avoiding sharing a single Formatter across multiple threads without proper coordination?
 
-## 21. Tài liệu chính thức vẫn đang áp dụng
+## 21. Official Documentation Still Applicable
 
-- [Java SE API — `java.util.Formatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Formatter.html): constructor nhận `String`/`File`/`OutputStream` cùng `Charset`/`Locale` có dấu `Since: 10`, quy tắc format, `format(Locale,...)`, `locale()`, `ioException()`, `flush`/`close`.
-- [Java SE 10 API — `Formatter`](https://docs.oracle.com/javase/10/docs/api/java/util/Formatter.html): đối chiếu ba overload `Charset`/`Locale` đã tồn tại từ Java 10.
-- [Java SE API — `java.nio.charset.Charset`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html): ánh xạ ký tự Unicode và byte cùng charset encoder/decoder.
-- [Java SE API — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): các hằng charset thường dùng.
-- [Java SE API — `java.util.Locale`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): ngôn ngữ/vùng và lựa chọn format locale.
-- [Java SE API — `String.format`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): tạo chuỗi đã định dạng; bản thân không ghi byte.
-- [Java SE API — `NumberFormat`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html): các định dạng số theo locale và tùy chỉnh.
-- [Java SE API — `Files.writeString` và `Files.readString`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): đọc/ghi chuỗi với charset xác định.
-- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): bối cảnh default charset Java 18+, không thay thế việc khai báo charset của định dạng file/protocol.
+- [Java SE API — `java.util.Formatter`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Formatter.html): constructors taking `String`/`File`/`OutputStream` with `Charset`/`Locale` marked `Since: 10`, format rules, `format(Locale,...)`, `locale()`, `ioException()`, `flush`/`close`.
+- [Java SE 10 API — `Formatter`](https://docs.oracle.com/javase/10/docs/api/java/util/Formatter.html): verify the three `Charset`/`Locale` overloads existing since Java 10.
+- [Java SE API — `java.nio.charset.Charset`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/Charset.html): mapping Unicode characters and bytes along with charset encoders/decoders.
+- [Java SE API — `StandardCharsets`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/charset/StandardCharsets.html): common charset constants.
+- [Java SE API — `java.util.Locale`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Locale.html): language/region and format locale selection.
+- [Java SE API — `String.format`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html): creates a formatted string; does not itself write bytes.
+- [Java SE API — `NumberFormat`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/text/NumberFormat.html): locale-aware and customized number formatting.
+- [Java SE API — `Files.writeString` and `Files.readString`](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/Files.html): reading/writing strings with an explicit charset.
+- [JEP 400 — UTF-8 by Default](https://openjdk.org/jeps/400): Java 18+ default charset context, not replacing explicit charset declarations for file/protocol formats.
 
-**Kết luận:** Khi tạo `Formatter` để ghi **byte**, `Charset` quyết định **cách mã hóa văn bản** còn `Locale` quyết định **cách trình bày một số dữ liệu**. Ba overload được thêm từ Java 10 cho `String fileName`, `File` và `OutputStream` vẫn được hỗ trợ. Dùng charset và locale tường minh khi cần kết quả dự đoán được; kiểm soát việc truncate file, vòng đời stream, lỗi I/O và quy ước dữ liệu của consumer.
+**Conclusion:** When creating a `Formatter` to write **bytes**, `Charset` decides **how text is encoded** while `Locale` decides **how certain data is presented**. The three overloads added in Java 10 for `String fileName`, `File`, and `OutputStream` remain supported. Use explicit charset and locale when predictable results are needed; control file truncation, stream lifecycles, I/O errors, and consumer data conventions.

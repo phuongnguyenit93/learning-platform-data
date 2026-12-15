@@ -1,21 +1,21 @@
-# Tra cứu API và tùy chọn còn được hỗ trợ trên JDK đang dùng
+# Looking Up Still-Supported APIs and Options on Your Current JDK
 
-## 1. Mục tiêu và nguyên tắc
+## 1. Goals and Principles
 
-Khi học các khả năng được giới thiệu từ Java 10, điều quan trọng trong dự án hiện tại là biết **API hoặc tùy chọn đó có dùng được với đúng JDK, runtime và nền tảng triển khai của mình hay không**. Không lấy phiên bản Java 10 làm mặc định cho môi trường chạy chỉ vì tên module học tập là “Java 10”. Ví dụ, suy luận kiểu biến cục bộ với `var` và `List.copyOf(...)` xuất hiện từ Java 10 và vẫn là kiến thức hữu ích trên các JDK hiện đại.
+When learning capabilities introduced in Java 10, what matters in real-world projects is knowing **whether an API or option works with your exact JDK, runtime, and deployment platform**. Do not treat Java 10 as your default runtime target simply because the learning module is named “Java 10.” For example, local variable type inference with `var` and `List.copyOf(...)` were introduced in Java 10 and remain useful knowledge on modern JDKs.
 
-Sau bài này, bạn có thể:
-- Xác định `java` và `javac` thực sự đang được chạy, kể cả khi máy cài nhiều JDK.
-- Tra Javadoc đúng phiên bản để kiểm tra chữ ký, `Since`, trạng thái deprecated, preview và module chứa API.
-- Xác minh tùy chọn dòng lệnh trên chính bộ công cụ đang sử dụng thay vì sao chép cờ từ tài liệu không cùng phiên bản.
-- Kiểm tra khả năng biên dịch cho phiên bản Java đích bằng `javac --release`, sau đó chạy thử trên runtime đích.
-- Dùng công cụ JDK để phát hiện phụ thuộc vào API lỗi thời hoặc API nội bộ, và biết giới hạn của từng công cụ.
+After this lesson, you will be able to:
+- Identify which `java` and `javac` binaries are actually being invoked, even when multiple JDKs are installed.
+- Look up the right version of Javadoc to check signatures, `Since`, deprecation status, preview status, and the module containing an API.
+- Verify command-line options directly against the toolset in use rather than copying flags from mismatched documentation.
+- Check compilation compatibility for a target Java release with `javac --release`, then test execution on the target runtime.
+- Use JDK tools to detect dependencies on deprecated or internal APIs, while knowing the limits of each tool.
 
-**“Có trong JDK” khác với “phù hợp để sử dụng lâu dài”.** Một thành phần có thể tồn tại nhưng bị đánh dấu deprecated, nằm ở chế độ preview, không được xuất ra ngoài module, hoặc chỉ có trong một bản phân phối. Khả năng được nhà cung cấp tiếp tục cung cấp bản vá bảo mật cho bản JDK cũng là một vấn đề riêng, phải xem chính sách hỗ trợ của bản phân phối đó.
+**“Present in the JDK” is different from “suitable for long-term use.”** A component may exist yet be marked deprecated, in preview, not exported outside its module, or specific to one distribution. Whether your vendor continues shipping security patches for a JDK release is a separate question governed by that distribution's support policy.
 
-## 2. Xác định chính xác JDK đang dùng
+## 2. Identifying the Exact JDK in Use
 
-Trước khi đọc tài liệu API hay thử một cờ JVM, hãy chạy:
+Before reading API docs or trying a JVM flag, run:
 
 ~~~bash
 java --version
@@ -24,10 +24,10 @@ java --help
 javac --help
 ~~~
 
-- `java --version` cho biết phiên bản runtime/launcher đang được gọi. `javac --version` cho biết phiên bản compiler, có thể khác runtime.
-- `java --help` và `javac --help` liệt kê các tùy chọn thông dụng của **chính phiên bản công cụ đó**. Đọc `--help-extra` khi cần tùy chọn bổ sung, nhưng đừng mặc định mọi cờ bổ sung đều ổn định hoặc dùng được ở mọi nhà cung cấp.
-- Trên Windows PowerShell, dùng `Get-Command java,javac` hoặc `where.exe java` và `where.exe javac` để tìm file thực thi theo `PATH`. Trên Linux/macOS có thể dùng `command -v java` và `command -v javac`.
-- Kiểm tra `JAVA_HOME` trong cấu hình build/IDE/CI. Việc shell chạy một JDK không chứng minh Gradle, Maven, IDE hay container đang dùng cùng JDK; đối chiếu cấu hình toolchain và log build ở đúng môi trường.
+- `java --version` shows the runtime/launcher version being invoked. `javac --version` shows the compiler version, which can differ from the runtime.
+- `java --help` and `javac --help` list common options for **that exact tool version**. Consult `--help-extra` when looking for extra options, but never assume all extra flags are stable or supported across every vendor.
+- On Windows PowerShell, run `Get-Command java,javac` or `where.exe java` and `where.exe javac` to locate executables on `PATH`. On Linux/macOS, you can use `command -v java` and `command -v javac`.
+- Check `JAVA_HOME` in your build/IDE/CI configuration. Your shell running one JDK does not prove Gradle, Maven, your IDE, or a container uses the same JDK; verify toolchain settings and build logs in the target environment.
 
 ~~~powershell
 Get-Command java,javac
@@ -40,33 +40,33 @@ command -v javac
 printf '%s\n' "$JAVA_HOME"
 ~~~
 
-Có thể dùng `java -XshowSettings:properties -version` khi cần kiểm tra các thuộc tính JVM như `java.home` và `java.version`. Đầu ra thay đổi tùy môi trường, nên đọc trực tiếp, không dựa vào chuỗi output chép sẵn.
+You can run `java -XshowSettings:properties -version` to inspect JVM properties such as `java.home` and `java.version`. Output varies by environment, so read it directly rather than relying on copied sample output.
 
-Ghi lại ít nhất: nhà cung cấp/bản build JDK, major version, đường dẫn `java`/`javac` và Java version mà ứng dụng phải chạy ở production. Ví dụ: build trên JDK 27 nhưng deploy lên Java 17 thì **Java 17 mới là mức API và bytecode được phép sử dụng**.
+Record at least: the JDK vendor/build, major version, paths to `java`/`javac`, and the Java version your application must run on in production. For example: building on JDK 27 while deploying to Java 17 means **Java 17 is the allowed API and bytecode level**.
 
-## 3. Tra API bằng tài liệu đúng phiên bản
+## 3. Looking Up APIs in Version-Matched Documentation
 
-Ưu tiên **Java SE/JDK API Specification chính thức tương ứng với major version đang dùng**, đồng thời xem tài liệu của phiên bản runtime thấp nhất mà ứng dụng phải hỗ trợ. Ví dụ cổng tài liệu cho JDK 27: https://docs.oracle.com/en/java/javase/27/docs/api/ . Nếu môi trường của bạn dùng phiên bản khác, vào cổng tài liệu của phiên bản đó; đừng suy luận từ việc API xuất hiện trên trang của bản mới hơn.
+Prefer the **official Java SE/JDK API Specification matching the major version in use**, and also inspect the documentation for the lowest runtime version your application must support. For example, the JDK 27 documentation portal: https://docs.oracle.com/en/java/javase/27/docs/api/ . If your environment uses another version, go to that version's portal; do not infer availability just because an API appears on a newer version's page.
 
-Khi mở trang lớp/phương thức (ví dụ `java.util.List.copyOf`), kiểm tra tuần tự:
+When opening a class/method page (such as `java.util.List.copyOf`), check in order:
 
-1. **Module và package:** API thuộc `java.base`/`java.util` hay module khác? Đây là Java SE API công khai hay JDK-specific API? Có cần khai báo `requires` trong `module-info.java` không? `java.base` được đọc mặc định bởi mọi module.
-2. **Chữ ký phương thức và điều kiện sử dụng:** Kiểu tham số, kiểu trả về, overload, generic, ngoại lệ, khả năng nhận `null`, ghi chú về thread safety hoặc tính bất biến. Đọc mô tả từng method, không chỉ tên lớp.
-3. **`Since`:** Xác định API được thêm từ bản nào. `Since: 10` của `List.copyOf(Collection)` cho biết API này đã có từ Java 10; không có nghĩa mọi phương thức khác của `List` đều có từ Java 10.
-4. **Trạng thái vòng đời:** `Deprecated` là tín hiệu cần tìm cách thay thế; `forRemoval=true` có nghĩa API có thể bị xóa trong phiên bản tương lai, không có nghĩa nó đã bị xóa. Xem phần `Deprecated API` và khuyến nghị thay thế. Với preview/incubator/restricted API, đọc rõ điều kiện sử dụng của bản JDK hiện tại; tránh lựa chọn chúng cho code ổn định nếu không có quyết định kỹ thuật rõ ràng.
-5. **Tính công khai và tính di động:** `jdk.internal.*` và các package không được export không phải lựa chọn API ổn định. Không suy ra một API được hỗ trợ chỉ vì IDE có thể tìm thấy tên class hoặc dùng reflection để truy cập được.
+1. **Module and package:** Does the API belong to `java.base`/`java.util` or another module? Is it a public Java SE API or a JDK-specific API? Does `module-info.java` need a `requires` clause? `java.base` is implicitly read by all modules.
+2. **Method signature and preconditions:** Parameter types, return type, overloads, generics, exceptions, `null` acceptance, and notes on thread safety or immutability. Read each method's description, not just the class name.
+3. **`Since`:** Determine which release added the API. `Since: 10` on `List.copyOf(Collection)` tells you this API has existed since Java 10; it does not mean every other method on `List` appeared in Java 10.
+4. **Lifecycle status:** `Deprecated` signals you should find an alternative; `forRemoval=true` means the API may be removed in a future release, not that it is already gone. Check the `Deprecated API` section and replacement guidance. For preview/incubator/restricted APIs, read the current JDK's usage rules carefully; avoid them in stable code without an explicit engineering decision.
+5. **Publicness and portability:** `jdk.internal.*` and non-exported packages are not stable API choices. Never assume an API is supported just because your IDE autocompletes the class name or reflection can access it.
 
-Ví dụ ở trang `List` của JDK 27, `List.copyOf(Collection)` có `Since: 10`; tài liệu mô tả danh sách trả về không thể thay đổi bằng các thao tác thêm/xóa phần tử, từ chối phần tử `null` và không thay đổi theo những chỉnh sửa sau đó của collection nguồn. Đây là ví dụ kiến thức bắt đầu ở Java 10 nhưng vẫn áp dụng hiện nay.
+For example, on JDK 27's `List` page, `List.copyOf(Collection)` shows `Since: 10`; the documentation states that the returned list cannot be modified by adding/removing elements, rejects `null` elements, and does not reflect subsequent modifications to the source collection. This is an example of knowledge originating in Java 10 that still applies today.
 
-Liên kết tham khảo trực tiếp: https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html .
+Direct reference link: https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html .
 
-### Không dùng riêng trang API của JDK mới nhất làm bằng chứng tương thích ngược
+### Never Use the Latest JDK's API Page Alone as Proof of Backward Compatibility
 
-Nếu một phương thức có `Since: 21` trên Javadoc JDK 27, dự án phải hỗ trợ Java 17 thì phương thức đó chưa có trong API Java 17. Ngược lại, một API có `Since: 10` vẫn cần được kiểm tra trạng thái deprecated/removed ở **JDK đích**: thời điểm xuất hiện và tình trạng hiện tại là hai thông tin khác nhau.
+If a method has `Since: 21` on JDK 27 Javadoc, a project supporting Java 17 does not have that method in Java 17's API. Conversely, an API with `Since: 10` still must be checked for deprecation/removal in the **target JDK**: when it appeared and its current status are two separate facts.
 
-Tài liệu API trả lời “API được đặc tả ra sao”; thử biên dịch với mức release phù hợp trả lời “mã của tôi có sử dụng API được phép cho target không”.
+API documentation answers “how is the API specified”; compiling at the target release level answers “does my code only use APIs allowed for that target.”
 
-## 4. Dùng công cụ JDK để kiểm tra API ngay trên máy
+## 4. Using JDK Tools to Inspect APIs Locally
 
 ~~~bash
 java --list-modules
@@ -74,48 +74,48 @@ java --describe-module java.base
 javap -public java.util.List
 ~~~
 
-- `java --list-modules` liệt kê module có thể quan sát trên runtime đó; `java --describe-module java.base` hiển thị mô tả module, các package được export và thông tin phụ thuộc. Có module không đồng nghĩa mọi package trong module được truy cập công khai.
-- `javap -public java.util.List` xem các thành viên public từ class/module mà công cụ hiện tại phân giải được. Rất hữu ích để tra nhanh chữ ký, nhưng không thay thế Javadoc về `Since`, deprecated, điều kiện biên hoặc tính tương thích với Java thấp hơn.
-- Nếu API nằm trong dependency bên thứ ba, phải đọc **tài liệu và version của dependency đó**; API Specification của JDK không chứng minh một thư viện ngoài JDK có mặt hoặc được hỗ trợ.
+- `java --list-modules` lists observable modules in that runtime; `java --describe-module java.base` prints the module descriptor, exported packages, and dependencies. A module's existence does not mean every package inside it is publicly accessible.
+- `javap -public java.util.List` displays public members from a class/module resolved by the current tool. Very handy for quick signature lookups, though it does not replace Javadoc for `Since`, deprecation, boundary conditions, or compatibility with older Java versions.
+- If an API lives in a third-party dependency, read **that dependency's documentation and version**; the JDK API Specification does not establish whether an external library is present or supported.
 
-Trong ứng dụng có module riêng, kiểm tra thêm `module-info.java`, `requires` và các package `exports`. Đừng dùng `--add-exports` hoặc `--add-opens` như giải pháp mặc định để dựa vào nội bộ JDK: các cờ ấy có mục đích tương thích/chẩn đoán trong hoàn cảnh cụ thể, không biến API nội bộ thành hợp đồng công khai dài hạn.
+In modularized applications, also inspect `module-info.java`, `requires`, and `exports`. Do not use `--add-exports` or `--add-opens` as a default workaround to rely on JDK internals: those flags serve compatibility/diagnostic purposes in specific situations and do not turn internal APIs into long-term public contracts.
 
-## 5. Xác minh tùy chọn của từng lệnh thay vì dùng cờ truyền miệng
+## 5. Verifying Command Options Instead of Relying on Word-of-Mouth Flags
 
-Các nhóm công cụ khác nhau nhận các tùy chọn khác nhau:
+Different tools accept different options:
 
-| Muốn kiểm tra | Cách tra đầu tiên | Lưu ý |
+| What to check | First place to look | Notes |
 | --- | --- | --- |
-| Chạy ứng dụng, module, JVM | `java --help`; `java --help-extra`; Java launcher tool specification | Tùy chọn `-X`/`-XX` có thể phụ thuộc JVM và thay đổi theo release. |
-| Biên dịch và mức tương thích Java | `javac --help`; `javac --help-extra` | `--release` chỉ nhận những mức được liệt kê trên compiler đang dùng. |
-| Phân tích dependency | `jdeps --help` | Phân tích mã bytecode/JAR đã tạo; cần đủ classpath/module path khi phụ thuộc ngoài. |
-| Rà soát Java SE API deprecated | `jdeprscan --help` | Công cụ kiểm tra API JDK được tham chiếu trong file đã biên dịch, không bao phủ API deprecated của thư viện ngoài. |
-| Xem chữ ký class | `javap --help` | Kết quả phản ánh class mà bản JDK/classpath hiện tại tìm thấy. |
+| Running apps, modules, JVM | `java --help`; `java --help-extra`; Java launcher tool specification | `-X`/`-XX` options can be JVM-specific and change across releases. |
+| Compilation and Java target level | `javac --help`; `javac --help-extra` | `--release` accepts only the levels listed by the compiler in use. |
+| Dependency analysis | `jdeps --help` | Analyzes compiled bytecode/JARs; requires complete classpath/module path for external dependencies. |
+| Scanning deprecated Java SE APIs | `jdeprscan --help` | Checks JDK APIs referenced in compiled files; does not cover deprecated APIs in external libraries. |
+| Viewing class signatures | `javap --help` | Output reflects classes found by the current JDK/classpath. |
 
-**Quy trình kiểm một cờ:** xác định lệnh nhận cờ → xem `--help` của lệnh trên máy/CI → đọc trang Tool Specifications đúng major version → đọc Release Notes nếu nâng JDK → chạy thử trên môi trường gần production trước khi đưa vào script.
+**Flag verification workflow:** identify which command owns the flag → run `--help` on that command on your machine/CI → read the Tool Specifications page for your exact major version → check Release Notes when upgrading JDKs → test in a production-like environment before putting it into scripts.
 
-Đừng nhầm `java` (launcher) với `javac` (compiler). Chẳng hạn, `--release` là tùy chọn của `javac`, không phải cờ để chuyển runtime của lệnh `java` thành một JDK khác.
+Do not confuse `java` (the launcher) with `javac` (the compiler). For example, `--release` is a `javac` option, not a flag to switch the `java` launcher's runtime to another JDK.
 
-Đối với cờ JVM chuyên sâu, sự hiện diện trong `--help-extra` không phải cam kết ổn định giữa HotSpot, OpenJ9 và các bản phân phối khác. Chỉ đưa cờ vào cấu hình vận hành sau khi đã xác nhận với tài liệu của đúng VM và kiểm tra trên phiên bản sẽ triển khai.
+For advanced JVM flags, appearing in `--help-extra` is not a stability promise across HotSpot, OpenJ9, and other distributions. Only put flags into operational configs after confirming them in the exact VM's documentation and testing on the deployment version.
 
-## 6. Kiểm tra mức Java đích bằng `javac --release`
+## 6. Checking Target Java Compatibility with `javac --release`
 
-Giả sử máy build dùng JDK hiện đại nhưng ứng dụng phải chạy trên Java 17. Có thể dùng:
+Suppose your build machine uses a modern JDK while the application must run on Java 17. You can run:
 
 ~~~bash
 javac --release 17 JdkLookupDemo.java
 java JdkLookupDemo
 ~~~
 
-Tùy chọn `--release 17` yêu cầu compiler biên dịch với quy tắc ngôn ngữ, bytecode và tập Java SE/JDK API khả dụng của bản Java 17 (theo dữ liệu mà compiler hỗ trợ). Điều này chặt chẽ hơn việc chỉ đặt `-source`/`-target` vì hai tùy chọn ấy không tự giới hạn đúng tập API của phiên bản cũ. Không kết hợp `--release` với `-source` hoặc `-target`.
+The `--release 17` option instructs the compiler to compile using the language rules, bytecode level, and available Java SE/JDK APIs for Java 17 (per the compiler's bundled release data). This is stricter than setting `-source`/`-target` alone because those two flags do not automatically restrict the API surface to the older release. Do not combine `--release` with `-source` or `-target`.
 
-Chỉ dùng số 17 ở ví dụ nếu `javac --help` của máy xác nhận hỗ trợ giá trị đó và đây là Java mục tiêu của dự án. Mức release mà một bản compiler hỗ trợ là hữu hạn và thay đổi theo bản JDK; không giả định compiler hiện tại có thể nhắm tới mọi bản Java trong lịch sử.
+Use `17` in the example only if your machine's `javac --help` confirms it supports that value and it matches your project's target Java version. The release levels a compiler supports are finite and vary by JDK; never assume a modern compiler can target every historical Java version.
 
-**Quan trọng:** `--release` giới hạn biên dịch; nó **không** tự tạo hoặc chạy một JVM Java 17. Vẫn cần chạy integration/smoke test trên đúng runtime và dependency thực tế. Tập API tồn tại trong bản JDK mà bạn cài và chu kỳ nhận bản vá bảo mật của nhà cung cấp là hai kiểm tra độc lập.
+**Important:** `--release` constrains compilation; it does **not** create or launch a Java 17 JVM. You still need to run integration/smoke tests on the actual target runtime and dependencies. Which APIs exist in your installed JDK and your vendor's security patch lifecycle are two independent checks.
 
-## 7. Ví dụ chạy được: xác nhận hai khả năng xuất hiện từ Java 10
+## 7. Runnable Example: Confirming Two Capabilities Introduced in Java 10
 
-Ví dụ sau dùng `var` (suy luận kiểu cho biến cục bộ) và `List.copyOf` (tạo danh sách không thể sửa) — đều sử dụng được trên JDK 17 trở lên. Lưu tệp đúng tên **`JdkLookupDemo.java`**:
+The following example uses `var` (local variable type inference) and `List.copyOf` (creating an unmodifiable list) — both work on JDK 17 and later. Save the file with the exact name **`JdkLookupDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -136,80 +136,80 @@ public class JdkLookupDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 JdkLookupDemo.java
 java JdkLookupDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 [Java, JDK]
 [Java, JDK, Tooling]
 ~~~
 
-Diễn giải:
-- `var source` vẫn có kiểu tĩnh là `ArrayList<String>` do compiler suy luận từ biểu thức khởi tạo. `var` không có nghĩa là kiểu động và không áp dụng tùy tiện cho trường dữ liệu hay kiểu trả về của phương thức.
-- `List.copyOf(source)` tạo danh sách không thể sửa có các phần tử tại thời điểm gọi. Thêm `"Tooling"` vào danh sách nguồn sau đó không làm thay đổi `snapshot`.
-- Thao tác `snapshot.add("Khác")` sẽ ném `UnsupportedOperationException`; `List.copyOf` cũng không chấp nhận phần tử `null`. Không cần thực thi các thao tác gây lỗi này để chứng minh output.
-- Khi kiểm tra bằng Javadoc, đối chiếu `Since: 10` của `List.copyOf` và quy tắc `var` với target project. Sau đó biên dịch với `--release` đúng target và chạy bằng JVM đích.
+Explanation:
+- `var source` still has static type `ArrayList<String>` inferred by the compiler from the initializer. `var` does not mean dynamic typing and cannot be applied arbitrarily to fields or method return types.
+- `List.copyOf(source)` creates an unmodifiable list containing the elements at call time. Adding `"Tooling"` to the source list afterwards does not change `snapshot`.
+- Calling `snapshot.add("Other")` throws `UnsupportedOperationException`; `List.copyOf` also rejects `null` elements. There is no need to execute those failing calls to demonstrate this output.
+- When checking Javadoc, verify `Since: 10` on `List.copyOf` and the `var` rules against your project target. Then compile with `--release` matching your target and run on the target JVM.
 
-Ví dụ chỉ cần Java chuẩn, không sử dụng dependency ngoài. Nếu dùng JDK 21, 25 hoặc 27 để biên dịch với `--release 17`, chạy bằng Java 17 trở lên theo điều kiện dự án; nếu runtime đích thấp hơn Java 17, hãy chọn release tương ứng và kiểm tra lại toàn bộ API.
+The example requires only standard Java, with no external dependencies. If compiling with `--release 17` on JDK 21, 25, or 27, run on Java 17 or later per project requirements; if your target runtime is older than Java 17, pick the corresponding release and re-verify all APIs.
 
-## 8. Rà soát API deprecated và phụ thuộc vào JDK internals
+## 8. Scanning for Deprecated APIs and Dependencies on JDK Internals
 
-Trong mã nguồn đang phát triển, compiler giúp phát hiện gọi API deprecated:
+During development, the compiler helps detect calls to deprecated APIs:
 
 ~~~bash
 javac -Xlint:deprecation JdkLookupDemo.java
 javac -Xlint:removal JdkLookupDemo.java
 ~~~
 
-Mẫu `JdkLookupDemo` không sử dụng API deprecated, nên không kỳ vọng cảnh báo deprecation từ hai lệnh trên. Với ứng dụng thực có phụ thuộc, hãy biên dịch mọi module liên quan và xem cảnh báo theo build log. `-Xlint:removal` đặc biệt hữu ích để nhìn các API có nguy cơ bị loại bỏ.
+The `JdkLookupDemo` sample uses no deprecated APIs, so no deprecation warnings are expected from those two commands. In real applications with dependencies, compile all relevant modules and inspect build log warnings. `-Xlint:removal` is especially useful for spotting APIs slated for removal.
 
-Đối với bytecode hoặc JAR đã build (ví dụ dự án có tệp `build/libs/app.jar`), dùng:
+For built bytecode or JARs (for example, a project producing `build/libs/app.jar`), run:
 
 ~~~bash
 jdeprscan --for-removal build/libs/app.jar
 jdeps --jdk-internals build/libs/app.jar
 ~~~
 
-- `jdeprscan` rà việc dùng các phần tử Java SE API deprecated; `--for-removal` thu hẹp về các phần tử bị đánh dấu có khả năng xóa. Nó không kiểm tra mọi dependency bên thứ ba và có thể cần classpath để phân tích đủ.
-- `jdeps --jdk-internals` phát hiện phụ thuộc vào API nội bộ của JDK. Kết quả là tín hiệu cần chuyển sang API công khai phù hợp; không mặc định chữa bằng cách mở rộng quyền truy cập module.
-- Hai công cụ phân tích bytecode nên chạy sau khi có bản build. Nếu thiếu class/dependency, sửa đường dẫn classpath/module path rồi mới kết luận kết quả quét.
+- `jdeprscan` scans for uses of deprecated Java SE APIs; `--for-removal` narrows results to APIs marked for potential removal. It does not inspect every third-party dependency and may need the classpath for thorough analysis.
+- `jdeps --jdk-internals` detects dependencies on internal JDK APIs. Its output signals a need to migrate to appropriate public APIs; do not default to patching around it by opening module access.
+- Both bytecode analysis tools should be run against a built artifact. If classes/dependencies are missing, fix the classpath/module path before interpreting scan results.
 
-Không coi việc `jdeprscan` không báo lỗi là bảo đảm tất cả API đều an toàn lâu dài. Vẫn cần xem Javadoc, Release Notes và trạng thái hỗ trợ của nhà cung cấp.
+Do not treat a clean `jdeprscan` run as proof that all APIs are safe long-term. You still need to inspect Javadocs, Release Notes, and your vendor's support status.
 
-## 9. Cách xử lý khi kết quả kiểm tra mâu thuẫn
+## 9. How to Troubleshoot Conflicting Check Results
 
-| Triệu chứng | Khả năng thường gặp | Hướng kiểm tra |
+| Symptom | Likely cause | What to check |
 | --- | --- | --- |
-| IDE gợi ý method nhưng `javac --release 17` không biên dịch được | Method được bổ sung sau Java 17, hoặc dependency không đúng | Xem `Since` của method, phiên bản dependency, import và `--release`. |
-| Biên dịch thành công trên máy dev nhưng production báo `UnsupportedClassVersionError` | Bytecode target cao hơn Java runtime đang chạy | Đối chiếu `javac --release`/toolchain và `java --version` của production. |
-| Lúc chạy gặp `NoSuchMethodError` | Runtime tải bản thư viện hoặc API khác bản khi biên dịch | Kiểm tra classpath/module path, dependency thực tế, runtime version. |
-| Thấy tên class trong JDK nhưng không import/truy cập được | Package không được export hoặc API nội bộ | Xem module/package trên Javadoc, `java --describe-module` và chọn API công khai. |
-| Script JVM báo tùy chọn không nhận diện được | Cờ không có ở release/VM thực tế hoặc cú pháp thay đổi | Kiểm tra executable, `java --help-extra`, tool docs và release notes của phiên bản đang chạy. |
-| API vẫn compile nhưng có deprecation warning | API còn hiện diện nhưng không còn là lựa chọn khuyến nghị | Đọc lý do deprecated, `forRemoval` và API thay thế; lên kế hoạch chuyển đổi. |
+| IDE suggests a method, yet `javac --release 17` fails to compile | Method was added after Java 17, or dependency version is wrong | Check the method's `Since`, dependency version, imports, and `--release`. |
+| Compiles on dev machine, yet production throws `UnsupportedClassVersionError` | Bytecode target is higher than the running Java runtime | Cross-check `javac --release`/toolchain with production `java --version`. |
+| Runtime throws `NoSuchMethodError` | Runtime loads a different library version or API than compile time | Inspect classpath/module path, actual dependencies, and runtime version. |
+| Class name appears in JDK, yet cannot be imported/accessed | Package is not exported or is an internal API | Check module/package in Javadoc, `java --describe-module`, and switch to a public API. |
+| JVM startup script reports unrecognized option | Flag does not exist on the actual release/VM or syntax changed | Check the binary path, `java --help-extra`, tool docs, and release notes for the running version. |
+| API compiles with deprecation warnings | API still exists but is no longer recommended | Read the deprecation reason, `forRemoval`, and replacement API; plan migration. |
 
-Không dùng sự thành công của một môi trường để suy ra cho mọi môi trường. Đặc biệt, container image, CI runner và máy production thường có phiên bản JDK hoặc dependency khác nhau.
+Never extrapolate from success in one environment to all environments. In particular, container images, CI runners, and production hosts often have different JDK versions or dependencies.
 
-## 10. Checklist áp dụng cho dự án thật
+## 10. Checklist for Real-World Projects
 
-1. **Xác nhận môi trường:** `java --version`, `javac --version`, đường dẫn hai executable, vendor/VM, JDK của build tool và runtime của production.
-2. **Chọn mức thấp nhất cần hỗ trợ:** quyết định target Java theo yêu cầu triển khai; xem `javac --help` xác nhận `--release` tương ứng có hiệu lực.
-3. **Tra API đúng nơi:** mở Java SE/JDK API Specification của version đích; kiểm tra module, visibility, chữ ký, `Since`, exception, deprecation, preview và các hành vi liên quan.
-4. **Kiểm tra cờ đúng công cụ:** chạy `--help` và trang Tool Specifications trên đúng JDK/VM, đặc biệt nếu cờ lấy từ bài viết cũ hoặc cấu hình dự án khác.
-5. **Biên dịch và chạy kiểm chứng:** dùng `--release` khi hỗ trợ target thấp hơn; chạy test bằng runtime đích; nếu có JAR ứng dụng, rà `jdeprscan` và `jdeps` khi phù hợp.
-6. **Kiểm tra thay đổi khi nâng cấp:** đọc Release Notes, phần API/option removed hoặc deprecated, kiểm thử CI và xác định trạng thái hỗ trợ bảo mật từ nhà cung cấp JDK đang triển khai.
+1. **Verify the environment:** `java --version`, `javac --version`, paths to both binaries, vendor/VM, build tool JDK, and production runtime.
+2. **Choose the lowest supported target:** decide the Java target based on deployment requirements; run `javac --help` to confirm the corresponding `--release` value is supported.
+3. **Consult the right API docs:** open the Java SE/JDK API Specification for the target version; check module, visibility, signature, `Since`, exceptions, deprecation, preview status, and related behaviors.
+4. **Verify flags against the exact tool:** run `--help` and check Tool Specifications on the exact JDK/VM, especially if flags came from old blog posts or another project's config.
+5. **Compile and test to verify:** use `--release` when targeting an older release; run tests on the target runtime; for application JARs, run `jdeprscan` and `jdeps` where appropriate.
+6. **Review changes when upgrading:** read Release Notes, removed or deprecated API/option sections, run CI tests, and confirm security support status from your deployed JDK vendor.
 
-### Tài liệu chính thức nên lưu
+### Official Documentation to Bookmark
 
-- [JDK 27 — API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/) và [java.util.List](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): ví dụ của **cấu trúc tài liệu versioned**; hãy chọn đúng version mà dự án chạy.
-- [Java SE/JDK 27 Specifications](https://docs.oracle.com/en/java/javase/27/docs/specs/index.html): điểm vào Java Language Specification, JVM Specification và JDK Tool Specifications.
-- [JDK 27 Documentation](https://docs.oracle.com/en/java/javase/27/): công cụ, thư viện, hướng dẫn vận hành và migration.
-- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): nơi xem thay đổi, API/tùy chọn bị loại bỏ hoặc deprecated ở release này.
-- [Tài liệu `javac` JDK 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): mô tả chính thức của `--release` và hạn chế kết hợp với `-source`/`-target`; khi dùng JDK khác, tra cùng mục ở tài liệu release đó.
+- [JDK 27 — API Specification](https://docs.oracle.com/en/java/javase/27/docs/api/) and [java.util.List](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/List.html): examples of **versioned documentation structure**; select the exact version your project runs.
+- [Java SE/JDK 27 Specifications](https://docs.oracle.com/en/java/javase/27/docs/specs/index.html): entry point to the Java Language Specification, JVM Specification, and JDK Tool Specifications.
+- [JDK 27 Documentation](https://docs.oracle.com/en/java/javase/27/): tools, libraries, operations, and migration guides.
+- [JDK 27 Release Notes](https://www.oracle.com/java/technologies/javase/27-relnote-issues.html): where to look up changes, removed or deprecated APIs/options in that release.
+- [`javac` JDK 25 Documentation](https://docs.oracle.com/en/java/javase/25/docs/specs/man/javac.html): official description of `--release` and restrictions on combining it with `-source`/`-target`; when using another JDK, check the corresponding section for that release.
 
-**Tiêu chí hoàn thành:** Bạn chỉ kết luận một API hoặc tùy chọn “dùng được cho dự án” sau khi biết **bản JDK đang chạy**, **target runtime**, **trạng thái chính thức của API/cờ**, và có **kết quả biên dịch/chạy hoặc kiểm chứng cấu hình tương ứng**.
+**Completion criteria:** Only conclude that an API or option is “usable for the project” after knowing **the running JDK**, **the target runtime**, **the official status of the API/flag**, and observing **corresponding compilation/execution or configuration verification results**.

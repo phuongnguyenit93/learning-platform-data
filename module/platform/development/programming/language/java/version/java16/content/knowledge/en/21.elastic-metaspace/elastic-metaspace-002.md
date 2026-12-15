@@ -1,23 +1,23 @@
-# Phân biệt heap, metaspace, compressed class space và RSS
+# Distinguishing Heap, Metaspace, Compressed Class Space, and RSS
 
-Khi theo dõi bộ nhớ của một tiến trình Java, bốn số liệu thường bị nhầm lẫn là **Java heap**, **Metaspace**, **Compressed Class Space** và **RSS**. Chúng mô tả những phạm vi khác nhau: heap chứa object Java; Metaspace lưu metadata của class trong native memory; Compressed Class Space là vùng dành riêng cho một phần metadata khi JVM dùng compressed class pointers; còn RSS là lượng trang bộ nhớ của toàn tiến trình hiện đang cư trú trong RAM theo cách đo của hệ điều hành.
+When monitoring the memory of a Java process, four metrics are frequently confused: **Java heap**, **Metaspace**, **Compressed Class Space**, and **RSS**. They describe different scopes: the heap holds Java objects; Metaspace stores class metadata in native memory; Compressed Class Space is a region dedicated to part of that metadata when the JVM uses compressed class pointers; and RSS is the amount of memory pages of the entire process currently resident in RAM as measured by the operating system.
 
-Không thể cộng bốn con số này để ra tổng bộ nhớ tiến trình. Compressed Class Space thuộc vùng quản lý metadata của Metaspace, còn RSS có thể bao gồm các trang của heap, Metaspace và nhiều vùng khác. Muốn chẩn đoán đúng, cần hiểu từng vùng, phân biệt **used**, **committed** và **reserved**, rồi đối chiếu số liệu JVM với số liệu hệ điều hành.
+You cannot add these four numbers together to get total process memory. Compressed Class Space belongs to Metaspace metadata management, while RSS can include pages from the heap, Metaspace, and many other regions. To diagnose accurately, you need to understand each region, distinguish **used**, **committed**, and **reserved**, and then correlate JVM metrics with operating system metrics.
 
-## 1. Bốn khái niệm đo bốn phạm vi khác nhau
+## 1. Four Concepts Measuring Four Different Scopes
 
-| Khái niệm | Chứa hoặc đo gì? | Nằm ở đâu? | Công cụ quan sát chính |
+| Concept | What Does It Hold or Measure? | Where Does It Live? | Primary Observation Tools |
 | --- | --- | --- | --- |
-| **Java heap** | Object và array được tạo trong ứng dụng Java | Vùng heap do JVM quản lý | GC log, MemoryMXBean, jcmd GC.heap_info |
-| **Metaspace** | Metadata nội bộ của class và cấu trúc liên quan do class loader quản lý | Native memory do HotSpot quản lý | MemoryPoolMXBean, NMT, jcmd VM.classloader_stats |
-| **Compressed Class Space (CCS)** | Một phần metadata kiểu Klass khi dùng compressed class pointers | Vùng địa chỉ riêng trong cơ chế Metaspace | Memory pool Compressed Class Space, NMT và JVM flags |
-| **RSS** | Các trang bộ nhớ của tiến trình đang cư trú trong RAM | Góc nhìn của hệ điều hành | ps, /proc, Task Manager hoặc công cụ OS tương ứng |
+| **Java heap** | Objects and arrays created in the Java application | Heap region managed by the JVM | GC logs, MemoryMXBean, jcmd GC.heap_info |
+| **Metaspace** | Internal class metadata and related structures managed per class loader | Native memory managed by HotSpot | MemoryPoolMXBean, NMT, jcmd VM.classloader_stats |
+| **Compressed Class Space (CCS)** | Portion of Klass-type metadata when compressed class pointers are used | Dedicated address space within the Metaspace mechanism | Compressed Class Space memory pool, NMT, and JVM flags |
+| **RSS** | Memory pages of the process currently resident in RAM | Operating system perspective | ps, /proc, Task Manager, or corresponding OS tools |
 
-Java heap và Metaspace là hai vùng quản lý bộ nhớ khác nhau trong HotSpot. RSS là số đo ở cấp tiến trình, vì vậy nó có thể bao gồm trang của cả hai vùng cùng với thread stack, code cache, cấu trúc GC, thư viện native, direct buffer và memory-mapped file.
+Java heap and Metaspace are two different memory management areas in HotSpot. RSS is a process-level metric, so it can include pages from both areas along with thread stacks, code cache, GC structures, native libraries, direct buffers, and memory-mapped files.
 
-## 2. Java heap: nơi chứa object và array
+## 2. Java Heap: Where Objects and Arrays Live
 
-Java heap là vùng bộ nhớ JVM dùng để cấp phát object và array. Ví dụ:
+The Java heap is the memory region the JVM uses to allocate objects and arrays. For example:
 
 ~~~java
 byte[] payload = new byte[1024 * 1024];
@@ -26,210 +26,210 @@ names.add("Order");
 names.add("Payment");
 ~~~
 
-Các object byte array, ArrayList và String được quản lý trong heap. Garbage Collector thu hồi vùng nhớ của những object không còn reachable theo quy tắc của collector.
+The byte array, ArrayList, and String objects are managed in the heap. The Garbage Collector reclaims memory of objects that are no longer reachable according to the collector's rules.
 
-Ba số liệu heap cần phân biệt:
+Three heap metrics to distinguish:
 
-- **Used:** dung lượng heap hiện đang được sử dụng cho object.
-- **Committed:** dung lượng JVM đã cam kết để heap có thể sử dụng.
-- **Max:** giới hạn heap tối đa mà JVM cho phép trong cấu hình hiện tại.
+- **Used:** amount of heap currently occupied by objects.
+- **Committed:** amount the JVM has committed for the heap to use.
+- **Max:** maximum heap limit the JVM allows under the current configuration.
 
-Các tùy chọn thường dùng:
+Commonly used options:
 
 ~~~bash
 java -Xms256m -Xmx2g -jar application.jar
 ~~~
 
-- **-Xms256m** đặt kích thước heap ban đầu.
-- **-Xmx2g** đặt giới hạn heap tối đa.
+- **-Xms256m** sets the initial heap size.
+- **-Xmx2g** sets the maximum heap limit.
 
-**-Xmx2g** không có nghĩa tiến trình lập tức chiếm 2 GB RAM. Đây là giới hạn heap; heap có thể được mở rộng theo nhu cầu và các trang bộ nhớ chỉ xuất hiện trong RSS khi chúng thực sự được đưa vào RAM.
+**-Xmx2g** does not mean the process immediately consumes 2 GB of RAM. It is the heap limit; the heap can grow as needed, and memory pages only appear in RSS when they are actually brought into RAM.
 
-Nếu heap used tăng liên tục sau các chu kỳ GC, cần điều tra object còn được giữ tham chiếu, cache không giới hạn hoặc cấu trúc dữ liệu tăng không kiểm soát. Nhưng nếu RSS tăng trong khi heap used ổn định, nguyên nhân có thể nằm ở Metaspace, thread, native allocation hoặc các vùng khác.
+If heap used keeps increasing after GC cycles, you need to investigate retained object references, unbounded caches, or uncontrollably growing data structures. However, if RSS increases while heap used remains stable, the cause may lie in Metaspace, threads, native allocations, or other areas.
 
-## 3. Metaspace: metadata của class trong native memory
+## 3. Metaspace: Class Metadata in Native Memory
 
-Metaspace lưu metadata mà HotSpot cần để biểu diễn class đã được nạp. Metadata này không phải object thông thường mà ứng dụng tạo bằng new; JVM và class loader quản lý nó.
+Metaspace stores the metadata HotSpot needs to represent loaded classes. This metadata consists of structures not created as ordinary application objects via `new`; the JVM and class loaders manage it.
 
-Từ JDK 8, HotSpot cấp phát class metadata trong native memory. Dung lượng này không nằm trong Java heap và có giới hạn riêng qua tùy chọn:
+Since JDK 8, HotSpot allocates class metadata in native memory. This capacity does not live in the Java heap and has its own limit via the option:
 
 ~~~bash
 java -XX:MaxMetaspaceSize=512m -jar application.jar
 ~~~
 
-Nếu không đặt **MaxMetaspaceSize**, giới hạn này mặc định không bị ràng buộc bởi một giá trị nhỏ cố định; khả năng cấp phát vẫn chịu giới hạn tài nguyên native và hệ điều hành.
+If **MaxMetaspaceSize** is not set, this limit is not bounded by a small fixed default; allocation capacity remains constrained by native and operating system resources.
 
-HotSpot quản lý Metaspace theo class loader. Khi class loader được thu hồi và các class do nó định nghĩa có thể được unload, phần metadata tương ứng có thể được giải phóng, tái sử dụng hoặc trả lại cho hệ điều hành.
+HotSpot manages Metaspace per class loader. When a class loader is reclaimed and the classes it defined can be unloaded, the corresponding metadata can be freed, reused, or returned to the operating system.
 
-### Những tình huống làm Metaspace tăng
+### Situations That Cause Metaspace to Grow
 
-- Ứng dụng nạp ngày càng nhiều class.
-- Framework sinh proxy hoặc class động với số lượng tăng theo thời gian.
-- Plugin hoặc module được nạp bằng class loader riêng.
-- Ứng dụng triển khai lại module nhưng class loader cũ vẫn còn được tham chiếu.
-- Cache, thread context class loader hoặc registry giữ class loader lâu hơn dự kiến.
+- The application loads more and more classes.
+- Frameworks generate dynamic proxies or classes whose count grows over time.
+- Plugins or modules are loaded with separate class loaders.
+- The application redeploys modules while old class loaders remain referenced.
+- Caches, thread context class loaders, or registries retain class loaders longer than expected.
 
-Điểm cần kiểm tra không chỉ là số class đã nạp, mà còn là số class loader và vòng đời của chúng. Một class loader còn reachable có thể giữ lại metadata của các class do nó định nghĩa.
+What needs checking is not only the number of loaded classes, but also the number of class loaders and their lifecycles. A reachable class loader can retain the metadata of the classes it defined.
 
-## 4. Elastic Metaspace từ Java 16
+## 4. Elastic Metaspace from Java 16
 
-Java 16 đưa **JEP 387: Elastic Metaspace** vào HotSpot. Thay đổi này cải tiến bộ cấp phát Metaspace để giảm lãng phí bộ nhớ, đặc biệt trong ứng dụng tạo nhiều class loader nhỏ. Khi class được unload, các vùng Metaspace không còn cần thiết có thể được uncommit và trả lại hệ điều hành với mức hạt nhỏ hơn.
+Java 16 introduced **JEP 387: Elastic Metaspace** into HotSpot. This change improves the Metaspace allocator to reduce memory waste, especially in applications that create many small class loaders. When classes are unloaded, unneeded Metaspace regions can be uncommitted and returned to the operating system at a finer granularity.
 
-Điều này giúp Metaspace linh hoạt hơn khi ứng dụng nạp rồi unload class theo vòng đời plugin hoặc module. Tuy nhiên, không nên kỳ vọng RSS giảm ngay lập tức hoặc giảm đúng bằng lượng used đã giảm:
+This makes Metaspace more elastic when applications load and unload classes along plugin or module lifecycles. However, you should not expect RSS to drop immediately or drop by the exact amount that `used` decreased:
 
-- Metadata được giải phóng khi class loader và class liên quan đủ điều kiện unload.
-- Các chunk có thể được tái sử dụng trước khi cần trả lại hệ điều hành.
-- Metaspace committed có thể giảm khi JVM uncommit vùng trống.
-- RSS còn phản ánh heap, thread stack, native memory, thư viện và các trang khác.
+- Metadata is freed when the class loader and associated classes become eligible for unloading.
+- Chunks may be reused before needing to be returned to the operating system.
+- Metaspace committed may decrease when the JVM uncommits empty regions.
+- RSS also reflects heap, thread stacks, native memory, libraries, and other pages.
 
-Vì vậy, sau khi unload class, hãy theo dõi đồng thời used, committed của Metaspace và RSS theo thời gian. Một lần chụp số liệu đơn lẻ không đủ để kết luận có rò rỉ.
+Therefore, after unloading classes, track Metaspace `used`, `committed`, and RSS together over time. A single snapshot is not enough to conclude a leak.
 
-## 5. Compressed Class Space là gì?
+## 5. What Is Compressed Class Space?
 
-Trên HotSpot 64-bit, khi **compressed class pointers** được sử dụng, JVM có thể biểu diễn con trỏ tới metadata class bằng offset 32-bit thay vì địa chỉ đầy đủ. Điều này giúp giảm kích thước tham chiếu class trong những cấu hình phù hợp.
+On 64-bit HotSpot, when **compressed class pointers** are used, the JVM can represent pointers to class metadata as 32-bit offsets instead of full addresses. This reduces the size of class references in eligible configurations.
 
-Vùng **Compressed Class Space** là không gian địa chỉ dành cho phần metadata kiểu Klass được quản lý theo cơ chế compressed class pointers. Đây là vùng liên quan đến Metaspace, không phải một Java heap riêng.
+**Compressed Class Space** is the address space dedicated to Klass-type metadata managed under the compressed class pointers mechanism. It is a region associated with Metaspace, not a separate Java heap.
 
-Tùy chọn liên quan:
+Related options:
 
-- **-XX:+UseCompressedClassPointers:** bật cơ chế compressed class pointers khi cấu hình JVM hỗ trợ.
-- **-XX:CompressedClassSpaceSize=size:** đặt kích thước vùng địa chỉ dành cho compressed class space.
-- **-XX:MaxMetaspaceSize=size:** đặt giới hạn tổng cho phần Metaspace committed, bao gồm committed compressed class space và metadata Metaspace còn lại.
+- **-XX:+UseCompressedClassPointers:** enables compressed class pointers when supported by the JVM configuration.
+- **-XX:CompressedClassSpaceSize=size:** sets the size of the address region reserved for compressed class space.
+- **-XX:MaxMetaspaceSize=size:** sets the total limit for committed Metaspace, including committed compressed class space and the remaining Metaspace metadata.
 
-Trên cấu hình HotSpot 64-bit thông thường của JDK 16, compressed class pointers được bật mặc định khi điều kiện cho phép. Kích thước mặc định của compressed class space là 1 GB. Đây là kích thước **reserved**, không có nghĩa JVM lập tức dùng 1 GB RAM; vùng này được commit theo nhu cầu.
+In typical 64-bit HotSpot configurations of JDK 16, compressed class pointers are enabled by default when conditions permit. The default size of compressed class space is 1 GB. This is a **reserved** size and does not mean the JVM immediately uses 1 GB of RAM; the region is committed on demand.
 
-### CCS không chứa toàn bộ metadata của class
+### CCS Does Not Contain All Class Metadata
 
-Không phải mọi metadata đều nằm trong Compressed Class Space:
+Not all metadata resides in Compressed Class Space:
 
-- Metadata kiểu Klass nằm trong class space khi compressed class pointers được bật.
-- Các metadata class khác nằm trong phần Metaspace còn lại.
-- Nếu không dùng compressed class pointers, vùng class space riêng có thể không được sử dụng theo cách này.
+- Klass-type metadata resides in class space when compressed class pointers are enabled.
+- Other class metadata resides in the remaining part of Metaspace.
+- If compressed class pointers are not used, a separate class space region may not be used in this manner.
 
-Do đó, khi xem báo cáo Metaspace, cần hiểu dòng class space là một phần cấu thành trong phạm vi metadata, không cộng nó lần thứ hai vào tổng Metaspace.
+Consequently, when reading Metaspace reports, understand that the class space line is a constituent part within the metadata scope; do not add it a second time to the Metaspace total.
 
-### Phân biệt compressed class pointers và compressed oops
+### Distinguishing Compressed Class Pointers and Compressed Oops
 
-Hai khái niệm có mục đích khác nhau:
+The two mechanisms serve different purposes:
 
-| Cơ chế | Nén loại tham chiếu nào? |
+| Mechanism | Which References Are Compressed? |
 | --- | --- |
-| **Compressed oops** | Tham chiếu tới object Java trên heap |
-| **Compressed class pointers** | Tham chiếu tới metadata class trong HotSpot |
+| **Compressed oops** | References to Java objects on the heap |
+| **Compressed class pointers** | References to class metadata in HotSpot |
 
-Không nên coi hai flag này là một. Chúng có thể cùng được bật trong một cấu hình HotSpot, nhưng kiểm soát hai loại tham chiếu khác nhau.
+Do not treat these two flags as the same thing. They can be enabled together in a HotSpot configuration, yet they control two different kinds of references.
 
-## 6. Reserved, committed và used
+## 6. Reserved, Committed, and Used
 
-Đây là ba khái niệm quan trọng khi đọc báo cáo JVM:
+These are three critical concepts when reading JVM reports:
 
-| Trạng thái | Ý nghĩa | Có đồng nghĩa với RAM đang dùng không? |
+| State | Meaning | Equal to RAM Currently in Use? |
 | --- | --- | --- |
-| **Reserved** | JVM giữ trước một vùng địa chỉ ảo để có thể sử dụng sau | Không |
-| **Committed** | JVM đã commit một phần vùng nhớ để phục vụ cấp phát | Không nhất thiết toàn bộ đang resident trong RAM |
-| **Used** | Phần dung lượng hiện được allocator sử dụng cho dữ liệu hoặc metadata | Không nhất thiết bằng RSS |
+| **Reserved** | The JVM sets aside a virtual address region for potential future use | No |
+| **Committed** | The JVM has committed part of a region to back allocations | Not necessarily all resident in RAM |
+| **Used** | Portion currently used by the allocator for data or metadata | Not necessarily equal to RSS |
 
-Ví dụ, Compressed Class Space có thể reserve 1 GB địa chỉ ảo nhưng mới commit một phần nhỏ. Con số reserved lớn không có nghĩa tiến trình đã chiếm từng ấy RAM vật lý.
+For example, Compressed Class Space may reserve 1 GB of virtual address space while only committing a small fraction. A large reserved figure does not mean the process has consumed that much physical RAM.
 
-Tương tự, heap có max 2 GB nhưng committed chỉ 512 MB và used 300 MB. Không thể lấy max làm số RAM mà tiến trình đang sử dụng.
+Similarly, the heap may have a 2 GB max while committed is only 512 MB and used is 300 MB. You cannot treat max as the amount of RAM the process is currently using.
 
-Với Metaspace, used mô tả metadata đã được cấp phát; committed là phần vùng nhớ JVM đã commit; reserved là vùng địa chỉ được dành trước. Các con số này giúp phân biệt nhu cầu metadata thực tế với dung lượng JVM đang giữ sẵn.
+For Metaspace, `used` describes allocated metadata; `committed` is the region the JVM has committed; `reserved` is the address space set aside. These numbers help distinguish actual metadata demand from capacity the JVM is keeping ready.
 
-## 7. RSS: lượng bộ nhớ tiến trình đang cư trú trong RAM
+## 7. RSS: Process Memory Currently Resident in RAM
 
-**RSS (Resident Set Size)** là số trang bộ nhớ của tiến trình hiện đang nằm trong RAM theo cách đo của hệ điều hành. RSS không phải một vùng bộ nhớ riêng do JVM quản lý.
+**RSS (Resident Set Size)** is the number of memory pages belonging to the process that are currently in RAM as measured by the operating system. RSS is not a separate memory region managed by the JVM.
 
-RSS của tiến trình Java có thể bao gồm các trang resident từ:
+A Java process's RSS can include resident pages from:
 
 - Java heap.
-- Metaspace và Compressed Class Space đã commit, có trang resident.
-- Thread stack.
+- Committed Metaspace and Compressed Class Space with resident pages.
+- Thread stacks.
 - JIT code cache.
-- Cấu trúc dữ liệu của Garbage Collector.
-- Direct byte buffers và native allocations.
-- JNI hoặc thư viện native bên thứ ba.
-- Shared libraries và memory-mapped files.
+- Garbage Collector data structures.
+- Direct byte buffers and native allocations.
+- JNI or third-party native libraries.
+- Shared libraries and memory-mapped files.
 
-RSS không bằng **-Xmx**, không bằng heap committed, cũng không bằng tổng NMT committed. Các hệ điều hành có cách trình bày số liệu và xử lý trang dùng chung khác nhau; RSS là một chỉ số để quan sát tiến trình từ phía OS.
+RSS is not equal to **-Xmx**, not equal to heap committed, and not equal to total NMT committed. Operating systems vary in how they present metrics and account for shared pages; RSS is a metric for observing the process from the OS side.
 
-### Xem RSS trên Linux
+### Viewing RSS on Linux
 
 ~~~bash
 ps -o pid,rss,vsz,comm -p <pid>
 ~~~
 
-- **rss:** Resident Set Size, thường được hiển thị theo KB.
-- **vsz:** kích thước không gian bộ nhớ ảo của tiến trình.
+- **rss:** Resident Set Size, typically displayed in KB.
+- **vsz:** size of the process's virtual memory space.
 
-Có thể xem thêm trong:
+You can check further in:
 
 ~~~bash
 cat /proc/<pid>/status
 ~~~
 
-Các dòng thường quan tâm:
+Lines of common interest:
 
-- **VmRSS:** resident set size hiện tại.
-- **VmHWM:** mức RSS cao nhất đã ghi nhận.
-- **VmSize:** kích thước không gian bộ nhớ ảo.
+- **VmRSS:** current resident set size.
+- **VmHWM:** peak RSS recorded.
+- **VmSize:** size of virtual memory space.
 
-VmRSS là số liệu tổng hợp ở cấp OS; không thể dùng nó để suy ra riêng heap hoặc Metaspace. Trên Linux, trường VmRSS là số liệu xấp xỉ; khi cần phân tích mapping chi tiết hơn, có thể xem smaps hoặc smaps_rollup. Các trang shared library có thể được tính vào RSS của nhiều tiến trình, vì vậy không nên cộng RSS của nhiều tiến trình rồi coi kết quả là lượng RAM vật lý duy nhất đã sử dụng.
+VmRSS is an OS-level aggregate metric; it cannot be used to deduce heap or Metaspace individually. On Linux, the VmRSS field is an approximation; when more detailed mapping analysis is needed, inspect `smaps` or `smaps_rollup`. Shared library pages can be counted in the RSS of multiple processes, so do not sum RSS across processes and treat the result as unique physical RAM used.
 
-### Xem bộ nhớ tiến trình trên Windows
+### Viewing Process Memory on Windows
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 Get-Process -Id <pid> |
     Select-Object Id, WorkingSet64, PrivateMemorySize64, VirtualMemorySize64
 ~~~
 
-**WorkingSet64** biểu diễn working set của tiến trình, tức lượng trang hiện diện trong bộ nhớ vật lý theo cách Windows báo cáo. **VirtualMemorySize64** là số liệu không gian bộ nhớ ảo; không đồng nghĩa RAM đang dùng.
+**WorkingSet64** represents the process's working set, i.e., the amount of pages present in physical memory as reported by Windows. **VirtualMemorySize64** is a virtual memory space metric; it does not mean RAM in use.
 
-### Xem RSS trên macOS
+### Viewing RSS on macOS
 
-Có thể dùng:
+You can use:
 
 ~~~bash
 ps -o pid,rss,vsz,comm -p <pid>
 ~~~
 
-Cần đọc đơn vị và ý nghĩa theo công cụ của hệ điều hành đang sử dụng. Khi so sánh giữa máy hoặc nền tảng khác nhau, hãy giữ cùng phương pháp đo.
+Read units and meanings according to the tool of the operating system in use. When comparing across different machines or platforms, keep the measurement method consistent.
 
-## 8. Vì sao RSS có thể lớn hơn heap?
+## 8. Why Can RSS Be Larger Than Heap?
 
-Giả sử một JVM có heap used 400 MB và committed 600 MB. RSS của tiến trình vẫn có thể là 850 MB vì tiến trình còn cần:
+Suppose a JVM has 400 MB heap used and 600 MB committed. The process RSS can still be 850 MB because the process also needs:
 
-- Metaspace và class space.
-- Stack của các thread.
-- Code cache chứa mã JIT đã biên dịch.
-- Cấu trúc nội bộ của GC.
-- Direct buffer hoặc native memory.
-- Các trang thư viện và file được ánh xạ vào tiến trình.
+- Metaspace and class space.
+- Stacks for threads.
+- Code cache holding JIT-compiled code.
+- Internal GC structures.
+- Direct buffers or native memory.
+- Library pages and files mapped into the process.
 
-Đây là tình huống bình thường. RSS đo toàn tiến trình, trong khi heap used chỉ đo object Java đang chiếm heap.
+This is a normal situation. RSS measures the whole process, whereas heap used only measures Java objects occupying the heap.
 
-Ngược lại, RSS có thể thấp hơn tổng số reserved rất nhiều vì vùng địa chỉ ảo được reserve không nhất thiết có trang vật lý tương ứng.
+Conversely, RSS can be much lower than total reserved memory because reserved virtual address space does not necessarily have corresponding physical pages.
 
-Không nên dùng công thức:
+Do not use the formula:
 
 ~~~text
 RSS = Heap + Metaspace + Compressed Class Space
 ~~~
 
-Công thức này sai vì CCS không phải một vùng độc lập để cộng thêm vào Metaspace, và RSS còn chứa nhiều thành phần ngoài heap cùng metadata.
+This formula is wrong because CCS is not an independent region to add on top of Metaspace, and RSS also contains many components outside the heap and metadata.
 
-## 9. Quan sát heap bằng jcmd và JMX
+## 9. Observing Heap with jcmd and JMX
 
-Trên JDK 16, có thể dùng jcmd để xem thông tin heap:
+On JDK 16, you can use jcmd to view heap information:
 
 ~~~bash
 jcmd <pid> GC.heap_info
 ~~~
 
-Lệnh này cung cấp thông tin tổng quan về Java heap. Đây là số liệu JVM, không phải RSS của tiến trình.
+This command provides an overview of the Java heap. It is a JVM metric, not the process RSS.
 
-Trong ứng dụng, dùng **MemoryMXBean** để lấy thông tin heap:
+In an application, use **MemoryMXBean** to obtain heap information:
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -243,11 +243,11 @@ System.out.println("Heap committed: " + heap.getCommitted());
 System.out.println("Heap max: " + heap.getMax());
 ~~~
 
-getMax() có thể trả về -1 nếu không xác định được giới hạn tối đa. Không nên giả định mọi collector hoặc runtime đều trả về cùng một giá trị.
+`getMax()` may return `-1` if the maximum limit cannot be determined. Do not assume all collectors or runtimes return the same value.
 
-## 10. Quan sát Metaspace và Compressed Class Space
+## 10. Observing Metaspace and Compressed Class Space
 
-Có thể dùng **MemoryPoolMXBean** để liệt kê các memory pool mà JVM cung cấp:
+You can use **MemoryPoolMXBean** to list the memory pools provided by the JVM:
 
 ~~~java
 import java.lang.management.ManagementFactory;
@@ -274,117 +274,117 @@ for (MemoryPoolMXBean pool :
 }
 ~~~
 
-Tên và tập memory pool phụ thuộc JVM implementation. Ví dụ trên minh họa các tên pool thường thấy ở HotSpot; không nên viết ứng dụng nghiệp vụ phụ thuộc cứng vào tên pool của một nhà cung cấp JVM.
+Pool names and the set of memory pools depend on the JVM implementation. The example above illustrates pool names commonly seen in HotSpot; do not write business applications that hardcode a specific JVM vendor's pool names.
 
-Trên JDK 16, có thể xem thống kê class loader:
+On JDK 16, you can inspect class loader statistics:
 
 ~~~bash
 jcmd <pid> VM.classloader_stats
 ~~~
 
-Lệnh này hữu ích khi nghi ngờ số class loader tăng liên tục hoặc class loader cũ chưa được giải phóng. Danh sách diagnostic command có thể thay đổi theo JVM; kiểm tra lệnh hỗ trợ bằng:
+This command is useful when you suspect the number of class loaders keeps growing or old class loaders have not been freed. Available diagnostic commands may vary by JVM; check supported commands with:
 
 ~~~bash
 jcmd <pid> help
 ~~~
 
-## 11. Dùng Native Memory Tracking để xem bộ nhớ HotSpot
+## 11. Using Native Memory Tracking to View HotSpot Memory
 
-**Native Memory Tracking (NMT)** theo dõi các vùng native memory nội bộ mà HotSpot quản lý. NMT không bật mặc định; cần bật khi khởi chạy JVM.
+**Native Memory Tracking (NMT)** tracks internal native memory regions managed by HotSpot. NMT is not enabled by default; it must be enabled when starting the JVM.
 
-Ví dụ bật chế độ summary:
+Example enabling summary mode:
 
 ~~~bash
 java -XX:NativeMemoryTracking=summary -jar application.jar
 ~~~
 
-Sau đó lấy báo cáo:
+Then retrieve the report:
 
 ~~~bash
 jcmd <pid> VM.native_memory summary scale=MB
 ~~~
 
-Báo cáo có tổng reserved và committed, cùng các nhóm như Java Heap, Class, Thread, Code, GC và Compiler. Nhóm **Class** giúp quan sát phần native memory liên quan tới class metadata.
+The report shows total reserved and committed, along with categories such as Java Heap, Class, Thread, Code, GC, and Compiler. The **Class** category helps observe native memory related to class metadata.
 
-Có thể lấy baseline sau khi ứng dụng đã khởi động và ổn định:
+You can take a baseline after the application has started and stabilized:
 
 ~~~bash
 jcmd <pid> VM.native_memory baseline
 ~~~
 
-Sau một khoảng thời gian hoặc sau khi chạy một workload:
+After some time or after running a workload:
 
 ~~~bash
 jcmd <pid> VM.native_memory summary.diff scale=MB
 ~~~
 
-Báo cáo diff cho thấy từng nhóm tăng hoặc giảm so với baseline. Nếu cần phân tích sâu hơn theo call site, bật chế độ detail ngay khi khởi chạy:
+The diff report shows how each category increased or decreased relative to the baseline. If deeper analysis by call site is needed, enable detail mode right at startup:
 
 ~~~bash
 java -XX:NativeMemoryTracking=detail -jar application.jar
 ~~~
 
-NMT có giới hạn cần nhớ:
+NMT has limitations to keep in mind:
 
-- NMT theo dõi allocation nội bộ của HotSpot, không theo dõi đầy đủ native allocation do thư viện bên thứ ba, JNI hoặc các thư viện class của JDK thực hiện.
-- NMT không bao phủ hoàn toàn mọi vùng bộ nhớ liên quan đến CDS archive.
-- NMT không phải công cụ đo RSS; số liệu reserved và committed không thể thay trực tiếp cho số liệu của OS.
-- Tài liệu JDK 16 ghi nhận overhead hiệu năng khoảng 5–10% khi bật NMT; cần cân nhắc khi bật trong môi trường production.
+- NMT tracks internal HotSpot allocations; it does not fully track native allocations performed by third-party libraries, JNI, or JDK class libraries.
+- NMT does not completely cover all memory regions related to CDS archives.
+- NMT is not an RSS measurement tool; reserved and committed figures cannot directly substitute for OS metrics.
+- JDK 16 documentation notes a performance overhead of about 5–10% when NMT is enabled; weigh this carefully before enabling it in production environments.
 
-NMT rất hữu ích để tìm nhóm bộ nhớ HotSpot tăng theo thời gian, nhưng nếu RSS tăng mà NMT không giải thích được, hãy kiểm tra thêm native library, JNI, direct buffer và số liệu hệ điều hành.
+NMT is very useful for finding HotSpot memory categories that grow over time, but if RSS increases without NMT explaining it, investigate native libraries, JNI, direct buffers, and OS metrics further.
 
-## 12. Đối chiếu số liệu để tìm nguyên nhân tăng bộ nhớ
+## 12. Correlating Metrics to Find the Cause of Memory Growth
 
-Nên lấy số liệu ở cùng thời điểm hoặc trong cùng một khoảng thời gian:
+Metrics should be collected at the same timestamp or over the same interval:
 
-| Dấu hiệu | Hướng điều tra |
+| Symptom | Investigation Direction |
 | --- | --- |
-| Heap used tăng liên tục sau GC | Object bị giữ tham chiếu, cache hoặc collection tăng không giới hạn |
-| Heap ổn định nhưng Metaspace used tăng | Số class tăng, class loader mới liên tục hoặc class loader không unload |
-| CCS used tăng gần giới hạn | Số lượng metadata kiểu Klass tăng; kiểm tra class loading và class loader |
-| Metaspace used giảm nhưng committed chưa giảm | JVM có thể giữ chunk để tái sử dụng; theo dõi thêm theo thời gian |
-| Heap và Metaspace ổn định nhưng RSS tăng | Kiểm tra thread stack, direct/native allocation, JNI, thư viện và mapped files |
-| NMT committed tăng ở Thread | Số lượng thread hoặc stack memory tăng |
-| NMT không tăng tương ứng nhưng RSS tăng | Kiểm tra allocation ngoài phạm vi NMT và shared/native mappings |
-| RSS cao nhưng reserved rất lớn | Kiểm tra trang resident thực tế; reserved không phải RAM đang dùng |
+| Heap used grows steadily after GC | Retained object references, unbounded caches or collections |
+| Heap stable while Metaspace used grows | Class count growing, continuous new class loaders, or class loaders not unloading |
+| CCS used grows near limit | Klass-type metadata count growing; check class loading and class loaders |
+| Metaspace used drops while committed has not dropped | The JVM may keep chunks for reuse; continue monitoring over time |
+| Heap and Metaspace stable while RSS grows | Check thread stacks, direct/native allocations, JNI, libraries, and mapped files |
+| NMT committed increases in Thread | Thread count or stack memory increasing |
+| NMT does not grow correspondingly while RSS grows | Check allocations outside NMT scope and shared/native mappings |
+| High RSS while reserved is very large | Check actual resident pages; reserved is not RAM in use |
 
-Không kết luận có memory leak chỉ vì RSS tăng sau khi chạy một workload. Cần so sánh qua nhiều chu kỳ, xác định nhóm bộ nhớ tăng và kiểm tra xem nó có giảm hoặc ổn định sau khi workload kết thúc hay không.
+Do not conclude a memory leak simply because RSS rises after running a workload. You need to compare across multiple cycles, identify which memory category grew, and check whether it decreases or stabilizes after the workload finishes.
 
-## 13. Phân biệt các loại OutOfMemoryError
+## 13. Distinguishing Types of OutOfMemoryError
 
-Thông báo lỗi thường cho biết vùng cấp phát nào đã cạn:
+The error message usually indicates which allocation area was exhausted:
 
-| Thông báo | Vùng liên quan | Điều cần kiểm tra |
+| Message | Area Involved | What to Check |
 | --- | --- | --- |
-| OutOfMemoryError: Java heap space | Java heap | Object retention, kích thước heap, workload |
-| OutOfMemoryError: Metaspace | Class metadata trong Metaspace | Class loading, class loader lifecycle, MaxMetaspaceSize |
-| OutOfMemoryError: Compressed class space | Vùng class metadata được nén | CCS capacity và số class metadata kiểu Klass |
-| Native allocation failure hoặc lỗi hết bộ nhớ hệ thống | Native memory hoặc giới hạn hệ điều hành | NMT, JNI, direct memory, thread, OS/cgroup limits |
+| OutOfMemoryError: Java heap space | Java heap | Object retention, heap size, workload |
+| OutOfMemoryError: Metaspace | Class metadata in Metaspace | Class loading, class loader lifecycle, MaxMetaspaceSize |
+| OutOfMemoryError: Compressed class space | Compressed class metadata area | CCS capacity and number of Klass-type class metadata |
+| Native allocation failure or OS out-of-memory error | Native memory or OS limits | NMT, JNI, direct memory, threads, OS/cgroup limits |
 
-OutOfMemoryError: Compressed class space không có nghĩa Java heap đã đầy. Tăng -Xmx không trực tiếp giải quyết giới hạn của CCS. Tương tự, tăng MaxMetaspaceSize không làm một native allocation ngoài HotSpot tự động thành công.
+`OutOfMemoryError: Compressed class space` does not mean the Java heap is full. Raising `-Xmx` does not directly resolve a CCS limit. Likewise, raising `MaxMetaspaceSize` does not automatically make a native allocation outside HotSpot succeed.
 
-## 14. Quy trình kiểm tra khi RSS tăng bất thường
+## 14. Procedure When RSS Grows Abnormally
 
-1. Ghi lại RSS hoặc working set từ hệ điều hành cùng PID và thời điểm.
-2. Lấy jcmd <pid> GC.heap_info để kiểm tra heap.
-3. Lấy thống kê class loader bằng jcmd <pid> VM.classloader_stats.
-4. Nếu JVM được khởi chạy với NMT, lấy VM.native_memory summary và so sánh baseline.
-5. Kiểm tra memory pool Metaspace và Compressed Class Space qua JMX.
-6. Kiểm tra số lượng thread, direct buffer và native library.
-7. So sánh số liệu qua nhiều thời điểm sau khi workload đã ổn định.
-8. Chỉ điều chỉnh -Xmx, MaxMetaspaceSize hoặc CompressedClassSpaceSize sau khi xác định đúng vùng đang đạt giới hạn.
+1. Record RSS or working set from the OS along with PID and timestamp.
+2. Run `jcmd <pid> GC.heap_info` to check the heap.
+3. Gather class loader statistics with `jcmd <pid> VM.classloader_stats`.
+4. If the JVM was started with NMT, retrieve `VM.native_memory summary` and compare with a baseline.
+5. Check the Metaspace and Compressed Class Space memory pools via JMX.
+6. Check thread count, direct buffers, and native libraries.
+7. Compare metrics across multiple timestamps after the workload has stabilized.
+8. Only adjust `-Xmx`, `MaxMetaspaceSize`, or `CompressedClassSpaceSize` after identifying the exact region reaching its limit.
 
-Nếu cần bật NMT cho một lần điều tra mới, phải khởi động JVM với flag tương ứng; không thể bật lại NMT cho một tiến trình đang chạy chỉ bằng lệnh jcmd.
+If NMT must be enabled for a new investigation, the JVM must be restarted with the corresponding flag; NMT cannot be turned back on for an already-running process solely via `jcmd`.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Java heap chứa object và array. Metaspace chứa class metadata trong native memory. Compressed Class Space là vùng dành cho một phần metadata kiểu Klass khi HotSpot dùng compressed class pointers; nó thuộc phạm vi quản lý Metaspace và không được cộng hai lần. RSS là số đo của hệ điều hành về các trang bộ nhớ tiến trình đang cư trú trong RAM, bao gồm nhiều thành phần ngoài heap và Metaspace.
+The Java heap holds objects and arrays. Metaspace holds class metadata in native memory. Compressed Class Space is a region dedicated to part of Klass-type metadata when HotSpot uses compressed class pointers; it belongs to Metaspace management and must not be double-counted. RSS is the OS measurement of process memory pages currently resident in RAM, encompassing many components beyond the heap and Metaspace.
 
-Khi đọc số liệu, hãy tách used, committed và reserved: reserved là vùng địa chỉ được dành trước, committed là vùng JVM đã commit, còn used là phần đang được allocator sử dụng. Không số nào trong ba số đó tự động bằng RSS.
+When reading metrics, separate `used`, `committed`, and `reserved`: `reserved` is address space set aside, `committed` is the region the JVM has committed, and `used` is the portion actively used by the allocator. None of those three numbers automatically equals RSS.
 
-Java 16 với Elastic Metaspace có khả năng trả lại vùng metadata không còn cần thiết cho hệ điều hành sau khi class được unload. Để chẩn đoán, kết hợp GC.heap_info, VM.classloader_stats, JMX MemoryPoolMXBean, Native Memory Tracking và công cụ đo RSS của hệ điều hành. Đối chiếu theo thời gian sẽ giúp xác định đúng vùng tăng bộ nhớ và tránh điều chỉnh nhầm heap khi vấn đề thực tế nằm ở native memory hoặc class loading.
+Java 16 with Elastic Metaspace can return unneeded metadata regions to the operating system after classes are unloaded. For diagnosis, combine `GC.heap_info`, `VM.classloader_stats`, JMX `MemoryPoolMXBean`, Native Memory Tracking, and OS RSS tools. Correlating metrics over time will pinpoint the exact growing memory region and prevent mistuning the heap when the real issue lies in native memory or class loading.
 
-## Tài liệu tham khảo
+## References
 
 - [JEP 387: Elastic Metaspace](https://openjdk.org/jeps/387)
 - [JDK 16 Release Notes — JEP 387: Elastic Metaspace](https://www.oracle.com/java/technologies/javase/16all-relnotes.html)
@@ -394,4 +394,3 @@ Java 16 với Elastic Metaspace có khả năng trả lại vùng metadata khôn
 - [The jcmd Command — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/jcmd.html)
 - [The java Command — Java SE 16](https://docs.oracle.com/en/java/javase/16/docs/specs/man/java.html)
 - [Linux Kernel Documentation — /proc process memory fields](https://www.kernel.org/doc/html/latest/filesystems/proc.html)
-

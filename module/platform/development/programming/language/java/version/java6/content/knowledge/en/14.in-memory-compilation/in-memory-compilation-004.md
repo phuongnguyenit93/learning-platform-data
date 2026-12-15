@@ -1,18 +1,18 @@
-# Thu bytecode và nạp bằng ClassLoader thích hợp
+# Capturing Bytecode and Loading with an Appropriate ClassLoader
 
-## 1. Mục tiêu: từ mã nguồn trong bộ nhớ đến lớp Java có thể sử dụng
+## 1. Goal: From In-Memory Source Code to a Usable Java Class
 
-Trong Java, **biên dịch trong bộ nhớ** thường gồm hai phần độc lập:
+In Java, **in-memory compilation** typically consists of two independent parts:
 
-1. **Thu bytecode:** đưa mã nguồn Java từ một `String` hoặc dữ liệu khác vào `JavaCompiler`, rồi thay đầu ra `.class` trên đĩa bằng các `JavaFileObject` ghi vào `ByteArrayOutputStream`. Kết quả là một tập `Map<String, byte[]>` theo **binary name** của mỗi lớp.
-2. **Nạp lớp:** cung cấp các byte `.class` cho một `ClassLoader` phù hợp. Loader gọi `defineClass(binaryName, bytes, offset, length)` để JVM định nghĩa lớp, rồi ứng dụng mới có thể dùng reflection hoặc một interface dùng chung để gọi mã đã biên dịch.
+1. **Capturing bytecode:** feed Java source code from a `String` or other data source into `JavaCompiler`, and replace `.class` output on disk with `JavaFileObject` instances writing into a `ByteArrayOutputStream`. The result is a `Map<String, byte[]>` keyed by each class's **binary name**.
+2. **Loading classes:** supply the `.class` bytes to an appropriate `ClassLoader`. The loader calls `defineClass(binaryName, bytes, offset, length)` so the JVM defines the class, after which the application can use reflection or a shared interface to invoke the compiled code.
 
-**Biên dịch thành công chưa đồng nghĩa JVM đã nạp hoặc chạy lớp mới.** `JavaCompiler.CompilationTask.call()` tạo ra bytecode; `ClassLoader.loadClass(...)` tìm/nạp `Class<?>`; khởi tạo lớp và thực thi phương thức là những bước tiếp theo theo quy tắc JVM.
+**Successful compilation does not mean the JVM has loaded or executed the new class.** `JavaCompiler.CompilationTask.call()` produces bytecode; `ClassLoader.loadClass(...)` locates/loads `Class<?>`; class initialization and method execution are subsequent steps governed by JVM rules.
 
-Sơ đồ luồng dữ liệu:
+Data flow diagram:
 
 ~~~text
-String chứa mã nguồn Java
+String containing Java source code
     |
     v
 SimpleJavaFileObject (Kind.SOURCE, URI string:///...)
@@ -23,9 +23,9 @@ JavaCompiler.getTask(...).call()
     v
 ForwardingJavaFileManager.getJavaFileForOutput(...)
     |
-    +--> Bytecode JavaFileObject #1 --> byte[] của Foo.class
-    +--> Bytecode JavaFileObject #2 --> byte[] của Foo$Helper.class
-    +--> ... (mọi class file được compiler sinh ra)
+    +--> Bytecode JavaFileObject #1 --> byte[] of Foo.class
+    +--> Bytecode JavaFileObject #2 --> byte[] of Foo$Helper.class
+    +--> ... (every class file emitted by the compiler)
     |
     v
 Map<binaryName, byte[]>
@@ -37,36 +37,36 @@ MemoryClassLoader.findClass(name)
 defineClass(name, bytes, 0, bytes.length)
     |
     v
-Class<?> --> reflection hoặc interface dùng chung
+Class<?> --> reflection or shared interface
 ~~~
 
-Với trường hợp chỉ muốn tạo file `.class` hoặc JAR phục vụ build, không nhất thiết phải nạp bytecode vào JVM hiện tại. Ngược lại, nếu cần tạo plugin, biểu thức, rule hay lớp từ source ở runtime, việc chọn và quản lý `ClassLoader` là một phần quan trọng của thiết kế.
+If you only want to produce `.class` files or JARs for a build, you do not necessarily have to load the bytecode into the current JVM. Conversely, if you need to create plugins, expressions, rules, or classes from source at runtime, choosing and managing the `ClassLoader` is an essential part of the design.
 
-## 2. Các API cần hiểu và trách nhiệm riêng
+## 2. APIs to Understand and Their Individual Responsibilities
 
-| API | Công dụng |
+| API | Purpose |
 | --- | --- |
-| `javax.tools.ToolProvider.getSystemJavaCompiler()` | Lấy trình biên dịch Java hệ thống; trả `null` nếu runtime thiếu implementation |
-| `javax.tools.JavaCompiler.getTask(...)` | Tạo một tác vụ biên dịch có source/options/file manager được chỉ định |
-| `javax.tools.SimpleJavaFileObject` | Tạo source/object ảo có URI và `Kind` để compiler có thể đọc/ghi |
-| `javax.tools.StandardJavaFileManager` | Cơ chế tìm source, dependency, module/class path và output mặc định |
-| `javax.tools.ForwardingJavaFileManager` | Bọc file manager khác để chỉ tùy biến hành vi cần thay thế |
-| `JavaFileManager.getJavaFileForOutput(...)` | Điểm mở rộng để chặn yêu cầu ghi `Kind.CLASS` của compiler |
-| `java.io.ByteArrayOutputStream` | Nhận các byte do compiler ghi vào một class file ảo |
-| `java.lang.ClassLoader.findClass(...)` | Tìm class mà parent loader không giải quyết được |
-| `ClassLoader.defineClass(String, byte[], int, int)` | Định nghĩa lớp từ bytecode cùng với binary name xác định |
-| `Class<?>` | Kết quả lớp đã được nạp, dùng cho reflection, kiểm tra kiểu và tạo instance |
+| `javax.tools.ToolProvider.getSystemJavaCompiler()` | Obtains the system Java compiler; returns `null` if the runtime lacks an implementation |
+| `javax.tools.JavaCompiler.getTask(...)` | Creates a compilation task with specified sources, options, and file manager |
+| `javax.tools.SimpleJavaFileObject` | Creates virtual source/output objects with a URI and `Kind` for the compiler to read/write |
+| `javax.tools.StandardJavaFileManager` | Default mechanism for locating sources, dependencies, module/classpath entries, and writing outputs |
+| `javax.tools.ForwardingJavaFileManager` | Wraps another file manager so you override only the behaviors you want to replace |
+| `JavaFileManager.getJavaFileForOutput(...)` | Extension point for intercepting the compiler's `Kind.CLASS` write requests |
+| `java.io.ByteArrayOutputStream` | Receives the bytes written by the compiler to a virtual class file |
+| `java.lang.ClassLoader.findClass(...)` | Locates classes that the parent loader could not resolve |
+| `ClassLoader.defineClass(String, byte[], int, int)` | Defines a class from bytecode along with an explicit binary name |
+| `Class<?>` | The resulting loaded class, used for reflection, type checking, and instantiation |
 
-Có hai cặp dễ nhầm:
+There are two commonly confused pairs:
 
-- `JavaFileObject` đại diện cho **tệp mã nguồn hoặc tệp class** ở giao diện compiler; nó chưa phải `java.lang.Class<?>` của JVM.
-- `JavaFileManager` phục vụ **đường đi biên dịch**; `ClassLoader` phục vụ **đường đi nạp và liên kết lớp lúc chạy**. Việc tạo một file manager trong bộ nhớ không tự khiến `ClassLoader` mặc định biết đến bytecode vừa tạo.
+- `JavaFileObject` represents a **source file or class file** at the compiler interface; it is not yet a JVM `java.lang.Class<?>`.
+- `JavaFileManager` serves the **compilation path**; `ClassLoader` serves the **runtime class loading and linking path**. Creating an in-memory file manager does not automatically make the default `ClassLoader` aware of the newly created bytecode.
 
-Trong ứng dụng có named module, mã sử dụng `javax.tools` cần `requires java.compiler;` và **môi trường chạy** cần cung cấp system compiler (thường là module `jdk.compiler`) nếu thực sự muốn biên dịch. Có `java.compiler` API nhưng thiếu compiler implementation thì `ToolProvider.getSystemJavaCompiler()` có thể trả `null`.
+In a named-module application, code using `javax.tools` needs `requires java.compiler;` and the **runtime environment** must provide the system compiler (usually module `jdk.compiler`) if compilation is actually required. Having the `java.compiler` API without a compiler implementation causes `ToolProvider.getSystemJavaCompiler()` to return `null`.
 
-## 3. Định danh class: dùng binary name, không suy đoán từ tên file nguồn
+## 3. Class Identification: Use Binary Names, Do Not Guess from Source Filenames
 
-Một source:
+A source:
 
 ~~~java
 package sample.generated;
@@ -75,35 +75,35 @@ public class Greeter {
 }
 ~~~
 
-có thể sinh **hai file class**:
+can emit **two class files**:
 
 ~~~text
 sample/generated/Greeter.class
 sample/generated/Greeter$Helper.class
 ~~~
 
-Binary name dùng với `ClassLoader.loadClass(...)` là:
+The binary names used with `ClassLoader.loadClass(...)` are:
 
 - `sample.generated.Greeter`
 - `sample.generated.Greeter$Helper`
 
-Dấu `.` phân tách package/class bên ngoài; dấu `$` có thể xuất hiện trong binary name của lớp lồng nhau. Không lấy tên `Greeter.java` rồi mặc định chỉ có một output class. Compiler cũng có thể tạo bytecode cho anonymous/local class, record hoặc những class khác tùy source.
+Dots `.` separate packages and outer classes; `$` can appear in binary names of nested classes. Do not take `Greeter.java` and assume there is only one output class. The compiler can also generate bytecode for anonymous/local classes, records, or other classes depending on the source.
 
-Map lưu bytecode nên có dạng `Map<String, byte[]>`, **khóa là binary name chính xác do compiler cung cấp qua `getJavaFileForOutput(...)`**. Khi gọi `defineClass`, truyền cùng tên ấy và đúng mảng byte `.class` đã được tạo.
+The bytecode map should be `Map<String, byte[]>`, **keyed by the exact binary name provided by the compiler via `getJavaFileForOutput(...)`**. When calling `defineClass`, pass that same name and the exact generated `.class` byte array.
 
-Sử dụng overload `defineClass(String name, byte[] b, int off, int len)` hiện hành. Overload cũ không nhận `name` đã bị deprecated từ rất lâu, không phù hợp cho hướng dẫn mới.
+Use the current `defineClass(String name, byte[] b, int off, int len)` overload. The older overload without `name` has long been deprecated and is unsuitable for modern code.
 
-## 4. Ví dụ Java 17+ hoàn chỉnh: compile, thu bytecode và load ngay trong RAM
+## 4. Complete Java 17+ Example: Compile, Capture Bytecode, and Load Immediately in RAM
 
-Chương trình sau được tổ chức thành **một tệp duy nhất `MemoryCompilerLoaderDemo.java`**, không dùng thư viện ngoài. Nó tạo source `sample.generated.Greeter` trong một Java text block, trong đó `Greeter` gọi một lớp lồng nhau `Helper`:
+The following program is structured as **a single file `MemoryCompilerLoaderDemo.java`**, with no external libraries. It creates the source `sample.generated.Greeter` in a Java text block, where `Greeter` calls a nested class `Helper`:
 
-- `Source` cho compiler đọc text nguồn từ RAM.
-- `Bytecode` cung cấp `OutputStream` ghi vào `ByteArrayOutputStream`.
-- `MemoryFiles` bọc standard file manager, bắt mọi yêu cầu ghi `Kind.CLASS` và giữ chúng theo binary name.
-- `MemoryLoader` nạp các class từ bản sao bytecode bằng `findClass`/`defineClass`, đồng thời giữ mô hình parent delegation mặc định.
-- `main` kiểm tra kết quả biên dịch, gọi `Greeter.hello("Java")` qua reflection và so sánh danh tính class từ hai loader riêng.
+- `Source` lets the compiler read source text from RAM.
+- `Bytecode` provides an `OutputStream` writing into a `ByteArrayOutputStream`.
+- `MemoryFiles` wraps the standard file manager, intercepts every `Kind.CLASS` write request, and retains them by binary name.
+- `MemoryLoader` loads classes from bytecode copies using `findClass`/`defineClass`, while preserving the default parent delegation model.
+- `main` checks compilation status, invokes `Greeter.hello("Java")` via reflection, and compares class identity across two separate loaders.
 
-Lưu chính xác đoạn sau thành **`MemoryCompilerLoaderDemo.java`**:
+Save the following code exactly as **`MemoryCompilerLoaderDemo.java`**:
 
 ~~~java
 import java.io.ByteArrayOutputStream;
@@ -275,14 +275,14 @@ public class MemoryCompilerLoaderDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên trong thư mục chứa file:
+Compile and run with JDK 17 or later in the directory containing the file:
 
 ~~~sh
 javac --release 17 MemoryCompilerLoaderDemo.java
 java MemoryCompilerLoaderDemo
 ~~~
 
-**Kết quả chính xác** (đã biên dịch và chạy trên JDK 24):
+**Exact output** (compiled and run on JDK 24):
 
 ~~~text
 Compilation successful: true
@@ -292,19 +292,19 @@ Invocation: Hello, JAVA
 Distinct class identities: true
 ~~~
 
-Đầu ra đã được sắp xếp ổn định nhờ `TreeMap`, không phụ thuộc thứ tự compiler phát ra từng class. Chương trình không chủ động ghi `Greeter.class` hay `Greeter$Helper.class` ra đĩa: hai output `Kind.CLASS` đi vào `ByteArrayOutputStream`. Compiler vẫn có thể **đọc** JDK và dependency ở môi trường thực tế qua standard file manager; đây là ví dụ **class output trong bộ nhớ**, không phải cam kết “toàn bộ hệ thống biên dịch không bao giờ truy cập filesystem”.
+The output is deterministically sorted thanks to `TreeMap`, independent of the order in which the compiler emits each class. The program does not intentionally write `Greeter.class` or `Greeter$Helper.class` to disk: both `Kind.CLASS` outputs go into `ByteArrayOutputStream`. The compiler can still **read** the JDK and dependencies in a real environment via the standard file manager; this is an example of **in-memory class output**, not a guarantee that "the entire compilation system never touches the filesystem."
 
-## 5. Phân tích từng mắt xích của ví dụ
+## 5. Analyzing Each Link in the Example
 
-### 5.1. Source trong RAM: `SimpleJavaFileObject` loại `SOURCE`
+### 5.1. Source in RAM: `SimpleJavaFileObject` of Kind `SOURCE`
 
-`new Source(name, code)` tạo file ảo với URI như `string:///sample/generated/Greeter.java`. Nó khai báo `Kind.SOURCE` và override `getCharContent(...)` trả về nội dung Java từ một `String`. Nhờ thế compiler có thể phân tích source mà không cần có `Greeter.java` trên ổ đĩa.
+`new Source(name, code)` creates a virtual file with a URI like `string:///sample/generated/Greeter.java`. It declares `Kind.SOURCE` and overrides `getCharContent(...)` to return the Java content from a `String`. Thus the compiler can analyze the source without having `Greeter.java` on disk.
 
-URI có tên và đuôi hợp lệ giúp compiler xác định đơn vị biên dịch; source phải khai báo đúng package và tên lớp public. Khi cần biên dịch nhiều nguồn, truyền `Iterable<? extends JavaFileObject>` chứa nhiều đối tượng `Source` cho `getTask(...)`.
+A URI with a valid name and extension helps the compiler identify the compilation unit; the source must declare a matching package and public class name. When compiling multiple sources, pass an `Iterable<? extends JavaFileObject>` containing multiple `Source` objects to `getTask(...)`.
 
-### 5.2. Output trong RAM: compiler gọi `getJavaFileForOutput`
+### 5.2. Output in RAM: Compiler Calls `getJavaFileForOutput`
 
-Trong biên dịch bình thường, standard file manager ghi `.class` vào output location. `MemoryFiles` kế thừa `ForwardingJavaFileManager` nên vẫn dùng cơ chế chuẩn để đọc dependency, nhưng override:
+In normal compilation, the standard file manager writes `.class` files to the output location. `MemoryFiles` extends `ForwardingJavaFileManager`, so it still uses the standard mechanism to read dependencies, while overriding:
 
 ~~~java
 @Override
@@ -321,175 +321,175 @@ public JavaFileObject getJavaFileForOutput(
 }
 ~~~
 
-Đây là **trích đoạn từ `MemoryFiles` trong chương trình đầy đủ**, không phải một lớp Java độc lập. Compiler cung cấp `className` riêng cho từng output. Khi compiler mở stream bằng `output.openOutputStream()`, những byte `.class` được ghi vào bộ đệm RAM; sau khi `CompilationTask.call()` thành công mới lấy snapshot.
+This is an **excerpt from `MemoryFiles` in the full program**, not a standalone Java class. The compiler supplies a distinct `className` for each output. When the compiler opens the stream via `output.openOutputStream()`, `.class` bytes are written to the RAM buffer; only after `CompilationTask.call()` succeeds do we take the snapshot.
 
-**Vì sao giữ một map thay vì một mảng byte duy nhất?** Một source có thể sinh nhiều `.class`. Ví dụ `Greeter` và nested `Helper` tạo hai entry. Nếu bỏ entry của `Helper`, việc gọi `Greeter.hello(...)` có thể thất bại lúc JVM cần resolve `Greeter$Helper`, dù nạp `Greeter` đã thành công.
+**Why keep a map instead of a single byte array?** One source can generate multiple `.class` files. For instance, `Greeter` and nested `Helper` produce two entries. If `Helper`'s entry is dropped, invoking `Greeter.hello(...)` can fail when the JVM needs to resolve `Greeter$Helper`, even though loading `Greeter` succeeded.
 
-Ví dụ chỉ chuyển `Kind.CLASS` vào RAM. Các loại output khác, annotation processing hoặc resource được ghi bởi compiler cần chính sách riêng; `-proc:none` tắt annotation processing trong bản demo. Không nên coi override này là implementation đầy đủ của một hệ thống compiler hoàn toàn không sử dụng filesystem.
+The example redirects only `Kind.CLASS` to RAM. Other output kinds, annotation processing, or resources written by the compiler require separate policies; `-proc:none` disables annotation processing in the demo. Do not treat this override as a complete implementation of a compiler system that uses no filesystem at all.
 
-### 5.3. Snapshot bytecode và đóng file manager
+### 5.3. Bytecode Snapshot and Closing the File Manager
 
-`snapshot()` trả `Map<String, byte[]>` đã chứa các byte được sao chép từ từng `ByteArrayOutputStream`. Sau `call() == true`, ví dụ lấy snapshot **trước khi đóng file manager**:
+`snapshot()` returns a `Map<String, byte[]>` containing bytes copied from each `ByteArrayOutputStream`. After `call() == true`, the example takes the snapshot **before closing the file manager**:
 
 ~~~java
 compiled = files.snapshot();
 ~~~
 
-`MemoryFiles` kế thừa `Closeable` qua `JavaFileManager`. `try-with-resources` gọi `close()` của `ForwardingJavaFileManager`, chuyển tiếp xuống `StandardJavaFileManager` đang được bọc. Đóng file manager giải phóng tài nguyên biên dịch; nó **không xóa** bản sao `Map<String,byte[]>` đã được giữ ngoài khối `try`.
+`MemoryFiles` implements `Closeable` via `JavaFileManager`. `try-with-resources` calls `ForwardingJavaFileManager.close()`, forwarding to the wrapped `StandardJavaFileManager`. Closing the file manager releases compilation resources; it **does not delete** the `Map<String, byte[]>` copy retained outside the `try` block.
 
-Khi có lỗi biên dịch, mã không lấy snapshot để nạp class có thể bị tạo một phần. Một hệ thống production nên chỉ “công bố” bytecode của batch sau khi mọi task cần thiết thành công và qua bước kiểm tra đầu ra.
+When compilation errors occur, partially generated bytecode must not be snapshotted for class loading. A production system should only "publish" a batch's bytecode after all required tasks succeed and pass output checks.
 
-### 5.4. `ClassLoader.findClass` và `defineClass`
+### 5.4. `ClassLoader.findClass` and `defineClass`
 
-`MemoryLoader` chỉ override `findClass(String)`. Khi ứng dụng gọi `first.loadClass(name)`, `ClassLoader.loadClass` mặc định:
+`MemoryLoader` overrides only `findClass(String)`. When the application calls `first.loadClass(name)`, the default `ClassLoader.loadClass`:
 
-1. Kiểm tra lớp cùng tên đã được loader này nạp hay chưa.
-2. Đề nghị parent loader nạp trước.
-3. Nếu parent không tìm được, gọi `findClass` của loader hiện tại.
+1. Checks whether a class with that name has already been loaded by this loader.
+2. Asks the parent loader to load it first.
+3. If the parent cannot find it, calls `findClass` on the current loader.
 
-Trong `findClass`, chương trình lấy `byte[]` bằng **binary name** và gọi:
+Inside `findClass`, the program looks up `byte[]` by **binary name** and calls:
 
 ~~~java
 return defineClass(binaryName, bytes, 0, bytes.length);
 ~~~
 
-Đây là **một câu lệnh bên trong override `findClass`** ở chương trình hoàn chỉnh. `defineClass` thực hiện định nghĩa lớp và áp dụng kiểm tra định dạng/định danh JVM. Mã nguồn sinh ra theo package `sample.generated`; tên tham số và bytes phải nhất quán. Bytecode sai định dạng hoặc không khớp có thể dẫn tới `ClassFormatError`, `NoClassDefFoundError` hoặc những lỗi liên kết khác thay vì trả về `Class<?>` như mong đợi.
+This is **a statement inside the `findClass` override** in the full program. `defineClass` performs class definition and applies JVM format and identity checks. The generated source is in package `sample.generated`; the name parameter and bytes must match. Malformed or mismatched bytecode can lead to `ClassFormatError`, `NoClassDefFoundError`, or other linkage errors rather than returning the expected `Class<?>`.
 
-Việc dùng `super(parent)` với class loader đã nạp ứng dụng giúp lớp sinh ra nhìn thấy các thư viện cần thiết thông qua parent (nếu được parent cho phép), đồng thời giữ **parent-first delegation** mặc định. Không override `loadClass(...)` để bỏ qua parent-first chỉ vì muốn lấy bytecode của mình trước: điều đó dễ gây xung đột lớp lõi và lớp API dùng chung.
+Passing `super(parent)` with the application's class loader lets generated classes see required libraries through the parent (when permitted by the parent), while maintaining default **parent-first delegation**. Do not override `loadClass(...)` to bypass parent-first just to prefer your own bytecode: doing so easily causes conflicts with core classes and shared API classes.
 
-### 5.5. Khi nào class được thực thi?
+### 5.5. When Is the Class Executed?
 
-`first.loadClass(name)` trả về một `Class<?>`. Trong ví dụ, kiểm tra `greeter.getClassLoader() == first` trả `true` vì tên `sample.generated.Greeter` không tồn tại trong parent. Việc gọi:
+`first.loadClass(name)` returns a `Class<?>`. In the example, checking `greeter.getClassLoader() == first` returns `true` because `sample.generated.Greeter` does not exist in the parent. Calling:
 
 ~~~java
 greeter.getMethod("hello", String.class).invoke(null, "Java");
 ~~~
 
-lấy public static method và invoke với receiver `null`. Khi phương thức chạy, JVM cần đến nested `Helper`; nó yêu cầu loader đã định nghĩa `Greeter` giải quyết `sample.generated.Greeter$Helper`. Vì bytecode của helper cũng nằm trong map nên việc liên kết và thực thi thành công, trả `Hello, JAVA`.
+obtains the public static method and invokes it with receiver `null`. When the method runs, the JVM needs the nested `Helper`; it asks the loader that defined `Greeter` to resolve `sample.generated.Greeter$Helper`. Because the helper's bytecode is also in the map, linking and execution succeed, returning `Hello, JAVA`.
 
-`loadClass` mặc định không buộc **khởi tạo lớp** ngay; việc sử dụng chủ động như gọi static method có thể kích hoạt khởi tạo theo quy tắc JVM. Không dùng việc “biên dịch thành công” như bằng chứng mọi tham chiếu động đều resolve được: lỗi dependency có thể chỉ xuất hiện khi lớp/method thực sự được dùng.
+`loadClass` by default does not force **class initialization** immediately; active use such as invoking a static method triggers initialization according to JVM rules. Do not treat "compilation succeeded" as proof that all dynamic references resolve at runtime: dependency errors may surface only when a class or method is actually used.
 
-## 6. Chọn ClassLoader nào là “thích hợp”?
+## 6. Which `ClassLoader` Is "Appropriate"?
 
-| Tình huống | Cách nạp phù hợp | Vì sao |
+| Scenario | Suitable loading approach | Why |
 | --- | --- | --- |
-| Có `byte[]` từ JavaCompiler và muốn định nghĩa class bình thường | Custom `ClassLoader` với `findClass`/`defineClass(String, byte[], ...)` | Dùng trực tiếp bytes trong RAM, quản lý parent và lifecycle |
-| Đã đóng gói output thành JAR hoặc thư mục chứa `.class` | `URLClassLoader` (nếu phù hợp môi trường classpath) hoặc cơ chế nạp module | URLClassLoader đọc từ URL/JAR; không nhận một `byte[]` trần như constructor |
-| Tạo class trong **cùng runtime package và cùng loader** của một lớp đang có | `MethodHandles.Lookup.defineClass(byte[])` khi có lookup với quyền `PACKAGE` phù hợp | Không cần tạo custom loader; có ràng buộc cùng package/loader |
-| Tạo helper implementation không cần truy cập qua tên nhị phân thông thường | `MethodHandles.Lookup.defineHiddenClass(...)` với lookup hợp lệ | Hidden class có cơ chế định danh/vòng đời riêng, không dùng như plugin public thông thường |
-| Plugin vận hành như **named module** trong JPMS | Thiết kế module path, resolver và `ModuleLayer`/loader tương ứng | Custom `defineClass` đơn thuần không tự đăng ký lớp thành named module |
+| Have `byte[]` from `JavaCompiler` and want to define normal classes | Custom `ClassLoader` with `findClass`/`defineClass(String, byte[], ...)` | Uses RAM bytes directly; controls parent and lifecycle |
+| Packaged output into a JAR or `.class` directory | `URLClassLoader` (if suitable for classpath setup) or module loading | `URLClassLoader` reads from URLs/JARs; has no constructor taking raw `byte[]` |
+| Create a class in the **same runtime package and same loader** as an existing class | `MethodHandles.Lookup.defineClass(byte[])` with a lookup having `PACKAGE` access | Avoids creating a custom loader; constrained to same package/loader |
+| Create a helper implementation not needing lookup by regular binary name | `MethodHandles.Lookup.defineHiddenClass(...)` with a valid lookup | Hidden classes have separate identity/lifecycle rules, not used like regular public plugins |
+| Plugin operates as a **named module** in JPMS | Configure module path, resolver, and `ModuleLayer`/loader accordingly | Plain custom `defineClass` does not register a class into a named module |
 
-**Ví dụ này dùng custom `ClassLoader` vì có nhiều output class trong RAM, các class tham chiếu lẫn nhau và cần nạp bằng binary name thông thường.** Hai API `Lookup` là các lựa chọn hiện hành nhưng có ràng buộc cụ thể; không thay thế tuỳ ý cho class loader của plugin framework.
+**This example uses a custom `ClassLoader` because there are multiple class outputs in RAM, classes reference one another, and they need to be loaded by standard binary names.** The two `Lookup` APIs are modern alternatives with specific constraints; they do not arbitrarily replace a plugin framework's class loader.
 
-Nếu cần một hợp đồng plugin mạnh hơn reflection, các class được sinh có thể implements một interface do ứng dụng định nghĩa, ví dụ `GreetingPlugin`. **Interface đó nên được parent loader nạp một lần và chia sẻ cho cả host lẫn plugin**; sau đó host có thể dùng `asSubclass(...)` hoặc kiểm tra `instanceof` và cast. Nếu tạo một bản sao interface cùng binary name trong child loader thì chúng có **danh tính kiểu khác nhau**, dễ gây `ClassCastException`.
+If you need a stronger plugin contract than reflection, generated classes can implement an interface defined by the application, such as `GreetingPlugin`. **That interface should be loaded once by the parent loader and shared between both host and plugin**; the host can then use `asSubclass(...)` or `instanceof` and cast. Defining a duplicate copy of the interface with the same binary name in a child loader gives them **different type identities**, easily causing `ClassCastException`.
 
-## 7. Danh tính lớp, xung đột tên và nạp lại phiên bản mới
+## 7. Class Identity, Name Collisions, and Reloading New Versions
 
-JVM không định danh class chỉ bằng tên. Về bản chất, **binary name cùng defining class loader** xác định danh tính runtime của lớp. Trong ví dụ:
+The JVM does not identify a class by name alone. Fundamentally, **the binary name together with the defining class loader** determines a class's runtime identity. In the example:
 
-- `first.loadClass("sample.generated.Greeter")` trả một `Class<?>` do `first` định nghĩa.
-- `second.loadClass("sample.generated.Greeter")` trả một `Class<?>` khác, dù hai loader cùng nhận các byte giống nhau.
-- Vì vậy `greeter != second.loadClass(name)` trả `true`.
+- `first.loadClass("sample.generated.Greeter")` returns a `Class<?>` defined by `first`.
+- `second.loadClass("sample.generated.Greeter")` returns a different `Class<?>`, even though both loaders received the exact same bytes.
+- Thus `greeter != second.loadClass(name)` evaluates to `true`.
 
-Hệ quả quan trọng:
+Important consequences:
 
-1. **Một loader không dùng để “định nghĩa lại” cùng một class tùy ý.** Nếu binary name đã được loader đó định nghĩa, gọi `defineClass` lần nữa cho cùng tên trong cùng loader dẫn tới lỗi liên kết như `LinkageError`. Muốn nạp một phiên bản mới, thường tạo **loader mới** với tập bytes mới, rồi chuyển tham chiếu sử dụng sang phiên bản ấy.
-2. **Parent-first có thể che phiên bản trong RAM.** Nếu parent đã có `sample.generated.Greeter`, `first.loadClass(name)` có thể trả class của parent và không gọi `MemoryLoader.findClass`. Cần dùng namespace dành riêng cho mã sinh, thiết kế parent rõ ràng và kiểm tra `result.getClassLoader()` khi quan trọng.
-3. **Hai loader có lớp cùng tên vẫn không trao đổi đối tượng trực tiếp như cùng kiểu.** Không cast một object của lớp định nghĩa bởi loader A sang bản cùng tên định nghĩa bởi loader B. Dùng API/DTO thuộc một parent loader chung để trao đổi.
-4. **Không có `ClassLoader.unloadClass(...)`.** JVM chỉ có thể thu hồi class khi các điều kiện reachability và class unloading được đáp ứng. Những tham chiếu sống đến `Class<?>`, instance, loader, thread, static cache hoặc resource có thể giữ phiên bản cũ ở lại. Hệ thống tạo nhiều phiên bản cần quản lý lifecycle/caching chặt chẽ.
+1. **One loader cannot arbitrarily "redefine" the same class.** If a binary name has already been defined by a loader, calling `defineClass` again for that name in the same loader results in a linkage error such as `LinkageError`. To load a new version, typically create a **new loader** with the new byte set, then switch usage references to that version.
+2. **Parent-first can shadow an in-RAM version.** If the parent already has `sample.generated.Greeter`, `first.loadClass(name)` can return the parent's class without calling `MemoryLoader.findClass`. Use a dedicated namespace for generated code, design parent relationships carefully, and verify `result.getClassLoader()` when it matters.
+3. **Two loaders having same-named classes still cannot exchange objects directly as the same type.** Do not cast an object of a class defined by loader A to the same-named class defined by loader B. Use APIs/DTOs owned by a shared parent loader to communicate.
+4. **There is no `ClassLoader.unloadClass(...)`.** The JVM can reclaim classes only when reachability and class unloading conditions are met. Live references to `Class<?>`, instances, loaders, threads, static caches, or resources keep old versions alive. Systems generating many versions need strict lifecycle and caching management.
 
-Nếu nhiệm vụ chỉ là **nạp bytecode được sinh thêm** vào một phạm vi ổn định, custom loader độc lập là đơn giản. Nếu phải hỗ trợ hot reload lâu dài, hãy coi mỗi bộ phiên bản là một generation, có cơ chế chuyển tiếp và giải phóng tham chiếu rõ ràng.
+If the task is simply **loading additionally generated bytecode** into a stable scope, an independent custom loader is simple. If long-lived hot reload is required, treat each version set as a generation with explicit transition and reference-release mechanisms.
 
-## 8. Phân biệt lỗi biên dịch, lỗi nạp và lỗi thực thi
+## 8. Distinguishing Compile Errors, Load Errors, and Execution Errors
 
-| Giai đoạn | Dấu hiệu thường gặp | Cách xử lý |
+| Stage | Typical symptoms | How to handle |
 | --- | --- | --- |
-| **Không có compiler** | `ToolProvider.getSystemJavaCompiler() == null` | Kiểm tra runtime có `jdk.compiler`; không cố dùng `getTask` trên `null` |
-| **Compiler báo lỗi source** | `CompilationTask.call()` trả `false` | Đọc `DiagnosticCollector`: syntax, package, type, classpath/module path, option |
-| **Thiếu bytecode của một class** | `ClassNotFoundException` khi `findClass` không tìm thấy tên | Kiểm tra map có đủ class chính, nested/anonymous và generated dependency |
-| **Bytecode không hợp lệ hoặc JVM không hỗ trợ version** | `ClassFormatError`, `UnsupportedClassVersionError` | Kiểm tra bytes, binary name, target bytecode với `--release` |
-| **Thiếu dependency khi link/resolve** | `NoClassDefFoundError`, các `LinkageError` phù hợp | Bảo đảm parent loader/loader bytecode biết dependency thực tế |
-| **Không gọi được method/constructor** | `NoSuchMethodException`, `IllegalAccessException` | Kiểm tra chữ ký, visibility, package/module access |
-| **Mã được gọi ném exception** | `InvocationTargetException` bọc lỗi từ method được gọi | Tách lỗi bên trong mã plugin khỏi lỗi reflection; đọc `getCause()` |
+| **No compiler available** | `ToolProvider.getSystemJavaCompiler() == null` | Check whether runtime has `jdk.compiler`; never invoke `getTask` on `null` |
+| **Compiler reports source error** | `CompilationTask.call()` returns `false` | Read `DiagnosticCollector`: syntax, package, type, classpath/module path, options |
+| **Missing bytecode for a class** | `ClassNotFoundException` when `findClass` cannot locate the name | Check that map includes main class, nested/anonymous classes, and generated dependencies |
+| **Invalid bytecode or unsupported JVM version** | `ClassFormatError`, `UnsupportedClassVersionError` | Verify bytes, binary name, and target bytecode via `--release` |
+| **Missing dependency during link/resolve** | `NoClassDefFoundError`, relevant `LinkageError` subclasses | Ensure parent loader or bytecode loader knows the actual dependency |
+| **Cannot invoke method/constructor** | `NoSuchMethodException`, `IllegalAccessException` | Check signature, visibility, and package/module access |
+| **Invoked code throws exception** | `InvocationTargetException` wrapping error from invoked method | Separate errors inside plugin code from reflection failures; inspect `getCause()` |
 
-**Compiler success là điều kiện cần, chưa đủ**: source có thể tham chiếu dependency tồn tại trong compile classpath nhưng không có trong class loader ở runtime. `ClassLoader` cũng không tự biết các source hoặc class file chỉ xuất hiện trong bộ nhớ nếu chưa được đưa vào bản đồ nạp.
+**Compiler success is necessary, not sufficient**: source may reference a dependency present on the compile classpath that is absent from the runtime class loader. A `ClassLoader` also does not automatically know about sources or class files existing only in memory unless supplied to its loading map.
 
-Khi có nhiều source, đặc biệt có phụ thuộc chéo, hãy xem kết quả compilation như **một batch**. Không nên lặng lẽ dùng class file cũ còn trong cache khi task mới biên dịch thất bại.
+When there are multiple sources, especially with cross-dependencies, treat compilation output as **one batch**. Never silently reuse stale cached class files when a new task fails to compile.
 
-## 9. Classpath, module và quyền truy cập
+## 9. Classpath, Modules, and Access Permissions
 
-Ví dụ chỉ dùng `java.base` trong source được biên dịch nên không cần thêm thư viện ngoài. Trong hệ thống thực:
+The example uses only `java.base` in the compiled source, so no external libraries are needed. In a real system:
 
-- Nếu source sử dụng dependency ngoài, hãy cấu hình `--class-path` hoặc `--module-path` / file manager location tương ứng cho **compiler**.
-- Khi nạp bytes, **parent loader** hoặc cơ chế loader/module layer của ứng dụng cũng cần nhìn thấy dependency ấy. Compile classpath và runtime visibility là hai vấn đề khác nhau.
-- Custom `ClassLoader.defineClass` thông thường đưa lớp vào **unnamed module của loader tương ứng**. Nó không biến class vừa sinh thành thành viên của một named module chỉ vì source có package giống một named module.
-- Các quy tắc Java về `public`, package-private, module exports/opens, readability và reflection vẫn áp dụng. Không dùng reflection với `setAccessible(true)` như một giải pháp chung để bỏ qua giới hạn module; thiết kế API public hoặc cơ chế truy cập đúng hợp đồng.
-- Nếu source cần tài nguyên như `META-INF/services/...` hoặc `.properties`, việc cung cấp bytecode bằng `findClass` **chưa tự cung cấp tài nguyên**. Plugin loader cần triển khai thêm cơ chế resource phù hợp hoặc đóng gói thành JAR/module.
+- If sources use external dependencies, configure `--class-path` or `--module-path` / corresponding file manager locations for the **compiler**.
+- When loading bytes, the **parent loader** or application loader/module layer must also see those dependencies. Compile classpath and runtime visibility are two separate concerns.
+- Standard custom `ClassLoader.defineClass` places classes in the **unnamed module of that loader**. It does not make a generated class part of a named module merely because the source uses the same package as a named module.
+- Java rules for `public`, package-private, module exports/opens, readability, and reflection still apply. Do not use reflection with `setAccessible(true)` as a blanket workaround to bypass module boundaries; design public APIs or compliant access mechanisms.
+- If sources need resources such as `META-INF/services/...` or `.properties`, providing bytecode via `findClass` **does not automatically provide resources**. The plugin loader must implement resource lookup as well or package into a JAR/module.
 
-Khuyến nghị dùng binary name phân biệt rõ namespace của mã sinh và lớp host. Tên package có vẻ giống nhau nhưng được định nghĩa bằng hai class loader khác nhau cũng có thể không thuộc **cùng runtime package**, dẫn tới lỗi truy cập package-private.
+It is recommended to use binary names that clearly separate generated code namespaces from host classes. Packages with identical names defined by two different class loaders may also not belong to the **same runtime package**, resulting in package-private access errors.
 
-## 10. Bảo mật: ClassLoader không phải sandbox
+## 10. Security: A `ClassLoader` Is Not a Sandbox
 
-Một custom `ClassLoader` **không làm mã được biên dịch trở nên an toàn**. Nếu ứng dụng tự biên dịch/nạp và thực thi source chưa được tin cậy:
+A custom `ClassLoader` **does not make compiled code safe**. If an application compiles, loads, and executes untrusted source:
 
-- Mã có thể tiêu tốn CPU, RAM, mở file/kết nối mạng hoặc gọi API mà tiến trình host có quyền truy cập.
-- Compiler, annotation processor hoặc plugin có thể có side effect. `-proc:none` trong ví dụ chỉ tắt annotation processing; **không ngăn mã đã nạp thực thi thao tác nguy hiểm**.
-- Kiểm tra source bằng regex, “chặn import” hoặc chỉ dùng parent delegation không phải ranh giới an toàn đủ mạnh.
-- `defineClass` có một số kiểm tra tên/package/class format, nhưng **đó không phải chính sách cô lập quyền hạn của plugin**.
-- Đối với mã không tin cậy, thực hiện biên dịch và thực thi ở **tiến trình/container cô lập** với giới hạn tài nguyên, filesystem, mạng, quyền và thời gian; giao tiếp với host qua giao thức/bộ dữ liệu đã được kiểm soát.
+- The code can consume CPU and RAM, open files or network connections, or call APIs accessible to the host process.
+- The compiler, annotation processors, or plugins can have side effects. `-proc:none` in the example only disables annotation processing; **it does not prevent loaded code from performing dangerous operations**.
+- Filtering source with regex, "blocking imports," or relying solely on parent delegation is not a strong enough security boundary.
+- `defineClass` performs certain name, package, and class format checks, but **that is not a plugin permission isolation policy**.
+- For untrusted code, perform compilation and execution in an **isolated process/container** with limits on resources, filesystem, network, permissions, and time; communicate with the host via a controlled protocol/data contract.
 
-Nhiều ứng dụng nên biên dịch trước trong pipeline build/CI rồi chỉ tải artifact đã ký, kiểm tra và duyệt ở production. In-memory compilation phù hợp khi có nhu cầu động thực sự và có mô hình tin cậy rõ ràng.
+Many applications should pre-compile in a build/CI pipeline and load only signed, reviewed, and approved artifacts in production. In-memory compilation fits scenarios with genuine dynamic needs and a clear trust model.
 
-## 11. Quản lý bộ nhớ và tài nguyên đúng vòng đời
+## 11. Proper Lifecycle Management of Memory and Resources
 
-`ByteArrayOutputStream` và bản sao `byte[]` chiếm RAM theo số lượng/độ lớn class; `MemoryFiles.generated` cũng giữ object output đến khi file manager không còn được tham chiếu. Trong ví dụ:
+`ByteArrayOutputStream` and `byte[]` copies consume RAM proportional to the number and size of classes; `MemoryFiles.generated` also retains output objects until the file manager is no longer referenced. In the example:
 
-1. Sau `call() == true`, `snapshot()` sao chép bytes ra map độc lập.
-2. `try-with-resources` đóng `MemoryFiles` và standard file manager nền.
-3. `MemoryLoader` sao chép từng mảng byte lần nữa để không phụ thuộc việc caller sửa mảng đầu vào.
-4. Khi không dùng loader/instance/class nữa, ứng dụng bỏ các tham chiếu; garbage collector có thể thu hồi theo điều kiện class unloading của JVM.
+1. After `call() == true`, `snapshot()` copies bytes into an independent map.
+2. `try-with-resources` closes `MemoryFiles` and the underlying standard file manager.
+3. `MemoryLoader` copies each byte array again so it does not depend on the caller mutating the input arrays.
+4. When the loader, instances, and classes are no longer needed, the application drops references; the garbage collector can reclaim them subject to JVM class unloading rules.
 
-Trong sản xuất, nên giới hạn số class có thể tạo, tổng kích thước bytecode, thời gian biên dịch và số loader sống. Nếu pipeline tạo hàng nghìn class mỗi phút, rò rỉ `ClassLoader` hoặc cache giữ `Class<?>` có thể làm tăng class metadata/metaspace. Tránh giữ map bytecode và loader trong cache toàn cục vô hạn.
+In production, cap the number of generated classes, total bytecode size, compilation time, and live loaders. If a pipeline generates thousands of classes per minute, leaking `ClassLoader` instances or caches holding `Class<?>` can grow class metadata/metaspace. Avoid holding bytecode maps and loaders in unbounded global caches.
 
-**Đóng compiler file manager không tương đương unload các lớp đã định nghĩa.** Đây là hai vòng đời khác nhau: file manager quản lý resource biên dịch; class loader/JVM quản lý kiểu runtime.
+**Closing the compiler file manager does not unload already-defined classes.** These are two distinct lifecycles: the file manager manages compilation resources; the class loader and JVM manage runtime types.
 
-## 12. Lỗi thường gặp khi triển khai
+## 12. Common Implementation Mistakes
 
-1. **Chỉ override `getJavaFileForOutput` rồi gọi `Class.forName(...)` bằng loader mặc định:** loader mặc định không biết map bytes. Phải dùng đúng custom loader hoặc cơ chế class definition thích hợp.
-2. **Chỉ lưu output class chính:** bỏ lớp nested `$Helper` hoặc các output phụ khiến code có thể lỗi khi liên kết/thực thi.
-3. **Dùng tên path có dấu `/` cho `loadClass`:** `loadClass` yêu cầu binary name có dấu `.`, ví dụ `sample.generated.Greeter`; dấu `/` dùng trong đường dẫn file/URI.
-4. **Định nghĩa lại cùng tên trong cùng loader:** `defineClass` không phải API thay thế class tùy ý. Tạo loader mới khi cần thế hệ class mới.
-5. **Không kiểm tra `call()` và diagnostics:** có thể nhận snapshot chưa đủ sau compilation thất bại rồi báo lỗi loader khó hiểu.
-6. **Không đóng file manager:** bộ đọc JAR/stream/cache của compiler có thể bị giữ lâu; dùng `try-with-resources`.
-7. **Dùng loader không nhìn thấy dependency hoặc API host:** source compile được nhưng runtime không tìm thấy class, hoặc có hai định nghĩa interface cùng tên gây lỗi cast.
-8. **Tưởng `loadClass` đồng nghĩa đã gọi phương thức:** biên dịch, định nghĩa class, khởi tạo và thực thi là các giai đoạn khác nhau.
-9. **Tưởng có thể gắn class vào named module bằng `defineClass`:** JPMS cần module resolution/layer phù hợp.
-10. **Tưởng class loader cô lập mã không tin cậy:** nó là cơ chế nạp/định danh kiểu, không phải sandbox bảo mật.
+1. **Overriding only `getJavaFileForOutput` and then calling `Class.forName(...)` with the default loader:** the default loader does not know about the byte map. You must use the custom loader or an appropriate class-definition mechanism.
+2. **Saving only the main output class:** dropping nested `$Helper` classes or auxiliary outputs causes code to fail during linking or execution.
+3. **Passing slash-separated `/` paths to `loadClass`:** `loadClass` requires dot-separated binary names, e.g. `sample.generated.Greeter`; slashes `/` are for file paths and URIs.
+4. **Redefining the same name in the same loader:** `defineClass` is not an arbitrary class-replacement API. Create a new loader for a new class generation.
+5. **Not checking `call()` and diagnostics:** you may capture an incomplete snapshot after a failed compile and get confusing loader errors.
+6. **Not closing the file manager:** compiler JAR readers, streams, and caches may remain held; use `try-with-resources`.
+7. **Using a loader that cannot see dependencies or host APIs:** source compiles, but runtime fails to find classes, or duplicate interface definitions cause cast errors.
+8. **Assuming `loadClass` invokes methods automatically:** compilation, class definition, initialization, and execution are separate stages.
+9. **Assuming `defineClass` places classes into a named module:** JPMS requires proper module resolution and layers.
+10. **Assuming a class loader isolates untrusted code:** it is a loading and type-identity mechanism, not a security sandbox.
 
-## 13. Bài tập kiểm tra
+## 13. Verification Exercises
 
-**Bài 1.** Source `Outer` có một nested class `Outer.Inner`; compiler tạo `Outer.class` và `Outer$Inner.class` nhưng bạn chỉ đưa `Outer.class` vào map loader. Điều gì có thể xảy ra?
+**Exercise 1.** Source `Outer` has a nested class `Outer.Inner`; the compiler generates `Outer.class` and `Outer$Inner.class`, but you only put `Outer.class` in the loader map. What can happen?
 
-**Đáp:** `Outer` có thể được nạp, nhưng khi JVM cần `Outer$Inner`, loader không tìm thấy bytecode và có thể phát sinh lỗi liên kết. Phải thu **tất cả `Kind.CLASS`** theo binary name do compiler báo.
+**Answer:** `Outer` may load, but when the JVM needs `Outer$Inner`, the loader cannot find the bytecode and may throw a linkage error. You must capture **all `Kind.CLASS` outputs** by the binary names reported by the compiler.
 
-**Bài 2.** Hai loader nhận cùng bytes `pkg.Task`. `loaderA.loadClass("pkg.Task") == loaderB.loadClass("pkg.Task")` luôn đúng?
+**Exercise 2.** Two loaders receive the exact same bytes for `pkg.Task`. Is `loaderA.loadClass("pkg.Task") == loaderB.loadClass("pkg.Task")` always true?
 
-**Đáp:** Không. Nếu mỗi loader **tự định nghĩa** một class cùng binary name, hai `Class<?>` khác nhau. Nếu cả hai cùng delegate tên đó về **cùng một class của parent**, kết quả có thể là cùng `Class<?>`. Cần kiểm tra loader thực sự định nghĩa class, không chỉ nhìn tên.
+**Answer:** No. If each loader **independently defines** a class with the same binary name, they are two distinct `Class<?>` objects. If both delegate that name to **the same parent class**, the result can be the same `Class<?>`. You must check which loader actually defined the class, not just look at the name.
 
-**Bài 3.** `compiler.getTask(...).call()` trả `true`. Có đủ bảo đảm `loader.loadClass(...)` và reflection luôn thành công?
+**Exercise 3.** `compiler.getTask(...).call()` returns `true`. Does that guarantee `loader.loadClass(...)` and reflection will always succeed?
 
-**Đáp:** Không. Bytecode map, target runtime, dependency, quyền truy cập và signature của method vẫn phải đúng. Tách diagnostics compile khỏi lỗi loading/linking/invocation.
+**Answer:** No. The bytecode map, target runtime, dependencies, access permissions, and method signatures must still be valid. Separate compilation diagnostics from loading/linking/invocation errors.
 
-**Bài 4.** Có thể cho người dùng nhập source bất kỳ, compile in-memory rồi thực thi trên server nhờ custom loader mà không cần kiểm soát thêm?
+**Exercise 4.** Can users submit arbitrary source code to be compiled in memory and executed on the server using a custom loader without extra controls?
 
-**Đáp:** Không. Custom loader không giới hạn quyền thực thi. Mã chưa được tin cậy cần môi trường cô lập và giới hạn tài nguyên phù hợp.
+**Answer:** No. A custom loader does not restrict execution permissions. Untrusted code requires an isolated environment and appropriate resource limits.
 
-**Ghi nhớ:** Dùng `JavaCompiler` cùng `JavaFileObject`/`ForwardingJavaFileManager` để **thu trọn bộ bytes `.class` theo binary name**; khi biên dịch thành công, dùng **ClassLoader có parent đúng và `findClass`/`defineClass(String,...)`** để định nghĩa và sử dụng lớp. Kiểm soát dependency, danh tính class, vòng đời loader và ranh giới bảo mật là điều kiện để giải pháp hoạt động ổn định.
+**Key takeaway:** Use `JavaCompiler` with `JavaFileObject`/`ForwardingJavaFileManager` to **capture the complete set of `.class` bytes by binary name**; once compilation succeeds, use a **`ClassLoader` with the right parent and `findClass`/`defineClass(String,...)`** to define and use the classes. Controlling dependencies, class identity, loader lifecycle, and security boundaries is essential for a reliable solution.
 
-### Tài liệu tham khảo — API hiện hành
+### References — Current APIs
 
-- [Java SE 26 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): compilation task, standard file manager và diagnostic.
-- [Java SE 26 — `JavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaFileManager.html): chuyển hướng output, quản lý Java file objects.
-- [Java SE 26 — `ForwardingJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ForwardingJavaFileManager.html): bọc và override file manager.
-- [Java SE 26 — `ClassLoader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html): parent delegation, `findClass`, `defineClass` và danh tính loader.
-- [Java SE 26 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineClass` và `defineHiddenClass` theo lookup context.
+- [Java SE 26 — `JavaCompiler`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaCompiler.html): compilation tasks, standard file manager, and diagnostics.
+- [Java SE 26 — `JavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/JavaFileManager.html): redirecting output and managing Java file objects.
+- [Java SE 26 — `ForwardingJavaFileManager`](https://docs.oracle.com/en/java/javase/26/docs/api/java.compiler/javax/tools/ForwardingJavaFileManager.html): wrapping and overriding a file manager.
+- [Java SE 26 — `ClassLoader`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/ClassLoader.html): parent delegation, `findClass`, `defineClass`, and loader identity.
+- [Java SE 26 — `MethodHandles.Lookup`](https://docs.oracle.com/en/java/javase/26/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html): `defineClass` and `defineHiddenClass` in a lookup context.

@@ -1,47 +1,47 @@
-# Chọn `record` cho DTO, kết quả truy vấn và đối tượng giá trị
+# Choosing `record` for DTOs, Query Results, and Value Objects
 
-> **Học phần:** `JAVA_VERSION_JAVA16` · **Chương:** Ứng dụng record. Bài học tập trung vào những cách dùng `record` được chuẩn hóa từ Java 16 và vẫn phù hợp với Java hiện đại; không phụ thuộc vào tính năng thử nghiệm.
+> **Module:** `JAVA_VERSION_JAVA16` · **Chapter:** Record Applications. This lesson focuses on `record` usages standardized in Java 16 that remain well-suited for modern Java; it does not depend on preview features.
 
-`record` (chính thức từ **Java 16**, JEP 395) thích hợp khi một kiểu dữ liệu được xác định chủ yếu bằng **các thành phần dữ liệu mà nó mang**. Ba ứng dụng thường gặp nhất là **DTO** (dữ liệu trao đổi giữa các lớp/hệ thống), **kết quả truy vấn** (projection) và **đối tượng giá trị** (value object). Cả ba đều cần biểu diễn dữ liệu rõ ràng, nhưng cách lựa chọn và các ràng buộc thiết kế có khác nhau.
+`record` (standardized in **Java 16**, JEP 395) is a good fit when a data type is defined primarily by **the data components it carries**. The three most common applications are **DTOs** (data exchanged across layers/systems), **query results** (projections), and **value objects**. All three require clear data representation, though their selection criteria and design constraints differ.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định khi nào `record` phù hợp hơn một `class` thông thường.
-- Thiết kế DTO đầu vào/đầu ra và kiểu kết quả truy vấn không gắn với vòng đời của thực thể lưu trữ.
-- Dùng constructor của `record` để bảo vệ bất biến của value object.
-- Nhận biết giới hạn về tính bất biến, `equals`/`hashCode`, framework và khả năng thay đổi hợp đồng dữ liệu.
+- Identify when `record` is a better fit than a regular `class`.
+- Design input/output DTOs and query result types that are decoupled from a persistent entity's lifecycle.
+- Use a `record` constructor to protect value object invariants.
+- Recognize limitations regarding immutability, `equals`/`hashCode`, frameworks, and data contract evolution.
 
-## 1. Nguyên tắc chọn `record`
+## 1. Principles for Choosing `record`
 
-Ví dụ khai báo:
+Example declaration:
 
 ```java
 public record ProductSummary(long id, String name, int stock) {}
 ```
 
-Khai báo trên có ý nghĩa gần tương đương với một lớp `final` chứa ba trường `private final`, constructor nhận đủ ba giá trị, các phương thức đọc `id()`, `name()`, `stock()`, và các phương thức `equals()`, `hashCode()`, `toString()` được sinh theo các thành phần đã khai báo. Không có setter; không thể kế thừa `ProductSummary`. Tuy vậy, `record` vẫn được phép triển khai interface, thêm phương thức, kiểm tra dữ liệu trong constructor và khai báo thành viên `static`.
+The declaration above is roughly equivalent to a `final` class containing three `private final` fields, a constructor taking all three values, accessor methods `id()`, `name()`, `stock()`, and `equals()`, `hashCode()`, and `toString()` methods generated from the declared components. There are no setters; `ProductSummary` cannot be subclassed. However, a `record` is still allowed to implement interfaces, add methods, validate data in its constructor, and declare `static` members.
 
-Hai đặc điểm quan trọng khi quyết định dùng `record`:
+Two key characteristics when deciding to use `record`:
 
-1. **Trạng thái được công khai theo cấu trúc.** Tên, kiểu và thứ tự component là một phần của API. Người dùng kiểu dữ liệu biết nó chứa gì, và có thể dựng lại nó bằng constructor chuẩn (*canonical constructor*).
-2. **Bất biến ở mức tham chiếu, không tự động bất biến sâu.** Không thể gán lại các trường của `record` sau khởi tạo, nhưng đối tượng mutable được giữ trong trường vẫn có thể đổi trạng thái nếu không sao chép phòng vệ.
+1. **State is structurally exposed.** Component names, types, and order are part of the API. Consumers of the type know what it holds and can reconstruct it using the *canonical constructor*.
+2. **Reference-level immutability, not automatic deep immutability.** Record fields cannot be reassigned after initialization, but a mutable object held in a field can still change state without defensive copying.
 
-| Nhu cầu | `record` có phù hợp? | Lý do |
+| Need | Is `record` suitable? | Reason |
 |---|---|---|
-| DTO request/response mang dữ liệu rõ ràng | **Thường phù hợp** | Khai báo ngắn, biểu diễn hợp đồng dữ liệu trực tiếp |
-| Dòng kết quả SQL, bản tóm tắt báo cáo | **Rất phù hợp** | Chỉ giữ những cột cần dùng, không mang hành vi lưu trữ |
-| Value object như mã sản phẩm, số tiền | **Phù hợp** | Dữ liệu xác định danh tính theo giá trị; có thể kiểm tra bất biến |
-| JPA entity có định danh và vòng đời cập nhật | **Không nên dùng** | Entity thường cần mô hình trạng thái, constructor/proxy theo quy ước JPA |
-| Đối tượng cần setter, chuyển trạng thái liên tục | **Không phù hợp** | `record` không có trạng thái thực thể có thể thay đổi |
-| Dữ liệu chứa `List`, mảng, đối tượng mutable | **Cần xử lý thêm** | Phải xem xét bản sao và ngữ nghĩa so sánh |
+| Request/response DTOs carrying explicit data | **Often suitable** | Concise declaration, directly expresses the data contract |
+| SQL result rows, report summaries | **Very suitable** | Holds only needed columns, carries no persistence behavior |
+| Value objects like product codes, monetary amounts | **Suitable** | Data identity is defined by value; invariants can be validated |
+| JPA entities with identity and update lifecycle | **Should not be used** | Entities typically require mutable state models and JPA constructor/proxy conventions |
+| Objects requiring setters and continuous state transitions | **Not suitable** | `record` has no mutable entity state |
+| Data containing `List`, arrays, or mutable objects | **Requires extra handling** | Must consider copying and equality semantics |
 
-**Câu hỏi quyết định:** “Hai đối tượng có cùng tập giá trị thành phần có được xem là cùng một giá trị, và tôi có sẵn sàng công khai các thành phần đó làm API không?” Nếu câu trả lời là có, `record` là ứng viên tốt. Nếu đối tượng có danh tính riêng, vòng đời và trạng thái thay đổi theo thời gian, hãy cân nhắc `class`/entity.
+**Decision question:** "Should two objects with the same set of component values be considered the same value, and am I willing to expose those components as part of the API?" If the answer is yes, `record` is a strong candidate. If the object has its own identity, lifecycle, and state that changes over time, consider a `class`/entity.
 
-## 2. `record` cho DTO: ranh giới giữa các lớp và API
+## 2. `record` for DTOs: Boundaries Between Layers and APIs
 
-DTO (*Data Transfer Object*) chuyên chở dữ liệu qua một ranh giới như HTTP API, tầng application hoặc hệ thống gửi sự kiện. DTO không nên tự lưu dữ liệu vào cơ sở dữ liệu hoặc chứa nghiệp vụ phụ thuộc hạ tầng.
+A DTO (*Data Transfer Object*) carries data across a boundary such as an HTTP API, application layer, or event-publishing system. A DTO should not persist itself to a database or contain infrastructure-dependent business logic.
 
-### 2.1. DTO nhận yêu cầu: kiểm tra hợp lệ ngay khi tạo
+### 2.1. Request DTOs: Validating Immediately Upon Creation
 
 File `CreateOrderRequest.java`:
 
@@ -58,9 +58,9 @@ public record CreateOrderRequest(long productId, int quantity) {
 }
 ```
 
-Cú pháp `public CreateOrderRequest { ... }` là **compact canonical constructor**. Java tự gán các tham số cho trường tương ứng sau phần thân constructor. Nếu dữ liệu không đạt yêu cầu, đối tượng không được tạo. Trường hợp cần thông báo lỗi đầu vào thân thiện ở HTTP API, ứng dụng có thể dùng cơ chế validation của framework và chuyển ngoại lệ thành phản hồi phù hợp.
+The syntax `public CreateOrderRequest { ... }` is a **compact canonical constructor**. Java automatically assigns the parameters to the corresponding fields after the constructor body runs. If the data fails validation, the object is not created. When user-friendly input error messages are needed in an HTTP API, the application can use the framework's validation mechanism and map exceptions to appropriate responses.
 
-Ví dụ payload JSON ứng với DTO:
+Example JSON payload corresponding to the DTO:
 
 ```json
 {
@@ -69,9 +69,9 @@ Ví dụ payload JSON ứng với DTO:
 }
 ```
 
-Tên `productId` và `quantity` là các tên dữ liệu trong hợp đồng. Với thư viện ánh xạ JSON hỗ trợ record (chẳng hạn các bản Jackson hiện đại), có thể ánh xạ payload thông qua các component và canonical constructor. Hãy kiểm tra phiên bản thư viện, cấu hình và quy tắc đặt tên khi tích hợp; bản thân ngôn ngữ Java không tự thực hiện ánh xạ JSON.
+The names `productId` and `quantity` are the field names in the contract. With JSON mapping libraries that support records (such as modern versions of Jackson), payloads can be mapped via the components and canonical constructor. Check your library version, configuration, and naming rules when integrating; the Java language itself does not perform JSON mapping automatically.
 
-### 2.2. DTO trả kết quả: chỉ công khai dữ liệu cần thiết
+### 2.2. Response DTOs: Exposing Only Necessary Data
 
 File `OrderResponse.java`:
 
@@ -100,7 +100,7 @@ public record OrderResponse(
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 OrderResponse response = new OrderResponse(
@@ -113,23 +113,23 @@ OrderResponse response = new OrderResponse(
 System.out.println(response.orderCode()); // ORD-1001
 ```
 
-Dùng `BigDecimal` cho tiền tệ thay vì `double` để tránh sai lệch biểu diễn số thực nhị phân. `BigDecimal`, `String` và `Instant` đều là các kiểu bất biến, giúp `OrderResponse` có ngữ nghĩa ổn định.
+Use `BigDecimal` for currency instead of `double` to avoid binary floating-point representation errors. `BigDecimal`, `String`, and `Instant` are all immutable types, giving `OrderResponse` stable semantics.
 
-**Thiết kế DTO tốt:** giữ trường cần cho từng API, đặt tên rõ nghĩa, quyết định trước cách xử lý `null` và mã hóa thời gian/tiền tệ. Không trả thẳng JPA entity ra bên ngoài, vì điều đó có thể để lộ dữ liệu nội bộ, quan hệ lazy-loading và cấu trúc bảng.
+**Good DTO design:** keep only the fields needed for each API, use clear names, and decide up front how `null` values and time/currency encodings are handled. Do not return JPA entities directly to external callers, as doing so can expose internal data, lazy-loading relationships, and table schemas.
 
-### 2.3. Khi DTO thay đổi
+### 2.3. When a DTO Changes
 
-Thêm, xóa hoặc đổi thứ tự component sẽ thay đổi canonical constructor, có thể làm hỏng nơi gọi constructor trực tiếp; đổi tên/kiểu component còn có thể làm hỏng hợp đồng JSON. Vì vậy:
+Adding, removing, or reordering components changes the canonical constructor, which can break direct constructor callers; renaming or changing component types can also break the JSON contract. Therefore:
 
-- Tách request và response khi yêu cầu xác thực hoặc trường dữ liệu khác nhau.
-- Dùng các DTO riêng cho từng mục đích khi một “DTO dùng chung” bắt đầu có quá nhiều trường tùy chọn.
-- Đánh giá tương thích API và hợp đồng serialization trước khi đổi component; dùng versioning hoặc lớp chuyển đổi khi cần.
+- Separate request and response DTOs when validation rules or data fields differ.
+- Use dedicated DTOs for each purpose when a "shared DTO" starts accumulating too many optional fields.
+- Evaluate API and serialization contract compatibility before changing components; use versioning or mapper/converter layers when needed.
 
-## 3. `record` cho kết quả truy vấn: projection gọn và an toàn
+## 3. `record` for Query Results: Concise and Safe Projections
 
-Kết quả truy vấn thường chỉ cần một phần cột hoặc giá trị tổng hợp. Đây là **projection**: kiểu chỉ đọc mô tả hình dạng dữ liệu trả về, không phải entity có vòng đời trong persistence context.
+Query results often need only a subset of columns or aggregated values. This is a **projection**: a read-only type describing the shape of returned data, not an entity with a lifecycle inside a persistence context.
 
-Ví dụ báo cáo doanh thu theo khách hàng:
+Example revenue report by customer:
 
 File `CustomerSpending.java`:
 
@@ -152,9 +152,9 @@ public record CustomerSpending(
 }
 ```
 
-### 3.1. Ánh xạ với JDBC
+### 3.1. Mapping with JDBC
 
-File `SpendingRepository.java` (ứng dụng sở hữu và quản lý vòng đời `Connection` ở bên ngoài phương thức):
+File `SpendingRepository.java` (the application owns and manages the `Connection` lifecycle outside the method):
 
 ```java
 import java.sql.Connection;
@@ -195,11 +195,11 @@ public final class SpendingRepository {
 }
 ```
 
-Mỗi dòng SQL được chuyển rõ ràng thành một `CustomerSpending`. Đối tượng kết quả không cần setter và không gắn với kết nối sau khi đọc xong. `List.copyOf` tạo danh sách không thể sửa bằng các thao tác thêm/xóa từ phía gọi. Truy vấn minh họa giả định `customer_id` không thể `NULL` và `total` là kiểu SQL tương thích `BigDecimal`; nếu lược đồ khác, phải xử lý quy tắc `NULL` và chuyển kiểu tương ứng.
+Each SQL row is explicitly mapped into a `CustomerSpending`. The result objects need no setters and are not tied to the connection after reading completes. `List.copyOf` creates a list that cannot be modified via add/remove operations by the caller. The illustrative query assumes `customer_id` cannot be `NULL` and `total` is a SQL type compatible with `BigDecimal`; if the schema differs, `NULL` rules and type conversions must be handled accordingly.
 
-### 3.2. Projection bằng JPQL/JPA
+### 3.2. Projection with JPQL/JPA
 
-Khi dùng JPA, có thể ánh xạ một constructor expression vào record, miễn là kiểu và thứ tự đối số khớp canonical constructor:
+When using JPA, a constructor expression can be mapped directly into a record, provided the argument types and order match the canonical constructor:
 
 ```sql
 SELECT NEW com.example.report.CustomerSpending(
@@ -212,13 +212,13 @@ JOIN o.customer c
 GROUP BY c.id, c.name
 ```
 
-Đây là **JPQL minh họa**, với `Order` là tên entity và `com.example.report.CustomerSpending` là tên đầy đủ của record trong ứng dụng. Kiểm tra kiểu giá trị `SUM` được provider trả về (ví dụ `BigDecimal` khi tổng hợp một thuộc tính `BigDecimal`), và kiểm thử trên phiên bản JPA provider thực tế.
+This is **illustrative JPQL**, where `Order` is the entity name and `com.example.report.CustomerSpending` is the fully qualified name of the record in the application. Verify the type of the `SUM` value returned by your provider (for example, `BigDecimal` when summing a `BigDecimal` attribute), and test against your actual JPA provider version.
 
-Điểm mấu chốt: một record **có thể là kết quả projection**, nhưng không nên vì vậy mà biến nó thành **JPA entity**. JPA entity thường có vòng đời và yêu cầu framework khác với một kiểu mang dữ liệu bất biến; record là `final` và không cung cấp no-arg constructor theo cách entity JPA thường yêu cầu.
+Key takeaway: a record **can serve as a projection result**, but you should not turn it into a **JPA entity** for that reason. A JPA entity typically has a lifecycle and framework requirements that conflict with an immutable data carrier; a record is `final` and does not provide a no-arg constructor in the way JPA entities typically require.
 
-### 3.3. Xử lý kết quả qua Stream
+### 3.3. Processing Results via Stream
 
-Với `List<CustomerSpending> rows`, Java 16 cho phép dùng `Stream.toList()` để tạo danh sách kết quả không thể sửa:
+With `List<CustomerSpending> rows`, Java 16 allows using `Stream.toList()` to produce an unmodifiable result list:
 
 ```java
 import java.util.Comparator;
@@ -232,13 +232,13 @@ List<CustomerSpending> topCustomers = rows.stream()
         .toList();
 ```
 
-`Stream.toList()` là API chuẩn từ Java 16 và vẫn hữu ích ở Java mới. Danh sách thu được là **unmodifiable**; nếu cần thêm/xóa phần tử, hãy chủ động tạo `new ArrayList<>(topCustomers)`.
+`Stream.toList()` is a standard API since Java 16 and remains useful in modern Java. The resulting list is **unmodifiable**; if you need to add or remove elements, explicitly create `new ArrayList<>(topCustomers)`.
 
-## 4. `record` cho value object: giá trị quan trọng hơn danh tính
+## 4. `record` for Value Objects: Value Matters More Than Identity
 
-Trong mô hình miền, **value object** được xác định bằng giá trị, không phải ID riêng. Ví dụ: `Money`, mã sản phẩm, khoảng thời gian hoặc tọa độ. Một value object tốt phải có bất biến rõ ràng, ngữ nghĩa so sánh nhất quán và các phép toán trả về giá trị mới.
+In domain modeling, a **value object** is defined by its value rather than a separate ID. Examples include `Money`, product codes, date ranges, or coordinates. A good value object must have clear immutability, consistent equality semantics, and operations that return new values.
 
-### 4.1. Chuẩn hóa giá trị trong compact constructor
+### 4.1. Normalizing Values in a Compact Constructor
 
 File `Money.java`:
 
@@ -252,7 +252,7 @@ public record Money(BigDecimal amount, Currency currency) {
         Objects.requireNonNull(amount, "amount");
         Objects.requireNonNull(currency, "currency");
 
-        // BigDecimal.equals() phân biệt 10.0 và 10.00 nếu chưa chuẩn hóa.
+        // BigDecimal.equals() distinguishes 10.0 from 10.00 if not normalized.
         amount = amount.stripTrailingZeros();
     }
 
@@ -266,7 +266,7 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 Money first = new Money(
@@ -274,29 +274,29 @@ Money first = new Money(
 Money second = new Money(
         new BigDecimal("10.00"), Currency.getInstance("USD"));
 
-System.out.println(first.equals(second)); // true sau khi chuẩn hóa
+System.out.println(first.equals(second)); // true after normalization
 System.out.println(first.plus(second));   // Money[amount=2E+1, currency=USD]
 ```
 
-Record tự sinh `equals()`/`hashCode()` dựa trên các component. `BigDecimal.equals()` xét cả `scale`, vì vậy chuẩn hóa trong constructor tránh trường hợp hai số tiền có cùng giá trị số học nhưng bị coi là khác nhau. `stripTrailingZeros()` có thể đổi cách hiển thị sang dạng lũy thừa (`2E+1`): định dạng số tiền cho người dùng cần thực hiện riêng ở tầng trình bày.
+A record automatically generates `equals()`/`hashCode()` based on its components. `BigDecimal.equals()` takes `scale` into account, so normalizing in the constructor prevents two monetary amounts with the same numerical value from being treated as unequal. `stripTrailingZeros()` may switch the string representation to scientific notation (`2E+1`): formatting monetary amounts for end users should be handled separately in the presentation layer.
 
-Trong ví dụ này, số âm được **cho phép** để biểu diễn giá trị điều chỉnh/hoàn tiền; nếu miền nghiệp vụ yêu cầu giá không âm, thêm điều kiện `amount.signum() >= 0` vào kiểu chuyên biệt như `NonNegativePrice`. Phép cộng ở đây từ chối hai đơn vị tiền khác nhau; chuyển đổi ngoại tệ là nghiệp vụ riêng, cần tỷ giá và thời điểm xác định.
+In this example, negative numbers are **allowed** to represent adjustments or refunds; if the domain requires non-negative prices, add `amount.signum() >= 0` in a specialized type such as `NonNegativePrice`. Addition here rejects mismatched currencies; currency conversion is a separate domain operation requiring a specific exchange rate and point in time.
 
-### 4.2. Không nhất thiết value object chỉ có dữ liệu
+### 4.2. Value Objects Do Not Have to Be Data-Only
 
-Value object vẫn có thể chứa hành vi:
+Value objects can still contain behavior:
 
-- `Money.plus(...)` tạo một giá trị mới, không sửa đối tượng hiện tại.
-- `DateRange.contains(...)` kiểm tra một thời điểm thuộc khoảng.
-- `ProductCode` có thể chuẩn hóa ký tự và kiểm tra định dạng ngay khi tạo.
+- `Money.plus(...)` produces a new value without mutating the current object.
+- `DateRange.contains(...)` checks whether a point in time falls within the range.
+- `ProductCode` can normalize character casing and validate format upon creation.
 
-`record` không buộc kiểu dữ liệu phải “không có phương thức”; nó chỉ phù hợp khi **trạng thái instance** được diễn tả đầy đủ bằng các component đã công khai.
+`record` does not force a type to be "methodless"; it is simply suited for cases where **instance state** is fully expressed by the exposed components.
 
-## 5. Bẫy thường gặp: bất biến nông và so sánh
+## 5. Common Pitfalls: Shallow Immutability and Comparison
 
-### 5.1. `List` cần bản sao phòng vệ
+### 5.1. `List` Requires Defensive Copying
 
-Không nên giữ trực tiếp một danh sách có thể sửa từ bên ngoài:
+Do not directly store a list that can be modified from the outside:
 
 ```java
 import java.util.List;
@@ -318,11 +318,11 @@ record CartSnapshot(long id, List<CartLine> lines) {
 }
 ```
 
-`List.copyOf` loại bỏ khả năng bên ngoài sửa danh sách snapshot qua các thao tác trên danh sách nguồn, đồng thời từ chối phần tử `null`. Ví dụ trên an toàn vì mỗi `CartLine` chỉ chứa kiểu bất biến. Nếu danh sách chứa phần tử mutable, cần sao chép/biến đổi **từng phần tử** hoặc thiết kế kiểu bất biến cho chúng.
+`List.copyOf` eliminates the possibility of external callers modifying the snapshot list via operations on the source list, and also rejects `null` elements. The example above is safe because each `CartLine` holds only immutable types. If a list holds mutable elements, you must copy or transform **each element** or design immutable types for them.
 
-### 5.2. Mảng cần cả sao chép lẫn `equals`/`hashCode` riêng
+### 5.2. Arrays Require Both Copying and Custom `equals`/`hashCode`
 
-Hai mảng `byte[]` có cùng nội dung không mặc nhiên `equals` theo nội dung. Nếu đưa mảng vào record rồi dùng các phương thức được sinh mặc định, so sánh sẽ dựa trên tham chiếu mảng. Một cách xử lý đầy đủ:
+Two `byte[]` arrays with identical contents are not `equals` by content by default. If you put an array in a record and rely on the default generated methods, comparison will be based on array reference identity. A complete handling approach:
 
 ```java
 import java.util.Arrays;
@@ -352,62 +352,62 @@ record Digest(byte[] bytes) {
 }
 ```
 
-`clone()` ở constructor chống sửa mảng đầu vào sau khi tạo; `clone()` ở accessor chống sửa dữ liệu thông qua giá trị trả về; `Arrays.equals`/`Arrays.hashCode` đưa so sánh về nội dung. Cú pháp `instanceof Digest d` cũng là một cải tiến đã ổn định từ Java 16. Khi có thể, ưu tiên component là các kiểu thực sự bất biến để giảm mã phòng vệ.
+`clone()` in the constructor protects against mutating the input array after creation; `clone()` in the accessor protects against mutating internal data via the returned reference; `Arrays.equals`/`Arrays.hashCode` base equality on contents. The `instanceof Digest d` syntax is also an improvement finalized in Java 16. Whenever possible, prefer genuinely immutable component types to reduce defensive code.
 
-### 5.3. Các lưu ý khác
+### 5.3. Other Considerations
 
-| Tình huống | Cách xử lý |
+| Situation | How to handle |
 |---|---|
-| Component có `null` ngoài ý muốn | Dùng `Objects.requireNonNull` hoặc quy ước rõ khi `null` hợp lệ |
-| Dùng `double` cho tiền tệ | Chọn `BigDecimal` và chính sách làm tròn/scale theo miền |
-| Tạo record từ một entity rồi coi là tự đồng bộ | Record giữ snapshot; dữ liệu không tự thay đổi khi entity cập nhật |
-| Ghi log nguyên record chứa dữ liệu nhạy cảm | `toString()` mặc định liệt kê các component; kiểm soát log và dữ liệu đưa vào record |
-| Kỳ vọng setter hoặc no-arg constructor | Thiết kế qua canonical constructor; chỉ dùng với framework hỗ trợ record |
-| Muốn “sửa” một component | Tạo record mới từ giá trị cũ và giá trị được cập nhật |
+| Unintended `null` component | Use `Objects.requireNonNull` or establish an explicit rule when `null` is valid |
+| Using `double` for currency | Choose `BigDecimal` and a domain-appropriate rounding/scale policy |
+| Creating a record from an entity and assuming auto-sync | A record holds a snapshot; data does not automatically change when the entity updates |
+| Logging an entire record containing sensitive data | Default `toString()` lists all components; control logging and what data enters the record |
+| Expecting setters or a no-arg constructor | Design around the canonical constructor; use only with frameworks that support records |
+| Wanting to "modify" a component | Create a new record from the existing values and the updated value |
 
-## 6. Mẫu tổ chức khi kết hợp cả ba vai trò
+## 6. Organizational Pattern When Combining All Three Roles
 
-Một ứng dụng bán hàng có thể sử dụng:
+A retail application might use:
 
 ```mermaid
 flowchart LR
-    A["JSON yêu cầu"] --> B["CreateOrderRequest (DTO đầu vào)"]
+    A["Request JSON"] --> B["CreateOrderRequest (Input DTO)"]
     B --> C["Application service"]
-    C --> D["Entity / nghiệp vụ"]
-    D --> E["OrderResponse (DTO đầu ra)"]
-    E --> F["JSON phản hồi"]
-    G["Truy vấn báo cáo SQL / JPQL"] --> H["CustomerSpending (projection)"]
-    D -. "dùng value object" .-> I["Money (value object)"]
+    C --> D["Entity / Business Logic"]
+    D --> E["OrderResponse (Output DTO)"]
+    E --> F["Response JSON"]
+    G["SQL / JPQL Report Query"] --> H["CustomerSpending (Projection)"]
+    D -. "uses value object" .-> I["Money (Value Object)"]
 ```
 
-- **DTO** định nghĩa những gì được trao đổi qua API, có thể được version hóa độc lập với bảng dữ liệu.
-- **Projection** diễn tả hình dạng kết quả đọc, tránh tải cả entity chỉ để dựng báo cáo.
-- **Value object** thể hiện một khái niệm miền có quy tắc riêng, có thể được dùng bên trong entity/service và DTO khi hợp đồng cho phép.
+- **DTOs** define what is exchanged across the API and can be versioned independently of database tables.
+- **Projections** describe the shape of read results, avoiding loading entire entities just to build reports.
+- **Value objects** represent a domain concept with its own rules and can be used inside entities/services and DTOs when the contract permits.
 
-Không nên tái sử dụng một record duy nhất cho cả ba vai trò chỉ vì nó có cùng vài trường hôm nay. Chúng thay đổi vì những lý do khác nhau: DTO thay theo hợp đồng API, projection thay theo truy vấn, value object thay theo quy tắc miền. Khi các mục đích khác nhau, việc tạo kiểu riêng giúp giảm phụ thuộc và tránh đổi dây chuyền.
+Avoid reusing a single record for all three roles just because they happen to share a few fields today. They change for different reasons: DTOs change with API contracts, projections change with queries, and value objects change with domain rules. When purposes differ, defining separate types reduces coupling and prevents cascading changes.
 
-## 7. Checklist thực hành
+## 7. Practical Checklist
 
-Trước khi chọn `record`, hãy kiểm tra:
+Before choosing `record`, verify:
 
-1. Dữ liệu này có phải là **giá trị/snapshot** thay vì một thực thể có danh tính và vòng đời không?
-2. Tất cả component có thực sự cần công khai như một phần API không?
-3. Constructor có kiểm tra được giá trị đầu vào và thiết lập bất biến từ đầu không?
-4. Các component có bất biến không? Với collection/mảng, đã xét bản sao phòng vệ và so sánh chưa?
-5. `equals()`/`hashCode()` được sinh có đúng nghĩa nghiệp vụ không (đặc biệt với `BigDecimal`, mảng và kiểu mutable)?
-6. Framework lưu trữ/JSON đang dùng có ánh xạ record qua canonical constructor đúng cách không?
-7. Khi hợp đồng dữ liệu đổi, các nơi gọi constructor và client bên ngoài sẽ bị ảnh hưởng như thế nào?
+1. Is this data a **value/snapshot** rather than an entity with identity and lifecycle?
+2. Do all components genuinely need to be exposed as part of the API?
+3. Can the constructor validate input values and establish invariants from the start?
+4. Are the components immutable? For collections/arrays, have defensive copying and comparison semantics been addressed?
+5. Do the generated `equals()`/`hashCode()` match business semantics (especially with `BigDecimal`, arrays, and mutable types)?
+6. Does your persistence/JSON framework properly map records via their canonical constructors?
+7. When the data contract changes, how will direct constructor callers and external clients be affected?
 
-### Bài tập vận dụng
+### Practice Exercises
 
-**Bài 1 — DTO:** Tạo `RegisterUserRequest(String email, String displayName)`. Chuẩn hóa khoảng trắng cho tên, từ chối giá trị trống, và giải thích vì sao không nên để mật khẩu xuất hiện trong `toString()` của DTO dùng để ghi log.
+**Exercise 1 — DTO:** Create `RegisterUserRequest(String email, String displayName)`. Trim whitespace on the display name, reject blank values, and explain why a password should not appear in the `toString()` of a DTO used for logging.
 
-**Bài 2 — Projection:** Thiết kế `MonthlyRevenue(int year, int month, BigDecimal total)` và ánh xạ từ một truy vấn `GROUP BY`. Đảm bảo `total` không `null` và xác định cách biểu diễn tháng không có giao dịch.
+**Exercise 2 — Projection:** Design `MonthlyRevenue(int year, int month, BigDecimal total)` and map it from a `GROUP BY` query. Ensure `total` is non-`null` and decide how to represent a month with no transactions.
 
-**Bài 3 — Value object:** Tạo `ProductCode(String value)`, chuẩn hóa mã về chữ hoa (`Locale.ROOT`), kiểm tra mẫu mã hợp lệ trong compact constructor. Chứng minh hai mã khác nhau về cách viết nhưng được chuẩn hóa giống nhau sẽ `equals()`.
+**Exercise 3 — Value object:** Create `ProductCode(String value)` that normalizes the code to uppercase (`Locale.ROOT`) and validates the code format in the compact constructor. Demonstrate that two codes written differently that normalize to the same value are `equals()`.
 
-**Tiêu chí hoàn thành:** record có các component đúng nghĩa, điều kiện đầu vào rõ ràng, không lộ thay đổi ngoài ý muốn qua tham chiếu mutable, và được đặt đúng tại ranh giới DTO/projection/domain.
+**Completion criteria:** records have meaningful components, clear input constraints, do not leak unintended mutation via mutable references, and are placed cleanly at DTO/projection/domain boundaries.
 
 ---
 
-**Ghi nhớ:** `record` là công cụ biểu diễn **dữ liệu theo giá trị một cách minh bạch**. Từ Java 16 đến Java hiện đại, nó phát huy tác dụng rõ nhất khi dùng cho DTO nhỏ gọn, projection chỉ đọc và value object có bất biến; độ tin cậy đến từ thiết kế component và constructor, không chỉ từ cú pháp ngắn.
+**Remember:** `record` is a tool for transparently representing **value-based data**. From Java 16 to modern Java, it shines brightest for compact DTOs, read-only projections, and invariant-enforcing value objects; reliability comes from well-designed components and constructors, not just concise syntax.

@@ -1,23 +1,23 @@
-# `requires transitive`, `requires static` và ranh giới API
+# `requires transitive`, `requires static`, and API boundaries
 
-Trong Java 27, **Java Platform Module System (JPMS)** cho phép thư viện công khai những package được phép sử dụng và khai báo chính xác module nào cần thiết. Hai modifier đặc biệt của `requires` là **`transitive`** và **`static`** ảnh hưởng trực tiếp đến **đồ thị phụ thuộc**, khả năng **biên dịch mã của khách hàng** và việc **giải quyết module khi chạy**.
+In Java 27, the **Java Platform Module System (JPMS)** allows a library to expose usable packages and explicitly declare which modules it depends on. The two special modifiers of `requires`—**`transitive`** and **`static`**—directly affect the **dependency graph**, **client code compilation**, and **runtime module resolution**.
 
-Hiểu sai `requires transitive` dễ khiến một API công khai trả về kiểu mà module tiêu thụ không truy cập được. Hiểu sai `requires static` dễ khiến ứng dụng chỉ khởi động được trong môi trường phát triển nhưng thất bại khi truy cập loại dữ liệu không có ở runtime.
+Misunderstanding `requires transitive` easily causes a public API to return a type that consuming modules cannot access. Misunderstanding `requires static` easily results in an application that starts in development but fails when accessing a type absent at runtime.
 
-Bài học thuộc chương **Module và đóng gói thư viện** của module **JAVA_VERSION_JAVA27 — Java 27 và các kiến thức liên quan**. Nội dung dựa trên các quy tắc JPMS và công cụ JDK còn áp dụng trong Java SE 27; không sử dụng những cơ chế đóng gói đã lỗi thời làm hướng thiết kế mới.
+This lesson belongs to the **Modules and Library Packaging** chapter of the **JAVA_VERSION_JAVA27 — Java 27 and related topics** module. The content is based on JPMS rules and JDK tools applicable in Java SE 27; outdated packaging mechanisms are not used as design guidance.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `requires`, `requires transitive`, `requires static` và cách kết hợp hai modifier.
-- Đọc đúng đồ thị **readability** và hiểu vì sao tính công khai của `public` chưa đủ để truy cập kiểu từ module khác.
-- Chọn `requires transitive` khi kiểu của dependency là một phần **API công khai** của thư viện.
-- Sử dụng `requires static` cho dependency thực sự có thể thiếu khi chạy, không mặc định coi module đặt trên module path là đã được giải quyết.
-- Phân biệt `requires` với `exports`, `opens` và các ranh giới đóng gói.
-- Biên dịch, chạy và kiểm tra một ứng dụng gồm nhiều named modules với JDK 27.
+- Distinguish `requires`, `requires transitive`, `requires static`, and combining the two modifiers.
+- Read the **readability** graph accurately and understand why `public` visibility alone is insufficient to access a type from another module.
+- Choose `requires transitive` when a dependency's type is part of the library's **public API**.
+- Use `requires static` for dependencies that may genuinely be absent at runtime, without assuming a module placed on the module path is already resolved.
+- Distinguish `requires` from `exports`, `opens`, and encapsulation boundaries.
+- Compile, run, and inspect an application composed of multiple named modules with JDK 27.
 
-## 1. JPMS bổ sung ranh giới gì so với package?
+## 1. What boundaries does JPMS add beyond packages?
 
-Một **named module** có tên và khai báo `module-info.java`, ví dụ:
+A **named module** has a name and a `module-info.java` declaration, for example:
 
 ```java
 module com.example.billing {
@@ -26,57 +26,57 @@ module com.example.billing {
 }
 ```
 
-Khai báo này có hai nhóm ý nghĩa:
+This declaration carries two sets of meaning:
 
-1. `requires java.logging;` tạo phụ thuộc module, để `com.example.billing` có thể **đọc** module `java.logging`.
-2. `exports com.example.billing.api;` công khai các kiểu có mức truy cập thích hợp trong package đó tới những module đọc được `com.example.billing`.
+1. `requires java.logging;` creates a module dependency so `com.example.billing` can **read** module `java.logging`.
+2. `exports com.example.billing.api;` exposes types with appropriate visibility in that package to modules that read `com.example.billing`.
 
-Để một lớp trong module `A` dùng một kiểu `public X` thuộc module `B`, thông thường **hai điều kiện** phải cùng đúng:
+For a class in module `A` to use a `public` type `X` belonging to module `B`, normally **two conditions** must both hold:
 
-- **Readability:** `A` đọc được `B` qua `requires` hoặc một quan hệ đọc phù hợp khác.
-- **Accessibility:** package chứa `X` được `B` **export** cho `A`, và chính kiểu/thành viên đáp ứng điều kiện truy cập của Java.
+- **Readability:** `A` reads `B` via `requires` or another appropriate read relationship.
+- **Accessibility:** the package containing `X` is **exported** by `B` to `A`, and the type/member itself satisfies Java's access rules.
 
-`public` **không tự vượt qua** một package chưa được export. Ngược lại, chỉ có `requires B` cũng không cấp quyền truy cập package nội bộ của `B`.
+`public` **does not bypass** an unexported package. Conversely, having only `requires B` does not grant access to `B`'s internal packages.
 
-Một module khác `java.base` luôn có phụ thuộc ngầm định vào `java.base`; không cần viết `requires java.base;`. Không dùng `requires static java.base;`, vì modifier `static` đối với `java.base` bị ngôn ngữ từ chối.
+Any module other than `java.base` always has an implicit dependency on `java.base`; there is no need to write `requires java.base;`. Do not use `requires static java.base;`, as the `static` modifier on `java.base` is rejected by the language.
 
-## 2. Bốn cách khai báo phụ thuộc
+## 2. Four ways to declare dependencies
 
-Giả sử `api.module` sử dụng `dependency.module`:
+Suppose `api.module` uses `dependency.module`:
 
-| Khai báo bên trong `api.module` | Lúc biên dịch `api.module` | Lúc chạy, dependency có bắt buộc được giải quyết? | Module khách hàng đọc được dependency qua `api.module`? |
+| Declaration inside `api.module` | When compiling `api.module` | At runtime, must the dependency be resolved? | Does a client module read the dependency through `api.module`? |
 |---|---|---|---|
-| `requires dependency.module;` | Cần module được cung cấp | **Có**, theo phụ thuộc thông thường | **Không** chỉ nhờ dòng này |
-| `requires transitive dependency.module;` | Cần module được cung cấp | **Có** | **Có**, theo tính bắc cầu |
-| `requires static dependency.module;` | Cần module được cung cấp | **Không**; tùy chọn khi chạy | **Không** chỉ nhờ dòng này |
-| `requires static transitive dependency.module;` | Cần module được cung cấp | **Không**; tùy chọn khi chạy | **Có** ở compile time; ở runtime chỉ khi module đó được giải quyết |
+| `requires dependency.module;` | Module must be provided | **Yes**, as a standard dependency | **No**, not from this line alone |
+| `requires transitive dependency.module;` | Module must be provided | **Yes** | **Yes**, transitively |
+| `requires static dependency.module;` | Module must be provided | **No**; optional at runtime | **No**, not from this line alone |
+| `requires static transitive dependency.module;` | Module must be provided | **No**; optional at runtime | **Yes** at compile time; at runtime only if that module is resolved |
 
-Các modifier `static` và `transitive` có thể cùng xuất hiện; cú pháp `requires transitive static dependency.module;` cũng hợp lệ. Tính chất **optional khi chạy** và **lan truyền readability** là hai chiều độc lập của một khai báo.
+The `static` and `transitive` modifiers can appear together; `requires transitive static dependency.module;` is also valid syntax. Being **optional at runtime** and **propagating readability** are two independent axes of a declaration.
 
-**Chú ý:** bảng trên mô tả phụ thuộc và readability, **không** có nghĩa package của dependency tự được export. Module dependency vẫn phải `exports` package thích hợp nếu muốn module khách hàng truy cập kiểu bên trong.
+**Note:** the table above describes dependencies and readability, **not** automatic exporting of the dependency's packages. The dependency module must still `exports` the appropriate packages if client modules are to access types inside it.
 
-## 3. `requires transitive`: đưa dependency vào hợp đồng API
+## 3. `requires transitive`: bringing a dependency into the API contract
 
-Xét ba module `demo.app`, `demo.api` và `demo.types`:
+Consider three modules `demo.app`, `demo.api`, and `demo.types`:
 
 ```mermaid
 flowchart LR
     A["demo.app"] -->|"requires"| B["demo.api"]
     B -->|"requires transitive"| C["demo.types"]
-    A -.->|"readability được suy ra"| C
+    A -.->|"implied readability"| C
 ```
 
-Các module descriptor:
+The module descriptors:
 
 ```java
-// Trong module demo.types:
+// In module demo.types:
 module demo.types {
     exports demo.types;
 }
 ```
 
 ```java
-// Trong module demo.api:
+// In module demo.api:
 module demo.api {
     requires transitive demo.types;
     exports demo.api;
@@ -84,24 +84,24 @@ module demo.api {
 ```
 
 ```java
-// Trong module demo.app:
+// In module demo.app:
 module demo.app {
     requires demo.api;
 }
 ```
 
-Tại đây:
+Here:
 
-- `demo.api` đọc được `demo.types`.
-- `demo.app` đọc được `demo.api` **và** được suy ra quyền đọc `demo.types`, dù descriptor của `demo.app` không có `requires demo.types;`.
-- Khả năng đọc `demo.types` có thể tiếp tục lan truyền nếu `demo.types` cũng khai báo các phụ thuộc `requires transitive` khác.
-- `demo.app` chỉ sử dụng được những package thích hợp mà `demo.types` export; các package nội bộ không trở nên công khai.
+- `demo.api` reads `demo.types`.
+- `demo.app` reads `demo.api` **and** gets implied readability to `demo.types`, even though `demo.app`'s descriptor has no `requires demo.types;`.
+- Readability to `demo.types` can continue propagating if `demo.types` also declares other `requires transitive` dependencies.
+- `demo.app` can only use appropriate packages exported by `demo.types`; internal packages do not become public.
 
-Đây là cơ chế **readability bắc cầu**, chứ không phải “chuyển mã nguồn hoặc class của module C sang module B”.
+This is **transitive readability**, not "copying module C's source code or classes into module B."
 
-### 3.1. Vì sao API công khai thường cần `requires transitive`?
+### 3.1. Why do public APIs often need `requires transitive`?
 
-Giả sử module `demo.types` cung cấp:
+Suppose module `demo.types` provides:
 
 ```java
 package demo.types;
@@ -109,7 +109,7 @@ package demo.types;
 public record Money(long cents) {}
 ```
 
-Và module `demo.api` xuất bản:
+And module `demo.api` publishes:
 
 ```java
 package demo.api;
@@ -121,7 +121,7 @@ public interface InvoiceCalculator {
 }
 ```
 
-Khách hàng của `demo.api` cần biết kiểu `Money` khi gọi `calculate(...)`, khai báo biến hoặc tương tác với chữ ký trả về:
+Clients of `demo.api` need to know the `Money` type when calling `calculate(...)`, declaring variables, or interacting with the return signature:
 
 ```java
 import demo.api.InvoiceCalculator;
@@ -130,25 +130,25 @@ import demo.types.Money;
 Money result = calculator.calculate(3);
 ```
 
-Nếu `demo.api` chỉ có `requires demo.types;`, thì **module khách hàng không được suy ra quyền đọc** `demo.types`. Khi chỉ `requires demo.api;`, việc import `demo.types.Money` trong module khách hàng sẽ bị trình biên dịch từ chối. `requires transitive demo.types;` thể hiện rằng dependency đóng góp vào **hợp đồng công khai** của thư viện, nên khách hàng cần được đọc module đó.
+If `demo.api` only has `requires demo.types;`, then **client modules do not get implied readability** to `demo.types`. With only `requires demo.api;`, importing `demo.types.Money` in a client module will be rejected by the compiler. `requires transitive demo.types;` expresses that the dependency contributes to the library's **public contract**, so clients need to read that module.
 
-Ngược lại, nếu `demo.api` dùng thư viện xử lý dữ liệu **chỉ bên trong phần triển khai**, không đưa kiểu của nó vào API, `requires dependency.module;` thường là đủ và giúp tránh lan truyền phụ thuộc không cần thiết.
+Conversely, if `demo.api` uses a data-processing library **only internally in its implementation** without exposing its types in the API, `requires dependency.module;` is usually sufficient and avoids unnecessary dependency propagation.
 
-### 3.2. Những dạng chữ ký dễ vô tình lộ dependency
+### 3.2. Signature forms that easily leak dependencies unintentionally
 
-Hãy rà soát các thành phần trong exported API như:
+Review components in exported APIs such as:
 
-- Kiểu trả về và kiểu tham số của phương thức `public`/`protected`.
-- Trường `public`/`protected`, constructor, superclass và interface được implement/extend.
-- Generic type arguments, wildcard bounds và type parameter bounds.
-- Ngoại lệ checked trong khai báo `throws`.
-- Các kiểu annotation và metadata công khai mà người dùng API cần xử lý.
+- Return types and parameter types of `public`/`protected` methods.
+- `public`/`protected` fields, constructors, superclasses, and implemented/extended interfaces.
+- Generic type arguments, wildcard bounds, and type parameter bounds.
+- Checked exceptions in `throws` clauses.
+- Public annotation types and metadata that API consumers must process.
 
-Ví dụ `List<Money> calculate(...)` **vẫn lộ kiểu `Money`**, dù lớp chứa trực tiếp trong chữ ký là `java.util.List`. Đặt một kiểu của module khác bên trong generic parameter **không** làm mất phụ thuộc kiểu.
+For example, `List<Money> calculate(...)` **still exposes the `Money` type**, even though the outer type in the signature is `java.util.List`. Placing another module's type inside a generic parameter **does not** eliminate the type dependency.
 
-## 4. `requires static`: bắt buộc khi biên dịch, tùy chọn khi chạy
+## 4. `requires static`: mandatory at compile time, optional at runtime
 
-Định nghĩa theo JLS §7.7.1: modifier `static` làm cho dependency **bắt buộc ở compile time** nhưng **tùy chọn ở runtime**.
+Defined by JLS §7.7.1: the `static` modifier makes a dependency **mandatory at compile time** but **optional at runtime**.
 
 ```java
 module demo.api {
@@ -157,49 +157,49 @@ module demo.api {
 }
 ```
 
-Điều này có nghĩa:
+This means:
 
-1. Khi biên dịch `demo.api`, compiler cần thấy định nghĩa module `demo.annotations` và các kiểu được mã nguồn tham chiếu đến.
-2. Khi chạy ứng dụng sử dụng `demo.api`, module resolver **không tự tìm và đưa** `demo.annotations` vào đồ thị module chỉ vì dòng `requires static`.
-3. Nếu `demo.annotations` đã được đưa vào đồ thị bởi một phụ thuộc thông thường khác hoặc `--add-modules`, `demo.api` sẽ có quan hệ readability tới nó theo quy tắc giải quyết module.
-4. Nếu mã thực thi hoặc reflection thực sự cần một kiểu không có mặt khi chạy, chương trình **có thể thất bại** khi tải hoặc liên kết kiểu, hoặc khi gọi vào nhánh cần kiểu đó. `requires static` không tự tạo fallback và cũng không biến phụ thuộc thành một thư viện “tự có nếu cần”.
+1. When compiling `demo.api`, the compiler must see the definition of module `demo.annotations` and any types referenced in source code.
+2. When running an application using `demo.api`, the module resolver **does not automatically locate and add** `demo.annotations` to the module graph just because of `requires static`.
+3. If `demo.annotations` is already brought into the graph by another regular dependency or `--add-modules`, `demo.api` will have a readability edge to it under module resolution rules.
+4. If executing code or reflection actually needs a type that is absent at runtime, the program **can fail** when loading or linking the type, or when executing the branch needing that type. `requires static` does not create a fallback automatically and does not turn a dependency into a library that is "present whenever needed."
 
-Ví dụ sử dụng phù hợp: một thư viện dùng annotation có `RetentionPolicy.SOURCE` để hỗ trợ kiểm tra ở thời điểm biên dịch, nhưng **không** tham chiếu đến annotation khi chạy.
+Appropriate usage example: a library uses an annotation with `RetentionPolicy.SOURCE` to assist compile-time checks, without referencing the annotation at runtime.
 
-### 4.1. “Có trên module path” chưa có nghĩa “được giải quyết”
+### 4.1. "Present on the module path" does not mean "resolved"
 
-Phải phân biệt:
+Distinguish between:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| **Observable module** | Module có thể được tìm thấy trong nguồn/module path/hệ thống ở giai đoạn tương ứng |
-| **Resolved module** | Module thực sự nằm trong đồ thị được xây dựng từ các root modules |
-| **Readable module** | Module mà module hiện tại có quyền đọc trong đồ thị |
-| **Exported package** | Package được module sở hữu mở quyền truy cập kiểu ở mức ngôn ngữ cho module đọc thích hợp |
+| **Observable module** | A module that can be found in source/module path/system modules at the corresponding phase |
+| **Resolved module** | A module actually included in the graph built from the root modules |
+| **Readable module** | A module that the current module has permission to read in the graph |
+| **Exported package** | A package whose owning module grants language-level type access to modules with appropriate readability |
 
-Một module có thể **observable** nhưng không được giải quyết ở runtime. Chỉ đặt `demo.annotations` trên `--module-path` không bắt buộc runtime resolver thêm nó vào đồ thị chỉ vì `requires static demo.annotations;`.
+A module can be **observable** yet not resolved at runtime. Merely placing `demo.annotations` on `--module-path` does not force the runtime resolver to add it to the graph just for `requires static demo.annotations;`.
 
-Nếu thật sự muốn thêm một optional module có sẵn vào root set khi khởi động:
+If you genuinely want to add an available optional module to the root set at startup:
 
 ```bash
 java --module-path mods --add-modules demo.annotations --module demo.app/demo.app.Main
 ```
 
-Lệnh minh họa này **không tự sửa mã nguồn**. Tùy trường hợp, dependency thông thường của module khác cũng có thể đưa `demo.annotations` vào đồ thị. Nếu một module khác bắt buộc cần `demo.annotations` nhưng tệp module không tồn tại, việc khởi chạy có thể thất bại ngay trong giai đoạn giải quyết.
+This illustrative command **does not fix source code on its own**. Depending on the case, a regular dependency of another module might also bring `demo.annotations` into the graph. If another module requires `demo.annotations` unconditionally and the module artifact does not exist, startup can fail during resolution.
 
-### 4.2. Không coi mọi thư viện “thỉnh thoảng dùng” là `requires static`
+### 4.2. Do not treat every "occasionally used" library as `requires static`
 
-Nếu đường đi khởi động **luôn** khởi tạo một lớp hoặc thực thi thao tác cần dependency đó, khai báo `requires static` không làm nó tự trở nên tùy chọn. Một ứng dụng thực sự có tùy chọn bật/tắt tính năng còn cần:
+If the startup path **always** instantiates a class or executes an operation requiring that dependency, declaring `requires static` does not magically make it optional. A genuinely optional feature also requires:
 
-- Phân tách các loại dữ liệu và đường đi thực thi phụ thuộc vào thư viện tùy chọn.
-- Kiểm tra tính hiện diện/phù hợp theo cơ chế được thiết kế và xử lý trường hợp vắng mặt.
-- Có phương án chạy, kiểm thử và đóng gói **có** lẫn **không có** dependency đó.
+- Separating types and execution paths that depend on the optional library.
+- Checking presence/suitability via an intentional mechanism and handling the absent case.
+- Running, testing, and packaging **both with** and **without** that dependency.
 
-Không nên dùng `requires static` để che giấu một dependency thực chất bắt buộc.
+Do not use `requires static` to disguise a dependency that is effectively mandatory.
 
-## 5. Khi kết hợp `static` với `transitive`
+## 5. Combining `static` with `transitive`
 
-Khai báo:
+Declaration:
 
 ```java
 module demo.api {
@@ -208,28 +208,28 @@ module demo.api {
 }
 ```
 
-Kết hợp hai chính sách:
+Combines both policies:
 
-- **Compile time:** `demo.api` cần `demo.optionaltypes`; các module khách hàng đọc `demo.api` có thể được suy ra quyền đọc `demo.optionaltypes` theo tính bắc cầu.
-- **Runtime:** `demo.optionaltypes` **không** được bắt buộc giải quyết chỉ vì dòng này. Nếu nó thực sự được giải quyết từ một root/phụ thuộc khác, quan hệ readability bắc cầu tương ứng mới áp dụng trên đồ thị runtime.
+- **Compile time:** `demo.api` requires `demo.optionaltypes`; client modules reading `demo.api` receive implied readability to `demo.optionaltypes` transitively.
+- **Runtime:** `demo.optionaltypes` is **not** required to be resolved solely because of this line. Only if it is actually resolved via another root/dependency does the corresponding transitive readability apply in the runtime graph.
 
-Cách kết hợp này có thể cần thiết khi hợp đồng API tham chiếu một kiểu từ module tùy chọn **mà một số cách dùng API có thể hoàn toàn không cần tải kiểu đó lúc chạy**. Tuy nhiên, đây là thiết kế cần xem xét rất kỹ: một khách hàng gọi phương thức có chữ ký liên quan đến kiểu tùy chọn có thể gặp lỗi runtime nếu module đó vắng mặt.
+This combination can be necessary when an API contract references a type from an optional module **while some ways of using the API never load that type at runtime**. However, this design needs careful review: a client calling a method whose signature involves the optional type can hit runtime errors if that module is absent.
 
-**Khuyến nghị:** nếu một kiểu là phần cốt lõi bắt buộc trong API, thường dùng `requires transitive` thay vì `requires static transitive`. Nếu chỉ một tính năng nâng cao cần dependency, cân nhắc tách phần tích hợp thành module riêng, có API hoặc service provider thích hợp. Không mặc định “static + transitive” luôn là cách làm cho dependency vừa công khai vừa an toàn khi thiếu.
+**Recommendation:** if a type is a mandatory core part of the API, usually use `requires transitive` instead of `requires static transitive`. If only an advanced feature needs the dependency, consider extracting the integration into a separate module with an appropriate API or service provider. Do not assume "static + transitive" always makes a dependency both public and safe when missing.
 
-## 6. `requires` không thay cho `exports` hoặc `opens`
+## 6. `requires` does not replace `exports` or `opens`
 
-JPMS phân biệt **quyền đọc module** và **quyền truy cập package**:
+JPMS separates **module readability** from **package accessibility**:
 
-| Directive | Tác động chính | Điều không tự làm |
+| Directive | Primary effect | What it does not do automatically |
 |---|---|---|
-| `requires M;` | Module hiện tại đọc `M` | Không công khai package của mình hoặc của `M` |
-| `requires transitive M;` | Khách hàng được lan truyền readability tới `M` | Không tự export package chưa công khai của `M` |
-| `exports p;` | Các module đọc module hiện tại có thể truy cập kiểu công khai trong `p` | Không tự thêm `requires` cho khách hàng |
-| `exports p to M;` | Chỉ export package `p` tới module `M` | Không cho module khác quyền truy cập tương tự |
-| `opens p;` / `opens p to M;` | Cho phép deep reflection vào package `p` theo phạm vi đã chỉ định | Không thay `exports` cho truy cập mã nguồn thông thường |
+| `requires M;` | Current module reads `M` | Does not expose its own packages or `M`'s packages |
+| `requires transitive M;` | Clients receive propagated readability to `M` | Does not automatically export unexported packages of `M` |
+| `exports p;` | Modules reading the current module can access public types in `p` | Does not automatically add `requires` for clients |
+| `exports p to M;` | Exports package `p` only to module `M` | Does not grant other modules the same access |
+| `opens p;` / `opens p to M;` | Allows deep reflection into package `p` within the specified scope | Does not replace `exports` for normal source access |
 
-Ví dụ mô tả module thư viện với một package public và một package nội bộ:
+Example describing a library module with a public package and an internal package:
 
 ```java
 module com.example.storage {
@@ -238,21 +238,21 @@ module com.example.storage {
 }
 ```
 
-Nếu `com.example.storage.internal` không được export thì lớp `public` trong package đó **không tự trở thành API bên ngoài module**. `requires transitive com.example.storage` ở một module khác cũng không thay đổi quy tắc đóng gói này.
+If `com.example.storage.internal` is not exported, a `public` class in that package **does not become an external module API**. Adding `requires transitive com.example.storage` in another module does not alter this encapsulation rule either.
 
-Khi framework cần reflection vào một package cụ thể, dùng `opens package.name to framework.module;` nếu có lý do rõ ràng. Không mở toàn bộ module chỉ để chữa một lỗi truy cập đơn lẻ.
+When a framework needs reflection into a specific package, use `opens package.name to framework.module;` if clearly justified. Do not open an entire module just to fix a single access error.
 
-**Lưu ý:** các directive `exports p to M` hoặc `opens p to M` phải được khai báo trong module sở hữu **package p**; module khách hàng không thể tự yêu cầu export package của module khác bằng `requires`.
+**Note:** `exports p to M` or `opens p to M` directives must be declared in the module that owns **package `p`**; a client module cannot force another module to export a package using `requires`.
 
-## 7. Ví dụ hoàn chỉnh với bốn named modules
+## 7. Complete example with four named modules
 
-Ví dụ sau chứng minh đồng thời:
+The following example simultaneously demonstrates:
 
-1. `demo.app` chỉ `requires demo.api` nhưng vẫn truy cập `demo.types.Money` nhờ `demo.api requires transitive demo.types`.
-2. `demo.api` dùng annotation của `demo.annotations` khi biên dịch thông qua `requires static`.
-3. Chương trình vẫn chạy khi **không có** module `demo.annotations` ở runtime, vì annotation có retention `SOURCE` và chương trình không cần kiểu đó lúc chạy.
+1. `demo.app` only `requires demo.api` yet still accesses `demo.types.Money` because `demo.api requires transitive demo.types`.
+2. `demo.api` uses an annotation from `demo.annotations` at compile time via `requires static`.
+3. The program still runs **without** module `demo.annotations` at runtime, because the annotation has `SOURCE` retention and the program does not need that type at runtime.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory layout
 
 ```text
 src/
@@ -270,11 +270,11 @@ src/
     demo/app/Main.java
 ```
 
-Thư mục ngay dưới `src` trùng với **tên module**. Bên trong mỗi module là `module-info.java` và package path của mã nguồn.
+Each directory directly under `src` matches the **module name**. Inside each module are `module-info.java` and the source package path.
 
-### 7.2. Module khai báo kiểu dữ liệu: `demo.types`
+### 7.2. Data type module: `demo.types`
 
-Tệp `src/demo.types/module-info.java`:
+File `src/demo.types/module-info.java`:
 
 ```java
 module demo.types {
@@ -282,7 +282,7 @@ module demo.types {
 }
 ```
 
-Tệp `src/demo.types/demo/types/Money.java`:
+File `src/demo.types/demo/types/Money.java`:
 
 ```java
 package demo.types;
@@ -296,11 +296,11 @@ public record Money(long cents) {
 }
 ```
 
-`Money` là một record công khai, nhưng module tiêu thụ chỉ truy cập được nó nếu **đọc được** `demo.types` và `demo.types` export package chứa record.
+`Money` is a public record, yet consuming modules can only access it if they **read** `demo.types` and `demo.types` exports the package containing the record.
 
-### 7.3. Module annotation dùng khi biên dịch: `demo.annotations`
+### 7.3. Compile-time annotation module: `demo.annotations`
 
-Tệp `src/demo.annotations/module-info.java`:
+File `src/demo.annotations/module-info.java`:
 
 ```java
 module demo.annotations {
@@ -308,7 +308,7 @@ module demo.annotations {
 }
 ```
 
-Tệp `src/demo.annotations/demo/annotations/BuildChecked.java`:
+File `src/demo.annotations/demo/annotations/BuildChecked.java`:
 
 ```java
 package demo.annotations;
@@ -323,11 +323,11 @@ import java.lang.annotation.Target;
 public @interface BuildChecked {}
 ```
 
-`BuildChecked` ở ví dụ chỉ là một **annotation đánh dấu**, tự nó không chạy validator hay annotation processor nào. `SOURCE` nghĩa là annotation không được giữ trong class file sau biên dịch, rất thích hợp để minh họa một phụ thuộc chỉ cần lúc compile.
+`BuildChecked` in this example is just a **marker annotation**; by itself it runs no validator or annotation processor. `SOURCE` means the annotation is not retained in the compiled class file, making it ideal for illustrating a compile-only dependency.
 
-### 7.4. Module thư viện công khai: `demo.api`
+### 7.4. Public library module: `demo.api`
 
-Tệp `src/demo.api/module-info.java`:
+File `src/demo.api/module-info.java`:
 
 ```java
 module demo.api {
@@ -338,7 +338,7 @@ module demo.api {
 }
 ```
 
-Tệp `src/demo.api/demo/api/InvoiceService.java`:
+File `src/demo.api/demo/api/InvoiceService.java`:
 
 ```java
 package demo.api;
@@ -357,11 +357,11 @@ public final class InvoiceService {
 }
 ```
 
-Phương thức `total(...)` trả về `Money`, nên `demo.types` là một phần API được lộ cho khách hàng. `BuildChecked` chỉ xuất hiện trong mã nguồn và không tham gia logic runtime của `InvoiceService`.
+The `total(...)` method returns `Money`, so `demo.types` is part of the API exposed to clients. `BuildChecked` appears only in source code and does not participate in the runtime logic of `InvoiceService`.
 
-### 7.5. Module ứng dụng: `demo.app`
+### 7.5. Application module: `demo.app`
 
-Tệp `src/demo.app/module-info.java`:
+File `src/demo.app/module-info.java`:
 
 ```java
 module demo.app {
@@ -369,7 +369,7 @@ module demo.app {
 }
 ```
 
-Tệp `src/demo.app/demo/app/Main.java`:
+File `src/demo.app/demo/app/Main.java`:
 
 ```java
 package demo.app;
@@ -385,28 +385,28 @@ public final class Main {
 }
 ```
 
-`demo.app` **không khai báo** `requires demo.types;`, nhưng vẫn dùng `Money` nhờ tính bắc cầu của `demo.api`. Không có tham chiếu nào tới `demo.annotations` trong mã ứng dụng.
+`demo.app` **does not declare** `requires demo.types;`, yet still uses `Money` thanks to the transitivity of `demo.api`. There are no references to `demo.annotations` in the application code.
 
-## 8. Biên dịch và chạy ví dụ với JDK 27
+## 8. Compiling and running the example with JDK 27
 
-Các lệnh bên dưới chạy từ thư mục chứa `src/`. Sau khi tự tạo các tệp theo đúng cấu trúc mục 7:
+The commands below run from the directory containing `src/`. After creating all files according to the structure in section 7:
 
 ```bash
 javac --module-source-path src -d mods --module demo.annotations,demo.types,demo.api,demo.app
 java --module-path mods --module demo.app/demo.app.Main
 ```
 
-Kết quả:
+Output:
 
 ```text
 Total: 300
 ```
 
-`javac --module-source-path src` nhận các source module theo thư mục; `-d mods` tạo output theo module. `java --module-path mods --module demo.app/demo.app.Main` chạy lớp `demo.app.Main` trong module `demo.app`. Không cần bật preview.
+`javac --module-source-path src` recognizes module sources by directory; `-d mods` generates output per module. `java --module-path mods --module demo.app/demo.app.Main` runs class `demo.app.Main` in module `demo.app`. Preview features do not need to be enabled.
 
-### 8.1. Chạy mà không đưa `demo.annotations` vào runtime
+### 8.1. Running without placing `demo.annotations` in runtime
 
-Để kiểm chứng phụ thuộc `requires static`, chỉ đưa ba module thực sự cần chạy vào thư mục `runmods`. Ví dụ **PowerShell** (chạy tại thư mục bài thực hành, không phải thư mục mã nguồn module Java 27 trong dự án học tập):
+To verify the `requires static` dependency, copy only the three modules actually needed at runtime into the `runmods` directory. **PowerShell** example (run inside your practice directory, not the Java 27 module source directory in the learning repository):
 
 ```powershell
 New-Item -ItemType Directory -Force -Path runmods | Out-Null
@@ -417,29 +417,29 @@ Copy-Item -Recurse -Path mods/demo.app -Destination runmods/demo.app
 java --module-path runmods --module demo.app/demo.app.Main
 ```
 
-Kết quả vẫn là `Total: 300`. `runmods` **không chứa** `demo.annotations`, nhưng ứng dụng không tải annotation chỉ dùng trong mã nguồn. Điều này chứng minh *optional ở runtime* đối với ví dụ cụ thể, **không** chứng minh rằng mọi module `requires static` đều có thể thiếu mà không gây lỗi.
+The output is still `Total: 300`. `runmods` **does not contain** `demo.annotations`, yet the application does not load an annotation used only in source code. This proves *runtime optionality* for this specific example; it does **not** prove that every `requires static` module can be omitted without error.
 
-Nếu dùng Linux hoặc macOS, thay bước copy bằng thao tác sao chép ba thư mục module tương ứng trong shell. Điểm quyết định là **module path khi chạy chỉ chứa `demo.types`, `demo.api` và `demo.app`**.
+On Linux or macOS, replace the copy step with copying the three corresponding module directories in the shell. The decisive point is that **the runtime module path contains only `demo.types`, `demo.api`, and `demo.app`**.
 
-### 8.2. Điều gì xảy ra nếu đổi `requires transitive` thành `requires`?
+### 8.2. What happens if `requires transitive` is changed to `requires`?
 
-Hãy thử sửa **trong bài thực hành riêng**:
+Try editing **in your own practice copy**:
 
 ```java
-// Thay cho "requires transitive demo.types;" trong demo.api:
+// Replacing "requires transitive demo.types;" in demo.api:
 requires demo.types;
 ```
 
-Sau khi biên dịch lại cả các module, `demo.app` không còn được suy ra quyền đọc `demo.types`, nên dòng `import demo.types.Money;` trong `Main.java` sẽ không biên dịch. Có hai giải pháp mang ý nghĩa thiết kế khác nhau:
+After recompiling the modules, `demo.app` no longer receives implied readability to `demo.types`, so `import demo.types.Money;` in `Main.java` will fail to compile. There are two solutions with different design meanings:
 
-1. **Khôi phục `requires transitive demo.types;` ở `demo.api`** nếu `Money` là thành phần được khách hàng sử dụng qua API mà thư viện muốn công khai.
-2. **Thêm `requires demo.types;` vào `demo.app`** nếu ứng dụng cố tình sở hữu dependency trực tiếp đó và không dựa vào API lan truyền. Khi đó module app gắn chặt hơn với chi tiết cấu trúc thư viện.
+1. **Restore `requires transitive demo.types;` in `demo.api`** if `Money` is a component clients use through the API the library intends to expose.
+2. **Add `requires demo.types;` to `demo.app`** if the application intentionally owns that direct dependency rather than relying on a transitive API. In that case, the app module is more tightly coupled to library structure details.
 
-Không dùng `--add-reads` hoặc các flag phá encapsulation làm giải pháp mặc định thay cho một module descriptor đúng. Chúng có trường hợp sử dụng đặc biệt (chẩn đoán/kiểm thử/tích hợp), không phải phương án thiết kế API bền vững.
+Do not use `--add-reads` or encapsulation-breaking flags as a default substitute for a proper module descriptor. They have specialized use cases (diagnostics/testing/integration), not sustainable API design.
 
-## 9. Ranh giới API: chỉ export những gì có chủ đích
+## 9. API boundaries: export only what is intentional
 
-Hãy xét một thư viện có cấu trúc logic:
+Consider a library with the logical structure:
 
 ```text
 com.example.payment/
@@ -457,19 +457,19 @@ module com.example.payment {
 }
 ```
 
-Package `com.example.payment.internal` không được export. Dù `DatabaseAdapter` được khai báo `public` trong package đó, module khách hàng vẫn không được truy cập kiểu đó bằng đường biên dịch thông thường. Đây là **strong encapsulation ở mức module**.
+Package `com.example.payment.internal` is not exported. Even though `DatabaseAdapter` is declared `public` in that package, client modules still cannot access that type through normal compilation. This is **module-level strong encapsulation**.
 
-Khi thiết kế library module:
+When designing a library module:
 
-- Export package chứa **contract** mà khách hàng được phép dùng.
-- Giữ implementation classes, adapters, serializers, storage details ở package không export khi chúng không phải phần API.
-- Tránh đưa kiểu nội bộ vào chữ ký `public`/`protected` trong package đã export; chỉ có `public` không biến kiểu thuộc package nội bộ thành kiểu khách hàng sử dụng được.
-- Nếu framework cần deep reflection, mở **package tối thiểu** bằng `opens ... to ...` thay vì tự động export mọi thứ.
-- Khi tham chiếu kiểu của module thứ ba trong API, xem xét `requires transitive` tương ứng và tác động tới phiên bản/khả năng tương thích của thư viện.
+- Export packages containing the **contract** that clients are permitted to use.
+- Keep implementation classes, adapters, serializers, and storage details in unexported packages when they are not part of the API.
+- Avoid putting internal types into `public`/`protected` signatures in exported packages; `public` alone does not make a type in an internal package usable by clients.
+- If a framework needs deep reflection, open the **minimal package** with `opens ... to ...` rather than automatically exporting everything.
+- When referencing types from a third-party module in the API, evaluate `requires transitive` and its impact on library versioning and compatibility.
 
-## 10. Phụ thuộc triển khai không nên bị lan truyền vô cớ
+## 10. Implementation dependencies should not be propagated gratuitously
 
-Không phải dependency nào nằm trong thư viện cũng phải `requires transitive`. Ví dụ:
+Not every dependency in a library should use `requires transitive`. For example:
 
 ```java
 module com.example.reports {
@@ -479,21 +479,21 @@ module com.example.reports {
 }
 ```
 
-Giả sử:
+Suppose:
 
-- `com.example.reports.api.ReportService` nhận hoặc trả về `com.example.reportmodel.Report`.
-- `java.logging.Logger` chỉ được dùng trong code triển khai của thư viện.
+- `com.example.reports.api.ReportService` accepts or returns `com.example.reportmodel.Report`.
+- `java.logging.Logger` is used only inside the library's implementation code.
 
-Khi đó:
+Then:
 
-- `requires transitive com.example.reportmodel;` hợp lý vì `Report` là kiểu thuộc API khách hàng.
-- `requires java.logging;` đủ vì khách hàng không cần sử dụng Logger chỉ để gọi API báo cáo.
+- `requires transitive com.example.reportmodel;` makes sense because `Report` is a type belonging to the client API.
+- `requires java.logging;` is sufficient because clients do not need to use `Logger` just to call the reporting API.
 
-Tư duy này giúp tránh để người tiêu thụ một thư viện vô tình phụ thuộc vào hàng loạt module chỉ phục vụ chi tiết thực thi. Tuy nhiên, đừng đổi một dependency thành `static` chỉ vì không muốn nó bị lan truyền; `static` nói về **tính tùy chọn khi chạy**, không phải việc giữ dependency private. Để giữ dependency không lan truyền, dùng `requires` thông thường.
+This mindset prevents consumers of a library from unintentionally depending on a host of modules that only serve implementation details. However, do not change a dependency to `static` just because you do not want it propagated; `static` is about **runtime optionality**, not keeping a dependency private. To avoid propagating a dependency, use a regular `requires`.
 
-## 11. Rủi ro khi API công khai phụ thuộc kiểu optional
+## 11. Risks when a public API depends on optional types
 
-Một thiết kế đáng cân nhắc:
+A design worth careful consideration:
 
 ```java
 module com.example.clientapi {
@@ -502,139 +502,139 @@ module com.example.clientapi {
 }
 ```
 
-Nếu chữ ký công khai trong `com.example.clientapi` chứa kiểu từ `com.example.optionalmodel`:
+If public signatures in `com.example.clientapi` contain types from `com.example.optionalmodel`:
 
-- Khách hàng có thể biên dịch khi dependency optional đó **có mặt**.
-- Khi chạy mà module optional **không được giải quyết**, các thao tác phải tải, dùng hoặc liên kết kiểu optional có thể thất bại.
-- Những đường đi không đụng đến kiểu optional **có thể** tiếp tục hoạt động, nhưng khả năng này phụ thuộc mã, sự liên kết và các thư viện liên quan; không được hứa rằng toàn bộ API đều an toàn khi thiếu dependency.
+- Clients can compile when that optional dependency **is present**.
+- At runtime when the optional module is **not resolved**, operations that must load, use, or link the optional type can fail.
+- Code paths that never touch the optional type **may** continue working, but that depends on the code, linking, and related libraries; you cannot promise the entire API is safe when the dependency is missing.
 
-Nếu nhiều người dùng chỉ cần lõi ứng dụng, giải pháp dễ kiểm soát thường là **tách module tích hợp**:
+If many users only need the core application, a more controllable solution is often **splitting out an integration module**:
 
 ```mermaid
 flowchart LR
-    A["com.example.core: hợp đồng lõi"] --> B["Ứng dụng lõi"]
+    A["com.example.core: core contract"] --> B["Core application"]
     C["com.example.optional.integration"] --> A
-    C --> D["Module thư viện bổ sung"]
+    C --> D["Additional library module"]
 ```
 
-Ứng dụng chỉ phụ thuộc lõi không phải đưa các kiểu của thư viện bổ sung vào compile/runtime path. Module tích hợp có thể được cài đặt hoặc đưa vào đồ thị khi người dùng thực sự chọn tính năng. Khi dùng ServiceLoader, cần khai báo và kiểm thử `uses`/`provides` đúng hợp đồng; `requires static` một mình không tự cấu hình cơ chế plugin.
+Applications depending only on core do not need to put the additional library's types on the compile/runtime path. The integration module can be installed or brought into the graph when the user actually selects that feature. When using `ServiceLoader`, declare and test `uses`/`provides` properly per contract; `requires static` alone does not configure a plugin mechanism.
 
-## 12. Đọc đồ thị module thay vì đoán theo JAR
+## 12. Reading the module graph instead of guessing from JARs
 
-Một JAR trên module path có thể **observable** nhưng không nằm trong đồ thị runtime. Quy trình tư duy:
+A JAR on the module path can be **observable** without being in the runtime graph. Mental workflow:
 
 ```mermaid
 flowchart TD
-    A["Chọn root modules"] --> B["Giải quyết các requires bắt buộc"]
-    B --> C["Thêm phụ thuộc bắc cầu và tính readability"]
-    C --> D{"Optional module có được giải quyết từ nơi khác?"}
-    D -->|Có| E["Tạo readability edge phù hợp"]
-    D -->|Không| F["Không thêm chỉ vì requires static"]
-    E --> G["Kiểm tra package được export và quyền truy cập"]
+    A["Select root modules"] --> B["Resolve mandatory requires"]
+    B --> C["Add transitive dependencies and compute readability"]
+    C --> D{"Is optional module resolved from elsewhere?"}
+    D -->|Yes| E["Create appropriate readability edge"]
+    D -->|No| F["Do not add solely for requires static"]
+    E --> G["Check exported packages and access permissions"]
     F --> G
 ```
 
-Đây là sơ đồ khái quát chứ không mô phỏng đầy đủ tất cả chi tiết thuật toán resolution. Đặc tả `java.lang.module` nêu rõ hai bước **enumeration** và **readability graph**, cùng tính tùy chọn của `requires static`.
+This is a high-level diagram and does not simulate all details of the resolution algorithm. The `java.lang.module` specification details the **enumeration** and **readability graph** steps, along with the optionality of `requires static`.
 
-Đừng đồng nhất các tầng sau:
+Do not conflate the following layers:
 
-1. **Module path:** nơi JVM có thể tìm thấy định nghĩa module.
-2. **Module resolution:** quá trình chọn module nào tham gia đồ thị.
-3. **Readability:** cạnh phụ thuộc trong đồ thị.
-4. **Exports/opens:** quyền truy cập package và deep reflection.
-5. **Java accessibility:** `public`, `protected` và các quy tắc truy cập kiểu/thành viên.
+1. **Module path:** where the JVM can find module definitions.
+2. **Module resolution:** the process of selecting which modules participate in the graph.
+3. **Readability:** dependency edges within the graph.
+4. **Exports/opens:** package access and deep reflection permissions.
+5. **Java accessibility:** `public`, `protected`, and type/member access rules.
 
-Việc một JAR chứa class nào đó không làm mã trong named module tự động truy cập được class đó.
+The fact that a JAR contains a certain class does not automatically make that class accessible to code in a named module.
 
-## 13. Kiểm tra dependency và module descriptor bằng công cụ JDK
+## 13. Inspecting dependencies and module descriptors with JDK tools
 
-### 13.1. Xem descriptor và đồ thị khi chạy
+### 13.1. Viewing descriptors and the runtime graph
 
-Sau khi biên dịch ví dụ mục 7:
+After compiling the example in section 7:
 
 ```bash
 java --module-path mods --describe-module demo.api
 java --show-module-resolution --module-path mods --module demo.app/demo.app.Main
 ```
 
-Lệnh đầu hiển thị descriptor của `demo.api`, gồm các phụ thuộc và package export. Lệnh thứ hai in thông tin module resolution ở đầu quá trình chạy; có thể quan sát việc `demo.app` yêu cầu `demo.api`, và `demo.api` kéo theo `demo.types`.
+The first command displays `demo.api`'s descriptor, including dependencies and exported packages. The second prints module resolution information at startup; you can observe `demo.app` requiring `demo.api`, and `demo.api` pulling in `demo.types`.
 
-Đừng diễn giải việc `demo.annotations` xuất hiện **trên module path** là bằng chứng nó đã được đưa vào runtime graph. Với ứng dụng có các root hoặc tùy chọn khác, tập resolved modules có thể thay đổi.
+Do not interpret `demo.annotations` appearing **on the module path** as proof that it has been included in the runtime graph. For applications with different roots or options, the set of resolved modules can change.
 
-### 13.2. Dùng `jdeps` để kiểm tra dependency của API
+### 13.2. Using `jdeps` to inspect API dependencies
 
-`jdeps` là công cụ phân tích dependency trên class/JAR/module đã biên dịch:
+`jdeps` analyzes dependencies on compiled classes/JARs/modules:
 
 ```bash
 jdeps --module-path mods --api-only --module demo.api
 ```
 
-`--api-only` tập trung vào những phụ thuộc có thể xuất hiện trong chữ ký của thành phần `public`/`protected`, như tham số, kiểu trả về hoặc `throws`. Đây là cách hỗ trợ phát hiện việc vô tình lộ kiểu từ dependency qua API. Nó **không** thay thế review thiết kế hoặc kiểm thử module khách hàng bằng cách biên dịch thật.
+`--api-only` focuses on dependencies that can appear in signatures of `public`/`protected` members, such as parameters, return types, or `throws`. It helps detect accidental exposure of dependency types through the API. It **does not** replace design reviews or testing client modules through actual compilation.
 
-### 13.3. Cảnh báo khi compile
+### 13.3. Compile-time warnings
 
-Có thể bật các nhóm cảnh báo liên quan:
+Relevant warning groups can be enabled:
 
 ```bash
 javac -Xlint:exports -Xlint:module --module-source-path src -d mods --module demo.annotations,demo.types,demo.api,demo.app
 ```
 
-`-Xlint:exports` hỗ trợ phát hiện vấn đề liên quan tới module exports; `-Xlint:module` hỗ trợ cảnh báo về hệ thống module. Khi phụ thuộc vào **automatic module**, cân nhắc thêm `-Xlint:requires-transitive-automatic` để phát hiện trường hợp `requires transitive` trỏ tới automatic module chưa có hợp đồng module descriptor ổn định.
+`-Xlint:exports` helps detect issues related to module exports; `-Xlint:module` provides warnings about the module system. When depending on an **automatic module**, consider adding `-Xlint:requires-transitive-automatic` to detect cases where `requires transitive` points to an automatic module lacking a stable module descriptor contract.
 
-Không nên tự sửa bằng cách export toàn bộ package chỉ để loại bỏ cảnh báo. Hãy xác định API nào thực sự được phép công khai.
+Do not fix warnings by exporting all packages just to silence them. Identify which APIs are genuinely intended to be public.
 
-## 14. Đóng gói thư viện: module path và class path
+## 14. Library packaging: module path vs. class path
 
-Với thư viện **modular JAR**, tệp `module-info.class` nằm ở gốc JAR và định nghĩa module. Ví dụ sau giả định các lớp đã được biên dịch vào `mods/demo.api`:
+For a **modular JAR** library, `module-info.class` resides at the root of the JAR and defines the module. The following example assumes classes have been compiled into `mods/demo.api`:
 
 ```bash
 jar --create --file demo.api.jar -C mods/demo.api .
 ```
 
-Nếu biên dịch được cả bốn module ở bài thực hành, có thể đóng gói tương tự từng thư mục module ra JAR riêng. Khi chạy trên **module path**, JVM đọc descriptor và áp dụng quy tắc JPMS.
+If all four modules from the exercise are compiled, each module directory can be packaged similarly into its own JAR. When run on the **module path**, the JVM reads the descriptor and enforces JPMS rules.
 
-Nếu đưa một JAR lên **class path** thay vì module path, mã thường thuộc **unnamed module** và không tham gia cấu hình named module theo cách giống hệt. Vì vậy, không giả định kiểm thử trên class path đã kiểm chứng `requires transitive`/`requires static`. Với library hướng JPMS, tối thiểu cần kiểm thử một **named-module consumer** chạy trên module path.
+If a JAR is placed on the **class path** instead of the module path, code typically belongs to the **unnamed module** and does not participate in named-module configuration in the same way. Therefore, do not assume testing on the class path verifies `requires transitive`/`requires static`. For libraries targeting JPMS, at a minimum test a **named-module consumer** running on the module path.
 
-**Automatic modules** có ích trong quá trình chuyển một thư viện chưa có `module-info.class` vào module path, nhưng tên và package export của chúng không nhất thiết ổn định khi thư viện được modularize chính thức. Với thiết kế thư viện mới, ưu tiên descriptor và tên module được quản lý có chủ đích, thay vì phụ thuộc lâu dài vào tên suy luận từ JAR.
+**Automatic modules** are helpful when moving a library without `module-info.class` onto the module path, but their names and exported packages are not guaranteed to stay stable once the library is formally modularized. For new library designs, prefer explicit descriptors and intentionally managed module names rather than relying long-term on names inferred from JAR filenames.
 
-## 15. Lỗi thường gặp
+## 15. Common errors
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Situation | Cause | Remedy |
 |---|---|---|
-| App import kiểu trong API nhưng javac báo package không visible | App đọc `demo.api` nhưng không đọc module chứa kiểu trả về | Chọn `requires transitive` khi đây là API được công khai; hoặc app khai báo phụ thuộc trực tiếp |
-| Có `requires transitive` nhưng vẫn không truy cập được class | Module chứa class **không export** package, hoặc class không có quyền truy cập phù hợp | Kiểm tra `exports` và modifier của kiểu |
-| Đánh dấu mọi dependency là `transitive` | Lan truyền phụ thuộc triển khai không cần thiết | Chỉ dùng `transitive` khi chính sách API yêu cầu |
-| Dùng `requires static` cho một thư viện luôn được gọi khi chạy | Dependency không được tự giải quyết; có thể gặp lỗi tải/liên kết kiểu | Dùng `requires` thông thường nếu dependency bắt buộc |
-| Thấy module optional trên module path rồi tưởng tự có trong runtime graph | Nhầm observable với resolved | Kiểm tra roots, `--add-modules` và `--show-module-resolution` |
-| Dùng `requires static transitive` để “bảo đảm API optional luôn chạy” | Readability và sự tồn tại của mã tại runtime là hai việc khác nhau | Kiểm thử vắng mặt; cân nhắc tách module tích hợp |
-| `public` class trong package nội bộ vẫn bị từ chối | Package chưa export | Export package chỉ khi đó thực sự là public API |
-| Dùng `opens` để thay `exports` cho mã nguồn Java thông thường | `opens` dành cho reflection, không phải truy cập compile-time như `exports` | Dùng đúng directive theo loại truy cập |
-| Dùng `--add-exports` để sửa lỗi đóng gói trong production | Che giấu API boundary sai và tạo coupling | Sửa descriptor/chữ ký API hoặc thiết kế lại package |
-| Chạy được trên class path nhưng lỗi trên module path | Hai chế độ có mô hình module khác nhau | Biên dịch và kiểm thử trên module path |
-| Public method trả về kiểu thuộc module chỉ dùng bên trong | Lộ implementation detail và tạo dependency cho khách hàng | Dùng DTO/contract do API sở hữu hoặc khai báo transitive có chủ đích |
+| App imports API type but `javac` reports package not visible | App reads `demo.api` but does not read the module containing the return type | Choose `requires transitive` when part of the public API; or have app declare direct dependency |
+| `requires transitive` is present yet class is still inaccessible | Module containing the class **does not export** the package, or class lacks appropriate visibility | Check `exports` and type modifiers |
+| Marking every dependency as `transitive` | Propagates implementation dependencies unnecessarily | Use `transitive` only when the API policy requires it |
+| Using `requires static` for a library always called at runtime | Dependency is not resolved automatically; class-loading/linking errors can occur | Use regular `requires` if the dependency is mandatory |
+| Seeing optional module on module path and assuming it is in runtime graph | Confusing observable with resolved | Check roots, `--add-modules`, and `--show-module-resolution` |
+| Using `requires static transitive` to "guarantee optional API always runs" | Readability and code presence at runtime are two different things | Test absence; consider splitting out an integration module |
+| `public` class in internal package is still rejected | Package is not exported | Export package only if it is truly public API |
+| Using `opens` instead of `exports` for normal Java source code | `opens` is for reflection, not compile-time access like `exports` | Use the right directive for each access kind |
+| Using `--add-exports` to fix encapsulation errors in production | Hides flawed API boundaries and creates coupling | Fix descriptor/API signatures or redesign packages |
+| Works on class path but fails on module path | The two modes have different module models | Compile and test on the module path |
+| Public method returns type from an internal-only module | Leaks implementation detail and forces dependency onto clients | Use an API-owned DTO/contract or declare `transitive` intentionally |
 
-## 16. Checklist review API trước khi phát hành
+## 16. Pre-release API review checklist
 
-1. **Ranh giới package:** Các package được `exports` có thực sự chứa API công khai không? Package nội bộ có bị export nhầm không?
-2. **Readability:** Module khách hàng chỉ `requires` thư viện có thể biên dịch khi dùng tất cả kiểu trong chữ ký public API không?
-3. **Transitive:** Mỗi `requires transitive` đã có lý do cụ thể từ chữ ký API hoặc hợp đồng sử dụng chưa?
-4. **Static:** Phụ thuộc `requires static` có thật sự được phép vắng mặt lúc chạy? Đã kiểm thử môi trường vắng mặt chưa?
-5. **Kết hợp:** Nếu dùng `requires static transitive`, những đường đi API nào còn dùng được khi dependency không resolved?
-6. **Exports:** Các package của dependency được cần đến có thực sự export cho khách hàng không?
-7. **Reflection:** Có thể dùng `opens package to framework.module` theo phạm vi tối thiểu thay vì mở toàn bộ module không?
-8. **Build và kiểm thử:** Đã kiểm tra cả compile-time module path, runtime module graph và trường hợp thiếu optional module chưa?
-9. **Tính tương thích:** Thay đổi tên module, chuyển package giữa module hoặc loại bỏ một `requires transitive` có làm mã khách hàng bị lỗi không?
-10. **Công cụ:** Đã xem `javac -Xlint:exports`, `jdeps --api-only` và `java --show-module-resolution` khi thích hợp chưa?
+1. **Package boundaries:** Do `exports` packages genuinely contain public API? Are any internal packages exported by mistake?
+2. **Readability:** Can a client module that only `requires` the library compile when using all types in public API signatures?
+3. **Transitive:** Does every `requires transitive` have a concrete justification from an API signature or usage contract?
+4. **Static:** Is a `requires static` dependency genuinely allowed to be absent at runtime? Has the absent environment been tested?
+5. **Combined:** If `requires static transitive` is used, which API paths remain usable when the dependency is unresolved?
+6. **Exports:** Are the needed packages of dependencies actually exported to clients?
+7. **Reflection:** Can minimally scoped `opens package to framework.module` be used instead of opening the entire module?
+8. **Build and testing:** Have the compile-time module path, runtime module graph, and missing optional module scenarios all been tested?
+9. **Compatibility:** Would renaming a module, moving packages between modules, or removing a `requires transitive` break client code?
+10. **Tools:** Have `javac -Xlint:exports`, `jdeps --api-only`, and `java --show-module-resolution` been checked where appropriate?
 
-**Quy tắc ghi nhớ:** `requires` trả lời “module này cần đọc module nào”; `transitive` trả lời “module khách hàng có được suy ra quan hệ đọc này không”; `static` trả lời “dependency có thể vắng mặt khi chạy không”; còn `exports`/`opens` quyết định **đường biên truy cập vào package**. Không nên dùng một directive để thay thế trách nhiệm của directive khác.
+**Rule of thumb:** `requires` answers "which modules does this module need to read"; `transitive` answers "do client modules receive this read edge implicitly"; `static` answers "can this dependency be absent at runtime"; and `exports`/`opens` determine **package access boundaries**. Do not use one directive to substitute for another's responsibility.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official references
 
-- [Java SE 27 — JLS §7.7: Module Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.7): cú pháp `module-info.java`, các directive và module declaration.
-- [Java SE 27 — JLS §7.7.1: Dependences](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.7.1): `requires`, `transitive`, `static` và các lỗi khai báo phụ thuộc.
-- [Java SE 27 — JLS §7.7.2: Exported and Opened Packages](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.7.2): ranh giới `exports` và `opens`.
-- [Java SE 27 — java.lang.module: Module Resolution](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/package-summary.html): resolver, readability graph và phụ thuộc optional tại runtime.
-- [Java SE 27 — ModuleDescriptor.Requires.Modifier](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/ModuleDescriptor.Requires.Modifier.html): các modifier `TRANSITIVE` và `STATIC` ở runtime descriptor.
-- [Java SE 27 — javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--module-source-path`, `--module` và `-Xlint`.
-- [Java SE 27 — java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--module-path`, `--module`, `--add-modules` và `--show-module-resolution`.
-- [Java SE 27 — jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): phân tích module dependency và `--api-only`.
+- [Java SE 27 — JLS §7.7: Module Declarations](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.7): `module-info.java` syntax, directives, and module declarations.
+- [Java SE 27 — JLS §7.7.1: Dependences](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.7.1): `requires`, `transitive`, `static`, and dependency declaration errors.
+- [Java SE 27 — JLS §7.7.2: Exported and Opened Packages](https://docs.oracle.com/en/java/javase/27/docs/specs/jls/jls-7.html#jls-7.7.2): `exports` and `opens` boundaries.
+- [Java SE 27 — java.lang.module: Module Resolution](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/package-summary.html): resolver, readability graph, and runtime optional dependencies.
+- [Java SE 27 — ModuleDescriptor.Requires.Modifier](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/lang/module/ModuleDescriptor.Requires.Modifier.html): `TRANSITIVE` and `STATIC` modifiers in runtime descriptors.
+- [Java SE 27 — javac Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/javac.html): `--module-source-path`, `--module`, and `-Xlint`.
+- [Java SE 27 — java Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/java.html): `--module-path`, `--module`, `--add-modules`, and `--show-module-resolution`.
+- [Java SE 27 — jdeps Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jdeps.html): module dependency analysis and `--api-only`.

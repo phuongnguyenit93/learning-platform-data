@@ -1,105 +1,105 @@
-# Ví dụ khử trùng lặp liên tiếp hoặc gom nhóm theo điều kiện
+# Examples: Consecutive Deduplication and Conditional Grouping
 
-Custom Gatherer cho phép xây dựng một intermediate operation của Stream khi `map()`, `filter()` hoặc `flatMap()` chưa diễn đạt được quy tắc xử lý. Hai bài toán điển hình là nhớ phần tử trước để loại bỏ các giá trị trùng liên tiếp, hoặc giữ một nhóm đang mở rồi phát nhóm đó khi gặp phần tử không còn thỏa điều kiện.
+A Custom Gatherer lets you build a Stream intermediate operation when `map()`, `filter()`, or `flatMap()` cannot express the processing rule. Two classic problems are remembering the previous element to drop consecutive duplicates, or holding an open group and emitting it once an element no longer satisfies the condition.
 
-Điểm cốt lõi của một Gatherer tùy biến là quản lý state có vòng đời rõ ràng, xử lý từng phần tử qua integrator và gửi kết quả xuống downstream. Nếu Gatherer cần giữ dữ liệu đến cuối nguồn, finisher sẽ phát phần còn lại. Các ví dụ trong bài dùng API chính thức từ Java 24, không cần bật preview.
+The core of a custom Gatherer is managing state with a clear lifecycle, processing each element via an integrator, and sending results downstream. If the Gatherer needs to retain data until the source ends, the finisher emits the remainder. The examples in this article use the official API available since Java 24, requiring no preview flags.
 
-## Trạng thái API
+## API Status
 
-Stream Gatherers được preview trong Java 22 và Java 23, sau đó hoàn tất bằng JEP 485 trong Java 24:
+Stream Gatherers were previewed in Java 22 and Java 23, then finalized by JEP 485 in Java 24:
 
-| Phiên bản | JEP | Trạng thái |
+| Version | JEP | Status |
 |---|---|---|
-| Java 22 | JEP 461 | Preview lần đầu |
-| Java 23 | JEP 473 | Preview lần thứ hai |
-| Java 24 | JEP 485 | Chính thức, không còn preview |
-| Java 25, 26 và 27 | — | API ổn định |
+| Java 22 | JEP 461 | First preview |
+| Java 23 | JEP 473 | Second preview |
+| Java 24 | JEP 485 | Official, no longer preview |
+| Java 25, 26, and 27 | — | Stable API |
 
-Các kiểu `Gatherer`, `Gatherers`, `Gatherer.Integrator` và `Gatherer.Downstream` nằm trong `java.util.stream`, thuộc module `java.base`. Từ Java 24, có thể dùng `Stream.gather()` và tự tạo Gatherer mà không cần `--enable-preview`. Khi viết mã cho JDK mới, hãy theo Javadoc của phiên bản đích vì các ví dụ preview cũ có thể khác API cuối cùng.
+`Gatherer`, `Gatherers`, `Gatherer.Integrator`, and `Gatherer.Downstream` reside in `java.util.stream`, part of module `java.base`. Since Java 24, you can use `Stream.gather()` and create custom Gatherers without `--enable-preview`. When writing code for a newer JDK, follow the Javadoc of your target version, as older preview examples may differ from the final API.
 
-## Mô hình của một custom Gatherer
+## Model of a Custom Gatherer
 
-`Gatherer<T, A, R>` mô tả phép biến đổi từ các phần tử đầu vào kiểu `T` sang các phần tử đầu ra kiểu `R`, có thể dùng state trung gian kiểu `A`:
+`Gatherer<T, A, R>` describes a transformation from input elements of type `T` to output elements of type `R`, optionally using intermediate state of type `A`:
 
 ```java
 Gatherer<T, A, R>
 ```
 
-| Kiểu | Vai trò |
+| Type | Role |
 |---|---|
-| `T` | Kiểu phần tử từ upstream |
-| `A` | Kiểu state nội bộ mà Gatherer quản lý |
-| `R` | Kiểu phần tử phát xuống downstream |
+| `T` | Element type from upstream |
+| `A` | Internal state type managed by the Gatherer |
+| `R` | Element type emitted downstream |
 
-Một Gatherer có thể được xây dựng từ bốn hàm:
+A Gatherer can be constructed from four functions:
 
-| Thành phần | Vai trò | Thời điểm gọi |
+| Component | Role | When called |
 |---|---|---|
-| Initializer | Tạo state mới | Khi bắt đầu một lần thực thi hoặc một partition |
-| Integrator | Xử lý một phần tử đầu vào, cập nhật state và có thể phát kết quả | Với từng phần tử upstream |
-| Combiner | Ghép hai state độc lập thành một state | Khi Gatherer hỗ trợ thực thi song song |
-| Finisher | Phát dữ liệu còn giữ trong state hoặc hoàn tất xử lý | Khi upstream kết thúc |
+| Initializer | Creates fresh state | At the start of an execution or a partition |
+| Integrator | Processes an input element, updates state, and may emit results | For each upstream element |
+| Combiner | Merges two independent states into one | When the Gatherer supports parallel execution |
+| Finisher | Emits remaining buffered state or finalizes processing | When upstream ends |
 
-Không phải Gatherer nào cũng cần đủ bốn hàm. Với logic phụ thuộc encounter order như so sánh hai phần tử kề nhau hoặc gom nhóm liên tiếp, `Gatherer.ofSequential()` thường là lựa chọn đúng. Factory này nhận initializer, integrator và tùy chọn finisher; nó không yêu cầu combiner.
+Not every Gatherer needs all four functions. For logic dependent on encounter order—such as comparing adjacent elements or grouping consecutive elements—`Gatherer.ofSequential()` is usually the right choice. This factory accepts an initializer, an integrator, and an optional finisher; it does not require a combiner.
 
-### Vòng đời xử lý
+### Processing lifecycle
 
 ```text
 initializer()
       |
       v
-Tạo state mới
+Create fresh state
       |
       v
-Nhận phần tử T từ upstream
+Receive element T from upstream
       |
       v
 integrator(state, element, downstream)
       |
-      +---- cập nhật state
+      +---- update state
       |
-      +---- downstream.push(R) ----> bước kế tiếp trong Stream
+      +---- downstream.push(R) ----> next stage in Stream
       |
-      +---- return true ----------> nhận phần tử kế tiếp
+      +---- return true ----------> receive next element
       |
-      +---- return false ---------> dừng nhận input
+      +---- return false ---------> stop receiving input
       |
       v
-upstream kết thúc
+upstream ends
       |
       v
 finisher(state, downstream)
       |
       v
-Phát phần dữ liệu còn lại (nếu có)
+Emit remaining data (if any)
 ```
 
-`integrator` có hai cách giao tiếp khác nhau:
+`integrator` communicates in two distinct ways:
 
-- Giá trị trả về `true` nghĩa là Gatherer muốn tiếp tục nhận phần tử đầu vào; `false` nghĩa là dừng tích hợp thêm input.
-- `downstream.push(value)` gửi một giá trị đầu ra tới bước kế tiếp. Nó trả về `false` khi downstream không còn nhận thêm phần tử.
+- Returning `true` means the Gatherer wants to continue receiving input elements; `false` means stop integrating further inputs.
+- `downstream.push(value)` sends an output value to the next stage. It returns `false` when downstream no longer accepts more elements.
 
-Không nhầm hai tín hiệu này. Nếu `push()` trả về `false`, integrator thường phải trả về `false` để dừng upstream. Nếu muốn bỏ qua phần tử hiện tại nhưng tiếp tục đọc nguồn, không gọi `push()` và trả về `true`.
+Do not confuse these two signals. If `push()` returns `false`, the integrator should typically return `false` to stop upstream. If you want to skip the current element while continuing to read the source, do not call `push()` and return `true`.
 
-Gatherer không được giữ tham chiếu đến state hoặc `Downstream` lâu hơn thời gian gọi hàm được truyền tham chiếu đó; cũng không chia sẻ các tham chiếu này sang thread khác. State phải do initializer tạo và chỉ được dùng theo vòng đời mà Stream Gatherer quy định.
+A Gatherer must not retain a reference to state or `Downstream` longer than the duration of the function call that received that reference; nor may it share these references across threads. State must be created by the initializer and used strictly within the lifecycle defined by Stream Gatherers.
 
-## Ví dụ 1: loại bỏ các phần tử trùng liên tiếp
+## Example 1: Removing Consecutive Duplicate Elements
 
-Giả sử một luồng sự kiện có trạng thái:
+Suppose an event stream contains statuses:
 
 ```text
 OPEN, OPEN, ACTIVE, ACTIVE, ACTIVE, CLOSED, CLOSED
 ```
 
-Ta chỉ muốn phát một giá trị khi trạng thái khác trạng thái ngay trước đó:
+We only want to emit a value when the status differs from the immediately preceding one:
 
 ```text
 OPEN, ACTIVE, CLOSED
 ```
 
-Đây không phải `distinct()` thông thường. `distinct()` loại bỏ mọi giá trị trùng trong toàn bộ Stream, còn yêu cầu này chỉ loại bỏ những phần tử trùng đứng cạnh nhau. Ví dụ `OPEN, ACTIVE, OPEN` phải giữ cả hai lần xuất hiện của `OPEN`.
+This is not standard `distinct()`. `distinct()` removes all duplicates across the entire Stream, whereas this requirement only drops duplicates adjacent to one another. For example, `OPEN, ACTIVE, OPEN` must keep both occurrences of `OPEN`.
 
-### Cài đặt Gatherer
+### Implementing the Gatherer
 
 ```java
 import java.util.Objects;
@@ -134,14 +134,14 @@ public final class ConsecutiveDistinct {
 }
 ```
 
-State chỉ cần hai trường:
+State needs only two fields:
 
-- `hasPrevious` phân biệt Stream chưa có phần tử nào với trường hợp phần tử trước là `null`.
-- `previous` giữ giá trị gần nhất để so sánh với phần tử hiện tại.
+- `hasPrevious` distinguishes an empty Stream with no elements yet from the case where the previous element was `null`.
+- `previous` holds the most recent value to compare against the current element.
 
-Khi gặp phần tử trùng, integrator không phát gì xuống downstream nhưng trả `true` để tiếp tục đọc. Khi gặp phần tử mới, nó cập nhật state rồi gọi `downstream.push(element)`. Kết quả của `push()` được trả thẳng về integrator để tôn trọng yêu cầu dừng của downstream.
+When encountering a duplicate element, the integrator emits nothing downstream and returns `true` to keep reading. When encountering a new element, it updates state and calls `downstream.push(element)`. The result of `push()` is returned directly from the integrator to respect downstream stop requests.
 
-### Sử dụng
+### Usage
 
 ```java
 import java.util.List;
@@ -155,33 +155,33 @@ List<String> states = Stream.of(
 System.out.println(states);
 ```
 
-Kết quả:
+Output:
 
 ```text
 [OPEN, ACTIVE, CLOSED]
 ```
 
-Với đầu vào `[A, B, A]`, kết quả là `[A, B, A]`. Đây là điểm khác biệt quan trọng với `distinct()`, vốn chỉ phát một lần mỗi giá trị trong toàn bộ luồng.
+With input `[A, B, A]`, the output is `[A, B, A]`. That is the key difference from `distinct()`, which emits each value only once across the entire stream.
 
-## Ví dụ 2: gom các phần tử liên tiếp có cùng khóa
+## Example 2: Grouping Consecutive Elements with the Same Key
 
-Một bài toán gần với loại bỏ trùng liên tiếp là gom các phần tử thành nhóm khi chúng có cùng khóa. Khi khóa thay đổi, Gatherer phát nhóm hiện tại rồi bắt đầu nhóm mới.
+A problem closely related to consecutive deduplication is grouping elements together while they share the same key. When the key changes, the Gatherer emits the current group and starts a new one.
 
-Ví dụ dữ liệu log có service name:
+For instance, log entries with service names:
 
 ```text
 api, api, billing, billing, search, api
 ```
 
-Ta muốn nhận các nhóm liên tiếp:
+We want consecutive groups:
 
 ```text
 [[api, api], [billing, billing], [search], [api]]
 ```
 
-Nhóm cuối cùng vẫn phải được phát khi upstream kết thúc, ngay cả khi không có phần tử tiếp theo làm khóa thay đổi. Vì thế ví dụ này cần finisher.
+The final group must still be emitted when upstream ends, even though there is no subsequent element to trigger a key change. Therefore, this example needs a finisher.
 
-### Cài đặt `groupConsecutiveBy`
+### Implementing `groupConsecutiveBy`
 
 ```java
 import java.util.ArrayList;
@@ -243,17 +243,17 @@ public final class ConsecutiveGroups {
 }
 ```
 
-Integrator thực hiện ba việc:
+The integrator performs three steps:
 
-1. Tính khóa của phần tử hiện tại bằng `keyExtractor`.
-2. Nếu khóa khác khóa nhóm hiện tại, tạo bản sao bất biến của nhóm cũ và phát xuống downstream.
-3. Bắt đầu nhóm mới nếu cần, thêm phần tử hiện tại rồi tiếp tục đọc upstream.
+1. Computes the current element's key using `keyExtractor`.
+2. If the key differs from the current group's key, creates an unmodifiable snapshot of the old group and pushes it downstream.
+3. Starts a new group if needed, adds the current element, and continues reading upstream.
 
-Finisher phát nhóm cuối cùng còn trong state. Nếu không có finisher, nhóm cuối sẽ bị mất vì không có phần tử kế tiếp để kích hoạt nhánh “khóa thay đổi”.
+The finisher emits the final group remaining in state. Without the finisher, the last group would be lost because no subsequent element arrives to trigger the "key changed" branch.
 
-`Collections.unmodifiableList(new ArrayList<>(...))` tạo snapshot độc lập và không chặn phần tử `null`. Nếu dùng `List.copyOf(...)`, cần bảo đảm các phần tử trong nhóm không null vì `List.copyOf` từ chối null.
+`Collections.unmodifiableList(new ArrayList<>(...))` creates an independent snapshot without rejecting `null` elements. If you use `List.copyOf(...)`, ensure group elements are non-null because `List.copyOf` rejects nulls.
 
-### Sử dụng với log entry
+### Usage with log entries
 
 ```java
 import java.util.List;
@@ -275,13 +275,13 @@ List<List<LogEntry>> groups = logs.stream()
         .toList();
 ```
 
-Các nhóm lần lượt chứa hai log `api`, hai log `billing`, một log `search`, rồi một log `api`. Lần xuất hiện cuối của `api` không nhập vào nhóm đầu vì giữa chúng có nhóm khác. Đây là *grouping consecutive*, không phải `Collectors.groupingBy()`.
+The groups sequentially contain two `api` logs, two `billing` logs, one `search` log, and then one `api` log. The final occurrence of `api` is not merged into the first group because other groups sit between them. This is *consecutive grouping*, not `Collectors.groupingBy()`.
 
-## Gom nhóm theo điều kiện thay vì khóa
+## Grouping by Condition Instead of Key
 
-Không phải lúc nào điều kiện nhóm cũng là bằng nhau của một khóa. Có thể mở rộng cùng mô hình state để so sánh phần tử mới với phần tử trước hoặc với thông tin của nhóm đang mở.
+The grouping condition does not always have to be key equality. You can extend the same state pattern to compare a new element against the previous element or against metadata of the open group.
 
-Ví dụ, chia chuỗi số thành các đoạn tăng liên tiếp. Với `[2, 3, 4, 1, 5, 6, 2]`, kết quả mong muốn là `[[2, 3, 4], [1, 5, 6], [2]]`. Điều kiện bắt đầu nhóm mới là `current <= previous`.
+For example, splitting a number sequence into strictly increasing runs. Given `[2, 3, 4, 1, 5, 6, 2]`, the desired result is `[[2, 3, 4], [1, 5, 6], [2]]`. The condition to start a new group is `current <= previous`.
 
 ```java
 import java.util.ArrayList;
@@ -320,78 +320,78 @@ static Gatherer<Integer, ?, List<Integer>> increasingRuns() {
 }
 ```
 
-`List.getLast()` có từ Java 21, nên ví dụ này phù hợp với JDK 24 trở lên. Nếu dự án cần dùng API collection cũ hơn, có thể thay bằng `state.current.get(state.current.size() - 1)`.
+`List.getLast()` has been available since Java 21, so this example fits JDK 24 and later. If a project needs an older collection API, you can replace it with `state.current.get(state.current.size() - 1)`.
 
-Ví dụ minh họa cách định nghĩa ranh giới nhóm bằng điều kiện giữa phần tử mới và phần tử cuối của nhóm hiện tại. Với điều kiện phức tạp hơn, nên tách predicate thành một hàm có tên rõ nghĩa và kiểm thử các trường hợp biên như phần tử đầu, phần tử cuối, chuỗi rỗng và giá trị bằng nhau.
+The example illustrates defining group boundaries via a condition between the new element and the last element of the current group. For more complex conditions, extract the predicate into a clearly named method and test edge cases such as the first element, last element, empty sequences, and equal values.
 
-## Vì sao các ví dụ dùng `ofSequential()`?
+## Why Do These Examples Use `ofSequential()`?
 
-Loại bỏ trùng liên tiếp và gom nhóm liên tiếp đều phụ thuộc encounter order. Nếu Stream bị chia thành nhiều partition, hai phần có thể kết thúc/bắt đầu bằng các giá trị cần so sánh hoặc gộp vào cùng một nhóm. Một combiner đúng phải biết cách ghép phần tử cuối của state bên trái với phần tử đầu của state bên phải, đồng thời giữ đúng thứ tự và quy tắc phát output.
+Consecutive deduplication and consecutive grouping both depend on encounter order. If a Stream is split into multiple partitions, two segments may end and begin with values that must be compared or merged into the same group. A valid combiner would need to know how to stitch the last element of the left state with the first element of the right state while preserving exact ordering and emission rules.
 
-Không có combiner hợp lệ thì không được giả định Gatherer có thể chạy song song. `ofSequential()` diễn đạt chính xác yêu cầu: integrator xử lý lần lượt và không cung cấp combiner. Gọi `.parallel()` ở upstream không biến Gatherer tuần tự thành Gatherer song song.
+Without a valid combiner, you must not pretend the Gatherer can run in parallel. `ofSequential()` expresses the exact requirement: the integrator processes sequentially and provides no combiner. Calling `.parallel()` upstream does not turn a sequential Gatherer into a parallel Gatherer.
 
-Nếu thiết kế một Gatherer có thể kết hợp state, dùng `Gatherer.of(initializer, integrator, combiner, finisher)` và phải chứng minh combiner bảo toàn ngữ nghĩa. Combiner không chỉ là thao tác nối hai list một cách máy móc: nó phải đảm bảo kết quả cuối tương đương với xử lý toàn bộ encounter order theo một lượt.
+If you design a Gatherer whose states can be combined, use `Gatherer.of(initializer, integrator, combiner, finisher)` and prove that the combiner preserves semantics. A combiner is not just mechanically concatenating two lists: it must guarantee the final result matches processing the entire encounter order in one pass.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `distinct()` khi chỉ muốn loại trùng liền kề | Làm mất cả những giá trị lặp lại ở vị trí xa nhau | Viết state giữ phần tử trước bằng custom Gatherer |
-| Quên phát nhóm cuối trong finisher | Mất dữ liệu còn đệm khi upstream kết thúc | Finisher phải phát phần còn lại |
-| Trả `false` khi muốn bỏ qua một phần tử | Dừng đọc toàn bộ upstream | Bỏ qua output nhưng trả `true` |
-| Bỏ qua kết quả `downstream.push()` | Tiếp tục làm việc dù downstream đã từ chối output | Propagate `false` từ `push()` về integrator |
-| Phát cùng một mutable list rồi tiếp tục sửa nó | Nhiều output cùng phản ánh trạng thái cuối | Phát snapshot độc lập hoặc giá trị bất biến |
-| Dùng một state singleton chung cho mọi lần chạy | Trạng thái rò rỉ giữa các pipeline | Tạo state mới trong initializer |
-| Viết Gatherer phụ thuộc thứ tự nhưng lại cung cấp combiner sai | Kết quả parallel không tương đương kết quả tuần tự | Dùng `ofSequential()` hoặc chứng minh combiner đúng |
-| Giữ tham chiếu `Downstream` sau khi integrator/finisher kết thúc | Vi phạm vòng đời API và có thể gây lỗi thực thi | Chỉ dùng Downstream trong lời gọi hiện tại |
+| Using `distinct()` when only adjacent deduplication is wanted | Drops repeated values that appear far apart | Write state holding the previous element with a custom Gatherer |
+| Forgetting to emit the final group in the finisher | Loses buffered data when upstream finishes | Finisher must emit remaining elements |
+| Returning `false` when wanting to skip an element | Stops reading the entire upstream | Skip emitting output, but return `true` |
+| Ignoring the return value of `downstream.push()` | Keeps working even after downstream rejected output | Propagate `false` from `push()` back from the integrator |
+| Emitting the same mutable list and continuing to mutate it | Multiple outputs reflect the final mutated state | Emit an independent snapshot or immutable value |
+| Using a shared singleton state across all runs | State leaks between pipelines | Create fresh state in the initializer |
+| Writing an order-dependent Gatherer with a broken combiner | Parallel output does not match sequential output | Use `ofSequential()` or prove the combiner is correct |
+| Retaining a `Downstream` reference after integrator/finisher returns | Violates API lifecycle and can cause runtime errors | Use Downstream only within the current invocation |
 
-## Cách kiểm thử một custom Gatherer
+## How to Test a Custom Gatherer
 
-Trước khi đưa Gatherer vào pipeline thật, kiểm tra tối thiểu các trường hợp:
+Before putting a Gatherer into a production pipeline, verify at least these cases:
 
-1. Stream rỗng: finisher không phát nhóm hoặc giá trị giả.
-2. Stream chỉ có một phần tử: phần tử phải được phát đúng một lần.
-3. Mọi phần tử giống nhau: chỉ phát một giá trị với distinct liên tiếp, hoặc một nhóm duy nhất với group-by-key.
-4. Mọi phần tử khác nhau: mỗi phần tử trở thành một nhóm riêng.
-5. Phần tử đầu/cuối tạo ranh giới nhóm: finisher vẫn phát nhóm cuối.
-6. Downstream short-circuit: integrator tôn trọng kết quả `push()` và không tiếp tục đọc input không cần thiết.
-7. Dữ liệu có `null` nếu nghiệp vụ cho phép: classifier và quy tắc so sánh phải xử lý rõ ràng.
-8. Nhiều lần chạy cùng một Gatherer instance: initializer phải tạo state mới, không mang state từ lần chạy trước.
+1. Empty stream: the finisher emits no spurious groups or values.
+2. Single-element stream: the element is emitted once properly.
+3. All identical elements: emits only one value for consecutive distinct, or a single group for group-by-key.
+4. All distinct elements: each element becomes its own group.
+5. First/last elements forming group boundaries: the finisher still emits the final group.
+6. Downstream short-circuiting: the integrator respects `push()` results and stops reading unnecessary input.
+7. Data containing `null` if permitted by the domain: classifier and comparison rules handle nulls explicitly.
+8. Multiple runs on the same Gatherer instance: the initializer creates fresh state without carrying over state from previous runs.
 
-Một kiểm tra nhỏ với `toList()` hữu ích cho output đầy đủ; kiểm tra short-circuit nên dùng downstream như `findFirst()` hoặc `limit(1)` để xác nhận Gatherer dừng đúng lúc.
+A small test with `toList()` checks full output; testing short-circuiting should use a downstream such as `findFirst()` or `limit(1)` to verify the Gatherer stops at the right time.
 
-## Khi nào nên dùng custom Gatherer?
+## When Should You Use a Custom Gatherer?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Chuyển từng phần tử một-một | `map()` |
-| Mở rộng từng phần tử thành nhiều phần tử | `flatMap()` hoặc `mapMulti()` |
-| Loại bỏ mọi phần tử trùng trong toàn bộ Stream | `distinct()` |
-| Loại bỏ phần tử trùng chỉ khi đứng cạnh nhau | Custom Gatherer giữ phần tử trước |
-| Gom các phần tử liền nhau có cùng khóa | Custom Gatherer có state nhóm và finisher |
-| Gom mọi phần tử theo khóa bất kể vị trí | `Collectors.groupingBy()` |
-| Gom thành cửa sổ cố định hoặc trượt | `Gatherers.windowFixed()` hoặc `windowSliding()` |
-| Cần tích lũy prefix | `Gatherers.scan()` |
+| Transform each element one-to-one | `map()` |
+| Expand each element into multiple elements | `flatMap()` or `mapMulti()` |
+| Remove all duplicates across the entire Stream | `distinct()` |
+| Remove duplicates only when adjacent | Custom Gatherer retaining the previous element |
+| Group adjacent elements sharing a key | Custom Gatherer with group state and finisher |
+| Group all elements by key regardless of position | `Collectors.groupingBy()` |
+| Group into fixed or sliding windows | `Gatherers.windowFixed()` or `windowSliding()` |
+| Prefix accumulation | `Gatherers.scan()` |
 
-Ưu tiên các intermediate operation và built-in Gatherers khi chúng đã diễn đạt đúng yêu cầu. Chỉ viết custom Gatherer khi logic cần state, buffering, phát nhóm ở cuối, điều khiển downstream hoặc quy tắc xử lý riêng. Giữ state nhỏ, không để lộ mutable object ra ngoài và chọn chế độ tuần tự nếu chưa có cách ghép state song song đúng.
+Prefer standard intermediate operations and built-in Gatherers when they already express the requirement cleanly. Only write a custom Gatherer when logic needs state, buffering, trailing group emission, downstream control, or custom processing rules. Keep state small, never expose mutable objects outward, and choose sequential mode unless a valid parallel state merge exists.
 
-## Biên dịch và chạy
+## Compiling and Running
 
-Các ví dụ dùng `Gatherer` và `Stream.gather()` ổn định từ Java 24. Biên dịch với JDK 24 trở lên:
+The examples use `Gatherer` and `Stream.gather()`, which are stable starting in Java 24. Compile with JDK 24 or later:
 
 ```bash
 javac --release 24 CustomGathererDemo.java
 java CustomGathererDemo
 ```
 
-Không cần `--enable-preview`. Nếu dự án đặt target cao hơn, thay `24` bằng mức `--release` phù hợp.
+No `--enable-preview` is required. If your project targets a higher release, replace `24` with the appropriate `--release` level.
 
-## Tài liệu tham khảo
+## References
 
-- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — hoàn tất Stream Gatherers trong Java 24.
-- [Gatherer — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html) — factory methods, initializer, integrator, combiner, finisher và quy tắc triển khai.
-- [Gatherer.Integrator — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Integrator.html) — semantics của giá trị boolean trả về từ `integrate()`.
-- [Gatherer.Downstream — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Downstream.html) — `push()` và `isRejecting()`.
-- [Stream — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html) — intermediate operation `gather()`.
-- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — preview lần đầu trong Java 22.
-- [JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) — preview lần thứ hai trong Java 23.
+- [JEP 485: Stream Gatherers](https://openjdk.org/jeps/485) — finalized Stream Gatherers in Java 24.
+- [Gatherer — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.html) — factory methods, initializer, integrator, combiner, finisher, and implementation rules.
+- [Gatherer.Integrator — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Integrator.html) — semantics of boolean values returned from `integrate()`.
+- [Gatherer.Downstream — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Gatherer.Downstream.html) — `push()` and `isRejecting()`.
+- [Stream — Java SE 27 API](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/util/stream/Stream.html) — `gather()` intermediate operation.
+- [JEP 461: Stream Gatherers (Preview)](https://openjdk.org/jeps/461) — first preview in Java 22.
+- [JEP 473: Stream Gatherers (Second Preview)](https://openjdk.org/jeps/473) — second preview in Java 23.

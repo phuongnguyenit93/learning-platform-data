@@ -1,37 +1,37 @@
-# Quan hệ giữa số học kiểm tra tràn trong StrictMath và các phép toán tương ứng trong Math
+# Relationship Between Checked Arithmetic in `StrictMath` and Equivalent Operations in `Math`
 
-## 1. Mục tiêu và ngữ cảnh Java 14
+## 1. Objectives and Java 14 context
 
-Java có hai lớp tiện ích số học quen thuộc trong package `java.lang`: **`Math`** và **`StrictMath`**. Cả hai cung cấp những phương thức tính toán số nguyên có **kiểm tra tràn (*exact arithmetic*)**, chẳng hạn `addExact`, `subtractExact`, `multiplyExact`, `incrementExact`, `decrementExact`, `negateExact` và `toIntExact`.
+Java has two familiar arithmetic utility classes in package `java.lang`: **`Math`** and **`StrictMath`**. Both provide **overflow-checked integer arithmetic (*exact arithmetic*)** methods, such as `addExact`, `subtractExact`, `multiplyExact`, `incrementExact`, `decrementExact`, `negateExact`, and `toIntExact`.
 
-Với một phép toán số nguyên có thể biểu diễn được trong kiểu đích, các phương thức `...Exact` tương ứng của `Math` và `StrictMath` **trả cùng kết quả**. Nếu phép tính toán học nằm ngoài miền giá trị của kiểu đích, **cả hai ném `ArithmeticException`** thay vì lặng lẽ cho kết quả bị cuộn vòng như toán tử `+`, `-`, `*` hay toán tử đổi dấu `-x` thông thường.
+For an integer operation representable in the target type, the corresponding `...Exact` methods in `Math` and `StrictMath` **return the same result**. If the mathematical calculation falls outside the target type's range, **both throw `ArithmeticException`** instead of silently returning a wrapped result like ordinary `+`, `-`, `*`, or `-x` operators.
 
-Bài này trả lời câu hỏi trực tiếp **“Quan hệ với các phép toán tương ứng trong Math”** trong chủ đề **“Số học kiểm tra tràn”**:
+This lesson directly answers **"Relationship with equivalent operations in Math"** under **"Checked arithmetic"**:
 
-- Những phương thức `StrictMath` nào có bản tương ứng trong `Math`?
-- **Kết quả, kiểu dữ liệu, điều kiện ném exception** có khác nhau không?
-- Vì sao Java 14 đáng chú ý: `StrictMath.incrementExact`, `decrementExact` và `negateExact` xuất hiện ở phiên bản nào, và có phải `Math` mới có chúng từ Java 14 không?
-- Vì sao `Math`/`StrictMath` kiểm tra tràn khác toán tử số nguyên thông thường?
-- Làm thế nào chọn đúng overload `int` hoặc `long`, tránh tràn **trước khi** widening?
-- Phân biệt `multiplyExact` với `multiplyFull`, `multiplyHigh`, và phân biệt phép chia thông thường với những phép chia kiểm tra tràn mới hơn.
-- Khi nào dùng `Math`, khi nào dùng `StrictMath`, và khi nào cần `BigInteger`/`BigDecimal` thay vì fixed-width integers?
+- Which `StrictMath` methods have counterparts in `Math`?
+- Do **results, data types, or exception conditions** differ?
+- Why is Java 14 notable: which version introduced `StrictMath.incrementExact`, `decrementExact`, and `negateExact`, and did `Math` only get them in Java 14?
+- Why does checked arithmetic in `Math`/`StrictMath` differ from ordinary integer operators?
+- How do you choose the right `int` or `long` overload and avoid overflowing **before** widening?
+- How do you distinguish `multiplyExact` from `multiplyFull`, `multiplyHigh`, and ordinary division from newer checked division methods?
+- When should you use `Math`, when `StrictMath`, and when `BigInteger`/`BigDecimal` instead of fixed-width integers?
 
-### Tính hiện hành
+### Current applicability
 
-Các API nêu trong bài vẫn được hỗ trợ trên JDK hiện đại. Chương trình chính được **biên dịch bằng `javac --release 17`**, chạy được trên **Java 17+**. Các phương thức `divideExact`/`floorDivExact`/`ceilDivExact` bổ sung từ **Java 18** được giải thích trong phần riêng và có ví dụ chạy với **JDK 21+**; không trộn các method đó vào chương trình yêu cầu tương thích Java 17.
+All APIs covered here remain supported on modern JDKs. The main program is **compiled with `javac --release 17`** and runs on **Java 17+**. Methods added in **Java 18** (`divideExact`/`floorDivExact`/`ceilDivExact`) are explained in a dedicated section with an example running on **JDK 21+**; do not mix those methods into programs requiring Java 17 compatibility.
 
-**Lưu ý lịch sử có ích, không dùng legacy:** Tài liệu Oracle xác nhận `StrictMath.incrementExact`, `StrictMath.decrementExact` và `StrictMath.negateExact` được đưa vào **Java 14**, trong khi **`Math` đã có những phương thức tương ứng từ Java 8**. Đây là mối liên hệ quan trọng của bài trong module Java 14. Các phương thức hiện còn áp dụng và không yêu cầu cờ preview.
+**Useful historical note, not legacy usage:** Oracle documentation confirms that `StrictMath.incrementExact`, `StrictMath.decrementExact`, and `StrictMath.negateExact` were introduced in **Java 14**, while **`Math` already had the corresponding methods since Java 8**. This is an important link in the Java 14 module. These methods remain current and require no preview flags.
 
-## 2. Nền tảng: số nguyên Java có miền giá trị hữu hạn
+## 2. Foundation: Java integers have finite value ranges
 
-Kiểu nguyên thủy `int` là số nguyên có dấu **32 bit**; `long` là số nguyên có dấu **64 bit**:
+The primitive type `int` is a **32-bit** signed integer; `long` is a **64-bit** signed integer:
 
-| Kiểu | Giá trị nhỏ nhất | Giá trị lớn nhất |
+| Type | Minimum value | Maximum value |
 | --- | ---: | ---: |
 | `int` | `-2_147_483_648` (`Integer.MIN_VALUE`) | `2_147_483_647` (`Integer.MAX_VALUE`) |
 | `long` | `-9_223_372_036_854_775_808L` (`Long.MIN_VALUE`) | `9_223_372_036_854_775_807L` (`Long.MAX_VALUE`) |
 
-Khi tính `int`/`long` bằng toán tử `+`, `-`, `*` hoặc đổi dấu `-x`, **tràn số nguyên không tự ném exception**; kết quả tuân theo biểu diễn hai bù với độ rộng tương ứng.
+When computing `int`/`long` with `+`, `-`, `*`, or `-x`, **integer overflow does not automatically throw an exception**; the result follows two's complement representation at that bit width.
 
 ~~~java
 int max = Integer.MAX_VALUE;
@@ -40,7 +40,7 @@ System.out.println(50_000 * 50_000);    // -1794967296
 System.out.println(-Integer.MIN_VALUE); // -2147483648
 ~~~
 
-Ba dòng này là **đoạn minh họa cần đặt trong method**. Chúng không “tự mở rộng” sang kiểu `long` dù kết quả toán học của phép tính vượt khỏi `int`. Khi dùng:
+These three lines are **illustrative snippets to place inside a method**. They do not "auto-widen" to `long` even when the mathematical result exceeds `int`. By using:
 
 ~~~java
 int max = Integer.MAX_VALUE;
@@ -48,95 +48,95 @@ int max = Integer.MAX_VALUE;
 // int checked2 = StrictMath.addExact(max, 1); // ArithmeticException.
 ~~~
 
-thay vì nhận một giá trị âm sai ngữ nghĩa, ứng dụng có thể **phát hiện tràn tại đúng phép tính**.
+instead of receiving a semantically wrong negative value, the application can **detect overflow right at the operation**.
 
-### 2.1. Vì sao cần “Exact”?
+### 2.1. Why "Exact"?
 
-“Exact” trong các phương thức số nguyên kiểm tra tràn có nghĩa: **nếu kết quả toán học biểu diễn chính xác được trong kiểu trả về thì trả kết quả; nếu không, báo lỗi**. Đây **không** phải lời hứa tính toán với số có độ lớn vô hạn hay về độ chính xác của số thực dấu phẩy động.
+"Exact" in overflow-checked integer methods means: **if the mathematical result is exactly representable in the return type, return it; otherwise, report an error**. It is **not** a promise of arbitrary-magnitude integer arithmetic or floating-point precision.
 
-Ví dụ:
+Examples:
 
 - `Math.addExact(40, 2)` → `42`.
 - `Math.addExact(Integer.MAX_VALUE, 1)` → `ArithmeticException`.
-- `Math.multiplyExact(50_000, 50_000)` (hai `int`) → `ArithmeticException` vì tích `2_500_000_000` vượt `int`.
-- `Math.multiplyExact(50_000L, 50_000)` → `2_500_000_000L` vì phép nhân được chọn trên kiểu trả về `long`.
+- `Math.multiplyExact(50_000, 50_000)` (two `int`s) → `ArithmeticException` because `2_500_000_000` exceeds `int`.
+- `Math.multiplyExact(50_000L, 50_000)` → `2_500_000_000L` because the `long`-returning overload is chosen.
 
-## 3. Quan hệ nền tảng giữa Math và StrictMath
+## 3. Core relationship between Math and StrictMath
 
-### 3.1. Cùng hợp đồng số học nguyên, khác tên lớp gọi
+### 3.1. Same integer arithmetic contract, different enclosing class name
 
-Trong nhóm **exact integer operations**, `Math.xxxExact(...)` và `StrictMath.xxxExact(...)` có **cùng định nghĩa phép toán** và **cùng ranh giới tràn** cho overload tương ứng.
+In the **exact integer operations** group, `Math.xxxExact(...)` and `StrictMath.xxxExact(...)` have the **same operation definition** and the **same overflow boundaries** for matching overloads.
 
 ~~~java
 int a = Math.addExact(12, 30);        // 42
 int b = StrictMath.addExact(12, 30);  // 42
 
-// Cả hai ném ArithmeticException nếu vượt int:
+// Both throw ArithmeticException if exceeding int:
 // Math.addExact(Integer.MAX_VALUE, 1);
 // StrictMath.addExact(Integer.MAX_VALUE, 1);
 ~~~
 
-Đây là **snippet**, không phải một chương trình độc lập. “Cùng hành vi” ở đây là **kiểu giá trị trả về hoặc việc báo tràn bằng loại exception**, không có nghĩa:
-- Chuỗi `getMessage()` của exception phải giống hệt trên mọi JVM.
-- Hai lời gọi nhất thiết sử dụng **một mã máy/implementation nội bộ**.
-- Hiệu suất chắc chắn bằng nhau ở mọi phiên bản, CPU và môi trường JIT.
-- Các phương thức số thực của `Math` và `StrictMath` đều có đặc tả bit-level giống nhau trong mọi tình huống.
+This is a **snippet**, not a standalone program. "Same behavior" here refers to **the return value type or overflow signaling via exception type**, and does not mean:
+- Exception `getMessage()` strings must be identical on every JVM.
+- Both calls necessarily execute the **same internal machine code/implementation**.
+- Performance is guaranteed identical across all versions, CPUs, and JIT environments.
+- Floating-point methods in `Math` and `StrictMath` share identical bit-level specifications in every scenario.
 
-### 3.2. Sự khác biệt lịch sử của StrictMath không đổi quy tắc tràn số nguyên
+### 3.2. StrictMath's historical differences do not change integer overflow rules
 
-`StrictMath` được biết đến nhờ các yêu cầu nhất quán đặc biệt cho **một số phép toán floating-point** (ví dụ hàm lượng giác, logarit). Sự khác nhau đó **không cho phép hiểu** rằng `Math.addExact` “ít chính xác” hơn `StrictMath.addExact` đối với số nguyên.
+`StrictMath` is known for special consistency requirements on **certain floating-point operations** (such as trigonometric and logarithmic functions). That distinction **must not be misread** to mean `Math.addExact` is "less accurate" than `StrictMath.addExact` for integers.
 
-Đối với `int` và `long`:
-- Miền giá trị là xác định.
-- Kết quả của exact operation là duy nhất nếu nằm trong miền.
-- Cùng phép toán và cùng kiểu đích ⇒ cùng kết quả hoặc cùng `ArithmeticException`.
+For `int` and `long`:
+- The value domain is discrete and exact.
+- The result of an exact operation is unique if within range.
+- Same operation and same target type ⇒ same result or same `ArithmeticException`.
 
-**Không cần chuyển toàn bộ `Math.*Exact` sang `StrictMath.*Exact` chỉ để “bảo đảm chống tràn tốt hơn”.** Cả hai cung cấp kiểm tra tràn đúng hợp đồng.
+**There is no need to convert all `Math.*Exact` calls to `StrictMath.*Exact` for "better overflow protection."** Both provide contract-compliant overflow checking.
 
-### 3.3. Tính di động của các API
+### 3.3. API portability
 
-Hai lớp thuộc `java.lang`, module `java.base`; không cần import khi dùng tên đầy đủ `Math` hoặc `StrictMath`. Chúng là **static utility methods**; bạn gọi trực tiếp từ class, không tạo instance.
+Both classes live in `java.lang`, module `java.base`; no import is required when using `Math` or `StrictMath`. They are **static utility methods**; call them directly on the class without instantiating an object.
 
 ~~~java
 long total = Math.addExact(10L, 20L);
 long totalStrict = StrictMath.addExact(10L, 20L);
 ~~~
 
-Các phương thức này dùng được trong mã ứng dụng thông thường; trên các bản Java hiện đại không cần preview hoặc thư viện bên thứ ba.
+These methods work in ordinary application code; on modern Java versions they need no preview flags or third-party libraries.
 
-## 4. Bảng đối chiếu các phương thức Exact trong Math và StrictMath
+## 4. Comparison table of Exact methods in Math and StrictMath
 
-Bảng tập trung vào **Java 17+**, những method đang được sử dụng. Khi có khác biệt lịch sử của `StrictMath`, bảng ghi rõ.
+The table focuses on **Java 17+** methods currently in use. Where `StrictMath` has a notable historical difference, the table notes it clearly.
 
-| Phép toán | `Math` | `StrictMath` | Hành vi khi tràn |
+| Operation | `Math` | `StrictMath` | Behavior on overflow |
 | --- | --- | --- | --- |
-| Cộng | `Math.addExact(x, y)` | `StrictMath.addExact(x, y)` | Ném `ArithmeticException` |
-| Trừ | `Math.subtractExact(x, y)` | `StrictMath.subtractExact(x, y)` | Ném `ArithmeticException` |
-| Nhân | `Math.multiplyExact(x, y)` | `StrictMath.multiplyExact(x, y)` | Ném `ArithmeticException` |
-| Tăng 1 | `Math.incrementExact(x)` | `StrictMath.incrementExact(x)` | Ném nếu `x` đã ở MAX |
-| Giảm 1 | `Math.decrementExact(x)` | `StrictMath.decrementExact(x)` | Ném nếu `x` đã ở MIN |
-| Đổi dấu | `Math.negateExact(x)` | `StrictMath.negateExact(x)` | Ném nếu `x` bằng MIN |
-| Chuyển `long` sang `int` | `Math.toIntExact(value)` | `StrictMath.toIntExact(value)` | Ném nếu vượt miền `int` |
-| Giá trị tuyệt đối nguyên | `Math.absExact(x)` | `StrictMath.absExact(x)` | Ném nếu `x` bằng MIN |
+| Add | `Math.addExact(x, y)` | `StrictMath.addExact(x, y)` | Throws `ArithmeticException` |
+| Subtract | `Math.subtractExact(x, y)` | `StrictMath.subtractExact(x, y)` | Throws `ArithmeticException` |
+| Multiply | `Math.multiplyExact(x, y)` | `StrictMath.multiplyExact(x, y)` | Throws `ArithmeticException` |
+| Increment by 1 | `Math.incrementExact(x)` | `StrictMath.incrementExact(x)` | Throws if `x` is already at MAX |
+| Decrement by 1 | `Math.decrementExact(x)` | `StrictMath.decrementExact(x)` | Throws if `x` is already at MIN |
+| Negate | `Math.negateExact(x)` | `StrictMath.negateExact(x)` | Throws if `x` equals MIN |
+| Convert `long` to `int` | `Math.toIntExact(value)` | `StrictMath.toIntExact(value)` | Throws if outside `int` range |
+| Integer absolute value | `Math.absExact(x)` | `StrictMath.absExact(x)` | Throws if `x` equals MIN |
 
-Ngoại trừ `toIntExact` có chữ ký `(long) → int`, các phép toán trong bảng có những overload thích hợp cho `int` và `long`. `multiplyExact` còn có overload `(long, int) → long` (từ Java 9).
+Except for `toIntExact` with signature `(long) → int`, the operations in the table have appropriate `int` and `long` overloads. `multiplyExact` also has the `(long, int) → long` overload (since Java 9).
 
-### 4.1. Những mốc phiên bản quan trọng
+### 4.1. Key version milestones
 
-| Nhóm API | `Math` | `StrictMath` | Ý nghĩa đối với bài Java 14 |
+| API group | `Math` | `StrictMath` | Significance for Java 14 lesson |
 | --- | --- | --- | --- |
-| `addExact`, `subtractExact`, `multiplyExact(int,int)/(long,long)` | Java 8 | Java 8 | Đã tồn tại trước Java 14 và còn dùng tốt |
-| `multiplyExact(long,int)` | Java 9 | Java 9 | Bổ sung lựa chọn kiểu kết quả `long` |
-| `incrementExact`, `decrementExact`, `negateExact` | Java 8 | **Java 14** | Java 14 bổ sung các method tương ứng ở `StrictMath` |
-| `toIntExact` | Java 8 | Java 8 | Kiểm tra chuyển hẹp kiểu |
-| `absExact(int/long)` | **Java 15** | **Java 15** | Phương thức hiện hành nhưng **không có trong Java 14** |
-| `divideExact`, `floorDivExact`, `ceilDivExact` | **Java 18** | **Java 18** | Phương thức hiện hành, phải build bằng JDK đủ mới |
+| `addExact`, `subtractExact`, `multiplyExact(int,int)/(long,long)` | Java 8 | Java 8 | Existed prior to Java 14 and still widely used |
+| `multiplyExact(long,int)` | Java 9 | Java 9 | Added mixed-argument `long` result option |
+| `incrementExact`, `decrementExact`, `negateExact` | Java 8 | **Java 14** | Java 14 added the corresponding methods to `StrictMath` |
+| `toIntExact` | Java 8 | Java 8 | Overflow-checked narrowing conversion |
+| `absExact(int/long)` | **Java 15** | **Java 15** | Current method, **not present in Java 14** |
+| `divideExact`, `floorDivExact`, `ceilDivExact` | **Java 18** | **Java 18** | Current methods, require building with a sufficiently new JDK |
 
-**Đây là bảng phiên bản API**, không phải lời khuyên dùng lại phương pháp cũ. Nếu dự án đặt `--release 17`, `absExact` dùng được nhưng nhóm exact division Java 18 **không** biên dịch được. Với ứng dụng yêu cầu Java 14 nguyên bản, `StrictMath.incrementExact`/`decrementExact`/`negateExact` đã có, nhưng `absExact` chưa có.
+**This is an API version table**, not advice to revert to older patterns. If a project sets `--release 17`, `absExact` compiles cleanly while the Java 18 exact division methods **do not**. For applications targeting original Java 14, `StrictMath.incrementExact`/`decrementExact`/`negateExact` are available, whereas `absExact` is not.
 
-## 5. Phép cộng: `addExact` tương đương giữa hai lớp
+## 5. Addition: `addExact` equivalence between the two classes
 
-Phép cộng:
+Addition:
 
 ~~~java
 int x = 20, y = 22;
@@ -144,46 +144,46 @@ int fromMath = Math.addExact(x, y);             // 42
 int fromStrict = StrictMath.addExact(x, y);     // 42
 ~~~
 
-**Quan hệ:** `Math.addExact(int,int)` và `StrictMath.addExact(int,int)` cùng trả tổng toán học nếu vừa `int`; nếu tràn thì cùng ném `ArithmeticException`. Đối với `long`, dùng overload `(long,long)`.
+**Relationship:** `Math.addExact(int,int)` and `StrictMath.addExact(int,int)` both return the mathematical sum if it fits in `int`, and both throw `ArithmeticException` on overflow. For `long`, use the `(long,long)` overload.
 
-Trường hợp biên:
+Boundary case:
 
 ~~~java
 int x = Integer.MAX_VALUE;
 int unchecked = x + 1; // -2147483648
 
-// Hai câu lệnh dưới đều gây ArithmeticException:
+// Both statements below cause ArithmeticException:
 // Math.addExact(x, 1);
 // StrictMath.addExact(x, 1);
 ~~~
 
-Nếu mục tiêu nghiệp vụ là một tổng **không được phép bị cuộn vòng**, chọn một trong hai phương thức `addExact`. Nếu mục tiêu là arithmetic modulo có chủ đích (ví dụ một số thuật toán băm), toán tử thường có thể đúng hơn; phải nêu rõ mục đích thay vì coi mọi wraparound là bug.
+If the business goal is a sum **that must never wrap around**, choose either `addExact` method. If the goal is intentional modular arithmetic (e.g., certain hashing algorithms), ordinary operators may be right; state the intent explicitly rather than treating every wraparound as a bug.
 
-## 6. Phép trừ: `subtractExact` và biên dưới của kiểu nguyên
+## 6. Subtraction: `subtractExact` and the lower bound of integer types
 
 ~~~java
 int remainA = Math.subtractExact(40, 2);       // 38
 int remainB = StrictMath.subtractExact(40, 2); // 38
 ~~~
 
-Trường hợp nguy hiểm:
+Dangerous case:
 
 ~~~java
 int x = Integer.MIN_VALUE;
 int unchecked = x - 1; // 2147483647
 
-// Ném ArithmeticException:
+// Throws ArithmeticException:
 // Math.subtractExact(x, 1);
 // StrictMath.subtractExact(x, 1);
 ~~~
 
-**Quan hệ:** Hai bản `subtractExact` phát hiện tràn tương đương. `-` trong source thông thường không có cơ chế kiểm tra tràn, trong khi `subtractExact` có.
+**Relationship:** Both `subtractExact` variants detect overflow identically. Ordinary `-` in source code has no overflow checking, whereas `subtractExact` does.
 
-Một nhầm lẫn liên quan: `Math.abs(x)` (không có chữ Exact) **không tự xử lý tràn** khi `x` là `Integer.MIN_VALUE` hoặc `Long.MIN_VALUE`. Có thể dùng `absExact` từ Java 15 trở đi nếu cần phát hiện ranh giới đó.
+A related misconception: `Math.abs(x)` (without `Exact`) **does not handle overflow** when `x` is `Integer.MIN_VALUE` or `Long.MIN_VALUE`. Use `absExact` from Java 15 onward when that boundary must be detected.
 
-## 7. Phép nhân: `multiplyExact` và bẫy chọn overload
+## 7. Multiplication: `multiplyExact` and overload selection traps
 
-### 7.1. Nhân hai `int`
+### 7.1. Multiplying two `int`s
 
 ~~~java
 int a = 9, b = 7;
@@ -191,33 +191,33 @@ int p1 = Math.multiplyExact(a, b);             // 63
 int p2 = StrictMath.multiplyExact(a, b);       // 63
 ~~~
 
-Khi tích vượt `int`:
+When the product exceeds `int`:
 
 ~~~java
 int a = 50_000, b = 50_000;
 int wrapped = a * b; // -1794967296
 
-// Ném ArithmeticException:
+// Throws ArithmeticException:
 // Math.multiplyExact(a, b);
 // StrictMath.multiplyExact(a, b);
 ~~~
 
-### 7.2. Lỗi phổ biến: gán vào `long` không cứu được tràn đã xảy ra
+### 7.2. Common mistake: assigning to `long` does not rescue an earlier overflow
 
 ~~~java
 int a = 50_000;
 int b = 50_000;
 
-long wrong = a * b;           // -1794967296L: tràn int trước khi gán.
-long correct = (long) a * b;  // 2500000000L: nhân ở long.
+long wrong = a * b;           // -1794967296L: int overflowed before assignment.
+long correct = (long) a * b;  // 2500000000L: multiplied in long.
 long exact = Math.multiplyExact((long) a, b); // 2500000000L.
 ~~~
 
-**Nguyên tắc:** Kiểu của toán hạng quyết định phép toán ở giai đoạn tính. Sau khi phép nhân `int * int` đã tràn, gán vào `long` chỉ mở rộng **giá trị sai**.
+**Rule:** Operand types determine the arithmetic width during evaluation. Once `int * int` has overflowed, assigning to `long` only widens the **already wrong value**.
 
-Với `Math.multiplyExact(long,int)` hoặc `StrictMath.multiplyExact(long,int)`, kiểu trả về là `long`. Hai phương thức đó ném exception **nếu tích vượt `long`**, không phải vì nó vượt `int`.
+With `Math.multiplyExact(long,int)` or `StrictMath.multiplyExact(long,int)`, the return type is `long`. Those methods throw **if the product exceeds `long`**, not because it exceeds `int`.
 
-### 7.3. Nên cast chỗ nào?
+### 7.3. Where should the cast go?
 
 ~~~java
 int quantity = 50_000;
@@ -226,11 +226,11 @@ int unitPrice = 50_000;
 long cents = Math.multiplyExact((long) quantity, unitPrice);
 ~~~
 
-Điều này đảm bảo **độ rộng 64-bit trước phép nhân**. Nếu giá trị `long` vẫn có thể vượt biên do đầu vào cực lớn, `multiplyExact(long,int)` báo tràn. Đối với bài toán tài chính có phân số, tỷ giá hoặc quy tắc làm tròn, `BigDecimal` với scale/rounding policy thường phù hợp hơn `double`; kiểm tra tràn số nguyên chỉ là **một phần của chính sách dữ liệu**.
+This guarantees **64-bit width before multiplication**. If the `long` value can still exceed bounds due to huge inputs, `multiplyExact(long,int)` reports overflow. For financial domains involving fractions, exchange rates, or rounding rules, `BigDecimal` with a scale/rounding policy is usually more suitable than `double`; integer overflow checking is only **one part of a data policy**.
 
-## 8. Tăng, giảm và đổi dấu: ba phép Java 14 bổ sung vào StrictMath
+## 8. Increment, decrement, and negate: the three Java 14 additions to StrictMath
 
-Đây là phần đặc biệt quan trọng khi học module Java 14.
+This section is especially important when studying the Java 14 module.
 
 ### 8.1. `incrementExact`
 
@@ -239,16 +239,16 @@ int nextMath = Math.incrementExact(41);           // 42
 int nextStrict = StrictMath.incrementExact(41);   // 42
 ~~~
 
-Hai phương thức đều **ném `ArithmeticException` khi đầu vào bằng `Integer.MAX_VALUE`** (hoặc `Long.MAX_VALUE` cho overload `long`).
+Both methods **throw `ArithmeticException` when the input equals `Integer.MAX_VALUE`** (or `Long.MAX_VALUE` for the `long` overload).
 
-Đối chiếu toán tử thường:
+Compare with the ordinary operator:
 
 ~~~java
 int x = Integer.MAX_VALUE;
-int wrapped = ++x; // -2147483648, không ném ArithmeticException.
+int wrapped = ++x; // -2147483648, does not throw ArithmeticException.
 ~~~
 
-Nếu biến là một sequence number **không được lặp lại sau MAX**, `incrementExact` giúp phát hiện cần đổi kiểu/thiết kế thay vì âm thầm đưa ID về số âm.
+If a variable is a sequence number that **must not repeat after MAX**, `incrementExact` detects when the type or design must change instead of silently turning IDs negative.
 
 ### 8.2. `decrementExact`
 
@@ -257,7 +257,7 @@ int nextMath = Math.decrementExact(42);           // 41
 int nextStrict = StrictMath.decrementExact(42);   // 41
 ~~~
 
-Ném khi đầu vào `Integer.MIN_VALUE` hoặc `Long.MIN_VALUE` tương ứng. Phép `--x` thông thường lại wraparound.
+Throws when the input is `Integer.MIN_VALUE` or `Long.MIN_VALUE`, respectively. Ordinary `--x` wraps around instead.
 
 ### 8.3. `negateExact`
 
@@ -266,33 +266,33 @@ int negatedMath = Math.negateExact(-42);          // 42
 int negatedStrict = StrictMath.negateExact(-42);  // 42
 ~~~
 
-Tại sao đổi dấu `MIN_VALUE` gây tràn?
+Why does negating `MIN_VALUE` overflow?
 
-`int` có miền `[-2^31, 2^31 - 1]`. Giá trị dương `2^31` **không biểu diễn được bằng `int`**. Vì thế:
+`int` has range `[-2^31, 2^31 - 1]`. Positive `2^31` **cannot be represented as `int`**. Therefore:
 
 ~~~java
 int min = Integer.MIN_VALUE;
-int wrapped = -min; // -2147483648, vẫn âm.
+int wrapped = -min; // -2147483648, still negative.
 
-// Hai phương thức đều ném ArithmeticException:
+// Both methods throw ArithmeticException:
 // Math.negateExact(min);
 // StrictMath.negateExact(min);
 ~~~
 
-**Quan hệ Java 14:** `Math.incrementExact`/`decrementExact`/`negateExact` có từ Java 8; các **bản tương ứng trong `StrictMath` được thêm từ Java 14**. Không nên nói “Java 14 phát minh số học kiểm tra tràn cho Math” — điều đó sai về lịch sử API.
+**Java 14 relationship:** `Math.incrementExact`/`decrementExact`/`negateExact` have existed since Java 8; their **counterparts in `StrictMath` were added in Java 14**. Never say "Java 14 invented checked arithmetic for Math"—that is historically inaccurate.
 
-## 9. Chuyển kiểu kiểm tra tràn: `toIntExact` và ép kiểu thường
+## 9. Overflow-checked narrowing: `toIntExact` and ordinary casting
 
-### 9.1. Cast `(int)` có thể làm mất bit
+### 9.1. Casting `(int)` can drop bits
 
 ~~~java
 long value = (long) Integer.MAX_VALUE + 1L;
 int narrowed = (int) value; // -2147483648.
 ~~~
 
-Phép cast từ `long` xuống `int` giữ các bit thấp theo quy tắc chuyển kiểu Java, không kiểm tra phạm vi. Nếu chuyển một số lượng lớn trong domain mà `int` không chứa nổi, bạn có thể nhận giá trị sai nhưng hợp lệ về cú pháp.
+Casting from `long` to `int` retains the low-order bits per Java conversion rules without range checking. Converting a large domain quantity that does not fit in `int` can yield a corrupted yet syntactically valid number.
 
-### 9.2. `toIntExact` báo lỗi
+### 9.2. `toIntExact` reports errors
 
 ~~~java
 long safeValue = 42L;
@@ -300,30 +300,30 @@ int a = Math.toIntExact(safeValue);        // 42
 int b = StrictMath.toIntExact(safeValue);  // 42
 ~~~
 
-Với `long value = (long) Integer.MAX_VALUE + 1L`, cả hai đều ném `ArithmeticException`.
+For `long value = (long) Integer.MAX_VALUE + 1L`, both throw `ArithmeticException`.
 
-**Quan hệ:** Hai phương thức cùng kiểu `(long) → int`, cùng điều kiện thành công/thất bại. Chúng **không** kiểm tra phép toán `long` diễn ra trước đó. Nếu giá trị `value` đã bị tràn ở một phép toán `long` trước khi chuyển, `toIntExact` không thể khôi phục giá trị toán học ban đầu.
+**Relationship:** Both methods share the signature `(long) → int` and identical success/failure conditions. They **do not** check prior `long` operations that produced `value`. If `value` already overflowed in an earlier `long` operation, `toIntExact` cannot recover the original mathematical value.
 
-### 9.3. Ranh giới của phép tính còn quan trọng hơn ranh giới chuyển kiểu
-
-~~~java
-long x = Long.MAX_VALUE;
-long bad = x + 1L;      // Long.MIN_VALUE, đã tràn trước.
-int narrowed = (int) bad; // 0, không báo tràn của phép cộng.
-~~~
-
-Nếu muốn kiểm tra **phép cộng** ở miền `long`, hãy dùng:
+### 9.3. Operation bounds matter even more than conversion bounds
 
 ~~~java
 long x = Long.MAX_VALUE;
-// long safe = Math.addExact(x, 1L); // ArithmeticException tại phép cộng.
+long bad = x + 1L;      // Long.MIN_VALUE, already overflowed.
+int narrowed = (int) bad; // 0, does not report the addition overflow.
 ~~~
 
-Sau đó, nếu cần chuyển kết quả `long` sang `int`, mới dùng `toIntExact`. **Không có một lời gọi `toIntExact` cuối cùng thay thế được mọi kiểm tra tràn ở các bước trước**.
+To check **addition** in the `long` domain, use:
 
-## 10. Giá trị tuyệt đối: `abs` vs `absExact` (Java 15+)
+~~~java
+long x = Long.MAX_VALUE;
+// long safe = Math.addExact(x, 1L); // ArithmeticException at addition.
+~~~
 
-Trên các JDK hiện đại có hai họ method:
+Then, if you need to convert the `long` result to `int`, call `toIntExact`. **No single trailing `toIntExact` call can replace overflow checks in earlier steps.**
+
+## 10. Absolute value: `abs` vs `absExact` (Java 15+)
+
+On modern JDKs there are two method families:
 
 ~~~java
 Math.abs(intValue)
@@ -333,26 +333,26 @@ StrictMath.abs(intValue)
 StrictMath.absExact(intValue)
 ~~~
 
-Với input bình thường, `abs` và `absExact` đều cho cùng kết quả. Nhưng tại `Integer.MIN_VALUE` hoặc `Long.MIN_VALUE`:
-- `Math.abs(MIN_VALUE)` và `StrictMath.abs(MIN_VALUE)` trả lại chính **giá trị âm MIN_VALUE**, do không có số dương tương ứng trong kiểu.
-- `Math.absExact(MIN_VALUE)` và `StrictMath.absExact(MIN_VALUE)` ném **`ArithmeticException`**.
+For normal inputs, `abs` and `absExact` return identical results. However, at `Integer.MIN_VALUE` or `Long.MIN_VALUE`:
+- `Math.abs(MIN_VALUE)` and `StrictMath.abs(MIN_VALUE)` return the **negative `MIN_VALUE` itself**, because no matching positive value exists in the type.
+- `Math.absExact(MIN_VALUE)` and `StrictMath.absExact(MIN_VALUE)` throw **`ArithmeticException`**.
 
-Ví dụ:
+Example:
 
 ~~~java
 int min = Integer.MIN_VALUE;
 System.out.println(Math.abs(min)); // -2147483648.
 
-// Ném ArithmeticException trên Java 15+:
+// Throws ArithmeticException on Java 15+:
 // Math.absExact(min);
 // StrictMath.absExact(min);
 ~~~
 
-**Mốc phiên bản:** `absExact` được bổ sung từ **Java 15**, nên **không** dùng nó trong chương trình yêu cầu biên dịch đúng Java 14. Bài học khuyến nghị API này vì nó **vẫn đang được hỗ trợ**, đồng thời ghi rõ ranh giới lịch sử để tránh lỗi compilation.
+**Version milestone:** `absExact` was added in **Java 15**, so **do not** use it in programs required to compile strictly on Java 14. This lesson recommends the API because it **remains supported**, while noting the historical boundary to avoid compilation errors.
 
-## 11. Nhân có mở rộng kết quả: `multiplyFull` và `multiplyHigh` không giống `multiplyExact`
+## 11. Widening multiplication: `multiplyFull` and `multiplyHigh` are not `multiplyExact`
 
-Không phải mọi method có chữ “multiply” trong `Math`/`StrictMath` đều **kiểm tra tràn rồi ném exception**.
+Not every method containing "multiply" in `Math`/`StrictMath` **checks overflow and throws an exception**.
 
 ### 11.1. `multiplyFull(int,int) → long`
 
@@ -361,99 +361,99 @@ long fullA = Math.multiplyFull(50_000, 50_000);       // 2500000000L
 long fullB = StrictMath.multiplyFull(50_000, 50_000); // 2500000000L
 ~~~
 
-Tích của hai `int` có dấu **luôn có thể biểu diễn hoàn chỉnh trong `long`**, vì miền tích 32-bit×32-bit nằm trong 64-bit. Vì vậy `multiplyFull` trả **tích toán học đầy đủ dưới dạng `long`**; nó không cần ném exception kiểm tra tràn `int`.
+The product of two signed `int`s **is always completely representable in `long`**, because a 32-bit×32-bit product fits inside 64 bits. Therefore, `multiplyFull` returns the **full mathematical product as `long`**; it never needs to throw an `int` overflow exception.
 
-So sánh ba trường hợp:
+Comparing the approaches:
 
-| Biểu thức | Kiểu kết quả | Ví dụ `50_000 × 50_000` |
+| Expression | Result type | Example `50_000 × 50_000` |
 | --- | --- | --- |
-| `a * b` với hai `int` | `int` | `-1794967296` do tràn |
-| `Math.multiplyExact(a, b)` với hai `int` | `int` | Ném `ArithmeticException` |
-| `Math.multiplyFull(a, b)` | `long` | `2500000000`, không mất kết quả |
-| `Math.multiplyExact((long) a, b)` | `long` | `2500000000`, báo lỗi nếu về sau có tràn long |
+| `a * b` with two `int`s | `int` | `-1794967296` due to overflow |
+| `Math.multiplyExact(a, b)` with two `int`s | `int` | Throws `ArithmeticException` |
+| `Math.multiplyFull(a, b)` | `long` | `2500000000`, no result lost |
+| `Math.multiplyExact((long) a, b)` | `long` | `2500000000`, reports error if `long` overflows later |
 
-Cả `Math.multiplyFull` lẫn `StrictMath.multiplyFull` có mặt từ Java 9 và còn được hỗ trợ. Đây là giải pháp rõ nghĩa khi muốn nhân hai `int` và **trả kết quả rộng hơn**, thay vì yêu cầu kết quả vẫn phải vừa `int`.
+Both `Math.multiplyFull` and `StrictMath.multiplyFull` have existed since Java 9 and remain supported. This is a clean solution when multiplying two `int`s and **returning a wider result**, rather than forcing the result to fit in `int`.
 
 ### 11.2. `multiplyHigh(long,long) → long`
 
-`Math.multiplyHigh(x, y)` và `StrictMath.multiplyHigh(x, y)` trả về **64 bit cao** của tích có dấu 128-bit từ hai `long`. Chúng **không trả cả tích 128-bit**, cũng **không báo tràn như `multiplyExact(long,long)`**.
+`Math.multiplyHigh(x, y)` and `StrictMath.multiplyHigh(x, y)` return the **upper 64 bits** of the signed 128-bit product of two `long`s. They **do not return the full 128-bit product**, nor do they **report overflow like `multiplyExact(long,long)`**.
 
-Ví dụ kiểm chứng:
+Verification example:
 
 ~~~java
 long highA = Math.multiplyHigh(Long.MIN_VALUE, -1L);       // 0.
 long highB = StrictMath.multiplyHigh(Long.MIN_VALUE, -1L); // 0.
 ~~~
 
-Tại sao `0`? Tích toán học `(-2^63) × (-1) = 2^63`, nằm trong 128-bit có phần 64-bit cao bằng 0, còn phần thấp chứa bit dấu. Nếu gọi `multiplyExact(Long.MIN_VALUE, -1L)`, cả Math và StrictMath lại ném `ArithmeticException` vì kết quả `2^63` vượt `long` có dấu.
+Why `0`? The mathematical product `(-2^63) × (-1) = 2^63` fits in 128 bits with upper 64 bits equal to 0, while the lower half holds the sign bit. Calling `multiplyExact(Long.MIN_VALUE, -1L)`, by contrast, makes both `Math` and `StrictMath` throw `ArithmeticException` because `2^63` exceeds signed `long`.
 
-**Kết luận:** `multiplyFull` và `multiplyHigh` là các công cụ **mở rộng/khai thác bit của tích**, không thay thế nhau hoặc tự động mang cùng chính sách báo tràn với `multiplyExact`.
+**Conclusion:** `multiplyFull` and `multiplyHigh` are tools for **widening/extracting bits of a product**; they do not replace each other or share the overflow-throwing policy of `multiplyExact`.
 
-## 12. Phép chia: toán tử `/`, `floorDiv` và nhóm kiểm tra tràn Java 18+
+## 12. Division: `/` operator, `floorDiv`, and Java 18+ checked division
 
-### 12.1. Phép chia nguyên thông thường
+### 12.1. Ordinary integer division
 
-Toán tử `/` trên hai số nguyên chia theo hướng **cắt phần thập phân về 0** (truncation):
+The `/` operator on two integers divides by **truncating toward 0**:
 
 ~~~java
 System.out.println(-7 / 3); // -2
 ~~~
 
-Trường hợp đặc biệt:
+Special case:
 
 ~~~java
 int min = Integer.MIN_VALUE;
-System.out.println(min / -1); // -2147483648, overflow nhưng không ném.
+System.out.println(min / -1); // -2147483648, overflows without throwing.
 ~~~
 
-Chia cho `0` bằng toán tử `/` trên số nguyên vẫn **ném `ArithmeticException`**; việc không tự bắt tràn **không** có nghĩa toán tử này luôn bỏ qua mọi lỗi.
+Dividing by `0` with `/` on integers still **throws `ArithmeticException`**; failing to catch overflow does **not** mean this operator ignores all errors.
 
-### 12.2. `floorDiv` không phải `divideExact`
+### 12.2. `floorDiv` is not `divideExact`
 
 ~~~java
 System.out.println(Math.floorDiv(-7, 3));       // -3.
 System.out.println(StrictMath.floorDiv(-7, 3)); // -3.
 ~~~
 
-`floorDiv` làm tròn thương đại số theo hướng **âm vô cùng**, khác kết quả `-2` của toán tử `-7 / 3`. Cả `Math.floorDiv` và `StrictMath.floorDiv` có cùng semantics và có overload phù hợp `int`/`long`.
+`floorDiv` rounds the algebraic quotient toward **negative infinity**, differing from `-2` produced by `-7 / 3`. Both `Math.floorDiv` and `StrictMath.floorDiv` have identical semantics and appropriate `int`/`long` overloads.
 
-**Cạm bẫy:** `floorDiv(Integer.MIN_VALUE, -1)` trên phiên bản hiện hành không tự kiểm tra tràn theo cách của `divideExact`; trường hợp đặc biệt trả lại `Integer.MIN_VALUE`. Đừng dùng `floorDiv` như một “phép chia đã kiểm tra mọi trường hợp tràn”.
+**Pitfall:** `floorDiv(Integer.MIN_VALUE, -1)` in current versions does not automatically check overflow the way `divideExact` does; the special case returns `Integer.MIN_VALUE`. Do not use `floorDiv` as an "all-overflow-checked division."
 
-### 12.3. Java 18 bổ sung các phiên bản `...Exact` cho phép chia
+### 12.3. Java 18 added `...Exact` variants for division
 
-Trên **Java 18 trở lên**, cả `Math` và `StrictMath` có:
+On **Java 18 and newer**, both `Math` and `StrictMath` provide:
 
-| Mục tiêu | `Math` | `StrictMath` |
+| Goal | `Math` | `StrictMath` |
 | --- | --- | --- |
-| Chia nguyên, truncation, báo tràn | `Math.divideExact(x, y)` | `StrictMath.divideExact(x, y)` |
-| Chia hướng âm vô cùng, báo tràn | `Math.floorDivExact(x, y)` | `StrictMath.floorDivExact(x, y)` |
-| Chia hướng dương vô cùng, báo tràn | `Math.ceilDivExact(x, y)` | `StrictMath.ceilDivExact(x, y)` |
+| Integer division, truncation, overflow check | `Math.divideExact(x, y)` | `StrictMath.divideExact(x, y)` |
+| Floor division toward negative infinity, overflow check | `Math.floorDivExact(x, y)` | `StrictMath.floorDivExact(x, y)` |
+| Ceiling division toward positive infinity, overflow check | `Math.ceilDivExact(x, y)` | `StrictMath.ceilDivExact(x, y)` |
 
-Cả ba nhóm **ném `ArithmeticException`** nếu mẫu số 0 hoặc gặp overflow `MIN_VALUE / -1`. Giá trị trả về với đầu vào bình thường theo quy tắc rounding của nhóm method:
+All three groups **throw `ArithmeticException`** if the divisor is 0 or `MIN_VALUE / -1` overflows. Return values for normal inputs follow each method's rounding rule:
 
 ~~~java
-// Chỉ có trên Java 18+:
+// Available only on Java 18+:
 int trunc = Math.divideExact(-7, 3);   // -2
 int floor = Math.floorDivExact(-7, 3); // -3
 int ceil = Math.ceilDivExact(-7, 3);   // -2
 ~~~
 
-`floorDiv` và `floorMod`, `ceilDiv` và `ceilMod` còn có quy tắc ghép thương/số dư. Chúng hữu ích khi chia số âm hoặc xử lý chỉ số/bucket. **Không tự đồng nhất** “floor” hay “ceil” với “exact”; suffix `Exact` trong nhóm phương thức chia này báo rằng **tràn `MIN/-1` bị chặn**, trong khi rounding mode do tên method xác định.
+`floorDiv` and `floorMod`, `ceilDiv` and `ceilMod` also provide paired quotient/remainder rules. They are useful when dividing negative numbers or computing bucket indices. **Do not equate** "floor" or "ceil" with "exact"; the `Exact` suffix in this division family signals that **`MIN/-1` overflow is rejected**, while the rounding mode is determined by the method name.
 
-**Ranh giới biên dịch:** Nếu dùng `javac --release 17`, các lời gọi `divideExact`/`floorDivExact`/`ceilDivExact` **không được nhận diện**, dù bạn chạy trình biên dịch JDK 24. Hãy dùng `--release 21` (hoặc một release hỗ trợ từ 18) cho ví dụ riêng ở phần 15.
+**Compilation boundary:** When using `javac --release 17`, calls to `divideExact`/`floorDivExact`/`ceilDivExact` **are not recognized**, even if compiling with a JDK 24 compiler. Use `--release 21` (or a release supporting 18+) for the dedicated example in Section 15.
 
-## 13. Ví dụ Java 17+ hoàn chỉnh: Math và StrictMath có cùng hành vi
+## 13. Complete Java 17+ example: Math and StrictMath share identical behavior
 
-Ví dụ kiểm chứng:
-- Các method `...Exact` khi phép tính **hợp lệ**.
-- Các method `...Exact` khi phép tính **tràn**.
-- Sự khác biệt với toán tử thường, widening và `multiplyFull`.
-- Ranh giới của `floorDiv` và `abs`.
-- Quan hệ `multiplyHigh` giữa `Math` và `StrictMath`.
+This example verifies:
+- `...Exact` methods when the calculation is **valid**.
+- `...Exact` methods when the calculation **overflows**.
+- Differences from ordinary operators, widening, and `multiplyFull`.
+- Boundaries of `floorDiv` and `abs`.
+- The `multiplyHigh` relationship between `Math` and `StrictMath`.
 
-Để stdout nhất quán, chương trình chuyển **`ArithmeticException` thành chuỗi tên exception** chỉ trong phần **demo/test**, không khuyến nghị bắt và bỏ qua exception trong logic ứng dụng.
+For consistent stdout, the program converts **`ArithmeticException` into its exception name string** solely for the **demo/test**; catching and discarding exceptions in application logic is not recommended.
 
-**Lưu tệp `MathStrictMathExactDemo.java`:**
+**Save as `MathStrictMathExactDemo.java`:**
 
 ~~~java
 import java.util.function.IntSupplier;
@@ -531,16 +531,16 @@ public final class MathStrictMathExactDemo {
 }
 ~~~
 
-### 13.1. Biên dịch/chạy
+### 13.1. Compile/run
 
 ~~~bash
 javac -encoding UTF-8 --release 17 MathStrictMathExactDemo.java
 java MathStrictMathExactDemo
 ~~~
 
-### 13.2. Stdout chính xác đã kiểm chứng
+### 13.2. Verified exact stdout
 
-Chương trình đã được **biên dịch với `--release 17` và chạy trên OpenJDK hiện đại**, cho output sau:
+The program was **compiled with `--release 17` and run on modern OpenJDK**, yielding the following output:
 
 ~~~text
 add: Math=42, StrictMath=42, same=true
@@ -569,45 +569,45 @@ Math.multiplyHigh(MIN,-1)=0
 StrictMath.multiplyHigh(MIN,-1)=0
 ~~~
 
-### 13.3. Ý nghĩa các nhóm output
+### 13.3. Meaning of the output groups
 
-**Các dòng `same=true`:** Trong mọi trường hợp được demo, cả Math và StrictMath trả **cùng số** hoặc cùng báo **ArithmeticException**. Bài học không so chuỗi message của exception, vì đó không phải hợp đồng nên phụ thuộc implementation.
+**`same=true` lines:** In every demonstrated case, both `Math` and `StrictMath` return the **same number** or both report **`ArithmeticException`**. This lesson does not compare exception message strings, as those are not a contract to depend on across implementations.
 
-**`unchecked add/multiply`:** Toán tử `+` và `*` trên `int` có thể tràn thành số âm dù kết quả toán học là dương.
+**`unchecked add/multiply`:** `+` and `*` on `int` can overflow to negative numbers even when the mathematical result is positive.
 
-**`widened multiply`:** Cho một toán hạng thành `long` **trước khi** nhân giúp kết quả nằm trong miền rộng hơn.
+**`widened multiply`:** Making one operand `long` **before** multiplying keeps the result in the wider range.
 
-**`multiplyFull`:** Khi hai toán hạng đều là `int`, `multiplyFull` trả tích đầy đủ ở `long`; không yêu cầu kết quả phải vừa `int` như `multiplyExact(int,int)`.
+**`multiplyFull`:** When both operands are `int`, `multiplyFull` returns the full `long` product without requiring the result to fit in `int` as `multiplyExact(int,int)` does.
 
-**`unchecked division`:** `Integer.MIN_VALUE / -1` tràn nhưng không ném; một ngoại lệ đặc biệt của phép chia nguyên cần hiểu trước khi chọn Java 18+ `divideExact`.
+**`unchecked division`:** `Integer.MIN_VALUE / -1` overflows without throwing; a special integer division quirk to understand before choosing Java 18+ `divideExact`.
 
-**`floorDiv`:** Phép chia `-7/3` cho `-3` thay vì `-2`; khác biệt do **quy tắc làm tròn**, không phải do việc kiểm tra tràn.
+**`floorDiv`:** `-7/3` returns `-3` instead of `-2`; the difference stems from **rounding rules**, not overflow checking.
 
-**`Math.abs(MIN)`:** Giá trị tuyệt đối thông thường của `Integer.MIN_VALUE` vẫn âm; `absExact` ngăn tình huống đó bằng `ArithmeticException`.
+**`Math.abs(MIN)`:** Ordinary absolute value of `Integer.MIN_VALUE` stays negative; `absExact` prevents that via `ArithmeticException`.
 
-**`multiplyHigh`:** Trả high bits của tích 128-bit, không phải một bản thay thế `multiplyExact`.
+**`multiplyHigh`:** Returns the high bits of a 128-bit product, not a replacement for `multiplyExact`.
 
-## 14. Chọn đúng phép toán dựa trên hợp đồng nghiệp vụ
+## 14. Choosing the right operation based on business contracts
 
-### 14.1. Khi nào dùng `Math.*Exact` hoặc `StrictMath.*Exact`?
+### 14.1. When to use `Math.*Exact` or `StrictMath.*Exact`?
 
-**Nên dùng** nếu một phép số nguyên vượt giới hạn kiểu đích phải được **phát hiện**:
-- Tính số tiền ở đơn vị nguyên nhỏ nhất (cents, đồng) theo quy tắc không cho tràn.
-- Tăng counter/sequence number không cho wraparound.
-- Tính tổng byte count, số lượng, index/offset có ràng buộc.
-- Chuyển `long` xuống `int` trước khi truyền cho API dùng kích thước `int`.
+**Use them** whenever exceeding the target integer type must be **detected**:
+- Calculating monetary amounts in smallest integer units (cents, dong) under no-overflow rules.
+- Incrementing counters/sequence numbers where wraparound is forbidden.
+- Computing constrained byte counts, quantities, indices, or offsets.
+- Narrowing `long` to `int` before passing to an API taking `int` sizes.
 
-**Lưu ý:** Exception báo tràn vẫn cần được xử lý có ý nghĩa — ví dụ reject input, trả lỗi validation, đổi kiểu lưu trữ — chứ không nên bắt rồi tự thay bằng số 0.
+**Note:** Overflow exceptions still need meaningful handling—such as rejecting input, returning a validation error, or widening storage—never catching and substituting `0`.
 
-### 14.2. Khi nào toán tử thường lại phù hợp?
+### 14.2. When are ordinary operators appropriate?
 
-Một số thuật toán cố ý dùng arithmetic modulo 2^32 hoặc 2^64, chẳng hạn một số hàm băm hoặc thuật toán bit-level. Khi đó `+`/`*` với wraparound có thể là một phần của thiết kế.
+Some algorithms intentionally use arithmetic modulo 2^32 or 2^64, such as certain hash functions or bit-level algorithms. In those cases, `+`/`*` with wraparound can be part of the design.
 
-**Tuy nhiên:** dùng wraparound phải là **quyết định được tài liệu hóa**, không phải hệ quả không biết của tràn.
+**However:** relying on wraparound must be a **documented decision**, not an accidental consequence of overflow.
 
-### 14.3. Khi nào dùng `BigInteger`?
+### 14.3. When to use `BigInteger`?
 
-Nếu số nguyên có thể vượt cả `long` mà ứng dụng vẫn phải tiếp tục tính một kết quả toán học chính xác:
+If integers can exceed even `long` while the application must still compute an exact mathematical result:
 
 ~~~java
 import java.math.BigInteger;
@@ -616,19 +616,19 @@ BigInteger a = BigInteger.valueOf(Long.MAX_VALUE);
 BigInteger b = a.add(BigInteger.ONE); // 9223372036854775808
 ~~~
 
-Đây là **snippet**, cần đặt trong class/method thích hợp. `BigInteger` có độ chính xác nguyên lớn tùy bộ nhớ/tài nguyên, thay vì giới hạn ở 64 bit và ném `ArithmeticException` tại biên `long`. Nhưng `BigInteger` **không thay thế** validation về kích thước đầu vào, tài nguyên, số vòng lặp hoặc giới hạn nghiệp vụ.
+This is a **snippet** to place inside an appropriate class/method. `BigInteger` has arbitrary integer precision bounded by memory/resources, instead of stopping at 64 bits and throwing `ArithmeticException` at the `long` boundary. However, `BigInteger` **does not replace** validation on input size, resources, iteration counts, or business limits.
 
-### 14.4. Khi nào dùng `BigDecimal`?
+### 14.4. When to use `BigDecimal`?
 
-Dữ liệu tài chính có phần thập phân có thể cần **`BigDecimal`**, quản lý scale, precision và rounding. `Math.addExact` xử lý **kiểu nguyên fixed-width**, không giải quyết vấn đề sai số floating-point `double` hoặc quy định làm tròn tiền tệ.
+Financial data with decimal fractions may require **`BigDecimal`** to manage scale, precision, and rounding. `Math.addExact` handles **fixed-width integer types** and does not solve `double` floating-point drift or currency rounding rules.
 
-Ví dụ: lưu số tiền nguyên nhỏ nhất dưới dạng `long` và dùng `Math.addExact` có thể đúng cho nhiều hệ thống; nếu cần tỷ giá/phần lẻ, dùng decimal policy phù hợp.
+For example, storing smallest integer monetary units as `long` with `Math.addExact` fits many systems; if exchange rates or fractional parts are needed, use an appropriate decimal policy.
 
-## 15. Ví dụ riêng cho nhóm phép chia mới hơn (Java 18+, chạy với JDK 21+)
+## 15. Separate example for newer division methods (Java 18+, run with JDK 21+)
 
-**Không ghép đoạn này vào chương trình Java 17 của phần 13** nếu build yêu cầu `--release 17`.
+**Do not merge this snippet into the Java 17 program in Section 13** if the build requires `--release 17`.
 
-Lưu tệp **`MathDivExact21Demo.java`**:
+Save as **`MathDivExact21Demo.java`**:
 
 ~~~java
 public final class MathDivExact21Demo {
@@ -660,14 +660,14 @@ public final class MathDivExact21Demo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac -encoding UTF-8 --release 21 MathDivExact21Demo.java
 java MathDivExact21Demo
 ~~~
 
-**Stdout chính xác đã kiểm chứng bằng `--release 21` trên JDK đủ mới:**
+**Exact stdout verified with `--release 21` on a recent JDK:**
 
 ~~~text
 divideExact=5
@@ -680,31 +680,31 @@ Math.divideExact(MIN,-1)=ArithmeticException
 StrictMath.divideExact(MIN,-1)=ArithmeticException
 ~~~
 
-**Lưu ý:** Mốc API là **Java 18**, không phải Java 21. Dùng `--release 21` chỉ là cách kiểm chứng trên một phiên bản LTS hiện đại có API đó. `ArithmeticException` ở ví dụ được chủ động bắt để chương trình tiếp tục in các trường hợp khác.
+**Note:** The API milestone is **Java 18**, not Java 21. Using `--release 21` simply verifies it on a modern LTS release supporting those APIs. `ArithmeticException` is intentionally caught in the example so the program continues printing subsequent cases.
 
-## 16. Bẫy khi so sánh các phương thức tương ứng
+## 16. Pitfalls when comparing equivalent methods
 
-| Hiểu sai | Thực tế | Cách tránh |
+| Misconception | Reality | How to avoid |
 | --- | --- | --- |
-| `StrictMath.addExact` phát hiện tràn tốt hơn `Math.addExact` | Hai method tương ứng cùng semantics cho số nguyên | Chọn một lớp nhất quán với coding style |
-| Đổi mọi `Math` sang `StrictMath` sẽ sửa tràn | Nếu vẫn dùng toán tử `+`/`*` thì không có kiểm tra tràn | Dùng đúng `...Exact` tại điểm tính |
-| Java 14 mới có `Math.incrementExact` | `Math.incrementExact` có từ Java 8; `StrictMath.incrementExact` từ Java 14 | Kiểm tra mục `Since` của từng class |
-| `Math.abs` luôn trả số không âm | `Math.abs(Integer.MIN_VALUE)` vẫn âm | Dùng `absExact` khi JDK ≥15 |
-| `long result = a * b` với hai int chắc chắn không tràn | Phép nhân `int` có thể tràn **trước khi gán** | Cast trước hoặc dùng `multiplyFull` |
-| `multiplyFull` chỉ là `multiplyExact` khác tên | `multiplyFull(int,int)` trả toàn tích `long` | Chọn theo kiểu kết quả mong muốn |
-| `multiplyHigh` trả tích `long` “an toàn” | Nó chỉ trả **64 bit cao** của tích 128-bit | Chọn `multiplyExact`/`BigInteger` theo yêu cầu |
-| `toIntExact` kiểm tra mọi phép toán tạo ra số đó | Nó chỉ kiểm tra giá trị `long` tại lúc chuyển xuống `int` | Kiểm tra từng phép cộng/nhân nếu cần |
-| `floorDiv` luôn phát hiện tràn | Trường hợp `MIN/-1` có thể trả MIN | Java 18+ dùng `floorDivExact` nếu muốn báo |
-| `divideExact` tồn tại trong Java 17 | API này từ Java 18 | Chỉ dùng khi release target phù hợp |
-| `ArithmeticException` có nghĩa là một checked exception | Đây là **unchecked exception** kế thừa `RuntimeException` | Không cần `throws` bắt buộc, nhưng cần xử lý ở ranh giới nghiệp vụ |
-| Exception message luôn là `integer overflow` | Chuỗi message không phải hợp đồng ổn định | Kiểm tra loại lỗi và điều kiện, không parse message |
-| `Math` và `StrictMath` đều là nơi đặt phép toán dấu phẩy động **exact** | Floating-point dùng precision/rounding và có thể sinh infinity/NaN | Phân biệt integer checked arithmetic với FP |
-| `+` trên `long` không tràn | `long` cũng hữu hạn | Dùng `addExact(long,long)` hoặc `BigInteger` |
-| Dùng `Math.addExact` sẽ tự động tránh lỗi do unboxing null | `Integer` null khi unboxing vẫn có thể ném NPE | Validate null trước, rồi chọn overload |
+| `StrictMath.addExact` detects overflow better than `Math.addExact` | Corresponding methods share identical integer semantics | Pick one class consistently with coding style |
+| Replacing all `Math` with `StrictMath` fixes overflow | Ordinary `+`/`*` operators still lack overflow checks | Use `...Exact` at the computation site |
+| Java 14 introduced `Math.incrementExact` | `Math.incrementExact` is from Java 8; `StrictMath.incrementExact` is from Java 14 | Check the `Since` tag on each class |
+| `Math.abs` always returns a non-negative number | `Math.abs(Integer.MIN_VALUE)` stays negative | Use `absExact` on JDK ≥15 |
+| `long result = a * b` with two `int`s cannot overflow | `int` multiplication can overflow **before assignment** | Cast beforehand or use `multiplyFull` |
+| `multiplyFull` is just `multiplyExact` with another name | `multiplyFull(int,int)` returns the full `long` product | Choose based on desired return type |
+| `multiplyHigh` returns a "safe" `long` product | It only returns the **upper 64 bits** of a 128-bit product | Choose `multiplyExact`/`BigInteger` as required |
+| `toIntExact` checks every calculation that produced the number | It only checks the `long` value when narrowing to `int` | Check each addition/multiplication if needed |
+| `floorDiv` always detects overflow | `MIN/-1` can still return MIN | Use Java 18+ `floorDivExact` if reporting is needed |
+| `divideExact` exists in Java 17 | That API is from Java 18 | Use only with a matching release target |
+| `ArithmeticException` is a checked exception | It is an **unchecked exception** extending `RuntimeException` | No mandatory `throws`, yet handle at business boundaries |
+| Exception message is always `"integer overflow"` | Message text is not a stable contract | Check exception type and conditions; do not parse messages |
+| `Math` and `StrictMath` house **exact** floating-point operations | Floating-point uses precision/rounding and can yield `Infinity`/`NaN` | Distinguish integer checked arithmetic from FP |
+| `+` on `long` cannot overflow | `long` is also finite | Use `addExact(long,long)` or `BigInteger` |
+| Using `Math.addExact` avoids null unboxing errors | A null `Integer` still throws NPE on unboxing | Validate null first, then choose overload |
 
-## 17. Ngữ nghĩa của exception và cách xử lý
+## 17. Exception semantics and handling
 
-### 17.1. Không cần `try/catch` ở mọi phép tính
+### 17.1. No need for `try/catch` around every calculation
 
 ~~~java
 static long total(long current, long delta) {
@@ -712,56 +712,56 @@ static long total(long current, long delta) {
 }
 ~~~
 
-Đây là **method minh họa**. Khi tràn, `ArithmeticException` có thể được truyền lên caller để tầng API xác định cách báo lỗi. Nếu một dịch vụ có quy định phải trả lỗi validation vì giá trị vượt phạm vi, hãy xử lý ở đúng boundary (ví dụ HTTP handler hoặc message processor).
+This is an **illustrative method**. On overflow, `ArithmeticException` can propagate to callers so the API layer decides how to report the error. If a service contract specifies returning a validation error for out-of-range values, handle it at the proper boundary (e.g., HTTP handler or message processor).
 
-### 17.2. Đừng bắt exception rồi dùng số sai
+### 17.2. Do not catch the exception and use a corrupted number
 
 ~~~java
-// KHÔNG nên:
+// DO NOT do this:
 static int badTotal(int a, int b) {
     try {
         return Math.addExact(a, b);
     } catch (ArithmeticException ex) {
-        return a + b; // Lại lấy số đã tràn; mất ý nghĩa kiểm tra.
+        return a + b; // Falls back to wrapped number; defeats the check.
     }
 }
 ~~~
 
-Phần này là **ví dụ phản diện**, không phải lời khuyên. Nó che lỗi bằng kết quả không hợp đồng.
+This is an **anti-pattern example**, not advice. It hides failures behind out-of-contract results.
 
-### 17.3. Một chính sách thay thế hợp lệ phải được thiết kế trước
+### 17.3. Alternative policies must be designed upfront
 
-Nếu ứng dụng chủ động yêu cầu **saturating arithmetic** (giữ ở MIN/MAX khi vượt), đó là một **hợp đồng khác** với `addExact`. Java không có nghĩa vụ biến `addExact` thành saturating arithmetic. Có thể tự viết phương thức có kiểm tra và chọn giới hạn, nhưng phải thử cả hai dấu, `MIN/MAX` và thứ tự đánh giá.
+If an application explicitly requires **saturating arithmetic** (clamping at MIN/MAX on overflow), that is a **different contract** from `addExact`. Java does not turn `addExact` into saturating arithmetic. You can write your own bounds-checked clamping method, testing both signs, `MIN/MAX`, and evaluation order.
 
-Một ứng dụng cần số lớn chính xác thường nên dùng `BigInteger` thay vì lạm dụng saturating khi ý nghĩa nghiệp vụ không cho phép cắt ngưỡng.
+An application requiring exact large numbers should normally use `BigInteger` rather than misusing saturation when business semantics forbid clamping.
 
-### 17.4. Kiểm tra null và kiểu wrapper
+### 17.4. Checking null and wrapper types
 
 ~~~java
 Integer quantity = null;
-// int next = Math.incrementExact(quantity); // NPE khi unboxing null.
+// int next = Math.incrementExact(quantity); // NPE when unboxing null.
 ~~~
 
-Lỗi này **không phải `ArithmeticException` do tràn**. Ngay cả khi `Math` và `StrictMath` có cùng hợp đồng kiểm tra tràn, null wrapper vẫn phải được xử lý theo hợp đồng dữ liệu đầu vào.
+This error is **not an overflow `ArithmeticException`**. Even though `Math` and `StrictMath` share the same overflow-checking contract, null wrappers must still be handled per input contracts.
 
-## 18. Bài tập có đáp án
+## 18. Exercises with answers
 
-### Bài 1 — Hai lời gọi cùng hợp đồng không?
+### Exercise 1 — Do both calls share the same contract?
 
 ~~~java
 int a = Math.subtractExact(100, 40);
 int b = StrictMath.subtractExact(100, 40);
 ~~~
 
-**Đáp án:** `a == b == 60`. Với các giá trị `int` hợp lệ, hai phương thức tương ứng trả cùng kết quả; với phép trừ tràn, cả hai ném `ArithmeticException`.
+**Answer:** `a == b == 60`. For valid `int` values, both methods return identical results; for overflowing subtraction, both throw `ArithmeticException`.
 
-### Bài 2 — Mốc lịch sử Java 14
+### Exercise 2 — Java 14 historical milestone
 
-**Hỏi:** Có phải `Math.negateExact` chỉ xuất hiện từ Java 14?
+**Question:** Did `Math.negateExact` only appear in Java 14?
 
-**Đáp án:** **Không**. `Math.negateExact` có từ **Java 8**, trong khi `StrictMath.negateExact` được thêm từ **Java 14**. Chữ `Exact` trong cả hai tiếp tục có cùng ý nghĩa kiểm tra tràn, không phải tính năng bị thay thế/legacy.
+**Answer:** **No**. `Math.negateExact` has existed since **Java 8**, while `StrictMath.negateExact` was added in **Java 14**. The `Exact` naming in both continues to mean overflow checking and is neither superseded nor legacy.
 
-### Bài 3 — Vì sao phép nhân này sai?
+### Exercise 3 — Why is this multiplication wrong?
 
 ~~~java
 int a = 50_000;
@@ -769,58 +769,58 @@ int b = 50_000;
 long amount = a * b;
 ~~~
 
-**Đáp án:** `a * b` được tính ở `int` và **tràn trước khi gán**, khiến `amount == -1794967296L`. Có thể dùng `Math.multiplyFull(a,b)` hoặc `Math.multiplyExact((long)a,b)` để nhận `2500000000L`.
+**Answer:** `a * b` is computed in `int` and **overflows before assignment**, leaving `amount == -1794967296L`. You can use `Math.multiplyFull(a,b)` or `Math.multiplyExact((long)a,b)` to obtain `2500000000L`.
 
-### Bài 4 — `MIN_VALUE` và dấu trừ
+### Exercise 4 — `MIN_VALUE` and unary minus
 
 ~~~java
 int min = Integer.MIN_VALUE;
 System.out.println(-min);
 ~~~
 
-**Đáp án:** In `-2147483648` do overflow wraparound. `Math.negateExact(min)` và `StrictMath.negateExact(min)` đều ném `ArithmeticException`.
+**Answer:** Prints `-2147483648` due to wraparound overflow. Both `Math.negateExact(min)` and `StrictMath.negateExact(min)` throw `ArithmeticException`.
 
-### Bài 5 — Hợp đồng `abs`
+### Exercise 5 — `abs` contract
 
-**Hỏi:** `Math.abs(Integer.MIN_VALUE)` và `Math.absExact(Integer.MIN_VALUE)` khác nhau thế nào?
+**Question:** How do `Math.abs(Integer.MIN_VALUE)` and `Math.absExact(Integer.MIN_VALUE)` differ?
 
-**Đáp án:** `Math.abs` trả giá trị âm `Integer.MIN_VALUE`; `Math.absExact` ném `ArithmeticException`. `absExact` có từ Java 15 trở đi.
+**Answer:** `Math.abs` returns the negative value `Integer.MIN_VALUE`; `Math.absExact` throws `ArithmeticException`. `absExact` has existed since Java 15.
 
-### Bài 6 — Quy tắc chuyển kiểu
+### Exercise 6 — Conversion rules
 
 ~~~java
 long n = 2_147_483_648L;
 int x = (int) n;
 ~~~
 
-**Đáp án:** `x == -2147483648`. `Math.toIntExact(n)` và `StrictMath.toIntExact(n)` đều ném `ArithmeticException` để tránh mất dữ liệu.
+**Answer:** `x == -2147483648`. Both `Math.toIntExact(n)` and `StrictMath.toIntExact(n)` throw `ArithmeticException` to prevent data loss.
 
-### Bài 7 — Ba phép chia
+### Exercise 7 — Three divisions
 
-Với `x = -7`, `y = 3`, hãy nêu kết quả:
+Given `x = -7`, `y = 3`, state the results of:
 - `x / y`.
 - `Math.floorDiv(x,y)`.
 - `Math.ceilDivExact(x,y)` (JDK 18+).
 
-**Đáp án:** Theo thứ tự: **-2, -3, -2**. Hai phép sau có khác biệt về hướng làm tròn; chữ `Exact` trong `ceilDivExact` còn giúp báo overflow.
+**Answer:** Respectively: **-2, -3, -2**. The latter two differ in rounding direction; `Exact` in `ceilDivExact` also reports overflow.
 
-### Bài 8 — Chọn checked arithmetic hay kết quả rộng
+### Exercise 8 — Choosing checked arithmetic vs. wider result
 
-Bạn muốn nhân hai `int` mà cho phép tích lớn hơn `Integer.MAX_VALUE`, **nhưng kết quả phải là số nguyên chính xác**.
+You want to multiply two `int`s allowing products larger than `Integer.MAX_VALUE`, **while keeping the result an exact integer**.
 
-**Đáp án:** Chọn `Math.multiplyFull(int,int)` trả `long` hoặc chuyển một toán hạng sang `long` trước khi nhân. Không dùng `Math.multiplyExact(int,int)` nếu việc vượt `int` là kết quả hoàn toàn hợp lệ trong domain.
+**Answer:** Choose `Math.multiplyFull(int,int)` returning `long` or cast one operand to `long` before multiplying. Do not use `Math.multiplyExact(int,int)` if exceeding `int` is completely valid in the domain.
 
-### Bài 9 — Khái quát kết quả giống nhau
+### Exercise 9 — Generalizing identical outputs
 
-**Hỏi:** Hai cặp `Math.*Exact` và `StrictMath.*Exact` cho cùng số/exception trên tất cả trường hợp thử có chứng minh JVM dùng cùng implementation không?
+**Question:** Do `Math.*Exact` and `StrictMath.*Exact` returning the same numbers/exceptions on all tested cases prove the JVM uses the same implementation?
 
-**Đáp án:** **Không**. Nó xác nhận **semantics quan sát được** trong phạm vi thử nghiệm; implementation, JIT intrinsic và tối ưu hóa nội bộ có thể khác và không phải hợp đồng mà ứng dụng được phép giả định.
+**Answer:** **No**. It confirms **observable semantics** within tested cases; internal implementation, JIT intrinsics, and optimizations may differ and are not a contract applications may assume.
 
-### Bài 10 — Kết hợp nhiều phép kiểm tra
+### Exercise 10 — Combining multiple checked operations
 
-Tính `total = base + count * unit` với tất cả đầu vào `long`; không được tràn ở bất cứ bước nào.
+Compute `total = base + count * unit` where all inputs are `long`; no step may overflow.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ~~~java
 static long total(long base, long count, long unit) {
@@ -829,42 +829,42 @@ static long total(long base, long count, long unit) {
 }
 ~~~
 
-Nếu tích tràn `long`, lỗi phát sinh ngay ở `multiplyExact`. Nếu tích hợp lệ nhưng tổng tràn, `addExact` ném `ArithmeticException`. Nếu sản phẩm cần hỗ trợ giá trị lớn hơn nữa, nên tính bằng `BigInteger` rồi validate miền kết quả theo hợp đồng.
+If the product overflows `long`, the error arises right at `multiplyExact`. If the product is valid yet the sum overflows, `addExact` throws `ArithmeticException`. If the product must support even larger values, compute with `BigInteger` and validate result bounds per contract.
 
-## 19. Checklist khi chọn Math hoặc StrictMath cho exact arithmetic
+## 19. Checklist when choosing Math or StrictMath for exact arithmetic
 
-- [ ] Biết **kiểu của từng toán hạng** (`int`, `long`) và kiểu kết quả mong muốn.
-- [ ] Chỉ định đúng overload, **widen trước khi tính** nếu kết quả cần `long`.
-- [ ] Dùng `Math/StrictMath.*Exact` khi **tràn phải được phát hiện**.
-- [ ] Không nhầm toán tử thường với checked arithmetic.
-- [ ] Biết `Math` và `StrictMath` có **hành vi kiểm tra tràn tương đương** cho method tương ứng.
-- [ ] Hiểu điểm Java 14: `StrictMath.incrementExact`/`decrementExact`/`negateExact` được thêm sau các bản `Math` tương ứng.
-- [ ] Chú ý `absExact` có từ Java 15 và exact division có từ Java 18.
-- [ ] Phân biệt `multiplyFull`/`multiplyHigh` với `multiplyExact`.
-- [ ] Phân biệt `floorDiv`/`ceilDiv` với `floorDivExact`/`ceilDivExact`.
-- [ ] Không dùng `toIntExact` để “sửa” tràn đã xảy ra ở bước cộng/nhân trước đó.
-- [ ] Kiểm tra `null` nếu số được truyền dưới dạng wrapper `Integer`/`Long`.
-- [ ] Khi cần độ lớn vượt `long`, cân nhắc `BigInteger`; khi có phần thập phân chính xác, cân nhắc `BigDecimal`.
-- [ ] Test **MAX/MIN, 0, -1, giá trị gần biên và các operand khác kiểu**.
-- [ ] Không parse chuỗi message của `ArithmeticException` làm logic nghiệp vụ.
-- [ ] Kiểm chứng `--release` trước khi dùng API mới hơn target JDK.
+- [ ] Know **each operand's type** (`int`, `long`) and the desired result type.
+- [ ] Specify the right overload, **widening before computing** if `long` is needed.
+- [ ] Use `Math/StrictMath.*Exact` when **overflow must be detected**.
+- [ ] Do not confuse ordinary operators with checked arithmetic.
+- [ ] Know `Math` and `StrictMath` share **equivalent overflow-checking behavior** for matching methods.
+- [ ] Understand the Java 14 point: `StrictMath.incrementExact`/`decrementExact`/`negateExact` were added after their `Math` counterparts.
+- [ ] Note that `absExact` is from Java 15 and exact division is from Java 18.
+- [ ] Distinguish `multiplyFull`/`multiplyHigh` from `multiplyExact`.
+- [ ] Distinguish `floorDiv`/`ceilDiv` from `floorDivExact`/`ceilDivExact`.
+- [ ] Do not use `toIntExact` to "fix" overflow that occurred in an earlier addition/multiplication.
+- [ ] Check for `null` if numbers arrive as `Integer`/`Long` wrappers.
+- [ ] Consider `BigInteger` when magnitudes exceed `long`, and `BigDecimal` for exact decimal fractions.
+- [ ] Test **MAX/MIN, 0, -1, near-boundary values, and mixed-type operands**.
+- [ ] Do not parse `ArithmeticException` message strings in business logic.
+- [ ] Verify `--release` before using APIs newer than the target JDK.
 
-## 20. Tóm tắt trọng tâm
+## 20. Key takeaways
 
-1. **`StrictMath.*Exact` và `Math.*Exact` tương ứng có cùng semantics kiểm tra tràn trên số nguyên**: trả kết quả chính xác trong kiểu đích, ném `ArithmeticException` khi vượt miền biểu diễn.
-2. **Điểm liên quan Java 14** là các phương thức `StrictMath.incrementExact`, `StrictMath.decrementExact`, `StrictMath.negateExact` được thêm vào `StrictMath`, trong khi `Math` đã có bản tương ứng từ Java 8.
-3. **Không có lợi ích chống tràn bổ sung** chỉ vì chọn tên `StrictMath` thay `Math` cho các exact integer methods.
-4. Toán tử số nguyên `+`, `-`, `*` và unary `-` **wraparound** khi tràn; `...Exact` giúp phát hiện thay vì tiếp tục với kết quả sai.
-5. **Widen trước khi tính:** `(long) a * b`, `Math.multiplyExact((long)a,b)` hoặc `Math.multiplyFull(a,b)` khi tích `int*int` cần được giữ chính xác ở `long`.
-6. `toIntExact` kiểm tra **chuyển hẹp `long → int`**, không sửa được phép tính đã tràn trước đó.
-7. `absExact` (Java 15+) và `divideExact`/`floorDivExact`/`ceilDivExact` (Java 18+) vẫn là API hợp lệ hiện nay, nhưng phải ghi rõ version target.
-8. **Sự tương đương về kết quả và exception không phải bảo đảm cùng implementation, cùng tốc độ hoặc cùng exception message.** Chọn API theo hợp đồng, khả năng đọc hiểu và yêu cầu của dự án.
+1. **Corresponding `StrictMath.*Exact` and `Math.*Exact` methods share the same integer overflow-checking semantics**: returning exact results in the target type, and throwing `ArithmeticException` when out of bounds.
+2. **The Java 14 connection** is that `StrictMath.incrementExact`, `StrictMath.decrementExact`, and `StrictMath.negateExact` were added to `StrictMath`, whereas `Math` already had the matching methods since Java 8.
+3. **There is no extra overflow-safety advantage** merely from picking `StrictMath` over `Math` for exact integer methods.
+4. Integer operators `+`, `-`, `*`, and unary `-` **wrap around** on overflow; `...Exact` detects overflow instead of continuing with wrong results.
+5. **Widen before computing:** `(long) a * b`, `Math.multiplyExact((long)a,b)`, or `Math.multiplyFull(a,b)` when an `int*int` product must be preserved accurately in `long`.
+6. `toIntExact` checks **narrowing `long → int`**, and cannot repair an operation that already overflowed earlier.
+7. `absExact` (Java 15+) and `divideExact`/`floorDivExact`/`ceilDivExact` (Java 18+) remain valid modern APIs, though their version targets must be respected.
+8. **Equivalence in results and exception types does not guarantee identical implementation, speed, or exception messages.** Choose the API by contract, readability, and project requirements.
 
-**Tài liệu chính thức còn áp dụng:**
-- [Oracle Java SE 17 — StrictMath](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/StrictMath.html): phương thức exact, `Since` và liên kết “See Also” tới bản `Math` tương ứng.
-- [Oracle Java SE 17 — Math](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Math.html): `addExact`, `subtractExact`, `multiplyExact`, `incrementExact`, `decrementExact`, `negateExact`, `toIntExact`, `absExact`, `multiplyFull` và `multiplyHigh`.
-- [Oracle Java SE 21 — StrictMath](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StrictMath.html): những method mới hơn cho exact division và điều kiện tràn.
-- [Oracle Java SE 21 — Math](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html): `divideExact`, `floorDivExact`, `ceilDivExact` và các method tương ứng.
-- [Java SE 17 JLS — `4.2.1 Integral Types and Values](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.2.1): miền của `int`/`long`.
-- [Java SE 17 JLS — `15.17.2 Division Operator](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.17.2): phép chia nguyên, chia 0 và trường hợp `MIN/-1`.
-- [Java SE 17 JLS — `15.18.2 Additive Operators for Numeric Types](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.18.2): quy tắc tràn số nguyên cho toán tử cộng/trừ.
+**Current official references:**
+- [Oracle Java SE 17 — StrictMath](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/StrictMath.html): exact methods, `Since` tags, and "See Also" links to `Math` equivalents.
+- [Oracle Java SE 17 — Math](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Math.html): `addExact`, `subtractExact`, `multiplyExact`, `incrementExact`, `decrementExact`, `negateExact`, `toIntExact`, `absExact`, `multiplyFull`, and `multiplyHigh`.
+- [Oracle Java SE 21 — StrictMath](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/StrictMath.html): newer methods for exact division and overflow conditions.
+- [Oracle Java SE 21 — Math](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html): `divideExact`, `floorDivExact`, `ceilDivExact`, and related methods.
+- [Java SE 17 JLS — `4.2.1 Integral Types and Values`](https://docs.oracle.com/javase/specs/jls/se17/html/jls-4.html#jls-4.2.1): `int`/`long` ranges.
+- [Java SE 17 JLS — `15.17.2 Division Operator`](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.17.2): integer division, division by 0, and `MIN/-1`.
+- [Java SE 17 JLS — `15.18.2 Additive Operators for Numeric Types`](https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.18.2): integer overflow rules for addition/subtraction operators.

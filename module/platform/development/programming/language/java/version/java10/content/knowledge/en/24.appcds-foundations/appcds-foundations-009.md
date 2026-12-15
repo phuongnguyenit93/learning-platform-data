@@ -1,161 +1,161 @@
-# Phân biệt giảm chi phí khởi động với tối ưu thông lượng sau khởi động khi dùng AppCDS
+# Distinguishing Startup Cost Reduction From Post-Startup Throughput Optimization With AppCDS
 
-> **Java 10 — Nền tảng AppCDS.** Application Class-Data Sharing (**AppCDS**, JEP 310) giúp JVM sử dụng lại dạng dữ liệu lớp đã xử lý và có thể chia sẻ một phần metadata giữa nhiều tiến trình. **Mục tiêu trực tiếp là giảm công việc tải lớp, thời gian khởi động và memory footprint; không có bảo đảm tự động rằng tốc độ xử lý request/giây khi ứng dụng đã warm up sẽ tăng.** Bài này hướng dẫn tách **startup**, **warmup**, **steady-state throughput**, **latency** và **memory sharing**, thiết kế phép đo có đối chứng và đánh giá trên JDK hiện đại. Không dùng hướng dẫn chỉ áp dụng cho JDK 10 đã cũ.
+> **Java 10 — AppCDS Foundations.** Application Class-Data Sharing (**AppCDS**, JEP 310) helps the JVM reuse processed class data and potentially share part of metadata across multiple processes. **Its direct goal is reducing class loading work, startup time, and memory footprint; there is no automatic guarantee that requests/second once the application has warmed up will increase.** This lesson guides separating **startup**, **warmup**, **steady-state throughput**, **latency**, and **memory sharing**, designing controlled measurements, and evaluating on modern JDKs. Do not rely on guidance valid only on obsolete Java 10.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `CDS` và `AppCDS`, cơ chế archive chứa dữ liệu lớp, mục tiêu khởi động và chia sẻ bộ nhớ.
-2. Phân biệt rõ ba đại lượng dễ bị nhầm: **time to ready**, **time to peak performance** và **steady-state throughput**.
-3. Chỉ ra vì sao giảm thời gian class loading không đồng nghĩa cải thiện tốc độ code đã được JIT tối ưu.
-4. Biết một ứng dụng khởi động nhanh hơn có thể hoàn tất **nhiều tác vụ hơn trong một cửa sổ ngắn** dù thông lượng ổn định không đổi.
-5. Tổ chức so sánh A/B giữa **CDS mặc định** và **AppCDS archive của ứng dụng**, không vô tình thay đổi cả JDK, heap, garbage collector hoặc workload.
-6. Dùng các tùy chọn HotSpot còn được tài liệu hóa, chẳng hạn `-XX:ArchiveClassesAtExit`, `-XX:SharedArchiveFile`, `-Xshare:off` và `-Xlog:cds=info`, đúng mục đích.
-7. Hiểu sự khác biệt giữa **AppCDS truyền thống** và các khả năng **Ahead-of-Time cache trên JDK 24/25**, tránh suy diễn tác động warmup/JIT của một công nghệ sang công nghệ khác.
-8. Đọc đúng RSS, PSS, USS hoặc shared mappings khi khảo sát memory footprint, nhất là khi chạy nhiều JVM.
-9. Viết báo cáo benchmark với đơn vị, điều kiện và giới hạn đo lường rõ ràng.
-10. Chạy một chương trình Java độc lập có **16 dòng stdout xác định** để kiểm tra phép tính và phân biệt tác động khởi động với thông lượng.
+1. Explain `CDS` and `AppCDS`, the archive mechanism holding class data, and startup and memory sharing goals.
+2. Clearly distinguish three easily confused quantities: **time to ready**, **time to peak performance**, and **steady-state throughput**.
+3. Show why reducing class loading time does not equate to speeding up code already optimized by the JIT.
+4. Understand how a faster-starting application can complete **more tasks within a short window** even when steady throughput is unchanged.
+5. Structure A/B comparisons between **default CDS** and an **application AppCDS archive**, without inadvertently altering JDK, heap, garbage collector, or workload.
+6. Use still-documented HotSpot options such as `-XX:ArchiveClassesAtExit`, `-XX:SharedArchiveFile`, `-Xshare:off`, and `-Xlog:cds=info` for their proper purposes.
+7. Understand the difference between **traditional AppCDS** and **Ahead-of-Time cache capabilities on JDK 24/25**, avoiding extrapolating warmup/JIT effects of one technology onto another.
+8. Correctly read RSS, PSS, USS, or shared mappings when examining memory footprint, especially across multiple JVMs.
+9. Write benchmark reports with clear units, conditions, and measurement boundaries.
+10. Run a standalone Java program with **16 deterministic stdout lines** to verify calculations and distinguish startup impact from throughput.
 
-## 2. Tóm tắt trọng tâm trước khi đi sâu
+## 2. Core Summary Before Diving Deep
 
-| Câu hỏi | AppCDS thường nhắm đến điều gì? | Không được mặc định kết luận |
+| Question | What Does AppCDS Typically Target? | What Must Not Be Assumed |
 | --- | --- | --- |
-| JVM mất bao lâu để khởi động ứng dụng? | Có thể giảm thời gian xử lý/tải nhiều lớp đã archive | Mọi ứng dụng đều nhanh hơn cùng một tỷ lệ |
-| Bao lâu ứng dụng nhận được request đầu tiên? | Có thể giảm một phần thời gian trước khi sẵn sàng | Toàn bộ thời gian init, DB connection và network đều được loại bỏ |
-| Bao lâu đạt hiệu năng tối đa sau khi nhận tải? | Có thể ảnh hưởng gián tiếp phần class loading/warmup | Mọi mã nóng đã được JIT tối ưu trước |
-| Sau 30 phút ổn định, mỗi giây xử lý bao nhiêu request? | **Không phải mục tiêu trực tiếp** của việc archive class metadata | QPS tăng tương ứng với tỷ lệ giảm startup |
-| Nhiều JVM giống nhau cần bao nhiêu bộ nhớ? | Các trang metadata chỉ đọc có thể được memory-map/chia sẻ | Tổng RSS của các tiến trình bằng đúng RAM vật lý sử dụng |
-| Một đợt batch chạy vài giây hoàn thành bao nhiêu tác vụ? | Có thể có lợi do mất ít thời gian khởi tạo | Throughput steady-state đã tăng |
-| Có cần tối ưu GC/JIT/SQL và mạng nữa không? | Có: AppCDS không thay mọi khâu tối ưu | AppCDS có thể sửa toàn bộ bottleneck runtime |
+| How long does the JVM take to start the app? | Can reduce processing/loading time for many archived classes | Every application gets faster by the same percentage |
+| How soon can the app receive its first request? | Can reduce part of time before readiness | All init, DB connection, and network time is eliminated |
+| How long until peak performance under load? | Can indirectly affect class loading/warmup portion | All hot code is already pre-JIT-compiled |
+| After 30 steady minutes, how many requests/sec? | **Not the direct goal** of archiving class metadata | QPS rises proportionally with startup reduction |
+| How much memory do multiple identical JVMs need? | Read-only metadata pages can be memory-mapped/shared | Sum of process RSS equals actual physical RAM used |
+| How many tasks does a few-second batch complete? | Can benefit due to less initialization overhead | Steady-state throughput increased |
+| Do GC/JIT/SQL and network still need tuning? | Yes: AppCDS does not replace every tuning area | AppCDS can fix all runtime bottlenecks |
 
-**Quy tắc nhớ:** “**Khởi động nhanh**” đo một **thời điểm hoặc khoảng thời gian trước khi nhận tải đầy đủ**; “**Thông lượng cao**” đo **số đơn vị công việc thành công trên một khoảng thời gian đang xử lý tải**. Hai câu hỏi khác nhau, không thể lấy một số thay cho số kia.
+**Rule to remember:** "**Fast startup**" measures a **point in time or duration before taking full load**; "**High throughput**" measures **successful work units per unit of time while actively processing load**. Two different questions; one number cannot stand in for the other.
 
-## 3. AppCDS là gì trong bối cảnh Java 10 và JDK hiện đại?
+## 3. What Is AppCDS in the Context of Java 10 and Modern JDKs?
 
-### 3.1. Từ CDS đến AppCDS
+### 3.1. From CDS to AppCDS
 
-**Class Data Sharing (CDS)** là tính năng HotSpot giúp chuẩn bị dữ liệu các lớp dưới dạng **shared archive**. Khi khởi động, JVM có thể memory-map những phần phù hợp của archive, tiết kiệm việc lặp lại một số công đoạn xử lý metadata của class so với đi từ lớp đóng gói ban đầu. Vùng metadata chỉ đọc cũng có thể được **chia sẻ ở mức trang bộ nhớ** giữa nhiều tiến trình JVM dùng archive tương thích.
+**Class Data Sharing (CDS)** is a HotSpot feature preparing class data in a **shared archive**. At startup, the JVM can memory-map eligible parts of the archive, saving repeated metadata processing steps compared to starting from originally packaged classes. Read-only metadata regions can also be **page-shared** across multiple JVM processes using compatible archives.
 
-**Application Class-Data Sharing (AppCDS)** mở rộng ý tưởng đó tới **các lớp ứng dụng** ngoài lớp nền tảng. **JEP 310** đưa AppCDS vào Java 10 để giúp quá trình khởi động ứng dụng và bộ nhớ của nhiều JVM tốt hơn.
+**Application Class-Data Sharing (AppCDS)** extends that idea to **application classes** beyond base classes. **JEP 310** brought AppCDS into Java 10 to improve application startup and multi-JVM memory.
 
-Một đường đi khái niệm:
+A conceptual path:
 
 ```text
-Không có archive ứng dụng:
+Without application archive:
 JVM start
-  -> tìm class trên classpath/module path
-  -> đọc dữ liệu class/JAR
-  -> parse/xử lý metadata cần thiết
-  -> link/initialize theo nhu cầu
-  -> khởi tạo framework và dịch vụ
+  -> locate classes on classpath/module path
+  -> read class/JAR data
+  -> parse/process needed metadata
+  -> link/initialize on demand
+  -> initialize framework and services
   -> READY
-  -> ứng dụng nhận tải và JIT/GC tiếp tục hoạt động
+  -> app takes load and JIT/GC continue operating
 
 
-Với archive phù hợp:
+With matching archive:
 JVM start
-  -> truy cập dạng lớp đã lưu trong shared archive
-  -> bớt một phần công việc chuẩn bị/tải lớp
-  -> link/initialize phần vẫn cần làm
-  -> khởi tạo framework và dịch vụ
-  -> READY sớm hơn nếu các chi phí còn lại không chi phối
-  -> ứng dụng nhận tải và JIT/GC tiếp tục hoạt động
+  -> access class form stored in shared archive
+  -> reduce part of class preparation/loading work
+  -> link/initialize parts still needed
+  -> initialize framework and services
+  -> READY sooner if remaining costs do not dominate
+  -> app takes load and JIT/GC continue operating
 ```
 
-Sơ đồ chỉ là **mô hình khái niệm**, không phải danh sách từng bước JVM bắt buộc theo đúng thứ tự ở mọi bản JDK. Từng class có thể được tải khác thời điểm và archive có thể không chứa hoặc không dùng được một số class.
+This diagram is a **conceptual model**, not a list of steps the JVM is required to run in strict sequence on every JDK build. Individual classes may load at different times and the archive may omit or be unable to use certain classes.
 
-### 3.2. Cơ chế có giới hạn: archive không thay toàn bộ startup
+### 3.2. Bounded mechanism: the archive does not replace all of startup
 
-Ví dụ một service có thời gian trước READY gồm:
+Consider a service whose time before READY consists of:
 
-| Thành phần thời gian | Không có application archive | Với application archive | Có phải AppCDS trực tiếp kiểm soát toàn bộ? |
+| Time Component | Without Application Archive | With Application Archive | Does AppCDS Directly Control All of It? |
 | --- | ---: | ---: | --- |
-| Bắt đầu JVM, xử lý/tải lớp | Có | Có thể giảm | Chỉ một phần; tùy archive và VM |
-| Tạo đối tượng, dependency injection | Có | Có | Không |
-| Chạy static initializers và logic ứng dụng | Có | Có, trừ tối ưu khác của JDK | Không tự biến mọi initializer thành archive data |
-| Đọc config/tệp/secrets | Có | Có | Không |
-| Kết nối DB/cache/dịch vụ khác | Có | Có | Không |
-| Xây index, warm cache nghiệp vụ | Có | Có | Không |
-| Khởi động server và readiness | Có | Có | Không |
-| Biên dịch JIT tối ưu các hot methods | Có trong quá trình chạy | Vẫn là nhiệm vụ của runtime/JIT nếu chỉ dùng AppCDS truyền thống | Không tự tương đương AOT compiled code |
+| JVM start, class processing/loading | Yes | Can decrease | Only partially; depends on archive and VM |
+| Object creation, dependency injection | Yes | Yes | No |
+| Running static initializers and app logic | Yes | Yes, barring other JDK optimizations | Does not automatically convert all initializers into archive data |
+| Reading config/files/secrets | Yes | Yes | No |
+| Connecting to DB/cache/other services | Yes | Yes | No |
+| Building indexes, warming business caches | Yes | Yes | No |
+| Starting server and readiness | Yes | Yes | No |
+| JIT compiling hot methods | Yes during execution | Remains runtime/JIT's job if using traditional AppCDS only | Not equivalent to AOT compiled code |
 
-Nếu thời gian mở kết nối database chiếm phần lớn startup, giảm công việc class loading có thể chỉ tiết kiệm một phần nhỏ trong tổng thời gian. Vì vậy **tỷ lệ lợi ích tùy workload**, không có con số “AppCDS luôn giảm x%”.
+If opening database connections accounts for most of startup, reducing class loading work may save only a small fraction of total time. Hence **benefit percentage depends on workload**; there is no "AppCDS always reduces x%."
 
-### 3.3. Chức năng đang có trên JDK hiện đại
+### 3.3. Capabilities present on modern JDKs
 
-Theo tài liệu **Oracle Java SE 25**, CDS được bật mặc định trong điều kiện tương thích; Oracle JDK từ JDK 12 có archive CDS mặc định được đóng gói. AppCDS vẫn được mô tả trong `java` launcher và JVM guide; các cơ chế tạo **dynamic CDS archive** qua `-XX:ArchiveClassesAtExit` và dùng archive qua `-XX:SharedArchiveFile` vẫn có tài liệu.
+Per **Oracle Java SE 25** documentation, CDS is enabled by default under compatible conditions; Oracle JDK since JDK 12 ships a packaged default CDS archive. AppCDS remains documented in the `java` launcher and JVM guide; mechanisms for creating **dynamic CDS archives** via `-XX:ArchiveClassesAtExit` and using archives via `-XX:SharedArchiveFile` remain documented.
 
-Do vậy:
-- Không dùng bài thực hành dựa vào yêu cầu license/tham số chỉ còn đúng ở giai đoạn Java 10.
-- Không khuyên luôn phải tạo archive chứa toàn bộ JDK base classes trước khi chạy một ứng dụng.
-- Nếu không cấu hình application archive, JVM **vẫn có thể sử dụng CDS archive mặc định**; đừng gọi đó là “CDS hoàn toàn tắt”.
-- Với bản JDK mới, công nghệ **AOT cache (Project Leyden)** đã bổ sung khả năng ngoài archive class truyền thống; phải nêu rõ đang đánh giá công nghệ/flag nào.
+Therefore:
+- Do not use labs relying on license/flag requirements valid only in Java 10's era.
+- Do not recommend always manually dumping all JDK base classes before running an application.
+- If no application archive is configured, the JVM **may still be using the default CDS archive**; do not call that "CDS completely disabled."
+- On newer JDKs, **AOT cache (Project Leyden)** added capabilities beyond traditional class archives; clearly state which technology/flags are being evaluated.
 
-## 4. Bốn giai đoạn hiệu năng phải tách riêng
+## 4. Four Performance Phases That Must Be Separated
 
-### 4.1. Khởi động JVM và ứng dụng (startup)
+### 4.1. JVM and application startup
 
-Khái niệm:
-- **Process launch → main:** từ khi hệ điều hành bắt đầu tiến trình JVM đến khi `main` thực thi. Đo thời gian này bằng đồng hồ **bên ngoài tiến trình**, không thể đo đủ chỉ với `System.nanoTime()` đặt bên trong `main`.
-- **Process launch → application ready:** từ khi khởi tạo tiến trình cho tới khi ứng dụng có thể phục vụ tác vụ hữu ích theo hợp đồng, ví dụ health/readiness endpoint sẵn sàng, listener hoạt động và các dependency bắt buộc đã OK.
-- **Time to first successful request:** từ lúc launch cho tới phản hồi thành công đầu tiên theo một kịch bản xác định. Có thể khác READY nếu request còn kích hoạt lazy initialization.
+Concepts:
+- **Process launch → main:** from when the OS spawns the JVM process until `main` executes. Measure this with a clock **outside the process**; it cannot be captured completely with `System.nanoTime()` inside `main`.
+- **Process launch → application ready:** from process launch until the app can serve useful work per contract, e.g., health/readiness endpoint up, listener active, and mandatory dependencies OK.
+- **Time to first successful request:** from launch until the first successful response under a defined scenario. May differ from READY if the request still triggers lazy initialization.
 
-AppCDS thường có cơ hội giúp khi phần **nạp/xử lý class** đáng kể trong các giai đoạn đó. Không chỉ nhìn dòng log “started” của framework rồi bỏ qua việc service thực sự chưa đủ điều kiện tiếp nhận tải.
+AppCDS often has a chance to help when **class loading/processing** is substantial across those stages. Do not look only at a framework's "started" log line while ignoring that the service is not yet ready to accept traffic.
 
-**Mẫu định nghĩa tốt:** “cold start time = wall-clock từ khi spawn tiến trình đến khi readiness HTTP trả 200 và truy vấn nghiệp vụ kiểm tra kết nối cache/DB thành công”.
+**Good definition example:** "cold start time = wall-clock from spawning the process until HTTP readiness returns 200 and a business query verifying DB/cache connectivity succeeds."
 
-### 4.2. Warmup (từ READY tới lúc ổn định)
+### 4.2. Warmup (from READY to steady state)
 
-JVM có thể bắt đầu phục vụ request khi một số method vẫn chạy trong interpreter hoặc compiled code chưa đạt tối ưu cuối. Profile từ workload giúp JIT biên dịch method nóng, inline những lời gọi có lợi, và thực hiện các tối ưu khác theo điều kiện runtime. Đồng thời:
-- Framework có thể lazy-load class còn lại.
-- Kết nối pool được tạo và sử dụng.
-- Bộ nhớ/cache nghiệp vụ dần nóng lên.
-- Garbage collector ổn định với pattern allocation.
+The JVM may begin serving requests while some methods still run in the interpreter or unoptimized compiled code. Workload profiles let the JIT compile hot methods, inline profitable calls, and perform other runtime-conditioned optimizations. Simultaneously:
+- Frameworks may lazy-load remaining classes.
+- Connection pools are created and populated.
+- Memory/business caches gradually warm up.
+- The garbage collector stabilizes with allocation patterns.
 
-**Time to peak throughput** là thời gian để ứng dụng đạt và giữ gần mức thông lượng ổn định theo một định nghĩa phép đo. Đừng đồng nhất nó với **time to ready**.
+**Time to peak throughput** is the duration until the application reaches and sustains near-steady throughput under a measurement definition. Do not equate it with **time to ready**.
 
-AppCDS truyền thống không phải một lệnh “đã JIT toàn bộ method”. Tuy vậy, khi giảm chi phí tải lớp trong các đợt đầu, nó **có thể làm các quan sát warmup thay đổi gián tiếp**. Phải đo, không mặc định warmup không thay đổi hoặc chắc chắn tăng.
+Traditional AppCDS is not a command saying "all methods are pre-JIT-compiled." Still, by reducing class loading overhead in early bursts, it **can indirectly shift warmup observations**. Measure rather than assuming warmup is unchanged or guaranteed improved.
 
-### 4.3. Steady-state throughput (thông lượng ổn định)
+### 4.3. Steady-state throughput
 
-Thông lượng thường được đo:
+Throughput is typically measured as:
 
 \[
-\mathrm{Throughput}=\frac{\text{số tác vụ thành công}}{\text{số giây quan sát}}
+\mathrm{Throughput}=\frac{\text{number of successful tasks}}{\text{observed seconds}}
 \]
 
-Ví dụ:
-- **HTTP service:** requests/second thành công (RPS/QPS), kèm mã lỗi và giới hạn concurrency.
-- **Message processor:** messages/second xử lý và ACK thành công.
-- **Batch compute:** items/second sau warmup, theo định nghĩa một item.
-- **Tác vụ CPU:** operations/second với workload được kiểm soát.
+Examples:
+- **HTTP service:** successful requests/second (RPS/QPS), accompanied by error codes and concurrency limits.
+- **Message processor:** messages/second processed and ACKed successfully.
+- **Batch compute:** items/second after warmup, per item definition.
+- **CPU task:** operations/second with controlled workload.
 
-Đo thông lượng sau khi warmup đủ, dưới cùng tải đầu vào, độ đồng thời, dataset và giới hạn tài nguyên. Một phép đo thu được **nhiều request hơn trong khoảng 5 giây tính từ lúc launch** không tự chứng minh **steady RPS tăng**: thời gian sẵn sàng phục vụ có thể là nguyên nhân.
+Measure throughput after sufficient warmup, under identical input load, concurrency, dataset, and resource limits. Measuring **more requests within 5 seconds of launch** does not automatically prove **steady RPS increased**: earlier readiness time may be the cause.
 
-Yếu tố thường chi phối steady-state throughput:
-- Thuật toán và độ phức tạp xử lý.
-- JIT optimization, compiler/code cache.
-- GC, allocation rate, heap và memory locality.
+Factors typically dominating steady-state throughput:
+- Algorithms and processing complexity.
+- JIT optimizations, compiler/code cache.
+- GC, allocation rate, heap, and memory locality.
 - CPU quota, CPU throttling, contention.
-- Database/query plan, connection pool, cache.
-- Network, disk I/O, backpressure và độ đồng thời của client.
-- Batching, synchronization/lock contention và hệ thống bên ngoài.
+- Database/query plans, connection pools, caches.
+- Network, disk I/O, backpressure, and client concurrency.
+- Batching, synchronization/lock contention, and external systems.
 
-CDS lưu class metadata, **không tự sửa thuật toán chậm hay truy vấn SQL thiếu index**.
+CDS stores class metadata; **it does not automatically fix slow algorithms or missing SQL indexes**.
 
-### 4.4. Latency và tail latency
+### 4.4. Latency and tail latency
 
-Một hệ thống có thể có thông lượng giống nhau nhưng:
-- First-request latency tốt hơn.
-- P50/P95/P99 ở steady state khác nhau.
-- Số lần timeout hoặc retry khác nhau.
-- CPU/heap/memory footprint khác nhau.
+A system may have identical throughput yet differ in:
+- Better first-request latency.
+- Different steady-state P50/P95/P99.
+- Different timeout or retry counts.
+- Different CPU/heap/memory footprint.
 
-**QPS không thay thế latency.** Tại cùng offered load, một cấu hình có thể giảm p99 do không còn một số work khởi tạo ở thời điểm đầu mà không đổi thông lượng peak. Ngược lại, cấu hình có QPS cao hơn vẫn có tail latency xấu ở mức tải bão hòa.
+**QPS does not replace latency.** At the same offered load, one configuration may lower p99 by eliminating early initialization work without changing peak throughput. Conversely, a higher-QPS configuration can still exhibit bad tail latency near saturation.
 
-Báo cáo nên tách:
-- cold p50/p95/p99 của startup (qua nhiều launches),
+Reports should separate:
+- cold startup p50/p95/p99 (across multiple launches),
 - first-request latency,
 - warmup duration,
 - steady throughput,
@@ -163,71 +163,71 @@ Báo cáo nên tách:
 - error rate,
 - CPU/memory.
 
-Không trộn percentile của cold requests với percentile sau warmup rồi trình bày như một chỉ số latency chung.
+Do not mix percentiles of cold requests with post-warmup percentiles and present them as one combined latency metric.
 
-## 5. Ví dụ định lượng: khởi động nhanh hơn nhưng thông lượng **không đổi**
+## 5. Quantitative Example: Faster Startup Yet **Unchanged** Throughput
 
-Giả sử có hai cấu hình chạy cùng một ứng dụng, trên cùng máy:
+Suppose two configurations run the same application on the same machine:
 
-| Chỉ số giả định | Baseline: CDS mặc định | AppCDS application archive |
+| Hypothetical Metric | Baseline: Default CDS | AppCDS Application Archive |
 | --- | ---: | ---: |
-| Thời gian launch → READY | 1.200 ms | 780 ms |
-| Thông lượng sau warmup | 1.000 request/giây | 1.000 request/giây |
-| P95 latency sau warmup | 20 ms | 20 ms |
-| Thời gian một cửa sổ đếm từ lúc launch | 5.000 ms | 5.000 ms |
-| Khoảng thời gian còn nhận request trong cửa sổ | 3.800 ms | 4.220 ms |
-| Số request tối đa theo mô hình lý tưởng | 3.800 | 4.220 |
+| Time launch → READY | 1,200 ms | 780 ms |
+| Post-warmup throughput | 1,000 requests/sec | 1,000 requests/sec |
+| Post-warmup P95 latency | 20 ms | 20 ms |
+| Counting window from launch | 5,000 ms | 5,000 ms |
+| Time remaining serving requests in window | 3,800 ms | 4,220 ms |
+| Maximum requests under ideal model | 3,800 | 4,220 |
 
-**Đây là số liệu minh họa, không phải benchmark AppCDS thực tế.** Mô hình giả định tải sẵn sàng ngay từ lúc app READY, năng lực steady-state đạt ngay lập tức và không có lỗi, queue, warmup hay thay đổi công suất trong khoảng quan sát.
+**These are illustrative figures, not an actual AppCDS benchmark.** The model assumes load is ready immediately when the app is READY, steady-state capacity is achieved instantaneously, and no errors, queueing, warmup, or capacity variations occur during the observation window.
 
-### 5.1. Mức giảm thời gian startup
+### 5.1. Startup time reduction
 
 \[
 \mathrm{StartupReduction} =
 \frac{1200-780}{1200}\times 100\%=35\%
 \]
 
-Tức ứng dụng **sẵn sàng sớm hơn 420 ms**, tương đương giảm **35% thời gian khởi động**.
+That means the app is **READY 420 ms sooner**, equivalent to a **35% reduction in startup time**.
 
-### 5.2. Mức thay đổi throughput steady state
+### 5.2. Steady-state throughput change
 
 \[
 \mathrm{SteadyQpsChange} =
 \frac{1000-1000}{1000}\times100\%=0\%
 \]
 
-Tốc độ xử lý ổn định **không đổi**. AppCDS có ích cho startup trong ví dụ nhưng **không làm một request CPU-bound chạy nhanh hơn** trong steady state.
+Steady processing rate **is unchanged**. AppCDS helped startup in this example, yet **did not make a CPU-bound request run faster** in steady state.
 
-### 5.3. Vì sao lại có thêm 420 request trong 5 giây đầu?
+### 5.3. Why were there 420 more requests in the first 5 seconds?
 
-Với baseline:
-- Cửa sổ 5.000 ms.
-- 1.200 ms đầu ứng dụng chưa READY.
-- Còn 3.800 ms × 1.000 request/s = **3.800 request**.
+With baseline:
+- 5,000 ms window.
+- First 1,200 ms app is not READY.
+- Remaining 3,800 ms × 1,000 requests/s = **3,800 requests**.
 
-Với archive:
-- Chỉ mất 780 ms trước READY.
-- Còn 4.220 ms × 1.000 request/s = **4.220 request**.
+With archive:
+- Only 780 ms spent before READY.
+- Remaining 4,220 ms × 1,000 requests/s = **4,220 requests**.
 
-Số request hơn là **420**, tức hơn khoảng **11,1%** trong **cửa sổ tính từ lúc launch**. Nhưng **steady throughput vẫn 1.000 request/s**.
+The extra requests are **420**, about **11.1%** more within the **window measured from launch**. Yet **steady throughput remains 1,000 requests/s**.
 
-Chính xác hơn, đây là **năng lực phục vụ tích lũy từ thời điểm khởi động**, không phải mức tăng tốc độ xử lý ổn định. Khi bài toán là lambda-like short-lived job, batch nhỏ, CI task hoặc server scale-to-zero, lợi ích tổng thời gian có thể đáng kể. Khi một service chạy nhiều tuần, chi phí startup được phân bổ trên thời gian dài và tốc độ ổn định có thể quan trọng hơn.
+More accurately, this is **cumulative serving capacity from startup**, not an increase in steady processing speed. When the workload is a lambda-like short-lived job, small batch, CI task, or scale-to-zero server, total time savings can be significant. When a service runs for weeks, startup cost is amortized over a long period and steady speed may matter more.
 
-### 5.4. Một bảng báo cáo trung thực phải dùng đúng tên đại lượng
+### 5.4. An honest report must use accurate metric names
 
-**Không nên viết:** “AppCDS tăng throughput 11,1%”.
+**Do not write:** "AppCDS increases throughput by 11.1%."
 
-**Nên viết:** “Với mô hình thời gian 5 giây kể từ launch, số tác vụ hoàn tất tăng 11,1% nhờ READY sớm hơn 420 ms; throughput sau warmup không đổi, 1.000 req/s”.
+**Write:** "Under a 5-second window model from launch, completed tasks increased by 11.1% due to reaching READY 420 ms earlier; post-warmup throughput was unchanged at 1,000 req/s."
 
-Nếu benchmark thực tế có warmup và queue, cần báo thêm các giả định: một lần launch không đủ để suy ra phân phối, và **tỷ lệ % phụ thuộc cửa sổ đo**. Trong 60 phút chạy ổn định, khác biệt 420 ms đóng góp rất ít vào tổng số request nếu steady QPS thực sự bằng nhau.
+If real benchmarks include warmup and queueing, report additional assumptions: a single launch cannot establish a distribution, and **the % ratio depends on the measurement window**. Over 60 minutes of steady execution, a 420 ms difference contributes very little to total requests if steady QPS is truly equal.
 
-## 6. Chương trình Java 17+ minh họa phép tính, có thể chạy độc lập
+## 6. Standalone Java 17+ Program Illustrating the Math
 
-Bài lab này **không giả vờ tự kích hoạt AppCDS**. Nó kiểm tra logic đọc chỉ số của hai cấu hình bằng một bộ dữ liệu **giả định rõ ràng**, tránh in các con số benchmark tình cờ từ một JVM. Các phép đo thật và cờ AppCDS nằm ở phần 7–9.
+This lab **does not pretend to activate AppCDS automatically**. It verifies the logic of interpreting two configurations' metrics using an **explicitly hypothetical dataset**, avoiding printing incidental benchmark numbers from one JVM. Actual measurements and AppCDS flags are in Sections 7–9.
 
-### 6.1. Lưu file và biên dịch
+### 6.1. Save file and compile
 
-Dùng JDK 17+ còn được hỗ trợ (chẳng hạn JDK 21/25 theo chính sách tổ chức). Tạo file **`AppCdsPhasesLab.java`**:
+Use a supported JDK 17+ (such as JDK 21/25 per organizational policy). Create **`AppCdsPhasesLab.java`**:
 
 ```java
 import java.util.Locale;
@@ -260,7 +260,7 @@ public class AppCdsPhasesLab {
     }
 
     public static void main(String[] args) {
-        // DỮ LIỆU GIẢ ĐỊNH minh họa, không phải kết quả đo.
+        // HYPOTHETICAL illustrative data, not measured results.
         Measurements baseline =
                 new Measurements(1200, 1000, 20);
         Measurements archive =
@@ -327,14 +327,14 @@ public class AppCdsPhasesLab {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac AppCdsPhasesLab.java
 java AppCdsPhasesLab
 ```
 
-### 6.2. Stdout chính xác (16 dòng)
+### 6.2. Exact stdout (16 lines)
 
 ```text
 startup baseline ms: 1200
@@ -355,63 +355,63 @@ invalid baseline rejected: true
 sample is modeled, not benchmark: true
 ```
 
-Đã thử các kết quả tính toán trên JDK hiện đại, với `Locale.ROOT` để cách in dấu thập phân ổn định. Các số là **fixtures** trong code, không dùng làm khẳng định tốc độ AppCDS thực tế trên máy của người đọc.
+Calculations were verified on a modern JDK, using `Locale.ROOT` for stable decimal formatting. Numbers are **fixtures** in code, not claims of real AppCDS speed on the reader's machine.
 
-### 6.3. Những điều bài lab chứng minh và không chứng minh
+### 6.3. What the lab proves and does not prove
 
-**Chứng minh về phép tính:**
-- Thời gian từ launch tới READY giảm 35%.
-- Steady QPS và P95 giữ nguyên.
-- Số request trong cửa sổ giả định từ launch tăng khoảng 11,1% vì có nhiều thời gian để phục vụ.
-- Không thể tính phần trăm reduction nếu baseline bằng 0; helper từ chối input đó.
+**Proves about the math:**
+- Launch-to-READY time drops by 35%.
+- Steady QPS and P95 stay unchanged.
+- Request count in the hypothetical window from launch rises by ~11.1% due to more serving time.
+- Cannot compute percentage reduction when baseline is 0; helper rejects that input.
 
-**Không chứng minh về VM:**
-- Lab mặc định không tạo archive `.jsa`.
-- Nó không đo thời gian class loading trên thiết bị.
-- Nó không đo JIT, GC hoặc CPU thật.
-- Nó không chứng minh một ứng dụng cụ thể sẽ giảm 35%.
-- Nó không loại trừ khả năng AppCDS ảnh hưởng warmup/steady metrics ở những workload thực tế khác.
+**Does not prove about the VM:**
+- By default, the lab does not create a `.jsa` archive.
+- It does not measure class loading time on hardware.
+- It does not measure real JIT, GC, or CPU.
+- It does not prove any specific application will see a 35% reduction.
+- It does not rule out AppCDS affecting warmup/steady metrics on other real workloads.
 
-Để trả lời câu hỏi thực nghiệm, cần benchmark AppCDS thật với baseline công bằng.
+To answer empirical questions, run a real AppCDS benchmark with a fair baseline.
 
-## 7. Thiết lập một thí nghiệm AppCDS thực tế trên JDK hiện đại
+## 7. Setting Up a Real AppCDS Experiment on Modern JDKs
 
-### 7.1. Xác định baseline đúng
+### 7.1. Choosing the right baseline
 
-Trên nhiều bản phân phối HotSpot hiện đại, JVM thường chạy với **CDS archive mặc định** trừ khi cấu hình ngăn cản. Do vậy có ít nhất ba trạng thái cần phân biệt:
+On many modern HotSpot distributions, the JVM runs with the **default CDS archive** unless configured otherwise. Thus at least three states must be distinguished:
 
-1. **CDS off:** `-Xshare:off`. Đây là công cụ đối chứng/chẩn đoán để thấy lợi ích của **CDS nói chung**, nhưng không phải baseline tốt nhất để tách riêng tác động của **AppCDS**.
-2. **Default CDS:** chạy ứng dụng bình thường, không chỉ định archive ứng dụng; dùng archive có sẵn của runtime khi tương thích.
-3. **Application archive:** giữ nguyên runtime/application nhưng nạp thêm archive chứa các class ứng dụng phù hợp.
+1. **CDS off:** `-Xshare:off`. Useful as a diagnostic control to observe **overall CDS** benefit, but not the best baseline for isolating **AppCDS's** specific impact.
+2. **Default CDS:** running the app normally without specifying an application archive; uses the runtime's bundled archive when compatible.
+3. **Application archive:** keeping runtime/application identical while loading an archive containing eligible application classes.
 
-**Để đo phần lợi ích riêng của AppCDS:** so **2 ↔ 3**. Nếu so **1 ↔ 3**, bạn đo gộp hiệu ứng bật lại CDS core classes và ứng dụng, khiến báo cáo khó xác định phần nào thật sự do AppCDS.
+**To measure AppCDS's incremental benefit:** compare **2 ↔ 3**. Comparing **1 ↔ 3** combines the effect of re-enabling core-class CDS and application classes, making it hard to attribute how much came from AppCDS.
 
-### 7.2. Tạo và dùng dynamic CDS archive
+### 7.2. Creating and using a dynamic CDS archive
 
-Trên một bản **HotSpot JDK có hỗ trợ các option đang được tài liệu hóa** (chẳng hạn JDK 21 theo tài liệu `java` launcher, và một số cấu hình JDK mới), có thể dùng quy trình mẫu sau. Các lệnh yêu cầu **ứng dụng thật** có `app.jar` trên classpath và class main `com.example.App`; `--train`/`--one-shot` là **tham số ví dụ do ứng dụng tự định nghĩa**, không phải option JVM có sẵn:
+On a **HotSpot JDK supporting documented options** (such as JDK 21 per `java` launcher docs, and compatible newer JDK configurations), you can use the template workflow below. Commands require a **real application** having `app.jar` on the classpath and main class `com.example.App`; `--train`/`--one-shot` are **example application-defined arguments**, not built-in JVM options:
 
 ```bash
-# Bước 1: chạy ứng dụng đủ để tải những class tiêu biểu,
-# rồi ứng dụng tự thoát bình thường để archive được ghi.
+# Step 1: run the app long enough to load representative classes,
+# then exit normally so the archive is written.
 java -XX:ArchiveClassesAtExit=app.jsa \
      -cp app.jar com.example.App --train
 
-# Bước 2: chạy một lần để CHẨN ĐOÁN archive có được dùng.
+# Step 2: run once to DIAGNOSE whether the archive is used.
 java -Xlog:cds=info \
      -XX:SharedArchiveFile=app.jsa \
      -cp app.jar com.example.App --one-shot
 
-# Bước 3: baseline có default CDS, không thêm app archive.
+# Step 3: baseline with default CDS, no extra app archive.
 java -cp app.jar com.example.App --one-shot
 
-# Bước 4: candidate có application archive.
+# Step 4: candidate with application archive.
 java -XX:SharedArchiveFile=app.jsa \
      -cp app.jar com.example.App --one-shot
 ```
 
-**Lưu ý lệnh nhiều dòng với dấu `\` là cách viết cho shell POSIX**; trong Windows PowerShell hãy viết mỗi lệnh trên **một dòng** hoặc dùng cú pháp nối dòng riêng của PowerShell. Không copy dấu `\` cuối dòng vào PowerShell rồi kỳ vọng nó hoạt động như Bash.
+**Note that multi-line commands with `\` are POSIX shell syntax**; in Windows PowerShell write each command on **one line** or use PowerShell's own line continuation. Do not paste trailing `\` into PowerShell expecting Bash behavior.
 
-Có thể viết dạng một dòng cross-shell khi các tệp đã tồn tại:
+Cross-shell single-line form once files exist:
 
 ```text
 java -XX:ArchiveClassesAtExit=app.jsa -cp app.jar com.example.App --train
@@ -420,436 +420,436 @@ java -cp app.jar com.example.App --one-shot
 java -XX:SharedArchiveFile=app.jsa -cp app.jar com.example.App --one-shot
 ```
 
-Các lệnh trên là **template tích hợp vào ứng dụng thật**, không phải một phần của chương trình `AppCdsPhasesLab.java`. Phải thay tên main class, args và artifact đúng của dự án. Nếu ứng dụng là fat JAR/nested JAR framework, modular launch hoặc custom class loader, dùng quy trình được framework và HotSpot phiên bản đó hỗ trợ; **không giả định copy một lệnh `-cp app.jar` sẽ archive được mọi class**.
+These commands are **integration templates for real apps**, not part of `AppCdsPhasesLab.java`. Replace main class, args, and artifacts with your project's own. If your app uses a fat JAR/nested JAR framework, modular launch, or custom class loaders, follow the workflow supported by that framework and HotSpot version; **do not assume copying `-cp app.jar` will archive all classes**.
 
-### 7.3. Tránh đo thời gian tạo archive như thời gian startup production
+### 7.3. Avoid counting archive creation time as production startup time
 
-Bước tạo archive là **training/dump**. Nó có thể:
-- Nạp thêm class.
-- Tiêu thụ CPU/IO/bộ nhớ.
-- Tạo tệp archive.
-- Phụ thuộc đường dẫn JAR và runtime.
+Archive creation is **training/dump**. It may:
+- Load extra classes.
+- Consume CPU/I/O/memory.
+- Create the archive file.
+- Depend on JAR paths and runtime.
 
-Nếu deployment thực tế **tạo archive ở build time**, thời gian training **không thuộc mỗi lần production startup**. Nếu hệ thống **tạo archive mỗi lần khởi động**, lợi ích amortization và chi phí cần tính riêng. Đừng dùng kết quả chạy training để kết luận candidate trong production khởi động nhanh.
+If production deployment **creates the archive at build time**, training time **is not part of every production startup**. If a system **creates the archive on every startup**, amortization and cost must be accounted separately. Do not use training run times to claim fast production startup.
 
-### 7.4. Xác minh archive thực sự được sử dụng
+### 7.4. Verify the archive is actually used
 
-Một phép thử tốt không chỉ kiểm tra “lệnh có flag”:
-- Xem thông tin `-Xlog:cds=info` / các tag class load phù hợp phiên bản JVM.
-- Xác nhận archive đã được map và các lớp mục tiêu được dùng từ archive khi cần.
-- Kiểm tra cảnh báo về classpath, JDK mismatch hoặc archive bị từ chối.
-- So sánh số class xuất hiện trong archive với các class được load trong đường chạy tiêu biểu.
-- Chạy smoke tests để bảo đảm behavior không khác.
+A sound check goes beyond checking "the command had the flag":
+- Inspect `-Xlog:cds=info` / appropriate class load tags for your JVM version.
+- Confirm the archive was mapped and target classes came from the archive where expected.
+- Watch for warnings on classpath, JDK mismatch, or rejected archives.
+- Compare classes present in the archive against classes loaded on typical paths.
+- Run smoke tests ensuring behavior is unchanged.
 
-**Không đưa log chẩn đoán rất nhiều dòng vào chính các lần đo thời gian** nếu logging làm tăng I/O và thay đổi baseline. Có một pha verification riêng, rồi tắt hoặc cân bằng logging cho các benchmark chính.
+**Do not enable voluminous diagnostic logging during primary timing runs** if logging adds I/O and alters the baseline. Keep a separate verification phase, then disable or balance logging for primary benchmarks.
 
-`-Xshare:on` có thể giúp test rằng CDS bắt buộc phải hoạt động, nhưng tài liệu Oracle lưu ý **chỉ dùng cho mục đích kiểm thử, không nên dùng production**: nếu archive không dùng được, JVM có thể dừng startup. Với vận hành thông thường, hãy chọn cấu hình fallback và chính sách lỗi phù hợp phiên bản JDK.
+`-Xshare:on` can help test that CDS must activate, yet Oracle docs note **it is for testing only, not production**: if the archive cannot be used, the JVM may halt startup. For normal operations, pick fallback configs and error policies suited to the JDK version.
 
-### 7.5. Archive là artifact gắn với ứng dụng và môi trường
+### 7.5. Archives are artifacts tied to the application and environment
 
-Không đưa archive tạo trên JDK/hệ điều hành/kiến trúc khác vào production rồi coi việc tái sử dụng là an toàn. Với nhiều hình thức archive/AOT cache, có điều kiện tương thích về JDK release, app artifact, đường dẫn/classpath, platform và JVM flags.
+Do not ship an archive built on a different JDK/OS/architecture into production assuming reuse is safe. Many archive/AOT cache forms carry compatibility conditions on JDK release, app artifacts, paths/classpath, platform, and JVM flags.
 
-Một quy trình build/deploy tốt:
-- Tạo archive từ đúng ứng dụng và JDK được dùng để triển khai.
-- Tự động cập nhật khi thay JAR/library/JDK.
-- Lưu checksum và provenance của archive.
-- Đặt archive ở vị trí read-only với quyền truy cập phù hợp.
-- Có fallback/rollback nếu candidate gây lỗi khởi động.
-- Xác minh archive được dùng thực tế, không chỉ được khai báo trên command line.
+A sound build/deploy workflow:
+- Create the archive from the exact app and JDK used for deployment.
+- Automatically rebuild when changing JARs/libraries/JDK.
+- Store archive checksum and provenance.
+- Place the archive in a read-only location with proper access permissions.
+- Have fallback/rollback if the candidate causes startup issues.
+- Verify the archive is actually used, not merely passed on the command line.
 
-## 8. Quy trình benchmark để không nhầm startup với steady-state
+## 8. Benchmark Procedure to Avoid Confusing Startup With Steady-State
 
-### 8.1. Định nghĩa câu hỏi trước khi chạy
+### 8.1. Define the question before running
 
-Ví dụ một mục tiêu hợp lệ:
+Example of a valid objective:
 
-> “Trên cùng container image, CPU quota và heap, AppCDS có giảm P95 thời gian process launch → HTTP readiness thành công không, khi không làm suy giảm throughput và P99 latency sau 10 phút warmup?”
+> "On the same container image, CPU quota, and heap, does AppCDS reduce P95 time from process launch → successful HTTP readiness, without degrading throughput or P99 latency after 10 minutes of warmup?"
 
-Câu hỏi này có:
-- **Metric chính:** P95 startup.
-- **Metric guardrail:** steady RPS và p99 latency.
-- **Điều kiện:** cùng image, JDK, CPU/memory, workload và chiến lược warmup.
-- **Điểm đo rõ:** readiness endpoint đáp ứng tiêu chuẩn của ứng dụng.
+This question specifies:
+- **Primary metric:** P95 startup.
+- **Guardrail metrics:** steady RPS and p99 latency.
+- **Conditions:** identical image, JDK, CPU/memory, workload, and warmup strategy.
+- **Clear measurement point:** readiness endpoint meeting application criteria.
 
-Đừng bắt đầu benchmark với câu “cấu hình nào nhanh hơn?” nhưng không định nghĩa “nhanh” là launch time, full run completion time hay QPS.
+Do not start benchmarking with "which config is faster?" without defining whether "fast" means launch time, full run completion time, or QPS.
 
-### 8.2. Bộ ba run tối thiểu
+### 8.2. Minimum trio of runs
 
-| Run | JVM options | Vai trò |
+| Run | JVM Options | Role |
 | --- | --- | --- |
-| A — Normal | Cấu hình chuẩn, default CDS có thể bật | **Baseline thực tế** |
-| B — AppCDS | Cùng cấu hình A + archive ứng dụng đã xác thực | **Candidate để đo AppCDS** |
-| C — CDS off (tùy chọn) | Cùng app/JDK nhưng `-Xshare:off` | Đối chứng khám phá hiệu ứng CDS rộng hơn, **không thay thế A** |
+| A — Normal | Standard config, default CDS may be active | **Realistic baseline** |
+| B — AppCDS | Same config A + verified application archive | **Candidate to measure AppCDS** |
+| C — CDS off (optional) | Same app/JDK but `-Xshare:off` | Control exploring broader CDS effect, **does not replace A** |
 
-Không đổi GC, `-Xms`, `-Xmx`, JDK distribution, container CPU limit hoặc classpath ở run B nếu mục tiêu là đo **duy nhất** tác động archive. Nếu những cấu hình đó thay đổi, phải ghi thành một thử nghiệm khác và không quy toàn bộ kết quả cho AppCDS.
+Do not alter GC, `-Xms`, `-Xmx`, JDK distribution, container CPU limit, or classpath in run B if the goal is measuring **solely** the archive impact. If those change, record it as a different experiment and do not attribute all differences to AppCDS.
 
-### 8.3. Đo startup bằng đồng hồ từ ngoài JVM
+### 8.3. Measuring startup with an external clock
 
-Một dạng script shell có thể tạo tiến trình rồi hỏi readiness:
+A shell harness might spawn the process and poll readiness:
 
 ```text
-t0 = monotonic clock ngay trước khi spawn process
+t0 = monotonic clock right before spawning process
 spawn java <flags> ...
-repeat probe readiness với khoảng lấy mẫu có giới hạn
-tReady = monotonic clock tại lần đầu readiness thành công
+repeat probing readiness at bounded sampling interval
+tReady = monotonic clock at first successful readiness
 startupDuration = tReady - t0
-nếu timeout hoặc process chết -> đánh dấu STARTUP_FAILED
+if timeout or process died -> mark STARTUP_FAILED
 ```
 
-Đây là **pseudocode của test harness**, không phải lệnh cần nhập vào Java. Dùng monotonic clock giúp không bị tác động bởi chỉnh giờ hệ thống, còn poll interval cần đủ nhỏ so với khác biệt mục tiêu. Ví dụ nếu chỉ thăm dò mỗi 1 giây thì khó kết luận chắc chắn một thay đổi 100 ms.
+This is **test harness pseudocode**, not Java code to type in. Using a monotonic clock avoids system clock jumps, and poll intervals must be small enough relative to target differences. For example, polling once per second makes it hard to verify a 100 ms shift.
 
-Khi service có warm cache hoặc phụ thuộc external DB, bảo đảm các điều kiện phụ thuộc giữa các lần chạy công bằng. “Cold start” của ứng dụng **không nhất thiết** đồng nghĩa OS page cache cũng lạnh: phải công bố trạng thái cache được kiểm soát hay không.
+When a service has warm caches or external DB dependencies, ensure dependency states across runs are fair. Application "cold start" **does not necessarily** mean OS page cache is also cold: disclose whether cache state was controlled.
 
-Không dùng mỗi `System.nanoTime()` đầu `main` làm startup end-to-end vì nó **bỏ qua JVM bootstrap và hoạt động trước `main`**. Time-to-ready phải được đo từ bên ngoài hoặc bằng hệ thống tracing phối hợp có mốc launch chuẩn.
+Do not use `System.nanoTime()` at the top of `main` alone as end-to-end startup because it **misses JVM bootstrap and pre-`main` work**. Time-to-ready must be measured externally or via coordinated tracing anchored at launch.
 
-### 8.4. Đo warmup riêng
+### 8.4. Measuring warmup separately
 
-Sau READY, phát sinh tải tiêu biểu:
-1. Giữ dataset và request mix cố định.
-2. Phát request trong nhiều cửa sổ liên tiếp, chẳng hạn mỗi 1–5 giây.
-3. Ghi throughput, CPU, GC, latency, lỗi cho từng cửa sổ.
-4. Định nghĩa điều kiện **ổn định** trước, ví dụ 5 cửa sổ liên tiếp nằm trong ±5% thông lượng tham chiếu và không có lỗi.
-5. Báo `time-to-stable` từ một mốc rõ (launch hoặc READY).
+After READY, apply representative load:
+1. Keep dataset and request mix fixed.
+2. Issue requests across consecutive windows, e.g., every 1–5 seconds.
+3. Record throughput, CPU, GC, latency, and errors for each window.
+4. Predefine the **stability** condition, e.g., 5 consecutive windows within ±5% of reference throughput with zero errors.
+5. Report `time-to-stable` from a clear anchor (launch or READY).
 
-Quy tắc ±5%/5 cửa sổ chỉ là **chính sách ví dụ của benchmark harness**; không phải đặc điểm AppCDS hoặc định nghĩa kỹ thuật JDK về “warmup done”. Nếu workload có drift, cần dùng cách phát hiện ổn định phù hợp hơn.
+The ±5%/5-window rule is an **example benchmark harness policy**, not an AppCDS property or a JDK technical definition of "warmup done." If workloads drift, use a more appropriate stability detector.
 
-### 8.5. Đo steady-state throughput đúng cách
+### 8.5. Measuring steady-state throughput properly
 
-Sau warmup:
-- Chạy load generator ở một hoặc nhiều mức offered load đã xác định.
-- Ghi **số response thành công** và thời gian đo (giây).
-- Ghi concurrency, error/timeout, CPU utilization, GC pauses và DB latency.
-- Tách cold requests/lazy initialization khỏi cửa sổ steady.
-- So P50/P95/P99 latency tại **cùng offered load** hoặc trên toàn đường cong tải, không chỉ ở một số request ngẫu nhiên.
-- Không đẩy load generator tới mức nó tự CPU-bound rồi kết luận server không cải thiện.
-- Không đo QPS bằng số request được **gửi** nếu nhiều request bị timeout; đếm request được xử lý thành công.
+After warmup:
+- Run the load generator at one or more defined offered load levels.
+- Record **successful response count** and measurement duration (seconds).
+- Record concurrency, errors/timeouts, CPU utilization, GC pauses, and DB latency.
+- Exclude cold requests/lazy initialization from the steady window.
+- Compare P50/P95/P99 latency at the **same offered load** or across the full load curve, not on a few random requests.
+- Do not drive the load generator into CPU saturation and conclude the server failed to improve.
+- Do not measure QPS by **sent** requests if many timed out; count successfully completed requests.
 
-Nếu throughput baseline/candidate gần nhau hơn độ biến thiên run-to-run, kết luận hợp lý là “**không thấy cải thiện đáng tin cậy** trong điều kiện thử”, không khẳng định “hai bản luôn bằng nhau ở mọi ứng dụng”.
+If baseline/candidate throughput are closer than run-to-run noise, the reasonable conclusion is "**no reliable improvement observed** under test conditions," rather than claiming "the two builds are always equal for every app."
 
-### 8.6. Lặp lại và báo cáo phân phối
+### 8.6. Repeat and report distributions
 
-Khởi động chịu ảnh hưởng file cache, JIT thread scheduling, CPU throttling, I/O và các dịch vụ bên ngoài. Nên thực hiện **nhiều lần launch** cho mỗi cấu hình, đảo hoặc ngẫu nhiên hóa thứ tự A/B để tránh lợi thế của bản chạy sau.
+Startup is influenced by file cache, JIT thread scheduling, CPU throttling, I/O, and external services. Perform **multiple launches** per configuration, alternating or randomizing A/B order to prevent later-run advantages.
 
-Báo:
-- Số lần lặp `N`.
-- Median, p95, min/max nếu phù hợp, khoảng biến thiên và số thất bại.
-- Công cụ/harness, thời gian timeout, tần suất poll.
-- Build JDK, vendor, OS, CPU quota, memory limit, GC, JVM flags.
-- Mức coverage archive, đường chạy dùng khi training.
-- Dataset, load generator và concurrency.
+Report:
+- Iteration count `N`.
+- Median, p95, min/max if appropriate, spread/variance, and failure count.
+- Tool/harness, timeout, polling frequency.
+- JDK build, vendor, OS, CPU quota, memory limit, GC, JVM flags.
+- Archive coverage, paths exercised during training.
+- Dataset, load generator, and concurrency.
 
-**Không** dùng một mẫu duy nhất `900 ms vs 850 ms` làm bằng chứng mạnh cho một cải thiện 5,6% nếu độ nhiễu hệ thống lớn hơn chênh lệch ấy.
+**Never** use a single sample `900 ms vs 850 ms` as strong proof of a 5.6% gain if system noise exceeds that gap.
 
-## 9. Một báo cáo ví dụ tách đúng chỉ số
+## 9. Example Report Separating Metrics Correctly
 
-Bảng sau là **mẫu kết quả giả định** để luyện cách diễn giải, không phải đo đạc một dự án thật:
+The table below is a **hypothetical sample result** for practicing interpretation, not measurements from a real project:
 
-| Metric | Baseline A | AppCDS B | Diễn giải |
+| Metric | Baseline A | AppCDS B | Interpretation |
 | --- | ---: | ---: | --- |
-| Startup median | 1.200 ms | 780 ms | B nhanh hơn 420 ms (35%) |
-| Startup p95 | 1.380 ms | 930 ms | P95 startup giảm; cần N và điều kiện đo |
-| Time from READY to steady | 6,0 s | 5,9 s | Gần tương đương; không thể quy khẳng định tăng JIT peak |
-| Steady throughput | 1.000 RPS | 995 RPS | Chênh 0,5%, cần xét độ nhiễu |
-| Steady P95 latency | 20 ms | 20 ms | Không thay đổi trong mẫu |
-| Steady error rate | 0,0% | 0,0% | Không có lỗi quan sát |
-| PSS của một nhóm 4 JVM | 1.600 MiB | 1.460 MiB | Có thể ít physical memory hơn; phải biết cách đo shared pages |
-| Cold-window 5 giây | 3.800 request | 4.220 request | Số lượng có thể tăng do thời gian trước READY giảm |
+| Startup median | 1,200 ms | 780 ms | B is 420 ms faster (35%) |
+| Startup p95 | 1,380 ms | 930 ms | P95 startup dropped; need N and measurement conditions |
+| Time from READY to steady | 6.0 s | 5.9 s | Nearly equivalent; cannot claim peak JIT speedups |
+| Steady throughput | 1,000 RPS | 995 RPS | 0.5% diff, check noise |
+| Steady P95 latency | 20 ms | 20 ms | Unchanged in sample |
+| Steady error rate | 0.0% | 0.0% | No errors observed |
+| PSS of a 4-JVM group | 1,600 MiB | 1,460 MiB | Potentially less physical memory; understand shared-page measurement |
+| 5-second cold window | 3,800 requests | 4,220 requests | Count can rise because pre-READY time decreased |
 
-Với bộ số giả định này, kết luận phù hợp:
+With this hypothetical dataset, a sound conclusion is:
 
-> “AppCDS cải thiện thời gian khởi động và có thể giảm memory footprint của nhiều JVM; trong phép đo steady-state, chưa có bằng chứng cải thiện throughput đáng kể. Lợi ích số request trong cửa sổ 5 giây đến từ việc READY sớm hơn, không phải tốc độ xử lý request đã tăng.”
+> "AppCDS improved startup time and may reduce multi-JVM memory footprint; in steady-state measurements, there is no evidence of significant throughput gain. The request count gain in the 5-second window stems from reaching READY earlier, not from increased request-processing speed."
 
-Không tuyên bố “AppCDS tăng tốc toàn bộ ứng dụng 35%”, vì 35% chỉ là **tỷ lệ giảm một metric**: startup.
+Do not declare "AppCDS speeds up the entire application by 35%," since 35% is only the **reduction rate of one metric**: startup.
 
-### 9.1. Vì sao cần ghi cả CPU và GC?
+### 9.1. Why record CPU and GC as well?
 
-Nếu candidate dùng ít CPU hơn trong giai đoạn startup, một cụm Kubernetes có thể khởi động nhiều replica cùng lúc mà ít đụng quota hơn. Điều đó có thể gián tiếp cải thiện thời gian hoàn tất rollout. Nhưng nếu CPU steady-state đã bão hòa vì SQL hoặc thuật toán, ứng dụng có thể không nhận thêm QPS.
+If the candidate uses less CPU during startup, a Kubernetes cluster may start multiple replicas concurrently while hitting quotas less often. That can indirectly improve total rollout completion time. Yet if steady-state CPU is saturated by SQL or algorithms, the app may gain no additional QPS.
 
-Ngược lại, heap hoặc GC khác nhau giữa A/B có thể ảnh hưởng steady throughput mạnh hơn CDS. Nếu không giữ ổn định chúng, kết quả mất ý nghĩa nhân quả.
+Conversely, differing heap or GC between A/B can impact steady throughput far more than CDS. Without holding them constant, causal attribution is lost.
 
-### 9.2. Ưu tiên của workload quyết định giá trị
+### 9.2. Workload priorities determine value
 
-| Workload | Startup benefit đáng giá thế nào? | Steady throughput đáng giá thế nào? |
+| Workload | How Valuable Is Startup Benefit? | How Valuable Is Steady Throughput? |
 | --- | --- | --- |
-| CLI tool chạy vài trăm ms đến vài giây | Rất đáng quan tâm | Có thể kém quan trọng vì runtime ngắn |
-| Serverless/scale-to-zero | Thường quan trọng cho cold starts | Vẫn quan trọng với invocation dài/nhiều request |
-| Microservice quay vòng pod thường xuyên | Quan trọng cho rollout/autoscaling | Quan trọng khi tải kéo dài |
-| Service chạy liên tục nhiều tuần | Chi phí startup được phân bổ rất lâu | Thường là KPI chính, cùng latency và chi phí |
-| Batch job xử lý 10.000 records | Tùy độ dài job; time-to-first-work có thể quan trọng | Chi phối khi phần xử lý records là phần lớn tổng thời gian |
-| Nhiều JVM cùng node | Startup và shared metadata có lợi | Tùy CPU/GC và mức đồng thời toàn node |
+| CLI tool running hundreds of ms to seconds | Very worthwhile | Often less critical due to short runtime |
+| Serverless/scale-to-zero | Usually critical for cold starts | Still important for long/high-request invocations |
+| Microservice with frequent pod churn | Important for rollouts/autoscaling | Important under sustained load |
+| Service running continuously for weeks | Startup cost is heavily amortized | Usually the primary KPI alongside latency and cost |
+| Batch job processing 10,000 records | Depends on job length; time-to-first-work may matter | Dominates when record processing is most of total time |
+| Many JVMs on the same node | Startup and shared metadata help | Depends on CPU/GC and node-wide concurrency |
 
-Một quyết định tối ưu đúng phải bám **SLO** của ứng dụng thay vì mặc định tối ưu mọi dự án bằng cùng một cờ JVM.
+Proper optimization decisions follow the application's **SLOs** rather than blindly applying the same JVM flag to every project.
 
-## 10. Bộ nhớ chia sẻ: dấu hiệu cần đo và bẫy dễ gặp
+## 10. Shared Memory: Signals to Measure and Common Pitfalls
 
-### 10.1. CDS chia sẻ gì?
+### 10.1. What does CDS share?
 
-Archive chứa dữ liệu các lớp có thể memory-map thành những trang chỉ đọc hoặc vùng metadata có thể chia sẻ giữa các JVM tương thích. Khi nhiều JVM dùng chung archive, hệ thống có thể tiết kiệm physical memory so với việc mỗi tiến trình tự giữ tất cả metadata tương tự.
+An archive contains class data that can be memory-mapped into read-only pages or metadata regions shareable across compatible JVMs. When multiple JVMs share an archive, the system can save physical memory compared to each process holding all identical metadata itself.
 
-Nhưng:
-- Mỗi JVM vẫn có heap, stack, JIT code cache, native allocations, connection pools và dữ liệu runtime riêng.
-- Ứng dụng có thể cấp phát nhiều heap hơn số metadata đã tiết kiệm.
-- Không phải mọi class đều có trong archive.
-- Không phải mọi memory mapping đều được chia sẻ vật lý ở mọi tình huống.
+However:
+- Each JVM still has private heap, stacks, JIT code cache, native allocations, connection pools, and runtime data.
+- An application may allocate far more heap than the metadata saved.
+- Not every class resides in the archive.
+- Not every memory mapping is physically shared in all circumstances.
 
-### 10.2. RSS, PSS, USS cần được hiểu đúng
+### 10.2. RSS, PSS, USS must be understood correctly
 
-- **RSS (Resident Set Size):** số trang resident được quy về một tiến trình; các trang shared có thể được tính trong RSS của **mỗi** tiến trình, nên cộng RSS của nhiều JVM có thể double-count physical memory.
-- **PSS (Proportional Set Size):** phân bổ chi phí shared pages theo tỷ lệ; thường hữu ích trên Linux khi đánh giá tổng physical-memory footprint của các tiến trình chia sẻ.
-- **USS (Unique Set Size)/private pages:** xấp xỉ những trang chỉ thuộc tiến trình đó; hữu ích khi cần biết riêng từng JVM tiêu bao nhiêu tài nguyên không chia sẻ.
+- **RSS (Resident Set Size):** resident pages attributed to a process; shared pages can be counted in **each** process's RSS, so summing RSS across multiple JVMs can double-count physical memory.
+- **PSS (Proportional Set Size):** divides shared page costs proportionally; often useful on Linux when evaluating total physical-memory footprint of sharing processes.
+- **USS (Unique Set Size)/private pages:** approximates pages belonging solely to that process; useful when needing to know non-shared resource usage per JVM.
 
-Tên/khả năng số đo tùy OS/tool; không có một API Java tiêu chuẩn duy nhất bảo đảm một bảng PSS/USS portable. Windows Task Manager, Linux `/proc`, cgroup memory và công cụ container có thể cho số khác nhau về phạm vi. Đọc định nghĩa của tool dùng thay vì chỉ nhìn một con số “memory”.
+Metric names/availability vary by OS/tool; no single standard Java API guarantees a portable PSS/USS table. Windows Task Manager, Linux `/proc`, cgroup memory, and container tools can report differing scopes. Read the tool's definition rather than staring at a single "memory" number.
 
-### 10.3. Vì sao RSS có thể không giảm dù AppCDS có lợi?
+### 10.3. Why might RSS fail to drop even when AppCDS helps?
 
-Khi archive được memory-map, nhiều trang có thể thuộc working set của từng process. Tổng RSS hiển thị qua các process có thể **trông không giảm nhiều**, thậm chí tăng, trong khi trang chung chỉ cần một bản vật lý.
+When an archive is memory-mapped, many pages can enter each process's working set. Total displayed RSS across processes may **appear not to drop much**, or even rise, even while shared pages require only one physical copy.
 
-Vì vậy để đánh giá mục tiêu giảm footprint của nhiều JVM:
-1. Chạy cùng số replica trên cùng một node/OS.
-2. Đo tổng memory thực tế từ OS/cgroup và nếu có PSS/USS.
-3. Ghi shared/private pages và archive mappings.
-4. Giữ heap, load, GC, số thread và cache ứng dụng như nhau.
-5. Đừng so một JVM AppCDS với bốn JVM baseline rồi kết luận.
+Therefore, to evaluate multi-JVM footprint reduction targets:
+1. Run the same number of replicas on the same node/OS.
+2. Measure total actual memory from OS/cgroup and PSS/USS if available.
+3. Record shared/private pages and archive mappings.
+4. Keep heap, load, GC, thread count, and app caches identical.
+5. Never compare one AppCDS JVM against four baseline JVMs and draw conclusions.
 
-## 11. JIT, GC và AOT cache: không gộp tất cả thành AppCDS
+## 11. JIT, GC, and AOT Cache: Do Not Lump Everything Into AppCDS
 
-### 11.1. AppCDS truyền thống không phải AOT native-image hoặc JIT compiler
+### 11.1. Traditional AppCDS is not an AOT native-image or JIT compiler
 
-AppCDS tập trung vào việc tái sử dụng thông tin class đã chuẩn bị; nó **không thay thế** cơ chế JIT tối ưu mã nóng khi ứng dụng chạy. Các phương pháp khác có những mục tiêu riêng:
+AppCDS focuses on reusing pre-prepared class information; it **does not replace** the JIT mechanism optimizing hot code at runtime. Other techniques have distinct goals:
 
-| Công nghệ/đòn bẩy | Mục tiêu chính | Đừng lẫn với |
+| Technology/Lever | Primary Target | Do Not Confuse With |
 | --- | --- | --- |
-| CDS/AppCDS | Dữ liệu class, startup và chia sẻ metadata | Mã máy optimized của toàn bộ hot path |
-| JIT tiered compilation | Tối ưu method dựa trên profile | Nạp class từ archive |
-| GC tuning | Điều chỉnh throughput, pause, heap behavior | Tăng tốc class parsing bằng archive |
-| Cải thiện algorithm/SQL/cache | Giảm chi phí nghiệp vụ mỗi request | JVM startup |
-| JDK 24+ AOT cache (Leyden) | Lưu thêm kết quả công việc ahead of time, có thể giảm startup/warmup | Tự động đồng nghĩa cờ AppCDS truyền thống hoặc native-image |
-| JDK 25 AOT method profiling | Cho JIT dùng profile từ training sớm hơn, cải thiện warmup | Bảo đảm steady QPS tăng theo tỷ lệ cố định |
+| CDS/AppCDS | Class data, startup, and metadata sharing | Optimized machine code of all hot paths |
+| JIT tiered compilation | Profile-guided method optimization | Loading classes from an archive |
+| GC tuning | Adjusting throughput, pauses, heap behavior | Speeding up class parsing via archive |
+| Algorithm/SQL/cache improvements | Reducing per-request business cost | JVM startup |
+| JDK 24+ AOT cache (Leyden) | Saving extra ahead-of-time work, can reduce startup/warmup | Automatically equivalent to traditional AppCDS flags or native-image |
+| JDK 25 AOT method profiling | Feeding training profiles to JIT earlier, improving warmup | Guaranteeing steady QPS rises by a fixed percentage |
 
-Đây là khác biệt về **cơ chế**, không phải lời khẳng định hai công nghệ hoàn toàn không ảnh hưởng tới metric của nhau. Chúng có thể tác động chung tới latency sớm, memory, CPU và năng lực phục vụ của cluster.
+These are differences in **mechanism**, not claims that two technologies never influence each other's metrics. Together they can affect early latency, memory, CPU, and cluster serving capacity.
 
-### 11.2. Các khả năng hiện đại của JDK 24/25
+### 11.2. Modern capabilities of JDK 24/25
 
-Theo các tài liệu công bố về JDK:
-- **JDK 24 — JEP 483:** *Ahead-of-Time Class Loading & Linking* xây dựng trên công nghệ CDS, lưu trạng thái class đã load/link trong **AOT cache** để giảm thêm công việc trước startup.
-- **JDK 25 — JEP 514:** làm đơn giản thao tác tạo cache bằng `-XX:AOTCacheOutput=...` trong tình huống phù hợp.
-- **JDK 25 — JEP 515:** AOT method profiling đưa profile method từ training vào cache để JIT có thể tối ưu sớm hơn, đặc biệt hữu ích cho **warmup**.
-- Các phiên bản JDK có thể tiếp tục cải thiện cơ chế; hãy xem đúng JDK đang triển khai khi chọn cờ.
+Per published JDK documents:
+- **JDK 24 — JEP 483:** *Ahead-of-Time Class Loading & Linking* builds upon CDS technology, saving loaded/linked class state in an **AOT cache** to further cut pre-startup work.
+- **JDK 25 — JEP 514:** simplifies cache creation via `-XX:AOTCacheOutput=...` in eligible scenarios.
+- **JDK 25 — JEP 515:** AOT method profiling carries training method profiles into the cache so JIT can optimize earlier, especially helpful for **warmup**.
+- Future JDK releases may keep improving mechanisms; consult the exact deployed JDK when picking flags.
 
-Ví dụ template **dành cho JDK 25 với AOT Cache**, khác với lệnh `ArchiveClassesAtExit` truyền thống:
+Example template **for JDK 25 with AOT Cache**, distinct from traditional `ArchiveClassesAtExit` commands:
 
 ```text
-# Training run tạo AOT cache khi ứng dụng kết thúc:
+# Training run creating AOT cache on app exit:
 java -XX:AOTCacheOutput=app.aot -cp app.jar com.example.App --train
 
-# Deployment run dùng cache:
+# Deployment run using cache:
 java -XX:AOTCache=app.aot -cp app.jar com.example.App --one-shot
 ```
 
-Hai dòng này **không chạy độc lập** vì cần ứng dụng `app.jar` và các tham số tự định nghĩa. Chúng thể hiện workflow được tài liệu hóa cho JDK 25, không phải cú pháp được bảo đảm trên mọi JDK 17/21. Xem tài liệu JDK/GC/OS cụ thể và tái tạo cache khi JDK hoặc application build thay đổi.
+These two lines **are not standalone** because they need `app.jar` and user-defined arguments. They illustrate the workflow documented for JDK 25, not syntax guaranteed on JDK 17/21. Check specific JDK/GC/OS documentation and regenerate the cache when JDK or application build changes.
 
-**Điểm cần giữ khi đọc kết quả:** nếu dùng AOT Cache với **method profiles**, một cải thiện warmup có thể liên quan **AOT profiling** chứ không thuần túy do AppCDS class metadata. Báo cáo benchmark phải ghi toàn bộ flags và JDK version để người đọc biết nguyên nhân có thể xảy ra.
+**Key takeaway when reading results:** if using AOT Cache with **method profiles**, a warmup improvement may stem from **AOT profiling** rather than purely from AppCDS class metadata. Benchmark reports must list all flags and JDK version so readers know the likely causes.
 
-### 11.3. Đừng so AppCDS/JDK21 với AOT/JDK25 rồi quy chênh lệch cho archive
+### 11.3. Do not compare AppCDS/JDK 21 against AOT/JDK 25 and attribute the gap to the archive
 
-Nếu so:
+If you compare:
 - Baseline Java 21, default CDS.
 - Candidate Java 25, AOT cache.
 
-thì bạn đã thay đổi cùng lúc:
-- JDK version, JIT, GC và các tối ưu JVM khác.
-- Cơ chế archive/cache.
-- Khả năng runtime/libraries và class path behavior.
+you changed simultaneously:
+- JDK version, JIT, GC, and other JVM optimizations.
+- Archive/cache mechanism.
+- Runtime/library capabilities and class path behavior.
 
-Khi candidate nhanh hơn, **không thể quy toàn bộ chênh lệch cho AppCDS**. Để tách riêng tác động:
-- So hai trạng thái có/không một tối ưu trên **cùng JDK**.
-- Có thí nghiệm khác riêng cho nâng cấp JDK.
-- Nếu dùng kết hợp CDS/AOT, thiết kế matrix factorial với các cấu hình hợp lệ theo JDK.
+When the candidate is faster, **you cannot attribute the entire difference to AppCDS**. To isolate effects:
+- Compare two states with/without one optimization on the **same JDK**.
+- Run a separate experiment for the JDK upgrade itself.
+- If combining CDS/AOT, design a factorial matrix across valid JDK-supported configs.
 
-## 12. Bẫy benchmark thường gặp
+## 12. Common Benchmarking Pitfalls
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Đo chạy một batch 5 giây rồi gọi số jobs/5s là “steady throughput” | Phần đầu chứa startup | Tách startup và cửa sổ sau warmup |
-| Khẳng định AppCDS “tăng thông lượng 35%” từ startup giảm 35% | Hai đại lượng khác nhau | Báo startup reduction và steady QPS riêng |
-| Chỉ đo từ đầu `main` | Bỏ phần JVM bootstrap trước `main` | Dùng timer ngoài tiến trình |
-| Dùng log “started” làm READY dù DB/health chưa sẵn sàng | Chọn sai mốc | Readiness có kiểm tra chức năng cần thiết |
-| So `-Xshare:off` với custom archive rồi nói đó là phần đóng góp riêng của AppCDS | Baseline tắt cả CDS mặc định | So default CDS với custom app archive |
-| Không biết archive có được JVM dùng không | JVM có thể fallback hoặc bỏ qua | Kiểm tra `-Xlog:cds=info` và class load |
-| Dùng log `-Xlog:class+load=trace` trong một bên của benchmark chính | Logging tạo overhead không cân xứng | Chẩn đoán riêng hoặc bật đều như nhau |
-| Tạo archive bằng workload chỉ gọi `main` không load luồng chính | Coverage không đủ, hiệu quả thấp | Training đại diện các đường startup/requests |
-| Tính time tạo archive vào từng startup | Sai mô hình chi phí nếu archive tạo lúc build | Báo training cost và deployment startup riêng |
-| Thay JDK, GC hoặc heap cùng lúc với archive | Không cô lập nguyên nhân | Giữ đối chứng tương đương |
-| Dùng một run duy nhất | Nhiễu CPU/page cache/lịch tải | Nhiều lần, đảo A/B, báo phân phối |
-| So RPS tại mức tải thấp hơn năng lực cả hai | Có thể không nhìn thấy giới hạn | Đo cả load curve, p95/p99 và error rate |
-| Chỉ so tổng request gửi, không đếm thành công | Timeout/5xx làm số liệu sai | Đếm successful completions |
-| Dùng `System.currentTimeMillis()` cho timer cần monotonic | Clock wall có thể đổi | Harness monotonic clock |
-| Khẳng định JIT code đã AOT-compile chỉ vì có AppCDS | AppCDS không tương đương AOT compiled code | Phân biệt JIT, CDS và AOT cache mới |
-| Cộng RSS của các process làm chi phí RAM thực tế | Shared pages bị cộng nhiều lần | Xem PSS/USS và cgroup totals |
-| Dùng archive cũ sau cập nhật JAR/JDK | Archive/cache có thể không tương thích | Regenerate và verify tại mỗi build |
-| Bật `-Xshare:on` trong production để ép archive | JVM có thể dừng nếu archive không dùng được | Dùng phù hợp policy; `-Xshare:on` cho testing |
-| Coi kết quả benchmark cũ là cam kết performance | JVM/app/workload thay đổi | Re-benchmark trên bản phát hành thật |
+| Running a 5-second batch and calling jobs/5s "steady throughput" | Beginning includes startup | Separate startup and post-warmup windows |
+| Claiming AppCDS "boosts throughput 35%" from 35% startup reduction | Two different quantities | Report startup reduction and steady QPS separately |
+| Measuring only from start of `main` | Misses JVM bootstrap before `main` | Use an external process timer |
+| Using framework "started" log as READY before DB/health is ready | Wrong milestone chosen | Define readiness with required functional checks |
+| Comparing `-Xshare:off` to custom archive as "AppCDS's sole gain" | Baseline disables default CDS too | Compare default CDS against custom app archive |
+| Not knowing whether JVM used the archive | JVM may fall back or skip | Check `-Xlog:cds=info` and class load logs |
+| Enabling `-Xlog:class+load=trace` on only one side of primary benchmark | Logging adds asymmetric overhead | Diagnose separately or match logging evenly |
+| Creating archive with workload calling only `main` without main flow | Insufficient coverage, low benefit | Representative training of startup/request paths |
+| Counting archive creation time into every startup | Wrong cost model if built at build time | Report training cost and deployment startup separately |
+| Changing JDK, GC, or heap alongside archive | Fails to isolate cause | Hold controls equivalent |
+| Single run only | CPU/page cache/load scheduling noise | Multiple iterations, alternate A/B, report distributions |
+| Comparing RPS below both configs' capacity | Fails to reveal limits | Measure load curve, p95/p99, and error rate |
+| Counting total sent requests, ignoring successes | Timeouts/5xx skew numbers | Count successful completions |
+| Using `System.currentTimeMillis()` for monotonic timers | Wall clock can jump | Harness monotonic clock |
+| Claiming JIT code is AOT-compiled just because AppCDS is used | AppCDS is not AOT compiled code | Distinguish JIT, CDS, and modern AOT cache |
+| Summing process RSS as true physical RAM cost | Shared pages are double-counted | Inspect PSS/USS and cgroup totals |
+| Using old archive after updating JAR/JDK | Archive/cache may be incompatible | Regenerate and verify on every build |
+| Enabling `-Xshare:on` in production to force archive | JVM may halt if archive unusable | Use policy-appropriate mode; `-Xshare:on` for testing |
+| Treating old benchmark numbers as permanent performance promises | JVM/app/workload change | Re-benchmark on actual release builds |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-### 13.1. AppCDS có thể làm thời gian launch → READY giảm nhưng steady RPS không đổi không?
+### 13.1. Can AppCDS reduce launch → READY time while leaving steady RPS unchanged?
 
-**Có.** AppCDS có thể loại một phần chi phí class loading lúc đầu, nhưng tốc độ thực thi sau warmup có thể vẫn bị giới hạn bởi cùng mã tối ưu, CPU, GC hay I/O. Không có bất biến nào bắt steady throughput tăng tương ứng.
+**Yes.** AppCDS can eliminate part of initial class loading overhead, yet post-warmup execution speed may remain bounded by the same optimized code, CPU, GC, or I/O. No invariant forces steady throughput to scale up correspondingly.
 
-### 13.2. Nếu một ứng dụng chỉ sống 3 giây, AppCDS có thể có lợi không?
+### 13.2. If an application lives only 3 seconds, can AppCDS be beneficial?
 
-**Có thể rất có lợi**, vì startup chiếm tỷ trọng lớn của toàn bộ vòng đời. Nhưng phải đo end-to-end task completion; không khẳng định tất cả thao tác đều nhanh hơn do archive.
+**Potentially very beneficial**, because startup represents a large share of its entire lifecycle. Still, measure end-to-end task completion; do not claim every operation speeds up due to the archive.
 
-### 13.3. Nếu P99 steady-state tốt hơn, có chắc do AppCDS không?
+### 13.3. If steady-state P99 improved, is it definitely due to AppCDS?
 
-**Chưa chắc.** Có thể do khác GC, tải, số CPU, cache, cgroup throttling hoặc thay đổi lịch chạy. Cần A/B trên cùng điều kiện và kết quả lặp lại để xem tính ổn định.
+**Not necessarily.** It could stem from GC differences, load, CPU count, caches, cgroup throttling, or scheduling shifts. Run A/B under identical conditions and check repeatability for stability.
 
-### 13.4. Nếu RSS không giảm, AppCDS không có tác dụng bộ nhớ phải không?
+### 13.4. If RSS did not drop, does AppCDS have zero memory effect?
 
-**Không đủ cơ sở.** Shared pages có thể được tính trong RSS của nhiều process. Khi mục tiêu là physical memory trên host, xem PSS/USS, private/shared mappings, tổng cgroup và tài liệu công cụ.
+**Insufficient evidence.** Shared pages may be counted in multiple processes' RSS. When targeting host physical memory, inspect PSS/USS, private/shared mappings, cgroup totals, and tool documentation.
 
-### 13.5. Nếu JVM đã có default CDS archive, có còn cần AppCDS archive không?
+### 13.5. If the JVM already has a default CDS archive, is an AppCDS archive still needed?
 
-Tùy nhu cầu. Default CDS thường đã giúp classes của JDK; application archive có thể chứa thêm classes của ứng dụng, giảm thêm công việc startup. Chi phí tạo/vận hành archive và compatibility phải được cân nhắc. Không phải app nào cũng có lợi ích đủ lớn.
+Depends on need. Default CDS already helps JDK classes; an application archive can cover additional application classes, further reducing startup work. Archive build/operational costs and compatibility must be weighed. Not every app gets big enough gains.
 
-### 13.6. Có được dùng `-Xshare:off` trên production để đo “không AppCDS” không?
+### 13.6. Should `-Xshare:off` be used in production to measure "without AppCDS"?
 
-Có thể dùng ở môi trường benchmark có kiểm soát, nhưng `-Xshare:off` tắt **toàn bộ CDS**, làm baseline khác về nhiều thành phần hơn. Khi mục tiêu là đo incremental AppCDS, nên so default CDS với custom application archive. Không âm thầm thay chính sách production cho một phép thử.
+It can be used in controlled benchmark environments, yet `-Xshare:off` disables **all CDS**, shifting the baseline across more components. When the goal is measuring incremental AppCDS, compare default CDS against the custom application archive. Never silently alter production policy for a test.
 
-### 13.7. Startup 35% nhanh hơn có nghĩa CPU cost lâu dài giảm 35% không?
+### 13.7. Does 35% faster startup mean long-term CPU cost drops 35%?
 
-**Không.** Có thể tiết kiệm CPU lúc khởi động nhưng steady CPU cost mỗi request không đổi. Cần đo CPU-seconds của startup và resource cost ổn định riêng.
+**No.** Startup CPU may be saved while steady CPU cost per request stays unchanged. Measure startup CPU-seconds and steady resource cost separately.
 
-### 13.8. Warmup có thể giảm dù peak throughput không đổi không?
+### 13.8. Can warmup shorten even when peak throughput stays unchanged?
 
-**Có.** Ứng dụng đạt peak sớm hơn nhưng giới hạn peak vẫn như trước. Tính năng AOT method profiling trên JDK 25 minh họa lý do phải đo time-to-peak tách với peak QPS.
+**Yes.** The app reaches peak sooner while the peak ceiling remains identical. AOT method profiling in JDK 25 illustrates why time-to-peak must be measured separately from peak QPS.
 
-## 14. Bài tập thực hành có lời giải
+## 14. Practical Exercises With Solutions
 
-### Bài 1 — Phân tích startup và throughput
+### Exercise 1 — Analyzing startup and throughput
 
-Baseline READY sau 1.200 ms, AppCDS READY sau 780 ms. Cả hai đạt 1.000 RPS sau warmup. Tỷ lệ giảm startup và tăng steady QPS là bao nhiêu?
+Baseline reaches READY after 1,200 ms, AppCDS reaches READY after 780 ms. Both reach 1,000 RPS after warmup. What are the startup reduction and steady QPS gain percentages?
 
-**Đáp án:** Startup giảm `(1200−780)/1200×100=35%`. Steady QPS tăng `0%`. Không có lý do gọi hai đại lượng ấy là một.
+**Answer:** Startup drops `(1200−780)/1200×100=35%`. Steady QPS rises `0%`. There is no reason to treat the two quantities as one.
 
-### Bài 2 — Cửa sổ tính từ launch
+### Exercise 2 — Window measured from launch
 
-Với mô hình lý tưởng không có warmup, 5 giây từ launch có bao nhiêu thời gian phục vụ nếu READY sau 1,2 giây so với 0,78 giây?
+Under an ideal no-warmup model, within 5 seconds of launch how much serving time exists if READY occurs after 1.2 seconds versus 0.78 seconds?
 
-**Đáp án:** 3,8 giây và 4,22 giây. Ở 1.000 RPS, lần lượt tối đa 3.800 và 4.220 request, tăng 11,1% trong cửa sổ, **không phải RPS steady-state**.
+**Answer:** 3.8 seconds and 4.22 seconds. At 1,000 RPS, at most 3,800 and 4,220 requests respectively, a 11.1% increase within the window, **not steady-state RPS**.
 
-### Bài 3 — Phân biệt hai cách đo
+### Exercise 3 — Distinguishing two measurement methods
 
-Một benchmark bắt đầu đếm từ lúc ứng dụng nhận request đầu tiên, kết thúc 30 giây sau warmup. Một benchmark khác bắt đầu từ lúc spawn process và kết thúc sau 30 giây. Chúng đo cùng một đại lượng không?
+One benchmark starts counting when the app receives its first request and ends 30 seconds after warmup. Another starts when spawning the process and ends after 30 seconds. Do they measure the same quantity?
 
-**Đáp án:** Không. Thí nghiệm thứ hai trộn startup với thời gian xử lý; cả hai phải ghi tên/điểm bắt đầu, kết thúc cụ thể. Chỉ số thu được không được gắn chung nhãn “steady throughput”.
+**Answer:** No. The second mixes startup with processing time; both must explicitly state start/end boundaries. The resulting number must not be casually labeled "steady throughput."
 
-### Bài 4 — Baseline không đúng
+### Exercise 4 — Wrong baseline
 
-Đội kỹ thuật so `java -Xshare:off ...` với `java -XX:SharedArchiveFile=app.jsa ...` rồi báo “mức tăng thuần AppCDS”. Điều gì sai?
+An engineering team compares `java -Xshare:off ...` against `java -XX:SharedArchiveFile=app.jsa ...` and reports "net AppCDS gain." What is wrong?
 
-**Đáp án:** A tắt cả default CDS; B có thể dùng default và app archive. Chênh lệch không cô lập incremental effect của application classes. Dùng baseline default CDS với cùng JVM/app để đo phần ứng dụng.
+**Answer:** A disables default CDS too; B can use both default and app archives. The difference does not isolate the incremental effect of application classes. Use default CDS on the same JVM/app as the baseline to measure the application portion.
 
-### Bài 5 — Time-to-ready từ `main`
+### Exercise 5 — Time-to-ready from `main`
 
-Tại sao gọi `System.nanoTime()` ở dòng đầu `main` rồi trừ thời gian ở cuối init chưa chắc là launch-to-READY?
+Why does calling `System.nanoTime()` on the first line of `main` and subtracting at the end of init fail to equal launch-to-READY?
 
-**Đáp án:** Không tính thời gian trước `main` như việc tạo process và JVM bootstrap. Cần timer ngoài tiến trình hoặc tracing/harness có mốc launch.
+**Answer:** It excludes pre-`main` time like process creation and JVM bootstrap. You need an external timer or tracing/harness anchored at launch.
 
-### Bài 6 — Thông lượng và p95
+### Exercise 6 — Throughput and p95
 
-Candidate có P95 latency request đầu tốt hơn nhưng RPS ở steady không đổi. Có được coi AppCDS vô ích không?
+A candidate shows better first-request P95 latency while steady RPS is unchanged. Should AppCDS be considered useless?
 
-**Đáp án:** Không. Với cold-start-sensitive workload, cải thiện first request có giá trị. Nhưng phải báo metric đúng và xác nhận chênh lệch qua nhiều lần đo.
+**Answer:** No. For cold-start-sensitive workloads, first-request improvement is valuable. Still, report the accurate metric and verify the gap across repeated runs.
 
-### Bài 7 — JIT và CDS
+### Exercise 7 — JIT and CDS
 
-AppCDS đã lưu nhiều class trong archive. Có nghĩa method tính toán nóng nhất được biên dịch thành native code tối ưu trước khi app khởi động không?
+AppCDS stored many classes in the archive. Does that mean the hottest compute method is compiled to optimized native code before the app starts?
 
-**Đáp án:** Không phải đặc tính được bảo đảm bởi **AppCDS truyền thống**. JIT và các cơ chế AOT profiling/cache mới có nhiệm vụ khác; cần xác định phiên bản và cờ thật sự đang dùng.
+**Answer:** Not a feature guaranteed by **traditional AppCDS**. JIT and newer AOT profiling/cache mechanisms serve different roles; identify the exact version and flags actually in use.
 
-### Bài 8 — Memory sharing
+### Exercise 8 — Memory sharing
 
-Bốn JVM cùng dùng archive; tổng RSS giảm ít nhưng tổng PSS giảm rõ. Có mâu thuẫn không?
+Four JVMs share an archive; total RSS drops little while total PSS drops clearly. Is there a contradiction?
 
-**Đáp án:** Không. Trang shared có thể bị đếm trong RSS mỗi tiến trình, còn PSS phân bổ lại shared pages. Cần đọc cách tính của công cụ và quan sát tổng host/cgroup.
+**Answer:** No. Shared pages can be counted in each process's RSS, whereas PSS apportions shared pages. Read the tool's accounting method and observe host/cgroup totals.
 
-### Bài 9 — Archive không được dùng
+### Exercise 9 — Archive not used
 
-Ứng dụng chạy với `-XX:SharedArchiveFile=app.jsa` nhưng log cho thấy archive bị từ chối. Có nên ghi “đã thử AppCDS thành công” không?
+The app ran with `-XX:SharedArchiveFile=app.jsa`, yet logs show the archive was rejected. Should you record "tested AppCDS successfully"?
 
-**Đáp án:** Không. Trước khi diễn giải benchmark cần xác minh archive thực sự được sử dụng, không chỉ xuất hiện ở command line. Nếu bị từ chối, sửa cấu hình/training trong phạm vi được phép và thử lại như một thí nghiệm mới.
+**Answer:** No. Before interpreting benchmarks, confirm the archive was genuinely used, not merely passed on the command line. If rejected, fix config/training within permitted scope and rerun as a fresh experiment.
 
-### Bài 10 — Thử nghiệm thay JDK
+### Exercise 10 — JDK change test
 
-Baseline dùng JDK 21, candidate dùng JDK 25 có AOT method profiling. Có thể quy mức warmup tốt hơn cho AppCDS Java 10 không?
+Baseline uses JDK 21, candidate uses JDK 25 with AOT method profiling. Can better warmup be attributed to Java 10 AppCDS?
 
-**Đáp án:** Không. JDK/JIT/GC và công nghệ cache cùng thay đổi. Cần một đối chứng cùng JDK, và nếu muốn so JDK, báo đó là phép thử nâng cấp runtime.
+**Answer:** No. JDK/JIT/GC and cache technology all changed simultaneously. You need a same-JDK control, and if comparing JDKs, label it a runtime upgrade test.
 
-### Bài 11 — Tác dụng trong service dài hạn
+### Exercise 11 — Effect in a long-lived service
 
-Một service chạy 7 ngày, tiết kiệm 400 ms khi khởi động nhưng peak QPS không đổi. Cải thiện lớn nhất kỳ vọng ở đâu?
+A service runs for 7 days, saving 400 ms at startup while peak QPS is unchanged. Where is the largest improvement expected?
 
-**Đáp án:** Chủ yếu ở restart/rollout/cold-start và có thể ở shared-memory footprint. Trong 7 ngày steady load, 400 ms startup có tỷ trọng rất nhỏ. Vẫn phải đo để quyết định có đáng chi phí vận hành archive hay không.
+**Answer:** Mainly on restarts/rollouts/cold starts and potentially shared-memory footprint. Over 7 days of steady load, 400 ms of startup is a tiny fraction. Still measure to decide whether archive operational overhead pays off.
 
-### Bài 12 — Cấu hình khác nhau
+### Exercise 12 — Different configurations
 
-AppCDS B được cấp CPU quota 4 cores, baseline A chỉ có 2 cores. Kết quả B tăng peak RPS 30%. Kết luận gì?
+AppCDS B was given a 4-core CPU quota, while baseline A had only 2 cores. Result: B increased peak RPS by 30%. What can be concluded?
 
-**Đáp án:** Không thể quy mức tăng cho AppCDS. CPU quota là biến gây nhiễu. Phải giữ CPU quota và các điều kiện chính bằng nhau rồi đo lại.
+**Answer:** You cannot attribute the gain to AppCDS. CPU quota is a confounding variable. Hold CPU quota and major conditions equal and re-measure.
 
-### Bài 13 — Con số tăng 11,1% ở ví dụ mô hình
+### Exercise 13 — The 11.1% increase in the model example
 
-Tại sao việc 4.220 request so với 3.800 request ở cùng cửa sổ launch-to-5s không chứng minh thông lượng steady tăng?
+Why does 4,220 requests vs 3,800 requests in the same launch-to-5s window not prove steady throughput increased?
 
-**Đáp án:** Vì phần thời gian READY khác nhau. Mỗi cấu hình đều xử lý ở 1.000 RPS khi hoạt động; chỉ tổng số giây được phục vụ trong cửa sổ khác.
+**Answer:** Because pre-READY time differed. Both configs processed at 1,000 RPS once active; only total active serving seconds within the window differed.
 
-### Bài 14 — Kiểm tra tài liệu hiện hành
+### Exercise 14 — Checking current documentation
 
-Khi chạy trên JDK 25 và muốn tối ưu warmup theo Project Leyden, nên nhầm `-XX:AOTCacheOutput` với `-XX:ArchiveClassesAtExit` không?
+When running on JDK 25 and aiming to optimize warmup under Project Leyden, should you confuse `-XX:AOTCacheOutput` with `-XX:ArchiveClassesAtExit`?
 
-**Đáp án:** Không. Chúng thuộc cơ chế/workflow được tài liệu hóa ở các giai đoạn khác nhau của CDS/AOT. Cần dùng đúng cờ được phiên bản HotSpot hỗ trợ, kiểm tra tính tương thích và ghi rõ cấu hình trong báo cáo.
+**Answer:** No. They belong to mechanisms/workflows documented across different stages of CDS/AOT. Use exact flags supported by your HotSpot version, verify compatibility, and document exact configs in reports.
 
-## 15. Checklist code review và performance review
+## 15. Code Review and Performance Review Checklist
 
-- [ ] Bài toán đã chọn đúng metric: startup, first response, warmup, steady QPS, tail latency hay footprint.
-- [ ] Nhớ AppCDS từ Java 10 chủ yếu hỗ trợ class archive, startup và memory sharing.
-- [ ] Không hứa steady-state throughput tăng chỉ vì class loading nhanh hơn.
-- [ ] Dùng metric time-to-ready tính từ **process launch**, không chỉ từ đầu `main`.
-- [ ] Nếu quan tâm warmup, định nghĩa cách xác nhận đã đạt trạng thái ổn định.
-- [ ] Nếu quan tâm throughput, đo successful operations/second sau warmup, có offered load và error rate.
-- [ ] Không trộn cold-window completed requests với steady QPS.
-- [ ] So baseline **default CDS** với candidate **AppCDS archive** nếu cần cô lập lợi ích ứng dụng.
-- [ ] Chỉ dùng `-Xshare:off` như một đối chứng có ghi chú rõ khi cần.
-- [ ] Cùng JDK, vendor, application artifact, classpath, CPU quota, GC, heap, OS và dependency.
-- [ ] Xác minh archive được dùng qua log ở một run chẩn đoán; không tự suy từ flag.
-- [ ] Tạo archive bằng training workload đại diện, không chỉ nạp lớp không dùng.
-- [ ] Không đưa thời gian tạo archive vào mỗi startup nếu archive được tạo ở build time.
-- [ ] Regenerate archive/cache khi thay JDK, application build hoặc điều kiện tương thích quan trọng.
-- [ ] Đo nhiều lần launch, thay đổi thứ tự A/B, báo phân phối và độ nhiễu.
-- [ ] Không đo steady throughput trên load generator bị quá tải.
-- [ ] Báo CPU, GC, p95/p99 latency, error rate và memory cùng metric chính.
-- [ ] Đánh giá PSS/USS/shared mappings khi quan tâm footprint nhiều JVM, không chỉ cộng RSS.
-- [ ] Phân biệt AppCDS truyền thống với AOT Cache JDK 24/25 và JEP 515 AOT profiling.
-- [ ] Không dùng `-Xshare:on` trên production chỉ để ép archive hoạt động.
-- [ ] Dùng `AppCdsPhasesLab.java` để xác minh 16 dòng **kết quả mô hình**, không dùng chúng làm benchmark thực tế.
-- [ ] Kết luận cuối cùng theo **SLO và dữ liệu đã đo** của ứng dụng cụ thể.
+- [ ] Chosen the right metric for the problem: startup, first response, warmup, steady QPS, tail latency, or footprint.
+- [ ] Remembered AppCDS from Java 10 primarily supports class archives, startup, and memory sharing.
+- [ ] Never promised steady-state throughput rises merely because class loading got faster.
+- [ ] Used time-to-ready measured from **process launch**, not only from the start of `main`.
+- [ ] If warmup matters, defined how reaching steady state is confirmed.
+- [ ] If throughput matters, measured successful operations/second post-warmup with offered load and error rate.
+- [ ] Never mixed cold-window completed requests with steady QPS.
+- [ ] Compared **default CDS** baseline against **AppCDS archive** candidate when isolating application benefit.
+- [ ] Used `-Xshare:off` only as a clearly noted control when needed.
+- [ ] Kept JDK, vendor, application artifact, classpath, CPU quota, GC, heap, OS, and dependencies identical.
+- [ ] Verified archive usage via logs in a diagnostic run; never inferred solely from flags.
+- [ ] Built archive with a representative training workload, not just loading unused classes.
+- [ ] Excluded archive creation time from each startup if the archive is built at build time.
+- [ ] Regenerated archive/cache when changing JDK, application build, or key compatibility conditions.
+- [ ] Measured multiple launches, alternated A/B order, reported distributions and variance.
+- [ ] Never measured steady throughput on a saturated load generator.
+- [ ] Reported CPU, GC, p95/p99 latency, error rate, and memory alongside primary metrics.
+- [ ] Evaluated PSS/USS/shared mappings when caring about multi-JVM footprint, not just summed RSS.
+- [ ] Distinguished traditional AppCDS from JDK 24/25 AOT Cache and JEP 515 AOT profiling.
+- [ ] Avoided `-Xshare:on` in production just to force the archive to activate.
+- [ ] Used `AppCdsPhasesLab.java` to verify the 16 **modeled result** lines, not as a real benchmark.
+- [ ] Based final conclusions on **SLOs and measured data** of the specific application.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**AppCDS có thể giúp JVM khởi động và sẵn sàng phục vụ sớm hơn, đồng thời chia sẻ một phần class metadata giữa các JVM. Điều đó không tương đương với tối ưu thông lượng khi code đã warm up.** Lợi ích trong một cửa sổ thời gian ngắn có thể tăng nhờ bớt thời gian chờ startup, dù **requests/second steady state không đổi**.
+**AppCDS can help the JVM start up and become ready to serve sooner, while sharing part of class metadata across JVMs. That does not equate to optimizing throughput once code has warmed up.** Gains in a short time window can rise from spending less time waiting on startup, even while **steady-state requests/second remain unchanged**.
 
-Khi đánh giá, tách riêng startup → warmup → steady state, dùng đối chứng với default CDS, kiểm chứng archive thực sự được dùng và đo nhiều lần trên cùng môi trường. Với JDK mới, còn có khả năng **AOT class loading/linking và AOT method profiling** — những cơ chế có thể giảm warmup theo cách khác với AppCDS truyền thống. Đừng gộp tất cả vào một câu “AppCDS tăng throughput”; hãy nêu **metric được cải thiện, mức cải thiện và điều kiện đo**.
+When evaluating, separate startup → warmup → steady state, control against default CDS, verify the archive is actually used, and measure repeatedly in the same environment. On newer JDKs, **AOT class loading/linking and AOT method profiling** also exist — mechanisms that can reduce warmup differently from traditional AppCDS. Do not collapse everything into "AppCDS increases throughput"; state **which metric improved, by how much, and under what measurement conditions**.
 
-## 17. Tài liệu tham khảo chính thức và thực hành
+## 17. Official and Practical References
 
-- [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): động cơ và phạm vi AppCDS từ Java 10.
-- [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): CDS/AppCDS, khởi động, footprint, archive mặc định và `-Xshare`.
-- [Oracle Java SE 25 — The java Command / Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#application-class-data-sharing): `-XX:ArchiveClassesAtExit`, `-XX:SharedArchiveFile`, CDS archive, classpath restrictions và logging.
-- [Oracle Java SE 25 — The java Command / Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#ahead-of-time-cache): cơ chế AOT cache và điều kiện tương thích của JDK/platform/application.
-- [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): lớp đã load/link trong AOT cache từ JDK 24.
-- [OpenJDK JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): giảm thao tác tạo AOT cache trên JDK 25.
-- [OpenJDK JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): chuyển profile ban đầu sang AOT cache để cải thiện warmup.
-- [Inside Java (Oracle, 2026) — Run Into the New Year with Java’s AOT Cache Optimizations](https://inside.java/2026/01/09/run-aot-cache/): workflow training/assembly/deployment và lưu ý khi đo startup/warmup.
-- [Oracle Java SE 25 — JVM Performance Tuning Examples](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#performance-tuning-examples): phân biệt mục tiêu throughput và response time trong HotSpot.
-- [Red Hat Developer — Speed up Java application startup time with AppCDS](https://developers.redhat.com/articles/2024/01/23/speed-java-application-startup-time-appcds): ví dụ thực tế về khả năng cải thiện startup, số liệu chỉ có ý nghĩa với workload đã đo.
+- [OpenJDK JEP 310 — Application Class-Data Sharing](https://openjdk.org/jeps/310): motivation and scope of AppCDS from Java 10.
+- [Oracle Java SE 25 — Class Data Sharing](https://docs.oracle.com/en/java/javase/25/vm/class-data-sharing.html): CDS/AppCDS, startup, footprint, default archive, and `-Xshare`.
+- [Oracle Java SE 25 — The java Command / Application Class Data Sharing](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#application-class-data-sharing): `-XX:ArchiveClassesAtExit`, `-XX:SharedArchiveFile`, CDS archive, classpath restrictions, and logging.
+- [Oracle Java SE 25 — The java Command / Ahead-of-Time Cache](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#ahead-of-time-cache): AOT cache mechanism and JDK/platform/application compatibility conditions.
+- [OpenJDK JEP 483 — Ahead-of-Time Class Loading & Linking](https://openjdk.org/jeps/483): loaded/linked classes in AOT cache since JDK 24.
+- [OpenJDK JEP 514 — Ahead-of-Time Command-Line Ergonomics](https://openjdk.org/jeps/514): simplifying AOT cache creation in JDK 25.
+- [OpenJDK JEP 515 — Ahead-of-Time Method Profiling](https://openjdk.org/jeps/515): transferring early profiles to AOT cache to improve warmup.
+- [Inside Java (Oracle, 2026) — Run Into the New Year with Java’s AOT Cache Optimizations](https://inside.java/2026/01/09/run-aot-cache/): training/assembly/deployment workflow and notes on measuring startup/warmup.
+- [Oracle Java SE 25 — JVM Performance Tuning Examples](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html#performance-tuning-examples): distinguishing throughput and response-time goals in HotSpot.
+- [Red Hat Developer — Speed up Java application startup time with AppCDS](https://developers.redhat.com/articles/2024/01/23/speed-java-application-startup-time-appcds): practical example of potential startup improvements; figures apply only to the measured workload.

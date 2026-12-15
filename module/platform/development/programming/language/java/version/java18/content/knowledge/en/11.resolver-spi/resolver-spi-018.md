@@ -1,55 +1,55 @@
-# Thiết kế resolver an toàn khi nhiều luồng gọi đồng thời và quản lý trạng thái dùng chung
+# Designing a Thread-Safe Resolver for Concurrent Calls and Managing Shared State
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Goals
 
-Từ Java 18, **InetAddress Resolver SPI** (JEP 418) cho phép ứng dụng cung cấp cách phân giải tên riêng qua `java.net.spi.InetAddressResolverProvider` và `java.net.spi.InetAddressResolver`. Cơ chế này vẫn có mặt trên các JDK hiện đại. Chủ đề thuộc nhóm **Resolver SPI** của module `JAVA_VERSION_JAVA18`: thiết kế một resolver hoạt động đúng khi nhiều luồng cùng tra cứu địa chỉ, trong khi cấu hình hoặc dữ liệu dùng chung có thể thay đổi.
+Since Java 18, the **InetAddress Resolver SPI** (JEP 418) lets applications provide custom name resolution via `java.net.spi.InetAddressResolverProvider` and `java.net.spi.InetAddressResolver`. This mechanism remains present on modern JDKs. This topic belongs to the **Resolver SPI** group of module `JAVA_VERSION_JAVA18`: designing a resolver that behaves correctly when multiple threads look up addresses concurrently while configuration or shared data may change.
 
-Ví dụ, dịch vụ nội bộ muốn ánh xạ một số hostname sang IP do hệ thống điều phối cấp, còn những hostname khác tiếp tục được phân giải theo cơ chế mặc định của JDK. Các luồng HTTP client, tác vụ nền và luồng xử lý yêu cầu có thể gọi `InetAddress.getAllByName(...)` đồng thời. Nếu resolver tự lưu `HashMap` có thể sửa trực tiếp hoặc dùng chung một đối tượng `ArrayList` đang bị cập nhật, các luồng có thể nhận dữ liệu chưa hoàn chỉnh hoặc kết quả không nhất quán.
+For example, an internal service wants to map certain hostnames to IPs issued by an orchestration system, while remaining hostnames continue resolving via the JDK's default mechanism. HTTP client threads, background tasks, and request-handling threads may call `InetAddress.getAllByName(...)` concurrently. If a resolver stores a directly mutable `HashMap` or shares an `ArrayList` while updating it, threads can observe incomplete data or inconsistent results.
 
-Một thiết kế an toàn cần đáp ứng những yêu cầu sau:
+A safe design must meet these requirements:
 
-- Mỗi lần tra cứu nhìn thấy **một phiên bản cấu hình hoàn chỉnh**, dù phiên bản mới được công bố trong lúc tra cứu.
-- Không có data race trên bảng ánh xạ, thống kê, cache hoặc trạng thái làm mới.
-- Tôn trọng `LookupPolicy` về họ địa chỉ IPv4/IPv6 và thứ tự ưu tiên; truy vấn ngược cũng có quy tắc rõ ràng.
-- Không gọi lại `InetAddress.getByName(...)` hoặc `InetAddress.getAllByName(...)` từ chính resolver để tránh đi vòng qua SPI, gây đệ quy hoặc phụ thuộc vào bộ nhớ đệm ngoài ý muốn.
-- Khi tra cứu tên không được xử lý riêng, có thể ủy quyền cho resolver tích hợp do `Configuration.builtinResolver()` cung cấp.
-- Cấu hình sai phải bị từ chối trước khi công bố; lỗi của một lần tra cứu không được làm hỏng trạng thái dùng chung.
+- Each lookup sees **one complete configuration version**, even if a new version is published mid-lookup.
+- No data races on mapping tables, statistics, caches, or refresh state.
+- Honors `LookupPolicy` for IPv4/IPv6 address families and priority ordering; reverse lookups also have clear rules.
+- Never calls back into `InetAddress.getByName(...)` or `InetAddress.getAllByName(...)` from inside the resolver itself to avoid bypassing the SPI, causing recursion, or depending unintentionally on caching.
+- When a lookup is not handled specially, it can delegate to the built-in resolver provided by `Configuration.builtinResolver()`.
+- Invalid configurations must be rejected before publication; a single lookup failure must not corrupt shared state.
 
-> Phạm vi: bài học sử dụng các API công khai hiện còn được hỗ trợ, như Resolver SPI, `AtomicReference`, các collection bất biến và các công cụ đồng thời chuẩn của Java. Không phụ thuộc API DNS nội bộ của JDK.
+> Scope: this lesson uses currently supported public APIs, such as Resolver SPI, `AtomicReference`, immutable collections, and standard Java concurrency utilities. It does not depend on internal JDK DNS APIs.
 
-## 2. Những thành phần nào thực sự dùng chung?
+## 2. Which Components Are Actually Shared?
 
-`InetAddressResolverProvider` được cơ chế SPI lựa chọn và sử dụng để tạo một `InetAddressResolver` qua phương thức `get(Configuration)`. Phần mã tra cứu cần được xem là **có thể bị nhiều luồng gọi đồng thời**. Không giả định mỗi luồng sở hữu một resolver riêng hoặc việc khởi tạo sẽ lặp lại cho mỗi truy vấn.
+`InetAddressResolverProvider` is selected by the SPI mechanism and used to create an `InetAddressResolver` via `get(Configuration)`. The lookup code must be treated as **callable concurrently by multiple threads**. Never assume each thread gets its own resolver or that initialization repeats per query.
 
-| Thành phần | Vòng đời/đặc điểm | Cách quản lý phù hợp |
+| Component | Lifecycle / Characteristics | Appropriate Management |
 |---|---|---|
-| Resolver tích hợp (`builtinResolver`) | Được lấy từ cấu hình SPI | Giữ tham chiếu sau khi khởi tạo; dùng để ủy quyền, không tự gọi lại API phân giải tên của `InetAddress` |
-| Bảng hostname → IP | Nhiều truy vấn cùng đọc, đôi khi thay đổi | Tạo bản sao bất biến rồi công bố bằng `AtomicReference` |
-| Bảng IP → hostname | Cần đồng bộ logic với bảng thuận | Đặt chung trong **một snapshot** với bảng thuận |
-| Cache tự xây dựng | Nhiều luồng đọc/ghi, dữ liệu có thời hạn | Cấu trúc đồng thời, TTL, giới hạn dung lượng và chính sách làm mới |
-| Số liệu thống kê | Nhiều luồng tăng đếm | `LongAdder` hoặc `AtomicLong`; không dùng `long++` không đồng bộ |
-| Dữ liệu tạm của một lần lookup | Chỉ phục vụ một lời gọi | Biến cục bộ; không lưu ở field có thể bị ghi đè bởi luồng khác |
+| Built-in resolver (`builtinResolver`) | Obtained from SPI configuration | Hold reference after initialization; use for delegation, do not call back into `InetAddress` name-resolution APIs |
+| Hostname → IP table | Read concurrently by many queries, occasionally updated | Build an immutable copy and publish via `AtomicReference` |
+| IP → hostname table | Must stay logically consistent with forward table | Place together inside **one snapshot** with the forward table |
+| Custom-built cache | Concurrent reads/writes, expiring entries | Concurrent structure, TTL, capacity bounds, and refresh policy |
+| Statistics counters | Incremented by many threads | `LongAdder` or `AtomicLong`; never unsynchronized `long++` |
+| Per-lookup temporary data | Serves only a single call | Local variables; never store in fields overwritable by other threads |
 
-Một `ConcurrentHashMap` chỉ bảo đảm an toàn cho **các thao tác riêng lẻ trên map**. Nó không tự bảo đảm một đợt cập nhật nhiều key là nguyên tử, càng không bảo đảm hai map thuận và ngược được thay đồng thời. Với dữ liệu cấu hình ít cập nhật, một snapshot bất biến thường dễ kiểm chứng hơn.
+A `ConcurrentHashMap` only guarantees safety for **individual map operations**. It does not automatically make a multi-key update batch atomic, nor does it keep two maps (forward and reverse) swapped together. For infrequently updated configuration data, an immutable snapshot is much easier to verify.
 
-## 3. Mẫu thiết kế: immutable snapshot và atomic publication
+## 3. Design Pattern: Immutable Snapshot and Atomic Publication
 
-Giả sử một bản cấu hình gồm hai bảng:
+Suppose a configuration version consists of two tables:
 
 ```text
-Snapshot phiên bản N
- ├── forward: hostname -> danh sách InetAddress
- └── reverse: bytes địa chỉ -> hostname
+Snapshot version N
+ ├── forward: hostname -> list of InetAddress
+ └── reverse: address bytes -> hostname
 
-Luồng cập nhật: kiểm tra dữ liệu -> tạo hai map mới -> AtomicReference.set(N+1)
-Luồng tra cứu: AtomicReference.get() -> xử lý hoàn toàn trên snapshot vừa lấy
+Updater thread: validate data -> build two new maps -> AtomicReference.set(N+1)
+Lookup thread: AtomicReference.get() -> process entirely against the retrieved snapshot
 ```
 
-`AtomicReference.get()` lấy một tham chiếu đã được công bố an toàn, còn `set()` thay tham chiếu nguyên tử. Vì map và danh sách bên trong không bị sửa sau khi công bố, luồng đã giữ phiên bản N có thể tiếp tục tra cứu ngay cả khi luồng khác công bố phiên bản N+1. Điều này tránh khóa toàn cục trong đường tra cứu thường xuyên.
+`AtomicReference.get()` retrieves a safely published reference, and `set()` swaps the reference atomically. Because the maps and inner lists are never mutated after publication, a thread holding version N can finish its lookup safely even while another thread publishes version N+1. This avoids global locking on the hot lookup path.
 
-### Ví dụ triển khai đầy đủ
+### Complete Implementation Example
 
-Ví dụ dưới đây áp dụng cho Java 18 trở lên. Bảng override dùng các hostname và đối tượng `InetAddress` đã được chuẩn bị từ trước; bước thay cấu hình **không cần thực hiện truy vấn DNS**. Mọi tên không có trong bảng được chuyển tới resolver tích hợp.
+The example below targets Java 18 and later. The override table uses pre-constructed hostnames and `InetAddress` objects; updating configuration **requires no DNS queries**. Any name absent from the table is forwarded to the built-in resolver.
 
 ```java
 package example.resolver;
@@ -79,7 +79,7 @@ public final class SafeResolverProvider extends InetAddressResolverProvider {
     private static final AtomicReference<Snapshot> CURRENT =
             new AtomicReference<>(new Snapshot(Map.of(), Map.of()));
 
-    // Nên gọi khi ứng dụng nạp cấu hình, trước các lần tra cứu đầu tiên.
+    // Should be called when the application loads config, before the first lookups.
     public static void replaceOverrides(Map<String, List<InetAddress>> input) {
         Objects.requireNonNull(input, "input");
         Map<String, List<InetAddress>> forward = new HashMap<>();
@@ -102,7 +102,7 @@ public final class SafeResolverProvider extends InetAddressResolverProvider {
             }
         }
 
-        // Chỉ công bố sau khi toàn bộ dữ liệu đã hợp lệ và được sao chép.
+        // Publish only after all data is validated and defensively copied.
         CURRENT.set(new Snapshot(Map.copyOf(forward), Map.copyOf(reverse)));
     }
 
@@ -168,24 +168,24 @@ public final class SafeResolverProvider extends InetAddressResolverProvider {
 }
 ```
 
-Điểm cần kiểm chứng trong đoạn mã:
+Points to verify in the code:
 
-1. `Snapshot` chứa **cả hai bảng**; một lần lookup chỉ lấy một snapshot bằng `CURRENT.get()`. Hai bảng được xây dựng rồi thay cùng lúc, tránh trạng thái “bảng thuận mới, bảng ngược cũ”.
-2. `List.copyOf(...)` sao chép danh sách từ phía gọi và từ chối phần tử `null`; `Map.copyOf(...)` tạo map không sửa được. Không lưu trực tiếp collection mà bên ngoài vẫn giữ quyền sửa.
-3. Mã biến byte địa chỉ thành chuỗi hex khi xây bảng ngược, không giữ lại mảng `byte[]` do phía gọi sở hữu. Dùng trực tiếp `byte[]` làm key trong `HashMap` sẽ sai vì so sánh mảng mặc định theo tham chiếu.
-4. Tên trong cấu hình được so khớp không phân biệt hoa/thường bằng `Locale.ROOT`. Ví dụ cố ý **không** tự xóa dấu chấm cuối, chuyển IDN hoặc sửa dạng literal IP; với những yêu cầu đó, cần xây quy tắc canonicalization riêng và kiểm thử tương thích với hành vi JDK.
-5. Khi hostname có override nhưng không có địa chỉ phù hợp với `LookupPolicy`, mã báo `UnknownHostException`. Nó không âm thầm trả về IPv4 cho yêu cầu chỉ nhận IPv6, hoặc tự chuyển sang DNS mặc định và làm mất tính nhất quán của override.
-6. Đối với dữ liệu override, `lookupByAddress` dùng bảng ngược trong cùng snapshot. Khi cùng một IP được khai báo cho hai hostname khác nhau, bước kiểm tra từ chối cấu hình vì quy tắc reverse của ví dụ không có câu trả lời duy nhất. Một dịch vụ thực tế có thể chọn quy tắc khác và phải mô tả rõ quy tắc đó.
+1. `Snapshot` holds **both tables**; a lookup retrieves one snapshot via `CURRENT.get()`. Both tables are constructed and swapped together, avoiding a "new forward table, old reverse table" state.
+2. `List.copyOf(...)` copies the caller's list and rejects `null` elements; `Map.copyOf(...)` creates an unmodifiable map. Never store a collection that external code still holds write access to.
+3. The code turns address bytes into a hex string when building the reverse table, rather than keeping caller-owned `byte[]` arrays. Using `byte[]` directly as a `HashMap` key fails because array equality defaults to reference identity.
+4. Configured names are matched case-insensitively using `Locale.ROOT`. The example intentionally does **not** strip trailing dots, convert IDNs, or normalize literal IPs; for such requirements, build explicit canonicalization rules and test compatibility against JDK behavior.
+5. When a hostname has an override yet no address matches `LookupPolicy`, the code throws `UnknownHostException`. It does not silently return IPv4 for an IPv6-only request, nor fall back to default DNS and break override consistency.
+6. For override data, `lookupByAddress` consults the reverse table in the same snapshot. When the same IP is declared for two different hostnames, validation rejects the configuration because the example's reverse rule has no unique answer. A production service may pick another rule and must document it clearly.
 
-### Đăng ký provider
+### Registering the Provider
 
-Nếu ứng dụng dùng **classpath**, tệp tài nguyên `META-INF/services/java.net.spi.InetAddressResolverProvider` chứa tên lớp:
+If the application uses the **classpath**, the resource file `META-INF/services/java.net.spi.InetAddressResolverProvider` contains the class name:
 
 ```text
 example.resolver.SafeResolverProvider
 ```
 
-Nếu dùng **named module**, khai báo trong `module-info.java`:
+If using a **named module**, declare in `module-info.java`:
 
 ```java
 module example.resolver {
@@ -194,96 +194,96 @@ module example.resolver {
 }
 ```
 
-Hai cách trên là hai kiểu đóng gói thay thế nhau. Trong môi trường chạy thật, phải kiểm tra provider được JDK chọn đúng như mong muốn; không giả định việc thêm provider mới vào một JVM đang hoạt động sẽ thay thế resolver đã được chọn hoặc xóa cache tra cứu cũ.
+These two are alternative packaging approaches. In a real runtime environment, verify that the JDK selects the intended provider; do not assume adding a new provider to an already running JVM will replace a previously selected resolver or clear stale lookup caches.
 
-### Nạp dữ liệu mẫu
+### Loading Sample Data
 
-`InetAddress.getByAddress(byte[])` tạo đối tượng từ byte IP, không thực hiện tra cứu tên qua SPI. Có thể dùng nó khi chuẩn bị cấu hình:
+`InetAddress.getByAddress(byte[])` creates an object from IP bytes without performing a name lookup through the SPI. You can use it when preparing configuration:
 
 ```java
-byte[] ip = {(byte) 192, 0, 2, 10}; // TEST-NET-1: địa chỉ tài liệu
+byte[] ip = {(byte) 192, 0, 2, 10}; // TEST-NET-1: documentation address
 SafeResolverProvider.replaceOverrides(Map.of(
         "api.example.test", List.of(InetAddress.getByAddress(ip))));
 ```
 
-Đoạn mã giả định được đặt trong phương thức có xử lý `UnknownHostException` và đã import các lớp cần thiết. Nạp cấu hình sớm, trước khi các client bắt đầu thực hiện lookup, giúp giảm tác động của những kết quả tên đã được JDK lưu trong cache.
+The snippet assumes placement inside a method handling `UnknownHostException` with required imports present. Loading configuration early, before clients begin issuing lookups, helps reduce the impact of names already cached by the JDK.
 
-## 4. Những giới hạn quan trọng của mẫu snapshot
+## 4. Important Limitations of the Snapshot Pattern
 
-**Nguyên tử khi thay cấu hình không đồng nghĩa mọi lời gọi cùng thấy một phiên bản.** Nếu luồng A lấy snapshot N và luồng B lấy N+1 sau một lần reload thì cả hai kết quả đều hợp lệ. Nếu nghiệp vụ yêu cầu mọi thao tác thuộc cùng một giao dịch nhìn thấy cùng phiên bản, cần truyền snapshot hoặc version ở cấp giao dịch; SPI không tự tạo hợp đồng nhất quán liên lời gọi.
+**Atomic configuration swaps do not mean every call sees the same version.** If thread A reads snapshot N and thread B reads N+1 after a reload, both results are valid. If business logic requires every operation within a single transaction to see the same version, pass the snapshot or version at the transaction level; the SPI does not provide cross-call consistency contracts itself.
 
-**Một cặp lookup thuận rồi ngược cũng có thể đi qua hai phiên bản.** Ví dụ trên bảo đảm mỗi *lời gọi* dùng một snapshot, nhưng không gắn hai lời gọi độc lập vào cùng một phiên bản. Bên cạnh đó, dữ liệu reverse được cấu hình có thể khác PTR của DNS công cộng; đây là một chính sách của resolver, không phải bằng chứng cho bản ghi PTR bên ngoài.
+**Even a forward-then-reverse lookup pair can span two versions.** The example guarantees each *call* uses one snapshot, but does not pin two independent calls to the same version. Moreover, configured reverse data may differ from public DNS PTR records; that is a resolver policy, not proof of external PTR records.
 
-**Cập nhật cấu hình không bắt buộc làm `InetAddress` hỏi provider ngay lần kế tiếp.** `InetAddress` có cơ chế cache kết quả thuận và lỗi tra cứu. Chính sách TTL tích cực/tiêu cực của JVM có thể giữ kết quả đã phân giải, làm cho snapshot mới chưa xuất hiện ngay qua `InetAddress.getByName(...)`. Cần thiết kế cách triển khai, thay đổi và quan sát kết quả với chính sách cache phù hợp; không hứa rằng `CURRENT.set(...)` sẽ lập tức vô hiệu hóa cache của JDK.
+**Updating configuration does not force `InetAddress` to query the provider on the next call.** `InetAddress` caches forward lookup results and failures. The JVM's positive/negative TTL policies can hold resolved results, preventing a new snapshot from appearing immediately via `InetAddress.getByName(...)`. Design deployment, updates, and result observation with an appropriate caching policy; never promise that `CURRENT.set(...)` immediately invalidates the JDK's cache.
 
-**Thứ tự tìm kiếm và thời gian sống của provider thuộc cơ chế SPI.** Không đặt logic khởi tạo phụ thuộc vào chính việc `InetAddress` tra cứu trong constructor hoặc `get(...)`, và không dựa vào thứ tự không được bảo đảm khi có nhiều provider cùng đăng ký. Cấu hình nào có vòng đời riêng (ví dụ dùng file watcher) cần cơ chế đóng tài nguyên rõ ràng, tránh tạo một watcher/executor mới ở mỗi lần lookup.
+**Discovery order and provider lifetime belong to the SPI mechanism.** Do not place initialization logic that depends on `InetAddress` lookups inside the constructor or `get(...)`, and do not rely on unguaranteed ordering when multiple providers are registered. Any configuration with its own lifecycle (e.g., using a file watcher) needs explicit resource cleanup, avoiding creating a new watcher/executor per lookup.
 
-## 5. Khi resolver cần cache hoặc thực hiện tác vụ chậm
+## 5. When a Resolver Needs Caching or Slow Operations
 
-Không phải resolver nào cũng chỉ đọc bản đồ cấu hình bất biến. Nếu phải hỏi một dịch vụ điều phối hoặc DNS chuyên biệt, ta cần quyết định cách chia sẻ kết quả đang tính toán và cách giới hạn tài nguyên.
+Not every resolver merely reads an immutable configuration map. If it must query an orchestration service or specialized DNS, we must decide how to share in-flight computations and bound resources.
 
-| Vấn đề | Cách tiếp cận | Điều cần tránh |
+| Problem | Approach | What to Avoid |
 |---|---|---|
-| Nhiều luồng hỏi cùng hostname | Đồng bộ yêu cầu cùng khóa (*single-flight*) hoặc dùng future đang chạy chung | Cho hàng trăm luồng cùng tạo một truy vấn ngoại vi cho một key |
-| Kết quả có thời hạn | Lưu `expiresAt` theo `System.nanoTime()` để đo khoảng thời gian trong một tiến trình | Dùng thời gian đồng hồ hệ thống cho khoảng TTL ngắn, hoặc giữ kết quả vô hạn |
-| Kết quả âm (`UnknownHostException`) | Quy định TTL âm riêng, có giới hạn; xóa trạng thái tác vụ lỗi để cho phép thử lại | Cache mọi lỗi mạng như “hostname không tồn tại” vĩnh viễn |
-| Cache tăng không kiểm soát | Giới hạn số phần tử/khối lượng, TTL và chính sách loại bỏ | Dùng `ConcurrentHashMap` không giới hạn theo hostname do phía ngoài cung cấp |
-| Reload khi lookup đang chạy | Lookup giữ snapshot cũ hoặc key chứa version, theo chính sách được chọn | Xóa/sửa từng key đang được đọc rồi kỳ vọng kết quả nguyên tử |
-| Thống kê số lần tra cứu | `LongAdder` cho bộ đếm tần suất cao; đo latency ở rìa API | `counter++` trên field dùng chung; log đầy đủ hostname nhạy cảm vào mọi request |
+| Multiple threads asking for the same hostname | Coalesce same-key requests (*single-flight*) or share an in-flight future | Letting hundreds of threads trigger identical external queries for one key |
+| Expiring results | Store `expiresAt` via `System.nanoTime()` for intra-process intervals | Using wall-clock time for short TTLs, or keeping results forever |
+| Negative results (`UnknownHostException`) | Define a separate, bounded negative TTL; clear failed task state to allow retries | Caching every network error as "hostname does not exist" forever |
+| Unbounded cache growth | Bound item count/size, TTL, and eviction policy | Unbounded `ConcurrentHashMap` keyed by externally supplied hostnames |
+| Reload while lookups are running | Lookups keep the old snapshot or versioned keys, per chosen policy | Mutating/deleting keys mid-read and expecting atomic results |
+| Lookup counts/metrics | `LongAdder` for high-frequency counters; measure latency at API boundary | Unsynchronized `counter++` on shared fields; logging full sensitive hostnames on every request |
 
-Nếu dùng `ConcurrentHashMap.computeIfAbsent(...)` để ghi cache, hàm tính toán phải ngắn, không gọi đệ quy vào cùng map và tránh giữ khóa trong lúc thực hiện I/O chậm. Một phương án cho lookup tốn thời gian là lưu một `CompletableFuture` cho key, để tác vụ được khởi động một lần, các caller cùng chờ kết quả, và phần tử lỗi được loại bỏ có điều kiện sau khi hoàn thành. Phải kiểm soát timeout, hủy, số yêu cầu đang chạy và kích thước cache. Một `CompletableFuture` duy nhất bị giữ mãi sau khi lỗi sẽ biến lỗi tạm thời thành lỗi thường trực.
+If using `ConcurrentHashMap.computeIfAbsent(...)` to populate a cache, the mapping function must be brief, never recurse into the same map, and avoid holding locks during slow I/O. One option for expensive lookups is storing a `CompletableFuture` per key so work starts once, callers wait on the shared result, and failed entries are conditionally removed on completion. Control timeouts, cancellation, in-flight concurrency, and cache size. A single `CompletableFuture` retained forever after failure turns a transient outage into a permanent failure.
 
-Chẳng hạn, nếu gọi dịch vụ ngoài để lấy IP, nên phân tách ba việc:
+For example, if calling an external service for IPs, separate three steps:
 
 ```text
 lookup(host, policy)
     |
-    +-- đọc snapshot cấu hình và chính sách hiện tại
+    +-- read current configuration snapshot and policy
     |
-    +-- tìm cache hợp lệ theo key / version
-    |       +-- hit: lọc IPv4/IPv6 rồi trả kết quả
+    +-- check valid cache by key / version
+    |       +-- hit: filter IPv4/IPv6 and return result
     |
-    +-- miss: gộp các lookup cùng key, có giới hạn đồng thời
-            +-- thành công: chỉ cache kết quả còn hợp lệ
-            +-- thất bại: áp dụng retry/negative-TTL theo loại lỗi
+    +-- miss: coalesce same-key lookups with concurrency limit
+            +-- success: cache only valid results
+            +-- failure: apply retry/negative-TTL per error type
 ```
 
-Không chặn toàn bộ resolver bằng `synchronized` bao trùm lời gọi mạng. Khóa toàn cục kiểu đó biến truy vấn chậm của một hostname thành điểm nghẽn cho mọi hostname khác. Nếu có refresh nền, quản lý vòng đời executor, giới hạn hàng đợi và ngừng nhận tác vụ khi hệ thống đóng; không để thread nền tự tích lũy không kiểm soát.
+Do not block the entire resolver with `synchronized` wrapping network calls. A coarse global lock turns a slow query for one hostname into a bottleneck for every other hostname. If using background refresh, manage the executor lifecycle, bound queues, and stop accepting tasks on shutdown; do not let background threads accumulate unchecked.
 
-## 6. Xử lý lỗi và tính đúng đắn của hợp đồng API
+## 6. Error Handling and API Contract Correctness
 
-Resolver triển khai cả hai phương thức `lookupByName(String, LookupPolicy)` và `lookupByAddress(byte[])`, đều có thể ném `UnknownHostException`. Cần phân biệt:
+The resolver implements both `lookupByName(String, LookupPolicy)` and `lookupByAddress(byte[])`, both of which can throw `UnknownHostException`. Distinguish:
 
-- **Không có override**: ví dụ ủy quyền trực tiếp cho `builtinResolver`; ngoại lệ và kết quả của resolver tích hợp được giữ theo hợp đồng của nó.
-- **Có override nhưng không khớp policy**: báo không tìm được địa chỉ phù hợp; không trả về họ địa chỉ bị cấm.
-- **Cấu hình mới không hợp lệ**: từ chối ở bước `replaceOverrides`, giữ snapshot cũ nguyên vẹn; không công bố một phần bảng.
-- **Lỗi hệ thống bên ngoài**: xác định khi nào thử lại, khi nào trả `UnknownHostException`, khi nào dùng bản ghi cũ nếu chính sách cho phép. Không đánh đồng lỗi hạ tầng tạm thời với việc hostname thực sự không tồn tại.
-- **Tên đầu vào và địa chỉ không đáng tin**: cần có giới hạn độ dài, miền được phép override, kiểm tra dữ liệu cấu hình và danh sách địa chỉ hợp lệ theo yêu cầu nghiệp vụ. Một bản ghi bị đưa tới IP nội bộ hoặc IP không mong đợi có thể ảnh hưởng trực tiếp đến an toàn kết nối.
+- **No override:** the example delegates directly to `builtinResolver`; the built-in resolver's exceptions and results are preserved per its contract.
+- **Override present, yet no match for policy:** report no matching address found; do not return disallowed address families.
+- **Invalid new configuration:** reject at `replaceOverrides`, leaving the old snapshot intact; never publish partial tables.
+- **External system failure:** define when to retry, when to throw `UnknownHostException`, and when to serve stale records if policy permits. Do not equate transient infrastructure failures with the hostname genuinely not existing.
+- **Untrusted input names and addresses:** enforce length limits, allowed override domains, config data validation, and valid address allowlists per business requirements. A record pointing to an internal IP or unexpected IP can directly affect connection security.
 
-Mã mẫu là cơ sở cho bảng override được quản trị tin cậy, chưa phải một resolver DNS tổng quát. Trường hợp cần biểu diễn nhiều hostname trên một IP, địa chỉ có scope IPv6, canonical name, IDN, literal address hoặc các yêu cầu chuẩn hóa tên đặc thù, hãy xác định và kiểm thử từng quy tắc trước khi dùng trong sản phẩm.
+The sample code is a foundation for a trusted, administered override table, not a general-purpose DNS resolver. When needing multiple hostnames per IP, scoped IPv6 addresses, canonical names, IDNs, literal addresses, or custom name normalization rules, define and test each rule before production use.
 
-## 7. Kiểm thử đồng thời và quan sát khi chạy
+## 7. Concurrency Testing and Runtime Observation
 
-Một bài kiểm thử tốt cần chứng minh **hành vi khi có đua tranh**, không chỉ thử một lookup thành công:
+A good test suite must prove **behavior under contention**, not just a single successful lookup:
 
-1. **Thay snapshot khi nhiều luồng đọc**: tạo nhiều tác vụ lookup và một luồng liên tục thay giữa hai cấu hình hợp lệ A/B. Kiểm tra mỗi kết quả thuộc trọn A hoặc trọn B; không xuất hiện danh sách IP bị trộn hoặc `ConcurrentModificationException`.
-2. **Giữ bản sao độc lập**: sau `replaceOverrides(...)`, sửa `ArrayList` và `HashMap` gốc; kết quả lookup phải giữ nguyên cho tới lần thay snapshot tiếp theo.
-3. **Lookup thuận và ngược**: với một snapshot cố định, mọi IP override phải tra ngược ra hostname dự kiến; thử cấu hình có hai host chung một IP để chắc chắn bước nạp từ chối nguyên tử.
-4. **Chính sách IPv4/IPv6**: chuẩn bị dữ liệu có cả hai họ địa chỉ; kiểm tra lọc và ưu tiên theo `LookupPolicy`, cùng trường hợp chỉ còn địa chỉ bị cấm.
-5. **Tính đúng đắn của fallback**: hostname không có override và địa chỉ không có reverse override phải được chuyển cho resolver tích hợp; không có vòng lặp gọi lại `InetAddress` từ custom resolver.
-6. **Cache và lỗi**: nếu bổ sung cache, kiểm tra TTL dương/âm, lỗi tạm thời, nhiều luồng miss cùng key, timeout và giới hạn số phần tử. Kiểm tra cả việc kết quả cũ còn tồn tại qua cache của `InetAddress`.
-7. **Thử nghiệm tích hợp**: chạy một JVM riêng với đăng ký SPI thật, kiểm tra provider được chọn và hành vi qua `InetAddress`. Tách bài kiểm thử thành các JVM sạch khi cần loại bỏ ảnh hưởng của provider đã được khởi tạo hoặc cache tồn tại trước đó.
+1. **Swap snapshots while multiple threads read:** spawn multiple lookup tasks and one thread continuously toggling between two valid configs A/B. Verify each result belongs completely to A or completely to B; no mixed IP lists or `ConcurrentModificationException`.
+2. **Independent copies:** after `replaceOverrides(...)`, mutate the original `ArrayList` and `HashMap`; lookup results must remain unchanged until the next snapshot swap.
+3. **Forward and reverse lookups:** given a fixed snapshot, every overridden IP must reverse-resolve to the expected hostname; test a config with two hosts sharing an IP to confirm loading rejects it atomically.
+4. **IPv4/IPv6 policy:** prepare data containing both families; test filtering and priority per `LookupPolicy`, as well as when only disallowed addresses remain.
+5. **Fallback correctness:** hostnames without overrides and addresses without reverse overrides must route to the built-in resolver; no loops calling back into `InetAddress` from the custom resolver.
+6. **Cache and errors:** if adding a cache, test positive/negative TTL, transient failures, concurrent misses on the same key, timeouts, and entry limits. Also test stale results lingering via `InetAddress`'s cache.
+7. **Integration testing:** run a separate JVM with real SPI registration, verifying the selected provider and behavior through `InetAddress`. Split tests into clean JVMs when eliminating effects of previously initialized providers or existing caches.
 
-Để tạo tranh chấp đồng thời có kiểm soát, dùng `ExecutorService` với `CountDownLatch` cho nhiều tác vụ bắt đầu cùng lúc; đo thành công/thất bại theo từng phiên bản. Kết quả đi qua cache JDK có thể khiến provider không được gọi với tần suất giả định, vì vậy nên có cả bài kiểm thử trực tiếp logic của resolver và bài kiểm thử tích hợp qua SPI. Khi chạy thực tế, quan sát số lần lookup, tỷ lệ hit/miss cache tự xây dựng, lỗi phân giải, số yêu cầu đồng thời, p95/p99 độ trễ và phiên bản cấu hình đang được công bố.
+To create controlled contention, use an `ExecutorService` with a `CountDownLatch` to start tasks simultaneously; measure successes/failures per version. Results served through the JDK cache can prevent the provider from being called as often as expected, so include both direct resolver logic tests and SPI integration tests. In production, monitor lookup counts, custom cache hit/miss rates, resolution errors, concurrent request counts, p95/p99 latency, and currently published config version.
 
-## 8. Checklist trước khi đưa vào môi trường thực tế
+## 8. Pre-Production Checklist
 
-- [ ] Xác nhận ứng dụng chạy trên JDK có hỗ trợ `InetAddressResolverProvider` / `InetAddressResolver`, đăng ký provider đúng kiểu classpath hoặc module.
-- [ ] Bất kỳ dữ liệu nào chia sẻ giữa các luồng đều bất biến sau khi công bố hoặc có cơ chế đồng bộ rõ ràng.
-- [ ] Mỗi lookup dùng một snapshot; không sửa map hay danh sách đang được các luồng đọc.
-- [ ] Xử lý đầy đủ `LookupPolicy`, lookup ngược và các trường hợp `UnknownHostException`.
-- [ ] Fallback dùng `Configuration.builtinResolver()`; không tự gọi lại `InetAddress.getByName(...)` từ resolver.
-- [ ] Có chính sách TTL, giới hạn tài nguyên và quản lý lỗi nếu tự thêm cache hoặc thực hiện I/O bên ngoài.
-- [ ] Đã kiểm thử reload, tải đồng thời, cache JDK và vòng đời thực tế của provider.
+- [ ] Verify the application runs on a JDK supporting `InetAddressResolverProvider` / `InetAddressResolver`, with the provider registered properly for classpath or module.
+- [ ] Any data shared across threads is immutable after publication or explicitly synchronized.
+- [ ] Each lookup uses a single snapshot; never mutate maps or lists being read by threads.
+- [ ] Full handling for `LookupPolicy`, reverse lookup, and `UnknownHostException` cases.
+- [ ] Fallback uses `Configuration.builtinResolver()`; never call back into `InetAddress.getByName(...)` from the resolver.
+- [ ] TTL policy, resource bounds, and error handling are in place if adding custom caching or external I/O.
+- [ ] Tested reloads, concurrent load, JDK caching, and real provider lifecycle.
 
-**Điểm cốt lõi:** tính thread-safe của resolver đến từ hợp đồng dữ liệu dùng chung và cách công bố trạng thái. Một snapshot bất biến giúp truy vấn nhất quán trong từng lời gọi; các phần phát sinh như cache, I/O, cập nhật nóng và cache của JVM cần được thiết kế và kiểm thử riêng theo cùng hợp đồng đó.
+**Core point:** a resolver's thread safety comes from its shared-data contract and state publication strategy. An immutable snapshot keeps queries consistent within each call; extra concerns like caching, I/O, hot reloads, and JVM caching must be designed and tested independently under that same contract.

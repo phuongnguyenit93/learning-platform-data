@@ -1,27 +1,27 @@
-# Tham chiếu phương thức static (static method reference) trong Java
+# Static Method References in Java
 
-## Mục tiêu học tập
+## Learning Objectives
 
-**Static method reference** là cú pháp `TênKiểu::tênPhươngThứcStatic`, được hỗ trợ từ **Java 8** và vẫn là một phần quan trọng của Java hiện đại. Nó cho phép dùng **một phương thức `static` đã tồn tại** làm cách triển khai phương thức trừu tượng duy nhất (SAM) của một functional interface, thay vì viết một lambda chỉ để chuyển tiếp tham số.
+A **static method reference** has the syntax `TypeName::staticMethodName`, supported since **Java 8** and still a core part of modern Java. It lets you use **an existing `static` method** as the implementation of the single abstract method (SAM) of a functional interface, instead of writing a lambda merely to forward arguments.
 
-Học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Nhận diện và viết đúng `TypeName::staticMethodName`.
-- Giải thích **target typing**: functional interface xác định chữ ký được mong đợi; compiler chọn phương thức static phù hợp.
-- Đổi qua lại giữa lambda chuyển tiếp và static method reference khi **thực sự tương đương**.
-- Sử dụng tham chiếu tới `Integer.parseInt`, `Integer.sum`, `Math.max`, `Objects.nonNull`, phương thức static do chính mình định nghĩa trong `map`, `filter`, `reduce` và các API khác.
-- Xử lý overload, generics, boxing/unboxing, checked exception, `null` và lỗi phân giải phương thức.
-- Phân biệt static method reference với bound instance, unbound instance và constructor reference; tránh nhầm dấu `::` là một lệnh gọi ngay lập tức.
+- Recognize and correctly write `TypeName::staticMethodName`.
+- Explain **target typing**: the functional interface determines the expected signature; the compiler selects the matching static method.
+- Convert back and forth between forwarding lambdas and static method references when they are **truly equivalent**.
+- Use references to `Integer.parseInt`, `Integer.sum`, `Math.max`, `Objects.nonNull`, and custom static methods in `map`, `filter`, `reduce`, and other APIs.
+- Handle overloads, generics, boxing/unboxing, checked exceptions, `null`, and method resolution errors.
+- Distinguish static method references from bound instance, unbound instance, and constructor references; avoid mistaking `::` for an immediate invocation.
 
-## 1. Cú pháp và ý nghĩa cơ bản
+## 1. Syntax and Basic Meaning
 
-Cú pháp:
+Syntax:
 
 ~~~java
 TypeName::staticMethodName
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 java.util.function.Function<String, Integer> parser =
@@ -30,24 +30,24 @@ java.util.function.Function<String, Integer> parser =
 int number = parser.apply("42"); // 42
 ~~~
 
-`Integer.parseInt(String)` là phương thức static nhận `String`, trả về `int`. Biểu thức tham chiếu `Integer::parseInt` được sử dụng ở vị trí cần `Function<String,Integer>`, có SAM `Integer apply(String)`. Compiler chọn overload phù hợp và áp dụng boxing cho kết quả `int` thành `Integer` khi cần.
+`Integer.parseInt(String)` is a static method taking `String` and returning `int`. The reference expression `Integer::parseInt` is used where `Function<String,Integer>` is expected, which has SAM `Integer apply(String)`. The compiler selects the matching overload and applies boxing from `int` to `Integer` as needed.
 
-Bản lambda chuyển tiếp tương ứng:
+The equivalent forwarding lambda:
 
 ~~~java
 java.util.function.Function<String, Integer> parser =
         text -> Integer.parseInt(text);
 ~~~
 
-**Cả hai cách đều nêu cùng hành vi gọi phương thức static `parseInt`** trong ngữ cảnh này. Method reference thường gọn hơn khi lambda chỉ gọi đúng một phương thức với tham số được chuyển tiếp.
+**Both ways express the same behavior of calling the static method `parseInt`** in this context. A method reference is usually more concise when a lambda only calls a single method with forwarded parameters.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- `Integer.parseInt("42")` là **lời gọi phương thức ngay tại vị trí biểu thức** và cho kết quả `int`.
-- `Integer::parseInt` là **method reference expression**, được chuyển thành đối tượng của functional interface mục tiêu; lời gọi tới `parseInt` xảy ra khi SAM được thực thi (ví dụ `parser.apply("42")`).
-- Không thể dùng `Integer::parseInt` làm một giá trị độc lập không có **target type** thích hợp; method reference là một **poly expression** được xác định kiểu theo ngữ cảnh.
+- `Integer.parseInt("42")` is an **immediate method invocation at the expression site** and yields an `int`.
+- `Integer::parseInt` is a **method reference expression**, converted into an instance of the target functional interface; the call to `parseInt` happens when the SAM is executed (e.g., `parser.apply("42")`).
+- You cannot use `Integer::parseInt` as a standalone value without an appropriate **target type**; a method reference is a **poly expression** whose type is determined by context.
 
-### Ví dụ so sánh gọi ngay và tham chiếu
+### Example Comparing Immediate Call and Reference
 
 ~~~java
 int direct = Integer.parseInt("7");
@@ -58,27 +58,27 @@ java.util.function.Function<String, Integer> deferred =
 int viaFunction = deferred.apply("7");
 ~~~
 
-`direct` và `viaFunction` cùng bằng `7`. Khác biệt là biến `deferred` **nắm giữ hành vi có thể gọi về sau**; nó không mang kết quả `7` ngay lúc được khởi tạo.
+`direct` and `viaFunction` both equal `7`. The difference is that `deferred` **holds behavior that can be invoked later**; it does not carry the result `7` at the moment it is initialized.
 
-## 2. Functional interface cung cấp target type
+## 2. The Functional Interface Supplies the Target Type
 
-Java không thể suy ra phương thức chính xác chỉ từ chuỗi ký tự `Integer::parseInt`, vì `parseInt` có nhiều overload và vì một method reference có thể được dùng trong nhiều ngữ cảnh.
+Java cannot deduce the exact method from the character sequence `Integer::parseInt` alone, because `parseInt` has multiple overloads and a method reference can be used in many contexts.
 
-Compiler nhìn vào **functional interface ở vị trí đích**:
+The compiler looks at the **functional interface at the target site**:
 
-| Target type | Chữ ký SAM | Tham chiếu static phù hợp |
+| Target type | SAM signature | Matching static reference |
 | --- | --- | --- |
 | `Function<String,Integer>` | `Integer apply(String)` | `Integer::parseInt` |
 | `ToIntFunction<String>` | `int applyAsInt(String)` | `Integer::parseInt` |
-| `BiFunction<String,Integer,Integer>` | `Integer apply(String,Integer)` | `Integer::parseInt`, dùng overload có `radix` |
+| `BiFunction<String,Integer,Integer>` | `Integer apply(String,Integer)` | `Integer::parseInt`, using the overload with `radix` |
 | `IntBinaryOperator` | `int applyAsInt(int,int)` | `Math::max` |
 | `BinaryOperator<Integer>` | `Integer apply(Integer,Integer)` | `Integer::sum` |
 | `Predicate<Object>` | `boolean test(Object)` | `Objects::nonNull` |
 | `Comparator<Integer>` | `int compare(Integer,Integer)` | `Integer::compare` (unboxing) |
 
-Những ví dụ trong bảng đều dựa trên API Java SE ổn định, còn dùng được trong Java hiện đại. Chúng minh họa điểm quan trọng: **một tên phương thức static có thể tương thích với các functional interface khác nhau**, tùy chữ ký, chuyển đổi kiểu hợp lệ và overload được chọn.
+The examples in the table are based on stable Java SE APIs still usable in modern Java. They illustrate an important point: **the same static method name can be compatible with different functional interfaces**, depending on the signature, valid type conversions, and selected overload.
 
-Ví dụ:
+Example:
 
 ~~~java
 java.util.function.ToIntFunction<String> count =
@@ -91,11 +91,11 @@ java.util.function.BiFunction<String, Integer, Integer> parseRadix =
 // parseRadix.apply("ff", 16) == 255
 ~~~
 
-Tham chiếu thứ nhất dùng `parseInt(String)`; tham chiếu thứ hai dùng `parseInt(String,int)`. Đặc tả Java xét kiểu tham số/kết quả của functional interface, số lượng tham số, overload resolution và các chuyển đổi được phép. **Không** có quy tắc “cứ cùng tên phương thức thì compiler tự chọn đại một overload”.
+The first reference uses `parseInt(String)`; the second uses `parseInt(String,int)`. The Java specification checks the parameter/return types of the functional interface, parameter count, overload resolution, and permitted conversions. There is **no** rule saying "as long as the method name matches, the compiler picks an arbitrary overload."
 
-## 3. Dùng phương thức static tự định nghĩa
+## 3. Using Custom Static Methods
 
-Static method reference không bị giới hạn ở lớp thư viện. Bạn có thể tham chiếu phương thức static của class đang viết, nếu quyền truy cập và chữ ký tương thích:
+Static method references are not limited to library classes. You can reference a static method of a class you write, provided visibility and signatures are compatible:
 
 ~~~java
 import java.util.function.Function;
@@ -117,20 +117,20 @@ class Usage {
 }
 ~~~
 
-Đoạn này là **minh họa các lớp và trường**, không phải chương trình có `main` để chạy độc lập. Cả hai method references đều tham chiếu phương thức `static`:
+This snippet **illustrates classes and fields**, not a standalone program with `main`. Both method references refer to `static` methods:
 
-- `Helpers::hasText` phù hợp `Predicate<String>` với SAM `boolean test(String)`.
-- `Helpers::wrap` phù hợp `Function<String,String>` với SAM `String apply(String)`.
+- `Helpers::hasText` matches `Predicate<String>` with SAM `boolean test(String)`.
+- `Helpers::wrap` matches `Function<String,String>` with SAM `String apply(String)`.
 
-`String.isBlank()` có từ **Java 11** và đang được sử dụng trong Java hiện đại. Nếu cần biên dịch với `--release 8`, phải đổi cách kiểm tra khoảng trắng cho phù hợp yêu cầu của chương trình; bản thân cú pháp static method reference vẫn dùng được.
+`String.isBlank()` has existed since **Java 11** and is used in modern Java. If you need to compile with `--release 8`, you must adjust the whitespace check to match your program's requirements; the static method reference syntax itself still works.
 
-Một tham chiếu tới `private static` method cũng hợp lệ khi được viết trong phạm vi có quyền truy cập, chẳng hạn bên trong chính class định nghĩa phương thức. **Quy tắc truy cập `private`/`public`/package-private vẫn có hiệu lực**; dấu `::` không bỏ qua access control.
+A reference to a `private static` method is also valid when written in a scope with access permission, such as inside the class defining the method. **`private`/`public`/package-private access rules remain in force**; `::` does not bypass access control.
 
-## 4. Vì sao static method reference có ích?
+## 4. Why Are Static Method References Useful?
 
-Với các đoạn xử lý chuỗi, chuyển đổi số hoặc xử lý collection, một lambda kiểu “nhận tham số rồi chuyển tiếp nguyên vẹn vào static method” có thể làm code dài mà không thêm thông tin.
+For string processing, numeric conversion, or collection handling, a lambda of the form "take a parameter and forward it unchanged into a static method" can lengthen code without adding information.
 
-So sánh:
+Compare:
 
 ~~~java
 java.util.List<String> raw =
@@ -147,20 +147,20 @@ java.util.List<Integer> byReference =
            .collect(java.util.stream.Collectors.toList());
 ~~~
 
-Hai pipeline tạo danh sách `[10, 20, 30]` với cùng đầu vào. Trong `Stream<String>.map(...)`, target type tương ứng `Function<? super String,? extends Integer>`, nên compiler chọn overload `parseInt(String)` và boxing kết quả.
+Both pipelines produce the list `[10, 20, 30]` for the same input. In `Stream<String>.map(...)`, the target type corresponds to `Function<? super String,? extends Integer>`, so the compiler selects the `parseInt(String)` overload and boxes the result.
 
-Lợi ích chính:
+Key benefits:
 
-1. **Gọn và diễn đạt trực tiếp ý định**: “biến chuỗi thành số bằng `Integer.parseInt`”.
-2. **Tái sử dụng hành vi đã đặt tên** thay vì mô tả lại phép gọi.
-3. **Dễ đọc trong các pipeline** khi tên phương thức rõ nghĩa.
-4. **Được kiểm tra kiểu tại compile time**, như lambda.
+1. **Concise and directly expresses intent**: "turn strings into numbers using `Integer.parseInt`."
+2. **Reuses named behavior** instead of re-describing the call.
+3. **Readable in pipelines** when the method name is clear.
+4. **Type-checked at compile time**, just like lambdas.
 
-Không nên mặc định method reference **nhanh hơn** lambda hoặc chắc chắn tạo ít đối tượng hơn. JVM có nhiều chiến lược tối ưu, và hiệu năng thực tế cần đo trong ngữ cảnh cụ thể. Khi lambda có thêm kiểm tra, biến đổi tham số, ghi log hoặc xử lý ngoại lệ, viết lambda có thể **rõ hơn và đúng hơn** so với cố rút gọn thành `::`.
+Do not assume a method reference is **faster** than a lambda or guaranteed to allocate fewer objects. The JVM has multiple optimization strategies, and actual performance must be measured in the specific context. When a lambda adds checks, parameter transformations, logging, or exception handling, writing a lambda can be **clearer and more accurate** than forcing a reduction to `::`.
 
-## 5. Ví dụ độc lập Java 17+: tham chiếu static trong ứng dụng thực tế
+## 5. Standalone Java 17+ Example: Static References in Practice
 
-Lưu nguyên chương trình sau thành **`StaticMethodReferenceDemo.java`**:
+Save the entire program below as **`StaticMethodReferenceDemo.java`**:
 
 ~~~java
 import java.util.ArrayList;
@@ -239,14 +239,14 @@ public class StaticMethodReferenceDemo {
 }
 ~~~
 
-Dùng JDK 17+:
+Using JDK 17+:
 
 ~~~bash
 javac --release 17 StaticMethodReferenceDemo.java
 java StaticMethodReferenceDemo
 ~~~
 
-**Stdout chính xác**:
+**Exact stdout**:
 
 ~~~text
 parse=42
@@ -264,34 +264,34 @@ message=OK
 invalid=NumberFormatException
 ~~~
 
-Diễn giải:
+Explanation:
 
-- `Integer::parseInt` được chọn theo hai target type khác nhau: một đầu vào `String` và hai đầu vào `(String, Integer)`.
-- `StaticMethodReferenceDemo::hasText` tham chiếu static method do bạn viết; nhờ kiểm tra `value != null` trước, `null` không gây `NullPointerException` trong predicate.
-- `Math::abs` và `Math::max` có nhiều overload nguyên thủy; `IntUnaryOperator`, `IntBinaryOperator` làm rõ phiên bản `int`.
-- `values.stream().map(Integer::parseInt)` minh họa static method reference làm bước chuyển `String -> Integer` trong một stream.
-- `Integer::sum` được dùng trong `reduce(0, add)`; identity `0` phù hợp với phép cộng số nguyên trong ví dụ.
-- `Integer::compare` biểu diễn một `Comparator<Integer>` cho sắp xếp số tăng dần, tránh sử dụng phép trừ `(a, b) -> a - b` dễ overflow.
-- `printMessage` có kiểu trả về `void` nên phù hợp `Consumer<String>`.
-- `Integer.parseInt` sẽ ném `NumberFormatException` khi chuỗi không phải một biểu diễn số hợp lệ; test bắt **loại ngoại lệ**, không so khớp thông điệp lỗi phụ thuộc phiên bản.
+- `Integer::parseInt` is selected according to two different target types: one `String` input and two `(String, Integer)` inputs.
+- `StaticMethodReferenceDemo::hasText` references a custom static method; by checking `value != null` first, `null` does not cause a `NullPointerException` in the predicate.
+- `Math::abs` and `Math::max` have multiple primitive overloads; `IntUnaryOperator` and `IntBinaryOperator` disambiguate the `int` versions.
+- `values.stream().map(Integer::parseInt)` demonstrates a static method reference as a `String -> Integer` conversion step in a stream.
+- `Integer::sum` is used in `reduce(0, add)`; identity `0` fits integer addition in the example.
+- `Integer::compare` expresses a `Comparator<Integer>` for ascending numeric sorting, avoiding subtraction `(a, b) -> a - b` which is prone to overflow.
+- `printMessage` has a `void` return type, so it fits `Consumer<String>`.
+- `Integer.parseInt` throws `NumberFormatException` when the string is not a valid numeric representation; the test catches the **exception type**, rather than matching a version-dependent error message.
 
-**Giới hạn phiên bản:** cú pháp `::`, `java.util.function`, `Stream.map`/`reduce` và `List.sort` được hỗ trợ từ Java 8; trong chương trình này `String.isBlank()` được thêm từ Java 11, nên chạy với `--release 17`. Dùng runtime Java đang được hỗ trợ trong dự án, không cần sử dụng runtime Java 8 cũ chỉ để học một tính năng bắt đầu từ Java 8.
+**Version boundaries:** the `::` syntax, `java.util.function`, `Stream.map`/`reduce`, and `List.sort` have been supported since Java 8; in this program `String.isBlank()` was added in Java 11, so it runs with `--release 17`. Use a currently supported Java runtime in projects—there is no need to use an outdated Java 8 runtime just to learn a feature introduced in Java 8.
 
-## 6. Những gì compiler đối chiếu khi chọn static method
+## 6. What the Compiler Checks When Selecting a Static Method
 
-Với biểu thức `ClassName::methodName`, compiler cần tìm một phương thức **static có thể áp dụng** cho function type của target interface.
+For `ClassName::methodName`, the compiler must find an **applicable static method** for the target interface's function type.
 
-Các yếu tố quan trọng:
+Key factors:
 
-- **Số lượng tham số SAM** và số lượng đối số phương thức đích.
-- **Kiểu các tham số**, chuyển đổi widening/boxing/unboxing và generic type inference theo quy tắc Java.
-- **Kiểu kết quả** cần tương thích với SAM trong ngữ cảnh.
-- **Visibility**: phương thức phải truy cập được từ vị trí sử dụng.
-- **Overload**: một tên phương thức có thể biểu thị nhiều phương thức; compiler chọn theo target type và quy tắc overload resolution.
-- **Checked exception** được phương thức đích khai báo phải tương thích với `throws` của SAM.
-- **Varargs**: phương thức static có thể nhận tham số biến đổi, nhưng việc áp dụng và lựa chọn overload vẫn tuân thủ quy tắc của Java.
+- **SAM parameter count** and target method argument count.
+- **Parameter types**, widening/boxing/unboxing conversions, and generic type inference according to Java rules.
+- **Return type** compatibility with the SAM in context.
+- **Visibility**: the method must be accessible from the call site.
+- **Overloads**: a single method name can denote multiple methods; the compiler selects based on target type and overload resolution rules.
+- **Checked exceptions** declared by the target method must be compatible with the SAM's `throws` clause.
+- **Varargs**: a static method may take variable-arity arguments, though applicability and overload selection still obey Java rules.
 
-Một ví dụ được kiểm tra bằng chữ ký:
+An example checked by signature:
 
 ~~~java
 import java.util.function.BiFunction;
@@ -301,28 +301,28 @@ Function<String, Integer> decimal = Integer::parseInt;
 BiFunction<String, Integer, Integer> radix = Integer::parseInt;
 ~~~
 
-Vì Java biết target function type, `Integer::parseInt` không bị mơ hồ trong hai phép gán trên.
+Because Java knows the target function type, `Integer::parseInt` is not ambiguous in the two assignments above.
 
-### Method reference khác với ép kiểu “mặc định”
+### A Method Reference Differs from "Default" Casting
 
-Không thể bảo rằng compiler sẽ tự động biến mọi static method thành một functional interface bất kỳ chỉ vì tên phù hợp.
+You cannot expect the compiler to automatically turn any static method into an arbitrary functional interface just because the name fits.
 
 ~~~java
-// Sai: parseInt(String) không trả về String.
+// Invalid: parseInt(String) does not return String.
 // java.util.function.UnaryOperator<String> wrong = Integer::parseInt;
 
-// Đúng: kết quả Integer được biểu diễn bằng Function<String,Integer>.
+// Valid: the Integer result is represented by Function<String,Integer>.
 java.util.function.Function<String, Integer> right =
         Integer::parseInt;
 ~~~
 
-Một method reference cũng không tự cung cấp “cách chuyển String sang int” nếu chữ ký phương thức đích không có chuyển đổi phù hợp. Cần giải thích rõ nghiệp vụ hoặc viết adapter lambda khi phải sửa đổi tham số.
+Nor does a method reference automatically provide a "way to convert String to int" if the target method signature lacks a compatible conversion. Explain the business logic clearly or write a lambda adapter when parameters must be modified.
 
-## 7. Static method overload và generic methods
+## 7. Overloaded Static Methods and Generic Methods
 
-### Overload: `Math::max` chọn theo SAM
+### Overloads: `Math::max` Selected by SAM
 
-`Math.max` có overload cho `int`, `long`, `float` và `double`. Tùy target type:
+`Math.max` has overloads for `int`, `long`, `float`, and `double`. Depending on the target type:
 
 ~~~java
 java.util.function.IntBinaryOperator intMax = Math::max;
@@ -334,11 +334,11 @@ java.util.function.DoubleBinaryOperator doubleMax = Math::max;
 // doubleMax.applyAsDouble(3.0, 8.0) == 8.0
 ~~~
 
-Không nên dựa vào tên phương thức để đoán kiểu được dùng; hãy nhìn **target functional interface** và chữ ký SAM.
+Do not guess the selected types from the method name; look at the **target functional interface** and the SAM signature.
 
-### Generic static method cũng dùng được
+### Generic Static Methods Also Work
 
-Ví dụ `java.util.Collections.emptyList()` là static generic factory:
+For instance, `java.util.Collections.emptyList()` is a static generic factory:
 
 ~~~java
 java.util.function.Supplier<java.util.List<String>> empty =
@@ -347,9 +347,9 @@ java.util.function.Supplier<java.util.List<String>> empty =
 java.util.List<String> result = empty.get();
 ~~~
 
-Compiler suy luận tham số generic từ ngữ cảnh `Supplier<List<String>>`. Danh sách trả về là **rỗng và không sửa đổi được** theo hợp đồng của factory, vì vậy không nên gọi `result.add(...)` để thử thêm phần tử.
+The compiler infers the generic argument from the `Supplier<List<String>>` context. The returned list is **empty and unmodifiable** per the factory contract, so do not call `result.add(...)` expecting to add elements.
 
-Một ví dụ phổ biến khác:
+Another common example:
 
 ~~~java
 java.util.function.Predicate<String> notNull =
@@ -359,24 +359,24 @@ java.util.function.Predicate<String> notNull =
 // notNull.test("ok") == true
 ~~~
 
-`Objects.nonNull(Object)` là static method, nhận đối tượng và trả về `boolean`; `Predicate<String>` tương thích vì `String` là một `Object`.
+`Objects.nonNull(Object)` is a static method taking an object and returning `boolean`; `Predicate<String>` is compatible because `String` is an `Object`.
 
-### Tránh suy luận generic “mất dấu”
+### Avoiding "Lost" Generic Inference
 
-Dùng generic target cụ thể như `Function<String,Integer>`, `Predicate<String>`, `Supplier<List<String>>` giúp compiler xác định phương thức tương thích và giúp người đọc thấy rõ ràng buộc. Hạn chế dùng **raw type** như `Function parser` vì mất thông tin kiểu tĩnh, cảnh báo có thể xuất hiện và các API sẽ kém an toàn.
+Using concrete generic targets like `Function<String,Integer>`, `Predicate<String>`, and `Supplier<List<String>>` helps the compiler identify compatible methods and helps readers see the constraints clearly. Avoid using **raw types** like `Function parser` because static type information is lost, warnings may appear, and APIs become less safe.
 
-## 8. Phân biệt chính xác với ba dạng method reference khác
+## 8. Accurately Distinguishing the Four Method Reference Forms
 
-Java có bốn nhóm cú pháp thường gặp:
+Java has four common syntax groups:
 
-| Dạng | Ví dụ | Cơ chế |
+| Form | Example | Mechanism |
 | --- | --- | --- |
-| **Tham chiếu static** | `Integer::parseInt` | Gọi một phương thức static của kiểu `Integer` |
-| **Tham chiếu instance đã gắn receiver** | `System.out::println` | Receiver `System.out` được xác định khi tạo reference; SAM cung cấp các đối số còn lại |
-| **Tham chiếu instance chưa gắn receiver** | `String::length` | Đối số đầu của SAM đóng vai trò receiver; phương thức `length()` gọi trên receiver đó |
-| **Tham chiếu constructor** | `ArrayList<String>::new` | Tạo đối tượng mới bằng constructor tương thích |
+| **Static reference** | `Integer::parseInt` | Calls a static method of type `Integer` |
+| **Bound instance reference** | `System.out::println` | Receiver `System.out` is determined when creating the reference; SAM supplies remaining arguments |
+| **Unbound instance reference** | `String::length` | First SAM argument acts as receiver; `length()` is invoked on that receiver |
+| **Constructor reference** | `ArrayList<String>::new` | Creates a new object via a compatible constructor |
 
-Ví dụ so sánh:
+Comparison example:
 
 ~~~java
 java.util.function.Function<String, Integer> parse =
@@ -392,15 +392,15 @@ java.util.function.Supplier<java.util.ArrayList<String>> factory =
         java.util.ArrayList<String>::new; // constructor: () -> ArrayList
 ~~~
 
-**Điểm dễ nhầm:** `Integer::parseInt` và `String::length` đều dùng `TênLớp::TênPhươngThức` nhưng **không cùng loại**. `Integer.parseInt(String)` là `static`, còn `String.length()` là **instance method**. Với `String::length`, tham số đầu tiên của SAM cung cấp receiver `String` mà trên đó `length()` được gọi.
+**Common confusion:** `Integer::parseInt` and `String::length` both use `ClassName::MethodName`, yet **they are not the same kind**. `Integer.parseInt(String)` is `static`, whereas `String.length()` is an **instance method**. With `String::length`, the first parameter of the SAM supplies the `String` receiver on which `length()` is invoked.
 
-Tương tự, `System.out::println` là tham chiếu instance đã gắn đối tượng `PrintStream`, **không** phải static reference chỉ vì tên `System` xuất hiện.
+Similarly, `System.out::println` is a bound instance reference to a `PrintStream` object, **not** a static reference just because the name `System` appears.
 
-Khi phân tích `TypeName::methodName`, trước hết **tra cứu xem phương thức được chọn có `static` hay không**; sau đó xem target type. Trong các trường hợp method reference có tên overload hoặc cả phương thức static lẫn instance có thể áp dụng, quy tắc phân giải của JLS quyết định lựa chọn; đừng phân loại chỉ dựa vào hình thức.
+When analyzing `TypeName::methodName`, first **check whether the selected method is `static` or not**; then look at the target type. In cases where a method reference has an overloaded name or both static and instance methods could apply, JLS resolution rules determine the selection; do not classify purely by surface syntax.
 
-## 9. Có thật giống lambda không? Khi nào nên giữ lambda?
+## 9. Is It Always Identical to a Lambda? When Should You Keep a Lambda?
 
-Method reference `Integer::parseInt` rõ ràng khi mục đích chính là “chuyển tiếp trực tiếp”.
+The method reference `Integer::parseInt` is clear when the primary purpose is "direct forwarding."
 
 ~~~java
 java.util.function.Function<String, Integer> convertA =
@@ -410,16 +410,16 @@ java.util.function.Function<String, Integer> convertB =
         text -> Integer.parseInt(text);
 ~~~
 
-Trong ngữ cảnh này hai cách cung cấp cùng phép chuyển từ chuỗi hợp lệ sang số nguyên. Tuy nhiên, nếu cần **thêm xử lý** trước hoặc sau khi gọi, lambda thường tốt hơn:
+In this context, both forms provide the same conversion from a valid string to an integer. However, if you need **additional processing** before or after the call, a lambda is usually better:
 
 ~~~java
 java.util.function.Function<String, Integer> trimAndParse =
         text -> Integer.parseInt(text.strip());
 ~~~
 
-`Integer::parseInt` **không** tương đương với `trimAndParse`: đối với `" 42 "`, `parseInt` trực tiếp ném `NumberFormatException`, còn `strip` rồi `parseInt` cho `42`. `String.strip()` tồn tại từ Java 11.
+`Integer::parseInt` is **not** equivalent to `trimAndParse`: for `" 42 "`, `parseInt` directly throws `NumberFormatException`, whereas `strip` then `parseInt` yields `42`. `String.strip()` has existed since Java 11.
 
-Hoặc nếu cần xử lý lỗi theo hợp đồng của ứng dụng:
+Or if errors must be handled per the application's contract:
 
 ~~~java
 java.util.function.Function<String, java.util.OptionalInt> safeParse =
@@ -436,27 +436,27 @@ java.util.function.Function<String, java.util.OptionalInt> safeParse =
         };
 ~~~
 
-**Đoạn `safeParse` trên chỉ là minh họa trong phạm vi có imports phù hợp**, không phải chương trình `main` độc lập. Nó nêu rõ lựa chọn nghiệp vụ: không thể parse thì trả `OptionalInt.empty()`. `OptionalInt` là primitive-specialized optional của Java, không mang ý nghĩa method reference tự xử lý lỗi.
+**The `safeParse` snippet above is only an illustration in a scope with appropriate imports**, not a standalone `main` program. It clearly states the business choice: when unparseable, return `OptionalInt.empty()`. `OptionalInt` is Java's primitive-specialized optional; it does not imply that method references handle errors automatically.
 
-Hãy dùng method reference khi nó **đọc dễ, đúng kiểu, đúng xử lý và không che mất bước quan trọng**. Đừng cố thay lambda có điều kiện, ghi log, bắt exception hoặc thay đổi tham số bằng reference không thể biểu đạt logic ấy.
+Use a method reference when it is **readable, well-typed, performs the right processing, and does not hide an important step**. Do not try to replace a lambda containing conditions, logging, exception catching, or parameter modification with a reference that cannot express that logic.
 
-### Không kỳ vọng method reference là một đối tượng singleton
+### Do Not Expect a Method Reference to Be a Singleton Object
 
-Không nên phụ thuộc vào việc hai lần đánh giá cùng một method reference có trả về đúng **cùng object identity** (`==`) hoặc có cùng tên class nội bộ. JVM có quyền tối ưu việc tạo object. Tính đúng đắn cần dựa vào **hành vi của SAM**, không dựa vào cơ chế hiện thực hóa lambda trong JVM.
+Do not rely on two evaluations of the same method reference returning the exact **same object identity** (`==`) or having the same internal class name. The JVM has the right to optimize object creation. Correctness should depend on **SAM behavior**, not on the JVM's internal lambda realization mechanism.
 
-## 10. Checked exception: phương thức static có thể không phù hợp với Function
+## 10. Checked Exceptions: A Static Method May Not Fit `Function`
 
-Một static method reference chỉ dùng được khi `throws` của phương thức đích tương thích với functional interface mục tiêu.
+A static method reference can only be used when the target method's `throws` clause is compatible with the target functional interface.
 
-Ví dụ `java.nio.file.Files.readString(Path)` là static method có từ **Java 11**, trả về `String` nhưng có thể ném checked `IOException`.
+For example, `java.nio.file.Files.readString(Path)` is a static method introduced in **Java 11**, returning `String` while potentially throwing checked `IOException`.
 
 ~~~java
-// Không hợp lệ: Function.apply không khai báo checked IOException.
+// Invalid: Function.apply does not declare checked IOException.
 // java.util.function.Function<java.nio.file.Path, String> reader =
 //         java.nio.file.Files::readString;
 ~~~
 
-Nếu hợp đồng cần cho phép `IOException`, định nghĩa functional interface phù hợp:
+If the contract must allow `IOException`, define an appropriate functional interface:
 
 ~~~java
 @FunctionalInterface
@@ -468,15 +468,15 @@ interface PathTextReader {
 PathTextReader reader = java.nio.file.Files::readString;
 ~~~
 
-Đoạn trên là **mã minh họa cần đặt trong class/phương thức tương ứng**; không tự gọi `read` vì ví dụ chưa có tệp đầu vào. Trên JDK 17+, chữ ký `readString(Path)` phù hợp với `PathTextReader`; ở phía caller phải bắt hoặc khai báo `IOException` khi gọi `reader.read(path)`.
+The snippet above is **illustrative code to be placed in an appropriate class/method**; do not call `read` directly as the example has no input file yet. On JDK 17+, the signature `readString(Path)` matches `PathTextReader`; on the caller side, `IOException` must be caught or declared when invoking `reader.read(path)`.
 
-Không nên gói mọi checked exception thành `RuntimeException` chỉ để làm cho method reference khớp `Function`. Hãy thiết kế hợp đồng exception theo trách nhiệm API, có cân nhắc đường xử lý lỗi và khả năng debug.
+Do not wrap every checked exception into a `RuntimeException` merely to make a method reference fit `Function`. Design the exception contract according to API responsibility, considering error-handling paths and debuggability.
 
-## 11. Null, tính thuần, thread-safety và tác dụng phụ
+## 11. Null, Purity, Thread Safety, and Side Effects
 
-**Method reference không làm thay đổi hợp đồng của phương thức được tham chiếu.** Nếu gọi `Integer.parseInt(null)` hay chuỗi không hợp lệ, lỗi vẫn phát sinh theo đặc tả `parseInt`. Nếu static method thay đổi trạng thái toàn cục, reference cũng mang hành vi có side effect đó khi được gọi.
+**A method reference does not change the contract of the referenced method.** Calling `Integer.parseInt(null)` or an invalid string still fails according to `parseInt`'s specification. If a static method mutates global state, the reference carries that side-effectful behavior when invoked.
 
-Ví dụ:
+Example:
 
 ~~~java
 java.util.function.Predicate<Object> notNull =
@@ -489,68 +489,68 @@ boolean a = notNull.test(null); // false
 int b = parser.apply("10");      // 10
 ~~~
 
-`Objects::nonNull` thường hợp với `stream().filter(Objects::nonNull)` vì mục đích lọc bỏ null dễ nhận biết. Tuy nhiên, bạn chỉ nên lọc null khi **phù hợp yêu cầu nghiệp vụ**: việc âm thầm bỏ bản ghi thiếu dữ liệu có thể là lỗi trong các hệ thống cần báo dữ liệu không hợp lệ.
+`Objects::nonNull` often fits `stream().filter(Objects::nonNull)` because the intent to filter out nulls is immediately recognizable. However, you should only filter nulls when it **matches business requirements**: silently dropping records with missing data can be a bug in systems that need to report invalid data.
 
-Tương tự, method reference tới một static method dùng cache hoặc mutable static field **không tự động thread-safe**. Nếu chạy trong `parallelStream` hay executor, bản thân hàm được gọi cần đáp ứng các yêu cầu non-interfering/stateless hoặc đồng bộ phù hợp. Cú pháp `::` không cung cấp cơ chế đồng bộ tự động.
+Likewise, a method reference to a static method using a cache or mutable static field is **not automatically thread-safe**. If executed in a `parallelStream` or executor, the called function itself must satisfy non-interfering/stateless requirements or proper synchronization. The `::` syntax provides no automatic synchronization mechanism.
 
-## 12. Những lỗi thường gặp và cách khắc phục
+## 12. Common Mistakes and How to Fix Them
 
-1. **Quên target type:** `var parser = Integer::parseInt;` không hợp lệ, vì compiler không suy ra functional interface từ method reference. Hãy viết `Function<String,Integer> parser = Integer::parseInt;`.
-2. **Gọi nhầm thay vì tham chiếu:** `Integer.parseInt("3")` tạo `int`, không tạo `Function`; cần `Integer::parseInt`.
-3. **Đếm sai tham số:** `Integer::sum` có hai tham số, không thể gán cho `UnaryOperator<Integer>` một tham số; dùng `BinaryOperator<Integer>` hay `IntBinaryOperator`.
-4. **Nhầm static với instance:** `String::length` là unbound instance method reference, không phải static.
-5. **Kết quả không tương thích:** `UnaryOperator<String> wrong = Integer::parseInt;` sai kiểu trả về; chọn `Function<String,Integer>`.
-6. **Không hiểu overload:** `Math::max` có nhiều overload; target type `IntBinaryOperator` giúp chọn phiên bản `int`.
-7. **Dùng method reference khi cần thêm bước xử lý:** `Integer::parseInt` không tự strip khoảng trắng, xác thực giá trị hoặc bắt lỗi.
-8. **Bỏ qua checked exception:** `Files::readString` không tương thích `Function<Path,String>` vì `IOException`; cần interface `throws IOException` hoặc xử lý rõ ràng.
-9. **Mặc định performance vượt lambda:** không có đảm bảo chung về tốc độ/cấp phát; đo lường khi thực sự quan trọng.
-10. **Mặc định `null` an toàn:** hành vi phụ thuộc phương thức đích; `Objects.nonNull` có hợp đồng khác `Integer.parseInt`.
-11. **Dùng primitive wrapper nhiều trong đường nóng:** cân nhắc `ToIntFunction<String>` hoặc `IntBinaryOperator` để tránh boxing ở các đoạn xử lý số lượng lớn.
-12. **Quên baseline JDK:** `String.isBlank()`, `String.strip()`, `Files.readString(Path)` có từ Java 11; bản thân static method reference có từ Java 8.
-13. **Tự đặt tên API không tồn tại:** không suy từ cú pháp `::` rằng mọi phương thức được gọi đều static; hãy đọc Javadoc hoặc định nghĩa phương thức.
-14. **Sai phạm vi truy cập:** tham chiếu `private static` từ một class ngoài phạm vi cho phép gây compile-time error.
-15. **Cho rằng reference thực thi ngay lập tức:** lệnh gọi xảy ra khi SAM được thực thi; điều này quan trọng với side effect và lỗi runtime.
+1. **Forgetting the target type:** `var parser = Integer::parseInt;` is invalid, because the compiler cannot infer a functional interface from a method reference. Write `Function<String,Integer> parser = Integer::parseInt;`.
+2. **Calling instead of referencing:** `Integer.parseInt("3")` produces an `int`, not a `Function`; use `Integer::parseInt`.
+3. **Miscounting parameters:** `Integer::sum` has two parameters and cannot be assigned to a single-parameter `UnaryOperator<Integer>`; use `BinaryOperator<Integer>` or `IntBinaryOperator`.
+4. **Confusing static with instance:** `String::length` is an unbound instance method reference, not static.
+5. **Incompatible return type:** `UnaryOperator<String> wrong = Integer::parseInt;` has the wrong return type; choose `Function<String,Integer>`.
+6. **Misunderstanding overloads:** `Math::max` has multiple overloads; the target type `IntBinaryOperator` selects the `int` version.
+7. **Using a method reference when extra processing is needed:** `Integer::parseInt` does not strip whitespace, validate values, or catch errors on its own.
+8. **Ignoring checked exceptions:** `Files::readString` is incompatible with `Function<Path,String>` because of `IOException`; use an interface with `throws IOException` or handle it explicitly.
+9. **Assuming performance beats lambdas:** there is no general guarantee regarding speed/allocation; benchmark when it genuinely matters.
+10. **Assuming `null` safety:** behavior depends on the target method; `Objects.nonNull` has a different contract from `Integer.parseInt`.
+11. **Using primitive wrappers heavily on hot paths:** consider `ToIntFunction<String>` or `IntBinaryOperator` to avoid boxing in high-volume processing.
+12. **Forgetting the JDK baseline:** `String.isBlank()`, `String.strip()`, and `Files.readString(Path)` exist since Java 11; static method reference syntax itself has existed since Java 8.
+13. **Inventing non-existent API assumptions:** do not infer from `::` syntax that every called method is static; read the Javadoc or method definition.
+14. **Wrong access scope:** referencing a `private static` method from a class outside the permitted scope causes a compile-time error.
+15. **Assuming the reference executes immediately:** the call occurs when the SAM is executed; this matters for side effects and runtime errors.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Nhận dạng.** Hãy xác định trong bốn biểu thức sau, đâu là static method reference, đâu là bound/unbound instance, đâu là constructor reference: `Integer::parseInt`, `System.out::println`, `String::length`, `ArrayList<String>::new`.
+**Exercise 1 — Identification.** Identify which of the following four expressions is a static method reference, bound/unbound instance reference, or constructor reference: `Integer::parseInt`, `System.out::println`, `String::length`, `ArrayList<String>::new`.
 
-**Bài 2 — Target typing.** Viết hai biến nhận `Integer::parseInt`:
-- `Function<String,Integer>`, parse số thập phân.
-- `BiFunction<String,Integer,Integer>`, parse theo cơ số.
+**Exercise 2 — Target typing.** Declare two variables accepting `Integer::parseInt`:
+- `Function<String,Integer>`, parsing decimal numbers.
+- `BiFunction<String,Integer,Integer>`, parsing by radix.
 
-Kiểm tra `"100"` với cơ số `2` nhận `4`.
+Verify that `"100"` with radix `2` yields `4`.
 
-**Bài 3 — Stream.** Chuyển danh sách `["5","7","-2"]` sang `List<Integer>` bằng `map(Integer::parseInt)`, rồi tính tổng với `reduce(0,Integer::sum)`. Kết quả mong đợi là `10`.
+**Exercise 3 — Stream.** Convert the list `["5","7","-2"]` into `List<Integer>` using `map(Integer::parseInt)`, then sum them with `reduce(0,Integer::sum)`. The expected result is `10`.
 
-**Bài 4 — Overload.** Viết `IntBinaryOperator max = Math::max` và `DoubleBinaryOperator maxDouble = Math::max`. Giải thích vai trò SAM và vì sao hai biến có kiểu khác nhau.
+**Exercise 4 — Overloads.** Write `IntBinaryOperator max = Math::max` and `DoubleBinaryOperator maxDouble = Math::max`. Explain the role of the SAM and why the two variables have different types.
 
-**Bài 5 — Refactor lambda.** Thay `x -> Objects.nonNull(x)` bằng reference tương đương. Sau đó giải thích vì sao lambda `s -> Integer.parseInt(s.strip())` **không** thể thay trực tiếp bằng `Integer::parseInt` mà không đổi hành vi.
+**Exercise 5 — Refactoring lambdas.** Replace `x -> Objects.nonNull(x)` with an equivalent reference. Then explain why the lambda `s -> Integer.parseInt(s.strip())` **cannot** be replaced directly with `Integer::parseInt` without changing behavior.
 
-**Bài 6 — Checked exception.** Vì sao `Function<Path,String> f = Files::readString` không hợp lệ trên JDK 17? Định nghĩa một functional interface có `throws IOException` để dùng reference này.
+**Exercise 6 — Checked exceptions.** Why is `Function<Path,String> f = Files::readString` invalid on JDK 17? Define a functional interface with `throws IOException` to use this reference.
 
-**Bài 7 — Kiểm tra lỗi.** Với `Function<String,Integer> parse = Integer::parseInt`, dự đoán `parse.apply("xyz")` và `parse.apply(" 7 ")`. Viết test bắt `NumberFormatException` nếu hợp đồng ứng dụng không cho phép giá trị không hợp lệ.
+**Exercise 7 — Error checking.** Given `Function<String,Integer> parse = Integer::parseInt`, predict `parse.apply("xyz")` and `parse.apply(" 7 ")`. Write a test catching `NumberFormatException` if the application contract disallows invalid values.
 
-**Bài 8 — Tự tạo static method.** Viết `static boolean positive(int x)`; gán `IntPredicate positive = YourClass::positive`, thử với `-1`, `0`, `1` và giải thích cách compiler gắn SAM với phương thức đích.
+**Exercise 8 — Custom static method.** Write `static boolean positive(int x)`; assign `IntPredicate positive = YourClass::positive`, test with `-1`, `0`, `1`, and explain how the compiler binds the SAM to the target method.
 
-## Tóm tắt
+## Summary
 
-- **Static method reference có dạng `TypeName::staticMethodName`**. Nó tham chiếu hành vi có sẵn để thực thi qua một functional interface chứ không gọi phương thức ngay tại lúc khai báo.
-- **Target typing** quyết định chữ ký được mong đợi; compiler phân giải overload và kiểm tra kiểu kết quả, chuyển đổi, quyền truy cập, exception.
-- **`Integer::parseInt`, `Integer::sum`, `Math::max` và `Objects::nonNull`** là những ví dụ thực dụng, còn áp dụng trong Java hiện đại.
-- **Method reference không đồng nghĩa với xử lý thêm**. Khi cần validation, chuẩn hóa, log, transform tham số hoặc bắt lỗi, lambda thường thích hợp hơn.
-- **Cùng cú pháp `Type::method` không đồng nghĩa cùng loại**: `String::length` là tham chiếu instance chưa gắn receiver, còn `Integer::parseInt` là static reference.
-- **Compiler kiểm tra chữ ký, không xác minh toàn bộ nghiệp vụ hoặc thread-safety** của phương thức được tham chiếu.
-- **Quan tâm mức JDK**: method reference có từ Java 8, nhưng những API cụ thể như `String.strip` hoặc `Files.readString` cần Java 11+.
+- **A static method reference has the form `TypeName::staticMethodName`**. It references existing behavior for execution via a functional interface rather than invoking the method at declaration time.
+- **Target typing** determines the expected signature; the compiler resolves overloads and checks return types, conversions, visibility, and exceptions.
+- **`Integer::parseInt`, `Integer::sum`, `Math::max`, and `Objects::nonNull`** are practical examples still applicable in modern Java.
+- **A method reference does not imply extra processing**. When validation, normalization, logging, argument transformation, or error catching is needed, a lambda is usually more suitable.
+- **The same `Type::method` syntax does not imply the same kind**: `String::length` is an unbound instance reference, whereas `Integer::parseInt` is a static reference.
+- **The compiler checks signatures, not full business semantics or thread safety** of the referenced method.
+- **Pay attention to JDK levels**: method references are from Java 8, while specific APIs like `String.strip` or `Files.readString` require Java 11+.
 
-## Tài liệu chính thức
+## Official Documentation
 
-1. Java Language Specification, `15.13 Method Reference Expressions`: https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.13
-2. Java Language Specification, `15.27 Lambda Expressions`: https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.27
+1. Java Language Specification, §15.13 Method Reference Expressions: https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.13
+2. Java Language Specification, §15.27 Lambda Expressions: https://docs.oracle.com/javase/specs/jls/se17/html/jls-15.html#jls-15.27
 3. Java SE 17 API `Integer.parseInt`, `sum`, `compare`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Integer.html
 4. Java SE 17 API `Math`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Math.html
 5. Java SE 17 API `Objects.nonNull`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/Objects.html
-6. Java SE 17 API `Function`, `BiFunction`, `ToIntFunction` và các functional interfaces chuẩn: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/package-summary.html
+6. Java SE 17 API `Function`, `BiFunction`, `ToIntFunction`, and standard functional interfaces: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/function/package-summary.html
 7. Java SE 17 API `Files.readString`: https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/nio/file/Files.html
 
-Các API và quy tắc cốt lõi trên vẫn có giá trị với Java hiện đại. Khi xây dựng ứng dụng, tra Javadoc và Java Language Specification của JDK đích để xác minh `@since`, đặc tả exception và những thay đổi mới; không dùng nguồn cũ thay cho hợp đồng hiện tại của API.
+The core APIs and rules above remain valid in modern Java. When building applications, consult the Javadoc and Java Language Specification of your target JDK to verify `@since`, exception specifications, and new changes; do not rely on outdated sources in place of current API contracts.

@@ -1,184 +1,184 @@
-# Chọn địa chỉ bằng `-b` hoặc `--bind-address` và phân biệt IPv4 với IPv6 loopback
+# Choosing the Address with `-b` or `--bind-address` and Distinguishing IPv4 from IPv6 Loopback
 
-## 1. Địa chỉ bind của Simple Web Server
+## 1. Bind Address of Simple Web Server
 
-Từ **Java 18**, JDK cung cấp công cụ dòng lệnh **Simple Web Server** qua `jwebserver` để phục vụ tài nguyên tĩnh trong quá trình phát triển, thử nghiệm và gỡ lỗi. Tính năng này vẫn được hỗ trợ trên các JDK hiện đại, bao gồm JDK 27.
+Starting from **Java 18**, the JDK provides the **Simple Web Server** command-line tool via `jwebserver` to serve static resources during development, testing, and debugging. This feature continues to be supported on modern JDKs, including JDK 27.
 
-Khi khởi động server, ngoài cổng TCP và thư mục phục vụ, bạn có thể chọn **địa chỉ mạng mà server lắng nghe** bằng tùy chọn:
+When starting the server, in addition to the TCP port and served directory, you can choose **the network address the server listens on** using the option:
 
-- `-b`: dạng ngắn của `--bind-address`.
-- `--bind-address`: dạng dài, mô tả rõ mục đích.
+- `-b`: short form of `--bind-address`.
+- `--bind-address`: long form, clearly describing its purpose.
 
-Ví dụ:
+Example:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080
 ```
 
-Tương đương:
+Equivalent:
 
 ```sh
 jwebserver --bind-address 127.0.0.1 --port 8080
 ```
 
-Ở đây, server lắng nghe trên địa chỉ IPv4 loopback và cổng TCP `8080`. Địa chỉ bind quyết định **giao diện/địa chỉ local của máy mà server nhận kết nối**. Nó khác với địa chỉ client nhập trong trình duyệt và khác với thư mục tài nguyên được chọn bằng `-d`.
+Here, the server listens on the IPv4 loopback address and TCP port `8080`. The bind address determines **the local interface/address of the machine on which the server accepts connections**. It is distinct from the address a client types into the browser and distinct from the resource directory selected with `-d`.
 
-Theo tài liệu Java SE 27, mặc định của `jwebserver` là địa chỉ **loopback**, có thể là `127.0.0.1` hoặc `::1` tùy môi trường. Điều đó giới hạn truy cập ở chính máy đang chạy server.
+According to the Java SE 27 documentation, the default for `jwebserver` is the **loopback** address, which can be `127.0.0.1` or `::1` depending on the environment. That restricts access to the machine running the server itself.
 
-> **Phạm vi:** Simple Web Server phục vụ tệp tĩnh qua HTTP/1.1, thích hợp cho phát triển, thử nghiệm và gỡ lỗi. Công cụ không cung cấp HTTPS, HTTP/2, xác thực hoặc xử lý nghiệp vụ web động; không dùng làm máy chủ production.
+> **Scope:** Simple Web Server serves static files over HTTP/1.1, suitable for development, testing, and debugging. The tool does not provide HTTPS, HTTP/2, authentication, or dynamic web business logic processing; do not use it as a production server.
 
-## 2. Phân biệt địa chỉ IPv4 và IPv6
+## 2. Distinguishing IPv4 and IPv6 Addresses
 
-IPv4 và IPv6 là hai phiên bản giao thức địa chỉ IP. Một máy có thể có địa chỉ thuộc cả hai họ, tùy cấu hình hệ điều hành và mạng.
+IPv4 and IPv6 are two versions of the IP addressing protocol. A machine can have addresses belonging to both families, depending on OS and network configuration.
 
-| Đặc điểm | IPv4 | IPv6 |
+| Characteristic | IPv4 | IPv6 |
 | --- | --- | --- |
-| Địa chỉ loopback | `127.0.0.1` (thường dùng nhất) | `::1` |
-| Địa chỉ wildcard | `0.0.0.0` | `::` |
-| Ví dụ địa chỉ LAN | `192.168.1.25` | `2001:db8::25` (địa chỉ ví dụ thuộc dải tài liệu) |
-| Cách viết trong URL | `http://127.0.0.1:8080/` | `http://[::1]:8080/` |
+| Loopback address | `127.0.0.1` (most commonly used) | `::1` |
+| Wildcard address | `0.0.0.0` | `::` |
+| Example LAN address | `192.168.1.25` | `2001:db8::25` (example address from the documentation range) |
+| URL format | `http://127.0.0.1:8080/` | `http://[::1]:8080/` |
 
-**Loopback** là địa chỉ dùng để một ứng dụng kết nối về chính máy đang chạy. Kết nối đến `127.0.0.1` hoặc `::1` không đi tới máy khác trong LAN.
+**Loopback** is an address used by an application to connect back to the same machine it is running on. Connections to `127.0.0.1` or `::1` do not go to other machines on the LAN.
 
-**Wildcard** là địa chỉ không chỉ một giao diện cụ thể. Khi dùng làm địa chỉ bind, `0.0.0.0` biểu thị mọi giao diện IPv4; `::` là địa chỉ không xác định trong IPv6, thường dùng để lắng nghe trên các giao diện IPv6. Hành vi dual-stack của socket IPv6 có thể phụ thuộc hệ điều hành và cấu hình; **không mặc định rằng bind `::` chắc chắn nhận cả kết nối IPv4**. Hãy kiểm tra bằng client IPv4 và IPv6 riêng biệt nếu cần hỗ trợ cả hai.
+**Wildcard** is an address that does not designate a single specific interface. When used as a bind address, `0.0.0.0` represents all IPv4 interfaces; `::` is the unspecified address in IPv6, typically used to listen on IPv6 interfaces. Dual-stack behavior of IPv6 sockets can depend on the OS and configuration; **do not assume that binding `::` definitely accepts IPv4 connections too**. Test separately with IPv4 and IPv6 clients if both need to be supported.
 
-### 2.1. Loopback IPv4: 127.0.0.1
+### 2.1. IPv4 loopback: 127.0.0.1
 
-Để chỉ nhận kết nối IPv4 từ chính máy:
+To accept only IPv4 connections from the local machine:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public
 ```
 
-Truy cập bằng:
+Access via:
 
 ```text
 http://127.0.0.1:8080/
 ```
 
-Máy khác không thể dùng địa chỉ `127.0.0.1` để truy cập server trên máy này, vì loopback của máy khách trỏ về chính máy khách.
+Other machines cannot use the address `127.0.0.1` to reach the server on this machine, because a client's loopback points to the client machine itself.
 
-### 2.2. Loopback IPv6: ::1
+### 2.2. IPv6 loopback: ::1
 
-Để chỉ nhận kết nối IPv6 từ chính máy:
+To accept only IPv6 connections from the local machine:
 
 ```sh
 jwebserver -b ::1 -p 8080 -d ./public
 ```
 
-URL IPv6 phải đặt địa chỉ trong **dấu ngoặc vuông**:
+IPv6 URLs must place the address inside **square brackets**:
 
 ```text
 http://[::1]:8080/
 ```
 
-Dấu ngoặc vuông giúp phân biệt phần địa chỉ IPv6 có nhiều dấu hai chấm với dấu hai chấm dùng để ngăn cách cổng. Không viết `http://::1:8080/`.
+Square brackets separate the IPv6 address—which contains multiple colons—from the colon used to delimit the port. Do not write `http://::1:8080/`.
 
-### 2.3. Vì sao localhost đôi khi gây nhầm lẫn?
+### 2.3. Why does localhost sometimes cause confusion?
 
-`localhost` là tên host, thường được phân giải thành địa chỉ loopback IPv4, IPv6 hoặc cả hai. Kết quả phụ thuộc cấu hình phân giải tên của hệ thống và thứ tự địa chỉ mà client chọn.
+`localhost` is a hostname, typically resolved to an IPv4 loopback address, an IPv6 loopback address, or both. The result depends on the system's name resolution configuration and the address order chosen by the client.
 
-Ví dụ, server chỉ bind vào `127.0.0.1`, nhưng client thử kết nối tới `::1`, kết nối có thể thất bại. Tình huống ngược lại cũng có thể xảy ra khi server chỉ bind IPv6 loopback.
+For example, if the server binds only to `127.0.0.1`, but the client tries connecting to `::1`, the connection can fail. The reverse situation can also occur when the server binds only to IPv6 loopback.
 
-Khi chẩn đoán, hãy dùng địa chỉ IP literal cùng họ với địa chỉ bind:
+When diagnosing, use a literal IP address in the same address family as the bind address:
 
 ```sh
-# Kiểm tra IPv4 loopback:
+# Test IPv4 loopback:
 curl -4 -i http://127.0.0.1:8080/
 
-# Kiểm tra IPv6 loopback:
+# Test IPv6 loopback:
 curl -6 -i "http://[::1]:8080/"
 ```
 
-Trên Windows PowerShell 5.1, gọi `curl.exe` nếu `curl` đang là alias của `Invoke-WebRequest`.
+On Windows PowerShell 5.1, invoke `curl.exe` if `curl` is aliased to `Invoke-WebRequest`.
 
-## 3. Chọn địa chỉ cụ thể bằng -b hoặc --bind-address
+## 3. Selecting a Specific Address with -b or --bind-address
 
-Cú pháp liên quan:
+Relevant syntax:
 
 ```text
 jwebserver [-b bind-address] [-p port] [-d directory]
-jwebserver [--bind-address bind-address] [các tùy chọn khác]
+jwebserver [--bind-address bind-address] [other options]
 ```
 
-Giá trị theo sau `-b`/`--bind-address` là **địa chỉ local mà server cần bind**. Có thể dùng địa chỉ IP literal để tránh nhầm lẫn do phân giải tên.
+The value following `-b`/`--bind-address` is **the local address the server should bind to**. Literal IP addresses can be used to avoid confusion caused by name resolution.
 
-| Lệnh | Phạm vi lắng nghe dự kiến | URL kiểm tra từ chính máy |
+| Command | Expected listening scope | Verification URL from the same machine |
 | --- | --- | --- |
 | `jwebserver -b 127.0.0.1 -p 8080` | IPv4 loopback | `http://127.0.0.1:8080/` |
 | `jwebserver -b ::1 -p 8080` | IPv6 loopback | `http://[::1]:8080/` |
-| `jwebserver -b 192.168.1.25 -p 8080` | IPv4 cụ thể đã gán cho máy | `http://192.168.1.25:8080/` |
-| `jwebserver -b 0.0.0.0 -p 8080` | Mọi giao diện IPv4 | Dùng địa chỉ IPv4 phù hợp của máy |
-| `jwebserver -b :: -p 8080` | Wildcard IPv6; dual-stack tùy hệ thống | Kiểm tra `curl -6` và nếu cần cả `curl -4` |
+| `jwebserver -b 192.168.1.25 -p 8080` | Specific IPv4 assigned to the machine | `http://192.168.1.25:8080/` |
+| `jwebserver -b 0.0.0.0 -p 8080` | All IPv4 interfaces | Use an appropriate IPv4 address of the machine |
+| `jwebserver -b :: -p 8080` | IPv6 wildcard; dual-stack depends on the system | Test `curl -6` and if needed also `curl -4` |
 
-### 3.1. Bind vào một địa chỉ IPv4 cụ thể của máy
+### 3.1. Binding to a specific IPv4 address of the machine
 
-Giả sử máy có địa chỉ IPv4 LAN `192.168.1.25`. Nếu địa chỉ này thực sự được gán cho một giao diện đang hoạt động, bạn có thể chạy:
+Suppose the machine has the LAN IPv4 address `192.168.1.25`. If this address is actually assigned to an active interface, you can run:
 
 ```sh
 jwebserver -b 192.168.1.25 -p 8080 -d ./public
 ```
 
-Thiết bị trong cùng mạng có thể truy cập bằng:
+Devices on the same network can access it using:
 
 ```text
 http://192.168.1.25:8080/
 ```
 
-Địa chỉ `192.168.1.25` chỉ là ví dụ. Hãy thay bằng địa chỉ thật của máy đang chạy server. Nếu bind vào địa chỉ không được gán cho máy, hệ điều hành có thể từ chối thao tác bind, ví dụ báo `Cannot assign requested address`.
+The address `192.168.1.25` is just an example. Replace it with the real address of the machine running the server. If you bind to an address not assigned to the machine, the OS may reject the bind operation, for example reporting `Cannot assign requested address`.
 
-Bind vào một địa chỉ giao diện cụ thể giúp giới hạn server ở giao diện đó, phù hợp hơn với việc mở mọi giao diện khi bạn biết chính xác mạng cần dùng. Tuy nhiên, firewall vẫn có thể chặn kết nối đến.
+Binding to a specific interface address limits the server to that interface, which is preferable to opening all interfaces when you know the exact network needed. However, a firewall may still block incoming connections.
 
-### 3.2. Bind vào mọi giao diện IPv4
+### 3.2. Binding to all IPv4 interfaces
 
 ```sh
 jwebserver -b 0.0.0.0 -p 8080 -d ./public
 ```
 
-`0.0.0.0` là địa chỉ wildcard IPv4. Nó yêu cầu hệ điều hành lắng nghe trên mọi giao diện IPv4 phù hợp, có thể bao gồm loopback, Ethernet, Wi-Fi và các giao diện ảo.
+`0.0.0.0` is the IPv4 wildcard address. It instructs the OS to listen on all eligible IPv4 interfaces, which may include loopback, Ethernet, Wi-Fi, and virtual interfaces.
 
-Máy khách từ xa phải dùng **địa chỉ IPv4 thực của máy chạy server**, không dùng `0.0.0.0` làm URL đích. Vì phạm vi truy cập rộng hơn, hãy kiểm tra document root và firewall trước khi chạy.
+Remote clients must use **the real IPv4 address of the machine running the server**, not `0.0.0.0` as the target URL. Because the access scope is broader, check your document root and firewall before running.
 
-### 3.3. Bind IPv6 wildcard
+### 3.3. IPv6 wildcard bind
 
 ```sh
 jwebserver -b :: -p 8080 -d ./public
 ```
 
-`::` là địa chỉ IPv6 unspecified/wildcard. Nó không giống `::1`: địa chỉ đầu dùng để bind wildcard, địa chỉ sau là loopback.
+`::` is the IPv6 unspecified/wildcard address. It is not the same as `::1`: the former is for wildcard binding, while the latter is loopback.
 
-Một số hệ điều hành có thể cấu hình socket IPv6 wildcard theo chế độ dual-stack và chấp nhận cả IPv4-mapped connections; hệ thống khác hoặc cấu hình khác có thể chỉ nhận IPv6. Hành vi này không nên được suy đoán từ riêng dòng lệnh. Nếu yêu cầu hỗ trợ cả hai họ, hãy thử riêng:
+Some operating systems may configure an IPv6 wildcard socket in dual-stack mode and accept IPv4-mapped connections as well; other systems or configurations may accept IPv6 only. This behavior should not be inferred from the command line alone. If support for both families is required, test them separately:
 
 ```sh
 curl -4 -i http://127.0.0.1:8080/
 curl -6 -i "http://[::1]:8080/"
 ```
 
-Nếu một họ địa chỉ không kết nối được, kiểm tra listener thực tế và cân nhắc chạy server với địa chỉ bind cụ thể phù hợp cho từng trường hợp.
+If one address family fails to connect, inspect the actual listener and consider running the server with an explicit bind address suited to each case.
 
-## 4. Xác định địa chỉ IP đang có trên máy
+## 4. Determining IP Addresses Available on the Machine
 
-Trước khi bind vào địa chỉ cụ thể, hãy xác nhận địa chỉ đó thực sự được gán cho máy.
+Before binding to a specific address, verify that the address is actually assigned to the machine.
 
 ### 4.1. Windows PowerShell
 
 ```powershell
-# Liệt kê các địa chỉ IPv4:
+# List IPv4 addresses:
 Get-NetIPAddress -AddressFamily IPv4 |
   Format-Table IPAddress, InterfaceAlias, PrefixLength
 
-# Liệt kê các địa chỉ IPv6:
+# List IPv6 addresses:
 Get-NetIPAddress -AddressFamily IPv6 |
   Format-Table IPAddress, InterfaceAlias, PrefixLength
 ```
 
-Có thể dùng `ipconfig` để xem nhanh cấu hình các giao diện:
+You can use `ipconfig` for a quick view of interface configurations:
 
 ```powershell
 ipconfig
 ```
 
-Chú ý chọn địa chỉ của giao diện cần dùng, ví dụ Wi-Fi hoặc Ethernet. Không chọn địa chỉ loopback nếu mục tiêu là cho thiết bị khác truy cập qua LAN.
+Be careful to choose the address of the desired interface, such as Wi-Fi or Ethernet. Do not pick a loopback address if the goal is for another device to connect over the LAN.
 
 ### 4.2. Linux
 
@@ -186,7 +186,7 @@ Chú ý chọn địa chỉ của giao diện cần dùng, ví dụ Wi-Fi hoặc
 ip -br address
 ```
 
-Lệnh hiển thị các giao diện và địa chỉ gắn với chúng. Muốn xem chi tiết hơn:
+The command displays interfaces and their assigned addresses. To view more details:
 
 ```sh
 ip address show
@@ -198,23 +198,23 @@ ip address show
 ifconfig
 ```
 
-Tìm giao diện đang hoạt động và địa chỉ IPv4/IPv6 của giao diện đó. Tên giao diện có thể khác nhau giữa các máy; không giả định mọi máy đều dùng cùng một tên.
+Find the active interface and its IPv4/IPv6 addresses. Interface names vary across machines; do not assume every machine uses the same name.
 
-### 4.4. Phân biệt địa chỉ local, loopback và địa chỉ máy khách
+### 4.4. Distinguishing local, loopback, and client addresses
 
-| Loại địa chỉ | Ví dụ | Dùng để |
+| Address type | Example | Used for |
 | --- | --- | --- |
-| Loopback IPv4 | `127.0.0.1` | Client trên chính máy kết nối tới server bind IPv4 loopback. |
-| Loopback IPv6 | `::1` | Client trên chính máy kết nối tới server bind IPv6 loopback. |
-| Địa chỉ LAN IPv4 | `192.168.1.25` | Thiết bị khác trong LAN kết nối tới giao diện IPv4 đó, nếu firewall/mạng cho phép. |
-| IPv4 wildcard | `0.0.0.0` | Địa chỉ bind để lắng nghe trên các giao diện IPv4; không dùng làm host trong URL. |
-| IPv6 wildcard | `::` | Địa chỉ bind IPv6 unspecified; không dùng làm host đích trong URL. |
+| IPv4 loopback | `127.0.0.1` | Clients on the same machine connecting to a server bound to IPv4 loopback. |
+| IPv6 loopback | `::1` | Clients on the same machine connecting to a server bound to IPv6 loopback. |
+| LAN IPv4 address | `192.168.1.25` | Another device on the LAN connecting to that IPv4 interface, if firewall/network allows. |
+| IPv4 wildcard | `0.0.0.0` | Bind address to listen on IPv4 interfaces; not used as the host in a URL. |
+| IPv6 wildcard | `::` | IPv6 unspecified bind address; not used as the target host in a URL. |
 
-## 5. Thực hành: kiểm tra IPv4 và IPv6 loopback
+## 5. Practice: Testing IPv4 and IPv6 Loopback
 
-### 5.1. Chuẩn bị thư mục tĩnh
+### 5.1. Prepare a static directory
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 demo/
@@ -222,81 +222,81 @@ demo/
     └── index.html
 ```
 
-Tệp `demo/public/index.html`:
+File `demo/public/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kiểm tra địa chỉ bind</title>
+  <title>Test Bind Address</title>
 </head>
 <body>
-  <h1>jwebserver đang phục vụ trang tĩnh</h1>
-  <p>Hãy kiểm tra địa chỉ IPv4 và IPv6 theo cấu hình server.</p>
+  <h1>jwebserver is serving a static page</h1>
+  <p>Check the IPv4 and IPv6 addresses according to the server configuration.</p>
 </body>
 </html>
 ```
 
-### 5.2. Chạy với IPv4 loopback
+### 5.2. Run with IPv4 loopback
 
-Đứng trong thư mục `demo`:
+Stand in the `demo` directory:
 
 ```sh
 jwebserver -b 127.0.0.1 -p 8080 -d ./public -o info
 ```
 
-Trong terminal thứ hai:
+In a second terminal:
 
 ```sh
 curl -4 -i http://127.0.0.1:8080/
 ```
 
-Kỳ vọng nhận `200 OK` cùng nội dung HTML. Thử IPv6:
+Expect `200 OK` along with the HTML content. Test IPv6:
 
 ```sh
 curl -6 -i "http://[::1]:8080/"
 ```
 
-Nếu server chỉ bind IPv4, yêu cầu IPv6 không kết nối được. Đây là khác biệt họ địa chỉ, không phải lỗi nội dung HTML.
+If the server binds only IPv4, the IPv6 request cannot connect. This is an address-family difference, not an HTML content error.
 
-Dừng server bằng Ctrl+C trước khi chuyển cấu hình.
+Stop the server with Ctrl+C before switching configurations.
 
-### 5.3. Chạy với IPv6 loopback
+### 5.3. Run with IPv6 loopback
 
 ```sh
 jwebserver -b ::1 -p 8080 -d ./public -o info
 ```
 
-Kiểm tra:
+Verify:
 
 ```sh
 curl -6 -i "http://[::1]:8080/"
 ```
 
-Sau đó thử:
+Then try:
 
 ```sh
 curl -4 -i http://127.0.0.1:8080/
 ```
 
-Với cấu hình chỉ bind IPv6 loopback, không giả định yêu cầu IPv4 sẽ hoạt động. Dùng đúng URL cùng họ địa chỉ với server.
+With a configuration bound only to IPv6 loopback, do not assume IPv4 requests will work. Use a URL matching the server's address family.
 
-### 5.4. So sánh kết quả
+### 5.4. Comparing results
 
-| Cấu hình server | Kiểm tra IPv4 loopback | Kiểm tra IPv6 loopback |
+| Server configuration | IPv4 loopback test | IPv6 loopback test |
 | --- | --- | --- |
-| `-b 127.0.0.1` | Kỳ vọng kết nối thành công | Không kỳ vọng kết nối nếu không có listener IPv6 riêng |
-| `-b ::1` | Không kỳ vọng kết nối nếu không có listener IPv4 riêng | Kỳ vọng kết nối thành công |
-| `-b 0.0.0.0` | Kỳ vọng lắng nghe IPv4 loopback và các giao diện IPv4 | Không tự suy ra có listener IPv6 |
-| `-b ::` | Tùy chế độ dual-stack của hệ điều hành/socket | Kỳ vọng lắng nghe IPv6 theo cấu hình wildcard |
+| `-b 127.0.0.1` | Expected to connect successfully | Not expected to connect unless a separate IPv6 listener exists |
+| `-b ::1` | Not expected to connect unless a separate IPv4 listener exists | Expected to connect successfully |
+| `-b 0.0.0.0` | Expected to listen on IPv4 loopback and IPv4 interfaces | Do not assume an IPv6 listener exists |
+| `-b ::` | Depends on OS/socket dual-stack mode | Expected to listen on IPv6 per wildcard configuration |
 
-Bảng thể hiện hành vi bind dự kiến; kết quả thực tế cần được xác minh trên hệ điều hành và cấu hình mạng của bạn.
+The table illustrates expected bind behavior; actual results must be verified on your operating system and network configuration.
 
-## 6. Xác minh địa chỉ và cổng đang lắng nghe
+## 6. Verifying the Listening Address and Port
 
-Sau khi khởi động server, có thể kiểm tra socket LISTEN trên cổng `8080`.
+After starting the server, you can check the LISTEN socket on port `8080`.
 
 ### Windows PowerShell
 
@@ -305,7 +305,7 @@ Get-NetTCPConnection -State Listen -LocalPort 8080 |
   Select-Object LocalAddress, LocalPort, OwningProcess
 ```
 
-`LocalAddress` cho biết địa chỉ local. Ví dụ `127.0.0.1` cho thấy listener IPv4 loopback; `::1` cho thấy listener IPv6 loopback; wildcard có thể xuất hiện dưới dạng `0.0.0.0` hoặc `::`.
+`LocalAddress` indicates the local address. For example, `127.0.0.1` indicates an IPv4 loopback listener; `::1` indicates an IPv6 loopback listener; wildcards may appear as `0.0.0.0` or `::`.
 
 ### Linux
 
@@ -313,7 +313,7 @@ Get-NetTCPConnection -State Listen -LocalPort 8080 |
 ss -ltnp 'sport = :8080'
 ```
 
-Quan sát cột Local Address:Port. Tùy chọn `-l` giới hạn socket đang lắng nghe, `-t` chọn TCP, `-n` giữ địa chỉ/cổng ở dạng số và `-p` hiển thị tiến trình nếu quyền cho phép.
+Observe the Local Address:Port column. The `-l` option filters for listening sockets, `-t` selects TCP, `-n` keeps addresses/ports numeric, and `-p` displays the process if permissions allow.
 
 ### macOS
 
@@ -321,71 +321,71 @@ Quan sát cột Local Address:Port. Tùy chọn `-l` giới hạn socket đang l
 lsof -nP -iTCP:8080 -sTCP:LISTEN
 ```
 
-Lệnh hiển thị tiến trình và địa chỉ/cổng TCP đang lắng nghe. Nếu thông tin tiến trình bị ẩn do quyền, hãy dùng tài khoản có quyền xem phù hợp.
+The command shows the process and the listening TCP address/port. If process information is hidden due to permissions, use an account with appropriate viewing privileges.
 
-Kiểm tra listener giúp phân biệt hai tình huống: server không bind được địa chỉ mong muốn, hoặc server đã bind nhưng client đang dùng sai họ địa chỉ/URL.
+Checking the listener helps distinguish two situations: the server failed to bind the desired address, or the server bound properly but the client is using the wrong address family/URL.
 
-## 7. Lỗi thường gặp khi chọn địa chỉ bind
+## 7. Common Errors When Selecting a Bind Address
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `Cannot assign requested address` | Địa chỉ bind không được gán cho máy hoặc giao diện tương ứng không còn hoạt động. | Kiểm tra địa chỉ bằng `ipconfig`, `ip address` hoặc `ifconfig`; chọn địa chỉ local hiện có. |
-| `Address already in use` | Địa chỉ/cổng đã có tiến trình khác lắng nghe. | Kiểm tra listener bằng `Get-NetTCPConnection`, `ss` hoặc `lsof`; chọn cổng khác hoặc dừng đúng tiến trình do bạn quản lý. |
-| Server bind IPv4 nhưng truy cập `localhost` thất bại | Client có thể thử IPv6 `::1` trong khi server chỉ bind IPv4. | Dùng `127.0.0.1` hoặc cấu hình bind IPv6 riêng. |
-| Server bind IPv6 nhưng truy cập IPv4 thất bại | Listener IPv6 không nhất thiết nhận IPv4; dual-stack phụ thuộc hệ điều hành. | Dùng `[::1]` hoặc cấu hình/kiểm tra listener IPv4 riêng. |
-| Truy cập từ máy khác không được | Server chỉ bind loopback, firewall chặn hoặc dùng sai địa chỉ máy chủ. | Bind vào địa chỉ LAN phù hợp; kiểm tra firewall và dùng IP của máy chạy server. |
-| URL IPv6 không phân tích được | Thiếu ngoặc vuông quanh địa chỉ IPv6. | Dùng dạng `http://[::1]:8080/`. |
-| Server chạy nhưng trả `404` | Document root hoặc đường dẫn tài nguyên sai. | Kiểm tra `-d`, thư mục làm việc và URL. Đây không phải lỗi bind. |
+| `Cannot assign requested address` | The bind address is not assigned to the machine or the corresponding interface is no longer active. | Check addresses using `ipconfig`, `ip address`, or `ifconfig`; pick an existing local address. |
+| `Address already in use` | Another process is already listening on the address/port. | Check listeners with `Get-NetTCPConnection`, `ss`, or `lsof`; pick another port or stop the right process that you manage. |
+| Server binds IPv4 but accessing `localhost` fails | Client may try IPv6 `::1` while server only binds IPv4. | Use `127.0.0.1` or configure a separate IPv6 bind. |
+| Server binds IPv6 but IPv4 access fails | IPv6 listener does not necessarily accept IPv4; dual-stack depends on the OS. | Use `[::1]` or configure/check a separate IPv4 listener. |
+| Cannot access from another machine | Server only binds loopback, firewall blocks it, or wrong server address used. | Bind to an appropriate LAN address; check firewall and use the server machine's IP. |
+| IPv6 URL fails to parse | Missing square brackets around the IPv6 address. | Use the format `http://[::1]:8080/`. |
+| Server runs but returns `404` | Wrong document root or resource path. | Check `-d`, working directory, and URL. This is not a bind error. |
 
-### 7.1. Bind vào địa chỉ không thuộc máy
+### 7.1. Binding to an address not belonging to the machine
 
-Ví dụ máy chỉ có `192.168.1.25`, nhưng bạn chạy:
+For example, the machine only has `192.168.1.25`, yet you run:
 
 ```sh
 jwebserver -b 192.168.1.99 -p 8080
 ```
 
-Nếu `192.168.1.99` không được gán cho máy, thao tác bind có thể thất bại. Không thể dùng `-b` để yêu cầu server nhận một địa chỉ IP tùy ý trên mạng; địa chỉ cụ thể phải thuộc một giao diện local hoặc là địa chỉ wildcard hợp lệ.
+If `192.168.1.99` is not assigned to the machine, the bind operation may fail. You cannot use `-b` to make the server claim an arbitrary IP address on the network; a specific address must belong to a local interface or be a valid wildcard address.
 
-### 7.2. Bind wildcard làm phạm vi truy cập rộng hơn
+### 7.2. Wildcard binding broadens access scope
 
-Ví dụ:
+Example:
 
 ```sh
 jwebserver -b 0.0.0.0 -p 8080 -d ./public
 ```
 
-Lệnh này không chỉ nhận kết nối loopback IPv4 mà có thể nhận kết nối tới các địa chỉ IPv4 khác của máy. Nếu máy có Wi-Fi, Ethernet hoặc giao diện VPN, cần hiểu rằng các giao diện phù hợp có thể nằm trong phạm vi lắng nghe.
+This command not only accepts IPv4 loopback connections, it can also accept connections to the machine's other IPv4 addresses. If the machine has Wi-Fi, Ethernet, or VPN interfaces, understand that eligible interfaces may fall within the listening scope.
 
-Đừng dùng wildcard chỉ để “sửa lỗi localhost” khi chưa xác định nguyên nhân. Với kiểm thử tại máy, loopback là lựa chọn hẹp và dễ kiểm soát hơn.
+Do not use wildcard binding just to "fix a localhost error" without identifying the root cause. For local testing, loopback is narrower and easier to control.
 
-## 8. Lưu ý bảo mật khi mở server ra mạng
+## 8. Security Notes When Exposing the Server to a Network
 
-Khi bind vào địa chỉ LAN hoặc wildcard, người khác có thể truy cập tài nguyên dưới document root nếu định tuyến và firewall cho phép. Trước khi làm vậy:
+When binding to a LAN or wildcard address, others can access resources under the document root if routing and firewalls permit. Before doing so:
 
-- Chọn thư mục chỉ chứa tệp cần chia sẻ; không phục vụ thư mục gốc dự án nếu có cấu hình, khóa, dữ liệu cá nhân hoặc bản sao lưu.
-- Ưu tiên bind vào địa chỉ giao diện cụ thể thay vì wildcard khi chỉ cần một mạng.
-- Kiểm tra firewall và giới hạn mạng truy cập.
-- Dừng server ngay sau khi kết thúc kiểm thử.
-- Không truyền dữ liệu nhạy cảm qua HTTP không mã hóa.
+- Choose a directory containing only the files to share; do not serve the project root if it contains configs, keys, personal data, or backups.
+- Prefer binding to a specific interface address rather than wildcard when only one network is needed.
+- Check firewalls and restrict network access.
+- Stop the server immediately after finishing testing.
+- Do not transmit sensitive data over unencrypted HTTP.
 
-Simple Web Server không có cơ chế xác thực người dùng hoặc HTTPS. Vì thế, bind ra mạng chỉ nên dùng trong môi trường thử nghiệm tin cậy và trong thời gian cần thiết.
+Simple Web Server has no user authentication mechanism or HTTPS. Therefore, binding to the network should only be used in a trusted test environment and for the necessary duration.
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-1. Chạy `jwebserver -b 127.0.0.1 -p 8080`. Dùng `curl -4` kiểm tra IPv4 loopback và giải thích vì sao loopback không truy cập được từ máy khác.
-2. Chạy lại bằng `jwebserver -b ::1 -p 8080`. Dùng URL `http://[::1]:8080/` và `curl -6` để kiểm tra.
-3. Giải thích sự khác nhau giữa `127.0.0.1`, `::1`, `0.0.0.0` và `::`.
-4. Liệt kê địa chỉ IP của máy bằng công cụ hệ điều hành, chọn một địa chỉ LAN thật rồi thử bind vào nó.
-5. Bind vào địa chỉ không tồn tại và quan sát lỗi; giải thích vì sao một địa chỉ IP tùy ý không thể được dùng làm địa chỉ local.
-6. Chạy `jwebserver -b ::`, kiểm tra riêng kết nối IPv4 và IPv6. Ghi lại kết quả trên hệ điều hành của bạn và giải thích vì sao không thể giả định mọi nền tảng có cùng hành vi dual-stack.
-7. Kiểm tra socket LISTEN và đối chiếu địa chỉ local/cổng với tham số đã truyền.
+1. Run `jwebserver -b 127.0.0.1 -p 8080`. Use `curl -4` to test IPv4 loopback and explain why loopback cannot be accessed from another machine.
+2. Run again with `jwebserver -b ::1 -p 8080`. Use the URL `http://[::1]:8080/` and `curl -6` to test.
+3. Explain the differences between `127.0.0.1`, `::1`, `0.0.0.0`, and `::`.
+4. List the machine's IP addresses using an OS tool, pick a real LAN address, and test binding to it.
+5. Bind to a non-existent address and observe the error; explain why an arbitrary IP address cannot be used as a local address.
+6. Run `jwebserver -b ::`, test IPv4 and IPv6 connections separately. Record the results on your OS and explain why you cannot assume all platforms share the same dual-stack behavior.
+7. Inspect the LISTEN socket and match the local address/port with the arguments passed.
 
-**Tiêu chí hoàn thành:** bạn chọn được địa chỉ bind bằng `-b`/`--bind-address`, phân biệt IPv4/IPv6 loopback và wildcard, viết đúng URL IPv6 có ngoặc vuông, xác minh địa chỉ local đang có và kiểm tra listener thực tế trước khi mở server ra mạng.
+**Completion criteria:** you can select a bind address using `-b`/`--bind-address`, distinguish IPv4/IPv6 loopback and wildcard addresses, write valid bracketed IPv6 URLs, verify available local addresses, and check actual listeners before exposing the server to a network.
 
-## 10. Tài liệu tham khảo
+## 10. References
 
-- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): tùy chọn `-b`/`--bind-address`, loopback mặc định và ví dụ bind wildcard.
-- [Oracle Java SE 27 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module cung cấp Simple Web Server trong JDK.
-- [Java SE 27 API — InetAddress](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): khái niệm địa chỉ IP, loopback và địa chỉ wildcard.
-- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): nguồn gốc tính năng được giới thiệu từ Java 18.
+- [Oracle Java SE 27 — The jwebserver Command](https://docs.oracle.com/en/java/javase/27/docs/specs/man/jwebserver.html): `-b`/`--bind-address` option, default loopback, and wildcard bind examples.
+- [Oracle Java SE 27 — Module jdk.httpserver](https://docs.oracle.com/en/java/javase/27/docs/api/jdk.httpserver/module-summary.html): module providing Simple Web Server in the JDK.
+- [Java SE 27 API — InetAddress](https://docs.oracle.com/en/java/javase/27/docs/api/java.base/java/net/InetAddress.html): concepts of IP addresses, loopback, and wildcard addresses.
+- [OpenJDK JEP 408 — Simple Web Server](https://openjdk.org/jeps/408): origin of the feature introduced in Java 18.

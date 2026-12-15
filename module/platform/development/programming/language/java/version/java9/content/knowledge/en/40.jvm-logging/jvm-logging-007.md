@@ -1,68 +1,68 @@
-# Kiểm tra tag cùng tùy chọn trên JVM đang dùng
+# Checking Tags and Options on the Running JVM
 
-Unified JVM Logging cung cấp một hệ thống log chung cho các thành phần của HotSpot JVM. Khi điều tra GC, class loading, safepoint, compiler hoặc một thành phần runtime khác, cần xác định **JVM đang chạy hỗ trợ tag, level, decorator và output option nào**. Danh sách thay đổi theo phiên bản, nhà cung cấp và bản build; không nên lấy danh sách tag từ máy khác rồi mặc định JVM đích cũng hỗ trợ.
+Unified JVM Logging provides a unified logging system for HotSpot JVM components. When investigating GC, class loading, safepoints, the compiler, or another runtime component, you need to determine **which tags, levels, decorators, and output options the running JVM supports**. The list varies by version, vendor, and build; do not copy a tag list from another machine and assume the target JVM supports it as well.
 
-Có hai câu hỏi riêng:
+There are two separate questions:
 
-- **JVM binary hiện tại hỗ trợ gì?** Chạy `java -Xlog:help` bằng đúng launcher cần kiểm tra.
-- **Một JVM process đang chạy hỗ trợ và đang cấu hình gì?** Dùng `jcmd <pid> VM.log list` và `jcmd <pid> help VM.log` để hỏi trực tiếp process đích.
+- **What does the current JVM binary support?** Run `java -Xlog:help` using the exact launcher you want to check.
+- **What does a running JVM process support and currently have configured?** Use `jcmd <pid> VM.log list` and `jcmd <pid> help VM.log` to query the target process directly.
 
-`-Xlog:help` chỉ in thông tin rồi thoát; nó không bật log và không sửa cấu hình. `VM.log list` cũng chỉ đọc trạng thái hiện tại. Các lệnh `VM.log` có tham số thay đổi cấu hình là thao tác khác và cần cân nhắc trước khi chạy trên production.
+`-Xlog:help` simply prints information and exits; it does not enable logging or alter configuration. `VM.log list` also only reads current state. `VM.log` commands with arguments that modify configuration are separate operations and require careful consideration before running in production.
 
-## 1. Xác định đúng JVM cần kiểm tra
+## 1. Identify the Exact JVM to Inspect
 
-Trước khi đọc tag, xác định lệnh `java` đang trỏ đến runtime nào:
+Before reading tags, verify which runtime the `java` command points to:
 
 ~~~bash
 java -version
 ~~~
 
-Trên Windows có thể kiểm tra đường dẫn được shell phân giải:
+On Windows, you can inspect the path resolved by the shell:
 
 ~~~powershell
 Get-Command java
 where.exe java
 ~~~
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 command -v java
 which java
 ~~~
 
-Nếu máy có nhiều JDK, `java -Xlog:help` chỉ kiểm tra binary được gọi bởi lệnh `java` hiện tại. Muốn kiểm tra một JDK cụ thể, gọi launcher bằng đường dẫn đầy đủ:
+If a machine has multiple JDKs installed, `java -Xlog:help` checks only the binary invoked by the current `java` command. To check a specific JDK, invoke its launcher using the full path:
 
 ~~~bash
 "$JAVA_HOME/bin/java" -Xlog:help
 ~~~
 
-Trên Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 & "$env:JAVA_HOME\bin\java.exe" -Xlog:help
 ~~~
 
-Lệnh này không đọc cấu hình của process đã chạy. Một service có thể được khởi động từ JDK khác hoặc chạy trong container khác. Khi cần kiểm tra process đang chạy, lấy PID và truy vấn trực tiếp bằng `jcmd`.
+This command does not read the configuration of an already running process. A service might have been launched from a different JDK or inside another container. When checking a running process, get its PID and query it directly with `jcmd`.
 
-## 2. Kiểm tra tag, level và tùy chọn bằng -Xlog:help
+## 2. Checking Tags, Levels, and Options with -Xlog:help
 
-Chạy:
+Run:
 
 ~~~bash
 java -Xlog:help
 ~~~
 
-Kết quả mô tả cú pháp và các nhóm được runtime hiện tại hỗ trợ:
+The output describes the syntax and groups supported by the current runtime:
 
 - **Log levels:** `off`, `trace`, `debug`, `info`, `warning`, `error`.
-- **Log tags:** tên thành phần hoặc loại sự kiện, ví dụ `gc`, `heap`, `class`, `os`, `safepoint`, `thread`, `jit`.
-- **Decorators:** metadata ở đầu mỗi dòng log, ví dụ `uptime`, `time`, `pid`, `tid`, `level`, `tags`.
-- **Outputs:** `stdout`, `stderr` hoặc `file=<filename>`.
-- **Output options:** ví dụ `filesize`, `filecount`, `foldmultilines`.
-- **Logging mode:** runtime có thể liệt kê hỗ trợ asynchronous logging và các tùy chọn liên quan.
+- **Log tags:** component names or event types, such as `gc`, `heap`, `class`, `os`, `safepoint`, `thread`, `jit`.
+- **Decorators:** metadata at the start of each log line, such as `uptime`, `time`, `pid`, `tid`, `level`, `tags`.
+- **Outputs:** `stdout`, `stderr`, or `file=<filename>`.
+- **Output options:** such as `filesize`, `filecount`, `foldmultilines`.
+- **Logging mode:** the runtime may list support for asynchronous logging and related options.
 
-Ví dụ một phần output trên Zulu OpenJDK 24.0.2:
+Example excerpt of output on Zulu OpenJDK 24.0.2:
 
 ~~~text
 Available log levels:
@@ -82,162 +82,162 @@ Available log output options:
  filecount=..
 ~~~
 
-Danh sách tag thực tế dài hơn nhiều. Dùng toàn bộ output của `-Xlog:help` trên đúng runtime để tra cứu; các tag trong ví dụ chỉ minh họa, không phải danh sách cố định cho mọi JVM.
+The actual tag list is much longer. Use the full output of `-Xlog:help` on the exact runtime for reference; tags in examples are illustrative, not a fixed list across all JVMs.
 
-## 3. Phân biệt tag đơn, tag set và wildcard
+## 3. Distinguishing Single Tags, Tag Sets, and Wildcards
 
-Mỗi log message có một level và một **tag set**. Tag mô tả nội dung hoặc thành phần JVM liên quan đến message.
+Each log message has a level and a **tag set**. Tags describe the content or JVM component associated with the message.
 
-Cú pháp lựa chọn có dạng:
+Selection syntax has the form:
 
 ~~~text
 tag1[+tag2...][*][=level][,...]
 ~~~
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 | --- | --- |
-| `gc` | Chọn tag set chính xác chỉ gồm tag gc |
-| `gc+heap` | Chọn tag set có cả gc và heap |
-| `gc*` | Chọn các tag set có chứa gc, kể cả tổ hợp với tag khác |
+| `gc` | Selects the exact tag set consisting only of tag gc |
+| `gc+heap` | Selects the tag set containing both gc and heap |
+| `gc*` | Selects tag sets containing gc, including combinations with other tags |
 
-Dấu `+` kết hợp các tag trong cùng một tag set; dấu phẩy phân tách nhiều lựa chọn độc lập.
+The `+` sign combines tags within a single tag set; commas separate multiple independent selections.
 
-Ví dụ:
+Examples:
 
 ~~~bash
-# Chỉ message có tag set gc
+# Only messages with tag set gc
 java -Xlog:gc=info -version
 
-# Message có đồng thời hai tag gc và heap
+# Messages having both gc and heap tags
 java -Xlog:gc+heap=debug -version
 
-# Các tag set có chứa gc
+# Tag sets containing gc
 java -Xlog:gc*=info -version
 
-# Chọn hai nhóm độc lập
+# Select two independent groups
 java -Xlog:gc=info,safepoint=info -version
 ~~~
 
-Nếu không có wildcard, JVM chỉ khớp tag set chính xác. Vì vậy `gc+heap` không đồng nghĩa với “mọi message có tag gc hoặc heap”. Dùng `gc*` khi muốn bao phủ các tổ hợp chứa `gc`.
+Without a wildcard, the JVM matches only exact tag sets. Therefore, `gc+heap` does not mean "any message with tag gc or heap." Use `gc*` when you want to cover combinations containing `gc`.
 
-`all` là meta tag chọn tất cả tag set mà runtime cung cấp. Đây là lựa chọn rộng, có thể tạo lượng log rất lớn; không nên bật tùy tiện trên production.
+`all` is a meta-tag selecting all tag sets provided by the runtime. It is a broad selection that can produce massive log volume; do not enable it indiscriminately in production.
 
-## 4. Hiểu các log level
+## 4. Understanding Log Levels
 
-Các level hiện hành:
+Current levels:
 
-| Level | Mức chi tiết |
+| Level | Verbosity |
 | --- | --- |
-| `off` | Tắt log cho lựa chọn tương ứng |
-| `error` | Lỗi |
-| `warning` | Cảnh báo |
-| `info` | Thông tin vận hành |
-| `debug` | Chi tiết phục vụ chẩn đoán |
-| `trace` | Chi tiết sâu nhất |
+| `off` | Disables logging for the corresponding selection |
+| `error` | Errors |
+| `warning` | Warnings |
+| `info` | Operational information |
+| `debug` | Detailed diagnostic information |
+| `trace` | Deepest level of detail |
 
-Khi chọn `=debug`, JVM ghi message ở mức debug và các mức ít chi tiết hơn như info, warning, error; message trace không được chọn. `=trace` cho lượng thông tin lớn nhất.
+When `=debug` is selected, the JVM writes messages at debug and less verbose levels such as info, warning, and error; trace messages are excluded. `=trace` produces the highest volume of information.
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -Xlog:gc=debug -version
 ~~~
 
-Nếu tag set hợp lệ nhưng không có sự kiện tương ứng trong lần chạy, output có thể không xuất hiện. Điều đó không chứng minh tag không được hỗ trợ. Cần phân biệt:
+If a tag set is valid yet no corresponding event occurs during the run, no output may appear. That does not prove the tag is unsupported. Distinguish between:
 
-1. Tag có nằm trong danh sách hỗ trợ hay không.
-2. Tag set kết hợp có được runtime sử dụng hay không.
-3. Có sự kiện ở level đã chọn trong khoảng thời gian quan sát hay không.
+1. Whether the tag is in the supported list.
+2. Whether the combined tag set is used by the runtime.
+3. Whether events at the chosen level occur during the observation window.
 
-Không tăng lên `trace` nếu chưa cần; log quá chi tiết có thể tăng dung lượng, I/O và chi phí xử lý.
+Do not escalate to `trace` unless necessary; overly verbose logging increases disk usage, I/O, and processing overhead.
 
-## 5. Kiểm tra decorator
+## 5. Checking Decorators
 
-Decorator bổ sung ngữ cảnh cho từng log message. Các tên thường gặp:
+Decorators add context to each log message. Common names:
 
-| Decorator | Nội dung |
+| Decorator | Content |
 | --- | --- |
-| `time` | Thời gian dạng ngày/giờ |
-| `utctime` | Thời gian UTC |
-| `uptime` | Thời gian từ khi JVM khởi động |
-| `uptimemillis` | Uptime theo mili giây |
+| `time` | Date/time timestamp |
+| `utctime` | UTC time |
+| `uptime` | Time since JVM startup |
+| `uptimemillis` | Uptime in milliseconds |
 | `pid` | Process ID |
-| `tid` | Thread ID của JVM |
-| `level` | Level của message |
-| `tags` | Tag set của message |
+| `tid` | JVM Thread ID |
+| `level` | Message level |
+| `tags` | Message tag set |
 | `hostname` | Hostname |
 
-Ví dụ:
+Example:
 
 ~~~bash
 java -Xlog:gc=info:stdout:uptime,level,tags -version
 ~~~
 
-Nếu cần đối chiếu log nhiều process, decorator `pid` hữu ích. Nếu cần biết message thuộc nhóm nào, giữ `tags`. Nếu cần xem thời gian tương đối từ lúc JVM khởi động, dùng `uptime`.
+If you need to correlate logs across multiple processes, the `pid` decorator is useful. If you need to know which group a message belongs to, keep `tags`. If you want relative time since JVM startup, use `uptime`.
 
-Có thể dùng `none` để không in decorator:
+You can use `none` to omit decorators:
 
 ~~~bash
 java -Xlog:gc=info:stdout:none -version
 ~~~
 
-Chỉ chọn decorator có trong output của runtime đích; tên viết tắt có thể xuất hiện song song với tên đầy đủ.
+Select only decorators listed in the target runtime's output; abbreviated names may appear alongside full names.
 
-## 6. Kiểm tra output và output option
+## 6. Checking Outputs and Output Options
 
-Unified Logging hỗ trợ ba nhóm output chính:
+Unified Logging supports three main output types:
 
 - `stdout`: standard output.
 - `stderr`: standard error.
-- `file=<filename>`: ghi vào file.
+- `file=<filename>`: write to a file.
 
-Ví dụ ghi GC log vào file riêng, kèm PID và xoay file:
+Example writing GC logs to a separate file with PID and file rotation:
 
 ~~~bash
 java -Xlog:gc*=info:file=gc-%p.log:time,level,tags:filecount=5,filesize=10M -jar app.jar
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `gc*=info` chọn các tag set chứa `gc` ở level info.
-- `file=gc-%p.log` tạo file có PID trong tên.
-- `time,level,tags` thêm thời gian, level và tag set.
-- `filesize=10M` đặt kích thước mục tiêu cho mỗi file.
-- `filecount=5` cấu hình số file luân phiên được giữ lại.
+- `gc*=info` selects tag sets containing `gc` at level info.
+- `file=gc-%p.log` creates a file with the PID in its name.
+- `time,level,tags` adds timestamp, level, and tag set.
+- `filesize=10M` sets the target size per file.
+- `filecount=5` configures the number of rotated files retained.
 
-`filesize` là kích thước mục tiêu, không phải cam kết file sẽ dừng chính xác tại byte đó. Nếu đặt `filecount=0`, rotation bị tắt; file hiện có có thể bị ghi đè. Hãy kiểm tra thư mục đích và quyền ghi trước khi khởi động ứng dụng.
+`filesize` is a target size, not a guarantee that the file will stop at that exact byte. Setting `filecount=0` disables rotation; existing files may be overwritten. Check the target directory and write permissions before starting the application.
 
-Một số output option khác như `foldmultilines=true` gộp log event nhiều dòng thành một dòng bằng cách escape newline. Chỉ bật khi consumer downstream cần định dạng một dòng và encoding tương thích.
+Other output options such as `foldmultilines=true` collapse multi-line log events into a single line by escaping newlines. Enable this only when downstream consumers require single-line formatting and compatible encoding.
 
-## 7. Kiểm tra JVM process đang chạy bằng jcmd
+## 7. Inspecting a Running JVM Process with jcmd
 
-`java -Xlog:help` kiểm tra launcher được gọi ở terminal. Muốn kiểm tra process đang chạy, dùng `jcmd`.
+`java -Xlog:help` checks the launcher invoked in the terminal. To inspect a running process, use `jcmd`.
 
-Trên cùng máy:
+On the same machine:
 
 ~~~bash
 jcmd -l
 ~~~
 
-Lệnh liệt kê các Java process mà công cụ có thể nhìn thấy, thường kèm PID và main class. Chọn đúng PID của ứng dụng, sau đó kiểm tra phiên bản:
+This command lists Java processes visible to the tool, typically along with PID and main class. Choose the application's PID, then check its version:
 
 ~~~bash
 jcmd <PID> VM.version
 ~~~
 
-Liệt kê tag, level, decorator và cấu hình log hiện tại:
+List available tags, levels, decorators, and current log configuration:
 
 ~~~bash
 jcmd <PID> VM.log list
 ~~~
 
-Xem cú pháp cùng các option mà command của process hỗ trợ:
+View syntax and options supported by the process's command:
 
 ~~~bash
 jcmd <PID> help VM.log
 ~~~
 
-`VM.log list` trả cả danh sách tag/level/decorator khả dụng của process đích và các output đang cấu hình, ví dụ:
+`VM.log list` returns both the target process's available tags/levels/decorators and the currently configured outputs, for example:
 
 ~~~text
 Available log levels: off, trace, debug, info, warning, error
@@ -248,45 +248,45 @@ Log output configuration:
  #1: stderr all=off uptime,level,tags foldmultilines=false
 ~~~
 
-Đây là output minh họa rút gọn. Tên tag, decorator và cấu hình output phụ thuộc process đích. Đọc cấu hình đang hoạt động ở phần `Log output configuration`; đừng nhầm danh sách hỗ trợ với những lựa chọn đang bật.
+This is an abbreviated illustrative output. Tag names, decorators, and output configuration depend on the target process. Read the active configuration in the `Log output configuration` section; do not confuse the supported capabilities list with the active selections.
 
-## 8. Thay đổi logging của process đang chạy
+## 8. Changing Logging on a Running Process
 
-Sau khi đã xác nhận PID, tag và cú pháp, có thể thay đổi cấu hình Unified Logging mà không khởi động lại JVM bằng diagnostic command `VM.log`.
+Once PID, tags, and syntax are verified, you can modify Unified Logging configuration without restarting the JVM using the `VM.log` diagnostic command.
 
-Ví dụ bật log `gc+heap` ở debug, ghi ra stdout với ba decorator:
+Example enabling `gc+heap` logging at debug level, writing to stdout with three decorators:
 
 ~~~bash
 jcmd <PID> VM.log output=stdout what=gc+heap=debug decorators=uptime,level,tags
 ~~~
 
-Đọc lại cấu hình sau khi thay đổi:
+Re-read the configuration after changing it:
 
 ~~~bash
 jcmd <PID> VM.log list
 ~~~
 
-Các option của `VM.log` gồm:
+`VM.log` options include:
 
-| Option | Mục đích |
+| Option | Purpose |
 | --- | --- |
-| `output` | Chọn tên hoặc chỉ số output cần cấu hình |
-| `what` | Chọn tag set và level |
-| `decorators` | Chọn decorator |
-| `output_options` | Cấu hình option cho output |
-| `list` | Liệt kê cấu hình hiện tại |
-| `rotate` | Yêu cầu xoay các log output |
-| `disable` | Tắt logging và xóa cấu hình |
+| `output` | Select the name or index of the output to configure |
+| `what` | Select tag set and level |
+| `decorators` | Select decorators |
+| `output_options` | Configure options for the output |
+| `list` | List current configuration |
+| `rotate` | Request rotation of log outputs |
+| `disable` | Disable logging and clear configuration |
 
-`VM.log list` và `help VM.log` là thao tác kiểm tra. Lệnh `VM.log` có `what`, `output` hoặc `disable` có thể thay đổi cấu hình của process đang phục vụ người dùng. Ghi lại cấu hình trước khi đổi và xác minh lại sau khi đổi.
+`VM.log list` and `help VM.log` are read-only inspection operations. `VM.log` commands with `what`, `output`, or `disable` alter the configuration of a live process serving users. Record the prior configuration before changing it and verify again afterward.
 
-Không dùng `disable=true` như một lệnh “dọn log” chung: nó tắt toàn bộ logging và xóa cả cấu hình mặc định cho warning/error. Chỉ thực hiện khi đã hiểu tác động và có kế hoạch khôi phục cấu hình.
+Do not use `disable=true` as a generic "clear logs" command: it disables all logging and wipes out default configurations for warning/error as well. Execute it only when you understand the impact and have a plan to restore configuration.
 
-## 9. Ví dụ Java hoàn chỉnh: giữ một JVM sống để kiểm tra bằng jcmd
+## 9. Complete Java Example: Keeping a JVM Alive to Inspect with jcmd
 
-Chương trình sau in PID của chính nó rồi chờ tối đa 60 giây. Trong thời gian đó, mở terminal thứ hai để chạy `jcmd` trên PID được in ra. Đây là chương trình kiểm thử, không thay đổi cấu hình JVM nào khi tự khởi động.
+The following program prints its own PID and then waits up to 60 seconds. During that window, open a second terminal to run `jcmd` against the printed PID. This is a test program that does not alter any JVM configuration on startup.
 
-Tạo tệp `LoggingProbe.java`:
+Create the file `LoggingProbe.java`:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -304,20 +304,20 @@ public class LoggingProbe {
 }
 ~~~
 
-Biên dịch và chạy trong terminal thứ nhất:
+Compile and run in the first terminal:
 
 ~~~bash
 javac --release 17 -Xlint:all LoggingProbe.java
 java LoggingProbe
 ~~~
 
-Ví dụ stdout:
+Example stdout:
 
 ~~~text
 READY pid=82956
 ~~~
 
-PID thay đổi theo mỗi lần chạy. Trong terminal thứ hai, thay `<PID>` bằng số vừa in:
+The PID changes on each run. In the second terminal, replace `<PID>` with the printed number:
 
 ~~~bash
 jcmd <PID> VM.version
@@ -325,14 +325,14 @@ jcmd <PID> help VM.log
 jcmd <PID> VM.log list
 ~~~
 
-Sau khi xem cấu hình ban đầu, có thể thử cấu hình runtime trên chính process kiểm thử:
+After checking the initial configuration, you can test runtime configuration on the probe process itself:
 
 ~~~bash
 jcmd <PID> VM.log output=stdout what=gc+heap=debug decorators=uptime,level,tags
 jcmd <PID> GC.run
 ~~~
 
-Nếu tag set được hỗ trợ và output được bật, stdout của process kiểm thử sẽ có các dòng dạng:
+If the tag set is supported and the output is enabled, stdout of the test process will show lines like:
 
 ~~~text
 [0.652s][debug][gc,heap] GC(0) Heap before GC invocations=0 (full 0):
@@ -340,58 +340,58 @@ Nếu tag set được hỗ trợ và output được bật, stdout của proces
 [0.661s][debug][gc,heap] GC(0) Heap after GC invocations=1 (full 1):
 ~~~
 
-Giá trị uptime, số GC và số liệu heap thay đổi theo runtime. `GC.run` yêu cầu JVM thực hiện GC; chỉ dùng trong chương trình kiểm thử hoặc khi đã hiểu tác động trên process đích. Không kích hoạt GC chỉ để kiểm tra logging trên production.
+Uptime, GC counts, and heap figures vary by runtime. `GC.run` asks the JVM to perform a GC; use this only in test programs or when you understand its impact on the target process. Never trigger GC solely to verify logging in production.
 
-Chương trình tự kết thúc sau 60 giây. Có thể bỏ qua bước `GC.run` nếu chỉ cần xem danh sách tag và cấu hình.
+The program exits automatically after 60 seconds. You can skip the `GC.run` step if you only want to view the list of tags and configuration.
 
-## 10. Đọc kết quả đúng cách
+## 10. Interpreting Results Properly
 
-Khi kiểm tra một cấu hình, đi theo thứ tự:
+When checking a configuration, follow this order:
 
-1. `java -version` để xác định launcher.
-2. `java -Xlog:help` để xem tag, level, decorator, output và output option của launcher đó.
-3. `jcmd -l` để tìm process cần điều tra.
-4. `jcmd <PID> VM.version` để xác nhận runtime của process đích.
-5. `jcmd <PID> VM.log list` để xem hỗ trợ và cấu hình đang áp dụng.
-6. `jcmd <PID> help VM.log` để xác nhận option runtime có sẵn.
-7. Chọn tag set và level hẹp nhất đáp ứng câu hỏi chẩn đoán.
-8. Nếu đổi cấu hình runtime, đọc lại `VM.log list` và xác nhận output thực tế.
-9. Sau khi điều tra xong, khôi phục cấu hình theo trạng thái đã ghi nhận trước khi thay đổi.
+1. `java -version` to identify the launcher.
+2. `java -Xlog:help` to see tags, levels, decorators, outputs, and output options of that launcher.
+3. `jcmd -l` to locate the process to investigate.
+4. `jcmd <PID> VM.version` to confirm the target process's runtime.
+5. `jcmd <PID> VM.log list` to inspect supported features and active configuration.
+6. `jcmd <PID> help VM.log` to confirm available runtime options.
+7. Choose the narrowest tag set and level that answer the diagnostic question.
+8. If modifying runtime configuration, re-read `VM.log list` and verify actual output.
+9. After completing the investigation, restore the configuration recorded prior to the change.
 
-Nếu `jcmd -l` không liệt kê process chạy trong container riêng, hãy kiểm tra PID trong đúng container/process namespace và chạy công cụ tại môi trường có thể attach tới JVM đó.
+If `jcmd -l` does not list a process running inside a separate container, check the PID inside the appropriate container/process namespace and run the tool in an environment able to attach to that JVM.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Pitfalls and Troubleshooting
 
-- **Tag có trên máy A nhưng không có trên máy B:** kiểm tra `-Xlog:help` trên từng runtime; danh sách tag phụ thuộc phiên bản và build.
-- **Dùng `java -Xlog:help` nhưng vẫn không biết process service đang dùng gì:** truy vấn PID thực bằng `jcmd <PID> VM.log list`.
-- **Không tìm thấy PID:** xác nhận process còn sống, đúng máy/container và công cụ nhìn thấy cùng PID namespace.
-- **Không attach được:** kiểm tra quyền user/group, môi trường chạy, attach listener/chính sách bảo mật và khả năng hỗ trợ diagnostic command của JVM.
-- **`VM.log` không có trong process:** xác nhận runtime có hỗ trợ Unified Logging và diagnostic command này; dùng `jcmd <PID> help` để xem danh sách command thực tế.
-- **Cấu hình hợp lệ nhưng không thấy log:** kiểm tra level, tag set chính xác, wildcard, output, thời điểm có sự kiện và cấu hình khác đang ghi đè cùng output.
-- **Dùng `gc+heap` nhưng chỉ muốn tag gc:** dấu `+` yêu cầu message mang cả hai tag.
-- **Dùng dấu phẩy như phép kết hợp tag:** dấu phẩy tạo các lựa chọn riêng; dùng `+` cho tag set kết hợp.
-- **Bật `all` hoặc `trace` trên production:** lượng log có thể tăng mạnh; thu hẹp tag/level và chọn output có giới hạn.
-- **File log tăng không kiểm soát:** cấu hình `filesize` và `filecount`; kiểm tra quyền ghi và dung lượng đĩa.
-- **Cho rằng danh sách tag là danh sách mọi tổ hợp hợp lệ:** `-Xlog:help` liệt kê tag; lựa chọn thực tế còn phụ thuộc tag set được các log site sử dụng.
-- **Dùng output của JDK khác làm chuẩn:** luôn kiểm tra runtime thực tế, nhất là khi ứng dụng chạy bằng container image hoặc JDK vendor khác.
+- **Tag exists on machine A but not on machine B:** check `-Xlog:help` on each runtime; the tag list depends on version and build.
+- **Used `java -Xlog:help` but still don't know what the service process uses:** query the live PID with `jcmd <PID> VM.log list`.
+- **PID not found:** verify the process is alive, on the right machine/container, and the tool sees the same PID namespace.
+- **Cannot attach:** verify user/group permissions, execution environment, attach listener/security policy, and JVM diagnostic command support.
+- **`VM.log` unavailable in the process:** verify the runtime supports Unified Logging and this command; use `jcmd <PID> help` to inspect actual available commands.
+- **Valid configuration but no logs visible:** check level, exact tag set, wildcards, output, whether events occurred, and whether another configuration is overriding the same output.
+- **Used `gc+heap` when wanting only the gc tag:** `+` requires messages to carry both tags.
+- **Used a comma as a tag combination operator:** commas create separate selections; use `+` for combined tag sets.
+- **Enabled `all` or `trace` in production:** log volume can surge; narrow tags/levels and choose bounded outputs.
+- **Log file grows uncontrollably:** configure `filesize` and `filecount`; check write permissions and disk space.
+- **Assuming the tag list represents all valid combinations:** `-Xlog:help` lists tags; actual selections also depend on tag sets used by log sites.
+- **Using output from another JDK as the baseline:** always inspect the actual runtime, especially when running in container images or different JDK vendors.
 
-## 12. Quy trình vận hành an toàn
+## 12. Safe Operational Workflow
 
-- Ghi nhận vendor, version, build và đường dẫn binary.
-- Lấy danh sách tag/option từ đúng JVM cần kiểm tra.
-- Đọc cấu hình đang hoạt động trước khi thay đổi.
-- Bắt đầu bằng level info hoặc debug trên một tag set hẹp.
-- Chọn stdout/stderr hoặc file theo hệ thống thu thập log.
-- Khi ghi file, cấu hình rotation và giới hạn dung lượng.
-- Theo dõi lượng log, I/O và tác động hiệu năng.
-- Chỉ thay đổi process đích sau khi xác nhận PID và hiểu tác động của lệnh.
-- Ghi lại cấu hình ban đầu để có thể khôi phục.
-- Không dùng danh sách tag tĩnh từ một máy làm cam kết cho mọi môi trường.
+- Record vendor, version, build, and binary path.
+- Obtain the tag/option list from the exact JVM being checked.
+- Read the active configuration before making changes.
+- Start with info or debug level on a narrow tag set.
+- Choose stdout/stderr or files according to the log collection system.
+- When writing to files, configure rotation and size limits.
+- Monitor log volume, I/O, and performance impact.
+- Modify the target process only after confirming PID and understanding command impact.
+- Record the initial configuration so it can be restored.
+- Do not treat a static tag list from one machine as guaranteed across every environment.
 
-## Tài liệu tham khảo
+## References
 
 - [Java Launcher — Unified Logging (-Xlog), Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html)
 - [jcmd — Diagnostic Commands, Java SE 25](https://docs.oracle.com/en/java/javase/25/docs/specs/man/jcmd.html)
 - [JEP 158: Unified JVM Logging](https://openjdk.org/jeps/158)
 
-`java -Xlog:help` là cách nhanh để kiểm tra khả năng logging của đúng JVM binary; `jcmd <PID> VM.log list` là cách kiểm tra runtime và cấu hình của process đang chạy. Kết hợp hai bước này giúp chọn tag, level, decorator và output option theo đúng môi trường, đồng thời tránh bật log không được hỗ trợ hoặc tạo lượng log vượt nhu cầu chẩn đoán.
+`java -Xlog:help` is the fastest way to check the logging capabilities of the exact JVM binary; `jcmd <PID> VM.log list` checks the runtime and configuration of a running process. Combining these two steps helps select tags, levels, decorators, and output options tailored to the environment while avoiding unsupported logs or generating volume beyond diagnostic needs.
